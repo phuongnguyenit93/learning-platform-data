@@ -1,325 +1,325 @@
-# Chuyển khỏi bản canary hoặc thu hẹp tập người dùng thử nghiệm
+# Shifting Off a Canary or Narrowing the Experimental User Cohort
 
-Một dịch vụ thanh toán đang đưa phiên bản mới lên production theo canary 5%. Lúc 09:14, tỷ lệ giao dịch không hoàn tất ở nhóm nhận phiên bản mới tăng lên 9%, trong khi nhóm đối chứng chỉ khoảng 0,4%. Release controller đã ngừng tăng tỷ trọng lên 20%. Người điều phối hỏi: **“Đã pause rồi, tại sao khách hàng vẫn lỗi?”**
+A payment service is rolling out a new version to production via a 5% canary. At 09:14, the incomplete transaction rate in the cohort receiving the new version rises to 9%, while the control group sits near 0.4%. The release controller stopped ramping weight up to 20%. The coordinator asks: **“We already paused, so why are customers still failing?”**
 
-Vì **pause promotion** chỉ ngăn mở rộng tiếp xúc. Những phiên, kết nối, request và tác vụ đã vào bản canary vẫn có thể thực thi. Để giảm hại thực tế, đôi khi phải **chuyển lưu lượng mới về bản ổn định, thu hẹp nhóm đủ điều kiện nhận tính năng, drain phiên hoặc worker an toàn và xử lý dữ liệu đã phát sinh**. Nhưng chuyển hết về bản cũ cũng không đương nhiên an toàn: bản ổn định có thể không đủ capacity, không hiểu dữ liệu canary đã ghi, hoặc việc thay route có thể gây mất session và giao dịch trùng.
+Because **pausing promotion** only prevents expanding exposure. Sessions, connections, requests, and tasks already inside the canary can still execute. To actually reduce harm, you may need to **shift new traffic back to the stable version, narrow the cohort eligible for the feature, drain sessions or workers safely, and handle already-created data**. Yet shifting everything back to the old version is not automatically safe either: the stable version may lack capacity, fail to understand data written by the canary, or route switching may drop sessions and cause duplicate transactions.
 
-Bài **“Chuyển khỏi bản canary hoặc thu hẹp tập người dùng thử nghiệm”** thuộc chương **Ứng phó thay đổi** của module **DEVOPS_INCIDENT_MANAGEMENT**. Bài trình bày cách giới hạn blast radius từ một rollout đang gây sự cố, phối hợp Incident Command, phân cấp tác động, giảm thiểu, xác minh khôi phục theo người dùng, truyền thông, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+The lesson **“Shifting Off a Canary or Narrowing the Experimental User Cohort”** belongs to the **Change Response** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It presents how to bound blast radius from an incident-causing rollout, coordinate Incident Command, classify impact, mitigate, verify user-facing recovery, communicate, run blameless postmortems, improve runbooks, and conduct response drills.
 
-> **Nguyên tắc:** Khi tín hiệu canary không đạt guardrail, ưu tiên **ngừng tăng tiếp xúc và giảm tác động lên người dùng theo cách an toàn**. Phải tách ba việc: giữ rollout không tăng, chuyển những yêu cầu phù hợp khỏi bản canary, và xác minh những luồng/tác dụng phụ đã tiếp xúc có được xử lý đúng.
+> **Principle:** When canary signals breach guardrails, prioritize **stopping exposure growth and reducing user impact safely**. Separate three jobs: hold the rollout from expanding, shift eligible requests off the canary, and verify in-flight flows and side effects are handled properly.
 
-Toàn bộ tên dịch vụ, mốc thời gian, số liệu, truy vấn và kế hoạch trong bài là **ví dụ minh họa**. Đây không phải chỉ thị vận hành production cho một nền tảng cụ thể; mọi thao tác routing, config, dữ liệu hoặc phiên người dùng cần được kiểm tra quyền, chính sách và runbook thực tế.
+All service names, timestamps, figures, queries, and plans in this lesson are **illustrative examples**. They are not production operational directives for any specific platform; all routing, config, data, or user-session actions must follow real authority, policies, and runbooks.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **pause rollout, stop promotion, reduce weight, shift traffic, disable/retarget feature flag, drain, rollback và abort**.
-2. Xác định **ai thực sự nhận bản canary** qua routing, cohort, session, feature flag, background job và client-side assignment.
-3. Quyết định khi nào **ngăn tăng**, **thu hẹp**, **rút hết traffic mới** hay **giữ cohort cũ đến safe checkpoint** theo tác động người dùng và rủi ro dữ liệu.
-4. Ước tính tỷ trọng lưu lượng, capacity của bản ổn định, tải phụ thuộc, retry và backlog khi dịch chuyển traffic.
-5. Phân tích tính tương thích của state/session/cache/event/schema trước khi yêu cầu chuyển toàn bộ về bản cũ.
-6. Thiết lập guardrail bằng SLI theo phiên bản/cohort, mẫu số, traffic, tín hiệu dữ liệu và điều kiện dừng.
-7. Thực hiện kiểm soát có audit, owner, thời điểm, expected signal và fallback dưới Incident Command.
-8. Xác minh sự dịch chuyển **thực tế** ở gateway/SDK/instance và tác động tới người dùng thay vì chỉ nhìn control plane.
-9. Truyền thông đúng trạng thái partial mitigation, giao hậu quả tồn và thiết kế diễn tập/postmortem để lần sau rút canary nhanh hơn.
+1. Distinguish **pause rollout, stop promotion, reduce weight, shift traffic, disable/retarget feature flag, drain, rollback**, and **abort**.
+2. Identify **who actually receives the canary** across routing, cohorts, sessions, feature flags, background jobs, and client-side assignment.
+3. Decide when to **halt growth**, **narrow**, **pull all new traffic off**, or **hold an existing cohort until a safe checkpoint** based on user impact and data risk.
+4. Estimate traffic weights, stable-version capacity, dependency load, retries, and backlogs when shifting traffic.
+5. Analyze state/session/cache/event/schema compatibility before requesting a full shift back to the old version.
+6. Establish guardrails using version/cohort SLIs, denominators, traffic, data signals, and stop conditions.
+7. Execute controls with audit, owner, timestamp, expected signals, and fallback under Incident Command.
+8. Verify **actual** shifts at gateways/SDKs/instances and user impact rather than trusting the control plane alone.
+9. Communicate partial mitigation status accurately, hand off remaining aftermath, and design drills/postmortems to exit canaries faster next time.
 
-## 2. Từ điển thao tác: “rời canary” nghĩa là gì?
+## 2. Action Dictionary: What Does “Exiting a Canary” Mean?
 
-| Thao tác | Tác động trực tiếp | Điều không tự bảo đảm |
+| Action | Direct Effect | What It Does Not Automatically Guarantee |
 |---|---|---|
-| **Pause rollout** | Dừng quy trình tiến tới bước promotion kế tiếp | 5% traffic hiện tại vẫn có thể đến canary |
-| **Stop promotion** | Ngăn chuyển artifact tới vùng/cohort/stage tiếp theo | Pod/instance canary đã phục vụ vẫn tồn tại |
-| **Reduce traffic weight** | Hạ phần request mới đến backend canary theo rule | Sticky session, kết nối cũ hoặc job nền tự ngừng |
-| **Shift new traffic off canary** | Chuyển request mới đến nhóm ổn định hoặc đường an toàn | Nhóm đích đủ capacity và đọc đúng dữ liệu canary |
-| **Retarget feature flag** | Thu hẹp nhóm được phép thực thi tính năng canary | Quy tắc allowlist hay cache SDK không tiếp tục bật |
-| **Disable feature flag** | Tắt nhánh tính năng theo cơ chế hệ thống | Side effects, đơn hàng và session trước đó được đảo ngược |
-| **Drain canary** | Ngừng cấp việc mới, để in-flight work kết thúc hoặc chuyển có kiểm soát | Mọi phiên đều có safe handoff, không có timeout |
-| **Rollback artifact** | Redeploy/reselect binary hoặc image cũ | Schema, dữ liệu, event và client đều tương thích |
-| **Abort deployment** | Cố dừng workflow đang chạy theo ngữ nghĩa công cụ | Phần đã apply được khôi phục nguyên tử |
-| **Degraded/read-only mode** | Cô lập đường ghi nguy hiểm, giữ dịch vụ thiết yếu | Người dùng không bị hạn chế chức năng |
+| **Pause rollout** | Halts advancing to the next promotion step | Current 5% traffic may still hit the canary |
+| **Stop promotion** | Prevents promoting the artifact to the next region/cohort/stage | Canary Pods/instances already serving remain active |
+| **Reduce traffic weight** | Lowers new requests routed to the canary backend per rule | Sticky sessions, existing connections, or background jobs stop automatically |
+| **Shift new traffic off canary** | Routes new requests to the stable pool or a safe path | Target pool has capacity and reads canary data properly |
+| **Retarget feature flag** | Narrows the group allowed to execute the canary feature | Allowlist rules or SDK caches stop serving it |
+| **Disable feature flag** | Turns off feature branch per system mechanism | Prior side effects, orders, and sessions are reversed |
+| **Drain canary** | Stops assigning new work, letting in-flight work finish or hand off safely | Every session has a safe handoff with zero timeouts |
+| **Rollback artifact** | Redeploys/reselects old binary or image | Schemas, data, events, and clients are all compatible |
+| **Abort deployment** | Attempts to stop the running workflow per tool semantics | Partially applied changes restore atomically |
+| **Degraded/read-only mode** | Isolates risky write paths while keeping essential service | Users suffer no feature limitations |
 
-Những thao tác có thể được kết hợp; **không có quan hệ một–một giữa một nút trên giao diện và kết quả cho người dùng**. Ở vài hệ thống, stop rollout chỉ chặn CI/CD, còn service mesh hoặc load balancer vẫn route tới canary. Ở hệ thống khác, tắt một flag có thể đủ để ngăn nhánh lỗi mà không cần đổi Pod.
+Actions can be combined; **there is no one-to-one mapping between a UI button and user outcomes**. In some systems, stopping a rollout blocks only CI/CD while the service mesh or load balancer keeps routing to the canary. In others, toggling one flag suffices to cut off a faulty branch without changing Pods.
 
-### 2.1. Ngừng mở rộng không đồng nghĩa rút hết lưu lượng
+### 2.1. Stopping Expansion Does Not Mean Draining All Traffic
 
-Ví dụ canary nhận 5% request. Sau pause, 5% ấy tiếp tục lỗi. Nếu điều kiện an toàn cho phép, traffic weight có thể được đưa xuống 0% đối với **request mới**, nhưng in-flight request, client session bám đích hoặc queue worker đã nhận tác vụ vẫn phải được quản lý riêng.
+Suppose the canary takes 5% of requests. After pausing, that 5% keeps failing. If safety allows, traffic weight can drop to 0% for **new requests**, yet in-flight requests, sticky client sessions, or queue workers holding tasks must still be managed separately.
 
-### 2.2. Rút lưu lượng không nhất thiết rollback binary
+### 2.2. Pulling Traffic Does Not Necessarily Require Rolling Back the Binary
 
-Có thể giữ các Pod canary tạm thời để điều tra và giữ bằng chứng, nhưng không route traffic người dùng mới vào chúng. Điều đó khác với triển khai bản cũ lên đúng Pod, xóa Pod hoặc revert cả release. **Không xóa bằng chứng hoặc tài nguyên stateful theo phản xạ**, nhất là khi cần phân tích dữ liệu đã ghi.
+You can keep canary Pods up temporarily for investigation and evidence without routing new user traffic to them. That differs from redeploying the old version onto those Pods, deleting Pods, or reverting the entire release. **Do not destroy evidence or stateful resources by reflex**, especially when written data needs analysis.
 
-### 2.3. Thu hẹp thử nghiệm và rút khỏi canary khác nhau
+### 2.3. Narrowing an Experiment Differs from Exiting a Canary
 
-- **Thu hẹp:** từ 10% còn 1% nhóm được chọn, hoặc chỉ giữ test traffic không phải khách hàng thật, nếu cần và được phép.
-- **Rút hoàn toàn khỏi khách hàng:** đưa trọng số routing về 0 cho production user, hoặc đặt flag fail-closed theo thiết kế có kiểm chứng.
-- **Giữ canary cô lập:** phục vụ synthetic/internal test trong môi trường hay cohort kiểm soát, không được diễn giải là vẫn cho khách hàng chịu lỗi để nghiên cứu.
+- **Narrowing:** cutting from 10% to 1% of a chosen group, or keeping only non-customer test traffic if needed and permitted.
+- **Full customer exit:** setting routing weight to 0 for production users, or setting a verified fail-closed flag.
+- **Holding an isolated canary:** serving synthetic/internal tests in a controlled environment or cohort—never interpreted as leaving real customers on failing paths for research.
 
-Khi có rủi ro dữ liệu nghiêm trọng, việc cố giữ một cohort lỗi để có đối chứng thường **không phù hợp**. Mục tiêu chính là giảm tác hại, không phải tối ưu chất lượng thử nghiệm trong sự cố.
+When serious data risk exists, intentionally keeping an exposed cohort failing for a control comparison is usually **inappropriate**. The primary goal is reducing harm, not optimizing experiment quality mid-incident.
 
-## 3. Bức tranh luồng traffic và ba mặt phẳng điều khiển
+## 3. Traffic Flow Picture and Three Control Planes
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng / API client"] --> E["Ingress / Gateway / Service Mesh"]
+    U["Users / API clients"] --> E["Ingress / Gateway / Service Mesh"]
     E -->|Stable traffic| S["Stable pool: version A"]
     E -->|Canary traffic| C["Canary pool: version B"]
     U --> F["Flag evaluation / targeting"]
     F --> C
-    S --> D["Dữ liệu / Cache / Message Bus"]
+    S --> D["Data / Cache / Message Bus"]
     C --> D
     C --> W["Background jobs / Events"]
     W --> D
     P["CI/CD rollout controller"] -. "promote / pause" .-> C
     R["Routing control plane"] -. "weights / rules" .-> E
     G["Feature control plane"] -. "rules / revisions" .-> F
-    O["SLI / trace / user journey / business invariants"] -. "Quan sát" .-> U
-    O -. "Quan sát" .-> S
-    O -. "Quan sát" .-> C
+    O["SLI / traces / user journeys / business invariants"] -. "Observe" .-> U
+    O -. "Observe" .-> S
+    O -. "Observe" .-> C
 ~~~
 
-Trong thực tế, ba mặt phẳng thay đổi khác nhau:
+In practice, three planes mutate differently:
 
-1. **Release plane:** kiểm soát artifact nào được triển khai, số replica, canary promotion và rollback image.
-2. **Traffic/assignment plane:** quyết định request hoặc user nào nhận đường stable/canary qua weights, headers, cookies, consistent hashing, gateway/mesh, hoặc feature flags.
-3. **Data/state plane:** nơi request, session, message và giao dịch được ghi; thường dùng chung cho stable và canary, không tự rollback khi đổi route.
+1. **Release plane:** controls which artifacts deploy, replica counts, canary promotion, and image rollback.
+2. **Traffic/assignment plane:** decides which requests or users hit stable vs. canary via weights, headers, cookies, consistent hashing, gateway/mesh, or feature flags.
+3. **Data/state plane:** where requests, sessions, messages, and transactions persist; usually shared by stable and canary and does not auto-revert on route changes.
 
-Không nên dùng thông báo **rollout paused** làm bằng chứng **routing weight 0**, và càng không nên coi nó là bằng chứng **dữ liệu an toàn**.
+Never use a **rollout paused** notice as proof of **routing weight 0**, and even less as proof of **data safety**.
 
-### 3.1. Tên nhãn thay đổi theo nền tảng
+### 3.1. Labels Vary by Platform
 
-“Canary” có thể là Pod deployment, region mới, image digest, feature flag, phiên bản API, service mesh subset, dark launch, mobile cohort hay cloud function alias. Cơ chế rút khỏi canary khác nhau. Trước thao tác, cần xác định **đường quyết định exposure thật**; không sao chép hướng dẫn của nền tảng khác.
+A “canary” may be a Pod deployment, new region, image digest, feature flag, API version, service mesh subset, dark launch, mobile cohort, or cloud function alias. Exit mechanics differ. Before acting, identify the **actual exposure decision path**; never copy instructions from another platform blindly.
 
-## 4. Các lý do phải giới hạn canary giữa một incident
+## 4. Reasons to Constrain a Canary Mid-Incident
 
-| Nhóm tín hiệu | Ví dụ | Hướng phản ứng ban đầu |
+| Signal Group | Example | Initial Response Direction |
 |---|---|---|
-| **SLI lỗi theo cohort** | Error rate hoặc checkout failure ở B cao hơn A rõ rệt | Dừng promotion; xem khả năng route khỏi B |
-| **Rủi ro dữ liệu** | B ghi sai số dư, trạng thái đơn, hoặc phát webhook trùng | Bảo vệ đường ghi ngay, Data Owner tham gia; không giữ test users |
-| **Tải phụ thuộc tăng bất thường** | Retry B làm payment provider hoặc DB nghẽn | Chặn mở rộng, load-shed an toàn, chuyển traffic nếu A chịu được |
-| **Chỉ số canary không đáng tin** | Metric bị mất, nhãn version sai, không có mẫu số | Giữ promotion, thu bằng chứng khác, không tuyên bố pass |
-| **Lỗi giới hạn theo vùng/tenant** | Chỉ vùng A hoặc tenant T nhận B có timeout | Khoanh vùng route/flag, kiểm tra user journey từng nhóm |
-| **Regression nghiệp vụ âm thầm** | HTTP 200 nhưng tính phí sai | Giảm/đóng flow nguy hiểm và đối soát; không dựa vào HTTP SLI |
-| **Thay đổi đồng thời làm rủi ro tăng** | Provider suy giảm và canary tăng retries | Dừng rollout, cân nhắc hành động giảm tải/đảo policy |
-| **Không đủ năng lực dự phòng** | Stable pool chưa sẵn sàng nhận thêm tải | Giới hạn tác hại an toàn, scale/warm-up có kiểm chứng trước shift |
-| **Môi trường đã đổi khác giả định** | A không đọc được event/schema do B ghi | Không shift/rollback mù; cân nhắc compatibility bridge/degrade |
+| **Cohort SLI failure** | Error rate or checkout failures in B clearly exceed A | Pause promotion; check feasibility of routing off B |
+| **Data risk** | B writes bad balances, order states, or duplicate webhooks | Protect write paths immediately; engage Data Owner; keep no test users |
+| **Abnormal dependency load** | Retries from B saturate payment provider or DB | Halt expansion, safely load-shed, shift traffic if A can handle it |
+| **Untrustworthy canary metrics** | Missing metrics, wrong version labels, zero denominator | Hold promotion, collect alternative evidence, never declare pass |
+| **Errors isolated to region/tenant** | Only region A or tenant T on B sees timeouts | Isolate route/flag, inspect user journeys per group |
+| **Silent business regression** | HTTP 200 yet fees miscalculated | Throttle/close risky flow and reconcile; do not rely on HTTP SLI |
+| **Concurrent change amplifies risk** | Provider degrades while canary raises retries | Stop rollout; consider load-cutting or policy revert actions |
+| **Insufficient standby capacity** | Stable pool not ready to absorb added load | Safely bound harm; verified scale/warm-up before shifting |
+| **Environment shifted past assumptions** | A cannot read events/schema written by B | Do not blindly shift/roll back; consider compatibility bridge/degrade |
 
-Không cần biết root cause đầy đủ mới được **dừng promotion có khả năng mở rộng lỗi**. Nhưng trước hành động có thể phá dữ liệu hoặc gây overload vùng ổn định, phải đạt safety gate tương ứng.
+You do not need complete root cause to **stop a promotion that may spread errors**. Yet before actions that could corrupt data or overload stable regions, pass the matching safety gate.
 
-### 4.1. Tác động phân đoạn nhỏ vẫn có thể nghiêm trọng
+### 4.1. Impact on a Small Segment Can Still Be Severe
 
-Canary chỉ ở 1% users không đồng nghĩa tác động nhỏ về hậu quả: nhóm ấy có thể chứa khách hàng doanh nghiệp, thanh toán lớn hoặc luồng bắt buộc. Mức SEV căn cứ **mức độ ảnh hưởng và rủi ro**, không dựa riêng vào một tỷ lệ rollout.
+A canary at only 1% of users does not mean minor consequences: that 1% could include enterprise customers, large payments, or mandatory flows. SEV reflects **impact severity and risk**, never rollout percentage alone.
 
-## 5. Xác nhận canary có thực sự gây lỗi hay chỉ trùng thời điểm
+## 5. Confirming Whether the Canary Caused Errors or Merely Coincided
 
-Một rollout mới xuất hiện gần incident là **ứng viên cần điều tra**. Hãy giữ ba loại ghi chép:
+A recent rollout near an incident is an **investigation candidate**. Maintain three log categories:
 
-- **Fact:** “Các request mang nhãn version B tại vùng A có tỷ lệ thất bại cao trong cửa sổ X, mẫu số Y.”
-- **Hypothesis:** “B thay retry policy làm provider bị quá tải và tăng timeout.”
-- **Unknown:** “Cohort A và B có cùng cấu trúc giao dịch/tải không? Cấu hình version có được gắn đúng mọi request không?”
+- **Fact:** “Requests tagged version B in region A show higher failure rate over window X, denominator Y.”
+- **Hypothesis:** “B changed retry policy, overloading the provider and increasing timeouts.”
+- **Unknown:** “Do cohorts A and B carry identical transaction/load mix? Are version labels applied accurately to every request?”
 
-### 5.1. Các dấu hiệu liên hệ có trọng lượng
+### 5.1. High-Weight Correlation Clues
 
-1. **Time alignment:** lúc B thực nhận traffic trước lúc lỗi, có xét độ trễ telemetry, cache và batch.
-2. **Exposure alignment:** nhóm chịu lỗi thật sự đi qua B/flag, không chỉ trùng vùng.
-3. **Mechanistic plausibility:** trace, code/config diff và tình trạng dependency giải thích được lỗi.
-4. **Differential evidence:** stable A và canary B khác nhau trong nhóm so sánh đủ điều kiện.
-5. **Intervention evidence:** sau khi hạn chế B, tín hiệu mong đợi cải thiện với đủ traffic, không có nhiều can thiệp gây nhiễu.
-6. **Alternative explanations:** provider, DB, routing, traffic mix và đồng hồ có thể ảnh hưởng cả hai nhóm.
+1. **Time alignment:** when B actually received traffic precedes errors, accounting for telemetry, cache, and batch lag.
+2. **Exposure alignment:** failing users actually traversed B/flag, not merely the same region.
+3. **Mechanistic plausibility:** traces, code/config diffs, and dependency states explain the errors.
+4. **Differential evidence:** stable A and canary B diverge in comparable cohorts.
+5. **Intervention evidence:** after constraining B, expected signals improve with sufficient traffic and minimal confounding interventions.
+6. **Alternative explanations:** providers, DBs, routing, traffic mix, and clocks can affect both cohorts.
 
-Không đợi kết luận nhân quả hoàn chỉnh nếu có thể an toàn ngừng promotion hoặc vô hiệu hóa một nhánh gây hại. Nhưng đừng biến “canary sau đó lỗi” thành lời quy trách nhiệm người deploy.
+Do not wait for complete causal proof if you can safely halt promotion or disable a harmful branch. Yet never turn “canary then failure” into blame on the deployer.
 
-### 5.2. Stable không hoàn toàn là nhóm đối chứng
+### 5.2. Stable Is Not a Pure Control Group
 
-Stable và canary có thể khác vùng, loại tenant, cookie affinity, phiên bản client, cache warm-up, lượng traffic hoặc kích thước đơn. **Tỷ lệ lỗi không thể so sánh trực tiếp** nếu nhóm B chỉ chứa các giao dịch phức tạp. Có thể cần tách theo hành trình, region, thiết bị, tier khách hàng và thời gian tương ứng.
+Stable and canary can differ in region, tenant type, cookie affinity, client version, cache warmth, traffic volume, or order size. **Error rates cannot be compared raw** if group B carries harder transactions. You may need to segment by journey, region, device, customer tier, and aligned time windows.
 
-## 6. Đo SLI theo canary mà không để số liệu đánh lừa
+## 6. Measuring Canary SLIs Without Letting Numbers Mislead
 
-Một tín hiệu thích hợp thường gắn với **hành trình người dùng đủ điều kiện**, không chỉ request HTTP 200.
+An appropriate signal ties to **eligible user journeys**, not merely HTTP 200 responses.
 
-| Chỉ số | Giá trị khi triage | Nguy cơ diễn giải sai |
+| Metric | Triage Value | Misinterpretation Risk |
 |---|---|---|
-| **Business success rate** | Đơn/checkout hợp lệ thành công và đúng trạng thái | Một giao dịch bị retry có thể bị đếm nhiều lần |
-| **HTTP 5xx/429** | Nhận diện lỗi hạ tầng/rate limit | HTTP 200 có thể chứa business error |
-| **Latency p95/p99** | Nhận diện đuôi chậm của bản mới | Mẫu nhỏ và histogram khác buckets gây sai |
-| **Request/eligible count** | Biết cỡ mẫu và hiệu quả routing | Không traffic không phải là 100% thành công |
-| **Error rate by version/region/tenant** | Tìm cohort bị ảnh hưởng | Mất nhãn hoặc tăng cardinality khiến telemetry thiếu |
-| **Dependency saturation** | Phân biệt B lỗi trực tiếp và B làm quá tải bên ngoài | Provider cũng có thể suy giảm độc lập |
-| **Invalid state/duplicates** | Phát hiện thiệt hại dữ liệu không hiện trên HTTP | Cần nguồn tính đúng và đối soát |
-| **Queue lag, DLQ, retry volume** | Bắt lỗi bất đồng bộ sau khi ngừng routing | Không nên gộp một message thành nhiều sự kiện độc lập |
-| **Client/synthetic checks** | Phát hiện lỗi trước gateway hoặc khi mất request | Synthetic chưa đủ đại diện mọi hành trình |
+| **Business success rate** | Eligible orders/checkouts succeeding with accurate state | One retried transaction may count multiple times |
+| **HTTP 5xx/429** | Spots infrastructure/rate-limit errors | HTTP 200 can mask business errors |
+| **Latency p95/p99** | Spots tail slowness in new version | Small samples and differing histogram buckets skew comparisons |
+| **Request/eligible count** | Shows sample size and routing effectiveness | Zero traffic is not 100% success |
+| **Error rate by version/region/tenant** | Pinpoints affected cohort | Missing labels or cardinality caps cause gaps |
+| **Dependency saturation** | Separates B failing directly from B overloading downstream | Providers can also degrade independently |
+| **Invalid states/duplicates** | Catches data damage invisible in HTTP | Requires correctness source and reconciliation |
+| **Queue lag, DLQ, retry volume** | Catches async failures after routing stops | Avoid counting one message as multiple independent events |
+| **Client/synthetic checks** | Catches pre-gateway failures or dropped requests | Synthetics may not cover every journey |
 
-### 6.1. Tại sao mẫu số quan trọng?
+### 6.1. Why Denominators Matter
 
-Ví dụ trong 5 phút, B xử lý 400 giao dịch đủ điều kiện, trong đó 36 lỗi: tỷ lệ lỗi B = 36/400 = **9%**. A xử lý 7.600 giao dịch, có 30 lỗi: tỷ lệ lỗi A = 30/7.600 ≈ **0,395%**. Đây là tương phản đáng xem nhưng vẫn cần kiểm tra phân đoạn, định nghĩa “giao dịch”, retry, và độ mới telemetry.
+Example over 5 minutes: B processes 400 eligible transactions with 36 errors: B error rate = 36/400 = **9%**. A processes 7,600 transactions with 30 errors: A error rate = 30/7,600 ≈ **0.395%**. That contrast is notable, yet still check segments, “transaction” definitions, retries, and telemetry freshness.
 
-Nếu sau shift B chỉ nhận 2 giao dịch và đều thành công, tỷ lệ thành công 100% từ mẫu 2 **không chứng minh bản B đã được sửa**. Khi B nhận 0 request, tỷ lệ phải được hiển thị **không có mẫu**, không được tự điền 100%.
+If post-shift B receives only 2 transactions and both succeed, a 100% success rate on 2 samples **does not prove B is fixed**. When B gets 0 requests, display **no sample**, never auto-fill 100%.
 
-### 6.2. Canary error không phải toàn bộ incident impact
+### 6.2. Canary Errors Are Not Total Incident Impact
 
-Số lỗi của B có thể giảm về 0 vì traffic đã được chuyển khỏi B. Khi đó cần đo **tổng good events của người dùng**, lỗi ở A, lượng traffic toàn hệ thống và kênh client/support. Một tổng quan đúng là: **“Đã ngừng exposure mới tới B và luồng người dùng đã phục hồi/hoặc chưa ở các phân đoạn X/Y”**, chứ không phải “B hết bug”.
+B’s error count can drop to 0 because traffic moved off B. Measure **total user good events**, errors in A, overall system traffic, and client/support channels. An accurate summary reads: **“Stopped new exposure to B and user flows recovered/or not in segments X/Y”**, not “B has no more bugs.”
 
-### 6.3. Có nên dùng SLO/error budget để quyết định?
+### 6.3. Should SLO/Error Budget Drive the Decision?
 
-SLO và error budget giúp xem mức độ tin cậy dài hạn và chính sách phát hành. Nhưng một canary làm sai dữ liệu trong 20 giao dịch vẫn có thể cần dừng khẩn dù SLO 30 ngày còn đạt. Ngược lại, SLO 30 ngày vẫn thấp do incident trước **không chứng minh** canary hiện tại đang gây lỗi. Quyết định cần dựa trên **tác động hiện tại, rủi ro và guardrail theo nhóm**.
+SLOs and error budgets guide long-term reliability and release policy. Yet a canary corrupting data in 20 transactions can still require immediate halt even with ample 30-day error budget. Conversely, a low 30-day SLO from a past incident **does not prove** today’s canary is failing. Decide on **current impact, risk, and cohort guardrails**.
 
-## 7. Cách xác định cohort và phép gán canary thực tế
+## 7. Identifying Cohorts and Actual Canary Assignment
 
-Có nhiều cách chọn canary:
+Canaries are selected in many ways:
 
-| Cơ chế | Đơn vị gán | Điều dễ bị hiểu nhầm |
+| Mechanism | Assignment Unit | Common Misunderstanding |
 |---|---|---|
-| **Weighted random routing** | Request hoặc kết nối | 5% weight không đảm bảo đúng 5% users |
-| **Sticky cookie/session** | Session hoặc user | Người dùng đã vào B có thể tiếp tục ở B sau weight=0 |
-| **Consistent hashing** | User ID, tenant ID hoặc key | Đổi weights/nodes có thể đổi tập keys không đều |
-| **Header-based routing** | Request có header hoặc client version | Client vẫn gửi header canary dù global weight=0 |
-| **Tenant allowlist** | Tenant được chỉ định | Tỷ lệ traffic của tenant có thể vượt rất xa tỷ lệ tenants |
-| **Feature-flag percentage** | Bucket theo hashed identity, đôi khi không có identity | 10% users không bằng 10% requests, quy tắc ưu tiên khác |
-| **Regional canary** | Toàn vùng/zone/cluster | Load profile và phụ thuộc có thể khác stable |
-| **Mobile app release** | Thiết bị/người dùng cập nhật | Không thể ép toàn bộ thiết bị rollback binary ngay |
-| **Async worker canary** | Consumer shard, job queue, task assignment | Đổi HTTP route không dừng worker đang xử lý |
+| **Weighted random routing** | Request or connection | 5% weight does not guarantee 5% of users |
+| **Sticky cookie/session** | Session or user | Users already on B may stay on B after weight=0 |
+| **Consistent hashing** | User ID, tenant ID, or key | Changing weights/nodes can shift keys unevenly |
+| **Header-based routing** | Requests with header or client version | Clients keep sending canary headers despite global weight=0 |
+| **Tenant allowlist** | Designated tenants | Tenant traffic share can vastly exceed tenant count share |
+| **Feature-flag percentage** | Bucket by hashed identity, sometimes unauthenticated | 10% users != 10% requests; rule precedence differs |
+| **Regional canary** | Whole region/zone/cluster | Load profile and dependencies may differ from stable |
+| **Mobile app release** | Updating devices/users | Cannot force-roll back client binaries across devices immediately |
+| **Async worker canary** | Consumer shard, job queue, task assignment | Changing HTTP routes does not stop running workers |
 
-### 7.1. Một user có thể thấy cả B lẫn A
+### 7.1. One User Can Hit Both B and A
 
-Nếu routing mỗi request, cùng một người dùng có thể:
-- Đăng nhập qua A.
-- Bắt đầu checkout qua B.
-- Xem kết quả qua A.
+With per-request routing, the same user may:
+- Log in via A.
+- Start checkout via B.
+- View results via A.
 
-Nếu A không đọc được state B ghi, việc chuyển khỏi B có thể **tăng lỗi sau khi shift**. Có thể cần giữ affinity tới khi giao dịch kết thúc, đưa ra đường tương thích hoặc tạm ngừng flow ghi mới để tránh dữ liệu sai.
+If A cannot read state written by B, shifting off B can **increase errors post-shift**. You may need affinity until transaction completion, a compatibility path, or pausing new writes to prevent data corruption.
 
-### 7.2. Đếm user, request và transaction riêng
+### 7.2. Count Users, Requests, and Transactions Separately
 
-Ví dụ canary là **5% users** nhưng nhóm ấy có tần suất giao dịch gấp ba nhóm còn lại. Nếu 5% users tạo 15% tổng giao dịch, số yêu cầu ảnh hưởng nhiều hơn “5%”. Ngoài ra retries có thể làm request count tăng khi lỗi, gây bias. Phân tích cần chỉ rõ **mẫu số nào được dùng**.
+Suppose the canary holds **5% of users** who transact three times as often as others. If 5% of users drive 15% of transactions, impact hits far more than “5%.” Moreover, retries inflate request counts during failures, adding bias. State clearly **which denominator is used**.
 
-### 7.3. Thu hẹp tập thử nghiệm không phải đổi ngẫu nhiên giữa incident
+### 7.3. Narrowing an Experiment Is Not Randomly Rotating Victims Mid-Incident
 
-Nếu điều kiện cho phép giữ kiểm chứng, nên chọn cohort được xác định rõ, có đủ quyền/đồng ý nếu thích hợp và có telemetry. Không tùy tiện di chuyển lỗi từ nhóm này sang nhóm khác để “cho đều”. Với lỗi an toàn/dữ liệu, **không duy trì thử nghiệm trên khách hàng bị ảnh hưởng** chỉ để tăng mẫu.
+If conditions justify keeping validation active, pick a clearly defined cohort with proper consent/authority and telemetry. Never shuffle bugs from group to group to “even things out.” For safety/data bugs, **do not keep customer experiments running** just for extra samples.
 
-## 8. Quyết định: pause, reduce, route-off hay rollback?
+## 8. Deciding: Pause, Reduce, Route-Off, or Rollback?
 
-Một chuỗi câu hỏi hữu ích:
+A useful sequence of questions:
 
-1. **Bản B có đang tiếp tục được promotion?** Nếu có và an toàn, chặn mở rộng ngay theo runbook.
-2. **Người dùng đã nhận B còn chịu lỗi?** Nếu có, pause chưa đủ; cần điều chỉnh exposure/mitigation.
-3. **Chuyển request mới về A có an toàn với dữ liệu và hợp đồng hiện tại?** Nếu chưa biết, gọi Data Owner và kiểm tra.
-4. **A có đủ năng lực nhận tải của B không?** Đánh giá capacity và phụ thuộc.
-5. **Có phiên/tác vụ không thể chuyển ngay?** Đặt safe drain/checkpoint và chính sách degraded.
-6. **Có thể tắt riêng feature lỗi thay vì đổi toàn traffic?** Nếu an toàn, cân nhắc scoped flag-off.
-7. **Nếu shift thất bại thì làm gì?** Phương án dừng, fallback, quan sát.
-8. **Ai quyết định và kiểm chứng?** IC điều phối, owner hành động được phép, người xác nhận dữ liệu.
+1. **Is B still actively promoting?** If yes and safe, stop expansion immediately per runbook.
+2. **Are already-exposed users still failing?** If yes, pausing is insufficient; adjust exposure/mitigation.
+3. **Is shifting new requests back to A safe for current data and contracts?** If unknown, engage Data Owner and verify.
+4. **Does A have capacity to absorb B’s load?** Assess capacity and dependencies.
+5. **Are sessions/jobs unable to switch immediately?** Set safe drain/checkpoints and degraded policies.
+6. **Can just the faulty feature toggle off instead of shifting all traffic?** If safe, consider scoped flag-off.
+7. **If the shift fails, what next?** Stop rules, fallbacks, observation.
+8. **Who decides and verifies?** IC coordinates, authorized owner acts, data verifier confirms.
 
-### 8.1. Tình huống thường ưu tiên route-off nhanh
+### 8.1. Scenarios Favoring Fast Route-Off
 
-- B đang gây 5xx/latency rõ, A đủ capacity, không đổi schema/data/event, route-off được diễn tập.
-- B đang gọi provider quá nhiều vì retry bug, giảm traffic tới B giúp bảo vệ phụ thuộc và các luồng khác.
-- Canary là tính năng phụ có đường tắt được kiểm chứng và không có side effect dữ liệu không đảo được.
+- B causes clear 5xx/latency, A has capacity, zero schema/data/event change, and route-off is drilled.
+- B hammers a provider via a retry bug; cutting traffic to B protects shared dependencies and other flows.
+- Canary is a secondary feature with a tested kill switch and zero irreversible data side effects.
 
-### 8.2. Khi không được shift mù
+### 8.2. When You Must Not Blindly Shift
 
-- A không hiểu dữ liệu B đã ghi.
-- B đã tạo session/transaction không thể tiếp tục trên A.
-- A hoặc vùng đích không đủ capacity.
-- Có rủi ro hai writer, split-brain hoặc cross-region replication lag.
-- Routing change có thể làm suy giảm thêm vùng đang khỏe.
-- Đang có migration/backfill và đường đọc/ghi không tương thích.
-- Không có telemetry để xác minh hiệu quả trong khi nguy cơ dữ liệu cao.
+- A cannot interpret data written by B.
+- B created sessions/transactions that cannot continue on A.
+- A or target region lacks capacity.
+- Risk of dual writers, split-brain, or cross-region replication lag.
+- Routing shift could degrade a currently healthy region.
+- Active migration/backfill with incompatible read/write paths.
+- Zero telemetry to verify outcomes while data risk is high.
 
-Trong các tình huống này, có thể dùng **flag-off an toàn, read-only, load shedding, compatibility patch hoặc drain tới checkpoint**; không phải lựa chọn duy nhất là chờ root cause đầy đủ.
+In these cases, use **safe flag-off, read-only, load shedding, compatibility patches, or drain to checkpoint**; waiting for full root cause is not the only option.
 
-## 9. Toán đơn giản của traffic weights và giới hạn suy luận
+## 9. Simple Traffic-Weight Math and Inference Limits
 
-Giả sử 20.000 request/phút đang tới một gateway, cấu hình 5% traffic tới B và 95% tới A. Nếu router cân đều theo request và tải ổn định:
+Suppose 20,000 requests/min hit a gateway configured for 5% to B and 95% to A. Under uniform per-request balancing and steady load:
 
 \[
-R_B = 20\,000 \times 0{,}05 = 1\,000\ \text{request/phút}
+R_B = 20\,000 \times 0.05 = 1\,000\ \text{requests/min}
 \]
 
 \[
-R_A = 20\,000 \times 0{,}95 = 19\,000\ \text{request/phút}
+R_A = 20\,000 \times 0.95 = 19\,000\ \text{requests/min}
 \]
 
-Khi weight B về 0, về mặt lý thuyết A có thể phải nhận thêm 1.000 request/phút, tăng từ 19.000 lên 20.000 (**xấp xỉ 5,26% so với tải cũ của A**).
+When B weight drops to 0, theoretically A absorbs 1,000 extra requests/min, climbing from 19,000 to 20,000 (**roughly +5.26% over A’s prior load**).
 
-Nhưng thực tế có thể khác do:
-- Session affinity và long-lived connections.
-- Request retry/redirect và upstream cache.
-- B xử lý request dài hơn và làm tích tụ hàng đợi.
-- Router gán theo connection, user hoặc shard thay vì request.
-- Traffic có tính chu kỳ; A và B không cùng capacity.
-- Hệ thống phía sau có giới hạn connection, rate hoặc quota.
-- Một số request fail ở ingress không tới cả A lẫn B.
+Reality can diverge due to:
+- Session affinity and long-lived connections.
+- Request retries/redirects and upstream caches.
+- B handling requests slower and queuing backlog.
+- Routers pinning by connection, user, or shard rather than request.
+- Cyclical traffic; A and B having unequal capacity.
+- Downstream connection, rate, or quota caps.
+- Requests failing at ingress before reaching either A or B.
 
-**Weight là ý định điều khiển**, không phải số lượng request đã tiếp xúc chính xác.
+**Weight is control intent**, not exact exposed request count.
 
-### 9.1. Ví dụ canary 2% vẫn làm DB quá tải
+### 9.1. Example: A 2% Canary Still Overloads the DB
 
-Nếu mỗi request B tạo 4 lần gọi DB do retry, còn A chỉ tạo 1, traffic B = 2% có thể đóng góp phần tải DB cao hơn 2%. Với 10.000 giao dịch/phút:
+If each request to B makes 4 DB calls due to retries while A makes 1, 2% traffic to B drives a disproportionate DB share. At 10,000 transactions/min:
 
 \[
-Q_{\text{DB}} \approx 9\,800 \times 1 + 200 \times 4 = 10\,600\ \text{DB calls/phút}.
+Q_{\text{DB}} \approx 9\,800 \times 1 + 200 \times 4 = 10\,600\ \text{DB calls/min}.
 \]
 
-Nếu không có retry của B, mức tương ứng là 10.000 calls/phút. Canary chỉ 2% nhưng làm tăng **6% tổng lượt gọi DB** trong giả định này. Ở gần điểm bão hòa, mức tăng đó có thể gây hiệu ứng phi tuyến. Không suy ra chính xác số cuộc gọi từ trọng số nếu chưa có trace/metrics.
+Without B’s retries, baseline is 10,000 calls/min. A mere 2% canary increases **total DB calls by 6%** here. Near saturation, that jump triggers nonlinear collapse. Never deduce exact call counts from weights without traces/metrics.
 
-### 9.2. Bảng capacity trước khi shift
+### 9.2. Pre-Shift Capacity Table
 
-| Thành phần | Cần xác minh | Nếu không đạt |
+| Component | Must Verify | If Unmet |
 |---|---|---|
-| **Stable pool A** | RPS đã dùng, headroom, CPU/memory/thread/pod, warm-up | Scale/warm-up có kiểm soát hoặc giảm tải |
-| **Gateway/mesh** | Weight/generation, health target, drain, connection limits | Không shift 100% trong một bước chưa được thử |
-| **Database** | Active/waiting connections, IOPS, queries, replica lag | Giới hạn concurrency/traffic, ưu tiên luồng trọng yếu |
-| **Provider bên ngoài** | Quota/rate, latency, retry budgets | Load shed, backoff, fallback theo hợp đồng |
-| **Queue/worker** | Consumer lag, in-flight tasks, DLQ và format | Drain/checkpoint/adapter trước chuyển job |
-| **Region đích** | Routing, session locality, RPO/replication, writer fencing | Không chuyển ghi thiếu nhất quán |
-| **Telemetry** | Sample, traffic và SLI theo phiên bản/tenant/region | Giữ giới hạn và thiết lập đo trước khi mở rộng |
+| **Stable pool A** | Current RPS, headroom, CPU/memory/threads/pods, warm-up | Controlled scale/warm-up or load shedding |
+| **Gateway/mesh** | Weight/generation, healthy targets, drain, connection limits | Never shift 100% in an untested jump |
+| **Database** | Active/waiting connections, IOPS, queries, replica lag | Cap concurrency/traffic; prioritize core flows |
+| **External provider** | Quota/rate, latency, retry budgets | Load shed, backoff, contractual fallbacks |
+| **Queue/workers** | Consumer lag, in-flight tasks, DLQ, and formats | Drain/checkpoint/adapter before moving jobs |
+| **Target region** | Routing, session locality, RPO/replication, writer fencing | Do not shift writes without consistency |
+| **Telemetry** | Samples, traffic, and SLIs by version/tenant/region | Keep bounds and restore visibility before expanding |
 
-Một thao tác route-off được kiểm tra tốt nên có **dự báo chiều thay đổi của tải** và **stop condition** nếu A hoặc phụ thuộc suy giảm.
+A well-vetted route-off carries a **load-shift forecast** and **stop condition** if A or dependencies degrade.
 
-## 10. Sticky sessions, kết nối dài và drain an toàn
+## 10. Sticky Sessions, Long-Lived Connections, and Safe Draining
 
-Chuyển weight B về 0 thường chỉ ảnh hưởng **phép chọn đích mới**. Những luồng sau có thể tiếp tục trên B:
+Setting B’s weight to 0 typically affects only **new target selection**. These flows can stick to B:
 
-- TCP/gRPC/WebSocket connection giữ lâu.
-- HTTP keep-alive connection đã thiết lập theo backend.
-- Session cookie pin tới B.
-- Request dài, upload/download, streaming response.
-- Transaction đang giữa nhiều bước.
-- In-flight background job/worker đã lấy task.
-- Client SDK cache kết quả flag assignment.
+- Long-lived TCP/gRPC/WebSocket connections.
+- Backend-pinned HTTP keep-alive connections.
+- Session cookies pinned to B.
+- Long requests, uploads/downloads, streaming responses.
+- Mid-flight multi-step transactions.
+- In-flight background jobs/workers already holding tasks.
+- Client SDKs caching flag assignments.
 
-### 10.1. Ba trạng thái cần phân biệt
+### 10.1. Three States to Distinguish
 
-- **No new assignments:** không thêm request/session/job mới tới B.
-- **Draining:** chờ hoặc chuyển những công việc đã vào B theo quy tắc an toàn.
-- **Quiescent:** không còn tác vụ cần phục vụ ở B trong phạm vi xác minh.
+- **No new assignments:** zero new requests/sessions/jobs routed to B.
+- **Draining:** letting already-assigned work finish or transition under safe rules.
+- **Quiescent:** zero remaining active work on B within verified scope.
 
-Nếu B không nhận request mới nhưng còn 17 WebSocket sessions, không được công bố “0 người dùng còn ở B”. Cần tiêu chí tính cả connection và application-level work, không chỉ request counter.
+If B receives no new requests yet holds 17 WebSocket sessions, never claim “0 users remain on B.” Measure connections and application-level work, not just request counters.
 
-### 10.2. Nguyên tắc drain
+### 10.2. Draining Principles
 
-1. Ngừng tạo assignment mới.
-2. Đếm in-flight requests, sessions, jobs theo phiên bản, không chỉ số Pod.
-3. Chọn thời hạn drain theo service contract và nguy cơ tác động.
-4. Với request idempotent, có thể retry theo chính sách.
-5. Với giao dịch có side effect, **không retry mù** khi chưa biết đã commit.
-6. Nếu drain không kết thúc, người có quyền đánh giá stop/compensate/fallback.
-7. Sau khi B không còn nhận việc mới, tiếp tục kiểm tra dữ liệu và downstream.
+1. Stop creating new assignments.
+2. Count in-flight requests, sessions, and jobs by version—not just Pod counts.
+3. Choose drain timeouts matching service contracts and harm risk.
+4. For idempotent requests, retry per policy.
+5. For transactions with side effects, **never blindly retry** without knowing commit state.
+6. If draining stalls, authorized owners evaluate stop/compensate/fallback.
+7. Once B takes zero new work, keep inspecting data and downstream systems.
 
-### 10.3. Session affinity và backend compatibility
+### 10.3. Session Affinity and Backend Compatibility
 
-Nếu A không hiểu session B, hủy affinity để ép về A có thể làm user đăng xuất, mất giỏ hàng hoặc xử lý sai thanh toán. Có thể cần:
-- Compatible session decoder.
-- Sticky session ngắn có kiểm soát cho phiên cũ đến mốc an toàn.
-- Cơ chế chuyển session được thử.
-- Tạm vô hiệu hóa ghi mới/checkout ở luồng rủi ro.
-- Hướng dẫn người dùng có xác nhận nghiệp vụ.
+If A cannot read B’s sessions, breaking affinity to force users to A can log users out, wipe carts, or mishandle payments. You may need:
+- Compatible session decoders.
+- Brief, controlled sticky sessions for old sessions until safe checkpoints.
+- Tested session migration paths.
+- Temporarily disabling new writes/checkouts on risky paths.
+- Business-approved user guidance.
 
-Không giữ phiên trên B vô hạn nếu chính phiên đó đang làm sai dữ liệu; Data Owner và technical lead phải cân bằng rủi ro.
+Do not hold sessions on B indefinitely if those sessions corrupt data; Data Owner and technical lead must balance the risks.
 
-## 11. Feature flags: thu hẹp cohort không chỉ đổi percentage
+## 11. Feature Flags: Narrowing Cohorts Goes Beyond Percentage Sliders
 
-Một rule phổ biến có thể có nhiều tầng:
+A common rule set has multiple layers:
 
 ~~~text
 flag: checkout-new-flow
@@ -331,47 +331,48 @@ percentage rollout: 10% of remaining eligible identities
 fallback on SDK failure: false
 ~~~
 
-Nếu giảm percentage từ 10% về 0%, **tenant-T và internal allowlist vẫn nhận true**, nếu thứ tự trên là quy tắc thực. Để rút canary, phải hiểu **evaluation precedence** của nền tảng đang dùng và các nhánh fallback.
+Lowering percentage from 10% to 0% **still evaluates true for tenant-T and the internal allowlist** under this order. To exit a canary, understand your platform’s **evaluation precedence** and fallback branches.
 
-### 11.1. Rủi ro thay đổi cohort trong lúc giao dịch chạy
+### 11.1. Risks of Changing Cohorts Mid-Transaction
 
-Tắt flag giữa quy trình có thể:
-- Khiến bước đầu do B tạo, bước cuối do A xử lý.
-- Thay logic tính tiền hoặc thuế giữa checkout.
-- Bỏ một field mới mà giao dịch đã cần.
-- Thay endpoint/provider khi giao dịch chưa có kết quả.
-- Đổi trạng thái retry nhưng client đã gửi yêu cầu.
+Toggling a flag mid-flow can:
+- Run step one on B and the final step on A.
+- Shift pricing or tax logic mid-checkout.
+- Drop a newly required field mid-transaction.
+- Switch endpoints/providers before results return.
+- Alter retry state after a client already sent a request.
 
-Cần thiết kế **assignment boundary**: cố định version theo transaction khi cần, hoặc có đường chuyển tương thích. Với tình huống đang làm sai dữ liệu, phải ưu tiên chặn side effect và có kế hoạch xử lý giao dịch chưa rõ.
+Design an **assignment boundary**: pin version per transaction when needed, or build compatible transitions. When active flows corrupt data, prioritize blocking side effects and managing unclear transactions.
 
-### 11.2. SDK cache và nhóm không online
+### 11.2. SDK Caches and Offline Cohorts
 
-Flag-off control plane không đảm bảo mọi mobile/offline SDK nhận ngay. Có thể cần server-side enforcement, compatibility fallback hoặc giới hạn API để bảo vệ người dùng chưa đồng bộ; các biện pháp đó cũng phải được kiểm tra quyền, nghiệp vụ và dữ liệu.
+Control-plane flag-off does not guarantee immediate pickup by mobile/offline SDKs. You may need server-side enforcement, compatibility fallbacks, or API gating to protect unsynced clients; verify authority, business logic, and data safety for those too.
 
-### 11.3. Kiểm chứng cohort theo ba tập
+### 11.3. Verify Cohorts Across Three Sets
 
-- **Declared:** rule/targeting nhắm ai theo control plane.
-- **Evaluated:** SDK/runtime thực trả true cho ai và revision nào.
-- **Exposed:** request/giao dịch nào thật sự chạy nhánh mới.
+- **Declared:** whom rules/targeting aim at in the control plane.
+- **Evaluated:** whom SDKs/runtimes actually return true for, and at which revision.
+- **Exposed:** which requests/transactions truly execute the new branch.
 
-Không dùng số lượng người có flag true làm proxy tuyệt đối cho số giao dịch bị tác động, hoặc ngược lại.
-## 12. Traffic shifting tại ingress, load balancer và service mesh
+Never use count of users with flag true as a one-to-one proxy for affected transactions, or vice versa.
 
-Với canary được thực hiện bằng routing, một thao tác thường là **thay đổi tỷ trọng** từ B về A. Tuy nhiên, lớp đặt rule và cơ chế gán request quyết định tác dụng thực.
+## 12. Traffic Shifting at Ingress, Load Balancers, and Service Mesh
 
-| Lớp routing | Điều cần xác minh | Rủi ro đặc trưng |
+For routing-based canaries, a common step is **shifting weights** from B back to A. Yet the rule layer and assignment mechanism govern real outcomes.
+
+| Routing Layer | What to Verify | Typical Risk |
 |---|---|---|
-| **Ingress / API gateway** | Route precedence, header/cookie matcher, target group, weight, reload generation | Route ưu tiên cao vẫn gửi request vào B |
-| **L7 service mesh** | VirtualService/route rule, subset labels, service discovery, sidecar config | Proxy chưa đồng bộ hoặc subset stable thiếu endpoint |
-| **L4 load balancer** | Connection-level allocation, draining timeout, persistent connection | Weight 0 nhưng kết nối cũ còn tới B |
-| **DNS weighted routing** | TTL, resolver caches, khu vực, health target | Không thể đảm bảo chuyển ngay mọi client |
-| **Application-level router** | Experiment assignment, session key, tenant rules | Cookie/DB assignment giữ user trên B |
-| **Regional traffic manager** | Health/priority, latency routing, replication, capacity | Vùng đích nghẽn hoặc dữ liệu chưa đồng bộ |
-| **Serverless alias** | Alias weights, phiên bản active, async invocation semantics | Invocation đang chạy/queue vẫn dùng version trước |
+| **Ingress / API gateway** | Route precedence, header/cookie matchers, target groups, weights, reload generation | Higher-priority route still sends requests to B |
+| **L7 service mesh** | VirtualService/route rules, subset labels, service discovery, sidecar config | Unsynced proxies or missing endpoints in stable subset |
+| **L4 load balancer** | Connection-level split, drain timeouts, persistent connections | Weight 0 yet existing connections stay on B |
+| **DNS weighted routing** | TTL, resolver caches, regions, health targets | Cannot guarantee immediate cutover across all clients |
+| **Application-level router** | Experiment assignment, session keys, tenant rules | Cookie/DB assignments pin users to B |
+| **Regional traffic manager** | Health/priority, latency routing, replication, capacity | Target region saturates or lacks synced data |
+| **Serverless alias** | Alias weights, active versions, async invocation semantics | Queued/running invocations still execute prior version |
 
-### 12.1. Đừng áp dụng một công thức shift cho mọi nền tảng
+### 12.1. Do Not Apply One Shift Recipe to Every Platform
 
-Một ví dụ cấu hình cân trọng số có thể là:
+An illustrative weight configuration might look like:
 
 ~~~yaml
 # Pseudo-configuration: illustrative only, NOT a production resource.
@@ -391,271 +392,271 @@ routing:
     - verify_business_success
 ~~~
 
-Đây là **mẫu mô tả**, không phải YAML có thể áp vào Kubernetes, service mesh hoặc cloud thật. Một route với weight 0 vẫn có thể bị rule khác ưu tiên (header match, cookie, failover), hoặc control plane chưa phân phối tới proxy. Cần xác nhận cấu hình effective theo từng gateway/proxy và request metrics thật.
+This is a **descriptive template**, not valid YAML for Kubernetes, service meshes, or live clouds. Even at weight 0, a higher-priority rule (header match, cookie, failover) may still match, or the control plane may not have pushed config to proxies. Confirm effective config on gateways/proxies and real request metrics.
 
-### 12.2. Ví dụ tình huống route chồng lấn
+### 12.2. Overlapping Route Example
 
 ~~~text
 Rule 1: if X-Canary-User=true -> backend B
 Rule 2: otherwise weighted: A=100%, B=0%
 ~~~
 
-Dù Rule 2 đặt B=0%, những request có header canary vẫn vào B vì Rule 1 được xét trước. Đội phải kiểm tra **priority, matcher và cohort**, không chỉ weight. Không gỡ một rule auth hoặc policy khác không liên quan chỉ để “cho chắc”.
+Even with Rule 2 setting B=0%, requests carrying the canary header still hit B because Rule 1 matches first. Check **priority, matchers, and cohorts**, not just weights. Do not strip unrelated auth or policy rules “just to be safe.”
 
-### 12.3. Kết nối không tự chấm dứt
+### 12.3. Connections Do Not Close Automatically
 
-Có thể sử dụng graceful drain và quan sát active connections. Nếu backend phục vụ streaming hoặc WebSocket, cần một phương án handoff hoặc timeout phù hợp. **Đóng kết nối cưỡng bức** có thể làm hỏng công việc dài, khiến client gửi lại giao dịch đã commit; không thực hiện bừa chỉ vì metric của B chưa về 0.
+Use graceful draining and monitor active connections. For streaming or WebSocket backends, apply clean handoffs or timeouts. **Forcibly severing connections** can break long operations and provoke client retries of already-committed transactions; never do it rashly just because B’s metrics have not hit 0.
 
-## 13. Khi canary được triển khai bằng versioned deployments
+## 13. When the Canary Uses Versioned Deployments
 
-Trong progressive delivery, release controller có thể tự thực hiện:
-1. Cập nhật một tỷ lệ replica.
-2. Chạy analysis theo metric.
-3. Promotion theo stage hoặc target.
-4. Tạo hoặc điều chỉnh route tới Pod mới.
-5. Rollback khi guardrail lỗi.
+In progressive delivery, a release controller may automatically:
+1. Update a fraction of replicas.
+2. Run metric analysis.
+3. Promote by stage or target.
+4. Create or adjust routes to new Pods.
+5. Roll back on guardrail failure.
 
-Khi incident xảy ra, có thể cần giữ **hai loại trạng thái**:
+Mid-incident, track **both sets of states**:
 
-| Trạng thái | Điều xác nhận |
+| State | What to Confirm |
 |---|---|
-| **Deployment/release state** | Controller đang paused, degraded, aborted hay rolling back |
-| **Runtime image state** | Image digest nào đang chạy và nhận request ở từng Pod |
-| **Routing state** | Đường nào gửi request tới B; weight thực |
-| **Traffic received** | Số request hợp lệ thực tới A/B theo thời gian |
-| **Background execution** | Những worker B/cron nào vẫn thực hiện job |
-| **Data state** | B đã ghi định dạng/schema/message khác A chưa |
+| **Deployment/release state** | Controller is paused, degraded, aborted, or rolling back |
+| **Runtime image state** | Which image digest runs and receives requests on each Pod |
+| **Routing state** | Which rules send requests to B; actual weights |
+| **Traffic received** | Real eligible requests hitting A/B over time |
+| **Background execution** | Which B workers/crons still run jobs |
+| **Data state** | Did B write formats/schemas/messages differing from A? |
 
-Một controller báo **rollout aborted** không phải bằng chứng image B biến mất hoàn toàn hoặc dữ liệu đã được đảo ngược. Đôi khi Pod B vẫn còn để drain; đôi khi controller chỉ ngừng bước kế tiếp.
+A controller reporting **rollout aborted** does not prove image B vanished or data reversed. Sometimes B Pods linger to drain; sometimes the controller merely halted the next stage.
 
-### 13.1. Giữ bằng chứng nhưng không tiếp tục làm hại
+### 13.1. Keep Evidence Without Continuing Harm
 
-Nếu cần phân tích root cause sau khi traffic đã rút khỏi B, có thể giữ snapshot log, trace, artifact ID, config revision và trạng thái runtime được phép. Không giữ một canary có khả năng gây mất tiền/dữ liệu **đang phục vụ khách hàng** chỉ để thu thêm log. Có thể tái hiện trong môi trường cô lập sau khi bảo vệ người dùng.
+If root-cause analysis requires evidence after pulling traffic from B, preserve allowed log snapshots, traces, artifact IDs, config revisions, and runtime state. Never keep a canary that risks losing funds/data **serving live customers** just to gather more logs. Reproduce in an isolated environment after protecting users.
 
-### 13.2. Tính không nguyên tử của một lần giảm canary
+### 13.2. Non-Atomicity of Canary Reduction
 
-Nếu traffic weight, số replica và flag targeting được thay cùng lúc, có thể xuất hiện khoảng thời gian:
-- Route đã chỉ vào A nhưng A chưa warm-up.
-- Pod B đã giảm replica nhưng sticky sessions vẫn chỉ tới B.
-- Flag đã tắt ở server nhưng client cache vẫn bật.
-- Một phần proxy nhận rule mới, phần khác chưa.
+If traffic weights, replica counts, and flag targeting shift simultaneously, transient states arise:
+- Routes point to A before A warms up.
+- B Pods scale down while sticky sessions still point to B.
+- Server flags turn off while client caches stay on.
+- Some proxies load new rules while others lag.
 
-Trước thao tác cần thứ tự an toàn: **đảm bảo capacity và compatibility đích → ngăn assignment mới → drain → giảm replica khi thực sự không còn cần**. Thứ tự có thể khác theo nền tảng và trạng thái lỗi, nhưng phải được lựa chọn có chủ đích.
+Sequence safely: **confirm target capacity & compatibility → halt new assignments → drain → scale down replicas only when truly unneeded**. Exact order varies by platform and failure mode, yet must be chosen intentionally.
 
-## 14. Khi canary là bản mobile/client hoặc thử nghiệm phía trình duyệt
+## 14. When the Canary Is a Mobile/Client App or Browser Experiment
 
-Không phải canary nào cũng nằm ở backend. Một lỗi ở mobile app canary có thể đã phát hành tới thiết bị và **không thể từ xa gỡ cài đặt binary**.
+Not every canary lives on the backend. A buggy mobile app canary already shipped to devices **cannot be remotely uninstalled**.
 
-### 14.1. Các đòn bẩy khả thi
+### 14.1. Available Levers
 
-- **Server-side feature disable:** tắt endpoint/nhánh có side effect theo cách tương thích và đã kiểm chứng.
-- **Remote config targeting:** giảm người được cấp quyền sử dụng tính năng, có xét cache/offline.
-- **Kill switch đã thiết kế:** vô hiệu hóa chức năng rủi ro, giữ khả năng giao dịch an toàn.
-- **API compatibility layer:** xử lý request từ client cũ/mới mà không làm sai dữ liệu.
-- **Block/soft-gate flow cụ thể:** yêu cầu cập nhật hoặc tạm vô hiệu hóa chức năng chỉ khi có cơ sở và chính sách.
-- **App release/hotfix:** đẩy phiên bản sửa mới, nhưng thời điểm người dùng cập nhật không thể đảm bảo đồng loạt.
+- **Server-side feature disable:** disable side-effecting endpoints/branches safely and compatibly.
+- **Remote config targeting:** restrict who is entitled to use the feature, accounting for cache/offline states.
+- **Designed kill switch:** disable risky functionality while preserving safe transactions.
+- **API compatibility layer:** handle old/new client requests without corrupting data.
+- **Block/soft-gate specific flow:** require updates or temporarily disable functions only with clear policy grounds.
+- **App release/hotfix:** push a patched release, recognizing users will not update simultaneously.
 
-### 14.2. Giới hạn canary theo phân đoạn client
+### 14.2. Constraining Client-Segment Canaries
 
-Nếu SDK cache flag hoặc thiết bị offline:
-- Không tuyên bố “0 người dùng nhận tính năng B” ngay sau khi control plane báo off.
-- Kiểm tra client version, SDK revision, last update, feature fallback và API path.
-- Tách người dùng **chưa online** khỏi người đang hoạt động.
-- Có thể cần bảo vệ ở backend vì client không thể cập nhật kịp.
-- Nếu server từ chối request B, cần trả lỗi/thông báo an toàn để client không retry mãi.
+With cached SDK flags or offline devices:
+- Never claim “0 users on feature B” right after control-plane disable.
+- Inspect client versions, SDK revisions, last updates, feature fallbacks, and API paths.
+- Separate **offline** users from active ones.
+- Protect state on the backend since clients cannot update instantly.
+- If the server rejects B requests, return safe errors/messages so clients do not retry endlessly.
 
-### 14.3. Quyền riêng tư
+### 14.3. Privacy
 
-Cohort metrics có thể liên quan ID khách hàng, thiết bị và dữ liệu nhạy cảm. Không chuyển danh sách user IDs hoặc session tokens ra chat incident chỉ để xác minh routing. Dùng số liệu tổng hợp có phân quyền hoặc định danh kỹ thuật tối thiểu; giữ log theo retention/security policy.
+Cohort metrics can touch customer IDs, device IDs, and sensitive payloads. Never dump user ID lists or session tokens into incident chat just to verify routing. Use authorized aggregate metrics or minimal technical IDs, obeying retention and security policies.
 
-## 15. Bảo vệ dữ liệu trước khi trả lưu lượng về stable
+## 15. Protecting Data Before Returning Traffic to Stable
 
-Câu hỏi quan trọng: **“Phiên bản A có hiểu trạng thái B đã tạo không?”**
+Key question: **“Does version A understand the state created by B?”**
 
-| Loại thay đổi ở B | Rủi ro khi chuyển về A | Kiểm tra |
+| Change Type in B | Risk When Shifting Back to A | Check |
 |---|---|---|
-| **Enum/state mới** | A hiểu sai PAID/PENDING_REVIEW hoặc từ chối | Old-reader/new-data, state-machine test |
-| **Schema migration** | A query cột đã drop, không ghi được constraint mới | Effective schema, migration checkpoint, compatibility |
-| **Event schema mới** | Consumer A không đọc message B trong queue | Producer B → consumer A contract test |
-| **Cache/session mới** | A không parse, mất session hoặc đọc sai | Versioned cache test, selective invalidation |
-| **External payment** | Request timeout nhưng provider đã charge thành công | Idempotency key, authoritative ledger, reconciliation |
-| **Multi-writer state** | A/B cạnh tranh cập nhật record | Concurrency/locking, writer ownership, transaction boundaries |
-| **API/client mới** | Mobile client B gọi endpoint không có ở A | Contract/canary client test |
-| **Secret/IAM policy mới** | A dùng quyền hoặc credential cũ không còn hợp lệ | Service identity, permission test, secret version |
+| **New enum/state** | A misreads `PAID`/`PENDING_REVIEW` or rejects | Old-reader/new-data, state-machine tests |
+| **Schema migration** | A queries dropped columns or fails new constraints | Effective schema, migration checkpoints, compatibility |
+| **New event schema** | Consumer A fails reading B messages from queue | Producer B → consumer A contract tests |
+| **New cache/session** | A fails parsing, drops sessions, or misreads | Versioned cache tests, selective invalidation |
+| **External payments** | Request timed out while provider charged | Idempotency keys, authoritative ledger, reconciliation |
+| **Multi-writer state** | A/B race updating records | Concurrency/locking, writer ownership, transaction bounds |
+| **New API/client** | Mobile client B calls endpoints absent in A | Contract/canary client tests |
+| **New secret/IAM policy** | A uses obsolete permissions or credentials | Service identity, permission tests, secret versions |
 
-Một hệ thống có thể giữ **B runtime** nhưng tắt chức năng rủi ro và sửa tương thích trước khi rút hết traffic. Đó có thể là phương án tốt hơn rollback image ngay. Ngược lại, nếu A tương thích hoàn toàn, chuyển traffic về A thường ít rủi ro hơn viết hotfix vội.
+A system can keep **B running** with the risky feature toggled off while fixing compatibility before exiting traffic—often better than rushing an image rollback. Conversely, when A is fully compatible, shifting traffic back to A is usually lower risk than rushing a hotfix.
 
-### 15.1. Có nên “quay dữ liệu về trước canary”?
+### 15.1. Should You “Rewind Data to Pre-Canary”?
 
-Không tự khôi phục database từ backup chỉ để phục vụ rollback. Backup/PITR có thể làm mất giao dịch hợp lệ sau điểm khôi phục, lệch event/outbox và provider. Cần phân biệt **rollback code**, **revert flag/routing** với **restore dữ liệu**, và có thẩm quyền Data Owner/RPO/RTO phù hợp nếu phục hồi dữ liệu thực sự cần.
+Never restore a database from backup solely to facilitate a rollback. Backups/PITR risk wiping valid post-restore transactions and skewing events/outboxes/providers. Separate **code rollback**, **flag/routing revert**, and **data restore**, requiring Data Owner/RPO/RTO authority if data recovery is genuinely needed.
 
-### 15.2. Tác dụng phụ không đảo ngược
+### 15.2. Irreversible Side Effects
 
-- Một đơn đã được gửi sang nhà vận chuyển.
-- Một giao dịch thanh toán đã được provider commit.
-- Email/SMS/webhook đã phát ra.
-- Một job ghi hoặc xóa dữ liệu bền vững.
-- Event đã được consumer khác xử lý.
+- Orders already dispatched to carriers.
+- Payments committed by providers.
+- Emails/SMS/webhooks emitted.
+- Jobs that durably wrote or deleted data.
+- Events already processed by other consumers.
 
-**Route-off B không hoàn tác các hành động ấy.** Cần đối soát, compensation hợp lệ, bảo vệ idempotency và thông báo người dùng nếu có hậu quả.
+**Routing off B does not undo those actions.** You need reconciliation, valid compensation, idempotency protection, and user notifications for any fallout.
 
-### 15.3. Cổng an toàn theo loại thay đổi
+### 15.3. Safety Gates by Action Type
 
-| Phương án | Điều kiện bắt buộc |
+| Option | Mandatory Conditions |
 |---|---|
-| **Reduce weight B** | A đủ capacity, A hiểu dữ liệu B, routing không tạo hai writer hoặc mất session nghiêm trọng |
-| **Disable flag** | Nhánh fallback không làm sai trạng thái, effective scope được biết, side effect cũ có owner |
-| **Rollback image** | Schema/API/event/cache/security compatibility và artifact đáng tin |
-| **Read-only/degrade** | Luồng thiết yếu được bảo vệ, dữ liệu pending không bị ghi trùng, thông báo hạn chế rõ |
-| **Failover vùng** | Replication, writer fencing, capacity, RPO và split-brain kiểm tra |
-| **Stop/drain workers** | Safe checkpoint, ack/retry semantics, queue durability và idempotency |
+| **Reduce weight B** | A has capacity, A understands B’s data, routing avoids dual writers or severe session loss |
+| **Disable flag** | Fallback preserves valid state, effective scope known, prior side effects owned |
+| **Rollback image** | Schema/API/event/cache/security compatibility and trustworthy artifact |
+| **Read-only/degrade** | Critical flows protected, pending data safe from double writes, clear user limitations |
+| **Region failover** | Replication, writer fencing, capacity, RPO, and split-brain checked |
+| **Stop/drain workers** | Safe checkpoints, ack/retry semantics, queue durability, and idempotency |
 
-Không chọn một phương án chỉ vì gần như mọi điều kiện đều “xanh” nếu có **một điểm đỏ về mất dữ liệu**.
+Never approve an option just because nearly everything is “green” if there is **one red flag for data loss**.
 
-## 16. Consumer canary, hàng đợi và tác vụ không phụ thuộc HTTP route
+## 16. Consumer Canaries, Queues, and Tasks Independent of HTTP Routes
 
-Canary có thể là một số consumer đọc message từ queue, một phiên bản cronjob hoặc worker chạy background. Chuyển HTTP traffic về stable **không tự dừng producer/consumer B**.
+A canary may be queue-reading consumers, cronjobs, or background workers. Shifting HTTP traffic to stable **does not automatically stop B producers/consumers**.
 
-### 16.1. Bốn kiểu dừng công việc nền
+### 16.1. Four Ways to Stop Background Work
 
-| Hành động | Mục tiêu | Rủi ro |
+| Action | Objective | Risk |
 |---|---|---|
-| **Stop new enqueue** | Ngăn tạo thêm task đi vào đường B | Có thể làm backlog đầu vào hoặc gián đoạn nghiệp vụ |
-| **Pause new consumption** | Ngăn B lấy task mới | Message vẫn tồn, deadline/retention có thể hết |
-| **Drain in-flight** | Để B hoàn tất những task đã nhận tới checkpoint | Job lỗi có thể tiếp tục gây side effect; phải đánh giá |
-| **Reassign to A** | Cho consumer A xử lý task tiếp | Event format, state ownership và idempotency có thể không tương thích |
+| **Stop new enqueue** | Prevent new tasks from entering B’s path | May grow input backlog or disrupt business flows |
+| **Pause new consumption** | Stop B from pulling new tasks | Messages sit; deadlines/retention may expire |
+| **Drain in-flight** | Let B finish already-pulled tasks to checkpoint | Faulty job may keep causing side effects; evaluate |
+| **Reassign to A** | Hand remaining tasks to consumer A | Event formats, state ownership, and idempotency may be incompatible |
 
-### 16.2. Không coi ack là “nghiệp vụ hoàn tất”
+### 16.2. Do Not Treat Ack as “Business Complete”
 
-Message được ack có thể đã kích hoạt side effect nhưng chưa được DB ghi kết quả, hoặc consumer ack sai. Khi rút worker B, cần biết:
-- Queue delivery semantics và visibility timeout.
-- Message in-flight, retry, dead-letter queue (DLQ).
+An acked message may have fired a side effect without persisting to the DB, or a consumer may have acked erroneously. When pulling worker B, check:
+- Queue delivery semantics and visibility timeouts.
+- In-flight messages, retries, dead-letter queues (DLQs).
 - Producer/consumer schema versions.
-- Business transaction ID và deduplication.
-- Checkpoint bền vững và khả năng chạy lại.
-- Hạn cuối nghiệp vụ nếu trì hoãn.
-- Tác động của backlog tới hệ thống sau incident.
+- Business transaction IDs and deduplication.
+- Durable checkpoints and replayability.
+- Business deadlines if delayed.
+- Post-incident backlog impact on the system.
 
-Không purge DLQ hoặc replay toàn bộ để “dọn sạch” số liệu khi chưa xác nhận trạng thái có thẩm quyền.
+Never purge DLQs or replay everything to “clean up” metrics before checking authoritative status.
 
-### 16.3. Trường hợp nên giữ B ở safe checkpoint
+### 16.3. When to Hold B Until a Safe Checkpoint
 
-Một data migration/job có thể đã xử lý 70% record. Kill giữa chừng tạo trạng thái hỗn hợp khó cứu. Nếu đã kiểm tra rằng có thể cho B hoàn tất bước đang chạy **mà không tiếp tục gây hại**, Data Owner có thể chọn drain tới checkpoint rồi chặn bước kế. Điều này khác với tiếp tục để B nhận giao dịch khách hàng mới.
+A data migration/job may have processed 70% of records. Killing it mid-way leaves a hard-to-repair hybrid state. If verified that B can finish its active step **without ongoing harm**, the Data Owner may drain to checkpoint and block the next step. That differs from leaving B open to fresh customer transactions.
 
-## 17. Kết hợp traffic-shift với hạn chế thay đổi không thiết yếu
+## 17. Combining Traffic Shifts with Freezing Nonessential Changes
 
-Khi rút B, những nhóm khác có thể đang đồng thời:
-- Nâng cấp cluster stable.
-- Giảm replica để tiết kiệm chi phí.
-- Thay database connection cap.
-- Deploy API client cần schema B.
-- Thay DNS hoặc gateway.
-- Chạy backfill chiếm DB.
+While pulling B back, other teams may concurrently:
+- Upgrade the stable cluster.
+- Scale down replicas to save cost.
+- Change database connection caps.
+- Deploy an API client expecting B’s schema.
+- Edit DNS or gateways.
+- Run a DB-heavy backfill.
 
-IC nên đánh giá **change hold có phạm vi** để giữ đường phục hồi ổn định: ngừng những thay đổi không cần thiết trên stable pool và phụ thuộc đang gánh tải. Nhưng không chặn các **emergency mitigations**, bảo vệ an ninh, backup và điều chỉnh capacity cần thiết theo quyền.
+The IC should consider a **scoped change hold** to stabilize the recovery path: pause nonessential changes to the stable pool and loaded dependencies. Yet never block **emergency mitigations**, security protections, backups, or authorized capacity adjustments.
 
-### 17.1. Không “freeze tất cả” một cách máy móc
+### 17.1. Never “Freeze Everything” Mechanically
 
-Freeze quá rộng có thể vô hiệu hóa autoscaling và backup hoặc ngăn rollback có kiểm chứng. Cần nêu rõ: dịch vụ/vùng/phụ thuộc, loại thay đổi bị giữ, thời điểm, quyền ngoại lệ và điều kiện đánh giá lại. Những thay đổi đang chạy (migration/IaC) phải được kiểm tra safe point thay vì kill vô điều kiện.
+Overbroad freezes can break autoscaling and backups or block verified rollbacks. Specify exact services/regions/dependencies, held change types, timestamps, exception authority, and reassessment criteria. In-flight stateful work (migrations/IaC) must be checked for safe points rather than killed unconditionally.
 
-## 18. Cây quyết định ứng phó canary theo mức rủi ro
+## 18. Risk-Based Canary Response Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Canary SLI/guardrail xấu hoặc người dùng phản ánh"] --> B["Xác minh impact, SEV, phiên bản và cohort"]
-    B --> C["Chặn promotion nếu an toàn và có quyền"]
-    C --> D{"Có risk dữ liệu hoặc side effect nghiêm trọng?"}
-    D -- "Có" --> E["Bảo vệ đường ghi, gọi Data Owner, giới hạn exposure ngay"]
-    D -- "Chưa rõ / không" --> F["So sánh route-off, flag-off, drain, rollback"]
+    A["Canary SLI/guardrail degrades or users report errors"] --> B["Verify impact, SEV, version, and cohort"]
+    B --> C["Block promotion if safe and authorized"]
+    C --> D{"Serious data risk or side effects?"}
+    D -- "Yes" --> E["Protect write paths, engage Data Owner, cut exposure immediately"]
+    D -- "Unclear / no" --> F["Compare route-off, flag-off, drain, rollback"]
     E --> F
-    F --> G{"A tương thích dữ liệu và có capacity?"}
-    G -- "Có" --> H["Plan shift request mới theo phạm vi và guardrail"]
-    G -- "Không / chưa biết" --> I["Flag/degraded mode, adapter hoặc fix-forward an toàn"]
-    H --> J["Thực hiện, đo routing effective và active sessions/jobs"]
+    F --> G{"Is A data-compatible and has capacity?"}
+    G -- "Yes" --> H["Plan new-request shift with scope and guardrails"]
+    G -- "No / unknown" --> I["Flag/degraded mode, adapter, or safe fix-forward"]
+    H --> J["Execute; verify effective routing and active sessions/jobs"]
     I --> J
-    J --> K{"User SLI, traffic và data invariants đạt?"}
-    K -- "Không" --> L["Dừng, xem fallback/điều tra; IC cập nhật quyết định"]
+    J --> K{"User SLIs, traffic, and data invariants pass?"}
+    K -- "No" --> L["Stop; check fallbacks/investigate; IC updates decision"]
     L --> F
-    K -- "Có" --> M["Công bố mitigated/restored đúng phạm vi"]
-    M --> N["Bàn giao tồn đọng, postmortem và thử lại guardrail"]
+    K -- "Yes" --> M["Declare mitigated/restored within verified scope"]
+    M --> N["Hand off aftermath, postmortem, and re-test guardrails"]
 ~~~
 
-**Decision tree không thay thế thẩm quyền hoặc dữ liệu về hệ thống cụ thể.** Khi chưa biết có thể shift an toàn hay không, không được bấm route 0 một cách mù quáng; có thể giữ promotion, cô lập ghi hoặc hạn chế chức năng trong lúc kiểm tra cấp thiết.
+**Decision trees do not replace authority or system-specific facts.** When shift safety is unknown, never blindly set weight to 0; hold promotion, isolate writes, or restrict features while running urgent checks.
 
-## 19. Kế hoạch chuyển traffic từng bước trong incident
+## 19. Stepwise Traffic-Shifting Plan During an Incident
 
-Một ví dụ **có điều kiện** với canary B hiện 20%:
+A **conditional** example with canary B at 20%:
 
-1. **Xác nhận trạng thái:** phiên bản B, phương pháp routing, traffic thật, client/session, SLI và nguy cơ dữ liệu.
-2. **Dừng promotion:** ngăn auto-ramp từ 20% lên 50% trong lúc triage.
-3. **Kiểm tra A:** capacity, dependency headroom, data/event/session compatibility.
-4. **Chọn mức giảm:** có thể từ 20% xuống 5% rồi 0%, hoặc chuyển trực tiếp 0% nếu ảnh hưởng nghiêm trọng và an toàn; không có một chuỗi cố định.
-5. **Ghi sự thay đổi:** requested weights, control plane generation, effective routing, time.
-6. **Quan sát:** traffic A/B, SLI tổng và theo cohort, latency, DB/provider, queue và dữ liệu.
-7. **Quản lý residual sessions/jobs:** drain hoặc safe fallback theo đường nghiệp vụ.
-8. **Khẳng định phạm vi:** B không còn nhận assignment khách hàng mới, session cũ còn bao nhiêu, dữ liệu nào tồn.
-9. **Giữ bản lỗi không được promote:** chỉ thử lại sau sửa chữa/guardrail/approval theo chính sách.
+1. **Confirm state:** B version, routing method, actual traffic, clients/sessions, SLIs, and data risk.
+2. **Stop promotion:** prevent auto-ramping from 20% to 50% during triage.
+3. **Check A:** capacity, dependency headroom, data/event/session compatibility.
+4. **Pick step size:** drop 20% → 5% → 0%, or straight to 0% if severe and safe; there is no single fixed sequence.
+5. **Log the change:** requested weights, control-plane generation, effective routing, timestamp.
+6. **Observe:** A/B traffic, overall and cohort SLIs, latency, DB/provider, queues, and data.
+7. **Manage residual sessions/jobs:** drain or safe fallback per business path.
+8. **Confirm scope:** B takes no new customer assignments, count remaining sessions, track lingering data.
+9. **Keep faulty version blocked:** retry only after fix, guardrails, and policy approval.
 
-### 19.1. Khi nào giảm trực tiếp về 0?
+### 19.1. When to Drop Straight to 0?
 
-Nếu B gây lỗi nghiêm trọng, A đủ năng lực và tương thích, cùng route-off đã được diễn tập, **giảm trực tiếp về 0 đối với traffic mới** có thể bảo vệ người dùng tốt hơn kéo dài các mức 15%, 10%, 5% chỉ để thu mẫu. Nhưng phải kiểm tra in-flight và side effect, không báo “toàn bộ khách hàng đã về A” trước khi đo.
+If B causes severe failures, A has capacity and compatibility, and route-off is drilled, **dropping new traffic straight to 0** protects users better than stepping through 15%, 10%, 5% just for telemetry. Still check in-flight work and side effects, and never report “all users back on A” before measuring.
 
-### 19.2. Khi nào cần đi từng bước?
+### 19.2. When to Step Gradually?
 
-Khi A chưa warm-up hoặc tải đích có giới hạn, một bước nhảy lớn có thể gây overload. Có thể tăng capacity và dịch chuyển theo checkpoint với stop condition. Tuy nhiên, nếu B đang ghi sai dữ liệu, đội không được mặc định duy trì traffic lỗi để chờ ramp chuẩn; cần cân nhắc **cô lập đường ghi hoặc degraded mode** cho tới khi A sẵn sàng.
+When A lacks warm-up or target capacity is tight, a sudden jump can overload it. Scale capacity and step via checkpoints with stop conditions. However, if B actively **corrupts data**, teams must not keep serving bad traffic just to follow a slow ramp; consider **isolating writes or entering degraded mode** until A is ready.
 
-### 19.3. Một gợi ý ma trận hành động
+### 19.3. Suggested Action Matrix
 
-| Trạng thái | Biện pháp đáng xem | Phép xác minh |
+| State | Option Worth Considering | Verification |
 |---|---|---|
-| B lỗi, A ổn và tương thích | Shift new traffic off B + drain an toàn | A SLI, traffic, B assignments, data |
-| B lỗi, A thiếu capacity | Warm-up/scale A, rate limit/degrade, shift có kiểm soát | Saturation, queue, user journey |
-| B có dữ liệu mới A không hiểu | Giữ đường tương thích, flag-off/patch/adapter | Old-reader/new-data và invariants |
-| B chỉ lỗi một feature | Retarget/disable flag theo safety gate | Flag evaluations, cohort SLI |
-| B là consumer job | Stop new work + safe checkpoint/drain | Queue lag, message format, retries |
-| B là client/mobile | Remote config và backend safety gate | Actual client exposure, API outcome |
-| B là vùng DR | Traffic manager + replication/fencing checks | Writer safety, RPO, region SLI |
+| B fails; A healthy & compatible | Shift new traffic off B + safe drain | A SLI, traffic, B assignments, data |
+| B fails; A lacks capacity | Warm-up/scale A, rate limit/degrade, controlled shift | Saturation, queues, user journeys |
+| B wrote new data A cannot read | Keep compatible path, flag-off/patch/adapter | Old-reader/new-data and invariants |
+| B fails in one feature only | Retarget/disable flag per safety gate | Flag evaluations, cohort SLI |
+| B is a consumer job | Stop new work + safe checkpoint/drain | Queue lag, message formats, retries |
+| B is client/mobile | Remote config + backend safety gate | Actual client exposure, API outcomes |
+| B is a DR region | Traffic manager + replication/fencing checks | Writer safety, RPO, regional SLI |
 
-## 20. Xác minh sau khi giảm canary: sáu cổng bằng chứng
+## 20. Post-Canary-Reduction Verification: Six Evidence Gates
 
-### Cổng 1 — Control-plane intent
+### Gate 1 — Control-Plane Intent
 
-Có decision ID, requested weights/rules, deployment stage và thời điểm, người thực hiện/authority? Nếu control plane lưu thay đổi nhưng không có runtime confirm, đánh dấu **đã yêu cầu**, không phải **đã rút toàn bộ**.
+Are decision ID, requested weights/rules, deploy stage, timestamp, and operator/authority recorded? If the control plane saved changes without runtime confirmation, mark **requested**, not **fully exited**.
 
-### Cổng 2 — Effective routing
+### Gate 2 — Effective Routing
 
-Những proxy/gateway/SDK nào đã nhận policy? Có route header ưu tiên, cookie stickiness, DNS/TTL hoặc controller chưa hội tụ? Cần đo request distribution thực, không chỉ số trên giao diện.
+Which proxies/gateways/SDKs picked up the policy? Do higher-priority header rules, sticky cookies, DNS/TTLs, or unsynced controllers override it? Measure actual request distribution, not just UI sliders.
 
-### Cổng 3 — Residual exposure
+### Gate 3 — Residual Exposure
 
-Có active connections, sessions, in-flight requests, queued jobs, mobile clients dùng snapshot cũ? Các trường hợp còn lại có danh sách phạm vi, người sở hữu và phương án an toàn.
+Are active connections, sessions, in-flight requests, queued jobs, or stale-snapshot mobile clients still on B? Remaining items need a scoped list, owner, and safety plan.
 
-### Cổng 4 — Stable capacity
+### Gate 4 — Stable Capacity
 
-A, database, provider, gateway và queue có đủ headroom? Có overload do tăng kết nối/retry, latency p99 tăng hoặc error rate chuyển từ B sang A?
+Do A, databases, providers, gateways, and queues have headroom? Did shifting spike connections/retries, p99 latency, or errors on A?
 
-### Cổng 5 — Người dùng và dữ liệu
+### Gate 5 — Users and Data
 
-SLI theo hành trình, traffic, synthetic/client probes, errors theo cohort, payment/order invariants, duplicate/missing records và pending transactions có đạt điều kiện? Không dùng 5xx=0 khi không có traffic.
+Do journey SLIs, traffic, synthetic/client probes, cohort errors, payment/order invariants, duplicate/missing counts, and pending transactions pass? Never accept 5xx=0 when traffic is zero.
 
-### Cổng 6 — Ổn định và quyết định trạng thái
+### Gate 6 — Stability and Status Decision
 
-Đã quan sát đủ thời gian cho TTL, cache, retry, session và batch? IC có thể công bố **mitigated**, **partially restored** hoặc **restored theo phạm vi** dựa trên bằng chứng; bàn giao hậu quả và kế hoạch theo dõi.
+Observed long enough for TTLs, caches, retries, sessions, and batches? IC can declare **mitigated**, **partially restored**, or **restored within scope** on evidence, handing off aftermath and monitoring.
 
-### 20.1. Phân biệt bốn kết luận
+### 20.1. Distinguishing Four Conclusions
 
-| Kết luận | Điều kiện |
+| Conclusion | Condition |
 |---|---|
-| **Promotion stopped** | B không còn được mở rộng theo pipeline/controller |
-| **New traffic shifted** | Yêu cầu mới đủ điều kiện không còn đi B theo phạm vi đã kiểm tra |
-| **Canary drained** | Không còn phiên/tác vụ cần xử lý ở B trong phạm vi và thời điểm xác minh |
-| **Service restored** | Người dùng được phục vụ đúng, có đủ traffic, dữ liệu an toàn, tồn đọng có owner |
+| **Promotion stopped** | Pipeline/controller no longer expands B |
+| **New traffic shifted** | Eligible new requests no longer go to B in verified scope |
+| **Canary drained** | Zero active sessions/tasks remain on B at verification time in scope |
+| **Service restored** | Users served accurately, sufficient traffic, data safe, backlog owned |
 
-Bốn mốc này có thể cách nhau đáng kể. Khi chỉ đạt một mốc, báo đúng mốc ấy, không thay bằng nhãn “resolved”.
+These four milestones can occur far apart. Report only the milestone actually achieved—never substitute “resolved.”
 
-## 21. Truy vấn đo traffic và error theo phiên bản
+## 21. Queries Measuring Traffic and Errors by Version
 
-Ví dụ PromQL giả định có các counter được gắn nhãn version, eligible và outcome. Không nên sao chép vào dashboard thật nếu metric names, labels hoặc điều kiện đo khác.
+Illustrative PromQL assuming counters labeled by version, eligible, and outcome. Do not copy verbatim to live dashboards if metric names, labels, or measurement rules differ.
 
 ~~~promql
 # Requests per second by server version (illustrative).
@@ -685,159 +686,160 @@ sum by (version) (
 )
 ~~~
 
-Lưu ý:
-- Tên metric và labels chỉ giả định. Cần định nghĩa mẫu số **business transaction** nhất quán.
-- Khi mẫu số bằng 0, truy vấn có thể cho NaN/thiếu series; không biến giá trị đó thành 0% lỗi.
-- Metric tổng hợp theo version có thể che region/tenant bị ảnh hưởng; cần phân đoạn khi có dữ liệu đáng tin.
-- Nếu version chỉ được gắn ở gateway nhưng request không tới backend, so sánh có thể sai; nên đối chiếu ingress/client.
-- Không đưa user ID làm label có cardinality cao hoặc dữ liệu riêng tư vào hệ thống metric.
-- Khi đánh giá p95/p99, cần thống nhất histogram buckets hoặc phương pháp đo, xem mẫu và khoảng tin cậy chứ không so một vài request.
-- Nếu phân phối tải bị đổi sau shift, so sánh trước/sau cần tính tới điều kiện traffic mix, provider status và các thay đổi khác.
+Notes:
+- Metric and label names are hypothetical. Maintain a consistent **business transaction** denominator.
+- At zero denominator, queries return NaN/missing series; never convert that to 0% error.
+- Version-level aggregates can hide failing regions/tenants; segment when trustworthy data exists.
+- If version is tagged only at the gateway while requests fail to reach backends, comparisons skew; cross-check ingress/clients.
+- Never put user IDs as high-cardinality labels or private info into metrics.
+- When evaluating p95/p99, align histogram buckets or measurement methods, checking sample counts and confidence rather than a handful of requests.
+- If load distribution changed post-shift, account for traffic mix, provider status, and concurrent changes.
 
-## 22. Case study A: canary checkout lỗi và rút traffic thành công
+## 22. Case Study A: Failing Checkout Canary Successfully Shifted Off
 
-**Tình huống minh họa:** checkout A đang phục vụ ổn định, B canary 10% đã thay thuật toán retry. Không có schema migration, event format và session không đổi trong kịch bản; Data Owner đã kiểm chứng đường A đọc/ghi đúng dữ liệu.
+**Illustrative scenario:** stable checkout A serves normally; 10% canary B changed retry algorithm. No schema migration, event format, or session change occurred; Data Owner verified A reads/writes data accurately.
 
 ### 22.1. Timeline
 
-| Giờ UTC+7 | Quan sát | Quyết định |
+| Time (UTC+7) | Observation | Decision |
 |---|---|---|
-| **09:00** | B v8.2 bắt đầu nhận 2% request | Đánh dấu release và nhãn version |
-| **09:05** | Tăng B lên 10% sau kiểm tra sơ bộ | Ghi cohort và lượng traffic |
-| **09:11** | Error B lên 8%, A khoảng 0,3%; provider calls tăng | Triage impact/SEV, kiểm tra sample |
-| **09:13** | Promotion controller định mở 25% | Pause promotion có quyền, giữ bằng chứng |
-| **09:16** | Technical lead xác nhận retry B khuếch đại provider latency; A tương thích | Đánh giá shift-off và capacity |
-| **09:19** | A đủ headroom cho 10% tăng thêm; Data Owner duyệt đường dữ liệu | IC phê duyệt route-off theo chính sách |
-| **09:21** | Requested B weight 0, route controller ghi generation mới | Chưa tuyên bố restored |
-| **09:23** | Gateway báo đa số request mới về A, 35 connections ở B | Theo dõi drain và session |
-| **09:27** | New assignments B gần 0; còn 12 sessions đang kết thúc | Không kill cưỡng bức giao dịch |
-| **09:32** | All eligible new checkout via A; SLI theo vùng và total traffic ổn | Kiểm tra data invariants và backlog |
-| **09:40** | Hành trình mới restored, 18 giao dịch unknown có owner đối soát | IC công bố phạm vi |
-| **Sau đó** | B không được promote lại trước fix/test guardrail | Postmortem, cải tiến retry budgets và canary |
+| **09:00** | B v8.2 starts taking 2% of requests | Mark release and version labels |
+| **09:05** | B ramps to 10% after initial checks | Record cohort and traffic volume |
+| **09:11** | B errors hit 8%, A ~0.3%; provider calls rise | Triage impact/SEV, verify samples |
+| **09:13** | Promotion controller prepares 25% step | Authorized promotion pause; keep evidence |
+| **09:16** | Technical lead confirms B retries amplify provider latency; A compatible | Assess shift-off and capacity |
+| **09:19** | A has headroom for +10%; Data Owner clears data path | IC approves route-off per policy |
+| **09:21** | Requested B weight 0; route controller writes new generation | Do not declare restored yet |
+| **09:23** | Gateway routes most new requests to A; 35 connections remain on B | Watch drain and sessions |
+| **09:27** | B new assignments near 0; 12 sessions finishing | Do not kill transactions forcibly |
+| **09:32** | All eligible new checkouts hit A; regional SLIs and total traffic stable | Check data invariants and backlog |
+| **09:40** | New journeys restored; 18 unknown transactions have reconciliation owner | IC announces scoped status |
+| **Afterward** | B stays blocked until fix/test guardrails | Postmortem; improve retry budgets and canarying |
 
-Mọi số liệu là giả định, không mô tả hệ thống thật.
+All numbers are hypothetical and do not describe a real system.
 
-### 22.2. Tại sao không “pause là xong”?
+### 22.2. Why Was “Pause” Not Enough?
 
-Trong 10% traffic B, mỗi request vẫn có thể retry nhiều lần và làm provider tắc nghẽn, ảnh hưởng cả A. Pause chỉ chặn tăng lên 25%. Chuyển **request mới khỏi B** giảm tác động lên người dùng và tải chung; drain những kết nối còn tồn vẫn cần theo dõi riêng.
+Within B’s 10% traffic, each request retried multiple times and congested the provider, hurting A too. Pausing only blocked going to 25%. Shifting **new requests off B** cut user harm and shared load; draining existing connections still needed separate tracking.
 
-### 22.3. Điều gì xác nhận phục hồi?
+### 22.3. What Confirmed Recovery?
 
-- Routing actual/request distribution phù hợp mục tiêu.
-- A nhận tải thêm mà SLI/latency/capacity vẫn đạt.
-- Tổng giao dịch hợp lệ thành công, không chỉ lỗi B giảm.
-- Kết quả synthetic end-to-end ở các vùng/cohort đại diện.
-- Queue, retry và provider saturation giảm.
-- Những giao dịch unknown được đối soát, không replay hàng loạt.
-- Quan sát ổn định trong khoảng phù hợp với transaction, timeout và client TTL.
+- Actual routing / request distribution matched target.
+- A absorbed added load with healthy SLIs, latency, and capacity.
+- Total eligible transactions succeeded, not just B errors dropping.
+- Synthetic end-to-end checks passed across representative regions/cohorts.
+- Queues, retries, and provider saturation dropped.
+- Unknown transactions were reconciled rather than blindly replayed.
+- Stability held across transaction, timeout, and client TTL windows.
 
-**Việc B không còn request mới chưa phải permanent fix cho B.** Release B vẫn bị giữ tới khi sửa lỗi, test và canary lại theo quy trình.
+**Zero new requests on B is not a permanent fix for B.** Release B stays held until patched, tested, and re-canaried per policy.
 
-## 23. Case study B: thu hẹp flag nhưng vẫn còn tenant lỗi
+## 23. Case Study B: Flag Narrowed Yet a Tenant Keeps Failing
 
-**Giả định:** tính năng “instant-payout” được bật cho 10% users qua percentage rollout và cho một tenant T qua allowlist ưu tiên cao. SLI của T giảm rõ, nhóm khác bình thường.
+**Hypothetical:** “instant-payout” enabled for 10% of users via percentage rollout and for tenant T via high-priority allowlist. T’s SLI drops clearly while others stay normal.
 
-Người trực chuyển percentage về 0%. Dashboard tổng hợp cho thấy 0% rollout nhưng tenant T vẫn nhận tính năng mới, vì **allowlist vẫn được đánh giá true**.
+On-call lowers percentage to 0%. The summary dashboard shows 0% rollout, yet tenant T still receives the new feature because **the allowlist still evaluates true**.
 
-### 23.1. Phân tích sai sót
+### 23.1. Analyzing the Oversight
 
-1. Hệ thống có nhiều rule, percentage không đại diện toàn bộ targeting.
-2. Declared percentage và effective exposure là các khái niệm khác nhau.
-3. Nếu tenant T chiếm traffic lớn, tỷ lệ request canary có thể vẫn cao dù percentage bằng 0.
-4. SDK caching có thể giữ rule cũ sau khi người trực thay.
-5. Nếu giao dịch đã bắt đầu theo flow mới, tắt giữa chừng có thể làm trạng thái không tương thích.
+1. Multi-rule systems mean percentages do not represent all targeting.
+2. Declared percentage differs from effective exposure.
+3. If tenant T generates heavy traffic, canary request share can stay high at 0% percentage.
+4. SDK caches can retain old rules after edits.
+5. For transactions already started under the new flow, toggling mid-flight can leave incompatible states.
 
-### 23.2. Phương án điều chỉnh an toàn
+### 23.2. Safe Adjustment Plan
 
-- Xác minh thứ tự rule; kiểm tra allowlist và user/client cohort.
-- Đánh giá việc vô hiệu hóa riêng T có gây rủi ro dữ liệu/session không.
-- Nếu an toàn, áp thay đổi cụ thể với owner, audit và expected signal.
-- Kiểm tra effective evaluation/actual exposure ở T sau propagation.
-- Theo dõi SLI hành trình của T, không chỉ global.
-- Giao các giao dịch đã phát sinh side effect cho domain owner.
-- Sau incident, bổ sung guardrail tự động kiểm tra **effective targeting**, không chỉ một thanh kéo percentage.
+- Inspect full rule order; verify allowlists and user/client cohorts.
+- Check whether disabling T alone risks data/session state.
+- If safe, apply the targeted edit with owner, audit, and expected signals.
+- Verify effective evaluation/actual exposure for T post-propagation.
+- Track T’s journey SLI, not just global.
+- Hand off already-side-effected transactions to the domain owner.
+- Post-incident, add automated guardrails checking **effective targeting**, not just percentage sliders.
 
-**Không dùng quy tắc “bắt buộc tắt global cho chắc”** nếu có giao dịch stateful giữa phiên cần đường kết thúc an toàn.
-## 24. Case study C: chuyển khỏi canary làm stable quá tải
+**Avoid a rule like “always disable globally to be safe”** if active stateful sessions need a clean finish path.
 
-**Kịch bản giả định:** dịch vụ catalog canary B đang phục vụ 30% traffic. B có tăng latency và lỗi 5xx, nhưng nhóm stable A đã hoạt động ở mức CPU cao, DB connection gần giới hạn. Nếu chuyển 30% request mới vào A ngay, A có thể không chịu nổi.
+## 24. Case Study C: Exiting Canary Overloads Stable
 
-### 24.1. Tình huống cần phân tích
+**Hypothetical scenario:** catalog service canary B serves 30% of traffic. B shows rising latency and 5xx, yet stable pool A already runs at high CPU with DB connections near cap. Shifting 30% new requests straight to A risks tipping A over.
 
-| Dữ kiện | Giá trị minh họa | Ý nghĩa |
+### 24.1. Numbers to Analyze
+
+| Fact | Illustrative Value | Meaning |
 |---|---|---|
-| Tổng request | 50.000/phút | Baseline ở thời điểm triage |
-| B weight | 30% | Nếu theo request, B khoảng 15.000/phút |
-| A weight | 70% | A đang nhận khoảng 35.000/phút |
-| Năng lực A đang kiểm chứng | Khoảng 40.000/phút ở SLI chấp nhận được | Headroom không đủ nhận thêm 15.000 |
-| DB connection | 92% giới hạn đã sử dụng | Tăng tải có thể chạm cap |
-| Queue backlog | Đang tăng | Chuyển traffic có thể làm batch chậm thêm |
-| User impact | B 8% lỗi, A 0,6% lỗi | Cần giảm hại nhưng không gây outage mới |
+| Total requests | 50,000/min | Baseline at triage |
+| B weight | 30% | By request count, B takes ~15,000/min |
+| A weight | 70% | A currently handles ~35,000/min |
+| Verified A capacity | ~40,000/min at acceptable SLI | Insufficient headroom for +15,000 |
+| DB connections | 92% of cap used | Load jump could hit cap |
+| Queue backlog | Rising | Traffic shift may slow batches further |
+| User impact | B 8% errors, A 0.6% errors | Must cut harm without causing a new outage |
 
-Nếu route-off B và traffic giữ nguyên, A phải xử lý 50.000/phút, cao hơn mức đã kiểm chứng 40.000/phút; đó là **cảnh báo an toàn**, không phải dự báo chính xác rằng A chắc chắn sẽ hỏng. Cần quan sát tài nguyên thật, cơ chế autoscaling và phụ thuộc.
+If B routes off under steady traffic, A faces 50,000/min—above its tested 40,000/min; that is a **safety warning**, not a guaranteed crash forecast. Observe actual resources, autoscaling, and dependencies.
 
-### 24.2. Những quyết định khả thi
+### 24.2. Viable Decisions
 
-- **Dừng promotion ngay**, không mở B thêm.
-- **Giảm hại trên B** bằng feature flag/degraded mode nếu còn an toàn.
-- **Tăng capacity A có kiểm chứng**, nhưng tránh tạo burst kết nối DB.
-- **Rate limit/load shedding có ưu tiên**, công bố rõ luồng bị hạn chế; bảo vệ API thiết yếu.
-- **Giảm weight từng bước với checkpoints** nếu B không gây dữ liệu sai và chưa thể shift ngay.
-- Nếu B đang gây **sai dữ liệu**, cân nhắc **tạm chặn đường ghi nguy hiểm** thay vì để khách hàng tiếp tục ghi sai trong thời gian warm-up.
-- Đánh giá **đường thứ ba** như vùng ổn định khác, nhưng chỉ khi capacity, replication và writer fencing đã được xác minh.
-- Ghi owner và stop condition cho mỗi thao tác.
+- **Stop promotion immediately**; do not expand B.
+- **Cut harm on B** via feature flags/degraded mode if safe.
+- **Scale A with verification**, avoiding DB connection bursts.
+- **Prioritized rate limiting/load shedding**, clearly communicating limits; protect essential APIs.
+- **Step down weights via checkpoints** if B does not corrupt data and full shift cannot run immediately.
+- If B causes **bad data**, consider **temporarily blocking risky writes** rather than letting users write corrupt data during warm-up.
+- Evaluate a **third path** such as another healthy region, only after verifying capacity, replication, and writer fencing.
+- Assign an owner and stop condition for each step.
 
-### 24.3. Nếu cố route về A ngay?
+### 24.3. What If You Forced Routing to A Immediately?
 
-A có thể tăng 5xx, latency, queue depth; frontend hoặc gateway có thể retry làm khuếch đại tải. Khi ấy chỉ số lỗi B giảm do mất traffic, nhưng **tổng tỷ lệ thành công của người dùng còn tệ hơn**. Đây là lý do mọi kế hoạch rút canary phải có cổng **stable capacity** và quan sát lượng yêu cầu thực.
+A could spike 5xx, latency, and queue depth; frontends/gateways could retry and amplify load. B’s error metric drops from zero traffic while **overall user success gets worse**. That is why every canary-exit plan needs a **stable capacity gate** and real request-volume monitoring.
 
-### 24.4. Bài học từ phản ví dụ
+### 24.4. Lesson from the Counter-Example
 
-**Chuyển khỏi canary là biện pháp giảm tác động, không phải mục tiêu tự thân**. Nếu mục tiêu là bảo vệ người dùng, phải đánh giá **mức phục vụ toàn hệ thống sau chuyển đổi**. Khi cả B và A có vấn đề, có thể phải dùng suy giảm có kiểm soát, thay đổi giới hạn concurrency hoặc giảm các background jobs không thiết yếu.
+**Exiting a canary is a harm-reduction measure, not an end in itself.** Protecting users means evaluating **system-wide post-shift service**. When both B and A face pressure, controlled degradation, concurrency caps, or throttling nonessential background jobs may be needed.
 
-## 25. Vai trò, quyền và điều phối Incident Command
+## 25. Roles, Authority, and Incident Command Coordination
 
-Trong một incident có canary, release engineering, SRE, gateway, data và feature owners có thể đưa ra hành động khác nhau. Một người cần giữ **mục tiêu, trạng thái và decision log chung**.
+In a canary incident, release engineering, SRE, gateway, data, and feature owners can pull in different directions. One coordinator must hold the **shared goal, status, and decision log**.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Incident Commander (IC)** | Phân SEV theo ảnh hưởng, điều phối owner/nhịp cập nhật, quyết định mục tiêu giảm hại, ghi restored scope |
-| **Technical/Operations Lead** | Phân tích SLI/cohort, đề xuất shift/flag/drain, expected signal, rủi ro và stop conditions |
-| **Release/Canary Owner** | Kiểm tra artifact/digest, trạng thái promotion, pipeline, version fleet và cách giữ rollout |
-| **Traffic/Gateway/Mesh Owner** | Kiểm tra route precedence, weights, config generation, actual request distribution và session draining |
-| **Feature Flag Owner** | Xác minh rule/targeting, SDK revision, exposure và fallback |
-| **Data/Domain Owner** | Kiểm tra schema, transaction state, queue, idempotency, side effects và đường hoàn tất phiên |
-| **Platform/Capacity Owner** | Kiểm tra A headroom, autoscaling, quota, dependencies, backup/DR nếu liên quan |
-| **Change/Security Authority** | Cấp quyền hoặc kiểm soát emergency change theo rủi ro và chính sách |
-| **Scribe/Timeline Keeper** | Ghi dữ kiện, unknowns, quyết định, thao tác, thời gian, hiệu quả và bàn giao |
-| **Communications Lead** | Thông báo tác động và mức chắc chắn, nhịp cập nhật nội bộ/khách hàng |
-| **Support/Customer Liaison** | Phản ánh người dùng, cohort/tenant chịu tác động, hướng dẫn và tồn đọng hậu incident |
+| **Incident Commander (IC)** | Assigns SEV by impact, coordinates owners/cadence, decides harm-reduction priorities, declares restored scope |
+| **Technical/Operations Lead** | Analyzes SLIs/cohorts, proposes shift/flag/drain, expected signals, risks, and stop conditions |
+| **Release/Canary Owner** | Checks artifacts/digests, promotion status, pipelines, fleet versions, and rollout holds |
+| **Traffic/Gateway/Mesh Owner** | Checks route precedence, weights, config generation, real request splits, and session draining |
+| **Feature Flag Owner** | Verifies rules/targeting, SDK revisions, exposure, and fallbacks |
+| **Data/Domain Owner** | Checks schemas, transaction states, queues, idempotency, side effects, and session completion |
+| **Platform/Capacity Owner** | Checks A headroom, autoscaling, quotas, dependencies, and backup/DR if relevant |
+| **Change/Security Authority** | Grants authority or controls emergency changes per risk and policy |
+| **Scribe/Timeline Keeper** | Logs facts, unknowns, decisions, actions, times, effects, and handoffs |
+| **Communications Lead** | Updates impact and confidence; sets internal/customer update cadence |
+| **Support/Customer Liaison** | Reports user issues, affected cohorts/tenants, guidance, and post-incident aftermath |
 
-### 25.1. Phân quyền rõ không làm chậm phục hồi nếu chuẩn bị trước
+### 25.1. Clear Authority Does Not Slow Recovery When Prepared Upfront
 
-Một số thao tác tiêu chuẩn có thể được **ủy quyền trước cho on-call**: ngừng promotion, tắt một flag đã được đánh giá an toàn hoặc giảm weight theo runbook. Thao tác thay writer, restore dữ liệu hay nới quyền IAM có thể cần thẩm quyền khác.
+Standard actions can be **pre-authorized for on-call**: pausing promotion, toggling a pre-vetted safe flag, or reducing weights per runbook. Switching writers, restoring data, or widening IAM permissions requires distinct authority.
 
-Nếu đội phải chờ nhiều người chỉ để dừng canary đã vi phạm guardrail, hãy cải tiến **pre-authorization và kiểm thử stop path** trước incident. Nhưng **SEV1 không cấp phép mặc định cho việc thao tác dữ liệu nguy hiểm ngoài quyền**.
+If teams must wait on multiple approvers just to stop a guardrail-violating canary, fix **pre-authorization and stop-path testing** before incidents. Still, **SEV1 does not implicitly authorize risky data edits outside policy**.
 
-### 25.2. Một thay đổi production tại một thời điểm khi khả thi
+### 25.2. One Production Change at a Time When Feasible
 
-IC cần biết liệu đồng thời đang:
-- Rollback binary.
-- Tắt flag.
-- Shift route.
-- Thay concurrency/DB pool.
-- Khởi động lại workers.
-- Chuyển vùng hoặc failover.
+The IC must know if teams are concurrently:
+- Rolling back binaries.
+- Toggling flags.
+- Shifting routes.
+- Changing concurrency/DB pools.
+- Restarting workers.
+- Failing over regions.
 
-Nếu có thể, chia bước để đo expected signal. Nếu ảnh hưởng nghiêm trọng buộc thực hiện song song, hãy ghi **phụ thuộc, owner, timestamp, lý do và rủi ro** để không quy cải thiện cho một hành động duy nhất một cách sai lệch.
+Step actions sequentially when feasible to isolate expected signals. When severe impact demands parallel actions, log **dependencies, owners, timestamps, rationale, and risks** so improvements are not misattributed to a single action.
 
-### 25.3. Ai công bố rằng B đã hết exposure?
+### 25.3. Who Declares B Has Zero Exposure?
 
-Traffic owner xác minh routing và runtime; domain owner xác nhận dữ liệu/transaction; technical lead tổng hợp user SLI; **IC công bố trạng thái trong phạm vi bằng chứng** theo quy trình. Không để một nút “rollout successful” của CI/CD tự đưa incident sang resolved.
+Traffic owner verifies routing and runtime; domain owner verifies data/transactions; technical lead synthesizes user SLIs; **IC declares status within evidenced scope** per policy. Never let a CI/CD “rollout successful” status auto-resolve an incident.
 
-## 26. Mẫu decision log và exposure record
+## 26. Sample Decision Log and Exposure Record
 
-Dưới đây là cấu trúc **minh họa** không phải schema có thể áp dụng nguyên xi cho GitOps, service mesh hoặc ITSM:
+Below is an **illustrative** structure—not a verbatim schema for GitOps, service meshes, or ITSM tools:
 
 ~~~yaml
 incident:
@@ -901,9 +903,9 @@ verification:
   next_checkpoint: "2026-12-01T09:30:00+07:00"
 ~~~
 
-Giá trị 0,08 là **8%**, 0,003 là **0,3%** và chỉ có ý nghĩa cùng định nghĩa eligible transaction và cửa sổ đo. Các số này là giả định. Không chép dữ liệu người dùng, secret hoặc token vào YAML. Ghi mọi lần cập nhật verdict bằng audit thay vì ghi đè lịch sử quyết định.
+Values 0.08 (**8%**) and 0.003 (**0.3%**) hold meaning only alongside eligible-transaction definitions and windows. Numbers are hypothetical. Never copy user data, secrets, or tokens into YAML. Audit every verdict update rather than overwriting decision history.
 
-### 26.1. Bản tóm tắt ngắn cho bridge
+### 26.1. Short Bridge Summary
 
 ~~~text
 09:20 UTC+7 / DEC-09
@@ -919,45 +921,45 @@ Stop: stable overload, data integrity violation or missing evidence.
 Next checkpoint: after routing propagation and representative traffic.
 ~~~
 
-### 26.2. Một bảng thực trạng dễ dùng
+### 26.2. Practical Live-Status Table
 
-| Bề mặt | Đã yêu cầu | Đã hiệu lực | Còn tồn | Owner |
+| Surface | Requested | Effective | Remaining | Owner |
 |---|---|---|---|---|
-| Release promotion | Stop | Controller xác nhận | Không mở stage mới | Release Owner |
-| Gateway weights | B=0 | Proxy generation và traffic đang kiểm | Một số rule/connection cũ | Traffic Owner |
-| Feature flag | Retarget hoặc off nếu cần | SDK evaluation theo cohort | Client offline/cached | Flag Owner |
-| Consumer workers | Không nhận việc mới | Queue assignment đang kiểm | In-flight jobs | Queue Owner |
-| User impact | Mục tiêu phục hồi checkout | SLI theo nhóm đang kiểm | Pending payments | Technical/Data Owner |
+| Release promotion | Stop | Controller confirmed | No new stages | Release Owner |
+| Gateway weights | B=0 | Checking proxy generation & traffic | Some old rules/connections | Traffic Owner |
+| Feature flag | Retarget or off if needed | Checking SDK cohort evaluation | Offline/cached clients | Flag Owner |
+| Consumer workers | No new work | Checking queue assignment | In-flight jobs | Queue Owner |
+| User impact | Checkout recovery goal | Checking cohort SLIs | Pending payments | Technical/Data Owner |
 
-Chỉ điền “đã hiệu lực” sau khi có bằng chứng. Một hàng còn đang kiểm **không được tự coi là PASS**.
+Fill in “Effective” only with evidence. Any row still “Checking” **must never count as PASS**.
 
-## 27. Truyền thông khi đang rút traffic khỏi canary
+## 27. Communicating While Pulling Traffic Off a Canary
 
-### 27.1. Cập nhật kỹ thuật ban đầu
+### 27.1. Initial Technical Update
 
-> **09:18 (UTC+7) — INC-EXAMPLE-606.** Checkout suy giảm ở nhóm nhận bản canary v8.2. Đội đã ngừng mở rộng rollout; bản canary vẫn đang phục vụ một phần yêu cầu. Technical Lead và Gateway Owner đang kiểm tra capacity của bản ổn định và điều kiện tương thích giao dịch để chuyển các yêu cầu mới khỏi canary. Chưa có kết luận cuối về root cause. IC sẽ đánh giá lại sau checkpoint về routing và SLI.
+> **09:18 (UTC+7) — INC-EXAMPLE-606.** Checkout is degraded in the cohort receiving canary v8.2. We stopped rollout expansion; the canary still serves a fraction of requests. Technical Lead and Gateway Owner are verifying stable capacity and transaction compatibility to shift new requests off the canary. No final root-cause conclusion yet. IC will reassess after the routing and SLI checkpoint.
 
-Điểm quan trọng: tách **promotion stopped** khỏi **traffic shifted**.
+Key distinction: separate **promotion stopped** from **traffic shifted**.
 
-### 27.2. Cập nhật sau khi route-off nhưng còn sessions
+### 27.2. Update Post-Route-Off While Sessions Remain
 
-> **09:27 (UTC+7).** Routing đã được điều chỉnh để không tiếp tục cấp yêu cầu mới tới canary theo phạm vi kiểm chứng. Một số kết nối/phiên đã tạo vẫn đang được xử lý theo quy trình drain; đội đang theo dõi hành trình thanh toán và dữ liệu pending. Chúng tôi chưa công bố restored cho toàn bộ các giao dịch phát sinh trong giai đoạn gián đoạn.
+> **09:27 (UTC+7).** Routing was adjusted so new requests no longer hit the canary within verified scope. Existing connections/sessions are draining under safe handling; teams are tracking payment journeys and pending data. We have not yet declared restored for all transactions created during the disruption.
 
-Nếu thật sự đã xác minh “new assignments = 0” theo scope, có thể nói rõ. Nếu chỉ mới saved trong control plane, phải viết **“đã gửi yêu cầu điều chỉnh routing”**.
+Only state “new assignments = 0” if truly verified across scope. If only saved in the control plane, write **“submitted routing adjustment.”**
 
-### 27.3. Thông báo khách hàng
+### 27.3. Customer Notice
 
-> **09:25 (UTC+7) — Đang khắc phục.** Chúng tôi xác nhận một số người dùng gặp lỗi khi hoàn tất thanh toán. Đội kỹ thuật đã giới hạn phạm vi tính năng đang thử nghiệm và đang xác minh quá trình phục hồi an toàn. Nếu giao dịch của bạn có trạng thái chưa rõ, vui lòng kiểm tra qua kênh hỗ trợ trước khi gửi lại cùng yêu cầu. Chúng tôi sẽ cập nhật tiếp vào **09:40 (UTC+7)**.
+> **09:25 (UTC+7) — Mitigating.** We confirm some users are encountering errors completing payments. Engineering has constrained the experimental feature’s scope and is verifying safe recovery. If your transaction shows unclear status, please verify via support before submitting the same request again. Next update at **09:40 (UTC+7)**.
 
-Hướng dẫn retry phải được domain/payment owner xác nhận. Tránh hứa ETA không có căn cứ, hoặc nói “đã rollback hết” khi còn trạng thái chưa kiểm chứng.
+Retry advice must be confirmed by the domain/payment owner. Avoid ungrounded ETAs or saying “fully rolled back” while states remain unverified.
 
-### 27.4. Thông báo restored theo phạm vi
+### 27.4. Scoped Restored Notice
 
-> **09:40 (UTC+7) — Các giao dịch mới đã hoạt động trở lại.** Đội đã xác minh hành trình thanh toán trong các nhóm và khu vực được kiểm tra, đồng thời tiếp tục theo dõi độ ổn định. Những giao dịch có kết quả chưa rõ trong khoảng thời gian gián đoạn vẫn đang được đối soát qua kênh hỗ trợ.
+> **09:40 (UTC+7) — New transactions operational.** We verified payment journeys across tested cohorts and regions and continue observing stability. Transactions with unclear outcomes during the outage remain under reconciliation via support channels.
 
-Đây là mẫu chỉ dùng khi đã có bằng chứng thật. Không công bố “mọi giao dịch thành công” khi dữ liệu cũ chưa đối soát.
+Use this template only with real evidence. Never announce “all transactions succeeded” before old data is reconciled.
 
-## 28. Runbook: chuyển khỏi canary hoặc thu hẹp cohort
+## 28. Runbook: Exiting a Canary or Narrowing Cohorts
 
 ~~~text
 RUNBOOK — Safe canary exit / narrow exposure during an incident
@@ -1027,269 +1029,269 @@ TRIGGER
    - Test stop/shift/drain paths and cohort metrics before next release.
 ~~~
 
-Runbook là **khung ra quyết định**, không chứa lệnh routing, thay database hoặc kill worker trên hệ thống thật. Người thực hiện phải dùng runbook đã kiểm thử của nền tảng và có thẩm quyền theo quy định.
+The runbook is a **decision framework** containing no live routing, DB-editing, or worker-killing commands. Operators must use tested platform runbooks under policy authority.
 
-### 28.1. Chỉ số “không còn traffic” cần có ngữ cảnh
+### 28.1. “Zero Remaining Traffic” Metrics Need Context
 
-Với backend B không còn request mới:
-- Phải biết counter có mới, telemetry có đủ và inventory có đủ.
-- Cần xem WebSocket/gRPC, worker/cron và phiên đã bắt đầu.
-- Không lấy CPU B giảm làm bằng chứng toàn bộ user đã chuyển.
-- Không xóa data hoặc queue của B chỉ để thấy tất cả metric về 0.
-- Nếu còn client offline, không thể hứa toàn bộ thiết bị đã nhận remote flag.
+When backend B shows zero new requests:
+- Confirm counters are fresh, telemetry intact, and inventory complete.
+- Check WebSockets/gRPC, workers/crons, and already-open sessions.
+- Never treat falling CPU on B as proof all users shifted.
+- Never delete B’s data or queues just to zero out metrics.
+- With offline clients, never promise every device picked up a remote flag.
 
-## 29. Tabletop: diễn tập dừng mở rộng và rút canary
+## 29. Tabletop: Drilling Pause and Canary Exit
 
-Một bài diễn tập tốt phải có **tín hiệu mới làm thay đổi phương án**, không chỉ hỏi nút nào cần bấm.
+A strong drill introduces **new signals that shift the plan**, rather than just asking which button to push.
 
-### 29.1. Bảy lượt diễn tập
+### 29.1. Seven Drill Turns
 
-**Lượt 1 — Canary xấu:** Checkout B 5% traffic, tỷ lệ lỗi cao. Người học xác minh SLI, mẫu số, SEV và quyết định giữ promotion.
+**Turn 1 — Bad canary:** Checkout B takes 5% traffic with high errors. Learners check SLIs, denominators, SEV, and halt promotion.
 
-**Lượt 2 — Pause không đủ:** B vẫn nhận 5% request. Người học yêu cầu gateway/flag state và đề xuất giảm exposure, không gọi incident restored.
+**Turn 2 — Pause insufficient:** B still gets 5% of requests. Learners inspect gateway/flag state and propose reducing exposure without calling it restored.
 
-**Lượt 3 — Stable capacity nhỏ:** A chỉ có headroom 3%. Người học phải đánh giá scale/warm-up hoặc degraded mode thay vì shift 5% mù.
+**Turn 3 — Tight stable capacity:** A only has 3% headroom. Learners evaluate scaling/warm-up or degraded mode instead of blindly shifting 5%.
 
-**Lượt 4 — Sticky sessions:** Weight B=0 nhưng còn 40 session đang trả kết quả thanh toán. Người học phân loại drain an toàn và điều kiện không retry trùng.
+**Turn 4 — Sticky sessions:** Weight B=0 yet 40 sessions remain finishing payments. Learners arrange safe draining and forbid duplicate retries.
 
-**Lượt 5 — Feature allowlist:** Percentage B=0 nhưng tenant doanh nghiệp vẫn thấy tính năng. Người học tìm rule precedence và exposure.
+**Turn 5 — Feature allowlist:** Percentage B=0 yet enterprise tenant still sees the feature. Learners trace rule precedence and exposure.
 
-**Lượt 6 — Schema mới:** B đã ghi trạng thái mà A không đọc. Người học chặn shift/rollback thiếu tương thích, tìm compatibility adapter/flag-off an toàn.
+**Turn 6 — New schema:** B wrote states A cannot read. Learners block incompatible shifts/rollbacks and seek safe compatibility adapters/flag-off.
 
-**Lượt 7 — Dashboard xanh giả:** Lỗi B về 0 nhưng tổng traffic tới ứng dụng giảm 80%. Người học đối chiếu ingress/client, xác nhận người dùng có phục hồi không, rồi bàn giao giao dịch unknown.
+**Turn 7 — False-green dashboard:** B errors drop to 0 while total app traffic drops 80%. Learners check ingress/clients, confirm user recovery, and hand off unknown transactions.
 
-### 29.2. Tiêu chí chấm
+### 29.2. Grading Criteria
 
-| Năng lực | Bằng chứng đạt |
+| Capability | Passing Evidence |
 |---|---|
-| **Impact & SEV** | Đánh giá theo hành trình/người dùng và data risk, không chỉ 5% rollout |
-| **Containment** | Dừng promotion sớm khi guardrail lỗi |
-| **Exposure** | Phân biệt weight, request thật, user session, SDK và queue |
-| **Capacity** | Xác minh A/dependency headroom trước shift |
-| **Compatibility** | Kiểm tra data/event/session và writer state |
-| **Execution** | Có owner, quyền, quyết định, expected signal và stop condition |
-| **Verification** | Traffic tổng, user SLI, per-cohort, data invariants và stability |
-| **Communication** | Không nói restored khi mới pause hoặc route-off |
-| **Learning** | Có action items và phép thử chống tái diễn |
+| **Impact & SEV** | Evaluates by user journeys and data risk, not just 5% rollout |
+| **Containment** | Halts promotion early when guardrails fail |
+| **Exposure** | Distinguishes weights, real requests, user sessions, SDKs, and queues |
+| **Capacity** | Verifies A/dependency headroom prior to shift |
+| **Compatibility** | Checks data/events/sessions and writer states |
+| **Execution** | Has owner, authority, decision, expected signals, and stop conditions |
+| **Verification** | Total traffic, user SLIs, per-cohort, data invariants, and stability |
+| **Communication** | Does not say restored when merely paused or routed off |
+| **Learning** | Defines action items and recurrence-prevention tests |
 
-Có thể bắt đầu bằng tabletop trên giấy, sau đó thử trong sandbox hoặc game day có kiểm soát. Chỉ diễn tập trên production nếu đã phê duyệt phạm vi, rủi ro, điều kiện dừng và quan sát tác động.
+Begin with paper tabletops, then move to sandboxes or controlled game days. Run production drills only with explicit scope, risk, stop conditions, and live impact monitoring approved.
 
-## 30. Những sai lầm và phản xạ dễ gây sự cố thứ hai
+## 30. Mistakes and Reflexes Likely to Cause a Second Incident
 
-| Phản xạ thiếu an toàn | Vì sao có thể sai | Cách sửa |
+| Unsafe Reflex | Why It Can Be Wrong | Better Alternative |
 |---|---|---|
-| “Pause là canary đã biến mất.” | B vẫn phục vụ cohort hiện tại | Kiểm tra actual routing và in-flight |
-| “Weight B=0 nghĩa là 0 users B.” | Sticky session, header match, client cache, worker | Đo exposure thực và trạng thái residual |
-| “Canary 1% nên không nghiêm trọng.” | Nhóm nhỏ có thể chứa thanh toán quan trọng hoặc sai dữ liệu | SEV theo impact/risk |
-| “Route-off ngay luôn an toàn.” | A thiếu capacity hoặc không hiểu state B | Safety gate capacity/compatibility |
-| “Stable từng tốt nên chắc vẫn khỏe.” | Load, schema, provider và config đã đổi | Test với trạng thái hiện tại |
-| “Đẩy Pod B xuống 0 để không còn lỗi.” | Session/job có thể bị cắt và retry trùng | Stop assignment và drain an toàn |
-| “B error rate=0 sau shift nên fix xong.” | B không còn traffic | Kiểm tra tổng user SLI, không chỉ B |
-| “Giảm flag percentage là tắt hết.” | Allowlist/rule precedence và SDK cache | Kiểm tra effective targeting |
-| “Canary còn lỗi thì cứ giữ khách để quan sát.” | Tiếp tục gây thiệt hại không cần thiết | Bảo vệ người dùng, tái hiện ở nơi cô lập |
-| “Rollback image sẽ đảo dữ liệu.” | Schema, messages và external effects vẫn tồn | Data Owner và compatibility tests |
-| “Dừng HTTP route là dừng workers.” | Consumer/job có đường riêng | Queue/worker plan riêng |
-| “Một synthetic probe pass là đủ.” | Không đại diện region/tenant/client khác | Kiểm tra cohort, volume và dữ liệu |
-| “Rút canary rồi phát hành lại luôn.” | Chưa biết lỗi/guardrail, release có thể tái gây sự cố | Giữ promotion blocked, revalidate và canary mới |
-| “Do người deploy bất cẩn.” | Che thiếu guardrail, observability và stop path | Blameless review với owner/action cụ thể |
+| “Pause means the canary vanished.” | B still serves existing cohorts | Check actual routing and in-flight traffic |
+| “Weight B=0 means 0 users on B.” | Sticky sessions, header rules, client caches, workers | Measure real exposure and residual state |
+| “1% canary isn’t serious.” | Small cohorts can hold key payments or corrupt data | Set SEV by impact/risk |
+| “Immediate route-off is always safe.” | A may lack capacity or misread B’s state | Capacity/compatibility safety gate |
+| “Stable worked earlier so it’s healthy.” | Load, schemas, providers, and config evolved | Test against current state |
+| “Scale B Pods to 0 to stop errors.” | Breaks sessions/jobs and triggers duplicate retries | Stop new assignments and drain safely |
+| “B error rate=0 post-shift means fixed.” | B simply gets zero traffic | Track overall user SLIs, not just B |
+| “Setting flag percentage to 0 turns it all off.” | Allowlists, rule precedence, and SDK caches | Verify effective targeting |
+| “Keep failing canary on customers to watch.” | Continues needless harm | Protect users; reproduce in isolation |
+| “Image rollback reverses data.” | Schemas, messages, and external effects remain | Data Owner and compatibility tests |
+| “Stopping HTTP route stops workers.” | Consumers/jobs follow separate paths | Separate queue/worker plan |
+| “One passing synthetic probe suffices.” | Misses other regions/tenants/clients | Check cohorts, volume, and data |
+| “Exit canary then immediately re-release.” | Without knowing cause/guardrails, failure repeats | Keep promotion blocked; revalidate and fresh canary |
+| “Deployer was careless.” | Hides missing guardrails, observability, and stop paths | Blameless review with concrete owners/actions |
 
-## 31. Bài tập áp dụng có lời giải
+## 31. Applied Exercises with Solutions
 
-### Bài A — Pause và route-off
+### Exercise A — Pause and Route-Off
 
-B đang nhận 5% traffic, tỷ lệ thanh toán lỗi cao. Release owner pause pipeline, nhưng B còn nhận request.
+B handles 5% traffic with high payment failure rates. Release owner pauses the pipeline, yet B still takes requests.
 
-**Câu hỏi:** Đã hoàn thành giảm thiểu chưa?
+**Question:** Is mitigation finished?
 
-**Gợi ý:** Chưa. Pause chỉ ngăn promotion. Xác minh traffic B còn bao nhiêu, xét route-off/flag-off theo safety gate, quản lý session/job đang chạy và theo dõi user SLI.
+**Guidance:** No. Pause only halts promotion. Verify remaining B traffic, evaluate route-off/flag-off per safety gates, manage active sessions/jobs, and track user SLIs.
 
-### Bài B — Tính tải khi chuyển weight
+### Exercise B — Weight-Shift Load Math
 
-A đang nhận 19.000 request/phút, B nhận 1.000 request/phút. Giả sử tất cả traffic đều có thể chuyển và tốc độ tổng không đổi.
+A takes 19,000 requests/min and B takes 1,000 requests/min. Assume all traffic is shiftable and total rate holds steady.
 
-**Câu hỏi:** Sau shift B=0, A nhận bao nhiêu? Tăng bao nhiêu phần trăm?
+**Question:** After B=0, how much does A receive, and by what percentage does A increase?
 
-**Gợi ý:** A ≈ 20.000/phút, tăng 1.000/19.000 ≈ **5,26%**. Đây là ước lượng; thực tế phải xét stickiness, cache và retry, cùng headroom của A.
+**Guidance:** A ≈ 20,000/min, increasing by 1,000/19,000 ≈ **5.26%**. This is an estimate; reality must account for stickiness, caches, retries, and A’s headroom.
 
-### Bài C — Canary 2% làm tăng DB calls
+### Exercise C — 2% Canary Increases DB Calls
 
-B 2% traffic, mỗi giao dịch B gây 4 DB calls, A 1 call. Tổng 10.000 giao dịch/phút.
+B has 2% traffic; each B transaction makes 4 DB calls vs. 1 for A. Total 10,000 transactions/min.
 
-**Câu hỏi:** Tổng DB calls gần bao nhiêu và mức tăng so với tất cả chạy A?
+**Question:** Roughly how many total DB calls occur, and how much increase vs. all-A?
 
-**Gợi ý:** 9.800 × 1 + 200 × 4 = **10.600/phút**, tăng 600/10.000 = **6%**. Nếu DB đã sát bão hòa, tăng nhỏ về phần trăm cũng có thể gây ảnh hưởng lớn.
+**Guidance:** 9,800 × 1 + 200 × 4 = **10,600/min**, up 600/10,000 = **6%**. Near DB saturation, even a small percentage jump causes major effects.
 
-### Bài D — 0% weight nhưng còn WebSocket
+### Exercise D — 0% Weight with Remaining WebSockets
 
-Gateway đặt B=0%, nhưng còn 50 WebSocket connections đến B.
+Gateway sets B=0%, yet 50 WebSocket connections remain open to B.
 
-**Câu hỏi:** Có được nói 0 user ở B chưa?
+**Question:** Can you declare 0 users on B?
 
-**Gợi ý:** Không. Weight thường tác động assignment mới; kết nối cũ vẫn còn. Kiểm tra session lifecycle, drain/handoff và số lượng user thực.
+**Guidance:** No. Weights usually affect new assignments; existing connections persist. Inspect session lifecycles, drain/handoff, and real user counts.
 
-### Bài E — Stable thiếu capacity
+### Exercise E — Stable Lacks Capacity
 
-Canary B phục vụ 30% tổng 50.000 request/phút; A đã chạy 35.000/phút và chỉ được kiểm chứng ổn định ở 40.000/phút.
+Canary B serves 30% of 50,000 requests/min; A handles 35,000/min and is only proven stable up to 40,000/min.
 
-**Câu hỏi:** Shift B về A ngay có cơ sở an toàn không?
+**Question:** Is shifting B directly to A safe?
 
-**Gợi ý:** Chưa. A có thể phải nhận 50.000/phút, vượt mức thử 40.000. Cân nhắc warm-up/scale, hạn chế tải, degrade hoặc giảm theo checkpoint tùy mức tác hại của B.
+**Guidance:** Not yet. A could face 50,000/min, exceeding its tested 40,000. Consider warm-up/scaling, load shedding, degrading, or checkpointed step-downs depending on B’s harm.
 
-### Bài F — Flag percentage bằng 0
+### Exercise F — Flag Percentage Zeroed
 
-Một tenant được allowlist cho tính năng mới, mọi nhóm khác được gán theo percentage. Người trực giảm percentage từ 10% xuống 0%.
+One tenant is allowlisted for a new feature; everyone else uses percentage assignment. On-call lowers percentage from 10% to 0%.
 
-**Câu hỏi:** Tenant kia có hết nhận tính năng?
+**Question:** Does the allowlisted tenant lose the feature?
 
-**Gợi ý:** Không nếu allowlist vẫn trả true. Cần xem thứ tự rule và exposure, quyết định thay targeting có kiểm chứng nghiệp vụ.
+**Guidance:** Not if the allowlist still returns true. Check rule order and exposure; update targeting with business verification.
 
-### Bài G — B ghi enum mới
+### Exercise G — B Writes New Enum
 
-Canary B đã tạo trạng thái PENDING_REVIEW. A chỉ biết PAID/FAILED; một người đề xuất chuyển mọi giao dịch về A.
+Canary B creates `PENDING_REVIEW`. A only knows `PAID`/`FAILED`; someone suggests shifting all transactions back to A.
 
-**Câu hỏi:** Rủi ro chính?
+**Question:** Main risk?
 
-**Gợi ý:** A có thể xử lý sai trạng thái, gây retry/thu tiền trùng hoặc đánh dấu failed sai. Cần old-reader/new-data compatibility, domain owner và phương án flag/degrade/fix-forward an toàn.
+**Guidance:** A may mishandle states, triggering retries/double charges or false failures. Check old-reader/new-data compatibility, engage domain owner, and consider safe flags/degrade/fix-forward.
 
-### Bài H — Client offline
+### Exercise H — Offline Clients
 
-Flag-off được lưu lúc 10:00, mobile SDK poll 60 giây nhưng có thiết bị offline nhiều giờ.
+Flag-off saves at 10:00; mobile SDK polls every 60 seconds, yet some devices stay offline for hours.
 
-**Câu hỏi:** Có thể nói 100% client đã tắt sau một phút?
+**Question:** Can you say 100% of clients turned off after one minute?
 
-**Gợi ý:** Không. Cần client effective exposure và server-side safety/fallback; không thể bảo đảm propagation cho thiết bị offline.
+**Guidance:** No. Verify effective client exposure and server-side safety/fallbacks; propagation to offline devices cannot be guaranteed.
 
-### Bài I — Global SLI tăng nhưng tenant lỗi
+### Exercise I — Global SLI Rises While Tenant Fails
 
-Sau route-off B, global success 99,9%, nhưng tenant T vẫn dùng header route canary và không tạo đơn.
+After routing off B, global success hits 99.9%, yet tenant T still carries canary routing headers and fails all orders.
 
-**Câu hỏi:** Đã restored toàn hệ thống?
+**Question:** Is the entire system restored?
 
-**Gợi ý:** Chưa. Kiểm tra header rule precedence, tenant SLI, synthetic và actual exposure. Ghi phạm vi còn lỗi.
+**Guidance:** No. Check header rule precedence, tenant SLI, synthetics, and actual exposure. Document the still-failing scope.
 
-### Bài J — Queue consumer riêng
+### Exercise J — Separate Queue Consumers
 
-HTTP route đã về A; worker B vẫn đọc message và tạo hóa đơn sai.
+HTTP routes returned to A; worker B keeps pulling messages and generating bad invoices.
 
-**Câu hỏi:** Vì sao route-off chưa đủ?
+**Question:** Why was route-off insufficient?
 
-**Gợi ý:** Background worker có assignment riêng. Cần dừng nhận việc mới, kiểm tra checkpoint/in-flight, format event và hậu quả đã ghi; không kill/replay vô căn cứ.
+**Guidance:** Background workers use separate assignment. Stop new work, inspect checkpoints/in-flight tasks, event formats, and written fallout; do not blindly kill or replay.
 
-### Bài K — Timeout giao dịch thanh toán
+### Exercise K — Payment Transaction Timeouts
 
-100 client requests timeout, provider xác nhận 43 giao dịch đã xử lý thành công. Đội muốn retry cả 100 sau khi route về A.
+100 client requests timed out; provider confirms 43 succeeded. The team wants to retry all 100 after shifting routes to A.
 
-**Câu hỏi:** Có an toàn?
+**Question:** Is that safe?
 
-**Gợi ý:** Không. Timeout không đồng nghĩa thất bại; cần business transaction ID, idempotency và đối soát có thẩm quyền, không replay mù.
+**Guidance:** No. Timeout does not mean failure; use business transaction IDs, idempotency, and authoritative reconciliation—never blind replays.
 
-### Bài L — Canary metric hết request
+### Exercise L — Canary Metrics Drop to Zero Requests
 
-Sau route-off B, metric của B không có sample; dashboard điền tỷ lệ thành công 100%.
+After routing off B, B has no samples; the dashboard displays 100% success.
 
-**Câu hỏi:** Có thể dùng đó để xác nhận đã khắc phục bug ở B?
+**Question:** Can you use this to confirm B’s bug is fixed?
 
-**Gợi ý:** Không. Thiếu request nghĩa là chưa biết hiệu quả của B sau thay đổi. Dùng tổng user success, traffic, A health và trạng thái B không được promote lại.
+**Guidance:** No. Missing requests tell nothing about B’s fix status. Track overall user success, traffic, A’s health, and keep B blocked from promotion.
 
-### Bài M — Chuyển cohort theo request
+### Exercise M — Per-Request Cohort Assignment
 
-Router gán mỗi request ngẫu nhiên B 10%. Một người dùng thực hiện checkout nhiều bước.
+A router assigns 10% of requests randomly to B. One user completes a multi-step checkout.
 
-**Câu hỏi:** Rủi ro?
+**Question:** What is the risk?
 
-**Gợi ý:** Các bước có thể đi qua phiên bản khác nhau, gây mismatch session/transaction. Cần khả năng cross-version hoặc sticky assignment theo transaction và drain an toàn.
+**Guidance:** Steps can split across versions, causing session/transaction mismatches. Ensure cross-version compatibility or transaction-level stickiness plus safe draining.
 
-### Bài N — Rollback và “dữ liệu cũ”
+### Exercise N — Rollback and “Legacy Data”
 
-Release B thay schema, Data Owner chưa xác nhận A có thể đọc dữ liệu B; release owner nói chỉ route-off chứ không rollback binary nên không có rủi ro.
+Release B altered schema; Data Owner has not verified A reads B’s data. Release owner argues we are only routing off, not rolling back binaries, so there is no risk.
 
-**Câu hỏi:** Nhận định đúng không?
+**Question:** Is that reasoning sound?
 
-**Gợi ý:** Không. Route-off cũng làm **request mới đến A** đọc dữ liệu B đã ghi; cần compatibility dù không đổi binary.
+**Guidance:** No. Routing off sends **new requests to A**, which must read data already written by B; compatibility matters even without binary rollback.
 
-### Bài O — Rủi ro khi giữ test users
+### Exercise O — Risk of Keeping Test Users
 
-Canary lỗi tính phí và đang thu sai tiền. Nhóm muốn giữ 1% khách hàng trên B để lấy log trong 30 phút.
+A canary miscalculates fees and overcharges. The team wants to keep 1% of customers on B for 30 minutes to capture logs.
 
-**Câu hỏi:** Có phù hợp?
+**Question:** Appropriate?
 
-**Gợi ý:** Không nên tiếp tục cho người dùng chịu sai dữ liệu chỉ để thu mẫu. Cần bảo vệ đường ghi, ngừng exposure và thu bằng chứng qua logs/snapshot hoặc môi trường cô lập theo quyền.
+**Guidance:** Do not keep users suffering data/money corruption solely for logs. Protect write paths, cut exposure, and capture evidence via snapshots or isolated environments per policy.
 
-### Bài P — Giao tiếp trạng thái
+### Exercise P — Status Communication
 
-IC được báo “rollout paused” và communications lead muốn công bố “dịch vụ đã khôi phục”.
+The IC hears “rollout paused,” and the communications lead wants to announce “service recovered.”
 
-**Câu hỏi:** Thiếu bằng chứng nào?
+**Question:** What evidence is missing?
 
-**Gợi ý:** Routing thật, sessions/jobs còn lại, stable capacity, tổng user SLI, data invariants, ổn định và phần còn tồn. Cần nói đúng “đã ngừng mở rộng” cho tới khi có kết quả phục hồi.
+**Guidance:** Real routing, remaining sessions/jobs, stable capacity, overall user SLIs, data invariants, stability, and backlog. Report accurately as “stopped expansion” until recovery evidence exists.
 
-## 32. Postmortem không đổ lỗi: cải tiến đường rút canary
+## 32. Blameless Postmortem: Improving Canary Exit Paths
 
-Một postmortem chỉ ghi “người trực chưa giảm weight kịp” sẽ bỏ qua các câu hỏi thiết yếu:
+A postmortem writing only “on-call failed to lower weights in time” skips essential questions:
 
-- Guardrail có phát hiện business errors theo cohort đủ sớm?
-- Rollout controller có chặn promotion khi telemetry thiếu hay khi SLI xấu?
-- Đường **pause/route-off/drain** có được diễn tập và ủy quyền trước?
-- Có nhìn được **actual routing và session exposure**, hay chỉ requested weights?
-- Stable capacity đã được dự trù để tiếp nhận lại canary chưa?
-- Có test old-reader/new-data, session và event compatibility không?
-- Có cơ chế để chặn write nguy hiểm mà không cắt giao dịch đã commit không?
-- Feature flag targeting và allowlist được kiểm tra tự động chưa?
-- Vì sao support nhận ra lỗi trước các alert nghiệp vụ?
-- Có công cụ đối soát payment/queue không, hay phải làm thủ công khi khẩn?
-- Thông điệp nào đã làm các nhóm hiểu sai giữa pause và restored?
-- Những điều kiện hệ thống nào khiến người trực chọn phương án hợp lý lúc đó nhưng kết quả vẫn không đạt?
+- Did guardrails catch cohort business errors early enough?
+- Did rollout controllers block promotion when telemetry was missing or SLIs failed?
+- Were **pause/route-off/drain** paths drilled and pre-authorized?
+- Could we see **actual routing and session exposure**, or only requested weights?
+- Was stable capacity reserved to absorb exited canary load?
+- Were old-reader/new-data, session, and event compatibility tests run?
+- Did controls exist to halt bad writes without dropping committed transactions?
+- Were feature flag targeting and allowlists automatically tested?
+- Why did support spot errors before business alerts did?
+- Were payment/queue reconciliation tools ready, or improvised under crisis?
+- Which messages confused teams between paused and restored?
+- What system conditions made on-call’s choices seem reasonable at the time yet still fail?
 
-### 32.1. Các action items có phép kiểm chứng
+### 32.1. Verifiable Action Items
 
-| Điều kiện góp phần | Cải tiến | Owner theo vai trò | Bằng chứng hoàn thành |
+| Contributing Condition | Improvement | Role-Based Owner | Completion Evidence |
 |---|---|---|---|
-| Canary business SLI không có | Thêm SLI checkout theo version/cohort/region với mẫu số hợp lệ | Observability/SRE | Lỗi giả lập khiến guardrail chặn promotion |
-| Không biết requested vs actual weight | Expose routing generation và actual traffic split | Gateway Owner | Drill phân biệt weight 0 với header-route còn active |
-| Stable quá tải khi shift | Capacity reserve/warm-up và tự kiểm tra headroom trước route-off | Platform Owner | Game day shift không vượt saturation giới hạn |
-| Không có safe session drain | Xây transaction-aware drain và theo dõi active sessions | Service Owner | Drill không làm trùng payment khi route-off |
-| Event format B khác A | Contract test B-producer → A-consumer | Messaging/Data Owner | Build/release chặn tổ hợp không tương thích |
-| Flag targeting còn allowlist | Kiểm thử effective evaluation cho ưu tiên rule và tenant | Feature Owner | Test percentage=0 vẫn phát hiện allowlist |
-| Client SDK cache kéo dài | Server-side safety/fallback có kiểm soát | Client/Backend Owner | Offline client drill không tiếp tục side effect nguy hiểm |
-| Queue worker vẫn chạy | Runbook worker safe checkpoint, queue version telemetry | Data/Platform Owner | Drill không mất hoặc replay trùng message |
-| Pending payments bị bỏ quên | Idempotency, ledger reconciliation và ownership | Payment Operations | Test timeout có kết quả provider không tạo thu trùng |
-| Communication nhầm pause với restored | Status model và mẫu thông báo có kiểm chứng scope | Incident Process Owner | Tabletop các vai trả lời đúng trạng thái |
+| Missing canary business SLIs | Add checkout SLIs by version/cohort/region with valid denominators | Observability/SRE | Simulated fault makes guardrail pause promotion |
+| Unknown requested vs. actual weight | Expose routing generation and actual traffic split | Gateway Owner | Drill distinguishes weight 0 from active header routes |
+| Stable overloads on shift | Capacity reserve/warm-up and automated pre-shift headroom checks | Platform Owner | Game day shift stays within saturation bounds |
+| No safe session draining | Build transaction-aware draining and active-session tracking | Service Owner | Drill incurs zero duplicate payments on route-off |
+| Event format B differs from A | B-producer → A-consumer contract tests | Messaging/Data Owner | Build/release blocks incompatible pairs |
+| Allowlist keeps flag active | Test effective evaluation for rule priority and tenants | Feature Owner | Percentage=0 test still flags active allowlist |
+| Extended client SDK cache | Controlled server-side safety/fallbacks | Client/Backend Owner | Offline client drill blocks risky side effects |
+| Workers keep running | Worker safe-checkpoint runbook and queue version telemetry | Data/Platform Owner | Drill neither drops nor double-replays messages |
+| Forgotten pending payments | Idempotency, ledger reconciliation, and ownership | Payment Operations | Provider-completed timeout tests produce zero duplicates |
+| Comms confuses pause with restored | Scoped status model and vetted templates | Incident Process Owner | Tabletop roles report exact accurate state |
 
-**Blameless không loại bỏ trách nhiệm công việc**. Cần ghi đúng quyết định, owner và hậu quả nhưng xem điều kiện thiếu kiểm thử, thiếu quyền hoặc thiếu telemetry làm sai sót dễ xảy ra. Một item hoàn thành khi có phép thử chứng minh năng lực tốt lên, không chỉ khi ticket “Done”.
+**Blameless does not eliminate job accountability.** Record exact decisions, owners, and outcomes while examining how missing tests, missing authority, or missing telemetry enabled mistakes. An item finishes only when tests verify improved capability, not when a ticket says “Done.”
 
-## 33. Checklist một trang: rút canary an toàn
+## 33. One-Page Checklist: Exiting a Canary Safely
 
-Trước khi khép lại quyết định chuyển khỏi B hoặc thu hẹp cohort, kiểm tra:
+Before closing a decision to shift off B or narrow cohorts, verify:
 
-- [ ] **Impact/SEV:** Hành trình, số người dùng/giao dịch, rủi ro dữ liệu, phạm vi và mức ảnh hưởng được xác nhận?
-- [ ] **Canary identity:** Artifact, config, feature revision, region, tenant và cơ chế assignment thật đã biết?
-- [ ] **Evidence:** Có SLI good/bad theo A/B, traffic, số mẫu và synthetic/client signals?
-- [ ] **Promotion:** Đã ngăn mở rộng không cần thiết theo quyền, có xác minh controller?
-- [ ] **Exposure:** Requested weight/flag khác actual request/session/job exposure thế nào?
-- [ ] **Routing priority:** Header/cookie/allowlist/mesh subset có còn đưa traffic vào B?
-- [ ] **Capacity:** Stable pool, database, provider và vùng đích có headroom, warm-up đủ?
-- [ ] **Compatibility:** A đọc/ghi được state, schema, message, cache/session do B tạo?
-- [ ] **Security/data:** Không làm yếu IAM/WAF, không ghi trùng, mất trạng thái hay split-brain?
-- [ ] **Async:** Worker B, queue, cron, in-flight jobs và DLQ có owner/safe checkpoint?
-- [ ] **Client:** Mobile/offline/SDK cache có đường fallback và thông tin scope rõ?
-- [ ] **Plan:** Phạm vi chuyển, owner, quyền, expected signal, stop/fallback và checkpoint được ghi?
-- [ ] **Execution:** Đã kiểm tra control plane applied/effective và traffic distribution thực?
-- [ ] **Drain:** In-flight sessions, streaming connections, transactions và job tồn đọng được xử lý an toàn?
-- [ ] **User outcome:** Tổng giao dịch hợp lệ, traffic, per-cohort SLI và end-to-end phục hồi?
-- [ ] **Data outcome:** Pending/unknown transactions, duplicate/missing records và queue lag được theo dõi?
-- [ ] **Stability:** Đã quan sát đủ qua TTL, retry, cache, session và batch?
-- [ ] **Status:** Có phân biệt promotion stopped, traffic shifted, drained và restored?
-- [ ] **Communication:** Người dùng và nội bộ nhận thông tin đúng mức chắc chắn, có mốc cập nhật?
-- [ ] **Residual work:** Hậu quả tồn có Data/Service Owner, kế hoạch và thời hạn rõ?
-- [ ] **Reintroduction:** B không tự promote lại trước fix, compatibility test và guardrail?
-- [ ] **Learning:** Postmortem, runbook, capacity và exposure tests có action items kiểm chứng?
+- [ ] **Impact/SEV:** Journeys, affected users/transactions, data risk, scope, and severity confirmed?
+- [ ] **Canary identity:** Artifact, config, feature revision, region, tenant, and real assignment mechanism known?
+- [ ] **Evidence:** Good/bad SLIs across A/B, traffic, sample counts, and synthetic/client signals checked?
+- [ ] **Promotion:** Unwanted expansion stopped per authority with controller confirmation?
+- [ ] **Exposure:** How requested weight/flag differs from actual request/session/job exposure?
+- [ ] **Routing priority:** Could headers/cookies/allowlists/mesh subsets still route traffic to B?
+- [ ] **Capacity:** Stable pool, database, providers, and target regions have adequate headroom and warm-up?
+- [ ] **Compatibility:** Can A read/write state, schemas, messages, and caches/sessions created by B?
+- [ ] **Security/data:** No weakened IAM/WAF, duplicate writes, lost state, or split-brain?
+- [ ] **Async:** B workers, queues, crons, in-flight jobs, and DLQs have owners and safe checkpoints?
+- [ ] **Clients:** Mobile/offline/SDK caches have fallbacks and clear scope accounting?
+- [ ] **Plan:** Shift scope, owner, authority, expected signals, stop/fallback, and checkpoints logged?
+- [ ] **Execution:** Control-plane applied/effective state and real traffic distribution verified?
+- [ ] **Drain:** In-flight sessions, streaming connections, transactions, and backlog handled safely?
+- [ ] **User outcome:** Total eligible transactions, traffic, per-cohort SLIs, and end-to-end recovered?
+- [ ] **Data outcome:** Pending/unknown transactions, duplicate/missing records, and queue lag tracked?
+- [ ] **Stability:** Observed long enough across TTLs, retries, caches, sessions, and batches?
+- [ ] **Status:** Distinguished promotion stopped, traffic shifted, drained, and restored?
+- [ ] **Communication:** Internal and user updates state accurate confidence and next update times?
+- [ ] **Residual work:** Aftermath has Data/Service Owners, plans, and clear deadlines?
+- [ ] **Reintroduction:** B stays blocked from auto-promoting before fix, compatibility tests, and guardrails?
+- [ ] **Learning:** Postmortem, runbooks, capacity, and exposure tests have verifiable action items?
 
-Năm câu hỏi giữ nhịp khi ứng phó:
+Five questions to keep cadence during response:
 
-> **Chúng ta mới dừng mở rộng, hay đã ngừng cho khách hàng mới tiếp xúc bản canary?**  
-> **Người dùng, session, job và dữ liệu nào vẫn còn ở đường canary?**  
-> **Bản ổn định có đủ capacity và hiểu đúng trạng thái do canary tạo ra không?**  
-> **Sau khi shift, dữ liệu và hành trình người dùng đã tốt lên hay chỉ có backend canary hết request?**  
-> **Điều gì vẫn chưa được xác minh, ai chịu trách nhiệm và làm sao ngăn bản lỗi được mở lại?**
+> **Did we merely pause expansion, or stop new customers from hitting the canary?**  
+> **Which users, sessions, jobs, and data still remain on the canary path?**  
+> **Does stable have sufficient capacity and understand state created by the canary?**  
+> **After shifting, did user journeys and data actually improve, or did canary backends simply stop receiving requests?**  
+> **What remains unverified, who owns it, and how do we prevent the faulty version from re-opening?**
 
-**Chuyển khỏi bản canary hoặc thu hẹp tập người dùng thử nghiệm là quá trình giảm tiếp xúc có kiểm chứng, không phải chỉ kéo một thanh tỷ trọng về 0.** Khi đội kết hợp được dữ kiện phiên bản, rule targeting, routing thực, session/queue state, capacity và tính đúng dữ liệu, Incident Command có thể giới hạn tác động nhanh mà không tạo thêm outage. Một đường rút canary được diễn tập, có stop condition và trạng thái truyền thông rõ ràng là thành phần quan trọng của năng lực quản lý sự cố DevOps tin cậy.
+**Shifting off a canary or narrowing an experimental cohort is a verified exposure-reduction process, not merely dragging a weight slider to 0.** When teams combine version data, targeting rules, real routing, session/queue states, capacity, and data correctness, Incident Command bounds impact swiftly without triggering a second outage. A drilled canary-exit path with clear stop conditions and honest status communication is a core pillar of reliable DevOps incident management.

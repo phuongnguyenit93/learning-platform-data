@@ -1,121 +1,121 @@
-# Viết assert cho điều kiện tiên quyết và kết quả quan trọng trong Ansible
+# Writing `assert` for Preconditions and Critical Outcomes in Ansible
 
-Trong tự động hóa cấu hình hạ tầng, **playbook chạy xong mà không báo lỗi chưa chắc đã tạo được trạng thái mong muốn**. Ví dụ, playbook có thể ghi file đúng cú pháp nhưng vào nhầm máy, dùng sai cổng hoặc tạo file với quyền quá rộng. Nếu chỉ kiểm tra mã thoát của lệnh chạy, những lỗi này có thể bị phát hiện quá muộn.
+In infrastructure configuration automation, **a playbook finishing without errors does not guarantee the desired state was achieved**. For example, a playbook may write a syntactically valid file to the wrong host, use the wrong port, or create a file with overly permissive access. Checking only the command exit code can leave these bugs undiscovered until much later.
 
-Module **`ansible.builtin.assert`** cho phép mô tả các điều kiện phải đúng tại một thời điểm trong playbook. Đặt `assert` **trước khi thay đổi** để kiểm tra điều kiện tiên quyết (*preconditions*); đặt `assert` **sau khi thay đổi** để kiểm chứng các kết quả quan trọng (*postconditions*). Khi một điều kiện sai, task thất bại với thông báo có thể tùy chỉnh, giúp dừng quá trình vận hành trước khi phạm vi lỗi lan rộng.
+The **`ansible.builtin.assert`** module lets you declare conditions that must hold true at a given point in a playbook. Place `assert` **before making changes** to validate preconditions; place `assert` **after making changes** to verify critical postconditions. When a condition fails, the task fails with a customizable message, halting execution before an error spreads further.
 
-Bài học thuộc chương **Kiểm thử** của module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Kiến thức này kết nối những gì bạn đã học về inventory, SSH/WinRM, playbook, module, biến Jinja2, roles, collections và Vault với quy trình **kiểm tra thay đổi trước khi chạy và xác minh trạng thái trên nhiều máy một cách nhất quán**.
+This lesson belongs to the **Testing** chapter of module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. It connects what you have learned about inventories, SSH/WinRM, playbooks, modules, Jinja2 variables, roles, collections, and Vault with a workflow for **validating changes before execution and verifying state consistently across multiple hosts**.
 
-> Bài tập chính sử dụng máy Linux họ Debian và file cấu hình minh họa không chứa mật khẩu. Các ví dụ không mặc định một ứng dụng thật đã được cài hoặc một dịch vụ đang chạy; kiểm tra dịch vụ được giới thiệu riêng.
+> The primary exercise uses a Debian-family Linux host and an illustrative configuration file containing no passwords. Examples do not assume a real application is already installed or running; service verification is introduced separately.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết `ansible.builtin.assert` với `that`, `fail_msg`, `success_msg` và `quiet`.
-- Phân biệt assertion trên **biến đầu vào** với assertion trên **trạng thái quan sát được** sau khi chạy task.
-- Kiểm tra biến bắt buộc, kiểu dữ liệu, phạm vi giá trị, thông tin hệ điều hành và cấu trúc inventory.
-- Kết hợp `stat`, `register`, `command`, `service_facts` và `uri` để xác minh file, quyền, checksum, trạng thái tiến trình hoặc HTTP.
-- Dùng `when`, `until`, `failed_when` đúng mục đích; hiểu giới hạn của `check_mode` và `--diff`.
-- Tổ chức preflight, thay đổi và postcondition trong một playbook có thể đọc lại, kiểm tra và chạy lặp.
-- Giảm nguy cơ lộ secret trong thông báo assertion và log CI.
-- Thiết kế tiêu chí thành công rõ ràng trước khi đưa playbook vào production.
+- Write `ansible.builtin.assert` tasks with `that`, `fail_msg`, `success_msg`, and `quiet`.
+- Distinguish assertions on **input variables** from assertions on **observed state** after task execution.
+- Validate required variables, data types, value ranges, OS facts, and inventory membership.
+- Combine `stat`, `register`, `command`, `service_facts`, and `uri` to verify files, permissions, checksums, process state, or HTTP endpoints.
+- Use `when`, `until`, and `failed_when` appropriately; understand the limits of `check_mode` and `--diff`.
+- Structure preflight checks, changes, and postconditions inside a readable, testable, repeatable playbook.
+- Reduce the risk of leaking secrets in assertion messages and CI logs.
+- Define explicit success criteria before promoting a playbook to production.
 
-## 2. Vì sao phải viết điều kiện tiên quyết và điều kiện kết quả?
+## 2. Why Write Preconditions and Postconditions?
 
-Giả sử bạn có role triển khai ứng dụng với biến `app_listen_port`. Người gọi có thể truyền sai:
+Suppose you have an application deployment role taking `app_listen_port`. A caller might pass an invalid value:
 
 ~~~yaml
 app_listen_port: 70000
 ~~~
 
-Nếu chỉ đưa giá trị đó vào template, quá trình copy có thể báo thành công nhưng dịch vụ thất bại khi nạp cấu hình. Nên kiểm tra ngay **trước khi ghi file**:
+If that value is simply rendered into a template, the copy task may report success while the service fails to load its config. Validate right **before writing the file**:
 
 ~~~yaml
-- name: Kiểm tra cổng nằm trong phạm vi hợp lệ
+- name: Verify port is within valid range
   ansible.builtin.assert:
     that:
       - app_listen_port is integer
       - app_listen_port >= 1
       - app_listen_port <= 65535
-    fail_msg: "app_listen_port phải là số nguyên trong khoảng 1..65535."
+    fail_msg: "app_listen_port must be an integer between 1 and 65535."
 ~~~
 
-Tương tự, một task `copy` báo `ok` hoặc `changed` không đủ xác nhận rằng file sau cùng có quyền `0644` và đúng nội dung. Sau khi copy, dùng `stat` đọc file thật rồi `assert`:
+Similarly, a `copy` task reporting `ok` or `changed` is not enough to confirm the resulting file has mode `0644` and the right content. After copying, read the actual file with `stat` and `assert`:
 
 ~~~yaml
-- name: Đọc metadata của file đã triển khai
+- name: Read deployed file metadata
   ansible.builtin.stat:
     path: /etc/example-assert/app.conf
     checksum_algorithm: sha256
   register: deployed_file
 
-- name: Kiểm tra file tồn tại và quyền đúng
+- name: Verify file exists with correct permissions
   ansible.builtin.assert:
     that:
       - deployed_file.stat.isreg | default(false)
       - (deployed_file.stat.mode | default('')) == '0644'
-    fail_msg: "File ứng dụng thiếu, sai loại hoặc sai quyền."
+    fail_msg: "Application file is missing, wrong type, or has wrong permissions."
 ~~~
 
-Hai assertion này xử lý **hai thời điểm khác nhau**:
+These two assertions address **two distinct moments**:
 
-| Loại kiểm tra | Thời điểm | Ví dụ câu hỏi | Giá trị mang lại |
+| Check type | Timing | Example questions | Value delivered |
 |---|---|---|---|
-| **Precondition** | Trước tác vụ thay đổi | Cổng có hợp lệ? Đang ở đúng OS? Đủ biến bắt buộc? | Chặn thao tác sai đầu vào hoặc sai đích |
-| **Postcondition** | Sau tác vụ thay đổi | File đã tồn tại? Mode đúng? Service có chạy? | Xác nhận kết quả thực tế, không chỉ dựa vào trạng thái `changed` |
-| **Invariant** | Trước và/hoặc sau khi thay đổi | Management IP không đổi? Thư mục bí mật vẫn thuộc root? | Giữ điều kiện luôn phải đúng trong quá trình vận hành |
-| **Readiness/health** | Sau khi khởi động, có thể cần đợi | Endpoint đã trả HTTP 200? Port đã mở? | Chờ hệ thống thật sự sẵn sàng rồi mới chuyển bước |
+| **Precondition** | Before mutating tasks | Is the port valid? Correct OS? Required variables present? | Blocks invalid inputs or wrong targets |
+| **Postcondition** | After mutating tasks | Does the file exist? Right mode? Service running? | Verifies actual outcomes instead of relying only on `changed` |
+| **Invariant** | Before and/or after changes | Is the management IP unchanged? Secret dir still owned by root? | Preserves conditions that must always hold during operations |
+| **Readiness/health** | After startup, possibly with waiting | Does the endpoint return HTTP 200? Is the port open? | Waits until the system is genuinely ready before proceeding |
 
-### Vị trí của `assert` trong luồng tự động hóa
+### Where `assert` Fits in the Automation Flow
 
 ~~~mermaid
 flowchart TD
-    A["Input từ inventory, vars, CI"] --> B["Preflight: assert điều kiện tiên quyết"]
-    B --> C{"Tất cả điều kiện đúng?"}
-    C -- Không --> X["Fail sớm, báo lỗi có hành động khắc phục"]
-    C -- Có --> D["Tasks: thay đổi trạng thái hạ tầng"]
-    D --> E["Thu thập kết quả: stat, facts, uri, command"]
-    E --> F["Postcondition: assert kết quả quan trọng"]
-    F --> G{"Đạt kỳ vọng?"}
-    G -- Không --> H["Dừng rollout, điều tra hoặc rollback có kiểm soát"]
-    G -- Có --> I["Cho phép host/batch tiếp theo"]
+    A["Inputs from inventory, vars, CI"] --> B["Preflight: assert preconditions"]
+    B --> C{"All conditions met?"}
+    C -- No --> X["Fail fast with actionable error message"]
+    C -- Yes --> D["Tasks: modify infrastructure state"]
+    D --> E["Collect results: stat, facts, uri, command"]
+    E --> F["Postcondition: assert critical outcomes"]
+    F --> G{"Meets expectations?"}
+    G -- No --> H["Halt rollout, investigate or perform controlled rollback"]
+    G -- Yes --> I["Proceed to next host/batch"]
 ~~~
 
-Một assertion tốt phải **cụ thể, có thể quan sát và liên quan trực tiếp đến mức độ thành công của lần chạy**. Ví dụ “file phải tồn tại và checksum khớp” tốt hơn “playbook không có lỗi”; nhưng “dịch vụ hoạt động tốt ở production” là yêu cầu quá rộng nếu không định nghĩa một phép đo thực tế.
+A good assertion must be **specific, observable, and directly tied to the success of the run**. For instance, "file must exist and checksum matches" is better than "playbook had no errors"; whereas "service works well in production" is too vague unless backed by concrete measurements.
 
-## 3. Cú pháp `ansible.builtin.assert`
+## 3. `ansible.builtin.assert` Syntax
 
-Module `ansible.builtin.assert` nằm trong `ansible-core` và có thể dùng với nhiều hệ điều hành, bao gồm Windows. Đây là module kiểm tra biểu thức; bản thân assertion không ghi cấu hình vào máy đích.
+The `ansible.builtin.assert` module is part of `ansible-core` and works across operating systems, including Windows. It evaluates expressions and does not itself write configuration to target hosts.
 
 ~~~yaml
-- name: Kiểm tra các điều kiện đầu vào
+- name: Validate input parameters
   ansible.builtin.assert:
     that:
       - app_environment in ['dev', 'staging', 'production']
       - app_replicas is integer
       - app_replicas > 0
-    fail_msg: "Môi trường hoặc số replicas không hợp lệ."
-    success_msg: "Các điều kiện đầu vào đạt yêu cầu."
+    fail_msg: "Environment or replica count is invalid."
+    success_msg: "Input parameters meet requirements."
     quiet: true
 ~~~
 
-| Tham số | Ý nghĩa | Ghi chú |
+| Parameter | Meaning | Notes |
 |---|---|---|
-| `that` | Một biểu thức hoặc danh sách biểu thức bắt buộc phải đúng | **Bắt buộc**; cú pháp giống điều kiện `when` |
-| `fail_msg` | Thông báo hiển thị khi assertion thất bại | Nên chỉ rõ nguyên nhân/hướng xử lý mà không lộ secret |
-| `success_msg` | Thông báo tùy chọn khi các điều kiện đúng | Hữu ích cho log CI rõ ràng |
-| `quiet` | Giảm phần thông tin thành công được in ra | Không phải cơ chế che giấu secret |
-| `msg` | Alias cũ của `fail_msg` | Ưu tiên `fail_msg` trong playbook mới |
+| `that` | Single expression or list of expressions that must evaluate to true | **Required**; uses the same syntax as `when` conditionals |
+| `fail_msg` | Message displayed when the assertion fails | Should state root cause/remediation without exposing secrets |
+| `success_msg` | Optional message when all conditions pass | Useful for clear CI logs |
+| `quiet` | Reduces verbose success details printed to output | Not a secret-masking mechanism |
+| `msg` | Legacy alias for `fail_msg` | Prefer `fail_msg` in new playbooks |
 
-Sử dụng **FQCN `ansible.builtin.assert`** để tránh xung đột tên module khi dự án có nhiều collections.
+Use the **FQCN `ansible.builtin.assert`** to avoid module-name collisions when a project uses multiple collections.
 
-### Quy tắc kết hợp nhiều điều kiện
+### Rules for Combining Multiple Conditions
 
-Danh sách bên trong `that` được hiểu theo logic **AND**: phải **tất cả** đúng.
+A list under `that` uses **AND** logic: **all** conditions must be true.
 
 ~~~yaml
-- name: Yêu cầu cả hostname và port hợp lệ
+- name: Require both valid hostname and port
   ansible.builtin.assert:
     that:
       - app_hostname is string
@@ -124,85 +124,85 @@ Danh sách bên trong `that` được hiểu theo logic **AND**: phải **tất 
       - app_port <= 65535
 ~~~
 
-Nếu yêu cầu logic **OR**, viết trong cùng một biểu thức:
+If you need **OR** logic, write it within a single expression:
 
 ~~~yaml
-- name: Chỉ chấp nhận hai miền triển khai
+- name: Accept only two deployment zones
   ansible.builtin.assert:
     that:
       - deployment_zone == 'zone-a' or deployment_zone == 'zone-b'
 ~~~
 
-Hoặc kiểm tra membership:
+Or check list membership:
 
 ~~~yaml
-- name: Chỉ chấp nhận hai miền triển khai
+- name: Accept only two deployment zones
   ansible.builtin.assert:
     that:
       - deployment_zone in ['zone-a', 'zone-b']
 ~~~
 
-Trong biểu thức `that`, **không bọc tên biến bằng `{{ ... }}`**. Biểu thức đã được Ansible đánh giá theo ngữ cảnh Jinja2 giống `when`; lồng templating dễ tạo cảnh báo hoặc lỗi.
+Inside `that` expressions, **do not wrap variable expressions in `{{ ... }}`**. Expressions are already evaluated in a Jinja2 context like `when`; nested templating easily causes warnings or errors.
 
 ~~~yaml
-# ĐÚNG
+# CORRECT
 that:
   - app_port >= 1
 
-# KHÔNG NÊN
+# AVOID
 that:
   - "{{ app_port >= 1 }}"
 ~~~
 
-Với biểu thức phức tạp chứa dấu hai chấm hoặc ký tự YAML đặc biệt, hãy đặt toàn bộ biểu thức trong dấu nháy hoặc dùng scalar `>-`. Ví dụ:
+For complex expressions containing colons or special YAML characters, quote the entire expression or use a `>-` block scalar. For example:
 
 ~~~yaml
-- name: Thông báo lỗi không được chứa chuỗi không mong muốn
+- name: Output must not contain unwanted error strings
   ansible.builtin.assert:
     that:
       - "'ERROR:' not in operation_result.stdout"
 ~~~
 
-## 4. Kiểm tra biến bắt buộc, kiểu và phạm vi
+## 4. Checking Required Variables, Types, and Ranges
 
-### 4.1. Kiểm tra biến có được định nghĩa
+### 4.1. Checking That a Variable Is Defined
 
-Đầu vào `app_api_url` là bắt buộc, không nên tự đoán domain production:
+The input `app_api_url` is required and should not default to guessing a production domain:
 
 ~~~yaml
-- name: Yêu cầu địa chỉ API đã được khai báo
+- name: Require API URL to be declared
   ansible.builtin.assert:
     that:
       - app_api_url is defined
-    fail_msg: "Thiếu biến bắt buộc app_api_url trong inventory hoặc play vars."
+    fail_msg: "Missing required variable app_api_url in inventory or play vars."
 
-- name: Kiểm tra nội dung địa chỉ API
+- name: Validate API URL content
   ansible.builtin.assert:
     that:
       - app_api_url is string
       - app_api_url | length > 8
       - app_api_url is match('^https://')
-    fail_msg: "app_api_url phải là URL HTTPS không rỗng."
+    fail_msg: "app_api_url must be a non-empty HTTPS URL."
 ~~~
 
-Tách kiểm tra `is defined` trước giúp task sau không đọc biến chưa tồn tại. Một giá trị được định nghĩa nhưng `''` hoặc `null` vẫn có thể không hợp lệ; `is defined` **không thay thế** xác thực nội dung.
+Separating `is defined` first prevents the subsequent task from reading an undefined variable. A defined value that is `''` or `null` can still be invalid; `is defined` **does not replace** content validation.
 
-### 4.2. Kiểm tra kiểu thật của biến
+### 4.2. Checking Actual Variable Types
 
 ~~~yaml
-- name: Kiểm tra kiểu tham số
+- name: Validate parameter types
   ansible.builtin.assert:
     that:
       - app_listen_port is integer
       - app_enabled is boolean
       - app_allowed_hosts is sequence
-    fail_msg: "Kiểu tham số app_listen_port/app_enabled/app_allowed_hosts không đúng."
+    fail_msg: "Incorrect type for app_listen_port/app_enabled/app_allowed_hosts."
 ~~~
 
-Lưu ý `sequence` cũng có thể chấp nhận chuỗi trong Jinja2; nếu biến **bắt buộc là list**, hãy kiểm tra đúng loại, ví dụ:
+Note that `sequence` also matches strings in Jinja2; if a variable **must be a list**, check the exact type, for example:
 
 ~~~yaml
-- name: Bắt buộc allowed_hosts là list
+- name: Enforce allowed_hosts is a list
   ansible.builtin.assert:
     that:
       - app_allowed_hosts is sequence
@@ -210,23 +210,23 @@ Lưu ý `sequence` cũng có thể chấp nhận chuỗi trong Jinja2; nếu bi�
       - app_allowed_hosts is not mapping
 ~~~
 
-Các kiểu thường dùng:
+Common type checks:
 
-| Kiểu mong muốn | Giá trị YAML nên cung cấp | Kiểm tra gợi ý |
+| Desired type | YAML value to supply | Suggested check |
 |---|---|---|
-| Số nguyên | `app_listen_port: 8080` | `app_listen_port is integer` |
+| Integer | `app_listen_port: 8080` | `app_listen_port is integer` |
 | Boolean | `app_enabled: true` | `app_enabled is boolean` |
-| Chuỗi | `app_name: "inventory-api"` | `app_name is string` |
-| Danh sách | `app_allowed_hosts: ["a", "b"]` | `is sequence` cùng `is not string` và `is not mapping` |
+| String | `app_name: "inventory-api"` | `app_name is string` |
+| List | `app_allowed_hosts: ["a", "b"]` | `is sequence` with `is not string` and `is not mapping` |
 | Dictionary | `app_metadata: {owner: platform}` | `app_metadata is mapping` |
 
-Khi chạy:
+When running:
 
 ~~~bash
 ansible-playbook -i inventory.ini deploy.yml -e 'app_listen_port=8080'
 ~~~
 
-cú pháp extra vars `key=value` thường tạo giá trị **chuỗi**. Assertion `app_listen_port is integer` vì vậy có thể thất bại. Nếu cần giữ kiểu số/boolean/list, dùng file YAML:
+extra vars in `key=value` syntax typically produce **strings**, so `app_listen_port is integer` may fail. To preserve numbers, booleans, or lists, pass a YAML file:
 
 ~~~yaml
 # site-vars.yml
@@ -241,61 +241,61 @@ app_allowed_hosts:
 ansible-playbook -i inventory.ini deploy.yml -e @site-vars.yml
 ~~~
 
-Tránh “chữa lỗi” bằng cách ép `| int` mọi biến rồi bỏ qua kiểu gốc: chuỗi sai như `"abc"` có thể chuyển thành giá trị mặc định của filter, che lỗi đầu vào. Nếu quyết định cho phép chuỗi số, hãy **quy định rõ** schema, kiểm tra có phải chuỗi số trước khi chuyển đổi.
+Avoid "fixing" this by blindly applying `| int` to every variable and ignoring the original type: an invalid string like `"abc"` can coerce to the filter's default value and hide input errors. If you decide to permit numeric strings, **define the schema explicitly** and verify it is a numeric string before casting.
 
-### 4.3. Xác nhận đúng môi trường và đúng nhóm host
+### 4.3. Verifying the Right Environment and Host Group
 
 ~~~yaml
-- name: Không chạy cấu hình production trên môi trường khác
+- name: Do not run production config on other environments
   ansible.builtin.assert:
     that:
       - deploy_environment in ['staging', 'production']
       - inventory_hostname in groups['app_servers']
-    fail_msg: "Host hoặc môi trường không khớp phạm vi được duyệt."
+    fail_msg: "Host or environment does not match approved scope."
 ~~~
 
-Ví dụ trên giả định inventory định nghĩa nhóm `app_servers` và biến `deploy_environment`. Nếu play đã chạy với `hosts: app_servers`, điều kiện membership có thể dư về mặt logic, nhưng trong nhiều playbook nhiều nhóm nó là lớp kiểm tra dễ hiểu. Không dùng một giá trị biến tự khai báo trong chính playbook làm bằng chứng duy nhất rằng “đây đúng là production”; cần đối chiếu inventory, CI target, host identity và quyền triển khai.
+The example assumes the inventory defines the `app_servers` group and `deploy_environment` variable. If the play already targets `hosts: app_servers`, the membership check may seem logically redundant, yet in multi-group playbooks it provides an explicit guard. Never rely on a self-declared variable inside the playbook as the sole proof that "this is indeed production"; cross-check inventory, CI target, host identity, and deployment permissions.
 
-## 5. Kiểm tra điều kiện tiên quyết từ facts và hệ thống tệp
+## 5. Checking Preconditions from Facts and the Filesystem
 
-Một số task cần thông tin thực tế trên host, không thể chỉ dùng biến trong Git. Ví dụ template cho Debian không nên chạy trên máy Windows hoặc FreeBSD.
+Some tasks require real host facts rather than relying solely on variables in Git. For instance, a Debian template must not run on Windows or FreeBSD.
 
 ~~~yaml
-- name: Bảo đảm OS thuộc họ Debian
+- name: Ensure OS belongs to the Debian family
   ansible.builtin.assert:
     that:
       - ansible_facts['os_family'] == 'Debian'
-    fail_msg: "Playbook này chỉ hỗ trợ máy Linux họ Debian."
+    fail_msg: "This playbook only supports Debian-family Linux hosts."
 ~~~
 
-**Điều kiện:** playbook phải bật `gather_facts: true` hoặc đã thu thập facts bằng `ansible.builtin.setup`. Nếu `gather_facts: false` và chưa có facts từ nguồn phù hợp, phép kiểm tra có thể lỗi do thiếu dữ liệu.
+**Requirement:** the playbook must enable `gather_facts: true` or have already collected facts via `ansible.builtin.setup`. If `gather_facts: false` and facts have not been populated from an appropriate source, the check may fail due to missing data.
 
-Với tài nguyên đã có trên máy, dùng `stat`:
+For existing resources on the host, use `stat`:
 
 ~~~yaml
-- name: Đọc thông tin thư mục cấu hình
+- name: Read configuration directory information
   ansible.builtin.stat:
     path: /etc/example-assert
     follow: false
   register: pre_config_directory
 
-- name: Từ chối nếu đường dẫn bị chiếm bởi file hoặc symlink
+- name: Reject if path is occupied by a file or symlink
   ansible.builtin.assert:
     that:
       - >
         not pre_config_directory.stat.exists or
         (pre_config_directory.stat.isdir | default(false))
-    fail_msg: "/etc/example-assert đã tồn tại nhưng không phải thư mục thật."
+    fail_msg: "/etc/example-assert already exists but is not a real directory."
 ~~~
 
-Khi một key trong `stat` không tồn tại (ví dụ chưa có file), sử dụng `| default(false)` hoặc kiểm tra `is defined`. `stat` của POSIX và `ansible.windows.win_stat` là hai module khác nhau; ví dụ Linux không áp dụng nguyên xi cho Windows.
+When a `stat` key is absent (e.g., file does not exist yet), use `| default(false)` or check `is defined`. POSIX `stat` and `ansible.windows.win_stat` are separate modules; Linux examples do not apply verbatim to Windows.
 
-### Cần kiểm tra khả năng truy cập dịch vụ?
+### Need to Check Service Reachability?
 
-Lệnh kiểm tra local cho Linux có thể dùng:
+A local Linux check can use:
 
 ~~~yaml
-- name: Kiểm tra port dịch vụ đã mở trước khi làm việc phụ thuộc
+- name: Check service port is open before dependent steps
   ansible.builtin.wait_for:
     host: 127.0.0.1
     port: 5432
@@ -304,19 +304,19 @@ Lệnh kiểm tra local cho Linux có thể dùng:
   changed_when: false
 ~~~
 
-Chỉ dùng khi đúng kiến trúc: chờ port 5432 local có ý nghĩa nếu dịch vụ thực sự chạy trên managed host. `wait_for` đã thực hiện chờ/kiểm tra điều kiện; không nhất thiết cần thêm `assert` nữa. Nếu bước kiểm tra trả về dữ liệu cần đánh giá (ví dụ số bản ghi, trạng thái HTTP), đó mới là lúc `assert` bổ sung giá trị.
+Use this only when architecturally accurate: checking local port `5432` makes sense only if the service actually runs on the managed host. `wait_for` itself performs the wait/check, so an additional `assert` is not strictly necessary. Where a check returns structured data needing evaluation (such as record counts or HTTP status), that is where `assert` adds value.
 
-## 6. Ví dụ hoàn chỉnh: kiểm tra trước và sau khi triển khai file cấu hình
+## 6. Complete Example: Checking Before and After Deploying a Config File
 
-Ta triển khai một tệp **không chứa secret** để minh họa cách xây dựng postcondition có thể đo được. Mục tiêu:
+We will deploy a file **containing no secrets** to illustrate building measurable postconditions. Goals:
 
-- Chỉ chạy trên Linux họ Debian.
-- Cổng cấu hình phải là số nguyên trong khoảng 1..65535.
-- `/etc/example-assert` được tạo thành thư mục thật.
-- `/etc/example-assert/app.conf` có nội dung đúng, chủ sở hữu root và quyền `0644`.
-- Nếu một host không đáp ứng điều kiện, dừng việc mở rộng sang host tiếp theo.
+- Run only on Debian-family Linux.
+- Configured port must be an integer in `1..65535`.
+- `/etc/example-assert` is created as a real directory.
+- `/etc/example-assert/app.conf` has exact content, `root` owner, and mode `0644`.
+- If one host fails a check, stop rolling out to subsequent hosts.
 
-Giả sử inventory:
+Assume inventory:
 
 ~~~ini
 [app_servers]
@@ -324,13 +324,13 @@ app01 ansible_host=192.0.2.21
 app02 ansible_host=192.0.2.22
 ~~~
 
-Các IP `192.0.2.0/24` chỉ dành cho tài liệu; thay bằng máy lab được cấp quyền. Control node cần SSH, sudo/become và Python trên managed node. Ví dụ không cài hay khởi động ứng dụng thật.
+`192.0.2.0/24` addresses are for documentation only; replace with authorized lab hosts. The control node needs SSH, `sudo`/`become`, and Python on managed nodes. The example neither installs nor starts a real application.
 
-### Tệp `deploy.yml`
+### File `deploy.yml`
 
 ~~~yaml
 ---
-- name: Triển khai file cấu hình và xác minh kết quả
+- name: Deploy configuration file and verify outcomes
   hosts: app_servers
   gather_facts: true
   become: true
@@ -344,32 +344,32 @@ Các IP `192.0.2.0/24` chỉ dành cho tài liệu; thay bằng máy lab đượ
     app_config_text: "listen_port={{ app_listen_port }}\n"
 
   pre_tasks:
-    - name: Kiểm tra loại máy và cổng trước khi thay đổi
+    - name: Verify host OS and port before making changes
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] == 'Debian'
           - app_listen_port is integer
           - app_listen_port >= 1
           - app_listen_port <= 65535
-        fail_msg: "Chỉ hỗ trợ Debian với app_listen_port nguyên 1..65535."
+        fail_msg: "Only Debian with integer app_listen_port 1..65535 is supported."
         quiet: true
 
-    - name: Kiểm tra đối tượng tại đường dẫn cấu hình
+    - name: Inspect object at configuration path
       ansible.builtin.stat:
         path: "{{ app_config_directory }}"
         follow: false
       register: config_directory_before
 
-    - name: Ngăn ghi đè lên một file hoặc symlink không mong muốn
+    - name: Prevent overwriting an unexpected file or symlink
       ansible.builtin.assert:
         that:
           - >
             not config_directory_before.stat.exists or
             (config_directory_before.stat.isdir | default(false))
-        fail_msg: "Đường dẫn cấu hình tồn tại nhưng không phải thư mục."
+        fail_msg: "Configuration path exists but is not a directory."
 
   tasks:
-    - name: Bảo đảm thư mục cấu hình tồn tại
+    - name: Ensure configuration directory exists
       ansible.builtin.file:
         path: "{{ app_config_directory }}"
         state: directory
@@ -377,7 +377,7 @@ Các IP `192.0.2.0/24` chỉ dành cho tài liệu; thay bằng máy lab đượ
         group: root
         mode: "0755"
 
-    - name: Triển khai file cấu hình
+    - name: Deploy configuration file
       ansible.builtin.copy:
         content: "{{ app_config_text }}"
         dest: "{{ app_config_path }}"
@@ -386,7 +386,7 @@ Các IP `192.0.2.0/24` chỉ dành cho tài liệu; thay bằng máy lab đượ
         mode: "0644"
       register: copy_result
 
-    - name: Đọc file thực tế sau triển khai
+    - name: Read actual file after deployment
       ansible.builtin.stat:
         path: "{{ app_config_path }}"
         follow: false
@@ -394,112 +394,112 @@ Các IP `192.0.2.0/24` chỉ dành cho tài liệu; thay bằng máy lab đượ
       register: config_after
       when: not ansible_check_mode
 
-    - name: Xác nhận file đã được tạo
+    - name: Confirm file was created
       ansible.builtin.assert:
         that:
           - config_after.stat.exists | default(false)
           - config_after.stat.isreg | default(false)
-        fail_msg: "File app.conf không tồn tại hoặc sai loại."
+        fail_msg: "app.conf is missing or has the wrong file type."
       when: not ansible_check_mode
 
-    - name: Xác nhận owner, quyền và checksum
+    - name: Verify owner, permissions, and checksum
       ansible.builtin.assert:
         that:
           - (config_after.stat.pw_name | default('')) == 'root'
           - (config_after.stat.gr_name | default('')) == 'root'
           - (config_after.stat.mode | default('')) == '0644'
           - (config_after.stat.checksum | default('')) == (app_config_text | hash('sha256'))
-        fail_msg: "File app.conf không đúng nội dung, owner hoặc mode."
-        success_msg: "File app.conf khớp toàn bộ postcondition."
+        fail_msg: "app.conf has wrong content, owner, or mode."
+        success_msg: "app.conf meets all postconditions."
         quiet: true
       when: not ansible_check_mode
 
-    - name: Ghi nhận trạng thái mà không in toàn bộ nội dung file
+    - name: Record status without printing full file contents
       ansible.builtin.debug:
         msg: "Host {{ inventory_hostname }}: copy changed={{ copy_result.changed }}"
 ~~~
 
-### Phân tích playbook
+### Playbook Breakdown
 
-1. `gather_facts: true` cung cấp `ansible_facts['os_family']` để preflight chỉ chạy trên Debian và các bản phân phối tương thích.
-2. `app_listen_port is integer` giữ yêu cầu về kiểu dữ liệu; khoảng `1..65535` chặn giá trị không hợp lệ.
-3. `stat follow: false` kiểm tra đường dẫn cấu hình từ trước; playbook không cho vô tình sử dụng một symlink hoặc file thay vì thư mục.
-4. `file` tạo thư mục với mode `0755`, `copy` ghi tệp rõ nội dung và đặt `0644`. Mode được đặt trong dấu nháy để YAML không diễn giải sai số bát phân.
-5. `register: copy_result` ghi kết quả module. Giá trị `copy_result.changed` giúp quan sát idempotence nhưng **không được dùng làm bằng chứng duy nhất** rằng file đã đúng.
-6. `stat checksum_algorithm: sha256` đọc file đã triển khai và lấy checksum trên managed node.
-7. Assertion postcondition đối chiếu owner/group/mode và SHA-256 của **nội dung đầu vào**. Đây là xác minh sau thao tác, mạnh hơn chỉ đọc cờ `changed`.
-8. `serial: 1` chạy từng host; `any_errors_fatal: true` dừng rollout khi một host có lỗi nghiêm trọng để tránh tiếp tục với các host sau.
-9. Các task **postcondition được bỏ qua trong check mode** vì check mode không bảo đảm file đã được tạo hoặc nội dung sau thay đổi đã xuất hiện thật.
+1. `gather_facts: true` provides `ansible_facts['os_family']` so preflight runs only on Debian and compatible distributions.
+2. `app_listen_port is integer` enforces the type requirement; range `1..65535` rejects out-of-bounds values.
+3. `stat` with `follow: false` inspects the config path upfront; the playbook prevents accidentally using a symlink or file instead of a directory.
+4. `file` creates the directory with mode `0755`, while `copy` writes explicit content with mode `0644`. Modes are quoted so YAML does not misinterpret octal integers.
+5. `register: copy_result` captures module output. `copy_result.changed` helps observe idempotency but **must not be used as the sole proof** that the file is correct.
+6. `stat` with `checksum_algorithm: sha256` reads the deployed file and computes its checksum on the managed node.
+7. The postcondition assertion checks owner/group/mode and the SHA-256 hash of the **input content**. This post-operation verification is stronger than inspecting the `changed` flag alone.
+8. `serial: 1` processes one host at a time; `any_errors_fatal: true` halts the rollout on severe failure so subsequent hosts are untouched.
+9. **Postcondition tasks are skipped in check mode** because check mode does not guarantee the file was actually created or updated.
 
-**Lưu ý:** Biến `app_config_text` được dùng cả khi copy và khi tính hash, nên phép kiểm tra bảo đảm nội dung file đúng với input đã render. Nếu cần chứng minh **input đã được phê duyệt** hoặc artifact không bị sửa trong pipeline, phải so sánh thêm checksum/hash với nguồn build đã được tin cậy, chứ không chỉ cùng một biến trong playbook.
+**Note:** `app_config_text` is used for both copying and computing the expected hash, so the check proves file content matches the rendered input. If you need to prove the **input was approved** or an artifact was not tampered with in the pipeline, compare the checksum against a trusted build source rather than only against an in-playbook variable.
 
-### Chạy thử
+### Test Execution
 
 ~~~bash
-# 1. Phân tích cú pháp
+# 1. Syntax analysis
 ansible-playbook -i inventory.ini deploy.yml --syntax-check
 
-# 2. Mô phỏng thay đổi trên một máy
+# 2. Simulate changes on one host
 ansible-playbook -i inventory.ini deploy.yml --check --diff --limit app01
 
-# 3. Áp dụng trên máy lab phù hợp
+# 3. Apply on an authorized lab host
 ansible-playbook -i inventory.ini deploy.yml --limit app01
 
-# 4. Sau khi kiểm tra đạt, áp dụng cho nhóm
+# 4. Once checks pass, apply to the group
 ansible-playbook -i inventory.ini deploy.yml
 ~~~
 
-Các lệnh trên minh họa quy trình; `--check` có thể báo thiếu file do chưa thực sự tạo thư mục đích, nên các assertion kết quả thực tế được bỏ qua trong chế độ mô phỏng. Không cho rằng bước `--check --diff` đã chứng minh postcondition cuối cùng.
+These commands illustrate the workflow; `--check` may report a missing path because the target directory is not actually created, so real-state assertions are skipped during simulation. Never treat `--check --diff` as proof of final postconditions.
 
-### Dự đoán các kết quả
+### Expected Outcomes
 
-| Tình huống | Precondition | Copy/file | Postcondition |
+| Scenario | Precondition | Copy/file | Postcondition |
 |---|---|---|---|
-| Cổng `8080` kiểu số, Debian, lần đầu | Đạt | Tạo dir và file | Tồn tại, owner/mode/hash đúng |
-| Chạy lại cùng input | Đạt | Thông thường `ok`, không thay đổi | Vẫn đúng |
-| Cổng `70000` | **Thất bại** | Không được chạy | Không chạy |
-| `app_listen_port: "8080"` là chuỗi | **Thất bại do kiểu** | Không được chạy | Không chạy |
-| `/etc/example-assert` đang là file | **Thất bại preflight** | Không ghi đè | Không chạy |
-| Có công cụ/tiến trình khác sửa file sau `copy` | Có thể đạt | Task chạy | Có thể phát hiện sai owner/mode/hash |
-| Chỉ chạy `--check` khi file chưa tồn tại | Đạt input | Dự báo thay đổi | **Bỏ qua** xác minh trạng thái sau |
+| Numeric port `8080`, Debian, first run | Pass | Creates dir and file | Exists, owner/mode/hash match |
+| Re-run with identical input | Pass | Typically `ok`, no changes | Still passes |
+| Port `70000` | **Fail** | Not run | Not run |
+| `app_listen_port: "8080"` as string | **Fail on type** | Not run | Not run |
+| `/etc/example-assert` is already a file | **Fail preflight** | Does not overwrite | Not run |
+| Another tool/process edits file after `copy` | May pass | Task runs | Can catch wrong owner/mode/hash |
+| `--check` only when file does not exist | Input passes | Predicts changes | **Skips** post-state verification |
 
-Các assertion không thể bảo đảm không có quá trình khác chỉnh file **sau** thời điểm `stat` chạy. Nếu cần bảo đảm liên tục, phải bổ sung giám sát drift hoặc hệ thống giám sát cấu hình và định kỳ đối chiếu lại.
+Assertions cannot guarantee no other process modifies the file **after** `stat` completes. For continuous assurance, pair this with drift detection or configuration monitoring that periodically reconciles state.
 
-## 7. Xác minh dịch vụ thay vì chỉ xác minh file
+## 7. Verifying Services Instead of Only Files
 
-Một file đúng checksum chưa chứng minh ứng dụng nạp cấu hình thành công. Với một dịch vụ thực, có thể bổ sung các phép đo:
+A file with a valid checksum does not prove an application loaded the configuration successfully. For a real service, add measurements such as:
 
-| Kết quả cần đạt | Nguồn dữ liệu nên đọc | Phép kiểm tra |
+| Target outcome | Data source to read | Check |
 |---|---|---|
-| Service đã tồn tại trong service manager | `ansible.builtin.service_facts` | Service key có mặt trong dictionary |
-| Service đang chạy | `service_facts`, `systemctl is-active` | `state == 'running'` hoặc lệnh tương ứng |
-| TCP port đã mở | `ansible.builtin.wait_for` | Port lắng nghe trong thời hạn |
-| HTTP health đã sẵn sàng | `ansible.builtin.uri` + `until` | Status 200 và nội dung/field mong muốn |
-| Config của daemon hợp lệ | Lệnh validate như `nginx -t` | Return code 0 |
-| API trả đúng phiên bản | `uri` + `register` | `json.version == expected_version` |
+| Service registered in service manager | `ansible.builtin.service_facts` | Service key present in dictionary |
+| Service is running | `service_facts`, `systemctl is-active` | `state == 'running'` or equivalent command |
+| TCP port is open | `ansible.builtin.wait_for` | Port listening within timeout |
+| HTTP health is ready | `ansible.builtin.uri` + `until` | Status 200 and expected body/fields |
+| Daemon config is valid | Validation command like `nginx -t` | Return code 0 |
+| API returns expected version | `uri` + `register` | `json.version == expected_version` |
 
-### Ví dụ: service facts
+### Example: Service Facts
 
 ~~~yaml
-- name: Thu thập thông tin các service
+- name: Gather service facts
   ansible.builtin.service_facts:
 
-- name: Kiểm tra Nginx đang hoạt động trên systemd
+- name: Verify Nginx is running under systemd
   ansible.builtin.assert:
     that:
       - "'nginx.service' in ansible_facts.services"
       - ansible_facts.services['nginx.service'].state == 'running'
-    fail_msg: "Nginx chưa ở trạng thái running."
+    fail_msg: "Nginx service is not in running state."
 ~~~
 
-Ví dụ này dành cho máy Linux dùng **systemd**, khi service thực sự mang tên `nginx.service`. Tên service và trường trả về khác nhau trên các hệ thống khác, nên phải kiểm tra dữ liệu thực tế. Tránh dùng trực tiếp `ansible_facts.services['nginx.service']` khi chưa xác nhận khóa có mặt; có thể tách thành hai task nếu muốn lỗi rõ hơn.
+This example targets Linux hosts using **systemd** where the unit is named `nginx.service`. Service names and returned fields vary across systems, so inspect actual host facts. Avoid indexing `ansible_facts.services['nginx.service']` directly before verifying the key exists; you can split into two tasks for clearer error messages.
 
-### Ví dụ: HTTP healthcheck có chờ
+### Example: HTTP Healthcheck with Waiting
 
-Giả định ứng dụng đã chạy trên managed node và expose endpoint `/health` tại cổng 8080:
+Assuming an application runs on the managed node and exposes `/health` on port 8080:
 
 ~~~yaml
-- name: Chờ ứng dụng phục vụ HTTP thành công
+- name: Wait for application HTTP service to respond
   ansible.builtin.uri:
     url: http://127.0.0.1:8080/health
     method: GET
@@ -512,64 +512,64 @@ Giả định ứng dụng đã chạy trên managed node và expose endpoint `/
   changed_when: false
   when: not ansible_check_mode
 
-- name: Xác nhận healthcheck cuối cùng đạt
+- name: Confirm final healthcheck passed
   ansible.builtin.assert:
     that:
       - health_result.status == 200
-    fail_msg: "HTTP healthcheck chưa đạt mã 200."
+    fail_msg: "HTTP healthcheck did not return status 200."
   when: not ansible_check_mode
 ~~~
 
-`until` kết hợp `retries`/`delay` sẽ thử nhiều lần trước khi thất bại; `assert` cuối cùng mô tả rõ tiêu chí. Chỉ đưa `until` vào những phép đo có thể **chuyển từ chưa sẵn sàng sang sẵn sàng theo thời gian**. Một giá trị sai kiểu hoặc cổng ngoài phạm vi là lỗi đầu vào, không nên retry.
+`until` combined with `retries`/`delay` polls before failing; the trailing `assert` states the acceptance criterion explicitly. Use `until` only for measurements that can **transition from unready to ready over time**. Wrong types or out-of-range ports are input errors and should not be retried.
 
-Địa chỉ `127.0.0.1` được gọi **từ chính managed node**, không từ load balancer hoặc người dùng cuối. Muốn đo từ control node, dùng `delegate_to: localhost` (khi endpoint có thể truy cập từ control node); muốn đo từ bên ngoài cụm, nên có phép kiểm tra riêng.
+`127.0.0.1` is probed **from the managed node itself**, not from a load balancer or end user. To probe from the control node, use `delegate_to: localhost` (when reachable); to test external traffic paths, add a dedicated check.
 
-### Ví dụ: kiểm tra lệnh có lỗi nhưng muốn fail_msg rõ ràng
+### Example: Validating a Command with a Clear `fail_msg`
 
 ~~~yaml
-- name: Chạy kiểm tra cú pháp Nginx
+- name: Run Nginx syntax validation
   ansible.builtin.command: /usr/sbin/nginx -t
   register: nginx_config_test
   changed_when: false
   failed_when: false
   when: not ansible_check_mode
 
-- name: Nêu lỗi kiểm tra cấu hình qua assertion
+- name: Report configuration validation failure via assertion
   ansible.builtin.assert:
     that:
       - (nginx_config_test.rc | default(127)) == 0
-    fail_msg: "Lệnh nginx -t không thành công; xem log bảo mật để chẩn đoán."
+    fail_msg: "nginx -t failed; inspect secured logs to diagnose."
   when: not ansible_check_mode
 ~~~
 
-Cách dùng `failed_when: false` ở trên là **có chủ đích**: giữ kết quả lệnh để bước `assert` quyết định failure với thông báo phù hợp. Nếu không có assertion theo sau, việc đặt `failed_when: false` có thể vô tình bỏ qua lỗi thật. Không in `stderr` của chương trình nếu có thể chứa credential hoặc cấu hình nhạy cảm.
+Using `failed_when: false` above is **intentional**: it preserves command output so the subsequent `assert` decides failure with a clear message. Without a following assertion, setting `failed_when: false` can silently swallow real errors. Never print `stderr` if it could contain credentials or sensitive configuration.
 
-## 8. `assert`, `fail`, `when`, `failed_when` và `until` khác nhau thế nào?
+## 8. How `assert`, `fail`, `when`, `failed_when`, and `until` Differ
 
-| Cơ chế | Mục đích | Ví dụ phù hợp |
+| Mechanism | Purpose | Appropriate example |
 |---|---|---|
-| `ansible.builtin.assert` | Bắt buộc biểu thức phải đúng, nếu sai thì task thất bại | `port in range`, file `0644`, checksum đúng |
-| `ansible.builtin.fail` | Cố ý dừng task với thông báo | Bắt một nhánh nghiệp vụ không được phép |
-| `when` | Chỉ thực hiện task khi điều kiện đúng | Chỉ chạy postcondition khi không ở check mode |
-| `failed_when` | Định nghĩa khi nào kết quả **một task** bị coi là thất bại | CLI trả mã 1 nhưng có ý nghĩa nghiệp vụ tùy chọn |
-| `changed_when` | Định nghĩa khi nào task được coi là đã thay đổi | Task kiểm tra bằng command phải luôn `changed: false` |
-| `until` + `retries`/`delay` | Thực hiện lại task cho đến khi điều kiện đạt | Chờ dịch vụ trả HTTP 200 |
-| `wait_for` | Chờ một điều kiện như port/file/trạng thái kết nối | Chờ port TCP mở |
-| `block`/`rescue` | Xử lý luồng khi có task thất bại | Ghi log, cô lập host hoặc rollback khi còn quyền/kênh kết nối |
+| `ansible.builtin.assert` | Requires expressions to be true; fails task otherwise | `port in range`, file `0644`, checksum match |
+| `ansible.builtin.fail` | Intentionally aborts task with a message | Catching a disallowed business branch |
+| `when` | Executes a task only if a condition is true | Running postconditions only outside check mode |
+| `failed_when` | Defines when **a single task's** result counts as failure | CLI returns code 1 for an optional business state |
+| `changed_when` | Defines when a task counts as having changed state | Read-only `command` checks always report `changed: false` |
+| `until` + `retries`/`delay` | Retries a task until a condition holds | Waiting for a service to return HTTP 200 |
+| `wait_for` | Waits for a port/file/connection condition | Waiting for a TCP port to open |
+| `block`/`rescue` | Handles control flow when a task fails | Logging, isolating a host, or rolling back while access/permissions remain |
 
-Ví dụ `fail` thay cho `assert` khi muốn báo lỗi ở một nhánh:
+Using `fail` instead of `assert` to reject a specific branch:
 
 ~~~yaml
-- name: Từ chối chạy ngoài thời gian cho phép
+- name: Reject execution outside approved window
   ansible.builtin.fail:
-    msg: "Change window chưa được phê duyệt."
+    msg: "Change window has not been approved."
   when: not change_window_approved | default(false) | bool
 ~~~
 
-Ví dụ kiểm tra đầu ra của lệnh ngay tại chính task:
+Evaluating command output directly on the task:
 
 ~~~yaml
-- name: Chạy kiểm tra bằng chương trình đã cài
+- name: Run installed application validator
   ansible.builtin.command: /usr/local/bin/appctl validate
   register: validation_result
   changed_when: false
@@ -578,15 +578,15 @@ Ví dụ kiểm tra đầu ra của lệnh ngay tại chính task:
     ('INVALID' in (validation_result.stdout | default('')))
 ~~~
 
-**Quy tắc dễ nhầm:** Danh sách nhiều biểu thức trong `failed_when` cũng có logic **AND**. Nếu muốn fail khi **bất kỳ** biểu thức nào sai, dùng một biểu thức kết hợp `or` (như trên). Ngược lại, danh sách `that` của `assert` đòi hỏi **tất cả** điều kiện đúng.
+**Common pitfall:** A list of multiple expressions in `failed_when` also uses **AND** logic. If you want to fail when **any** condition is met, write one expression combined with `or` (as above). By contrast, `assert`'s `that` list requires **all** conditions to be true.
 
-Khi `block` có task assert thất bại, task trong `rescue` có thể được kích hoạt. Tuy nhiên, rescue không mặc nhiên trả hệ thống về trạng thái cũ; nếu cấu hình network device đã cắt SSH hoặc database migration không thể đảo, rescue cũng có thể không khôi phục được. Thiết kế rollback phải độc lập với khả năng “chạy thêm lệnh” khi hệ thống đã mất kết nối.
+When an assertion fails inside a `block`, tasks inside `rescue` can execute. However, `rescue` does not automatically restore the system to its prior state; if a network device change severed SSH or a database migration is irreversible, `rescue` may be unable to recover. Design rollbacks so they do not depend solely on "running more commands" if connectivity is lost.
 
-## 9. Cách dùng trong role: kiểm tra hợp đồng đầu vào
+## 9. Using Assertions in Roles: Enforcing the Input Contract
 
-Một role có thể đặt kiểm tra đầu vào trong `tasks/main.yml` hoặc được gọi qua `pre_tasks` trước khi role thực thi. Để chia sẻ role cho nhiều team, còn nên mô tả tham số ở `meta/argument_specs.yml` (Ansible hỗ trợ kiểm tra argument spec cho role).
+A role can place input validation inside `tasks/main.yml` or run it via `pre_tasks` before invoking the role. When sharing roles across teams, also document parameters in `meta/argument_specs.yml` (Ansible supports role argument-spec validation).
 
-Ví dụ role `nginx_site` có default:
+Example `nginx_site` role defaults:
 
 ~~~yaml
 # roles/nginx_site/defaults/main.yml
@@ -595,258 +595,258 @@ nginx_site_port: 8080
 nginx_site_document_root: /srv/nginx-site
 ~~~
 
-Đặc tả đầu vào:
+Input specification:
 
 ~~~yaml
 # roles/nginx_site/meta/argument_specs.yml
 ---
 argument_specs:
   main:
-    short_description: Cấu hình website Nginx
+    short_description: Configure Nginx website
     options:
       nginx_site_port:
         type: int
         required: false
         default: 8080
-        description: Cổng lắng nghe HTTP.
+        description: HTTP listening port.
       nginx_site_document_root:
         type: str
         required: false
         default: /srv/nginx-site
-        description: Thư mục phục vụ website.
+        description: Website document root directory.
 ~~~
 
-Bổ sung assertion trong `tasks/main.yml` khi có **quy tắc nghiệp vụ** ngoài type:
+Add assertions in `tasks/main.yml` for **business rules** beyond basic types:
 
 ~~~yaml
-- name: Chặn cổng không hợp lệ theo chính sách role
+- name: Reject unprivileged or disallowed ports per role policy
   ansible.builtin.assert:
     that:
       - (nginx_site_port | int) >= 1024
       - (nginx_site_port | int) <= 65535
-    fail_msg: "Role này chỉ cho phép cổng ứng dụng 1024..65535."
+    fail_msg: "This role only permits application ports 1024..65535."
 ~~~
 
-Ở đây `| int` minh họa cách role có thể chấp nhận giá trị được chuyển đổi từ input; nếu cần chính xác kiểu nguyên gốc, thêm assertion `nginx_site_port is integer`. Phần `argument_specs.yml` giúp mô tả/kiểm tra loại đầu vào, còn `assert` thể hiện chính sách hoặc điều kiện liên quan nhiều biến và trạng thái thực tế.
+Here `| int` illustrates how a role can accept values coerced from string inputs; if you require strict native integers, add `nginx_site_port is integer`. `argument_specs.yml` documents and validates input types, while `assert` enforces policies, cross-variable constraints, and live state.
 
-**Không nhầm `default` trong argument spec với nguồn giá trị mặc định thực tế của role**: đặt default sử dụng khi chạy trong `defaults/main.yml` và giữ tài liệu/argument spec đồng bộ.
+**Do not confuse `default` in an argument spec with the role's actual runtime default source**: define runtime defaults in `defaults/main.yml` and keep documentation/argument specs synchronized.
 
-## 10. Kiểm tra nhiều host: thất bại một máy có dừng cả đợt không?
+## 10. Multi-Host Checks: Does One Failed Machine Stop the Entire Batch?
 
-Theo hành vi mặc định, task lỗi trên một host sẽ dừng các task tiếp theo **trên host đó**, nhưng Ansible có thể tiếp tục các host khác. Với cấu hình nhiều máy, điều này đôi khi phù hợp; với rolling deployment, lỗi ở canary nên khiến các host tiếp theo không được triển khai.
+By default, a task failure on one host stops further tasks **on that host**, while Ansible continues on other hosts. For general configuration runs, this may be acceptable; for rolling deployments, a canary failure should stop subsequent hosts from receiving the change.
 
 ~~~yaml
-- name: Chạy kiểm tra lần lượt trên các máy
+- name: Run checks sequentially across hosts
   hosts: app_servers
   serial: 1
   any_errors_fatal: true
   tasks:
-    - name: Kiểm tra host có đáp ứng yêu cầu
+    - name: Check host meets requirements
       ansible.builtin.assert:
         that:
           - app_host_ready | default(false) | bool
-        fail_msg: "Host chưa đáp ứng preflight."
+        fail_msg: "Host failed preflight check."
 ~~~
 
-- `serial: 1`: chia thành batch một host, giúp quan sát từng máy.
-- `any_errors_fatal: true`: yêu cầu dừng những host/batch còn lại khi có thất bại không được xử lý.
-- `--limit app01`: lựa chọn một host cụ thể để kiểm thử canary.
-- `ignore_errors: true`: thường **không nên** gắn vào assertion quan trọng, vì có thể làm mất ý nghĩa gate.
-- `run_once: true`: chỉ chạy trên một host trong batch; với `serial` nó có thể chạy **mỗi batch**, không phải chỉ một lần trong toàn bộ play.
+- `serial: 1`: processes one host per batch for clear observation.
+- `any_errors_fatal: true`: halts remaining hosts/batches upon an unhandled failure.
+- `--limit app01`: targets a specific host for canary testing.
+- `ignore_errors: true`: should normally **not** be placed on critical assertions, as it defeats the gate.
+- `run_once: true`: runs on only one host per batch; with `serial`, it can run **once per batch**, not once for the entire play.
 
-Khi assertion phụ thuộc biến theo host như `inventory_hostname` hay `ansible_facts`, hãy chạy kiểm tra **trên từng host**. Dùng `run_once` cho kiểu kiểm tra này có thể khiến các host còn lại không được xác nhận.
+When an assertion depends on host-specific variables like `inventory_hostname` or `ansible_facts`, run the check **on every host**. Using `run_once` for such checks can leave other hosts unverified.
 
-Một số lỗi như host `UNREACHABLE` xảy ra **trước khi assertion có dữ liệu để đánh giá**. Vì vậy vẫn cần kiểm tra kết nối, quyền và nguồn facts, đồng thời không coi assertion là thay thế cho giám sát hạ tầng.
+Some failures such as `UNREACHABLE` occur **before an assertion even has data to evaluate**. Therefore, still check connectivity, permissions, and fact availability, and never treat assertions as a replacement for infrastructure monitoring.
 
-## 11. `assert` trong check mode và diff mode
+## 11. `assert` in Check Mode and Diff Mode
 
-Cần tách ba mục đích:
+Separate three distinct purposes:
 
-| Công cụ/chế độ | Cho biết điều gì? | Không cho biết điều gì? |
+| Tool/mode | What it tells you | What it does not tell you |
 |---|---|---|
-| `--syntax-check` | Playbook phân tích được về mặt cú pháp và cấu trúc ở mức công cụ hỗ trợ | Không chứng minh điều kiện chạy trên host thật |
-| `--check` | Mô phỏng tác động của module **có hỗ trợ check mode** | Không bảo đảm toàn bộ chuỗi task tạo được trạng thái sau cùng |
-| `--diff` | Nội dung before/after của module **có hỗ trợ diff** | Không tự kiểm tra mọi invariant hoặc health |
-| `ansible.builtin.assert` | Một biểu thức đúng hay sai với dữ liệu hiện có lúc đánh giá | Không tự tạo dữ liệu, không tự thu thập trạng thái tương lai |
-| Postcondition từ `stat`/`uri` | Đọc một phần trạng thái thật tại thời điểm thực thi | Không bảo đảm trạng thái đó không thay đổi về sau |
+| `--syntax-check` | Playbook parses cleanly at the tool-supported syntax/structure level | Does not prove runtime conditions on real hosts |
+| `--check` | Simulates impact of modules **supporting check mode** | Does not guarantee the entire task chain produces the final state |
+| `--diff` | Before/after contents for modules **supporting diff** | Does not automatically verify invariants or service health |
+| `ansible.builtin.assert` | Whether an expression holds given current data at evaluation time | Does not itself generate data or observe future post-apply state |
+| Postconditions via `stat`/`uri` | Reads part of real state at execution time | Does not guarantee state won't drift afterward |
 
-`ansible.builtin.assert` hỗ trợ check mode và bản thân không sửa managed node. Nếu nó kiểm tra biến đầu vào, có thể chạy ngay trong `--check`. Nhưng nếu nó đọc **file mà task `copy` trước đó mới dự định tạo**, trong check mode file có thể **chưa tồn tại**. Assertion đó sẽ báo sai dù chạy thật có thể thành công.
+`ansible.builtin.assert` supports check mode and does not modify managed nodes. When checking input variables, it can run normally under `--check`. However, if it inspects a **file that an earlier `copy` task only simulated creating**, in check mode that file may **not exist yet**. The assertion will fail even though an actual run would succeed.
 
-Một cách tách rõ:
+A clean separation:
 
 ~~~yaml
-# Luôn chạy: dùng biến đầu vào
-- name: Kiểm tra thông số trước khi chạy
+# Always run: validates input variables
+- name: Validate parameters before execution
   ansible.builtin.assert:
     that:
       - app_listen_port is integer
       - app_listen_port >= 1
       - app_listen_port <= 65535
 
-# Chỉ sau khi đã áp dụng thay đổi thật
-- name: Kiểm tra trạng thái file cuối cùng
+# Only after applying real changes
+- name: Verify final file state
   ansible.builtin.assert:
     that:
       - post_file.stat.isreg | default(false)
   when: not ansible_check_mode
 ~~~
 
-Task postcondition trên giả định `post_file` được tạo bởi `stat` sau khi apply và cũng được skip trong check mode.
+The postcondition task above assumes `post_file` is populated by `stat` after apply and is likewise skipped in check mode.
 
-**Đừng đặt `check_mode: false` cho tất cả task chỉ để buộc chúng chạy trong lần xem trước.** Điều này có thể khiến lệnh thật được thực thi ngay cả khi người vận hành nghĩ đang mô phỏng. Nếu cần phép đo chỉ đọc trong check mode, hãy xác định module/command thực sự chỉ đọc và có lý do rõ ràng cho lựa chọn đó.
+**Do not set `check_mode: false` on every task just to force them to run during a preview.** Doing so can execute real mutations while operators think they are running a dry run. If you need read-only measurements during check mode, verify the module/command is genuinely read-only and document why.
 
-### Bài kiểm tra idempotence
+### Idempotence Verification
 
-Sau khi triển khai lần đầu, chạy lại cùng playbook và kỳ vọng các task quản lý trạng thái đã ổn định trả `ok` thay vì `changed`. Assertion có thể xác nhận postcondition ở **cả hai lần chạy**, nhưng **không tự chứng minh idempotence**; cần xem recap, thay đổi file/module và trạng thái diff thực tế.
+After the initial deployment, re-run the same playbook and expect stabilized state-management tasks to report `ok` rather than `changed`. Assertions can verify postconditions on **both runs**, yet **do not by themselves prove idempotence**; inspect the recap, module/file changes, and actual diffs.
 
-## 12. Viết thông báo assertion dễ chẩn đoán nhưng không lộ secret
+## 12. Writing Diagnostic Assertion Messages Without Leaking Secrets
 
-Thông báo tốt nên nêu **điều kiện, phạm vi và bước cần kiểm tra**:
+Good messages state the **condition, scope, and what to check**:
 
 ~~~yaml
-- name: Kiểm tra dung lượng trống tối thiểu
+- name: Check minimum free disk space
   ansible.builtin.assert:
     that:
       - available_mb >= min_required_mb
     fail_msg: >-
-      Host {{ inventory_hostname }} thiếu dung lượng trống cho bước triển khai;
-      yêu cầu ít nhất {{ min_required_mb }} MB.
+      Host {{ inventory_hostname }} lacks sufficient free space for deployment;
+      at least {{ min_required_mb }} MB is required.
 ~~~
 
-Ví dụ giả định `available_mb` đã được đọc từ một nguồn đáng tin cậy. Không chỉ viết `"Something went wrong"` vì người vận hành sẽ không biết phải kiểm tra gì.
+This assumes `available_mb` was gathered from a reliable source. Avoid generic messages like `"Something went wrong"` that leave operators guessing what failed.
 
-**Không chèn plaintext mật khẩu, token hoặc private key vào `fail_msg`/`success_msg`.** Khi assertion đụng dữ liệu bí mật, hãy cân nhắc `no_log: true`:
+**Never embed plaintext passwords, tokens, or private keys in `fail_msg`/`success_msg`.** When an assertion touches secret data, consider `no_log: true`:
 
 ~~~yaml
-- name: Chỉ kiểm tra secret có được cấp hay chưa
+- name: Check only whether secret was supplied
   ansible.builtin.assert:
     that:
       - app_api_token is defined
-    fail_msg: "Thiếu credential ứng dụng từ secret manager/Vault."
+    fail_msg: "Missing application credential from secret manager/Vault."
   no_log: true
 ~~~
 
-Thậm chí khi `no_log` được đặt, secret vẫn có thể tồn tại trong bộ nhớ Ansible hoặc được module khác tiêu thụ. `quiet: true` **không phải cơ chế bảo mật**: nó chỉ giảm mức chi tiết kết quả thành công; phần output của callback, logs từ script hoặc công cụ khác vẫn cần kiểm soát.
+Even with `no_log` set, secrets remain in Ansible memory or may be consumed by other modules. `quiet: true` **is not a security mechanism**: it only trims success output verbosity; callbacks, script logs, and external tools still require control.
 
-Với dữ liệu nhạy cảm, nên xác nhận nguồn secret được cấp thay vì in ra để “kiểm tra có đúng chưa”. Nếu cần so sánh credential với một dịch vụ, dùng API/healthcheck trả **trạng thái xác thực** thay vì echo credential.
+For sensitive data, confirm the secret source is populated rather than printing it to "check if it's right". To validate a credential against a service, use an API/healthcheck returning **authentication status** rather than echoing the credential.
 
-## 13. Một số lỗi assertion thường gặp
+## 13. Common Assertion Errors
 
-| Hiện tượng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 |---|---|---|
-| `'variable' is undefined` | Dùng biến trước khi khai báo hoặc facts chưa được thu thập | Kiểm tra `is defined`, nạp vars hoặc dùng `gather_facts: true` |
-| Assertion đúng khi copy nhưng file vẫn sai | Kiểm tra `copy_result.changed` thay cho trạng thái thật | Dùng `stat`/checksum/owner/mode và postcondition |
-| `that` có `{{ ... }}` và warning | Viết lại templating của biểu thức điều kiện | Dùng `that: - port >= 1` |
-| Cổng `8080` bị coi là sai kiểu | Nhập qua `-e port=8080` nên thành chuỗi | Dùng `-e @vars.yml` hoặc schema chuyển kiểu có kiểm soát |
-| Check mode thất bại do file chưa tồn tại | Postcondition chạy trước khi thay đổi thật | Skip postcondition bằng `when: not ansible_check_mode` |
-| File `stat.isreg` bị undefined | Path chưa tồn tại hoặc loại đối tượng khác | Dùng `| default(false)`, tách kiểm tra `exists` |
-| Tất cả host không dừng khi một host sai | Mặc định các host có thể tiếp tục | Cân nhắc `serial` và `any_errors_fatal` |
-| Danh sách `failed_when` không báo lỗi như mong đợi | Danh sách điều kiện dùng AND | Viết biểu thức kết hợp `or` |
-| Log CI lộ token trong `fail_msg` | In nội dung bí mật khi assertion lỗi | Chỉ in thông báo an toàn, thêm `no_log` khi phù hợp |
-| Assertion health chạy khi service chưa sẵn sàng | Thiếu thời gian khởi động/restart | Dùng `until` hoặc `wait_for` rồi kiểm tra |
-| `service_facts` không có `nginx.service` | Khác service manager hoặc service chưa tồn tại | Kiểm tra key và OS/service manager; không suy tên mặc định |
-| `assert` qua nhưng vẫn mất kết nối sau đó | Điều kiện chỉ đo một thời điểm, chưa đo toàn bộ hệ thống | Bổ sung kiểm tra reconnect, traffic, giám sát và rollback |
+| `'variable' is undefined` | Variable read before declaration or facts not gathered | Check `is defined`, load vars, or set `gather_facts: true` |
+| Assertion passes on `copy` yet file is wrong | Checking `copy_result.changed` instead of real state | Use `stat`/checksum/owner/mode and postconditions |
+| `that` contains `{{ ... }}` and triggers warnings | Nested templating inside conditional expression | Write `that: - port >= 1` |
+| Port `8080` rejected as wrong type | Passed via `-e port=8080` creating a string | Use `-e @vars.yml` or controlled schema conversion |
+| Check mode fails because file does not exist | Postcondition ran without real changes applied | Skip postconditions via `when: not ansible_check_mode` |
+| `stat.isreg` is undefined | Path does not exist or is a different object type | Use `| default(false)` and check `exists` first |
+| Other hosts continue when one host fails | Default play behavior continues across healthy hosts | Consider `serial` and `any_errors_fatal` |
+| `failed_when` list does not fail as expected | List items are joined with AND | Combine conditions in one expression with `or` |
+| CI log exposes token in `fail_msg` | Printing secret content on failure | Print safe messages only and add `no_log` when appropriate |
+| Health assertion runs before service is ready | Missing startup/restart grace period | Use `until` or `wait_for` before asserting |
+| `service_facts` missing `nginx.service` | Different service manager or service not installed | Inspect keys and OS/service manager; don't assume unit names |
+| `assert` passes yet connectivity drops afterward | Condition measured a single moment, not whole system | Add reconnect checks, traffic checks, monitoring, and rollback |
 
-## 14. Quy trình đưa assertion vào CI/CD
+## 14. Workflow for Integrating Assertions into CI/CD
 
-Một pipeline Ansible có thể tổ chức theo các bước:
+An Ansible pipeline can follow these stages:
 
 ~~~mermaid
 flowchart TD
     A["Commit playbook / role / inventory"] --> B["Lint + syntax-check"]
-    B --> C["Validate input schema và preflight"]
-    C --> D["Check mode + diff nơi module hỗ trợ"]
-    D --> E["Triển khai tới môi trường thử nghiệm"]
+    B --> C["Validate input schema and preflight"]
+    C --> D["Check mode + diff where supported"]
+    D --> E["Deploy to test environment"]
     E --> F["Postconditions: file / service / HTTP"]
-    F --> G{"Đạt?"}
-    G -- Không --> H["Dừng pipeline và điều tra/rollback"]
-    G -- Có --> I["Phê duyệt/triển khai từng batch production"]
-    I --> J["Postconditions + quan sát hệ thống"]
+    F --> G{"Pass?"}
+    G -- No --> H["Halt pipeline and investigate/rollback"]
+    G -- Yes --> I["Approve/roll out production in batches"]
+    I --> J["Postconditions + system observation"]
 ~~~
 
-Các mức xác minh nên đi từ **rẻ và không thay đổi trạng thái** tới **tốn kém và có tác động thật**:
+Verification layers should progress from **low-cost and non-mutating** to **costly and impactful**:
 
-1. **Kiểm tra tĩnh:** syntax check, lint, schema biến và naming conventions.
-2. **Preflight:** `assert` trên input, facts, quyền truy cập và yêu cầu môi trường.
-3. **Preview:** `--check --diff` trên một nhóm/host phù hợp, hiểu giới hạn mô phỏng.
-4. **Apply staging:** thử thay đổi thật trên môi trường được phép và kiểm tra postcondition.
-5. **Canary production:** dùng `--limit`/`serial`, đánh giá health và metric.
-6. **Rollout:** chỉ tiếp tục khi đợt trước đã đạt assertion và phép đo vận hành.
-7. **Quan sát sau deploy:** theo dõi drift, log, health và rollback nếu cần.
+1. **Static checks:** syntax checks, linting, variable schemas, and naming conventions.
+2. **Preflight:** `assert` on inputs, facts, access permissions, and environment prerequisites.
+3. **Preview:** `--check --diff` on an appropriate group/host, accounting for simulation limits.
+4. **Apply to staging:** run real changes in an authorized environment and check postconditions.
+5. **Canary production:** use `--limit`/`serial`, deploy to a small slice, and verify postconditions.
+6. **Rollout:** proceed only after the previous batch passes assertions and operational metrics.
+7. **Post-deploy observation:** monitor drift, logs, health, and roll back if necessary.
 
-Nếu một task mất kết nối tới thiết bị hoặc một phần hạ tầng, assertion **không thể tự phục hồi đường quản trị**. Với router/switch/firewall và các thành phần nhạy cảm, cần kênh khôi phục độc lập; với hệ thống database cần đánh giá rollback migration, tính nhất quán dữ liệu và tác động ngoài playbook.
+If a task loses connectivity to a device or part of the infrastructure, assertions **cannot automatically restore the management path**. For routers, switches, firewalls, and sensitive components, maintain an out-of-band recovery channel; for databases, assess migration rollback, data consistency, and side effects beyond the playbook.
 
-**Thiết kế test quan trọng hơn số lượng assert:** Hãy ưu tiên các điều kiện phản ánh cam kết thực tế với người dùng hoặc an toàn vận hành: phiên bản đúng, cấu hình có hiệu lực, service sẵn sàng, dữ liệu không bị xóa, secret không bị lộ, đường quản trị còn thông.
+**Test design matters more than assertion count:** prioritize conditions reflecting real user commitments or operational safety: right version, effective configuration, ready service, intact data, unleaked secrets, and intact management access.
 
-## 15. Bài thực hành
+## 15. Hands-On Exercises
 
-### Bài 1 — Chặn cấu hình sai cổng
+### Exercise 1 — Blocking Invalid Port Configuration
 
-Tạo playbook nhận `app_listen_port` từ `-e @vars.yml`. Viết assertions:
+Create a playbook accepting `app_listen_port` via `-e @vars.yml`. Write assertions requiring:
 
-- Biến tồn tại.
-- Giá trị là số nguyên.
-- Giá trị thuộc khoảng 1024..65535 theo chính sách của bài lab.
-- Khi sai, thông báo nêu biến và phạm vi hợp lệ.
+- The variable exists.
+- The value is an integer.
+- The value is within `1024..65535` per lab policy.
+- On failure, the message identifies the variable and valid range.
 
-**Gợi ý:** Tách `is defined` thành bước trước khi so sánh giá trị. Thử `8080`, `80`, `70000` và `"8080"` để thấy sự khác biệt giữa số và chuỗi.
+**Hint:** Check `is defined` before comparing values. Test `8080`, `80`, `70000`, and `"8080"` to observe the difference between integers and strings.
 
-### Bài 2 — Xác minh file thực tế
+### Exercise 2 — Verifying Actual File State
 
-Dùng `file` tạo `/etc/example-assert` rồi `copy` tạo `app.conf`. Viết `stat` + `assert` kiểm tra:
+Use `file` to create `/etc/example-assert` and `copy` to create `app.conf`. Write `stat` + `assert` checks verifying:
 
-- File tồn tại và là regular file.
-- Owner/group là root.
-- Mode đúng `0644`.
-- Checksum SHA-256 bằng nội dung đầu vào.
+- File exists and is a regular file.
+- Owner/group are `root`.
+- Mode is `0644`.
+- SHA-256 checksum matches the input content.
 
-Sau đó cố tình đổi mode trên máy lab thành `0666` và chạy lại playbook. Giải thích vì sao một task `copy` có thể sửa mode về đúng trạng thái và postcondition vẫn đạt.
+Next, manually change the mode on the lab host to `0666` and re-run the playbook. Explain why `copy` restores the mode and the postcondition still passes.
 
-### Bài 3 — So sánh `assert` với `changed_when`
+### Exercise 3 — Comparing `assert` with `changed_when`
 
-Một task `command: /usr/bin/true` báo trạng thái thay đổi dù chỉ dùng để kiểm tra. Đặt `changed_when: false` rồi viết một assertion kiểm tra `rc == 0`. Trả lời: `changed_when` đã kiểm tra kết quả nghiệp vụ chưa, hay chỉ thay đổi cách ghi nhận trạng thái?
+A task `command: /usr/bin/true` reports `changed` even though it is only used as a check. Set `changed_when: false` and add an assertion checking `rc == 0`. Answer: does `changed_when` validate the business outcome, or does it only alter how state change is reported?
 
-### Bài 4 — Phân biệt check mode và apply thật
+### Exercise 4 — Distinguishing Check Mode from Real Apply
 
-Chạy `deploy.yml` ở mục 6 trên một máy lab sạch bằng `--check --diff`, rồi chạy thật. Quan sát vì sao các postcondition đọc file được skip trong check mode, và vì sao cần chạy lại sau apply. Nếu thay `when: not ansible_check_mode` bằng điều kiện luôn đúng, kết quả có thể gây hiểu lầm thế nào?
+Run `deploy.yml` from Section 6 on a clean lab host with `--check --diff`, then run it for real. Observe why file-reading postconditions are skipped in check mode and why they must run after apply. If `when: not ansible_check_mode` were replaced with an always-true condition, how could the result mislead operators?
 
-### Bài 5 — Điều kiện sức khỏe ứng dụng
+### Exercise 5 — Application Health Conditions
 
-Giả sử server trả `HTTP 503` trong 10 giây đầu khởi động và sau đó trả `200`. Dùng `ansible.builtin.uri` cùng `until`/`retries`/`delay` rồi `assert` trên status cuối cùng. Mô tả vì sao không nên thay bằng một assertion chạy ngay lập tức.
+Suppose a server returns `HTTP 503` for the first 10 seconds of startup before returning `200`. Use `ansible.builtin.uri` with `until`/`retries`/`delay`, followed by an `assert` on the final status. Explain why this should not be replaced by a single immediate assertion.
 
-### Bài 6 — Kịch bản nhiều host
+### Exercise 6 — Multi-Host Scenario
 
-Nhóm `app_servers` có ba máy. Máy thứ hai thiếu dung lượng đĩa để cài app. Thiết kế `pre_tasks` và cấu hình play sao cho các máy còn lại không tiếp tục triển khai khi host canary thất bại. Nêu vai trò của `serial: 1`, `any_errors_fatal: true` và giới hạn của chúng.
+Group `app_servers` contains three hosts. The second host lacks disk space to install the app. Design `pre_tasks` and play settings so remaining hosts are skipped if the canary host fails. Describe the roles and limitations of `serial: 1` and `any_errors_fatal: true`.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Vì sao `assert` trên `copy_result.changed` không đủ để khẳng định file đúng?
-2. Nhiều dòng trong `that` có logic AND hay OR?
-3. Có dùng `{{ ... }}` bên trong một điều kiện `that` không?
-4. Khi nào nên đặt `when: not ansible_check_mode` cho postcondition?
-5. `register` + `stat` giải quyết bài toán gì?
-6. `failed_when` khác `assert` ra sao?
-7. Khi nào nên dùng `until` thay vì chỉ một assertion?
-8. Vì sao `quiet: true` không phải cách bảo vệ secret?
-9. `run_once` kết hợp `serial` có thể bỏ sót kiểm tra theo host không?
-10. Assertion có thể thay thế healthcheck và rollback đã được kiểm thử không?
+1. Why is an assertion on `copy_result.changed` insufficient to prove a file is right?
+2. Does a multi-line `that` list use AND or OR logic?
+3. Should you use `{{ ... }}` inside a `that` condition?
+4. When should postconditions use `when: not ansible_check_mode`?
+5. What problem do `register` + `stat` solve?
+6. How does `failed_when` differ from `assert`?
+7. When should you use `until` instead of a single assertion?
+8. Why is `quiet: true` not a secret-protection mechanism?
+9. Can `run_once` combined with `serial` miss per-host checks?
+10. Can assertions replace healthchecks and tested rollbacks?
 
-**Gợi ý đáp án:** (1) `changed` chỉ nói task có thay đổi; (2) AND; (3) không; (4) khi kết quả thực tế chỉ có sau apply; (5) đọc trạng thái thật để đánh giá; (6) `failed_when` đặt điều kiện thất bại của chính task, `assert` là task kiểm tra biểu thức độc lập; (7) điều kiện cần thời gian để ổn định; (8) chỉ giảm output thành công; (9) có, vì `run_once` theo batch; (10) không.
+**Answer hints:** (1) `changed` only reports whether the task changed something; (2) AND; (3) no; (4) when actual state exists only after apply; (5) reading real state for evaluation; (6) `failed_when` defines failure for its own task, while `assert` is an independent expression-checking task; (7) conditions that take time to stabilize; (8) it only trims success output; (9) yes, because `run_once` runs per batch; (10) no.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Một playbook đáng tin cậy cần thể hiện **điều kiện để được phép thay đổi** và **dấu hiệu chứng minh thay đổi đạt mục tiêu**. `ansible.builtin.assert` là công cụ ngắn gọn để biến những kỳ vọng này thành phép kiểm tra có thể chạy được, báo lỗi sớm và có thể quan sát trong CI.
+A reliable playbook expresses both the **conditions permitting a change** and the **signals proving the change achieved its goal**. `ansible.builtin.assert` is a concise tool for turning those expectations into runnable checks that fail fast and stay observable in CI.
 
-Hãy đặt assertions trên **biến và facts trước khi thay đổi**, đọc **trạng thái thật bằng `stat`, facts hoặc healthcheck sau khi thay đổi**, và xử lý đúng ranh giới giữa check mode và apply thật. Trong môi trường nhiều máy, kết hợp `serial`, kiểm tra theo host, kênh khôi phục và tiêu chí dừng rollout. Đó là cách dùng Ansible để vận hành nhất quán và giảm các lỗi mà một lần chạy playbook “xanh” có thể bỏ sót.
+Place assertions on **variables and facts before mutating**, read **real state via `stat`, facts, or healthchecks after mutating**, and respect the boundary between check mode and real apply. In multi-host environments, combine `serial`, per-host verification, out-of-band recovery paths, and rollout stop criteria. That is how Ansible operates consistently while catching failures a "green" playbook run might otherwise miss.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Ansible — `ansible.builtin.assert`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): `that`, `fail_msg`, `quiet` và hỗ trợ check mode.
-- [Ansible — `ansible.builtin.stat`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/stat_module.html): kiểm tra file, loại đối tượng, checksum và mode.
-- [Ansible — Error handling in playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): `failed_when`, `changed_when`, `any_errors_fatal` và rescue.
-- [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): giới hạn của mô phỏng và xuất diff.
-- [Ansible — `ansible.builtin.service_facts`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/service_facts_module.html): đọc trạng thái các service.
-- [Ansible — `ansible.builtin.uri`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/uri_module.html): kiểm tra HTTP/API từ managed node.
-- [Ansible — `ansible.builtin.wait_for`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/wait_for_module.html): chờ port/file/trạng thái trước khi tiếp tục.
-- [Ansible — Playbooks: loops, conditionals, retries](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_loops.html): `until`, `retries` và `delay`.
-- [Ansible — Validating role arguments](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse_roles.html): `meta/argument_specs.yml` và hợp đồng đầu vào role.
+- [Ansible — `ansible.builtin.assert`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): `that`, `fail_msg`, `quiet`, and check mode support.
+- [Ansible — `ansible.builtin.stat`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/stat_module.html): inspecting files, object types, checksums, and modes.
+- [Ansible — Error handling in playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): `failed_when`, `changed_when`, `any_errors_fatal`, and rescue.
+- [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): limits of simulation and diff output.
+- [Ansible — `ansible.builtin.service_facts`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/service_facts_module.html): reading service states.
+- [Ansible — `ansible.builtin.uri`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/uri_module.html): checking HTTP/APIs from managed nodes.
+- [Ansible — `ansible.builtin.wait_for`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/wait_for_module.html): waiting for ports/files/states before continuing.
+- [Ansible — Playbooks: loops, conditionals, retries](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_loops.html): `until`, `retries`, and `delay`.
+- [Ansible — Validating role arguments](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse_roles.html): `meta/argument_specs.yml` and role input contracts.

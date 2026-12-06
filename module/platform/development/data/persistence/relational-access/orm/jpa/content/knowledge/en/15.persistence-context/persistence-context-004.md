@@ -1,21 +1,21 @@
-# Tìm entity bằng find và hành vi khi entity đã được quản lý
+# Finding Entities with find and Behavior When an Entity Is Already Managed
 
-Trong JPA, `EntityManager.find()` là cách trực tiếp nhất để truy xuất một entity bằng **giá trị khóa chính**. Khi tìm được bản ghi, kết quả không chỉ là một object Java chứa dữ liệu: nó còn liên quan đến **persistence context**, nơi JPA quản lý identity, trạng thái và các thay đổi của entity.
+In JPA, `EntityManager.find()` is the most direct way to retrieve an entity by its **primary key value**. When a record is found, the result is not merely a Java object holding data: it is also tied to the **persistence context**, where JPA manages the entity's identity, state, and changes.
 
-Một đặc điểm rất quan trọng là: **nếu entity với khóa đó đã được quản lý trong persistence context hiện tại, `find()` trả về chính instance đang managed**, chứ không tạo thêm một object Java độc lập cho cùng entity. Điều này giải thích tại sao hai lần `find()` thường cho kết quả `a == b` là `true`, vì sao lần tìm thứ hai có thể không phát sinh `SELECT`, và vì sao dữ liệu từ `find()` không nhất thiết là bản cập nhật mới nhất của database.
+A very important characteristic is: **if an entity with that key is already managed in the current persistence context, `find()` returns the existing managed instance**, rather than creating another independent Java object for the same entity. This explains why two calls to `find()` often yield `a == b` as `true`, why the second lookup may not trigger a `SELECT`, and why data returned by `find()` is not necessarily the latest update in the database.
 
-Bài học trình bày cú pháp `find()`, identity map/first-level cache, vòng đời managed entity, dirty checking, ảnh hưởng của transaction và cache, sự khác biệt giữa `find()` và `getReference()`, cùng những lỗi dễ gặp khi dùng nhiều EntityManager hoặc Spring Data JPA.
+This lesson covers `find()` syntax, the identity map / first-level cache, the managed entity lifecycle, dirty checking, the effects of transactions and caching, the differences between `find()` and `getReference()`, and common mistakes when using multiple EntityManagers or Spring Data JPA.
 
-## 1. Bài toán: tải cùng một sản phẩm hai lần
+## 1. The Problem: Loading the Same Product Twice
 
-Giả sử bảng `products` chứa:
+Suppose the `products` table contains:
 
 | id | sku | name | price |
 |---:|---|---|---:|
 | 42 | JAVA-042 | Java Fundamentals | 250000 |
 | 43 | DB-043 | Database Design | 190000 |
 
-Entity JPA:
+JPA entity:
 
 ~~~java
 package com.example.catalog;
@@ -72,21 +72,21 @@ public class Product {
 
     public void rename(String newName) {
         if (newName == null || newName.isBlank()) {
-            throw new IllegalArgumentException("Tên không được rỗng");
+            throw new IllegalArgumentException("Name must not be blank");
         }
         this.name = newName;
     }
 
     public void changePrice(BigDecimal newPrice) {
         if (newPrice == null || newPrice.signum() < 0) {
-            throw new IllegalArgumentException("Giá không hợp lệ");
+            throw new IllegalArgumentException("Invalid price");
         }
         this.price = newPrice;
     }
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -102,42 +102,42 @@ try {
 }
 ~~~
 
-Hai lời gọi sử dụng **cùng EntityManager**, tức cùng persistence context trong ví dụ này. Nếu Product ID 42 tồn tại và được quản lý, cả hai biến tham chiếu **cùng một object Java**.
+Both calls use **the same EntityManager**, meaning the same persistence context in this example. If Product ID 42 exists and is managed, both variables reference **the same Java object**.
 
-Điều đáng nhớ: JPA duy trì **một instance managed cho một entity identity trong một persistence context**. Đây không phải quy tắc áp dụng cho mọi object Java trên toàn JVM hay mọi phiên truy cập database.
+Worth remembering: JPA maintains **one managed instance per entity identity within a single persistence context**. This is not a rule applying to all Java objects across the entire JVM or across all database sessions.
 
-## 2. Cú pháp và ý nghĩa của EntityManager.find()
+## 2. Syntax and Meaning of EntityManager.find()
 
-Chữ ký cơ bản:
+Basic signature:
 
 ~~~java
 <T> T find(Class<T> entityClass, Object primaryKey);
 ~~~
 
-Trong đó:
+Where:
 
-- `entityClass`: lớp entity JPA cần tìm, ví dụ `Product.class`.
-- `primaryKey`: giá trị khóa chính của entity, ví dụ `42L` nếu `@Id` có kiểu `Long`.
-- Kiểu trả về là entity tương ứng nếu tìm thấy, hoặc `null` nếu không có entity với khóa đó.
-- Phương thức tìm **theo khóa chính**, không tìm theo tên, SKU, email hay các trường nghiệp vụ khác.
+- `entityClass`: the JPA entity class to look up, e.g., `Product.class`.
+- `primaryKey`: the primary key value of the entity, e.g., `42L` if `@Id` has type `Long`.
+- The return type is the corresponding entity if found, or `null` if no entity with that key exists.
+- The method searches **by primary key**, not by name, SKU, email, or other business fields.
 
-Ví dụ:
+For example:
 
 ~~~java
 Product product = em.find(Product.class, 42L);
 
 if (product == null) {
-    throw new IllegalArgumentException("Sản phẩm không tồn tại");
+    throw new IllegalArgumentException("Product does not exist");
 }
 
 System.out.println(product.getName());
 ~~~
 
-Nếu muốn tìm theo SKU, dùng JPQL, Criteria API hoặc repository query, không dùng `find(Product.class, "JAVA-042")` trừ khi SKU thực sự là trường `@Id`.
+To search by SKU, use JPQL, Criteria API, or a repository query; do not use `find(Product.class, "JAVA-042")` unless SKU is actually the `@Id` field.
 
-### 2.1. Các overload khác của find()
+### 2.1. Other Overloads of find()
 
-JPA còn cung cấp các overload để chọn lock mode hoặc truyền properties/hints:
+JPA also provides overloads to select a lock mode or pass properties/hints:
 
 ~~~java
 Product p1 = em.find(Product.class, 42L);
@@ -158,50 +158,50 @@ Product p3 = em.find(
 );
 ~~~
 
-Các overload không thay đổi mục tiêu cơ bản: tìm entity theo primary key trong ngữ cảnh quản lý của EntityManager. Nhưng lock/hints có ý nghĩa khác và cần hiểu rõ transaction/provider. Đặc biệt, hint cache không tự động biến một managed entity thành dữ liệu mới từ database; phần này sẽ được phân tích ở mục về freshness.
+These overloads do not change the basic purpose: finding an entity by primary key in the EntityManager's management context. However, locks/hints have different meanings and require understanding the transaction/provider. In particular, cache hints do not automatically turn an existing managed entity into fresh database data; this will be analyzed in the freshness section.
 
-### 2.2. Nếu không tìm thấy thì sao?
+### 2.2. What If Not Found?
 
 ~~~java
 Product missing = em.find(Product.class, 999999L);
 
-System.out.println(missing == null); // true nếu không có entity đó
+System.out.println(missing == null); // true if no such entity exists
 ~~~
 
-`find()` **không mặc định ném `EntityNotFoundException` chỉ vì ID không tồn tại**. Nó thường trả `null`. Tuy nhiên, các lỗi khác vẫn có thể xảy ra, ví dụ:
+`find()` **does not throw `EntityNotFoundException` by default just because the ID does not exist**. It normally returns `null`. However, other errors can still occur, for example:
 
-- Truyền class không phải entity hoặc kiểu khóa chính không hợp lệ: có thể có `IllegalArgumentException`.
-- Không thể truy cập database: có thể phát sinh `PersistenceException` hoặc exception của provider.
-- Lock không lấy được hoặc phiên bản xung đột: có thể phát sinh exception liên quan locking/optimistic locking.
-- Transaction bị lỗi hoặc không đáp ứng điều kiện lock mode: có thể phát sinh exception transaction.
+- Passing a non-entity class or invalid primary key type: may throw `IllegalArgumentException`.
+- Unable to access database: may throw `PersistenceException` or a provider exception.
+- Lock cannot be acquired or version conflict: may throw locking/optimistic locking exceptions.
+- Transaction failed or lock mode conditions not met: may throw transaction exceptions.
 
-Không viết code giả định rằng mọi lời gọi `find()` chỉ có hai kết quả thành công hoặc `null`. Cần thiết kế handling phù hợp với tầng service và lỗi thực tế.
+Do not write code assuming every `find()` call has only two outcomes: success or `null`. Design handling appropriate to the service layer and actual error cases.
 
-### 2.3. Vì sao dùng Long thay vì int hoặc String tùy ý?
+### 2.3. Why Use Long Instead of Arbitrary int or String?
 
-Nếu entity khai báo:
+If an entity declares:
 
 ~~~java
 @Id
 private Long id;
 ~~~
 
-thì khóa được truyền theo kiểu tương thích, ví dụ `42L`. Đừng giả định giá trị chuỗi `"42"` sẽ được provider tự chuyển an toàn thành `Long`. API JPA có quyền từ chối khóa sai kiểu.
+then the key passed must be of a compatible type, e.g., `42L`. Do not assume a string value `"42"` will be safely auto-converted to `Long` by the provider. The JPA API has the right to reject a mismatched key type.
 
-Nếu ID được gán bằng chuỗi:
+If the ID is mapped as a string:
 
 ~~~java
 @Id
 private String sku;
 ~~~
 
-thì có thể gọi `em.find(Product.class, "JAVA-042")` **chỉ khi** class đó thực sự ánh xạ `sku` làm `@Id`. Không nhầm khóa nghiệp vụ có `@Column(unique=true)` với primary key.
+then you can call `em.find(Product.class, "JAVA-042")` **only if** that class actually maps `sku` as `@Id`. Do not confuse a business key having `@Column(unique=true)` with the primary key.
 
-## 3. Persistence context là gì?
+## 3. What Is a Persistence Context?
 
-**Persistence context** là phạm vi JPA dùng để theo dõi các entity đang managed. Mỗi EntityManager application-managed thường gắn với một persistence context; trong môi trường container/Spring, EntityManager được inject có thể là proxy dẫn đến context thực tế theo transaction.
+A **persistence context** is the scope JPA uses to track managed entities. Each application-managed EntityManager is typically bound to one persistence context; in a container/Spring environment, an injected EntityManager may be a proxy routing to the actual context per transaction.
 
-Với một entity identity, persistence context duy trì một instance managed đại diện cho identity đó:
+For an entity identity, the persistence context maintains one managed instance representing that identity:
 
 ~~~text
                  EntityManager / Persistence Context
@@ -225,22 +225,22 @@ Với một entity identity, persistence context duy trì một instance managed
                 id=42 / id=43 / ...
 ~~~
 
-Identity được hiểu theo entity type và primary-key value. Hai entity khác lớp nhưng tình cờ cùng ID số 42 không phải một entity.
+Identity is defined by entity type and primary-key value. Two entities of different classes that happen to share the numeric ID 42 are not the same entity.
 
-**Persistence context không phải database, không phải singleton toàn ứng dụng, và không phải cache chung cho mọi transaction.** Nó là môi trường quản lý trạng thái, identity và thao tác đồng bộ của một đơn vị làm việc JPA.
+**A persistence context is not the database, not an application-wide singleton, and not a shared cache for all transactions.** It is the environment managing state, identity, and synchronization operations for a JPA unit of work.
 
-### 3.1. Tính đồng nhất tham chiếu trong cùng context
+### 3.1. Reference Identity Within the Same Context
 
 ~~~java
 Product a = em.find(Product.class, 42L);
 Product b = em.find(Product.class, 42L);
 
-System.out.println(a == b); // true nếu a tồn tại
+System.out.println(a == b); // true if a exists
 ~~~
 
-Nếu Product 42 đã được managed, JPA không tạo object Product khác cho cùng identity trong context đó. Đây là đặc điểm thường gọi là **identity map** hoặc *first-level cache*.
+If Product 42 is already managed, JPA does not create another Product object for the same identity in that context. This feature is commonly called the **identity map** or *first-level cache*.
 
-Hai biến Java có thể trỏ cùng object, nên thay đổi qua một biến sẽ được biến kia nhìn thấy:
+Both Java variables can point to the same object, so changes through one variable are visible through the other:
 
 ~~~java
 Product a = em.find(Product.class, 42L);
@@ -253,9 +253,9 @@ if (a != null) {
 }
 ~~~
 
-Sự thay đổi trên là thay đổi **trạng thái cùng object Java**; việc nó được ghi xuống database lúc nào còn phụ thuộc transaction và flush.
+This change is a change to **the state of the same Java object**; when it is written to the database still depends on transactions and flushing.
 
-### 3.2. Cùng primary key nhưng khác persistence context
+### 3.2. Same Primary Key, Different Persistence Contexts
 
 ~~~java
 EntityManager em1 = entityManagerFactory.createEntityManager();
@@ -267,7 +267,7 @@ try {
 
     if (fromEm1 != null && fromEm2 != null) {
         System.out.println(fromEm1 == fromEm2);
-        // false với hai EntityManager/context độc lập
+        // false across two independent EntityManagers/contexts
 
         System.out.println(
             fromEm1.getId().equals(fromEm2.getId())
@@ -279,77 +279,77 @@ try {
 }
 ~~~
 
-Trong hai context độc lập, mỗi context có thể có instance riêng cho cùng bản ghi; đây là kết quả đúng. **JPA entity identity không đồng nhất với Java reference identity ở mọi thời điểm**.
+Across two independent contexts, each context can have its own instance for the same record; this is the expected result. **JPA entity identity is not identical to Java reference identity at all times.**
 
-Đặc biệt khi làm việc với controller/service qua nhiều HTTP request, không dùng toán tử `==` để kiểm tra hai entity tải ở hai transaction khác nhau có cùng bản ghi hay không.
+Especially when working across controllers/services over multiple HTTP requests, do not use the `==` operator to check whether two entities loaded in different transactions represent the same record.
 
-### 3.3. Entity đã managed có phải được giữ vĩnh viễn không?
+### 3.3. Is a Managed Entity Retained Forever?
 
-Không. Một entity chỉ managed khi còn thuộc một persistence context đang quản lý nó. Các thao tác như `detach()`, `clear()`, `close()` hoặc kết thúc phạm vi context do container quản lý có thể làm object trở thành detached.
+No. An entity is managed only while it belongs to an active persistence context managing it. Operations such as `detach()`, `clear()`, `close()`, or termination of a container-managed context scope can cause the object to become detached.
 
-EntityManager cũng không tự động an toàn để chia sẻ giữa nhiều thread. Trong Java SE, mỗi đơn vị công việc thường tạo và đóng EntityManager riêng. `EntityManagerFactory` được thiết kế để chia sẻ và tạo các EntityManager; không chia sẻ một `EntityManager` tùy tiện giữa nhiều request/thread.
+EntityManager is also not automatically safe to share across multiple threads. In Java SE, each unit of work typically creates and closes its own EntityManager. `EntityManagerFactory` is designed to be shared and to create EntityManagers; do not share an `EntityManager` arbitrarily across multiple requests/threads.
 
-## 4. find() có luôn thực hiện SQL SELECT không?
+## 4. Does find() Always Execute a SQL SELECT?
 
-**Không.** Một lời gọi `find()` có thể phải truy cập database, nhưng nếu entity đã managed trong persistence context, provider có thể trả ngay instance hiện có mà không gửi `SELECT` mới.
+**No.** A `find()` call may need to access the database, yet if the entity is already managed in the persistence context, the provider can immediately return the existing instance without sending a new `SELECT`.
 
-Tình huống thường gặp:
+A common scenario:
 
 ~~~text
-Bước 1: em.find(Product.class, 42L)
-        -> Context chưa có Product 42
-        -> Có thể gửi SELECT hoặc lấy dữ liệu từ cache được phép
-        -> Tạo/nhận managed instance
+Step 1: em.find(Product.class, 42L)
+        -> Context does not have Product 42 yet
+        -> May send SELECT or retrieve data from an allowed cache
+        -> Creates/obtains managed instance
 
-Bước 2: em.find(Product.class, 42L)
-        -> Context đã có Product 42
-        -> Trả cùng instance
-        -> Thường không gửi SELECT mới
+Step 2: em.find(Product.class, 42L)
+        -> Context already has Product 42
+        -> Returns same instance
+        -> Typically sends no new SELECT
 
-Bước 3: em.find(Product.class, 43L)
-        -> Chưa có Product 43
-        -> Có thể phải tải dữ liệu tương ứng
+Step 3: em.find(Product.class, 43L)
+        -> Does not have Product 43 yet
+        -> May need to load the corresponding data
 ~~~
 
-Việc **chưa thấy SQL** khi gọi `find()` không có nghĩa code không thực thi hoặc database không cần thiết. Nó có thể đang sử dụng entity đã có trong context.
+**Not seeing SQL** when calling `find()` does not mean the code did not execute or the database is unnecessary. It may be using an entity already present in the context.
 
-### 4.1. First-level cache khác second-level cache
+### 4.1. First-Level Cache Differs from Second-Level Cache
 
-| Cơ chế | Phạm vi | Vai trò | Mức độ mặc định |
+| Mechanism | Scope | Role | Default Level |
 |---|---|---|---|
-| Persistence context / first-level cache | Từng context JPA | Giữ instance managed, identity map và dirty checking | Là phần thiết yếu của hành vi persistence context |
-| Second-level cache / shared cache | Có thể chia sẻ giữa các context theo provider/config | Lưu dữ liệu có thể tái sử dụng qua các context | Tùy provider, entity và cấu hình |
-| Query cache | Cache kết quả truy vấn theo provider | Có thể giảm chi phí một số truy vấn | Thường là tính năng riêng của provider |
-| Database cache | Bên trong DBMS | Tăng tốc truy cập trang/index/query | Do DBMS quản lý |
+| Persistence context / first-level cache | Per JPA context | Holds managed instances, identity map, and dirty checking | Essential part of persistence context behavior |
+| Second-level cache / shared cache | Can be shared across contexts per provider/config | Stores data reusable across contexts | Depends on provider, entity, and configuration |
+| Query cache | Caches query results per provider | Can reduce cost of certain queries | Usually a provider-specific feature |
+| Database cache | Inside DBMS | Speeds up page/index/query access | Managed by DBMS |
 
-Điểm khác biệt quan trọng: first-level cache **giữ object managed của context hiện tại**. Second-level cache không có nghĩa hai EntityManager khác nhau nhất thiết trả **cùng Java object**. Chúng vẫn cần quản lý các instance trong context riêng.
+Important difference: the first-level cache **holds the managed objects of the current context**. Second-level cache does not mean two different EntityManagers necessarily return **the same Java object**. They still must manage instances within their own contexts.
 
-### 4.2. Cùng context, tìm lại không đồng nghĩa refresh
+### 4.2. Same Context: Finding Again Does Not Mean Refreshing
 
-Giả sử:
+Suppose:
 
-1. Transaction A tải Product 42 với name = "Java Book".
-2. Transaction B cập nhật name của Product 42 thành "Java Book Revised" rồi commit.
-3. Trong context A, code gọi `find(Product.class, 42L)` lần nữa.
+1. Transaction A loads Product 42 with name = "Java Book".
+2. Transaction B updates Product 42's name to "Java Book Revised" and commits.
+3. In context A, code calls `find(Product.class, 42L)` again.
 
-Nếu Product 42 vẫn đang managed, `find()` có thể trả **instance cũ** với name trước khi B cập nhật. Nó không mặc định tải lại dữ liệu mới nhất.
+If Product 42 is still managed, `find()` can return **the old instance** with the name from before B updated it. It does not reload the latest data by default.
 
-Đây là hệ quả có chủ đích của identity map và unit-of-work, không phải bug của `find()`. Nếu cần refresh, phải chọn một cơ chế phù hợp với transaction, isolation và yêu cầu đồng thời của ứng dụng.
+This is an intentional consequence of the identity map and unit-of-work pattern, not a bug in `find()`. If refreshing is needed, choose a mechanism suited to the application's transaction, isolation, and concurrency requirements.
 
-## 5. Hành vi khi entity đã managed trước lúc gọi find()
+## 5. Behavior When the Entity Is Already Managed Before Calling find()
 
-Một entity có thể trở thành managed trước lời gọi `find()` do nhiều đường khác nhau:
+An entity can become managed before a `find()` call through several paths:
 
-- Được tải bởi `find()` trước đó.
-- Được tải bằng JPQL/Criteria query.
-- Được tải qua quan hệ tới entity khác hoặc thao tác navigation.
-- Là giá trị trả về của `merge()`.
-- Được đưa vào context bởi `persist()`, trong trường hợp entity mới.
-- Được lấy qua reference và sau đó được provider quản lý/khởi tạo.
+- Loaded by a prior `find()`.
+- Loaded via a JPQL/Criteria query.
+- Loaded through a relationship on another entity or navigation operation.
+- Returned as the result of `merge()`.
+- Added to the context by `persist()`, in the case of a new entity.
+- Obtained via a reference and subsequently managed/initialized by the provider.
 
-Đối với entity đã managed với cùng identity, `find()` trả instance đang được quản lý thay vì tạo thêm instance mới.
+For an entity already managed with the same identity, `find()` returns the managed instance instead of creating a second new instance.
 
-### 5.1. Query trước, find sau
+### 5.1. Query First, Find Later
 
 ~~~java
 Product viaQuery = em.createQuery(
@@ -364,11 +364,11 @@ Product viaFind = em.find(Product.class, 42L);
 System.out.println(viaQuery == viaFind); // true
 ~~~
 
-Ví dụ giả định entity tồn tại và query trả đúng một kết quả. Dù hai con đường truy xuất khác nhau, trong cùng context JPA vẫn giữ **một instance managed cho identity Product 42**.
+The example assumes the entity exists and the query returns exactly one result. Even though two different retrieval paths were used, within the same context JPA maintains **one managed instance for the Product 42 identity**.
 
-Cần nhớ: câu JPQL có thể thực hiện SQL ngay cả khi context đang quản lý entity; JPA có thể tái sử dụng instance managed trong kết quả thay vì tạo object thứ hai. **Identity reuse không đồng nghĩa mọi truy vấn JPQL đều được bỏ qua SQL.**
+Remember: the JPQL statement may still execute SQL even when the context already manages the entity; JPA can reuse the managed instance in the result instead of creating a second object. **Identity reuse does not mean every JPQL query skips SQL.**
 
-### 5.2. persist() trước, find() sau
+### 5.2. persist() First, find() Later
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
@@ -382,9 +382,9 @@ Product created = new Product(
 );
 
 em.persist(created);
-// ID có thể được gán ở các thời điểm khác nhau tùy strategy.
+// ID may be assigned at different times depending on strategy.
 
-em.flush(); // Đồng bộ INSERT, chưa commit.
+em.flush(); // Synchronize INSERT, not yet committed.
 
 Long id = created.getId();
 Product found = em.find(Product.class, id);
@@ -394,11 +394,11 @@ System.out.println(created == found); // true
 tx.commit();
 ~~~
 
-Ví dụ sử dụng ID tự sinh và chủ động gọi `flush()` trước khi lấy khóa, để minh họa việc entity đã được context quản lý và có ID khi truy xuất. Thời điểm provider cấp ID trước flush khác nhau với `IDENTITY`, `SEQUENCE`, UUID hoặc chiến lược cụ thể; không dựa vào giả định ID luôn có ngay sau `new`.
+The example uses an auto-generated ID and explicitly calls `flush()` before reading the key, to illustrate that the entity is already managed by the context and has an ID when retrieved. When the provider assigns an ID before flush differs among `IDENTITY`, `SEQUENCE`, UUID, or specific strategies; do not rely on an assumption that the ID is always available right after `new`.
 
-Với entity vừa được persist và đang managed, gọi `find()` bằng ID hiện có không có lý do tạo instance thứ hai cho cùng entity identity.
+For an entity just persisted and currently managed, calling `find()` with the existing ID has no reason to create a second instance for the same entity identity.
 
-### 5.3. find() sau khi chỉnh sửa một managed entity
+### 5.3. find() After Modifying a Managed Entity
 
 ~~~java
 tx.begin();
@@ -417,13 +417,13 @@ if (p != null) {
 tx.commit();
 ~~~
 
-Lần `find()` thứ hai nhìn thấy thay đổi **chưa cần commit** vì đó là cùng object managed. Nhưng điều này **không có nghĩa người dùng khác đã nhìn thấy giá trị ấy trong database**.
+The second `find()` sees the change **without needing a commit yet** because it is the same managed object. However, this **does not mean other users already see that value in the database**.
 
-## 6. Managed entity, dirty checking và transaction
+## 6. Managed Entities, Dirty Checking, and Transactions
 
-JPA/Hibernate dùng *dirty checking* để đồng bộ thay đổi của entity managed. Khi một entity được tải trong transaction và thay đổi qua các method nghiệp vụ, provider có thể phát hiện thay đổi và tạo `UPDATE` tại flush/commit.
+JPA/Hibernate uses *dirty checking* to synchronize changes of managed entities. When an entity is loaded in a transaction and modified through business methods, the provider can detect changes and generate an `UPDATE` at flush/commit.
 
-Ví dụ Java SE với `RESOURCE_LOCAL`:
+Java SE example with `RESOURCE_LOCAL`:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -435,12 +435,12 @@ try {
     Product product = em.find(Product.class, 42L);
 
     if (product == null) {
-        throw new IllegalArgumentException("Product 42 không tồn tại");
+        throw new IllegalArgumentException("Product 42 does not exist");
     }
 
     product.rename("Effective Java Persistence");
 
-    tx.commit(); // Flush và commit theo cơ chế JPA.
+    tx.commit(); // Flush and commit per JPA mechanism.
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
         tx.rollback();
@@ -451,15 +451,15 @@ try {
 }
 ~~~
 
-Không cần gọi `em.persist(product)` cho một entity đã managed. Cũng không cần gọi `em.merge(product)` chỉ để lưu tên mới: dirty checking trong transaction đã đảm nhiệm việc đồng bộ.
+There is no need to call `em.persist(product)` for an already managed entity. Nor is there a need to call `em.merge(product)` just to save the new name: dirty checking within the transaction handles synchronization.
 
-### 6.1. Flush khác commit
+### 6.1. Flush Differs from Commit
 
-- **Flush**: đồng bộ các thay đổi pending trong persistence context xuống database bằng SQL INSERT/UPDATE/DELETE; không mặc nhiên kết thúc transaction.
-- **Commit**: xác nhận transaction hoàn tất để dữ liệu được commit theo quy tắc database.
-- **Rollback**: hủy các thay đổi transaction chưa commit ở database, nhưng các object Java đang được tham chiếu không tự trở lại giá trị cũ như một phép “undo” trong bộ nhớ.
+- **Flush**: synchronizes pending changes in the persistence context to the database via SQL INSERT/UPDATE/DELETE; does not by itself end the transaction.
+- **Commit**: confirms transaction completion so data is committed per database rules.
+- **Rollback**: cancels uncommitted transactional changes in the database, though referenced Java objects do not automatically revert to old values like an in-memory "undo".
 
-Ví dụ:
+For example:
 
 ~~~java
 tx.begin();
@@ -467,37 +467,37 @@ Product p = em.find(Product.class, 42L);
 
 p.rename("Draft name");
 
-em.flush(); // SQL UPDATE có thể được thực thi tại đây.
-// Nếu sau đó rollback, database không giữ UPDATE này.
+em.flush(); // SQL UPDATE may be executed here.
+// If rolled back afterward, the database does not retain this UPDATE.
 
 tx.rollback();
 ~~~
 
-Sau rollback, tùy container/provider, persistence context và các entity trong bộ nhớ có thể không còn phù hợp để tiếp tục công việc. Với Java SE, thường đóng EntityManager rồi bắt đầu đơn vị công việc mới, thay vì tiếp tục dựa vào object graph đã bị rollback.
+After a rollback, depending on the container/provider, the persistence context and in-memory entities may no longer be suitable for continuing work. In Java SE, you usually close the EntityManager and start a new unit of work instead of continuing to rely on the rolled-back object graph.
 
-### 6.2. Có thể find() mà không mở transaction không?
+### 6.2. Can You Call find() Without Starting a Transaction?
 
-Trong nhiều trường hợp, các thao tác đọc như `find()` có thể thực hiện mà không chủ động begin transaction trên application-managed EntityManager. Nhưng:
+In many cases, read operations such as `find()` can execute without explicitly beginning a transaction on an application-managed EntityManager. However:
 
-- Một số chế độ lock đòi hỏi transaction đang hoạt động.
-- Việc thay đổi entity rồi kỳ vọng ghi xuống database khi không có transaction là sai về mô hình transaction.
-- Với môi trường container, transaction-scoped persistence context và thời gian managed của object phụ thuộc phạm vi transaction/request thực tế.
-- Việc đọc nhất quán cần được thiết kế theo isolation và transaction của use case, không chỉ theo khả năng API đọc một hàng.
+- Some lock modes require an active transaction.
+- Modifying an entity and expecting it to be written to the database without a transaction is wrong under the transaction model.
+- In container environments, a transaction-scoped persistence context and how long objects stay managed depend on actual transaction/request scope.
+- Consistent reads must be designed according to the use case's isolation and transactions, not merely the API's ability to read one row.
 
-Đối với service nghiệp vụ có thao tác cập nhật, nên bao tất cả các bước đọc, kiểm tra, đổi trạng thái và commit vào transaction phù hợp.
+For business services with update operations, wrap all reading, validation, state mutation, and commit steps in an appropriate transaction.
 
-## 7. Vòng đời entity và kết quả của find()
+## 7. Entity Lifecycle and the Result of find()
 
-Entity JPA thường được xét qua bốn trạng thái:
+JPA entities are typically examined across four states:
 
-| Trạng thái | Ý nghĩa | Vai trò của `find()` |
+| State | Meaning | Role of `find()` |
 |---|---|---|
-| **New/transient** | Java object mới, chưa được context quản lý | Không thể dùng object reference làm PK; chỉ tìm theo ID có ý nghĩa |
-| **Managed** | Đang được persistence context theo dõi | Với cùng entity identity, `find()` trả instance managed đó |
-| **Detached** | Từng managed nhưng hiện không còn thuộc context | Context khác có thể `find()` để tải một managed instance mới, không “gắn lại” object detached cũ |
-| **Removed** | Entity được đánh dấu cần xóa trong context | Không sử dụng `find()` như cách kiểm chứng xóa đã commit; phải xét transaction và trạng thái tương ứng |
+| **New/transient** | New Java object, not yet managed by context | Cannot look up by object reference as PK; only lookup by ID makes sense |
+| **Managed** | Tracked by persistence context | For the same entity identity, `find()` returns that managed instance |
+| **Detached** | Previously managed but no longer belongs to context | Another context can call `find()` to load a new managed instance, not "reattach" the old detached object |
+| **Removed** | Entity marked for deletion in context | Do not use `find()` as a way to verify deletion committed; check transactions and corresponding state |
 
-Sơ đồ:
+Diagram:
 
 ~~~text
     new Product(...)
@@ -506,21 +506,21 @@ Sơ đồ:
           v
        MANAGED  <------------- em.find(id)
           |                     |
-          | em.detach(),        | entity được tải vào context
+          | em.detach(),        | entity is loaded into context
           | em.clear(),         |
           | em.close()          |
           v                     |
        DETACHED -- em.merge --> MANAGED COPY
           ^
           |
-    Context đóng hoặc entity bị detach
+    Context closes or entity is detached
 
        MANAGED -- em.remove --> REMOVED
 ~~~
 
-Sơ đồ mô tả các đường thường gặp, không có ý nghĩa mọi object phải đi qua mọi trạng thái theo đúng thứ tự.
+The diagram shows common paths; it does not mean every object must pass through every state in exact order.
 
-### 7.1. detach(): cùng ID, object cũ không được quản lý
+### 7.1. detach(): Same ID, Old Object No Longer Managed
 
 ~~~java
 Product detached = em.find(Product.class, 42L);
@@ -531,33 +531,33 @@ Product managedAgain = em.find(Product.class, 42L);
 
 if (managedAgain != null) {
     System.out.println(detached == managedAgain);
-    // false trong tình huống đã detach rồi tải lại.
+    // false in the scenario where it was detached and reloaded.
 }
 ~~~
 
-Khi bị detach, object Java cũ vẫn có thể giữ ID và dữ liệu. Nhưng nó không còn được em theo dõi. Một `find()` tiếp theo có thể tạo một instance managed khác cho cùng identity.
+Once detached, the old Java object may still hold its ID and data. However, it is no longer tracked by `em`. A subsequent `find()` can create another managed instance for the same identity.
 
-Đừng dựa vào `detached == managedAgain` để xác định chúng có cùng bản ghi. Chúng là hai instance Java, nhưng cùng biểu diễn Product ID 42.
+Do not rely on `detached == managedAgain` to determine whether they represent the same record. They are two Java instances, yet both represent Product ID 42.
 
-### 7.2. clear(): bỏ quản lý mọi entity trong context
+### 7.2. clear(): Unmanaging Every Entity in the Context
 
 ~~~java
 Product before = em.find(Product.class, 42L);
 
-em.clear(); // Detach toàn bộ managed entities.
+em.clear(); // Detach all managed entities.
 
 Product after = em.find(Product.class, 42L);
 
 if (before != null && after != null) {
-    System.out.println(before == after); // false trong ví dụ.
+    System.out.println(before == after); // false in the example.
 }
 ~~~
 
-`clear()` **không xóa bảng database** và không làm Java object cũ biến mất. Nó chỉ xóa các thực thể đang được persistence context quản lý khỏi phạm vi theo dõi.
+`clear()` **does not delete database tables** and does not make old Java objects vanish. It simply removes the entities currently managed by the persistence context from its tracking scope.
 
-Một điểm quan trọng: nếu có thay đổi pending chưa flush, `clear()` có thể khiến chúng **không được đồng bộ**. Không nên gọi `clear()` tùy tiện sau khi sửa entity mà không hiểu trạng thái flush/transaction.
+An important point: if there are unflushed pending changes, `clear()` can cause them **not to be synchronized**. Do not call `clear()` arbitrarily after modifying entities without understanding flush/transaction state.
 
-### 7.3. close(): hết phạm vi EntityManager
+### 7.3. close(): Ending EntityManager Scope
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -568,13 +568,13 @@ try {
     em.close();
 }
 
-// loaded vẫn là Java object nếu còn reference,
-// nhưng không còn managed bởi EntityManager đã đóng.
+// loaded remains a Java object if referenced,
+// but is no longer managed by the closed EntityManager.
 ~~~
 
-Với application-managed EntityManager, đóng context kết thúc việc theo dõi những entity đó. Trong lần gọi khác với EntityManager mới, `find()` có thể tạo instance Java khác cho cùng PK.
+With an application-managed EntityManager, closing the context ends tracking for those entities. In a later call with a new EntityManager, `find()` can create a different Java instance for the same PK.
 
-### 7.4. merge() trả về managed instance
+### 7.4. merge() Returns a Managed Instance
 
 ~~~java
 EntityManager nextEm = emf.createEntityManager();
@@ -585,8 +585,8 @@ try {
 
     Product managed = nextEm.merge(detached);
 
-    // detached vẫn không tự trở thành managed.
-    // Đối tượng trả về mới là đối tượng managed ở nextEm.
+    // detached still does not automatically become managed.
+    // The returned object is the one managed in nextEm.
     managed.rename("Name after merge");
 
     tx.commit();
@@ -598,29 +598,29 @@ try {
 }
 ~~~
 
-`merge()` sao chép trạng thái của entity detached vào một managed instance tương ứng, tạo hoặc tìm instance đó trong context đích. Đối tượng được truyền vào **vẫn detached**. Khi đã có instance managed cùng identity, provider hợp nhất trạng thái vào instance đó; điều này liên hệ trực tiếp tới quy tắc một managed instance cho mỗi identity/context.
+`merge()` copies the detached entity's state into a corresponding managed instance, creating or finding that instance in the target context. The passed-in object **remains detached**. When a managed instance with the same identity already exists, the provider merges the state into that instance; this connects directly to the rule of one managed instance per identity/context.
 
-**Không tự động gọi `merge()` sau mọi `find()`.** Khi entity đã managed, việc làm thêm đó thường không cần thiết và có thể khiến code khó hiểu.
+**Do not automatically call `merge()` after every `find()`.** When an entity is already managed, doing so unnecessarily is redundant and can make code harder to understand.
 
-## 8. find() và getReference(): giống và khác
+## 8. find() and getReference(): Similarities and Differences
 
-`EntityManager.getReference()` cũng nhận entity class và primary key:
+`EntityManager.getReference()` also takes an entity class and primary key:
 
 ~~~java
 Product reference = em.getReference(Product.class, 42L);
 ~~~
 
-Nhưng mục đích của nó khác `find()`.
+However, its purpose differs from `find()`.
 
-| Đặc điểm | `find()` | `getReference()` |
+| Aspect | `find()` | `getReference()` |
 |---|---|---|
-| Mục tiêu thường gặp | Tải entity theo PK và dùng dữ liệu của nó | Lấy tham chiếu tới entity theo PK khi chưa cần đọc toàn bộ thuộc tính |
-| Khi ID không tồn tại | Thường trả `null` | Có thể ném `EntityNotFoundException` khi truy cập trạng thái, hoặc ngay tại lời gọi tùy provider |
-| Có thể trì hoãn SQL | Có nhờ context/shared cache | Có thể cung cấp reference/lazy proxy chưa tải state |
-| Đọc field ngoài ID | Thường có state entity để dùng | Có thể buộc provider tải dữ liệu và có thể lỗi nếu entity không tồn tại |
-| Dùng với quan hệ khóa ngoại | Được, nhưng có thể phải đọc nhiều dữ liệu hơn cần thiết | Hữu ích để gán association khi biết ID hợp lệ |
+| Common goal | Load entity by PK and use its data | Obtain a reference to an entity by PK without needing to read all attributes yet |
+| When ID does not exist | Usually returns `null` | May throw `EntityNotFoundException` when accessing state, or immediately on call depending on provider |
+| Can defer SQL? | Yes via context/shared cache | Can provide a reference/lazy proxy whose state is not yet loaded |
+| Reading non-ID fields | Entity state is usually available to use | May force provider to load data and can fail if entity does not exist |
+| Use with foreign key associations | Works, though may read more data than needed | Useful for assigning an association when a valid ID is known |
 
-Ví dụ khi tạo OrderLine chỉ cần liên kết Product đã có:
+Example when creating an OrderLine that only needs to link an existing Product:
 
 ~~~java
 Product productRef = em.getReference(Product.class, productId);
@@ -629,31 +629,31 @@ OrderLine line = new OrderLine(productRef, quantity);
 em.persist(line);
 ~~~
 
-Ví dụ giả định `OrderLine` có mapping `@ManyToOne Product` và constructor phù hợp. Trong tình huống này, `getReference()` có thể tránh truy vấn Product ngay lập tức nếu provider chỉ cần PK để ghi foreign key. **Tuy nhiên, ID không tồn tại vẫn có thể làm transaction thất bại do foreign key**; getReference không thay validation nghiệp vụ.
+The example assumes `OrderLine` has a `@ManyToOne Product` mapping and suitable constructor. In this situation, `getReference()` can avoid querying Product immediately if the provider only needs the PK to write the foreign key. **However, a nonexistent ID can still cause the transaction to fail due to a foreign key violation**; getReference does not replace business validation.
 
-### 8.1. Proxy và Java class
+### 8.1. Proxies and Java Classes
 
-Hibernate có thể dùng proxy cho lazy reference, nên:
+Hibernate may use proxies for lazy references, so:
 
 ~~~java
 reference.getClass() == Product.class
 ~~~
 
-không phải phép kiểm tra có thể áp dụng mù quáng trong mọi cấu hình. Proxy có thể là subclass hoặc dùng cơ chế enhancement khác.
+is not a check you can apply blindly in every configuration. A proxy may be a subclass or use another enhancement mechanism.
 
-Tương tự, `find()` có thể gặp entity đã được quản lý dưới dạng proxy/reference. Điều quan trọng là context giữ tính nhất quán identity của entity; không phải mọi chi tiết lớp triển khai của proxy đều theo cách suy đoán.
+Similarly, `find()` can encounter an entity already managed as a proxy/reference. What matters is that the context preserves entity identity consistency; not every proxy implementation class detail works as guessed.
 
-### 8.2. Cần dữ liệu thật thì dùng find()
+### 8.2. When Real Data Is Needed, Use find()
 
-Nếu business rule cần kiểm tra `product.getPrice()` hoặc `product.getName()`, `find()` thường thể hiện ý định rõ hơn và cho phép xử lý `null` khi sản phẩm không tồn tại. Khi chỉ gán foreign key biết trước, `getReference()` có thể giảm tải.
+If business rules need to inspect `product.getPrice()` or `product.getName()`, `find()` usually expresses intent more clearly and allows handling `null` when the product does not exist. When only assigning a known foreign key, `getReference()` can reduce overhead.
 
-Cả hai cách cần được xem xét theo transaction, khóa ngoại, lazy loading và quy tắc kiểm tra dữ liệu thật của domain.
+Both approaches must be evaluated against transactions, foreign keys, lazy loading, and the domain's actual data validation rules.
 
-## 9. Tính mới của dữ liệu: find(), refresh() và cache
+## 9. Data Freshness: find(), refresh(), and Caching
 
-Giả sử entity đã managed, nhưng một transaction khác cập nhật database. Gọi `find()` lần nữa **không có nghĩa** context tự nhận giá trị mới.
+Suppose an entity is already managed, yet another transaction updates the database. Calling `find()` again **does not mean** the context automatically receives the new value.
 
-### 9.1. refresh() khi cần tải lại managed entity
+### 9.1. refresh() When Reloading a Managed Entity Is Needed
 
 ~~~java
 Product product = em.find(Product.class, 42L);
@@ -664,17 +664,17 @@ if (product != null) {
 }
 ~~~
 
-`refresh()` yêu cầu provider đồng bộ lại trạng thái của **managed entity** từ nguồn persistence theo quy tắc JPA. Nó có thể ghi đè các thay đổi local chưa lưu trên entity; vì vậy không nên gọi tùy tiện giữa một quy trình đang chỉnh sửa.
+`refresh()` asks the provider to resynchronize the state of a **managed entity** from the persistence store according to JPA rules. It can overwrite local unsaved changes on the entity; therefore, do not call it arbitrarily in the middle of an editing workflow.
 
-Lưu ý:
+Notes:
 
-- `refresh()` hoạt động trên managed entity; gọi trên detached entity có thể phát sinh exception.
-- Cách quan sát thay đổi do transaction khác commit còn phụ thuộc isolation, lock và khả năng nhìn thấy của transaction hiện tại.
-- Refresh không tự biến quy trình nhiều bước thành atomic; nó không thay thế concurrency control.
+- `refresh()` operates on a managed entity; calling it on a detached entity can throw an exception.
+- Whether changes committed by another transaction are observed still depends on isolation, locks, and visibility of the current transaction.
+- Refresh does not by itself turn a multi-step process atomic; it does not replace concurrency control.
 
-### 9.2. CacheRetrieveMode.BYPASS không thay thế clear()/refresh()
+### 9.2. CacheRetrieveMode.BYPASS Does Not Replace clear()/refresh()
 
-Trong JPA, các hint shared cache như:
+In JPA, shared cache hints such as:
 
 ~~~java
 Map<String, Object> hints = Map.of(
@@ -685,19 +685,19 @@ Map<String, Object> hints = Map.of(
 Product product = em.find(Product.class, 42L, hints);
 ~~~
 
-có thể điều chỉnh hành vi truy xuất **shared/second-level cache**, tùy provider và cấu hình. Nhưng nếu Product 42 đã nằm trong **persistence context hiện tại**, `find()` vẫn có thể trả instance managed. Đừng mong chỉ truyền `CacheRetrieveMode.BYPASS` là bắt buộc database được truy vấn lại và mọi field được cập nhật.
+can adjust **shared/second-level cache** retrieval behavior depending on the provider and configuration. However, if Product 42 is already in the **current persistence context**, `find()` can still return the managed instance. Do not expect merely passing `CacheRetrieveMode.BYPASS` to force the database to be re-queried and all fields updated.
 
-Khi cần xử lý dữ liệu mới hơn, phải xét context, refresh/clear, transaction isolation, lock và quy tắc cache thực tế.
+When fresher data needs to be handled, consider the context, refresh/clear, transaction isolation, locks, and actual caching rules.
 
-### 9.3. Transaction isolation có thể khiến dữ liệu vẫn “cũ”
+### 9.3. Transaction Isolation Can Keep Data "Stale"
 
-Nếu transaction đang dùng mức cô lập theo snapshot, việc đọc lại có thể tiếp tục nhìn thấy snapshot cũ dù transaction khác đã commit. Cách gọi `refresh()` hay tạo context mới không tự thay đổi mọi bảo đảm isolation của database.
+If a transaction uses a snapshot-based isolation level, re-reading may continue seeing an old snapshot even after another transaction committed. Calling `refresh()` or creating a new context does not automatically override all database isolation guarantees.
 
-Điều này đặc biệt quan trọng ở những use case kiểm tra số dư, tồn kho, giới hạn đăng ký hoặc dữ liệu nhiều người sửa đồng thời. “Đã gọi SELECT lần nữa” và “đã nhìn thấy phiên bản mới nhất” là hai nhận định khác nhau.
+This is especially important in use cases checking balances, inventory, enrollment limits, or concurrently modified data. "Called SELECT again" and "saw the latest version" are two different claims.
 
-## 10. Lock khi find() và cập nhật đồng thời
+## 10. Locking with find() and Concurrent Updates
 
-`find()` có overload nhận `LockModeType`. Ví dụ:
+`find()` has overloads accepting `LockModeType`. For example:
 
 ~~~java
 Product product = em.find(
@@ -707,48 +707,48 @@ Product product = em.find(
 );
 ~~~
 
-Mục đích là đề nghị khóa theo cơ chế pessimistic locking phù hợp khi tải entity. Các loại lock có cách hoạt động và điều kiện khác nhau tùy JPA provider/DBMS. Với các lock đòi transaction, gọi bên ngoài transaction có thể ném `TransactionRequiredException`.
+The purpose is to request an appropriate pessimistic lock when loading the entity. Lock types differ in behavior and requirements depending on the JPA provider/DBMS. For locks requiring a transaction, calling outside a transaction can throw `TransactionRequiredException`.
 
-### 10.1. Optimistic locking qua @Version
+### 10.1. Optimistic Locking via @Version
 
-Entity Product trong ví dụ có:
+The Product entity in the example has:
 
 ~~~java
 @Version
 private Long version;
 ~~~
 
-Khi hai transaction cùng sửa Product, provider có thể kiểm tra giá trị version ở thời điểm UPDATE để phát hiện xung đột:
+When two transactions edit Product concurrently, the provider can check the version value at UPDATE time to detect conflicts:
 
 ~~~text
-Transaction A đọc Product 42, version = 5
-Transaction B đọc Product 42, version = 5
+Transaction A reads Product 42, version = 5
+Transaction B reads Product 42, version = 5
 
-B cập nhật và commit -> version = 6
-A cố cập nhật dựa trên version = 5
--> Có thể nhận OptimisticLockException khi flush/commit
+B updates and commits -> version = 6
+A attempts to update based on version = 5
+-> May receive OptimisticLockException on flush/commit
 ~~~
 
-Điểm cần nhớ: **cùng entity identity không đồng nghĩa có quyền ghi đè cập nhật của transaction khác**. Identity map quản lý object trong một context; optimistic locking giải quyết một khía cạnh xung đột giữa transaction.
+Key point: **having the same entity identity does not grant the right to overwrite another transaction's update**. The identity map manages objects within one context; optimistic locking addresses one aspect of conflicts between transactions.
 
-### 10.2. OPTIMISTIC và PESSIMISTIC_WRITE
+### 10.2. OPTIMISTIC and PESSIMISTIC_WRITE
 
-- `LockModeType.OPTIMISTIC` dùng cơ chế optimistic locking cho entity có hỗ trợ version phù hợp.
-- `LockModeType.PESSIMISTIC_READ` hoặc `PESSIMISTIC_WRITE` yêu cầu database/provider phối hợp khóa theo kiểu pessimistic, thường cần transaction.
-- Với lỗi timeout, deadlock hoặc không lấy được lock, ứng dụng cần có chính sách retry/rollback thích hợp.
-- Không đặt pessimistic lock lên mọi lời gọi find chỉ để “an toàn”: nó có thể làm tăng contention và giảm throughput.
+- `LockModeType.OPTIMISTIC` uses optimistic locking for entities supporting appropriate versioning.
+- `LockModeType.PESSIMISTIC_READ` or `PESSIMISTIC_WRITE` asks the database/provider to coordinate pessimistic locking, usually requiring a transaction.
+- For timeouts, deadlocks, or failed lock acquisition, the application needs appropriate retry/rollback policies.
+- Do not put pessimistic locks on every `find` call just to be "safe": it can increase contention and reduce throughput.
 
-Nếu nghiệp vụ chỉ cần đọc một Product để hiển thị, thường không cần khóa ghi. Nếu đang trừ tồn kho theo giao dịch cạnh tranh, cần quy tắc atomic update/version hoặc locking được thiết kế cho use case đó.
+If business logic only needs to read a Product for display, a write lock is usually unnecessary. If deducting inventory under competing transactions, use atomic updates/versioning or locking designed for that use case.
 
-### 10.3. Không phải cứ đã managed thì refresh/lock tự xảy ra
+### 10.3. Being Managed Does Not Mean Refresh/Lock Happens Automatically
 
-Khi `find()` thấy entity đã managed và bạn truyền lock mode, provider có thể cần thực thi hành vi lock theo yêu cầu. Đừng suy luận một cách tuyệt đối rằng **mọi** `find()` lặp lại đều không có SQL, nhất là khi sử dụng lock, hints hoặc đặc tính khác của provider. Quy tắc quan trọng là identity instance nhất quán; hành vi SQL cụ thể tùy đường đi.
+When `find()` sees an entity is already managed and you pass a lock mode, the provider may need to execute locking behavior as requested. Do not deduce absolutely that **every** repeated `find()` emits zero SQL, especially when using locks, hints, or other provider features. The important rule is consistent instance identity; exact SQL behavior depends on the path taken.
 
-## 11. Khóa chính ghép và find()
+## 11. Composite Primary Keys and find()
 
-`find()` không bị giới hạn ở khóa `Long`. Với entity có composite primary key qua `@EmbeddedId` hoặc `@IdClass`, đối số primary key là object khóa phù hợp.
+`find()` is not restricted to `Long` keys. For entities with composite primary keys via `@EmbeddedId` or `@IdClass`, the primary key argument is the appropriate key object.
 
-Ví dụ lớp khóa ghép:
+Example composite key class:
 
 ~~~java
 package com.example.school;
@@ -822,33 +822,33 @@ public class Enrollment {
 }
 ~~~
 
-Tìm:
+Lookup:
 
 ~~~java
 EnrollmentId key = new EnrollmentId(10L, 100L);
 Enrollment enrollment = em.find(Enrollment.class, key);
 ~~~
 
-Ở đây, identity là `(Enrollment, EnrollmentId(10,100))`. Hai object khóa ghép khác reference nhưng bằng nhau về giá trị có thể biểu diễn cùng primary key nếu `equals/hashCode` của key được triển khai đúng.
+Here, the identity is `(Enrollment, EnrollmentId(10,100))`. Two composite key objects with different references yet equal values can represent the same primary key if the key's `equals/hashCode` are implemented properly.
 
-Không gọi `em.find(Enrollment.class, 10L)` vì một thành phần `studentId` không đủ xác định khóa ghép. Không đổi các thuộc tính của khóa chính sau khi entity đã managed; thay đổi ID trong persistence context là một tình huống không được thiết kế để sử dụng như cập nhật thuộc tính bình thường.
+Do not call `em.find(Enrollment.class, 10L)` because a single `studentId` component is insufficient to identify a composite key. Do not change primary key attributes once an entity is managed; changing an ID inside a persistence context is not designed to be used like a normal attribute update.
 
-## 12. Spring Boot và Spring Data JPA: ngữ nghĩa có thay đổi không?
+## 12. Spring Boot and Spring Data JPA: Do the Semantics Change?
 
-Trong Spring Boot, bạn thường gọi:
+In Spring Boot, you often call:
 
 ~~~java
 Product product = productRepository.findById(42L)
     .orElseThrow(() ->
-        new IllegalArgumentException("Không tìm thấy Product 42")
+        new IllegalArgumentException("Product 42 not found")
     );
 ~~~
 
-Method `findById` của Spring Data JPA trả về `Optional<Product>`, khác về API so với `EntityManager.find()` trả `Product` hoặc `null`. Nhưng thao tác đọc entity bằng primary key vẫn dựa trên cơ chế JPA tương ứng.
+Spring Data JPA's `findById` method returns `Optional<Product>`, differing in API from `EntityManager.find()`, which returns `Product` or `null`. Yet reading an entity by primary key still relies on the corresponding JPA mechanism.
 
-### 12.1. @Transactional giữ cùng context trong một unit of work
+### 12.1. @Transactional Keeps the Same Context Within a Unit of Work
 
-Ví dụ service:
+Service example:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -868,28 +868,28 @@ public class ProductService {
         Product first = products.findById(id).orElseThrow();
         Product second = products.findById(id).orElseThrow();
 
-        System.out.println(first == second); // true trong cùng context
+        System.out.println(first == second); // true within the same context
 
         first.rename("New title");
         System.out.println(second.getName()); // New title
 
-        // Dirty checking khi transaction được flush/commit.
+        // Dirty checking when the transaction flushes/commits.
     }
 }
 ~~~
 
-Trong cấu hình Spring Data JPA thông thường, transaction service tạo/ghép một transaction-scoped persistence context cho các thao tác repository cùng datasource/EntityManagerFactory. Vì vậy, hai lần `findById` trong cùng transaction sử dụng cùng managed instance.
+In a typical Spring Data JPA configuration, a service transaction creates/binds a transaction-scoped persistence context for repository operations sharing the same datasource/EntityManagerFactory. Therefore, two `findById` calls in the same transaction use the same managed instance.
 
-Nếu một method gọi qua transaction riêng `REQUIRES_NEW`, một EntityManagerFactory khác, hoặc cấu hình context đặc biệt, không còn được giả định chúng chia sẻ cùng context.
+If a method invokes via a separate `REQUIRES_NEW` transaction, a different EntityManagerFactory, or a special context configuration, you can no longer assume they share the same context.
 
-### 12.2. @PersistenceContext có thể inject proxy
+### 12.2. @PersistenceContext May Inject a Proxy
 
 ~~~java
 @PersistenceContext
 private EntityManager em;
 ~~~
 
-Trong Spring, `em` được inject có thể là một shared EntityManager proxy. Nó chuyển lời gọi tới EntityManager thực tế gắn với transaction hiện tại. Vì vậy:
+In Spring, the injected `em` may be a shared EntityManager proxy. It delegates calls to the actual EntityManager bound to the current transaction. Therefore:
 
 ~~~java
 EntityManager a = em;
@@ -897,19 +897,19 @@ EntityManager b = em;
 System.out.println(a == b);
 ~~~
 
-không chứng minh rằng hai lời gọi trong **hai transaction khác nhau** có cùng persistence context. Bạn chỉ đang so sánh hai biến tham chiếu tới proxy. Muốn xác định identity managed của entity, phải xét **phạm vi transaction/context thực tế**, không xét identity của proxy EntityManager.
+does not prove that two calls in **two different transactions** share the same persistence context. You are merely comparing two variables referencing the proxy. To determine managed entity identity, examine **the actual transaction/context scope**, not the identity of the EntityManager proxy.
 
-### 12.3. Khi nào entity trở thành detached?
+### 12.3. When Does an Entity Become Detached?
 
-Một service `@Transactional` trả entity ra controller. Sau khi transaction/context đóng, entity có thể detached. Nếu controller sửa field:
+A `@Transactional` service returns an entity to a controller. After the transaction/context closes, the entity can become detached. If the controller mutates a field:
 
 ~~~java
 product.rename("Name from controller");
 ~~~
 
-thì không nên kỳ vọng thay đổi đó tự được lưu vào database. Muốn cập nhật, nên gọi một phương thức service có transaction, tải lại entity managed bằng ID rồi áp dụng thay đổi có kiểm soát.
+then you should not expect that change to be automatically saved to the database. To update, call a transactional service method, reload the managed entity by ID, and apply controlled changes.
 
-Ví dụ:
+For example:
 
 ~~~java
 @Transactional
@@ -919,19 +919,19 @@ public void changeProductName(Long id, String newName) {
 }
 ~~~
 
-Thiết kế này giúp ranh giới transaction, validation và dirty checking rõ ràng hơn việc sửa entity detached ở tầng presentation.
+This design makes transaction boundaries, validation, and dirty checking clearer than mutating detached entities in the presentation layer.
 
-### 12.4. Open Session in View không phải giải pháp identity/concurrency
+### 12.4. Open Session in View Is Not an Identity/Concurrency Solution
 
-Một số cấu hình Spring Boot/Hibernate sử dụng Open Session in View để giữ session/persistence context tồn tại qua phần xử lý web request, giúp truy cập association lazy ở tầng view/controller. Điều này có thể làm thời điểm entity detached khác đi và khiến SQL phát sinh ngoài đoạn service mong đợi.
+Some Spring Boot/Hibernate configurations use Open Session in View to keep the session/persistence context alive through web request handling, enabling access to lazy associations in the view/controller layer. This can alter when entities become detached and cause SQL to execute outside the expected service boundary.
 
-Tuy nhiên, OSIV không tự giải quyết N+1, tính nhất quán transaction hay race condition. Với ứng dụng cần kiểm soát rõ truy vấn, nên thiết kế DTO/projection/fetch plan trong service thay vì dựa vào context tồn tại tới lúc serialize JSON.
+However, OSIV does not solve N+1 queries, transaction consistency, or race conditions. For applications needing explicit query control, design DTOs/projections/fetch plans inside the service rather than relying on the context surviving until JSON serialization.
 
-## 13. find() và quan hệ LAZY/EAGER
+## 13. find() and LAZY/EAGER Relationships
 
-`find(Product.class, 42L)` tải entity theo primary key, nhưng “tải Product” không đồng nghĩa tất cả quan hệ từ Product đều được tải ngay.
+`find(Product.class, 42L)` loads the entity by primary key, yet "loading Product" does not mean all relationships from Product are loaded immediately.
 
-Ví dụ:
+For example:
 
 ~~~java
 @Entity
@@ -948,30 +948,30 @@ public class PurchaseOrder {
 }
 ~~~
 
-Khi gọi:
+When calling:
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 ~~~
 
-provider có thể chưa tải `order.lines`, vì nó là collection lazy. Nếu code đọc collection sau khi context đóng, Hibernate có thể ném `LazyInitializationException`.
+the provider may not have loaded `order.lines`, because it is a lazy collection. If code reads the collection after the context closes, Hibernate can throw `LazyInitializationException`.
 
-### 13.1. Tính identity vẫn áp dụng khi tải qua association
+### 13.1. Identity Still Applies When Loading via Associations
 
-Giả sử cùng context có:
+Suppose in the same context:
 
 ~~~java
 Product direct = em.find(Product.class, 42L);
 Product viaLine = orderLine.getProduct();
 ~~~
 
-Nếu `orderLine.getProduct()` trỏ tới Product ID 42, persistence context phải giữ ngữ nghĩa identity nhất quán cho entity này; provider không được quản lý hai instance độc lập cho cùng identity trong cùng context. Cách proxy/lazy reference được hiện thực là chi tiết của provider.
+If `orderLine.getProduct()` points to Product ID 42, the persistence context must maintain consistent identity semantics for this entity; the provider must not manage two independent instances for the same identity in the same context. How proxies/lazy references are implemented is a provider detail.
 
-Không nên dùng `getClass() == Product.class` hoặc các giả định về SQL chỉ dựa trên cách lấy entity. Ưu tiên kiểm tra identity nghiệp vụ theo ID với quy tắc equality phù hợp khi làm việc xuyên context.
+Do not use `getClass() == Product.class` or make assumptions about SQL solely based on how the entity was obtained. Prefer checking business identity by ID with proper equality rules when working across contexts.
 
-### 13.2. Fetch graph và entity graph
+### 13.2. Fetch Graphs and Entity Graphs
 
-JPA hỗ trợ entity graph để xác định nhu cầu fetch:
+JPA supports entity graphs to specify fetch needs:
 
 ~~~java
 EntityGraph<PurchaseOrder> graph =
@@ -990,17 +990,17 @@ PurchaseOrder order = em.find(
 );
 ~~~
 
-Ví dụ yêu cầu fetch Customer theo graph khi tìm order; SQL cụ thể phụ thuộc provider, mapping và trạng thái context. Nếu Order đã managed trong context trước đó, lần find có thể không “tải lại” các trường như người đọc mong muốn chỉ vì truyền fetch graph mới. Khi cần một fetch plan cụ thể, phải xét entity đã được quản lý hay chưa và sử dụng truy vấn/refresh phù hợp.
+The example requests fetching Customer per the graph when finding an order; exact SQL depends on the provider, mapping, and context state. If Order was already managed in the context beforehand, the find call might not "reload" fields as expected merely because a new fetch graph was passed. When a specific fetch plan is needed, check whether the entity is already managed and use an appropriate query/refresh.
 
-### 13.3. N+1 liên quan nhưng khác identity map
+### 13.3. N+1 Is Related to but Distinct from the Identity Map
 
-Nếu tải 100 đơn hàng rồi lần lượt truy cập `order.getCustomer().getName()`, provider có thể thực hiện nhiều truy vấn bổ sung tùy fetch plan và dữ liệu đã có trong context. Identity map có thể giúp tránh tải lặp lại cùng Customer, nhưng **không đảm bảo không có N+1**.
+If loading 100 orders and sequentially accessing `order.getCustomer().getName()`, the provider may execute many additional queries depending on the fetch plan and data already in the context. The identity map can help avoid repeatedly loading the same Customer, yet **it does not guarantee zero N+1 queries**.
 
-Để giảm N+1, dùng JOIN FETCH, entity graph hoặc projection phù hợp với use case và kiểm tra SQL phát sinh. Đừng mặc định rằng “find có cache” là tối ưu cho mọi khối lượng dữ liệu.
+To reduce N+1, use JOIN FETCH, entity graphs, or projections tailored to the use case and inspect generated SQL. Do not assume "find has a cache" is optimal for every data volume.
 
-## 14. find(), query và tính nhất quán của persistence context
+## 14. find(), Queries, and Persistence Context Consistency
 
-### 14.1. find theo PK, query theo điều kiện
+### 14.1. find by PK, Query by Condition
 
 ~~~java
 Product byId = em.find(Product.class, 42L);
@@ -1013,90 +1013,90 @@ List<Product> bySku = em.createQuery(
     .getResultList();
 ~~~
 
-`find()` dùng PK; JPQL có thể tìm theo trường khác, trả nhiều hàng, dùng JOIN/ORDER BY, projection và phân trang. Dù đường truy xuất khác, entity result trong cùng context có identity nhất quán.
+`find()` uses PK; JPQL can search by other fields, return multiple rows, use JOIN/ORDER BY, projections, and pagination. Regardless of the retrieval path, entity results in the same context have consistent identity.
 
-### 14.2. Query có thể flush trước khi chạy
+### 14.2. Queries May Flush Before Running
 
-Với `FlushModeType.AUTO` và transaction phù hợp, provider có thể flush thay đổi pending trước khi thực thi truy vấn nhằm đảm bảo kết quả tuân thủ semantics của persistence context. Với `FlushModeType.COMMIT`, thời điểm flush có thể khác và tác động của thay đổi chưa flush tới query result có những giới hạn cụ thể.
+With `FlushModeType.AUTO` and an active transaction, the provider may flush pending changes before executing a query to ensure results comply with persistence context semantics. With `FlushModeType.COMMIT`, flush timing may differ and the effect of unflushed changes on query results has specific limitations.
 
-Không nên dựa vào việc một query “chắc chắn chỉ đọc, không có UPDATE” nếu trong context đang có nhiều entity bị sửa. Khi cần phân tích hiệu năng và side effects của query, phải xem flush mode và transaction.
+Do not rely on a query being "definitely read-only with no UPDATEs" if multiple entities in the context have been modified. When analyzing query performance and side effects, inspect flush mode and transactions.
 
-### 14.3. getResultList() không thay thế identity map
+### 14.3. getResultList() Does Not Replace the Identity Map
 
-Một query trả cùng Product ID 42 nhiều lần do join có thể dẫn đến dữ liệu lặp ở danh sách kết quả tùy truy vấn và provider. Nhưng các phần tử entity biểu diễn cùng identity trong một context dùng managed instance tương ứng. Danh sách có thể lặp **reference** mà không có hai managed instances khác nhau cho cùng identity.
+A query returning the same Product ID 42 multiple times due to a join can produce duplicate entries in the result list depending on the query and provider. However, entity elements representing the same identity within one context use the corresponding managed instance. The list can repeat **references** without having two distinct managed instances for the same identity.
 
-Khi truy vấn nhiều-nhiều gây trùng root rows, có thể dùng `SELECT DISTINCT` phù hợp. Vấn đề số phần tử của result list và tính identity của managed entity là hai khái niệm riêng.
+When a many-to-many query causes duplicate root rows, `SELECT DISTINCT` can be used appropriately. The number of elements in a result list and managed entity identity are two separate concepts.
 
-## 15. Những lỗi thường gặp khi sử dụng find()
+## 15. Common Mistakes When Using find()
 
-### 15.1. Nghĩ find() lần nào cũng lấy trạng thái mới nhất
+### 15.1. Thinking find() Always Fetches the Latest State
 
 ~~~java
 Product p1 = em.find(Product.class, 42L);
-// Transaction khác sửa dữ liệu và commit.
+// Another transaction edits data and commits.
 Product p2 = em.find(Product.class, 42L);
 ~~~
 
-Trong cùng context, `p2` có thể chính là `p1` với state cũ. Cần xét refresh/clear, cache, isolation và locking nếu dữ liệu mới nhất là yêu cầu cốt lõi.
+Within the same context, `p2` can be the exact same `p1` with stale state. Consider refresh/clear, caching, isolation, and locking if latest data is a core requirement.
 
-### 15.2. Dùng == để so sánh entity qua nhiều context
+### 15.2. Using == to Compare Entities Across Contexts
 
 ~~~java
 Product a = em1.find(Product.class, 42L);
 Product b = em2.find(Product.class, 42L);
 ~~~
 
-`a == b` không phải phép kiểm tra cùng bản ghi. Hai context độc lập có thể có hai Java objects. Khi so sánh qua boundary, dùng entity type và ID với chính sách equals/hashCode rõ ràng, xử lý trường hợp ID chưa được cấp.
+`a == b` is not a check for the same record. Two independent contexts can hold two Java objects. When comparing across boundaries, use entity type and ID with a clear equals/hashCode policy, handling cases where an ID has not yet been assigned.
 
-### 15.3. Dùng find() để tìm theo trường unique không phải @Id
+### 15.3. Using find() to Look Up by a Unique Field That Is Not @Id
 
 ~~~java
 Product p = em.find(Product.class, "JAVA-042");
 ~~~
 
-Nếu `@Id` là `Long id`, lời gọi trên không đúng. `@Column(unique = true)` trên SKU không biến nó thành primary key. Dùng query theo SKU hoặc repository method tương ứng.
+If `@Id` is `Long id`, the call above is incorrect. `@Column(unique = true)` on SKU does not make it the primary key. Use a query by SKU or a corresponding repository method.
 
-### 15.4. Sau find() luôn gọi save()/merge()/persist()
+### 15.4. Always Calling save()/merge()/persist() After find()
 
-Nếu entity đã managed trong transaction, sửa trạng thái và để dirty checking đồng bộ. Tùy Spring Data JPA, `save()` có logic persist/merge dành cho entity mới/detached, nhưng gọi thêm một cách máy móc có thể che mờ semantics. Không cần tạo chu trình “find → edit → merge” để cập nhật một managed entity thông thường.
+If an entity is already managed in a transaction, modify its state and let dirty checking synchronize. In Spring Data JPA, `save()` has persist/merge logic meant for new/detached entities, yet calling it mechanically can obscure semantics. Do not construct a "find → edit → merge" cycle just to update a normal managed entity.
 
-### 15.5. Giữ EntityManager dùng chung giữa mọi request
+### 15.5. Keeping a Shared EntityManager Across All Requests
 
-EntityManager không được thiết kế để chia sẻ tùy tiện giữa nhiều thread. Dùng một EntityManager toàn cục có thể làm dữ liệu stale, mất isolation và trộn các unit of work. Tạo EntityManager theo phạm vi thích hợp hoặc dùng transaction manager/container quản lý context.
+EntityManager is not designed to be shared arbitrarily across multiple threads. Using a global EntityManager can cause stale data, loss of isolation, and mixed units of work. Create EntityManagers with an appropriate scope or let a transaction manager/container manage the context.
 
-### 15.6. Truy cập collection lazy ngoài context
+### 15.6. Accessing Lazy Collections Outside the Context
 
-Tìm được entity không đồng nghĩa association lazy đã được tải. Nếu cần dữ liệu qua association trong API, lên kế hoạch fetch hoặc projection trong service transaction.
+Finding an entity does not mean lazy associations have been loaded. If association data is needed in an API, plan fetches or projections inside the service transaction.
 
-### 15.7. Không kiểm tra null
+### 15.7. Failing to Check for Null
 
-`find()` có thể trả `null` khi không tìm thấy PK. Phải có chính sách phản hồi phù hợp, ví dụ 404 trong HTTP API hoặc exception nghiệp vụ.
+`find()` can return `null` when the PK is not found. Have an appropriate response policy, such as 404 in an HTTP API or a business exception.
 
-### 15.8. Xóa entity bằng remove rồi nghĩ find sẽ “undo”
+### 15.8. Removing an Entity with remove and Thinking find Will "Undo" It
 
-`em.remove(managed)` đánh dấu entity cần xóa. Không nên dùng `find()` như một phép thử để tự động khôi phục object hoặc chứng minh bản ghi đã được xóa vĩnh viễn. Phải xét trạng thái context, flush/commit và transaction. Nếu cần kiểm tra dữ liệu sau khi commit, mở unit of work mới và thực hiện query theo yêu cầu.
+`em.remove(managed)` marks the entity for deletion. Do not use `find()` as a test to automatically restore the object or prove the record is permanently deleted. Inspect context state, flush/commit, and transactions. To inspect data after commit, open a new unit of work and run a query as needed.
 
-### 15.9. Gọi clear() để tiết kiệm bộ nhớ mà quên flush
+### 15.9. Calling clear() to Save Memory While Forgetting flush
 
-Trong batch processing, `em.clear()` có thể giải phóng các entity khỏi context, nhưng nếu chưa flush, thay đổi pending có thể bị mất. Với transaction lớn, thường cân nhắc phân lô flush/clear có kiểm soát, không thực hiện clear ngẫu nhiên.
+In batch processing, `em.clear()` releases entities from the context, yet if unflushed, pending changes can be lost. For large transactions, consider controlled batched flush/clear rather than clearing indiscriminately.
 
-### 15.10. Cho rằng refresh() và lock tương đương
+### 15.10. Assuming refresh() and Locking Are Equivalent
 
-`refresh()` nhằm tải lại trạng thái; lock nhằm phối hợp concurrency theo một mode nhất định. Chúng không thay thế cho nhau. Một entity fresh hơn vẫn có thể bị thay đổi ngay sau đó nếu không có cơ chế đồng thời phù hợp.
+`refresh()` aims to reload state; locking aims to coordinate concurrency under a specific mode. They do not substitute for one another. A fresher entity can still be modified immediately afterward without appropriate concurrency control.
 
-## 16. Quy trình dùng find() trong service nghiệp vụ
+## 16. Workflow for Using find() in a Business Service
 
-Một quy trình đơn giản để cập nhật Product:
+A simple workflow for updating a Product:
 
-1. Mở hoặc tham gia transaction phù hợp.
-2. Dùng `find(Product.class, id)` để tìm entity theo khóa chính.
-3. Kiểm tra `null` và quyền truy cập.
-4. Áp dụng business rule lên managed entity qua method có chủ đích.
-5. Để provider flush/commit các thay đổi hoặc chủ động flush khi thật sự cần ràng buộc lỗi xuất hiện sớm.
-6. Xử lý rollback/optimistic conflict, đóng EntityManager nếu do ứng dụng quản lý.
-7. Trả DTO/result thay vì để tầng API sửa entity detached.
+1. Open or join an appropriate transaction.
+2. Use `find(Product.class, id)` to locate the entity by primary key.
+3. Check for `null` and authorization.
+4. Apply business rules to the managed entity via purposeful methods.
+5. Let the provider flush/commit changes, or explicitly flush when constraint errors genuinely must surface early.
+6. Handle rollback/optimistic conflicts, and close the EntityManager if application-managed.
+7. Return a DTO/result rather than letting the API layer mutate detached entities.
 
-Ví dụ service Java SE:
+Java SE service example:
 
 ~~~java
 public final class ProductPriceService {
@@ -1116,7 +1116,7 @@ public final class ProductPriceService {
             Product product = em.find(Product.class, id);
             if (product == null) {
                 throw new IllegalArgumentException(
-                    "Không tìm thấy sản phẩm: " + id
+                    "Product not found: " + id
                 );
             }
 
@@ -1135,39 +1135,39 @@ public final class ProductPriceService {
 }
 ~~~
 
-Đoạn mã có ba điểm đáng chú ý:
+Three noteworthy points in the code:
 
-- `find()` trả Product managed để cập nhật.
-- Không gọi `persist(product)` hoặc `merge(product)` sau khi sửa.
-- `@Version` trong entity giúp provider phát hiện một số xung đột cập nhật qua optimistic locking.
+- `find()` returns a managed Product for updating.
+- Neither `persist(product)` nor `merge(product)` is called after editing.
+- `@Version` on the entity helps the provider detect some update conflicts via optimistic locking.
 
-Trong ứng dụng Spring, transaction manager thường thay cho `getTransaction()` thủ công, nhưng bản chất managed entity và dirty checking không thay đổi.
+In a Spring application, the transaction manager typically replaces manual `getTransaction()`, yet the essence of managed entities and dirty checking does not change.
 
-## 17. Câu hỏi phân biệt và bài tập
+## 17. Distinguishing Questions and Exercises
 
-### Bài tập 1 — Hai lời gọi find trong một context
+### Exercise 1 — Two Calls to find in One Context
 
 ~~~java
 Product a = em.find(Product.class, 42L);
 Product b = em.find(Product.class, 42L);
 ~~~
 
-Nếu Product 42 tồn tại và đang được quản lý, `a == b` trả gì? Có bắt buộc phát sinh hai SELECT không?
+If Product 42 exists and is managed, what does `a == b` return? Must two SELECTs necessarily execute?
 
-**Gợi ý:** cùng managed instance, nên `a == b` true; lần thứ hai thường không cần SQL mới.
+**Hint:** same managed instance, so `a == b` is true; the second call typically needs no new SQL.
 
-### Bài tập 2 — Hai EntityManager
+### Exercise 2 — Two EntityManagers
 
 ~~~java
 Product x = em1.find(Product.class, 42L);
 Product y = em2.find(Product.class, 42L);
 ~~~
 
-Nếu `em1` và `em2` là hai context độc lập, có bắt buộc `x == y` không? Nếu `x.getId().equals(y.getId())` thì có thể kết luận gì?
+If `em1` and `em2` are two independent contexts, must `x == y` be true? If `x.getId().equals(y.getId())`, what can be concluded?
 
-**Gợi ý:** hai instance Java có thể khác; chúng có thể biểu diễn cùng Product identity theo PK nếu cả hai tồn tại và thuộc cùng nguồn dữ liệu.
+**Hint:** the two Java instances can differ; they can represent the same Product identity by PK if both exist and come from the same data source.
 
-### Bài tập 3 — Thấy giá trị mới trong bộ nhớ
+### Exercise 3 — Seeing the New Value in Memory
 
 ~~~java
 tx.begin();
@@ -1182,15 +1182,15 @@ System.out.println(b.getName());
 tx.rollback();
 ~~~
 
-Hãy giải thích tại sao `b` có thể thấy tên mới ngay lập tức dù transaction cuối cùng rollback, và vì sao object trong bộ nhớ không phải bản sao của database sau rollback.
+Explain why `b` can see the new name immediately even though the transaction eventually rolls back, and why the in-memory object is not a copy of the database after rollback.
 
-### Bài tập 4 — Refresh
+### Exercise 4 — Refresh
 
-Transaction A tải Product 42. Transaction B sửa Product 42 và commit. Transaction A gọi `find(Product.class, 42L)` lần nữa. Có chắc nhìn thấy tên mới không? Nếu muốn tải lại, dùng API nào và cần cân nhắc điều gì?
+Transaction A loads Product 42. Transaction B edits Product 42 and commits. Transaction A calls `find(Product.class, 42L)` again. Is it guaranteed to see the new name? To reload, which API is used and what must be considered?
 
-**Gợi ý:** không chắc; `refresh()` có thể tải lại managed entity, nhưng phải xét transaction isolation và nguy cơ ghi đè thay đổi local.
+**Hint:** not guaranteed; `refresh()` can reload the managed entity, though transaction isolation and the risk of overwriting local changes must be considered.
 
-### Bài tập 5 — Detached và merge
+### Exercise 5 — Detached and Merge
 
 ~~~java
 Product detached = em1.find(Product.class, 42L);
@@ -1199,35 +1199,35 @@ em1.close();
 Product managed = em2.merge(detached);
 ~~~
 
-Sau khi merge, object nào được em2 quản lý? `detached == managed` có bắt buộc true không? Vì sao code nên dùng giá trị trả về từ merge?
+After merge, which object is managed by `em2`? Must `detached == managed` be true? Why should code use the return value from merge?
 
-### Bài tập 6 — Tìm bằng composite PK
+### Exercise 6 — Finding with a Composite PK
 
-Giả sử `Enrollment` dùng `EnrollmentId(studentId, courseId)` làm `@EmbeddedId`. Viết câu gọi `find()` để tải đăng ký của Student 10 vào Course 100. Giải thích tại sao không thể chỉ truyền `10L`.
+Suppose `Enrollment` uses `EnrollmentId(studentId, courseId)` as `@EmbeddedId`. Write the `find()` call to load Student 10's enrollment in Course 100. Explain why passing only `10L` does not work.
 
-### Bài tập 7 — Lock và version
+### Exercise 7 — Locking and Version
 
-Hai transaction cùng tải Product 42 version 5, cùng sửa giá. Transaction B commit trước làm version thành 6. Vì sao transaction A có thể gặp `OptimisticLockException` khi commit? Tính đồng nhất managed instance trong context A có ngăn lỗi đó không?
+Two transactions both load Product 42 version 5 and both change the price. Transaction B commits first, advancing version to 6. Why can Transaction A encounter `OptimisticLockException` on commit? Does managed instance consistency in context A prevent that error?
 
-**Gợi ý:** identity map chỉ quản lý instance ở context A; optimistic locking xử lý xung đột khi dữ liệu được ghi bởi transaction khác.
+**Hint:** the identity map only manages instances in context A; optimistic locking handles conflicts when data is written by another transaction.
 
-### Bài tập 8 — find vs getReference
+### Exercise 8 — find vs getReference
 
-Trong một transaction đang tạo OrderLine tham chiếu Product ID 42, bạn chưa cần đọc tên/giá Product. Khi nào `getReference(Product.class, 42L)` có lợi? Vì sao vẫn cần foreign key và kiểm tra nghiệp vụ nếu ID do client nhập?
+In a transaction creating an OrderLine referencing Product ID 42, you do not need to read the Product's name/price yet. When is `getReference(Product.class, 42L)` beneficial? Why are foreign keys and business checks still needed if the ID is client-supplied?
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **`EntityManager.find(EntityClass.class, primaryKey)` tìm theo primary key** và trả entity hoặc `null` nếu không tồn tại.
-- **Một entity identity trong một persistence context có một instance managed**. Gọi `find()` lần nữa cho cùng entity thường trả chính object đó.
-- **`find()` không bắt buộc thực hiện SELECT mỗi lần**; nó có thể sử dụng instance managed và cơ chế cache.
-- Cùng bản ghi ở hai persistence context khác nhau **không bắt buộc cùng Java reference**.
-- Khi entity đang managed, sửa field trong transaction thường được lưu qua **dirty checking** ở flush/commit; không cần gọi `persist()` hoặc `merge()` thêm.
-- **Flush không phải commit**; thay đổi Java trong cùng object được thấy ngay trong bộ nhớ nhưng có thể rollback ở database.
-- `detach()`, `clear()` và `close()` thay đổi trạng thái quản lý của entity; `merge()` trả về managed instance khác với object detached đầu vào.
-- **`find()` không tự bảo đảm dữ liệu mới nhất** khi entity đã managed; cân nhắc `refresh()`, isolation, cache hints và locking theo nhu cầu.
-- `getReference()` có thể giúp làm việc bằng ID khi chưa cần state đầy đủ, nhưng không chứng minh ID tồn tại và không thay thế validation/foreign key.
-- `@Version` và lock mode phục vụ concurrency; identity map không thay thế cơ chế chống xung đột giữa transaction.
-- Với Spring, cần xét **persistence context gắn với transaction thực tế**, không chỉ nhìn reference của EntityManager proxy.
-- Với composite PK, truyền object khóa `@EmbeddedId`/`@IdClass` phù hợp, không chỉ một thành phần của khóa.
+- **`EntityManager.find(EntityClass.class, primaryKey)` searches by primary key** and returns the entity or `null` if it does not exist.
+- **One entity identity within one persistence context has one managed instance.** Calling `find()` again for the same entity usually returns that same object.
+- **`find()` is not required to execute a SELECT every time**; it can use the managed instance and caching mechanisms.
+- The same record in two different persistence contexts **does not require the same Java reference**.
+- When an entity is managed, modifying fields inside a transaction is normally saved via **dirty checking** at flush/commit; no extra `persist()` or `merge()` calls are needed.
+- **Flush is not commit**; Java changes in the same object are visible immediately in memory yet can still roll back in the database.
+- `detach()`, `clear()`, and `close()` change the managed state of entities; `merge()` returns a managed instance distinct from the detached input object.
+- **`find()` does not automatically guarantee the latest data** when an entity is already managed; consider `refresh()`, isolation, cache hints, and locking as needed.
+- `getReference()` helps work by ID when full state is not yet needed, though it does not prove the ID exists and does not replace validation/foreign keys.
+- `@Version` and lock modes serve concurrency; the identity map does not replace conflict prevention across transactions.
+- With Spring, inspect the **persistence context bound to the actual transaction**, not just the EntityManager proxy reference.
+- For composite PKs, pass the appropriate `@EmbeddedId`/`@IdClass` key object, not just one component of the key.
 
-**Kết luận:** `find()` là công cụ tìm entity theo khóa chính, nhưng sức mạnh cốt lõi của nó nằm ở persistence context: JPA không chỉ trả dữ liệu từ database mà còn cung cấp một **instance managed có identity nhất quán**, cho phép chương trình theo dõi và đồng bộ thay đổi trong cùng đơn vị công việc. Hiểu rõ phạm vi context và transaction là chìa khóa để dùng `find()` chính xác, tránh truy vấn thừa, tránh dữ liệu stale và tránh nhầm lẫn giữa object Java với entity đã được lưu.
+**Conclusion:** `find()` is the tool for looking up an entity by primary key, yet its core power lies in the persistence context: JPA does not merely return data from the database, it provides a **managed instance with consistent identity**, allowing the program to track and synchronize changes within the same unit of work. Understanding context and transaction scope is the key to using `find()` accurately, avoiding redundant queries, avoiding stale data, and avoiding confusing Java objects with saved database entities.

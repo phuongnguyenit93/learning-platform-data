@@ -1,8 +1,8 @@
-# Nhận diện các thiết kế URI khiến bên gọi phụ thuộc cấu trúc nội bộ
+# Identifying URI Designs That Couple Callers to Internal Structure
 
-## 1. Vì sao một đường dẫn API có thể trở thành gánh nặng lâu dài?
+## 1. Why can an API path become a long-term liability?
 
-Giả sử một hệ thống bán hàng công bố API:
+Suppose a sales system publishes the API:
 
 ```http
 GET /api/mysql/order_tbl/5831?join=order_item_tbl HTTP/1.1
@@ -10,9 +10,9 @@ Host: sales.example.test
 Accept: application/json
 ```
 
-Ban đầu endpoint này hoạt động. Nhưng sau đó đội cung cấp đổi tên bảng `order_tbl` thành `orders`, tách dòng hàng sang dịch vụ khác hoặc thay MySQL bằng một hệ quản trị khác. **Có cần bắt tất cả ứng dụng đối tác đổi URL không?** Nếu có, hợp đồng API đã vô tình biến một quyết định triển khai nội bộ thành điều mà bên gọi phải hiểu và duy trì.
+Initially this endpoint works. Later, however, the provider renames table `order_tbl` to `orders`, splits line items to another service, or replaces MySQL with a different database engine. **Should every partner app have to update its URLs?** If so, the API contract has accidentally turned an internal implementation decision into something callers must understand and maintain.
 
-Thiết kế có thể bền vững hơn là:
+A more durable design is:
 
 ```http
 GET /v1/orders/ORD-5831 HTTP/1.1
@@ -20,46 +20,46 @@ Host: sales.example.test
 Accept: application/json
 ```
 
-Ở đây API công bố **tài nguyên đơn hàng** và định danh nghiệp vụ ổn định. Máy chủ có thể tự quyết định đọc một bảng, nhiều bảng, gọi nhiều dịch vụ hoặc lấy dữ liệu tổng hợp. Bên gọi chỉ dựa vào hợp đồng quan sát được: phương thức, URI, cách nhận diện đơn, schema, ngữ nghĩa và lỗi.
+Here the API publishes an **order resource** and a stable business identifier. The server is free to read one table, multiple tables, call multiple services, or assemble aggregated data. Callers rely solely on the observable contract: method, URI, order identification, schema, semantics, and errors.
 
-Đó là vấn đề trọng tâm của chương **Mô hình tài nguyên và thiết kế URI**: **phân biệt cấu trúc công khai mang ý nghĩa nghiệp vụ với chi tiết nội bộ không nên trở thành phụ thuộc của client**.
+That is the core theme of the **Resource Modeling and URI Design** chapter: **distinguishing public structure carrying business meaning from internal details that should never become client dependencies**.
 
-### 1.1. Phụ thuộc cấu trúc nội bộ nghĩa là gì?
+### 1.1. What does coupling to internal structure mean?
 
-Một thiết kế URI tạo **rò rỉ trừu tượng** (*leaky abstraction*) khi để client phải biết hoặc giả định về một chi tiết mà bên cung cấp muốn có quyền thay đổi độc lập. Ví dụ:
+A URI design creates a **leaky abstraction** when it forces clients to know or assume details that the provider wants freedom to change independently. For example:
 
-- Tên bảng, khóa chính, tên cột hoặc tên stored procedure.
-- Tên class/controller, phương thức trong code, package hoặc framework.
-- Tên microservice, pod, host triển khai, shard hoặc cluster cơ sở dữ liệu.
-- Cách sắp xếp thư mục, đường dẫn tệp vật lý hoặc phiên bản ứng dụng nội bộ.
-- Một quan hệ cha–con chỉ đúng với mô hình lưu trữ hôm nay, không phải ngữ nghĩa nghiệp vụ ổn định.
-- Thứ tự bản ghi trong kho lưu trữ hoặc offset kỹ thuật bị client xem như định danh lâu dài.
+- Table names, primary keys, column names, or stored procedure names.
+- Class/controller names, method names in code, packages, or frameworks.
+- Microservice names, pods, deployment hosts, database shards, or clusters.
+- Directory layouts, physical file paths, or internal application build numbers.
+- Parent-child structures true only for today's storage layout, not stable business semantics.
+- Record ordering in storage or technical offsets treated by clients as durable identifiers.
 
-Không phải URI chứa từ `internal` hoặc có nhiều cấp là chắc chắn sai. Câu hỏi quan trọng hơn là:
+Not every URI containing `internal` or multiple levels is automatically wrong. A better question is:
 
-> **Nếu đội cung cấp thay đổi một chi tiết triển khai nhưng giữ nguyên khả năng nghiệp vụ, client có buộc phải thay đổi URI hoặc cách hiểu URI không?**
+> **If the provider changes an implementation detail while preserving business capability, are clients forced to change their URIs or how they interpret URIs?**
 
-Nếu câu trả lời thường xuyên là “có”, cần kiểm tra mức độ ràng buộc giữa hợp đồng và cấu trúc nội bộ.
+If the answer is frequently "yes", examine how tightly the contract couples to internal structure.
 
-## 2. Hợp đồng công khai khác mô hình triển khai
+## 2. Public contracts differ from implementation models
 
-Một API hướng tài nguyên thường công bố **danh tính**, **quan hệ**, **biểu diễn** và **thao tác được hỗ trợ**. Tất cả cần tương ứng với ngôn ngữ mà người tiêu thụ API có thể hiểu, không nhất thiết tương ứng với bảng hoặc hàm nào trong backend.
+A resource-oriented API typically publishes **identity**, **relationships**, **representations**, and **supported operations**. All must align with vocabulary API consumers understand, not necessarily with backend tables or functions.
 
-| Nội dung | Có thể là phần hợp đồng công khai | Nên là quyền lựa chọn nội bộ |
+| Aspect | Can be part of public contract | Should remain internal choice |
 | --- | --- | --- |
-| Đối tượng | Đơn hàng `/orders/{orderId}` | Đơn lưu trong mấy bảng hoặc mấy dịch vụ |
-| Danh tính | `orderId` là mã ổn định được công bố | Khóa chính database, thứ tự insert, shard chứa dữ liệu |
-| Quan hệ | Một đơn có các kiện giao `/orders/{id}/shipments` | Cách join bảng hoặc tổ chức event stream |
-| Trạng thái | `CONFIRMED`, `CANCELLED` và ý nghĩa rõ | Tên enum trong code, cột trạng thái, class xử lý |
-| Giao tiếp | HTTPS, HTTP method, schema, mã lỗi | Framework route/controller, server/process nhận request |
-| Quyền | Client chỉ đọc đơn của tài khoản được phép | Phân vùng database hoặc cache nội bộ |
-| Hiệu năng đã cam kết | Phân trang, giới hạn, độ trễ khi có thỏa thuận | Index, query plan, batch, cache implementation |
+| Object | Order `/orders/{orderId}` | How many tables or services store the order |
+| Identity | `orderId` is a published stable code | Database primary key, insert order, shard holding data |
+| Relationships | An order has shipments `/orders/{id}/shipments` | Table join mechanics or event stream layout |
+| Status | `CONFIRMED`, `CANCELLED` and clear meanings | Code enum names, status columns, handler classes |
+| Communication | HTTPS, HTTP methods, schemas, error codes | Framework route/controller, server/process handling request |
+| Permissions | Client reads only authorized account's orders | Database partitioning or internal caching |
+| Committed performance | Pagination, limits, latency if SLA exists | Indexes, query plans, batching, cache implementation |
 
-Một URI “đẹp” chưa bảo đảm tách biệt hoàn toàn: nếu `/orders/5831` ổn định nhưng `5831` là ID vật lý được cấp lại khi di trú dữ liệu, client vẫn phụ thuộc cách lưu trữ. Ngược lại, một mã kỹ thuật có thể được công bố an toàn nếu bên cung cấp cam kết **giữ nguyên tính ổn định và không gian định danh** của nó qua thay đổi nội bộ.
+A "clean" URI alone does not guarantee full decoupling: if `/orders/5831` looks stable yet `5831` is a physical ID reassigned during data migrations, clients still depend on storage. Conversely, a technical code can be safely published if the provider commits to **preserving its stability and identifier namespace** across internal changes.
 
-### 2.1. Tên nghiệp vụ không đồng nghĩa hình dạng URL duy nhất
+### 2.1. Business names do not mean a single URL shape
 
-Những cách sau có thể là lựa chọn API hợp lệ tùy hợp đồng:
+The following can all be valid API options depending on the contract:
 
 ```text
 GET /v1/orders/ORD-5831
@@ -67,13 +67,13 @@ GET /v1/orders?externalOrderId=SHOP-5831
 GET /v1/accounts/ACC-42/orders
 ```
 
-Endpoint đầu nhận diện một đơn; endpoint thứ hai tra cứu theo thuộc tính; endpoint thứ ba liệt kê các đơn thuộc tài khoản theo **ngữ cảnh nghiệp vụ**. Không cần ép toàn bộ API về một loại URL. Vấn đề là client có được bảo đảm về **định danh, bộ lọc, quyền và quan hệ** hay chỉ đang học cách backend truy vấn dữ liệu.
+The first identifies an order; the second looks up by attribute; the third lists orders belonging to an account within a **business context**. There is no need to force the entire API into one URL shape. The question is whether clients rely on guaranteed **identifiers, filters, permissions, and relationships**, or are simply learning how the backend queries its data.
 
-## 3. Những dấu hiệu URI đang làm lộ cấu trúc lưu trữ
+## 3. Signs that URIs expose storage structure
 
-### 3.1. Đưa tên bảng, cột và thao tác SQL vào path
+### 3.1. Putting table names, columns, and SQL operations into paths
 
-Ví dụ có rủi ro:
+Risky examples:
 
 ```text
 GET /api/tables/order_header/5831
@@ -82,9 +82,9 @@ GET /api/sql/select?table=orders&where=customer_id:91
 POST /api/stored-procedures/sp_create_order
 ```
 
-Bên gọi phải biết bảng nào chứa dữ liệu, tên bảng nào là “bảng chính” và cách liên kết dữ liệu. Khi cơ sở dữ liệu được chuẩn hóa lại, đổi tên cột hoặc chuyển một phần dữ liệu sang dịch vụ khác, bề mặt API cũng có xu hướng đổi theo.
+Callers must know which tables hold data, which table is the "header table", and how data joins. When the database is normalized, columns are renamed, or data moves to another service, the API surface tends to shift with it.
 
-Một cách mô hình hóa theo hợp đồng:
+Contract-oriented modeling:
 
 ```text
 GET  /v1/orders/ORD-5831
@@ -92,55 +92,55 @@ GET  /v1/orders/ORD-5831/items
 POST /v1/orders
 ```
 
-Client quan tâm một đơn và các dòng hàng của đơn; **không có nghĩa server phải lưu chúng chung một database**. Hợp đồng riêng vẫn cần nêu cách tạo, liệt kê, kiểm tra quyền, xử lý lỗi và schema.
+Clients care about an order and its line items; **this does not require the server to store them in the same database**. Separate contract clauses still define creation, listing, authorization, error handling, and schemas.
 
-**Lưu ý:** API quản trị cơ sở dữ liệu, dịch vụ query chuyên biệt hoặc công cụ dành cho DBA *có thể* cố ý công bố bảng và SQL vì đó chính là nghiệp vụ của API. Rủi ro xuất hiện khi chi tiết này bị đưa vào **API tích hợp đơn hàng** mà consumer không cần biết.
+**Note:** database admin APIs, specialized query services, or DBA tools *may* intentionally expose tables and SQL because that is the API's actual domain. Risk arises when those details leak into an **order integration API** where consumers need none of them.
 
-### 3.2. Đưa khóa chính database thành định danh không được bảo đảm
+### 3.2. Exposing database primary keys as unguaranteed identifiers
 
-Ví dụ:
+Example:
 
 ```text
 GET /v1/orders/5831
 ```
 
-Không thể kết luận URI này sai chỉ vì ID là số. Vấn đề là **con số 5831 có ý nghĩa gì trong hợp đồng**. Nếu đây là khóa chính của bảng, bị cấp lại sau khi di trú hoặc có thể trùng giữa hai tenant, client lưu đường dẫn lâu dài sẽ bị lỗi hoặc trỏ nhầm.
+You cannot conclude this URI is wrong merely because the ID is numeric. The issue is **what the number 5831 means in the contract**. If it is a table primary key that gets reassigned on migration or can collide across two tenants, clients storing long-term paths will fail or resolve wrong records.
 
-Thiết kế cần công bố những quy tắc như:
+The design must publish rules such as:
 
-- `orderId` là định danh duy nhất trong phạm vi nào: toàn API, từng tenant hay từng đối tác?
-- ID có ổn định trong vòng đời tài nguyên và sau khi đổi hệ thống lưu trữ không?
-- ID có thể được sử dụng lại sau khi xóa tài nguyên không?
-- Nếu client có mã riêng `clientOrderId`, API đối chiếu nó với ID server thế nào?
-- URI cũ có còn truy cập được nếu tài nguyên chuyển vùng, chuyển dịch vụ hoặc đổi khóa nội bộ không?
+- Within what scope is `orderId` unique: entire API, per-tenant, or per-partner?
+- Does the ID remain stable across the resource lifecycle and across storage migrations?
+- Can the ID be reused after resource deletion?
+- If clients have their own `clientOrderId`, how does the API map it to the server ID?
+- Does the old URI remain accessible if the resource moves regions, services, or changes internal keys?
 
-Có thể dùng mã công khai `ORD-5831`, UUID, ULID hoặc một định danh opaque khác; **không có yêu cầu phổ quát rằng mọi URI phải dùng UUID**. Chọn kiểu nào cần giải thích ngữ nghĩa, độ ổn định và khả năng tương thích.
+You can use public codes like `ORD-5831`, UUIDs, ULIDs, or another opaque identifier; **there is no universal mandate that every URI must use UUIDs**. Whichever style is chosen, explain its semantics, stability, and compatibility.
 
-### 3.3. Dùng URI như đường dẫn tới tệp vật lý
+### 3.3. Using URIs like physical file paths
 
-Ví dụ:
+Example:
 
 ```text
 GET /api/files/var/data/archive/2026/11/ORD-5831.json
 GET /uploads/s3-bucket-prod-a/tenant91/invoices/883.pdf
 ```
 
-Nếu một đối tượng được công bố để tra cứu lâu dài, cách đặt này có thể buộc client biết cấu trúc folder hoặc tên bucket. Khi tài liệu được chuyển kho lưu trữ, đường dẫn dễ hỏng.
+If an object is published for long-term lookup, this naming forces clients to know folder layouts or bucket names. When files move storage locations, paths easily break.
 
-Đối với một **tài nguyên hóa đơn**, cân nhắc:
+For an **invoice resource**, consider:
 
 ```text
 GET /v1/invoices/INV-883
 GET /v1/invoices/INV-883/document
 ```
 
-Dịch vụ có thể trả nội dung tệp hoặc phát hành URL tải xuống có thời hạn, tùy yêu cầu và quyền. **Signed URL** tới object storage là trường hợp hợp lý khi mục đích của nó là **quyền tải tạm thời**, không phải URI định danh ổn định. Cần phân biệt rõ URL có thời hạn với link chính thức của hóa đơn.
+The service can return file contents or issue a time-limited download URL depending on needs and permissions. A **signed URL** to object storage is appropriate when its purpose is **temporary download authorization**, not a durable identifying URI. Clearly distinguish expiring URLs from the official invoice link.
 
-## 4. Dấu hiệu URI làm lộ cấu trúc code và triển khai
+## 4. Signs that URIs expose code and deployment structure
 
-### 4.1. Tên controller, class, method hoặc framework
+### 4.1. Controller, class, method, or framework names
 
-Ví dụ:
+Example:
 
 ```text
 POST /api/OrderController/ConfirmOrderAction
@@ -148,9 +148,9 @@ GET  /api/com.company.orders.OrderService/getOrderById
 POST /api/v2/OrderManagementBean/doCancel
 ```
 
-Nếu bên cung cấp đổi framework, rename class, thay kiến trúc controller hoặc chia method thành nhiều bước, client không có lý do nghiệp vụ để phải biết thay đổi đó.
+If the provider switches frameworks, renames classes, changes controller patterns, or splits methods into multiple steps, clients have no business reason to care about those changes.
 
-Có thể công bố:
+Instead publish:
 
 ```text
 GET  /v1/orders/{orderId}
@@ -158,11 +158,11 @@ POST /v1/orders/{orderId}:confirm
 POST /v1/orders/{orderId}:cancel
 ```
 
-Những URI có động từ **không mặc nhiên là lỗi thiết kế**. Một hành động nghiệp vụ như “xác nhận đơn” có thể cần hợp đồng riêng về tiền điều kiện, tác dụng phụ và retry. Điều cần tránh là **lộ tên hàm triển khai** như `doConfirmV3Internal` thay vì đặt tên năng lực nghiệp vụ ổn định.
+URIs containing verbs **are not automatically design errors**. A business action like "confirm order" may need its own contract for preconditions, side effects, and retries. What to avoid is **leaking implementation function names** like `doConfirmV3Internal` instead of naming stable business capabilities.
 
-### 4.2. Tên microservice, pod, host hoặc số phiên bản triển khai
+### 4.2. Microservice, pod, host, or deployment version names
 
-Ví dụ có rủi ro:
+Risky examples:
 
 ```text
 https://orders-service-v4-pod-07.internal.example.test/order/5831
@@ -170,33 +170,33 @@ https://cluster-b-east.example.test/shard-12/orders/5831
 /api/services/orders-service-2026-11-27/orders/5831
 ```
 
-Đưa client phụ thuộc trực tiếp vào tên pod, shard hoặc vị trí container khiến vận hành khó mở rộng hoặc chuyển vùng. Khi scale, failover hoặc thay kiến trúc, backend buộc phải giữ đường dẫn kỹ thuật cũ hoặc cập nhật mọi consumer.
+Coupling clients directly to pod names, shards, or container locations hinders scaling or region moves. During scaling, failover, or architecture shifts, the backend is forced either to preserve legacy technical routes or update every consumer.
 
-Một giao diện công khai có thể dùng:
+A public interface can use:
 
 ```text
 https://api.example.test/v1/orders/ORD-5831
 ```
 
-Phía sau là gateway, bộ định tuyến hoặc lớp dịch vụ tự điều phối:
+Behind it, a gateway, router, or service layer coordinates internally:
 
 ```mermaid
 flowchart LR
-    C["Consumer"] -->|"GET /v1/orders/ORD-5831"| A["API công khai"]
-    A --> R["Bộ định tuyến nội bộ"]
+    C["Consumer"] -->|"GET /v1/orders/ORD-5831"| A["Public API"]
+    A --> R["Internal router"]
     R --> S1["Orders Service"]
-    R --> S2["Orders Service khác"]
-    S1 --> DB1[("Kho dữ liệu A")]
-    S2 --> DB2[("Kho dữ liệu B")]
-    Note["Client không cần biết shard / pod / cluster"]
+    R --> S2["Another Orders Service"]
+    S1 --> DB1[("Data store A")]
+    S2 --> DB2[("Data store B")]
+    Note["Clients need not know shard / pod / cluster"]
     R -.-> Note
 ```
 
-**Không phải mọi ranh giới triển khai đều phải bị che tuyệt đối.** Một API có yêu cầu đặt dữ liệu tại khu vực pháp lý cụ thể có thể phải công bố endpoint theo vùng. Khi “vùng” là **cam kết dữ liệu/độ trễ/quyền cư trú dữ liệu** chứ không chỉ là nơi đặt máy chủ hôm nay, công bố vùng có thể có ý nghĩa nghiệp vụ. Hãy phân biệt `region` công khai trong hợp đồng với `shard-12` kỹ thuật.
+**Not every deployment boundary must be hidden unconditionally.** An API with jurisdictional data-residency requirements may need region-specific endpoints. When "region" is a **data/latency/residency commitment** rather than merely where servers sit today, exposing region can carry real business meaning. Distinguish a contractual `region` from a technical `shard-12`.
 
-### 4.3. Nhúng biến thể nội bộ vào URI thay vì version hợp đồng
+### 4.3. Embedding internal rollout variants instead of contract versions
 
-Ví dụ:
+Example:
 
 ```text
 /api/orders/new-implementation-2/5831
@@ -204,29 +204,29 @@ Ví dụ:
 /api/orders/java17/5831
 ```
 
-Những đường dẫn trên bộc lộ cơ chế rollout hoặc nền tảng thực thi. Nếu `blue-deployment` biến mất sau một lần phát hành, consumer lưu đường dẫn sẽ bị hỏng.
+These paths expose rollout mechanics or runtime stacks. Once `blue-deployment` disappears after a release, consumers storing that path break.
 
-Phiên bản công khai như `/v1/orders/{id}` có thể hợp lý nếu tổ chức chọn **versioning trong path**. Nhưng `v1` phải đại diện cho **cam kết tương thích của API**, không phải số phiên bản service, class hay container.
+A public version like `/v1/orders/{id}` makes sense if the organization selects **path-based versioning**. Yet `v1` must represent **the API compatibility commitment**, not an internal service, class, or container build number.
 
-## 5. Dấu hiệu lồng đường dẫn phản ánh cây nội bộ thay vì quan hệ nghiệp vụ
+## 5. Signs of path nesting mirroring internal trees instead of business relationships
 
-Đường dẫn lồng nhau không sai. Nó hữu ích khi tài nguyên con chỉ có ý nghĩa trong phạm vi tài nguyên cha:
+Nested paths are not wrong. They are useful when a child resource has meaning only within a parent resource's scope:
 
 ```text
 /v1/orders/ORD-5831/items/ITEM-2
 ```
 
-Một dòng hàng thường nằm trong đúng một đơn; `orderId` tạo ngữ cảnh có ý nghĩa, còn `itemId` có thể chỉ duy nhất trong đơn.
+A line item typically belongs to exactly one order; `orderId` provides meaningful context, while `itemId` may be unique only within the order.
 
-Nhưng hãy xem:
+Now examine:
 
 ```text
 /v1/customers/CUS-91/accounts/ACC-42/orders/ORD-5831/warehouses/WH-1/shipments/SHP-77
 ```
 
-Đường dẫn này có thể đang chép **cấu trúc join hoặc chuỗi service**. Nếu đơn chuyển tài khoản sở hữu, đơn hàng được gộp, hoặc kiện chuyển kho, URL của **cùng một kiện** có phải đổi không? Nếu tài nguyên vẫn là `SHP-77` nhưng URI buộc thay theo nơi lưu trữ hoặc một quan hệ có thể đổi, nó sẽ khó được dùng như định danh ổn định.
+This path may simply copy **a join chain or service call chain**. If an order switches owning accounts, orders merge, or a shipment moves warehouses, must **the same shipment's** URL change? If the resource remains `SHP-77` yet its URI changes with storage location or mutable relationships, it cannot serve as a stable identifier.
 
-Có thể tách:
+You can separate:
 
 ```text
 GET /v1/shipments/SHP-77
@@ -234,61 +234,61 @@ GET /v1/orders/ORD-5831/shipments
 GET /v1/warehouses/WH-1/shipments
 ```
 
-Ở đây:
+Here:
 
-- `/shipments/SHP-77` là **URI chính thức** của kiện có danh tính riêng.
-- `/orders/ORD-5831/shipments` là **collection theo quan hệ** với đơn.
-- `/warehouses/WH-1/shipments` là **collection theo ngữ cảnh kho**, nếu nghiệp vụ cần và quyền cho phép.
+- `/shipments/SHP-77` is the **canonical URI** of a shipment with its own identity.
+- `/orders/ORD-5831/shipments` is a **relationship collection** scoped by order.
+- `/warehouses/WH-1/shipments` is a **warehouse-context collection**, if needed by the business and permitted.
 
-Không cần công bố cả ba nếu client không có nhu cầu. Mục tiêu là tách **danh tính bền vững của kiện** khỏi những mối quan hệ có thể thay đổi.
+You do not need to publish all three if clients do not need them. The goal is decoupling **durable shipment identity** from mutable relationships.
 
-### 5.1. Câu hỏi kiểm tra một URI lồng
+### 5.1. Checklist for evaluating a nested URI
 
-1. Nếu bỏ cấp cha, tài nguyên con còn có danh tính và vòng đời độc lập không?
-2. Quan hệ cha–con có **luôn đúng trong nghiệp vụ** hay chỉ đúng vì đang lưu cùng bảng/dịch vụ?
-3. Nếu cha đổi tên, chuyển quyền quản lý hoặc phân vùng, URI con có buộc đổi không?
-4. Bên gọi có cần cung cấp từng cấp cha để kiểm tra quyền hoặc xác định tài nguyên không?
-5. Có một URI chính thức cho tài nguyên con không, hay vô tình tồn tại nhiều URL cùng định danh mà không có quy ước?
-6. Quyền đọc collection theo cha có giống quyền đọc từng tài nguyên con không?
+1. If the parent tier is removed, does the child still have an independent identity and lifecycle?
+2. Is the parent-child relationship **always true in business terms**, or true only because they currently share a table/service?
+3. If the parent renames, changes management ownership, or re-partitions, must the child URI change?
+4. Do callers actually need to supply every parent tier for authorization or resource resolution?
+5. Is there one canonical URI for the child, or do multiple URLs accidentally identify it without convention?
+6. Are permissions to list a collection under a parent identical to permissions to read each child resource?
 
-Nếu tài nguyên con thực sự phụ thuộc vào cha, nested URI có thể là lựa chọn phù hợp. Nếu chỉ có quan hệ tham chiếu, cân nhắc giữ tài nguyên độc lập và công bố endpoint liệt kê theo ngữ cảnh.
+If the child genuinely depends on the parent, a nested URI can fit well. If it is merely a reference relationship, consider keeping the resource standalone and exposing context-based listing endpoints.
 
-## 6. Trường hợp cần phân biệt: ngữ cảnh nghiệp vụ và chi tiết hạ tầng
+## 6. Cases to distinguish: business context vs. infrastructure detail
 
-Một số thông tin trông như cấu trúc nội bộ nhưng là **một phần thật của miền nghiệp vụ**.
+Some information looks like internal structure yet is **a real part of the business domain**.
 
-| Thành phần trong URI | Khi có thể là hợp đồng hợp lý | Khi có thể là rò rỉ nội bộ |
+| URI component | When it can be a valid contract element | When it may be an internal leak |
 | --- | --- | --- |
-| `tenantId` | Tenant là phạm vi danh tính/ủy quyền được công bố, ID duy nhất trong tenant | Tenant chỉ được gắn với tên database hoặc shard mà client không nên biết |
-| `region` | Dữ liệu phải ở khu vực được chọn theo yêu cầu tuân thủ hoặc mức phục vụ | “Region” chỉ là cluster đặt tạm; có thể đổi mà không ảnh hưởng nghiệp vụ |
-| `accountId` | Account là đối tượng nghiệp vụ mà client có quyền thao tác | Account ID thực chất là tên schema DB |
-| `version` | `v1` là hợp đồng được hỗ trợ có chính sách tương thích | `v1` trùng với build hoặc release nội bộ được tăng hằng tuần |
-| `warehouseId` | Bên gọi cần chọn kho thực tế để giữ/giao hàng | Kho chỉ dùng để định tuyến nội bộ mà bên gọi không có lý do lựa chọn |
-| `itemId` trong `/orders/{id}/items/{itemId}` | Item chỉ định danh được trong phạm vi đơn | Item có ID toàn cục, nhưng API ép đi qua chuỗi quan hệ có thể thay đổi |
+| `tenantId` | Tenant is a published identity/authorization scope, IDs unique within tenant | Tenant merely maps to a database or shard name clients should not know |
+| `region` | Data must reside in a chosen region for compliance or SLA | "Region" is just a temporary cluster; may change with no business impact |
+| `accountId` | Account is a business entity clients act upon | Account ID is actually a DB schema name |
+| `version` | `v1` is a supported contract with compatibility policies | `v1` increments weekly with internal builds or releases |
+| `warehouseId` | Callers must select a physical warehouse for fulfillment/pickup | Warehouse is only for internal routing with no caller choice |
+| `itemId` in `/orders/{id}/items/{itemId}` | Item is identifiable only within the order scope | Item has a global ID, yet API forces routing through mutable relation chains |
 
-**Đặt tên theo ngôn ngữ nghiệp vụ** là gợi ý mạnh, không phải phép thử tuyệt đối. Cần xác nhận với bên tiêu thụ API: họ thật sự hiểu và sử dụng khái niệm này như một phần hợp đồng hay chỉ được đội backend hướng dẫn điền cho chạy được?
+**"Named in business terms"** is a strong hint, not an absolute test. Confirm with API consumers: do they genuinely understand and use this concept as part of the contract, or did the backend team merely instruct them how to fill it in to make calls work?
 
-## 7. Chuyển từ URI phụ thuộc nội bộ sang URI ổn định
+## 7. Migrating from internal-coupled URIs to stable URIs
 
-Giả sử dịch vụ kho từng công bố:
+Suppose a warehouse service previously published:
 
 ```text
 GET /api/inventory-db/stock_rows/928731?warehouse_table=wh_east
 ```
 
-Client phải biết `stock_rows`, `wh_east` và khóa của bảng. Trong khi đó, nhu cầu thực là **xem tồn khả dụng của SKU tại một kho nghiệp vụ cụ thể**.
+Clients had to know `stock_rows`, `wh_east`, and the table key. Meanwhile, the real need is **checking available stock of a SKU at a specific business warehouse**.
 
-### 7.1. Xác định khái niệm công khai trước khi đổi URL
+### 7.1. Define public concepts before changing URLs
 
-Bên cung cấp và tiêu thụ cần làm rõ:
+Provider and consumers must clarify:
 
-- Client muốn hỏi **tồn khả dụng**, **tồn vật lý** hay **tồn có thể cam kết**? Các số này có thể khác nhau.
-- `sku` và `warehouseId` là định danh nghiệp vụ có ý nghĩa đối với client hay chỉ là khóa lưu trữ?
-- API đọc một snapshot tại thời điểm nào, độ tươi dữ liệu có được cam kết không?
-- Việc đọc tồn có cấp quyền giữ hàng không? **Không**, trừ khi hợp đồng thiết kế như vậy.
-- Nếu SKU không tồn tại, kho không tồn tại hoặc bên gọi không được xem kho, HTTP response và mã lỗi nào được công bố?
+- Is the client asking for **available stock**, **physical stock**, or **available-to-promise**? These numbers can differ.
+- Are `sku` and `warehouseId` meaningful business identifiers to clients or merely storage keys?
+- Which point-in-time snapshot does the API read, and is data freshness guaranteed?
+- Does reading inventory grant a stock reservation? **No**, unless explicitly designed in the contract.
+- If the SKU or warehouse does not exist, or the caller lacks access to the warehouse, which HTTP responses and error codes apply?
 
-Một thiết kế theo ngữ nghĩa công khai có thể là:
+A design aligned with public semantics could be:
 
 ```http
 GET /v1/warehouses/WH-HCM-01/inventory/SKU-1024 HTTP/1.1
@@ -297,7 +297,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Phản hồi:
+Response:
 
 ```http
 HTTP/1.1 200 OK
@@ -312,76 +312,76 @@ Content-Type: application/json
 }
 ```
 
-Ở đây `WH-HCM-01` là **kho nghiệp vụ** mà consumer có thể nhận diện và được phép truy cập. Nếu ứng dụng chỉ cần xem tổng tồn mà không quan tâm kho nào xử lý, việc bắt client chọn `warehouseId` có thể vẫn là chi tiết nội bộ không cần thiết. Khi đó một URI khác có thể phù hợp hơn:
+Here `WH-HCM-01` is a **business warehouse** consumers recognize and are authorized to access. If the app only needs total stock regardless of warehouse, forcing clients to pick `warehouseId` may still be an unnecessary internal detail. In that case, another URI fits better:
 
 ```text
 GET /v1/products/SKU-1024/availability
 ```
 
-**Không có một URI duy nhất tối ưu trong mọi tình huống**. Hợp đồng phải bắt đầu từ câu hỏi nghiệp vụ, không từ bảng dữ liệu đang có.
+**No single URI is optimal for every situation.** Contracts must start from business questions, not from existing database tables.
 
-### 7.2. Tách lớp API công khai khỏi logic định tuyến và dữ liệu
+### 7.2. Separating the public API layer from internal routing and data
 
 ```mermaid
 flowchart TD
     A["Client: GET /v1/products/{sku}/availability"] --> B["API/contract boundary"]
-    B --> C["Xác thực + quyền + quy tắc nghiệp vụ"]
-    C --> D{"Chọn nguồn dữ liệu nội bộ"}
-    D --> E["Kho dữ liệu / shard A"]
-    D --> F["Kho dữ liệu / shard B"]
-    D --> G["Inventory service khác"]
-    E --> H["Chuẩn hóa kết quả theo hợp đồng"]
+    B --> C["Auth + permissions + business rules"]
+    C --> D{"Select internal data source"}
+    D --> E["Data store / shard A"]
+    D --> F["Data store / shard B"]
+    D --> G["Another inventory service"]
+    E --> H["Normalize result per contract"]
     F --> H
     G --> H
-    H --> I["Response ổn định: availableQuantity, unit, asOf"]
+    H --> I["Stable response: availableQuantity, unit, asOf"]
 ```
 
-Đây là một dạng **lớp chống rò rỉ mô hình nội bộ**. Bên cung cấp chịu trách nhiệm dịch giữa định danh/ngữ nghĩa công khai và các khóa hoặc cấu trúc bên trong. Client không cần biết dữ liệu từ shard nào; đổi index, database hay thuật toán chọn nguồn không tự khiến URL hoặc schema phải đổi.
+This acts as an **anti-corruption layer against internal model leakage**. The provider is responsible for translating between public identifiers/semantics and internal keys or structures. Clients do not need to know which shard holds data; changing indexes, databases, or sourcing algorithms does not force URL or schema changes.
 
-Tách này có chi phí: cần chuyển đổi ID, định tuyến, quan sát lỗi và kiểm soát hiệu năng. Không phải mọi hệ thống cần một gateway riêng; lớp hợp đồng có thể nằm trong chính dịch vụ nếu đảm bảo giữ được ranh giới.
+This separation has costs: ID translation, routing, observability, and performance control. Not every system needs a separate gateway; the contract boundary can live inside the service itself as long as boundaries are preserved.
 
-### 7.3. Làm rõ các cam kết không phải cấu trúc URI
+### 7.3. Clarify commitments beyond URI structure
 
-URL không thể truyền tải toàn bộ hợp đồng. API vẫn cần công bố:
+URLs cannot convey the entire contract. The API must still publish:
 
-| Nội dung | Ví dụ cam kết cần mô tả |
+| Area | Example commitment to describe |
 | --- | --- |
-| Danh tính | `sku` và `warehouseId` ổn định, phạm vi duy nhất, không được client tự giải mã ID |
-| Dữ liệu | `availableQuantity` là số sản phẩm khả dụng, không phải số thùng |
-| HTTP | `GET` chỉ đọc; mã `404`, `403`, `429`, `503` theo trường hợp |
-| Bảo mật | Token hợp lệ và quyền đọc tồn tại kho liên quan |
-| Độ tin cậy | Timeout không làm thay đổi dữ liệu; lỗi hạ tầng được phân biệt với “hết hàng” |
-| Hiệu năng | Phân trang nếu liệt kê nhiều SKU, giới hạn tốc độ và độ tươi dữ liệu khi có cam kết |
-| Tương thích | Chính sách hỗ trợ URI cũ, thay đổi schema và phiên bản |
+| Identity | `sku` and `warehouseId` stability, uniqueness scope; clients must not parse IDs |
+| Data | `availableQuantity` is available unit count, not carton count |
+| HTTP | `GET` is read-only; `404`, `403`, `429`, `503` per case |
+| Security | Valid token and permission to read stock at the relevant warehouse |
+| Reliability | Timeouts do not mutate data; infra errors distinguished from "out of stock" |
+| Performance | Pagination when listing many SKUs, rate limits, and freshness guarantees if any |
+| Compatibility | Support policy for legacy URIs, schema changes, and versions |
 
-Một URI mới có tên nghiệp vụ tốt nhưng response đổi nghĩa `availableQuantity` vẫn phá vỡ hợp đồng. Việc giảm phụ thuộc nội bộ phải đi cùng **ổn định cú pháp, ngữ nghĩa và hành vi**.
+A new URI with great business naming still breaks contracts if the response changes the meaning of `availableQuantity`. Reducing internal coupling must go hand-in-hand with **syntactic, semantic, and behavioral stability**.
 
-## 8. Nhận diện phụ thuộc qua hành vi của client
+## 8. Identifying coupling through client behavior
 
-Không phải mọi phụ thuộc xuất hiện trong cấu trúc URI. Có những giả định client tự suy ra từ URL hoặc mã trả về:
+Not every coupling appears in URI syntax. Some assumptions are inferred by clients from URLs or returned codes:
 
-| Giả định của consumer | Vì sao nguy hiểm | Hướng hợp đồng phù hợp |
+| Consumer assumption | Why dangerous | Better contract direction |
 | --- | --- | --- |
-| `/orders/1001` thì order `1002` chắc tồn tại | ID tăng dần là chi tiết cấp phát, không có ý nghĩa danh sách | Dùng API collection/filter/pagination |
-| `/shard-5/...` phản ánh dữ liệu luôn ở shard 5 | Hệ thống có thể re-shard | Giữ URI công khai, định tuyến nội bộ |
-| `/customers/{id}/orders/{id}` là đường dẫn duy nhất tới đơn | Quan hệ ownership có thể thay đổi, có thể có canonical URI riêng | Công bố URI chính thức và endpoint quan hệ |
-| Sau khi gọi `/api/v2/...` response luôn nhanh hơn `/v1` | Version giao diện không là một cam kết hiệu năng | Công bố SLO nếu có, đo và kiểm chứng |
-| Mọi link từ server đều cùng origin, an toàn chuyển bearer token | Link có thể trỏ sang origin khác | Kiểm tra origin, chính sách follow-link, không gửi bí mật bừa bãi |
-| ID có 4 ký tự tiền tố là mã trung tâm dữ liệu | Mã cấu trúc nội bộ có thể đổi | Xem ID như chuỗi opaque; cần field ngữ nghĩa riêng nếu region là nghiệp vụ |
-| Hệ thống đổi `status` thì phải đổi URI | URI không nhất thiết bao gồm trạng thái | Dùng ID bền vững và trường `status` được công bố |
+| `/orders/1001` implies order `1002` exists | Sequential IDs are allocation details, not list semantics | Provide collection/filter/pagination APIs |
+| `/shard-5/...` means data always lives on shard 5 | System may reshard | Keep public URIs; route internally |
+| `/customers/{id}/orders/{id}` is the sole path to an order | Ownership can change; canonical URI may differ | Publish canonical URI and relationship endpoints |
+| Calls to `/api/v2/...` are always faster than `/v1` | Interface version is not a performance SLA | Publish SLOs if any, measure and verify |
+| Every link from server shares origin and safely takes bearer tokens | Links may point to other origins | Verify origins, link-following policies, never leak secrets |
+| 4-character ID prefix is a data center code | Internal structure codes can change | Treat IDs as opaque strings; expose semantic fields if region is business data |
+| Changing `status` changes the URI | URIs need not embed state | Use durable IDs and published `status` fields |
 
-### 8.1. URI có chứa trạng thái hoặc vị trí có thể thay đổi
+### 8.1. URIs containing mutable state or location
 
-Ví dụ:
+Example:
 
 ```text
 /v1/orders/pending/ORD-5831
 /v1/orders/completed/ORD-5831
 ```
 
-Nếu cùng một đơn đổi trạng thái từ `pending` sang `completed`, URI có thể đổi theo. Đây chưa chắc sai nếu hai URI đại diện cho **hai collection theo trạng thái**, nhưng dễ rủi ro khi client lưu chúng như danh tính duy nhất của đơn.
+If the same order transitions from `pending` to `completed`, the URI may shift. This is not necessarily wrong if those two URIs represent **two status-based collections**, yet it is risky when clients store them as the order's sole identity.
 
-Một mô hình rõ hơn:
+A clearer model:
 
 ```text
 GET /v1/orders/ORD-5831
@@ -389,19 +389,19 @@ GET /v1/orders?status=PENDING
 GET /v1/orders?status=COMPLETED
 ```
 
-URI chính thức của đơn không đổi theo status; các collection và bộ lọc đại diện cho tập kết quả **thay đổi theo thời điểm**. Client không nên lấy `nextCursor` hoặc thứ tự danh sách làm ID của đơn.
+The order's canonical URI does not change with status; collections and filters represent result sets **varying over time**. Clients must not treat `nextCursor` or list positions as order IDs.
 
-### 8.2. URI chứa thông tin môi trường phải có mục đích công khai
+### 8.2. URIs carrying environment info must serve a public purpose
 
-Địa chỉ `https://api.staging.example.test` và `https://api.example.test` dùng cho **hai môi trường tích hợp khác nhau** là điều bình thường. Tuy nhiên, đường dẫn công khai như `/api/deployment-20261127/...` không nên đổi theo mỗi lần deploy nếu consumer cần URL ổn định.
+Having `https://api.staging.example.test` and `https://api.example.test` for **two distinct integration environments** is normal. However, public paths like `/api/deployment-20261127/...` should not change on every deployment if consumers expect stable URLs.
 
-Client nên nhận base URL môi trường qua cấu hình, chứ không cần đọc tên pod hoặc host nội bộ từ response. Nếu API trả absolute link, cần bảo đảm link tương ứng môi trường và chính sách bảo mật, không vô tình trả tên host nội bộ cho đối tác.
+Clients should receive environment base URLs via configuration, rather than reading pod names or internal hosts from responses. If the API returns absolute links, ensure links match the environment and security policy, avoiding leaking internal hostnames to partners.
 
-## 9. Phân quyền và bảo mật: che chi tiết không thay thế kiểm tra quyền
+## 9. Authorization and security: hiding details does not replace permission checks
 
-Một URI chứa khóa database không tự động gây lỗ hổng; một URI có UUID khó đoán cũng không tự động an toàn. Vấn đề bảo mật chính là **server có kiểm tra bên gọi được phép đọc/sửa đúng tài nguyên không**.
+A URI containing a database key does not automatically create a vulnerability; a URI with an unguessable UUID is not automatically secure. The core security issue is **whether the server checks that the caller is permitted to read/edit that exact resource**.
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /v1/orders/ORD-5831 HTTP/1.1
@@ -409,170 +409,170 @@ Host: sales.example.test
 Authorization: Bearer <access-token>
 ```
 
-Server phải xác minh danh tính, quyền đọc đơn và quan hệ của bên gọi với `ORD-5831`. Không cho phép đọc chỉ vì token hợp lệ hoặc vì ID đúng cú pháp. Những API lồng như `/accounts/ACC-42/orders/ORD-5831` còn phải xác minh **đơn thực sự thuộc tài khoản được chỉ định**; chỉ dùng ID con để truy vấn rồi bỏ qua ID cha có thể tạo lỗi BOLA/IDOR.
+The server must verify caller identity, order read permission, and caller relationship to `ORD-5831`. Never allow reads merely because a token is valid or the ID syntax passes. Nested APIs like `/accounts/ACC-42/orders/ORD-5831` must also verify **the order actually belongs to the specified account**; querying solely by child ID while ignoring parent ID creates BOLA/IDOR vulnerabilities.
 
-Một số rủi ro liên quan trực tiếp đến rò rỉ nội bộ:
+Risks tied directly to internal leaks:
 
-- Endpoint công bố tên bảng, query hoặc cột có thể vô tình cho phép consumer suy ra hoặc điều khiển cấu trúc truy vấn.
-- ID encode `tenantId`/`shard` có thể lộ thông tin kiến trúc; không nên coi format ID là bí mật bảo vệ hệ thống.
-- Error response không nên tiết lộ raw SQL, tên DB, đường dẫn file hay stack trace để “giải thích URL sai”.
-- URI chứa bí mật, token truy cập hoặc thông tin cá nhân có nguy cơ xuất hiện ở log, lịch sử truy cập và nơi chia sẻ link; **HTTPS bảo vệ trên đường truyền nhưng không che chúng tại endpoint**.
-- Các absolute link do một bên khác cung cấp cần chính sách kiểm tra đích để tránh SSRF hoặc gửi credential qua domain không được phép.
+- Endpoints exposing table, query, or column names may inadvertently allow consumers to infer or manipulate query structures.
+- IDs encoding `tenantId`/`shard` leak architectural details; never treat ID format as a secret protecting the system.
+- Error responses must not expose raw SQL, DB names, file paths, or stack traces to "explain bad URLs".
+- URIs containing secrets, access tokens, or personal info risk appearing in logs, access history, and shared links; **HTTPS protects in transit yet does not hide them at endpoints**.
+- Absolute links supplied by third parties require destination-validation policies to prevent SSRF or leaking credentials to untrusted domains.
 
-**An toàn không đến từ việc làm URI khó đoán**, mà đến từ ranh giới truy cập rõ ràng, xác thực, phân quyền, validation, hạn chế dữ liệu và kiểm soát vận hành.
+**Security does not come from obscure URIs**, but from explicit access boundaries, authentication, authorization, validation, data minimization, and operational controls.
 
-## 10. Tác động tới hiệu năng và độ tin cậy của tích hợp
+## 10. Impact on integration performance and reliability
 
-Tách URI khỏi backend không có nghĩa bỏ qua chi phí xử lý. Một endpoint công khai như `/v1/orders/{id}` có thể tổng hợp từ nhiều dịch vụ; điều này làm tăng nguy cơ timeout và lỗi phụ thuộc nếu thiết kế thiếu kiểm soát.
+Decoupling URIs from the backend does not eliminate processing costs. A public endpoint like `/v1/orders/{id}` may aggregate multiple services, increasing timeout and dependency failure risks if designed carelessly.
 
-### 10.1. Tránh để client tự gọi theo sơ đồ join nội bộ
+### 10.1. Avoid forcing clients to call along internal join schemas
 
-Ví dụ thiết kế cũ buộc client:
+Suppose an old design forced clients to:
 
-1. Gọi `/api/order_tbl/5831` để lấy `customer_pk`.
-2. Gọi `/api/customer_tbl/91` để lấy tên khách.
-3. Gọi `/api/order_item_tbl?order_pk=5831` để lấy các dòng hàng.
-4. Gọi `/api/warehouse_tbl?item_pk=...` để suy ra trạng thái giao.
+1. Call `/api/order_tbl/5831` to get `customer_pk`.
+2. Call `/api/customer_tbl/91` to get customer name.
+3. Call `/api/order_item_tbl?order_pk=5831` to get line items.
+4. Call `/api/warehouse_tbl?item_pk=...` to infer delivery status.
 
-Client phải hiểu sơ đồ join và thực hiện nhiều request. Khi backend đổi mô hình dữ liệu, client phải cập nhật luồng gọi.
+Clients must understand join schemas and perform multiple requests. Whenever backend data models change, clients must rewrite their call flows.
 
-Hợp đồng rõ ràng hơn có thể cung cấp `GET /v1/orders/{id}` với **biểu diễn tóm tắt phù hợp**, kèm link tới collection liên quan. Tuy nhiên, không nên nhúng mọi dữ liệu không giới hạn: cần phân trang, tùy chọn trường/`include` có giới hạn và xác định độ tươi dữ liệu.
+A clearer contract can offer `GET /v1/orders/{id}` with **an appropriate summary representation**, plus links to related collections. Still, never embed unbounded data: apply pagination, bounded field/`include` options, and clear freshness definitions.
 
-### 10.2. API công khai ổn định cần xử lý lỗi hạ tầng
+### 10.2. Stable public APIs must handle infrastructure failures
 
-Nếu kho dữ liệu chuyển shard và dịch vụ tạm lỗi, client cần nhận lỗi theo **hợp đồng API** (ví dụ mã HTTP thích hợp và mã lỗi ổn định), không phải thông báo `shard-12-not-found` hoặc stack trace. Bên cung cấp chịu trách nhiệm định tuyến lại, giám sát và bảo vệ quyền.
+If a data store resharding temporarily fails, clients should receive **API contract errors** (e.g., proper HTTP codes and stable error codes), not `shard-12-not-found` messages or stack traces. The provider owns rerouting, monitoring, and permission protection.
 
-Với thao tác ghi, rủi ro càng lớn: client timeout khi `POST /orders` không chứng minh đơn chưa tạo. URI ổn định không giải quyết được retry. Cần thiết kế idempotency key hoặc cơ chế tra cứu kết quả, timeout, backoff và quy tắc nhất quán. **Tách abstraction của URI** và **cam kết hành vi** là hai phần bổ sung của một API tin cậy.
+For write operations, the risk is higher: a client timeout on `POST /orders` does not prove the order was not created. Stable URIs alone do not solve retries. Design idempotency keys or result lookup mechanisms, timeouts, backoff, and consistency rules. **URI abstraction decoupling** and **behavioral commitments** are complementary parts of a reliable API.
 
-### 10.3. Cân nhắc cache khi có nhiều đường dẫn tới cùng tài nguyên
+### 10.3. Caching considerations when multiple paths reach one resource
 
-Nếu một đơn có cả:
+If an order has both:
 
 ```text
 /v1/orders/ORD-5831
 /v1/customers/CUS-91/orders/ORD-5831
 ```
 
-client và proxy có thể xem đây là **hai URI khác nhau** để cache. Nếu chúng là hai cách truy cập cùng một đối tượng, bên cung cấp cần công bố quan hệ giữa các URI và chiến lược cache/invalidation hoặc redirect phù hợp. Có thể chọn một **canonical URI** cho danh tính đơn và dùng collection theo khách hàng để liệt kê các tham chiếu, thay vì tạo nhiều endpoint chi tiết không cần thiết.
+clients and proxies may treat them as **two distinct cache keys**. If both access the same object, the provider must document the relationship between URIs and appropriate cache/invalidation or redirect strategies. Prefer one **canonical URI** for order identity and use per-customer collections to list references, rather than creating redundant detail endpoints.
 
-ETag, `Cache-Control`, điều kiện `If-Match` và cách cập nhật dữ liệu liên quan phải được đánh giá theo từng tài nguyên. Không nên mặc định một ETag của đơn bảo vệ tự động mọi biểu diễn của khách hàng, kiện và dòng hàng.
+ETags, `Cache-Control`, `If-Match` preconditions, and updates to related data must be evaluated per resource. Never assume an order's ETag automatically guards representations of customers, shipments, and line items.
 
-## 11. Thay URI là thay hợp đồng: chiến lược chuyển đổi an toàn
+## 11. Changing URIs changes the contract: safe migration strategies
 
-Nếu một API đã công bố `/api/order_tbl/{id}`, dù hình dạng không tốt, **client có thể đang dựa vào nó**. Không được tự ý đổi tên endpoint vì nghĩ thiết kế mới sạch hơn. Cần quản lý như một thay đổi có thể phá vỡ tương thích.
+If an API already published `/api/order_tbl/{id}`, even with an awkward shape, **clients may already rely on it**. Never arbitrarily rename endpoints just because a new design looks cleaner. Manage it as a potentially breaking compatibility change.
 
-### 11.1. Trước khi thay đổi
+### 11.1. Before changing
 
-1. **Lập bản đồ consumer:** ai đang gọi endpoint cũ, tần suất và có những ứng dụng ít được cập nhật không? Tránh chỉ dựa vào log nếu log không ghi đủ mọi bên dùng.
-2. **Chốt nghĩa nghiệp vụ:** ID cũ ánh xạ sang ID mới thế nào, trường dữ liệu nào giữ/đổi nghĩa, tài nguyên nào đã chuyển hoặc gộp?
-3. **Xác định quyền và giới hạn:** endpoint mới có khác về token, scope, rate limit, timeout, độ tươi dữ liệu không?
-4. **Công bố phương án di trú:** song song endpoint cũ và mới, ngày bắt đầu/ngừng hỗ trợ, cách chuyển đổi ID hoặc cách client khám phá link mới.
-5. **Kiểm thử tương thích:** chạy thử các consumer quan trọng với endpoint mới; xác minh cả lỗi, retry, cache và thao tác ghi.
+1. **Map consumers:** who calls the old endpoint, how often, and are there rarely updated applications? Avoid relying solely on logs if logs omit some callers.
+2. **Finalize business meaning:** how do old IDs map to new IDs, which fields keep/change semantics, which resources moved or merged?
+3. **Check permissions and limits:** do new endpoints differ in tokens, scopes, rate limits, timeouts, or data freshness?
+4. **Publish migration plan:** parallel old and new endpoints, start/sunset dates, ID conversion methods, or how clients discover new links.
+5. **Test compatibility:** test key consumers against the new endpoint; verify errors, retries, caching, and write operations.
 
-### 11.2. Redirect không phải phép màu
+### 11.2. Redirects are not magic
 
-Với `GET` đọc tài nguyên, một số mã redirect như `301` hoặc `308` có thể hữu ích khi di chuyển URI, tùy client, cache và cách xác thực. Tuy nhiên:
+For `GET` reads, redirects like `301` or `308` can help migrate URIs depending on clients, caches, and auth handling. However:
 
-- Client có thể không tự theo redirect hoặc có quy tắc giới hạn số lần redirect.
-- Redirect tới **origin khác** cần đặc biệt cẩn thận với `Authorization` và cookie; không tự gửi credential tới một nơi chưa tin cậy.
-- `301`/`302` trong thực tế có lịch sử client đổi `POST` thành `GET` trong một số tình huống; `307`/`308` có ngữ nghĩa bảo toàn method khi tự động chuyển hướng, nhưng vẫn cần kiểm tra hành vi và an toàn khi gửi lại body.
-- Với request tạo đơn/đổi trạng thái, việc client tự phát lại ở điểm mới có thể tạo tác dụng phụ trùng nếu không có bảo đảm idempotency.
-- Chuyển URI không chỉ liên quan redirect; kiểu dữ liệu, ý nghĩa ID, quyền và mã lỗi cũng phải còn phù hợp.
+- Clients may not follow redirects automatically or may cap redirect hops.
+- Redirecting to **another origin** demands extreme care with `Authorization` and cookies; never auto-forward credentials to untrusted targets.
+- `301`/`302` historically caused some clients to switch `POST` to `GET`; `307`/`308` preserve methods on automatic redirects, yet client behavior and body-resending safety still require testing.
+- For order-creation/state-change requests, clients auto-replaying at the new target can cause duplicate side effects without idempotency guarantees.
+- Migrating URIs involves more than redirects; data types, ID meanings, permissions, and error codes must also remain compatible.
 
-Một chiến lược thường an toàn hơn cho API đang được sử dụng rộng rãi là **duy trì compatibility adapter** tại endpoint cũ trong một giai đoạn, trong khi cung cấp endpoint mới và hướng dẫn chuyển đổi. Sau đó rút đường dẫn cũ theo chính sách đã thông báo và kiểm chứng.
+A generally safer strategy for widely used APIs is **maintaining a compatibility adapter** at the old endpoint for a transition period while offering the new endpoint and migration guides. Retire the old path later per announced policy and verification.
 
-### 11.3. Cần kiểm tra cả những phụ thuộc “ngầm”
+### 11.3. Check for "implicit" dependencies too
 
-Thậm chí khi endpoint mới trả JSON giống hệt, client có thể đang:
+Even if a new endpoint returns identical JSON, clients might be:
 
-- Tự cắt path lấy `order_pk` hoặc tên shard.
-- Xây URL theo quy tắc `basePath + tableName + primaryKey`.
-- Lưu absolute URL để truy cập lại về sau.
-- Bỏ qua link từ server và tự ghép đường dẫn cha–con.
-- Chỉ cho phép request tới một hostname cũ trong firewall, proxy hoặc cấu hình CORS.
-- Giả định thứ tự ID và phân trang giống cách query database cũ.
+- Slicing paths to extract `order_pk` or shard names.
+- Building URLs using `basePath + tableName + primaryKey`.
+- Storing absolute URLs for future access.
+- Ignoring server links and hardcoding parent-child paths.
+- Allowing only the old hostname in firewalls, proxies, or CORS configs.
+- Assuming ID ordering and pagination match old database query behavior.
 
-Khi phát hiện các giả định đó, nên ghi chúng vào **ma trận ảnh hưởng di trú**, cùng giải pháp thay thế: ID công khai, link relation, endpoint collection, bản đồ ID cũ–mới hoặc hướng dẫn cấu hình host.
+When such assumptions surface, document them in a **migration impact matrix**, with alternatives: public IDs, link relations, collection endpoints, old-to-new ID maps, or host configuration guides.
 
-## 12. Danh sách rà soát URI trước khi công bố
+## 12. Pre-publication URI review checklist
 
-Có thể đánh giá từng URI qua các câu hỏi sau:
+Evaluate each URI with these questions:
 
-| Câu hỏi kiểm tra | Dấu hiệu cảnh báo | Hành động gợi ý |
+| Review question | Warning sign | Suggested action |
 | --- | --- | --- |
-| Người dùng API có hiểu danh từ trong URI bằng nghiệp vụ không? | `tbl`, `bean`, `stored-proc`, `shard` | Đặt tên theo tài nguyên/năng lực công khai |
-| Đổi database có buộc đổi URI không? | Tên bảng, khóa vật lý là path | Tách ID và định tuyến nội bộ |
-| Scale/chuyển pod/vùng triển khai có buộc client đổi host/path không? | Host gắn pod, cluster, shard | Công bố endpoint ổn định; định tuyến phía server |
-| Đổi trạng thái hoặc quan hệ có khiến cùng tài nguyên đổi URI không? | `/orders/pending/{id}` được dùng làm ID | Cân nhắc canonical URI và collection filter |
-| ID có phạm vi duy nhất, ổn định và không bị diễn giải ngoài hợp đồng không? | Client lấy ID làm timestamp, shard hoặc thứ tự | Công bố ID opaque và field ngữ nghĩa riêng |
-| Nested path có mô tả quan hệ nghiệp vụ lâu dài không? | Cấp cha chỉ là bảng join hoặc topology | Tách tài nguyên độc lập và endpoint quan hệ |
-| Client cần tự đoán link từ tên route không? | Ghép URL theo convention không công bố | Công bố link hoặc quy tắc route ổn định |
-| Có kiểm tra quyền từng tài nguyên và quan hệ cha–con không? | Chỉ kiểm tra token hoặc ID con | Kiểm tra object-level authorization |
-| Có thể mở rộng API mà không buộc client học kiến trúc mới không? | Thêm microservice = thêm route vật lý | Giữ contract boundary, quản lý version |
-| Có cách đo và chuyển đổi consumer cũ không? | Đổi đường dẫn âm thầm | Versioning, thông báo, thử nghiệm và thời hạn hỗ trợ |
+| Do API consumers understand path nouns in business terms? | `tbl`, `bean`, `stored-proc`, `shard` | Name after public resources/capabilities |
+| Would changing the database force URI changes? | Table names, physical keys in path | Separate IDs and internal routing |
+| Would scaling/moving pods/regions force client host/path changes? | Hosts tied to pods, clusters, shards | Publish stable endpoints; route server-side |
+| Does changing state or relationships change the resource's URI? | `/orders/pending/{id}` used as ID | Consider canonical URIs and collection filters |
+| Are IDs uniquely scoped, stable, and free of out-of-contract parsing? | Clients read IDs as timestamps, shards, or order | Publish opaque IDs and separate semantic fields |
+| Do nested paths express long-term business relationships? | Parent tier is just a join table or topology | Split independent resources and relationship endpoints |
+| Must clients guess links from route names? | Assembling URLs by unpublished conventions | Publish links or stable routing conventions |
+| Are permissions checked per resource and parent-child relation? | Checking only token or child ID | Enforce object-level authorization |
+| Can the API scale without teaching clients new architecture? | New microservice = new physical route | Keep contract boundaries, manage versions |
+| Is there a way to measure and migrate legacy consumers? | Silently changing paths | Versioning, notices, testing, and support windows |
 
-**Quy tắc thực hành:** không hỏi “URI có ngắn không?” trước, mà hỏi “URI này có đại diện cho một **khái niệm công khai bền vững** và để lại quyền thay đổi nội bộ cho bên cung cấp hay không?”.
+**Rule of thumb:** do not ask "is the URI short?" first; ask "does this URI represent a **durable public concept** while leaving internal change freedom to the provider?".
 
-## 13. Bài tập: phát hiện rò rỉ và thiết kế lại
+## 13. Exercises: spotting leaks and redesigning
 
-### Tình huống A: API thanh toán
+### Scenario A: Payment API
 
-Một công ty công bố:
+A company publishes:
 
 ```text
 POST /api/payment-service/PaymentV2Bean/insertTransaction
 GET  /api/payment-db/transaction_row/{rowId}
 ```
 
-Hãy xác định:
+Identify:
 
-1. Những từ nào tiết lộ class, service hoặc cấu trúc bảng?
-2. Bên gọi thực sự cần năng lực **tạo yêu cầu thanh toán** và **tra cứu trạng thái thanh toán** hay cần biết `PaymentV2Bean`?
-3. Có thể thiết kế `POST /v1/payments` và `GET /v1/payments/{paymentId}` không? Khi nào nên dùng thêm một **payment attempt** hoặc **payment operation** có ID riêng?
-4. Phải công bố điều gì về retry/idempotency, quyền và trạng thái bất đồng bộ khi thay URI?
+1. Which words leak class, service, or table structures?
+2. Do callers really need the ability to **create payment requests** and **look up payment status**, or know `PaymentV2Bean`?
+3. Can `POST /v1/payments` and `GET /v1/payments/{paymentId}` be designed? When should a **payment attempt** or **payment operation** with its own ID be added?
+4. What must be published about retry/idempotency, permissions, and async states when changing URIs?
 
-Gợi ý: thay tên `insertTransaction` bằng nghiệp vụ **tạo/thực hiện thanh toán**, nhưng không coi `201` hoặc `202` là “tiền đã được thu” nếu hợp đồng chỉ xác nhận đã tiếp nhận xử lý.
+Hint: replace `insertTransaction` with the business capability **create/execute payment**, while never treating `201` or `202` as "money collected" if the contract only confirms acceptance for processing.
 
-### Tình huống B: API học trực tuyến
+### Scenario B: E-learning API
 
-API hiện tại:
+Current API:
 
 ```text
 GET /api/courses-db/course_tbl/71/lesson_tbl/9
 GET /api/courses-db/course_tbl/71/lesson_tbl/9/content_file_3
 ```
 
-Hãy phân biệt:
+Distinguish:
 
-- `lessonId = 9` có chỉ duy nhất trong khóa `71` hay đã duy nhất toàn hệ thống?
-- Một bài học có thể được đưa sang khóa khác không?
-- `content_file_3` là bản nội dung chính thức được version hóa hay chỉ là file vật lý trong storage?
+- Is `lessonId = 9` unique only within course `71` or globally unique?
+- Can a lesson be moved to another course?
+- Is `content_file_3` an official versioned content representation or just a physical file in storage?
 
-Nếu bài chỉ có nghĩa trong khóa, `/v1/courses/{courseId}/lessons/{lessonId}` có thể là URI phù hợp. Nếu bài có danh tính độc lập và được dùng lại ở nhiều khóa, cân nhắc `/v1/lessons/{lessonId}` làm URI chính thức và `/v1/courses/{courseId}/lessons` làm collection theo quan hệ. Nội dung có thể được truy cập qua `/lessons/{lessonId}/content` mà không lộ storage.
+If lessons only make sense inside a course, `/v1/courses/{courseId}/lessons/{lessonId}` can fit. If lessons have independent identities and are reused across courses, consider `/v1/lessons/{lessonId}` as the canonical URI and `/v1/courses/{courseId}/lessons` as a relationship collection. Content can be accessed via `/lessons/{lessonId}/content` without leaking storage.
 
-### Tình huống C: API giao vận đa vùng
+### Scenario C: Multi-region shipping API
 
-API cũ:
+Legacy API:
 
 ```text
 GET https://cluster-hcm-3.example.test/shard-8/shipments/SHP-9027
 ```
 
-Đối tác lưu URL này trong cơ sở dữ liệu. Đội vận hành dự kiến re-shard và chuyển container.
+Partners store this URL in their databases. Operations plans to reshard and move containers.
 
-Hãy đề xuất:
+Propose:
 
-1. URI/hostname công khai độc lập với cluster, pod, shard.
-2. Cách đối tác phân biệt **vùng dữ liệu có ý nghĩa pháp lý** với **vùng triển khai kỹ thuật** nếu cần.
-3. Phương án cho URL cũ đã được lưu: compatibility routing, link mới, kế hoạch thông báo và rút hỗ trợ.
-4. Kiểm thử về quyền, lỗi, độ trễ, redirect và khả năng truy cập sau khi chuyển vùng.
+1. Public URI/hostname independent of clusters, pods, and shards.
+2. How partners distinguish **legally meaningful data regions** from **technical deployment regions** if needed.
+3. Options for legacy stored URLs: compatibility routing, new links, notice and sunset plan.
+4. Tests for permissions, errors, latency, redirects, and accessibility post-migration.
 
-Không có giải pháp một dòng duy nhất: phương án cần phù hợp mức độ ổn định cam kết, số consumer, dữ liệu nhạy cảm và hạ tầng hiện có. Điều quan trọng là **đừng để lịch phát hành hoặc thay đổi topology của nhà cung cấp trở thành thay đổi bắt buộc của hợp đồng nếu nghiệp vụ không đổi**.
+There is no single one-line solution: plans must fit committed stability levels, consumer counts, data sensitivity, and existing infrastructure. What matters is **not turning provider release schedules or topology changes into forced contract changes when business capabilities have not changed**.
 
-## 14. Tổng kết
+## 14. Summary
 
-Một URI có thể khiến client phụ thuộc cấu trúc nội bộ khi nó phơi bày tên bảng, khóa vật lý không ổn định, tên controller, phương thức triển khai, cluster, shard, file lưu trữ hoặc những quan hệ chỉ tồn tại vì thiết kế dữ liệu hiện tại. Dấu hiệu đáng tin cậy không nằm ở việc URI dài hay có động từ, mà ở **phụ thuộc thay đổi**: thay đổi backend nhưng giữ nguyên nghiệp vụ có buộc client sửa cách gọi không?
+A URI couples clients to internal structure when it exposes table names, unstable physical keys, controller names, implementation methods, clusters, shards, storage files, or relationships that exist solely due to current data layout. The reliable warning sign is not URI length or having verbs, but **change coupling**: does changing the backend while preserving business logic force clients to change how they call the API?
 
-Thiết kế bền vững hướng đến **tài nguyên và năng lực nghiệp vụ có danh tính, ngữ nghĩa và vòng đời rõ ràng**; dùng nested URI khi có quan hệ thật, dùng ID công khai ổn định khi cần tham chiếu, và dùng link/collection khi client cần khám phá hoặc liệt kê quan hệ. Những lựa chọn đó phải đồng hành với hợp đồng HTTP, phân quyền, xử lý lỗi, hiệu năng, retry và chính sách tương thích.
+Durable design targets **resources and business capabilities with clear identity, semantics, and lifecycles**; using nested URIs for real containment, stable public IDs for references, and links/collections when clients need discovery or relationship listings. Those choices must accompany HTTP contracts, authorization, error handling, performance, retries, and compatibility policies.
 
-**Mục tiêu không phải che mọi chi tiết kỹ thuật bằng mọi giá**, mà là giữ ranh giới hợp đồng để bên cung cấp có thể cải tiến triển khai mà bên tiêu thụ vẫn tích hợp đúng và an toàn.
+**The goal is not hiding every technical detail at all costs**, but preserving contract boundaries so providers can improve implementations while consumers continue integrating accurately and safely.

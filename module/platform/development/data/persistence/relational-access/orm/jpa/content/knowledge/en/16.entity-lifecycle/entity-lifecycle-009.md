@@ -1,71 +1,71 @@
-# Xử lý entity đã xóa hoặc entity không còn tồn tại trong cơ sở dữ liệu
+# Handling Deleted or Non-Existent Entities in the Database
 
-Trong **Jakarta Persistence (JPA)**, một đối tượng Java được đánh dấu `@Entity` có thể trải qua nhiều trạng thái: mới tạo (*new*), đang được quản lý (*managed*), đã tách khỏi persistence context (*detached*) và được đánh dấu xóa (*removed*). Khi một entity bị xóa hoặc hàng tương ứng không còn tồn tại trong database, cách ứng dụng xử lý phải phụ thuộc vào **trạng thái JPA của object**, **trạng thái thật của hàng trong database**, và **thời điểm transaction được flush/commit**.
+In **Jakarta Persistence (JPA)**, a Java object annotated with `@Entity` can pass through multiple states: newly created (*new*), currently managed (*managed*), detached from the persistence context (*detached*), and marked for deletion (*removed*). When an entity is deleted or its corresponding row no longer exists in the database, how the application handles it must depend on the **object's JPA state**, the **actual state of the row in the database**, and **when the transaction is flushed/committed**.
 
-Hai tình huống tưởng giống nhau nhưng rất khác:
+Two seemingly similar situations are actually very different:
 
-1. **Ứng dụng chủ động gọi `entityManager.remove(entity)`:** entity được đánh dấu `removed` trong persistence context; SQL `DELETE` có thể chỉ được thực hiện sau đó, khi flush hoặc commit.
-2. **Một hàng đã biến mất khỏi database:** có thể do transaction khác, thao tác bulk/native SQL, cascade ở database, tác vụ quản trị hoặc đơn giản là ID được yêu cầu không tồn tại. Một Java object cũ vẫn có thể nằm trong bộ nhớ, nhưng nó không bảo đảm hàng đó còn tồn tại.
+1. **The application intentionally calls `entityManager.remove(entity)`:** the entity is marked `removed` in the persistence context; the SQL `DELETE` may only execute later, at flush or commit.
+2. **A row has disappeared from the database:** possibly due to another transaction, bulk/native SQL operations, database-level cascades, administrative jobs, or simply because the requested ID does not exist. An old Java object may still sit in memory, yet it does not guarantee that row still exists.
 
-Nếu xử lý không đúng, ứng dụng có thể trả dữ liệu đã xóa, xóa nhầm entity liên quan, hiểu sai `getReference()`, gặp lỗi optimistic locking hoặc trả lời API không nhất quán.
+If handled improperly, the application might return deleted data, accidentally delete related entities, misuse `getReference()`, hit optimistic locking errors, or return inconsistent API responses.
 
-Bài này hướng dẫn cách nhận diện từng tình huống, dùng đúng các API JPA, xử lý transaction và lỗi, phân biệt xóa mềm/xóa vật lý, và thiết kế hành vi phù hợp cho tầng service và HTTP API.
+This lesson guides you through identifying each situation, using the right JPA APIs, handling transactions and errors, distinguishing soft delete from physical deletion, and designing appropriate behavior for the service layer and HTTP APIs.
 
-## 1. Hai khái niệm cần tách biệt: object state và database row
+## 1. Two Concepts to Separate: Object State and Database Row
 
-Giả sử ứng dụng quản lý công việc có bảng `tasks`:
+Suppose a task-management application has a `tasks` table:
 
 | id | title | status | version |
 | ---: | --- | --- | ---: |
-| 101 | Viết tài liệu | OPEN | 0 |
-| 102 | Rà soát code | DONE | 2 |
+| 101 | Write documentation | OPEN | 0 |
+| 102 | Review code | DONE | 2 |
 
-Khi `EntityManager` tải hàng 101, ứng dụng có thể có object:
+When `EntityManager` loads row 101, the application may hold the object:
 
 ```java
 Task task = entityManager.find(Task.class, 101L);
 ```
 
-Ở thời điểm này có hai thứ liên quan nhưng không đồng nhất:
+At this moment there are two related yet distinct things:
 
-- **Object Java `task`:** một instance có thuộc tính `id`, `title`, `status`... được persistence context theo dõi.
-- **Hàng database `tasks.id = 101`:** bản ghi tồn tại trong database và chịu các ràng buộc, transaction isolation, locking.
+- **Java object `task`:** an instance with attributes `id`, `title`, `status`, etc., tracked by the persistence context.
+- **Database row `tasks.id = 101`:** a record existing in the database subject to constraints, transaction isolation, and locking.
 
-Hình dung:
+Visualization:
 
 ```text
                     Persistence Context
                   +----------------------+
                   | Task object #101     |
                   | state: MANAGED       |
-                  | title: Viết tài liệu |
+                  | title: Write docs    |
                   +----------------------+
                              |
-                             | ánh xạ theo @Id
+                             | mapped by @Id
                              v
                          Database
                   +----------------------+
                   | tasks.id = 101       |
-                  | title = Viết tài liệu|
+                  | title = Write docs   |
                   +----------------------+
 ```
 
-Sau `entityManager.remove(task)`, object Java **không biến mất khỏi bộ nhớ**, nhưng bị đánh dấu xóa theo vòng đời JPA. Sau một thao tác `DELETE` từ transaction khác, hàng database có thể biến mất **mà object Java trong context hiện tại chưa tự biết**.
+After `entityManager.remove(task)`, the Java object **does not disappear from memory**, yet is marked for deletion in the JPA lifecycle. After a `DELETE` operation from another transaction, the database row can vanish **without the Java object in the current context automatically knowing**.
 
-Vì thế, kiểm tra `task != null` chỉ trả lời rằng biến Java đang giữ một object, **không chứng minh** hàng database còn tồn tại ở thời điểm hiện tại.
+Therefore, checking `task != null` only answers that the Java variable holds an object; it **does not prove** the database row still exists at the present time.
 
-## 2. Bốn trạng thái entity và ý nghĩa khi xóa
+## 2. The Four Entity States and Their Meaning When Deleting
 
-JPA quy định các trạng thái vòng đời cơ bản:
+JPA defines four basic lifecycle states:
 
-| Trạng thái | Cách phát sinh điển hình | JPA quản lý thay đổi? | Ý nghĩa đối với xóa |
+| State | Typical Origin | Does JPA Manage Changes? | Meaning for Deletion |
 | --- | --- | --- | --- |
-| **New/transient** | `new Task(...)` | Chưa | Chưa có hàng được lưu bởi JPA; xóa database không phải thao tác cần làm cho object mới. |
-| **Managed** | `find()`, truy vấn JPA, `persist()` thành công theo vòng đời | Có | Có thể gọi `remove()` để yêu cầu xóa. |
-| **Removed** | Gọi `remove()` trên entity managed | Đang được xử lý theo vòng đời xóa | Provider sẽ xóa hàng tương ứng khi đồng bộ; không được tiếp tục dùng như managed entity thông thường. |
-| **Detached** | `detach()`, `clear()`, đóng EntityManager | Không | `remove()` trực tiếp không chấp nhận detached entity theo hợp đồng JPA. |
+| **New/transient** | `new Task(...)` | Not yet | No row saved by JPA yet; database deletion is not needed for a new object. |
+| **Managed** | `find()`, JPA query, successful `persist()` per lifecycle | Yes | Can call `remove()` to request deletion. |
+| **Removed** | Calling `remove()` on a managed entity | Being processed under deletion lifecycle | Provider will delete corresponding row on sync; must not keep using as a normal managed entity. |
+| **Detached** | `detach()`, `clear()`, closing EntityManager | No | Direct `remove()` does not accept detached entities under the JPA contract. |
 
-Luồng khái quát:
+Overview flow:
 
 ```text
   new Task(...)
@@ -78,24 +78,24 @@ Luồng khái quát:
        v
     DETACHED
        |
-       | merge() -> trả về bản managed
+       | merge() -> returns managed instance
        v
-    MANAGED (instance trả về)
+    MANAGED (returned instance)
 ```
 
-Sơ đồ chỉ thể hiện các chuyển trạng thái thường gặp. Một số chuyển tiếp đặc biệt phụ thuộc thao tác và quy định JPA; không nên suy luận rằng mọi phương thức đều hợp lệ trên mọi trạng thái.
+The diagram shows common state transitions. Some special transitions depend on operations and JPA rules; do not assume every method is valid on every state.
 
-**Removed là trạng thái của entity trong persistence context, không đồng nghĩa hàng đã bị DELETE ngay lập tức.**
+**Removed is an entity state in the persistence context; it does not mean the row has already been DELETED immediately.**
 
-### 2.1. Entity mới chưa được lưu
+### 2.1. New Unsaved Entity
 
 ```java
-Task task = new Task("Viết tài liệu");
+Task task = new Task("Write documentation");
 ```
 
-Object tồn tại trong bộ nhớ nhưng chưa có bản ghi. Không có ý nghĩa phải tìm một hàng database để xóa nếu chưa từng persist nó.
+The object exists in memory but has no record yet. There is no point looking for a database row to delete if it was never persisted.
 
-### 2.2. Entity managed đang tồn tại
+### 2.2. Existing Managed Entity
 
 ```java
 Task task = em.find(Task.class, 101L);
@@ -105,33 +105,33 @@ if (task != null) {
 }
 ```
 
-Đây là quy trình cơ bản: tải bản managed, rồi yêu cầu xóa. Việc xóa được đồng bộ theo transaction.
+This is the basic workflow: load the managed instance, then request deletion. Deletion is synchronized according to the transaction.
 
-### 2.3. Entity đã bị đánh dấu removed
+### 2.3. Entity Already Marked Removed
 
 ```java
 Task task = em.find(Task.class, 101L);
 em.remove(task);
 
-// Không tiếp tục sửa task như một entity bình thường.
+// Do not keep editing task as a normal entity.
 ```
 
-Phương thức `remove()` không giải phóng bộ nhớ Java, cũng không có nghĩa mọi association đã được tải sẽ tự động biến mất khỏi các object khác trong bộ nhớ. Ứng dụng cần xem object đó **không còn là bản ghi đang hoạt động** trong luồng nghiệp vụ.
+The `remove()` method does not free Java memory, nor does it mean all already-loaded associations automatically vanish from other objects in memory. The application must treat that object as **no longer an active record** in the business flow.
 
-### 2.4. Entity detached
+### 2.4. Detached Entity
 
 ```java
-Task detachedTask = /* nhận từ context cũ */;
+Task detachedTask = /* received from old context */;
 
-// Trong EntityManager mới:
-em.remove(detachedTask); // Không phải cách dùng hợp lệ.
+// In a new EntityManager:
+em.remove(detachedTask); // Not a valid usage.
 ```
 
-`remove()` yêu cầu một entity managed. Với detached entity, JPA có thể ném `IllegalArgumentException`. Cách thường an toàn là lấy lại bản managed theo ID trong transaction mới trước khi xóa.
+`remove()` requires a managed entity. With a detached entity, JPA may throw `IllegalArgumentException`. The usually safe approach is fetching a managed instance by ID in the new transaction before deleting.
 
-## 3. Entity mẫu để minh họa
+## 3. Sample Entity for Illustration
 
-Dùng một entity `Task` có khóa sinh tự động và version để biểu diễn đồng thời tình huống xóa thông thường và xung đột cập nhật.
+Use a `Task` entity with an auto-generated key and a version to demonstrate both normal deletion scenarios and update conflicts.
 
 ```java
 package com.example.tasks;
@@ -169,7 +169,7 @@ public class Task {
     private Long version;
 
     protected Task() {
-        // Constructor dành cho JPA.
+        // Constructor for JPA.
     }
 
     public Task(String title) {
@@ -202,7 +202,7 @@ public class Task {
 }
 ```
 
-Schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE tasks (
@@ -215,11 +215,11 @@ CREATE TABLE tasks (
 );
 ```
 
-`@Version` là metadata phục vụ optimistic locking. Nó không nhất thiết làm mọi tình huống “không tìm thấy” tự biến thành `OptimisticLockException`, nhưng rất hữu ích khi phát hiện một hàng đã bị cập nhật/xóa trong lúc transaction khác đang làm việc.
+`@Version` is metadata for optimistic locking. It does not necessarily turn every "not found" scenario into `OptimisticLockException`, yet it is very useful for detecting that a row was updated/deleted while another transaction was working.
 
-## 4. Xóa một entity đang tồn tại bằng remove()
+## 4. Deleting an Existing Entity with `remove()`
 
-Đường đi phổ biến nhất:
+Most common path:
 
 ```java
 Task task = em.find(Task.class, taskId);
@@ -229,40 +229,40 @@ if (task != null) {
 }
 ```
 
-### 4.1. find() trả về null khi không có hàng tương ứng
+### 4.1. `find()` Returns Null When No Corresponding Row Exists
 
-Với một ID không tồn tại và không có managed state/caching làm thay đổi ngữ cảnh:
+For a non-existent ID and with no managed state/caching altering context:
 
 ```java
 Task task = em.find(Task.class, 999_999L);
 
 if (task == null) {
-    System.out.println("Không tìm thấy Task");
+    System.out.println("Task not found");
 }
 ```
 
-`EntityManager.find()` là API phù hợp khi muốn **biết entity có được tìm thấy không** và xử lý kết quả `null`.
+`EntityManager.find()` is the appropriate API when you want to **know whether an entity was found** and handle a `null` result.
 
-Một ứng dụng không nên làm:
+An application should not do:
 
 ```java
 Task task = em.find(Task.class, taskId);
-em.remove(task); // Có thể nhận null khi không tìm thấy.
+em.remove(task); // Might pass null if not found.
 ```
 
-Hãy kiểm tra `null` trước. Nếu `taskId` đến từ HTTP request, cũng cần kiểm tra giá trị ID hợp lệ.
+Check for `null` first. If `taskId` comes from an HTTP request, also validate that the ID value is valid.
 
-### 4.2. remove() đánh dấu xóa; SQL thực thi khi đồng bộ
+### 4.2. `remove()` Marks Deletion; SQL Executes on Sync
 
 ```java
 Task task = em.find(Task.class, 101L);
 em.remove(task);
 
-// Lúc này task ở trạng thái removed trong context.
-// SQL DELETE có thể được thực thi khi flush hoặc commit.
+// At this moment task is in removed state in the context.
+// SQL DELETE may execute at flush or commit.
 ```
 
-Một câu SQL xóa ví dụ:
+An example delete SQL statement:
 
 ```sql
 DELETE FROM tasks
@@ -270,33 +270,33 @@ WHERE id = ?
   AND version = ?;
 ```
 
-Với `@Version`, provider thường kết hợp điều kiện version để phát hiện xung đột. Cú pháp SQL, thứ tự câu lệnh và thời điểm thực thi phụ thuộc provider và flush mode.
+With `@Version`, the provider typically includes the version predicate to detect conflicts. SQL syntax, statement order, and execution timing depend on the provider and flush mode.
 
-**Không coi việc `remove()` trả về bình thường là bằng chứng transaction đã commit và hàng đã bị xóa bền vững.** Một lỗi constraint hoặc optimistic locking có thể chỉ xuất hiện khi flush/commit; transaction cũng có thể rollback.
+**Do not treat `remove()` returning normally as proof that the transaction committed and the row is durably deleted.** A constraint or optimistic locking error may surface only at flush/commit; the transaction can also roll back.
 
-### 4.3. Xóa entity khác với đặt biến Java về null
+### 4.3. Deleting an Entity Differs from Setting a Java Variable to Null
 
 ```java
 Task task = em.find(Task.class, 101L);
 task = null;
 ```
 
-Đoạn code chỉ đổi tham chiếu của biến local. Nó **không gửi yêu cầu xóa hàng** đến JPA và không tương đương `em.remove()`.
+This code only reassigns the local variable reference. It **sends no row-deletion request** to JPA and is not equivalent to `em.remove()`.
 
-Ngược lại:
+Conversely:
 
 ```java
 Task task = em.find(Task.class, 101L);
 em.remove(task);
 
-System.out.println(task.getId()); // Object Java có thể vẫn còn giá trị ID.
+System.out.println(task.getId()); // Java object may still hold its ID value.
 ```
 
-Object không biến mất khỏi heap khi yêu cầu xóa. Nhưng không nên dùng object đang removed để làm dữ liệu nghiệp vụ còn tồn tại, hoặc coi field cũ của nó là giá trị database hiện tại.
+The object does not vanish from the heap when requesting deletion. Yet you should not use a removed object as active business data, nor treat its old fields as current database values.
 
-## 5. Ví dụ xóa an toàn trong một transaction Java SE
+## 5. Safe Deletion Example in a Java SE Transaction
 
-Giả sử persistence unit cấu hình `RESOURCE_LOCAL` và `EntityManagerFactory` đã tồn tại.
+Assume a persistence unit configured with `RESOURCE_LOCAL` and an existing `EntityManagerFactory`.
 
 ```java
 package com.example.tasks;
@@ -313,8 +313,8 @@ public final class TaskDeletionService {
     }
 
     /**
-     * @return true nếu tìm thấy Task để yêu cầu xóa;
-     *         false nếu không tìm thấy.
+     * @return true if Task was found to request deletion;
+     *         false if not found.
      */
     public boolean deleteById(long taskId) {
         EntityManager em = factory.createEntityManager();
@@ -332,7 +332,7 @@ public final class TaskDeletionService {
                 }
 
                 em.remove(task);
-                tx.commit(); // Có thể phát sinh SQL/constraint/locking ở đây.
+                tx.commit(); // SQL/constraint/locking errors may occur here.
                 return true;
             } catch (RuntimeException ex) {
                 if (tx.isActive()) {
@@ -347,51 +347,51 @@ public final class TaskDeletionService {
 }
 ```
 
-Đoạn code minh họa các điểm nền tảng:
+This code illustrates the foundational points:
 
-1. **Tạo EntityManager cho đơn vị công việc**; không chia sẻ cùng một instance cho nhiều thread.
-2. **Bắt đầu transaction** trước thao tác xóa cần được cam kết.
-3. **Tải entity managed** và kiểm tra không tồn tại.
-4. **Gọi remove** đúng một entity theo yêu cầu.
-5. **Commit** để hoàn tất transaction; xử lý lỗi xảy ra muộn tại commit.
-6. **Rollback khi còn transaction hoạt động**, sau đó đóng EntityManager.
+1. **Create an EntityManager per unit of work**; do not share the same instance across multiple threads.
+2. **Start a transaction** before a delete operation that must commit.
+3. **Load the managed entity** and check for non-existence.
+4. **Call remove** on the exact requested entity.
+5. **Commit** to finish the transaction; handle errors occurring late at commit.
+6. **Roll back while transaction is active**, then close the EntityManager.
 
-Kết quả `true` chỉ được trả về sau khi `commit()` không ném lỗi. Nếu delete thất bại do constraint, ví dụ không trả `true` một cách giả tạo.
+The `true` result is returned only after `commit()` throws no error. If delete fails due to a constraint, the example does not falsely return `true`.
 
-Trong Jakarta EE dùng JTA hoặc Spring sử dụng `@Transactional`, transaction có thể do framework quản lý; không sao chép phần `getTransaction().begin()/commit()` sang `EntityManager` được container quản lý.
+In Jakarta EE using JTA or Spring using `@Transactional`, transactions may be managed by the framework; do not copy `getTransaction().begin()/commit()` onto a container-managed `EntityManager`.
 
-## 6. remove() trên new, removed và detached entity
+## 6. `remove()` on New, Removed, and Detached Entities
 
-`EntityManager.remove()` không có cùng ý nghĩa với mọi trạng thái.
+`EntityManager.remove()` does not have the same meaning across all states.
 
-| Trạng thái trước thao tác | Hành vi cần hiểu |
+| State Before Operation | Behavior to Understand |
 | --- | --- |
-| **Managed** | Entity được đánh dấu removed; việc xóa được xử lý khi đồng bộ transaction. |
-| **Removed** | Yêu cầu remove lặp trên chính entity đã removed thường được bỏ qua theo hợp đồng lifecycle. |
-| **New** | Một entity mới chưa persistent không có hàng để xóa; JPA có quy tắc bỏ qua remove đối với chính new entity, nhưng cascade REMOVE có thể được áp dụng lên các association phù hợp. |
-| **Detached** | Không được remove như managed entity; thường báo `IllegalArgumentException`. |
+| **Managed** | Entity is marked removed; deletion is processed when synchronizing the transaction. |
+| **Removed** | Repeated remove calls on an already-removed entity are typically ignored per lifecycle contract. |
+| **New** | A new unpersisted entity has no row to delete; JPA specifies ignoring remove on the new entity itself, though cascade REMOVE may apply to matching associations. |
+| **Detached** | Must not be removed as a managed entity; usually throws `IllegalArgumentException`. |
 
-Với entity mới:
+With a new entity:
 
 ```java
-Task newTask = new Task("Chưa lưu");
+Task newTask = new Task("Unsaved");
 em.remove(newTask);
 
-// Không phải thao tác DELETE một hàng vì Task này chưa được persist.
+// Not a row DELETE operation because this Task was never persisted.
 ```
 
-Đây không phải lý do để gọi `remove()` trên mọi object tùy ý. Ngay cả khi remove trên new entity không xóa hàng của nó, các cascade relation có thể có tác động khác, nên ứng dụng cần giữ ranh giới nghiệp vụ rõ ràng.
+This is no reason to call `remove()` arbitrarily on objects. Even when remove on a new entity does not delete its own row, cascade relations can cause other effects, so keep business boundaries clear.
 
-Với detached:
+With a detached entity:
 
 ```java
-Task detached = /* entity đã tải từ EntityManager khác */;
+Task detached = /* entity loaded from another EntityManager */;
 
-// Không nên:
+// Avoid:
 em.remove(detached);
 ```
 
-Thay bằng:
+Replace with:
 
 ```java
 Task managed = em.find(Task.class, detached.getId());
@@ -401,68 +401,68 @@ if (managed != null) {
 }
 ```
 
-Cách này tránh phụ thuộc vào trạng thái cũ của detached instance và cho phép xem dữ liệu hiện tại của hàng trước khi quyết định xóa.
+This avoids relying on stale state of the detached instance and lets you inspect the row's current data before deciding to delete.
 
-### 6.1. Có nên merge(detached) rồi remove?
+### 6.1. Should You `merge(detached)` and Then Remove?
 
-Một mẫu đôi khi được viết:
+A pattern sometimes written:
 
 ```java
 Task managed = em.merge(detached);
 em.remove(managed);
 ```
 
-Về mặt API, `merge()` trả về một instance managed để tiếp tục thao tác. Nhưng với nghiệp vụ **chỉ cần xóa theo ID**, merge có thể không phải lựa chọn tốt:
+At the API level, `merge()` returns a managed instance for further operations. However, for a business action that **only needs to delete by ID**, merge may not be a good choice:
 
-- Detached object có thể chứa dữ liệu cũ hoặc không đáng tin.
-- `merge()` có thể sao chép state của object cũ vào bản managed.
-- Cascade MERGE có thể kéo theo các entity liên quan.
-- Nếu hàng đã biến mất, hành vi merge có thể không phù hợp với giả định “chỉ xóa nếu còn tồn tại”.
+- The detached object may contain stale or untrusted data.
+- `merge()` can copy the stale object's state into the managed instance.
+- Cascade MERGE can pull in related entities.
+- If the row has already disappeared, merge behavior may not match the assumption "only delete if still present".
 
-Thông thường **find → kiểm tra quyền, điều kiện nghiệp vụ → remove** dễ kiểm soát hơn. Không dùng `merge` chỉ như một bước “ép entity trở thành managed” mà không cân nhắc tác động.
+Normally **find → check permissions, business preconditions → remove** is easier to control. Do not use `merge` merely as a step to "force an entity into managed" without considering side effects.
 
-## 7. Entity đã removed nhưng hàng chưa bị xóa vật lý
+## 7. Entity Marked Removed Yet Row Not Physically Deleted Yet
 
-Một tình huống cần phân biệt rõ:
+A situation to distinguish clearly:
 
 ```java
 Task task = em.find(Task.class, 101L);
 em.remove(task);
 
-// Chưa gọi flush/commit.
+// flush/commit not called yet.
 ```
 
-Ở thời điểm này, hàng `tasks.id = 101` **có thể vẫn hiện diện trong database** vì SQL `DELETE` còn đang chờ flush. Tuy nhiên, persistence context biết entity đã được đánh dấu xóa.
+At this point, row `tasks.id = 101` **may still be present in the database** because the SQL `DELETE` is waiting for flush. However, the persistence context knows the entity is marked for deletion.
 
-Mô hình thời gian:
+Timeline model:
 
 ```text
 T0: find(Task#101)
-    Java: MANAGED        DB: row 101 tồn tại
+    Java: MANAGED        DB: row 101 exists
 
 T1: remove(task)
-    Java: REMOVED        DB: row 101 có thể vẫn tồn tại
+    Java: REMOVED        DB: row 101 may still exist
 
 T2: flush()
-    Java: REMOVED        DB trong transaction: row 101 bị DELETE
+    Java: REMOVED        DB in transaction: row 101 DELETED
 
 T3: commit()
-    Transaction thành công: delete được cam kết bền vững
+    Transaction succeeds: delete is durably committed
 
-Hoặc T3: rollback()
-    DB quay về trạng thái trước transaction,
-    Java objects/context không được coi là tự reset hoàn chỉnh.
+Or T3: rollback()
+    DB returns to pre-transaction state,
+    Java objects/context must not be assumed cleanly auto-reset.
 ```
 
-### 7.1. Không dựa vào SELECT thủ công để phủ nhận trạng thái removed
+### 7.1. Do Not Rely on Manual SELECTs to Deny Removed State
 
-Nếu chạy một câu SQL trực tiếp trước flush, SQL có thể nhìn thấy hàng mà JPA đã đánh dấu xóa trong bộ nhớ. Điều đó không có nghĩa `remove()` không có tác dụng.
+If you run a direct SQL query before flush, SQL may see the row that JPA marked deleted in memory. That does not mean `remove()` had no effect.
 
-Ngược lại, nếu dùng JPQL query với flush mode `AUTO`, provider có thể flush trước khi chạy query, khiến hàng đã bị xóa trong transaction ngay tại thời điểm truy vấn. Vì vậy, thời điểm thấy hàng trong database phụ thuộc **flush, transaction và cách truy vấn**, không chỉ số lần gọi remove.
+Conversely, if using a JPQL query with flush mode `AUTO`, the provider may flush before running the query, making the row already deleted within the transaction at query time. Thus, when a row is visible in the database depends on **flush, transactions, and query mechanism**, not merely the number of `remove` calls.
 
-### 7.2. Không dùng find() sau remove() để quyết định lại nghiệp vụ
+### 7.2. Do Not Use `find()` After `remove()` to Re-Decide Business Logic
 
-Một luồng như:
+A flow like:
 
 ```java
 Task task = em.find(Task.class, 101L);
@@ -471,177 +471,177 @@ em.remove(task);
 Task again = em.find(Task.class, 101L);
 ```
 
-không nên được dùng như phép thử rằng SQL `DELETE` đã chạy hay chưa. Cùng persistence context có thể chứa thông tin về một entity đang removed, và hành vi quan sát gắn với quy tắc lifecycle, cache và provider.
+should not be used as a test of whether SQL `DELETE` has run. The same persistence context holds information about a removed entity, and observed behavior is tied to lifecycle rules, caching, and the provider.
 
-Muốn xác nhận xóa thành công, hãy dựa vào **kết quả transaction/commit** và kiểm tra trạng thái bằng **đơn vị công việc mới** nếu thật sự cần xác minh. Đừng tự chèn thêm `find()` trong transaction chỉ để “chứng minh đã xóa”.
+To confirm deletion succeeded, rely on the **transaction/commit outcome** and inspect state using a **new unit of work** if verification is truly needed. Do not insert extra `find()` calls inside the transaction just to "prove it was deleted".
 
-## 8. Khi entity không còn tồn tại: find() và getReference() khác nhau
+## 8. When an Entity No Longer Exists: `find()` vs. `getReference()`
 
-JPA có hai API dễ nhầm:
+JPA has two easily confused APIs:
 
 ```java
 Task task = em.find(Task.class, id);
 ```
 
-và:
+and:
 
 ```java
 Task taskRef = em.getReference(Task.class, id);
 ```
 
-**`find()`** được dùng khi cần tải hoặc kiểm tra một entity. Với ID không tồn tại, nó có thể trả `null`.
+**`find()`** is used when you need to load or check an entity. With a non-existent ID, it can return `null`.
 
-**`getReference()`** trả về tham chiếu đến entity theo khóa chính mà **không nhất thiết tải ngay toàn bộ state**. Provider có thể tạo proxy/đại diện trì hoãn hoặc cách biểu diễn khác. Từ đó phát sinh một điểm nguy hiểm: **lấy được tham chiếu không chứng minh hàng đang tồn tại**.
+**`getReference()`** returns a reference to an entity by primary key without **necessarily loading full state immediately**. The provider may create a deferred proxy/representative or another representation. This creates a hazard: **getting a reference does not prove the row exists**.
 
-### 8.1. Ví dụ getReference() đến ID không có thật
+### 8.1. Example of `getReference()` to a Non-Existent ID
 
 ```java
 Task ref = em.getReference(Task.class, 999_999L);
 
-// Không được suy luận rằng ID này tồn tại chỉ vì nhận được ref.
-String title = ref.getTitle(); // Có thể kích hoạt tải và phát hiện thiếu hàng.
+// Do not infer this ID exists just because ref was returned.
+String title = ref.getTitle(); // Can trigger loading and reveal missing row.
 ```
 
-Nếu hàng không tồn tại, provider có thể ném `EntityNotFoundException` khi truy cập trạng thái. Một số provider cũng được phép xác minh và ném ngoại lệ sớm hơn, ngay khi gọi `getReference()`.
+If the row does not exist, the provider may throw `EntityNotFoundException` when accessing state. Some providers are also allowed to verify and throw earlier, right when `getReference()` is called.
 
-Cách dùng đúng phụ thuộc mục tiêu:
+Proper usage depends on the goal:
 
-- **Muốn biết hàng có tồn tại không:** dùng `find()` rồi xử lý `null`.
-- **Muốn đặt một association bằng ID đã được xác thực trong một luồng có kiểm soát:** có thể cân nhắc `getReference()` để tránh nạp toàn bộ entity, nhưng không bỏ qua constraint/validation cần thiết.
-- **Muốn xử lý lỗi “không tồn tại” theo cách rõ ràng:** `find()` thường dễ đọc và dễ kiểm soát hơn.
+- **Want to know if the row exists:** use `find()` and handle `null`.
+- **Want to set an association by an already-validated ID in a controlled flow:** consider `getReference()` to avoid loading the whole entity, without skipping necessary constraints/validation.
+- **Want to handle "not found" errors clearly:** `find()` is usually easier to read and control.
 
-### 8.2. getReference() với EntityManager đã đóng
+### 8.2. `getReference()` with a Closed EntityManager
 
-Nếu tham chiếu là một proxy chưa khởi tạo, việc truy cập nó sau khi persistence context đóng có thể gặp lỗi lazy initialization đặc thù provider, chẳng hạn `LazyInitializationException` của Hibernate.
+If the reference is an uninitialized proxy, accessing it after the persistence context closes can hit a provider-specific lazy initialization error, such as Hibernate's `LazyInitializationException`.
 
-Đó là một vấn đề khác với `EntityNotFoundException`:
+That is a different issue from `EntityNotFoundException`:
 
-- Một lỗi vì **không còn context để tải**.
-- Một lỗi vì **hàng được tham chiếu không tồn tại** khi hệ thống cố truy cập.
+- One error is because **there is no longer a context to load**.
+- The other error is because **the referenced row does not exist** when the system tries to access it.
 
-Không nên gom hai tình huống thành cùng một thông điệp “ID không hợp lệ” nếu nguyên nhân thật là ranh giới transaction/persistence context.
+Do not lump both situations under the same "Invalid ID" message when the real cause is a transaction/persistence-context boundary.
 
-## 9. Truy vấn JPQL khi không có kết quả
+## 9. JPQL Queries Returning No Results
 
-Ngoài `find()`, JPA có truy vấn theo điều kiện:
+Besides `find()`, JPA has conditional queries:
 
 ```java
 List<Task> tasks = em.createQuery(
         "SELECT t FROM Task t WHERE t.title = :title",
         Task.class
     )
-    .setParameter("title", "Không tồn tại")
+    .setParameter("title", "Does not exist")
     .getResultList();
 ```
 
-Khi không có hàng phù hợp, `getResultList()` trả về **danh sách rỗng**, không phải `null`.
+When no matching rows exist, `getResultList()` returns an **empty list**, not `null`.
 
-Nếu dùng `getSingleResult()`:
+If using `getSingleResult()`:
 
 ```java
 Task task = em.createQuery(
         "SELECT t FROM Task t WHERE t.title = :title",
         Task.class
     )
-    .setParameter("title", "Không tồn tại")
+    .setParameter("title", "Does not exist")
     .getSingleResult();
 ```
 
-truy vấn không có kết quả sẽ ném `NoResultException`, còn nhiều kết quả có thể gây `NonUniqueResultException`. Hai ngoại lệ này **không có nghĩa entity đang removed**; chúng chỉ cho biết kết quả truy vấn không đáp ứng yêu cầu “đúng một hàng”.
+a query with no results throws `NoResultException`, while multiple results can raise `NonUniqueResultException`. Neither exception **means the entity is removed**; they simply indicate the query result failed the "exactly one row" requirement.
 
-Trong các phiên bản JPA hỗ trợ stream:
+In JPA versions supporting streams:
 
 ```java
 Task task = em.createQuery(
         "SELECT t FROM Task t WHERE t.title = :title",
         Task.class
     )
-    .setParameter("title", "Không tồn tại")
+    .setParameter("title", "Does not exist")
     .getResultStream()
     .findFirst()
     .orElse(null);
 ```
 
-Nhưng nếu cần một bản ghi duy nhất theo nghiệp vụ, vẫn nên có **unique constraint** ở database và không dùng `findFirst()` để che dữ liệu trùng ngoài dự kiến.
+However, if business rules require a single unique record, still enforce a **unique constraint** in the database and do not use `findFirst()` to mask unexpected duplicates.
 
-## 10. Một transaction khác đã xóa hàng: managed entity có thể bị lỗi thời
+## 10. Another Transaction Deleted the Row: Managed Entity Can Be Stale
 
-Giả sử hai giao dịch hoạt động độc lập:
+Suppose two transactions operate independently:
 
 ```text
 Transaction A                       Transaction B
 -------------                       -------------
 find Task#101
-Task#101 đang MANAGED
+Task#101 is MANAGED
 
                                     find Task#101
                                     remove(Task#101)
-                                    commit thành công
+                                    commit succeeds
 
-A vẫn giữ object Task#101
-A gọi task.getTitle()
-=> Có thể đọc giá trị trong bộ nhớ.
+A still holds Task#101 object
+A calls task.getTitle()
+=> Can read in-memory value.
 
-A cố update/remove Task#101
-=> Có thể gặp lỗi khi flush/commit,
-   phụ thuộc @Version/provider/isolation.
+A tries to update/remove Task#101
+=> Can hit an error at flush/commit,
+   depending on @Version/provider/isolation.
 ```
 
-**JPA không tự phát thông báo đến mọi persistence context khác mỗi khi một hàng bị xóa.** Managed object trong transaction A vẫn có các field Java của nó, dù database đã mất hàng sau commit của B.
+**JPA does not automatically broadcast notifications to all other persistence contexts whenever a row is deleted.** The managed object in transaction A still has its Java fields, even though the database lost the row after B's commit.
 
-Đây là **stale persistence context**, không phải JPA đã tạo lại hàng.
+This is a **stale persistence context**, not JPA recreating the row.
 
-### 10.1. Đọc field của object cũ không phải phép kiểm tra tồn tại
+### 10.1. Reading Fields on an Old Object Is Not an Existence Check
 
 ```java
 Task task = emA.find(Task.class, 101L);
 
-// B xóa và commit Task#101.
+// B deletes and commits Task#101.
 
 System.out.println(task.getTitle());
 ```
 
-Nếu `title` đã được tải, getter có thể trả giá trị cũ từ bộ nhớ. Không nên kết luận database còn hàng dựa trên getter này.
+If `title` was already loaded, the getter can return the stale value from memory. Do not conclude the database still has the row based on this getter.
 
-### 10.2. Refresh khi hàng đã bị xóa
+### 10.2. Refresh When the Row Was Deleted
 
-Một cách yêu cầu database đọc lại state của managed entity là:
+One way to ask the database to re-read the state of a managed entity is:
 
 ```java
 emA.refresh(task);
 ```
 
-Nếu hàng không còn tồn tại và tình trạng xóa đó **nhìn thấy được theo transaction isolation**, refresh có thể ném `EntityNotFoundException` hoặc ngoại lệ theo hợp đồng JPA/provider.
+If the row no longer exists and that deletion is **visible under transaction isolation**, `refresh` can throw `EntityNotFoundException` or an exception per JPA/provider contract.
 
-Lưu ý:
+Note:
 
-- `refresh()` yêu cầu managed entity, không dùng tùy tiện trên detached/removed object.
-- Refresh có thể **ghi đè sửa đổi chưa flush** của entity.
-- Refresh chịu ảnh hưởng **transaction isolation và locking**; không bảo đảm nhìn thấy mọi commit mới nhất dưới mọi mức cô lập.
-- Ngoại lệ refresh có thể làm transaction không còn phù hợp để tiếp tục; cần xử lý rollback và kết thúc đơn vị công việc.
+- `refresh()` requires a managed entity; do not use it arbitrarily on detached/removed objects.
+- Refresh can **overwrite unflushed edits** on the entity.
+- Refresh is subject to **transaction isolation and locking**; it does not guarantee seeing all latest commits under every isolation level.
+- A refresh exception can leave the transaction unsuitable to continue; handle rollback and end the unit of work.
 
-Vì vậy, refresh chỉ nên dùng khi **thực sự muốn đồng bộ managed object với database**, không phải thay thế thiết kế concurrency và transaction.
+Therefore, only use refresh when you **genuinely want to synchronize a managed object with the database**, not as a substitute for concurrency and transaction design.
 
-### 10.3. find() trong context đang giữ object cũ
+### 10.3. `find()` in a Context Already Holding the Old Object
 
-Nếu cùng persistence context đã có managed `Task#101`, một lần `find(Task.class, 101L)` khác có thể trả lại chính instance cũ. Nó không phải “lệnh kiểm tra tồn tại trực tiếp ở database” mỗi lần.
+If the same persistence context already has managed `Task#101`, another `find(Task.class, 101L)` call can return the exact same old instance. It is not a "live database existence check" every time.
 
-Muốn có góc nhìn mới sau khi transaction khác commit, có thể thiết kế một **transaction và persistence context mới** hoặc dùng refresh có chủ đích, nhưng vẫn cần xem isolation và cache.
+To get a fresh view after another transaction commits, design a **new transaction and persistence context** or use `refresh` intentionally, while still considering isolation and caching.
 
-## 11. Optimistic locking khi update hoặc delete hàng đã biến mất
+## 11. Optimistic Locking When Updating or Deleting a Disappeared Row
 
-Đối với entity có `@Version`, JPA thường dùng version để phát hiện cập nhật/xóa trên một bản dữ liệu đã bị thay đổi bởi transaction khác.
+For entities with `@Version`, JPA normally uses version numbers to detect updates/deletes on data modified by another transaction.
 
-Giả sử có hàng:
+Suppose a row exists:
 
 ```text
 tasks.id = 101
 tasks.version = 2
 ```
 
-Transaction A đã tải phiên bản 2. Transaction B xóa và commit hàng 101. A sau đó cập nhật hoặc xóa bản Task đã tải.
+Transaction A loaded version 2. Transaction B deleted and committed row 101. A then updates or deletes its loaded `Task`.
 
-Provider có thể gửi lệnh tương tự:
+The provider can send a command like:
 
 ```sql
 UPDATE tasks
@@ -649,43 +649,43 @@ SET title = ?, version = 3
 WHERE id = 101 AND version = 2;
 ```
 
-hoặc:
+or:
 
 ```sql
 DELETE FROM tasks
 WHERE id = 101 AND version = 2;
 ```
 
-Nếu hàng đã bị xóa, số hàng bị ảnh hưởng là **0**. Provider có thể phát hiện sự không khớp và ném `OptimisticLockException` hoặc ngoại lệ persistence/transaction tương ứng.
+Because the row was already deleted, the affected row count is **0**. The provider can detect the mismatch and throw `OptimisticLockException` or a corresponding persistence/transaction exception.
 
-### 11.1. Trường hợp hai transaction cùng xóa
+### 11.1. Case Where Two Transactions Delete Concurrently
 
 ```text
-A: Đọc Task#101 (version=2)
-B: Đọc Task#101 (version=2)
+A: Read Task#101 (version=2)
+B: Read Task#101 (version=2)
 
-A: remove(Task#101) -> commit -> thành công
-B: remove(Task#101) -> flush/commit -> có thể báo conflict
+A: remove(Task#101) -> commit -> succeeds
+B: remove(Task#101) -> flush/commit -> may report conflict
 ```
 
-Việc hai request cùng muốn xóa **không nhất thiết đồng nghĩa request thứ hai thành công mà không có lỗi**. Nếu B giữ managed entity phiên bản cũ và cố xóa, optimistic locking có thể phát hiện stale state.
+Two requests both wanting to delete **does not necessarily mean the second request succeeds without error**. If B holds a stale-version managed entity and tries to delete it, optimistic locking can detect stale state.
 
-Ngược lại, nếu request B mới bắt đầu **sau khi A đã commit** và gọi `find(101)` trong context mới, B có thể nhận `null` mà không phải tạo một lệnh delete có version.
+Conversely, if request B begins **after A already committed** and calls `find(101)` in a new context, B can receive `null` without needing to emit a versioned delete statement.
 
-Hai tình huống cần phân biệt:
+Two cases to distinguish:
 
-- **Không tìm thấy trước khi ra lệnh xóa** → xử lý thiếu tài nguyên theo hợp đồng nghiệp vụ.
-- **Đã tìm thấy nhưng mất hoặc thay đổi trong khi đang xóa** → có thể là **concurrency conflict**, cần xử lý transaction/locking.
+- **Not found before issuing delete** → handle missing resource per business contract.
+- **Found, then lost or modified during deletion** → potential **concurrency conflict**, requiring transaction/locking handling.
 
-### 11.2. Không có @Version thì sao?
+### 11.2. What If There Is No `@Version`?
 
-Một entity không có `@Version` vẫn có thể bị ảnh hưởng bởi xóa đồng thời, ràng buộc khóa ngoại và số hàng SQL bị ảnh hưởng. Hành vi phát hiện stale delete/update có thể phụ thuộc provider, database và phương thức thực thi.
+An entity without `@Version` can still be affected by concurrent deletion, foreign key constraints, and SQL affected row counts. Stale delete/update detection behavior can depend on the provider, database, and execution path.
 
-Không nên mặc định rằng thiếu `@Version` thì luôn an toàn, hoặc JPA luôn ném đúng cùng một ngoại lệ cho mọi biến cố xóa đồng thời. Nếu ứng dụng cần xác định rõ **ai đã sửa/xóa trước**, nên thiết kế optimistic locking hoặc cơ chế concurrency phù hợp.
+Do not assume omitting `@Version` is always safe, or that JPA always throws the exact same exception for every concurrent deletion event. If the application needs to determine **who edited/deleted first**, design optimistic locking or an appropriate concurrency mechanism.
 
-### 11.3. Một ID tồn tại lúc find không bảo đảm còn tồn tại lúc remove
+### 11.3. An ID Existing at `find` Does Not Guarantee Existence at `remove`
 
-Ngay cả khi:
+Even when:
 
 ```java
 Task task = em.find(Task.class, id);
@@ -694,29 +694,29 @@ if (task != null) {
 }
 ```
 
-transaction khác vẫn có thể xóa hàng **giữa find và thời điểm DELETE thực tế**. Đây là tình huống *time-of-check to time-of-use*. Việc kiểm tra null chỉ chứng minh hàng tồn tại theo góc nhìn lúc đọc, không giữ hàng đó mãi tồn tại.
+another transaction can delete the row **between `find` and the actual `DELETE` time**. This is a *time-of-check to time-of-use* scenario. The null check only proves the row existed from the read snapshot's perspective, not that it stays present forever.
 
-Nếu cần khóa mạnh hơn trong quá trình kiểm tra/xóa, có thể cân nhắc `LockModeType.PESSIMISTIC_WRITE` trong transaction khi DB/provider hỗ trợ, hoặc dùng câu lệnh DELETE có điều kiện và kiểm tra affected rows. Những lựa chọn này có chi phí khóa và phải tuân thủ quy tắc isolation.
+If stronger locking is needed across the check/delete, consider `LockModeType.PESSIMISTIC_WRITE` inside a transaction where supported by DB/provider, or use a conditional DELETE statement and inspect affected rows. These choices carry locking overhead and must follow isolation rules.
 
-## 12. Bảng quyết định các tình huống “không còn tồn tại”
+## 12. Decision Table for "No Longer Exists" Scenarios
 
-| Tình huống | Dấu hiệu | Hướng xử lý |
+| Situation | Sign | Approach |
 | --- | --- | --- |
-| ID chưa từng tồn tại | `find()` trả `null` trong context phù hợp | Trả “không tìm thấy” hoặc coi delete là idempotent no-op theo API. |
-| Entity được đánh dấu removed trong transaction này | Code đã gọi `remove()` | Không tiếp tục dùng object như active entity; chờ flush/commit hoặc rollback. |
-| Object detached của request cũ | Không managed; `remove(detached)` không hợp lệ | Tải managed entity theo ID trong transaction mới. |
-| `getReference()` trỏ đến ID không tồn tại | `EntityNotFoundException` khi lấy/truy cập tham chiếu | Không coi proxy là bằng chứng tồn tại; kiểm tra bằng `find()` nếu cần. |
-| Hàng bị transaction khác xóa sau khi ta đã đọc | Managed entity lỗi thời | Xử lý concurrency; refresh/reload có chủ đích, không dùng state cũ làm sự thật. |
-| Update/remove gặp 0 affected rows | Có thể phát sinh optimistic/stale state error | Rollback, làm rõ xung đột và quyết định retry hoặc báo caller. |
-| JPQL query không có kết quả | Danh sách rỗng hoặc `NoResultException` | Xử lý kết quả truy vấn; không mặc định gọi `remove()`. |
-| Hàng bị bulk/native SQL xóa trong chính transaction | Managed instance có thể vẫn còn | Làm sạch context hoặc reload theo thiết kế, lưu ý thay đổi chưa flush. |
-| Entity bị “xóa mềm” | Hàng còn nhưng có `deletedAt` hoặc `deleted=true` | Áp dụng chính sách lọc/không truy cập, khác với xóa vật lý. |
+| ID never existed | `find()` returns `null` in appropriate context | Return "not found" or treat delete as idempotent no-op per API. |
+| Entity marked removed in this transaction | Code already called `remove()` | Stop using object as active entity; wait for flush/commit or rollback. |
+| Detached object from old request | Not managed; `remove(detached)` invalid | Load managed entity by ID in new transaction. |
+| `getReference()` points to non-existent ID | `EntityNotFoundException` on fetch/access | Do not treat proxy as proof of existence; check with `find()` if needed. |
+| Row deleted by another transaction after we read it | Stale managed entity | Handle concurrency; refresh/reload intentionally, do not treat stale state as truth. |
+| Update/remove hits 0 affected rows | May raise optimistic/stale state error | Roll back, clarify conflict, and decide retry or inform caller. |
+| JPQL query yields no results | Empty list or `NoResultException` | Handle query result; do not automatically call `remove()`. |
+| Row deleted by bulk/native SQL in same transaction | Managed instance may still remain | Clear context or reload per design, minding unflushed changes. |
+| Entity was "soft-deleted" | Row exists yet has `deletedAt` or `deleted=true` | Apply filter/access-denial policy, distinct from physical deletion. |
 
-Điểm chung là: **không có một exception duy nhất đại diện mọi loại entity đã xóa**. Hành vi phụ thuộc **API đang gọi, trạng thái entity và thời điểm phát hiện thiếu hàng**.
+Common theme: **there is no single exception representing every kind of deleted entity**. Behavior depends on **the API called, the entity's state, and when the missing row is detected**.
 
-## 13. Cascade REMOVE và khóa ngoại khi xóa entity cha
+## 13. Cascade REMOVE and Foreign Keys When Deleting a Parent Entity
 
-Giả sử một `Project` chứa nhiều `Task`; mỗi task có khóa ngoại `project_id`.
+Suppose a `Project` contains many `Task`s; each task has foreign key `project_id`.
 
 ```text
 Project#10
@@ -727,7 +727,7 @@ projects.id = 10
 tasks.project_id = 10
 ```
 
-Nếu database có:
+If the database has:
 
 ```sql
 ALTER TABLE tasks
@@ -735,11 +735,11 @@ ADD CONSTRAINT fk_tasks_project
 FOREIGN KEY (project_id) REFERENCES projects(id);
 ```
 
-việc xóa Project#10 khi còn Task phụ thuộc có thể bị từ chối bởi constraint khóa ngoại.
+deleting `Project#10` while dependent `Task`s remain can be rejected by the foreign key constraint.
 
-### 13.1. Mapping không cascade
+### 13.1. Mapping Without Cascade
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -764,26 +764,26 @@ public class Task {
 }
 ```
 
-**Hai đoạn trên là mapping minh họa riêng**; nếu kết hợp vào ứng dụng thực tế, hãy dùng một định nghĩa `Task` thống nhất, không tạo trùng class với entity `Task` ở phần đầu.
+**These two snippets are separate mapping illustrations**; when combining into a real application, use one unified `Task` definition rather than duplicating the `Task` entity class from the beginning.
 
-Trong mapping không có cascade REMOVE, gọi:
+In a mapping without cascade REMOVE, calling:
 
 ```java
 em.remove(project);
 ```
 
-không tự yêu cầu `remove()` cho mọi Task. Nếu còn hàng tham chiếu bằng FK `NOT NULL` và không có database cascade, flush/commit có thể thất bại vì ràng buộc khóa ngoại.
+does not automatically request `remove()` for every `Task`. If referencing rows remain with a `NOT NULL` FK and no database cascade, flush/commit can fail due to the foreign key constraint.
 
-Hướng xử lý phụ thuộc nghiệp vụ:
+Resolution depends on business rules:
 
-1. **Không cho xóa Project nếu còn Task**: trả lỗi nghiệp vụ rõ ràng.
-2. **Chuyển Task sang Project khác**: cập nhật owning side `Task.project` và giữ khóa ngoại hợp lệ.
-3. **Xóa các Task trước**: nếu vòng đời task thật sự phụ thuộc project.
-4. **Chọn soft delete cho Project**: nếu muốn giữ lịch sử.
+1. **Disallow deleting Project while Tasks exist**: return a clear business error.
+2. **Move Tasks to another Project**: update owning side `Task.project` and keep foreign keys valid.
+3. **Delete Tasks first**: if task lifecycles genuinely depend on the project.
+4. **Choose soft delete for Project**: if preserving history is desired.
 
 ### 13.2. CascadeType.REMOVE
 
-Với project sở hữu toàn bộ vòng đời các task, có thể khai báo:
+For a project that owns the entire lifecycle of its tasks, you can declare:
 
 ```java
 @OneToMany(
@@ -793,35 +793,35 @@ Với project sở hữu toàn bộ vòng đời các task, có thể khai báo:
 private List<Task> tasks = new ArrayList<>();
 ```
 
-Khi `remove(project)`, JPA lan truyền thao tác remove sang các Task trong quan hệ theo quy tắc cascade. Provider sắp xếp SQL phù hợp với FK và transaction.
+On `remove(project)`, JPA propagates the remove operation to the `Task`s in the relationship per cascade rules. The provider sequences SQL appropriately for FKs and transactions.
 
-Nếu ứng dụng cũng tạo Project cùng Task mới qua `persist(project)`, có thể cần thêm `CascadeType.PERSIST`. **Cascade REMOVE không mặc nhiên bao gồm PERSIST**; `CascadeType.ALL` bao gồm mọi loại cascade, cần cân nhắc hậu quả trước khi dùng.
+If the application also creates a `Project` together with new `Task`s via `persist(project)`, you may also need `CascadeType.PERSIST`. **Cascade REMOVE does not implicitly include PERSIST**; `CascadeType.ALL` includes all cascade types, so evaluate its consequences before using it.
 
-### 13.3. Đừng cascade REMOVE tới entity được chia sẻ
+### 13.3. Do Not Cascade REMOVE to Shared Entities
 
-Ví dụ `Task` tham chiếu một `User` là người phụ trách:
+For example, `Task` references an assignee `User`:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private User assignee;
 ```
 
-Nếu xóa Task, thông thường **không được xóa luôn User**. Do đó không nên viết:
+When deleting a `Task`, normally **you must not delete the User as well**. Therefore, do not write:
 
 ```java
 @ManyToOne(cascade = CascadeType.REMOVE)
 private User assignee;
 ```
 
-Một `User` có thể liên kết với nhiều Task và có vòng đời độc lập. Cascade REMOVE có thể xóa nhầm dữ liệu hoặc gây lỗi FK.
+A `User` can be linked to many `Task`s and has an independent lifecycle. Cascade REMOVE could delete data by mistake or cause FK errors.
 
-Cách chọn cascade là quyết định về **quyền sở hữu vòng đời của entity**, không phải chỉ để dọn lỗi constraint.
+Choosing cascades is a decision about **entity lifecycle ownership**, not just a way to silence constraint errors.
 
-## 14. orphanRemoval khác với remove() trực tiếp
+## 14. How `orphanRemoval` Differs from Direct `remove()`
 
-`orphanRemoval = true` trên quan hệ phù hợp có ý nghĩa **xóa entity con khi nó bị loại khỏi association sở hữu**.
+`orphanRemoval = true` on an appropriate relationship means **deleting a child entity when it is removed from the owning association**.
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(
@@ -832,22 +832,22 @@ Ví dụ:
 private List<Task> tasks = new ArrayList<>();
 ```
 
-Nếu ứng dụng gỡ Task#101 ra khỏi `project.tasks` và cập nhật cả phía sở hữu `task.project` theo quy tắc của mapping, provider có thể xóa Task#101 tại flush.
+If the application removes `Task#101` from `project.tasks` and updates the owning side `task.project` according to mapping rules, the provider can delete `Task#101` at flush.
 
-Cần phân biệt:
+Distinguish:
 
-| Thao tác | Cơ chế |
+| Operation | Mechanism |
 | --- | --- |
-| `em.remove(task)` | Yêu cầu xóa trực tiếp entity Task đang managed. |
-| `em.remove(project)` với cascade REMOVE | Xóa cha và lan truyền remove tới các con liên quan. |
-| `project.tasks.remove(task)` khi orphanRemoval=true | Entity con bị loại khỏi quan hệ sở hữu và được xử lý như orphan theo mapping. |
-| `project.tasks.remove(task)` khi orphanRemoval=false | Không mặc nhiên tương đương xóa Task; có thể chỉ thay đổi liên kết, hoặc không có tác động SQL nếu chỉ sửa inverse side. |
+| `em.remove(task)` | Directly requests deleting the managed Task entity. |
+| `em.remove(project)` with cascade REMOVE | Deletes parent and propagates remove to related children. |
+| `project.tasks.remove(task)` when `orphanRemoval=true` | Child entity removed from owning relationship is handled as an orphan per mapping. |
+| `project.tasks.remove(task)` when `orphanRemoval=false` | Does not implicitly equal deleting Task; may only change the link, or have no SQL effect if only inverse side changed. |
 
-Nếu Task được phép **chuyển từ Project A sang Project B mà vẫn giữ ID**, đừng mặc định dùng orphanRemoval. Một Task bị gỡ khỏi owner cũ có thể bị đánh dấu xóa; gán lại orphan vào owner mới không phải hành vi được JPA bảo đảm portable.
+If a `Task` is allowed to **move from Project A to Project B while keeping its ID**, do not default to `orphanRemoval`. A `Task` removed from the old owner may be marked for deletion; reassigning an orphan to a new owner is not guaranteed to be portable across JPA providers.
 
-## 15. Cascade JPA khác với ON DELETE CASCADE của database
+## 15. JPA Cascade vs. Database `ON DELETE CASCADE`
 
-Có hai loại “cascade delete” khác tầng:
+There are two "cascade delete" mechanisms at different layers:
 
 **JPA cascade:**
 
@@ -867,18 +867,18 @@ FOREIGN KEY (project_id)
     ON DELETE CASCADE
 ```
 
-Khác biệt:
+Differences:
 
-- `CascadeType.REMOVE` là **JPA truyền thao tác vòng đời** tới các entity liên quan. Nó có thể liên quan callback `@PreRemove`, version và trạng thái persistence context theo các quy tắc tương ứng.
-- `ON DELETE CASCADE` là **database xóa hàng phụ thuộc** khi SQL xóa hàng cha. Nó không yêu cầu JPA tự gọi remove cho từng entity con.
-- Nếu database xóa Task nhờ `ON DELETE CASCADE` nhưng persistence context đang giữ một `Task` managed, object đó **có thể bị lỗi thời**.
-- `@PreRemove` của Task không được đảm bảo chạy chỉ vì database tự xóa hàng bằng FK cascade.
+- `CascadeType.REMOVE` is **JPA propagating lifecycle operations** to related entities. It can involve `@PreRemove` callbacks, versions, and persistence context state per corresponding rules.
+- `ON DELETE CASCADE` is the **database deleting dependent rows** when SQL deletes the parent row. It does not require JPA to invoke remove for each child entity.
+- If the database deletes `Task` via `ON DELETE CASCADE` while the persistence context holds a managed `Task`, that object **can become stale**.
+- `@PreRemove` on `Task` is not guaranteed to run just because the database auto-deleted the row via FK cascade.
 
-Không nên sử dụng đồng thời hai cơ chế mà không hiểu phạm vi, chi phí và hậu quả đối với cache/version. Nếu ứng dụng dùng provider-specific optimization cho database cascade, cần kiểm tra tài liệu và SQL thực tế của provider.
+Do not combine both mechanisms without understanding scope, cost, and consequences for caching/versioning. If an application uses provider-specific optimizations for database cascades, inspect provider documentation and actual SQL.
 
-## 16. Xóa bằng JPQL bulk DELETE: nhanh nhưng bỏ qua vòng đời entity
+## 16. Deleting via JPQL Bulk DELETE: Fast Yet Bypasses Entity Lifecycle
 
-JPA hỗ trợ xóa hàng loạt trực tiếp:
+JPA supports direct mass deletion:
 
 ```java
 int affected = em.createQuery(
@@ -888,7 +888,7 @@ int affected = em.createQuery(
     .executeUpdate();
 ```
 
-Hoặc xóa đúng ID:
+Or deleting by exact ID:
 
 ```java
 int affected = em.createQuery(
@@ -898,18 +898,18 @@ int affected = em.createQuery(
     .executeUpdate();
 ```
 
-`executeUpdate()` trả về số entity bị tác động theo kết quả thao tác bulk. Với điều kiện chỉ theo PK của một entity và mapping/schema đơn giản, `affected = 0` thường có nghĩa không có hàng nào được xóa qua câu lệnh đó; `affected = 1` thường là một hàng đã bị tác động.
+`executeUpdate()` returns the number of entities affected per the bulk operation result. With a condition strictly on one entity's PK and a simple mapping/schema, `affected = 0` usually means no rows were deleted by that statement; `affected = 1` usually means one row was affected.
 
-Tuy nhiên, **bulk DELETE không tương đương gọi `em.remove(task)` trên từng entity**:
+However, **bulk DELETE is not equivalent to calling `em.remove(task)` on each entity**:
 
-1. Bỏ qua cơ chế đồng bộ state của các managed instances đã tải.
-2. Không tự cascade REMOVE theo association như thao tác entity thường.
-3. Không gọi lifecycle callbacks `@PreRemove`/`@PostRemove` cho từng entity theo cách remove entity.
-4. Không tự kiểm tra version của từng entity như một câu remove managed entity có `@Version`.
-5. Có thể gặp lỗi khóa ngoại do database nếu còn hàng phụ thuộc.
-6. Có thể để lại managed entity lỗi thời trong persistence context hiện tại.
+1. Bypasses state synchronization for already-loaded managed instances.
+2. Does not automatically cascade REMOVE across associations like normal entity operations.
+3. Does not invoke `@PreRemove`/`@PostRemove` lifecycle callbacks for each entity the way entity removal does.
+4. Does not automatically check each entity's version the way removing a managed `@Version` entity does.
+5. Can hit database foreign key errors if dependent rows remain.
+6. Can leave stale managed entities in the current persistence context.
 
-### 16.1. Ví dụ persistence context bị lỗi thời sau bulk delete
+### 16.1. Example of a Stale Persistence Context After Bulk Delete
 
 ```java
 Task task = em.find(Task.class, 101L);
@@ -920,37 +920,37 @@ int affected = em.createQuery(
     .setParameter("id", 101L)
     .executeUpdate();
 
-// Database có thể đã xóa hàng 101, nhưng object task vẫn nằm trong context.
-System.out.println(task.getTitle()); // Có thể đọc giá trị cũ.
+// Database may have deleted row 101, yet the task object remains in context.
+System.out.println(task.getTitle()); // May read stale value.
 ```
 
-Nếu muốn tiếp tục đọc dữ liệu sau bulk delete, có thể dùng:
+If you want to keep reading data after a bulk delete, you can use:
 
 ```java
 em.clear();
 
-// Task#101 không còn được giữ làm managed instance trong context.
+// Task#101 is no longer kept as a managed instance in context.
 Task reloaded = em.find(Task.class, 101L);
 ```
 
-Nhưng `clear()` **tách tất cả managed entities**, kể cả những entity có thay đổi chưa flush. Vì vậy, trước khi bulk delete/clear, cần thiết kế rõ:
+However, `clear()` **detaches all managed entities**, including those with unflushed changes. Therefore, before bulk delete/clear, explicitly plan:
 
-- Các thay đổi nào phải được flush trước?
-- Có managed instance nào đang được code khác giữ và sử dụng không?
-- Có cache cấp hai của provider cần xử lý không?
-- Có constraint/cascade/callback nào bắt buộc phải chạy không?
+- Which changes must be flushed first?
+- Are any managed instances still held and used by other code?
+- Is there a provider second-level cache to handle?
+- Are there mandatory constraints/cascades/callbacks that must execute?
 
-Đối với một entity đơn lẻ, `find → remove` thường dễ bảo toàn vòng đời và business rule hơn bulk delete. Bulk delete thích hợp khi có chủ đích thao tác trên nhiều hàng và chấp nhận những giới hạn kể trên.
+For a single entity, `find → remove` usually preserves lifecycle and business rules better than bulk delete. Bulk delete is appropriate when intentionally operating on many rows and accepting the limitations above.
 
-### 16.2. Bulk delete không thay thế optimistic locking
+### 16.2. Bulk Delete Does Not Replace Optimistic Locking
 
-Một câu:
+A statement:
 
 ```java
 DELETE FROM Task t WHERE t.id = :id
 ```
 
-không kiểm tra phiên bản cũ của Task. Nếu cần tránh xóa một hàng đã được người khác cập nhật, có thể thiết kế điều kiện thêm version:
+does not check for a stale version of `Task`. To avoid deleting a row updated by someone else, you can add a version predicate:
 
 ```java
 int affected = em.createQuery(
@@ -962,50 +962,50 @@ int affected = em.createQuery(
     .executeUpdate();
 
 if (affected == 0) {
-    // Có thể không tồn tại hoặc version đã thay đổi.
-    // Phải phân biệt theo hợp đồng nghiệp vụ nếu cần.
+    // May not exist or version already changed.
+    // Must distinguish per business contract if needed.
 }
 ```
 
-Đây là optimistic concurrency được **tự thiết kế trong câu bulk JPQL**; nó không khôi phục đầy đủ callback/cascade và state management của `remove()`. Nếu cần biết rõ hàng đã bị xóa hay chỉ khác version, có thể cần thêm truy vấn hoặc kết quả nghiệp vụ chuyên biệt, đồng thời chấp nhận khả năng dữ liệu thay đổi giữa những lần đọc.
+This is optimistic concurrency **hand-crafted into a bulk JPQL statement**; it does not restore full callbacks/cascades and state management of `remove()`. If you need to distinguish whether the row was already deleted versus just having a different version, an extra query or dedicated business result may be needed, while accepting that data can change between reads.
 
-## 17. @PreRemove, @PostRemove và callback khi xóa
+## 17. `@PreRemove`, `@PostRemove`, and Callbacks on Deletion
 
-JPA hỗ trợ các lifecycle callbacks:
+JPA supports lifecycle callbacks:
 
 ```java
 @PreRemove
 void beforeRemove() {
-    // Ví dụ: logic xử lý trước thao tác remove.
+    // Example: logic executed before remove operation.
 }
 
 @PostRemove
 void afterRemove() {
-    // Ví dụ: callback sau thao tác remove theo vòng đời JPA.
+    // Example: callback after remove operation per JPA lifecycle.
 }
 ```
 
-Các callback này có thể được khai báo trên entity hoặc trong entity listener, tùy cấu hình. Chúng có ích khi cần điều phối một số logic liên quan đến entity lifecycle.
+These callbacks can be declared on the entity or in an entity listener, depending on configuration. They are useful when coordinating certain logic tied to the entity lifecycle.
 
-Nhưng cần cẩn trọng:
+However, be cautious:
 
-- Callback **không phải** tín hiệu rằng transaction đã commit thành công. Transaction vẫn có thể rollback.
-- Không nên gửi ngay email/thông báo không thể hoàn tác trong `@PreRemove` hoặc `@PostRemove`.
-- Bulk JPQL DELETE, native SQL DELETE hoặc database `ON DELETE CASCADE` **không thực hiện lifecycle callback cho từng entity giống `remove()`**.
-- Callback có những hạn chế về truy cập EntityManager, truy vấn và thay đổi association theo quy định JPA/runtime; không nên nhồi toàn bộ logic nghiệp vụ phức tạp vào callback.
+- Callbacks are **not** a signal that the transaction committed successfully. The transaction can still roll back.
+- Do not immediately send irreversible emails/notifications inside `@PreRemove` or `@PostRemove`.
+- Bulk JPQL DELETE, native SQL DELETE, or database `ON DELETE CASCADE` **do not execute per-entity lifecycle callbacks like `remove()`**.
+- Callbacks have restrictions on accessing `EntityManager`, querying, and modifying associations under JPA/runtime rules; do not cram complex business logic into callbacks.
 
-Nếu cần công bố sự kiện “Task đã bị xóa” cho hệ thống khác **sau khi commit**, có thể dùng transaction synchronization hoặc **transactional outbox pattern**. Một event phát đi trước commit có thể thông báo sai nếu transaction xóa cuối cùng thất bại.
+If you need to publish a "Task deleted" event to another system **after commit**, use transaction synchronization or the **transactional outbox pattern**. An event emitted before commit can broadcast false information if the delete transaction ultimately fails.
 
-## 18. Soft delete: entity “đã xóa” nhưng hàng vẫn tồn tại
+## 18. Soft Delete: Entity "Deleted" Yet Row Still Exists
 
-Không phải mọi hệ thống đều xóa vật lý. Với lịch sử giao dịch, hồ sơ hoặc dữ liệu cần khôi phục, nghiệp vụ có thể dùng **soft delete**:
+Not every system deletes physically. For transaction history, records, or recoverable data, business rules may use **soft delete**:
 
 ```sql
 ALTER TABLE tasks
 ADD COLUMN deleted_at TIMESTAMP NULL;
 ```
 
-Khi người dùng xóa một Task, thay vì `DELETE`:
+When a user deletes a `Task`, instead of `DELETE`:
 
 ```sql
 UPDATE tasks
@@ -1013,9 +1013,9 @@ SET deleted_at = CURRENT_TIMESTAMP
 WHERE id = ?;
 ```
 
-Hàng vẫn tồn tại, nhưng ứng dụng xem nó không còn hoạt động.
+The row still exists, yet the application treats it as no longer active.
 
-### 18.1. Mapping soft delete cơ bản
+### 18.1. Basic Soft Delete Mapping
 
 ```java
 @Column(name = "deleted_at")
@@ -1026,7 +1026,7 @@ public void markDeleted(java.time.LocalDateTime time) {
 }
 ```
 
-Ví dụ trong một entity có field `deletedAt`:
+Example on an entity with a `deletedAt` field:
 
 ```java
 Task task = em.find(Task.class, id);
@@ -1035,23 +1035,23 @@ if (task != null && task.getDeletedAt() == null) {
 }
 ```
 
-Đây là **một biến thể thiết kế** của entity `Task`; muốn dùng code, phải bổ sung field/getter/method đã minh họa vào lớp thực tế. Không nên đồng thời gọi `em.remove(task)` nếu nghiệp vụ chỉ muốn soft delete.
+This is a **design variant** of the `Task` entity; to use the code, add the illustrated field/getter/method to the actual class. Do not simultaneously call `em.remove(task)` if business logic only wants soft delete.
 
-### 18.2. Soft delete khác với entity state REMOVED
+### 18.2. Soft Delete Differs from Entity State REMOVED
 
-Sau một cập nhật soft delete thông thường:
+After a standard soft-delete update:
 
-- Entity vẫn là **managed**, không trở thành `removed`.
-- Hàng database vẫn tồn tại.
-- `EntityManager.find(Task.class, id)` có thể vẫn trả entity ấy nếu không có cơ chế lọc soft-delete thích hợp.
-- Unique constraint, foreign key và lịch sử vẫn áp dụng trên hàng.
-- Việc khôi phục có thể chỉ là đặt `deletedAt = null`, nếu domain cho phép.
+- The entity stays **managed**, not `removed`.
+- The database row still exists.
+- `EntityManager.find(Task.class, id)` can still return that entity if there is no appropriate soft-delete filter mechanism.
+- Unique constraints, foreign keys, and history still apply to the row.
+- Restoring may be as simple as setting `deletedAt = null`, if the domain permits.
 
-Vì vậy, **soft-deleted entity là trạng thái nghiệp vụ**, khác với **JPA removed state**. Không nên nhầm `deletedAt != null` với một entity đã bị `EntityManager.remove()`.
+Therefore, **a soft-deleted entity is a business state**, distinct from the **JPA removed state**. Do not confuse `deletedAt != null` with an entity removed via `EntityManager.remove()`.
 
-### 18.3. Cần chính sách truy vấn nhất quán
+### 18.3. Consistent Query Policy Required
 
-Nếu dùng soft delete, truy vấn ứng dụng thường cần điều kiện:
+If using soft delete, application queries typically need the condition:
 
 ```java
 List<Task> activeTasks = em.createQuery(
@@ -1062,13 +1062,13 @@ List<Task> activeTasks = em.createQuery(
     .getResultList();
 ```
 
-Không chỉ truy vấn list, các API như `find`, relation fetching, tính số lượng, unique business rule và quy trình khôi phục cũng cần chính sách xử lý nhất quán.
+Not just list queries—APIs like `find`, relation fetching, counts, unique business rules, and restore workflows all need a consistent handling policy.
 
-Một số provider có tính năng lọc/soft delete riêng, nhưng **không nên cho rằng JPA chuẩn tự động ẩn mọi hàng có `deletedAt`**. Khi cần, thiết kế repository/query hoặc sử dụng tính năng provider với hiểu biết rõ về phạm vi áp dụng.
+Some providers offer built-in filtering/soft-delete features, yet **do not assume standard JPA automatically hides every row with `deletedAt`**. When needed, design repositories/queries or use provider features with a clear understanding of their scope.
 
-## 19. Xóa một entity đã được tham chiếu từ entity khác
+## 19. Deleting an Entity Already Referenced by Other Entities
 
-Giả sử một `Task` được `WorkLog` tham chiếu:
+Suppose a `Task` is referenced by `WorkLog`:
 
 ```sql
 CREATE TABLE work_logs (
@@ -1078,38 +1078,38 @@ CREATE TABLE work_logs (
 );
 ```
 
-Khi xóa Task#101, database có thể từ chối vì còn work log tham chiếu. Đây là **ràng buộc toàn vẹn dữ liệu**, không phải lỗi “Task không tồn tại”.
+When deleting `Task#101`, the database may reject it because referencing work logs remain. This is a **data integrity constraint**, not a "Task does not exist" error.
 
-Các lựa chọn nghiệp vụ:
+Business options:
 
-- **Cấm xóa Task có work log**; báo rõ vì sao và hướng xử lý.
-- **Lưu trữ/soft delete Task** để giữ báo cáo và audit.
-- **Xóa work log cùng Task** nếu domain thực sự coi work log chỉ tồn tại trong vòng đời Task và được phép mất.
-- **Thay đổi mô hình tham chiếu**, chẳng hạn giữ snapshot thông tin Task trong lịch sử nếu phù hợp.
+- **Forbid deleting Tasks with work logs**; explain why and how to proceed.
+- **Archive/soft delete Task** to preserve reports and audits.
+- **Delete work logs alongside Task** if the domain genuinely treats work logs as existing strictly within Task's lifecycle and expendable.
+- **Change the reference model**, such as keeping a snapshot of Task info in history if appropriate.
 
-Không nên phản ứng với lỗi FK bằng cách tự động bật `CascadeType.ALL` trên mọi association. Cascade REMOVE có thể làm mất dữ liệu lịch sử đáng giữ hoặc xóa entity được nhiều phần khác tham chiếu.
+Do not react to FK errors by automatically enabling `CascadeType.ALL` on every association. Cascade REMOVE can destroy valuable historical data or delete entities referenced from elsewhere.
 
-### 19.1. Lỗi có thể chỉ xuất hiện tại flush hoặc commit
+### 19.1. Errors May Only Surface at Flush or Commit
 
 ```java
 Task task = em.find(Task.class, 101L);
 em.remove(task);
 
-// Không có lỗi ngay ở remove() không chứng minh DELETE sẽ thành công.
-em.flush(); // Có thể phát sinh lỗi FK.
+// No error immediately at remove() does not prove DELETE will succeed.
+em.flush(); // Can raise an FK error.
 ```
 
-Nếu constraint được kiểm tra ở commit hoặc provider trì hoãn SQL, lỗi có thể xuất hiện tại `tx.commit()`. Do đó service phải xử lý transaction chứ không chỉ bắt exception quanh đúng lời gọi `remove()`.
+If constraints are checked at commit or the provider defers SQL, the error can arise at `tx.commit()`. Therefore, the service must handle the whole transaction rather than catching exceptions only around the `remove()` call.
 
-### 19.2. Sau lỗi database/transaction, đừng tiếp tục như chưa có gì xảy ra
+### 19.2. After a Database/Transaction Error, Do Not Continue as If Nothing Happened
 
-Với lỗi persistence nghiêm trọng như constraint violation hoặc optimistic locking, transaction có thể đã bị đánh dấu rollback-only. Không nên bắt lỗi rồi tiếp tục thực hiện thay đổi khác và cố commit như thông thường.
+With serious persistence errors such as constraint violations or optimistic locking, the transaction may already be marked rollback-only. Do not catch the error and continue making other modifications hoping to commit normally.
 
-Cách an toàn thường là rollback khi cần, kết thúc persistence context/đơn vị công việc và khởi tạo một transaction mới nếu nghiệp vụ có phương án phục hồi.
+The safe approach is usually rolling back when needed, ending the persistence context/unit of work, and initiating a new transaction if business rules allow a recovery path.
 
-## 20. Spring Data JPA: deleteById, getReference và transaction
+## 20. Spring Data JPA: `deleteById`, `getReference`, and Transactions
 
-Trong ứng dụng Spring Boot dùng Spring Data JPA, repository có API tiện ích như:
+In Spring Boot applications using Spring Data JPA, repositories provide convenient APIs such as:
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -1119,16 +1119,16 @@ public interface TaskRepository
 }
 ```
 
-Các phương thức thường dùng:
+Common methods:
 
-- `findById(id)`: trả `Optional<Task>`.
-- `delete(entity)`: yêu cầu xóa entity theo cơ chế repository/JPA tương ứng.
-- `deleteById(id)`: yêu cầu xóa theo ID, với chi tiết thực thi và xử lý ID không tồn tại phụ thuộc phiên bản Spring Data JPA.
-- `getReferenceById(id)`: nhận reference theo ID mà **không bảo đảm kiểm tra tồn tại ngay**.
+- `findById(id)`: returns `Optional<Task>`.
+- `delete(entity)`: requests entity deletion via the corresponding repository/JPA mechanism.
+- `deleteById(id)`: requests deletion by ID, with execution details and missing-ID handling depending on the Spring Data JPA version.
+- `getReferenceById(id)`: returns a reference by ID **without guaranteeing an immediate existence check**.
 
-### 20.1. Ưu tiên contract rõ ràng khi cần phân biệt not found
+### 20.1. Prefer an Explicit Contract When Distinguishing Not Found
 
-Ví dụ service:
+Service example:
 
 ```java
 package com.example.tasks;
@@ -1156,70 +1156,70 @@ public class TaskService {
 }
 ```
 
-Ví dụ cho thấy lựa chọn nghiệp vụ: **không tìm thấy → trả `false`**. Nếu tìm thấy, repository yêu cầu xóa. Transaction do Spring quản lý và commit xảy ra khi phương thức kết thúc thành công qua transaction interceptor; exception tại commit có thể được ném tới caller.
+The example shows a business choice: **not found → return `false`**. If found, the repository requests deletion. The transaction is managed by Spring and commit happens when the method finishes normally through the transaction interceptor; exceptions at commit may be thrown to the caller.
 
-Không nên giả định kết quả `true` được quyết định trước commit là chứng minh tài nguyên chắc chắn đã bị xóa: vẫn có thể gặp conflict/constraint ở thời điểm commit. Phải để transaction propagation và exception handling được xử lý đúng ở ranh giới service/caller.
+Do not assume a `true` result decided before commit proves the resource is definitely deleted: a conflict/constraint error can still occur at commit time. Transaction propagation and exception handling must be handled properly at the service/caller boundary.
 
-### 20.2. Vì sao không nên đoán hành vi deleteById() cho mọi phiên bản?
+### 20.2. Why Not Guess `deleteById()` Behavior Across All Versions?
 
-Các phiên bản Spring Data JPA có thể khác nhau về cách triển khai và xử lý xóa ID không tồn tại. Thay vì dựa vào một hành vi exception cụ thể mà chưa xác nhận phiên bản thư viện của dự án, hãy định nghĩa **hợp đồng nghiệp vụ độc lập**:
+Spring Data JPA versions can differ in implementation and how deleting a non-existent ID is handled. Rather than relying on a specific exception behavior without verifying your project's library version, define a **version-independent business contract**:
 
-- Nếu không tồn tại, trả `false` hoặc ném ngoại lệ ứng dụng `TaskNotFoundException`.
-- Nếu tồn tại, gọi delete trong transaction.
-- Nếu xảy ra concurrency conflict, xử lý riêng.
-- Nếu có ràng buộc dữ liệu phụ thuộc, trả lỗi nghiệp vụ thích hợp.
+- If it does not exist, return `false` or throw an application exception `TaskNotFoundException`.
+- If it exists, call delete inside the transaction.
+- If a concurrency conflict occurs, handle it specifically.
+- If dependent data constraints block it, return an appropriate business error.
 
-Dùng `findById`/`EntityManager.find` khi cần thông báo “không tồn tại” rõ ràng, thay vì kỳ vọng một phương thức xóa tiện ích sẽ diễn đạt đúng mọi trường hợp.
+Use `findById`/`EntityManager.find` when an explicit "not found" message is needed, rather than expecting a convenience delete method to express every nuance.
 
-### 20.3. getReferenceById không xác nhận sự tồn tại
+### 20.3. `getReferenceById` Does Not Confirm Existence
 
-`getReferenceById(id)` của Spring Data JPA có ý nghĩa tham chiếu tương tự `EntityManager.getReference()`. Nó có thể không truy vấn ngay và có thể thất bại khi proxy được truy cập. Vì vậy, không nên dùng nó để kiểm tra sự tồn tại trước khi trả HTTP 200 hay 204.
+Spring Data JPA's `getReferenceById(id)` has reference semantics similar to `EntityManager.getReference()`. It may not query immediately and can fail when the proxy is accessed. Therefore, do not use it to verify existence before returning HTTP 200 or 204.
 
-## 21. Thiết kế HTTP API khi tài nguyên đã bị xóa
+## 21. Designing HTTP APIs When a Resource Has Been Deleted
 
-Với một REST API:
+For a REST API:
 
 ```text
 DELETE /api/tasks/101
 ```
 
-Ứng dụng cần phân biệt **hợp đồng HTTP** với **cách JPA lưu trữ**.
+The application must separate the **HTTP contract** from **how JPA stores data**.
 
-### 21.1. Một số lựa chọn phản hồi
+### 21.1. Response Options
 
-| Tình huống | Phản hồi có thể chọn | Lý do |
+| Situation | Possible Response | Reason |
 | --- | --- | --- |
-| Task tồn tại và xóa thành công | `204 No Content` | Xóa thành công, không cần trả body. |
-| Task không tồn tại, API báo rõ thiếu tài nguyên | `404 Not Found` | Caller được thông báo ID không có tài nguyên theo ngữ cảnh API. |
-| Task không tồn tại, API coi DELETE là idempotent no-op | `204 No Content` | Mục tiêu “không còn tài nguyên” đã được thỏa mãn. |
-| Biết chắc tài nguyên đã bị loại bỏ vĩnh viễn, có chính sách tombstone | `410 Gone` | Chỉ dùng khi API thực sự có thông tin về trạng thái bị xóa và muốn diễn đạt điều đó. |
-| Dữ liệu đã bị sửa/xóa giữa hai thao tác với version cũ | Có thể `409 Conflict` hoặc phản hồi precondition như `412 Precondition Failed` nếu dùng `If-Match` | Xử lý xung đột theo hợp đồng API và ETag/version. |
-| Task còn bị work log tham chiếu, không cho xóa | Thường `409 Conflict` | Việc xóa xung đột với ràng buộc nghiệp vụ hiện tại. |
+| Task exists and deletes successfully | `204 No Content` | Deleted successfully, no response body needed. |
+| Task does not exist; API explicitly reports missing resource | `404 Not Found` | Caller is informed the ID has no resource per API context. |
+| Task does not exist; API treats DELETE as idempotent no-op | `204 No Content` | Goal "resource absent" is already satisfied. |
+| Known to be permanently removed, with tombstone policy | `410 Gone` | Only use when the API truly tracks deleted state and wants to express it. |
+| Data edited/deleted concurrently with stale version | Possibly `409 Conflict`, or precondition response like `412 Precondition Failed` with `If-Match` | Handles conflict per API contract and ETag/version. |
+| Task still referenced by work logs, deletion disallowed | Usually `409 Conflict` | Deletion conflicts with current business constraints. |
 
-**Idempotency của HTTP DELETE không có nghĩa mọi lần gọi phải trả cùng status code.** Nó có nghĩa lặp lại cùng yêu cầu không làm tăng tác dụng thay đổi trạng thái tài nguyên ngoài mục tiêu xóa. API có thể chọn `204` cho lần đầu và `404` cho lần sau, tùy contract.
+**Idempotency of HTTP DELETE does not mean every call must return the exact same status code.** It means repeating the same request does not cause additional state changes beyond the deletion goal. An API may choose `204` on the first call and `404` on subsequent calls, depending on its contract.
 
-Không nên trả `410 Gone` chỉ vì `find()` trả `null`: từ kết quả đó, ứng dụng **không biết** ID chưa từng tồn tại hay đã từng được tạo rồi bị xóa. Muốn phân biệt cần tombstone, audit log hoặc cơ chế lưu lịch sử riêng.
+Do not return `410 Gone` solely because `find()` returned `null`: from that result, the application **cannot tell** whether the ID never existed or once existed and was deleted. Distinguishing them requires tombstones, audit logs, or dedicated history tracking.
 
-### 21.2. DTO/command thay vì nhận nguyên entity detached
+### 21.2. DTOs/Commands Instead of Accepting a Whole Detached Entity
 
-Endpoint chỉ nên nhận ID, hoặc thêm expected version nếu concurrency contract yêu cầu:
+An endpoint should accept only the ID, plus expected version if the concurrency contract requires it:
 
 ```text
 DELETE /api/tasks/101
 If-Match: "version-2"
 ```
 
-Service sẽ tải và kiểm tra managed entity, quyền xóa, version và các ràng buộc trước khi gọi remove. Tránh nhận một JSON object `Task` hoàn chỉnh từ client rồi gọi `merge()`/`remove()` không kiểm soát, vì có thể chứa association và dữ liệu cũ.
+The service loads and checks the managed entity, delete permissions, version, and constraints before calling remove. Avoid receiving a complete `Task` JSON object from the client and blindly calling `merge()`/`remove()`, as it may carry stale data and associations.
 
-### 21.3. Security cũng là một phần của “không tìm thấy”
+### 21.3. Security Is Also Part of "Not Found"
 
-Khi tài nguyên thuộc tenant hoặc người dùng nhất định, **tồn tại trong database** chưa đủ để trả về cho caller. Ví dụ Task#101 có thể tồn tại nhưng thuộc một tenant khác. Query nên có điều kiện quyền truy cập/tenant phù hợp, và API có thể chủ động trả `404` để không tiết lộ sự tồn tại của tài nguyên, tùy chính sách bảo mật.
+When resources belong to a specific tenant or user, **existing in the database** is not enough to return them to a caller. For instance, `Task#101` may exist yet belong to a different tenant. Queries should include appropriate access/tenant predicates, and APIs may intentionally return `404` to avoid leaking resource existence, depending on security policy.
 
-Không nên dựa vào `find(Task.class, id)` đơn thuần mà bỏ qua authorization.
+Do not rely on bare `find(Task.class, id)` while skipping authorization.
 
-## 22. Kiểm tra tồn tại: exists, count và race condition
+## 22. Checking Existence: `exists`, `count`, and Race Conditions
 
-Một mẫu thường thấy:
+A commonly seen pattern:
 
 ```java
 if (taskRepository.existsById(id)) {
@@ -1227,18 +1227,18 @@ if (taskRepository.existsById(id)) {
 }
 ```
 
-Mẫu này có ít nhất hai vấn đề:
+This pattern has at least two issues:
 
-1. **Hai lần truy cập database** trong khi nhiều khi chỉ cần một query/delete hợp lý.
-2. **Race condition:** sau `existsById`, transaction khác có thể xóa Task trước `deleteById`.
+1. **Two database round trips** when often a single appropriate query/delete suffices.
+2. **Race condition:** after `existsById`, another transaction can delete the `Task` before `deleteById`.
 
-`existsById` cho biết điều kiện tại thời điểm đọc, không khóa hàng đến thời điểm xóa.
+`existsById` reports the state at read time; it does not lock the row until deletion time.
 
-Nếu ứng dụng không cần phân biệt các trạng thái chi tiết, một câu bulk DELETE trả affected rows có thể là lựa chọn hiệu quả, nhưng phải chấp nhận giới hạn về callbacks/cascade/version. Nếu cần vòng đời entity, version, authorization và business rules, `find → remove` trong transaction phù hợp là lựa chọn dễ kiểm soát hơn.
+If the application does not need fine-grained state distinctions, a bulk DELETE returning affected rows can be an efficient choice, while accepting its limitations around callbacks/cascades/versions. If you need entity lifecycle, versioning, authorization, and business rules, `find → remove` inside an appropriate transaction is easier to control.
 
-### 22.1. Lựa chọn lock khi cần bảo vệ quyết định xóa
+### 22.1. Locking Options When Protecting a Delete Decision
 
-Nếu xóa Task chỉ khi không còn một điều kiện tranh chấp, cân nhắc:
+If deleting a `Task` must hold against a competing condition, consider:
 
 ```java
 Task task = em.find(
@@ -1248,54 +1248,54 @@ Task task = em.find(
 );
 ```
 
-Đây là ví dụ tìm kèm pessimistic write lock trong transaction khi hỗ trợ. Nó có thể giúp ngăn cập nhật đồng thời lên hàng mục tiêu nhưng không thay thế khóa/constraint cho những điều kiện liên quan đến nhiều hàng, và có thể làm tăng deadlock/lock wait.
+This example finds with a pessimistic write lock inside a transaction when supported. It can help prevent concurrent updates on the target row, yet does not replace locks/constraints for multi-row invariants and can increase deadlocks/lock waits.
 
-Không nên dùng pessimistic lock chỉ để xử lý một thao tác xóa đơn giản mà không có nhu cầu nhất quán tương ứng.
+Do not apply pessimistic locking just for a routine simple deletion without a matching consistency requirement.
 
-## 23. Dữ liệu cũ trong cache và persistence context
+## 23. Stale Data in Caches and the Persistence Context
 
-JPA có hai khái niệm thường bị gọi chung là “cache”:
+JPA has two concepts often loosely called "cache":
 
-- **Persistence Context/first-level cache:** phạm vi một EntityManager; lưu các managed entity và theo dõi thay đổi.
-- **Second-level cache** (nếu provider bật): có thể chia sẻ dữ liệu entity giữa nhiều persistence contexts và được provider quản lý theo quy tắc caching.
+- **Persistence Context / first-level cache:** scoped to one `EntityManager`; stores managed entities and tracks changes.
+- **Second-level cache** (if enabled by the provider): can share entity data across multiple persistence contexts and is managed by the provider per caching rules.
 
-Khi một entity bị xóa qua `EntityManager.remove()` trong transaction, provider có thể cập nhật/loại bỏ dữ liệu cache tương ứng theo các quy tắc của nó.
+When an entity is deleted via `EntityManager.remove()` in a transaction, the provider can update/evict corresponding cache entries according to its rules.
 
-Nhưng khi xóa bằng:
+However, when deleting via:
 
-- Native SQL chạy bên ngoài JPA.
-- Một job database trực tiếp.
+- Native SQL run outside JPA.
+- A direct database job.
 - Database `ON DELETE CASCADE`.
-- Bulk JPQL/SQL với những giới hạn state synchronization.
+- Bulk JPQL/SQL with state synchronization limitations.
 
-thì **managed entity đã tải trước đó vẫn có thể cũ**. Tùy provider/cache configuration, second-level cache cũng có thể cần cơ chế eviction/synchronization phù hợp.
+then **previously loaded managed entities can still be stale**. Depending on provider/cache configuration, the second-level cache may also need appropriate eviction/synchronization.
 
-### 23.1. clear, refresh và close có ý nghĩa khác nhau
+### 23.1. `clear`, `refresh`, and `close` Have Different Meanings
 
-| Phương thức | Ý nghĩa khi dữ liệu bị xóa ở database |
+| Method | Meaning When Data Is Deleted in Database |
 | --- | --- |
-| `em.refresh(entity)` | Cố tải lại trạng thái cho managed entity; nếu hàng mất có thể thất bại. |
-| `em.clear()` | Tách tất cả managed entities; một `find()` sau đó có cơ hội tải lại theo context hiện tại. |
-| `em.detach(entity)` | Tách một managed entity; object cũ vẫn tồn tại trong Java. |
-| `em.close()` | Đóng application-managed EntityManager, kết thúc phạm vi context tương ứng. |
-| `emFactory.getCache().evict(Task.class, id)` | Yêu cầu xử lý entry trong second-level cache của JPA khi hỗ trợ; **không thay thế clear** trên persistence context hiện tại. |
+| `em.refresh(entity)` | Attempts to reload state for a managed entity; can fail if row is gone. |
+| `em.clear()` | Detaches all managed entities; a subsequent `find()` can reload according to current context. |
+| `em.detach(entity)` | Detaches one managed entity; old object remains in Java. |
+| `em.close()` | Closes an application-managed EntityManager, ending the corresponding context scope. |
+| `emFactory.getCache().evict(Task.class, id)` | Requests handling the entry in JPA's second-level cache if supported; **does not replace `clear`** on the current persistence context. |
 
-**Clear/close không phải lệnh xóa database.** Refresh cũng không tự xóa hàng. Mỗi phương thức xử lý một vấn đề state/lifecycle khác nhau.
+**Clear/close are not database delete commands.** Refresh does not delete rows either. Each method handles a different state/lifecycle concern.
 
-### 23.2. Một EntityManager mới chưa chắc thay thế transaction design
+### 23.2. A New EntityManager Does Not Replace Transaction Design
 
-Đóng EntityManager cũ rồi mở cái mới có thể tránh first-level cache cũ, nhưng vẫn phải xét:
+Closing an old `EntityManager` and opening a new one avoids stale first-level cache, yet you still must consider:
 
-- Transaction và mức isolation.
-- Second-level cache và provider.
-- Dữ liệu chưa commit từ transaction khác.
-- Quy tắc tenant, filtering và soft delete.
+- Transactions and isolation levels.
+- Second-level cache and provider behavior.
+- Uncommitted data from other transactions.
+- Tenant, filtering, and soft-delete rules.
 
-Không nên dùng giải pháp “mở context mới liên tục” thay thế cho thiết kế transaction rõ ràng.
+Do not use "constantly open a new context" as a substitute for clear transaction design.
 
-## 24. Điều gì xảy ra nếu rollback sau remove?
+## 24. What Happens If Rollback Occurs After Remove?
 
-Ví dụ:
+Example:
 
 ```java
 tx.begin();
@@ -1304,126 +1304,126 @@ Task task = em.find(Task.class, 101L);
 em.remove(task);
 em.flush();
 
-// Có lý do nghiệp vụ phải hủy giao dịch:
+// For a business reason, transaction must be canceled:
 tx.rollback();
 ```
 
-Nếu database transaction rollback thành công, thao tác DELETE đã thực thi trong transaction **không được commit**. Hàng có thể vẫn tồn tại trong database sau rollback, tùy những transaction khác và điều kiện thực tế.
+If the database transaction rolls back successfully, the DELETE operation executed in the transaction **is not committed**. The row can still exist in the database after rollback, subject to other transactions and actual conditions.
 
-Tuy nhiên, không nên nghĩ object `task` trong bộ nhớ sẽ tự chuyển ngược hoàn toàn về trạng thái managed sạch như trước khi remove. Sau rollback, persistence context và các instance có thể không còn phản ánh đúng state database. Với application-managed EntityManager, cách an toàn thường là **kết thúc context lỗi và tải lại trong một transaction mới**.
+However, do not assume the `task` object in memory completely reverts back into a clean managed state as it was before `remove`. After rollback, the persistence context and instances may no longer accurately reflect database state. With an application-managed `EntityManager`, the safe pattern is usually **ending the failed context and reloading in a new transaction**.
 
-Một tình huống tương tự là `tx.commit()` thất bại vì constraint. Sau khi transaction bị rollback, đừng tiếp tục gửi thao tác khác trên EntityManager lỗi như thể không có gì xảy ra.
+A similar case is `tx.commit()` failing due to a constraint. After the transaction rolls back, do not keep sending more operations on the failed `EntityManager` as if nothing happened.
 
-### 24.1. Không trộn rollback và khôi phục tài nguyên nghiệp vụ
+### 24.1. Do Not Mix Rollback with Business Resource Recovery
 
-Rollback transaction xóa chưa commit khác với **khôi phục entity đã bị xóa và commit từ trước**.
+Rolling back an uncommitted delete transaction differs from **restoring an entity deleted and committed previously**.
 
-Nếu một task đã bị xóa và transaction commit thành công, sau đó người dùng bấm “Undo”, rollback của một transaction mới **không mang hàng cũ trở lại**. Hệ thống cần một trong các giải pháp:
+If a task was deleted and the transaction committed successfully, and later the user clicks "Undo", rolling back a new transaction **will not bring the old row back**. The system needs one of these solutions:
 
-- Soft delete và restore.
-- Lưu bản sao/tombstone đủ dữ liệu để dựng lại entity.
-- Event sourcing hoặc audit/history phục vụ phục hồi.
-- Một thao tác tạo mới có quy tắc ID/relationship rõ ràng.
+- Soft delete and restore.
+- Storing a copy/tombstone with enough data to reconstruct the entity.
+- Event sourcing or audit/history supporting restoration.
+- A new creation operation with explicit ID/relationship rules.
 
-Không nên khôi phục một entity bằng cách tái sử dụng tùy ý instance removed đã bị commit, vì JPA identity, foreign key và generator có thể không cho phép coi đó là cùng hàng cũ.
+Do not restore an entity by arbitrarily reusing a committed removed instance, because JPA identity, foreign keys, and generators may not allow treating it as the exact old row.
 
-## 25. Cơ chế lỗi và cách phản hồi phù hợp
+## 25. Error Mechanisms and Appropriate Responses
 
-Một số ngoại lệ thường liên quan đến tình huống đã xóa/không tồn tại:
+Exceptions commonly associated with deleted/non-existent scenarios:
 
-| Ngoại lệ / tình huống | Nguồn thường gặp | Ý nghĩa cần kiểm tra |
+| Exception / Situation | Common Source | Meaning to Check |
 | --- | --- | --- |
-| `EntityNotFoundException` | Truy cập reference của entity không còn hàng; refresh không thấy hàng. | Hàng được tham chiếu không tồn tại theo state được đọc. |
-| `IllegalArgumentException` | `remove()` với detached entity; tham số không hợp lệ với API JPA. | Lỗi dùng API hoặc lifecycle. |
-| `OptimisticLockException` | Update/delete với version cũ, xung đột đồng thời. | State của entity đã thay đổi hoặc hàng mất kể từ khi được đọc. |
-| `TransactionRequiredException` | Thao tác ghi/lock cần transaction nhưng không có. | Ranh giới transaction sai. |
-| `PersistenceException` hoặc exception provider | Constraint FK, lỗi DB, mismatch schema, vấn đề thực thi. | Cần xem nguyên nhân gốc, rollback và phân loại lỗi. |
-| `NoResultException` | JPQL `getSingleResult()` không có hàng. | Không có kết quả phù hợp, khác với entity removed. |
-| `NonUniqueResultException` | JPQL `getSingleResult()` có nhiều hàng. | Điều kiện truy vấn không xác định duy nhất một kết quả. |
+| `EntityNotFoundException` | Accessing reference to entity whose row no longer exists; refresh finds no row. | Referenced row does not exist in the read state. |
+| `IllegalArgumentException` | `remove()` on detached entity; invalid arguments to JPA API. | API usage or lifecycle error. |
+| `OptimisticLockException` | Update/delete with stale version, concurrent conflict. | Entity state changed or row disappeared since read. |
+| `TransactionRequiredException` | Write/lock operation needing a transaction without one. | Incorrect transaction boundary. |
+| `PersistenceException` or provider exceptions | FK constraint, DB error, schema mismatch, execution issue. | Inspect root cause, roll back, and classify error. |
+| `NoResultException` | JPQL `getSingleResult()` finds no row. | No matching result, distinct from removed entity. |
+| `NonUniqueResultException` | JPQL `getSingleResult()` finds multiple rows. | Query predicate did not identify a unique result. |
 
-Không nên dùng một catch tổng quát:
+Do not use a blanket catch-all:
 
 ```java
 catch (Exception ex) {
-    return false; // "Task không tồn tại"
+    return false; // "Task not found"
 }
 ```
 
-vì lỗi FK, lỗi kết nối hoặc optimistic conflict không có nghĩa task không tồn tại. Nó còn có thể khiến transaction rollback không đúng hoặc che lỗi vận hành.
+because FK errors, connection errors, or optimistic conflicts do not mean the task does not exist. It can also interfere with proper transaction rollback or hide operational failures.
 
-Một hướng xử lý tốt hơn:
+A better handling approach:
 
-- **Không tìm thấy:** kết quả `find() == null` hoặc `Optional.empty()` được biến thành trạng thái nghiệp vụ rõ.
-- **Không được phép xóa:** trả lỗi authorization/validation.
-- **Có dữ liệu phụ thuộc:** trả lỗi conflict nghiệp vụ, hoặc thiết kế cascade/soft-delete nếu đúng domain.
-- **Xung đột concurrent:** phân loại optimistic/locking conflict và định nghĩa chính sách retry/reload.
-- **Database/transaction failure:** rollback và báo lỗi hệ thống phù hợp, không tuyên bố xóa thành công.
+- **Not found:** `find() == null` or `Optional.empty()` becomes a clear business state.
+- **Not permitted to delete:** return authorization/validation error.
+- **Dependent data exists:** return business conflict error, or design cascade/soft-delete if domain permits.
+- **Concurrent conflict:** classify optimistic/locking conflict and define retry/reload policy.
+- **Database/transaction failure:** roll back and report an appropriate system error; never claim deletion succeeded.
 
-## 26. Các sai lầm thường gặp
+## 26. Common Mistakes
 
-### Sai lầm 1 — Nghĩ remove() xóa ngay lập tức
+### Mistake 1 — Thinking `remove()` Deletes Immediately
 
-`em.remove(task)` đánh dấu removed; DELETE có thể chỉ chạy ở flush/commit. Một lỗi xóa có thể xuất hiện muộn.
+`em.remove(task)` marks removed; DELETE may only run at flush/commit. A delete error can appear late.
 
-### Sai lầm 2 — Nghĩ Java object biến mất sau remove()
+### Mistake 2 — Thinking the Java Object Vanishes After `remove()`
 
-Biến Java vẫn giữ object; getter có thể trả field cũ. Object đó không đại diện cho một entity hoạt động sau khi đã removed.
+The Java variable still holds the object; getters can still return old fields. That object does not represent an active entity once removed.
 
-### Sai lầm 3 — Gọi remove() trực tiếp trên detached entity
+### Mistake 3 — Calling `remove()` Directly on a Detached Entity
 
-JPA cần managed entity. Tải lại bằng `find()` và dùng object managed hiện tại.
+JPA requires a managed entity. Reload with `find()` and use the current managed object.
 
-### Sai lầm 4 — Gọi getReference() để kiểm tra tồn tại
+### Mistake 4 — Calling `getReference()` to Check Existence
 
-Reference có thể không truy vấn ngay. Không có exception tại thời điểm lấy proxy **không chứng minh hàng tồn tại**.
+A reference may not query immediately. No exception when obtaining a proxy **does not prove the row exists**.
 
-### Sai lầm 5 — Gọi find() lần nữa trong cùng context và coi đó là refresh database
+### Mistake 5 — Calling `find()` Again in the Same Context Thinking It Refreshes the Database
 
-Persistence context có thể trả lại managed instance cũ. Cần phân biệt identity map với đọc lại dữ liệu ở DB.
+The persistence context can return the old managed instance. Distinguish the identity map from re-reading DB data.
 
-### Sai lầm 6 — Bắt mọi exception thành “not found”
+### Mistake 6 — Catching Every Exception as "Not Found"
 
-`OptimisticLockException`, FK violation và lỗi mạng không phải `find() == null`. Cần phân loại và rollback chính xác.
+`OptimisticLockException`, FK violations, and network errors are not `find() == null`. Classify and roll back accurately.
 
-### Sai lầm 7 — Xóa cha và nghĩ JPA tự xóa mọi con
+### Mistake 7 — Deleting Parent Thinking JPA Auto-Deletes All Children
 
-`@OneToMany` mặc định không cascade REMOVE. Ràng buộc FK có thể khiến xóa cha thất bại.
+`@OneToMany` does not cascade REMOVE by default. FK constraints can cause parent deletion to fail.
 
-### Sai lầm 8 — Bật CascadeType.ALL để tránh lỗi FK
+### Mistake 8 — Enabling `CascadeType.ALL` to Avoid FK Errors
 
-`ALL` có `REMOVE` và có thể xóa entity chia sẻ ngoài ý muốn. Chỉ cascade đúng vòng đời sở hữu.
+`ALL` contains `REMOVE` and can delete shared entities unintentionally. Only cascade strictly within ownership lifecycles.
 
-### Sai lầm 9 — Nhầm orphanRemoval với cascade REMOVE
+### Mistake 9 — Confusing `orphanRemoval` with Cascade REMOVE
 
-Orphan removal xử lý child bị loại khỏi association; cascade REMOVE lan truyền khi entity nguồn bị remove. Hai cơ chế có điểm giao nhưng khác trigger.
+Orphan removal handles children removed from an association; cascade REMOVE propagates when the source entity itself is removed. The two mechanisms overlap in effect yet have different triggers.
 
-### Sai lầm 10 — Bulk DELETE nhưng vẫn dùng managed entities đã tải
+### Mistake 10 — Bulk DELETE While Continuing to Use Loaded Managed Entities
 
-Bulk DML bỏ qua synchronization của persistence context. Object cũ có thể mang dữ liệu đã xóa; cần clear/reload theo thiết kế.
+Bulk DML bypasses persistence context synchronization. Old objects can carry deleted data; clear/reload per design.
 
-### Sai lầm 11 — Coi soft delete là JPA removed
+### Mistake 11 — Treating Soft Delete as JPA Removed
 
-Soft delete là thay đổi một field nghiệp vụ trong hàng còn tồn tại. JPA removed là trạng thái lifecycle yêu cầu xóa entity.
+Soft delete updates a business field on an existing row. JPA removed is a lifecycle state requesting physical entity deletion.
 
-### Sai lầm 12 — Nghĩ @Version bảo đảm không có bất kỳ race nào
+### Mistake 12 — Thinking `@Version` Guarantees No Races Exist at All
 
-`@Version` hỗ trợ optimistic locking trên entity; invariant xuyên nhiều hàng/aggregate còn cần kiểm soát transaction/concurrency riêng.
+`@Version` supports optimistic locking per entity; multi-row/multi-aggregate invariants still require separate transaction/concurrency control.
 
-### Sai lầm 13 — Gửi sự kiện “đã xóa” ngay trong @PreRemove
+### Mistake 13 — Emitting "Deleted" Events Right Inside `@PreRemove`
 
-Callback có thể chạy trước commit. Nếu transaction rollback, sự kiện đã gửi trở thành không đúng sự thật.
+Callbacks can run before commit. If the transaction rolls back, the emitted event becomes false.
 
-### Sai lầm 14 — Bỏ qua trạng thái sau rollback
+### Mistake 14 — Ignoring State After Rollback
 
-Sau transaction lỗi/rollback, không nên tiếp tục coi những object đã removed như managed state sạch. Hãy kết thúc context hoặc tải lại có chủ đích.
+After a failed/rolled-back transaction, do not keep treating removed objects as clean managed state. End the context or reload intentionally.
 
-### Sai lầm 15 — Trả 410 chỉ vì ID không tồn tại
+### Mistake 15 — Returning 410 Simply Because ID Does Not Exist
 
-`find() == null` không cho biết bản ghi chưa từng tồn tại hay đã được xóa. Muốn `410 Gone` cần có thông tin lịch sử/tombstone và chính sách API phù hợp.
+`find() == null` does not tell whether a record never existed or was deleted. Returning `410 Gone` requires history/tombstone tracking and a matching API policy.
 
-## 27. Bài tập tình huống
+## 27. Scenario Exercises
 
-### Bài tập 1 — Xóa ID không tồn tại
+### Exercise 1 — Deleting a Non-Existent ID
 
 ```java
 Task task = em.find(Task.class, 999_999L);
@@ -1432,32 +1432,32 @@ if (task != null) {
 }
 ```
 
-**Câu hỏi:** Khi ID không tồn tại, có lỗi gì mặc định phải phát sinh từ `find()` không?
+**Question:** When the ID does not exist, must an error automatically occur from `find()`?
 
-**Giải thích:** `find()` có thể trả `null`. Ứng dụng nên quyết định contract nghiệp vụ: không tồn tại là no-op hay trả not found. Không nên gọi `remove(null)`.
+**Explanation:** `find()` can return `null`. The application should decide its business contract: non-existent is a no-op or returns not found. Do not call `remove(null)`.
 
-### Bài tập 2 — Lặp xóa cùng ID qua hai request
+### Exercise 2 — Repeating Deletion of the Same ID Across Two Requests
 
-Request đầu xóa Task#101 và commit. Request thứ hai bắt đầu sau đó, mở persistence context mới và gọi `find(101)`.
+The first request deletes `Task#101` and commits. The second request starts later, opens a new persistence context, and calls `find(101)`.
 
-**Giải thích:** Lần thứ hai có thể nhận `null`. API có thể trả `204` (idempotent no-op) hoặc `404` tùy hợp đồng; không cần dựng một entity giả để xóa.
+**Explanation:** The second call can receive `null`. The API can return `204` (idempotent no-op) or `404` depending on contract; no need to construct a dummy entity to delete.
 
-### Bài tập 3 — Hai transaction cùng giữ Task#101
+### Exercise 3 — Two Transactions Holding `Task#101`
 
-A và B cùng đọc version 2. A xóa thành công rồi commit; B sau đó cố sửa title.
+A and B both read version 2. A deletes successfully and commits; B later tries to edit the title.
 
-**Giải thích:** Với `@Version`, B có thể gặp optimistic locking conflict vì hàng không còn tồn tại. Cần rollback, reload hoặc báo conflict; không đơn giản coi cập nhật thành công.
+**Explanation:** With `@Version`, B can encounter an optimistic locking conflict because the row no longer exists. Roll back, reload, or report conflict; do not simply treat the update as succeeding.
 
-### Bài tập 4 — getReference() đến Task#500 không có thật
+### Exercise 4 — `getReference()` to Non-Existent `Task#500`
 
 ```java
 Task reference = em.getReference(Task.class, 500L);
 System.out.println(reference.getTitle());
 ```
 
-**Giải thích:** Provider có thể ném `EntityNotFoundException` lúc lấy reference hoặc khi truy cập field cần tải dữ liệu. Lấy reference không phải phép thử sự tồn tại.
+**Explanation:** The provider can throw `EntityNotFoundException` when obtaining the reference or when accessing fields needing data loading. Getting a reference is not an existence check.
 
-### Bài tập 5 — Bulk DELETE một task đang managed
+### Exercise 5 — Bulk DELETE of a Managed Task
 
 ```java
 Task task = em.find(Task.class, 101L);
@@ -1468,80 +1468,80 @@ em.createQuery("DELETE FROM Task t WHERE t.id = 101")
 System.out.println(task.getTitle());
 ```
 
-**Giải thích:** Object vẫn có thể giữ title cũ dù hàng database đã bị xóa. Bulk JPQL không đồng bộ managed state. Cần thiết kế clear/reload hoặc tránh trộn bulk delete với managed entity đang được sử dụng.
+**Explanation:** The object can still hold the old title even though the database row was deleted. Bulk JPQL does not synchronize managed state. Plan clear/reload or avoid mixing bulk delete with actively used managed entities.
 
-### Bài tập 6 — Xóa Project có Task tham chiếu
+### Exercise 6 — Deleting a Project with Referencing Tasks
 
-Project#10 có hai Task với FK không cho null, nhưng mapping không cascade remove và database không có `ON DELETE CASCADE`.
+`Project#10` has two `Task`s with a non-null FK, yet the mapping does not cascade remove and the database has no `ON DELETE CASCADE`.
 
-**Giải thích:** `remove(project)` có thể dẫn đến lỗi FK tại flush/commit. Cần chọn chính sách: chặn xóa, chuyển task, xóa con trước hoặc soft delete; không mặc định bật cascade ALL.
+**Explanation:** `remove(project)` can lead to an FK error at flush/commit. Choose a policy: block deletion, reassign tasks, delete children first, or soft delete; do not default to `cascade ALL`.
 
-### Bài tập 7 — Xóa mềm Task
+### Exercise 7 — Soft-Deleting a Task
 
-Task#101 có `deletedAt = 2027-01-05T09:00:00` nhưng hàng vẫn tồn tại.
+`Task#101` has `deletedAt = 2027-01-05T09:00:00` yet the row still exists.
 
-**Giải thích:** `find(101)` theo mapping JPA thông thường vẫn có thể tìm thấy Task. Chỉ hệ thống truy vấn/soft-delete policy mới quyết định ẩn dữ liệu khỏi API. Đây không phải JPA removed state.
+**Explanation:** `find(101)` under normal JPA mapping can still find the `Task`. Only query/soft-delete policies decide to hide the data from APIs. This is not the JPA removed state.
 
-### Bài tập 8 — Xóa rồi rollback
+### Exercise 8 — Remove Then Rollback
 
-Service gọi remove và flush, sau đó xảy ra lỗi dẫn đến rollback.
+A service calls remove and flush, then an error occurs causing rollback.
 
-**Giải thích:** DELETE chưa commit có thể được hoàn tác ở database. Nhưng không nên tiếp tục dùng object/context như thể Java state tự quay về managed sạch. Tạo đơn vị công việc mới và đọc lại nếu cần.
+**Explanation:** Uncommitted DELETE can be undone in the database. Yet do not keep using the object/context as if Java state automatically reverted to clean managed. Create a new unit of work and re-read if needed.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**1. `remove()` trả về bình thường có bảo đảm hàng đã bị xóa bền vững không?**
+**1. Does `remove()` returning normally guarantee the row was durably deleted?**
 
-Không. SQL có thể đang chờ flush; commit còn có thể thất bại hoặc transaction rollback.
+No. SQL may be waiting for flush; commit can still fail or the transaction can roll back.
 
-**2. Entity removed còn tồn tại dưới dạng Java object không?**
+**2. Does a removed entity still exist as a Java object?**
 
-Có thể vẫn tồn tại trong heap và được tham chiếu. Nhưng nó đã ở trạng thái removed theo JPA, không đại diện cho entity đang hoạt động.
+It can still exist on the heap and be referenced. Yet it is in the removed state under JPA and does not represent an active entity.
 
-**3. Xóa một detached entity nên bắt đầu thế nào?**
+**3. How should deleting a detached entity start?**
 
-Trong transaction/context phù hợp, tìm entity managed theo ID và chỉ gọi `remove()` nếu thực sự tồn tại và được phép xóa.
+Within an appropriate transaction/context, find the managed entity by ID and only call `remove()` if it actually exists and deletion is permitted.
 
-**4. `find()` và `getReference()` khác nhau khi ID không tồn tại ra sao?**
+**4. How do `find()` and `getReference()` differ when an ID does not exist?**
 
-`find()` có thể trả `null`. `getReference()` có thể trả proxy/reference và chỉ báo thiếu hàng khi truy cập; một số provider báo sớm.
+`find()` can return `null`. `getReference()` can return a proxy/reference and only report the missing row on access; some providers report early.
 
-**5. Vì sao object managed vẫn có title sau khi transaction khác xóa hàng?**
+**5. Why does a managed object still have a title after another transaction deleted the row?**
 
-Vì persistence context giữ state Java; nó không tự đồng bộ liên tục với mọi transaction khác.
+Because the persistence context holds Java state; it does not continuously synchronize with all other transactions.
 
-**6. `@Version` giúp phát hiện tình huống xóa đồng thời thế nào?**
+**6. How does `@Version` help detect concurrent deletion scenarios?**
 
-Provider có thể kiểm tra version khi update/delete; nếu hàng mất hoặc version không khớp, có thể phát sinh optimistic locking conflict.
+The provider can check the version during update/delete; if the row is missing or version mismatches, an optimistic locking conflict can arise.
 
-**7. Bulk JPQL DELETE có gọi `@PreRemove` cho từng entity không?**
+**7. Does a bulk JPQL DELETE invoke `@PreRemove` for each entity?**
 
-Không như thao tác entity `remove()` thông thường. Bulk DML bỏ qua lifecycle callbacks/cascade JPA của từng entity.
+Not like normal entity `remove()` operations. Bulk DML bypasses per-entity JPA lifecycle callbacks/cascades.
 
-**8. Xóa Project với FK từ Task có tự xóa mọi Task không?**
+**8. Does deleting a Project with an FK from Task automatically delete all Tasks?**
 
-Không nếu chưa có cascade/DB cascade hoặc xử lý con riêng. FK có thể từ chối xóa Project.
+No, unless there is cascade/DB cascade or explicit child handling. The FK can reject deleting `Project`.
 
-**9. Soft delete có tương đương gọi `EntityManager.remove()` không?**
+**9. Is soft delete equivalent to calling `EntityManager.remove()`?**
 
-Không. Soft delete là cập nhật trạng thái nghiệp vụ, còn remove là chuyển trạng thái JPA để yêu cầu xóa vật lý.
+No. Soft delete updates a business state, whereas `remove` transitions JPA state to request physical deletion.
 
-**10. Sau rollback do delete lỗi, có nên giữ EntityManager và object removed để tiếp tục thao tác không?**
+**10. After a rollback caused by a delete failure, should you keep the EntityManager and removed object to continue operating?**
 
-Không nên coi state đó là đáng tin. Thường cần kết thúc context/transaction rồi tải lại trong một đơn vị công việc mới.
+Do not treat that state as reliable. Usually end the context/transaction and reload in a new unit of work.
 
-**11. HTTP DELETE có bắt buộc trả 404 khi lặp lại không?**
+**11. Must HTTP DELETE return 404 when repeated?**
 
-Không. API có thể chọn 404 hoặc 204 theo hợp đồng, miễn hành vi an toàn và nhất quán. Idempotency không bắt buộc cùng status code ở mọi lần.
+No. An API can choose 404 or 204 per contract, as long as behavior is safe and consistent. Idempotency does not require the exact same status code on every call.
 
-**12. Vì sao không nên kiểm tra tồn tại bằng `existsById` rồi mặc định xóa sẽ thành công?**
+**12. Why shouldn't you check existence with `existsById` and assume deletion will succeed?**
 
-Vì hàng có thể bị xóa bởi transaction khác giữa hai thao tác. Cần xử lý xung đột và lỗi tại flush/commit.
+Because the row can be deleted by another transaction between the two operations. Handle conflicts and errors at flush/commit.
 
-## 29. Ghi nhớ cốt lõi
+## 29. Core Takeaways
 
-**Một entity bị đánh dấu `removed` trong JPA không nhất thiết đã bị DELETE ngay tại database; một hàng đã bị DELETE trong database cũng không khiến mọi Java object cũ tự biến mất.** Đó là hai lớp trạng thái cần được phân biệt: **vòng đời entity trong persistence context** và **sự tồn tại của hàng dưới các quy tắc transaction/isolation**.
+**An entity marked `removed` in JPA has not necessarily been DELETED immediately in the database; a row DELETED in the database does not make old Java objects automatically vanish either.** Those are two layers of state to distinguish: **entity lifecycle in the persistence context** and **row existence under transaction/isolation rules**.
 
-Khi cần xóa một entity, luồng dễ kiểm soát là **tải managed entity bằng `find()`, kiểm tra tồn tại/quyền/ràng buộc, gọi `remove()` trong transaction và xử lý kết quả ở flush/commit**. Không gọi remove trực tiếp trên detached entity; không xem `getReference()` là phép xác minh tồn tại. Khi hàng bị transaction khác xóa, cần xử lý stale state, optimistic locking và reload theo ngữ cảnh. Khi dùng bulk SQL/JPQL, phải nhận thức rằng persistence context và callbacks/cascade JPA không tự được đồng bộ.
+When deleting an entity, a controllable flow is **loading the managed entity with `find()`, checking existence/permissions/constraints, calling `remove()` inside a transaction, and handling outcomes at flush/commit**. Do not call remove directly on detached entities; do not treat `getReference()` as an existence check. When a row is deleted by another transaction, handle stale state, optimistic locking, and contextual reloads. When using bulk SQL/JPQL, recognize that the persistence context and JPA callbacks/cascades are not automatically synchronized.
 
-Cuối cùng, quyết định **xóa vật lý, xóa mềm, chặn xóa vì dữ liệu phụ thuộc, cascade hay trả not found** là quyết định của domain và API, không chỉ của một annotation. Hiểu đúng entity lifecycle, transaction và ràng buộc database sẽ giúp xử lý an toàn cả những entity đã xóa lẫn các ID không còn dữ liệu tương ứng.
+Finally, deciding between **hard delete, soft delete, blocking deletion due to dependent data, cascading, or returning not found** is a domain and API decision, not merely an annotation choice. Understanding entity lifecycles, transactions, and database constraints properly lets you safely handle both deleted entities and IDs whose corresponding data no longer exists.

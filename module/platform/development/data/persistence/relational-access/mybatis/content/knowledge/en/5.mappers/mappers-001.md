@@ -1,133 +1,133 @@
-# Thiết kế Mapper interface theo nhu cầu truy cập dữ liệu
+# Designing Mapper Interfaces Based on Data Access Needs
 
-## 1. Mapper là hợp đồng truy cập dữ liệu
+## 1. A Mapper Is a Data Access Contract
 
-Trong module MYBATIS, lập trình viên chủ động viết SQL, còn MyBatis hỗ trợ ràng buộc tham số, thực thi và ánh xạ kết quả về đối tượng Java. Mapper interface là nơi công bố hợp đồng Java của những thao tác đó: cần đầu vào gì, trả về hình dạng dữ liệu nào và kết quả mang ý nghĩa gì với bên gọi.
+In the MYBATIS module, developers actively write SQL, while MyBatis assists with parameter binding, execution, and mapping results back to Java objects. A Mapper interface is where the Java contract for those operations is declared: what inputs are required, what data shape is returned, and what the result means to the caller.
 
-Một interface chỉ có các phương thức `insert`, `select`, `update`, `delete` chưa chắc đáp ứng tốt ứng dụng. Màn hình danh sách cần vài cột và giới hạn số dòng; chức năng điều chỉnh giá cần phát hiện phiên bản cũ; giảm tồn kho cần cập nhật nguyên tử theo điều kiện. Thiết kế Mapper nên bắt đầu từ nhu cầu truy cập dữ liệu cụ thể của những tình huống này.
+An interface with only `insert`, `select`, `update`, and `delete` methods may not serve an application well. A list screen needs a few columns and a row limit; a price adjustment feature needs stale-version detection; inventory deduction needs a conditional atomic update. Mapper design should start from the concrete data access needs of these scenarios.
 
-Bài học thuộc chương **Mapper**, tập trung vào thiết kế interface và quan hệ với SQL, tham số, result map, session và giao dịch. Các chủ đề cache, batch, TypeHandler, Spring Boot và kiểm thử được nhắc đến khi chúng ảnh hưởng trực tiếp đến hợp đồng phương thức.
+This lesson belongs to the **Mapper** chapter and focuses on interface design and its relationship with SQL, parameters, result maps, sessions, and transactions. Cache, batch, TypeHandler, Spring Boot, and testing topics are mentioned where they directly affect the method contract.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn phạm vi và tên phương thức Mapper rõ ràng.
-- Thiết kế tham số đơn, nhiều tham số hoặc đối tượng điều kiện.
-- Chọn kiểu trả về theo số dòng và mục đích sử dụng.
-- Thiết kế cập nhật có điều kiện và diễn giải số dòng tác động.
-- Giữ ranh giới giữa SQL của Mapper và điều phối nghiệp vụ/giao dịch của service.
+- Choose clear Mapper scopes and method names.
+- Design single parameters, multiple parameters, or criteria objects.
+- Choose return types based on row count and intended usage.
+- Design conditional updates and interpret affected row counts.
+- Maintain the boundary between Mapper SQL and service-level business/transaction orchestration.
 
-## 2. Bắt đầu từ tình huống sử dụng
+## 2. Starting from Usage Scenarios
 
-Giả sử ứng dụng bán hàng có các nhu cầu:
+Suppose a retail application has the following needs:
 
-| Nhu cầu | Dữ liệu/thao tác cần thiết | Hợp đồng Mapper phù hợp |
+| Need | Required Data / Operation | Suitable Mapper Contract |
 | --- | --- | --- |
-| Hiển thị danh sách sản phẩm | ID, tên, giá; có bộ lọc và giới hạn | `search(criteria)` trả danh sách projection |
-| Hiển thị một tóm tắt sản phẩm | Tối đa một dòng theo khóa | `findSummaryById(productId)` |
-| Kiểm tra SKU tồn tại | Chỉ cần thông tin có/không | `existsBySku(sku)` |
-| Đếm số kết quả theo bộ lọc | Một giá trị tổng hợp | `countMatches(criteria)` |
-| Điều chỉnh giá khi dữ liệu chưa bị người khác đổi | Cập nhật theo ID và phiên bản | `updatePriceIfVersionMatches(...)` trả số dòng tác động |
-| Giảm lượng khả dụng khi đủ hàng | Cập nhật nguyên tử với điều kiện tồn kho | `decreaseAvailableIfEnough(...)` trả số dòng tác động |
+| Display product list | ID, name, price; with filters and limit | `search(criteria)` returning a projection list |
+| Display a product summary | At most one row by key | `findSummaryById(productId)` |
+| Check whether an SKU exists | Only a yes/no indicator | `existsBySku(sku)` |
+| Count results matching filters | A single aggregate value | `countMatches(criteria)` |
+| Adjust price when data has not been changed by someone else | Update by ID and version | `updatePriceIfVersionMatches(...)` returning affected row count |
+| Decrease available quantity when stock is sufficient | Atomic update with stock condition | `decreaseAvailableIfEnough(...)` returning affected row count |
 
-Các phương thức này mô tả nhu cầu của tầng ứng dụng tốt hơn một phương thức tổng quát nhận tên bảng, danh sách cột và chuỗi điều kiện SQL.
+These methods describe the application layer's needs better than a generic method that accepts a table name, column list, and SQL condition string.
 
-Không truyền một chuỗi `whereClause` tùy ý từ controller vào Mapper rồi nối bằng `${whereClause}`. Cách đó làm mất hợp đồng kiểu dữ liệu và có nguy cơ chèn SQL. Với điều kiện tùy chọn, dùng đối tượng điều kiện và SQL động có cấu trúc.
+Do not pass an arbitrary `whereClause` string from a controller into a Mapper and concatenate it with `${whereClause}`. That approach destroys the type contract and introduces SQL injection risk. For optional conditions, use criteria objects and structured dynamic SQL.
 
-### Một trình tự thiết kế thực tế
+### A Practical Design Sequence
 
-1. Xác định bên gọi cần dữ liệu hay cần thay đổi trạng thái nào.
-2. Xác định số dòng tối đa, dữ liệu không tồn tại được biểu diễn thế nào và phạm vi truy cập.
-3. Xác định tham số và hình dạng kết quả.
-4. Viết chữ ký phương thức có ý nghĩa rõ ràng.
-5. Viết SQL và ánh xạ đáp ứng đúng chữ ký đó.
-6. Kiểm tra cả hành vi thành công, không có dữ liệu và xung đột cập nhật.
+1. Identify what data or state change the caller needs.
+2. Determine the maximum row count, how missing data is represented, and the access scope.
+3. Determine parameters and result shape.
+4. Write a method signature with clear meaning.
+5. Write SQL and mappings that accurately fulfill that signature.
+6. Verify success behavior, missing-data behavior, and update conflicts.
 
-Không nhất thiết dùng một kiểu dữ liệu khổng lồ cho mọi bước chỉ vì các thao tác cùng liên quan một bảng.
+It is not necessary to use one huge data type for every step just because the operations relate to the same table.
 
-## 3. Chọn phạm vi của Mapper
+## 3. Choosing the Scope of a Mapper
 
-### 3.1. Theo nhóm dữ liệu và nhu cầu truy cập
+### 3.1. By Data Group and Access Need
 
-Một cách chia nhỏ là:
+One way to split Mappers is:
 
 ```text
 ProductQueryMapper
-  → Truy vấn danh sách, chi tiết, thống kê phục vụ sản phẩm
+  → Queries for lists, details, and statistics serving products
 
 ProductCommandMapper
-  → Cập nhật thuộc tính sản phẩm có điều kiện rõ ràng
+  → Conditional updates of product attributes
 
 InventoryMapper
-  → Đọc và thay đổi số lượng khả dụng
+  → Reading and modifying available quantities
 ```
 
-Đây là một lựa chọn, không phải yêu cầu mọi dự án phải tách đọc/ghi. Với chức năng nhỏ, một `ProductMapper` gọn có thể dễ quản lý hơn nhiều interface rất ít phương thức.
+This is an option, not a requirement that every project must separate reads and writes. For a small feature, a concise `ProductMapper` can be easier to manage than many interfaces with very few methods.
 
-Cần tách khi phạm vi đã khó hiểu, nhóm truy vấn có mục đích khác nhau hoặc có những chính sách cấu hình cần kiểm soát riêng. Tránh một `CommonMapper` chứa SQL cho mọi bảng và cũng tránh tách mỗi câu lệnh thành một interface không có lý do.
+Splitting becomes necessary when the scope becomes hard to understand, query groups serve different purposes, or configuration policies need separate control. Avoid a `CommonMapper` containing SQL for every table, and also avoid splitting every single statement into its own interface without reason.
 
-### 3.2. Mapper không bắt buộc tương ứng một bảng
+### 3.2. A Mapper Does Not Have to Correspond to a Single Table
 
-Một truy vấn báo cáo có thể join nhiều bảng và trả một DTO phục vụ màn hình. Nó vẫn là một thao tác truy cập dữ liệu hợp lệ. Không cần gọi liên tiếp nhiều Mapper chỉ để tái tạo thủ công một join rõ ràng bằng SQL.
+A reporting query can join multiple tables and return a DTO serving a screen. That is still a valid data access operation. There is no need to call multiple Mappers sequentially just to manually recreate a clear SQL join.
 
-Ngược lại, không dồn toàn bộ quy trình nghiệp vụ vào một Mapper chỉ vì quy trình dùng nhiều bảng. Các quyết định như có được đặt hàng, cách tính giá hay khi nào gửi thông báo thường thuộc tầng ứng dụng/nghiệp vụ.
+Conversely, do not cram an entire business workflow into one Mapper just because the workflow touches multiple tables. Decisions such as whether an order is allowed, how prices are calculated, or when notifications are sent usually belong to the application/business layer.
 
 ```mermaid
 flowchart TD
-    A[Controller hoặc tác vụ nền] --> B[Service: kiểm tra và điều phối nghiệp vụ]
-    B --> C[Mapper: hợp đồng truy cập dữ liệu]
-    C --> D[SQL và ánh xạ tham số/kết quả]
+    A[Controller or background job] --> B[Service: business validation and orchestration]
+    B --> C[Mapper: data access contract]
+    C --> D[SQL and parameter/result mapping]
     D --> E[Database]
-    B --> F[Ranh giới giao dịch cho đơn vị công việc]
+    B --> F[Transaction boundary for unit of work]
 ```
 
-## 4. Đặt tên phương thức theo hành vi
+## 4. Naming Methods by Behavior
 
-Những tên như `findSummaryById`, `countMatches`, `existsBySku`, `decreaseAvailableIfEnough` cho biết điều kiện và dạng kết quả. Tên `process`, `handleData`, `query1` không giúp bên gọi hiểu hợp đồng.
+Names like `findSummaryById`, `countMatches`, `existsBySku`, and `decreaseAvailableIfEnough` convey the condition and result shape. Names like `process`, `handleData`, and `query1` do not help callers understand the contract.
 
-Nếu phương thức trả một danh sách đã giới hạn hoặc có thứ tự, làm rõ điều đó trong tên, đối tượng điều kiện hoặc tài liệu phương thức. Không gọi một phương thức là `findAll` khi nó âm thầm chỉ trả một trang mà bên gọi không biết.
+If a method returns a limited or ordered list, make that clear in the name, criteria object, or method documentation. Do not name a method `findAll` when it silently returns only one page without the caller knowing.
 
-Trong Mapper thông thường, namespace kết hợp với tên phương thức tạo ID câu lệnh. Ví dụ:
+In standard Mappers, the namespace combined with the method name forms the statement ID. For example:
 
 ```text
 example.shop.product.ProductQueryMapper.findSummaryById
 ```
 
-Vì chữ ký kiểu tham số không trở thành một phần của ID, tránh overload:
+Because parameter type signatures do not become part of the ID, avoid overloading:
 
 ```java
-// Không dùng thiết kế này để kỳ vọng XML phân biệt hai statement.
+// Do not use this design expecting XML to distinguish the two statements.
 ProductSummary find(long id);
 ProductSummary find(String sku);
 ```
 
-Thay bằng các tên có nghĩa khác nhau:
+Replace them with distinct, meaningful names:
 
 ```java
 ProductSummary findById(long id);
 ProductSummary findBySku(String sku);
 ```
 
-Generic interface như `BaseMapper<T>` cũng không tự sinh SQL trong MyBatis core. Muốn tái sử dụng cần có metadata câu lệnh hoặc cơ chế bổ sung thực sự; chỉ khai báo interface generic không tạo ra `insert` và `select` tương ứng.
+A generic interface like `BaseMapper<T>` also does not auto-generate SQL in MyBatis core. Reuse requires statement metadata or a real supplementary mechanism; merely declaring a generic interface does not generate corresponding `insert` and `select` statements.
 
-## 5. Thiết kế tham số
+## 5. Parameter Design
 
-### 5.1. Tham số đơn
+### 5.1. Single Parameter
 
-Với một khóa đơn giản, có thể dùng:
+For a simple key, you can use:
 
 ```java
 ProductSummary findSummaryById(@Param("productId") long productId);
 ```
 
-Trong XML:
+In XML:
 
 ```xml
 WHERE id = #{productId,jdbcType=BIGINT}
 ```
 
-`@Param` thuộc `org.apache.ibatis.annotations.Param`. Tên tường minh giúp XML không phụ thuộc việc trình biên dịch có giữ tên tham số Java hay không.
+`@Param` belongs to `org.apache.ibatis.annotations.Param`. An explicit name keeps XML independent of whether the compiler preserves Java parameter names.
 
-### 5.2. Nhiều tham số độc lập
+### 5.2. Multiple Independent Parameters
 
 ```java
 int updatePriceIfVersionMatches(
@@ -136,84 +136,84 @@ int updatePriceIfVersionMatches(
         @Param("unitPrice") BigDecimal unitPrice);
 ```
 
-Tên tham số là một phần hợp đồng với XML. Tránh dựa vào những tên như `param1`, `param2` khi tên nghiệp vụ có thể được khai báo rõ.
+Parameter names are part of the contract with XML. Avoid relying on names like `param1` and `param2` when business names can be declared explicitly.
 
-Thay đổi `@Param("unitPrice")` thành tên khác mà không đổi XML là thay đổi không đồng bộ. Java có thể vẫn biên dịch, nhưng binding tham số sẽ lỗi khi chạy.
+Changing `@Param("unitPrice")` to another name without updating XML is an unsynchronized change. Java may still compile, but parameter binding will fail at runtime.
 
-### 5.3. Đối tượng điều kiện
+### 5.3. Criteria Objects
 
-Khi có nhiều bộ lọc và chúng tạo một khái niệm chung, dùng một đối tượng:
+When there are multiple filters that form a shared concept, use an object:
 
 ```java
 List<ProductSummary> search(ProductSearchCriteria criteria);
 ```
 
-Với một JavaBean đơn không được bọc bằng `@Param`, XML có thể dùng trực tiếp `#{minPrice}` hoặc `<if test="active != null">`.
+With a single JavaBean not wrapped in `@Param`, XML can directly use `#{minPrice}` or `<if test="active != null">`.
 
-Nếu đổi chữ ký thành:
+If the signature is changed to:
 
 ```java
 List<ProductSummary> search(@Param("criteria") ProductSearchCriteria criteria);
 ```
 
-thì XML cần truy cập qua `criteria`, chẳng hạn `#{criteria.minPrice}`. Không xem việc thêm `@Param` chỉ là thay đổi trang trí không ảnh hưởng cấu trúc đầu vào.
+then XML must access properties through `criteria`, such as `#{criteria.minPrice}`. Do not treat adding `@Param` as a cosmetic change that has no effect on input structure.
 
-### 5.4. Map và đối tượng có kiểu
+### 5.4. Maps vs. Typed Objects
 
-`Map<String, Object>` linh hoạt nhưng đẩy tên khóa, kiểu giá trị và lỗi chính tả sang runtime. DTO điều kiện giúp IDE và người đọc thấy được hợp đồng.
+`Map<String, Object>` is flexible, but it pushes key names, value types, and typos to runtime. A criteria DTO lets both the IDE and readers see the contract.
 
-Map vẫn hữu ích cho báo cáo thực sự động hoặc một lớp hạ tầng có hợp đồng riêng. Không dùng map cho mọi truy vấn chỉ để tránh định nghĩa vài thuộc tính rõ ràng.
+A Map is still useful for genuinely dynamic reports or an infrastructure layer with its own contract. Do not use a Map for every query just to avoid defining a few clear properties.
 
-### 5.5. Phân biệt không lọc với giá trị false hoặc zero
+### 5.5. Distinguishing No Filter from False or Zero
 
-Nếu `null` nghĩa là bỏ qua điều kiện, chọn wrapper phù hợp:
+If `null` means skipping a condition, choose an appropriate wrapper type:
 
 ```java
 private Boolean active;
 private BigDecimal minPrice;
 ```
 
-Với `Boolean`, ba trạng thái `null`, `true`, `false` có thể lần lượt mang nghĩa không lọc, chỉ đang hoạt động, chỉ ngừng hoạt động. Dùng primitive `boolean` sẽ không biểu diễn được trạng thái không lọc theo cách này.
+With `Boolean`, the three states `null`, `true`, and `false` can respectively mean no filter, active only, and inactive only. Using primitive `boolean` cannot represent the unfiltered state in this way.
 
-Với danh sách ID, phải quy định danh sách rỗng nghĩa là không có kết quả hay bỏ qua điều kiện. Không để một `<if>` vô tình biến tập ID rỗng thành truy vấn toàn bảng.
+For an ID list, you must specify whether an empty list means no results or skipping the condition. Do not let an `<if>` accidentally turn an empty ID set into a full-table query.
 
-## 6. Chọn kiểu trả về
+## 6. Choosing the Return Type
 
-| Nhu cầu | Kiểu thường dùng | Ý nghĩa cần làm rõ |
+| Need | Commonly Used Type | Meaning to Clarify |
 | --- | --- | --- |
-| Một dòng hoặc không có | DTO/đối tượng đơn | Thường trả `null` nếu không có; nhiều hơn một dòng là lỗi cho đường chọn một |
-| Không có hoặc có một dòng, thể hiện rõ vắng mặt | `Optional<T>` khi dùng hỗ trợ tương ứng của MyBatis | Không biến nhiều dòng thành kết quả hợp lệ |
-| Nhiều dòng | `List<T>` | Kết quả rỗng thường là danh sách rỗng |
-| Tổng số | `long` | Phù hợp với kết quả đếm lớn hơn miền `int` |
-| Có/không | `boolean` | SQL nên trả giá trị biểu diễn sự tồn tại, không tải toàn bộ đối tượng |
-| Thay đổi dữ liệu | `int` | Số dòng tác động trong chế độ thực thi thông thường |
-| Dữ liệu rất lớn | `Cursor<T>` trong thiết kế phù hợp | Cần quản lý tài nguyên và session trong suốt quá trình đọc |
+| One row or none | Single DTO/object | Usually returns `null` if absent; more than one row is an error for the single-result path |
+| Zero or one row, making absence explicit | `Optional<T>` when using corresponding MyBatis support | Does not turn multiple rows into a valid result |
+| Multiple rows | `List<T>` | Empty result is usually an empty list |
+| Total count | `long` | Suitable for counts larger than the `int` range |
+| Yes/no | `boolean` | SQL should return a value representing existence, not load an entire object |
+| Data modification | `int` | Affected row count in standard execution mode |
+| Very large dataset | `Cursor<T>` in an appropriate design | Requires managing resources and the session throughout reading |
 
-`List<ProductSummary>` ở Java thường đi với `resultType="...ProductSummary"` hoặc result map của từng phần tử. Không dùng `resultType="list"` chỉ vì phương thức trả danh sách.
+`List<ProductSummary>` in Java usually pairs with `resultType="...ProductSummary"` or an element-level result map. Do not use `resultType="list"` just because the method returns a list.
 
-Không chọn `Map<String, Object>` cho một dòng có cấu trúc ổn định nếu DTO giúp hợp đồng rõ hơn. Một phương thức trả `Map` cũng không mặc nhiên tạo bản đồ nhiều dòng theo ID; nếu cần kết quả được đánh khóa, phải thiết kế với cơ chế như `@MapKey` và quy tắc khóa duy nhất phù hợp.
+Do not choose `Map<String, Object>` for a row with a stable structure if a DTO makes the contract clearer. A method returning `Map` also does not automatically build a multi-row map keyed by ID; if a keyed result is needed, it must be designed with a mechanism such as `@MapKey` and an appropriate unique-key rule.
 
-Nếu truy vấn một dòng theo SKU, database nên có ràng buộc duy nhất khi nghiệp vụ yêu cầu SKU duy nhất. Không dùng `LIMIT 1` để âm thầm che việc dữ liệu trùng mà đáng lẽ phải được phát hiện.
+If querying one row by SKU, the database should have a unique constraint when business rules require SKU uniqueness. Do not use `LIMIT 1` to silently hide duplicate data that ought to be detected.
 
-## 7. Projection thay vì tải mọi cột
+## 7. Projections Instead of Loading All Columns
 
-Danh sách sản phẩm chỉ cần ID, tên và giá thì có thể trả `ProductSummary`, thay vì đối tượng chứa mô tả dài, dữ liệu quản trị và mọi thuộc tính liên quan.
+If a product list only needs ID, name, and price, it can return `ProductSummary` instead of an object containing long descriptions, administrative metadata, and every related attribute.
 
-Projection rõ ràng mang lại ba lợi ích:
+Explicit projections provide three benefits:
 
-- SQL chỉ chọn cột cần cho tình huống sử dụng.
-- Result map thể hiện đúng dữ liệu được trả về.
-- Bên gọi không nhầm một đối tượng chỉ được nạp một phần với đối tượng đầy đủ.
+- SQL selects only the columns needed for the usage scenario.
+- The result map accurately reflects the returned data.
+- Callers do not confuse a partially populated object with a full object.
 
-Không gọi kiểu là `Product` rồi dùng nó cho cả bản đầy đủ và bản chỉ có ID/tên mà không phân biệt. Một thuộc tính `null` khi đó khó biết là database thực sự `NULL` hay truy vấn không chọn cột đó.
+Do not name a type `Product` and use it for both the full version and an ID/name-only version without distinction. A `null` attribute then makes it hard to tell whether the database actually holds `NULL` or the query simply omitted that column.
 
-Đối với dữ liệu tiền tệ, `BigDecimal` thường phù hợp hơn `double` khi cần biểu diễn số thập phân chính xác. Nếu dùng kiểu nghiệp vụ riêng như `Money`, việc chọn DTO chưa đủ; cần cấu hình chuyển đổi như TypeHandler hoặc ánh xạ phù hợp.
+For monetary data, `BigDecimal` is generally more appropriate than `double` when exact decimal representation is required. If using a domain-specific type like `Money`, choosing a DTO is not enough; appropriate conversion such as a TypeHandler or suitable mapping must be configured.
 
-## 8. Ví dụ thiết kế nhóm Mapper sản phẩm
+## 8. Example: Designing a Product Mapper Group
 
-Ví dụ dưới đây dùng PostgreSQL, SQL `LIMIT/OFFSET` và ba Mapper. Các đoạn mã mô tả hợp đồng cùng ánh xạ; để thực thi trong ứng dụng riêng, cần MyBatis, JDBC driver, DataSource và factory được cấu hình phù hợp.
+The example below uses PostgreSQL, SQL `LIMIT/OFFSET`, and three Mappers. The code snippets describe the contract and mappings; to execute them in a standalone application, MyBatis, the JDBC driver, DataSource, and factory must be appropriately configured.
 
-### 8.1. Schema minh họa
+### 8.1. Illustrative Schema
 
 ```sql
 CREATE TABLE product (
@@ -232,14 +232,14 @@ CREATE TABLE inventory (
 
 INSERT INTO product (id, sku, name, unit_price, active)
 VALUES
-    (1, 'KB-001', 'Bàn phím', 450000.00, TRUE),
-    (2, 'MS-001', 'Chuột', 200000.00, TRUE);
+    (1, 'KB-001', 'Keyboard', 450000.00, TRUE),
+    (2, 'MS-001', 'Mouse', 200000.00, TRUE);
 
 INSERT INTO inventory (product_id, available_qty)
 VALUES (1, 10), (2, 5);
 ```
 
-### 8.2. Projection kết quả
+### 8.2. Result Projection
 
 ```java
 package example.shop.product;
@@ -277,9 +277,9 @@ public class ProductSummary {
 }
 ```
 
-Kiểu này chỉ phục vụ thông tin tóm tắt, không chứa toàn bộ trạng thái để cập nhật sản phẩm.
+This type serves summary information only and does not hold the full state needed to update a product.
 
-### 8.3. Đối tượng điều kiện
+### 8.3. Criteria Object
 
 ```java
 package example.shop.product;
@@ -326,9 +326,9 @@ public class ProductSearchCriteria {
 }
 ```
 
-Hợp đồng của `search` yêu cầu criteria không `null`, offset không âm, limit dương và không vượt mức ứng dụng cho phép. Việc kiểm tra đặt ở tầng tiếp nhận yêu cầu hoặc service trước khi gọi Mapper.
+The `search` contract requires non-null criteria, non-negative offset, and a positive limit not exceeding the application's allowed maximum. Validation belongs in the request-handling or service layer before calling the Mapper.
 
-### 8.4. Mapper truy vấn
+### 8.4. Query Mapper
 
 ```java
 package example.shop.product;
@@ -347,9 +347,9 @@ public interface ProductQueryMapper {
 }
 ```
 
-`search` và `countMatches` dùng cùng bộ lọc, nhưng count không áp dụng limit/offset. Nếu ứng dụng luôn nhầm những thuộc tính này, có thể tách đối tượng bộ lọc khỏi yêu cầu phân trang. Với ví dụ nhỏ, quy định rõ ý nghĩa của từng phương thức là đủ.
+`search` and `countMatches` share the same filters, while count does not apply limit/offset. If an application continually mixes up these properties, the filter object can be separated from the pagination request. For a small example, clearly documenting each method's meaning is sufficient.
 
-Mapper XML, đặt tại `mapper/ProductQueryMapper.xml`:
+Mapper XML, placed at `mapper/ProductQueryMapper.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -406,11 +406,11 @@ Mapper XML, đặt tại `mapper/ProductQueryMapper.xml`:
 </mapper>
 ```
 
-Fragment dùng chung giúp search và count giữ cùng điều kiện. Nó không phải cơ chế tự bảo đảm đồng bộ nếu sau này một phương thức được sửa thêm điều kiện bên ngoài fragment.
+The shared fragment helps `search` and `count` maintain the same conditions. It does not automatically guarantee synchronization if one method is later modified with extra conditions outside the fragment.
 
-`existsBySku` hữu ích cho phản hồi sớm, nhưng không thay thế ràng buộc `UNIQUE`. Hai giao dịch vẫn có thể cùng kiểm tra chưa tồn tại rồi cùng thử insert; database phải giữ tính duy nhất.
+`existsBySku` is useful for early feedback, but it does not replace the `UNIQUE` constraint. Two transactions can still both check that an SKU does not exist and then both attempt to insert; the database must enforce uniqueness.
 
-### 8.5. Mapper cập nhật giá với optimistic locking
+### 8.5. Mapper for Updating Price with Optimistic Locking
 
 ```java
 package example.shop.product;
@@ -426,7 +426,7 @@ public interface ProductCommandMapper {
 }
 ```
 
-XML ở `mapper/ProductCommandMapper.xml`:
+XML at `mapper/ProductCommandMapper.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -444,16 +444,16 @@ XML ở `mapper/ProductCommandMapper.xml`:
 </mapper>
 ```
 
-Trong chế độ cập nhật trả số dòng thông thường:
+In normal row-count update mode:
 
-- `1`: có dòng khớp ID và phiên bản, cập nhật đã tác động đến dòng đó trong giao dịch hiện tại.
-- `0`: không có dòng khớp cả hai điều kiện; có thể sản phẩm không tồn tại hoặc phiên bản đã thay đổi.
+- `1`: a row matched both ID and version, and the update affected that row in the current transaction.
+- `0`: no row matched both conditions; either the product does not exist or the version has changed.
 
-Không chỉ từ `0` mà kết luận chắc chắn “người khác đã sửa”. Muốn báo nguyên nhân chi tiết cần thiết kế thêm việc đọc hoặc quy ước lỗi; cũng phải xét khả năng dữ liệu tiếp tục thay đổi giữa các thao tác.
+Do not conclude with certainty that "someone else modified it" from `0` alone. Reporting a detailed cause requires designing an additional read or error convention, while also accounting for the possibility that data continues to change between operations.
 
-Service kiểm tra giá không `null` và không âm trước khi gọi. Check constraint trong schema là lớp bảo vệ bổ sung, không thay trải nghiệm báo lỗi của ứng dụng.
+The service validates that the price is non-null and non-negative before calling. The check constraint in the schema is an additional safeguard, not a replacement for application error reporting.
 
-### 8.6. Mapper giảm tồn khả dụng có điều kiện
+### 8.6. Mapper for Conditional Available-Stock Deduction
 
 ```java
 package example.shop.product;
@@ -467,7 +467,7 @@ public interface InventoryMapper {
 }
 ```
 
-XML ở `mapper/InventoryMapper.xml`:
+XML at `mapper/InventoryMapper.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -485,15 +485,15 @@ XML ở `mapper/InventoryMapper.xml`:
 </mapper>
 ```
 
-Điều kiện kiểm tra đủ hàng và phép trừ nằm trong cùng một statement. Cách này tránh khoảng hở của quy trình đọc tồn kho ở ứng dụng, kiểm tra rồi cập nhật vô điều kiện.
+The sufficiency check and subtraction reside in the same statement. This avoids the race gap of reading inventory in the application, checking it, and then running an unconditional update.
 
-`0` nghĩa là không có dòng đáp ứng toàn bộ điều kiện, bao gồm trường hợp thiếu hàng, thiếu dòng tồn kho hoặc quantity không hợp lệ. Service vẫn phải kiểm tra quantity dương trước khi gọi và diễn giải kết quả phù hợp.
+`0` means no row satisfied all conditions, including insufficient stock, missing inventory row, or invalid quantity. The service must still validate a positive quantity before calling and interpret the result appropriately.
 
-Một câu UPDATE nguyên tử không đồng nghĩa toàn bộ quy trình đặt hàng đã có giao dịch đúng. Nếu còn tạo đơn, ghi chi tiết hoặc trừ nhiều sản phẩm, service cần điều phối chúng trong ranh giới giao dịch phù hợp.
+An atomic UPDATE statement does not mean the entire order placement workflow is already transactionally sound. If creating an order, writing order lines, or deducting multiple products is also involved, the service must coordinate them within an appropriate transaction boundary.
 
-### 8.7. Đăng ký các Mapper
+### 8.7. Registering the Mappers
 
-Trong cấu hình Java thuần đã có DataSource và environment, thêm đúng tài nguyên:
+In a plain Java configuration that already has a DataSource and environment, add the exact resources:
 
 ```xml
 <mappers>
@@ -503,13 +503,13 @@ Trong cấu hình Java thuần đã có DataSource và environment, thêm đúng
 </mappers>
 ```
 
-Đặt phần này ở vị trí hợp lệ trong `mybatis-config.xml`. Tài nguyên dưới `src/main/resources/mapper` được tham chiếu bằng tên classpath `mapper/...`, không phải đường dẫn source tree.
+Place this section in a valid position inside `mybatis-config.xml`. Resources under `src/main/resources/mapper` are referenced by the classpath name `mapper/...`, not the source tree path.
 
-Dùng cùng namespace với interface và ID với tên phương thức. Sự tồn tại của interface không tự chứng minh XML đã được nạp vào factory đang sử dụng.
+Use the same namespace as the interface and the same ID as the method name. The existence of the interface does not prove that the XML has been loaded into the factory in use.
 
-## 9. Đặt ranh giới giao dịch ở đơn vị công việc
+## 9. Placing Transaction Boundaries at the Unit of Work
 
-Ví dụ Java thuần giảm lượng khả dụng của hai sản phẩm cùng thành công hoặc cùng rollback:
+A plain Java example that deducts available quantities of two products so both succeed or both roll back:
 
 ```java
 package example.shop.product;
@@ -530,11 +530,11 @@ public final class InventoryService {
             long firstProductId, int firstQuantity,
             long secondProductId, int secondQuantity) {
         if (firstQuantity <= 0 || secondQuantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
         if (firstProductId == secondProductId) {
             throw new IllegalArgumentException(
-                    "Ví dụ này yêu cầu hai sản phẩm khác nhau");
+                    "This example requires two different products");
         }
 
         try (SqlSession session = factory.openSession(ExecutorType.SIMPLE, false)) {
@@ -544,12 +544,12 @@ public final class InventoryService {
                 if (mapper.decreaseAvailableIfEnough(
                         firstProductId, firstQuantity) != 1) {
                     throw new IllegalStateException(
-                            "Không giảm được sản phẩm thứ nhất");
+                            "Could not deduct the first product");
                 }
                 if (mapper.decreaseAvailableIfEnough(
                         secondProductId, secondQuantity) != 1) {
                     throw new IllegalStateException(
-                            "Không giảm được sản phẩm thứ hai");
+                            "Could not deduct the second product");
                 }
 
                 session.commit();
@@ -562,71 +562,71 @@ public final class InventoryService {
 }
 ```
 
-Cả hai lời gọi dùng cùng session và giao dịch. Nếu mỗi Mapper tự mở session riêng và tự commit, service không còn bảo đảm hai cập nhật cùng nguyên tử.
+Both calls share the same session and transaction. If each Mapper opened its own session and committed independently, the service could no longer guarantee that both updates are atomic together.
 
-Ví dụ chọn `ExecutorType.SIMPLE` tường minh để diễn giải số dòng ngay ở mỗi lời gọi. Trong quy trình nhiều sản phẩm thực tế, cần thêm chính sách thứ tự cập nhật nhất quán và xử lý xung đột phù hợp với yêu cầu tải; các giao dịch vẫn có thể gặp tranh chấp ở database.
+The example explicitly chooses `ExecutorType.SIMPLE` to interpret row counts immediately on each call. In a real multi-product workflow, a consistent update ordering policy and conflict handling tailored to load requirements are also needed; transactions can still experience contention in the database.
 
-Trong Spring Boot tích hợp MyBatis, thường tiêm Mapper và đặt `@Transactional` tại service qua cơ chế giao dịch Spring. Mapper phải gắn với đúng factory/DataSource và transaction manager. Annotation chỉ có hiệu lực khi lời gọi đi qua cơ chế quản lý giao dịch tương ứng; không tự mở thêm session Java thuần rồi mặc định nó thuộc giao dịch Spring hiện tại.
+When Spring Boot integrates MyBatis, Mappers are typically injected and `@Transactional` is placed on the service via Spring's transaction mechanism. The Mapper must be bound to the proper factory/DataSource and transaction manager. The annotation takes effect only when calls go through the corresponding transaction management mechanism; do not manually open another plain Java session and assume it participates in the current Spring transaction.
 
-## 10. Hợp đồng cập nhật, generated keys và batch
+## 10. Update Contracts, Generated Keys, and Batch
 
-### 10.1. Số dòng tác động không phải khóa sinh tự động
+### 10.1. Affected Row Count Is Not the Auto-Generated Key
 
-Một phương thức insert thường có dạng:
+An insert method typically has the form:
 
 ```java
 int insert(NewProduct command);
 ```
 
-Đây là chữ ký minh họa; `NewProduct` là DTO đầu vào của ứng dụng. Nếu SQL bật generated keys với `keyProperty="id"`, DTO đó cần có thuộc tính nhận khóa phù hợp. Giá trị `int` trả về vẫn là kết quả cập nhật theo cơ chế thực thi, không phải ID mới.
+This is an illustrative signature; `NewProduct` is an application input DTO. If SQL enables generated keys with `keyProperty="id"`, that DTO needs an appropriate property to receive the key. The returned `int` value is still the update result according to the execution mechanism, not the new ID.
 
-Không đặt tên `createAndReturnId` cho một phương thức trả `int` trong khi thực tế nó đang trả số dòng tác động. Nếu tầng ứng dụng muốn một ID, có thể lấy ID đã được gán vào DTO rồi công bố một hợp đồng service riêng.
+Do not name a method `createAndReturnId` when it returns `int` and actually returns the affected row count. If the application layer wants an ID, it can read the ID populated into the DTO and expose a separate service contract.
 
-### 10.2. Không dùng void nếu bên gọi cần phát hiện không cập nhật
+### 10.2. Do Not Use void If the Caller Needs to Detect No-Op Updates
 
-Nếu nghiệp vụ cần biết cập nhật có thực sự khớp dòng nào không, kiểu `void` làm mất thông tin quan trọng. Trả số dòng giúp service phát hiện thiếu dữ liệu hoặc điều kiện không còn đúng.
+If business logic needs to know whether an update actually matched any row, `void` discards critical information. Returning the row count lets the service detect missing data or unmet conditions.
 
-Kiểu `boolean` cho cập nhật có thể chỉ cho biết có tác động hay không theo cơ chế Mapper, nhưng làm mất số lượng cụ thể. Khi cần bảo đảm đúng một dòng, `int` thường diễn đạt tốt hơn.
+A `boolean` return type for updates may indicate whether there was an effect according to the Mapper mechanism, but it loses the exact count. When exactly one row must be guaranteed, `int` usually expresses the contract better.
 
-### 10.3. Batch thay đổi thời điểm có kết quả
+### 10.3. Batch Changes When Results Become Available
 
-Với executor `BATCH`, cập nhật có thể chỉ được xếp hàng. Giá trị trả ngay từ lời gọi Mapper không được diễn giải như số dòng database đã thực thi; kết quả thực tế cần được xử lý ở thời điểm flush/commit qua cơ chế batch.
+With the `BATCH` executor, updates may only be queued. The immediate return value from a Mapper call must not be interpreted as the number of database rows executed; actual results must be handled at flush/commit time via the batch mechanism.
 
-Vì vậy, phương thức dùng cho kiểm tra optimistic locking hoặc giảm tồn kho rồi quyết định ngay dựa trên `rows == 1` cần một chế độ thực thi hỗ trợ hợp đồng đó. Không chuyển toàn bộ ứng dụng sang BATCH chỉ để tối ưu rồi giữ nguyên mọi nhánh kiểm tra kết quả.
+Therefore, methods used for optimistic locking checks or stock deduction that make immediate decisions based on `rows == 1` need an execution mode that supports that contract. Do not switch the entire application to BATCH just for optimization while leaving all result-checking branches unchanged.
 
-Generated keys trong batch cũng phụ thuộc thời điểm thực thi và hỗ trợ của driver. Không hứa với bên gọi rằng ID chắc chắn sẵn sàng ngay sau mỗi lời gọi insert đã được gom batch.
+Generated keys in batch mode also depend on execution timing and driver support. Do not promise callers that an ID is definitely available immediately after each batched insert call.
 
-## 11. Phân trang, sắp xếp và truy vấn lớn
+## 11. Pagination, Sorting, and Large Queries
 
-### 11.1. Phân trang phải có giới hạn và thứ tự rõ ràng
+### 11.1. Pagination Must Have Clear Limits and Ordering
 
-Đối tượng criteria của ví dụ có offset và limit, còn SQL sắp xếp theo khóa `id`. Service cần chặn limit quá lớn và offset âm. Không để phương thức tìm kiếm mặc định trả toàn bộ bảng khi đầu vào bị bỏ trống.
+The example criteria object includes offset and limit, and the SQL sorts by the `id` key. The service must reject excessively large limits and negative offsets. Do not let a search method default to returning the entire table when inputs are omitted.
 
-`ORDER BY` xác định rõ thứ tự mong đợi; nếu sắp xếp theo cột không duy nhất, thêm khóa phụ ổn định khi cần. Với dữ liệu lớn, có thể thiết kế keyset pagination như `findAfterId(lastSeenId, limit)` thay vì offset lớn, tùy nhu cầu điều hướng.
+`ORDER BY` defines the expected order; if sorting by a non-unique column, add a stable secondary key when needed. For large datasets, keyset pagination such as `findAfterId(lastSeenId, limit)` can be designed instead of large offsets, depending on navigation needs.
 
-### 11.2. Không nhận tên cột sắp xếp tùy ý
+### 11.2. Do Not Accept Arbitrary Sort Column Names
 
-`ORDER BY #{sortColumn}` ràng buộc một giá trị, không biến nó thành định danh cột. Dùng `${sortColumn}` với chuỗi bên ngoài lại có nguy cơ chèn SQL.
+`ORDER BY #{sortColumn}` binds a value; it does not turn it into a column identifier. Using `${sortColumn}` with an external string introduces SQL injection risk.
 
-Thiết kế một tập lựa chọn sắp xếp được kiểm soát, dùng enum hoặc mã tiêu chí để chọn các nhánh SQL hợp lệ. Tên cột cuối cùng phải do ứng dụng quyết định từ tập đã biết.
+Design a controlled set of sort choices, using an enum or criterion code to select valid SQL branches. The final column name must be decided by the application from a known set.
 
-### 11.3. Count và danh sách có thể nhìn dữ liệu ở hai thời điểm
+### 11.3. Count and List Can Observe Data at Two Different Points in Time
 
-Ngay cả khi cùng session, `countMatches` rồi `search` không tự bảo đảm một ảnh chụp dữ liệu nhất quán ở mọi mức cô lập. Ví dụ ở `READ COMMITTED`, hai statement có thể thấy dữ liệu đã commit khác nhau.
+Even within the same session, `countMatches` followed by `search` does not automatically guarantee a consistent snapshot across all isolation levels. For instance, under `READ COMMITTED`, the two statements may observe different committed data.
 
-Nếu giao diện chấp nhận thay đổi nhỏ giữa count và trang, có thể ghi rõ điều đó. Nếu nghiệp vụ yêu cầu snapshot nhất quán, cần thiết kế giao dịch hoặc truy vấn phù hợp, không chỉ thay chữ ký Mapper.
+If the UI tolerates minor discrepancies between count and page results, document that explicitly. If business rules require a consistent snapshot, design an appropriate transaction or query rather than merely changing the Mapper signature.
 
-### 11.4. Cursor cần ranh giới tài nguyên riêng
+### 11.4. Cursors Require Their Own Resource Boundary
 
-Nếu trả `Cursor<T>`, việc đọc có thể kéo dài và cần session/connection còn mở. Không tạo cursor trong try-with-resources của session rồi đóng session trước khi bên gọi đọc hết.
+If returning `Cursor<T>`, reading may span a longer period and requires the session/connection to remain open. Do not create a cursor inside a session's try-with-resources block and close the session before the caller finishes reading.
 
-Đây là lý do chọn kiểu trả về không chỉ dựa vào số dòng. Nó còn công bố trách nhiệm về tài nguyên cho bên gọi hoặc lớp điều phối.
+This is why return type selection depends on more than row count. It also declares resource ownership to the caller or orchestration layer.
 
-## 12. Phạm vi dữ liệu và điều kiện truy cập
+## 12. Data Scope and Access Conditions
 
-Trong ứng dụng nhiều khách hàng hoặc người dùng, nhu cầu truy cập thường có phạm vi sở hữu. Một phương thức như `findOrderById` có thể chưa thể hiện điều kiện bắt buộc đó.
+In multi-tenant or multi-user applications, access needs usually carry an ownership scope. A method like `findOrderById` may fail to express that mandatory condition.
 
-Ví dụ hợp đồng rõ hơn:
+A clearer contract example:
 
 ```java
 OrderView findByIdAndCustomerId(
@@ -634,55 +634,55 @@ OrderView findByIdAndCustomerId(
         @Param("customerId") long customerId);
 ```
 
-Đây là ví dụ chữ ký cho một DTO `OrderView` của ứng dụng. SQL cần chứa cả hai điều kiện:
+This is an example signature for an application `OrderView` DTO. The SQL must include both conditions:
 
 ```sql
 WHERE id = #{orderId}
   AND customer_id = #{customerId}
 ```
 
-Service xác định customer ID từ ngữ cảnh truy cập đã được kiểm tra; không tin một customer ID do client tự cung cấp mà bỏ qua chính sách quyền. Mapper đưa phạm vi cần thiết vào điều kiện SQL, còn việc quyết định ai được làm gì vẫn thuộc thiết kế của ứng dụng.
+The service obtains the customer ID from a verified access context; do not trust a customer ID supplied directly by the client while bypassing authorization policies. The Mapper places the required scope into SQL conditions, while deciding who is allowed to do what remains part of application design.
 
-Một phương thức trả quá nhiều cột cũng có thể công bố dữ liệu không cần thiết. Projection theo nhu cầu giúp giảm việc đó, nhưng không thay chính sách phân quyền.
+A method returning too many columns can also expose unnecessary data. Task-specific projections help reduce that exposure, though they do not replace authorization policies.
 
-## 13. Session, cache và tuổi thọ Mapper proxy
+## 13. Session, Cache, and Mapper Proxy Lifetime
 
-Trong Java thuần, Mapper lấy từ `session.getMapper(...)` gắn với session đó. Không giữ proxy trong singleton sau khi session đã đóng, và không chia sẻ một `DefaultSqlSession` giữa các luồng xử lý.
+In plain Java, a Mapper obtained from `session.getMapper(...)` is tied to that session. Do not keep the proxy in a singleton after the session has closed, and do not share a `DefaultSqlSession` across threads.
 
-Chia sẻ factory rồi mở session theo đơn vị công việc là cách thông thường. Trong Spring, Mapper bean phối hợp với cơ chế session do tích hợp quản lý; vòng đời này khác việc tự giữ một proxy từ session Java thuần.
+Sharing the factory and opening a session per unit of work is the standard approach. In Spring, Mapper beans coordinate with integration-managed sessions; this lifecycle differs from manually retaining a proxy from a plain Java session.
 
-Cache cũng không làm thay đổi ý nghĩa hợp đồng. Hai lời gọi truy vấn giống nhau trong cùng session có thể được phục vụ từ local cache tùy điều kiện. Không suy luận rằng “gọi phương thức Mapper” luôn tương đương “gửi thêm một SQL xuống database”.
+Caching also does not change the meaning of the contract. Two identical query calls within the same session may be served from local cache depending on configuration and state. Do not infer that "calling a Mapper method" always equals "sending another SQL query to the database."
 
-Khi tách Mapper đọc và ghi sang các namespace khác nhau, nếu bật cache cấp hai cho truy vấn, cần đánh giá invalidation khi dữ liệu được ghi từ namespace khác. Việc tách interface đẹp không tự tạo sự phối hợp cache; có thể cần cache-ref hoặc một chiến lược nhất quán khác phù hợp.
+When separating read and write Mappers into different namespaces, if second-level caching is enabled for queries, evaluate invalidation when data is written from the other namespace. Cleanly splitting interfaces does not automatically coordinate caches; `cache-ref` or another suitable consistency strategy may be needed.
 
-## 14. Đánh giá thiết kế bằng hành vi
+## 14. Evaluating Design by Behavior
 
-Một interface tốt cần được xác minh bằng dữ liệu và tình huống đại diện, không chỉ biên dịch:
+A good interface must be verified with representative data and scenarios, not just compilation:
 
-| Hành vi cần xác minh | Ví dụ cụ thể |
+| Behavior to Verify | Concrete Example |
 | --- | --- |
-| Hình dạng kết quả | `unit_price` được ánh xạ đúng sang `unitPrice` |
-| Không có dữ liệu | Một bản tóm tắt không tồn tại và danh sách rỗng được xử lý đúng |
-| Bộ lọc ba trạng thái | `active=null`, `true`, `false` cho ba ý nghĩa đã quy định |
-| Đếm và tìm kiếm | Dùng cùng điều kiện, count không bị giới hạn bởi trang |
-| Cập nhật có điều kiện | Phiên bản đúng tác động một dòng; phiên bản cũ không ghi đè |
-| Tồn kho | Đủ hàng giảm đúng, thiếu hàng không làm số lượng âm |
-| Giao dịch | Cập nhật thứ hai thất bại làm cập nhật thứ nhất rollback |
-| Đồng thời | Các yêu cầu cạnh tranh không cùng tiêu thụ lượng hàng ngoài điều kiện SQL |
-| Binding | Tên `@Param`, namespace và ID khớp khai báo XML |
+| Result shape | `unit_price` maps accurately to `unitPrice` |
+| Missing data | A non-existent summary and an empty list are handled properly |
+| Three-state filter | `active=null`, `true`, `false` produce their three defined meanings |
+| Count and search | Use the same conditions; count is not truncated by pagination |
+| Conditional update | Matching version affects one row; stale version does not overwrite |
+| Inventory | Sufficient stock deducts properly; insufficient stock never makes quantity negative |
+| Transaction | Second update failure rolls back the first update |
+| Concurrency | Competing requests cannot collectively consume stock beyond SQL conditions |
+| Binding | `@Param` names, namespace, and IDs match XML declarations |
 
-Mock Mapper hữu ích khi kiểm tra service diễn giải các kết quả `0`/`1`, nhưng không chứng minh SQL, result map hoặc tính nguyên tử của câu cập nhật là đúng. Những đặc tính đó cần kiểm tra với đường MyBatis và database phù hợp.
+Mocking a Mapper is useful for testing how a service interprets `0`/`1` results, but it does not prove that SQL, result maps, or update atomicity are correct. Those properties must be verified against the real MyBatis path and an appropriate database.
 
-Tối ưu sau khi có hợp đồng đúng: chỉ lấy cột cần, giới hạn kết quả, tránh truy vấn lặp theo từng dòng và xem kế hoạch thực thi cho truy vấn quan trọng. Không dùng một phương thức quá tổng quát để đánh đổi khả năng hiểu SQL và kiểm soát đầu vào.
+Optimize only after the contract is right: fetch only needed columns, bound result sizes, avoid per-row repeated queries, and inspect execution plans for critical queries. Do not trade away SQL clarity and input control for an overly generic method.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-1. Từ một màn hình danh sách sản phẩm, liệt kê dữ liệu thật sự cần rồi thiết kế projection và chữ ký Mapper. Giải thích vì sao không cần tải mọi cột.
-2. Viết các trường hợp criteria cho `active=null`, `true`, `false`; kiểm tra search và count dùng cùng quy tắc.
-3. Thêm phương thức tìm theo SKU với giả định SKU duy nhất. Chỉ ra ràng buộc database cần giữ, thay vì chỉ thêm `LIMIT 1`.
-4. Thực hiện hai cập nhật giá cùng expected version trong môi trường thử nghiệm. Giải thích vì sao không phải cả hai đều thành công với cùng phiên bản.
-5. Cho hai yêu cầu cùng giảm lượng tồn thấp. Đối chiếu cập nhật có điều kiện với cách đọc rồi cập nhật vô điều kiện.
-6. Mô tả những điểm cần đổi nếu muốn chạy một quy trình cập nhật dưới executor BATCH, đặc biệt là việc kiểm tra số dòng và lấy generated keys.
-7. Thiết kế một phương thức đọc đơn hàng có điều kiện chủ sở hữu bắt buộc, rồi xác định nơi lấy chủ sở hữu từ ngữ cảnh ứng dụng.
+1. From a product list screen, list the data genuinely needed and design a projection and Mapper signature. Explain why loading all columns is unnecessary.
+2. Write criteria cases for `active=null`, `true`, and `false`; verify that search and count use the same rules.
+3. Add a lookup method by SKU assuming SKU uniqueness. Identify the database constraint needed instead of merely adding `LIMIT 1`.
+4. Run two price updates with the same expected version in a test environment. Explain why both cannot succeed with the same version.
+5. Send two concurrent requests to deduct from low stock. Compare a conditional update with read-then-unconditional-update.
+6. Describe what must change to run an update workflow under the BATCH executor, especially checking row counts and obtaining generated keys.
+7. Design an order-read method with a mandatory owner condition, and identify where the owner comes from in the application context.
 
-Bài làm đạt yêu cầu khi mỗi phương thức trả lời rõ được: truy cập gì, theo điều kiện nào, trả dữ liệu hay số dòng có ý nghĩa gì và nằm trong phạm vi giao dịch/tài nguyên nào. Hợp đồng đó là cơ sở để SQL, ánh xạ và tầng service phối hợp nhất quán.
+Your work is complete when each method clearly answers: what it accesses, under what conditions, what the returned data or row count means, and what transaction/resource scope it belongs to. That contract forms the foundation for SQL, mappings, and the service layer to work together consistently.

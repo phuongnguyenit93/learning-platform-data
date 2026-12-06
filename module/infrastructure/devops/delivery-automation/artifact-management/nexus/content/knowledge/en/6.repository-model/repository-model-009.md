@@ -1,40 +1,40 @@
-# Tránh tạo quá nhiều kho mà không có ranh giới quản trị rõ ràng
+# Avoiding repository sprawl without clear governance boundaries
 
-## 1. Mục tiêu: quản lý repository theo trách nhiệm, không theo số lượng dự án
+## 1. Objective: manage repositories by accountability, not project count
 
-Trong một hệ thống Sonatype Nexus Repository phục vụ Maven, npm, Docker và CI/CD, các nhóm thường đề nghị tạo thêm repository khi xuất hiện dự án mới, pipeline mới, nhánh mới hoặc môi trường mới. Ban đầu, mỗi kho riêng có vẻ đơn giản. Nhưng sau một thời gian, quản trị viên khó trả lời: **ai chịu trách nhiệm, ai được publish, ai được đọc, chính sách lưu giữ nào đang áp dụng và kho nào còn được sử dụng?**
+In a Sonatype Nexus Repository instance serving Maven, npm, Docker, and CI/CD, teams frequently request new repositories whenever a new project, pipeline, branch, or environment appears. At first, giving each one its own repository feels simple. Over time, administrators struggle to answer: **who owns it, who can publish, who can read, which retention policy applies, and which repositories are still in use?**
 
-Bài học thuộc chương **Mô hình repository** này hướng dẫn cách thiết kế số lượng repository vừa đủ, với ranh giới quản trị có thể giải thích và kiểm chứng. Mục tiêu không phải đạt một con số repo thấp nhất bằng mọi giá. Mục tiêu là **mỗi repository có một lý do tồn tại và một chủ sở hữu rõ ràng**.
+This lesson in the **Repository model** chapter guides you in designing a right-sized set of repositories with explainable, verifiable governance boundaries. The goal is not minimizing repository count at all costs. The goal is that **every repository has a clear reason to exist and a clear owner**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt ranh giới **repository**, **namespace/package**, **quyền truy cập**, **chính sách phát hành**, **retention** và **blob store**.
-- Quyết định khi nào tái sử dụng hosted/proxy/group, khi nào dùng content selector, và khi nào cần tạo hosted hoặc group mới.
-- Thiết kế topology hợp lý cho Maven, npm và Docker thay vì một repository cho từng dự án.
-- Phát hiện repository/proxy bị trùng, group chồng chéo, cấu hình CI khó bảo trì hoặc kho không có người chịu trách nhiệm.
-- Xây dựng quy trình yêu cầu, phê duyệt, kiểm kê, ngừng sử dụng và hợp nhất repo có kiểm soát.
+- Distinguish boundaries across **repositories**, **namespaces/packages**, **access permissions**, **release policies**, **retention**, and **blob stores**.
+- Decide when to reuse hosted/proxy/group repositories, when to apply content selectors, and when to create a new hosted or group repository.
+- Design clean topologies for Maven, npm, and Docker instead of creating one repository per project.
+- Spot duplicate proxies/repositories, overlapping groups, fragile CI configurations, and unowned repositories.
+- Establish controlled workflows for requesting, approving, inventorying, retiring, and consolidating repositories.
 
-> **Nguyên tắc trung tâm:** Tạo repository khi cần **ranh giới vận hành và quản trị khác biệt có thể chứng minh**. Tên nhóm, tên dịch vụ hoặc tên nhánh chỉ là metadata của tổ chức và package, chưa tự nó tạo ra nhu cầu có repository riêng.
+> **Core principle:** Create a repository only when you need **distinct, demonstrable operational and governance boundaries**. Team names, service names, or branch names are package/organizational metadata and do not by themselves justify dedicated repositories.
 
-## 2. Hiểu đúng các tầng phân chia trong Nexus Repository
+## 2. Understanding layering boundaries in Nexus Repository
 
-Một repository không tương đương một thư mục tùy ý. Nexus hỗ trợ các **format**, **type** và **chính sách** ảnh hưởng trực tiếp đến cách client resolve/publish artifact.
+A repository is not an arbitrary folder. Nexus enforces **formats**, **types**, and **policies** that directly govern how clients resolve and publish artifacts.
 
-| Tầng phân chia | Chức năng | Ví dụ | Có nhất thiết cần repo mới? |
+| Layer | Function | Examples | Always need a new repo? |
 |---|---|---|---|
-| **Format** | Quy định giao thức, tên package, metadata, lệnh client | Maven2, npm, Docker/OCI | Thường cần repository tương ứng đúng format; group không gộp lẫn format tùy ý |
-| **Type** | Xác định hướng luồng artifact | hosted, proxy, group | Cần phân biệt hosted cho publish, proxy cho upstream, group cho endpoint đọc |
-| **Repository** | Ranh giới cấu hình type/format, URL, chính sách, membership, quyền | `maven-releases`, `npm-central-proxy` | Chỉ tạo khi ranh giới khác biệt thực sự |
-| **Namespace/package/image path** | Phân biệt artifact thuộc dự án hay nhóm nào trong cùng repo | `com.acme.payments`; `@acme/payments`; `team/payments` | Thường **không** cần repo mới |
-| **Role/privilege/content selector** | Giới hạn người dùng, thao tác hoặc vùng nội dung | Team A chỉ được publish dưới namespace của mình | Thường tái sử dụng repo, nhưng cần kiểm thử phạm vi quyền |
-| **Group repository** | Gom các repo cùng format để client truy cập qua một URL | `maven-public`, `npm-all` | Tạo khi nhóm consumer cần tập nguồn khác nhau |
-| **Blob store** | Nơi lưu bytes và dữ liệu liên quan tới artifact | Filesystem, object storage hỗ trợ | **Không** tạo blob store riêng cho từng repository theo mặc định |
+| **Format** | Defines protocol, package naming, metadata, client commands | Maven2, npm, Docker/OCI | Usually requires a format-matched repo; groups cannot arbitrarily mix formats |
+| **Type** | Defines artifact flow direction | hosted, proxy, group | Distinguish hosted for publishing, proxy for upstreams, group for reading |
+| **Repository** | Configuration boundary for type/format, URL, policy, membership, permissions | `maven-releases`, `npm-central-proxy` | Create only when boundaries genuinely differ |
+| **Namespace/package/image path** | Distinguishes artifacts across projects/teams inside one repo | `com.acme.payments`; `@acme/payments`; `team/payments` | Usually **no** new repo needed |
+| **Role/privilege/content selector** | Restricts users, actions, or content paths | Team A can publish only under its own namespace | Usually reuses repo, though privilege scope must be tested |
+| **Group repository** | Aggregates same-format repos behind one client URL | `maven-public`, `npm-all` | Create when consumer groups require distinct source sets |
+| **Blob store** | Physical backend storing artifact bytes and related data | Filesystem, supported object storage | **Do not** create a separate blob store per repository by default |
 
-Ví dụ, hai dự án Java có tọa độ Maven `com.acme.billing:api:1.2.0` và `com.acme.inventory:api:3.1.0` có thể **cùng publish vào `maven-releases`** nhưng vẫn phân biệt chính xác bằng `groupId/artifactId/version`.
+For example, two Java projects with Maven coordinates `com.acme.billing:api:1.2.0` and `com.acme.inventory:api:3.1.0` can **both publish into `maven-releases`** while remaining cleanly separated by `groupId/artifactId/version`.
 
-Với npm, `@acme/billing` và `@acme/inventory` là hai package trong cùng registry. Với Docker, `registry.example.org/team-a/billing:1.2.0` và `registry.example.org/team-b/inventory:3.1.0` là hai image path có thể cùng nằm trong một Docker hosted repository nếu quy tắc quyền và retention cho phép.
+In npm, `@acme/billing` and `@acme/inventory` are distinct packages within one registry. In Docker, `registry.example.org/team-a/billing:1.2.0` and `registry.example.org/team-b/inventory:3.1.0` are two image paths that can coexist in one Docker hosted repository if permission and retention rules align.
 
-### 2.1. Hosted, proxy và group giải quyết các vấn đề khác nhau
+### 2.1. Hosted, proxy, and group solve different problems
 
 ~~~mermaid
 flowchart LR
@@ -47,110 +47,110 @@ flowchart LR
   CI --> HS
 ~~~
 
-- **Hosted** giữ artifact tổ chức tự phát hành. Ví dụ Maven có thể tách `releases` và `snapshots` để áp dụng quy tắc version/redeploy và retention khác nhau.
-- **Proxy** trỏ tới một upstream và cache nội dung để người dùng không cần truy cập trực tiếp registry công cộng. Một proxy có thể phục vụ **nhiều group/đội**.
-- **Group** cung cấp URL đọc tổng hợp. Thứ tự member quan trọng: Nexus tra cứu theo thứ tự và có thể chọn artifact từ member xuất hiện trước. Với Maven, thường đặt **local hosted trước external proxy**.
+- **Hosted** holds organization-published artifacts. For Maven, separating `releases` and `snapshots` enables distinct version/redeploy rules and retention.
+- **Proxy** fronts an upstream and caches content so users do not connect directly to public registries. One proxy can serve **multiple groups and teams**.
+- **Group** provides a consolidated read URL. Member order matters: Nexus searches in order and may select an artifact from an earlier member. For Maven, typically place **local hosted ahead of external proxy**.
 
-**Không publish vào group hoặc proxy.** Pipeline phát hành phải chỉ định đúng **hosted repository**. Còn developer hoặc CI khi tải dependency thường sử dụng URL group để giảm số điểm cấu hình.
+**Never publish to a group or proxy.** Release pipelines must target the right **hosted repository**. Developers and CI download builds generally read from group URLs to minimize configuration points.
 
-### 2.2. Những thứ KHÔNG phải repository
+### 2.2. Things that are NOT repositories
 
-Không nên tạo mới một repository chỉ để có:
+Do not create a new repository just for:
 
-- Một namespace `com.acme.foo` khác trong cùng Maven release repository.
-- Một dự án npm có scope `@acme` hoặc package mới.
-- Một microservice Docker với path `team/service` và tag theo version.
-- Một branch Git `feature/*` hoặc một lần chạy pipeline.
-- Một nhóm developer muốn URL riêng nhưng thực chất dùng **cùng nguồn dependency, quyền và policy** với nhóm khác.
-- Một blob store mới cho mỗi repository; blob store là ranh giới lưu trữ có bài toán hiệu năng và backup riêng.
+- A new `com.acme.foo` namespace inside the same Maven release repository.
+- A new npm project with scope `@acme` or a new package.
+- A Docker microservice with path `team/service` and version tags.
+- A Git `feature/*` branch or single pipeline run.
+- A team wanting a custom URL while sharing **identical dependency sources, permissions, and policies** with another team.
+- A new blob store per repository; blob stores are storage boundaries with distinct performance and backup trade-offs.
 
-Nếu cần cách ly **đọc dữ liệu mật**, yêu cầu pháp lý, upstream khác, chính sách lưu giữ khác hoặc giới hạn xuất bản khác biệt, kho riêng có thể là quyết định chính xác. Không áp dụng nguyên tắc gộp bằng mọi giá.
+When isolating **confidential read access**, legal mandates, distinct upstreams, distinct retention, or distinct publish restrictions, a separate repository may be the right choice. Do not force consolidation at all costs.
 
-## 3. Hậu quả của việc tạo repository tràn lan
+## 3. Consequences of uncontrolled repository sprawl
 
-Giả sử công ty có 12 đội Java, mỗi đội tự tạo `<team>-releases`, `<team>-snapshots`, `<team>-central-proxy` và `<team>-public`. Khi đó chỉ riêng Maven đã có **48 repository**. Nhiều proxy cùng trỏ về Maven Central, còn group lặp lại gần như giống nhau.
+Suppose a company has 12 Java teams, and each creates `<team>-releases`, `<team>-snapshots`, `<team>-central-proxy`, and `<team>-public`. Maven alone balloons to **48 repositories**, with duplicate proxies pointing to Maven Central and near-identical groups.
 
-Về mặt vận hành, số repository lớn chưa chắc gây lỗi ngay. Vấn đề là **độ phức tạp tăng tuyến tính theo cấu hình, còn quan hệ giữa các cấu hình có thể phức tạp hơn**:
+Operationally, high repository counts may not break immediately. The issue is that **configuration complexity grows linearly while interactions across configs grow even faster**:
 
-| Hiện tượng | Nguyên nhân | Tác động thực tế |
+| Symptom | Cause | Real-world impact |
 |---|---|---|
-| Proxy tới cùng một upstream bị nhân bản | Mỗi team tự tạo `maven-central-proxy` | Cache phân tán, khó chỉnh TLS/credential và routing rule nhất quán |
-| Group dài, nhiều member không cần thiết | Dùng một group khổng lồ cho mọi team | Resolve chậm hơn, khó xác định artifact đến từ nguồn nào |
-| Trùng tọa độ package ở nhiều hosted | Không có quy tắc namespace và thứ tự member | Group có thể lấy phiên bản từ nguồn không mong muốn |
-| Tài khoản CI có quyền rộng | Mỗi pipeline được cấp `*` cho tiện | Tăng rủi ro ghi đè, xóa hoặc đọc dữ liệu ngoài phạm vi |
-| Cleanup policy mỗi kho một kiểu | Không có chuẩn retention/snapshot | Release còn cần bị xóa hoặc artifact hết hạn tồn tại quá lâu |
-| Repo không có người sở hữu | Dự án kết thúc nhưng repo vẫn hoạt động | Không biết có thể ngừng, archive hay xoá |
-| Blob store chia nhỏ theo mỗi repo | Nhầm ranh giới storage với repository | Tăng overhead quản lý, cleanup/indexing/backup |
-| CI cấu hình nhiều URL | Không có endpoint download chuẩn | Đổi upstream hoặc migrate Nexus phải sửa rất nhiều pipeline |
-| Tài liệu và audit không theo kịp | Không có quy trình tạo, thay đổi, ngừng repo | Khó kiểm soát compliance, quyền và provenance |
+| Duplicate proxies to the same upstream | Each team builds its own `maven-central-proxy` | Fragmented caches; hard to standardize TLS, credentials, and routing rules |
+| Bloated groups with unneeded members | One giant group for all teams | Slower resolution; hard to trace where artifacts originated |
+| Overlapping coordinates across multiple hosted repos | No namespace rules or member-order governance | Groups can pull versions from unintended sources |
+| Overly broad CI credentials | Pipelines granted `*` for convenience | Higher risk of accidental overwrites, deletions, or cross-team reads |
+| Inconsistent cleanup policies per repo | No standard retention/snapshot rules | Active releases deleted or stale artifacts lingering forever |
+| Ownerless repositories | Projects end while repos linger | Nobody knows whether to retire, archive, or delete |
+| Blob stores split per repository | Confusing storage boundaries with repositories | High overhead for management, cleanup, indexing, and backups |
+| Pipelines hardcoding many URLs | No standard download endpoints | Upstream changes or Nexus migrations require editing countless pipelines |
+| Documentation and audits fall behind | No lifecycle process for creation, changes, retirement | Difficult compliance, permission, and provenance tracking |
 
-Sonatype khuyến nghị **tránh duplicate proxy tới cùng URL**, **tái sử dụng proxy** trong các group phù hợp, **giữ group gọn** và đặt local hosted trước proxy. Đây là những tối ưu theo mô hình Nexus, không chỉ là quy ước đặt tên.
+Sonatype recommends **avoiding duplicate proxies to the same URL**, **reusing proxies** across groups, **keeping groups lean**, and ordering local hosted ahead of proxies. These are architectural best practices for Nexus, not mere naming tips.
 
-## 4. Khung quyết định: có thật sự cần tạo repository mới?
+## 4. Decision framework: do we really need a new repository?
 
-Khi có yêu cầu `“team tôi cần kho riêng”`, cần đánh giá **ranh giới** thay vì suy từ tên team.
+When a team asks "we need our own repo," evaluate **boundaries** rather than reacting to the team name.
 
-### 4.1. Sáu câu hỏi bắt buộc trước khi phê duyệt
+### 4.1. Six mandatory questions before approval
 
-| Câu hỏi | Có thể dùng repo hiện tại khi... | Có lý do tạo repo mới khi... |
+| Question | Reuse existing repo when... | Justifies a new repo when... |
 |---|---|---|
-| **1. Format/type có khác?** | Cùng Maven hosted release, cùng npm hosted hoặc Docker hosted | Cần format/type khác vì giao thức và hướng luồng khác |
-| **2. Ai được đọc, ai được ghi?** | Cùng phạm vi đọc; quyền ghi có thể phân theo namespace bằng privilege phù hợp | Cần tách dữ liệu mật hoặc tenant để không thể đọc chéo |
-| **3. Nguồn upstream và mức tin cậy có khác?** | Cùng registry công cộng và routing policy | Upstream nội bộ/đối tác riêng; chính sách supply-chain khác |
-| **4. Quy tắc phát hành có khác?** | Cùng immutable/redeploy và version convention | Một bên cho phép snapshot ghi lại, bên kia cấm redeploy release |
-| **5. Retention/backup/SLA có khác?** | Cùng chính sách giữ, cleanup, yêu cầu khôi phục | Có giới hạn pháp lý, lưu lâu hơn, vùng lưu trữ hoặc mục tiêu DR riêng |
-| **6. Ownership và vận hành có rõ?** | Chủ sở hữu, hỗ trợ sự cố và chi phí nằm cùng nhóm quản trị | Có chủ sở hữu riêng với trách nhiệm và quy trình phê duyệt tách biệt |
+| **1. Different format/type?** | Same Maven hosted release, npm hosted, or Docker hosted | Different format/type needed due to protocol or flow direction |
+| **2. Who reads, who writes?** | Same read audience; write separation fits namespace privileges | Confidential data or tenant isolation must block cross-reads |
+| **3. Different upstream/trust level?** | Same public registries and routing policies | Private/partner upstreams or stricter supply-chain rules |
+| **4. Different release rules?** | Same immutability/redeploy and version rules | One allows mutable snapshots while the other forbids release overwrites |
+| **5. Different retention/backup/SLA?** | Same retention, cleanup, recovery targets | Regulatory holds, longer retention, storage zones, or distinct DR goals |
+| **6. Clear ownership/operations?** | Ownership, support, and costs sit under the same team | Separate owner with distinct accountability and approval workflows |
 
-**Một thay đổi hợp lệ phải mô tả điểm khác biệt có thể kiểm thử**: ví dụ “image của bộ phận tài chính chỉ tài khoản đã được cấp vai trò cụ thể mới được đọc”. Mệnh đề “team A thích có một URL riêng” thường chưa đủ.
+**A valid request must state a testable boundary difference:** e.g., "Finance images must be readable only by accounts holding Finance-specific roles." "Team A wants its own URL" is rarely enough.
 
-Không phải yêu cầu nào cũng nên giải quyết bằng content selector. Sonatype khuyến nghị dùng **content selector chủ yếu để cấp quyền ghi theo namespace**, còn **hạn chế đọc dữ liệu mật** thì nên dùng hosted riêng với quyền đọc rõ ràng. Quan trọng hơn, privilege trong Nexus **cộng dồn**: một role rộng có thể làm mất ý nghĩa của selector hạn chế.
+Not every requirement should be solved with content selectors. Sonatype recommends using **content selectors primarily for namespace-scoped write permissions**, while **isolating confidential reads** is cleaner with separate hosted repositories and explicit read privileges. Crucially, Nexus privileges are **additive**: a broad role overrides restrictions from a narrower selector.
 
-### 4.2. Cây quyết định đề xuất
+### 4.2. Recommended decision tree
 
 ~~~mermaid
 flowchart TD
-  A["Có yêu cầu repository mới"] --> B{"Format hoặc type khác?"}
-  B -->|Có| C["Tạo repo phù hợp format/type"]
-  B -->|Không| D{"Có ranh giới đọc bí mật / tuân thủ / tenant?"}
-  D -->|Có| E["Xét hosted riêng và group giới hạn"]
-  D -->|Không| F{"Upstream, publish, retention hoặc SLA khác?"}
-  F -->|Có| G["Xét repo riêng hoặc group riêng có kiểm chứng"]
-  F -->|Không| H{"Cần kiểm soát ghi theo namespace?"}
-  H -->|Có| I["Dùng content selector + role có phạm vi"]
-  H -->|Không| J["Tái sử dụng repo/group hiện có"]
-  C --> K["Gán owner, quyền, retention, backup, review date"]
+  A["New repository request"] --> B{"Different format or type?"}
+  B -->|Yes| C["Create format/type-matched repository"]
+  B -->|No| D{"Confidential read, compliance, or tenant boundary?"}
+  D -->|Yes| E["Consider dedicated hosted and restricted group"]
+  D -->|No| F{"Different upstream, publish, retention, or SLA?"}
+  F -->|Yes| G["Consider dedicated repo or verified separate group"]
+  F -->|No| H{"Need namespace-scoped write control?"}
+  H -->|Yes| I["Use content selector + scoped role"]
+  H -->|No| J["Reuse existing repo/group"]
+  C --> K["Assign owner, permissions, retention, backup, review date"]
   E --> K
   G --> K
   I --> K
   J --> K
 ~~~
 
-Cây này là **quy trình quản trị gợi ý**, không phải thuật toán tự động tạo repository. Mọi nhánh tạo mới đều phải xác định impact tới client, secret, upstream, group, storage và backup.
+This tree is a **suggested governance process**, not an automated provisioning script. Every creation branch must assess impacts on clients, secrets, upstreams, groups, storage, and backups.
 
-## 5. Mô hình chuẩn cho nhóm sử dụng Maven, npm và Docker
+## 5. Baseline model for teams using Maven, npm, and Docker
 
-Ví dụ tổ chức có nhiều dịch vụ Java/Node.js, Docker image được triển khai qua CI/CD. Một **điểm xuất phát** dễ quản trị:
+Suppose an organization deploys Java/Node.js services and Docker images through CI/CD. A manageable **starting topology**:
 
-| Format | Repository | Type | Mục đích |
+| Format | Repository | Type | Purpose |
 |---|---|---|---|
-| Maven2 | `maven-releases` | Hosted | Thư viện nội bộ release, ưu tiên immutable |
-| Maven2 | `maven-snapshots` | Hosted | Snapshot phục vụ phát triển, giữ ngắn hơn |
-| Maven2 | `maven-central-proxy` | Proxy | Cache Maven Central |
-| Maven2 | `maven-public` | Group | Endpoint đọc chung: hosted trước proxy |
-| npm | `npm-hosted` | Hosted | Package nội bộ `@company/*` |
-| npm | `npmjs-proxy` | Proxy | Cache registry npm công cộng |
-| npm | `npm-all` | Group | Endpoint đọc chung cho ứng dụng Node.js |
-| Docker | `docker-hosted` | Hosted | Image do CI build và phát hành |
-| Docker | `dockerhub-proxy` | Proxy | Cache image từ registry bên ngoài theo cấu hình |
-| Docker | `docker-all` | Group | Endpoint pull chung nếu format/version/cách kết nối hỗ trợ và đã kiểm thử |
+| Maven2 | `maven-releases` | Hosted | Internal release libraries, preferably immutable |
+| Maven2 | `maven-snapshots` | Hosted | Development snapshots, shorter retention |
+| Maven2 | `maven-central-proxy` | Proxy | Caches Maven Central |
+| Maven2 | `maven-public` | Group | Shared read endpoint: hosted ahead of proxy |
+| npm | `npm-hosted` | Hosted | Internal `@company/*` packages |
+| npm | `npmjs-proxy` | Proxy | Caches public npm registry |
+| npm | `npm-all` | Group | Shared read endpoint for Node.js apps |
+| Docker | `docker-hosted` | Hosted | CI-built release images |
+| Docker | `dockerhub-proxy` | Proxy | Caches external registry images as configured |
+| Docker | `docker-all` | Group | Shared pull endpoint when supported and tested |
 
-Đây là **ví dụ 10 repository cho ba hệ sinh thái**, không phải công thức bắt buộc. Với tổ chức chỉ dùng Maven, có thể bắt đầu bằng bốn repo Maven. Với dữ liệu nhạy cảm, hai đơn vị có quy định riêng, môi trường mạng tách biệt hoặc policy bảo mật khác, số repo cần nhiều hơn.
+This is an **illustrative 10-repository baseline across three ecosystems**, not a rigid formula. A Maven-only organization can start with just the four Maven repositories. Sensitive data, regulated units, segmented networks, or stricter security policies naturally require more repositories.
 
-### 5.1. Một bản thiết kế nhóm chung
+### 5.1. Shared multi-team layout
 
 ~~~mermaid
 flowchart TB
-  subgraph Publishers["Nguồn phát hành"]
+  subgraph Publishers["Publishing sources"]
     B1["CI Payments"]
     B2["CI Catalog"]
     B3["CI Billing"]
@@ -171,11 +171,11 @@ flowchart TB
   MG --> CON["Dev / CI / CD resolve"]
 ~~~
 
-Cách này giúp cùng một proxy phục vụ nhiều nhóm, pipeline publish vào hosted theo quyền riêng, client tải qua endpoint group ổn định. Cần thiết kế thứ tự member và namespace để không xảy ra trùng artifact giữa hosted và proxy.
+This lets one proxy serve multiple teams, pipelines publish to hosted under scoped permissions, and clients read through a stable group endpoint. Design member order and namespaces carefully to prevent collisions between hosted and proxy.
 
-### 5.2. Maven: phân biệt release, snapshot, project namespace
+### 5.2. Maven: separating releases, snapshots, and project namespaces
 
-Thay vì tạo `billing-releases` và `inventory-releases`, có thể phân biệt package:
+Instead of creating `billing-releases` and `inventory-releases`, separate packages by coordinates:
 
 ~~~text
 maven-releases (hosted)
@@ -186,7 +186,7 @@ maven-snapshots (hosted)
   com/company/billing/service-api/1.5.0-SNAPSHOT/...
 ~~~
 
-Pipeline dùng `distributionManagement` để publish đúng hosted:
+Pipelines target hosted via `distributionManagement`:
 
 ~~~xml
 <distributionManagement>
@@ -201,7 +201,7 @@ Pipeline dùng `distributionManagement` để publish đúng hosted:
 </distributionManagement>
 ~~~
 
-Client resolve qua group:
+Clients resolve through the group:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -215,11 +215,11 @@ Client resolve qua group:
 </settings>
 ~~~
 
-Quyền publish nên gắn với tài khoản service hoặc content selector chỉ cho namespace có quyền sở hữu; credential đặt trong secret CI. **Release version cố định** nên áp dụng chính sách chống ghi đè phù hợp, còn snapshot có vòng đời và cleanup riêng. Khi namespace của team A và B được dùng chung hosted, hãy kiểm thử account A **không thể publish** tọa độ của B.
+Tie publish rights to service accounts or content selectors restricted to each team's owned namespace, keeping credentials in CI secrets. **Fixed release versions** should enforce overwrite protection, while snapshots follow a separate cleanup lifecycle. Whenever Teams A and B share a hosted repository, verify Team A's account **cannot publish** to Team B's coordinates.
 
-### 5.3. npm: scope là ranh giới tên package, không phải kho mới
+### 5.3. npm: scopes are package namespaces, not new repositories
 
-Nhiều team dùng chung `npm-hosted` và `npm-all`:
+Multiple teams share `npm-hosted` and `npm-all`:
 
 ~~~text
 npm-hosted:
@@ -233,279 +233,279 @@ npm-all (group):
   npm-hosted + npmjs-proxy
 ~~~
 
-Cấu hình đọc mặc định trong `.npmrc`:
+Default read config in `.npmrc`:
 
 ~~~ini
 registry=https://nexus.example.org/repository/npm-all/
 ~~~
 
-Lệnh publish phải trỏ đích hosted cụ thể:
+Publish commands target hosted directly:
 
 ~~~bash
 npm publish --registry=https://nexus.example.org/repository/npm-hosted/
 ~~~
 
-Một team mới phát hành `@company/checkout` thường chỉ cần được cấp **quyền ghi phù hợp vào namespace** và quy ước version. Chỉ tạo hosted riêng khi phạm vi đọc dữ liệu, chính sách retention hoặc quyền độc lập thực sự cần thiết.
+A new team publishing `@company/checkout` typically only needs **scoped write permissions for its namespace** and versioning conventions. Create a separate hosted repository only when read isolation, retention, or independent governance truly requires it.
 
-Với npm, cần kiểm tra `publishConfig.registry`, registry theo scope, lockfile và secret: client có thể vô tình publish vào URL không mong muốn nếu các nguồn cấu hình ghi đè nhau.
+For npm, audit `publishConfig.registry`, scoped registries, lockfiles, and secrets: overlapping configs can cause clients to publish to an unintended URL.
 
-### 5.4. Docker: image path và connector khác repository
+### 5.4. Docker: image paths and connectors vs. separate repositories
 
-Một Docker hosted có thể chứa nhiều image:
+One Docker hosted repository can hold multiple images:
 
 ~~~text
 registry.example.org:5001/team-a/payments:1.4.0
 registry.example.org:5001/team-b/catalog:2.3.0
 ~~~
 
-`:5001` là **connector port minh họa**. Trong Nexus, Docker client thường dùng host/port hoặc reverse-proxy route riêng; đừng suy từ URL Maven `/repository/maven-releases/` để ghép vào lệnh Docker.
+`:5001` is an **illustrative connector port**. In Nexus, Docker clients use dedicated hosts/ports or reverse-proxy routes; never paste Maven URLs like `/repository/maven-releases/` into Docker commands.
 
-Tách `docker-hosted` của image tự build khỏi `dockerhub-proxy` cache image bên ngoài. Một Docker group có thể cung cấp endpoint đọc chung khi format và cách triển khai hỗ trợ; phải kiểm thử auth, tag, manifest và layer blob.
+Separate `docker-hosted` for internal images from `dockerhub-proxy` for external image caching. A Docker group can expose a single read endpoint when supported and configured; test auth, tags, manifests, and layer blobs thoroughly.
 
-Nếu các team cùng push vào Docker hosted, content selector cần bao quát đúng đường API `/v2/...`, manifest, tag và blob. **Không nên coi quy tắc prefix của image path là kiểm soát an ninh đủ mạnh trước khi kiểm thử cả push lẫn pull theo digest**. Với image mật của khách hàng hoặc đơn vị kinh doanh cần cách ly đọc, hosted riêng thường dễ bảo đảm ranh giới hơn.
+When multiple teams push to one Docker hosted repository, content selectors must cover `/v2/...` API paths, manifests, tags, and blobs accurately. **Do not assume image path prefixes provide watertight security before testing both push and digest-based pulls**. For confidential customer or business-unit images requiring read isolation, a dedicated hosted repository provides clearer boundaries.
 
-## 6. Dùng group để thống nhất đường đọc, nhưng không để group mất kiểm soát
+## 6. Using groups to unify reads without losing control
 
-Group là công cụ **giảm số endpoint client phải nhớ**. Nó không phải “nơi chứa tất cả package bất kể nguồn nào”.
+Groups **reduce the number of endpoints clients must track**. They are not "a bucket containing every package from anywhere."
 
-### 6.1. Quy tắc xây dựng group
+### 6.1. Group design rules
 
-1. **Chỉ gom repository cùng định dạng hỗ trợ.** Một Maven group không phải registry chứa cả npm và Docker.
-2. **Đặt hosted nội bộ trước proxy** khi cần ưu tiên artifact nội bộ; xác định rõ quy tắc chống trùng tọa độ với upstream.
-3. **Không thêm member vô cớ.** Mỗi proxy ngoài có thể làm tăng số lần tìm kiếm và chi phí resolve.
-4. **Tạo group riêng cho tập consumer thật sự khác biệt.** Ví dụ: nhóm thử nghiệm cần thêm một proxy đối tác, còn các nhóm khác không được truy cập.
-5. **Không tạo vòng lặp group/proxy.** Kiểm tra remote URL, quan hệ group lồng nhau và tránh proxy vòng về nguồn.
-6. **Kiểm thử permission của group.** Người có quyền đọc group có thể đọc nội dung các member **qua endpoint group**, ngay cả khi họ không có quyền truy cập trực tiếp từng member.
+1. **Aggregate only repositories of a supported matching format.** A Maven group is not a mixed registry for npm and Docker.
+2. **Place internal hosted ahead of proxy** when internal artifacts take precedence; establish collision defenses against upstreams.
+3. **Avoid unneeded members.** Every extra proxy can add search overhead and resolution cost.
+4. **Create separate groups for genuinely distinct consumer audiences.** For example, a pilot team needing a partner proxy that other teams must not access.
+5. **Prevent group/proxy loops.** Audit remote URLs and nested groups to avoid circular proxies.
+6. **Test group permissions.** Users holding group read access can read member content **through the group endpoint**, even without direct member access.
 
-Ví dụ:
+Example:
 
 ~~~text
-maven-public (group chung)
+maven-public (general group)
   1. maven-releases
   2. maven-snapshots
   3. maven-central-proxy
 
-maven-partner-read (group dành cho consumer được phép)
+maven-partner-read (group for authorized consumers)
   1. maven-releases
   2. partner-maven-proxy
   3. maven-central-proxy
 ~~~
 
-Group riêng được tạo **vì tập nguồn và quyền đọc khác nhau**, không vì muốn có tên URL mang tên team. Khi thêm proxy đối tác, cần review cả tính bảo mật của upstream, credential dùng giữa Nexus và đối tác, HTTPS/TLS và routing rules.
+A separate group is created **because source sets and read permissions differ**, not to put a team name into a URL. Before adding a partner proxy, review upstream security, Nexus-to-partner credentials, HTTPS/TLS, and routing rules.
 
-### 6.2. Routing rules và dependency confusion
+### 6.2. Routing rules and dependency confusion
 
-Khi package nội bộ có tên/tọa độ trùng gói công cộng, một proxy không được kiểm soát có thể là nguồn ngoài ý muốn. **Routing rules** giúp giới hạn path/namespace nào được proxy truy vấn ở upstream. Ví dụ, có thể chặn namespace nội bộ `com/company/*` trên Maven public proxy hoặc chỉ cho phép các namespace bên ngoài thực sự cần.
+When internal packages share names/coordinates with public ones, an unconstrained proxy can become an unintended source. **Routing rules** restrict which paths/namespaces a proxy queries upstream—for instance, blocking internal `com/company/*` on a public Maven proxy or allowlisting only approved external namespaces.
 
-Routing rules và thứ tự group cần đi cùng **quy định namespace của tổ chức**. Chỉ đưa hosted lên đầu chưa phải giải pháp tuyệt đối cho vấn đề dependency confusion, đặc biệt khi artifact nội bộ chưa được publish hoặc metadata không khớp.
+Routing rules and group ordering must pair with **organizational namespace policies**. Placing hosted first alone does not eliminate dependency confusion, especially if an internal artifact has not yet been published or metadata diverges.
 
-## 7. Quyền truy cập: ranh giới thực sự nằm ở đâu?
+## 7. Access control: where do real boundaries sit?
 
-Nexus sử dụng **role-based access control (RBAC)**. Privilege có thể áp dụng cho nội dung repository, quản trị repository và chức năng hệ thống. Quyền **cộng dồn** giữa các role: một quyền rộng có thể khiến quyền theo content selector mất tác dụng.
+Nexus uses **role-based access control (RBAC)** spanning repository content, repository admin, and system privileges. Permissions are **additive** across roles: one broad role can nullify a narrow content selector.
 
-| Vai trò ví dụ | Được thực hiện | Tránh cấp |
+| Example role | Allowed actions | Avoid granting |
 |---|---|---|
-| `developer-consumer` | Read/browse group chứa dependency được phê duyệt | Publish, delete, repo-admin |
-| `ci-publisher-maven` | Add vào hosted và namespace của pipeline | Edit/delete trên tất cả hosted, admin |
-| `ci-publisher-npm` | Publish các package nội bộ thuộc phạm vi được cấp | Quyền quản trị repo hoặc wildcard trên các format |
-| `ci-publisher-docker` | Push image vào path được cấp quyền | Push/xóa image của team khác |
-| `security-auditor` | Xem danh mục và báo cáo theo quyền thích hợp | Đổi group membership/cleanup |
-| `repository-admin` | Quản lý kho, remote, permission, storage | Dùng thông tin quản trị làm CI token |
+| `developer-consumer` | Read/browse groups with approved dependencies | Publish, delete, repo-admin |
+| `ci-publisher-maven` | Add to target hosted and pipeline namespace | Edit/delete across all hosted, admin |
+| `ci-publisher-npm` | Publish internal packages in assigned scope | Repo admin or cross-format wildcards |
+| `ci-publisher-docker` | Push images to authorized paths | Push/delete other teams' images |
+| `security-auditor` | View catalogs and reports per assigned scope | Editing group membership or cleanup |
+| `repository-admin` | Manage repos, remotes, permissions, storage | Using admin credentials as CI tokens |
 
-Trong Nexus, các privilege như `nx-repository-view-{format}-{repository}-read`, `...-add` và `...-delete` liên quan thao tác trên nội dung; quyền `nx-repository-admin-...` dùng cho cấu hình quản trị. Tên hiển thị và quyền cụ thể có thể khác theo phiên bản.
+In Nexus, privileges such as `nx-repository-view-{format}-{repository}-read`, `...-add`, and `...-delete` govern content actions, while `nx-repository-admin-...` governs configuration. Exact names/displays vary by version.
 
-### 7.1. Khi nào content selector giúp giảm số hosted?
+### 7.1. When do content selectors reduce hosted repository count?
 
-Nếu mọi team đều **được phép đọc** package của nhau nhưng chỉ được **ghi** package do mình phát hành, có thể dùng một hosted chung và tạo privilege theo namespace:
+If all teams are **allowed to read** one another's packages but may only **write** their own, you can share one hosted repo with namespace-scoped privileges:
 
 ~~~text
 Hosted: maven-releases
 
 Team Payments:
-  Có thể đọc: group/hosted phù hợp
-  Có thể publish: com/company/payments/*
+  Can read: appropriate group/hosted
+  Can publish: com/company/payments/*
 
 Team Inventory:
-  Có thể đọc: group/hosted phù hợp
-  Có thể publish: com/company/inventory/*
+  Can read: appropriate group/hosted
+  Can publish: com/company/inventory/*
 ~~~
 
-Đây là sơ đồ **chính sách logic**, không phải biểu thức CSEL có thể dán trực tiếp. Biểu thức thật phải dùng cú pháp Content Selector Expression Language (CSEL), đường path thực tế và permission được hệ thống chấp nhận. Test cả thao tác add, edit và delete với tài khoản giả lập.
+This illustrates **logical policy**, not a copy-pasteable CSEL expression. Real selectors must use valid Content Selector Expression Language (CSEL), exact paths, and system-supported privileges. Test add, edit, and delete with simulated service accounts.
 
-Content selector **không phải quyền deny**. Nếu account đồng thời có privilege wildcard cho hosted, việc giới hạn ghi theo namespace không còn hiệu lực thực tế.
+Content selectors are **not deny rules**. If an account also holds a wildcard privilege on that hosted repository, namespace write restrictions cease to apply.
 
-### 7.2. Khi nào buộc phải có hosted riêng?
+### 7.2. When is a dedicated hosted repository mandatory?
 
-Ví dụ phòng pháp chế lưu package có chứa nội dung không được phép chia sẻ với các đội khác. Nếu đặt chung hosted đang được đọc rộng rãi qua `npm-all`, một content selector write không giải quyết vấn đề.
+Suppose Legal stores packages containing code that other teams must never read. Putting them inside a hosted repo exposed through `npm-all` cannot be fixed with a write-only content selector.
 
-Thiết kế phù hợp hơn:
+A cleaner design:
 
 ~~~text
-npm-hosted-common -> npm-all (nhóm thông thường)
-npm-hosted-legal  -> npm-legal-read (nhóm người có quyền)
+npm-hosted-common -> npm-all (general teams)
+npm-hosted-legal  -> npm-legal-read (authorized users)
 
-CI Legal -> chỉ publish npm-hosted-legal
-Consumer thông thường -> không có quyền xem qua group nào chứa legal
+CI Legal -> publishes only to npm-hosted-legal
+General consumers -> no read access to any group containing legal
 ~~~
 
-Kiểm tra mọi group membership và các role có wildcard; nếu vô tình thêm `npm-hosted-legal` vào `npm-all`, ranh giới riêng tư có thể bị phá vỡ **qua endpoint group**. Repo riêng chỉ hữu ích khi chính sách quyền và sơ đồ group được áp dụng nhất quán.
+Audit every group membership and wildcard role; accidentally adding `npm-hosted-legal` into `npm-all` breaks confidentiality **through the group endpoint**. Separate repositories work only when privileges and group topologies stay aligned.
 
-## 8. Retention, immutability, backup và blob store
+## 8. Retention, immutability, backups, and blob stores
 
-Tạo riêng repository đôi khi là quyết định đúng để tách **vòng đời dữ liệu**, nhưng không nên nhầm repository với blob store.
+Separating repositories is sometimes warranted to split **data lifecycles**, but never confuse repositories with blob stores.
 
-| Nhu cầu | Đề xuất | Lý do |
+| Requirement | Recommendation | Rationale |
 |---|---|---|
-| Maven release quan trọng, cần có thể rollback lâu dài | Hosted releases có policy cấm redeploy, retention dài | Artifact cố định, dễ tái lập |
-| Snapshot thay đổi thường xuyên | Hosted snapshots riêng với cleanup phù hợp | Không để snapshot đè/quá tải release |
-| Proxy cache công cộng lớn | Dùng lại một proxy/format, có cache và cleanup điều chỉnh | Tránh nhân bản dữ liệu và số lần truy vấn remote |
-| Docker image lớn, tăng nhanh | Cân nhắc blob store hoặc profile retention riêng sau khi đo dung lượng | Tách khối lượng IO/backup theo nhu cầu thực |
-| Artifact regulated/đòi hỏi RPO/RTO riêng | Cân nhắc hosted và storage/DR riêng sau đánh giá | Tuân thủ và khả năng khôi phục |
-| Nhiều team chung SLA và storage | Dùng chung hosted và blob store phù hợp | Đơn giản hóa vận hành |
+| Critical Maven releases needing long rollback | Hosted releases with overwrite protection, long retention | Immutable, reproducible artifacts |
+| Frequently changing snapshots | Separate hosted snapshots with targeted cleanup | Prevent snapshots from cluttering/overwriting releases |
+| Large public proxy caches | Share one proxy per format with tuned cache and cleanup | Avoid duplicating data and upstream queries |
+| Large, fast-growing Docker images | Consider dedicated blob store or retention profile after measuring | Isolate I/O and backup footprints |
+| Regulated artifacts with strict RPO/RTO | Consider dedicated hosted and storage/DR after assessment | Compliance and recovery SLAs |
+| Teams sharing SLAs and storage tiers | Share hosted and blob stores appropriately | Simpler operations |
 
-Nexus hỗ trợ nhiều repository cùng sử dụng một blob store. Theo hướng dẫn **Storage Planning** của Sonatype, không nên **chia blob store theo từng repository** mặc định; số blob store lớn làm tăng overhead liên quan cleanup/indexing và có thể tác động hiệu năng database. Một số trường hợp nên tách theo format, khối lượng Docker, mức độ quan trọng hoặc mục tiêu lưu trữ, nhưng cần có bằng chứng dung lượng, hiệu năng và kế hoạch backup.
+Nexus allows multiple repositories to share a blob store. Per Sonatype **Storage Planning** guidance, avoid **creating one blob store per repository** by default; excessive blob stores add cleanup/indexing overhead and can impact database performance. Split blob stores by format, Docker volume, criticality, or storage tier only with supporting capacity, performance, and backup evidence.
 
-### 8.1. Cleanup phải có chủ đích
+### 8.1. Intentional cleanup
 
-Cleanup policy giúp xác định đối tượng cần xóa theo tiêu chí đã cấu hình. Một số edition/phiên bản có khác biệt về tính năng và cách gán policy; **không mặc định mọi bản đều có cùng bộ tính năng cleanup**. Kiểm tra entitlement và tài liệu ứng với phiên bản Nexus trước khi dựa vào automation.
+Cleanup policies identify items eligible for deletion based on configured criteria. Capabilities and policy assignment vary by edition/version; **never assume every edition exposes identical cleanup features**. Check entitlements and docs for your Nexus version before automating.
 
-Quy trình đúng thường là:
+A sound workflow:
 
-1. Định nghĩa retention theo loại artifact và yêu cầu phát hành/rollback.
-2. Gán cleanup policy cho repository phù hợp, không gộp release và snapshot nếu ràng buộc khác nhau.
-3. Lập lịch cleanup task, quan sát đối tượng bị ảnh hưởng.
-4. Với cấu hình sử dụng xóa mềm, có thể cần compact blob store để thực sự thu hồi dung lượng.
-5. Xác minh dependency/CD vẫn truy cập được artifact còn nằm trong thời gian giữ.
+1. Define retention per artifact class and release/rollback requirements.
+2. Assign cleanup policies to matching repositories—keep releases and snapshots separate where constraints differ.
+3. Schedule cleanup tasks and monitor affected components.
+4. Where soft deletion is used, run blob store compaction to reclaim physical disk space.
+5. Verify consumers/CD can still access artifacts within retention windows.
 
-**Đừng dùng cleanup để “giải quyết số repo nhiều” mà không biết repository nào còn chứa release đang được sử dụng.** Thu hồi dung lượng phải gắn với bảo toàn dữ liệu và khả năng restore.
+**Never use cleanup to "fix sprawl" without verifying which repositories hold active releases.** Space reclamation must protect required data and recoverability.
 
-### 8.2. Backup theo mức độ quan trọng của dữ liệu
+### 8.2. Backup by data criticality
 
-Hosted chứa artifact do tổ chức tạo; mất hosted có thể khiến CD không thể rollback hoặc build cần thư viện nội bộ bị lỗi. Proxy về nguyên tắc có upstream nhưng cache có thể quan trọng với khả năng vận hành khi upstream không có sẵn. Vì vậy chủ repo cần xác định:
+Hosted repositories hold organization-created artifacts; losing them breaks rollbacks and internal library builds. Proxies have upstreams, yet caches remain vital when upstreams fail. Repository owners must verify:
 
-- Có cần backup data trong repository này không?
-- Dữ liệu nằm ở blob store nào và database nào quản lý metadata?
-- Backup có nhất quán giữa database, blob và cấu hình không?
-- Đã thử restore và resolve/pull lại artifact chưa?
-- Mức RPO/RTO phù hợp với yêu cầu khôi phục của team nào?
+- Does this repository's data require backups?
+- Which blob store holds its bytes, and which database holds its metadata?
+- Are database, blob, and configuration backups taken consistently?
+- Have restores and subsequent artifact pulls been rehearsed?
+- Do RPO/RTO targets match dependent teams' recovery needs?
 
-Không mặc định backup riêng từng blob store có thể restore độc lập từng repository. Hãy theo cơ chế backup/restore được Sonatype hỗ trợ cho mô hình triển khai.
+Never assume backing up one blob store allows restoring a single repository in isolation. Follow Sonatype-supported backup/restore procedures for your deployment model.
 
-## 9. Chuẩn hóa tên, ownership và hồ sơ repository
+## 9. Standardizing names, ownership, and repository catalogs
 
-Tên nên đủ ý nghĩa để người vận hành đoán được format, vai trò và phạm vi; tránh viết tắt khó giải thích hoặc nhúng thông tin dễ thay đổi.
+Names should let operators infer format, role, and scope; avoid cryptic abbreviations or volatile details.
 
-Một quy ước gợi ý:
+Suggested convention:
 
 ~~~text
 <format>-<purpose>[-<scope>]
 
-maven-releases        # hosted, stable release
-maven-snapshots       # hosted, snapshot
+maven-releases        # hosted, stable releases
+maven-snapshots       # hosted, snapshots
 maven-central-proxy   # proxy Maven Central
-maven-public          # group đọc chung
-npm-hosted            # hosted npm nội bộ
+maven-public          # shared read group
+npm-hosted            # hosted internal npm
 npmjs-proxy           # proxy npmjs
-npm-all               # group npm
-docker-hosted         # hosted image nội bộ
+npm-all               # npm group
+docker-hosted         # hosted internal images
 dockerhub-proxy       # proxy Docker Hub
-docker-all            # group Docker đọc chung
-npm-legal-hosted      # ngoại lệ: dữ liệu mật/độc lập
+docker-all            # shared Docker read group
+npm-legal-hosted      # exception: confidential/isolated data
 ~~~
 
-**Không lấy tên folder hay số dự án làm cơ sở duy nhất.** Với cùng `format` và `purpose`, nên tái sử dụng repository trừ khi có khác biệt về ACL, retention, upstream, SLA hoặc pháp lý. Tên cũng không thay thế metadata ownership.
+**Do not use folder names or project codes as the sole criterion.** For the same `format` and `purpose`, reuse repositories unless ACLs, retention, upstreams, SLAs, or compliance diverge. Names also never replace ownership metadata.
 
-### 9.1. Bảng registry metadata tối thiểu
+### 9.1. Minimal repository catalog schema
 
-Duy trì một **repository catalog** do nhóm quản trị Nexus sở hữu. Dưới đây là ví dụ vài trường:
+Maintain a **repository catalog** owned by the Nexus platform team. Example fields:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| `repository_name` | Tên duy nhất trên Nexus | `maven-releases` |
+| `repository_name` | Unique name in Nexus | `maven-releases` |
 | `format/type` | Maven2, npm, Docker; hosted/proxy/group | Maven2/hosted |
-| `business_owner` | Ai chịu trách nhiệm giá trị nghiệp vụ/dữ liệu | Platform Engineering |
-| `technical_owner` | Ai hỗ trợ cấu hình và sự cố | Artifact Operations |
-| `consumers/publishers` | Ai được đọc/ghi; tài khoản dịch vụ | CI pipelines đã phê duyệt |
-| `upstream_url` | Nguồn bên ngoài với proxy, nếu có | Maven Central |
-| `members_order` | Member và thứ tự nếu là group | Hosted, snapshot, proxy |
-| `deployment_policy` | Cho phép/cấm ghi đè, read-only | Disable redeploy |
-| `retention/cleanup` | Cách giữ và xóa artifact | Release 24 tháng (chỉ ví dụ) |
-| `blob_store/backup` | Vùng dữ liệu và phương án khôi phục | Blob store chung, backup ngày |
-| `sensitivity` | Nội bộ, chia sẻ, hạn chế | Nội bộ |
-| `review_date` | Khi nào xem lại quyền và mức sử dụng | Mỗi quý |
-| `decommission_owner` | Ai quyết định đóng/hợp nhất | Chủ sở hữu nghiệp vụ |
+| `business_owner` | Accountable for business/data value | Platform Engineering |
+| `technical_owner` | Supports configuration and incidents | Artifact Operations |
+| `consumers/publishers` | Permitted readers/writers and service accounts | Approved CI pipelines |
+| `upstream_url` | External source for proxies, if applicable | Maven Central |
+| `members_order` | Members and order for groups | Hosted, snapshot, proxy |
+| `deployment_policy` | Allow/forbid overwrites, read-only | Disable redeploy |
+| `retention/cleanup` | How artifacts are kept and purged | 24-month releases (example only) |
+| `blob_store/backup` | Storage pool and recovery plan | Shared blob store, daily backup |
+| `sensitivity` | Internal, shared, restricted | Internal |
+| `review_date` | Next audit of permissions and usage | Quarterly |
+| `decommission_owner` | Who approves retiring or merging | Business owner |
 
-Các giá trị retention/backup trong bảng chỉ mang tính minh họa, phải dựa trên chính sách tổ chức và nghĩa vụ tuân thủ. Không ghi mật khẩu upstream, token hoặc secret trực tiếp vào catalog.
+Retention/backup values above are illustrative; base real settings on organizational policy and compliance. Never store upstream passwords, tokens, or secrets inside the catalog.
 
-## 10. Quy trình tạo kho mới có kiểm soát
+## 10. Governed repository creation process
 
-### 10.1. Mẫu đề nghị tạo repository
+### 10.1. Repository request template
 
-Có thể áp dụng mẫu ngắn gọn cho ticket hoặc pull request cấu hình:
+Use a concise template in tickets or infrastructure pull requests:
 
 ~~~yaml
-# Ví dụ hồ sơ xét duyệt; KHÔNG phải Nexus REST API payload.
+# Example review record; NOT a Nexus REST API payload.
 request:
   requester_team: "Legal Platform"
   contact_owner: "legal-platform-oncall"
   format: "npm"
   type: "hosted"
   proposed_name: "npm-legal-hosted"
-  purpose: "Lưu package npm hạn chế phạm vi đọc"
+  purpose: "Store npm packages with restricted read access"
   existing_repository_considered: "npm-hosted"
-  why_reuse_not_sufficient: "Consumer thường không được đọc package Legal"
+  why_reuse_not_sufficient: "General consumers must not read Legal packages"
   permitted_publishers: ["ci-legal-publisher"]
   permitted_readers: ["ci-legal-consumer"]
   consumer_group: "npm-legal-read"
-  retention_rule: "Theo chính sách dữ liệu của Legal"
-  deployment_policy: "Không cho ghi đè release"
+  retention_rule: "Per Legal data retention policy"
+  deployment_policy: "Disallow release overwrites"
   backup_restore_owner: "Platform Engineering"
   security_review_required: true
   review_date: "YYYY-MM-DD"
-  retirement_trigger: "Đóng sản phẩm hoặc thay đổi phạm vi tuân thủ"
+  retirement_trigger: "Product sunset or compliance scope change"
 ~~~
 
-**Quy trình:**
+**Workflow:**
 
-1. **Tìm repo đang có:** cùng format/type, cùng upstream, cùng retention và security classification.
-2. **Thử giải pháp nhẹ hơn:** namespace, content selector, role, routing rule, thêm member vào group phù hợp hoặc mở group riêng cho consumer có nguồn khác.
-3. **Xác định lý do tạo mới:** chứng minh một ranh giới đáng tin cậy; ghi rõ owner và khả năng bàn giao.
-4. **Review bảo mật/vận hành:** privilege, khả năng lộ dữ liệu qua group, credential, HTTPS, upstream, blob store, cleanup, backup và quota.
-5. **Tạo bằng quy trình quản lý cấu hình:** UI/API/IaC nếu tổ chức có cơ chế hỗ trợ; tránh sửa trực tiếp DB hoặc blob store.
-6. **Kiểm thử:** với identity publisher/consumer và identity không có quyền; xác minh đúng behavior read/write/publish/deny.
-7. **Bổ sung catalog và lịch review:** repository mới chỉ được coi là đưa vào quản trị khi hồ sơ và giám sát đã đầy đủ.
+1. **Check existing repositories:** matching format/type, upstream, retention, and security classification.
+2. **Try lighter alternatives:** namespaces, content selectors, roles, routing rules, adding members to existing groups, or creating a scoped read group.
+3. **Document justification:** prove a concrete trust/operational boundary; name owners and handover criteria.
+4. **Security/ops review:** privileges, group exposure risks, credentials, HTTPS, upstreams, blob store, cleanup, backups, and quotas.
+5. **Provision via config management:** UI/API/IaC as supported; avoid direct DB or blob store edits.
+6. **Test:** run with real publisher/consumer identities and unauthorized identities; verify read/write/publish/deny behavior.
+7. **Update catalog and review schedule:** a repository enters production governance only once documented and monitored.
 
-### 10.2. Ma trận quyền nghiệm thu
+### 10.2. Acceptance permission matrix
 
-| Thao tác thử | Consumer | Publisher đúng scope | Publisher sai scope | Repo admin |
+| Test action | Consumer | In-scope publisher | Out-of-scope publisher | Repo admin |
 |---|---|---|---|---|
-| Resolve package được phép | Allow | Theo thiết kế | Theo thiết kế | Allow |
-| Publish namespace/team của mình | Deny | Allow | Deny | Theo chính sách |
-| Publish namespace của team khác | Deny | Deny | Deny | Theo chính sách |
-| Xóa package release | Deny | Thường Deny | Deny | Chỉ khi có quy trình |
-| Sửa group membership hoặc remote URL | Deny | Deny | Deny | Allow |
+| Resolve approved package | Allow | Per design | Per design | Allow |
+| Publish own namespace/team | Deny | Allow | Deny | Per policy |
+| Publish another team's namespace | Deny | Deny | Deny | Per policy |
+| Delete release package | Deny | Usually Deny | Deny | Only via governed process |
+| Modify group members or remote URL | Deny | Deny | Deny | Allow |
 
-Đây là tiêu chí **kiểm thử mong muốn**, không phải quyền mặc định của Nexus. Cần tạo role/privilege để đạt hành vi tương ứng; riêng tình huống bảo mật đọc phải kiểm tra group có làm lộ nội dung member hay không.
+These are **target acceptance criteria**, not default Nexus roles. Configure roles/privileges to achieve them; for confidential read isolation, explicitly test whether any group leaks member contents.
 
-## 11. Hợp nhất và loại bỏ các repository dư thừa
+## 11. Consolidating and retiring redundant repositories
 
-Giảm repository sprawl trong hệ thống đã hoạt động cần làm theo quy trình **không làm gãy build**, vì nhiều pipeline có thể đã hardcode URL hoặc token theo repo.
+Reducing repository sprawl in live environments requires a **zero-breakage process**, because pipelines often hardcode repository URLs and tokens.
 
-### 11.1. Lập danh mục trước khi động vào cấu hình
+### 11.1. Inventory before touching config
 
-Thu thập từng repository:
+Capture per repository:
 
 - Format/type, URL, upstream, group membership/order, blob store.
-- Chủ sở hữu, lý do tồn tại, các service account, role/privilege.
-- Dấu vết sử dụng từ request logs, CI/CD configuration, registry URL trong Maven/npm/Docker, thông tin phát hành.
-- Số lượng artifact/bytes, package/phiên bản đang được sử dụng hoặc có ràng buộc retention.
-- Cleanup task, backup/restore, incident gần đây và sự khác nhau giữa các group.
+- Owners, justification, service accounts, roles/privileges.
+- Usage traces from request logs, CI/CD configs, Maven/npm/Docker URLs, release records.
+- Component/byte counts, actively used or retention-bound versions.
+- Cleanup tasks, backups/restores, recent incidents, and group differences.
 
-**Không kết luận repo không dùng chỉ vì vài ngày không có request.** Một kho chỉ phục vụ rollback hoặc release hàng quý có thể rất ít truy cập nhưng vẫn quan trọng.
+**Never conclude a repository is unused simply because it had no requests for a few days.** A repository holding rollback artifacts or quarterly releases may see rare traffic yet remain critical.
 
-### 11.2. Ví dụ hợp nhất nhiều proxy trùng upstream
+### 11.2. Example: consolidating duplicate upstream proxies
 
-Trạng thái cũ:
+Before:
 
 ~~~text
 team-a-central-proxy -> https://repo.maven.apache.org/maven2/
@@ -515,111 +515,111 @@ team-c-central-proxy -> https://repo.maven.apache.org/maven2/
 team-a-public, team-b-public, team-c-public
 ~~~
 
-Mục tiêu có thể là:
+Target state:
 
 ~~~text
 maven-central-proxy -> https://repo.maven.apache.org/maven2/
 maven-public -> hosted releases/snapshots + maven-central-proxy
 ~~~
 
-Các bước an toàn:
+Safe steps:
 
-1. **Xác minh** các proxy hiện tại thật sự tương đương về upstream, credentials, routing rules, caching và policy bảo mật.
-2. **Chọn proxy chung** hoặc tạo mới có kiểm soát nếu không có proxy phù hợp; không thay đổi URL upstream bừa bãi.
-3. **Xác định** danh sách pipeline/consumer sử dụng từng endpoint và cơ chế chuyển URL.
-4. **Cấu hình group đích**, quyền và thứ tự member; kiểm tra lấy đúng artifact từ hosted và proxy.
-5. **Chạy thử** Maven resolve trong môi trường sạch (không chỉ dựa vào cache `~/.m2`); quan sát log và checksum.
-6. **Chuyển dần** CI/CD/nhóm phát triển sang URL chuẩn, theo dõi lỗi 401/403/404 và latency.
-7. **Đặt repo cũ vào trạng thái không còn được sử dụng theo quy trình** (ví dụ đổi cấu hình client, giới hạn ghi nếu phù hợp); đừng xóa tức thời.
-8. **Chỉ decommission** khi có owner xác nhận, không còn dependency cần thiết và phương án khôi phục đáp ứng yêu cầu.
+1. **Verify** existing proxies genuinely match on upstream, credentials, routing rules, caching, and security policies.
+2. **Pick a shared proxy** or create one cleanly if none fits; avoid abruptly changing existing upstream URLs.
+3. **Identify** all pipelines/consumers using each endpoint and plan URL updates.
+4. **Configure target group**, permissions, and member order; verify artifacts resolve cleanly from hosted and proxy.
+5. **Run Maven resolve tests** in clean environments (not relying on `~/.m2`); inspect logs and checksums.
+6. **Migrate CI/CD and teams gradually** to standard URLs, watching 401/403/404 errors and latency.
+7. **Deprecate legacy repos formally** (update client configs, restrict writes if suitable); do not delete immediately.
+8. **Decommission only** after owner confirmation, zero remaining dependencies, and verified recovery readiness.
 
-### 11.3. Thận trọng khi hợp nhất hosted
+### 11.3. Caution when consolidating hosted repositories
 
-Với hosted, không thể coi việc đổi URL group là đã di chuyển dữ liệu. Artifact có thể nằm ở nhiều hosted, cùng coordinate/version nhưng bytes khác nhau hoặc metadata khác nhau. Trước khi hợp nhất:
+For hosted repositories, updating a group URL does not migrate data. Multiple hosted repos may store identical coordinates/versions with differing bytes or metadata. Before merging:
 
-- Lập danh sách **coordinate/version/digest** và kiểm tra xung đột.
-- Bảo toàn tính bất biến và provenance của release.
-- Sử dụng quy trình export/import/migration được hỗ trợ; kiểm chứng metadata, checksum và quyền.
-- Điều chỉnh destination của `mvn deploy`, `npm publish`, `docker push` riêng với đường download.
-- Đảm bảo backup/restore và phương án rollback trước khi xóa hosted cũ.
+- Inventory **coordinates/versions/digests** and resolve conflicts.
+- Preserve release immutability and provenance.
+- Use supported export/import/migration methods; verify metadata, checksums, and permissions.
+- Update `mvn deploy`, `npm publish`, and `docker push` targets separately from download paths.
+- Confirm backups/restores and rollback plans before deleting legacy hosted repos.
 
-Việc tắt một repo không đồng nghĩa blob được thu hồi ngay. Cleanup, soft delete và compact blob store có vòng đời khác nhau; xác minh chính sách phù hợp trước khi xóa dữ liệu.
+Deleting a repository does not immediately reclaim blob space. Cleanup, soft deletion, and blob compaction follow distinct lifecycles; verify procedures before purging data.
 
-## 12. Điều hành lâu dài: đo mức độ phức tạp, không chỉ đếm repo
+## 12. Long-term governance: measure complexity, not just repo count
 
-Không có một **giới hạn số repo “chuẩn” cho mọi tổ chức**. Cần đo chi phí quản trị và khả năng giải thích topology.
+There is no **universal "ideal repository count."** Measure administrative cost and topology clarity instead.
 
-| Chỉ số gợi ý | Cách dùng | Dấu hiệu cần xem lại |
+| Suggested indicator | How to use | Review trigger |
 |---|---|---|
-| Repo không có owner/review date | Audit catalog theo kỳ | Chủ sở hữu vắng mặt hoặc thay đổi mà không bàn giao |
-| Số proxy cùng upstream | Kiểm tra URL/credential/routing của các proxy | Nhiều proxy trùng chức năng mà không có lý do chính sách |
-| Group có nhiều member | Đánh giá hiệu năng resolve và tập nguồn thật sự cần | Group quá dài, lặp nguồn, có member không dùng |
-| Credential có wildcard | Kiểm tra IAM/RBAC | CI có quyền admin, delete hoặc đọc chéo quá mức |
-| Repo không có policy retention | Kiểm tra cleanup và yêu cầu pháp lý | Dung lượng tăng, khả năng xóa release quan trọng |
-| Blob store và task cleanup | Quan sát dung lượng, latency, thời gian backup | Tạo một blob store cho mọi repository |
-| Repo ít truy cập | Kết hợp usage + lịch phát hành + nhu cầu rollback | Đề xuất review, **chưa vội xóa** |
-| Sự cố “artifact không tìm thấy” | Phân loại theo group order, upstream, cache, quyền | Topology khó đoán, URL hardcode không nhất quán |
+| Repos lacking owner/review date | Periodic catalog audit | Owner departed or changed without handover |
+| Proxies per upstream | Audit proxy URLs/credentials/routing | Multiple proxies duplicating identical function without policy cause |
+| Groups with many members | Assess resolution speed and actual source needs | Overlong groups with duplicate or unused members |
+| Wildcard credentials | Audit IAM/RBAC | CI holding admin, delete, or excessive cross-read rights |
+| Repos without retention rules | Audit cleanup and compliance | Unchecked growth or risk to critical releases |
+| Blob stores and cleanup tasks | Monitor size, latency, backup times | One blob store created per repository |
+| Low-traffic repositories | Cross-check usage, release schedule, rollback needs | Flag for review, **do not rush to delete** |
+| "Artifact not found" incidents | Classify by group order, upstream, cache, permissions | Unpredictable topology or inconsistent hardcoded URLs |
 
-**Nhịp quản trị gợi ý:** mỗi quý review owner, quyền, proxy upstream và group; mỗi tháng quan sát dung lượng, cleanup, tài khoản CI; trong mỗi đợt phát hành hoặc migration kiểm chứng đường download và publish. Đây là lịch gợi ý, cần điều chỉnh theo SLA và rủi ro của tổ chức.
+**Suggested governance cadence:** quarterly review of owners, permissions, upstream proxies, and groups; monthly review of storage growth, cleanup tasks, and CI accounts; per-release or migration checks of download and publish paths. Adjust frequency to organizational SLAs and risk.
 
-## 13. Bài thực hành: thiết kế lại kho cho bốn đội
+## 13. Lab exercise: redesigning repositories for four teams
 
-### 13.1. Đề bài
+### 13.1. Prompt
 
-Một doanh nghiệp có bốn đội: `Payments`, `Catalog`, `Shipping` và `Identity`. Mỗi đội có:
+An enterprise has four teams: `Payments`, `Catalog`, `Shipping`, and `Identity`. Each currently owns:
 
-- Hai hosted Maven: releases và snapshots.
-- Một Maven proxy trỏ Maven Central.
-- Một Maven group riêng chứa ba repo trên.
-- Một npm hosted, npm proxy và npm group riêng dù cùng registry công cộng.
-- Các image Docker phát hành bằng tên path riêng, nhưng ba đội muốn có Docker hosted riêng chỉ để “dễ nhìn”.
+- Two Maven hosted repos: releases and snapshots.
+- One Maven proxy pointing to Maven Central.
+- One private Maven group combining those three repos.
+- Separate npm hosted, npm proxy, and npm group despite using the same public registry.
+- Docker images pushed under distinct paths, yet three teams want separate Docker hosted repos just for "cleaner browsing."
 
-Tất cả đội đọc thư viện công cộng và nội bộ từ cùng nguồn, không có dữ liệu mật phân cách giữa các team. Release cần bất biến; snapshots chỉ giữ ngắn hạn. Đội `Identity` còn cần một kho package **bí mật**, chỉ một nhóm consumer có quyền đọc.
+All teams read public and internal libraries from shared sources with no confidential cross-team separation—except `Identity`, which needs one **confidential** package repository readable only by a restricted consumer group. Releases must be immutable; snapshots have short retention.
 
-**Yêu cầu:** đề xuất topology mới, chỉ rõ số lượng repo và ngoại lệ hợp lệ. Không thay đổi hệ thống thật trong bài tập.
+**Task:** propose a redesigned topology specifying repository counts and justified exceptions. Do not alter live production systems in this exercise.
 
-### 13.2. Gợi ý thiết kế và lý do
+### 13.2. Suggested design and rationale
 
-- **Maven chung:** `maven-releases`, `maven-snapshots`, `maven-central-proxy`, `maven-public`. Dùng namespace theo team và quyền publish có phạm vi.
-- **npm chung:** `npm-hosted`, `npmjs-proxy`, `npm-all`. Các đội dùng scope/package path, hạn chế publish bằng quyền phù hợp.
-- **Docker chung:** `docker-hosted` cho image nội bộ, `dockerhub-proxy` khi cần upstream; tạo `docker-all` nếu các consumer thực sự cần một endpoint group và môi trường hỗ trợ. Team phân biệt image theo namespace/path.
-- **Ngoại lệ Identity:** một hosted riêng cho package bí mật, kèm group đọc giới hạn **nếu cần**; tránh đưa hosted ấy vào group chung. Áp dụng phân quyền/cleanup/backup theo nhu cầu riêng.
+- **Shared Maven:** `maven-releases`, `maven-snapshots`, `maven-central-proxy`, `maven-public`. Separate teams via namespaces and scoped publish privileges.
+- **Shared npm:** `npm-hosted`, `npmjs-proxy`, `npm-all`. Separate teams via scopes/package paths and scoped publish permissions.
+- **Shared Docker:** `docker-hosted` for internal images, `dockerhub-proxy` when upstream caching is needed, and `docker-all` if consumers need a unified group endpoint and the environment supports it. Separate team images via namespace/path.
+- **Identity exception:** one dedicated hosted repository for confidential packages plus a restricted read group **if needed**; keep this hosted repo out of shared groups. Apply dedicated permissions, cleanup, and backups.
 
-Với topology mẫu có `docker-all`, tập chung gồm **10 repository**; ngoại lệ Identity làm tăng thêm hosted và có thể một group. Kết quả **không cố định**: số repository phụ thuộc vào ranh giới quyền, format, upstream và mục tiêu vận hành đã xác minh. Nếu không cần Docker proxy/group thì số repo nhỏ hơn.
+With `docker-all` included, the shared core is **10 repositories**, plus Identity's confidential hosted repo (and optional group). Exact counts are **not fixed**: they depend on verified permission boundaries, formats, upstreams, and operational goals. Without Docker proxy/group, fewer repositories are needed.
 
-### 13.3. Phiếu kiểm tra PASS/FAIL
+### 13.3. PASS/FAIL evaluation sheet
 
-| Tiêu chí | PASS khi... |
+| Criterion | PASS when... |
 |---|---|
-| Không duplicate proxy | Mỗi upstream/format có proxy dùng chung hoặc có giải thích policy rõ |
-| Group vừa đủ | Member hợp lệ, thứ tự có chủ đích, không chứa dữ liệu bí mật ngoài phạm vi |
-| Publish đúng tuyến | Pipeline ghi hosted được chỉ định, không ghi vào group |
-| Quyền tối thiểu | Team A không publish namespace B; consumer thường không đọc kho Identity |
-| Vòng đời rõ ràng | Release, snapshot và image có chính sách giữ/xóa đã được phê duyệt |
-| Storage hợp lý | Blob store chia theo khối lượng/DR thực tế, không chia máy móc mỗi repo |
-| Có ownership | Mỗi repository có người chịu trách nhiệm, review date và quy trình ngừng sử dụng |
-| Migration an toàn | Có kế hoạch đổi URL, kiểm tra artifact và rollback trước khi bỏ repo cũ |
+| No duplicate proxies | One shared proxy per upstream/format, or clear policy justification |
+| Lean groups | Valid members, intentional order, no leaked confidential repos |
+| Clean publish routing | Pipelines write to designated hosted repos, never to groups |
+| Least privilege | Team A cannot write to Team B's namespace; general consumers cannot read Identity's restricted repo |
+| Clear lifecycles | Releases, snapshots, and images follow approved retention/deletion rules |
+| Sensible storage | Blob stores divided by real capacity/DR needs, not mechanically per repo |
+| Clear ownership | Every repository has an owner, review date, and retirement path |
+| Safe migration | URL cutover plan, artifact parity checks, and rollback ready before deleting legacy repos |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. **Hai team Java có namespace Maven khác nhau nhưng cùng quyền đọc và retention. Có cần hai releases hosted?** Thường không; dùng chung hosted với namespace và quyền publish phù hợp.
-2. **Khi nào nên tạo hai hosted cùng format?** Khi cần ranh giới đọc bảo mật, quy tắc publish/retention hay yêu cầu vận hành độc lập thật sự.
-3. **Một group chứa repository mật nhưng user chỉ có quyền đọc group, không có quyền trực tiếp trên member mật. Có thể lộ dữ liệu?** Có; quyền qua group có thể cho truy cập nội dung member qua endpoint group. Phải kiểm tra membership và role thực tế.
-4. **Bốn proxy cùng trỏ Maven Central có phải bốn cache cần thiết?** Không mặc định; một proxy có thể tái sử dụng bởi nhiều group nếu chính sách và cấu hình tương đương.
-5. **Tạo một blob store cho mỗi repository có lợi ích mặc định?** Không; Sonatype cảnh báo overhead hiệu năng khi blob store bị chia quá nhỏ.
-6. **Content selector có thể từ chối quyền đã cấp bằng một role rộng không?** Không. Các privilege cộng dồn; phải loại bỏ quyền rộng từ chính role cấu hình.
-7. **Nên xóa ngay repo không có request tuần qua?** Không; cần đối chiếu owner, lịch release, nhu cầu rollback, retention và phụ thuộc CI/CD.
-8. **Tạo kho riêng cho mỗi nhánh có giúp build tái lập?** Không bắt buộc. Version/digest bất biến, namespace, chính sách phát hành và đường resolve rõ ràng quan trọng hơn số repository.
+1. **Two Java teams have different Maven namespaces but identical read permissions and retention. Do they need two releases hosted repos?** Usually no; share one hosted repo with namespaces and scoped publish rights.
+2. **When should you create two same-format hosted repositories?** When confidential read isolation, distinct publish/retention rules, or independent operational constraints genuinely require it.
+3. **A group includes a confidential repository, and a user holds group read access without direct read access on that confidential member. Could data leak?** Yes; group privileges can allow reading member contents via the group endpoint. Audit group memberships and effective roles.
+4. **Are four separate proxies to Maven Central necessary for four teams?** Not by default; one proxy can serve multiple groups when policies and configs match.
+5. **Does creating one blob store per repository bring default benefits?** No; Sonatype warns of performance overhead when blob stores are fragmented excessively.
+6. **Can a content selector deny permissions already granted by a broad role?** No. Privileges are additive; remove the broad privilege from the role itself.
+7. **Should you immediately delete a repository that received zero requests last week?** No; check owners, release cycles, rollback needs, retention rules, and CI/CD dependencies.
+8. **Does creating a separate repository per Git branch make builds reproducible?** Not inherently. Immutable versions/digests, namespaces, release policies, and clear resolution paths matter far more than repository count.
 
-## Tài liệu tham khảo Sonatype
+## Sonatype references
 
-- [Repository Manager Concepts](https://help.sonatype.com/en/repository-manager-concepts.html): tái sử dụng proxy, group order, hạn chế group lớn, routing rules.
-- [Repository Types](https://help.sonatype.com/en/repository-types.html): hosted, proxy, group và quyền truy cập qua group.
-- [Creating Repositories](https://help.sonatype.com/en/creating-repositories.html): cách chọn format/type và đặc điểm repository.
-- [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): deployment policy, remote storage, cleanup configuration.
-- [Privileges](https://help.sonatype.com/en/privileges.html) và [Content Selectors](https://help.sonatype.com/en/content-selectors.html): RBAC, quyền cộng dồn, selector và ranh giới đọc/ghi.
-- [Content Selectors and Docker](https://help.sonatype.com/en/content-selectors-and-docker.html): lưu ý đặc biệt về quyền và đường path khi push/pull Docker.
-- [Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): retention, cleanup tasks và quá trình thu hồi dung lượng.
-- [Storage Guide](https://help.sonatype.com/en/storage-guide.html) và [Storage Planning](https://help.sonatype.com/en/storage-planning.html): blob store, tránh chia quá nhỏ và cân nhắc backup/hiệu năng.
+- [Repository Manager Concepts](https://help.sonatype.com/en/repository-manager-concepts.html): proxy reuse, group order, keeping groups lean, routing rules.
+- [Repository Types](https://help.sonatype.com/en/repository-types.html): hosted, proxy, group, and access through groups.
+- [Creating Repositories](https://help.sonatype.com/en/creating-repositories.html): choosing formats/types and repository attributes.
+- [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): deployment policies, remote storage, cleanup configuration.
+- [Privileges](https://help.sonatype.com/en/privileges.html) and [Content Selectors](https://help.sonatype.com/en/content-selectors.html): RBAC, additive privileges, selectors, and read/write boundaries.
+- [Content Selectors and Docker](https://help.sonatype.com/en/content-selectors-and-docker.html): special permission and path considerations for Docker push/pull.
+- [Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): retention, cleanup tasks, and space reclamation.
+- [Storage Guide](https://help.sonatype.com/en/storage-guide.html) and [Storage Planning](https://help.sonatype.com/en/storage-planning.html): blob stores, avoiding over-fragmentation, backup/performance trade-offs.
 
-*Các tên repository, tên nhóm, URL, quyền và thời hạn retention trong bài đều là ví dụ minh họa. Khi áp dụng cho hệ thống thật, cần kiểm tra version/edition, các định dạng được hỗ trợ, tính năng theo license, chính sách bảo mật và yêu cầu lưu giữ của tổ chức.*
+*All repository names, team names, URLs, permissions, and retention durations in this lesson are illustrative examples. Before applying in production, verify your running version/edition, supported formats, licensed features, security policies, and organizational retention requirements.*

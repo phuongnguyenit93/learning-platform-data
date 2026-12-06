@@ -1,6 +1,6 @@
-# Phân biệt no-cache với no-store
+# Distinguishing no-cache from no-store
 
-Một API trả dữ liệu JSON. Developer muốn dữ liệu **luôn được kiểm tra lại trước khi dùng**, nhưng vẫn muốn tiết kiệm băng thông nếu nội dung không đổi. Người khác lại muốn **không một HTTP cache nào được lưu response** vì đó là thông tin nhạy cảm. Hai mục tiêu hoàn toàn khác nhau — dù trong đời thường đều có thể bị gọi nhầm là “tắt cache”.
+An API returns JSON data. One developer wants the data **always checked again before being used**, yet still wants to save bandwidth when content is unchanged. Another wants **no HTTP cache whatsoever to store the response** because it holds sensitive information. Those two goals are completely different — even though in everyday speech both get mistakenly called “turning off cache.”
 
 ```http
 HTTP/1.1 200 OK
@@ -11,7 +11,7 @@ Content-Type: application/json
 {"version":3,"items":[]}
 ```
 
-Với response này, HTTP cache **có thể lưu** body và metadata. Tuy nhiên, trước khi **dùng response đã lưu để đáp một request khác**, nó phải **revalidate thành công**. Nếu representation không đổi, một phản hồi `304 Not Modified` có thể giúp cache dùng lại body cũ mà không tải lại JSON.
+With this response, an HTTP cache **may store** the body and metadata. However, before **using the stored response to answer another request**, it must **revalidate successfully**. If the representation is unchanged, a `304 Not Modified` response allows the cache to reuse the old body without re-downloading the JSON.
 
 ```http
 HTTP/1.1 200 OK
@@ -21,75 +21,75 @@ Content-Type: application/json
 {"accessToken":"demo-only"}
 ```
 
-Với response thứ hai, một HTTP cache tuân thủ **không được lưu** response để tái sử dụng. Không có stored body hợp lệ để “kiểm tra lại rồi dùng tiếp”. `no-store` không có nghĩa backend không được lưu dữ liệu vào database, cũng không bảo đảm bytes không xuất hiện trong logs, memory hay các cơ chế lưu trữ khác.
+With the second response, a compliant HTTP cache **must not store** the response for reuse. There is no valid stored body to “check again and keep using.” `no-store` does not mean the backend cannot save data to a database, nor does it guarantee bytes will not appear in logs, memory, or other storage mechanisms.
 
-**Thông điệp cốt lõi: `no-cache` = có thể lưu nhưng phải kiểm tra trước khi tái sử dụng; `no-store` = không được lưu vào HTTP cache.** Tên gọi dễ gây hiểu nhầm vì `no-cache` **không** có nghĩa “không lưu”.
+**Core message: `no-cache` = storable, yet must validate before reuse; `no-store` = must not be stored in HTTP caches.** The naming is misleading because `no-cache` does **not** mean “do not store.”
 
-Bài thuộc chương **Bộ nhớ đệm**, module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Phạm vi module là hiểu đầy đủ hành trình HTTP request–response qua URL, method, status code, headers, body, phiên bản giao thức và kết nối; thực hành cache, redirect, content negotiation và lỗi truyền tải để giao tiếp client–server đúng ngữ nghĩa. Bài tập trung vào chủ đề trực tiếp **“Phân biệt no-cache với no-store”**.
+This lesson belongs to the **Caching** chapter, module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. The module scope covers the full HTTP request–response journey across URL, method, status code, headers, body, protocol versions, and connections; practicing caching, redirects, content negotiation, and transport errors for semantically accurate client–server communication. This lesson focuses directly on **“Distinguishing no-cache from no-store.”**
 
-## 1. Mục tiêu học tập và từ vựng quan trọng
+## 1. Learning objectives and key vocabulary
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác biệt giữa **storage** (*lưu*) và **reuse** (*tái sử dụng*) HTTP response.
-2. Đọc chính xác `Cache-Control: no-cache` và `Cache-Control: no-store` **trên response**, đồng thời phân biệt hai directives **trên request**.
-3. Hiểu vì sao response `no-cache` vẫn có thể tạo stored entry và vì sao `ETag`/`304` giúp tránh tải lại body.
-4. Phân biệt `no-cache` với `max-age=0`, `must-revalidate`, `private` và `no-store`.
-5. Lựa chọn chính sách cho public JSON, user profile, account balance, login, static assets và personalized HTML.
-6. Dự đoán hành vi browser/private cache, CDN/shared cache, proxy khi online, offline và revalidation thất bại.
-7. Xác minh hành vi qua `curl`, Browser DevTools, Java HttpServer và Java HttpClient mà không suy cache HIT chỉ từ status `200` hoặc `304`.
-8. Nhận diện nguy cơ cross-user leak, dữ liệu stale và giới hạn bảo mật thực tế của HTTP cache directives.
+1. Explain the difference between **storage** and **reuse** of an HTTP response.
+2. Read `Cache-Control: no-cache` and `Cache-Control: no-store` accurately **on responses**, and distinguish both directives **on requests**.
+3. Understand why a `no-cache` response can still create a stored entry and why `ETag`/`304` avoids re-downloading the body.
+4. Distinguish `no-cache` from `max-age=0`, `must-revalidate`, `private`, and `no-store`.
+5. Choose policies for public JSON, user profiles, account balances, logins, static assets, and personalized HTML.
+6. Predict behavior of browser/private caches, CDN/shared caches, and proxies when online, offline, and when revalidation fails.
+7. Verify behavior via `curl`, Browser DevTools, Java HttpServer, and Java HttpClient without inferring a cache HIT solely from status `200` or `304`.
+8. Identify cross-user leak risks, stale data, and the real-world security limits of HTTP cache directives.
 
-### 1.1. Bốn thuật ngữ không được nhầm lẫn
+### 1.1. Four terms not to confuse
 
-| Thuật ngữ | Câu hỏi nó trả lời | Ví dụ |
+| Term | Question it answers | Example |
 | --- | --- | --- |
-| **Store** | Response này có được cache giữ lại không? | `no-store` cấm storing |
-| **Select / match** | Stored response nào phù hợp request mới? | Method + URI + `Vary` |
-| **Reuse** | Stored response đã chọn có được dùng ngay không? | `no-cache` buộc validation trước reuse |
-| **Revalidate** | Stored representation có còn hợp lệ không? | Conditional GET + `304` |
+| **Store** | May the cache retain this response? | `no-store` forbids storing |
+| **Select / match** | Which stored response fits the new request? | Method + URI + `Vary` |
+| **Reuse** | May the selected stored response be used immediately? | `no-cache` forces validation before reuse |
+| **Revalidate** | Is the stored representation still valid? | Conditional GET + `304` |
 
-Để reuse thành công, phải đi qua **tất cả những ràng buộc áp dụng**, không chỉ tìm ra entry cùng URL. Một response `no-cache` có thể stored nhưng **chưa reusable** cho request mới nếu chưa validation. Một response `no-store` không được tạo stored entry HTTP ngay từ đầu.
+To reuse successfully, **all applicable constraints** must pass, not merely finding an entry with the same URL. A `no-cache` response can be stored yet **not reusable** for a new request without validation. A `no-store` response must not create a stored HTTP entry at all.
 
-### 1.2. Mô hình ngắn: hai nhánh khác nhau
+### 1.2. Short model: two distinct branches
 
 ```mermaid
 flowchart TD
-    O["Origin trả HTTP response"] --> D{"Response Cache-Control?"}
-    D -- "no-store" --> N["Không lưu vào HTTP cache"]
-    D -- "no-cache" --> S["Có thể lưu status, headers, body, validator"]
-    S --> R["Một GET mới đến"]
-    R --> M{"Matching URI, method, Vary và scope?"}
-    M -- "Không" --> F["Fetch như cache MISS"]
-    M -- "Có" --> V["Bắt buộc revalidation trước reuse"]
+    O["Origin returns HTTP response"] --> D{"Response Cache-Control?"}
+    D -- "no-store" --> N["Do not store in HTTP cache"]
+    D -- "no-cache" --> S["May store status, headers, body, validator"]
+    S --> R["A new GET arrives"]
+    R --> M{"Matching URI, method, Vary, and scope?"}
+    M -- "No" --> F["Fetch like cache MISS"]
+    M -- "Yes" --> V["Mandatory revalidation before reuse"]
     V --> C{"Validation result?"}
-    C -- "304 phù hợp" --> U["Cập nhật metadata; dùng stored body"]
-    C -- "200 mới" --> W["Dùng response mới; xét điều kiện store lại"]
-    C -- "Lỗi/không thành công" --> X["Không tự dùng bản cũ trái no-cache"]
+    C -- "Valid 304" --> U["Update metadata; use stored body"]
+    C -- "New 200" --> W["Use new response; re-evaluate storing"]
+    C -- "Error/failure" --> X["Do not serve old copy against no-cache"]
 ```
 
-Sơ đồ mô tả nguyên tắc; một cache vẫn có thể từ chối storing `no-cache` vì method/status, `private`, `Authorization`, quota hoặc policy. `304` chỉ hữu ích nếu đang có **stored response matching**.
+The diagram depicts the principle; a cache may still decline storing `no-cache` due to method/status, `private`, `Authorization`, quota, or policy. `304` is only useful if a **matching stored response** exists.
 
-### 1.3. Bảng phân biệt trong một phút
+### 1.3. One-minute distinction table
 
-| Khía cạnh | Response `no-cache` | Response `no-store` |
+| Aspect | Response `no-cache` | Response `no-store` |
 | --- | --- | --- |
-| Được tạo stored entry HTTP? | **Có thể**, nếu các điều kiện khác cho phép | **Không được** |
-| Có thể giữ body + ETag? | Có thể | Không được lưu để reuse |
-| Có thể reuse trực tiếp ở request mới? | **Không**, trước successful validation | Không có stored body hợp lệ để reuse |
-| Có thể tiết kiệm body bytes nhờ `304`? | **Có**, nếu stored body matching | Không qua stored HTTP body từ exchange này |
-| Cache còn fresh theo `max-age` có đổi yêu cầu không? | Không; vẫn phải validate | Không; vẫn không được lưu |
-| Browser/private HTTP cache | Có thể store, phải validate | Không store |
-| CDN/shared HTTP cache | Có thể store nếu đủ eligibility, phải validate | Không store |
-| Khi upstream offline | Không được tự reuse chưa validated | Không được dùng response đã bị cấm lưu |
-| Có ngăn logs, screenshots, JavaScript state? | Không | **Cũng không** |
-| Mục tiêu điển hình | Ưu tiên dữ liệu mới, vẫn muốn conditional reuse | Không cho HTTP caches giữ dữ liệu nhạy cảm |
+| May create stored HTTP entry? | **May**, if other conditions allow | **Must not** |
+| May retain body + ETag? | May | Must not store for reuse |
+| Reusable directly on a new request? | **No**, before successful validation | No valid stored body to reuse |
+| Can save body bytes via `304`? | **Yes**, with matching stored body | Not via HTTP body stored from this exchange |
+| Does remaining `max-age` freshness change the requirement? | No; still must validate | No; still must not store |
+| Browser/private HTTP cache | May store, must validate | Do not store |
+| CDN/shared HTTP cache | May store if eligible, must validate | Do not store |
+| When upstream is offline | Must not reuse unvalidated copy | Must not use response forbidden from storage |
+| Prevents logs, screenshots, JavaScript state? | No | **Also no** |
+| Typical goal | Prioritize up-to-date data while keeping conditional reuse | Keep sensitive data out of HTTP caches |
 
-**Từ khóa “được phép” rất quan trọng.** `no-cache` không buộc browser/CDN phải lưu. Tương tự, `no-store` không cấm server xử lý request hoặc trả response `200` bình thường.
+**The word “may” is critical.** `no-cache` does not force browser/CDN to store. Likewise, `no-store` does not forbid the server from processing requests or returning normal `200` responses.
 
-## 2. `no-cache` trên response: được lưu nhưng phải revalidate
+## 2. `no-cache` on responses: storable, yet must revalidate
 
-### 2.1. Cách đọc đúng một response
+### 2.1. Reading a response accurately
 
 ```http
 GET /v1/catalog HTTP/1.1
@@ -108,64 +108,64 @@ Content-Type: application/json; charset=utf-8
 {"revision":7}
 ```
 
-Một HTTP cache đủ điều kiện có thể lưu representation. Nhưng khi GET matching tiếp theo tới, `no-cache` yêu cầu **validation thành công trước khi dùng stored response**. Đây là yêu cầu **dù entry còn mới theo một freshness directive khác**.
+An eligible HTTP cache can store the representation. Yet when the next matching GET arrives, `no-cache` requires **successful validation before using the stored response**. This holds **even if the entry appears fresh under another freshness directive**.
 
-Đường đi có thể là:
+The path can be:
 
-1. Lần đầu: origin gửi `200` và body.
-2. Cache lưu body, metadata và `ETag: "catalog-v7"`.
-3. Lần sau: cache gửi conditional request `If-None-Match: "catalog-v7"` đến upstream/origin thích hợp để validation.
-4. Nếu origin xác nhận representation không đổi bằng `304` hợp lệ, cache update metadata và có thể dùng **stored body**.
-5. Nếu origin trả `200` mới, cache xử lý representation mới, và phải xét lại điều kiện storing.
-6. Nếu validation không thành công, **không tự trả body cũ** như thể đã validated.
+1. First time: origin sends `200` and body.
+2. Cache stores body, metadata, and `ETag: "catalog-v7"`.
+3. Next time: cache sends a conditional request `If-None-Match: "catalog-v7"` to the appropriate upstream/origin for validation.
+4. If origin confirms the representation is unchanged via a valid `304`, cache updates metadata and can use the **stored body**.
+5. If origin returns a new `200`, cache processes the new representation and must re-evaluate storage conditions.
+6. If validation fails, **never return the old body** as though it were validated.
 
-### 2.2. Vì sao tên “no-cache” không có nghĩa “không được lưu”?
+### 2.2. Why does the name “no-cache” not mean “do not store”?
 
-Trong tên `no-cache`, ý nghĩa là không được **dùng lại response đã lưu mà bỏ qua validation**, chứ không phải cấm storage. Nó cho phép một mô hình đặc biệt hữu ích:
+In `no-cache`, the meaning is do not **reuse a stored response while skipping validation**, rather than forbidding storage. That enables a particularly useful model:
 
-- Thời gian mạng để gửi request validation vẫn tồn tại.
-- Origin/cache upstream vẫn xử lý một conditional request.
-- Nếu body chưa đổi, không phải truyền lại toàn bộ HTML/JSON/image bytes.
-- Nếu body đổi, client nhận representation mới.
-- Với một response rất lớn ít đổi, tiết kiệm **bandwidth** có thể đáng kể.
-- Với response rất nhỏ, RTT/CPU revalidation vẫn có thể chiếm phần lớn latency.
+- Network latency to send the validation request still exists.
+- Origin/upstream cache still processes a conditional request.
+- If the body has not changed, the entire HTML/JSON/image bytes do not have to be retransmitted.
+- If the body changed, the client receives the new representation.
+- For very large, infrequently changing responses, **bandwidth** savings can be substantial.
+- For tiny responses, RTT/CPU for revalidation can still account for most latency.
 
-**`no-cache` ưu tiên kiểm tra tính hiện hành hơn là tránh mọi network request**. Nó không phải cách làm browser offline-friendly mà vẫn tuân HTTP cache semantics khi upstream không thể validate.
+**`no-cache` prioritizes freshness verification over avoiding network requests.** It is not how to make a browser offline-friendly while obeying HTTP cache semantics when upstream cannot validate.
 
-### 2.3. `no-cache` có thể kết hợp `private`
+### 2.3. `no-cache` can combine with `private`
 
 ```http
 Cache-Control: private, no-cache
 ETag: "profile-v13"
 ```
 
-Hai directives **không mâu thuẫn**:
+The two directives **do not conflict**:
 
-- `private`: shared cache không được lưu full response; browser/private cache có thể lưu nếu đủ điều kiện.
-- `no-cache`: private cache đã lưu vẫn phải validate trước reuse.
+- `private`: shared caches must not store the full response; browser/private caches may store if eligible.
+- `no-cache`: a private cache that stored it still must validate before reuse.
 
-Đây có thể phù hợp cho user profile **không quá nhạy cảm để cấm local HTTP storage**, nhưng cần validation khi sử dụng lại. Với password reset token, session credential, số dư nhạy cảm hoặc API chỉ cần trả kết quả mới nhất mà không muốn browser cache lưu, hãy cân nhắc `no-store`.
+This can suit a user profile **not sensitive enough to ban local HTTP storage**, yet requiring validation on reuse. For password reset tokens, session credentials, sensitive balances, or APIs that simply need the latest result without browser cache retention, consider `no-store`.
 
-### 2.4. `no-cache` có thể kết hợp `public`, nhưng phải thật sự public-safe
+### 2.4. `no-cache` can combine with `public`, provided it is genuinely public-safe
 
 ```http
 Cache-Control: public, no-cache
 ETag: "news-v42"
 ```
 
-Shared CDN có thể lưu nếu các điều kiện khác thỏa, nhưng **phải validate trước reuse**. Vì thế `public, no-cache` không nhất thiết làm giảm **số origin requests** mạnh như fresh HIT với `max-age` dương; nó có thể giảm **origin body bytes** khi upstream thường trả `304`.
+A shared CDN can store if other conditions hold, yet **must validate before reuse**. Thus `public, no-cache` does not cut **origin request counts** as sharply as fresh HITs with positive `max-age`; it can save **origin body bytes** when upstream frequently replies `304`.
 
-Không dùng `public` cho dữ liệu theo user/tenant chỉ vì có `no-cache`. Một CDN lưu response theo user A rồi validation logic/cache-key sai vẫn có thể gây rò rỉ; **revalidation không phải authorization**.
+Never put `public` on per-user/tenant data just because `no-cache` is present. A CDN storing User A's response with broken validation/cache-key logic can still leak data; **revalidation is not authorization**.
 
-### 2.5. Đừng coi `ETag` là bắt buộc để có `no-cache`
+### 2.5. Do not treat `ETag` as mandatory for `no-cache`
 
-Một response `no-cache` không nhất thiết có `ETag` hoặc `Last-Modified`. Cache vẫn có thể lưu khi phù hợp, nhưng nếu không có usable validator, revalidation có thể cần **fetch full representation mới**, thường là `200`. Không được đoán rằng “GET trùng URI chắc nội dung chưa đổi”.
+A `no-cache` response does not have to carry `ETag` or `Last-Modified`. A cache can still store when appropriate, yet without a usable validator, revalidation may need to **fetch a new full representation**, typically `200`. Never guess “same GET URI means content is unchanged.”
 
-`ETag` giúp **validation hiệu quả**, không tự định nghĩa `max-age`, không tạo quyền shared caching và không tự chứng minh body an toàn cho người khác.
+`ETag` makes **validation efficient**; it does not define `max-age`, grant shared-caching permission, or prove a body is safe for other users.
 
-## 3. `no-store` trên response: không được lưu trong HTTP cache
+## 3. `no-store` on responses: must not be stored in HTTP caches
 
-### 3.1. Ngữ nghĩa lưu trữ
+### 3.1. Storage semantics
 
 ```http
 GET /v1/account/balance HTTP/1.1
@@ -182,42 +182,42 @@ Content-Type: application/json; charset=utf-8
 {"balance":"100000","currency":"VND"}
 ```
 
-Một HTTP cache tuân thủ không được lưu response này, hoặc dùng nó đáp request sau. Theo semantics của response `no-store`, cache cũng không nên lưu phần request liên quan của exchange đó như cache storage.
+A compliant HTTP cache must not store this response, or use it to satisfy a later request. Under response `no-store` semantics, the cache should also not store the associated request part of that exchange as cache storage.
 
-Điều này áp dụng cho:
+This applies to:
 
-- Browser/private HTTP cache.
-- Shared CDN/forward proxy/reverse proxy **khi đang đóng vai HTTP cache**.
-- Các HTTP cache tiers ở giữa client và origin tuân thủ directive.
+- Browser/private HTTP caches.
+- Shared CDNs/forward proxies/reverse proxies **when acting as HTTP caches**.
+- Intermediate HTTP cache tiers between client and origin obeying the directive.
 
-Không phải `no-store` yêu cầu **không được hiển thị** response; browser vẫn nhận và xử lý body theo giao thức, Java/JavaScript application vẫn có thể đọc dữ liệu đã trả về.
+`no-store` does not mean **do not display** the response; the browser still receives and processes the body per protocol, and Java/JavaScript applications can still read the returned data.
 
-### 3.2. Vì sao `no-store` phù hợp với dữ liệu nhạy cảm?
+### 3.2. Why does `no-store` fit sensitive data?
 
-Nếu response chứa access token, one-time code, personal financial balance hoặc authorization decision, giữ một stored response trong browser/CDN có thể:
+If a response contains access tokens, one-time codes, personal financial balances, or authorization decisions, keeping a stored response in browser/CDN can:
 
-- Làm lộ dữ liệu khi đổi tài khoản trên cùng browser profile.
-- Tạo rủi ro shared-cache leak nếu CDN bị cấu hình sai.
-- Làm client dùng lại kết quả phân quyền cũ khi quyền đã thay đổi.
-- Kéo dài lifetime của response chứa secrets trên local disk.
+- Expose data when switching accounts in the same browser profile.
+- Create shared-cache leak risk if the CDN is misconfigured.
+- Cause clients to reuse old authorization outcomes after permissions changed.
+- Extend the lifetime of secret-bearing responses on local disk.
 
-`no-store` thu hẹp một rủi ro cụ thể: **HTTP response caching storage**. Tuy nhiên bảo mật thực tế còn cần HTTPS/TLS, authentication, authorization, CSRF/session security khi áp dụng, logging redaction, application state cleanup và storage protections.
+`no-store` narrows one specific risk: **HTTP response caching storage**. Real-world security still requires HTTPS/TLS, authentication, authorization, CSRF/session security where applicable, log redaction, application state cleanup, and storage protections.
 
-### 3.3. `no-store` không đồng nghĩa “xóa mọi bản sao”
+### 3.3. `no-store` is not synonymous with “erase all copies”
 
-**Không suy ra** từ `no-store` rằng:
+**Do not infer** from `no-store` that:
 
-- Response chưa bao giờ đi vào RAM/socket buffers.
-- JavaScript variable, Redux store, service worker code tùy biến hoặc application database không thể chứa dữ liệu.
-- Logs, analytics, error reporting, crash dumps và backups tự động không có dữ liệu.
-- Browser history, bfcache, screenshots hoặc UI snapshots chắc chắn đã bị xóa.
-- HTTPS/TLS được bật, token hợp lệ hoặc API đã xác minh quyền.
-- Một HTTP cache không tuân chuẩn hoặc bị compromise nhất định sẽ tôn trọng directive.
-- Các stored entries từ **response cũ trước khi thay policy** đều bị xóa trên mọi thiết bị.
+- The response never entered RAM/socket buffers.
+- JavaScript variables, Redux stores, custom service worker code, or application databases cannot contain the data.
+- Logs, analytics, error reporting, crash dumps, and automatic backups lack the data.
+- Browser history, bfcache, screenshots, or UI snapshots are guaranteed deleted.
+- HTTPS/TLS is enabled, the token is valid, or the API verified permissions.
+- A non-compliant or compromised HTTP cache will definitely respect the directive.
+- Stored entries from **older responses prior to the policy change** are wiped on every device.
 
-`no-store` là **quy tắc cho HTTP caches tuân thủ**; không phải remote deletion API, encryption guarantee hoặc chính sách data retention của toàn bộ hệ thống.
+`no-store` is a **rule for compliant HTTP caches**; it is not a remote deletion API, encryption guarantee, or system-wide data-retention policy.
 
-### 3.4. ETag có mặt không làm `no-store` cacheable
+### 3.4. Presence of ETag does not make `no-store` cacheable
 
 ```http
 HTTP/1.1 200 OK
@@ -228,29 +228,29 @@ Content-Type: application/json
 {"balance":"demo"}
 ```
 
-Dù có ETag, một HTTP cache vẫn không được lưu response này làm stored entry để lần sau reuse. ETag là **validator**, không có quyền override `no-store`.
+Even with ETag, an HTTP cache must not store this response as a stored entry for later reuse. ETag is a **validator**, with no authority to override `no-store`.
 
-Application có thể tự gửi conditional request theo các điều kiện phù hợp của API, nhưng nếu không có body đã lưu hợp lệ trong HTTP cache thì `304` **không tự tạo lại JSON**. Khi muốn bảo đảm client luôn nhận full body, cần thiết kế request/conditional handling rõ thay vì tự phát một `If-None-Match` ngẫu nhiên.
+An application can send conditional requests on its own under suitable API conditions, yet without a valid stored body in an HTTP cache, `304` **does not reconstruct JSON by itself**. When wanting clients to always get a full body, design request/conditional handling cleanly rather than firing a random `If-None-Match`.
 
-### 3.5. Không nên kết hợp `no-store` với directives đối nghịch
+### 3.5. Avoid combining `no-store` with opposing directives
 
 ```http
 Cache-Control: public, max-age=3600, no-store
 ```
 
-`no-store` vẫn cấm storage. `public` và `max-age` không làm hợp lệ một cached entry bị cấm. Header này **mâu thuẫn về ý định**, dễ khiến developers/caches triển khai sai; nên sửa server để phát policy không mơ hồ.
+`no-store` still forbids storage. `public` and `max-age` cannot legitimize a prohibited cached entry. This header is **contradictory in intent**, easily misleading developers/caches; fix the server to emit unambiguous policy.
 
-Nếu dữ liệu không được lưu, thường chỉ cần policy rõ:
+If data must not be stored, a clear policy suffices:
 
 ```http
 Cache-Control: no-store
 ```
 
-Có thể thêm các security headers khác theo nhu cầu ứng dụng, nhưng không cần thêm một TTL dài “cho chắc” vào cùng response.
+Other security headers may be added per app requirements, without tacking on a long TTL “just in case” to the same response.
 
-## 4. Trong request: `no-cache` và `no-store` là chỉ thị từ client
+## 4. In requests: `no-cache` and `no-store` are directives from the client
 
-Cùng một tên directive có thể xuất hiện **trong request** hoặc **trong response**, nhưng không được đọc hai chiều như nhau. Request header thể hiện yêu cầu của client **đối với các HTTP caches xử lý exchange đó**; response header là chính sách về response do source tạo.
+The same directive names can appear **in requests** or **in responses**, yet must not be read identically in both directions. Request headers express client instructions **to HTTP caches handling that exchange**; response headers are policy about the response from its source.
 
 ### 4.1. Request `Cache-Control: no-cache`
 
@@ -262,17 +262,17 @@ Accept: application/json
 
 ```
 
-Request `no-cache` yêu cầu cache **không dùng một stored response để đáp request này nếu chưa revalidate thành công**. Nếu cache có một body fresh với `max-age=600`, nó cũng phải tôn trọng yêu cầu revalidation này.
+Request `no-cache` instructs caches **not to use a stored response to satisfy this request without successful revalidation**. Even if the cache holds a fresh body with `max-age=600`, it must honor this revalidation requirement.
 
-**Không có nghĩa:**
+**It does not mean:**
 
-- Xóa stored entries đang có.
-- Cấm store response mới của exchange nếu các conditions khác cho phép.
-- Origin bắt buộc phát response `Cache-Control: no-cache`.
-- Bắt buộc luôn tải lại **toàn bộ** body.
-- Bắt buộc mọi request sau của người dùng khác cũng phải revalidate.
+- Deleting existing stored entries.
+- Forbidding storing the new exchange's response if other conditions allow.
+- Forcing the origin to emit response `Cache-Control: no-cache`.
+- Forcing re-downloading the **entire** body every time.
+- Forcing every later request from other users to revalidate as well.
 
-Cơ chế này hữu ích khi client muốn refresh dữ liệu mà vẫn để caching layers có thể dùng conditional validation.
+This mechanism is useful when a client wants refreshed data while still letting caching layers use conditional validation.
 
 ### 4.2. Request `Cache-Control: no-store`
 
@@ -283,15 +283,15 @@ Cache-Control: no-store
 
 ```
 
-Request `no-store` yêu cầu caches **không lưu bất kỳ phần nào của request và response của exchange này** theo semantics HTTP. Nhưng phải phân biệt:
+Request `no-store` instructs caches **not to store any part of this exchange's request or response** under HTTP semantics. Distinguish carefully:
 
-- Nó không sửa `Cache-Control` trong response do origin phát.
-- Nó không phải lệnh purge existing stored entries của cùng URI.
-- Nó không tuyên bố resource từ nay chỉ phục vụ private users.
-- Nó không tự ngăn một application riêng ghi data vào logs/DB.
-- Nó không phải biện pháp duy nhất bảo đảm quyền riêng tư trên mạng.
+- It does not rewrite `Cache-Control` in the origin's response.
+- It is not a purge command for existing stored entries of the same URI.
+- It does not declare the resource private-only from now on.
+- It does not stop an application itself from writing data to logs/DB.
+- It is not the sole measure ensuring network privacy.
 
-Response origin hoàn toàn có thể vẫn là:
+The origin response may still legitimately be:
 
 ```http
 HTTP/1.1 200 OK
@@ -300,43 +300,43 @@ Cache-Control: public, max-age=120
 {"catalog":"demo"}
 ```
 
-Điều quan trọng là **cache xử lý request** phải tôn trọng request no-store đối với exchange đó, không phải origin bắt buộc đổi header.
+What matters is that **the cache processing the request** honors request `no-store` for that exchange, not that the origin must change its header.
 
-### 4.3. Bốn trường hợp request/response
+### 4.3. Four request/response combinations
 
-| Request Cache-Control | Response Cache-Control | Một HTTP cache tuân thủ nên hiểu |
+| Request Cache-Control | Response Cache-Control | How a compliant HTTP cache interprets it |
 | --- | --- | --- |
-| Không có | `no-cache` | Có thể store response, nhưng lần muốn reuse phải validate |
-| Không có | `no-store` | Không được store response này |
-| `no-cache` | `public, max-age=600` | Request này không thể được đáp từ stored response **chưa validated**; response mới có thể được lưu nếu đủ điều kiện |
-| `no-store` | `public, max-age=600` | Không lưu request/response **của exchange này**, dù response policy nói public |
-| `no-cache` | `no-cache` | Có thể store nếu đủ điều kiện, reuse cần successful validation |
-| `no-store` | `no-store` | Không được store exchange/response |
-| `no-cache` | `no-store` | Request bắt validation nếu định dùng stored response; response này không được lưu |
-| `no-store` | `no-cache` | Không lưu exchange này; response `no-cache` không làm mất ràng buộc của request |
+| Absent | `no-cache` | May store response, yet must validate before reuse |
+| Absent | `no-store` | Must not store this response |
+| `no-cache` | `public, max-age=600` | This request cannot be answered by an **unvalidated** stored response; new response may be stored if eligible |
+| `no-store` | `public, max-age=600` | Do not store request/response **of this exchange**, even though response policy says public |
+| `no-cache` | `no-cache` | May store if eligible; reuse needs successful validation |
+| `no-store` | `no-store` | Must not store exchange/response |
+| `no-cache` | `no-store` | Request forces validation if considering a stored response; this response must not be stored |
+| `no-store` | `no-cache` | Do not store this exchange; response `no-cache` does not lift request constraint |
 
-**Chú ý:** Cache thực còn phải xét method, status, `Authorization`, URI/`Vary`, storage scope, response freshness và các constraints khác. Bảng tập trung vào ý nghĩa khác nhau của hai directives.
+**Note:** A real cache still evaluates method, status, `Authorization`, URI/`Vary`, storage scope, response freshness, and other constraints. The table focuses on how the two directives differ.
 
-### 4.4. Hai bên ai có quyền ra chỉ thị?
+### 4.4. Who has authority to issue which directives?
 
-- **Client** gửi `Cache-Control` trong request để ảnh hưởng cách một cache xử lý request đó.
-- **Origin/response source** phát `Cache-Control` trong response để quyết định những cách storing và reuse được phép cho response.
-- **CDN/proxy** phải tôn trọng HTTP caching rules; nếu có vendor override, cần xét tính tương thích và an toàn.
-- **Server application** không nên dựa vào client request `no-store` thay cho response `no-store` nếu muốn tất cả clients/caches đều không lưu tài nguyên nhạy cảm.
+- **Client** sends `Cache-Control` in the request to influence how a cache handles that request.
+- **Origin/response source** sends `Cache-Control` in the response to dictate permitted storing and reuse for the response.
+- **CDN/proxy** must obey HTTP caching rules; if vendor overrides exist, evaluate compatibility and safety.
+- **Server application** must not rely on client request `no-store` in place of response `no-store` when wanting all clients/caches not to store sensitive resources.
 
-Một malicious client không thể làm response private thành public bằng cách gửi:
+A malicious client cannot turn a private response public by sending:
 
 ```http
 Cache-Control: public
 ```
 
-trên request. `public` có ngữ nghĩa response directive; server và cache không nên xem một request-supplied header như phân loại dữ liệu có thẩm quyền.
+in the request. `public` has response-directive semantics; servers and caches must never treat a request-supplied header as authoritative data classification.
 
-## 5. Revalidation: cơ chế khiến `no-cache` hữu ích
+## 5. Revalidation: the mechanism that makes `no-cache` useful
 
-### 5.1. Dòng thời gian khi content không đổi
+### 5.1. Timeline when content is unchanged
 
-Giả sử origin trả body JSON 200 KB cùng ETag, response `no-cache`:
+Suppose the origin returns a 200 KB JSON body with an ETag and `no-cache` response:
 
 ```http
 HTTP/1.1 200 OK
@@ -347,7 +347,7 @@ Content-Type: application/json
 ...200 KB JSON...
 ```
 
-Cache có thể lưu body. Request matching tiếp theo đến:
+The cache can store the body. The next matching request arrives:
 
 ```http
 GET /v1/catalog HTTP/1.1
@@ -356,7 +356,7 @@ If-None-Match: "catalog-v8"
 
 ```
 
-Nếu representation vẫn tương đương theo điều kiện:
+If the representation remains equivalent per the condition:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -366,7 +366,7 @@ Cache-Control: public, no-cache
 
 ```
 
-`304` **không mang response content mới**. Cache update metadata theo HTTP rules, rồi có thể dùng **body 200 KB đã lưu** để đáp request cần representation. Ở lần sử dụng tiếp theo, do `no-cache` vẫn áp dụng, nó sẽ lại phải revalidate trước reuse.
+`304` **carries no new response content**. The cache updates metadata per HTTP rules and can reuse **the stored 200 KB body** to satisfy the request. On the next use, since `no-cache` still applies, it must revalidate before reuse again.
 
 ```mermaid
 sequenceDiagram
@@ -377,26 +377,26 @@ sequenceDiagram
     C->>O: MISS: GET /catalog
     O-->>C: 200 + no-cache + ETag v8 + body
     C-->>B: 200 + body
-    Note over C: Có thể giữ body + ETag
-    B->>C: GET /catalog lần sau
+    Note over C: May keep body + ETag
+    B->>C: Next GET /catalog
     C->>O: GET + If-None-Match v8
     O-->>C: 304 Not Modified
-    Note over C: Validation thành công
-    C-->>B: 200 + stored body phù hợp
+    Note over C: Validation succeeded
+    C-->>B: 200 + matching stored body
 ```
 
-Sơ đồ có một cache trung gian và browser chưa có stored body riêng trong lần hai; status downstream có thể khác trong kiến trúc thực. Nếu browser tự giữ cached body, nó cũng có thể trực tiếp nhận `304` và dùng body local.
+The diagram shows an intermediate cache and a browser lacking its own stored copy on the second request; downstream status can differ in real architectures. If the browser itself holds the cached body, it can also receive `304` directly and use its local body.
 
-### 5.2. Nếu origin đã cập nhật representation
+### 5.2. If the origin updated the representation
 
-Stored body và ETag cũ:
+Old stored body and ETag:
 
 ```text
 body: {"revision":8}
 ETag: "catalog-v8"
 ```
 
-Origin đổi nội dung sang revision 9. Conditional GET với ETag v8 sẽ không được xác nhận là “not modified”; origin có thể trả:
+Origin updates content to revision 9. A conditional GET with ETag v8 will not be confirmed as “not modified”; origin can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -407,13 +407,13 @@ Content-Type: application/json
 {"revision":9}
 ```
 
-Cache phải **xét điều kiện lưu đối với response mới**, thay/cập nhật stored response phù hợp theo implementation, không tiếp tục dùng body v8 chỉ vì cùng URI.
+The cache must **re-evaluate storage eligibility for the new response**, replacing/updating the stored response per implementation rather than reusing v8 just because the URI matches.
 
-### 5.3. `ETag` không phải TTL hoặc cache key
+### 5.3. `ETag` is not a TTL or cache key
 
-`ETag` mô tả một **representation validator**; nó không đặt freshness lifetime và không thay thế primary cache key. Muốn chọn stored response còn cần method/target URI và những request headers nằm trong `Vary`.
+`ETag` describes a **representation validator**; it does not set freshness lifetime or replace the primary cache key. Selecting a stored response still requires method/target URI and request headers listed in `Vary`.
 
-Ví dụ origin có:
+For example, the origin has:
 
 ```http
 Vary: Accept-Language
@@ -421,31 +421,31 @@ ETag: "catalog-vi-v8"
 Content-Language: vi
 ```
 
-Một request `Accept-Language: en` cần representation en thích hợp. Không được dùng ETag của variant vi để coi en chắc chắn unchanged. Nếu server biến đổi gzip/br/identity, việc quản lý validators cho coded representations cũng cần đúng semantics.
+An `Accept-Language: en` request needs an appropriate en representation. Never use the vi variant's ETag to treat en as certainly unchanged. If the server transforms gzip/br/identity, validator management for coded representations must also follow accurate semantics.
 
-### 5.4. Weak và strong ETags
+### 5.4. Weak and strong ETags
 
-Hai cách viết:
+Two forms:
 
 ```http
 ETag: "product-v5"
 ETag: W/"product-v5"
 ```
 
-Dòng đầu minh họa strong ETag, dòng sau weak ETag; **chúng là hai response examples riêng, không phải bảo server đồng thời phát hai trường ETag**.
+The first line illustrates a strong ETag, the second a weak ETag; **they are two separate response examples, not an instruction for a server to emit two ETag fields at once**.
 
-Trong HTTP conditional GET/HEAD, `If-None-Match` sử dụng weak comparison theo quy tắc. Những tình huống yêu cầu byte-identity mạnh hơn, ví dụ `If-Range` với partial content, cần thận trọng khi dùng weak validator. Không tự dùng `W/"..."` để kết luận mọi byte streams giống hệt nhau.
+In HTTP conditional GET/HEAD, `If-None-Match` uses weak comparison per rules. Scenarios requiring stronger byte identity, such as `If-Range` with partial content, must be careful with weak validators. Never use `W/"..."` to conclude two byte streams are byte-for-byte identical.
 
-### 5.5. `Last-Modified` và `If-Modified-Since`
+### 5.5. `Last-Modified` and `If-Modified-Since`
 
-Nếu không có ETag, origin có thể phát:
+Without an ETag, origin can emit:
 
 ```http
 Last-Modified: Sun, 29 Nov 2026 08:30:00 GMT
 Cache-Control: public, no-cache
 ```
 
-Cache có thể gửi:
+The cache can send:
 
 ```http
 GET /v1/catalog HTTP/1.1
@@ -454,30 +454,30 @@ If-Modified-Since: Sun, 29 Nov 2026 08:30:00 GMT
 
 ```
 
-Nếu server đánh giá representation chưa đổi, nó có thể trả `304`. Nhưng `Last-Modified` thường có precision thời gian theo giây, có thể không phân biệt tốt thay đổi nhanh; server phải duy trì validator nhất quán với dữ liệu.
+If the server evaluates the representation as unchanged, it can return `304`. Yet `Last-Modified` usually has second-level precision and can struggle to distinguish rapid updates; the server must maintain validators consistent with data.
 
-Nếu request chứa cả `If-None-Match` và `If-Modified-Since`, **HTTP định nghĩa thứ tự ưu tiên**; server không tự kết hợp hai điều kiện tùy hứng.
+If a request carries both `If-None-Match` and `If-Modified-Since`, **HTTP defines precedence**; servers must not combine both conditions arbitrarily.
 
-### 5.6. Một `304` không tự có JSON để client parse
+### 5.6. A `304` carries no JSON for the client to parse
 
-Bạn có thể chạy:
+You can run:
 
 ```bash
 curl -i -H 'If-None-Match: "catalog-v8"' \
   https://example.com/v1/catalog
 ```
 
-`example.com/v1/catalog` là URI minh họa, không cam kết endpoint này tồn tại. Nếu nhận `304`, `curl` **không tự có body cũ** từ một persistent HTTP response cache. Cần một cache/client application đã lưu body hợp lệ mới tái dựng representation.
+`example.com/v1/catalog` is an illustrative URI, with no guarantee this endpoint exists. If `304` returns, `curl` **does not hold the old body** from a persistent HTTP response cache. A cache/client application that stored a valid prior body is required to reconstruct the representation.
 
-**Không gọi `response.body()` của `304` rồi parse JSON**. Với status 304, body không phải một JSON document rỗng mới; nó không có response content.
+**Never call `response.body()` on a `304` and parse JSON.** With status 304, the body is not a new empty JSON document; it has no response content.
 
-### 5.7. Validation thất bại và stale body
+### 5.7. Failed validation and stale bodies
 
-Nếu cache giữ response `no-cache` và origin không kết nối được, **không được dùng body chưa validated làm response bình thường chỉ vì nó vẫn nằm trên disk**. Đó là lý do `no-cache` phù hợp với nhu cầu ưu tiên tính hiện hành nhưng **có thể giảm khả năng hoạt động offline** nếu ứng dụng không có contract ngoài HTTP cache.
+If a cache holds a `no-cache` response and the origin is unreachable, **it must not serve the unvalidated body as a normal response just because it sits on disk**. That is why `no-cache` suits freshness-first needs while **reducing offline usability** unless the app has a separate contract outside the HTTP cache.
 
-Nếu sản phẩm muốn hiển thị “Bản đã xem gần đây — offline”, có thể thiết kế application/offline storage riêng với thông báo rõ về độ cũ, nhưng **không được gọi đó là reuse `no-cache` hợp lệ trong HTTP cache**.
+If a product wants to display “Last viewed copy — offline,” design dedicated application/offline storage clearly labeled for staleness, yet **never call that valid `no-cache` reuse in the HTTP cache**.
 
-## 6. Freshness directives: `max-age=0` không phải từ đồng nghĩa
+## 6. Freshness directives: `max-age=0` is not a synonym
 
 ### 6.1. Response `max-age=0`
 
@@ -489,12 +489,12 @@ ETag: "catalog-v8"
 {"revision":8}
 ```
 
-`max-age=0` đặt **freshness lifetime bằng 0 giây**. Cache vẫn có thể lưu response; do current age ở lần dùng lại thường không nhỏ hơn 0, entry thường stale và cần validation/fetch theo conditions. Nhưng về mặt semantics nó **không giống hoàn toàn `no-cache`**:
+`max-age=0` sets **freshness lifetime to 0 seconds**. A cache can still store the response; since current age on later reuse is usually >= 0, the entry is normally stale and needs validation/fetch per conditions. Yet semantically it is **not identical to `no-cache`**:
 
-- `max-age=0` là **điều kiện về tuổi/freshness**, không phải lệnh validation độc lập bất kể tuổi.
-- `no-cache` là **yêu cầu validation trước reuse**, kể cả một response có freshness khác trông vẫn còn hạn.
-- Các tình huống stale allowances và những request directives khác có semantics riêng.
-- Không dùng `max-age=0` làm cách tuyệt đối thay `no-cache` mà không xét hệ thống cần hành vi gì.
+- `max-age=0` is an **age/freshness condition**, not an unconditional validation mandate regardless of age.
+- `no-cache` is a **requirement to validate before reuse**, even when another freshness value makes the entry look unexpired.
+- Stale-allowance scenarios and request directives carry distinct semantics.
+- Never swap `max-age=0` blindly for `no-cache` without checking which behavior the system requires.
 
 ### 6.2. Response `no-cache, max-age=600`
 
@@ -502,7 +502,7 @@ ETag: "catalog-v8"
 Cache-Control: public, no-cache, max-age=600
 ```
 
-Có freshness metadata 600 giây, nhưng `no-cache` **vẫn buộc successful validation trước khi reuse**. Không có xung đột cú pháp bắt buộc, nhưng nếu ý định “phục vụ ngay 10 phút không hỏi origin” thì cấu hình này **không đạt mục tiêu**.
+It carries 600-second freshness metadata, yet `no-cache` **still mandates successful validation before reuse**. There is no hard syntax conflict, yet if the goal was “serve immediately for 10 minutes without asking origin,” this config **fails the goal**.
 
 ### 6.3. Response `no-store, max-age=600`
 
@@ -510,96 +510,96 @@ Có freshness metadata 600 giây, nhưng `no-cache` **vẫn buộc successful va
 Cache-Control: no-store, max-age=600
 ```
 
-`no-store` **vẫn cấm lưu**, nên freshness lifetime ở đây không thể hợp thức hóa HTTP cache storage. Đó là một cấu hình dễ gây hiểu nhầm và nên sửa.
+`no-store` **still forbids storage**, so the freshness lifetime here cannot legitimize HTTP cache storage. This is a misleading configuration and should be fixed.
 
-### 6.4. Response `private, no-cache` so với `private, max-age=0`
+### 6.4. Response `private, no-cache` vs. `private, max-age=0`
 
-| Response policy | Browser/private có thể store? | Lúc muốn reuse |
+| Response policy | May browser/private store? | When attempting reuse |
 | --- | --- | --- |
-| `private, no-cache` | Có thể | Validation thành công **bắt buộc** |
-| `private, max-age=0` | Có thể | Thường stale ngay; xét validation/fetch và stale policies theo rules |
-| `private, max-age=60` | Có thể | Có thể fresh HIT theo current age/conditions |
-| `no-store` | Không | Không có stored response hợp lệ |
+| `private, no-cache` | May | Successful validation **mandatory** |
+| `private, max-age=0` | May | Usually stale immediately; evaluate validation/fetch and stale policies per rules |
+| `private, max-age=60` | May | Can fresh HIT per current age/conditions |
+| `no-store` | No | No valid stored response |
 
-Trong cả ba dòng `private`, **shared cache không được lưu full response**. Với `no-store`, cả private lẫn shared HTTP caches đều không được lưu.
+In all three `private` rows, **shared caches must not store the full response**. With `no-store`, neither private nor shared HTTP caches may store.
 
-### 6.5. `must-revalidate` giải quyết trạng thái *stale*, không phải storage
+### 6.5. `must-revalidate` governs the *stale* state, not storage
 
 ```http
 Cache-Control: public, max-age=60, must-revalidate
 ```
 
-Entry có thể fresh trong freshness lifetime và reuse nếu các điều kiện khác thỏa. Khi stale, `must-revalidate` **cấm dùng body chưa successful validation**, ngay cả khi origin lỗi. Nó không tự buộc validation khi entry **còn fresh**, khác với `no-cache`.
+The entry can be fresh during its freshness lifetime and reused if other conditions match. Once stale, `must-revalidate` **forbids using an unvalidated body**, even if the origin errors. Unlike `no-cache`, it does not force validation while the entry **remains fresh**.
 
-Đừng thay `private` bằng `must-revalidate`: một directive điều khiển **phạm vi storage**, directive còn lại điều khiển **reuse khi stale**.
+Never substitute `must-revalidate` for `private`: one controls **reuse when stale**, the other controls **storage scope**.
 
-### 6.6. `Expires` và heuristic freshness
+### 6.6. `Expires` and heuristic freshness
 
-Một response có thể có:
+A response can have:
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
 Expires: Sun, 29 Nov 2026 09:02:00 GMT
 ```
 
-Nếu applicable và không có freshness directive ưu tiên, `Expires` có thể tạo freshness lifetime khoảng 120 giây. `max-age` có độ ưu tiên tương ứng cao hơn `Expires`, `s-maxage` ưu tiên cho shared cache. Nhưng `no-cache` **vẫn buộc validation trước reuse**; `no-store` **vẫn cấm storage**.
+When applicable and absent a higher-precedence freshness directive, `Expires` can yield ~120s of freshness lifetime. `max-age` takes precedence over `Expires`, and `s-maxage` takes precedence for shared caches. Yet `no-cache` **still mandates validation before reuse**; `no-store` **still forbids storage**.
 
-Heuristic freshness chỉ được tính trong điều kiện HTTP cho phép; **không có công thức mặc định “mọi 200 đều fresh một giờ”** để override cache directives.
+Heuristic freshness applies only under HTTP-permitted conditions; **there is no default rule “every 200 is fresh for an hour”** overriding cache directives.
 
-## 7. Browser/private cache và CDN/shared cache khác nhau thế nào?
+## 7. How do browser/private caches and CDN/shared caches differ?
 
-### 7.1. Hai nơi lưu, cùng semantics `no-cache`/`no-store`
+### 7.1. Two storage locations, shared `no-cache`/`no-store` semantics
 
 ```mermaid
 flowchart LR
     B["Browser / private HTTP cache"] --> E["CDN / shared HTTP cache"]
     E --> O["Origin server"]
     O --> D[("Data source")]
-    B -. "Local body chỉ khi được phép store" .-> B
-    E -. "Shared body chỉ khi được phép store" .-> E
+    B -. "Local body only when permitted to store" .-> B
+    E -. "Shared body only when permitted to store" .-> E
 ```
 
 | Response policy | Browser/private cache | CDN/shared cache |
 | --- | --- | --- |
-| `public, max-age=120` | Có thể store và fresh HIT khi hợp lệ | Có thể store và fresh HIT khi hợp lệ |
-| `private, max-age=120` | Có thể store và fresh HIT | **Không được lưu full private response** |
-| `public, no-cache` | Có thể store; phải validate trước reuse | Có thể store nếu đủ điều kiện; phải validate trước reuse |
-| `private, no-cache` | Có thể store; phải validate trước reuse | **Không được lưu full response** |
-| `no-store` | **Không store** | **Không store** |
-| `public, max-age=30, s-maxage=300` | Freshness theo `max-age` | Freshness theo `s-maxage` |
+| `public, max-age=120` | May store and fresh HIT when valid | May store and fresh HIT when valid |
+| `private, max-age=120` | May store and fresh HIT | **Must not store full private response** |
+| `public, no-cache` | May store; must validate before reuse | May store if eligible; must validate before reuse |
+| `private, no-cache` | May store; must validate before reuse | **Must not store full response** |
+| `no-store` | **Do not store** | **Do not store** |
+| `public, max-age=30, s-maxage=300` | Freshness per `max-age` | Freshness per `s-maxage` |
 
-Trong dòng `private, no-cache`, hai directives bổ sung cho nhau: một điều chỉnh **loại cache được lưu**, một điều chỉnh **việc reuse**. Không bao giờ suy từ tên `private` rằng browser được bảo đảm xóa data khi user logout.
+In `private, no-cache`, the two directives complement each other: one governs **which cache type may store**, the other governs **reuse**. Never infer from the word `private` that the browser guarantees deleting data upon user logout.
 
-### 7.2. `no-cache` vẫn có thể tạo upstream network traffic
+### 7.2. `no-cache` can still create upstream network traffic
 
-Một CDN lưu `public, no-cache` có thể nhận yêu cầu từ 1000 users. Mỗi lần muốn reuse, nó phải làm validation phù hợp. Vì vậy:
+A CDN storing `public, no-cache` may receive requests from 1,000 users. Every reuse requires appropriate validation. Therefore:
 
-- Có thể tiết kiệm **representation body bytes** khi upstream trả `304`.
-- Vẫn có thể tiêu tốn upstream request/RTT và validator evaluation.
-- Cache có thể triển khai request collapsing/coalescing theo điều kiện để tránh nhiều validations đồng thời.
-- Hiệu năng không giống `public, max-age=300`, nơi fresh shared HIT có thể tránh hẳn origin exchange.
+- Can save **representation body bytes** when upstream returns `304`.
+- Still spends upstream requests/RTT and validator evaluation.
+- Caches may implement conditional request collapsing/coalescing to prevent concurrent duplicate validations.
+- Performance differs from `public, max-age=300`, where a fresh shared HIT avoids the origin exchange entirely.
 
-Đặt `no-cache` cho public asset rất lớn ít thay đổi **không tự vô lý**, nhưng hãy đo tỷ lệ `304`/bytes saved và RTT so với một freshness window ngắn có chấp nhận được không.
+Using `no-cache` on a huge, rarely changing public asset **is not inherently wrong**, yet measure `304` ratio/bytes saved and RTT against whether a short freshness window is acceptable.
 
-### 7.3. `no-store` có thể tăng chi phí network/origin
+### 7.3. `no-store` can increase network/origin cost
 
-Nếu API `GET /me` mang `no-store`, mỗi lần browser thực sự tạo một HTTP GET, HTTP caches không được trả lại stored response của chính endpoint đó. CDN vẫn có thể là reverse proxy/router và HTTP connection pooling, nhưng **không có shared response HIT hợp lệ** từ những exchanges `no-store`.
+If `GET /me` carries `no-store`, whenever the browser genuinely makes an HTTP GET, HTTP caches must not return a stored response for that endpoint. The CDN can still act as a reverse proxy/router with HTTP connection pooling, yet **no valid shared response HIT exists** from those `no-store` exchanges.
 
-Tuy nhiên, điều này **không buộc backend phải query database từng lần**; origin có thể có application cache được kiểm soát access rights. HTTP response caching và backend data caching là hai lớp riêng.
+However, this **does not force the backend to hit the database every time**; the origin can have an application cache with proper access controls. HTTP response caching and backend data caching are two separate layers.
 
-### 7.4. Sự khác nhau khi browser đã có body
+### 7.4. Difference when the browser already holds the body
 
-Hai trường hợp `no-cache`:
+Two `no-cache` cases:
 
-- **Browser có stored body:** có thể gửi conditional request, nhận `304` và render stored body.
-- **Browser không có stored body, nhưng CDN có stored body:** CDN cần revalidate theo `no-cache` response, rồi nếu thành công có thể trả `200` với cached body cho browser.
-  
-Hai trường hợp `no-store`:
+- **Browser has stored body:** can send a conditional request, receive `304`, and render the stored body.
+- **Browser lacks stored body, yet CDN has stored body:** CDN must revalidate per the `no-cache` response, and on success can return `200` with the cached body to the browser.
 
-- Browser/CDN tuân chuẩn không có HTTP stored body từ response `no-store` để reuse.
-- Origin vẫn có thể trả body mới `200` qua mọi request cần thiết, và browser đọc/render như bình thường.
+Two `no-store` cases:
 
-### 7.5. `Age` và `Date` vẫn quan trọng
+- Compliant browser/CDN hold no HTTP stored body from the `no-store` response to reuse.
+- Origin can still return a fresh `200` body on every needed request, and the browser reads/renders normally.
+
+### 7.5. `Age` and `Date` still matter
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
@@ -607,20 +607,20 @@ Age: 90
 Cache-Control: public, no-cache, max-age=600
 ```
 
-Mặc dù tuổi response ~90 giây **nhỏ hơn** freshness lifetime 600 giây, `no-cache` vẫn buộc validation trước reuse. `Age` là tuổi tính bằng **giây**, không phải độ trễ của request.
+Even though the response age ~90 seconds is **less than** the 600-second freshness lifetime, `no-cache` still forces validation before reuse. `Age` is age in **seconds**, not request latency.
 
 ```http
 Date: Sun, 29 Nov 2026 09:00:00 GMT
 Cache-Control: no-store
 ```
 
-Có `Date` vẫn không cho cache quyền store. `Date` là HTTP metadata, **không phải cache permission**.
+Having `Date` still grants no permission to store. `Date` is HTTP metadata, **not cache permission**.
 
-## 8. Browser reload, offline, service worker và bfcache
+## 8. Browser reload, offline, service workers, and bfcache
 
-### 8.1. Reload thường có thể gửi request `no-cache`
+### 8.1. Normal reload may send request `no-cache`
 
-Khi người dùng bấm Reload, browser có thể gửi:
+When a user clicks Reload, the browser may send:
 
 ```http
 GET /catalog HTTP/1.1
@@ -629,107 +629,107 @@ Cache-Control: no-cache
 
 ```
 
-hoặc các request directives/conditional headers khác tùy browser, phiên bản, cách reload và cache state. **Không nên tuyên bố mọi browser luôn gửi y hệt một bộ headers**.
+or other request directives/conditional headers depending on browser, version, reload type, and cache state. **Never claim every browser always sends the exact same set of headers.**
 
-Nếu response gốc là `Cache-Control: max-age=3600` mà browser gửi request `no-cache`, cache phải xét request directive và validation; nó không thể nói “vẫn còn TTL nên trả ngay không kiểm tra”.
+If the original response was `Cache-Control: max-age=3600` yet the browser sends request `no-cache`, the cache must evaluate the request directive and validation; it cannot say “TTL remains so return immediately without checking.”
 
-### 8.2. Hard reload và Disable cache
+### 8.2. Hard reload and Disable cache
 
-Browser DevTools có các chế độ như “Disable cache”, hard reload hoặc empty cache and hard reload. Hành vi có thể bỏ qua hoặc xóa local HTTP cache, khác với `Cache-Control` response. Không dùng một lần hard reload để kết luận response `public`/`no-cache` không bao giờ được cache.
+Browser DevTools offers modes like “Disable cache,” hard reload, or empty cache and hard reload. Their behavior can bypass or wipe the local HTTP cache, distinct from response `Cache-Control`. Never use a hard reload to conclude a `public`/`no-cache` response is never cached.
 
-**Khi muốn quan sát HTTP cache tự nhiên, tắt tùy chọn Disable cache** và ghi request headers thực, status, transferred size và origin/cache telemetry.
+**To observe natural HTTP caching, uncheck Disable cache** and record actual request headers, status, transferred size, and origin/cache telemetry.
 
-### 8.3. Offline không làm `no-cache` thành `max-stale`
+### 8.3. Offline does not turn `no-cache` into `max-stale`
 
-Một HTTP cache giữ body `no-cache` nhưng không liên lạc được nơi cần validation **không được tự dùng body chưa validated** chỉ vì browser đang offline. Với response `no-store`, HTTP cache còn **không được giữ body** ngay từ đầu.
+An HTTP cache holding a `no-cache` body that cannot reach the validation authority **must not arbitrarily serve the unvalidated body** just because the browser is offline. For `no-store` responses, the HTTP cache **must not hold the body** at all.
 
-Nếu ứng dụng muốn có UX offline-first:
+If an application wants offline-first UX:
 
-- Dùng một feature/application storage độc lập theo contract rõ ràng.
-- Thể hiện trạng thái “Dữ liệu lần cuối lưu” và timestamp, tránh gọi là dữ liệu mới nhất.
-- Không phục vụ quyền truy cập, xác thực hoặc số dư nhạy cảm từ local stale copy nếu không có mô hình an toàn.
-- Xem sự tương tác của service worker Cache API với HTTP caching và data-protection policy.
-- Không giả định extension stale cho phép bỏ qua `no-cache`/`no-store`.
+- Use a dedicated feature/application storage under a clear contract.
+- Display a “Last saved data” state and timestamp; avoid calling it latest data.
+- Never serve permissions, authentication, or sensitive balances from a local stale copy without a safe security model.
+- Review how the service worker Cache API interacts with HTTP caching and data-protection policy.
+- Never assume stale extensions override `no-cache`/`no-store`.
 
-### 8.4. Bfcache không phải HTTP response cache
+### 8.4. Bfcache is not the HTTP response cache
 
-**Back/forward cache** (bfcache) có thể giữ trạng thái trang để khôi phục khi điều hướng Back/Forward. Đây **không đồng nghĩa** browser HTTP cache stored response theo `Cache-Control`. Nếu UI hiển thị một form/profile cũ khi bấm Back, nguồn có thể là bfcache, SPA state hoặc một mechanism khác, không nhất thiết do `no-cache` bị vi phạm.
+The **back/forward cache** (bfcache) can preserve page state for restoration on Back/Forward navigation. That **is not the same as** the browser HTTP cache storing responses per `Cache-Control`. If UI shows an old form/profile on Back, the source may be bfcache, SPA state, or another mechanism rather than a `no-cache` violation.
 
-`Cache-Control: no-store` có thể ảnh hưởng một số browser bfcache eligibility theo browser/version và chính sách hiện hành, nhưng **không cam kết phổ quát** rằng mọi trang sẽ không bao giờ được khôi phục hoặc mọi dữ liệu app đã bị xóa.
+`Cache-Control: no-store` can affect bfcache eligibility in some browsers/versions per current policies, yet **is not a universal guarantee** that no page is ever restored or all app data was cleared.
 
-### 8.5. Service worker Cache API là một cơ chế khác
+### 8.5. Service worker Cache API is a separate mechanism
 
-Một service worker có thể triển khai offline caching thông qua APIs dành cho ứng dụng. Đừng nhầm **service worker Cache API** với HTTP cache tự động. Chính code service worker và chính sách data retention/authorization của app phải được kiểm thử; không dựa vào `no-store` như một lệnh duy nhất kiểm soát mọi storage mà code tùy biến có thể tạo.
+A service worker can implement offline caching via application-facing APIs. Never confuse **service worker Cache API** with automatic HTTP caching. Service worker code and the app's data-retention/authorization policies must be tested directly; never rely on `no-store` as a single switch controlling custom storage created by app code.
 
-Nếu response là sensitive, thiết kế client cần **tránh cố ý persisting** dữ liệu và dọn state theo session. Chỉ dẫn HTTP là một phần của chính sách, không thay security review.
+If a response is sensitive, client design should **avoid intentional persistence** and clear state per session. HTTP directives are one part of policy, not a substitute for security review.
 
-## 9. Chọn directive theo nghiệp vụ: mục đích mới quyết định
+## 9. Choosing directives by business need: purpose decides
 
-### 9.1. Bảng quyết định
+### 9.1. Decision table
 
-| Dữ liệu/tình huống | Policy tham khảo | Vì sao |
+| Data / scenario | Reference policy | Why |
 | --- | --- | --- |
-| Public JS/CSS có hash URL, bytes không đổi | `public, max-age=31536000, immutable` | Fresh HIT nhanh, đổi URL khi version đổi |
-| Public catalog cần cập nhật mỗi lượt đọc | `public, no-cache` + ETag | Cho phép stored body nhưng buộc validation |
-| Public article có thể cũ 60 giây | `public, max-age=60` + ETag | Cho fresh HIT trong TTL, revalidate khi stale |
-| Profile ít nhạy cảm nhưng cần cập nhật mỗi lần | `private, no-cache` + ETag | Browser có thể store, CDN không, reuse phải validate |
-| Profile ít nhạy cảm cho local TTL ngắn | `private, max-age=30` | Browser fresh HIT khi matching, cần logout handling |
-| Profile nhạy cảm, balance, one-time token | `no-store` | Không cho HTTP caches giữ response |
-| Login/logout và kết quả mang session token | `no-store` | Tránh stored response thuộc phiên xác thực |
-| Public status page luôn cần đối chiếu mới | `public, no-cache` + validator phù hợp | Validation request vẫn cần upstream |
-| Report download chỉ được phép trong một user | `private` hoặc `no-store` tùy độ nhạy | Không shared-cache full user response |
-| API POST mutation | Thiết kế method/idempotency riêng | `no-cache` không chống retry tạo side effect trùng |
+| Public JS/CSS with hashed URL, unchanging bytes | `public, max-age=31536000, immutable` | Fast fresh HITs; change URL when version changes |
+| Public catalog needing fresh check every read | `public, no-cache` + ETag | Allows stored body yet forces validation |
+| Public article tolerable 60s stale | `public, max-age=60` + ETag | Fresh HIT within TTL, revalidate once stale |
+| Low-sensitivity profile needing check each time | `private, no-cache` + ETag | Browser may store, CDN must not, reuse must validate |
+| Low-sensitivity profile allowing short local TTL | `private, max-age=30` | Browser fresh HIT when matching; requires logout handling |
+| Sensitive profile, balance, one-time token | `no-store` | Keep out of HTTP caches |
+| Login/logout and session-token responses | `no-store` | Avoid stored responses from auth exchanges |
+| Public status page always needing fresh check | `public, no-cache` + proper validator | Validation requests still reach upstream |
+| Report download permitted for one user only | `private` or `no-store` by sensitivity | Do not shared-cache full user responses |
+| API POST mutation | Dedicated method/idempotency design | `no-cache` does not prevent retries from duplicating side effects |
 
-**Đây là ví dụ lựa chọn, không phải bắt buộc mọi sản phẩm dùng đúng directive.** Business tolerance, quyền riêng tư, storage scope, validator reliability, browser behavior và cache vendor config quyết định chính sách cuối cùng.
+**These are example choices, not a mandate that every product use the exact directive.** Business tolerance, privacy, storage scope, validator reliability, browser behavior, and cache vendor config govern final policy.
 
-### 9.2. Khi `no-cache` là lựa chọn phù hợp
+### 9.2. When `no-cache` is the right choice
 
-Dùng `no-cache` khi:
+Use `no-cache` when:
 
-1. Nội dung **được phép lưu** ở một hoặc nhiều HTTP caches.
-2. Người dùng cần **validation trước khi dùng bản cũ**.
-3. Có validator đáng tin, ví dụ `ETag` thay khi representation thay.
-4. Độ trễ một conditional request có thể chấp nhận.
-5. Muốn tiết kiệm representation bytes khi origin trả `304`.
-6. Không cần cấm disk storage theo yêu cầu bảo mật/tuân thủ.
+1. Content **is permitted to be stored** in one or more HTTP caches.
+2. Users require **validation before using a prior copy**.
+3. A reliable validator exists, e.g., an `ETag` that updates when the representation changes.
+4. Conditional request latency is acceptable.
+5. You want to save representation bytes when origin returns `304`.
+6. Security/compliance rules do not forbid disk storage.
 
-Ví dụ danh mục công khai có thể ít đổi nhưng user muốn biết khi có update. Nếu dữ liệu bắt buộc fresh đúng thời gian giao dịch, HTTP conditional validation cũng có thể chưa đủ nếu origin đọc application cache đã cũ; vẫn cần business consistency design.
+For instance, a public catalog changes rarely yet users expect updates to appear promptly. If data must be transaction-fresh, HTTP conditional validation alone may still lag if the origin reads a stale app cache; business consistency design is still needed.
 
-### 9.3. Khi `no-store` là lựa chọn phù hợp
+### 9.3. When `no-store` is the right choice
 
-Dùng `no-store` khi:
+Use `no-store` when:
 
-1. Response chứa token/secrets, dữ liệu tài chính nhạy cảm hoặc thông tin theo user mà **không nên giữ trong HTTP cache**.
-2. Rủi ro local/shared storage lớn hơn lợi ích caching.
-3. Các kết quả gắn với authentication/session cần tránh lưu trữ qua HTTP caches.
-4. UX có thể chấp nhận việc request mới cần response mới qua network.
-5. Đã có security controls ngoài HTTP cache cho logs, state, database và network.
+1. Response holds tokens/secrets, sensitive financial data, or per-user info that **should not sit in HTTP caches**.
+2. Local/shared storage risk outweighs caching benefits.
+3. Authentication/session-bound results must avoid HTTP cache storage.
+4. UX accepts new requests fetching fresh responses over the network.
+5. Security controls outside HTTP caches cover logs, state, database, and network.
 
-**`no-store` không phải một cơ chế strong consistency toàn hệ thống**: nếu origin trả dữ liệu cũ từ Redis hoặc replica chậm, response mới vẫn có thể stale về nghiệp vụ.
+**`no-store` is not a system-wide strong consistency mechanism**: if origin returns old data from Redis or a lagging replica, the fresh HTTP response can still be business-stale.
 
-### 9.4. Cân nhắc `private` trước khi dùng `no-cache`
+### 9.4. Consider `private` before using `no-cache`
 
-Nếu user profile được phép private-cache nhưng không shared-cache, hãy phát **`private`** để ràng buộc loại cache. Chỉ dùng `no-cache` riêng lẻ **không ngăn shared cache lưu** khi các điều kiện khác cho phép; một response `no-cache` vẫn có thể được CDN lưu. Đây là lỗi thiết kế thường gặp.
+If a user profile may be private-cached yet must not be shared-cached, emit **`private`** to restrict the cache type. Using `no-cache` alone **does not stop a shared cache from storing** when other conditions permit; a `no-cache` response can still be stored by a CDN. This is a common design mistake.
 
 ```http
 Cache-Control: private, no-cache
 ETag: "profile-user-a-v8"
 ```
 
-Không nên ghi raw PII, session token hoặc bí mật vào ETag/logs. ETag nên ổn định theo representation/version và phù hợp cách origin quản lý dữ liệu.
+Avoid embedding raw PII, session tokens, or secrets into ETags/logs. ETags should stay stable per representation/version and align with how the origin manages data.
 
-### 9.5. `no-store` không cần ETag để có “đảm bảo hơn”
+### 9.5. `no-store` does not need an ETag to be “safer”
 
 ```http
 Cache-Control: no-store
 ETag: "token-result-v1"
 ```
 
-ETag không làm `no-store` an toàn hơn. Nó cũng không tự giải quyết data confidentiality, và đôi khi có thể tiết lộ metadata liên quan version/state nếu thiết kế kém. Với sensitive APIs, hãy quyết định rõ response có cần conditional semantics thực sự không, thay vì phát validator theo thói quen.
+ETag does not make `no-store` safer. It solves no data confidentiality problems and can sometimes leak version/state metadata if poorly designed. For sensitive APIs, decide clearly whether conditional semantics are genuinely needed rather than emitting validators out of habit.
 
-## 10. `Authorization`, Cookie và bảo mật shared caching
+## 10. `Authorization`, Cookie, and shared caching security
 
-### 10.1. Authenticated requests có ràng buộc shared caching riêng
+### 10.1. Authenticated requests carry special shared caching constraints
 
 ```http
 GET /v1/me HTTP/1.1
@@ -738,9 +738,9 @@ Authorization: Bearer demo-a
 
 ```
 
-Một shared HTTP cache chịu giới hạn khi xử lý responses cho requests chứa `Authorization`. Một số response directives như `public`, `s-maxage` và `must-revalidate` có thể cho phép shared caching trong các điều kiện được HTTP quy định. **Không lấy chúng làm bằng chứng user data an toàn để chia sẻ**.
+A shared HTTP cache faces restrictions when handling responses to requests containing `Authorization`. Certain response directives like `public`, `s-maxage`, and `must-revalidate` can permit shared caching under HTTP-specified conditions. **Never treat them as proof that user data is safe to share.**
 
-Cấu hình nguy hiểm:
+Dangerous configuration:
 
 ```http
 HTTP/1.1 200 OK
@@ -750,9 +750,9 @@ Content-Type: application/json
 {"user":"A"}
 ```
 
-`no-cache` **không làm việc shared store trở nên an toàn**. Cache vẫn có thể lưu response được cho phép, và nếu selection/auth logic sai, nó có thể validation hoặc trả nhầm identity. Với user-specific content, ưu tiên `private, no-cache` hoặc `no-store` theo độ nhạy.
+`no-cache` **does not make shared storage safe**. A cache can still store an allowed response, and if selection/auth logic breaks, it can validate or serve the wrong identity. For user-specific content, prefer `private, no-cache` or `no-store` based on sensitivity.
 
-### 10.2. Cookie và Set-Cookie không tạo `no-store` ngầm định
+### 10.2. Cookie and Set-Cookie do not create an implicit `no-store`
 
 Request:
 
@@ -773,78 +773,78 @@ Cache-Control: public, no-cache
 <html>Welcome user A</html>
 ```
 
-Đây là **rủi ro** nếu body và session header thực sự theo user mà shared cache được phép lưu. Theo HTTP, chỉ riêng `Cookie` request hoặc `Set-Cookie` response **không tạo một lệnh cấm cache phổ quát**. Nhiều CDN vendors có defaults bypass, nhưng không nên dựa vào đó thay chính sách tại origin.
+This is a **risk** if the body and session header are actually per-user while a shared cache is allowed to store. Under HTTP, request `Cookie` or response `Set-Cookie` alone **does not create a universal cache ban**. Many CDN vendors apply bypass defaults, yet never rely on them in place of origin policy.
 
-Với nội dung session-specific:
+For session-specific content:
 
-- `Cache-Control: private, no-cache` khi private storage được phép.
-- `Cache-Control: no-store` khi không muốn HTTP caches lưu.
-- Không phát `public` chỉ để giảm origin traffic.
-- Kiểm tra logout, user switch, browser profile sharing và client-side state.
+- `Cache-Control: private, no-cache` when private storage is allowed.
+- `Cache-Control: no-store` when HTTP caches should not store.
+- Never emit `public` just to cut origin traffic.
+- Test logout, user switching, browser profile sharing, and client-side state.
 
-### 10.3. `Vary: Cookie` không thay thế access control
+### 10.3. `Vary: Cookie` does not replace access control
 
-`Vary: Cookie` hoặc `Vary: Authorization` có thể giúp **secondary matching** trong những caches được phép lưu, nhưng:
+`Vary: Cookie` or `Vary: Authorization` can assist **secondary matching** in caches allowed to store, yet:
 
-- Không tự kiểm tra credential có hợp lệ.
-- Không tự giới hạn response chỉ được gửi cho người đã xác thực.
-- Không sửa lỗi application auth/tenant isolation.
-- Không khiến `private` được shared-cache.
-- Có thể gây rất nhiều variants và tạo rủi ro logs/keys chứa credentials.
+- Does not validate credentials.
+- Does not restrict delivery solely to authenticated users.
+- Does not fix broken app auth/tenant isolation.
+- Does not allow `private` to be shared-cached.
+- Can spawn massive variant counts and risk logging/keying raw credentials.
 
-**Nếu không có thiết kế phân quyền/cache-key end-to-end được chứng minh an toàn, đừng dùng shared HTTP cache cho personalized response.**
+**Without a provably safe end-to-end authorization/cache-key design, never use a shared HTTP cache for personalized responses.**
 
-### 10.4. Cross-user leakage qua cached 304 cũng cần xét
+### 10.4. Cross-user leakage via cached `304` must also be checked
 
-Giả sử CDN lưu body user A dưới URI `/me` và một client khác gửi conditional request. Nếu implementation chọn stored response/validator không dựa trên đúng authentication scope, nó có thể gửi `304` hoặc body sai cho B.
+Suppose a CDN stores User A's body under `/me` and another client sends a conditional request. If the implementation selects a stored response/validator without matching the proper authentication scope, it can send `304` or the wrong body to B.
 
-**Revalidation không phải authorization.** Origin và cache phải thực hiện HTTP conditional logic trên đúng **selected representation của người gọi hiện tại**. Nếu không chứng minh được isolation, không shared-cache resource theo user. Security tests phải dùng **ít nhất hai identities/tenants**, không chỉ GET thành công một account.
+**Revalidation is not authorization.** Origin and cache must evaluate HTTP conditional logic on the exact **selected representation of the current caller**. Without proven isolation, do not shared-cache per-user resources. Security tests must use **at least two identities/tenants**, not just a successful GET on one account.
 
-### 10.5. Bảo mật của `no-store` có giới hạn
+### 10.5. Security limits of `no-store`
 
-Một response `no-store` có thể vẫn:
+A `no-store` response can still:
 
-- Đi qua proxy trên đường truyền như traffic **không cache**, theo đường đi hợp lệ.
-- Được ghi vào logs ứng dụng nếu logging thiếu redaction.
-- Bị lưu vào Redis/application store độc lập nếu code thiết kế như vậy.
-- Bị client cố ý screenshot/copy/export.
-- Bị lộ do authorization failure ở origin.
+- Traverse intermediate proxies as **uncached** traffic along a legitimate path.
+- Be written to application logs if logging lacks redaction.
+- Be persisted into Redis/separate application stores if code does so.
+- Be intentionally screenshotted/copied/exported by the client.
+- Be exposed by an origin authorization bug.
 
-Muốn bảo vệ dữ liệu, kết hợp **authentication, authorization, TLS, cookie/session security, data minimization, log redaction, client state hygiene** với HTTP caching policy.
+To protect data, combine **authentication, authorization, TLS, cookie/session security, data minimization, log redaction, and client-state hygiene** with HTTP caching policy.
 
-## 11. Method, status, redirects và HTTP/1.1–HTTP/3 vẫn phải đúng
+## 11. Method, status, redirects, and HTTP/1.1–HTTP/3 still must be right
 
-### 11.1. GET là trường hợp thường gặp, không phải mọi HTTP method
+### 11.1. GET is the common case, not every HTTP method
 
-| Method | Liên hệ với `no-cache`/`no-store` |
+| Method | Relation to `no-cache`/`no-store` |
 | --- | --- |
-| **GET** | Dễ quan sát storing/revalidation với ETag/304 |
-| **HEAD** | Response không có content; metadata có thể liên quan cached GET theo rules |
-| **POST** | Caching chỉ có ở những điều kiện đặc biệt; `no-cache` không thay thế idempotency |
-| **PUT/DELETE** | Unsafe methods; cache phải xét invalidation khi có response phù hợp; không dùng cached GET body thay mutation |
-| **PATCH** | Update semantics; một response `no-cache` không làm PATCH trở thành GET |
-| **OPTIONS** | Semantics riêng; không coi mọi status 200 từ OPTIONS là GET representation |
+| **GET** | Easiest to observe storing/revalidation with ETag/`304` |
+| **HEAD** | Response has no content; metadata can interact with cached GET per rules |
+| **POST** | Caching only under special conditions; `no-cache` does not replace idempotency |
+| **PUT/DELETE** | Unsafe methods; caches must handle invalidation on suitable responses; never serve cached GET body instead of mutation |
+| **PATCH** | Update semantics; a `no-cache` response does not turn PATCH into GET |
+| **OPTIONS** | Own semantics; never treat every `200` from OPTIONS as a GET representation |
 
-Request method cùng URL **không tự là cùng operation**. Nếu client gửi `POST /payments` rồi timeout, `no-cache` không ngăn side effect thanh toán bị thực hiện lặp lại. Cần **idempotency key** hoặc transaction/retry contract riêng trong application layer.
+Same URL across request methods **does not mean the same operation**. If a client sends `POST /payments` and times out, `no-cache` does not prevent a retry from repeating the payment side effect. An **idempotency key** or dedicated transaction/retry contract is needed in the application layer.
 
-### 11.2. Cache không chỉ xử lý status 200
+### 11.2. Caches do not handle only status 200
 
-Một số HTTP status khác cũng có semantics caching trong các điều kiện phù hợp:
+Several other HTTP statuses carry caching semantics under appropriate conditions:
 
-| HTTP status | Liên quan tới bài |
+| HTTP status | Relation to this lesson |
 | --- | --- |
-| `200 OK` | Có thể store nếu đủ điều kiện, `no-cache` phải validate trước reuse |
-| `204 No Content` | Không có body để parse; caching semantics xét riêng |
-| `206 Partial Content` | Partial caching/reassembly chịu quy tắc strict validators/ranges |
-| `301`/`308` | Redirect response có thể cache; `no-cache` buộc validation trước reuse |
-| `304 Not Modified` | Không chứa content; giúp cập nhật stored response matching |
-| `404 Not Found` | Có thể negative-cache; `no-store` ngăn lưu lỗi nhạy cảm |
-| `401`/`403` | Error bodies có thể chứa thông tin liên quan quyền; không public-cache tùy tiện |
-| `5xx` | Xử lý lỗi/stale reuse theo directives, không coi origin lỗi là quyền bỏ qua `no-cache` |
+| `200 OK` | May store if eligible; `no-cache` must validate before reuse |
+| `204 No Content` | Has no body to parse; caching semantics evaluated separately |
+| `206 Partial Content` | Partial caching/reassembly subject to strict validator/range rules |
+| `301`/`308` | Redirect responses can be cached; `no-cache` forces validation before reuse |
+| `304 Not Modified` | Contains no content; updates matching stored response |
+| `404 Not Found` | Can be negatively cached; `no-store` avoids storing sensitive errors |
+| `401`/`403` | Error bodies can expose permission info; avoid arbitrary public caching |
+| `5xx` | Error/stale handling follows directives; never treat origin errors as license to ignore `no-cache` |
 
-`1xx` informational như `100 Continue`/`103 Early Hints` không phải final representation để stored/reuse như một `200` sau đó.
+`1xx` informational responses like `100 Continue`/`103 Early Hints` are not final representations to store/reuse like a subsequent `200`.
 
-### 11.3. `Pragma: no-cache` là tương thích lịch sử, không là `no-store`
+### 11.3. `Pragma: no-cache` is historical compatibility, not `no-store`
 
 ```http
 GET /catalog HTTP/1.1
@@ -853,23 +853,23 @@ Pragma: no-cache
 
 ```
 
-`Pragma: no-cache` là cơ chế lịch sử cho **requests** HTTP/1.0; hiện nay ưu tiên `Cache-Control: no-cache` trong HTTP/1.1+ để diễn đạt request muốn validation. Đừng nhầm:
+`Pragma: no-cache` is a historical mechanism for HTTP/1.0 **requests**; today prefer `Cache-Control: no-cache` in HTTP/1.1+ to express a request wanting validation. Do not confuse:
 
-- Request `Pragma: no-cache` với response `Cache-Control: no-store`.
-- Response `Pragma: no-cache` với một policy được định nghĩa thay thế đầy đủ cho response `Cache-Control`.
-- `Expires: 0` với một cách viết chuẩn và hoàn toàn tương đương `no-store`.
+- Request `Pragma: no-cache` with response `Cache-Control: no-store`.
+- Response `Pragma: no-cache` with a full standard replacement for response `Cache-Control`.
+- `Expires: 0` with a standard equivalent to `no-store`.
 
-Đối với API hiện đại, **phát response `Cache-Control` rõ ràng**. Nếu cần tương thích hệ thống legacy, kiểm tra thật browser/proxy cần hỗ trợ gì, không rải nhiều headers mâu thuẫn tùy tiện.
+For modern APIs, **emit clear response `Cache-Control`**. If legacy compatibility is needed, test what browsers/proxies actually require rather than spraying contradictory headers.
 
-### 11.4. HTTP/2 và HTTP/3 không đổi nghĩa directives
+### 11.4. HTTP/2 and HTTP/3 do not change directive meanings
 
-HTTP/1.1 dùng request/status lines dạng text. HTTP/2 biểu diễn thông điệp qua HEADERS/DATA với pseudo-fields như `:method`/`:status`. HTTP/3 dùng QUIC streams và QPACK. **`Cache-Control: no-cache` và `no-store` vẫn mang cùng HTTP semantics**.
+HTTP/1.1 uses text request/status lines. HTTP/2 expresses messages via HEADERS/DATA with pseudo-fields like `:method`/`:status`. HTTP/3 uses QUIC streams and QPACK. **`Cache-Control: no-cache` and `no-store` keep the exact same HTTP semantics.**
 
-HTTP/2 HPACK và HTTP/3 QPACK là nén **header blocks** trên wire; không có nghĩa browser/CDN đã cache response body. HTTP/3 connection reuse không tự cho phép shared-cache một response `no-store`.
+HTTP/2 HPACK and HTTP/3 QPACK compress **header blocks** on the wire; they do not mean the browser/CDN cached the response body. HTTP/3 connection reuse does not permit shared-caching a `no-store` response.
 
-### 11.5. Redirect tạo request mới
+### 11.5. Redirects create new requests
 
-Origin có thể trả:
+Origin may return:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -878,30 +878,30 @@ Cache-Control: no-cache
 
 ```
 
-Một cache có thể lưu redirect response theo điều kiện, nhưng **phải validate trước khi reuse**. Client sau đó follow `Location` bằng **request mới** với target URI và caching policy riêng. Nếu redirect response thay thành `no-store`, cache tuân thủ không được lưu redirect đó.
+A cache can store the redirect response conditionally, yet **must validate before reuse**. The client then follows `Location` with a **new request** having its own target URI and caching policy. If the redirect response changes to `no-store`, a compliant cache must not store that redirect.
 
-Cached redirects có thể làm users tiếp tục đến destination cũ sau khi deploy, nên TTL/validator/invalidation phải được xem như các resources khác.
+Cached redirects can keep sending users to old destinations after a deploy, so TTL/validators/invalidation must be managed like other resources.
 
-### 11.6. `no-cache` không bảo đảm đúng nếu origin validator sai
+### 11.6. `no-cache` does not guarantee accuracy if origin validators are wrong
 
-Nếu origin thay JSON nhưng không đổi ETag (hoặc xử lý `If-None-Match` sai) và trả `304` dù body khác, cache có thể tiếp tục dùng representation cũ. **Validation semantics chỉ chính xác khi origin thực hiện đúng**.
+If the origin modifies JSON without updating its ETag (or mishandles `If-None-Match`) and returns `304` despite a changed body, caches can keep serving the old representation. **Validation semantics are accurate only when the origin implements them properly.**
 
-Với strong ETag, representation content coding và các selected variants phải nhất quán. Không nên tái sử dụng một strong validator cho hai byte representations khác nhau mà không xét content coding semantics.
+With strong ETags, representation content coding and selected variants must align. Never reuse one strong validator across two differing byte representations without respecting content-coding semantics.
 
-## 12. Quan sát bằng curl và DevTools, không nhầm policy với cache HIT
+## 12. Observing with curl and DevTools without confusing policy with cache HIT
 
-### 12.1. Đọc response headers
+### 12.1. Reading response headers
 
 **Linux/macOS:**
 
 ```bash
-# GET: xem cả response headers và body.
+# GET: view both response headers and body.
 curl -i https://example.com/
 
-# HEAD thật, không phải GET không hiển thị body.
+# Real HEAD, not GET hiding the body.
 curl -I https://example.com/
 
-# Đo thời gian và bytes (không đo tuổi response).
+# Measure timings and bytes (does not measure response age).
 curl -sS -o /dev/null \
   -w 'status=%{http_code} protocol=%{http_version} ttfb=%{time_starttransfer} total=%{time_total} bytes=%{size_download}\n' \
   https://example.com/
@@ -915,99 +915,99 @@ curl.exe -I "https://example.com/"
 curl.exe -sS -o NUL -w 'status=%{http_code} protocol=%{http_version} ttfb=%{time_starttransfer} total=%{time_total} bytes=%{size_download}\n' "https://example.com/"
 ```
 
-`example.com` dùng minh họa, không cam kết có `no-cache` hay `no-store` trong response. Muốn kết quả xác định, dùng localhost lab ở phần sau hoặc endpoint được phép kiểm thử.
+`example.com` is illustrative only, with no promise of `no-cache` or `no-store` in its response. For deterministic results, use the localhost lab below or an authorized test endpoint.
 
-**`-I` gửi HEAD**, nên không lấy response HEAD làm bằng chứng chắc chắn về GET cache HIT.
+**`-I` sends HEAD**, so never use a HEAD response as solid proof of a GET cache HIT.
 
-### 12.2. Gửi request no-cache
+### 12.2. Sending request `no-cache`
 
 ```bash
 curl -i -H 'Cache-Control: no-cache' https://example.com/
 ```
 
-Nếu cache có stored entry, nó phải xử lý request `no-cache` bằng validation trước reuse. Origin **không bị bắt buộc** trả `Cache-Control: no-cache` trong response. Nếu không có caching intermediary, request vẫn tới origin như một GET thường.
+If a cache holds a stored entry, it must honor request `no-cache` by validating before reuse. Origin is **not forced** to return `Cache-Control: no-cache` in its response. If no caching intermediary is present, the request hits the origin like an ordinary GET.
 
-### 12.3. Gửi request no-store
+### 12.3. Sending request `no-store`
 
 ```bash
 curl -i -H 'Cache-Control: no-store' https://example.com/
 ```
 
-Directive yêu cầu caches không lưu **exchange hiện tại**, không purge các entries từ trước. Response có thể vẫn hiển thị `public` nếu origin đã phát như vậy; đó là hai phía khác nhau. Không tự kết luận CDN đã vi phạm nếu không thấy response header đổi.
+The directive instructs caches not to store **the current exchange**, without purging prior entries. The response may still display `public` if the origin emitted it; those are two separate sides. Never conclude a CDN violated the rule just because the response header did not change.
 
-### 12.4. Gửi conditional GET không đồng nghĩa curl có HTTP cache
+### 12.4. Sending a conditional GET does not mean curl has an HTTP cache
 
 ```bash
 curl -i -H 'If-None-Match: "catalog-v3"' \
   https://example.com/catalog
 ```
 
-Server có thể trả `304` nếu có resource và ETag matching. Nhưng `curl` thông thường **không tự giữ một persistent HTTP response cache giữa các lần gọi độc lập**. Việc gửi ETag thủ công không chứng minh client đã từng lưu JSON, không chứng minh CDN HIT và không cho bạn full body từ `304`.
+The server can return `304` if the resource and matching ETag exist. Yet ordinary `curl` **does not retain a persistent HTTP response cache across independent calls**. Manually sending an ETag does not prove the client ever saved JSON, does not prove a CDN HIT, and gives no full body from `304`.
 
-### 12.5. Đọc bốn nhóm headers
+### 12.5. Reading four groups of headers
 
-| Header/quan sát | Điều cho biết | Không thể suy ra |
+| Header/observation | What it tells you | What cannot be inferred |
 | --- | --- | --- |
-| `Cache-Control: no-cache` trên response | Có thể store, phải validate trước reuse | Không có bản sao trong browser/CDN |
-| `Cache-Control: no-store` trên response | HTTP cache không được store | Không có logs, JS state hoặc bfcache |
-| `Cache-Control` trên request | Yêu cầu của client đối với caches | Origin response header chắc chắn đổi |
-| `ETag` / `Last-Modified` | Validators | Cache có stored body hoặc HTTP cache HIT |
-| `If-None-Match` / `If-Modified-Since` | Conditional request | Client có persistent response cache |
-| `304 Not Modified` | Validation response không có content | Tất cả hops đều nhận `304` |
-| `Age` | Tuổi ước lượng của response (giây) | Latency, DB duration hoặc HIT tuyệt đối |
-| `Date` | Thời gian metadata response | Dữ liệu database mới nhất |
-| `Vary` | Request fields dùng chọn stored variants | Response an toàn cho mọi user |
-| `Cache-Status` (nếu có) | Cache hop có thể báo forward/hit/TTL | Mọi caches hỗ trợ/ghi giống nhau |
-| Vendor `X-Cache` hoặc tương đương | Implementation-specific cache diagnostic | Một tiêu chuẩn chung mọi sản phẩm |
-| Browser “from memory/disk cache” | Local browser HTTP cache đã dùng | CDN cũng có HIT trong cùng request |
+| Response `Cache-Control: no-cache` | May store, must validate before reuse | That no copy sits in browser/CDN |
+| Response `Cache-Control: no-store` | HTTP cache must not store | That no logs, JS state, or bfcache exist |
+| Request `Cache-Control` | Client instruction to caches | That origin response header will change |
+| `ETag` / `Last-Modified` | Validators | That cache holds a stored body or had a HIT |
+| `If-None-Match` / `If-Modified-Since` | Conditional request | That client has a persistent response cache |
+| `304 Not Modified` | Validation response with no content | That all hops received `304` |
+| `Age` | Estimated age of response (seconds) | Latency, DB duration, or certain HIT |
+| `Date` | Response metadata timestamp | Latest database state |
+| `Vary` | Request fields used to select stored variants | That response is safe for all users |
+| `Cache-Status` (if present) | Cache hop may report forward/hit/TTL | That all caches support/format it identically |
+| Vendor `X-Cache` or equivalent | Implementation-specific cache diagnostic | Universal standard across all products |
+| Browser “from memory/disk cache” | Local browser HTTP cache served it | That CDN also HIT on the same request |
 
-### 12.6. Browser DevTools: quan sát khác nhau trên hai endpoints
+### 12.6. Browser DevTools: observing differences on two endpoints
 
-Một quy trình:
+A workflow:
 
-1. Dùng hai endpoints public thử nghiệm: một phát `no-cache` + ETag, một phát `no-store`.
-2. Mở DevTools → Network, **tắt Disable cache** để browser có thể dùng caching bình thường.
-3. Load endpoint `no-cache` lần đầu; ghi response status, `ETag`, Cache-Control.
-4. Load lại; xem có conditional request và `304` không, hoặc origin trả full `200`.
-5. Load endpoint `no-store`; không mong browser HTTP cache tạo stored entry hợp lệ cho response này.
-6. Thử normal reload/hard reload; xem request Cache-Control khác nhau thế nào.
-7. Nếu có CDN, đối chiếu telemetry để xác định nó có lưu `no-cache` response và revalidate upstream không.
-8. Ghi `Vary`, `Age`, origin logs và response sizes; không kết luận chỉ từ một status.
+1. Use two public test endpoints: one emitting `no-cache` + ETag, one emitting `no-store`.
+2. Open DevTools → Network, **uncheck Disable cache** so the browser can use normal caching.
+3. Load the `no-cache` endpoint the first time; note response status, `ETag`, `Cache-Control`.
+4. Reload; check for a conditional request and `304`, or whether origin returned full `200`.
+5. Load the `no-store` endpoint; expect the browser HTTP cache not to create a valid stored entry for this response.
+6. Try normal reload/hard reload; inspect how request `Cache-Control` differs.
+7. If a CDN exists, check telemetry to verify whether it stored the `no-cache` response and revalidated upstream.
+8. Record `Vary`, `Age`, origin logs, and response sizes; never draw conclusions from a single status.
 
-**Các browsers khác nhau có thể xử lý navigation reload, cache partitioning và bfcache khác nhau.** Cần dựa trên request thực, cache logs và policy, không dùng một vài lần reload làm chuẩn tuyệt đối.
+**Different browsers can handle navigation reload, cache partitioning, and bfcache differently.** Rely on actual requests, cache logs, and policy rather than treating a few reloads as an absolute rule.
 
-### 12.7. Khi kiểm tra CDN/staging
+### 12.7. When testing CDN/staging
 
-Chỉ kiểm thử trên origin/edge được phép quản trị. Đảm bảo:
+Test only against authorized origins/edges. Verify:
 
-- Proxy không override `no-store` hoặc `private`.
-- Endpoint `no-cache` có thể được store nhưng mỗi reuse phải valid đúng.
-- Endpoint `no-store` không tạo shared stored entry/HIT.
-- Variants theo `Vary` không bị trộn.
-- Responses theo user/tenant không bị shared-cache sai.
-- Logs không ghi raw tokens/PII khi debug cache key.
-- Cache telemetry đo **store, HIT, revalidation và origin offload** ở đúng hop.
+- Proxy never overrides `no-store` or `private`.
+- `no-cache` endpoint can be stored yet every reuse validates properly.
+- `no-store` endpoint produces zero shared stored entries/HITs.
+- Variants under `Vary` never mix.
+- Per-user/tenant responses are never wrongly shared-cached.
+- Logs never record raw tokens/PII when debugging cache keys.
+- Cache telemetry measures **store, HIT, revalidation, and origin offload** at the right hop.
 
-Nếu phát hiện shared cache trả response user A cho B, đó là **sự cố bảo mật**: ưu tiên tắt route/purge và điều tra, không tiếp tục tối ưu tỷ lệ HIT.
+If a shared cache ever returns User A's response to B, that is a **security incident**: prioritize disabling the route/purging and investigating rather than continuing to tune HIT ratio.
 
-## 13. Lab Java HttpServer: hai endpoints, hai chính sách đối lập
+## 13. Java HttpServer Lab: two endpoints, two opposing policies
 
-Lab chạy với JDK 11+ và `com.sun.net.httpserver.HttpServer` trên loopback `127.0.0.1:8097`. Đây là **origin HTTP server**, không phải browser/CDN/reverse proxy cache. Lab chỉ phát response headers và mô phỏng conditional validation đơn giản.
+The lab runs on JDK 11+ and `com.sun.net.httpserver.HttpServer` bound to loopback `127.0.0.1:8097`. This is an **origin HTTP server**, not a browser/CDN/reverse proxy cache. The lab only emits response headers and simulates simple conditional validation.
 
-Các endpoints:
+Endpoints:
 
-| Route | Response policy | Ý nghĩa muốn quan sát |
+| Route | Response policy | What to observe |
 | --- | --- | --- |
-| `GET /catalog` | `public, no-cache` + `ETag` | HTTP cache có thể lưu, nhưng phải revalidate trước reuse |
-| `GET /sensitive` | `no-store` | HTTP cache không được lưu response |
-| `GET /profile` | `private, no-cache` + ETag theo user demo | Chỉ private cache có thể lưu; trước reuse phải validate |
-| `GET /fresh` | `public, max-age=60` | So sánh một response có freshness lifetime mà không có no-cache |
-| `GET /missing` | `404` + `no-store` | Tránh negative caching của lỗi demo |
-| Method khác GET | `405` + `no-store` | Không nhầm GET cache với unsafe method |
+| `GET /catalog` | `public, no-cache` + `ETag` | HTTP cache may store, yet must revalidate before reuse |
+| `GET /sensitive` | `no-store` | HTTP cache must not store response |
+| `GET /profile` | `private, no-cache` + mock user ETag | Only private cache may store; must validate before reuse |
+| `GET /fresh` | `public, max-age=60` | Contrast with a response carrying freshness lifetime without no-cache |
+| `GET /missing` | `404` + `no-store` | Avoid negative caching of demo errors |
+| Non-GET method | `405` + `no-store` | Do not confuse GET cache with unsafe methods |
 
-**Giới hạn bảo mật:** `Bearer demo-a` và `Bearer demo-b` chỉ là hai **chuỗi giả lập**, không phải authentication hoặc authorization production. Không có TLS, identity provider, token verification, rate limit, request/headers parser đầy đủ hoặc persistent data. Chỉ chạy trên localhost và dùng data giả lập.
+**Security limits:** `Bearer demo-a` and `Bearer demo-b` are two **mock strings**, not production authentication or authorization. No TLS, identity provider, token verification, rate limits, full request/header parsing, or persistent data exist. Run on localhost only and use mock data.
 
-### 13.1. Tạo `NoCacheNoStoreLab.java`
+### 13.1. Create `NoCacheNoStoreLab.java`
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -1130,7 +1130,7 @@ public class NoCacheNoStoreLab {
             HttpExchange x, String expected) {
         String provided = x.getRequestHeaders()
                 .getFirst("If-None-Match");
-        // Chỉ so một strong ETag string, không phải RFC parser.
+        // Compares one strong ETag string only, not an RFC parser.
         return expected.equals(provided);
     }
 
@@ -1153,38 +1153,38 @@ public class NoCacheNoStoreLab {
 }
 ```
 
-### 13.2. Biên dịch và khởi động
+### 13.2. Compile and start
 
-Trong thư mục thực hành riêng của người học:
+In your practice folder:
 
 ```bash
 javac NoCacheNoStoreLab.java
 java NoCacheNoStoreLab
 ```
 
-Chương trình chạy cho tới khi dừng thủ công, ví dụ `Ctrl+C` trong terminal. Trong môi trường Java modular cần explicit module, có thể dùng `--add-modules jdk.httpserver` khi compile/run theo cấu hình JDK. Nếu port 8097 đã bận, đổi port trong code và URLs thử.
+The program runs until stopped manually, e.g., `Ctrl+C` in the terminal. In modular Java environments requiring explicit modules, pass `--add-modules jdk.httpserver` when compiling/running per JDK config. If port 8097 is occupied, change the port in code and test URLs.
 
-### 13.3. Những giới hạn cố ý của Java lab
+### 13.3. Intentional limitations of the Java lab
 
-1. **Không triển khai HTTP response cache**: server không cài đặt store/lookup/reuse/eviction hay xử lý request `Cache-Control` như một caching proxy.
-2. `If-None-Match` được so một string chính xác. HTTP production phải hỗ trợ weak comparisons, lists, wildcard `*`, conditional precedence và method semantics.
-3. `304` được gửi không có content; đây là validation response, không phải JSON rỗng.
-4. `/profile` chỉ mô phỏng two-user content bằng fake token; không có security-grade authentication.
-5. `Vary: Authorization` minh họa secondary matching nhưng không cho phép shared-cache profile vì response là `private`.
-6. `Content-Length` do `bytes.length` UTF-8 quyết định khi gửi response body; số ký tự Unicode không phải số byte truyền.
-7. `X-Lab-Origin-Count` là header chẩn đoán **tự đặt**; khi một proxy lưu response, nó có thể replay nguyên giá trị count cũ. Không phải hit counter của CDN.
-8. `Executors.newCachedThreadPool()` chỉ phù hợp demo, không là cấu hình production resource control.
-9. Server loopback không có TLS; không dùng credentials/data thật hoặc triển khai public.
+1. **No HTTP response cache implemented**: the server does not implement store/lookup/reuse/eviction or act on request `Cache-Control` like a caching proxy.
+2. `If-None-Match` compares a single exact string. Production HTTP must support weak comparisons, lists, wildcard `*`, conditional precedence, and method semantics.
+3. `304` is sent with no content; it is a validation response, not empty JSON.
+4. `/profile` only simulates two-user content with fake tokens; there is no security-grade authentication.
+5. `Vary: Authorization` illustrates secondary matching yet does not allow shared-caching the profile because the response is `private`.
+6. `Content-Length` is set from UTF-8 `bytes.length` when sending response bodies; Unicode character counts are not transmitted byte counts.
+7. `X-Lab-Origin-Count` is a **custom** diagnostic header; if a proxy stores a response, it can replay the exact old count value. It is not a CDN hit counter.
+8. `Executors.newCachedThreadPool()` is only for demos, not production resource control.
+9. Loopback server has no TLS; never use real credentials/data or deploy publicly.
 
-### 13.4. Vì sao lab không tự chứng minh no-cache được lưu?
+### 13.4. Why doesn't the lab itself prove `no-cache` was stored?
 
-Vì không có browser HTTP cache hoặc caching proxy trong đường đi của `curl`, **mọi request từ curl trực tiếp đều tới origin**. Lệnh thứ hai nhận `304` **chỉ vì bạn đã gửi `If-None-Match`**, chứ không chứng minh Java server hoặc curl đã lưu stored body.
+Because there is no browser HTTP cache or caching proxy in `curl`'s path, **every direct curl request reaches the origin**. The second command gets `304` **solely because you sent `If-None-Match`**, not because the Java server or curl persisted a stored body.
 
-Nếu cần quan sát storing thật, phải dùng một browser HTTP cache hoặc một caching proxy staging được cấu hình đúng semantics và xem logs/status của chính cache đó.
+To observe actual storage, use a browser HTTP cache or a staging caching proxy configured per semantics and inspect that cache's own logs/status.
 
-## 14. Chạy curl với Java lab và dự đoán kết quả
+## 14. Running curl against the Java lab and predicting outcomes
 
-### 14.1. Response `no-cache` đầu tiên
+### 14.1. First `no-cache` response
 
 **Linux/macOS:**
 
@@ -1198,7 +1198,7 @@ curl -i http://127.0.0.1:8097/catalog
 curl.exe -i "http://127.0.0.1:8097/catalog"
 ```
 
-Dự kiến:
+Expected:
 
 ```http
 HTTP/1.1 200 OK
@@ -1209,11 +1209,11 @@ Content-Type: application/json; charset=utf-8
 {"catalog":"demo","version":1}
 ```
 
-Thứ tự và chữ hoa/thường tên response headers có thể khác theo Java HTTP server implementation. Body và header `X-Lab-Origin-Count` cũng có thể được kèm theo; ví dụ trên chỉ nêu các trường quan trọng.
+Header ordering and casing may vary per the Java HTTP server implementation. Body and `X-Lab-Origin-Count` may also appear; the snippet shows the key fields.
 
-**Đọc đúng:** Caches có thể store response, nhưng muốn reuse phải validate. Đây không phải chỉ thị buộc Java origin **tự giữ body**.
+**Read accurately:** caches may store the response, yet must validate before reuse. This is not a directive forcing the Java origin to **keep the body itself**.
 
-### 14.2. Gửi conditional GET và nhận 304
+### 14.2. Sending conditional GET and receiving 304
 
 ```bash
 curl -i \
@@ -1227,9 +1227,9 @@ Windows:
 curl.exe -i -H 'If-None-Match: "catalog-v1"' "http://127.0.0.1:8097/catalog"
 ```
 
-Dự kiến status `304 Not Modified` với ETag và `Cache-Control: public, no-cache`, **không JSON body**. Đây là một phép thử conditional GET, không phải chứng cứ có stored response ở curl.
+Expect status `304 Not Modified` with ETag and `Cache-Control: public, no-cache`, **no JSON body**. This tests a conditional GET, not proof of a stored response in curl.
 
-Thử validator sai:
+Try a wrong validator:
 
 ```bash
 curl -i \
@@ -1237,15 +1237,15 @@ curl -i \
   http://127.0.0.1:8097/catalog
 ```
 
-Server lab trả `200` và JSON v1 vì ETag không khớp.
+The lab server returns `200` and v1 JSON because the ETag mismatches.
 
-### 14.3. `no-store` không được lưu
+### 14.3. `no-store` must not be stored
 
 ```bash
 curl -i http://127.0.0.1:8097/sensitive
 ```
 
-Dự kiến:
+Expected:
 
 ```http
 HTTP/1.1 200 OK
@@ -1255,9 +1255,9 @@ Content-Type: application/json; charset=utf-8
 {"one_time_code":"demo-only"}
 ```
 
-Một HTTP cache tuân thủ không được lưu response này. Dù body không đổi qua các lần GET của lab, **content ổn định không override `no-store`**.
+A compliant HTTP cache must not store this response. Even though the body stays constant across GETs in the lab, **static content does not override `no-store`**.
 
-### 14.4. `private, no-cache` với hai users
+### 14.4. `private, no-cache` with two users
 
 ```bash
 curl -i \
@@ -1271,17 +1271,17 @@ curl -i \
 curl -i http://127.0.0.1:8097/profile
 ```
 
-Kỳ vọng:
+Expected:
 
 | Request | Status | Response policy | Body |
 | --- | --- | --- | --- |
 | Bearer demo-a | `200` | `private, no-cache`, ETag `"profile-A-v1"` | `{"user":"A","displayName":"Demo"}` |
 | Bearer demo-b | `200` | `private, no-cache`, ETag `"profile-B-v1"` | `{"user":"B","displayName":"Demo"}` |
-| Không bearer | `401` | `no-store` | Error JSON |
+| No bearer | `401` | `no-store` | Error JSON |
 
-**Không dùng shared cache cho hai private responses này.** Trong private cache, lần reuse vẫn phải validate và matching đúng identity/variant.
+**Never use a shared cache for these two private responses.** In a private cache, reuse still must validate and match the right identity/variant.
 
-### 14.5. Validator của user A không đúng với user B
+### 14.5. User A's validator does not match User B
 
 ```bash
 curl -i \
@@ -1295,19 +1295,19 @@ curl -i \
   http://127.0.0.1:8097/profile
 ```
 
-User A với ETag A nhận `304`; user B với ETag A nhận `200` và body B. Đoạn so sánh đơn giản của lab cố tình gắn ETag với demo user để nhấn mạnh **validator phải thuộc selected representation**, không dùng ETag của một tài khoản cho tài khoản khác.
+User A with ETag A gets `304`; User B with ETag A gets `200` and B's body. The lab's simple comparison intentionally ties the ETag to the demo user to highlight that **validators must belong to the selected representation**, never applying one account's ETag to another account.
 
-### 14.6. Response `max-age=60` để so sánh
+### 14.6. `max-age=60` response for comparison
 
 ```bash
 curl -i http://127.0.0.1:8097/fresh
 ```
 
-Dự kiến `public, max-age=60` và `200` JSON. Một HTTP cache thực có thể fresh HIT cho GET matching trong freshness window, **khác** với `public, no-cache` cần validation trên mỗi lần reuse.
+Expect `public, max-age=60` and `200` JSON. A real HTTP cache can fresh HIT a matching GET within the freshness window, **unlike** `public, no-cache` requiring validation on every reuse.
 
-**curl trực tiếp vẫn đi origin mỗi lần**, vì lab không có cache layer. Không đo nhầm thời gian chạy JVM nhanh hơn thành HTTP cache HIT.
+**Direct curl still hits origin every time**, since the lab has no cache layer. Never mistake faster JVM execution for an HTTP cache HIT.
 
-### 14.7. Request `no-cache` và `no-store` tới origin lab
+### 14.7. Request `no-cache` and `no-store` to the lab origin
 
 ```bash
 curl -i -H 'Cache-Control: no-cache' \
@@ -1317,15 +1317,15 @@ curl -i -H 'Cache-Control: no-store' \
   http://127.0.0.1:8097/fresh
 ```
 
-Cả hai có thể nhận response `Cache-Control: public, max-age=60` vì **origin không viết lại response policy theo request Cache-Control**.
+Both still receive `Cache-Control: public, max-age=60` because **the origin does not rewrite response policy from request `Cache-Control`**.
 
-Khi một HTTP cache thực nhận request:
+When a real HTTP cache receives the request:
 
-- Với request `no-cache`, nó không dùng stored response trước successful validation.
-- Với request `no-store`, nó không lưu request/response **của exchange hiện tại**; đây không phải lệnh xóa toàn bộ existing stored entries.
-- Origin vẫn xử lý GET và trả body phù hợp nếu request tới nó.
+- For request `no-cache`, it does not serve a stored response without successful validation.
+- For request `no-store`, it does not store **the current exchange's** request/response; this is not a command deleting all existing stored entries.
+- Origin still processes the GET and returns an appropriate body if the request reaches it.
 
-### 14.8. Windows PowerShell tương đương
+### 14.8. Windows PowerShell equivalents
 
 ```powershell
 curl.exe -i "http://127.0.0.1:8097/catalog"
@@ -1336,29 +1336,29 @@ curl.exe -i -H "Authorization: Bearer demo-b" "http://127.0.0.1:8097/profile"
 curl.exe -i "http://127.0.0.1:8097/fresh"
 ```
 
-Những token trong lệnh đều là fake/demo. Không dán access token thật vào ví dụ, log hoặc screenshot.
+All tokens in these commands are fake/demo. Never paste real access tokens into examples, logs, or screenshots.
 
-### 14.9. Origin counter và quan sát cache tier
+### 14.9. Origin counter and cache tier observation
 
-Chạy:
+Run:
 
 ```bash
 curl -sS -D - -o /dev/null http://127.0.0.1:8097/catalog
 curl -sS -D - -o /dev/null http://127.0.0.1:8097/catalog
 ```
 
-`X-Lab-Origin-Count` tăng vì cả hai GET vào Java origin. Khi đặt một caching proxy thực trước lab:
+`X-Lab-Origin-Count` increments because both GETs hit the Java origin. When placing a real caching proxy in front of the lab:
 
-- `no-cache` có thể store nhưng lần reuse phải validate, nên origin counter thường tiếp tục tăng do conditional validations.
-- `no-store` không được store, nên không có shared response HIT hợp lệ.
-- `max-age=60` có thể fresh shared HIT không gọi origin khi đáp các điều kiện khác.
-- Origin counter có thể được **replay như cached header**, vì vậy đối chiếu origin logs và proxy cache diagnostics chứ không chỉ nhìn giá trị hiển thị.
+- `no-cache` can be stored yet every reuse must validate, so the origin counter usually continues climbing due to conditional validations.
+- `no-store` must not be stored, so no valid shared response HIT exists.
+- `max-age=60` can produce fresh shared HITs without calling the origin when other conditions align.
+- The origin counter can be **replayed as a cached header**, so cross-check origin logs and proxy cache diagnostics rather than reading only the displayed value.
 
-## 15. Java HttpClient: tự giữ body để hiểu `304`, không tự tạo HTTP cache
+## 15. Java HttpClient: holding body manually to understand `304`, without creating an HTTP cache
 
-JDK `java.net.http.HttpClient` có thể reuse **network connections**, nhưng không vì thế mặc nhiên có persistent HTTP **response cache** như browser. Ví dụ sau dùng biến Java giữ body `/catalog` và ETag, rồi tự gửi conditional GET.
+JDK `java.net.http.HttpClient` can reuse **network connections**, yet does not automatically provide a persistent HTTP **response cache** like a browser. The example below uses Java variables to hold `/catalog`'s body and ETag and manually sends a conditional GET.
 
-Tạo `ManualNoCacheClient.java`:
+Create `ManualNoCacheClient.java`:
 
 ```java
 import java.net.URI;
@@ -1387,7 +1387,7 @@ public class ManualNoCacheClient {
                     "Expected 200; got " + first.statusCode());
         }
 
-        // Application memory, KHÔNG phải HTTP cache chuẩn.
+        // Application memory, NOT a standard HTTP cache.
         String storedBody = first.body();
         String storedEtag = first.headers()
                 .firstValue("ETag")
@@ -1412,20 +1412,20 @@ public class ManualNoCacheClient {
 
         if (second.statusCode() == 304) {
             System.out.println(
-                    "304: representation không đổi");
+                    "304: representation unchanged");
             System.out.println(storedBody);
         } else if (second.statusCode() == 200) {
             storedBody = second.body();
             storedEtag = second.headers()
                     .firstValue("ETag").orElse("(none)");
-            System.out.println("200: body mới");
+            System.out.println("200: new body");
             System.out.println(storedBody);
         } else {
             System.out.println("Unexpected status: " +
                     second.statusCode());
         }
 
-        // Nhận no-store, không tạo cached body của endpoint này.
+        // Received no-store; do not create a cached body for this endpoint.
         HttpRequest secretGet = HttpRequest.newBuilder(
                 URI.create("http://127.0.0.1:8097/sensitive"))
                 .timeout(Duration.ofSeconds(5))
@@ -1440,361 +1440,361 @@ public class ManualNoCacheClient {
         System.out.println("Sensitive policy: " +
                 secret.headers()
                       .firstValue("Cache-Control").orElse("(none)"));
-        // Không in hoặc persist response body nhạy cảm.
+        // Never print or persist sensitive response bodies.
     }
 }
 ```
 
-Chạy sau khi `NoCacheNoStoreLab` đã khởi động:
+Run after `NoCacheNoStoreLab` starts:
 
 ```bash
 javac ManualNoCacheClient.java
 java ManualNoCacheClient
 ```
 
-Dự kiến:
+Expected:
 
-- `GET /catalog` đầu trả `200` + `ETag: "catalog-v1"`.
-- GET thứ hai gửi `If-None-Match`, origin lab trả `304`.
-- Java in lại `storedBody`, vì `304` không có JSON mới.
-- `GET /sensitive` trả `no-store`; ví dụ không cố ý lưu body của endpoint ấy vào application cache.
-- **Ba HTTP requests đều tới origin**, dù connection có thể được tái sử dụng.
+- First `GET /catalog` returns `200` + `ETag: "catalog-v1"`.
+- Second GET sends `If-None-Match`, and the lab origin returns `304`.
+- Java prints `storedBody` again because `304` has no new JSON.
+- `GET /sensitive` returns `no-store`; the example deliberately avoids putting that endpoint's body into an application cache.
+- **All three HTTP requests reach the origin**, even if the connection is reused.
 
-### 15.1. Đây là demo validation, không phải cache production
+### 15.1. This is a validation demo, not a production cache
 
-Hai biến `storedBody` và `storedEtag` không implement storage eligibility, URI/method/`Vary` matching, scope private/shared, freshness theo `Date`/`Age`, `max-age`/`s-maxage`, Authorization, `304` metadata merge, 206 partial content, HEAD, encoding, eviction, concurrency hay persistent storage.
+The two variables `storedBody` and `storedEtag` do not implement storage eligibility, URI/method/`Vary` matching, private/shared scope, freshness via `Date`/`Age`, `max-age`/`s-maxage`, Authorization, `304` metadata merging, `206` partial content, HEAD, encoding, eviction, concurrency, or persistent storage.
 
-Đừng biến snippet thành cache chung cho nhiều users. Khi cần một HTTP cache production, ưu tiên implementation đã được kiểm thử theo semantics HTTP, cộng cấu hình session/tenant isolation.
+Never turn this snippet into a shared multi-user cache. When production HTTP caching is needed, prefer an implementation tested against HTTP semantics plus session/tenant isolation configuration.
 
-### 15.2. `BodyHandlers.ofString()` có vi phạm `no-store` không?
+### 15.2. Does `BodyHandlers.ofString()` violate `no-store`?
 
-**Không tự động.** Nhận response vào RAM để **xử lý request hiện tại** không đồng nghĩa tạo một persistent HTTP response cache entry. Tuy nhiên, ứng dụng vẫn phải tránh cố ý lưu/in dữ liệu nhạy cảm vào logs hoặc storage riêng nếu security requirements không cho phép.
+**Not automatically.** Reading a response into RAM to **process the current request** does not equal creating a persistent HTTP response cache entry. Still, the application must avoid intentionally writing/printing sensitive data into logs or custom storage if security requirements forbid it.
 
-`no-store` không thay HTTPS/TLS hoặc kiểm tra authorization. Trong bài tập chỉ dùng fake data; không đưa token/PII thật vào terminal output.
+`no-store` does not replace HTTPS/TLS or authorization checks. This exercise uses fake data only; never put real tokens/PII in terminal output.
 
-## 16. Tình huống thực tế: chọn sai directive thì chuyện gì xảy ra?
+## 16. Real-world scenarios: what goes wrong with the wrong directive?
 
-### 16.1. Public JSON lớn, hiếm khi đổi, nhưng phải kiểm tra mỗi lần
+### 16.1. Large public JSON, rarely changes, yet checked every time
 
-Origin phát `Cache-Control: public, no-cache` + ETag. CDN giữ 2 MB body; phần lớn validations được origin đáp bằng `304`.
+Origin emits `Cache-Control: public, no-cache` + ETag. CDN stores the 2 MB body; most validations are answered by origin with `304`.
 
-**Phân tích:** Tiết kiệm upstream body bytes nhưng vẫn có conditional request/RTT. Không giống fresh shared HIT `max-age` dương có thể tránh origin exchange.
+**Analysis:** Saves upstream body bytes while still paying conditional requests/RTT. Unlike a positive-`max-age` fresh shared HIT that can avoid the origin exchange altogether.
 
-### 16.2. Public image 20 MB bị `no-store` chỉ để tránh stale
+### 16.2. 20 MB public image given `no-store` just to avoid staleness
 
-Browser/CDN không được lưu response, nhiều request phải tải lại image.
+Browser/CDN cannot store the response; many requests keep re-downloading the image.
 
-**Phân tích:** Nếu không có yêu cầu cấm storage, `no-cache` + ETag hoặc TTL phù hợp có thể tiết kiệm bandwidth hơn. Đừng chọn `no-store` chỉ vì nó “nghe mạnh hơn”.
+**Analysis:** If storage is not forbidden by privacy/compliance, `no-cache` + ETag or an appropriate TTL saves far more bandwidth. Never pick `no-store` merely because it “sounds stronger.”
 
-### 16.3. Token đăng nhập trả `no-cache`
+### 16.3. Login token returned with `no-cache`
 
-Server phát access token với `no-cache`, developer tin browser không lưu token.
+Server returns an access token with `no-cache`, and the developer believes the browser will not store the token.
 
-**Phân tích:** Sai. HTTP cache có thể lưu body `no-cache` để validation sau. Nếu muốn cấm HTTP cache lưu token, cần `no-store` cùng TLS/auth/log hygiene.
+**Analysis:** Wrong. An HTTP cache may store a `no-cache` body for future validation. To forbid HTTP caches from storing tokens, use `no-store` alongside TLS/auth/log hygiene.
 
-### 16.4. Profile không quá nhạy cảm và cần kiểm tra khi reuse
+### 16.4. Low-sensitivity profile needing checks on reuse
 
 `Cache-Control: private, no-cache` + ETag.
 
-**Phân tích:** Private cache có thể giữ body; shared cache không được lưu full response; khi reuse phải validate. Logout/user switch vẫn cần quản lý state.
+**Analysis:** Private cache can retain the body; shared cache must not store the full response; reuse requires validation. Logout/user-switch state management is still required.
 
-### 16.5. Request no-cache nhưng origin response max-age=3600
+### 16.5. Request `no-cache` yet origin responds `max-age=3600`
 
-Client gửi `Cache-Control: no-cache`; origin trả `Cache-Control: public, max-age=3600`.
+Client sends `Cache-Control: no-cache`; origin returns `Cache-Control: public, max-age=3600`.
 
-**Phân tích:** Hai directives thuộc hai hướng. Cache cần validation trước reuse cho **request này**; response policy định freshness cho các exchanges sau nếu có storing hợp lệ.
+**Analysis:** The two directives point in different directions. The cache needs validation before reuse for **this request**; response policy defines freshness for future exchanges if validly stored.
 
-### 16.6. Request no-store được xem như purge CDN
+### 16.6. Request `no-store` treated as a CDN purge
 
-Client gửi `Cache-Control: no-store` và mong mọi CDN edge xóa stored copies cũ.
+Client sends `Cache-Control: no-store` expecting every CDN edge to delete old stored copies.
 
-**Phân tích:** Request no-store cấm storing exchange hiện tại, không là thao tác purge. Dùng invalidation/URL versioning khi cần xóa stored entries cũ.
+**Analysis:** Request `no-store` forbids storing the current exchange, not purging prior entries. Use invalidation/URL versioning when old stored entries must be cleared.
 
-### 16.7. Offline với stored body no-cache
+### 16.7. Offline with a stored `no-cache` body
 
-Browser đã giữ body nhưng không thể revalidate vì mất mạng.
+Browser already holds the body yet cannot revalidate due to lost connectivity.
 
-**Phân tích:** HTTP cache không được dùng body chưa validated theo response `no-cache`. Ứng dụng offline-first có thể hiển thị bản cũ từ storage riêng với nhãn stale/offline theo contract, nhưng đó không phải HTTP reuse hợp lệ.
+**Analysis:** HTTP cache must not serve an unvalidated body under a `no-cache` response. An offline-first app may display an old copy from separate storage clearly marked stale/offline per contract, yet that is not valid HTTP reuse.
 
-### 16.8. CDN lưu user profile vì `public, no-cache`
+### 16.8. CDN stores user profile due to `public, no-cache`
 
-Origin trả `/v1/me` theo bearer token nhưng phát `public, no-cache`; CDN lưu theo URL rồi trả A cho B.
+Origin serves `/v1/me` by bearer token yet emits `public, no-cache`; CDN stores by URL and returns A to B.
 
-**Phân tích:** `no-cache` không cấm storing và không làm authorization. Đó là security incident: bypass/purge, điều tra người dùng bị ảnh hưởng, sửa policy, cache key và access control.
+**Analysis:** `no-cache` does not forbid storage and does not perform authorization. This is a security incident: bypass/purge, investigate affected users, fix policy, cache key, and access control.
 
-### 16.9. Origin đổi body nhưng giữ ETag cũ
+### 16.9. Origin changes body yet keeps old ETag
 
-Cache giữ v7 và validate; origin đã có v8 nhưng trả `304` cho ETag v7.
+Cache holds v7 and validates; origin already updated to v8 yet returns `304` for ETag v7.
 
-**Phân tích:** Validator của origin sai. Cache có thể tiếp tục dùng body cũ; cần ETag/representation regression tests.
+**Analysis:** Origin's validator is broken. The cache will keep serving the old body; add ETag/representation regression tests.
 
-### 16.10. Java client parse JSON từ `304`
+### 16.10. Java client parses JSON from `304`
 
-Client nhận `304` rồi dùng `response.body()` như một JSON mới.
+Client receives `304` and treats `response.body()` as new JSON.
 
-**Phân tích:** `304` không có response content. Cần stored body matching từ cache hoặc application state đã lưu hợp lệ.
+**Analysis:** `304` has no response content. A matching stored body from a cache or valid saved application state is required.
 
-### 16.11. Hard reload vượt qua fresh max-age
+### 16.11. Hard reload bypasses fresh `max-age`
 
-Asset có `max-age=600`, nhưng browser hard reload vẫn gửi network request.
+Asset has `max-age=600`, yet browser hard reload still sends a network request.
 
-**Phân tích:** Reload mode và request `Cache-Control` có thể buộc validation hoặc bypass local cache. Đọc DevTools request headers, không suy từ TTL một mình.
+**Analysis:** Reload modes and request `Cache-Control` can force validation or bypass local cache. Inspect DevTools request headers rather than reasoning solely from TTL.
 
-### 16.12. CDN luôn MISS dù response `public, no-cache`
+### 16.12. CDN always MISSes despite `public, no-cache`
 
-CDN bypass vì `Set-Cookie` vendor policy, quá nhiều variants hoặc quota.
+CDN bypasses due to `Set-Cookie` vendor policy, too many variants, or quota.
 
-**Phân tích:** “Được phép store” không có nghĩa cache thực sự store. Kiểm tra method/status/auth, `Vary`, cache key và vendor diagnostics.
+**Analysis:** “Permitted to store” does not mean the cache actually stores. Check method/status/auth, `Vary`, cache key, and vendor diagnostics.
 
-### 16.13. Response `no-store` vẫn chứa dữ liệu cũ
+### 16.13. `no-store` response still returns stale data
 
-Origin nhận GET mới, phát `no-store`, nhưng lấy body từ Redis application cache đã stale.
+Origin receives a fresh GET, emits `no-store`, yet pulls the body from a stale Redis application cache.
 
-**Phân tích:** HTTP cache storage khác backend data cache. Cần sửa Redis TTL/invalidation/replication; `no-store` không làm database tự mới nhất.
+**Analysis:** HTTP cache storage differs from backend data caching. Fix Redis TTL/invalidation/replication; `no-store` does not keep databases fresh.
 
-### 16.14. Cached `404` che tài nguyên mới tạo
+### 16.14. Cached `404` masks newly created resource
 
-`GET /reports/42` lúc job chưa xong trả `404` cacheable. File được tạo nhưng client vẫn thấy cached 404.
+`GET /reports/42` while a job is incomplete returns a cacheable `404`. The file is generated, yet clients keep seeing cached `404`.
 
-**Phân tích:** Negative caching có thể hợp lệ; thiết kế TTL, validators, `no-cache`/`no-store` hoặc job-status resource tùy business workflow.
+**Analysis:** Negative caching can be valid; design TTL, validators, `no-cache`/`no-store`, or a job-status resource to fit the business workflow.
 
-### 16.15. Cached redirect dẫn sang URL cũ
+### 16.15. Cached redirect sends users to old URL
 
-Origin trả `308`, sau deploy thay `Location` nhưng client còn cached redirect.
+Origin returned `308`, later deployed a new `Location`, yet clients still hold the cached redirect.
 
-**Phân tích:** Redirect responses có caching semantics. `no-cache` buộc validation trước reuse; `no-store` ngăn lưu response mới. Entries cũ có thể cần purge.
+**Analysis:** Redirect responses carry caching semantics. `no-cache` forces validation before reuse; `no-store` stops storing new responses. Old entries may need purging.
 
-### 16.16. `Pragma: no-cache` bị dùng như response no-store
+### 16.16. `Pragma: no-cache` used as response `no-store`
 
-Team bỏ `Cache-Control` và phát `Pragma: no-cache` trên response.
+Team drops `Cache-Control` and emits `Pragma: no-cache` on responses.
 
-**Phân tích:** Legacy Pragma chủ yếu dành cho request, không thay response `Cache-Control: no-store`. Phát response policy đúng và test caches.
+**Analysis:** Legacy `Pragma` is mainly request-oriented and does not replace response `Cache-Control: no-store`. Emit proper response policy and test caches.
 
-### 16.17. HTTP/3 rất nhanh dù no-store
+### 16.17. HTTP/3 is very fast despite `no-store`
 
-Client dùng QUIC tới CDN, TTFB thấp; developer kết luận CDN HIT.
+Client speaks QUIC to CDN with low TTFB; developer assumes CDN HIT.
 
-**Phân tích:** Connection reuse và đường truyền tốt có thể nhanh dù origin xử lý. `no-store` không đổi nghĩa theo HTTP version. Kiểm tra cache telemetry.
+**Analysis:** Connection reuse and good network paths can be fast even when origin handles requests. `no-store` keeps identical meaning across HTTP versions. Check cache telemetry.
 
-### 16.18. Đổi public thành no-store nhưng browser còn entry cũ
+### 16.18. Switching `public` to `no-store` while browser holds old entry
 
-Origin từng phát `public, max-age=3600` và browser lưu. Hôm nay origin đổi response thành `no-store`.
+Origin previously emitted `public, max-age=3600` and browsers cached it. Today origin switches to `no-store`.
 
-**Phân tích:** Browser có thể còn dùng entry fresh **theo metadata cũ** trước khi có network exchange mới. Đổi header không tự xóa từ xa mọi cached copy; cần purge/versioning và xử lý incident nếu nhạy cảm.
+**Analysis:** Browsers may keep reusing the fresh entry **per old metadata** until a new network exchange occurs. Changing headers does not remotely delete every cached copy; purges/versioning and incident response are needed if sensitive.
 
-### 16.19. Dùng `max-age=0` thay `no-cache` ở mọi API
+### 16.19. Using `max-age=0` instead of `no-cache` on every API
 
-Team coi chúng hoàn toàn tương đương, kể cả khi stale allowances áp dụng.
+Team treats them as completely equivalent, even when stale allowances apply.
 
-**Phân tích:** `max-age=0` đặt freshness lifetime 0, còn `no-cache` đòi successful validation trước reuse. Không hoán đổi tùy tiện.
+**Analysis:** `max-age=0` sets freshness lifetime to 0, whereas `no-cache` demands successful validation before reuse. Do not swap them carelessly.
 
-### 16.20. Stored entry cũ gặp request `no-store`
+### 16.20. Old stored entry meets request `no-store`
 
-Client yêu cầu URI đã có stored body từ trước, gửi request `Cache-Control: no-store`.
+Client requests a URI that already has a stored body, sending request `Cache-Control: no-store`.
 
-**Phân tích:** Request no-store quy định **không lưu exchange hiện tại**, không tự xóa stored response trước đó. Nếu muốn buộc validation trước reuse, dùng semantics request `no-cache`; đừng mặc định hai directives giống nhau.
+**Analysis:** Request `no-store` dictates **not storing the current exchange**, without deleting previously stored responses. To force validation before reuse, use request `no-cache` semantics; never assume the two directives are identical.
 
-### 16.21. Dùng `must-revalidate` để thay private
+### 16.21. Using `must-revalidate` in place of `private`
 
-Server trả `Cache-Control: must-revalidate, max-age=60` cho user profile để “cấm CDN lưu”.
+Server emits `Cache-Control: must-revalidate, max-age=60` on a user profile to “forbid CDN storage.”
 
-**Phân tích:** `must-revalidate` điều khiển reuse khi stale, không thay `private` hoặc `no-store`. Authorization có rules shared caching riêng, cần security review đúng.
+**Analysis:** `must-revalidate` governs reuse when stale; it does not replace `private` or `no-store`. `Authorization` has its own shared caching rules requiring proper security review.
 
-### 16.22. `Age: 90` với `no-cache, max-age=600`
+### 16.22. `Age: 90` with `no-cache, max-age=600`
 
-Cache thấy tuổi 90 giây, lifetime 600 giây, nhưng response cũng mang `no-cache`.
+Cache sees age 90s and lifetime 600s, yet the response also carries `no-cache`.
 
-**Phân tích:** Dù entry còn fresh theo tuổi, `no-cache` vẫn yêu cầu validation trước reuse. `Age` không phải cache permission.
+**Analysis:** Even though the entry is fresh by age, `no-cache` still mandates validation before reuse. `Age` is not cache permission.
 
-## 17. Câu hỏi tự kiểm tra và giải đáp
+## 17. Self-check questions and answers
 
-### Câu 1. Response `no-cache` có bị cấm lưu vào browser HTTP cache không?
+### Q1. Is a `no-cache` response forbidden from being stored in the browser HTTP cache?
 
-**Không.** Cache có thể store khi đủ điều kiện; chỉ **reuse trước successful validation** mới bị cấm.
+**No.** A cache may store it when eligible; only **reuse prior to successful validation** is forbidden.
 
-### Câu 2. Response `no-store` khác `no-cache` ở câu hỏi nào?
+### Q2. Which question distinguishes response `no-store` from `no-cache`?
 
-`no-store` trả lời **có được lưu hay không** (không được), còn `no-cache` chủ yếu trả lời **có được reuse mà chưa validation hay không** (không được).
+`no-store` answers **whether it may be stored** (no), whereas `no-cache` mainly answers **whether it may be reused without validation** (no).
 
-### Câu 3. `no-cache` có nghĩa client luôn phải tải lại toàn bộ JSON?
+### Q3. Does `no-cache` mean the client must always re-download the entire JSON?
 
-**Không.** Nếu cache có body và validator đúng, `304` có thể giúp reuse body cũ sau validation mà không truyền lại JSON.
+**No.** If the cache holds the body and a valid validator, `304` lets it reuse the old body after validation without resending the JSON.
 
-### Câu 4. Response `no-store` có ETag thì cache có thể giữ body không?
+### Q4. If a `no-store` response has an ETag, can the cache retain the body?
 
-**Không.** Validator không override chỉ thị cấm HTTP storage.
+**No.** Validators do not override the directive forbidding HTTP storage.
 
-### Câu 5. `304 Not Modified` có JSON body mới không?
+### Q5. Does `304 Not Modified` contain a new JSON body?
 
-**Không.** Nó không có response content; cache dùng stored body matching.
+**No.** It has no response content; the cache uses the matching stored body.
 
-### Câu 6. Gửi `If-None-Match` thủ công qua curl chứng minh curl có persistent HTTP cache?
+### Q6. Does sending `If-None-Match` manually via curl prove curl has a persistent HTTP cache?
 
-**Không.** Đó chỉ là conditional HTTP request. Cần implementation lưu body hợp lệ để reuse.
+**No.** That is only a conditional HTTP request. A caching implementation must store a valid body to reuse.
 
-### Câu 7. `private, no-cache` là hai directives mâu thuẫn?
+### Q7. Are `private, no-cache` contradictory directives?
 
-**Không.** `private` giới hạn storage ở private caches; `no-cache` buộc validation trước reuse.
+**No.** `private` restricts storage to private caches; `no-cache` forces validation before reuse.
 
-### Câu 8. `public, no-cache` có thể được CDN/shared cache lưu?
+### Q8. Can `public, no-cache` be stored by a CDN/shared cache?
 
-**Có thể**, nếu đủ method/status/Authorization/cacheability conditions, nhưng phải validate trước reuse.
+**Yes, potentially**, if method/status/Authorization/cacheability conditions hold, yet it must validate before reuse.
 
-### Câu 9. `no-store` có bắt origin phải trả lỗi thay vì `200`?
+### Q9. Does `no-store` force the origin to return an error instead of `200`?
 
-**Không.** Origin vẫn có thể xử lý GET và trả body `200`; directive điều khiển HTTP cache storage.
+**No.** Origin can still process GETs and return `200` bodies; the directive controls HTTP cache storage.
 
-### Câu 10. Response `no-store` có cấm JavaScript đọc JSON trả về không?
+### Q10. Does a `no-store` response forbid JavaScript from reading the returned JSON?
 
-**Không.** Nó không cấm xử lý response của request hiện tại, nhưng cần quản lý logging, state và dữ liệu nhạy cảm.
+**No.** It does not forbid processing the current request's response, yet logging, state, and sensitive data must still be managed.
 
-### Câu 11. `no-store` tự xóa mọi logs hoặc screenshots?
+### Q11. Does `no-store` automatically delete all logs or screenshots?
 
-**Không.** HTTP caching policy không thay logging/data-retention controls.
+**No.** HTTP caching policies do not replace logging/data-retention controls.
 
-### Câu 12. Request `no-cache` buộc origin phát response `no-cache`?
+### Q12. Does request `no-cache` force the origin to emit response `no-cache`?
 
-**Không.** Request directive không tự đổi response header do origin tạo.
+**No.** Request directives do not rewrite response headers created by the origin.
 
-### Câu 13. Request `no-store` là lệnh xóa cached entries có từ trước?
+### Q13. Is request `no-store` a command deleting previously cached entries?
 
-**Không.** Nó ngăn storing exchange hiện tại; purge/invalidation phải xử lý riêng.
+**No.** It stops storing the current exchange; purging/invalidation must be handled separately.
 
-### Câu 14. `max-age=0` hoàn toàn đồng nghĩa với response `no-cache`?
+### Q14. Is `max-age=0` strictly synonymous with response `no-cache`?
 
-**Không.** Một cái đặt freshness lifetime bằng 0; một cái buộc validation trước reuse. Có khác biệt ở các điều kiện và chính sách stale.
+**No.** One sets freshness lifetime to 0; the other mandates validation before reuse. Differences appear under stale conditions and policies.
 
-### Câu 15. `no-cache, max-age=600` có cho HIT không validation trong 600 giây?
+### Q15. Does `no-cache, max-age=600` allow HITs without validation for 600 seconds?
 
-**Không.** `no-cache` vẫn yêu cầu successful validation trước reuse.
+**No.** `no-cache` still requires successful validation before reuse.
 
-### Câu 16. `no-store, max-age=600` có cho cache lưu 600 giây?
+### Q16. Does `no-store, max-age=600` let the cache store for 600 seconds?
 
-**Không.** `no-store` cấm lưu; cấu hình này dễ gây hiểu nhầm và nên sửa.
+**No.** `no-store` forbids storing; this config is misleading and should be fixed.
 
-### Câu 17. `must-revalidate` khác `no-cache` ở đâu?
+### Q17. How does `must-revalidate` differ from `no-cache`?
 
-`must-revalidate` cấm reuse **khi stale** trước validation; `no-cache` yêu cầu validation **mỗi lần muốn reuse**, kể cả nếu freshness metadata còn hiệu lực.
+`must-revalidate` forbids reuse **when stale** before validation; `no-cache` mandates validation **before every reuse**, even if freshness metadata remains unexpired.
 
-### Câu 18. `Pragma: no-cache` response có thay hoàn toàn `Cache-Control: no-store`?
+### Q18. Does a `Pragma: no-cache` response fully replace `Cache-Control: no-store`?
 
-**Không.** `Pragma` là cơ chế tương thích lịch sử hướng request; hãy phát response Cache-Control rõ.
+**No.** `Pragma` is a request-oriented historical mechanism; emit clear response `Cache-Control`.
 
-### Câu 19. `no-cache` response khi offline có được trả stored body chưa validated?
+### Q19. Can an unvalidated stored body for a `no-cache` response be returned when offline?
 
-**Không** theo HTTP cache semantics. Offline app có thể có feature riêng và gắn nhãn stale, nhưng đó không phải HTTP reuse hợp lệ.
+**No** under HTTP cache semantics. An offline app may have a dedicated feature labeled stale, yet that is not valid HTTP reuse.
 
-### Câu 20. Response `no-store` có thể cũ từ Redis không?
+### Q20. Can a `no-store` response still be stale from Redis?
 
-**Có.** Origin có thể tạo response mới từ application cache stale; HTTP no-store không kiểm soát data freshness của Redis.
+**Yes.** Origin can generate a fresh response from a stale application cache; HTTP `no-store` does not control Redis data freshness.
 
-### Câu 21. Có `Vary: Accept-Language`, cache dùng bản vi cho request en được không?
+### Q21. With `Vary: Accept-Language`, can a cache serve the vi copy to an en request?
 
-**Không tùy tiện.** Variant phải matching; validation không thay nghĩa request selection.
+**Not arbitrarily.** Variants must match; validation does not change request selection meaning.
 
-### Câu 22. `Age: 90` là 90 milliseconds TTFB?
+### Q22. Does `Age: 90` mean 90 milliseconds TTFB?
 
-**Không.** `Age` là tuổi ước lượng tính bằng **giây** của response.
+**No.** `Age` is the estimated response age in **seconds**.
 
-### Câu 23. CDN có HIT trên `/v1/me` là thành công về hiệu năng?
+### Q23. Is a CDN HIT on `/v1/me` a performance win?
 
-**Không thể kết luận.** Nếu data theo user bị shared-cache sai, đây là security incident dù hit ratio cao.
+**Cannot conclude that.** If per-user data was wrongly shared-cached, that is a security incident despite a high hit ratio.
 
-### Câu 24. HTTP/3 có thay ngữ nghĩa `no-cache`/`no-store`?
+### Q24. Does HTTP/3 alter the semantics of `no-cache`/`no-store`?
 
-**Không.** HTTP version/transport khác nhau nhưng caching semantics HTTP vẫn áp dụng.
+**No.** Transport/HTTP versions differ, yet HTTP caching semantics still apply.
 
-### Câu 25. Browser local `no-store` được phép lưu để revalidate lần sau?
+### Q25. Can a browser locally store `no-store` to revalidate next time?
 
-**Không.** Nếu muốn giữ body để revalidate, cần một response cacheable như `no-cache` (và đủ điều kiện khác), không phải `no-store`.
+**No.** To retain the body for revalidation, use a cacheable response like `no-cache` (with other conditions satisfied), not `no-store`.
 
-### Câu 26. Một response `no-cache` có thể vẫn gây rò rỉ dữ liệu qua CDN?
+### Q26. Can a `no-cache` response still leak data through a CDN?
 
-**Có.** Nó không cấm shared storage, không làm authorization và không bảo vệ cache key khỏi cross-user mistakes. Với dữ liệu riêng, cần `private/no-store` và security controls.
+**Yes.** It does not forbid shared storage, perform authorization, or guard cache keys against cross-user errors. Private data needs `private`/`no-store` and security controls.
 
-## 18. Checklist thiết kế và chẩn đoán
+## 18. Design and diagnostic checklist
 
-### 18.1. Trước khi chọn `no-cache`
+### 18.1. Before choosing `no-cache`
 
-1. **Được phép lưu?** Body/headers có chứa token, PII hoặc thông tin không nên nằm trong HTTP caches không?
-2. **Scope:** Public resource hay user/tenant-specific? Có cần `private` để ngăn shared storage không?
-3. **Validator:** ETag/Last-Modified có đúng theo selected representation và đổi khi content đổi không?
-4. **Method/status:** GET/HEAD và response status có caching semantics phù hợp không?
-5. **Cache key:** Method + target URI + `Vary` có phân biệt đúng ngôn ngữ, coding và identity?
-6. **Latency:** Chấp nhận conditional network request ở mỗi reuse không?
-7. **Bytes:** Body đủ lớn/ít đổi để lợi từ `304` không?
-8. **Offline:** Ứng dụng có cần đọc bản cũ không, và có offline storage contract riêng?
-9. **Auth:** `Authorization`/Cookie/session có được bảo vệ trước shared caching không?
-10. **Observability:** Có đo revalidation rate, `304` ratio, upstream bytes và p95 latency không?
+1. **Permitted to store?** Do body/headers contain tokens, PII, or info that should stay out of HTTP caches?
+2. **Scope:** Public resource or user/tenant-specific? Is `private` needed to block shared storage?
+3. **Validator:** Do ETag/Last-Modified match the selected representation and change whenever content changes?
+4. **Method/status:** Do GET/HEAD and response status have appropriate caching semantics?
+5. **Cache key:** Do Method + target URI + `Vary` properly separate language, coding, and identity?
+6. **Latency:** Is a conditional network request acceptable on every reuse?
+7. **Bytes:** Is the body large/stable enough to benefit from `304`?
+8. **Offline:** Does the app need offline reads, and is there a dedicated offline storage contract?
+9. **Auth:** Are `Authorization`/Cookie/sessions protected from shared caching?
+10. **Observability:** Are revalidation rate, `304` ratio, upstream bytes, and p95 latency measured?
 
-### 18.2. Trước khi chọn `no-store`
+### 18.2. Before choosing `no-store`
 
-1. **Mục đích:** Có thật sự cần cấm cả private và shared HTTP caches lưu response không?
-2. **Dữ liệu:** Token, balance, session-sensitive payload, quyền truy cập hoặc PII nhạy cảm?
-3. **Client:** Có state/service worker/offline code nào còn cố ý persist dữ liệu ngoài HTTP cache không?
-4. **Network:** HTTPS/TLS, auth và session protection có đúng không?
-5. **Logging:** Server/edge/client logs có redaction data, token/query/cookie không?
-6. **Consistency:** Origin có còn lấy data stale từ application/Redis cache không?
-7. **Performance:** Chấp nhận không có response HIT hoặc conditional reuse body qua HTTP cache không?
-8. **Legacy:** Có caches/proxies không tuân chuẩn hoặc vendor overrides cần kiểm chứng?
-9. **Migration:** Đã từng cache public/private response ở URL này chưa; có cần purge/versioning không?
-10. **Tests:** Có thử response qua browser, CDN và direct origin ở staging không?
+1. **Purpose:** Must HTTP caching genuinely be prohibited in both private and shared caches?
+2. **Data:** Tokens, balances, session-sensitive payloads, permissions, or sensitive PII?
+3. **Client:** Does any state/service worker/offline code deliberately persist data outside the HTTP cache?
+4. **Network:** Are HTTPS/TLS, auth, and session protection right?
+5. **Logging:** Do server/edge/client logs redact data, tokens/queries/cookies?
+6. **Consistency:** Does origin still pull stale data from application/Redis caches?
+7. **Performance:** Acceptable to have no HTTP cache HITs or conditional body reuse?
+8. **Legacy:** Are there non-compliant caches/proxies or vendor overrides to verify?
+9. **Migration:** Were public/private responses previously cached at this URL; is purge/versioning needed?
+10. **Tests:** Tested through browser, CDN, and direct origin in staging?
 
-### 18.3. Khi nghi `no-cache` bị “bỏ qua”
+### 18.3. When suspecting `no-cache` is being “ignored”
 
-- Kiểm tra request/response `Cache-Control` ở **đúng hop**, không chỉ DevTools response summary.
-- Xem `Cache-Status`/vendor logs: cache thật sự store, revalidate, HIT hay MISS?
-- Xem origin logs/conditional `If-None-Match`/`304`; có request tới origin/upstream không?
-- Kiểm tra `Vary`, URI/query, status, request `Authorization` và validator correctness.
-- Phân biệt **fresh HIT** với **revalidated reuse**; hai trường hợp có thể đều trả `200` xuống browser.
-- Nếu origin không nhận request, xem có cache upstream khác được phép validation hoặc vendor behavior nào cần kiểm tra.
-- Kiểm tra stale extensions và các response directives có mâu thuẫn với yêu cầu validation không.
-- Không tự kết luận từ TTFB thấp, `Age: 0` hoặc browser GET trả `200`.
+- Inspect request/response `Cache-Control` at **the exact hop**, not just DevTools response summaries.
+- Check `Cache-Status`/vendor logs: did the cache actually store, revalidate, HIT, or MISS?
+- Check origin logs/conditional `If-None-Match`/`304`; did requests reach origin/upstream?
+- Inspect `Vary`, URI/query, status, request `Authorization`, and validator correctness.
+- Separate **fresh HIT** from **revalidated reuse**; both can return `200` down to the browser.
+- If origin received no request, check whether an authorized upstream cache validated it or vendor behavior applies.
+- Check stale extensions and response directives conflicting with validation requirements.
+- Never jump to conclusions from low TTFB, `Age: 0`, or browser GET returning `200`.
 
-### 18.4. Khi nghi `no-store` bị vi phạm
+### 18.4. When suspecting `no-store` is being violated
 
-1. Xác nhận response `Cache-Control: no-store` **thực sự tới cache tier** đang xét.
-2. Xác định stored entry có phải từ **response cũ trước khi đổi policy** không.
-3. Tách HTTP cache khỏi service worker Cache API, SPA state, bfcache, Redis và logs.
-4. Nếu shared proxy thật sự lưu response `no-store`, **bypass/tắt cached route** và điều tra ngay.
-5. Purge đúng keys/variants/regions; không coi request no-store là purge.
-6. Kiểm tra vendor cache-everything/override và quyền của người vận hành.
-7. Dùng hai user/tenant giả lập để thử cross-user reuse.
-8. Review sensitive response types: `200`, `401`, `403`, `404`, redirect, error bodies.
-9. Review logging/PII retention và session logout/client cleanup.
-10. Thêm regression tests cho storage/response headers sau khi khắc phục.
+1. Confirm the `Cache-Control: no-store` response **actually reached the cache tier** under review.
+2. Check whether the stored entry came from an **older response prior to the policy change**.
+3. Separate HTTP cache from service worker Cache API, SPA state, bfcache, Redis, and logs.
+4. If a shared proxy genuinely stored a `no-store` response, **bypass/disable the cached route** and investigate immediately.
+5. Purge exact keys/variants/regions; never treat request `no-store` as a purge.
+6. Check vendor cache-everything/overrides and operator permissions.
+7. Test cross-user reuse with two mock users/tenants.
+8. Review sensitive response types: `200`, `401`, `403`, `404`, redirects, error bodies.
+9. Review logging/PII retention and session logout/client cleanup.
+10. Add regression tests for storage/response headers after remediation.
 
-### 18.5. Bảng chọn nhanh
+### 18.5. Quick selection table
 
-| Mục tiêu | Response policy cần xét | Cảnh báo |
+| Goal | Response policy to evaluate | Warning |
 | --- | --- | --- |
-| Muốn giữ body và kiểm tra mỗi lần | `no-cache` + validator | Vẫn có validation latency |
-| Muốn chỉ browser được lưu, nhưng phải validate | `private, no-cache` | Logout/switch-user vẫn cần client hygiene |
-| Muốn public CDN lưu nhưng phải validate | `public, no-cache` | Chỉ public-safe data, auth/cache-key đúng |
-| Muốn browser/CDN không lưu body | `no-store` | Không cấm logs/app state |
-| Muốn fresh HIT trong 60 giây | `max-age=60` (và `public` nếu shared-safe) | Có thể phục vụ data cũ trong freshness window |
-| Muốn chặn reuse khi stale | `must-revalidate` cùng freshness policy | Khác no-cache khi entry còn fresh |
-| Muốn giới hạn response theo user | `private` hoặc `no-store` | `Vary: Authorization` không tự là security |
-| Muốn không dùng existing entry trước validation ở request hiện tại | Request `Cache-Control: no-cache` | Không xóa entry |
-| Muốn không store exchange hiện tại từ client | Request `Cache-Control: no-store` | Không purge entries đã có |
-| Muốn browser đọc bản offline | App-level offline policy có dấu stale rõ | Không gọi là reuse no-cache/no-store HTTP hợp lệ |
+| Keep body yet verify every time | `no-cache` + validator | Still pays validation latency |
+| Allow only browser storage, yet must validate | `private, no-cache` | Logout/switch-user still needs client hygiene |
+| Allow public CDN storage yet must validate | `public, no-cache` | Public-safe data only; proper auth/cache-key |
+| Prevent browser/CDN from storing body | `no-store` | Does not forbid logs/app state |
+| Fresh HIT for 60 seconds | `max-age=60` (plus `public` if shared-safe) | Can serve old data during freshness window |
+| Block reuse once stale | `must-revalidate` with freshness policy | Differs from no-cache while entry is fresh |
+| Restrict response per user | `private` or `no-store` | `Vary: Authorization` is not security by itself |
+| Avoid unvalidated existing entry on current request | Request `Cache-Control: no-cache` | Does not delete entry |
+| Prevent storing current exchange from client | Request `Cache-Control: no-store` | Does not purge existing entries |
+| Let browser read offline copy | App-level offline policy clearly marked stale | Never call it valid HTTP no-cache/no-store reuse |
 
-## 19. Tổng kết: chọn theo câu hỏi “lưu hay dùng lại?”
+## 19. Summary: choose by asking “store or reuse?”
 
-**Response `Cache-Control: no-cache`** không cấm một HTTP cache lưu status, headers, body và validator khi các điều kiện khác cho phép. Nó yêu cầu **successful validation trước khi dùng stored response để đáp một request khác**. Khi origin xác nhận không đổi bằng `304`, cache có thể dùng body cũ và tránh tải lại toàn bộ representation.
+**Response `Cache-Control: no-cache`** does not forbid an HTTP cache from storing status, headers, body, and validators when other conditions permit. It requires **successful validation before using the stored response to answer another request**. When the origin confirms unchanged content with `304`, the cache can reuse the old body and avoid re-downloading the entire representation.
 
-**Response `Cache-Control: no-store`** yêu cầu HTTP caches **không lưu request/response của exchange để tái sử dụng**. Nó phù hợp khi không muốn dữ liệu nhạy cảm xuất hiện trong HTTP cache, nhưng không tự xóa các bản sao cũ, ngăn logs, giải quyết stale Redis data hay thay authentication/authorization.
+**Response `Cache-Control: no-store`** instructs HTTP caches **not to store the exchange's request/response for reuse**. It fits when you want to keep sensitive data out of HTTP caches, yet does not wipe old copies, stop logging, solve stale Redis data, or replace authentication/authorization.
 
-Những điểm nhớ nhanh:
+Quick takeaways:
 
-- **`no-cache`: được phép lưu nhưng không được reuse khi chưa validation.**
-- **`no-store`: không được lưu vào HTTP cache.**
-- **Request directive và response directive cùng tên không cùng vai trò.**
-- **`max-age=0` không đồng nghĩa hoàn toàn `no-cache`; `must-revalidate` áp khi stale.**
-- **`private` giới hạn shared storage; `public` không biến dữ liệu theo user thành public-safe.**
-- **`ETag` là validator; `304` không có response content.**
-- **Browser local HIT, CDN shared HIT, revalidation `304` và connection reuse là bốn hiện tượng khác nhau.**
-- **HTTP/1.1, HTTP/2 và HTTP/3 không thay đổi caching semantics cốt lõi.**
-- **Bảo mật cần TLS, auth, đúng scope/cache key, logging hygiene và client-state controls**, không chỉ một header.
+- **`no-cache`: storable yet not reusable without validation.**
+- **`no-store`: must not be stored in HTTP caches.**
+- **Request directives and response directives with the same name do not share the same role.**
+- **`max-age=0` is not strictly synonymous with `no-cache`; `must-revalidate` applies once stale.**
+- **`private` restricts shared storage; `public` does not turn per-user data into public-safe.**
+- **`ETag` is a validator; `304` carries no response content.**
+- **Browser local HIT, CDN shared HIT, `304` revalidation, and connection reuse are four distinct phenomena.**
+- **HTTP/1.1, HTTP/2, and HTTP/3 do not alter core caching semantics.**
+- **Security requires TLS, auth, proper scope/cache keys, logging hygiene, and client-state controls**, not just one header.
 
-Nếu phân vân giữa hai directives, hãy hỏi chính xác: **“Tôi có cho phép HTTP cache giữ body này không?”** Nếu **có** nhưng cần kiểm tra lại trước mỗi lần dùng, cân nhắc `no-cache` với validator phù hợp. Nếu **không**, dùng `no-store` và tiếp tục kiểm soát những nơi lưu trữ dữ liệu ngoài HTTP cache. Đó là nền tảng để giảm băng thông mà vẫn giữ giao tiếp HTTP request–response đúng ngữ nghĩa và đúng phạm vi dữ liệu.
+When torn between the two directives, ask specifically: **“Do I allow HTTP caches to keep this body?”** If **yes** yet it must be rechecked before every use, consider `no-cache` with a suitable validator. If **no**, use `no-store` and continue controlling storage outside HTTP caches. That is the foundation for saving bandwidth while keeping HTTP request–response communication semantically accurate and properly scoped.

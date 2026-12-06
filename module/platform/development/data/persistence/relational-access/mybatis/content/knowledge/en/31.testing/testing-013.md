@@ -1,45 +1,45 @@
-# Dùng @MybatisTest khi phù hợp với cấu hình dự án
+# Using @MybatisTest When Appropriate for Project Configuration
 
-`@MybatisTest` giúp tạo một phạm vi kiểm thử tập trung vào lớp truy cập dữ liệu MyBatis trong ứng dụng Spring Boot. Nó hữu ích khi cần gọi mapper thật, thực thi SQL và kiểm tra mapping mà không khởi tạo toàn bộ tầng web hoặc các dịch vụ ngoài ứng dụng.
+`@MybatisTest` provides a focused test slice for the MyBatis data-access layer in Spring Boot applications. It helps when you want to call real mappers, run SQL, and verify mappings without booting the entire web tier or external application services.
 
-Tuy nhiên, một test slice không tự tương đương cấu hình production. Datasource có thể được xử lý bởi cơ chế test database, một số bean không được nạp và transaction của test có thể che mốc commit thật. Vì vậy, lựa chọn annotation phải đi cùng việc xác nhận những thành phần mà mapper thực sự cần.
+However, a test slice is not automatically identical to production configuration. The datasource may be altered by test-database auto-configuration, some beans are omitted, and test transactions can mask real commit boundaries. Selecting this annotation must go hand in hand with confirming every piece the mapper actually depends on.
 
-Các ví dụ mã trong bài minh họa cách tổ chức API thường dùng với Spring Boot 3 và bộ MyBatis starter tương thích. Với thế hệ Spring Boot khác, cần đối chiếu package annotation, dependency và khả năng tự cấu hình theo bộ phiên bản dự án, thay vì sao chép nguyên import.
+Code examples in this article illustrate API conventions commonly used with Spring Boot 3 and the matching MyBatis starter. For other Spring Boot generations, verify annotation packages, dependencies, and auto-configuration capabilities against your project's versions rather than copying imports verbatim.
 
-## 1. Test slice này phù hợp để chứng minh điều gì?
+## 1. What is this test slice good for proving?
 
-Những mục tiêu thường phù hợp:
+Typical suitable goals:
 
-- Mapper interface liên kết đúng với XML/annotation/provider.
-- SQL bind đúng tên và kiểu tham số.
-- Result map, constructor mapping và TypeHandler hoạt động.
-- SQL động trả đúng dữ liệu cho các nhánh đã chọn.
-- Constraint và kiểu dữ liệu của database được xử lý như mong muốn.
-- Plugin cần thiết phối hợp đúng trong một cấu hình persistence được xác định.
+- Mapper interfaces bind properly to XML/annotations/providers.
+- SQL binds parameter names and types accurately.
+- Result maps, constructor mappings, and TypeHandlers work.
+- Dynamic SQL returns expected rows for chosen branches.
+- Database constraints and data types behave as expected.
+- Required plugins cooperate inside a defined persistence setup.
 
-Đây là kiểm thử tích hợp của lớp dữ liệu, không phải một unit test mock mapper. SQL thật vẫn được gửi xuống database của test khi đường chạy không bị cache hoặc một cơ chế khác thay thế.
+This is an integration test of the data layer, not a unit test mocking mappers. Real SQL still hits the test database whenever execution is not bypassed by caching or another mechanism.
 
-Nó không tự chứng minh toàn bộ luồng xác thực, HTTP, message broker, service orchestration hoặc cấu hình nhiều datasource phức tạp. Những mục tiêu đó có thể cần một phạm vi tích hợp khác.
+It does not automatically verify authentication flows, HTTP endpoints, message brokers, service orchestration, or complex multi-datasource setups. Those goals call for a broader integration scope.
 
-## 2. Những thành phần thường có và những thành phần cần xem lại
+## 2. Components typically present vs. components to check
 
-| Thành phần | Cách nhìn khi dùng slice |
+| Component | How to view it in the slice |
 |---|---|
-| DataSource và transaction infrastructure | Có cơ chế tự cấu hình phục vụ test, nhưng cần xác nhận datasource thực tế |
-| `SqlSessionFactory`, `SqlSessionTemplate` | Được hỗ trợ theo cơ chế auto-configuration của integration |
-| Mapper | Cần được tìm và đăng ký đúng package/factory |
-| XML mapper | Phải nằm trong resources và khớp cấu hình nạp |
-| Service/controller thông thường | Không phải mục tiêu mặc định của slice; import/config riêng có thể bổ sung |
-| Plugin/TypeHandler/bean tùy biến | Chỉ có tác dụng nếu cấu hình nạp chúng thực sự hiện diện |
-| Migration | Phải được điều phối bằng cơ chế có mặt và được cấu hình trong phiên bản/test hiện tại |
+| DataSource and transaction infrastructure | Auto-configured for testing, yet you must verify the actual datasource |
+| `SqlSessionFactory`, `SqlSessionTemplate` | Provided by the integration's auto-configuration |
+| Mappers | Must be scanned/registered on the right package/factory |
+| Mapper XMLs | Must reside in resources and match loading config |
+| Ordinary services/controllers | Excluded by default slice filters; explicit imports/config can add them |
+| Plugins/TypeHandlers/custom beans | Take effect only if the config loading them is actually present |
+| Migrations | Must be orchestrated by an active mechanism configured in the current version/test |
 
-Không suy rằng tất cả `@Component` của ứng dụng đều được nạp. Cũng không suy rằng không thể có bean khác: một `@Import` hoặc cấu hình được tìm thấy vẫn có thể mở rộng context.
+Do not assume every `@Component` in the application loads. Conversely, do not assume nothing else can load: `@Import` or discovered configurations can still expand the context.
 
-Mục tiêu là context nhỏ nhưng đủ đúng, không phải context nhỏ bằng cách bỏ mất những điều kiện làm mapper hoạt động đúng trong ứng dụng.
+The goal is a small yet accurate context—not a small context achieved by stripping away conditions required for the mapper to function in the application.
 
-## 3. Chọn dependency cùng thế hệ với ứng dụng
+## 3. Choose dependencies from the same generation as the app
 
-Artifact hỗ trợ thường dùng là:
+The commonly used test artifact is:
 
 ```xml
 <dependency>
@@ -50,15 +50,15 @@ Artifact hỗ trợ thường dùng là:
 </dependency>
 ```
 
-Property phiên bản phải được quản lý trong dự án và phù hợp với starter ứng dụng cùng thế hệ Spring Boot. Không thêm một phiên bản bất kỳ chỉ vì IDE tìm thấy annotation.
+The version property should be managed by the project and match the application's starter and Spring Boot generation. Never pull in an arbitrary version just because the IDE resolves the annotation.
 
-Cần có những thành phần kiểm thử mà test sử dụng, chẳng hạn JUnit Jupiter, Spring Test và JDBC driver cho database test. Kiểm tra dependency tree để hiểu chúng được cung cấp trực tiếp hay qua dependency bắc cầu.
+Include the testing libraries used by your tests, such as JUnit Jupiter, Spring Test, and the test database JDBC driver. Inspect the dependency tree to see whether they arrive directly or transitively.
 
-Không trộn nhiều thế hệ Boot/MyBatis starter trong cùng classpath để giải quyết từng import riêng lẻ. Lỗi `NoSuchMethodError`, thiếu class hoặc auto-configuration không hoạt động có thể là lỗi bộ phiên bản chứ không phải lỗi mapper.
+Do not mix multiple Boot/MyBatis starter generations on the classpath to fix individual imports. `NoSuchMethodError`, missing classes, or inactive auto-configuration can stem from version mismatches rather than mapper bugs.
 
-## 4. Một mapper nhỏ để kiểm tra đúng ranh giới
+## 4. A small mapper to test the right boundary
 
-Ví dụ Java 17:
+Java 17 example:
 
 ```java
 package example.order;
@@ -81,7 +81,7 @@ public interface OrderMapper {
 }
 ```
 
-XML trong resources:
+XML in resources:
 
 ```xml
 <mapper namespace="example.order.persistence.OrderMapper">
@@ -104,20 +104,20 @@ XML trong resources:
 </mapper>
 ```
 
-File thực tế cần khai báo XML/DTD phù hợp theo cách quản lý mapper của dự án. Ví dụ tập trung vào namespace, statement và mapping cần kiểm chứng.
+Actual files must include XML/DTD declarations matching your project's mapper conventions. This snippet focuses on namespace, statement, and mapping under test.
 
-Nếu XML đặt dưới `src/main/resources/mapper`, một cấu hình nạp có thể là:
+If XML files live under `src/main/resources/mapper`, loading config can be:
 
 ```yaml
 mybatis:
   mapper-locations: classpath*:mapper/**/*.xml
 ```
 
-Đường dẫn cần khớp artifact được build. IDE nhìn thấy file không có nghĩa XML đã được đóng gói và nạp vào factory test.
+Paths must match the built artifact. Seeing a file in the IDE does not guarantee the XML was packaged and loaded into the test factory.
 
-## 5. Test cơ bản với fixture đã xác định
+## 5. Basic test with an explicit fixture
 
-Giả định schema được chuẩn bị từ migration phù hợp và fixture `db/test/orders-fixture.sql` có:
+Assume schema is prepared from appropriate migrations and fixture `db/test/orders-fixture.sql` contains:
 
 ```sql
 INSERT INTO purchase_order (id, tenant_id, order_code, state) VALUES
@@ -125,7 +125,7 @@ INSERT INTO purchase_order (id, tenant_id, order_code, state) VALUES
     (201, 20, 'B-201', 'PAID');
 ```
 
-Fixture phải đáp ứng các cột/constraint thật của migration dự án. Không thay schema bằng một bảng thiếu constraint chỉ để INSERT này chạy được.
+Fixtures must satisfy real columns and constraints from project migrations. Never replace the schema with an unconstrained table just to let this INSERT succeed.
 
 Test:
 
@@ -162,23 +162,23 @@ class OrderMapperTest {
 }
 ```
 
-Đây là một mảnh kiểm thử tích hợp cần test harness cung cấp database/schema đúng. Annotation không tự suy ra cấu trúc bảng từ `OrderRow`.
+This is an integration test piece requiring the test harness to supply the right database and schema. Annotations do not infer table structures from `OrderRow`.
 
-Đối chiếu nội dung và trường hợp không có kết quả, không chỉ assertion mapper khác null. Test “context khởi động được” chưa chứng minh SQL và mapping đúng.
+Verify field contents and empty/non-matching cases, not just that the mapper is non-null. A test proving only "context starts" does not prove SQL and mappings work.
 
-## 6. Xác định database thực tế của slice
+## 6. Verify which database the slice actually uses
 
-Test slice có cơ chế hỗ trợ test database. Việc datasource có được thay bằng database nhúng hay được giữ lại phụ thuộc annotation, cấu hình và phiên bản integration.
+The test slice includes test-database replacement support. Whether the datasource is swapped to an embedded database or kept as configured depends on annotations, properties, and integration version.
 
-Không dựa vào một mặc định chưa được kiểm tra. Xác nhận URL/vendor và cấu hình hiệu lực trong môi trường test, đồng thời không ghi credential vào log.
+Never rely on an unverified default. Confirm the effective URL/vendor in the test environment, while never logging credentials.
 
-Database nhúng có thể phù hợp khi query và kiểu dữ liệu được kiểm tra không phụ thuộc vendor. Nó không tự đại diện cho PostgreSQL, MySQL hoặc một database khác chỉ vì test SQL đơn giản đã xanh.
+An embedded database can fit when tested queries and types are vendor-neutral. It does not stand in for PostgreSQL, MySQL, or another engine just because simple SQL passed.
 
-Nếu ứng dụng dùng JSON, array, kiểu enum riêng, upsert, phân trang đặc thù hoặc transaction behavior quan trọng, dùng database đại diện thường là cần thiết để chứng minh đúng contract đó.
+If the application relies on JSON, arrays, custom enums, upserts, vendor-specific pagination, or important transaction behaviors, using a representative database is usually essential to prove that contract.
 
-## 7. Giữ datasource kiểm thử thật khi cần
+## 7. Keep the real test datasource when needed
 
-Với cách tổ chức API Spring Boot 3 trong ví dụ, có thể dùng:
+With the Spring Boot 3 API conventions shown here, you can write:
 
 ```java
 @MybatisTest
@@ -189,11 +189,11 @@ class OrderMapperDatabaseTest {
 }
 ```
 
-Các annotation cần import từ package phù hợp bộ phiên bản dự án; ví dụ Boot 3 dùng nhóm test auto-configuration JDBC và Spring Test tương ứng.
+Import annotations from packages matching your project's versions; for example, Boot 3 uses its corresponding JDBC test auto-configuration and Spring Test packages.
 
-`Replace.NONE` chỉ nói không thay datasource theo cơ chế đó. Nó không tự tạo database, cài driver hoặc chạy migration.
+`Replace.NONE` only tells Spring not to replace the datasource via that mechanism. It does not start a database, install drivers, or run migrations.
 
-Một profile riêng có thể nhận kết nối từ môi trường kiểm thử:
+A dedicated profile can read connection settings from the test environment:
 
 ```yaml
 spring:
@@ -206,42 +206,42 @@ mybatis:
   mapper-locations: classpath*:mapper/**/*.xml
 ```
 
-Không để cấu hình test âm thầm fallback tới một database có dữ liệu cần giữ khi biến môi trường chưa được cung cấp. Database/container tạm hoặc dịch vụ CI riêng đều cần được khởi tạo và cấp thông tin kết nối trước khi context sử dụng datasource.
+Never let test config silently fall back to a database holding data you must preserve when environment variables are unset. Ephemeral containers or dedicated CI database services must be initialized and wired before the context touches the datasource.
 
-Nếu dùng cơ chế cấp datasource từ container, chọn cách tích hợp mà phiên bản Boot/Testcontainers của dự án hỗ trợ và vẫn xác nhận rằng cơ chế thay test database không làm test chạy trên một vendor khác ngoài dự định.
+If sourcing the datasource from containers, pick the integration mechanism supported by your Boot/Testcontainers version and still verify that test-database replacement does not steer tests onto an unintended vendor.
 
-## 8. Migration phải sẵn sàng trước fixture và mapper
+## 8. Migrations must be ready before fixtures and mappers
 
-Vòng đời cần rõ:
+The lifecycle must be clear:
 
 ```text
-Database kiểm thử sẵn sàng
-  -> migration tạo schema phiên bản mong đợi
-  -> fixture được nạp
-  -> test gọi mapper
+Test database ready
+  -> migrations build expected schema version
+  -> fixture loads
+  -> test invokes mapper
 ```
 
-Một số bộ phiên bản slice hỗ trợ auto-configuration cho công cụ migration; cấu hình thực tế còn phụ thuộc dependency và property. Kiểm tra điều đó thay vì mặc định mọi migration của ứng dụng đều có mặt trong mọi slice.
+Some slice versions include auto-configuration for migration tools; actual execution still depends on dependencies and properties. Verify this rather than assuming all app migrations automatically appear in every slice.
 
-Nếu migration không thuộc cơ chế khởi tạo hiện tại, test harness cần điều phối nó có chủ đích. Tránh vừa auto-run vừa gọi thêm một runner không cần thiết.
+If migrations are outside the active bootstrap mechanism, the test harness must orchestrate them deliberately. Avoid both auto-running and invoking an extra redundant runner.
 
-Các lỗi “không có bảng” thường cần xem datasource/schema và mốc migration, không phải thêm các bean service vào slice.
+"Table does not exist" errors usually point to datasource/schema wiring or migration timing—not missing service beans in the slice.
 
-Fixture nên nằm trong test resources và có dữ liệu nhỏ, xác định. Nếu chạy song song, cô lập database/schema hoặc có chiến lược tránh reset cùng một trạng thái dùng chung.
+Fixtures belong in test resources with small, deterministic rows. Under parallel runs, isolate databases/schemas or use a strategy that avoids resetting shared state mid-run.
 
-## 9. Chỉ import những thành phần cần cho contract mapper
+## 9. Import only components needed for the mapper contract
 
-Nếu mapper phụ thuộc vào một TypeHandler hoặc plugin do ứng dụng cung cấp, có thể import cấu hình hẹp:
+If a mapper depends on an application `TypeHandler` or plugin, import a narrow configuration:
 
 ```java
 @MybatisTest
 @Import(OrderPersistenceTestConfiguration.class)
 class OrderMapperWithExtensionsTest {
-    // kiểm tra mapper và những extension cần thiết
+    // test mapper and required extensions
 }
 ```
 
-Ví dụ cấu hình test:
+Example test configuration:
 
 ```java
 @TestConfiguration(proxyBeanMethods = false)
@@ -258,13 +258,13 @@ class OrderPersistenceTestConfiguration {
 }
 ```
 
-Các class trong ví dụ là thành phần của ứng dụng cần được triển khai theo contract riêng. Bean chỉ có tác dụng khi quá trình xây factory thực sự sử dụng chúng theo cơ chế integration được cấu hình.
+Classes in the example are application components implemented per their own contracts. Beans take effect only when factory creation actually wires them according to the configured integration.
 
-Không khai báo một bản sao khác hành vi của tenant plugin chỉ để slice dễ khởi động, rồi dùng test đó làm bằng chứng plugin production đã đúng. Nếu phải thay một dependency ngoài phạm vi, ghi rõ phần contract nào được giữ và phần nào chưa được kiểm tra.
+Never define a fake tenant plugin with altered behavior just to help the slice boot, and then treat that test as proof the production plugin works. If an out-of-scope dependency must be substituted, document which part of the contract is preserved and which part remains untested.
 
-## 10. Xác nhận cấu hình cuối khi extension có ý nghĩa
+## 10. Inspect the final configuration when extensions matter
 
-Một kiểm tra cấu hình có thể đọc factory thật:
+A configuration check can inspect the real factory:
 
 ```java
 Configuration configuration =
@@ -273,155 +273,155 @@ Configuration configuration =
 List<Interceptor> interceptors = configuration.getInterceptors();
 ```
 
-Nếu thứ tự plugin quan trọng, đối chiếu danh sách và đường chạy thực tế, không chỉ xem một bean có tồn tại trong Spring context.
+If plugin ordering matters, verify the list and runtime execution path rather than checking only that a bean exists in the Spring context.
 
-Tương tự, TypeHandler có thể được nạp qua bean, package scanning hoặc khai báo mapping. Kiểm tra bằng một giá trị thật đi qua mapper để chứng minh handler được chọn ở vị trí mong muốn.
+Similarly, a `TypeHandler` can load via beans, package scanning, or explicit mapping attributes. Test with a real value flowing through the mapper to prove the handler is selected where expected.
 
-Test về cấu hình hỗ trợ chẩn đoán, nhưng không thay thế test dữ liệu. Một interceptor có trong danh sách chưa chứng minh nó chặn đúng signature hoặc giữ cache/SQL nhất quán.
+Configuration checks aid diagnostics, yet do not replace data tests. An interceptor appearing in the list does not prove it matches the right signature or keeps caches/SQL consistent.
 
-## 11. Mapper scanning và cấu hình gốc có thể ảnh hưởng slice
+## 11. Mapper scanning and root config can affect the slice
 
-`@MybatisTest` vẫn cần biết cấu hình ứng dụng hoặc test configuration hợp lệ theo cơ chế bootstrap của Spring Boot.
+`@MybatisTest` still requires discovering a valid application or test bootstrap configuration under Spring Boot's bootstrap rules.
 
-Những tình huống cần kiểm tra:
+Situations to check:
 
-| Tình huống | Hướng xử lý |
+| Situation | How to handle |
 |---|---|
-| Không tìm thấy cấu hình Boot | Xem vị trí package test và cấu hình bootstrap phù hợp |
-| Mapper không được đăng ký | Kiểm tra `@Mapper`, `@MapperScan`, package và factory mục tiêu |
-| Scan quá rộng | Thu hẹp package hoặc dùng cấu hình persistence có phạm vi rõ |
-| Cấu hình gốc kéo bean ngoài mục tiêu | Tách cấu hình theo trách nhiệm hoặc chọn phạm vi test khác |
-| Một bean import có nhiều dependency | Xem nó có thật sự cần cho contract mapper đang thử không |
+| Boot configuration not found | Check test package placement and bootstrap configuration |
+| Mapper not registered | Check `@Mapper`, `@MapperScan`, packages, and target factory |
+| Scanning too broad | Narrow scan packages or extract focused persistence config |
+| Root config pulls in unrelated beans | Separate config by responsibility or pick a different test scope |
+| Imported bean pulls deep dependencies | Check whether it is truly needed for the mapper contract under test |
 
-Nếu dùng `@MapperScan`, nhớ rằng chọn một package marker thường có nghĩa scan package liên quan, không tự chỉ đăng ký đúng một interface duy nhất.
+When using `@MapperScan`, remember that specifying a marker package scans the associated packages—it does not register only one interface by itself.
 
-Không sửa ứng dụng bằng cách gắn thêm scanning trùng nhiều nơi để làm một test hết lỗi. Cần có một đường đăng ký mapper giải thích được cả ở test lẫn runtime.
+Never patch the app by duplicating scan annotations across multiple places just to silence a test error. Maintain one mapper registration path explainable in both tests and runtime.
 
-## 12. Transaction mặc định thuận tiện nhưng có giới hạn
+## 12. Default transactions are convenient but have limits
 
-Các test dùng `@MybatisTest` thường được chạy trong transaction kiểm thử và rollback sau test theo cơ chế Spring Test được cấu hình. Điều này tiện cho nhiều test CRUD vì dữ liệu thay đổi không cần được giữ giữa các method.
+Tests annotated with `@MybatisTest` usually run inside a test-managed transaction that rolls back after each test under Spring Test defaults. That is convenient for CRUD tests because mutations do not leak across methods.
 
-Nhưng cần xác nhận propagation và annotation thực tế của lớp test. Những cấu hình thêm vào có thể thay đổi vòng đời đó.
+Still, verify actual propagation and annotations on the test class. Extra annotations can alter that lifecycle.
 
-Rollback sau test không tự chứng minh:
+Post-test rollback does not prove:
 
-- Commit của service đã diễn ra.
-- Lỗi deferred hoặc lỗi batch tại commit đã được bắt đúng.
-- Cache giữa các session giữ đúng dữ liệu sau commit.
-- Sequence/identity và các side effect ngoài transaction đã trở về giá trị cũ.
+- Service commits actually occurred.
+- Deferred constraints or commit-time batch failures were caught.
+- Cross-session caches retain accurate data after commit.
+- Sequences/identities and out-of-transaction side effects reverted.
 
-Một SELECT trong cùng transaction cũng có thể thấy dữ liệu chưa commit của chính nó. Không dùng nó như bằng chứng dữ liệu đã bền vững ngoài transaction.
+A SELECT inside the same transaction also sees its own uncommitted changes. Never treat it as proof that data persisted outside the transaction.
 
-## 13. Test commit hoặc service transaction cần phạm vi khác
+## 13. Commit or service-transaction tests need a different scope
 
-Nếu mục tiêu là service tự commit/rollback, transaction bao ngoài của test có thể làm service chỉ tham gia vào transaction chưa kết thúc.
+If the goal is testing service-owned commits or rollbacks, an outer test transaction can cause the service to merely join an unfinished transaction.
 
-Có thể tách một lớp kiểm tra không có transaction test bao ngoài, chẳng hạn điều khiển propagation test theo cách phù hợp, rồi gọi service qua bean proxy thật. Khi đó cần seed đã được chuẩn bị đúng và cleanup riêng trong database cô lập.
+Separate a test class without an outer test transaction—such as adjusting test propagation appropriately—and invoke the service through its real Spring proxy bean. Ensure seed data is prepared properly and cleanup targets an isolated database.
 
-Một lựa chọn minh họa trong Spring Test là:
+An illustrative Spring Test option:
 
 ```java
 @MybatisTest
 @Import(OrderImportService.class)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class OrderImportTransactionTest {
-    // gọi service qua bean Spring và kiểm tra sau khi lời gọi kết thúc
+    // invoke service via Spring bean and inspect after the call finishes
 }
 ```
 
-Cách này chỉ phù hợp nếu service và các dependency cần thiết đã được cung cấp, và transaction configuration thật sự là điều đang muốn kiểm tra. Nó không biến mọi service phức tạp thành một mapper slice thích hợp.
+This fits only when the service and its needed dependencies are supplied and transaction behavior is genuinely what is under test. It does not turn complex services into a good fit for a mapper slice.
 
-Khi transaction test bị tắt, gọi mapper trực tiếp có thể không còn được rollback tự động như test CRUD ban đầu. Đừng áp cấu hình đó rộng cho cả bộ test mà không thay chiến lược dữ liệu.
+Once test transactions are turned off, direct mapper calls may no longer roll back automatically like basic CRUD tests. Never apply that setting suite-wide without adapting the data strategy.
 
-`@Rollback(false)` cũng không tự đặt assertion vào sau mốc commit. Commit có thể diễn ra sau phần thân test, nên lỗi chỉ phát hiện ở đó cần một cách điều phối/quan sát riêng.
+`@Rollback(false)` also does not place assertions after commit by itself. Commit can occur after the test method body exits, so errors surfacing there require separate orchestration or observation.
 
-## 14. Batch, cursor và lazy loading cần kiểm tra đúng vòng đời
+## 14. Batches, cursors, and lazy loading need realistic lifecycles
 
 ### Batch
 
-Nếu ứng dụng dùng executor batch, test phải cấu hình template/session tương ứng. Lời gọi mapper có thể mới enqueue; cần flush hoặc kết thúc transaction tại mốc cần kiểm chứng.
+If the application uses a batch executor, tests must configure the matching template/session. Mapper calls may only enqueue; flush or complete the transaction at the milestone under verification.
 
-Không trộn executor type tùy tiện trong một transaction đã gắn session. Một mapper SIMPLE dùng làm bước kiểm chứng có thể xung đột với transaction batch thay vì giúp thấy dữ liệu đã commit.
+Do not mix executor types casually inside a transaction that already bound a session. A SIMPLE mapper used for verification can conflict with a batch transaction instead of showing committed data.
 
 ### Cursor
 
-Cursor cần session và tài nguyên còn hợp lệ trong lúc tiêu thụ. Một transaction test kéo dài có thể khiến code dùng cursor trông hợp lệ dù service production trả cursor sau khi session đã đóng.
+Cursors require an active session and valid resources throughout iteration. A long-lived test transaction can make cursor code appear valid even if production services return a cursor after closing the session.
 
-Cần có test theo đúng vòng đời mà ứng dụng dùng, không chỉ duyệt được cursor trong phạm vi test rộng hơn.
+Test using the exact lifecycle the application relies on, not merely iterating within a broader test scope.
 
 ### Lazy loading
 
-Việc test truy cập quan hệ khi transaction/session test vẫn mở chưa chứng minh quan hệ đó có thể được truy cập ở tầng serialization sau khi service đã kết thúc.
+Accessing relationships in a test while the test transaction/session stays open does not prove those relationships work at the serialization layer after a service returns.
 
-Những giới hạn này không phải lỗi của slice; chúng là lý do phải chọn ranh giới test theo hợp đồng thật.
+These limitations are not flaws in the slice; they are reasons to match test boundaries to real contracts.
 
-## 15. Nhiều datasource hoặc routing: đừng mặc định slice đã tái hiện đủ
+## 15. Multiple datasources or routing: do not assume the slice replicates enough
 
-MyBatis auto-configuration đơn giản thường dựa vào những điều kiện về datasource/candidate phù hợp. Khi ứng dụng có nhiều factory, template và transaction manager, cấu hình tùy biến mới là phần quyết định mapper dùng nguồn dữ liệu nào.
+Simple MyBatis auto-configuration usually relies on single-datasource/candidate conditions. Once an application has multiple factories, templates, and transaction managers, custom configuration decides which datasource each mapper hits.
 
-Cần xác nhận:
+Verify:
 
-- Mapper nào gắn với factory/template nào.
-- Database test của từng nguồn dữ liệu.
-- Migration/resources được nạp vào đúng nguồn.
-- Transaction manager nào áp dụng.
-- Routing context được thiết lập trước mốc lấy connection nào.
-- Plugin/TypeHandler có mặt ở từng factory nào.
+- Which mapper binds to which factory/template.
+- Test databases for each datasource.
+- Migrations/resources loaded onto the right datasource.
+- Which transaction manager applies.
+- When routing context is set relative to connection acquisition.
+- Which plugins/TypeHandlers exist on each factory.
 
-Một slice chỉ có một datasource mặc định có thể kiểm tra đúng SQL nhưng không chứng minh routing của ứng dụng.
+A slice with only one default datasource can verify SQL while failing to prove application routing.
 
-Nếu phải import nhiều cấu hình để tái hiện phần này, một integration test với cấu hình persistence đầy đủ hoặc `@SpringBootTest` có thể diễn đạt mục tiêu rõ hơn. Không gắn đồng thời `@MybatisTest` và `@SpringBootTest` lên cùng lớp như cách cộng hai phạm vi bootstrap.
+If you have to import many configurations to replicate wiring, a dedicated full-persistence integration test or `@SpringBootTest` may state the goal more clearly. Never stack `@MybatisTest` and `@SpringBootTest` together on the same class as if adding two bootstrap scopes.
 
-## 16. Khi nào dùng slice, khi nào mở rộng phạm vi?
+## 16. When to use the slice vs. widen scope
 
-| Mục tiêu | Phạm vi có thể phù hợp |
+| Goal | Suitable scope |
 |---|---|
-| XML, binding, resultMap của một nhóm mapper | `@MybatisTest` |
-| TypeHandler/plugin với cấu hình persistence nhỏ | Slice và import có chủ đích |
-| Service mỏng chỉ phối hợp mapper, dependency ít | Có thể import vào slice nếu contract được giữ rõ |
-| Nhiều datasource/routing/transaction tùy biến | Cấu hình tích hợp chuyên biệt hoặc phạm vi ứng dụng rộng hơn |
-| Xác thực HTTP tới database | Test toàn luồng phù hợp |
-| Logic Java thuần không cần SQL | Unit test không cần Spring context |
+| XML, binding, resultMaps of a mapper group | `@MybatisTest` |
+| TypeHandlers/plugins with small persistence config | Slice with targeted imports |
+| Thin service coordinating mappers with few dependencies | Can import into slice if contracts stay clear |
+| Multiple datasources/routing/custom transactions | Dedicated integration config or broader app scope |
+| HTTP authentication through database | Full-stack integration test |
+| Pure Java logic needing no SQL | Plain unit test without Spring context |
 
-Không cần dùng phạm vi rộng nhất cho mọi mapper. Ngược lại, đừng giữ slice bằng mọi giá nếu nó buộc phải thay bỏ chính cấu hình đang gây rủi ro.
+You do not need the widest scope for every mapper. Conversely, never cling to a slice if doing so forces replacing the exact configuration carrying the risk.
 
-Một bộ test có thể kết hợp nhiều mức: phần lớn mapper test chạy nhỏ, một số integration test chứng minh wiring/transaction của ứng dụng thật.
+A test suite can combine layers: keep most mapper tests small, and add targeted integration tests proving real application wiring and transactions.
 
-## 17. Giữ assertion và fixture có ý nghĩa
+## 17. Keep assertions and fixtures meaningful
 
-Một test mapper tốt nên đối chiếu những điểm thuộc contract:
+A solid mapper test verifies contract points:
 
-- Giá trị và kiểu kết quả, bao gồm null và tiền/thời gian khi liên quan.
-- Không có hàng và nhiều hàng.
-- Các nhánh SQL động quan trọng.
-- Tenant/phạm vi bản ghi nếu mapper thực thi chúng.
-- Tác động ghi và hàng ngoài phạm vi không bị thay đổi.
-- Constraint hoặc ngoại lệ dự kiến.
+- Result values and types, including nulls and monetary/temporal fields where relevant.
+- Zero-row and multi-row outcomes.
+- Important dynamic SQL branches.
+- Tenant/record scoping if enforced by the mapper.
+- Write impacts and out-of-scope rows remaining untouched.
+- Expected constraints or exceptions.
 
-Đừng chỉ assertion context hoặc mapper được inject. Với query cần sort, fixture có ít nhất hai hàng có khả năng phân biệt thứ tự và khóa phá hòa.
+Never assert only that the context started or the mapper was injected. For sorted queries, give fixtures at least two rows exercising ordering and tie-breakers.
 
-Không dùng dữ liệu dùng chung đã được sửa bởi test trước. Rollback thuận tiện nhưng vẫn cần hiểu seed nằm trong transaction nào và có test nào commit hoặc chạy bất đồng bộ không.
+Avoid shared data mutated by earlier tests. Rollback is handy, yet you still must know which transaction holds seeds and whether any tests commit or run asynchronously.
 
-## 18. Chẩn đoán những lỗi thường gặp
+## 18. Diagnosing common issues
 
-| Biểu hiện | Điều cần kiểm tra |
+| Symptom | What to inspect |
 |---|---|
-| Không tìm thấy `@MybatisTest` | Starter test, scope và bộ phiên bản |
-| Context thiếu service bean | Service không thuộc slice mặc định; cân nhắc import hoặc đổi phạm vi |
-| Mapper không inject được | Scanning, package và factory |
-| Invalid bound statement | XML/resources, namespace, statement ID và đăng ký mapper |
-| Test chạy database nhúng ngoài dự định | Cấu hình test database và datasource hiệu lực |
-| Thiếu bảng | Migration, schema hoặc datasource chưa đúng |
-| TypeHandler/plugin không chạy | Bean/config không được nạp hoặc factory không sử dụng nó |
-| Test xanh nhưng production lỗi cú pháp | Test dùng vendor hoặc nhánh SQL khác |
-| Không thấy lỗi batch/commit | Transaction test chưa kết thúc hoặc chưa flush đúng mốc |
-| Cursor test xanh nhưng runtime đóng sớm | Test giữ session/transaction lâu hơn hợp đồng thật |
-| Context lớn dần vì nhiều import | Xem lại mục tiêu và ranh giới test |
+| `@MybatisTest` not found | Test starter, test scope, and version alignment |
+| Missing service bean in context | Services lie outside default slice; consider import or wider scope |
+| Mapper fails to inject | Scanning, packages, and factories |
+| Invalid bound statement | XML/resources, namespace, statement ID, and mapper registration |
+| Tests hit unintended embedded DB | Test-database replacement settings and effective datasource |
+| Missing table | Migrations, schema, or wrong datasource |
+| TypeHandler/plugin never runs | Bean/config not loaded or not attached to active factory |
+| Tests pass yet production hits SQL error | Vendor mismatch or untested SQL branch |
+| Batch/commit errors never surface | Test transaction has not ended or flushed at right point |
+| Cursor test passes yet runtime closes early | Test holds session/transaction open longer than real contract |
+| Context bloats with many imports | Re-evaluate test goal and boundaries |
 
-Khi khoanh vùng, xác nhận lần lượt database, migration, mapper resources, factory configuration và mốc transaction. Thêm bean ngẫu nhiên thường chỉ làm context phức tạp hơn mà chưa giải thích được nguyên nhân.
+When troubleshooting, check in order: database, migrations, mapper resources, factory configuration, and transaction milestones. Randomly adding beans usually bloats the context without explaining the root cause.
 
-## 19. Nguyên tắc áp dụng
+## 19. Principles to apply
 
-Dùng `@MybatisTest` khi cần một phạm vi tích hợp tập trung vào mapper và những thành phần persistence liên quan. Chọn dependency tương thích, xác nhận database thực tế và nạp đúng migration, XML cùng các extension cần thiết.
+Use `@MybatisTest` when you need a focused integration scope for mappers and closely related persistence components. Pick compatible dependencies, verify the active database, and load the right migrations, XMLs, and extensions.
 
-Tận dụng rollback cho test CRUD nhưng tách các mục tiêu commit, batch, cursor và routing theo vòng đời thật. Một slice hữu ích khi nhỏ và đúng contract; khi cấu hình ứng dụng là phần cần chứng minh, mở rộng phạm vi kiểm thử một cách có chủ đích.
+Use rollback for routine CRUD checks, while separating commit, batch, cursor, and routing tests along real lifecycles. A slice is useful when small and faithful to the contract; when application wiring is what needs proving, widen test scope deliberately.

@@ -1,117 +1,117 @@
-# Đăng ký node, trạng thái condition và tài nguyên có thể cấp phát
+# Node Registration, Condition States, and Allocatable Resources
 
-## 1. Từ máy chủ đến Kubernetes Node
+## 1. From Server to Kubernetes Node
 
-Trong Kubernetes, **Node** là máy vật lý hoặc máy ảo cung cấp tài nguyên để chạy Pod. Control plane lưu đối tượng Node và dùng các thông tin về **trạng thái**, **nhãn**, **taint** và **tài nguyên có thể cấp phát** để quyết định workload có thể chạy ở đâu. Trên Node, **kubelet** phối hợp với container runtime và các thành phần liên quan để thực thi trạng thái mong muốn mà control plane giao.
+In Kubernetes, a **Node** is a physical or virtual machine that provides resources to run Pods. The control plane stores the Node object and uses information about its **status**, **labels**, **taints**, and **allocatable resources** to decide where workloads can run. On the Node, **kubelet** coordinates with the container runtime and related components to enforce the desired state assigned by the control plane.
 
-Một máy chủ mới được tạo không tự động trở thành Node có thể nhận Pod. Nó phải có đường kết nối, danh tính được tin cậy, kubelet hoạt động, runtime và mạng Pod sẵn sàng. Ngay cả khi đối tượng Node đã xuất hiện trong API Server, Node vẫn có thể `NotReady` hoặc không được phép schedule.
+A newly created server does not automatically become a Node capable of accepting Pods. It must have a network path, a trusted identity, an active kubelet, and a ready runtime and Pod network. Even after the Node object appears in the API Server, the Node may still be `NotReady` or not permitted for scheduling.
 
-Đây là nền tảng của chương **Vận hành node**: hiểu cách Node gia nhập cluster, cách xác định Node có khỏe và schedulable hay không, và cách phân biệt **capacity**, **allocatable**, **resource requests** với **usage**. Những khái niệm này giúp triển khai, cập nhật, giám sát, xử lý sự cố Pod/Deployment và vận hành cluster an toàn theo nguyên tắc *desired state*.
+This is the foundation of the **Node Operations** chapter: understanding how a Node joins a cluster, how to determine whether a Node is healthy and schedulable, and how to distinguish **capacity**, **allocatable**, and **resource requests** from **usage**. These concepts support deploying, updating, monitoring, troubleshooting Pod/Deployment issues, and operating clusters safely according to the *desired state* principle.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Giải thích chuỗi đăng ký Node, TLS bootstrap, Node object, kubelet heartbeat và Node Lease.
-- Đọc đúng các condition `Ready`, `MemoryPressure`, `DiskPressure`, `PIDPressure` và `NetworkUnavailable`.
-- Phân biệt `Ready`, `SchedulingDisabled`, `spec.unschedulable`, taints và tolerations.
-- Tính ví dụ `allocatable` và giải thích vì sao scheduler báo `Insufficient cpu` dù CPU thực dùng còn thấp.
-- Dùng các lệnh `kubectl` chỉ đọc để kiểm tra Node, Pod, Events và nguyên nhân không thể schedule.
-- Lựa chọn bước xử lý phù hợp khi Node không đăng ký, `NotReady`, chịu áp lực tài nguyên hoặc được cordon.
+- Explain the Node registration sequence, TLS bootstrap, Node object, kubelet heartbeat, and Node Lease.
+- Correctly read the `Ready`, `MemoryPressure`, `DiskPressure`, `PIDPressure`, and `NetworkUnavailable` conditions.
+- Distinguish `Ready`, `SchedulingDisabled`, `spec.unschedulable`, taints, and tolerations.
+- Calculate an `allocatable` example and explain why the scheduler reports `Insufficient cpu` even when actual CPU usage is low.
+- Use read-only `kubectl` commands to inspect Nodes, Pods, Events, and reasons why scheduling fails.
+- Choose appropriate remediation steps when a Node fails to register, is `NotReady`, is under resource pressure, or is cordoned.
 
-## 2. Node nằm ở đâu trong kiến trúc Kubernetes?
+## 2. Where Does a Node Fit in Kubernetes Architecture?
 
 ```mermaid
 flowchart TD
-    OP["Người vận hành / automation<br/>kubeadm, cloud, provisioning"] --> HOST["Máy chủ / VM"]
+    OP["Operator / automation<br/>kubeadm, cloud, provisioning"] --> HOST["Server / VM"]
     HOST --> KL["kubelet"]
-    HOST --> CR["Container runtime<br/>containerd / CRI tương thích"]
-    KL -->|"API: đăng ký Node,<br/>cập nhật Node status và Lease"| API["Kubernetes API Server"]
-    API --> ETCD["etcd / lưu trạng thái API"]
-    API --> NC["Node controller<br/>giám sát heartbeat, lifecycle"]
-    API --> SCH["kube-scheduler<br/>lọc và chấm điểm Node"]
-    SCH -->|"Binding Pod → Node"| API
-    API -->|"Pod đã được gán"| KL
+    HOST --> CR["Container runtime<br/>containerd / CRI-compatible"]
+    KL -->|"API: register Node,<br/>update Node status and Lease"| API["Kubernetes API Server"]
+    API --> ETCD["etcd / store API state"]
+    API --> NC["Node controller<br/>monitor heartbeat, lifecycle"]
+    API --> SCH["kube-scheduler<br/>filter and score Nodes"]
+    SCH -->|"Bind Pod → Node"| API
+    API -->|"Assigned Pod"| KL
     KL -->|"CRI"| CR
-    CR --> POD["Container của Pod"]
+    CR --> POD["Pod containers"]
 ```
 
-Các vai trò cần phân biệt:
+Roles to distinguish:
 
-| Thành phần | Trách nhiệm liên quan Node |
+| Component | Node-related responsibility |
 | --- | --- |
-| **kubelet** | Đăng ký/cập nhật Node, báo cáo tình trạng, đồng bộ Pod được gán vào Node |
-| **Container runtime** | Tạo và chạy container qua CRI theo yêu cầu kubelet |
-| **API Server** | Cung cấp giao diện lưu và truy vấn đối tượng Node, Pod, Lease, Event |
-| **Node controller** | Theo dõi khả năng liên lạc, xử lý Node không phản hồi và các tác động theo vòng đời |
-| **kube-scheduler** | Chọn Node phù hợp cho Pod chưa được gán dựa trên điều kiện và ràng buộc |
-| **Cloud controller / node provisioning** | Tùy môi trường, quản lý vòng đời máy, địa chỉ, thông tin cloud provider và khởi tạo Node |
+| **kubelet** | Registers/updates the Node, reports health status, and synchronizes Pods assigned to the Node |
+| **Container runtime** | Creates and runs containers via CRI as requested by kubelet |
+| **API Server** | Provides the interface to store and query Node, Pod, Lease, and Event objects |
+| **Node controller** | Monitors reachability, handles unresponsive Nodes, and manages lifecycle actions |
+| **kube-scheduler** | Selects a suitable Node for unassigned Pods based on conditions and constraints |
+| **Cloud controller / node provisioning** | Environment-dependent; manages machine lifecycle, addresses, cloud provider info, and Node initialization |
 
-Đường kết nối kubelet → API Server là đường điều khiển quan trọng. Kubelet không cần liên hệ trực tiếp với scheduler để xin từng Pod; scheduler ghi quyết định gán Pod thông qua Kubernetes API.
+The kubelet → API Server connection is a critical control path. Kubelet does not need to contact the scheduler directly to request each Pod; the scheduler records Pod binding decisions through the Kubernetes API.
 
-Một Node có thể được tạo thủ công qua Node object, nhưng mô hình thông thường là **kubelet tự đăng ký** khi được cấu hình và xác thực hợp lệ. Cơ chế cấp máy và gia nhập cluster khác nhau giữa kubeadm, managed Kubernetes, autoscaler và nền tảng on-premises; không giả định lệnh `kubeadm join` áp dụng được ở mọi nơi.
+A Node can be created manually as a Node object, but the standard model is **kubelet self-registration** when properly configured and authenticated. Machine provisioning and cluster joining mechanisms differ across kubeadm, managed Kubernetes, autoscalers, and on-premises platforms; do not assume `kubeadm join` applies everywhere.
 
-## 3. Chuỗi đăng ký Node và điều kiện tiên quyết
+## 3. Node Registration Sequence and Prerequisites
 
-### 3.1. Từ host mới đến Node `Ready`
+### 3.1. From a New Host to a `Ready` Node
 
 ```mermaid
 flowchart TD
-    A["Host mới được cấp phát"] --> B["Hệ điều hành, CRI,<br/>kubelet, mạng, thời gian"]
-    B --> C["Kubelet có cấu hình kết nối<br/>API Server và danh tính"]
-    C --> D["Xác thực / TLS bootstrap<br/>nếu dùng"]
-    D --> E["Kubelet tạo hoặc cập nhật<br/>Node object"]
+    A["New host provisioned"] --> B["OS, CRI,<br/>kubelet, network, time"]
+    B --> C["Kubelet configured with<br/>API Server endpoint and identity"]
+    C --> D["Authentication / TLS bootstrap<br/>if used"]
+    D --> E["Kubelet creates or updates<br/>Node object"]
     E --> F["Node status + Lease heartbeat"]
-    F --> G{"Runtime và mạng Pod<br/>đã sẵn sàng?"}
-    G -->|Không| H["Node đăng ký nhưng NotReady"]
-    G -->|Có| I["Ready=True"]
+    F --> G{"Runtime and Pod network<br/>ready?"}
+    G -->|No| H["Node registered but NotReady"]
+    G -->|Yes| I["Ready=True"]
     I --> J{"Unschedulable/taint/<br/>resource constraints?"}
-    J -->|Có| K["Chưa chắc nhận Pod mới"]
-    J -->|Không| L["Có thể là ứng viên scheduling"]
+    J -->|Yes| K["May not accept new Pods"]
+    J -->|No| L["Eligible as scheduling candidate"]
 ```
 
-**Các điều kiện tiên quyết phổ biến:**
+**Common prerequisites:**
 
-1. Host có CPU/RAM, thiết bị và hệ điều hành tương thích yêu cầu của cluster; container runtime hỗ trợ **Container Runtime Interface (CRI)** và phù hợp cấu hình cgroup.
-2. Kubelet có địa chỉ API Server và trust bundle/CA đúng; đường mạng từ Node đến API Server thông suốt.
-3. Kubelet có danh tính được cấp quyền tương ứng. Với kubeadm, thường có bước bootstrap certificate và kubeconfig; các nền tảng khác có thể dùng cơ chế provisioning riêng.
-4. Node có tên định danh nhất quán, hostname/DNS thích hợp, thời gian đồng bộ, và khi cần có nhãn/taint hợp lý.
-5. Hệ thống mạng Pod (CNI), runtime và các phụ thuộc của kubelet đủ sẵn sàng để Node chuyển sang `Ready`.
+1. The host has CPU/RAM, devices, and an OS compatible with cluster requirements; the container runtime supports the **Container Runtime Interface (CRI)** and matches the cgroup configuration.
+2. Kubelet has the API Server address and the correct trust bundle/CA; the network path from the Node to the API Server is open.
+3. Kubelet has an identity granted appropriate permissions. With kubeadm, there is typically a bootstrap certificate and kubeconfig step; other platforms may use their own provisioning mechanisms.
+4. The Node has a consistent identifier name, appropriate hostname/DNS, synchronized time, and when needed, appropriate labels/taints.
+5. The Pod network (CNI), runtime, and kubelet dependencies are sufficiently ready for the Node to transition to `Ready`.
 
-**Đăng ký thành công không đồng nghĩa `Ready=True`.** API Server có thể đã lưu Node trong khi CNI chưa khởi tạo, runtime chưa đáp ứng hoặc kubelet đang báo lỗi.
+**Successful registration does not mean `Ready=True`.** The API Server may already have stored the Node while CNI is not yet initialized, the runtime is unresponsive, or kubelet is reporting errors.
 
-### 3.2. Xác thực kubelet và TLS bootstrap
+### 3.2. Kubelet Authentication and TLS Bootstrap
 
-Trong một cụm kubeadm, kubelet mới thường dùng credential bootstrap giới hạn để yêu cầu chứng chỉ client qua **CertificateSigningRequest (CSR)**. Theo chính sách cluster, CSR hợp lệ được phê duyệt và ký; kubelet sau đó dùng chứng chỉ để giao tiếp với API Server. Kubelet có thể tiếp tục xoay vòng chứng chỉ client nếu được cấu hình và cấp quyền.
+In a kubeadm cluster, a new kubelet typically uses a limited bootstrap credential to request a client certificate via a **CertificateSigningRequest (CSR)**. According to cluster policy, a valid CSR is approved and signed; kubelet then uses that certificate to communicate with the API Server. Kubelet can continue rotating its client certificate if configured and authorized.
 
-Ví dụ hình thức lệnh tham gia cluster được cung cấp bởi control plane:
+Illustrative form of the cluster join command provided by the control plane:
 
 ```bash
-# Minh họa cú pháp; chỉ chạy trên host được cấp phép
-# với endpoint, token và CA hash do quản trị cluster cung cấp.
+# Syntax illustration; run only on an authorized host
+# with the endpoint, token, and CA hash provided by cluster administration.
 sudo kubeadm join <control-plane-host>:6443 \
   --token <bootstrap-token> \
   --discovery-token-ca-cert-hash sha256:<ca-public-key-hash>
 ```
 
-Các chỗ giữ chỗ trong lệnh không phải giá trị sử dụng trực tiếp. Bootstrap token là credential có giới hạn quyền/thời hạn và phải được quản lý như secret. Hash của CA giúp quá trình discovery xác thực đúng trust anchor; không được bỏ kiểm tra CA hoặc phê duyệt CSR không rõ nguồn để "cho Node lên nhanh".
+Placeholders in the command are not literal values to use directly. A bootstrap token is a credential with limited scope/lifetime and must be managed as a secret. The CA hash lets discovery verify the correct trust anchor; never skip CA verification or approve an unverified CSR just to "bring a Node up quickly."
 
-**Lưu ý bảo mật:** Kubernetes có cơ chế **Node authorizer** và **NodeRestriction admission plugin** để giới hạn quyền của danh tính kubelet đối với những đối tượng và trường cho phép. Quyền cụ thể còn tùy cấu hình của cluster. Tên Node gắn với danh tính kubelet cần nhất quán; tạo trùng tên với Node khác có thể gây nhầm lẫn quyền truy cập và vòng đời đối tượng.
+**Security note:** Kubernetes uses the **Node authorizer** and the **NodeRestriction admission plugin** to restrict a kubelet identity's permissions to allowed objects and fields. Exact permissions also depend on cluster configuration. The Node name tied to the kubelet identity must be consistent; reusing another Node's name can cause access-permission and object-lifecycle confusion.
 
-### 3.3. Những dấu mốc cần phân biệt
+### 3.3. Milestones to Distinguish
 
-| Mốc | Bằng chứng tiêu biểu | Không suy ra được |
+| Milestone | Typical evidence | Cannot be inferred |
 | --- | --- | --- |
-| Host đã cấp phát | Máy/VM tồn tại trong provider | Kubelet đã xác thực Kubernetes |
-| Kubelet đã kết nối | Kubelet log, CSR, API access | Node đã có mạng Pod hoạt động |
-| Node object đã tạo | `kubectl get nodes` có tên Node | Node hiện đang Ready |
-| Node có Lease heartbeat | Lease đang được renew | Tất cả ứng dụng/volume đều khỏe |
-| `Ready=True` | Node condition báo sẵn sàng | Chắc chắn mọi Pod mới đều schedule được |
-| Pod được gán Node | Pod `spec.nodeName` | Container đã khởi động và phục vụ request |
+| Host provisioned | Machine/VM exists in provider | Kubelet has authenticated with Kubernetes |
+| Kubelet connected | Kubelet logs, CSR, API access | Node has a working Pod network |
+| Node object created | `kubectl get nodes` lists Node name | Node is currently Ready |
+| Node has Lease heartbeat | Lease is being renewed | All applications/volumes are healthy |
+| `Ready=True` | Node condition reports ready | Every new Pod can definitely be scheduled |
+| Pod assigned to Node | Pod `spec.nodeName` | Container has started and is serving requests |
 
-Đừng dùng một tín hiệu để thay thế toàn bộ chuỗi. Đặc biệt, máy ảo "đang chạy" từ dashboard cloud không chứng minh Node đã đăng ký với API Server.
+Do not use a single signal to substitute for the entire chain. In particular, a VM showing "running" in a cloud dashboard does not prove the Node has registered with the API Server.
 
-## 4. Kiểm tra Node object sau đăng ký
+## 4. Inspecting the Node Object After Registration
 
-### 4.1. Lệnh quan sát cơ bản
+### 4.1. Basic Observation Commands
 
 ```bash
 kubectl config current-context
@@ -120,18 +120,18 @@ kubectl get node worker-1 -o yaml
 kubectl describe node worker-1
 ```
 
-Trong đầu ra cần tìm:
+In the output, look for:
 
-- **`metadata.name`, `metadata.uid`, `creationTimestamp`:** danh tính và vòng đời đối tượng Node.
-- **`metadata.labels`:** kiến trúc, hệ điều hành, zone, node pool và nhãn do hệ thống/đơn vị vận hành gán.
-- **`spec.taints`, `spec.unschedulable`, `spec.providerID`:** ràng buộc scheduling, trạng thái cordon và định danh cloud provider nếu có.
-- **`status.addresses`, `status.nodeInfo`:** địa chỉ Node, kubelet version, OS/image, container runtime version.
-- **`status.conditions`:** health/pressure được kubelet và controller báo cáo.
-- **`status.capacity`, `status.allocatable`:** tổng tài nguyên được công bố và phần có thể cấp phát cho Pod.
+- **`metadata.name`, `metadata.uid`, `creationTimestamp`:** Node object identity and lifecycle.
+- **`metadata.labels`:** architecture, OS, zone, node pool, and system/operator-assigned labels.
+- **`spec.taints`, `spec.unschedulable`, `spec.providerID`:** scheduling constraints, cordon state, and cloud provider identifier if present.
+- **`status.addresses`, `status.nodeInfo`:** Node addresses, kubelet version, OS/image, container runtime version.
+- **`status.conditions`:** health/pressure reported by kubelet and controllers.
+- **`status.capacity`, `status.allocatable`:** total advertised resources and the portion allocatable to Pods.
 
-`kubectl get nodes -o wide` là góc nhìn tổng quan. `kubectl describe node` cung cấp thêm Conditions, Taints, Allocated resources, danh sách Pod đang chạy và Events khi có.
+`kubectl get nodes -o wide` gives an overview. `kubectl describe node` also shows Conditions, Taints, Allocated resources, the list of running Pods, and Events when present.
 
-Ví dụ đầu ra minh họa:
+Illustrative example output:
 
 ```text
 NAME       STATUS   ROLES    AGE   VERSION    INTERNAL-IP
@@ -140,53 +140,53 @@ worker-2   NotReady <none>   2h    v1.xx.y    10.10.4.22
 worker-3   Ready    <none>   18d   v1.xx.y    10.10.4.23
 ```
 
-`v1.xx.y` chỉ là ký hiệu phiên bản minh họa. Tùy phiên bản `kubectl`, trường `STATUS` cũng có thể hiển thị thêm `SchedulingDisabled` khi Node bị cordon.
+`v1.xx.y` is only an illustrative version placeholder. Depending on the `kubectl` version, the `STATUS` column may also show `SchedulingDisabled` when a Node is cordoned.
 
-### 4.2. Đọc Node Lease và heartbeat
+### 4.2. Reading Node Lease and Heartbeat
 
-Kubelet thường cập nhật **Lease** trong namespace `kube-node-lease` để gửi heartbeat nhẹ hơn so với cập nhật toàn bộ Node status:
+Kubelet typically updates a **Lease** in the `kube-node-lease` namespace to send a lighter-weight heartbeat than updating the full Node status:
 
 ```bash
 kubectl -n kube-node-lease get leases
 kubectl -n kube-node-lease get lease worker-1 -o yaml
 ```
 
-Lease thường có tên tương ứng Node và các trường như `spec.holderIdentity`, `spec.renewTime`. Các khoảng heartbeat/timeout thực tế phụ thuộc cấu hình kubelet và node controller, không nên suy khoảng thời gian cố định từ một hệ thống khác.
+A Lease usually has the same name as the Node and fields such as `spec.holderIdentity` and `spec.renewTime`. Actual heartbeat/timeout intervals depend on kubelet and node controller configuration; do not assume fixed intervals from a different system.
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| `Lease.spec.renewTime` mới | Kubelet hoặc actor tương ứng vẫn có khả năng làm mới heartbeat ở thời điểm đó |
-| Lease cũ lâu | Có thể mất đường mạng tới API Server, kubelet dừng/hung hoặc API bị quá tải |
-| Node `Ready=False` | Kubelet/controller đã báo Node không đủ điều kiện Ready |
-| Node `Ready=Unknown` | Control plane không xác định trạng thái hiện tại, thường vì mất heartbeat |
+| Recent `Lease.spec.renewTime` | Kubelet or the corresponding actor was still able to renew the heartbeat at that time |
+| Stale Lease | Possible network loss to API Server, kubelet stopped/hung, or overloaded API |
+| Node `Ready=False` | Kubelet/controller reported the Node does not meet Ready criteria |
+| Node `Ready=Unknown` | Control plane cannot determine current status, usually due to missed heartbeats |
 
-Lease và Condition phải được đối chiếu; một Lease đang renew không tự đảm bảo kubelet đã đồng bộ Pod thành công. Nếu đồng hồ giữa máy bị lệch, việc đọc timestamp cũng có thể gây nhầm lẫn.
+Lease and Condition must be cross-checked; a renewing Lease alone does not guarantee kubelet is successfully syncing Pods. If clocks across machines are skewed, reading timestamps can also be misleading.
 
-### 4.3. Node object và máy chủ có thể có vòng đời khác nhau
+### 4.3. Node Objects and Underlying Machines Can Have Different Lifecycles
 
-Một máy được thay thế nhưng sử dụng lại tên `worker-1` có thể tạo ra Node object/UID mới hoặc khiến quá trình đăng ký đụng trạng thái cũ. Khi phân tích sự cố lịch sử, lưu **Node name, Node UID, provider ID, thời gian tạo và Pod UID**, thay vì chỉ đọc tên hiện tại.
+A replaced machine that reuses the name `worker-1` can create a new Node object/UID or cause registration to collide with old state. When analyzing historical incidents, record the **Node name, Node UID, provider ID, creation timestamp, and Pod UID**, rather than reading only the current name.
 
-Trong cluster do nhà cung cấp quản lý, Node có thể bị tự động thay thế do nâng cấp, autoscaling hoặc chính sách node pool. Người vận hành nên xem log và lịch sử provisioning/upgrade của nền tảng tương ứng, đồng thời tránh tự tạo Node object hoặc đổi kubelet identity ngoài quy trình được hỗ trợ.
+In provider-managed clusters, Nodes may be automatically replaced by upgrades, autoscaling, or node pool policies. Operators should inspect platform logs and provisioning/upgrade history, and avoid manually creating Node objects or changing kubelet identities outside supported workflows.
 
-## 5. Hiểu các Node condition
+## 5. Understanding Node Conditions
 
-Condition là tập trạng thái được phản ánh trong `status.conditions` của Node. Mỗi condition thường có `type`, `status` (`True`, `False` hoặc `Unknown`), `reason`, `message`, `lastHeartbeatTime` và `lastTransitionTime`.
+Conditions are status entries reflected in a Node's `status.conditions`. Each condition typically has `type`, `status` (`True`, `False`, or `Unknown`), `reason`, `message`, `lastHeartbeatTime`, and `lastTransitionTime`.
 
-### 5.1. Bảng diễn giải condition
+### 5.1. Condition Interpretation Table
 
-| Condition | `True` thường có nghĩa | Trạng thái bình thường cần kỳ vọng |
+| Condition | `True` typically means | Normal expected state |
 | --- | --- | --- |
-| **`Ready`** | Node có thể tiếp nhận và vận hành Pod theo đánh giá của kubelet | `True` |
-| **`MemoryPressure`** | Node đang chịu áp lực bộ nhớ theo tín hiệu kubelet | `False` |
-| **`DiskPressure`** | Node đang chịu áp lực dung lượng/inode của filesystem được kubelet giám sát | `False` |
-| **`PIDPressure`** | Node chịu áp lực số lượng process ID | `False` |
-| **`NetworkUnavailable`** | Mạng Node chưa được cấu hình hoặc báo không khả dụng | `False` nếu condition được hệ thống cung cấp |
+| **`Ready`** | Node can accept and run Pods as evaluated by kubelet | `True` |
+| **`MemoryPressure`** | Node is experiencing memory pressure based on kubelet signals | `False` |
+| **`DiskPressure`** | Node is experiencing space/inode pressure on kubelet-monitored filesystems | `False` |
+| **`PIDPressure`** | Node is under pressure on the number of process IDs | `False` |
+| **`NetworkUnavailable`** | Node networking is not configured or reported unavailable | `False` if the condition is provided by the system |
 
-Không phải mọi cluster đều có `NetworkUnavailable` hoặc mọi condition đều xuất hiện theo cùng cách; component/cloud/CNI có thể quyết định việc báo condition đó.
+Not every cluster reports `NetworkUnavailable`, nor do all conditions appear the same way; components/cloud providers/CNI determine whether those conditions are reported.
 
-**Điểm dễ nhầm:** `Ready=True` là tốt, trong khi `MemoryPressure=True` hoặc `DiskPressure=True` là cảnh báo. Không thể dùng quy tắc "mọi condition phải True" để kiểm tra sức khỏe Node.
+**Common pitfall:** `Ready=True` is healthy, whereas `MemoryPressure=True` or `DiskPressure=True` is a warning. You cannot check Node health using a rule that "all conditions must be True."
 
-### 5.2. Đọc condition và timestamp
+### 5.2. Reading Conditions and Timestamps
 
 ```bash
 kubectl get node worker-1 -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\t"}{.lastTransitionTime}{"\n"}{end}'
@@ -194,19 +194,19 @@ kubectl get node worker-1 -o jsonpath='{range .status.conditions[*]}{.type}{"\t"
 kubectl describe node worker-1
 ```
 
-`lastTransitionTime` cho biết lần gần nhất condition đổi trạng thái; nó không phải lúc gần nhất kubelet gửi heartbeat. `lastHeartbeatTime` mô tả thời điểm báo condition, nhưng ở nhiều môi trường heartbeat tần suất cao đi qua Lease; vì vậy không nên kết luận Node mất kết nối chỉ vì `lastHeartbeatTime` trông cũ khi Lease đang được renew.
+`lastTransitionTime` shows when the condition last changed state; it is not when kubelet last sent a heartbeat. `lastHeartbeatTime` describes when the condition was reported, but in many environments frequent heartbeats go through Leases; therefore do not conclude a Node is disconnected solely because `lastHeartbeatTime` looks old while the Lease is still being renewed.
 
-### 5.3. `Ready=False` và `Ready=Unknown` khác nhau
+### 5.3. Difference Between `Ready=False` and `Ready=Unknown`
 
-Ví dụ:
+For example:
 
-- **`Ready=False`:** kubelet vẫn có thể liên hệ API Server và báo container runtime hoặc network plugin chưa sẵn sàng.
-- **`Ready=Unknown`:** node controller không nhận đủ tín hiệu cập nhật để xác định trạng thái, có thể do kubelet ngừng, Node mất mạng, API connection lỗi hoặc host không còn hoạt động.
+- **`Ready=False`:** kubelet can still reach the API Server and reports that the container runtime or network plugin is not ready.
+- **`Ready=Unknown`:** the node controller is not receiving enough status updates to determine the state, which may be because kubelet stopped, the Node lost network, the API connection failed, or the host is no longer running.
 
-Giải pháp khác nhau. Với `False`, ưu tiên reason/message trong Node condition, kubelet log, CRI/CNI. Với `Unknown`, phải kiểm tra đường liên lạc, Lease, trạng thái host và control plane trước khi chẩn đoán sâu vào container.
+The troubleshooting paths differ. With `False`, prioritize the reason/message in the Node condition, kubelet logs, and CRI/CNI. With `Unknown`, check the communication path, Lease, host state, and control plane before diving deep into containers.
 
 ```text
-Ví dụ minh họa:
+Illustrative example:
 Ready=False   reason=KubeletNotReady
                message=container runtime network not ready ...
 
@@ -214,39 +214,39 @@ Ready=Unknown reason=NodeStatusUnknown
                message=Kubelet stopped posting node status ...
 ```
 
-Thông điệp cụ thể thay đổi theo phiên bản và tình huống; không dùng string matching duy nhất để định nghĩa lỗi.
+Exact messages vary by version and scenario; do not rely solely on string matching to classify failures.
 
-### 5.4. Áp lực tài nguyên ở cấp Node
+### 5.4. Node-Level Resource Pressure
 
-Khi kubelet nhận thấy áp lực tài nguyên, nó có thể báo các condition tương ứng và thực hiện cơ chế eviction nhằm giải phóng tài nguyên:
+When kubelet detects resource pressure, it can report the corresponding condition and trigger eviction mechanisms to reclaim resources:
 
-- **`MemoryPressure`:** khả dụng bộ nhớ thấp; kubelet có thể thu hồi tài nguyên hoặc evict Pod theo policy.
-- **`DiskPressure`:** filesystem chứa image, container writable layer, logs hoặc ephemeral data thiếu block/inode; không mặc định là PVC đã đầy.
-- **`PIDPressure`:** lượng PID đang dùng tiến gần giới hạn, khiến việc tạo process/container có thể thất bại.
+- **`MemoryPressure`:** low available memory; kubelet can reclaim resources or evict Pods according to policy.
+- **`DiskPressure`:** the filesystem holding images, container writable layers, logs, or ephemeral data is low on blocks/inodes; this does not automatically mean a PVC is full.
+- **`PIDPressure`:** active PIDs are approaching the limit, which can cause process/container creation to fail.
 
-Condition mô tả áp lực Node, không luôn chỉ ra Pod gây ra áp lực. Cần đối chiếu usage, resource requests/limits, Event và workload thực tế.
+A condition describes Node-level pressure and does not always identify which Pod caused it. You must correlate usage, resource requests/limits, Events, and actual workloads.
 
-## 6. `Ready`, `SchedulingDisabled`, taint và toleration
+## 6. `Ready`, `SchedulingDisabled`, Taints, and Tolerations
 
-Khi chạy:
+When running:
 
 ```bash
 kubectl get nodes
 ```
 
-Bạn có thể thấy Node `Ready,SchedulingDisabled`. Đây **không phải** một condition `Ready` mới. `SchedulingDisabled` thể hiện Node được đặt `spec.unschedulable: true`, thường do lệnh `kubectl cordon` hoặc quy trình bảo trì.
+You may see a Node as `Ready,SchedulingDisabled`. This is **not** a new `Ready` condition. `SchedulingDisabled` indicates the Node has `spec.unschedulable: true`, usually set by `kubectl cordon` or a maintenance workflow.
 
-| Trường hợp | Node `Ready` | Có được scheduler chọn cho Pod mới? |
+| Scenario | Node `Ready` | Eligible for scheduler to pick for a new Pod? |
 | --- | --- | --- |
-| Healthy, không cordon, đủ tài nguyên/ràng buộc | `True` | Có thể |
-| Đã cordon | Có thể vẫn `True` | Pod thông thường không được schedule mới lên Node |
-| `NotReady` | `False`/`Unknown` | Pod thông thường không được schedule lên |
-| Có taint `NoSchedule` mà Pod không toleration | Có thể `True` | Không |
-| `Ready=True` nhưng thiếu CPU/RAM allocatable | `True` | Không với Pod yêu cầu quá tài nguyên còn lại |
+| Healthy, not cordoned, sufficient resources/constraints | `True` | Possible |
+| Cordoned | May still be `True` | Regular Pods are not newly scheduled onto the Node |
+| `NotReady` | `False`/`Unknown` | Regular Pods are not scheduled onto it |
+| Has `NoSchedule` taint that Pod does not tolerate | May be `True` | No |
+| `Ready=True` but insufficient allocatable CPU/RAM | `True` | No for Pods requesting more than remaining resources |
 
-### 6.1. Taint và toleration
+### 6.1. Taints and Tolerations
 
-Node có thể mang taint:
+A Node can carry taints:
 
 ```text
 node.kubernetes.io/not-ready:NoSchedule
@@ -256,98 +256,98 @@ node.kubernetes.io/disk-pressure:NoSchedule
 node.kubernetes.io/pid-pressure:NoSchedule
 ```
 
-Đây là những **ví dụ về taint theo condition**. Control plane có thể thêm hoặc gỡ taint tùy trạng thái, và `NoExecute` có thể được dùng để xử lý Pod đang chạy khi Node `NotReady` hoặc unreachable. Cụ thể taint hiện hữu cần kiểm tra trực tiếp:
+These are **examples of condition-based taints**. The control plane can add or remove taints based on state, and `NoExecute` can be used to handle running Pods when a Node becomes `NotReady` or unreachable. Inspect the actual existing taints directly:
 
 ```bash
 kubectl get node worker-1 -o jsonpath='{.spec.taints}{"\n"}'
 kubectl describe node worker-1
 ```
 
-Taint quy định tác dụng của Node đối với Pod; **toleration** cho phép Pod chịu một taint tương ứng nhưng **không đảm bảo được schedule** nếu còn thiếu tài nguyên, sai affinity, PVC không phù hợp hoặc Pod không thỏa điều kiện khác.
+A taint defines the Node's effect on Pods; a **toleration** allows a Pod to tolerate a matching taint, but **does not guarantee scheduling** if resources are insufficient, affinity does not match, PVCs are incompatible, or other Pod conditions fail.
 
-Với `not-ready` và `unreachable` có effect `NoExecute`, Kubernetes thường tự thêm toleration thời hạn **300 giây** vào Pod không khai báo toleration tương ứng. Đây là hành vi mặc định có thể được điều chỉnh bằng cấu hình admission/Pod; Pod có toleration vô hạn hoặc các cơ chế điều khiển đặc biệt có thể được xử lý khác.
+For `not-ready` and `unreachable` with the `NoExecute` effect, Kubernetes typically adds a default toleration of **300 seconds** to Pods that do not declare a corresponding toleration. This default behavior can be modified via admission/Pod configuration; Pods with infinite tolerations or special control mechanisms may be handled differently.
 
-### 6.2. Cordon và drain phục vụ bảo trì
+### 6.2. Cordon and Drain for Maintenance
 
-Đọc và thay đổi phải được phân biệt:
+Read and mutating operations must be distinguished:
 
 ```bash
-# Chỉ đọc:
+# Read-only:
 kubectl get node worker-1 -o jsonpath='{.spec.unschedulable}{"\n"}'
 kubectl describe node worker-1
 
-# Các lệnh dưới đây THAY ĐỔI cluster, chỉ dùng trong quy trình bảo trì:
+# The commands below MODIFY the cluster; use only during maintenance workflows:
 kubectl cordon worker-1
 kubectl drain worker-1 --ignore-daemonsets
 kubectl uncordon worker-1
 ```
 
-- **`cordon`:** đánh dấu Node unschedulable đối với Pod thông thường; không xóa Pod đang chạy.
-- **`drain`:** cố gắng evict các Pod được hỗ trợ để bảo trì; phụ thuộc PodDisruptionBudget, controller owner, volume, DaemonSet và chính sách admission. Drain có thể bị chặn hoặc ảnh hưởng availability.
-- **`uncordon`:** cho phép scheduler xem xét Node trở lại; vẫn cần `Ready=True`, đủ tài nguyên và không có taint/ràng buộc chặn scheduling.
+- **`cordon`:** marks the Node unschedulable for regular Pods; does not delete running Pods.
+- **`drain`:** attempts to evict eligible Pods for maintenance; depends on PodDisruptionBudgets, owning controllers, volumes, DaemonSets, and admission policies. Drain can be blocked or impact availability.
+- **`uncordon`:** allows the scheduler to consider the Node again; still requires `Ready=True`, sufficient resources, and no blocking taints/constraints.
 
-**Cảnh báo thao tác:** `drain` có thể ảnh hưởng dịch vụ, dữ liệu tạm và Pod đơn lẻ. Không tự thêm `--force`, `--disable-eviction` hoặc `--delete-emptydir-data` khi chưa đánh giá PDB, tính sẵn sàng và mất dữ liệu. Với Node do autoscaler/provider quản lý, thực hiện theo runbook của nền tảng.
+**Operational warning:** `drain` can affect services, ephemeral data, and standalone Pods. Do not blindly add `--force`, `--disable-eviction`, or `--delete-emptydir-data` without evaluating PDBs, availability, and data loss. For autoscaler/provider-managed Nodes, follow the platform's runbook.
 
-## 7. Capacity, allocatable, request, limit và usage
+## 7. Capacity, Allocatable, Request, Limit, and Usage
 
-### 7.1. Định nghĩa
+### 7.1. Definitions
 
-| Thuật ngữ | Cấp quan sát | Ý nghĩa |
+| Term | Observation level | Meaning |
 | --- | --- | --- |
-| **Capacity** | Node `status.capacity` | Tổng tài nguyên Node được kubelet công bố |
-| **Allocatable** | Node `status.allocatable` | Phần tài nguyên được phép cấp phát cho Pod sau các khoản dự trữ và chính sách Node |
-| **Request** | Pod/container spec | Lượng tài nguyên dùng cho scheduling và đảm bảo tương đối |
-| **Limit** | Container spec | Giới hạn thực thi được cấu hình cho tài nguyên liên quan |
-| **Usage** | Metric thực tế | CPU, memory, ephemeral storage... đang sử dụng tại một thời điểm |
-| **Free capacity theo scheduler** | Suy từ allocatable và Pod requests đã được tính | Phần yêu cầu còn có thể gán, không bằng idle CPU trong `kubectl top` |
+| **Capacity** | Node `status.capacity` | Total Node resources advertised by kubelet |
+| **Allocatable** | Node `status.allocatable` | Portion of resources available for Pods after Node reservations and policies |
+| **Request** | Pod/container spec | Resource amount used for scheduling and relative guarantees |
+| **Limit** | Container spec | Configured enforcement ceiling for the relevant resource |
+| **Usage** | Actual metrics | CPU, memory, ephemeral storage, etc., actively consumed at a point in time |
+| **Scheduler free capacity** | Derived from allocatable minus accounted Pod requests | Remaining requestable capacity for placement; not equal to idle CPU in `kubectl top` |
 
-`status.allocatable` thường nhỏ hơn `status.capacity` vì một phần CPU, bộ nhớ hoặc ephemeral storage được dự trữ cho hệ điều hành, kubelet/runtime và các ngưỡng eviction. Với tài nguyên `pods`, allocatable phản ánh số Pod tối đa được kubelet công bố; không có nghĩa mọi Pod đều có kích thước tài nguyên bằng nhau.
+`status.allocatable` is usually smaller than `status.capacity` because part of CPU, memory, or ephemeral storage is reserved for the OS, kubelet/runtime, and eviction thresholds. For the `pods` resource, allocatable reflects the maximum Pod count advertised by kubelet; it does not mean all Pods have equal resource sizes.
 
-Với CPU, **`1 CPU` = một core/vCPU Kubernetes**, `1000m` bằng 1 CPU. Memory và ephemeral-storage thường ghi theo đơn vị byte/`Ki`, `Mi`, `Gi`. Các lượng tài nguyên khác có thể gồm `hugepages-2Mi`, GPU hay extended resources do thiết bị plugin xuất bản.
+For CPU, **`1 CPU` = one Kubernetes core/vCPU**, and `1000m` equals 1 CPU. Memory and ephemeral-storage are typically expressed in bytes/`Ki`, `Mi`, `Gi`. Other resource quantities may include `hugepages-2Mi`, GPUs, or extended resources advertised by device plugins.
 
-### 7.2. Ví dụ tính allocatable
+### 7.2. Allocatable Calculation Example
 
-Giả sử Node công bố:
+Suppose a Node advertises:
 
-| Tài nguyên | Capacity | Dự trữ minh họa | Allocatable |
+| Resource | Capacity | Illustrative reservation | Allocatable |
 | --- | ---: | ---: | ---: |
 | CPU | 8 CPU = 8000m | 300m kube + 200m system | **7500m** |
-| Memory | 32 GiB | 1 GiB kube + 1 GiB system + 1 GiB dành cho eviction | **29 GiB** |
-| Pods | 110 | Giới hạn Pod do kubelet công bố | **110** |
+| Memory | 32 GiB | 1 GiB kube + 1 GiB system + 1 GiB reserved for eviction | **29 GiB** |
+| Pods | 110 | Pod limit advertised by kubelet | **110** |
 
-Ở đây số liệu hoàn toàn minh họa; cách kubelet tính dự trữ, eviction threshold và giới hạn Pod phụ thuộc cấu hình thực tế. Không lấy các con số này làm mặc định cho mọi Kubernetes distribution.
+Here the numbers are purely illustrative; how kubelet calculates reservations, eviction thresholds, and Pod limits depends on the actual configuration. Do not treat these figures as defaults for every Kubernetes distribution.
 
-Về mặt khái niệm:
+Conceptually:
 
 ```text
 Node Allocatable ≈ Node Capacity
                  - kubeReserved
                  - systemReserved
-                 - phần tài nguyên dự phòng theo eviction threshold
+                 - resource headroom reserved for eviction thresholds
 ```
 
-Không phải mọi tài nguyên đều có các khoản trừ giống nhau; hãy đọc giá trị `status.allocatable` mà kubelet công bố thay vì tự suy từ kích thước máy ảo.
+Not every resource has the same deductions; read the `status.allocatable` value advertised by kubelet instead of deriving it from the VM size.
 
-### 7.3. Ví dụ scheduler từ chối Pod dù CPU đang rảnh
+### 7.3. Example: Scheduler Rejecting a Pod Despite Idle CPU
 
-Node có **7500m CPU allocatable**. Các Pod đã gán trên Node có tổng CPU requests là **7200m**. Pod mới khai báo `requests.cpu: 500m`.
+A Node has **7500m allocatable CPU**. Pods already assigned to the Node have total CPU requests of **7200m**. A new Pod declares `requests.cpu: 500m`.
 
 ```text
-Tổng requests nếu gán thêm = 7200m + 500m = 7700m
-CPU allocatable         = 7500m
-Chênh lệch              = 200m
-=> Node này không đáp ứng CPU request của Pod mới.
+Total requests if scheduled = 7200m + 500m = 7700m
+Allocatable CPU             = 7500m
+Shortfall                   = 200m
+=> This Node cannot satisfy the new Pod's CPU request.
 ```
 
-Kể cả khi `kubectl top node` chỉ thấy Node thực dùng **1800m**, scheduler thông thường vẫn không coi đây là 5700m "slot" để bỏ qua các requests đã cấp. Scheduling dựa trên **requests được tính** và allocatable, cùng các điều kiện Node/Pod khác.
+Even when `kubectl top node` shows actual Node usage of only **1800m**, a standard scheduler will not treat that as 5700m of "slots" by ignoring already-allocated requests. Scheduling is based on **accounted requests** and allocatable, along with other Node/Pod constraints.
 
-Đối với memory, nếu Node có 29 GiB allocatable và tổng memory request đã chiếm 28 GiB, Pod mới request 2 GiB sẽ không được đặt lên Node đó, dù memory usage hiện tại thấp hơn nhiều.
+For memory, if a Node has 29 GiB allocatable and total memory requests already account for 28 GiB, a new Pod requesting 2 GiB will not be placed on that Node, even if current memory usage is much lower.
 
-Trong tính toán thực tế cần chú ý **Pod overhead**, cách gộp requests của init container và app container, và các trường hợp đặc biệt như Pod-level resources nếu phiên bản/feature hỗ trợ. Đối với init container thông thường, scheduler không đơn giản cộng tất cả init-container requests với mọi app-container requests theo cùng một cách; dùng kết quả scheduling thực và spec để đánh giá chính xác.
+In real calculations, pay attention to **Pod overhead**, how init container and app container requests are combined, and special cases such as Pod-level resources if supported by the version/feature. For regular init containers, the scheduler does not simply sum all init-container requests with every app-container request in the same way; use actual scheduling behavior and the spec for accurate evaluation.
 
-### 7.4. Limit không phải điều kiện chính để đặt Pod
+### 7.4. Limit Is Not the Primary Criterion for Pod Placement
 
-Ví dụ Pod:
+Pod example:
 
 ```yaml
 apiVersion: v1
@@ -369,28 +369,28 @@ spec:
           memory: "512Mi"
 ```
 
-Scheduler thường sử dụng **request CPU 250m và memory 128Mi** cho quyết định xếp chỗ, không cộng toàn bộ limit `1 CPU/512Mi` như mức cấp phát bắt buộc. CPU limit có thể dẫn đến throttling nếu tiến trình cố dùng vượt quota; memory limit có thể dẫn đến OOM kill nếu vượt mức được áp dụng.
+The scheduler typically uses the **250m CPU and 128Mi memory requests** for placement decisions, rather than summing the full `1 CPU/512Mi` limit as a mandatory reservation. A CPU limit can cause throttling if the process tries to exceed its quota; a memory limit can lead to OOM kill if the enforced ceiling is exceeded.
 
-Với container không khai báo request nhưng có limit, Kubernetes có thể sử dụng limit làm request mặc định theo quy tắc của tài nguyên và admission; LimitRange cũng có thể chèn defaults. Vì vậy hãy kiểm tra **Pod spec đã được API Server chấp nhận**, không chỉ manifest Git ban đầu.
+For a container that specifies a limit without a request, Kubernetes may default the request to the limit according to resource and admission rules; a LimitRange can also inject defaults. Therefore always inspect the **Pod spec accepted by the API Server**, not only the initial Git manifest.
 
-Requests/limits giúp đặt và giới hạn workload, nhưng không tự bảo đảm throughput/latency. Một Pod đã schedule được vẫn có thể lỗi do mạng, volume, image, quyền truy cập hoặc phụ thuộc ứng dụng.
+Requests/limits help place and bound workloads, but do not by themselves guarantee throughput/latency. A scheduled Pod can still fail due to networking, volumes, images, permissions, or application dependencies.
 
-### 7.5. CPU/memory không phải toàn bộ điều kiện scheduling
+### 7.5. CPU/Memory Are Not the Only Scheduling Conditions
 
-Node còn nhiều CPU/RAM vẫn có thể không đáp ứng Pod vì:
+A Node with plenty of CPU/RAM may still fail to satisfy a Pod because of:
 
-- `nodeSelector`, node/pod affinity, topology spread constraints hoặc zone không phù hợp.
-- Taint không được Pod toleration.
-- PVC chưa `Bound`, volume node affinity hoặc ràng buộc attach/multi-attach.
-- Giới hạn số Pod (`pods allocatable`), số IP Pod từ CNI hoặc tài nguyên mở rộng (GPU, hugepages).
-- Namespace ResourceQuota, admission policy hay điều kiện điều phối khác ngăn Pod được tạo/được chấp nhận.
-- Node ở trạng thái unschedulable hoặc condition không phù hợp.
+- Incompatible `nodeSelector`, node/pod affinity, topology spread constraints, or zone.
+- A taint not tolerated by the Pod.
+- An unbound PVC, volume node affinity, or attach/multi-attach constraints.
+- Pod count limits (`pods allocatable`), Pod IP limits from CNI, or extended resources (GPUs, hugepages).
+- Namespace ResourceQuota, admission policies, or other orchestration constraints preventing Pod creation/acceptance.
+- The Node being unschedulable or having unsuitable conditions.
 
-**ResourceQuota** thường được kiểm tra ở admission khi tạo/cập nhật Pod; thông báo lỗi có thể xuất hiện trước khi scheduler có cơ hội xét Node. Đừng quy mọi Pod `Pending` thành lỗi Node allocatable.
+**ResourceQuota** is typically checked during admission when creating/updating a Pod; errors may appear before the scheduler even evaluates Nodes. Do not attribute every `Pending` Pod to a Node allocatable shortage.
 
-## 8. Đọc capacity và allocatable bằng kubectl
+## 8. Reading Capacity and Allocatable with kubectl
 
-### 8.1. Lấy số liệu từ Node API
+### 8.1. Retrieving Figures from the Node API
 
 ```bash
 kubectl get node worker-1 -o jsonpath='{.status.capacity.cpu}{"\n"}{.status.allocatable.cpu}{"\n"}'
@@ -402,15 +402,15 @@ kubectl get node worker-1 -o jsonpath='{.status.capacity.pods}{"\n"}{.status.all
 kubectl get nodes -o custom-columns=NAME:.metadata.name,CPU_CAP:.status.capacity.cpu,CPU_ALLOC:.status.allocatable.cpu,MEM_CAP:.status.capacity.memory,MEM_ALLOC:.status.allocatable.memory,PODS:.status.allocatable.pods
 ```
 
-CPU có thể hiển thị là `8` hoặc `7500m`, memory có thể là `Ki` hoặc đơn vị được API trả về. Đừng đọc chuỗi `Ki` như `Mi` hoặc tự chia không thống nhất.
+CPU may appear as `8` or `7500m`, and memory may appear in `Ki` or whatever unit the API returns. Do not misread `Ki` as `Mi` or divide inconsistently.
 
-### 8.2. Đọc resource requests đã cấp trên Node
+### 8.2. Reading Allocated Resource Requests on a Node
 
 ```bash
 kubectl describe node worker-1
 ```
 
-Phần `Allocated resources` thường cho thấy tổng requests và limits của các Pod đang được tính trên Node, ví dụ:
+The `Allocated resources` section typically shows the total requests and limits of Pods accounted for on the Node, for example:
 
 ```text
 Allocated resources:
@@ -421,11 +421,11 @@ Allocated resources:
   memory             27Gi (93%)     36Gi (124%)
 ```
 
-Phần trăm ở đây thường tương quan với **allocatable**, không phải usage. Tổng limit vượt 100% không tự chứng minh Node đang quá tải; đó là mức overcommit được khai báo. Khi Pod mới bị `Pending` vì tài nguyên, cần đối chiếu phần này với request của Pod đang chờ và các Node ứng viên.
+The percentages here typically correlate to **allocatable**, not usage. Total limits exceeding 100% do not by themselves prove the Node is overloaded; that is the declared overcommit ratio. When a new Pod is `Pending` due to resources, compare this section against the pending Pod's requests and candidate Nodes.
 
-**DaemonSet Pods** cũng dùng CPU/RAM, tính vào requests đã đặt trên Node. Khi thiết kế capacity cho workload ứng dụng, phải tính cả kube-system agents, CNI, log collector và monitoring DaemonSet.
+**DaemonSet Pods** also consume CPU/RAM and count toward allocated requests on the Node. When sizing capacity for application workloads, you must account for `kube-system` agents, CNI, log collectors, and monitoring DaemonSets.
 
-### 8.3. So sánh với usage thực tế
+### 8.3. Comparing with Actual Usage
 
 ```bash
 kubectl top nodes
@@ -433,22 +433,22 @@ kubectl top node worker-1
 kubectl get pods -A -o wide --field-selector spec.nodeName=worker-1
 ```
 
-`kubectl top` cần Resource Metrics API (thường được Metrics Server cung cấp) và hiển thị **CPU/memory usage gần hiện tại**, không thay cho `status.allocatable`. Khi Metrics API chưa sẵn sàng, `kubectl top` lỗi nhưng không tự chứng minh Node thiếu tài nguyên.
+`kubectl top` requires the Resource Metrics API (typically provided by Metrics Server) and displays **near-real-time CPU/memory usage**, not a replacement for `status.allocatable`. When the Metrics API is unavailable, `kubectl top` errors out, which does not by itself prove the Node lacks resources.
 
-Hai nhóm câu hỏi khác nhau:
+Two different questions:
 
-- **"Tại sao Pod không schedule?"** → Node allocatable, tổng requests, Conditions, Taints, Pod Events và scheduling constraints.
-- **"Node có đang chịu tải cao?"** → Usage theo thời gian, pressure conditions, metric về memory/disk/PID và workload.
+- **"Why isn't the Pod scheduling?"** → Node allocatable, total requests, Conditions, Taints, Pod Events, and scheduling constraints.
+- **"Is the Node under high load?"** → Usage over time, pressure conditions, memory/disk/PID metrics, and workloads.
 
-Một Node có nhiều request đã cấp nhưng usage thấp có thể đang được đặt trước tài nguyên hợp lệ cho các workload cần burst. Muốn right-size request, phải quan sát tải theo thời gian và yêu cầu SLO của ứng dụng, không chỉ một lần chạy `top`.
+A Node with high allocated requests but low usage may legitimately have capacity reserved for workloads that need to burst. Right-sizing requests requires observing load over time and application SLO requirements, not a single `top` snapshot.
 
-## 9. Kubelet reservations và tác động tới allocatable
+## 9. Kubelet Reservations and Their Impact on Allocatable
 
-Kubelet có thể được cấu hình để dự trữ tài nguyên cho tiến trình hệ thống và Kubernetes node agents:
+Kubelet can be configured to reserve resources for system processes and Kubernetes node agents:
 
 ```yaml
-# Trích đoạn cấu hình KubeletConfiguration minh họa,
-# không phải manifest API để kubectl apply.
+# Illustrative KubeletConfiguration snippet,
+# not an API manifest for kubectl apply.
 kubeReserved:
   cpu: "300m"
   memory: "1Gi"
@@ -464,34 +464,34 @@ evictionHard:
 maxPods: 110
 ```
 
-Trong ví dụ này:
+In this example:
 
-- **`kubeReserved`** dành tài nguyên cho kubelet, container runtime và một số thành phần Kubernetes cấp node theo policy.
-- **`systemReserved`** dành tài nguyên cho hệ điều hành và các daemon ngoài Kubernetes.
-- **`evictionHard`** định nghĩa ngưỡng áp lực khiến kubelet thực hiện thu hồi/eviction theo cơ chế hỗ trợ.
-- **`maxPods`** ảnh hưởng số Pod tối đa được quảng bá và các giới hạn vận hành liên quan.
+- **`kubeReserved`** reserves resources for kubelet, the container runtime, and certain node-level Kubernetes components per policy.
+- **`systemReserved`** reserves resources for the OS and non-Kubernetes daemons.
+- **`evictionHard`** defines pressure thresholds that cause kubelet to perform reclamation/eviction via supported mechanisms.
+- **`maxPods`** affects the maximum Pods advertised and related operational limits.
 
-Đây là **cấu hình khái niệm, không áp dụng nguyên xi**. Khi thay đổi các ngưỡng eviction, cần đọc đầy đủ cấu hình đang chạy vì tùy phiên bản/cách thiết lập, cung cấp một tập ngưỡng mới có thể thay thế defaults ngoài ý muốn. Ý nghĩa chi tiết của Node Allocatable và enforcement (ví dụ `enforceNodeAllocatable`) cũng phụ thuộc kubelet và cấu hình cgroup.
+This is a **conceptual configuration, not to be applied verbatim**. When changing eviction thresholds, read the full running configuration because, depending on the version/setup, supplying a new set of thresholds may unintentionally override defaults. The exact semantics of Node Allocatable and enforcement (such as `enforceNodeAllocatable`) also depend on kubelet and cgroup configuration.
 
-Kubernetes không tự biến CPU/RAM đã reserve thành tài nguyên vật lý riêng biệt. Reservation ảnh hưởng lượng scheduler có thể cấp phát; việc bảo đảm giới hạn hệ thống thực tế còn liên quan tới cgroup, cách dịch vụ chạy và enforcement. Nếu kubelet/system daemon tiêu thụ vượt dự trữ, Node vẫn có thể chịu pressure.
+Kubernetes does not automatically turn reserved CPU/RAM into physically isolated resources. Reservations affect how much the scheduler can allocate; actually guaranteeing system limits also depends on cgroups, how services run, and enforcement. If kubelet or system daemons consume more than reserved, the Node can still experience pressure.
 
-Thay đổi cấu hình kubelet là thao tác hạ tầng cần quy trình nâng cấp/rollout node pool; không sửa trực tiếp hàng loạt Node production khi chưa đánh giá capacity và tác động tới Pod đang chạy.
+Changing kubelet configuration is an infrastructure operation requiring a node pool upgrade/rollout workflow; do not edit production Nodes en masse directly without assessing capacity and impact on running Pods.
 
-## 10. Quy trình chẩn đoán Node không đăng ký hoặc `NotReady`
+## 10. Diagnostic Workflow for Unregistered or `NotReady` Nodes
 
-### 10.1. Trường hợp A: host tồn tại nhưng `kubectl get nodes` không có Node
+### 10.1. Case A: Host Exists but `kubectl get nodes` Does Not List the Node
 
-**Giả thuyết chính:** kubelet chưa kết nối hoặc chưa xác thực thành công.
+**Primary hypothesis:** kubelet has not yet connected or authenticated successfully.
 
-Trình tự kiểm tra:
+Inspection sequence:
 
-1. Xác nhận đúng cluster/context, thời điểm cấp phát host và tên Node dự kiến.
-2. Kiểm tra host có kubelet/CRI đang chạy, cấu hình endpoint API Server, DNS, route/firewall và đồng bộ thời gian.
-3. Trong cluster, xem CSR đang chờ (nếu dùng TLS bootstrap) và các Event liên quan.
-4. Trên host được phép quản trị, đọc log kubelet và lỗi client certificate/connection.
-5. Đối chiếu quy trình join của nền tảng (kubeadm, managed node group hoặc provisioning riêng); không đăng ký thủ công Node object để che lỗi xác thực.
+1. Confirm the right cluster/context, host provisioning time, and expected Node name.
+2. Check on the host whether kubelet/CRI are running, plus API Server endpoint config, DNS, routes/firewalls, and time synchronization.
+3. In the cluster, check pending CSRs (if using TLS bootstrap) and related Events.
+4. On an authorized host, inspect kubelet logs and client certificate/connection errors.
+5. Verify against the platform's join procedure (kubeadm, managed node group, or custom provisioning); do not manually register a Node object to mask authentication failures.
 
-Lệnh đọc từ cluster:
+Read-only cluster commands:
 
 ```bash
 kubectl config current-context
@@ -500,18 +500,18 @@ kubectl get csr
 kubectl get events -A --sort-by=.metadata.creationTimestamp
 ```
 
-Ví dụ đọc log trên host Linux dùng systemd (cần quyền host phù hợp):
+Example log check on a systemd-based Linux host (requires appropriate host privileges):
 
 ```bash
 sudo systemctl status kubelet
 sudo journalctl -u kubelet --since "2026-11-29 08:00:00 UTC" --no-pager
 ```
 
-Với managed Kubernetes, việc đọc trực tiếp journal có thể bị hạn chế; dùng cơ chế node diagnostics của provider. Không tự phê duyệt CSR chưa rõ nguồn, bỏ kiểm tra CA hay chia sẻ bootstrap token vào log/ticket.
+With managed Kubernetes, direct journal access may be restricted; use the provider's node diagnostics mechanisms. Never approve CSRs from unknown sources, disable CA verification, or leak bootstrap tokens in logs/tickets.
 
-### 10.2. Trường hợp B: Node đã có object nhưng `Ready=False`
+### 10.2. Case B: Node Object Exists but `Ready=False`
 
-Thu bằng chứng:
+Gather evidence:
 
 ```bash
 kubectl describe node worker-2
@@ -520,23 +520,23 @@ kubectl -n kube-node-lease get lease worker-2 -o yaml
 kubectl get pods -A -o wide --field-selector spec.nodeName=worker-2
 ```
 
-Nếu Node condition báo `container runtime network not ready`, kiểm tra trạng thái CRI, CNI configuration, CNI DaemonSet và log tương ứng. Nếu condition báo lỗi kubelet khác, theo reason/message và đối chiếu kubelet journal, runtime và node filesystem.
+If the Node condition reports `container runtime network not ready`, inspect CRI status, CNI configuration, CNI DaemonSet, and corresponding logs. If the condition reports another kubelet error, follow the reason/message and cross-check kubelet journal, runtime, and node filesystem.
 
-Đừng mặc định "cứ restart kubelet" hoặc "xóa Node object" là đúng. Nếu CNI chưa thiết lập, runtime sai cgroup driver hoặc kubelet không có quyền truy cập API, Node có thể lại `NotReady` ngay sau khi restart.
+Do not assume "just restart kubelet" or "delete the Node object" is the right fix. If CNI is not set up, the runtime uses the wrong cgroup driver, or kubelet lacks API permissions, the Node can become `NotReady` again immediately after restarting.
 
-### 10.3. Trường hợp C: `Ready=Unknown`, Lease cũ
+### 10.3. Case C: `Ready=Unknown`, Stale Lease
 
-Hướng điều tra thường là liên lạc:
+The typical investigation focuses on reachability:
 
-1. Node còn chạy ở provider/host không? Có sự kiện reboot, drain, autoscaler replacement hoặc mất nguồn?
-2. Node còn đường mạng tới control plane không? TLS/certificate còn hợp lệ không?
-3. Kubelet đang chạy hay bị OOM/treo? Có node-level pressure?
-4. API Server và control plane có đang quá tải khiến nhiều Node đồng loạt mất heartbeat không?
-5. Các workload trên Node có bị ảnh hưởng và có Pod trên Node khác đang phục vụ không?
+1. Is the Node still running in the provider/host? Were there reboot, drain, autoscaler replacement, or power-loss events?
+2. Does the Node still have a network path to the control plane? Are TLS/certificates still valid?
+3. Is kubelet running or OOM/hung? Is there node-level pressure?
+4. Are the API Server and control plane overloaded, causing multiple Nodes to lose heartbeats simultaneously?
+5. Are workloads on the Node impacted, and are Pods on other Nodes serving traffic?
 
-Node controller có thể gắn taint `unreachable` và xử lý Pod theo chính sách Node lifecycle/toleration. Không suy từ mỗi `Unknown` rằng container trên máy chắc chắn đã dừng; control plane có thể đơn giản là **mất khả năng quan sát Node**.
+The node controller may add the `unreachable` taint and handle Pods per Node lifecycle/toleration policy. Do not conclude from `Unknown` alone that containers on the machine have definitely stopped; the control plane may simply have **lost observability of the Node**.
 
-## 11. Chẩn đoán Pressure và Pod `Pending` do scheduling
+## 11. Diagnosing Pressure and `Pending` Pods Due to Scheduling
 
 ### 11.1. `MemoryPressure`, `DiskPressure`, `PIDPressure`
 
@@ -547,20 +547,20 @@ kubectl get events -A --sort-by=.metadata.creationTimestamp
 kubectl top node worker-2
 ```
 
-Các bước theo dấu hiệu:
+Follow-up steps by symptom:
 
-| Node condition | Tín hiệu nên đối chiếu | Hướng điều tra |
+| Node condition | Signals to correlate | Investigation path |
 | --- | --- | --- |
-| `MemoryPressure=True` | Memory usage, kubelet eviction, `OOMKilled`, requests/limits | Memory leak, oversubscription, system daemons |
-| `DiskPressure=True` | Node filesystem block/inode, logs, images, writable layer, `emptyDir` | Lưu trữ tạm đầy, image/log retention, node disk |
-| `PIDPressure=True` | Process count, fork/thread growth, kubelet/CRI process failures | Worker tạo quá nhiều process/thread, cgroup PID quota |
-| `NetworkUnavailable=True` | CNI readiness, route/interface, cloud networking | Mạng Pod chưa sẵn sàng hoặc không được khởi tạo đầy đủ |
+| `MemoryPressure=True` | Memory usage, kubelet eviction, `OOMKilled`, requests/limits | Memory leaks, oversubscription, system daemons |
+| `DiskPressure=True` | Node filesystem blocks/inodes, logs, images, writable layers, `emptyDir` | Ephemeral storage full, image/log retention, node disk |
+| `PIDPressure=True` | Process count, fork/thread growth, kubelet/CRI process failures | Worker spawning excessive processes/threads, cgroup PID quota |
+| `NetworkUnavailable=True` | CNI readiness, routes/interfaces, cloud networking | Pod network not ready or not fully initialized |
 
-Sử dụng `kubectl top` nếu metrics API sẵn sàng; nếu thiếu hoặc Pod không chạy, đối chiếu metric node/kubelet và provider. Không dùng `DiskPressure` để kết luận PVC nào đầy: điều kiện này liên quan filesystem do kubelet giám sát trên Node, trong khi PVC có thể dùng backend độc lập.
+Use `kubectl top` if the metrics API is available; if missing or Pods are not running, cross-check node/kubelet and provider metrics. Do not use `DiskPressure` to conclude a PVC is full: this condition relates to filesystems monitored by kubelet on the Node, whereas a PVC can use an independent backend.
 
-### 11.2. Node `Ready=True` nhưng Pod `Pending` vì `Insufficient cpu`
+### 11.2. Node `Ready=True` but Pod `Pending` with `Insufficient cpu`
 
-Giả sử Pod `invoice-worker` chưa được schedule:
+Suppose Pod `invoice-worker` cannot be scheduled:
 
 ```bash
 kubectl -n billing get pod invoice-worker -o wide
@@ -569,7 +569,7 @@ kubectl describe node worker-1
 kubectl get nodes -o custom-columns=NAME:.metadata.name,CPU_ALLOC:.status.allocatable.cpu,MEM_ALLOC:.status.allocatable.memory,PODS:.status.allocatable.pods
 ```
 
-Thông điệp Event ví dụ:
+Example Event message:
 
 ```text
 Warning FailedScheduling
@@ -577,21 +577,21 @@ Warning FailedScheduling
 1 node(s) had untolerated taint ...
 ```
 
-Tình huống này có hai nguyên nhân trên các nhóm Node khác nhau: Node không đủ CPU request và Node có taint mà Pod không toleration. Không thể chỉ sửa một taint rồi mặc định Pod sẽ schedule; cần phân tích tất cả Node ứng viên.
+This scenario involves two distinct causes across different Node groups: Nodes lacking CPU request capacity and a Node with a taint the Pod does not tolerate. You cannot simply fix one taint and assume the Pod will schedule; all candidate Nodes must be analyzed.
 
-**Cách đọc kết quả:**
+**How to read the output:**
 
-1. Trong `describe pod`, tìm chính xác `FailedScheduling` reason/message, Pod requests, node selector/affinity và tolerations.
-2. Trong `describe node`, xem allocatable, Allocated resources, Taints, Conditions và danh sách Pod đang chạy.
-3. So sánh yêu cầu Pod với phần requests còn lại của từng Node hợp lệ.
-4. Nếu cần tăng capacity, đánh giá node pool autoscaling, kích thước Node, phân phối workloads và requests đang đặt theo dữ liệu lịch sử.
-5. Kiểm tra thêm volume topology, quota và Pod count khi CPU không phải blocker duy nhất.
+1. In `describe pod`, locate the exact `FailedScheduling` reason/message, Pod requests, node selectors/affinity, and tolerations.
+2. In `describe node`, inspect allocatable, Allocated resources, Taints, Conditions, and the list of running Pods.
+3. Compare the Pod's requirements against the remaining request capacity on each eligible Node.
+4. If capacity must be increased, evaluate node pool autoscaling, Node sizing, workload distribution, and configured requests based on historical data.
+5. Also check volume topology, quotas, and Pod count when CPU is not the sole blocker.
 
-**Tránh tăng limit hoặc xóa request tùy tiện.** Limit ảnh hưởng thực thi, còn requests giúp scheduler tránh overcommit quá mức cho workload có nhu cầu thực. Right-sizing cần dữ liệu sử dụng theo thời gian, HPA/VPA policy và yêu cầu hiệu năng.
+**Avoid arbitrarily raising limits or removing requests.** Limits affect runtime enforcement, while requests help the scheduler prevent excessive overcommit for workloads with real demand. Right-sizing requires historical usage data, HPA/VPA policies, and performance requirements.
 
-### 11.3. Tình huống D: Node `Ready=True` nhưng `SchedulingDisabled`
+### 11.3. Scenario D: Node `Ready=True` but `SchedulingDisabled`
 
-Kiểm tra:
+Inspect:
 
 ```bash
 kubectl get node worker-3 -o jsonpath='{.spec.unschedulable}{"\n"}'
@@ -599,54 +599,54 @@ kubectl get node worker-3 -o jsonpath='{.spec.taints}{"\n"}'
 kubectl describe node worker-3
 ```
 
-Nếu Node được cordon do bảo trì, khôi phục quyền scheduling chỉ khi người vận hành xác nhận bảo trì kết thúc, Node đã Ready và đủ tài nguyên. `uncordon` là **thao tác thay đổi cluster**; không chạy chỉ vì bảng hiển thị `SchedulingDisabled` mà chưa kiểm tra kế hoạch bảo trì hoặc hoạt động của node autoscaler.
+If the Node was cordoned for maintenance, restore scheduling only after an operator confirms maintenance is complete, the Node is Ready, and resources are sufficient. `uncordon` is a **cluster-mutating operation**; do not run it simply because a table shows `SchedulingDisabled` without checking the maintenance plan or node autoscaler activity.
 
-## 12. Tình huống tổng hợp: thêm Node nhưng Deployment vẫn thiếu replica
+## 12. Comprehensive Scenario: Adding a Node but Deployment Still Lacks Replicas
 
-**Bối cảnh minh họa:** Deployment `checkout` trong namespace `shop-prod` khai báo 6 replica. Cluster trước đó có hai worker gần đầy CPU requests. Hệ thống cấp thêm `worker-3`, nhưng Deployment vẫn chỉ có 4 replica khả dụng.
+**Illustrative context:** Deployment `checkout` in namespace `shop-prod` declares 6 replicas. The cluster previously had two workers nearly full on CPU requests. The system provisioned `worker-3`, yet the Deployment still has only 4 available replicas.
 
-**Các tín hiệu có thể gặp:**
+**Observed signals:**
 
-| Tín hiệu | Phát hiện minh họa | Ý nghĩa |
+| Signal | Illustrative finding | Meaning |
 | --- | --- | --- |
-| Provider console | VM `worker-3` đã chạy | Host tồn tại, chưa đủ chứng minh Node Ready |
-| `kubectl get nodes` | `worker-3 NotReady` | API đã có Node, nhưng Node chưa sẵn sàng |
-| Node condition | `Ready=False`, message CNI not initialized | Phải xử lý mạng Pod trước |
-| Node allocatable | `7500m CPU / 29Gi memory` | Tài nguyên dự kiến khi Node sẵn sàng |
-| Event `FailedScheduling` | `Insufficient cpu` ở hai Node cũ; `NotReady` ở Node mới | Chưa có Node hợp lệ đáp ứng Pod requests |
-| Deployment status | `availableReplicas=4`, `spec.replicas=6` | Desired state chưa hội tụ |
+| Provider console | VM `worker-3` is running | Host exists; insufficient to prove Node is Ready |
+| `kubectl get nodes` | `worker-3 NotReady` | API has the Node, but the Node is not ready |
+| Node condition | `Ready=False`, message CNI not initialized | Pod networking must be fixed first |
+| Node allocatable | `7500m CPU / 29Gi memory` | Expected resources once Node becomes ready |
+| Event `FailedScheduling` | `Insufficient cpu` on two old Nodes; `NotReady` on new Node | No eligible Node satisfies Pod requests |
+| Deployment status | `availableReplicas=4`, `spec.replicas=6` | Desired state has not converged |
 
-**Hướng xử lý đúng lớp:**
+**Proper layered remediation:**
 
-1. Chụp Node conditions và Lease của `worker-3`, Pod CNI, kubelet/runtime logs.
-2. Xác minh nguyên nhân mạng và hoàn thiện cấu hình CNI theo runbook cluster.
-3. Quan sát `Ready=True`, taints/unschedulable và `allocatable` của Node mới.
-4. Xem Pod `Pending` có được scheduler gán lên Node không; kiểm tra thêm image pull, readiness, volume và resource requests.
-5. Xác minh Deployment tăng lên đủ available replicas, tỷ lệ lỗi và latency ứng dụng hồi phục.
+1. Capture `worker-3` Node conditions and Lease, CNI Pods, and kubelet/runtime logs.
+2. Identify the networking root cause and complete CNI setup per the cluster runbook.
+3. Observe `Ready=True`, taints/unschedulable, and `allocatable` on the new Node.
+4. Verify whether `Pending` Pods get assigned to the Node by the scheduler; also check image pulls, readiness, volumes, and resource requests.
+5. Confirm the Deployment scales up to full available replicas and application error rate and latency recover.
 
-**Không bỏ qua giai đoạn kiểm chứng sau khi Node Ready.** Node đủ điều kiện scheduling chưa chứng minh Pod đã start, được Service chọn làm endpoint hoặc workload đáp ứng yêu cầu nghiệp vụ.
+**Do not skip verification after the Node becomes Ready.** A Node eligible for scheduling does not prove Pods have started, become Service endpoints, or meet business workload requirements.
 
-## 13. Các sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách đọc đúng |
+| Mistake | Consequence | Correct interpretation |
 | --- | --- | --- |
-| Xem VM Running là Node Ready | Bỏ qua kubelet/TLS/CNI | Kiểm tra Node object, Lease, Ready condition |
-| Cho rằng Node xuất hiện trong API là đã nhận Pod được | Bỏ qua `NotReady`/taint/cordon | Đọc Conditions, `spec.unschedulable` và Taints |
-| Coi mọi condition `True` là khỏe | Đọc sai pressure | `Ready=True` tốt; pressure thường cần `False` |
-| Nhầm `Ready=Unknown` với "máy chắc chắn tắt" | Có thể xử lý sai khi chỉ mất mạng/API | Đối chiếu host, kubelet, Lease, control plane |
-| Lấy `capacity` trừ `kubectl top` để tìm slot scheduling | Không giải thích được `Insufficient cpu` | So với `allocatable` và tổng Pod requests |
-| Xem `limits` như lượng scheduler bắt buộc cấp | Đánh giá sai overcommit | Scheduler chủ yếu xét requests và ràng buộc Pod |
-| Tưởng toleration sẽ ép Pod lên Node có taint | Bỏ qua thiếu tài nguyên/affinity/volume | Toleration chỉ cho phép vượt một rào cản taint |
-| Xóa Pod/Node để chữa mọi `NotReady` | Có thể gây gián đoạn hoặc mất dữ liệu tạm | Xác minh kubelet/CRI/CNI/node pressure và runbook |
-| Xem `DiskPressure` là PVC đã đầy | Mở rộng PVC sai chỗ | Điều tra nodefs/imagefs, logs, writable layer, `emptyDir` |
-| Bỏ qua DaemonSet khi tính capacity | Pod ứng dụng bị `Pending` sau scale | DaemonSet cũng có requests đã gán lên Node |
-| Bỏ qua Pod UID / Node UID trong sự cố node replacement | Nối nhầm Event/log từ đời cũ | Ghi UID, providerID và timestamp |
+| Treating VM Running as Node Ready | Overlooks kubelet/TLS/CNI issues | Check Node object, Lease, Ready condition |
+| Assuming a Node in the API can already accept Pods | Overlooks `NotReady`/taints/cordon | Read Conditions, `spec.unschedulable`, and Taints |
+| Treating every `True` condition as healthy | Misreads pressure conditions | `Ready=True` is good; pressure conditions should normally be `False` |
+| Confusing `Ready=Unknown` with "machine definitely powered off" | Risk of wrong action on network/API loss | Cross-check host, kubelet, Lease, control plane |
+| Subtracting `kubectl top` from `capacity` to find scheduling slots | Cannot explain `Insufficient cpu` | Compare against `allocatable` and total Pod requests |
+| Treating `limits` as what the scheduler must reserve | Misjudges overcommit | Scheduler primarily evaluates requests and Pod constraints |
+| Assuming a toleration forces a Pod onto a tainted Node | Ignores insufficient resources/affinity/volumes | Toleration only allows bypassing a taint barrier |
+| Deleting Pods/Nodes to fix every `NotReady` | Can cause outages or ephemeral data loss | Check kubelet/CRI/CNI/node pressure and runbooks |
+| Treating `DiskPressure` as a full PVC | Expands PVCs in the wrong place | Investigate nodefs/imagefs, logs, writable layers, `emptyDir` |
+| Ignoring DaemonSets when sizing capacity | App Pods get stuck `Pending` after scaling | DaemonSets also have requests assigned on the Node |
+| Ignoring Pod UID / Node UID during node replacement incidents | Mixes Events/logs from an earlier lifecycle | Record UIDs, providerID, and timestamps |
 
-## 14. Bài thực hành quan sát an toàn
+## 14. Safe Observation Lab Exercise
 
-**Yêu cầu:** Một cluster lab/staging hoặc quyền chỉ đọc đối với cluster được phép; một số Node có trạng thái ổn định. Không cần tạo hoặc xóa Node để hoàn thành bài.
+**Requirements:** A lab/staging cluster or read-only access to an authorized cluster; several Nodes in a stable state. No Node creation or deletion is needed to complete the exercise.
 
-### Bước 1 — Xác định danh sách Node
+### Step 1 — Identify the Node List
 
 ```bash
 kubectl config current-context
@@ -654,9 +654,9 @@ kubectl get nodes -o wide
 kubectl get node <node-name> -o yaml
 ```
 
-Ghi Node name/UID, kubelet version, runtime, địa chỉ, labels, `providerID` nếu có.
+Record Node name/UID, kubelet version, runtime, addresses, labels, and `providerID` if present.
 
-### Bước 2 — Ghi trạng thái và Lease
+### Step 2 — Record Status and Lease
 
 ```bash
 kubectl get node <node-name> -o jsonpath='{range .status.conditions[*]}{.type}{"="}{.status}{" "}{.reason}{"\n"}{end}'
@@ -664,9 +664,9 @@ kubectl -n kube-node-lease get lease <node-name> -o yaml
 kubectl get node <node-name> -o jsonpath='{.spec.unschedulable}{"\n"}{.spec.taints}{"\n"}'
 ```
 
-Giải thích vì sao condition `Ready`, áp lực tài nguyên, trạng thái cordon và taint thể hiện những góc nhìn khác nhau.
+Explain why the `Ready` condition, resource pressure, cordon state, and taints represent different perspectives.
 
-### Bước 3 — Phân biệt capacity, allocatable và usage
+### Step 3 — Distinguish Capacity, Allocatable, and Usage
 
 ```bash
 kubectl describe node <node-name>
@@ -674,46 +674,46 @@ kubectl get node <node-name> -o jsonpath='{.status.capacity}{"\n"}{.status.alloc
 kubectl top node <node-name>
 ```
 
-Nếu `kubectl top` lỗi vì thiếu Metrics API, ghi rõ nguồn thiếu và vẫn hoàn thành phần so sánh capacity/allocatable. Từ `Allocated resources`, ước lượng phần request còn có thể xếp chỗ; giải thích vì sao khác CPU/RAM đang sử dụng thực tế.
+If `kubectl top` errors due to a missing Metrics API, note the missing component and still complete the capacity/allocatable comparison. From `Allocated resources`, estimate remaining requestable capacity and explain why it differs from actual CPU/RAM usage.
 
-### Bước 4 — Tìm bằng chứng scheduling trong một Pod
+### Step 4 — Find Scheduling Evidence in a Pod
 
 ```bash
 kubectl get pods -A --field-selector=status.phase=Pending -o wide
 kubectl -n <namespace> describe pod <pending-pod>
 ```
 
-Nếu không có Pod `Pending`, dùng bài toán giả định: Node allocatable CPU 7500m, tổng requests 7200m, Pod mới requests 500m. Kết luận Pod không thể đặt lên Node đó **vì CPU**, không cần tạo Pod lỗi thật.
+If no `Pending` Pod exists, use a hypothetical scenario: Node allocatable CPU 7500m, total requests 7200m, new Pod requests 500m. Conclude the Pod cannot be placed on that Node **due to CPU**, without needing to create an intentionally failing Pod.
 
-### Bước 5 — Viết tóm tắt vận hành
+### Step 5 — Write an Operational Summary
 
-Một báo cáo hoàn thành lab nên nêu:
+A completed lab report should state:
 
-1. Node nào, UID nào, thời điểm nào và trạng thái `Ready/Pressure/Lease`.
-2. Có `SchedulingDisabled`, taint hoặc ràng buộc nào đáng chú ý không.
-3. Capacity và allocatable của CPU, memory, pods; phần requests đã cấp.
-4. Một Pod giả định với requests cụ thể có thể schedule vào Node đó không, và tại sao.
-5. Nếu có sự cố, bước điều tra **chỉ đọc** tiếp theo và bằng chứng cần thu.
+1. Which Node, which UID, timestamp, and `Ready/Pressure/Lease` status.
+2. Whether there is any notable `SchedulingDisabled`, taint, or constraint.
+3. Capacity and allocatable for CPU, memory, and pods; allocated requests.
+4. Whether a hypothetical Pod with specific requests can schedule onto that Node, and why.
+5. If an incident occurred, the next **read-only** investigation step and evidence to collect.
 
-**Tiêu chí hoàn thành:** bạn giải thích được Node đã đăng ký khác Node sẵn sàng, phân loại được Condition/taint/cordon, và tính được khả năng cấp phát bằng allocatable/requests mà không nhầm với usage.
+**Completion criteria:** you can explain why a registered Node differs from a ready Node, classify Conditions/taints/cordon, and calculate allocatable capacity using allocatable/requests without confusing it with usage.
 
-## 15. Checklist khi vận hành Node
+## 15. Node Operations Checklist
 
-| Câu hỏi | Nguồn kiểm tra |
+| Question | Verification source |
 | --- | --- |
-| Host đã được kubelet đăng ký chưa? | `kubectl get nodes`, CSR, kubelet/provisioning log |
-| Node có còn gửi heartbeat không? | `kube-node-lease`, Node status, đường mạng tới API |
-| Node đã sẵn sàng chạy Pod chưa? | `Ready`, runtime/CNI, Conditions |
-| Node có chịu áp lực không? | `MemoryPressure`, `DiskPressure`, `PIDPressure` |
-| Node bị cordon hoặc taint không? | `spec.unschedulable`, `spec.taints` |
-| Scheduler còn tài nguyên để đặt Pod? | `status.allocatable`, `Allocated resources`, Pod requests |
-| Usage hiện tại có phù hợp kỳ vọng? | `kubectl top`, metrics lịch sử, node monitoring |
-| Pod `Pending` vì Node hay vì ràng buộc khác? | Pod `describe`, Events, affinity, taints, volume |
-| Node đang được provider thay thế/nâng cấp? | Node UID/providerID, autoscaler, provisioning/upgrade history |
-| Sau xử lý Node, workload đã phục hồi? | Pod Ready, Deployment available, Service endpoints, SLI ứng dụng |
+| Has the host been registered by kubelet? | `kubectl get nodes`, CSR, kubelet/provisioning logs |
+| Is the Node still sending heartbeats? | `kube-node-lease`, Node status, network path to API |
+| Is the Node ready to run Pods? | `Ready`, runtime/CNI, Conditions |
+| Is the Node under resource pressure? | `MemoryPressure`, `DiskPressure`, `PIDPressure` |
+| Is the Node cordoned or tainted? | `spec.unschedulable`, `spec.taints` |
+| Does the scheduler still have resources to place Pods? | `status.allocatable`, `Allocated resources`, Pod requests |
+| Is current usage consistent with expectations? | `kubectl top`, historical metrics, node monitoring |
+| Is a Pod `Pending` due to the Node or another constraint? | Pod `describe`, Events, affinity, taints, volumes |
+| Is the Node being replaced/upgraded by the provider? | Node UID/providerID, autoscaler, provisioning/upgrade history |
+| After Node remediation, has the workload recovered? | Pod Ready, Deployment available, Service endpoints, application SLI |
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Đăng ký Node** tạo danh tính và đối tượng để kubelet tham gia quá trình điều phối; **Node condition** và **Lease** phản ánh mức độ sẵn sàng, áp lực và liên lạc; **allocatable** cho biết tài nguyên kube-scheduler có thể dùng để xem xét xếp Pod. Trong chẩn đoán, cần phân biệt từng lớp: một Node có object nhưng `NotReady`, một Node `Ready` nhưng đang cordon/taint, hoặc một Node khỏe về condition nhưng không đủ requests để nhận Pod mới.
+**Node registration** creates the identity and object for kubelet to participate in orchestration; **Node conditions** and **Lease** reflect readiness, pressure, and reachability; **allocatable** tells kube-scheduler which resources it can consider when placing Pods. During diagnosis, distinguish each layer: a Node object that is `NotReady`, a `Ready` Node that is cordoned/tainted, or a Node healthy on conditions that lacks request capacity for new Pods.
 
-Khi vận hành Kubernetes, hãy dùng chứng cứ từ **Node status, Lease, kubelet/CRI/CNI, Pod Events, spec/requests và metric usage** để xác định nguyên nhân. Các quyết định như bổ sung node, thay đổi reservations, cordon/drain hoặc điều chỉnh requests cần đánh giá tác động tới desired state của Deployment và khả năng phục vụ của ứng dụng, tránh chữa triệu chứng bằng thay đổi không có căn cứ.
+When operating Kubernetes, rely on evidence from **Node status, Lease, kubelet/CRI/CNI, Pod Events, specs/requests, and usage metrics** to identify root causes. Decisions such as adding nodes, tuning reservations, cordoning/draining, or adjusting requests must evaluate impact on Deployment desired state and application availability, avoiding ungrounded changes that only treat symptoms.

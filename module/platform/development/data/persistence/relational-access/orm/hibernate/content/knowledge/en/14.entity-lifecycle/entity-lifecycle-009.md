@@ -1,29 +1,29 @@
-# Phân biệt persist, merge và cập nhật dữ liệu trực tiếp bằng truy vấn trong Hibernate
+# Distinguishing persist, merge, and Direct Query Updates in Hibernate
 
-Trong ứng dụng Java dùng Jakarta Persistence và Hibernate, ba thao tác thường bị gọi chung là “lưu dữ liệu” nhưng có **cơ chế và ý nghĩa khác nhau**:
+In Java applications using Jakarta Persistence and Hibernate, three operations are often lumped together as "saving data", yet they have **distinct mechanisms and meanings**:
 
-1. **`EntityManager.persist(entity)`** đưa **entity mới** vào trạng thái được quản lý (*managed*) và sắp xếp việc chèn bản ghi.
-2. **`EntityManager.merge(entity)`** sao chép trạng thái của một entity mới hoặc detached vào **một instance managed** và trả về instance managed đó.
-3. **Câu lệnh cập nhật trực tiếp**, ví dụ `UPDATE` bằng JPQL/HQL hoặc native SQL, tác động lên các hàng database theo điều kiện truy vấn, **không đi qua quy trình dirty checking của từng entity**.
+1. **`EntityManager.persist(entity)`** brings a **new entity** into the *managed* state and schedules record insertion.
+2. **`EntityManager.merge(entity)`** copies the state of a new or detached entity into **a managed instance** and returns that managed instance.
+3. **Direct update statements**, such as `UPDATE` via JPQL/HQL or native SQL, operate on database rows matching query conditions **without going through per-entity dirty checking**.
 
-Ngoài ba cách trên, còn một trường hợp thường quan trọng hơn: **entity đã managed thì chỉ cần thay đổi thuộc tính bằng phương thức nghiệp vụ**. Khi flush, Hibernate có thể tự tạo SQL nhờ dirty checking. Không cần gọi `persist` hoặc `merge` mỗi lần thay đổi một field.
+Beyond those three approaches, another case is often more important: **when an entity is already managed, you simply modify its properties via business methods**. On flush, Hibernate can automatically generate SQL via dirty checking. There is no need to call `persist` or `merge` every time a field changes.
 
-Ví dụ:
+Example:
 
 ```java
-// 1. Entity mới: persist
+// 1. New entity: persist
 PurchaseOrder fresh = new PurchaseOrder(customer, "NEW-001");
 entityManager.persist(fresh);
 
-// 2. Entity managed: đổi trạng thái rồi để Hibernate dirty-check
+// 2. Managed entity: change state and let Hibernate dirty-check
 PurchaseOrder managed =
     entityManager.find(PurchaseOrder.class, orderId);
 managed.confirm();
 
-// 3. Entity detached: merge trả về instance managed
+// 3. Detached entity: merge returns a managed instance
 PurchaseOrder managedCopy = entityManager.merge(detachedOrder);
 
-// 4. Truy vấn UPDATE trực tiếp: không cần tải từng entity
+// 4. Direct UPDATE query: no need to load each entity
 int affected = entityManager.createQuery(
         "update PurchaseOrder o set o.archived = true " +
         "where o.status = :status")
@@ -31,40 +31,40 @@ int affected = entityManager.createQuery(
     .executeUpdate();
 ```
 
-Đoạn code chỉ minh họa bốn cơ chế, không khuyên thực hiện tất cả trong cùng một transaction. Đặc biệt, **bulk update có thể làm các managed entities đã tải trước đó trở nên cũ**; phải tổ chức ranh giới đọc/ghi rõ ràng.
+This snippet merely illustrates the four mechanisms; it does not advise performing all of them in the same transaction. Specifically, **bulk updates can leave previously loaded managed entities stale**; clear read/write boundaries must be maintained.
 
-Mục tiêu bài học là hiểu đúng vòng đời entity, thời điểm SQL được gửi xuống database, trạng thái của object Java sau thao tác và những rủi ro về transaction, version, callback, cascade, dữ liệu cũ trong persistence context.
+The lesson goal is to accurately understand the entity lifecycle, when SQL is sent to the database, Java object state after operations, and risks involving transactions, versions, callbacks, cascades, and stale data in the persistence context.
 
-## 1. Bốn trạng thái entity cần nhớ
+## 1. The Four Entity States to Remember
 
-Jakarta Persistence quản lý các object entity theo một vòng đời có thể tóm lược như sau:
+Jakarta Persistence manages entity objects according to a lifecycle that can be summarized as:
 
-| Trạng thái | Ý nghĩa | Hibernate có tự theo dõi thay đổi trên object này không? |
+| State | Meaning | Does Hibernate Automatically Track Changes on This Object? |
 |---|---|---|
-| **New / transient** | Object Java mới, chưa được gắn với persistence context | Chưa; phải `persist` hoặc dùng một luồng merge phù hợp |
-| **Managed / persistent** | Object thuộc một persistence context, có identity được ORM quản lý | Có, theo mapping/dirty checking và trạng thái read-only |
-| **Detached** | Object từng được quản lý nhưng không còn thuộc persistence context hiện tại | Không; sửa object không tự phát SQL |
-| **Removed** | Object managed đã được đánh dấu xóa | Hibernate lên lịch xóa theo lifecycle; không xem là đối tượng cập nhật thông thường |
+| **New / transient** | New Java object, not yet attached to a persistence context | Not yet; must call `persist` or use an appropriate merge flow |
+| **Managed / persistent** | Object belonging to a persistence context, with ORM-managed identity | Yes, per mapping/dirty checking and read-only state |
+| **Detached** | Object previously managed, no longer belonging to the current persistence context | No; editing the object does not auto-emit SQL |
+| **Removed** | Managed object marked for deletion | Hibernate schedules deletion per lifecycle; do not treat as a normal update target |
 
 ```mermaid
 stateDiagram-v2
     [*] --> New: new Entity()
     New --> Managed: persist(newEntity)
-    New --> Managed: merge(newEntity) trả managed copy
+    New --> Managed: merge(newEntity) returns managed copy
     Managed --> Detached: detach / clear / close
-    Detached --> Managed: merge(detached) trả managed copy
+    Detached --> Managed: merge(detached) returns managed copy
     Managed --> Removed: remove(managed)
-    Removed --> [*]: flush và commit
-    Managed --> Managed: sửa field + dirty checking
+    Removed --> [*]: flush and commit
+    Managed --> Managed: edit fields + dirty checking
 ```
 
-Sơ đồ mô tả khái niệm, không phải mọi trường hợp `merge` đều đơn giản như mũi tên: provider có thể tìm instance đã tồn tại, tải dữ liệu, cấp ID, kiểm tra version và áp dụng cascade. Với entity đã removed, các thao tác tiếp theo còn phụ thuộc contract JPA và thời điểm flush/rollback.
+The diagram depicts the concept; not every `merge` case is as simple as a single arrow: the provider may look up an existing instance, load data, allocate an ID, check versions, and apply cascades. For removed entities, subsequent operations also depend on the JPA contract and flush/rollback timing.
 
-Một persistence context thường được ứng dụng truy cập qua `EntityManager`, còn Hibernate `Session` là API nền tảng có các tính năng riêng.
+A persistence context is typically accessed by the application through `EntityManager`, while Hibernate `Session` is the underlying API with additional features.
 
-### 1.1. Managed object có danh tính bên trong persistence context
+### 1.1. Managed Objects Have Identity Within the Persistence Context
 
-Trong cùng một persistence context, Hibernate có xu hướng duy trì **một managed instance cho mỗi entity type + primary key**:
+Within a single persistence context, Hibernate tends to maintain **one managed instance per entity type + primary key**:
 
 ```java
 PurchaseOrder first =
@@ -73,61 +73,61 @@ PurchaseOrder first =
 PurchaseOrder again =
     entityManager.find(PurchaseOrder.class, orderId);
 
-System.out.println(first == again); // true trong cùng context
+System.out.println(first == again); // true within the same context
 ```
 
-Điều này giúp Hibernate biết object nào đang đại diện bản ghi nào và theo dõi trạng thái để phát `UPDATE` khi flush. Nhưng object có ID không đương nhiên là managed:
+This lets Hibernate know which object represents which record and track state to emit `UPDATE` on flush. However, an object having an ID is not automatically managed:
 
 ```java
 boolean managed = entityManager.contains(first);
 ```
 
-`contains` chỉ kiểm tra object cụ thể trong persistence context hiện tại, không tìm theo ID để kết luận mọi object cùng ID đều được quản lý.
+`contains` checks only that specific object inside the current persistence context; it does not look up by ID to conclude every object with the same ID is managed.
 
-### 1.2. Persist, merge và bulk update tác động lên những tầng khác nhau
+### 1.2. Persist, Merge, and Bulk Update Act at Different Layers
 
 ```mermaid
 flowchart TD
-    A["Object Java"] --> B{"Đang ở trạng thái nào?"}
+    A["Java Object"] --> B{"Which state is it in?"}
     B -- "New" --> C["persist"]
-    B -- "Managed" --> D["Đổi thuộc tính"]
+    B -- "Managed" --> D["Modify properties"]
     B -- "Detached" --> E["merge"]
-    C --> F["Managed state trong Persistence Context"]
+    C --> F["Managed state in Persistence Context"]
     D --> F
-    E --> G["Bản sao managed được trả về"]
+    E --> G["Managed copy returned"]
     G --> F
     F --> H["Dirty checking / insert scheduling"]
     H --> I["flush → SQL INSERT / UPDATE"]
-    J["Bulk JPQL/HQL hoặc native SQL"] --> K["executeUpdate"]
-    K --> L[("Database trực tiếp")]
+    J["Bulk JPQL/HQL or native SQL"] --> K["executeUpdate"]
+    K --> L[("Database directly")]
     I --> L
-    M["Entity managed đã tải trước bulk"] -. "có thể stale" .-> J
+    M["Managed entity loaded before bulk"] -. "can become stale" .-> J
 ```
 
-Các câu lệnh bulk `UPDATE` và `DELETE` tạo đường đi khác: ứng dụng biểu diễn phép biến đổi trên tập hàng database thay vì gọi method trên từng managed entity.
+Bulk `UPDATE` and `DELETE` statements take a different path: the application expresses a transformation over a set of database rows instead of invoking methods on individual managed entities.
 
-## 2. Bảng so sánh nhanh: persist, merge, dirty checking và bulk update
+## 2. Quick Comparison Table: persist, merge, Dirty Checking, and Bulk Update
 
-| Tiêu chí | `persist` | `merge` | Đổi managed entity | JPQL/HQL hoặc SQL update trực tiếp |
+| Criterion | `persist` | `merge` | Modifying Managed Entity | Direct JPQL/HQL or SQL Update |
 |---|---|---|---|---|
-| Mục đích chính | Tạo entity mới | Hợp nhất trạng thái từ object khác vào managed instance | Chỉnh sửa entity đã quản lý | Thay đổi hàng theo điều kiện SQL/query |
-| Đầu vào | Entity new phù hợp | New hoặc detached, đôi khi managed | Managed entity | Điều kiện, tham số, tên entity/bảng |
-| Kết quả Java | Entity đầu vào trở thành managed | **Trả về managed instance**, có thể khác đầu vào | Vẫn là chính managed object | Trả về số lượng bị ảnh hưởng (ý nghĩa theo API/query) |
-| Thời điểm SQL | Có thể hoãn tới flush; IDENTITY có thể insert sớm | Có thể SELECT trước; insert/update khi cần | Thường ở flush | `executeUpdate()` thực thi bulk statement |
-| Dirty checking | Sau persist, object được managed | Trên managed instance đích | Có | **Không** dirty-check từng hàng được cập nhật |
-| Cascades | `CascadeType.PERSIST` khi mapping cho phép | `CascadeType.MERGE` khi mapping cho phép | Quan hệ/lifecycle theo mapping | Không thực thi cascade lifecycle JPA trên từng entity |
-| Callbacks | Lifecycle insert thông thường | Tùy entity thực sự được insert/update | Lifecycle update thông thường | Không chạy lifecycle callback cho từng hàng do bulk tác động |
-| `@Version` | Thiết lập version theo ORM | Có thể kiểm tra version khi hợp nhất/cập nhật | Optimistic locking thông thường | **Không tự giống** update versioned entity thông thường |
-| Persistence context | Quản lý đầu vào | Quản lý object trả về | Quản lý object đang sửa | Có thể để object đã managed **bị stale** |
-| Bài toán phù hợp | Tạo bản ghi | Xử lý detached graph có chủ đích | Thao tác nghiệp vụ từng entity | Cập nhật/xóa hàng loạt, thao tác có điều kiện |
+| Primary purpose | Create a new entity | Merge state from another object into a managed instance | Edit an already-managed entity | Modify rows matching SQL/query conditions |
+| Input | Suitable new entity | New or detached, occasionally managed | Managed entity | Conditions, parameters, entity/table names |
+| Java result | Input entity becomes managed | **Returns managed instance**, potentially distinct from input | Remains that same managed object | Returns affected count (meaning per API/query) |
+| SQL timing | Can defer to flush; IDENTITY may insert early | May SELECT first; insert/update as needed | Typically at flush | `executeUpdate()` executes bulk statement |
+| Dirty checking | After persist, object is managed | On target managed instance | Yes | **Does not** dirty-check individual updated rows |
+| Cascades | `CascadeType.PERSIST` when mapping permits | `CascadeType.MERGE` when mapping permits | Relationships/lifecycle per mapping | Does not execute per-entity JPA lifecycle cascades |
+| Callbacks | Normal insert lifecycle | Depends on which entities actually insert/update | Normal update lifecycle | Does not run lifecycle callbacks for each affected row |
+| `@Version` | Initializes version per ORM | Can check version on merge/update | Normal optimistic locking | **Does not automatically match** normal versioned entity updates |
+| Persistence context | Manages the input | Manages the returned object | Manages the edited object | Can leave already-managed objects **stale** |
+| Suitable problem | Creating records | Intentionally processing detached graphs | Per-entity business operations | Mass updates/deletes, conditional mutations |
 
-**Lưu ý số lượng từ `executeUpdate()`:** với JPQL/HQL, đó là số lượng entity bị ảnh hưởng theo semantics của query provider; với inheritance mapping, một bulk mutation có thể sinh nhiều SQL statements/hàng vật lý. Không mặc định đây luôn là số lượng hàng vật lý ở một bảng. Với native JDBC/SQL, số row count còn phụ thuộc driver và DBMS.
+**Note on counts from `executeUpdate()`:** in JPQL/HQL, it is the number of affected entities per the query provider's semantics; with inheritance mappings, a single bulk mutation can generate multiple SQL statements/physical rows. Do not assume this is always the physical row count in one table. With native JDBC/SQL, row counts also depend on driver and DBMS.
 
-## 3. persist(): đưa một entity mới vào trạng thái managed
+## 3. persist(): Bringing a New Entity into the Managed State
 
-### 3.1. Cách dùng cơ bản
+### 3.1. Basic Usage
 
-Xét entity đơn hàng:
+Consider an order entity:
 
 ```java
 import jakarta.persistence.*;
@@ -196,7 +196,7 @@ public enum OrderStatus {
 }
 ```
 
-Tạo entity mới trong một transaction:
+Creating a new entity in a transaction:
 
 ```java
 @Transactional
@@ -205,60 +205,60 @@ public Long createOrder(String orderCode) {
 
     entityManager.persist(order);
 
-    // Cùng object vừa được chuyển sang trạng thái managed.
+    // The exact object just transitioned to managed state.
     assert entityManager.contains(order);
 
     return order.getId();
 }
 ```
 
-Ở đây dùng `GenerationType.IDENTITY`. Hibernate thường cần thực thi insert để lấy generated ID, nhưng chi tiết thời điểm xảy ra SQL phụ thuộc provider, flush mode, transaction và cấu hình ID. Nếu dùng `SEQUENCE`, Hibernate có thể cấp ID trước `INSERT`. Do đó, không coi `id != null` là bằng chứng chắc chắn rằng transaction đã commit.
+`GenerationType.IDENTITY` is used here. Hibernate typically needs to execute the insert to obtain the generated ID, though exact SQL timing depends on provider, flush mode, transaction, and ID settings. With `SEQUENCE`, Hibernate can allocate an ID before `INSERT`. Therefore, do not treat `id != null` as definitive proof the transaction has committed.
 
-### 3.2. persist không nhất thiết thực thi INSERT tức thì
+### 3.2. persist Does Not Necessarily Execute INSERT Immediately
 
 ```java
 PurchaseOrder order = new PurchaseOrder("PO-2026-01");
 
 entityManager.persist(order);
 
-// Hibernate có thể đã insert để lấy IDENTITY key,
-// hoặc vẫn còn SQL cần đẩy xuống DB.
+// Hibernate may have already inserted to get an IDENTITY key,
+// or may still have SQL pending to push to the DB.
 
-entityManager.flush(); // Đồng bộ pending SQL.
+entityManager.flush(); // Synchronize pending SQL.
 ```
 
-`flush()` yêu cầu Hibernate gửi SQL cần thiết, nhưng **không phải commit**. Database vẫn có thể rollback transaction sau flush vì lỗi, exception hoặc quyết định của application.
+`flush()` tells Hibernate to send the required SQL, yet **is not commit**. The database can still roll back the transaction after flush due to errors, exceptions, or application decisions.
 
 ```text
 new Java object
        ↓ persist
-managed entity trong persistence context
+managed entity in persistence context
        ↓ flush / SQL INSERT
-bản ghi trong transaction DB
-       ↓ commit thành công
-thay đổi được xác nhận
+row inside DB transaction
+       ↓ successful commit
+changes confirmed
 ```
 
-Khi ID được cấp từ sequence hoặc identity, các “khoảng trống ID” sau rollback không phải bằng chứng hệ thống làm mất bản ghi; cơ chế cấp số ở nhiều DBMS không hoàn nguyên mọi giá trị đã cấp.
+When IDs come from a sequence or identity, "ID gaps" after rollback are not proof the system lost records; allocation mechanisms in many DBMSs do not rewind every issued value.
 
-### 3.3. Điều gì xảy ra nếu gọi persist với entity không new?
+### 3.3. What Happens If You Call persist on a Non-New Entity?
 
-`persist` dành cho việc đưa một **new entity** vào persistence context. Nếu truyền detached entity hoặc object mang danh tính đã tồn tại theo cách không hợp lệ, Hibernate/JPA có thể báo lỗi như entity exists, detached entity passed to persist, identifier conflict hoặc constraint violation, tùy tình huống và thời điểm flush.
+`persist` is meant to bring a **new entity** into the persistence context. Passing a detached entity or an object carrying an already-existing identity improperly can make Hibernate/JPA report errors such as entity exists, detached entity passed to persist, identifier conflict, or constraint violation, depending on the scenario and flush timing.
 
-Không dùng:
+Avoid:
 
 ```java
 PurchaseOrder detached = loadOrderInPreviousRequest();
 
-// Không phải cách cập nhật detached:
+// Not the way to update a detached entity:
 entityManager.persist(detached);
 ```
 
-Cũng không nên “chữa” bằng cách đặt `id = null` cho một detached entity rồi `persist`: cách đó có thể tạo bản ghi trùng và làm mất semantics của identity/quan hệ.
+Nor should you "fix" it by setting `id = null` on a detached entity and calling `persist`: that can create duplicate records and break identity/relationship semantics.
 
 ### 3.4. Cascade PERSIST
 
-Khi parent chứa entity con có cùng vòng đời, có thể cấu hình:
+When a parent contains child entities sharing its lifecycle, you can configure:
 
 ```java
 @OneToMany(
@@ -268,7 +268,7 @@ Khi parent chứa entity con có cùng vòng đời, có thể cấu hình:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Khi persist parent, thao tác persist có thể lan đến các child phù hợp. Nhưng **cascade không tự đồng bộ hai phía quan hệ**. Parent phải có helper gán owning side:
+When persisting the parent, the persist operation can propagate to appropriate children. However, **cascade does not auto-synchronize both sides of a relationship**. The parent must have a helper assigning the owning side:
 
 ```java
 public void addLine(OrderLine line) {
@@ -277,11 +277,11 @@ public void addLine(OrderLine line) {
 }
 ```
 
-Không dùng `CascadeType.ALL` tùy tiện giữa entity có vòng đời độc lập (như Order và Customer) vì thao tác remove từ một entity có thể lan tới entity không nên xóa.
+Do not blindly apply `CascadeType.ALL` between entities with independent lifecycles (like Order and Customer), because a remove operation from one entity could propagate to an entity that must not be deleted.
 
-## 4. Thay đổi managed entity: nhiều khi không cần gọi persist hoặc merge
+## 4. Modifying a Managed Entity: Often No Need to Call persist or merge
 
-Đây là tình huống phổ biến nhất khi cập nhật một bản ghi theo nghiệp vụ.
+This is the most common case when updating a record in business logic.
 
 ```java
 @Transactional
@@ -295,12 +295,12 @@ public void confirm(Long orderId) {
 
     order.confirm();
 
-    // Không cần entityManager.persist(order);
-    // Không cần entityManager.merge(order).
+    // No need for entityManager.persist(order);
+    // No need for entityManager.merge(order).
 }
 ```
 
-Entity tải từ `find` là managed. Hibernate so sánh state theo cơ chế dirty checking hoặc theo dõi qua enhancement, sau đó tạo SQL update ở flush phù hợp.
+An entity loaded from `find` is managed. Hibernate compares state via dirty checking or enhancement tracking, then generates update SQL at the appropriate flush.
 
 ```mermaid
 sequenceDiagram
@@ -312,60 +312,60 @@ sequenceDiagram
     App->>ORM: find(Order, id)
     ORM->>DB: SELECT ...
     DB-->>ORM: status=DRAFT, version=4
-    ORM->>PC: Managed entity + trạng thái gốc
+    ORM->>PC: Managed entity + original state
     ORM-->>App: order
     App->>App: order.confirm()
-    Note over App,PC: status trong object = CONFIRMED
+    Note over App,PC: status in object = CONFIRMED
     App->>ORM: flush / transaction commit
     ORM->>PC: Dirty checking
     ORM->>DB: UPDATE ... WHERE id=? AND version=4
     DB-->>ORM: affected rows
-    Note over ORM,DB: Commit còn phụ thuộc transaction
+    Note over ORM,DB: Commit still depends on transaction
 ```
 
-Không đồng nhất “đã gọi setter” với “database đã update”. Trong cùng Java object, getter có thể trả giá trị mới ngay lập tức nhưng SQL chưa được gửi. Gọi `flush` để đồng bộ cũng chưa chứng minh commit thành công.
+Do not equate "called setter" with "database updated". On the same Java object, getters can return the new value immediately even though SQL has not been sent yet. Calling `flush` to synchronize also does not prove commit succeeded.
 
-### 4.1. Vì sao không nên gọi merge cho mọi managed entity?
+### 4.1. Why Should You Not Call merge on Every Managed Entity?
 
-`merge` về cơ bản là thao tác **sao chép state vào một managed representation**. Với managed entity thông thường, Hibernate đã biết state; gọi merge lại chỉ gây nhầm lẫn về API, có thể kích hoạt xử lý cascade và làm người đọc tưởng rằng nếu thiếu merge thì cập nhật sẽ không được lưu.
+`merge` is fundamentally an operation to **copy state into a managed representation**. For a normal managed entity, Hibernate already knows its state; calling merge again only confuses API intent, can trigger cascade processing, and misleads readers into thinking updates wouldn't save without merge.
 
-Ví dụ thường là đủ:
+Usually this is sufficient:
 
 ```java
 Order order = entityManager.find(Order.class, id);
 order.changeShippingAddress(newAddress);
-// Để Hibernate flush.
+// Let Hibernate flush.
 ```
 
-Nếu repository/service của dự án quy định gọi `save` theo convention, cần hiểu bản chất `save` của framework chứ không suy ra JPA bắt buộc phải có lệnh “save” cho mọi update.
+If a project's repository/service convention mandates calling `save`, understand the framework's `save` mechanics rather than inferring JPA requires a "save" call for every update.
 
-### 4.2. Không chỉ scalar fields được theo dõi
+### 4.2. Not Only Scalar Fields Are Tracked
 
-Một managed entity có thể có thay đổi:
+A managed entity can have changes on:
 
-- `String`, `BigDecimal`, `LocalDate` và các giá trị basic.
-- `@Embedded` value object.
-- Quan hệ `@ManyToOne`/`@OneToOne` ở phía sở hữu.
-- `@OneToMany`/`@ManyToMany`/`@ElementCollection` theo collection mapping.
-- Giá trị mutable như `Date` hoặc JSON custom type theo mutability metadata.
+- `String`, `BigDecimal`, `LocalDate`, and basic values.
+- `@Embedded` value objects.
+- `@ManyToOne`/`@OneToOne` relationships on the owning side.
+- `@OneToMany`/`@ManyToMany`/`@ElementCollection` per collection mapping.
+- Mutable values like `Date` or JSON custom types per mutability metadata.
 
-Với quan hệ hai chiều, phải đồng bộ hai phía bằng helper phù hợp; owning side quyết định FK. Với JSON/custom basic value mutable, cần deep copy/equality/MutabilityPlan chính xác để Hibernate không bỏ sót thay đổi tại chỗ.
+For bidirectional relationships, synchronize both sides using appropriate helpers; the owning side governs the FK. For mutable JSON/custom basic values, ensure accurate deep copy/equality/`MutabilityPlan` so Hibernate does not miss in-place mutations.
 
-## 5. merge(): hợp nhất trạng thái, không phải “lưu chính object đầu vào”
+## 5. merge(): Merging State, Not "Saving the Input Object Itself"
 
-Điểm dễ nhầm nhất của `merge` là **object được truyền vào và object được trả về không nhất thiết là cùng một instance**.
+The easiest thing to get wrong with `merge` is that **the passed-in object and the returned object are not necessarily the same instance**.
 
-### 5.1. Ví dụ detached entity
+### 5.1. Detached Entity Example
 
-Giả sử entity được tải ở request trước, persistence context cũ đã đóng:
+Suppose an entity was loaded in a previous request and the old persistence context has closed:
 
 ```java
 PurchaseOrder detached = loadFromEarlierContext();
 
-detached.confirm(); // Chỉ sửa object detached trong RAM.
+detached.confirm(); // Modifies only the detached object in RAM.
 ```
 
-Khi vào transaction mới:
+Upon entering a new transaction:
 
 ```java
 @Transactional
@@ -374,54 +374,54 @@ public void mergeDetached(PurchaseOrder detached) {
         entityManager.merge(detached);
 
     System.out.println(entityManager.contains(detached));
-    // Thường false nếu detached thực sự khác managed instance.
+    // Usually false if detached truly differs from the managed instance.
 
     System.out.println(entityManager.contains(managed));
-    // true nếu merge thành công và context còn hoạt động.
+    // true if merge succeeds and context remains active.
 
-    // Những thay đổi tiếp theo nên thực hiện trên managed.
+    // Subsequent changes should be performed on managed.
 }
 ```
 
-**Quy tắc then chốt: dùng instance trả về từ `merge`.** Với một detached input, JPA copy state của nó vào một managed instance hiện có hoặc mới được xác lập cho identity đó. Detached input không trở thành managed chỉ vì được truyền vào method.
+**Core rule: use the instance returned by `merge`.** For a detached input, JPA copies its state onto an existing or newly established managed instance for that identity. The detached input does not become managed just by being passed to the method.
 
 ```mermaid
 flowchart LR
     A["Detached object D<br/>id=42, status=CONFIRMED"] --> B["merge(D)"]
     B --> C["Managed object M<br/>id=42, status=CONFIRMED"]
-    C --> D["Flush SQL nếu dirty"]
-    A -. "D vẫn detached" .-> A
+    C --> D["Flush SQL if dirty"]
+    A -. "D stays detached" .-> A
 ```
 
-Một thao tác sau merge trên object cũ:
+Follow-up mutations after merge on the old object:
 
 ```java
 PurchaseOrder managed = entityManager.merge(detached);
 
 detached.setSomeValue("newer");
 
-// Không giả định thay đổi sau merge trên detached
-// sẽ được copy tiếp vào managed.
+// Do not assume post-merge edits on detached
+// will be copied onto managed.
 ```
 
-phải được tránh. Nếu muốn thay đổi tiếp sau merge:
+must be avoided. If you want to continue editing after merge:
 
 ```java
 PurchaseOrder managed = entityManager.merge(detached);
 managed.changeDeliveryNote("newer");
 ```
 
-Ví dụ gọi method tương ứng với entity có API đó, không yêu cầu setter công khai.
+The example calls a method matching an entity with that API, without requiring public setters.
 
-### 5.2. Hibernate lấy managed instance ở đâu?
+### 5.2. Where Does Hibernate Get the Managed Instance?
 
-Nếu persistence context đã có một entity managed với cùng identity, merge có thể copy state vào instance đó. Nếu chưa có, provider có thể tải bản ghi từ DB hoặc tạo managed representation thích hợp. Với detached entity có `@Version`, việc merge/cập nhật có thể phát hiện optimistic locking conflict khi version đã cũ.
+If the persistence context already holds a managed entity with the same identity, merge can copy state into that instance. If not, the provider can load the record from the DB or create an appropriate managed representation. For detached entities with `@Version`, merging/updating can detect optimistic locking conflicts when the version is stale.
 
-Không mặc định `merge` luôn tạo một câu `UPDATE` ngay tại dòng gọi, hoặc luôn cần một SELECT duy nhất. SQL thực tế phụ thuộc state, identity, version, cascade, cấu hình và phiên bản Hibernate.
+Do not assume `merge` always produces an `UPDATE` at the call line, or always requires a single SELECT. Actual SQL depends on state, identity, version, cascades, configuration, and Hibernate version.
 
-### 5.3. Merge có thể xử lý entity mới
+### 5.3. Merge Can Handle New Entities
 
-`merge` không chỉ dùng cho detached entity. Theo JPA contract, khi truyền **new entity**, trạng thái có thể được copy vào một **managed entity mới**; provider có thể lên lịch insert.
+`merge` is not used exclusively for detached entities. Under the JPA contract, when passing a **new entity**, state can be copied into a **new managed entity**; the provider can schedule an insert.
 
 ```java
 PurchaseOrder transientOrder =
@@ -431,9 +431,9 @@ PurchaseOrder managedCopy =
     entityManager.merge(transientOrder);
 ```
 
-Tuy nhiên, nếu mục đích là tạo một entity mới trong domain, **`persist` thường biểu đạt ý định rõ hơn**: nó quản lý chính input entity mới. Không nên chọn `merge` chỉ để có một API dùng cho mọi create/update mà bỏ qua khác biệt lifecycle.
+However, if the goal is creating a new domain entity, **`persist` usually expresses intent more clearly**: it manages the new input entity itself. Do not pick `merge` just to have one API for all creates/updates while ignoring lifecycle differences.
 
-### 5.4. Cascade MERGE không giống cascade PERSIST
+### 5.4. Cascade MERGE Is Not the Same as Cascade PERSIST
 
 ```java
 @OneToMany(
@@ -443,46 +443,46 @@ Tuy nhiên, nếu mục đích là tạo một entity mới trong domain, **`per
 private List<OrderLine> lines;
 ```
 
-Khi merge parent, thao tác merge có thể lan sang các child theo mapping. Nhưng:
+When merging the parent, the merge operation can propagate to children per the mapping. However:
 
-- Cascade MERGE **không đồng nghĩa** rằng child mới được xử lý giống cascade PERSIST trong mọi tình huống.
-- Mỗi child có identity và lifecycle cần xác định.
-- Object graph detached có thể có child bị xóa, child mới, child bị chuyển owner; semantics với orphanRemoval, equality và cascade phải được thiết kế cẩn thận.
-- Nhiều bản object detached khác nhau nhưng cùng identity trong một graph có thể gây xung đột entity copy/duplicate representations tùy Hibernate config.
-- Merge một graph lớn có thể phát sinh nhiều truy vấn và ghi đè dữ liệu không có ý định sửa.
+- Cascade MERGE **does not mean** new children are handled identically to cascade PERSIST in all scenarios.
+- Each child has an identity and lifecycle that must be well-defined.
+- A detached object graph can have deleted children, new children, or children transferred across owners; semantics with orphanRemoval, equality, and cascades must be designed carefully.
+- Multiple distinct detached object instances sharing the same identity in one graph can cause entity-copy/duplicate-representation conflicts depending on Hibernate config.
+- Merging a large graph can trigger many queries and overwrite data you did not intend to modify.
 
-Vì vậy, không đưa object graph nhận trực tiếp từ API vào `merge` chỉ vì DTO có cấu trúc giống entity.
+Therefore, do not pass an object graph received directly from an API into `merge` just because a DTO resembles an entity.
 
-## 6. Rủi ro “ghi đè nguyên trạng thái” khi merge dữ liệu không đầy đủ
+## 6. Risk of "Full-State Overwrite" When Merging Incomplete Data
 
-Giả sử đơn hàng có `status`, `deliveryNote` và `shippingAddress`. Client chỉ muốn đổi ghi chú giao hàng, nhưng gửi request:
+Suppose an order has `status`, `deliveryNote`, and `shippingAddress`. A client only wants to change the delivery note and sends:
 
 ```json
 {
   "id": 42,
-  "deliveryNote": "Gọi trước khi giao"
+  "deliveryNote": "Call before delivery"
 }
 ```
 
-Nếu deserialize JSON thẳng thành `PurchaseOrder` rồi gọi `merge`, những field không có trong request có thể trở thành `null`/giá trị mặc định trong object đầu vào. Merge nhằm sao chép **trạng thái object**, không tự biết field nào là “không được client gửi” theo semantics PATCH.
+If deserializing JSON straight into `PurchaseOrder` and calling `merge`, fields absent from the request can become `null`/defaults in the input object. Merge copies **object state**, without knowing which fields were "omitted by the client" in PATCH semantics.
 
 ```java
-// Cách làm dễ gây mất dữ liệu:
+// Data-loss-prone pattern:
 PurchaseOrder detached = deserializeRequestAsEntity(body);
 entityManager.merge(detached);
 ```
 
-Nguy cơ:
+Risks:
 
-1. Field không có trong JSON bị ghi đè thành `null`.
-2. Quan hệ bị thay bằng empty collection hoặc object detached giả.
-3. Trạng thái nghiệp vụ bị client tự đặt mà không qua domain method.
-4. Version/ID bị client cung cấp sai hoặc cố ý chỉnh sửa.
-5. Các field bảo mật như owner/tenant/approvedBy bị thao túng nếu binding không được giới hạn.
+1. Fields omitted from JSON are overwritten with `null`.
+2. Relationships are replaced with empty collections or fake detached objects.
+3. Business statuses are set arbitrarily by the client without going through domain methods.
+4. Version/ID are supplied inaccurately or tampered with by the client.
+5. Security fields such as `owner`/`tenant`/`approvedBy` are manipulated if binding is unrestricted.
 
-### 6.1. Mẫu an toàn hơn cho cập nhật một phần
+### 6.1. Safer Pattern for Partial Updates
 
-Dùng request DTO riêng và tải managed entity theo ID:
+Use a dedicated request DTO and load the managed entity by ID:
 
 ```java
 public record ChangeDeliveryNoteRequest(String note) {}
@@ -499,18 +499,18 @@ public void changeDeliveryNote(
         throw new NoSuchElementException("Order not found");
     }
 
-    // Xác thực user có quyền sửa order.
+    // Verify user has permission to edit order.
     order.changeDeliveryNote(request.note());
 }
 ```
 
-Ở đây thay đổi nhỏ được thực hiện có chủ đích, chỉ áp dụng cho thuộc tính mà endpoint cho phép, và dirty checking ghi nhận trên managed entity.
+Here, a small targeted change is performed deliberately, applied only to the property permitted by the endpoint, and dirty checking records it on the managed entity.
 
-Nếu use case thật sự cần replace toàn bộ entity graph theo một snapshot detached, merge vẫn có giá trị, nhưng phải xác định rõ **quyền sở hữu tất cả field**, version, cascade, orphanRemoval và conflict policy.
+If a use case genuinely requires replacing an entire entity graph from a detached snapshot, merge still has value, provided you explicitly define **field ownership**, versions, cascades, orphanRemoval, and conflict policies.
 
-## 7. Optimistic locking với persist, merge và managed update
+## 7. Optimistic Locking with persist, merge, and Managed Updates
 
-`@Version` giúp Hibernate phát hiện xung đột cập nhật đồng thời trong quy trình managed entity bình thường:
+`@Version` lets Hibernate detect concurrent update conflicts in normal managed entity workflows:
 
 ```java
 @Version
@@ -518,7 +518,7 @@ Nếu use case thật sự cần replace toàn bộ entity graph theo một snap
 private long version;
 ```
 
-Một câu UPDATE minh họa khi thay trạng thái:
+An illustrative UPDATE statement when changing status:
 
 ```sql
 UPDATE purchase_orders
@@ -527,33 +527,33 @@ WHERE id = ?
   AND row_version = ?;
 ```
 
-Hai transaction cùng đọc version 5:
+Two transactions both read version 5:
 
 ```text
-T1: đọc order id=42, version=5
-T2: đọc order id=42, version=5
-T1: confirm, UPDATE với version=5 -> thành 6
-T2: confirm, UPDATE với version=5 -> không có row khớp
-T2: nhận lỗi optimistic locking theo provider/framework
+T1: reads order id=42, version=5
+T2: reads order id=42, version=5
+T1: confirm, UPDATE with version=5 -> becomes 6
+T2: confirm, UPDATE with version=5 -> no matching row
+T2: receives optimistic locking error per provider/framework
 ```
 
-Với `merge` của detached entity, nếu data mang version cũ, Hibernate có thể phát hiện conflict khi merge, flush hoặc commit, tùy trường hợp. Không giả định lỗi luôn xảy ra tại chính lời gọi `merge`.
+With `merge` of a detached entity, if data carries an old version, Hibernate can detect the conflict at merge, flush, or commit depending on the case. Do not assume the error always occurs right at the `merge` call itself.
 
-Để giải quyết xung đột, application có thể trả lỗi cho người dùng chỉnh sửa lại, hoặc retry **toàn bộ transaction nghiệp vụ** khi operation an toàn để thử lại. Không tự tăng version hay bỏ qua version cũ chỉ để ép ghi.
+To resolve conflicts, the application can return an error for the user to re-edit, or retry **the entire business transaction** when the operation is safe to retry. Do not manually increment version or ignore old versions just to force a write.
 
-### 7.1. Version không bảo vệ mọi bất biến
+### 7.1. Version Does Not Protect All Invariants
 
-Một quy tắc “mỗi ghế chỉ được một người đặt” cần unique constraint ở DB hoặc cơ chế locking phù hợp, vì hai transaction có thể đang sửa **hai entity khác nhau**. `@Version` trên mỗi entity không tự bảo vệ quy tắc liên hàng/ liên bảng.
+A rule like "each seat can only be booked by one person" needs a DB unique constraint or appropriate locking, because two transactions may be modifying **two different entities**. `@Version` on each entity does not automatically guard cross-row or cross-table invariants.
 
-### 7.2. Merge stale state là vấn đề nghiệp vụ, không chỉ kỹ thuật
+### 7.2. Merging Stale State Is a Business Problem, Not Only Technical
 
-Một detached entity được tạo từ dữ liệu hai ngày trước có thể ghi đè trạng thái mới nếu không có version hoặc conflict policy. Hibernate không tự suy luận dữ liệu nào có ưu tiên đúng cho domain. Với request cập nhật, nên mang version/ETag khi có yêu cầu kiểm soát “không ghi đè thay đổi của người khác”.
+A detached entity built from two-day-old data can overwrite fresh state if there is no version or conflict policy. Hibernate cannot guess which data takes domain priority. For update requests, carry a version/ETag whenever preventing "overwriting someone else's changes" is required.
 
-## 8. Cập nhật trực tiếp bằng JPQL/HQL: bulk UPDATE
+## 8. Direct Updates via JPQL/HQL: Bulk UPDATE
 
-Một **bulk update** thay đổi nhiều hàng dựa trên điều kiện, không cần `find` từng entity.
+A **bulk update** modifies many rows based on conditions without calling `find` on every entity.
 
-Ví dụ nghiệp vụ dọn dữ liệu cũ: đánh dấu những đơn đã hủy là archived:
+Example data-cleanup task marking cancelled orders as archived:
 
 ```java
 @Transactional
@@ -571,18 +571,18 @@ public int archiveCancelledOrders() {
 }
 ```
 
-JPQL dùng **tên entity và tên thuộc tính Java**, không phải tên bảng/cột SQL:
+JPQL uses **Java entity names and property names**, not SQL table/column names:
 
 ```text
 JPQL:  update PurchaseOrder o set o.archived = true
 SQL:   UPDATE purchase_orders SET archived = true
 ```
 
-Hibernate quyết định SQL thực tương ứng với mapping và Dialect. `executeUpdate()` thực thi câu mutation query và trả kết quả ảnh hưởng theo semantics JPA/Hibernate.
+Hibernate determines the real SQL matching the mapping and Dialect. `executeUpdate()` executes the mutation query and returns the affected count per JPA/Hibernate semantics.
 
-### 8.1. Vì sao bulk update nhanh hơn cho tập lớn?
+### 8.1. Why Is Bulk Update Faster for Large Sets?
 
-Cách sửa từng entity có thể làm:
+Editing entities one by one might do:
 
 ```java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -600,28 +600,28 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Cách này có thể cần tải nhiều object vào persistence context, kiểm tra dirty state, callback và phát nhiều SQL updates, dù Hibernate có thể batch chúng.
+This approach may load many objects into the persistence context, check dirty state, run callbacks, and issue many SQL updates, even if Hibernate batches them.
 
-Bulk update chuyển phép biến đổi thành **một query ở cấp dữ liệu** (hoặc một số SQL statements tùy mapping), không cần hydrate toàn bộ entities. Phù hợp khi operation giống nhau cho nhiều hàng và không cần gọi domain method/callback từng bản ghi.
+Bulk update turns the transformation into **one data-level query** (or a few SQL statements depending on mapping), without hydrating full entities. It suits cases where the operation is uniform across many rows and per-record domain methods/callbacks are unnecessary.
 
-Nhưng đổi lại, bulk update bỏ qua những cơ chế cấp entity thường là lý do chúng ta dùng ORM.
+In return, bulk update bypasses the entity-level mechanisms that are often why we use an ORM.
 
-### 8.2. Bulk update không chạy domain methods cho từng bản ghi
+### 8.2. Bulk Updates Do Not Run Per-Record Domain Methods
 
 ```java
-// Bulk query không gọi order.archive() cho từng PurchaseOrder.
+// Bulk query does not invoke order.archive() for each PurchaseOrder.
 update PurchaseOrder o
 set o.archived = true
 where o.status = :status
 ```
 
-Nếu `archive()` còn kiểm tra điều kiện ngoài status, tạo event hoặc ghi audit log, JPQL trên **không tự chạy những hành vi đó**. Để dùng bulk an toàn, cần xem phép biến đổi có hoàn toàn thể hiện bằng điều kiện query và database constraints không.
+If `archive()` checks conditions beyond status, emits events, or writes audit logs, the JPQL above **will not automatically run those behaviors**. To use bulk safely, verify whether the transformation is fully expressible via query predicates and database constraints.
 
-Nếu mỗi đơn có chính sách khác nhau theo thời điểm, số lượng line items, tenant, quyền và trạng thái liên quan, bulk update có thể không còn đơn giản và an toàn.
+If each order has differing policies by timestamp, line item count, tenant, permissions, and related state, a bulk update may no longer be simple or safe.
 
-## 9. Bulk JPQL/HQL bỏ qua trạng thái managed entity đã tải
+## 9. Bulk JPQL/HQL Bypasses Already-Loaded Managed Entity State
 
-Giả sử trong cùng persistence context:
+Suppose within the same persistence context:
 
 ```java
 PurchaseOrder order =
@@ -636,10 +636,10 @@ entityManager.createQuery(
     .executeUpdate();
 
 System.out.println(order.isArchived());
-// Vẫn có thể là false: object đã managed bị stale.
+// May still be false: the managed object became stale.
 ```
 
-Hibernate đã gửi bulk UPDATE tới database, nhưng **không tự duyệt từng managed object tương ứng để sửa các field trong RAM**. `@Version`/snapshot và những cache đang giữ state cũng có thể không phản ánh đầy đủ sự thay đổi đó.
+Hibernate sent the bulk UPDATE to the database, yet **does not automatically walk every matching managed object to update its fields in RAM**. `@Version`/snapshots and caches holding state may also fail to reflect that change.
 
 ```mermaid
 sequenceDiagram
@@ -653,27 +653,27 @@ sequenceDiagram
     PC-->>App: managed order (false)
     App->>DB: bulk UPDATE archived=true
     DB-->>App: affected=1
-    Note over PC: order trong RAM vẫn false
+    Note over PC: order in RAM is still false
     App->>App: order.isArchived()
-    Note over App: Có thể đọc false dù DB đã true
+    Note over App: Can read false even though DB is true
 ```
 
-Đây là một lý do quan trọng để **không trộn bulk update với code đang tiếp tục dùng các managed entities của cùng tập hàng** mà không có chiến lược đồng bộ.
+This is a key reason to **avoid mixing bulk updates with code that continues using managed entities for the same rows** without a synchronization strategy.
 
-### 9.1. Làm mới một entity bằng refresh
+### 9.1. Refreshing One Entity with refresh
 
 ```java
 entityManager.refresh(order);
 
 System.out.println(order.isArchived());
-// Có thể thấy true sau khi tải lại từ DB theo transaction isolation.
+// Can see true after reloading from DB per transaction isolation.
 ```
 
-`refresh` yêu cầu lấy lại state của managed object. Tuy nhiên, nếu object còn **thay đổi chưa flush**, refresh có thể ghi đè những thay đổi ấy. Vì vậy phải quyết định thứ tự thao tác chứ không gọi refresh tùy tiện.
+`refresh` requests reloading the managed object's state. However, if the object still has **unflushed changes**, refresh can overwrite those changes. Therefore, decide operation order carefully instead of calling refresh arbitrarily.
 
-### 9.2. Clear toàn bộ persistence context
+### 9.2. Clearing the Entire Persistence Context
 
-Sau bulk update, nếu không cần giữ những managed instances hiện tại:
+After a bulk update, if there is no need to retain current managed instances:
 
 ```java
 entityManager.clear();
@@ -682,20 +682,20 @@ PurchaseOrder reloaded =
     entityManager.find(PurchaseOrder.class, orderId);
 ```
 
-`clear()` tách **tất cả** managed entities. Những thay đổi chưa flush có nguy cơ bị bỏ qua, nên thường cần flush các thay đổi có ý định lưu **trước** bulk hoặc trước clear theo kế hoạch cụ thể.
+`clear()` detaches **all** managed entities. Unflushed changes risk being discarded, so you typically need to flush intended changes **before** the bulk statement or before clearing per an explicit plan.
 
-### 9.3. Vì sao gọi lại find không đủ?
+### 9.3. Why Calling find Again Is Not Enough
 
 ```java
 PurchaseOrder again =
     entityManager.find(PurchaseOrder.class, orderId);
 ```
 
-Trong cùng persistence context, `find` thường trả lại instance managed hiện có. Nếu instance đó stale, gọi lại `find` không đảm bảo tải dữ liệu mới. Cần `refresh`, `clear` rồi find, hoặc sử dụng persistence context/transaction mới phù hợp.
+Within the same persistence context, `find` typically returns the existing managed instance. If that instance is stale, calling `find` again does not guarantee loading fresh data. You need `refresh`, `clear` then `find`, or a new appropriate persistence context/transaction.
 
-## 10. Thứ tự an toàn khi phối hợp ORM updates với bulk mutation
+## 10. Safe Ordering When Combining ORM Updates with Bulk Mutations
 
-Một mẫu rõ nghĩa khi transaction đã có pending dirty entities và cần chạy bulk query:
+A clear pattern when a transaction already has pending dirty entities and needs to run a bulk query:
 
 ```java
 @Transactional
@@ -705,8 +705,8 @@ public int updateAndArchive(Long orderId) {
 
     order.changeDeliveryNote("Checked");
 
-    // Nếu muốn bảo đảm các thay đổi đã theo dõi được gửi xuống DB
-    // trước khi thực hiện bulk:
+    // If you want to ensure tracked changes are sent to DB
+    // before executing bulk:
     entityManager.flush();
 
     int affected = entityManager.createQuery(
@@ -720,28 +720,28 @@ public int updateAndArchive(Long orderId) {
         .setParameter("status", OrderStatus.CANCELLED)
         .executeUpdate();
 
-    // Nếu không cần giữ object hiện tại và không có pending work:
+    // If current objects are no longer needed and no pending work remains:
     entityManager.clear();
 
     return affected;
 }
 ```
 
-Trong transaction với flush mode AUTO, Hibernate có thể tự flush phù hợp trước query, nhưng khi sự đúng đắn phụ thuộc thứ tự thì `flush()` tường minh giúp làm rõ ranh giới. Không dùng `clear` nếu còn cần chỉnh sửa các managed entities đó hoặc không muốn tách toàn bộ graph.
+In a transaction with AUTO flush mode, Hibernate may auto-flush appropriately before queries, yet when correctness depends on order, an explicit `flush()` clarifies the boundary. Do not use `clear` if you still need to edit those managed entities or do not want to detach the whole graph.
 
-**Quan trọng:** `flush()` trước bulk không tự giải quyết mọi vấn đề optimistic locking. Bulk update có thể bỏ qua version và khiến một transaction khác/managed entity đang giữ version cũ có hành vi cần xử lý riêng.
+**Important:** `flush()` before bulk does not automatically resolve all optimistic locking concerns. Bulk updates can skip versions and leave another transaction or managed entity holding an old version with behavior that needs separate handling.
 
-### 10.1. Tách command theo transaction thường dễ suy luận hơn
+### 10.1. Separating Commands by Transaction Is Usually Easier to Reason About
 
-Nếu bulk update là một tác vụ quản trị dữ liệu, thiết kế nó trong **transaction riêng**, không tải cùng tập managed entities trước đó rồi tiếp tục dùng chúng sau bulk. Việc tách này giảm aliasing và stale state trong persistence context.
+If a bulk update is a data administration job, place it in its **own transaction**, without loading the same managed entities beforehand and reusing them afterward. This separation reduces aliasing and stale state in the persistence context.
 
-Đối với use case hỗn hợp bắt buộc phải làm trong một transaction, cần cân nhắc isolation, flush, cache và exception handling.
+For mixed use cases that must run in a single transaction, evaluate isolation, flush, cache, and exception handling carefully.
 
-## 11. Bulk update có tự kiểm tra @Version không?
+## 11. Do Bulk Updates Automatically Check @Version?
 
-Thông thường, bulk JPQL/HQL update **không tự sử dụng @Version và dirty checking cho từng bản ghi giống thao tác entity managed**. Đây là một khác biệt lớn.
+Normally, bulk JPQL/HQL updates **do not automatically apply @Version and per-record dirty checking like managed entity operations**. That is a major difference.
 
-Giả sử mỗi `PurchaseOrder` có cột `row_version`. Một bulk query:
+Suppose each `PurchaseOrder` has a `row_version` column. A bulk query:
 
 ```java
 entityManager.createQuery(
@@ -751,11 +751,11 @@ entityManager.createQuery(
     .executeUpdate();
 ```
 
-không nên được giả định sẽ tự tăng version từng order theo lifecycle update bình thường. Điều này có thể khiến một managed entity ở transaction khác đang giữ version cũ không phát hiện dữ liệu `archived` đã đổi theo quy tắc mong muốn.
+should not be assumed to auto-increment each order's version like a normal lifecycle update. This can prevent a managed entity in another transaction holding an older version from noticing that `archived` changed according to expected rules.
 
-### 11.1. Điều kiện version tường minh cho một hàng
+### 11.1. Explicit Version Condition for a Single Row
 
-Với version số nguyên, khi muốn cập nhật trực tiếp một hàng và chỉ chấp nhận nếu version vẫn là giá trị client đã đọc, có thể viết:
+With numeric versions, when updating a single row directly and accepting the update only if the version still matches what the client read, you can write:
 
 ```java
 @Transactional
@@ -783,30 +783,30 @@ public boolean archiveIfVersionMatches(
 }
 ```
 
-Đây là **conditional update**, có cả kiểm tra version và tăng version tường minh cho trường numeric. Ý nghĩa kết quả:
+This is a **conditional update**, performing both an explicit version check and a version increment for a numeric field. Result meaning:
 
-- `affected == 1`: câu lệnh đã cập nhật một entity khớp điều kiện.
-- `affected == 0`: không có hàng khớp; nguyên nhân có thể là ID không tồn tại, version đã đổi, trạng thái không còn CANCELLED hoặc đã archived. Ứng dụng cần phân biệt các tình huống nếu API yêu cầu.
-- Với inheritance hoặc bulk mapping phức tạp, kiểm tra số lượng bị ảnh hưởng phải theo semantics query/provider, không suy mọi mutation đều đúng một hàng vật lý.
-- Nếu version được quản lý bằng timestamp, user type hoặc cơ chế khác, không thể áp dụng công thức `version + 1` một cách máy móc.
+- `affected == 1`: the statement updated one entity matching the conditions.
+- `affected == 0`: no row matched; the cause could be non-existent ID, changed version, status no longer CANCELLED, or already archived. The application must distinguish these cases if the API requires it.
+- With inheritance or complex bulk mappings, checking affected count must follow query/provider semantics rather than assuming every mutation corresponds to exactly one physical row.
+- If the version is managed via timestamp, user type, or another mechanism, you cannot mechanically apply `version + 1`.
 
-**Không nên trộn cách này với một managed instance của cùng order đang có pending state** rồi kỳ vọng Hibernate tự điều chỉnh version trong RAM. Tách transaction/context hoặc làm mới state có chủ đích.
+**Do not mix this approach with a managed instance of the same order holding pending state** expecting Hibernate to auto-adjust the version in RAM. Separate transactions/contexts or refresh state intentionally.
 
-### 11.2. Hibernate-specific HQL versioned update
+### 11.2. Hibernate-Specific HQL Versioned Update
 
-Một số dòng Hibernate hỗ trợ cú pháp HQL riêng cho versioned bulk update, thường được nhắc đến là `update versioned ...`. Đây **không phải JPQL portable** và có giới hạn về kiểu version/custom user types. Không đưa cú pháp đó vào code chỉ vì đọc thấy trên một phiên bản Hibernate khác; phải kiểm tra đúng release hiện tại.
+Some Hibernate lines support Hibernate-specific HQL syntax for versioned bulk updates, commonly known as `update versioned ...`. This is **not portable JPQL** and has limitations regarding version types and custom user types. Do not put this syntax into code merely because you saw it in another Hibernate release; verify against your exact current release.
 
-Dù dùng HQL versioned mutation, bulk query vẫn không tự gọi domain methods, cascade lifecycle và callback cho từng entity như cơ chế managed dirty checking.
+Even with HQL versioned mutations, bulk queries still do not invoke domain methods, lifecycle cascades, or per-entity callbacks like managed dirty checking.
 
-### 11.3. Một con số affected không thay thế xử lý concurrency
+### 11.3. An Affected Count Does Not Replace Concurrency Handling
 
-Nếu câu lệnh chỉ có `WHERE id=:id` mà không kiểm tra version/trạng thái, request cũ có thể ghi đè dữ liệu mới. Nếu dùng conditional update và thấy `affected=0`, phải trả kết quả nghiệp vụ phù hợp, không tự mặc định thử lại không giới hạn hoặc bỏ qua xung đột.
+If a statement has only `WHERE id=:id` without checking version/status, a stale request can overwrite fresh data. When using conditional updates and seeing `affected=0`, return an appropriate business outcome instead of blindly retrying indefinitely or ignoring the conflict.
 
-## 12. Bulk DELETE và EntityManager.remove() khác nhau như thế nào?
+## 12. How Do Bulk DELETE and EntityManager.remove() Differ?
 
-Để hiểu trọn “cập nhật dữ liệu trực tiếp”, cần xét thêm delete.
+To fully understand "direct data updates", we should also consider deletes.
 
-### 12.1. Xóa một managed entity
+### 12.1. Deleting a Managed Entity
 
 ```java
 @Transactional
@@ -822,17 +822,17 @@ public void deleteOrder(Long id) {
 }
 ```
 
-Đây là thao tác lifecycle entity. Hibernate có thể áp dụng:
+This is an entity lifecycle operation. Hibernate can apply:
 
-- `CascadeType.REMOVE` tới những association được cấu hình.
-- `orphanRemoval` và quy tắc vòng đời liên quan.
-- Lifecycle callbacks như `@PreRemove`, `@PostRemove`.
-- Optimistic locking/version khi xóa, tùy mapping.
-- Kiểm soát các dependent entities theo mapping.
+- `CascadeType.REMOVE` to configured associations.
+- `orphanRemoval` and related lifecycle rules.
+- Lifecycle callbacks such as `@PreRemove`, `@PostRemove`.
+- Optimistic locking/version on delete, depending on mapping.
+- Handling dependent entities per mapping.
 
-Không có nghĩa mọi delete sẽ thực thi một SQL duy nhất; quan hệ và cascade có thể tạo thêm statements.
+This does not mean every delete executes a single SQL statement; relationships and cascades can generate extra statements.
 
-### 12.2. Bulk DELETE theo JPQL
+### 12.2. Bulk DELETE via JPQL
 
 ```java
 @Transactional
@@ -850,21 +850,21 @@ public int purgeOldCancelledOrders(Instant cutoff) {
 }
 ```
 
-Đây là một phép mutation trực tiếp lên các hàng database. Nó **không gọi `entityManager.remove` cho mỗi entity**, vì vậy không tự lan truyền JPA cascade remove và callback như thao tác lifecycle thông thường. Nếu còn row con có FK, DB có thể từ chối delete hoặc thực hiện `ON DELETE CASCADE` nếu schema đã cấu hình.
+This is a direct mutation against database rows. It **does not call `entityManager.remove` for each entity**, so it does not automatically propagate JPA cascade remove or callbacks like normal lifecycle operations. If child rows with FKs still exist, the DB may reject the delete or execute `ON DELETE CASCADE` if configured in the schema.
 
-**Database cascade** (`ON DELETE CASCADE`) khác với **JPA cascade** (`CascadeType.REMOVE`): một cái do database thực thi, một cái do ORM áp dụng trong lifecycle entity.
+**Database cascade** (`ON DELETE CASCADE`) differs from **JPA cascade** (`CascadeType.REMOVE`): one is executed by the database, the other is applied by the ORM within the entity lifecycle.
 
-Bulk delete đặc biệt nguy hiểm khi dữ liệu có audit/history, soft delete, event cần phát hoặc quy tắc xóa phức tạp. Cần xác định tác dụng phụ trước khi tối ưu thành một câu SQL.
+Bulk delete is especially hazardous when data involves audit/history, soft delete, events to emit, or complex deletion rules. Assess side effects before optimizing into a single SQL statement.
 
-### 12.3. Soft delete cũng cần thống nhất chiến lược
+### 12.3. Soft Delete Also Needs a Consistent Strategy
 
-Nếu hệ thống dùng field `deleted`/`deletedAt` thay cho xóa vật lý, một câu bulk `DELETE` có thể phá chính sách soft delete. Có thể dùng bulk UPDATE cho trường trạng thái, nhưng vẫn phải xét version, callbacks, auditing và query filters.
+If the system uses a `deleted`/`deletedAt` field instead of physical deletion, a bulk `DELETE` can violate the soft-delete policy. A bulk UPDATE on the status field can be used, while still accounting for versions, callbacks, auditing, and query filters.
 
-Không chọn bulk delete chỉ vì tên service là `deleteOldOrders()`; hãy xem yêu cầu lưu giữ dữ liệu và pháp lý của ứng dụng.
+Do not pick bulk delete merely because the service is named `deleteOldOrders()`; check the application's data retention and legal requirements.
 
-## 13. Cập nhật trực tiếp bằng native SQL
+## 13. Direct Updates Using Native SQL
 
-JPQL/HQL mô tả thao tác theo entity model. Native SQL thao tác trực tiếp theo **tên bảng và cột thực** của DBMS:
+JPQL/HQL expresses operations in terms of the entity model. Native SQL operates directly on **actual DBMS table and column names**:
 
 ```java
 @Transactional
@@ -884,20 +884,20 @@ public int archiveBySql(Instant cutoff) {
 }
 ```
 
-Đây là ví dụ cho DBMS hỗ trợ literal boolean `true/false`. Mapping `OrderStatus` phải phù hợp cách database lưu enum (trong ví dụ `EnumType.STRING`). Với các dialect khác, tên bảng, cột, kiểu boolean và binding timestamp có thể khác.
+This example targets a DBMS supporting `true/false` boolean literals. The `OrderStatus` mapping must match how the database stores the enum (in the example, `EnumType.STRING`). Across other dialects, table names, columns, boolean types, and timestamp binding may differ.
 
-### 13.1. Native SQL phù hợp khi nào?
+### 13.1. When Does Native SQL Fit?
 
-- Cần tính năng SQL riêng của vendor như CTE phức tạp, window function, `RETURNING`/`OUTPUT`, JSON operator hoặc UPSERT.
-- Cần tối ưu bulk thao tác trên nhiều hàng mà JPQL/HQL không diễn tả đủ.
-- Cần cập nhật một bảng legacy không có mapping entity phù hợp.
-- Cần thao tác DML có điều kiện mạnh ngay trong database để giảm race.
+- Need vendor-specific SQL features such as complex CTEs, window functions, `RETURNING`/`OUTPUT`, JSON operators, or UPSERT.
+- Need to optimize bulk operations over many rows where JPQL/HQL is not expressive enough.
+- Need to update a legacy table lacking a matching entity mapping.
+- Need strongly conditional DML directly inside the database to minimize races.
 
-Đổi lại, code kém portable hơn và phải chịu trách nhiệm kiểm soát cú pháp SQL thật, quyền DB, isolation, index, constraint và tác động lên cache/managed state.
+In exchange, code becomes less portable and you take responsibility for real SQL syntax, DB permissions, isolation, indexes, constraints, and effects on caches/managed state.
 
-### 13.2. Dùng bind parameters, không ghép user input thành SQL
+### 13.2. Use Bind Parameters, Never Concatenate User Input into SQL
 
-Không nên:
+Avoid:
 
 ```java
 String sql =
@@ -905,7 +905,7 @@ String sql =
     "' WHERE id = " + requestId;
 ```
 
-Nối giá trị không tin cậy vào SQL có nguy cơ injection và lỗi escaping. Dùng parameter binding:
+Concatenating untrusted values into SQL risks injection and escaping bugs. Use parameter binding:
 
 ```java
 entityManager.createNativeQuery(
@@ -915,44 +915,44 @@ entityManager.createNativeQuery(
     .executeUpdate();
 ```
 
-Identifier như tên cột/bảng hoặc hướng `ORDER BY` thường không thể truyền như bind parameter thông thường. Nếu thật sự cần SQL động, phải dùng allowlist các identifier hợp lệ và cách render an toàn, không nhận nguyên chuỗi SQL từ request.
+Identifiers such as column/table names or `ORDER BY` direction generally cannot be passed as regular bind parameters. If dynamic SQL is truly needed, use an allowlist of valid identifiers and safe rendering, never accepting raw SQL strings from requests.
 
-### 13.3. Native UPDATE không tự đồng bộ entity đang managed
+### 13.3. Native UPDATE Does Not Auto-Synchronize Managed Entities
 
-Giống bulk JPQL, native UPDATE trực tiếp có thể làm state trong persistence context bị cũ. Nếu Hibernate sau đó flush một managed entity chứa giá trị cũ, có thể xảy ra ghi đè không mong muốn, nhất là khi không có version/conditional update phù hợp.
+Like bulk JPQL, direct native UPDATE can leave persistence context state stale. If Hibernate later flushes a managed entity holding stale values, unintended overwrites can occur, especially without appropriate version/conditional updates.
 
-Sau native DML, cần xác định khi nào nên `flush`, `refresh`, `clear`, hoặc dùng transaction đọc mới. Không dùng `find` lại cùng ID trong cùng context như một cách refresh chắc chắn.
+After native DML, decide when to `flush`, `refresh`, `clear`, or use a fresh read transaction. Do not call `find` again on the same ID in the same context expecting a guaranteed refresh.
 
-### 13.4. DDL, procedure và RETURNING không giống executeUpdate thông thường
+### 13.4. DDL, Procedures, and RETURNING Differ from Ordinary executeUpdate
 
-Một truy vấn cần trả về nhiều giá trị sau update (ví dụ PostgreSQL `UPDATE ... RETURNING`) có thể yêu cầu API native query xử lý result set phù hợp thay vì coi mọi trường hợp là `executeUpdate()`. Cách xử lý phụ thuộc JDBC/provider/database.
+A query needing to return values after update (such as PostgreSQL `UPDATE ... RETURNING`) may require native query APIs handling result sets rather than treating every case as `executeUpdate()`. Exact handling depends on JDBC/provider/database.
 
-Khi dùng stored procedure hoặc native SQL có tác dụng phụ, phải xét transaction, row count semantics và cache synchronization riêng; không giả định JPA lifecycle callbacks được gọi.
+When using stored procedures or native SQL with side effects, analyze transactions, row-count semantics, and cache synchronization separately; do not assume JPA lifecycle callbacks will run.
 
-## 14. Spring Data JPA: save, saveAndFlush và @Modifying
+## 14. Spring Data JPA: save, saveAndFlush, and @Modifying
 
-Trong dự án Spring Boot, người dùng có thể thấy `repository.save` hoặc `@Modifying` và lẫn chúng với JPA API gốc.
+In Spring Boot projects, developers encounter `repository.save` or `@Modifying` and confuse them with raw JPA APIs.
 
-### 14.1. save không giống persist trong mọi trường hợp
+### 14.1. save Is Not Always the Same as persist
 
-Spring Data JPA `JpaRepository.save(entity)` thường quyết định entity mới hay không để gọi `EntityManager.persist` hoặc `EntityManager.merge` tương ứng. Quyết định “newness” phụ thuộc version/ID và các interface/cấu hình như `Persistable`.
+Spring Data JPA's `JpaRepository.save(entity)` typically determines whether an entity is new to call `EntityManager.persist` or `EntityManager.merge` accordingly. Determining "newness" depends on version/ID and interfaces/settings such as `Persistable`.
 
 ```java
 PurchaseOrder order = new PurchaseOrder("PO-101");
 PurchaseOrder saved = orderRepository.save(order);
 ```
 
-Không coi `save` là cùng một lời gọi vật lý bất kể entity state. Với managed entity được tải trong transaction, gọi `save` sau mỗi thay đổi thường không phải điều kiện để Hibernate flush changes.
+Do not treat `save` as the exact same physical call regardless of entity state. For managed entities loaded in a transaction, calling `save` after every modification is usually not required for Hibernate to flush changes.
 
-### 14.2. saveAndFlush có ý nghĩa thời điểm SQL
+### 14.2. saveAndFlush Affects SQL Timing
 
-`saveAndFlush(entity)` là API repository nhằm lưu theo semantics Spring Data rồi flush ngay. Nó **không commit transaction ngay**. Nếu transaction về sau rollback, SQL vừa flush vẫn có thể bị hủy.
+`saveAndFlush(entity)` is a repository API that saves per Spring Data semantics and immediately flushes. It **does not immediately commit the transaction**. If the transaction rolls back afterward, the flushed SQL can still be undone.
 
-Chỉ dùng flush sớm khi có lý do: cần constraint exception sớm, đọc generated values hoặc đồng bộ trước một phép query phụ thuộc dữ liệu mới.
+Use early flush only with good reason: needing constraint exceptions early, reading generated values, or synchronizing before a query depending on new data.
 
-### 14.3. @Modifying cho JPQL bulk update
+### 14.3. @Modifying for JPQL Bulk Updates
 
-Một Spring Data repository có thể khai:
+A Spring Data repository can declare:
 
 ```java
 public interface PurchaseOrderRepository
@@ -969,7 +969,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Gọi trong service có transaction:
+Called inside a transactional service:
 
 ```java
 @Transactional
@@ -979,11 +979,11 @@ public int archiveCancelled() {
 }
 ```
 
-`@Modifying` cho Spring Data biết method `@Query` là mutation query, không phải truy vấn chọn. Nó **không biến** bulk update thành vòng lặp cập nhật managed entities; vì vậy những hệ quả về callbacks, version và stale persistence context vẫn tồn tại.
+`@Modifying` informs Spring Data that the `@Query` method is a mutation query rather than a select query. It **does not turn** a bulk update into a loop updating managed entities; therefore, implications for callbacks, versions, and stale persistence contexts still apply.
 
-### 14.4. flushAutomatically và clearAutomatically
+### 14.4. flushAutomatically and clearAutomatically
 
-Spring Data `@Modifying` có các tuỳ chọn thường dùng:
+Spring Data `@Modifying` has commonly used options:
 
 ```java
 @Modifying(
@@ -998,17 +998,17 @@ Spring Data `@Modifying` có các tuỳ chọn thường dùng:
 int archiveCancelled(@Param("status") OrderStatus status);
 ```
 
-- `flushAutomatically=true`: yêu cầu flush context trước khi mutation query chạy, giúp những pending changes đã được quản lý không bị bỏ qua khi kết hợp với bulk.
-- `clearAutomatically=true`: clear context sau mutation để tránh tiếp tục dùng managed entities stale.
-- Clear là hành động **toàn context**, có thể làm mất những thay đổi chưa flush nếu không được lưu trước đó; vì thế mặc định không nên tự động clear mọi repository method.
+- `flushAutomatically=true`: requests flushing the context before the mutation query runs, preventing pending managed changes from being bypassed when combined with bulk.
+- `clearAutomatically=true`: clears the context after the mutation to avoid continuing with stale managed entities.
+- Clear is a **context-wide** action that can discard unflushed changes if not previously saved; therefore, do not enable auto-clear blindly on every repository method.
 
-Không cần bật hai tùy chọn cho mọi `@Modifying`. Đánh giá theo ranh giới transaction và việc còn dùng entity managed sau bulk hay không.
+There is no need to enable both options on every `@Modifying`. Evaluate based on transaction boundaries and whether managed entities are still used after the bulk call.
 
-## 15. Cách chọn giữa merge và cập nhật một hàng bằng query
+## 15. Choosing Between merge and Updating a Single Row via Query
 
-Một use case “đổi trạng thái của đơn hàng có ID và version” có thể được triển khai theo hai hướng.
+A use case like "change status of an order given ID and version" can be implemented in two ways.
 
-### 15.1. Hướng A: tải managed entity, gọi domain method
+### 15.1. Approach A: Load Managed Entity, Call Domain Method
 
 ```java
 @Transactional
@@ -1020,25 +1020,25 @@ public void confirmOrder(Long id) {
         throw new NoSuchElementException("Not found");
     }
 
-    // Logic nghiệp vụ có thể kiểm tra nhiều field.
+    // Business logic can inspect multiple fields.
     order.confirm();
 }
 ```
 
-Ưu điểm:
+Pros:
 
-- Bất biến nghiệp vụ nằm trong domain method.
-- Có thể dùng optimistic locking `@Version` bình thường.
-- Lifecycle callbacks/cascade tương ứng được áp dụng theo entity mapping.
-- Dễ phối hợp với quan hệ, collection và nghiệp vụ phức tạp.
+- Business invariants live in domain methods.
+- Standard `@Version` optimistic locking works normally.
+- Corresponding lifecycle callbacks/cascades apply per entity mapping.
+- Easy to coordinate with relationships, collections, and complex domain logic.
 
-Nhược điểm:
+Cons:
 
-- Cần tải entity (có thể thêm SELECT).
-- Có overhead quản lý entity/dirty checking.
-- Với hàng triệu bản ghi, tải từng entity có thể quá tốn tài nguyên.
+- Requires loading the entity (may add a SELECT).
+- Entity management/dirty checking overhead.
+- Across millions of records, loading every entity individually can be too expensive.
 
-### 15.2. Hướng B: conditional UPDATE một hàng
+### 15.2. Approach B: Single-Row Conditional UPDATE
 
 ```java
 @Transactional
@@ -1063,31 +1063,31 @@ public boolean confirmIfDraft(Long id, long expectedVersion) {
 }
 ```
 
-Ưu điểm:
+Pros:
 
-- Không nhất thiết tải entity.
-- Có thể kiểm tra điều kiện và update nguyên tử trong database.
-- Giảm round trip nếu điều kiện nghiệp vụ đủ gói trong một câu query.
+- Does not necessarily load the entity.
+- Can validate conditions and update atomically in the database.
+- Reduces round-trips when business conditions fit cleanly in one query.
 
-Giới hạn:
+Limitations:
 
-- Domain method `confirm()` và callbacks không chạy trên từng entity.
-- Bắt buộc tự thể hiện toàn bộ điều kiện nghiệp vụ có liên quan trong query hoặc transaction.
-- `@Version` không được xử lý tự động như managed update; ví dụ này phải tự tăng version số.
-- Persistence context có thể stale nếu đã tải order trước đó.
-- Nếu muốn tạo domain event/outbox liên quan, phải thiết kế sự kiện và transaction riêng, không có callback tự động cho từng row.
+- Domain method `confirm()` and per-entity callbacks do not run.
+- Must express all relevant business conditions directly in the query or transaction.
+- `@Version` is not handled automatically like a managed update; this example must increment the numeric version manually.
+- Persistence context can become stale if the order was loaded earlier.
+- If domain events/outbox records are needed, design events and transactions separately, as there are no automatic per-row callbacks.
 
-**Không có cách nào luôn “tốt nhất”.** Nếu hành vi quan trọng và cần validation/cascade, managed entity thường rõ nghĩa. Nếu phép biến đổi chỉ phụ thuộc một số điều kiện SQL rõ ràng và cần throughput cao, conditional update có thể phù hợp hơn.
+**Neither approach is universally "best".** When behavior is rich and validation/cascades are needed, managed entities are usually clearer. When the transformation depends purely on clear SQL predicates and needs high throughput, conditional updates may fit better.
 
-### 15.3. Merge có phải lựa chọn thứ ba tốt hơn?
+### 15.3. Is Merge a Better Third Option?
 
-Với request mới gửi vài field để cập nhật, merge detached entity thường **không phải** hướng mặc định an toàn. Tải managed entity rồi dùng domain method giúp tránh copy những field không chủ ý. Merge phù hợp hơn với một **snapshot detached đầy đủ** được kiểm soát, ví dụ một workflow đồng bộ graph được thiết kế cho merge, với version và cascade rõ ràng.
+For requests sending only a few fields to update, merging a detached entity is usually **not** a safe default. Loading the managed entity and invoking domain methods avoids copying unintended fields. Merge fits better with a controlled **complete detached snapshot**, such as a graph-sync workflow explicitly designed for merge with clear versions and cascades.
 
-## 16. Ứng dụng cần lưu ý transaction và flush ở mọi cách
+## 16. Applications Must Pay Attention to Transactions and Flush in All Approaches
 
-### 16.1. Transaction không tự xuất hiện vì gọi persist
+### 16.1. Transactions Do Not Appear Automatically Just from Calling persist
 
-JPA/Hibernate có nhiều bootstrap và integration modes; trong ứng dụng resource-local hoặc Spring transaction thông dụng, các thao tác thay đổi database cần transaction phù hợp.
+JPA/Hibernate supports multiple bootstrap and integration modes; in standard resource-local or Spring transactional applications, database-modifying operations need an appropriate transaction.
 
 ```java
 @Transactional
@@ -1099,55 +1099,55 @@ public void createAndConfirm(String code) {
 }
 ```
 
-Nếu không có transaction hoặc persistence context đã đóng, hành vi có thể khác hoặc ném exception. Không dựa vào việc một method tên `save` được gọi là đủ để bảo đảm commit thành công.
+Without a transaction or when the persistence context is closed, behavior can differ or throw exceptions. Do not rely on calling a method named `save` as sufficient to guarantee a successful commit.
 
-### 16.2. Flush là một phần của transaction, không thay commit
+### 16.2. Flush Is Part of a Transaction, Not a Replacement for Commit
 
 ```java
 entityManager.persist(order);
 entityManager.flush();
 
-// SQL đã được đẩy theo yêu cầu,
-// nhưng transaction có thể rollback.
+// SQL has been pushed as requested,
+// yet the transaction can still roll back.
 ```
 
-`flush` có thể làm lộ constraint violation sớm, nhưng cũng tạo I/O. Với bulk `executeUpdate`, SQL mutation được thực thi tại thời điểm gọi, song kết quả **vẫn thuộc transaction** và có thể rollback.
+`flush` can surface constraint violations earlier, though it also triggers I/O. With bulk `executeUpdate`, mutation SQL executes at call time, yet its outcome **still belongs to the transaction** and can roll back.
 
-### 16.3. AUTO flush mode và query
+### 16.3. AUTO Flush Mode and Queries
 
-Trong flush mode AUTO, ORM có thể flush các thay đổi liên quan trước khi chạy query để bảo đảm tính nhất quán theo JPA/Hibernate contract. Trong các mode khác, ví dụ COMMIT hoặc các chế độ riêng của Hibernate Session, thời điểm flush khác.
+In AUTO flush mode, the ORM may flush relevant changes before running queries to uphold consistency per the JPA/Hibernate contract. In other modes, such as COMMIT or Hibernate Session-specific modes, flush timing differs.
 
-Không suy luận rằng mọi JPQL bulk query sẽ luôn tự flush bất cứ pending state nào trong mọi cấu hình. Nếu thứ tự quyết định đúng/sai, dùng flush có chủ đích và giữ transaction dễ hiểu.
+Do not assume every JPQL bulk query automatically flushes all pending state in all configurations. If order determines correctness, flush intentionally and keep transactions easy to follow.
 
-### 16.4. Transaction read-only không phải cách thực hiện mutation
+### 16.4. Read-Only Transactions Are Not the Way to Perform Mutations
 
 ```java
 @Transactional(readOnly = true)
 public int archiveCancelled() {
-    // Không nên thực hiện mutation trong service đọc-only.
+    // Do not perform mutations inside a read-only service.
     return orderRepository.archiveCancelled(OrderStatus.CANCELLED);
 }
 ```
 
-Spring `readOnly=true` là hint/tối ưu qua transaction manager/Hibernate/driver, có thể ảnh hưởng flush behavior và khả năng ghi tùy môi trường. Nó không phải khóa bảo mật tuyệt đối chống mọi DML. Service thực hiện write nên mở transaction đọc-ghi và có quyền phù hợp.
+Spring's `readOnly=true` is a hint/optimization via transaction manager/Hibernate/driver that can affect flush behavior and write capability depending on the environment. It is not an absolute security lock preventing all DML. Write services should open read-write transactions with appropriate permissions.
 
-## 17. Các hệ quả của bulk update với version, cache và auditing
+## 17. Consequences of Bulk Updates for Versions, Caches, and Auditing
 
-### 17.1. First-level cache trong persistence context
+### 17.1. First-Level Cache in the Persistence Context
 
-Object managed đã tải trước bulk có thể stale. Phải tổ chức `refresh`, `clear` hoặc kết thúc transaction khi cần. Không gọi `find` lại trong cùng context rồi giả định Hibernate luôn làm mới.
+Managed objects loaded before a bulk operation can become stale. Coordinate `refresh`, `clear`, or ending the transaction as needed. Do not call `find` again in the same context assuming Hibernate always refreshes.
 
-### 17.2. Second-level cache và query cache
+### 17.2. Second-Level Cache and Query Cache
 
-Hibernate có cơ chế invalidation/cleanup cache liên quan khi thực thi HQL/JPQL bulk operations theo khả năng framework, nhưng với native SQL, external writers, custom cache hoặc những query đặc biệt, không nên mặc định mọi entry đều được đồng bộ theo ý nghĩa nghiệp vụ.
+Hibernate has cache invalidation/cleanup mechanisms tied to executing HQL/JPQL bulk operations within framework capabilities, yet with native SQL, external writers, custom caches, or specialized queries, do not assume every cache entry stays synchronized with business semantics.
 
-Thiết kế cache nên xác định rõ bảng/query spaces bị ảnh hưởng, transaction boundaries và cơ chế evict/TTL/invalidation khi có những nguồn ghi ngoài ORM. `@Cache` không giải quyết automatically mọi stale state.
+Cache design should explicitly account for affected tables/query spaces, transaction boundaries, and eviction/TTL/invalidation mechanisms whenever writes occur outside the ORM. `@Cache` does not automatically solve all stale state.
 
-### 17.3. @PreUpdate và @PostUpdate
+### 17.3. @PreUpdate and @PostUpdate
 
-Bulk update không đi qua callback entity cho từng hàng như dirty checking-managed update. Nếu hệ thống phụ thuộc callback để đặt `updatedAt`, bulk JPQL có thể bỏ sót field đó, trừ khi query tự cập nhật hoặc DB trigger chịu trách nhiệm.
+Bulk updates do not invoke per-row entity callbacks like dirty-checking managed updates do. If the system depends on callbacks to set `updatedAt`, bulk JPQL can miss that field unless the query updates it itself or a DB trigger handles it.
 
-Ví dụ:
+Example:
 
 ```java
 @PreUpdate
@@ -1156,7 +1156,7 @@ void beforeUpdate() {
 }
 ```
 
-Khi bulk JPQL update, không mong callback này được gọi cho mỗi order. Nếu muốn timestamp, có thể cập nhật trực tiếp trong query theo nguồn thời gian đã chọn:
+When issuing bulk JPQL updates, do not expect this callback to run for every order. If you want a timestamp, update it directly in the query using your chosen time source:
 
 ```java
 entityManager.createQuery(
@@ -1172,38 +1172,38 @@ entityManager.createQuery(
     .executeUpdate();
 ```
 
-Đoạn ví dụ giả định entity có `updatedAt` được ánh xạ và cho phép cập nhật, phù hợp kiểu DB. Nếu DB trigger tạo timestamp, nên dùng chính sách DB nhất quán, không chồng chéo hai nguồn giờ không kiểm soát.
+This snippet assumes the entity has an updatable mapped `updatedAt` matching the DB type. If a DB trigger populates timestamps, follow a single consistent DB policy rather than overlapping two uncontrolled time sources.
 
-### 17.4. Domain events và outbox
+### 17.4. Domain Events and Outbox
 
-Nếu entity method `confirm()` tạo domain event hoặc application service ghi vào outbox, bulk update bỏ qua method đó sẽ không tự phát event cho từng order. Không dùng bulk update cho những nghiệp vụ yêu cầu side effects riêng nếu chưa xây dựng cơ chế đảm bảo event/audit nhất quán.
+If the entity method `confirm()` creates a domain event or the application service writes to an outbox, a bulk update bypassing that method will not automatically emit events per order. Do not use bulk updates for business workflows requiring per-record side effects unless you build a mechanism ensuring consistent events/auditing.
 
-Một thiết kế có thể dùng transaction lưu bảng nguồn cùng bảng outbox và job xử lý sự kiện, hoặc tách batch nghiệp vụ thành các đơn vị nhỏ được kiểm soát.
+One design uses a transaction saving both the source table and an outbox table with an event-processing job, or splits the business batch into small controlled units.
 
-### 17.5. Database triggers và constraints vẫn chạy
+### 17.5. Database Triggers and Constraints Still Run
 
-Bulk query không gọi JPA callbacks, **nhưng database vẫn thực thi các trigger/constraint liên quan tới chính SQL đó**. Nếu có trigger `BEFORE UPDATE`, DB sẽ chạy theo quy tắc engine. Phân biệt rõ JPA lifecycle callback với database trigger.
+Bulk queries do not fire JPA callbacks, **yet the database still executes triggers and constraints tied to the SQL statement itself**. If there is a `BEFORE UPDATE` trigger, the DB runs it per engine rules. Distinguish JPA lifecycle callbacks from database triggers clearly.
 
-## 18. Khi nào tránh bulk update dù “nhanh hơn”?
+## 18. When to Avoid Bulk Updates Even If They Are "Faster"
 
-Một số thay đổi thuộc phạm vi nghiệp vụ phức tạp, không nên bỏ qua entity lifecycle:
+Some changes belong to complex business scopes where bypassing the entity lifecycle is unwise:
 
-- Xác nhận đơn phải kiểm tra tồn kho, trạng thái thanh toán và giới hạn tín dụng.
-- Chuyển trạng thái hợp đồng phải ghi lịch sử, phát sự kiện và cập nhật các đối tượng liên quan.
-- Thay owner của aggregate phải đồng bộ nhiều quan hệ và quyền.
-- Xóa entity con phải tôn trọng orphan removal và cascade đúng domain.
-- Thao tác có quy tắc khác nhau theo từng bản ghi và dữ liệu liên quan đã tải.
-- Yêu cầu optimistic locking và phản hồi xung đột chính xác cho từng entity.
+- Confirming an order requires checking inventory, payment status, and credit limits.
+- Transitioning contract status requires writing history, emitting events, and updating related objects.
+- Changing an aggregate owner requires synchronizing multiple relationships and permissions.
+- Deleting child entities requires respecting domain orphan removal and cascades.
+- Operations whose rules vary per record based on loaded related data.
+- Requiring optimistic locking and precise per-entity conflict reporting.
 
-Đối với những trường hợp này, tải managed entities, gọi domain methods và dùng transaction rõ ràng thường bảo toàn ý nghĩa nghiệp vụ hơn một SQL update khó kiểm chứng.
+For these cases, loading managed entities, calling domain methods, and using clear transactions preserve business meaning far better than hard-to-verify bulk SQL.
 
-Không biến “một câu SQL” thành tiêu chí duy nhất. Hiệu năng quan trọng nhưng **một bulk update sai nghiệp vụ có thể phá dữ liệu hàng loạt**.
+Do not make "a single SQL statement" the sole criterion. Performance matters, yet **a business-wrong bulk update can corrupt data at scale**.
 
-## 19. Tình huống thực tế: import dữ liệu, sửa một đơn và dọn dữ liệu cũ
+## 19. Practical Scenarios: Data Import, Single-Order Edits, and Old-Data Cleanup
 
-### Tình huống A — Tạo đơn hàng mới qua API
+### Scenario A — Creating a New Order via API
 
-Đầu vào là request tạo đơn hợp lệ. Service dựng entity mới, áp dụng domain validation rồi `persist`:
+Input is a valid order-creation request. The service constructs a new entity, runs domain validation, and calls `persist`:
 
 ```java
 @Transactional
@@ -1219,11 +1219,11 @@ public Long create(CreateOrderCommand cmd) {
 }
 ```
 
-Nếu nghiệp vụ phải trả ID sau insert, cần hiểu chiến lược ID. IDENTITY có thể cần insert để biết ID; SEQUENCE có thể cấp trước insert. Không coi ID đã có là bằng chứng commit.
+If business logic must return the ID after insert, understand the ID strategy. IDENTITY may require insert to know the ID; SEQUENCE can allocate before insert. Do not treat having an ID as proof of commit.
 
-### Tình huống B — Khách đổi ghi chú giao hàng
+### Scenario B — Customer Changes Delivery Note
 
-Endpoint PATCH chỉ đổi một field. Service tải entity managed rồi gọi method:
+A PATCH endpoint edits only one field. The service loads the managed entity and calls the method:
 
 ```java
 @Transactional
@@ -1240,11 +1240,11 @@ public void updateNote(Long id, String note) {
 }
 ```
 
-Không cần merge một entity deserialize thiếu các field khác.
+No need to merge a deserialized entity missing other fields.
 
-### Tình huống C — Đồng bộ snapshot detached từ một hệ thống nội bộ
+### Scenario C — Synchronizing a Detached Snapshot from an Internal System
 
-Nếu hệ thống được thiết kế truyền **đầy đủ graph entity** qua một ranh giới persistence context và có version cùng chính sách merge, có thể gọi `merge`:
+If a system is designed to pass **a full entity graph** across a persistence context boundary with versions and a merge policy, `merge` can be called:
 
 ```java
 @Transactional
@@ -1260,11 +1260,11 @@ public PurchaseOrder mergeControlledSnapshot(
 }
 ```
 
-Đây là một lựa chọn nâng cao, **không mặc định an toàn cho dữ liệu từ client không tin cậy**. Phải xử lý cascade, version, collection ownership, dữ liệu thiếu, merge graph và side effects.
+This is an advanced option, **not safe by default for untrusted client data**. You must handle cascades, versions, collection ownership, missing fields, graph merging, and side effects.
 
-### Tình huống D — Đánh dấu hàng trăm nghìn đơn đã hủy là archived
+### Scenario D — Marking Hundreds of Thousands of Cancelled Orders as Archived
 
-Nếu quy tắc là “đơn đã CANCELLED và chưa archived thì được đánh dấu archived”, không cần callback/domain side effects từng order, bulk update có thể phù hợp:
+If the rule is "orders already CANCELLED and not archived are marked archived", without needing per-order callbacks/domain side effects, a bulk update fits well:
 
 ```java
 @Transactional
@@ -1282,21 +1282,21 @@ public int archiveCancelled() {
 }
 ```
 
-Cần định nghĩa cách cập nhật timestamp/version, giao dịch, cache và ghi audit tổng nếu có yêu cầu. Nếu use case chạy trong một context đã tải các order, xử lý stale state.
+Define how timestamps/versions, transactions, caches, and aggregate auditing are updated if required. If the use case runs in a context that has already loaded orders, handle stale state.
 
-### Tình huống E — Cập nhật một hàng nếu chưa bị người khác thay đổi
+### Scenario E — Updating One Row Only If Unmodified by Others
 
-Một conditional bulk JPQL update với `WHERE version = :expectedVersion` và tăng numeric version có thể tránh SELECT trong một workflow giản lược. Đây không phải tương đương đầy đủ với managed entity update: phải tự bảo đảm invariants, xử lý `affected=0` và đồng bộ cache/context.
+A conditional bulk JPQL update with `WHERE version = :expectedVersion` and incrementing numeric version can avoid a SELECT in a streamlined workflow. This is not fully equivalent to a managed entity update: you must enforce invariants yourself, handle `affected=0`, and keep caches/contexts synchronized.
 
-### Tình huống F — Dọn dữ liệu gắn với nhiều bảng con
+### Scenario F — Cleaning Up Data Tied to Multiple Child Tables
 
-Bulk `DELETE` trực tiếp có thể vướng khóa ngoại và bỏ qua JPA cascade/orphan lifecycle. Nếu cần xóa theo cascade domain, dùng entity lifecycle hoặc một kế hoạch xóa SQL ở database có transaction và constraints rõ ràng, không chọn bulk delete một cách tự động.
+Direct bulk `DELETE` can hit foreign keys and bypass JPA cascade/orphan lifecycles. If domain-cascaded deletion is needed, use the entity lifecycle or a database SQL deletion plan with clear transactions and constraints, rather than picking bulk delete automatically.
 
-## 20. Thiết kế kiểm thử tích hợp cho từng cơ chế
+## 20. Designing Integration Tests for Each Mechanism
 
-Các ví dụ dưới đây minh họa điều cần quan sát. Giả định transaction, fixture, repository/EntityManager, import JUnit và schema đã được chuẩn bị.
+The snippets below illustrate what to observe. Assume transactions, fixtures, repository/EntityManager, JUnit imports, and schema are set up.
 
-### 20.1. persist tạo entity mới
+### 20.1. persist Creates a New Entity
 
 ```java
 PurchaseOrder order = new PurchaseOrder("PO-PERSIST-1");
@@ -1315,9 +1315,9 @@ PurchaseOrder loaded =
 assertNotNull(loaded);
 ```
 
-Điều này chứng minh insert được đồng bộ trong transaction khi flush/clear/reload; nếu test transaction mặc định rollback, không có nghĩa bản ghi được commit vĩnh viễn.
+This proves the insert synchronized inside the transaction on flush/clear/reload; if the test transaction rolls back by default, it does not mean the record committed permanently.
 
-### 20.2. Managed update được dirty checking
+### 20.2. Managed Updates Are Dirty-Checked
 
 ```java
 PurchaseOrder order =
@@ -1333,9 +1333,9 @@ PurchaseOrder reloaded =
 assertEquals(OrderStatus.CONFIRMED, reloaded.getStatus());
 ```
 
-Không cần `persist`/`merge` ở giữa.
+No `persist`/`merge` needed in between.
 
-### 20.3. Merge copy trạng thái vào instance khác
+### 20.3. Merge Copies State into Another Instance
 
 ```java
 PurchaseOrder detached =
@@ -1356,9 +1356,9 @@ entityManager.flush();
 entityManager.clear();
 ```
 
-Để test rõ semantics, dùng controlled fixture sao cho order đang ở trạng thái DRAFT; `confirm` chỉ được gọi một lần theo domain rule.
+To test semantics clearly, use a controlled fixture where the order starts in DRAFT status; `confirm` can only be called once per domain rules.
 
-### 20.4. Bulk update không sửa entity đã managed
+### 20.4. Bulk Update Does Not Modify Managed Entities
 
 ```java
 PurchaseOrder loaded =
@@ -1370,7 +1370,7 @@ entityManager.createQuery(
     .setParameter("id", id)
     .executeUpdate();
 
-// Có thể vẫn là false trong object đã tải:
+// May still be false in the loaded object:
 boolean memoryValue = loaded.isArchived();
 
 entityManager.refresh(loaded);
@@ -1378,157 +1378,157 @@ entityManager.refresh(loaded);
 assertTrue(loaded.isArchived());
 ```
 
-Biến `memoryValue` minh họa khả năng stale; không suy ra query bulk luôn cập nhật state của object managed. Với case cần đọc kết quả ngay, `refresh` là một cách có chủ đích.
+The `memoryValue` variable illustrates staleness; do not infer bulk queries automatically update managed object state. When reading the result immediately is required, `refresh` is one deliberate approach.
 
-### 20.5. Kiểm tra version với hai transaction
+### 20.5. Checking Version Across Two Transactions
 
-Một test optimistic locking nên dùng hai persistence contexts/transactions độc lập, cùng tải version ban đầu rồi cập nhật theo thứ tự kiểm soát. Kỳ vọng transaction cập nhật sau theo version cũ bị báo conflict, thay vì chỉ so sánh field trong một context.
+An optimistic locking test should use two independent persistence contexts/transactions loading the initial version and updating in controlled order. Expect the later transaction updating against the stale version to report a conflict, rather than merely comparing fields inside one context.
 
-### 20.6. Query direct không gọi lifecycle callback
+### 20.6. Direct Queries Do Not Fire Lifecycle Callbacks
 
-Nếu hệ thống có `@PreUpdate` đếm sự kiện hoặc đặt timestamp, test cần so kết quả managed update với bulk JPQL; bulk không chạy callback cho từng hàng. Đặt expectation theo semantics thật, không viết test giả định tất cả thao tác UPDATE đều đi qua callback.
+If the system relies on `@PreUpdate` to count events or set timestamps, tests should compare managed updates against bulk JPQL; bulk does not run per-row callbacks. Set expectations per real semantics, never writing tests assuming all UPDATE operations go through callbacks.
 
-**Không chỉ test trên H2 nếu production dùng PostgreSQL, MySQL, Oracle hoặc SQL Server** khi các hành vi version, locking, generated keys và SQL cụ thể có thể khác. Integration tests với DBMS đích giúp xác nhận mapping và transaction semantics.
+**Do not test only on H2 if production runs PostgreSQL, MySQL, Oracle, or SQL Server** when version, locking, generated keys, and specific SQL behavior can differ. Integration tests against the target DBMS verify mappings and transaction semantics.
 
-## 21. Những hiểu lầm thường gặp
+## 21. Common Misconceptions
 
-### “persist và merge khác tên nhưng đều chỉ là save”
+### "persist and merge just have different names for save"
 
-Sai. `persist` quản lý **chính entity mới được truyền vào**. `merge` sao chép state vào một managed representation rồi **trả instance managed**, input detached không tự được gắn lại.
+False. `persist` manages **the new entity passed in itself**. `merge` copies state into a managed representation and **returns the managed instance**; detached inputs are not reattached.
 
-### “merge trả về đúng object input”
+### "merge returns the exact same input object"
 
-Không đảm bảo; với detached input thường là một object managed khác. Dùng instance trả về khi muốn thao tác tiếp.
+Not guaranteed; for detached inputs it is typically a different managed object. Use the returned instance when continuing operations.
 
-### “merge là cách an toàn để PATCH một field”
+### "merge is a safe way to PATCH a single field"
 
-Không tự động. Merge xử lý trạng thái object được đưa vào; field absent/null có thể ghi đè ngoài ý định. Dùng DTO command và managed entity để sửa có chọn lọc.
+Not automatically. Merge processes the entire state of the passed-in object; absent/null fields can overwrite unintentionally. Use a command DTO and a managed entity for selective updates.
 
-### “Entity đã managed phải gọi save lần cuối”
+### "Managed entities must call save at the end"
 
-Không bắt buộc. Dirty checking và flush xử lý thay đổi. `save` Spring Data là abstraction có semantics persist/merge theo trạng thái.
+Not required. Dirty checking and flush handle changes. Spring Data's `save` is an abstraction with state-dependent persist/merge semantics.
 
-### “persist luôn chạy INSERT ngay lập tức”
+### "persist always runs INSERT immediately"
 
-Không đúng cho mọi generator và trạng thái. IDENTITY thường cần INSERT để lấy ID; SEQUENCE có thể cấp ID trước SQL insert. `flush` và commit là các thời điểm khác nhau.
+False across all generators and states. IDENTITY typically needs INSERT to get the ID; SEQUENCE can allocate IDs before SQL insert. `flush` and commit are distinct points in time.
 
-### “Gọi executeUpdate() sẽ đồng bộ cả Java object”
+### "Calling executeUpdate() synchronizes Java objects too"
 
-Không. Bulk mutation tác động vào DB; các managed instances đã tải có thể giữ state cũ. Cần refresh/clear hoặc transaction mới.
+No. Bulk mutations act on the DB; already-loaded managed instances can keep stale state. Use refresh/clear or a new transaction.
 
-### “Bulk update tự tăng @Version như managed entity”
+### "Bulk updates auto-increment @Version like managed entities"
 
-Không mặc định. Nếu query cần optimistic version check/increment, phải tự biểu diễn hoặc dùng tính năng Hibernate-specific được version hỗ trợ và xác minh rõ.
+Not by default. If a query needs optimistic version checks/increments, express it explicitly or use a version-supported Hibernate-specific feature verified carefully.
 
-### “Bulk update chạy @PreUpdate cho mọi hàng”
+### "Bulk updates run @PreUpdate for every row"
 
-Không. Nó không chạy lifecycle callback và domain method trên từng entity. DB trigger vẫn chạy nếu DB cấu hình chúng cho SQL update.
+No. They do not run lifecycle callbacks or domain methods on individual entities. DB triggers still run if the DB configures them for SQL updates.
 
-### “Bulk DELETE giống gọi remove cho mọi entity”
+### "Bulk DELETE is the same as calling remove on every entity"
 
-Không. Bulk delete không có JPA cascade/orphan removal callbacks như entity lifecycle. Khóa ngoại, ON DELETE actions của DB và cleanup do ứng dụng phải được xem xét.
+No. Bulk delete lacks JPA cascade/orphan removal callbacks like the entity lifecycle. Foreign keys, DB ON DELETE actions, and application cleanup must be handled.
 
-### “executeUpdate trả về số row vật lý chính xác trong mọi mapping”
+### "executeUpdate returns exact physical row counts in all mappings"
 
-Không nhất thiết. JPQL/HQL có semantics entity count; với inheritance, mutation có thể phát nhiều SQL statements, nên kết quả không đơn giản là một row count ở một bảng.
+Not necessarily. JPQL/HQL has entity-count semantics; with inheritance, a mutation can emit multiple SQL statements, so the result is not simply one table's row count.
 
-### “flush cũng là commit”
+### "flush is also commit"
 
-Không. Flush gửi SQL trong transaction, nhưng vẫn có thể rollback.
+No. Flush sends SQL within the transaction, yet it can still roll back.
 
-### “@Transactional(readOnly=true) bảo vệ tuyệt đối khỏi SQL UPDATE”
+### "@Transactional(readOnly=true) strictly protects against SQL UPDATE"
 
-Không. Đây là hint/tùy chọn tối ưu tùy integration, không phải chính sách DB user permission. Service ghi cần transaction đọc-ghi.
+No. It is an optimization hint depending on integration, not a DB user permission policy. Write services need read-write transactions.
 
-### “native SQL không ảnh hưởng managed entities vì Hibernate không biết”
+### "Native SQL does not affect managed entities because Hibernate doesn't know"
 
-Native SQL **có thể thay đổi database**, nhưng không tự đồng bộ Java object managed. Nếu ORM flush sau đó, state cũ có nguy cơ tạo ghi đè hoặc xung đột.
+Native SQL **can alter the database**, yet does not auto-sync managed Java objects. If the ORM flushes afterward, stale state risks overwrites or conflicts.
 
-### “Version đã có là đủ để ngăn mọi race”
+### "Having Version is enough to prevent all races"
 
-`@Version` giúp optimistic locking theo entity nhưng không tự bảo đảm constraint liên nhiều hàng, unique business key hoặc mọi bulk/native update.
+`@Version` aids per-entity optimistic locking, yet does not automatically enforce multi-row constraints, unique business keys, or arbitrary bulk/native updates.
 
-### “clear sau bulk lúc nào cũng an toàn”
+### "Calling clear after bulk is always safe"
 
-`clear` có thể làm mất pending changes chưa flush và tách mọi managed entities. Phải xác định transaction có những thay đổi nào trước khi clear.
+`clear` can lose unflushed pending changes and detaches all managed entities. Verify what changes exist in the transaction before clearing.
 
-## 22. Quy trình ra quyết định
+## 22. Decision Workflow
 
-Khi gặp yêu cầu “ghi dữ liệu vào database”, có thể đi theo thứ tự sau.
+When faced with a requirement to "write data to the database", follow this sequence.
 
-### Bước 1: Có phải tạo entity mới?
+### Step 1: Are We Creating a New Entity?
 
-- **Có:** dựng object hợp lệ, kiểm tra quyền/validation, gọi `persist`; xử lý cascade nếu vòng đời thuộc cùng aggregate.
-- **Không:** chuyển bước tiếp theo.
+- **Yes:** construct a valid object, check permissions/validation, call `persist`; handle cascades if lifecycles belong to the same aggregate.
+- **No:** proceed to the next step.
 
-### Bước 2: Đang có managed entity trong transaction?
+### Step 2: Do We Already Have a Managed Entity in the Transaction?
 
-- **Có:** gọi method nghiệp vụ thay field/quan hệ; để Hibernate dirty-check/flush.
-- **Không:** xem có cần tải managed entity hay đang giữ detached state.
+- **Yes:** invoke business methods modifying fields/relationships; let Hibernate dirty-check/flush.
+- **No:** check whether a managed entity should be loaded or whether detached state is being held.
 
-### Bước 3: Input là detached snapshot đáng tin cậy hay PATCH DTO?
+### Step 3: Is the Input a Trusted Detached Snapshot or a PATCH DTO?
 
-- **PATCH/partial update từ API:** tải managed entity, áp dụng những field được phép.
-- **Detached snapshot đầy đủ có version và cascade được kiểm soát:** cân nhắc `merge`, dùng kết quả trả về.
-- **Không chắc:** không merge object không rõ nguồn để tránh mất dữ liệu.
+- **PATCH/partial update from API:** load the managed entity, apply permitted fields.
+- **Complete detached snapshot with controlled version and cascades:** consider `merge`, and use the returned result.
+- **Uncertain:** do not merge objects of unclear provenance to prevent data loss.
 
-### Bước 4: Cần cập nhật một tập rất lớn với cùng một phép biến đổi?
+### Step 4: Need to Update a Very Large Set with the Same Transformation?
 
-- **Có:** xét bulk JPQL/HQL hoặc native SQL để tiết kiệm tải object.
-- **Nhưng** phải kiểm tra domain invariant, auditing, version, cache, callbacks, FK, cascade và trạng thái managed stale.
-- Nếu những yêu cầu đó phải chạy cho từng entity, cân nhắc xử lý từng entity theo batch/transaction phù hợp.
+- **Yes:** consider bulk JPQL/HQL or native SQL to save loading objects.
+- **However,** verify domain invariants, auditing, versions, caches, callbacks, FKs, cascades, and stale managed state.
+- If those requirements must run per entity, consider processing entities in appropriate batches/transactions.
 
-### Bước 5: Có yêu cầu đồng thời hoặc phản hồi lỗi cụ thể?
+### Step 5: Are There Concurrency Requirements or Specific Error Feedback?
 
-- Dùng `@Version` với managed update.
-- Hoặc conditional SQL update có `WHERE` đúng state/version, kiểm tra affected count và cập nhật version có chủ đích.
-- Database unique/FK/check constraints vẫn cần làm lớp bảo vệ dữ liệu.
+- Use `@Version` with managed updates.
+- Or use a conditional SQL update with `WHERE` matching state/version, checking affected count and updating version intentionally.
+- Database unique/FK/check constraints must still guard data integrity.
 
-### Bước 6: Phải đọc lại ngay sau ghi?
+### Step 6: Need to Read Back Immediately After Writing?
 
-- Xác định đã flush hay chưa, transaction isolation, generated fields và cache.
-- Với bulk/native SQL, làm mới managed entities hoặc dùng context mới khi thích hợp.
-- Không coi ID có giá trị hoặc getter Java trả state mới là bằng chứng commit.
+- Verify whether flush has occurred, transaction isolation, generated fields, and caches.
+- With bulk/native SQL, refresh managed entities or use a new context as appropriate.
+- Do not treat a populated ID or Java getter returning new state as proof of commit.
 
 ```mermaid
 flowchart TD
-    A["Cần thay đổi dữ liệu"] --> B{"Tạo entity mới?"}
-    B -- "Có" --> C["persist(new entity)"]
-    B -- "Không" --> D{"Có managed entity?"}
-    D -- "Có" --> E["Domain method + dirty checking"]
-    D -- "Không" --> F{"Detached snapshot đầy đủ,<br/>được kiểm soát?"}
-    F -- "Có" --> G["merge → dùng managed result"]
-    F -- "Không" --> H{"Cập nhật theo điều kiện<br/>cho nhiều hàng?"}
-    H -- "Có" --> I["Bulk JPQL/HQL hoặc native SQL"]
-    H -- "Không" --> J["find managed + domain method"]
+    A["Need to modify data"] --> B{"Creating a new entity?"}
+    B -- "Yes" --> C["persist(new entity)"]
+    B -- "No" --> D{"Have a managed entity?"}
+    D -- "Yes" --> E["Domain method + dirty checking"]
+    D -- "No" --> F{"Complete, controlled<br/>detached snapshot?"}
+    F -- "Yes" --> G["merge → use managed result"]
+    F -- "No" --> H{"Conditional update<br/>across many rows?"}
+    H -- "Yes" --> I["Bulk JPQL/HQL or native SQL"]
+    H -- "No" --> J["find managed + domain method"]
     C --> K["Transaction / flush / commit"]
     E --> K
     G --> K
-    I --> L["Xem version, callbacks,<br/>cache và stale state"]
+    I --> L["Check version, callbacks,<br/>cache, and stale state"]
     L --> K
     J --> K
 ```
 
-## 23. Kết luận
+## 23. Conclusion
 
-**`persist`, `merge` và UPDATE trực tiếp là ba cơ chế khác nhau, không phải ba tên gọi cho cùng thao tác save.** `persist` hướng tới entity mới, `merge` copy detached/new state vào một managed instance và trả về instance đó, còn bulk JPQL/HQL/native SQL thay đổi hàng database theo câu truy vấn mà không đi qua lifecycle update của từng entity managed.
+**`persist`, `merge`, and direct `UPDATE` are three different mechanisms, not three names for the same save operation.** `persist` targets new entities, `merge` copies detached/new state into a managed instance and returns that instance, while bulk JPQL/HQL/native SQL mutates database rows per query conditions without passing through individual managed entity lifecycles.
 
-Khi đã có entity **managed**, cách tự nhiên trong Hibernate là **gọi domain method và để dirty checking/flush xử lý SQL**. Cách này hỗ trợ các quy tắc mapping, version và lifecycle thông thường. Ngược lại, bulk mutation có thể nhanh và nguyên tử ở cấp database, nhưng ứng dụng phải chịu trách nhiệm về domain invariants, version, callbacks, cascade, dữ liệu cũ trong persistence context, cache và transaction semantics.
+Once an entity is **managed**, the natural approach in Hibernate is **calling domain methods and letting dirty checking/flush handle SQL**. This honors standard mapping rules, versions, and lifecycles. Conversely, bulk mutations can be fast and atomic at the database level, yet the application takes responsibility for domain invariants, versions, callbacks, cascades, stale state in the persistence context, caches, and transaction semantics.
 
-Nhớ ba câu hỏi trước khi chọn API:
+Remember three questions before picking an API:
 
-- **Object hiện tại là new, managed hay detached?**
-- **Mục tiêu là thay một entity theo nghiệp vụ, hay biến đổi nhiều hàng theo điều kiện SQL?**
-- **Sau thao tác, state trong RAM, database và các transaction khác cần nhất quán ở thời điểm nào?**
+- **Is the current object new, managed, or detached?**
+- **Is the goal modifying one entity per business rules, or transforming many rows by SQL condition?**
+- **After the operation, at what point must state in RAM, the database, and other transactions be consistent?**
 
-Trả lời rõ ba câu hỏi này giúp tránh ghi đè dữ liệu khi merge, bỏ sót thay đổi do hiểu sai managed state và các lỗi đồng thời nguy hiểm khi dùng bulk update một cách tùy tiện.
+Answering these three questions clearly helps avoid data overwrites on merge, missed updates from misunderstanding managed state, and dangerous concurrency bugs from careless bulk updates.
 
-### Tài liệu tham khảo theo phiên bản
+### Versioned References
 
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — contract của `EntityManager.persist`, `merge`, `flush`, `remove`, `Query.executeUpdate` và lifecycle.
-- [Hibernate ORM User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — persistence context, flushing, dirty checking, JPQL/HQL DML, bulk mutations, optimistic locking và caching.
-- [Hibernate ORM Javadocs](https://docs.jboss.org/hibernate/orm/current/javadocs/) — Hibernate Session API và các tính năng HQL-specific theo version.
-- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/) — `save`, `@Modifying`, `flushAutomatically` và `clearAutomatically`.
-- [Spring Framework Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html) — ranh giới transaction, commit/rollback và ý nghĩa read-only.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — contracts of `EntityManager.persist`, `merge`, `flush`, `remove`, `Query.executeUpdate`, and lifecycle.
+- [Hibernate ORM User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — persistence context, flushing, dirty checking, JPQL/HQL DML, bulk mutations, optimistic locking, and caching.
+- [Hibernate ORM Javadocs](https://docs.jboss.org/hibernate/orm/current/javadocs/) — Hibernate Session API and version-specific HQL features.
+- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/) — `save`, `@Modifying`, `flushAutomatically`, and `clearAutomatically`.
+- [Spring Framework Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html) — transaction boundaries, commit/rollback, and read-only semantics.
 
-Khi triển khai vào dự án, cần đối chiếu **đúng phiên bản Hibernate, Jakarta Persistence, Spring Data JPA và DBMS/Dialect** đang sử dụng. Native SQL và một số cú pháp HQL không portable giữa mọi framework hoặc hệ quản trị.
+When implementing in a project, cross-check against the **exact Hibernate, Jakarta Persistence, Spring Data JPA, and DBMS/Dialect versions** in use. Native SQL and certain HQL syntax are not portable across every framework or database engine.

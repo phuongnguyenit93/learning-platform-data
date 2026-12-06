@@ -1,94 +1,94 @@
-# Dữ liệu tham chiếu thay đổi trong lúc luồng đang chạy
+# Reference Data Changing While a Stream Is Running
 
-Trong **DATA_PROCESSING**, một luồng sự kiện thường cần được **làm giàu** (*enrichment*) bằng dữ liệu tham chiếu: tra giá sản phẩm khi nhận đơn hàng, tìm hạng thành viên của khách hàng, ánh xạ thiết bị sang khu vực, đọc tỷ giá khi thanh toán hoặc lấy cấu hình áp dụng cho một loại sự kiện. Với batch hữu hạn, người thiết kế có thể chọn một snapshot tham chiếu đã chốt. Với **streaming chạy liên tục**, dữ liệu tham chiếu có thể thay đổi **ngay khi** các sự kiện đang được xử lý.
+In **DATA_PROCESSING**, an event stream often needs **enrichment** with reference data: looking up product prices when orders arrive, finding customer membership tiers, mapping devices to regions, reading exchange rates at payment time, or fetching active rules for an event type. In finite batch jobs, designers can pin a single finalized reference snapshot. In **continuous streaming**, reference data can change **right while** events are being processed.
 
-Đây không chỉ là bài toán làm mới cache. Cùng một sự kiện có thể nhận **hai kết quả khác nhau** tùy ta tra phiên bản tham chiếu mới nhất, phiên bản có hiệu lực tại thời điểm sự kiện, hay phiên bản mà hệ thống **đã biết tại thời điểm chốt báo cáo**. Khi tham chiếu tới muộn, bị sửa hồi tố hoặc bị xóa, pipeline còn phải quyết định **giữ nguyên, cập nhật, thu hồi hay tính lại** kết quả đã công bố.
+This is not just a cache-refresh problem. The same event can produce **two different outputs** depending on whether you look up the latest reference value, the value effective at the event's occurrence time, or the value the system **already knew when closing a report**. When reference updates arrive late, retroactively, or delete entries, the pipeline must also decide whether to **preserve, update, retract, or recompute** published results.
 
-Bài thuộc chương **Luồng sự kiện** này hướng dẫn quản lý tham chiếu động khi chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng **Java Collections và Stream API**; đồng thời giải quyết vấn đề thời gian, trạng thái, watermark, CDC, backpressure, checkpoint, replay và tính đúng của batch, micro-batch và hệ phân tán.
+This lesson in the **Event Streams** chapter guides managing dynamic reference data across normalization, filtering, transformation, joins, grouping, and aggregation using **Java Collections and Stream API**, while addressing time axes, state, watermarks, CDC, backpressure, checkpoints, replays, and correctness across batch, micro-batch, and distributed systems.
 
-## 1. Ví dụ xuyên suốt: giá thay đổi giữa lúc xử lý đơn
+## 1. Running Example: Prices Changing Mid-Stream
 
-Giả sử cần gắn **đơn giá có hiệu lực lúc đặt hàng** cho sự kiện đơn. Các mốc hiển thị theo giờ Việt Nam trong cùng ngày:
+Suppose we must attach **the unit price effective when an order was placed**. Times shown are Vietnam local time on the same day:
 
-| Tham chiếu | Có hiệu lực từ | Giá P1 | Thời điểm hệ thống biết |
+| Reference | Effective From | Price P1 | Time System Learned It |
 |---|---|---:|---|
-| Giá ban đầu | 10:00 | 100 | 10:00 |
-| Tăng giá | 10:05 | 120 | 10:05 |
-| Sửa hồi tố | **10:02** | **110** | **10:08** |
+| Initial price | 10:00 | 100 | 10:00 |
+| Price increase | 10:05 | 120 | 10:05 |
+| Retroactive fix | **10:02** | **110** | **10:08** |
 
-Sự kiện đơn:
+Order events:
 
-| Event | Event time | Thời điểm consumer nhận | Số lượng |
+| Event | Event time | Consumer receipt time | Quantity |
 |---|---|---|---:|
 | O1 | 10:03 | 10:06 | 2 |
 | O2 | 10:06 | 10:06 | 1 |
 
-Nếu worker tại 10:06 chỉ lấy **giá hiện tại = 120**, nó tính O1 thành 240. Nhưng theo lịch sử **có hiệu lực tại event time**, trước khi nhận bản sửa hồi tố, O1 dùng giá 100 và có tổng 200. O2 dùng giá 120 và có tổng 120.
+If a worker at 10:06 grabs only **current price = 120**, it calculates O1 as 240. Yet under history **effective at event time** before the retroactive fix arrived, O1 uses price 100 for a total of 200. O2 uses price 120 for 120.
 
-Đến 10:08, nguồn công bố một bản sửa có hiệu lực **từ 10:02**. Nếu nghiệp vụ cho phép cập nhật lịch sử, O1 phải được **sửa từ 200 thành 220**, còn O2 vẫn 120. Nếu báo cáo đã được đóng theo “những gì biết được lúc 10:06”, kết quả 200 của phiên bản báo cáo cũ có thể phải được **giữ nguyên**, còn một phiên bản báo cáo **điều chỉnh** mới công bố 220.
+At 10:08, the source publishes a correction effective **from 10:02**. If business policy allows historical updates, O1 must be **corrected from 200 to 220**, while O2 stays 120. If the report closed on "what was known at 10:06," the 200 figure in that older report version may stay **unchanged**, while a new **adjusted** report version publishes 220.
 
-Hai kết quả 200 và 220 không thể so đúng/sai chỉ bằng giá trị số; phải biết rõ **thời gian hiệu lực, thời gian ghi nhận, phiên bản dữ liệu và chính sách chốt báo cáo**.
+You cannot judge 200 vs. 220 right or wrong from numbers alone; you must know **valid time, knowledge time, data versions, and report-finalization policies**.
 
-### Bốn trục thời gian liên quan
+### Four Time Axes Involved
 
 ~~~text
 10:00       10:02      10:03      10:05    10:06       10:08
  |------------|----------|----------|--------|-----------|
- Giá 100                O1         Giá 120  Xử lý O1  Biết sửa
-                                   O2      + O2      giá 110
+ Price 100               O1        Price 120 Process O1 Learn fix
+                                   O2       + O2       price 110
        \_______________________________________/
-           Bản sửa hồi tố áp dụng cho [10:02,10:05)
+           Retroactive fix applies to [10:02,10:05)
 
-Event time    : lúc đơn thực sự phát sinh
-Valid time    : lúc giá có hiệu lực trong nghiệp vụ
-Knowledge time: lúc hệ nguồn/hệ thống biết phiên bản giá
-Processing time: lúc consumer thực sự xử lý sự kiện
+Event time     : when the order actually occurred
+Valid time     : when the price is effective in business terms
+Knowledge time : when the source/system recorded that price version
+Processing time: when the consumer actually processes the event
 ~~~
 
-**Kết luận đầu tiên:** thay đổi tham chiếu là một sự kiện đầu vào riêng của pipeline, không phải chỉ là thao tác ghi đè một Map tại thời điểm bất kỳ.
+**First conclusion:** a reference change is a separate input stream to the pipeline, not merely an arbitrary overwrite into a Map.
 
-## 2. Ba ngữ nghĩa enrichment phải phân biệt
+## 2. Three Enrichment Semantics to Distinguish
 
-| Ngữ nghĩa | Chọn tham chiếu theo | Trường hợp sử dụng | Rủi ro |
+| Semantics | Reference Selected By | Use Case | Risk |
 |---|---|---|---|
-| **Latest-at-processing-time** | Giá trị worker đang thấy khi lookup | Hiển thị tên sản phẩm hiện hành | Replay cùng fact ở thời điểm khác có thể ra kết quả khác |
-| **Valid-time as-of** | Phiên bản có hiệu lực tại `fact.occurredAt` | Giá khi đơn được tạo, cấu hình khi giao dịch xảy ra | Cần lịch sử, bản sửa hồi tố có thể yêu cầu correction |
-| **As-known-at snapshot** | Lịch sử được ghi nhận trước một mốc/version cụ thể | Tái lập báo cáo đã chốt, kiểm toán “lúc đó biết gì?” | Cần lưu history theo thời gian ghi nhận |
+| **Latest-at-processing-time** | Whatever worker sees at lookup time | Displaying current product names | Replaying the same fact later can yield different output |
+| **Valid-time as-of** | Version effective at `fact.occurredAt` | Price when order was created, rules at transaction time | Needs history; retroactive edits may demand corrections |
+| **As-known-at snapshot** | History known before a specific cutoff/version | Reproducing closed reports, auditing "what did we know then?" | Needs history indexed by knowledge time |
 
-**Latest-at-processing-time** không tự trở thành temporal join chỉ vì nguồn là một bảng cập nhật liên tục. Một `Map<ProductKey,Price>` chỉ giữ giá mới nhất không đủ để xác định giá hợp lệ ở thời điểm trong quá khứ.
+**Latest-at-processing-time** does not turn into a temporal join merely because the source table streams updates. A `Map<ProductKey,Price>` storing only the latest price cannot determine what price applied in the past.
 
-**Valid-time as-of** trả lời: “Theo lịch sử hiện đã biết, tại thời điểm đơn tạo thì giá nào có hiệu lực?”. **As-known-at** trả lời thêm: “Tại lúc chốt báo cáo, hệ thống biết những phiên bản lịch sử nào?”. Một báo cáo tài chính có thể cần cả hai chiều.
+**Valid-time as-of** answers: "Per currently known history, which price was effective when the order was created?" **As-known-at** additionally answers: "When closing the report, which historical versions did the system know?" Financial reports often need both dimensions.
 
-### Hợp đồng tối thiểu trước khi chọn kiến trúc
+### Minimum Contract Before Choosing an Architecture
 
-- **Khóa tương quan:** `(tenantId,productId)` hay chỉ `productId`? ID có duy nhất toàn cục không?
-- **Thời gian tra cứu:** `occurredAt`, `ingestedAt`, `processingTime` hay mốc snapshot?
-- **Khả năng thay đổi hồi tố:** nguồn được sửa một thời điểm quá khứ trong bao lâu?
-- **Cardinality:** một fact được phép khớp 0, 1 hay nhiều reference?
-- **Tính cuối cùng:** lúc nào output là `PROVISIONAL` hoặc `FINAL`?
-- **Khi thiếu ref:** chờ, quarantine, không ghép, dùng fallback có nhãn hay từ chối?
-- **Khi tham chiếu đổi:** cập nhật output, phát correction, tạo báo cáo phiên bản mới hay giữ nguyên?
-- **Checkpoint/replay:** cần lưu những position, version và kết quả nào để tái xử lý không trùng?
+- **Correlation key:** `(tenantId,productId)` or only `productId`? Are IDs globally unique?
+- **Lookup time:** `occurredAt`, `ingestedAt`, `processingTime`, or snapshot cutoff?
+- **Retroactive edit window:** How far into the past can sources revise effective values?
+- **Cardinality:** Can a fact match 0, 1, or multiple references?
+- **Finality:** When is output `PROVISIONAL` vs. `FINAL`?
+- **Missing ref:** Wait, quarantine, leave unmatched, labeled fallback, or reject?
+- **On reference change:** Update output, emit correction, publish new report version, or keep unchanged?
+- **Checkpoints/replay:** Which positions, versions, and results must persist for duplicate-free reprocessing?
 
-Không có một chính sách đúng cho mọi trường hợp. Đổi tên hiển thị của sản phẩm có thể cho phép latest; thay giá thanh toán thường cần chính sách lịch sử và kiểm toán chặt hơn.
+No single policy fits every case. Product display names may permit latest lookup; billing prices normally demand historical tracking and strict auditing.
 
-## 3. Dữ liệu tham chiếu có nhiều mức độ động
+## 3. Reference Data Has Varying Volatility
 
-| Loại | Ví dụ | Cách triển khai thường gặp |
+| Category | Examples | Typical Implementation |
 |---|---|---|
-| Hầu như bất biến | Danh mục đơn vị đo hoặc quốc gia | Snapshot có version, nâng cấp có kế hoạch |
-| Thay đổi chậm (*SCD*) | Tên sản phẩm, hạng khách hàng | Cache/CDC, lịch sử valid-time |
-| Thay đổi thường xuyên | Trạng thái thiết bị, hạn mức | Keyed state/CDC, freshness SLA |
-| Nhạy về thời điểm | Tỷ giá, giá, luật gian lận | Event-time semantics, version, audit |
-| Có thể bị xóa | Khách hàng/sản phẩm bị vô hiệu hóa | Tombstone, thời gian hiệu lực và chính sách retention |
+| Nearly immutable | Units of measure or country codes | Versioned snapshots, planned upgrades |
+| Slowly changing (*SCD*) | Product names, customer tiers | Cache/CDC, valid-time history |
+| Frequently changing | Device status, spend limits | Keyed state/CDC, freshness SLAs |
+| Time-sensitive | FX rates, pricing, fraud rules | Event-time semantics, versions, audit |
+| Deletable | Deactivated customers/products | Tombstones, effective windows, retention policies |
 
-Cần phân biệt **đổi thuộc tính chỉ để hiển thị** với **đổi dữ liệu tác động phép tính**. Nếu tên sản phẩm đổi, nhiều báo cáo có thể chỉ cập nhật nhãn. Nếu đơn giá đổi hồi tố, giá trị số đã được tính và tổng hợp có thể cần sửa.
+Distinguish **display attribute changes** from **calculation-impacting changes**. If a product name changes, many reports simply update the label. If a unit price changes retroactively, previously calculated figures and aggregates may require revision.
 
-Đừng dùng một cache TTL như nhau cho danh mục ít đổi, tồn kho và dữ liệu định giá giao dịch. Tính đúng phụ thuộc trực tiếp vào độ mới và ý nghĩa nghiệp vụ của reference.
+Never use the same cache TTL for static catalogs, live inventory, and transaction pricing. Correctness depends directly on reference freshness and business meaning.
 
-## 4. Khóa join và ranh giới tenant phải đúng
+## 4. Join Keys and Tenant Boundaries Must Be Exact
 
-Một fact và một bản giá có cấu trúc:
+Fact and price reference structures:
 
 ~~~text
 Order:
@@ -98,42 +98,42 @@ PriceReference:
   tenantId, productId, validFrom, validTo, price, revision
 ~~~
 
-Điều kiện cùng thực thể tham chiếu:
+Matching entity condition:
 
 ~~~text
 order.tenantId = price.tenantId
 AND order.productId = price.productId
 ~~~
 
-Điều kiện thời gian:
+Temporal condition:
 
 ~~~text
 price.validFrom <= order.occurredAt
 AND (price.validTo is open OR order.occurredAt < price.validTo)
 ~~~
 
-Nếu `productId=P1` chỉ duy nhất trong một tenant, bỏ `tenantId` khỏi khóa có thể ghép đơn của tenant A với bảng giá tenant B. Đây có thể là lỗi phân cách dữ liệu nghiêm trọng, không chỉ là lỗi số liệu.
+If `productId=P1` is unique only per tenant, omitting `tenantId` joins tenant A's orders with tenant B's price list—a serious data isolation breach, not merely wrong math.
 
-Cần kiểm tra:
+Check:
 
-1. Key được normalize theo schema thống nhất chưa? Có thể có khác biệt chữ hoa/dấu cách/encoding không?
-2. Giá trị `null` hoặc thiếu có được định tuyến riêng, thay vì bị ghép vào một nhóm `null`?
-3. Bản ghi ref có thể tồn tại trong hai khoảng hiệu lực chồng nhau không?
-4. Có thể tìm được **đúng một** phiên bản hợp lệ tại thời điểm cần tra không?
-5. Nếu ID tham chiếu được tái sử dụng, có cần thêm namespace hoặc vòng đời thực thể không?
+1. Are keys normalized under a unified schema? Could casing/whitespace/encoding differ?
+2. Are `null` or missing keys routed separately rather than grouped into one shared `null` bucket?
+3. Can reference records have overlapping validity intervals?
+4. Is **at most one** valid version found at lookup time?
+5. If reference IDs are reused, do we need namespaces or entity lifecycles?
 
-**Event ID** nhận diện một sự kiện để chống replay; khóa reference thường là **entity key**. Dùng event ID làm khóa làm giàu có thể không tìm thấy tham chiếu, còn dùng entity key làm khóa dedup có thể xóa các sự kiện cập nhật hợp lệ.
+**Event ID** identifies an event to prevent replay duplication; reference keys are **entity keys**. Joining on event ID won't find references, while deduplicating on entity keys wipes valid updates.
 
-## 5. Lịch sử hiệu lực với khoảng nửa mở
+## 5. Effective History with Half-Open Intervals
 
-Trước bản sửa hồi tố:
+Before retroactive correction:
 
 | SKU | validFrom | validTo | price |
 |---|---|---|---:|
 | P1 | 10:00 | 10:05 | 100 |
 | P1 | 10:05 | ∞ | 120 |
 
-Sau khi tiếp nhận bản sửa có hiệu lực lúc 10:02:
+After receiving correction effective at 10:02:
 
 | SKU | validFrom | validTo | price |
 |---|---|---|---:|
@@ -141,115 +141,115 @@ Sau khi tiếp nhận bản sửa có hiệu lực lúc 10:02:
 | P1 | 10:02 | 10:05 | 110 |
 | P1 | 10:05 | ∞ | 120 |
 
-Quy ước `[validFrom,validTo)` **bao gồm đầu trái, loại đầu phải**. Đơn ở đúng 10:02 dùng giá 110; đơn ở đúng 10:05 dùng giá 120. Không sử dụng “23:59:59.999” để mô tả cuối ngày/phiên bản, vì dữ liệu có thể có độ chính xác microsecond hoặc nanosecond.
+Convention `[validFrom,validTo)` **includes the left endpoint and excludes the right**. Orders at exactly 10:02 use 110; orders at 10:05 use 120. Never use `"23:59:59.999"` for end-of-day/version bounds, as timestamps may carry microsecond or nanosecond precision.
 
-### Những trường hợp phải có chính sách riêng
+### Edge Cases Needing Explicit Policies
 
-| Tình huống | Hệ quả | Cách xử lý |
+| Scenario | Consequence | Handling |
 |---|---|---|
-| Hai phiên bản chồng lấn | Một fact ghép với hai giá | Reject conflict hoặc chọn theo policy được kiểm toán |
-| Khoảng trống hiệu lực | Không có giá tại event time | PENDING/UNMATCHED, không ngầm kéo dài giá cũ |
-| Hai bản cùng `validFrom` | Mơ hồ nếu không có revision | Version/tie-breaker đáng tin |
-| `validTo <= validFrom` | Khoảng đảo/rỗng | Validate, không tự đảo hai mốc |
-| Sửa hồi tố | Fact đã xử lý có thể đổi giá | Correction/replay theo horizon hoặc snapshot cố định |
-| Reference bị xóa | State hiện hành thay đổi | Tombstone và chính sách lịch sử |
-| Timestamp thiếu zone | So thời điểm sai | Dùng `Instant`/UTC hoặc zone theo contract |
-| Schema thay đổi | Reader có thể hiểu sai payload | Schema version/migration |
+| Overlapping versions | One fact matches two prices | Reject conflict or pick via audited policy |
+| Validity gap | No price at event time | PENDING/UNMATCHED, never silently stretch old price |
+| Two records share `validFrom` | Ambiguous without revision | Reliable version/tie-breaker |
+| `validTo <= validFrom` | Inverted/empty interval | Validate; never swap endpoints silently |
+| Retroactive fix | Processed facts change price | Correction/replay within horizon or pinned snapshot |
+| Reference deleted | Active state changes | Tombstone and historical policy |
+| Timestamp missing zone | Wrong temporal comparison | Use `Instant`/UTC or contracted zone |
+| Schema change | Reader misparses payload | Schema versioning/migration |
 
-**As-of không có nghĩa phải lưu lịch sử vô hạn.** Nếu nguồn chỉ cho phép sửa trong 7 ngày và fact đến trễ tối đa 2 ngày, lịch sử cần được giữ theo **horizon thực tế**; nếu còn yêu cầu audit/backfill nhiều tháng, phải có kho lưu trữ cũ hoặc cơ chế truy xuất lịch sử.
+**As-of does not mean storing infinite history.** If sources allow backdates up to 7 days and facts lag at most 2 days, retain history over the **actual horizon**; longer audits/backfills need archival stores or history lookups.
 
-## 6. Valid time và knowledge time là hai trục riêng
+## 6. Valid Time and Knowledge Time Are Two Independent Axes
 
-Một bản sửa hồi tố xuất hiện lúc 10:08 nhưng áp dụng từ 10:02. Đó là lý do cần nghĩ theo **bitemporal**:
+A retroactive fix arrives at 10:08 yet takes effect at 10:02. Hence think **bitemporally**:
 
-- **Valid time:** giá thực sự có hiệu lực từ 10:02 theo nghiệp vụ.
-- **Knowledge/system time:** hệ nguồn đã ghi nhận phiên bản lịch sử này từ 10:08, theo một giao thức commit/version đáng tin.
+- **Valid time:** price took business effect at 10:02.
+- **Knowledge/system time:** the source recorded this historical version at 10:08 under a reliable commit/version protocol.
 
-Với O1 phát sinh 10:03:
+For O1 occurring at 10:03:
 
-| Câu hỏi | Kết quả |
+| Question | Answer |
 |---|---:|
-| Lúc 10:06, hệ thống biết giá nào có hiệu lực tại 10:03? | 100 |
-| Theo lịch sử mới nhất sau bản sửa lúc 10:08, giá tại 10:03 là bao nhiêu? | 110 |
-| Lúc phát lại báo cáo đã chốt theo snapshot 10:06, dùng giá nào? | 100, nếu hợp đồng yêu cầu tái lập snapshot cũ |
-| Báo cáo điều chỉnh theo snapshot 10:09 dùng giá nào? | 110, nếu sửa hồi tố được chấp nhận |
+| At 10:06, what price did the system know was effective at 10:03? | 100 |
+| Per latest history after the 10:08 edit, what was the price at 10:03? | 110 |
+| Re-running a report closed at the 10:06 snapshot, which price? | 100, if contract demands reproducing old snapshots |
+| Adjusted report at the 10:09 snapshot uses which price? | 110, if retroactive edits are accepted |
 
-Một cách mô tả dữ liệu bitemporal:
+One way to represent bitemporal intervals:
 
 ~~~text
 Valid [10:00,10:05), known [10:00,10:08) -> 100
 Valid [10:05,+inf),  known [10:05,+inf)  -> 120
 
-Sau bản sửa:
+After the fix:
 Valid [10:00,10:02), known [10:08,+inf) -> 100
 Valid [10:02,10:05), known [10:08,+inf) -> 110
 ~~~
 
-Mốc `known` không nên được tạo từ thời gian nhận CDC ở worker nếu hợp đồng yêu cầu **transaction commit time** của nguồn: CDC có thể đến trễ vài giây/phút. Với hệ DB không cấp một commit timestamp có thứ tự đáng tin, cần dùng snapshot ID, transaction log position hoặc cơ chế phiên bản phù hợp.
+`known` timestamps should not be invented from worker CDC receipt time if the contract requires **source transaction commit time**: CDC can lag by seconds or minutes. When a DB lacks reliable ordered commit timestamps, use snapshot IDs, transaction log positions, or explicit versions.
 
-## 7. Các phương án kiến trúc cho reference động
+## 7. Architectural Patterns for Dynamic Reference Data
 
-| Phương án | Cách vận hành | Điểm mạnh | Điểm yếu |
+| Pattern | Operation | Strength | Weakness |
 |---|---|---|---|
-| **Synchronous lookup** | Fact gọi DB/API trực tiếp | Gần trạng thái nguồn tại thời điểm gọi | Latency/QPS, timeout, replay có thể khác |
-| **Async lookup** | Gửi nhiều yêu cầu và chờ callback | Tăng throughput khi I/O cao | In-flight/timeout, out-of-order, checkpoint phức tạp |
-| **Cache TTL/refresh** | Giữ Map tại worker, làm mới định kỳ | Nhanh, giảm tải nguồn | Stale, race, lệch phiên bản giữa worker |
-| **Broadcast reference state** | Gửi thay đổi tới mọi worker | Lookup tại chỗ nhanh nếu ref nhỏ | RAM nhân theo worker, version synchronization |
-| **CDC → keyed table** | Xây dựng state từ INSERT/UPDATE/DELETE | Cập nhật thay đổi theo log, có khả năng replay | Bootstrap, retention, tombstone, state |
-| **Event-time temporal join** | Tra phiên bản hiệu lực tại event time | Phù hợp giao dịch lịch sử | Lưu version, xử lý late/correction |
-| **Version-pinned micro-batch** | Cả đợt dùng một snapshot ref | Có thể tái lập từng batch | Giữa các đợt khác version; chưa đủ cho as-of |
+| **Synchronous lookup** | Fact calls DB/API directly | Close to current source state at call time | Latency/QPS limits, timeouts, non-deterministic replay |
+| **Async lookup** | Fires concurrent requests and awaits callbacks | Higher throughput under heavy I/O | In-flight/timeout limits, out-of-order, tricky checkpoints |
+| **TTL/refresh cache** | Keeps worker Map, refreshes periodically | Fast, shields source load | Staleness, races, version skew across workers |
+| **Broadcast reference state** | Pushes changes to all workers | Fast local lookups if small | RAM multiplied per worker, version synchronization |
+| **CDC → keyed table** | Builds state from INSERT/UPDATE/DELETE | Tracks log changes, replayable | Bootstrap, retention, tombstones, state size |
+| **Event-time temporal join** | Looks up version effective at event time | Suits historical transactions | Version storage, late/correction handling |
+| **Version-pinned micro-batch** | Whole batch uses one ref snapshot | Reproducible per batch | Differs across batches; insufficient for as-of |
 
-Một **stream–table join** với latest state khác với **temporal table join** theo lịch sử hiệu lực. **Stream–stream interval join** lại là kiểu khác: phải giữ sự kiện của hai phía trong khoảng thời gian và quản lý state/window. Tên gọi “join” không mô tả đủ ngữ nghĩa.
+A **stream–table join** against latest state differs from a **temporal table join** over validity history. A **stream–stream interval join** differs yet again: retaining events from both sides over time bounds and managing state/windows. Calling all three "joins" hides vital semantic differences.
 
-### Khi nào nên broadcast?
+### When Should You Broadcast?
 
-Nếu reference là danh mục nhỏ và đổi ít, broadcast tới mọi worker có thể tiết kiệm nhiều lần truy vấn DB. Nhưng bảng 100 triệu khách hàng không phù hợp để giữ nguyên trong RAM mỗi worker. Với reference lớn, cân nhắc keyed state theo khóa tham chiếu, external indexed store, partition-aware lookup hoặc cache có giới hạn.
+If a reference catalog is small and changes rarely, broadcasting to all workers avoids millions of DB queries. Yet a 100-million-customer table does not fit in every worker's RAM. Large references call for keyed state partitioned by reference key, external indexed stores, partition-aware lookups, or bounded caches.
 
-Ngay cả khi broadcast, không mặc nhiên mọi worker đều thấy revision mới **trong cùng một thời điểm xử lý**. Nếu báo cáo cần một snapshot nhất quán, phải có cơ chế version pin hoặc barrier/cutover được định nghĩa.
+Even when broadcasting, workers do not automatically observe a new revision at **the exact same processing instant**. Reports needing a consistent snapshot still require version pinning or explicit cutover barriers.
 
-## 8. Cache TTL không phải một hợp đồng đúng dữ liệu
+## 8. Cache TTL Is Not a Data Correctness Contract
 
-Giả sử:
+Suppose:
 
 ~~~text
-10:05:00  Nguồn ghi P1=120.
-10:05:01  Worker A refresh -> P1=120.
-10:05:10  Worker B chưa refresh -> P1=100.
-10:05:12  Hai đơn tương tự được xử lý ở hai worker.
+10:05:00  Source writes P1=120.
+10:05:01  Worker A refreshes -> P1=120.
+10:05:10  Worker B hasn't refreshed -> P1=100.
+10:05:12  Two identical orders hit two workers.
 ~~~
 
-Nếu nghiệp vụ chấp nhận dữ liệu hơi cũ, có thể ghi `referenceAge` hoặc `stale=true`. Nếu tính tiền cần cùng giá theo snapshot/valid time, không được cho phép hai worker tính khác nhau rồi đều gọi là FINAL.
+If business tolerates slight staleness, tag `referenceAge` or `stale=true`. If billing demands consistent prices by snapshot/valid time, two workers computing different prices cannot both emit FINAL.
 
-### Mức nhất quán cần mô tả
+### Consistency Levels to Specify
 
-| Mức | Bảo đảm công bố |
+| Level | Published Guarantee |
 |---|---|
-| **Best effort** | Tra được gì dùng nấy; có thể stale nếu refresh lỗi |
-| **Bounded staleness** | Reference không được cũ hơn một ngưỡng được đo và xác minh |
-| **Version-pinned** | Một run/window/batch dùng đúng reference snapshot/version đã chốt |
-| **Valid-time as-of** | Reference có hiệu lực tại event time, phải có history |
-| **As-known-at** | Lịch sử được biết tại một source snapshot/commit cutoff |
-| **Transactional consistency** | Cần protocol nguồn/lookup/sink đáp ứng ràng buộc nhất quán nghiêm ngặt |
+| **Best effort** | Uses whatever is available; may go stale on refresh failures |
+| **Bounded staleness** | Reference is never older than a measured and enforced bound |
+| **Version-pinned** | A run/window/batch uses one pinned reference snapshot/version |
+| **Valid-time as-of** | Reference effective at event time; requires history |
+| **As-known-at** | History known at a specific source snapshot/commit cutoff |
+| **Transactional consistency** | Requires source/lookup/sink protocols meeting strict consistency |
 
-**TTL chỉ điều khiển thời gian cache giữ entry**, không bảo đảm nguồn đã cập nhật kịp. Cache refresh có thể lấy dữ liệu từ replica trễ, hoặc timeout và giữ lại bản cũ. Nếu dùng stale-if-error, phải giới hạn độ cũ, đánh dấu trạng thái và công bố ngoại lệ.
+**TTL controls only how long a cache keeps an entry**, not whether the source is up to date. Refreshing may hit a lagging replica or fail with timeouts and retain old entries. If stale-if-error is enabled, bound staleness, flag status, and surface anomalies.
 
-### Trộn version giữa batch
+### Mixed Versions Mid-Batch
 
-Một micro-batch 10.000 đơn xử lý trong 30 giây có thể dùng giá v5 cho 4.000 đơn đầu và v6 cho 6.000 đơn sau khi cache refresh. Nếu yêu cầu một snapshot cho cả đợt, phải pin version hoặc đọc từ snapshot có transaction. Nếu chính sách cho phép current-at-lookup, phải ghi **version được dùng ở từng fact** để replay/kiểm toán.
+A 10,000-order micro-batch running for 30 seconds might price the first 4,000 orders with v5 and the remaining 6,000 with v6 after a cache refresh. If one snapshot is required per batch, pin versions or read from snapshot transactions. If current-at-lookup is permitted, record **the exact version used on each fact** for replay and auditing.
 
-## 9. Bootstrap snapshot và CDC: không được mất thay đổi ở biên
+## 9. Snapshot Bootstrap and CDC: Never Lose Boundary Changes
 
-Một cách duy trì state reference là đọc snapshot bảng trước rồi nhận **Change Data Capture**.
+One way to maintain reference state is loading a table snapshot first and then consuming **Change Data Capture**.
 
 ~~~mermaid
 flowchart TD
-    A[Reference DB] --> B[Snapshot + vị trí log]
+    A[Reference DB] --> B[Snapshot + log position]
     A --> C[CDC INSERT / UPDATE / DELETE]
     B --> D[Reference state store]
     C --> E[Validate key, schema, version]
     E --> D
     F[Fact stream] --> G[Validate / dedup fact]
-    G --> H[Lookup theo policy và thời gian]
+    G --> H[Lookup per policy & time]
     D --> H
     H --> I[Enriched + reference provenance]
     I --> J[Upsert / retraction / audit sink]
@@ -258,84 +258,84 @@ flowchart TD
     K --> L
 ~~~
 
-Sơ đồ chỉ minh họa **các phần cần phối hợp**, không có nghĩa một framework tự tạo transaction atomic qua mọi thành phần.
+The diagram shows **components that must coordinate**, not an automatic atomic transaction supplied across everything by a framework.
 
-### Vấn đề handoff
+### The Handoff Problem
 
-Nếu **snapshot xong rồi mới bắt đầu CDC**, có thể mất cập nhật xảy ra giữa hai mốc. Nếu CDC bắt đầu sớm hơn mà không có protocol đối chiếu, cùng một thay đổi có thể nằm trong snapshot và log rồi bị áp dụng hai lần.
+**Taking a snapshot first and starting CDC later** drops updates occurring in between. Starting CDC earlier without a reconciliation protocol applies changes appearing in both snapshot and log twice.
 
-Cần một cơ chế handoff:
+A proper handoff protocol:
 
-1. Lấy snapshot nhất quán gắn với **log position** hoặc giao thức nguồn tương đương.
-2. Xây dựng state nền và đánh dấu snapshot ID/version.
-3. Bắt đầu/tiếp tục CDC từ vị trí được quy định để **không bỏ lỗ cập nhật**.
-4. Xử lý replay và đồng nhất sự kiện đã xuất hiện cả trong snapshot và log theo protocol.
-5. Lưu ref state và CDC position trong checkpoint có thể phục hồi.
-6. Chỉ coi reference `READY` khi bootstrap và bắt kịp mốc yêu cầu hoàn tất.
+1. Capture a consistent snapshot tied to a **log position** or equivalent source marker.
+2. Build baseline state and record the snapshot ID/version.
+3. Start/resume CDC from the specified position so **no update gaps occur**.
+4. Deduplicate/reconcile changes spanning both snapshot and log per protocol.
+5. Checkpoint ref state and CDC position together recoverably.
+6. Mark the reference `READY` only after bootstrap and catch-up reach the required mark.
 
-Một bảng reference trông đã load đủ nhưng không có bằng chứng handoff đúng **chưa đủ để khẳng định không mất update**.
+A reference table that looks populated without verified handoff proof **cannot guarantee zero missed updates**.
 
-### INSERT, UPDATE, DELETE và tombstone
+### INSERT, UPDATE, DELETE, and Tombstones
 
-- **INSERT:** tạo khóa/phiên bản mới.
-- **UPDATE:** thay thuộc tính, sửa khoảng hiệu lực hoặc tạo thêm version; cần xác định snapshot hay delta.
-- **DELETE:** xóa state hiện hành hoặc ghi tombstone, nhưng có thể cần giữ lịch sử cho fact cũ.
-- **Schema change:** consumer phải migrate/giải mã đúng kiểu mới hoặc dừng có báo lỗi.
-- **Log compaction/retention:** có thể khiến bản lịch sử cũ không còn replay; cần snapshot/archival tương ứng.
+- **INSERT:** creates a new key/version.
+- **UPDATE:** changes attributes, adjusts validity intervals, or adds a version; clarify snapshot vs. delta semantics.
+- **DELETE:** removes current state or records a tombstone, while possibly retaining history for older facts.
+- **Schema change:** consumers must migrate/decode new types properly or fail cleanly.
+- **Log compaction/retention:** older history may become un-replayable; pair with snapshots/archival.
 
-CDC không tự giải quyết lỗi downstream: nếu consumer dùng sai khóa join, không lưu provenance, ghi trùng hoặc đặt checkpoint sai, kết quả vẫn không đúng.
+CDC alone does not prevent downstream errors: wrong join keys, missing provenance, duplicate writes, or bad checkpoints still yield wrong numbers.
 
-## 10. Thứ tự reference updates phải có revision đáng tin
+## 10. Reference Update Ordering Needs Reliable Revisions
 
-Hai change event có thể đến worker không đúng thứ tự:
+Two change events can reach a worker out of order:
 
 ~~~text
-Nguồn tham chiếu:
+Reference source:
   revision 7: P1.price=100
   revision 8: P1.price=120
 
-Worker nhận:
-  revision 8 rồi revision 7
+Worker receives:
+  revision 8 then revision 7
 ~~~
 
-Nếu code chỉ `map.put(key, value)`, revision 7 có thể ghi đè revision 8.
+Naive `map.put(key, value)` overwrites revision 8 with revision 7.
 
-Khi source định nghĩa **revision tăng trong phạm vi key hoặc một slot version**:
+When the source defines **increasing revisions per key or version slot**:
 
 ~~~text
 incomingRevision > storedRevision -> apply
 incomingRevision = storedRevision:
-    payload giống            -> replay no-op
-    payload khác             -> conflict/quarantine
-incomingRevision < storedRevision -> stale, không ghi đè
+    same payload             -> replay no-op
+    different payload        -> conflict/quarantine
+incomingRevision < storedRevision -> stale, do not overwrite
 ~~~
 
-Nhưng quy tắc trên chỉ đúng nếu revision do nguồn cấp **phản ánh thứ tự cần bảo toàn**. Một số sequence được cấp trước commit có thể hoàn tất không theo thứ tự tăng. Timestamp từ nhiều máy cũng có thể đi lùi. Với change log theo partition, phải hiểu order/transaction/commit position theo đúng protocol nguồn.
+This rule holds only if source-issued revisions **reflect the ordering that must be preserved**. Sequences allocated pre-commit can finish out of order. Timestamps across hosts can jump backward. Per-partition changelogs require checking exact source order/transaction/commit position semantics.
 
-### Snapshot update và delta update khác nhau
+### Snapshot Updates Differ from Delta Updates
 
-Nếu revision 8 là **full state** `{name,price,active}`, có thể thay state revision 7 khi revision 8 đáng tin và đủ trường. Nếu revision 8 là **delta** `price += 20`, bỏ qua revision 7 khi thấy revision 8 có thể làm sai tổng. Delta event thường cần thứ tự liên tục hoặc cách phục hồi từ snapshot đúng.
+If revision 8 is a **full state** `{name,price,active}`, it can supersede revision 7 once trusted and complete. If revision 8 is a **delta** `price += 20`, skipping revision 7 corrupts the sum. Delta events generally require contiguous ordering or recovery from valid snapshots.
 
-Một reference có nhiều writer cần nguồn chân lý và quy tắc conflict rõ; `updated_at` đơn độc không tạo consensus giữa các service.
+Multi-writer reference tables need a single source of truth and explicit conflict rules; `updated_at` alone creates no cross-service consensus.
 
-## 11. Cập nhật hồi tố có thể làm thay đổi fact đã xử lý
+## 11. Retroactive Updates Can Alter Already-Processed Facts
 
-Giả sử:
+Suppose:
 
 ~~~text
-Reference trước sửa:
+Reference before fix:
   P1 [10:00,10:05) -> 100
   P1 [10:05,+inf)  -> 120
 
-Reference sau sửa:
+Reference after fix:
   P1 [10:00,10:02) -> 100
   P1 [10:02,10:05) -> 110
   P1 [10:05,+inf)  -> 120
 ~~~
 
-Một fact thuộc `[10:02,10:05)` có thể cần cập nhật. Fact thuộc `[10:05,+∞)` không bị ảnh hưởng nếu các điều kiện khác không đổi.
+Facts in `[10:02,10:05)` may need updates. Facts in `[10:05,+∞)` remain unaffected if nothing else changed.
 
-Để tránh quét lại **toàn bộ** fact trên mỗi update, có thể dùng một index:
+To avoid scanning **every** fact on each update, maintain an index:
 
 ~~~text
 Map<ProductKey, NavigableMap<Instant, List<FactReference>>>
@@ -344,23 +344,23 @@ Map<ProductKey, NavigableMap<Instant, List<FactReference>>>
             +-- (tenantId,productId)
 ~~~
 
-Hoặc dùng state store/DB index theo `(tenantId,productId,occurredAt)`. Khi tham chiếu đổi, xác định **time range bị ảnh hưởng** rồi tìm các fact thuộc key và khoảng đó.
+Or index a state store/DB by `(tenantId,productId,occurredAt)`. When a reference changes, identify the **affected time range** and query only matching facts in that key and interval.
 
-Một update của **reference hot key** như tỷ giá dùng chung hoặc sản phẩm bán chạy có thể gây hàng triệu correction. Cần ước lượng fanout, queue, storage và throughput của sink trước khi cho phép replay/correction không giới hạn.
+Updating a **hot reference key** such as a shared FX rate or bestselling SKU can trigger millions of corrections. Estimate fan-out, queue depth, storage, and sink throughput before allowing unbounded retroactive corrections.
 
-**Mốc sửa hồi tố được phép** phải là một phần hợp đồng; nếu backdate vô hạn nhưng chỉ giữ fact 24 giờ, không thể cam kết luôn sửa được mọi output lịch sử.
+The **allowed retroactive horizon** must be part of the contract; allowing infinite backdating while keeping facts for only 24 hours makes historical updates impossible to honor.
 
-## 12. Java 17: mô phỏng enrichment khi reference đổi trong lúc luồng chạy
+## 12. Java 17: Simulating Enrichment While References Change Mid-Stream
 
-Ví dụ sau có thể đặt vào tệp `DynamicReferenceEnrichmentDemo.java` và chạy bằng **Java 17** mà không cần thư viện streaming. Chương trình giữ lịch sử giá theo khóa `(tenantId,productId)`, chọn bản có `validFrom` mới nhất không muộn hơn `order.occurredAt` và **phát hiện những kết quả cần sửa** khi một phiên bản giá tới muộn.
+The example below can live in `DynamicReferenceEnrichmentDemo.java` and run with **Java 17** without streaming libraries. It keeps price history keyed by `(tenantId,productId)`, selects the latest version whose `validFrom` is not after `order.occurredAt`, and **detects outputs needing correction** when late price versions arrive.
 
-**Các giả định của ví dụ:**
+**Example assumptions:**
 
-- Giá có hiệu lực từ `validFrom` cho tới trước `validFrom` của bản tiếp theo với cùng `ProductKey`. Ví dụ **không** xử lý lỗ hổng hiệu lực, explicit `validTo` và DELETE.
-- `revision` tăng trong **cùng slot `(product,validFrom)`**. Đây không phải global CDC position.
-- `eventId` của đơn là duy nhất trong bộ dữ liệu mẫu. Replay cùng ID phải mang nội dung bất biến.
-- Một đơn chưa tìm thấy giá là **PENDING**, chưa phải unmatched cuối cùng.
-- Chương trình giữ mọi fact trong RAM và in correction. Trong production cần state store, index, TTL và sink idempotent/transactional.
+- Prices apply from `validFrom` until the next version's `validFrom` for the same `ProductKey`. The example **does not** handle validity gaps, explicit `validTo`, or DELETEs.
+- `revision` increments within the **same `(product,validFrom)` slot**, not a global CDC position.
+- Order `eventId` is unique in the sample dataset; replays of the same ID must carry immutable content.
+- Orders finding no price are **PENDING**, not final unmatched.
+- The program holds all facts in RAM and prints corrections. Production needs state stores, indexes, TTLs, and idempotent/transactional sinks.
 
 ~~~java
 import java.math.BigDecimal;
@@ -423,7 +423,7 @@ public final class DynamicReferenceEnrichmentDemo {
                 NavigableMap<Instant, PriceChange>> history =
                 new HashMap<>();
 
-        // true khi thay đổi; false khi cùng bản replay hoặc cũ hơn.
+        // true if updated; false on identical replay or older revision.
         boolean apply(PriceChange incoming) {
             NavigableMap<Instant, PriceChange> timeline =
                     history.computeIfAbsent(
@@ -440,7 +440,7 @@ public final class DynamicReferenceEnrichmentDemo {
                                 "Reference conflict: "
                                 + incoming.product());
                     }
-                    return false; // Replay cùng phiên bản.
+                    return false; // Replay of the same version.
                 }
             }
 
@@ -516,8 +516,8 @@ public final class DynamicReferenceEnrichmentDemo {
                 return;
             }
 
-            // Minh họa O(số fact còn giữ). Hệ thật cần index
-            // theo product và khoảng event time bị ảnh hưởng.
+            // Illustrates O(retained facts). Real systems need indexes
+            // by product and affected event-time range.
             for (Order order : facts.values()) {
                 if (!order.product().equals(change.product())) {
                     continue;
@@ -550,7 +550,7 @@ public final class DynamicReferenceEnrichmentDemo {
     }
 
     public static void main(String[] args) {
-        // 03:xx UTC tương ứng 10:xx Asia/Ho_Chi_Minh.
+        // 03:xx UTC corresponds to 10:xx Asia/Ho_Chi_Minh.
         ProductKey key = new ProductKey("tenant-a", "P1");
         EnrichmentService service = new EnrichmentService();
 
@@ -570,19 +570,19 @@ public final class DynamicReferenceEnrichmentDemo {
                 "O2", key, at("2026-11-29T03:06:00Z"), 1));
         // O2 = 120.
 
-        // 10:08 mới nhận bản giá có hiệu lực từ 10:02.
+        // At 10:08, receive price version effective from 10:02.
         service.onReferenceChange(new PriceChange(
                 key, at("2026-11-29T03:02:00Z"),
                 1, new BigDecimal("110")));
         // CORRECT O1: 200 -> 220.
 
-        // Đính chính cùng validFrom bằng revision cao hơn.
+        // Revise the same validFrom with a higher revision.
         service.onReferenceChange(new PriceChange(
                 key, at("2026-11-29T03:02:00Z"),
                 2, new BigDecimal("115")));
         // CORRECT O1: 220 -> 230.
 
-        // Cùng event được nhận lại, không nhân output.
+        // Redelivered event does not multiply output.
         service.onOrder(o1);
 
         System.out.println("FINAL O1=" + service.get("O1"));
@@ -591,7 +591,7 @@ public final class DynamicReferenceEnrichmentDemo {
 }
 ~~~
 
-Các dòng quan trọng của output:
+Key output lines:
 
 ~~~text
 CORRECT O1: 200 -> 220
@@ -599,22 +599,22 @@ CORRECT O1: 220 -> 230
 FACT REPLAY O1
 ~~~
 
-Kết quả cuối: O1 được gắn giá 115 với số lượng 2, tổng **230**; O2 dùng giá 120 với số lượng 1, tổng **120**.
+Final results: O1 uses price 115 for quantity 2, totaling **230**; O2 uses price 120 for quantity 1, totaling **120**.
 
-### Đọc kỹ những giới hạn kỹ thuật
+### Read Technical Limitations Carefully
 
-1. `floorEntry(eventTime)` chỉ đủ khi mỗi giá có hiệu lực **liên tục tới phiên bản bắt đầu tiếp theo**. Nếu schema có `validTo` và gaps, phải xác minh `eventTime < validTo`, không được tự kéo dài bản cũ.
-2. `revision` chỉ giúp phân xử **các update cùng `validFrom`** trong ví dụ. Nó không thay thế thứ tự commit/CDC log và không tự bảo đảm bitemporal as-known-at.
-3. Hai bản giá có cùng revision nhưng payload khác sẽ gây conflict thay vì chọn tùy tiện. Với `BigDecimal`, `equals` còn xét scale; cần chính sách canonicalization nếu nguồn xem `100.0` và `100.00` là cùng một giá.
-4. Chương trình giữ tất cả order trong `LinkedHashMap` và tính lại tất cả fact cùng SKU; chỉ phù hợp mô phỏng nhỏ. Luồng vô hạn cần state có giới hạn, chỉ mục và chính sách giữ lịch sử.
-5. Chương trình chạy **tuần tự**. `HashMap` không thread-safe cho nhiều worker cùng cập nhật; production dùng state store/transaction/upsert được kiểm soát.
-6. Ví dụ không có DELETE, checkpoint, nguồn vật lý hay sink bền vững. Không thể tuyên bố exactly-once từ kết quả `println`.
-7. Một bản ref mới có thể làm output phải sửa; nếu sink chỉ append những dòng `CORRECT` mà consumer downstream cộng tất cả, tổng vẫn sai. Cần **result key, revision và retraction/upsert**.
-8. Bản ghi không có giá hiện tại được đánh dấu `PENDING`; phải có chính sách kết thúc, timeout hoặc quarantine thay vì giữ mãi.
+1. `floorEntry(eventTime)` works only when every price stays effective **contiguously until the next version starts**. If schemas include `validTo` and gaps, check `eventTime < validTo` rather than stretching old versions silently.
+2. `revision` arbitrates only **updates sharing `validFrom`** in the example. It does not replace CDC commit ordering or provide bitemporal as-known-at semantics.
+3. Two prices with the same revision yet differing payloads raise conflicts instead of arbitrary selection. With `BigDecimal`, `equals` checks scale; canonicalize if sources treat `100.0` and `100.00` as identical.
+4. Storing all orders in `LinkedHashMap` and re-evaluating every SKU-matching fact fits only tiny demos. Unbounded streams need bounded state, indexes, and history retention policies.
+5. The program runs **sequentially**. `HashMap` is not thread-safe across workers; production uses controlled state stores/transactions/upserts.
+6. The demo lacks DELETEs, checkpoints, physical sources, and durable sinks. `println` output never proves exactly-once.
+7. Reference updates can require revising outputs; if sinks only append `CORRECT` lines and downstream sums all rows, totals break. Use **result keys, revisions, and retractions/upserts**.
+8. Records lacking a matching price are marked `PENDING`; define completion, timeout, or quarantine rules instead of holding indefinitely.
 
-## 13. SQL: validity join và as-known-at snapshot
+## 13. SQL: Validity Joins and As-Known-At Snapshots
 
-Lịch sử có thể được lưu thành bảng `product_price_versions` không có khoảng hiệu lực chồng lấn cho cùng product.
+History can be stored in a `product_price_versions` table with non-overlapping validity ranges per product.
 
 ~~~sql
 SELECT
@@ -636,9 +636,9 @@ LEFT JOIN product_price_versions AS p
  );
 ~~~
 
-Đoạn SQL giả định `valid_to IS NULL` có nghĩa **hiệu lực không có mốc kết thúc** theo hợp đồng. Nếu reference có hai khoảng chồng lấn, một order có thể sinh ra **hai hàng** và làm tổng doanh thu bị nhân. Cần ràng buộc dữ liệu hoặc xử lý conflict; không dùng `DISTINCT` để che vấn đề.
+This SQL assumes `valid_to IS NULL` means **unbounded end validity** by contract. If the reference table contains overlapping intervals, one order generates **two rows** and inflates revenue. Enforce data constraints or resolve conflicts—never mask with `DISTINCT`.
 
-Nếu cần truy vấn “giá tại event time **theo những gì nguồn đã biết ở cutoff**”, một bảng bitemporal có thể có `system_from/system_to`:
+To query "price at event time **as the source knew it at cutoff**," a bitemporal table can include `system_from/system_to`:
 
 ~~~sql
 SELECT o.order_id, p.unit_price
@@ -654,46 +654,46 @@ LEFT JOIN product_price_bitemporal AS p
       OR :as_known_at < p.system_to);
 ~~~
 
-Đây là **mẫu SQL khái niệm với named parameter**. DB thật có thể có hỗ trợ system-versioning, transaction isolation và kiểu timestamp khác nhau. `system_from/system_to` cần phản ánh **lịch sử ghi nhận nhất quán**, không chỉ timestamp do ứng dụng tự gán trước commit.
+This is a **conceptual SQL pattern with named parameters**. Real databases vary in system-versioning support, transaction isolation, and timestamp types. `system_from/system_to` must reflect **consistent recorded history**, not app-assigned pre-commit timestamps.
 
-### Khi nào cần truy vấn theo snapshot ID?
+### When Query by Snapshot ID?
 
-Nếu DB/CDC cung cấp snapshot token hoặc log position có thể khôi phục, có thể gắn output với một version thay vì quy đổi mọi thứ thành timestamp. Cách này đặc biệt hữu ích khi các transaction commit cùng thời điểm ở độ chính xác thấp hoặc khi replay cần đọc cùng một ảnh dữ liệu bất biến.
+If a DB/CDC source provides recoverable snapshot tokens or log positions, tie outputs to versions rather than converting everything to timestamps. This helps when transactions commit at coarse timestamp resolution or replays must read one immutable snapshot.
 
-Dù dùng SQL hay Java, hãy kiểm chứng **độ hạt**: một fact hợp lệ nên ghép tối đa một bản giá trong chính sách one-best/versioned lookup. Nếu cardinality >1, phải fail/resolve conflict trước khi aggregate.
+Whether using SQL or Java, verify **grain**: each valid fact should match at most one price under one-best/versioned lookup rules. If cardinality > 1, fail or resolve conflicts before aggregating.
 
-## 14. Retraction và correction: không cộng hai lần giá trị mới
+## 14. Retractions and Corrections: Never Double-Add New Values
 
-Giả sử kết quả đã công bố:
+Suppose previously published results show:
 
 ~~~text
 O1 -> VN, total=200
 VN current total = 200
 ~~~
 
-Reference mới khiến O1 thành 220. **Sai** nếu chỉ cộng thêm 220:
+A new reference changes O1 to 220. Adding 220 directly is **wrong**:
 
 ~~~text
-VN = 200 + 220 = 420   // Đếm O1 hai lần.
+VN = 200 + 220 = 420   // Counts O1 twice.
 ~~~
 
-**Đúng** đối với aggregate latest-state:
+**Right** for latest-state aggregation:
 
 ~~~text
 VN = 200 - 200 + 220 = 220
 ~~~
 
-Nếu update tham chiếu làm fact **chuyển nhóm**, ví dụ vùng của khách thay VN → SG, phải trừ đóng góp từ nhóm VN và thêm vào SG. Nếu tham chiếu bị DELETE khiến fact không còn hợp lệ, phải định nghĩa thu hồi đóng góp hay giữ theo lịch sử valid-time.
+If a reference change **moves a fact's group**—e.g., customer region shifts VN → SG—subtract from VN and add to SG. If deleting a reference invalidates a fact, define whether to retract its contribution or retain valid-time history.
 
-| Loại sink | Cách áp dụng correction | Điều kiện |
+| Sink Type | How Corrections Apply | Condition |
 |---|---|---|
-| **Upsert table** | `(eventId,policyVersion) → enriched value hiện hành` | Result revision không ghi lùi |
-| **Changelog** | Phát `RETRACT old` và `ADD new` | Xử lý thứ tự/transaction, idempotent |
-| **Recompute snapshot/partition** | Thay bảng theo kỳ hoặc nhóm | Atomic publish và snapshot nhất quán |
-| **Append-only audit** | Thêm correction event tham chiếu bản cũ | Reader hiểu delta/revision, không cộng tất cả record |
-| **Báo cáo versioned** | Chốt v1, công bố v2 điều chỉnh | Không trộn hai version trong một số tổng |
+| **Upsert table** | `(eventId,policyVersion) → current enriched value` | Result revisions must not regress |
+| **Changelog** | Emit `RETRACT old` and `ADD new` | Preserve order/transactions, idempotent |
+| **Snapshot/partition recompute** | Replace table by period or group | Atomic publish and consistent snapshots |
+| **Append-only audit** | Append correction event referencing old record | Readers interpret deltas/revisions instead of summing all rows |
+| **Versioned reports** | Finalize v1, publish revised v2 | Never mix two versions in one sum |
 
-### Provenance trong đầu ra
+### Provenance in Outputs
 
 ~~~json
 {
@@ -713,60 +713,60 @@ Nếu update tham chiếu làm fact **chuyển nhóm**, ví dụ vùng của kh�
 }
 ~~~
 
-Đây là **ví dụ hợp đồng**, không phải định dạng chuẩn bắt buộc. Nên giữ `factEventId`, khóa tham chiếu, effective time, ref version/position, policy version và result revision để có thể giải thích một giá trị sau replay. `resultRevision` phải là phiên bản kết quả **theo khóa fact**, không tự suy trực tiếp từ `referenceRevision`.
+This is an **example contract**, not a mandatory standard format. Retain `factEventId`, reference key, effective time, ref version/position, policy version, and result revision so any output value is explainable on replay. `resultRevision` must increment **per fact key**, never copied blindly from `referenceRevision`.
 
-Nếu một fact bị sửa liên tiếp v2 rồi v3, sink không được ghi correction v2 đến muộn **sau** v3 và làm kết quả lùi. Có thể dùng conditional upsert theo revision hoặc một cơ chế transaction/ordering thích hợp.
+If a fact revises v2 then v3 consecutively, the sink must never let a delayed v2 correction overwrite v3. Use conditional upserts on revision or proper transaction/ordering controls.
 
-## 15. Khi reference chưa có: phân biệt PENDING, MISSING và FAILED
+## 15. When Reference Is Absent: Distinguish PENDING, MISSING, and FAILED
 
-Một phép `Map.get(key)` trả null không nói được **vì sao**.
+A `Map.get(key)` returning null does not explain **why**.
 
-| Tình huống | Ý nghĩa | Hành động tùy hợp đồng |
+| Scenario | Meaning | Policy-Dependent Action |
 |---|---|---|
-| Reference snapshot chưa bootstrap | Chưa đủ dữ liệu để tra | PENDING/NOT_READY, chờ hoặc backpressure |
-| Không có key trong snapshot đã chốt | Có thể không tồn tại thực sự | UNMATCHED hoặc quarantine |
-| Không có version tại event time | Có thể gap hoặc update chưa tới | PENDING hoặc unmatched có điều kiện |
-| API trả HTTP 503/timeout | Không xác minh được | Retry/fail, không coi là missing |
-| Cache quá hạn | Có bản cũ nhưng không đủ freshness | STALE có nhãn, fail closed hoặc retry |
-| Key có ref nhưng giá null | Lỗi dữ liệu/giá trị chưa biết | INVALID_REFERENCE, không ép thành 0 |
-| Reference bị DELETE | Bản hiện hành không tồn tại | Tombstone, xử lý lịch sử theo policy |
-| Hai phiên bản cùng hợp lệ | Ambiguous/conflict | Reject hoặc phân xử có chứng cứ |
-| Correction vượt horizon | Không còn dữ liệu để tính lại | Side output, backfill/audit |
+| Reference snapshot not yet bootstrapped | Insufficient data to look up | PENDING/NOT_READY, wait or apply backpressure |
+| Key absent in finalized snapshot | Likely genuinely nonexistent | UNMATCHED or quarantine |
+| No version at event time | Possible gap or delayed update | PENDING or conditional unmatched |
+| API returns HTTP 503/timeout | Cannot verify key existence | Retry/fail; never treat as missing |
+| Expired cache | Stale copy exists without required freshness | Labeled STALE, fail closed, or retry |
+| Key exists yet price is null | Data/unknown-value error | INVALID_REFERENCE; never coerce to 0 |
+| Reference deleted | Current record absent | Tombstone, historical handling per policy |
+| Two versions both valid | Ambiguous/conflict | Reject or arbitrate with evidence |
+| Correction past horizon | Data no longer available to recompute | Side output, backfill/audit |
 
-Một hệ thống thanh toán không nên chọn giá 0 chỉ vì chưa nhận CDC. Một ứng dụng hiển thị tên có thể cho phép fallback “Không rõ tên”, nhưng phải ghi chính sách và không đánh đồng với một tên thực sự bằng chuỗi rỗng.
+A payment system must never default price to 0 simply because CDC hasn't arrived. A display-name service might fall back to `"Unknown name"`, provided policy logs it and never confuses it with an empty string.
 
-**Không có reference** khác với **reference có thuộc tính null**; **lookup thất bại** khác với **lookup miss**; **không có giá trị** khác với **giá trị bằng 0**.
+**No reference** differs from **reference with null attribute**; **lookup failure** differs from **lookup miss**; **no value** differs from **zero value**.
 
-## 16. Watermark fact và tiến độ reference là hai việc độc lập
+## 16. Fact Watermarks and Reference Progress Are Independent
 
-Một streaming join có thể nhận fact tới event time 10:10 trong khi consumer reference mới áp dụng CDC tới mốc 10:04.
+A streaming join can receive facts up to event time 10:10 while the reference consumer has applied CDC only up to 10:04.
 
 ~~~text
 Fact stream       : watermark/event-time progress ≈ 10:10
-Reference CDC     : mới áp dụng nguồn đến 10:04
-Fact tại 10:08    : cần phiên bản giá bắt đầu 10:05
+Reference CDC     : applied source up to 10:04
+Fact at 10:08     : needs price version starting 10:05
 ~~~
 
-Nếu chưa biết update có hiệu lực từ 10:05, worker có thể chọn sai giá. **Watermark của fact không chứng minh reference đã đầy đủ.** Mặt khác, CDC lag=0 không chứng minh nguồn sẽ không còn một sửa hồi tố trong tương lai.
+Without knowing the update effective at 10:05, a worker can pick the wrong price. **A fact watermark does not prove reference completeness.** Conversely, CDC lag=0 does not prove sources won't send future retroactive edits.
 
-Cần phân biệt:
+Distinguish:
 
-1. **Fact event-time watermark:** tiến độ thời gian phát sinh của fact theo chính sách out-of-order.
-2. **Reference log position:** cập nhật tham chiếu đã áp dụng an toàn tới vị trí nào.
-3. **Knowledge about valid time:** có đủ thông tin để tra lịch sử hiệu lực tới một mốc không?
-4. **Result finality:** đến khi nào một output còn được sửa theo hợp đồng?
+1. **Fact event-time watermark:** fact occurrence progress under out-of-order rules.
+2. **Reference log position:** how far reference updates have safely applied.
+3. **Knowledge of valid time:** do we hold complete validity history up to a point?
+4. **Result finality:** until when can outputs change under the contract?
 
-### Hai mô hình công bố cuối
+### Two Finalization Models
 
-**Snapshot-pinned:** kết quả là final **theo snapshot/version tham chiếu và chính sách cụ thể**. Update xuất hiện sau cutoff không sửa run cũ; muốn điều chỉnh tạo version báo cáo mới.
+**Snapshot-pinned:** results are final **for a specific reference snapshot/version and policy**. Post-cutoff updates do not alter old runs; revisions issue new report versions.
 
-**Late-correction horizon:** cho phép sửa output trong một khoảng, ví dụ 7 ngày; sau đó đưa correction vào audit/backfill. Muốn gọi kết quả `FINAL` phải định nghĩa ngoại lệ đối với bản sửa vượt quá khoảng và cách công bố báo cáo đã chốt.
+**Late-correction horizon:** allows output updates within a span, e.g., 7 days; later edits route to audit/backfill. Calling results `FINAL` requires defining exceptions for edits past that horizon and publishing finalized reports cleanly.
 
-Nếu nguồn có thể backdate vô hạn nhưng sink không lưu fact cũ, **không có một watermark đơn giản nào** cho phép chứng minh không còn correction tương lai.
+If sources can backdate infinitely while sinks drop older facts, **no simple watermark** can prove zero future corrections.
 
-## 17. Checkpoint phải gắn fact, reference, state và sink
+## 17. Checkpoints Must Tie Facts, References, State, and Sinks Together
 
-Một enrichment có ít nhất hai loại tiến độ:
+Enrichment tracks at least two source progress streams:
 
 ~~~text
 Fact source:
@@ -785,116 +785,116 @@ Sink:
   outputCommitCheckpoint=C-217
 ~~~
 
-Các con số là minh họa; một framework có thể ghi tất cả vào một checkpoint nhất quán, hoặc cần giao thức phối hợp khi dùng nhiều storage.
+Numbers are illustrative; frameworks may unify all into one consistent checkpoint, or require coordination protocols across separate stores.
 
-### Hai tình huống crash
+### Two Crash Scenarios
 
-| Lỗi | Hậu quả nếu thiếu thiết kế | Giải pháp |
+| Failure | Consequence Without Design | Solution |
 |---|---|---|
-| Sink đã ghi correction, checkpoint thất bại | Replay và ghi lại correction → double count | Idempotent result key/revision hoặc transaction |
-| Checkpoint đã tiến, sink chưa ghi correction | Restart bỏ qua thay đổi → thiếu output | Coordinated commit, durable staging/outbox |
+| Sink wrote correction, checkpoint failed | Replay re-writes correction → double-counting | Idempotent result key/revision or transaction |
+| Checkpoint advanced, sink missed correction | Restart skips change → missing output | Coordinated commits, durable staging/outbox |
 
-Checkpoint **chỉ vị trí đọc fact** không đủ nếu reference state và CDC position được khôi phục từ hai phiên bản không tương thích. Cùng fact replay có thể nhận ref khác và xuất kết quả sai.
+Checkpointing **only fact read positions** fails if reference state and CDC positions restore from incompatible versions. Replaying the same fact may see a different reference and emit wrong values.
 
-Một thiết kế có khả năng phục hồi cần:
+Recoverable designs must:
 
-- khôi phục chính xác state tham chiếu và lịch sử;
-- khôi phục dedup fact và trạng thái kết quả/correction đã được công bố;
-- giữ checkpoint của mỗi source theo đúng partition/cursor;
-- phối hợp commit output hoặc áp dụng idempotency tại sink;
-- quản lý ownership/fencing khi worker rebalance;
-- xử lý trường hợp nguồn log đã hết retention không thể replay.
+- accurately restore reference state and history;
+- restore fact dedup and published result/correction state;
+- track checkpoints per source partition/cursor;
+- coordinate output commits or enforce sink idempotency;
+- manage ownership/fencing on worker rebalances;
+- handle log retention expiration preventing replay.
 
-Không nói “exactly once” chung chung; phải xác định **ranh giới** end-to-end tới sink nào và trong những điều kiện nào.
+Never say "exactly once" vaguely; specify **exact end-to-end boundaries** up to which sink and under what conditions.
 
-## 18. Phân tán: keyed state, broadcast và rebalance
+## 18. Distributed Processing: Keyed State, Broadcast, and Rebalancing
 
-Fact có thể partition theo `orderId` để dựng trạng thái đơn, còn bảng giá partition theo `productId`. Muốn join, cần một trong các phương án:
+Facts may partition by `orderId` to maintain order state, while prices partition by `productId`. To join, pick one approach:
 
-1. **Repartition fact** theo `(tenantId,productId)` tại stage làm giàu, để gặp owner của state giá.
-2. **Broadcast reference** tới các worker xử lý fact, phù hợp dữ liệu nhỏ.
-3. **External lookup/state store** theo reference key, kèm giới hạn cache/freshness và transaction.
+1. **Repartition facts** by `(tenantId,productId)` at the enrichment stage to reach the price owner.
+2. **Broadcast reference** to fact workers—suited for small data.
+3. **External lookup/state store** by reference key, with cache/freshness bounds and transactions.
 
-Nếu worker A giữ P1 revision 8, sau rebalance worker B nhận P1 nhưng chỉ khôi phục revision 7, B có thể enrich sai. Cần chuyển/restore **giá, lịch sử, pending facts, index để correction, watermark/timer, CDC position** theo đúng checkpoint.
+If worker A held P1 revision 8 and post-rebalance worker B takes P1 while restoring only revision 7, B enriches wrongly. Migrate/restore **prices, history, pending facts, correction indexes, watermarks/timers, and CDC positions** from aligned checkpoints.
 
-### Zombie worker và fencing
+### Zombie Workers and Fencing
 
-Worker A có thể mất kết nối broker nhưng vẫn ghi sink. Worker B nhận partition và cũng ghi. Một assignment mới không tự ngăn A ghi vào database ngoài. Cần generation/epoch, lease, transaction hoặc conditional write để không có hai owner đồng thời commit sai state.
+Worker A may lose broker connectivity yet still write to the sink. Worker B takes over the partition and writes too. A new group assignment does not stop A from hitting an external database. Use generations/epochs, leases, transactions, or conditional writes so two owners never commit conflicting states concurrently.
 
-### Hot reference key
+### Hot Reference Keys
 
-Một giá trị ref chung có thể được dùng bởi hàng triệu fact. Một update hồi tố gây ra:
+A shared reference entry can match millions of facts. A retroactive update causes:
 
 ~~~text
 affectedFacts = count(facts of changed key within changed valid-time)
 correctionWrites ≈ affectedFacts × outputFanoutPerFact
 ~~~
 
-Đây chỉ là mô hình ước lượng. Có thể chunk correction, dùng index theo thời gian, rate limit, bounded queue, rebuild partition hoặc staging + atomic publish. Không bỏ correction khi quá tải rồi vẫn công bố aggregate đầy đủ.
+This is an estimation model. Chunk corrections, use time indexes, rate limits, bounded queues, partition rebuilds, or staging + atomic publish. Never drop corrections under overload and still publish totals as complete.
 
-## 19. State retention, TTL và tài nguyên
+## 19. State Retention, TTL, and Resources
 
-Một `Map<ProductKey,NavigableMap<Instant,PriceVersion>>` lưu mọi phiên bản từ trước tới nay sẽ tăng vô hạn nếu nguồn thay đổi liên tục. Ngoài history ref, pipeline còn có thể phải giữ fact gốc để tính lại output.
+A `Map<ProductKey,NavigableMap<Instant,PriceVersion>>` keeping every version forever grows unboundedly on live streams. Beyond reference history, pipelines may also need raw facts to recompute outputs.
 
-| Phương án | Lợi ích | Hạn chế |
+| Approach | Benefit | Limitation |
 |---|---|---|
-| Chỉ giữ latest | State nhỏ | Không trả lời event-time as-of cho quá khứ |
-| Giữ N ngày | Bộ nhớ có thể giới hạn | Event/backfill cũ hơn N ngày không tra được |
-| Giữ theo watermark/horizon | Phù hợp event-time correction | Phải tính giới hạn lateness của **cả fact và ref** |
-| Archive phiên bản cũ | Giảm hot state | Lookup lịch sử tăng latency |
-| Snapshot bất biến định kỳ | Dễ replay/audit | Tốn storage, quản lý snapshot/CDC handoff |
-| Index theo key/time | Truy vấn impacted facts nhanh | Có chi phí cập nhật/chỉ mục |
-| Tính lại partition từ source | Giảm state realtime | Tăng I/O và độ trễ correction |
+| Keep latest only | Tiny state | Cannot answer historical event-time as-of queries |
+| Keep N days | Bounded memory | Events/backfills older than N days fail lookup |
+| Keep by watermark/horizon | Fits event-time corrections | Must bound lateness of **both facts and refs** |
+| Archive old versions | Shrinks hot state | Historical lookups incur higher latency |
+| Periodic immutable snapshots | Easy replay/audit | Storage cost, snapshot/CDC handoff management |
+| Index by key/time | Fast lookup of impacted facts | Index update/storage overhead |
+| Recompute partitions from source | Minimizes real-time state | Higher I/O and correction latency |
 
-Không chọn TTL theo độ dài tumbling window 5 phút nếu nghiệp vụ cho phép reference được sửa sau một tuần. Ngược lại, giữ mọi fact trong Java heap trong nhiều năm sẽ gây chi phí lớn và có thể `OutOfMemoryError`.
+Never size TTL to a 5-minute tumbling window if business permits reference edits after a week. Conversely, keeping years of facts in Java heap spikes cost and risks `OutOfMemoryError`.
 
-### Backpressure ở hai luồng
+### Backpressure Across Both Streams
 
-- **Fact nhanh, ref chậm:** số fact PENDING tăng.
-- **Ref nhanh, fact chậm:** history và state snapshot tăng.
-- **Ref update có fanout:** correction backlog, CPU và sink write tăng.
-- **Sink chậm:** checkpoint không tiến, offset lag tăng, nguy cơ log hết retention.
+- **Fast facts, slow refs:** PENDING facts swell.
+- **Fast refs, slow facts:** history and snapshot state swell.
+- **High fan-out ref updates:** correction backlogs, CPU, and sink writes spike.
+- **Slow sink:** checkpoints stall, offset lag rises, logs risk hitting retention.
 
-Cần đo state entries/bytes, pending queue, CDC lag, checkpoint duration và sink throughput. Dùng bounded queue, giới hạn in-flight, retry/backoff, disk spill hoặc store phù hợp. Không âm thầm drop fact hoặc ref update khi thiếu RAM.
+Monitor state entries/bytes, pending queues, CDC lag, checkpoint duration, and sink throughput. Use bounded queues, in-flight limits, retries/backoff, disk spill, or proper stores. Never silently drop facts or ref updates when RAM runs low.
 
-## 20. Reference từ API bên ngoài
+## 20. References from External APIs
 
-Không phải nguồn tham chiếu nào cũng có CDC. Một hệ thống có thể gọi API về hạng khách hàng, thông tin thiết bị hoặc tỷ giá.
+Not every reference source offers CDC. Systems often call APIs for customer tiers, device info, or FX rates.
 
-| Phản hồi | Ý nghĩa | Hành động |
+| Response | Meaning | Action |
 |---|---|---|
-| HTTP 200, bản ghi có version | Lookup thành công | Enrich, ghi provenance |
-| HTTP 404 theo hợp đồng | Key không tồn tại trong phạm vi được hỏi | UNMATCHED hoặc quarantine |
-| HTTP 200 nhưng schema lỗi | Dữ liệu không hợp lệ | Reject/quarantine |
-| HTTP 429/503 hoặc timeout | Không biết có key hay không | Retry/circuit breaker, PENDING/FAILED |
-| Lỗi quyền truy cập | Không được phép tra dữ liệu | Fail/alert, không bypass |
-| Cache hết hạn + refresh lỗi | Chỉ còn stale data | Stale-if-error **nếu policy cho phép** |
-| Replay nhận response khác | Không có version/snapshot cố định | Kết quả không tái lập; cần version pin/audit |
+| HTTP 200, versioned record | Lookup succeeded | Enrich, record provenance |
+| HTTP 404 per contract | Key absent in queried scope | UNMATCHED or quarantine |
+| HTTP 200, invalid schema | Malformed data | Reject/quarantine |
+| HTTP 429/503 or timeout | Unknown if key exists | Retry/circuit breaker, PENDING/FAILED |
+| Authorization error | Denied lookup access | Fail/alert; never bypass |
+| Cache expired + refresh fails | Only stale copy left | Stale-if-error **only if policy permits** |
+| Different response on replay | Unpinned version/snapshot | Non-reproducible; add version pinning/audit |
 
-Với async lookup phải giới hạn số request đang chờ, timeout và buffer; response tới lệch thứ tự không được tự làm bản kết quả cũ ghi đè bản mới. Một API **chỉ trả latest state** không thể tự cung cấp lịch sử valid-time cho fact từ tuần trước.
+For async lookups, bound in-flight requests, timeouts, and buffers; out-of-order responses must not overwrite newer results with older ones. An API returning **only latest state** cannot supply valid-time history for last week's facts on its own.
 
-## 21. Batch, micro-batch và streaming khác nhau thế nào?
+## 21. How Batch, Micro-Batch, and Streaming Differ
 
-**Batch:** chốt fact snapshot và reference snapshot, join/tổng hợp theo cùng một version, ghi manifest và commit. Nếu reference đổi giữa run, batch vẫn phải nhất quán với snapshot đã chọn. Muốn sửa lịch sử cần chạy lại hoặc phát hành report version mới.
+**Batch:** pins fact and reference snapshots, joins/aggregates under one version, writes a manifest, and commits. If references change mid-run, the batch remains consistent with its chosen snapshot. Historical fixes require re-running or publishing a new report version.
 
-**Micro-batch:** có thể pin ref version cho mỗi đợt offset, nhưng hai đợt liên tiếp có thể dùng hai version. Một **event-time window** có thể nhận fact ở nhiều micro-batch, nên pin theo từng batch **không tự đủ** nếu nghiệp vụ yêu cầu cùng valid-time history.
+**Micro-batch:** can pin ref versions per offset batch, yet consecutive batches can use different versions. One **event-time window** can span multiple micro-batches, so per-batch pinning **is insufficient** if business requires uniform valid-time history.
 
-**Streaming liên tục:** fact và reference có hai tiến độ độc lập; consumer phải quyết định pending bao lâu, lúc nào công bố provisional/final, khi nào sửa hồi tố và cách giữ state.
+**Continuous streaming:** facts and references advance independently; consumers decide pending timeouts, provisional/final emission rules, retroactive edits, and state retention.
 
-| Câu hỏi | Batch | Micro-batch | Streaming |
+| Question | Batch | Micro-batch | Streaming |
 |---|---|---|---|
-| Phạm vi input | Snapshot hữu hạn | Offset range từng đợt | Nguồn liên tục |
-| Reference consistency | Pin theo run | Pin theo đợt nếu policy cho phép | State/version/correction |
-| Late event | Backfill/re-run | Có thể xuất hiện đợt sau | Watermark/late handling |
-| Ref đổi khi đang tính | Chốt snapshot | Đổi giữa đợt có kiểm soát | Áp update/correction |
-| Phục hồi | Run manifest/checkpoint | Checkpoint mỗi đợt | Fact/ref/state/sink checkpoint |
-| Nguy cơ chính | Hai snapshot không nhất quán | Trộn phiên bản trong window | Out-of-order, backlog và fanout |
+| Input scope | Finite snapshot | Per-batch offset range | Continuous source |
+| Reference consistency | Pinned per run | Pinned per batch if policy allows | State/version/corrections |
+| Late events | Backfill/re-run | May arrive in later batch | Watermarks/late handling |
+| Ref changes mid-compute | Snapshot frozen | Controlled swap between batches | Apply updates/corrections |
+| Recovery | Run manifest/checkpoint | Per-batch checkpoint | Coordinated fact/ref/state/sink checkpoints |
+| Primary risk | Mismatched snapshots | Mixed versions within window | Out-of-order, backlog, and fan-out |
 
-**Chunk/micro-batch không đồng nghĩa event-time window.** Một offset range có thể chứa fact thuộc nhiều cửa sổ và một cửa sổ có thể nhận dữ liệu từ nhiều đợt.
+**Chunks/micro-batches are not event-time windows.** One offset range spans many windows, and one window ingests from many batches.
 
-## 22. Đối soát cả fact và reference
+## 22. Reconciling Both Facts and References
 
-Chỉ đo số record đã join không đủ để chứng minh kết quả đúng. Nếu mỗi fact logic hợp lệ có đúng một trạng thái hiện hành:
+Counting joined records alone does not prove correctness. If every valid logical fact has exactly one current status:
 
 ~~~text
 uniqueValidatedFacts
@@ -904,9 +904,9 @@ uniqueValidatedFacts
   + failedOrQuarantinedCurrent
 ~~~
 
-Bất biến đúng khi các trạng thái **loại trừ lẫn nhau tại cùng checkpoint**, và đã loại duplicate/invalid fact theo hợp đồng. Một fact có nhiều revision output vẫn chỉ được đếm **một lần** trong current-state.
+This invariant holds when statuses are **mutually exclusive at the same checkpoint**, after deduplicating/filtering invalid facts per contract. One fact having multiple output revisions still counts **once** in current state.
 
-Với tổng hợp latest-state:
+For latest-state aggregation:
 
 ~~~text
 aggregate(group)
@@ -914,130 +914,130 @@ aggregate(group)
     for all unique eventId with valid current contribution
 ~~~
 
-Không cộng tất cả các bản audit/correction được append. Nếu fact chuyển nhóm, phải retract nhóm cũ trước hoặc cùng transaction với việc thêm nhóm mới.
+Never sum appended audit/correction rows. If a fact moves groups, retract the old group before or in the same transaction as adding to the new group.
 
-### Các chiều phải đối soát
+### Dimensions to Reconcile
 
-1. **Fact:** input messages, unique event IDs, duplicate/conflict, invalid records.
-2. **Reference:** snapshot version, CDC position, update applied, stale/replay, conflict, DELETE.
-3. **Join:** matched, pending, unmatched, stale, lookup failed.
-4. **Corrections:** số fact bị ảnh hưởng, giá trị trước/sau, kết quả đã commit hay còn backlog.
-5. **Aggregate:** tổng các đóng góp hiện hành theo snapshot, không nhân đôi.
-6. **Provenance:** tìm được source ID, ref version, validFrom, policy và result revision cho một output.
+1. **Facts:** input messages, unique event IDs, duplicates/conflicts, invalid records.
+2. **References:** snapshot versions, CDC positions, applied updates, stale/replays, conflicts, DELETEs.
+3. **Joins:** matched, pending, unmatched, stale, lookup failures.
+4. **Corrections:** impacted facts, before/after values, committed vs. backlogged.
+5. **Aggregates:** sum of active contributions per snapshot, zero double-counting.
+6. **Provenance:** traceable fact source ID, ref version, validFrom, policy, and result revision for any output.
 
-Consumer lag bằng 0 **không chứng minh** reference mới, join đúng hoặc correction đã ghi xong.
+Consumer lag = 0 **does not prove** references are fresh, joins are right, or corrections finished writing.
 
-## 23. Metric và cảnh báo vận hành
+## 23. Operational Metrics and Alerts
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `reference_snapshot_ready` | Dữ liệu nền đã bootstrap chưa |
-| `reference_cdc_lag_seconds` | Trễ cập nhật ref từ nguồn |
-| `reference_changes_applied_total` | Update tham chiếu được chấp nhận |
-| `reference_conflicts_total` | Cùng slot/revision nhưng payload khác |
-| `reference_deletes_total` | DELETE/tombstone được xử lý |
-| `reference_cache_age_seconds` | Độ cũ cache |
-| `reference_cache_hit_ratio` | Mức dùng cache |
-| `reference_lookup_latency_seconds` | Latency lookup |
-| `reference_lookup_failures_total{reason}` | Timeout, schema, unavailable |
-| `enrichment_pending_facts` | Fact đang chờ ref |
-| `enrichment_unmatched_final_total` | Fact chốt không có ref |
-| `enrichment_corrections_total` | Số lần cập nhật output |
-| `enrichment_correction_backlog` | Correction chưa commit |
-| `enrichment_reference_stale_updates_total` | Update ref cũ/replay |
-| `enrichment_state_bytes` | Dung lượng state |
-| `enrichment_checkpoint_age_seconds` | Tuổi checkpoint an toàn |
+| `reference_snapshot_ready` | Whether baseline bootstrap finished |
+| `reference_cdc_lag_seconds` | Ref update lag behind source |
+| `reference_changes_applied_total` | Accepted reference updates |
+| `reference_conflicts_total` | Same slot/revision with differing payload |
+| `reference_deletes_total` | Processed DELETEs/tombstones |
+| `reference_cache_age_seconds` | Cache age |
+| `reference_cache_hit_ratio` | Cache utilization |
+| `reference_lookup_latency_seconds` | Lookup latency |
+| `reference_lookup_failures_total{reason}` | Timeouts, schema, unavailable |
+| `enrichment_pending_facts` | Facts awaiting references |
+| `enrichment_unmatched_final_total` | Facts finalized without a reference |
+| `enrichment_corrections_total` | Output update count |
+| `enrichment_correction_backlog` | Uncommitted corrections |
+| `enrichment_reference_stale_updates_total` | Older/replayed ref updates |
+| `enrichment_state_bytes` | State footprint |
+| `enrichment_checkpoint_age_seconds` | Age of last safe checkpoint |
 | `enrichment_watermark_lag_seconds` | Event-time progress |
-| `enrichment_sink_commit_errors_total` | Lỗi ghi correction/output |
+| `enrichment_sink_commit_errors_total` | Correction/output write failures |
 
-Không dùng `eventId`, `productId` hoặc ID khách hàng cụ thể làm **metric label** vì cardinality lớn. Dùng log/trace/audit có kiểm soát nếu cần truy vết một trường hợp.
+Never use `eventId`, `productId`, or specific customer IDs as **metric labels** due to cardinality explosion. Use controlled logs/traces/audits when investigating individual records.
 
-Cảnh báo khi: CDC ngừng tiến nhưng fact tiếp tục đến; cache vượt freshness SLA; pending tăng không giảm; correction fanout vượt ngân sách; sink commit lỗi; checkpoint không tiến; reference bootstrap chưa xong nhưng output đã được gắn `FINAL`.
+Alert when: CDC stops advancing while facts continue arriving; cache breaches freshness SLA; pending grows monotonically; correction fan-out exceeds budget; sink commits fail; checkpoints stall; or outputs are marked `FINAL` before reference bootstrap completes.
 
-## 24. Bộ kiểm thử bắt buộc
+## 24. Mandatory Test Matrix
 
-| Tình huống | Dữ liệu/thao tác | Kỳ vọng |
+| Scenario | Data / Action | Expected Outcome |
 |---|---|---|
-| Fact trước khi tăng giá | O1 10:03, giá mới 10:05 | Dùng giá 10:00 trong as-of |
-| Fact sau khi tăng giá | O2 10:06 | Dùng giá 10:05 |
-| Event tới trễ | O1 phát sinh 10:03, nhận 10:06 | Không lấy latest giá 10:06 khi policy là valid-time |
-| Đúng biên | Event đúng 10:05 | Dùng bản bắt đầu 10:05 |
-| Reference hồi tố | 10:08 công bố ref validFrom 10:02 | Correction O1, O2 không đổi |
-| Revision cao hơn | Cùng validFrom, revision 1 → 2 | Revision 2 thay revision 1 |
-| Revision cũ tới sau | Revision 1 sau revision 2 | Không ghi đè bản mới |
-| Cùng revision, payload khác | Hai giá khác nhau cùng slot/revision | Conflict/quarantine |
-| Fact replay | Cùng eventId, payload giống | Không nhân result |
-| Fact ID xung đột | Cùng ID, quantity khác | Conflict |
-| Reference chưa bootstrap | Fact đến khi state chưa sẵn | PENDING/NOT_READY |
-| Key không tồn tại | Snapshot đã chốt không có product | Unmatched theo hợp đồng |
-| Lookup timeout | API trả 503 | Không coi là missing key |
-| Cache stale | Worker A v2, worker B v1 | Phù hợp version/freshness policy, không cùng gọi FINAL nếu yêu cầu pin |
-| Multi-tenant | T1/P1, T2/P1 | Không join chéo |
-| Overlap validity | Hai giá cùng hiệu lực | Phát hiện ambiguous |
-| Gap validity | Fact không có phiên bản hợp lệ | Không tự kéo dài giá |
-| DELETE | Reference bị xóa | Tombstone/historical policy |
-| CDC snapshot handoff | UPDATE ở giữa snapshot và log | Không mất/nhân update |
-| Log hết retention | Consumer offline dài | Báo lỗi, resnapshot/backfill |
-| Fact/reference tiến độ độc lập | Hai nguồn có offset khác nhau | Checkpoint riêng theo nguồn/partition |
-| Watermark tiến nhanh | Fact tiến tới 10:10, ref vẫn 10:04 | Không chốt sai kết quả |
-| Correction vượt horizon | Backdate nhiều tháng | Audit/backfill, không im lặng bỏ |
-| Hot reference key | Một update ảnh hưởng triệu fact | Bounded queue/backpressure |
-| Crash sau ghi sink | Correction replay | Không nhân tổng |
-| Crash trước commit sink | Checkpoint có nguy cơ vượt | Không mất correction |
-| Rebalance/fencing | P1 chuyển worker | Khôi phục ref/fact state đúng |
-| Tập fact rỗng | Không có fact, có ref updates | Không sinh fact giả |
-| Bitemporal replay | Chốt trước và sau 10:08 | As-known-at khác đúng như hợp đồng |
-| Aggregate chuyển nhóm | Ref đổi region VN → SG | Retract VN, add SG |
-| Schema thay đổi | Giá/đơn vị tiền đổi kiểu | Version validation/migration |
+| Fact before price hike | O1 10:03, new price 10:05 | Uses 10:00 price under as-of |
+| Fact after price hike | O2 10:06 | Uses 10:05 price |
+| Late-arriving event | O1 occurred 10:03, received 10:06 | Does not pick 10:06 latest when policy is valid-time |
+| Exact boundary | Event at exactly 10:05 | Uses version starting 10:05 |
+| Retroactive reference | At 10:08 publish ref validFrom 10:02 | Corrects O1; O2 unchanged |
+| Higher revision | Same validFrom, revision 1 → 2 | Revision 2 replaces revision 1 |
+| Late stale revision | Revision 1 after revision 2 | Does not overwrite newer version |
+| Same revision, differing payload | Two prices sharing slot/revision | Conflict/quarantine |
+| Fact replay | Same eventId, identical payload | Does not multiply results |
+| Fact ID conflict | Same ID, differing quantity | Conflict |
+| Unbootstrapped reference | Fact arrives before state ready | PENDING/NOT_READY |
+| Nonexistent key | Finalized snapshot lacks product | Unmatched per contract |
+| Lookup timeout | API returns 503 | Not treated as missing key |
+| Stale cache | Worker A v2, worker B v1 | Meets version/freshness policy; cannot both claim FINAL if pinned |
+| Multi-tenant | T1/P1, T2/P1 | No cross-tenant join |
+| Overlapping validity | Two prices active simultaneously | Ambiguity detected |
+| Validity gap | Fact lacks active version | Never stretches prior price silently |
+| DELETE | Reference deleted | Tombstone/historical policy |
+| CDC snapshot handoff | UPDATE between snapshot and log | Neither lost nor duplicated |
+| Expired log retention | Consumer offline too long | Raises error, triggers resnapshot/backfill |
+| Independent fact/ref progress | Two sources at different offsets | Per-source/partition checkpoints |
+| Fast fact watermark | Facts at 10:10, ref still 10:04 | Does not finalize wrong results |
+| Correction past horizon | Multi-month backdate | Audit/backfill, never silently dropped |
+| Hot reference key | Update affects millions of facts | Bounded queue/backpressure |
+| Crash after sink write | Replay correction | Totals not multiplied |
+| Crash before sink commit | Checkpoint must not jump ahead | Corrections not lost |
+| Rebalance/fencing | P1 switches worker | Proper ref/fact state restored |
+| Empty fact set | Zero facts, ref updates arrive | No phantom facts emitted |
+| Bitemporal replay | Closed before and after 10:08 | As-known-at differs per contract |
+| Group-shifting aggregate | Ref moves region VN → SG | Retracts VN, adds SG |
+| Schema change | Price/currency type evolves | Versioned validation/migration |
 
-Một test tốt phải assert cả **kết quả, ref version, trạng thái pending/final, các correction và checkpoint**, không chỉ số lượng hàng cuối.
+A strong test asserts **results, ref versions, pending/final states, corrections, and checkpoints**—never just final row counts.
 
-## 25. Những sai lầm thường gặp
+## 25. Common Mistakes
 
-1. **Dùng giá reference hiện tại cho event quá khứ** khi hợp đồng yêu cầu as-of.
-2. **Đánh đồng latest stream–table join với temporal historical join.**
-3. **Chỉ giữ Map key → latest value**, làm mất lịch sử cần cho fact muộn.
-4. **Dùng cache TTL làm bảo đảm dữ liệu luôn mới**, bỏ qua refresh lỗi/replica lag.
-5. **Dùng arrival order để phân xử revision** không có nguồn thứ tự đáng tin.
-6. **Dùng `updated_at` như commit sequence tuyệt đối** dù transaction/clock có thể lệch.
-7. **Trộn snapshot update với delta update** và bỏ mất sự kiện trung gian.
-8. **Không có snapshot + CDC handoff** nên mất cập nhật ở biên bootstrap.
-9. **Không xử lý DELETE/tombstone**; giữ dữ liệu đã xóa.
-10. **Tự điền giá 0 khi lookup không có kết quả**.
-11. **Coi API timeout là key không tồn tại**.
-12. **Bỏ khóa tenant/namespace khi join**, gây ghép sai.
-13. **Bỏ qua overlap/gap effective interval**, nhân/cắt sai số liệu.
-14. **Đánh dấu final trước khi ref state đủ tiến độ**.
-15. **Dùng watermark fact để suy ref CDC đã hoàn tất**.
-16. **Giữ fact/ref history vô hạn trong heap JVM**.
-17. **Đặt TTL ngắn hơn correction horizon**.
-18. **Chỉ cộng giá mới vào aggregate**, không retract giá cũ.
-19. **Không lưu ref version/provenance**, không thể tái lập.
-20. **Checkpoint fact và ref không nhất quán với sink**.
-21. **Không kiểm soát hot reference key** gây fanout correction.
-22. **Cho rằng cùng một report và live dashboard phải ra cùng số**, dù khác snapshot/policy.
-23. **Chỉ đo consumer lag mà bỏ qua cache freshness và correction backlog**.
-24. **Dùng DISTINCT để che reference conflicts** thay vì sửa dữ liệu.
+1. **Using current reference values for past events** when contracts require as-of semantics.
+2. **Equating latest stream–table joins with temporal historical joins.**
+3. **Keeping only `Map<key, latest>`**, erasing history needed for late facts.
+4. **Treating cache TTL as a freshness guarantee**, ignoring failed refreshes or replica lag.
+5. **Using arrival order to order revisions** without an authoritative source sequence.
+6. **Treating `updated_at` as an absolute commit sequence** despite concurrent transactions and clock skew.
+7. **Mixing snapshot updates with delta updates** and dropping intermediate events.
+8. **Skipping snapshot + CDC handoffs**, losing boundary updates during bootstrap.
+9. **Ignoring DELETEs/tombstones**, keeping deleted references alive.
+10. **Defaulting price to 0 on lookup misses.**
+11. **Treating API timeouts as nonexistent keys.**
+12. **Omitting tenant/namespace keys in joins**, causing cross-tenant leaks.
+13. **Ignoring overlapping/gapped validity intervals**, multiplying or dropping figures.
+14. **Marking results final before ref state catches up.**
+15. **Using fact watermarks to assume reference CDC is caught up.**
+16. **Retaining unbounded fact/ref history on the JVM heap.**
+17. **Setting TTL shorter than the correction horizon.**
+18. **Adding new values to aggregates** without retracting old values.
+19. **Omitting ref version/provenance**, preventing reproducibility.
+20. **Checkpointing facts and refs out of sync with sinks.**
+21. **Leaving hot reference keys unguarded**, causing correction fan-out storms.
+22. **Expecting historical reports and live dashboards to match** despite different snapshots/policies.
+23. **Monitoring only consumer lag** while ignoring cache freshness and correction backlogs.
+24. **Masking reference conflicts with DISTINCT** instead of fixing data.
 
-## 26. Checklist thiết kế reference động trong event stream
+## 26. Dynamic Reference Design Checklist
 
-- [ ] Đã chọn **latest-at-processing-time**, **valid-time as-of** hoặc **as-known-at snapshot**.
-- [ ] Khóa join gồm đủ tenant/source/entity, normalize theo schema rõ ràng.
-- [ ] Tham chiếu có version/revision và validFrom/validTo; không để overlap không kiểm soát.
-- [ ] Đã phân biệt event time, valid time, processing time, knowledge time và CDC/log position.
-- [ ] Có source of truth, quy tắc INSERT/UPDATE/DELETE, conflict, replay và backdate.
-- [ ] Bootstrap snapshot + CDC có handoff đáng tin và khả năng restore khi hết log retention.
-- [ ] Cache có freshness SLA, version pin, invalidation và chính sách refresh/lookup lỗi.
-- [ ] Fact tới trước ref được giữ PENDING/UNKNOWN theo chính sách; không ép null/missing thành 0.
-- [ ] Có hợp đồng công bố PROVISIONAL/FINAL, late-correction horizon và backfill.
-- [ ] Có state/index để tìm fact chịu tác động khi ref đổi hồi tố.
-- [ ] Correction dùng result revision, upsert/retraction hoặc rebuild nhất quán; không cộng trùng.
-- [ ] TTL/retention cho ref history, fact, dedup và result state phù hợp yêu cầu replay/audit.
-- [ ] Nếu phân tán, đã chọn keyed/broadcast/external lookup, lập kế hoạch rebalance và fencing.
-- [ ] Checkpoint phối hợp fact position, ref position, state và sink commit.
-- [ ] Có giới hạn queue, in-flight, backpressure, QPS và correction fanout.
-- [ ] Có test late fact, late reference, backdate, DELETE, CDC handoff, crash, timeout và cross-tenant.
-- [ ] Có metric ref freshness/version, pending, correction, state bytes, lag và reconciliation mismatch.
-- [ ] Mỗi output có thể truy vết fact event ID, ref version, policy, event time và commit/revision.
+- [ ] Chosen **latest-at-processing-time**, **valid-time as-of**, or **as-known-at snapshot**.
+- [ ] Join keys include tenant/source/entity, normalized under a clear schema.
+- [ ] References carry versions/revisions and validFrom/validTo; overlaps controlled.
+- [ ] Distinguished event time, valid time, processing time, knowledge time, and CDC/log positions.
+- [ ] Defined source of truth, INSERT/UPDATE/DELETE rules, conflicts, replays, and backdates.
+- [ ] Snapshot bootstrap + CDC handoff is reliable, with recovery when log retention expires.
+- [ ] Caches define freshness SLAs, version pinning, invalidation, and refresh/lookup failure behavior.
+- [ ] Facts arriving before references wait as PENDING/UNKNOWN per policy; never coerce missing/null to 0.
+- [ ] Explicit PROVISIONAL/FINAL publication contract, late-correction horizon, and backfill path.
+- [ ] State/indexes locate impacted facts efficiently on retroactive reference changes.
+- [ ] Corrections use result revisions, upserts/retractions, or consistent rebuilds; zero double-counting.
+- [ ] TTL/retention for ref history, facts, dedup, and results aligns with replay/audit needs.
+- [ ] For distributed execution, chosen keyed/broadcast/external lookup with rebalance and fencing plans.
+- [ ] Checkpoints coordinate fact positions, ref positions, state, and sink commits.
+- [ ] Enforced queue/in-flight limits, backpressure, QPS caps, and correction fan-out throttling.
+- [ ] Tested late facts, late references, backdates, DELETEs, CDC handoffs, crashes, timeouts, and multi-tenancy.
+- [ ] Emitted metrics for ref freshness/versions, pending, corrections, state bytes, lag, and reconciliation diffs.
+- [ ] Every output traces back to fact event ID, ref version, policy, event time, and commit/revision.
 
-**Ghi nhớ:** Dữ liệu tham chiếu **không phải hằng số** trong một luồng sự kiện. Enrichment đúng phải trả lời *phiên bản tham chiếu nào, có hiệu lực khi nào, được hệ thống biết từ lúc nào và kết quả được phép sửa đến đâu*. Trong **DATA_PROCESSING**, lịch sử tham chiếu, snapshot/CDC, event time, checkpoint, idempotent upsert/retraction và đối soát đầu-cuối là những yếu tố kết hợp để pipeline tiếp tục đúng khi tham chiếu thay đổi trong lúc batch, micro-batch hoặc streaming phân tán đang chạy.
+**Key takeaway:** Reference data **is not constant** in an event stream. Accurate enrichment must answer *which reference version, effective when, known by the system since when, and how far results may be revised*. In **DATA_PROCESSING**, reference histories, snapshots/CDC, event time, checkpoints, idempotent upserts/retractions, and end-to-end reconciliation work together so pipelines stay accurate as reference data evolves mid-flight across batch, micro-batch, or distributed streaming.

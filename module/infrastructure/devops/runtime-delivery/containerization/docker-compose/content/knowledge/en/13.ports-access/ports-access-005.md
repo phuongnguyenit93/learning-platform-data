@@ -1,24 +1,24 @@
-# Hiểu vì sao expose không thay thế tường lửa hoặc phân tách mạng trong Docker Compose
+# Understanding Why `expose` Does Not Replace a Firewall or Network Segmentation in Docker Compose
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Cổng và truy cập  
-> **Bài học:** Hiểu vì sao expose không thay thế tường lửa hoặc phân tách mạng
+> **Chapter:** Ports and Access  
+> **Lesson:** Understanding Why `expose` Does Not Replace a Firewall or Network Segmentation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **ứng dụng đang lắng nghe cổng**, `expose` trong Compose, `EXPOSE` trong Dockerfile và `ports` để publish cổng lên host.
-2. Giải thích vì sao **bỏ `expose` không chặn kết nối** giữa các container đã cùng tham gia một Docker network.
-3. Phân tích đường truy cập từ **container cùng mạng**, **container khác mạng**, **host** và **máy ở ngoài host**.
-4. Sử dụng `networks`, `internal: true`, phân tách service và quyền truy cập ứng dụng theo nguyên tắc ít đặc quyền nhất.
-5. Dựng stack thử nghiệm có web, Adminer, PostgreSQL và container kiểm tra trên hai mạng, quan sát sự khác biệt bằng phép thử DNS/TCP/HTTP.
-6. Nhận diện giới hạn của `127.0.0.1`, `0.0.0.0`, firewall/NAT do Docker quản lý và các cấu hình runtime đặc biệt.
-7. Chẩn đoán sự cố kết nối mà không nhầm lỗi application bind, publish port, DNS, healthcheck, secrets hay chính sách mạng.
+1. Distinguish an **application listening on a port**, `expose` in Compose, `EXPOSE` in a Dockerfile, and `ports` for publishing a port to the host.
+2. Explain why **omitting `expose` does not block connections** between containers that already share a Docker network.
+3. Analyze access paths from a **same-network container**, a **different-network container**, the **host**, and an **external machine**.
+4. Use `networks`, `internal: true`, service isolation, and application permissions following the principle of least privilege.
+5. Build a test stack with a web server, Adminer, PostgreSQL, and probe containers across two networks, observing differences via DNS/TCP/HTTP tests.
+6. Identify limitations of `127.0.0.1`, `0.0.0.0`, Docker-managed firewalls/NAT, and special runtime configurations.
+7. Troubleshoot connection issues without confusing application binding, port publishing, DNS, healthchecks, secrets, or network policy errors.
 
-## 1. Bài toán: “Tôi chỉ expose cổng, sao container khác vẫn truy cập được?”
+## 1. The Question: “I Only Exposed One Port, Why Can Other Containers Still Connect?”
 
-Khi dùng Docker Compose để vận hành nhiều container, ta thường thấy:
+When operating multiple containers with Docker Compose, you often see:
 
 ~~~yaml
 services:
@@ -28,44 +28,44 @@ services:
       - "5432"
 ~~~
 
-Một người có thể hiểu nhầm rằng:
+Someone might mistakenly believe:
 
-- `expose: ["5432"]` chỉ **cho phép** các container khác truy cập cổng 5432.
-- Xóa dòng `expose` thì database được **đóng cổng**.
-- Chỉ các cổng được liệt kê trong `expose` mới có thể đi qua Docker network.
+- `expose: ["5432"]` only **allows** other containers to reach port 5432.
+- Removing the `expose` lines **closes the database's ports**.
+- Only ports listed under `expose` can traverse the Docker network.
 
-**Cả ba suy luận đều không đúng.** `expose` chủ yếu khai báo/ghi nhận các cổng mà service dự kiến cung cấp cho liên lạc nội bộ; nó **không tạo firewall rule để chỉ cho phép những cổng đó**, cũng không ngăn các container cùng mạng kết nối tới cổng khác đang được ứng dụng lắng nghe.
+**All three assumptions are wrong.** `expose` primarily declares/documents the ports a service intends to provide for internal communication; it **does not create a firewall rule allowing only those ports**, nor does it stop same-network containers from connecting to other ports the application is listening on.
 
-Vì thế, câu hỏi đúng không phải “Đã khai báo `expose` chưa?”, mà là:
+Therefore, the right question is not “Is `expose` declared?”, but rather:
 
-1. Ứng dụng có **lắng nghe** trên địa chỉ/cổng phù hợp không?
-2. Hai container có **cùng network** hay có đường mạng khác cho phép kết nối không?
-3. Có ràng buộc truy cập ở tầng network/host/firewall hoặc chính ứng dụng không?
-4. Service có publish cổng ra **host** thông qua `ports` không?
+1. Is the application **listening** on the appropriate address and port?
+2. Do the two containers **share a network** or have another network path allowing traffic?
+3. Are there access restrictions at the network/host/firewall layer or inside the application itself?
+4. Does the service publish a port to the **host** via `ports`?
 
-### Tình huống điển hình
+### Typical Scenario
 
-Một stack gồm:
+A stack consists of:
 
-- `web`: HTTP server phục vụ ứng dụng.
-- `adminer`: giao diện quản trị database.
-- `db`: PostgreSQL chứa dữ liệu bền vững.
-- `test`: container chạy kiểm thử tích hợp.
+- `web`: HTTP server serving the application.
+- `adminer`: database administration UI.
+- `db`: PostgreSQL holding persistent data.
+- `test`: container running integration tests.
 
-Nếu tất cả được nối vào một mạng, việc DB không có `ports` và không có `expose` **không đồng nghĩa** chỉ ứng dụng web mới gọi được DB. Container `test` trên cùng mạng vẫn có thể thử kết nối đến `db:5432`.
+If all of them are attached to one network, having no `ports` and no `expose` on `db` **does not mean** only the web application can reach the DB. The `test` container on the same network can still attempt connections to `db:5432`.
 
-Đó là lý do cần **phân tách mạng và xác thực**, thay vì dùng `expose` như một ranh giới bảo mật.
+That is why **network segmentation and authentication** are required, rather than treating `expose` as a security boundary.
 
-## 2. Bốn khái niệm rất dễ bị trộn lẫn
+## 2. Four Concepts Commonly Mixed Up
 
-| Thành phần | Ví dụ | Tác dụng thực |
+| Component | Example | Actual effect |
 | --- | --- | --- |
-| **Tiến trình lắng nghe** | Web server bind `0.0.0.0:8000` | Quyết định socket nào thực sự nhận kết nối |
-| **Compose `expose`** | `expose: ["8000"]` | Khai báo cổng dự kiến dùng nội bộ; không publish lên host, không lọc cổng |
-| **Dockerfile `EXPOSE`** | `EXPOSE 8000` | Metadata của image về cổng dự kiến; không tự mở/chặn firewall |
-| **Compose `ports`** | `"127.0.0.1:8088:8080"` | Yêu cầu Docker publish cổng container 8080 qua cổng host 8088 trên địa chỉ host chỉ định |
+| **Listening process** | Web server binds `0.0.0.0:8000` | Determines which socket actually accepts connections |
+| **Compose `expose`** | `expose: ["8000"]` | Declares intended internal port; does not publish to host, does not filter ports |
+| **Dockerfile `EXPOSE`** | `EXPOSE 8000` | Image metadata about expected port; does not open/block firewalls |
+| **Compose `ports`** | `"127.0.0.1:8088:8080"` | Instructs Docker to publish container port 8080 via host port 8088 on the specified host address |
 
-### `expose` không phải `ports`
+### `expose` Is Not `ports`
 
 ~~~yaml
 services:
@@ -75,9 +75,9 @@ services:
       - "80"
 ~~~
 
-Trên user-defined network, những container khác cùng mạng có thể gọi `http://web:80` nếu Nginx đang lắng nghe. Đoạn này **không** tạo mapping `HOST_PORT:80` để trình duyệt trên máy ngoài Docker gọi vào bằng một cổng đã publish.
+On a user-defined network, other containers on the same network can call `http://web:80` if Nginx is listening. This snippet **does not** create a `HOST_PORT:80` mapping for a browser outside Docker to reach via a published port.
 
-Ngược lại:
+Conversely:
 
 ~~~yaml
 services:
@@ -87,9 +87,9 @@ services:
       - "127.0.0.1:8088:80"
 ~~~
 
-Tại đây Docker publish cổng **8088 của host** tới **80 của container** trên loopback host. Trên cùng network, container khác vẫn gọi `http://web:80`, **không phải** `http://web:8088` trừ khi ứng dụng cũng lắng nghe cổng 8088 trong container.
+Here Docker publishes **host port 8088** to **container port 80** on the host loopback. On the same network, other containers still call `http://web:80`, **not** `http://web:8088` unless the application also listens on port 8088 inside the container.
 
-### `EXPOSE` trong Dockerfile không phải “mở cổng”
+### `EXPOSE` in a Dockerfile Does Not “Open a Port”
 
 ~~~dockerfile
 FROM python:3.12-alpine
@@ -99,28 +99,28 @@ EXPOSE 8000
 CMD ["python", "-m", "http.server", "8000", "--bind", "0.0.0.0"]
 ~~~
 
-`EXPOSE 8000` ghi metadata để công cụ/người đọc biết ứng dụng dự kiến dùng cổng 8000. Nó **không làm ứng dụng tự lắng nghe**, không publish ra host và không cấp quyền đặc biệt.
+`EXPOSE 8000` records metadata so tools and readers know the app expects to use port 8000. It **does not make the app listen**, does not publish to the host, and grants no special permissions.
 
-Với Docker CLI, một số thao tác như `docker run -P` có thể dùng thông tin cổng được expose để publish tự động. Điều này **khác** với việc `EXPOSE` hay `expose` tự tạo cổng host trong một stack Compose thông thường.
+With the Docker CLI, operations such as `docker run -P` can use exposed port metadata to auto-publish ports. That is **different** from `EXPOSE` or `expose` creating host ports in a standard Compose stack.
 
-### Một sơ đồ đường kết nối
+### Connection Path Diagram
 
 ~~~mermaid
 flowchart LR
-    H["Trình duyệt trên host"] -->|"localhost:8088"| P["Host port 8088"]
+    H["Browser on host"] -->|"localhost:8088"| P["Host port 8088"]
     P -->|"ports mapping"| W["Container web :80"]
-    X["Container cùng network"] -->|"web:80"| W
-    Y["Container khác network"] -.->|"Không có đường kết nối trực tiếp trong sơ đồ"| W
-    E["expose: 80"] -.->|"Metadata, không phải firewall"| W
+    X["Same-network container"] -->|"web:80"| W
+    Y["Different-network container"] -.->|"No direct connection path in diagram"| W
+    E["expose: 80"] -.->|"Metadata, not a firewall"| W
 ~~~
 
-Đường từ host thông qua `ports` và đường container-to-container trên user-defined network là **hai kiểu truy cập khác nhau**.
+The path from the host via `ports` and the container-to-container path on a user-defined network are **two different access models**.
 
-## 3. `expose` làm gì và không làm gì?
+## 3. What Does `expose` Do and What Does It Not Do?
 
-### 3.1. Cú pháp `expose`
+### 3.1. `expose` Syntax
 
-Trong Compose:
+In Compose:
 
 ~~~yaml
 services:
@@ -131,39 +131,39 @@ services:
       - "9090"
 ~~~
 
-Đây là **ví dụ cú pháp**, image `example/api:tested` chỉ là tên minh họa. Nếu ứng dụng không thực sự lắng nghe cổng 8080 hoặc 9090 thì việc khai báo `expose` không làm những cổng đó hoạt động.
+This is a **syntax example**; `example/api:tested` is only an illustrative name. If the application is not actually listening on port 8080 or 9090, declaring `expose` will not make those ports active.
 
-Một số triển khai Compose cho phép các chuỗi có thông tin protocol như `"8080/tcp"`. Muốn xác minh cú pháp và mô hình chuẩn hóa trên phiên bản Compose bạn đang dùng, hãy chạy:
+Some Compose implementations accept strings with protocol suffixes such as `"8080/tcp"`. To verify syntax and the normalized model on your Compose version, run:
 
 ~~~bash
 docker compose config --quiet
 docker compose config
 ~~~
 
-### 3.2. Thứ mà `expose` không làm
+### 3.2. What `expose` Does Not Do
 
-- Không tạo một socket lắng nghe thay cho ứng dụng.
-- Không tự publish cổng ra host.
-- Không chặn cổng **không được** liệt kê.
-- Không giới hạn những container nào trên cùng network được phép kết nối.
-- Không tự xác thực người gọi.
-- Không phân đoạn network giữa API, database và worker.
-- Không thay thế firewall, network policy, mật khẩu hoặc TLS.
+- Does not create a listening socket on behalf of the application.
+- Does not publish ports to the host.
+- Does not block ports that are **not** listed.
+- Does not restrict which containers on the same network may connect.
+- Does not authenticate callers.
+- Does not segment networks between API, database, and workers.
+- Does not replace firewalls, network policies, passwords, or TLS.
 
-### 3.3. Vì sao xóa `expose` vẫn truy cập được?
+### 3.3. Why Does Removing `expose` Still Allow Connections?
 
-Hãy tưởng tượng `web` thực sự lắng nghe tại `0.0.0.0:8000` và `test` cùng nằm trong network `frontend`.
+Imagine `web` is actually listening on `0.0.0.0:8000` and `test` is also on the `frontend` network.
 
-- Có `expose: ["8000"]`: `test` có thể gọi `http://web:8000`.
-- Không có `expose`: `test` **vẫn** có thể gọi `http://web:8000` nếu mọi điều kiện mạng và ứng dụng khác không đổi.
+- With `expose: ["8000"]`: `test` can call `http://web:8000`.
+- Without `expose`: `test` **can still** call `http://web:8000` if all other network and application conditions stay the same.
 
-Lý do: **Docker network cho phép container tham gia kết nối**, còn `expose` không phải danh sách kiểm soát truy cập.
+Reason: **the Docker network allows attached containers to connect**, and `expose` is not an access control list.
 
-Một image có thể đã khai báo `EXPOSE` ngay trong Dockerfile. Vì vậy khi kiểm thử việc bỏ `expose`, đừng chỉ nhìn cột `PORTS` của `docker ps` để suy ra khả năng kết nối: phải **thực hiện kết nối thực sự** từ một container cùng mạng.
+An image may also already declare `EXPOSE` in its Dockerfile. So when testing the removal of `expose`, do not look only at the `PORTS` column of `docker ps` to infer reachability: **make an actual connection** from a container on the same network.
 
-## 4. `ports` tạo đường truy cập từ host và cần đánh giá rủi ro riêng
+## 4. `ports` Creates Host Access and Requires Separate Risk Assessment
 
-### 4.1. Short syntax
+### 4.1. Short Syntax
 
 ~~~yaml
 services:
@@ -173,16 +173,16 @@ services:
       - "127.0.0.1:8088:80"
 ~~~
 
-Giải thích:
+Explanation:
 
-- `127.0.0.1`: địa chỉ trên host được yêu cầu bind cổng publish.
-- `8088`: cổng host.
-- `80`: cổng container.
-- Protocol mặc định của mapping dạng này thường là TCP.
+- `127.0.0.1`: address on the host where the published port is bound.
+- `8088`: host port.
+- `80`: container port.
+- The default protocol for this mapping is TCP.
 
-Trình duyệt chạy trên host có thể gọi `http://127.0.0.1:8088`. Với container khác cùng network, thông thường dùng `http://web:80`.
+A browser running on the host can call `http://127.0.0.1:8088`. Another container on the same network normally uses `http://web:80`.
 
-### 4.2. Long syntax
+### 4.2. Long Syntax
 
 ~~~yaml
 services:
@@ -195,82 +195,82 @@ services:
         protocol: tcp
 ~~~
 
-Long syntax diễn đạt cùng ý nghĩa trong ví dụ trên và dễ mở rộng khi cần thêm thuộc tính.
+Long syntax expresses the same meaning as the example above and is easier to extend when additional attributes are needed.
 
-### 4.3. Bỏ địa chỉ host có thể mở phạm vi publish rộng hơn
+### 4.3. Omitting the Host Address Can Broaden Publishing Scope
 
 ~~~yaml
 ports:
   - "8088:80"
 ~~~
 
-Khi không giới hạn `host_ip`, Docker thường publish trên các địa chỉ host theo cấu hình daemon/network hiện hành, có thể gồm mọi interface IPv4/IPv6 có liên quan. Điều này **rộng hơn** so với chủ đích chỉ bind loopback.
+Without restricting `host_ip`, Docker normally publishes on host addresses per the active daemon/network configuration, potentially including all relevant IPv4/IPv6 interfaces. This is **broader** than intending to bind only to loopback.
 
-Đối với công cụ quản trị như Adminer, dashboard thử nghiệm hoặc console nội bộ, ưu tiên:
+For admin tools like Adminer, test dashboards, or internal consoles, prefer:
 
 ~~~yaml
 ports:
   - "127.0.0.1:8088:8080"
 ~~~
 
-nếu chỉ cần truy cập từ chính máy host. Tuy nhiên, **loopback binding không phải cơ chế xác thực**: tiến trình khác trên host vẫn có thể truy cập; port forwarding, proxy hoặc cấu hình mạng đặc biệt còn có thể mở đường khác.
+when access is only needed from the host machine itself. However, **loopback binding is not an authentication mechanism**: other processes on the host can still connect, and port forwarding, proxies, or special network configurations can open additional paths.
 
-Đặc biệt, phiên bản Docker Engine cũ có những khác biệt về khả năng truy cập tới port publish trên loopback từ host cùng phân đoạn mạng lớp 2. Với yêu cầu bảo mật thật, hãy kiểm tra phiên bản Engine, đường kết nối thực tế và chính sách firewall thay vì chỉ nhìn một dòng YAML.
+In particular, older Docker Engine versions have differences in whether loopback-published ports can be reached from hosts on the same Layer 2 network segment. For real security requirements, inspect the Engine version, actual connection paths, and firewall policies rather than reading a single YAML line.
 
-### 4.4. Không publish không đồng nghĩa không ai truy cập được
+### 4.4. Not Publishing Does Not Mean Nobody Can Connect
 
-Khi service không khai báo `ports`:
+When a service declares no `ports`:
 
-- Các **container cùng network** vẫn có thể kết nối đến cổng ứng dụng đang lắng nghe.
-- Trên một số Docker Engine Linux, **host** có thể có đường kết nối trực tiếp tới địa chỉ IP container/bridge; Docker Desktop và cấu hình mạng khác có thể có hành vi khác.
-- Service không tự có một **host published port** chỉ vì `expose` được khai báo.
+- **Containers on the same network** can still connect to listening application ports.
+- On some Linux Docker Engines, the **host** may have a direct route to container/bridge IP addresses; Docker Desktop and other network configurations may behave differently.
+- A service does not gain a **host published port** merely because `expose` is declared.
 
-Không dùng “không có `ports`” làm luận cứ duy nhất rằng dữ liệu đã được bảo vệ trước mọi tác nhân trên host.
+Never use “no `ports`” as the sole argument that data is protected against all actors on the host.
 
-## 5. Vai trò của interface ứng dụng: `127.0.0.1` trong container khác `0.0.0.0`
+## 5. Role of the Application Interface: `127.0.0.1` Inside a Container vs. `0.0.0.0`
 
-Một bước kiểm tra quan trọng là ứng dụng **bind ở đâu trong container**.
+A critical check is **where the application binds inside the container**.
 
-Ví dụ Python HTTP server:
+Python HTTP server example:
 
 ~~~bash
 python -m http.server 8000 --bind 0.0.0.0
 ~~~
 
-Trong một container thông thường, server lắng nghe trên mọi interface IPv4 của **container**, bao gồm interface nối Docker network. Do đó container khác cùng network có thể truy cập qua tên service và cổng 8000, nếu không có chặn khác.
+In a normal container, the server listens on all IPv4 interfaces of the **container**, including the interface attached to the Docker network. Therefore other containers on the same network can reach it by service name and port 8000, assuming nothing else blocks it.
 
-Nếu đổi thành:
+If changed to:
 
 ~~~bash
 python -m http.server 8000 --bind 127.0.0.1
 ~~~
 
-server chỉ lắng nghe loopback **bên trong container**. Container khác thường không kết nối được đến server qua IP trên Docker network, dù bạn khai báo:
+the server listens only on loopback **inside the container**. Other containers normally cannot connect to the server via its Docker network IP, even if you declare:
 
 ~~~yaml
 expose:
   - "8000"
 ~~~
 
-và ngay cả khi bạn cố publish cổng, đường forward tới IP network của container cũng có thể không đến được socket chỉ bind loopback.
+and even if you publish a port, traffic forwarded to the container's network IP may not reach a socket bound only to loopback.
 
-### Ba “localhost” cần tách bạch
+### Three “localhost” Contexts to Keep Separate
 
-| Nơi gõ địa chỉ | `127.0.0.1` trỏ đến |
+| Where the address is used | What `127.0.0.1` points to |
 | --- | --- |
-| Terminal trên máy host | Loopback của host |
-| Shell bên trong container `web` | Loopback của chính container `web` |
-| Shell bên trong container `tester` | Loopback của container `tester`, **không phải web** |
+| Terminal on the host machine | Loopback of the host |
+| Shell inside container `web` | Loopback of container `web` itself |
+| Shell inside container `tester` | Loopback of container `tester`, **not `web`** |
 
-Muốn `tester` gọi `web` qua Docker network, dùng hostname theo service, chẳng hạn `web:8000`. Nếu cả hai chỉ giao tiếp nội bộ, không cần publish cổng host để khắc phục sự nhầm lẫn này.
+For `tester` to call `web` over the Docker network, use the service hostname, such as `web:8000`. If both only communicate internally, do not publish host ports to work around this confusion.
 
-## 6. Docker networks mới là một phần ranh giới truy cập
+## 6. Docker Networks Form Part of the Access Boundary
 
-Một Compose project mặc định thường có network riêng. Nếu hai service cùng gắn vào network đó, chúng có thể liên lạc với nhau bằng địa chỉ/cổng phù hợp **bất kể `expose`**.
+A default Compose project normally has its own network. If two services attach to that network, they can communicate using the appropriate address/port **regardless of `expose`**.
 
-Để tránh mọi service cùng nhìn thấy database, hãy khai báo những network riêng và gắn **đúng service cần dùng**.
+To keep every service from seeing the database, declare separate networks and attach **only the services that need them**.
 
-### 6.1. Mô hình frontend và backend
+### 6.1. Frontend and Backend Model
 
 ~~~mermaid
 flowchart TB
@@ -281,21 +281,21 @@ flowchart TB
     F --- W["Web :8000"]
     F --- T1["frontend-probe"]
     B --- T2["backend-probe"]
-    T1 -.->|"Không có network chung với db"| D
-    T2 -.->|"Không có network chung với web"| W
+    T1 -.->|"No shared network with db"| D
+    T2 -.->|"No shared network with web"| W
 ~~~
 
-Trong mô hình:
+In this model:
 
-- `web` chỉ tham gia `frontend`.
-- `db` chỉ tham gia `backend`.
-- `adminer` tham gia **cả hai** để vừa có giao diện truy cập từ môi trường thử nghiệm, vừa kết nối DB.
-- `frontend-probe` chỉ tham gia `frontend`.
-- `backend-probe` chỉ tham gia `backend`.
+- `web` joins only `frontend`.
+- `db` joins only `backend`.
+- `adminer` joins **both**, so it has a UI reachable from the test environment while connecting to the DB.
+- `frontend-probe` joins only `frontend`.
+- `backend-probe` joins only `backend`.
 
-Việc không chung network là một **cơ chế giảm phạm vi kết nối**. Nó không phải một firewall rule chi tiết cho từng port, và không ngăn ứng dụng bị chiếm quyền trên service có kết nối cả hai mạng thực hiện kết nối trái phép theo quyền nó đã có.
+Not sharing a network is a **mechanism to narrow connectivity scope**. It is not a granular per-port firewall rule, nor does it prevent a compromised app on a dual-homed service from making unauthorized connections using the access paths it already holds.
 
-### 6.2. `internal: true` có vai trò gì?
+### 6.2. What Does `internal: true` Do?
 
 ~~~yaml
 networks:
@@ -304,32 +304,32 @@ networks:
     internal: true
 ~~~
 
-Trên mạng Docker hỗ trợ tùy chọn này, `internal: true` yêu cầu tạo **mạng cô lập với mạng bên ngoài** theo cơ chế của Docker network driver. Nó hữu ích khi database không cần kết nối trực tiếp ra ngoài.
+On Docker networks supporting this option, `internal: true` requests a **network isolated from external networks** according to the Docker network driver. This is useful when a database does not need direct outbound connectivity.
 
-Nhưng **internal không có nghĩa các container cùng backend bị chặn liên lạc**. `adminer` và `backend-probe` vẫn có thể gọi `db:5432` qua mạng `backend`.
+However, **internal does not mean containers on `backend` are blocked from talking to each other**. `adminer` and `backend-probe` can still call `db:5432` over `backend`.
 
-Không gọi `internal: true` là firewall toàn diện: phạm vi thực tế phụ thuộc Engine, network driver, container nối nhiều mạng, các đường đi trên host và chính sách bảo mật tổng thể.
+Do not call `internal: true` a complete firewall: actual scope depends on the Engine, network driver, multi-homed containers, host paths, and overall security posture.
 
-### 6.3. Một service thuộc hai network mở đường ở tầng ứng dụng
+### 6.3. A Service on Two Networks Opens an Application-Layer Path
 
-`adminer` gắn cả `frontend` và `backend`, nên các client trên frontend có thể gọi giao diện Adminer, còn Adminer có đường kết nối đến PostgreSQL ở backend. **Adminer trở thành điểm cần kiểm soát truy cập quan trọng.**
+`adminer` is attached to both `frontend` and `backend`, so clients on `frontend` can access the Adminer UI while Adminer can reach PostgreSQL on `backend`. **Adminer becomes an important point requiring access control.**
 
-Điều này không có nghĩa Docker tự biến Adminer thành router chuyển mọi packet giữa hai mạng. Nhưng nếu ứng dụng có chức năng proxy/quản trị, hoặc bị xâm nhập, nó có thể dùng những đường mạng mà chính nó được phép truy cập.
+This does not mean Docker automatically turns Adminer into a router forwarding arbitrary packets between the two networks. However, if the app provides proxy/admin functionality or is compromised, it can use the network paths it is permitted to reach.
 
-Một kiến trúc bảo mật tốt cần thêm authentication/authorization, hạn chế người dùng có thể truy cập Adminer và cân nhắc **không chạy Adminer** trong production nếu không có nhu cầu quản trị rõ ràng.
+A sound security architecture adds authentication/authorization, restricts who can reach Adminer, and considers **not running Adminer** in production unless there is a clear administrative requirement.
 
-## 7. Thực hành có thể tái tạo: so sánh `expose` và phân tách mạng
+## 7. Reproducible Lab: Comparing `expose` and Network Segmentation
 
-Bài lab dùng image công khai và không cần Dockerfile tùy chỉnh:
+This lab uses public images and requires no custom Dockerfile:
 
-- `web`: Python HTTP server lắng nghe cổng 8000 trên frontend.
-- `adminer`: UI database tham gia frontend và backend, có cổng host chỉ bind loopback.
-- `db`: PostgreSQL trên backend, dữ liệu lưu trong named volume, mật khẩu lấy từ secret.
-- `frontend-probe` và `backend-probe`: container Python nhỏ dùng để kiểm tra DNS/HTTP/TCP từ **hai vị trí network khác nhau**.
+- `web`: Python HTTP server listening on port 8000 on `frontend`.
+- `adminer`: database UI attached to both `frontend` and `backend`, with a loopback-bound host port.
+- `db`: PostgreSQL on `backend`, data stored in a named volume, password supplied via secret.
+- `frontend-probe` and `backend-probe`: small Python containers used to run DNS/HTTP/TCP tests from **two different network vantage points**.
 
-Mục tiêu là đo **có thể kết nối hay không**, không phải chỉ suy từ cột `PORTS`.
+The goal is to measure **actual connectivity**, not merely infer from the `PORTS` column.
 
-### 7.1. Chuẩn bị thư mục
+### 7.1. Prepare the Directory
 
 ~~~text
 expose-security-lab/
@@ -340,7 +340,7 @@ expose-security-lab/
     └── db_password.txt
 ~~~
 
-Tạo thư mục `expose-security-lab`, đặt terminal trong đó và tạo mật khẩu demo:
+Create `expose-security-lab`, `cd` into it, and create a demo password:
 
 **Bash/Zsh:**
 
@@ -362,22 +362,22 @@ Set-Location expose-security-lab
 )
 ~~~
 
-Ví dụ chỉ dùng mật khẩu thử nghiệm. Không commit vào Git. Nội dung `.gitignore`:
+This example uses a test password only. Never commit it to Git. Contents of `.gitignore`:
 
 ~~~gitignore
 .env
 secrets/
 ~~~
 
-Nội dung `.env`:
+Contents of `.env`:
 
 ~~~dotenv
 ADMINER_PORT=8088
 ~~~
 
-Trong CI, biến `ADMINER_PORT` có thể được nội suy từ shell hoặc tệp env theo quy tắc Compose. Nếu nhiều job dùng chung host, cần dùng port khác nhau hoặc bỏ publish cổng host và chạy bài kiểm tra hoàn toàn trên network nội bộ.
+In CI, `ADMINER_PORT` can be interpolated from the shell or an env file per Compose rules. If multiple jobs share a host, assign distinct ports or omit host publishing and run tests completely on the internal network.
 
-### 7.2. Nội dung `compose.yaml`
+### 7.2. Contents of `compose.yaml`
 
 ~~~yaml
 name: expose_security_lab
@@ -465,23 +465,23 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-### 7.3. Đọc ý nghĩa bảo mật của từng khai báo
+### 7.3. Reading the Security Meaning of Each Declaration
 
-| Cấu hình | Hành vi mong đợi | Giới hạn |
+| Configuration | Expected behavior | Limitation |
 | --- | --- | --- |
-| `web.expose: ["8000"]` | Ghi nhận cổng web dự kiến dùng | Không cấp/chặn quyền kết nối |
-| `web.networks: [frontend]` | Web chỉ thuộc network frontend | Mọi container khác cùng frontend có thể thử kết nối các cổng của web |
-| `db.expose: ["5432"]` | Ghi nhận cổng PostgreSQL | Không ngăn backend-probe kết nối, không publish DB lên host |
-| `db.networks: [backend]` | DB không tham gia frontend | Không thay thế authentication PostgreSQL |
-| `backend.internal: true` | Yêu cầu cô lập network backend với mạng ngoài theo driver | Không chặn traffic giữa container cùng backend |
-| `adminer.networks: [frontend, backend]` | Adminer có kết nối tới cả UI network lẫn DB network | Đây là service hai mạng có quyền truy cập rộng hơn |
-| `adminer.ports: ["127.0.0.1:8088:8080"]` | Publish Adminer qua loopback host | Tiến trình trên host vẫn truy cập; cần bảo vệ giao diện |
-| `db.secrets` và `POSTGRES_PASSWORD_FILE` | DB lấy mật khẩu từ file secret lúc chạy | Secret file không thay thế network access control |
-| `dbdata` | Giữ dữ liệu khi container DB được tạo lại | Named volume không phải backup |
+| `web.expose: ["8000"]` | Records the port `web` is expected to use | Does not grant or block connection permissions |
+| `web.networks: [frontend]` | `web` belongs only to `frontend` | Any other container on `frontend` can attempt connections to `web`'s ports |
+| `db.expose: ["5432"]` | Records PostgreSQL's port | Does not prevent `backend-probe` from connecting; does not publish DB to host |
+| `db.networks: [backend]` | DB is not attached to `frontend` | Does not replace PostgreSQL authentication |
+| `backend.internal: true` | Requests isolating `backend` from external networks via the driver | Does not block traffic among containers on `backend` |
+| `adminer.networks: [frontend, backend]` | Adminer connects to both UI network and DB network | Dual-homed service with broader network reach |
+| `adminer.ports: ["127.0.0.1:8088:8080"]` | Publishes Adminer via host loopback | Host processes can still reach it; UI needs protection |
+| `db.secrets` and `POSTGRES_PASSWORD_FILE` | DB reads password from secret file at runtime | Secret files do not replace network access controls |
+| `dbdata` | Retains data when DB container is recreated | Named volumes are not backups |
 
-Tại đây **chỉ Adminer có `ports`**. `web` có `expose`, còn `db` cũng có `expose`, nhưng cả hai không có host published port. Quan trọng hơn, kết quả các phép thử sau sẽ phụ thuộc **network membership**.
+Here **only Adminer has `ports`**. `web` has `expose`, and `db` also has `expose`, yet neither has a host published port. More importantly, the results of the following tests depend on **network membership**.
 
-### 7.4. Khởi động và quan sát
+### 7.4. Start and Observe
 
 ~~~bash
 docker compose config --quiet
@@ -491,77 +491,77 @@ docker compose logs --tail=30 web
 docker compose logs --tail=30 db
 ~~~
 
-Nếu cổng 8088 trên host đã bị chiếm, đặt `ADMINER_PORT=8089` trong `.env` và chạy lại. Cổng container của Adminer vẫn là 8080.
+If port 8088 on the host is already taken, set `ADMINER_PORT=8089` in `.env` and run `up -d` again. Adminer's container port stays 8080.
 
-Khi web và database chạy sẵn sàng, hãy kiểm tra từng đường kết nối. Các lệnh sử dụng Python có sẵn trong image của probe để tránh phụ thuộc công cụ `curl` hoặc `nc` không chắc được cài.
+Once `web` and the database are ready, test each connection path. The commands use Python built into the probe images to avoid depending on `curl` or `nc`, which may not be installed.
 
-### 7.5. Trường hợp 1 — Cùng frontend, gọi web bằng HTTP
+### 7.5. Case 1 — Same `frontend`, Call `web` Over HTTP
 
 ~~~bash
 docker compose exec frontend-probe python -c "import urllib.request; print(urllib.request.urlopen('http://web:8000/',timeout=3).status)"
 ~~~
 
-Kết quả mong đợi là **200**. `frontend-probe` phân giải tên `web` qua Docker DNS trên `frontend` và kết nối cổng 8000 của container.
+Expected output is **200**. `frontend-probe` resolves `web` via Docker DNS on `frontend` and connects to container port 8000.
 
-Hãy nhìn lại: `web` không có `ports`, nhưng `frontend-probe` vẫn gọi được web. `ports` chỉ quyết định host publish, không phải điều kiện bắt buộc để hai container cùng mạng giao tiếp.
+Notice again: `web` has no `ports`, yet `frontend-probe` can still call `web`. `ports` only governs host publishing, not a prerequisite for two same-network containers to communicate.
 
-### 7.6. Trường hợp 2 — Cùng backend, gọi DB qua TCP
+### 7.6. Case 2 — Same `backend`, Call DB Over TCP
 
 ~~~bash
 docker compose exec backend-probe python -c "import socket; s=socket.create_connection(('db',5432),3); print('DB TCP OK'); s.close()"
 ~~~
 
-Nếu database đang healthy, kết quả mong đợi là `DB TCP OK`. Đây là phép thử **mở được TCP socket**, không xác thực tài khoản database và không chứng minh có thể đọc/ghi dữ liệu.
+If the database is healthy, the expected output is `DB TCP OK`. This tests **opening a TCP socket**; it does not authenticate database credentials or prove you can read/write data.
 
-`backend-probe` kết nối thành công vì nó **cùng mạng backend** với `db` và PostgreSQL đang lắng nghe; `expose` chỉ là metadata.
+`backend-probe` connects because it **shares the `backend` network** with `db` and PostgreSQL is listening; `expose` is just metadata.
 
-### 7.7. Trường hợp 3 — Frontend không có tên DB trên network chung
+### 7.7. Case 3 — `frontend` Does Not Have the DB Name on a Shared Network
 
 ~~~bash
 docker compose exec frontend-probe python -c "import socket; print(socket.gethostbyname('db'))"
 ~~~
 
-Trong cấu hình lab này, phép thử dự kiến **thất bại** vì `frontend-probe` chỉ tham gia `frontend` còn `db` chỉ tham gia `backend`. Docker DNS của user-defined network không tự cung cấp hostname service thuộc network khác cho container không chia sẻ network đó.
+In this lab setup, the test is expected to **fail** because `frontend-probe` belongs only to `frontend` while `db` belongs only to `backend`. Docker DNS on a user-defined network does not expose service hostnames from another network to containers not attached to it.
 
-Nếu DNS không phân giải được, **chưa cần thay `expose`**: phải kiểm tra network membership, alias hoặc endpoint. Lưu ý một hệ thống thực tế có thể có DNS riêng, route bổ sung hoặc các cấu hình mạng khác; đó là lý do kết luận bảo mật luôn cần được kiểm tra theo môi trường cụ thể.
+If DNS fails to resolve, **there is no need to touch `expose`**: inspect network membership, aliases, or endpoints. Note that real-world systems might have custom DNS, extra routes, or other network setups; that is why security conclusions must always be verified in the actual target environment.
 
-### 7.8. Trường hợp 4 — Backend không phân giải tên web
+### 7.8. Case 4 — `backend` Does Not Resolve `web`
 
 ~~~bash
 docker compose exec backend-probe python -c "import socket; print(socket.gethostbyname('web'))"
 ~~~
 
-Kết quả dự kiến thất bại theo lý do tương tự: `web` chỉ ở frontend, trong khi `backend-probe` chỉ ở backend.
+This is expected to fail for the same reason: `web` is only on `frontend`, while `backend-probe` is only on `backend`.
 
-**Đây là sự khác biệt mà `expose` không tạo ra.** Tách network giúp tránh kết nối trực tiếp từ container không có cùng network; xóa `expose` khỏi một service đã cùng network không tạo được ranh giới ấy.
+**This is the difference `expose` cannot create.** Separating networks prevents direct connectivity from containers outside that network; removing `expose` from a service that already shares a network creates no such boundary.
 
-### 7.9. Trường hợp 5 — Adminer nằm trên cả hai network
+### 7.9. Case 5 — Adminer Sits on Both Networks
 
-Từ frontend:
+From `frontend`:
 
 ~~~bash
 docker compose exec frontend-probe python -c "import urllib.request; print(urllib.request.urlopen('http://adminer:8080/',timeout=3).status)"
 ~~~
 
-Nếu Adminer đã sẵn sàng, yêu cầu HTTP sẽ nhận status từ service. Cũng có thể mở từ trình duyệt **trên host**:
+Once Adminer is ready, the HTTP request receives a status from the service. You can also open it from a browser **on the host**:
 
 ~~~text
 http://127.0.0.1:8088
 ~~~
 
-Để đăng nhập vào PostgreSQL khi dùng UI Adminer, điền:
+To log in to PostgreSQL in the Adminer UI, enter:
 
-| Trường | Giá trị |
+| Field | Value |
 | --- | --- |
 | System | PostgreSQL |
 | Server | `db` |
 | Username | `app` |
-| Password | Nội dung file `secrets/db_password.txt` |
+| Password | Contents of `secrets/db_password.txt` |
 | Database | `appdb` |
 
-Adminer kết nối `db:5432` qua backend. Nếu một ứng dụng có quyền kết nối hai network, cần đánh giá phạm vi dịch vụ mà nó có thể truy cập. **Không nên chạy Adminer trên môi trường production chỉ vì bài lab minh họa cách kết nối DB.**
+Adminer connects to `db:5432` over `backend`. If an application has access to two networks, evaluate the scope of services it can reach. **Do not run Adminer in production just because a lab demonstrated DB connectivity.**
 
-### 7.10. Xem network endpoints thay vì suy từ `expose`
+### 7.10. Inspect Network Endpoints Instead of Guessing from `expose`
 
 ~~~bash
 docker network ls --filter "label=com.docker.compose.project=expose_security_lab"
@@ -569,23 +569,23 @@ docker network inspect expose_security_lab_frontend
 docker network inspect expose_security_lab_backend
 ~~~
 
-Hai tên network trên là tên Compose **thường** tạo khi project là `expose_security_lab`; nếu được override bằng `-p`, tên thực tế có thể khác. Hãy lấy tên đúng từ `docker network ls` thay vì đoán.
+The two network names above are what Compose **typically** creates when the project is `expose_security_lab`; if overridden with `-p`, actual names may differ. Always get the exact names from `docker network ls` instead of guessing.
 
-Inspect cho thấy container nào gắn từng mạng. Mỗi network có tập endpoint riêng, độc lập với việc service khai báo `expose` hay không.
+Inspecting shows which containers are attached to each network. Each network has its own endpoint set, independent of whether services declare `expose`.
 
-### 7.11. Thử bỏ `expose` mà không đổi network
+### 7.11. Experiment: Remove `expose` Without Changing Networks
 
-Đây là phép thử trực tiếp nhất để bác bỏ hiểu nhầm “`expose` là allowlist”.
+This is the most direct test to disprove the misconception that “`expose` is an allowlist”.
 
-1. Ghi lại kết quả `frontend-probe` gọi `http://web:8000/`.
-2. Xóa riêng hai dòng `expose` dưới service `web` khỏi `compose.yaml`:
+1. Record the result of `frontend-probe` calling `http://web:8000/`.
+2. Remove only the two `expose` lines under service `web` from `compose.yaml`:
 
 ~~~yaml
     expose:
       - "8000"
 ~~~
 
-3. Chạy:
+3. Run:
 
 ~~~bash
 docker compose config --quiet
@@ -593,91 +593,91 @@ docker compose up -d --force-recreate web
 docker compose exec frontend-probe python -c "import urllib.request; print(urllib.request.urlopen('http://web:8000/',timeout=3).status)"
 ~~~
 
-Kết quả vẫn dự kiến **200**. Chúng ta chỉ thay metadata `expose`, trong khi web vẫn lắng nghe `0.0.0.0:8000` và hai container vẫn ở `frontend`.
+The result is still expected to be **200**. We only changed `expose` metadata, while `web` still listens on `0.0.0.0:8000` and both containers remain on `frontend`.
 
-Nếu bạn thử quá sớm, container mới có thể chưa sẵn sàng; kiểm tra `docker compose ps` và healthcheck trước khi kết luận. Khi hoàn thành, có thể thêm lại `expose` nếu muốn dùng nó để tài liệu hóa cổng.
+If you test too soon, the new container may not be ready yet; check `docker compose ps` and healthchecks before concluding. Afterward, you can add `expose` back if you want it for port documentation.
 
-### 7.12. Thử thay đổi bind address
+### 7.12. Experiment: Change the Bind Address
 
-Trong service `web`, thay địa chỉ bind của Python server từ `0.0.0.0` thành `127.0.0.1`, giữ nguyên `expose`, rồi tạo lại `web`:
+In service `web`, change the Python server's bind address from `0.0.0.0` to `127.0.0.1`, keep `expose` intact, and recreate `web`:
 
 ~~~bash
 docker compose up -d --force-recreate web
 ~~~
 
-Kiểm tra từ trong container web:
+Test from inside the `web` container:
 
 ~~~bash
 docker compose exec web python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/',timeout=3).status)"
 ~~~
 
-Lệnh từ **chính web** dự kiến thành công.
+The command from **inside `web` itself** is expected to succeed.
 
-Kiểm tra từ `frontend-probe`:
+Test from `frontend-probe`:
 
 ~~~bash
 docker compose exec frontend-probe python -c "import urllib.request; print(urllib.request.urlopen('http://web:8000/',timeout=3).status)"
 ~~~
 
-Lệnh này dự kiến thất bại vì server không lắng nghe trên interface network. `expose` vẫn tồn tại, nhưng nó không tạo ra socket lắng nghe hay nới binding của ứng dụng.
+This command is expected to fail because the server is not listening on the network interface. `expose` is still present, yet it neither creates a listening socket nor widens the application's binding.
 
-Khôi phục `--bind 0.0.0.0` sau phép thử nếu muốn giữ stack hoạt động theo cấu hình ban đầu.
+Restore `--bind 0.0.0.0` after the experiment if you want to keep the stack functioning as initially configured.
 
-### 7.13. Dọn lab an toàn
+### 7.13. Clean Up Safely
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh này xóa container và network do Compose tạo, nhưng **giữ named volume** `dbdata` theo mặc định. Không dùng `down -v` nếu còn cần dữ liệu PostgreSQL. Khi cần reset dữ liệu test, chỉ xóa volume sau khi đã xác nhận đây là môi trường dùng một lần.
+This removes Compose-created containers and networks, while **keeping the named volume `dbdata` by default**. Do not run `down -v` if you still need PostgreSQL data. When resetting test data, delete volumes only after confirming it is a disposable environment.
 
-## 8. Tại sao Docker network không giống tường lửa cấp ứng dụng?
+## 8. Why Docker Networks Are Not Like an Application-Layer Firewall
 
-Docker có cơ chế network isolation và quy tắc firewall/NAT ở tầng Engine, nhưng Compose `networks` thường được dùng để **gom và phân tách vùng kết nối**, không phải để viết một bộ chính sách chi tiết “container A được gọi container B chỉ ở cổng 5432”.
+Docker has network isolation mechanisms and Engine-level firewall/NAT rules, yet Compose `networks` are normally used to **group and separate connectivity zones**, not to write granular policies like “container A may call container B only on port 5432”.
 
-### 8.1. Cùng network thường có phạm vi truy cập rộng
+### 8.1. Sharing a Network Usually Grants Broad Reachability
 
-Nếu một service lắng nghe nhiều cổng trong container, các peer cùng user-defined bridge network thường có thể thử kết nối tới những cổng đó. Khai báo:
+If a service listens on multiple ports inside its container, peers on the same user-defined bridge network can normally attempt connections to any of those ports. Declaring:
 
 ~~~yaml
 expose:
   - "8080"
 ~~~
 
-không chặn peer cùng network truy cập thêm cổng `9000` nếu một tiến trình trong container cũng đang lắng nghe `0.0.0.0:9000`.
+does not stop same-network peers from also reaching port `9000` if a process in the container is listening on `0.0.0.0:9000`.
 
-Nếu cần chỉ cho phép một tập nguồn/đích/cổng cụ thể, phải có cơ chế chính sách phù hợp với hạ tầng: firewall, network policy do nền tảng hỗ trợ, sidecar/proxy có kiểm soát, hoặc chính ứng dụng từ chối kết nối không hợp lệ.
+If you need to restrict to a specific set of sources, targets, and ports, you need infrastructure-appropriate policy mechanisms: firewalls, platform-supported network policies, controlled sidecars/proxies, or having the application itself reject invalid connections.
 
-### 8.2. Host firewall và publish ports cần được đánh giá cùng Docker
+### 8.2. Host Firewalls and Published Ports Must Be Evaluated Together with Docker
 
-Docker Engine quản lý các quy tắc mạng, NAT và firewall của container tùy backend và môi trường triển khai. Vì vậy:
+Docker Engine manages container network, NAT, and firewall rules depending on the backend and deployment environment. Therefore:
 
-- Đừng giả định chỉ cấu hình công cụ firewall trên host là đã kiểm soát đầy đủ mọi **published port** của Docker.
-- Trên Linux Engine, đường đi qua Docker-managed chains/rules có thể khác với đường đi qua một tiến trình bind trực tiếp trên host.
-- Với Engine dùng iptables/nftables và các chính sách ingress, vị trí áp dụng rule phải phù hợp với luồng packet thật. Trong một số triển khai, chain `DOCKER-USER` là điểm kiểm soát riêng được Docker cung cấp cho chính sách lọc chuyển tiếp; chi tiết phụ thuộc backend/version.
-- Docker Desktop dùng VM và tích hợp mạng riêng; cách truy cập port có thể khác Engine Linux native.
+- Do not assume configuring a host firewall tool alone controls every Docker **published port**.
+- On a Linux Engine, packet paths through Docker-managed chains/rules can differ from paths to a process bound directly on the host.
+- With Engines using iptables/nftables and ingress policies, rules must be placed appropriately for real packet flow. In some setups, the `DOCKER-USER` chain is a dedicated control point provided by Docker for forwarding filter policies; details vary by backend/version.
+- Docker Desktop uses a VM and dedicated networking integration; port reachability can differ from native Linux Engine.
 
-Bài học không hướng dẫn viết rule firewall trên host, vì thao tác đó phải tuân theo chính sách hạ tầng và có thể làm gián đoạn service khác. Nhưng **việc thiếu `expose` không thể thay cho bài toán firewall**.
+This lesson does not instruct writing host firewall rules, as doing so must follow infrastructure policy and can disrupt other services. However, **omitting `expose` is no substitute for firewall design**.
 
-### 8.3. Các lớp bảo vệ có chức năng khác nhau
+### 8.3. Protection Layers Serve Different Functions
 
-| Lớp | Kiểm soát gì? | Ví dụ |
+| Layer | What does it control? | Example |
 | --- | --- | --- |
-| Listener/interface | Ứng dụng nhận kết nối ở địa chỉ/cổng nào | Bind `0.0.0.0:8000` hay `127.0.0.1:8000` |
-| Network attachment | Container nào cùng phạm vi network | `frontend`, `backend` |
-| Docker port publishing | Host có cổng được forward vào container hay không | `ports: ["127.0.0.1:8088:8080"]` |
-| Host/network firewall | Luồng kết nối nào được đi qua theo chính sách hạ tầng | Ingress rules, host filtering phù hợp với Docker |
-| Authentication/authorization | Ai được sử dụng chức năng/dữ liệu của ứng dụng | Database user, API token, RBAC |
-| TLS và quản lý secret | Bảo vệ dữ liệu trao đổi và thông tin xác thực | TLS, Compose secrets, secret manager |
-| Healthcheck/monitoring | Service có phản hồi như mong đợi không | `pg_isready`, HTTP health endpoint |
+| Listener/interface | Which address/port the app accepts connections on | Bind `0.0.0.0:8000` vs. `127.0.0.1:8000` |
+| Network attachment | Which containers share a network scope | `frontend`, `backend` |
+| Docker port publishing | Whether the host forwards a port into the container | `ports: ["127.0.0.1:8088:8080"]` |
+| Host/network firewall | Which traffic flows pass under infrastructure policy | Ingress rules, Docker-compatible host filtering |
+| Authentication/authorization | Who may use application functions/data | Database users, API tokens, RBAC |
+| TLS and secret management | Protects data in transit and credentials | TLS, Compose secrets, secret manager |
+| Healthcheck/monitoring | Whether a service responds as expected | `pg_isready`, HTTP health endpoint |
 
-Không có một dòng `expose` nào thay thế tất cả các lớp trên.
+No single `expose` line replaces all of the layers above.
 
-## 9. Các ngoại lệ và điểm cần xác minh trên môi trường thực tế
+## 9. Exceptions and Real-World Points to Verify
 
-### 9.1. `network_mode: host` thay đổi mô hình truy cập
+### 9.1. `network_mode: host` Changes the Access Model
 
-Trên nền tảng/Engine hỗ trợ host networking:
+On platforms/Engines supporting host networking:
 
 ~~~yaml
 services:
@@ -686,13 +686,13 @@ services:
     network_mode: host
 ~~~
 
-Service chia sẻ network namespace của host theo cách runtime hỗ trợ. Khi ấy khái niệm publish cổng bằng `ports` không áp dụng như bridge networking thông thường; khai báo `ports` cùng host networking có thể bị từ chối hoặc không có ý nghĩa.
+The service shares the host's network namespace as supported by the runtime. In that case, publishing ports via `ports` does not apply as in standard bridge networking; declaring `ports` alongside host networking may be rejected or meaningless.
 
-**Đây là trích đoạn minh họa, không phải cấu hình nên áp dụng cho ứng dụng thông thường.** `network_mode: host` mở rộng phạm vi truy cập mạng và cần đánh giá riêng. `expose` không biến host networking thành mạng cô lập.
+**This is an illustrative snippet, not a configuration to apply to ordinary applications.** `network_mode: host` widens network access scope and must be evaluated separately. `expose` does not turn host networking into an isolated network.
 
-### 9.2. External network có thể làm phạm vi chia sẻ lớn hơn
+### 9.2. External Networks Can Broaden Sharing Scope
 
-Một service gắn vào network khai báo:
+A service attached to a network declared as:
 
 ~~~yaml
 networks:
@@ -701,40 +701,40 @@ networks:
     name: team_shared_bridge
 ~~~
 
-có thể nhìn thấy và liên lạc với các service/project khác trên network thật `team_shared_bridge`, tùy chính sách mạng. `external` chỉ có nghĩa network đã tồn tại và không do project hiện tại quản lý; **nó không có nghĩa đã được bảo mật hoặc public**.
+can see and communicate with other services/projects on the actual `team_shared_bridge` network, depending on network policy. `external` simply means the network already exists and is not managed by the current project; **it does not mean secured or public**.
 
-Nếu DB gắn external network dùng chung, mọi container khác cũng có quyền tham gia mạng đó có thể thử kết nối DB, dù DB không publish port và dù `expose` bị xóa.
+If a DB attaches to a shared external network, any other container authorized to join that network can attempt to connect to the DB, even if the DB publishes no port and `expose` is removed.
 
-### 9.3. DNS thành công chưa chứng minh kết nối được
+### 9.3. Successful DNS Does Not Prove Connectivity Works
 
-Tên service hoặc network alias có thể phân giải được nhưng:
+A service name or network alias may resolve, yet:
 
-- Ứng dụng chưa lắng nghe.
-- Ứng dụng bind nhầm `127.0.0.1` trong container.
-- Cổng bị nhập sai.
-- Container vừa được tạo lại và client đang giữ IP cũ.
-- Có thêm chính sách filtering ở host/network hoặc trong ứng dụng.
+- The application is not listening yet.
+- The application mistakenly binds `127.0.0.1` inside the container.
+- The wrong port is entered.
+- The container was just recreated and a client cached an old IP.
+- Additional host/network or application filtering blocks the connection.
 
-Vì vậy cần kiểm tra **DNS → TCP → protocol → authentication/authorization**, không dừng ở `nslookup`.
+Therefore check **DNS → TCP → protocol → authentication/authorization**, rather than stopping at `nslookup`.
 
-### 9.4. Healthcheck không làm nhiệm vụ firewall
+### 9.4. Healthchecks Do Not Act as Firewalls
 
-`healthcheck` báo tín hiệu về tình trạng service. Nó **không mở hay đóng cổng** theo mặc định. Tương tự, `depends_on: condition: service_healthy` hỗ trợ thứ tự khởi tạo trong một Compose project; không tạo quy tắc truy cập, và không bảo đảm một service luôn sẵn sàng sau khi đã start.
+`healthcheck` reports a signal on service status. It **does not open or close ports** by default. Likewise, `depends_on: condition: service_healthy` assists startup ordering within a Compose project; it creates no access rules and does not guarantee a service stays ready after starting.
 
-### 9.5. Chạy Docker trong CI
+### 9.5. Running Docker in CI
 
-Một pipeline có thể chạy nhiều Compose projects song song trên cùng Engine. Khi đó:
+A pipeline may run multiple Compose projects concurrently on the same Engine. In that situation:
 
-- Project name riêng giúp tách network/volume **mặc định**.
-- `ports` có thể vẫn xung đột nếu hai job publish cùng host port.
-- External network dùng chung có thể làm các job nhìn thấy nhau ngoài ý muốn.
-- Aliases/service names trùng nhau có thể gây phân giải tới endpoint không mong đợi.
+- Distinct project names separate **default** networks and volumes.
+- `ports` can still collide if two jobs publish the same host port.
+- Shared external networks can let jobs see one another unintentionally.
+- Duplicate aliases/service names can resolve to unexpected endpoints.
 
-Đối với kiểm thử tích hợp, ưu tiên **network riêng theo job**, không publish những cổng không cần thiết, và dùng container kiểm thử cùng network thay vì mở mọi service ra host.
+For integration tests, prefer **per-job isolated networks**, avoid publishing unnecessary ports, and run test containers on the same network instead of exposing every service to the host.
 
-## 10. Phân tích ba cấu hình dễ gây hiểu nhầm
+## 10. Analyzing Three Commonly Misunderstood Configurations
 
-### 10.1. Không có `expose`, vẫn gọi được cùng mạng
+### 10.1. No `expose`, Yet Reachable on the Same Network
 
 ~~~yaml
 services:
@@ -752,9 +752,9 @@ networks:
   shared: {}
 ~~~
 
-`b` vẫn có thể gọi `http://a:8000`. Không có `expose` cũng không có `ports`; ứng dụng lắng nghe và cả hai service cùng network là đủ trong môi trường bridge thông thường.
+`b` can still call `http://a:8000`. Neither `expose` nor `ports` is declared; the app listening and both services sharing a network are enough in a normal bridge environment.
 
-### 10.2. Có `expose` nhưng không cùng network
+### 10.2. `expose` Declared, Yet on Different Networks
 
 ~~~yaml
 services:
@@ -774,9 +774,9 @@ networks:
   net_b: {}
 ~~~
 
-`b` không tự phân giải hoặc gọi trực tiếp `a` bằng service DNS qua một network mà hai service không chia sẻ. Thêm `expose` không tự kết nối hai mạng.
+`b` will not automatically resolve or directly call `a` via service DNS across networks that the two services do not share. Adding `expose` does not bridge two networks.
 
-### 10.3. Publish `ports` nhưng ứng dụng chỉ bind loopback trong container
+### 10.3. `ports` Published, Yet Application Binds Only Loopback in Container
 
 ~~~yaml
 services:
@@ -787,28 +787,28 @@ services:
       - "127.0.0.1:8088:8000"
 ~~~
 
-Khi ứng dụng chỉ lắng nghe loopback trong container, đường publish forward tới địa chỉ mạng của container thường không đến được socket này. Lệnh `docker compose ps` có thể hiển thị port mapping nhưng ứng dụng vẫn không phản hồi từ host.
+When the app listens only on loopback inside the container, publishing traffic forwarded to the container's network IP normally cannot reach that socket. `docker compose ps` may show the port mapping, yet the app still fails to respond from the host.
 
-Ba cấu hình minh họa ba nguyên nhân riêng: **khai báo cổng**, **topology network** và **listener thực tế**.
+These three configurations illustrate three distinct causes: **port declarations**, **network topology**, and the **actual listener**.
 
-## 11. Chẩn đoán lỗi kết nối theo từng lớp
+## 11. Diagnosing Connection Errors Layer by Layer
 
-| Triệu chứng | Điều nên kiểm tra | Không nên kết luận vội |
+| Symptom | What to check | Do not jump to this conclusion |
 | --- | --- | --- |
-| `Connection refused` tới `web:8000` | Web có lắng nghe 8000 trên interface network không? Container có ready không? | Thiếu `expose` |
-| `Name or service not known` cho `db` | Hai container có chung network? Tên service/alias đúng? | Phải publish DB ra host |
-| Từ host không mở được `localhost:8088` | `ports` đã publish? Host port bận? Docker context khác? Adminer chạy chưa? | `expose` sẽ tự mở cổng host |
-| Cùng network gọi được cổng không khai báo trong `expose` | Ứng dụng đang lắng nghe cổng đó; network cho phép kết nối | Docker đã bỏ qua “firewall” |
-| `docker compose ps` hiện `5432/tcp` | Đây có thể chỉ là cổng exposed; chưa chắc publish lên host | Mọi máy ngoài có thể vào DB |
-| `frontend-probe` gọi `db` thất bại | Network membership, DNS scope, chính sách route | Vì DB chưa có `expose` |
-| DNS thành công nhưng request HTTP timeout | Listener, firewall/network, service chưa sẵn sàng | DNS tự chứng minh truy cập ứng dụng |
-| Bật `ports` thì host gọi được nhưng container khác vẫn lỗi | Container khác dùng sai hostname/cổng hoặc không cùng network | Host port sẽ sửa mọi loại kết nối |
-| DB không có `ports` nhưng container lạ vẫn kết nối | Container đó cùng network hoặc có route khác | Không publish là đủ cách ly |
-| Dùng `internal: true` nhưng peer backend vẫn gọi được DB | Internal network vẫn cho phép traffic giữa thành viên | `internal` chặn mọi kết nối |
-| Host firewall rule không chặn như kỳ vọng | Đường packet/NAT/filter do Docker quản lý | `expose` là chỗ viết firewall rule |
-| Hai job CI dùng cùng cổng host | Port binding conflict trên Engine | Khác project name tự giải quyết host port |
+| `Connection refused` to `web:8000` | Is `web` listening on 8000 on the network interface? Is the container ready? | Missing `expose` |
+| `Name or service not known` for `db` | Do both containers share a network? Are service name/alias right? | Must publish DB to host |
+| Cannot open `localhost:8088` from host | Is `ports` published? Is host port busy? Different Docker context? Is Adminer running? | `expose` will auto-open host port |
+| Same network reaches port not listed in `expose` | App is listening on that port; network permits connections | Docker bypassed a “firewall” |
+| `docker compose ps` displays `5432/tcp` | May just be an exposed port; not necessarily published to host | External machines can reach DB |
+| `frontend-probe` fails to call `db` | Network membership, DNS scope, routing policy | Because DB lacks `expose` |
+| DNS succeeds yet HTTP request times out | Listener, firewall/network, service not ready | DNS alone proves app reachability |
+| Enabling `ports` lets host connect yet another container still fails | Other container uses wrong hostname/port or different network | Host ports fix every connection type |
+| DB has no `ports` yet unfamiliar container connects | That container shares the network or has another route | Not publishing equals complete isolation |
+| Set `internal: true` yet backend peer still reaches DB | Internal networks still allow traffic among members | `internal` blocks all connections |
+| Host firewall rule does not block as expected | Packet/NAT/filter path managed by Docker | `expose` is where firewall rules go |
+| Two CI jobs use same host port | Port binding conflict on Engine | Different project names isolate host ports |
 
-### Bộ lệnh kiểm tra thực tế
+### Practical Inspection Command Set
 
 ~~~bash
 docker context show
@@ -819,98 +819,98 @@ docker compose logs --tail=100 db
 docker network ls
 ~~~
 
-Khi cần inspect container:
+When needing to inspect containers:
 
 ~~~bash
 docker compose ps -q web
 docker compose ps -q db
 ~~~
 
-Sao chép ID đúng từ lệnh trên, rồi:
+Copy the exact ID from the commands above, then:
 
 ~~~bash
 docker container inspect CONTAINER_ID
 ~~~
 
-Quan sát:
+Inspect:
 
-- `Config.ExposedPorts`: metadata cổng exposed; **không đồng nghĩa host publish**.
-- `HostConfig.PortBindings`: các yêu cầu publish/binding host port.
-- `NetworkSettings.Networks`: các network mà container tham gia.
-- `State.Health` (nếu có): kết quả healthcheck gần đây.
+- `Config.ExposedPorts`: exposed port metadata; **does not mean host-published**.
+- `HostConfig.PortBindings`: host port publishing/binding requests.
+- `NetworkSettings.Networks`: networks attached to the container.
+- `State.Health` (if present): recent healthcheck results.
 
-Không dùng nội dung `inspect` để đưa password/token vào log vì metadata môi trường container có thể chứa giá trị nhạy cảm.
+Do not paste `inspect` output containing passwords/tokens into logs, as container environment metadata can hold sensitive values.
 
-### Một luồng điều tra dễ nhớ
+### An Easy-to-Remember Investigation Flow
 
 ~~~text
-Xác định client đang nằm ở host hay container nào
+Identify whether the client is on the host or inside which container
                          │
                          ▼
-Kiểm tra DNS/địa chỉ và đúng CỔNG CONTAINER hoặc HOST
+Check DNS/address and the right CONTAINER or HOST PORT
                          │
                          ▼
-Kiểm tra listener: 0.0.0.0 / 127.0.0.1 / protocol
+Check listener: 0.0.0.0 / 127.0.0.1 / protocol
                          │
                          ▼
-Kiểm tra network chung và endpoints
+Check shared networks and endpoints
                          │
                          ▼
-Kiểm tra ports publishing, host firewall/NAT khi liên quan
+Check ports publishing and host firewall/NAT where relevant
                          │
                          ▼
-Kiểm tra health, authentication và logs của ứng dụng
+Check application health, authentication, and logs
 ~~~
 
-Nếu nghi ngờ chỉ một bước, hãy thiết kế phép thử tối thiểu cho bước đó. Ví dụ: `socket.create_connection(('db',5432),3)` kiểm tra TCP, trong khi lệnh SQL thành công còn kiểm chứng được thông tin đăng nhập và trạng thái database.
+If you suspect just one step, design a minimal test for that step. For example, `socket.create_connection(('db',5432),3)` tests TCP, while a successful SQL query also verifies credentials and database state.
 
-## 12. Checklist bảo mật trước khi đưa stack vào dùng chung
+## 12. Security Checklist Before Sharing a Stack
 
-| Câu hỏi | Kiểm tra đề xuất |
+| Question | Recommended check |
 | --- | --- |
-| Những service nào thực sự cần gọi DB? | Chỉ gắn những service đó vào network backend |
-| Service nào phải được truy cập từ host? | Chỉ khai báo `ports` khi có nhu cầu rõ |
-| Có vô tình publish DB/Adminer ra mọi interface? | Kiểm tra `ports`, `host_ip` và Docker Engine |
-| Có dùng `expose` như “allowlist cổng” không? | Loại bỏ giả định sai; đánh giá network và firewall |
-| Ứng dụng bind đúng interface chưa? | Kiểm tra listener thực và phép thử từ peer |
-| Shared network có container không tin cậy? | Xem thành viên, tách network khi cần |
-| Service hai mạng có quyền quá rộng không? | Review API, reverse proxy, Adminer và kết nối tới backend |
-| Database có mật khẩu, phân quyền và TLS phù hợp? | Không dựa vào network isolation đơn lẻ |
-| Secret được cấp và bảo vệ ra sao? | Dùng Compose secrets/secret manager, tránh log bí mật |
-| Healthcheck có phản ánh trạng thái thật? | Kiểm tra kết quả và khả năng phục hồi sau mất kết nối |
-| CI có cô lập network/port/volume theo job? | Tránh dùng chung tài nguyên không cần thiết |
-| Có quy trình dọn dữ liệu? | `down` giữ named volume; chỉ xóa dữ liệu khi đã xác nhận |
+| Which services truly need to call the DB? | Attach only those services to the `backend` network |
+| Which services must be accessed from the host? | Declare `ports` only where clearly needed |
+| Was DB/Adminer accidentally published on all interfaces? | Check `ports`, `host_ip`, and Docker Engine |
+| Is `expose` being used as a “port allowlist”? | Remove the false assumption; review networks and firewalls |
+| Does the app bind the right interface? | Check the actual listener and peer tests |
+| Does a shared network have untrusted containers? | Review members; separate networks as needed |
+| Does a dual-homed service have overly broad access? | Review API, reverse proxy, Adminer, and backend paths |
+| Does the database have passwords, permissions, and TLS as needed? | Do not rely on network isolation alone |
+| How are secrets supplied and protected? | Use Compose secrets/secret manager; avoid logging secrets |
+| Does the healthcheck reflect real state? | Check results and recovery after connection drops |
+| Does CI isolate networks/ports/volumes per job? | Avoid unnecessary shared resources |
+| Is there a data cleanup procedure? | `down` keeps named volumes; delete data only after confirmation |
 
-Với module `DEVOPS_DOCKER_COMPOSE`, điều này gắn trực tiếp với mục tiêu dựng stack có thể tái tạo: **cấu hình cổng rõ ràng, network đúng phạm vi, volume bền vững, biến môi trường/secrets an toàn và healthcheck có ích**.
+For the `DEVOPS_DOCKER_COMPOSE` module, this ties directly to building reproducible stacks: **explicit port configs, properly scoped networks, persistent volumes, safe environment variables/secrets, and meaningful healthchecks**.
 
-## 13. Bài tập tự kiểm tra và thực hành
+## 13. Self-Check and Hands-on Exercises
 
-**Bài 1 — Khái niệm.** `expose: ["5000"]` có ngăn container cùng network thử kết nối cổng 6000 nếu ứng dụng cũng đang lắng nghe cổng 6000 không? Vì sao?
+**Exercise 1 — Concept.** Does `expose: ["5000"]` stop a container on the same network from attempting connections to port 6000 if the app is also listening on port 6000? Why?
 
-**Bài 2 — Có hay không host port?** Với `expose: ["80"]` và không có `ports`, phân biệt khả năng truy cập từ một container cùng network, từ host và từ máy bên ngoài host. Nêu vì sao kết luận về host cần xét Engine/network thực tế.
+**Exercise 2 — Host Port or Not?** With `expose: ["80"]` and no `ports`, compare reachability from a container on the same network, from the host, and from a machine outside the host. Explain why conclusions about the host require checking the actual Engine/network.
 
-**Bài 3 — Phân tích port mapping.** Service khai báo `ports: ["127.0.0.1:8088:80"]`. Khi container khác cùng network muốn gọi HTTP server, nó nên dùng cổng 80 hay 8088? Trình duyệt trên host dùng URL nào?
+**Exercise 3 — Analyze Port Mapping.** A service declares `ports: ["127.0.0.1:8088:80"]`. When another container on the same network calls the HTTP server, should it use port 80 or 8088? Which URL does a browser on the host use?
 
-**Bài 4 — Listener.** Server bind `127.0.0.1:8000` bên trong container, Compose khai báo `expose: ["8000"]`. Vì sao container khác cùng network có thể không truy cập được? Cần thay ở lớp nào?
+**Exercise 4 — Listener.** A server binds `127.0.0.1:8000` inside a container, and Compose declares `expose: ["8000"]`. Why might another container on the same network fail to connect? At which layer must the fix be made?
 
-**Bài 5 — Thực hành kết nối.** Dựng lab ở mục 7. Chạy phép thử HTTP `frontend-probe → web` và TCP `backend-probe → db`; kiểm chứng kết nối thành công dù cả web và DB không publish cổng host.
+**Exercise 5 — Connectivity Practice.** Stand up the lab in Section 7. Run the HTTP test `frontend-probe → web` and TCP test `backend-probe → db`; verify both succeed even though neither web nor DB publishes a host port.
 
-**Bài 6 — Xóa `expose`.** Bỏ riêng `expose` của `web`, tạo lại service rồi gọi `http://web:8000` từ frontend-probe. Kết quả có gì thay đổi? Rút ra ý nghĩa của `expose`.
+**Exercise 6 — Remove `expose`.** Remove only `expose` from `web`, recreate the service, and call `http://web:8000` from `frontend-probe`. What changes? State what `expose` actually means.
 
-**Bài 7 — Tách mạng.** Kiểm tra `frontend-probe` không phân giải `db` và `backend-probe` không phân giải `web`. Điều gì có thể thay đổi nếu nối cả hai probe vào cùng một network? Việc thêm `expose` có giải quyết được yêu cầu bảo mật không?
+**Exercise 7 — Network Segmentation.** Verify `frontend-probe` cannot resolve `db` and `backend-probe` cannot resolve `web`. What would change if both probes were attached to the same network? Would adding `expose` satisfy the security requirement?
 
-**Bài 8 — Internal network.** Với `backend: {internal: true}`, vì sao `backend-probe` vẫn có thể gọi `db:5432`? Vì sao `internal: true` không phải firewall rule theo cổng?
+**Exercise 8 — Internal Network.** With `backend: {internal: true}`, why can `backend-probe` still call `db:5432`? Why is `internal: true` not a per-port firewall rule?
 
-**Bài 9 — Audit Adminer.** Adminer gắn cả frontend và backend, publish cổng host trên loopback. Nêu ít nhất ba rủi ro hoặc điểm cần bảo vệ trước khi dùng mô hình đó ngoài môi trường demo.
+**Exercise 9 — Audit Adminer.** Adminer is attached to both `frontend` and `backend`, publishing a host port on loopback. List at least three risks or controls needed before using that pattern outside a demo environment.
 
-**Bài 10 — CI đồng thời.** Hai job dùng project name khác nhau nhưng đều publish `127.0.0.1:8088:8080` trên cùng Engine. Lỗi nào có thể xảy ra? Đề xuất cách kiểm thử nội bộ không cần publish Adminer.
+**Exercise 10 — Concurrent CI.** Two jobs use different project names yet both publish `127.0.0.1:8088:8080` on the same Engine. What error can happen? Propose how to run internal tests without publishing Adminer.
 
-**Bài 11 — Điều tra theo lớp.** `docker compose ps` báo service healthy và cổng `8000/tcp`, nhưng request từ laptop thất bại. Bạn sẽ kiểm tra `ports`, listener, host networking và Docker context theo thứ tự nào?
+**Exercise 11 — Layered Investigation.** `docker compose ps` shows a service is healthy with port `8000/tcp`, yet requests from a laptop fail. In what order will you inspect `ports`, listener, host networking, and Docker context?
 
-**Bài 12 — Thiết kế an toàn.** Một API cần truy cập PostgreSQL, còn web client chỉ gọi API. Hãy thiết kế network frontend/backend để web không trực tiếp kết nối database; nêu vai trò của `ports`, `secrets` và authentication.
+**Exercise 12 — Secure Design.** An API needs to reach PostgreSQL, while a web client only calls the API. Design `frontend`/`backend` networks so the web client cannot connect directly to the database; describe the roles of `ports`, `secrets`, and authentication.
 
-**Tiêu chí hoàn thành:** Bạn chỉ ra được `expose` không phải allowlist/firewall, dùng phép thử kết nối thực tế để chứng minh, phân biệt cổng host và container, tổ chức network phù hợp, và đánh giá được các lớp bảo vệ cần bổ sung cho service nhạy cảm.
+**Completion criteria:** you can demonstrate that `expose` is not an allowlist/firewall, prove it with live connectivity tests, distinguish host ports from container ports, organize networks properly, and assess additional protective layers needed for sensitive services.
 
-## Kết luận
+## Conclusion
 
-Trong Docker Compose, **`expose` là khai báo cổng dành cho mục đích mô tả và phối hợp cấu hình, không phải tường lửa**. Các container có thể kết nối tới cổng ứng dụng đang lắng nghe khi chúng có đường mạng phù hợp, ngay cả khi cổng không xuất hiện trong `expose`. `ports` chỉ định đường publish ra host và phải được đánh giá riêng; `networks` giúp giảm phạm vi kết nối; `internal: true` tăng mức cô lập mạng ngoài nhưng không chặn các peer cùng mạng. Để bảo vệ stack thật sự, hãy kết hợp **network segmentation, cấu hình listener, firewall phù hợp với Docker, authentication/authorization, secret management và kiểm thử truy cập thực tế**. Đây là nền tảng để xây dựng môi trường phát triển và kiểm thử tích hợp nhiều container vừa có thể tái tạo vừa dễ chẩn đoán khi xảy ra sự cố.
+In Docker Compose, **`expose` is a port declaration meant for documentation and tooling coordination, not a firewall**. Containers can connect to listening application ports whenever they have an appropriate network path, even if the port does not appear in `expose`. `ports` specifies host publishing and must be evaluated separately; `networks` helps narrow connectivity scope; `internal: true` adds external isolation without blocking peers on the same network. To truly protect a stack, combine **network segmentation, listener configuration, Docker-compatible firewalls, authentication/authorization, secret management, and real reachability tests**. This is the foundation for building multi-container development and integration-testing environments that are both reproducible and straightforward to diagnose when issues arise.

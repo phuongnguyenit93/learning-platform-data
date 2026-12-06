@@ -1,54 +1,54 @@
-# Ưu điểm, chi phí và giới hạn của REST
+# Strengths, Costs, and Limits of REST
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Tổng quan** của module **INTEGRATION_API_REST**, bài học này giúp bạn đánh giá REST như một lựa chọn kiến trúc có điều kiện áp dụng, lợi ích và chi phí cụ thể.
+In the **Overview** chapter of the **INTEGRATION_API_REST** module, this lesson helps you evaluate REST as an architectural choice with specific applicability conditions, benefits, and costs.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Giải thích vì sao giao diện hướng resource và việc dùng đúng HTTP có thể giúp các hệ thống tích hợp dễ hơn.
-- Nhận diện phần công việc vẫn phải tự thiết kế: hợp đồng dữ liệu, phân trang, cache, idempotency, bảo mật, xử lý lỗi và kiểm thử.
-- Phân tích chi phí về số request, độ trễ, lượng dữ liệu và vận hành.
-- Nhận ra những bài toán cần bổ sung cơ chế bất đồng bộ, giao tiếp thời gian thực hoặc một kiểu giao diện khác.
-- Đề xuất một phương án phù hợp với tình huống, thay vì chọn REST chỉ vì quen dùng controller trả JSON.
+- Explain why resource-oriented interfaces and proper use of HTTP can make system integration easier.
+- Identify the work that still must be designed manually: data contracts, pagination, caching, idempotency, security, error handling, and testing.
+- Analyze costs in terms of request count, latency, data volume, and operations.
+- Recognize problems requiring supplementary asynchronous mechanisms, real-time communication, or a different interface style.
+- Propose an approach suited to the situation, rather than picking REST simply out of habit with controllers returning JSON.
 
-Các ví dụ xoay quanh một hệ thống bán hàng và có thể triển khai bằng Java/Spring hoặc công nghệ tương đương. Các con số trong bài là giả định để phân tích, không phải kết quả benchmark.
+Examples revolve around a sales system and can be implemented in Java/Spring or equivalent technology. Numbers in the lesson are assumptions for analysis, not benchmark results.
 
-## 1. Cần đánh giá điều gì khi chọn REST?
+## 1. What must be evaluated when choosing REST?
 
-Một API tốt cần phục vụ nhu cầu của client và vẫn có thể phát triển, vận hành lâu dài. Câu hỏi không chỉ là “REST có dễ viết không?” mà còn là:
+A good API must serve client needs while remaining evolvable and operable over the long term. The question is not just "is REST easy to write?" but also:
 
-1. Client cần đọc hoặc thay đổi những resource nào?
-2. Mỗi màn hình hoặc tác vụ cần bao nhiêu lượt trao đổi?
-3. Dữ liệu được phép cũ trong bao lâu?
-4. Request có thể được gửi lại không, và gửi lại gây hậu quả gì?
-5. Có nhiều người cùng cập nhật một resource không?
-6. Luồng nghiệp vụ hoàn tất ngay hay kéo dài qua nhiều hệ thống?
-7. Ai sử dụng API, ai có quyền xem hoặc sửa từng phần dữ liệu?
-8. Client và server có thể nâng cấp độc lập đến mức nào?
+1. Which resources do clients need to read or modify?
+2. How many round trips does each screen or task require?
+3. How stale can data be permitted to become?
+4. Can requests be retried, and what consequences do retries cause?
+5. Do multiple actors update the same resource concurrently?
+6. Does the business flow complete immediately or span multiple systems?
+7. Who uses the API, and who is permitted to view or edit each piece of data?
+8. To what extent can client and server upgrade independently?
 
-REST cung cấp các ràng buộc kiến trúc, trong đó có stateless, cache và uniform interface. Khi triển khai trên HTTP, hệ thống có thể sử dụng phương thức, mã trạng thái, header và cơ chế trung gian của HTTP.
+REST provides architectural constraints, including stateless, cache, and uniform interface. When implemented over HTTP, systems can utilize HTTP methods, status codes, headers, and intermediary mechanisms.
 
-Những thành phần này tạo nền tảng thuận lợi. Chúng không tự giải quyết mọi quyết định về dữ liệu, nghiệp vụ hoặc hệ thống phân tán.
+These elements provide a solid foundation. They do not automatically resolve every data, business, or distributed-systems decision.
 
-| Đặc điểm | Lợi ích có thể đạt được | Điều kiện và chi phí đi kèm |
-|---|---|---|
-| Resource có định danh rõ | Client có điểm truy cập ổn định và dễ hiểu | Phải chọn ranh giới resource và hợp đồng phù hợp |
-| Giao diện HTTP thống nhất | Tái sử dụng ngữ nghĩa method, status và header | Phải dùng chúng nhất quán, tránh quy ước riêng gây mâu thuẫn |
-| Tương tác stateless | Dễ phân phối request giữa các instance hơn | Mỗi request cần đủ ngữ cảnh; dữ liệu và trạng thái dùng chung vẫn phải được quản lý |
-| Response có chính sách cache | Giảm tải, giảm độ trễ khi tái sử dụng được dữ liệu | Phải xác định freshness, quyền truy cập, biến thể response và cách cập nhật |
-| Trao đổi representation | Client ít phụ thuộc vào cấu trúc lưu trữ bên trong | Phải thiết kế DTO, schema và cách phát triển hợp đồng |
-| Khả năng đi qua nhiều lớp | Thuận lợi cho proxy, gateway và cân bằng tải | Tăng yêu cầu về cấu hình, quan sát và xử lý lỗi qua các lớp |
+| Characteristic | Potential benefit | Accompanying conditions and costs |
+| --- | --- | --- |
+| Clearly identified resources | Clients get stable, understandable access points | Must choose appropriate resource boundaries and contracts |
+| Uniform HTTP interface | Reuses method, status, and header semantics | Must apply them consistently, avoiding conflicting custom conventions |
+| Stateless interaction | Easier to distribute requests across instances | Each request needs sufficient context; shared data and state still must be managed |
+| Cacheable responses | Reduces load and latency when data can be reused | Must define freshness, access rights, response variants, and invalidation/update handling |
+| Representation exchange | Clients are less coupled to internal storage structures | Must design DTOs, schemas, and contract evolution |
+| Multi-layer traversal | Favorable for proxies, gateways, and load balancers | Increases configuration, observability, and cross-layer error-handling requirements |
 
-Không phải API nào gắn nhãn REST cũng đạt các lợi ích trong bảng. Ví dụ, một API luôn trả `200` cho cả lỗi hoặc dùng `GET` để ghi dữ liệu sẽ làm suy yếu khả năng tận dụng ngữ nghĩa HTTP.
+Not every API labeled REST achieves the benefits in this table. For example, an API that always returns `200` even for errors or uses `GET` to write data undermines the ability to leverage HTTP semantics.
 
-## 2. Ưu điểm: một giao diện dễ chia sẻ giữa nhiều loại client
+## 2. Strength: an interface easily shared across diverse clients
 
-### 2.1. Client không phải dùng cùng ngôn ngữ với server
+### 2.1. Clients do not have to use the same language as the server
 
-Một ứng dụng Java/Spring có thể cung cấp API cho trình duyệt, ứng dụng di động, tác vụ tích hợp hoặc một dịch vụ viết bằng ngôn ngữ khác.
+A Java/Spring application can expose an API to browsers, mobile apps, integration jobs, or a service written in another language.
 
-Ví dụ, đọc một đơn hàng:
+For example, reading an order:
 
 ~~~http
 GET /orders/42 HTTP/1.1
@@ -56,134 +56,134 @@ Host: api.example.com
 Accept: application/json
 ~~~
 
-Client cần hiểu hợp đồng HTTP và dữ liệu, không cần biết server dùng JPA, JDBC hay lưu dữ liệu bằng cách nào.
+The client needs to understand the HTTP and data contract, not whether the server uses JPA, JDBC, or how data is persisted.
 
-Sự tách biệt này hỗ trợ thay đổi nội bộ. Server có thể thay cách lưu trữ trong khi giữ nguyên hành vi đã cam kết với client.
+This decoupling supports internal change. The server can change storage mechanisms while preserving the behavior promised to clients.
 
-Chi phí tương ứng là hợp đồng công khai phải được xem như một sản phẩm cần duy trì. Một thay đổi nhỏ trong mã Java vẫn có thể là thay đổi phá vỡ client, chẳng hạn đổi tên trường JSON hoặc đổi ý nghĩa của một trạng thái đơn hàng.
+The corresponding cost is that the public contract must be treated as a maintainable product. A small change in Java code can still be a breaking change for clients, such as renaming a JSON field or changing the meaning of an order status.
 
-### 2.2. Ngữ nghĩa thống nhất giúp con người và công cụ hiểu hệ thống
+### 2.2. Uniform semantics help humans and tools understand the system
 
-Khi `GET` dùng để đọc và `404` thể hiện không tìm thấy resource theo hợp đồng, client có thể tái sử dụng những cách xử lý quen thuộc.
+When `GET` is used for reading and `404` expresses resource not found per contract, clients can reuse familiar handling patterns.
 
-Tương tự, header cache, mã lỗi, URI và thông tin truy vết giúp các công cụ kiểm thử, giám sát hoặc proxy xử lý request nhất quán hơn.
+Likewise, cache headers, error codes, URIs, and trace info help testing, monitoring, or proxy tools handle requests more consistently.
 
-Tuy nhiên, HTTP không quy định toàn bộ hợp đồng ứng dụng:
+However, HTTP does not prescribe the entire application contract:
 
-- Tên tham số phân trang và cấu trúc trang kết quả vẫn cần được xác định.
-- Định dạng lỗi và mã lỗi nghiệp vụ vẫn cần được thống nhất.
-- Ý nghĩa của `PENDING`, `CONFIRMED` hoặc `CANCELLED` thuộc nghiệp vụ.
-- Quyền của từng người gọi đối với từng resource vẫn phải được kiểm tra.
+- Pagination parameter names and page-result structures still need to be defined.
+- Error formats and business error codes still need agreement.
+- The meanings of `PENDING`, `CONFIRMED`, or `CANCELLED` belong to the business domain.
+- Each caller's permissions on each resource still must be checked.
 
-Dùng cùng HTTP không đồng nghĩa các API tự hiểu được dữ liệu của nhau.
+Using the same HTTP protocol does not mean APIs automatically understand each other's data.
 
-### 2.3. Có thể tận dụng các thành phần trung gian
+### 2.3. Ability to leverage intermediary components
 
-Một hệ thống có thể đặt gateway, reverse proxy hoặc cân bằng tải trước các instance xử lý API. Việc dùng giao diện HTTP đúng ngữ nghĩa tạo điều kiện cho các lớp này hoạt động mà client không phải biết mọi chi tiết phía sau.
+A system can place gateways, reverse proxies, or load balancers in front of API processing instances. Using an HTTP interface with proper semantics enables these layers to operate without clients knowing all backend details.
 
-Đổi lại, lỗi có thể phát sinh ở nhiều nơi: client, gateway, ứng dụng hoặc dịch vụ phụ thuộc. Cần có mã tương quan hoặc cơ chế truy vết phù hợp để theo dõi một yêu cầu qua các lớp.
+In return, errors can originate in many places: client, gateway, application, or dependent services. Correlation IDs or proper tracing mechanisms are needed to follow a request across layers.
 
-Gateway cũng không thay thế toàn bộ phân quyền nghiệp vụ. Sau khi xác thực người gọi, ứng dụng vẫn cần xác định người đó có được xem đơn hàng cụ thể hay không.
+A gateway also does not replace full business authorization. After authenticating the caller, the application still needs to determine whether that user is allowed to view a specific order.
 
-## 3. Ưu điểm có điều kiện: stateless hỗ trợ mở rộng
+## 3. Conditional strength: statelessness supports scaling
 
-Với tương tác stateless, mỗi request mang đủ thông tin cần thiết để server xử lý mà không phải nhớ một cuộc hội thoại ngầm với client từ request trước.
+With stateless interaction, each request carries enough information for the server to process it without having to remember an implicit client conversation from a prior request.
 
-Điều này giảm nhu cầu buộc một client luôn quay lại cùng một instance ứng dụng:
+This reduces the need to pin a client to the same application instance:
 
 ~~~text
 Client
    |
-Bộ cân bằng tải
+Load balancer
    |-------------------|
 Instance A          Instance B
    |-------------------|
-  Dữ liệu và hạ tầng dùng chung
+  Shared data and infrastructure
 ~~~
 
-Nếu A không sẵn sàng, một request khác có thể được định tuyến đến B, miễn là B có đủ khả năng truy cập dữ liệu và thực thi cùng hợp đồng.
+If A is unavailable, another request can route to B, provided B can access the shared data and enforce the same contract.
 
-Nhưng stateless không có nghĩa là:
+Yet stateless does not mean:
 
-- Không cần cơ sở dữ liệu.
-- Không cần quản lý đơn hàng, giỏ hàng hoặc bản nháp.
-- Không có giới hạn kết nối, CPU hoặc bộ nhớ.
-- Không có lỗi đồng thời.
-- Thêm instance ứng dụng sẽ tự tăng thông lượng theo cùng tỷ lệ.
+- No database is needed.
+- Orders, carts, or drafts do not need management.
+- Connection, CPU, or memory limits vanish.
+- Concurrency errors do not happen.
+- Adding application instances automatically increases throughput proportionally.
 
-Ví dụ, cả A và B cùng chờ một cơ sở dữ liệu đã quá tải thì thêm instance có thể chỉ làm tăng số kết nối và mức tranh chấp.
+For instance, if both A and B wait on an overloaded database, adding instances may only increase connection counts and contention.
 
-Việc kiểm tra token, quyền truy cập, giới hạn tần suất hoặc khóa idempotency cũng có thể cần dữ liệu dùng chung. Những dữ liệu đó không tự làm tương tác mất tính stateless; cần xét hệ thống có phụ thuộc vào trạng thái hội thoại riêng để diễn giải request hay không.
+Validating tokens, access permissions, rate limits, or idempotency keys may also require shared data. That data does not automatically make interactions lose statelessness; evaluate whether the system depends on private conversational state to interpret requests.
 
-Khi đánh giá khả năng mở rộng, cần tìm điểm nghẽn thực tế: truy vấn, kết nối, khóa, dịch vụ phụ thuộc, kích thước response hoặc chi phí xử lý, thay vì chỉ đếm số controller.
+When evaluating scalability, locate actual bottlenecks: queries, connections, locks, downstream dependencies, response sizes, or processing cost, rather than merely counting controllers.
 
-## 4. Chi phí: thiết kế và duy trì hợp đồng dữ liệu
+## 4. Cost: designing and maintaining data contracts
 
-### 4.1. Resource không phải bản sao của bảng dữ liệu
+### 4.1. A resource is not a copy of a database table
 
-Một màn hình chi tiết đơn hàng có thể cần:
+An order detail screen may need:
 
-- Mã và trạng thái đơn hàng.
-- Tổng tiền và đơn vị tiền tệ.
-- Tên hiển thị của khách hàng.
-- Tóm tắt giao hàng.
+- Order ID and status.
+- Total amount and currency.
+- Customer display name.
+- Shipping summary.
 
-Những thông tin này có thể đến từ nhiều bảng hoặc dịch vụ. API không bắt buộc chia response theo đúng ranh giới lưu trữ.
+This information may come from multiple tables or services. An API is not required to split responses strictly along storage boundaries.
 
-Nếu trả trực tiếp entity lưu trữ, hệ thống dễ gặp các vấn đề như lộ trường nội bộ, dữ liệu quá lớn, phụ thuộc quan hệ tải lười hoặc làm client phụ thuộc vào mô hình cơ sở dữ liệu.
+Returning persistence entities directly invites problems such as exposing internal fields, oversized payloads, lazy-loading relationship dependencies, or coupling clients to the database model.
 
-Thiết kế DTO và representation riêng giúp kiểm soát hợp đồng, nhưng tạo thêm công việc ánh xạ, kiểm tra quyền truy cập và kiểm thử.
+Designing dedicated DTOs and representations controls the contract, though it adds mapping, access-check, and testing work.
 
-### 4.2. Độc lập triển khai cần được bảo vệ bằng tương thích
+### 4.2. Independent deployment must be protected by compatibility
 
-Một hợp đồng cần nêu rõ:
+A contract must clearly state:
 
-- Trường nào bắt buộc, trường nào có thể vắng mặt hoặc nhận `null`.
-- Kiểu và phạm vi giá trị của từng trường.
-- Cách biểu diễn ngày giờ, tiền tệ và số lượng.
-- Cấu trúc lỗi và ý nghĩa mã lỗi.
-- Cách phân trang, lọc và sắp xếp.
-- Hành vi khi resource không tồn tại hoặc người gọi không có quyền.
-- Chính sách đối với các giá trị hoặc trường mới.
+- Which fields are required, and which can be absent or accept `null`.
+- Types and value ranges of each field.
+- How dates/times, currencies, and quantities are represented.
+- Error structures and error code meanings.
+- How pagination, filtering, and sorting work.
+- Behavior when a resource does not exist or the caller lacks permission.
+- Policy toward new values or fields.
 
-Không nên mặc định rằng thêm một trường hoặc một giá trị enum luôn an toàn. Client có bộ giải mã quá chặt, kiểm tra schema nghiêm ngặt hoặc xử lý enum không có nhánh dự phòng vẫn có thể bị ảnh hưởng.
+Do not assume adding a field or an enum value is always safe. Clients with strict decoders, tight schema validation, or enum handlers lacking fallback branches can still break.
 
-OpenAPI giúp mô tả và trao đổi hợp đồng, nhưng không tự bảo đảm mã triển khai đúng tài liệu hoặc client thật sự tương thích. Cần kết hợp quy trình thay đổi và kiểm thử thích hợp.
+OpenAPI helps describe and share contracts, but does not guarantee implementation matches documentation or clients stay truly compatible. Combine it with change processes and suitable testing.
 
-REST không bắt buộc một chiến lược versioning duy nhất. Đặt phiên bản trong URI, header hoặc media type đều có chi phí vận hành và tương thích riêng. Trước khi tạo phiên bản mới, cần xác định thay đổi nào thực sự phá vỡ hợp đồng và thời gian hỗ trợ client cũ.
+REST does not mandate a single versioning strategy. Placing versions in URIs, headers, or media types each carries distinct operational and compatibility costs. Before introducing a new version, determine which changes truly break the contract and how long old clients are supported.
 
-## 5. Giới hạn thực tế: số request, độ trễ và lượng dữ liệu
+## 5. Practical limits: request count, latency, and data volume
 
-### 5.1. Giao diện rõ ràng vẫn có thể tạo nhiều lượt trao đổi
+### 5.1. A clean interface can still generate many round trips
 
-Giả sử trang chi tiết đơn hàng cần ba dữ liệu:
+Suppose an order detail page needs three pieces of data:
 
-1. `GET /orders/42` trả thông tin đơn hàng và các ID liên quan.
-2. `GET /customers/15` trả tên hiển thị khách hàng.
-3. `GET /shipments/811` trả thông tin giao hàng.
+1. `GET /orders/42` returns order details and related IDs.
+2. `GET /customers/15` returns customer display name.
+3. `GET /shipments/811` returns shipping details.
 
-Sau request đầu, hai request còn lại có thể độc lập với nhau.
+After the first request, the remaining two requests can be independent of each other.
 
-Giả sử mỗi request có:
+Suppose each request has:
 
-- Thời gian khứ hồi mạng: 70 ms.
-- Thời gian xử lý tại server: 15 ms.
-- Bỏ qua thời gian kết nối ban đầu, truyền body, tranh chấp và các chi phí khác.
+- Network round-trip time: 70 ms.
+- Server processing time: 15 ms.
+- Ignoring initial connection setup, body transfer, contention, and other costs.
 
-Khi đó:
+Then:
 
-| Cách thực hiện | Ước lượng theo giả định |
+| Execution strategy | Estimate under assumptions |
 |---|---|
-| Gọi cả ba request tuần tự | `3 × (70 + 15) = 255 ms` |
-| Gọi request đầu, sau đó gọi hai request còn lại song song | `85 + max(85, 85) = 170 ms` |
+| Call all three requests sequentially | `3 × (70 + 15) = 255 ms` |
+| Call the first request, then call the other two in parallel | `85 + max(85, 85) = 170 ms` |
 
-Đây chỉ là mô hình tính chi phí, không phải cam kết hiệu năng. Nó cho thấy cần phân biệt **số request** và **số lượt trao đổi phụ thuộc nhau**.
+This is only a cost model, not a performance guarantee. It shows the need to distinguish **request count** from **dependent sequential round trips**.
 
-Cơ chế truyền nhiều request đồng thời không loại bỏ quan hệ phụ thuộc dữ liệu. Client vẫn phải biết ID khách hàng và giao hàng trước khi tạo được hai request sau.
+Sending multiple requests concurrently does not remove data dependencies. The client still must learn the customer ID and shipment ID before constructing the latter two requests.
 
-### 5.2. Có thể thiết kế representation theo nhu cầu sử dụng
+### 5.2. Representations can be designed around usage needs
 
-Một lựa chọn là cung cấp:
+One option is to provide:
 
 ~~~http
 GET /orders/42/summary HTTP/1.1
@@ -197,46 +197,46 @@ Accept: application/json
   "status": "CONFIRMED",
   "totalAmount": 250000,
   "currency": "VND",
-  "customerDisplayName": "Khách hàng A",
+  "customerDisplayName": "Customer A",
   "shipmentStatus": "IN_TRANSIT"
 }
 ~~~
 
-Một representation tổng hợp như vậy vẫn có thể được thiết kế theo hướng resource. REST không bắt buộc một bảng phải có một endpoint, hay một response chỉ được chứa dữ liệu từ một nguồn.
+Such a composite representation can still be designed around resources. REST does not require one table per endpoint, nor that a response contain data from only one source.
 
-Lợi ích là client có thể nhận dữ liệu cần dùng trong ít lượt trao đổi hơn. Chi phí chuyển sang server:
+The benefit is clients receive needed data in fewer round trips. Costs shift to the server:
 
-- Tổng hợp dữ liệu từ nhiều nguồn.
-- Xác định chính sách khi một nguồn không sẵn sàng.
-- Tránh tạo quá nhiều representation chỉ khác nhau rất ít.
-- Kiểm tra quyền đối với từng thông tin được ghép vào response.
-- Xác định mức độ nhất quán giữa các phần dữ liệu.
+- Aggregating data from multiple sources.
+- Defining policy when one source is unavailable.
+- Avoiding proliferating representations that differ only slightly.
+- Checking permissions for every piece of data merged into the response.
+- Defining consistency expectations across data parts.
 
-Đưa việc tổng hợp vào gateway hoặc một backend dành cho nhóm client cũng không làm biến mất các request nội bộ. Cần đo cả độ trễ đầu cuối và tải lên hệ thống phía sau.
+Moving aggregation into a gateway or a backend-for-frontend does not make internal requests disappear. Measure both end-to-end latency and load placed on downstream systems.
 
-### 5.3. Over-fetching và under-fetching là chi phí thiết kế thường gặp
+### 5.3. Over-fetching and under-fetching are common design trade-offs
 
-**Over-fetching** xảy ra khi response mang nhiều dữ liệu hơn client cần. Ví dụ, danh sách đơn hàng tải cả lịch sử xử lý chi tiết của từng đơn.
+**Over-fetching** occurs when a response carries more data than the client needs. For example, an orders list downloads detailed processing history for every order.
 
-**Under-fetching** xảy ra khi response thiếu dữ liệu cần thiết, buộc client gọi thêm nhiều request.
+**Under-fetching** occurs when a response lacks needed data, forcing the client to issue extra requests.
 
-Có thể giảm các chi phí này bằng cách:
+These costs can be reduced by:
 
-- Thiết kế response danh sách khác response chi tiết.
-- Phân trang với kích thước trang có giới hạn.
-- Cho chọn trường hoặc mở rộng dữ liệu liên quan theo một hợp đồng được kiểm soát.
-- Cung cấp representation tổng hợp cho một nhu cầu phổ biến.
-- Dùng thao tác theo lô khi bài toán thực sự cần và đã xác định rõ lỗi từng phần.
+- Designing list responses differently from detail responses.
+- Paginating with bounded page sizes.
+- Allowing controlled field selection or related-data expansion under contract.
+- Providing composite representations for common use cases.
+- Using batch operations when the problem truly requires them and partial errors are clearly defined.
 
-Mỗi cách bổ sung thêm độ phức tạp. Chẳng hạn, cho phép tùy chọn trường tự do làm tăng số biến thể response, ảnh hưởng cache, truy vấn và kiểm thử quyền truy cập.
+Each technique adds complexity. For example, free-form field selection increases response variants, affecting caching, queries, and authorization testing.
 
-Phân trang cũng không tự bảo đảm một ảnh chụp nhất quán của tập dữ liệu đang thay đổi. Nếu sản phẩm được thêm hoặc xóa giữa hai lần lấy trang, cách sắp xếp và cơ chế phân trang cần được thiết kế để xử lý khả năng trùng hoặc thiếu kết quả.
+Pagination also does not automatically guarantee a consistent snapshot of changing data. If products are added or deleted between page fetches, sort order and pagination mechanics must handle potential duplicates or skipped items.
 
-## 6. Cache: lợi ích lớn đi kèm bài toán freshness và quyền truy cập
+## 6. Caching: big benefits paired with freshness and authorization problems
 
-Một response được tái sử dụng hợp lệ có thể giúp giảm request tới ứng dụng, giảm truy vấn và rút ngắn thời gian phản hồi.
+A validly reused response can reduce application requests, cut queries, and shorten response times.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -250,13 +250,13 @@ ETag: "order-42-v7"
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `private` không cho cache dùng chung lưu response; cache riêng có thể lưu theo các điều kiện áp dụng.
-- `max-age=30` xác định khoảng freshness 30 giây theo chính sách này.
-- `ETag` là validator của representation, có thể được dùng để kiểm tra lại thay vì truyền lại toàn bộ body.
+- `private` prevents shared caches from storing the response; private caches may store it under applicable conditions.
+- `max-age=30` sets a 30-second freshness window under this policy.
+- `ETag` is the representation validator, usable to revalidate instead of retransmitting the full body.
 
-Khi cần kiểm tra lại:
+When revalidating:
 
 ~~~http
 GET /orders/42 HTTP/1.1
@@ -264,43 +264,43 @@ Host: api.example.com
 If-None-Match: "order-42-v7"
 ~~~
 
-Nếu representation vẫn phù hợp với validator, server có thể trả `304 Not Modified` không kèm body, để cache sử dụng representation đã lưu theo các quy tắc HTTP.
+If the representation still matches the validator, the server can return `304 Not Modified` without a body, allowing the cache to reuse the stored representation under HTTP rules.
 
-Cơ chế kiểm tra lại có thể giảm lượng dữ liệu truyền, nhưng vẫn có chi phí mạng và kiểm tra tại server. Nếu server phải chạy một truy vấn đắt tiền mới tính được validator thì lợi ích giảm tải cần được đánh giá thực tế.
+Revalidation reduces transferred bytes, though it still incurs network round trips and server validation checks. If the server must run an expensive query just to compute the validator, actual load savings must be evaluated carefully.
 
-Các câu hỏi phải trả lời khi thiết kế cache:
+Questions to answer when designing caching:
 
-1. Dữ liệu được phép cũ trong bao lâu?
-2. Response có phụ thuộc vào danh tính hoặc quyền của người gọi không?
-3. Response có thay đổi theo ngôn ngữ, media type hoặc các header khác không?
-4. Khi dữ liệu cập nhật, các bản sao liên quan được xử lý thế nào?
-5. Sau khi ghi, người dùng có cần nhìn thấy ngay trạng thái mới không?
+1. How stale is data permitted to be?
+2. Does the response depend on caller identity or permissions?
+3. Does the response vary by language, media type, or other headers?
+4. When data updates, how are related cached copies handled?
+5. After a write, must users immediately see the new state?
 
-Nếu response thay đổi theo một header như `Accept-Language`, chính sách cache cần phân biệt biến thể đó, chẳng hạn bằng `Vary` thích hợp. Với dữ liệu cá nhân, chỉ dựa vào URL để chia sẻ cache có thể dẫn đến lộ thông tin.
+If a response varies by a header like `Accept-Language`, cache policy must distinguish variants, e.g., via an appropriate `Vary` header. For personal data, keying a shared cache solely on URL can leak information.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- `no-cache`: response có thể được lưu, nhưng phải được xác thực lại thành công trước khi tái sử dụng theo quy tắc áp dụng.
-- `no-store`: chỉ thị không lưu request/response tương ứng trong cache theo phạm vi của chỉ thị.
+- `no-cache`: the response may be stored, but must be successfully revalidated before reuse per applicable rules.
+- `no-store`: directive prohibiting storing the corresponding request/response in caches within the directive's scope.
 
-Không phải endpoint nào cũng phù hợp để cache, và REST không yêu cầu mọi response đều phải được lưu. Chính sách đúng có thể là không cho lưu đối với một loại dữ liệu cụ thể.
+Not every endpoint suits caching, and REST does not demand every response be cached. The right policy may be disallowing storage for specific data.
 
-## 7. Retry và cập nhật đồng thời: HTTP cung cấp công cụ, ứng dụng vẫn phải triển khai
+## 7. Retries and concurrent updates: HTTP provides tools, applications must implement them
 
-### 7.1. Idempotency không tự xuất hiện khi dùng REST
+### 7.1. Idempotency does not appear automatically when using REST
 
-Xét tình huống tạo đơn hàng:
+Consider order creation:
 
 ~~~text
-1. Client gửi POST /orders.
-2. Server lưu đơn hàng thành công.
-3. Kết nối bị đứt trước khi client nhận response.
-4. Client không biết kết quả và gửi lại request.
+1. Client sends POST /orders.
+2. Server saves the order successfully.
+3. Connection drops before the client receives the response.
+4. Client does not know the outcome and resends the request.
 ~~~
 
-Nếu server xử lý lần gửi lại như một yêu cầu mới, có thể tạo hai đơn hàng. Timeout ở client chỉ cho biết client chưa nhận được kết quả trong thời gian chờ, không chứng minh server chưa thực hiện thao tác.
+If the server processes the retry as a new request, two orders may be created. A client timeout only shows the client did not receive an outcome within the wait window; it does not prove the server did not execute the operation.
 
-Một API có thể định nghĩa cơ chế khóa idempotency:
+An API can define an idempotency key mechanism:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -313,26 +313,26 @@ Idempotency-Key: checkout-attempt-7d4f
 }
 ~~~
 
-Header ở đây là một phần hợp đồng mà API cần định nghĩa và triển khai; chỉ gửi header không tạo ra khả năng chống lặp.
+The header here is part of a contract the API must define and implement; sending the header alone does not create duplicate prevention.
 
-Server còn phải xác định:
+The server must also specify:
 
-- Khóa có hiệu lực trong phạm vi người gọi và thao tác nào.
-- Khóa tồn tại trong bao lâu.
-- Hai request đồng thời dùng cùng khóa được xử lý ra sao.
-- Cùng khóa nhưng payload khác nhau sẽ bị từ chối thế nào.
-- Kết quả hoặc lỗi nào được lưu để trả lại cho lần gửi sau.
-- Việc ghi nhận khóa và thực hiện tác động nghiệp vụ có đủ tính nguyên tử trong phạm vi cần thiết không.
+- Which caller and operation scope the key applies to.
+- How long the key persists.
+- How two concurrent requests using the same key are handled.
+- How the same key with a different payload is rejected.
+- Which result or error is stored for replay on subsequent retries.
+- Whether recording the key and executing business effects are sufficiently atomic within the needed scope.
 
-Nếu thao tác còn gọi một hệ thống thanh toán bên ngoài, khóa tại API tạo đơn chưa tự bảo đảm phía thanh toán không thực hiện hai lần. Cần thiết kế xuyên suốt các ranh giới có tác động nghiệp vụ.
+If the operation also calls an external payment system, a key at the order-creation API does not automatically prevent the payment side from charging twice. Design must span all boundaries with business side effects.
 
-Các phương thức có ngữ nghĩa idempotent như `PUT` và `DELETE` hỗ trợ việc suy luận khi retry, nhưng ứng dụng phải thực thi đúng ngữ nghĩa đó và client vẫn cần chính sách timeout, retry và giới hạn phù hợp.
+Methods with idempotent semantics like `PUT` and `DELETE` help reason about retries, yet the application must properly enforce those semantics and clients still need appropriate timeout, retry, and limit policies.
 
-### 7.2. REST không tự tránh mất cập nhật
+### 7.2. REST does not automatically prevent lost updates
 
-Hai nhân viên có thể cùng đọc phiên bản 7 của một đơn hàng. Người thứ nhất cập nhật trước; người thứ hai gửi dữ liệu cũ sau và vô tình ghi đè thay đổi mới.
+Two staff members may both read version 7 of an order. The first updates first; the second submits stale data afterward and accidentally overwrites the newer change.
 
-Một cách kiểm soát là cập nhật có điều kiện:
+One control mechanism is conditional updates:
 
 ~~~http
 PUT /orders/42 HTTP/1.1
@@ -342,25 +342,25 @@ If-Match: "order-42-v7"
 
 {
   "status": "CONFIRMED",
-  "deliveryNote": "Giao trong giờ hành chính"
+  "deliveryNote": "Deliver during business hours"
 }
 ~~~
 
-Ví dụ này giả định body đáp ứng hợp đồng thay thế representation của endpoint `PUT`; một API chỉ sửa một phần dữ liệu có thể cần hợp đồng `PATCH` phù hợp.
+This example assumes the body matches a representation-replacement contract of a `PUT` endpoint; an API editing only partial data may need a suitable `PATCH` contract.
 
-Nếu representation hiện tại không còn khớp validator, server có thể trả `412 Precondition Failed`.
+If the current representation no longer matches the validator, the server can return `412 Precondition Failed`.
 
-Để ngăn mất cập nhật, bước kiểm tra phiên bản và bước ghi phải được bảo vệ trước cạnh tranh đồng thời, chẳng hạn bằng optimistic locking hoặc cơ chế nguyên tử phù hợp trong tầng lưu trữ. Kiểm tra trước rồi ghi không có bảo vệ vẫn có cửa sổ xảy ra xung đột.
+To prevent lost updates, the version check and write step must be protected against concurrent races, such as via optimistic locking or appropriate atomic storage operations. Checking first and writing unprotected later still leaves a race window.
 
-Đây là chi phí triển khai cần thiết; bản thân URI hướng resource không giải quyết được vấn đề.
+This is necessary implementation work; resource-oriented URIs alone do not solve the problem.
 
-## 8. Giới hạn: các luồng kéo dài và giao tiếp thời gian thực
+## 8. Limits: long-running flows and real-time communication
 
-### 8.1. Công việc dài không nhất thiết phải giữ một request mở
+### 8.1. Long-running work does not have to hold a request open
 
-Xuất một báo cáo lớn có thể mất nhiều phút. Giữ kết nối chờ toàn bộ công việc có thể gây timeout và chiếm tài nguyên.
+Exporting a large report can take many minutes. Holding a connection open for the entire job risks timeouts and ties up resources.
 
-Có thể biểu diễn công việc thành resource:
+The job can be represented as a resource:
 
 ~~~http
 POST /export-jobs HTTP/1.1
@@ -385,57 +385,57 @@ Content-Type: application/json
 }
 ~~~
 
-Trong hợp đồng minh họa này, `Location` chỉ đến resource theo dõi công việc. Client có thể đọc resource đó để biết trạng thái.
+In this illustrative contract, `Location` points to the job-tracking resource. The client can read that resource to check status.
 
-`202 Accepted` cho biết yêu cầu đã được chấp nhận xử lý, không khẳng định công việc cuối cùng sẽ thành công. API phải định nghĩa thêm các trạng thái, cách báo lỗi, thời hạn giữ kết quả và khả năng hủy nếu có.
+`202 Accepted` indicates the request was accepted for processing, not asserting the job will ultimately succeed. The API must further define statuses, error reporting, result retention windows, and cancellation if supported.
 
-Chi phí mới là quản lý hàng đợi, worker, lưu trạng thái và cơ chế kiểm tra kết quả. Nếu rất nhiều client polling với tần suất cao, phần kiểm tra trạng thái có thể trở thành tải đáng kể.
+New costs include managing queues, workers, status persistence, and result polling. If many clients poll at high frequency, status checks can become significant load.
 
-Có thể bổ sung callback hoặc cơ chế sự kiện khi phù hợp, nhưng cần giải quyết giao nhận lặp, xác thực bên gửi, retry và thứ tự xử lý.
+Callbacks or event mechanisms can be added when appropriate, though they require solving duplicate delivery, sender authentication, retries, and ordering.
 
-### 8.2. Tương tác liên tục có nhu cầu khác với đọc resource theo request
+### 8.2. Continuous interaction has different needs from request-based resource reads
 
-Một màn hình xem đơn hàng thỉnh thoảng thường phù hợp với request/response. Một ứng dụng cần nhận cập nhật liên tục hoặc trao đổi hai chiều với độ trễ thấp có thêm nhu cầu về vòng đời kết nối và luồng dữ liệu.
+A screen viewing an order occasionally fits request/response well. An application needing continuous updates or low-latency bidirectional exchange adds requirements around connection lifecycles and data streams.
 
-HTTP và các công nghệ liên quan có thể phục vụ streaming; không nên kết luận rằng một hệ thống dùng REST không thể có cập nhật trực tiếp.
+HTTP and related technologies can support streaming; do not conclude that a system using REST cannot have live updates.
 
-Tuy vậy, chỉ có một bộ endpoint đọc/ghi resource thông thường chưa giải quyết đầy đủ:
+However, a standard set of resource read/write endpoints alone does not fully solve:
 
-- Phát thông tin mới tới client khi trạng thái thay đổi.
-- Duy trì hoặc khôi phục kết nối.
-- Tiếp tục từ vị trí đã nhận.
-- Điều tiết tốc độ gửi và xử lý dữ liệu.
-- Phân phối sự kiện tới nhiều client.
+- Pushing new information to clients when state changes.
+- Maintaining or recovering connections.
+- Resuming from the last received position.
+- Throttling send and processing rates (backpressure).
+- Fanning out events to many clients.
 
-Tùy hướng trao đổi, có thể cân nhắc SSE, WebSocket hoặc một cơ chế thông điệp bổ sung. Hệ thống vẫn có thể dùng REST cho việc quản lý resource và dùng cơ chế khác cho việc phân phối cập nhật.
+Depending on communication direction, consider SSE, WebSockets, or a supplementary messaging mechanism. The system can still use REST for resource management and another mechanism for distributing updates.
 
-## 9. Giới hạn: nhất quán dữ liệu và giao dịch phân tán
+## 9. Limits: data consistency and distributed transactions
 
-Một luồng đặt hàng có thể liên quan đến:
+An ordering flow may involve:
 
 ~~~text
-Tạo đơn → giữ hàng → thanh toán → giao hàng
+Create order → reserve stock → payment → delivery
 ~~~
 
-Các bước có thể do nhiều dịch vụ và cơ sở dữ liệu quản lý. Việc mọi dịch vụ đều có REST API không làm toàn bộ chuỗi trở thành một giao dịch nguyên tử.
+Steps may be managed by multiple services and databases. Every service having a REST API does not turn the entire chain into an atomic transaction.
 
-Ví dụ, thanh toán thành công nhưng cập nhật đơn hàng thất bại. Cần quyết định:
+For instance, payment succeeds but updating the order fails. Decisions are required:
 
-- Hệ thống sẽ thử lại bước nào?
-- Người dùng nhìn thấy trạng thái gì trong lúc chưa đồng bộ?
-- Khi nào cần hoàn tiền hoặc giải phóng hàng?
-- Cách nhận biết và xử lý sự kiện gửi lặp là gì?
-- Làm sao đối soát khi trạng thái giữa các hệ thống khác nhau?
+- Which steps will the system retry?
+- What status does the user see while out of sync?
+- When must refunds or inventory releases occur?
+- How are duplicate events detected and handled?
+- How is reconciliation performed when states diverge across systems?
 
-Đây là bài toán giao dịch phân tán và quy trình nghiệp vụ. Có thể cần cơ chế bù trừ, thông điệp bền vững, đối soát hoặc các mẫu phối hợp khác tùy yêu cầu.
+This is a distributed transaction and business-process problem. Compensation mechanisms, durable messaging, reconciliation, or other coordination patterns may be needed depending on requirements.
 
-Không nên gọi eventual consistency là thuộc tính bắt buộc của REST. Một API REST vẫn có thể thực hiện giao dịch nhất quán mạnh trong phạm vi một kho dữ liệu. Giới hạn xuất hiện khi yêu cầu nhất quán vượt qua những ranh giới mà hệ thống có thể bảo đảm.
+Do not label eventual consistency as a mandatory property of REST. A REST API can still execute strongly consistent transactions within a single data store. Limits appear when consistency demands cross boundaries the system cannot enforce atomically.
 
-## 10. Chi phí bảo mật, kiểm thử và vận hành
+## 10. Security, testing, and operational costs
 
-REST không tự cung cấp chính sách xác thực hay phân quyền. HTTPS bảo vệ dữ liệu trên đường truyền theo cơ chế của nó, nhưng không thay thế kiểm tra quyền trong ứng dụng.
+REST does not automatically supply authentication or authorization policies. HTTPS protects data in transit via its mechanisms, yet does not replace application-level permission checks.
 
-Ví dụ, một người dùng đăng nhập hợp lệ gọi:
+For example, a validly logged-in user calls:
 
 ~~~http
 GET /orders/43 HTTP/1.1
@@ -443,29 +443,29 @@ Host: api.example.com
 Authorization: Bearer <token>
 ~~~
 
-Server vẫn phải kiểm tra người đó có quyền đọc đơn hàng 43 hay không. Không thể chỉ kiểm tra token hợp lệ rồi trả mọi đơn hàng có ID được gửi vào.
+The server must still verify whether that user has permission to read order 43. You cannot simply check that the token is valid and return any order whose ID is passed in.
 
-Ngoài chức năng chính, một API thực tế cần ngân sách cho:
+Beyond core functionality, a real API needs budget for:
 
-| Hạng mục | Công việc tiêu biểu |
-|---|---|
-| Xác thực và phân quyền | Kiểm tra danh tính, quyền trên resource và quyền trên trường dữ liệu |
-| Kiểm soát dữ liệu vào | Giới hạn kích thước body, kích thước trang, kiểu và miền giá trị |
-| Xử lý lỗi | Mã HTTP phù hợp, mã lỗi ổn định, tránh lộ stack trace và thông tin nội bộ |
-| Kiểm thử hợp đồng | Kiểm tra method, URI, status, header, schema và tính tương thích |
-| Kiểm thử hành vi | Kiểm tra quyền, retry, xung đột cập nhật và lỗi từng phần |
-| Quan sát hệ thống | Độ trễ theo phân vị, tỷ lệ lỗi, lưu lượng, truy vết và mức sử dụng tài nguyên |
-| Quản lý vòng đời | Tài liệu, thay đổi hợp đồng, ngừng hỗ trợ và hỗ trợ client chuyển đổi |
+| Area | Typical work |
+| --- | --- |
+| Authentication & authorization | Identity verification, resource permissions, and field-level permissions |
+| Input controls | Body size limits, page size limits, type and domain validation |
+| Error handling | Proper HTTP codes, stable error codes, avoiding stack trace and internal leaks |
+| Contract testing | Verifying methods, URIs, statuses, headers, schemas, and compatibility |
+| Behavioral testing | Verifying permissions, retries, update conflicts, and partial failures |
+| Observability | Percentile latencies, error rates, throughput, tracing, and resource usage |
+| Lifecycle management | Documentation, contract changes, deprecation, and client migration support |
 
-Khi ghi log, không nên ghi nguyên token hoặc toàn bộ dữ liệu cá nhân chỉ để thuận tiện gỡ lỗi. Khả năng quan sát cần được thiết kế cùng việc bảo vệ thông tin.
+When logging, do not log raw tokens or full personal data merely for debugging convenience. Observability must be designed alongside data protection.
 
-Các chi phí này không chỉ tồn tại ở REST. Chuyển sang một kiểu API khác thường chuyển hình thức triển khai chứ không xóa nhu cầu bảo mật, tương thích hay vận hành.
+These costs do not exist solely in REST. Switching to another API style usually shifts implementation details rather than eliminating security, compatibility, or operational needs.
 
-## 11. Áp dụng với Java/Spring: đừng lấy số dòng controller làm thước đo
+## 11. Applying with Java/Spring: do not measure by controller line count
 
-Trong Java/Spring, ánh xạ `@GetMapping` hoặc trả JSON thường khá ngắn. Phần quyết định chất lượng nằm ở hợp đồng, tầng nghiệp vụ và cách truy cập dữ liệu.
+In Java/Spring, `@GetMapping` or returning JSON is often quite short. Quality is decided in the contract, business layer, and data access design.
 
-Ví dụ representation tổng hợp có thể được khai báo:
+An example composite representation can be declared as:
 
 ~~~java
 public record OrderSummary(
@@ -479,61 +479,61 @@ public record OrderSummary(
 }
 ~~~
 
-Đây là DTO minh họa với Java có hỗ trợ `record`. Trong hợp đồng của ví dụ, `totalAmount` là số tiền nguyên theo đơn vị VND, còn `currency` là `"VND"`; không nên mặc định cùng một cách biểu diễn phù hợp với mọi loại tiền và phép tính.
+This is an illustrative DTO in Java supporting `record`. Under the example contract, `totalAmount` is an integer amount in VND and `currency` is `"VND"`; do not assume the same representation fits all currencies and calculations.
 
-Đằng sau DTO này, nhóm phát triển vẫn cần quyết định:
+Behind this DTO, the development team still needs to decide:
 
-- Truy vấn có lấy đủ dữ liệu mà không gây N+1 hay không.
-- Tên khách hàng có được phép lộ cho người gọi không.
-- Nếu thông tin giao hàng tạm thời không lấy được, trả lỗi hay một trạng thái thiếu dữ liệu được định nghĩa rõ.
-- Có thể cache toàn bộ summary không và trong bao lâu.
-- Thay đổi DTO có ảnh hưởng client cũ không.
+- Whether queries fetch all required data without causing N+1 queries.
+- Whether the customer's name may be exposed to the caller.
+- If shipping info is temporarily unavailable, whether to return an error or a clearly defined missing-data state.
+- Whether the whole summary can be cached and for how long.
+- Whether changing the DTO affects legacy clients.
 
-Có hai dạng N+1 cần phân biệt:
+Two forms of N+1 must be distinguished:
 
-1. Client gọi một request lấy danh sách rồi gọi thêm từng resource để bổ sung dữ liệu.
-2. Server xử lý một request nhưng chạy thêm một truy vấn cho mỗi phần tử vì cách tải quan hệ dữ liệu.
+1. The client makes one request for a list and then calls each resource individually for extra data.
+2. The server handles one request yet runs an extra query per element due to relationship-loading behavior.
 
-Giảm số request của client không bảo đảm đã giảm số truy vấn tại server. Khi tối ưu, cần đo cả hai phía và giữ nguyên kiểm tra quyền.
+Reducing client requests does not guarantee reducing server queries. When optimizing, measure both sides and preserve authorization checks.
 
-Một bài thực hành nhỏ có thể so sánh cách lấy dữ liệu tách rời với endpoint summary, đo số request, số truy vấn, kích thước response và độ trễ khi một nguồn bị chậm. Kết quả đo mới là cơ sở để chọn cách triển khai cho tình huống đó.
+A small exercise can compare separate data fetches against a summary endpoint, measuring request counts, query counts, response sizes, and latency when one source slows down. Measurements provide the real basis for choosing an implementation for that scenario.
 
-## 12. Chọn cách giao tiếp theo nhu cầu
+## 12. Choosing communication styles by need
 
-| Tình huống | Vai trò phù hợp của REST trên HTTP | Điều cần cân nhắc thêm |
-|---|---|---|
-| API quản lý sản phẩm, đơn hàng cho nhiều client | Resource và hợp đồng ổn định thường là điểm bắt đầu phù hợp | Phân trang, quyền, tương thích và lỗi |
-| Dữ liệu danh mục đọc nhiều, chấp nhận cũ trong một khoảng | Có thể tận dụng cache và validator | Freshness, cập nhật và phân biệt biến thể |
-| Màn hình cần nhiều dữ liệu liên quan | Có thể dùng representation tổng hợp hoặc mở rộng có kiểm soát | Số lượt trao đổi, tải truy vấn và độ phức tạp hợp đồng |
-| Công việc xuất báo cáo kéo dài | REST quản lý resource công việc và kết quả | Worker, lưu trạng thái, polling hoặc thông báo |
-| Cập nhật trực tiếp liên tục | REST quản lý dữ liệu nền, có thể kết hợp kênh cập nhật | Vòng đời kết nối, tiếp tục luồng và điều tiết tốc độ |
-| Client cần lựa chọn linh hoạt nhiều dạng dữ liệu liên quan | Cần đánh giá chi phí của các endpoint và tùy chọn biểu diễn | Có thể so sánh với GraphQL, đồng thời xét phân quyền và giới hạn độ phức tạp truy vấn |
-| Giao tiếp nội bộ có yêu cầu đặc thù về lời gọi, kiểu dữ liệu hoặc streaming | Có thể dùng REST nếu đáp ứng yêu cầu đo được | Có thể so sánh với gRPC hoặc cơ chế thông điệp; tính cả công cụ và vận hành |
+| Situation | Appropriate role for REST over HTTP | Additional considerations |
+| --- | --- | --- |
+| Product and order management API for diverse clients | Stable resources and contracts are usually a good starting point | Pagination, permissions, compatibility, and errors |
+| Read-heavy catalog data tolerating bounded staleness | Can leverage caching and validators | Freshness, updates, and variant separation |
+| Screen needing multiple related pieces of data | Can use composite representations or controlled expansion | Round trips, query load, and contract complexity |
+| Long-running report export job | REST manages job and result resources | Workers, status persistence, polling, or notifications |
+| Continuous live updates | REST manages underlying data, optionally paired with an update channel | Connection lifecycle, stream resumption, and rate throttling |
+| Clients needing flexible selection over varied related shapes | Weigh costs of dedicated endpoints and representation options | Can compare with GraphQL, while evaluating authorization and query complexity limits |
+| Internal communication with specialized calls, types, or streaming | Can use REST if it meets measurable targets | Can compare with gRPC or messaging; include tooling and operational costs |
 
-Bảng này không thiết lập một công nghệ thắng trong mọi tình huống. Một hệ thống có thể phối hợp nhiều kiểu giao tiếp, miễn là ranh giới, trách nhiệm và hợp đồng đủ rõ.
+This table does not crown a single technology winner for every situation. A system can combine multiple communication styles as long as boundaries, responsibilities, and contracts are clear.
 
-## 13. Tự kiểm tra
+## 13. Self-check
 
-### Câu hỏi
+### Questions
 
-1. API stateless có ba instance ứng dụng nhưng vẫn chậm khi tải tăng. Có thể kết luận REST không mở rộng được không?
-2. Một trang cần ba request. Có luôn được phép tính độ trễ bằng ba lần độ trễ một request không?
-3. Client timeout sau khi gửi `POST /orders`. Vì sao gửi lại ngay có thể tạo đơn trùng?
-4. `Cache-Control: no-cache` có đồng nghĩa với việc cấm lưu response không?
-5. Hai client cùng cập nhật một đơn hàng. Chỉ dùng `PUT` có đủ để tránh mất cập nhật không?
-6. Một response summary đã ghép dữ liệu từ ba dịch vụ. Có thể khẳng định dữ liệu luôn được đọc tại cùng một thời điểm không?
-7. API trả `202 Accepted` cho một tác vụ xuất báo cáo. Điều đó có bảo đảm báo cáo sẽ được tạo thành công không?
-8. Cung cấp endpoint trả JSON và file OpenAPI có làm mất nhu cầu kiểm thử tương thích và phân quyền không?
+1. A stateless API has three application instances yet still slows down as load rises. Can we conclude REST cannot scale?
+2. A page requires three requests. Is it always valid to calculate latency as three times a single request's latency?
+3. A client times out after sending `POST /orders`. Why can immediately resending create a duplicate order?
+4. Does `Cache-Control: no-cache` mean forbidding storing the response?
+5. Two clients update the same order concurrently. Is using `PUT` alone enough to prevent lost updates?
+6. A summary response merges data from three services. Can we guarantee the data was always read at the exact same point in time?
+7. An API returns `202 Accepted` for a report export job. Does that guarantee the report will be created successfully?
+8. Does providing JSON-returning endpoints and an OpenAPI file eliminate the need for compatibility and authorization tests?
 
-### Gợi ý trả lời
+### Suggested answers
 
-1. Chưa. Cần đo điểm nghẽn như cơ sở dữ liệu, số kết nối, truy vấn hoặc dịch vụ phụ thuộc. Stateless hỗ trợ phân phối request nhưng không xóa các giới hạn dùng chung.
-2. Không. Cần xem request nào phụ thuộc dữ liệu của request trước và request nào có thể thực hiện đồng thời.
-3. Server có thể đã tạo đơn nhưng response bị mất. Cần cơ chế idempotency với phạm vi và cách xử lý đồng thời được thiết kế rõ.
-4. Không. `no-cache` yêu cầu xác thực lại trước khi tái sử dụng theo quy tắc áp dụng; `no-store` mới là chỉ thị không lưu trong cache.
-5. Không. Idempotency khác với kiểm soát cạnh tranh. Cần cơ chế như điều kiện phiên bản và kiểm tra/ghi nguyên tử.
-6. Không. Tổng hợp một response không tự tạo snapshot nhất quán xuyên nhiều nguồn dữ liệu.
-7. Không. Nó báo đã chấp nhận xử lý; kết quả cuối cùng phải được theo dõi và có thể thất bại.
-8. Không. Tài liệu và định dạng dữ liệu không chứng minh triển khai đúng hợp đồng, đúng quyền hoặc không phá vỡ client.
+1. Not yet. Measure bottlenecks such as database, connections, queries, or dependent services. Statelessness aids request distribution but does not erase shared limits.
+2. No. Examine which requests depend on data from a prior request and which can run concurrently.
+3. The server may have already created the order while the response was lost. An idempotency mechanism with well-defined scope and concurrency handling is required.
+4. No. `no-cache` requires revalidation before reuse per applicable rules; `no-store` is the directive forbidding cache storage.
+5. No. Idempotency differs from concurrency control. Mechanisms like version preconditions and atomic check-and-write are needed.
+6. No. Aggregating into one response does not automatically create a consistent snapshot across multiple data sources.
+7. No. It reports acceptance for processing; the final outcome must be tracked and can fail.
+8. No. Documentation and data format do not prove the implementation follows the contract, enforces permissions, or avoids breaking clients.
 
-Khi bảo vệ một quyết định dùng REST, hãy nêu lợi ích mong đợi, điều kiện để đạt lợi ích đó và chi phí phải chấp nhận. Ví dụ: “Dùng resource đơn hàng với hợp đồng HTTP ổn định để nhiều client tích hợp; thêm summary để giảm lượt trao đổi của màn hình; thiết kế idempotency cho tạo đơn và phiên bản cho cập nhật; tách công việc dài sang resource tác vụ.” Một quyết định cụ thể như vậy có thể được triển khai, kiểm thử và đánh giá bằng số liệu.
+When defending a decision to use REST, state the expected benefits, conditions required to achieve them, and costs to accept. For example: "Use order resources with a stable HTTP contract for multi-client integration; add a summary representation to reduce screen round trips; design idempotency for creation and versioning for updates; split long-running work into job resources." Such a concrete decision can be implemented, tested, and evaluated with metrics.

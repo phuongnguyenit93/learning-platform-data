@@ -1,103 +1,103 @@
-# Bộ sinh UUID và các lựa chọn định danh phù hợp với phiên bản sử dụng
+# UUID Generators and Identifier Choices by Version
 
-## 1. Định danh entity giải quyết vấn đề gì?
+## 1. What Problem Does an Entity Identifier Solve?
 
-Trong Hibernate ORM, mỗi entity cần một **định danh (identifier)** để Hibernate phân biệt các bản ghi và theo dõi chúng trong persistence context. Định danh thường ánh xạ đến **primary key** của bảng. Khi hai đối tượng có cùng kiểu entity và cùng giá trị định danh trong một persistence context, Hibernate hiểu chúng đại diện cho cùng một bản ghi.
+In Hibernate ORM, every entity needs an **identifier** so Hibernate can distinguish records and track them in the persistence context. The identifier usually maps to the table's **primary key**. When two objects have the same entity type and the same identifier value within a single persistence context, Hibernate treats them as representing the same record.
 
-Ví dụ ứng dụng quản lý đơn hàng có thể lưu:
+For example, an order management application might store:
 
 ```text
 orders
 ┌──────────────────────────────────────┬──────────────┐
 │ id                                   │ status       │
 ├──────────────────────────────────────┼──────────────┤
-│ 550e8400-e29b-41d4-a716-446655440000 │ CREATED    │
-│ a2d9d10e-cf0b-4cc6-9781-c8a63f4b1acc │ SHIPPED    │
+│ 550e8400-e29b-41d4-a716-446655440000 │ CREATED      │
+│ a2d9d10e-cf0b-4cc6-9781-c8a63f4b1acc │ SHIPPED      │
 └──────────────────────────────────────┴──────────────┘
 ```
 
-Các giá trị định danh bên trên có dạng **UUID (Universally Unique Identifier)**: định danh 128 bit được biểu diễn bằng 32 chữ số hexadecimal, thường chia nhóm thành chuỗi dài 36 ký tự có dấu gạch nối. UUID hữu ích khi nhiều thành phần cần sinh ID độc lập, ví dụ các dịch vụ phân tán, thiết bị hoặc tác vụ nhập dữ liệu có thể tạo bản ghi mà không liên hệ ngay với một bộ đếm ID tập trung.
+The identifiers above are **UUIDs (Universally Unique Identifiers)**: 128-bit identifiers represented by 32 hexadecimal digits, commonly grouped into a 36-character hyphenated string. UUIDs are useful when multiple components need to generate IDs independently—such as distributed services, devices, or data import jobs creating records without immediately contacting a centralized ID counter.
 
-Nhưng chọn UUID không chỉ là chọn kiểu `UUID` trong Java. Cần xác định rõ:
+However, choosing UUIDs is not merely picking the `UUID` type in Java. You need to clarify:
 
-1. **Ai sinh ID?** Ứng dụng Java, Hibernate generator, database hay một dịch vụ cấp ID riêng?
-2. **Thuật toán sinh gì?** UUID ngẫu nhiên, UUID dựa trên thời gian hay kiểu khác?
-3. **ID được lưu như thế nào?** Native SQL `uuid`, `binary(16)` hay `varchar(36)`?
-4. **Phiên bản đang dùng hỗ trợ annotation nào?** `GenerationType.UUID`, `@UuidGenerator` hay cách khai báo generator cũ?
-5. **Hệ thống ưu tiên điều gì?** Tính portable, khả năng sinh offline, tính tuần tự cho index, dễ đọc log hay dễ chuyển đổi schema?
+1. **Who generates the ID?** The Java application, a Hibernate generator, the database, or a dedicated ID-issuing service?
+2. **Which generation algorithm?** Random UUID, time-based UUID, or another variant?
+3. **How is the ID stored?** Native SQL `uuid`, `binary(16)`, or `varchar(36)`?
+4. **Which annotations does your version support?** `GenerationType.UUID`, `@UuidGenerator`, or legacy generator declarations?
+5. **What does the system prioritize?** Portability, offline generation, index ordering, log readability, or ease of schema migration?
 
-Bài này tập trung vào **các lựa chọn sinh UUID cho khóa định danh entity trong Hibernate ORM** và cách quyết định theo phiên bản Jakarta Persistence/Hibernate sử dụng.
+This lesson focuses on **UUID generation options for entity identifiers in Hibernate ORM** and how to choose based on the Jakarta Persistence/Hibernate versions in use.
 
-## 2. UUID khác ID dạng số như thế nào?
+## 2. How Do UUIDs Differ from Numeric IDs?
 
-Hibernate hỗ trợ nhiều chiến lược identifier, không chỉ UUID:
+Hibernate supports many identifier strategies, not just UUIDs:
 
-| Lựa chọn | Ví dụ | Nguồn sinh ID thường gặp | Ưu điểm nổi bật | Điều cần cân nhắc |
+| Option | Example | Typical ID Source | Key Advantages | Considerations |
 |---|---|---|---|---|
-| `SEQUENCE` | `1001`, `1002` | Database sequence, có thể có cơ chế cấp phát theo khối | Gọn, thuận lợi cho index; Hibernate tối ưu bằng allocation size | Cần sequence hoặc cơ chế cấp phát tập trung phù hợp |
-| `IDENTITY` | `1`, `2` | Cột identity/auto-increment ở database | Dễ dùng trên database hỗ trợ | ID thường chỉ biết sau INSERT; có thể ảnh hưởng insert batching |
-| `TABLE` | Giá trị số | Bảng phụ lưu bộ đếm | Hoạt động ở nhiều database | Thêm truy cập/điểm tranh chấp; thường ít hấp dẫn hơn sequence |
-| UUID do Hibernate sinh | `550e8400-...` | Code Hibernate trước khi INSERT | Không cần round-trip riêng để lấy ID; phù hợp hệ thống phân tán | Kích thước khóa/index lớn hơn `BIGINT`; cách phân bố ID ảnh hưởng hiệu năng |
-| UUID do ứng dụng tự sinh | `UUID.randomUUID()` | Service/domain code | Tạo ID trước khi entity được persist, dễ dùng ở nhiều luồng | Ứng dụng phải bảo đảm mọi nơi áp dụng cùng quy tắc |
-| UUID do database sinh | `gen_random_uuid()` | Default/function database, tùy DB | Quy tắc sinh ID tập trung ở database | Khác biệt giữa database; mapping để lấy lại ID phải phù hợp |
+| `SEQUENCE` | `1001`, `1002` | Database sequence, optionally with block allocation | Compact, index-friendly; Hibernate optimizes via allocation size | Needs a suitable sequence or centralized allocation mechanism |
+| `IDENTITY` | `1`, `2` | Database identity/auto-increment column | Easy to use on supporting databases | ID usually only known after INSERT; can affect insert batching |
+| `TABLE` | Numeric values | Auxiliary counter table | Works across many databases | Extra accesses/contention points; generally less attractive than sequence |
+| Hibernate-generated UUID | `550e8400-...` | Hibernate code before INSERT | No separate round trip to fetch ID; fits distributed systems | Larger key/index size than `BIGINT`; ID distribution affects performance |
+| Application-generated UUID | `UUID.randomUUID()` | Service/domain code | Generates ID before entity is persisted, easy across threads | Application must ensure consistent rules everywhere |
+| Database-generated UUID | `gen_random_uuid()` | Database default/function, DB-dependent | ID generation rule centralized in database | Differences across databases; mapping to retrieve ID must match |
 
-**UUID là kiểu/định dạng định danh; chiến lược Hibernate là cơ chế tạo ra giá trị ấy.** Ví dụ hai entity cùng dùng kiểu Java `UUID`, nhưng một entity đặt `UUID.randomUUID()` trong application service, còn entity kia dùng `@GeneratedValue(strategy = GenerationType.UUID)`. Chúng có kết quả cùng kiểu nhưng **khác người chịu trách nhiệm sinh ID**.
+**UUID is an identifier type/format; the Hibernate strategy is the mechanism creating that value.** For instance, two entities may both use Java `UUID`, while one assigns `UUID.randomUUID()` in an application service and the other uses `@GeneratedValue(strategy = GenerationType.UUID)`. Both yield the same type, yet **differ in who is responsible for generating the ID**.
 
-## 3. UUID version không phải Hibernate version
+## 3. UUID Version Is Not Hibernate Version
 
-Hai khái niệm dễ bị nhầm:
+Two concepts are easily confused:
 
-- **UUID version**: mô tả thuật toán/cấu trúc định danh, ví dụ UUID phiên bản 4 (random), phiên bản 7 (time-ordered).
-- **Hibernate ORM version**: mô tả phiên bản thư viện và API mà dự án hỗ trợ, ví dụ Hibernate ORM 5.x, 6.1, 6.2 hoặc 6.6.
+- **UUID version**: describes the identifier structure/algorithm, such as UUID version 4 (random) or version 7 (time-ordered).
+- **Hibernate ORM version**: describes the library and API version supported by the project, such as Hibernate ORM 5.x, 6.1, 6.2, or 6.6.
 
 ```mermaid
 flowchart TD
-    A["Chọn identifier của entity"] --> B{"Muốn ID dạng UUID?"}
-    B -->|Không| C["SEQUENCE / IDENTITY / chiến lược khác"]
-    B -->|Có| D["Chọn nơi sinh: app / Hibernate / database"]
-    D --> E["Chọn thuật toán UUID"]
-    E --> F["Chọn API theo Hibernate + Jakarta Persistence version"]
-    F --> G["Chọn JDBC mapping và kiểu cột của database"]
+    A["Choose entity identifier"] --> B{"Want UUID-style ID?"}
+    B -->|No| C["SEQUENCE / IDENTITY / other strategy"]
+    B -->|Yes| D["Choose generation site: app / Hibernate / database"]
+    D --> E["Choose UUID algorithm"]
+    E --> F["Choose API per Hibernate + Jakarta Persistence version"]
+    F --> G["Choose JDBC mapping and database column type"]
 ```
 
-### Một số phiên bản UUID thường gặp
+### Some Common UUID Versions
 
-| UUID version | Nguyên tắc | Đặc điểm cần quan tâm |
+| UUID Version | Principle | Characteristics to Note |
 |---|---|---|
-| **v4** | Chủ yếu dựa trên bit ngẫu nhiên | Thích hợp sinh phân tán, phân bố giá trị tương đối ngẫu nhiên |
-| **v1** | Có yếu tố thời gian và thông tin định danh node theo mô hình UUID truyền thống | Có thể để lộ thông tin liên quan thời gian/nguồn sinh; cách implementation có thể khác |
-| **v6** | Sắp xếp lại biểu diễn UUID dựa trên thời gian, hướng đến khả năng sắp xếp | Cần thư viện/generator thực sự hỗ trợ, không mặc định Hibernate bản nào cũng có |
-| **v7** | Sử dụng thành phần timestamp cùng phần biến thiên/ngẫu nhiên | Thường thân thiện hơn với thứ tự tạo bản ghi và index; không bảo đảm thứ tự tuyệt đối trên mọi node |
+| **v4** | Primarily based on random bits | Suitable for distributed generation, relatively uniform random distribution |
+| **v1** | Includes time factor and node identifier per traditional UUID model | May expose information related to time/source; implementations may vary |
+| **v6** | Reordered time-based UUID representation aiming for sortability | Requires a library/generator that truly supports it; not present in every Hibernate version by default |
+| **v7** | Uses a timestamp component alongside variable/random bits | Generally friendlier to creation order and indexes; does not guarantee strict global order across nodes |
 
-Các lựa chọn v6/v7 nằm trong chuẩn UUID hiện đại, nhưng **khả năng tạo chúng phải được xác nhận theo phiên bản Hibernate cụ thể hoặc thư viện ID generator được sử dụng**. Không suy luận rằng cứ dùng `@UuidGenerator` là có sẵn mọi phiên bản UUID.
+Options like v6/v7 belong to modern UUID standards, yet **support for generating them must be confirmed for your specific Hibernate version or ID generator library**. Never assume using `@UuidGenerator` automatically provides every UUID version.
 
-UUID ngẫu nhiên v4 có không gian giá trị rất lớn nên xác suất trùng ngẫu nhiên cực thấp nếu nguồn ngẫu nhiên hoạt động đúng. Tuy vậy, database vẫn nên dùng **primary key/unique constraint**, bởi tính toàn vẹn dữ liệu không được phó mặc hoàn toàn cho xác suất.
+Random UUID v4 has a vast value space so random collision probability is extremely low when using a proper random source. Even so, the database should still enforce **primary key/unique constraints**, because data integrity must never rely solely on probability.
 
-## 4. Chọn API theo phiên bản Hibernate và Jakarta Persistence
+## 4. Choosing an API by Hibernate and Jakarta Persistence Version
 
-Đây là phần quan trọng nhất khi đọc tutorial cũ hoặc nâng cấp dự án.
+This is the most critical part when reading older tutorials or upgrading projects.
 
-| Môi trường | Cách khai báo nên xem xét | Lưu ý tương thích |
+| Environment | Declaration Approach to Consider | Compatibility Notes |
 |---|---|---|
-| Hibernate ORM **5.x** với JPA cũ (`javax.persistence.*`) | Hibernate-specific `@GenericGenerator` và strategy `"uuid2"`; hoặc ứng dụng tự gán UUID | Không có enum `GenerationType.UUID` của Jakarta Persistence 3.1 |
-| Hibernate ORM **6.0–6.1** với Jakarta Persistence 3.0 | Hibernate `@UuidGenerator` kết hợp `@GeneratedValue`; hoặc ứng dụng tự sinh | `GenerationType.UUID` chưa nằm trong Jakarta Persistence 3.0 |
-| Hibernate ORM **6.2 trở lên** với Jakarta Persistence **3.1 trở lên** | `@GeneratedValue(strategy = GenerationType.UUID)` khi muốn API chuẩn | Có thể dùng `@UuidGenerator` khi cần kiểm soát thuật toán theo API Hibernate |
-| Các phiên bản Hibernate **mới hơn**, tính năng UUID v6/v7 hoặc tùy chỉnh đặc biệt | Kiểm tra API/Javadoc và khả năng generator ở **đúng phiên bản dự án**; nếu cần, dùng generator tùy chỉnh hoặc sinh ID ở ứng dụng | Không mặc định một giá trị enum hoặc thuật toán có ở mọi minor version |
+| Hibernate ORM **5.x** with legacy JPA (`javax.persistence.*`) | Hibernate-specific `@GenericGenerator` and `"uuid2"` strategy; or application-assigned UUID | Lacks the `GenerationType.UUID` enum from Jakarta Persistence 3.1 |
+| Hibernate ORM **6.0–6.1** with Jakarta Persistence 3.0 | Hibernate `@UuidGenerator` combined with `@GeneratedValue`; or application-generated | `GenerationType.UUID` is not yet in Jakarta Persistence 3.0 |
+| Hibernate ORM **6.2+** with Jakarta Persistence **3.1+** | `@GeneratedValue(strategy = GenerationType.UUID)` when standard API is desired | Can use `@UuidGenerator` when algorithm control via Hibernate API is needed |
+| **Newer** Hibernate versions, UUID v6/v7, or special customizations | Check API/Javadoc and generator capabilities for **your exact project version**; if needed, use a custom generator or generate IDs in the application | Do not assume an enum value or algorithm exists in every minor version |
 
-**Đừng sửa ví dụ Hibernate 5.x bằng cách chỉ thay import từ `javax.persistence` thành `jakarta.persistence`.** Việc nâng major version có thể thay đổi type mapping, generator SPI, annotation và cấu hình. Cần đối chiếu tài liệu đúng phiên bản runtime.
+**Do not adapt a Hibernate 5.x example merely by replacing `javax.persistence` imports with `jakarta.persistence`.** Major version upgrades can change type mappings, generator SPIs, annotations, and configurations. Always consult documentation for the exact runtime version.
 
-Ngoài Hibernate ORM, hãy kiểm tra cả **Jakarta Persistence API version thực tế trên compile classpath**. IDE sẽ không nhận `GenerationType.UUID` nếu dependency Jakarta Persistence đang ở bản chưa có hằng enum đó, dù bạn đã thấy ví dụ dùng nó trong tài liệu mới hơn.
+Beyond Hibernate ORM, check the **actual Jakarta Persistence API version on the compile classpath**. Your IDE will not recognize `GenerationType.UUID` if the Jakarta Persistence dependency lacks that enum constant, even if you saw it in newer documentation.
 
-### Cách nhận diện nhanh phiên bản trong một codebase
+### Quick Ways to Identify Versions in a Codebase
 
-- `import javax.persistence.GeneratedValue;` thường xuất hiện trong dự án JPA/Hibernate thế hệ cũ.
-- `import jakarta.persistence.GeneratedValue;` là namespace Jakarta mới, nhưng **không đủ** để kết luận có `GenerationType.UUID`; cần xem API version.
-- `import org.hibernate.annotations.UuidGenerator;` thể hiện đang dùng tính năng Hibernate-specific.
-- `@GenericGenerator(name = "...", strategy = "uuid2")` là kiểu khai báo generator truyền thống; một số API `@GenericGenerator` cũ đã được đánh dấu deprecated ở các bản Hibernate hiện đại.
+- `import javax.persistence.GeneratedValue;` usually appears in older-generation JPA/Hibernate projects.
+- `import jakarta.persistence.GeneratedValue;` is the newer Jakarta namespace, though **insufficient** to conclude `GenerationType.UUID` is present; check the API version.
+- `import org.hibernate.annotations.UuidGenerator;` indicates Hibernate-specific features are in use.
+- `@GenericGenerator(name = "...", strategy = "uuid2")` is the traditional generator declaration style; some legacy `@GenericGenerator` APIs have been deprecated in modern Hibernate versions.
 
-## 5. Phương án chuẩn Jakarta Persistence: GenerationType.UUID
+## 5. Standard Jakarta Persistence Option: GenerationType.UUID
 
-Từ Jakarta Persistence 3.1, có thể khai báo sinh định danh UUID bằng `GenerationType.UUID`:
+Starting with Jakarta Persistence 3.1, UUID identifier generation can be declared with `GenerationType.UUID`:
 
 ```java
 package com.example.catalog;
@@ -121,7 +121,7 @@ public class Product {
     private String name;
 
     protected Product() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public Product(String name) {
@@ -138,7 +138,7 @@ public class Product {
 }
 ```
 
-### Cơ chế sử dụng
+### Usage Mechanism
 
 ```java
 Product product = new Product("Mechanical keyboard");
@@ -150,18 +150,18 @@ entityManager.getTransaction().commit();
 UUID generatedId = product.getId();
 ```
 
-Đoạn này giả định `EntityManager` được ứng dụng quản lý trực tiếp với resource-local transaction; trong container/framework, transaction có thể được quản lý bên ngoài. Khi entity được persist, Hibernate sử dụng chiến lược identifier để cấp ID trước khi thực hiện INSERT theo cơ chế generator UUID của provider.
+This snippet assumes `EntityManager` is directly managed by the application with a resource-local transaction; in a container/framework, transactions may be managed externally. When the entity is persisted, Hibernate uses the identifier strategy to assign the ID before executing `INSERT` according to the provider's UUID generator mechanism.
 
-**Những điểm cần nhớ:**
+**Key points to remember:**
 
-1. `GenerationType.UUID` chỉ yêu cầu persistence provider sinh UUID; **đặc tả Jakarta Persistence không bắt buộc một UUID version cụ thể**.
-2. Với Hibernate ORM phổ biến, generator mặc định thường tạo UUID ngẫu nhiên, nhưng mã nguồn phụ thuộc nhà cung cấp và phiên bản. Nếu nghiệp vụ yêu cầu chính xác v4/v7, hãy kiểm tra/chỉ rõ thuật toán ở lớp phù hợp.
-3. Khai báo generator không có nghĩa database tự chạy một hàm như `gen_random_uuid()`. Trong ví dụ, **Hibernate** chịu trách nhiệm sinh ID.
-4. Với UUID sinh trước INSERT, không nhất thiết có một lượt round-trip SQL riêng để lấy ID như một số cách sinh từ database.
+1. `GenerationType.UUID` only asks the persistence provider to generate a UUID; **the Jakarta Persistence specification does not mandate a specific UUID version**.
+2. In common Hibernate ORM releases, the default generator usually produces a random UUID, though source behavior depends on provider and version. If business logic strictly requires v4/v7, verify or specify the algorithm at the appropriate layer.
+3. Declaring the generator does not mean the database automatically runs a function like `gen_random_uuid()`. In this example, **Hibernate** is responsible for generating the ID.
+4. With UUIDs generated prior to INSERT, there is not necessarily a separate SQL round trip to fetch the ID as with some database-side generation approaches.
 
-### Dùng String làm identifier có được không?
+### Can `String` Be Used as the Identifier Type?
 
-Jakarta Persistence 3.1 cho phép chiến lược UUID với các ID phù hợp, thường gồm `java.util.UUID` và `String`. Ví dụ:
+Jakarta Persistence 3.1 allows the UUID strategy with suitable ID types, commonly `java.util.UUID` and `String`. Example:
 
 ```java
 @Id
@@ -169,11 +169,11 @@ Jakarta Persistence 3.1 cho phép chiến lược UUID với các ID phù hợp,
 private String id;
 ```
 
-Tuy nhiên, khi ứng dụng hoàn toàn kiểm soát model, **`UUID` thường phản ánh ngữ nghĩa định danh rõ hơn**; kiểu `String` có thể hữu ích khi cần tương thích với schema, payload hoặc hệ thống cũ. Dù chọn kiểu nào, phải kiểm tra ánh xạ JDBC/cột thực tế vì `String` và `UUID` không mặc nhiên lưu cùng kiểu cột SQL.
+However, when the application fully controls the model, **`UUID` usually expresses identifier semantics more clearly**; `String` can be useful when compatibility with legacy schemas, payloads, or external systems is needed. Whichever type you pick, inspect the actual JDBC/column mapping because `String` and `UUID` do not automatically map to the same SQL column type.
 
-## 6. Phương án chuyên biệt Hibernate: @UuidGenerator
+## 6. Hibernate-Specific Option: @UuidGenerator
 
-Hibernate ORM cung cấp annotation `org.hibernate.annotations.UuidGenerator` để lựa chọn UUID generator ở mức Hibernate. Dạng phổ biến:
+Hibernate ORM provides `org.hibernate.annotations.UuidGenerator` to select a UUID generator at the Hibernate level. Common form:
 
 ```java
 import jakarta.persistence.Entity;
@@ -196,7 +196,7 @@ public class EventRecord {
 }
 ```
 
-Kết hợp `@GeneratedValue` và `@UuidGenerator` cho biết ID do Hibernate tạo qua UUID generator này. Khi cần chỉ rõ hướng sinh ngẫu nhiên, với các phiên bản hỗ trợ `UuidGenerator.Style.RANDOM`:
+Combining `@GeneratedValue` and `@UuidGenerator` indicates the ID is created by Hibernate via this UUID generator. When explicitly selecting random generation on versions supporting `UuidGenerator.Style.RANDOM`:
 
 ```java
 @Id
@@ -205,9 +205,9 @@ Kết hợp `@GeneratedValue` và `@UuidGenerator` cho biết ID do Hibernate t�
 private UUID id;
 ```
 
-`Style.RANDOM` thường được dùng cho UUID ngẫu nhiên, tương ứng lựa chọn UUID v4.
+`Style.RANDOM` is commonly used for random UUIDs, corresponding to the UUID v4 choice.
 
-Một số phiên bản Hibernate cung cấp `Style.TIME`:
+Some Hibernate versions provide `Style.TIME`:
 
 ```java
 @Id
@@ -216,19 +216,19 @@ Một số phiên bản Hibernate cung cấp `Style.TIME`:
 private UUID id;
 ```
 
-Đây là **một lựa chọn time-based trong implementation Hibernate**, không nên mặc định đồng nghĩa với UUID v7. Tùy phiên bản, các chi tiết về thuật toán time-based và mức tương thích chuẩn UUID có thể khác. Khi chọn vì tính thứ tự hay vì yêu cầu pháp lý/kiến trúc, cần đọc Javadoc và quan sát hành vi trên phiên bản dự án.
+This is **a time-based option within the Hibernate implementation** and should not automatically be equated with UUID v7. Depending on the version, time-based algorithm details and UUID standard conformance can vary. When choosing it for ordering or regulatory/architectural reasons, read the Javadoc and observe behavior on your project's version.
 
-### Khi nào @UuidGenerator hữu ích hơn GenerationType.UUID?
+### When Is @UuidGenerator More Useful Than GenerationType.UUID?
 
-- Dự án dùng Hibernate API và cần **chỉ rõ style/thuật toán** mà phiên bản hỗ trợ.
-- Dự án dùng Hibernate ORM 6.0–6.1, nơi Jakarta Persistence API chưa có `GenerationType.UUID`.
-- Dự án đã có generator được cấu hình qua Hibernate và không ưu tiên chuyển sang cú pháp JPA chuẩn.
+- The project uses Hibernate APIs and needs to **specify a style/algorithm** supported by that version.
+- The project uses Hibernate ORM 6.0–6.1, where the Jakarta Persistence API lacks `GenerationType.UUID`.
+- The project already configures generators through Hibernate and does not prioritize migrating to standard JPA syntax.
 
-Đổi lại, mã sẽ phụ thuộc API Hibernate-specific hơn. Nếu mục tiêu chính là **portable giữa các JPA provider**, `GenerationType.UUID` thường dễ mang theo hơn khi môi trường đáp ứng Jakarta Persistence 3.1.
+The trade-off is tighter coupling to Hibernate-specific APIs. If the primary goal is **portability across JPA providers**, `GenerationType.UUID` is usually more portable when the environment meets Jakarta Persistence 3.1.
 
-## 7. Hibernate 5.x: @GenericGenerator và uuid2
+## 7. Hibernate 5.x: @GenericGenerator and uuid2
 
-Trong dự án Hibernate ORM 5.x, cách khai báo thường gặp là dùng generator có tên:
+In Hibernate ORM 5.x projects, a common declaration uses a named generator:
 
 ```java
 import javax.persistence.Entity;
@@ -253,28 +253,28 @@ public class LegacyAudit {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@GenericGenerator` khai báo một generator mang tên `"uuid-generator"` sử dụng chiến lược Hibernate `"uuid2"`.
-- `@GeneratedValue(generator = "uuid-generator")` chọn generator đó để sinh ID.
-- `UUID` là kiểu Java của thuộc tính định danh.
+- `@GenericGenerator` declares a generator named `"uuid-generator"` using Hibernate's `"uuid2"` strategy.
+- `@GeneratedValue(generator = "uuid-generator")` selects that generator to issue IDs.
+- `UUID` is the Java type of the identifier property.
 
-`"uuid2"` là tên strategy legacy phổ biến để sinh UUID phù hợp phong cách RFC 4122 trong hệ thống Hibernate cũ. Không nhầm nó với một annotation mới tên `@UuidGenerator`; cả hai có thể nhằm đạt kết quả tương tự nhưng là **cơ chế khai báo thuộc các thế hệ API khác nhau**.
+`"uuid2"` is a common legacy strategy name for generating RFC 4122–style UUIDs in older Hibernate systems. Do not confuse it with the newer `@UuidGenerator` annotation; both aim for similar results yet are **declaration mechanisms from different API generations**.
 
-### Có nên đưa đoạn legacy sang Hibernate 6.x nguyên vẹn?
+### Should Legacy Snippets Be Carried Verbatim into Hibernate 6.x?
 
-Không nên xem đó là hướng thiết kế mặc định cho mã mới. Trong Hibernate hiện đại, cách dùng `@GenericGenerator` với strategy string là API cũ và một số dạng được deprecated. Nếu dự án đã chạy ổn định, việc nâng cấp nên bắt đầu bằng việc xem:
+It should not be treated as the default design for new code. In modern Hibernate, using `@GenericGenerator` with strategy strings is legacy API and some forms are deprecated. If a project is already running stably, upgrading should begin by checking:
 
-1. Hibernate ORM và Jakarta Persistence version mới sẽ sử dụng.
-2. Cách thay thế generator tương đương, ví dụ `@UuidGenerator` hoặc `GenerationType.UUID`.
-3. Kiểu Java và SQL column đang lưu ID.
-4. Những giả định về kiểu UUID được sinh, serialization, dữ liệu lịch sử và mối quan hệ khóa ngoại.
+1. The new Hibernate ORM and Jakarta Persistence versions to be used.
+2. Equivalent generator replacements, such as `@UuidGenerator` or `GenerationType.UUID`.
+3. The Java type and SQL column currently storing the ID.
+4. Assumptions about the generated UUID variant, serialization, historical data, and foreign key relationships.
 
-Thay generator chỉ vì cú pháp mới có thể vô tình đổi **đặc tính UUID sinh ra**, trong khi database hiện có vẫn đòi một định dạng/khả năng sắp xếp cụ thể.
+Changing the generator merely for newer syntax can inadvertently alter **characteristics of the generated UUID**, while the existing database still expects a particular format or ordering property.
 
-## 8. Phương án ứng dụng tự sinh: UUID.randomUUID()
+## 8. Application-Generated Option: UUID.randomUUID()
 
-Nếu muốn entity có ID **trước khi gọi Hibernate**, ứng dụng có thể tự sinh UUID:
+If an entity needs an ID **before calling Hibernate**, the application can generate the UUID itself:
 
 ```java
 import jakarta.persistence.Entity;
@@ -302,7 +302,7 @@ public class OutboxMessage {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 OutboxMessage message =
@@ -312,27 +312,27 @@ UUID idBeforeInsert = message.getId();
 entityManager.persist(message);
 ```
 
-`UUID.randomUUID()` của Java sinh UUID phiên bản 4. Trong cách này, **không đặt `@GeneratedValue`**, bởi ID đã được ứng dụng cấp và entity được map theo hướng **assigned identifier**.
+Java's `UUID.randomUUID()` generates a version 4 UUID. In this approach, **do not add `@GeneratedValue`**, because the ID is already supplied by the application and the entity is mapped as an **assigned identifier**.
 
-### Tình huống áp dụng
+### Applicable Scenarios
 
-- Cần ID để gắn vào sự kiện, liên kết object hoặc log **trước khi mở transaction**.
-- Tạo dữ liệu offline rồi đồng bộ sau.
-- Nhiều service cần đồng nhất quy tắc sinh ID ngay ở domain/application layer.
-- Muốn dùng thư viện sinh ID độc lập Hibernate, chẳng hạn generator UUID v7 cụ thể đã được lựa chọn.
+- Needing an ID to attach to events, object links, or logs **before opening a transaction**.
+- Creating data offline and synchronizing later.
+- Multiple services needing a uniform ID generation rule directly in the domain/application layer.
+- Wanting a Hibernate-independent ID generation library, such as a specifically chosen UUID v7 generator.
 
-### Điều kiện áp dụng
+### Conditions for Use
 
-- Mọi đường tạo mới entity phải bảo đảm ID được gán trước `persist(...)`.
-- Database cần primary key hoặc unique constraint để từ chối ID trùng.
-- Không dùng chung ID đã cấp cho hai entity khác nhau.
-- Cân nhắc `equals()`/`hashCode()`: nếu thiết kế dựa trên ID, việc ID luôn có ngay khi tạo object có thể thuận tiện hơn ID được sinh muộn; vẫn phải kiểm tra định nghĩa equality theo nghiệp vụ.
+- Every creation path for the entity must ensure the ID is assigned before `persist(...)`.
+- The database needs a primary key or unique constraint to reject duplicate IDs.
+- Never share an already issued ID across two different entities.
+- Consider `equals()`/`hashCode()`: if designed around the ID, always having the ID upon object creation can be more convenient than late-generated IDs; still verify domain equality semantics.
 
-Việc `UUID.randomUUID()` không cần truy cập database để sinh giá trị không có nghĩa transaction khi lưu entity được bỏ qua: INSERT, foreign key và các cập nhật nghiệp vụ vẫn cần transaction phù hợp.
+Because `UUID.randomUUID()` needs no database access to generate the value does not mean transactions can be skipped when saving the entity: INSERTs, foreign keys, and business updates still require proper transactions.
 
-## 9. Phương án database sinh UUID
+## 9. Database-Generated UUID Option
 
-Một số database có hàm sinh UUID. Ví dụ trong PostgreSQL, schema có thể được định nghĩa để database gán UUID khi câu INSERT bỏ qua cột `id`:
+Some databases provide UUID-generation functions. For example, in PostgreSQL, a schema can be defined so the database assigns a UUID when the INSERT omits the `id` column:
 
 ```sql
 CREATE TABLE orders (
@@ -341,7 +341,7 @@ CREATE TABLE orders (
 );
 ```
 
-Và một câu SQL chủ động bỏ qua `id`:
+And an SQL statement intentionally omitting `id`:
 
 ```sql
 INSERT INTO orders (customer_ref)
@@ -349,32 +349,32 @@ VALUES ('customer-123')
 RETURNING id;
 ```
 
-Trong ví dụ trên, **database** mới là nơi gọi hàm tạo UUID. Việc dùng `DEFAULT gen_random_uuid()` phụ thuộc phiên bản PostgreSQL/môi trường có hỗ trợ hàm tương ứng.
+In this example, the **database** invokes the UUID-generation function. Whether `DEFAULT gen_random_uuid()` works depends on PostgreSQL version/environment support for that function.
 
-### Khác biệt quan trọng khi dùng Hibernate
+### Important Difference When Using Hibernate
 
-Chỉ thêm `DEFAULT gen_random_uuid()` vào schema **không tự chuyển**:
+Simply adding `DEFAULT gen_random_uuid()` to the schema **does not automatically turn**:
 
 ```java
 @GeneratedValue(strategy = GenerationType.UUID)
 private UUID id;
 ```
 
-thành cơ chế sinh ID bởi database. Khi Hibernate đã cấp ID và gửi cột `id` trong INSERT, default phía database sẽ không được gọi để thay thế giá trị đó. Muốn database thực sự là nguồn sinh khóa, cần chọn **mapping generator hỗ trợ database-generated identifier** và cách Hibernate lấy lại giá trị đã tạo, được kiểm chứng với phiên bản Hibernate/dialect/driver hiện tại.
+into a database-generated ID mechanism. When Hibernate already issues an ID and sends the `id` column in the INSERT, the database default will not be invoked to overwrite that value. If you genuinely want the database to be the key source, choose a **generator mapping supporting database-generated identifiers** and ensure Hibernate's retrieval of generated values is verified for your Hibernate version, dialect, and driver.
 
-Database-generated UUID có ích khi nhiều ứng dụng/SQL client không dùng Hibernate cũng ghi dữ liệu vào cùng một bảng. Tuy nhiên, nếu ứng dụng cần biết ID trước khi gửi INSERT thì cách này không đáp ứng trực tiếp yêu cầu đó.
+Database-generated UUIDs are useful when multiple non-Hibernate applications or SQL clients also write into the same table. However, if the application needs to know the ID before sending the INSERT, this approach does not directly satisfy that requirement.
 
-## 10. UUID được lưu như thế nào? Java type khác SQL column type
+## 10. How Are UUIDs Stored? Java Type Differs from SQL Column Type
 
-Ba kiểu lưu trữ thường gặp:
+Three common storage formats:
 
-| SQL column | Ví dụ | Ưu điểm | Hạn chế cần cân nhắc |
+| SQL Column | Example | Advantages | Limitations to Consider |
 |---|---|---|---|
-| Native UUID | PostgreSQL `uuid` | Database hiểu đúng ngữ nghĩa UUID, kích thước phù hợp | Không phải DB nào cũng có tên kiểu `uuid` |
-| Binary 16 byte | `BINARY(16)` hoặc kiểu binary thích hợp | Gọn, không cần lưu dấu gạch nối/ký tự hex | Khó đọc trực tiếp, quy tắc chuyển byte và thứ tự byte phải nhất quán |
-| Text | `VARCHAR(36)` / `CHAR(36)` | Dễ xem log/SQL, tiện tích hợp legacy | Thường tốn dung lượng hơn, so sánh/index phụ thuộc collation và encoding |
+| Native UUID | PostgreSQL `uuid` | Database understands UUID semantics, compact size | Not every DB has a type named `uuid` |
+| 16-byte binary | `BINARY(16)` or suitable binary type | Compact, avoids storing hyphens/hex characters | Hard to read directly; byte conversion and byte order rules must stay consistent |
+| Text | `VARCHAR(36)` / `CHAR(36)` | Easy to read in logs/SQL, convenient for legacy integration | Typically uses more space; comparisons/indexes depend on collation and encoding |
 
-Trong Hibernate ORM hiện đại:
+In modern Hibernate ORM:
 
 ```java
 @Id
@@ -382,13 +382,13 @@ Trong Hibernate ORM hiện đại:
 private UUID id;
 ```
 
-Hibernate chọn JDBC mapping phù hợp cho `UUID` dựa trên mapping, dialect và cấu hình. Trên PostgreSQL, native UUID là lựa chọn tự nhiên. Trên database khác, Hibernate có thể dùng binary hoặc cách biểu diễn tương ứng.
+Hibernate selects an appropriate JDBC mapping for `UUID` based on the mapping, dialect, and configuration. On PostgreSQL, native UUID is a natural choice. On other databases, Hibernate may use binary or an equivalent representation.
 
-**Không được suy luận `UUID` ở Java chắc chắn luôn thành `CHAR(36)` hoặc `BINARY(16)`.**
+**Do not assume Java `UUID` always maps to `CHAR(36)` or `BINARY(16)`.**
 
-### 10.1. Chỉ định JDBC mapping theo nhu cầu
+### 10.1. Specifying JDBC Mapping When Needed
 
-Với Hibernate ORM 6.x có thể sử dụng `@JdbcTypeCode` để chọn mã JDBC tương ứng:
+In Hibernate ORM 6.x, `@JdbcTypeCode` can be used to select the desired JDBC type code:
 
 ```java
 import org.hibernate.annotations.JdbcTypeCode;
@@ -400,45 +400,45 @@ import org.hibernate.type.SqlTypes;
 private UUID id;
 ```
 
-Ở đây giá trị Java vẫn là `UUID`, nhưng Hibernate được hướng đến JDBC character mapping. Cấu hình cần thống nhất với cột text/varchar thực tế của database. Tùy phiên bản và dialect, độ dài/DDL cũng cần được khai báo hoặc migration quản lý phù hợp.
+Here the Java value remains `UUID`, while Hibernate is directed toward JDBC character mapping. Configuration must align with the actual text/varchar column in the database. Depending on version and dialect, column length/DDL also needs to be declared or managed appropriately via migrations.
 
-Một số phiên bản Hibernate 6.x còn cung cấp setting:
+Some Hibernate 6.x versions also provide the setting:
 
 ```properties
 hibernate.type.preferred_uuid_jdbc_type=CHAR
 ```
 
-Setting này ảnh hưởng **kiểu JDBC ưu tiên khi map UUID** theo khả năng của phiên bản đang dùng. Đây là lựa chọn cấu hình toàn cục; khi chỉ một cột legacy phải lưu chuỗi, annotation trên chính field có thể giảm tác động tới những entity khác.
+This setting affects the **preferred JDBC type when mapping UUIDs** per your version's capabilities. It is a global configuration option; when only a single legacy column must be stored as a string, placing the annotation on that specific field reduces impact on other entities.
 
-### 10.2. columnDefinition không thay thế JDBC mapping
+### 10.2. columnDefinition Does Not Replace JDBC Mapping
 
-Ví dụ:
+Example:
 
 ```java
 @Column(columnDefinition = "uuid")
 private UUID id;
 ```
 
-`columnDefinition` chủ yếu ảnh hưởng cú pháp DDL do Hibernate sinh ra. Nó không tự đảm bảo mọi driver sẽ bind một `UUID` vào một cột `varchar` hoặc ngược lại. Khi gặp lỗi mismatch, hãy kiểm tra **Java type → Hibernate JdbcType → database column type** thay vì chỉ đổi tên kiểu ở annotation.
+`columnDefinition` primarily affects DDL syntax generated by Hibernate. It does not guarantee every driver will bind a `UUID` into a `varchar` column or vice versa. When encountering mismatch errors, trace **Java type → Hibernate JdbcType → database column type** rather than merely changing the type name in the annotation.
 
-### 10.3. UUID và index
+### 10.3. UUIDs and Indexes
 
-Với `BIGINT` tăng dần, B-tree index thường nhận khóa mới ở vùng gần cuối, thuận lợi cho tính cục bộ. UUID v4 ngẫu nhiên phân tán vị trí chèn trên index, có thể làm tăng page split, phân mảnh hoặc áp lực I/O khi khối lượng ghi lớn.
+With ascending `BIGINT`, B-tree indexes typically append new keys near the end, aiding locality. Random UUID v4 scatters insert positions across the index, potentially increasing page splits, fragmentation, or I/O pressure under heavy write volume.
 
-UUID có thành phần thời gian như v7 có thể mang lợi ích về **thứ tự tương đối của các ID được tạo**, nhưng hiệu quả thực tế còn phụ thuộc:
+UUIDs with a time component such as v7 can offer benefits regarding **relative ordering of generated IDs**, yet actual effectiveness still depends on:
 
-- Cách database lưu/so sánh kiểu UUID hoặc binary.
-- Cách generator mã hóa timestamp và byte order.
-- Nhiều node sinh ID đồng thời, độ lệch đồng hồ, hệ thống concurrency.
-- Loại index, mức độ đồng thời và cơ chế lưu trữ.
+- How the database stores/compares UUID or binary types.
+- How the generator encodes timestamps and byte order.
+- Multiple nodes generating IDs concurrently, clock skew, and concurrency patterns.
+- Index type, concurrency level, and storage engine.
 
-Không chọn v7 chỉ từ việc thấy tên “time-ordered”; cần xác minh ID sinh ra được **database sắp xếp theo cách mong muốn** và đo trên workload thật.
+Do not pick v7 solely from seeing the label "time-ordered"; verify that generated IDs are **sorted by the database as desired** and benchmark on a real workload.
 
-## 11. Lựa chọn định danh theo kiến trúc hệ thống
+## 11. Choosing Identifiers by System Architecture
 
-### 11.1. Monolith CRUD với một database quan hệ
+### 11.1. CRUD Monolith with a Single Relational Database
 
-Khi bảng rất lớn và yêu cầu không đòi tạo ID độc lập, `SEQUENCE` thường là lựa chọn hiệu quả, dễ quản lý:
+When tables are very large and there is no requirement for independent ID generation, `SEQUENCE` is usually an efficient, easy-to-manage choice:
 
 ```java
 @Id
@@ -452,23 +452,23 @@ Khi bảng rất lớn và yêu cầu không đòi tạo ID độc lập, `SEQUE
 private Long id;
 ```
 
-Với database có sequence và schema phù hợp, Hibernate có thể cấp phát ID theo khối để giảm truy vấn lấy sequence. Không cần chuyển sang UUID nếu khóa số đã đáp ứng nghiệp vụ.
+With a sequence-capable database and matching schema, Hibernate can allocate IDs in blocks to reduce sequence queries. There is no need to switch to UUID if numeric keys already meet business needs.
 
-### 11.2. Dịch vụ phân tán cần tạo bản ghi độc lập
+### 11.2. Distributed Services Needing Independent Record Creation
 
-Nếu nhiều service tạo entity với ID duy nhất mà không hỏi một sequence chung, UUID là lựa chọn tự nhiên. Khi dùng Hibernate ORM 6.2+ / Jakarta Persistence 3.1+, có thể bắt đầu từ `GenerationType.UUID`; nếu service cần tạo ID trước persistence, chọn tự sinh ở ứng dụng.
+If multiple services create entities with unique IDs without querying a shared sequence, UUID is a natural choice. On Hibernate ORM 6.2+ / Jakarta Persistence 3.1+, you can start with `GenerationType.UUID`; if services need IDs before persistence, opt for application-side generation.
 
-### 11.3. Ghi dữ liệu tốc độ cao, index là nút thắt
+### 11.3. High-Speed Data Ingestion Where Indexing Is a Bottleneck
 
-Cân nhắc UUID time-ordered (ví dụ v7) **khi có generator tương thích được xác minh**, hoặc ID sequence/snowflake theo hạ tầng thực tế. Đừng giả định Hibernate `Style.TIME` bất kỳ phiên bản nào là UUID v7. Quyết định sau khi kiểm tra tốc độ chèn, kích thước index, cache hit và độ phân mảnh.
+Consider time-ordered UUIDs (such as v7) **when a verified compatible generator is available**, or sequence/snowflake IDs tailored to your infrastructure. Do not assume Hibernate `Style.TIME` in any arbitrary version is UUID v7. Decide after checking insertion speed, index size, cache hit rate, and fragmentation.
 
-### 11.4. API công khai sử dụng ID
+### 11.4. Public APIs Using IDs
 
-UUID có thể khiến ID khó đoán hơn số tăng tuần tự, nhưng **không phải cơ chế phân quyền**. Mọi endpoint như `GET /orders/{id}` vẫn phải kiểm tra quyền truy cập đối tượng. UUID v7 có thể để lộ thông tin liên quan thời gian tạo; UUID nói chung không được xem là bí mật.
+UUIDs can make IDs harder to guess than sequential numbers, yet they **are not an authorization mechanism**. Every endpoint like `GET /orders/{id}` must still check object access permissions. UUID v7 may reveal creation-time information; UUIDs in general should not be treated as secrets.
 
-### 11.5. Tích hợp với cơ sở dữ liệu hiện hữu
+### 11.5. Integrating with Existing Databases
 
-Đừng thay đổi kiểu `BIGINT` primary key sang UUID chỉ để đồng nhất API. Có thể giữ khóa nội bộ dạng số và thêm **external ID** dạng UUID có unique constraint để trao đổi với bên ngoài:
+Do not convert a `BIGINT` primary key to UUID solely for API uniformity. You can keep the internal numeric key and add a UUID **external ID** with a unique constraint for external exchange:
 
 ```java
 @Id
@@ -479,9 +479,9 @@ private Long id;
 private UUID publicId;
 ```
 
-Với external ID, cần gán giá trị trong constructor/domain service hoặc cấu hình generator dành riêng cho thuộc tính non-ID nếu phiên bản hỗ trợ. Chiến lược này giữ nguyên các quan hệ khóa ngoại nội bộ trong khi vẫn cung cấp định danh ổn định cho API.
+For the external ID, assign the value in a constructor/domain service or configure a dedicated generator for the non-ID property if your version supports it. This strategy preserves internal foreign key relationships while still providing a stable identifier for APIs.
 
-## 12. Ví dụ đầy đủ với Hibernate ORM 6.2+ và PostgreSQL
+## 12. Complete Example with Hibernate ORM 6.2+ and PostgreSQL
 
 ### Entity
 
@@ -524,9 +524,9 @@ public class Order {
 }
 ```
 
-### Schema PostgreSQL
+### PostgreSQL Schema
 
-Với schema do migration quản lý:
+For a migration-managed schema:
 
 ```sql
 CREATE TABLE orders (
@@ -535,9 +535,9 @@ CREATE TABLE orders (
 );
 ```
 
-Không cần `DEFAULT gen_random_uuid()` ở đây vì ID do Hibernate tạo. Khi ORM gửi INSERT, nó truyền ID đã sinh qua JDBC đến cột `uuid`.
+`DEFAULT gen_random_uuid()` is unnecessary here because the ID is created by Hibernate. When the ORM sends `INSERT`, it passes the generated ID over JDBC into the `uuid` column.
 
-### Ghi và đọc bằng native Hibernate Session
+### Writing and Reading via Native Hibernate Session
 
 ```java
 import org.hibernate.Session;
@@ -577,7 +577,7 @@ public class OrderRepository {
             try {
                 Order order = session.find(Order.class, id);
                 tx.commit();
-                return order; // Entity trở thành detached khi Session đóng.
+                return order; // Entity becomes detached when the Session closes.
             } catch (RuntimeException ex) {
                 if (tx.isActive()) {
                     tx.rollback();
@@ -589,99 +589,99 @@ public class OrderRepository {
 }
 ```
 
-Ứng dụng phải bootstrap `SessionFactory` với mapping `Order.class`, datasource và driver PostgreSQL tương thích. Ví dụ minh họa chiến lược ID và transaction; trong một ứng dụng framework, session/transaction có thể được framework quản lý.
+The application must bootstrap `SessionFactory` with the `Order.class` mapping, datasource, and compatible PostgreSQL driver. This example illustrates the ID strategy and transaction handling; in framework-based applications, sessions and transactions are typically managed by the framework.
 
-### Nếu đổi kiểu cột sang VARCHAR(36)?
+### What If Switching Column Type to VARCHAR(36)?
 
-Bạn cần thống nhất toàn bộ mapping và migration. Không chỉ đổi câu `CREATE TABLE`; còn phải xác định cách Hibernate bind/read `UUID` qua JDBC text, ví dụ dùng `@JdbcTypeCode(SqlTypes.CHAR)` khi phiên bản/dialect hỗ trợ và điều chỉnh DDL/column length thích hợp.
+You must align the entire mapping and migration. Do not merely change the `CREATE TABLE` statement; also determine how Hibernate binds/reads `UUID` as JDBC text, e.g., using `@JdbcTypeCode(SqlTypes.CHAR)` when supported by your version/dialect and adjusting DDL/column length accordingly.
 
-## 13. Các lỗi thường gặp khi chuyển phiên bản Hibernate
+## 13. Common Errors When Switching Hibernate Versions
 
-### 13.1. Không tìm thấy GenerationType.UUID
+### 13.1. GenerationType.UUID Not Found
 
-**Triệu chứng:** IDE báo `UUID` không tồn tại trong enum `GenerationType`.
+**Symptom:** IDE reports `UUID` does not exist in enum `GenerationType`.
 
-**Nguyên nhân có thể:** Dự án đang compile với Jakarta Persistence API thấp hơn 3.1, hoặc vẫn dùng `javax.persistence.GenerationType`.
+**Possible cause:** Project compiles against Jakarta Persistence API lower than 3.1, or still uses `javax.persistence.GenerationType`.
 
-**Hướng xử lý:** xem dependency tree/BOM của framework; nếu chưa thể nâng cấp lên API tương thích, dùng generator Hibernate-specific được version hiện tại hỗ trợ hoặc assigned ID. Không “vá” bằng cách thêm Jakarta Persistence API mới mà bỏ qua tương thích của runtime Hibernate/framework.
+**Resolution:** check the framework's dependency tree/BOM; if you cannot upgrade to a compatible API yet, use a Hibernate-specific generator supported by your current version or an assigned ID. Do not "patch" it by adding a newer Jakarta Persistence API JAR while ignoring Hibernate/framework runtime compatibility.
 
-### 13.2. Không nhận @UuidGenerator hoặc Style nào đó
+### 13.2. @UuidGenerator or a Specific Style Not Recognized
 
-**Nguyên nhân:** Hibernate ORM version chưa có annotation/enum value đó, hoặc import sai package.
+**Cause:** The Hibernate ORM version lacks that annotation or enum value, or the wrong package was imported.
 
-**Hướng xử lý:** kiểm tra artifact `hibernate-core` và Javadoc cùng phiên bản. Không trộn snippet từ Hibernate 7.x/6.x/5.x mà không đối chiếu.
+**Resolution:** check the `hibernate-core` artifact and Javadoc for the exact same version. Do not mix snippets from Hibernate 7.x/6.x/5.x without verifying.
 
-### 13.3. Database báo column type mismatch
+### 13.3. Database Reports Column Type Mismatch
 
-Ví dụ Java:
+Java example:
 
 ```java
 @Id
 private UUID id;
 ```
 
-nhưng schema cũ:
+but legacy schema:
 
 ```sql
 id VARCHAR(36) PRIMARY KEY
 ```
 
-Hibernate có thể mong đợi JDBC UUID/native mapping trong khi JDBC metadata báo cột character. Cần quyết định **giữ schema text và sửa JDBC mapping**, hoặc **migration sang native UUID** nếu database hỗ trợ và dữ liệu có thể chuyển đổi an toàn.
+Hibernate may expect JDBC UUID/native mapping while JDBC metadata reports a character column. Decide whether to **keep the text schema and fix the JDBC mapping**, or **migrate to native UUID** if the database supports it and data can be safely converted.
 
-### 13.4. Trùng định danh khi import
+### 13.4. Duplicate Identifiers During Import
 
-UUID ít khả năng trùng ngẫu nhiên, nhưng trùng vẫn có thể do replay event, import lại dữ liệu, clone test fixtures hoặc lỗi ứng dụng gán lại ID cũ. Database primary key/unique constraint và idempotency vẫn cần thiết.
+Random UUID collisions are unlikely, yet duplicates can still happen due to event replay, re-importing data, cloned test fixtures, or application bugs reassigning old IDs. Database primary key/unique constraints and idempotency remain necessary.
 
-### 13.5. Identifier chưa có giá trị lúc dùng
+### 13.5. Identifier Has No Value When Used
 
-Với assigned ID, ứng dụng phải gán ID trước khi persist. Với generator Hibernate, thời điểm ID có giá trị chịu ảnh hưởng cơ chế generator và lifecycle. Không giả định mọi `@GeneratedValue` đều biết giá trị ngay ở constructor; khi thực sự cần ID ngay khi tạo object, cân nhắc assigned UUID.
+With assigned IDs, the application must set the ID before `persist`. With Hibernate generators, when the ID gets its value depends on the generator mechanism and lifecycle. Do not assume every `@GeneratedValue` is populated in the constructor; if you truly need the ID upon object creation, consider an assigned UUID.
 
-### 13.6. UUID version không như mong đợi
+### 13.6. Unexpected UUID Version
 
-`GenerationType.UUID` không cam kết luôn là v4 hay v7 theo đặc tả. Nếu một hệ thống ngoài kiểm tra version cụ thể, việc chỉ nhận ra ID có 36 ký tự là chưa đủ. Cần xác định thuật toán và generator sử dụng trong runtime.
+`GenerationType.UUID` does not guarantee v4 or v7 by specification. If an external system validates a specific version, merely seeing a 36-character ID is not enough. Verify the algorithm and generator used at runtime.
 
-### 13.7. Tưởng UUID giúp tối ưu mọi truy vấn
+### 13.7. Assuming UUIDs Optimize Every Query
 
-UUID hỗ trợ sinh ID phân tán, nhưng không làm SQL JOIN, index scan hoặc lookup tự nhanh hơn. Khóa rộng hơn có thể tăng dung lượng các index liên quan, nhất là khi UUID được dùng làm foreign key trên bảng lớn. Hãy chọn theo nhu cầu thật.
+UUIDs help distributed ID generation, but they do not inherently make SQL JOINs, index scans, or lookups faster. Wider keys can increase the size of related indexes, especially when UUIDs serve as foreign keys on large tables. Choose based on real requirements.
 
-## 14. Migration từ ID số hoặc chuỗi sang UUID
+## 14. Migrating from Numeric or String IDs to UUID
 
-Thay đổi primary key của bảng đang hoạt động thường ảnh hưởng foreign key, ORM mapping, API, cache, log, các hệ thống tích hợp và dữ liệu lịch sử. Vì vậy không nên thay `Long id` bằng `UUID id` rồi chạy schema update với kỳ vọng dữ liệu tự được chuyển an toàn.
+Changing the primary key of a live table typically affects foreign keys, ORM mappings, APIs, caches, logs, external integrations, and historical data. Therefore, do not replace `Long id` with `UUID id` and run schema update expecting data to convert safely on its own.
 
-Một quy trình chuyển đổi có kiểm soát:
+A controlled migration process:
 
-1. **Xác định phạm vi:** các bảng foreign key, bảng liên kết, API, external integration và nơi lưu ID.
-2. **Chọn chiến lược:** đổi hẳn khóa chính hay thêm một public UUID bên cạnh khóa số.
-3. **Bổ sung cột và backfill:** tạo UUID duy nhất cho dữ liệu cũ; giữ mapping giữa old ID và new ID.
-4. **Cập nhật luồng ghi mới:** đảm bảo bản ghi mới luôn có ID mới theo chiến lược đã chọn.
-5. **Di chuyển quan hệ:** nếu đổi primary key, backfill khóa ngoại, cập nhật constraint và index trong thứ tự migration an toàn.
-6. **Chuyển dần truy vấn/API:** hỗ trợ giai đoạn tương thích nếu cần; xác minh tính nhất quán dữ liệu.
-7. **Hoàn tất chuyển đổi:** chỉ xóa cột/contract cũ sau khi mọi consumer đã được chuyển và kế hoạch rollback rõ ràng.
+1. **Scope assessment:** identify foreign key tables, join tables, APIs, external integrations, and places storing IDs.
+2. **Choose strategy:** replace the primary key outright, or add a public UUID alongside the numeric key.
+3. **Add column and backfill:** generate unique UUIDs for existing data; maintain a mapping between old ID and new ID.
+4. **Update new write paths:** ensure newly created records always receive the new ID under the chosen strategy.
+5. **Migrate relationships:** if replacing the primary key, backfill foreign keys and update constraints and indexes in a safe migration order.
+6. **Gradually transition queries/APIs:** support a compatibility phase if needed; verify data consistency.
+7. **Complete cutover:** drop legacy columns/contracts only after all consumers have migrated and a clear rollback plan is ready.
 
-Trong nhiều hệ thống, thêm `public_id UUID UNIQUE NOT NULL` là phương án ít xáo trộn hơn việc đổi toàn bộ khóa chính, nhất là khi dữ liệu có nhiều quan hệ.
+In many systems, adding `public_id UUID UNIQUE NOT NULL` is far less disruptive than replacing the entire primary key, especially when data has extensive relationships.
 
-### Migration từ UUID dạng text sang native UUID
+### Migrating from Text UUIDs to Native UUID
 
-Nếu hiện có cột `varchar(36)` chứa các UUID hợp lệ, PostgreSQL cho phép chuyển đổi kiểu dữ liệu bằng cast phù hợp. Tuy vậy, dữ liệu lỗi định dạng, khóa ngoại, index, downtime và app deployment phải được giải quyết trước. Không dùng một câu `ALTER TABLE` trong môi trường production mà không chuẩn bị đầy đủ cơ chế migration/rollback.
+If an existing `varchar(36)` column contains valid UUIDs, PostgreSQL allows type conversion using an appropriate cast. Even so, malformed data, foreign keys, indexes, downtime, and app deployment must be planned first. Never run a bare `ALTER TABLE` in production without proper migration/rollback preparation.
 
-## 15. Chọn chiến lược qua các câu hỏi quyết định
+## 15. Choosing a Strategy via Decision Questions
 
-| Câu hỏi | Nếu câu trả lời là... | Lựa chọn nên xem xét |
+| Question | If the Answer Is... | Option to Consider |
 |---|---|---|
-| Có cần sinh ID bên ngoài database? | Có | UUID do app/Hibernate sinh |
-| Có cần ID ngay khi tạo domain object? | Có | Assigned UUID trong app |
-| Đang dùng Jakarta Persistence 3.1+ và Hibernate hỗ trợ? | Có | `GenerationType.UUID` |
-| Đang dùng Hibernate 6.0–6.1? | Có | `@UuidGenerator`, đúng API version |
-| Đang duy trì Hibernate 5.x chưa nâng? | Có | `@GenericGenerator(..., strategy = "uuid2")` hoặc ID do app sinh |
-| Cần UUID v7 để ưu tiên tính thứ tự index? | Có | Generator v7 **được version xác nhận**, hoặc thư viện sinh UUID v7 dùng assigned ID |
-| Database dùng native UUID? | Có | Ưu tiên Java `UUID` và mapping JDBC tương ứng |
-| Schema cũ lưu ID dạng text? | Có | Mapping JDBC character nhất quán hoặc migration có kiểm soát |
-| Không có nhu cầu sinh ID phân tán và bảng rất lớn? | Có | Đánh giá `SEQUENCE`/`BIGINT` trước khi quyết định |
-| Muốn ID khó đoán cho URL? | Có | UUID có thể phù hợp; vẫn bắt buộc kiểm tra quyền đối tượng |
+| Need to generate IDs outside the database? | Yes | App- or Hibernate-generated UUID |
+| Need the ID immediately when creating the domain object? | Yes | Application-assigned UUID |
+| Using Jakarta Persistence 3.1+ and supported Hibernate? | Yes | `GenerationType.UUID` |
+| Using Hibernate 6.0–6.1? | Yes | `@UuidGenerator`, matching API version |
+| Maintaining Hibernate 5.x without upgrading? | Yes | `@GenericGenerator(..., strategy = "uuid2")` or app-generated ID |
+| Need UUID v7 to favor index ordering? | Yes | **Version-verified** v7 generator, or UUID v7 library with assigned ID |
+| Database uses native UUID? | Yes | Prefer Java `UUID` with corresponding JDBC mapping |
+| Legacy schema stores ID as text? | Yes | Consistent JDBC character mapping or controlled migration |
+| No distributed generation needed and table is very large? | Yes | Evaluate `SEQUENCE`/`BIGINT` before deciding |
+| Want unguessable IDs for URLs? | Yes | UUID can fit; object authorization checks remain mandatory |
 
-### Hướng dẫn nhanh theo phiên bản
+### Quick Guide by Version
 
-**Hibernate ORM 5.x / JPA namespace cũ:**
+**Hibernate ORM 5.x / legacy JPA namespace:**
 
 ```java
 @Id
@@ -699,7 +699,7 @@ private UUID id;
 private UUID id;
 ```
 
-**Hibernate ORM 6.2+ với Jakarta Persistence 3.1+:**
+**Hibernate ORM 6.2+ with Jakarta Persistence 3.1+:**
 
 ```java
 @Id
@@ -707,31 +707,31 @@ private UUID id;
 private UUID id;
 ```
 
-**Độc lập ORM, cần ID ngay ở ứng dụng:**
+**ORM-independent, need ID immediately in the application:**
 
 ```java
 @Id
 private UUID id = UUID.randomUUID();
 ```
 
-Ví dụ cuối minh họa assigned identifier bằng UUID v4. Trong hệ thống thực tế có yêu cầu quản lý lifecycle, có thể gán ID trong constructor/factory method thay vì khởi tạo field trực tiếp, miễn là tất cả đường tạo entity mới đều tuân thủ thiết kế đó.
+The final example illustrates an assigned identifier using UUID v4. In real systems with lifecycle rules, the ID can be assigned in a constructor/factory method rather than directly in a field initializer, provided all new-entity creation paths follow that design.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- **UUID là định danh 128 bit; UUID version là cấu trúc/thuật toán; Hibernate version quyết định API generator có sẵn.**
-- **`GenerationType.UUID`** là lựa chọn Jakarta Persistence chuẩn từ 3.1, thuận tiện cho code muốn giữ tính portable; **không chỉ rõ bắt buộc UUID v4 hay v7**.
-- **`@UuidGenerator`** là lựa chọn Hibernate-specific cho các dự án cần điều khiển generator; kiểm tra các `Style` được hỗ trợ bởi đúng phiên bản.
-- **`@GenericGenerator` + `"uuid2"`** thuộc phong cách Hibernate 5.x/legacy và cần được cân nhắc khi nâng cấp.
-- **`UUID.randomUUID()`** cho ứng dụng tự cấp UUID v4 trước persistence, nhưng không thay thế transaction và uniqueness ở database.
-- **Kiểu Java `UUID` không quyết định duy nhất kiểu cột SQL.** JDBC mapping, dialect và schema phải thống nhất.
-- **UUID v4 có thể làm phân bố chèn index ngẫu nhiên; UUID v7 có xu hướng thuận tiện hơn về thứ tự**, nhưng chỉ nên chọn sau khi xác nhận implementation và workload thực tế.
-- **ID không phải cơ chế bảo mật.** Mọi thao tác trên tài nguyên vẫn cần xác thực và phân quyền.
+- **UUID is a 128-bit identifier; UUID version is the structure/algorithm; Hibernate version determines available generator APIs.**
+- **`GenerationType.UUID`** is the standard Jakarta Persistence choice from 3.1 onward, convenient for keeping code portable; **it does not mandate UUID v4 or v7**.
+- **`@UuidGenerator`** is the Hibernate-specific choice for projects needing generator control; check which `Style` values are supported in your exact version.
+- **`@GenericGenerator` + `"uuid2"`** belongs to the Hibernate 5.x/legacy style and should be revisited when upgrading.
+- **`UUID.randomUUID()`** lets the application issue UUID v4 before persistence, though it does not replace transactions and database uniqueness.
+- **Java type `UUID` does not solely dictate the SQL column type.** JDBC mapping, dialect, and schema must agree.
+- **UUID v4 can produce random index insertion distribution; UUID v7 tends to be friendlier to ordering**, yet should only be chosen after verifying the implementation and real workload.
+- **IDs are not a security mechanism.** Every resource operation still requires authentication and authorization.
 
-Khi bắt đầu thiết kế, hãy quyết định **ai sinh ID**, **cần đặc tính UUID nào**, sau đó mới chọn **annotation phù hợp với Hibernate/Jakarta Persistence version** và kiểm tra **kiểu cột database**. Cách tiếp cận này giúp tránh nhiều lỗi khó phát hiện trong nâng cấp framework và migration dữ liệu.
+When starting a design, first decide **who generates the ID** and **which UUID properties are needed**, then choose **the annotation matching your Hibernate/Jakarta Persistence version** and verify the **database column type**. This approach avoids subtle bugs during framework upgrades and data migrations.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Hibernate ORM — trang dự án và tài liệu theo phiên bản](https://hibernate.org/orm/)
+- [Hibernate ORM — project page and versioned documentation](https://hibernate.org/orm/)
 - [Hibernate ORM User Guide — Identifiers](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#identifiers)
 - [Hibernate ORM Javadocs — UuidGenerator](https://docs.jboss.org/hibernate/orm/current/javadocs/org/hibernate/annotations/UuidGenerator.html)
 - [Hibernate ORM Javadocs — JdbcTypeCode](https://docs.jboss.org/hibernate/orm/current/javadocs/org/hibernate/annotations/JdbcTypeCode.html)

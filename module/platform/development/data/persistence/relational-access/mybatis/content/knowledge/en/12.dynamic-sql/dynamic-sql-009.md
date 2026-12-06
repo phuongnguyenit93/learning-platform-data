@@ -1,12 +1,12 @@
-# Xử lý collection null hoặc rỗng trước khi tạo điều kiện
+# Handling Null or Empty Collections Before Building Conditions
 
-Một câu tìm theo danh sách ID thường có dạng `WHERE product_id IN (...)`. Nhưng trước khi dùng `foreach` để tạo phần trong ngoặc, ứng dụng phải quyết định danh sách không được truyền, danh sách rỗng và danh sách chứa phần tử NULL có ý nghĩa gì.
+A query by a list of IDs often takes the form `WHERE product_id IN (...)`. Yet before using `foreach` to generate what goes inside the parentheses, the application must decide what an omitted list, an empty list, and a list containing NULL elements mean.
 
-Trong chương **SQL động** của MYBATIS, quyết định này thuộc hợp đồng giữa đối tượng Java, Mapper và SQL được sinh ra. MyBatis giúp bind từng tham số và ánh xạ kết quả về đối tượng; nó không tự biết một collection rỗng nghĩa là “bỏ bộ lọc”, “không có bản ghi phù hợp” hay “đầu vào không hợp lệ”.
+In the **Dynamic SQL** chapter of MYBATIS, this decision belongs to the contract between Java objects, the Mapper, and the generated SQL. MyBatis binds each parameter and maps results back to objects; it does not automatically know whether an empty collection means "skip the filter", "no matching records", or "invalid input".
 
-Bài học dùng danh sách ID sản phẩm để minh họa cách chọn chính sách, bảo vệ phần điều kiện và xử lý IN/NOT IN. SQL chính dùng PostgreSQL; các nhận xét về collection và `foreach` được trình bày theo mapper XML của MyBatis.
+This lesson uses a product ID list to illustrate choosing policies, guarding conditions, and handling `IN`/`NOT IN`. Primary SQL uses PostgreSQL; notes on collections and `foreach` are presented for MyBatis XML mappers.
 
-## 1. Ba trạng thái khác nhau của đầu vào
+## 1. Three Distinct Input States
 
 ```java
 List<Long> absent = null;
@@ -14,46 +14,46 @@ List<Long> empty = java.util.Collections.emptyList();
 List<Long> selected = java.util.Arrays.asList(101L, 103L);
 ```
 
-Chúng có thể mang những ý nghĩa khác nhau:
+They can carry different meanings:
 
-| Đầu vào | Điều có thể được biểu đạt |
+| Input | What It Can Express |
 |---|---|
-| `null` | Không truyền bộ lọc hoặc thiếu một tham số bắt buộc |
-| Danh sách rỗng | Có yêu cầu chọn nhưng không có ID nào |
-| Danh sách có phần tử | Áp dụng điều kiện cho tập giá trị đã chọn |
+| `null` | Filter not passed or missing a mandatory parameter |
+| Empty list | Selection requested, with zero IDs |
+| List with elements | Apply condition for the selected set of values |
 
-Ngoài ra còn có trạng thái thứ tư cần xử lý:
+Additionally, there is a fourth state to handle:
 
 ```java
 List<Long> containsNull = java.util.Arrays.asList(101L, null);
 ```
 
-Collection này không NULL và cũng không rỗng. Một guard chỉ kiểm tra collection sẽ không phát hiện phần tử NULL bên trong.
+This collection is neither NULL nor empty. A guard that only checks the collection itself will not catch the NULL element inside.
 
-Không nên gộp mọi trạng thái ngay từ đầu nếu nghiệp vụ cần phân biệt chúng. Ví dụ, tự đổi collection NULL thành danh sách rỗng có thể làm mất thông tin “người gọi không yêu cầu bộ lọc”.
+Do not collapse all states upfront if business logic needs to distinguish them. For instance, converting a NULL collection into an empty list automatically can erase the distinction "the caller did not request a filter".
 
-## 2. Chọn chính sách trước khi viết foreach
+## 2. Choose Policy Before Writing foreach
 
-Không có một quy tắc đúng cho mọi truy vấn. Cần xác định theo mục đích:
+No single rule fits every query. Decide based on intent:
 
-| Trường hợp sử dụng | Collection NULL | Collection rỗng |
+| Use Case | NULL Collection | Empty Collection |
 |---|---|---|
-| Tìm kiếm với bộ lọc ID tùy chọn | Có thể bỏ bộ lọc | Có thể trả không có hàng nếu đây là tập lựa chọn rỗng |
-| Đọc các bản ghi đã được chọn | Thường từ chối vì thiếu tham số | Có thể trả danh sách rỗng mà không gọi cơ sở dữ liệu |
-| Cập nhật các ID được chọn | Thường từ chối | Có thể trả số hàng bằng 0 mà không chạy UPDATE |
-| Danh sách loại trừ tùy chọn | Theo hợp đồng không loại trừ hoặc từ chối | Thường không có giá trị cần loại trừ |
-| Tập ID được phép truy cập do dịch vụ tính ra | Cần xử lý đúng lỗi hoặc trạng thái chưa xác định | Không có ID được phép, không được tự mở rộng thành toàn bộ dữ liệu |
+| Search with optional ID filter | Can drop filter | Can return no rows if this represents an empty selection set |
+| Read selected records | Usually rejected as missing parameter | Can return empty list without querying database |
+| Update selected IDs | Usually rejected | Can return 0 affected rows without running UPDATE |
+| Optional exclusion list | Per contract, exclude nothing or reject | Usually no values to exclude |
+| Service-computed accessible ID set | Must handle error or undetermined state properly | No permitted IDs; must not expand to all data |
 
-Bài học dùng hai hợp đồng đọc riêng:
+This lesson uses two separate read contracts:
 
-1. **findSelected:** dịch vụ yêu cầu một danh sách được truyền rõ; NULL là lỗi, rỗng trả kết quả rỗng.
-2. **searchOptionalIds:** NULL nghĩa là không lọc theo ID; danh sách rỗng nghĩa là không chọn bản ghi nào.
+1. **findSelected:** the service requires an explicitly passed list; NULL is an error, empty returns empty results.
+2. **searchOptionalIds:** NULL means do not filter by ID; an empty list means no records selected.
 
-Hai phương thức có thể dùng cùng bảng nhưng không nên mơ hồ dùng cùng một quy tắc cho mọi caller.
+Both methods can query the same table, but must not ambiguously apply the same rule to every caller.
 
-## 3. foreach không tự tạo một điều kiện hợp lệ khi danh sách rỗng
+## 3. foreach Does Not Produce a Valid Condition When Empty
 
-Cấu hình thường gặp:
+Common configuration:
 
 ```xml
 AND product_id IN
@@ -64,17 +64,17 @@ AND product_id IN
 </foreach>
 ```
 
-Khi danh sách có hai phần tử, SQL tương đương:
+When the list has two elements, the SQL is equivalent to:
 
 ```sql
 AND product_id IN (?, ?)
 ```
 
-Nhưng với danh sách rỗng, `foreach` không tạo phần mở, các phần tử và phần đóng như một danh sách bình thường. Đoạn `AND product_id IN` nằm ngoài vòng lặp vẫn còn, làm SQL thiếu nội dung.
+However, with an empty list, `foreach` emits no opening token, elements, or closing token as a normal list. The `AND product_id IN` outside the loop remains, leaving SQL incomplete.
 
-Không nên cố tạo `IN ()` như một giải pháp chung. Cú pháp đó không phải cách diễn đạt tập rỗng có thể áp dụng an toàn trên mọi hệ quản trị; trong PostgreSQL của ví dụ, nó không hợp lệ.
+Do not try to emit `IN ()` as a general solution. That syntax is not a safe way to express an empty set across all database engines; in this lesson's PostgreSQL, it is invalid.
 
-### Đưa cả IN vào open có một hệ quả khác
+### Putting IN Inside open Has a Different Consequence
 
 ```xml
 <foreach collection="ids"
@@ -86,13 +86,13 @@ Không nên cố tạo `IN ()` như một giải pháp chung. Cú pháp đó kh�
 </foreach>
 ```
 
-Khi collection rỗng, toàn bộ phần điều kiện này có thể không xuất hiện. SQL có thể hợp lệ về cú pháp nhưng không còn lọc theo ID.
+When the collection is empty, this entire condition can disappear. The SQL may be syntactically valid yet no longer filter by ID.
 
-Nếu yêu cầu là đọc đúng tập ID đã chọn, việc bỏ điều kiện đã thay đổi ý nghĩa từ tập rỗng thành phạm vi rộng hơn. Chọn vị trí của `open` không thay thế chính sách nghiệp vụ.
+If the requirement is to read the exact set of selected IDs, dropping the condition changes the meaning from an empty set to a broader scope. Where `open` is placed does not replace business policy.
 
-## 4. Guard phải bao quanh toàn bộ điều kiện
+## 4. Guards Must Wrap the Entire Condition
 
-Với một bộ lọc mà cả NULL lẫn rỗng đều được định nghĩa là bỏ lọc, có thể viết:
+For a filter where both NULL and empty are defined as omitting the filter, you can write:
 
 ```xml
 <if test="ids != null and ids.size() &gt; 0">
@@ -105,13 +105,13 @@ Với một bộ lọc mà cả NULL lẫn rỗng đều được định nghĩa
 </if>
 ```
 
-Guard bao quanh cả `AND product_id IN` và vòng lặp. Như vậy không để lại một mảnh cú pháp khi vòng lặp không tạo nội dung.
+The guard wraps both `AND product_id IN` and the loop. Thus no stray syntax fragment is left behind when the loop produces no content.
 
-Tuy nhiên, cấu hình trên chỉ đúng nếu bỏ lọc cho cả hai trạng thái là điều đã được quyết định. Nó không phù hợp một cách tự động với truy vấn “đọc các ID được chọn”.
+However, this configuration is only correct if omitting the filter for both states is the intended decision. It does not fit "read selected IDs" automatically.
 
-Trong OGNL, kiểm tra `ids != null` trước giúp biểu thức phía sau không gọi `size()` trên collection NULL.
+In OGNL, checking `ids != null` first keeps the subsequent expression from calling `size()` on a NULL collection.
 
-Không dùng:
+Do not write:
 
 ```xml
 <if test="ids">
@@ -119,9 +119,9 @@ Không dùng:
 </if>
 ```
 
-để mặc định kiểm tra danh sách có phần tử. Một đối tượng collection không NULL không được coi như điều kiện “size lớn hơn 0” chỉ vì người viết mong muốn như vậy.
+assuming it checks whether a list has elements. A non-NULL collection object is not treated as "size greater than 0" just because the author expects it.
 
-## 5. Dữ liệu thực hành
+## 5. Practice Data
 
 ```sql
 CREATE TABLE product (
@@ -142,11 +142,11 @@ VALUES
     (201, 2, 10, 'Sổ tenant khác', TRUE);
 ```
 
-Điều kiện tenant được giữ độc lập với danh sách ID. Một ID có trong đầu vào không tự chứng minh bản ghi đó thuộc phạm vi caller được phép đọc hoặc sửa.
+The tenant condition is kept independent of the ID list. An ID appearing in input does not prove that record belongs to the scope the caller is permitted to read or modify.
 
-`category_id` cho phép NULL để minh họa thêm sự khác nhau giữa phần tử NULL trong danh sách và điều kiện SQL `IS NULL`.
+`category_id` allows NULL to further illustrate the difference between a NULL element in a list and the SQL `IS NULL` condition.
 
-## 6. JavaBean và interface mapper
+## 6. JavaBean and Mapper Interface
 
 ### 6.1. ProductView
 
@@ -219,21 +219,21 @@ public interface ProductMapper {
 }
 ```
 
-Dùng `@Param("ids")` làm tên collection rõ ràng. Nếu tên tham số đổi, phải cập nhật cả biểu thức guard lẫn `collection="..."`.
+Using `@Param("ids")` makes the collection name explicit. If the parameter name changes, both the guard expression and `collection="..."` must be updated.
 
-Các quy ước tên như `list` hoặc `collection` trong một số chữ ký không thay thế việc hiểu tên thực tế mà mapper đang sử dụng. Một tên sai không phải một danh sách rỗng hợp lệ để tùy ý bỏ qua.
+Naming conventions like `list` or `collection` in certain signatures do not substitute for understanding the actual name used by the mapper. A wrong name is not a valid empty list to ignore casually.
 
-## 7. Mapping tập ID được chọn: không có phần tử thì không có hàng
+## 7. Mapping a Selected ID Set: No Elements Means No Rows
 
-Các XML của bài được đặt trong:
+The lesson's XML declarations are placed inside:
 
 ```xml
 <mapper namespace="example.products.ProductMapper">
-    <!-- ResultMap và các statement đặt tại đây. -->
+    <!-- ResultMap and statements go here. -->
 </mapper>
 ```
 
-Khai báo kết quả:
+Result declaration:
 
 ```xml
 <resultMap id="productViewMap"
@@ -270,22 +270,22 @@ Statement:
 </select>
 ```
 
-Ở dịch vụ, NULL được xem là đầu vào không hợp lệ và collection rỗng có thể được trả ngay. Nhánh mặc định trong XML còn giữ tính chất không mở rộng truy vấn nếu mapper được gọi trực tiếp với NULL hoặc rỗng.
+In the service, NULL is treated as invalid input and an empty collection can be returned immediately. The default branch in XML preserves the "do not widen query" property if the mapper is called directly with NULL or empty.
 
-`AND 1 = 0` là một điều kiện sai tường minh. Không cần dùng một ID đặc biệt như `-1` rồi giả định hệ thống sẽ không bao giờ có ID đó.
+`AND 1 = 0` is an explicit false condition. There is no need to use a magic ID like `-1` and assume the system will never contain that ID.
 
-Hai cách có cùng ý nghĩa tập kết quả nhưng khác chi phí:
+Both approaches yield the same result set semantics with different costs:
 
-| Cách xử lý danh sách rỗng | Kết quả | Có thực thi SQL không? |
+| Empty-List Handling | Result | Executes SQL? |
 |---|---|---|
-| Dịch vụ trả ngay danh sách rỗng | Không có phần tử | Không |
-| Mapper dùng nhánh `AND 1 = 0` | Không có hàng | Có một câu SQL |
+| Service returns empty list immediately | No elements | No |
+| Mapper uses `AND 1 = 0` branch | No rows | Yes, one SQL query |
 
-Nhánh trong mapper không tự thực hiện validation ở tầng dịch vụ. Cần giữ rõ trách nhiệm của mỗi lớp.
+The branch in the mapper does not perform service-layer validation on its own. Keep each layer's responsibilities distinct.
 
-## 8. NULL bỏ lọc, rỗng trả không có hàng
+## 8. NULL Drops Filter, Empty Returns No Rows
 
-Với hợp đồng tìm kiếm tùy chọn, có thể dùng:
+For an optional search contract, you can use:
 
 ```xml
 <select id="searchOptionalIds" resultMap="productViewMap">
@@ -313,40 +313,40 @@ Với hợp đồng tìm kiếm tùy chọn, có thể dùng:
 </select>
 ```
 
-Ba kết quả của tenant 1:
+Three outcomes for tenant 1:
 
-| ids | Điều kiện thêm | Kết quả mẫu |
+| ids | Added Condition | Sample Result |
 |---|---|---|
-| NULL | Không thêm bộ lọc ID | `101`, `102`, `103` |
-| `[]` | `AND 1 = 0` | Không có hàng |
+| NULL | No ID filter added | `101`, `102`, `103` |
+| `[]` | `AND 1 = 0` | No rows |
 | `[101, 103]` | `AND product_id IN (?, ?)` | `101`, `103` |
 
-Không nên tự chuyển NULL thành `Collections.emptyList()` trước khi gọi phương thức này nếu cần giữ hai ý nghĩa khác nhau. Ngược lại, một API khác có thể chủ động gộp hai trạng thái; điều quan trọng là làm rõ hợp đồng.
+Do not automatically convert NULL to `Collections.emptyList()` before calling this method if the two distinct meanings must be preserved. Conversely, another API may intentionally merge the two states; what matters is making the contract explicit.
 
-Ví dụ không có phân trang để tập trung vào chính sách collection. Trong một chức năng danh sách lớn, cần bổ sung giới hạn và thứ tự theo hợp đồng truy vấn, nhất là ở nhánh NULL bỏ lọc ID.
+The example omits pagination to focus on collection policy. In a large listing feature, limits and ordering must be added per the query contract, especially for the NULL branch where the ID filter is dropped.
 
-## 9. Chuẩn hóa danh sách ở dịch vụ
+## 9. Normalizing the List in the Service
 
-Với truy vấn theo tập ID được chọn, có thể xác định chính sách:
+For a query by selected ID set, you can define the policy:
 
-- NULL: từ chối.
-- Rỗng: trả kết quả rỗng.
-- Phần tử NULL hoặc ID không hợp lệ: từ chối.
-- ID lặp: loại trùng vì điều kiện IN có ngữ nghĩa tập hợp.
+- NULL: reject.
+- Empty: return empty result.
+- NULL element or invalid ID: reject.
+- Duplicate IDs: deduplicate since `IN` has set semantics.
 
-Một helper minh họa:
+An illustrative helper:
 
 ```java
 private static java.util.List<Long> normalizeSelectedIds(
         java.util.List<Long> ids) {
     if (ids == null) {
-        throw new IllegalArgumentException("Danh sách ID phải được truyền rõ");
+        throw new IllegalArgumentException("ID list must be explicitly provided");
     }
 
     java.util.List<Long> snapshot = new java.util.ArrayList<>(ids);
     for (Long id : snapshot) {
         if (id == null || id <= 0) {
-            throw new IllegalArgumentException("ID phải là số dương khác null");
+            throw new IllegalArgumentException("ID must be a positive non-null number");
         }
     }
 
@@ -356,15 +356,15 @@ private static java.util.List<Long> normalizeSelectedIds(
 }
 ```
 
-Quy tắc ID dương là lựa chọn của ví dụ, không phải yêu cầu chung của MyBatis. Chỉ áp dụng nó nếu miền ID thực tế có quy tắc đó.
+The positive-ID rule is a choice of this example, not a general MyBatis requirement. Apply it only if your actual ID domain enforces that rule.
 
-Tạo một bản sao cũng giúp tránh việc caller thay đổi cùng danh sách trong lúc mapper đang tạo SQL và tham số. Không chia sẻ một collection đang bị sửa đồng thời cho quá trình binding.
+Making a snapshot copy also prevents the caller from mutating the same list while the mapper is building SQL and parameters. Never share a concurrently mutated collection with the binding process.
 
-Loại trùng ở đây giảm placeholder dư và giữ thứ tự đầu vào trong danh sách đã chuẩn hóa. Tuy nhiên, SQL vẫn trả theo `ORDER BY product_id`; nó không tự giữ thứ tự của danh sách IN.
+Deduplicating here reduces redundant placeholders and keeps encounter order in the normalized list. However, SQL still returns rows per `ORDER BY product_id`; it does not automatically preserve the `IN` list order.
 
-## 10. Gọi mapper sau khi xử lý collection rỗng
+## 10. Calling the Mapper After Handling an Empty Collection
 
-Đoạn mã sau nằm trong một phương thức đã có `SqlSessionFactory sqlSessionFactory` và dữ liệu tenant phù hợp:
+The snippet below sits inside a method that already has `SqlSessionFactory sqlSessionFactory` and matching tenant data:
 
 ```java
 java.util.List<Long> requestedIds =
@@ -383,15 +383,15 @@ if (ids.isEmpty()) {
 }
 ```
 
-Với dữ liệu mẫu, kết quả gồm sản phẩm `101` và `103` theo thứ tự SQL. ID trùng trong đầu vào không tạo hai bản sao của cùng sản phẩm do chính điều kiện IN.
+With the sample data, the result includes products `101` and `103` in SQL order. Duplicate IDs in input do not produce two copies of the same product under the `IN` condition itself.
 
-Nếu đầu vào có ID không tồn tại hoặc không thuộc tenant, kết quả có thể ít hơn số ID phân biệt. Không coi việc số hàng thấp hơn độ dài danh sách là lỗi ánh xạ một cách tự động.
+If input contains non-existent IDs or IDs from another tenant, results may be fewer than the distinct IDs. Do not treat a row count lower than the list length as an automatic mapping error.
 
-Khi dịch vụ cần phân biệt ID không tồn tại với ID không thuộc phạm vi, phải có quy tắc nghiệp vụ phù hợp; không được bỏ điều kiện tenant để làm số lượng kết quả khớp đầu vào.
+When the service must distinguish non-existent IDs from out-of-scope IDs, apply an appropriate business rule; never drop the tenant condition to make the result count match the input.
 
-## 11. Với UPDATE, không để danh sách rỗng biến thành phạm vi rộng hơn
+## 11. For UPDATE, Never Let an Empty List Widen the Scope
 
-Một mapper cập nhật tập được chọn có thể giữ cấu trúc:
+A mapper updating a selected set can keep the structure:
 
 ```xml
 <update id="disableSelected">
@@ -414,9 +414,9 @@ Một mapper cập nhật tập được chọn có thể giữ cấu trúc:
 </update>
 ```
 
-Dịch vụ có thể dùng cùng helper cho hợp đồng tập chọn, rồi trả `0` ngay khi danh sách rỗng. Nhánh trong XML vẫn không biến rỗng thành cập nhật toàn tenant nếu có một đường gọi trực tiếp.
+The service can reuse the same helper for the selected-set contract and return `0` immediately on an empty list. The branch in XML still prevents an empty list from turning into a tenant-wide update if called directly.
 
-Cách viết chỉ có:
+Writing only:
 
 ```xml
 <if test="ids != null and ids.size() &gt; 0">
@@ -424,15 +424,15 @@ Cách viết chỉ có:
 </if>
 ```
 
-sẽ bỏ toàn bộ điều kiện ID khi danh sách rỗng. Nếu UPDATE chỉ còn điều kiện tenant, phạm vi đã khác yêu cầu “cập nhật các ID được chọn”.
+drops the entire ID condition when the list is empty. If the UPDATE retains only the tenant condition, the scope diverges from "update selected IDs".
 
-Validation và điều kiện SQL cần nhất quán với nhau. Không dùng việc truy vấn rỗng không báo lỗi như bằng chứng rằng mapper đã giữ đúng phạm vi.
+Validation and SQL conditions must agree. Do not treat an empty query succeeding without error as proof that the mapper preserved the right scope.
 
-Nếu cập nhật được chia thành nhiều lô, giao dịch cần phản ánh yêu cầu cùng thành công hoặc cùng thất bại của thao tác nghiệp vụ. Số hàng bị tác động còn phụ thuộc bản ghi thực sự khớp và ngữ nghĩa cập nhật của môi trường, không đơn giản bằng độ dài danh sách đầu vào.
+If an update is split into multiple chunks, transactions must reflect the all-or-nothing requirement of the business operation. Affected row counts also depend on actually matched rows and the environment's update-counting semantics, not simply the input list length.
 
-## 12. nullable của foreach không quyết định ý nghĩa bộ lọc
+## 12. foreach nullable Does Not Decide Filter Semantics
 
-Từ MyBatis 3.5.9, `foreach` có thuộc tính `nullable`; cấu hình toàn cục có `nullableOnForEach`. Ví dụ:
+Since MyBatis 3.5.9, `foreach` has a `nullable` attribute; global settings include `nullableOnForEach`. Example:
 
 ```xml
 <foreach collection="ids"
@@ -445,94 +445,94 @@ Từ MyBatis 3.5.9, `foreach` có thuộc tính `nullable`; cấu hình toàn c�
 </foreach>
 ```
 
-`nullable="true"` cho phép bỏ qua vòng lặp khi biểu thức collection được đánh giá ra NULL, thay vì xử lý như một lỗi collection NULL theo chính sách không cho phép.
+`nullable="true"` allows skipping the loop when the `collection` expression evaluates to NULL instead of treating it as a NULL-collection error under a disallowing policy.
 
-Khi không chỉ định thuộc tính cục bộ, thiết lập toàn cục có thể được dùng. Mặc định của `nullableOnForEach` là `false`; cần đối chiếu phiên bản và cấu hình ứng dụng thực tế trước khi sử dụng thuộc tính này.
+When the local attribute is omitted, the global setting may apply. The default of `nullableOnForEach` is `false`; verify your actual version and application configuration before relying on this attribute.
 
-Điều cần phân biệt:
+Distinctions to keep clear:
 
-| Cơ chế | Điều nó giải quyết |
+| Mechanism | What It Solves |
 |---|---|
-| `nullable` | Cách foreach xử lý collection được đánh giá ra NULL |
-| Kiểm tra size/isEmpty | Có phần tử để lặp hay không |
-| Choose/if hoặc xử lý dịch vụ | Bộ lọc nên bị bỏ, trả tập rỗng hay bị từ chối |
-| Kiểm tra từng phần tử | Giá trị bên trong danh sách có hợp lệ không |
+| `nullable` | How `foreach` handles a collection expression evaluating to NULL |
+| `size`/`isEmpty` check | Whether there are elements to iterate |
+| `choose`/`if` or service handling | Whether filter should be dropped, return empty set, or be rejected |
+| Per-element check | Whether values inside the list are valid |
 
-Nullable không tự thêm `AND 1 = 0`, không tạo một tập rỗng theo nghiệp vụ và không kiểm tra mọi phần tử. Nó cũng không sửa một tên tham số sai hay mọi lỗi truy cập đường dẫn lồng nhau trong biểu thức collection.
+`nullable` does not add `AND 1 = 0`, create a business empty set, or validate elements. Nor does it fix a wrong parameter name or nested property access errors in the `collection` expression.
 
-Nếu `AND product_id IN` đặt ngoài foreach, cho phép bỏ vòng lặp NULL vẫn có thể để lại SQL thiếu. Nếu cả điều kiện nằm trong `open`, bỏ vòng lặp lại có thể làm điều kiện biến mất. Cần chọn chính sách trước rồi mới chọn cấu trúc phù hợp.
+If `AND product_id IN` sits outside `foreach`, allowing a NULL loop to be skipped can still leave incomplete SQL. If the whole condition sits inside `open`, skipping the loop can make the condition vanish. Choose the policy first, then pick the structure.
 
-## 13. Phần tử NULL và logic ba giá trị của SQL
+## 13. NULL Elements and Three-Valued SQL Logic
 
-Giả sử một danh sách danh mục là:
+Suppose a category list is:
 
 ```text
 [10, NULL]
 ```
 
-Nó không tương đương với:
+It is not equivalent to:
 
 ```sql
 category_id = 10 OR category_id IS NULL
 ```
 
-SQL:
+The SQL:
 
 ```sql
 category_id IN (10, NULL)
 ```
 
-không tự xem NULL là một giá trị so sánh bằng NULL. Hàng `category_id IS NULL` không được chọn chỉ vì danh sách có một phần tử NULL.
+does not treat NULL as a value matching NULL via equality. A row with `category_id IS NULL` is not selected just because the list contains a NULL element.
 
-Nếu nghiệp vụ cần “danh mục thuộc tập hoặc chưa phân loại”, nên mô hình hóa bằng hai dữ liệu rõ ràng:
+If business logic needs "category in set or uncategorized", model it with two explicit inputs:
 
 ```text
 categoryIds = [10]
 includeUncategorized = true
 ```
 
-Sau đó tạo nhóm điều kiện có ngoặc tương ứng khi cần. Khi tập categoryIds rỗng, nhánh `IS NULL` vẫn có thể hợp lệ nếu cờ được bật; đó là một bảng chính sách cần quyết định riêng, không dùng nguyên guard của productIds một cách máy móc.
+Then build a parenthesized condition group when needed. When `categoryIds` is empty, the `IS NULL` branch can still be valid if the flag is enabled; that is a policy table to decide separately rather than copying the `productIds` guard mechanically.
 
-Đối với ID bắt buộc khác NULL của ví dụ, từ chối phần tử NULL ở dịch vụ giữ hợp đồng đơn giản hơn việc để driver bind một giá trị NULL rồi dựa vào kết quả SQL.
+For the example's mandatory non-NULL IDs, rejecting NULL elements in the service keeps the contract simpler than letting the driver bind a NULL value and relying on SQL evaluation.
 
-## 14. NOT IN cần chính sách riêng cho tập rỗng và NULL
+## 14. NOT IN Needs Its Own Policy for Empty Sets and NULL
 
-Với điều kiện loại trừ:
+With an exclusion condition:
 
 ```sql
 product_id NOT IN (101, NULL)
 ```
 
-những ID khác 101 không vì thế đều được chọn. Thành phần so sánh với NULL có thể làm biểu thức trở thành UNKNOWN; WHERE chỉ giữ những hàng thỏa TRUE. Kết quả có thể khác xa ý định loại trừ một danh sách ID thông thường.
+IDs other than 101 will not necessarily all be selected. The comparison against NULL can make the expression UNKNOWN; `WHERE` keeps only rows evaluating to TRUE. Results can differ drastically from ordinary list-exclusion intuition.
 
-Không tự dùng cùng danh sách chưa kiểm tra cho IN và NOT IN.
+Do not reuse an unvalidated list blindly across `IN` and `NOT IN`.
 
-Nếu hợp đồng là “loại các ID đã truyền”, thì:
+If the contract is "exclude the passed IDs", then:
 
-- Danh sách loại trừ rỗng thường nghĩa là không loại bản ghi nào theo danh sách đó.
-- Danh sách loại trừ NULL phải được định nghĩa là không yêu cầu hoặc lỗi.
-- Phần tử NULL cần được từ chối hoặc chuyển thành một chính sách SQL rõ ràng.
+- An empty exclusion list usually means exclude no records by that list.
+- A NULL exclusion list must be defined as no exclusion requested or an error.
+- NULL elements must be rejected or translated into an explicit SQL policy.
 
-Với cột có thể NULL, ngay cả `NOT IN` chỉ chứa giá trị không NULL cũng không tự chọn những hàng có cột NULL. Nếu muốn giữ chúng, cần biểu thức như `... OR category_id IS NULL` được nhóm đúng với các điều kiện chung.
+For nullable columns, even a `NOT IN` containing only non-NULL values will not automatically select rows where the column is NULL. If you want to keep them, an expression like `... OR category_id IS NULL` properly grouped with global conditions is required.
 
-Không thay một `NOT IN` rỗng bằng điều kiện sai của IN rỗng. Hai phép toán có ý nghĩa tập hợp khác nhau:
+Do not replace an empty `NOT IN` with the false condition of an empty `IN`. The two operations have different set semantics:
 
 ```text
-x thuộc tập rỗng       → không có phần tử phù hợp
-x không thuộc tập rỗng → không loại x vì tập đó
+x in empty set     → no matching elements
+x not in empty set → do not exclude x because of that set
 ```
 
-Các trạng thái SQL NULL vẫn cần được xem riêng bên cạnh ý nghĩa tập hợp đó.
+SQL NULL states must still be considered separately alongside those set semantics.
 
-## 15. Collection trong DTO, array và Map
+## 15. Collections in DTOs, Arrays, and Maps
 
-Khi mapper nhận:
+When a mapper receives:
 
 ```java
 search(@Param("filter") SearchFilter filter)
 ```
 
-và danh sách ở `filter.ids`, guard cần bảo vệ cả đối tượng chứa nếu nó được phép NULL:
+and the list is at `filter.ids`, the guard must also protect the enclosing object if it is allowed to be NULL:
 
 ```xml
 <when test="filter != null and filter.ids != null and filter.ids.size() &gt; 0">
@@ -540,74 +540,74 @@ và danh sách ở `filter.ids`, guard cần bảo vệ cả đối tượng ch�
 </when>
 ```
 
-Một guard cho `ids` không tự áp dụng vào một đường dẫn khác. Các placeholder và `collection` cũng phải dùng đúng đường dẫn.
+A guard on `ids` does not protect a different path. Placeholders and `collection` must also use the matching path.
 
-Các cấu trúc Java khác nhau có cách kiểm tra phù hợp:
+Different Java structures have appropriate checks:
 
-| Dữ liệu | Ví dụ kiểm tra trước khi lặp |
+| Data | Example Pre-Loop Check |
 |---|---|
-| `List` hoặc `Set` | Khác NULL và `size() > 0` hoặc không `isEmpty()` |
-| Array | Khác NULL và `length > 0` |
-| Map | Khác NULL và không `isEmpty()`, đồng thời xác định rõ muốn lặp key hay value |
+| `List` or `Set` | Non-NULL and `size() > 0` or not `isEmpty()` |
+| Array | Non-NULL and `length > 0` |
+| Map | Non-NULL and not `isEmpty()`, while clarifying whether keys or values are iterated |
 
-Không thay một chuỗi `"101,103"` vào vị trí `List<Long>` rồi mong foreach tự phân tách. Binding một chuỗi vào một placeholder IN cũng không tạo hai tham số số nguyên.
+Do not pass a string `"101,103"` in place of `List<Long>` and expect `foreach` to split it. Binding a string into a single `IN` placeholder does not create two integer parameters either.
 
-Cần parse và kiểm tra dữ liệu đầu vào thành kiểu Java đúng. Không ghép danh sách thô vào SQL bằng `${...}` để tránh mô hình collection.
+Parse and validate input data into the right Java type. Never inject raw lists into SQL with `${...}` to bypass the collection model.
 
-## 16. Danh sách lớn và chia nhóm không được làm đổi chính sách rỗng
+## 16. Large Lists and Chunking Must Not Alter Empty Policy
 
-Danh sách có hàng nghìn ID có thể gặp giới hạn số tham số, kích thước SQL hoặc chi phí kế hoạch theo hệ quản trị và driver. Sau khi xử lý NULL, rỗng, phần tử và loại trùng, có thể cần một giới hạn nghiệp vụ hoặc chiến lược tải phù hợp.
+Lists with thousands of IDs can hit parameter-count limits, SQL size limits, or query-plan costs depending on the database engine and driver. After handling NULL, empty, elements, and deduplication, an API limit or an appropriate loading strategy may be needed.
 
-Nếu chia thành nhiều nhóm trong cùng biểu thức:
-
-```text
-IN nhóm 1 OR IN nhóm 2
-```
-
-cần có ngoặc để các điều kiện chung vẫn áp dụng cho toàn bộ các nhóm.
-
-Với loại trừ, cách kết hợp tương ứng là:
+If splitting into multiple groups within one expression:
 
 ```text
-NOT IN nhóm 1 AND NOT IN nhóm 2
+IN group 1 OR IN group 2
 ```
 
-khi các phần tử không NULL và hợp đồng phù hợp. Dùng OR như IN sẽ làm thay đổi ý nghĩa loại trừ.
+parentheses are required so common conditions still apply across all groups.
 
-Nếu chia thành nhiều truy vấn, việc hợp nhất cần giữ đúng tính duy nhất, thứ tự và phân trang toàn cục. Chạy LIMIT riêng trên mỗi nhóm rồi nối kết quả không tự tạo một trang đúng của cả tập.
+For exclusion, the corresponding combination is:
 
-Một số cơ sở dữ liệu có cách truyền tập giá trị bằng array, bảng tạm hoặc cơ chế khác. Dù chọn cách nào, NULL và tập rỗng vẫn cần chính sách rõ; công nghệ truyền tham số không thay thế ý nghĩa của đầu vào.
+```text
+NOT IN group 1 AND NOT IN group 2
+```
 
-## 17. Ma trận quan sát hành vi
+when elements are non-NULL and the contract permits. Using `OR` like `IN` alters exclusion semantics.
 
-Với tenant 1 và các mapper của bài:
+If splitting into multiple queries, merging must preserve uniqueness, ordering, and global pagination. Running `LIMIT` separately on each chunk and concatenating results does not automatically produce a valid page across the whole set.
 
-| Đầu vào | findSelected qua dịch vụ | searchOptionalIds theo hợp đồng |
+Some databases offer ways to pass value sets via arrays, temporary tables, or other mechanisms. Whichever approach is chosen, NULL and empty sets still require explicit policy; parameter-passing technology does not replace input semantics.
+
+## 17. Behavior Observation Matrix
+
+With tenant 1 and the lesson's mappers:
+
+| Input | findSelected via Service | searchOptionalIds per Contract |
 |---|---|---|
-| NULL | Báo thiếu danh sách | Bỏ bộ lọc ID |
-| `[]` | Trả ngay danh sách rỗng | SQL có điều kiện sai, không có hàng |
-| `[101]` | Sản phẩm 101 | Sản phẩm 101 |
-| `[101, 103]` | Hai sản phẩm tương ứng | Hai sản phẩm tương ứng |
-| `[101, 101]` | Một ID sau chuẩn hóa, một bản ghi | Không tự tạo bản sao chỉ vì IN có giá trị lặp |
-| `[9999]` | Không có hàng | Không có hàng |
-| `[201]` | Không có hàng thuộc tenant 1 | Không có hàng thuộc tenant 1 |
-| `[101, NULL]` | Từ chối theo chính sách phần tử | Cần áp dụng chính sách phần tử đã xác định trước mapper |
+| NULL | Reports missing list | Drops ID filter |
+| `[]` | Returns empty list immediately | SQL has false condition, no rows |
+| `[101]` | Product 101 | Product 101 |
+| `[101, 103]` | Both matching products | Both matching products |
+| `[101, 101]` | One ID after normalization, one record | Does not duplicate rows just because `IN` has repeats |
+| `[9999]` | No rows | No rows |
+| `[201]` | No rows in tenant 1 | No rows in tenant 1 |
+| `[101, NULL]` | Rejected per element policy | Must apply element policy defined before mapper |
 
-Với đường gọi mapper trực tiếp của `findSelected`, NULL hoặc rỗng đi vào nhánh `AND 1 = 0`. Điều đó khác cách dịch vụ từ chối NULL hoặc bỏ lượt SQL cho danh sách rỗng; cần biết đang quan sát lớp nào.
+When calling the `findSelected` mapper directly, NULL or empty enters the `AND 1 = 0` branch. That differs from the service rejecting NULL or skipping SQL for an empty list; know which layer you are observing.
 
-Đối chiếu cả SQL cuối, số placeholder, giá trị bind và tập kết quả. Một SQL không lỗi cú pháp nhưng mất điều kiện ID vẫn có thể sai phạm vi.
+Cross-check final SQL, placeholder counts, bound values, and result sets. An SQL statement without syntax errors that drops the ID condition can still have the wrong scope.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-Với dữ liệu và mapper của bài:
+Using the lesson's data and mappers:
 
-1. Chạy luồng chọn ID với NULL, rỗng, một và nhiều ID; mô tả lớp nào xử lý từng trạng thái.
-2. So sánh NULL và rỗng trong phương thức tìm kiếm tùy chọn; xác định vì sao không được chuẩn hóa hai trạng thái giống nhau trong hợp đồng này.
-3. Phân tích hai vị trí đặt `AND product_id IN`: ngoài foreach và trong open; xác định lỗi cú pháp hoặc thay đổi phạm vi khi collection rỗng.
-4. Quan sát một danh sách ID lặp và một ID ngoài tenant; đối chiếu số hàng với ý nghĩa của IN cùng bộ lọc chung.
-5. Thử thiết kế một bộ lọc danh mục có includeUncategorized thay vì đưa NULL vào danh sách.
-6. Phân tích NOT IN với phần tử NULL và đề xuất chính sách loại trừ rõ ràng.
-7. Thiết kế cập nhật tập chọn sao cho NULL bị từ chối, rỗng không sửa dữ liệu và mapper không bỏ điều kiện ID ngoài ý muốn.
-8. Xây dựng một trường hợp danh sách lớn cần chia nhóm, chỉ ra cách giữ ngoặc, điều kiện chung và thứ tự kết quả.
+1. Run the selected-ID flow with NULL, empty, single, and multiple IDs; describe which layer handles each state.
+2. Compare NULL and empty in the optional search method; explain why the two states must not be normalized identically under this contract.
+3. Analyze placing `AND product_id IN` in two positions: outside `foreach` and inside `open`; identify syntax errors or scope changes when the collection is empty.
+4. Observe a list with duplicate IDs and an out-of-tenant ID; compare row count against `IN` semantics and common filters.
+5. Design a category filter with `includeUncategorized` instead of putting NULL into the list.
+6. Analyze `NOT IN` with a NULL element and propose an explicit exclusion policy.
+7. Design a selected-set update so NULL is rejected, empty modifies no data, and the mapper cannot accidentally drop the ID condition.
+8. Construct a large-list case requiring chunking; show how to preserve parentheses, common conditions, and result ordering.
 
-Xử lý collection đúng bắt đầu từ việc định nghĩa ý nghĩa của NULL, tập rỗng và từng phần tử. Khi chính sách đó rõ, dịch vụ có thể chuẩn hóa hoặc trả sớm, còn mapper tạo một điều kiện hoàn chỉnh và giữ nguyên phạm vi dữ liệu được yêu cầu.
+Proper collection handling starts with defining the meaning of NULL, empty sets, and individual elements. Once that policy is clear, the service can normalize or return early, while the mapper builds a complete condition and preserves the required data scope.

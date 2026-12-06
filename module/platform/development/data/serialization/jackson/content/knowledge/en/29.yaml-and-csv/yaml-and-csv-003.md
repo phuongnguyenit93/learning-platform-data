@@ -1,20 +1,20 @@
-# Kiểm tra phiên bản cú pháp và cấu hình parser YAML
+# Checking Syntax Versions and Configuring the YAML Parser
 
-Jackson xử lý YAML thông qua module riêng `jackson-dataformat-yaml`, dựa trên parser của SnakeYAML để đọc cú pháp YAML rồi đưa dữ liệu vào mô hình token của Jackson. Vì vậy, hành vi thực tế phụ thuộc ít nhất vào phiên bản Jackson, phiên bản SnakeYAML được resolve và các tùy chọn parser/loader được cấu hình.
+Jackson processes YAML through a dedicated module, `jackson-dataformat-yaml`, which relies on SnakeYAML's parser to read YAML syntax and feed data into Jackson's token model. Therefore, actual behavior depends at least on the Jackson version, the resolved SnakeYAML version, and the configured parser/loader options.
 
-Một file YAML có thể được parse thành công ở môi trường này nhưng cho kết quả khác ở môi trường khác nếu dependency tree, quy tắc phân giải scalar hoặc giới hạn alias khác nhau. Muốn dữ liệu ổn định, cần khóa phiên bản tương thích, công bố dialect được hỗ trợ, cấu hình duplicate key và resource limits, rồi kiểm thử bằng chính factory/mapper mà ứng dụng sử dụng.
+A YAML file may parse successfully in one environment yet produce different results in another if the dependency tree, scalar resolution rules, or alias limits differ. To keep data consistent, lock compatible versions, declare the supported dialect, configure duplicate-key handling and resource limits, and test using the exact factory/mapper used by the application.
 
-## 1. Jackson đọc YAML qua những thành phần nào?
+## 1. Which components does Jackson read YAML through?
 
-Trong Jackson Databind, YAML thường đi qua các thành phần:
+In Jackson Databind, YAML typically flows through the following components:
 
-- `jackson-dataformat-yaml`: tích hợp YAML với Jackson Core/Databind.
-- `YAMLFactory`: tạo parser và generator cho YAML.
-- `YAMLParser`: đọc event từ SnakeYAML và chuyển thành token mà Jackson hiểu.
-- SnakeYAML: thực hiện việc phân tích cú pháp YAML ở tầng thấp.
-- `ObjectMapper` hoặc `YAMLMapper`: ánh xạ token thành Java object và ngược lại.
+- `jackson-dataformat-yaml`: integrates YAML with Jackson Core/Databind.
+- `YAMLFactory`: creates parsers and generators for YAML.
+- `YAMLParser`: reads events from SnakeYAML and translates them into tokens Jackson understands.
+- SnakeYAML: performs low-level YAML syntax parsing.
+- `ObjectMapper` or `YAMLMapper`: maps tokens to Java objects and vice versa.
 
-Luồng đọc:
+Reading flow:
 
 ~~~text
 YAML file / String / InputStream
@@ -38,21 +38,21 @@ YAML file / String / InputStream
           Java object
 ~~~
 
-Jackson không tự định nghĩa toàn bộ grammar YAML. SnakeYAML xử lý cú pháp, còn Jackson Databind chịu trách nhiệm ánh xạ dữ liệu đã parse sang kiểu Java.
+Jackson does not define the entire YAML grammar itself. SnakeYAML handles syntax, while Jackson Databind is responsible for mapping parsed data to Java types.
 
-Điều này có nghĩa cấu hình `ObjectMapper` không thay thế cấu hình loader của SnakeYAML. Muốn kiểm soát duplicate key, alias hoặc giới hạn code point, cần cấu hình `LoaderOptions` khi tạo YAML factory.
+This means `ObjectMapper` configuration does not replace SnakeYAML's loader configuration. To control duplicate keys, aliases, or code point limits, `LoaderOptions` must be configured when building the YAML factory.
 
-## 2. Đồng bộ phiên bản Jackson và SnakeYAML
+## 2. Aligning Jackson and SnakeYAML versions
 
-Các module Jackson nên được dùng cùng một release line/version. Ví dụ, `jackson-databind`, `jackson-core` và `jackson-dataformat-yaml` cần tương thích với nhau.
+Jackson modules should be used from the same release line/version. For example, `jackson-databind`, `jackson-core`, and `jackson-dataformat-yaml` need to be compatible with each other.
 
-SnakeYAML thường được khai báo như dependency bắc cầu của `jackson-dataformat-yaml`. Phiên bản được resolve phụ thuộc vào POM của Jackson YAML module và dependency management của dự án.
+SnakeYAML is typically declared as a transitive dependency of `jackson-dataformat-yaml`. The resolved version depends on the Jackson YAML module's POM and the project's dependency management.
 
-Không nên nâng riêng SnakeYAML lên một major version mới chỉ bằng cách override dependency mà chưa kiểm tra Jackson YAML module đang dùng. SnakeYAML 2.x có thay đổi API và yêu cầu runtime so với một số dòng 1.x; module Jackson cũ có thể không tương thích với phiên bản bị ép mới.
+Do not upgrade SnakeYAML independently to a new major version simply by overriding the dependency without checking the Jackson YAML module in use. SnakeYAML 2.x has API changes and runtime requirements compared to some 1.x lines; an older Jackson module may not be compatible with a forced newer version.
 
-### 2.1. Maven: dùng Jackson BOM
+### 2.1. Maven: using the Jackson BOM
 
-Ví dụ khai báo BOM để các module Jackson cùng phiên bản:
+Example BOM declaration to keep Jackson modules on the same version:
 
 ~~~xml
 <dependencyManagement>
@@ -80,9 +80,9 @@ Ví dụ khai báo BOM để các module Jackson cùng phiên bản:
 </dependencies>
 ~~~
 
-Thay `2.x.y` bằng một release Jackson 2.x đã được dự án chọn và kiểm thử. Nếu ứng dụng dùng Jackson 3.x, cần dùng đúng BOM và tọa độ artifact của release line đó; không trộn module 2.x và 3.x.
+Replace `2.x.y` with a Jackson 2.x release chosen and tested by the project. If the application uses Jackson 3.x, use the exact BOM and artifact coordinates of that release line; do not mix 2.x and 3.x modules.
 
-### 2.2. Gradle: dùng platform
+### 2.2. Gradle: using platform
 
 ~~~groovy
 dependencies {
@@ -92,7 +92,7 @@ dependencies {
 }
 ~~~
 
-Với Gradle Kotlin DSL:
+With Gradle Kotlin DSL:
 
 ~~~kotlin
 dependencies {
@@ -102,9 +102,9 @@ dependencies {
 }
 ~~~
 
-Nếu source code tự import `org.yaml.snakeyaml.LoaderOptions`, SnakeYAML phải có mặt trên compile classpath. Dependency bắc cầu thường cung cấp nó, nhưng hãy xác định phiên bản thực tế bằng dependency insight và cân nhắc khai báo trực tiếp theo chính sách dependency management của dự án.
+If source code directly imports `org.yaml.snakeyaml.LoaderOptions`, SnakeYAML must be present on the compile classpath. A transitive dependency usually provides it, but identify the actual version via dependency insight and consider declaring it directly per the project's dependency management policy.
 
-### 2.3. Kiểm tra dependency tree
+### 2.3. Checking the dependency tree
 
 Maven:
 
@@ -118,22 +118,22 @@ Gradle:
 ./gradlew dependencyInsight --dependency snakeyaml --configuration runtimeClasspath
 ~~~
 
-Cần xác nhận:
+Confirm that:
 
-- Chỉ có một phiên bản SnakeYAML được chọn trong runtime classpath.
-- Phiên bản Jackson YAML module phù hợp với Jackson Core/Databind.
-- Không có dependency khác ép SnakeYAML xuống phiên bản cũ hoặc lên phiên bản không tương thích.
-- CI và production resolve cùng dependency lock/BOM như môi trường phát triển.
+- Only one version of SnakeYAML is selected on the runtime classpath.
+- The Jackson YAML module version matches Jackson Core/Databind.
+- No other dependency forces SnakeYAML to an older or incompatible version.
+- CI and production resolve the same dependency lock/BOM as the development environment.
 
-Không chỉ nhìn version khai báo trong build file; dependency mediation có thể chọn phiên bản khác với điều developer dự định.
+Do not look only at the version declared in the build file; dependency mediation may select a different version than the developer intended.
 
-## 3. YAML 1.1 và YAML 1.2 có khác biệt về scalar
+## 3. YAML 1.1 and YAML 1.2 differ on scalars
 
-YAML có nhiều quy tắc implicit typing. Một scalar không đặt trong dấu nháy có thể được parser diễn giải thành boolean, null hoặc number dựa trên cú pháp và schema/resolver.
+YAML has many implicit typing rules. An unquoted scalar can be interpreted by a parser as a boolean, null, or number based on syntax and the schema/resolver.
 
-SnakeYAML classic được Jackson YAML module sử dụng có quy tắc tương thích YAML 1.1 ở nhiều trường hợp. Không nên giả định rằng chỉ vì tài liệu ghi `%YAML 1.2` thì mọi scalar sẽ tự động được phân giải theo YAML 1.2.
+Classic SnakeYAML used by the Jackson YAML module applies YAML 1.1-compatible rules in many cases. Do not assume that merely writing `%YAML 1.2` in a document will cause all scalars to automatically resolve according to YAML 1.2.
 
-Một khác biệt thường gặp:
+A common difference:
 
 ~~~yaml
 enabled: on
@@ -142,9 +142,9 @@ disabled: off
 answer: true
 ~~~
 
-Theo quy tắc YAML 1.1, các từ như `on`, `off`, `yes`, `no` có thể được nhận diện như boolean. Trong YAML 1.2 core schema, boolean được giới hạn vào `true` và `false`; các từ `on`, `off`, `yes`, `no` thường là string.
+Under YAML 1.1 rules, words like `on`, `off`, `yes`, and `no` can be recognized as booleans. In the YAML 1.2 core schema, booleans are restricted to `true` and `false`; words like `on`, `off`, `yes`, and `no` are typically strings.
 
-Nếu ứng dụng mong muốn giá trị là string, hãy đặt trong dấu nháy:
+If the application expects the value to be a string, enclose it in quotes:
 
 ~~~yaml
 enabled: "on"
@@ -152,16 +152,16 @@ approvalWord: "yes"
 mode: "off"
 ~~~
 
-Nếu muốn boolean, dùng cú pháp rõ ràng:
+If a boolean is wanted, use unambiguous syntax:
 
 ~~~yaml
 enabled: true
 disabled: false
 ~~~
 
-### 3.1. Điều khiển các từ boolean kiểu YAML 1.1
+### 3.1. Controlling YAML 1.1-style boolean words
 
-Một số phiên bản Jackson YAML cung cấp `YAMLParser.Feature.PARSE_BOOLEAN_LIKE_WORDS_AS_STRINGS`. Khi bật, các từ `yes`, `no`, `on`, `off` được đọc như String thay vì boolean, trong khi `true` và `false` vẫn là boolean:
+Some versions of Jackson YAML provide `YAMLParser.Feature.PARSE_BOOLEAN_LIKE_WORDS_AS_STRINGS`. When enabled, words like `yes`, `no`, `on`, and `off` are read as Strings instead of booleans, while `true` and `false` remain booleans:
 
 ~~~java
 YAMLFactory factory = YAMLFactory.builder()
@@ -169,25 +169,25 @@ YAMLFactory factory = YAMLFactory.builder()
     .build();
 ~~~
 
-Feature này hữu ích khi cần tương thích với file cấu hình có các giá trị như `on` hoặc `yes` mang ý nghĩa chuỗi. Nó không biến parser thành một implementation YAML 1.2 đầy đủ và cũng không thay thế việc đặt nháy trong tài liệu mới. Chỉ dùng nếu phiên bản `jackson-dataformat-yaml` đang khóa có feature này; hãy kiểm tra Javadoc và test bằng mapper production.
+This feature is useful when compatibility is needed with configuration files containing values like `on` or `yes` that carry string semantics. It does not turn the parser into a full YAML 1.2 implementation and does not replace quoting in new documents. Only use it if the pinned version of `jackson-dataformat-yaml` provides this feature; check Javadoc and test with the production mapper.
 
-### 3.2. Các scalar dễ gây nhầm lẫn
+### 3.2. Commonly confused scalars
 
-| YAML không đặt nháy | Có thể được phân giải thành | Cách viết rõ ý |
+| Unquoted YAML | Can be resolved as | Clear way to write |
 |---|---|---|
 | `true`, `false` | Boolean | `true`, `false` |
-| `yes`, `no`, `on`, `off` | Boolean theo resolver YAML 1.1 | Đặt nháy nếu muốn String |
-| `null`, `~` | Null | Đặt nháy nếu muốn String |
-| `0123` | Có thể bị hiểu theo quy tắc số YAML 1.1 | Đặt nháy nếu là mã định danh |
-| `0xFF` | Integer dạng hexadecimal | Đặt nháy nếu là chuỗi |
-| `1.25e3` | Number | Đặt nháy nếu là mã hoặc text |
-| `2026-11-12` | Có thể được resolver nhận diện là dạng timestamp/date | Đặt nháy nếu là text thuần |
+| `yes`, `no`, `on`, `off` | Boolean under YAML 1.1 resolver | Quote if a String is desired |
+| `null`, `~` | Null | Quote if a String is desired |
+| `0123` | May be interpreted under YAML 1.1 numeric rules | Quote if an identifier |
+| `0xFF` | Hexadecimal integer | Quote if a string |
+| `1.25e3` | Number | Quote if a code or text |
+| `2026-11-12` | May be recognized by resolver as timestamp/date | Quote if plain text |
 
-Với dữ liệu cấu hình, các giá trị như version string, account code, postal code, ID có số 0 ở đầu và tên trạng thái nên được đặt trong dấu nháy nếu không muốn parser diễn giải thành kiểu khác.
+For configuration data, values such as version strings, account codes, postal codes, IDs with leading zeros, and status names should be quoted if you do not want the parser to interpret them as another type.
 
-### 3.3. Không dựa vào YAML directive để thay resolver
+### 3.3. Do not rely on YAML directives to change the resolver
 
-YAML có thể chứa directive như:
+YAML can contain directives such as:
 
 ~~~yaml
 %YAML 1.2
@@ -195,11 +195,11 @@ YAML có thể chứa directive như:
 enabled: on
 ~~~
 
-Nhưng không nên coi directive là một cách portable để buộc mọi thư viện, phiên bản SnakeYAML và cấu hình Jackson dùng cùng một scalar schema. Hãy kiểm tra hành vi của parser thực tế. Nếu contract yêu cầu YAML 1.2 strict, cần chọn parser/engine hỗ trợ đúng schema đó và kiểm thử riêng; Jackson YAML module dùng SnakeYAML classic không nên được mặc định xem là một triển khai YAML 1.2 đầy đủ.
+However, do not treat directives as a portable way to force every library, SnakeYAML version, and Jackson configuration to use the same scalar schema. Verify the actual parser's behavior. If a contract requires strict YAML 1.2, choose a parser/engine supporting that exact schema and test separately; the Jackson YAML module using classic SnakeYAML should not be assumed by default to be a full YAML 1.2 implementation.
 
-## 4. Tạo YAMLFactory và ObjectMapper
+## 4. Creating YAMLFactory and ObjectMapper
 
-Cấu hình cơ bản:
+Basic configuration:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -209,7 +209,7 @@ YAMLFactory factory = YAMLFactory.builder().build();
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Có thể dùng `YAMLMapper` nếu muốn API mapper chuyên cho YAML:
+`YAMLMapper` can be used if you prefer a mapper API dedicated to YAML:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
@@ -217,15 +217,15 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 YAMLMapper mapper = new YAMLMapper();
 ~~~
 
-Cấu hình factory trước khi tạo parser/mapper. Factory giữ chính sách parser cho các parser được tạo từ nó; không nên thay đổi chính sách trong lúc nhiều request đang sử dụng cùng factory.
+Configure the factory before creating parsers/mappers. The factory holds parser policies for parsers created from it; do not alter policies while multiple requests are using the same factory.
 
-Nếu ứng dụng có nhiều loại input khác nhau, có thể tạo factory riêng cho từng contract thay vì dùng một cấu hình global không phân biệt nguồn dữ liệu.
+If an application has multiple input types, create separate factories for each contract rather than using one global configuration indiscriminately across data sources.
 
-## 5. Cấu hình LoaderOptions cho SnakeYAML
+## 5. Configuring LoaderOptions for SnakeYAML
 
-`LoaderOptions` điều khiển các quy tắc và giới hạn của SnakeYAML loader. Jackson YAML factory có thể nhận options này khi được xây dựng.
+`LoaderOptions` controls the rules and limits of the SnakeYAML loader. Jackson's YAML factory can accept these options when built.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.yaml.snakeyaml.LoaderOptions;
@@ -245,19 +245,19 @@ YAMLFactory factory = YAMLFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Ba thiết lập trên giải quyết ba nhóm vấn đề:
+The three settings above address three groups of issues:
 
-- `setAllowDuplicateKeys(false)`: từ chối mapping có key lặp.
-- `setMaxAliasesForCollections(20)`: giới hạn số alias tham chiếu đến collection.
-- `setCodePointLimit(2_000_000)`: giới hạn số code point được xử lý cho một tài liệu theo quy tắc của SnakeYAML.
+- `setAllowDuplicateKeys(false)`: rejects mappings with repeated keys.
+- `setMaxAliasesForCollections(20)`: limits the number of aliases referencing collections.
+- `setCodePointLimit(2_000_000)`: limits the number of code points processed for a document according to SnakeYAML's rules.
 
-Các giá trị số chỉ là ví dụ. Chọn limit theo kích thước và cấu trúc YAML hợp lệ của ứng dụng.
+The numeric values are examples only. Choose limits based on the application's valid YAML sizes and structures.
 
-Tên API và khả năng cấu hình phụ thuộc phiên bản SnakeYAML được Jackson YAML module sử dụng. Nếu một method không có trong compile classpath, hãy kiểm tra dependency tree và tài liệu của đúng phiên bản thay vì ép một SnakeYAML version không tương thích vào runtime.
+API names and configurability depend on the SnakeYAML version used by the Jackson YAML module. If a method is not on the compile classpath, inspect the dependency tree and the documentation for that exact version rather than forcing an incompatible SnakeYAML version at runtime.
 
-## 6. Từ chối duplicate keys
+## 6. Rejecting duplicate keys
 
-YAML mapping được kỳ vọng có key duy nhất. Tuy nhiên, nếu parser cho phép key trùng, một document như sau có thể gây ra kết quả không rõ ràng:
+YAML mappings are expected to have unique keys. However, if the parser allows duplicate keys, a document like the following can yield ambiguous results:
 
 ~~~yaml
 user:
@@ -265,17 +265,17 @@ user:
   role: admin
 ~~~
 
-Một consumer có thể giữ giá trị đầu, consumer khác giữ giá trị cuối hoặc parser có thể báo lỗi tùy cấu hình. Sự khác nhau này đặc biệt nguy hiểm với cấu hình bảo mật: một lớp kiểm tra có thể thấy `viewer`, trong khi lớp xử lý sau cùng dùng `admin`.
+One consumer might keep the first value, another might keep the last value, or a parser might report an error depending on configuration. This discrepancy is especially dangerous for security configuration: one validation layer might see `viewer`, while the downstream handler uses `admin`.
 
-Đặt:
+Set:
 
 ~~~java
 loaderOptions.setAllowDuplicateKeys(false);
 ~~~
 
-để yêu cầu parser từ chối duplicate mapping keys.
+to instruct the parser to reject duplicate mapping keys.
 
-Ví dụ:
+Example:
 
 ~~~java
 String yaml = """
@@ -287,13 +287,13 @@ String yaml = """
 mapper.readValue(yaml, UserConfig.class);
 ~~~
 
-Với duplicate key, quá trình parse nên thất bại thay vì âm thầm chọn một giá trị. Hãy kiểm thử behavior trên phiên bản SnakeYAML thực tế vì exception type/message có thể thay đổi theo phiên bản.
+With duplicate keys, parsing should fail rather than silently picking one value. Test the behavior on the actual SnakeYAML version because exception types/messages can vary across versions.
 
-Không nhầm setting này với `StreamReadFeature.STRICT_DUPLICATE_DETECTION` của Jackson Core. Strict duplicate detection là cơ chế ở tầng token parser cho các format Jackson hỗ trợ; với YAML, quy tắc duplicate mapping key của SnakeYAML được kiểm soát qua LoaderOptions.
+Do not confuse this setting with Jackson Core's `StreamReadFeature.STRICT_DUPLICATE_DETECTION`. Strict duplicate detection is a token-parser-level mechanism for formats supported by Jackson; for YAML, SnakeYAML's duplicate mapping key rule is controlled via LoaderOptions.
 
-## 7. Giới hạn anchors và aliases
+## 7. Limiting anchors and aliases
 
-YAML hỗ trợ anchor và alias để tái sử dụng một node:
+YAML supports anchors and aliases to reuse a node:
 
 ~~~yaml
 defaults: &defaults
@@ -309,43 +309,43 @@ serviceB:
   endpoint: https://b.example
 ~~~
 
-Anchor `&defaults` đặt tên cho node; alias `*defaults` tham chiếu lại node đó. YAML merge key `<<` cũng thường được dùng để kế thừa mapping.
+The anchor `&defaults` names a node; the alias `*defaults` references that node again. The YAML merge key `<<` is also commonly used to inherit mappings.
 
-Alias hữu ích cho cấu hình lớn, nhưng một tài liệu có nhiều alias hoặc cấu trúc tham chiếu phức tạp có thể làm parser phải xử lý nhiều node và tiêu tốn tài nguyên. Các cấu trúc alias lồng nhau còn có thể tạo ra dữ liệu mở rộng đáng kể sau khi được xử lý.
+Aliases are useful for large configurations, but a document with many aliases or complex reference structures can force the parser to process many nodes and consume excessive resources. Nested alias structures can also produce significantly expanded data after processing.
 
-Dùng:
+Use:
 
 ~~~java
 loaderOptions.setMaxAliasesForCollections(20);
 ~~~
 
-để giới hạn số alias collection được chấp nhận theo quy tắc của SnakeYAML. Giá trị quá thấp có thể từ chối cấu hình hợp lệ; giá trị quá cao làm giảm hiệu quả bảo vệ. Hãy đặt theo nhu cầu thật và có test cho cấu hình lớn nhất được hỗ trợ.
+to limit the number of collection aliases accepted under SnakeYAML's rules. A value too low may reject valid configurations; a value too high reduces protective effectiveness. Set it according to actual needs and maintain tests for the largest supported configuration.
 
-Không bật alias vô hạn chỉ để một file cấu hình phức tạp parse thành công. Nếu một ứng dụng không cần anchor/alias, có thể đặt giới hạn thấp và chuẩn hóa config để giảm khả năng lạm dụng.
+Do not enable unlimited aliases just to make one complex config file parse successfully. If an application does not need anchors/aliases, set a low limit and normalize configs to reduce abuse potential.
 
-## 8. Giới hạn kích thước tài liệu
+## 8. Limiting document size
 
-`setCodePointLimit` giới hạn số code point mà SnakeYAML xử lý cho tài liệu. Đây là một hàng rào bảo vệ cho input lớn, nhưng không thay thế giới hạn request ở tầng HTTP hoặc file upload.
+`setCodePointLimit` caps the number of code points SnakeYAML processes for a document. This is a safeguard for large inputs, but it does not replace request limits at the HTTP or file upload layer.
 
 ~~~java
 loaderOptions.setCodePointLimit(2_000_000);
 ~~~
 
-Cần có thêm các giới hạn ở tầng ứng dụng:
+Additional application-layer limits are needed:
 
-- Kích thước file hoặc HTTP body tính theo byte.
-- Thời gian đọc và timeout.
-- Số lượng document trong một stream.
-- Số entry trong mapping và số phần tử trong sequence.
-- Độ sâu cấu trúc lồng nhau.
-- Số lượng alias và độ phức tạp của graph.
-- Kích thước string/number nếu phiên bản parser hỗ trợ giới hạn tương ứng.
+- File or HTTP body size in bytes.
+- Read duration and timeouts.
+- Number of documents in a single stream.
+- Number of entries in a mapping and elements in a sequence.
+- Nesting depth.
+- Number of aliases and graph complexity.
+- String/number sizes if the parser version supports corresponding limits.
 
-Code point không giống byte. Một ký tự Unicode có thể chiếm nhiều byte trong UTF-8 nhưng là một code point. Vì vậy, giới hạn code point của SnakeYAML và giới hạn byte của HTTP server bảo vệ hai lớp khác nhau.
+Code points are not the same as bytes. A Unicode character can occupy multiple bytes in UTF-8 yet count as a single code point. Thus, SnakeYAML's code point limit and the HTTP server's byte limit protect two different layers.
 
-## 9. Cấu hình YAMLParser.Feature
+## 9. Configuring YAMLParser.Feature
 
-Ngoài `LoaderOptions`, Jackson YAML module có các feature riêng của parser. Một feature thường gặp là:
+In addition to `LoaderOptions`, the Jackson YAML module has parser-specific features. A common feature is:
 
 ~~~java
 YAMLFactory factory = YAMLFactory.builder()
@@ -353,9 +353,9 @@ YAMLFactory factory = YAMLFactory.builder()
     .build();
 ~~~
 
-`EMPTY_STRING_AS_NULL` điều khiển việc diễn giải empty YAML string/scalar như null trong parser. Hành vi này ảnh hưởng đến cách dữ liệu đi vào Databind, nên chỉ bật khi hợp đồng cấu hình muốn empty value có semantics null.
+`EMPTY_STRING_AS_NULL` controls interpreting empty YAML strings/scalars as null in the parser. This behavior affects how data enters Databind, so only enable it when the configuration contract wants empty values to have null semantics.
 
-Cần phân biệt các trường hợp:
+Distinguish these cases:
 
 ~~~yaml
 missingValue:
@@ -364,27 +364,27 @@ emptyString: ""
 quotedText: "null"
 ~~~
 
-- `explicitNull` rõ ràng là null.
-- `emptyString` là chuỗi rỗng được đặt nháy.
-- `quotedText` là chuỗi gồm bốn ký tự "null".
-- `missingValue` là empty/plain scalar; cách parser biểu diễn có thể phụ thuộc feature và phiên bản.
+- `explicitNull` is explicitly null.
+- `emptyString` is a quoted empty string.
+- `quotedText` is the four-character string "null".
+- `missingValue` is an empty/plain scalar; how the parser represents it may depend on features and version.
 
-Không bật `EMPTY_STRING_AS_NULL` toàn cục nếu ứng dụng cần phân biệt chuỗi rỗng với null. Hãy kiểm tra output token và object thực tế bằng test với đúng phiên bản module.
+Do not enable `EMPTY_STRING_AS_NULL` globally if the application needs to distinguish empty strings from null. Verify actual output tokens and objects via tests on the exact module version.
 
-Các feature parser khác có thể được thêm ở những release Jackson YAML khác nhau. Trước khi sử dụng, hãy xem Javadoc của đúng version `jackson-dataformat-yaml`; không sao chép một feature từ ví dụ trên mạng rồi giả định mọi release đều có.
+Other parser features may be added across different Jackson YAML releases. Before using one, check the Javadoc for your exact version of `jackson-dataformat-yaml`; do not copy a feature from an online example and assume every release has it.
 
-## 10. Phân biệt parser feature và generator feature
+## 10. Distinguishing parser features and generator features
 
-YAMLFactory tạo cả parser để đọc và generator để ghi. Feature của hai phía có ý nghĩa khác nhau.
+YAMLFactory creates both parsers for reading and generators for writing. Features on the two sides have different effects.
 
-| Nhóm | Ví dụ | Ảnh hưởng |
+| Group | Example | Effect |
 |---|---|---|
-| LoaderOptions | `setAllowDuplicateKeys(false)` | Cú pháp và giới hạn khi đọc |
-| YAMLParser.Feature | `EMPTY_STRING_AS_NULL` | Cách parser chuyển event/scalar thành token |
-| YAMLGenerator.Feature | `WRITE_DOC_START_MARKER` | Cách generator phát ra YAML |
-| Jackson Databind feature | `FAIL_ON_UNKNOWN_PROPERTIES` | Cách ánh xạ token thành Java object |
+| LoaderOptions | `setAllowDuplicateKeys(false)` | Syntax and limits when reading |
+| YAMLParser.Feature | `EMPTY_STRING_AS_NULL` | How the parser converts events/scalars into tokens |
+| YAMLGenerator.Feature | `WRITE_DOC_START_MARKER` | How the generator emits YAML |
+| Jackson Databind feature | `FAIL_ON_UNKNOWN_PROPERTIES` | How tokens map to Java objects |
 
-Ví dụ generator có thể ghi marker document:
+For example, the generator can write a document marker:
 
 ~~~java
 YAMLFactory factory = YAMLFactory.builder()
@@ -392,18 +392,18 @@ YAMLFactory factory = YAMLFactory.builder()
     .build();
 ~~~
 
-Feature này ảnh hưởng output YAML như marker `---`; nó không thay đổi cú pháp parser chấp nhận khi đọc.
+This feature affects YAML output such as the `---` marker; it does not alter the syntax accepted by the parser when reading.
 
-Tương tự, `MINIMIZE_QUOTES` hoặc các tùy chọn quote trong generator chỉ ảnh hưởng cách ghi scalar. Không dùng generator feature để cố sửa vấn đề implicit typing khi đọc input.
+Similarly, `MINIMIZE_QUOTES` or quoting options in the generator only affect how scalars are written. Do not use generator features to try to fix implicit typing issues when reading input.
 
-## 11. YAML document marker và multi-document stream
+## 11. YAML document markers and multi-document streams
 
-YAML có thể chứa một hoặc nhiều document trong cùng stream. Marker thường gặp:
+YAML can contain one or more documents in the same stream. Common markers:
 
-- `---`: bắt đầu document.
-- `...`: kết thúc document một cách tường minh.
+- `---`: starts a document.
+- `...`: explicitly ends a document.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 ---
@@ -414,11 +414,11 @@ name: service-b
 port: 8081
 ~~~
 
-Nếu contract chỉ cho phép một document, hãy từ chối input có thêm root document hoặc trailing content theo cấu hình parser/mapper phù hợp. Có thể kiểm tra trailing token bằng `DeserializationFeature.FAIL_ON_TRAILING_TOKENS` nếu phiên bản Jackson YAML hỗ trợ đúng behavior cần dùng.
+If the contract allows only one document, reject inputs with extra root documents or trailing content using appropriate parser/mapper settings. Trailing tokens can be checked via `DeserializationFeature.FAIL_ON_TRAILING_TOKENS` if the Jackson YAML version supports the required behavior.
 
-Nếu contract cho phép nhiều document, phải đọc và xử lý từng document theo một vòng đời rõ ràng. Không giả định `readValue(...)` một lần sẽ tự trả về một List chứa mọi YAML document.
+If the contract allows multiple documents, read and process each document with a clear lifecycle. Do not assume a single `readValue(...)` call will automatically return a List containing all YAML documents.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 try (JsonParser parser = factory.createParser(input)) {
@@ -431,32 +431,32 @@ try (JsonParser parser = factory.createParser(input)) {
 }
 ~~~
 
-Cách xử lý nhiều root document phụ thuộc behavior của YAMLParser và Jackson version. Hãy kiểm thử với marker, document rỗng và document cuối bị cắt. Nếu ứng dụng không cần multi-document, contract một document đơn giản và dễ kiểm soát hơn.
+How multiple root documents are handled depends on YAMLParser behavior and the Jackson version. Test with markers, empty documents, and a truncated final document. If the application does not require multi-document streams, a single-document contract is simpler and easier to control.
 
-## 12. YAML tags và schema ứng dụng
+## 12. YAML tags and application schemas
 
-YAML có cú pháp tag tường minh, ví dụ:
+YAML has explicit tag syntax, for example:
 
 ~~~yaml
 createdAt: !!str 2026-11-12
 amount: !!float 12.50
 ~~~
 
-Tag cung cấp thông tin kiểu cho node theo quy tắc YAML. Jackson YAML module chuyển dữ liệu từ SnakeYAML sang mô hình token của Jackson; không nên giả định mọi custom tag đều được chuyển thành Java type theo cách ứng dụng mong muốn.
+Tags provide type information for nodes under YAML rules. The Jackson YAML module translates data from SnakeYAML into Jackson's token model; do not assume every custom tag is converted into a Java type the way the application expects.
 
-Nếu file cấu hình có custom tag:
+If configuration files contain custom tags:
 
-- Xác định parser version có hỗ trợ tag đó không.
-- Xác định Jackson YAML module giữ, bỏ qua hay từ chối tag.
-- Không cho tag bên ngoài quyết định class Java tùy ý.
-- Kiểm thử tag trên parser production.
-- Ưu tiên schema YAML đơn giản, portable giữa các công cụ.
+- Verify whether the parser version supports that tag.
+- Verify whether the Jackson YAML module preserves, ignores, or rejects the tag.
+- Do not let external tags determine arbitrary Java classes.
+- Test tags on the production parser.
+- Prefer simple YAML schemas that are portable across tools.
 
-Nếu cần mapping custom tag sang kiểu nghiệp vụ, dùng một bước chuyển đổi/validation có allowlist. Không dựa vào tag tự do để kích hoạt reflection hoặc khởi tạo class không được phép.
+If custom tags must map to domain types, use an allowlisted conversion/validation step. Do not rely on free-form tags to trigger reflection or instantiate disallowed classes.
 
-## 13. Dùng YAML parser với ObjectMapper và DTO
+## 13. Using the YAML parser with ObjectMapper and DTOs
 
-Sau khi cấu hình factory, Databind hoạt động tương tự JSON:
+Once the factory is configured, Databind behaves similarly to JSON:
 
 ~~~java
 public class ServiceConfig {
@@ -498,23 +498,23 @@ port: 8080
 enabled: true
 ~~~
 
-Đọc:
+Reading:
 
 ~~~java
 ServiceConfig config = mapper.readValue(yamlText, ServiceConfig.class);
 ~~~
 
-Các quy tắc Databind như naming strategy, unknown property handling, custom deserializer và validation vẫn áp dụng. Cần tách bạch lỗi cú pháp YAML với lỗi ánh xạ sang DTO:
+Databind rules such as naming strategies, unknown property handling, custom deserializers, and validation still apply. Separate YAML syntax errors from DTO mapping errors:
 
-- Lỗi cú pháp phát sinh ở YAML parser/SnakeYAML.
-- Lỗi kiểu/property phát sinh ở Jackson Databind.
-- Lỗi nghiệp vụ cần được kiểm tra sau khi object đã tạo.
+- Syntax errors originate in the YAML parser/SnakeYAML.
+- Type/property errors originate in Jackson Databind.
+- Business errors must be checked after the object is created.
 
-## 14. Xác thực cấu hình sau khi parse
+## 14. Validating configuration after parsing
 
-Parse thành công chỉ có nghĩa tài liệu hợp lệ theo cú pháp parser và có thể ánh xạ theo kiểu đích. Nó không có nghĩa cấu hình hợp lệ cho ứng dụng.
+Successful parsing only means the document is syntactically valid to the parser and mappable to the target type. It does not mean the configuration is valid for the application.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 name: payments
@@ -522,9 +522,9 @@ port: -1
 enabled: true
 ~~~
 
-YAML này có thể parse và bind thành object, nhưng port âm không hợp lệ.
+This YAML can parse and bind into an object, yet a negative port is invalid.
 
-Có thể dùng Bean Validation hoặc kiểm tra ở tầng cấu hình:
+Bean Validation or configuration-layer checks can be used:
 
 ~~~java
 if (config.getPort() < 1 || config.getPort() > 65535) {
@@ -532,20 +532,20 @@ if (config.getPort() < 1 || config.getPort() > 65535) {
 }
 ~~~
 
-Với cấu hình bảo mật, cần kiểm tra thêm:
+For security-sensitive configurations, also check:
 
-- URL/host có nằm trong allowlist không.
-- Timeout có nằm trong range không.
-- Path file có nằm trong thư mục cho phép không.
-- Credential có được lấy từ secret manager thay vì ghi trực tiếp vào YAML không.
-- Property không biết có bị từ chối hay được giữ theo contract.
-- Giá trị mặc định có được áp dụng rõ ràng không.
+- Whether URLs/hosts are on an allowlist.
+- Whether timeouts are within range.
+- Whether file paths are within allowed directories.
+- Whether credentials are retrieved from a secret manager instead of hardcoded in YAML.
+- Whether unknown properties are rejected or preserved per contract.
+- Whether default values are applied explicitly.
 
-Không dùng parse success làm validation duy nhất.
+Do not use parse success as the sole validation.
 
-## 15. Cấu hình parser hoàn chỉnh cho một ứng dụng
+## 15. Complete parser configuration for an application
 
-Ví dụ dưới đây tạo factory với duplicate-key detection và giới hạn alias/document size:
+The example below creates a factory with duplicate-key detection and limits on aliases and document size:
 
 ~~~java
 import org.yaml.snakeyaml.LoaderOptions;
@@ -572,23 +572,23 @@ public final class YamlMappers {
 }
 ~~~
 
-Đây là một chính sách khởi đầu. Trước khi dùng production, xác định rõ:
+This is a starting policy. Before production use, clearly establish:
 
-- Jackson release và SnakeYAML version được resolve.
-- YAML dialect/scalar resolution mà file cấu hình phải tuân theo.
-- Có cho phép aliases, merge keys và multi-document không.
-- Duplicate key có bị từ chối không.
-- Giới hạn code point/alias có phù hợp dữ liệu thật không.
-- Unknown properties trong DTO bị fail hay được bỏ qua.
-- Parser error có được log mà không in toàn bộ file cấu hình không.
+- The Jackson release and resolved SnakeYAML version.
+- The YAML dialect/scalar resolution that configuration files must follow.
+- Whether aliases, merge keys, and multi-document streams are permitted.
+- Whether duplicate keys are rejected.
+- Whether code point/alias limits fit real data.
+- Whether unknown properties in DTOs fail or are ignored.
+- Whether parser errors are logged without printing the entire configuration file.
 
-Không chia sẻ một mapper được cấu hình khác nhau tùy request. Hãy tạo mapper/factory theo contract ổn định và tái sử dụng sau khi cấu hình hoàn chỉnh.
+Do not share a mapper whose configuration changes per request. Create mappers/factories per stable contract and reuse them once configuration is complete.
 
-## 16. Kiểm thử behavior của parser theo version
+## 16. Testing parser behavior by version
 
-Nên có test nhỏ khóa các behavior quan trọng thay vì chỉ kiểm tra một file YAML lớn có parse được.
+Write small tests that pin critical behaviors rather than only testing whether one large YAML file parses.
 
-### 16.1. Kiểm tra scalar resolution
+### 16.1. Testing scalar resolution
 
 ~~~java
 @Test
@@ -599,14 +599,14 @@ void documentsBooleanLikeScalarBehavior() throws Exception {
         explicitBoolean: true
         """);
 
-    // Assertion phải phản ánh dialect/resolver đã chọn
-    // của SnakeYAML version mà ứng dụng khóa.
+    // Assertions must reflect the chosen dialect/resolver
+    // of the SnakeYAML version pinned by the application.
 }
 ~~~
 
-Nếu parser phát ra kiểu boolean cho `on`, test cần thể hiện rõ đó là behavior mà contract đang chấp nhận hay cần tránh bằng cách yêu cầu producer đặt nháy.
+If the parser emits a boolean type for `on`, the test should clarify whether that is accepted by the contract or should be avoided by requiring producers to quote it.
 
-### 16.2. Kiểm tra duplicate key
+### 16.2. Testing duplicate keys
 
 ~~~java
 @Test
@@ -624,69 +624,68 @@ void rejectsDuplicateMappingKeys() {
 }
 ~~~
 
-Trong test production, thay `Exception.class` bằng exception cụ thể mà phiên bản SnakeYAML/Jackson đang dùng phát ra nếu cần kiểm tra loại lỗi.
+In production tests, replace `Exception.class` with the specific exception thrown by the SnakeYAML/Jackson version in use if you need to verify the error type.
 
-### 16.3. Kiểm tra alias limit
+### 16.3. Testing alias limits
 
-Tạo YAML có số alias vượt giới hạn cấu hình và xác nhận parser từ chối. Đồng thời có test cho số alias hợp lệ để tránh cấu hình quá chặt làm hỏng file thật.
+Create YAML with an alias count exceeding the configured limit and verify the parser rejects it. Also include a test with a valid alias count so overly tight limits do not break real files.
 
-### 16.4. Kiểm tra multi-document và trailing content
+### 16.4. Testing multi-document and trailing content
 
-Nếu chỉ cho phép một document, xác nhận parser/mapper từ chối document thứ hai. Nếu cho phép nhiều document, xác nhận từng document được đọc độc lập và document cuối bị cắt được đánh dấu lỗi.
+If only one document is allowed, verify the parser/mapper rejects a second document. If multiple documents are allowed, verify each document is read independently and a truncated final document is flagged as an error.
 
-### 16.5. Chạy test trên dependency tree production
+### 16.5. Running tests against the production dependency tree
 
-Test phải dùng cùng BOM, dependency lock và YAMLFactory builder như ứng dụng. Một test chạy với SnakeYAML version khác không chứng minh behavior ở production.
+Tests must use the same BOM, dependency lock, and YAMLFactory builder as the application. A test running with a different SnakeYAML version does not prove production behavior.
 
-## 17. Nâng cấp Jackson hoặc SnakeYAML
+## 17. Upgrading Jackson or SnakeYAML
 
-Khi nâng version, kiểm tra theo từng lớp:
+When upgrading versions, inspect layer by layer:
 
-1. Release notes của Jackson YAML module.
-2. Dependency tree để biết SnakeYAML version mới.
-3. API của `LoaderOptions` và YAMLFactory builder.
-4. Thay đổi resolver/implicit scalar typing.
-5. Duplicate key và alias behavior.
-6. Multi-document, tag, anchor và merge key behavior.
-7. Exception type/message và vị trí lỗi.
-8. Giới hạn resource và hiệu năng trên file đại diện.
+1. Release notes for the Jackson YAML module.
+2. Dependency tree to see the new SnakeYAML version.
+3. API of `LoaderOptions` and YAMLFactory builder.
+4. Changes in resolver/implicit scalar typing.
+5. Duplicate key and alias behavior.
+6. Multi-document, tag, anchor, and merge key behavior.
+7. Exception types/messages and error locations.
+8. Resource limits and performance on representative files.
 
-Không chỉ chạy test deserialize happy path. Cấu hình YAML có thể là dữ liệu production tồn tại lâu năm; một thay đổi resolver có thể đổi kiểu của scalar mà không làm parser ném lỗi.
+Do not run only happy-path deserialization tests. YAML configurations can be long-lived production data; a resolver change can alter a scalar's type without causing the parser to throw an exception.
 
-Nếu cần nâng SnakeYAML để nhận bản vá bảo mật, hãy nâng theo một tổ hợp Jackson YAML module tương thích. Không giữ một phiên bản parser cũ chỉ vì file cấu hình hiện tại parse được; cũng không ép major version mới mà không kiểm tra compatibility.
+If SnakeYAML must be upgraded to pick up a security patch, upgrade as part of a compatible Jackson YAML module combination. Do not keep an outdated parser version simply because current config files parse; likewise, do not force a new major version without verifying compatibility.
 
-## 18. Các lỗi thường gặp
+## 18. Common mistakes
 
-**Chỉ khai báo jackson-dataformat-yaml mà không kiểm tra dependency tree.** Một dependency khác có thể ép SnakeYAML về phiên bản không mong muốn.
+**Declaring only jackson-dataformat-yaml without checking the dependency tree.** Another dependency may force SnakeYAML to an unintended version.
 
-**Cho rằng YAML 1.2 directive bảo đảm YAML 1.2 core schema.** Resolver thực tế của SnakeYAML classic có thể dùng quy tắc YAML 1.1 cho scalar.
+**Assuming a YAML 1.2 directive guarantees the YAML 1.2 core schema.** Classic SnakeYAML's actual resolver may use YAML 1.1 rules for scalars.
 
-**Để mã định danh không đặt nháy.** Các giá trị như `on`, `yes`, `00123`, `0xFF` hoặc chuỗi giống ngày có thể bị diễn giải thành kiểu khác.
+**Leaving identifiers unquoted.** Values like `on`, `yes`, `00123`, `0xFF`, or date-like strings may be interpreted as other types.
 
-**Cho phép duplicate key.** Consumer có thể hiểu giá trị khác nhau hoặc một field cấu hình bảo mật bị ghi đè.
+**Allowing duplicate keys.** Consumers may read different values, or a security configuration field may be overwritten.
 
-**Không giới hạn alias.** YAML anchor/alias có thể làm tăng độ phức tạp và tài nguyên xử lý.
+**Not limiting aliases.** YAML anchors/aliases can increase processing complexity and resource usage.
 
-**Chỉ giới hạn code point mà quên body size và timeout.** Giới hạn parser không thay thế giới hạn transport.
+**Limiting only code points while forgetting body size and timeouts.** Parser limits do not replace transport limits.
 
-**Dùng parser feature để điều khiển generator.** `EMPTY_STRING_AS_NULL` là behavior đọc; `WRITE_DOC_START_MARKER` là behavior ghi.
+**Using a parser feature to control the generator.** `EMPTY_STRING_AS_NULL` is read behavior; `WRITE_DOC_START_MARKER` is write behavior.
 
-**Cho rằng ObjectMapper tự xác thực cấu hình nghiệp vụ.** Parse và bind thành công vẫn có thể tạo port âm, URL không được phép hoặc timeout quá lớn.
+**Assuming ObjectMapper automatically validates business configuration.** Successful parsing and binding can still produce negative ports, disallowed URLs, or excessive timeouts.
 
-**Nâng riêng SnakeYAML major version.** Jackson YAML module có thể phụ thuộc API cụ thể; nâng theo tổ hợp tương thích và test lại.
+**Upgrading SnakeYAML's major version independently.** The Jackson YAML module may depend on specific APIs; upgrade as a compatible combination and re-test.
 
-**Log toàn bộ YAML khi parse lỗi.** File cấu hình có thể chứa password, token hoặc endpoint nội bộ. Log request ID, source name đã chuẩn hóa và vị trí lỗi; không in raw document.
+**Logging the entire YAML when parsing fails.** Config files may contain passwords, tokens, or internal endpoints. Log the request ID, normalized source name, and error location; do not print the raw document.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- Jackson YAML module dùng `YAMLFactory`/`YAMLParser` và dựa vào SnakeYAML để đọc cú pháp.
-- Giữ `jackson-core`, `jackson-databind` và `jackson-dataformat-yaml` trên cùng release line; kiểm tra SnakeYAML version thực tế trong dependency tree.
-- SnakeYAML classic có các quy tắc scalar tương thích YAML 1.1 ở nhiều trường hợp; không giả định YAML 1.2 semantics chỉ từ directive.
-- Đặt nháy cho identifier/text dễ bị implicit typing như `on`, `yes`, `00123`, `0xFF` hoặc chuỗi giống ngày.
-- Dùng `LoaderOptions` để từ chối duplicate keys và giới hạn aliases/code points.
-- `YAMLParser.Feature` điều khiển cách đọc; `YAMLGenerator.Feature` điều khiển cách ghi; Databind feature điều khiển ánh xạ object.
-- Quyết định rõ có hỗ trợ anchors, aliases, merge keys và multi-document stream hay không.
-- Giới hạn parser cần đi cùng giới hạn byte body, timeout và giới hạn ở tầng ứng dụng.
-- Parse thành công không thay thế validation nghiệp vụ hoặc kiểm tra property không biết.
-- Khi nâng Jackson/SnakeYAML, kiểm thử scalar resolution, duplicate key, aliases, document boundaries và error handling bằng dependency tree production.
-
+- The Jackson YAML module uses `YAMLFactory`/`YAMLParser` and relies on SnakeYAML to read syntax.
+- Keep `jackson-core`, `jackson-databind`, and `jackson-dataformat-yaml` on the same release line; verify the actual SnakeYAML version in the dependency tree.
+- Classic SnakeYAML has YAML 1.1-compatible scalar rules in many cases; do not assume YAML 1.2 semantics from a directive alone.
+- Quote identifiers/text prone to implicit typing such as `on`, `yes`, `00123`, `0xFF`, or date-like strings.
+- Use `LoaderOptions` to reject duplicate keys and limit aliases/code points.
+- `YAMLParser.Feature` controls reading; `YAMLGenerator.Feature` controls writing; Databind features control object mapping.
+- Explicitly decide whether anchors, aliases, merge keys, and multi-document streams are supported.
+- Parser limits must be paired with body byte limits, timeouts, and application-layer limits.
+- Successful parsing does not replace business validation or unknown-property checks.
+- When upgrading Jackson/SnakeYAML, test scalar resolution, duplicate keys, aliases, document boundaries, and error handling against the production dependency tree.

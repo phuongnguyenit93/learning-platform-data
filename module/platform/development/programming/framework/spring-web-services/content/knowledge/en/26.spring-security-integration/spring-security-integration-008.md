@@ -1,83 +1,83 @@
-# Bảo vệ URL SOAP, WSDL, XSD và các tài nguyên quản trị theo mục đích
+# Protecting SOAP URLs, WSDL, XSD, and Administrative Resources by Purpose
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Đây là bài thuộc chương **Tích hợp Spring Security** của module **SPRING_WEB_SERVICES**. Trong một dịch vụ SOAP contract-first, **SOAP endpoint**, **WSDL mô tả hợp đồng**, **XSD định nghĩa kiểu dữ liệu** và **trang/API quản trị** đều có thể được công bố trên HTTP, nhưng **không có cùng đối tượng được phép truy cập hoặc cùng mức độ nhạy cảm**. Thiết kế bảo mật đúng cần trả lời: *Ai được gọi nghiệp vụ? Ai được tải hợp đồng? Ai được quan sát vận hành? Ai được thay đổi cấu hình?* và *một URL bị quên có bị lộ hay không?*
+This lesson belongs to the **Spring Security Integration** chapter of the **SPRING_WEB_SERVICES** module. In a contract-first SOAP service, the **SOAP endpoint**, **contract WSDL**, **schema XSDs**, and **admin pages/APIs** can all be exposed over HTTP, yet **they do not share the same intended audience or sensitivity level**. Proper security design must answer: *Who may invoke business operations? Who may download contracts? Who may observe operations? Who may change configuration?* and *could a forgotten URL be left exposed?*
 
-Bài giải thích cách phối hợp **Spring Security Servlet FilterChain** với **Spring Web Services** (`MessageDispatcherServlet`, `@Endpoint`, `DefaultWsdl11Definition`, `XsdSchema`, SOAP client) trong ứng dụng Java 17+, ưu tiên các API **Spring Security 6.5+**. Nếu dự án dùng phiên bản khác, phải đối chiếu Javadoc/BOM thay vì đổi import theo trí nhớ. Ví dụ không cung cấp bí mật thật hoặc tự giả định hệ thống có đăng nhập/SSO nào.
+This lesson explains how to coordinate **Spring Security Servlet `FilterChain`** with **Spring Web Services** (`MessageDispatcherServlet`, `@Endpoint`, `DefaultWsdl11Definition`, `XsdSchema`, SOAP clients) in a Java 17+ application, favoring **Spring Security 6.5+** APIs. If your project uses another version, consult its Javadoc/BOM instead of changing imports from memory. Examples do not supply real secrets or assume any specific login/SSO setup.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt HTTP authorization, SOAP WS-Security message validation, TLS/mTLS và business authorization.
-2. Xác định đúng tập URL của `POST` SOAP, `GET` WSDL, `GET` XSD và admin/Actuator theo servlet path, context path, reverse proxy và deployment profile.
-3. Chọn có chủ đích giữa **public contract**, **partner-only contract** và **private/offline contract**; không coi công bố WSDL là mặc nhiên an toàn hoặc mặc nhiên bí mật.
-4. Dùng `SecurityFilterChain`, `authorizeHttpRequests`, `requestMatchers`, `securityMatcher`, `PathPatternRequestMatcher` và `EndpointRequest` đúng phạm vi.
-5. Đặt **default deny**, kiểm soát method, role/authority, OAuth2 JWT bearer hoặc mTLS identity và tránh bypass do filter-chain ordering.
-6. Áp CSRF policy phù hợp với SOAP machine-to-machine mà không vô hiệu hóa CSRF cho UI quản trị dùng cookie.
-7. Giữ WSDL/XSD imports hoạt động theo cùng chính sách công bố; không làm lộ địa chỉ nội bộ qua `soap:address` hoặc URL rewriting bị thao túng.
-8. Bảo vệ Actuator, metrics, logs, heapdump, config, admin endpoint, debug console và đường dẫn chưa biết theo nguyên tắc least privilege.
-9. Hiểu vì sao URL authorization **không thay** kiểm tra SOAPAction, QName, operation, principal, tenant/resource và signature của SOAP Body.
-10. Kiểm thử HTTP `401/403/404/405`, các trường hợp public/private WSDL, XSD transitively imported, SOAP POST, CSRF và đường bypass sau proxy.
-11. Chẩn đoán lỗi `permitAll` quá rộng, matcher sai servlet path, actuator tự động mở sau cấu hình custom `SecurityFilterChain`, missing token và lỗi WSS4J.
+1. Distinguish HTTP authorization, SOAP WS-Security message validation, TLS/mTLS, and business authorization.
+2. Identify exact URLs for SOAP `POST`, WSDL `GET`, XSD `GET`, and admin/Actuator across servlet paths, context paths, reverse proxies, and deployment profiles.
+3. Deliberately choose among **public contract**, **partner-only contract**, and **private/offline contract**; never assume publishing WSDL is automatically safe or automatically secret.
+4. Use `SecurityFilterChain`, `authorizeHttpRequests`, `requestMatchers`, `securityMatcher`, `PathPatternRequestMatcher`, and `EndpointRequest` within their exact scopes.
+5. Configure **default deny**, enforce methods, roles/authorities, OAuth2 JWT bearer or mTLS identities, and prevent bypasses caused by filter-chain ordering.
+6. Apply CSRF policies fit for machine-to-machine SOAP without disabling CSRF for cookie-based admin UIs.
+7. Keep WSDL/XSD imports aligned under the same publication policy; never leak internal addresses via `soap:address` or manipulated URL rewriting.
+8. Protect Actuator, metrics, logs, heapdump, config, admin endpoints, debug consoles, and unknown paths using least privilege.
+9. Understand why URL authorization **does not replace** verifying `SOAPAction`, QNames, operations, principals, tenants/resources, and SOAP Body signatures.
+10. Test HTTP `401/403/404/405`, public/private WSDLs, transitively imported XSDs, SOAP POSTs, CSRF, and post-proxy bypass paths.
+11. Diagnose overly broad `permitAll`, servlet-path matcher mismatches, Actuator opening up after adding a custom `SecurityFilterChain`, missing tokens, and WSS4J errors.
 
-## 1. Tình huống thực tế: cùng một ứng dụng nhưng bốn bề mặt HTTP
+## 1. Real-World Scenario: One Application, Four HTTP Surfaces
 
-Giả sử hệ thống xử lý đơn hàng công bố các địa chỉ minh họa:
+Suppose an order-processing system exposes these illustrative endpoints:
 
-| URL (không có context path) | Method | Nội dung | Đối tượng truy cập dự kiến |
+| URL (Without Context Path) | Method | Content | Intended Audience |
 | --- | --- | --- | --- |
-| `/ws/orders` | `POST` | SOAP `GetOrder`, `SubmitOrder`, `CancelOrder` | Đối tác đã được xác thực và cấp quyền nghiệp vụ. |
-| `/ws/orders.wsdl` | `GET` | Contract WSDL 1.1 | Chỉ partner onboarding hoặc theo chính sách public đã duyệt. |
-| `/ws/orders-schema.xsd` | `GET` | Schema XSD cho WSDL/ứng dụng | Cùng nhóm được phép tải contract. |
-| `/actuator/health` | `GET` | Liveness/health | Load balancer/probe, giới hạn chi tiết. |
-| `/actuator/prometheus` | `GET` | Metrics | Hệ thống giám sát có quyền hoặc network segment riêng. |
-| `/actuator/env` | `GET` | Môi trường/cấu hình nhạy cảm | Không expose công khai; ops break-glass nếu thật cần. |
-| `/internal/admin/reprocess` | `POST` | Chạy lại tác vụ nghiệp vụ | Operator được cấp quyền mạnh và có audit. |
-| `/admin/**` | Nhiều | UI quản trị, login/session | Nhân sự được phép, có CSRF/MFA/authorization riêng. |
+| `/ws/orders` | `POST` | SOAP `GetOrder`, `SubmitOrder`, `CancelOrder` | Authenticated and business-authorized partners. |
+| `/ws/orders.wsdl` | `GET` | WSDL 1.1 contract | Onboarding partners only, or per approved public policy. |
+| `/ws/orders-schema.xsd` | `GET` | XSD schema for WSDL/application | Same group permitted to download the contract. |
+| `/actuator/health` | `GET` | Liveness/health | Load balancers/probes with restricted details. |
+| `/actuator/prometheus` | `GET` | Metrics | Authorized monitoring system or isolated network segment. |
+| `/actuator/env` | `GET` | Sensitive environment/config | Never exposed publicly; ops break-glass only if truly needed. |
+| `/internal/admin/reprocess` | `POST` | Re-run business job | Strongly authorized operators with auditing. |
+| `/admin/**` | Various | Admin UI, login/sessions | Authorized staff with dedicated CSRF/MFA/authorization. |
 
-Mục tiêu **không phải** thêm `.authenticated()` cho cả `/ws/**` rồi coi xong. SOAP POST cần business scope và xác thực caller; WSDL/XSD có thể dùng chính sách riêng; Actuator/admin nhạy cảm hơn nhiều. Một URL bị quên hoặc một servlet mapping khác có thể vượt ngoài matcher mà tác giả nghĩ đã bảo vệ.
+The goal is **not** simply slapping `.authenticated()` onto `/ws/**` and calling it done. SOAP POST needs business scopes and caller verification; WSDL/XSD may follow a separate policy; Actuator/admin are far more sensitive. A forgotten URL or another servlet mapping can sit outside the matcher an author thought was protecting everything.
 
-### 1.1. Threat model cần viết rõ
+### 1.1. Write an Explicit Threat Model
 
-Ai có thể kết nối đến ứng dụng?
+Who can connect to the application?
 
-- Public internet hoặc đối tác qua gateway.
-- Client nội bộ trong cùng VPC/cluster, không tự mặc định đáng tin.
-- CI pipeline dùng WSDL để sinh JAXB/JAX-WS client.
-- Health probe và Prometheus scraper.
-- Nhân sự vận hành dùng UI/admin API.
-- Reverse proxy hoặc service mesh có TLS termination.
-- Người không xác thực dò URL/metadata để thu thập thông tin.
+- Public Internet or partners via a gateway.
+- Internal clients in the same VPC/cluster—never automatically trusted.
+- CI pipelines fetching WSDL to generate JAXB/JAX-WS clients.
+- Health probes and Prometheus scrapers.
+- Operations staff using the UI/admin API.
+- Reverse proxies or service meshes performing TLS termination.
+- Unauthenticated scanners probing URLs/metadata for reconnaissance.
 
-Mỗi actor có quyền khác nhau. Thiết kế theo **dữ liệu và thao tác cần thực hiện**, không theo tên folder “ws” hay “admin” một cách cảm tính.
+Each actor carries distinct permissions. Design around **the data and actions required**, not intuitively by folder names like "ws" or "admin."
 
-## 2. Ba lớp bảo vệ bổ sung, không thay thế nhau
+## 2. Three Complementary Protection Layers That Do Not Replace One Another
 
 ```mermaid
 flowchart TD
-    C["SOAP Client / người vận hành"] --> Edge["TLS / mTLS / API Gateway / WAF"]
+    C["SOAP Client / Operator"] --> Edge["TLS / mTLS / API Gateway / WAF"]
     Edge --> Filter["Spring Security FilterChainProxy"]
-    Filter -->|HTTP authn + URL authz đạt| Servlet["MessageDispatcherServlet hoặc MVC/Actuator servlet"]
-    Filter -->|Chưa đạt| Http["HTTP 401 / 403 (thường không phải SOAP Fault)"]
+    Filter -->|HTTP authn + URL authz pass| Servlet["MessageDispatcherServlet or MVC/Actuator servlet"]
+    Filter -->|Failed| Http["HTTP 401 / 403 (usually no SOAP Fault)"]
     Servlet -->|POST SOAP| WS["Spring-WS MessageDispatcher"]
     WS --> Sec["Wss4jSecurityInterceptor / SOAP headers"]
-    Sec -->|Message security hợp lệ| EP["@Endpoint"]
-    Sec -->|Không hợp lệ| Fault["SOAP Fault nếu pipeline có thể tạo"]
+    Sec -->|Message security valid| EP["@Endpoint"]
+    Sec -->|Invalid| Fault["SOAP Fault if pipeline can construct one"]
     EP --> Policy["Method/business authorization: tenant/resource/operation"]
     Policy --> Service["Application service / repository"]
     Servlet -->|GET WSDL / XSD| Contract["WsdlDefinition / XsdSchema"]
     Servlet -->|Actuator/admin route| Admin["Ops authentication + least privilege"]
 ```
 
-**Lớp 1 — HTTP/transport:** Spring Security ở servlet filter chain kiểm tra bearer token, HTTP Basic/mTLS principal nếu được cấu hình, URL/method/authority. Gateway có thể áp allowlist IP, mTLS và request limits. Lỗi ở đây thường là HTTP `401 Unauthorized`, `403 Forbidden` hoặc network/TLS failure **trước SOAP parsing**.
+**Layer 1 — HTTP/transport:** Spring Security in the servlet filter chain checks bearer tokens, HTTP Basic/mTLS principals if configured, URLs, methods, and authorities. The gateway may enforce IP allowlists, mTLS, and request limits. Errors here are typically HTTP `401 Unauthorized`, `403 Forbidden`, or network/TLS failures **before SOAP parsing**.
 
-**Lớp 2 — SOAP/message:** Spring-WS dispatch và WSS4J xác minh `wsse:Security`, XML Signature, Timestamp, encryption và các phần XML được ký. Một bearer token hợp lệ ở HTTP **không làm chữ ký SOAP trở nên hợp lệ** nếu hợp đồng yêu cầu cả hai.
+**Layer 2 — SOAP/message:** Spring-WS dispatching and WSS4J verify `wsse:Security`, XML Signatures, Timestamps, encryption, and signed XML parts. A valid HTTP bearer token **does not make a SOAP signature valid** when the contract mandates both.
 
-**Lớp 3 — nghiệp vụ:** `GetOrder` chỉ được đọc order thuộc tenant, `CancelOrder` chỉ thuộc vai trò được quyền hủy, `SubmitDocument` có quota và kiểm tra tệp. URL authorization không thể đoán `orderId`/tenant hoặc operation khi nhiều operation dùng cùng endpoint.
+**Layer 3 — business:** `GetOrder` may only read orders within the caller's tenant, `CancelOrder` requires a cancellation role, and `SubmitDocument` enforces quotas and file checks. URL authorization cannot guess `orderId`/tenant or operation when multiple operations share one endpoint.
 
-### 2.1. HTTP identity và WS-Security identity
+### 2.1. HTTP Identity vs. WS-Security Identity
 
-Một request có thể có:
+A request may carry:
 
 ```http
 POST /ws/orders HTTP/1.1
@@ -87,29 +87,29 @@ Content-Type: text/xml; charset=utf-8
 SOAPAction: "urn:example:orders:v1/GetOrder"
 ```
 
-và đồng thời `wsse:Security` trong SOAP Header. Cần quy định rõ:
+alongside `wsse:Security` in the SOAP Header. Define explicitly:
 
-- Ai phát hành và xác minh bearer token (issuer, audience, expiry, signature)?
-- WS-Security token/chữ ký do ai cấp và trust policy nào chấp nhận?
-- Nếu có hai identity khác nhau, có bắt buộc chúng ánh xạ **cùng partner/tenant** không?
-- Principal nào được sử dụng ở service layer?
-- Có cho phép một cơ chế thay cơ chế kia theo **profile đã thỏa thuận** hay không?
+- Who issues and verifies the bearer token (issuer, audience, expiry, signature)?
+- Who issues the WS-Security token/signature, and which trust policy accepts it?
+- When two identities exist, must they map to the **same partner/tenant**?
+- Which principal is used at the service layer?
+- Can one mechanism substitute for another under an **agreed profile**, or are both mandatory?
 
-**Không** lấy raw SOAP Header tự khai rồi đặt `SecurityContextHolder` thành authenticated principal trước khi WSS4J xác minh. Tương tự, không lấy `X-User` do client tự gửi mà coi đó là chứng cứ mTLS.
+**Never** grab a self-declared raw SOAP Header and set `SecurityContextHolder` to an authenticated principal before WSS4J verifies it. Likewise, never treat a client-sent `X-User` header as mTLS proof.
 
-## 3. `MessageDispatcherServlet` công bố SOAP, WSDL và XSD thế nào?
+## 3. How Does `MessageDispatcherServlet` Expose SOAP, WSDL, and XSD?
 
-Trong Spring-WS, `MessageDispatcherServlet` là servlet phía HTTP. Nó có thể nhận SOAP requests và công bố các định nghĩa hợp đồng:
+In Spring-WS, `MessageDispatcherServlet` is the HTTP-facing servlet. It handles SOAP requests and publishes contract definitions:
 
-- `WsdlDefinition` bean có tên `orders` được công bố mặc định dưới `orders.wsdl` trong servlet mapping.
-- `XsdSchema` bean có tên `orders-schema` có thể được servlet xử lý dưới `orders-schema.xsd` khi được công bố trong context.
-- `DefaultWsdl11Definition` có thể sinh WSDL từ `XsdSchema` và properties như `portTypeName`, `locationUri`, `targetNamespace`.
-- `SimpleWsdl11Definition` có thể công bố file WSDL tĩnh.
-- `WsdlDefinitionHandlerAdapter` và `XsdSchemaHandlerAdapter` tham gia trả tài nguyên khi servlet tìm thấy definitions tương ứng.
+- A `WsdlDefinition` bean named `orders` is exposed by default at `orders.wsdl` under the servlet mapping.
+- An `XsdSchema` bean named `orders-schema` can be served by the servlet at `orders-schema.xsd` when exposed in the context.
+- `DefaultWsdl11Definition` can generate WSDL from an `XsdSchema` using properties such as `portTypeName`, `locationUri`, and `targetNamespace`.
+- `SimpleWsdl11Definition` can publish a static WSDL file.
+- `WsdlDefinitionHandlerAdapter` and `XsdSchemaHandlerAdapter` serve resources when the servlet finds matching definitions.
 
-Tài liệu `MessageDispatcherServlet` 4.1.4 mô tả xử lý `GET` đối với các resource `.wsdl`/`.xsd`. Đây là **cách Servlet công bố tài nguyên**, không phải policy bảo mật tự động.
+The `MessageDispatcherServlet` 4.1.4 documentation describes `GET` handling for `.wsdl`/`.xsd` resources. This is **how the Servlet publishes resources**, not an automatic security policy.
 
-### 3.1. Ví dụ servlet mapping theo contract-first
+### 3.1. Contract-First Servlet Mapping Example
 
 ```java
 package com.example.orders.configuration;
@@ -140,11 +140,11 @@ public class SoapServletConfiguration {
 }
 ```
 
-Với mapping `/ws/*`, một WSDL bean tên `orders` sẽ có URL dạng `/ws/orders.wsdl` sau khi tính context path; SOAP URL thực tế có thể là `/ws/orders` theo `locationUri` của hợp đồng. Một `@Endpoint` Spring-WS được chọn bằng `@PayloadRoot`/`@SoapAction`, **không phải** vì một Java method được ánh xạ với HTTP path giống Spring MVC `@PostMapping`.
+With mapping `/ws/*`, a WSDL bean named `orders` gets a URL like `/ws/orders.wsdl` relative to the context path; the actual SOAP endpoint URL may be `/ws/orders` per the contract's `locationUri`. A Spring-WS `@Endpoint` is selected via `@PayloadRoot`/`@SoapAction`, **not** because a Java method maps to an HTTP path like Spring MVC `@PostMapping`.
 
-**Lưu ý phiên bản/Boot:** Nếu Spring Boot Web Services auto-configuration đã đăng ký servlet, không đăng ký thêm servlet trùng mà chưa xác nhận route. Cần soát `spring.webservices.path`/custom servlet registration của dự án và test URL thực.
+**Boot/version note:** if Spring Boot Web Services auto-configuration already registers the servlet, do not register a duplicate servlet without verifying routes. Check `spring.webservices.path`/custom servlet registrations in your project and test the live URLs.
 
-### 3.2. WSDL bean và XSD bean
+### 3.2. WSDL Bean and XSD Bean
 
 ```java
 package com.example.orders.configuration;
@@ -182,54 +182,54 @@ public class OrdersContractConfiguration {
 }
 ```
 
-Ví dụ giả định file `xsd/orders-v1.xsd` đã tồn tại và định nghĩa request/response elements của contract-first module. Việc dùng `orders-schema.xsd` trong WSDL/XSD imports cần được kiểm thử trên WSDL được sinh thật: URL và cách schema được nhúng/tham chiếu có thể khác tùy generator, schema collection và setting transformation.
+This example assumes `xsd/orders-v1.xsd` exists and defines the contract-first request/response elements. How `orders-schema.xsd` behaves in WSDL/XSD imports must be tested against the real generated WSDL: URLs and how schemas are embedded or referenced vary by generator, schema collection, and transformation settings.
 
-### 3.3. Đường dẫn bên ngoài không nhất thiết bằng đường dẫn servlet nội bộ
+### 3.3. External Paths Need Not Match Internal Servlet Paths
 
-Ví dụ reverse proxy công bố `https://partner.example.test/api/soap/orders` nhưng upstream nhận `http://orders-service:8080/ws/orders`. Khi đó security matcher chạy trong servlet container thường nhìn **path nội bộ** sau proxy rewrite. Một rule chỉ match external prefix `/api/soap/**` có thể không áp lên `/ws/**`.
+Suppose a reverse proxy exposes `https://partner.example.test/api/soap/orders` while upstream receives `http://orders-service:8080/ws/orders`. Security matchers running inside the servlet container typically see the **internal path** after proxy rewriting. A rule matching only the external prefix `/api/soap/**` will miss `/ws/**`.
 
-Cần lập bảng **external URL → ingress rewrite → context path → servlet mapping → Spring Security matcher → Spring-WS operation** và test đúng đường đi. Không suy từ một URL trên tài liệu API mà không kiểm tra các request attributes thực.
+Map out **external URL → ingress rewrite → context path → servlet mapping → Spring Security matcher → Spring-WS operation** and test the actual path. Never guess from API docs alone without inspecting real request attributes.
 
-## 4. Phân loại tài nguyên theo mục đích công bố
+## 4. Classifying Resources by Publication Purpose
 
-Một profile bảo mật tốt xác định rõ chính sách của từng nhóm.
+A sound security profile defines explicit policies for each group.
 
-| Nhóm | Ví dụ | Chính sách mặc định khuyến nghị |
+| Group | Example | Recommended Default Policy |
 | --- | --- | --- |
-| SOAP production operation | `POST /ws/orders` | Authenticated partner + scope `soap.invoke` + WSS4J/business authz theo contract. |
-| WSDL public được duyệt | `GET /ws/orders.wsdl` | Public **chỉ nếu** đã review nội dung/URI, giới hạn rate và chấp nhận disclosure. |
-| WSDL partner-only | `GET /ws/orders.wsdl` | Scope `contract.read` hoặc private network/mTLS, không dùng scope invoke mặc định. |
-| XSD được WSDL import | `GET /ws/orders-schema.xsd` | Cùng chính sách với WSDL; kiểm tra dependency closure. |
-| Private contract artifact | File WSDL/XSD phân phối qua CI/artifact repository | Không publish HTTP runtime nếu không cần. |
-| Health probe | `GET /actuator/health` hoặc health groups | Chỉ expose mức tối thiểu, details giới hạn; network probe có thể cần anonymous. |
-| Metrics | `GET /actuator/prometheus` | Internal network + monitoring credential/authority. |
-| Diagnostics | `/actuator/heapdump`, `/actuator/env`, `/actuator/loggers` | Mặc định không expose, hoặc break-glass ops-only. |
-| Admin operation | `POST /internal/admin/reprocess` | Auth + role/authority cụ thể, CSRF nếu browser session, audit + MFA theo policy. |
-| Mọi URL không thuộc hợp đồng | `/**` | **deny by default** hoặc 404 từ ingress; không có “public fallback”. |
+| SOAP production operation | `POST /ws/orders` | Authenticated partner + `soap.invoke` scope + WSS4J/business authz per contract. |
+| Approved public WSDL | `GET /ws/orders.wsdl` | Public **only after** reviewing content/URIs, adding rate limits, and accepting disclosure. |
+| Partner-only WSDL | `GET /ws/orders.wsdl` | `contract.read` scope or private network/mTLS; avoid reusing the invoke scope by default. |
+| WSDL-imported XSD | `GET /ws/orders-schema.xsd` | Same policy as WSDL; verify the full dependency closure. |
+| Private contract artifact | WSDL/XSD files distributed via CI/artifact repository | Do not publish over runtime HTTP unless needed. |
+| Health probe | `GET /actuator/health` or health groups | Expose minimal status only, limit details; network probes may require anonymous access. |
+| Metrics | `GET /actuator/prometheus` | Internal network + monitoring credentials/authority. |
+| Diagnostics | `/actuator/heapdump`, `/actuator/env`, `/actuator/loggers` | Disabled by default, or break-glass ops-only. |
+| Admin operation | `POST /internal/admin/reprocess` | Auth + dedicated role/authority, CSRF if browser session, audit + MFA per policy. |
+| Any non-contract URL | `/**` | **Deny by default** or 404 at ingress; no "public fallback." |
 
-### 4.1. WSDL không phải bí mật luôn luôn, nhưng có thể lộ thông tin
+### 4.1. WSDL Is Not Always Secret, Yet It Still Discloses Information
 
-WSDL và XSD thường được dùng để tạo client, nên một số tổ chức công bố chúng công khai. Tuy nhiên contract có thể để lộ:
+WSDL and XSD are used to generate clients, so some organizations publish them publicly. Still, contracts can reveal:
 
-- Danh sách operations nhạy cảm như `CancelOrder`, `ExportCustomers`.
-- Cấu trúc nghiệp vụ, tên fields và các version còn tồn tại.
-- URL máy chủ nội bộ trong `soap:address location` hoặc `schemaLocation`.
-- Namespace hoặc naming tiết lộ sản phẩm/tenant/môi trường.
-- WS-Policy/security assertions giúp attacker biết dạng token/algorithm đang dùng.
+- Sensitive operation lists like `CancelOrder` or `ExportCustomers`.
+- Business structures, field names, and legacy supported versions.
+- Internal host URLs inside `soap:address location` or `schemaLocation`.
+- Namespaces or naming revealing products, tenants, or environments.
+- WS-Policy/security assertions showing attackers exact token formats and algorithms.
 
-**Chọn public là một quyết định review có chủ đích**, không phải hậu quả tình cờ của `permitAll("/ws/**")`.
+**Making WSDL public is an intentional reviewed decision**, not an accidental side effect of `permitAll("/ws/**")`.
 
-### 4.2. Ba mô hình phát hành contract
+### 4.2. Three Contract Publication Models
 
-**A. Public contract:** WSDL/XSD sạch thông tin nội bộ, ổn định, có rate limit, phù hợp API công khai. SOAP POST vẫn cần xác thực và phân quyền.
+**A. Public contract:** WSDL/XSD scrubbed of internal details, stable, rate-limited, suitable for public APIs. SOAP POST still requires authentication and authorization.
 
-**B. Partner-only contract:** `GET` WSDL/XSD yêu cầu OAuth2 client credentials/mTLS/đường mạng cho phép. Onboarding tools phải gửi credential khi tải WSDL **và mọi XSD imports**.
+**B. Partner-only contract:** `GET` WSDL/XSD requires OAuth2 client credentials, mTLS, or allowed networks. Onboarding tools must send credentials when fetching the WSDL **and every XSD import**.
 
-**C. Offline/private contract:** WSDL/XSD được phân phối qua artifact repository/portal CI có kiểm soát, runtime không cần công bố. Nếu servlet tự expose `WsdlDefinition` bean, phải chặn tại filter/gateway hoặc không đăng ký bean/servlet publication không cần thiết. File classpath không mặc định công khai, nhưng endpoint publication có thể làm nó truy cập được.
+**C. Offline/private contract:** WSDL/XSD distributed via a controlled artifact repository or CI portal; nothing exposed over runtime HTTP. If the servlet auto-exposes `WsdlDefinition` beans, block them at the filter/gateway or avoid registering unnecessary publication beans/servlets. Classpath files are not automatically public, yet endpoint publication can make them reachable.
 
-### 4.3. Quy tắc thực tế với XSD
+### 4.3. Practical Rules for XSDs
 
-Một file WSDL có thể chứa:
+A WSDL may contain:
 
 ```xml
 <xs:import
@@ -237,37 +237,37 @@ Một file WSDL có thể chứa:
     schemaLocation="common.xsd"/>
 ```
 
-Nếu đối tác lấy được WSDL nhưng `GET /ws/common.xsd` trả 403, code generation có thể thất bại. Ngược lại, mở wildcard `GET /ws/**` để “sửa” có thể công bố cả URL ngoài hợp đồng.
+If a partner can fetch the WSDL but `GET /ws/common.xsd` returns 403, code generation fails. Conversely, opening wildcard `GET /ws/**` as a "fix" can expose unintended URLs.
 
-Hãy tạo danh sách **dependency closure** gồm WSDL, các imported WSDL, XSD imports/includes/redefines và resource aliases cần thiết, rồi áp policy nhất quán theo **đường dẫn đã kiểm chứng**. Có thể có schemas ngoài hệ thống; chỉ cho outbound resolver tải từ nguồn đã phê duyệt, tránh SSRF.
+Enumerate the full **dependency closure**—the WSDL, imported WSDLs, XSD imports/includes/redefines, and required resource aliases—and apply a consistent policy to those **verified paths**. When schemas reside externally, restrict outbound resolvers to approved sources to prevent SSRF.
 
-## 5. Spring Security filter chain chạy trước SOAP dispatcher
+## 5. Spring Security Filter Chains Run Before the SOAP Dispatcher
 
-`SecurityFilterChain` là tập các servlet filters cho một nhóm HTTP requests. `FilterChainProxy` chọn **chuỗi khớp đầu tiên** theo thứ tự cấu hình. Có hai khái niệm dễ nhầm:
+`SecurityFilterChain` is a set of servlet filters applied to a subset of HTTP requests. `FilterChainProxy` picks the **first matching chain** in configured order. Two concepts are often confused:
 
-- `http.securityMatcher(...)`: quyết định **request có đi vào SecurityFilterChain này không**.
-- `authorizeHttpRequests(...).requestMatchers(...)`: quyết định **quy tắc authorization trong chain đã chọn**.
+- `http.securityMatcher(...)`: decides **whether a request enters this `SecurityFilterChain`**.
+- `authorizeHttpRequests(...).requestMatchers(...)`: decides **authorization rules inside the selected chain**.
 
-Nếu chỉ có một chain với `securityMatcher("/ws/**")` và không có chain bao phủ `/admin/**` hoặc `/actuator/**`, các request khác có thể **không được Spring Security bảo vệ**. Vì vậy nên có catch-all chain hoặc một chain mặc định bao phủ tất cả paths.
+If you define only one chain with `securityMatcher("/ws/**")` and no chains covering `/admin/**` or `/actuator/**`, other requests may **bypass Spring Security altogether**. Always define a catch-all chain or a default chain covering all paths.
 
-### 5.1. Ví dụ thứ tự nhiều chain
+### 5.1. Example Multi-Chain Ordering
 
 ```text
 @Order(1) Actuator-specific chain
-    chỉ match Actuator HTTP endpoints
+    matches only Actuator HTTP endpoints
 
 @Order(2) SOAP/contract chain
-    match /ws/**
+    matches /ws/**
 
 @Order(99) Catch-all chain
     anyRequest().denyAll()
 ```
 
-Đây là một cấu trúc phù hợp khi từng nhóm dùng authentication mechanism khác nhau. Nếu mọi route cùng dùng OAuth2 JWT và session policy giống nhau, **một chain** với nhiều `requestMatchers` và `anyRequest().denyAll()` thường dễ kiểm soát hơn.
+This structure fits when each surface uses a different authentication mechanism. When all routes share identical OAuth2 JWT and session policies, **one chain** with distinct `requestMatchers` and `anyRequest().denyAll()` is often easier to maintain.
 
-### 5.2. Bẫy “requestMatchers không áp dụng vì chain không match”
+### 5.2. Trap: "`requestMatchers` Never Applies Because the Chain Didn't Match"
 
-Ví dụ sai về ý định:
+Misintended snippet:
 
 ```java
 http.securityMatcher("/ws/**")
@@ -276,39 +276,39 @@ http.securityMatcher("/ws/**")
         .anyRequest().authenticated());
 ```
 
-Rule `/admin/**` bên trong chain này **không bao giờ chạy cho admin**, vì request `/admin/**` không match `securityMatcher("/ws/**")`. Nếu không có chain khác, nó có thể không được Spring Security bảo vệ.
+The `/admin/**` rule inside this chain **never executes for admin**, because `/admin/**` requests do not match `securityMatcher("/ws/**")`. Without another chain, admin traffic goes unprotected by Spring Security.
 
-### 5.3. Không dùng `web.ignoring()` tùy tiện
+### 5.3. Do Not Use `web.ignoring()` Carelessly
 
-`web.ignoring().requestMatchers("/ws/*.wsdl")` bỏ qua **toàn bộ Security FilterChain** cho request đó: không chỉ authorization mà cả security context và các filters bảo vệ khác. Nếu muốn public WSDL có chủ đích, thường dùng `permitAll()` **trong chain** và giới hạn đúng URL/method; không mở `/ws/**` hoặc bỏ qua security filter hoàn toàn.
+`web.ignoring().requestMatchers("/ws/*.wsdl")` bypasses the **entire Security `FilterChain`** for that request: not just authorization, but also security context setup and defensive filters. To expose WSDL intentionally, prefer `permitAll()` **inside the chain** scoped to the exact URL and method; never open `/ws/**` or bypass security filters altogether.
 
-## 6. Matcher phải hiểu context path, servlet path và nhiều servlet
+## 6. Matchers Must Account for Context Path, Servlet Path, and Multiple Servlets
 
-Đây là nguồn lỗi tích hợp phổ biến với Spring-WS dùng `MessageDispatcherServlet` cùng Spring MVC `DispatcherServlet`:
+This is a frequent integration pitfall when Spring-WS's `MessageDispatcherServlet` runs alongside Spring MVC's `DispatcherServlet`:
 
-- `contextPath`: prefix triển khai WAR hoặc `server.servlet.context-path`, ví dụ `/erp`.
-- `servletPath`: đường gắn servlet, ví dụ `/ws` cho mapping `/ws/*`.
-- `pathInfo`: đoạn sau servlet mapping, ví dụ `/orders.wsdl`.
-- `requestURI`: có thể là `/erp/ws/orders.wsdl`.
-- `external URL`: có thể có thêm reverse proxy prefix, host và HTTPS.
+- `contextPath`: WAR deployment prefix or `server.servlet.context-path`, e.g., `/erp`.
+- `servletPath`: servlet mount path, e.g., `/ws` for mapping `/ws/*`.
+- `pathInfo`: segment after the servlet mapping, e.g., `/orders.wsdl`.
+- `requestURI`: may be `/erp/ws/orders.wsdl`.
+- `external URL`: may include an extra reverse proxy prefix, host, and HTTPS.
 
-### 6.1. Bảng minh họa
+### 6.1. Illustrative Table
 
-| Thành phần | Giá trị |
+| Component | Value |
 | --- | --- |
 | External URL | `https://api.example.test/integrations/soap/orders.wsdl` |
-| Gateway rewrite | `/integrations/soap/*` → `/erp/ws/*` hoặc prefix nội bộ tương ứng |
+| Gateway rewrite | `/integrations/soap/*` → `/erp/ws/*` or matching internal prefix |
 | Servlet context path | `/erp` |
 | Servlet mapping | `/ws/*` |
-| `servletPath`/`pathInfo` (tùy container mapping) | `/ws` + `/orders.wsdl` |
-| Pattern Security phù hợp khi nhìn full path sau context | `/ws/orders.wsdl` |
+| `servletPath`/`pathInfo` (per container mapping) | `/ws` + `/orders.wsdl` |
+| Matching security pattern after context path | `/ws/orders.wsdl` |
 | Spring-WS WSDL bean | `orders` |
 
-Bảng này là ví dụ; **phải quan sát request attributes thực**, không giả định một gateway rewrite luôn hoạt động như nhau trên mọi servlet container.
+This table is illustrative; **inspect real request attributes** rather than assuming gateway rewrites behave identically across servlet containers.
 
-### 6.2. `PathPatternRequestMatcher` trên Spring Security 6.5+
+### 6.2. `PathPatternRequestMatcher` in Spring Security 6.5+
 
-Tài liệu Spring Security mới ưu tiên `PathPatternRequestMatcher` thay cho `MvcRequestMatcher`/`AntPathRequestMatcher` đã deprecated trong các bản gần đây. Matcher xử lý path **không bao gồm context path**; `Builder.basePath("/ws")` có thể dùng để tách servlet prefix khỏi subpath.
+Recent Spring Security documentation favors `PathPatternRequestMatcher` over `MvcRequestMatcher`/`AntPathRequestMatcher`, which were deprecated in recent releases. The matcher evaluates paths **excluding the context path**; `Builder.basePath("/ws")` separates the servlet prefix from subpaths.
 
 ```java
 import static org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher.withDefaults;
@@ -324,25 +324,25 @@ var xsd = ws.matcher(HttpMethod.GET, "/orders-schema.xsd");
 var soap = ws.matcher(HttpMethod.POST, "/orders");
 ```
 
-**Đoạn này diễn giải cú pháp**, không phải file Java độc lập: các imports đã được viết đúng một dòng để dễ sao chép. Bản đầy đủ về security chains nằm ở mục 7.
+**This snippet illustrates syntax**, not a standalone Java file: imports are shown on single lines for easy copying. The full security chain configuration appears in section 7.
 
-Với Spring Security 6.5+ dùng `PathPatternRequestMatcher`, chú ý `basePath` áp đúng đường theo context path; đừng vừa ghi `basePath("/ws")` vừa thêm `/ws/orders` vào matcher phụ, làm path bị lặp.
+With Spring Security 6.5+ and `PathPatternRequestMatcher`, ensure `basePath` aligns with the path after context path; never set `basePath("/ws")` and also prefix sub-matchers with `/ws/orders`, which duplicates the segment.
 
-### 6.3. Phiên bản cũ và MVC matcher
+### 6.3. Older Versions and MVC Matchers
 
-Với Spring Security 6.0–6.4, `MvcRequestMatcher`/`AntPathRequestMatcher` còn có thể là cách phù hợp tùy mapping, nhưng không copy code 6.5 vào bản chưa có class ấy. `MvcRequestMatcher` dựa vào `HandlerMappingIntrospector` của Spring MVC, cần phân biệt nhiều servlets và set servlet path đúng. Nếu auto-detection gây ambiguity, **chọn explicit RequestMatcher đúng phiên bản**, kiểm tra `servletPath`/`pathInfo` và test request thực.
+On Spring Security 6.0–6.4, `MvcRequestMatcher`/`AntPathRequestMatcher` may be appropriate depending on mappings—never copy 6.5 code into releases lacking those classes. `MvcRequestMatcher` relies on Spring MVC's `HandlerMappingIntrospector` and requires distinguishing multiple servlets and setting the servlet path accurately. If auto-detection is ambiguous, **pick an explicit `RequestMatcher` for your exact version**, inspect `servletPath`/`pathInfo`, and test real requests.
 
-Đừng dựa vào `requestMatchers(String...)` khi app có nhiều servlet với mapping phức tạp mà không hiểu matcher được Spring Security chọn trong runtime.
-## 7. Cấu hình ba `SecurityFilterChain` theo tài nguyên
+Do not rely blindly on `requestMatchers(String...)` in complex multi-servlet apps without knowing which matcher Spring Security picks at runtime.
+## 7. Configuring Three Resource-Scoped `SecurityFilterChain` Beans
 
-Ví dụ sau giả định ứng dụng dùng **Spring Boot 3.x + Spring Security 6.5+ + Spring-WS 4.x**, `MessageDispatcherServlet` ở `/ws/*`, OAuth2 JWT resource server cho API machine-to-machine, và Actuator cùng servlet application context. Mọi rule **chỉ là profile minh họa**, không tự tạo issuer, JWT decoder hoặc client credentials.
+The following example assumes **Spring Boot 3.x + Spring Security 6.5+ + Spring-WS 4.x**, `MessageDispatcherServlet` at `/ws/*`, an OAuth2 JWT resource server for machine-to-machine APIs, and Actuator in the same servlet application context. All rules are **illustrative profiles**, providing no real issuer, JWT decoder, or client credentials.
 
-Chính sách được chọn:
+Chosen policy:
 
-- SOAP và WSDL/XSD: một chain ở `/ws/**`, JWT stateless, phân quyền theo `SCOPE_...`.
-- Actuator: chain ở các HTTP endpoints do Actuator đăng ký, mở health thông tin tối thiểu; metrics chỉ cho monitoring; các Actuator khác deny.
-- Catch-all: admin **machine API** cần quyền riêng, mọi URL khác deny.
-- CSRF bỏ qua **chỉ cho endpoint M2M không dùng cookie/session** trong chain tương ứng. Nếu admin là UI có cookie, phải áp một cấu hình riêng giữ CSRF (mục 11).
+- SOAP and WSDL/XSD: one chain on `/ws/**`, stateless JWT, authorized by `SCOPE_...`.
+- Actuator: chain matching Actuator HTTP endpoints, exposing minimal health info, restricting metrics to monitoring, and denying all other Actuator endpoints.
+- Catch-all: admin **machine API** requires its own authority; all other URLs denied.
+- CSRF ignored **only for cookie-free M2M endpoints** in their respective chains. If admin is a cookie-based UI, keep a separate config preserving CSRF (section 11).
 
 ### 7.1. `SecurityConfiguration.java`
 
@@ -373,7 +373,7 @@ public class SecurityConfiguration {
         http
             .securityMatcher(EndpointRequest.toAnyEndpoint())
             .authorizeHttpRequests(auth -> auth
-                // Health information/health groups phải được giới hạn riêng.
+                // Health information/health groups must be restricted separately.
                 .requestMatchers(EndpointRequest.to("health")).permitAll()
                 .requestMatchers(EndpointRequest.to("prometheus"))
                     .hasAuthority("SCOPE_metrics.read")
@@ -420,8 +420,8 @@ public class SecurityConfiguration {
                 .jwt(Customizer.withDefaults()))
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            // Chỉ dành cho SOAP M2M dùng Bearer, KHÔNG dùng cookie.
-            // Các request không khớp POST /ws/orders đã bị deny.
+            // Strictly for cookie-free M2M SOAP using Bearer tokens.
+            // Requests not matching POST /ws/orders are already denied.
             .csrf(csrf -> csrf.ignoringRequestMatchers(callSoap));
 
         return http.build();
@@ -436,7 +436,7 @@ public class SecurityConfiguration {
         var adminApi = paths.matcher("/internal/admin/**");
 
         http
-            // Không có securityMatcher: chain cuối bao phủ tất cả URL.
+            // No securityMatcher: final chain covers all remaining URLs.
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(adminApi)
                     .hasAuthority("SCOPE_platform.admin")
@@ -446,7 +446,7 @@ public class SecurityConfiguration {
                 .jwt(Customizer.withDefaults()))
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            // CHỈ cho admin machine API dùng JWT, không dùng cookie.
+            // ONLY for cookie-free JWT admin machine APIs.
             .csrf(csrf -> csrf.ignoringRequestMatchers(adminApi));
 
         return http.build();
@@ -454,67 +454,67 @@ public class SecurityConfiguration {
 }
 ```
 
-### 7.2. Giải thích ý nghĩa bảo mật
+### 7.2. Security Rationale
 
-**SOAP chain** có `securityMatcher("/ws/**")` nên cả `GET`, `POST` hoặc URL lạ trong vùng `/ws` đều đi vào **một chain được bảo vệ**. Bên trong, chỉ bốn loại request được phê duyệt (`POST /ws/orders`, ba đường đọc contract) có authority tương ứng; những request còn lại deny. **Không dùng `permitAll("/ws/**")`**.
+**SOAP chain** uses `securityMatcher("/ws/**")`, so any `GET`, `POST`, or unknown URL under `/ws` enters **one protected chain**. Inside, only four approved request types (`POST /ws/orders` and three contract read paths) receive matching authorities; everything else is denied. **Never use `permitAll("/ws/**")`**.
 
-**Actuator chain** match đúng Actuator endpoints bằng `EndpointRequest` thay vì match toàn bộ `/actuator/**` bằng một đường hard-code có thể thay đổi base path. Rule `health permitAll` phù hợp ví dụ load-balancer health probe, nhưng response vẫn phải giới hạn chi tiết và ingress network; không public `env`/`heapdump`. Khi management chạy **port/context riêng**, cần test cách SecurityFilterChain được tạo ở management context và cấu hình bảo vệ phù hợp cho port đó.
+**Actuator chain** matches Actuator endpoints with `EndpointRequest` rather than hard-coding `/actuator/**`, which breaks if the base path changes. `health permitAll` fits load-balancer probes, yet responses must still minimize details and ingress exposure; never expose `env`/`heapdump` publicly. When management runs on a **separate port/context**, verify how `SecurityFilterChain` is built in the management context and configure appropriate protection for that port.
 
-**Catch-all chain** không có `securityMatcher` nên mọi URL không match hai chain trước đều bị xem xét. Ở đây chỉ admin **machine-to-machine API** được phép theo JWT authority; mọi thứ khác deny, bao gồm một URL SOAP mới chưa được khai báo hoặc một UI admin vô tình thêm vào project.
+**Catch-all chain** omits `securityMatcher`, capturing every URL unmatched by the preceding two chains. Here, only the admin **machine-to-machine API** is authorized via JWT authority; everything else is denied—including any newly added unmapped SOAP URL or accidentally added admin UI.
 
-### 7.3. Nếu dự án không dùng Spring Boot Actuator
+### 7.3. If Your Project Does Not Use Spring Boot Actuator
 
-`EndpointRequest` là tiện ích Spring Boot Actuator. Nếu dự án không có dependency Actuator, **không copy import/chains Actuator này**; dùng một policy cho API/SOAP và catch-all với matcher phù hợp. Không cài Actuator chỉ để tạo matcher.
+`EndpointRequest` belongs to Spring Boot Actuator. If your project lacks the Actuator dependency, **do not copy these Actuator imports/chains**; keep policies for API/SOAP and a catch-all with appropriate matchers. Never add Actuator solely to satisfy a matcher.
 
-### 7.4. Vai trò của `jwt` và `SCOPE_...`
+### 7.4. Role of `jwt` and `SCOPE_...`
 
-Ví dụ yêu cầu OAuth2 JWT resource server được cấu hình với issuer/JWK/trust hợp lệ:
+The example requires an OAuth2 JWT resource server configured with a valid issuer/JWK/trust setup:
 
 ```properties
-# Chỉ là minh họa, không phải issuer thật:
+# Illustrative only, not a real issuer:
 spring.security.oauth2.resourceserver.jwt.issuer-uri=https://idp.example.test/realms/partners
 ```
 
-Spring Security mặc định có cơ chế ánh xạ OAuth2 scope thành authority dạng `SCOPE_<scope>` qua `JwtGrantedAuthoritiesConverter` khi dùng converter mặc định. Nếu tổ chức dùng claim `roles` hoặc converter riêng, kiểm tra authority thực được tạo.
+Spring Security maps OAuth2 scopes into `SCOPE_<scope>` authorities by default via `JwtGrantedAuthoritiesConverter`. If your organization uses a `roles` claim or a custom converter, verify the actual generated authorities.
 
-**Không đủ** chỉ kiểm tra token có chữ ký đúng; với SOAP integration còn cần:
+Checking signature validity alone is **not enough**; SOAP integrations also require:
 
-- Issuer và audience của token đúng API.
-- Expiry/`nbf` và clock skew chính sách.
-- Scope tương ứng operation/tenant.
-- Thu hồi/quản lý khóa IdP.
-- Identity binding với mTLS client certificate hay WS-Security principal nếu đồng thời dùng.
-- Rate limits và quyền nghiệp vụ ở service layer.
+- Token issuer and audience matching this API.
+- Expiry/`nbf` and clock skew policies.
+- Scopes aligned to operations/tenants.
+- IdP key rotation/revocation handling.
+- Identity binding with mTLS client certificates or WS-Security principals if combined.
+- Rate limits and business authorization at the service layer.
 
-### 7.5. Nếu WSDL được công bố public
+### 7.5. If the WSDL Is Published Publicly
 
-Chỉ đổi đúng ba đường contract được duyệt:
+Update only the three approved contract matchers:
 
 ```java
 .requestMatchers(ordersWsdl, ordersSchema, sharedSchema)
     .permitAll()
 ```
 
-Giữ `POST` SOAP đòi `SCOPE_soap.invoke`, giữ `anyRequest().denyAll()` và kiểm tra WSDL/XSD không tiết lộ nội bộ trước khi public. Public contract là quyết định sản phẩm/security review, không phải cách “sửa” onboarding tool không biết gửi Bearer token.
+Keep `POST` SOAP requiring `SCOPE_soap.invoke`, keep `anyRequest().denyAll()`, and verify WSDL/XSD leak no internal details before publishing. Making contracts public is a product/security review decision, not a "fix" for an onboarding tool that lacks Bearer support.
 
-### 7.6. Bảo vệ sai method và HEAD
+### 7.6. Blocking Wrong HTTP Methods and HEAD
 
-Các `RequestMatcher` ở ví dụ chỉ cho `GET` với contract và `POST` với SOAP. Điều đó có nghĩa:
+The `RequestMatcher` definitions above permit only `GET` for contracts and `POST` for SOAP. That means:
 
-- `POST /ws/orders.wsdl` bị deny.
-- `GET /ws/orders` bị deny.
-- `PUT /ws/orders`, `TRACE`, `DELETE` hoặc `PATCH` bị deny.
-- `HEAD /ws/orders.wsdl` chưa được phép nếu chưa khai báo riêng.
+- `POST /ws/orders.wsdl` is denied.
+- `GET /ws/orders` is denied.
+- `PUT /ws/orders`, `TRACE`, `DELETE`, and `PATCH` are denied.
+- `HEAD /ws/orders.wsdl` is not allowed unless explicitly declared.
 
-Nếu tooling cần HEAD cho contract, thêm rule `ws.matcher(HttpMethod.HEAD, "/orders.wsdl")` với **cùng contract policy**, rồi test hoạt động của servlet/response. Không mở mọi method trên `/ws/**` chỉ để hỗ trợ một công cụ.
+If tooling needs `HEAD` for contracts, add `ws.matcher(HttpMethod.HEAD, "/orders.wsdl")` with the **same contract policy** and test the servlet/response behavior. Never open all HTTP methods on `/ws/**` just to appease a tool.
 
-### 7.7. Hạn chế của ví dụ
+### 7.7. Limitations of This Example
 
-Các snippets giả định paths `/ws/orders.wsdl`/`orders-schema.xsd`/`common.xsd` tồn tại; chúng chỉ tồn tại khi beans/routing được cấu hình và XSD imports tương ứng. Chưa có code tạo JWT/issuer, WSS4J security, admin controller, audit hoặc gateway policy. Đây là **security routing skeleton để học tập**, không phải full production setup. Phải test bằng HTTP runtime thật và đúng Spring Security version.
+These snippets assume `/ws/orders.wsdl`/`orders-schema.xsd`/`common.xsd` exist; they only resolve when beans/routing are configured and XSD imports match. JWT issuance/issuers, WSS4J security, admin controllers, auditing, and gateway policies are omitted. This is a **learning security-routing skeleton**, not a full production setup. Test against real HTTP runtime and your exact Spring Security version.
 
-## 8. Spring Security và Spring-WS phân quyền ở những tầng khác nhau
+## 8. Spring Security and Spring-WS Enforce Authorization at Different Layers
 
-Giả sử `POST /ws/orders` là một endpoint HTTP chứa ba SOAP operations:
+Suppose `POST /ws/orders` is a single HTTP endpoint serving multiple SOAP operations:
 
 ```xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -528,23 +528,23 @@ Giả sử `POST /ws/orders` là một endpoint HTTP chứa ba SOAP operations:
 </ord:CancelOrderRequest>
 ```
 
-Cả hai đều đi qua **cùng HTTP path**, nhưng quyền khác nhau: `order:read` và `order:cancel`.
+Both hit the **exact same HTTP path**, yet require different permissions: `order:read` vs. `order:cancel`.
 
-### 8.1. Tại sao không chỉ dựa vào `hasAuthority("SCOPE_soap.invoke")`?
+### 8.1. Why Not Rely Solely on `hasAuthority("SCOPE_soap.invoke")`?
 
-HTTP filter có thể biết URL, method và identity nhưng không tự biết SOAP Body thực, các phần XML đã được ký, principal WS-Security hoặc tenant của order. `SOAPAction` là chuỗi client khai; `@PayloadRoot` mapping xác định operation nhưng **không tự xác thực caller**.
+HTTP filters see URL, method, and identity, yet cannot automatically inspect the SOAP Body, signed XML parts, WS-Security principals, or order tenant. `SOAPAction` is a client-supplied string; `@PayloadRoot` identifies the operation, yet **never authorizes the caller**.
 
-Vì vậy cần:
+Therefore you need:
 
 1. HTTP authentication + coarse URL permission `SCOPE_soap.invoke`.
-2. WSS4J request signature/token validation khi profile yêu cầu.
-3. Xác định operation theo QName và kiểm tra `SOAPAction`/WS-Addressing consistency nếu contract yêu cầu.
-4. Business authorization theo operation, authenticated principal, tenant và resource.
-5. Không cho application service chạy khi validation/authorization chưa đạt.
+2. WSS4J request signature/token validation when required by profile.
+3. Operation resolution by QName and `SOAPAction`/WS-Addressing consistency checks per contract.
+4. Business authorization by operation, authenticated principal, tenant, and resource.
+5. Blocking the application service from running until validation and authorization pass.
 
-### 8.2. `@PreAuthorize` ở application service
+### 8.2. `@PreAuthorize` at the Application Service
 
-Bật method security với `@EnableMethodSecurity` khi service được Spring quản lý. Ví dụ service chỉ nhận một kiểu principal/domain authorization đã tin cậy:
+Enable method security via `@EnableMethodSecurity` for Spring-managed services. Example service taking a trusted principal/domain authorization:
 
 ```java
 package com.example.orders.service;
@@ -565,16 +565,16 @@ public class OrderCommandService {
     @Transactional
     @PreAuthorize("hasAuthority('SCOPE_order.cancel')")
     public void cancel(String orderId, String tenantId) {
-        // Bắt buộc tự kiểm tra quyền trên chính tenant/order
-        // bằng authenticated principal hoặc AuthorizationService.
+        // Must explicitly verify permission on this tenant/order
+        // using the authenticated principal or AuthorizationService.
         repository.cancelIfOwnedByTenant(orderId, tenantId);
     }
 }
 ```
 
-`OrderRepository` và business methods trong ví dụ là abstraction của ứng dụng. Annotation `@PreAuthorize` chỉ chạy nếu bật method security và invocation đi qua Spring proxy (tránh self-invocation). `tenantId` phải được lấy từ caller context đã xác thực và kiểm chứng, **không tự tin** một tenantId do SOAP Body khai. Ví dụ chưa thực hiện đầy đủ tenant/resource authorization, phải bổ sung chính sách nghiệp vụ thật.
+`OrderRepository` and business methods here are application abstractions. `@PreAuthorize` executes only when method security is enabled and calls go through the Spring proxy (avoiding self-invocation). `tenantId` must come from the authenticated and verified caller context, **never blindly trusted** from the SOAP Body. This snippet omits full tenant/resource authorization—add real business policies.
 
-### 8.3. Bật method security một cách rõ ràng
+### 8.3. Enabling Method Security Explicitly
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -586,13 +586,13 @@ public class MethodSecurityConfiguration {
 }
 ```
 
-Nếu WSS4J là nguồn identity chứ không phải OAuth2 JWT ở HTTP, phải thiết kế cách **đưa verified identity vào SecurityContext** hoặc truyền một `VerifiedCaller` immutable tới service. Spring-WS/WSS4J không mặc định đảm bảo mọi `wsse:UsernameToken` tự trở thành đúng loại `Authentication` mà `@PreAuthorize` kỳ vọng.
+If WSS4J—not HTTP OAuth2 JWT—provides identity, design how to **populate the verified identity into `SecurityContext`** or pass an immutable `VerifiedCaller` into services. Spring-WS/WSS4J does not automatically guarantee every `wsse:UsernameToken` becomes the `Authentication` type expected by `@PreAuthorize`.
 
-**Không** tự tạo `UsernamePasswordAuthenticationToken.authenticated(...)` từ raw unvalidated UsernameToken.
+**Never** construct `UsernamePasswordAuthenticationToken.authenticated(...)` from a raw, unvalidated UsernameToken.
 
-### 8.4. Nếu hai identity cùng tồn tại
+### 8.4. When Two Identities Coexist
 
-Một design mạnh cho B2B có thể yêu cầu:
+A strict B2B design might enforce:
 
 ```text
 JWT client_id == authenticated WS-Security partner alias
@@ -601,46 +601,46 @@ WSS4J signed SOAP Body contains same tenant identifier
 Method-level check verifies order belongs to tenant
 ```
 
-Đây là ràng buộc của ứng dụng; Spring Security và WSS4J không tự đưa ra phép đối chiếu trên. Nếu mismatch, **reject** theo security policy, không chọn một trong hai tùy ý.
+This is an application constraint; neither Spring Security nor WSS4J performs this reconciliation automatically. On mismatch, **reject** per security policy rather than picking one arbitrarily.
 
-## 9. CSRF: SOAP M2M khác UI quản trị dùng cookie
+## 9. CSRF: M2M SOAP vs. Cookie-Based Admin UIs
 
-Spring Security mặc định bật CSRF protection cho request thay đổi trạng thái. Với SOAP client machine-to-machine sử dụng Bearer token trong `Authorization` header và không dùng browser cookie/HTTP session làm thông tin xác thực ambient, nhiều hệ thống **loại trừ đúng SOAP POST URL khỏi CSRF**.
+Spring Security enables CSRF protection by default for state-changing requests. For machine-to-machine SOAP clients authenticating via Bearer tokens in `Authorization` headers without browser cookies/HTTP sessions as ambient credentials, many systems **exempt the exact SOAP POST URL from CSRF**.
 
-### 9.1. Cách giới hạn CSRF đúng vị trí
+### 9.1. Scoping CSRF Exemptions Precisely
 
-Trong SOAP chain ở mục 7:
+In the SOAP chain from section 7:
 
 ```java
 .csrf(csrf -> csrf.ignoringRequestMatchers(callSoap))
 ```
 
-Điều này **không tắt CSRF toàn ứng dụng**. Nếu có UI quản trị `/admin/**` dùng `formLogin`/session cookie, UI ấy phải giữ CSRF cho `POST`, `PUT`, `DELETE`... theo Spring Security.
+This **does not disable CSRF application-wide**. If an `/admin/**` UI uses `formLogin`/session cookies, that UI must preserve CSRF protection on `POST`, `PUT`, `DELETE`, etc., per Spring Security.
 
-### 9.2. Điều kiện áp dụng
+### 9.2. Conditions for Applying Exemption
 
-Chỉ bỏ CSRF cho SOAP M2M khi:
+Exempt SOAP M2M from CSRF only when:
 
-- Client không dựa trên cookie/ambient browser auth để xác thực POST.
-- JWT, mTLS, HMAC hoặc WS-Security identity được thực thi thật sự theo policy.
-- Không có fallback sang form login/session cookie trên cùng route.
-- Không dùng `permitAll()` thay cho kiểm tra token.
-- Thử từ browser cross-origin không có bearer token phải nhận `401/403`.
+- Clients never rely on cookies/ambient browser auth to authenticate POSTs.
+- JWT, mTLS, HMAC, or WS-Security identities are strictly enforced per policy.
+- No fallback to form login/session cookies exists on that route.
+- `permitAll()` is never used in place of token validation.
+- Cross-origin browser calls lacking a bearer token receive `401/403`.
 
-Nếu SOAP endpoint được browser gọi bằng session cookie, **không áp mẫu ignore CSRF một cách máy móc**. Cần CSRF token hoặc thiết kế authentication không dựa trên ambient credentials.
+If browsers call the SOAP endpoint using session cookies, **do not mechanically copy CSRF exemption**. Require CSRF tokens or use non-ambient authentication.
 
-### 9.3. Mẫu admin machine API và admin UI không giống nhau
+### 9.3. Admin Machine APIs and Admin UIs Are Different
 
-Ở mục 7, `/internal/admin/**` là **API stateless chỉ chấp nhận bearer** nên có thể được loại trừ CSRF theo chính sách. Nếu đó là UI do con người mở trong browser, nên tách URL/chain và dùng session/OIDC login cùng `csrf` mặc định bật. Ngoài ra cần MFA, audit, rate limit, clickjacking protection, cookie flags, SameSite và session fixation controls.
+In section 7, `/internal/admin/**` is a **stateless bearer-only API**, making a targeted CSRF exemption acceptable under policy. If it is a human-operated browser UI, split the URL/chain and use session/OIDC login with `csrf` enabled. Pair with MFA, auditing, rate limits, clickjacking headers, cookie flags, `SameSite`, and session-fixation protections.
 
-**Không dùng cùng một rule “admin URL” rồi giả định browser và machine clients có cùng threat model.**
-## 10. Phân quyền cho WSDL và XSD theo vòng đời contract
+**Never share one "admin URL" rule assuming browsers and machine clients face the same threat model.**
+## 10. Authorizing WSDL and XSD Across the Contract Lifecycle
 
-Việc cho phép `GET /ws/orders.wsdl` không đủ nếu client generator cần đọc thêm files import.
+Allowing `GET /ws/orders.wsdl` is insufficient if client generators need to fetch imported files.
 
-### 10.1. Thu thập dependency closure
+### 10.1. Capturing the Dependency Closure
 
-Một WSDL 1.1 có thể có:
+A WSDL 1.1 document may contain:
 
 ```xml
 <wsdl:types>
@@ -653,48 +653,48 @@ Một WSDL 1.1 có thể có:
 </wsdl:types>
 ```
 
-Khi tooling đọc `/ws/orders.wsdl`, nó có thể tiếp tục truy cập `/ws/common.xsd`. Nếu nó chỉ gửi Bearer token ở lần tải WSDL mà không gửi ở XSD import, codegen có thể nhận `401/403`. Giải pháp:
+When tooling reads `/ws/orders.wsdl`, it may subsequently request `/ws/common.xsd`. If it sends a Bearer token for the WSDL fetch yet omits it on XSD imports, codegen fails with `401/403`. Solutions:
 
-- Liệt kê mọi import/include và **test** từ external base URL.
-- Cấu hình client tooling gửi credential đúng scope cho các URL đáng tin.
-- Không forward Bearer token tới **third-party external schema URL** tùy ý.
-- Nếu cần public contract, công bố **toàn bộ closure đã duyệt**, không mở toàn `/ws/**`.
-- Version hóa WSDL/XSD và tránh schemaLocation trỏ nhầm `localhost`/internal DNS.
+- Enumerate every import/include and **test** from the external base URL.
+- Configure client tooling to send properly scoped credentials to trusted URLs.
+- Never forward Bearer tokens to arbitrary **third-party external schema URLs**.
+- For public contracts, publish the **entire approved closure**, without opening all of `/ws/**`.
+- Version WSDLs/XSDs and prevent `schemaLocation` from pointing to `localhost` or internal DNS.
 
-### 10.2. Quy tắc cập nhật contract không được vô tình mở URL
+### 10.2. Rules for Contract Updates Without Opening Wildcards
 
-Khi thêm `orders-v2.wsdl`, `orders-v2.xsd` hoặc `common-v2.xsd`, cần:
+When adding `orders-v2.wsdl`, `orders-v2.xsd`, or `common-v2.xsd`:
 
-1. Review thay đổi hợp đồng/PII và schemas.
-2. Tạo URL policy mới rõ method và authority.
-3. Chạy client code generation test qua môi trường công bố.
-4. Xác minh GET hợp lệ và anonymous/role không đủ bị chặn.
-5. Giữ/thu hồi URL version cũ theo tương thích đối tác.
-6. Cập nhật gateway allowlist và audit logs.
+1. Review contract/PII changes and schemas.
+2. Add explicit URL policy rules with exact methods and authorities.
+3. Run client code-generation tests against the published environment.
+4. Verify authorized GETs succeed while anonymous/under-privileged callers are blocked.
+5. Retain or retire older contract versions per partner compatibility plans.
+6. Update gateway allowlists and audit logs.
 
-Không thêm `GET /ws/** permitAll` chỉ vì việc đăng ký schema từng URL tốn công.
+Never add `GET /ws/** permitAll` merely because listing schema URLs takes effort.
 
-### 10.3. `GET ?wsdl` không mặc định giống `GET orders.wsdl`
+### 10.3. `GET ?wsdl` Is Not Automatically Identical to `GET orders.wsdl`
 
-Một số SOAP stacks dùng `?wsdl`, `?xsd=1` hoặc URL sinh động để công bố contract. Spring-WS `MessageDispatcherServlet` thường dùng định nghĩa bean dưới dạng `orders.wsdl`; không giả định tất cả variant query đều hoạt động hoặc đều có cùng security rule.
+Some SOAP stacks serve contracts via `?wsdl`, `?xsd=1`, or dynamically generated URLs. Spring-WS `MessageDispatcherServlet` usually exposes bean definitions as `orders.wsdl`; never assume query variants work or share identical security rules.
 
-**Quan trọng:** HTTP path matcher thường **không xét query string**. Nếu application có servlet/controller riêng xử lý `?wsdl`, bạn cần một quy tắc theo exact path/controller hoặc `RequestMatcher` có điều kiện phù hợp; không mở rộng authorization dựa trên query dễ bị bypass.
+**Important:** HTTP path matchers usually **ignore query strings**. If your application mounts a custom servlet/controller handling `?wsdl`, write an exact path/controller rule or a conditional `RequestMatcher` rather than loosening rules based on easily bypassed query parameters.
 
-## 11. Bảo vệ trang quản trị với session/SSO riêng
+## 11. Protecting Admin Pages With Separate Sessions/SSO
 
-Admin UI cho con người thường cần khả năng khác SOAP M2M:
+Human-facing admin UIs require different controls from M2M SOAP:
 
-- OIDC/OAuth2 login hoặc SSO doanh nghiệp.
-- MFA, session inactivity timeout, secure cookies, logout.
-- CSRF protection cho các HTTP operations thay đổi trạng thái.
-- Quyền rõ ràng: `ROLE_SUPPORT_READ`, `ROLE_OPERATIONS`, `ROLE_SECURITY_ADMIN`.
-- Approval/audit cho các thao tác tác động đến tài liệu, giao dịch, khóa hoặc client credentials.
-- Không expose `Actuator/env`/`heapdump` cho support read-only.
-- Bảo vệ header/caching cho dữ liệu admin.
+- OIDC/OAuth2 login or enterprise SSO.
+- MFA, session inactivity timeouts, secure cookies, and logout.
+- CSRF protection on state-changing HTTP operations.
+- Granular authorities: `ROLE_SUPPORT_READ`, `ROLE_OPERATIONS`, `ROLE_SECURITY_ADMIN`.
+- Approvals/audits for actions affecting documents, transactions, keys, or client credentials.
+- Never expose `Actuator/env`/`heapdump` to read-only support roles.
+- Response security headers and cache disabling for admin views.
 
-### 11.1. Tách security chain theo surface
+### 11.1. Splitting Security Chains by Surface
 
-Một thiết kế có thể dùng:
+A clean layout might use:
 
 ```text
 @Order(1) /actuator/...: monitoring/service-mesh auth
@@ -703,107 +703,107 @@ Một thiết kế có thể dùng:
 @Order(99) catch-all: denyAll
 ```
 
-Để login flow hoạt động, chain admin cần bao phủ cả **OAuth2 authorization callback**, login page, logout, CSS assets và các URLs liên quan theo path thực. Chỉ đặt `securityMatcher("/admin/**")` rồi `oauth2Login()` mà catch-all chặn `/login/oauth2/code/**` có thể phá login. Thiết kế đầy đủ chain/callback cụ thể theo SSO provider; ví dụ ở mục 7 cố tình coi `/internal/admin/**` là **JWT-only machine API**, không phải UI.
+For logins to work, the admin chain must also cover **OAuth2 authorization callbacks**, login pages, logout, CSS assets, and related URLs per actual paths. Putting `securityMatcher("/admin/**")` with `oauth2Login()` while the catch-all blocks `/login/oauth2/code/**` breaks login. Design complete chains/callbacks per SSO provider; section 7 intentionally treats `/internal/admin/**` as a **JWT-only machine API**, not a UI.
 
-### 11.2. Với URL admin có thao tác nguy hiểm
+### 11.2. High-Risk Admin Actions
 
-`POST /internal/admin/reprocess` hoặc `DELETE /internal/admin/jobs/{id}` không chỉ dựa trên HTTP role. Cần xác nhận quyền đối với **job, tenant và dữ liệu**, giới hạn số lần chạy, idempotency, audit principal, lý do thao tác và rollback/reconciliation.
+`POST /internal/admin/reprocess` or `DELETE /internal/admin/jobs/{id}` must not rely solely on HTTP roles. Enforce permissions on the **job, tenant, and data**, execution caps, idempotency, principal auditing, justification fields, and rollback/reconciliation.
 
-### 11.3. Chặn admin ở network layer là lớp bổ sung
+### 11.3. Network-Layer Blocking for Admin Is an Extra Layer
 
-Nếu có thể, đặt admin trên internal host/port, private network, VPN/ZTNA, mTLS hoặc bastion. Tuy nhiên **private network không thay authentication/authorization** trong ứng dụng. Kiểm thử route public internet **không truy cập được** các admin endpoints dù đoán đúng URL.
-## 12. Actuator, metrics, heapdump và cấu hình vận hành
+Where possible, bind admin surfaces to internal hosts/ports, private networks, VPN/ZTNA, mTLS, or bastions. Still, **private networks do not replace application authentication and authorization**. Test from the public Internet that admin endpoints remain unreachable even if someone guesses the exact URL.
+## 12. Actuator, Metrics, Heapdumps, and Operational Configuration
 
-Spring Boot Actuator cung cấp HTTP endpoints để quan sát và vận hành. Nếu thêm `spring-boot-starter-actuator`, không suy rằng chúng chỉ chạy nội bộ hoặc tự an toàn ở mọi deployment.
+Spring Boot Actuator provides HTTP endpoints for observability and operations. Adding `spring-boot-starter-actuator` does not make those endpoints internal-only or automatically safe in every deployment.
 
-### 12.1. Cấu hình exposure phải tối thiểu
+### 12.1. Minimal Exposure Configuration
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```properties
-# Không đưa "*" vào production chỉ để tiện debug.
+# Never put "*" in production just for debugging convenience.
 management.endpoints.web.exposure.include=health,info,prometheus
 management.endpoint.health.show-details=when_authorized
 management.endpoint.health.roles=OPS_HEALTH
 ```
 
-Với cấu hình này:
+With this setup:
 
-- `/actuator/health` có thể dùng cho probe, nhưng **không được trả nội dung nhạy cảm công khai**.
-- `/actuator/info` nếu được expose vẫn cần đánh giá nội dung: build metadata/commit/hostname có thể làm lộ cấu hình.
-- `/actuator/prometheus` dành cho monitoring được xác thực hoặc network segment riêng; không mặc định public.
-- Các endpoints như `env`, `configprops`, `heapdump`, `threaddump`, `logfile`, `mappings`, `loggers` và `shutdown` **không nên expose nếu không có yêu cầu rõ**.
+- `/actuator/health` can serve probes, yet **must not expose sensitive details publicly**.
+- `/actuator/info`, if exposed, must be reviewed: build metadata, commits, or hostnames can leak internals.
+- `/actuator/prometheus` belongs to authenticated monitoring or isolated network segments, not open public access.
+- Endpoints like `env`, `configprops`, `heapdump`, `threaddump`, `logfile`, `mappings`, `loggers`, and `shutdown` **should remain unexposed unless explicitly required**.
 
-**Bẫy quan trọng của Spring Boot:** khi ứng dụng định nghĩa **bất kỳ bean `SecurityFilterChain` tùy chỉnh nào**, Boot **rút lui khỏi cấu hình bảo mật Actuator tự động** và trao quyền kiểm soát cho cấu hình của bạn. Do đó luôn có test Actuator sau khi thêm custom SOAP security chain.
+**Critical Spring Boot pitfall:** once an application defines **any custom `SecurityFilterChain` bean**, Boot **backs off its automatic Actuator security configuration**, handing full control to your rules. Always test Actuator endpoints after adding a custom SOAP security chain.
 
-### 12.2. Chỉ mở đúng HTTP endpoint không đủ
+### 12.2. Exposing the Right HTTP Endpoints Alone Is Insufficient
 
-`management.endpoints.web.exposure.include` quyết định Actuator endpoint nào được expose trên HTTP; `SecurityFilterChain` quyết định caller nào được đọc/gọi chúng. Hai lớp cần đồng nhất:
+`management.endpoints.web.exposure.include` controls which Actuator endpoints exist over HTTP; `SecurityFilterChain` controls who can call them. Align both layers:
 
-- **Không expose** endpoint không cần.
-- Với endpoint được expose, chỉ cấp quyền đúng.
-- Network ACL, mTLS/service-mesh và monitoring credentials là lớp bổ sung.
-- Có request/response size limits, rate limits và audit cho thao tác mutation.
-- Không bật actuator endpoints nhạy cảm trong môi trường staging/production rồi nghĩ `denyAll` là cơ chế duy nhất.
+- **Do not expose** unneeded endpoints.
+- Restrict exposed endpoints to exact authorized callers.
+- Add network ACLs, mTLS/service mesh, and monitoring credentials.
+- Apply request/response size limits, rate limits, and auditing on mutating endpoints.
+- Never enable sensitive Actuator endpoints in staging/production assuming `denyAll` is your sole defense.
 
-### 12.3. Quản trị ở cổng khác
+### 12.3. Running Management on a Separate Port
 
-Có thể dùng:
+You can configure:
 
 ```properties
 management.server.port=9090
 management.endpoints.web.base-path=/actuator
 ```
 
-Đó chỉ là **ví dụ địa chỉ/port**, không nói cổng 9090 tự an toàn. Khi port quản trị nằm trên management context khác, phải xác định SecurityFilterChain thực ở context đó, network routes, Docker/Kubernetes Service/Ingress/NetworkPolicy và authentication behavior. **Thêm một port không bằng thêm bảo mật**.
+Those are **example port/path values**—port 9090 is not magically secure. When management runs in a separate management context, inspect the actual `SecurityFilterChain` active in that context, network routes, Docker/Kubernetes `Service`/`Ingress`/`NetworkPolicy`, and authentication behavior. **Another port does not equal extra security.**
 
-Nếu health probe ở Kubernetes yêu cầu truy cập không authentication, ưu tiên expose liveness/readiness tối thiểu qua địa chỉ hoặc route được kiểm soát; không dùng `permitAll("/actuator/**")`.
+If Kubernetes probes require unauthenticated health checks, expose minimal liveness/readiness probes over controlled routes/ports—never `permitAll("/actuator/**")`.
 
-### 12.4. Vì sao `EndpointRequest` có ích?
+### 12.4. Why `EndpointRequest` Helps
 
-Spring Boot cung cấp `EndpointRequest.toAnyEndpoint()` và `EndpointRequest.to("health")` để khớp các HTTP Actuator endpoints mà Boot thực sự đăng ký, thay vì chỉ hard-code `/actuator/**`. Nó giúp tránh lệch khi base path thay đổi, nhưng **không thay** quyết định exposure, port/context và security policy.
+Spring Boot provides `EndpointRequest.toAnyEndpoint()` and `EndpointRequest.to("health")` to match whichever Actuator HTTP endpoints Boot registers rather than hard-coding `/actuator/**`. This avoids drift if the base path changes, though it **does not replace** exposure limits, port/context separation, and security policies.
 
-## 13. HTTP 401/403, SOAP Fault và kiểm soát thông tin lỗi
+## 13. HTTP 401/403, SOAP Faults, and Controlling Error Disclosure
 
-Spring Security HTTP filter chain chạy **trước** Spring-WS SOAP dispatcher. Vì vậy lỗi có thể diễn ra ở các giai đoạn:
+Spring Security's HTTP filter chain runs **before** the Spring-WS SOAP dispatcher. Failures occur at distinct stages:
 
-| Tình huống | Trạng thái/biểu hiện thường gặp | Có SOAP Fault không? |
+| Scenario | Typical Status / Behavior | SOAP Fault Present? |
 | --- | --- | --- |
-| Thiếu/invalid JWT, không authenticated | HTTP `401` do authentication entry point. | Thường không; request chưa vào Spring-WS. |
-| JWT hợp lệ nhưng thiếu `SCOPE_soap.invoke` | HTTP `403` hoặc policy-specific denial. | Thường không. |
-| `GET /ws/orders` không nằm allowlist | `403` hoặc deny theo chain. | Không phải lỗi business SOAP. |
-| `GET /ws/unknown.wsdl` | Deny mặc định, có thể `403`; 404 nếu route không tồn tại/được che ở edge. | Không. |
-| WSS4J signature sai sau HTTP auth | Security SOAP Fault/reject theo interceptor/profile. | Có thể, nếu pipeline tạo được Fault. |
-| SOAP payload QName sai | SOAP dispatch/endpoint mapping error hoặc Fault. | Phụ thuộc SOAP pipeline. |
-| XSD validation failure | SOAP Fault/validation error nếu interceptor/exception resolver xử lý. | Có thể. |
-| `OrderNotFoundException` sau authz | Typed business SOAP Fault theo contract. | Có nếu resolver tạo. |
-| HTTP 413 do proxy chặn body | HTTP 413, có thể đóng kết nối. | Không nhất thiết. |
-| TLS handshake fail | Network/TLS error trước HTTP. | Không. |
+| Missing/invalid JWT, unauthenticated | HTTP `401` from authentication entry point. | Usually no; request never entered Spring-WS. |
+| Valid JWT missing `SCOPE_soap.invoke` | HTTP `403` or policy denial. | Usually no. |
+| `GET /ws/orders` not allowlisted | `403` or chain denial. | Not a business SOAP error. |
+| `GET /ws/unknown.wsdl` | Default deny, likely `403`; `404` if unmapped/blocked at edge. | No. |
+| Invalid WSS4J signature after HTTP auth | Security SOAP Fault/rejection per interceptor/profile. | Possible, if pipeline can build a Fault. |
+| Wrong SOAP payload QName | SOAP dispatch/endpoint mapping error or Fault. | Depends on SOAP pipeline. |
+| XSD validation failure | SOAP Fault/validation error if interceptor/resolver handles it. | Possible. |
+| `OrderNotFoundException` after authz | Typed business SOAP Fault per contract. | Yes, if resolver maps it. |
+| Proxy HTTP 413 rejecting body | HTTP 413; connection may close. | Not necessarily. |
+| TLS handshake failure | Network/TLS error before HTTP. | No. |
 
-**401 khác 403:** 401 cho biết thiếu/chưa đạt authentication theo HTTP auth scheme; 403 cho biết request bị từ chối do quyền/policy. Tuy nhiên một request vô danh bị `denyAll` có thể dẫn đến 401 hoặc 403 tùy entry point và configuration. **Đừng ràng buộc bài test vào một status chưa kiểm tra chain cụ thể**, nhưng phải đảm bảo request không tới endpoint.
+**401 vs. 403:** 401 signals missing/invalid authentication per HTTP scheme; 403 signals authorization/policy denial. Still, an anonymous request hitting `denyAll` may yield 401 or 403 depending on entry points and config. **Do not hard-code tests to a single status without checking your chain**, while always asserting the endpoint was never invoked.
 
-### 13.1. Không biến toàn bộ 401/403 thành SOAP Fault HTTP 200
+### 13.1. Do Not Convert Every 401/403 Into an HTTP 200 SOAP Fault
 
-Ví dụ không nên áp một filter:
+Avoid writing a filter that does:
 
 ```text
-Mọi HTTP 401/403
- → HTTP 200 + SOAP Fault thành công về mặt transport
+Every HTTP 401/403
+ → HTTP 200 + SOAP Fault (transport-level success)
 ```
 
-Làm vậy có thể phá HTTP authentication semantics, khiến client retry sai và làm giảm khả năng quan sát ở gateway. SOAP client phải xử lý transport/authentication errors **riêng** với SOAP Fault.
+Doing so breaks HTTP authentication semantics, causes bad client retries, and degrades gateway observability. SOAP clients should handle transport/authentication errors **separately** from SOAP Faults.
 
-### 13.2. Không tiết lộ thông tin xác thực qua lỗi
+### 13.2. Never Leak Authentication Details in Errors
 
-Không đưa raw JWT, private key, Security Header, certificate chain, alias truststore, full exception message hoặc thông tin tenant vào HTTP error/SOAP Fault. Ghi correlation ID và loại lỗi đã chuẩn hóa ở logs nội bộ; không ghi raw request body theo mặc định.
+Never expose raw JWTs, private keys, Security Headers, certificate chains, truststore aliases, full exception messages, or tenant details inside HTTP errors or SOAP Faults. Log correlation IDs and normalized error categories internally; never log raw request bodies by default.
 
-## 14. TLS/mTLS tại gateway và principal tại ứng dụng
+## 14. TLS/mTLS at the Gateway and Principals at the Application
 
-Một kiến trúc B2B thường kết thúc TLS/mTLS ở load balancer, ingress controller hoặc service mesh. Khi đó app nhìn một HTTP request từ proxy, không nhất thiết trực tiếp sở hữu TLS session với client ban đầu.
+B2B architectures often terminate TLS/mTLS at a load balancer, ingress controller, or service mesh. The application then sees HTTP traffic from the proxy rather than owning the original client's TLS session directly.
 
-### 14.1. Đừng tin header client tự khai
+### 14.1. Never Trust Client-Supplied Headers
 
-Ví dụ **không an toàn** nếu proxy không loại bỏ và ký/kiểm soát:
+**Unsafe** example if the proxy fails to strip, sign, and control headers:
 
 ```http
 X-Client-Cert: Subject=CN=TrustedPartner
@@ -811,121 +811,121 @@ X-Forwarded-User: internal-admin
 X-Forwarded-Proto: https
 ```
 
-Bất kỳ client nào cũng có thể gửi các HTTP headers này nếu edge không xóa/ghi đè. Không biến chúng thành authenticated principal chỉ bằng một `OncePerRequestFilter` đọc string.
+Any client can send these HTTP headers unless the edge strips/overwrites them. Never turn them into an authenticated principal with a `OncePerRequestFilter` reading raw strings.
 
-### 14.2. Hai mô hình an toàn hơn
+### 14.2. Two Safer Architectures
 
-**A. End-to-end mTLS tới app:** Spring Security dùng X.509 authentication/trust của connector đúng cấu hình, kiểm tra certificate identity/issuer/usage/revocation policy và authorization mapping.
+**A. End-to-end mTLS to the app:** Spring Security uses X.509 authentication/trust on a properly configured connector, checking certificate identity, issuer, key usage, revocation policies, and authorization mappings.
 
-**B. mTLS tại gateway:** Gateway xác thực certificate, chỉ kết nối tới backend qua một kênh tin cậy, **xóa mọi header identity do client đưa vào** và truyền identity bằng cơ chế đã được xác minh giữa các hop (ví dụ service-to-service signed token với audience đúng). Backend vẫn cần authorization và chặn direct access bypass.
+**B. mTLS at the gateway:** The gateway verifies certificates, connects to the backend solely over a trusted channel, **strips all client-supplied identity headers**, and forwards identity via a hop-verified mechanism (such as a short-lived signed service-to-service token with strict audience). The backend still enforces authorization and blocks direct network bypasses.
 
-Nếu dự án dùng cả JWT và mTLS, phải quy định rõ identity binding. Không coi việc client có certificate bất kỳ là quyền `ROLE_OPS` hay `SCOPE_soap.invoke`.
+When combining JWT and mTLS, define explicit identity binding. Never treat holding any valid certificate as granting `ROLE_OPS` or `SCOPE_soap.invoke`.
 
-### 14.3. Tài liệu WSDL phải chỉ đúng địa chỉ đối tác
+### 14.3. WSDL Documents Must Advertise the Right Partner Address
 
-`DefaultWsdl11Definition.setLocationUri("/ws/orders")` cùng `MessageDispatcherServlet.setTransformWsdlLocations(true)` giúp cấu hình URI theo request, nhưng khi có reverse proxy, việc biến đổi có thể phụ thuộc Host, forwarded headers và servlet context.
+`DefaultWsdl11Definition.setLocationUri("/ws/orders")` paired with `MessageDispatcherServlet.setTransformWsdlLocations(true)` rewrites URIs from the incoming request, which behind a reverse proxy relies on `Host`, forwarded headers, and servlet context.
 
-**Rủi ro:** Nếu server tin các giá trị `Host`/`X-Forwarded-Host` do client tự khai, URL trong WSDL `soap:address location` có thể bị thao túng, gây contract poisoning hoặc rò nội bộ. Với client tools tự tải WSDL rồi gọi address được công bố, rủi ro có thể chuyển hướng lời gọi đến host không mong muốn.
+**Risk:** trusting caller-supplied `Host`/`X-Forwarded-Host` values allows manipulating WSDL `soap:address location` (contract poisoning or internal leakage). Clients that fetch the WSDL and call the advertised address could be redirected to an unintended host.
 
-Cách phòng thủ:
+Defenses:
 
-- Công bố **canonical external base URL** theo profile/partner.
-- Chỉ trust forwarded headers từ **trusted proxy**, proxy phải xóa headers untrusted.
-- Cấu hình `ForwardedHeaderFilter` hoặc strategy của Boot **khi** topology yêu cầu và mạng tin cậy được thiết lập; không bật tùy tiện.
-- Test response WSDL từ external URL, không chỉ `localhost`.
-- Không để `soap:address` trỏ tới `http://localhost`, private pod DNS hoặc đường HTTP không TLS trong WSDL public.
-- Đánh giá XSD schemaLocation và các WSDL imports tương tự.
-- Nếu có multi-tenant hostnames, kiểm soát allowlist hostname theo trusted routing, không phản chiếu bất kỳ Host header nào.
+- Advertise a **canonical external base URL** per profile/partner.
+- Trust forwarded headers solely from **trusted proxies** that strip untrusted client headers.
+- Enable `ForwardedHeaderFilter` or Boot's forwarding strategy **only when** topology demands it and network trust is established; never turn it on blindly.
+- Test WSDL responses from external URLs, not just `localhost`.
+- Never let `soap:address` emit `http://localhost`, private pod DNS, or plaintext HTTP in public WSDLs.
+- Apply the same checks to XSD `schemaLocation` and WSDL imports.
+- For multi-tenant hostnames, validate against a hostname allowlist from trusted routing rather than echoing arbitrary `Host` headers.
 
-## 15. Chặn đường đi tắt và URL normalization
+## 15. Blocking Shortcut Paths and URL Normalization Bugs
 
-Một policy an toàn phải chống “URL matcher tưởng khớp nhưng Servlet khác xử lý”.
+A sound policy prevents "matcher thought it matched, but another servlet handled the request."
 
-### 15.1. Những đường cần kiểm tra
+### 15.1. Paths to Audit
 
-| Phân loại | Ví dụ | Câu hỏi |
+| Category | Example | Question |
 | --- | --- | --- |
-| Prefix rewrite | External `/api/soap` → internal `/ws` | Chain đang match path nào? |
-| Context path | `/app/ws/orders` | Matcher có lặp `/app` không? |
-| Servlet mapping | `/ws/*` và `/api/*` | App có nhiều servlet/DispatcherServlet không? |
-| Encoded path | `%2F`, `%2e`, duplicate slash | Container/firewall chuẩn hóa và từ chối đúng không? |
-| HTTP method | `HEAD`, `OPTIONS`, `TRACE`, `PUT` | Rule có vô tình mở method không? |
-| Trailing slash | `/ws/orders/` vs `/ws/orders` | Có khớp theo cấu hình thật không? |
-| Uppercase/lowercase | `/WS/orders` vs `/ws/orders` | Path matching có case-sensitive đúng ý không? |
-| Query variant | `/ws/orders?wsdl` | Có một handler khác công bố WSDL theo query không? |
-| Alternate connector | Port 8080/9090, direct pod IP | Có bypass gateway được không? |
-| Forwarded headers | `X-Forwarded-Prefix`, `Host` | Ai được phép quyết định external URI? |
+| Prefix rewrite | External `/api/soap` → internal `/ws` | Which path does the chain match? |
+| Context path | `/app/ws/orders` | Did the matcher duplicate `/app`? |
+| Servlet mapping | `/ws/*` and `/api/*` | Does the app mount multiple servlets/`DispatcherServlet`s? |
+| Encoded paths | `%2F`, `%2e`, double slashes | Do container/firewall normalize and reject properly? |
+| HTTP methods | `HEAD`, `OPTIONS`, `TRACE`, `PUT` | Did rules accidentally open extra methods? |
+| Trailing slash | `/ws/orders/` vs. `/ws/orders` | Does behavior match actual config? |
+| Case sensitivity | `/WS/orders` vs. `/ws/orders` | Is path matching case-sensitive as intended? |
+| Query variants | `/ws/orders?wsdl` | Does another handler publish WSDL via query strings? |
+| Alternate connectors | Port 8080/9090, direct pod IP | Can callers bypass the gateway? |
+| Forwarded headers | `X-Forwarded-Prefix`, `Host` | Who is allowed to determine external URIs? |
 
-**Không tự viết bộ decode URL lần thứ hai để quyết định quyền**. Dùng servlet container/Spring Security HTTP firewall cập nhật và request matcher tương thích; chặn ambiguous encoding/pattern ở edge.
+**Never write a second custom URL decoder to make authorization decisions.** Rely on updated servlet containers, Spring Security's HTTP firewall, and compatible request matchers; block ambiguous encodings/patterns at the edge.
 
 ### 15.2. `StrictHttpFirewall`
 
-Spring Security có `StrictHttpFirewall` để từ chối một số request targets mơ hồ hoặc nguy hiểm. Không nới các thiết lập như encoded slash, double slash, semicolon hoặc URL encoding tùy ý chỉ để một endpoint hợp lệ qua test. Hãy chuẩn hóa hợp đồng URL và test cả gateway/container/security matchers.
+Spring Security uses `StrictHttpFirewall` to reject ambiguous or dangerous request targets. Never relax settings for encoded slashes, double slashes, semicolons, or arbitrary URL encodings just to make a test pass. Normalize contract URLs and test gateway, container, and security matchers together.
 
-### 15.3. FilterChainProxy có thể bỏ lọt nếu không có catch-all
+### 15.3. `FilterChainProxy` Leaves Gaps Without a Catch-All
 
-Một cấu hình chỉ có:
+A configuration having only:
 
 ```java
 http.securityMatcher("/ws/**");
 ```
 
-và không có chain thứ hai thì `/internal/admin/reprocess` có thể không đi qua Spring Security. Đây là lý do **catch-all deny** ở mục 7 quan trọng dù ứng dụng “chỉ có SOAP”. Các paths mới từ dependency/framework có thể xuất hiện khi nâng cấp.
+with no second chain leaves `/internal/admin/reprocess` outside Spring Security. That is why the **catch-all deny** in section 7 matters even for apps that "only do SOAP"—new paths from dependencies or frameworks can appear on upgrades.
 
-## 16. WSDL/XSD và quyền truy cập của công cụ phát triển
+## 16. WSDL/XSD and Developer Tool Access
 
-Một client generator, IDE hoặc `wsimport` có thể không biết gửi bearer token trên các lần tải subresource. Đó là vấn đề **onboarding tooling**, không nhất thiết là lý do public WSDL.
+A client generator, IDE, or `wsimport` may not know how to attach bearer tokens when fetching sub-resources. That is an **onboarding tooling issue**, not automatically a reason to make WSDLs public.
 
-### 16.1. Lựa chọn hỗ trợ đúng
+### 16.1. Proper Ways to Support Tooling
 
-1. **Artifact bundle:** Cung cấp WSDL/XSD versioned đã review trong một repository/portal đòi SSO để codegen offline.
-2. **Authenticated contract endpoint:** Hướng dẫn tooling gửi bearer/mTLS khi đọc WSDL và schemas cùng host được phép.
-3. **Public contract portal:** Cung cấp riêng bản contract đã loại bỏ/internalize endpoint addresses, không đồng nhất với mọi runtime WSDL.
-4. **Development profile:** Có thể cho anonymous GET trên local/sandbox nhưng không tự copy rule sang production.
+1. **Artifact bundle:** Publish reviewed, versioned WSDL/XSD bundles in an SSO-protected artifact repository/portal for offline codegen.
+2. **Authenticated contract endpoint:** Instruct tooling to send bearer/mTLS credentials to approved contract/schema hosts.
+3. **Public contract portal:** Host sanitized contract specs separately with internal addresses removed, decoupled from runtime endpoints.
+4. **Development profile:** Allow anonymous GET locally/in sandboxes if appropriate, never copying that rule into production.
 
-### 16.2. URL riêng cho contract distribution
+### 16.2. Separate Domain for Contract Distribution
 
-Có thể đặt static WSDL/XSD lên một domain như `contracts.example.test` được quản trị riêng, trong khi SOAP runtime là `soap.example.test`. Điều này giúp:
+Static WSDL/XSD files can live on a dedicated domain such as `contracts.example.test` while the SOAP runtime stays on `soap.example.test`. Benefits:
 
-- Giới hạn bề mặt public runtime.
-- Versioned static artifacts/cache, giảm tải request lên SOAP server.
-- Review contract và publication pipeline riêng.
-- Giữ runtime URL/mTLS/bearer token policy độc lập.
+- Shrinks public runtime attack surface.
+- Enables versioned static artifacts/caching, offloading traffic from SOAP servers.
+- Separates contract review and publication pipelines.
+- Keeps runtime URL/mTLS/bearer token policies independent.
 
-Nhưng phải kiểm tra `soap:address` trong WSDL bản phân phối trỏ đúng SOAP endpoint môi trường tương ứng, không trỏ nhầm staging/localhost hay host do attacker kiểm soát.
+Still verify `soap:address` inside distributed WSDLs points to the right environment's SOAP endpoint rather than staging, `localhost`, or an attacker-controlled host.
 
-### 16.3. XSD import cycle, external URLs và SSRF
+### 16.3. XSD Import Cycles, External URLs, and SSRF
 
-Tool codegen có thể tự fetch imports recursively. Khi schemaLocation trỏ ra network:
+Codegen tools can recursively fetch imports. When `schemaLocation` points to network URLs:
 
-- Không tự động gửi token tới host khác.
-- Dùng XML catalog hoặc resolver allowlist.
-- Chặn file://, internal address và external DTD/entity resolution không được phép.
-- Bảo đảm WSDL/XSD version tương thích với XJC/JAXB runtime.
-- Kiểm tra script CI không log token/URL credentials ra build artifacts.
+- Never automatically forward tokens to other hosts.
+- Use XML catalogs or resolver allowlists.
+- Block `file://`, internal addresses, and unauthorized external DTD/entity resolution.
+- Keep WSDL/XSD versions compatible with your XJC/JAXB runtime.
+- Ensure CI scripts never leak tokens or credentialed URLs into build logs/artifacts.
 
-## 17. CORS và SOAP API
+## 17. CORS and SOAP APIs
 
-SOAP enterprise thường được gọi từ backend; CORS là chính sách **browser** và không phải phương thức xác thực SOAP client. Cấu hình `Access-Control-Allow-Origin: *` không làm một SOAP endpoint thành “public authenticated API”, nhưng cho phép scripts từ những origins khác đọc response nếu browser/cookie conditions phù hợp.
+Enterprise SOAP calls usually originate from backends; CORS is a **browser** policy, not a SOAP client authentication mechanism. Adding `Access-Control-Allow-Origin: *` does not turn a SOAP endpoint into a "public authenticated API," yet it permits scripts on other origins to read responses when browser/cookie conditions align.
 
-### 17.1. Khi nào cần CORS?
+### 17.1. When Is CORS Needed?
 
-Nếu một SPA/browser thật sự gọi SOAP endpoint, có thể xuất hiện `OPTIONS` preflight do `Authorization`/`Content-Type`. Khi đó cần:
+If an SPA/browser genuinely calls the SOAP endpoint, `OPTIONS` preflights may occur due to `Authorization`/`Content-Type`. Then configure:
 
-- Origin allowlist theo domain được quản lý.
-- Allowed methods/headers tối thiểu.
-- Credential policy rõ ràng; không dùng wildcard origin với credentialed requests.
-- CSRF protection nếu dùng cookie session.
-- Không coi `Origin` header là authenticated identity.
-- Test response và preflight qua gateway/browser thật.
+- Managed-domain origin allowlist.
+- Minimal allowed methods/headers.
+- Explicit credentials policy; never use wildcard origins with credentials.
+- CSRF protection if using cookie sessions.
+- Never treat the `Origin` header as an authenticated identity.
+- Test real responses and preflights through the gateway and browser.
 
-### 17.2. Khi không cần
+### 17.2. When It Is Not Needed
 
-Với client Java `WebServiceTemplate`, Apache HttpClient hoặc hệ thống backend, **không bật CORS** chỉ để sửa `401` hay `403`. Những lỗi đó cần xử lý authentication/authorization, không liên quan Same-Origin Policy.
+For Java `WebServiceTemplate`, Apache HttpClient, or backend callers, **do not enable CORS** trying to fix `401` or `403`. Those errors come from authentication/authorization, unrelated to Same-Origin Policy.
 
-## 18. HTTP method và content type là hai chính sách khác nhau
+## 18. HTTP Methods and Content Types Are Separate Policies
 
-Thực tế SOAP 1.1 thường gửi:
+SOAP 1.1 typically sends:
 
 ```http
 POST /ws/orders HTTP/1.1
@@ -934,7 +934,7 @@ SOAPAction: "urn:example:orders:v1/GetOrder"
 Authorization: Bearer ...
 ```
 
-SOAP 1.2 thường dùng:
+SOAP 1.2 typically sends:
 
 ```http
 POST /ws/orders HTTP/1.1
@@ -942,112 +942,112 @@ Content-Type: application/soap+xml; charset=utf-8; action="urn:example:orders:v1
 Authorization: Bearer ...
 ```
 
-Cả hai đều `POST` theo hợp đồng ví dụ, nên cùng `HttpMethod.POST` matcher ở filter chain có thể áp dụng. Nhưng `Content-Type` khác và SOAP MessageFactory phải phù hợp binding.
+Both use `POST` per contract, so the same `HttpMethod.POST` matcher applies in the filter chain. However, `Content-Type` differs and the SOAP `MessageFactory` must match the binding.
 
-### 18.1. Không chặn SOAP 1.2 bằng rule MIME 1.1 quá hẹp
+### 18.1. Do Not Block SOAP 1.2 With an Overly Narrow 1.1 MIME Rule
 
-Nếu hệ thống hỗ trợ cả SOAP 1.1 và SOAP 1.2, một gateway allowlist chỉ cho `text/xml` có thể trả `415 Unsupported Media Type` trước SOAP parsing khi nhận `application/soap+xml`. Đặt rule media type theo **contract**. Nếu chỉ hỗ trợ SOAP 1.1, từ chối SOAP 1.2 có chủ đích.
+If the system supports both SOAP 1.1 and SOAP 1.2, a gateway allowlist admitting only `text/xml` will return `415 Unsupported Media Type` on `application/soap+xml` before SOAP parsing. Set media-type rules per **contract**; if only SOAP 1.1 is supported, reject SOAP 1.2 intentionally.
 
-### 18.2. HTTP method match không xác thực operation
+### 18.2. HTTP Method Matching Does Not Authorize the Operation
 
-`POST /ws/orders` có thể chứa `GetOrder` hoặc `CancelOrder`. Không dựa trên `SOAPAction` do client khai để cấp quyền `order.cancel`. Cần xác minh payload QName, WS-Addressing Action và signed parts, rồi áp kiểm tra business permission.
+`POST /ws/orders` can carry `GetOrder` or `CancelOrder`. Never use client-supplied `SOAPAction` to grant `order.cancel`. Verify payload QName, WS-Addressing Action, and signed parts, then enforce business permissions.
 
-## 19. Request limits, XXE, WS-Security và rate limiting vẫn bắt buộc
+## 19. Request Limits, XXE, WS-Security, and Rate Limiting Remain Mandatory
 
-Ngay cả caller hợp lệ và có `SCOPE_soap.invoke` vẫn có thể gửi malformed/oversized XML. HTTP authentication không chống OOM, XML external entities, signature wrapping hay ZIP bomb.
+Even a valid caller holding `SCOPE_soap.invoke` can send malformed or oversized XML. HTTP authentication does not stop OOMs, XML external entities, signature wrapping, or ZIP bombs.
 
-### 19.1. Lớp kiểm soát đề xuất
+### 19.1. Recommended Control Layers
 
-| Tầng | Cơ chế |
+| Layer | Controls |
 | --- | --- |
-| Gateway/connector | Max HTTP body, header size, timeouts, concurrent requests, rate limit/quota. |
-| Spring-WS message factory | Giới hạn incoming SOAP message phù hợp version; kiểm tra advisory/security updates. |
-| XML/SAAJ/JAXB | Chặn DTD/XXE, entity expansion, XML depth/attributes/nodes. |
-| MIME/MTOM | Tổng package bytes, part count, per-part bytes và temp storage quota. |
-| WSS4J | Validate Signature, Timestamp, replay, certificate trust và signed parts. |
-| Business layer | Tenant/resource authorization, idempotency, transaction, file quarantine/scan. |
-| Observability | Correlation IDs, metrics theo loại reject, không log secrets. |
+| Gateway/connector | Max HTTP body, header sizes, timeouts, concurrency caps, rate limits/quotas. |
+| Spring-WS message factory | Inbound SOAP message size limits per version; track security advisories/updates. |
+| XML/SAAJ/JAXB | Disable DTD/XXE, entity expansion, and cap XML depth/attributes/nodes. |
+| MIME/MTOM | Total package bytes, part counts, per-part bytes, and temp-storage quotas. |
+| WSS4J | Validate Signatures, Timestamps, replay, certificate trust, and signed parts. |
+| Business layer | Tenant/resource authorization, idempotency, transactions, file quarantine/scanning. |
+| Observability | Correlation IDs, rejection-type metrics, never log secrets. |
 
-### 19.2. Thứ tự sớm quan trọng
+### 19.2. Early Ordering Matters
 
-Nếu WSS4J interceptor chạy **sau** SOAP message factory parse, nó không thể cứu được server đã OOM trong quá trình parse XML/MTOM. Áp giới hạn byte ở gateway/transport trước parser và nâng phiên bản Spring-WS đã được vá theo advisory hiện hành.
+If the WSS4J interceptor runs **after** the SOAP message factory parses the envelope, it cannot rescue a server that already OOMed parsing XML/MTOM. Enforce byte caps at the gateway/transport before the parser, and keep Spring-WS patched against current advisories.
 
-### 19.3. Rate limit theo partner, operation, tenant
+### 19.3. Rate Limiting by Partner, Operation, and Tenant
 
-Một client được xác thực vẫn có thể gây quá tải do vô tình retry. Rate limit nên xem:
+Authenticated clients can still overload the server via accidental retry loops. Rate limits should consider:
 
-- Client ID đã xác thực và TLS/mTLS identity khi đáng tin.
-- Operation cost (GetOrder nhỏ, SubmitDocument MTOM lớn).
-- Per-tenant quota và concurrent upload slots.
-- Request size budget và response limits.
-- Retry policies, backoff, circuit breaker, idempotency keys.
+- Authenticated client ID and trusted TLS/mTLS identity.
+- Operation cost (`GetOrder` is cheap; MTOM `SubmitDocument` is heavy).
+- Per-tenant quotas and concurrent upload slots.
+- Request size budgets and response limits.
+- Retry policies, backoff, circuit breakers, and idempotency keys.
 
-Không chỉ dùng IP nếu nhiều partner chia sẻ NAT; không tin header `X-Client-Id` nếu client tự gắn.
+Do not rely solely on IP when partners share NAT; never trust client-supplied `X-Client-Id` headers.
 
-## 20. Phân quyền theo deployment profile và môi trường
+## 20. Authorization by Deployment Profile and Environment
 
-Không nên dùng một bộ `permitAll` giống nhau cho development, staging, production.
+Never share one `permitAll` profile across development, staging, and production.
 
-| Surface | Local dev | Staging | Production |
+| Surface | Local Dev | Staging | Production |
 | --- | --- | --- | --- |
-| SOAP POST | Test credentials hoặc local mocked auth. | Realistic JWT/mTLS và WSS4J test identities. | Partner auth + business authz + quotas. |
-| WSDL/XSD GET | Có thể public local để IDE codegen. | Partner-only hoặc artifact bundle. | Public/partner/offline **theo quyết định review**. |
-| Health | Local public low detail. | Probe + monitoring network. | Probe-only exposure, minimal details. |
-| Prometheus | Local dev tiện quan sát. | Monitoring identity/ACL. | Monitoring identity/private segment. |
-| Env/configprops/heapdump | Chỉ khi cần debug. | Default not exposed. | Default not exposed; break-glass nếu thực sự cần. |
-| Admin POST | Local mock account có quyền giới hạn. | SSO/MFA/audit, data sandbox. | SSO/MFA, role separation, approvals/audit. |
+| SOAP POST | Test credentials or local mocked auth. | Realistic JWT/mTLS and WSS4J test identities. | Partner auth + business authz + quotas. |
+| WSDL/XSD GET | May be locally public for IDE codegen. | Partner-only or artifact bundle. | Public/partner/offline **per security review**. |
+| Health | Locally public, low detail. | Probe + monitoring network. | Probe-only exposure, minimal details. |
+| Prometheus | Local dev observability convenience. | Monitoring identity/ACL. | Monitoring identity / private segment. |
+| Env/configprops/heapdump | Only when actively debugging. | Not exposed by default. | Not exposed by default; break-glass only if truly required. |
+| Admin POST | Local mock account with limited scope. | SSO/MFA/auditing, sandbox data. | SSO/MFA, separation of duties, approvals/audits. |
 | Unknown paths | Deny. | Deny. | Deny. |
 
-**Không dựa vào chuỗi `spring.profiles.active=dev` do request header/cookie tự khai.** Profile là cấu hình triển khai phía server, không phải input từ client.
+**Never honor `spring.profiles.active=dev` from a request header or cookie.** Active profiles are server deployment settings, never client inputs.
 
-### 20.1. Một lỗi thường gặp khi deploy
+### 20.1. A Common Deployment Bug
 
-Local chạy `server.servlet.context-path=/app`, production gateway forward sang root, trong khi security matcher hard-code `/app/ws/**`. Kết quả chính sách có thể không match. Vì vậy phải test ở **external URL và internal effective path** đúng của mỗi môi trường.
+Local dev runs with `server.servlet.context-path=/app` while production's gateway forwards to root, yet a security matcher hard-codes `/app/ws/**`. The policy silently stops matching. Test against each environment's actual **external URL and internal effective path**.
 
-### 20.2. Infra policy bổ sung
+### 20.2. Additional Infrastructure Policies
 
-- Ingress chỉ route SOAP paths đã cho phép.
-- Admin host/port và monitoring segment tách biệt nếu được.
-- NetworkPolicy/Firewall chặn direct access backend.
-- TLS policy và trusted proxy headers được kiểm soát.
-- Secrets nằm trong secret manager, không trong WSDL, env endpoint hay repository.
-- Audit việc public/thay đổi WSDL/XSD và admin routes.
-## 21. Bảng quyền truy cập mẫu cho từng URL và HTTP method
+- Ingress routes only explicitly allowed SOAP paths.
+- Isolate admin hosts/ports and monitoring segments where possible.
+- `NetworkPolicy`/firewalls block direct backend access.
+- Enforce TLS policies and strip/control forwarded proxy headers.
+- Keep secrets in a secret manager, never in WSDLs, `env` endpoints, or source repositories.
+- Audit WSDL/XSD publication changes and admin route updates.
+## 21. Sample Access Control Matrix by URL and HTTP Method
 
-Bảng sau áp chính sách của mục 7 cho một SOAP service dùng OAuth2 JWT. Các mã HTTP được mô tả theo **trường hợp chain đã cấu hình đúng**; một request được phép qua HTTP authorization vẫn có thể lỗi XML/SOAP phía sau.
+The following table applies section 7's policy to an OAuth2 JWT SOAP service. Status codes assume **properly configured chains**; requests passing HTTP authorization may still fail XML/SOAP checks downstream.
 
-| ID | Method + URL | Caller | Kỳ vọng ở HTTP authorization |
+| ID | Method + URL | Caller | Expected HTTP Authorization Outcome |
 | --- | --- | --- | --- |
-| A | `GET /ws/orders.wsdl` | Anonymous | `401`, không công bố contract trong partner-only profile. |
-| B | `GET /ws/orders.wsdl` | JWT có `SCOPE_contract.read` | Qua filter; WSDL GET trả 200 nếu resource tồn tại. |
-| C | `GET /ws/orders.wsdl` | JWT chỉ có `SCOPE_soap.invoke` | `403`. |
-| D | `GET /ws/orders-schema.xsd` | Contract reader | Qua filter; tải XSD nếu đã publish. |
-| E | `GET /ws/common.xsd` | Contract reader | Qua filter; XSD import hoạt động. |
-| F | `POST /ws/orders` | Anonymous | `401`; chưa parse SOAP. |
-| G | `POST /ws/orders` | JWT chỉ có `SCOPE_contract.read` | `403`, không gọi endpoint. |
-| H | `POST /ws/orders` | JWT có `SCOPE_soap.invoke` | Qua HTTP filter; vẫn cần WSS4J/business authorization. |
-| I | `GET /ws/orders` | JWT invoke | Deny do sai method. |
-| J | `POST /ws/orders.wsdl` | JWT contract | Deny do sai method. |
-| K | `GET /ws/private.wsdl` | JWT contract | Deny vì URL chưa allowlist. |
-| L | `GET /ws/admin/config` | JWT invoke | Deny vì không có allowlist dù path ở `/ws`. |
-| M | `HEAD /ws/orders.wsdl` | Contract reader | Deny nếu chưa cho phép HEAD theo contract. |
-| N | `GET /actuator/health` | Anonymous probe | Có thể qua filter, chỉ thấy thông tin health tối thiểu. |
-| O | `GET /actuator/prometheus` | Anonymous | `401` trong profile JWT này. |
-| P | `GET /actuator/prometheus` | JWT `SCOPE_metrics.read` | Qua filter khi Actuator endpoint được expose. |
-| Q | `GET /actuator/env` | JWT monitoring/admin | Deny vì ví dụ không cho phép endpoint này. |
-| R | `POST /internal/admin/reprocess` | JWT admin machine scope | Qua filter, business service vẫn cần resource-level authz/audit. |
-| S | `POST /internal/admin/reprocess` | JWT invoke | `403`. |
-| T | `GET /unknown` | Bất kỳ | Catch-all deny, không thành public vì thiếu chain. |
+| A | `GET /ws/orders.wsdl` | Anonymous | `401`; contract unpublished in partner-only profile. |
+| B | `GET /ws/orders.wsdl` | JWT with `SCOPE_contract.read` | Passes filter; returns 200 WSDL if resource exists. |
+| C | `GET /ws/orders.wsdl` | JWT with only `SCOPE_soap.invoke` | `403`. |
+| D | `GET /ws/orders-schema.xsd` | Contract reader | Passes filter; serves XSD if published. |
+| E | `GET /ws/common.xsd` | Contract reader | Passes filter; XSD import works. |
+| F | `POST /ws/orders` | Anonymous | `401`; SOAP parser never runs. |
+| G | `POST /ws/orders` | JWT with only `SCOPE_contract.read` | `403`; endpoint never invoked. |
+| H | `POST /ws/orders` | JWT with `SCOPE_soap.invoke` | Passes HTTP filter; still needs WSS4J/business authorization. |
+| I | `GET /ws/orders` | Invoke JWT | Denied due to wrong HTTP method. |
+| J | `POST /ws/orders.wsdl` | Contract JWT | Denied due to wrong HTTP method. |
+| K | `GET /ws/private.wsdl` | Contract JWT | Denied; URL not allowlisted. |
+| L | `GET /ws/admin/config` | Invoke JWT | Denied; not allowlisted despite `/ws` prefix. |
+| M | `HEAD /ws/orders.wsdl` | Contract reader | Denied unless HEAD is explicitly permitted per contract. |
+| N | `GET /actuator/health` | Anonymous probe | Passes filter; minimal health info only. |
+| O | `GET /actuator/prometheus` | Anonymous | `401` under this JWT profile. |
+| P | `GET /actuator/prometheus` | JWT `SCOPE_metrics.read` | Passes filter if Actuator endpoint is exposed. |
+| Q | `GET /actuator/env` | Monitoring/admin JWT | Denied; example does not permit this endpoint. |
+| R | `POST /internal/admin/reprocess` | Admin-machine-scope JWT | Passes filter; business service still enforces resource authz/audit. |
+| S | `POST /internal/admin/reprocess` | Invoke JWT | `403`. |
+| T | `GET /unknown` | Any | Catch-all deny; never exposed due to missing chain. |
 
-Để tránh sai kỳ vọng: nếu admin/Actuator endpoint **không được đăng ký/expose**, kết quả có thể `404` thay vì `403`. Đó vẫn là fail-closed ở bề mặt resource, nhưng test phải xác định **route tồn tại hay không**.
+To avoid wrong expectations: if an admin/Actuator endpoint is **not registered/exposed**, the outcome may be `404` instead of `403`. That still fails closed at the resource surface, yet tests should verify **whether the route exists**.
 
-### 21.1. Hệ quả khi đổi sang public WSDL
+### 21.1. Impact of Switching to Public WSDL
 
-Khi profile public được duyệt, hàng A (và các XSD import public tương ứng) có thể đổi từ 401 sang 200. **Không thay đổi** hàng F/G/H vì mở WSDL không mở quyền gọi SOAP.
+When a public profile is approved, row A (and its public XSD imports) shifts from 401 to 200. Rows F/G/H remain **unchanged** because publishing WSDL never grants permission to call SOAP operations.
 
-## 22. Unit test `PathPatternRequestMatcher` với context/servlet path
+## 22. Unit-Testing `PathPatternRequestMatcher` With Context/Servlet Paths
 
-Matcher test rất hữu ích để phát hiện prefix bị lặp hoặc thiếu khi ứng dụng có context path và `MessageDispatcherServlet`. Tuy vậy, unit test matcher **không thay thế** HTTP integration test: nó không mở servlet/gateway thật.
+Matcher tests catch duplicated or missing prefixes when an app uses a context path with `MessageDispatcherServlet`. Still, matcher unit tests **do not replace** HTTP integration tests: they spin up no real servlet or gateway.
 
 **`SoapPathMatcherTest.java`**:
 
@@ -1107,31 +1107,31 @@ class SoapPathMatcherTest {
 }
 ```
 
-**Lưu ý:** Code dùng Spring Security **6.5+**, Spring Test và JUnit 5. Đã chọn `basePath("/ws")` và các matcher phụ **không lặp `/ws`**. Kết quả phụ thuộc đường matching hiện hành của Spring Security; trước production hãy chạy trên BOM project thật, đặc biệt nếu có servlet mapping khác kiểu `/*.wsdl` hoặc reverse proxy rewrite.
+**Note:** Code targets Spring Security **6.5+**, Spring Test, and JUnit 5. Having chosen `basePath("/ws")`, sub-matchers **do not repeat `/ws`**. Outcomes depend on your active Spring Security matching rules; run against your real project BOM before production, especially with servlet mappings like `/*.wsdl` or reverse proxy rewrites.
 
-### 22.1. Test security matcher không phải test servlet publication
+### 22.1. Testing the Security Matcher Does Not Test Servlet Publication
 
-Có thể `contract.matches(request) == true` nhưng `/ws/orders.wsdl` vẫn trả 404 vì thiếu `WsdlDefinition` bean hoặc URL không được publish. Cần kiểm tra cả **routing thực tế** lẫn authorization.
+`contract.matches(request)` can return `true` while `/ws/orders.wsdl` still returns 404 due to a missing `WsdlDefinition` bean or unpublished URL. Verify both **actual routing** and authorization.
 
-### 22.2. Test exact path với trailing slash và double encoding
+### 22.2. Testing Exact Paths, Trailing Slashes, and Double Encoding
 
-Thêm tests:
+Add tests for:
 
-- `/ws/orders` so với `/ws/orders/`.
-- `/ws/orders.wsdl` so với `/ws/orders.wsdl/`.
-- `/ws/%6frders.wsdl` hoặc `/ws/%2e%2e/...` trong môi trường được phép.
-- Context path `/erp` và external prefix đã rewrite.
-- HTTP GET/HEAD/POST/OPTIONS.
+- `/ws/orders` vs. `/ws/orders/`.
+- `/ws/orders.wsdl` vs. `/ws/orders.wsdl/`.
+- `/ws/%6frders.wsdl` or `/ws/%2e%2e/...` in authorized test environments.
+- Context path `/erp` and rewritten external prefixes.
+- HTTP `GET`/`HEAD`/`POST`/`OPTIONS`.
 
-Không kết luận các biến thể encoded “an toàn” chỉ vì matcher đơn vị trả false; cần xác minh toàn chuỗi **gateway → container firewall → Spring Security → servlet**.
+Never conclude encoded variants are "safe" solely because a unit matcher returns false; verify the full chain **gateway → container firewall → Spring Security → servlet**.
 
-## 23. Integration test HTTP thật với JWT test decoder
+## 23. Real HTTP Integration Tests With a Test JWT Decoder
 
-Để kiểm tra SecurityFilterChain hoạt động trước `MessageDispatcherServlet`, dùng Spring Boot embedded server trên **random local port**, JWT decoder giả **chỉ trong test** và WSDL/XSD beans của context test.
+To test `SecurityFilterChain` running before `MessageDispatcherServlet`, use Spring Boot's embedded server on a **random local port**, a **test-only** mock JWT decoder, and WSDL/XSD beans in the test context.
 
-### 23.1. `@SpringBootTest` + test-only `JwtDecoder`
+### 23.1. `@SpringBootTest` + Test-Only `JwtDecoder`
 
-Ví dụ sau dùng `TestRestTemplate` trong Spring Boot 3.x. Nó chỉ minh họa **3 tình huống chính**; project phải có test configuration thực sự công bố WSDL ở `/ws/orders.wsdl`.
+The following example uses `TestRestTemplate` in Spring Boot 3.x. It illustrates **3 core cases**; your project must provide a test config actually exposing the WSDL at `/ws/orders.wsdl`.
 
 **`SoapAccessHttpIT.java`**:
 
@@ -1230,52 +1230,52 @@ class SoapAccessHttpIT {
 }
 ```
 
-**Cảnh báo tối quan trọng:** `TestJwtDecoderConfig` **cố tình chấp nhận các chuỗi token giả** để chỉ test HTTP authorization; đó **không phải** implementation production, **không được import/enable trong main application**, và không kiểm tra cryptographic JWT signature/issuer/audience. Với production security assurance, có test khác dùng **JWT thật có chữ ký** và mock IdP/JWKS test server để kiểm tra issuer, signature, expiry, audience và rotation.
+**Critical warning:** `TestJwtDecoderConfig` **intentionally accepts dummy token strings** strictly to test HTTP authorization; it is **not** a production implementation, **must never be imported/enabled in the main application**, and performs no cryptographic JWT signature/issuer/audience checks. For production security assurance, maintain separate tests using **real signed JWTs** and a mock IdP/JWKS test server verifying issuer, signature, expiry, audience, and rotation.
 
-Kết quả `200` trong test thứ hai phụ thuộc WSDL bean đã tồn tại và serialization trả WSDL như dự kiến. Nếu Boot default context path khác, sửa đường test theo deployment. Nếu class `JwtDecoder` chính của ứng dụng đã được cấu hình, test phải quản lý bean overriding rõ ràng thay vì lặng lẽ có hai beans cùng type.
+Getting `200` in the second test depends on the WSDL bean existing and serializing WSDL as expected. Adjust paths if Boot's default context path differs. If the main app already defines a `JwtDecoder`, manage bean overriding explicitly rather than silently creating two beans of the same type.
 
-### 23.2. Những test còn thiếu
+### 23.2. Additional Tests Needed
 
-Các test bổ sung cần kiểm tra:
+Supplementary tests should verify:
 
-- `POST /ws/orders` thiếu token → HTTP 401 **trước SOAP parser**.
-- Scope `contract.read` không thể POST SOAP → 403.
-- Scope `soap.invoke` có thể vào SOAP pipeline; sau đó signature/WSS4J/payload checks vẫn chạy.
-- `GET`/`HEAD`/`PUT` tới SOAP URL bị deny theo method policy.
-- `GET` từng XSD import cùng scope → tải được.
-- `GET` XSD khác không nằm allowlist → deny.
-- `/actuator/env` không public/exposed.
-- Admin scope không thể đọc order nếu thiếu soap scope (tùy profile).
-- SecurityFilterChain catch-all không để lộ các đường mới.
-- Authentication error có response HTTP rõ và không leak token.
+- `POST /ws/orders` missing token → HTTP 401 **before the SOAP parser**.
+- `contract.read` scope cannot POST SOAP → 403.
+- `soap.invoke` scope enters the SOAP pipeline, where signature/WSS4J/payload checks still run.
+- `GET`/`HEAD`/`PUT` on the SOAP URL denied per method policy.
+- `GET` on every XSD import with the right scope → succeeds.
+- `GET` on non-allowlisted XSDs → denied.
+- `/actuator/env` is neither public nor exposed.
+- Admin scope cannot read orders without SOAP scope (per profile).
+- Catch-all `SecurityFilterChain` never exposes new paths.
+- Authentication errors produce clear HTTP responses without leaking tokens.
 
-**Không** chỉ test status 200 ở SOAP POST với payload sai; để chứng minh SOAP operation được xử lý đúng, phải gửi **SOAP Envelope hợp lệ**, đúng XSD/WS-Security profile và xác minh application side effect/response.
+**Never** test only status 200 on SOAP POST with a bad payload; to prove SOAP operations run properly, send a **valid SOAP Envelope** conforming to XSD/WS-Security and assert application side effects/responses.
 
-## 24. Kiểm thử trên ingress/gateway và tương thích đối tác
+## 24. Testing at Ingress/Gateway and Partner Interoperability
 
-Unit test Spring Security không mô phỏng hết network topology. Một bài kiểm thử triển khai tối thiểu nên chạy **trong môi trường đã được cấp phép**:
+Spring Security unit tests do not simulate your full network topology. A minimum deployment verification suite running **in an authorized environment** should verify:
 
-1. Từ public internet, thử tải WSDL theo profile: public/partner/private đúng như thiết kế.
-2. Kiểm tra mọi `xs:import`/`xs:include` và WSDL imports từ máy/codegen của đối tác.
-3. Gửi SOAP POST không token → 401, không gọi endpoint.
-4. Gửi token thiếu scope → 403.
-5. Gửi valid token nhưng WSS4J invalid signature → SOAP security rejection, không business side effects.
-6. Gửi valid token/WSS4J nhưng không quyền tenant → business authorization reject.
-7. Kiểm tra `soap:address` trong WSDL sau reverse proxy chỉ chứa URL ngoài hợp lệ, không lộ IP nội bộ.
-8. Thử spoof `X-Forwarded-Host`, `X-Client-Cert` và `X-User` từ phía client → không nâng quyền, không thay trusted identity.
-9. Thử direct backend pod/NodePort/management port từ mạng không được phép → bị chặn.
-10. Kiểm tra CORS preflight chỉ khi browser SOAP client thực sự cần; không mở wildcard không cần thiết.
-11. Thử HEAD, TRACE, PUT, GET SOAP URL và POST WSDL URL → không vượt chính sách method.
-12. Kiểm tra log/metrics không chứa raw JWT, WS-Security Header hay dữ liệu khách hàng.
-13. Kiểm tra public Actuator health không lộ details; prometheus yêu cầu monitoring authority.
-14. Kiểm tra thao tác admin được audit, có protection phù hợp với M2M hoặc UI/SSO session.
-15. Tái thử khi thay context path, servlet mapping, Spring Boot/Security version và security policy.
+1. From public Internet, test WSDL retrieval per profile (public/partner/private).
+2. Test all `xs:import`/`xs:include` and WSDL imports from a partner machine/codegen tool.
+3. Send SOAP POST without token → 401, endpoint never called.
+4. Send token lacking scope → 403.
+5. Send valid token with invalid WSS4J signature → SOAP security rejection, zero business side effects.
+6. Send valid token/WSS4J lacking tenant permission → business authorization rejects.
+7. Inspect `soap:address` in WSDL behind the reverse proxy—valid external URL only, no internal IPs.
+8. Attempt spoofing `X-Forwarded-Host`, `X-Client-Cert`, and `X-User` from the client → zero privilege escalation or identity override.
+9. Probe direct backend pod/NodePort/management ports from untrusted networks → blocked.
+10. Test CORS preflight only if a browser SOAP client genuinely requires it; avoid unneeded wildcards.
+11. Probe `HEAD`, `TRACE`, `PUT`, `GET` on SOAP URLs and `POST` on WSDL URLs → method policy holds.
+12. Verify logs/metrics contain zero raw JWTs, WS-Security Headers, or customer data.
+13. Verify public Actuator health hides details; Prometheus requires monitoring authority.
+14. Verify admin actions are audited and protected appropriately for M2M vs. UI/SSO sessions.
+15. Re-run whenever context path, servlet mapping, Spring Boot/Security versions, or security policies change.
 
-### 24.1. Mẫu lệnh kiểm tra thủ công
+### 24.1. Sample Manual Verification Commands
 
 ```bash
-# Chỉ chạy với môi trường được phép kiểm thử.
-# $TOKEN phải là token test hợp lệ, không dán vào issue/chat/log.
+# Run only in an authorized test environment.
+# $TOKEN must be a valid test token; never paste it into issues/chats/logs.
 curl -i https://soap.example.test/ws/orders.wsdl
 
 curl -i \
@@ -1294,381 +1294,371 @@ curl -i -X POST \
   https://soap.example.test/ws/orders
 ```
 
-`valid-get-order-envelope.xml` là **file test do người học chuẩn bị**, không phải file được tạo trong bài. Thông tin URL/IdP cũng chỉ minh họa. Token đặt trong command line có thể xuất hiện trong shell history hoặc process information; dùng quy trình secrets/test credentials phù hợp của tổ chức khi chạy thật, tránh bật shell tracing.
+`valid-get-order-envelope.xml` is a **learner-prepared test file**, not generated by this lesson. URLs/IdPs are illustrative. Tokens on command lines can persist in shell history or process listings; follow your organization's secrets/test-credential procedures and keep shell tracing off.
 
-### 24.2. Khi không nhận SOAP Fault
+### 24.2. When No SOAP Fault Is Returned
 
-Nếu Spring Security trả 401/403 **trước servlet**, phía client không nên kỳ vọng XML Fault. Với `WebServiceTemplate`, phân biệt:
+When Spring Security returns 401/403 **before the servlet**, clients must not expect an XML Fault. In `WebServiceTemplate`, distinguish:
 
 ```text
-HTTP 401 → cần kiểm tra credential/token/issuer
-HTTP 403 → kiểm tra authority/scope/tenant/edge rules
-SOAP Fault → request đã tới SOAP handling và lỗi theo SOAP
-TLS error → handshake/trust/protocol, không có HTTP response
+HTTP 401 → inspect credentials/token/issuer
+HTTP 403 → inspect authority/scope/tenant/edge rules
+SOAP Fault → request reached SOAP handling and failed at SOAP layer
+TLS error → handshake/trust/protocol failure; no HTTP response
 WSS4J validation error → message security layer
 ```
 
-Không biến một 401 thành lỗi `OrderNotFound` để tránh xử lý xác thực. Client error handling phải hỗ trợ đúng các tầng.
+Never translate a 401 into `OrderNotFound` to bypass authentication handling. Client error handling must support each layer accurately.
 
-## 25. Ma trận kiểm thử bảo mật hồi quy
+## 25. Security Regression Test Matrix
 
-| Test | Tình huống | Kết quả phải kiểm tra |
+| Test | Scenario | Outcome to Assert |
 | --- | --- | --- |
-| T01 | Anonymous GET partner-only WSDL | 401/chặn; không public WSDL. |
-| T02 | Contract scope GET WSDL | 200 và đúng hợp đồng theo profile. |
+| T01 | Anonymous GET partner-only WSDL | 401/blocked; WSDL not public. |
+| T02 | Contract scope GET WSDL | 200 and matches contract per profile. |
 | T03 | Invoke-only scope GET WSDL | 403. |
-| T04 | Contract scope GET tất cả XSD imports | Được phép, schemas hợp lệ. |
-| T05 | Contract scope GET XSD chưa allowlist | Deny mặc định. |
-| T06 | Anonymous POST SOAP | HTTP authentication fail, endpoint không chạy. |
-| T07 | Contract-only scope POST SOAP | Deny, không xử lý SOAP. |
-| T08 | Invoke scope POST SOAP valid XML/WS-Security | HTTP pass và SOAP xử lý theo contract. |
-| T09 | Invoke scope POST SOAP bad WS-Security | Security rejection/Fault, không domain side effect. |
-| T10 | Invoke scope POST SOAP valid signature nhưng sai tenant | Business authorization reject. |
-| T11 | GET SOAP endpoint | Deny do sai method. |
-| T12 | POST WSDL/XSD | Deny do sai method. |
-| T13 | HEAD WSDL | Deny hoặc cho phép rõ nếu đã thỏa thuận. |
-| T14 | URL traversal/encoded path | Firewall/matcher không bypass. |
-| T15 | Context path/servlet path thay đổi | Security rules vẫn đúng với actual URI. |
-| T16 | Reverse proxy prefix rewrite | External route và internal matcher nhất quán. |
-| T17 | Host/X-Forwarded-Host spoof | WSDL không bị host poisoning. |
-| T18 | X-Client-Cert / X-User spoof | Không tạo authenticated principal. |
-| T19 | Anonymous health probe | Chỉ thấy minimal details theo policy. |
-| T20 | Anonymous Prometheus | 401/chặn. |
-| T21 | Monitoring credential Prometheus | Được phép theo exposure/authority. |
-| T22 | Actuator env/configprops/heapdump | Không expose hoặc deny, kể cả ops scope thông thường. |
-| T23 | Admin machine operation thiếu admin scope | Deny, không side effect. |
-| T24 | Admin UI POST thiếu CSRF token | Deny trong profile session-cookie. |
-| T25 | SOAP M2M POST không CSRF nhưng có valid bearer | Không bị 403 **chỉ vì thiếu CSRF**; vẫn cần authn/authz. |
-| T26 | Unknown URL không match SOAP/Actuator | Catch-all deny, không bypass filter. |
-| T27 | Direct backend management port từ mạng không tin cậy | Network/connector chặn. |
-| T28 | JWT expired/wrong issuer/audience | Auth fail, không vào SOAP; test bằng JWT thật trong security suite. |
-| T29 | WSDL public profile | Chỉ contract URLs public; SOAP POST vẫn protected. |
-| T30 | WSDL private/offline profile | Runtime không expose hoặc HTTP policy chặn ngay cả khi bean tồn tại. |
-| T31 | SOAP request quá lớn/XXE/MTOM bomb | Transport/parser limits hoạt động trước business. |
-| T32 | Response/operation error | Không lộ keystore, JWT, stacktrace hoặc thông tin tenant. |
+| T04 | Contract scope GET all XSD imports | Allowed; schemas valid. |
+| T05 | Contract scope GET non-allowlisted XSD | Denied by default. |
+| T06 | Anonymous POST SOAP | HTTP auth fails; endpoint never runs. |
+| T07 | Contract-only scope POST SOAP | Denied; SOAP not processed. |
+| T08 | Invoke scope POST SOAP valid XML/WS-Security | HTTP passes and SOAP executes per contract. |
+| T09 | Invoke scope POST SOAP invalid WS-Security | Security rejection/Fault; zero domain side effects. |
+| T10 | Invoke scope POST SOAP valid signature, wrong tenant | Business authorization rejects. |
+| T11 | GET SOAP endpoint | Denied for wrong method. |
+| T12 | POST WSDL/XSD | Denied for wrong method. |
+| T13 | HEAD WSDL | Denied unless explicitly agreed. |
+| T14 | Path traversal / encoded paths | Firewall/matcher blocks bypasses. |
+| T15 | Changed context path / servlet path | Security rules still match actual URIs. |
+| T16 | Reverse proxy prefix rewrite | External routes and internal matchers align. |
+| T17 | Spoofed Host / `X-Forwarded-Host` | WSDL immune to host poisoning. |
+| T18 | Spoofed `X-Client-Cert` / `X-User` | Never creates an authenticated principal. |
+| T19 | Anonymous health probe | Sees minimal details per policy only. |
+| T20 | Anonymous Prometheus | 401/blocked. |
+| T21 | Monitoring credential Prometheus | Allowed per exposure/authority. |
+| T22 | Actuator `env`/`configprops`/`heapdump` | Unexposed or denied even for standard ops scopes. |
+| T23 | Admin machine call lacking admin scope | Denied; zero side effects. |
+| T24 | Admin UI POST missing CSRF token | Denied in session-cookie profile. |
+| T25 | M2M SOAP POST without CSRF, valid bearer | Not 403 **merely for missing CSRF**; still enforces authn/authz. |
+| T26 | Unknown URL matching neither SOAP nor Actuator | Catch-all denies; never bypasses filters. |
+| T27 | Direct backend management port from untrusted network | Blocked by network/connector controls. |
+| T28 | Expired JWT / wrong issuer/audience | Auth fails before SOAP; test with real signed JWTs in security suite. |
+| T29 | Public WSDL profile | Only contract URLs public; SOAP POST stays protected. |
+| T30 | Private/offline WSDL profile | Runtime unexposed or blocked at HTTP even if beans exist. |
+| T31 | Oversized SOAP / XXE / MTOM bomb | Transport/parser caps block before business logic. |
+| T32 | Error responses | Leak zero keystores, JWTs, stack traces, or tenant details. |
 
-## 26. Troubleshooting theo dấu hiệu quan sát
+## 26. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước kiểm tra |
+| Symptom | Likely Cause | Check First |
 | --- | --- | --- |
-| WSDL `/ws/orders.wsdl` trả 401 | Partner-only policy; client codegen không gửi token. | Xác minh policy công bố và auth headers. |
-| WSDL tải được nhưng XSD 403 | Thiếu `common.xsd` trong allowlist hoặc import đổi host/path. | Xem WSDL/XSD import graph và matcher từng URL. |
-| SOAP POST luôn 403 dù có token | Thiếu scope, CSRF không được loại đúng route, matcher sai servlet path. | Phân biệt AccessDeniedException, csrf logs và authority. |
-| SOAP POST 401 | Missing/invalid JWT, issuer/JWK trust fail. | Authentication entry point, bearer token validation. |
-| WSDL GET 404 | Bean `WsdlDefinition` không được đăng ký, servlet mapping sai. | Bean name, `MessageDispatcherServlet` URL và logs. |
-| XSD GET 404 | `XsdSchema` bean không publish, URL import sai. | Xsd schema adapter + bean mapping. |
-| `/ws/orders` bất ngờ public | `permitAll("/ws/**")` hoặc no matching security chain. | `FilterChainProxy`, chain order, match trace. |
-| `/internal/admin/**` bỏ qua Spring Security | Chỉ có `securityMatcher("/ws/**")`, không catch-all. | Kiểm tra mọi `SecurityFilterChain` và default matching. |
-| Actuator bị public sau thêm SOAP chain | Boot auto-security backs off khi có custom chain. | Exposure + EndpointRequest chain/catch-all. |
-| `/actuator/prometheus` trả 404 | Endpoint chưa expose hoặc không có dependency registry. | Actuator exposure/registration trước authz. |
-| Admin OIDC login loop hoặc 404 | Chain chỉ match `/admin/**`, bỏ qua login callback URLs. | Test filterchain mapping cho `/oauth2/**`, `/login/**`. |
-| Health probe 401 và pod restart | Rule health/probe không cho caller thích hợp. | Probe URL/port/management context & proxy route. |
-| WSDL lộ `localhost`/internal host | `locationUri` hard-code, forwarded transformation sai. | Inspect actual WSDL `soap:address` qua external URL. |
-| WSDL đổi địa chỉ theo Host header lạ | Trusted forwarded headers chưa cấu hình. | Host allowlist, proxy header stripping. |
-| SOAP nhận HTTP 415 | SOAP 1.1/1.2 Content-Type mismatch. | WSDL binding/message factory, không phải role. |
-| SOAP nhận WSS4J Fault sau HTTP 200/500 | HTTP auth qua nhưng SOAP message signature/policy sai. | WSS4J validation, signed parts/timestamp. |
-| 401 được client diễn giải thành JAXB Fault | Client đang giả định mọi HTTP error có SOAP Envelope. | Phân loại transport vs SOAP Fault. |
-| GET WSDL bị CORS error trên browser | Browser origin policy, không phải HTTP bearer auth đúng/sai. | Preflight/origins/credentials theo nhu cầu thật. |
-| Thay context path làm mọi matcher fail | Đưa context path vào matcher sai hoặc thiếu servlet base path. | Request attributes thực và matcher unit tests. |
-| JWT scope hợp lệ nhưng order tenant khác vẫn đọc được | Thiếu resource-level business authorization. | `@PreAuthorize`/AuthorizationService + tenant ownership. |
-| Token bearer được gửi đến external XSD host | Tool tự forward Authorization qua imports. | XML catalog/allowlist, credential scoping. |
+| WSDL `/ws/orders.wsdl` returns 401 | Partner-only policy; codegen client didn't send token. | Verify publication policy and auth headers. |
+| WSDL loads, XSD returns 403 | `common.xsd` missing from allowlist or import shifts host/path. | Inspect WSDL/XSD import graph and per-URL matchers. |
+| SOAP POST always 403 despite token | Missing scope, CSRF not exempted on route, wrong servlet-path matcher. | Check `AccessDeniedException`, CSRF logs, and authorities. |
+| SOAP POST returns 401 | Missing/invalid JWT, issuer/JWK trust failure. | Authentication entry point and bearer token validation. |
+| WSDL GET returns 404 | `WsdlDefinition` bean unregistered or wrong servlet mapping. | Bean name, `MessageDispatcherServlet` URL, and logs. |
+| XSD GET returns 404 | `XsdSchema` bean unpublished or wrong import URL. | XSD schema adapter and bean mapping. |
+| `/ws/orders` unexpectedly public | `permitAll("/ws/**")` or no matching security chain. | `FilterChainProxy`, chain order, match tracing. |
+| `/internal/admin/**` bypasses Spring Security | Only `securityMatcher("/ws/**")` exists, no catch-all. | Audit all `SecurityFilterChain` beans and default matching. |
+| Actuator becomes public after adding SOAP chain | Boot auto-security backs off when custom chain exists. | Exposure + `EndpointRequest` chain / catch-all. |
+| `/actuator/prometheus` returns 404 | Endpoint unexposed or missing registry dependency. | Actuator exposure/registration before authz. |
+| Admin OIDC login loops or 404s | Chain matches only `/admin/**`, missing login callback URLs. | Check filter-chain matching for `/oauth2/**` and `/login/**`. |
+| Health probe 401 causes pod restarts | Health/probe rules exclude probe callers. | Probe URL/port/management context and proxy route. |
+| WSDL leaks `localhost`/internal host | Hard-coded `locationUri` or broken forwarded transformation. | Inspect live WSDL `soap:address` via external URL. |
+| WSDL changes address per unknown `Host` header | Untrusted forwarded headers honored. | Host allowlist and proxy header stripping. |
+| SOAP receives HTTP 415 | SOAP 1.1/1.2 `Content-Type` mismatch. | WSDL binding/message factory, not roles. |
+| SOAP returns WSS4J Fault after HTTP 200/500 | HTTP auth passed, SOAP signature/policy failed. | WSS4J validation, signed parts, timestamp. |
+| Client parses 401 as JAXB Fault | Client assumes every HTTP error wraps a SOAP Envelope. | Separate transport errors from SOAP Faults. |
+| WSDL GET fails CORS in browser | Browser origin policy, not HTTP bearer auth. | Preflight/origins/credentials per real requirements. |
+| Changing context path breaks all matchers | Context path baked into matchers or missing servlet base path. | Inspect live request attributes and matcher unit tests. |
+| Valid JWT scope reads another tenant's order | Missing resource-level business authorization. | `@PreAuthorize`/AuthorizationService + tenant ownership. |
+| Bearer token sent to external XSD host | Tool forwards `Authorization` across imports. | XML catalog/allowlist and credential scoping. |
 
-### 26.1. Quy trình chẩn đoán 10 bước
+### 26.1. 10-Step Diagnostic Procedure
 
 ```text
-1. URL ngoài + HTTP method thật là gì?
-2. Gateway/ingress có rewrite path và headers không?
-3. Context path / servlet mapping / pathInfo thực?
-4. FilterChainProxy đã chọn SecurityFilterChain nào?
-5. Security chain có securityMatcher bao phủ URL không?
-6. requestMatchers nào được chọn trước anyRequest?
-7. JWT/mTLS/SSO principal và authorities được tạo từ nguồn đáng tin nào?
-8. Nếu HTTP auth qua: Spring-WS MessageDispatcherServlet thấy message gì?
-9. Nếu SOAP operation chạy: WSS4J và business authorization có qua?
-10. Nếu Fault/401/403: client phân loại lỗi/side effects/retry đúng chưa?
+1. What are the real external URL and HTTP method?
+2. Does the gateway/ingress rewrite paths or headers?
+3. What are the live context path, servlet mapping, and pathInfo?
+4. Which SecurityFilterChain did FilterChainProxy select?
+5. Does the chain's securityMatcher cover the URL?
+6. Which requestMatchers matched before anyRequest?
+7. From which trusted source were JWT/mTLS/SSO principals and authorities built?
+8. If HTTP auth passed, what did Spring-WS MessageDispatcherServlet receive?
+9. If the SOAP operation ran, did WSS4J and business authorization pass?
+10. On Fault/401/403, did the client classify errors, side effects, and retries properly?
 ```
 
-## 27. Các anti-pattern cần tránh
+## 27. Anti-Patterns to Avoid
 
-### 27.1. `permitAll("/ws/**")` vì muốn public WSDL
+### 27.1. `permitAll("/ws/**")` Just to Expose WSDL
 
-Mở cả SOAP path và những tài nguyên khác trong namespace. Chỉ public **exact GET contract URLs đã duyệt**, SOAP POST vẫn có authn/authz.
+Opens the entire SOAP path and sibling resources. Expose **only exact approved GET contract URLs**, keeping SOAP POST authenticated and authorized.
 
-### 27.2. Chỉ có một `SecurityFilterChain` với `securityMatcher("/ws/**")`
+### 27.2. Having Only One `SecurityFilterChain` With `securityMatcher("/ws/**")`
 
-Các URL ngoài `/ws` có thể không được Spring Security xử lý. Luôn có catch-all chain hoặc một chain mặc định bao phủ toàn ứng dụng.
+URLs outside `/ws` may bypass Spring Security altogether. Always include a catch-all chain or default chain covering the entire application.
 
-### 27.3. Dùng `web.ignoring()` thay `permitAll()` cho WSDL
+### 27.3. Using `web.ignoring()` Instead of `permitAll()` for WSDL
 
-Bỏ qua toàn filter chain, không chỉ bỏ authorization. Nếu muốn public contract, giữ nó trong chain với `permitAll` đúng method/path.
+Skips the entire filter chain, not just authorization. To publish contracts, keep them inside the chain with exact method/path `permitAll`.
 
-### 27.4. Coi WSDL là bí mật phải giấu bằng 404 nhưng bỏ SOAP auth
+### 27.4. Treating WSDL as a Secret Hidden Behind 404 While Skipping SOAP Auth
 
-Giấu contract không thay xác thực và phân quyền. Attacker có thể đoán SOAP body/operations hoặc có WSDL từ nơi khác.
+Security by obscurity does not replace authentication and authorization. Attackers can guess SOAP operations or obtain the WSDL elsewhere.
 
-### 27.5. Coi WSDL là public nên mọi XSD cũng public
+### 27.5. Assuming Public WSDL Means All XSDs Should Be Public
 
-Một XSD import có thể chứa kiểu dữ liệu hoặc URL không dự định công bố. Review **dependency closure** và scope/publication từng resource.
+An imported XSD may contain types or URLs never intended for public disclosure. Review the **dependency closure** and scope publication per resource.
 
-### 27.6. Chỉ cấp `SCOPE_soap.invoke`, không kiểm tra operation/tenant
+### 27.6. Granting Only `SCOPE_soap.invoke` Without Operation/Tenant Checks
 
-Nhiều SOAP operations cùng URL có quyền khác nhau. Cần method/business authorization và authenticated identity binding.
+Multiple SOAP operations sharing one URL require distinct permissions. Enforce method/business authorization and verified identity binding.
 
-### 27.7. Tắt CSRF toàn ứng dụng vì SOAP POST bị 403
+### 27.7. Disabling CSRF App-Wide Because SOAP POST Hit 403
 
-Chỉ loại đúng M2M SOAP route không dùng cookie, giữ CSRF cho admin UI/session.
+Exempt only cookie-free M2M SOAP routes while keeping CSRF active for admin UIs/sessions.
 
-### 27.8. Nhận `X-Forwarded-User` làm principal
+### 27.8. Accepting `X-Forwarded-User` as a Principal
 
-Header do client khai không phải chứng cứ xác thực. Chỉ trust thông tin được proxy kiểm chứng trên kênh tin cậy với header stripping/signed assertion.
+Client-supplied headers are not authentication proof. Trust only proxy-verified assertions over trusted channels with header stripping/signed assertions.
 
-### 27.9. Coi management port khác là internal-only
+### 27.9. Assuming a Separate Management Port Is Internal-Only
 
-Một port khác vẫn có thể bị công bố qua firewall/Service/Ingress. Cần network controls, Actuator exposure và authentication.
+Another port can still be exposed via firewalls, Services, or Ingresses. Combine network controls, minimal Actuator exposure, and authentication.
 
-### 27.10. Chỉ test `MockWebServiceClient` để kết luận URL an toàn
+### 27.10. Testing Only `MockWebServiceClient` to Claim URLs Are Safe
 
-Mock Spring-WS dispatcher không nhất thiết chạy Spring Security Servlet FilterChain hay HTTP socket. Cần security matcher unit tests và end-to-end HTTP tests.
+Mocking the Spring-WS dispatcher skips Spring Security's Servlet `FilterChain` and HTTP sockets. Write both security matcher unit tests and end-to-end HTTP tests.
 
-### 27.11. Dùng `SOAPAction` tự khai để nâng quyền
+### 27.11. Using Self-Declared `SOAPAction` to Elevate Permissions
 
-SOAPAction là transport metadata; không thay xác minh Body, WS-Addressing headers, signature hoặc business authorization.
+`SOAPAction` is transport metadata; it never replaces Body, WS-Addressing headers, signatures, or business authorization.
 
-### 27.12. Bỏ qua cache của WSDL/XSD
+### 27.12. Ignoring WSDL/XSD Caching
 
-Nếu contract từng public rồi chuyển partner-only, CDN/browser/proxy cache có thể vẫn giữ bản cũ. Cần cache-control, invalidation/rotation policy và đánh giá dữ liệu đã phát hành; đổi JWT rule không xóa nội dung đã public.
+When a previously public contract switches to partner-only, CDNs, browsers, and proxy caches may still retain copies. Apply `Cache-Control`, invalidation/rotation policies, and content reviews; tightening JWT rules does not erase already-published content.
 
-### 27.13. Bỏ qua TLS/WSS4J vì đã có OAuth2 JWT
+### 27.13. Skipping TLS/WSS4J Because OAuth2 JWT Exists
 
-Bearer token ở HTTP là một authentication mechanism; không thay thế end-to-end SOAP message integrity/encryption nếu hợp đồng yêu cầu.
+HTTP bearer tokens authenticate callers at transport; they do not replace end-to-end SOAP message integrity/encryption when mandated by contract.
 
-### 27.14. Quản trị bằng account có mọi quyền
+### 27.14. Using One All-Powerful Admin Account
 
-Operator đọc metrics không cần quyền đọc heapdump hoặc chạy lại jobs nhạy cảm. Dùng tách nhiệm vụ, least privilege, MFA/audit và approvals.
-## 28. Bài tập thực hành có đáp án
+An operator reading metrics does not need heapdump access or job-reprocessing rights. Enforce separation of duties, least privilege, MFA/auditing, and approvals.
+## 28. Practice Exercises With Answers
 
-### Bài 1 — Public WSDL, protected SOAP
+### Exercise 1 — Public WSDL, Protected SOAP
 
-Tổ chức muốn đối tác mới đọc được WSDL mà không cần tài khoản, nhưng operation `SubmitOrder` yêu cầu JWT có `SCOPE_soap.invoke`. Rule nào phù hợp hơn: `permitAll("/ws/**")` hay public exact GET WSDL/XSD?
+An organization wants new partners to read the WSDL without an account, while `SubmitOrder` requires a JWT with `SCOPE_soap.invoke`. Which rule fits better: `permitAll("/ws/**")` or public exact GET WSDL/XSD?
 
-**Đáp án:** Chỉ public các **GET WSDL/XSD URL được duyệt**. `POST /ws/orders` vẫn phải authentication/authorization và các checks WSS4J/business. Mở `/ws/**` là quá rộng và có thể công bố resource chưa được review.
+**Answer:** Expose **only approved GET WSDL/XSD URLs**. `POST /ws/orders` must still enforce authentication, authorization, and WSS4J/business checks. Opening `/ws/**` is too broad and risks exposing unreviewed resources.
 
-### Bài 2 — WSDL hợp lệ nhưng XSD 403
+### Exercise 2 — Valid WSDL but XSD Returns 403
 
-Một tool codegen tải được `orders.wsdl` nhưng thất bại tại `common.xsd`. Lỗi nằm ở đâu?
+A codegen tool fetches `orders.wsdl` yet fails on `common.xsd`. Where is the bug?
 
-**Đáp án:** Kiểm tra XSD `schemaLocation`, đường dẫn import và **authorization policy dành cho cả dependency closure**. Đối tác có thể chưa gửi Bearer token khi tải imported schema hoặc URL không nằm trong allowlist. Không mở mọi `GET /ws/**` để sửa.
+**Answer:** Check XSD `schemaLocation`, import paths, and **authorization policies across the full dependency closure**. The partner may not be sending Bearer tokens for imported schemas, or the URL is missing from the allowlist. Never open all `GET /ws/**` as a fix.
 
-### Bài 3 — `securityMatcher` khác `requestMatchers`
+### Exercise 3 — `securityMatcher` vs. `requestMatchers`
 
-Cấu hình có một chain `securityMatcher("/ws/**")`, bên trong có `requestMatchers("/admin/**").hasRole("OPS")`. Admin đã được bảo vệ chưa?
+A config defines one chain with `securityMatcher("/ws/**")`, containing `requestMatchers("/admin/**").hasRole("OPS")`. Is admin protected?
 
-**Đáp án:** Không, rule admin không thể chạy trong chain chỉ match `/ws/**`. Phải có chain khác bao phủ admin và **catch-all** để tránh URL không match filter nào.
+**Answer:** No—the admin rule never runs inside a chain matching only `/ws/**`. Define a dedicated chain covering admin plus a **catch-all** so no URL slips past filters.
 
-### Bài 4 — Context path
+### Exercise 4 — Context Path
 
-Ứng dụng chạy ở `/erp` với servlet mapping `/ws/*`. `PathPatternRequestMatcher` được cấu hình `basePath("/ws")`. Có nên thêm `/erp/ws/orders` vào path matcher phụ không?
+The app runs under `/erp` with servlet mapping `/ws/*`. `PathPatternRequestMatcher` is configured with `basePath("/ws")`. Should sub-matchers include `/erp/ws/orders`?
 
-**Đáp án:** Không. Matcher dùng path **không bao gồm context path**; với builder `basePath("/ws")`, dùng matcher phụ `/orders` hoặc `/orders.wsdl`. Kiểm tra Servlet request attributes và actual HTTP tests.
+**Answer:** No. Matchers evaluate paths **excluding the context path**; with `basePath("/ws")`, sub-matchers use `/orders` or `/orders.wsdl`. Verify live Servlet request attributes and HTTP tests.
 
-### Bài 5 — SOAP GET hay POST?
+### Exercise 5 — SOAP GET or POST?
 
-Một khách hàng có scope invoke gọi `GET /ws/orders`. Có được phép vì bearer token hợp lệ?
+A client holding an invoke scope calls `GET /ws/orders`. Should it succeed because the bearer token is valid?
 
-**Đáp án:** Không nếu hợp đồng/URL policy chỉ cho `POST`. Method matcher phải deny GET bất chấp scope. Việc có quyền invoke không thay HTTP binding.
+**Answer:** No, when the contract/URL policy allows only `POST`. Method matchers must deny `GET` regardless of scope; invoke rights do not alter the HTTP binding.
 
-### Bài 6 — Nhiều SOAP operations, cùng HTTP path
+### Exercise 6 — Multiple SOAP Operations, One HTTP Path
 
-`GetOrder` và `CancelOrder` cùng `POST /ws/orders`. Scope `SCOPE_soap.invoke` đã đủ phân quyền hủy order chưa?
+`GetOrder` and `CancelOrder` share `POST /ws/orders`. Is `SCOPE_soap.invoke` enough to authorize order cancellation?
 
-**Đáp án:** Chưa. URL-level permission chỉ là coarse-grained. Cần kiểm tra `SCOPE_order.cancel`/role theo operation và quyền trên order/tenant sau khi xác minh identity + SOAP Body/signed parts.
+**Answer:** No. URL-level permissions are coarse-grained. Enforce operation-specific `SCOPE_order.cancel`/roles and order/tenant ownership after verifying identity and SOAP Body/signed parts.
 
-### Bài 7 — CSRF cho SOAP M2M
+### Exercise 7 — CSRF for M2M SOAP
 
-Java client gửi Bearer token và SOAP POST, không có CSRF token. Có thể bỏ CSRF cho toàn ứng dụng để request thành công không?
+A Java client sends a Bearer token and SOAP POST with no CSRF token. Can we disable CSRF across the whole app so requests pass?
 
-**Đáp án:** Không. Chỉ ignore request matcher của SOAP M2M không dùng cookie/ambient browser auth; UI quản trị dùng session vẫn cần CSRF protection.
+**Answer:** No. Ignore CSRF strictly on the cookie-free, non-browser M2M SOAP request matcher; session-based admin UIs still need CSRF protection.
 
-### Bài 8 — Actuator tự mở sau khi thêm chain
+### Exercise 8 — Actuator Opens Up After Adding a Chain
 
-Trước đây Boot bảo vệ `/actuator/prometheus`; sau khi nhóm thêm một `SecurityFilterChain` cho SOAP, metrics trở nên truy cập được trong test. Vì sao?
+Previously Boot protected `/actuator/prometheus`; after the team added a SOAP `SecurityFilterChain`, metrics became accessible in tests. Why?
 
-**Đáp án:** Khi đã có custom `SecurityFilterChain`, Spring Boot Actuator auto-security backs off. Phải tự viết Actuator-specific policy và catch-all, đồng thời giới hạn HTTP exposure và network.
+**Answer:** Once a custom `SecurityFilterChain` exists, Spring Boot Actuator auto-security backs off. Define an explicit Actuator policy and catch-all chain, and lock down HTTP exposure and network rules.
 
-### Bài 9 — Health probe và thông tin nhạy cảm
+### Exercise 9 — Health Probes and Sensitive Information
 
-Bạn muốn public `/actuator/health` cho load balancer. Có nên cấu hình `management.endpoint.health.show-details=always` không?
+You want to expose `/actuator/health` for load balancers. Should you set `management.endpoint.health.show-details=always`?
 
-**Đáp án:** Thường không. Public minimal status theo policy và giới hạn details cho operator/roles phù hợp, vì health component details có thể tiết lộ hạ tầng.
+**Answer:** Generally no. Expose minimal status publicly per policy and restrict details to authorized operator roles, since health component details can reveal infrastructure internals.
 
-### Bài 10 — Port quản trị khác
+### Exercise 10 — Separate Management Port
 
-`management.server.port=9090` và firewall quên chặn 9090 từ internet. Đã an toàn vì Actuator ở port khác chưa?
+`management.server.port=9090` is set, and the firewall forgot to block 9090 from the Internet. Is Actuator safe because it runs on another port?
 
-**Đáp án:** Chưa. Port không phải security boundary tự động. Cần network ACL/Ingress/NetworkPolicy, Actuator exposure và authentication/authorization đúng management context.
+**Answer:** No. A port is not an automatic security boundary. Enforce network ACLs/Ingress/`NetworkPolicy`, minimal Actuator exposure, and authentication/authorization in the management context.
 
-### Bài 11 — Header spoofing
+### Exercise 11 — Header Spoofing
 
-Gateway mTLS xác thực partner, nhưng backend tin `X-Client-Cert` do HTTP client tự gửi nếu proxy không strip. Rủi ro gì?
+Gateway mTLS authenticates partners, yet the backend trusts `X-Client-Cert` sent by HTTP clients if the proxy fails to strip it. What is the risk?
 
-**Đáp án:** Attacker có thể giả identity. Proxy phải xóa/ghi đè identity headers do client cung cấp, chỉ truyền trusted claims trên kết nối được xác thực; backend cũng phải chặn direct access và kiểm tra signed assertions nếu có.
+**Answer:** Attackers can spoof identities. The proxy must strip/overwrite client-supplied identity headers and transmit trusted claims solely over authenticated links; the backend must also block direct access and verify signed assertions if used.
 
-### Bài 12 — WSDL host poisoning
+### Exercise 12 — WSDL Host Poisoning
 
-`MessageDispatcherServlet` rewrite `soap:address` theo Host header; một người gửi `Host: attacker.example` và thấy host ấy trong WSDL. Giải pháp?
+`MessageDispatcherServlet` rewrites `soap:address` from the `Host` header; someone sends `Host: attacker.example` and sees that host in the WSDL. What is the fix?
 
-**Đáp án:** Dùng canonical external URL hoặc trusted forwarded headers từ proxy đã strip/validate, host allowlist, kiểm thử public WSDL. Không phản chiếu raw Host/X-Forwarded-Host do caller tự khai.
+**Answer:** Use canonical external URLs or trusted forwarded headers from proxies that strip/validate headers, enforce a host allowlist, and test public WSDLs. Never reflect raw caller-supplied `Host`/`X-Forwarded-Host` values.
 
-### Bài 13 — HTTP 401 và SOAP Fault
+### Exercise 13 — HTTP 401 vs. SOAP Fault
 
-SOAP client thiếu bearer token nhận HTTP 401 không có SOAP Envelope. Có nên để JAXB unmarshal response thành `OrderFault`?
+A SOAP client missing a bearer token receives HTTP 401 with no SOAP Envelope. Should JAXB attempt to unmarshal the response as `OrderFault`?
 
-**Đáp án:** Không. Spring Security chặn request trước SOAP servlet; client phân biệt HTTP authentication/transport errors với SOAP Fault do SOAP pipeline tạo.
+**Answer:** No. Spring Security blocked the request before the SOAP servlet; clients must handle HTTP authentication/transport errors separately from SOAP Faults produced by the SOAP pipeline.
 
-### Bài 14 — Resource ownership
+### Exercise 14 — Resource Ownership
 
-JWT có `SCOPE_order.read` hợp lệ, request yêu cầu đọc order thuộc tenant khác. Có được trả dữ liệu vì JWT hợp lệ?
+A JWT holds a valid `SCOPE_order.read` claim, and the request asks for an order belonging to another tenant. May the app return the data since the JWT is valid?
 
-**Đáp án:** Không. Scope xác nhận quyền thao tác tổng quát; application phải xác minh order thuộc tenant/resource mà principal được phép truy cập.
+**Answer:** No. Scopes grant broad operation capability; the application must still verify the order belongs to a tenant/resource the principal may access.
 
-### Bài 15 — Public contract cache
+### Exercise 15 — Public Contract Caching
 
-Một WSDL trước đây public; nay tổ chức muốn partner-only, sửa `permitAll` thành `hasAuthority("SCOPE_contract.read")`. Dữ liệu contract đã công bố trước đó có tự biến mất?
+A WSDL used to be public; now the organization wants it partner-only and changes `permitAll` to `hasAuthority("SCOPE_contract.read")`. Does previously published contract data vanish?
 
-**Đáp án:** Không. CDN/browser/proxy caches và bản sao do client tải vẫn tồn tại. Cần content review, cache invalidation, versioning/rotation và quy trình truyền thông thay đổi.
+**Answer:** No. CDN/browser/proxy caches and client-downloaded copies persist. Perform content reviews, cache invalidation, versioning/rotation, and partner communications; tightening JWT rules does not erase already-public data.
 
-### Bài 16 — Method security
+### Exercise 16 — Method Security
 
-Một method `@PreAuthorize` được gọi nội bộ từ một method khác **cùng bean**. Check có chắc chạy không?
+A `@PreAuthorize` method is called internally from another method **on the same bean**. Will the check definitely run?
 
-**Đáp án:** Không mặc định, vì Spring AOP proxy thường không áp vào self-invocation. Cần đặt boundary/service phù hợp, test với Spring context thật hoặc dùng một authorization service explicit; luôn kiểm tra principal/tenant đã xác thực.
+**Answer:** Not by default, since Spring AOP proxies normally do not intercept self-invocations. Place boundaries across separate proxied beans, test with a real Spring context, or invoke an explicit authorization service, always verifying the authenticated principal and tenant.
 
-### Bài 17 — XSD ở third-party host
+### Exercise 17 — Third-Party XSD Hosts
 
-WSDL import `https://untrusted.example/schema.xsd`. Một codegen tool tự forward Bearer token của SOAP contract sang host ấy để tải schema. Có đúng không?
+A WSDL imports `https://untrusted.example/schema.xsd`. A codegen tool auto-forwards the SOAP contract's Bearer token to that host when fetching the schema. Is that safe?
 
-**Đáp án:** Không. Credential phải scoped đúng audience/origin. Dùng XML catalog, vendored trusted schema hoặc URL allowlist và không forward Authorization sang untrusted host; đồng thời chặn XXE/SSRF.
+**Answer:** No. Credentials must be strictly scoped by audience and origin. Use XML catalogs, vendored trusted schemas, or URL allowlists, never forward `Authorization` to untrusted hosts, and block XXE/SSRF.
 
-### Bài 18 — Chỉ test `MockWebServiceClient`
+### Exercise 18 — Testing Only With `MockWebServiceClient`
 
-Bài test gửi SOAP payload hợp lệ qua `MockWebServiceClient` và endpoint trả response. Có thể kết luận `/ws/orders` không public hoặc `/actuator/env` được bảo vệ không?
+A test sends a valid SOAP payload through `MockWebServiceClient` and receives a response. Does that prove `/ws/orders` is not public or `/actuator/env` is protected?
 
-**Đáp án:** Không. Mock Spring-WS dispatcher không nhất thiết chạy HTTP Servlet FilterChain/Ingress. Cần test HTTP với web server thật, matcher, JWT/mTLS và network.
+**Answer:** No. Mocking the Spring-WS dispatcher skips HTTP Servlet `FilterChain`/Ingress. Run real HTTP tests against an embedded/real server testing matchers, JWT/mTLS, and network boundaries.
 
-### Bài 19 — Quản trị browser so với machine API
+### Exercise 19 — Browser Admin vs. Machine API
 
-`/internal/admin/reprocess` chỉ dùng JWT bearer, còn `/admin/ui/**` dùng login cookie. Có nên dùng chung một rule `csrf.disable()` cho cả hai không?
+`/internal/admin/reprocess` uses only JWT bearer tokens, while `/admin/ui/**` uses login cookies. Can both share a single `csrf.disable()` rule?
 
-**Đáp án:** Không. Admin machine API có thể được loại CSRF nếu thật sự không dùng ambient cookie auth; admin UI cần CSRF, SSO/MFA/session/cookie policy. Tách route/chains và test login callback URLs.
+**Answer:** No. Machine admin APIs may exempt CSRF only if completely free of ambient cookie auth; admin UIs require CSRF alongside SSO/MFA/session/cookie protections. Split routes/chains and test login callback URLs.
 
-### Bài 20 — 403 khi đã authenticated
+### Exercise 20 — 403 When Already Authenticated
 
-Một JWT chứa scope `contract.read` nhưng caller POST `/ws/orders` nhận 403. Có phải Spring Security đã nhầm đường dẫn?
+A JWT carries `contract.read`, yet POSTing to `/ws/orders` returns 403. Did Spring Security misroute the path?
 
-**Đáp án:** Không nhất thiết: trong policy mẫu, POST yêu cầu `SCOPE_soap.invoke` riêng. Kiểm tra decoded authorities/claim converter, matchers và CSRF policy. 403 có thể chính là hành vi đúng.
+**Answer:** Not necessarily: in our sample policy, POST requires `SCOPE_soap.invoke`. Inspect decoded authorities/claim converters, matchers, and CSRF policies—403 may be the exact expected behavior.
 
-## 29. Checklist thiết kế và triển khai
+## 29. Design and Implementation Checklist
 
-### Phân loại tài nguyên và hợp đồng
+### Resource and Contract Classification
 
-- [ ] Có inventory đầy đủ SOAP POST URLs, WSDL GET URLs, XSD import URLs, Actuator, admin UI/API và static/debug endpoints.
-- [ ] Mỗi URL/method có chủ sở hữu, đối tượng được phép và lý do công bố.
-- [ ] Đã quyết định WSDL/XSD thuộc **public**, **partner-only** hay **offline/private** bằng review rõ ràng.
-- [ ] Nếu WSDL public, đã loại internal endpoints/PII/security assumptions cần giữ kín.
-- [ ] Tất cả imported WSDL/XSD được kiểm tra dependency closure, URL scheme và credential scope.
-- [ ] WSDL `soap:address`/`schemaLocation` đúng external URL, không phản chiếu Host header chưa tin cậy.
-- [ ] Contract version cũ và cache/CDN được quản lý theo chính sách.
+- [ ] Complete inventory of SOAP POST URLs, WSDL GET URLs, XSD import URLs, Actuator, admin UI/APIs, and static/debug endpoints.
+- [ ] Every URL/method has an owner, intended audience, and publication rationale.
+- [ ] WSDL/XSD explicitly classified as **public**, **partner-only**, or **offline/private** via review.
+- [ ] If WSDL is public, internal endpoints, PII, and sensitive security details are scrubbed.
+- [ ] All imported WSDLs/XSDs checked across the full dependency closure, URL schemes, and credential scopes.
+- [ ] WSDL `soap:address`/`schemaLocation` emit canonical external URLs, never echoing untrusted `Host` headers.
+- [ ] Old contract versions and CDN/caches managed per policy.
 
-### Spring Security filter chain
+### Spring Security Filter Chain
 
-- [ ] Đã kiểm tra `SecurityFilterChain` theo version/BOM thực, không sao chép API từ nhánh khác.
-- [ ] Phân biệt rõ `securityMatcher` (chọn chain) và `requestMatchers` (authorization trong chain).
-- [ ] Có **catch-all chain** hoặc chain mặc định bảo vệ mọi URL, không có route lạc khỏi FilterChainProxy.
-- [ ] Có rule exact method/path cho `POST` SOAP và `GET` WSDL/XSD.
-- [ ] Không dùng `permitAll("/ws/**")` hay `web.ignoring()` rộng để mở contract.
-- [ ] Servlet context path, `servletPath`, `pathInfo` và gateway rewrite được kiểm tra bằng tests.
-- [ ] Với nhiều servlet, matchers phù hợp mapping thực; `PathPatternRequestMatcher` dùng đúng base path.
-- [ ] Unknown paths, TRACE/PUT/DELETE/HEAD được deny nếu chưa được phê duyệt.
-- [ ] Strict HTTP firewall/URL normalization không bị nới tùy tiện.
+- [ ] `SecurityFilterChain` APIs verified against the exact project version/BOM rather than copied from another branch.
+- [ ] Clear separation between `securityMatcher` (chain selection) and `requestMatchers` (in-chain authorization).
+- [ ] A **catch-all chain** or default chain protects all URLs; zero routes fall outside `FilterChainProxy`.
+- [ ] Exact method/path rules for SOAP `POST` and WSDL/XSD `GET`.
+- [ ] No broad `permitAll("/ws/**")` or `web.ignoring()` opening contracts.
+- [ ] Servlet context path, `servletPath`, `pathInfo`, and gateway rewrites verified with tests.
+- [ ] With multiple servlets, matchers align with real mappings; `PathPatternRequestMatcher` uses the right base path.
+- [ ] Unknown paths and `TRACE`/`PUT`/`DELETE`/`HEAD` denied unless explicitly approved.
+- [ ] `StrictHttpFirewall`/URL normalization not weakened arbitrarily.
 
-### Identity, WS-Security và nghiệp vụ
+### Identity, WS-Security, and Business Logic
 
-- [ ] HTTP authentication thực thi JWT/mTLS/SSO trust theo chính sách, không dựa vào headers chưa xác minh.
-- [ ] JWT issuer/audience/expiry/scope và certificate trust được kiểm tra; test với token thật có chữ ký.
-- [ ] Nếu vừa JWT vừa WS-Security, identity binding/mismatch policy đã rõ.
-- [ ] WSS4J Signature/Timestamp/Encryption kiểm tra signed parts và replay theo contract.
-- [ ] Operation-specific roles/scopes được kiểm tra khi nhiều SOAP operations dùng chung URL.
-- [ ] Tenant/resource ownership và authorization ở application service; không tin tenantId trong Body tự khai.
-- [ ] `@EnableMethodSecurity` và AOP invocation đã được kiểm thử nếu dùng `@PreAuthorize`.
-- [ ] Response data, SOAP Fault và HTTP 401/403 không lộ token, key, chứng chỉ hoặc tenant khác.
+- [ ] HTTP authentication enforces JWT/mTLS/SSO trust per policy without trusting unverified headers.
+- [ ] JWT issuer/audience/expiry/scopes and certificate trust verified; tested with real signed tokens.
+- [ ] When combining JWT and WS-Security, identity binding/mismatch policies are explicit.
+- [ ] WSS4J Signature/Timestamp/Encryption verify signed parts and replay per contract.
+- [ ] Operation-specific roles/scopes enforced when multiple SOAP operations share one URL.
+- [ ] Tenant/resource ownership and authorization enforced at the application service; never trust self-declared `tenantId` in the Body.
+- [ ] `@EnableMethodSecurity` and AOP proxy invocations tested if `@PreAuthorize` is used.
+- [ ] Response data, SOAP Faults, and HTTP 401/403 leak zero tokens, keys, certificates, or cross-tenant data.
 
-### CSRF, Actuator và quản trị
+### CSRF, Actuator, and Administration
 
-- [ ] CSRF chỉ ignore SOAP M2M stateless routes khi không dùng cookie/browser session.
-- [ ] Admin UI dùng cookie được bảo vệ CSRF, login/OIDC/MFA và session policies.
-- [ ] Admin machine API có authority riêng, audit và resource-level checks.
-- [ ] Actuator chỉ expose các endpoints cần thiết; không dùng `management.endpoints.web.exposure.include=*` mặc định.
-- [ ] Health probe public (nếu cần) chỉ tiết lộ thông tin tối thiểu.
-- [ ] Prometheus/metrics, env, heapdump, loggers và diagnostic URLs có allowlist/deny thích hợp.
-- [ ] Khi custom `SecurityFilterChain` xuất hiện, đã kiểm tra lại Actuator auto-security và management context.
-- [ ] Management port và admin host có network policies; không cho bypass gateway.
+- [ ] CSRF exempts only stateless M2M SOAP routes free of cookies/browser sessions.
+- [ ] Cookie-based Admin UIs retain CSRF, login/OIDC/MFA, and session policies.
+- [ ] Admin machine APIs enforce dedicated authorities, auditing, and resource-level checks.
+- [ ] Actuator exposes only necessary endpoints; never use `management.endpoints.web.exposure.include=*` by default.
+- [ ] Public health probes (if needed) disclose minimal status only.
+- [ ] Prometheus/metrics, `env`, `heapdump`, `loggers`, and diagnostic URLs properly allowlisted/denied.
+- [ ] Once custom `SecurityFilterChain` beans exist, Actuator auto-security and management contexts are re-tested.
+- [ ] Management ports and admin hosts enforce network policies preventing gateway bypasses.
 
-### Gateway, kiểm thử và vận hành
+### Gateway, Testing, and Operations
 
-- [ ] Proxy xóa untrusted forwarded identity headers; chỉ trust Host/proxy metadata từ nguồn được phép.
-- [ ] HTTP/2 ↔ HTTP/1.1, external prefix rewrite và alternate paths không bypass authorization.
-- [ ] Body/header/timeout/rate limits bảo vệ SOAP XML và MTOM trước parser, không chỉ sau WSS4J.
-- [ ] Có matcher unit tests và HTTP integration tests bằng embedded server/real gateway.
-- [ ] Kiểm thử anonymous, token không scope, token có scope, expired/invalid JWT, SOAP signature fail và business auth fail.
-- [ ] Kiểm thử 401/403 vs SOAP Fault ở client, đảm bảo retry/idempotency đúng.
-- [ ] Kiểm thử GET WSDL/XSD, imports, 404 nếu không publish và 403 nếu thiếu quyền.
-- [ ] Kiểm thử Actuator/health/metrics/management port/unknown URLs.
-- [ ] Kiểm thử admin mutation, CSRF và audit; không có side effects khi bị từ chối.
-- [ ] Các security negative tests chỉ chạy trong môi trường được cấp phép, dùng test secrets/tokens.
-- [ ] Logs/metrics tránh raw JWT, SOAP Header WS-Security, PII; correlation và retention phù hợp.
-- [ ] Sau khi nâng Spring Boot/Security/Spring-WS/JDK, chạy lại toàn bộ tests URL/matcher/contract.
+- [ ] Proxies strip untrusted forwarded identity headers; trust `Host`/proxy metadata solely from authorized sources.
+- [ ] HTTP/2 ↔ HTTP/1.1, external prefix rewrites, and alternate paths cannot bypass authorization.
+- [ ] Body/header/timeout/rate limits protect SOAP XML and MTOM before the parser, not only after WSS4J.
+- [ ] Both matcher unit tests and HTTP integration tests (embedded server/real gateway) exist.
+- [ ] Tests cover anonymous, missing scope, valid scope, expired/invalid JWT, failed SOAP signature, and business auth failures.
+- [ ] Client handles 401/403 vs. SOAP Faults separately with accurate retry/idempotency.
+- [ ] Tests cover GET WSDL/XSD, imports, 404 if unpublished, and 403 when unauthorized.
+- [ ] Tests cover Actuator/health/metrics/management ports/unknown URLs.
+- [ ] Tests cover admin mutations, CSRF, and auditing with zero side effects on denial.
+- [ ] Negative security tests run strictly in authorized environments using test secrets/tokens.
+- [ ] Logs/metrics exclude raw JWTs, WS-Security SOAP Headers, and PII; correlation and retention follow policy.
+- [ ] Re-run full URL/matcher/contract tests after upgrading Spring Boot/Security/Spring-WS/JDK.
 
-## 30. Tài liệu tham khảo chính thức
+## 30. Official References
 
-Các URL trong bài là **ví dụ học tập**, không phải endpoint hệ thống thật. Những API cụ thể như `PathPatternRequestMatcher` được trình bày cho **Spring Security 6.5+**; các nhánh cũ hơn có khác biệt với `MvcRequestMatcher` và các overload `requestMatchers`.
+URLs in this lesson are **learning examples**, not real system endpoints. Specific APIs like `PathPatternRequestMatcher` target **Spring Security 6.5+**; older branches differ with `MvcRequestMatcher` and `requestMatchers` overloads.
 
-1. [Spring Security — Authorize HttpServletRequests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html) — `authorizeHttpRequests`, exact paths/methods, nhiều servlet và request matcher.
-2. [Spring Security — Java Configuration](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html) — `SecurityFilterChain`, `securityMatcher` vs `requestMatchers`, thứ tự chains, unmatched requests.
-3. [Spring Security 6.5 — PathPatternRequestMatcher API](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/web/servlet/util/matcher/PathPatternRequestMatcher.html) — path matching theo context path, builder/basePath.
-4. [Spring Security 6.5 — PathPatternRequestMatcher.Builder](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/web/servlet/util/matcher/PathPatternRequestMatcher.Builder.html) — method-specific matchers và base path.
-5. [Spring Security — CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html) — `ignoringRequestMatchers`, bảo vệ browser/session, lý do không disable CSRF tùy tiện.
+1. [Spring Security — Authorize HttpServletRequests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html) — `authorizeHttpRequests`, exact paths/methods, multiple servlets, and request matchers.
+2. [Spring Security — Java Configuration](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html) — `SecurityFilterChain`, `securityMatcher` vs. `requestMatchers`, chain ordering, and unmatched requests.
+3. [Spring Security 6.5 — PathPatternRequestMatcher API](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/web/servlet/util/matcher/PathPatternRequestMatcher.html) — context-path-aware matching, builder/basePath.
+4. [Spring Security 6.5 — PathPatternRequestMatcher.Builder](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/web/servlet/util/matcher/PathPatternRequestMatcher.Builder.html) — method-specific matchers and base paths.
+5. [Spring Security — CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html) — `ignoringRequestMatchers`, browser/session protection, why not to disable CSRF carelessly.
 6. [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html) — JWT validation, issuer, scope-to-authority mapping.
-7. [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html) — `@EnableMethodSecurity` và `@PreAuthorize`.
-8. [Spring Security — HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html) — `StrictHttpFirewall` và URL normalization.
-9. [Spring Security — Test with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html) — Spring Security FilterChain trong web tests.
-10. [Spring Boot 3.5 — Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html) — HTTP exposure, `EndpointRequest` và custom `SecurityFilterChain`.
-11. [Spring Boot — OAuth2 Resource Server](https://docs.spring.io/spring-boot/reference/web/spring-security.html) — ứng dụng bảo vệ endpoints theo Boot/Spring Security.
-12. [Spring Web Services 4.1.4 — MessageDispatcherServlet](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/MessageDispatcherServlet.html) — SOAP processing, `.wsdl`/`.xsd` resource publishing và URL transformation.
-13. [Spring Web Services 4.1.4 — XsdSchemaHandlerAdapter](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/XsdSchemaHandlerAdapter.html) — XSD publication qua Servlet.
-14. [Spring Web Services 4.1.4 — Reference Documentation](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — contract-first service, WSDL/XSD, `@Endpoint` và SOAP security.
-15. [Spring Web Services 4.1.4 — DefaultWsdl11Definition](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/wsdl/wsdl11/DefaultWsdl11Definition.html) — sinh WSDL từ schema.
-16. [Spring Web Services 4.1.4 — Wss4jSecurityInterceptor](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html) — WS-Security request/response bảo vệ message.
-17. [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl11/) — WSDL operation/binding/service và imported contract.
-18. [W3C — XML Schema](https://www.w3.org/TR/xmlschema11-1/) — XSD types/imports và XML contract structure.
+7. [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html) — `@EnableMethodSecurity` and `@PreAuthorize`.
+8. [Spring Security — HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html) — `StrictHttpFirewall` and URL normalization.
+9. [Spring Security — Test with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html) — Spring Security `FilterChain` in web tests.
+10. [Spring Boot 3.5 — Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html) — HTTP exposure, `EndpointRequest`, and custom `SecurityFilterChain`.
+11. [Spring Boot — OAuth2 Resource Server](https://docs.spring.io/spring-boot/reference/web/spring-security.html) — securing application endpoints with Boot/Spring Security.
+12. [Spring Web Services 4.1.4 — MessageDispatcherServlet](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/MessageDispatcherServlet.html) — SOAP processing, `.wsdl`/`.xsd` resource publishing, and URL transformation.
+13. [Spring Web Services 4.1.4 — XsdSchemaHandlerAdapter](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/XsdSchemaHandlerAdapter.html) — XSD publication via Servlet.
+14. [Spring Web Services 4.1.4 — Reference Documentation](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — contract-first services, WSDL/XSD, `@Endpoint`, and SOAP security.
+15. [Spring Web Services 4.1.4 — DefaultWsdl11Definition](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/wsdl/wsdl11/DefaultWsdl11Definition.html) — generating WSDL from schemas.
+16. [Spring Web Services 4.1.4 — Wss4jSecurityInterceptor](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html) — WS-Security request/response message protection.
+17. [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl11/) — WSDL operations/bindings/services and imported contracts.
+18. [W3C — XML Schema](https://www.w3.org/TR/xmlschema11-1/) — XSD types/imports and XML contract structure.
 19. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — deny by default, least privilege, resource-level authorization.
-20. [OWASP — API Security Top 10](https://owasp.org/API-Security/editions/2023/en/0x00-header/) — broken object-level authorization, broken authentication và misconfiguration.
-21. [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html) — an toàn khi tải WSDL/XSD và xử lý XML.
-22. [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html) — HTTP methods, authentication status và Content-Type.
+20. [OWASP — API Security Top 10](https://owasp.org/API-Security/editions/2023/en/0x00-header/) — broken object-level authorization, broken authentication, and misconfiguration.
+21. [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html) — safety when loading WSDL/XSD and processing XML.
+22. [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html) — HTTP methods, authentication status codes, and `Content-Type`.
 
-**Phạm vi ví dụ:** Bài sử dụng Java 17+, Spring-WS 4.x, Spring Boot 3.x và Spring Security 6.5+ ở các ví dụ matcher mới. Các examples chưa chạy Maven/Gradle/JUnit tại workspace trong STEP 4; các `JwtDecoder`, IdP, keystores, WSDL/XSD files và admin endpoints là cấu hình hoặc stubs phải triển khai theo hệ thống thật. Các URL, scopes và role names chỉ minh họa kiến trúc; không phải mặc định của Spring-WS.
+**Example scope:** Examples use Java 17+, Spring-WS 4.x, Spring Boot 3.x, and Spring Security 6.5+ in newer matcher snippets. Examples were not executed with Maven/Gradle/JUnit in the STEP 4 workspace; `JwtDecoder`, IdPs, keystores, WSDL/XSD files, and admin endpoints are configurations or stubs to implement per real system. URLs, scopes, and role names illustrate architecture and are not Spring-WS defaults.
 
-## Tổng kết
+## Summary
 
-**Bảo vệ SOAP URL, WSDL, XSD và tài nguyên quản trị phải bắt đầu từ mục đích sử dụng của từng HTTP surface.** SOAP `POST` cần identity đáng tin và quyền gọi dịch vụ; WSDL/XSD `GET` có thể public, partner-only hoặc private tùy chính sách phát hành hợp đồng; Actuator và admin API/UI có mức nhạy cảm, phương thức xác thực và CSRF khác nhau. Đừng để một `permitAll("/ws/**")` hoặc một `securityMatcher("/ws/**")` không có catch-all làm hở những đường còn lại.
+**Protecting SOAP URLs, WSDLs, XSDs, and administrative resources must start from the purpose of each HTTP surface.** SOAP `POST` needs trusted identity and service invocation permissions; WSDL/XSD `GET` may be public, partner-only, or private per contract publication policy; Actuator and admin APIs/UIs carry different sensitivity, authentication methods, and CSRF needs. Never let `permitAll("/ws/**")` or a `securityMatcher("/ws/**")` lacking a catch-all leave other paths exposed.
 
-Với Spring-WS và Spring Security, **FilterChainProxy quyết định caller được đi vào servlet**, WSS4J quyết định SOAP security header/chữ ký có hợp lệ hay không, còn application service quyết định caller có quyền trên **operation, tenant và tài nguyên cụ thể**. Hãy kiểm tra đúng servlet path/context path và ingress rewrites, giữ WSDL/XSD imports nhất quán, không tin forwarded identity headers, bảo vệ management ports, kiểm thử qua HTTP thật và mặc định từ chối URL ngoài hợp đồng. Đây là cách triển khai SOAP contract-first **có thể tích hợp được với đối tác nhưng vẫn giữ ranh giới bảo mật rõ ràng, kiểm soát được và bền vững trong vận hành**.
-
-
-
-
-
-
-
-
-
-
+With Spring-WS and Spring Security, **`FilterChainProxy` decides which callers enter the servlet**, WSS4J decides whether SOAP security headers/signatures are valid, and application services decide whether the caller holds rights for **the specific operation, tenant, and resource**. Verify exact servlet paths, context paths, and ingress rewrites; keep WSDL/XSD imports consistent; never trust forwarded identity headers; protect management ports; test over real HTTP; and deny non-contract URLs by default. That is how to ship contract-first SOAP services that **integrate cleanly with partners while preserving clear, controllable, and resilient security boundaries in operations**.

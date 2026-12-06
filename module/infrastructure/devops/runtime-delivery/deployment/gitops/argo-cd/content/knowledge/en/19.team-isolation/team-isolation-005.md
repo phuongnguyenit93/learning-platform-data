@@ -1,48 +1,48 @@
-# Đánh giá Applications in any namespace và sourceNamespaces được cho phép
+# Evaluating Applications in Any Namespace and Allowed sourceNamespaces
 
-Một đội muốn tự quản lý Application bằng manifest không nhất thiết cần quyền ghi trực tiếp vào namespace control plane của Argo CD. Tính năng **Applications in any namespace** cho phép đặt Application CR ở những namespace bổ sung do quản trị viên cho phép.
+A team wanting to self-manage Applications via manifests does not necessarily need direct write permissions into Argo CD's control plane namespace. The **Applications in any namespace** feature allows placing Application CRs in additional namespaces permitted by the administrator.
 
-Tính năng này cần được đánh giá như một đường tự phục vụ khai báo triển khai. Chỉ bật quan sát namespace toàn hệ thống chưa đủ; AppProject còn phải cho phép Application từ namespace đó sử dụng chính sách của mình qua `sourceNamespaces`.
+This feature should be evaluated as a declarative deployment self-service path. Enabling system-wide namespace watching alone is not enough; AppProject must also permit Applications from that namespace to use its policies via `sourceNamespaces`.
 
-Bài thuộc chương **Phân tách nhóm** của module **DEVOPS_ARGO_CD**, tập trung vào các lớp cho phép, quyền Kubernetes/Argo CD, định danh Application và cách kiểm chứng ranh giới giữa namespace của các đội.
+This lesson belongs to the **Team Isolation** chapter of the **DEVOPS_ARGO_CD** module, focusing on permission layers, Kubernetes/Argo CD RBAC, Application identity, and verifying boundaries between team namespaces.
 
-## 1. Bài toán mà tính năng giải quyết
+## 1. The problem this feature solves
 
-Trong mô hình tập trung, Application CR thường nằm ở `argocd` và được một nguồn quản trị tạo ra. Các đội có thể yêu cầu tạo app qua quy trình trung tâm hoặc API Argo CD.
+In a centralized model, Application CRs typically reside in `argocd` and are created by a governance source. Teams may request app creation via a central workflow or the Argo CD API.
 
-Khi cần tự phục vụ khai báo, có thể dành namespace riêng để đội tạo Application của mình:
+When declarative self-service is needed, dedicated namespaces can be provisioned for teams to create their Applications:
 
 ```text
-Namespace control plane: argocd
-Namespace chứa Application của Red: team-red-apps
-Namespace chứa Application của Blue: team-blue-apps
-Namespace workload Red: team-red-workloads
-Namespace workload Blue: team-blue-workloads
+Control plane namespace: argocd
+Namespace holding Red's Applications: team-red-apps
+Namespace holding Blue's Applications: team-blue-apps
+Red workload namespace: team-red-workloads
+Blue workload namespace: team-blue-workloads
 ```
 
-Đội Red được giao quyền khai báo Application ở nơi riêng, thay vì được quyền thay những object quản trị trong `argocd`.
+Team Red is granted permission to declare Applications in its own location, rather than permission to modify governance objects inside `argocd`.
 
-### Đây vẫn là một control plane quản lý ứng dụng
+### This is still a single application-management control plane
 
-Đặt Application ở namespace của đội không tạo một Argo CD instance độc lập và không tự cô lập process, credential hoặc workload runtime.
+Placing Applications in a team's namespace does not create an independent Argo CD instance and does not isolate processes, credentials, or workload runtimes.
 
-Nó thay nơi chứa Application CR và cách quản trị viên cho phép các Application đó sử dụng project. Các giới hạn source/destination/resource và những lớp Kubernetes khác vẫn cần được thiết kế.
+It changes where Application CRs live and how administrators allow those Applications to use projects. Source/destination/resource restrictions and other Kubernetes layers still need to be designed.
 
-### Khi nào chưa cần bật?
+### When is enabling it unnecessary?
 
-Nếu mọi Application đã được quản lý hiệu quả qua một nguồn governance tập trung và đội không cần ghi CR trực tiếp, mô hình hiện tại có thể đáp ứng yêu cầu. Bật thêm namespace chỉ vì tính năng tồn tại có thể tạo thêm đường quyền và đối tượng phải kiểm kê.
+If all Applications are already managed effectively through a centralized governance source and teams do not need to write CRs directly, the existing model may already meet requirements. Enabling extra namespaces just because the feature exists adds permission paths and objects to inventory.
 
-Nêu nhu cầu tự phục vụ, owner của namespace và những project đội được dùng trước khi thay cấu hình.
+State the self-service need, namespace owner, and which projects teams may use before changing configuration.
 
-## 2. Ba field dễ nhầm nhưng kiểm soát ba thứ khác nhau
+## 2. Three easily confused fields that control three different things
 
-| Field | Đối tượng được kiểm soát | Ví dụ |
+| Field | What it controls | Example |
 |---|---|---|
-| sourceRepos | Repository nguồn ứng dụng | https://git.example.com/red/config.git |
-| sourceNamespaces | Namespace chứa Application CR được phép dùng project | team-red-apps |
-| destinations | Cluster/namespace workload được phép triển khai | Cluster staging/team-red-workloads |
+| sourceRepos | Application source repositories | https://git.example.com/red/config.git |
+| sourceNamespaces | Namespaces holding Application CRs allowed to use the project | team-red-apps |
+| destinations | Target workload clusters/namespaces allowed for deployment | Staging cluster/team-red-workloads |
 
-Một AppProject minh họa:
+An illustrative AppProject:
 
 ```yaml
 spec:
@@ -55,84 +55,84 @@ spec:
       namespace: team-red-workloads
 ```
 
-Đọc thành câu: Application đặt ở `team-red-apps` có thể dùng project này; khi dùng nó, nguồn và nơi triển khai vẫn phải nằm trong chính sách tương ứng.
+Read as a sentence: Applications placed in `team-red-apps` may use this project; when using it, sources and deployment targets must still stay within their respective policies.
 
-### sourceNamespaces không cấp quyền tạo Application
+### sourceNamespaces does not grant permission to create Applications
 
-Thêm namespace vào field này không tạo RoleBinding Kubernetes cho người dùng và không tự cấp quyền create qua API Argo CD.
+Adding a namespace to this field does not create a Kubernetes RoleBinding for users and does not grant create permissions via the Argo CD API.
 
-Nó cũng không bật namespace đó ở cấp hệ thống. Đây là một điều kiện cho việc sử dụng project, không thay mọi điều kiện còn lại.
+Nor does it enable that namespace at the system level. It is a condition for project usage, not a replacement for the remaining conditions.
 
-### AppProject vẫn ở namespace quản trị
+### AppProjects still reside in the governance namespace
 
-Trong mô hình bài, AppProject nằm ở namespace cài Argo CD. Đội tạo Application trong namespace của mình rồi tham chiếu tên project đã được quản trị cung cấp.
+In this lesson's model, AppProjects reside in the Argo CD installation namespace. Teams create Applications in their own namespaces and reference the project name provided by governance.
 
-Không tạo một AppProject trùng tên trong namespace đội rồi suy rằng Application sẽ tự dùng bản đó.
+Do not create a same-named AppProject in a team namespace and assume Applications will automatically use that copy.
 
-## 3. Hai điều kiện cho Application ngoài control plane
+## 3. Two conditions for Applications outside the control plane
 
-Với một Application ở namespace bổ sung, cần đồng thời:
+For an Application in an additional namespace, both are required simultaneously:
 
-1. Namespace được bật cho những thành phần Argo CD tương ứng ở cấp hệ thống.
-2. AppProject được tham chiếu cho phép namespace đó qua `spec.sourceNamespaces`.
+1. The namespace is enabled for the corresponding Argo CD components at the system level.
+2. The referenced AppProject allows that namespace via `spec.sourceNamespaces`.
 
-Các điều kiện và cách cấu hình được mô tả trong [Applications in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/).
+The conditions and configuration steps are described in [Applications in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/).
 
-Ví dụ bảng đánh giá cho project Red:
+Example evaluation table for project Red:
 
-| Nơi đặt Application | Được bật toàn hệ thống? | sourceNamespaces của project Red | Kết luận ở lớp này |
+| Application placement | Enabled system-wide? | Project Red sourceNamespaces | Conclusion at this layer |
 |---|---|---|---|
-| team-red-apps | Có | Có | Đủ hai điều kiện ban đầu |
-| team-blue-apps | Có | Không | Không được dùng project Red |
-| team-extra-apps | Không | Có | Field của project chưa đủ để bật xử lý |
-| argocd | Theo cơ chế control plane | Có ngoại lệ tương thích | Phải đánh giá như phạm vi quản trị riêng |
+| team-red-apps | Yes | Yes | Meets both initial conditions |
+| team-blue-apps | Yes | No | Cannot use project Red |
+| team-extra-apps | No | Yes | Project field alone is not enough to enable processing |
+| argocd | Per control plane mechanism | Compatibility exception exists | Must be evaluated as a separate governance scope |
 
-“Đủ hai điều kiện” không có nghĩa sync chắc chắn thành công. Vẫn cần source/destination/resource policy, quyền người dùng và quyền Kubernetes phù hợp.
+“Meets both conditions” does not guarantee sync will succeed. Source/destination/resource policies, user permissions, and appropriate Kubernetes permissions are still required.
 
-### Không dùng một kết quả im lặng làm bằng chứng đầy đủ
+### Do not treat a silent result as complete proof
 
-Một Application ngoài phạm vi quan sát có thể không được reconcile như một app hợp lệ. Một Application trong phạm vi nhưng không được project chấp nhận có thể có lỗi/condition khác.
+An Application outside the watched scope may simply not be reconciled like a valid app. An Application in scope but rejected by the project may show different errors/conditions.
 
-Đọc cấu hình, quyền và log/condition thực tế để phân biệt hai tình huống, thay vì coi mọi app chưa triển khai đều là cùng một lỗi sourceNamespaces.
+Inspect actual configuration, permissions, and logs/conditions to distinguish the two situations, rather than assuming every undeployed app is the same `sourceNamespaces` error.
 
-## 4. Kiểm tra điều kiện cài đặt trước khi mở namespace
+## 4. Check installation prerequisites before opening namespaces
 
-Hướng dẫn tính năng yêu cầu bản cài Argo CD có phạm vi cluster phù hợp; bản cài namespace-scoped không được xem là nền tảng hỗ trợ tương đương cho mô hình này.
+The feature guide requires a cluster-scoped Argo CD installation; a namespace-scoped installation is not treated as an equivalent supported foundation for this model.
 
-Kiểm kê:
+Inventory:
 
 ```text
-Phiên bản Argo CD và CRD:
-Kiểu cài: cluster-scoped hay namespace-scoped:
-Nguồn Helm/manifests/operator:
-Namespace control plane:
-Controller/server workload và ServiceAccount:
-Tracking method hiện tại:
-Namespace bổ sung dự kiến:
-Nhóm/automation sẽ được quyền ghi Application:
-Project được phép dùng tại mỗi namespace:
+Argo CD and CRD versions:
+Installation mode: cluster-scoped or namespace-scoped:
+Helm/manifests/operator source:
+Control plane namespace:
+Controller/server workloads and ServiceAccounts:
+Current tracking method:
+Planned additional namespaces:
+Teams/automation to be granted Application write access:
+Projects allowed for each namespace:
 ```
 
-Không chỉ nhìn thấy CRD `Application` là kết luận mọi bản cài đã sẵn sàng quản lý app ngoài control plane.
+Do not conclude every installation is ready to manage out-of-control-plane apps simply because the `Application` CRD exists.
 
-### Chọn tracking bằng annotation có chủ đích
+### Choose annotation-based tracking intentionally
 
-Danh tính ứng dụng có thêm ngữ cảnh namespace, nên cần đánh giá resource tracking. Annotation hoặc annotation+label giúp tránh phụ thuộc vào giới hạn độ dài của giá trị label cho danh tính ghép.
+Application identity gains namespace context, so resource tracking must be evaluated. Annotation or annotation+label avoids relying on label value length limits for composite identities.
 
-Với lab mới, có thể cấu hình rõ:
+For a new lab, you can configure explicitly:
 
 ```yaml
 data:
   application.resourceTrackingMethod: annotation
 ```
 
-Đây không phải chỉ dẫn đổi tracking mode hàng loạt cho hệ thống đang chạy. Nếu môi trường đã có resource theo mode khác, lập kế hoạch chuyển riêng và kiểm chứng metadata/lifecycle.
+This is not an instruction to bulk-switch tracking modes on a running system. If an environment already has resources under another mode, plan a separate migration and verify metadata/lifecycle.
 
-Cơ chế tracking được mô tả tại [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Tracking mechanisms are described in [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-## 5. Bật namespace ở controller và server
+## 5. Enabling namespaces on controller and server
 
-Ví dụ phần cấu hình trong `argocd-cmd-params-cm`:
+Example configuration snippet in `argocd-cmd-params-cm`:
 
 ```yaml
 apiVersion: v1
@@ -146,25 +146,25 @@ data:
   application.namespaces: team-red-apps,team-blue-apps
 ```
 
-Giữ các key khác của bản cài và sửa đúng nguồn quản lý ConfigMap. Tham số này phục vụ danh sách namespace bổ sung cho Application; namespace cài Argo CD vẫn có cách xử lý riêng. [argocd-cmd-params-cm.yaml example](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cmd-params-cm-yaml/).
+Preserve other keys of your installation and edit the proper management source of the ConfigMap. This parameter provides the list of additional namespaces for Applications; the Argo CD installation namespace has its own handling. [argocd-cmd-params-cm.yaml example](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cmd-params-cm-yaml/).
 
-Controller và server cần nhận cấu hình nhất quán. Nếu chỉ một thành phần nhận danh sách mới, có thể gặp tình trạng API/UI và controller nhìn phạm vi khác nhau.
+Controller and server must receive consistent configuration. If only one component receives the new list, API/UI and controller can see different scopes.
 
-### Nạp lại tham số theo cách cài thực tế
+### Reload parameters according to actual installation method
 
-Hướng dẫn tính năng có bước khởi động lại những workload tương ứng khi đổi startup parameters qua ConfigMap. Với tên mặc định, thường là server Deployment và application-controller StatefulSet; Helm/operator có thể dùng tên hoặc hình thức khác.
+The feature guide includes restarting corresponding workloads when changing startup parameters via ConfigMap. With default names, these are typically the server Deployment and application-controller StatefulSet; Helm/operator setups may use different names or forms.
 
-Xác minh loại/tên workload và quy trình rollout của nguồn cài đặt. Không coi việc ConfigMap đã có giá trị mới là bằng chứng process đang dùng tham số mới.
+Verify workload types/names and rollout procedures of your installation source. Do not treat the ConfigMap holding the new value as proof that processes are using the new parameter.
 
-### Pattern toàn hệ thống cần được review cả tương lai
+### System-wide patterns must be reviewed for the future too
 
-Cơ chế hỗ trợ pattern theo phiên bản. Trong lab nên bắt đầu bằng namespace cụ thể.
+The mechanism supports patterns depending on version. In labs, start with explicit namespaces.
 
-Nếu dùng `team-*` hoặc `*`, đánh giá cả namespace có thể được tạo về sau và ai kiểm soát việc cấp namespace. Pattern rộng có thể đưa thêm Application vào phạm vi quản lý mà owner chưa kiểm kê.
+If using `team-*` or `*`, evaluate namespaces that may be created later and who controls namespace provisioning. Broad patterns can bring additional Applications into management scope before owners inventory them.
 
-## 6. Cho phép sử dụng AppProject qua sourceNamespaces
+## 6. Permitting AppProject usage via sourceNamespaces
 
-Ví dụ project Red:
+Example Red project:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -186,36 +186,36 @@ spec:
       kind: ConfigMap
 ```
 
-Project Blue có danh sách source namespace và destination riêng. Một Application ở namespace Blue không được dùng project Red chỉ vì cả hai namespace đều đã bật toàn hệ thống.
+Project Blue has its own source namespaces and destinations. An Application in the Blue namespace cannot use project Red just because both namespaces are enabled system-wide.
 
-### Đừng cấp project quản trị rộng cho namespace tenant
+### Do not grant broad governance projects to tenant namespaces
 
-Nếu namespace do đội kiểm soát được thêm vào sourceNamespaces của một project có quyền rộng, đội đó có thể khai báo Application dùng chính phạm vi rộng ấy.
+If a team-controlled namespace is added to `sourceNamespaces` of a project with broad permissions, that team can declare Applications using that exact broad scope.
 
-Hãy review project trước khi mở quyền ghi Application cho tenant: source, destination, loại resource và các quyền liên quan phải phù hợp với trách nhiệm của đội.
+Review projects before opening Application write permissions to tenants: sources, destinations, resource kinds, and related permissions must match the team's responsibility.
 
-### Ngoại lệ tương thích ở namespace control plane
+### Compatibility exception in the control plane namespace
 
-Application trong namespace cài Argo CD có thể tham chiếu project theo cơ chế tương thích, ngay cả khi namespace đó không nằm trong sourceNamespaces.
+Applications in the Argo CD installation namespace can reference projects under a compatibility mechanism, even when that namespace is not listed in `sourceNamespaces`.
 
-Mã kiểm tra hiện hành xử lý namespace control plane riêng trước khi matching sourceNamespaces. [AppProject namespace permission implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/pkg/apis/application/v1alpha1/app_project_types.go).
+Current checking code handles the control plane namespace separately before matching `sourceNamespaces`. [AppProject namespace permission implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/pkg/apis/application/v1alpha1/app_project_types.go).
 
-Vì vậy `sourceNamespaces` không thay chính sách hạn chế quyền ghi vào `argocd`. Đội tenant không nên được cấp quyền sửa Application trực tiếp trong control plane chỉ để tiện tự phục vụ.
+Therefore, `sourceNamespaces` does not replace policies restricting write access into `argocd`. Tenant teams should not be granted permission to edit Applications directly in the control plane just for self-service convenience.
 
-## 7. Tách Kubernetes RBAC của người dùng và của Argo CD
+## 7. Separating user and Argo CD Kubernetes RBAC
 
-Có hai đường thao tác cần phân biệt:
+Two operation paths must be distinguished:
 
-| Đường | Danh tính được kiểm tra ở đầu vào |
+| Path | Identity checked at entry |
 |---|---|
-| Người dùng tạo Application bằng kubectl | Kubernetes identity của người dùng/automation |
-| Người dùng thao tác qua UI/CLI/API Argo CD | Danh tính Argo CD cùng RBAC, rồi quyền API Kubernetes của server |
+| User creates Application with kubectl | User/automation Kubernetes identity |
+| User operates via Argo CD UI/CLI/API | Argo CD identity and RBAC, then server's Kubernetes API permissions |
 
-Controller cũng cần quyền đọc/đối soát Application và quyền thực thi workload theo mô hình bản cài.
+The controller also needs permissions to read/reconcile Applications and execute workloads per the installation model.
 
-### Quyền của tenant chỉ ở namespace Application được giao
+### Tenant permissions only in the assigned Application namespace
 
-Ví dụ một Role Kubernetes cho lab:
+Example Kubernetes Role for a lab:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -237,25 +237,25 @@ rules:
       - patch
 ```
 
-RoleBinding tới danh tính Kubernetes đã được xác minh sẽ được quản trị viên cung cấp theo cơ chế tổ chức. Một group trong IdP của Argo CD không tự trở thành group Kubernetes có cùng quyền chỉ vì tên giống nhau.
+RoleBindings to verified Kubernetes identities are provisioned by administrators per organizational mechanisms. An Argo CD IdP group does not automatically become a Kubernetes group with the same permissions just because the names match.
 
-RBAC Kubernetes có phạm vi và binding riêng. [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Kubernetes RBAC has its own scopes and bindings. [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-### Quyền server để quản lý app qua API/UI
+### Server permissions to manage apps via API/UI
 
-Khi server cần đọc/ghi Application ở namespace bổ sung, ServiceAccount của nó cần quyền Kubernetes tương ứng. Không giả định default manifest đã cấp đủ cho mọi cách cài hoặc mọi phiên bản.
+When the server needs to read/write Applications in additional namespaces, its ServiceAccount needs corresponding Kubernetes permissions. Do not assume default manifests grant enough for every installation method or version.
 
-Dùng các ví dụ chính thức của đúng phiên bản để thiết kế quyền cần thiết; giữ rõ phạm vi namespace/resource. Quyền của người dùng Red không thay quyền của server, và ngược lại.
+Use official examples for your exact version to design required permissions; keep namespace/resource scopes explicit. Red user permissions do not replace server permissions, and vice versa.
 
-### Ghi Application CR là một đường khai báo triển khai
+### Writing an Application CR is a declarative deployment path
 
-Người có quyền sửa Application có thể thay sync policy hoặc các field khai báo trong phạm vi mà project cho phép. Đừng dựa riêng vào việc người đó thiếu quyền bấm Sync qua API Argo CD để kết luận họ không thể gây triển khai qua đường khai báo được giao.
+Anyone allowed to edit an Application can alter sync policy or declarative fields within what the project permits. Do not rely solely on a user lacking permission to click Sync via the Argo CD API to conclude they cannot trigger deployments through their assigned declarative path.
 
-SourceNamespaces giúp chọn project được dùng, còn project phải tiếp tục giới hạn những lựa chọn triển khai. Hai lớp này cần được thiết kế cùng quyền ghi CR.
+`sourceNamespaces` governs which project can be used, while the project must continue restricting deployment choices. Both layers must be designed alongside CR write permissions.
 
-## 8. Cập nhật định danh trong CLI, UI, REST và RBAC
+## 8. Updating identifiers in CLI, UI, REST, and RBAC
 
-Hai namespace có thể chứa Application cùng tên `catalog`. Khi thao tác, dùng namespace để xác định đúng app:
+Two namespaces can hold Applications both named `catalog`. When operating, use the namespace to identify the exact app:
 
 ```bash
 argocd app get team-red-apps/catalog
@@ -263,17 +263,17 @@ argocd app sync team-red-apps/catalog
 argocd app get team-blue-apps/catalog
 ```
 
-Trong REST API, tham số namespace của Application được truyền theo cơ chế API, ví dụ:
+In the REST API, the Application namespace parameter is passed via API mechanisms, for example:
 
 ```text
 GET /api/v1/applications/catalog?appNamespace=team-red-apps
 ```
 
-Không tự coi dấu `/` trong cách gọi CLI là cấu trúc URL giống hệt cho mọi API endpoint.
+Do not assume the `/` in CLI invocation is an identical URL structure across all API endpoints.
 
-### Object identity của RBAC có thêm namespace Application
+### RBAC object identity includes the Application namespace
 
-Ví dụ role đọc/sync đúng phạm vi Red:
+Example read/sync role scoped to Red:
 
 ```csv
 p, role:red-delivery, applications, get, team-red/team-red-apps/*, allow
@@ -281,65 +281,65 @@ p, role:red-delivery, applications, sync, team-red/team-red-apps/*, allow
 g, org:red-delivery, role:red-delivery
 ```
 
-Namespace ở giữa là nơi chứa Application CR. Nó khác `team-red-workloads` là nơi resource ứng dụng chạy.
+The middle namespace is where the Application CR resides. It differs from `team-red-workloads`, where application resources run.
 
-Định dạng object cho Application ngoài namespace control plane được mô tả trong [RBAC — Application in Any Namespaces](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#application-in-any-namespaces).
+The object format for Applications outside the control plane namespace is described in [RBAC — Application in Any Namespaces](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#application-in-any-namespaces).
 
-### Wildcard cũ có thể rộng hơn ý định
+### Old wildcards may be broader than intended
 
-Trong glob mode, `/` không tự là separator. Pattern `team-red/*` không nên được coi là cách chắc chắn chỉ khớp Application ở một namespace cụ thể.
+In glob mode, `/` is not treated as a path separator by default. A pattern like `team-red/*` should not be assumed to reliably match Applications in only one specific namespace.
 
-Nếu yêu cầu giới hạn theo namespace Application, biểu đạt rõ namespace trong object và kiểm chứng những namespace khác phải bị từ chối.
+If restricting by Application namespace is required, specify the namespace explicitly in the object and verify other namespaces are denied.
 
-Ứng dụng ở control plane vẫn có định dạng tương thích được tài liệu mô tả; không chèn `argocd` vào mọi object policy rồi kỳ vọng cách matching cũ được giữ nguyên.
+Applications in the control plane keep compatibility formatting as documented; do not insert `argocd` into every policy object and expect legacy matching to stay unchanged.
 
-## 9. Đánh giá ApplicationSet, notifications và automation liên quan
+## 9. Evaluating ApplicationSet, notifications, and related automation
 
-Bật Application ở namespace khác không tự bật mọi tính năng đi cùng nó.
+Enabling Applications in other namespaces does not automatically enable every companion feature.
 
-### ApplicationSet có cấu hình riêng
+### ApplicationSet has separate configuration
 
-ApplicationSet in any namespace là một tính năng riêng với điều kiện cài đặt và chính sách của controller tương ứng. Theo mô hình được tài liệu mô tả, Application được sinh cùng namespace với ApplicationSet; cần phối hợp phạm vi của hai tính năng.
+ApplicationSet in any namespace is a separate feature with its own controller installation conditions and policies. Per the documented model, generated Applications are created in the same namespace as the ApplicationSet; scopes of both features must be coordinated.
 
-Đừng giả định ApplicationSet trong control plane có thể chỉ đổi template để sinh Application tới bất kỳ namespace tenant nào. Kiểm tra khả năng/giới hạn đúng phiên bản và nguồn đang sinh Application. [ApplicationSet in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Appset-Any-Namespace/).
+Do not assume an ApplicationSet in the control plane can simply change its template to generate Applications into any tenant namespace. Check capabilities/limitations for your exact version and the source generating Applications. [ApplicationSet in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Appset-Any-Namespace/).
 
-### Notifications và quyền đọc cấu hình
+### Notifications and configuration read permissions
 
-Nếu dùng notifications theo namespace, review riêng controller RBAC, nguồn cấu hình và secret ở namespace đó. Không tự cấp quyền đọc mọi Secret chỉ vì một Application mới được đặt ngoài control plane.
+If using per-namespace notifications, separately review controller RBAC, config sources, and secrets in that namespace. Do not grant permission to read all Secrets simply because a new Application sits outside the control plane.
 
-### Script và inventory phải giữ namespace
+### Scripts and inventory must preserve namespace
 
-Những script chỉ liệt kê Application ở `argocd` có thể bỏ sót các đội. Những script dùng tên app không kèm namespace có thể đọc nhầm hoặc không tìm thấy app mong muốn.
+Scripts that only list Applications in `argocd` can miss teams. Scripts using app names without namespaces can read the wrong app or fail to find the intended one.
 
-Cập nhật dashboard, alert, log correlation và báo cáo ownership để giữ Application namespace cùng tên/project. Ghi rõ phạm vi inventory thực sự được phép quan sát.
+Update dashboards, alerts, log correlation, and ownership reports to preserve Application namespace alongside name/project. State clearly which inventory scope is actually observable.
 
-## 10. Lab: hai namespace Application và hai project riêng
+## 10. Lab: two Application namespaces and two separate projects
 
-Lab dùng một instance cluster-scoped dành cho thực hành. Chuẩn bị trước:
+The lab uses a dedicated cluster-scoped practice instance. Pre-provision:
 
 ```text
 Control plane: argocd
 Application namespaces: team-red-apps-lab, team-blue-apps-lab
 Workload namespaces: team-red-workloads-lab, team-blue-workloads-lab
-Namespace ngoài danh sách nếu cần thử: team-extra-apps-lab
+Unlisted namespace if needed for testing: team-extra-apps-lab
 ```
 
-Các namespace được quản trị cấp. Tenant không được ghi trực tiếp vào `argocd`. Repository lab có thể được đọc; quyền server/controller và nguồn quản trị đã được kiểm tra theo phiên bản.
+Namespaces are provisioned by governance. Tenants cannot write directly into `argocd`. The lab repository is readable; server/controller permissions and governance sources have been verified for the version.
 
-### 10.1. Bật đúng hai namespace lab
+### 10.1. Enable exactly the two lab namespaces
 
-Trong nguồn `argocd-cmd-params-cm`:
+In the `argocd-cmd-params-cm` source:
 
 ```yaml
 data:
   application.namespaces: team-red-apps-lab,team-blue-apps-lab
 ```
 
-Với lab mới, cấu hình tracking annotation có chủ đích trong nguồn `argocd-cm`. Áp dụng/nạp lại theo cách cài; xác nhận controller và server dùng cùng danh sách.
+For a new lab, intentionally configure annotation tracking in the `argocd-cm` source. Apply/reload per installation method; confirm controller and server use the same list.
 
-Trước khi cấp quyền tenant, đọc những project quản trị rộng và bảo đảm chúng không cho phép namespace lab sử dụng ngoài ý định.
+Before granting tenant permissions, inspect broad governance projects and ensure they do not unintentionally allow lab namespaces.
 
-### 10.2. Project Red và Blue
+### 10.2. Red and Blue projects
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -379,11 +379,11 @@ spec:
       kind: ConfigMap
 ```
 
-Thay URL bằng nguồn thật. Lab dùng chung repository để tập trung kiểm tra namespace/project; kết quả của nó chưa chứng minh quyền ghi Git của hai đội đã được phân tách.
+Replace URLs with real sources. The lab shares one repository to focus on testing namespaces/projects; its results do not prove Git write permissions of the two teams are separated.
 
-### 10.3. Nguồn workload có danh tính khác nhau theo namespace
+### 10.3. Workload sources with different identities per namespace
 
-Path `labs/any-namespace/red` chứa:
+Path `labs/any-namespace/red` contains:
 
 ```yaml
 apiVersion: v1
@@ -395,11 +395,11 @@ data:
   owner: red
 ```
 
-Path `labs/any-namespace/blue` chứa ConfigMap cùng tên nhưng namespace `team-blue-workloads-lab`, `data.owner: blue`.
+Path `labs/any-namespace/blue` contains a ConfigMap with the same name but namespace `team-blue-workloads-lab`, `data.owner: blue`.
 
-Hai object ở hai namespace workload khác nhau. Không render cùng một danh tính object từ cả hai nguồn.
+The two objects are in different workload namespaces. Do not render the exact same object identity from both sources.
 
-### 10.4. Hai Application cùng tên demo
+### 10.4. Two Applications with the same name `demo`
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -433,15 +433,15 @@ spec:
     namespace: team-blue-workloads-lab
 ```
 
-Không bật automated sync trong lab. Commit/push nguồn workload rồi tạo Application theo quyền đã cấp tại từng namespace.
+Keep automated sync disabled in the lab. Commit/push workload sources, then create Applications using the granted permissions in each namespace.
 
-Nếu dùng kubectl, ghi rõ context Kubernetes và `metadata.namespace`; không dựa vào namespace mặc định của shell.
+If using kubectl, explicitly specify the Kubernetes context and `metadata.namespace`; do not rely on the shell's default namespace.
 
-## 11. Lab: kiểm chứng từng lớp cho phép và từ chối
+## 11. Lab: verify each allow and deny layer
 
-### 11.1. Quyền Kubernetes của tenant
+### 11.1. Tenant Kubernetes permissions
 
-Với context Kubernetes của người Red:
+With the Red user's Kubernetes context:
 
 ```bash
 kubectl auth can-i create applications.argoproj.io -n team-red-apps-lab
@@ -449,13 +449,13 @@ kubectl auth can-i create applications.argoproj.io -n team-blue-apps-lab
 kubectl auth can-i create applications.argoproj.io -n argocd
 ```
 
-Thiết kế lab mong muốn chỉ namespace Red được cho phép. Đây là kiểm tra quyền Kubernetes của danh tính đang dùng, không phải phép kiểm tra group SSO của API Argo CD.
+Lab design expects only the Red namespace to be allowed. This checks the Kubernetes permissions of the active identity, not Argo CD API SSO group checks.
 
-Nếu kết quả rộng hơn, điều tra RoleBinding/ClusterRoleBinding trước khi tiếp tục. Không dùng context admin để đại diện cho tenant.
+If results are broader, investigate RoleBindings/ClusterRoleBindings before proceeding. Do not use an admin context to represent a tenant.
 
-### 11.2. Đọc và sync bằng định danh đầy đủ
+### 11.2. Read and sync using full identifiers
 
-Sau khi cấu hình Argo CD RBAC đúng phạm vi và xác minh danh tính:
+After configuring scoped Argo CD RBAC and verifying identity:
 
 ```bash
 argocd app get team-red-apps-lab/demo --refresh
@@ -463,33 +463,33 @@ argocd app sync team-red-apps-lab/demo
 argocd app get team-blue-apps-lab/demo --refresh
 ```
 
-Lệnh Blue được thực hiện bởi danh tính có quyền Blue hoặc quản trị lab khi kiểm chứng baseline, không phải ép người Red truy cập ngoài quyền.
+The Blue command is run by an identity with Blue permissions or a lab admin during baseline verification, rather than forcing Red to access outside permissions.
 
-Đối chiếu Application CR ở namespace tương ứng và ConfigMap ở namespace workload. Ghi UID của mỗi object cùng metadata tracking thực tế.
+Inspect Application CRs in their respective namespaces and ConfigMaps in workload namespaces. Record each object's UID along with actual tracking metadata.
 
-### 11.3. Namespace được bật nhưng project không cho phép
+### 11.3. Namespace enabled, but project disallows it
 
-Để tách kiểm tra sourceNamespaces khỏi lỗi quyền tạo CR, quản trị lab chuẩn bị một Application thử mới ở `team-blue-apps-lab` nhưng tham chiếu `team-red-lab`.
+To separate `sourceNamespaces` checks from CR creation permission errors, lab governance prepares a new test Application in `team-blue-apps-lab` referencing `team-red-lab`.
 
-Giữ tên riêng như `cross-project-check`, không sửa Application baseline. Không bật auto-sync và không đổi policy Red để thêm Blue.
+Give it a separate name like `cross-project-check` without modifying baseline Applications. Keep auto-sync off and do not edit Red's policy to add Blue.
 
-Đọc object/condition và message thực tế. Kỳ vọng là Application không được dùng project Red từ namespace Blue theo lớp kiểm tra này.
+Read actual object/conditions and messages. Expect the Application to be blocked from using project Red from the Blue namespace at this check layer.
 
-Đây là kiểm tra ranh giới project bằng một object lab do quản trị chuẩn bị; không phải chỉ dẫn cấp tenant quyền tạo app chéo namespace.
+This is a project boundary test using a governance-prepared lab object; it is not an instruction to grant tenants cross-namespace app creation rights.
 
-### 11.4. Project cho phép nhưng namespace chưa bật toàn hệ thống
+### 11.4. Project allows it, but namespace is not enabled system-wide
 
-Nếu cần kiểm chứng điều kiện global, dùng namespace `team-extra-apps-lab` trong lab riêng và một project thử có scope hẹp cho phép source namespace này, trong khi danh sách global vẫn chỉ có Red/Blue.
+If verifying the global condition, use namespace `team-extra-apps-lab` in an isolated lab and a narrow test project permitting this source namespace, while the global list still contains only Red/Blue.
 
-Tạo Application thử không auto-sync bằng quyền quản trị lab. Đối chiếu rằng chỉ thêm sourceNamespaces chưa khiến controller/server xử lý namespace ngoài danh sách global như một app hợp lệ.
+Create a non-auto-sync test Application using lab admin permissions. Confirm that adding `sourceNamespaces` alone does not cause controller/server to process an unlisted namespace as a valid app.
 
-Không đòi hỏi nó phải có cùng condition như trường hợp bị project từ chối, vì đối tượng có thể nằm ngoài phạm vi quan sát. Lưu cấu hình, quyền và log/response phù hợp để giải thích kết quả.
+Do not expect it to carry the exact same condition as a project rejection, because the object may sit outside the watched scope. Save relevant config, permissions, and logs/responses to explain the result.
 
-Sau thử, thu hồi đúng object/project thử và phục hồi nguồn policy lab. Không thêm namespace vào global chỉ để làm phép thử từ chối thành công.
+After testing, retire only the test object/project and restore lab policy sources. Do not add the namespace to the global list just to make a denial test succeed.
 
-### 11.5. Argo CD RBAC giữ namespace Application trong object
+### 11.5. Argo CD RBAC preserves Application namespace in the object
 
-Dưới danh tính Red được cấp policy mẫu cho `team-red-lab/team-red-apps-lab/*`:
+Under a Red identity granted the sample policy for `team-red-lab/team-red-apps-lab/*`:
 
 ```bash
 argocd account can-i get applications team-red-lab/team-red-apps-lab/demo
@@ -497,67 +497,67 @@ argocd account can-i sync applications team-red-lab/team-red-apps-lab/demo
 argocd account can-i sync applications team-blue-lab/team-blue-apps-lab/demo
 ```
 
-Kỳ vọng Red chỉ có quyền theo phạm vi đã cấp. Phép hỏi quyền không thực hiện sync chéo thật.
+Expect Red to hold permissions only within its granted scope. Permission queries do not execute real cross-syncs.
 
-Ghi kết quả riêng cho Kubernetes RBAC, sourceNamespaces và Argo CD RBAC. Một lớp từ chối không tự chứng minh các lớp còn lại đã được cấu hình đúng.
+Record results separately for Kubernetes RBAC, `sourceNamespaces`, and Argo CD RBAC. A denial at one layer does not prove the remaining layers are configured properly.
 
-## 12. Di chuyển Application đang chạy cần kế hoạch riêng
+## 12. Migrating running Applications requires a separate plan
 
-Đổi `metadata.namespace` không phải chỉnh sửa namespace của cùng một object Kubernetes. Tạo bản Application ở namespace mới là tạo object với danh tính/UID khác.
+Changing `metadata.namespace` does not edit the namespace of the same Kubernetes object. Creating an Application in a new namespace creates an object with a different identity/UID.
 
-Nếu cả bản cũ và bản mới cùng nhắm resource live, có thể xuất hiện hai nguồn đang muốn quản lý cùng tập object. Nếu xóa bản cũ theo đường cascading, resource cần giữ có thể bị ảnh hưởng theo lifecycle đã cấu hình.
+If both old and new copies target live resources, two sources may attempt to manage the same object set. If the old copy is deleted with cascading, resources meant to be kept can be affected per configured lifecycle.
 
-### Những phần cần chốt trước chuyển
+### Items to finalize before migrating
 
 ```text
-Danh tính Application cũ và mới:
-Nguồn thực sự sinh từng Application:
-Tracking method và metadata live:
-Automated/manual operation hoặc pipeline đang hoạt động:
-Cách giữ resource khi ngừng nguồn cũ:
-Đường nhận quản lý ở namespace mới:
-RBAC/CLI/API/dashboard/notifications cần đổi:
-Dữ liệu, UID và consumer cần giữ:
-Phương án phục hồi:
+Old and new Application identities:
+Actual source generating each Application:
+Tracking method and live metadata:
+Active automated/manual operations or pipelines:
+How to retain resources when retiring the old source:
+Adoption path in the new namespace:
+RBAC/CLI/API/dashboards/notifications needing updates:
+Data, UIDs, and consumers to preserve:
+Recovery plan:
 ```
 
-Không thử bằng cách copy YAML rồi để hai bên tự reconcile đến khi ổn định. Cần ngăn operation cạnh tranh trong phạm vi chuyển giao và kiểm chứng từng đợt.
+Do not test by copying YAML and letting both sides reconcile until things settle. Prevent competing operations within the migration scope and verify wave by wave.
 
-### Không tự ghép tracking annotation để ép chuyển quyền
+### Do not hand-craft tracking annotations to force handover
 
-Đọc metadata mà controller thực sự dùng cho Application có namespace. Không stamp hàng loạt một chuỗi tự ghép rồi coi ownership đã chuyển.
+Inspect the metadata the controller actually uses for namespaced Applications. Do not bulk-stamp a hand-assembled string and assume ownership transferred.
 
-Tính năng nhiều namespace và installationID cho nhiều instance là hai vấn đề khác nhau. Nếu môi trường có nhiều instance, còn phải kiểm kê ranh giới instance riêng.
+Multi-namespace Applications and `installationID` for multi-instance setups are two different problems. If an environment has multiple instances, instance boundaries must also be inventoried separately.
 
-## 13. Điều tra lỗi và tiêu chí quyết định áp dụng
+## 13. Troubleshooting and adoption criteria
 
-| Quan sát | Điều cần kiểm tra |
+| Observation | What to check |
 |---|---|
-| Application CR tạo được nhưng không được đối soát | Global namespace scope, quyền controller và version/cách cài |
-| Controller xử lý nhưng UI/API không thấy | Server namespace scope và Kubernetes RBAC của server |
-| Lỗi không được dùng project | sourceNamespaces, namespace thật của Application và project đang tham chiếu |
-| Đặt sourceNamespaces mà vẫn không hoạt động | Namespace đã bật global và các workload đã nạp tham số chưa? |
-| Người Red dùng được project rộng ngoài ý định | Project đó có cho source namespace Red, hoặc app có nằm ở control plane không? |
-| Policy cũ cấp rộng qua nhiều namespace | Object pattern và matcher của Argo CD RBAC |
-| CLI get tên app trả kết quả không mong muốn | Đã dùng namespace/name đầy đủ chưa? |
-| App mới và cũ cùng tác động một resource | Nguồn quản lý/tracking và kế hoạch chuyển giao |
-| ApplicationSet không sinh app theo kỳ vọng | Phạm vi ApplicationSet controller và quy tắc namespace tương ứng |
-| Báo cáo thiếu app tenant | Inventory có chỉ đọc namespace argocd không? |
+| Application CR created, not reconciled | Global namespace scope, controller permissions, version/install mode |
+| Controller processes it, UI/API does not show it | Server namespace scope and server Kubernetes RBAC |
+| Error disallowing project usage | `sourceNamespaces`, actual Application namespace, referenced project |
+| `sourceNamespaces` set yet still not working | Is namespace globally enabled and have workloads reloaded parameters? |
+| Red user can use an unintentionally broad project | Does that project allow Red's source namespace, or is the app in the control plane? |
+| Legacy policy grants broad access across namespaces | Object pattern and Argo CD RBAC matcher |
+| CLI get by app name returns unexpected result | Was full `namespace/name` used? |
+| Old and new apps both affect one resource | Management/tracking sources and migration plan |
+| ApplicationSet does not generate apps as expected | ApplicationSet controller scope and corresponding namespace rules |
+| Reports miss tenant apps | Does inventory only read the `argocd` namespace? |
 
-### Có thể áp dụng khi những điều kiện vận hành đã rõ
+### Adopt when operational conditions are clear
 
-Nhu cầu tự phục vụ cần đi cùng owner namespace, project có scope phù hợp, quyền ghi CR có chủ đích và đường quản trị độc lập. Nhóm phải hiểu họ đang được giao khả năng khai báo triển khai trong phạm vi project.
+Self-service demand must come with namespace owners, appropriately scoped projects, intentional CR write permissions, and an independent governance path. Teams must understand they are being granted declarative deployment capabilities within project scope.
 
-Nếu nguồn governance tập trung đã đáp ứng nhu cầu, không cần mở thêm một đường chỉ để thay nơi đặt object. Nếu áp dụng, bắt đầu bằng namespace/project lab cụ thể và ma trận kiểm chứng cả đường cho phép lẫn từ chối.
+If a centralized governance source already meets needs, do not open an extra path merely to move where objects live. When adopting, start with concrete lab namespaces/projects and a verification matrix covering both allow and deny paths.
 
-### Thu hồi namespace khỏi phạm vi cũng cần kiểm kê
+### Removing a namespace from scope also requires inventory
 
-Trước khi bỏ một namespace khỏi global hoặc sourceNamespaces, tìm Application, automation và resource đang phụ thuộc. Việc ngừng xử lý Application không tự là kế hoạch dọn workload bên dưới.
+Before removing a namespace from global or `sourceNamespaces`, locate dependent Applications, automation, and resources. Stopping Application processing is not by itself a cleanup plan for underlying workloads.
 
-Chốt retention/bàn giao và khả năng quản lý tiếp trước khi đóng đường đối soát. Đọc lại inventory và quyền sau thay đổi, không chỉ kiểm tra ConfigMap đã bỏ một chuỗi namespace.
+Finalize retention/handover and continued management before closing the reconciliation path. Re-read inventory and permissions after changes, rather than only checking that a ConfigMap removed a namespace string.
 
-## 14. Kết quả cần đạt
+## 14. Expected outcomes
 
-Bạn cần phân biệt namespace chứa Application với namespace workload, kiểm tra đồng thời phạm vi toàn hệ thống và sourceNamespaces của project, rồi nối chúng với đúng Kubernetes/Argo CD RBAC.
+You need to distinguish the namespace holding Applications from the workload namespace, verify both system-wide scope and project `sourceNamespaces`, and connect them to proper Kubernetes/Argo CD RBAC.
 
-Một thiết kế đạt yêu cầu cho đội tự khai báo trong phạm vi được giao, chặn việc dùng project ngoài ý định và giữ định danh ứng dụng đầy đủ trong công cụ vận hành. Khi đi cùng ownership, tracking và kế hoạch lifecycle rõ ràng, Applications in any namespace có thể hỗ trợ phân tách nhóm trong GitOps mà không phải trao quyền ghi control plane cho mọi đội.
+A compliant design allows teams to self-declare within assigned scopes, blocks unintended project usage, and preserves full application identity across operational tools. Paired with clear ownership, tracking, and lifecycle planning, Applications in any namespace can support team isolation in GitOps without granting control plane write permissions to every team.

@@ -1,334 +1,334 @@
-# Kiểm kê phụ thuộc nội bộ, bên ngoài và tài nguyên dùng chung
+# Inventorying Internal, External, and Shared Dependencies
 
-Một dịch vụ hiếm khi hoạt động độc lập. Để xử lý một yêu cầu, dịch vụ có thể gọi API của nhóm khác, đọc dữ liệu từ database, gửi sự kiện qua message broker, lấy danh tính từ hệ thống xác thực hoặc sử dụng một nền tảng chạy chung. Khi một mắt xích chậm, hết quota hoặc ngừng hoạt động, ảnh hưởng có thể lan qua nhiều dịch vụ.
+A service rarely operates in isolation. To handle a single request, a service may call another team's API, read from a database, publish events through a message broker, retrieve identity from an authentication system, or run on a shared platform. When one link slows down, hits a quota, or goes offline, the impact can cascade across multiple services.
 
-Vì vậy, hồ sơ dịch vụ cần có một bản kiểm kê phụ thuộc đủ rõ để trả lời: dịch vụ đang cần những thành phần nào, ai sở hữu chúng, chúng được dùng theo cách nào, điều gì xảy ra khi chúng gặp lỗi và nhóm sẽ phát hiện, giảm thiểu, phục hồi ra sao. Bản kiểm kê này là đầu vào quan trọng cho đánh giá sẵn sàng production và Operational Readiness Review (ORR).
+Therefore, the service profile requires a dependency inventory clear enough to answer: which components does the service rely on, who owns them, how are they used, what happens when they fail, and how will the team detect, mitigate, and recover? This inventory is a vital input for production readiness assessment and the Operational Readiness Review (ORR).
 
-## 1. Phụ thuộc là gì và vì sao phải kiểm kê?
+## 1. What is a dependency and why inventory it?
 
-**Phụ thuộc (dependency)** là một dịch vụ, hệ thống, thành phần kỹ thuật, dữ liệu, tài nguyên hoặc năng lực của một nhóm khác mà dịch vụ cần để xây dựng, triển khai, xử lý lưu lượng, bảo vệ hoặc vận hành.
+A **dependency** is a service, system, technical component, dataset, resource, or another team's capability that a service needs to build, deploy, serve traffic, protect, or operate.
 
-Ví dụ, một API đặt hàng có thể phụ thuộc vào:
+For example, an order API may depend on:
 
-- Dịch vụ danh mục và tồn kho do các nhóm nội bộ cung cấp.
-- Nhà cung cấp thanh toán hoặc dịch vụ xác minh danh tính bên ngoài.
-- Database, message broker, cache và cụm Kubernetes được nhiều dịch vụ sử dụng chung.
-- DNS, certificate, hệ thống quản lý secret, IAM, logging, metrics và tracing.
-- Pipeline CI/CD, kho artifact và hệ thống quản lý cấu hình cần thiết để phát hành hoặc khôi phục.
+- Catalog and inventory services provided by internal teams.
+- External payment providers or identity verification services.
+- Databases, message brokers, caches, and Kubernetes clusters shared across multiple services.
+- DNS, certificates, secrets management systems, IAM, logging, metrics, and tracing.
+- CI/CD pipelines, artifact registries, and configuration management systems required to release or recover.
 
-Nếu hồ sơ chỉ liệt kê các API mà ứng dụng gọi trực tiếp, nhóm có thể bỏ sót các phụ thuộc gián tiếp như DNS, chứng thư, mạng, identity provider hoặc nền tảng lưu trữ. Một số phụ thuộc chỉ xuất hiện khi build, deploy, rotate secret, restore dữ liệu hoặc xử lý sự cố. Phạm vi kiểm kê vì thế cần bao gồm cả vòng đời phát triển và vận hành, với trọng tâm rõ ràng là các thành phần có thể ảnh hưởng đến dịch vụ production.
+If a profile only lists APIs the application calls directly, the team may miss indirect dependencies such as DNS, certificates, networking, identity providers, or storage platforms. Some dependencies surface only during builds, deployments, secret rotations, data restores, or incident response. Inventory scope must therefore span both development and operational lifecycles, with a clear focus on components capable of affecting production services.
 
-Kiểm kê giúp nhóm:
+Inventorying helps the team:
 
-- Xác định đường đi của request và dữ liệu, bao gồm các mắt xích trực tiếp và gián tiếp.
-- Tìm điểm lỗi đơn, phụ thuộc có mức độ quan trọng cao và vùng lỗi chung.
-- Đánh giá độ trễ, tính sẵn sàng, năng lực, giới hạn và rủi ro bảo mật của chuỗi phụ thuộc.
-- Xác định owner, kênh hỗ trợ, cơ chế escalation và thỏa thuận dịch vụ cần thiết.
-- Chuẩn bị timeout, retry, fallback, cache, queue, circuit breaker và kế hoạch khôi phục phù hợp.
-- Ước lượng ảnh hưởng khi một nhà cung cấp, cụm dùng chung hoặc nhóm nội bộ thay đổi.
-- Cung cấp bằng chứng cho quyết định go-live và bàn giao vận hành.
+- Trace request and data paths, including direct and indirect links.
+- Spot single points of failure, high-criticality dependencies, and shared failure domains.
+- Evaluate latency, availability, capacity, limits, and security risks across the dependency chain.
+- Identify owners, support channels, escalation mechanisms, and required service agreements.
+- Prepare appropriate timeouts, retries, fallbacks, caches, queues, circuit breakers, and recovery plans.
+- Estimate impact when a vendor, shared cluster, or internal team makes changes.
+- Provide evidence for go-live and operational handover decisions.
 
-## 2. Phân loại phụ thuộc theo nguồn cung cấp
+## 2. Classifying dependencies by source
 
-### Phụ thuộc nội bộ
+### Internal dependencies
 
-Phụ thuộc nội bộ do tổ chức hoặc các nhóm trong cùng tổ chức sở hữu và vận hành. Chúng có thể là một dịch vụ nghiệp vụ, nền tảng dữ liệu, thư viện dùng chung, hệ thống định danh, nền tảng triển khai hoặc một nhóm hỗ trợ.
+Internal dependencies are owned and operated by the organization or teams within the same organization. They may be business services, data platforms, shared libraries, identity systems, deployment platforms, or support teams.
 
-Ví dụ:
+Examples:
 
-- Dịch vụ hồ sơ khách hàng cung cấp thông tin người mua.
-- Dịch vụ tồn kho xác nhận số lượng hàng có thể bán.
-- Identity service cấp token hoặc xác thực service-to-service.
-- Nhóm Platform cung cấp cluster, ingress, service mesh hoặc secret store.
-- Nhóm Data vận hành kho dữ liệu, luồng sự kiện hoặc nền tảng phân tích.
+- Customer profile service providing buyer information.
+- Inventory service confirming sellable stock quantities.
+- Identity service issuing tokens or handling service-to-service authentication.
+- Platform team providing clusters, ingress, service mesh, or secret stores.
+- Data team operating data warehouses, event streams, or analytics platforms.
 
-Không nên mặc định phụ thuộc nội bộ luôn dễ phối hợp hoặc luôn sẵn sàng hơn phụ thuộc bên ngoài. Nhóm cung cấp có thể có lịch bảo trì riêng, giới hạn năng lực, SLO khác, quy trình thay đổi khác hoặc không có ca trực trùng với nhóm tiêu thụ. Hồ sơ cần ghi nhận thỏa thuận thực tế giữa hai bên.
+Do not assume internal dependencies are always easier to coordinate with or more available than external ones. Providing teams may have separate maintenance windows, capacity limits, different SLOs, different change processes, or non-overlapping on-call shifts. The profile must document actual agreements between both sides.
 
-### Phụ thuộc bên ngoài
+### External dependencies
 
-Phụ thuộc bên ngoài do một nhà cung cấp hoặc tổ chức khác cung cấp. Thành phần này có thể là SaaS, API đối tác, cloud service, dịch vụ thanh toán, email, SMS, CDN, bản đồ, xác minh danh tính hoặc nguồn dữ liệu bên thứ ba.
+External dependencies are provided by external vendors or other organizations. These may be SaaS products, partner APIs, cloud services, payment, email, SMS, CDN, mapping, identity verification, or third-party data feeds.
 
-Khi đánh giá, cần xem xét:
+When evaluating external dependencies, review:
 
-- Tên nhà cung cấp, dịch vụ, gói sử dụng, vùng triển khai và đầu mối hỗ trợ.
-- API hoặc giao thức, phiên bản, phương thức xác thực, giới hạn request và quota.
-- Cam kết SLA của hợp đồng, trạng thái dịch vụ, thông báo bảo trì và kênh báo sự cố.
-- Thời gian thông báo khi thay đổi hoặc ngừng phiên bản API.
-- Vị trí xử lý và lưu trữ dữ liệu, loại dữ liệu được chia sẻ, yêu cầu bảo mật và tuân thủ.
-- Khả năng xuất dữ liệu, chuyển nhà cung cấp hoặc vận hành ở chế độ suy giảm khi dịch vụ không khả dụng.
-- Rủi ro tập trung: nhiều chức năng quan trọng cùng phụ thuộc vào một nhà cung cấp, vùng cloud hoặc tuyến mạng.
+- Vendor name, service, plan/tier, deployment regions, and support contacts.
+- API or protocol, version, authentication method, request limits, and quotas.
+- Contractual SLA commitments, status pages, maintenance notices, and incident reporting channels.
+- Advance notice period for API changes or deprecations.
+- Data processing and storage locations, shared data types, and security/compliance requirements.
+- Ability to export data, switch vendors, or operate in degraded mode when unavailable.
+- Concentration risk: multiple critical capabilities depending on a single vendor, cloud region, or network path.
 
-SLA trong hợp đồng mô tả cam kết của nhà cung cấp theo định nghĩa và điều kiện hợp đồng. Nó không tự động chứng minh trải nghiệm đầu cuối của dịch vụ đạt SLO. Nhóm vẫn cần đo thời gian phản hồi, tỷ lệ lỗi và ảnh hưởng thực tế từ phía mình.
+A contractual SLA states vendor commitments under contractual definitions and conditions. It does not automatically prove end-to-end service experience meets SLOs. The team must still measure response times, error rates, and real-world impact from its own side.
 
-### Tài nguyên dùng chung
+### Shared resources
 
-Tài nguyên dùng chung là hạ tầng hoặc năng lực được nhiều dịch vụ, nhóm hay tenant cùng sử dụng. Một tài nguyên có thể do tổ chức sở hữu hoặc do nhà cung cấp bên ngoài vận hành. Vì vậy, “dùng chung” mô tả cách tiêu thụ tài nguyên, còn “nội bộ/bên ngoài” mô tả nguồn sở hữu; hai cách phân loại này có thể giao nhau.
+Shared resources are infrastructure or capabilities consumed jointly by multiple services, teams, or tenants. A resource may be owned internally or operated by an external vendor. Thus, "shared" describes consumption pattern, whereas "internal/external" describes ownership source; these two classifications can overlap.
 
-Các ví dụ phổ biến:
+Common examples:
 
-| Nhóm tài nguyên | Ví dụ | Rủi ro cần xem xét |
+| Resource category | Examples | Risks to evaluate |
 |---|---|---|
-| Compute và container | Kubernetes cluster, node pool, VM host, serverless quota | Thiếu CPU/RAM, quota, noisy neighbor, lỗi node hoặc lỗi control plane |
-| Lưu trữ và dữ liệu | Database cluster, object storage, shared filesystem, backup platform | Cạn dung lượng, connection exhaustion, IOPS, khóa dữ liệu, ảnh hưởng chéo giữa tenant |
-| Messaging và streaming | Kafka cluster, RabbitMQ, queue service, event bus | Partition mất cân bằng, backlog, quota, broker lỗi, consumer chậm |
-| Network và phân giải tên | DNS, NAT gateway, load balancer, ingress, service mesh | Mất kết nối, cạn port, giới hạn băng thông, lỗi cấu hình hoặc chứng thư |
-| Identity và bảo mật | IAM, identity provider, secret manager, KMS, certificate authority | Không xác thực được, không lấy được secret, hết hạn certificate, sai quyền |
-| Quan sát và vận hành | Logging, metrics, tracing, alert manager, incident platform | Mất tín hiệu, trễ cảnh báo, hết quota ingest, không truy cập được công cụ vận hành |
-| Phát hành và cấu hình | CI/CD runner, artifact registry, package repository, configuration service | Không build hoặc deploy được, artifact không truy xuất được, cấu hình sai |
+| Compute and containers | Kubernetes clusters, node pools, VM hosts, serverless quotas | CPU/RAM exhaustion, quotas, noisy neighbors, node or control-plane failures |
+| Storage and data | Database clusters, object storage, shared filesystems, backup platforms | Storage exhaustion, connection exhaustion, IOPS limits, locking, cross-tenant impact |
+| Messaging and streaming | Kafka clusters, RabbitMQ, queue services, event buses | Partition imbalance, backlogs, quotas, broker faults, slow consumers |
+| Networking and DNS | DNS, NAT gateways, load balancers, ingress, service mesh | Connectivity loss, port exhaustion, bandwidth limits, misconfigurations, or certificates |
+| Identity and security | IAM, identity providers, secret managers, KMS, certificate authorities | Auth failures, inability to fetch secrets, expired certificates, misconfigured permissions |
+| Observability and ops | Logging, metrics, tracing, alert managers, incident platforms | Lost signals, delayed alerts, ingest quota exhaustion, inaccessible ops tools |
+| Delivery and config | CI/CD runners, artifact registries, package repositories, config services | Inability to build or deploy, unreachable artifacts, bad configs |
 
-Với tài nguyên dùng chung, nhóm cần biết ranh giới tenant, cách phân bổ năng lực, quota, giới hạn, chính sách ưu tiên và người chịu trách nhiệm. Một cluster khỏe ở mức tổng thể vẫn có thể làm một dịch vụ bị ảnh hưởng nếu namespace, pool kết nối, partition hoặc quota riêng của dịch vụ đã cạn.
+For shared resources, the team must know tenant boundaries, capacity allocation, quotas, limits, priority policies, and accountable owners. A cluster that looks healthy overall can still impact a service if that service's dedicated namespace, connection pool, partition, or quota is exhausted.
 
-## 3. Phân loại theo cách phụ thuộc được sử dụng
+## 3. Classifying by how dependencies are used
 
-Phân loại theo nguồn sở hữu chưa đủ để hiểu hành vi khi lỗi. Mỗi phụ thuộc nên được mô tả thêm theo cách dịch vụ sử dụng nó.
+Classifying by ownership source alone is insufficient to understand failure behavior. Each dependency should also be described by how the service consumes it.
 
-### Phụ thuộc lúc chạy, build và vận hành
+### Runtime, build, and operational dependencies
 
-- **Runtime dependency:** cần thiết khi xử lý request hoặc tác vụ production, ví dụ database, API tồn kho, broker hoặc identity provider.
-- **Build/deploy dependency:** cần thiết để tạo artifact, lấy package, triển khai hoặc cấu hình dịch vụ, ví dụ CI runner, artifact registry, package repository và hệ thống quản lý cấu hình.
-- **Operational dependency:** cần thiết để quan sát, hỗ trợ, bảo vệ hoặc khôi phục, ví dụ logging, alerting, secret manager, backup platform, DNS quản trị và incident management.
+- **Runtime dependency:** required while serving requests or production jobs, such as databases, inventory APIs, brokers, or identity providers.
+- **Build/deploy dependency:** required to build artifacts, fetch packages, deploy, or configure the service, such as CI runners, artifact registries, package repositories, and configuration management systems.
+- **Operational dependency:** required for observability, support, protection, or recovery, such as logging, alerting, secret managers, backup platforms, management DNS, and incident management tools.
 
-Một thành phần có thể thuộc nhiều loại. Ví dụ, secret manager có thể được pipeline dùng khi deploy và ứng dụng dùng lúc khởi động hoặc xoay vòng thông tin xác thực. Hồ sơ nên ghi rõ từng luồng sử dụng vì tác động của lỗi phụ thuộc vào thời điểm và hành động đang diễn ra.
+A single component may span multiple categories. For example, a secrets manager may be used by pipelines during deployment and by the application during startup or credential rotation. The profile should document each usage flow because failure impact depends on timing and active operations.
 
-### Phụ thuộc đồng bộ và bất đồng bộ
+### Synchronous and asynchronous dependencies
 
-Với phụ thuộc **đồng bộ**, request của dịch vụ chờ phản hồi từ thành phần khác. Độ trễ và lỗi của thành phần đó thường truyền trực tiếp về caller. Cần xem xét timeout đầu cuối, deadline, retry, giới hạn đồng thời, circuit breaker và hành vi khi không có phản hồi.
+For **synchronous** dependencies, service requests wait for a response from the other component. Latency and failures in that component usually propagate directly to the caller. Examine end-to-end timeouts, deadlines, retries, concurrency limits, circuit breakers, and behavior when no response arrives.
 
-Với phụ thuộc **bất đồng bộ**, dịch vụ gửi message hoặc event và xử lý kết quả sau. Cần xem xét khả năng lưu message, thời gian lưu giữ, thứ tự, giao nhận lặp, idempotency, retry, dead-letter queue, backlog và thời gian xử lý hết hàng đợi. Việc producer gửi message thành công không đồng nghĩa consumer đã hoàn thành công việc.
+For **asynchronous** dependencies, the service sends messages or events and processes outcomes later. Examine message durability, retention duration, ordering, duplicate delivery, idempotency, retries, dead-letter queues, backlogs, and queue drain times. Successful message publication by a producer does not mean a consumer has finished the work.
 
-### Phụ thuộc dữ liệu và điều khiển
+### Data and control dependencies
 
-- **Data dependency:** database, object storage, cache, data stream hoặc nguồn dữ liệu tham chiếu.
-- **Control-plane dependency:** API quản lý cluster, orchestration, service discovery, policy, scheduler hoặc hệ thống cấu hình.
-- **Security dependency:** IAM, token issuer, KMS, secret store, certificate và policy engine.
-- **Network dependency:** DNS, routing, firewall, NAT, proxy, ingress và kết nối riêng.
+- **Data dependency:** databases, object storage, caches, data streams, or reference datasets.
+- **Control-plane dependency:** cluster management APIs, orchestration, service discovery, policies, schedulers, or config systems.
+- **Security dependency:** IAM, token issuers, KMS, secret stores, certificates, and policy engines.
+- **Network dependency:** DNS, routing, firewalls, NAT, proxies, ingress, and private links.
 
-Phân biệt data plane và control plane giúp đánh giá đúng tác động. Ví dụ, control plane của nền tảng container không khả dụng có thể ngăn tạo workload mới hoặc thay đổi cấu hình trong khi workload đang chạy vẫn tiếp tục phục vụ. Hành vi thực tế phụ thuộc vào nền tảng và cách triển khai, vì vậy cần kiểm chứng bằng tài liệu kỹ thuật và diễn tập phù hợp.
+Distinguishing the data plane from the control plane helps assess impact accurately. For example, an unavailable container platform control plane might prevent creating new workloads or changing configs while existing workloads keep serving traffic. Actual behavior depends on the platform and deployment setup, so verify via technical docs and appropriate drills.
 
-### Phụ thuộc bắt buộc và phụ thuộc có thể suy giảm
+### Mandatory vs. degradable dependencies
 
-Với từng luồng nghiệp vụ, xác định phụ thuộc nào là bắt buộc để hoàn tất giao dịch và phụ thuộc nào có thể trì hoãn, dùng dữ liệu cache, bỏ qua hoặc cung cấp chức năng giới hạn.
+For each business flow, identify which dependencies are mandatory to complete transactions and which can be deferred, served from cache, skipped, or degraded gracefully.
 
-Ví dụ, API đặt hàng có thể cần xác thực và ghi nhận đơn hàng để hoàn tất giao dịch, nhưng có thể tạm thời không hiển thị được gợi ý sản phẩm nếu dịch vụ gợi ý gặp lỗi. Cách phân loại này phải dựa trên yêu cầu nghiệp vụ và chính sách dữ liệu. Không được tự ý bỏ qua kiểm tra bảo mật hoặc tính toàn vẹn chỉ để giữ cho request trả về thành công.
+For example, an order API may require authentication and order persistence to complete checkout, yet temporarily omit product recommendations if the recommendation service fails. This classification must be driven by business requirements and data policies. Never bypass security or integrity checks just to keep requests returning success.
 
-## 4. Xây dựng sổ đăng ký phụ thuộc
+## 4. Building a dependency register
 
-Sổ đăng ký phụ thuộc (dependency register) là danh sách có cấu trúc, có owner và được cập nhật theo thay đổi. Mỗi dòng nên đại diện cho một thành phần hoặc một quan hệ sử dụng có ý nghĩa. Nếu cùng một hệ thống được dùng qua hai luồng với hành vi lỗi khác nhau, nên ghi thành hai quan hệ riêng hoặc mô tả rõ sự khác biệt.
+A dependency register is a structured list with owners that stays updated with changes. Each row should represent a meaningful component or usage relationship. If the same system is used across two flows with different failure behaviors, document them as two separate relationships or clearly describe the distinction.
 
-### Trường thông tin tối thiểu
+### Minimum fields
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 |---|---|
-| Định danh và tên | ID ổn định, tên dịch vụ/tài nguyên, môi trường và vùng liên quan |
-| Phân loại | Nội bộ, bên ngoài, dùng chung; runtime, build/deploy hoặc operational; đồng bộ/bất đồng bộ nếu phù hợp |
-| Mục đích | Nghiệp vụ hoặc năng lực mà phụ thuộc cung cấp |
-| Consumer và provider | Dịch vụ đang sử dụng và thành phần cung cấp; owner ở mỗi phía |
-| Giao diện và phiên bản | API, topic, schema, protocol, driver, SDK hoặc loại kết nối |
-| Luồng sử dụng | Request, event, dữ liệu, chiều giao tiếp, tần suất và thời điểm được gọi |
-| Mức độ quan trọng | Mức ảnh hưởng nếu phụ thuộc chậm, lỗi hoặc không khả dụng; giao dịch/chức năng bị ảnh hưởng |
-| Mục tiêu và giới hạn | SLO/SLA liên quan, timeout, quota, rate limit, concurrency, capacity và retention |
-| Dữ liệu và bảo mật | Loại dữ liệu, phân loại nhạy cảm, vị trí xử lý, mã hóa, xác thực và quyền truy cập |
-| Hành vi khi lỗi | Failure mode, timeout, retry, fallback, queue, cache, circuit breaker hoặc fail-safe behavior |
-| Phát hiện và phục hồi | Dashboard, alert, log/trace, runbook, backup/restore, escalation và phương án khôi phục |
-| Quản lý thay đổi | Phiên bản, lịch bảo trì, quy trình thông báo, tương thích và thời gian hỗ trợ |
-| Bằng chứng và cập nhật | Link tài liệu/kiểm thử, ngày xác minh gần nhất, người xác minh và trạng thái còn hiệu lực |
+| ID and name | Stable ID, service/resource name, relevant environments and regions |
+| Classification | Internal, external, shared; runtime, build/deploy, or operational; sync/async where applicable |
+| Purpose | Business function or capability provided by the dependency |
+| Consumer and provider | Consuming service and providing component; owner on each side |
+| Interface and version | API, topic, schema, protocol, driver, SDK, or connection type |
+| Usage flow | Requests, events, data, communication direction, frequency, and invocation timing |
+| Criticality | Impact level if slow, erroring, or unavailable; affected transactions/features |
+| Targets and limits | Relevant SLOs/SLAs, timeouts, quotas, rate limits, concurrency, capacity, and retention |
+| Data and security | Data types, sensitivity classification, processing location, encryption, auth, and access permissions |
+| Failure behavior | Failure modes, timeouts, retries, fallbacks, queues, caches, circuit breakers, or fail-safe behavior |
+| Detection and recovery | Dashboards, alerts, logs/traces, runbooks, backup/restore, escalation, and recovery plans |
+| Change management | Versions, maintenance schedules, notification process, compatibility, and support timelines |
+| Evidence and updates | Links to docs/tests, last verification date, verifier, and validity status |
 
-Không phải trường nào cũng có ý nghĩa với mọi phụ thuộc. Ví dụ, retention có thể quan trọng với queue nhưng không áp dụng cho DNS; RTO/RPO có thể quan trọng với database nhưng không phải thuộc tính trực tiếp của một API xác thực. Ghi “không áp dụng” khi phù hợp và giải thích các giá trị quan trọng; tránh để trống khiến người review không biết thông tin chưa được tìm hiểu hay không liên quan.
+Not every field applies to every dependency. For example, retention matters for queues but does not apply to DNS; RTO/RPO matter for databases but are not direct attributes of an authentication API. Write "not applicable" where appropriate and explain key values; avoid blanks that leave reviewers guessing whether a field was missed or irrelevant.
 
-### Ví dụ sổ đăng ký cho API đặt hàng
+### Example register for an order API
 
-Bảng sau minh họa cách ghi nhận. Tên hệ thống và giá trị là giả định để giải thích phương pháp, không phải cấu hình hay cam kết của một tổ chức cụ thể.
+The table below illustrates documentation practices. System names and values are hypothetical to explain the method, not configurations or commitments of a specific organization.
 
-| Phụ thuộc | Loại | Mục đích và luồng | Rủi ro chính | Bằng chứng cần có |
+| Dependency | Type | Purpose and flow | Key risks | Required evidence |
 |---|---|---|---|---|
-| Inventory Service | Nội bộ, runtime, đồng bộ | Kiểm tra và giữ tồn kho khi đặt hàng | Timeout hoặc lỗi có thể chặn giao dịch; giữ hàng không nhất quán | Owner hai nhóm, API contract, timeout, SLO, kiểm thử lỗi và runbook |
-| Payment Provider | Bên ngoài, runtime, đồng bộ | Tạo yêu cầu thanh toán và nhận kết quả | Nhà cung cấp gián đoạn, rate limit, kết quả không rõ sau timeout | Hợp đồng, quota, idempotency key, đối soát, webhook và escalation |
-| Orders Database | Dùng chung, runtime, dữ liệu | Ghi đơn hàng và trạng thái giao dịch | Cạn connection, storage hoặc ảnh hưởng từ workload khác | Owner nền tảng, quota, capacity, backup/restore, quyền và dashboard |
-| Event Broker | Dùng chung, runtime, bất đồng bộ | Phát sự kiện đơn hàng cho downstream | Backlog, consumer chậm, message trùng hoặc hết retention | Topic owner, schema, retention, lag alert, DLQ và diễn tập replay |
-| Identity Provider | Nội bộ hoặc bên ngoài tùy tổ chức, runtime và security | Xác thực người dùng hoặc service | Token không cấp được, key/certificate hết hạn | Owner, issuer/keys, cache policy, expiry alert và quy trình rotate |
-| DNS và Secret Manager | Dùng chung, runtime/operational | Phân giải endpoint và cấp secret | DNS lỗi hoặc không lấy được secret khi khởi động/rotate | Owner, TTL, quyền, cache behavior, audit, alert và runbook |
+| Inventory Service | Internal, runtime, synchronous | Check and reserve stock during order placement | Timeouts or errors can block transactions; inconsistent reservations | Both team owners, API contract, timeouts, SLOs, fault tests, and runbooks |
+| Payment Provider | External, runtime, synchronous | Initiate payment requests and receive results | Vendor outages, rate limits, ambiguous state after timeouts | Contract, quotas, idempotency keys, reconciliation, webhooks, and escalation |
+| Orders Database | Shared, runtime, data | Persist orders and transaction states | Connection/storage exhaustion or noisy-neighbor workload impact | Platform owner, quotas, capacity, backup/restore, permissions, and dashboards |
+| Event Broker | Shared, runtime, asynchronous | Publish order events to downstream consumers | Backlogs, slow consumers, duplicate messages, or retention expiry | Topic owner, schemas, retention, lag alerts, DLQ, and replay drills |
+| Identity Provider | Internal or external depending on org, runtime and security | Authenticate users or services | Token issuance failures, expired keys/certificates | Owner, issuer/keys, cache policy, expiry alerts, and rotation process |
+| DNS and Secret Manager | Shared, runtime/operational | Resolve endpoints and fetch secrets | DNS failures or inability to retrieve secrets on startup/rotation | Owners, TTLs, permissions, cache behavior, audit, alerts, and runbooks |
 
-## 5. Lập bản đồ quan hệ và đường đi của yêu cầu
+## 5. Mapping relationships and request paths
 
-Sổ đăng ký cho biết có những phụ thuộc nào; dependency map cho biết chúng liên hệ với nhau ra sao. Nên thể hiện:
+The register lists which dependencies exist; the dependency map shows how they relate. It should depict:
 
-- Các thành phần và ranh giới sở hữu.
-- Quan hệ consumer/provider và hướng dữ liệu hoặc request.
-- Phụ thuộc trực tiếp và phụ thuộc gián tiếp.
-- Luồng đồng bộ, bất đồng bộ và các kênh quản trị.
-- Môi trường, vùng, cluster hoặc failure domain liên quan.
-- Thành phần dùng chung và các dịch vụ khác có thể cùng chịu ảnh hưởng.
+- Components and ownership boundaries.
+- Consumer/provider relationships and request or data direction.
+- Direct and indirect dependencies.
+- Synchronous, asynchronous, and administrative channels.
+- Relevant environments, regions, clusters, or failure domains.
+- Shared components and other services that could be co-impacted.
 
-Một sơ đồ tổng quan có thể bắt đầu từ luồng chính, sau đó mở rộng các phụ thuộc nền tảng và vận hành. Không nên đưa mọi tài nguyên nhỏ vào một sơ đồ duy nhất khiến nó không thể đọc được. Có thể tách sơ đồ theo luồng nghiệp vụ, hạ tầng, bảo mật và vận hành, rồi liên kết bằng ID nhất quán trong sổ đăng ký.
+An overview diagram can start from the main flow and expand into platform and operational dependencies. Avoid cramming every minor resource into a single unreadable diagram. Split diagrams by business flow, infrastructure, security, and operations, linked via consistent IDs in the register.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> API[Order API]
-    API --> INV[Inventory Service\nNội bộ]
-    API --> PAY[Payment Provider\nBên ngoài]
-    API --> DB[(Orders Database\nDùng chung)]
-    API --> BUS[Event Broker\nDùng chung]
-    BUS --> SHIP[Shipping Service\nNội bộ]
-    API -. xác thực .-> IDP[Identity Provider]
-    API -. phân giải tên .-> DNS[DNS]
-    API -. lấy secret .-> SEC[Secret Manager]
+    U[User] --> API[Order API]
+    API --> INV[Inventory Service\nInternal]
+    API --> PAY[Payment Provider\nExternal]
+    API --> DB[(Orders Database\nShared)]
+    API --> BUS[Event Broker\nShared]
+    BUS --> SHIP[Shipping Service\nInternal]
+    API -. authentication .-> IDP[Identity Provider]
+    API -. name resolution .-> DNS[DNS]
+    API -. fetch secrets .-> SEC[Secret Manager]
     API -. telemetry .-> OBS[Logging / Metrics / Tracing]
 ```
 
-Sơ đồ này chỉ là ví dụ logic. Trong hệ thống thực tế, nhóm cần xác minh đường đi từ cấu hình, telemetry, tài liệu và người sở hữu. Một kết nối xuất hiện trong code không nhất thiết được sử dụng ở mọi request; một phụ thuộc nền tảng có thể không xuất hiện như một lời gọi API trong code ứng dụng.
+This diagram is only a logical example. In a real system, the team must verify paths from configurations, telemetry, docs, and owners. A connection appearing in code may not execute on every request; a platform dependency may never appear as an explicit API call in application code.
 
-### Phụ thuộc trực tiếp và gián tiếp
+### Direct and indirect dependencies
 
-Nếu Order API gọi Inventory Service, còn Inventory Service gọi Product Database, Product Database là phụ thuộc gián tiếp của luồng đặt hàng. Khi điều tra sự cố, nhóm cần biết chuỗi này để hiểu vì sao API đầu vào bị chậm dù chính Order API không có lỗi nội bộ.
+If Order API calls Inventory Service, and Inventory Service calls Product Database, then Product Database is an indirect dependency of the ordering flow. During incident triage, the team needs to know this chain to understand why the edge API slows down even when Order API itself shows no internal errors.
 
-Nên ghi rõ mức độ sâu và đường đi quan trọng. Không nhất thiết phải mở rộng mọi nhánh vô hạn: ưu tiên các nhánh ảnh hưởng đến giao dịch quan trọng, dữ liệu nhạy cảm, tính sẵn sàng, năng lực hoặc khả năng phục hồi. Với phụ thuộc nhiều tầng, yêu cầu nhóm cung cấp công bố các phụ thuộc quan trọng và thay đổi có ảnh hưởng.
+Document depth and critical paths clearly. You do not need to expand every branch indefinitely: prioritize branches affecting critical transactions, sensitive data, availability, capacity, or recoverability. For multi-tier dependencies, require providing teams to disclose critical upstream dependencies and impactful changes.
 
-### Xác định điểm lỗi chung và blast radius
+### Identifying common points of failure and blast radius
 
-Một phụ thuộc dùng chung có thể tạo ra **blast radius** lớn: một sự cố tại đó ảnh hưởng nhiều dịch vụ cùng lúc. Ví dụ, nhiều API độc lập có thể cùng phụ thuộc vào một DNS resolver, identity provider, NAT gateway, cluster database hoặc nền tảng logging.
+A shared dependency can create a large **blast radius**: a single failure there affects many services simultaneously. For example, multiple independent APIs may share one DNS resolver, identity provider, NAT gateway, database cluster, or logging platform.
 
-Khi review dependency map, hãy hỏi:
+When reviewing a dependency map, ask:
 
-- Có thành phần nào là điểm lỗi đơn (single point of failure) cho luồng quan trọng không?
-- Nhiều dịch vụ có cùng phụ thuộc vào một cluster, vùng, tài khoản cloud, tuyến mạng hoặc nhà cung cấp không?
-- Quota, pool kết nối, worker, partition hoặc dung lượng có được chia sẻ giữa các tenant không?
-- Một workload tăng đột biến có thể làm cạn tài nguyên của dịch vụ khác không?
-- Có cơ chế cô lập lỗi và giới hạn ảnh hưởng theo tenant, namespace, pool hoặc failure domain không?
-- Khi phụ thuộc chính mất khả năng phục vụ, nhóm có phương án duy trì chức năng tối thiểu hoặc chuyển hướng không?
+- Is any component a single point of failure for critical flows?
+- Do multiple services share the same cluster, region, cloud account, network path, or vendor?
+- Are quotas, connection pools, workers, partitions, or capacity shared across tenants?
+- Can a traffic spike in one workload exhaust resources for another service?
+- Are there fault isolation mechanisms and blast-radius limits by tenant, namespace, pool, or failure domain?
+- When a critical dependency loses service capability, does the team have a way to sustain minimal functionality or fail over?
 
-Hai instance không đồng nghĩa với hai failure domain độc lập. Nếu cùng chạy trên một node, một vùng, một control plane hoặc cùng tuyến mạng, chúng vẫn có thể cùng lỗi. Nhóm cần xác minh kiến trúc dự phòng và diễn tập failover thay vì suy ra tính độc lập từ số lượng replica.
+Two instances do not guarantee two independent failure domains. If they share a node, zone, control plane, or network path, they can fail together. Teams must verify redundancy architectures and rehearse failovers instead of inferring independence from replica counts.
 
-## 6. Đánh giá rủi ro và hành vi khi phụ thuộc gặp lỗi
+## 6. Assessing risks and behavior on dependency failure
 
-Với mỗi phụ thuộc quan trọng, mô tả ít nhất các trạng thái: hoạt động bình thường, chậm, trả lỗi, không thể kết nối, quá tải, dữ liệu không hợp lệ và khôi phục sau sự cố. Một dependency map chỉ thể hiện kết nối mà không thể hiện hành vi lỗi chưa đủ cho ORR.
+For each critical dependency, describe at least these states: normal operation, slow, returning errors, unreachable, overloaded, invalid data, and post-incident recovery. A dependency map showing only connections without failure behavior is insufficient for ORR.
 
-### Độ trễ, timeout và retry
+### Latency, timeouts, and retries
 
-Timeout cần được đặt theo deadline của luồng nghiệp vụ và ngân sách độ trễ đầu cuối. Nếu mỗi tầng chờ quá lâu hoặc retry nhiều lần, một request có thể vượt thời gian người dùng chấp nhận và làm tăng tải lên phụ thuộc đang gặp vấn đề.
+Timeouts must match the business flow deadline and end-to-end latency budget. If each tier waits too long or retries excessively, a request can exceed user patience while amplifying load on an already struggling dependency.
 
-Retry chỉ phù hợp với lỗi tạm thời và thao tác có ngữ nghĩa an toàn khi thực hiện lại. Với thao tác tạo giao dịch, thanh toán hoặc ghi dữ liệu, cần idempotency key, kiểm tra trạng thái hoặc cơ chế đối soát để tránh thực hiện trùng. Retry nên có giới hạn, backoff và jitter; tránh retry đồng loạt khiến sự cố lan rộng.
+Retries are only appropriate for transient failures and operations safe to repeat. For transaction creation, payments, or data writes, require idempotency keys, status checks, or reconciliation mechanisms to avoid duplicate execution. Retries should be bounded with backoff and jitter; avoid synchronized retry storms that spread outages.
 
-### Circuit breaker, bulkhead và giới hạn tải
+### Circuit breakers, bulkheads, and load limits
 
-- **Circuit breaker** tạm ngừng gọi phụ thuộc khi tỷ lệ lỗi hoặc timeout vượt ngưỡng, sau đó thử lại có kiểm soát.
-- **Bulkhead** cô lập pool kết nối, thread, worker hoặc quota để một phụ thuộc lỗi không chiếm hết tài nguyên của các luồng khác.
-- **Rate limit và concurrency limit** kiểm soát tốc độ và số thao tác đồng thời gửi đến phụ thuộc.
-- **Backpressure** làm chậm hoặc từ chối nhận thêm công việc khi downstream không xử lý kịp.
+- **Circuit breaker** temporarily stops calling a dependency when error rates or timeouts cross a threshold, then probes recovery in a controlled manner.
+- **Bulkhead** isolates connection pools, threads, workers, or quotas so one failing dependency cannot exhaust resources needed by other flows.
+- **Rate limits and concurrency limits** control the rate and number of simultaneous operations sent to a dependency.
+- **Backpressure** slows down or rejects incoming work when downstream cannot keep pace.
 
-Các cơ chế này cần có ngưỡng, hành vi và tín hiệu quan sát rõ ràng. Circuit breaker mở có thể bảo vệ hệ thống nhưng cũng làm chức năng phụ thuộc tạm thời không khả dụng; nhóm cần biết ai được cảnh báo và điều kiện phục hồi.
+These controls require clear thresholds, behaviors, and observability signals. An open circuit breaker protects the system yet temporarily disables dependent functionality; the team must know who gets alerted and the recovery conditions.
 
-### Fallback và chế độ suy giảm
+### Fallbacks and degraded modes
 
-Fallback có thể là dùng cache, xếp hàng chờ, cung cấp chức năng giới hạn hoặc trả thông báo có thể hành động. Cần xác định:
+Fallbacks may involve serving cached data, queuing work, offering reduced functionality, or returning actionable error messages. Determine:
 
-- Dữ liệu fallback cũ tối đa bao lâu và có phù hợp với nghiệp vụ không?
-- Công việc được xếp hàng sẽ lưu ở đâu, giữ bao lâu và xử lý lại thế nào?
-- Người dùng hoặc hệ thống downstream có nhận biết trạng thái chờ hay kết quả chưa xác nhận không?
-- Khi phụ thuộc hồi phục, làm sao tránh phát lại giao dịch trùng hoặc tạo tải đột biến?
-- Có trường hợp nào phải fail closed để bảo vệ bảo mật, quyền truy cập hoặc tính toàn vẹn dữ liệu không?
+- How stale fallback data can be while remaining acceptable to the business.
+- Where queued work is stored, how long it is retained, and how it is reprocessed.
+- Whether users or downstream systems perceive pending states or unconfirmed outcomes.
+- When the dependency recovers, how duplicate transaction replay or traffic surges are prevented.
+- Whether any cases must fail closed to protect security, access control, or data integrity.
 
-Không phải phụ thuộc nào cũng có fallback an toàn. Ví dụ, nếu không thể xác minh quyền, dịch vụ không nên tự động cho phép truy cập. Nếu kết quả thanh toán không rõ do timeout, cần đối soát hoặc truy vấn trạng thái trước khi gửi lại thao tác có thể tạo giao dịch mới.
+Not every dependency has a safe fallback. For example, if authorization cannot be verified, the service should not default to permitting access. If a payment outcome is unknown due to a timeout, reconcile or query status before resending an action that could create a new transaction.
 
-### Độ bền dữ liệu và khôi phục
+### Data durability and recovery
 
-Với database, object storage, queue và event stream, cần kiểm tra backup, retention, replication, consistency, restore và khả năng replay. Ghi nhận RTO/RPO phù hợp với yêu cầu nghiệp vụ và bằng chứng diễn tập. Với event-driven system, xác định cách xử lý message lỗi, message trùng, thứ tự sự kiện và dead-letter queue.
+For databases, object storage, queues, and event streams, inspect backups, retention, replication, consistency, restores, and replay capability. Record RTO/RPO aligned with business needs alongside drill evidence. For event-driven systems, define handling for poison messages, duplicates, event ordering, and dead-letter queues.
 
-### Đánh giá mức độ quan trọng
+### Assessing criticality
 
-Có thể phân loại phụ thuộc theo tác động của việc mất dịch vụ:
+Dependencies can be categorized by the impact of losing them:
 
-- **Critical:** mất phụ thuộc làm dừng giao dịch cốt lõi, gây mất dữ liệu hoặc tạo rủi ro bảo mật nghiêm trọng.
-- **High:** làm suy giảm đáng kể chức năng hoặc SLO, nhưng có thể duy trì một phần hoạt động trong thời gian giới hạn.
-- **Medium:** ảnh hưởng một số chức năng phụ trợ hoặc làm giảm chất lượng nhưng có phương án xử lý tạm thời.
-- **Low:** ít ảnh hưởng đến luồng production quan trọng hoặc chỉ tác động đến tác vụ không khẩn cấp.
+- **Critical:** losing the dependency halts core transactions, causes data loss, or creates severe security risk.
+- **High:** significantly degrades functionality or SLOs, though partial operation can continue for a limited time.
+- **Medium:** affects secondary features or lowers quality, with temporary workarounds available.
+- **Low:** minimal impact on critical production flows or affects only non-urgent tasks.
 
-Đây là cách phân nhóm tham khảo. Tổ chức cần dùng hệ thống phân loại rủi ro riêng nếu đã có. Mức độ quan trọng nên xét cả khả năng xảy ra, tác động người dùng, thời gian chịu gián đoạn, dữ liệu, bảo mật, tuân thủ và khả năng thay thế. Không nên chỉ dựa vào tên hệ thống hoặc việc nó do nhóm nội bộ sở hữu.
+This is a reference grouping. Organizations should use their existing risk classification system if established. Criticality should account for likelihood, user impact, outage tolerance, data, security, compliance, and substitutability—not merely the system name or whether an internal team owns it.
 
-## 7. Kiểm kê năng lực và giới hạn của tài nguyên dùng chung
+## 7. Inventorying capacity and limits of shared resources
 
-Với từng tài nguyên dùng chung có ảnh hưởng đáng kể, ghi nhận:
+For each shared resource with significant impact, record:
 
-- Owner nền tảng, owner tenant và kênh yêu cầu hỗ trợ.
-- Vùng, cluster, namespace, database, topic, bucket hoặc pool mà dịch vụ sử dụng.
-- Quota được cấp, mức dùng hiện tại, ngưỡng cảnh báo và quy trình xin tăng quota.
-- Giới hạn kết nối, request/second, concurrent job, partition, IOPS, storage, bandwidth hoặc retention.
-- Cơ chế phân bổ và cô lập: quota, priority, resource request/limit, pool riêng, tenant isolation hoặc admission control.
-- Lịch bảo trì, nâng cấp, thay đổi cấu hình và cách thông báo cho consumer.
-- Hành vi khi cạn tài nguyên, cách mở rộng và thời gian cần để tăng năng lực.
+- Platform owner, tenant owner, and support request channel.
+- Region, cluster, namespace, database, topic, bucket, or pool used by the service.
+- Allocated quota, current usage, alert thresholds, and quota-increase process.
+- Limits on connections, requests/second, concurrent jobs, partitions, IOPS, storage, bandwidth, or retention.
+- Allocation and isolation mechanisms: quotas, priorities, resource requests/limits, dedicated pools, tenant isolation, or admission control.
+- Maintenance, upgrade, and config-change schedules, plus consumer notification channels.
+- Behavior upon resource exhaustion, scaling methods, and time required to add capacity.
 
-Đánh giá capacity cần dựa trên tải dự kiến, đỉnh tải, tăng trưởng và tải khi một vùng hoặc instance bị mất. Không chỉ xem mức dùng trung bình: spike ngắn, burst, queue backlog hoặc kết nối đồng thời có thể gây lỗi dù CPU trung bình thấp.
+Capacity assessment must consider expected load, peak load, growth, and load when a zone or instance is lost. Do not look only at average utilization: short spikes, bursts, queue backlogs, or concurrent connections can cause failures even when average CPU is low.
 
-Với tài nguyên chia sẻ, cần đánh giá cả tác động ngược. Dịch vụ của mình có thể là consumer bị ảnh hưởng bởi noisy neighbor, nhưng cũng có thể chính nó tạo ra tải làm ảnh hưởng các consumer khác. Rate limit, quota, autoscaling, connection pool và backpressure phải được thiết kế để kiểm soát cả hai phía.
+For shared resources, evaluate bidirectional impact. Your service may be a consumer hurt by a noisy neighbor, or it may generate load that degrades other consumers. Rate limits, quotas, autoscaling, connection pools, and backpressure must be designed to protect both sides.
 
-## 8. Cách thu thập và xác minh thông tin phụ thuộc
+## 8. How to collect and verify dependency data
 
-Không nên dựa vào trí nhớ của một kỹ sư hoặc một sơ đồ kiến trúc cũ. Kết hợp nhiều nguồn để phát hiện các phụ thuộc khác nhau:
+Do not rely on one engineer's memory or an outdated architecture diagram. Combine multiple sources to uncover different dependencies:
 
-1. **Trao đổi với owner và nhóm vận hành:** xác nhận mục đích, ranh giới trách nhiệm, lịch hỗ trợ, giới hạn và quy trình thay đổi.
-2. **Đọc tài liệu kiến trúc và API contract:** tìm service call, event, schema, data store và luồng tích hợp.
-3. **Kiểm tra cấu hình triển khai và Infrastructure as Code:** xem endpoint, namespace, secret reference, service account, resource quota, network policy và tài nguyên được khai báo.
-4. **Kiểm tra mã nguồn và pipeline:** tìm thư viện, SDK, package repository, build artifact, job, migration và bước deploy.
-5. **Quan sát runtime:** dùng distributed trace, access log, DNS query, network flow, metrics và service map để phát hiện kết nối thực tế.
-6. **Kiểm tra nền tảng và tài khoản:** đối chiếu resource tag, cloud inventory, cluster, database, broker, bucket, certificate và quota.
-7. **Diễn tập có kiểm soát:** thử timeout, mất kết nối, cạn quota, consumer chậm, failover hoặc khôi phục trong môi trường phù hợp để xác minh giả định.
+1. **Talk to owners and operations teams:** confirm purpose, responsibility boundaries, support schedules, limits, and change processes.
+2. **Read architecture docs and API contracts:** locate service calls, events, schemas, data stores, and integration flows.
+3. **Inspect deployment configs and Infrastructure as Code:** check endpoints, namespaces, secret references, service accounts, resource quotas, network policies, and declared resources.
+4. **Inspect source code and pipelines:** locate libraries, SDKs, package repositories, build artifacts, jobs, migrations, and deploy steps.
+5. **Observe runtime behavior:** use distributed traces, access logs, DNS queries, network flows, metrics, and service maps to discover live connections.
+6. **Check platforms and accounts:** cross-reference resource tags, cloud inventories, clusters, databases, brokers, buckets, certificates, and quotas.
+7. **Run controlled drills:** simulate timeouts, lost connections, quota exhaustion, slow consumers, failovers, or restores in suitable environments to test assumptions.
 
-Mỗi nguồn có giới hạn. Code có thể chứa đường gọi không còn hoạt động; telemetry có thể không bắt được luồng ít xảy ra; IaC có thể không bao phủ tài nguyên tạo thủ công; tài liệu có thể lỗi thời. Khi các nguồn mâu thuẫn, ghi nhận sai khác và nhờ owner xác minh. Không tự kết luận một phụ thuộc đã bị loại bỏ chỉ vì không thấy nó trong một lần trace.
+Every source has blind spots. Code may contain dead call paths; telemetry may miss rare flows; IaC may miss manually created resources; docs may be stale. When sources conflict, record discrepancies and ask owners to verify. Never conclude a dependency was removed just because it did not appear in a single trace sample.
 
-## 9. Duy trì sổ đăng ký và quản lý thay đổi
+## 9. Maintaining the register and managing change
 
-Sổ đăng ký phụ thuộc là tài liệu sống. Cần cập nhật khi:
+A dependency register is a living document. Update it when:
 
-- Thêm, xóa hoặc thay thế API, database, queue, nhà cung cấp hoặc tài nguyên dùng chung.
-- Thay đổi endpoint, vùng, network route, schema, protocol, phiên bản SDK hoặc cơ chế xác thực.
-- Thay đổi quota, SLO, timeout, retry, retention, backup hoặc chính sách dữ liệu.
-- Tách hoặc hợp nhất dịch vụ, chuyển nhóm sở hữu hoặc thay đổi lịch hỗ trợ.
-- Có sự cố cho thấy bản đồ phụ thuộc hoặc giả định về hành vi lỗi chưa chính xác.
+- Adding, removing, or replacing APIs, databases, queues, vendors, or shared resources.
+- Changing endpoints, regions, network routes, schemas, protocols, SDK versions, or authentication mechanisms.
+- Changing quotas, SLOs, timeouts, retries, retention, backups, or data policies.
+- Splitting or merging services, transferring ownership, or changing support hours.
+- An incident reveals inaccuracies in the dependency map or failure-behavior assumptions.
 
-Nên gắn cập nhật dependency vào quy trình thiết kế, pull request, thay đổi hạ tầng và release. Mỗi mục quan trọng có owner và ngày xác minh. Đặt chu kỳ review theo mức độ rủi ro; phụ thuộc critical hoặc bên ngoài có thể cần xác nhận thường xuyên hơn các thư viện ít ảnh hưởng.
+Integrate dependency updates into design reviews, pull requests, infrastructure changes, and releases. Each critical entry must have an owner and verification date. Set review cadences by risk level; critical or external dependencies may need more frequent checks than low-impact libraries.
 
-Khi nhà cung cấp thông báo ngừng phiên bản hoặc thay đổi điều khoản, đánh giá thời hạn hỗ trợ, khả năng tương thích, chi phí chuyển đổi và phương án exit. Khi một nhóm nội bộ thay đổi SLO hoặc lịch bảo trì, cập nhật lại tác động đến dịch vụ tiêu thụ và thông tin escalation.
+When a vendor announces version deprecation or terms changes, evaluate support timelines, compatibility, migration costs, and exit plans. When an internal team changes its SLO or maintenance window, update the impact on consuming services and escalation info.
 
-## 10. Dùng dependency inventory trong Operational Readiness Review
+## 10. Using the dependency inventory in Operational Readiness Review
 
-Trong ORR, dependency inventory cần trả lời được các câu hỏi có thể kiểm chứng:
+In ORR, the dependency inventory must answer verifiable questions:
 
-- Những phụ thuộc nào nằm trên đường đi của giao dịch hoặc tác vụ quan trọng?
-- Có phụ thuộc gián tiếp hoặc tài nguyên dùng chung nào chưa được ghi nhận không?
-- Mỗi phụ thuộc quan trọng có owner, giao diện, phiên bản, SLO/giới hạn và kênh hỗ trợ rõ ràng không?
-- Khi phụ thuộc chậm, lỗi hoặc mất kết nối, dịch vụ biểu hiện thế nào và ai nhận cảnh báo?
-- Timeout, retry, idempotency, circuit breaker, queue, fallback và rate limit đã được kiểm chứng chưa?
-- Có quota và capacity đủ cho tải dự kiến, tăng trưởng và tình huống suy giảm không?
-- Dữ liệu gửi ra ngoài có đúng mục đích, phân loại, vị trí xử lý và quyền truy cập được phê duyệt không?
-- Có điểm lỗi chung hoặc blast radius lớn nào cần cô lập, dự phòng hoặc chấp nhận rủi ro không?
-- Nhóm đã diễn tập khôi phục, failover, replay hoặc quy trình liên hệ nhà cung cấp chưa?
+- Which dependencies lie on the path of critical transactions or jobs?
+- Are any indirect dependencies or shared resources undocumented?
+- Does each critical dependency have a clear owner, interface, version, SLO/limits, and support channel?
+- When a dependency slows down, errors, or disconnects, how does the service behave and who gets alerted?
+- Have timeouts, retries, idempotency, circuit breakers, queues, fallbacks, and rate limits been verified?
+- Are quotas and capacity sufficient for expected load, growth, and degraded scenarios?
+- Does outbound data align with approved purposes, classification, processing locations, and access permissions?
+- Are there single points of failure or large blast radii requiring isolation, redundancy, or risk acceptance?
+- Has the team rehearsed recovery, failover, replay, or vendor escalation procedures?
 
-Bằng chứng có thể gồm dependency register, sơ đồ kiến trúc có ngày cập nhật, API/event contract, danh sách owner, hợp đồng hoặc SLA liên quan, dashboard, trace mẫu, quota report, kết quả kiểm thử lỗi, biên bản diễn tập và runbook. Mỗi bằng chứng cần chỉ rõ môi trường, thời điểm và phạm vi được kiểm tra.
+Evidence may include the dependency register, dated architecture diagrams, API/event contracts, owner lists, relevant contracts or SLAs, dashboards, sample traces, quota reports, fault-test results, drill minutes, and runbooks. Every piece of evidence must state the environment, timestamp, and tested scope.
 
-Một mục phụ thuộc chưa có owner, không rõ dữ liệu được gửi đi đâu, không có cách phát hiện khi lỗi hoặc có quota thấp hơn tải dự kiến có thể là blocker. Mức độ blocker cần dựa trên tác động và khẩu vị rủi ro của tổ chức; mọi ngoại lệ phải có người có thẩm quyền chấp nhận, biện pháp giảm thiểu, hạn xử lý và điều kiện review lại.
+A dependency lacking an owner, with unclear data destinations, no failure detection, or quotas below expected load can be a blocker. Blocker severity must reflect organizational impact and risk appetite; every exception requires authorized sign-off, mitigations, due dates, and re-review conditions.
 
-## 11. Ví dụ phân tích sự cố lan truyền
+## 11. Example cascading failure analysis
 
-Giả sử Order API gọi Inventory Service đồng bộ, ghi đơn vào Orders Database và phát event sang Event Broker. Ba thành phần này cùng chạy trên nền tảng có một số tài nguyên dùng chung.
+Suppose Order API calls Inventory Service synchronously, writes orders to Orders Database, and publishes events to Event Broker. All three components run on a platform with some shared resources.
 
-Khi một consumer khác tăng tải, broker dùng chung bị backlog. Event của đơn hàng được nhận nhưng xử lý downstream chậm. Nếu Order API coi việc publish thành công là hoàn tất toàn bộ quy trình, giao diện có thể hiển thị trạng thái chưa phản ánh việc giao hàng đã được tạo. Nhóm cần phân biệt trạng thái “đã ghi nhận đơn”, “đã phát event” và “downstream đã xử lý”, đồng thời giám sát consumer lag và có cách xử lý backlog.
+When another consumer surges in load, the shared broker builds a backlog. Order events are accepted, yet downstream processing lags. If Order API treats successful publication as completing the entire workflow, the UI may display a status that does not reflect whether shipping was created. The team must distinguish "order recorded," "event published," and "downstream processed," while monitoring consumer lag and maintaining backlog remediation procedures.
 
-Trong một tình huống khác, database dùng chung cạn connection do một workload khác. Order API có thể tăng timeout; retry không giới hạn sẽ làm số kết nối và request chờ tăng thêm. Nếu không có pool giới hạn, timeout và bulkhead, sự cố có thể lan đến thread pool và ảnh hưởng cả endpoint không dùng database đó.
+In another scenario, the shared database exhausts connections due to another workload. Order API may experience rising timeouts; unbounded retries would multiply open connections and waiting requests. Without bounded pools, timeouts, and bulkheads, the outage can spill into thread pools and degrade endpoints that do not even touch that database.
 
-Dependency inventory giúp nhóm nhận ra broker và database là tài nguyên dùng chung, tìm đúng owner, kiểm tra quota và failure domain, rồi xây dựng alert và runbook tương ứng. Diễn tập consumer chậm hoặc database connection exhaustion trong môi trường kiểm thử giúp xác minh hành vi trước khi đưa thay đổi quan trọng vào production.
+The dependency inventory helps the team recognize the broker and database as shared resources, locate the right owners, verify quotas and failure domains, and build matching alerts and runbooks. Rehearsing slow consumers or database connection exhaustion in test environments validates behavior before shipping major changes to production.
 
-## 12. Checklist hoàn thiện hồ sơ phụ thuộc
+## 12. Checklist for completing the dependency profile
 
-Trước khi kết luận hồ sơ dịch vụ đủ dùng cho readiness review, hãy kiểm tra:
+Before concluding the service profile is adequate for readiness review, verify:
 
-1. Đã liệt kê phụ thuộc nội bộ, bên ngoài, dùng chung và phụ thuộc build/deploy/vận hành có ảnh hưởng chưa?
-2. Đã xác định phụ thuộc trực tiếp, gián tiếp và đường đi của các giao dịch quan trọng chưa?
-3. Mỗi phụ thuộc quan trọng có consumer, provider, owner, giao diện, phiên bản và mục đích rõ ràng chưa?
-4. Đã ghi luồng dữ liệu, phân loại dữ liệu, xác thực, vị trí xử lý và quyền truy cập chưa?
-5. Đã xác minh SLO/SLA, timeout, quota, capacity, retention và lịch thay đổi chưa?
-6. Đã đánh giá failure mode, điểm lỗi đơn, vùng lỗi chung, blast radius và noisy neighbor chưa?
-7. Đã xác định hành vi khi lỗi, retry an toàn, idempotency, fallback, backpressure và điều kiện fail closed chưa?
-8. Có dashboard, alert, runbook, owner hỗ trợ và escalation cho các phụ thuộc critical chưa?
-9. Có bằng chứng kiểm thử tải, kiểm thử lỗi, failover, restore hoặc replay phù hợp chưa?
-10. Sổ đăng ký có ngày xác minh, nguồn bằng chứng và người chịu trách nhiệm cập nhật chưa?
+1. Are impactful internal, external, shared, and build/deploy/operational dependencies listed?
+2. Are direct dependencies, indirect dependencies, and critical transaction paths identified?
+3. Does each critical dependency have a clear consumer, provider, owner, interface, version, and purpose?
+4. Are data flows, data classification, authentication, processing locations, and access permissions recorded?
+5. Are SLOs/SLAs, timeouts, quotas, capacity, retention, and change schedules verified?
+6. Have failure modes, single points of failure, shared failure domains, blast radii, and noisy neighbors been assessed?
+7. Are failure behaviors, safe retries, idempotency, fallbacks, backpressure, and fail-closed conditions defined?
+8. Are dashboards, alerts, runbooks, support owners, and escalation paths in place for critical dependencies?
+9. Is there appropriate evidence from load tests, fault tests, failovers, restores, or replays?
+10. Does the register contain verification dates, evidence sources, and update owners?
 
-Nếu một thông tin chưa xác minh được, hãy ghi rõ khoảng trống, người phụ trách và thời hạn. Một dependency inventory đáng tin cậy không cần giả vờ rằng mọi rủi ro đã được loại bỏ; nó cần làm cho các quan hệ, giới hạn và rủi ro còn lại đủ rõ để nhóm đưa ra quyết định vận hành có trách nhiệm.
+If any item cannot be verified yet, clearly record the gap, owner, and deadline. A trustworthy dependency inventory does not pretend every risk is eliminated; it makes relationships, limits, and residual risks explicit enough for the team to make responsible operational decisions.

@@ -1,20 +1,20 @@
-# Mô phỏng crash giữa xử lý và commit để nhận diện bản ghi trùng
+# Simulating a Crash Between Processing and Commit to Identify Duplicate Records
 
-Một consumer Kafka có thể hoàn tất tác động nghiệp vụ rồi dừng đột ngột trước khi commit offset. Khi consumer khởi động lại, Kafka giao lại record vì offset của record đó chưa được xác nhận. Nếu consumer thực hiện lại tác động mà không có cơ chế chống trùng, một khoản tiền có thể bị cộng hai lần, một đơn hàng có thể được tạo hai lần hoặc một thông báo có thể được gửi lặp.
+A Kafka consumer can complete a business side effect and then terminate abruptly before committing its offset. When the consumer restarts, Kafka redelivers the record because that record's offset has not yet been acknowledged. If the consumer executes the side effect again without a deduplication mechanism, an amount might be credited twice, an order might be created twice, or a notification might be sent repeatedly.
 
-Bài thực hành này thuộc chương **Thực hành tổng hợp** của module **KAFKA**. Bạn sẽ dựng một Kafka broker chạy KRaft và PostgreSQL, viết consumer Java/Spring Kafka dùng manual acknowledgment, chủ động dừng tiến trình ở khoảng giữa transaction database và commit offset, sau đó quan sát record được giao lại. Cuối bài, bạn bổ sung Inbox/idempotency để chứng minh lần giao lại không lặp tác động nghiệp vụ.
+This hands-on lab belongs to the **Hands-on Practice** chapter of the **KAFKA** module. You will set up a Kafka broker running in KRaft mode and PostgreSQL, write a Java/Spring Kafka consumer using manual acknowledgment, intentionally terminate the process in the gap between the database transaction and the offset commit, and observe the record being redelivered. At the end of the lab, you will add an Inbox/idempotency check to prove that redelivery does not duplicate the business effect.
 
-## 1. Mục tiêu và mô hình thí nghiệm
+## 1. Objectives and Experimental Model
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Phân biệt database commit với Kafka consumer offset commit.
-- Giải thích vì sao crash sau khi xử lý nhưng trước khi commit offset tạo ra redelivery.
-- Quan sát cùng một record được xử lý hai lần trong consumer group.
-- Dùng eventId ổn định và bảng Inbox để chống tác động nghiệp vụ trùng.
-- Kiểm tra offset của consumer group trước và sau khi khởi động lại.
+- Distinguish between a database commit and a Kafka consumer offset commit.
+- Explain why crashing after processing but before committing offsets causes redelivery.
+- Observe the same record being processed twice within a consumer group.
+- Use a stable `eventId` and an Inbox table to prevent duplicate business side effects.
+- Inspect consumer group offsets before and after restarting.
 
-Luồng thực nghiệm:
+Experimental flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -23,32 +23,32 @@ sequenceDiagram
     participant C as Consumer
     participant D as PostgreSQL
 
-    P->>K: Gửi PaymentRequested (offset 0)
-    K->>C: Giao record
-    C->>D: Ghi tác động nghiệp vụ
-    D-->>C: Transaction đã commit
-    Note over C: Tiến trình crash trước acknowledgment
-    Note over K: Offset chưa được commit
-    K->>C: Giao lại cùng record sau restart
-    C->>D: Xử lý lại event
-    D-->>C: Có thể tạo tác động lần hai
-    C->>K: Acknowledge và commit offset
+    P->>K: Send PaymentRequested (offset 0)
+    K->>C: Deliver record
+    C->>D: Write business side effect
+    D-->>C: Transaction committed
+    Note over C: Process crashes before acknowledgment
+    Note over K: Offset not yet committed
+    K->>C: Redeliver same record after restart
+    C->>D: Reprocess event
+    D-->>C: May produce second side effect
+    C->>K: Acknowledge and commit offset
 ~~~
 
-Kafka và PostgreSQL là hai hệ thống lưu trạng thái độc lập. Khi transaction PostgreSQL commit thành công nhưng consumer offset chưa commit, Kafka không biết database đã thực hiện tác động nào. Với cấu hình at-least-once, redelivery là hành vi bình thường để tránh mất record.
+Kafka and PostgreSQL are two independent state-storage systems. When the PostgreSQL transaction commits successfully while the consumer offset remains uncommitted, Kafka does not know what effect the database has already applied. Under an at-least-once configuration, redelivery is normal behavior to avoid losing records.
 
-Trong bài lab, topic chỉ có một partition và consumer chỉ xử lý một record mỗi lần poll. Cách cô lập này giúp quan sát chính xác record và offset đang được thử nghiệm.
+In this lab, the topic has only one partition and the consumer processes only one record per poll. This isolation makes it easy to observe the exact record and offset being tested.
 
-## 2. Chuẩn bị môi trường
+## 2. Environment Setup
 
-Cần có:
+Prerequisites:
 
-- JDK 17 trở lên.
-- Maven hoặc Maven Wrapper.
-- Docker và Docker Compose.
-- Một ứng dụng Spring Boot có Spring Kafka, Spring JDBC và PostgreSQL JDBC driver.
+- JDK 17 or higher.
+- Maven or Maven Wrapper.
+- Docker and Docker Compose.
+- A Spring Boot application with Spring Kafka, Spring JDBC, and the PostgreSQL JDBC driver.
 
-Tạo file docker-compose.yml:
+Create `docker-compose.yml`:
 
 ~~~yaml
 services:
@@ -90,13 +90,13 @@ volumes:
   postgres-data:
 ~~~
 
-Khởi động hạ tầng:
+Start the infrastructure:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Tạo topic một partition:
+Create a single-partition topic:
 
 ~~~bash
 docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
@@ -107,13 +107,13 @@ docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
   --replication-factor 1
 ~~~
 
-Topic có một partition và replication factor bằng 1 vì đây là lab chạy một broker. Cấu hình này đủ để học cách redelivery hoạt động; môi trường thật cần replication và mức ISR phù hợp yêu cầu dữ liệu.
+The topic has one partition and a replication factor of 1 because this is a single-broker lab. This configuration is sufficient to learn how redelivery works; real environments require replication and ISR settings suited to data durability requirements.
 
-Hãy dùng topic mới tạo và chưa có record trước khi bắt đầu để record thử nghiệm có offset 0. Nếu topic đã tồn tại và có dữ liệu, hãy tạo topic lab mới hoặc xóa dữ liệu lab cũ theo quy trình phù hợp; khi đó offset thực tế có thể khác 0.
+Use a newly created topic with no prior records before starting so the test record gets offset 0. If the topic already exists and contains data, create a new lab topic or clear old lab data according to an appropriate procedure; otherwise, the actual offset may differ from 0.
 
-## 3. Tạo cấu trúc ứng dụng
+## 3. Create the Application Structure
 
-Ví dụ dùng Maven trong project đã khai báo Spring Boot parent/BOM và plugin spring-boot-maven-plugin, với các dependency:
+The example uses Maven in a project declaring the Spring Boot parent/BOM and `spring-boot-maven-plugin`, with the following dependencies:
 
 ~~~xml
 <dependencies>
@@ -141,7 +141,7 @@ Ví dụ dùng Maven trong project đã khai báo Spring Boot parent/BOM và plu
 </dependencies>
 ~~~
 
-Ví dụ giả định package là com.example.kafkacrash. Tạo event:
+The examples assume the package `com.example.kafkacrash`. Create the event:
 
 ~~~java
 package com.example.kafkacrash;
@@ -153,9 +153,9 @@ public record PaymentRequested(
 ) {}
 ~~~
 
-eventId là định danh ổn định của sự kiện. Khi cùng một sự kiện được phát lại, producer hoặc outbox phải giữ nguyên eventId; không tạo UUID mới cho mỗi lần retry ở tầng ứng dụng.
+`eventId` is the event's stable identifier. When the same event is re-emitted, the producer or outbox must preserve the same `eventId`; do not generate a new UUID for each application-layer retry.
 
-Tạo lớp khởi động ứng dụng:
+Create the application main class:
 
 ~~~java
 package com.example.kafkacrash;
@@ -171,7 +171,7 @@ public class KafkaCrashLabApplication {
 }
 ~~~
 
-Tạo file application.yml:
+Create `application.yml`:
 
 ~~~yaml
 spring:
@@ -206,11 +206,11 @@ app:
   crash-before-ack: true
 ~~~
 
-Auto commit được tắt. Listener chỉ xác nhận record sau khi service xử lý xong và khoảng dừng mô phỏng crash đã kết thúc. MANUAL_IMMEDIATE yêu cầu listener gọi acknowledgment một cách tường minh; khi gọi trên consumer thread, container commit offset ngay theo chế độ này.
+Auto commit is disabled. The listener acknowledges the record only after the service finishes processing and the simulated crash pause finishes. `MANUAL_IMMEDIATE` requires the listener to call acknowledgment explicitly; when invoked on the consumer thread, the container commits the offset immediately under this mode.
 
-## 4. Chuẩn bị database để nhìn thấy tác động trùng
+## 4. Prepare the Database to Observe Duplicate Side Effects
 
-Tạo file src/main/resources/schema.sql:
+Create `src/main/resources/schema.sql`:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS account_balance (
@@ -236,11 +236,11 @@ CREATE TABLE IF NOT EXISTS processed_event (
 );
 ~~~
 
-payment_effect ghi lại mỗi lần ứng dụng thực hiện tác động. Trong lượt thử đầu tiên, bảng này cố ý không có unique constraint trên event_id để bạn thấy cùng một event có thể tạo hai tác động. processed_event sẽ được dùng ở lượt thử thứ hai để chặn xử lý lặp.
+`payment_effect` records every time the application applies an effect. In the first test run, this table intentionally lacks a unique constraint on `event_id` so you can see the same event creating two effects. `processed_event` will be used in the second run to block duplicate processing.
 
-## 5. Viết service xử lý payment
+## 5. Write the Payment Processing Service
 
-Tạo PaymentService. Mỗi lần gọi apply() chạy trong transaction PostgreSQL. Khi phương thức trả về qua Spring proxy, transaction đã commit trước khi listener tiếp tục.
+Create `PaymentService`. Each call to `apply()` runs inside a PostgreSQL transaction. When the method returns through the Spring proxy, the transaction has already committed before the listener continues.
 
 ~~~java
 package com.example.kafkacrash;
@@ -299,13 +299,13 @@ public class PaymentService {
 }
 ~~~
 
-Khi idempotent=false, mỗi lần nhận record đều cộng tiền và thêm một dòng payment_effect. Khi idempotent=true, service chèn eventId vào processed_event trước. Chỉ lần chèn đầu tiên mới được cộng tiền và ghi payment_effect; lần giao lại gặp khóa chính đã tồn tại nên bỏ qua tác động.
+When `idempotent=false`, every record delivery adds the amount and inserts a `payment_effect` row. When `idempotent=true`, the service inserts `eventId` into `processed_event` first. Only the first insert proceeds to credit the balance and write `payment_effect`; redelivery hits the existing primary key and skips the side effect.
 
-Điều quan trọng là thao tác ghi processed_event và tác động nghiệp vụ nằm trong cùng transaction database. Nếu hai thao tác này không atomic, ứng dụng có thể ghi dấu đã xử lý nhưng chưa thực hiện tác động, hoặc thực hiện tác động mà không lưu được dấu chống trùng.
+Crucially, writing `processed_event` and applying the business effect occur in the same database transaction. If these two operations were not atomic, the application could mark an event as processed without applying the effect, or apply the effect without saving the deduplication marker.
 
-## 6. Tạo điểm dừng giữa database commit và Kafka acknowledgment
+## 6. Create a Pause Window Between Database Commit and Kafka Acknowledgment
 
-Tạo CrashWindow để tiến trình chờ vô hạn sau khi transaction database đã commit. Khi log xuất hiện, bạn sẽ chủ động buộc dừng tiến trình từ terminal khác.
+Create `CrashWindow` so the process blocks indefinitely after the database transaction has committed. When the log line appears, you will forcefully kill the process from another terminal.
 
 ~~~java
 package com.example.kafkacrash;
@@ -341,7 +341,7 @@ public class CrashWindow {
 }
 ~~~
 
-Listener gọi service trước, sau đó mới vào CrashWindow:
+The listener calls the service first, then enters `CrashWindow`:
 
 ~~~java
 package com.example.kafkacrash;
@@ -393,39 +393,39 @@ public class PaymentConsumer {
 }
 ~~~
 
-PaymentService là một bean riêng để lời gọi đi qua transaction proxy của Spring. Khi apply() trả về, transaction database đã hoàn tất. CrashWindow nằm sau điểm đó và trước acknowledgment. Nếu tiến trình bị dừng cưỡng bức trong khoảng này, database giữ thay đổi đã commit còn Kafka offset chưa được xác nhận.
+`PaymentService` is a separate bean so the call goes through Spring's transaction proxy. When `apply()` returns, the database transaction is already complete. `CrashWindow` sits right after that point and before `acknowledgment`. If the process is forcefully terminated in this interval, the database retains the committed change while the Kafka offset remains unacknowledged.
 
-## 7. Chạy thử lần một: quan sát duplicate
+## 7. Run Test One: Observe Duplicates
 
-Khởi động ứng dụng với cấu hình mặc định: group crash-lab, idempotent=false và crash-before-ack=true.
+Start the application with the default configuration: group `crash-lab`, `idempotent=false`, and `crash-before-ack=true`.
 
 ~~~bash
 ./mvnw spring-boot:run
 ~~~
 
-Trên Windows PowerShell, dùng Maven Wrapper dạng batch:
+On Windows PowerShell, use the batch Maven Wrapper:
 
 ~~~powershell
 .\mvnw.cmd spring-boot:run
 ~~~
 
-Trong PowerShell, khi log DB_COMMITTED_BEFORE_ACK xuất hiện, ghi lại PID được in trong log. Listener đang chờ và chưa gọi acknowledgment.
+In PowerShell, when the `DB_COMMITTED_BEFORE_ACK` log appears, note the PID printed in the log. The listener is waiting and has not yet called `acknowledgment`.
 
-Mở terminal khác, gửi một record bằng console producer:
+Open another terminal and send a record using the console producer:
 
 ~~~bash
 docker compose exec -it kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic payment.requested --property parse.key=true --property key.separator=:
 ~~~
 
-Tại dấu nhắc của producer, nhập một dòng:
+At the producer prompt, enter one line:
 
 ~~~text
 evt-1001:{"eventId":"evt-1001","accountId":"acct-1","amount":100}
 ~~~
 
-Consumer ghi transaction vào PostgreSQL rồi dừng ở khoảng trước acknowledgment. Kiểm tra database:
+The consumer writes the transaction to PostgreSQL and then pauses right before acknowledgment. Check the database:
 
-Mở PostgreSQL shell bằng lệnh docker compose exec postgres psql -U lab -d kafka_lab rồi chạy các câu SQL sau:
+Open a PostgreSQL shell with `docker compose exec postgres psql -U lab -d kafka_lab` and run these SQL queries:
 
 ~~~sql
 SELECT account_id, balance
@@ -437,31 +437,31 @@ FROM payment_effect
 GROUP BY event_id;
 ~~~
 
-Kết quả mong đợi ở thời điểm này: balance bằng 100 và eventId evt-1001 có một dòng payment_effect. Database đã ghi nhận tác động, nhưng consumer chưa gửi acknowledgment.
+Expected result at this stage: `balance` is 100 and `eventId` `evt-1001` has one row in `payment_effect`. The database has recorded the effect, but the consumer has not sent the acknowledgment.
 
-### Buộc dừng consumer
+### Forcefully Stop the Consumer
 
-Dùng PID trong log để kết thúc cưỡng bức tiến trình Java. Trên Windows PowerShell:
+Use the PID from the log to forcefully terminate the Java process. On Windows PowerShell:
 
 ~~~powershell
 Stop-Process -Id 12345 -Force
 ~~~
 
-Thay 12345 bằng PID số được in trong log.
+Replace `12345` with the numeric PID printed in the log.
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 kill -9 12345
 ~~~
 
-Thay 12345 bằng PID số được in trong log.
+Replace `12345` with the numeric PID printed in the log.
 
-Đây là crash mô phỏng. Không chỉ đóng terminal hoặc dừng container theo cách có thể chờ listener hoàn tất; mục tiêu là dừng tiến trình trước khi nó gọi acknowledgment. Kafka broker và PostgreSQL vẫn chạy, nên trạng thái database và offset còn được giữ.
+This simulates a crash. Do not simply close the terminal or stop the container in a way that might allow the listener to finish; the goal is to terminate the process before it calls `acknowledgment`. The Kafka broker and PostgreSQL remain running, so database state and offsets are preserved.
 
-Sau khi kill, chờ consumer group phát hiện thành viên đã rời và hoàn tất rebalance rồi mới kiểm tra lần khởi động lại. Lab đặt session.timeout.ms bằng 10 giây để thời gian phát hiện consumer mất kết nối ngắn hơn mặc định.
+After killing the process, wait for the consumer group to detect the departed member and finish rebalancing before checking the restart. The lab sets `session.timeout.ms` to 10 seconds so disconnect detection is faster than the default.
 
-Khởi động lại consumer với cùng group ID nhưng tắt điểm dừng:
+Restart the consumer with the same group ID but with the crash window disabled:
 
 ~~~powershell
 $env:APP_CRASH_BEFORE_ACK = "false"
@@ -470,7 +470,7 @@ $env:SPRING_KAFKA_CONSUMER_GROUP_ID = "crash-lab"
 .\mvnw.cmd spring-boot:run
 ~~~
 
-Vì offset chưa được commit, Kafka giao lại record evt-1001. Consumer xử lý lần nữa, cộng thêm 100 rồi acknowledgment. Kiểm tra database:
+Because the offset was never committed, Kafka redelivers record `evt-1001`. The consumer processes it again, adds another 100, and then acknowledges. Check the database:
 
 ~~~sql
 SELECT account_id, balance
@@ -482,23 +482,23 @@ FROM payment_effect
 GROUP BY event_id;
 ~~~
 
-Kết quả mong đợi: balance bằng 200 và effect_count bằng 2. Cùng một eventId đã tạo hai tác động. Đây là ví dụ điển hình của at-least-once delivery khi consumer commit offset sau khi thực hiện side effect.
+Expected result: `balance` is 200 and `effect_count` is 2. The same `eventId` produced two side effects. This is a classic example of at-least-once delivery when a consumer commits offsets after executing side effects.
 
-## 8. Xác nhận offset của consumer group
+## 8. Verify Consumer Group Offsets
 
-Kiểm tra trạng thái group:
+Inspect the group state:
 
 ~~~bash
 docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group crash-lab
 ~~~
 
-Sau khi lần xử lý thứ hai acknowledgment thành công, CURRENT-OFFSET thường là 1 cho partition 0 vì record ở offset 0 đã được xử lý và offset commit biểu thị vị trí tiếp theo cần đọc. Trước lần giao lại, nếu group chưa từng commit record nào, consumer bắt đầu từ earliest do cấu hình auto-offset-reset.
+After the second run's acknowledgment succeeds, `CURRENT-OFFSET` is typically 1 for partition 0 because the record at offset 0 has been processed and the committed offset represents the next position to read. Prior to redelivery, since the group had never committed any record, the consumer started from `earliest` due to `auto-offset-reset`.
 
-Đừng nhầm CURRENT-OFFSET với offset của record vừa xử lý. Record thử nghiệm có offset 0; giá trị committed offset 1 nghĩa là consumer group đã xác nhận tiến qua record đó.
+Do not confuse `CURRENT-OFFSET` with the offset of the record just processed. The test record has offset 0; a committed offset value of 1 means the consumer group has confirmed advancing past that record.
 
-## 9. Chạy thử lần hai: thêm Inbox để chống trùng
+## 9. Run Test Two: Add an Inbox to Prevent Duplicates
 
-Dừng consumer. Reset dữ liệu lab:
+Stop the consumer. Reset the lab data:
 
 ~~~sql
 TRUNCATE TABLE payment_effect, processed_event;
@@ -508,9 +508,9 @@ SET balance = 0
 WHERE account_id = 'acct-1';
 ~~~
 
-Để không dùng offset đã commit của group cũ, chạy cùng topic với một group mới tên crash-lab-safe. Group mới chưa có offset nên auto-offset-reset=earliest đưa nó về record evt-1001 ở offset 0.
+To avoid using the committed offset from the old group, run against the same topic with a new group named `crash-lab-safe`. The new group has no committed offset yet, so `auto-offset-reset=earliest` positions it at record `evt-1001` at offset 0.
 
-Khởi động ứng dụng với idempotent=true và crash-before-ack=true:
+Start the application with `idempotent=true` and `crash-before-ack=true`:
 
 ~~~powershell
 $env:APP_CRASH_BEFORE_ACK = "true"
@@ -519,7 +519,7 @@ $env:SPRING_KAFKA_CONSUMER_GROUP_ID = "crash-lab-safe"
 .\mvnw.cmd spring-boot:run
 ~~~
 
-Khi log DB_COMMITTED_BEFORE_ACK xuất hiện, kiểm tra database:
+When the `DB_COMMITTED_BEFORE_ACK` log appears, inspect the database:
 
 ~~~sql
 SELECT account_id, balance
@@ -534,9 +534,9 @@ SELECT event_id
 FROM processed_event;
 ~~~
 
-Kết quả mong đợi: balance bằng 100, payment_effect có một dòng và processed_event chứa evt-1001. Transaction đã ghi cả dấu Inbox và tác động nghiệp vụ.
+Expected result: `balance` is 100, `payment_effect` has one row, and `processed_event` contains `evt-1001`. The transaction recorded both the Inbox marker and the business effect.
 
-Buộc dừng tiến trình bằng PID trong log. Sau đó khởi động lại với cùng group crash-lab-safe và tắt crash window:
+Forcefully kill the process using the PID from the log. Then restart with the same group `crash-lab-safe` and disable the crash window:
 
 ~~~powershell
 $env:APP_CRASH_BEFORE_ACK = "false"
@@ -545,69 +545,69 @@ $env:SPRING_KAFKA_CONSUMER_GROUP_ID = "crash-lab-safe"
 .\mvnw.cmd spring-boot:run
 ~~~
 
-Kafka giao lại evt-1001 vì offset chưa được commit. Service thử insert eventId vào processed_event nhưng gặp khóa chính đã tồn tại, nhận số dòng được chèn bằng 0 và bỏ qua cập nhật balance. Listener vẫn tiếp tục acknowledgment để consumer group tiến offset.
+Kafka redelivers `evt-1001` because the offset was not committed. The service attempts to insert `eventId` into `processed_event`, encounters the existing primary key, receives 0 inserted rows, and skips updating the balance. The listener still proceeds to `acknowledgment` so the consumer group advances its offset.
 
-Kiểm tra lại database. Kết quả mong đợi vẫn là balance bằng 100, effect_count bằng 1 và processed_event có một dòng. Consumer đã nhận record hai lần nhưng tác động nghiệp vụ chỉ xảy ra một lần.
+Check the database again. The expected result remains `balance` equal to 100, `effect_count` equal to 1, and one row in `processed_event`. The consumer received the record twice, yet the business effect happened only once.
 
-## 10. So sánh hai lần chạy
+## 10. Comparing the Two Runs
 
-| Quan sát | Không có Inbox | Có Inbox/idempotency |
+| Observation | Without Inbox | With Inbox/Idempotency |
 |---|---:|---:|
-| Số lần record được giao | 2 | 2 |
-| Số lần transaction listener chạy | 2 | 2 |
-| Số tác động nghiệp vụ | 2 | 1 |
-| Số dòng payment_effect | 2 | 1 |
-| Balance sau cùng | 200 | 100 |
-| Offset sau khi acknowledgment thành công | 1 | 1 |
+| Number of record deliveries | 2 | 2 |
+| Number of listener transactions executed | 2 | 2 |
+| Number of business side effects | 2 | 1 |
+| Number of `payment_effect` rows | 2 | 1 |
+| Final balance | 200 | 100 |
+| Offset after successful acknowledgment | 1 | 1 |
 
-Inbox không ngăn Kafka giao lại record. Nó làm cho lần xử lý lặp trở nên an toàn. Đây là điểm cốt lõi: at-least-once cho phép redelivery, còn idempotency bảo đảm tác động nghiệp vụ không bị nhân đôi khi cùng event được xử lý lại.
+The Inbox does not stop Kafka from redelivering records. It makes repeated processing safe. This is the core principle: at-least-once delivery permits redelivery, while idempotency ensures business side effects are not duplicated when the same event is reprocessed.
 
-## 11. Những điều cần kiểm soát trong hệ thống thật
+## 11. Things to Control in Real Systems
 
-### Đặt acknowledgment sau khi side effect hoàn tất
+### Place Acknowledgment After Side Effects Complete
 
-Nếu commit offset trước khi database transaction hoàn tất, crash có thể khiến Kafka không giao lại record trong khi database chưa có tác động. Với xử lý database, trình tự thường là commit transaction database trước, rồi mới acknowledge offset; Inbox xử lý trường hợp crash ở khoảng giữa hai thao tác.
+If you commit offsets before the database transaction completes, a crash can cause Kafka not to redeliver the record while the database lacks the effect. With database processing, the standard order is to commit the database transaction first and then acknowledge the offset; the Inbox handles crashes occurring in the gap between the two operations.
 
-### Inbox và side effect phải atomic
+### Inbox and Side Effects Must Be Atomic
 
-Không ghi eventId vào Inbox trong một transaction rồi thực hiện tác động nghiệp vụ ở transaction khác. Nếu ứng dụng crash giữa hai bước, event có thể bị đánh dấu đã xử lý nhưng tác động chưa xảy ra. Ghi dấu và cập nhật nghiệp vụ trong cùng transaction database.
+Do not write `eventId` to the Inbox in one transaction and apply the business side effect in a separate transaction. If the application crashes between the two steps, the event can be marked processed without the side effect occurring. Record the marker and apply the business update in the same database transaction.
 
-### Idempotency key phải ổn định
+### Idempotency Keys Must Be Stable
 
-Không dùng Kafka offset làm khóa idempotency duy nhất nếu cùng một sự kiện có thể được phát lại vào topic khác, partition khác hoặc môi trường khác. eventId nên được tạo từ nguồn phát sự kiện và giữ nguyên qua mọi lần retry. Có thể lưu thêm topic, partition và offset để phục vụ truy vết.
+Do not use the Kafka offset as the sole idempotency key if the same event can be re-emitted to another topic, another partition, or another environment. `eventId` should be generated at the event origin and preserved across all retries. You may store topic, partition, and offset alongside it for traceability.
 
-### Side effect ngoài database
+### Side Effects Outside the Database
 
-Nếu consumer gọi HTTP sang hệ thống thanh toán hoặc gửi email, transaction PostgreSQL không thể tự rollback tác động của dịch vụ ngoài. Hãy truyền eventId làm idempotency key nếu dịch vụ đích hỗ trợ. Nếu không, cần thiết kế trạng thái xử lý, outbox hoặc quy trình đối soát phù hợp; không giả định @Transactional bao trùm được network call.
+If a consumer makes an HTTP call to a payment gateway or sends an email, a PostgreSQL transaction cannot roll back the external service's effect. Pass `eventId` as an idempotency key if the target service supports it. Otherwise, design processing states, an outbox, or reconciliation workflows appropriately; never assume `@Transactional` covers network calls.
 
-### Thứ tự và concurrency
+### Ordering and Concurrency
 
-Lab dùng một partition và concurrency bằng 1. Trong ứng dụng nhiều partition, các record khác có thể được xử lý đồng thời. Inbox cần có khóa duy nhất phù hợp và transaction isolation đủ để hai consumer không cùng áp dụng một eventId. Nếu nhiều event khác nhau cập nhật cùng một tài khoản, cần xem xét thứ tự nghiệp vụ, khóa dòng hoặc optimistic locking.
+This lab uses one partition and concurrency of 1. In multi-partition applications, different records can be processed concurrently. The Inbox must have an appropriate unique key and sufficient transaction isolation so two consumers cannot apply the same `eventId` simultaneously. If multiple distinct events update the same account, consider business ordering, row-level locking, or optimistic locking.
 
-### Kafka transaction không tự bao gồm database
+### Kafka Transactions Do Not Automatically Cover the Database
 
-Kafka transactions có thể kết hợp việc đọc và ghi Kafka với commit offset theo transaction khi dùng consume-transform-produce. Chúng không tự biến transaction Kafka và transaction PostgreSQL thành một transaction nguyên tử. Khi tác động đích nằm trong database, Inbox hoặc mô hình phối hợp tương ứng vẫn cần thiết.
+Kafka transactions can combine Kafka reads and writes with transactional offset commits in consume-transform-produce workflows. They do not automatically merge a Kafka transaction and a PostgreSQL transaction into a single atomic transaction. When target side effects live in a database, an Inbox or equivalent coordination pattern is still required.
 
-## 12. Bài tập mở rộng
+## 12. Extended Exercises
 
-1. Gửi hai event khác nhau cho cùng accountId và xác minh balance được cập nhật theo đúng tổng amount.
-2. Gửi lại cùng eventId nhưng thay đổi amount. Xác định contract nên xử lý dữ liệu mâu thuẫn này thế nào; không âm thầm áp dụng lần hai.
-3. Thêm cột payload_hash vào processed_event để phát hiện cùng eventId nhưng payload khác.
-4. Tạo hai consumer instance cùng group và kiểm tra cách Kafka phân phối partition. Giải thích vì sao một partition chỉ được gán cho một consumer trong cùng group tại một thời điểm.
-5. Thay acknowledgment bằng commit tự động trong một nhánh thử nghiệm, quan sát rủi ro mất tác động khi offset được commit trước database.
-6. Thử lỗi database trước commit và xác nhận transaction rollback; sau đó quan sát Kafka redelivery.
-7. Thiết kế Transactional Outbox cho producer và Inbox cho consumer để xây dựng luồng phát/nhận event có thể phục hồi.
+1. Send two distinct events for the same `accountId` and verify the balance updates to the exact sum of the amounts.
+2. Resend the same `eventId` with a changed `amount`. Define how the contract should handle such conflicting data; do not silently apply the second one.
+3. Add a `payload_hash` column to `processed_event` to detect the same `eventId` arriving with a different payload.
+4. Run two consumer instances in the same group and inspect how Kafka distributes partitions. Explain why one partition is assigned to only one consumer within the same group at a time.
+5. Switch acknowledgment to auto commit in an experimental branch and observe the risk of lost effects when offsets commit before the database.
+6. Simulate a database failure before commit and verify transaction rollback; then observe Kafka redelivery.
+7. Design a Transactional Outbox for the producer and an Inbox for the consumer to build a resilient event publish/consume flow.
 
-## 13. Checklist hoàn thành
+## 13. Completion Checklist
 
-- [ ] Kafka chạy ở KRaft mode và topic payment.requested có một partition.
-- [ ] Consumer dùng group ID cố định, enable-auto-commit=false và manual_immediate acknowledgment.
-- [ ] Database transaction hoàn tất trước khi listener acknowledge.
-- [ ] Đã buộc dừng tiến trình sau log DB_COMMITTED_BEFORE_ACK.
-- [ ] Khi khởi động lại cùng group, record cũ được giao lại.
-- [ ] Không có Inbox: balance tăng hai lần và payment_effect có hai dòng.
-- [ ] Có Inbox: record vẫn được giao lại nhưng balance chỉ tăng một lần.
-- [ ] Đã xác nhận committed offset tiến từ record offset 0 sang CURRENT-OFFSET 1.
-- [ ] Đã giải thích vì sao Kafka offset và database transaction không nguyên tử với nhau.
+- [ ] Kafka runs in KRaft mode and topic `payment.requested` has one partition.
+- [ ] Consumer uses a fixed group ID, `enable-auto-commit=false`, and `manual_immediate` acknowledgment.
+- [ ] Database transaction completes before the listener acknowledges.
+- [ ] Forcefully killed the process after seeing the `DB_COMMITTED_BEFORE_ACK` log.
+- [ ] Upon restarting with the same group, the old record was redelivered.
+- [ ] Without Inbox: balance increased twice and `payment_effect` had two rows.
+- [ ] With Inbox: record was still redelivered, yet balance increased only once.
+- [ ] Verified committed offset advanced from record offset 0 to `CURRENT-OFFSET` 1.
+- [ ] Explained why Kafka offsets and database transactions are not atomic with each other.
 
-Thực hành này cho thấy crash giữa database commit và Kafka offset commit có thể tạo duplicate dù producer chỉ phát một event. Consumer không nên dựa vào giả định mỗi record chỉ được giao một lần. Hãy thiết kế tác động nghiệp vụ idempotent, lưu eventId trong Inbox cùng transaction với side effect và chỉ acknowledge sau khi transaction hoàn tất.
+This hands-on exercise shows that a crash between database commit and Kafka offset commit can produce duplicates even when the producer emits an event only once. Consumers must never rely on the assumption that each record will be delivered only once. Design idempotent business side effects, store `eventId` in an Inbox within the same transaction as the side effect, and acknowledge only after the transaction completes.

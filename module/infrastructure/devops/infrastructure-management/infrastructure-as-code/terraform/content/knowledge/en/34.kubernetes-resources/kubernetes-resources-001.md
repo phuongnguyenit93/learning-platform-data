@@ -1,84 +1,84 @@
-# Phân định Terraform quản lý cụm với công cụ triển khai ứng dụng lên cụm
+# Separating Terraform Cluster Management from Application Deployment Tools
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lớp hạ tầng và cấu hình nền tảng của Kubernetes với vòng đời ứng dụng chạy trên cụm.
-- Xác định phần việc phù hợp cho Terraform, Helm, kubectl và công cụ GitOps như Argo CD hoặc Flux.
-- Thiết kế ranh giới sở hữu tài nguyên để tránh nhiều công cụ cùng sửa một đối tượng.
-- Tổ chức quy trình thay đổi, kiểm tra và bàn giao giữa nhóm hạ tầng với nhóm phát triển ứng dụng.
+- Distinguish the Kubernetes infrastructure and platform configuration layer from the lifecycle of applications running on the cluster.
+- Identify the appropriate responsibilities for Terraform, Helm, kubectl, and GitOps tools such as Argo CD or Flux.
+- Design resource ownership boundaries to prevent multiple tools from modifying the same object.
+- Organize change, verification, and handoff workflows between the infrastructure team and application development teams.
 
-## Vì sao cần phân định trách nhiệm?
+## Why Is Separating Responsibilities Necessary?
 
-Một hệ thống Kubernetes thường có hai nhóm thay đổi diễn ra với nhịp độ khác nhau. Nhóm thứ nhất tạo và duy trì môi trường để workload có thể chạy: mạng, cụm điều khiển, node, danh tính, quyền truy cập, lưu trữ và các thành phần nền tảng. Nhóm thứ hai đưa phiên bản ứng dụng vào môi trường đó: Deployment, Service, cấu hình, phiên bản image, số bản sao và quy tắc phát hành.
+A Kubernetes system typically has two groups of changes occurring at different cadences. The first group creates and maintains the environment where workloads can run: networking, control plane, nodes, identities, access permissions, storage, and platform components. The second group delivers application versions into that environment: Deployments, Services, configuration, image versions, replica counts, and release rules.
 
-Terraform được thiết kế để mô tả hạ tầng bằng cấu hình khai báo, lập kế hoạch thay đổi và quản lý vòng đời tài nguyên thông qua state. Các công cụ Kubernetes như kubectl, Helm và bộ điều khiển GitOps tập trung vào việc áp dụng hoặc duy trì trạng thái mong muốn của workload trong cụm. Chúng có thể thao tác lên cùng một API Kubernetes, nhưng phục vụ những mục tiêu vận hành khác nhau.
+Terraform is designed to describe infrastructure declaratively, plan changes, and manage resource lifecycles through state. Kubernetes tools such as kubectl, Helm, and GitOps controllers focus on applying or maintaining the desired state of workloads within the cluster. They may interact with the same Kubernetes API, but they serve different operational purposes.
 
-Nếu không thống nhất quyền sở hữu, hai công cụ có thể liên tục ghi đè thay đổi của nhau. Ví dụ, Terraform đặt số replica của một Deployment là hai, trong khi một bộ điều khiển khác tăng lên bốn. Lần `terraform apply` tiếp theo có thể đưa số replica về hai; bộ điều khiển còn lại lại điều chỉnh về bốn. Kết quả là trạng thái khó dự đoán, kế hoạch thay đổi gây nhiễu và việc xử lý sự cố trở nên phức tạp.
+Without agreed-upon ownership, two tools can continuously overwrite each other's changes. For example, Terraform sets a Deployment's replica count to two, while another controller scales it up to four. The next `terraform apply` may reset the replica count back to two; the other controller then adjusts it back to four. The result is unpredictable state, noisy change plans, and complicated troubleshooting.
 
-Ranh giới rõ ràng giúp mỗi tài nguyên có một nơi chịu trách nhiệm chính, đồng thời vẫn cho phép Terraform và công cụ triển khai phối hợp trong một quy trình thống nhất.
+Clear boundaries ensure each resource has a single primary owner while still allowing Terraform and deployment tools to coordinate within a unified workflow.
 
-## Terraform quản lý những gì?
+## What Does Terraform Manage?
 
-Terraform phù hợp với các tài nguyên có vòng đời tương đối dài và cần được quản lý có kiểm soát qua môi trường, tài khoản hoặc vùng triển khai. Trong bối cảnh Kubernetes, phạm vi thường gồm:
+Terraform is well-suited for resources with a relatively long lifecycle that require controlled management across environments, accounts, or deployment regions. In the context of Kubernetes, its scope typically includes:
 
-| Nhóm tài nguyên | Ví dụ | Trách nhiệm điển hình của Terraform |
+| Resource Group | Examples | Typical Terraform Responsibilities |
 |---|---|---|
-| Hạ tầng cụm | Cụm Kubernetes, control plane được quản lý, node pool hoặc nhóm máy chủ | Tạo, cấu hình, nâng cấp theo kế hoạch và hủy cụm khi được phê duyệt |
-| Mạng và kết nối | VPC/VNet, subnet, route, firewall/security group, load balancer nền tảng | Thiết lập đường kết nối và chính sách mạng ở lớp hạ tầng |
-| Danh tính và quyền | IAM/service account phía nhà cung cấp, vai trò truy cập cụm, liên kết danh tính | Cấp quyền cho người vận hành, node và workload theo mô hình bảo mật đã chọn |
-| Lưu trữ nền tảng | Disk, volume, storage account, cấu hình tích hợp CSI | Chuẩn bị dịch vụ lưu trữ và các phụ thuộc ở lớp hạ tầng |
-| Thành phần nền tảng | Add-on mạng, DNS, ingress controller, metrics hoặc policy engine | Cài đặt khi thành phần đó được xem là một phần của nền tảng và có chủ sở hữu rõ ràng |
-| Tài nguyên dùng chung | Namespace nền tảng, quota hoặc một số policy cấp cụm | Quản lý khi chúng thuộc hợp đồng vận hành của nền tảng và không bị công cụ khác quản lý |
+| Cluster infrastructure | Kubernetes cluster, managed control plane, node pools, or server groups | Create, configure, upgrade on schedule, and destroy the cluster when approved |
+| Networking and connectivity | VPC/VNet, subnets, routes, firewalls/security groups, foundational load balancers | Establish connectivity paths and network policies at the infrastructure layer |
+| Identity and permissions | Provider-side IAM/service accounts, cluster access roles, identity bindings | Grant permissions to operators, nodes, and workloads according to the chosen security model |
+| Foundational storage | Disks, volumes, storage accounts, CSI integration configuration | Provision storage services and dependencies at the infrastructure layer |
+| Platform components | Network add-ons, DNS, ingress controllers, metrics, or policy engines | Install when the component is treated as part of the platform and has a clear owner |
+| Shared resources | Platform namespaces, quotas, or certain cluster-level policies | Manage when they belong to the platform operational contract and are not managed by another tool |
 
-Phạm vi chính xác phụ thuộc nhà cung cấp và kiến trúc. Với dịch vụ Kubernetes được quản lý, Terraform thường tạo cụm, node pool, cấu hình mạng và quyền truy cập thông qua provider của nhà cung cấp. Với cụm tự vận hành, Terraform có thể cấp máy ảo, mạng, đĩa và các thành phần phụ trợ; công cụ cài đặt Kubernetes có thể đảm nhận phần khởi tạo cụm.
+The exact scope depends on the provider and architecture. With managed Kubernetes services, Terraform typically creates the cluster, node pools, network configuration, and access permissions via the cloud provider. With self-managed clusters, Terraform can provision virtual machines, networking, disks, and supporting components; a Kubernetes installation tool may handle cluster initialization.
 
-Terraform cũng có provider Kubernetes và Helm. Vì vậy, về mặt kỹ thuật, Terraform có thể tạo Namespace, ConfigMap, Secret, Deployment hoặc cài Helm chart. Khả năng này không có nghĩa mọi đối tượng ứng dụng đều nên được đưa vào Terraform. Quyết định cần dựa trên quyền sở hữu và vòng đời: tài nguyên đó có phải cấu hình nền tảng ổn định, hay là một phần của nhịp phát hành ứng dụng?
+Terraform also has Kubernetes and Helm providers. Therefore, technically, Terraform can create Namespaces, ConfigMaps, Secrets, Deployments, or install Helm charts. This capability does not mean every application object should be placed in Terraform. The decision should be based on ownership and lifecycle: is that resource a stable platform configuration, or is it part of the application release cadence?
 
-## Công cụ triển khai ứng dụng quản lý những gì?
+## What Do Application Deployment Tools Manage?
 
-Sau khi cụm sẵn sàng, nhóm ứng dụng cần một quy trình phát hành thường xuyên. Các công cụ dưới đây hỗ trợ những kiểu quy trình khác nhau:
+Once the cluster is ready, application teams need a frequent release workflow. The tools below support different workflow styles:
 
-- **kubectl** gửi manifest hoặc lệnh trực tiếp đến Kubernetes API. Nó hữu ích cho thao tác có chủ đích, kiểm tra và xử lý sự cố; các lệnh thủ công cần được ghi nhận để tránh tạo ra cấu hình ngoài quy trình.
-- **Helm** đóng gói các manifest thành chart, cho phép cấu hình bằng values, quản lý phiên bản release, nâng cấp và rollback. Helm thường phù hợp với ứng dụng có nhiều tài nguyên Kubernetes cần phát hành cùng nhau.
-- **Argo CD hoặc Flux** theo dõi cấu hình được lưu trong Git và liên tục đối chiếu trạng thái trong cụm với trạng thái đã khai báo. Đây là cách tiếp cận GitOps, phù hợp khi muốn thay đổi ứng dụng đi qua review và lịch sử commit.
-- **Pipeline CI/CD** kiểm thử, xây dựng image, quét image, cập nhật manifest hoặc chart và kích hoạt quá trình phát hành. Pipeline thường điều phối các công cụ trên thay vì tự trở thành nơi lưu trạng thái lâu dài của cụm.
+- **kubectl** sends manifests or commands directly to the Kubernetes API. It is useful for targeted operations, inspection, and troubleshooting; manual commands should be recorded to avoid creating out-of-band configuration.
+- **Helm** packages manifests into charts, allows configuration via values, and manages release versions, upgrades, and rollbacks. Helm is often well-suited for applications with multiple Kubernetes resources that need to be released together.
+- **Argo CD or Flux** watches configuration stored in Git and continuously reconciles cluster state with the declared state. This is the GitOps approach, suitable when you want application changes to go through code review and commit history.
+- **CI/CD pipelines** run tests, build images, scan images, update manifests or charts, and trigger releases. Pipelines typically orchestrate the tools above rather than becoming the long-term source of cluster state themselves.
 
-Nhóm ứng dụng thường sở hữu Deployment, StatefulSet, DaemonSet của ứng dụng, Service, Ingress hoặc Gateway route ở cấp ứng dụng, ConfigMap, Secret được cung cấp theo cơ chế bảo mật của tổ chức, HPA, Job và phiên bản image. Nhóm nền tảng vẫn có thể đặt tiêu chuẩn, policy và giới hạn cho các đối tượng đó.
+Application teams typically own application Deployments, StatefulSets, DaemonSets, application-level Services, Ingress or Gateway routes, ConfigMaps, Secrets provisioned through the organization's security mechanism, HPAs, Jobs, and image versions. The platform team can still enforce standards, policies, and limits on those objects.
 
-Không có một danh sách tài nguyên áp dụng cho mọi tổ chức. Chẳng hạn, một Ingress Controller là thành phần nền tảng, trong khi một Ingress định tuyến đến ứng dụng cụ thể thường thuộc nhóm ứng dụng. Tương tự, Namespace có thể do nền tảng tạo trước, còn các Deployment bên trong do nhóm ứng dụng quản lý.
+There is no single resource list that fits every organization. For example, an Ingress Controller is a platform component, while an Ingress routing to a specific application typically belongs to the application team. Similarly, a Namespace may be pre-created by the platform team, while the Deployments inside it are managed by the application team.
 
-## Ranh giới trách nhiệm đề xuất
+## Recommended Responsibility Boundaries
 
-Một cách phân chia dễ vận hành là coi Terraform quản lý **nơi ứng dụng chạy**, còn công cụ phát hành quản lý **ứng dụng chạy như thế nào**.
+An easy-to-operate division is to treat Terraform as managing **where the application runs**, and deployment tools as managing **how the application runs**.
 
 ```mermaid
 flowchart TB
-    subgraph TF[Terraform - vòng đời nền tảng]
-        A[Cloud account và mạng]
-        B[Cụm Kubernetes và node pool]
-        C[Danh tính và quyền truy cập]
-        D[Add-on nền tảng dùng chung]
+    subgraph TF[Terraform - platform lifecycle]
+        A[Cloud account and networking]
+        B[Kubernetes cluster and node pools]
+        C[Identity and access permissions]
+        D[Shared platform add-ons]
         A --> B
         B --> C
         B --> D
     end
-    subgraph APP[Công cụ triển khai ứng dụng]
-        E[Git repository của ứng dụng]
-        F[CI: kiểm thử và đóng gói image]
-        G[Helm hoặc GitOps controller]
-        H[Deployment, Service và cấu hình ứng dụng]
+    subgraph APP[Application deployment tools]
+        E[Application Git repository]
+        F[CI: testing and image packaging]
+        G[Helm or GitOps controller]
+        H[Deployment, Service, and application config]
         E --> F --> G --> H
     end
-    B -->|Cung cấp endpoint và thông tin truy cập| G
+    B -->|Provides endpoint and access details| G
 ```
 
-Terraform tạo cụm và cung cấp đầu ra cần thiết như endpoint, chứng thư CA hoặc thông tin tham chiếu để quy trình triển khai kết nối. Thông tin xác thực nên được lấy qua cơ chế danh tính ngắn hạn hoặc secret manager phù hợp; tránh ghi token nhạy cảm trực tiếp vào mã nguồn hay đầu ra state có quyền truy cập rộng.
+Terraform creates the cluster and provides necessary outputs such as the endpoint, CA certificate, or reference details so the deployment workflow can connect. Credentials should be obtained through short-lived identity mechanisms or an appropriate secret manager; avoid writing sensitive tokens directly into source code or state outputs with broad access.
 
-Sau khi cụm sẵn sàng, pipeline hoặc GitOps controller triển khai ứng dụng. Quy trình ứng dụng có thể chạy độc lập nhiều lần mà không cần `terraform apply` mỗi khi đổi image hoặc số replica. Ngược lại, thay đổi node pool hay mạng không nên buộc nhóm ứng dụng phát hành lại toàn bộ workload.
+Once the cluster is ready, pipelines or GitOps controllers deploy the application. Application workflows can run independently many times without needing `terraform apply` whenever an image or replica count changes. Conversely, node pool or network changes should not force application teams to re-release all workloads.
 
-Ví dụ về cấu trúc kho mã:
+Example repository structure:
 
 ```text
 infrastructure/
@@ -101,97 +101,97 @@ applications/
     overlays/
 ```
 
-Đây là một cách tổ chức minh họa. Có thể dùng kho riêng cho hạ tầng và ứng dụng, hoặc mono-repo với quyền review riêng. Điều quan trọng là quy trình thay đổi, quyền ghi và chủ sở hữu của từng thư mục phải rõ ràng.
+This is an illustrative organization approach. You can use separate repositories for infrastructure and applications, or a monorepo with separate review permissions. What matters is that the change workflow, write permissions, and owner of each directory must be clear.
 
-## Khi nào Terraform có thể quản lý tài nguyên bên trong cụm?
+## When Can Terraform Manage In-Cluster Resources?
 
-Có những trường hợp hợp lý để Terraform quản lý tài nguyên Kubernetes hoặc Helm release:
+There are valid cases for Terraform to manage Kubernetes resources or Helm releases:
 
-1. Tài nguyên là điều kiện để cụm hoạt động, ví dụ một add-on nền tảng cần có trước khi workload được triển khai.
-2. Tài nguyên có vòng đời gắn chặt với cụm và thay đổi ít, ví dụ một số Namespace nền tảng, policy cấp cụm hoặc cấu hình tích hợp.
-3. Nhóm nền tảng chịu trách nhiệm từ đầu đến cuối và đã xác định Terraform là nguồn khai báo duy nhất cho các tài nguyên đó.
-4. Quy trình tạo cụm và cài thành phần nền tảng có thứ tự rõ ràng, xử lý được phụ thuộc và quyền truy cập.
+1. The resource is a prerequisite for the cluster to function, such as a foundational add-on needed before workloads are deployed.
+2. The resource has a lifecycle tightly coupled to the cluster and changes infrequently, such as certain platform Namespaces, cluster-level policies, or integration configurations.
+3. The platform team is responsible end-to-end and has designated Terraform as the sole declarative source for those resources.
+4. The cluster creation and platform component installation workflow has a clear ordering that handles dependencies and access permissions.
 
-Ví dụ, một Helm chart cho thành phần giám sát dùng chung có thể được cài bởi Terraform nếu nhóm nền tảng quản lý cả phiên bản chart lẫn cấu hình của nó. Khi đó, GitOps hoặc một pipeline khác không được đồng thời quản lý cùng release.
+For example, a Helm chart for a shared monitoring component can be installed by Terraform if the platform team manages both the chart version and its configuration. In that case, GitOps or another pipeline must not simultaneously manage the same release.
 
-Ngược lại, ứng dụng nghiệp vụ thường phát hành nhiều lần mỗi ngày và có quy trình rollback riêng. Đưa toàn bộ Deployment và Helm release của ứng dụng vào cùng state Terraform với mạng và cụm làm tăng phạm vi ảnh hưởng của mỗi lần apply. Một thay đổi image có thể khiến người vận hành phải chạy quy trình có quyền thay đổi hạ tầng rộng hơn mức cần thiết.
+Conversely, business applications often release multiple times a day and have their own rollback workflows. Putting all application Deployments and Helm releases into the same Terraform state as networking and the cluster increases the blast radius of every apply. A simple image change could force operators to run a workflow that holds broader infrastructure modification permissions than necessary.
 
-Nếu vẫn chọn Terraform để quản lý workload, hãy giới hạn rõ module, state, quyền truy cập và quy trình review. Không để Terraform và GitOps cùng ghi vào một đối tượng hoặc cùng quản lý một Helm release.
+If you still choose Terraform to manage workloads, clearly scope modules, state, access permissions, and review workflows. Do not allow Terraform and GitOps to write to the same object or manage the same Helm release concurrently.
 
-## Tránh xung đột giữa các công cụ
+## Avoiding Conflicts Between Tools
 
-Kubernetes cho phép nhiều client gửi cập nhật đến API server. Vì thế, chỉ đặt tên công cụ trong tài liệu là chưa đủ; cần quy định quyền sở hữu ở cấp tài nguyên và trường dữ liệu.
+Kubernetes allows multiple clients to send updates to the API server. Therefore, merely naming tools in documentation is not enough; ownership must be defined at the resource and field levels.
 
-Một số nguyên tắc thực hành:
+Some practical principles:
 
-- **Một chủ sở hữu cho mỗi đối tượng:** xác định công cụ chịu trách nhiệm tạo, cập nhật và xóa từng Deployment, Helm release, Namespace hoặc add-on.
-- **Một nguồn khai báo cho mỗi trường được quản lý:** tránh để Terraform đặt `spec.replicas` trong khi một bộ điều khiển khác cũng liên tục ghi trường đó. Nếu dùng Horizontal Pod Autoscaler, hãy thiết kế cấu hình để bộ điều khiển scale và công cụ triển khai không tranh quyền sở hữu replica.
-- **Tách state theo vòng đời và quyền hạn:** state hạ tầng cụm nên có phạm vi và quyền truy cập phù hợp với thay đổi mạng, node và IAM; ứng dụng nên có quy trình phát hành với quyền hẹp hơn.
-- **Quy định ranh giới add-on:** lập danh sách add-on do Terraform cài, add-on do nhà cung cấp quản lý và add-on do GitOps quản lý. Không đưa một chart vào hai cơ chế cài đặt.
-- **Quản lý bí mật đúng cách:** không commit kubeconfig, token hay mật khẩu. Hạn chế dữ liệu nhạy cảm trong state, bảo vệ backend, mã hóa khi lưu và kiểm soát người có quyền đọc state.
-- **Có quy trình bàn giao:** Terraform chỉ báo cụm và phụ thuộc nền tảng đã sẵn sàng sau khi kiểm tra thành công; pipeline ứng dụng chỉ triển khai khi endpoint, quyền và các add-on bắt buộc hoạt động.
-- **Xử lý drift có chủ đích:** phân biệt thay đổi ngoài quy trình với thay đổi tự động hợp lệ như replica do HPA điều chỉnh. Không áp dụng kế hoạch chỉ để xóa mọi khác biệt trước khi hiểu nguyên nhân.
+- **One owner per object:** define which tool is responsible for creating, updating, and deleting each Deployment, Helm release, Namespace, or add-on.
+- **One declarative source per managed field:** avoid having Terraform set `spec.replicas` while another controller continuously writes that field. If using a Horizontal Pod Autoscaler, design the configuration so the scaling controller and deployment tool do not contend for replica ownership.
+- **Separate state by lifecycle and permissions:** cluster infrastructure state should have scope and access permissions appropriate for network, node, and IAM changes; applications should have a release workflow with narrower permissions.
+- **Define add-on boundaries:** list add-ons installed by Terraform, add-ons managed by the cloud provider, and add-ons managed by GitOps. Do not place a single chart under two installation mechanisms.
+- **Manage secrets properly:** do not commit kubeconfigs, tokens, or passwords. Minimize sensitive data in state, protect the backend, encrypt at rest, and control who can read state.
+- **Establish a handoff process:** Terraform only marks the cluster and platform dependencies ready after verification succeeds; application pipelines only deploy when endpoints, permissions, and required add-ons are operational.
+- **Handle drift intentionally:** distinguish out-of-band changes from valid automated changes such as replicas adjusted by HPA. Do not apply a plan just to erase every difference before understanding the root cause.
 
-Khi cần chuyển quyền sở hữu, hãy thực hiện như một thay đổi có kế hoạch: xác định công cụ mới, ngừng reconcile từ công cụ cũ, nhập hoặc bàn giao trạng thái theo cơ chế phù hợp, rồi xác minh công cụ mới nhận đúng đối tượng. Không xóa đối tượng đang chạy chỉ để làm sạch state nếu chưa đánh giá tác động.
+When ownership needs to be transferred, execute it as a planned change: identify the new tool, stop reconciliation from the old tool, import or hand off state through the appropriate mechanism, and verify the new tool adopts the object correctly. Do not delete a running object merely to clean up state without assessing the impact.
 
-## Quy trình phối hợp từ tạo cụm đến phát hành
+## Coordinated Workflow from Cluster Creation to Release
 
-Một quy trình mẫu có thể gồm các bước sau:
+A sample workflow can include the following steps:
 
-1. **Chuẩn bị thay đổi hạ tầng.** Nhóm nền tảng cập nhật Terraform, định dạng và xác thực cấu hình, kiểm tra provider/module và chạy `terraform plan` để xem tài nguyên sẽ được tạo, sửa hoặc xóa.
-2. **Review kế hoạch.** Người có thẩm quyền kiểm tra tác động, đặc biệt với thay đổi thay thế cụm, node pool, mạng, IAM và lưu trữ. Chỉ áp dụng kế hoạch đã được duyệt.
-3. **Tạo hoặc cập nhật cụm.** Chạy `terraform apply` theo quy trình được kiểm soát. Sau đó xác minh cụm truy cập được, node sẵn sàng và các tích hợp nền tảng cần thiết hoạt động.
-4. **Cung cấp thông tin kết nối.** Xuất hoặc phân phối endpoint và cơ chế xác thực an toàn cho pipeline/GitOps. Tránh chia sẻ thông tin truy cập rộng hơn phạm vi cần thiết.
-5. **Phát hành ứng dụng.** Pipeline kiểm thử và đẩy image; Helm hoặc GitOps controller cập nhật workload theo cấu hình đã review. Theo dõi rollout và kiểm tra health/readiness.
-6. **Theo dõi và rollback.** Nếu rollout lỗi, nhóm ứng dụng rollback phiên bản ứng dụng theo cơ chế của công cụ phát hành. Nếu nguyên nhân nằm ở hạ tầng, nhóm nền tảng xử lý bằng quy trình Terraform tương ứng.
+1. **Prepare infrastructure changes.** The platform team updates Terraform, formats and validates the configuration, checks providers/modules, and runs `terraform plan` to inspect resources to be created, modified, or destroyed.
+2. **Review the plan.** Authorized reviewers inspect the impact, especially changes replacing the cluster, node pools, networking, IAM, and storage. Only apply an approved plan.
+3. **Create or update the cluster.** Run `terraform apply` through a controlled workflow. Then verify the cluster is reachable, nodes are ready, and required platform integrations are functioning.
+4. **Provide connection details.** Export or distribute the endpoint and secure authentication mechanism to pipelines/GitOps. Avoid sharing access credentials more broadly than necessary.
+5. **Release the application.** The pipeline tests and pushes the image; Helm or the GitOps controller updates workloads according to reviewed configuration. Monitor the rollout and verify health/readiness.
+6. **Monitor and roll back.** If a rollout fails, the application team rolls back the application version using the release tool's mechanism. If the root cause lies in infrastructure, the platform team addresses it via the corresponding Terraform workflow.
 
-Hai quy trình có thể được tự động hóa trong một hệ thống CI/CD, nhưng nên có quyền, phê duyệt và lịch sử thay đổi phù hợp với mức ảnh hưởng của từng loại tài nguyên.
+Both workflows can be automated within a single CI/CD system, but they should have permissions, approvals, and change histories commensurate with the impact level of each resource type.
 
-## Ví dụ tình huống
+## Scenario Example
 
-Một nhóm triển khai dịch vụ `catalog-api` lên cụm Kubernetes. Cụm chạy trên hạ tầng đám mây, có ba node worker, một ingress controller dùng chung và một GitOps controller.
+A team deploys the `catalog-api` service onto a Kubernetes cluster. The cluster runs on cloud infrastructure with three worker nodes, a shared ingress controller, and a GitOps controller.
 
-| Thay đổi | Công cụ phù hợp | Lý do |
+| Change | Appropriate Tool | Reason |
 |---|---|---|
-| Tăng node pool từ ba lên năm node | Terraform | Thay đổi năng lực hạ tầng và vòng đời node |
-| Tạo subnet mới cho node | Terraform | Thuộc mạng nền tảng |
-| Nâng phiên bản ingress controller dùng chung | Công cụ đang sở hữu add-on, ví dụ Terraform hoặc GitOps | Phải theo đúng một chủ sở hữu đã được quy định |
-| Phát hành image `catalog-api` phiên bản mới | Pipeline ứng dụng và Helm/GitOps | Là thay đổi phiên bản ứng dụng |
-| Tăng số replica theo lưu lượng | HPA | Đây là điều chỉnh runtime do autoscaler đảm nhiệm |
-| Tạo database được quản lý bên ngoài cụm | Terraform hoặc quy trình hạ tầng dữ liệu | Là dịch vụ hạ tầng có vòng đời độc lập với release ứng dụng |
+| Scale node pool from three to five nodes | Terraform | Changes infrastructure capacity and node lifecycle |
+| Create a new subnet for nodes | Terraform | Belongs to foundational networking |
+| Upgrade the shared ingress controller version | The tool currently owning the add-on, e.g., Terraform or GitOps | Must follow the single designated owner |
+| Release a new `catalog-api` image version | Application pipeline and Helm/GitOps | It is an application version change |
+| Increase replica count based on traffic | HPA | This is a runtime adjustment handled by the autoscaler |
+| Create a managed database outside the cluster | Terraform or data infrastructure workflow | It is an infrastructure service with a lifecycle independent of application releases |
 
-Giả sử Terraform quản lý Deployment của `catalog-api` với hai replica, còn HPA tự điều chỉnh số replica theo CPU. Nếu cấu hình Terraform liên tục khẳng định giá trị replica bằng hai, lần apply có thể xung đột với HPA. Thiết kế cần thống nhất rằng HPA chịu trách nhiệm số replica trong runtime và cấu hình triển khai không giành lại trường này. Cách biểu diễn cụ thể phụ thuộc provider và phiên bản tài nguyên; phải kiểm tra hành vi lập kế hoạch trước khi áp dụng.
+Suppose Terraform manages the `catalog-api` Deployment with two replicas, while HPA adjusts the replica count based on CPU. If the Terraform configuration continuously asserts a replica value of two, an apply may conflict with HPA. The design must agree that HPA is responsible for the replica count at runtime and the deployment configuration does not reclaim this field. The exact representation depends on the provider and resource version; planning behavior must be tested before applying.
 
-Tình huống này cho thấy ranh giới không chỉ nằm ở tên công cụ. Nó còn nằm ở việc công cụ nào được phép điều khiển một trường cụ thể trong suốt vòng đời tài nguyên.
+This scenario shows that boundaries do not lie solely in tool names. They also lie in which tool is permitted to control a specific field throughout the resource's lifecycle.
 
-## Kiểm tra trước khi thay đổi
+## Pre-Change Checks
 
-Trước khi thêm một tài nguyên Kubernetes vào Terraform hoặc chuyển nó sang Helm/GitOps, hãy trả lời:
+Before adding a Kubernetes resource to Terraform or moving it to Helm/GitOps, answer:
 
-1. Tài nguyên thuộc nền tảng dùng chung hay thuộc một ứng dụng cụ thể?
-2. Ai chịu trách nhiệm tạo, cập nhật, rollback và xóa tài nguyên?
-3. Công cụ nào hiện đang quản lý đối tượng và những trường nào nó ghi?
-4. Có HPA, operator hoặc controller nào khác cũng điều chỉnh trạng thái này không?
-5. Tài nguyên có cần thay đổi độc lập với cụm hoặc release ứng dụng không?
-6. State, quyền truy cập, bí mật và quy trình khôi phục đã phù hợp với phạm vi ảnh hưởng chưa?
-7. Có thể chứng minh thay đổi bằng plan, review, rollout status và kiểm tra sau triển khai không?
+1. Does the resource belong to the shared platform or to a specific application?
+2. Who is responsible for creating, updating, rolling back, and deleting the resource?
+3. Which tool currently manages the object, and which fields does it write?
+4. Is there an HPA, operator, or another controller that also adjusts this state?
+5. Does the resource need to change independently of the cluster or application releases?
+6. Are state, access permissions, secrets, and recovery procedures aligned with the blast radius?
+7. Can the change be verified through a plan, review, rollout status, and post-deployment checks?
 
-Nếu chưa trả lời được ai sở hữu đối tượng, chưa nên đưa đối tượng đó vào một công cụ quản lý mới. Hãy thống nhất chủ sở hữu và cách bàn giao trước khi thay đổi cấu hình.
+If you cannot answer who owns the object, you should not bring that object under a new management tool yet. Agree on the owner and handoff procedure before changing configuration.
 
-## Những hiểu lầm thường gặp
+## Common Misconceptions
 
-**“Terraform có provider Kubernetes nên mọi manifest đều nên nằm trong Terraform.”** Provider chỉ cung cấp khả năng quản lý. Việc có nên dùng hay không phụ thuộc nhịp thay đổi, quyền hạn, state và chủ sở hữu tài nguyên.
+**"Terraform has a Kubernetes provider, so every manifest should live in Terraform."** A provider only supplies management capability. Whether to use it depends on change cadence, permissions, state, and resource ownership.
 
-**“Helm thay thế Terraform.”** Helm quản lý release của chart trong Kubernetes; nó không thay thế toàn bộ việc tạo mạng, cụm, node pool hoặc quyền ở lớp nhà cung cấp.
+**"Helm replaces Terraform."** Helm manages chart releases inside Kubernetes; it does not replace provisioning networks, clusters, node pools, or cloud-provider-layer permissions.
 
-**“GitOps tự động giải quyết mọi xung đột.”** GitOps giúp đối chiếu trạng thái với Git, nhưng vẫn có thể xung đột nếu Terraform hoặc một controller khác sửa cùng đối tượng. Cần ranh giới sở hữu rõ ràng.
+**"GitOps automatically resolves every conflict."** GitOps reconciles state against Git, but conflicts still happen if Terraform or another controller modifies the same object. Clear ownership boundaries are still required.
 
-**“Chỉ cần tách hai kho Git là đủ.”** Hai kho riêng giúp phân quyền và review, nhưng không ngăn hai hệ thống cùng ghi vào một tài nguyên. Cần kiểm soát cả quyền sở hữu trong cụm.
+**"Simply separating two Git repositories is enough."** Two separate repositories help with permissions and reviews, but they do not prevent two systems from writing to the same resource. Ownership inside the cluster must also be controlled.
 
-**“Terraform plan luôn phản ánh mọi thay đổi runtime.”** Plan phản ánh cách Terraform nhìn thấy tài nguyên qua provider và state. Các controller, autoscaler và thay đổi ngoài Terraform có thể tạo khác biệt; cần hiểu drift trước khi apply.
+**"Terraform plan always reflects every runtime change."** A plan reflects how Terraform sees resources through the provider and state. Controllers, autoscalers, and out-of-band changes can create differences; understand drift before applying.
 
-## Kết luận
+## Conclusion
 
-Terraform thường là công cụ phù hợp để tạo và duy trì hạ tầng Kubernetes cùng các thành phần nền tảng có vòng đời dài. Helm, kubectl, pipeline CI/CD và GitOps thường phù hợp hơn với vòng đời phát hành ứng dụng. Terraform vẫn có thể quản lý một số tài nguyên trong cụm, miễn là phạm vi đó được xác định rõ và mỗi đối tượng chỉ có một chủ sở hữu điều khiển.
+Terraform is usually the right tool for creating and maintaining Kubernetes infrastructure along with long-lived platform components. Helm, kubectl, CI/CD pipelines, and GitOps are generally better suited for the application release lifecycle. Terraform can still manage certain in-cluster resources, provided that scope is clearly defined and each object has only a single controlling owner.
 
-Khi thiết kế quy trình, hãy bắt đầu từ vòng đời và quyền sở hữu của tài nguyên, sau đó mới chọn công cụ. Cách làm này giúp nhóm nền tảng thay đổi cụm có kiểm soát, nhóm ứng dụng phát hành độc lập và cả hai phối hợp mà không ghi đè trạng thái của nhau.
+When designing workflows, start from the resource's lifecycle and ownership, and only then choose the tool. This approach enables the platform team to modify the cluster in a controlled manner, allows application teams to release independently, and lets both coordinate without overwriting each other's state.

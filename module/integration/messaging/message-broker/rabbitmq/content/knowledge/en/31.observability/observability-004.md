@@ -1,24 +1,24 @@
-# Đo tuổi thông điệp và độ trễ nghiệp vụ đầu cuối
+# Measuring Message Age and End-to-End Business Latency
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **tuổi message** (*message age*), **thời gian chờ trong queue**, **thời gian xử lý consumer**, **độ trễ publish/confirm** và **độ trễ nghiệp vụ đầu cuối** (*end-to-end business latency*).
-2. Xây dựng hợp đồng timestamp nhất quán từ lúc một sự kiện nghiệp vụ phát sinh, qua producer, RabbitMQ, retry/DLX, consumer cho đến khi **commit thành công**.
-3. Hiểu những gì RabbitMQ tự đo được, những gì **không suy ra được** từ queue depth và giới hạn của `head_message_timestamp`.
-4. Ghi metrics độ trễ bằng **Micrometer Timer/histogram** từ Java/Spring AMQP, đồng thời dùng RabbitMQ Prometheus exporter để quan sát backlog, ready/unacked và tốc độ xử lý.
-5. Tính P50/P95/P99, tỷ lệ hoàn tất trong ngưỡng SLO và cảnh báo message bị mắc kẹt mà không nhầm publisher confirm với nghiệp vụ đã hoàn tất.
-6. Xử lý đồng hồ lệch, timestamp bị thiếu, đơn vị giây/mili-giây, retry, redelivery, dead-lettering và stream replay.
-7. Thiết kế bài integration test đo thời gian có timeout hữu hạn, trace theo event ID, khoanh vùng nghẽn và ngăn metric cardinality tăng không kiểm soát.
+1. Distinguish **message age**, **queue waiting time**, **consumer processing time**, **publish/confirm latency**, and **end-to-end business latency**.
+2. Establish a consistent timestamp contract from the moment a business event is created, through the producer, RabbitMQ, retry/DLX, and consumer, up to **successful commit**.
+3. Understand what RabbitMQ can measure natively, what **cannot be inferred** from queue depth, and the limitations of `head_message_timestamp`.
+4. Record latency metrics using **Micrometer Timer/histograms** from Java/Spring AMQP alongside the RabbitMQ Prometheus exporter to monitor backlogs, ready/unacked counts, and processing rates.
+5. Compute P50/P95/P99, SLO compliance ratio, and stuck-message alerts without mistaking publisher confirms for completed business processing.
+6. Handle clock skew, missing timestamps, seconds vs. milliseconds units, retries, redeliveries, dead-lettering, and stream replays.
+7. Design finite-timeout integration tests, trace by event ID, isolate bottlenecks, and prevent unbounded metric cardinality growth.
 
-Bài học thuộc chương **Quan sát hệ thống** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Trong hệ thống messaging bất đồng bộ bằng RabbitMQ, exchange/queue/binding/routing cùng Java hoặc Spring AMQP đưa message đi qua nhiều service; publisher confirms, consumer acknowledgement, retry, DLX, quorum queue, điều tiết tải và vận hành cluster ảnh hưởng đáng kể đến **khoảng thời gian người dùng thực sự chờ kết quả**. Một hệ thống có queue depth bằng 0 **vẫn có thể xử lý chậm**; ngược lại một queue chứa nhiều message chưa chắc vi phạm SLA nếu hệ thống cố ý xử lý theo batch.
+This lesson belongs to the **Observability** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. In asynchronous RabbitMQ messaging systems, exchanges/queues/bindings/routing along with Java or Spring AMQP move messages across multiple services; publisher confirms, consumer acknowledgements, retries, DLX, quorum queues, load throttling, and cluster operations significantly affect **how long users actually wait for results**. A system with queue depth equal to 0 **can still process slowly**; conversely, a queue holding many messages is not necessarily breaching SLA if it intentionally processes in batches.
 
-> **Thông điệp chính:** Số lượng message và tốc độ publish/consume nói về **áp lực của broker**. Tuổi message nói về **độ cũ** của một phần dữ liệu; độ trễ nghiệp vụ đầu cuối đo từ **thời điểm nghiệp vụ được xác lập** đến **khi tác dụng nghiệp vụ đã commit**, không phải từ lúc RabbitMQ nhận message đến khi publisher nhận ACK.
+> **Key message:** Message counts and publish/consume rates describe **broker pressure**. Message age describes the **staleness** of a piece of data; end-to-end business latency measures from **when the business fact is established** to **when the business side effect has committed**—not from when RabbitMQ receives a message to when the publisher receives an ACK.
 
-## 1. Đặt các timestamp trên cùng một trục thời gian
+## 1. Placing Timestamps on a Single Timeline
 
-Ví dụ hệ thống bán hàng: Orders ghi đơn hàng, phát sự kiện `OrderCreated`, Inventory cập nhật tồn kho và sau đó ACK message.
+Example e-commerce system: Orders persists an order and emits an `OrderCreated` event; Inventory updates stock and then ACKs the message.
 
 ~~~mermaid
 sequenceDiagram
@@ -28,124 +28,124 @@ sequenceDiagram
     participant Q as RabbitMQ queue
     participant C as Inventory consumer
     participant D as Inventory DB
-    U->>O: Tạo đơn hàng
+    U->>O: Create order
     O->>O: Commit order + event (t0)
-    O->>P: Outbox worker nhận event
+    O->>P: Outbox worker picks up event
     P->>Q: Publish start (t1)
     Q-->>P: Publisher confirm (t2)
-    Note over Q: Chờ delivery; retry/DLX nếu có
+    Note over Q: Wait for delivery; retry/DLX if any
     Q->>C: Deliver (t3)
-    C->>D: Xử lý + commit (t4)
+    C->>D: Process + commit (t4)
     D-->>C: Commit success
     C-->>Q: Consumer ACK (t5)
 ~~~
 
-**Quy ước đo** cho bài này:
+**Measurement convention** for this lesson:
 
-| Mốc | Thời điểm | Đo ở đâu? | Ý nghĩa |
+| Milestone | Moment | Where Measured? | Meaning |
 | --- | --- | --- | --- |
-| `t0` | Sự kiện nghiệp vụ được commit vào DB/outbox | Orders | Bắt đầu **business E2E** |
-| `t1` | Producer gọi publish | Producer | Bắt đầu đo quá trình gửi |
-| `t2` | Producer nhận publisher confirm | Producer | Broker xác nhận publish theo semantics queue |
-| `t3` | Consumer nhận delivery | Inventory | Đo tuổi message ở lúc **được giao** |
-| `t4` | Consumer hoàn tất DB commit nghiệp vụ | Inventory | **Kết thúc business E2E** thành công |
-| `t5` | Consumer gửi ACK (hoặc container tự ACK sau return) | Consumer/broker | Kết thúc delivery protocol, **không** phải mốc business commit |
+| `t0` | Business event committed to DB/outbox | Orders | Start of **business E2E** |
+| `t1` | Producer invokes publish | Producer | Start of send measurement |
+| `t2` | Producer receives publisher confirm | Producer | Broker accepted publish per queue semantics |
+| `t3` | Consumer receives delivery | Inventory | Measure message age at **delivery time** |
+| `t4` | Consumer completes business DB commit | Inventory | **End of successful business E2E** |
+| `t5` | Consumer sends ACK (or container ACKs after return) | Consumer/broker | End of delivery protocol, **not** business commit milestone |
 
-Giữa `t1` và `t3` còn có thời điểm message thực sự được enqueue ở broker. RabbitMQ không tự cung cấp đầy đủ **per-message broker enqueue timestamp** có thể luôn đọc được cho mọi queue/protocol. Đừng gán `t2` (publisher confirm) bằng chính thời điểm enqueue hoặc lấy nó làm bắt đầu hàng đợi nếu không có phép đo bổ sung.
+Between `t1` and `t3` lies the instant the message was actually enqueued on the broker. RabbitMQ does not automatically expose a universally readable **per-message broker enqueue timestamp** for every queue/protocol. Do not equate `t2` (publisher confirm) with enqueue time or treat it as the start of queue wait without supplementary measurement.
 
-### Các loại độ trễ cần phân biệt
+### Latency Types to Distinguish
 
-| Metric | Công thức hoặc phương pháp | Đang trả lời câu hỏi nào? |
+| Metric | Formula or Method | Question Answered |
 | --- | --- | --- |
-| **Business E2E latency** | `t4 − t0` | Người dùng/hệ thống tiếp theo phải chờ bao lâu để thay đổi có hiệu lực? |
-| **Event age at delivery** | `t3 − t0` | Khi đến consumer, sự kiện đã cũ bao nhiêu? |
-| **Approx. publish-to-delivery lag** | `t3 − t1` | Từ lúc publisher gửi đến lúc consumer nhận bao lâu? |
-| **Publisher confirm latency** | `t2 − t1` | Broker xác nhận publish mất bao lâu? |
-| **Consumer processing time** | Đo **`System.nanoTime()`** trước/sau xử lý + DB commit | Handler/DB mất bao lâu? |
-| **Queue waiting time thực** | Broker enqueue → consumer delivery | Message nằm chờ ở broker bao lâu? |
-| **Queue head age** | Hiện tại − timestamp của message đầu queue, **nếu đo được** | Message ở đầu queue đã có timestamp bao lâu? |
-| **Consumer ACK delay** | Sau commit đến broker nhận ACK | Cơ chế delivery kết thúc chậm đến đâu? |
+| **Business E2E latency** | `t4 − t0` | How long do users/downstream systems wait for the change to take effect? |
+| **Event age at delivery** | `t3 − t0` | How old is the event when it reaches the consumer? |
+| **Approx. publish-to-delivery lag** | `t3 − t1` | How long from producer send to consumer receipt? |
+| **Publisher confirm latency** | `t2 − t1` | How long did the broker take to confirm the publish? |
+| **Consumer processing time** | Measure **`System.nanoTime()`** before/after handler + DB commit | How long did the handler/DB take? |
+| **True queue waiting time** | Broker enqueue → consumer delivery | How long did the message wait in the broker? |
+| **Queue head age** | Now − timestamp of head message, **if available** | How old is the timestamp on the message at the head of the queue? |
+| **Consumer ACK delay** | After commit until broker receives ACK | How slow did the delivery protocol finish? |
 
-Queue waiting time thực **không** đồng nhất với `t3 − t1`: số này có thể chứa thời gian network, broker routing, xác nhận, ứng dụng nối lại kết nối hoặc retry, và không ghi nhận chính xác thời điểm enqueue.
+True queue waiting time is **not** identical to `t3 − t1`: that delta can include network time, broker routing, confirmation, application reconnects, or retries, and does not capture exact enqueue time.
 
-### Minh họa số liệu
+### Numerical Illustration
 
-Giả sử các mốc UTC của một event:
+Suppose UTC timestamps for one event are:
 
-| Mốc | Thời điểm | |
+| Milestone | Timestamp | |
 | --- | --- | --- |
-| `t0` | 12:00:00.000 | Orders commit outbox event |
-| `t1` | 12:00:00.120 | Publisher gửi |
-| `t2` | 12:00:00.170 | Nhận confirm |
-| `t3` | 12:00:03.200 | Consumer nhận delivery |
-| `t4` | 12:00:03.480 | Inventory commit |
-| `t5` | 12:00:03.500 | Consumer gửi ACK |
+| `t0` | 12:00:00.000 | Orders commits outbox event |
+| `t1` | 12:00:00.120 | Publisher sends |
+| `t2` | 12:00:00.170 | Confirm received |
+| `t3` | 12:00:03.200 | Consumer receives delivery |
+| `t4` | 12:00:03.480 | Inventory commits |
+| `t5` | 12:00:03.500 | Consumer sends ACK |
 
-Khi đó:
+Then:
 
 ~~~text
 Business E2E         = t4 - t0 = 3480 ms
 Age at delivery      = t3 - t0 = 3200 ms
-Publish-to-delivery  = t3 - t1 = 3080 ms   (không phải pure queue wait)
+Publish-to-delivery  = t3 - t1 = 3080 ms   (not pure queue wait)
 Publisher confirm    = t2 - t1 =   50 ms
-Consumer processing  ≈ t4 - t3 =  280 ms   (nên đo monotonic tại consumer)
+Consumer processing  ≈ t4 - t3 =  280 ms   (should be monotonic at consumer)
 ~~~
 
-Không lấy `t5 − t0` thay cho `t4 − t0` nếu business SLO đã định nghĩa theo **DB commit**. ACK là tín hiệu cấp giao thức. Với Spring `AcknowledgeMode.AUTO`, container ACK sau khi listener return; không thể lấy HTTP response hoặc RabbitMQ queue depth làm bằng chứng rằng DB transaction đã commit thành công nếu chương trình có bất đồng bộ bên trong listener.
+Do not substitute `t5 − t0` for `t4 − t0` when the business SLO is defined around **DB commit**. ACK is a protocol-level signal. With Spring `AcknowledgeMode.AUTO`, the container ACKs once the listener returns; you cannot use an HTTP response or RabbitMQ queue depth as proof that a DB transaction committed if work is dispatched asynchronously inside the listener.
 
-## 2. Tuổi message khác thời gian chờ thực của queue
+## 2. Message Age Differs from True Queue Waiting Time
 
-### 2.1. Định nghĩa theo nghiệp vụ
+### 2.1. Business-Based Definitions
 
-**Tuổi message tính từ thời điểm nghiệp vụ** tại thời điểm quan sát `T`:
+**Message age measured from business event time** at observation instant `T`:
 
 \[
 \operatorname{age}_{event}(T) = T - \operatorname{eventOccurredAt}
 \]
 
-**Tuổi từ lúc publish**:
+**Age since publish**:
 
 \[
 \operatorname{age}_{publish}(T) = T - \operatorname{publishedAt}
 \]
 
-**Business E2E latency thành công**:
+**Successful business E2E latency**:
 
 \[
 L_{e2e} = \operatorname{businessCommittedAt} - \operatorname{eventOccurredAt}
 \]
 
-Các giá trị trên dùng **thời gian thực (wall clock) UTC** vì mốc đầu và cuối có thể nằm trên hai host khác nhau. Không được trừ `System.nanoTime()` giữa hai máy: giá trị monotonic nanos chỉ có ý nghĩa cho khoảng đo **trên cùng tiến trình/máy**.
+These values use **UTC wall-clock time** because start and end points may reside on different hosts. Never subtract `System.nanoTime()` values across two machines: monotonic nanos are valid only for intervals **within the same process/host**.
 
-### 2.2. Không phải tất cả message “cũ” đều có lỗi
+### 2.2. Not Every "Old" Message Is an Error
 
-Một message được **scheduled** để chạy sau 20 phút có thể đã 19 phút tuổi mà vẫn đúng SLA. Ngược lại một message `OrderCreated` thường phải cập nhật Inventory trong vài giây; 20 giây tuổi là nghiêm trọng.
+A message **scheduled** to run 20 minutes later can legitimately be 19 minutes old and still within SLA. Conversely, an `OrderCreated` event usually needs to update Inventory within seconds; 20 seconds of age is severe.
 
-Vì thế mọi dashboard/cảnh báo tuổi phải xác định:
+Therefore every age dashboard/alert must define:
 
-- **Event type/priority/SLO**: `order.created`, `email.reminder`, `inventory.reconcile` có ngưỡng khác nhau.
-- **Ý nghĩa start time**: thời điểm nghiệp vụ commit hay thời điểm message gửi? Không thay đổi định nghĩa giữa chừng.
-- **Ý nghĩa end time**: delivery, DB commit, hay đã thông báo khách hàng?
-- **Luồng retry/delay**: cố ý giữ event trong retry queue hoặc quorum delayed delivery có tính vào SLA hay có allowance riêng?
-- **Stream**: record cũ có thể được replay hợp lệ; mỗi consumer group cần tính **lag theo offset/processing SLA**, không tính oldest retained record như backlog còn xử lý.
+- **Event type/priority/SLO**: `order.created`, `email.reminder`, and `inventory.reconcile` have different thresholds.
+- **Start time semantics**: business commit time or message send time? Never switch definitions mid-stream.
+- **End time semantics**: delivery, DB commit, or customer notification?
+- **Retry/delay flows**: does intentional retention in a retry queue or quorum delayed delivery count toward SLA or have a separate allowance?
+- **Streams**: old records may be replayed legitimately; each consumer group should measure **offset/processing SLA lag**, not treat the oldest retained record as an unprocessed backlog.
 
-### 2.3. So sánh queue depth với queue age
+### 2.3. Comparing Queue Depth vs. Queue Age
 
-| Quan sát | Diễn giải có thể xảy ra | Điều cần xem thêm |
+| Observation | Possible Interpretation | What Else to Inspect |
 | --- | --- | --- |
-| `messages_ready=50_000`, tuổi đầu queue 200 ms | Traffic burst nhưng consumer bắt kịp | Publish/deliver rate, tăng trưởng trong các phút tiếp |
-| `messages_ready=5`, tuổi đầu queue 30 phút | Ít message nhưng bị mắc kẹt | Consumer status, poison message, prefetch, retry |
-| `messages_ready=0`, `messages_unacknowledged=10_000` | Consumer giữ nhiều delivery chưa ACK | DB latency, prefetch, stalled handlers, connection |
-| `messages_ready=0`, `unacked=0` | Có thể đã xử lý hết **hoặc** message bị drop/expired/unroutable | End-to-end success counter, DLQ, publisher returns |
-| Stream retained 10 triệu records | Có thể bình thường theo retention | Offset lag của từng consumer, time-to-process |
+| `messages_ready=50_000`, head age 200 ms | Traffic burst, yet consumers are keeping up | Publish/deliver rates, trend over next few minutes |
+| `messages_ready=5`, head age 30 min | Few messages, yet stuck | Consumer status, poison message, prefetch, retries |
+| `messages_ready=0`, `messages_unacknowledged=10_000` | Consumers holding many unACKed deliveries | DB latency, prefetch, stalled handlers, connections |
+| `messages_ready=0`, `unacked=0` | Everything processed **or** messages dropped/expired/unroutable | End-to-end success counter, DLQ, publisher returns |
+| Stream retained 10M records | May be normal per retention policy | Per-consumer offset lag, time-to-process |
 
-**Queue depth là số lượng; age là thời gian.** Không dùng phép chia đơn giản `ready / publish_rate` làm “tuổi message” chính xác: đây chỉ là ước lượng backlog drain time trong điều kiện tốc độ và lịch phục vụ ổn định, không đúng khi retry, burst, priority, poison messages hoặc consumer bị đứng.
+**Queue depth is a count; age is time.** Never treat the naive division `ready / publish_rate` as exact "message age": it only estimates backlog drain time under steady rates and scheduling, and breaks during retries, bursts, priorities, poison messages, or stalled consumers.
 
-## 3. Thiết kế hợp đồng timestamp cho event
+## 3. Designing an Event Timestamp Contract
 
-### 3.1. Timestamp tối thiểu nên mang theo
+### 3.1. Minimum Timestamps to Carry
 
-Một event đủ quan sát nên có:
+An observable event should carry:
 
 ~~~json
 {
@@ -158,88 +158,88 @@ Một event đủ quan sát nên có:
 }
 ~~~
 
-Trong ví dụ, `eventId` dùng để correlate log/trace và deduplicate, **không được dùng làm Prometheus metric label**. `occurredAtUtc` dễ đọc trong JSON, `occurredAtEpochMs` thuận lợi tính hiệu số (mili-giây UTC); nếu có cả hai, phải kiểm tra **khớp nhau**. Trong triển khai thực có thể chỉ chọn một chuẩn timestamp duy nhất, tránh dữ liệu mâu thuẫn.
+In this example, `eventId` is for correlating logs/traces and deduplication—**never use it as a Prometheus metric label**. `occurredAtUtc` is human-readable in JSON, while `occurredAtEpochMs` simplifies subtraction (UTC milliseconds); if carrying both, validate that they **match**. In production, picking one canonical timestamp format avoids conflicting data.
 
-**Chọn đúng `occurredAt`:** với outbox pattern, event start được chốt cùng giao dịch nghiệp vụ. Nếu publisher retry sau 10 phút, `occurredAt` của event **không được cập nhật thành hiện tại**, vì làm giả độ trễ E2E ngắn đi. Thời điểm từng lần publish là metadata khác.
+**Choosing the right `occurredAt`:** with the outbox pattern, event start is locked in the same business transaction. If the publisher retries 10 minutes later, the event's `occurredAt` **must not be overwritten with current time**, as that artificially shrinks E2E latency. Each publish attempt's timestamp belongs in separate metadata.
 
-### 3.2. Những timestamp nên đặt ở đâu?
+### 3.2. Where Should Timestamps Live?
 
-| Vị trí | Trường | Ai tạo | Có thay khi retry/replay? |
+| Location | Field | Created By | Changes on Retry/Replay? |
 | --- | --- | --- | --- |
-| JSON event/outbox | `occurredAtEpochMs` | Producer nghiệp vụ | **Không** |
-| AMQP property `timestamp` | Publisher time, độ phân giải giây | Producer (optional) | Có thể giữ hoặc thay theo contract |
-| Header `app-published-at-ms` | Thời điểm chuẩn bị lần publish hiện tại | Producer | **Có**, nếu republish mới |
-| Header `app-event-occurred-at-ms` | Bản sao timestamp event cho phép đo | Producer | **Không** |
-| Header `traceparent` | W3C trace context | Instrumentation/producer | Theo propagation, tránh tin mọi header đầu vào |
-| Header `x-death` | Lịch sử dead-lettering do broker tạo | Broker | Broker cập nhật qua DLX, **không phải clock chuẩn E2E** |
-| Consumer log | `receivedAt`, `businessCommittedAt` | Consumer | Mỗi delivery có các mốc riêng |
+| Event/outbox JSON | `occurredAtEpochMs` | Business producer | **No** |
+| AMQP property `timestamp` | Publisher time, second resolution | Producer (optional) | May keep or update per contract |
+| Header `app-published-at-ms` | Timestamp preparing current publish attempt | Producer | **Yes**, on fresh republish |
+| Header `app-event-occurred-at-ms` | Copy of event timestamp for metrics | Producer | **No** |
+| Header `traceparent` | W3C trace context | Instrumentation/producer | Per propagation; avoid blindly trusting external headers |
+| Header `x-death` | Broker-generated dead-letter history | Broker | Updated by broker across DLX; **not a standard E2E clock** |
+| Consumer logs | `receivedAt`, `businessCommittedAt` | Consumer | Per-delivery timestamps |
 
-**Quan trọng:** AMQP 0-9-1 `BasicProperties.timestamp` là trường **do ứng dụng cung cấp**, biểu diễn thời gian theo **giây**, không phải timestamp do RabbitMQ tự gắn khi enqueue. Java Client dùng `java.util.Date` cho property này, nhưng wire precision chỉ tới giây. Nếu cần millisecond precision, dùng dữ liệu event hoặc header `app-event-occurred-at-ms` bằng integer 64-bit.
+**Important:** AMQP 0-9-1 `BasicProperties.timestamp` is an **application-provided** field with **second** resolution—not a timestamp stamped by RabbitMQ on enqueue. The Java Client accepts a `java.util.Date` for this property, yet wire precision is seconds only. If millisecond precision is required, use the event payload or a 64-bit integer header such as `app-event-occurred-at-ms`.
 
-### 3.3. Clock skew và giá trị âm
+### 3.3. Clock Skew and Negative Values
 
-Producer A có đồng hồ nhanh hơn consumer B 12 giây, thì phép tính `consumerNow − eventOccurredAt` có thể **âm**, dù message hoàn toàn hợp lệ. Cần đồng bộ NTP/chrony, giám sát time offset của các nodes và định nghĩa tolerance hợp lý.
+If Producer A's clock runs 12 seconds ahead of Consumer B's, `consumerNow − eventOccurredAt` can be **negative** even on a completely valid message. Maintain NTP/chrony sync, monitor node time offsets, and define sensible tolerances.
 
-Không mặc định sửa metric âm bằng `Math.max(0, elapsed)` rồi xem như không có lỗi: điều đó **giấu mất sự cố đồng hồ/timestamp**. Một thiết kế tốt:
+Never silently clamp negative durations via `Math.max(0, elapsed)` and pretend nothing is wrong: that **masks clock/timestamp bugs**. A sound design:
 
-1. Validate timestamp có giá trị, đúng đơn vị và nằm trong một cửa sổ tin cậy.
-2. Nếu future timestamp vượt ngưỡng, ghi `messaging.business.timestamp.invalid` và **không** ghi giá trị âm vào Timer.
-3. Nếu event quá cũ do replay/migration, gắn phân loại `replay` hoặc dùng metric riêng, tránh làm méo P95/P99 của luồng live.
-4. Đồng bộ đồng hồ ở producer, consumer và các host tạo event; quan sát NTP offset.
-5. Với thời gian xử lý **trong cùng process**, dùng `System.nanoTime()`/`Timer.Sample` thay vì wall-clock subtraction.
+1. Validates that the timestamp exists, uses the right units, and falls within a trusted window.
+2. If a future timestamp exceeds tolerance, increments `messaging.business.timestamp.invalid` and **does not** record a negative duration in the Timer.
+3. If an event is very old due to replay/migration, tags `replay` or uses a separate metric so live P95/P99 is not skewed.
+4. Synchronizes clocks across producers, consumers, and event-originating hosts; monitors NTP offset.
+5. Uses `System.nanoTime()`/`Timer.Sample` rather than wall-clock subtraction for durations **within the same process**.
 
-## 4. RabbitMQ đo được gì, và không đo được gì?
+## 4. What Can RabbitMQ Measure, and What Can It Not?
 
-### 4.1. Các chỉ số sẵn có
+### 4.1. Available Built-In Metrics
 
-RabbitMQ Management UI/HTTP API và Prometheus plugin có thể cung cấp:
+RabbitMQ Management UI/HTTP API and the Prometheus plugin can provide:
 
-| Broker metric | Vai trò | Giới hạn |
+| Broker Metric | Role | Limitations |
 | --- | --- | --- |
-| `messages_ready` | Message sẵn sàng được giao | Không có timestamp của từng event |
-| `messages_unacknowledged` | Delivery đã tới consumer nhưng chưa ACK | Không thể suy ngay business commit status |
-| `messages` | Tổng ready + unacked | Không phân biệt message cũ/mới |
-| Publish/deliver/ack rates | Nhịp traffic và throughput | Không phải thời gian end-to-end |
-| `consumers` | Consumer đang subscribe | Có consumer không có nghĩa đang xử lý tốt |
-| Consumer capacity | Khả năng queue giao message ngay khi sẵn sàng | Không phải application latency |
-| `head_message_timestamp` (nếu được hỗ trợ) | **Timestamp property của message đầu queue** | Do producer cung cấp, không phải broker enqueue time; có thể vắng mặt |
-| Queue leader/replica/disk alarms | Môi trường vận hành, nghẽn dữ liệu | Không chỉ ra business processing time |
+| `messages_ready` | Messages ready for delivery | Has no per-event timestamps |
+| `messages_unacknowledged` | Deliveries dispatched to consumers awaiting ACK | Cannot infer business commit status |
+| `messages` | Total ready + unacked | Does not distinguish old vs. new messages |
+| Publish/deliver/ack rates | Traffic cadence and throughput | Not end-to-end duration |
+| `consumers` | Subscribed consumers | Having consumers does not mean healthy processing |
+| Consumer capacity | Ability of queue to deliver immediately when ready | Not application latency |
+| `head_message_timestamp` (if supported) | **Timestamp property of the head message** | Producer-supplied, not broker enqueue time; may be absent |
+| Queue leader/replica/disk alarms | Operational health and data congestion | Does not indicate business processing time |
 
-**Cạm bẫy:** `head_message_timestamp` theo CLI là **timestamp property của message đầu queue** và chỉ xuất hiện khi timestamp có sẵn **và message ở trạng thái paged-in**. Không nên xem đây là phép đo broker enqueue age chắc chắn cho mọi queue, nhất là khi header trống, queue có priority, paging, retry hoặc message đang unacked.
+**Pitfall:** per the CLI docs, `head_message_timestamp` is the **timestamp property of the head message in the queue** and appears only when a timestamp is set **and the message is paged-in**. Do not treat it as a guaranteed broker enqueue age across all queues—especially when headers are empty, priority queues are used, messages page out, retries occur, or messages are unacked.
 
-### 4.2. Lệnh RabbitMQ CLI để quan sát
+### 4.2. RabbitMQ CLI Commands for Observation
 
 ~~~bash
-# Chạy với quyền phù hợp trên RabbitMQ lab.
+# Run with appropriate permissions on a RabbitMQ lab.
 rabbitmqctl list_queues -p obs-lab \
   name type messages_ready messages_unacknowledged \
   consumers head_message_timestamp
 ~~~
 
-Nếu CLI không có cột/giá trị mong muốn trên broker version hoặc queue type cụ thể, kiểm tra hỗ trợ của phiên bản và tập metrics thực tế. Không lấy một `head_message_timestamp` trống/không hợp lệ rồi kết luận queue không có message cũ.
+If the CLI lacks an expected column or value on a given broker version or queue type, check version support and actual exported metrics. Never treat a blank/invalid `head_message_timestamp` as proof that the queue holds no old messages.
 
-**Không dùng `basic.get` hoặc nút “Get messages” trên Management UI chỉ để đọc timestamp khi monitoring production.** Nó là thao tác consumer và có thể lấy message ra khỏi queue, thay đổi thứ tự, redelivery, ACK/requeue hoặc tác động tới TTL. Ưu tiên metric không xâm lấn hoặc instrumentation của publisher/consumer.
+**Do not use `basic.get` or the Management UI "Get messages" button merely to read timestamps in production monitoring.** That is a consuming operation that pulls messages out of the queue and can alter ordering, redelivery, ACK/requeue state, or TTL behavior. Prefer passive metrics or publisher/consumer instrumentation.
 
-### 4.3. RabbitMQ Prometheus exporter
+### 4.3. RabbitMQ Prometheus Exporter
 
-Bật plugin trên node RabbitMQ:
+Enable the plugin on the RabbitMQ node:
 
 ~~~bash
 rabbitmq-plugins enable rabbitmq_prometheus
 ~~~
 
-Plugin cung cấp metrics theo định dạng Prometheus, thường trên port **15692** (có thể đổi bằng `rabbitmq.conf`). Scrape **tất cả nodes** hoặc đúng mục tiêu đã kiểm soát; không expose port metrics công khai ra Internet.
+The plugin exposes Prometheus-format metrics, typically on port **15692** (configurable via `rabbitmq.conf`). Scrape **all nodes** or controlled targets; never expose metrics ports to the public Internet.
 
-Các endpoint đáng quan tâm:
+Key endpoints:
 
-| Endpoint | Đặc điểm |
+| Endpoint | Characteristics |
 | --- | --- |
-| `GET /metrics` | Tổng hợp **aggregated** theo metric name, overhead thấp |
-| `GET /metrics/per-object` | Theo từng object, có thể rất nặng với nhiều queues/connections |
-| `GET /metrics/detailed?family=queue_coarse_metrics` | Lấy nhóm metrics queue được chọn, giảm tải |
-| `GET /metrics/detailed?family=queue_metrics` | Metrics chi tiết của queues, gồm những trường phụ thuộc version |
+| `GET /metrics` | **Aggregated** by metric name, low overhead |
+| `GET /metrics/per-object` | Per-object metrics; can be very heavy with many queues/connections |
+| `GET /metrics/detailed?family=queue_coarse_metrics` | Selects specific queue metric families, reducing load |
+| `GET /metrics/detailed?family=queue_metrics` | Detailed queue metrics, including version-dependent fields |
 
-Ví dụ lọc queue ở vhost lab:
+Example filtering queues in a lab vhost:
 
 ~~~text
 GET http://rabbit-node:15692/metrics/detailed?family=queue_coarse_metrics&vhost=obs-lab&queue=^orders\.
@@ -247,15 +247,15 @@ GET http://rabbit-node:15692/metrics/detailed?family=queue_coarse_metrics&vhost=
 GET http://rabbit-node:15692/metrics/detailed?family=queue_metrics&vhost=obs-lab&queue=^orders\.
 ~~~
 
-Đây là **đường metrics HTTP**, không phải AMQP connection. Ký tự regex trong query string cần URL-encode khi gọi thực tế; hệ thống Prometheus thường dùng một scrape job có query params cố định. Phần `queue_metrics` chi tiết có chi phí cao hơn, nên chỉ scrape khi cần và giới hạn vhost/queue.
+This is an **HTTP metrics path**, not an AMQP connection. Regex characters in query strings must be URL-encoded when called directly; Prometheus scrape configs typically supply fixed query parameters via `params`. Detailed `queue_metrics` carries higher overhead, so scrape it only when needed and scope by vhost/queue.
 
-Một số bản exporter cung cấp `rabbitmq_detailed_queue_head_message_timestamp` trong nhóm chi tiết; kiểm tra **metric thực tế** trên cluster trước khi tạo alert. Nếu có metric này, hiểu nó như **timestamp property** của message đầu queue, không phải server-created timestamp, và không phải tuổi của toàn bộ `unacked`.
+Some exporter versions expose `rabbitmq_detailed_queue_head_message_timestamp` in the detailed family; verify the **actual metric** on your cluster before creating alerts. If present, treat it as the **timestamp property** of the head message—not a server-assigned timestamp, and not the age of all `unacked` messages.
 
-**RabbitMQ Prometheus exporter không tự hiểu thời điểm Orders commit hay Inventory đã commit.** Các mốc nghiệp vụ đó phải được đo ở ứng dụng.
+**The RabbitMQ Prometheus exporter knows nothing about when Orders committed or whether Inventory committed.** Those business milestones must be measured in your applications.
 
-## 5. Thiết kế metrics nghiệp vụ ở ứng dụng
+## 5. Designing Application-Level Business Metrics
 
-Để quan sát hoàn chỉnh, kết hợp **hai nguồn metrics**:
+For complete observability, combine **two metric sources**:
 
 ~~~mermaid
 flowchart LR
@@ -268,35 +268,35 @@ flowchart LR
     M --> P
     PM --> P
     P --> G["Grafana + Alertmanager"]
-    I --> TR["Traces / logs theo eventId"]
+    I --> TR["Traces / logs by eventId"]
 ~~~
 
-Một tập metrics ban đầu:
+Starter metric set:
 
-| Metric logic | Loại | Điểm ghi | Nhãn cardinality thấp |
+| Logical Metric | Type | Recording Point | Low-Cardinality Labels |
 | --- | --- | --- | --- |
-| `messaging.business.e2e` | **Timer/histogram** | Sau commit nghiệp vụ thành công | `service`, `event_type`, `result` |
-| `messaging.consumer.processing` | **Timer/histogram** | Khi handler xong (cả thành công và lỗi) | `service`, `event_type`, `result` |
-| `messaging.business.timestamp.invalid` | Counter | Header thiếu, sai đơn vị hoặc clock skew | `service`, `reason` |
-| `messaging.business.duplicate` | Counter | Event ID đã xử lý, redelivery/replay | `service`, `event_type` |
-| `messaging.publisher.confirm` | Timer | Khi nhận publisher confirm/timeout | `service`, `exchange`, `result` |
+| `messaging.business.e2e` | **Timer/histogram** | After successful business commit | `service`, `event_type`, `result` |
+| `messaging.consumer.processing` | **Timer/histogram** | When handler finishes (success and failure) | `service`, `event_type`, `result` |
+| `messaging.business.timestamp.invalid` | Counter | Missing header, wrong units, or clock skew | `service`, `reason` |
+| `messaging.business.duplicate` | Counter | Already-processed Event ID (redelivery/replay) | `service`, `event_type` |
+| `messaging.publisher.confirm` | Timer | Upon publisher confirm/timeout | `service`, `exchange`, `result` |
 | `messaging.publisher.return` | Counter | Mandatory return / unroutable | `service`, `exchange` |
-| `messaging.outbox.pending` | Gauge | Bảng outbox còn chưa publish-confirmed | `service`, `event_type` |
-| `messaging.business.incomplete` | Gauge/counter từ trạng thái durable | Có event phát sinh nhưng chưa có business completion | `service`, `event_type` |
+| `messaging.outbox.pending` | Gauge | Outbox rows not yet publish-confirmed | `service`, `event_type` |
+| `messaging.business.incomplete` | Gauge/counter from durable state | Events emitted with no business completion yet | `service`, `event_type` |
 
-**Không đưa vào nhãn metrics:** `eventId`, `orderId`, `messageId`, `correlationId`, `traceId`, user ID, full routing keys do người dùng tạo hoặc tên lỗi exception có cardinality không giới hạn. Dùng các ID đó trong **structured logs/traces**, không phải Prometheus labels.
+**Never put into metric labels:** `eventId`, `orderId`, `messageId`, `correlationId`, `traceId`, user IDs, user-supplied dynamic routing keys, or unbounded exception strings. Put those IDs into **structured logs/traces**, not Prometheus labels.
 
-### Tại sao dùng histogram thay vì lưu percentile trực tiếp?
+### Why Use Histograms Instead of Exporting Percentiles Directly?
 
-Giả sử Inventory A xử lý 100.000 events còn Inventory B xử lý 100 events; trung bình P95 của hai service **không** bằng P95 tổng. Histogram buckets cộng được qua instances; tính `histogram_quantile` trên **tổng bucket rates** cho ra ước lượng percentile hợp lý. Percentile tính sẵn ở client thường **không cộng gộp chính xác**.
+Suppose Inventory A handles 100,000 events while Inventory B handles 100 events; averaging the two services' P95 values **does not equal** the overall P95. Histogram buckets are additive across instances; computing `histogram_quantile` over **summed bucket rates** yields a valid percentile estimate. Client-computed percentiles generally **cannot be aggregated accurately**.
 
-Micrometer có `Timer.publishPercentileHistogram()` và `serviceLevelObjectives(...)` để xuất buckets. Một Timer Prometheus thường có tên `messaging_business_e2e_seconds_bucket`, `_count`, `_sum` sau khi biến đổi metric name sang Prometheus conventions. **Kiểm tra output thực tế** vì naming và export mode còn phụ thuộc registry/version.
+Micrometer provides `Timer.publishPercentileHistogram()` and `serviceLevelObjectives(...)` to export buckets. A Prometheus Timer typically becomes `messaging_business_e2e_seconds_bucket`, `_count`, and `_sum` after Prometheus naming conversion. **Inspect actual output** because exact naming and export behavior depend on registry and version.
 
-## 6. Spring AMQP: gắn thời điểm phát sinh lên message
+## 6. Spring AMQP: Attaching Occurrence Time to Messages
 
-Ví dụ Spring dùng Java 17+, Spring AMQP, Micrometer và RabbitMQ. Hai ứng dụng cần kết nối broker bằng credentials riêng. Trong Spring Boot, có thể sử dụng dependency AMQP starter tương ứng phiên bản (Boot 3.x/4.0–4.1: `spring-boot-starter-amqp`; Boot 4.2+: `spring-boot-starter-rabbitmq`), cùng Spring Boot Actuator/Prometheus registry để xuất metrics.
+Spring examples use Java 17+, Spring AMQP, Micrometer, and RabbitMQ. Both applications should connect to the broker with dedicated credentials. In Spring Boot, use the AMQP starter matching your version (Boot 3.x/4.0–4.1: `spring-boot-starter-amqp`; Boot 4.2+: `spring-boot-starter-rabbitmq`), plus Spring Boot Actuator and the Prometheus registry to export metrics.
 
-### 6.1. Producer giữ nguyên timestamp đã được ghi vào outbox
+### 6.1. Producer Preserving the Outbox-Committed Timestamp
 
 ~~~java
 import java.time.Instant;
@@ -313,8 +313,8 @@ public class OrdersEventPublisher {
     }
 
     /**
-     * eventCommittedAtMs phải lấy từ bản ghi outbox đã commit.
-     * Retry publish không thay đổi eventId và timestamp này.
+     * eventCommittedAtMs must come from the committed outbox record.
+     * Publish retries must not alter eventId or this timestamp.
      */
     public void publishCreated(
             String eventId,
@@ -335,8 +335,8 @@ public class OrdersEventPublisher {
                     "app-published-at-ms", publishAttemptAtMs);
                 props.setHeader("app-event-type", "order.created");
 
-                // BasicProperties.timestamp là AMQP timestamp,
-                // độ phân giải trên wire là GIÂY, không phải ms.
+                // BasicProperties.timestamp is the AMQP timestamp,
+                // wire precision is SECONDS, not ms.
                 props.setTimestamp(
                     Date.from(Instant.ofEpochMilli(publishAttemptAtMs)));
                 return message;
@@ -345,11 +345,11 @@ public class OrdersEventPublisher {
 }
 ~~~
 
-Ví dụ này minh họa **hợp đồng timestamp**, không tự bảo đảm publish đã confirmed. Trong production cần publisher confirms, mandatory returns, retry/transactional outbox và cập nhật trạng thái outbox **sau kết quả chắc chắn**. Nếu outcome là `UNKNOWN`, giữ lại cùng `eventId` và `eventCommittedAtMs` khi retry.
+This snippet illustrates the **timestamp contract** and does not by itself guarantee publish confirmation. Production requires publisher confirms, mandatory returns, retries/transactional outbox, and updating outbox state **only after a definitive outcome**. On an `UNKNOWN` outcome, keep the same `eventId` and `eventCommittedAtMs` when retrying.
 
-**Ranh giới đo:** `eventCommittedAtMs` phải là thời điểm của **sự kiện gốc**. Nếu một lệnh tạo đơn hàng bị chờ trong database transaction rồi mới commit, thời gian trước commit có thể nằm ngoài E2E theo định nghĩa này; nếu SLO bắt đầu từ lúc người dùng nhấn nút, cần một timestamp khác ở **API/request**.
+**Measurement boundary:** `eventCommittedAtMs` must reflect the **original event**. If order creation waits inside a database transaction before committing, pre-commit time falls outside E2E under this definition; if the SLO starts when the user clicks submit, capture a separate timestamp at the **API/request** layer.
 
-### 6.2. Ví dụ Java Client tương đương, độc lập Spring
+### 6.2. Equivalent Java Client Example, Independent of Spring
 
 ~~~java
 import com.rabbitmq.client.AMQP;
@@ -405,34 +405,34 @@ public class TimedEventPublisher {
 }
 ~~~
 
-**Giới hạn ví dụ:** publisher chưa dùng `mandatory=true`/returns, nên confirm ACK có thể xảy ra ngay cả khi exchange không route tới queue. Đừng dùng dữ liệu `confirmElapsedNs` làm business E2E; nó chỉ đo publish → confirm **trên cùng process**.
+**Example limitation:** the publisher does not set `mandatory=true`/returns, so a confirm ACK can still arrive even if the exchange routes to no queue. Do not treat `confirmElapsedNs` as business E2E; it measures only publish → confirm **within the same process**.
 
-**Độ chính xác:** `System.nanoTime()` phù hợp cho thời lượng ngay trong producer. `System.currentTimeMillis()` phù hợp đóng dấu mốc có thể trao đổi qua host, nhưng phụ thuộc đồng bộ đồng hồ. Ở Java Client, AMQP property `timestamp` được truyền theo giây; các headers custom bằng số nguyên 64-bit giữ được milliseconds.
+**Precision:** `System.nanoTime()` suits durations inside the producer. `System.currentTimeMillis()` suits timestamps exchanged across hosts, subject to clock synchronization. In the Java Client, the AMQP `timestamp` property is serialized in seconds, whereas custom 64-bit integer headers preserve milliseconds.
 
-## 7. Spring AMQP: ghi E2E latency đúng lúc business commit
+## 7. Spring AMQP: Recording E2E Latency Right at Business Commit
 
-Phần consumer cần một API nghiệp vụ **idempotent**. Giả sử `InventoryRepository.applyIfAbsent` thực thi transaction thật và trả `true` khi lần đầu áp dụng event, `false` khi event đã xử lý trước đó.
+The consumer needs an **idempotent** business API. Assume `InventoryRepository.applyIfAbsent` executes a real transaction and returns `true` the first time the event is applied, and `false` if already processed.
 
-### 7.1. Định nghĩa repository contract
+### 7.1. Defining the Repository Contract
 
 ~~~java
 public interface InventoryRepository {
     /**
      * Atomic transaction:
-     * 1. Claim eventId bằng unique constraint.
-     * 2. Áp dụng thay đổi Inventory nếu chưa từng apply.
-     * 3. Commit DB trước khi trả về.
+     * 1. Claim eventId via unique constraint.
+     * 2. Apply Inventory change if not previously applied.
+     * 3. Commit DB before returning.
      *
-     * true  = business effect vừa commit.
-     * false = duplicate đã xử lý, không ghi lần hai.
+     * true  = business effect just committed.
+     * false = duplicate already processed, no second write.
      */
     boolean applyIfAbsent(String eventId, String orderId);
 }
 ~~~
 
-Đây là interface của bài lab; hệ thống thật cần một implementation có **transaction + unique constraint**. Chỉ dùng một `ConcurrentHashMap` ở memory làm dedup **không đủ** khi có nhiều pods hoặc restart.
+This is a lab interface; production systems need an implementation backed by a **transaction + unique constraint**. An in-memory `ConcurrentHashMap` for deduplication is **insufficient** across multiple pods or restarts.
 
-### 7.2. Cấu hình Micrometer Timer
+### 7.2. Configuring Micrometer Timers
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -491,9 +491,9 @@ public class MessagingTimingMetrics {
 }
 ~~~
 
-Chọn buckets theo **SLO thật** của từng event type; giá trị 250 ms, 1 s, 5 s và 30 s chỉ là ví dụ. Histogram càng nhiều buckets và labels càng tốn RAM/time series. Đối với backlog nhiều giờ, cần tăng `maximumExpectedValue` theo SLO/khối lượng phù hợp hoặc dùng phân phối riêng; việc giới hạn trên quá thấp có thể làm số liệu percentile kém tin cậy.
+Choose buckets matching each event type's **real SLO**; 250 ms, 1 s, 5 s, and 30 s are examples only. More buckets and labels increase RAM and time-series costs. For multi-hour backlogs, raise `maximumExpectedValue` to match your SLO/volume or track separately; setting the upper bound too low can skew percentile estimates.
 
-### 7.3. Ghi một success sample sau khi DB đã commit
+### 7.3. Recording a Success Sample After DB Commit
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -540,7 +540,7 @@ public class TimedInventoryListener {
             if (eventId == null || eventId.isBlank()
                     || !(rawOccurred instanceof Number number)) {
                 invalidTimestamp.increment();
-                // Cần DLX/parking để không tạo poison retry vô hạn.
+                // Requires DLX/parking to avoid infinite poison retries.
                 throw new AmqpRejectAndDontRequeueException(
                     "Missing event id/timestamp");
             }
@@ -548,28 +548,28 @@ public class TimedInventoryListener {
             String orderId = new String(
                 message.getBody(), StandardCharsets.UTF_8);
 
-            // Phải commit trước khi repository trả về.
+            // Must commit before the repository returns.
             boolean newlyCommitted =
                 repository.applyIfAbsent(eventId, orderId);
             long committedAtMs = System.currentTimeMillis();
 
             if (!newlyCommitted) {
                 duplicates.increment();
-                return; // AUTO ACK duplicate đã xử lý an toàn.
+                return; // AUTO ACK already-processed duplicate safely.
             }
 
             long durationMs = committedAtMs - occurredAtMs;
             if (durationMs < 0 || durationMs > 86_400_000L) {
-                // Không ép âm thành 0 để khỏi che lỗi đồng hồ.
-                // Chính sách 24 giờ là ranh giới ví dụ,
-                // phải thay bằng yêu cầu nghiệp vụ thật.
+                // Do not clamp negative to 0 and hide clock bugs.
+                // 24-hour policy is an example bound;
+                // replace with real business requirements.
                 invalidTimestamp.increment();
-                return; // Business đã commit; vẫn AUTO ACK.
+                return; // Business already committed; still AUTO ACK.
             }
 
             e2eTimer.record(Duration.ofMillis(durationMs));
         } finally {
-            // Duration một invocation: monotonic, không lệch NTP.
+            // Single invocation duration: monotonic, immune to NTP jumps.
             processingTimer.record(
                 System.nanoTime() - startNanos,
                 TimeUnit.NANOSECONDS);
@@ -578,32 +578,32 @@ public class TimedInventoryListener {
 }
 ~~~
 
-**Giải thích quan trọng:**
+**Important explanations:**
 
-- `applyIfAbsent` được gọi trước lúc đo E2E. Trạng thái “success” phải mang nghĩa **DB đã commit**, không phải vừa nhận delivery.
-- `Duration.ofMillis(durationMs)` chỉ được ghi sau commit **mới**, không ghi thêm E2E cho redelivery đã xử lý; Counter `duplicates` đo số lần phát hiện lại.
-- Consumer processing Timer dùng `nanoTime` cùng process, gồm DB commit và các thao tác synchronous trong handler.
-- `@RabbitListener` chế độ `AUTO` sẽ ACK khi listener **return bình thường**, không phải khi delivery vừa đến.
-- `AmqpRejectAndDontRequeueException` yêu cầu reject **không requeue**. Nếu queue không có DLX, message có thể bị bỏ; với dữ liệu quan trọng phải cấu hình DLX/parking, alert và quy trình xử lý.
-- Việc timestamp không hợp lệ được **ghi nhận riêng**; không làm transaction đã commit bị rollback chỉ vì không thể đo metric. Một chính sách chặt hơn có thể đưa event sai timestamp vào quarantine **trước** khi commit.
+- `applyIfAbsent` is invoked before measuring E2E. "Success" must mean **DB committed**, not merely receiving a delivery.
+- `Duration.ofMillis(durationMs)` is recorded only on a **new** commit, never adding a second E2E sample on a redelivered duplicate; `duplicates` tracks redetected events.
+- Consumer processing Timer uses same-process `nanoTime`, covering the DB commit and synchronous handler work.
+- `@RabbitListener` in `AUTO` mode ACKs when the listener **returns normally**, not when the delivery arrives.
+- `AmqpRejectAndDontRequeueException` rejects **without requeueing**. Without a DLX on the queue, messages may be discarded; for critical data, configure DLX/parking, alerting, and handling procedures.
+- Invalid timestamps are **tracked separately**; do not roll back an already-committed business transaction solely because metric recording failed. A stricter policy could quarantine invalid-timestamp events **before** committing.
 
-**Một điểm production quan trọng:** Nếu `InventoryRepository` chạy bất đồng bộ hoặc transaction chỉ commit **sau khi method return**, `committedAtMs` trên đây **không còn đúng**. Cần đo ở callback/after-commit hoặc tại phía service thực sự xác nhận kết quả. Hợp đồng repository của bài cố tình yêu cầu **synchronous durable commit**.
+**Important production point:** if `InventoryRepository` executes asynchronously or the transaction commits **only after the method returns**, `committedAtMs` above **is inaccurate**. Record it in an after-commit callback or inside the service confirming commit. The repository contract here intentionally requires a **synchronous durable commit**.
 
-### 7.4. Nếu muốn đo cả sự kiện thất bại
+### 7.4. What If You Also Want to Measure Failed Events?
 
-Timer `messaging.business.e2e{result=success}` chỉ ghi khi business success đã commit. Đối với lỗi cần có:
+Timer `messaging.business.e2e{result=success}` records only committed business successes. For failures, maintain:
 
-- Counter `messaging.consumer.failures` theo **nhóm lỗi ít giá trị**: transient, permanent, timeout.
-- Queue DLQ/parking gauge, số retries, tuổi event khi hết retry.
-- Counter/gauge các event đang `pending`, quá hạn chưa thành công.
-- Traces/error logs có `eventId`, exception class đã chuẩn hóa, consumer/retry attempt.
-- Business completion outcomes: rejected, canceled hoặc expired theo định nghĩa nghiệp vụ.
+- Counter `messaging.consumer.failures` with **low-cardinality categories**: transient, permanent, timeout.
+- DLQ/parking queue gauges, retry counts, and event age upon exhausting retries.
+- Counter/gauge of `pending` events overdue without success.
+- Traces/error logs with `eventId`, normalized exception class, and consumer/retry attempt.
+- Business completion outcomes: rejected, canceled, or expired per business definitions.
 
-**Không gán duration thành công cho message bị xử lý thất bại.** Nếu muốn theo dõi “time to terminal failure”, lập Timer riêng và định nghĩa mốc kết thúc khi đã lưu chắc chắn vào DLQ/parking hoặc trạng thái failure cuối cùng.
+**Do not record success durations for failed messages.** If tracking "time to terminal failure," use a separate Timer and define its endpoint as durable persistence into the DLQ/parking or final failure state.
 
-## 8. PromQL: P95/P99, SLO và queue head age
+## 8. PromQL: P95/P99, SLOs, and Queue Head Age
 
-Phần này giả sử các Micrometer Timers được xuất qua **Prometheus registry** và có những tên điển hình:
+This section assumes Micrometer Timers are exported via the **Prometheus registry** with typical names:
 
 ~~~text
 messaging_business_e2e_seconds_bucket{service="inventory",event_type="order.created",result="success",le="5.0"}
@@ -614,9 +614,9 @@ messaging_business_timestamp_invalid_total{service="inventory",event_type="order
 messaging_business_duplicate_total{service="inventory",event_type="order.created"}
 ~~~
 
-Tùy Micrometer/Prometheus versions và naming conventions, tên/nội dung metric thực tế có thể khác. **Luôn xem `/actuator/prometheus` hoặc Prometheus query explorer** trước khi copy dashboard/alerts.
+Depending on Micrometer/Prometheus versions and naming conventions, actual metric names/labels may vary. **Always inspect `/actuator/prometheus` or Prometheus query explorer** before copying dashboards/alerts.
 
-### 8.1. Business E2E P95 trong 5 phút
+### 8.1. Business E2E P95 Over 5 Minutes
 
 ~~~promql
 histogram_quantile(
@@ -631,11 +631,11 @@ histogram_quantile(
 )
 ~~~
 
-Kết quả theo **giây**. Đối với P99, thay `0.95` bằng `0.99`. Khi traffic thấp, P99 trong cửa sổ ngắn có thể dao động mạnh; dùng một cửa sổ phù hợp với số mẫu và quan sát `_count`.
+The result is in **seconds**. For P99, replace `0.95` with `0.99`. Under low traffic, P99 in a short window fluctuates heavily; pick a window suited to sample volume and inspect `_count`.
 
-### 8.2. Tỷ lệ event thành công trong ngưỡng 5 giây
+### 8.2. Fraction of Successful Events Within a 5-Second Threshold
 
-Giả sử Histogram có bucket SLO `le="5.0"`:
+Assuming the Histogram includes SLO bucket `le="5.0"`:
 
 ~~~promql
 sum by (service, event_type) (
@@ -656,19 +656,19 @@ sum by (service, event_type) (
 )
 ~~~
 
-Phép tính này cho biết tỷ lệ **trong số event đã hoàn tất thành công** có E2E không quá 5 giây. Nó **không tự tính những event chưa bao giờ hoàn tất**. Nếu nghiệp vụ đặt SLO “99% đơn hàng được Inventory áp dụng trong 5 giây kể từ khi tạo”, mẫu số phải dựa trên **event được phát sinh/eligible** chứ không chỉ các completion samples.
+This calculates the fraction **among successfully completed events** whose E2E did not exceed 5 seconds. It **does not automatically include events that never completed**. If the business SLO states "99% of orders must be applied by Inventory within 5 seconds of creation," the denominator must be based on **emitted/eligible events**, not completion samples alone.
 
-Một phương pháp SLO bền vững hơn:
+A more robust SLO approach:
 
-1. Ghi số event gốc vào **durable outbox** với `eventId` và `occurredAt`.
-2. Khi Inventory commit, ghi outcome theo `eventId`.
-3. Đối soát event gốc và completion theo cửa sổ thời gian, tính cả **pending quá hạn** là vi phạm.
-4. Xử lý trạng thái hủy, delayed scheduling, replay và duplicate một cách rõ ràng.
-5. Prometheus dùng aggregated counters/gauges từ phép đối soát; không đưa từng `eventId` vào label.
+1. Record original events in a **durable outbox** with `eventId` and `occurredAt`.
+2. When Inventory commits, record completion keyed by `eventId`.
+3. Reconcile original events against completions over a time window, counting **overdue pending events** as breaches.
+4. Handle cancellations, delayed scheduling, replays, and duplicates explicitly.
+5. Export aggregated counters/gauges from the reconciliation job to Prometheus; never put `eventId` in labels.
 
-Nếu yêu cầu SLO nghiêm ngặt, việc chỉ có **histogram của successful deliveries** sẽ tạo **survivorship bias**: khi toàn bộ consumer chết, histogram không có sample mới và biểu đồ P95 có thể biến mất thay vì tăng.
+Under strict SLOs, relying solely on a **histogram of successful deliveries** introduces **survivorship bias**: if every consumer dies, the histogram gets no new samples and the P95 chart can disappear rather than spike.
 
-### 8.3. Average không thay thế P95/P99
+### 8.3. Averages Do Not Replace P95/P99
 
 ~~~promql
 sum(
@@ -684,11 +684,11 @@ sum(
 )
 ~~~
 
-Đây là **trung bình** E2E (seconds). Một tập có 99 events hoàn tất trong 100 ms và 1 event mất 90 giây vẫn có average dễ đánh lừa; P99 và số event quá hạn thường quan trọng hơn cho trải nghiệm cuối đuôi.
+This is the **average** E2E (seconds). A batch of 99 events finishing in 100 ms plus 1 event taking 90 seconds still yields a misleading average; P99 and overdue event counts matter far more for tail experience.
 
-### 8.4. RabbitMQ queue ready/unacked
+### 8.4. RabbitMQ Queue Ready/Unacked
 
-Ví dụ nếu đã scrape nhóm `queue_coarse_metrics` qua `/metrics/detailed`:
+Example if `queue_coarse_metrics` is scraped via `/metrics/detailed`:
 
 ~~~promql
 rabbitmq_detailed_queue_messages_ready{
@@ -700,11 +700,11 @@ rabbitmq_detailed_queue_messages_unacked{
 }
 ~~~
 
-Trên RabbitMQ version/export mode khác, hãy dùng **tên metric thực tế** của exporter. Với nhiều queue instances, phải xác minh labels và tránh cộng đôi số liệu khi đang scrape nhiều nodes cùng một metric ở các endpoint không cùng semantics.
+On different RabbitMQ versions or export modes, use your exporter's **actual metric names**. With multiple queue instances, verify labels and avoid double-counting when scraping multiple nodes on endpoints with different aggregation semantics.
 
-### 8.5. Ước lượng tuổi đầu queue từ timestamp
+### 8.5. Estimating Queue Head Age from Timestamp
 
-Nếu RabbitMQ version và metrics plugin thực tế **có** `rabbitmq_detailed_queue_head_message_timestamp` (Unix seconds):
+If your RabbitMQ version and metrics plugin **actually expose** `rabbitmq_detailed_queue_head_message_timestamp` (Unix seconds):
 
 ~~~promql
 time() - rabbitmq_detailed_queue_head_message_timestamp{
@@ -712,25 +712,25 @@ time() - rabbitmq_detailed_queue_head_message_timestamp{
 }
 ~~~
 
-Đây chỉ là **“đã bao lâu kể từ timestamp property do publisher đặt ở message đầu queue”**, **không phải** broker enqueue age bảo đảm chính xác.
+This only represents **"elapsed time since the publisher-set timestamp property on the head message of the queue"**—**not** a guaranteed accurate broker enqueue age.
 
-Điều kiện để biểu đồ có ý nghĩa:
+Conditions for this chart to be meaningful:
 
-- Producer thật sự đặt `BasicProperties.timestamp` với đơn vị **giây UTC**.
-- Metric có mặt trên phiên bản RabbitMQ/queue type và message được xem xét (CLI chú thích chỉ hiện khi message `paged-in`).
-- Đầu queue đại diện cho backlog cần quan sát; priority/TTL/unacked/retry có thể làm khác.
-- Đồng hồ publisher và Prometheus host đồng bộ.
-- Nếu metric absent, timestamp bằng 0 hay không hợp lệ, **không** phát alert “queue age > 50 năm” như thể đó là dữ liệu đúng.
+- Producers actually set `BasicProperties.timestamp` in **UTC seconds**.
+- The metric exists on your RabbitMQ version/queue type and the message is inspectable (CLI docs note it appears only when `paged-in`).
+- The head of the queue represents the backlog of interest; priorities/TTL/unacked/retries can alter that.
+- Publisher and Prometheus host clocks are synchronized.
+- If the metric is absent, timestamp is 0, or invalid, **do not** fire a "queue age > 50 years" alert as if it were real data.
 
-**Nên làm:** dùng RabbitMQ broker metrics làm tín hiệu sức khỏe hạ tầng và kết hợp **application E2E Timer** cho SLA thực. Nếu cần *oldest unprocessed event age* chính xác, quản lý `eventId + occurredAt + processing state` trong outbox/workflow tracker; một `head_message_timestamp` không thể bao quát cả event đang unacked hoặc đã rời queue sang DLQ.
+**Best practice:** use RabbitMQ broker metrics for infrastructure health signals and pair them with an **application E2E Timer** for real SLAs. If you need exact *oldest unprocessed event age*, track `eventId + occurredAt + processing state` in an outbox/workflow tracker; `head_message_timestamp` cannot cover unacked events or events moved to a DLQ.
 
-## 9. Spring Observation/Tracing và phép đo tự xây
+## 9. Spring Observation/Tracing vs. Custom Instrumentation
 
-Spring AMQP có tích hợp **Micrometer Observation** cho `RabbitTemplate` và listener containers (từ Spring AMQP 3.0). Khi bật observation, thư viện có thể tạo spans/metrics tương ứng và truyền trace context; nó **không tự biết `occurredAt` hay DB commit** trong toàn bộ chuỗi nghiệp vụ.
+Spring AMQP integrates **Micrometer Observation** for `RabbitTemplate` and listener containers (since Spring AMQP 3.0). When observation is enabled, the library creates spans/metrics and propagates trace context; it **does not natively know `occurredAt` or DB commits** across the entire business chain.
 
-### Bật observation cho template và listener factory
+### Enabling Observation on Template and Listener Factory
 
-Đoạn cấu hình minh họa, cần điều chỉnh theo auto-configuration và concurrency của dự án:
+Illustrative configuration snippet; adapt to your project's auto-configuration and concurrency settings:
 
 ~~~java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -760,143 +760,143 @@ public class RabbitObservationConfig {
 }
 ~~~
 
-**Không copy nguyên cấu hình factory vào production** nếu Spring Boot đã có các tùy chỉnh prefetch, concurrency, retry, converter, transactions hoặc listener error handlers. Khi tự định nghĩa factory, phải **kế thừa/tái áp dụng** các tùy chỉnh đang dùng hoặc cấu hình observation trên factory hiện có.
+**Do not copy this factory configuration verbatim to production** if Spring Boot already applies customizations for prefetch, concurrency, retries, converters, transactions, or listener error handlers. When defining a custom factory, **preserve/re-apply** existing customizations or configure observation on the existing factory.
 
-Theo Spring AMQP documentation, bật `observationEnabled` sẽ **tắt Micrometer Timers cũ** của template/listener vì metrics được xử lý bởi observations. Đừng bật đồng thời rồi cộng hai bộ metrics như thể là hai lần xử lý khác nhau.
+Per Spring AMQP documentation, enabling `observationEnabled` **disables legacy Micrometer Timers** on the template/listener because metrics are handled by observations. Do not enable both simultaneously and sum two metric sets as if they were two separate executions.
 
-**Giới hạn:** Spring AMQP không tạo observations cho batch listener containers trong trường hợp có sự mơ hồ về trace. Nếu dùng batch, cần một chiến lược đo riêng cho từng event hoặc cả batch và ghi rõ ngữ nghĩa metric.
+**Limitation:** Spring AMQP does not create observations for batch listener containers where trace semantics are ambiguous. With batching, define an explicit measurement strategy per event or per batch and document metric semantics clearly.
 
-### Trace correlation khác E2E metrics
+### Trace Correlation Differs from E2E Metrics
 
-Một trace có thể giúp nhìn chuỗi:
+A trace helps visualize the chain:
 
 ~~~text
 HTTP POST /orders [trace 8af...]
   └─ Orders DB commit + outbox
       └─ RabbitTemplate publish orders.events.x
-          └─ RabbitMQ queue wait [thường không phải span broker mặc định]
+          └─ RabbitMQ queue wait [not a default broker span]
               └─ Inventory @RabbitListener
                   └─ Inventory DB transaction / commit
 ~~~
 
-Những **khoảng trống giữa spans** có thể là thời gian message chờ queue, nhưng không được coi là phép đo broker-residence chính xác nếu trace không đồng bộ clock/không có mốc enqueue. Tracing có sampling, E2E metrics nên đo trên luồng phù hợp (đa số event hoặc tổng hợp representative) **không chỉ trên sampled traces**.
+**Gaps between spans** may represent queue waiting time, though they cannot serve as exact broker-residence measurements without clock alignment and enqueue timestamps. Tracing uses sampling, whereas E2E metrics should cover an appropriate flow (most events or a representative aggregate), **not only sampled traces**.
 
-Khi sử dụng W3C Trace Context, propagators có thể thêm `traceparent` vào AMQP headers. `eventId` có ý nghĩa **định danh nghiệp vụ**, có thể sống qua retries và replay; `traceId` phục vụ lần thực thi/causal chain. Không dùng traceId mới của mỗi delivery để thay thế eventId trong idempotency.
+With W3C Trace Context, propagators add `traceparent` to AMQP headers. `eventId` is a **business identifier** surviving retries and replays; `traceId` tracks a specific execution/causal chain. Never use a per-delivery `traceId` instead of `eventId` for idempotency.
 
-**Tránh thông tin nhạy cảm:** message body, customer ID, order ID hoặc headers chứa PII không nên trở thành span attributes không kiểm soát. Sử dụng `event_type`, queue/exchange name, status và error category đã chuẩn hóa.
+**Avoid sensitive data:** message bodies, customer IDs, order IDs, or PII-bearing headers must not become uncontrolled span attributes. Use `event_type`, queue/exchange name, status, and normalized error category.
 
-## 10. Retry, DLX, quorum queue và stream làm thay đổi cách đo
+## 10. How Retries, DLX, Quorum Queues, and Streams Change Measurement
 
-### 10.1. Retry không reset tuổi của sự kiện nghiệp vụ
+### 10.1. Retries Do Not Reset Business Event Age
 
-Ví dụ OrderCreated phát sinh lúc `12:00:00`; consumer gặp transient DB error và bị đưa qua retry queue với TTL 10 giây; lần thứ ba mới commit lúc `12:00:25`.
+Suppose `OrderCreated` occurs at `12:00:00`; the consumer hits a transient DB error and routes via a 10-second TTL retry queue; the third attempt finally commits at `12:00:25`.
 
-| Mốc | Thời gian | Diễn giải |
+| Milestone | Time | Interpretation |
 | --- | --- | --- |
-| `occurredAt` | 12:00:00 | Event gốc |
-| Lần xử lý 1 | 12:00:01 | Thất bại |
-| Retry queue lần 1 | 12:00:01 → 12:00:11 | Delay có chủ đích |
-| Lần xử lý 2 | 12:00:12 | Thất bại |
-| Retry queue lần 2 | 12:00:12 → 12:00:22 | Delay có chủ đích |
-| Lần xử lý 3 | 12:00:24–12:00:25 | Commit thành công |
+| `occurredAt` | 12:00:00 | Original event |
+| Attempt 1 | 12:00:01 | Failed |
+| Retry queue round 1 | 12:00:01 → 12:00:11 | Intentional delay |
+| Attempt 2 | 12:00:12 | Failed |
+| Retry queue round 2 | 12:00:12 → 12:00:22 | Intentional delay |
+| Attempt 3 | 12:00:24–12:00:25 | Commit succeeded |
 
-**E2E = 25 giây**, không phải 1 giây của lần giao cuối. Nếu publisher/republisher cố tình đặt lại `occurredAt=12:00:24`, dashboard sẽ báo sai nghiêm trọng.
+**E2E = 25 seconds**, not the 1 second of the final delivery. If a publisher/republisher resets `occurredAt=12:00:24`, dashboards report severely falsified latency.
 
-RabbitMQ `x-death` ghi lịch sử dead-letter theo **queue + reason** và count, hữu ích để điều tra `rejected`/`expired`, nhưng **không phải tổng số lượt xử lý ứng dụng**. Retry bên trong Spring Retry có thể chạy nhiều lần trong cùng delivery, không tạo entry `x-death`. Khi điều tra cần kết hợp eventId, delivery attempts, error category, count x-death và thời điểm commit.
+RabbitMQ `x-death` records dead-letter history by **queue + reason** and count—useful for investigating `rejected`/`expired`—but it is **not total application processing attempts**. Spring Retry loops inside the consumer can execute multiple times within one delivery without adding `x-death` entries. Always correlate `eventId`, delivery attempts, error categories, `x-death` counts, and commit time.
 
-### 10.2. DLQ/parking làm mẫu success bị thiếu
+### 10.2. DLQ/Parking Leaves Missing Success Samples
 
-Khi sự kiện không thể xử lý và được lưu vào **parking queue**, không còn completion success để ghi `messaging.business.e2e`. SLO phải phân biệt:
+When an event cannot be processed and moves to a **parking queue**, no completion success sample is emitted to `messaging.business.e2e`. SLO reporting must distinguish:
 
-- Event quá hạn **chưa hoàn tất**.
-- Event ở retry queue vì backoff có chủ đích.
-- Event đã vào DLQ/parking, cần xử lý thủ công.
-- Event **đã xử lý thành công** sau khi replay.
-- Event bị drop/expired mà không còn đường khôi phục.
+- Overdue **incomplete** events.
+- Events in retry queues for intentional backoff.
+- Events in DLQ/parking requiring manual intervention.
+- Events **successfully processed** after replay.
+- Expired/dropped events with no recovery path.
 
-Ghi một **terminal failure counter** khi đã xác nhận chắc chắn việc lưu vào parking, và giữ eventId/occurredAt của event gốc. Khi replay thành công sau vài giờ, nên có metric riêng `replay_completion_latency` hoặc phân loại `traffic=retry/replay`; không âm thầm trộn lẫn với latency của traffic live.
+Increment a **terminal failure counter** once persistence to parking is confirmed, preserving the original event's `eventId`/`occurredAt`. When replaying hours later, emit a separate `replay_completion_latency` or tag `traffic=retry/replay` rather than silently mixing it with live traffic latency.
 
-### 10.3. Quorum queue không tự bảo đảm SLA thời gian
+### 10.3. Quorum Queues Do Not Guarantee Time SLAs
 
-Replication Raft và publisher confirms có thể tăng data safety; chúng không nói bao lâu Inventory xử lý. Khi leader election hoặc mất majority, publish/consume bị gián đoạn, làm **E2E latency tăng**. Theo dõi member status, quorum availability, leader churn, disk alarms cùng queue backlog và event age.
+Raft replication and publisher confirms improve data safety; they say nothing about how fast Inventory processes work. During leader elections or majority loss, publishing/consuming stalls and **E2E latency spikes**. Monitor member status, quorum availability, leader churn, and disk alarms alongside queue backlog and event age.
 
-RabbitMQ 4.4 hỗ trợ delayed deliveries mới cho quorum queues bằng `x-opt-delivery-time`; sự kiện được giữ đến lúc có thể giao. Nếu ứng dụng chủ động đặt một delivery time trong tương lai, tuổi tính từ `occurredAt` vẫn tăng, nhưng SLA có thể cần mô hình **eligibleAt**/deadline riêng. Không coi mọi delay có chủ đích là lỗi consumer.
+RabbitMQ 4.4 introduces new delayed deliveries for quorum queues via `x-opt-delivery-time`, holding events until eligible for delivery. If an application intentionally schedules a future delivery time, age from `occurredAt` still climbs, so SLAs may need a separate **`eligibleAt`/deadline** model. Do not treat intentional delays as consumer failures.
 
-### 10.4. Stream: retained record không phải backlog chưa xử lý
+### 10.4. Streams: Retained Records Are Not Pending Backlog
 
-RabbitMQ Stream là **append-only log**: record không bị xóa chỉ vì consumer đã đọc hoặc ACK qua AMQP 0-9-1. Vì thế “record đầu stream đã 30 ngày tuổi” **không** có nghĩa consumer đang chậm 30 ngày.
+A RabbitMQ Stream is an **append-only log**: records are not deleted simply because consumers read or ACK them via AMQP 0-9-1. Thus "the oldest record in the stream is 30 days old" does **not** mean consumers are 30 days behind.
 
-Với stream, cần đo **theo consumer group/subscription**:
+For streams, measure **per consumer group/subscription**:
 
-- Current end offset (cuối log) và committed/last processed offset của consumer.
-- **Offset lag**: số record chưa xử lý theo group.
-- **Event-time lag**: tuổi event ở offset đang xử lý.
-- Processing rate, replay mode, retention expiry risk và consumer restart/rebalance.
-- E2E business commit time theo eventId, nhưng tách metric replay/backfill khỏi traffic live.
+- Current end offset (tail of log) and the consumer's committed/last-processed offset.
+- **Offset lag**: unprocessed records per group.
+- **Event-time lag**: event age at the offset currently being processed.
+- Processing rate, replay mode, retention expiration risk, and consumer restarts/rebalances.
+- E2E business commit time per `eventId`, separating replay/backfill metrics from live traffic.
 
-**Retention** có thể xóa record trước khi consumer chậm bắt kịp; producer E2E success histogram không báo sự kiện đã mất vì thiếu completion sample. Theo dõi offset lag và retention horizon đồng thời.
+**Retention** can delete records before a lagging consumer catches up; a producer/E2E success histogram will not notice lost events because completion samples never arrive. Monitor offset lag and retention horizon together.
 
-### 10.5. Shovel và nhiều broker
+### 10.5. Shovel and Multi-Broker Hops
 
-Shovel/Federation hoặc ứng dụng bridge có thể chuyển một event qua nhiều clusters, nên thời gian đi mạng/reconnect trở thành một phần E2E. Khi re-publish:
+Shovel, Federation, or bridge apps can forward events across clusters, making cross-cluster network/reconnect delays part of E2E. When republishing:
 
-- **Giữ nguyên `eventId` và `occurredAt`** để không làm ngắn latency giả.
-- Đo riêng thời gian chờ tại A, thời gian Shovel chuyển, chờ tại B nếu cần.
-- Phân biệt confirm broker B với **business commit ở consumer B**.
-- Chấp nhận khả năng duplicate khi destination publish thành công nhưng ACK source thất lạc.
-- Dùng event ID để đối soát trên cả hai hệ thống, không rely vào deliveryTag vì tag chỉ có ý nghĩa trên một channel.
+- **Preserve `eventId` and `occurredAt`** so latency is not artificially reset.
+- Measure wait at A, Shovel transit, and wait at B separately if needed.
+- Distinguish broker B confirm from **business commit at consumer B**.
+- Expect duplicates if destination publish succeeds while source ACK is lost.
+- Reconcile across systems by `eventId`, never relying on `deliveryTag` (valid only per channel).
 
-## 11. Thiết kế dashboard và cảnh báo theo SLO
+## 11. Designing SLO-Driven Dashboards and Alerts
 
-Một dashboard hữu dụng không chỉ có “số message trong queue”. Nên đặt các panel cạnh nhau để giải thích **cả nguyên nhân và tác động nghiệp vụ**.
+A useful dashboard shows more than "messages in queue." Place panels side by side to explain **both cause and business impact**.
 
-| Panel | Dữ liệu | Mục đích |
+| Panel | Data | Purpose |
 | --- | --- | --- |
-| Business E2E P50/P95/P99 | Histogram từ consumer sau DB commit | Đo trải nghiệm và long-tail latency |
-| Successful completion rate | `..._seconds_count` per event type | Có bao nhiêu event thật sự hoàn tất? |
-| Deadline misses / still pending | Đối soát event gốc với durable completion state | Phát hiện event **không bao giờ có success sample** |
-| Ready / unacked per queue | RabbitMQ exporter | Phân biệt queue wait và consumer giữ delivery |
-| Queue head timestamp age (nếu có) | RabbitMQ detailed metric | Tín hiệu tham khảo về sự kiện ở đầu queue |
-| Consumer processing P95 | Handler Timer | Phát hiện DB/API downstream chậm |
-| Outbox pending age & count | Producer/outbox application | Phát hiện event chưa publish |
-| Publisher confirm P95/NACK/return | Producer metrics | Phát hiện nghẽn broker/routing |
-| Retry/DLQ/parking count | Broker queue + ứng dụng | Phát hiện poison events, retry storm |
-| Clock skew/missing timestamps | Invalid timestamp Counter + node time offset | Phát hiện số đo E2E không đáng tin |
+| Business E2E P50/P95/P99 | Consumer histogram after DB commit | Measure user experience and long-tail latency |
+| Successful completion rate | `..._seconds_count` per event type | How many events truly completed? |
+| Deadline misses / still pending | Reconcile source events vs. durable completion state | Catch events that **never produce a success sample** |
+| Ready / unacked per queue | RabbitMQ exporter | Separate queue wait from consumer-held deliveries |
+| Queue head timestamp age (if available) | RabbitMQ detailed metric | Reference signal for head-of-queue event |
+| Consumer processing P95 | Handler Timer | Spot slow downstream DB/APIs |
+| Outbox pending age & count | Producer/outbox application | Spot unpublished events |
+| Publisher confirm P95/NACK/return | Producer metrics | Spot broker/routing bottlenecks |
+| Retry/DLQ/parking count | Broker queues + app | Spot poison events and retry storms |
+| Clock skew/missing timestamps | Invalid timestamp Counter + node time offset | Catch untrustworthy E2E readings |
 
-### Ví dụ SLO
+### SLO Example
 
-Giả sử yêu cầu:
+Suppose the requirement is:
 
-> 99% sự kiện `order.created` phải được Inventory commit **trong 5 giây** kể từ khi Orders commit sự kiện, tính cả retry, trong cửa sổ quan sát 30 phút.
+> 99% of `order.created` events must be committed by Inventory **within 5 seconds** of Orders committing the event, including retries, over a 30-minute window.
 
-Muốn đánh giá:
+To evaluate properly:
 
-- **Mốc bắt đầu:** `occurredAt` của outbox event đã commit.
-- **Mốc kết thúc:** commit của Inventory (không phải delivery, ACK hay publisher confirm).
-- **Đơn vị xét:** **eventId duy nhất**, tránh đếm nhiều lần khi redelivery/replay.
-- **Mẫu số:** tổng số eventId đủ điều kiện đã phát sinh trong cửa sổ, sau khi áp dụng quy tắc cutoff/deadline.
-- **Tử số:** eventIds commit thành công trong 5 giây.
-- **Trường hợp chưa commit sau 5 giây:** **vi phạm SLO**, không được loại bỏ vì không có Timer sample.
-- **Trường hợp business cancel/hủy hợp lệ:** cần định nghĩa rõ có nằm ngoài tập eligible hay không.
+- **Start milestone:** `occurredAt` of the committed outbox event.
+- **End milestone:** Inventory's DB commit (not delivery, ACK, or publisher confirm).
+- **Unit:** **unique `eventId`**, avoiding double-counting across redeliveries/replays.
+- **Denominator:** total eligible `eventId`s originated in the window after applying cutoff/deadline rules.
+- **Numerator:** `eventId`s committed within 5 seconds.
+- **Uncommitted after 5 seconds:** **SLO breach**—must not be excluded just because no Timer sample arrived.
+- **Valid business cancellations:** define explicitly whether they are excluded from the eligible set.
 
-### Các cảnh báo gợi ý
+### Suggested Alerts
 
-| Tín hiệu | Ngưỡng minh họa | Cảnh báo mang ý nghĩa gì? |
+| Signal | Illustrative Threshold | What Does the Alert Mean? |
 | --- | --- | --- |
-| E2E P95 | Trên 5 s trong 10 phút, đủ số mẫu | Tốc độ phục vụ đã chậm |
-| Deadline miss ratio | Trên 1% event IDs eligible trong 30 phút | Vi phạm SLO thực, gồm pending |
-| Oldest incomplete event age | Trên 30 s với `order.created` | Có event mắc kẹt dù queue depth nhỏ |
-| Source outbox pending | Tuổi bản ghi chưa confirmed trên 60 s | Producer/relay bị nghẽn |
-| Unacked count | Tăng liên tục cùng consumer processing P95 | Handler, DB hoặc prefetch đang nghẽn |
-| DLQ/parking | Có message mới vào queue cách ly | Cần điều tra và replay theo quy trình |
-| Timestamp invalid | Bất kỳ đột biến so với baseline | Clock skew hoặc producer phá hợp đồng |
-| Publisher mandatory returns | Lớn hơn 0 với exchange bắt buộc route | Binding/vhost/routing key sai |
+| E2E P95 | Above 5 s for 10 min with sufficient samples | Service delivery is running slow |
+| Deadline miss ratio | Above 1% of eligible event IDs in 30 min | Real SLO breach, including pending events |
+| Oldest incomplete event age | Above 30 s for `order.created` | Event stuck even if queue depth is small |
+| Source outbox pending | Unconfirmed row age above 60 s | Producer/relay stalled |
+| Unacked count | Rising steadily alongside consumer processing P95 | Handler, DB, or prefetch bottlenecked |
+| DLQ/parking | New messages entering quarantine queue | Needs investigation and procedural replay |
+| Timestamp invalid | Any spike over baseline | Clock skew or producer contract breach |
+| Publisher mandatory returns | Greater than 0 on mandatory-routed exchange | Misconfigured binding/vhost/routing key |
 
-**Ngưỡng trên chỉ là lab defaults.** Cần điều chỉnh theo SLA từng event, business calendar, traffic shape và on-call capacity. Đối với luồng ít event, nên kết hợp sự kiện quá hạn với thời gian tính toán đủ dài thay vì chỉ alert từ P99 với vài mẫu.
+**Thresholds above are lab defaults.** Tune to each event's SLA, business calendar, traffic shape, and on-call capacity. For low-volume flows, pair overdue event tracking with longer evaluation windows instead of paging on P99 from a handful of samples.
 
-### Alert query mẫu
+### Sample Alert Query
 
-Ví dụ ngưỡng E2E P95:
+Example E2E P95 threshold:
 
 ~~~promql
 histogram_quantile(
@@ -911,28 +911,28 @@ histogram_quantile(
 ) > 5
 ~~~
 
-Điều kiện này cần đi kèm **kiểm tra sample volume và pending/deadline-miss**. Nếu cả service ngừng xử lý nên không có success mới, truy vấn latency có thể trả **không có dữ liệu**. Alertmanager nên phát hiện mất target, missing metrics và overdue events, không coi “no data” là khỏe.
+Pair this condition with **checks on sample volume and pending/deadline-miss counts**. If the entire service stops processing so zero new successes occur, the latency query can return **no data**. Alertmanager must monitor target-up, missing metrics, and overdue events—never treat "no data" as healthy.
 
-## 12. Runbook: khoanh vùng khi business E2E tăng
+## 12. Runbook: Isolating Bottlenecks When Business E2E Rises
 
 ~~~mermaid
 flowchart TD
-    START["E2E P95 tăng hoặc deadline misses"] --> CLOCK{"Timestamp hợp lệ?<br/>Clock skew?"}
-    CLOCK -->|Không| FIX["Sửa hợp đồng event, NTP,<br/>invalid timestamp alerts"]
-    CLOCK -->|Có| OUTBOX{"Outbox pending age tăng?"}
-    OUTBOX -->|Có| PUB["Kiểm tra relay, confirms,<br/>returns, connection/flow control"]
-    OUTBOX -->|Không| READY{"Queue ready / head age tăng?"}
-    READY -->|Có| CAP["Consumer count/capacity,<br/>prefetch, publish vs deliver rate"]
-    READY -->|Không| UNACK{"Unacked / processing P95 tăng?"}
-    UNACK -->|Có| DOWN["DB/API downstream,<br/>transactions, retries, stalled handlers"]
-    UNACK -->|Không| DLQ{"Retry / DLQ / parking tăng?"}
-    DLQ -->|Có| ERR["Poison message, transient failures,<br/>DLX, retry backoff"]
-    DLQ -->|Không| TRACE["Inspect traces, business completion,<br/>missing events, stream offset lag"]
+    START["E2E P95 rising or deadline misses"] --> CLOCK{"Valid timestamps?<br/>Clock skew?"}
+    CLOCK -->|No| FIX["Fix event contract, NTP,<br/>invalid timestamp alerts"]
+    CLOCK -->|Yes| OUTBOX{"Outbox pending age rising?"}
+    OUTBOX -->|Yes| PUB["Check relay, confirms,<br/>returns, connection/flow control"]
+    OUTBOX -->|No| READY{"Queue ready / head age rising?"}
+    READY -->|Yes| CAP["Consumer count/capacity,<br/>prefetch, publish vs deliver rate"]
+    READY -->|No| UNACK{"Unacked / processing P95 rising?"}
+    UNACK -->|Yes| DOWN["Downstream DB/API,<br/>transactions, retries, stalled handlers"]
+    UNACK -->|No| DLQ{"Retry / DLQ / parking rising?"}
+    DLQ -->|Yes| ERR["Poison message, transient failures,<br/>DLX, retry backoff"]
+    DLQ -->|No| TRACE["Inspect traces, business completion,<br/>missing events, stream offset lag"]
 ~~~
 
-### 12.1. Bắt đầu bằng dữ liệu nghiệp vụ
+### 12.1. Start with Business Data
 
-Kiểm tra SLO có **định nghĩa nhất quán** và thời gian đo được tạo từ nguồn tin cậy. Với một eventId mẫu, tra:
+Verify the SLO has a **consistent definition** and timestamps come from trusted sources. For a sample `eventId`, trace:
 
 ~~~text
 eventId = evt-1001
@@ -945,33 +945,33 @@ Inventory commit (t4)       12:00:03.480
 Consumer ACK                12:00:03.500
 ~~~
 
-**Không in message body hoặc thông tin khách hàng nhạy cảm** chỉ để điều tra độ trễ. Correlate bằng eventId (hoặc opaque reference đã kiểm soát), vhost, exchange, queue, retry count, error category và traceId.
+**Never print message bodies or sensitive customer data** just to debug latency. Correlate via `eventId` (or an access-controlled opaque reference), vhost, exchange, queue, retry count, error category, and `traceId`.
 
-### 12.2. Phân biệt bốn bottlenecks
+### 12.2. Distinguish Four Bottlenecks
 
-1. **Producer/outbox lag:** `occurredAt` rất cũ khi `publishedAt` mới. Broker có thể khỏe nhưng relay của Orders chậm, hoặc publisher không nhận confirms. Điều tra outbox scheduling, DB query, rate limiting, connection/blocking alarms.
-2. **Queue backlog:** `ready`/head timestamp age tăng, publish rate vượt deliver rate. Điều tra consumer capacity, prefetch, competing consumers, queue leader/replicas, disk alarms.
-3. **Consumer processing:** `unacked` và processing Timer tăng, trong khi ready không cao. Điều tra DB locks, connection pool exhaustion, remote HTTP, transactions chậm, thread starvation.
-4. **Retries/terminal failures:** nhiều rejected/expired hoặc DLQ/parking; E2E dài vì backoff hoặc event chưa complete. Điều tra error categories, retry limits và DLX routing.
+1. **Producer/outbox lag:** `occurredAt` is very old while `publishedAt` is recent. The broker may be healthy while Orders' relay is slow or the publisher is not getting confirms. Inspect outbox scheduling, DB queries, rate limiting, and connection/blocking alarms.
+2. **Queue backlog:** `ready`/head timestamp age rises and publish rate exceeds deliver rate. Inspect consumer capacity, prefetch, competing consumers, queue leader/replicas, and disk alarms.
+3. **Consumer processing:** `unacked` and processing Timer rise while `ready` stays low. Inspect DB locks, connection pool exhaustion, remote HTTP calls, slow transactions, and thread starvation.
+4. **Retries/terminal failures:** many rejected/expired messages or DLQ/parking growth; E2E stretches due to backoff or incomplete events. Inspect error categories, retry limits, and DLX routing.
 
-### 12.3. Khi queue trống nhưng người dùng vẫn chờ
+### 12.3. When the Queue Is Empty Yet Users Are Still Waiting
 
-Một queue trống không loại trừ:
+An empty queue does not rule out:
 
-- Event chưa được **publish** vì outbox/producer đứng.
-- Message publish bị **unroutable** và không có queue nhận.
-- Event được lấy khỏi queue nhưng handler ghi vào **async work pool** chưa hoàn tất.
-- Event bị chuyển tới **retry/DLQ** hoặc hết TTL.
-- Consumer ACK **trước khi DB commit** hoặc xử lý lỗi nhưng vẫn ACK.
-- Stream consumer chưa bắt kịp offset, trong khi “ready” queue truyền thống không áp dụng.
+- Events not yet **published** because the outbox/producer stalled.
+- Published messages being **unroutable** with no matching queue.
+- Events pulled from the queue while the handler pushed work to an unfinished **async work pool**.
+- Events diverted to **retry/DLQ** or expired by TTL.
+- Consumers ACKing **before DB commit** or ACKing despite errors.
+- Stream consumers lagging behind offset, where traditional queue `ready` does not apply.
 
-Chỉ dashboard tổng queue count sẽ bỏ qua những trường hợp này. **Nguồn sự thật cho E2E là mốc business commit** hoặc một durable completion record tương đương.
+A dashboard showing only total queue counts misses all of these. **The source of truth for E2E is the business commit milestone** or an equivalent durable completion record.
 
-## 13. Kiểm thử tính đúng đắn của metrics
+## 13. Testing Metric Correctness
 
-### 13.1. Unit test công thức và quy tắc dữ liệu
+### 13.1. Unit Testing Formulas and Data Rules
 
-Không phải bài kiểm thử nào cũng cần broker. Một unit test xác nhận phép tính và contract:
+Not every test needs a live broker. A unit test validates math and contracts:
 
 ~~~java
 import io.micrometer.core.instrument.Timer;
@@ -1001,30 +1001,30 @@ class BusinessLatencyMathTest {
 }
 ~~~
 
-Ở test thật, bọc phép tính vào một class có **injectable `Clock`** để kiểm thử timestamp trước/tương lai/quá cũ mà không thay đồng hồ hệ điều hành. Test `System.nanoTime` processing Timer bằng stopwatch abstraction hoặc dùng ngưỡng rộng, không assert chính xác từng mili-giây trên CI.
+In real tests, wrap calculations in a class with an **injectable `Clock`** to test past/future/stale timestamps without altering the OS clock. Test `System.nanoTime`-based processing Timers with a stopwatch abstraction or wide tolerances rather than asserting exact milliseconds in CI.
 
-### 13.2. Ma trận integration test với RabbitMQ thật
+### 13.2. Integration Test Matrix Against Real RabbitMQ
 
-| Case | Tác động kiểm thử | Assertions quan trọng |
+| Case | Test Scenario | Key Assertions |
 | --- | --- | --- |
-| O01 – happy path | Gửi event có `occurredAt` hợp lệ, consumer commit | Có **một** E2E sample; duration theo event gốc; message ACK |
-| O02 – outbox publish chậm | Trì hoãn relay trước publish | E2E dài **bao gồm outbox lag**, không reset `occurredAt` |
-| O03 – consumer chậm | Làm DB commit chậm có kiểm soát | Processing Timer và business E2E cùng tăng |
-| O04 – queue backlog | Giữ consumer tắt, publish nhiều event rồi bật lại | Age at delivery tăng; ready tăng trước khi consumer chạy |
-| O05 – ACK thất lạc | Commit thành công rồi ngắt connection trước ACK | Redelivery; duplicate counter tăng, E2E **không đếm thành công lần hai** |
-| O06 – transient retry | Reject vào DLX/TTL rồi xử lý thành công | E2E tính cả backoff; event ID/timestamp giữ nguyên |
-| O07 – poison message | Hết retry, vào parking | Không ghi success E2E; terminal failure/parking được ghi |
-| O08 – timestamp thiếu | Message không có custom timestamp | Invalid counter tăng, error policy xử lý; không có negative Timer |
-| O09 – timestamp ở tương lai | Đồng hồ publisher lệch nhanh 15 s | Invalid/clock skew phát hiện, không ép duration âm thành 0 |
-| O10 – timestamp sai đơn vị | Header là epoch **seconds** thay vì ms | Validation phát hiện event quá cũ, tránh P99 bị phá |
-| O11 – routeless publish | Publisher gửi key không có binding | Mandatory return/cảnh báo, không giả định publish confirm là completion |
-| O12 – stream replay | Reader chạy lại offset cũ | Không ghi trùng business success; lag theo consumer group |
-| O13 – scraper unavailable | Chặn endpoint `/metrics` trong lab | Target down alert, không suy latency = 0 |
-| O14 – high-cardinality labels | Cố đưa eventId làm tag trong test nhỏ | Guard/metric filter từ chối hoặc phát hiện tăng time series |
+| O01 – happy path | Send event with valid `occurredAt`, consumer commits | **One** E2E sample; duration from original event; message ACKed |
+| O02 – slow outbox publish | Delay relay before publish | Long E2E **includes outbox lag**; `occurredAt` not reset |
+| O03 – slow consumer | Introduce controlled slow DB commit | Both processing Timer and business E2E increase |
+| O04 – queue backlog | Keep consumer stopped, publish batch, then start | Age at delivery rises; ready rises before consumer starts |
+| O05 – lost ACK | Commit succeeds, drop connection before ACK | Redelivery; duplicate counter increments, E2E **not counted twice** |
+| O06 – transient retry | Reject to DLX/TTL then succeed | E2E includes backoff; event ID/timestamp preserved |
+| O07 – poison message | Exhaust retries, move to parking | Zero E2E success recorded; terminal failure/parking incremented |
+| O08 – missing timestamp | Message lacks custom timestamp | Invalid counter increments, error policy runs; no negative Timer |
+| O09 – future timestamp | Producer clock 15 s fast | Invalid/clock skew caught; negative duration not clamped to 0 |
+| O10 – wrong timestamp unit | Header holds epoch **seconds** instead of ms | Validation catches overly old event, preventing P99 corruption |
+| O11 – unroutable publish | Publisher sends key with no binding | Mandatory return/alert triggered; confirm not assumed complete |
+| O12 – stream replay | Reader replays from old offset | No duplicate business success; lag tracked per consumer group |
+| O13 – scraper unavailable | Block `/metrics` endpoint in lab | Target-down alert fires; latency not assumed = 0 |
+| O14 – high-cardinality labels | Attempt to attach `eventId` tag in small test | Guard/metric filter rejects or detects series explosion |
 
-### 13.3. Topology lab tối thiểu
+### 13.3. Minimal Lab Topology
 
-Với Spring AMQP, tạo một direct exchange và một durable queue:
+With Spring AMQP, declare one direct exchange and one durable queue:
 
 ~~~java
 import org.springframework.amqp.core.BindingBuilder;
@@ -1052,127 +1052,127 @@ public class ObservabilityTopology {
 }
 ~~~
 
-**Trước khi chạy** tạo vhost `obs-lab`, account app phù hợp, RabbitMQ test (ví dụ Testcontainers) và bật metrics exporter nếu đo broker metrics. Service runtime chỉ cần permissions tương ứng; nếu account không có configure, provision topology bằng account/step riêng rồi tắt cơ chế auto-declare không cần thiết.
+**Before running**, create vhost `obs-lab`, an app account, a test RabbitMQ instance (e.g., Testcontainers), and enable the metrics exporter if measuring broker metrics. Runtime services need only runtime permissions; if the account lacks configure rights, provision topology in a separate step and disable unnecessary auto-declaration.
 
-Trong bài O06/O07 cần tạo thêm retry/DLX/parking queues đúng semantics, và **không dùng cùng queue với consumer ngoài test**. Một RabbitMQContainer đơn node đủ chứng minh TTL/DLX/redelivery/metrics, nhưng **không** chứng minh quorum leader failover hoặc cluster resilience; dùng cluster lab thật cho các bài kiểm thử lỗi node.
+Cases O06/O07 require adding retry/DLX/parking queues with proper semantics, and **never sharing queues with non-test consumers**. A single-node `RabbitMQContainer` suffices to demonstrate TTL/DLX/redelivery/metrics, but **cannot** prove quorum leader failover or cluster resilience; use a real cluster lab for node-failure tests.
 
-### 13.4. Test thời gian bất đồng bộ không flaky
+### 13.4. Non-Flaky Asynchronous Timing Tests
 
-**Không nên**:
+**Avoid**:
 
 ~~~java
 Thread.sleep(1000);
 assertEquals(1, metricCounter.count());
 ~~~
 
-Thay bằng một điều kiện quan sát được với timeout hữu hạn:
+Replace with an observable condition and a finite timeout:
 
 ~~~java
 await().atMost(java.time.Duration.ofSeconds(15))
     .pollInterval(java.time.Duration.ofMillis(100))
     .untilAsserted(() -> {
-        // Kiểm tra business completion đã commit và Timer count.
+        // Verify business completion committed and Timer count updated.
         assertEquals(1L, businessE2eTimer.count());
     });
 ~~~
 
-Đoạn sau giả định test có dependency **Awaitility** và biến `businessE2eTimer` đã được inject. **Đừng** dùng `basicGet` trên queue test cùng lúc với listener thật để thăm dò message age; hành động đó thay đổi trạng thái delivery và làm kết quả sai.
+The snippet assumes **Awaitility** is on the test classpath and `businessE2eTimer` is injected. **Never** call `basicGet` on the test queue alongside a live listener to probe message age; doing so alters delivery state and invalidates test results.
 
-## 14. Các lỗi phổ biến khi đo message age và E2E
+## 14. Common Mistakes Measuring Message Age and E2E
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Dùng `messages_ready` làm latency | Count không có đơn vị thời gian | Ghi timestamp và Timer/histogram |
-| Lấy `head_message_timestamp` là broker enqueue time | Đây là publisher timestamp property, có thể thiếu hoặc chỉ hiện khi paged-in | Xem giới hạn metric; đo thêm trong ứng dụng |
-| Tính E2E từ producer publisher confirm | Broker ACK không phải business commit | Kết thúc tại DB commit/downstream outcome |
-| Trừ `nanoTime` giữa hai services | Monotonic clock không chia sẻ mốc tuyệt đối | Dùng epoch UTC đã đồng bộ cho cross-host |
-| Dùng AMQP timestamp như milliseconds | AMQP timestamp có độ phân giải giây | Dùng custom header/event timestamp epoch ms |
-| Reset occurredAt mỗi lần retry | Làm E2E giảm giả | Giữ timestamp event gốc bất biến |
-| Ghi E2E khi listener mới nhận | Bỏ qua DB/API processing | Ghi sau durable commit |
-| Ghi nhiều success samples khi redelivery | Duplicate méo count và P95 | Idempotent consumer, một completion/eventId |
-| Lấy average thay P99 | Che tail latency | Histogram, percentile đúng cửa sổ |
-| Tính trung bình P95 của các pods | Percentiles không cộng tuyến tính | Tổng bucket rates trước `histogram_quantile` |
-| Chỉ dùng success samples cho SLO | Không thấy event bị treo/mất | Dùng durable incomplete/deadline-miss tracking |
-| Thấy metric absent mà coi age = 0 | Head timestamp có thể thiếu/unpaged | Phân biệt missing signal với queue khỏe |
-| Lấy ready = 0 làm “xong hết” | Có thể unacked, outbox, unroutable, DLQ, TTL | Kiểm tra end-to-end completion và tất cả queues |
-| Trộn replay stream vào live SLO | Retained data có thể cũ hợp lệ | Phân loại traffic mode và offset lag |
-| Gắn eventId/orderId vào Prometheus label | Cardinality tăng theo số event, gây tốn RAM/CPU | Đưa IDs vào logs/traces |
-| Dùng `Thread.sleep` xác nhận TTL/retry | Scheduler và broker không chính xác từng ms | Await event/condition với timeout |
-| Bật observation rồi cộng timers cũ | Có thể đo cùng operation hai lần | Chọn một cơ chế metric và đặt tên rõ |
-| Đọc body bằng Management `Get messages` trên production | Có thể consume/ACK/requeue dữ liệu | Dùng passive metrics/structured logs |
+| Using `messages_ready` as latency | Counts have no time units | Record timestamps and Timers/histograms |
+| Treating `head_message_timestamp` as broker enqueue time | Publisher-supplied property; may be absent or require paged-in state | Know metric limits; instrument in the application |
+| Measuring E2E up to publisher confirm | Broker ACK is not business commit | End at DB commit/downstream outcome |
+| Subtracting `nanoTime` across two services | Monotonic clocks share no cross-host epoch | Use synced UTC epoch across hosts |
+| Treating AMQP timestamp as milliseconds | AMQP timestamp has second resolution | Use custom header/event timestamp in epoch ms |
+| Resetting `occurredAt` on each retry | Artificially shrinks E2E | Keep original event timestamp immutable |
+| Recording E2E right when listener receives | Ignores DB/API processing | Record after durable commit |
+| Recording multiple success samples on redelivery | Duplicates distort counts and P95 | Idempotent consumer, one completion per `eventId` |
+| Using average instead of P99 | Hides tail latency | Histograms and windowed percentiles |
+| Averaging P95 across pods | Percentiles are not linearly additive | Sum bucket rates before `histogram_quantile` |
+| Relying solely on success samples for SLO | Misses stuck/lost events | Track durable incomplete/deadline misses |
+| Treating absent metric as age = 0 | Head timestamp may be missing/unpaged | Separate missing signals from healthy queues |
+| Treating ready = 0 as "all done" | May sit in unacked, outbox, unroutable, DLQ, TTL | Verify E2E completion and all queues |
+| Mixing stream replay into live SLO | Retained data is legitimately old | Separate traffic mode and track offset lag |
+| Putting `eventId`/`orderId` in Prometheus labels | Cardinality explodes RAM/CPU | Keep IDs in logs/traces |
+| Using `Thread.sleep` to verify TTL/retries | Schedulers and brokers are not ms-exact | Await observable condition with timeout |
+| Enabling observation and summing legacy timers | Double-counts the same operation | Pick one metric mechanism and name clearly |
+| Reading bodies via Management `Get messages` in prod | Consumes/ACKs/requeues live data | Use passive metrics and structured logs |
 
-## 15. Bài thực hành tự hoàn thành
+## 15. Self-Guided Labs
 
-### Lab A — Chuẩn hóa timestamp
+### Lab A — Standardizing Timestamps
 
-1. Chốt hợp đồng `eventId`, `occurredAtEpochMs` và `app-published-at-ms`.
-2. Ghi sự kiện trong outbox cùng transaction tạo đơn, không reset `occurredAt` khi relay retry.
-3. Publish vào `orders.events.x` với timestamp property AMQP và header epoch milliseconds.
-4. Consumer đọc lại header, kiểm tra đơn vị, tính event age tại delivery.
-5. Tạo event timestamp bị lệch 12 giây vào tương lai và kiểm tra invalid counter; không ghi duration âm.
+1. Finalize the contract for `eventId`, `occurredAtEpochMs`, and `app-published-at-ms`.
+2. Write the event to the outbox in the same transaction as order creation, never resetting `occurredAt` on relay retries.
+3. Publish to `orders.events.x` with AMQP timestamp property and epoch millisecond header.
+4. Consumer reads the header, validates units, and calculates event age at delivery.
+5. Inject an event timestamp skewed 12 seconds into the future and verify the invalid counter increments without recording a negative duration.
 
-**Đạt:** giải thích được nguồn gốc từng timestamp và sự khác nhau giữa wall-clock với monotonic duration.
+**Pass criterion:** explain the origin of each timestamp and the difference between wall-clock and monotonic durations.
 
-### Lab B — E2E Timer và Prometheus
+### Lab B — E2E Timer and Prometheus
 
-1. Dùng `MessagingTimingMetrics` và `TimedInventoryListener` với repository mock/lab có commit synchronous.
-2. Gửi ít nhất 100 events đủ điều kiện, dùng nhiều mức delay (ví dụ 100 ms, 500 ms, 2 s) được điều khiển bởi test infrastructure.
-3. Kiểm tra `/actuator/prometheus` có `messaging_business_e2e_seconds_bucket`, `_count`, `_sum` phù hợp.
-4. Dùng `histogram_quantile` tính P50, P95, P99 và so với số liệu test.
-5. Đo consumer processing Timer, giải thích khi nào E2E tăng do queue wait, khi nào do DB.
+1. Run `MessagingTimingMetrics` and `TimedInventoryListener` with a synchronously committing mock/lab repository.
+2. Send at least 100 eligible events with varied controlled delays (e.g., 100 ms, 500 ms, 2 s) in test infrastructure.
+3. Verify `/actuator/prometheus` exposes `messaging_business_e2e_seconds_bucket`, `_count`, and `_sum`.
+4. Use `histogram_quantile` to calculate P50, P95, and P99 and compare against test delays.
+5. Measure the consumer processing Timer and explain when E2E spikes from queue wait vs. DB slowness.
 
-**Đạt:** chỉ ghi một E2E sample cho mỗi event mới commit, không ghi thêm khi duplicate delivery.
+**Pass criterion:** record exactly one E2E sample per newly committed event, never adding samples on duplicate deliveries.
 
-### Lab C — Message chưa hoàn tất
+### Lab C — Incomplete Messages
 
-1. Dừng Inventory consumer trong môi trường test, tiếp tục tạo Orders events và publisher confirms.
-2. Quan sát `messages_ready` tăng và **business incomplete age** tăng theo event gốc.
-3. Kiểm tra E2E histogram **không có sample mới** khi consumer dừng.
-4. Thiết lập một alert theo overdue event IDs hoặc durable pending count; xác nhận nó vẫn báo động khi histogram im lặng.
-5. Bật lại consumer, xác nhận message được xử lý và đo E2E bao gồm thời gian chờ.
+1. Stop the Inventory consumer in the test environment while continuing to emit Orders events and receive publisher confirms.
+2. Observe `messages_ready` grow alongside **business incomplete age** from original event times.
+3. Verify the E2E histogram produces **zero new samples** while the consumer is stopped.
+4. Set up an alert on overdue event IDs or durable pending counts; confirm it fires even while the histogram is silent.
+5. Restart the consumer, verify processing completes, and observe E2E latency including wait time.
 
-**Đạt:** không nhầm “no latency samples” với “latency đã về 0”.
+**Pass criterion:** never mistake "no latency samples" for "latency dropped to 0."
 
-### Lab D — Retry, DLX, replay và phân tích
+### Lab D — Retry, DLX, Replay, and Analysis
 
-1. Tạo một event cố tình fail hai lần rồi thành công sau retry delay.
-2. Giữ `eventId`/`occurredAt` không đổi qua DLX; kiểm tra E2E tính đủ toàn bộ delay.
-3. Tạo poison event đi parking; kiểm tra nó **không** xuất hiện như E2E success.
-4. Replay cùng eventId sau khi đã commit; duplicate counter tăng nhưng business effect không lặp.
-5. Nếu dùng stream, chạy consumer từ offset cũ, kiểm tra offset lag và tách replay metric khỏi live SLO.
-6. Dùng trace/eventId/log để tái hiện chuỗi nguyên nhân của một event chậm.
+1. Create an event that intentionally fails twice before succeeding after a retry delay.
+2. Keep `eventId`/`occurredAt` unchanged across the DLX; verify E2E captures the entire delay.
+3. Send a poison event to parking; verify it **never** appears as an E2E success.
+4. Replay the same `eventId` after commit; duplicate counter increments while business side effects do not repeat.
+5. If using a stream, start a consumer from an older offset, inspect offset lag, and keep replay metrics separate from live SLOs.
+6. Reconstruct the causal timeline of a slow event using traces/`eventId`/logs.
 
-**Đạt:** biết đo đúng business latency trong một hệ thống có retry và nhận diện cửa sổ mất/trùng message.
+**Pass criterion:** measure business latency accurately across retries and identify lost/duplicate message windows.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Tại sao publisher confirm ACK không chứng minh Inventory đã cập nhật database?
-2. Vì sao `messages_ready=0` có thể xảy ra khi người dùng vẫn chờ dữ liệu?
-3. `head_message_timestamp` lấy từ đâu và có những giới hạn nào?
-4. Khi producer retry sau 10 phút, nên giữ hay reset `occurredAt`?
-5. Trường `timestamp` của AMQP 0-9-1 dùng đơn vị gì?
-6. Tại sao không thể trừ `System.nanoTime()` của producer và consumer trên hai hosts?
-7. Nếu không có success samples vì consumer chết, P95 dashboard sẽ biểu hiện ra sao? Alert nào phát hiện?
-8. Làm sao tính P95 gộp nhiều pods đúng cách?
-9. Retry queue TTL 30 giây có nên được tính vào business E2E không, và khi nào cần một SLO khác?
-10. Tại sao `eventId` dùng cho idempotency/log nhưng **không** dùng làm Prometheus label?
+1. Why does a publisher confirm ACK not prove Inventory updated its database?
+2. Why can `messages_ready=0` happen while users are still waiting for data?
+3. Where does `head_message_timestamp` come from, and what are its limitations?
+4. When a producer retries after 10 minutes, should it preserve or reset `occurredAt`?
+5. What unit does the AMQP 0-9-1 `timestamp` property use?
+6. Why can't you subtract `System.nanoTime()` between producer and consumer on two hosts?
+7. If zero success samples arrive because consumers died, how does the P95 dashboard behave, and what alert catches it?
+8. How do you properly compute P95 aggregated across multiple pods?
+9. Should a 30-second retry queue TTL count toward business E2E, and when is a separate SLO needed?
+10. Why is `eventId` used for idempotency/logs yet **not** as a Prometheus label?
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): queue ready/unacked, publish/deliver rates, node alarms, ưu tiên metric thụ động.
-- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): `rabbitmq_prometheus`, `/metrics`, `/metrics/detailed`, group metrics, overhead và hướng dùng dashboards.
-- [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_queues`, `head_message_timestamp` và giới hạn khi message không paged-in.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): timestamp là thuộc tính application-provided, message IDs, publisher confirms và returns.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ranh giới xác nhận broker và consumer processing.
-- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): message TTL, queue expiration và độ trễ expire không chính xác từng mili-giây.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): lý do `x-death`, retry/DLX và dead-letter failures.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): publisher confirms, delivery limit, delayed deliveries, leader và majority.
-- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): append-only log, retention và offset semantics.
-- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer-observation.html): `RabbitTemplate` và listener observations, tracing, hạn chế batch.
-- [Spring AMQP — Micrometer Observation Metrics/Spans](https://docs.spring.io/spring-amqp/reference/appendix/micrometer.html): định danh observation metrics và span attributes.
-- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): `publishPercentileHistogram`, buckets, server-side percentile và SLO boundaries.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): đo duration, count, time units và monotonic timing.
-- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): histogram quantile, SLA và tính percentiles gộp.
-- [OpenTelemetry — Semantic Conventions for Messaging](https://opentelemetry.io/docs/specs/semconv/messaging/): spans, context propagation và các thuộc tính cho messaging operations.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): queue ready/unacked, publish/deliver rates, node alarms, preferring passive metrics.
+- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): `rabbitmq_prometheus`, `/metrics`, `/metrics/detailed`, metric families, overhead, and dashboard guidance.
+- [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_queues`, `head_message_timestamp`, and limitations when messages are not paged-in.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): timestamp as an application-provided property, message IDs, publisher confirms, and returns.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): boundaries between broker confirmation and consumer processing.
+- [RabbitMQ — Time-To-Live and Expiration](https://www.rabbitmq.com/docs/ttl): message TTL, queue expiration, and non-millisecond expiration precision.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): `x-death` reasons, retry/DLX, and dead-letter failures.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): publisher confirms, delivery limits, delayed deliveries, leader, and majority.
+- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): append-only log, retention, and offset semantics.
+- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer-observation.html): `RabbitTemplate` and listener observations, tracing, batch limitations.
+- [Spring AMQP — Micrometer Observation Metrics/Spans](https://docs.spring.io/spring-amqp/reference/appendix/micrometer.html): observation metric names and span attributes.
+- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): `publishPercentileHistogram`, buckets, server-side percentiles, and SLO boundaries.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): measuring duration, count, time units, and monotonic timing.
+- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): `histogram_quantile`, SLAs, and aggregating percentiles.
+- [OpenTelemetry — Semantic Conventions for Messaging](https://opentelemetry.io/docs/specs/semconv/messaging/): spans, context propagation, and attributes for messaging operations.
 
-> **Ghi nhớ:** **Độ trễ nghiệp vụ thật = thời điểm commit kết quả − thời điểm nghiệp vụ phát sinh**, có bao gồm outbox, network, chờ queue, retry và xử lý consumer theo SLO đã định nghĩa. Queue depth/`head_message_timestamp` là các tín hiệu quan sát broker, **không** thay thế mốc commit. Muốn đo đúng, hãy giữ `eventId`/`occurredAt` bất biến, đồng bộ đồng hồ, ghi histogram sau commit, dùng P95/P99 và **đếm cả event quá hạn chưa hoàn tất** để không bỏ sót thất bại im lặng.
+> **Key takeaway:** **True business latency = result commit time − business occurrence time**, encompassing outbox, network, queue wait, retries, and consumer processing per your defined SLO. Queue depth/`head_message_timestamp` are broker observability signals that **do not** replace the commit milestone. To measure accurately, keep `eventId`/`occurredAt` immutable, synchronize clocks, record histograms post-commit, use P95/P99, and **count overdue incomplete events** so silent failures never slip past.

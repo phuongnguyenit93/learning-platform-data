@@ -1,71 +1,71 @@
-# Quản lý tài nguyên trong toàn bộ thời gian đọc
+# Managing Resources Throughout the Read Lifecycle
 
-Khi đọc dữ liệu, một chương trình không chỉ lấy các bản ghi từ file, cơ sở dữ liệu hay mạng. Nó còn **sở hữu hoặc mượn tài nguyên** để duy trì quá trình đọc: file descriptor, stream, socket, kết nối cơ sở dữ liệu, cursor, bộ giải mã ký tự, bộ đệm, đôi khi là transaction và trạng thái của bộ tiêu thụ sự kiện. Các tài nguyên này có vòng đời và giới hạn riêng. Nếu chúng bị đóng quá sớm, pipeline sẽ lỗi khi đọc tiếp; nếu bị giữ quá lâu, chương trình có thể cạn file handle, connection hoặc bộ nhớ, nhất là khi chạy đồng thời.
+When reading data, a program does more than retrieve records from files, databases, or networks. It also **owns or borrows resources** to sustain reading: file descriptors, streams, sockets, database connections, cursors, character decoders, buffers, and sometimes transactions and event-consumer state. These resources have distinct lifecycles and limits. If closed too early, the pipeline fails on subsequent reads; if held too long, the program can exhaust file handles, connections, or memory—especially under concurrency.
 
-Bài học nằm trong chương **Đọc dữ liệu** của module **DATA_PROCESSING**. Mục tiêu là quản lý tài nguyên từ khi mở nguồn, đọc, chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp đến khi đóng hoặc hủy thao tác. Những nguyên tắc này áp dụng cho Java Collections, Stream API, batch, streaming và xử lý phân tán, kể cả lúc gặp lỗi, hết thời gian chờ hay cần điều tiết tải.
+This lesson belongs to the **Data Reading** chapter of **DATA_PROCESSING**. Its goal is managing resources from opening a source through reading, normalization, filtering, transformation, grouping, joining, and aggregation until closing or cancellation. These principles apply to Java Collections, the Stream API, batch, streaming, and distributed processing, including during failures, timeouts, and load throttling.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định **ai sở hữu tài nguyên**, tài nguyên được mở lúc nào, cần sống đến khi nào và ai chịu trách nhiệm đóng.
-2. Phân biệt vòng đời **tài nguyên I/O**, **bộ đệm dữ liệu** và **trạng thái xử lý**; tránh nhầm việc giải phóng bộ nhớ với đóng kết nối.
-3. Dùng `try-with-resources` cho file, `BufferedReader`, stream có tài nguyên, JDBC `Connection`/`Statement`/`ResultSet`.
-4. Ngăn rò rỉ khi đọc hết, dừng giữa chừng, xử lý lỗi, hủy tác vụ hoặc thử lại.
-5. Thiết kế đọc theo lô và đọc liên tục có giới hạn bộ nhớ, có backpressure và có chỉ số quan sát.
+1. Identify **who owns a resource**, when it opens, how long it must live, and who is responsible for closing it.
+2. Distinguish lifecycles of **I/O resources**, **data buffers**, and **processing state**; avoid confusing freeing memory with closing connections.
+3. Use `try-with-resources` for files, `BufferedReader`, resource-backed streams, and JDBC `Connection`/`Statement`/`ResultSet`.
+4. Prevent leaks upon normal completion, early termination, error handling, task cancellation, or retries.
+5. Design bounded-memory batch and continuous reading with backpressure and observability metrics.
 
-## 2. Tài nguyên đọc là gì?
+## 2. What Are Reading Resources?
 
-Các đối tượng Java có thể cùng xuất hiện trong một pipeline nhưng không có cùng yêu cầu quản lý:
+Different Java objects appearing in the same pipeline carry different management requirements:
 
-| Đối tượng | Tài nguyên cần quản lý | Cách kết thúc |
+| Object | Resource to manage | How lifecycle ends |
 |---|---|---|
-| `InputStream`, `FileInputStream`, `BufferedReader` | File handle, bộ đệm, bộ giải mã | `close()`, ưu tiên `try-with-resources` |
-| `Files.lines(path)` | File đang mở phía sau `Stream<String>` | Đóng `Stream` sau terminal operation |
-| `Files.walk(path)`, `DirectoryStream` | Handle duyệt thư mục/file | Đóng sau khi duyệt, kể cả khi dừng sớm |
-| `Connection`, `PreparedStatement`, `ResultSet` JDBC | Kết nối, statement/cursor, tài nguyên driver/DB | Đóng theo thứ tự phụ thuộc; trả connection về pool |
-| HTTP response body dạng `InputStream` | Socket/connection, body chưa đọc hết | Đóng body hoặc hủy request theo API |
-| Kafka consumer hoặc client đọc nguồn streaming | Network connection, subscription, buffer và trạng thái consumer | Đóng theo quy trình dừng của thư viện; xử lý offset/commit riêng |
-| `List`, `HashMap`, `String` thuần trong bộ nhớ | Heap Java, không có handle I/O trực tiếp | Hết tham chiếu để GC thu hồi; giới hạn kích thước theo thiết kế |
+| `InputStream`, `FileInputStream`, `BufferedReader` | File handle, buffer, decoder | `close()`, preferably via `try-with-resources` |
+| `Files.lines(path)` | Open file behind `Stream<String>` | Close `Stream` after terminal operation |
+| `Files.walk(path)`, `DirectoryStream` | Directory/file traversal handles | Close after traversal, including early exits |
+| JDBC `Connection`, `PreparedStatement`, `ResultSet` | Connection, statement/cursor, driver/DB resources | Close in dependency order; return connection to pool |
+| HTTP response body as `InputStream` | Socket/connection, unread body | Close body or cancel request per API |
+| Kafka consumer or streaming client | Network connections, subscriptions, buffers, consumer state | Close per library shutdown flow; handle offsets/commits separately |
+| Pure in-memory `List`, `HashMap`, `String` | Java heap, no direct I/O handle | Drop references for GC; bound size by design |
 
-**Không phải mọi `Stream<T>` đều giữ tài nguyên ngoài heap.** Stream tạo từ `List.stream()` thường không cần đóng; stream trả về từ `Files.lines()` hoặc `Files.walk()` **phải được đóng**, bởi nguồn mở file hoặc thư mục. Cần nhìn vào **cách tạo stream**, không suy đoán từ kiểu `Stream<T>` chung.
+**Not every `Stream<T>` holds off-heap OS resources.** Streams from `List.stream()` generally need no closing; streams returned by `Files.lines()` or `Files.walk()` **must be closed**, because their source opens files or directories. Look at **how the stream was created**, never assume from the generic `Stream<T>` type.
 
-Một `InputStreamReader` hoặc `BufferedReader` bao quanh `InputStream` vẫn thuộc cùng một chuỗi tài nguyên. Đóng lớp bao ngoài thường đóng cả lớp bên trong. Vì vậy, xác định quyền sở hữu nguồn đầu vào trước khi tự ý bọc và đóng.
+An `InputStreamReader` or `BufferedReader` wrapping an `InputStream` belongs to the same resource chain. Closing the outer wrapper typically closes the inner stream too. Therefore, verify ownership of the underlying input before wrapping and closing it.
 
-### Vòng đời điển hình
+### Typical lifecycle
 
 ```mermaid
 flowchart TD
-    A[Bắt đầu đơn vị công việc] --> B[Mở hoặc mượn nguồn]
-    B --> C[Khởi tạo bộ giải mã và bộ đệm]
-    C --> D{Còn bản ghi?}
-    D -->|Có| E[Đọc và kiểm tra bản ghi]
-    E --> F[Đưa vào xử lý với bộ đệm có giới hạn]
+    A[Start unit of work] --> B[Open or borrow source]
+    B --> C[Initialize decoder and buffers]
+    C --> D{More records?}
+    D -->|Yes| E[Read and validate record]
+    E --> F[Pass into bounded-buffer processing]
     F --> D
-    D -->|Hết| G[Đóng / trả nguồn]
-    E -->|Lỗi hoặc hủy| H[Giải phóng nguồn trong finally]
-    F -->|Lỗi hoặc hủy| H
-    H --> I[Ghi nhận và quyết định retry]
-    G --> J[Hoàn tất đơn vị công việc]
+    D -->|Done| G[Close / return source]
+    E -->|Error or cancel| H[Release source in finally]
+    F -->|Error or cancel| H
+    H --> I[Record outcome and decide retry]
+    G --> J[Complete unit of work]
 ```
 
-Quy tắc cốt lõi: **tài nguyên phải còn mở trong toàn bộ khoảng thời gian có thao tác đọc phụ thuộc vào nó, và phải được giải phóng trên mọi đường kết thúc**. Điều này bao gồm kết thúc thành công, gặp ngoại lệ, đọc một phần, timeout và hủy.
+Core rule: **a resource must stay open throughout all read operations depending on it, and must be released on every exit path**. That covers normal completion, exceptions, partial reads, timeouts, and cancellation.
 
-## 3. Quyền sở hữu tài nguyên và phạm vi sử dụng
+## 3. Resource Ownership and Scope
 
-Hãy trả lời bốn câu hỏi cho từng nguồn:
+Answer four questions for every source:
 
-1. **Ai mở?** Hàm này, caller, framework hay pool?
-2. **Ai dùng?** Dùng hoàn toàn trong một phương thức, hay kết quả lazy còn được dùng ở nơi khác?
-3. **Ai đóng?** Chính nơi mở, đối tượng được chuyển giao quyền sở hữu, hay lifecycle callback của framework?
-4. **Đóng khi nào?** Sau lần đọc cuối, khi kết thúc cửa sổ/lô, khi hủy hoặc khi lỗi?
+1. **Who opens it?** This method, the caller, a framework, or a pool?
+2. **Who uses it?** Used wholly within one method, or is a lazy result consumed elsewhere?
+3. **Who closes it?** The opener, a recipient via ownership transfer, or a framework lifecycle callback?
+4. **When is it closed?** After the last read, at window/batch end, on cancel, or on error?
 
-Hai kiểu API cần được định nghĩa rõ:
+Two API styles should be explicitly defined:
 
-- **Tài nguyên thuộc quyền sở hữu của phương thức:** phương thức mở nguồn, đọc hết phần cần dùng và đóng ngay trong cùng phạm vi.
-- **Tài nguyên mượn từ caller:** caller tạo và quản lý vòng đời. Phương thức dùng nguồn trong phạm vi được phép, không tự đóng trừ khi hợp đồng API nói rõ việc chuyển giao quyền sở hữu.
+- **Method-owned resource:** the method opens the source, reads everything needed, and closes it within the same scope.
+- **Caller-borrowed resource:** the caller creates and manages the lifecycle. The method uses the source within allowed bounds and does not close it unless the API contract explicitly transfers ownership.
 
-Ví dụ một phương thức **tự mở file** nên tự đóng:
+Example of a method that **opens a file itself** and therefore must close it:
 
 ```java
 import java.io.BufferedReader;
@@ -86,19 +86,19 @@ public class ReaderOwnership {
                 }
             }
             return count;
-        } // reader.close() chạy kể cả khi readLine() ném IOException.
+        } // reader.close() runs even if readLine() throws IOException.
     }
 }
 ```
 
-Nếu API nhận sẵn `InputStream`, hợp đồng phải cho biết phương thức có được đóng nó không. Ví dụ hàm `parse(InputStream borrowed)` có thể **không** đóng nguồn nếu caller còn dùng; hãy đọc trực tiếp qua bộ giải mã không đóng hoặc dùng API truyền `Reader` do caller quản lý. Tránh để một wrapper bị đóng vô tình đóng luôn stream mà caller vẫn sở hữu.
+If an API accepts an existing `InputStream`, the contract must state whether the method may close it. For instance, `parse(InputStream borrowed)` may **not** close the source if the caller keeps using it; read via a non-closing decoder or accept a caller-managed `Reader`. Never wrap and close a stream still owned by the caller.
 
-### Thời điểm đóng phải theo thao tác đọc, không theo thời điểm tạo kết quả
+### Closing time must match actual reading, not result creation
 
-Một thiết kế thường gặp là trả stream lazy từ phương thức:
+A common mistake is returning a lazy stream from a method:
 
 ```java
-// Sai: trả về Stream dựa vào file đã bị đóng trước khi duyệt.
+// Bug: returns a Stream backed by a file already closed before traversal.
 static java.util.stream.Stream<String> broken(Path path)
         throws IOException {
     try (java.util.stream.Stream<String> lines =
@@ -108,10 +108,10 @@ static java.util.stream.Stream<String> broken(Path path)
 }
 ```
 
-Khi caller gọi `count()` hoặc `forEach()`, việc đọc mới xảy ra; lúc đó stream đã đóng. Thay bằng cách **xử lý trong phạm vi mở** hoặc thiết kế đối tượng kết quả có vòng đời `AutoCloseable` với hợp đồng đóng rõ ràng.
+Reading happens only when the caller invokes `count()` or `forEach()`, by which time the stream is already closed. Instead, **consume within the open scope** or design an `AutoCloseable` result object with an explicit closing contract.
 
 ```java
-// Đúng: nguồn mở trong suốt terminal operation.
+// Correct: source remains open throughout the terminal operation.
 static long countFiltered(Path path) throws IOException {
     try (java.util.stream.Stream<String> lines =
             Files.lines(path, StandardCharsets.UTF_8)) {
@@ -120,52 +120,52 @@ static long countFiltered(Path path) throws IOException {
 }
 ```
 
-Các phép trung gian như `map`, `filter`, `limit` chỉ xây dựng pipeline lazy; chúng không tự đóng file. Ngay cả `limit(10).toList()` cũng không thay thế `close()`.
+Intermediate operations like `map`, `filter`, and `limit` only build a lazy pipeline; they do not close files. Even `limit(10).toList()` does not replace `close()`.
 
-## 4. `try-with-resources`: nền tảng của vòng đời an toàn
+## 4. `try-with-resources`: Foundation of Safe Lifecycles
 
-`try-with-resources` áp dụng cho đối tượng triển khai `AutoCloseable` (trong đó có `Closeable`). Java tự gọi `close()` khi rời khối, kể cả khi có `return` hoặc ném ngoại lệ. Khi có nhiều tài nguyên, chúng được đóng theo **thứ tự ngược với thứ tự khai báo**.
+`try-with-resources` applies to objects implementing `AutoCloseable` (including `Closeable`). Java automatically invokes `close()` when exiting the block, even upon `return` or exceptions. Multiple declared resources close in **reverse declaration order**.
 
 ```java
 try (InputStream input = Files.newInputStream(path);
      java.io.InputStreamReader decoder =
              new java.io.InputStreamReader(input, StandardCharsets.UTF_8);
      BufferedReader reader = new BufferedReader(decoder)) {
-    // reader -> decoder -> input đều còn sống trong khối.
+    // reader -> decoder -> input are all live inside this block.
     System.out.println(reader.readLine());
-} // Đóng reader rồi decoder rồi input; close lặp có thể xảy ra.
+} // Closes reader, then decoder, then input; repeated close() may occur.
 ```
 
-Trong thực tế chỉ cần khai báo và đóng wrapper ngoài cùng nếu wrapper **sở hữu** nguồn bên trong; khai báo nhiều lớp như trên chủ yếu để minh họa. Việc đóng nhiều lần phải được đánh giá theo hợp đồng của API; đừng giả định mọi `AutoCloseable` đều an toàn khi `close()` lặp.
+In practice, declaring and closing only the outermost wrapper suffices if it **owns** the inner source; listing all layers above primarily illustrates order. Whether multiple `close()` calls are idempotent must be verified against each API contract; never assume every `AutoCloseable` tolerates repeated closing.
 
-**Lỗi khi đọc và lỗi khi đóng có thể cùng xảy ra.** Trong `try-with-resources`, lỗi chính của phần xử lý được giữ làm ngoại lệ chính; lỗi phát sinh lúc `close()` thường nằm trong `getSuppressed()`. Khi chẩn đoán thất bại cần xem cả hai, không chỉ stack trace đầu tiên.
+**Errors during reading and closing can occur together.** In `try-with-resources`, the primary processing exception remains the main exception, while exceptions thrown by `close()` are attached to `getSuppressed()`. Inspect both when diagnosing failures, not only the top stack trace.
 
 ```java
 try (BufferedReader reader = Files.newBufferedReader(path)) {
-    // Logic đọc có thể ném IOException.
+    // Read logic that may throw IOException.
 } catch (IOException ex) {
-    System.err.println("Lỗi đọc hoặc đóng: " + ex.getMessage());
+    System.err.println("Read or close error: " + ex.getMessage());
     for (Throwable suppressed : ex.getSuppressed()) {
-        System.err.println("Lỗi lúc giải phóng: " + suppressed);
+        System.err.println("Cleanup error: " + suppressed);
     }
     throw ex;
 }
 ```
 
-Tránh chỉ đóng ở cuối nhánh thành công:
+Avoid closing only on the happy path:
 
 ```java
-// Sai: nếu parse() ném ngoại lệ, reader không được đóng.
+// Bug: if parse() throws, reader is never closed.
 BufferedReader reader = Files.newBufferedReader(path);
 parse(reader);
 reader.close();
 ```
 
-Với `try-with-resources`, logic dọn dẹp có thể được đánh giá riêng với retry. Không nuốt lỗi đóng nếu việc đóng thất bại có thể làm sai kỳ vọng vận hành, đặc biệt với tài nguyên có transaction hoặc trạng thái cần flush.
+With `try-with-resources`, cleanup stays separated from retry logic. Never swallow close exceptions if a close failure violates operational invariants, especially for resources holding transactions or unflushed state.
 
-## 5. Ví dụ hoàn chỉnh: đọc theo dòng và tổng hợp bằng Java
+## 5. Complete Example: Line-by-Line Reading and Aggregation in Java
 
-Giả sử file UTF-8 có mỗi dòng một sự kiện, hai cột cách nhau bởi **tab**:
+Suppose a UTF-8 file has one event per line, two **tab**-separated columns:
 
 ```text
 A    1200
@@ -173,9 +173,9 @@ B    800
 A    500
 ```
 
-Trong file thực tế, giữa mã khách hàng và số tiền là một ký tự tab `\\t`; ví dụ minh họa dùng khoảng cách cho dễ nhìn. `amountCents` là số nguyên biểu diễn đơn vị tiền nhỏ nhất, tránh làm tròn bằng số thực.
+In the real file, customer ID and amount are separated by a single tab `\\t`; spaces above are for readability. `amountCents` is an integer in the smallest currency unit to avoid floating-point rounding.
 
-Đoạn Java 17+ dưới đây đọc **từng dòng**, xác thực, chuẩn hóa và cộng tổng theo khách hàng. File luôn được đóng, kể cả khi dữ liệu lỗi hoặc tràn số.
+The Java 17+ snippet below reads **line by line**, validates, normalizes, and sums by customer. The file always closes, even on malformed data or overflow.
 
 ```java
 import java.io.BufferedReader;
@@ -206,7 +206,7 @@ public class FileAggregation {
                 String[] fields = line.split("\\t", -1);
                 if (fields.length != 2 || fields[0].isBlank()) {
                     throw new IOException(
-                            "Sai định dạng tại dòng " + lineNumber);
+                            "Invalid format at line " + lineNumber);
                 }
 
                 String customer = fields[0].strip()
@@ -216,7 +216,7 @@ public class FileAggregation {
                     totals.merge(customer, amountCents, Math::addExact);
                 } catch (NumberFormatException | ArithmeticException ex) {
                     throw new IOException(
-                            "Số tiền không hợp lệ tại dòng " + lineNumber,
+                            "Invalid amount at line " + lineNumber,
                             ex);
                 }
             }
@@ -227,32 +227,32 @@ public class FileAggregation {
 }
 ```
 
-Với ba sự kiện mẫu, map trả về có `A = 1700` và `B = 800`. Mỗi dòng chỉ hiện diện tạm thời, vì vậy thuật toán tránh giữ tất cả bản ghi trên heap. Tuy nhiên **map kết quả vẫn chiếm khoảng `O(D)` bộ nhớ**, với `D` là số khách hàng khác nhau; không nên mô tả cách đọc từng dòng là có bộ nhớ hằng số cho toàn bộ phép tổng hợp.
+For the three sample events, the returned map contains `A = 1700` and `B = 800`. Each line exists only transiently, avoiding retaining all records on the heap. However, **the result map still occupies roughly `O(D)` memory**, where `D` is the number of distinct customers; never claim line-by-line reading gives constant total memory for the entire aggregation.
 
-Ví dụ chủ động **fail-fast** nếu gặp dòng lỗi. Trong hệ thống thật, bạn cần chọn chính sách rõ ràng: dừng toàn bộ lô, chuyển bản ghi lỗi tới dead-letter/quarantine hay bỏ qua theo quy định; mỗi lựa chọn ảnh hưởng đến tổng kiểm chứng. Nếu xử lý lô lớn, có thể áp dụng flush theo batch hoặc tổng hợp từng phân vùng, nhưng phải bảo đảm kết quả đầu ra đã được ghi bền vững trước khi bỏ trạng thái trong bộ nhớ.
+The example chooses **fail-fast** on malformed lines. In real systems, choose an explicit policy: fail the batch, route bad records to dead-letter/quarantine, or skip per rules; every choice affects reconciliation totals. For huge batches, flush batches or aggregate per partition, ensuring outputs are durably persisted before discarding in-memory state.
 
-### Vì sao ví dụ sử dụng `BufferedReader`?
+### Why does the example use `BufferedReader`?
 
-- Chủ động định nghĩa lúc mở và đóng file; dễ kiểm soát số dòng, điều kiện dừng và xử lý lỗi.
-- Đọc tuần tự nên không cần gọi `Files.readAllLines()` để giữ toàn bộ nội dung trên heap.
-- Gắn bộ giải mã `UTF-8` cố định để tránh phụ thuộc charset mặc định của máy.
-- Có thể dừng có kiểm soát khi downstream chậm hoặc đạt ngưỡng bản ghi xử lý.
+- Explicitly controls file open and close timing; simplifies line tracking, stopping conditions, and error handling.
+- Reads sequentially without `Files.readAllLines()` holding everything on the heap.
+- Pins `UTF-8` decoding explicitly instead of depending on host defaults.
+- Supports controlled throttling when downstream slows or record limits are hit.
 
-Định dạng ví dụ dùng tab không có escape. Nếu nguồn là CSV có dấu nháy, dấu phẩy trong trường hoặc bản ghi nhiều dòng, hãy dùng parser CSV đúng chuẩn; `String.split(",")` không xử lý an toàn các trường hợp đó.
+The sample format uses unescaped tabs. If the source is quoted CSV with embedded commas or multi-line records, use a compliant CSV parser; `String.split(",")` cannot safely handle those cases.
 
-## 6. Thời gian sống của Java Stream API
+## 6. Lifespan of the Java Stream API
 
-Java Stream API có cơ chế đánh giá lazy: việc gọi `filter` và `map` chưa nhất thiết đọc bản ghi. Chỉ khi thực hiện thao tác cuối như `forEach`, `collect`, `count` mới tiêu thụ stream.
+The Java Stream API evaluates lazily: calling `filter` and `map` does not read records immediately. Consumption occurs only when a terminal operation like `forEach`, `collect`, or `count` executes.
 
-| Cách làm | Vấn đề | Cách quản lý |
+| Pattern | Problem | How to manage |
 |---|---|---|
-| `Files.lines(...).filter(...)` rồi bỏ qua | File có thể còn mở | Bọc toàn bộ việc tiêu thụ trong `try-with-resources` |
-| `Files.lines(...).limit(10).toList()` | Dừng sớm vẫn cần đóng stream | Đóng stream ở cuối khối `try` |
-| Trả `Stream<String>` từ `try` | Caller nhận stream đã đóng | Xử lý trước khi trả hoặc xác định API chuyển quyền sở hữu |
-| `List<String>.stream()` | Chỉ đọc collection trong bộ nhớ | Không cần đóng vì không có nguồn I/O ngoài heap |
-| `Files.walk(root)` | Giữ tài nguyên khi duyệt cây thư mục | Đóng stream kể cả khi ngắt giữa chừng |
+| `Files.lines(...).filter(...)` then abandoned | File remains open | Wrap entire consumption in `try-with-resources` |
+| `Files.lines(...).limit(10).toList()` | Early termination still needs stream close | Close stream at end of `try` block |
+| Returning `Stream<String>` from `try` | Caller receives closed stream | Consume before returning or define ownership-transfer API |
+| `List<String>.stream()` | Reads only an in-memory collection | No closing required since no off-heap I/O source exists |
+| `Files.walk(root)` | Holds handles while walking directory tree | Close stream even on early termination |
 
-Ví dụ đếm số dòng hợp lệ mà không giữ kết quả từng dòng:
+Example counting valid lines without retaining individual rows:
 
 ```java
 static long countValidEvents(Path path) throws IOException {
@@ -263,13 +263,13 @@ static long countValidEvents(Path path) throws IOException {
 }
 ```
 
-Khi I/O lỗi **trong lúc thực hiện terminal operation** với `Files.lines()`, Java có thể phát sinh `UncheckedIOException` do ngoại lệ I/O bị bọc vào runtime exception. Hãy nắm rõ cơ chế ngoại lệ của API để không bỏ sót lỗi chỉ vì phương thức trả stream ban đầu thành công.
+When I/O fails **during a terminal operation** on `Files.lines()`, Java may throw `UncheckedIOException` wrapping the checked I/O error. Understand the API's exception behavior so failures are not overlooked merely because opening the stream succeeded.
 
-Đừng dùng `parallelStream()` như mặc định cho đọc file: việc chia tách nguồn, thứ tự, chi phí xử lý và thread-safety của consumer có thể làm hiệu năng hoặc tính đúng đắn tệ hơn. Sử dụng Java Stream API cũng không tự biến chương trình thành hệ thống xử lý streaming lâu dài có checkpoint và quản lý offset.
+Avoid `parallelStream()` as a default for file reading: splitting sources, ordering, overhead, and consumer thread safety can degrade performance or correctness. Nor does using the Java Stream API turn a program into a long-running streaming system with checkpoints and offset management.
 
-## 7. Đọc từ JDBC: giữ cursor và connection đúng phạm vi
+## 7. Reading from JDBC: Scoping Cursors and Connections Properly
 
-Với truy vấn cơ sở dữ liệu, `ResultSet` thường chỉ đọc được khi statement và connection tương ứng còn sống. Nếu trả `ResultSet` ra ngoài sau khi đóng connection thì caller không còn nguồn hợp lệ để đọc tiếp.
+For database queries, a `ResultSet` is normally readable only while its parent statement and connection remain open. Returning a `ResultSet` after closing its connection leaves the caller without a live source.
 
 ```java
 import java.sql.Connection;
@@ -286,8 +286,8 @@ public class JdbcEventReader {
 
         try (Connection conn = dataSource.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setQueryTimeout(30); // giây; khả năng áp dụng do driver quyết định.
-            stmt.setFetchSize(500);   // gợi ý cho driver; không đảm bảo streaming.
+            stmt.setQueryTimeout(30); // seconds; enforcement depends on driver.
+            stmt.setFetchSize(500);   // hint to driver; does not guarantee streaming.
 
             try (ResultSet rs = stmt.executeQuery()) {
                 while (rs.next()) {
@@ -301,149 +301,149 @@ public class JdbcEventReader {
 }
 ```
 
-Ví dụ dùng `long` và `Math.addExact` để phát hiện tràn số. `ArithmeticException` có thể phát sinh và tài nguyên vẫn được giải phóng qua `try-with-resources`.
+This example uses `long` and `Math.addExact` to detect overflow. `ArithmeticException` may be thrown while resources still release cleanly via `try-with-resources`.
 
-**Những điểm cần hiểu trong JDBC:**
+**Key JDBC considerations:**
 
-1. Đóng `ResultSet` trước, sau đó `Statement`, cuối cùng `Connection`. `try-with-resources` lồng nhau thể hiện rõ thứ tự phụ thuộc.
-2. Nếu sử dụng **connection pool**, `conn.close()` thường trả kết nối về pool thay vì đóng kết nối vật lý; bỏ qua `close()` có thể làm cạn pool.
-3. `setFetchSize(500)` là **hint**, không phải bảo đảm server-side cursor hoặc mức dùng RAM thấp. Driver, kiểu `ResultSet`, auto-commit và cấu hình database quyết định cách fetch thật sự. Phải kiểm chứng với driver đang triển khai.
-4. `setQueryTimeout()` phụ thuộc driver và thường không bao quát toàn bộ thời gian xử lý downstream. Cần phối hợp giới hạn thời gian truy vấn, socket, transaction và vòng đời của job.
-5. Đọc lâu có thể giữ transaction, snapshot, khóa hoặc connection quá lâu. Phân biệt **đọc tiếp từ cursor** với **đóng transaction**, và xem xét phân trang/keyset pagination hoặc trích xuất theo lô khi phù hợp.
-6. Nếu dùng `ResultSet.getLong()`, giá trị SQL `NULL` có thể được trả về thành 0; dùng `rs.wasNull()` hoặc kiểu nullable khi quy tắc nghiệp vụ cần phân biệt.
+1. Close `ResultSet` first, then `Statement`, finally `Connection`. Nested `try-with-resources` expresses this dependency order clearly.
+2. With a **connection pool**, `conn.close()` typically returns the connection to the pool rather than closing the physical socket; forgetting `close()` exhausts the pool.
+3. `setFetchSize(500)` is a **hint**, not a guarantee of a server-side cursor or low RAM usage. Driver, `ResultSet` type, auto-commit, and database settings govern actual fetching. Verify with your deployed driver.
+4. `setQueryTimeout()` is driver-dependent and usually excludes downstream processing time. Coordinate query timeouts, socket timeouts, transaction durations, and job lifecycles.
+5. Long reads can pin transactions, snapshots, locks, or connections too long. Distinguish **reading further from a cursor** from **closing a transaction**, and consider keyset pagination or batched extraction where suitable.
+6. With `ResultSet.getLong()`, SQL `NULL` returns `0`; check `rs.wasNull()` or use nullable types when business rules must distinguish null from zero.
 
-Không nên đưa trực tiếp `ResultSet` sống sang thread khác hoặc lưu vào một collection để dùng sau khi đóng statement. Hãy chuyển từng hàng sang bản ghi dữ liệu (DTO/record) độc lập với cursor trước khi truyền qua ranh giới lifecycle.
+Never hand a live `ResultSet` across threads or store it in a collection to read after closing the statement. Map each row into an independent DTO/record before crossing lifecycle boundaries.
 
-### Phân trang khác với streaming cursor
+### Pagination vs. streaming cursors
 
-| Chiến lược | Lợi ích | Giới hạn cần kiểm soát |
+| Strategy | Benefit | Limits to control |
 |---|---|---|
-| Cursor/fetch theo trang của driver | Có thể đọc tuần tự qua một truy vấn | Connection/cursor tồn tại lâu; phụ thuộc driver |
-| Phân trang `OFFSET ... LIMIT` | Dễ hình dung và giới hạn mỗi lần đọc | OFFSET lớn có thể chậm; dữ liệu thay đổi gây trùng/thiếu nếu không có snapshot ổn định |
-| Keyset pagination `WHERE id > lastId ORDER BY id LIMIT n` | Thường phù hợp dữ liệu lớn với khóa sắp xếp có index | Cần khóa/tiêu chí sắp xếp ổn định và hiểu quy tắc cập nhật bản ghi |
-| Đọc theo khoảng khóa/thời gian | Dễ chia batch, retry theo đơn vị nhỏ | Cần ranh giới không chồng/lọt, snapshot hoặc watermark phù hợp |
+| Driver cursor/paged fetch | Sequential read via a single query | Connection/cursor stays open long; driver-dependent |
+| `OFFSET ... LIMIT` pagination | Simple to understand and limits per-call size | Large offsets get slow; concurrent edits cause gaps/duplicates without stable snapshot |
+| Keyset pagination `WHERE id > lastId ORDER BY id LIMIT n` | Usually scales well with indexed sort keys | Requires stable sort keys and clear update semantics |
+| Key/time-range chunking | Easy to parallelize and retry per small unit | Needs non-overlapping, gap-free bounds, snapshots, or watermarks |
 
-Lựa chọn phụ thuộc vào mô hình nhất quán dữ liệu, chi phí mở kết nối, độ dài batch và yêu cầu không bỏ sót/đếm lặp.
+Choice depends on consistency model, connection setup cost, batch sizes, and no-gap/no-duplicate requirements.
 
-## 8. Dòng dữ liệu liên tục: tài nguyên sống lâu nhưng phải có giới hạn
+## 8. Continuous Data Streams: Long-Lived Yet Bounded Resources
 
-Trong streaming, vòng đời nguồn không kết thúc sau một lệnh đọc file ngắn. Consumer, socket hoặc subscription có thể hoạt động nhiều giờ, nhưng từng **bản ghi**, **batch**, **cửa sổ** và **checkpoint** có vòng đời nhỏ hơn.
+In streaming, source lifecycles do not end after a short file read. Consumers, sockets, or subscriptions can stay open for hours, while individual **records**, **batches**, **windows**, and **checkpoints** have shorter lifetimes.
 
 ```text
-Consumer mở
+Consumer opens
   ├─ poll batch 1 -> decode -> validate -> transform -> write -> commit
   ├─ poll batch 2 -> decode -> validate -> transform -> write -> commit
   ├─ ...
-  └─ cancel / shutdown -> dừng nhận -> xử lý nốt hoặc hủy có kiểm soát
-                            -> xử lý trạng thái/offset theo hợp đồng
-                            -> đóng consumer
+  └─ cancel / shutdown -> stop fetching -> drain or cancel cleanly
+                            -> persist state/offsets per contract
+                            -> close consumer
 ```
 
-Những nguyên tắc quan trọng:
+Core principles:
 
-- **Không tích lũy không giới hạn:** giới hạn số bản ghi/byte đang chờ, số request đang chạy và số connection đồng thời.
-- **Backpressure:** khi downstream bị nghẽn, tạm ngừng hoặc giảm tốc đọc nếu API cho phép. Queue không giới hạn chỉ chuyển áp lực từ nguồn vào heap.
-- **Giữ tài nguyên theo phạm vi phù hợp:** connection hoặc cursor có thể sống trong một batch; state của cửa sổ có thể sống qua nhiều batch; tài nguyên mạng của consumer sống theo vòng đời job.
-- **Hủy đúng cách:** truyền tín hiệu dừng, kết thúc hoặc hủy I/O đang chặn theo cơ chế API, quản lý interrupt, đóng nguồn trong `finally` hoặc callback đóng của framework.
-- **Checkpoint/offset:** đóng consumer không đồng nghĩa dữ liệu đã xử lý xong. Chỉ commit offset/checkpoint khi trạng thái và đầu ra tương ứng đã đạt mức bền vững theo bảo đảm xử lý đã chọn.
+- **No unbounded accumulation:** cap waiting records/bytes, in-flight requests, and concurrent connections.
+- **Backpressure:** when downstream congests, pause or throttle reads if the API permits. Unbounded queues merely shift pressure from the source onto the heap.
+- **Scope resources tightly:** connections or cursors may live per batch; window state spans batches; consumer network connections live for the job lifecycle.
+- **Cancel cleanly:** propagate stop signals, terminate or cancel blocking I/O via API hooks, manage interrupts, and close resources in `finally` or framework shutdown callbacks.
+- **Checkpoints/offsets:** closing a consumer does not mean data finished processing. Commit offsets/checkpoints only once corresponding state and outputs reach required durability.
 
-Nếu một bản ghi lỗi, chính sách **retry, bỏ qua, chuyển dead-letter hoặc dừng** phải tương thích với cách commit offset. Ví dụ, commit offset trước khi ghi thành công đầu ra có thể làm mất sự kiện nếu tiến trình chết; ghi xong rồi retry khi chưa commit có thể tạo bản ghi trùng nếu sink không idempotent.
+When a record fails, **retry, skip, dead-letter, or halt** policies must align with offset commits. Committing before output persistence risks data loss on crash; writing then retrying uncommitted records causes duplicates unless sinks are idempotent.
 
-### Độ dài vòng đời ở hệ thống phân tán
+### Lifecycle scale in distributed systems
 
-Ở nhiều worker, một job có thể tạo hàng trăm file reader hoặc DB connection đồng thời. Dù từng reader được đóng đúng lúc, tổng số handle vẫn quá nhiều nếu mức **parallelism** lớn hơn khả năng của file system, server hoặc connection pool. Cần giới hạn mức song song bằng semaphore/pool và tránh mở toàn bộ nguồn trước khi worker thực sự được phép đọc.
+Across many workers, one job can open hundreds of file readers or DB connections simultaneously. Even if each reader closes promptly, total handle counts still overwhelm filesystems, servers, or connection pools if **parallelism** exceeds capacity. Cap concurrency with semaphores/pools and avoid opening sources before a worker is cleared to read.
 
-Đối với thao tác `groupBy`, `join`, tổng hợp theo cửa sổ, tài nguyên I/O nên được tách khỏi **trạng thái nghiệp vụ**. Đóng file đầu vào không có nghĩa là đã ghi checkpoint hoặc có thể bỏ state của các cửa sổ còn mở.
+For `groupBy`, `join`, and windowed aggregations, decouple I/O resources from **business state**. Closing an input file does not mean checkpoints are saved or open window state can be discarded.
 
-## 9. Xử lý lỗi, retry và đóng trong mọi nhánh
+## 9. Error Handling, Retries, and Closing on Every Branch
 
-Khi đọc dữ liệu có thể xảy ra lỗi ở các giai đoạn khác nhau:
+Failures can strike at any stage while reading:
 
-| Giai đoạn | Ví dụ lỗi | Phản ứng nên thiết kế |
+| Stage | Example failure | Designed response |
 |---|---|---|
-| Mở nguồn | Không có quyền, file không tồn tại, pool hết connection | Ghi rõ nguồn và nguyên nhân; retry nếu tạm thời |
-| Đọc | Socket timeout, file bị cắt, cursor lỗi | Dừng/bảo toàn tiến độ; đóng và mở lại từ checkpoint |
-| Giải mã | Ký tự sai charset, bản ghi malformed | Fail-fast hoặc chuyển bản ghi lỗi theo chính sách |
-| Xử lý | Tràn số, thiếu trường, lỗi quy tắc nghiệp vụ | Không commit tiến độ cho dữ liệu chưa xử lý đúng |
-| Ghi đầu ra | Sink lỗi hoặc downstream quá tải | Backpressure, retry và chống ghi trùng |
-| Đóng nguồn | Lỗi `close()`, hủy request không thành công | Ghi nhận lỗi đóng; kiểm tra tài nguyên còn bị giữ |
+| Open source | Permission denied, file missing, pool exhausted | Log source and cause; retry if transient |
+| Read | Socket timeout, truncated file, cursor error | Halt/preserve progress; close and reopen from checkpoint |
+| Decode | Invalid charset bytes, malformed record | Fail-fast or route bad record per policy |
+| Process | Overflow, missing field, business rule violation | Never commit progress for improperly processed data |
+| Write output | Sink error or downstream overload | Backpressure, retries, and duplicate prevention |
+| Close source | `close()` error, failed request cancellation | Log close error; verify no leaked handles remain |
 
-### Mỗi lần retry phải có vòng đời tài nguyên riêng
+### Each retry must own a fresh resource lifecycle
 
 ```text
-Attempt 1: mở -> đọc một phần -> lỗi -> đóng -> quyết định vị trí retry
-Attempt 2: mở -> đọc lại từ offset/checkpoint -> xử lý -> đóng
+Attempt 1: open -> partial read -> error -> close -> determine retry point
+Attempt 2: open -> re-read from offset/checkpoint -> process -> close
 ```
 
-Không tái sử dụng một `InputStream` đã đóng hoặc một `ResultSet` lỗi mà chưa có hợp đồng phục hồi rõ ràng. Với file, có thể lưu offset byte nhưng cần lưu ý charset đa byte, newline, nén và điểm bắt đầu bản ghi; thường an toàn hơn là checkpoint ở ranh giới record hoặc batch. Với database, phải xem xét snapshot và thứ tự ổn định; một truy vấn được chạy lại có thể thấy dữ liệu khác.
+Never reuse a closed `InputStream` or errored `ResultSet` without an explicit recovery contract. For files, byte offsets must account for multi-byte charsets, newlines, compression, and record starts; checkpointing at record or batch boundaries is usually safer. For databases, consider snapshots and stable ordering; re-running a query may see altered data.
 
-Retry có thể tạo **at-least-once** delivery, nên downstream cần cơ chế idempotency/deduplication khi nghiệp vụ yêu cầu. Một giao dịch nhiều nguồn/sink cần chính sách commit phù hợp; `try-with-resources` chỉ bảo đảm nỗ lực đóng tài nguyên, không bảo đảm rollback/commit nghiệp vụ đúng.
+Retries can produce **at-least-once** delivery, requiring downstream idempotency/deduplication where business rules demand it. Multi-source/sink transactions need matching commit protocols; `try-with-resources` only ensures best-effort resource closing, not business commit/rollback atomicity.
 
-### Xử lý ngắt và hủy
+### Handling interrupts and cancellation
 
-Đối với thread xử lý I/O, không được giả định `Thread.interrupt()` sẽ hủy ngay mọi thao tác chặn: hành vi tùy loại stream, socket, driver và framework. Khi bắt `InterruptedException`, thường cần khôi phục cờ ngắt bằng `Thread.currentThread().interrupt()` sau khi dọn dẹp, trừ khi API đã định nghĩa cách khác. Ưu tiên các API có timeout, cancel hoặc close chủ động và thử nghiệm shutdown trên nguồn thực tế.
+For I/O threads, never assume `Thread.interrupt()` immediately unblocks every blocking call: behavior depends on streams, sockets, drivers, and frameworks. When catching `InterruptedException`, usually restore the interrupt flag via `Thread.currentThread().interrupt()` after cleanup unless the API specifies otherwise. Prefer APIs supporting explicit timeouts, cancellation, or active closing, and test shutdown against real sources.
 
-## 10. Bộ nhớ, bộ đệm và giới hạn tài nguyên
+## 10. Memory, Buffers, and Resource Limits
 
-Đóng file không tự giải quyết rò rỉ heap. Trong một pipeline, ta cần quản lý **hai nhóm giới hạn**:
+Closing files does not automatically cure heap leaks. A pipeline must bound **two classes of resources**:
 
-**Tài nguyên hệ điều hành và kết nối:** số file đang mở, connection mượn từ pool, socket, cursor, thread và thời gian chờ để mở nguồn.
+**OS and connection resources:** open file descriptors, pooled connections, sockets, cursors, threads, and acquisition wait times.
 
-**Tài nguyên dữ liệu trong heap và state:** số bản ghi đang đợi, byte của batch, map tổng hợp, state theo khóa/cửa sổ và kết quả join trung gian.
+**Heap data and state resources:** queued records, batch bytes, aggregation maps, keyed/windowed state, and intermediate join results.
 
-Giả sử một batch chứa tối đa 1.000 sự kiện và mỗi sự kiện được giới hạn 8 KiB sau giải mã, riêng vùng dữ liệu của batch có thể lên đến khoảng **8 MiB**, chưa tính overhead của Java object, chuỗi hoặc chỉ mục. Giới hạn chỉ theo **số bản ghi** chưa đủ nếu kích thước bản ghi có thể biến thiên mạnh. Nên giới hạn cả **số phần tử lẫn byte**, hoặc áp dụng quota theo nguồn.
+Suppose a batch holds up to 1,000 events capped at 8 KiB each after decoding; batch data alone reaches roughly **8 MiB**, excluding Java object, string, or index overhead. Bounding only **record count** is unsafe if record sizes vary wildly. Bound both **item count and byte size**, or enforce per-source quotas.
 
-Một số quyết định thực tiễn:
+Practical choices:
 
-1. Đọc từng dòng hoặc từng record thay vì `readAllBytes()`/`readAllLines()` với nguồn lớn.
-2. Chỉ giữ dữ liệu cần cho bước biến đổi hoặc nhóm hiện tại; sau khi ghi thành công thì giải phóng batch.
-3. Với cardinality rất cao, map `groupBy` vẫn tăng theo số khóa; chọn phân vùng, spill ra đĩa hoặc lưu trạng thái ngoài heap nếu cần.
-4. Hạn chế số tác vụ I/O đồng thời theo capacity của connection pool, file descriptor và giới hạn server.
-5. Đặt timeout hợp lý cho thao tác mạng/DB và thời gian chờ ở downstream; đo thời gian nguồn bị giữ trong mỗi job.
+1. Read line by line or record by record instead of `readAllBytes()`/`readAllLines()` for large sources.
+2. Retain only data needed for the current transform or group; release batch references right after successful writes.
+3. Under very high cardinality, `groupBy` maps still grow with distinct keys; partition, spill to disk, or use off-heap state stores where needed.
+4. Cap concurrent I/O tasks to match connection pool, file descriptor, and server capacities.
+5. Set sensible timeouts for network/DB calls and downstream waits; measure how long sources stay open per job.
 
-## 11. Quan sát vận hành và kiểm chứng
+## 11. Operational Observability and Verification
 
-Một pipeline có thể chạy đúng trên dữ liệu mẫu nhưng rò rỉ tài nguyên khi gặp lỗi hiếm. Hãy đo ít nhất:
+A pipeline can pass on sample inputs yet leak resources under rare errors. Measure at least:
 
-| Nhóm quan sát | Chỉ số hữu ích | Dấu hiệu cần điều tra |
+| Observation area | Useful metrics | Warning signs |
 |---|---|---|
-| File/socket | File descriptors/handles đang mở, kết nối mạng, lỗi mở/đóng | Số lượng tăng liên tục sau mỗi batch |
-| Connection pool | Active, idle, waiting, acquisition latency, timeouts | Cạn connection dù throughput giảm |
-| Đọc dữ liệu | Records/s, bytes/s, read latency, số lỗi decode | Nguồn đọc chậm, batch đọc treo |
-| Backpressure | Queue depth, thời gian đợi, consumer lag | Downstream không theo kịp |
-| JVM | Heap, GC pause, allocation, buffer size | Dung lượng tăng vì giữ record/batch quá lâu |
-| Streaming state | Số khóa/cửa sổ, state size, checkpoint duration | State không được dọn sau khi cửa sổ hoàn tất |
+| Files/sockets | Open file descriptors/handles, network connections, open/close errors | Steadily rising counts across batches |
+| Connection pool | Active, idle, waiting, acquisition latency, timeouts | Pool exhaustion even while throughput drops |
+| Data reading | Records/s, bytes/s, read latency, decode errors | Slow source reads, stalled read batches |
+| Backpressure | Queue depth, wait times, consumer lag | Downstream unable to keep pace |
+| JVM | Heap, GC pauses, allocation rate, buffer sizes | Memory rising from retaining records/batches too long |
+| Streaming state | Key/window counts, state size, checkpoint duration | State not evicted after windows close |
 
-Đối chiếu nghiệp vụ để phát hiện rò rỉ logic: **số bản ghi đọc = số bản ghi hợp lệ + số bản ghi lỗi/loại** theo quy tắc phân loại không chồng chéo; đầu ra sau lọc/tổng hợp phải khớp các bất biến của pipeline. Không thể chỉ dựa vào việc không có exception để kết luận dữ liệu đã được xử lý đủ.
+Reconcile business counts to catch logic leaks: **records read = valid records + rejected/filtered records** under non-overlapping classification; post-filter/aggregate outputs must match pipeline invariants. Never infer data completeness solely from zero exceptions.
 
-### Kịch bản kiểm thử quan trọng
+### Essential test scenarios
 
-- File rỗng, một dòng, rất nhiều dòng; nguồn có ký tự Unicode và dữ liệu sai định dạng.
-- Dừng đọc ngay sau bản ghi đầu tiên; chắc chắn tài nguyên được đóng.
-- Lỗi đọc sau khi xử lý thành công một phần; xác minh không commit tiến độ sai.
-- Lỗi ghi đầu ra; xác minh không giữ reader/connection vô hạn.
-- Timeout và hủy job khi đang chờ I/O; kiểm tra pool/handle trở về mức ổn định.
-- Chạy song song đủ nhiều tác vụ để chạm ngưỡng pool; xác minh backpressure thay vì mở thêm vô hạn.
-- Retry sau khi đóng nguồn; so sánh số bản ghi và tính idempotent của sink.
+- Empty file, single-line file, massive multi-line file; Unicode characters and malformed records.
+- Stop reading immediately after the first record; verify resources close.
+- Read error after partial processing succeeds; verify invalid progress is not committed.
+- Output write error; verify readers/connections are not held open indefinitely.
+- Timeouts and job cancellation while blocked on I/O; confirm pools/handles return to baseline.
+- High concurrency hitting pool caps; confirm backpressure engages instead of unbounded opens.
+- Retry after closing source; verify record counts and sink idempotency.
 
-Nếu API có lớp wrapper như `BufferedReader`, response stream hoặc ResultSet, nên sử dụng công cụ quan sát của chính pool/driver/file system để xác minh giải phóng thật sự; chỉ đo heap không thể phát hiện mọi rò rỉ handle.
+When wrapping `BufferedReader`, response streams, or `ResultSet`s, inspect pool, driver, or OS handle metrics directly to confirm release; heap measurements alone miss handle leaks.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-1. **Mở file trong một phương thức rồi trả stream lazy ra ngoài sau khi đóng file.** Vòng đời nguồn ngắn hơn thời gian tiêu thụ.
-2. **Chỉ đóng sau lệnh xử lý cuối cùng.** Nếu có lỗi giữa chừng, `close()` không chạy.
-3. **Cho rằng `limit()`, `findFirst()` hoặc `count()` tự đóng file.** Terminal operation kết thúc việc tiêu thụ, nhưng nguồn có tài nguyên vẫn cần đóng theo hợp đồng.
-4. **Đóng tài nguyên của caller khi chỉ được mượn.** Dễ làm hỏng các thao tác tiếp theo.
-5. **Giữ connection/cursor qua nhiều batch mà không có lý do.** Dễ làm cạn pool và tăng chi phí transaction/snapshot.
-6. **Đọc theo lô nhưng lưu tất cả batch vào collection.** Vẫn có nguy cơ cạn heap dù I/O được đóng đúng.
-7. **Mở nhiều nguồn cùng lúc bằng parallelism không giới hạn.** Quá tải hệ thống và downstream.
-8. **Retry mà không xác định checkpoint/offset và tính idempotent.** Dễ bỏ sót hoặc nhân đôi bản ghi.
-9. **Nuốt lỗi `close()` hoặc không kiểm tra suppressed exception.** Khó điều tra rò rỉ.
-10. **Xem giải phóng I/O là tương đương commit nghiệp vụ.** Đóng nguồn không bảo đảm dữ liệu đầu ra đã bền vững.
+1. **Opening a file in a method and returning a lazy stream after closing the file.** Source lifetime ends before consumption.
+2. **Closing only after the final processing call.** Mid-run exceptions skip `close()`.
+3. **Assuming `limit()`, `findFirst()`, or `count()` automatically close files.** Terminal operations stop reading, yet resource-backed streams still require explicit closing per contract.
+4. **Closing a caller's borrowed resource.** Breaks subsequent caller operations.
+5. **Holding connections/cursors across batches unnecessarily.** Exhausts pools and inflates transaction/snapshot costs.
+6. **Batch-reading yet accumulating all batches in a collection.** Still risks heap OOM even when I/O closes cleanly.
+7. **Opening many sources concurrently with unbounded parallelism.** Overloads sources and downstream sinks.
+8. **Retrying without checkpoint/offset alignment and idempotency.** Causes dropped or duplicated records.
+9. **Swallowing `close()` errors or ignoring suppressed exceptions.** Masks leaks and cleanup bugs.
+10. **Equating I/O release with business commit.** Closing a source does not guarantee outputs are durable.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-**Bài 1 — Phạm vi stream.** Xem đoạn code:
+**Exercise 1 — Stream scope.** Inspect this snippet:
 
 ```java
 static java.util.stream.Stream<String> read(Path path) throws IOException {
@@ -453,16 +453,16 @@ static java.util.stream.Stream<String> read(Path path) throws IOException {
 }
 ```
 
-Giải thích vì sao caller có thể gặp lỗi khi gọi `forEach()`. Viết lại API thành phương thức trả `List<String>` nếu file nhỏ, hoặc phương thức nhận `Consumer<String>` và xử lý từng dòng khi file còn mở nếu file lớn.
+Explain why the caller hits an error when invoking `forEach()`. Rewrite the API to return `List<String>` for small files, or accept a `Consumer<String>` processing line by line while the file remains open for large files.
 
-**Bài 2 — Rò rỉ connection.** Một hệ thống có pool 20 connection. Mỗi request mở connection và chỉ đóng khi hoàn tất toàn bộ thao tác mạng với downstream. Khi downstream chậm, pool thường xuyên hết connection. Đề xuất ranh giới thực thi để đọc dữ liệu vào batch giới hạn, giải phóng JDBC sớm, rồi mới chờ downstream; phân tích thêm rủi ro dữ liệu thay đổi giữa các batch.
+**Exercise 2 — Connection exhaustion.** A system has a 20-connection pool. Each request opens a connection and closes it only after finishing all network calls to downstream. When downstream slows down, the pool runs dry. Propose execution boundaries to read bounded batches, release JDBC early, and only then wait on downstream; also analyze the risk of data mutating between batches.
 
-**Bài 3 — Retry an toàn.** Một consumer đọc 500 sự kiện, ghi thành công 300 rồi lỗi. Nêu rủi ro khi retry cả batch, khi commit offset trước khi ghi và khi commit sau khi ghi. Đề xuất chiến lược idempotency hoặc checkpoint theo nghiệp vụ.
+**Exercise 3 — Safe retries.** A consumer reads 500 events, writes 300 successfully, and fails. List the risks of retrying the entire batch, committing offsets before writing, and committing after writing. Propose an idempotency or business-key checkpoint strategy.
 
-**Bài 4 — Phân biệt giới hạn.** Một reader đóng file hoàn toàn nhưng bộ nhớ vẫn tăng theo mỗi batch. Hãy chỉ ra cách một `List` không giới hạn, `groupBy` cardinality cao hoặc state cửa sổ không được giải phóng tạo ra hiện tượng này.
+**Exercise 4 — Distinguishing bounds.** A reader closes files cleanly yet memory climbs every batch. Explain how an unbounded `List`, high-cardinality `groupBy`, or un-evicted window state produces this behavior.
 
-**Bài 5 — Shutdown.** Một job đang đọc dữ liệu từ socket và bị yêu cầu dừng. Trình bày thứ tự dừng nhận bản ghi, quyết định xử lý phần còn tồn, commit tiến độ khi phù hợp và đóng kết nối. Cho biết vì sao chỉ gọi `Thread.interrupt()` không phải lúc nào cũng đủ.
+**Exercise 5 — Shutdown.** A job reading from a socket is asked to stop. Outline the order for stopping ingestion, deciding how to handle remaining buffered items, committing progress when valid, and closing the connection. Explain why `Thread.interrupt()` alone is not always sufficient.
 
-## 14. Ghi nhớ
+## 14. Key Takeaway
 
-Với bất kỳ nguồn đọc nào, hãy thiết kế vòng đời theo công thức: **xác định quyền sở hữu → mở trong phạm vi nhỏ nhất đủ dùng → tiêu thụ toàn bộ thao tác phụ thuộc → giải phóng trên mọi nhánh → chỉ xác nhận tiến độ khi đầu ra/trạng thái đã an toàn**. `try-with-resources` là công cụ chủ đạo cho tài nguyên `AutoCloseable` trong Java, nhưng quản lý tài nguyên đầy đủ còn đòi hỏi giới hạn bộ đệm, số connection, backpressure, timeout, retry, checkpoint và kiểm chứng kết quả ở mức pipeline DATA_PROCESSING.
+For any read source, design the lifecycle by formula: **define ownership → open in the tightest sufficient scope → complete all dependent consumption → release on every path → acknowledge progress only once outputs/state are safe**. `try-with-resources` is the primary tool for `AutoCloseable` resources in Java, while complete resource management also demands bounded buffers, connection limits, backpressure, timeouts, retries, checkpoints, and DATA_PROCESSING-level result verification.

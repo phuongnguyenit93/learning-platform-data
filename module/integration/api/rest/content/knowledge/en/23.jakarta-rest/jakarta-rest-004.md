@@ -1,9 +1,9 @@
-# @PathParam, @QueryParam, @HeaderParam và @BeanParam
+# @PathParam, @QueryParam, @HeaderParam, and @BeanParam
 
-> **Chương:** Jakarta REST  
-> **Module:** `INTEGRATION_API_REST` — học thiết kế REST API theo resource, URI, phương thức và mã trạng thái HTTP, với hợp đồng dữ liệu rõ ràng; thực hành phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử bằng Java/Spring hoặc công nghệ tương đương.
+> **Chapter:** Jakarta REST  
+> **Module:** `INTEGRATION_API_REST` — learn REST API design around resources, URIs, HTTP methods, and status codes with clear data contracts; practice pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and testing with Java/Spring or equivalent technologies.
 
-Hãy xét một lời gọi:
+Consider a request:
 
 ```http
 GET /api/orders/42?include=items&include=history HTTP/1.1
@@ -13,23 +13,23 @@ Accept: application/json
 X-Correlation-Id: req-7af2
 ```
 
-Server cần đọc **ID 42** từ path, các giá trị **include** từ query, và **X-Correlation-Id** từ header; đồng thời không được tin header tự gửi để quyết định danh tính. Trong Jakarta REST (Jakarta RESTful Web Services, còn được gọi là JAX-RS), ba nhu cầu đó lần lượt được khai báo bằng `@PathParam`, `@QueryParam` và `@HeaderParam`. Khi một operation có nhiều filter, phân trang và header, `@BeanParam` gom các tham số có nguồn khác nhau vào một đối tượng để tránh method signature quá dài.
+The server needs to read **ID 42** from the path, the **include** values from the query, and **X-Correlation-Id** from the header; at the same time, it must never trust self-asserted headers to establish identity. In Jakarta REST (Jakarta RESTful Web Services, also known as JAX-RS), those three needs are declared with `@PathParam`, `@QueryParam`, and `@HeaderParam`. When an operation takes many filters, pagination parameters, and headers, `@BeanParam` groups inputs from different sources into one object to avoid overly long method signatures.
 
-Bài dùng Jakarta REST 3.x và API đơn hàng để giải thích nguồn input, conversion, HTTP semantics và bảo mật; cuối bài đối chiếu Spring MVC/Jersey, OpenAPI 3.1 và kiểm thử runtime.
+This lesson uses Jakarta REST 3.x and an orders API to explain input sources, conversion, HTTP semantics, and security; it concludes by comparing Spring MVC/Jersey, OpenAPI 3.1, and runtime testing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định khi nào dùng `@PathParam`, `@QueryParam`, `@HeaderParam` hoặc `@BeanParam`; không nhầm các nguồn này với JSON request body.
-2. Khai báo URI templates, query filters/pagination và header nghiệp vụ rõ ràng, bao gồm kiểu, giá trị mặc định và trường hợp vắng.
-3. Giải thích injection/conversion của Jakarta REST, tham số lặp, mã lỗi khi URI/query không hợp lệ và ảnh hưởng của encoding.
-4. Dùng `@BeanParam` để gom các input có liên quan, kết hợp Jakarta Bean Validation mà không lẫn với service/domain validation.
-5. Đảm bảo xác thực, phân quyền tài nguyên, chống injection và tính đúng đắn của header điều kiện/idempotency.
-6. Ánh xạ hợp đồng sang Spring MVC tương đương và OpenAPI 3.1; thực hành kiểm thử HTTP thật.
-7. Tránh các lỗi phổ biến khi đổi từ `javax.ws.rs` sang `jakarta.ws.rs` hoặc trộn Jakarta REST với Spring MVC.
+1. Determine when to use `@PathParam`, `@QueryParam`, `@HeaderParam`, or `@BeanParam`, without confusing them with a JSON request body.
+2. Declare clear URI templates, query filters/pagination, and business headers, including types, default values, and missing-value behavior.
+3. Explain Jakarta REST parameter injection/conversion, repeated parameters, error codes for invalid URIs/queries, and encoding effects.
+4. Use `@BeanParam` to group related inputs alongside Jakarta Bean Validation without conflating it with service/domain validation.
+5. Ensure authentication, resource-level authorization, injection resistance, and correctness of conditional/idempotency headers.
+6. Map the contract to Spring MVC equivalents and OpenAPI 3.1; practice real HTTP testing.
+7. Avoid common pitfalls when migrating from `javax.ws.rs` to `jakarta.ws.rs` or mixing Jakarta REST with Spring MVC.
 
-## 1. Ba nguồn HTTP và @BeanParam
+## 1. Three HTTP Sources and @BeanParam
 
 ```mermaid
 flowchart LR
@@ -39,20 +39,20 @@ flowchart LR
     B --> F["Resource method"]
     C --> F
     E --> F
-    G["@BeanParam"] -. "Gom injection points" .-> F
+    G["@BeanParam"] -. "Groups injection points" .-> F
     F --> H["Service + authorization"]
 ```
 
-| Annotation | Nguồn | Ví dụ |
+| Annotation | Source | Example |
 | --- | --- | --- |
-| `@PathParam("orderId")` | URI template của `@Path` | `/orders/42` |
+| `@PathParam("orderId")` | URI template of `@Path` | `/orders/42` |
 | `@QueryParam("include")` | Query string | `?include=items&include=history` |
 | `@HeaderParam("X-Correlation-Id")` | Request header | `X-Correlation-Id: req-7af2` |
-| `@BeanParam` | Tập hợp injection points vào bean | `OrderSearchParams` |
+| `@BeanParam` | Aggregation of injection points into a bean | `OrderSearchParams` |
 
-Các annotation thuộc `jakarta.ws.rs`. `@BeanParam` **không parse JSON body**: POST thường nhận JSON bằng entity parameter riêng với `@Consumes("application/json")`.
+These annotations belong to `jakarta.ws.rs`. `@BeanParam` **does not parse a JSON body**: POST typically receives JSON via a separate entity parameter with `@Consumes("application/json")`.
 
-## 2. @PathParam: URI template và resource identity
+## 2. @PathParam: URI Templates and Resource Identity
 
 ```java
 import jakarta.ws.rs.*;
@@ -64,19 +64,19 @@ public class OrderResource {
     @GET
     @Path("/{orderId}")
     public Response get(@PathParam("orderId") long orderId) {
-        // Service kiểm tra quyền sở hữu/tenant trước khi trả đơn.
+        // Service checks ownership/tenant permissions before returning the order.
         return Response.ok().build();
     }
 }
 ```
 
-`GET /orders/42` inject `42`. Tên `orderId` **phải khớp** `{orderId}` trong template. Với `/customers/{customerId}/orders/{orderId}`, có thể inject cả hai ID, nhưng **client cung cấp ID không chứng minh** chúng thuộc cùng customer hoặc caller có quyền. Service vẫn phải kiểm tra principal/tenant.
+`GET /orders/42` injects `42`. The name `orderId` **must match** `{orderId}` in the template. With `/customers/{customerId}/orders/{orderId}`, both IDs can be injected, but **client-supplied IDs do not prove** they belong to the same customer or that the caller has access. The service must still check principal/tenant.
 
-Có thể dùng `@Path("/{orderId:[0-9]+}")` để giới hạn route số; `/orders/abc` không match thường là **404**. Lỗi convert sau khi match còn phụ thuộc runtime/mapper. Regex không thay kiểm tra overflow hoặc quy tắc miền ID.
+You can use `@Path("/{orderId:[0-9]+}")` to restrict the route to digits; a non-matching `/orders/abc` typically returns **404**. Conversion failures after a match still depend on the runtime/mapper. Regex does not replace overflow checks or ID domain rules.
 
-Path values có thể được percent-decode; `@Encoded` tác động đến decoding. Encoded slash `%2F` và path normalization phụ thuộc proxy/container. Ưu tiên ID URL-safe (số, UUID), không double-decode hoặc ghép untrusted path param thành filesystem path.
+Path values may be percent-decoded; `@Encoded` affects decoding. Encoded slashes `%2F` and path normalization depend on the proxy/container. Prefer URL-safe IDs (numbers, UUIDs), and never double-decode or concatenate untrusted path params into filesystem paths.
 
-## 3. @QueryParam: filter và phân trang
+## 3. @QueryParam: Filtering and Pagination
 
 ```java
 @GET
@@ -95,18 +95,18 @@ GET /orders?page=2&size=20&status=NEW&status=PAID HTTP/1.1
 Accept: application/json
 ```
 
-`List<String>` nhận các query parameters **lặp lại**. Không mặc định `status=NEW,PAID` tự tách thành hai giá trị: contract phải mô tả serialization và tests kiểm chứng.
+`List<String>` receives **repeated** query parameters. Do not assume `status=NEW,PAID` automatically splits into two values: the contract must document serialization and tests must verify it.
 
-| Request | Ý nghĩa |
+| Request | Meaning |
 | --- | --- |
-| `/orders` | Dùng `@DefaultValue` hay bắt buộc page? |
-| `?page=` | Giá trị rỗng; cần policy/kiểm thử. |
-| `?page=abc` | Không convert được, thường 400. |
-| `?page=0` | Convert được nhưng không hợp lệ theo miền. |
+| `/orders` | Use `@DefaultValue` or require `page`? |
+| `?page=` | Empty value; needs policy/testing. |
+| `?page=abc` | Cannot be converted, usually 400. |
+| `?page=0` | Convertible, but invalid by domain bounds. |
 
-`@QueryParam` **không có `required=true`**. Nếu bắt buộc, dùng `Integer`/`@NotNull` khi Bean Validation integration phù hợp, hoặc boundary check. `@DefaultValue("1")` không thay `@Min(1)`. `sort/status` phải qua allowlist, parameterized queries; giới hạn page size và số filter để chống truy vấn nặng.
+`@QueryParam` **has no `required=true`**. If required, use `Integer`/`@NotNull` with matching Bean Validation integration, or a boundary check. `@DefaultValue("1")` does not replace `@Min(1)`. `sort/status` must go through an allowlist and parameterized queries; cap page size and filter count to prevent expensive queries.
 
-## 4. @HeaderParam: metadata, điều kiện và quyền
+## 4. @HeaderParam: Metadata, Preconditions, and Permissions
 
 ```java
 @POST
@@ -114,14 +114,14 @@ Accept: application/json
 @Consumes(MediaType.APPLICATION_JSON)
 public Response create(@HeaderParam("Idempotency-Key") String key,
                        CreateOrderRequest body) {
-    // Body là entity parameter; service chống trùng theo principal+key.
+    // Body is the entity parameter; service deduplicates by principal+key.
     return Response.status(Response.Status.CREATED).build();
 }
 ```
 
-Tên header HTTP **không phân biệt hoa/thường**. `@HeaderParam` đọc dữ liệu, **không tự bắt buộc** header có mặt. `Idempotency-Key` thiếu/rỗng cần được validate theo contract; chống trùng thực sự cần scope theo principal/tenant, so payload fingerprint, lưu receipt và xử lý concurrent POST nguyên tử.
+HTTP header names are **case-insensitive**. `@HeaderParam` reads data; it **does not automatically require** the header to be present. Missing/blank `Idempotency-Key` must be validated per contract; real deduplication requires scoping by principal/tenant, comparing payload fingerprints, persisting receipts, and handling concurrent POSTs atomically.
 
-**`Authorization` không phải một string header tự xác thực.** Runtime security phải kiểm tra token, sau đó `@Context SecurityContext` cung cấp principal:
+**`Authorization` is not a self-authenticating string header.** Runtime security must verify the token, after which `@Context SecurityContext` supplies the principal:
 
 ```java
 @GET
@@ -136,23 +136,23 @@ public Response secureGet(@PathParam("orderId") long id,
 }
 ```
 
-Role check không thay ACL từng order. `@Context HttpHeaders` phù hợp khi cần đọc nhiều headers.
+A role check does not replace per-order ACLs. `@Context HttpHeaders` is suitable when multiple headers need to be read.
 
-### If-Match và ETag
+### If-Match and ETag
 
 ```http
 PUT /orders/42 HTTP/1.1
 If-Match: "order-42-v3"
 Content-Type: application/json
 
-{"note":"Giao giờ hành chính"}
+{"note":"Deliver during business hours"}
 ```
 
-`@HeaderParam("If-Match") String tag` **chỉ nhận header**. Đánh giá precondition bằng `@Context Request`/`EntityTag`/`evaluatePreconditions` khi phù hợp, rồi update version bằng CAS/transaction ở DB để tránh lost update. Thiếu điều kiện bắt buộc có thể **428**; ETag stale **412**. Không tin `X-Forwarded-*`/`Host` chưa được gateway xác minh.
+`@HeaderParam("If-Match") String tag` **only receives the header**. Evaluate preconditions with `@Context Request`/`EntityTag`/`evaluatePreconditions` where appropriate, then update the version via DB CAS/transaction to avoid lost updates. Missing mandatory preconditions may return **428**; stale ETags return **412**. Never trust unverified `X-Forwarded-*`/`Host` headers from clients rather than a trusted gateway.
 
-## 5. @BeanParam: gom nhiều nguồn vào một bean
+## 5. @BeanParam: Grouping Multiple Sources into a Bean
 
-Khi danh sách tham số dài:
+When a parameter list grows long:
 
 ```java
 public Response list(
@@ -163,7 +163,7 @@ public Response list(
     @HeaderParam("X-Client-Version") String version) { ... }
 ```
 
-resource method khó đọc và tái sử dụng. `@BeanParam` cho phép tập hợp các injection points thành một object:
+the resource method becomes hard to read and reuse. `@BeanParam` lets you group injection points into a single object:
 
 ```java
 import jakarta.ws.rs.*;
@@ -190,7 +190,7 @@ public class OrderSearchParams {
 }
 ```
 
-Dùng trong resource:
+Used in a resource:
 
 ```java
 import jakarta.validation.Valid;
@@ -206,8 +206,8 @@ public class OrdersResource {
                          @Context SecurityContext security) {
 
         String caller = requireCaller(security);
-        // Service phải thực hiện ACL/filter đúng user.
-        // statuses còn cần kiểm tra allowlist.
+        // Service must enforce ACL/filtering for the user.
+        // statuses must also pass an allowlist check.
         return Response.ok().build();
     }
 
@@ -220,18 +220,18 @@ public class OrdersResource {
 }
 ```
 
-**Cơ chế:** Jakarta REST runtime tạo hoặc tiêm bean, đọc các trường/setter có annotation và inject các giá trị của **request hiện tại**. `@BeanParam` có thể dùng ở method parameter và các injection points được spec cho phép; phạm vi/lifecycle, cách tạo object và hỗ trợ constructor injection phụ thuộc runtime/CDI. Không tự giả định một immutable Java `record` có thể được inject như một mutable bean thông thường.
+**Mechanism:** the Jakarta REST runtime instantiates or injects the bean, inspects annotated fields/setters, and injects values from the **current request**. `@BeanParam` can be used on method parameters and spec-permitted injection points; bean scope/lifecycle, instantiation, and constructor injection support depend on the runtime/CDI. Do not assume an immutable Java `record` can be injected like a regular mutable bean.
 
-### @BeanParam KHÔNG làm được những gì?
+### What @BeanParam CANNOT Do
 
-- **Không đọc JSON body** thay cho entity parameter. `@BeanParam OrderSearchParams` chỉ gom các injection points đã khai báo trong bean (query/header/path/...), không phải converter JSON.
-- **Không tự kiểm tra giới hạn** chỉ vì bean có `@Min`. Cần Bean Validation integration và annotation kích hoạt cascade phù hợp như `@Valid`, cùng test trên runtime thực.
-- **Không tự xác thực client** vì có trường `correlationId` hoặc `clientVersion`. Chỉ dùng những header này cho mục đích đã công bố.
-- **Không bảo đảm tính bất biến/thread-safety** nếu bean bị giữ trong singleton/resource field rồi dùng lại giữa các request. Tránh lưu request-specific bean vào shared mutable state.
+- **It does not read a JSON body** in place of an entity parameter. `@BeanParam OrderSearchParams` only aggregates declared injection points (query/header/path/...), not a JSON converter.
+- **It does not validate bounds automatically** just because the bean has `@Min`. You need Bean Validation integration, an appropriate cascade trigger like `@Valid`, and testing on the real runtime.
+- **It does not authenticate the client** just because it has `correlationId` or `clientVersion` fields. Use such headers only for their stated purpose.
+- **It does not guarantee immutability/thread-safety** if stored in a singleton/resource field and reused across requests. Never keep request-specific beans in shared mutable state.
 
-### Khi BeanParam có cả @PathParam
+### When BeanParam Also Includes @PathParam
 
-Một bean có thể gom cả ID path và option query/header:
+A bean can combine a path ID with query/header options:
 
 ```java
 public class OrderReadParams {
@@ -253,26 +253,26 @@ public Response getOrder(@BeanParam OrderReadParams p) {
 }
 ```
 
-Bean phải khớp với **resource method/path** nơi sử dụng. Đừng tái sử dụng một bean chứa `@PathParam("orderId")` ở endpoint không có biến `orderId` rồi trông chờ hệ thống biết phải làm gì. Tách `OrderSearchParams` và `OrderReadParams` nếu input thực tế khác nhau.
+The bean must match the **resource method/path** where it is used. Do not reuse a bean containing `@PathParam("orderId")` on an endpoint without an `orderId` variable and expect the framework to guess what to do. Split `OrderSearchParams` and `OrderReadParams` when actual inputs differ.
 
-## 6. Chuyển kiểu parameter và lỗi conversion
+## 6. Parameter Conversion and Conversion Errors
 
-Jakarta REST hỗ trợ nhiều kiểu thông dụng; `ParamConverterProvider` mở rộng cho kiểu miền riêng. Đừng giả định enum/`Instant` được convert cùng format trên mọi runtime. Có thể nhận `String sinceText` rồi parse có kiểm soát.
+Jakarta REST supports many common types; `ParamConverterProvider` extends support to custom domain types. Never assume enums/`Instant` convert identically across all runtimes. You can accept `String sinceText` and parse it explicitly under your control.
 
-| Input | Điều cần phân biệt |
+| Input | Distinction to Keep in Mind |
 | --- | --- |
-| `/orders/abc` với regex số | Không match thường 404; conversion phụ thuộc mapper/runtime. |
-| `?page=abc` | Query conversion lỗi, thường 400. |
-| `?page=-1` | Chuyển kiểu được, vi phạm constraint. |
-| `?status=UNKNOWN` | Enum conversion hoặc allowlist error. |
-| Header bắt buộc vắng | `String` có thể null; validate riêng. |
-| `?include=items&include=history` | Collection cần nhận đúng hai phần tử. |
+| `/orders/abc` with numeric regex | Non-match typically 404; conversion depends on mapper/runtime. |
+| `?page=abc` | Query conversion failure, usually 400. |
+| `?page=-1` | Conversion succeeds, constraint violated. |
+| `?status=UNKNOWN` | Enum conversion or allowlist error. |
+| Missing required header | `String` may be null; validate explicitly. |
+| `?include=items&include=history` | Collection must receive both elements. |
 
-Jakarta REST/Jersey có exception mapping riêng, **không dùng Spring MVC exception classes** để chuẩn hóa lỗi ở đây. Có thể đăng ký `ExceptionMapper<T>` phù hợp với runtime.
+Jakarta REST/Jersey have their own exception mapping; **do not use Spring MVC exception classes** to standardize errors here. Register appropriate `ExceptionMapper<T>` providers for your runtime.
 
-## 7. Bean Validation và HTTP error contract
+## 7. Bean Validation and the HTTP Error Contract
 
-`@BeanParam` gom injection points; constraints như `@Min`/`@Max` **chỉ hoạt động** khi Jakarta Bean Validation được tích hợp và kích hoạt ở đúng điểm:
+`@BeanParam` groups injection points; constraints like `@Min`/`@Max` **only execute** when Jakarta Bean Validation is integrated and triggered at the right boundary:
 
 ```java
 public class PagingParams {
@@ -286,19 +286,19 @@ public class PagingParams {
 public Response list(@Valid @BeanParam PagingParams params) { /* ... */ }
 ```
 
-Test `page=0`, `size=101`, `page=abc`. Conversion có thể lỗi **trước** validation; security filter có thể trả 401 sớm hơn cả hai. Không khẳng định một exception/status cho mọi runtime.
+Test `page=0`, `size=101`, and `page=abc`. Conversion can fail **before** validation; a security filter can return 401 earlier than both. Never assert a single exception/status unconditionally across all runtimes without verification.
 
-| Tình huống | HTTP phù hợp |
+| Scenario | Appropriate HTTP Status |
 | --- | --- |
-| Query/header sai kiểu hoặc ngoài miền | **400** theo contract phổ biến |
-| Path không match | **404** |
-| JSON body hỏng | **400**, do entity reader, không phải BeanParam |
-| `Content-Type` sai / `Accept` không đáp ứng | **415 / 406** |
-| Thiếu quyền | **401/403**, có thể 404 che tài nguyên |
-| `If-Match` stale hoặc precondition bắt buộc vắng | **412 / 428** |
-| Conflict với trạng thái nghiệp vụ | **409** |
+| Wrong query/header type or out of range | **400** per common contract |
+| Unmatched path | **404** |
+| Malformed JSON body | **400**, from entity reader, not BeanParam |
+| Wrong `Content-Type` / unsatisfiable `Accept` | **415 / 406** |
+| Missing permissions | **401/403**, or 404 to hide resource |
+| Stale `If-Match` or missing required precondition | **412 / 428** |
+| Business state conflict | **409** |
 
-Problem Details (RFC 9457) cho query lỗi có thể trả:
+Problem Details (RFC 9457) for an invalid query may return:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -311,7 +311,7 @@ Cache-Control: no-store
  "errors":[{"in":"query","name":"size","code":"OUT_OF_RANGE"}]}
 ```
 
-`code`/`errors` là extension fields, không được lộ raw input/token/PII. Một `ExceptionMapper` chỉ nên xử lý lỗi đã biết:
+`code`/`errors` are extension fields and must never expose raw input, tokens, or PII. An `ExceptionMapper` should only handle known errors:
 
 ```java
 import jakarta.ws.rs.core.*;
@@ -337,23 +337,23 @@ public class InvalidPageMapper
 }
 ```
 
-Cần JSON provider để serialize `Map`. Mapper này không tự xử lý mọi conversion exception của Jersey/RESTEasy; hãy test và đăng ký mapper riêng theo runtime. Không gộp `ExceptionMapper<Throwable>` để mọi lỗi thành 400.
+A JSON provider is needed to serialize `Map`. This mapper does not automatically handle all Jersey/RESTEasy conversion exceptions; test and register runtime-specific mappers as needed. Never attach `ExceptionMapper<Throwable>` to turn all failures into 400.
 
-## 8. HTTP semantics: đặt input đúng vị trí
+## 8. HTTP Semantics: Put Each Input in the Right Place
 
-| Ý nghĩa | Vị trí |
+| Purpose | Location |
 | --- | --- |
-| Định danh resource | **Path:** `/orders/{orderId}` |
+| Resource identification | **Path:** `/orders/{orderId}` |
 | Filter, sort, pagination | **Query:** `?status=PAID&page=2` |
 | Retry token, precondition | **Header:** `Idempotency-Key`, `If-Match` |
-| Dữ liệu tạo/sửa resource | **Entity body:** POST/PUT/PATCH JSON |
-| Nhiều injection points | **Bean:** `@BeanParam` |
+| Resource creation/update payload | **Entity body:** POST/PUT/PATCH JSON |
+| Multiple injection points | **Bean:** `@BeanParam` |
 
-Query là một phần URI/cache key; không truyền bearer token hay idempotency key qua query vì URL dễ bị log/history ghi lại. Dữ liệu user-specific cần cache policy phù hợp; content negotiation có thể cần `Vary: Accept`. OpenAPI mô tả `Authorization` bằng security scheme, `Content-Type` bằng requestBody media type, `Accept` bằng response media types.
+Queries are part of the URI/cache key; never pass bearer tokens or idempotency keys in the query because URLs leak into logs and browser history. User-specific data needs an appropriate cache policy; content negotiation may require `Vary: Accept`. OpenAPI documents `Authorization` via security schemes, `Content-Type` via `requestBody` media types, and `Accept` via response media types.
 
-## 9. OpenAPI 3.1: @BeanParam chỉ là tổ chức code nội bộ
+## 9. OpenAPI 3.1: @BeanParam Is Only Internal Code Organization
 
-OpenAPI không có một loại parameter “bean”. Khi tài liệu hóa `@BeanParam OrderSearchParams`, **phải bung** các field của bean thành parameters riêng với vị trí `in` đúng.
+OpenAPI has no "bean" parameter kind. When documenting `@BeanParam OrderSearchParams`, **expand** the bean's fields into individual parameters with their proper `in` location.
 
 ```yaml
 openapi: 3.1.0
@@ -458,29 +458,29 @@ components:
         code: { type: string }
 ```
 
-**Đối chiếu quan trọng:**
+**Important mappings:**
 
-- `@PathParam("orderId")` ↔ `in: path, required: true`. Mọi path template variable phải có parameter tương ứng.
-- `@QueryParam("status") List<String>` ↔ `in: query, style: form, explode: true` nếu server chấp nhận dạng lặp; phải test cách serialize.
-- `@HeaderParam("X-Correlation-Id")` ↔ `in: header`; không mô tả Bearer token như header parameter nghiệp vụ.
-- `@DefaultValue("1")` ↔ `schema.default: 1`; runtime vẫn cần thực thi đúng.
-- `@BeanParam` không xuất hiện ở wire protocol và không được dùng để giấu required input trong tài liệu.
+- `@PathParam("orderId")` ↔ `in: path, required: true`. Every path template variable must have a matching parameter.
+- `@QueryParam("status") List<String>` ↔ `in: query, style: form, explode: true` when the server accepts repeated params; test serialization.
+- `@HeaderParam("X-Correlation-Id")` ↔ `in: header`; do not document Bearer tokens as business header parameters.
+- `@DefaultValue("1")` ↔ `schema.default: 1`; the runtime still must enforce it properly.
+- `@BeanParam` never appears in the wire protocol and must not hide required inputs in documentation.
 
-Không có gì trong YAML tự ràng buộc một ứng dụng Jakarta REST đang chạy; đó là **contract để kiểm tra**, không phải công cụ authorization hay validator tự động.
+Nothing in YAML enforces behavior on a running Jakarta REST app; it is a **contract to test against**, not an automatic authorizer or validator.
 
-## 10. Đối chiếu Spring MVC và tích hợp Jersey
+## 10. Spring MVC Comparison and Jersey Integration
 
-| Tác vụ | Jakarta REST | Spring MVC |
+| Task | Jakarta REST | Spring MVC |
 | --- | --- | --- |
 | Routes/methods | `@Path`, `@GET`, `@POST` | `@RequestMapping`, `@GetMapping`, `@PostMapping` |
 | Path/query/header | `@PathParam` / `@QueryParam` / `@HeaderParam` | `@PathVariable` / `@RequestParam` / `@RequestHeader` |
-| Gom input | `@BeanParam` | `@ModelAttribute`/DTO binding phù hợp |
-| Mặc định | `@DefaultValue("1")` | `@RequestParam(defaultValue="1")` |
+| Group inputs | `@BeanParam` | `@ModelAttribute` / appropriate DTO binding |
+| Defaults | `@DefaultValue("1")` | `@RequestParam(defaultValue="1")` |
 | JSON body | Entity parameter + `@Consumes` | `@RequestBody` + `consumes` |
 | Errors | `ExceptionMapper<T>` | `@RestControllerAdvice` |
 | Security | `@Context SecurityContext` | Spring Security principal/context |
 
-Một controller Spring MVC tương đương:
+An equivalent Spring MVC controller:
 
 ```java
 @RestController
@@ -499,7 +499,7 @@ class SpringOrdersController {
 }
 ```
 
-**Không trộn dispatcher:** `@GetMapping` không tự tạo Jakarta REST resource, và `@Path` không tự được Spring MVC nhận. Với Spring Boot, có thể cài Jersey runtime qua dependency hỗ trợ phù hợp (ví dụ `spring-boot-starter-jersey`) và đăng ký resource:
+**Do not mix dispatchers:** `@GetMapping` does not create a Jakarta REST resource, and `@Path` is not automatically recognized by Spring MVC. With Spring Boot, install the Jersey runtime via a supported dependency (for example `spring-boot-starter-jersey`) and register resources:
 
 ```java
 import org.glassfish.jersey.server.ResourceConfig;
@@ -514,51 +514,51 @@ class JerseyConfig extends ResourceConfig {
 }
 ```
 
-Cần cấu hình JSON provider, service injection, validation, auth filters và servlet path. Tránh Jersey/Spring MVC đăng ký trùng URI; lỗi mapping/conversion của hai framework không dùng chung exception classes.
+Configure the JSON provider, service injection, validation, auth filters, and servlet path. Avoid registering duplicate URIs across Jersey and Spring MVC; mapping/conversion errors across the two frameworks do not share exception classes.
 
-## 11. Bảo mật: mọi input đều có thể bị giả mạo
+## 11. Security: Every Input Can Be Spoofed
 
-| Rủi ro | Cách bảo vệ |
+| Risk | Protection |
 | --- | --- |
-| IDOR/cross-tenant qua `@PathParam` | ACL query/service theo principal/tenant. |
-| SQL injection qua `sort/filter` | Allowlist fields, parameter binding. |
-| Header `X-User-Id`/`X-Tenant-Id` giả | Danh tính từ auth context/trusted proxy. |
-| Replay `Idempotency-Key` | Scope principal/payload, TTL, unique constraint/transaction. |
-| Cache lộ `GET` riêng tư | `Cache-Control: private/no-store` khi phù hợp. |
-| Encoded path traversal | ID URL-safe; canonicalize, không double-decode. |
-| Query lớn hoặc lặp vô hạn | Cap page size, repeated params, timeouts/rate limits. |
-| Log lộ bí mật | Redact authorization, idempotency key, PII. |
+| IDOR/cross-tenant via `@PathParam` | Query/service ACL scoped by principal/tenant. |
+| SQL injection via `sort/filter` | Field allowlists, parameter binding. |
+| Forged `X-User-Id`/`X-Tenant-Id` header | Derive identity from auth context/trusted proxy. |
+| `Idempotency-Key` replay | Scope to principal/payload, TTL, unique constraint/transaction. |
+| Cache leaking private `GET` | `Cache-Control: private/no-store` as appropriate. |
+| Encoded path traversal | URL-safe IDs; canonicalize, never double-decode. |
+| Huge queries or unbounded repeats | Cap page size, repeated params, timeouts/rate limits. |
+| Logs leaking secrets | Redact authorization, idempotency key, PII. |
 
-`@BeanParam` gom dữ liệu không đáng tin, **không cấp thêm quyền**. `401` phải có challenge phù hợp; `403/404` phản ánh policy không tiết lộ resource. Không biến lỗi access control thành `400 INVALID_QUERY`.
+`@BeanParam` groups untrusted data and **grants no extra permissions**. `401` needs an appropriate challenge; `403/404` reflects the non-disclosure policy. Never turn access-control failures into `400 INVALID_QUERY`.
 
-## 12. Kiểm thử HTTP thật với Jakarta REST
+## 12. Real HTTP Testing with Jakarta REST
 
-Unit test gọi Java method `resource.getOrder(42)` **bỏ qua injection**, routing, conversion và security filters. Muốn chứng minh annotation hoạt động phải gọi qua Jakarta REST runtime. Có thể dùng Jersey Test Framework (`JerseyTest`), REST Assured, hoặc integration tests chạy ứng dụng thật với runtime được chọn.
+Unit tests invoking `resource.getOrder(42)` **bypass injection**, routing, conversion, and security filters. To prove annotations work, call through the Jakarta REST runtime. Use Jersey Test Framework (`JerseyTest`), REST Assured, or integration tests running the real application with the chosen runtime.
 
-### Bộ test tối thiểu
+### Minimum Test Suite
 
-| ID | Request | Kết quả cần xác minh |
+| ID | Request | Outcome to Verify |
 | --- | --- | --- |
-| T01 | `GET /orders/42` | `@PathParam` nhận 42, service kiểm tra quyền. |
-| T02 | `GET /orders/abc` với route numeric | Routing không match hoặc lỗi conversion theo contract, không trả 500. |
-| T03 | `GET /orders?page=2&size=20` | Defaults không can thiệp; page/size đúng. |
-| T04 | `GET /orders` | `@DefaultValue` đưa page=1, size=20. |
-| T05 | `GET /orders?status=NEW&status=PAID` | List chứa hai giá trị đúng thứ tự/semantics đã công bố. |
-| T06 | `GET /orders?page=banana` | 4xx có mã query error, service không chạy. |
-| T07 | `GET /orders?page=0&size=101` | Validation/contract từ chối; không truy vấn DB với kích thước bất hợp lệ. |
-| T08 | `POST` không có `Idempotency-Key` | 400 theo chính sách nếu header bắt buộc, không tạo order. |
-| T09 | `POST` cùng key+payload hai lần | Một logical order; concurrency/idempotency được thực thi. |
-| T10 | `GET /orders/42` với header `X-Correlation-Id` | Bean/header nhận đúng giá trị; không dùng nó như user identity. |
-| T11 | Người dùng tenant B đọc order của A | 403/404 theo policy, không lộ dữ liệu. |
-| T12 | Token thiếu/sai | 401 và challenge, không bị quy thành query error. |
-| T13 | `GET ?include=items&include=history` qua BeanParam | Cả hai include được inject, filter allowlist. |
-| T14 | Header `If-Match` cũ ở PUT | 412, không ghi đè dữ liệu mới. |
-| T15 | `Content-Type: text/plain` khi POST chỉ JSON | 415; không deserialize body như entity JSON. |
-| T16 | OpenAPI examples/contract | Khớp `in: path/query/header`, default và media type thực tế. |
+| T01 | `GET /orders/42` | `@PathParam` receives 42, service checks permissions. |
+| T02 | `GET /orders/abc` with numeric route | Route mismatch or conversion error per contract, never 500. |
+| T03 | `GET /orders?page=2&size=20` | Defaults do not interfere; page/size accurate. |
+| T04 | `GET /orders` | `@DefaultValue` supplies page=1, size=20. |
+| T05 | `GET /orders?status=NEW&status=PAID` | List holds both values in published order/semantics. |
+| T06 | `GET /orders?page=banana` | 4xx with query error code, service does not run. |
+| T07 | `GET /orders?page=0&size=101` | Validation/contract rejects; DB not queried with invalid size. |
+| T08 | `POST` without `Idempotency-Key` | 400 per policy if header required, no order created. |
+| T09 | `POST` same key+payload twice | Single logical order; concurrency/idempotency enforced. |
+| T10 | `GET /orders/42` with `X-Correlation-Id` | Bean/header receives value; never used as user identity. |
+| T11 | Tenant B user reads A's order | 403/404 per policy, no data leaked. |
+| T12 | Missing/invalid token | 401 and challenge, never misclassified as query error. |
+| T13 | `GET ?include=items&include=history` via BeanParam | Both includes injected, allowlist filtered. |
+| T14 | Stale `If-Match` header on PUT | 412, newer data not overwritten. |
+| T15 | `Content-Type: text/plain` on JSON-only POST | 415; body not deserialized as JSON entity. |
+| T16 | OpenAPI examples/contract | Matches `in: path/query/header`, defaults, and actual media types. |
 
-### Ví dụ test trên Jakarta REST client
+### Test Example on Jakarta REST Client
 
-Đây là **test sketch** dùng client Jakarta REST; `target` là `WebTarget` được cấu hình trỏ đến ứng dụng test, `service` là test double thu nhận input:
+This is a **test sketch** using the Jakarta REST client; `target` is a `WebTarget` configured to point to the test app, and `service` is a test double capturing inputs:
 
 ```java
 import jakarta.ws.rs.client.WebTarget;
@@ -576,50 +576,50 @@ void repeatedQueryParamIsReceivedAsCollection() {
 
         assertThat(res.getStatus()).isEqualTo(200);
     }
-    // Xác minh test service đã nhận danh sách [NEW, PAID];
-    // status 200 một mình chưa chứng minh BeanParam hoạt động.
+    // Verify test service received list [NEW, PAID];
+    // status 200 alone does not prove BeanParam worked.
 }
 ```
 
-Nếu test client đưa các biến Java vào URI builder, nên xác minh URI thực trong log test hoặc request capture; mã trên chỉ minh họa kỹ thuật. `JerseyTest` có thể dựng `ResourceConfig` gồm resource, JSON provider, mapper và fake service; phải có authentication test filter phù hợp thay vì vô hiệu hóa mọi security rồi tuyên bố test đã đủ.
+When the test client passes Java variables into a URI builder, verify the actual URI in test logs or request captures; the code above illustrates the technique. `JerseyTest` can construct a `ResourceConfig` with resources, JSON providers, mappers, and fake services; include an appropriate authentication test filter rather than disabling all security and claiming coverage is complete.
 
-### Test @BeanParam cụ thể
+### Testing @BeanParam Explicitly
 
-Một test tốt không chỉ khẳng định 200, mà ghi nhận object được truyền vào service:
+A good test does not merely assert 200, it inspects the object passed to the service:
 
 ```text
 Given: GET /orders?page=3&size=10&status=NEW&status=PAID
        X-Correlation-Id: req-7af2
-When:  Jakarta REST inject @BeanParam OrderSearchParams
+When:  Jakarta REST injects @BeanParam OrderSearchParams
 Then:  page == 3, size == 10,
        statuses == ["NEW","PAID"],
        correlationId == "req-7af2"
-       service chỉ query đơn thuộc principal đã xác thực
+       service queries only orders belonging to the authenticated principal
 ```
 
-Tách unit test cho logic allowlist/validation và integration test cho binding, để biết lỗi do framework injection hay do business rules. Khi nâng Jersey/RESTEasy/Boot, cần regression tests cho converter, default values, encoded path, header case và status của invalid parameter.
+Separate unit tests for allowlist/validation logic from integration tests for binding so you know whether failures come from framework injection or business rules. When upgrading Jersey/RESTEasy/Boot, run regression tests for converters, defaults, encoded paths, header casing, and invalid-parameter statuses.
 
-## 13. Bài thực hành: API đặt lịch lấy hàng
+## 13. Practice Assignment: Pickup Scheduling API
 
-Một hệ thống vận chuyển công bố:
+A logistics system publishes:
 
-- `GET /api/pickups/{pickupId}`: đọc lịch lấy hàng, nhận query `expand=address` hoặc `expand=events`.
-- `GET /api/pickups`: lọc `status` (lặp nhiều giá trị), `page` mặc định 1, `size` mặc định 20 và tối đa 50.
-- `POST /api/pickups`: nhận JSON `CreatePickupRequest` và header `Idempotency-Key`, trả `201 Created` và `Location`.
-- `PUT /api/pickups/{pickupId}`: cập nhật có điều kiện với `If-Match`; yêu cầu header bắt buộc, không ghi đè nếu stale.
-- Chỉ người dùng thuộc đúng tenant được xem/sửa pickup.
+- `GET /api/pickups/{pickupId}`: reads a pickup schedule, accepting `expand=address` or `expand=events`.
+- `GET /api/pickups`: filters by `status` (repeated multiple values), `page` default 1, `size` default 20 and max 50.
+- `POST /api/pickups`: accepts JSON `CreatePickupRequest` and `Idempotency-Key` header, returns `201 Created` and `Location`.
+- `PUT /api/pickups/{pickupId}`: conditional update with `If-Match`; header is required, must not overwrite if stale.
+- Only users belonging to the matching tenant may view/edit a pickup.
 
-### Nhiệm vụ
+### Tasks
 
-1. Viết Jakarta REST resource dùng `@Path`, `@GET`, `@POST`, `@PUT`, `@PathParam`, `@QueryParam`, `@HeaderParam` và `@BeanParam` cho collection.
-2. Thiết kế `PickupSearchParams` có `@DefaultValue` và Jakarta Bean Validation cho `page/size`; kiểm thử null/empty/invalid input.
-3. Phân biệt entity parameter JSON của POST với các field thuộc `@BeanParam`; không dùng BeanParam để “đọc” request body.
-4. Viết OpenAPI 3.1 khai báo đúng `parameters.in`, `required`, query array `form/explode`, media type và responses.
-5. Xử lý thiếu `Idempotency-Key`, stale `If-Match` và token thiếu/sai với status khác nhau; không chỉ dựa vào annotation để bảo đảm idempotency hoặc optimistic locking.
-6. Viết ít nhất tám integration tests: path ID, default page, repeated status, out-of-range size, missing key, stale ETag, cross-tenant access, POST sai media type.
-7. Viết bảng đối chiếu từng annotation sang Spring MVC khi team cân nhắc chuyển framework, và chỉ ra ít nhất ba khác biệt về lifecycle/validation/error mapping.
+1. Write a Jakarta REST resource using `@Path`, `@GET`, `@POST`, `@PUT`, `@PathParam`, `@QueryParam`, `@HeaderParam`, and `@BeanParam` for the collection.
+2. Design `PickupSearchParams` with `@DefaultValue` and Jakarta Bean Validation for `page/size`; test null/empty/invalid inputs.
+3. Separate the POST JSON entity parameter from `@BeanParam` fields; do not use BeanParam to "read" the request body.
+4. Write OpenAPI 3.1 declaring accurate `parameters.in`, `required`, query array `form/explode`, media types, and responses.
+5. Handle missing `Idempotency-Key`, stale `If-Match`, and missing/invalid tokens with distinct status codes; do not rely on annotations alone for idempotency or optimistic locking.
+6. Write at least eight integration tests: path ID, default page, repeated status, out-of-range size, missing key, stale ETag, cross-tenant access, POST wrong media type.
+7. Write a mapping table to Spring MVC equivalents in case the team considers switching frameworks, noting at least three differences in lifecycle, validation, or error mapping.
 
-### Gợi ý kiểm tra
+### Verification Hints
 
 ```http
 GET /api/pickups?page=2&size=10&status=READY&status=ASSIGNED HTTP/1.1
@@ -633,35 +633,35 @@ Authorization: Bearer <token>
 If-Match: "pickup-91-v4"
 Content-Type: application/json
 
-{"note":"Lấy hàng trước 17:00"}
+{"note":"Pick up before 17:00"}
 ```
 
-Đáp án cần nêu: `pickupId` là path parameter; `page/size/status` là query; `If-Match` và `Idempotency-Key` là headers; JSON của POST/PUT là body/entity. `@BeanParam` gom input nhưng không đổi nguồn của chúng. Security lấy principal từ context, kiểm tra tenant ở service; DB dùng version/CAS để thực thi precondition và hạn chế lost update.
+Solutions must clarify: `pickupId` is a path parameter; `page/size/status` are query params; `If-Match` and `Idempotency-Key` are headers; POST/PUT JSON is the body/entity. `@BeanParam` groups inputs without changing their source. Security takes the principal from context, checks tenant in the service, and uses DB version/CAS to enforce preconditions and prevent lost updates.
 
-## 14. Các lỗi thường gặp và checklist
+## 14. Common Mistakes and Checklist
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `@PathParam("id")` khi template là `{orderId}` | Không inject đúng ID như mong đợi | Khớp tên template. |
-| Đọc `?page` bằng `@PathParam` | Lấy sai nguồn, thường không có giá trị | `@QueryParam("page")`. |
-| Cho `@QueryParam List` tự tách comma | Client và server parse sai filter | Công bố/test form exploded repeated values. |
-| Tin `@HeaderParam("Authorization")` là xác thực | Token spoofing hoặc bypass quyền | Security filter/context, ACL. |
-| Cho rằng `@BeanParam` parse JSON | Request body không được đọc đúng | Entity parameter + `@Consumes`. |
-| Dùng `@DefaultValue` rồi nghĩ có validation | `page=-1` vẫn lọt | `@Min`/boundary validation và tests. |
-| Tạo `@BeanParam` dùng chung cho endpoint không có path variable | Injection mơ hồ/mặc định sai | Tách bean theo resource operation. |
-| Lưu bean request vào singleton mutable field | Rò state giữa requests | Method-scoped input, không giữ mutable state. |
-| Không test encoded path/headers | 404/400 khác proxy hoặc runtime | Test HTTP qua gateway. |
-| Trộn `@GetMapping` với Jakarta `@Path` một cách tự phát | Handler không đăng ký hoặc route collision | Chọn runtime, đăng ký rõ, kiểm thử. |
-| Ánh xạ mọi exception thành 400 | Che 401/403/409/5xx | Typed exception mapper, đúng semantics. |
+| Using `@PathParam("id")` when template is `{orderId}` | Fails to inject expected ID | Match template name. |
+| Reading `?page` with `@PathParam` | Reads wrong source, usually empty | `@QueryParam("page")`. |
+| Assuming `@QueryParam List` splits on commas | Client and server misparse filters | Publish/test exploded repeated values. |
+| Trusting `@HeaderParam("Authorization")` as authentication | Token spoofing or permission bypass | Security filter/context, ACLs. |
+| Thinking `@BeanParam` parses JSON | Request body not read properly | Entity parameter + `@Consumes`. |
+| Using `@DefaultValue` and assuming validation | `page=-1` slips through | `@Min`/boundary validation and tests. |
+| Sharing a `@BeanParam` on an endpoint without the path variable | Ambiguous injection/wrong defaults | Split beans per resource operation. |
+| Storing a request bean in a singleton mutable field | State leaks across requests | Method-scoped input, no shared mutable state. |
+| Not testing encoded paths/headers | Different 404/400 across proxies/runtimes | Run HTTP tests through the gateway. |
+| Ad-hoc mixing of `@GetMapping` with Jakarta `@Path` | Handlers unregistered or route collisions | Pick runtime, register explicitly, test. |
+| Mapping all exceptions to 400 | Masks 401/403/409/5xx | Typed exception mappers, proper semantics. |
 
 **Checklist:**
 
-- [ ] URI template và `@PathParam` khớp tên; path ID được kiểm tra quyền.
-- [ ] Query filters/default/range và cách biểu diễn collection được công bố chính xác.
-- [ ] Header nghiệp vụ được validate; bearer authentication và ACL chạy độc lập.
-- [ ] `@BeanParam` gom input theo đúng endpoint, không thay body.
-- [ ] Conversion/validation lỗi có HTTP status/Problem Details an toàn.
-- [ ] OpenAPI mô tả đúng từng `in`, default và security scheme.
-- [ ] Kiểm thử thực qua Jakarta REST runtime, gồm negative/security cases.
+- [ ] URI template and `@PathParam` names match; path IDs are checked for permissions.
+- [ ] Query filters/defaults/ranges and collection serialization are accurately published.
+- [ ] Business headers are validated; bearer auth and ACLs run independently.
+- [ ] `@BeanParam` groups inputs per endpoint without replacing the body.
+- [ ] Conversion/validation errors return safe HTTP status/Problem Details.
+- [ ] OpenAPI accurately describes every `in`, default, and security scheme.
+- [ ] Tested through the real Jakarta REST runtime, including negative/security cases.
 
-**Kết luận:** `@PathParam` chọn **biến từ resource URI**, `@QueryParam` đọc **bộ lọc/tham số URI**, `@HeaderParam` đọc **metadata HTTP**, còn `@BeanParam` **gom các injection points** thành một cấu trúc dễ bảo trì. Những annotation này chỉ giúp binding đúng nguồn; một REST API đáng tin còn cần validation, phân quyền theo principal, kiểm soát concurrency và kiểm thử contract ở đúng Jakarta REST runtime.
+**Conclusion:** `@PathParam` selects **variables from the resource URI**, `@QueryParam` reads **URI filters/parameters**, `@HeaderParam` reads **HTTP metadata**, and `@BeanParam` **groups injection points** into a maintainable structure. These annotations only bind from the right source; a trustworthy REST API also needs validation, principal-based authorization, concurrency control, and contract testing on the actual Jakarta REST runtime.

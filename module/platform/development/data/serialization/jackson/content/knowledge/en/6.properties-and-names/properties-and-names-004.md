@@ -1,14 +1,14 @@
-# Áp dụng chiến lược đặt tên cho lớp và toàn mapper
+# Applying Naming Strategies per Class and Across the Mapper
 
-Trong Java, tên thuộc tính thường được viết theo `lowerCamelCase`, ví dụ `firstName`, `createdAt` hoặc `accountId`. JSON API lại có thể quy định tên theo `snake_case`, `kebab-case`, `PascalCase` hoặc một quy ước riêng. Nếu phải đổi tên thủ công từng field, model Java sẽ bị gắn chặt với định dạng của một API.
+In Java, property names are usually written in `lowerCamelCase`, such as `firstName`, `createdAt`, or `accountId`. A JSON API, on the other hand, might specify names in `snake_case`, `kebab-case`, `PascalCase`, or a custom convention. Having to manually rename every field couples the Java model tightly to one API's format.
 
-Jackson cung cấp **Property Naming Strategy** để chuyển đổi tên property Java thành tên property JSON theo một quy tắc thống nhất. Có thể áp dụng chiến lược cho toàn bộ `ObjectMapper`, hoặc chỉ cho một lớp bằng annotation `@JsonNaming`. Cách này cũng được dùng khi đọc JSON: Jackson chuyển tên property JSON về đúng property Java theo chiến lược tương ứng.
+Jackson provides **Property Naming Strategies** to convert Java property names to JSON property names according to a uniform rule. You can apply a strategy to an entire `ObjectMapper`, or to a single class using the `@JsonNaming` annotation. This is also used when reading JSON: Jackson maps JSON property names back to the right Java properties according to the corresponding strategy.
 
-Các ví dụ trong bài dùng Jackson 2.x hiện đại, với API `PropertyNamingStrategies` (có từ Jackson 2.12). Nếu dự án dùng phiên bản cũ hơn, cần kiểm tra API tương ứng trong Javadoc của đúng version.
+The examples in this article use modern Jackson 2.x with the `PropertyNamingStrategies` API (available since Jackson 2.12). If your project uses an older version, check the corresponding API in the Javadoc for that exact version.
 
-## 1. Vì sao cần chiến lược đặt tên?
+## 1. Why do we need a naming strategy?
 
-Giả sử model Java có các thuộc tính:
+Suppose a Java model has these properties:
 
 ```java
 public class UserProfile {
@@ -16,11 +16,11 @@ public class UserProfile {
     private String lastName;
     private String emailAddress;
 
-    // constructors, getters và setters
+    // constructors, getters, and setters
 }
 ```
 
-Theo mặc định, Jackson thường ghi các property với tên giữ nguyên kiểu camel case:
+By default, Jackson usually writes properties keeping their camelCase names:
 
 ```json
 {
@@ -30,7 +30,7 @@ Theo mặc định, Jackson thường ghi các property với tên giữ nguyên
 }
 ```
 
-Một API bên ngoài có thể yêu cầu:
+An external API might require:
 
 ```json
 {
@@ -40,37 +40,37 @@ Một API bên ngoài có thể yêu cầu:
 }
 ```
 
-Model Java vẫn có thể giữ `firstName`, `lastName`, `emailAddress`. Naming strategy chịu trách nhiệm ánh xạ tên giữa hai quy ước. Nhờ vậy, tên trong source code không cần thay đổi chỉ vì một hệ thống bên ngoài chọn quy ước JSON khác.
+The Java model can keep `firstName`, `lastName`, and `emailAddress`. The naming strategy handles mapping names between the two conventions. As a result, names in the source code do not need to change just because an external system uses a different JSON convention.
 
-## 2. Các chiến lược đặt tên có sẵn
+## 2. Built-in naming strategies
 
-Jackson 2.x cung cấp lớp `PropertyNamingStrategies` với một số chiến lược phổ biến:
+Jackson 2.x provides the `PropertyNamingStrategies` class with several common strategies:
 
-| Chiến lược | Ví dụ từ `firstName` | Khi thường gặp |
+| Strategy | Example from `firstName` | Where commonly seen |
 |---|---|---|
-| `LOWER_CAMEL_CASE` | `firstName` | Quy ước Java phổ biến; cũng là mặc định |
-| `UPPER_CAMEL_CASE` | `FirstName` | Tên property bắt đầu bằng chữ hoa |
-| `SNAKE_CASE` | `first_name` | REST API hoặc JSON dùng dấu gạch dưới |
-| `UPPER_SNAKE_CASE` | `FIRST_NAME` | Hệ thống dùng tên hằng/field viết hoa có dấu gạch dưới |
-| `KEBAB_CASE` | `first-name` | JSON hoặc cấu hình dùng dấu gạch ngang |
-| `LOWER_CASE` | `firstname` | Quy ước chuyển toàn bộ tên về chữ thường, không chèn dấu phân cách |
-| `LOWER_DOT_CASE` | `first.name` | Hệ thống dùng dấu chấm làm dấu phân cách |
+| `LOWER_CAMEL_CASE` | `firstName` | Common Java convention; also the default |
+| `UPPER_CAMEL_CASE` | `FirstName` | Property names starting with an uppercase letter |
+| `SNAKE_CASE` | `first_name` | REST APIs or JSON using underscores |
+| `UPPER_SNAKE_CASE` | `FIRST_NAME` | Systems using uppercase constant/field names with underscores |
+| `KEBAB_CASE` | `first-name` | JSON or configurations using hyphens |
+| `LOWER_CASE` | `firstname` | Convention converting all characters to lowercase without separators |
+| `LOWER_DOT_CASE` | `first.name` | Systems using dots as separators |
 
-Ví dụ chuyển một số tên:
+Conversion examples for several names:
 
-| Tên Java | `SNAKE_CASE` | `KEBAB_CASE` | `UPPER_SNAKE_CASE` |
+| Java Name | `SNAKE_CASE` | `KEBAB_CASE` | `UPPER_SNAKE_CASE` |
 |---|---|---|---|
 | `firstName` | `first_name` | `first-name` | `FIRST_NAME` |
 | `createdAt` | `created_at` | `created-at` | `CREATED_AT` |
 | `accountId` | `account_id` | `account-id` | `ACCOUNT_ID` |
 
-Các chiến lược xử lý ranh giới chữ hoa và acronym theo quy tắc của Jackson. Với tên đặc biệt như `URLValue`, `userID` hoặc tên có nhiều chữ viết tắt liên tiếp, hãy kiểm tra kết quả thực tế bằng đúng version Jackson của dự án thay vì tự giả định thuật toán chuyển đổi.
+Strategies handle uppercase boundaries and acronyms according to Jackson's rules. For special names such as `URLValue`, `userID`, or names with consecutive acronyms, verify the actual output with your project's exact Jackson version instead of assuming the conversion algorithm.
 
-Không phải hệ thống JSON nào cũng chấp nhận mọi kiểu tên. Hãy chọn quy ước dựa trên hợp đồng API hoặc schema của hệ thống tích hợp.
+Not every JSON system accepts every naming style. Choose a convention based on the API contract or schema of the integrated system.
 
-## 3. Áp dụng chiến lược cho toàn bộ `ObjectMapper`
+## 3. Applying a strategy to an entire `ObjectMapper`
 
-Khi phần lớn model trong một ứng dụng dùng chung một quy ước, cấu hình naming strategy ở cấp mapper là cách đơn giản nhất.
+When most models in an application share a single convention, configuring the naming strategy at the mapper level is the simplest approach.
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -80,9 +80,9 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
 ```
 
-Từ thời điểm này, các POJO được mapper xử lý sẽ dùng `snake_case` cho những property không có tên tường minh.
+From this point on, POJOs processed by the mapper will use `snake_case` for properties that do not have an explicit name.
 
-Ví dụ model:
+Example model:
 
 ```java
 public class Customer {
@@ -125,7 +125,7 @@ public class Customer {
 }
 ```
 
-Ghi object:
+Writing the object:
 
 ```java
 Customer customer = new Customer("An Nguyen", "0900000000", true);
@@ -133,7 +133,7 @@ Customer customer = new Customer("An Nguyen", "0900000000", true);
 String json = mapper.writeValueAsString(customer);
 ```
 
-JSON có các tên property tương ứng:
+The JSON has the corresponding property names:
 
 ```json
 {
@@ -143,9 +143,9 @@ JSON có các tên property tương ứng:
 }
 ```
 
-### 3.1. Naming strategy cũng được dùng khi đọc JSON
+### 3.1. The naming strategy is also used when reading JSON
 
-Chiến lược đặt tên không chỉ áp dụng khi serialize. Khi deserialize, Jackson dùng cùng quy tắc để ánh xạ tên JSON vào property Java:
+Naming strategies do not apply only during serialization. During deserialization, Jackson uses the same rule to map JSON names to Java properties:
 
 ```java
 String json = """
@@ -159,24 +159,24 @@ String json = """
 Customer restored = mapper.readValue(json, Customer.class);
 ```
 
-Jackson ánh xạ `customer_name` vào `customerName`, `phone_number` vào `phoneNumber` và `active` vào property tương ứng. Do đó, cùng một mapper có thể dùng để đọc và ghi theo hợp đồng `snake_case`.
+Jackson maps `customer_name` to `customerName`, `phone_number` to `phoneNumber`, and `active` to the corresponding property. Therefore, the same mapper can be used for both reading and writing under the `snake_case` contract.
 
-### 3.2. Cấu hình trước khi chia sẻ mapper
+### 3.2. Configure before sharing the mapper
 
-`ObjectMapper` có thể được tái sử dụng giữa nhiều request sau khi cấu hình hoàn tất. Naming strategy là một phần cấu hình serialization/deserialization, vì vậy hãy thiết lập ngay khi khởi tạo:
+An `ObjectMapper` can be reused across multiple requests once configuration is complete. The naming strategy is part of serialization/deserialization configuration, so set it up right at initialization:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
 
-// Sau khi cấu hình hoàn tất mới đưa mapper vào sử dụng chung.
+// Share the mapper for general use only after configuration is complete.
 ```
 
-Không nên thay đổi naming strategy liên tục trên một mapper đang được nhiều luồng sử dụng. Nếu hai nhóm API cần quy ước tên khác nhau, cân nhắc tạo hai mapper riêng đã cấu hình sẵn hoặc áp dụng `@JsonNaming` trên từng lớp.
+Do not repeatedly change the naming strategy on a mapper that is being used by multiple threads. If two API groups require different naming conventions, consider creating two pre-configured mappers or applying `@JsonNaming` on each class.
 
-## 4. Áp dụng chiến lược cho riêng một lớp bằng `@JsonNaming`
+## 4. Applying a strategy to a single class with `@JsonNaming`
 
-Khi phần lớn model dùng camel case nhưng một DTO phải tuân theo hợp đồng `snake_case`, không cần đổi cấu hình toàn mapper. Có thể gắn `@JsonNaming` lên lớp:
+When most models use camelCase but one DTO must follow a `snake_case` contract, you do not need to change the whole mapper's configuration. You can annotate the class with `@JsonNaming`:
 
 ```java
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -188,11 +188,11 @@ public class PaymentRequest {
     private String paymentMethod;
     private Long accountId;
 
-    // constructors, getters và setters
+    // constructors, getters, and setters
 }
 ```
 
-Khi serialize, tên property được chuyển thành:
+When serializing, property names are converted to:
 
 ```json
 {
@@ -202,13 +202,13 @@ Khi serialize, tên property được chuyển thành:
 }
 ```
 
-Khi deserialize, Jackson cũng nhận các tên `transaction_id`, `payment_method` và `account_id` theo chiến lược được khai báo trên lớp.
+When deserializing, Jackson also recognizes `transaction_id`, `payment_method`, and `account_id` according to the strategy declared on the class.
 
-`@JsonNaming` yêu cầu một class chiến lược, chẳng hạn `PropertyNamingStrategies.SnakeCaseStrategy.class`. Cần phân biệt class này với hằng instance `PropertyNamingStrategies.SNAKE_CASE` dùng khi cấu hình mapper.
+`@JsonNaming` requires a strategy class, such as `PropertyNamingStrategies.SnakeCaseStrategy.class`. Distinguish this class from the instance constant `PropertyNamingStrategies.SNAKE_CASE` used when configuring the mapper.
 
-### 4.1. Một mapper, nhiều quy ước theo từng DTO
+### 4.1. One mapper, multiple conventions per DTO
 
-Có thể dùng một mapper mặc định cho nhiều lớp, trong đó chỉ lớp có annotation mới dùng quy ước riêng:
+You can use one default mapper for multiple classes, where only the annotated class uses a custom convention:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -219,23 +219,23 @@ ObjectMapper mapper = new ObjectMapper();
 
 public class InternalUser {
     private String firstName;
-    // getters và setters
+    // getters and setters
 }
 
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public class ExternalUserRequest {
     private String firstName;
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Với cấu hình mặc định, `InternalUser` có property JSON `firstName`, trong khi `ExternalUserRequest` có property `first_name`. Điều này hữu ích khi model nội bộ và DTO giao tiếp với hệ thống ngoài có hợp đồng khác nhau.
+With the default configuration, `InternalUser` has the JSON property `firstName`, while `ExternalUserRequest` has the property `first_name`. This is useful when internal models and DTOs communicating with external systems have different contracts.
 
-Nếu mapper cũng được cấu hình global, naming strategy khai báo trực tiếp bằng `@JsonNaming` trên lớp sẽ được dùng cho lớp đó. Các lớp không khai báo annotation tiếp tục dùng chiến lược global.
+If the mapper is also configured globally, the naming strategy declared directly with `@JsonNaming` on a class will be used for that class. Classes without the annotation continue using the global strategy.
 
-## 5. Kết hợp naming strategy với `@JsonProperty`
+## 5. Combining naming strategies with `@JsonProperty`
 
-Naming strategy phù hợp khi tên property có thể được suy ra theo quy tắc chung. Nhưng đôi khi API quy định một tên đặc biệt không tuân theo quy ước tổng thể. Khi đó, dùng `@JsonProperty` để khai báo tên bên ngoài một cách tường minh:
+A naming strategy is suitable when property names can be derived from a general rule. However, sometimes an API specifies a special name that does not follow the overall convention. In that case, use `@JsonProperty` to explicitly declare the external name:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -246,17 +246,17 @@ public class AccountResponse {
     @JsonProperty("account_id")
     private String accountId;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Với mapper dùng `SNAKE_CASE`, `accountName` được suy ra thành `account_name`; `accountId` có tên tường minh `account_id`. Tên tường minh do `@JsonProperty` cung cấp được dùng làm tên JSON thay vì tiếp tục chuyển đổi theo naming strategy.
+With a mapper using `SNAKE_CASE`, `accountName` is derived as `account_name`; `accountId` has the explicit name `account_id`. The explicit name provided by `@JsonProperty` is used as the JSON name rather than being further transformed by the naming strategy.
 
-Annotation cũng có thể đặt trên getter, setter hoặc field tùy cách Jackson phát hiện property. Nếu nhiều thành phần của cùng một property có annotation khác nhau, cần đảm bảo chúng nhất quán để tránh việc Jackson hợp nhất metadata theo cách khó dự đoán.
+The annotation can also be placed on a getter, setter, or field depending on how Jackson detects properties. If multiple members of the same property carry different annotations, ensure they are consistent to prevent Jackson from merging metadata unpredictably.
 
-### 5.1. Nhận nhiều tên đầu vào với `@JsonAlias`
+### 5.1. Accepting multiple input names with `@JsonAlias`
 
-Khi API đang chuyển từ tên cũ sang tên mới, có thể cần chấp nhận cả hai tên trong giai đoạn tương thích. `@JsonAlias` khai báo các tên thay thế được chấp nhận khi deserialize:
+When an API is migrating from an old name to a new name, it may need to accept both names during a compatibility period. `@JsonAlias` declares alternative names accepted during deserialization:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAlias;
@@ -277,13 +277,13 @@ public class AccountRequest {
 }
 ```
 
-Với cấu hình trên, Jackson nhận `account_id`, `accountId` hoặc `id` khi đọc JSON. Khi serialize, tên chuẩn được ghi là `account_id`. `@JsonAlias` không tạo ra nhiều tên đầu ra; nó phục vụ việc đọc dữ liệu tương thích.
+With the configuration above, Jackson accepts `account_id`, `accountId`, or `id` when reading JSON. When serializing, the canonical name written is `account_id`. `@JsonAlias` does not produce multiple output names; it supports reading data compatibly.
 
-## 6. Phạm vi tác động: POJO property không đồng nghĩa với mọi JSON key
+## 6. Scope of effect: POJO properties are not all JSON keys
 
-Property naming strategy được thiết kế để đổi tên các property mà Jackson phát hiện trên POJO/bean. Nó không phải một phép biến đổi chuỗi áp dụng cho mọi key trong JSON.
+A property naming strategy is designed to rename properties that Jackson discovers on POJOs/beans. It is not a string transformation applied to every key in JSON.
 
-Ví dụ với `Map`:
+Example with a `Map`:
 
 ```java
 Map<String, Object> values = Map.of(
@@ -294,27 +294,27 @@ Map<String, Object> values = Map.of(
 String json = mapper.writeValueAsString(values);
 ```
 
-Các key của map là dữ liệu do ứng dụng cung cấp. Naming strategy của POJO không tự đổi `firstName` thành `first_name` trong map. Nếu cần chuẩn hóa map key, hãy thực hiện chuyển đổi ở tầng xử lý dữ liệu hoặc dùng serializer/deserializer tùy chỉnh cho kiểu map phù hợp.
+Map keys are application-supplied data. A POJO naming strategy does not automatically change `firstName` to `first_name` inside a map. If map keys need standardization, transform them in the data processing layer or use a custom serializer/deserializer for the appropriate map type.
 
-Tương tự, naming strategy không tự đổi tên các chuỗi xuất hiện trong JSON value, nội dung văn bản, URL hoặc tên của một key nằm trong raw JSON tree theo cách tổng quát. Nó chỉ điều khiển tên property trong quá trình Jackson introspect model.
+Similarly, a naming strategy does not automatically rename strings appearing inside JSON values, text content, URLs, or keys within a raw JSON tree in general. It only governs property names when Jackson introspects models.
 
-## 7. Phân biệt naming strategy với các cơ chế liên quan
+## 7. Distinguishing naming strategies from related mechanisms
 
-Một số cơ chế khác cũng ảnh hưởng đến việc nhận diện tên JSON nhưng giải quyết vấn đề khác:
+Several other mechanisms also affect JSON name recognition, but solve different problems:
 
-| Cơ chế | Mục đích | Ví dụ |
+| Mechanism | Purpose | Example |
 |---|---|---|
-| Property naming strategy | Chuyển tên property theo một quy tắc chung | `firstName` → `first_name` |
-| `@JsonProperty` | Khai báo tên JSON tường minh cho một property | `@JsonProperty("account_id")` |
-| `@JsonAlias` | Nhận thêm tên thay thế khi deserialize | Nhận cả `account_id` và `id` |
-| `@JsonIgnore` | Bỏ qua property trong quá trình xử lý JSON theo cấu hình/annotation | Không đọc hoặc ghi property được đánh dấu |
-| `ACCEPT_CASE_INSENSITIVE_PROPERTIES` | Cho phép đối chiếu tên property không phân biệt hoa/thường | `first_name` và `FIRST_NAME` có thể được chấp nhận theo cấu hình |
+| Property naming strategy | Translates property names according to a general rule | `firstName` → `first_name` |
+| `@JsonProperty` | Declares an explicit JSON name for one property | `@JsonProperty("account_id")` |
+| `@JsonAlias` | Accepts additional alternative names during deserialization | Accepts both `account_id` and `id` |
+| `@JsonIgnore` | Ignores a property during JSON processing per configuration/annotation | Neither reads nor writes the marked property |
+| `ACCEPT_CASE_INSENSITIVE_PROPERTIES` | Allows case-insensitive property name matching | `first_name` and `FIRST_NAME` can be accepted per configuration |
 
-Đặc biệt, naming strategy không đồng nghĩa với chế độ case-insensitive. Nếu API gửi sai dấu phân cách hoặc tên property khác quy ước, không nên kỳ vọng `SNAKE_CASE` tự chấp nhận mọi biến thể. Dùng alias cho các tên đầu vào cụ thể hoặc cấu hình case-insensitive khi hợp đồng cho phép.
+In particular, a naming strategy is not the same as case-insensitive mode. If an API sends the wrong separator or a property name outside the convention, do not expect `SNAKE_CASE` to automatically accept every variant. Use aliases for specific input names or configure case-insensitivity when the contract allows.
 
-## 8. Tạo naming strategy tùy chỉnh
+## 8. Creating a custom naming strategy
 
-Các chiến lược có sẵn đáp ứng phần lớn quy ước phổ biến. Nếu hệ thống có quy tắc riêng, Jackson 2.12+ cho phép tạo strategy bằng cách kế thừa `PropertyNamingStrategies.NamingBase` và triển khai `translate()`:
+Built-in strategies cover most common conventions. If your system has a custom rule, Jackson 2.12+ allows creating a strategy by extending `PropertyNamingStrategies.NamingBase` and implementing `translate()`:
 
 ```java
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -332,14 +332,14 @@ public class ApiPrefixNamingStrategy
 }
 ```
 
-Đăng ký cho toàn mapper:
+Register for the entire mapper:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.setPropertyNamingStrategy(new ApiPrefixNamingStrategy());
 ```
 
-Hoặc áp dụng cho riêng lớp:
+Or apply to a single class:
 
 ```java
 @JsonNaming(ApiPrefixNamingStrategy.class)
@@ -347,45 +347,45 @@ public class PartnerRequest {
     private String partnerCode;
     private String requestTime;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Tên JSON sẽ lần lượt là `api_partnerCode` và `api_requestTime` nếu không có tên tường minh khác. Ví dụ này cố ý đơn giản để minh họa extension point; trong thực tế, strategy nên mô tả một quy ước rõ ràng, có tài liệu và được kiểm thử bằng các tên đại diện.
+The JSON names will be `api_partnerCode` and `api_requestTime` respectively unless overridden by another explicit name. This example is intentionally simple to illustrate the extension point; in practice, a strategy should describe a clear, documented convention tested with representative names.
 
-Một naming strategy tùy chỉnh nên có các đặc tính:
+A custom naming strategy should have these characteristics:
 
-- **Xác định:** cùng một tên đầu vào luôn cho cùng một tên đầu ra.
-- **Không phụ thuộc trạng thái request:** tránh giữ dữ liệu người dùng hoặc thay đổi kết quả theo thời điểm.
-- **Không gây va chạm:** hai property khác nhau không nên bị biến thành cùng một tên JSON.
-- **Có thể đọc ngược:** nếu dùng cùng strategy cho deserialize, tên đầu ra phải có khả năng ánh xạ nhất quán về property Java.
-- **Được kiểm thử với acronym và tên biên:** ví dụ tên một ký tự, chữ viết tắt, tên đã có dấu phân cách và tên bắt đầu bằng ký tự đặc biệt.
+- **Deterministic:** the same input name always yields the same output name.
+- **Independent of request state:** avoid holding user data or changing output based on time.
+- **Collision-free:** two distinct properties should not be transformed into the same JSON name.
+- **Reversible:** if the same strategy is used for deserialization, the output name must map consistently back to the Java property.
+- **Tested with acronyms and edge-case names:** such as single-character names, abbreviations, names that already contain separators, and names starting with special characters.
 
-Nếu quy tắc chỉ áp dụng cho một hoặc hai property, `@JsonProperty` thường rõ ràng và dễ bảo trì hơn việc tạo strategy riêng.
+If a rule only applies to one or two properties, `@JsonProperty` is usually clearer and easier to maintain than writing a custom strategy.
 
-## 9. Những tình huống cần chú ý
+## 9. Situations to watch out for
 
-### 9.1. Hai property có thể trùng tên sau khi chuyển đổi
+### 9.1. Two properties can collide after transformation
 
-Giả sử một model có cả `userName` và `user_name`. Khi áp dụng `SNAKE_CASE`, các tên có thể hội tụ về cùng tên JSON tùy cách Jackson phát hiện property. Tình trạng này tạo ra xung đột mapping hoặc khiến dữ liệu bị xử lý không như mong muốn.
+Suppose a model has both `userName` and `user_name`. When applying `SNAKE_CASE`, the names may converge to the same JSON name depending on how Jackson detects properties. This creates a mapping conflict or causes data to be processed unexpectedly.
 
-Hãy tránh thiết kế hai property Java có tên khác nhau nhưng cùng ánh xạ tới một tên JSON. Nếu hai trường thực sự mang ý nghĩa khác nhau, cần quy định tên JSON tường minh và kiểm tra metadata/serialization của lớp.
+Avoid designing two Java properties with different names that map to the same JSON name. If two fields genuinely carry different meanings, specify explicit JSON names and verify the class metadata/serialization.
 
-### 9.2. Boolean getter có thể ảnh hưởng tên property
+### 9.2. Boolean getters can affect property names
 
-JavaBeans có quy ước getter `isActive()` cho boolean. Jackson có thể phát hiện property từ getter/setter/field rồi mới áp dụng naming strategy. Nếu một lớp có cả `isActive()` và `getActive()` hoặc field/getter không nhất quán, hãy xác định tên logical property mà Jackson nhìn thấy trước khi kết luận strategy chuyển đổi sai.
+JavaBeans has the `isActive()` getter convention for booleans. Jackson can detect a property from getter/setter/field before applying the naming strategy. If a class has both `isActive()` and `getActive()`, or inconsistent field/getter names, identify the logical property name Jackson sees before concluding the strategy transformed it wrongly.
 
-### 9.3. Kế thừa và property trùng tên
+### 9.3. Inheritance and overlapping property names
 
-Khi model kế thừa field hoặc getter từ lớp cha, Jackson tổng hợp các property nhìn thấy trong kiểu đang serialize/deserialize. Annotation và tên tường minh ở lớp cha/lớp con có thể ảnh hưởng metadata cuối cùng. Với hierarchy phức tạp, hãy viết test trên kiểu cụ thể được sử dụng trong API thay vì chỉ kiểm tra lớp cha riêng lẻ.
+When a model inherits fields or getters from a superclass, Jackson aggregates properties visible on the type being serialized/deserialized. Annotations and explicit names on superclasses/subclasses can affect the final metadata. For complex hierarchies, write tests against the concrete type used in the API rather than testing only the superclass in isolation.
 
-### 9.4. Naming strategy không thay thế schema validation
+### 9.4. Naming strategies do not replace schema validation
 
-Chuyển `firstName` thành `first_name` không bảo đảm JSON đã tuân thủ toàn bộ hợp đồng. Kiểu dữ liệu, field bắt buộc, nullability, enum, format ngày giờ và cấu trúc lồng nhau vẫn cần được kiểm tra riêng. Naming strategy chỉ giải quyết một phần: tên property.
+Converting `firstName` to `first_name` does not guarantee the JSON conforms to the entire contract. Data types, required fields, nullability, enums, date/time formats, and nested structures still must be validated separately. A naming strategy solves only one part: property names.
 
-## 10. Kiểm tra serialization và deserialization
+## 10. Testing serialization and deserialization
 
-Một bài kiểm tra tốt nên xác nhận cả chiều ghi lẫn chiều đọc. Ví dụ với JUnit 5 và Jackson 2.x:
+A good test should verify both writing and reading. Example with JUnit 5 and Jackson 2.x:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -415,23 +415,23 @@ class NamingStrategyTest {
 }
 ```
 
-Trong ví dụ trên, `Customer` là lớp có constructor và accessor như phần 3. Test kiểm tra hợp đồng tên JSON thay vì so sánh toàn bộ chuỗi JSON theo thứ tự field. Cách này tránh làm test phụ thuộc vào thứ tự property nếu thứ tự đó không thuộc hợp đồng.
+In the example above, `Customer` is the class with constructor and accessors from Section 3. The test checks the JSON name contract rather than comparing the entire JSON string by field order. This avoids making tests dependent on property order if order is not part of the contract.
 
-Với `@JsonNaming`, nên có test riêng để chứng minh annotation của một DTO hoạt động đúng khi mapper vẫn giữ naming strategy mặc định hoặc đang có cấu hình global khác.
+With `@JsonNaming`, write a dedicated test proving that a DTO's annotation works correctly when the mapper retains the default naming strategy or has a different global configuration.
 
-## 11. Chọn phạm vi cấu hình phù hợp
+## 11. Choosing the right configuration scope
 
-| Bối cảnh | Cách áp dụng phù hợp |
+| Context | Suitable Approach |
 |---|---|
-| Toàn bộ API dùng `snake_case` | Cấu hình global trên mapper dành cho API đó |
-| Hầu hết model giữ camel case, chỉ một DTO dùng `snake_case` | `@JsonNaming` trên DTO đó |
-| Một property có tên đặc biệt | `@JsonProperty` |
-| Đọc được nhiều tên cũ trong giai đoạn chuyển đổi | `@JsonAlias` kết hợp tên chuẩn |
-| Quy ước tên riêng của một đối tác | Naming strategy tùy chỉnh hoặc annotation tường minh, tùy phạm vi |
-| Map key cần đổi tên | Xử lý key riêng hoặc serializer/deserializer cho map |
+| Entire API uses `snake_case` | Global configuration on the mapper dedicated to that API |
+| Most models stay camelCase, only one DTO uses `snake_case` | `@JsonNaming` on that DTO |
+| One property has a special name | `@JsonProperty` |
+| Accept multiple legacy names during migration | `@JsonAlias` combined with canonical name |
+| Custom naming convention for one partner | Custom naming strategy or explicit annotations, depending on scope |
+| Map keys need renaming | Handle keys separately or use a map serializer/deserializer |
 
-Trong ứng dụng lớn, có thể tách mapper theo ranh giới giao tiếp: mapper cho REST API, mapper cho file nội bộ hoặc mapper cho một hệ thống đối tác. Mỗi mapper nên có cấu hình rõ ràng, được tạo một lần và tái sử dụng. Điều này giúp tránh việc một thay đổi naming strategy vô tình ảnh hưởng tới những payload khác.
+In large applications, you can separate mappers by communication boundary: a mapper for the REST API, a mapper for internal files, or a mapper for a partner system. Each mapper should have a clear configuration, be created once, and be reused. This avoids a naming strategy change accidentally affecting other payloads.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Property naming strategy giúp Jackson ánh xạ tên property Java sang quy ước tên JSON và ngược lại. Dùng cấu hình global khi một nhóm model chia sẻ cùng hợp đồng; dùng `@JsonNaming` khi chỉ một lớp cần quy ước riêng; dùng `@JsonProperty` cho tên đặc biệt và `@JsonAlias` cho tên đầu vào thay thế. Hãy nhớ rằng chiến lược này áp dụng cho property của POJO, không tự động đổi mọi key trong `Map`, và không thay thế việc kiểm tra schema hoặc hợp đồng API.
+Property naming strategies help Jackson map Java property names to JSON naming conventions and back. Use global configuration when a group of models shares a contract; use `@JsonNaming` when only one class needs a separate convention; use `@JsonProperty` for special names and `@JsonAlias` for alternative input names. Remember that this strategy applies to POJO properties, does not automatically change all `Map` keys, and does not replace schema or API contract validation.

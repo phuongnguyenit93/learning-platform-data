@@ -1,49 +1,49 @@
-# Tạo tài khoản theo ứng dụng và nguyên tắc cấp quyền tối thiểu
+# Creating Per-Application Accounts and the Principle of Least Privilege
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **authentication** (xác định danh tính) và **authorization** (cấp quyền) của RabbitMQ.
-2. Thiết kế **service account riêng theo ứng dụng và môi trường** với virtual host và nguyên tắc *least privilege*.
-3. Sử dụng `rabbitmqctl add_user`, `set_permissions`, `list_user_permissions`, `clear_permissions` và `delete_user` để quản lý tài khoản.
-4. Hiểu chính xác ba quyền `configure`, `write`, `read` và ánh xạ chúng với `exchange.declare`, `queue.declare`, `queue.bind`, `basic.publish`, `basic.consume`.
-5. Tách **tài khoản provision topology** khỏi tài khoản publisher/consumer khi ứng dụng không cần tự tạo exchange, queue hoặc binding.
-6. Kiểm thử cả các thao tác **được phép** và **bị từ chối**, bảo vệ secret/TLS, xoay vòng mật khẩu và thu hồi quyền.
+1. Distinguish RabbitMQ **authentication** (verifying identity) and **authorization** (granting permissions).
+2. Design **per-application and per-environment service accounts** with virtual hosts and the principle of *least privilege*.
+3. Use `rabbitmqctl add_user`, `set_permissions`, `list_user_permissions`, `clear_permissions`, and `delete_user` to manage accounts.
+4. Accurately understand the three permissions `configure`, `write`, and `read`, and map them to `exchange.declare`, `queue.declare`, `queue.bind`, `basic.publish`, and `basic.consume`.
+5. Separate the **topology provisioning account** from publisher/consumer accounts when applications do not need to create exchanges, queues, or bindings themselves.
+6. Test both **allowed** and **denied** operations, protect secrets/TLS, rotate passwords, and revoke permissions.
 
-Đây là bài thuộc chương **Bảo mật** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Module tập trung xây dựng hệ thống nhắn tin bất đồng bộ bằng RabbitMQ: exchange, queue, binding, routing, Java/Spring AMQP, publisher confirms, consumer acknowledgement, retry, dead-letter, quorum queue và vận hành cụm. Những cơ chế đó chỉ an toàn khi mỗi thành phần **chỉ có các quyền RabbitMQ cần để thực hiện nhiệm vụ của mình**.
+This lesson belongs to the **Security** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. The module focuses on building asynchronous messaging systems with RabbitMQ: exchanges, queues, bindings, routing, Java/Spring AMQP, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, and cluster operations. Those mechanisms are only secure when each component **has only the RabbitMQ permissions needed to perform its job**.
 
-**Tình huống:** Orders phát sự kiện `order.created` vào một exchange; Inventory đọc các sự kiện ấy từ queue. Một pipeline triển khai riêng tạo exchange, queue và binding. Nếu cả ba cùng dùng tài khoản administrator, lỗi trong Inventory có thể xóa exchange của Orders hoặc đọc queue thuộc dịch vụ khác. Chúng ta sẽ tách quyền theo từng vai trò.
+**Scenario:** Orders publishes `order.created` events to an exchange; Inventory reads those events from a queue. A separate deployment pipeline creates the exchange, queue, and binding. If all three shared an administrator account, a bug in Inventory could delete the Orders exchange or read queues belonging to other services. We will separate permissions by role.
 
-> **Phạm vi:** Bài dùng RabbitMQ **AMQP 0-9-1** với internal user database và công cụ `rabbitmqctl` để minh họa. RabbitMQ còn có LDAP, OAuth 2, TLS client certificates và các backend khác; nguyên tắc least privilege giữ nguyên, nhưng cách cấp danh tính/permission có thể thay đổi theo backend.
+> **Scope:** This lesson uses RabbitMQ **AMQP 0-9-1** with the internal user database and the `rabbitmqctl` tool for illustration. RabbitMQ also supports LDAP, OAuth 2, TLS client certificates, and other backends; the least-privilege principle stays the same, though identity/permission provisioning varies by backend.
 
-## 1. Hai lớp kiểm soát: xác thực kết nối và quyền trên tài nguyên
+## 1. Two Control Layers: Connection Authentication and Resource Permissions
 
-Khi client Java hoặc Spring AMQP kết nối RabbitMQ:
+When a Java or Spring AMQP client connects to RabbitMQ:
 
-1. Ứng dụng đưa thông tin chứng thực (ví dụ username/password; cũng có thể là token hoặc chứng chỉ tùy backend).
-2. RabbitMQ xác minh **đây là ai**.
-3. Client mở connection đến một **virtual host** (`vhost`). Broker kiểm tra danh tính có quyền truy cập vhost này.
-4. Khi client publish, consume, declare hoặc bind, broker kiểm tra quyền tương ứng trên **tên exchange/queue**.
+1. The application presents credentials (such as username/password; or a token or certificate depending on the backend).
+2. RabbitMQ verifies **who this is**.
+3. The client opens a connection to a **virtual host** (`vhost`). The broker checks whether this identity has permission to access that vhost.
+4. When the client publishes, consumes, declares, or binds, the broker checks the corresponding permission against the **exchange/queue name**.
 
 ~~~mermaid
 flowchart TD
     A["Orders / Inventory service"] --> B["TLS + credentials"]
-    B --> C{"Authentication thành công?"}
-    C -->|Không| X["Từ chối connection"]
-    C -->|Có| D{"Có quyền vào vhost?"}
-    D -->|Không| X
-    D -->|Có| E["AMQP operation: publish, consume, declare, bind"]
-    E --> F{"Resource permission cho operation?"}
-    F -->|Không| G["ACCESS_REFUSED; thường đóng channel"]
-    F -->|Có| H["Operation được thực hiện"]
+    B --> C{"Authentication succeeded?"}
+    C -->|No| X["Reject connection"]
+    C -->|Yes| D{"Allowed to access vhost?"}
+    D -->|No| X
+    D -->|Yes| E["AMQP operation: publish, consume, declare, bind"]
+    E --> F{"Resource permission allows operation?"}
+    F -->|No| G["ACCESS_REFUSED; typically closes channel"]
+    F -->|Yes| H["Operation executed"]
 ~~~
 
-**Tạo user không tự cấp permission.** Một tài khoản có mật khẩu chính xác vẫn có thể bị broker từ chối ở bước `connection.open` nếu chưa được cấp quyền trong vhost yêu cầu.
+**Creating a user does not automatically grant permissions.** An account with the right password can still be rejected by the broker at `connection.open` if it has not been granted permissions in the requested vhost.
 
-### Virtual host là lớp phân tách đầu tiên
+### Virtual Hosts Are the First Isolation Layer
 
-Các exchange, queue, bindings và resource permissions nằm trong phạm vi vhost. Hai queue trùng tên trong hai vhost vẫn là hai tài nguyên khác nhau:
+Exchanges, queues, bindings, and resource permissions are scoped to a vhost. Two identically named queues in two vhosts are still two distinct resources:
 
 ~~~text
 RabbitMQ cluster
@@ -58,64 +58,64 @@ RabbitMQ cluster
     └── svc_inventory_cons_prod
 ~~~
 
-Không tái sử dụng user và password của development cho production. Vhost là **soft isolation**: tất cả vhost trong cùng cluster vẫn chia sẻ RAM, CPU, disk, metadata store và một số giới hạn tài nguyên. Khi tenant có mức độ tin cậy khác nhau hoặc cần hard isolation, cân nhắc các cluster riêng thay vì chỉ tạo vhost riêng.
+Do not reuse development users and passwords for production. A vhost provides **soft isolation**: all vhosts in the same cluster still share RAM, CPU, disk, the metadata store, and certain resource limits. When tenants have different trust levels or require hard isolation, consider separate clusters rather than only creating separate vhosts.
 
-## 2. Ba quyền: configure, write, read
+## 2. Three Permissions: configure, write, read
 
-RabbitMQ biểu diễn quyền tài nguyên dưới dạng **ba regular expressions trên từng vhost**:
+RabbitMQ expresses resource permissions as **three regular expressions per vhost**:
 
 ~~~text
 rabbitmqctl set_permissions -p VHOST USER CONFIGURE_REGEX WRITE_REGEX READ_REGEX
 ~~~
 
-| AMQP 0-9-1 operation | Quyền bắt buộc | Resource cần match |
+| AMQP 0-9-1 Operation | Required Permission | Resource to Match |
 | --- | --- | --- |
-| `exchange.declare`, `exchange.delete` | `configure` | Tên **exchange** |
-| `queue.declare`, `queue.delete` | `configure` | Tên **queue** |
-| `basic.publish` | `write` | Tên **exchange** đích |
-| `basic.consume`, `basic.get` | `read` | Tên **queue** |
-| `queue.purge` | `read` | Tên **queue** |
-| `queue.bind` hoặc `queue.unbind` | `write` trên queue đích, `read` trên exchange nguồn | **Cả hai tài nguyên** |
-| `exchange.bind` hoặc `exchange.unbind` | `write` trên exchange đích, `read` trên exchange nguồn | **Cả hai exchanges** |
+| `exchange.declare`, `exchange.delete` | `configure` | **Exchange** name |
+| `queue.declare`, `queue.delete` | `configure` | **Queue** name |
+| `basic.publish` | `write` | Target **exchange** name |
+| `basic.consume`, `basic.get` | `read` | **Queue** name |
+| `queue.purge` | `read` | **Queue** name |
+| `queue.bind` or `queue.unbind` | `write` on destination queue, `read` on source exchange | **Both resources** |
+| `exchange.bind` or `exchange.unbind` | `write` on destination exchange, `read` on source exchange | **Both exchanges** |
 
-**Điểm dễ nhầm:** một consumer đọc `shop.inventory.orders.q` chỉ cần `read` trên **queue** để `basic.consume`; không cần `read` trên exchange nguồn chỉ vì message đi qua exchange. Nhưng nếu ứng dụng tự gọi `queue.bind` thì cần `write` trên **queue** và `read` trên **exchange**.
+**Common pitfall:** a consumer reading `shop.inventory.orders.q` only needs `read` on the **queue** to call `basic.consume`; it does not need `read` on the source exchange just because messages flow through that exchange. However, if the application calls `queue.bind` itself, it needs `write` on the **queue** and `read` on the **exchange**.
 
-Khi khai báo queue có `x-dead-letter-exchange`, RabbitMQ còn kiểm tra `configure` và `read` trên queue, cùng `write` trên DLX. Tương tự, exchange có alternate exchange có các kiểm tra bổ sung. Vì thế tài khoản **khai báo topology** thường cần quyền rộng hơn tài khoản dùng topology lúc runtime.
+When declaring a queue with `x-dead-letter-exchange`, RabbitMQ also checks `configure` and `read` on the queue, plus `write` on the DLX. Similarly, an exchange with an alternate exchange triggers additional checks. Therefore, the account that **declares topology** usually needs broader permissions than accounts using the topology at runtime.
 
-### Những regular expression thường dùng
+### Commonly Used Regular Expressions
 
-| Regex | Ý nghĩa | Khi nào sử dụng |
+| Regex | Meaning | When to Use |
 | --- | --- | --- |
-| `.*` | Match mọi tên resource | Hầu như không dùng cho tài khoản ứng dụng |
-| `^$` | Không match tên resource thông thường | Dùng khi không cần loại quyền tương ứng |
-| `^shop\.orders\.events\.x$` | Chỉ đúng tên exchange này | Publisher chỉ được publish vào một exchange |
-| `^shop\.inventory\.orders\.q$` | Chỉ đúng tên queue này | Consumer chỉ được đọc một queue |
-| `^shop\.inventory\..*` | Mọi tên có tiền tố `shop.inventory.` | Chỉ dùng nếu dịch vụ thật sự sở hữu cả namespace |
-| `^(shop\.orders\.events\.x|shop\.inventory\.orders\.q)$` | Một trong hai tên | Tài khoản triển khai topology |
+| `.*` | Matches any resource name | Almost never used for application accounts |
+| `^$` | Matches no normal resource name | Used when the corresponding permission type is not needed |
+| `^shop\.orders\.events\.x$` | Only this exact exchange name | Publisher allowed to publish to only one exchange |
+| `^shop\.inventory\.orders\.q$` | Only this exact queue name | Consumer allowed to read only one queue |
+| `^shop\.inventory\..*` | Any name prefixed with `shop.inventory.` | Use only if the service truly owns the entire namespace |
+| `^(shop\.orders\.events\.x|shop\.inventory\.orders\.q)$` | Either of the two names | Topology deployment account |
 
-**Luôn escape dấu chấm**: trong regex, `.` có nghĩa ký tự bất kỳ, còn `\.` mới là dấu chấm thực. Anchors `^` và `$` tránh trường hợp quyền bị match trên tiền tố/hậu tố bất ngờ.
+**Always escape dots**: in regex, `.` means any character, whereas `\.` matches a literal dot. Anchors `^` and `$` prevent unexpected prefix/suffix matches.
 
-### Default exchange và queue do broker sinh tên
+### Default Exchange and Broker-Generated Queue Names
 
-Khi ứng dụng publish vào AMQP default exchange `""`, RabbitMQ ánh xạ tên này thành **`amq.default`** trong bước kiểm tra permission. Vì vậy regex `^shop\.orders\.events\.x$` **không** cho phép gửi qua default exchange. Nếu cần default exchange, chỉ bổ sung `amq.default` sau khi phân tích những queue có thể bị định tuyến tới.
+When an application publishes to the AMQP default exchange `""`, RabbitMQ maps that name to **`amq.default`** during permission checks. Consequently, the regex `^shop\.orders\.events\.x$` does **not** allow sending through the default exchange. If the default exchange is needed, add `amq.default` only after analyzing which queues could be routed to.
 
-Các queue được broker sinh tên có tiền tố `amq.gen`. Khi một ứng dụng thật sự sử dụng exclusive temporary queues, cần cân nhắc regex đủ cho tên này, nhưng không mở quyền `amq.gen.*` bừa bãi cho những service không cần.
+Broker-named queues carry the `amq.gen` prefix. When an application genuinely uses exclusive temporary queues, ensure the regex accommodates this name, but do not grant `amq.gen.*` indiscriminately to services that do not need it.
 
-## 3. Chia danh tính theo trách nhiệm
+## 3. Splitting Identities by Responsibility
 
-Ví dụ trong **vhost `shop-security-lab`**:
+Example in **vhost `shop-security-lab`**:
 
-- Exchange `shop.orders.events.x` loại **direct**, routing key `order.created`.
-- Queue `shop.inventory.orders.q` nhận sự kiện qua một binding.
-- Pipeline deploy tạo topology; Orders runtime chỉ publish; Inventory runtime chỉ consume.
+- Exchange `shop.orders.events.x` of type **direct**, routing key `order.created`.
+- Queue `shop.inventory.orders.q` receives events via a binding.
+- The deployment pipeline creates the topology; Orders runtime only publishes; Inventory runtime only consumes.
 
-| Danh tính | Vai trò | Configure | Write | Read |
+| Identity | Role | Configure | Write | Read |
 | --- | --- | --- | --- | --- |
-| `svc_orders_pub` | Orders chỉ publish | `^$` | `^shop\.orders\.events\.x$` | `^$` |
-| `svc_inventory_cons` | Inventory chỉ consume | `^$` | `^$` | `^shop\.inventory\.orders\.q$` |
-| `svc_shop_topology` | Khai báo exchange, queue và binding | `^(shop\.orders\.events\.x\|shop\.inventory\.orders\.q)$` | `^shop\.inventory\.orders\.q$` | `^shop\.orders\.events\.x$` |
+| `svc_orders_pub` | Orders publish-only | `^$` | `^shop\.orders\.events\.x$` | `^$` |
+| `svc_inventory_cons` | Inventory consume-only | `^$` | `^$` | `^shop\.inventory\.orders\.q$` |
+| `svc_shop_topology` | Declare exchange, queue, and binding | `^(shop\.orders\.events\.x\|shop\.inventory\.orders\.q)$` | `^shop\.inventory\.orders\.q$` | `^shop\.orders\.events\.x$` |
 
-Ký hiệu `\|` trong bảng là phép **hoặc** của regex, biểu diễn bằng ký tự `|` trong lệnh CLI ở phần sau. Ba user được cấp quyền **chỉ trong vhost test này**, không phải toàn cluster.
+The `\|` symbol in the table represents regex **alternation**, written as `|` in the CLI commands below. The three users are granted permissions **only in this test vhost**, not cluster-wide.
 
 ~~~mermaid
 flowchart LR
@@ -124,54 +124,54 @@ flowchart LR
     P["svc_orders_pub<br/>write exchange"] -->|basic.publish| X
     X -->|"order.created"| Q
     Q -->|basic.consume| C["svc_inventory_cons<br/>read queue"]
-    P -. "KHÔNG read / configure" .-> DENY["ACCESS_REFUSED"]
-    C -. "KHÔNG write / configure" .-> DENY
+    P -. "NO read / configure" .-> DENY["ACCESS_REFUSED"]
+    C -. "NO write / configure" .-> DENY
 ~~~
 
-### Vì sao tách provisioner?
+### Why Separate the Provisioner?
 
-Khi Spring Boot dùng `Declarables`/`RabbitAdmin` để khai báo exchange, queue và binding lúc startup, ứng dụng có thể đòi quyền `configure`. Với topology đã được provision trước bởi CI/CD hoặc một công cụ vận hành, runtime publisher/consumer **không cần quyền đó**.
+When Spring Boot uses `Declarables`/`RabbitAdmin` to declare exchanges, queues, and bindings at startup, the application may require `configure` permission. When topology is pre-provisioned by CI/CD or an operations tool, runtime publishers/consumers **do not need that permission**.
 
-Tách provisioner cho phép:
+Separating the provisioner enables:
 
-- Một pipeline chịu trách nhiệm tên/loại/durability/arguments của tài nguyên.
-- Runtime account hạn chế quyền và giảm tác động khi lỗi hoặc lộ credential.
-- Tránh nhiều service cùng redeclare queue shared với thuộc tính khác nhau gây `PRECONDITION_FAILED`.
-- Rotation và thu hồi độc lập cho từng service.
+- A single pipeline owning resource names, types, durability, and arguments.
+- Restricted runtime accounts that reduce blast radius on bugs or credential leaks.
+- Avoiding multiple services redeclaring shared queues with mismatched properties and causing `PRECONDITION_FAILED`.
+- Independent rotation and revocation per service.
 
-Không có một chính sách bắt buộc mọi hệ thống phải tách provisioner: nếu mỗi microservice tự quản queue/exchange của riêng mình, có thể cấp quyền configure **đúng tên resource** cần thiết. Điều quan trọng là *giải thích được vì sao mỗi permission được cấp*.
+There is no single rule forcing every system to separate the provisioner: if each microservice manages its own queues/exchanges, you can grant `configure` on **exact resource names** as needed. What matters is *being able to explain why every permission is granted*.
 
-## 4. Tạo user và cấp quyền bằng rabbitmqctl
+## 4. Creating Users and Granting Permissions with rabbitmqctl
 
-> **Chỉ thực hiện trên broker/vhost thử nghiệm.** Lệnh `rabbitmqctl` cần quyền quản trị node; không chạy xóa user/vhost production để học. Không đưa password thật vào bài học, shell history hoặc log CI.
+> **Run only on a test broker/vhost.** `rabbitmqctl` commands require node administrative privileges; never practice deleting production users/vhosts. Do not put real passwords into lessons, shell history, or CI logs.
 
-### 4.1. Tạo vhost test
+### 4.1. Create the Test Vhost
 
 ~~~bash
 rabbitmqctl add_vhost shop-security-lab
 rabbitmqctl list_vhosts
 ~~~
 
-Tạo vhost không đồng nghĩa cấp permission cho user đã tồn tại. Một số triển khai có cấu hình **default user permissions** khi tạo vhost; nếu dùng, phải rà soát để không vô tình cấp quyền ngoài dự kiến.
+Creating a vhost does not automatically grant permissions to existing users. Some deployments configure **default user permissions** on vhost creation; if used, review them to avoid granting unintended access.
 
-### 4.2. Tạo ba service accounts
+### 4.2. Create Three Service Accounts
 
 ~~~bash
-# rabbitmqctl hỏi nhập password khi chạy tương tác.
+# rabbitmqctl prompts for a password when run interactively.
 rabbitmqctl add_user svc_orders_pub
 rabbitmqctl add_user svc_inventory_cons
 rabbitmqctl add_user svc_shop_topology
 
-# User mới mặc định không có tags.
-# Lệnh này xóa mọi tag đang có, nếu muốn bảo đảm service không có UI tags.
+# New users have no tags by default.
+# This command clears any existing tags to ensure services have no UI tags.
 rabbitmqctl set_user_tags svc_orders_pub
 rabbitmqctl set_user_tags svc_inventory_cons
 rabbitmqctl set_user_tags svc_shop_topology
 ~~~
 
-**Bảo vệ mật khẩu:** các lệnh truyền password dưới dạng command-line arguments có thể bị lộ qua shell history hoặc process listings. RabbitMQ hỗ trợ password qua interactive prompt/standard input hoặc salted password hash. Trong production, dùng secret manager và automation tránh ghi secret vào logs; không commit password literal hoặc connection URI chứa userinfo.
+**Password protection:** commands passing passwords as command-line arguments can leak them via shell history or process listings. RabbitMQ supports password input via interactive prompt/standard input or salted password hashes. In production, use a secret manager and automation that avoids writing secrets to logs; never commit literal passwords or connection URIs containing userinfo.
 
-### 4.3. Cấp quyền cho Orders publisher
+### 4.3. Grant Permissions to Orders Publisher
 
 ~~~bash
 rabbitmqctl set_permissions -p shop-security-lab \
@@ -181,9 +181,9 @@ rabbitmqctl set_permissions -p shop-security-lab \
   '^$'
 ~~~
 
-Thứ tự **configure → write → read**. User này được `basic.publish` lên `shop.orders.events.x`, nhưng không thể declare exchange/queue hoặc consume `shop.inventory.orders.q`. Nó cũng không được publish lên `shop.payments.events.x`.
+The order is **configure → write → read**. This user can call `basic.publish` to `shop.orders.events.x`, but cannot declare exchanges/queues or consume `shop.inventory.orders.q`. Nor can it publish to `shop.payments.events.x`.
 
-### 4.4. Cấp quyền cho Inventory consumer
+### 4.4. Grant Permissions to Inventory Consumer
 
 ~~~bash
 rabbitmqctl set_permissions -p shop-security-lab \
@@ -193,9 +193,9 @@ rabbitmqctl set_permissions -p shop-security-lab \
   '^shop\.inventory\.orders\.q$'
 ~~~
 
-User này đọc từ queue Inventory, không có quyền publish hay declare resource. **Giới hạn của mô hình ba quyền:** `queue.purge` cũng được RabbitMQ kiểm tra bằng `read` trên queue. Do vậy tài khoản được consume từ một queue cũng có thể có khả năng purge **chính queue đó**, nếu gọi API tương ứng. Bộ ba `configure/write/read` không cung cấp quyền “consume nhưng cấm purge” riêng biệt cho cùng queue; cần thêm kiểm soát ở code, API, audit và ranh giới tổ chức nếu rủi ro này quan trọng.
+This user reads from the Inventory queue and has no permission to publish or declare resources. **Limitation of the three-permission model:** `queue.purge` is also checked by RabbitMQ using `read` on the queue. Therefore, an account allowed to consume from a queue may also be able to purge **that same queue** if it invokes the corresponding API. The `configure/write/read` trio does not provide a separate "consume but forbid purge" permission for the same queue; add controls in code, APIs, auditing, and organizational boundaries if this risk is significant.
 
-### 4.5. Cấp quyền cho pipeline khai báo topology
+### 4.5. Grant Permissions to the Topology Provisioning Pipeline
 
 ~~~bash
 rabbitmqctl set_permissions -p shop-security-lab \
@@ -205,11 +205,11 @@ rabbitmqctl set_permissions -p shop-security-lab \
   '^shop\.orders\.events\.x$'
 ~~~
 
-Provisioner có `configure` trên đúng hai tài nguyên; `write` trên queue đích và `read` trên exchange nguồn để `queue.bind`. Nó không có quyền declare các queue khác như `shop.payments.secret.q`, cũng không phải một tài khoản `administrator` toàn cluster.
+The provisioner has `configure` on exactly two resources, `write` on the destination queue, and `read` on the source exchange for `queue.bind`. It cannot declare other queues such as `shop.payments.secret.q`, nor is it a cluster-wide `administrator` account.
 
-Khi mở rộng topology có DLX, alternate exchange, exchange-to-exchange binding hoặc server-named queue, ma trận quyền phải được cập nhật tương ứng. **Đừng sửa permission thành `.* .* .*` chỉ để hết lỗi startup** mà chưa xác định AMQP operation đang bị từ chối.
+When extending the topology with DLX, alternate exchanges, exchange-to-exchange bindings, or server-named queues, update the permission matrix accordingly. **Never change permissions to `.* .* .*` just to silence startup errors** without identifying which AMQP operation was denied.
 
-### 4.6. Xác minh kết quả
+### 4.6. Verify the Result
 
 ~~~bash
 rabbitmqctl list_users
@@ -219,11 +219,11 @@ rabbitmqctl list_user_permissions svc_inventory_cons
 rabbitmqctl list_user_permissions svc_shop_topology
 ~~~
 
-`list_users` hiển thị user và tags, **không** chứng minh được user có quyền truy cập vhost. `list_user_permissions` cho biết từng vhost user được cấp; mỗi service account của bài lab chỉ nên có một entry `shop-security-lab`.
+`list_users` displays users and tags; it does **not** prove vhost access. `list_user_permissions` shows each vhost granted to a user; each service account in this lab should have only a single `shop-security-lab` entry.
 
-## 5. Provision topology với Java Client
+## 5. Provisioning Topology with the Java Client
 
-Chạy lớp `ProvisionShopTopology.java` dưới đây bằng `svc_shop_topology` trong một **deployment job có kiểm soát**. Cần RabbitMQ Java Client `com.rabbitmq:amqp-client`; ví dụ sử dụng AMQP 0-9-1.
+Run `ProvisionShopTopology.java` below using `svc_shop_topology` in a **controlled deployment job**. Requires the RabbitMQ Java Client `com.rabbitmq:amqp-client`; the example uses AMQP 0-9-1.
 
 ~~~java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -264,21 +264,21 @@ public class ProvisionShopTopology {
 }
 ~~~
 
-**Bảng kiểm tra quyền của lớp trên:**
+**Permission check table for the class above:**
 
 | Operation | Resource | Permission |
 | --- | --- | --- |
 | `exchangeDeclare` | `shop.orders.events.x` | Configure exchange |
 | `queueDeclare` | `shop.inventory.orders.q` | Configure queue |
-| `queueBind` | Exchange nguồn và queue đích | Read exchange + write queue |
+| `queueBind` | Source exchange and destination queue | Read exchange + write queue |
 
-Lớp không tự quản trị user; thao tác tạo user/vhost/ACL trước đó vẫn do người có quyền quản trị RabbitMQ thực hiện.
+This class does not administer users; creating users/vhosts/ACLs beforehand is still done by an account with RabbitMQ administrative privileges.
 
-Nếu queue đã tồn tại với durability, queue type hoặc arguments khác, `queueDeclare` có thể thất bại bằng `PRECONDITION_FAILED`. Không giải quyết bằng cách xóa queue production đang chứa message; phải có kế hoạch migration topology phù hợp.
+If the queue already exists with different durability, queue type, or arguments, `queueDeclare` can fail with `PRECONDITION_FAILED`. Do not resolve this by deleting a production queue that holds messages; prepare a proper topology migration plan.
 
-## 6. Publisher Java chỉ có quyền write
+## 6. Java Publisher with Write Permission Only
 
-Tạo `OrdersPublisher.java`:
+Create `OrdersPublisher.java`:
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -315,15 +315,15 @@ public class OrdersPublisher {
 }
 ~~~
 
-Code trên **không gọi `exchangeDeclare` hoặc `queueDeclare`** vì publisher runtime không có `configure`. Nó chỉ publish vào exchange đã provision và nhận confirm. Ví dụ chưa bật mandatory returns: publisher confirm ACK **không** chứng minh message đã route tới queue; với ứng dụng cần độ tin cậy cao, bật mandatory và xử lý return callback bên cạnh confirms.
+This code **does not call `exchangeDeclare` or `queueDeclare`** because the runtime publisher has no `configure` permission. It only publishes to the pre-provisioned exchange and awaits confirmation. Mandatory returns are not enabled in this example: a publisher confirm ACK does **not** prove the message routed to a queue; for high-reliability applications, enable mandatory and handle the return callback alongside confirms.
 
-### Lưu ý passive declaration
+### Passive Declaration Note
 
-Từ RabbitMQ **4.3.1**, `exchange.declare` và `queue.declare` khi **passive=true** chỉ đòi user có ít nhất một trong `configure`, `write`, `read` trên resource, trong khi khai báo thông thường vẫn cần `configure`. Vì vậy **không dùng passive declare làm bằng chứng user có configure**; hãy test operation yêu cầu configure trên môi trường lab nếu cần xác nhận ACL.
+Since RabbitMQ **4.3.1**, `exchange.declare` and `queue.declare` with **passive=true** require only that the user hold at least one of `configure`, `write`, or `read` on the resource, while standard declarations still require `configure`. Therefore, **do not use passive declare as proof that a user has `configure`**; test an operation requiring `configure` in a lab environment when verifying ACLs.
 
-## 7. Consumer Java chỉ có quyền read
+## 7. Java Consumer with Read Permission Only
 
-Tạo `InventoryConsumer.java`:
+Create `InventoryConsumer.java`:
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -353,17 +353,17 @@ public class InventoryConsumer {
                 String orderId = new String(
                     delivery.getBody(), StandardCharsets.UTF_8);
                 try {
-                    // Trong sản xuất: validate và commit idempotent tại đây.
+                    // In production: validate and commit idempotently here.
                     System.out.println("Update inventory for " + orderId);
                 } catch (RuntimeException ex) {
-                    // Chỉ minh họa; không requeue vô hạn poison message.
+                    // Illustrative only; do not infinitely requeue poison messages.
                     channel.basicNack(
                         delivery.getEnvelope().getDeliveryTag(),
                         false, true);
                     return;
                 }
-                // ACK nằm ngoài catch: nếu chính basicAck lỗi do mất
-                // kết nối, KHÔNG gửi NACK lần hai trên delivery tag cũ.
+                // ACK outside catch: if basicAck itself fails due to
+                // connection loss, do NOT send a second NACK on the old delivery tag.
                 channel.basicAck(
                     delivery.getEnvelope().getDeliveryTag(), false);
             };
@@ -377,11 +377,11 @@ public class InventoryConsumer {
 }
 ~~~
 
-Consumer cần read trên queue để `basicConsume`, nhưng không cần `configure` trên queue hoặc `read` trên exchange nguồn. Nó dùng manual ACK sau khi xử lý thành công; ACK không tự bảo đảm exactly-once, bởi khi DB commit thành công nhưng ACK mất, RabbitMQ có thể giao lại. Với lỗi thực tế, cần retry có giới hạn, backoff, DLX/DLQ và idempotency thay vì `requeue=true` vô hạn.
+The consumer needs `read` on the queue for `basicConsume`, but does not need `configure` on the queue or `read` on the source exchange. It uses manual ACK after successful processing; ACK alone does not guarantee exactly-once processing, because if the DB commit succeeds and the ACK is lost, RabbitMQ can redeliver. In real failure scenarios, use bounded retries, backoff, DLX/DLQ, and idempotency instead of infinite `requeue=true`.
 
-## 8. Spring Boot: runtime account không nên tự provision
+## 8. Spring Boot: Runtime Accounts Should Not Self-Provision
 
-Với RabbitMQ AMQP 0-9-1, Spring Boot 3.x/4.0–4.1 thường dùng `spring-boot-starter-amqp`; Boot 4.2+ dùng `spring-boot-starter-rabbitmq`. `RabbitTemplate` và `@RabbitListener` vẫn cần đúng vhost và credential của service.
+For RabbitMQ AMQP 0-9-1, Spring Boot 3.x/4.0–4.1 typically uses `spring-boot-starter-amqp`; Boot 4.2+ uses `spring-boot-starter-rabbitmq`. `RabbitTemplate` and `@RabbitListener` still require the service's right vhost and credentials.
 
 ~~~yaml
 spring:
@@ -394,9 +394,9 @@ spring:
     dynamic: false
 ~~~
 
-Trong deployment Orders, secrets cung cấp `RABBITMQ_USERNAME=svc_orders_pub` và password tương ứng. Trong deployment Inventory, dùng `svc_inventory_cons`, không tái sử dụng credential.
+In the Orders deployment, secrets inject `RABBITMQ_USERNAME=svc_orders_pub` and its corresponding password. In the Inventory deployment, use `svc_inventory_cons`; never reuse credentials.
 
-**`spring.rabbitmq.dynamic=false`** tắt cơ chế tạo `AmqpAdmin` qua auto-configuration mặc định của Boot. Nếu code tự tạo `RabbitAdmin` hoặc chủ động gọi `queueDeclare`, nó vẫn có thể yêu cầu configure và gây `ACCESS_REFUSED`. Chỉ tạo topology bằng workflow được cấp quyền riêng, rồi mới chạy runtime app:
+**`spring.rabbitmq.dynamic=false`** disables Boot's default auto-configuration of `AmqpAdmin`. If code manually creates a `RabbitAdmin` or explicitly calls `queueDeclare`, it may still require `configure` and raise `ACCESS_REFUSED`. Provision topology only via a separately authorized workflow before starting runtime apps:
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -425,31 +425,31 @@ import org.springframework.stereotype.Component;
 class InventoryListener {
     @RabbitListener(queues = "shop.inventory.orders.q")
     void onOrder(String orderId) {
-        // Thực thi đồng bộ/commit trước khi return để Spring AUTO ACK.
+        // Execute/commit synchronously before returning for Spring AUTO ACK.
         System.out.println("Received: " + orderId);
     }
 }
 ~~~
 
-Nếu listener container chưa thấy queue vì topology chưa được provision, hãy sửa quy trình deployment/binding hoặc vhost, không mở `configure=.*` cho consumer chỉ để hết lỗi startup.
+If the listener container cannot find the queue because topology has not been provisioned yet, fix the deployment/binding workflow or vhost—do not open `configure=.*` for the consumer just to bypass startup errors.
 
-### Vận hành secrets và TLS
+### Operating Secrets and TLS
 
-- Không commit password vào Git, Docker image, log hoặc metrics. Tránh connection URI có username/password trong stack trace.
-- Dùng secret manager hoặc Kubernetes Secret được bảo vệ bằng RBAC/encryption at rest và quy trình rotate.
-- Sử dụng TLS cho AMQP connection, xác minh CA và hostname; cân nhắc mTLS/X.509 khi backend hỗ trợ. TLS bảo vệ **truyền dữ liệu**, không thay thế authorization.
-- Hạn chế truy cập network đến port AMQP và Management UI, không expose `5672`/`15672` ra Internet nếu không được kiểm soát.
-- Mỗi ứng dụng/môi trường có credentials độc lập và một chủ sở hữu vận hành được ghi rõ.
+- Never commit passwords to Git, Docker images, logs, or metrics. Avoid connection URIs with usernames/passwords in stack traces.
+- Use a secret manager or Kubernetes Secret protected by RBAC/encryption at rest and a rotation process.
+- Use TLS for AMQP connections, verifying CA and hostname; consider mTLS/X.509 when supported by the backend. TLS protects **data in transit** and does not replace authorization.
+- Restrict network access to AMQP and Management UI ports; do not expose `5672`/`15672` to the Internet without controls.
+- Each application/environment has independent credentials and a clearly documented operational owner.
 
-## 9. Topic permissions: giới hạn routing key khi cần
+## 9. Topic Permissions: Restricting Routing Keys When Needed
 
-Bộ ba `configure/write/read` dùng regex trên **tên exchange/queue**, không trên routing key. Nếu publisher có quyền write trên một **topic exchange**, tùy cấu hình nó có thể publish nhiều routing keys khác nhau. RabbitMQ hỗ trợ **topic permissions** theo user, vhost, exchange và regex routing key để hạn chế thêm.
+The `configure/write/read` trio applies regexes to **exchange/queue names**, not routing keys. If a publisher has write permission on a **topic exchange**, depending on configuration it can publish many different routing keys. RabbitMQ supports **topic permissions** by user, vhost, exchange, and routing key regex for further restriction.
 
-Ví dụ **riêng cho topic exchange** `shop.orders.topic.x` (khác direct exchange của lab chính):
+Example **specifically for a topic exchange** `shop.orders.topic.x` (different from the main lab's direct exchange):
 
 ~~~bash
-# Phải cấp resource write permission cho shop.orders.topic.x trước.
-# Tiếp đó chỉ cho phép publish order.created trên topic exchange này:
+# Resource write permission on shop.orders.topic.x must be granted first.
+# Next, allow publishing only order.created on this topic exchange:
 rabbitmqctl set_topic_permissions -p shop-security-lab \
   svc_orders_pub shop.orders.topic.x \
   '^order\.created$' '^$'
@@ -457,61 +457,61 @@ rabbitmqctl set_topic_permissions -p shop-security-lab \
 rabbitmqctl list_user_topic_permissions svc_orders_pub
 ~~~
 
-Hai regex cuối lần lượt kiểm soát topic **write** và topic **read**. Với AMQP 0-9-1, publisher chịu cả resource write check trên exchange và topic key check. Topic read permission có thể được kiểm tra khi tạo binding đến topic exchange; consumer AMQP 0-9-1 bình thường vẫn consume từ queue dựa trên resource read.
+The last two regexes control topic **write** and topic **read**, respectively. With AMQP 0-9-1, a publisher undergoes both the resource write check on the exchange and the topic key check. Topic read permission can be checked when creating a binding to a topic exchange; normal AMQP 0-9-1 consumers still consume from queues based on resource read.
 
-Ở backend authorization mặc định, nếu **không khai báo topic permissions**, routing keys thường được cho phép khi resource permissions đã thỏa. Đừng hiểu rằng chỉ cấp quyền `write` trên exchange là tự động chặn các routing keys khác.
+In the default authorization backend, if **no topic permissions are declared**, routing keys are generally allowed once resource permissions are satisfied. Do not assume that granting `write` on an exchange automatically blocks other routing keys.
 
-| Loại biểu thức | Ví dụ | Ý nghĩa |
+| Expression Type | Example | Meaning |
 | --- | --- | --- |
-| Resource permission | `^shop\.orders\.topic\.x$` | Regex trên **tên exchange** |
-| Topic permission | `^order\.created$` | Regex trên **routing key** |
-| Topic exchange binding | `order.*` | Pattern AMQP: `*` khớp một từ, `#` khớp nhiều từ |
+| Resource permission | `^shop\.orders\.topic\.x$` | Regex on **exchange name** |
+| Topic permission | `^order\.created$` | Regex on **routing key** |
+| Topic exchange binding | `order.*` | AMQP pattern: `*` matches one word, `#` matches zero or more words |
 
-**Không nhầm regex với binding wildcard**: `order.*` trong AMQP routing pattern có nghĩa khác với `order.*` trong regular expression.
+**Do not confuse regexes with binding wildcards**: `order.*` in an AMQP routing pattern means something different from `order.*` in a regular expression.
 
-## 10. User tags quản trị khác với resource permission
+## 10. Administrative User Tags Differ from Resource Permissions
 
-RabbitMQ sử dụng các user tags như `management`, `monitoring`, `policymaker` và `administrator` để điều khiển quyền truy cập/khả năng qua Management UI/HTTP API khi management plugin được bật.
+RabbitMQ uses user tags such as `management`, `monitoring`, `policymaker`, and `administrator` to control access/capabilities through the Management UI/HTTP API when the management plugin is enabled.
 
-- Runtime publisher/consumer không cần `administrator` chỉ để kết nối AMQP.
-- User không có tag vẫn có thể gửi/nhận qua AMQP nếu đã có vhost/resource permissions phù hợp.
-- Một user có management tag **không tự có mọi resource permission trong tất cả vhost**; hai lớp quyền phải được kiểm tra riêng.
-- Tài khoản monitoring nên được cấp tag/quyền cần thiết theo chức năng quan sát, không dùng chung với account ghi nghiệp vụ.
+- Runtime publishers/consumers do not need `administrator` just to connect over AMQP.
+- A user without tags can still send/receive over AMQP if given appropriate vhost/resource permissions.
+- A user with a management tag **does not automatically gain all resource permissions in every vhost**; the two permission layers must be checked separately.
+- Monitoring accounts should receive only the tags/permissions needed for observability, never shared with business-write accounts.
 
 ~~~bash
 rabbitmqctl list_users
 
-# Xóa các tags của service nếu bị cấp nhầm.
+# Clear tags from a service account if granted by mistake.
 rabbitmqctl set_user_tags svc_orders_pub
 
-# KHÔNG cần cho publisher runtime:
+# NOT needed for a runtime publisher:
 # rabbitmqctl set_user_tags svc_orders_pub administrator
 ~~~
 
-Lệnh `set_user_tags` **thay thế toàn bộ tập tags** của user, không phải thêm một tag vào tập cũ. Với tài khoản quản trị đang sử dụng, kiểm tra tác động trước khi sửa.
+`set_user_tags` **replaces the entire set of tags** on a user rather than adding one tag to the old set. For administrative accounts in active use, assess impact before modifying.
 
-## 11. Kiểm thử quyền tích cực và tiêu cực
+## 11. Positive and Negative Permission Testing
 
-**ACL đúng không chỉ là thao tác hợp lệ chạy được; thao tác ngoài phạm vi cũng phải bị từ chối.**
+**A proper ACL is not just valid operations working; out-of-scope operations must also be denied.**
 
-| Case | Account | Operation | Kết quả |
+| Case | Account | Operation | Result |
 | --- | --- | --- | --- |
-| A1 | `svc_orders_pub` | Publish `shop.orders.events.x` | **Cho phép** |
-| A2 | `svc_orders_pub` | Publish `shop.payments.events.x` | **Từ chối**, thiếu write |
-| A3 | `svc_orders_pub` | Declare `shop.orders.events.x` | **Từ chối**, thiếu configure |
-| A4 | `svc_orders_pub` | Consume `shop.inventory.orders.q` | **Từ chối**, thiếu read |
-| B1 | `svc_inventory_cons` | Consume `shop.inventory.orders.q` | **Cho phép** |
-| B2 | `svc_inventory_cons` | Publish `shop.orders.events.x` | **Từ chối**, thiếu write |
-| B3 | `svc_inventory_cons` | Declare/xóa `shop.inventory.orders.q` | **Từ chối**, thiếu configure |
-| C1 | `svc_shop_topology` | Declare exchange/queue và bind | **Cho phép** |
-| C2 | `svc_shop_topology` | Declare `shop.payments.secret.q` | **Từ chối**, ngoài regex |
-| V1 | User lab | Mở vhost `shop-prod` không được cấp quyền | **Từ chối connection** |
+| A1 | `svc_orders_pub` | Publish `shop.orders.events.x` | **Allow** |
+| A2 | `svc_orders_pub` | Publish `shop.payments.events.x` | **Deny**, missing write |
+| A3 | `svc_orders_pub` | Declare `shop.orders.events.x` | **Deny**, missing configure |
+| A4 | `svc_orders_pub` | Consume `shop.inventory.orders.q` | **Deny**, missing read |
+| B1 | `svc_inventory_cons` | Consume `shop.inventory.orders.q` | **Allow** |
+| B2 | `svc_inventory_cons` | Publish `shop.orders.events.x` | **Deny**, missing write |
+| B3 | `svc_inventory_cons` | Declare/delete `shop.inventory.orders.q` | **Deny**, missing configure |
+| C1 | `svc_shop_topology` | Declare exchange/queue and bind | **Allow** |
+| C2 | `svc_shop_topology` | Declare `shop.payments.secret.q` | **Deny**, outside regex |
+| V1 | Lab user | Open unauthorized vhost `shop-prod` | **Connection denied** |
 
-### Negative test nên tạo channel/connection riêng
+### Negative Tests Should Use Dedicated Channels/Connections
 
-Khi một operation thiếu quyền, RabbitMQ thường trả `ACCESS_REFUSED` (reply code **403**) và **đóng channel**; đừng tiếp tục dùng channel đó để chạy assertion khác.
+When an operation lacks permission, RabbitMQ typically returns `ACCESS_REFUSED` (reply code **403**) and **closes the channel**; do not keep using that channel to run further assertions.
 
-Ví dụ JUnit 5 minh họa một negative case trên **broker test**:
+JUnit 5 example demonstrating a negative case against a **test broker**:
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -525,7 +525,7 @@ class RabbitPermissionsIT {
     static ConnectionFactory factory(
             String user, String password) {
         ConnectionFactory f = new ConnectionFactory();
-        f.setHost("localhost"); // Thay bằng Testcontainers host khi chạy CI.
+        f.setHost("localhost"); // Replace with Testcontainers host in CI.
         f.setVirtualHost("shop-security-lab");
         f.setUsername(user);
         f.setPassword(password);
@@ -542,111 +542,111 @@ class RabbitPermissionsIT {
             assertThrows(Exception.class, () ->
                 channel.exchangeDeclare(
                     "shop.orders.events.x", "direct", true));
-            // Sau ACCESS_REFUSED channel đã có thể bị đóng.
-            // Không dùng lại channel này để kiểm thử publish hợp lệ.
+            // After ACCESS_REFUSED the channel may already be closed.
+            // Do not reuse this channel for positive publish tests.
         }
     }
 }
 ~~~
 
-Test ở trên chỉ chứng minh có exception. Một integration test chặt chẽ phải kiểm tra **shutdown reason và reply code 403** trong exception/broker log để loại khả năng fail vì sai password hoặc broker không chạy. Với `basicPublish`, lệnh gửi có thể trở về trước khi broker thông báo lỗi quyền; cần theo dõi **channel shutdown/confirm** với timeout hữu hạn, không suy kết luận từ việc method không ném ngay.
+The test above only proves an exception occurred. A rigorous integration test should inspect the **shutdown reason and reply code 403** in the exception/broker logs to rule out failures caused by a wrong password or a down broker. With `basicPublish`, the send call can return before the broker reports the permission error; monitor **channel shutdown/confirm** with a bounded timeout rather than concluding from the method not throwing immediately.
 
-### Lưu ý cache khi thay đổi permission
+### Caching Note When Changing Permissions
 
-RabbitMQ có thể cache các kết quả authorization theo connection/channel. Vì vậy thay đổi `set_permissions` khi ứng dụng đang kết nối **không bảo đảm mọi thao tác trên connection cũ chịu chính sách mới ngay lập tức**. Khi kiểm tra sau thay đổi quyền, tạo connection mới và xem broker logs; khi cần thu hồi khẩn cấp, thực hiện quy trình đóng connection hoặc xóa tài khoản thích hợp.
+RabbitMQ may cache authorization results per connection/channel. Consequently, changing `set_permissions` while an application is connected **does not guarantee all operations on old connections obey the new policy immediately**. When verifying after a permission change, open a new connection and check broker logs; for emergency revocation, follow the procedure to close connections or delete the account appropriately.
 
-## 12. Quản lý vòng đời secrets, rotation và revoke
+## 12. Secret Lifecycle Management, Rotation, and Revocation
 
-### Cấp phát
+### Provisioning
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. Ghi nhận owner, môi trường, vhost, danh sách tài nguyên và operation cần.
-2. Tạo account riêng và password mạnh từ secret manager, không truyền password ra ticket/chat/log.
-3. Provision topology bằng danh tính triển khai thích hợp.
-4. Cấp đúng ba regex; topic permissions nếu nghiệp vụ yêu cầu.
-5. Kiểm thử positive/negative rồi triển khai runtime service.
-6. Ghi nhận thời hạn rotate, owner, contact và chính sách thu hồi.
+1. Record the owner, environment, vhost, resource list, and required operations.
+2. Create a dedicated account and strong password via a secret manager; never pass passwords in tickets/chat/logs.
+3. Provision topology using the appropriate deployment identity.
+4. Grant the exact three regexes, plus topic permissions if business rules require them.
+5. Run positive/negative tests, then deploy the runtime service.
+6. Document the rotation schedule, owner, contact, and revocation policy.
 
 ### Rotation
 
-Với backend nội bộ, có thể cập nhật password bằng CLI/API được bảo vệ:
+With the internal backend, passwords can be updated via protected CLI/API:
 
 ~~~text
-# Cú pháp rabbitmqctl; NEW_PASSWORD là tham số bắt buộc.
-# Không dán secret thật vào terminal có lưu shell history/log.
+# rabbitmqctl syntax; NEW_PASSWORD is a required argument.
+# Never paste real secrets into a terminal that records shell history/logs.
 rabbitmqctl change_password USERNAME NEW_PASSWORD
 ~~~
 
-**Đổi password không nhất thiết đóng các connection đã mở.** Ứng dụng đã được xác thực có thể tiếp tục trên session cũ. Cần phối hợp secret mới, reconnect/restart workload hoặc dùng `rabbitmqctl close_all_user_connections` khi cần buộc reconnect.
+**Changing a password does not necessarily close open connections.** Already-authenticated applications may continue on old sessions. Coordinate the new secret, reconnect/restart workloads, or use `rabbitmqctl close_all_user_connections` when forcing reconnects is needed.
 
-Một phương án zero/low downtime là **tạo tài khoản mới** `svc_orders_pub_v2` có cùng **quyền hẹp**, chuyển dần pod/application sang account mới, kiểm tra traffic, sau đó **xóa tài khoản cũ**. Giữ danh sách tài khoản tạm để không quên dọn dẹp.
+A zero/low-downtime approach is to **create a new account** `svc_orders_pub_v2` with the same **narrow permissions**, gradually roll pods/applications to the new account, verify traffic, and then **delete the old account**. Maintain a list of temporary accounts so cleanup is not forgotten.
 
-### Thu hồi
+### Revocation
 
 ~~~bash
-# Gỡ quyền user ở vhost lab:
+# Remove user permissions on the lab vhost:
 rabbitmqctl clear_permissions -p shop-security-lab svc_orders_pub
 
-# Xóa user thuộc internal authentication backend:
+# Delete a user from the internal authentication backend:
 rabbitmqctl delete_user svc_orders_pub
 ~~~
 
-`clear_permissions` chỉ gỡ permission ở một vhost, không đảm bảo chấm dứt ngay mọi connection đang hoạt động vì cơ chế cache. Với internal backend, `delete_user` đóng các connection hiện có của user và là một cách thu hồi tài khoản hiệu quả hơn khi credential bị lộ. Với LDAP/OAuth 2, việc vô hiệu tài khoản/token cần làm ở backend tương ứng; RabbitMQ CLI không quản lý user bên ngoài theo cùng cách.
+`clear_permissions` only removes permissions in one vhost and does not guarantee immediate termination of all active connections due to caching. With the internal backend, `delete_user` closes existing connections for that user and is a more effective revocation action when credentials are compromised. With LDAP/OAuth 2, disabling accounts/tokens must be done in the respective backend; RabbitMQ CLI does not manage external users the same way.
 
-**Không dùng lệnh thu hồi với user production chỉ để thử nghiệm.** Với sự cố lộ credential, dùng incident response, ghi lại quyền/vhost bị ảnh hưởng, thu hồi và cắt connections, thay secrets, rà soát broker logs, kiểm tra message có thể bị đọc/publish trái phép.
+**Never run revocation commands on production users just for experimentation.** During a credential leak incident, follow incident response: record affected permissions/vhosts, revoke and close connections, rotate secrets, inspect broker logs, and check for messages that may have been read or published without authorization.
 
-## 13. Xử lý sự cố thường gặp
+## 13. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân nghi ngờ | Hướng xử lý |
+| Symptom | Suspected Cause | Resolution |
 | --- | --- | --- |
-| `access to vhost refused` | User hợp lệ nhưng thiếu quyền vhost | `list_user_permissions`, kiểm tra `virtual-host` và cấp quyền tối thiểu |
-| `guest` remote login bị từ chối | User mặc định chỉ được login loopback | Tạo service account; không bật remote guest |
-| Orders chỉ publish được nhưng startup fail khi declare exchange | Tài khoản không có configure nhưng app vẫn dùng RabbitAdmin | Provision exchange trước; runtime không declare |
-| Consumer không nhận dữ liệu dù có read queue | Queue/binding chưa tồn tại hoặc routing key/vhost sai | Sửa topology, không cấp toàn bộ quyền cho consumer |
-| `queue.bind` bị từ chối | Thiếu write queue hoặc read exchange | Cấp đúng hai quyền cho provisioner |
-| User có tag administrator nhưng AMQP operation fail | Tags UI khác resource permissions | Kiểm tra quyền trên vhost/tài nguyên |
-| Topic exchange nhận cả routing key không mong muốn | Chưa cấu hình topic permissions | Bổ sung topic write regex theo backend |
-| Quyền mới chưa hiện trên connection cũ | Authorization cache theo connection/channel | Reconnect và kiểm tra log broker |
-| Password mới nhưng connection cũ vẫn chạy | Session đã authenticated | Đóng user connections hoặc chuyển user v2 rồi xóa user cũ |
-| Consumer có read mà vẫn purge được queue | `queue.purge` được kiểm tra bằng read | Bổ sung application/process controls, không có quyền purge riêng trong ba quyền |
-| `basicPublish` không ném lỗi mà channel bị đóng | Permission error trả bất đồng bộ | Theo dõi channel shutdown và broker logs |
-| `PRECONDITION_FAILED` trên queue | Queue tồn tại khác type/arguments | Sửa migration topology, không nhầm với lỗi ACL |
-| Password xuất hiện trong source/log | Secret literal hoặc connection URI leak | Rotate, thay cách cung cấp secret, kiểm tra lịch sử lộ lọt |
+| `access to vhost refused` | Valid user lacking vhost permission | `list_user_permissions`, check `virtual-host`, grant minimal permissions |
+| `guest` remote login rejected | Default user restricted to loopback login | Create a service account; do not enable remote `guest` |
+| Orders can publish, but startup fails declaring exchange | Account lacks `configure` while app still uses `RabbitAdmin` | Pre-provision exchange; runtime does not declare |
+| Consumer receives no data despite queue `read` | Queue/binding missing or wrong routing key/vhost | Fix topology; do not grant full permissions to consumer |
+| `queue.bind` denied | Missing queue `write` or exchange `read` | Grant those two exact permissions to the provisioner |
+| User has `administrator` tag but AMQP operation fails | UI tags differ from resource permissions | Check permissions on vhost/resources |
+| Topic exchange accepts unwanted routing keys | Topic permissions not configured | Add topic write regex per backend |
+| New permissions not reflected on old connection | Connection/channel authorization cache | Reconnect and check broker logs |
+| New password set, but old connection keeps running | Session already authenticated | Close user connections or switch to `v2` user and delete old user |
+| Consumer with `read` can still purge queue | `queue.purge` is checked via `read` | Add application/process controls; no separate purge right exists in the trio |
+| `basicPublish` throws no error, yet channel closes | Permission error returned asynchronously | Monitor channel shutdown and broker logs |
+| `PRECONDITION_FAILED` on queue | Queue exists with different type/arguments | Fix topology migration; do not confuse with ACL error |
+| Password appears in source/logs | Literal secret or leaked connection URI | Rotate, fix secret injection, audit exposure history |
 
-### Phân biệt lỗi xác thực và phân quyền
+### Distinguishing Authentication and Authorization Failures
 
-- **Authentication failure:** username/password hoặc token/chứng chỉ không hợp lệ; broker từ chối connection trước khi chạy nghiệp vụ.
-- **Authorization failure:** danh tính hợp lệ nhưng thiếu vhost access hoặc resource permissions; broker từ chối mở vhost hoặc đóng channel khi nhận operation.
+- **Authentication failure:** invalid username/password, token, or certificate; the broker rejects the connection before running business logic.
+- **Authorization failure:** valid identity lacking vhost access or resource permissions; the broker refuses opening the vhost or closes the channel upon receiving the operation.
 
-Tìm nguyên nhân bằng server logs (user, vhost, operation, resource), không tự nâng toàn bộ quyền lên `.* .* .*`. Không log passwords hoặc body chứa dữ liệu nhạy cảm khi điều tra.
+Find the root cause using server logs (user, vhost, operation, resource); never raise all permissions to `.* .* .*`. Do not log passwords or message bodies containing sensitive data during investigation.
 
-## 14. Bài thực hành
+## 14. Hands-On Exercise
 
-1. Tạo `shop-security-lab`, ba tài khoản riêng và các regex permissions của phần 4.
-2. Chạy `ProvisionShopTopology` bằng `svc_shop_topology`, xác nhận exchange, queue, binding tồn tại.
-3. Chạy `OrdersPublisher` bằng `svc_orders_pub` và `InventoryConsumer` bằng `svc_inventory_cons`, xác minh gửi/nhận `ORD-1001`.
-4. Thử declare exchange/consume queue bằng user publisher trên **các channel riêng**; quan sát `ACCESS_REFUSED` và reply code 403.
-5. Thử publish từ user consumer hoặc declare queue khác bằng provisioner, xác nhận đều bị từ chối.
-6. Trên Spring Boot, thử runtime `spring.rabbitmq.dynamic=false` với topology đã provision, đảm bảo listener không cần configure.
-7. Kiểm tra `list_user_permissions` mỗi user: chỉ đúng vhost và regex được phê duyệt.
-8. Trên topology topic exchange **khác**, cấu hình `set_topic_permissions` và thử routing key được phép/bị chặn.
-9. Thực hành rotate sang `svc_orders_pub_v2` trong môi trường lab rồi xóa user cũ; xác nhận connection cũ bị đóng khi delete user.
-10. Viết bảng inventory tài khoản: owner, environment, vhost, resource permissions, topic permissions, lần rotate kế tiếp, cách thu hồi.
+1. Create `shop-security-lab`, the three separate accounts, and the regex permissions from Section 4.
+2. Run `ProvisionShopTopology` as `svc_shop_topology`, confirming the exchange, queue, and binding exist.
+3. Run `OrdersPublisher` as `svc_orders_pub` and `InventoryConsumer` as `svc_inventory_cons`, verifying `ORD-1001` is sent and received.
+4. Attempt to declare the exchange or consume the queue with the publisher user on **separate channels**; observe `ACCESS_REFUSED` and reply code 403.
+5. Attempt to publish from the consumer user or declare another queue with the provisioner, confirming both are denied.
+6. In Spring Boot, test runtime `spring.rabbitmq.dynamic=false` against the pre-provisioned topology, ensuring the listener needs no `configure`.
+7. Inspect `list_user_permissions` for each user: only the approved vhost and regexes should appear.
+8. On a **different** topic exchange topology, configure `set_topic_permissions` and test allowed/blocked routing keys.
+9. Practice rotating to `svc_orders_pub_v2` in the lab environment and deleting the old user; confirm the old connection closes upon user deletion.
+10. Write an account inventory table: owner, environment, vhost, resource permissions, topic permissions, next rotation date, and revocation method.
 
-**Tiêu chí hoàn thành:** chọn đúng configure/write/read theo operation, cấp account riêng cho ứng dụng/môi trường, không cho runtime tự quản topology nếu không cần, kiểm thử cả **cho phép lẫn từ chối** và biết bảo vệ, thay đổi, thu hồi credentials.
+**Completion criteria:** select the right `configure/write/read` permissions per operation, assign dedicated accounts per application/environment, prevent runtime services from self-managing topology when unnecessary, test both **allow and deny** cases, and know how to protect, rotate, and revoke credentials.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [RabbitMQ — Authentication, Authorisation, Access Control](https://www.rabbitmq.com/docs/access-control): user, vhost, bảng quyền AMQP 0-9-1, topic permissions, tags và credential rotation.
-- [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `add_user`, `set_permissions`, `list_user_permissions`, `set_topic_permissions`, `clear_permissions` và `delete_user`.
-- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): vhost boundaries, soft isolation và cân nhắc hard isolation bằng cluster khác.
-- [RabbitMQ — Management Plugin](https://www.rabbitmq.com/docs/management): user tags và khả năng quản trị qua UI/HTTP API.
-- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): TLS và xác minh chứng chỉ ở broker/client.
-- [RabbitMQ — Production Checklist](https://www.rabbitmq.com/docs/production-checklist): tài khoản, giới hạn truy cập mạng, bảo vệ secrets.
-- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): quản lý users, permissions và topic permissions qua HTTP API.
-- [RabbitMQ Java Client — API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `ConnectionFactory`, publishers, consumers và acknowledgements.
-- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `RabbitAdmin`, `Declarables` và khai báo topology.
+- [RabbitMQ — Authentication, Authorisation, Access Control](https://www.rabbitmq.com/docs/access-control): users, vhosts, AMQP 0-9-1 permission table, topic permissions, tags, and credential rotation.
+- [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `add_user`, `set_permissions`, `list_user_permissions`, `set_topic_permissions`, `clear_permissions`, and `delete_user`.
+- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): vhost boundaries, soft isolation, and considering separate clusters for hard isolation.
+- [RabbitMQ — Management Plugin](https://www.rabbitmq.com/docs/management): user tags and administrative capabilities via UI/HTTP API.
+- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): TLS and certificate verification on broker/client.
+- [RabbitMQ — Production Checklist](https://www.rabbitmq.com/docs/production-checklist): accounts, network access restrictions, secret protection.
+- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): managing users, permissions, and topic permissions via HTTP API.
+- [RabbitMQ Java Client — API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `ConnectionFactory`, publishers, consumers, and acknowledgements.
+- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `RabbitAdmin`, `Declarables`, and topology declaration.
 - [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): `RabbitTemplate`, `@RabbitListener`, properties.
 
-> **Ghi nhớ:** Một service account chỉ cần **đúng vhost, đúng resource, đúng operation**. Publisher thường cần `write` trên exchange; consumer cần `read` trên queue; provisioner cần `configure` và quyền phụ cho binding/DLX. Đừng cấp `.* .* .*` hoặc tag `administrator` để che lỗi startup: hãy tách trách nhiệm topology, dùng secrets/TLS, kiểm thử trường hợp bị chặn và quản lý vòng đời tài khoản.
+> **Key Takeaway:** A service account needs only **the right vhost, the right resources, and the right operations**. Publishers typically need `write` on an exchange; consumers need `read` on a queue; provisioners need `configure` plus auxiliary permissions for bindings/DLX. Never grant `.* .* .*` or the `administrator` tag to mask startup errors: separate topology responsibility, use secrets/TLS, test blocked cases, and manage the credential lifecycle.

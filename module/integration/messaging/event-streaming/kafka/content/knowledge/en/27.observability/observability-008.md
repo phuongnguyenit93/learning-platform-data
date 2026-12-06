@@ -1,18 +1,18 @@
-# Phân biệt lag theo offset, tuổi bản ghi và độ trễ đầu cuối
+# Distinguishing Offset Lag, Record Age, and End-to-End Latency
 
-Consumer lag, record age và end-to-end latency đều liên quan đến việc event có được xử lý kịp thời hay không, nhưng chúng đo ba khía cạnh khác nhau. **Offset lag** đo khoảng cách giữa vị trí consumer và một mốc offset của partition. **Record age** đo event cũ nhất còn chờ đã tồn tại bao lâu. **End-to-end latency** đo thời gian từ lúc nghiệp vụ phát sinh hoặc được chấp nhận đến khi kết quả cuối cùng có thể quan sát được.
+Consumer lag, record age, and end-to-end latency all relate to whether events are processed on time, yet they measure three distinct dimensions. **Offset lag** measures the distance between the consumer's position and a partition offset boundary. **Record age** measures how long the oldest pending event has been waiting. **End-to-end latency** measures the duration from when a business operation originates or is accepted until the final outcome becomes observable.
 
-Một dashboard chỉ có offset lag có thể báo 0 dù consumer không hoạt động và topic không có dữ liệu mới; hoặc báo hàng nghìn offset dù backlog mới hình thành vài giây. Ngược lại, record age có thể cao dù lag chỉ vài record. Muốn hiểu sức khỏe của Kafka pipeline, cần dùng cả ba phép đo và liên hệ chúng với deadline nghiệp vụ.
+A dashboard showing only offset lag may report 0 even when consumers are inactive and the topic has no new data, or report thousands of offsets even when a backlog formed just seconds ago. Conversely, record age can be high even with a lag of only a few records. Understanding a Kafka pipeline's health requires using all three measurements and tying them to business deadlines.
 
-## 1. Ba câu hỏi, ba phép đo
+## 1. Three Questions, Three Measurements
 
-| Phép đo | Câu hỏi trả lời | Đơn vị thường dùng |
+| Measurement | Question Answered | Common Units |
 |---|---|---|
-| Offset lag | Consumer còn cách vị trí cuối của log bao nhiêu offset? | Offset / record-position delta |
-| Record age | Event cũ nhất chưa xử lý đã chờ bao lâu? | Giây, phút |
-| End-to-end latency | Từ lúc nghiệp vụ bắt đầu đến lúc kết quả hoàn tất mất bao lâu? | Millisecond, giây, phút |
+| Offset lag | How many offsets behind the log end is the consumer? | Offset / record-position delta |
+| Record age | How long has the oldest unprocessed event been waiting? | Seconds, minutes |
+| End-to-end latency | How long from business start until final outcome completion? | Milliseconds, seconds, minutes |
 
-Ví dụ luồng đặt hàng:
+Example order placement flow:
 
 ~~~mermaid
 flowchart LR
@@ -24,175 +24,175 @@ flowchart LR
     F --> G["Order status visible (t5)"]
 ~~~
 
-- Offset lag cho biết consumer đã tiến gần tới cuối partition đến đâu.
-- Record age cho biết event đang chờ lâu nhất trong hàng đợi đã cũ bao nhiêu.
-- End-to-end latency là t5 trừ t0, bao gồm publish, chờ, xử lý và cập nhật hệ thống đích.
+- Offset lag shows how close the consumer is to the end of the partition.
+- Record age shows how old the longest-waiting event in the queue has become.
+- End-to-end latency is `t5` minus `t0`, encompassing publishing, queuing, processing, and updating the target system.
 
-Không phép đo nào thay thế hoàn toàn hai phép đo còn lại.
+None of these three measurements fully replaces the other two.
 
-## 2. Offset lag được tính như thế nào?
+## 2. How Is Offset Lag Calculated?
 
-Kafka lưu record trong từng partition với offset tăng dần. Consumer group có committed offset cho từng topic-partition. Committed offset biểu thị vị trí tiếp theo mà group sẽ đọc khi khôi phục từ checkpoint.
+Kafka stores records in each partition with monotonically increasing offsets. A consumer group maintains a committed offset per topic-partition. The committed offset represents the next position the group will read when recovering from a checkpoint.
 
-Một cách tính phổ biến:
+A common calculation:
 
 \[
 Lag_{offset}(p) = EndOffset(p) - CommittedOffset(p)
 \]
 
-Trong đó:
+Where:
 
-- EndOffset là vị trí offset kế tiếp ở cuối log theo boundary mà công cụ giám sát lựa chọn.
-- CommittedOffset là offset kế tiếp đã được group commit.
-- p là một partition cụ thể.
+- `EndOffset` is the next offset at the end of the log per the boundary chosen by the monitoring tool.
+- `CommittedOffset` is the next offset committed by the group.
+- `p` is a specific partition.
 
-Ví dụ:
+Example:
 
 | Partition | End offset | Committed offset | Offset lag |
 |---|---:|---:|---:|
-| orders-0 | 120.500 | 120.000 | 500 |
-| orders-1 | 98.100 | 98.000 | 100 |
-| orders-2 | 76.020 | 76.020 | 0 |
-| **Tổng** | | | **600** |
+| orders-0 | 120,500 | 120,000 | 500 |
+| orders-1 | 98,100 | 98,000 | 100 |
+| orders-2 | 76,020 | 76,020 | 0 |
+| **Total** | | | **600** |
 
-Consumer group có tổng offset lag 600, nhưng partition orders-0 chiếm 500. Nếu chỉ nhìn tổng, có thể bỏ sót partition đang nóng hoặc consumer xử lý chậm riêng.
+The consumer group has a total offset lag of 600, yet partition `orders-0` accounts for 500. Looking only at the total can hide a hot partition or an individually stalled consumer.
 
-### End offset không phải lúc nào cũng là cùng một boundary
+### End Offset Is Not Always the Same Boundary
 
-Các công cụ có thể dùng các mốc khác nhau:
+Tools may use different reference boundaries:
 
-- **Log End Offset (LEO):** offset kế tiếp mà replica có thể ghi vào log cục bộ.
-- **High Watermark (HW):** boundary của dữ liệu đã được replicate đủ điều kiện để consumer thông thường đọc.
-- **Last Stable Offset (LSO):** boundary dùng cho consumer đọc theo isolation level read_committed; record nằm sau LSO có thể thuộc transaction chưa hoàn tất.
+- **Log End Offset (LEO):** next offset a replica can write to its local log.
+- **High Watermark (HW):** boundary of data sufficiently replicated for standard consumers to read.
+- **Last Stable Offset (LSO):** boundary used by consumers reading with `read_committed` isolation level; records beyond LSO may belong to open transactions.
 
-Vì vậy, công thức lag chỉ có ý nghĩa khi biết exporter đang lấy LEO, HW hay LSO và đang so sánh với committed offset hay consumer position. Với transactional producer và consumer read_committed, dùng LEO làm reference có thể làm lag trông lớn hơn lượng record hiện có thể đọc vì phần transaction chưa ổn định chưa được mở cho consumer.
+Therefore, a lag formula is only meaningful when you know whether the exporter uses LEO, HW, or LSO and compares against committed offset or consumer position. With transactional producers and `read_committed` consumers, using LEO as the reference can make lag appear larger than the currently readable records because unstable transactional segments are not yet exposed to consumers.
 
-Hãy đọc định nghĩa metric của exporter và giữ cùng một boundary khi so sánh qua thời gian. Không ghép end offset từ một nguồn với committed offset được diễn giải khác từ nguồn khác.
+Check your exporter's metric definition and keep the same boundary when comparing over time. Never combine an end offset from one source with a differently defined committed offset from another.
 
-## 3. Committed offset, consumer position và offset đã xử lý
+## 3. Committed Offset, Consumer Position, and Processed Offset
 
-Ba vị trí thường bị nhầm:
+Three positions are frequently confused:
 
-| Vị trí | Ý nghĩa | Hạn chế |
+| Position | Meaning | Limitation |
 |---|---|---|
-| Committed offset | Checkpoint đã lưu cho lần khởi động/assignment tiếp theo | Có thể chậm hơn xử lý thực tế vì commit theo batch hoặc interval |
-| Consumer position | Offset kế tiếp mà consumer sẽ trả về sau các record đã poll | Có thể đã đi trước công việc xử lý bất đồng bộ còn đang chạy |
-| Processed offset watermark | Vị trí liên tục cao nhất mà ứng dụng xác nhận đã hoàn tất side effect | Ứng dụng phải tự instrument và chỉ tiến lên khi không còn gap chưa xử lý |
+| Committed offset | Saved checkpoint for the next startup/assignment | Can trail actual processing due to batched or periodic commits |
+| Consumer position | Next offset the consumer will return after polled records | Can outpace asynchronous processing still in flight |
+| Processed offset watermark | Highest contiguous position confirmed by the application to have completed side effects | Application must instrument it and advance only without unprocessed gaps |
 
-Ví dụ consumer poll các offset 100, 101 và 102 rồi gửi ba công việc sang executor:
+Suppose a consumer polls offsets 100, 101, and 102 and dispatches three tasks to an executor:
 
-- Consumer position có thể đã ở 103.
-- Offset 100 và 102 đã xử lý xong nhưng 101 còn đang gọi database.
-- Ứng dụng chưa thể an toàn commit 103 nếu commit đó làm mất khả năng đọc lại offset 101 sau crash.
-- Processed watermark liên tục vẫn chỉ ở 101, tức vị trí kế tiếp chưa hoàn tất là offset 101.
+- Consumer position may already be at 103.
+- Offsets 100 and 102 have finished processing, while 101 is still calling the database.
+- The application cannot safely commit 103 if doing so would lose the ability to re-read offset 101 after a crash.
+- The contiguous processed watermark remains at 101—meaning offset 101 is the next incomplete position.
 
-Offset lag dựa trên committed offset có thể cao hơn thực tế khi ứng dụng xử lý xong nhưng chưa commit. Offset lag dựa trên consumer position có thể thấp hơn backlog xử lý thực tế khi ứng dụng poll nhanh rồi xử lý chậm. Nếu xử lý song song, nên theo dõi cả in-flight count và processed watermark.
+Offset lag based on committed offset can overstate actual backlog when the application has finished processing without committing yet. Offset lag based on consumer position can understate actual processing backlog when the application polls rapidly and processes slowly. For parallel processing, monitor both in-flight count and processed watermark.
 
-Đối với consumer xử lý tuần tự và commit sau mỗi batch đã hoàn tất, committed offset thường là proxy hữu ích. Với asynchronous processing, không coi position là bằng chứng nghiệp vụ đã hoàn thành.
+For consumers that process sequentially and commit after each completed batch, committed offset is usually a good proxy. For asynchronous processing, never treat position as proof of completed business work.
 
-## 4. Offset delta không đồng nghĩa số record chưa xử lý chính xác
+## 4. Offset Delta Does Not Equal Exact Unprocessed Record Count
 
-Offset là vị trí trong log, không phải số thứ tự liên tục của mọi business event mà consumer nhìn thấy. Offset lag thường được dùng như một proxy cho lượng công việc còn lại, nhưng có thể khác số record thực sự chưa đọc:
+Offsets are log positions, not a continuous sequence number of every business event visible to consumers. Offset lag is commonly used as a proxy for remaining work, yet it can differ from actual unread records:
 
-- **Log compaction:** các record cũ có thể bị loại bỏ theo key; offset bị trống vẫn không được đánh số lại.
-- **Transactional records:** control batch và record thuộc transaction bị abort ảnh hưởng cách consumer nhìn thấy dữ liệu.
-- **Read committed:** consumer không nhìn thấy record của transaction chưa commit, dù log đã có offset tương ứng.
-- **Retention/deletion:** segment cũ có thể bị xóa; offset range và vị trí reset cần được diễn giải theo log còn tồn tại.
-- **Consumer filtering:** ứng dụng có thể bỏ qua một số record theo logic, nhưng offset vẫn tiến qua chúng.
+- **Log compaction:** older records may be removed per key; offset gaps are not renumbered.
+- **Transactional records:** control batches and aborted transaction records affect what consumers see.
+- **Read committed:** consumers do not see uncommitted transaction records, even though offsets exist in the log.
+- **Retention/deletion:** older segments may be deleted; offset ranges and reset positions must be interpreted against remaining logs.
+- **Consumer filtering:** the application may skip certain records by logic while offsets still advance past them.
 
-Do đó, lag 1.000 offset không nhất thiết có đúng 1.000 event nghiệp vụ đang chờ. Nếu cần ước lượng số record backlog chính xác hơn, dùng metric record-level của consumer hoặc phép đo ứng dụng, đồng thời ghi rõ cách tính và chi phí thu thập.
+Consequently, a lag of 1,000 offsets does not guarantee exactly 1,000 business events are waiting. When a closer estimate of backlog records is needed, use record-level consumer or application metrics while documenting the formula and collection cost.
 
-## 5. Record age là gì?
+## 5. What Is Record Age?
 
-Record age đo tuổi của event cũ nhất còn chưa hoàn tất xử lý. Cách định nghĩa đơn giản:
+Record age measures how old the oldest incomplete event currently is. Simple definition:
 
 \[
 RecordAge = Now - Timestamp_{oldest\ pending\ record}
 \]
 
-Điểm quan trọng là timestamp phải đại diện cho mốc mà tổ chức muốn đo:
+Crucially, the timestamp must represent the milestone the organization intends to measure:
 
-- Dùng thời điểm broker append để đo record đã nằm trong Kafka bao lâu.
-- Dùng event occurrence time để đo event nghiệp vụ đã tồn tại bao lâu.
-- Dùng thời điểm producer chấp nhận request nếu muốn đo thời gian chờ tính từ lúc hệ thống nhận yêu cầu.
+- Use broker append time to measure how long the record has sat inside Kafka.
+- Use event occurrence time to measure how long the business event has existed.
+- Use producer request acceptance time to measure wait time since the system accepted the request.
 
-Record age trả lời câu hỏi: “Event cũ nhất đang chờ đã bị giữ lại bao lâu?” Đây thường là tín hiệu dễ liên hệ với deadline nghiệp vụ hơn số offset thuần túy.
+Record age answers: "How long has the oldest waiting event been held up?" This usually maps much more directly to business deadlines than raw offset counts.
 
-### Không nhầm oldest record age với thời gian từ record cuối cùng
+### Do Not Confuse Oldest Record Age with Time Since Last Record
 
-Hai metric khác nhau:
+Two distinct metrics:
 
-- Oldest unprocessed record age: tuổi của event cũ nhất chưa hoàn tất.
-- Time since last record: thời gian kể từ khi partition nhận record mới nhất.
+- Oldest unprocessed record age: age of the oldest incomplete event.
+- Time since last record: time elapsed since the partition received its latest record.
 
-Partition không có traffic trong 30 phút có thể có time-since-last-record là 30 phút nhưng không có backlog. Không nên cảnh báo backlog age chỉ vì partition idle. Cần có tín hiệu input rate hoặc pending count để diễn giải age.
+A partition with no traffic for 30 minutes has a time-since-last-record of 30 minutes, yet zero backlog. Do not alert on backlog age merely because a partition is idle. Pair age with input rate or pending count to interpret it accurately.
 
-## 6. CreateTime, LogAppendTime và event occurrence time
+## 6. `CreateTime`, `LogAppendTime`, and Event Occurrence Time
 
-Kafka record có timestamp, nhưng timestamp đó có thể mang semantics khác nhau tùy cấu hình topic:
+Kafka records carry a timestamp, but its semantics depend on topic configuration:
 
-| Timestamp | Ai tạo? | Phù hợp để đo |
+| Timestamp | Who Sets It? | Suitable for Measuring |
 |---|---|---|
-| CreateTime | Thường do producer gán | Thời điểm record được tạo theo đồng hồ producer; có thể gần event time nếu ứng dụng quy định |
-| LogAppendTime | Broker gán lúc append | Thời điểm broker nhận record, phù hợp đo thời gian nằm trong Kafka |
-| occurredAt trong payload/header | Ứng dụng nghiệp vụ gán | Thời điểm nghiệp vụ xảy ra, phù hợp đo business freshness nếu đồng hồ được đồng bộ |
+| `CreateTime` | Typically set by the producer | Time record was created per producer clock; can approximate event time if defined by app |
+| `LogAppendTime` | Set by the broker on append | Time broker received the record; suited to measuring time spent inside Kafka |
+| `occurredAt` in payload/header | Set by business application | Time business event occurred; suited to business freshness if clocks are synchronized |
 
-Topic có thể dùng cấu hình timestamp type để chọn CreateTime hoặc LogAppendTime. Không giả định mọi topic đều cùng semantics; kiểm tra cấu hình và producer thực tế.
+Topics configure a timestamp type selecting `CreateTime` or `LogAppendTime`. Never assume every topic shares the same semantics; check the topic config and actual producers.
 
-Nếu producer đặt CreateTime từ máy có clock lệch, phép tính Now trừ timestamp có thể âm hoặc quá lớn. Với LogAppendTime, timestamp phản ánh broker append nhưng không biết event đã chờ bao lâu ở outbox hoặc trước khi producer gửi. Với occurredAt, cần bảo đảm timezone và clock sync.
+If a producer sets `CreateTime` from a host with clock skew, `Now - timestamp` can be negative or inflated. With `LogAppendTime`, the timestamp reflects broker append time, hiding how long the event waited in an outbox or before producer dispatch. With `occurredAt`, ensure consistent timezone handling and clock synchronization.
 
-Để tách các chặng, có thể mang event occurrence time trong payload/header, dùng record timestamp của broker cho append time, rồi ghi processing completion time ở consumer. Không ghi đè một timestamp để đại diện cho mọi chặng.
+To separate stages, carry business occurrence time in the payload/header, use the broker record timestamp for append time, and record processing completion time at the consumer. Do not overwrite one timestamp to represent every stage.
 
-## 7. Ví dụ: cùng offset lag nhưng record age rất khác
+## 7. Example: Same Offset Lag, Very Different Record Age
 
-Hai consumer group cùng có offset lag 1.000:
+Two consumer groups both show an offset lag of 1,000:
 
-| Luồng | Offset lag | Tốc độ input gần đây | Tuổi event cũ nhất đang chờ |
+| Flow | Offset lag | Recent input rate | Oldest pending event age |
 |---|---:|---:|---:|
-| Search indexing | 1.000 | 50.000 event/s | 3 giây |
-| Payment update | 1.000 | 2 event/s | 8 phút |
+| Search indexing | 1,000 | 50,000 events/s | 3 seconds |
+| Payment update | 1,000 | 2 events/s | 8 minutes |
 
-Search indexing có nhiều offset chờ nhưng tốc độ xử lý cao và backlog mới hình thành. Payment update chỉ có 1.000 offset lag nhưng event cũ nhất đã vượt deadline 2 phút. Chỉ dựa vào offset lag, cả hai luồng trông giống nhau dù mức độ ảnh hưởng hoàn toàn khác.
+Search indexing has plenty of waiting offsets, yet throughput is high and the backlog is brand new. Payment update also shows 1,000 offset lag, yet its oldest event has already breached a 2-minute deadline. Looking at offset lag alone makes both flows look identical despite vastly different business impact.
 
-Chiều ngược lại cũng xảy ra: một partition chỉ lag 5 offset nhưng record cũ nhất đã chờ 20 phút vì consumer bị treo, trong khi producer gần như không phát thêm event.
+The reverse also occurs: a partition lags by just 5 offsets, yet the oldest record has waited 20 minutes because the consumer hung while the producer emitted almost no new events.
 
-Khi vận hành, nên đặt ngưỡng record age theo deadline của từng flow. Không áp một threshold chung cho analytics, payment và notification.
+In operations, set record age thresholds according to each flow's deadline. Never apply one shared threshold across analytics, payments, and notifications.
 
-## 8. End-to-end latency là gì?
+## 8. What Is End-to-End Latency?
 
-End-to-end latency đo thời gian từ mốc nghiệp vụ đầu vào đến khi kết quả cuối cùng sẵn sàng ở nơi consumer của dịch vụ có thể quan sát:
+End-to-end latency measures the time from business input until the final outcome is ready where the service's consumer can observe it:
 
 \[
 E2E = t_{business\ completion} - t_{business\ accepted}
 \]
 
-Một hành trình có thể chia thành:
+A journey can be broken into milestones:
 
-| Mốc | Ví dụ |
+| Milestone | Example |
 |---|---|
-| t0 | API chấp nhận đơn hàng |
-| t1 | Broker append record |
-| t2 | Producer nhận ACK từ Kafka |
-| t3 | Consumer bắt đầu xử lý |
-| t4 | Consumer commit transaction/database side effect |
-| t5 | Projection/API hiển thị trạng thái mới |
+| t0 | API accepts order |
+| t1 | Broker appends record |
+| t2 | Producer receives ACK from Kafka |
+| t3 | Consumer begins processing |
+| t4 | Consumer commits transaction/database side effect |
+| t5 | Projection/API exposes updated status |
 
-Các khoảng:
+Intervals:
 
-- Publish time: t2 - t0.
-- Append-to-ACK/replication wait: t2 - t1.
-- Queueing delay sau ACK: t3 - t2.
-- Processing time: t4 - t3.
-- Visibility delay: t5 - t4.
-- End-to-end latency: t5 - t0.
+- Publish time: `t2 - t0`.
+- Append-to-ACK/replication wait: `t2 - t1`.
+- Queueing delay after ACK: `t3 - t2`.
+- Processing time: `t4 - t3`.
+- Visibility delay: `t5 - t4`.
+- End-to-end latency: `t5 - t0`.
 
-Khoảng append-to-ACK (t2 - t1) là một phần của publish time (t2 - t0), không cộng lần thứ hai khi tính tổng. Các khoảng chỉ cộng chính xác khi timestamp được định nghĩa nhất quán, đồng hồ giữa các máy được đồng bộ và các mốc thuộc cùng một event/correlation ID.
+Append-to-ACK (`t2 - t1`) is already part of publish time (`t2 - t0`); do not add it twice when summing. Intervals sum cleanly only when timestamps are consistently defined, clocks across hosts are synchronized, and milestones belong to the same event/correlation ID.
 
-Producer ACK không phải end-to-end completion. Consumer ACK/commit offset cũng không nhất thiết có nghĩa người dùng đã nhìn thấy kết quả; ứng dụng có thể commit Kafka offset trước khi database transaction hoặc projection được cập nhật nếu thiết kế sai.
+Producer ACK is not end-to-end completion. Consumer offset commit does not guarantee users see the outcome either; a poorly designed application could commit Kafka offsets before database transactions or projections update.
 
-## 9. Dùng event ID và correlation ID để đo end-to-end
+## 9. Using Event IDs and Correlation IDs to Measure End-to-End
 
-Để nối event qua nhiều service, envelope nên mang event ID và correlation ID ổn định:
+To link events across services, envelopes should carry a stable event ID and correlation ID:
 
 ~~~json
 {
@@ -207,95 +207,95 @@ Producer ACK không phải end-to-end completion. Consumer ACK/commit offset cũ
 }
 ~~~
 
-Consumer ghi nhận:
+The consumer records:
 
-- Thời điểm nhận record.
-- Thời điểm bắt đầu xử lý.
-- Thời điểm side effect được commit.
-- Kết quả success/retry/reject.
-- Event ID và correlation ID dùng để tra cứu trace/log.
+- Time record was received.
+- Time processing started.
+- Time side effect was committed.
+- Outcome: success/retry/reject.
+- Event ID and correlation ID for trace/log lookup.
 
-Khi event đi qua nhiều topic, giữ correlation ID để liên kết các span hoặc event liên quan. Event ID định danh một message; correlation ID định danh một hành trình nghiệp vụ có thể gồm nhiều message.
+When an event traverses multiple topics, propagate the correlation ID to connect related spans or events. Event ID identifies a single message; correlation ID identifies a business journey that may span multiple messages.
 
-Không dùng event ID làm metric label vì cardinality tăng không giới hạn. Dùng ID trong trace/log có kiểm soát; metric chỉ dùng label có miền giá trị nhỏ như service, topic, consumer group, event type hoặc outcome.
+Never use event IDs as metric labels because cardinality grows without bound. Keep IDs in controlled traces/logs; metrics should use low-cardinality labels like service, topic, consumer group, event type, or outcome.
 
-## 10. Phân rã latency để tìm bottleneck
+## 10. Decomposing Latency to Find Bottlenecks
 
-Giả sử end-to-end latency tăng từ 2 giây lên 90 giây. Chỉ nhìn E2E biết người dùng bị ảnh hưởng, nhưng chưa biết chặng nào gây ra. Hãy phân rã:
+Suppose end-to-end latency jumps from 2 seconds to 90 seconds. Seeing E2E alone tells you users are impacted, not which stage is responsible. Decompose it:
 
-| Chặng | Metric | Dấu hiệu sự cố |
+| Stage | Metrics | Fault Signs |
 |---|---|---|
-| Producer | send latency, retry, buffer wait | API publish chậm hoặc retry tăng |
-| Kafka append/replication | request latency, ISR, produce error | Broker hoặc replication chậm |
-| Queueing | oldest record age, offset lag theo partition | Consumer không theo kịp hoặc partition bị bỏ trống |
-| Consumer processing | processing duration, error/retry | Logic, CPU hoặc dependency chậm |
-| Sink/visibility | database commit, projection freshness | Hệ thống đích chậm hoặc cập nhật thất bại |
+| Producer | send latency, retries, buffer wait | Slow publish API or rising retries |
+| Kafka append/replication | request latency, ISR, produce errors | Slow brokers or replication |
+| Queueing | oldest record age, per-partition offset lag | Consumer falling behind or unassigned partition |
+| Consumer processing | processing duration, errors/retries | Slow logic, CPU, or dependencies |
+| Sink/visibility | database commits, projection freshness | Slow target system or failed updates |
 
-Nếu record age cao nhưng processing duration thấp, consumer có thể đang thiếu capacity hoặc assignment không cân bằng. Nếu record age thấp nhưng E2E cao, thời gian có thể bị tiêu ở producer trước khi append, trong consumer processing hoặc sau khi ghi sink.
+If record age is high while processing duration is low, the consumer may lack capacity or suffer unbalanced assignments. If record age is low while E2E is high, time is being spent at the producer before append, inside consumer processing, or after sink writes.
 
-## 11. Tổng hợp theo partition và tránh che giấu điểm nóng
+## 11. Aggregating by Partition and Avoiding Hidden Hot Spots
 
-Không chỉ quan sát tổng lag toàn topic hoặc toàn group. Với mỗi partition, theo dõi:
+Do not monitor only topic-wide or group-wide lag totals. For each partition, track:
 
 - Offset lag.
 - Oldest pending record age.
-- Input rate và processing rate.
-- In-flight records và processing duration.
-- Consumer/member đang sở hữu partition (nếu mô hình group cung cấp assignment).
+- Input rate and processing rate.
+- In-flight records and processing duration.
+- Owning consumer/member (if the group model provides assignment).
 
-Ví dụ tổng lag 1.000 có thể phân bố:
+For example, a total lag of 1,000 can be distributed as:
 
 | Partition | Lag | Oldest age |
 |---|---:|---:|
-| orders-0 | 20 | 2 giây |
-| orders-1 | 25 | 3 giây |
-| orders-2 | 30 | 2 giây |
-| orders-3 | 925 | 12 phút |
+| orders-0 | 20 | 2 seconds |
+| orders-1 | 25 | 3 seconds |
+| orders-2 | 30 | 2 seconds |
+| orders-3 | 925 | 12 minutes |
 
-Tổng lag 1.000 không quá lớn, nhưng orders-3 đang có vấn đề nghiêm trọng. Dashboard nên hiển thị max lag, max age và top partition theo mức độ trễ, cùng với tổng để thấy quy mô backlog.
+Total lag of 1,000 does not look huge, yet `orders-3` has a severe issue. Dashboards should show max lag, max age, and top delayed partitions alongside totals to capture backlog scale.
 
-Khi tổng hợp:
+When aggregating:
 
-- Sum offset lag ước lượng quy mô offset backlog của group.
-- Max offset lag giúp tìm partition xấu nhất.
-- Max record age phản ánh event cũ nhất đang chờ.
-- p95/p99 processing latency cho biết tail processing time.
+- Sum offset lag estimates group backlog size in offsets.
+- Max offset lag finds the worst partition.
+- Max record age reflects the oldest pending event.
+- p95/p99 processing latency shows tail processing time.
 
-Không lấy trung bình record age giữa partition rồi dùng làm SLO nếu một partition đơn lẻ có thể làm trễ một nhóm khách hàng.
+Do not average record age across partitions and use that for an SLO when a single partition can delay an entire subset of customers.
 
-## 12. Những trường hợp làm metric sai lệch
+## 12. Cases That Distort Metrics
 
-### Consumer poll nhanh nhưng xử lý chậm
+### Consumer Polls Fast, Processes Slowly
 
-Consumer position có thể tiến lên khi poll record vào memory. Nếu xử lý qua executor, offset lag theo position giảm nhưng công việc vẫn nằm trong queue nội bộ. Instrument số record in-flight, queue age và processed watermark.
+Consumer position can advance as records are polled into memory. With executor-based processing, position-based offset lag drops while work still piles up in internal queues. Instrument in-flight record counts, queue age, and processed watermarks.
 
-### Commit offset theo batch
+### Batched Offset Commits
 
-Consumer xử lý xong nhiều record nhưng chỉ commit mỗi vài giây. Committed-offset lag có thể cao hơn backlog thực tế. Đây là khoảng cách checkpoint, không nhất thiết là số event chưa xử lý.
+A consumer finishes processing many records and commits only every few seconds. Committed-offset lag may appear higher than actual backlog. This reflects checkpoint frequency rather than unprocessed events.
 
-### Consumer dừng nhưng topic không có traffic
+### Consumer Stopped on an Idle Topic
 
-Offset lag có thể bằng 0 vì end offset không tăng. Consumer availability vẫn có thể bằng 0. Dùng heartbeat/member state, poll activity hoặc synthetic event để phát hiện consumer không hoạt động.
+Offset lag may stay at 0 because end offset does not advance, while consumer availability is actually 0. Use heartbeat/member state, poll activity, or synthetic events to detect inactive consumers.
 
-### Transaction chưa commit
+### Uncommitted Transactions
 
-Consumer read_committed chỉ nhìn thấy dữ liệu tới LSO. Lag tính từ LEO có thể bao gồm vùng log chưa ổn định; đối chiếu isolation level và boundary exporter sử dụng.
+`read_committed` consumers only see data up to LSO. Lag calculated against LEO can include unstable log ranges; reconcile the isolation level and boundary used by the exporter.
 
-### Clock skew
+### Clock Skew
 
-CreateTime hoặc occurredAt từ producer có thể lệch clock. Đồng bộ NTP/chrony, ghi UTC và theo dõi clock offset. Dùng monotonic clock để đo duration bên trong một process; dùng timestamp UTC/correlation trace khi cần nối nhiều service.
+`CreateTime` or `occurredAt` from producers can suffer clock drift. Synchronize via NTP/chrony, log UTC, and monitor clock offset. Use monotonic clocks to measure durations inside a single process; use UTC timestamps/correlation traces across multiple services.
 
-### Topic compacted hoặc retention
+### Compacted or Retention-Trimmed Topics
 
-Offset delta không bằng số record có thể đọc. Compaction và retention có thể làm mất record cũ theo policy, nhưng không làm offset được đánh số lại. Đừng diễn giải offset lag như số business event chính xác.
+Offset deltas do not equal readable record counts. Compaction and retention remove old records per policy without renumbering offsets. Do not interpret offset lag as exact business event counts.
 
-### Retry và duplicate
+### Retries and Duplicates
 
-Record có thể được xử lý lại sau crash hoặc rebalance. Event-level E2E nên định danh theo event ID và quy định completion lần đầu hay completion cuối; nếu không, duplicate có thể làm sai latency distribution và success ratio.
+Records can be reprocessed after crashes or rebalances. Event-level E2E must key by event ID and specify whether first completion or final completion counts; otherwise, duplicates distort latency distributions and success ratios.
 
-## 13. Instrumentation và metric gợi ý
+## 13. Suggested Instrumentation and Metrics
 
-Các metric dưới đây là ví dụ do ứng dụng/exporter định nghĩa; tên metric built-in và label thực tế phụ thuộc Kafka client, exporter và version:
+The metrics below are application/exporter-defined examples; actual built-in metric names and labels depend on the Kafka client, exporter, and version:
 
 ~~~text
 kafka_consumer_offset_lag{topic,partition,group}
@@ -309,95 +309,95 @@ event_oldest_pending_age_seconds{flow,topic}
 event_completion_total{flow,result}
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Offset lag: đo vị trí log so với checkpoint hoặc processed watermark đã chọn.
-- Record age: đo timestamp của oldest pending event so với thời điểm hiện tại.
-- In-flight: số record đã nhận nhưng chưa hoàn tất.
-- Processed offset: watermark liên tục do ứng dụng xác nhận.
-- E2E histogram: thời gian từ business acceptance đến business completion.
+- Offset lag: log position minus chosen checkpoint or processed watermark.
+- Record age: oldest pending event timestamp relative to current time.
+- In-flight: records received but not yet finished.
+- Processed offset: contiguous watermark confirmed by the application.
+- E2E histogram: duration from business acceptance to business completion.
 
-Đặt tên metric và tài liệu hóa rõ nguồn offset, timestamp semantics, boundary LEO/HW/LSO, trạng thái completion và đơn vị. Không dùng cùng một metric name cho committed lag và position lag.
+Name metrics clearly and document offset source, timestamp semantics, LEO/HW/LSO boundary, completion states, and units. Never reuse the same metric name for committed lag and position lag.
 
-Tránh label có cardinality cao như event ID, order ID, customer ID hoặc raw exception. Partition label có thể tăng theo số partition; chỉ bật chi tiết này ở mức cần thiết và kiểm soát số series. Dùng trace/log cho drill-down chi tiết.
+Avoid high-cardinality labels such as event ID, order ID, customer ID, or raw exceptions. Partition labels scale with partition count; enable that granularity only as needed and keep series counts bounded. Use traces/logs for fine-grained drill-down.
 
-## 14. Alerting theo đúng loại tín hiệu
+## 14. Alerting on the Right Signal
 
-Không tạo một alert chung tên “Kafka lag high” rồi dùng nó cho mọi vấn đề. Mỗi phép đo cần ngưỡng và hành động khác nhau:
+Do not create one generic "Kafka lag high" alert for every issue. Each measurement calls for different thresholds and actions:
 
-| Alert | Ví dụ điều kiện | Hành động đầu tiên |
+| Alert | Example Condition | First Action |
 |---|---|---|
-| Offset lag tăng liên tục | Lag tăng nhiều cửa sổ liên tiếp và processing rate thấp hơn input rate | Kiểm tra consumer capacity, assignment và partition skew |
-| Oldest record age vượt deadline | Event cũ nhất chưa xử lý vượt 2 phút ở payment flow | Xác định partition, consumer và downstream dependency |
-| E2E latency SLO burn | Tỷ lệ payment hoàn tất trong 120 giây giảm dưới mục tiêu | Theo trace phân rã publish, queue, process và sink |
-| In-flight queue tăng | Poll rate cao nhưng completion rate thấp | Kiểm tra executor, backpressure và xử lý bất đồng bộ |
-| Consumer không hoạt động | Không có poll/heartbeat hoặc group member mất | Kiểm tra process, rebalance, network và deployment |
+| Offset lag growing continuously | Lag grows over consecutive windows and processing rate < input rate | Check consumer capacity, assignments, and partition skew |
+| Oldest record age breaches deadline | Oldest pending event exceeds 2 minutes on payment flow | Identify partition, consumer, and downstream dependency |
+| E2E latency SLO burn | Ratio of payments completed within 120 seconds drops below target | Follow traces across publish, queue, process, and sink |
+| In-flight queue growing | High poll rate with low completion rate | Check executor, backpressure, and async handling |
+| Consumer inactive | No poll/heartbeats or missing group member | Check processes, rebalances, network, and deployments |
 
-Chọn ngưỡng theo business deadline, tốc độ event, khả năng drain backlog và tier của luồng. Một ngưỡng 10.000 offset có thể phù hợp với analytics nhưng quá cao với payment.
+Choose thresholds by business deadline, event rate, backlog drain capacity, and flow tier. A 10,000-offset threshold might suit analytics while being far too high for payments.
 
-## 15. Ví dụ đọc dashboard
+## 15. Dashboard Reading Examples
 
-Giả sử dashboard cho thấy:
+Suppose a dashboard shows:
 
-- Tổng offset lag: 300.
-- Partition có max lag: 270.
-- Oldest pending record age: 9 phút.
+- Total offset lag: 300.
+- Max partition lag: 270.
+- Oldest pending record age: 9 minutes.
 - Consumer processing p95: 40 ms.
-- End-to-end latency p99: 9 phút 20 giây.
+- End-to-end latency p99: 9 minutes 20 seconds.
 
-Diễn giải:
+Interpretation:
 
-1. Lag tập trung ở một partition, không phải toàn group.
-2. Record cũ nhất đã chờ lâu, dù số offset không lớn.
-3. Processing p95 thấp cho thấy mỗi record được xử lý nhanh khi tới lượt.
-4. Có thể partition không được consume, consumer assignment bị lệch, hoặc input key skew.
-5. Nếu record age được tính từ cùng mốc business acceptance/occurredAt với E2E, hai giá trị gần nhau cho thấy phần lớn thời gian bị mất trước khi processing bắt đầu. Nếu age dùng LogAppendTime, nó chỉ đo thời gian từ lúc broker append và không bao gồm thời gian trước đó.
+1. Lag is concentrated on one partition rather than the whole group.
+2. The oldest record has waited a long time even though offset count is small.
+3. Low processing p95 shows individual records process quickly once reached.
+4. Possible causes: the partition is not being consumed, consumer assignment is skewed, or input keys are skewed.
+5. If record age uses the same business acceptance/`occurredAt` baseline as E2E, their close values indicate most time is spent before processing begins. If age uses `LogAppendTime`, it measures only time since broker append and excludes pre-append time.
 
-Hướng điều tra: xem assignment/member, input rate theo partition, heartbeat/rebalance, oldest timestamp của record chưa hoàn tất và tình trạng dependency. Không tăng toàn bộ consumer ngay nếu partition count hoặc assignment là giới hạn.
+Investigation path: check assignments/members, per-partition input rates, heartbeats/rebalances, oldest timestamp of incomplete records, and dependency health. Do not blindly scale all consumers if partition count or assignment is the limiting factor.
 
-Một trường hợp khác:
+Another case:
 
-- Offset lag: 50.000.
-- Oldest pending age: 4 giây.
+- Offset lag: 50,000.
+- Oldest pending age: 4 seconds.
 - Consumer processing p95: 20 ms.
-- Input rate vừa tăng đột biến gấp 10 lần.
+- Input rate just spiked 10x.
 
-Đây có thể là burst backlog mà consumer đang xử lý nhanh. Cần theo dõi lag có giảm không và tính drain time; chưa chắc đã là sự cố nếu age vẫn nằm trong deadline.
+This may be a burst backlog that the consumer is draining rapidly. Watch whether lag decreases and calculate drain time; it may not be an incident if age stays within deadline.
 
-## 16. Công thức ước lượng thời gian xử lý backlog
+## 16. Backlog Drain Time Estimation Formula
 
-Nếu input tiếp tục đến với tốc độ λ event/giây và consumer xử lý được μ event/giây, khi μ lớn hơn λ, thời gian drain gần đúng:
+If input continues arriving at rate λ events/second and the consumer processes at μ events/second, when μ > λ, approximate drain time is:
 
 \[
 T_{drain} \approx \frac{B}{\mu - \lambda}
 \]
 
-Trong đó B là số event backlog ước lượng, không nhất thiết bằng offset lag tuyệt đối vì offset gap/compaction/transaction có thể làm hai giá trị khác nhau.
+Where `B` is the estimated backlog event count, not necessarily equal to absolute offset lag because offset gaps/compaction/transactions can cause them to diverge.
 
-Ví dụ backlog thực tế 24.000 event, input rate 100 event/s, processing rate 500 event/s:
+Example with actual backlog of 24,000 events, input rate 100 events/s, and processing rate 500 events/s:
 
 \[
-T_{drain} \approx \frac{24.000}{500 - 100} = 60\text{ giây}
+T_{drain} \approx \frac{24,000}{500 - 100} = 60\text{ seconds}
 \]
 
-Nếu processing rate chỉ bằng hoặc thấp hơn input rate, backlog không thể giảm. Khi đó cần tăng capacity, giảm ingress hoặc khắc phục bottleneck downstream. Công thức là ước lượng steady-state; partition skew, retry, batch, latency variance và rate limit có thể làm thời gian thực tế dài hơn.
+If processing rate equals or falls below input rate, the backlog cannot shrink. You must scale capacity, reduce ingress, or fix the downstream bottleneck. This formula is a steady-state estimate; partition skew, retries, batching, latency variance, and rate limits can make actual drain times longer.
 
-## 17. Production checklist
+## 17. Production Checklist
 
-- [ ] Tài liệu hóa offset lag đang dùng committed offset hay consumer position.
-- [ ] Xác định reference boundary là LEO, HW hay LSO và isolation level của consumer.
-- [ ] Theo dõi lag riêng từng topic-partition, có sum và max.
-- [ ] Không coi offset delta là số business record chính xác trong topic compacted/transactional.
-- [ ] Theo dõi oldest pending record age với timestamp semantics rõ ràng.
-- [ ] Phân biệt CreateTime, LogAppendTime và business occurredAt.
-- [ ] Đồng bộ clock; dùng monotonic clock để đo duration trong process.
-- [ ] Với xử lý bất đồng bộ, đo in-flight và processed contiguous watermark.
-- [ ] Đo end-to-end latency từ business acceptance đến sink/business completion.
-- [ ] Dùng event ID/correlation ID để nối trace mà không đưa ID vào metric label.
-- [ ] Kết hợp offset lag, record age, processing duration và E2E latency.
-- [ ] Có alert riêng cho lag tăng, age vượt deadline, E2E SLO burn và consumer không hoạt động.
-- [ ] Đặt ngưỡng theo tier và business deadline, không dùng một ngưỡng cho mọi topic.
-- [ ] Kiểm thử partition skew, consumer pause, async processing, rebalance và downstream outage.
-- [ ] Có runbook xác định partition/consumer/dependency gây trễ và xác nhận backlog đã drain.
+- [ ] Document whether offset lag uses committed offset or consumer position.
+- [ ] Identify reference boundary (LEO, HW, or LSO) and consumer isolation level.
+- [ ] Track lag per topic-partition with both sum and max.
+- [ ] Do not treat offset delta as exact business record count in compacted/transactional topics.
+- [ ] Track oldest pending record age with explicit timestamp semantics.
+- [ ] Distinguish `CreateTime`, `LogAppendTime`, and business `occurredAt`.
+- [ ] Synchronize clocks; use monotonic clocks for in-process durations.
+- [ ] For asynchronous processing, track in-flight counts and contiguous processed watermarks.
+- [ ] Measure end-to-end latency from business acceptance to sink/business completion.
+- [ ] Use event ID/correlation ID to link traces without putting IDs in metric labels.
+- [ ] Combine offset lag, record age, processing duration, and E2E latency.
+- [ ] Create distinct alerts for growing lag, deadline-exceeding age, E2E SLO burn, and inactive consumers.
+- [ ] Set thresholds by tier and business deadline rather than one threshold for all topics.
+- [ ] Test partition skew, consumer pauses, async processing, rebalances, and downstream outages.
+- [ ] Maintain a runbook to pinpoint delaying partitions/consumers/dependencies and verify backlog drain.
 
-Offset lag cho biết khoảng cách vị trí trong log; record age cho biết event cũ nhất đang chờ đã tồn tại bao lâu; end-to-end latency cho biết người dùng phải đợi bao lâu để nhận kết quả. Dùng riêng lẻ từng metric dễ dẫn tới kết luận sai. Kết hợp cả ba, theo dõi ở cấp partition và định nghĩa timestamp/offset boundary rõ ràng sẽ giúp phát hiện backlog thực sự, tìm đúng bottleneck và bảo vệ SLO nghiệp vụ.
+Offset lag measures log-position distance; record age measures how long the oldest pending event has waited; end-to-end latency measures how long users wait for outcomes. Using any one metric alone easily leads to wrong conclusions. Combining all three, monitoring at partition granularity, and defining clear timestamp/offset boundaries lets you detect real backlogs, locate exact bottlenecks, and protect business SLOs.

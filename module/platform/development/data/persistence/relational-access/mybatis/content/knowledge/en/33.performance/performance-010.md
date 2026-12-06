@@ -1,171 +1,171 @@
-# Định cỡ connection pool theo năng lực xử lý của cơ sở dữ liệu
+# Sizing Connection Pools Based on Database Processing Capacity
 
-Connection pool quyết định ứng dụng có thể cho bao nhiêu tác vụ dùng kết nối tới cơ sở dữ liệu cùng lúc. Tăng pool có thể giảm thời gian chờ lấy kết nối, nhưng cũng có thể đẩy quá nhiều công việc vào database, làm truy vấn chậm hơn và cuối cùng tăng độ trễ của mọi yêu cầu.
+A connection pool controls how many tasks in an application can hold database connections concurrently. Enlarging the pool can reduce wait time for acquiring a connection, yet it can also push too much work onto the database, slowing queries and ultimately raising latency for every request.
 
-Bài học thuộc chương **Hiệu năng** của module **MYBATIS**. Mục tiêu là chọn kích thước pool từ thời gian giữ kết nối, mức đồng thời database xử lý hiệu quả và tổng số instance đang chạy. MyBatis sử dụng datasource/JDBC được cấu hình; nó không tự biến một pool lớn thành năng lực xử lý lớn hơn.
+This lesson belongs to the **Performance** chapter of the **MYBATIS** module. The goal is to size pools from connection hold time, the concurrency level the database handles effectively, and total running instances. MyBatis uses the configured datasource/JDBC; it does not turn a larger pool into greater database processing capacity.
 
-## 1. Pool giới hạn đồng thời, không tạo thêm công suất
+## 1. Pools Bound Concurrency; They Do Not Add Capacity
 
-Một hệ thống truy cập dữ liệu có ít nhất hai nơi chờ:
+A data-access system has at least two places where waiting occurs:
 
 ```text
-Tác vụ ứng dụng
-  -> chờ connection trong pool
-  -> giữ connection
-  -> chờ/hoạt động tại database
-  -> trả connection
+Application task
+  -> wait for connection in pool
+  -> hold connection
+  -> wait/execute at database
+  -> return connection
 ```
 
-Pool nhỏ có thể khiến tác vụ chờ bên ứng dụng. Pool lớn có thể chuyển hàng chờ sang database, nơi công việc còn cạnh tranh CPU, I/O, bộ nhớ, lock và log giao dịch.
+A small pool can make tasks wait on the application side. A large pool can shift the queue to the database, where tasks also compete for CPU, I/O, memory, locks, and transaction logs.
 
-Nếu database xử lý hiệu quả khoảng một mức đồng thời nhất định, vượt mức đó có thể làm throughput gần như không tăng trong khi p95, lock wait và thời gian giữ connection tăng rõ rệt.
+If a database processes efficiently up to a certain concurrency level, exceeding it can leave throughput flat while p95, lock waits, and connection hold times climb noticeably.
 
-Vì vậy, mục tiêu không phải làm cho số pending luôn bằng 0 bằng mọi giá. Mục tiêu là đạt throughput và độ trễ cần thiết trong ngân sách tài nguyên, với hành vi quá tải có kiểm soát.
+Therefore, the goal is not forcing pending counts to zero at all costs. The goal is meeting target throughput and latency within resource budgets, with controlled overload behavior.
 
-## 2. Phân biệt các con số dễ bị nhầm
+## 2. Distinguish Commonly Confused Numbers
 
-| Con số | Ý nghĩa | Không đồng nghĩa với |
+| Number | Meaning | Not Equivalent To |
 | --- | --- | --- |
-| Giới hạn kết nối của database | Số kết nối server cho phép theo cấu hình | Số truy vấn nặng chạy tốt cùng lúc |
-| `maximumPoolSize` | Trần connection của một pool | Tổng ngân sách của cả hệ thống |
-| `minimumIdle` | Mức connection rỗi mà pool cố duy trì theo cơ chế của nó | Số query luôn chạy song song |
-| Active/borrowed connection | Connection đang được tác vụ giữ | Mọi connection đều đang dùng CPU database |
-| Pending/waiting tasks | Tác vụ chờ lấy connection | Chắc chắn cần tăng pool |
-| Số thread HTTP | Năng lực tiếp nhận/chạy tác vụ ở tầng web | Số connection cần bằng đúng số thread |
+| Database connection limit | Maximum connections allowed by server configuration | Number of heavy queries running well simultaneously |
+| `maximumPoolSize` | Connection ceiling of one pool | Total budget of the entire system |
+| `minimumIdle` | Idle connections the pool tries to maintain per its mechanism | Number of queries always running in parallel |
+| Active/borrowed connections | Connections currently held by tasks | Every connection actively using database CPU |
+| Pending/waiting tasks | Tasks waiting to borrow a connection | Proof that the pool must be enlarged |
+| HTTP thread count | Web-layer capacity to accept/run tasks | Exact number of connections needed |
 
-Một connection active có thể đang chờ lock, chờ mạng hoặc bị ứng dụng giữ trong lúc gọi dịch vụ khác. Đọc metric active mà không xem công việc bên trong sẽ dễ dẫn đến quyết định sai.
+An active connection may be waiting on a lock, waiting on network, or held by the application while calling another service. Reading active metrics without looking inside the work easily leads to wrong decisions.
 
-Số connection đang mở cũng khác số query đồng thời: connection idle thường không chạy query, nhưng vẫn chiếm tài nguyên và ngân sách kết nối của server.
+Open connections also differ from concurrent queries: idle connections usually run no queries, yet still consume server resources and connection budget.
 
-## 3. Vòng đời connection trong ứng dụng MyBatis
+## 3. Connection Lifecycle in a MyBatis Application
 
-Trong MyBatis thuần, `SqlSession` quản lý một phạm vi làm việc với executor và giao dịch. Việc tạo session không nhất thiết lấy ngay một JDBC connection; connection thường được lấy khi đường thực thi thực sự cần tới database, tùy transaction factory và datasource.
+In plain MyBatis, `SqlSession` manages a scope of work with an executor and transaction. Creating a session does not necessarily borrow a JDBC connection immediately; a connection is typically acquired when execution actually needs the database, depending on the transaction factory and datasource.
 
-Khi đã lấy connection, thời gian giữ phụ thuộc phạm vi session/giao dịch và cấu hình liên quan. Với MyBatis-Spring, session và connection thường được gắn với giao dịch do Spring quản lý.
+Once acquired, hold time depends on session/transaction scope and relevant settings. With MyBatis-Spring, sessions and connections are typically bound to Spring-managed transactions.
 
-Các tình huống làm thời gian giữ tăng:
+Situations that increase hold time:
 
-- Giao dịch bao nhiều truy vấn hoặc cập nhật.
-- Nested select/N+1 kéo dài một use case.
-- Duyệt cursor chậm trong khi ResultSet còn mở.
-- Batch lớn hoặc commit chậm.
-- Chờ lock trong database.
-- Gọi HTTP, đọc tệp hoặc chờ tác vụ khác sau khi đã lấy connection nhưng trước khi kết thúc giao dịch.
+- Transactions spanning many queries or updates.
+- Nested selects / N+1 prolonging a use case.
+- Slow cursor iteration while the ResultSet stays open.
+- Large batches or slow commits.
+- Lock waits inside the database.
+- HTTP calls, file reads, or other waits after acquiring a connection but before ending the transaction.
 
-Proxy datasource, cơ chế lấy connection trì hoãn hoặc cấu hình transaction manager có thể thay đổi thời điểm cụ thể. Cần đo thời điểm borrow/return thật thay vì suy từ số dòng trong method.
+Datasource proxies, lazy connection acquisition mechanisms, or transaction manager settings can shift exact timing. Measure actual borrow/return timestamps rather than guessing from lines of code in a method.
 
-Không chia sẻ một `SqlSession` thuần giữa nhiều luồng để “tiết kiệm connection”. `SqlSessionTemplate` của Spring có cách điều phối khác, nhưng mỗi giao dịch đồng thời vẫn phải tuân theo nhu cầu connection thực tế.
+Never share one plain `SqlSession` across threads to “save connections”. Spring's `SqlSessionTemplate` coordinates differently, yet each concurrent transaction still follows actual connection demand.
 
-## 4. Dùng thời gian giữ connection để ước lượng nhu cầu trung bình
+## 4. Use Connection Hold Time to Estimate Average Demand
 
-Trong trạng thái ổn định, định luật Little cho quan hệ:
-
-```text
-Số connection bị giữ trung bình
-  ≈ tốc độ các lượt sử dụng connection
-    × thời gian giữ trung bình của mỗi lượt
-```
-
-Nếu mỗi yêu cầu dùng một lượt connection, lưu lượng 60 yêu cầu/giây và giữ connection trung bình 80 ms:
+In steady state, Little's Law gives the relationship:
 
 ```text
-60 × 0,080 = 4,8 connection trung bình
+Average connections held
+  ≈ rate of connection usage sessions
+    × average hold duration per use
 ```
 
-Đây là một ước lượng trung bình, không phải kết luận “đặt pool bằng 5”. Burst, phân phối đuôi dài, mức đồng thời, mục tiêu độ trễ và năng lực database vẫn cần được kiểm tra.
-
-Cũng không thay 80 ms bằng thời gian một SQL nếu giao dịch giữ connection 250 ms. Đại lượng cần dùng là thời gian connection bị tác vụ chiếm, kể cả khoảng chờ bên trong.
-
-Nếu một yêu cầu dùng nhiều lượt hoặc nhiều pool, phải tính các lượt tương ứng. Có thể nhìn tổng connection-seconds của các lượt giữ trên mỗi yêu cầu, rồi tách theo pool/database để lập ngân sách.
-
-Không nhân lưu lượng peak với p95 một cách máy móc rồi gọi đó là kết quả của định luật Little. Quan hệ trên sử dụng giá trị trung bình trong điều kiện phù hợp; percentile và burst cần đánh giá riêng bằng phép đo tải.
-
-## 5. Vì sao tăng pool có thể làm tình hình xấu hơn?
-
-Giả sử database đang gần giới hạn xử lý hiệu quả. Tăng số connection cho phép nhiều truy vấn đồng thời hơn:
+If each request uses one connection lease, arrival rate is 60 requests/second, and average hold time is 80 ms:
 
 ```text
-đồng thời tăng
-  -> cạnh tranh CPU/I/O/lock tăng
-  -> mỗi thao tác mất lâu hơn
-  -> connection bị giữ lâu hơn
-  -> pool tiếp tục đầy và hàng chờ tăng
+60 × 0.080 = 4.8 connections on average
 ```
 
-Vòng phản hồi này giải thích vì sao tăng pool hai lần không đồng nghĩa throughput tăng hai lần. Có trường hợp throughput giảm vì quá nhiều công việc tranh chấp.
+This is an average estimate, not a conclusion to “set pool size to 5”. Bursts, long-tail distributions, concurrency, latency targets, and database capacity still need checking.
 
-Cần phân biệt ba tình huống:
+Also do not replace 80 ms with a single SQL duration if the transaction holds the connection for 250 ms. The quantity needed is the time the connection is occupied by the task, including internal waits.
 
-| Quan sát | Giả thuyết cần kiểm tra |
+If one request uses multiple leases or multiple pools, count the corresponding leases. You can look at total connection-seconds held per request, then break it down per pool/database to build a budget.
+
+Do not mechanically multiply peak rate by p95 and call it Little's Law. That relationship uses averages under steady-state assumptions; percentiles and bursts must be evaluated separately through load testing.
+
+## 5. Why Enlarging the Pool Can Make Things Worse
+
+Suppose the database is already near its efficient processing limit. Increasing connections allows more concurrent queries:
+
+```text
+concurrency rises
+  -> CPU/I/O/lock contention rises
+  -> each operation takes longer
+  -> connections stay held longer
+  -> pool stays full and wait queues grow
+```
+
+This feedback loop explains why doubling the pool does not double throughput. In some cases throughput drops because too many tasks contend.
+
+Distinguish three situations:
+
+| Observation | Hypothesis to Test |
 | --- | --- |
-| Pool có pending, database còn dư tài nguyên, SQL ổn định | Pool có thể đang hạn chế mức đồng thời hữu ích |
-| Pool có pending, database CPU/I/O/lock đã cao | Tăng pool có thể chỉ dồn thêm công việc vào nơi đã quá tải |
-| Pool active cao, database ít hoạt động | Connection có thể bị giữ lâu ngoài SQL, chờ hệ thống khác hoặc rò rỉ |
+| Pool has pending waits, database has headroom, SQL is stable | Pool may be throttling useful concurrency |
+| Pool has pending waits, database CPU/I/O/locks are already high | Enlarging pool may push more work into an overloaded server |
+| Pool active count is high, database shows low activity | Connections may be held long outside SQL, waiting on external systems, or leaked |
 
-Đây là hướng điều tra, không phải quy tắc quyết định từ một metric đơn lẻ. Database ít CPU nhưng I/O hoặc lock wait cao vẫn có thể là nút thắt.
+These are investigative directions, not rules decided from a single metric. Low database CPU with high I/O or lock waits can still be the bottleneck.
 
-## 6. Lập ngân sách cho mọi instance và mọi pool
+## 6. Budget Across All Instances and All Pools
 
-`maximumPoolSize` thường là giới hạn của một pool trong một instance. Tổng phải bao gồm:
+`maximumPoolSize` is normally the limit of one pool in one instance. The total must cover:
 
-- Tất cả replica của dịch vụ.
-- Các datasource đọc/ghi hoặc pool khác cùng trỏ đến một server cần chia ngân sách.
-- Tác vụ batch, scheduler, migration và công cụ vận hành.
-- Dịch vụ khác dùng cùng database.
-- Kết nối dự phòng cho chẩn đoán và quản trị.
-- Số instance tăng tạm khi rolling deployment hoặc autoscaling.
+- All replicas of the service.
+- Read/write datasources or other pools sharing the same server budget.
+- Batch jobs, schedulers, migrations, and operational tools.
+- Other services sharing the same database.
+- Reserve connections for diagnostics and administration.
+- Temporary extra instances during rolling deployments or autoscaling.
 
-### Ví dụ ngân sách minh họa
+### Illustrative Budget Example
 
-Giả sử thử tải và quan sát cho thấy database đáp ứng mục tiêu ở mức khoảng 30 tác vụ truy cập đồng thời cho workload đang xét. Nhóm dành 10 suất cho các công việc khác và khoảng dự phòng, còn ngân sách 20 cho dịch vụ API.
+Suppose load testing and observation show the database meets targets around 30 concurrent access tasks for the workload under study. The team reserves 10 slots for other jobs and headroom, leaving a budget of 20 for the API service.
 
 ```text
-3 replica × pool tối đa 6 = 18
+3 replicas × max pool 6 = 18
 ```
 
-Cấu hình này nằm trong ngân sách minh họa khi có 3 replica. Nếu autoscaling lên 5:
+This configuration stays within the illustrative budget at 3 replicas. If autoscaling scales out to 5:
 
 ```text
 5 × 6 = 30
 ```
 
-Dịch vụ API đã vượt ngân sách 20. Nhóm phải xét pool nhỏ hơn theo số replica tối đa, giới hạn đồng thời cấp dịch vụ hoặc cách phân bổ khác.
+The API service has exceeded its budget of 20. The team must consider smaller pools based on maximum replica count, service-level concurrency limits, or another allocation plan.
 
-Ngay cả khi database cho phép 100 connection, điều đó không xóa giới hạn xử lý hiệu quả đã quan sát. Ngược lại, ngân sách active concurrency và giới hạn số connection mở là hai ràng buộc cần cùng đáp ứng, đặc biệt nếu pool giữ nhiều connection idle.
+Even if the database allows 100 connections, that does not erase the observed effective processing limit. Conversely, the active concurrency budget and open-connection limit are two constraints that must both be satisfied, especially if pools keep many idle connections.
 
-Khi read replica là máy chủ độc lập, cần lập ngân sách theo từng nơi nhận kết nối và workload của nó. Không cộng mọi datasource rồi giả định chúng cùng dùng một năng lực server nếu kiến trúc thực tế đã tách.
+When read replicas are independent servers, budget per target server and its workload. Never sum all datasources and assume they share one server capacity if the architecture separates them.
 
-## 7. Đo những gì trước khi đổi kích thước?
+## 7. What to Measure Before Changing Size?
 
-### Phía pool
+### Pool Side
 
-- Connection đang dùng, rỗi, tổng và trần cấu hình.
-- Số tác vụ đang chờ.
-- Phân phối thời gian borrow connection.
-- Thời gian giữ connection.
-- Timeout, lỗi tạo connection và tốc độ tạo/hủy connection.
+- In-use, idle, total connections, and configured ceiling.
+- Number of waiting tasks.
+- Connection borrow wait time distribution.
+- Connection hold duration.
+- Timeouts, connection creation errors, and connection churn rate.
 
-### Phía ứng dụng/MyBatis
+### Application/MyBatis Side
 
-- Lưu lượng, số giao dịch và số query trên mỗi yêu cầu.
-- Thời gian service, mapper, flush batch và commit.
-- Cursor hoặc lazy load kéo dài/thoát khỏi phạm vi dự kiến.
-- Số yêu cầu đồng thời và hàng chờ ở tầng nhận việc.
-- Thời gian gọi hệ thống ngoài trong giao dịch.
+- Traffic rate, transaction count, and queries per request.
+- Service, mapper, batch flush, and commit durations.
+- Cursors or lazy loads extending/escaping expected scopes.
+- Concurrent request count and admission queues.
+- Time spent calling external systems inside transactions.
 
-### Phía database
+### Database Side
 
-- Query đang chạy, query chờ và loại wait.
-- CPU, I/O, bộ nhớ và log giao dịch.
-- Lock wait, deadlock và giao dịch giữ lâu.
-- Kế hoạch SQL quan trọng và số hàng/dữ liệu phải đọc.
-- Connection từ từng ứng dụng/role nếu có cách phân loại phù hợp.
+- Active queries, waiting queries, and wait types.
+- CPU, I/O, memory, and transaction logs.
+- Lock waits, deadlocks, and long-running transactions.
+- Critical SQL plans and rows/data read.
+- Connections broken down by application/role if distinguishable.
 
-Nên ghép các số đo theo cùng khoảng thời gian và trace đại diện. Một biểu đồ pool ở phút này và biểu đồ database ở phút khác không đủ chứng minh quan hệ nguyên nhân.
+Align measurements over the same time windows and representative traces. A pool chart from one minute and a database chart from another do not prove causality.
 
-## 8. Rút ngắn thời gian giữ trước khi tăng pool
+## 8. Shorten Hold Times Before Enlarging the Pool
 
-Ví dụ cần xem xét:
+Example worth reviewing:
 
 ```java
 @Transactional
@@ -177,24 +177,24 @@ public Receipt placeOrder(OrderCommand command) {
 }
 ```
 
-Sau khi mapper đầu lấy connection, lời gọi payment có thể giữ giao dịch và connection mở trong thời gian chờ mạng. Tăng pool có thể che vấn đề ở tải thấp nhưng không giải quyết thời gian giữ và tính nhất quán giữa hai hệ thống.
+Once the first mapper acquires a connection, the payment call can keep the transaction and connection open during network waits. Increasing the pool can mask the problem at low load yet does not solve hold times or cross-system consistency.
 
-Thiết kế lại cần dựa trên nghiệp vụ, chẳng hạn trạng thái trung gian, idempotency hoặc quy trình xử lý sự kiện phù hợp. Không đơn giản kéo lời gọi ra ngoài giao dịch mà bỏ qua khả năng thanh toán thành công nhưng lưu đơn thất bại.
+Redesign must reflect business semantics, such as intermediate statuses, idempotency, or an appropriate event workflow. Do not simply pull the call out of the transaction while ignoring the case where payment succeeds yet saving the order fails.
 
-Các cải thiện khác có thể gồm:
+Other improvements can include:
 
-- Sửa SQL đọc nhiều hoặc chờ lock không cần thiết.
-- Gom truy vấn để giảm N+1.
-- Giới hạn dữ liệu và thời gian duyệt cursor.
-- Chia phạm vi giao dịch batch khi nghiệp vụ cho phép.
-- Tạo DTO và hoàn tất dữ liệu cần thiết trước khi rời phạm vi truy cập.
-- Đóng session/cursor ở mọi nhánh kết thúc hoặc lỗi.
+- Fixing SQL that reads too much or waits needlessly on locks.
+- Batching queries to eliminate N+1.
+- Bounding cursor data and iteration duration.
+- Splitting batch transaction scopes when business rules allow.
+- Constructing DTOs and completing required data reads before leaving the access scope.
+- Closing sessions/cursors along every normal and error exit path.
 
-Nếu cùng lưu lượng mà thời gian giữ giảm một nửa, nhu cầu connection trung bình cũng có thể giảm đáng kể. Đây thường là lợi ích bền vững hơn việc chỉ mở thêm kết nối.
+If hold duration halves at the same traffic, average connection demand can also drop significantly. That is usually a more sustainable win than simply opening more connections.
 
-## 9. Cấu hình minh họa với Spring Boot và HikariCP
+## 9. Illustrative Configuration With Spring Boot and HikariCP
 
-Với ứng dụng thực sự dùng HikariCP qua cấu hình datasource của Spring Boot:
+For an application actually using HikariCP via Spring Boot datasource configuration:
 
 ```yaml
 spring:
@@ -205,110 +205,110 @@ spring:
       connection-timeout: 1000
 ```
 
-Các giá trị chỉ minh họa cho một thử nghiệm có ngân sách; không phải khuyến nghị chung cho mọi ứng dụng MyBatis.
+Values illustrate a budgeted experiment; they are not universal recommendations for every MyBatis application.
 
-- `maximum-pool-size` giới hạn tổng connection của pool.
-- `minimum-idle` mô tả mục tiêu connection rỗi theo cơ chế pool.
-- `connection-timeout` trong cấu hình này dùng mili giây và giới hạn chờ lấy connection theo cơ chế HikariCP.
+- `maximum-pool-size` caps total connections in the pool.
+- `minimum-idle` specifies the idle connection target per pool mechanics.
+- `connection-timeout` here is in milliseconds and limits connection wait per HikariCP mechanics.
 
-Một project có datasource tự tạo hoặc nhiều datasource có thể không dùng prefix trên cho mọi pool. Cần kiểm tra cấu hình đã được bind vào đúng datasource mà `SqlSessionFactory` sử dụng.
+A project with manually constructed datasources or multiple datasources may not bind this prefix to every pool. Verify that configuration actually binds to the datasource used by `SqlSessionFactory`.
 
-Không áp dụng tên thuộc tính Hikari cho pool khác như thể chúng có cùng API. Cũng không đặt kích thước pool bằng số thread web chỉ vì hai cấu hình cùng thuộc phần server.
+Do not apply Hikari property names to other pool implementations as if they share the same API. Also do not set pool size equal to web thread count merely because both settings live on the server side.
 
-### Connection timeout không phải query timeout
+### Connection Timeout Is Not Query Timeout
 
-| Loại giới hạn | Phần công việc liên quan |
+| Limit Type | Work Scope Covered |
 | --- | --- |
-| Chờ connection | Tác vụ chưa được cấp connection |
-| Statement/query timeout | Thao tác JDBC/SQL theo hỗ trợ của driver |
-| Transaction timeout | Phạm vi giao dịch theo framework và cơ chế áp dụng |
-| Network/socket timeout | Chờ I/O mạng theo driver |
-| Request deadline | Ngân sách toàn yêu cầu ở tầng ứng dụng/hạ tầng |
+| Connection wait | Task not yet granted a connection |
+| Statement/query timeout | JDBC/SQL operation as supported by the driver |
+| Transaction timeout | Transaction scope per framework and enforcement mechanism |
+| Network/socket timeout | Network I/O waits per driver |
+| Request deadline | End-to-end budget at application/infrastructure layers |
 
-Chúng cần nhất quán với ngân sách độ trễ, nhưng không bảo đảm cộng thành một công thức thời gian chính xác. Driver có thể có độ trễ hủy truy vấn hoặc các semantics khác. Cần kiểm thử cách timeout lan truyền và giải phóng tài nguyên.
+These must align with latency budgets, yet they do not guarantee summing into an exact timing formula. Drivers may incur query-cancellation delays or differing semantics. Test how timeouts propagate and release resources.
 
-Tăng timeout chỉ làm hàng chờ sống lâu hơn khi nguyên nhân là quá tải kéo dài. Nó không tạo thêm throughput.
+Increasing timeouts only lets queues live longer when the cause is sustained overload. It creates no extra throughput.
 
-## 10. Thử tải để tìm vùng hoạt động phù hợp
+## 10. Load Test to Find the Effective Operating Region
 
-Một quy trình thực hành:
+A practical process:
 
-1. Chọn workload đại diện, gồm tỷ lệ đọc/ghi và các truy vấn nặng quan trọng.
-2. Giữ dữ liệu, SQL, driver, số replica và môi trường ổn định.
-3. Thử vài kích thước pool trong phạm vi ngân sách đã xác định.
-4. Tăng tải có kiểm soát ở mỗi cấu hình.
-5. Theo dõi throughput, p50/p95/p99, timeout, pool wait và server wait.
-6. Xác định vùng trước khi tăng đồng thời chỉ làm độ trễ tăng mà throughput không tăng tương ứng.
-7. Chọn cấu hình có khoảng dự phòng cho biến động và nhiệm vụ vận hành.
+1. Choose a representative workload covering read/write ratios and key heavy queries.
+2. Keep data, SQL, driver, replica count, and environment stable.
+3. Try several pool sizes within the established budget.
+4. Increase load in a controlled manner per configuration.
+5. Track throughput, p50/p95/p99, timeouts, pool waits, and server waits.
+6. Identify the region before raising concurrency only raises latency without commensurate throughput gains.
+7. Pick a configuration with headroom for variance and operational tasks.
 
-Kết quả có thể có hình dạng:
+Results may look like:
 
 ```text
-Pool nhỏ:       throughput bị giới hạn, chờ connection tăng.
-Pool vừa đủ:    đạt mục tiêu, server ổn định, đuôi trễ chấp nhận được.
-Pool quá lớn:   thêm cạnh tranh, p95 tăng, throughput ít cải thiện.
+Small pool:      throughput throttled, connection waits climb.
+Right-sized:     meets targets, server stable, tail latency acceptable.
+Oversized pool:  added contention, p95 rises, throughput barely improves.
 ```
 
-Đây là hình dạng để kiểm chứng, không phải một định luật rằng mọi workload đều có cùng điểm tối ưu.
+This is a pattern to verify, not a law stating every workload has the same sweet spot.
 
-Phép thử phải ghi nhận thời gian chờ thực tế của tác vụ. Nếu công cụ phát tải tự giảm tốc khi hệ thống chậm và không mô tả rõ mô hình đó, số đo có thể che tình trạng quá tải ở tốc độ đến cố định.
+Tests must record actual task wait times. If a load generator slows down automatically when the system slows and does not report that model clearly, measurements can hide overload at a fixed arrival rate.
 
-Không chỉ thử SELECT rất nhẹ rồi dùng kết quả cho giao dịch ghi có lock hoặc tác vụ báo cáo lớn. Năng lực database phụ thuộc workload, không chỉ số core hay số connection.
+Do not test only lightweight SELECTs and apply the result to lock-heavy writes or large reporting jobs. Database capacity depends on workload, not just core count or connection count.
 
-## 11. Bảo vệ trước burst và tác vụ dài
+## 11. Protect Against Bursts and Long-Running Tasks
 
-Một pool là một giới hạn nhưng không phải chiến lược quá tải hoàn chỉnh. Khi quá nhiều yêu cầu đến, hàng chờ không giới hạn ở tầng ứng dụng có thể tiêu tốn thread, bộ nhớ và ngân sách deadline.
+A pool is a bound, not a complete overload strategy. When too many requests arrive, unbounded queues at the application layer can exhaust threads, memory, and deadline budgets.
 
-Cần xét:
+Consider:
 
-- Giới hạn đồng thời cho tác vụ nặng.
-- Hàng chờ có kích thước và thời gian chờ phù hợp.
-- Chính sách từ chối hoặc trả lỗi có ý nghĩa khi quá tải.
-- Retry có giới hạn, backoff và chỉ áp dụng cho lỗi phù hợp.
-- Lịch chạy batch/báo cáo để không chiếm toàn bộ ngân sách API.
+- Concurrency limits for heavy tasks.
+- Queues with bounded size and appropriate wait limits.
+- Meaningful rejection or error policies under overload.
+- Bounded retries with backoff, applied only to eligible errors.
+- Scheduling batches/reports so they do not consume the entire API budget.
 
-Tách pool cho API và batch có thể giúp phân bổ connection, nhưng hai pool vẫn cạnh tranh cùng CPU/I/O/lock nếu dùng một database. Tổng giới hạn và lịch tác vụ phải cùng đáp ứng ngân sách server.
+Separating pools for API and batch traffic helps allocate connections, yet both pools still compete for the same CPU/I/O/locks when hitting one database. Combined limits and job schedules must still fit the server budget.
 
-Retry ngay khi hết thời gian chờ connection có thể làm burst lớn hơn. Không coi mọi timeout pool là lỗi tạm thời cần thử lại tức thì.
+Retrying immediately upon connection timeout can amplify bursts. Do not treat every pool timeout as a transient error to retry at once.
 
-## 12. Nhận diện connection giữ lâu và rò rỉ
+## 12. Spotting Long-Held Connections and Leaks
 
-Các dấu hiệu cần điều tra:
+Signs to investigate:
 
-- Active connection tăng nhưng không giảm sau khi tải kết thúc.
-- Một số giao dịch tồn tại rất lâu.
-- Tác vụ chờ tăng dù throughput thấp.
-- Stack hoặc trace cho thấy giữ session/cursor qua callback, stream hoặc thao tác ngoài database.
+- Active connections rise and do not drop after load subsides.
+- Certain transactions stay alive very long.
+- Waiting tasks grow despite low throughput.
+- Stacks or traces show sessions/cursors retained across callbacks, streams, or non-database work.
 
-Cơ chế cảnh báo connection giữ lâu của pool có thể cung cấp stack tại thời điểm mượn. Một cảnh báo như vậy không tự chứng minh rò rỉ: một truy vấn hoặc giao dịch hợp lệ nhưng quá lâu cũng có thể kích hoạt nó.
+Pool leak-detection warnings can provide a stack trace from borrow time. Such a warning does not by itself prove a leak: a valid yet overly long query or transaction can also trigger it.
 
-Đối chiếu thời gian borrow/return, trace nghiệp vụ và trạng thái server. Sau khi sửa, kiểm tra các nhánh thành công, exception, timeout và kết thúc sớm đều trả tài nguyên đúng.
+Compare borrow/return timestamps, business traces, and server state. After fixing, verify normal returns, exceptions, timeouts, and early exits all release resources cleanly.
 
-Với cursor MyBatis, method tạo cursor kết thúc chưa phải việc đọc đã xong. Cần phạm vi đóng cursor/session rõ ràng và thời gian giữ connection phải tính cả quá trình duyệt.
+With MyBatis cursors, the cursor-creating method returning does not mean reading is finished. Maintain explicit cursor/session closing scope, and include the entire iteration in connection hold time.
 
-## 13. Các kiểu số liệu và hướng xử lý
+## 13. Observation Patterns and Next Actions
 
-| Quan sát phối hợp | Hướng kiểm chứng tiếp |
+| Correlated Observations | Next Hypothesis to Verify |
 | --- | --- |
-| Borrow wait cao, SQL nhanh, server còn dư, không có giữ lâu | Thử tăng pool có kiểm soát trong ngân sách tổng |
-| Borrow wait cao, server đã có hàng chờ lớn | Giảm công việc, tối ưu SQL hoặc giới hạn đồng thời |
-| Active cao, nhiều giao dịch idle trong transaction | Rút ngắn phạm vi giao dịch và tìm chờ ngoài SQL |
-| Pool có nhiều idle nhưng API chậm | Tìm nút thắt khác: CPU Java, hệ thống ngoài, serialize hoặc SQL cụ thể |
-| Sau tăng replica, database chậm dù mỗi replica ít tải | Tính lại tổng pool và tổng đồng thời |
-| Batch làm API tăng p95 vào cùng giờ | Phân bổ ngân sách, giới hạn/lập lịch tác vụ batch |
-| Tạo connection liên tục, có lỗi xác thực/mạng | Kiểm tra vòng đời kết nối và hạ tầng, không chỉ kích thước |
+| High borrow wait, fast SQL, server has headroom, no long holds | Test increasing pool size carefully within total budget |
+| High borrow wait, server already has deep queues | Reduce work, optimize SQL, or cap concurrency |
+| High active count, many connections idle in transaction | Shorten transaction scope and find waits outside SQL |
+| Pool has plenty of idle connections yet API is slow | Look elsewhere: Java CPU, external systems, serialization, or specific SQL |
+| After scaling replicas, database slows even though each replica has light load | Recompute total pools and total concurrency |
+| Batches spike API p95 at the same hours | Partition budget, throttle/schedule batch jobs |
+| Constant connection churn, auth/network errors | Inspect connection lifecycle and infrastructure, not just size |
 
-Đây là các cặp quan sát để đặt giả thuyết. Mọi thay đổi nên có tiêu chí đo trước/sau và khả năng quay lại cấu hình đã biết.
+These are observation pairs for forming hypotheses. Every change should have before/after criteria and a path back to a known configuration.
 
-## 14. Checklist định cỡ
+## 14. Sizing Checklist
 
-1. Liệt kê tất cả pool và số instance tối đa, gồm rollout/autoscale.
-2. Phân biệt giới hạn connection server với mức đồng thời xử lý hiệu quả đã đo.
-3. Đo lưu lượng lượt dùng connection và phân phối thời gian giữ.
-4. Dùng giá trị trung bình để ước lượng nhu cầu cơ sở, không bỏ qua burst và đuôi dài.
-5. Sửa rò rỉ, giao dịch dài, N+1 và SQL gây chờ trước khi mở rộng vô điều kiện.
-6. Thử vài kích thước trong ngân sách, theo dõi cả ứng dụng và database.
-7. Cấu hình thời gian chờ và giới hạn đồng thời phù hợp deadline.
-8. Kiểm tra lại khi dữ liệu, workload, số replica hoặc năng lực database thay đổi.
+1. List every pool and maximum instance count, including rollouts/autoscaling.
+2. Distinguish server connection limits from measured effective concurrency.
+3. Measure connection lease rates and hold-time distributions.
+4. Use averages to estimate baseline demand without ignoring bursts and long tails.
+5. Fix leaks, long transactions, N+1, and lock-waiting SQL before blindly scaling up.
+6. Test a few sizes within budget while monitoring both application and database.
+7. Configure timeouts and concurrency limits aligned with deadlines.
+8. Re-check whenever data, workload, replica count, or database capacity changes.
 
-Pool tốt là một giới hạn đồng thời phù hợp năng lực database và cách ứng dụng giữ connection. Với MyBatis, SQL, ánh xạ, cursor, batch và ranh giới giao dịch đều góp phần tạo nhu cầu đó; định cỡ đúng cần dựa trên toàn bộ đường truy cập thay vì một con số cấu hình đứng riêng.
+A good pool is a concurrency limit matched to database capacity and how the application holds connections. With MyBatis, SQL, mapping, cursors, batches, and transaction boundaries all shape that demand; proper sizing must rely on the entire access path rather than a single isolated configuration number.

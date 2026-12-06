@@ -1,44 +1,44 @@
-# Mô tả cluster, broker và phân bố replica
+# Describing Clusters, Brokers, and Replica Distribution
 
-Khi vận hành Kafka, cần trả lời được ba câu hỏi: cluster đang có những broker nào, broker nào đang giữ vai trò controller, và các partition của topic đang có leader/replica/ISR trên broker nào. Java Admin API cung cấp AdminClient để lấy thông tin này trực tiếp từ cluster mà không cần tự phân tích log hoặc truy vấn từng broker.
+When operating Kafka, you need to answer three questions: which brokers are in the cluster, which broker acts as the controller, and on which brokers do the topic partitions have their leaders, replicas, and ISRs? The Java Admin API provides `AdminClient` to retrieve this information directly from the cluster without parsing logs manually or querying individual brokers.
 
-Ba thao tác quan trọng là describeCluster() để xem thông tin cluster và broker, describeTopics() để xem phân bố partition/replica, và describeConfigs() để kiểm tra cấu hình broker/topic ảnh hưởng đến replication. Khi cần điều tra dung lượng replica trên ổ đĩa, có thể dùng describeLogDirs().
+Three essential operations are `describeCluster()` to inspect cluster and broker information, `describeTopics()` to inspect partition and replica distribution, and `describeConfigs()` to inspect broker/topic configurations that affect replication. When you need to investigate replica disk usage, you can use `describeLogDirs()`.
 
-## 1. Các thành phần cần phân biệt
+## 1. Components to distinguish
 
-Kafka cluster gồm nhiều broker. Mỗi broker có một ID và phục vụ các request client. Topic được chia thành partition; mỗi partition có một replica assignment trên một hoặc nhiều broker.
+A Kafka cluster consists of multiple brokers. Each broker has an ID and serves client requests. Topics are divided into partitions; each partition has a replica assignment across one or more brokers.
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| Cluster | Tập hợp broker cùng quản lý metadata và dữ liệu Kafka |
-| Broker | Server lưu log partition và phục vụ request producer/consumer |
-| Controller | Thành phần điều phối metadata, leader election và thay đổi topology |
-| Topic | Luồng dữ liệu logic được chia thành các partition |
-| Partition | Log có thứ tự riêng, được lưu trên một hoặc nhiều broker |
-| Leader replica | Replica nhận request ghi và phục vụ đọc theo cấu hình |
-| Follower replica | Replica sao chép dữ liệu từ leader |
-| ISR (In-Sync Replicas) | Các replica đang theo kịp leader theo tiêu chí đồng bộ của Kafka |
-| Offline replica | Replica không khả dụng theo metadata hiện tại |
+| Cluster | Group of brokers jointly managing Kafka metadata and data |
+| Broker | Server storing partition logs and serving producer/consumer requests |
+| Controller | Component coordinating metadata, leader election, and topology changes |
+| Topic | Logical data stream divided into partitions |
+| Partition | Ordered log stored on one or more brokers |
+| Leader replica | Replica handling write requests and serving reads per configuration |
+| Follower replica | Replica replicating data from the leader |
+| ISR (In-Sync Replicas) | Replicas keeping up with the leader under Kafka's synchronization criteria |
+| Offline replica | Replica currently unavailable according to metadata |
 
-Broker ID là định danh số của broker trong cluster. Host và port là địa chỉ kết nối; một broker có thể quảng bá nhiều listener. Vì vậy, không nên coi host:port là định danh bền vững thay cho broker ID.
+Broker ID is the numeric identifier of a broker in the cluster. Host and port are connection addresses; a single broker can advertise multiple listeners. Therefore, do not treat `host:port` as a durable identifier in place of the broker ID.
 
-## 2. AdminClient là gì?
+## 2. What is AdminClient?
 
-AdminClient là client Java dành cho các thao tác quản trị Kafka như:
+`AdminClient` is the Java client for Kafka administrative operations such as:
 
-- Mô tả cluster, broker và controller.
-- Liệt kê topic và mô tả partition.
-- Đọc cấu hình broker/topic.
-- Kiểm tra log directory và replica trên broker.
-- Tạo, xóa, tăng partition hoặc thay đổi cấu hình khi ứng dụng có quyền quản trị.
+- Describing clusters, brokers, and the controller.
+- Listing topics and describing partitions.
+- Reading broker/topic configurations.
+- Inspecting log directories and replicas on brokers.
+- Creating, deleting, adding partitions, or altering configurations when the application holds administrative permissions.
 
-Bài này tập trung vào các API mô tả trạng thái. Các thao tác thay đổi cấu hình hoặc topology cần quy trình vận hành và quyền ACL riêng.
+This lesson focuses on state-describing APIs. Operations that alter configurations or topology require dedicated operational procedures and ACL permissions.
 
-AdminClient là client bất đồng bộ. Hầu hết API trả về một đối tượng kết quả chứa KafkaFuture; ứng dụng có thể chờ kết quả bằng get() hoặc kết hợp các future để xử lý song song. Trong ví dụ học tập, dùng get(timeout, unit) để thể hiện rõ giới hạn chờ.
+`AdminClient` is an asynchronous client. Most APIs return a result object containing `KafkaFuture`; applications can wait with `get()` or compose futures for parallel processing. In these learning examples, `get(timeout, unit)` is used to make wait bounds explicit.
 
-## 3. Kết nối đến cluster
+## 3. Connecting to the cluster
 
-Ví dụ tạo AdminClient bằng Java:
+Example creating `AdminClient` in Java:
 
 ~~~java
 import java.util.Properties;
@@ -70,24 +70,24 @@ try (AdminClient admin = AdminClient.create(properties)) {
 }
 ~~~
 
-bootstrap.servers chỉ là danh sách địa chỉ ban đầu để client tìm cluster. Sau khi kết nối, AdminClient lấy metadata và gửi request đến broker phù hợp.
+`bootstrap.servers` is only the initial list of addresses for the client to discover the cluster. Once connected, `AdminClient` fetches metadata and routes requests to the appropriate brokers.
 
-Các cấu hình cần quan tâm:
+Key configurations to note:
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 |---|---|
-| bootstrap.servers | Địa chỉ broker dùng để bootstrap |
-| request.timeout.ms | Thời gian client chờ phản hồi cho một request |
-| default.api.timeout.ms | Timeout mặc định cho các Admin API |
-| security.protocol | Giao thức kết nối, ví dụ PLAINTEXT, SSL, SASL_SSL |
-| sasl.mechanism | Cơ chế SASL khi cluster dùng SASL |
-| ssl.truststore.location | Truststore khi xác thực TLS theo cấu hình tương ứng |
+| `bootstrap.servers` | Broker addresses used for bootstrapping |
+| `request.timeout.ms` | Time the client waits for a response to a single request |
+| `default.api.timeout.ms` | Default timeout for Admin APIs |
+| `security.protocol` | Connection protocol, e.g., `PLAINTEXT`, `SSL`, `SASL_SSL` |
+| `sasl.mechanism` | SASL mechanism when the cluster uses SASL |
+| `ssl.truststore.location` | Truststore for TLS verification under the corresponding configuration |
 
-Trong môi trường production, lấy thông tin xác thực từ secret/configuration provider. Không hard-code password, private key hoặc JAAS secret trong source code hay log.
+In production environments, load credentials from a secret or configuration provider. Do not hardcode passwords, private keys, or JAAS secrets in source code or logs.
 
-## 4. Mô tả cluster và danh sách broker
+## 4. Describing the cluster and broker list
 
-describeCluster() cung cấp cluster ID, danh sách node và controller hiện tại:
+`describeCluster()` provides the cluster ID, list of nodes, and current controller:
 
 ~~~java
 import java.util.Collection;
@@ -130,15 +130,15 @@ for (Node broker : brokers) {
 }
 ~~~
 
-Thông tin trả về giúp xác định cluster ID để phân biệt cluster trong môi trường dev, staging và production; broker ID, host, port và rack của các broker mà API trả về; controller hiện tại theo metadata của cluster.
+The returned information identifies the cluster ID (distinguishing dev, staging, and production clusters), the broker ID, host, port, and rack of brokers returned by the API, and the current controller according to cluster metadata.
 
-Controller có thể thay đổi sau failover. Ứng dụng quản trị không nên lưu controller ID như một giá trị cố định; hãy truy vấn lại khi cần.
+The controller can change after a failover. Administrative applications should not store the controller ID as a static value; re-query it whenever needed.
 
-Trong KRaft, cần phân biệt broker role và controller role. Cluster có thể dùng combined node (một node vừa broker vừa controller) hoặc dedicated controller. Thông tin describeCluster() phục vụ mô tả cluster/broker ở góc nhìn Admin API; để kiểm tra trạng thái quorum metadata KRaft như leader, voter, observer và high watermark, dùng API/CLI metadata quorum tương ứng nếu phiên bản Kafka hỗ trợ. Metadata quorum không phải replica assignment của topic.
+In KRaft, distinguish between the broker role and controller role. A cluster may use combined nodes (a node acting as both broker and controller) or dedicated controllers. `describeCluster()` provides a cluster/broker view from the Admin API perspective; to inspect KRaft metadata quorum state such as leader, voters, observers, and high watermark, use the corresponding metadata quorum API/CLI if supported by your Kafka version. The metadata quorum is not the topic replica assignment.
 
-## 5. Mô tả topic và partition
+## 5. Describing topics and partitions
 
-describeTopics() cho biết topic có những partition nào và replica của mỗi partition được phân bố ra sao.
+`describeTopics()` shows which partitions a topic has and how each partition's replicas are distributed.
 
 ~~~java
 import java.util.List;
@@ -187,23 +187,23 @@ for (TopicPartitionInfo partition : topic.partitions()) {
 }
 ~~~
 
-Đoạn code giả định biến admin đã được tạo ở phần kết nối và nằm trong cùng khối try. Nó dùng allTopicNames() trong Kafka client hiện đại. Với client Kafka cũ, kiểm tra API DescribeTopicsResult tương ứng; một số phiên bản dùng phương thức all() đã cũ hơn. Các ví dụ dùng List.of() yêu cầu Java 9 trở lên.
+The code assumes the `admin` variable was created in the connection section and resides in the same `try` block. It uses `allTopicNames()` from modern Kafka clients. For older Kafka clients, check the corresponding `DescribeTopicsResult` API; some versions use the older `all()` method. Examples using `List.of()` require Java 9 or later.
 
-TopicPartitionInfo cung cấp các trường quan trọng:
+`TopicPartitionInfo` provides key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| partition() | Số thứ tự partition |
-| leader() | Broker đang là leader; có thể null khi chưa có leader khả dụng |
-| replicas() | Danh sách broker được gán replica cho partition |
-| isr() | Danh sách broker có replica đang ở ISR |
-| offlineReplicas() | Replica đang offline theo metadata |
+| `partition()` | Partition index |
+| `leader()` | Broker currently serving as leader; may be `null` when no leader is available |
+| `replicas()` | List of brokers assigned replicas for the partition |
+| `isr()` | List of brokers whose replicas are currently in the ISR |
+| `offlineReplicas()` | Replicas currently offline according to metadata |
 
-Replica assignment là vị trí dự kiến của các replica. ISR là tập replica hiện đang đáp ứng điều kiện đồng bộ; ISR có thể nhỏ hơn danh sách replicas.
+The replica assignment is the intended placement of replicas. The ISR is the subset of replicas currently meeting synchronization conditions; the ISR can be smaller than the `replicas` list.
 
-## 6. Đọc kết quả phân bố replica
+## 6. Reading replica distribution results
 
-Ví dụ một topic có ba partition và replication factor bằng 3:
+Example of a topic with three partitions and a replication factor of 3:
 
 | Partition | Leader | Replicas | ISR | Offline |
 |---:|---:|---|---|---|
@@ -211,41 +211,41 @@ Ví dụ một topic có ba partition và replication factor bằng 3:
 | 1 | 2 | 2, 3, 1 | 2, 3, 1 | — |
 | 2 | 3 | 3, 1, 2 | 3, 1 | 2 |
 
-Có thể đọc bảng như sau:
+This table can be read as follows:
 
-- Partition 0 có ba replica và cả ba đều ở ISR.
-- Partition 1 có leader broker 2, ba replica đều đang đồng bộ.
-- Partition 2 có leader broker 3, nhưng broker 2 đã offline và không còn trong ISR.
+- Partition 0 has three replicas and all three are in the ISR.
+- Partition 1 has leader broker 2, and all three replicas are in sync.
+- Partition 2 has leader broker 3, but broker 2 is offline and no longer in the ISR.
 
-Với partition 2, replication factor vẫn là 3 theo assignment, nhưng ISR chỉ còn 2 replica. Nếu broker 3 gặp sự cố, Kafka chỉ có thể bầu leader từ replica đủ điều kiện theo chính sách election và trạng thái hiện tại.
+For partition 2, the replication factor is still 3 per assignment, but only 2 replicas remain in the ISR. If broker 3 fails, Kafka can only elect a leader from eligible replicas according to election policies and current state.
 
 ### Under-replicated partition
 
-Một partition được xem là under-replicated khi số replica trong ISR nhỏ hơn số replica được gán:
+A partition is considered under-replicated when the number of replicas in the ISR is less than the number of assigned replicas:
 
 \[
 ISR\_count < Assigned\_replica\_count
 \]
 
-Trong ví dụ partition 2, ISR có 2 broker trong khi assignment có 3 replica, nên partition đang under-replicated.
+In the partition 2 example, the ISR has 2 brokers while the assignment has 3 replicas, so the partition is under-replicated.
 
 ### Under-min-ISR
 
-Producer dùng acks=all cần số ISR đáp ứng min.insync.replicas của topic/broker. Nếu ISR nhỏ hơn ngưỡng này, broker có thể từ chối ghi với NotEnoughReplicas hoặc NotEnoughReplicasAfterAppend tùy thời điểm lỗi.
+Producers using `acks=all` require the ISR count to satisfy the topic/broker `min.insync.replicas`. If the ISR falls below this threshold, the broker can reject writes with `NotEnoughReplicas` or `NotEnoughReplicasAfterAppend` depending on when the error occurs.
 
-Ví dụ:
+Example:
 
-| min.insync.replicas | ISR hiện tại | Kết quả ghi với acks=all |
+| `min.insync.replicas` | Current ISR | Write outcome with `acks=all` |
 |---:|---:|---|
-| 2 | 3 | Có thể ghi nếu các điều kiện khác đạt |
-| 2 | 2 | Có thể ghi, đang sát ngưỡng |
-| 2 | 1 | Không đủ ISR để chấp nhận ghi |
+| 2 | 3 | Can write if other conditions are met |
+| 2 | 2 | Can write, right at the threshold |
+| 2 | 1 | Insufficient ISR to accept writes |
 
-min.insync.replicas không phải số replica mục tiêu; nó là ngưỡng tối thiểu cho ghi acks=all. Cần đặt replication factor lớn hơn hoặc bằng ngưỡng này và giữ đủ broker hoạt động để duy trì availability.
+`min.insync.replicas` is not the target replica count; it is the minimum threshold for `acks=all` writes. Set the replication factor greater than or equal to this threshold and keep enough brokers running to maintain availability.
 
-### Tổng hợp leader và replica theo broker
+### Aggregating leaders and replicas per broker
 
-Sau khi lấy được danh sách TopicDescription, có thể đếm số partition leader và số replica được gán cho từng broker:
+After obtaining the `TopicDescription` collection, you can count the number of partition leaders and assigned replicas per broker:
 
 ~~~java
 import java.util.HashMap;
@@ -271,18 +271,18 @@ System.out.println("Leader count by broker: " + leadersByBroker);
 System.out.println("Replica count by broker: " + replicasByBroker);
 ~~~
 
-Đây là hai góc nhìn khác nhau. Leader count phản ánh số partition mà broker đang phục vụ với vai trò leader; replica count phản ánh tổng partition replica được gán lên broker đó, gồm cả leader và follower. Số lượng không phản ánh chính xác byte hoặc request rate, nên dashboard production cần kết hợp dung lượng log, bytes in/out, request latency và CPU.
+These are two different perspectives. Leader count reflects how many partitions a broker serves as leader; replica count reflects total partition replicas assigned to that broker, including both leaders and followers. Counts alone do not accurately reflect bytes or request rates, so production dashboards should combine log size, bytes in/out, request latency, and CPU.
 
-## 7. Kiểm tra cấu hình broker và topic
+## 7. Inspecting broker and topic configurations
 
-Phân bố replica cần được đọc cùng cấu hình replication. Dùng describeConfigs() để xem các cấu hình như:
+Replica distribution should be read alongside replication configurations. Use `describeConfigs()` to inspect settings such as:
 
-- default.replication.factor: replication factor mặc định khi tạo topic nếu không chỉ định.
-- min.insync.replicas: số ISR tối thiểu cho ghi acks=all.
-- unclean.leader.election.enable: có cho phép bầu replica ngoài ISR làm leader hay không.
-- broker.rack: thông tin rack dùng cho rack-aware replica assignment.
+- `default.replication.factor`: default replication factor when creating topics without specifying one.
+- `min.insync.replicas`: minimum ISR count for `acks=all` writes.
+- `unclean.leader.election.enable`: whether out-of-ISR replicas may be elected as leader.
+- `broker.rack`: rack information used for rack-aware replica assignment.
 
-Ví dụ đọc một số cấu hình broker:
+Example reading select broker configs:
 
 ~~~java
 import java.util.List;
@@ -293,7 +293,7 @@ import org.apache.kafka.clients.admin.Config;
 import org.apache.kafka.clients.admin.ConfigEntry;
 import org.apache.kafka.common.config.ConfigResource;
 
-// brokerId lấy từ Node.id() trong kết quả describeCluster().
+// brokerId obtained from Node.id() in describeCluster() results.
 ConfigResource brokerResource = new ConfigResource(
     ConfigResource.Type.BROKER,
     Integer.toString(brokerId)
@@ -317,9 +317,9 @@ for (String key : List.of(
 }
 ~~~
 
-Để đọc cấu hình topic, tạo ConfigResource với ConfigResource.Type.TOPIC và tên topic. describeConfigs() trả về cấu hình hiệu lực cùng nguồn cấu hình theo phiên bản API; một số cấu hình có thể nhạy cảm hoặc bị ẩn giá trị.
+To read topic configurations, create a `ConfigResource` with `ConfigResource.Type.TOPIC` and the topic name. `describeConfigs()` returns effective configurations along with their sources depending on the API version; some configurations may be sensitive or have their values hidden.
 
-Ví dụ đọc cấu hình topic:
+Example reading topic configs:
 
 ~~~java
 ConfigResource topicResource = new ConfigResource(
@@ -345,13 +345,13 @@ for (String key : List.of(
 }
 ~~~
 
-default.replication.factor chỉ ảnh hưởng topic được tạo sau đó; thay đổi giá trị này không tự thay đổi replica assignment của các topic hiện có. Muốn thay đổi replication factor của topic đã tồn tại, cần lập kế hoạch reassignment partition riêng.
+`default.replication.factor` only affects topics created afterward; changing this value does not automatically change the replica assignments of existing topics. To change the replication factor of an existing topic, plan a separate partition reassignment.
 
-Khi cấu hình broker.rack cho từng broker, Kafka có thể dùng rack-aware replica assignment để phân tán replica giữa các rack khác nhau. Hãy kiểm tra rack của broker và danh sách replicas thực tế; không suy ra khả năng chịu lỗi rack chỉ từ replication factor.
+When `broker.rack` is configured per broker, Kafka can use rack-aware replica assignment to spread replicas across different racks. Inspect broker racks and actual replica lists; do not infer rack fault tolerance solely from the replication factor.
 
-## 8. Kiểm tra replica và dung lượng log directory
+## 8. Inspecting replicas and log directory sizes
 
-Khi cần biết broker đang lưu những replica nào trên từng log directory, dùng describeLogDirs():
+When you need to know which replicas a broker stores in each log directory, use `describeLogDirs()`:
 
 ~~~java
 import java.util.List;
@@ -388,119 +388,119 @@ for (Map.Entry<String, LogDirDescription> dir : brokerDirs.entrySet()) {
 }
 ~~~
 
-API này giúp kiểm tra replica nào nằm trên directory nào, dung lượng và offset lag của replica theo thông tin broker trả về. Nó hữu ích khi điều tra disk imbalance hoặc log directory có vấn đề.
+This API shows which replicas reside in which directory, their sizes, and replica offset lag as reported by the broker. It is useful when investigating disk imbalance or problematic log directories.
 
-Mỗi LogDirDescription còn có trạng thái lỗi của directory. Hãy kiểm tra trường error trước khi coi replicaInfos là dữ liệu đầy đủ; directory offline hoặc lỗi I/O có thể khiến broker trả về trạng thái lỗi thay vì danh sách replica bình thường.
+Each `LogDirDescription` also carries a directory error status. Check the `error` field before treating `replicaInfos` as complete data; an offline directory or I/O error can cause the broker to return an error state instead of a normal replica list.
 
-Kết quả describeLogDirs() là ảnh chụp trạng thái tại thời điểm truy vấn. Không coi offset lag ở đây là consumer lag; đây là độ trễ replica so với leader. Consumer lag là khoảng cách tiến độ đọc của consumer group với log end offset.
+The `describeLogDirs()` result is a point-in-time snapshot at the moment of the query. Do not confuse `offsetLag` here with consumer lag; this is the replica's lag behind its leader. Consumer lag is the gap between a consumer group's reading progress and the log end offset.
 
-## 9. Kiểm tra KRaft metadata quorum
+## 9. Checking the KRaft metadata quorum
 
-Trong KRaft, metadata cluster được lưu và đồng bộ bằng metadata log của controller quorum. Đây là một replication/quorum riêng, khác với replica của topic data.
+In KRaft, cluster metadata is stored and synchronized via the controller quorum's metadata log. This is a separate replication/quorum mechanism, distinct from topic data replicas.
 
-Để quan sát quorum metadata, dùng công cụ:
+To observe the metadata quorum, use the CLI tool:
 
 ~~~bash
 bin/kafka-metadata-quorum.sh --bootstrap-server localhost:9092 describe --status
 bin/kafka-metadata-quorum.sh --bootstrap-server localhost:9092 describe --replication
 ~~~
 
-Lệnh status cho biết leader và trạng thái quorum; lệnh replication cung cấp thông tin tiến độ metadata log của các voter/observer theo phiên bản Kafka.
+The `status` command reports the leader and quorum state; the `replication` command provides metadata log progress for voters/observers depending on the Kafka version.
 
-Với Kafka Java Admin API ở các phiên bản hỗ trợ, describeMetadataQuorum() cung cấp thông tin quorum như leader ID/epoch, high watermark, voter và observer. Hãy kiểm tra phiên bản client/broker và ACL trước khi sử dụng.
+In supported versions of the Kafka Java Admin API, `describeMetadataQuorum()` provides quorum details such as leader ID/epoch, high watermark, voters, and observers. Check client/broker versions and ACLs before using it.
 
-Không dùng ISR của topic để kết luận metadata quorum đang khỏe. Một cluster có thể có topic replicas khỏe nhưng metadata quorum KRaft gặp vấn đề, hoặc ngược lại.
+Do not use topic ISRs to conclude that the metadata quorum is healthy. A cluster can have healthy topic replicas while the KRaft metadata quorum has issues, or vice versa.
 
-## 10. Đối chiếu bằng Kafka CLI
+## 10. Cross-checking with Kafka CLI
 
-Admin API phù hợp khi muốn tích hợp vào ứng dụng quản trị hoặc dashboard. Khi vận hành thủ công, CLI giúp xác minh nhanh kết quả.
+The Admin API fits well when integrating into administrative applications or dashboards. During manual operations, the CLI helps verify results quickly.
 
-### Xem topic, leader và replica assignment
+### View topic, leader, and replica assignments
 
 ~~~bash
 bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic orders.events
 ~~~
 
-Kết quả thường có các cột Leader, Replicas và Isr cho từng partition.
+Output typically includes Leader, Replicas, and Isr columns for each partition.
 
-### Xem cấu hình broker
+### View broker configurations
 
 ~~~bash
 bin/kafka-configs.sh --bootstrap-server localhost:9092 --entity-type brokers --entity-name 1 --describe --all
 ~~~
 
-### Xem log directory của broker
+### View broker log directories
 
 ~~~bash
 bin/kafka-log-dirs.sh --bootstrap-server localhost:9092 --describe --broker-list 1
 ~~~
 
-### Xem metadata quorum KRaft
+### View KRaft metadata quorum
 
 ~~~bash
 bin/kafka-metadata-quorum.sh --bootstrap-server localhost:9092 describe --status
 ~~~
 
-Trên Windows, dùng file .bat tương ứng trong bin/windows. Một số tùy chọn CLI thay đổi theo phiên bản; kiểm tra --help của bản Kafka đang cài.
+On Windows, use the corresponding `.bat` scripts in `bin/windows`. Some CLI options vary by version; check `--help` for your installed Kafka distribution.
 
-## 11. Xử lý lỗi khi gọi Admin API
+## 11. Error handling when calling the Admin API
 
-| Lỗi | Nguyên nhân thường gặp | Cách xử lý |
+| Error | Common cause | Resolution |
 |---|---|---|
-| TimeoutException | Broker bận, network chậm hoặc API timeout quá ngắn | Kiểm tra broker/network, tăng timeout hợp lý và retry có backoff |
-| ClusterAuthorizationException | Principal thiếu quyền mô tả cluster | Kiểm tra ACL cluster |
-| TopicAuthorizationException | Principal thiếu quyền mô tả topic | Kiểm tra ACL topic |
-| UnknownTopicOrPartitionException | Topic không tồn tại hoặc metadata chưa cập nhật | Kiểm tra tên topic và trạng thái tạo topic |
-| LeaderNotAvailableException | Partition chưa có leader khả dụng | Kiểm tra broker, controller và replica state |
-| UnsupportedVersionException | Client gọi API broker không hỗ trợ | Đồng bộ phiên bản client/broker hoặc dùng API tương thích |
-| DisconnectException | Kết nối broker bị đóng hoặc gián đoạn | Kiểm tra listener, firewall, DNS và TLS/SASL |
+| `TimeoutException` | Busy broker, slow network, or too-short API timeout | Check broker/network, set a reasonable timeout, and retry with backoff |
+| `ClusterAuthorizationException` | Principal lacks permission to describe the cluster | Check cluster ACLs |
+| `TopicAuthorizationException` | Principal lacks permission to describe the topic | Check topic ACLs |
+| `UnknownTopicOrPartitionException` | Topic does not exist or metadata has not updated | Verify the topic name and topic creation status |
+| `LeaderNotAvailableException` | Partition currently has no available leader | Check brokers, controller, and replica state |
+| `UnsupportedVersionException` | Client invoked an API unsupported by the broker | Align client/broker versions or use a compatible API |
+| `DisconnectException` | Broker connection closed or interrupted | Check listeners, firewall, DNS, and TLS/SASL |
 
-Admin API trả về future, nên một thao tác có thể thành công trong khi thao tác khác thất bại. Khi mô tả nhiều topic hoặc broker, cần kiểm tra kết quả từng future hoặc dùng API tổng hợp có xử lý exception rõ ràng.
+Because the Admin API returns futures, one operation can succeed while another fails. When describing multiple topics or brokers, inspect individual future results or handle exceptions explicitly on aggregate calls.
 
-Các quyền thường cần có tùy thao tác gồm DESCRIBE trên cluster để xem thông tin cluster, DESCRIBE trên topic để mô tả partition, và DESCRIBE_CONFIGS trên broker/topic để đọc cấu hình. describeLogDirs() có thể yêu cầu quyền mô tả cluster theo chính sách ACL của môi trường. Hãy cấp quyền tối thiểu cho principal quản trị.
+Required permissions depend on the operation and typically include `DESCRIBE` on the cluster to view cluster info, `DESCRIBE` on topics to describe partitions, and `DESCRIBE_CONFIGS` on brokers/topics to read configurations. `describeLogDirs()` may require cluster describe permissions depending on the environment's ACL policy. Grant least-privilege permissions to administrative principals.
 
-## 12. Quy trình điều tra replica mất đồng bộ
+## 12. Workflow for investigating out-of-sync replicas
 
-Khi phát hiện partition under-replicated hoặc offline replica, thực hiện theo thứ tự:
+When detecting under-replicated partitions or offline replicas, follow this sequence:
 
-1. Dùng describeCluster() xác nhận broker đang hoạt động và controller hiện tại.
-2. Dùng describeTopics() xem partition nào thiếu ISR, leader hoặc có offline replica.
-3. Kiểm tra describeConfigs() để biết min.insync.replicas, unclean.leader.election.enable và broker.rack.
-4. Dùng describeLogDirs() kiểm tra log directory và replica trên broker nghi vấn.
-5. Đối chiếu log broker, network, disk capacity và thời gian GC.
-6. Với KRaft, kiểm tra metadata quorum riêng bằng Admin API/CLI tương ứng.
-7. Sau khi broker hồi phục, tiếp tục theo dõi ISR và under-replicated partition cho đến khi replica bắt kịp.
+1. Use `describeCluster()` to confirm active brokers and the current controller.
+2. Use `describeTopics()` to see which partitions are missing ISRs, leaders, or have offline replicas.
+3. Check `describeConfigs()` for `min.insync.replicas`, `unclean.leader.election.enable`, and `broker.rack`.
+4. Use `describeLogDirs()` to inspect log directories and replicas on suspect brokers.
+5. Correlate with broker logs, network, disk capacity, and GC pauses.
+6. With KRaft, inspect the metadata quorum separately using the corresponding Admin API/CLI.
+7. Once the broker recovers, continue monitoring ISRs and under-replicated partitions until replicas catch up.
 
-Không tự động thay đổi replica assignment chỉ vì một replica tạm thời offline. Trước hết xác định nguyên nhân broker mất kết nối, disk lỗi hay replica fetch bị chậm; reassignment không xử lý được nguyên nhân gốc và có thể làm tăng tải cluster.
+Do not automatically alter replica assignments just because a replica is temporarily offline. First determine whether the cause is a disconnected broker, disk failure, or slow replica fetching; reassignment does not fix root causes and can add cluster load.
 
-## 13. Tích hợp AdminClient vào ứng dụng quản trị
+## 13. Integrating AdminClient into an administrative application
 
-Một service quản trị có thể định kỳ lấy cluster snapshot để hiển thị:
+An administrative service can periodically capture cluster snapshots to display:
 
-- Cluster ID và controller.
-- Số broker, broker ID và rack.
-- Số topic và partition.
-- Leader distribution theo broker.
-- Tổng replica, ISR và offline replica.
-- Số partition under-replicated và partition không có leader.
-- Cấu hình replication quan trọng.
+- Cluster ID and controller.
+- Broker count, broker IDs, and racks.
+- Topic and partition counts.
+- Leader distribution per broker.
+- Total replicas, ISRs, and offline replicas.
+- Counts of under-replicated partitions and leaderless partitions.
+- Key replication configurations.
 
-Khi tính leader distribution, đếm partition theo leader().id(); khi tính replica distribution, đếm mỗi broker xuất hiện trong replicas(). Không đếm isr() thay cho replica assignment vì ISR chỉ là tập con đang đồng bộ.
+When computing leader distribution, count partitions by `leader().id()`; when computing replica distribution, count each broker appearing in `replicas()`. Do not count `isr()` in place of replica assignment, because the ISR is only the subset currently in sync.
 
-AdminClient phù hợp cho truy vấn snapshot và thao tác quản trị theo yêu cầu. Để giám sát liên tục ở tần suất cao, nên kết hợp broker metrics, JMX/Prometheus exporter và log; không tạo một vòng lặp Admin API quá dày gây thêm tải coordinator/broker.
+`AdminClient` is suited for snapshot queries and on-demand administrative tasks. For high-frequency continuous monitoring, combine broker metrics, JMX/Prometheus exporters, and logs; avoid tight Admin API polling loops that add load to the coordinator/brokers.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-check questions
 
-1. describeCluster() cung cấp những thông tin gì? Vì sao controller ID có thể thay đổi?
-2. Phân biệt replicas(), isr() và offlineReplicas() trong TopicPartitionInfo.
-3. Một partition có 3 assigned replicas nhưng chỉ 2 ISR. Partition có trạng thái gì?
-4. min.insync.replicas=2, ISR còn 1 và producer dùng acks=all. Điều gì có thể xảy ra?
-5. Vì sao default.replication.factor không tự thay đổi topic đã tồn tại?
-6. describeLogDirs() cho biết replica offset lag; nó khác consumer lag như thế nào?
-7. Trong KRaft, metadata quorum khác topic replica ở điểm nào?
+1. What information does `describeCluster()` provide? Why can the controller ID change?
+2. Distinguish `replicas()`, `isr()`, and `offlineReplicas()` in `TopicPartitionInfo`.
+3. A partition has 3 assigned replicas but only 2 ISRs. What is the partition's state?
+4. `min.insync.replicas=2`, ISR drops to 1, and a producer uses `acks=all`. What can happen?
+5. Why does `default.replication.factor` not automatically change existing topics?
+6. `describeLogDirs()` reports replica offset lag; how does it differ from consumer lag?
+7. In KRaft, how does the metadata quorum differ from topic replicas?
 
-## Kết luận
+## Conclusion
 
-AdminClient giúp mô tả cluster, broker và phân bố replica bằng API có cấu trúc. describeCluster() cho biết cluster ID, broker và controller; describeTopics() cho biết leader, replica assignment, ISR và offline replica; describeConfigs() giúp hiểu các ngưỡng replication; describeLogDirs() cho biết replica đang nằm trên log directory nào.
+`AdminClient` provides structured APIs to describe clusters, brokers, and replica distributions. `describeCluster()` reports the cluster ID, brokers, and controller; `describeTopics()` reports leaders, replica assignments, ISRs, and offline replicas; `describeConfigs()` helps clarify replication thresholds; and `describeLogDirs()` reveals which replicas reside in which log directories.
 
-Khi vận hành, hãy kết hợp trạng thái broker, leader distribution, ISR, offline replica, min.insync.replicas và metadata quorum KRaft. Admin API cung cấp snapshot để điều tra và tích hợp dashboard; metrics broker và CLI bổ sung góc nhìn theo thời gian và xác minh sự cố.
+In operations, combine broker state, leader distribution, ISRs, offline replicas, `min.insync.replicas`, and KRaft metadata quorum status. The Admin API supplies snapshots for investigation and dashboard integration, while broker metrics and the CLI provide time-series visibility and incident verification.

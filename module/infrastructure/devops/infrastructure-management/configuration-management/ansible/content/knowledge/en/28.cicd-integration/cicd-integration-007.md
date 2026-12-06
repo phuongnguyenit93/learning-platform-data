@@ -1,89 +1,89 @@
-# Lưu bằng chứng chạy và thông tin phiên bản phụ thuộc
+# Storing Run Evidence and Dependency Version Metadata
 
-Trong một hệ thống tự động hóa cấu hình hạ tầng bằng Ansible, câu hỏi sau triển khai không chỉ là **“pipeline có xanh không?”**. Khi một máy gặp sự cố sau vài ngày, đội vận hành cần biết **playbook nào đã chạy, trên những host nào, lấy biến từ đâu, chạy bằng phiên bản Ansible/collection/role nào, bước nào thực sự thay đổi trạng thái và kết quả kiểm tra sau triển khai là gì**.
+In an Ansible infrastructure configuration automation system, the post-deployment question is not merely **“did the pipeline turn green?”**. When a machine hits an incident days later, operations needs to know **which playbook ran, on which hosts, where variables came from, which Ansible/collection/role versions executed, which steps actually changed state, and what post-deployment checks reported**.
 
-Nếu chỉ giữ thông báo “job thành công”, rất khó tái lập lỗi hoặc phân biệt lỗi từ thay đổi cấu hình, thay đổi collection, inventory, gói hệ thống hay bí mật được xoay vòng. Vì vậy, mỗi lần chạy trong CI/CD nên sinh một **bộ bằng chứng chạy (*run evidence*)** có phạm vi rõ ràng, có dấu vết phiên bản và được lưu với chính sách truy cập, thời hạn và bảo mật phù hợp.
+Keeping only a “job succeeded” notice makes it hard to reproduce bugs or distinguish failures caused by config edits, collection updates, inventory changes, OS package updates, or secret rotation. Every CI/CD run should therefore emit a **run evidence bundle** with clear scope and version traces, stored under appropriate access, retention, and security policies.
 
-Bài học thuộc chương **Tích hợp CI/CD** của module Ansible, nối kiến thức về inventory, SSH/WinRM, playbook, module, Jinja2, roles, collections, Vault, `--check` và quản lý nhiều máy nhất quán.
+This lesson belongs to the **CI/CD Integration** chapter of the Ansible module, connecting inventory, SSH/WinRM, playbooks, modules, Jinja2, roles, collections, Vault, `--check`, and consistent multi-host management.
 
-Mục tiêu của bài học là xây dựng được quy trình **ghi nhận → kiểm tra → lưu trữ → tra cứu → sử dụng lại bằng chứng** để hỗ trợ audit, điều tra sự cố và quyết định nâng cấp/rollback mà không lộ secret.
+The objective is to establish an **record → verify → store → query → reuse evidence** workflow supporting audits, incident investigations, and upgrade/rollback decisions without leaking secrets.
 
-## 1. Bằng chứng chạy khác với việc pipeline thành công
+## 1. Run Evidence Differs from Pipeline Success
 
-Một job CI có thể kết thúc mã 0 nhưng vẫn chưa chứng minh hệ thống đã đạt trạng thái đúng:
+A CI job can exit with code 0 without proving the system reached the right state:
 
-- Ansible có thể đã chạy trên **nhóm host sai** vì inventory hoặc `--limit` sai.
-- Playbook có thể thành công dù một điều kiện `when` làm các task quan trọng bị skip.
-- Task template báo `ok` nhưng dịch vụ chưa reload; endpoint ứng dụng chưa sẵn sàng.
-- Package đã cài đặt, nhưng phiên bản của collection trên runner khác phiên bản đã kiểm thử.
-- Job có thể dùng secret của môi trường khác hoặc load thêm biến qua extra vars.
-- `ignore_errors` hoặc `rescue` có thể khiến một lỗi tác vụ không làm cả job thất bại.
+- Ansible might have targeted the **wrong host group** due to an inventory or `--limit` mistake.
+- A playbook can succeed even when a `when` condition skips critical tasks.
+- A template task reports `ok`, yet the service never reloaded and the app endpoint is not ready.
+- Packages installed, but the runner's collection version differed from the tested version.
+- The job might have pulled secrets from another environment or loaded extra vars overriding defaults.
+- `ignore_errors` or `rescue` might prevent a task failure from failing the overall job.
 
-Vì thế, bằng chứng nên trả lời **ai/cái gì/ở đâu/khi nào/bằng phiên bản nào/kết quả ra sao**, chứ không chỉ lưu ảnh chụp màn hình pipeline.
+Evidence should therefore answer **who/what/where/when/which versions/what outcome**, rather than saving a pipeline screenshot alone.
 
-| Nhóm bằng chứng | Câu hỏi trả lời | Ví dụ |
+| Evidence Group | Question Answered | Examples |
 | --- | --- | --- |
-| **Nguồn chạy** | Mã nguồn nào? | Commit SHA, branch/tag, mã yêu cầu thay đổi |
-| **Ngữ cảnh chạy** | Job nào, ai phê duyệt, môi trường nào? | CI run ID, staging, canary |
-| **Công cụ và phụ thuộc** | Những phiên bản nào thực thi? | Ansible Core, Python, collections, roles, runner image |
-| **Phạm vi** | Những host nào được chọn? | Inventory source, `--list-hosts`, giới hạn canary |
-| **Tác động** | Task nào thay đổi hoặc bị lỗi? | Task results, `PLAY RECAP`, changed/failed/skipped |
-| **Kiểm chứng** | Sau chạy hệ thống có đúng không? | Health check, smoke test, kết quả kiểm thử idempotence |
-| **Artifact và tính toàn vẹn** | Có thể đối chiếu đúng bộ bằng chứng không? | Checksum SHA-256, nơi lưu, thời hạn |
+| **Execution source** | Which source code? | Commit SHA, branch/tag, change request ID |
+| **Execution context** | Which job, who approved, which environment? | CI run ID, staging, canary |
+| **Tools and dependencies** | Which versions executed? | Ansible Core, Python, collections, roles, runner image |
+| **Scope** | Which hosts were targeted? | Inventory source, `--list-hosts`, canary limit |
+| **Impact** | Which tasks changed or failed? | Task results, `PLAY RECAP`, changed/failed/skipped |
+| **Verification** | Is the system healthy post-run? | Health checks, smoke tests, idempotency check results |
+| **Artifacts and integrity** | Can this exact evidence bundle be verified? | SHA-256 checksums, storage location, retention |
 
-Đừng nhầm **bằng chứng quan sát được** với **đảm bảo tuyệt đối**. Log phản ánh những gì công cụ đã báo cáo; muốn khẳng định ứng dụng hoạt động cần phép kiểm chứng trạng thái thực tế, và muốn khẳng định artifact đáng tin cần kiểm soát nguồn tạo, quyền ghi và cơ chế xác thực phù hợp.
+Do not confuse **observed evidence** with **absolute guarantees**. Logs report what tools observed; confirming the application works requires real state probes, and trusting artifacts requires controlling creation sources, write permissions, and authentication.
 
-## 2. Sơ đồ chuỗi bằng chứng trong CI/CD
+## 2. Diagram of the Evidence Chain in CI/CD
 
-Một quy trình tham khảo:
+A reference flow:
 
 ```mermaid
 flowchart TD
-    A["Commit / Pull request"] --> B["Kiểm tra cú pháp, lint, inventory"]
-    B --> C["Cài phụ thuộc từ bản đã chốt"]
-    C --> D["Ghi metadata và phiên bản thực tế"]
-    D --> E["Check mode và triển khai được phê duyệt"]
-    E --> F["Lưu exit code, task results, recap"]
-    F --> G["Kiểm tra health / trạng thái cuối"]
-    G --> H["Rà soát dữ liệu nhạy cảm"]
-    H --> I["Upload artifact có quyền và thời hạn"]
-    I --> J["Tra cứu khi audit, sự cố hoặc rollback"]
+    A["Commit / Pull request"] --> B["Syntax, lint, and inventory checks"]
+    B --> C["Install dependencies from pinned manifests"]
+    C --> D["Record metadata and actual versions"]
+    D --> E["Check mode and approved deployment"]
+    E --> F["Save exit code, task results, recap"]
+    F --> G["Run health / final state checks"]
+    G --> H["Screen for sensitive data"]
+    H --> I["Upload artifact with access control and retention"]
+    I --> J["Query during audits, incidents, or rollbacks"]
 ```
 
-Mọi giai đoạn có thể thất bại, vì vậy nên giữ **bằng chứng tối thiểu ngay cả khi job thất bại**. Chẳng hạn nếu cài collection lỗi, kết quả đó cũng cần có commit, file yêu cầu phiên bản và thông báo lỗi; không được báo thành công giả chỉ vì job thu thập bằng chứng chạy sau cùng hoàn thành.
+Any stage can fail, so retain **minimal evidence even on job failure**. For example, if collection installation fails, that failure still needs the commit, version requirements file, and error message; never fake success merely because a final evidence-collection step ran cleanly.
 
-### Những dữ liệu tối thiểu nên có trong mỗi lần chạy
+### Minimum Data to Capture per Run
 
-Một bộ bằng chứng đủ dùng thường bao gồm:
+A practical evidence bundle typically includes:
 
-1. **Mã định danh:** CI run ID, thời gian bắt đầu/kết thúc theo UTC, commit SHA và môi trường.
-2. **Nguồn/cấu hình thực thi:** tên playbook, inventory nguồn, loại thao tác (syntax-check, check hay apply), tham số giới hạn host và chiến lược batch.
-3. **Phiên bản trên controller:** `ansible --version`, Python runtime và danh sách collection/role đã cài.
-4. **Dấu vết dependency:** nội dung hoặc checksum của file requirements/lock đã được review; đường dẫn và nguồn artifact được phê duyệt.
-5. **Kết quả:** exit code, tình trạng kết nối host, task changed/failed/skipped, phần recap và kết quả health.
-6. **Chính sách lưu trữ:** đường dẫn artifact, phân quyền, hạn lưu giữ và liên kết tới deployment/change request.
+1. **Identifiers:** CI run ID, UTC start/end timestamps, commit SHA, and environment.
+2. **Execution inputs:** playbook name, inventory source, operation mode (syntax-check, check, or apply), host limits, and batch strategy.
+3. **Controller versions:** `ansible --version`, Python runtime, and installed collections/roles.
+4. **Dependency trace:** contents or checksums of reviewed requirements/lock files; approved artifact paths and sources.
+5. **Results:** exit code, host reachability, changed/failed/skipped task counts, recap, and health outcomes.
+6. **Storage policy:** artifact path, access permissions, retention period, and link to deployment/change request.
 
-Không nhất thiết lưu tất cả facts hoặc toàn bộ biến inventory. Những dữ liệu đó có thể chứa IP nội bộ, hostname, user name hoặc secret, trong khi không giúp ích trực tiếp cho việc chứng minh lần chạy.
+You do not necessarily need to store all facts or full inventory variables. Those often contain internal IPs, hostnames, usernames, or secrets while adding little value for proving the run.
 
-## 3. Phiên bản nào phải được ghi nhận?
+## 3. Which Versions Must Be Recorded?
 
-Trong Ansible, **phiên bản playbook và phiên bản công cụ không phải cùng một thứ**.
+In Ansible, **playbook version and tool versions are not the same thing**.
 
-| Thành phần | Vì sao quan trọng? | Cách ghi nhận gợi ý |
+| Component | Why It Matters | Suggested Capture Command |
 | --- | --- | --- |
-| Commit mã nguồn | Xác định playbook, role nội bộ, template, inventory được review | `git rev-parse HEAD` |
-| Ansible Core | Ảnh hưởng cú pháp và hành vi module/engine | `ansible --version` |
-| Python/controller runtime | Ảnh hưởng plugin, thư viện client và cách thực thi | `python3 --version`, thông tin runner/image |
-| Collections | Chứa module và plugin ngoài `ansible.builtin` | `ansible-galaxy collection list` |
-| Roles độc lập | Chứa logic tái sử dụng lấy từ Galaxy/Git | `ansible-galaxy role list` và requirements đã chốt |
-| Python dependencies | Ví dụ thư viện kết nối WinRM, cloud SDK, Kubernetes client | Lockfile/pinned requirements và môi trường đã cài |
-| Inventory/source | Quyết định host và biến theo môi trường | File/plugin inventory, commit, scope |
-| Artifact ứng dụng | Xác định chính xác ứng dụng mà Ansible triển khai | Image digest, package checksum, release ID |
-| OS/runner image | Ảnh hưởng executable và môi trường chạy controller | ID image, VM runner hoặc phiên bản base image |
+| Source commit | Identifies reviewed playbooks, internal roles, templates, inventory | `git rev-parse HEAD` |
+| Ansible Core | Affects syntax and module/engine behavior | `ansible --version` |
+| Python / controller runtime | Affects plugins, client libraries, execution behavior | `python3 --version`, runner/image info |
+| Collections | Provide modules and plugins outside `ansible.builtin` | `ansible-galaxy collection list` |
+| Standalone roles | Contain reusable logic from Galaxy/Git | `ansible-galaxy role list` and pinned requirements |
+| Python dependencies | e.g., WinRM libs, cloud SDKs, Kubernetes clients | Lockfile/pinned requirements and installed environment |
+| Inventory/source | Determines hosts and per-environment variables | Inventory file/plugin, commit, scope |
+| Application artifact | Identifies the exact app deployed by Ansible | Image digest, package checksum, release ID |
+| OS / runner image | Affects executables and controller environment | Image ID, runner VM, or base image version |
 
-**Không ghi mỗi `ansible --version` rồi coi tất cả dependency đã được chốt.** Phiên bản Ansible Core không mô tả đầy đủ collection bên ngoài; collection có vòng đời và version riêng.
+**Do not record only `ansible --version` and assume all dependencies are locked.** Ansible Core's version does not describe external collections; collections have independent lifecycles and versions.
 
-Một bộ lệnh thu thập không sửa máy đích:
+A non-mutating collection script:
 
 ```bash
 mkdir -p evidence
@@ -96,15 +96,15 @@ ansible-galaxy collection list > evidence/collections.txt
 ansible-galaxy role list > evidence/roles.txt
 ```
 
-Các lệnh trên chạy **trên controller**, không kết nối tới host đích. File `worktree-status.txt` giúp phát hiện job chạy từ workspace có thay đổi chưa commit. Với CI, thông thường nên yêu cầu workspace sạch hoặc chỉ sử dụng artifact mã nguồn bất biến từ commit đã chọn.
+These commands run **on the controller** without connecting to targets. `worktree-status.txt` reveals if the job ran with uncommitted changes. In CI, generally enforce a clean workspace or immutable source artifacts from the chosen commit.
 
-**Cảnh báo về đường dẫn:** output `ansible --version` và `ansible-galaxy collection list` có thể chứa đường dẫn cài đặt hoặc thông tin nội bộ của runner. Chỉ lưu trong hệ thống artifact được cấp quyền, không đăng công khai nếu có dữ liệu nhận dạng hạ tầng.
+**Path warning:** output from `ansible --version` and `ansible-galaxy collection list` may reveal runner install paths or internal details. Store only in authorized artifact stores and never publish raw outputs containing infrastructure-identifying data.
 
-### 3.1. “Phiên bản yêu cầu” và “phiên bản đã cài” là hai bằng chứng khác nhau
+### 3.1. “Requested Version” vs. “Installed Version” Are Two Separate Pieces of Evidence
 
-File requirements trả lời **“pipeline dự định dùng bản nào?”**. Danh sách sau cài đặt trả lời **“môi trường thực tế nhìn thấy bản nào?”**.
+Requirements files answer **“what did the pipeline intend to use?”**. Post-install lists answer **“what does the runtime environment actually see?”**.
 
-Ví dụ một file `requirements.yml`:
+Example `requirements.yml`:
 
 ```yaml
 ---
@@ -113,15 +113,15 @@ collections:
     version: "==2.0.0"
 ```
 
-Ví dụ một file `ci/requirements-tools.txt`:
+Example `ci/requirements-tools.txt`:
 
 ```text
 ansible-core==2.19.0
 ```
 
-Các số phiên bản này **chỉ minh họa cách chốt phiên bản**; phải chọn bộ phiên bản đã được kiểm thử và còn phù hợp với chính sách hỗ trợ của tổ chức. Chốt trực tiếp `ansible-core` chưa tự khóa toàn bộ thư viện Python bắc cầu; nếu yêu cầu tái lập cao, sử dụng lockfile có hashes hoặc image controller được build và kiểm chứng.
+These version numbers **only illustrate pinning syntax**; select versions tested and still covered by your organization's support policy. Pinning `ansible-core` directly does not automatically lock transitive Python packages; for high reproducibility, use hashed lockfiles or prebuilt, verified controller images.
 
-Cài collection vào đường dẫn dự án:
+Install collections into a project-local path:
 
 ```bash
 ansible-galaxy collection install \
@@ -129,16 +129,16 @@ ansible-galaxy collection install \
   -p ./.ansible/collections
 ```
 
-Nếu collection đã tồn tại trong một đường dẫn có độ ưu tiên cao hơn, playbook vẫn có thể nạp nhầm phiên bản. Vì vậy cần cố định `ANSIBLE_COLLECTIONS_PATH` hoặc cấu hình path được tổ chức quy định, rồi kiểm tra `ansible-galaxy collection list` trong **chính môi trường chạy playbook**.
+If a collection already exists on a higher-precedence path, playbooks may load the wrong version. Pin `ANSIBLE_COLLECTIONS_PATH` or your organization's configured path, then inspect `ansible-galaxy collection list` inside **the exact environment running the playbook**.
 
-### 3.2. Roles độc lập và roles bên trong collection
+### 3.2. Standalone Roles vs. Roles Inside Collections
 
-Với role đóng gói trong collection, ví dụ `acme.platform.os_baseline`, phiên bản collection `acme.platform` chính là mốc phát hành chứa role đó.
+For roles packaged inside a collection, such as `acme.platform.os_baseline`, the `acme.platform` collection version defines the release containing that role.
 
-Với role cài từ Galaxy/Git bên ngoài collection, nên dùng file yêu cầu riêng và ghi nguồn/version đã chốt. Không xem tên role là đủ bằng chứng khi version đang tự trôi theo branch.
+For external roles installed from Galaxy/Git outside collections, use a dedicated requirements file and record pinned sources/versions. Never treat a role name alone as sufficient evidence if its version tracks a moving branch.
 
 ```yaml
-# requirements-roles.yml — minh họa một role được quản lý riêng
+# requirements-roles.yml — illustrates a separately managed role
 ---
 roles:
   - name: os_baseline
@@ -147,11 +147,11 @@ roles:
     version: v1.4.2
 ```
 
-`git.example.invalid` là địa chỉ minh họa. Thẻ `v1.4.2` chỉ tái lập đáng tin khi repository không cho phép di chuyển tag; tốt hơn là đối chiếu commit thực tế và sử dụng commit bất biến khi cần. Đối với phụ thuộc private, credential phải được cấp riêng trong CI, không nhúng token vào URL được lưu cùng bằng chứng.
+`git.example.invalid` is an illustrative address. Tag `v1.4.2` is reliably reproducible only if the repository forbids moving tags; verifying the actual commit and pinning immutable commits is safer when needed. For private dependencies, provide credentials separately in CI rather than embedding tokens in URLs saved as evidence.
 
-## 4. Thiết kế thư mục artifact cho một lần chạy
+## 4. Designing an Artifact Directory for a Run
 
-Bộ artifact nên có **cấu trúc cố định** để dễ tự động tra cứu:
+An evidence bundle should use a **consistent layout** for automated querying:
 
 ```text
 evidence/
@@ -170,13 +170,13 @@ evidence/
 └── health-result.txt
 ```
 
-Không phải job nào cũng tạo đủ tất cả file; ví dụ nếu syntax-check thất bại, `execution.log` có thể không tồn tại. Chính vì vậy `result.txt` hoặc metadata của CI phải phân biệt **giai đoạn nào đã chạy, giai đoạn nào chưa chạy**.
+Not every job produces every file; if syntax-check fails, `execution.log` will not exist. That is why `result.txt` or CI metadata must distinguish **which stages ran and which did not**.
 
-Tên file không có ý nghĩa an ninh tự thân. Nếu artifact chứa danh sách host/địa chỉ nội bộ, phải giới hạn người xem; nếu chứa secret dù vô tình, cần xử lý như một sự cố bí mật thay vì chỉ giảm thời gian lưu trữ.
+Filenames provide no security on their own. If artifacts list internal hosts/IPs, restrict viewers; if a secret leaks accidentally, treat it as a security incident rather than just shortening retention.
 
-### Metadata nên biểu diễn thế nào?
+### How Should Metadata Be Structured?
 
-Một bản ghi logic tối thiểu (giá trị dưới đây chỉ để minh họa):
+A minimal logical record (values below are illustrative only):
 
 ```yaml
 run_id: staging-1042
@@ -194,13 +194,13 @@ exit_code: 0
 health_result: passed
 ```
 
-Những giá trị như `exit_code`, `health_result` phải được **lấy từ kết quả thực thi**, không tự điền “passed” trước khi chạy. Số phiên bản và ngày tháng là giá trị mẫu, không đại diện cho hạ tầng nào đã được triển khai.
+Fields such as `exit_code` and `health_result` must come **from actual execution results**, never pre-filled as “passed” beforehand. Version numbers and dates are sample values and do not represent any real deployed infrastructure.
 
-Nếu nền tảng CI cung cấp run ID, link job, người phê duyệt hoặc deployment ID, hãy liên kết thay vì sao chép mọi dữ liệu nhạy cảm. Cần một định danh chung để nối **thay đổi mã → lần chạy → artifact → tình trạng host**.
+If your CI platform exposes a run ID, job link, approver, or deployment ID, link to them instead of duplicating sensitive details. Maintain a common correlation ID connecting **code change → run → artifacts → host state**.
 
-## 5. Ghi log thực thi và giữ đúng mã thoát
+## 5. Capturing Execution Logs While Preserving Exit Codes
 
-Để thu log, có thể redirect stdout/stderr vào file. Ví dụ trên **runner Linux được phép kết nối tới staging**, với secret đã được cấp an toàn:
+To capture logs, redirect stdout/stderr to a file. Example on a **Linux runner authorized to reach staging**, with secrets securely provisioned:
 
 ```bash
 mkdir -p evidence
@@ -218,13 +218,13 @@ printf 'exit_code=%s\n' "$rc" > evidence/result.txt
 exit "$rc"
 ```
 
-Cách viết này giữ lại file log cả khi playbook thất bại, đồng thời **không biến lỗi triển khai thành kết quả CI thành công**. Một pipeline không nên chỉ chạy `ansible-playbook ... || true` rồi upload artifact: thao tác đó có thể làm mất tín hiệu thất bại.
+This keeps the log file even when the playbook fails, while **not turning a deployment error into a green CI result**. Never run `ansible-playbook ... || true` just to upload artifacts: doing so swallows the failure signal.
 
-Lưu ý: việc redirect log không tự động xóa secret. Ansible có thể in thông tin task, host, message lỗi hoặc diff; các tác vụ nhạy cảm phải được thiết kế trước để tránh tiết lộ. Nếu job đã ghi secret vào log, cần thu hồi/đổi secret và xử lý artifact theo quy trình sự cố.
+Note: redirecting logs does not strip secrets. Ansible can print task parameters, hosts, error messages, or diffs; sensitive tasks must be designed beforehand to avoid leaks. If a job writes secrets to logs, rotate/revoke the secret and handle the artifact under incident procedures.
 
-### Cách đọc `PLAY RECAP`
+### Reading `PLAY RECAP`
 
-Ví dụ:
+Example:
 
 ```text
 PLAY RECAP ***************************************************************
@@ -232,13 +232,13 @@ staging-api-01 : ok=24 changed=3 unreachable=0 failed=0 skipped=2 rescued=0 igno
 staging-api-02 : ok=24 changed=0 unreachable=0 failed=0 skipped=2 rescued=0 ignored=0
 ```
 
-Các con số trên chỉ là ví dụ. Chúng giúp trả lời **host nào có thay đổi**, nhưng không phải “chứng nhận” rằng mọi thay đổi đều đúng. `skipped` có thể là điều kiện hợp lệ hoặc làm thiếu một bước quan trọng. `rescued`, `ignored` có thể che đi lỗi đã được xử lý/bỏ qua có chủ đích; cần đọc task chi tiết.
+These numbers are examples. They show **which hosts changed**, not a “guarantee” that every change was correct. `skipped` could mean a valid conditional or an accidentally bypassed step. `rescued` and `ignored` can mask handled/intentionally bypassed errors; inspect detailed task logs.
 
-Để dùng kết quả trong hệ thống báo cáo tự động, có thể cấu hình callback/event output được tổ chức chuẩn hóa để có **dữ liệu có cấu trúc**. Việc parse log văn bản bằng biểu thức chính quy dễ hỏng khi phiên bản Ansible, callback plugin hoặc định dạng log thay đổi. Nếu dùng AWX/Automation Controller hoặc runner có event artifact, cần hiểu các trường event và chính sách retention của nền tảng đó.
+For automated reporting, configure structured callback/event output to get **structured data**. Parsing plain text logs with regex breaks easily across Ansible versions, callback plugins, or log formats. If using AWX/Automation Controller or runner event artifacts, understand event fields and platform retention policies.
 
-## 6. Ghi nhận phạm vi host mà không lộ quá nhiều dữ liệu
+## 6. Recording Host Scope Without Exposing Excess Data
 
-Trước khi chạy, có thể kiểm tra phạm vi:
+Before running, inspect the target scope:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -246,7 +246,7 @@ ansible-playbook -i inventories/staging/hosts.yml \
   > evidence/target-scope.txt
 ```
 
-Điều này giúp phát hiện việc dùng nhầm inventory hoặc phạm vi `--limit`. **Nếu lệnh triển khai thật có `--limit staging-canary`**, lệnh lưu phạm vi cũng phải dùng **chính cùng giới hạn đó**:
+This catches wrong inventories or `--limit` values. **If the real deployment command uses `--limit staging-canary`**, the scope-recording command must use **that exact same limit**:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -255,48 +255,48 @@ ansible-playbook -i inventories/staging/hosts.yml \
   > evidence/target-scope.txt
 ```
 
-Không lưu một danh sách host rộng hơn rồi coi đó là bằng chứng phạm vi thực tế. Bên cạnh tên inventory, lưu cả loại inventory (tĩnh hay plugin động), commit/config nguồn và thời điểm lấy snapshot.
+Never record a broader host list and treat it as evidence of actual run scope. Alongside the inventory name, record inventory type (static vs. dynamic plugin), source commit/config, and snapshot timestamp.
 
-**Với inventory động:** host có thể tăng/giảm giữa lúc liệt kê và lúc chạy. Khi yêu cầu kiểm toán chặt, cần cơ chế snapshot/đóng băng phạm vi host hoặc lấy dữ liệu sự kiện thực thi thực tế thay vì coi danh sách `--list-hosts` là bằng chứng duy nhất.
+**With dynamic inventories:** hosts can scale up/down between listing and execution. When strict auditing is needed, snapshot/freeze the host scope or extract actual execution event records rather than treating `--list-hosts` as sole proof.
 
-Không nên mặc định lưu toàn bộ output `ansible-inventory --list` vì có thể chứa host vars, thông tin cấu hình nội bộ hoặc dữ liệu nhạy cảm. Dùng danh sách host đã lọc và metadata tối thiểu phù hợp quyền người xem.
+Avoid saving full `ansible-inventory --list` output by default, as it can include host vars, internal configs, or sensitive data. Record filtered host lists and minimal metadata suited to viewer permissions.
 
-## 7. Ghi lại checksum và đối chiếu artifact
+## 7. Recording Checksums and Cross-Checking Artifacts
 
-Checksum SHA-256 giúp phát hiện file thay đổi sau khi được tạo:
+SHA-256 checksums detect if files changed after creation:
 
 ```bash
 sha256sum requirements.yml ci/requirements-tools.txt \
   > evidence/requirements-sha256.txt
 ```
 
-Có thể tính checksum của artifact ứng dụng và gắn với lần triển khai:
+You can also hash the application artifact and tie it to the deployment:
 
 ```bash
 sha256sum dist/demo-api-1.2.3.tar.gz \
   > evidence/application-sha256.txt
 ```
 
-Lệnh thứ hai giả định artifact thật đã có và được dùng trong job. Nếu triển khai container image, nên ghi **image digest** đã được resolve thay vì chỉ tag có thể thay đổi.
+The second command assumes the real artifact exists and is used in the job. When deploying container images, record the resolved **image digest** rather than a mutable tag alone.
 
-**Checksum không đủ để chứng minh tính xác thực.** Nếu kẻ tấn công thay cả artifact lẫn checksum trong cùng nơi lưu, phép so sánh vẫn có thể khớp. Đối với chuỗi cung ứng có rủi ro cao, nên kết hợp với chữ ký số/provenance, artifact storage bất biến, chính sách quyền và liên kết tới build đã được phê duyệt.
+**Checksums alone do not prove authenticity.** If an attacker alters both the artifact and checksum in the same store, checks still match. For high-risk supply chains, combine checksums with digital signatures/provenance, immutable artifact storage, access policies, and links to approved builds.
 
-### Không lưu bí mật trong file requirements
+### Never Put Secrets in Requirements Files
 
-Một file lock hoặc output dependency đôi khi có URL private registry chứa token nếu cấu hình sai. Hãy sử dụng credential thông qua secret store, không nhúng trong URL đã commit. Nếu định thu `pip freeze`, cần rà soát đầu ra trước khi upload vì các dependency dạng VCS/direct URL có thể vô tình chứa thông tin xác thực hoặc đường dẫn nhạy cảm.
+Lockfiles or dependency outputs can occasionally contain private registry URLs with embedded tokens if misconfigured. Supply credentials via secret stores rather than committing tokens in URLs. If capturing `pip freeze`, inspect outputs before upload because VCS/direct-URL dependencies can accidentally contain credentials or sensitive paths.
 
-## 8. Ví dụ workflow CI: lưu bằng chứng cả khi triển khai thất bại
+## 8. Sample CI Workflow: Retaining Evidence Even on Failure
 
-Ví dụ dưới đây sử dụng **GitHub Actions** để minh họa ý tưởng. Bạn có thể chuyển cùng nguyên tắc sang GitLab CI, Jenkins hoặc hệ thống khác.
+The example below uses **GitHub Actions** to illustrate the concept. Adapt the same principles to GitLab CI, Jenkins, or other platforms.
 
-### Các giả định của ví dụ
+### Example Prerequisites
 
-- Repository có `playbooks/deploy.yml`, `requirements.yml`, `ci/requirements-tools.txt` và inventory `inventories/staging/hosts.yml`.
-- Môi trường staging có nhóm `staging-canary` hợp lệ và playbook đã được review.
-- Runner `self-hosted` có kết nối tới staging, có tài khoản SSH/WinRM được cấp quyền **qua cơ chế an toàn**. Ví dụ **không cấu hình việc cấp SSH key**, vì cách cấp phụ thuộc hạ tầng.
-- Biến secret `ANSIBLE_VAULT_PASSWORD` đã được thiết lập trong kho bí mật của CI; workflow không in giá trị này.
-- Runner đáng tin cậy, có Python 3, công cụ `sha256sum` và `bash`. Quyền người dùng và bước phê duyệt môi trường staging phải được cấu hình ở repository.
-- Ví dụ chỉ chạy khi kích hoạt thủ công (`workflow_dispatch`). Không tự cho phép mọi pull request không tin cậy gọi tới runner có credential triển khai.
+- The repository contains `playbooks/deploy.yml`, `requirements.yml`, `ci/requirements-tools.txt`, and `inventories/staging/hosts.yml`.
+- Staging has a valid `staging-canary` group and the playbook has been reviewed.
+- The `self-hosted` runner can reach staging and has SSH/WinRM accounts provisioned **through a secure mechanism**. The example **omits SSH key provisioning**, as that depends on infrastructure setup.
+- `ANSIBLE_VAULT_PASSWORD` is configured in CI secrets; the workflow never prints it.
+- The runner is trusted, has Python 3, `sha256sum`, and `bash`. Repository permissions and staging environment approvals must be configured.
+- The example triggers only manually (`workflow_dispatch`). Never let untrusted pull requests invoke runners holding deployment credentials.
 
 **`.github/workflows/ansible-staging.yml`**
 
@@ -320,12 +320,12 @@ jobs:
       ANSIBLE_HOST_KEY_CHECKING: "True"
 
     steps:
-      - name: Checkout nguồn đã chọn
+      - name: Checkout selected source
         uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Cài phiên bản công cụ và collection đã khai báo
+      - name: Install declared tool and collection versions
         shell: bash
         run: |
           python3 -m venv .venv
@@ -334,7 +334,7 @@ jobs:
           ansible-galaxy collection install \
             -r requirements.yml -p ./.ansible/collections
 
-      - name: Thu metadata không nhạy cảm
+      - name: Collect non-sensitive metadata
         shell: bash
         run: |
           . .venv/bin/activate
@@ -350,7 +350,7 @@ jobs:
           printf 'environment=staging\nlimit=staging-canary\n' \
             > evidence/run-metadata.txt
 
-      - name: Tạo file mở khóa Vault tạm thời
+      - name: Create temporary Vault unlock file
         shell: bash
         env:
           VAULT_PASSWORD: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
@@ -360,7 +360,7 @@ jobs:
           printf '%s' "$VAULT_PASSWORD" \
             > "$RUNNER_TEMP/ansible-vault-pass"
 
-      - name: Kiểm tra phạm vi và cú pháp
+      - name: Check scope and syntax
         shell: bash
         run: |
           . .venv/bin/activate
@@ -374,7 +374,7 @@ jobs:
             --syntax-check \
             > evidence/syntax-check.log 2>&1
 
-      - name: Triển khai canary và giữ mã thoát
+      - name: Deploy canary and preserve exit code
         shell: bash
         run: |
           . .venv/bin/activate
@@ -388,7 +388,7 @@ jobs:
           printf 'exit_code=%s\n' "$rc" > evidence/result.txt
           exit "$rc"
 
-      - name: Xóa mật khẩu Vault tạm thời
+      - name: Remove temporary Vault password
         if: always()
         shell: bash
         run: |
@@ -396,7 +396,7 @@ jobs:
             rm -f "$RUNNER_TEMP/ansible-vault-pass"
           fi
 
-      - name: Lưu bằng chứng dù job thất bại
+      - name: Upload evidence even if job fails
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -406,34 +406,34 @@ jobs:
           if-no-files-found: warn
 ```
 
-Các bản `@v4` trong ví dụ là **mốc minh họa** và cần được đội vận hành kiểm tra/chốt theo chính sách chuỗi cung ứng đang áp dụng. Với pipeline có quyền truy cập hạ tầng nhạy cảm, cân nhắc ghim action bằng commit SHA đã kiểm duyệt và quản lý cập nhật định kỳ.
+The `@v4` tags here are **illustrative milestones** and must be verified/pinned by operations per active supply chain policy. For pipelines accessing sensitive infrastructure, pin actions by vetted commit SHA and manage periodic updates.
 
-### Giải thích những điểm có chủ đích
+### Intentional Design Choices Explained
 
-1. **Nguồn code xác định:** job checkout commit tương ứng với lần chạy; `commit.txt` là định danh để đối chiếu.
-2. **Dependency rõ ràng:** `requirements-tools.txt` và `requirements.yml` khai báo bản yêu cầu; `collections.txt` ghi bản có trong đường dẫn cài của job.
-3. **Phạm vi đúng:** `--list-hosts` và lệnh triển khai đều sử dụng `--limit staging-canary`.
-4. **Vault không ở artifact:** file password nằm trong `RUNNER_TEMP` với quyền hạn chế và được xóa sau chạy; giá trị secret không được ghi vào repository.
-5. **Thất bại được báo đúng:** lệnh chạy Ansible lưu `rc` và `exit "$rc"`, không nuốt lỗi.
-6. **Có bằng chứng khi fail:** bước upload dùng `if: always()`; nếu không tới bước triển khai, artifact chỉ có những file đã được sinh ở các bước trước.
-7. **Có hạn lưu:** `retention-days` giới hạn thời gian artifact được hệ thống CI giữ; quyền đọc vẫn phải cấu hình riêng.
+1. **Deterministic code source:** the job checks out the exact run commit; `commit.txt` provides the lookup key.
+2. **Clear dependencies:** `requirements-tools.txt` and `requirements.yml` declare requested versions; `collections.txt` captures what was actually installed in the job's path.
+3. **Matching scope:** both `--list-hosts` and the apply command use `--limit staging-canary`.
+4. **Vault excluded from artifacts:** the password file sits in `RUNNER_TEMP` with restricted permissions and is deleted afterward; secrets are never committed to the repository.
+5. **Failures reported accurately:** Ansible captures `rc` and runs `exit "$rc"`, never swallowing errors.
+6. **Evidence preserved on failure:** the upload step uses `if: always()`; if execution stops before deploy, the artifact still holds files generated by earlier steps.
+7. **Bounded retention:** `retention-days` limits how long CI keeps artifacts; read permissions must still be configured separately.
 
-**Hạn chế của ví dụ:** runner có thể còn lưu file hoặc log trong workspace nếu cơ chế cleanup không được cấu hình đầy đủ. Với runner self-hosted, cần chính sách dọn workspace giữa job, credential tạm thời và cô lập job. `rm` file password không thay thế cơ chế bảo vệ host hoặc bảo đảm xóa dữ liệu khỏi mọi bản sao lưu.
+**Example limitations:** runners can retain residual files or logs in workspaces if cleanup policies are incomplete. For self-hosted runners, enforce inter-job workspace cleanup, ephemeral credentials, and job isolation. `rm` on a password file does not replace host hardening or guarantee erasure from underlying backups.
 
-### Một điều kiện bảo mật quan trọng
+### A Crucial Security Precondition
 
-Workflow chủ động lưu `execution.log`. Nó **chỉ an toàn khi playbook và callback được thiết kế không tiết lộ secret**. Với task xử lý password, token hoặc file nhạy cảm, dùng `no_log: true` khi phù hợp, không in `register` chứa secret qua `debug`, không đưa `--diff` vào log triển khai nhạy cảm và rà soát cả thông báo lỗi module.
+The workflow intentionally saves `execution.log`. This is **only safe when playbooks and callbacks are engineered not to leak secrets**. For tasks handling passwords, tokens, or sensitive files, set `no_log: true` as appropriate, never pass secret-bearing `register` variables to `debug`, avoid `--diff` on sensitive deployments, and audit module error messages too.
 
-Nếu chính sách tổ chức không cho phép giữ log thô, thay bằng **bản tổng hợp tối thiểu đã được lọc** hoặc event record có trường cho phép. Không coi việc che chuỗi theo regex sau khi log đã ghi là biện pháp bảo vệ duy nhất.
+If organizational policy forbids retaining raw logs, replace them with **filtered minimal summaries** or event records containing allowlisted fields. Never treat post-hoc regex redaction on written logs as your sole safeguard.
 
-## 9. Bằng chứng nào cần lưu sau bước kiểm tra sức khỏe?
+## 9. What Evidence to Save After Health Checks?
 
-Ansible có thể báo task chạy thành công nhưng application chưa sẵn sàng. Vì thế quy trình tốt nên có **một bước hậu kiểm độc lập**.
+Ansible can report every task succeeded while the application remains unready. A sound workflow therefore includes an **independent post-check step**.
 
-Ví dụ task health HTTP chạy trên host ứng dụng:
+Example HTTP health task running on the application host:
 
 ```yaml
-- name: Kiểm tra API đã sẵn sàng sau triển khai
+- name: Verify API readiness after deployment
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ api_port }}/health"
     status_code: 200
@@ -444,9 +444,9 @@ Ví dụ task health HTTP chạy trên host ứng dụng:
   until: api_health.status == 200
 ```
 
-Đặt task trong `post_tasks` sau các role/handler phù hợp để health check diễn ra khi cấu hình đã được áp dụng. Không lưu nguyên response nếu có header/token nhạy cảm. Đối với ứng dụng chỉ truy cập được qua load balancer, cân nhắc thêm **health check từ góc nhìn người dùng** thay vì chỉ gọi loopback của host.
+Place this task in `post_tasks` after roles and handlers so health probes run once configuration is active. Avoid saving raw response bodies if they contain sensitive headers/tokens. For apps reachable only via load balancers, consider adding **user-perspective health checks** in addition to host loopback probes.
 
-Kết quả health nên được gắn vào deployment ID. Ví dụ:
+Link health results to the deployment ID. For example:
 
 ```yaml
 health_result:
@@ -458,38 +458,38 @@ health_result:
   result: passed
 ```
 
-Đây là **minh họa cấu trúc dữ liệu**, không phải kết quả thực thi. Giá trị `observed_status` và `result` phải lấy từ phép thử đã chạy. Nếu health không đạt, phải báo thất bại đúng cấp độ; không tự động đổi nhãn thành passed vì Ansible vừa có `failed=0`.
+This is an **illustrative data schema**, not an execution output. Values for `observed_status` and `result` must come from actual probe runs. If health fails, report failure at the appropriate gate; never auto-label it as passed just because Ansible reported `failed=0`.
 
-## 10. Dữ liệu nhạy cảm: không phải thứ gì ghi được cũng nên lưu
+## 10. Sensitive Data: Not Everything Recordable Should Be Stored
 
-Một số nguồn rò rỉ phổ biến:
+Common leak sources:
 
-- `ansible-inventory --list` có thể chứa biến host/group nội bộ.
-- `-e password=...` để lộ secret qua command line, lịch sử shell hoặc log.
-- `--diff` có thể in file cấu hình chứa token.
-- `debug: var=...` có thể xuất nội dung của `register` hoặc facts chứa secret.
-- Exception trace từ plugin cloud, URL private registry hoặc command có thể chứa credential.
-- File environment, key SSH, file mở khóa Vault hoặc `ansible.cfg` có token không nên nằm trong artifact.
+- `ansible-inventory --list` can expose internal host/group variables.
+- `-e password=...` exposes secrets in command lines, shell history, or logs.
+- `--diff` can print configuration files containing tokens.
+- `debug: var=...` can print `register` contents or facts containing secrets.
+- Exception traces from cloud plugins, private registry URLs, or commands can contain credentials.
+- Environment files, SSH keys, Vault password files, or token-bearing `ansible.cfg` files must never enter artifacts.
 
-Quy tắc thực hành:
+Practical rules:
 
-| Dữ liệu | Có nên lưu? | Cách xử lý |
+| Data | Should It Be Stored? | Handling |
 | --- | --- | --- |
-| Commit SHA, CI run ID, thời gian | Có | Lưu nguyên giá trị, liên kết đến job |
-| Version Ansible/collection | Có, với quyền phù hợp | Rà soát đường dẫn và thông tin nội bộ |
-| Số host, kết quả thay đổi theo host | Thường có | Giới hạn người xem; chỉ lưu tên host cần thiết |
-| Inventory đầy đủ kèm secret | Không | Lưu nguồn/commit và host scope tối thiểu |
-| Vault password, token, SSH private key | Không | Secret manager, tmp file/identity tạm thời |
-| Diff file có secret | Không | `no_log`, tắt diff task nhạy cảm |
-| Health status tổng hợp | Có | Lưu kết quả và correlation ID, tránh response nhạy cảm |
-| Log thô | Tùy chính sách | Phân quyền, giới hạn thời hạn và xử lý sự cố rò rỉ |
+| Commit SHA, CI run ID, timestamps | Yes | Store verbatim, linked to job |
+| Ansible/collection versions | Yes, with proper access control | Audit paths and internal details |
+| Host count, per-host change results | Usually yes | Restrict viewers; store only necessary hostnames |
+| Full inventory with secrets | No | Store source/commit and minimal host scope |
+| Vault passwords, tokens, SSH private keys | No | Secret manager, ephemeral temp files/identities |
+| Diffs of files with secrets | No | `no_log`, disable diffs on sensitive tasks |
+| Aggregated health status | Yes | Store outcome and correlation ID; omit sensitive responses |
+| Raw logs | Per policy | Access controls, retention limits, leak incident response |
 
-### `no_log` có tác dụng gì?
+### What Does `no_log` Do?
 
-`no_log: true` hạn chế output nhạy cảm của một task trong kết quả Ansible thông thường:
+`no_log: true` suppresses sensitive task outputs in normal Ansible results:
 
 ```yaml
-- name: Ghi cấu hình chứa credential
+- name: Write configuration containing credentials
   ansible.builtin.template:
     src: secret-config.j2
     dest: /etc/demo-api/secret.conf
@@ -499,116 +499,116 @@ Quy tắc thực hành:
   no_log: true
 ```
 
-Điều đó không bảo vệ secret nếu bạn đã in nó ở **task khác**, trong lệnh shell, log của ứng dụng hoặc file artifact. Không được xem `no_log` như một cơ chế kiểm soát quyền thay cho Vault và secret store.
+It does not protect secrets if you print them in **another task**, shell commands, application logs, or artifacts. Never treat `no_log` as an access control substitute for Vault and secret stores.
 
-Nếu cần audit trạng thái file nhạy cảm, lưu metadata không nhạy cảm như “cấu hình đã cập nhật” và checksum theo chính sách, không ghi nội dung file. Bản thân checksum của secret giá trị nhỏ cũng có thể làm lộ thông tin qua đoán giá trị, nên phải đánh giá dữ liệu cụ thể trước khi lưu.
+When auditing sensitive file state, record non-sensitive metadata such as “config updated” and policy-compliant checksums without recording file contents. Even checksums of low-entropy secrets can leak values via guessing, so evaluate specific data before logging.
 
-## 11. Phân biệt audit evidence, log vận hành và dữ liệu để rollback
+## 11. Distinguishing Audit Evidence, Operational Logs, and Rollback Inputs
 
-Ba loại tài liệu có quan hệ nhưng không giống nhau:
+Three related but distinct record categories:
 
-| Loại | Mục đích | Ví dụ |
+| Category | Purpose | Examples |
 | --- | --- | --- |
-| **Bằng chứng chạy** | Chứng minh phiên bản, phạm vi, tác vụ và kết quả trong một lần chạy | Commit, version, recap, health |
-| **Log vận hành** | Điều tra tiến trình/service sau triển khai | Journald, Windows Event Log, application logs |
-| **Đầu vào/artefact rollback** | Khôi phục một phiên bản đã được kiểm thử | Release package, image digest, file config được quản lý, backup |
+| **Run evidence** | Proves versions, scope, actions, and outcomes of a specific run | Commit, versions, recap, health |
+| **Operational logs** | Investigates process/service behavior post-deployment | Journald, Windows Event Log, application logs |
+| **Rollback inputs/artifacts** | Restores a previously tested version | Release packages, image digests, managed configs, backups |
 
-Có bằng chứng chạy **không đồng nghĩa có thể rollback**. Một playbook có thể thay database schema, tạo user, chỉnh disk hoặc xoay secret. Quay lại commit cũ chưa chắc hoàn nguyên trạng thái dữ liệu.
+Having run evidence **does not guarantee rollback capability**. A playbook can alter database schemas, create users, format disks, or rotate secrets. Reverting to an old commit does not automatically restore data state.
 
-Để hỗ trợ rollback, bằng chứng cần liên kết tới:
+To support rollback, link evidence to:
 
-- Phiên bản ứng dụng và artifact checksum/digest được triển khai.
-- Phiên bản playbook/role/collection tương thích với artifact đó.
-- Biến và inventory của môi trường, nhưng **không sao lưu secret dạng rõ**.
-- Kết quả health và kế hoạch bảo trì/khôi phục dữ liệu.
-- Change request, phê duyệt hoặc bản phát hành đã được xác nhận ổn định.
+- Deployed application version and artifact checksum/digest.
+- Playbook/role/collection versions compatible with that artifact.
+- Environment variables and inventory, **without backing up plaintext secrets**.
+- Health results and data maintenance/recovery plans.
+- Change requests, approvals, or confirmed stable releases.
 
-### Ví dụ điều tra sự cố
+### Incident Investigation Example
 
-Giả sử lúc 10:20 một host staging bắt đầu trả HTTP 500. Đội vận hành có thể:
+Suppose at 10:20 a staging host starts returning HTTP 500. Operations can:
 
-1. Tìm deployment ID gần thời điểm đó.
-2. Đối chiếu commit và version collection trong artifact.
-3. Xem host nào có `changed>0` và task/template nào tác động.
-4. Kiểm tra health ngay sau deploy và log vận hành sau thời điểm đó.
-5. So sánh với lần triển khai trước thành công cùng môi trường.
-6. Quyết định rollback artifact/config hoặc xử lý nguyên nhân khác, đồng thời lưu kết quả kiểm chứng sau khắc phục.
+1. Locate the deployment ID nearest that timestamp.
+2. Check commit and collection versions in the artifact bundle.
+3. Inspect which hosts had `changed>0` and which tasks/templates ran.
+4. Review health immediately post-deploy and operational logs afterward.
+5. Compare against the prior successful deployment in the same environment.
+6. Decide whether to roll back artifacts/configs or fix another root cause, capturing verification results post-remediation.
 
-Không nên chỉ dựa vào một dòng “Deploy succeeded”, vì lỗi có thể do dependency ngoài, dịch vụ downstream hoặc thay đổi ngoài Ansible.
+Never rely on a single “Deploy succeeded” line, since failures can originate from external dependencies, downstream services, or out-of-band changes outside Ansible.
 
-## 12. Retention, quyền truy cập và tính toàn vẹn
+## 12. Retention, Access Control, and Integrity
 
-Bằng chứng chạy có giá trị khi người được phép có thể tìm thấy nó **đúng lúc và đúng phiên bản**, đồng thời người không được phép không thể đọc hoặc sửa.
+Run evidence has value only when authorized people can find **the right version at the right time**, while unauthorized parties cannot read or alter it.
 
-Một chính sách lưu trữ nên trả lời:
+A storage policy should answer:
 
-- Artifact được lưu **ở đâu**? Trong CI, object storage, hệ thống audit hay Automation Controller?
-- **Ai có quyền đọc?** Developer, SRE, security, auditor và nhóm quản lý môi trường có quyền khác nhau không?
-- **Ai có quyền ghi/xóa?** Có tách khỏi người triển khai và quản trị hệ thống không?
-- **Giữ bao lâu?** Staging, production và bản chạy liên quan sự cố có thời hạn khác nhau không?
-- Có yêu cầu **artifact bất biến, versioning, chữ ký hoặc retention hold** không?
-- Có quy định **ẩn host/IP nội bộ, bí mật, dữ liệu cá nhân** trước khi chuyển sang hệ thống tập trung không?
+- **Where** are artifacts stored? CI, object storage, audit systems, or Automation Controller?
+- **Who can read them?** Do developers, SREs, security, auditors, and environment owners have distinct permissions?
+- **Who can write/delete them?** Are those roles separated from deployers and system admins?
+- **How long are they kept?** Do staging, production, and incident-related runs have different retention periods?
+- Are **immutable artifacts, versioning, signatures, or legal/retention holds** required?
+- Are rules defined to **redact internal hosts/IPs, secrets, and personal data** before forwarding to centralized stores?
 
-Ví dụ chính sách minh họa:
+Illustrative tiered policy:
 
-| Môi trường | Bằng chứng ưu tiên | Thời hạn minh họa | Phân quyền |
+| Environment | Priority Evidence | Illustrative Retention | Access Control |
 | --- | --- | --- | --- |
-| Development | Tóm tắt job, phiên bản và lỗi | 7 ngày | Nhóm phát triển |
-| Staging | Log đã kiểm soát và health test | 14 ngày | Development + vận hành |
-| Production | Metadata, approval, task events, checksum và health | 90 ngày hoặc theo chính sách | Nhóm được ủy quyền, có audit |
+| Development | Job summary, versions, errors | 7 days | Development team |
+| Staging | Controlled logs and health checks | 14 days | Development + operations |
+| Production | Metadata, approvals, task events, checksums, health | 90 days or per policy | Authorized teams with audit logging |
 
-Các mốc 7/14/90 ngày chỉ để minh họa cách phân tầng; phải dùng yêu cầu pháp lý, nội bộ và chính sách bảo mật thực tế để quyết định. Dữ liệu liên quan sự cố cần cơ chế bảo toàn theo quy trình điều tra, không tự xóa theo retention thông thường khi đã có yêu cầu lưu giữ.
+The 7/14/90-day figures merely illustrate tiering; actual periods must follow legal, compliance, and security policies. Incident-related data requires preservation holds per investigation procedures rather than expiring under normal retention schedules.
 
-## 13. Các lỗi thường gặp khi lưu bằng chứng CI/CD
+## 13. Common Pitfalls When Storing CI/CD Evidence
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Pipeline xanh dù Ansible lỗi | Dùng `|| true` hoặc không trả đúng exit code | Lưu `rc` rồi `exit "$rc"` |
-| Job thất bại nhưng không có log | Upload chỉ chạy khi success | Upload trong bước `always()` hoặc cơ chế finally tương đương |
-| Không tái lập được lỗi | Chỉ lưu commit, không lưu version collection/runner | Pin và ghi **bản yêu cầu lẫn bản cài thực tế** |
-| Artifact có danh sách host sai | `--list-hosts` không dùng cùng `--limit` | Dùng chung inventory/scope của lệnh apply |
-| Tác vụ chạy collection không mong muốn | Nhiều collections path, version bị shadow | Kiểm tra path và `ansible-galaxy collection list` trên runner |
-| Log chứa token hoặc password | `debug`/`--diff` hoặc task nhạy cảm không `no_log` | Sửa playbook và quy trình thu log, xoay secret bị lộ |
-| Metadata ghi “passed” trước khi chạy | Giá trị được hardcode | Tạo từ exit code và health result thực |
-| Log bị mất sau khi job kết thúc | Không upload hoặc retention quá ngắn | Chính sách artifact và liên kết từ deployment |
-| Thử rollback nhưng artifact cũ không còn | Chỉ lưu log, không giữ bản build/digest | Gắn bằng chứng tới kho artifact/version đã phê duyệt |
-| Job cài `latest` mỗi lần | Phụ thuộc động làm thay đổi kết quả | Pin dependency, lock và ghi môi trường thực thi |
-| Có `changed=0` nhưng ứng dụng không hoạt động | Chỉ dựa vào recap, thiếu verify | Bổ sung health check và hậu kiểm trạng thái |
-| Không biết ai triển khai | Không lưu run ID/approval/link change | Liên kết run metadata với hệ thống CI và quy trình phê duyệt |
+| Pipeline green despite Ansible failure | Using `|| true` or dropping exit codes | Capture `rc` and run `exit "$rc"` |
+| Job fails with no logs | Upload runs only on success | Upload inside `always()` or equivalent finally step |
+| Cannot reproduce failure | Recorded commit only, omitted collection/runner versions | Pin and record **both requested and actual installed versions** |
+| Artifact lists wrong target hosts | `--list-hosts` omitted `--limit` | Match inventory and scope flags identically to apply |
+| Task runs unexpected collection | Multiple collection paths; shadowed version | Enforce paths and run `ansible-galaxy collection list` on the runner |
+| Logs contain tokens or passwords | `debug`/`--diff` or missing `no_log` on sensitive tasks | Fix playbooks/logging and rotate exposed secrets |
+| Metadata says “passed” pre-run | Hardcoded status string | Populate from actual exit codes and health results |
+| Logs vanish after job ends | Missing upload or overly short retention | Set artifact retention and link from deployments |
+| Rollback attempted but old artifact gone | Saved logs only, omitted build/digest retention | Link evidence to approved artifact stores/versions |
+| Job installs `latest` on every run | Dynamic dependencies alter behavior | Pin dependencies, lock, and record execution environment |
+| `changed=0` yet app is broken | Relied solely on recap without verify | Add health probes and post-deployment checks |
+| Unclear who deployed | Missing run ID/approval/change links | Link run metadata to CI and approval workflows |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-**Bài 1 — Bộ bằng chứng tối thiểu.** Viết danh sách trường cần lưu cho một job Ansible triển khai lên staging: commit, inventory, host scope, controller version, collection version, lệnh thực thi, exit code, recap và health. Giải thích trường nào giúp tái lập lỗi.
+**Exercise 1 — Minimum Evidence Bundle.** List the fields to store for an Ansible job deploying to staging: commit, inventory, host scope, controller version, collection versions, command run, exit code, recap, and health. Explain which fields help reproduce failures.
 
-**Bài 2 — Pin dependency.** Tạo `requirements.yml` cho một collection thử nghiệm với version đã chốt và file `ci/requirements-tools.txt` cho Ansible Core. Cài vào môi trường lab rồi lưu `ansible --version`, `ansible-galaxy collection list`; so sánh bản yêu cầu với bản thực tế.
+**Exercise 2 — Pinning Dependencies.** Create a `requirements.yml` for a test collection with a pinned version and `ci/requirements-tools.txt` for Ansible Core. Install into a lab environment, capture `ansible --version` and `ansible-galaxy collection list`, and compare requested vs. installed versions.
 
-**Bài 3 — Giữ mã lỗi.** Trên controller thử nghiệm, dùng một playbook cố ý thất bại an toàn. Chạy qua script ở mục 5, xác minh `execution.log` và `result.txt` tồn tại, đồng thời job trả exit code khác 0.
+**Exercise 3 — Preserving Exit Codes.** On a test controller, use a safely failing playbook. Run it via the Section 5 script, verify `execution.log` and `result.txt` exist, and confirm the job exits non-zero.
 
-**Bài 4 — Giới hạn host.** Dùng inventory có nhóm staging và production giả lập. Gọi `--list-hosts --limit staging-canary`, lưu output rồi giải thích vì sao snapshot phạm vi phải khớp với lệnh triển khai thật.
+**Exercise 4 — Host Scoping.** Using an inventory with mock staging and production groups, run `--list-hosts --limit staging-canary`, save the output, and explain why the scope snapshot must match the real deployment command.
 
-**Bài 5 — Rà soát bí mật.** Xét một playbook dùng Vault và template chứa token giả lập. Xác định nơi `debug`, `register` và `--diff` có thể làm lộ giá trị; đề xuất cách ghi bằng chứng không chứa secret.
+**Exercise 5 — Auditing Secrets.** Examine a playbook using Vault and a template with a dummy token. Identify where `debug`, `register`, and `--diff` could leak values, and propose how to record secret-free evidence.
 
-**Bài 6 — Artifact khi job thất bại.** Chạy pipeline CI trên môi trường lab có quyền phù hợp, chủ động làm hỏng cú pháp một playbook và kiểm tra artifact có được lưu dù job báo failed không. Phân biệt những file có thể chưa được tạo với kết quả “chạy thành công”.
+**Exercise 6 — Artifacts on Job Failure.** Run a CI pipeline in an authorized lab environment, intentionally break playbook syntax, and verify artifacts are still uploaded despite the failed status. Contrast which files are absent compared to a successful run.
 
-**Bài 7 — Điều tra và rollback.** Giả sử bản triển khai mới gây HTTP 500. Từ hai bộ bằng chứng trước/sau, xác định commit, collection version, host affected, các task changed và health. Viết quyết định khắc phục, giải thích vì sao rollback mã cấu hình chưa chắc phục hồi dữ liệu.
+**Exercise 7 — Investigation and Rollback.** Suppose a new deployment causes HTTP 500s. Using before/after evidence bundles, identify the commit, collection version, affected hosts, changed tasks, and health outcomes. Write a remediation decision explaining why reverting config code does not automatically restore data.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao thông báo CI “success” không đủ làm bằng chứng trạng thái ứng dụng?
-2. Tại sao cần lưu cả phiên bản trong requirements và danh sách collection đã cài?
-3. `ansible --version` có mô tả toàn bộ module của collection bên ngoài không?
-4. Vì sao phải lưu `--list-hosts` với cùng `--limit` của lệnh triển khai?
-5. Làm sao giữ log khi playbook thất bại mà vẫn trả job status thất bại?
-6. Khi nào `--diff` hoặc `debug` có thể khiến artifact vi phạm quy tắc bảo mật?
-7. SHA-256 giúp kiểm tra điều gì và không chứng minh được điều gì?
-8. `changed=0` và `failed=0` có chứng minh endpoint đã sẵn sàng không?
-9. Phải ghi gì để đối chiếu một lần deploy với một lần build artifact?
-10. Vì sao lưu evidence không tự tạo được khả năng rollback an toàn?
+1. Why is a CI “success” notification insufficient as evidence of application state?
+2. Why must both requested requirement versions and installed collection lists be saved?
+3. Does `ansible --version` describe external collection modules?
+4. Why must `--list-hosts` use the exact same `--limit` as the deployment command?
+5. How do you preserve logs when a playbook fails while still returning a failed job status?
+6. When can `--diff` or `debug` cause artifacts to violate security policies?
+7. What does SHA-256 verify, and what does it fail to prove?
+8. Do `changed=0` and `failed=0` prove an endpoint is ready?
+9. What should be recorded to correlate a deployment with an artifact build?
+10. Why does storing evidence not automatically enable safe rollback?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Bằng chứng chạy** cần nối được **commit, dependency, inventory/scope, thực thi, kết quả và health**, không chỉ lưu màu xanh/đỏ của pipeline.
-- **Pin và ghi nhận phiên bản thực tế** của Ansible Core, collections, roles, Python/runner và artifact giúp việc điều tra, tái lập hoặc nâng cấp có căn cứ.
-- **Giữ đúng exit code** của Ansible và upload artifact ngay cả khi job thất bại; không dùng cơ chế bỏ qua lỗi để làm pipeline báo thành công.
-- **Bảo mật log và artifact:** tránh đưa secret, inventory nhạy cảm, token hoặc diff bí mật vào bằng chứng; dùng Vault, `no_log`, phân quyền và retention.
-- **Checksum, deployment ID, health check và chính sách lưu trữ** giúp truy vết, nhưng không thay thế kiểm thử trạng thái thực tế hoặc kế hoạch rollback dữ liệu.
+- **Run evidence** must connect **commit, dependencies, inventory/scope, execution, outcomes, and health**, not just green/red pipeline status.
+- **Pinning and recording actual installed versions** of Ansible Core, collections, roles, Python/runners, and artifacts grounds debugging, reproduction, and upgrades in facts.
+- **Preserve Ansible exit codes** and upload artifacts even when jobs fail; never swallow errors to turn pipelines green.
+- **Secure logs and artifacts:** keep secrets, sensitive inventories, tokens, and confidential diffs out of evidence via Vault, `no_log`, access controls, and retention rules.
+- **Checksums, deployment IDs, health checks, and storage policies** provide traceability, though they do not replace real-state testing or data rollback plans.

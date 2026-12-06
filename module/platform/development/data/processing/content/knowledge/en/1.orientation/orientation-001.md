@@ -1,116 +1,116 @@
-# Xử lý dữ liệu (data processing) là gì và tạo ra giá trị nào?
+# What is data processing and what value does it create?
 
-> **Chương:** Định hướng  
+> **Chapter:** Orientation  
 > **Module:** DATA_PROCESSING  
-> **Chủ đề:** Từ dữ liệu thô đến kết quả đáng tin cậy để hỗ trợ quyết định và vận hành.
+> **Topic:** From raw data to reliable results to support decisions and operations.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích data processing là gì, đầu vào và đầu ra của một quy trình xử lý dữ liệu.
-2. Nhận diện các bước chuẩn hóa, lọc, biến đổi, loại trùng, join, gom nhóm và tổng hợp.
-3. Mô tả giá trị nghiệp vụ mà một pipeline đúng và đáng tin cậy tạo ra.
-4. Phân biệt xử lý batch, streaming và xử lý phân tán ở mức định hướng.
-5. Nhận biết vì sao trạng thái, cửa sổ thời gian, điều tiết tải, xử lý lỗi và kiểm chứng kết quả là những vấn đề quan trọng.
+1. Explain what data processing is, and identify the inputs and outputs of a data processing workflow.
+2. Identify the steps of normalization, filtering, transformation, deduplication, joining, grouping, and aggregation.
+3. Describe the business value created by an accurate and reliable pipeline.
+4. Distinguish batch processing, streaming, and distributed processing at an orientation level.
+5. Recognize why state, time windows, backpressure, error handling, and result verification are critical concerns.
 
-## 1. Data processing là gì?
+## 1. What is data processing?
 
-**Xử lý dữ liệu (data processing)** là quá trình nhận dữ liệu đầu vào, áp dụng các quy tắc và phép tính xác định để tạo ra dữ liệu đầu ra phù hợp với mục đích sử dụng. Đầu vào có thể đến từ cơ sở dữ liệu, tệp CSV, API, nhật ký ứng dụng, sự kiện giao dịch hoặc cảm biến. Đầu ra có thể là dữ liệu đã làm sạch, bảng tổng hợp, chỉ số theo thời gian, thông báo cảnh báo hoặc một bộ dữ liệu để hệ thống khác sử dụng.
+**Data processing** is the process of taking input data and applying deterministic rules and computations to produce output data suited to a target use case. Inputs can come from databases, CSV files, APIs, application logs, transaction events, or sensors. Outputs can be cleaned data, summary tables, time-based metrics, alert notifications, or a dataset for another system to consume.
 
-Ví dụ, hệ thống bán hàng ghi lại hàng nghìn dòng giao dịch mỗi ngày. Các dòng này có thể chứa mã hàng viết khác kiểu, đơn hàng được gửi lại nhiều lần, số lượng sai hoặc sản phẩm không có trong danh mục. Muốn biết **doanh thu thực tế theo mặt hàng**, ta phải áp dụng quy tắc xử lý trước khi cộng các con số.
+For example, a sales system records thousands of transaction lines every day. These lines may contain inconsistently formatted product codes, orders sent multiple times, invalid quantities, or products missing from the catalog. To know the **actual revenue by product**, we must apply processing rules before summing the numbers.
 
-Một quy trình có thể hình dung như sau:
+A workflow can be visualized as follows:
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn dữ liệu thô"] --> B["Chuẩn hóa và kiểm tra"]
-    B --> C["Lọc và loại trùng"]
-    C --> D["Biến đổi và join"]
-    D --> E["Gom nhóm, tổng hợp"]
-    E --> F["Dữ liệu đáng tin cậy"]
-    F --> G["Báo cáo, cảnh báo, quyết định"]
-    B -->|Bản ghi lỗi| H["Ghi nhận / cách ly để xử lý"]
+    A["Raw data sources"] --> B["Normalize and validate"]
+    B --> C["Filter and deduplicate"]
+    C --> D["Transform and join"]
+    D --> E["Group and aggregate"]
+    E --> F["Reliable data"]
+    F --> G["Reports, alerts, decisions"]
+    B -->|Invalid records| H["Log / quarantine for handling"]
 ~~~
 
-Không phải pipeline nào cũng cần đủ các bước, và thứ tự có thể thay đổi theo quy tắc nghiệp vụ. Điều cốt lõi là **đầu ra phải có ý nghĩa rõ ràng, tái lập được và kiểm chứng được**.
+Not every pipeline needs all of these steps, and the order may vary depending on business rules. The essential requirement is that **the output must have clear meaning, be reproducible, and be verifiable**.
 
-### Từ dữ liệu đến giá trị
+### From Data to Value
 
-| Tầng | Ví dụ trong hệ thống bán hàng | Câu hỏi được giải quyết |
+| Layer | Example in a sales system | Question answered |
 | --- | --- | --- |
-| Dữ liệu thô | Sự kiện “bán 2 bút”, mã sản phẩm nhập không thống nhất | Điều gì đã được ghi nhận? |
-| Dữ liệu đã xử lý | Giao dịch hợp lệ, chuẩn mã hàng, không tính trùng | Bản ghi nào được phép tính? |
-| Thông tin | Số lượng và doanh thu của từng mặt hàng | Đã bán bao nhiêu, thu bao nhiêu? |
-| Nhận định | Mặt hàng bán nhanh hoặc sụt doanh thu | Điều gì đang diễn ra? |
-| Hành động | Điều chỉnh tồn kho, ưu tiên nhập hàng, kiểm tra bất thường | Nên làm gì tiếp theo? |
+| Raw data | Event "sold 2 pens", inconsistently entered product code | What was recorded? |
+| Processed data | Valid transactions, standardized product codes, no duplicate counting | Which records are eligible to be counted? |
+| Information | Quantity and revenue for each product | How many were sold, how much was earned? |
+| Insight | Fast-selling products or revenue drops | What is happening? |
+| Action | Adjust inventory, prioritize restocking, investigate anomalies | What should be done next? |
 
-Data processing trực tiếp tạo ra **dữ liệu đầu ra và thông tin có thể sử dụng**; giá trị kinh doanh xuất hiện khi những kết quả đó giúp một hệ thống hoặc con người ra quyết định và hành động tốt hơn.
+Data processing directly produces **usable output data and information**; business value emerges when those results help a system or a person make better decisions and take better actions.
 
-## 2. Xử lý dữ liệu tạo ra những giá trị nào?
+## 2. What value does data processing create?
 
-| Giá trị | Cách pipeline đóng góp | Ví dụ |
+| Value | How the pipeline contributes | Example |
 | --- | --- | --- |
-| **Độ tin cậy** | Kiểm tra hợp lệ, thống nhất định dạng, loại trùng, đối soát | Không cộng doanh thu của sự kiện gửi lại |
-| **Khả năng nhìn thấy tình hình** | Gom nhóm và tổng hợp theo mặt hàng, ngày, khu vực | Có báo cáo doanh thu theo sản phẩm |
-| **Tốc độ phản ứng** | Cập nhật chỉ số theo kỳ hoặc ngay khi có sự kiện | Phát hiện đơn hàng bất thường sớm |
-| **Tự động hóa** | Áp dụng cùng quy tắc cho nhiều bản ghi | Không phải tổng hợp bảng tính thủ công |
-| **Khả năng mở rộng** | Chia dữ liệu và công việc khi tải tăng | Xử lý lượng giao dịch lớn hơn |
-| **Kiểm soát và truy vết** | Ghi lý do loại bản ghi, theo dõi đầu vào/đầu ra, tái chạy | Giải thích vì sao hai báo cáo khác nhau |
+| **Reliability** | Validation, format standardization, deduplication, reconciliation | Not double-counting revenue from replayed events |
+| **Visibility** | Grouping and aggregating by product, date, region | Having revenue reports by product |
+| **Responsiveness** | Updating metrics on a schedule or immediately on events | Detecting anomalous orders early |
+| **Automation** | Applying the same rules to many records | Avoiding manual spreadsheet aggregation |
+| **Scalability** | Partitioning data and work as load increases | Processing higher transaction volumes |
+| **Control and traceability** | Recording rejection reasons, tracking inputs/outputs, rerunning | Explaining why two reports differ |
 
-Các lợi ích này **không tự xuất hiện chỉ vì có mã xử lý**. Một phép cộng chạy rất nhanh nhưng tính cả dữ liệu trùng vẫn tạo ra kết quả sai. Giá trị phụ thuộc vào quy tắc nghiệp vụ, chất lượng dữ liệu, cách vận hành và khả năng kiểm chứng.
+These benefits **do not appear automatically just by having processing code**. An addition operation that runs very fast but includes duplicate data still produces wrong results. Value depends on business rules, data quality, operational practices, and verifiability.
 
-## 3. Một pipeline thường làm những công việc gì?
+## 3. What tasks does a pipeline typically perform?
 
-| Bước | Ý nghĩa | Ví dụ |
+| Step | Meaning | Example |
 | --- | --- | --- |
-| **Chuẩn hóa (normalize)** | Đưa cùng loại dữ liệu về biểu diễn thống nhất | “ pen ” và “PEN” cùng trở thành “PEN” |
-| **Kiểm tra và lọc (validate/filter)** | Xác định bản ghi hợp lệ và bản ghi không dùng để tính toán | Số lượng phải lớn hơn 0 |
-| **Loại trùng (deduplicate)** | Tránh tính lại cùng một sự kiện khi dữ liệu được gửi lại | Một mã sự kiện chỉ được tính một lần |
-| **Biến đổi (transform)** | Tạo trường mới hoặc đổi cấu trúc dữ liệu | Thành tiền = số lượng × đơn giá |
-| **Join / bổ sung dữ liệu** | Ghép dữ liệu từ các nguồn theo khóa và quy tắc | Ghép mã sản phẩm với bảng giá |
-| **Gom nhóm (group)** | Tập hợp các bản ghi có chung khóa | Nhóm giao dịch theo mã hàng |
-| **Tổng hợp (aggregate)** | Tính tổng, đếm, min/max, trung bình hoặc chỉ số khác | Tổng số lượng, tổng doanh thu mỗi mã hàng |
-| **Xuất kết quả** | Ghi kết quả đến nơi cần dùng | Bảng báo cáo, dashboard, hệ thống cảnh báo |
+| **Normalize** | Bring data of the same kind to a uniform representation | " pen " and "PEN" both become "PEN" |
+| **Validate / Filter** | Determine valid records and exclude records not used in computation | Quantity must be greater than 0 |
+| **Deduplicate** | Avoid counting the same event again when data is resent | Each event ID is counted only once |
+| **Transform** | Create new fields or change data structure | Line total = quantity × unit price |
+| **Join / Enrich** | Combine data from multiple sources by key and rules | Match product code with the price catalog |
+| **Group** | Collect records sharing a common key | Group transactions by product code |
+| **Aggregate** | Compute sum, count, min/max, average, or other metrics | Total quantity, total revenue per product code |
+| **Output** | Write results to where they are consumed | Report tables, dashboards, alert systems |
 
-Điều quan trọng là định nghĩa rõ **bản ghi hợp lệ**, **khóa nhận diện sự kiện**, **cách join khi thiếu dữ liệu** và **công thức tổng hợp**. Không nên âm thầm xóa dữ liệu lỗi trong hệ thống thực tế: cần lưu số lượng bản ghi bị loại, nguyên nhân và cách xử lý tiếp theo.
+It is important to clearly define **valid records**, **the event identifier key**, **join behavior when data is missing**, and **aggregation formulas**. Invalid data should not be silently dropped in real systems: record the count of rejected records, the reasons, and how they will be handled next.
 
-## 4. Tình huống minh họa: doanh thu cửa hàng
+## 4. Illustrative Scenario: Store Revenue
 
-Giả sử cửa hàng nhận được năm sự kiện bán hàng. Mỗi sự kiện có mã duy nhất, mã hàng và số lượng:
+Suppose a store receives five sales events. Each event has a unique ID, a product code, and a quantity:
 
-| Mã sự kiện | Mã hàng đầu vào | Số lượng | Xử lý |
+| Event ID | Input product code | Quantity | Handling |
 | --- | --- | ---: | --- |
-| E-001 | “ pen ” | 2 | Chuẩn hóa thành PEN, chấp nhận |
-| E-002 | “book” | 1 | Chuẩn hóa thành BOOK, chấp nhận |
-| E-003 | “PEN” | 0 | Không hợp lệ: số lượng bằng 0 |
-| E-004 | “UNKNOWN” | 3 | Không có sản phẩm tương ứng trong danh mục |
-| E-001 | “ pen ” | 2 | Sự kiện E-001 được gửi lại, không tính lần hai |
+| E-001 | " pen " | 2 | Normalized to PEN, accepted |
+| E-002 | "book" | 1 | Normalized to BOOK, accepted |
+| E-003 | "PEN" | 0 | Invalid: quantity equals 0 |
+| E-004 | "UNKNOWN" | 3 | No matching product in the catalog |
+| E-001 | " pen " | 2 | Event E-001 was resent, not counted a second time |
 
-Danh mục giá dùng cho ví dụ:
+Price catalog used for the example:
 
-| Mã hàng | Đơn giá |
+| Product code | Unit price |
 | --- | ---: |
 | PEN | 5.000 VND |
 | BOOK | 20.000 VND |
 
-Sau khi chuẩn hóa, kiểm tra, loại trùng và join với bảng giá, kết quả tổng hợp là:
+After normalization, validation, deduplication, and joining with the price table, the aggregated result is:
 
-| Mã hàng | Số lượng hợp lệ | Doanh thu |
+| Product code | Valid quantity | Revenue |
 | --- | ---: | ---: |
 | BOOK | 1 | 20.000 VND |
 | PEN | 2 | 10.000 VND |
-| **Tổng cộng** | **3** | **30.000 VND** |
+| **Total** | **3** | **30.000 VND** |
 
-Với năm bản ghi đầu vào, pipeline chỉ tính hai sự kiện hợp lệ, duy nhất. Nếu cộng mọi bản ghi mà không kiểm tra, chỉ số sẽ không phản ánh đúng hoạt động bán hàng.
+Out of five input records, the pipeline counts only two valid, unique events. If every record were summed without checks, the metrics would not accurately reflect sales activity.
 
-**Giả định của ví dụ:** mã sự kiện định danh duy nhất một giao dịch; danh mục và đơn giá phù hợp với thời điểm giao dịch. Trong hệ thống thật, giá có thể thay đổi theo thời gian: thường cần lưu giá tại thời điểm bán hoặc join với phiên bản giá có hiệu lực vào lúc sự kiện xảy ra. Không nên lấy giá hiện tại để tính lại doanh thu lịch sử.
+**Example assumptions:** the event ID uniquely identifies a transaction; the catalog and unit prices match the time of the transaction. In real systems, prices can change over time: you often need to store the price at the time of sale or join with the price version effective when the event occurred. You should not use the current price to recalculate historical revenue.
 
-## 5. Hiện thực pipeline cơ bản bằng Java Collections và Stream API
+## 5. Implementing a Basic Pipeline with Java Collections and Stream API
 
-Module **DATA_PROCESSING** sử dụng Java Collections và Stream API để thực hành chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp; từ đó mở rộng sang batch, streaming và xử lý phân tán. Ví dụ sau là một **batch trong bộ nhớ**, chạy trên **Java 17 trở lên**.
+The **DATA_PROCESSING** module uses Java Collections and the Stream API to practice normalization, filtering, transformation, grouping, joining, and aggregation, and from there expands to batch, streaming, and distributed processing. The following example is an **in-memory batch**, running on **Java 17 or later**.
 
-Lưu thành tệp **DataProcessingIntro.java**:
+Save as **DataProcessingIntro.java**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -125,7 +125,7 @@ public class DataProcessingIntro {
     record Summary(long quantity, BigDecimal revenue) {}
 
     public static void main(String[] args) {
-        // Danh mục đơn giá dùng để bổ sung thông tin cho giao dịch (join).
+        // Unit price catalog used to enrich transactions (join).
         Map<String, BigDecimal> priceBySku = Map.of(
             "PEN", new BigDecimal("5000"),
             "BOOK", new BigDecimal("20000")
@@ -139,7 +139,7 @@ public class DataProcessingIntro {
             new RawEvent("E-001", " pen ", 2)
         );
 
-        // Chuẩn hóa rồi lọc các bản ghi không đủ điều kiện tính toán.
+        // Normalize and filter out records ineligible for computation.
         List<Event> valid = source.stream()
             .map(raw -> new Event(
                 raw.eventId().trim().toUpperCase(Locale.ROOT),
@@ -151,7 +151,7 @@ public class DataProcessingIntro {
                 && priceBySku.containsKey(event.productCode()))
             .toList();
 
-        // Cùng một eventId chỉ được tính một lần.
+        // Each eventId is counted only once.
         Map<String, Event> uniqueByEventId = valid.stream()
             .collect(Collectors.toMap(
                 Event::eventId,
@@ -160,7 +160,7 @@ public class DataProcessingIntro {
                 LinkedHashMap::new
             ));
 
-        // Join với đơn giá, tính thành tiền, gom nhóm và tổng hợp theo mã hàng.
+        // Join with unit price, calculate line revenue, group, and aggregate by product code.
         Map<String, Summary> summaryBySku = uniqueByEventId.values().stream()
             .map(event -> new Sale(
                 event.productCode(),
@@ -188,7 +188,7 @@ public class DataProcessingIntro {
             .reduce(BigDecimal.ZERO, BigDecimal::add);
         System.out.println("TONG | " + grandTotal.toPlainString() + " VND");
 
-        // Đối chiếu một kết quả đã biết cho bộ dữ liệu minh họa.
+        // Verify against a known expected result for the sample dataset.
         if (grandTotal.compareTo(new BigDecimal("30000")) != 0) {
             throw new IllegalStateException("Doanh thu tong khong khop!");
         }
@@ -196,14 +196,14 @@ public class DataProcessingIntro {
 }
 ~~~
 
-Chạy chương trình:
+Run the program:
 
 ~~~bash
 javac DataProcessingIntro.java
 java DataProcessingIntro
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 BOOK | 1 | 20000 VND
@@ -211,81 +211,81 @@ PEN | 2 | 10000 VND
 TONG | 30000 VND
 ~~~
 
-### Đọc hiểu ví dụ
+### Understanding the Example
 
-- **List** chứa các sự kiện đầu vào; **Map** chứa bảng giá, hỗ trợ tra đơn giá bằng mã hàng.
-- **stream().map(...)** chuẩn hóa chuỗi và tính thành tiền; **filter(...)** chỉ giữ bản ghi đáp ứng điều kiện.
-- **Collectors.toMap(...)** với khóa là mã sự kiện loại bản ghi gửi lại; lần xuất hiện đầu được giữ trong ví dụ.
-- **TreeMap** sắp xếp kết quả theo mã hàng; hàm gộp của **toMap** cộng số lượng và số tiền khi nhiều giao dịch có cùng mã hàng.
-- **BigDecimal** phù hợp hơn kiểu số thực nhị phân cho tiền tệ trong ví dụ này; trong ứng dụng thật còn cần quy định đơn vị tiền, làm tròn và chính sách tính thuế.
+- **List** holds the input events; **Map** holds the price table, supporting unit price lookup by product code.
+- **stream().map(...)** normalizes strings and computes line revenue; **filter(...)** keeps only records meeting the conditions.
+- **Collectors.toMap(...)** keyed by event ID removes resent records; the first occurrence is kept in the example.
+- **TreeMap** sorts results by product code; the merge function in **toMap** sums quantities and amounts when multiple transactions share the same product code.
+- **BigDecimal** is more suitable than binary floating-point types for currency in this example; real applications also need rules for currency units, rounding, and tax policies.
 
-Đoạn mã là mô hình đơn giản để nhìn rõ các phép xử lý. Trong hệ thống thực, nếu hai bản ghi có **cùng eventId nhưng nội dung khác nhau**, không thể mặc nhiên lấy bản ghi đầu: cần phát hiện xung đột và áp dụng quy tắc xử lý. Điều kiện **trim()** cũng giả định các trường chuỗi không null; đầu vào không tin cậy cần kiểm tra null trước. Bản ghi bị loại phải được ghi nhận để đối soát, không chỉ biến mất sau **filter**.
+The code is a simplified model to clearly illustrate the processing operations. In real systems, if two records have the **same eventId but different payloads**, you cannot blindly take the first record: you must detect conflicts and apply resolution rules. Calling **trim()** also assumes string fields are non-null; untrusted inputs need null checks first. Rejected records must be logged for reconciliation, rather than simply disappearing after **filter**.
 
-**Lưu ý về thuật ngữ:** **Java Stream API** là cách biểu diễn chuỗi thao tác trên dữ liệu trong Java. Việc dùng **stream()** trên một **List** không tự biến chương trình thành hệ thống xử lý sự kiện liên tục (stream processing), cũng không tự tạo phân tán, lưu trạng thái bền vững hay chịu lỗi.
+**Terminology note:** The **Java Stream API** is a way to express a sequence of operations on data in Java. Using **stream()** on a **List** does not automatically turn a program into a continuous event processing system (stream processing), nor does it provide distributed execution, durable state storage, or fault tolerance.
 
-## 6. Batch, streaming và xử lý phân tán khác nhau thế nào?
+## 6. How do batch, streaming, and distributed processing differ?
 
-| Khía cạnh | Batch processing | Stream processing | Distributed processing |
+| Aspect | Batch processing | Stream processing | Distributed processing |
 | --- | --- | --- | --- |
-| Cách nhận dữ liệu | Theo tập, lô hoặc lịch chạy | Sự kiện đến liên tục | Dữ liệu/công việc được chia trên nhiều tiến trình hoặc máy |
-| Khi có kết quả | Sau khi xử lý lô hoặc từng phần của lô | Thường cập nhật theo sự kiện hoặc cửa sổ thời gian | Tùy cách tổ chức batch hoặc stream |
-| Ví dụ | Báo cáo doanh thu cuối ngày | Phát hiện giao dịch đáng ngờ gần thời gian thực | Tổng hợp dữ liệu lớn trên nhiều nút |
-| Vấn đề nổi bật | Dữ liệu đến muộn, tái chạy, đối soát theo kỳ | Trạng thái, sự kiện trễ, thứ tự, backpressure | Chia dữ liệu, truyền qua mạng, đồng bộ và khôi phục |
+| How data is received | By bounded set, batch, or scheduled run | Events arrive continuously | Data/work is partitioned across multiple processes or machines |
+| When results are produced | After processing the batch or parts of the batch | Typically updated per event or time window | Depends on how batch or stream is organized |
+| Example | End-of-day revenue report | Near-real-time suspicious transaction detection | Large data aggregation across multiple nodes |
+| Prominent issues | Late-arriving data, reruns, periodic reconciliation | State, late events, ordering, backpressure | Data partitioning, network transfer, synchronization, and recovery |
 
-**Batch** và **streaming** chủ yếu mô tả cách dữ liệu được xử lý theo thời gian. **Distributed** mô tả cách chia tài nguyên tính toán. Vì vậy một hệ thống có thể vừa **batch vừa phân tán**, hoặc vừa **streaming vừa phân tán**.
+**Batch** and **streaming** primarily describe how data is processed over time. **Distributed** describes how compute resources are divided. Therefore, a system can be both **batch and distributed**, or both **streaming and distributed**.
 
-Chọn cách xử lý theo yêu cầu thực tế:
+Choose a processing approach based on actual requirements:
 
-- Báo cáo được phép chậm vài giờ, dữ liệu gọn, dễ tái chạy: có thể bắt đầu bằng batch.
-- Cảnh báo cần xuất hiện trong vài giây sau sự kiện: cân nhắc streaming, cùng chi phí kiểm soát trạng thái và lỗi.
-- Một máy không đáp ứng được dữ liệu hoặc tốc độ xử lý: cân nhắc phân tán, sau khi đo được nút thắt thực tế.
+- Reports can tolerate a few hours of delay, data is bounded, and reruns are easy: you can start with batch.
+- Alerts must appear within seconds of an event: consider streaming, along with the cost of managing state and failures.
+- A single machine cannot handle the data volume or processing rate: consider distributed processing, after measuring actual bottlenecks.
 
-Không có mô hình nào mặc nhiên tốt hơn; cần cân bằng **độ trễ, tính chính xác, chi phí, mức độ phức tạp và khả năng vận hành**.
+No model is inherently better by default; you must balance **latency, accuracy, cost, complexity, and operability**.
 
-## 7. Những câu hỏi kỹ thuật xuất hiện khi hệ thống lớn lên
+## 7. Technical questions that emerge as systems grow
 
-### Trạng thái (state) và khóa xử lý
+### State and Processing Keys
 
-Ví dụ **“đã thấy eventId E-001 chưa?”** đòi hỏi nhớ tập mã sự kiện đã xử lý. Tổng doanh thu tích lũy theo mã hàng cũng là một dạng trạng thái. Với dữ liệu liên tục, trạng thái có thể tăng mãi nếu không có cách lưu, dọn dẹp, khôi phục và quy định thời gian giữ phù hợp. Khi phân tán, các sự kiện cùng khóa thường cần được đưa đến đúng nơi quản lý trạng thái của khóa đó.
+For example, **"have we seen eventId E-001 yet?"** requires remembering the set of processed event IDs. Cumulative revenue per product code is also a form of state. With continuous data, state can grow indefinitely without appropriate storage, cleanup, recovery, and retention policies. When distributed, events with the same key typically need to be routed to the component managing that key's state.
 
-### Cửa sổ thời gian (window) và sự kiện đến muộn
+### Time Windows and Late Events
 
-Yêu cầu **“tính số đơn hàng trong mỗi 5 phút”** phải xác định 5 phút theo **thời điểm sự kiện xảy ra (event time)** hay **thời điểm hệ thống nhận/xử lý (processing time)**. Sự kiện gửi lúc 10:04 nhưng đến lúc 10:07 có thể làm thay đổi kết quả cửa sổ 10:00–10:05 nếu tính theo event time. Hệ thống streaming thường cần một chính sách về **mức độ chờ sự kiện trễ, watermark và cập nhật hoặc chốt kết quả**.
+A requirement like **"count orders every 5 minutes"** must define the 5 minutes by **when the event occurred (event time)** or **when the system received/processed it (processing time)**. An event sent at 10:04 but arriving at 10:07 can change the result of the 10:00–10:05 window if measured by event time. Streaming systems typically need a policy for **how long to wait for late events, watermarks, and updating or finalizing results**.
 
-### Điều tiết tải (backpressure)
+### Backpressure
 
-Nếu nguồn tạo 10.000 sự kiện/giây nhưng công đoạn phía sau chỉ xử lý 6.000, hàng đợi sẽ tăng. Cần cơ chế điều tiết tốc độ, bộ đệm có giới hạn, mở rộng năng lực hoặc chiến lược xử lý quá tải. Nếu không, có thể tăng độ trễ, cạn bộ nhớ hoặc mất dữ liệu.
+If a source produces 10,000 events/second while downstream stages only process 6,000, queues will grow. You need rate-limiting mechanisms, bounded buffers, capacity scaling, or overload-handling strategies. Otherwise, latency can spike, memory can be exhausted, or data can be lost.
 
-### Lỗi, retry và tính lặp an toàn
+### Errors, Retries, and Idempotency
 
-Lỗi có thể do dữ liệu không hợp lệ, nguồn khác không truy cập được hoặc tiến trình dừng giữa chừng. **Retry** giúp vượt lỗi tạm thời, nhưng cũng có thể làm cùng sự kiện bị tính hai lần. Cần khóa nhận diện, thao tác **idempotent** (lặp lại không làm thay đổi kết quả ngoài dự kiến), checkpoint hay cơ chế khôi phục phù hợp. Các cam kết như **at-least-once** hoặc **exactly-once** chỉ có ý nghĩa khi xét cả đường đi đến nơi ghi kết quả, không chỉ riêng một phép biến đổi. Bản ghi không thể xử lý nên có đường cách ly và thông tin lý do để truy vết.
+Errors can stem from invalid data, unreachable external sources, or mid-run process crashes. **Retries** help overcome transient failures, but can also cause the same event to be counted twice. You need identifying keys, **idempotent** operations (repeating them causes no unintended result changes), checkpoints, or suitable recovery mechanisms. Guarantees like **at-least-once** or **exactly-once** are only meaningful when considering the entire path through to the result sink, not just a single transformation. Unprocessable records should have a quarantine path and reason metadata for traceability.
 
-### Kiểm chứng kết quả
+### Result Verification
 
-Một pipeline “chạy thành công” chưa chắc tính đúng. Cần kiểm tra cả:
+A pipeline that "runs without errors" is not guaranteed to compute the right answer. You need to verify:
 
-1. **Hợp đồng dữ liệu:** trường bắt buộc, kiểu dữ liệu, khóa duy nhất, giá trị cho phép.
-2. **Số lượng và đối soát:** bao nhiêu bản ghi đầu vào, hợp lệ, trùng, lỗi và đầu ra; các con số có khớp quy tắc không.
-3. **Tính đúng của phép tính:** thử với bộ dữ liệu nhỏ có kết quả đã biết, dữ liệu biên và giá trị tiền.
-4. **Tái xử lý:** chạy lại lô hoặc phát lại sự kiện có làm tăng doanh thu sai không.
-5. **Độ mới và giám sát:** dữ liệu cập nhật đến thời điểm nào, có công đoạn nào trễ hoặc thất bại không.
+1. **Data contracts:** required fields, data types, unique keys, allowed values.
+2. **Counts and reconciliation:** how many input, valid, duplicate, error, and output records; whether numbers reconcile according to rules.
+3. **Calculation correctness:** test with small datasets that have known results, boundary cases, and currency values.
+4. **Reprocessing:** whether rerunning a batch or replaying events wrongly inflates revenue.
+5. **Freshness and monitoring:** up to what point in time data is updated, and whether any stage is delayed or failing.
 
-Với ví dụ ở trên, phép đối soát đơn giản là **5 bản ghi đầu vào = 2 sự kiện hợp lệ duy nhất + 1 bản ghi số lượng sai + 1 bản ghi không có danh mục + 1 bản ghi trùng**. Kết quả cần bằng **3 sản phẩm** và **30.000 VND**. Trong hệ thống thực, hãy lưu các chỉ số và lý do này thay vì chỉ kiểm tra tổng doanh thu.
+In the example above, the simple reconciliation is **5 input records = 2 unique valid events + 1 invalid quantity record + 1 missing catalog record + 1 duplicate record**. The result must equal **3 items** and **30.000 VND**. In real systems, persist these metrics and reasons rather than checking only total revenue.
 
-## 8. Bài tự kiểm tra
+## 8. Self-Check Exercises
 
-**Tình huống 1.** Cửa hàng nhận thêm sự kiện mới **E-005, BOOK, 1**. Giả sử danh mục giá không đổi, doanh thu BOOK và tổng doanh thu sau xử lý là bao nhiêu?
+**Scenario 1.** The store receives a new event **E-005, BOOK, 1**. Assuming the price catalog is unchanged, what are the BOOK revenue and total revenue after processing?
 
-**Tình huống 2.** Một sự kiện E-001 được gửi lại sau khi chương trình khởi động lại. Vì sao việc loại trùng trong **Map** chỉ sống trong bộ nhớ chưa đủ để đảm bảo không tính hai lần giữa các lần chạy?
+**Scenario 2.** An event E-001 is resent after the program restarts. Why is deduplicating in an in-memory **Map** insufficient to prevent double-counting across runs?
 
-**Tình huống 3.** Báo cáo bán hàng được cập nhật mỗi đêm; một hệ thống khác phải phát hiện bất thường trong vài giây. Hệ thống nào phù hợp để bắt đầu với batch và hệ thống nào cần cân nhắc streaming? Vì sao?
+**Scenario 3.** Sales reports are updated every night; another system must detect anomalies within a few seconds. Which system is suited to start with batch and which should consider streaming? Why?
 
-**Đáp án gợi ý:**
+**Suggested Answers:**
 
-1. BOOK có 2 sản phẩm và **40.000 VND**; tổng doanh thu là **50.000 VND**.
-2. Khi khởi động lại, trạng thái trong bộ nhớ mất đi; cần lưu trạng thái hoặc thiết kế thao tác ghi đầu ra lặp an toàn và cơ chế khôi phục tương ứng.
-3. Báo cáo cuối ngày có thể dùng batch; yêu cầu cảnh báo trong vài giây phù hợp hơn với streaming, nếu thiết kế đủ khả năng xử lý lỗi, trạng thái và độ trễ.
+1. BOOK has 2 items and **40.000 VND**; total revenue is **50.000 VND**.
+2. On restart, in-memory state is lost; you must persist state or design idempotent output writes with appropriate recovery mechanisms.
+3. End-of-day reports can use batch; alerting within seconds is better suited to streaming, provided the design adequately handles failures, state, and latency.
 
-## Ghi nhớ
+## Key Takeaways
 
-Xử lý dữ liệu là **chuỗi biến đổi có quy tắc từ đầu vào thành đầu ra có thể kiểm chứng**. Trong DATA_PROCESSING, bạn sẽ đi từ các phép xử lý bằng **Java Collections và Stream API** tới các bài toán phức tạp hơn của **batch, streaming và xử lý phân tán**. Hãy luôn bắt đầu bằng câu hỏi **“kết quả này có ý nghĩa gì, được tính theo quy tắc nào và chứng minh tính đúng bằng cách nào?”**; đó là nền tảng để dữ liệu thực sự hỗ trợ quyết định và tạo giá trị.
+Data processing is a **rule-driven sequence of transformations from inputs to verifiable outputs**. In DATA_PROCESSING, you will progress from operations using **Java Collections and Stream API** to more complex problems in **batch, streaming, and distributed processing**. Always start by asking **"what does this result mean, by what rules is it computed, and how do we prove it is correct?"**; that is the foundation for data to genuinely support decisions and create value.

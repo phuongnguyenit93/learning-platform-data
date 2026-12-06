@@ -1,16 +1,16 @@
-# Thử nghiệm broker lỗi để kiểm chứng tính sẵn sàng và độ bền
+# Testing broker failures to verify availability and durability
 
-Replication giúp Kafka duy trì bản sao của partition trên nhiều broker. Khi một broker gặp sự cố, các replica còn đồng bộ (ISR) có thể tiếp tục phục vụ dữ liệu và một replica phù hợp có thể được bầu làm leader mới. Tuy nhiên, mức độ sẵn sàng và độ bền phụ thuộc vào replication factor, số replica đang nằm trong ISR, cấu hình producer `acks`, `min.insync.replicas` và chính sách bầu leader.
+Replication allows Kafka to maintain copies of partitions across multiple brokers. When a broker fails, remaining synchronized replicas (ISR) can continue serving data and an eligible replica can be elected as the new leader. However, availability and durability depend on the replication factor, the number of replicas currently in the ISR, producer `acks`, `min.insync.replicas`, and leader election policy.
 
-Bài thực hành này dựng một topic có replication factor ba, yêu cầu tối thiểu hai replica đồng bộ khi ghi, rồi lần lượt dừng broker follower và broker leader để quan sát hành vi của producer, consumer và controller. Người học kiểm tra ISR trước và sau sự cố, đo thời gian gián đoạn, xác minh dữ liệu sau khi broker phục hồi và phân tích trường hợp mất nhiều replica.
+This lab sets up a topic with a replication factor of three, requiring at least two in-sync replicas for writes, and then stops follower and leader brokers one by one to observe how producers, consumers, and the controller behave. Learners inspect ISR before and after failures, measure outage duration, verify data after broker recovery, and analyze multi-replica loss scenarios.
 
-Mục tiêu là hiểu rõ điều gì được bảo vệ khi một broker lỗi, khi nào Kafka tiếp tục nhận ghi, khi nào ghi bị từ chối để bảo vệ durability, và vì sao một lần thử nghiệm phải phân biệt lỗi data plane của broker với lỗi metadata quorum của KRaft. Các thao tác dừng node chỉ được thực hiện trong cluster lab có dữ liệu thử nghiệm.
+The goal is to understand what is protected when one broker fails, when Kafka keeps accepting writes, when writes are rejected to protect durability, and why a test must separate broker data-plane failures from KRaft metadata quorum failures. Node-stopping actions must be executed only in a lab cluster containing test data.
 
-## 1. Mô hình thử nghiệm và điều kiện ban đầu
+## 1. Test topology and prerequisites
 
-Sử dụng cluster Kafka có ít nhất ba broker. Mỗi partition của topic thử nghiệm sẽ có ba replica, mỗi replica đặt trên một broker khác nhau. Để kiểm tra riêng tác động của broker data-plane, nên dùng ba controller KRaft dedicated bên cạnh ba broker. Khi đó có thể dừng hai broker dữ liệu mà controller quorum vẫn giữ đủ majority.
+Use a Kafka cluster with at least three brokers. Each partition of the test topic will have three replicas, one on each distinct broker. To test broker data-plane impact in isolation, use three dedicated KRaft controllers alongside three brokers. That allows stopping two data brokers while keeping controller quorum majority intact.
 
-Nếu lab dùng ba node combined (mỗi node vừa broker vừa controller), bài thử dừng một node vẫn có thể kiểm tra failover cơ bản: hai controller voter còn lại duy trì majority. Khi dừng hai node combined, controller quorum cũng mất majority; kết quả lúc này đồng thời phản ánh sự cố control plane và data plane, không thể quy toàn bộ hiện tượng cho replication broker. Hãy ghi rõ mô hình đang dùng trong biên bản thử nghiệm.
+If your lab uses three combined nodes (each node acting as both broker and controller), stopping one node still tests basic failover because the two remaining controller voters retain majority. Stopping two combined nodes causes the controller quorum to lose majority as well; observed behavior then reflects both control-plane and data-plane outages and cannot be attributed solely to broker replication. Document which topology you use in your lab report.
 
 ```mermaid
 flowchart TB
@@ -34,19 +34,19 @@ flowchart TB
     U[Consumer] --> B2
 ```
 
-Chuẩn bị:
+Prerequisites:
 
-- Kafka cluster KRaft có ba broker đang hoạt động và ba controller voter (dedicated nếu muốn thử mất hai broker mà không mất controller quorum).
-- Kafka CLI cùng phiên bản hoặc tương thích với cluster.
-- Một ứng dụng producer và một consumer hoặc console tools.
-- Quyền dừng/khởi động container hoặc service trong môi trường lab.
-- Một topic riêng cho thử nghiệm, không dùng topic nghiệp vụ.
+- A running KRaft Kafka cluster with three brokers and three controller voters (dedicated if testing loss of two brokers without losing controller quorum).
+- Kafka CLI matching or compatible with the cluster version.
+- A producer application and a consumer application or console tools.
+- Permissions to stop/start containers or services in the lab environment.
+- A dedicated topic for testing—never use a business topic.
 
-Xác nhận tất cả broker và partition hiện khỏe trước khi bắt đầu. Nếu lab chỉ có một broker, không thể kiểm chứng replication factor ba. Nếu chỉ có hai broker, không thể tạo ba replica độc lập.
+Confirm all brokers and partitions are healthy before starting. With a single-broker lab, replication factor three cannot be verified. With only two brokers, three independent replicas cannot be placed.
 
-## 2. Tạo topic với replication factor ba
+## 2. Creating a topic with replication factor three
 
-Tạo topic `broker-failure-lab` có sáu partition, replication factor ba, `min.insync.replicas=2` và tắt unclean leader election cho topic:
+Create topic `broker-failure-lab` with six partitions, replication factor three, `min.insync.replicas=2`, and unclean leader election disabled on the topic:
 
 ```bash
 kafka-topics.sh \
@@ -61,9 +61,9 @@ kafka-topics.sh \
   --config retention.ms=604800000
 ```
 
-Sáu partition giúp quan sát nhiều leader và replica placement. Với ba broker, mỗi partition có một leader và hai follower; Kafka phân bố leader giữa các broker theo trạng thái assignment. `retention.ms` bảy ngày đủ cho bài lab ngắn và `cleanup.policy=delete` giữ nguyên lịch sử record trong thời gian thử nghiệm.
+Six partitions allow observing multiple leaders and replica placements. With three brokers, each partition has one leader and two followers; Kafka distributes leaders across brokers per assignment state. Seven days of `retention.ms` suffices for a short lab, and `cleanup.policy=delete` preserves record history during testing.
 
-Kiểm tra leader, replica và ISR:
+Check leader, replicas, and ISR:
 
 ```bash
 kafka-topics.sh \
@@ -72,32 +72,32 @@ kafka-topics.sh \
   --topic broker-failure-lab
 ```
 
-Một dòng partition có dạng minh họa:
+An illustrative partition line looks like:
 
 ```text
 Topic: broker-failure-lab  Partition: 0  Leader: 1  Replicas: 1,2,3  Isr: 1,2,3
 ```
 
-Các ID chỉ là ví dụ. Ghi lại kết quả thực tế của tất cả partition, đặc biệt broker đang là leader của từng partition. Trạng thái ban đầu cần có ba replica trong ISR cho mỗi partition trước khi dừng node.
+IDs are illustrative. Record actual output for all partitions, especially which broker leads each partition. Initially, every partition must have all three replicas in the ISR before stopping any node.
 
-`min.insync.replicas=2` là ngưỡng tối thiểu của ISR để chấp nhận ghi với producer dùng `acks=all`. Cấu hình này không tự làm replication factor tăng lên ba; nó chỉ đặt ngưỡng an toàn cho thao tác ghi. Nếu chỉ có một replica đồng bộ, Kafka sẽ từ chối ghi với `acks=all` thay vì âm thầm chấp nhận mức durability thấp hơn.
+`min.insync.replicas=2` is the minimum ISR threshold to accept writes from producers using `acks=all`. It does not raise the replication factor to three; it enforces a safety threshold on write operations. If only one replica is in sync, Kafka rejects `acks=all` writes rather than silently accepting lower durability.
 
-## 3. Hiểu cấu hình producer và durability
+## 3. Understanding producer and durability configurations
 
-Ba thiết lập cần được xem cùng nhau:
+Three settings must be evaluated together:
 
-| Thiết lập | Giá trị trong lab | Ý nghĩa |
+| Setting | Value in lab | Meaning |
 |---|---|---|
-| `replication.factor` | `3` | Mỗi partition có tối đa ba bản sao được phân công trên ba broker |
-| `min.insync.replicas` | `2` | Cần ít nhất hai replica thuộc ISR để chấp nhận ghi với `acks=all` |
-| Producer `acks` | `all` | Leader chờ xác nhận từ các replica hiện có trong ISR trước khi báo ghi thành công |
-| `unclean.leader.election.enable` | `false` | Không bầu replica ngoài ISR làm leader chỉ để khôi phục khả năng phục vụ |
+| `replication.factor` | `3` | Each partition has up to three copies assigned across three brokers |
+| `min.insync.replicas` | `2` | Requires at least two replicas in ISR to accept writes with `acks=all` |
+| Producer `acks` | `all` | Leader waits for confirmation from replicas currently in ISR before reporting write success |
+| `unclean.leader.election.enable` | `false` | Do not elect an out-of-ISR replica as leader merely to restore availability |
 
-`acks=all` không có nghĩa chờ mọi replica đã từng được cấu hình, kể cả replica đang offline hoặc đã rời ISR. Nó chờ các replica hiện nằm trong ISR. `min.insync.replicas` đặt ngưỡng tối thiểu trước khi leader chấp nhận ghi. Nếu ISR giảm dưới ngưỡng, producer có thể nhận `NotEnoughReplicas`; nếu ISR giảm trong khi chờ xác nhận, có thể nhận `NotEnoughReplicasAfterAppend`.
+`acks=all` does not mean waiting for every configured replica, including offline or out-of-ISR replicas. It waits for replicas currently in the ISR. `min.insync.replicas` enforces the minimum threshold before the leader accepts a write. If ISR drops below threshold, the producer may receive `NotEnoughReplicas`; if ISR drops while awaiting confirmation, it may receive `NotEnoughReplicasAfterAppend`.
 
-Để tránh retry tạo bản ghi trùng trong các tình huống request timeout và gửi lại, bật idempotence cho producer. Idempotence giúp Kafka loại bỏ duplicate do retry của cùng producer session theo các điều kiện cấu hình tương thích; nó không thay thế idempotency trong xử lý nghiệp vụ giữa nhiều hệ thống.
+To prevent retries from creating duplicates during request timeouts and resends, enable producer idempotence. Idempotence lets Kafka deduplicate retries within the same producer session under compatible configurations; it does not replace business-level idempotency across systems.
 
-Ví dụ `application.yml` cho Spring Kafka:
+Example `application.yml` for Spring Kafka:
 
 ```yaml
 spring:
@@ -123,11 +123,11 @@ spring:
         spring.json.use.type.headers: false
 ```
 
-Địa chỉ broker phải truy cập được từ môi trường chạy ứng dụng. Với môi trường Docker, dùng hostname service và listener nội bộ; với ứng dụng chạy trên host, dùng endpoint host đã quảng bá cho client. Nếu bootstrap thành công nhưng advertised listener không truy cập được, producer vẫn có thể thất bại khi kết nối leader partition.
+Broker addresses must be reachable from where the application runs. In Docker networks, use service hostnames and internal listeners; for host-run applications, use advertised host endpoints reachable by clients. If bootstrap succeeds yet advertised listeners are unreachable, producers will still fail when connecting to partition leaders.
 
-## 4. Gửi dữ liệu có định danh để kiểm chứng
+## 4. Sending identifiable data for verification
 
-Mỗi record thử nghiệm cần có `eventId` hoặc `sequence` duy nhất để đối chiếu sau sự cố. Dùng key để phân phối dữ liệu qua partition; ví dụ nhiều `probeId` khác nhau:
+Each test record needs a unique `eventId` or `sequence` for post-failure reconciliation. Use keys to spread records across partitions, such as multiple distinct `probeId` values:
 
 ```java
 package com.example.kafkalab.event;
@@ -143,7 +143,7 @@ public record ReplicationProbe(
 }
 ```
 
-Producer Spring Kafka gửi từng record và ghi lại metadata trả về từ broker:
+A Spring Kafka producer sends each record and logs metadata returned by the broker:
 
 ```java
 package com.example.kafkalab.producer;
@@ -188,21 +188,21 @@ public class ReplicationProbePublisher {
 }
 ```
 
-Gọi `publishRange` để gửi một đợt baseline trước khi gây lỗi, sau đó gọi lại trong lúc broker dừng và sau khi broker phục hồi. Trong bài lab, chờ từng future giúp xác định chính xác record nào thành công hoặc thất bại; khi đo throughput production, nên dùng tải bất đồng bộ có giới hạn và ghi latency phân vị để tránh phép đo bị chi phối bởi cách chờ tuần tự.
+Invoke `publishRange` for a baseline batch before injecting faults, then again while a broker is stopped, and after recovery. In this lab, awaiting each future pinpoints exactly which records succeeded or failed; for production throughput benchmarks, use bounded asynchronous sends and measure percentile latencies to avoid serial waiting skewing results.
 
-Ghi lại `eventId`, partition, offset và thời điểm gửi. Nếu producer nhận lỗi timeout, không tự kết luận record chắc chắn chưa được ghi: request có thể đã được append nhưng xác nhận bị mất trên đường về. Với idempotent producer, retry trong cùng producer session giúp hạn chế duplicate; khi kiểm tra kết quả, đối chiếu eventId và hiểu rõ semantics của từng lỗi.
+Record `eventId`, partition, offset, and send timestamp. If a producer gets a timeout, do not assume the record was definitely not written: the request may have been appended while the acknowledgement was lost in transit. With an idempotent producer, retries within the same producer session curb duplicates; when verifying outcomes, cross-check `eventId` and understand the semantics of each error.
 
-## 5. Kiểm tra baseline trước khi dừng broker
+## 5. Checking baseline before stopping brokers
 
-Trước khi fault injection:
+Before fault injection:
 
-1. Chạy `kafka-topics.sh --describe` và xác nhận mỗi partition có leader, ba replica và ISR đủ ba broker.
-2. Gửi một batch baseline, ví dụ 100 record có `eventId` duy nhất.
-3. Xác nhận producer nhận thành công và ghi lại partition/offset.
-4. Chạy consumer từ đầu topic hoặc dùng group kiểm thử mới để xác nhận các record baseline có thể đọc được.
-5. Lưu thời gian gửi, số record thành công, lỗi, latency và consumer lag.
+1. Run `kafka-topics.sh --describe` and verify each partition has a leader, three replicas, and all three brokers in the ISR.
+2. Send a baseline batch, e.g., 100 records with unique `eventId` values.
+3. Confirm producer acknowledgement and log partitions/offsets.
+4. Run a consumer from the start of the topic or use a fresh test group to verify baseline records are readable.
+5. Save send timestamps, success counts, errors, latencies, and consumer lag.
 
-Kiểm tra consumer bằng CLI:
+Check consumer via CLI:
 
 ```bash
 kafka-console-consumer.sh \
@@ -214,130 +214,130 @@ kafka-console-consumer.sh \
   --property print.offset=true
 ```
 
-Với topic thử nghiệm lớn, nên dùng một group kiểm tra riêng hoặc ứng dụng audit để tránh làm thay đổi offset của group nghiệp vụ. Console consumer ở trên có thể chạy ở terminal riêng; dừng bằng `Ctrl+C` sau khi đã quan sát đủ dữ liệu.
+For large test topics, use a dedicated test group or audit app to avoid shifting offsets of business groups. The console consumer above can run in a separate terminal; stop it with `Ctrl+C` once enough data has been observed.
 
-## 6. Thử nghiệm A: dừng một broker follower
+## 6. Test A: Stopping one follower broker
 
-Chọn một partition mục tiêu và broker xuất hiện trong cột `Replicas` nhưng không phải `Leader` của partition đó. Một broker có thể đồng thời là follower của partition này và leader của partition khác; vì vậy, khi dừng broker, hãy ghi nhận toàn bộ partition bị ảnh hưởng thay vì giả định chỉ có follower replica bị mất. Dừng broker đó bằng công cụ quản lý lab. Với Docker Compose:
+Pick a target partition and a broker appearing in its `Replicas` column that is not its `Leader`. One broker can simultaneously be a follower for one partition and leader for another; therefore, when stopping a broker, record every affected partition instead of assuming only follower replicas went down. Stop that broker via your lab manager. With Docker Compose:
 
 ```bash
 docker compose stop kafka-2
 ```
 
-Tên service `kafka-2` chỉ là ví dụ; thay bằng service thực tế. Lệnh `stop` yêu cầu tiến trình dừng có kiểm soát. Nếu muốn mô phỏng lỗi đột ngột, có thể dùng `docker kill kafka-2` trong lab và ghi rõ đây là hard failure.
+Service name `kafka-2` is illustrative; substitute your actual service name. `stop` performs a controlled shutdown. To simulate a sudden crash, you can use `docker kill kafka-2` in the lab and document it as a hard failure.
 
-Trong lúc broker follower dừng:
+While the follower broker is stopped:
 
-1. Tiếp tục gửi record bằng producer `acks=all` và quan sát kết quả.
-2. Chạy lại `kafka-topics.sh --describe --topic broker-failure-lab` sau khi controller cập nhật ISR.
-3. Xác nhận các partition có replica trên broker dừng còn hai replica trong ISR nếu hai broker còn lại vẫn đồng bộ.
-4. Quan sát consumer tiếp tục fetch từ leader hiện tại.
-5. Ghi lại số lần retry, lỗi gửi, latency và lag.
+1. Keep sending records with an `acks=all` producer and observe results.
+2. Re-run `kafka-topics.sh --describe --topic broker-failure-lab` after the controller updates ISR.
+3. Confirm partitions with a replica on the stopped broker drop to two ISR replicas, assuming the two remaining brokers are in sync.
+4. Observe consumers continuing to fetch from current leaders.
+5. Record retry counts, send errors, latencies, and lag.
 
-Với replication factor ba và `min.insync.replicas=2`, ghi thường có thể tiếp tục khi một follower rời ISR, vì hai replica còn lại vẫn đáp ứng ngưỡng. Tuy nhiên, không nên giả định kết quả tức thì: ISR cần thời gian cập nhật, broker leader có thể tạm báo lỗi retriable, và nếu replica còn lại đang lag hoặc không truy cập được thì producer vẫn có thể thất bại.
+With replication factor three and `min.insync.replicas=2`, writes can usually continue when one follower leaves the ISR because the remaining two replicas satisfy the threshold. Do not assume zero hiccups: ISR takes time to update, leader brokers may transiently return retriable errors, and if another replica is lagging or unreachable, producers can still fail.
 
-Khởi động lại follower:
+Restart the follower:
 
 ```bash
 docker compose start kafka-2
 ```
 
-Chờ broker đăng ký lại, replica bắt kịp leader và xuất hiện lại trong ISR. Kiểm tra `--describe` cho đến khi các partition liên quan trở lại ISR đủ ba replica. Không bắt đầu fault injection tiếp theo khi broker còn đang phục hồi hoặc ISR chưa ổn định.
+Wait for the broker to re-register, catch up its replicas, and reappear in the ISR. Monitor `--describe` until affected partitions return to three replicas in ISR. Never start the next fault injection while a broker is still recovering or ISRs remain unstable.
 
-## 7. Thử nghiệm B: dừng broker đang là partition leader
+## 7. Test B: Stopping a broker serving as partition leader
 
-Chọn một broker đang làm leader của ít nhất một partition. Ghi lại partition và leader trước khi dừng. Tiếp tục gửi record trong khi dừng broker:
+Pick a broker currently serving as leader for at least one partition. Record partitions and leaders beforehand. Keep sending records while stopping the broker:
 
 ```bash
 docker compose stop kafka-1
 ```
 
-Khi leader dừng, controller phát hiện broker mất kết nối và có thể bầu một replica khác trong ISR làm leader mới. Trong thời gian election, producer có thể gặp timeout hoặc lỗi retriable; consumer có thể tạm ngừng fetch partition đó. Khi leader mới được chọn và metadata được cập nhật, client thường kết nối lại và tiếp tục hoạt động.
+When the leader stops, the controller detects the lost broker and elects another ISR replica as the new leader. During election, producers may see timeouts or retriable errors; consumers may pause fetching that partition. Once the new leader is elected and metadata propagates, clients normally reconnect and resume.
 
-Quan sát:
+Observe:
 
-- Leader ID của partition có thay đổi không.
-- Replica được chọn làm leader mới có thuộc ISR trước khi broker lỗi hay không.
-- Producer tiếp tục gửi thành công sau khoảng gián đoạn bao lâu.
-- Consumer fetch có bị tạm dừng và lag tăng bao nhiêu.
-- Partition nào bị ảnh hưởng trực tiếp; các partition có leader trên broker khác có thể tiếp tục hoạt động bình thường.
+- Whether the partition's leader ID changed.
+- Whether the newly elected leader belonged to the ISR before failure.
+- How long until producers resume succeeding.
+- Whether consumer fetches paused and how much lag increased.
+- Which partitions were directly impacted; partitions led by other brokers should keep operating normally.
 
-Với hai replica còn trong ISR và `min.insync.replicas=2`, producer có thể tiếp tục ghi sau khi leader mới ổn định. Một khoảng gián đoạn ngắn trong lúc phát hiện lỗi, election và metadata refresh là bình thường. Ghi nhận thời gian từ lần gửi thành công cuối trước sự cố đến lần gửi thành công đầu tiên sau failover để ước lượng recovery time.
+With two replicas left in the ISR and `min.insync.replicas=2`, producers can resume writing once the new leader stabilizes. A brief outage during failure detection, election, and metadata refresh is normal. Record the interval from the last successful pre-failure send to the first successful post-failover send to estimate recovery time.
 
-Khởi động lại broker cũ và đợi nó đồng bộ lại. Broker vừa trở lại có thể là follower thay vì lấy lại vai trò leader ngay. Kafka không bắt buộc tự động chuyển leader về broker cũ sau khi node hồi phục.
+Restart the old broker and wait for it to resynchronize. The returning broker may act as a follower rather than immediately reclaiming leadership. Kafka does not necessarily move leadership back automatically upon node recovery.
 
-## 8. Thử nghiệm C: mất hai broker dữ liệu
+## 8. Test C: Losing two data brokers
 
-Chỉ thực hiện thử nghiệm này khi controller quorum độc lập vẫn có đủ majority, ví dụ ba dedicated controller voter và ba broker dữ liệu. Nếu dùng ba node combined, dừng hai node sẽ làm mất cả hai broker và controller majority; hãy coi đó là một bài thử control-plane riêng, không dùng để kết luận riêng về `min.insync.replicas`.
+Run this test only when an independent controller quorum retains majority, such as three dedicated controller voters and three data brokers. With three combined nodes, stopping two nodes removes both two brokers and controller majority; treat that as a separate control-plane test rather than isolating `min.insync.replicas` behavior.
 
-Trước tiên xác nhận tất cả partition có đủ ba replica trong ISR. Sau đó dừng hai broker dữ liệu, để lại một broker:
+First confirm all partitions have all three replicas in the ISR. Then stop two data brokers, leaving one broker up:
 
 ```bash
 docker compose stop kafka-2 kafka-3
 ```
 
-Kết quả cần quan sát:
+Outcomes to observe:
 
-- ISR của các partition có thể chỉ còn một replica.
-- Với `min.insync.replicas=2` và producer `acks=all`, các lần ghi vào partition chỉ còn một ISR bị từ chối để bảo vệ durability.
-- Producer có thể nhận `NotEnoughReplicas` hoặc `NotEnoughReplicasAfterAppend`, tùy thời điểm lỗi và trạng thái append/ack.
-- Consumer có thể đọc từ partition nếu broker còn lại đang giữ leader hợp lệ và endpoint truy cập được; partition cần bầu leader nhưng không còn replica đủ điều kiện có thể offline.
-- Các thao tác metadata hoặc partition failover vẫn phụ thuộc controller quorum và trạng thái broker.
+- Partition ISRs may drop to a single replica.
+- With `min.insync.replicas=2` and producer `acks=all`, writes to partitions with only one ISR replica are rejected to protect durability.
+- Producers may receive `NotEnoughReplicas` or `NotEnoughReplicasAfterAppend`, depending on failure timing and append/ack progress.
+- Consumers can read from partitions if the surviving broker holds a valid leader and its endpoint is reachable; partitions needing election with no eligible replica remain offline.
+- Metadata operations or partition failovers still depend on controller quorum and broker state.
 
-Không hạ `min.insync.replicas` xuống một chỉ để làm producer gửi thành công trong bài thử này. Mục tiêu là quan sát cách Kafka từ chối ghi khi không còn đủ bản sao đồng bộ. Nếu thay ngưỡng, phải coi đó là một thử nghiệm khác và ghi rõ durability đã giảm.
+Do not lower `min.insync.replicas` to one just to let producers succeed during this test. The purpose is to observe Kafka rejecting writes when synchronized copies drop below threshold. Changing the threshold constitutes a separate experiment with explicitly reduced durability.
 
-Khởi động lại từng broker:
+Restart brokers one by one:
 
 ```bash
 docker compose start kafka-2
 ```
 
-Chờ broker 2 bắt kịp và trở lại ISR. Sau đó mới khởi động broker 3:
+Wait for broker 2 to catch up and rejoin the ISR before starting broker 3:
 
 ```bash
 docker compose start kafka-3
 ```
 
-Khởi động từng node giúp quan sát quá trình replica catch-up và tránh đồng thời tạo tải phục hồi lớn. Kiểm tra ISR của từng partition cho đến khi trạng thái ổn định.
+Staggered restarts make replica catch-up easier to observe and avoid heavy simultaneous recovery load. Check each partition's ISR until everything stabilizes.
 
-## 9. Thử nghiệm D: so sánh acks=1 với acks=all
+## 9. Test D: Comparing `acks=1` vs `acks=all`
 
-Để hiểu đánh đổi giữa availability và durability, chạy lại một bài thử có kiểm soát với cùng topic và cùng lỗi broker nhưng thay `acks`:
+To understand the availability vs. durability trade-off, rerun a controlled test on the same topic and broker failures while varying `acks`:
 
-| Cấu hình | Khi ISR còn hai replica với min ISR bằng hai | Khi ISR chỉ còn một replica |
+| Setting | When ISR has two replicas with min ISR = 2 | When ISR drops to one replica |
 |---|---|---|
-| `acks=all` | Có thể ghi khi hai replica đáp ứng ngưỡng | Bị từ chối bởi `min.insync.replicas=2` |
-| `acks=1` | Leader xác nhận sau khi append cục bộ; không chờ follower xác nhận | Có thể được leader còn sống chấp nhận dù ISR dưới ngưỡng dành cho `acks=all` |
+| `acks=all` | Can write when two replicas satisfy threshold | Rejected due to `min.insync.replicas=2` |
+| `acks=1` | Leader acknowledges after local append; does not wait for followers | May be accepted by surviving leader despite ISR falling below the `acks=all` threshold |
 
-`min.insync.replicas` là rào chắn cho ghi với `acks=all`; không nên xem nó là yêu cầu tối thiểu bắt buộc cho mọi chế độ `acks=1`. Với `acks=1`, producer có thể nhận xác nhận ngay khi leader ghi cục bộ, trước khi follower sao chép record. Nếu leader sau đó hỏng trước khi follower nhận record, dữ liệu đã được xác nhận có thể bị mất khi replica khác được bầu làm leader.
+`min.insync.replicas` is a guardrail for `acks=all` writes; do not treat it as an enforced floor for `acks=1`. With `acks=1`, a producer can receive confirmation immediately upon local leader append before followers replicate the record. If the leader subsequently fails before followers fetch it, acknowledged data can be lost when another replica is elected leader.
 
-Đây là lý do `acks=all` kết hợp `min.insync.replicas` phù hợp với dữ liệu cần durability cao. `acks=1` có thể giảm latency nhưng chấp nhận rủi ro mất dữ liệu cao hơn khi leader lỗi. `acks=0` không chờ broker xác nhận và không phù hợp để kiểm chứng độ bền.
+That is why `acks=all` combined with `min.insync.replicas` suits data requiring high durability. `acks=1` can lower latency at the expense of higher data loss risk on leader failure. `acks=0` waits for no broker confirmation and is unsuitable for verifying durability.
 
-## 10. Unclean leader election và rủi ro mất dữ liệu
+## 10. Unclean leader election and data loss risk
 
-Khi tất cả replica trong ISR không thể làm leader, Kafka có thể để partition offline nếu `unclean.leader.election.enable=false`. Cấu hình này ưu tiên nhất quán và durability: broker không bầu một replica ngoài ISR chỉ để khôi phục khả năng đọc/ghi.
+When no ISR replica can become leader, Kafka leaves the partition offline if `unclean.leader.election.enable=false`. This prioritizes consistency and durability: the broker refuses to elect an out-of-ISR replica merely to restore reads/writes.
 
-Nếu bật unclean leader election, Kafka có thể bầu replica không nằm trong ISR làm leader khi không còn ISR replica khả dụng. Replica này có thể thiếu những record đã được leader cũ xác nhận nhưng chưa kịp sao chép. Khi đó cluster có thể phục vụ trở lại nhanh hơn nhưng có nguy cơ mất dữ liệu hoặc tạo lịch sử log không đầy đủ.
+If unclean leader election is enabled, Kafka can elect a non-ISR replica as leader when no ISR replica is available. That replica may lack records confirmed by the old leader but not yet copied. The cluster may resume faster, yet it risks losing data or producing an incomplete log history.
 
-| Chính sách | Ưu tiên | Đánh đổi |
+| Policy | Priority | Trade-off |
 |---|---|---|
-| Unclean election tắt | Durability và tránh bầu replica đã tụt hậu | Partition có thể offline nếu không còn ISR replica khả dụng |
-| Unclean election bật | Khôi phục availability trong một số tình huống | Có thể mất record chưa được replica ngoài ISR nhận |
+| Unclean election disabled | Durability and avoiding lagging replicas | Partition can stay offline if no ISR replica is available |
+| Unclean election enabled | Restoring availability in certain scenarios | Records never received by the out-of-ISR replica can be lost |
 
-Không thay đổi cấu hình unclean election giữa một lần thử mà không ghi nhận. Với bài lab độ bền, giữ `false` để quan sát việc Kafka chấp nhận partition offline thay vì bầu replica có nguy cơ thiếu dữ liệu.
+Do not alter unclean election settings mid-test without documenting it. For durability labs, keep it `false` to observe Kafka accepting an offline partition rather than electing a potentially incomplete replica.
 
-## 11. Kiểm tra dữ liệu sau khi broker phục hồi
+## 11. Verifying data after broker recovery
 
-Sau khi tất cả broker hoạt động lại và ISR ổn định:
+After all brokers are back online and ISRs stabilize:
 
-1. Dùng `kafka-topics.sh --describe` xác nhận leader và ISR của tất cả partition.
-2. Dùng consumer group kiểm tra riêng để đọc dữ liệu từ đầu topic.
-3. Thu thập tất cả `eventId` của các đợt baseline, broker-down và recovery.
-4. So sánh danh sách eventId đã gửi thành công với danh sách consumer đọc được.
-5. Kiểm tra duplicate, missing event và thứ tự trong từng partition.
-6. Ghi lại những record producer nhận timeout nhưng có thể đã append; không coi timeout đồng nghĩa chắc chắn không có record.
+1. Use `kafka-topics.sh --describe` to confirm leaders and ISRs across all partitions.
+2. Use a dedicated audit consumer group to read from the beginning of the topic.
+3. Collect all `eventId` values across baseline, broker-down, and recovery phases.
+4. Compare successfully acknowledged `eventId`s from the producer against records read by the consumer.
+5. Check for duplicates, missing events, and per-partition ordering.
+6. Note records where the producer timed out that might still have been appended; never treat a timeout as proof of a missing record.
 
-Lệnh đọc lại bằng group audit mới:
+Command to re-read with a fresh audit group:
 
 ```bash
 kafka-console-consumer.sh \
@@ -350,26 +350,26 @@ kafka-console-consumer.sh \
   --property print.offset=true
 ```
 
-Thay group ID bằng một giá trị mới cho mỗi lần audit nếu cần đọc lại từ đầu. Với consumer group đã có committed offset, `--from-beginning` không tự đưa group về đầu; nó chỉ có tác dụng khi group chưa có offset hợp lệ. Khi cần so sánh chính xác, dùng công cụ đọc dữ liệu xuất eventId ra file hoặc database kiểm thử rồi đối chiếu tự động.
+Use a new group ID for each audit run if re-reading from the start. For a consumer group with existing committed offsets, `--from-beginning` does not rewind it; it applies only when the group lacks valid offsets. For exact checks, write consumed `eventId`s to a file or test database and reconcile programmatically.
 
-Độ bền của Kafka phải được đánh giá theo hợp đồng producer. Nếu producer nhận ack thành công với `acks=all`, `min.insync.replicas=2` và idempotence bật, record đã được xác nhận theo điều kiện replica hiện có. Nếu producer nhận timeout, trạng thái append có thể chưa rõ với ứng dụng; cần đối chiếu log và eventId thay vì gán ngay thành mất dữ liệu.
+Kafka durability must be evaluated against the producer contract. If a producer received a successful ack with `acks=all`, `min.insync.replicas=2`, and idempotence enabled, the record was confirmed under the existing replica conditions. If a producer timed out, append status is ambiguous to the application; check logs and `eventId`s rather than immediately calling it data loss.
 
-## 12. Đo tính sẵn sàng và độ bền
+## 12. Measuring availability and durability
 
-Ghi kết quả mỗi lần chạy theo một bảng thống nhất:
+Record each run in a consistent table:
 
-| Chỉ số | Cách đo | Ý nghĩa |
+| Metric | How to measure | Meaning |
 |---|---|---|
-| Failover time | Từ khi broker leader dừng đến khi producer gửi thành công ổn định trở lại | Thời gian gián đoạn do leader election và metadata refresh |
-| Producer success rate | Số record ack thành công / tổng số lần gửi | Khả năng tiếp tục nhận ghi |
-| Producer error rate | Số lỗi theo loại / tổng lần gửi | Phân biệt timeout, lỗi retriable và từ chối do min ISR |
-| p95/p99 send latency | Đo thời gian từ send đến ack | Đánh giá ảnh hưởng độ trễ trong failover |
-| ISR size | `kafka-topics.sh --describe` hoặc metric broker | Số replica đang đồng bộ cho mỗi partition |
-| Offline partition | Metadata/metric cluster | Partition không có leader phục vụ |
-| Consumer lag | `kafka-consumer-groups.sh --describe` | Mức chậm của consumer trong và sau sự cố |
-| Missing/duplicate event | Đối chiếu eventId đã gửi và đã đọc | Kiểm chứng độ bền và hành vi retry |
+| Failover time | From leader broker stop until producer writes stabilize | Interruption caused by leader election and metadata refresh |
+| Producer success rate | Successfully acked records / total send attempts | Ability to continue accepting writes |
+| Producer error rate | Errors by type / total sends | Separates timeouts, retriable errors, and min-ISR rejections |
+| p95/p99 send latency | Time from send to ack | Latency impact during failover |
+| ISR size | `kafka-topics.sh --describe` or broker metrics | Synchronized replica count per partition |
+| Offline partitions | Cluster metadata/metrics | Partitions lacking an active leader |
+| Consumer lag | `kafka-consumer-groups.sh --describe` | Consumer delay during and after the incident |
+| Missing/duplicate events | Reconcile sent vs. consumed `eventId`s | Verifies durability and retry behavior |
 
-Kiểm tra consumer group lag:
+Check consumer group lag:
 
 ```bash
 kafka-consumer-groups.sh \
@@ -378,44 +378,44 @@ kafka-consumer-groups.sh \
   --group broker-failure-audit
 ```
 
-Một lần thử chỉ có giá trị khi ghi lại điều kiện ban đầu, broker bị dừng, thời điểm bắt đầu/kết thúc, cấu hình producer, ISR trước/sau và dữ liệu đọc lại. Không chỉ dựa vào log container `running` để kết luận broker đã bắt kịp; hãy xác nhận replica trở lại ISR.
+A test run is valid only when you document initial state, stopped broker, start/end timestamps, producer configuration, before/after ISRs, and read-back verification. Never conclude a broker has caught up just because its container shows `running`; confirm replicas have rejoined the ISR.
 
-## 13. Phân tích các tình huống thường gặp
+## 13. Analyzing common scenarios
 
-| Hiện tượng | Nguyên nhân có thể có | Hướng xử lý |
+| Observation | Possible cause | Resolution |
 |---|---|---|
-| Dừng follower nhưng producer vẫn gửi thành công | ISR còn hai replica và đáp ứng `min.insync.replicas=2` | Đây là kết quả mong đợi; theo dõi ISR và latency |
-| Dừng leader làm producer timeout ngắn | Controller cần phát hiện lỗi, bầu leader mới và client refresh metadata | Quan sát leader mới và retry; đo recovery time |
-| Producer nhận `NotEnoughReplicas` | ISR thấp hơn min ISR trước khi append | Khôi phục replica hoặc điều tra vì sao replica rời ISR |
-| Producer nhận `NotEnoughReplicasAfterAppend` | ISR thay đổi trong quá trình chờ ack sau append | Đối chiếu eventId và log; không kết luận ngay record bị mất |
-| Partition offline sau khi nhiều broker lỗi | Không còn replica trong ISR đủ điều kiện làm leader, unclean election tắt | Khôi phục replica gốc; tránh ép bầu replica tụt hậu nếu durability quan trọng |
-| Broker đã chạy lại nhưng ISR chưa đủ | Replica đang catch-up hoặc có lỗi disk/network | Kiểm tra log broker, replication lag và disk/network throughput |
-| Consumer lag tăng trong failover | Fetch tạm dừng hoặc consumer đang retry | Theo dõi lag sau khi partition leader ổn định |
-| Dữ liệu đọc lại có duplicate | Producer retry không idempotent, consumer xử lý lặp hoặc gửi lại ở tầng ứng dụng | Bật idempotent producer và làm consumer idempotent theo eventId |
-| Hai broker dừng làm mất controller quorum | Lab đang dùng combined mode | Tách dedicated controller hoặc ghi nhận đây là thử nghiệm cả control plane lẫn data plane |
+| Follower stopped yet producer keeps succeeding | Two replicas remain in ISR, meeting `min.insync.replicas=2` | Expected outcome; monitor ISR and latency |
+| Leader stopped causing brief producer timeouts | Controller detects failure, elects new leader, clients refresh metadata | Watch new leader and retries; measure recovery time |
+| Producer receives `NotEnoughReplicas` | ISR fell below min ISR before append | Recover replicas or investigate why replicas left ISR |
+| Producer receives `NotEnoughReplicasAfterAppend` | ISR changed after append while awaiting ack | Reconcile `eventId` and logs; do not immediately assume record loss |
+| Partition offline after multiple broker failures | No ISR replica eligible for leader, unclean election disabled | Recover original replicas; avoid forcing lagging replica if durability matters |
+| Broker running again yet ISR still incomplete | Replica catching up or hitting disk/network errors | Check broker logs, replication lag, and disk/network throughput |
+| Consumer lag spikes during failover | Fetch paused or consumer retrying | Track lag until partition leader stabilizes |
+| Duplicate records read back | Non-idempotent producer retries, duplicate consumer processing, or app-level resends | Enable idempotent producer and make consumers idempotent by `eventId` |
+| Stopping two brokers breaks controller quorum | Lab uses combined mode | Separate dedicated controllers or record this as a combined control-plane and data-plane test |
 
-## 14. Nguyên tắc an toàn khi thử nghiệm
+## 14. Safety rules for testing
 
-- Chỉ dùng cluster và topic lab; không dừng broker production để thử nghiệm tự phát.
-- Ghi lại trạng thái ISR và leader trước mỗi thao tác dừng node.
-- Chỉ thử một lỗi tại một thời điểm, chờ cluster ổn định rồi mới chuyển sang lỗi tiếp theo.
-- Giữ `min.insync.replicas` và `acks` cố định trong cùng một lượt so sánh.
-- Không giảm min ISR để che lỗi replica hoặc làm producer tiếp tục ghi khi durability đã suy giảm.
-- Không bật unclean leader election trong bài kiểm chứng durability nếu chưa có mục tiêu và quy trình riêng.
-- Không xóa volume, format storage hoặc tạo cluster ID mới để xử lý broker không khởi động.
-- Khôi phục broker và xác nhận ISR đủ trước khi kết thúc bài lab.
-- Lưu kết quả, cấu hình và log để có thể lặp lại cùng kịch bản.
+- Use only lab clusters and test topics; never stop production brokers for ad-hoc experiments.
+- Record ISR and leader state before every node-stopping action.
+- Inject one fault at a time and wait for the cluster to stabilize before moving on.
+- Keep `min.insync.replicas` and `acks` fixed within a single comparison run.
+- Do not lower min ISR to hide replica faults or force writes through during degraded durability.
+- Do not enable unclean leader election during durability verification unless explicitly part of a separate test plan.
+- Never delete volumes, format storage, or regenerate cluster IDs to work around a broker failing to start.
+- Restore all brokers and confirm full ISRs before concluding the lab.
+- Archive results, configs, and logs so scenarios remain reproducible.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-| Khái niệm | Điều cần nhớ |
+| Concept | Key takeaway |
 |---|---|
-| Replication factor `3` | Ba replica được phân công cho mỗi partition trên ba broker |
-| ISR | Những replica đang theo kịp leader và đủ điều kiện tham gia bầu leader an toàn |
-| `acks=all` | Chờ xác nhận từ các replica hiện có trong ISR |
-| `min.insync.replicas=2` | Từ chối ghi `acks=all` nếu ISR thấp hơn hai |
-| Leader failover | Replica trong ISR có thể được bầu làm leader mới |
-| Unclean leader election | Có thể khôi phục availability nhưng có nguy cơ mất dữ liệu |
-| Controller quorum | Điều phối metadata và election; cần phân biệt với replication dữ liệu partition |
+| Replication factor `3` | Three replicas assigned per partition across three brokers |
+| ISR | Replicas currently keeping up with the leader and eligible for safe leader election |
+| `acks=all` | Waits for confirmation from replicas currently in the ISR |
+| `min.insync.replicas=2` | Rejects `acks=all` writes if ISR drops below two |
+| Leader failover | An ISR replica can be elected as the new leader |
+| Unclean leader election | Can restore availability at the risk of losing data |
+| Controller quorum | Coordinates metadata and elections; keep distinct from partition data replication |
 
-Một broker lỗi trong cluster có replication factor ba thường không làm dừng toàn bộ luồng ghi nếu hai replica còn lại vẫn trong ISR và producer dùng `acks=all` với `min.insync.replicas=2`. Khi số replica đồng bộ giảm dưới ngưỡng, Kafka từ chối ghi để bảo vệ độ bền. Thử nghiệm cần đo cả thời gian failover, ISR, producer errors, consumer lag và dữ liệu đọc lại sau phục hồi để đánh giá đúng tính sẵn sàng của cluster.
+A single broker failure in a cluster with replication factor three generally does not stop writes if the remaining two replicas stay in the ISR and producers use `acks=all` with `min.insync.replicas=2`. When synchronized replicas drop below threshold, Kafka rejects writes to preserve durability. Testing must measure failover time, ISR, producer errors, consumer lag, and post-recovery read-back data to accurately evaluate cluster availability.

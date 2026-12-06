@@ -1,34 +1,34 @@
-# JSON Merge Patch: ý nghĩa null và thay thế mảng
+# JSON Merge Patch: null semantics and array replacement
 
-> **Chương:** Phương thức HTTP  
-> **Module:** `INTEGRATION_API_REST` — thiết kế REST API theo resource, URI, phương thức và mã trạng thái HTTP; xây dựng hợp đồng dữ liệu rõ ràng, kiểm thử API, phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền và xử lý lỗi với Java/Spring hoặc công nghệ tương đương.
+> **Chapter:** HTTP Methods  
+> **Module:** `INTEGRATION_API_REST` — designing REST APIs around resources, URIs, HTTP methods, and status codes; building clear data contracts, API testing, pagination, caching, idempotency, OpenAPI, authentication, authorization, and error handling with Java/Spring or equivalent technologies.
 
-Khi một client chỉ muốn đổi một vài thuộc tính của resource, gửi toàn bộ biểu diễn mới bằng `PUT` có thể gây cập nhật không mong muốn, đặc biệt nếu dữ liệu đã thay đổi từ lần đọc trước. `PATCH` cho phép gửi một tài liệu mô tả thay đổi. Một định dạng phổ biến là **JSON Merge Patch**, được đặc tả trong **RFC 7396** và sử dụng media type **`application/merge-patch+json`**.
+When a client only wants to change a few attributes of a resource, sending a full new representation with `PUT` can cause unintended updates, especially if data changed since the last read. `PATCH` lets you send a document describing changes. A popular format is **JSON Merge Patch**, specified in **RFC 7396** and using the media type **`application/merge-patch+json`**.
 
-Hai quy tắc quan trọng nhất của JSON Merge Patch là:
+The two most important rules of JSON Merge Patch are:
 
-- **`null` ở một thuộc tính của đối tượng patch có nghĩa là xóa thuộc tính tương ứng khỏi đối tượng đích.** Nó không có nghĩa là “gán giá trị JSON null”.
-- **Một mảng trong patch thay thế toàn bộ giá trị mảng hiện có tại vị trí đó.** JSON Merge Patch không có cú pháp chèn, xóa hay sửa riêng một phần tử theo chỉ số.
+- **`null` on a property of a patch object means delete the corresponding property from the target object.** It does not mean "assign the JSON value null."
+- **An array in a patch replaces the entire existing array value at that position.** JSON Merge Patch has no syntax to insert, delete, or edit an individual element by index.
 
-Đây là bài học về **ngữ nghĩa hợp đồng cập nhật**. Nếu hiểu sai hai quy tắc này, client có thể xóa trường ngoài ý muốn, mất phần tử trong mảng hoặc khiến dữ liệu thực tế khác với những gì UI thể hiện.
+This is a lesson about **update contract semantics**. Misunderstanding these two rules can cause clients to delete fields unintentionally, lose array items, or leave actual data diverging from what the UI shows.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-1. Phân biệt `PATCH`, `PUT`, JSON Merge Patch và JSON Patch về mục đích và media type.
-2. Dự đoán chính xác kết quả của JSON Merge Patch với trường vắng mặt, `null`, giá trị nguyên thủy, đối tượng lồng nhau và mảng.
-3. Giải thích vì sao JSON Merge Patch không phù hợp khi cần **gán giá trị JSON null** vào một thuộc tính hoặc cập nhật từng phần tử của mảng.
-4. Thiết kế endpoint `PATCH` có xác thực, phân quyền theo field, kiểm tra điều kiện phiên bản, validation và thông báo lỗi rõ ràng.
-5. Cài đặt thuật toán Merge Patch cơ bản bằng Java/Jackson, nhận diện giới hạn của việc ánh xạ JSON sang DTO/entity.
-6. Xây dựng test cases cho nested object, deletion, array replacement, lost update, ETag và trạng thái HTTP.
-7. Lựa chọn định dạng cập nhật phù hợp khi yêu cầu trở nên phức tạp hơn Merge Patch.
+1. Distinguish `PATCH`, `PUT`, JSON Merge Patch, and JSON Patch by purpose and media type.
+2. Accurately predict the outcome of JSON Merge Patch for absent fields, `null`, primitive values, nested objects, and arrays.
+3. Explain why JSON Merge Patch is unsuitable when you need to **assign JSON null** to a property or update individual elements of an array.
+4. Design a `PATCH` endpoint with authentication, field-level authorization, version precondition checks, validation, and clear error messages.
+5. Implement the basic Merge Patch algorithm in Java/Jackson and identify the limits of mapping JSON to DTOs/entities.
+6. Build test cases for nested objects, deletion, array replacement, lost updates, ETags, and HTTP status codes.
+7. Choose an appropriate update format when requirements grow beyond Merge Patch.
 
-## 2. Đặt JSON Merge Patch vào đúng ngữ cảnh REST và HTTP
+## 2. Placing JSON Merge Patch in proper REST and HTTP context
 
-`PATCH` là **phương thức HTTP** dùng để yêu cầu áp dụng một tập thay đổi cho resource. **JSON Merge Patch** là **một định dạng của request body** giúp diễn đạt các thay đổi đó. `PATCH` không đồng nghĩa với JSON Merge Patch: cùng phương thức `PATCH` còn có thể dùng JSON Patch hoặc định dạng khác nếu API hỗ trợ và tài liệu hóa rõ.
+`PATCH` is the **HTTP method** used to request applying a set of changes to a resource. **JSON Merge Patch** is **one request body format** for expressing those changes. `PATCH` is not synonymous with JSON Merge Patch: the `PATCH` method can also carry JSON Patch or another format if the API supports and clearly documents it.
 
-Ví dụ:
+Example:
 
 ```http
 PATCH /products/p-42 HTTP/1.1
@@ -38,37 +38,37 @@ Accept: application/json
 If-Match: "v7"
 
 {
-  "name": "Bình giữ nhiệt 750 ml",
+  "name": "750 ml Insulated Bottle",
   "description": null,
   "tags": ["outdoor", "new"]
 }
 ```
 
-Ý nghĩa của body này phụ thuộc **định dạng được khai báo ở `Content-Type`**. Với JSON Merge Patch:
+The meaning of this body depends on **the format declared in `Content-Type`**. Under JSON Merge Patch:
 
-- `name` nhận chuỗi mới.
-- `description` bị **xóa khỏi đối tượng JSON**, nếu đang tồn tại.
-- `tags` được thay thế bằng **đúng mảng hai phần tử** đã gửi.
-- Các thuộc tính khác không xuất hiện trong patch giữ nguyên, miễn là server không có quy tắc nghiệp vụ làm thay đổi chúng.
+- `name` receives the new string.
+- `description` is **removed from the JSON object**, if currently present.
+- `tags` is replaced with **the exact two-element array** sent.
+- Other properties absent from the patch remain intact, unless the server has business rules that modify them.
 
-`If-Match` bảo vệ khỏi ghi đè dữ liệu đã đổi trong lúc client đang thao tác; phần sau sẽ phân tích rõ.
+`If-Match` protects against overwriting data that changed while the client was working; a later section analyzes this in detail.
 
-### So sánh ngắn gọn
+### Brief comparison
 
-| Cơ chế | Phương thức / media type | Cách diễn đạt | Điểm đáng chú ý |
+| Mechanism | Method / media type | How it expresses intent | Notable points |
 | --- | --- | --- | --- |
-| **PUT** | `PUT`, thường `application/json` | Gửi biểu diễn được yêu cầu thay thế trạng thái của resource tại URI theo hợp đồng API. | Thường dùng khi client gửi đầy đủ trạng thái có thể thay thế; server có thể quản lý thêm metadata không do client ghi. |
-| **JSON Merge Patch** | `PATCH`, `application/merge-patch+json` | Gửi cấu trúc JSON tương tự resource, các field cần đổi và `null` để xóa. | Gọn với object; không biểu diễn gán `null` vào một thuộc tính và không sửa riêng phần tử mảng. |
-| **JSON Patch** | `PATCH`, `application/json-patch+json` | Gửi danh sách thao tác như `add`, `remove`, `replace`, `test` với JSON Pointer. | Có thể nhắm tới phần tử mảng, nhưng yêu cầu xử lý thứ tự thao tác và chỉ số thận trọng. |
-| **Endpoint nghiệp vụ** | Ví dụ `POST /orders/{id}/cancel` | Gửi lệnh có ý nghĩa miền, thay vì cấu trúc JSON tổng quát. | Phù hợp hành động có invariant, side effect hoặc workflow phức tạp. |
+| **PUT** | `PUT`, usually `application/json` | Sends the requested representation replacing the resource's state at the URI per API contract. | Typically used when the client sends the complete replaceable state; the server may still manage non-client-writable metadata. |
+| **JSON Merge Patch** | `PATCH`, `application/merge-patch+json` | Sends a JSON structure resembling the resource, fields to change, and `null` to delete. | Concise for objects; cannot express assigning `null` to a property or editing individual array items. |
+| **JSON Patch** | `PATCH`, `application/json-patch+json` | Sends an operation list such as `add`, `remove`, `replace`, `test` with JSON Pointers. | Can target array elements, but requires careful handling of operation order and indices. |
+| **Business endpoint** | E.g., `POST /orders/{id}/cancel` | Sends a domain-meaningful command instead of a generic JSON structure. | Fits actions with invariants, side effects, or complex workflows. |
 
-Định dạng nào “tốt hơn” phụ thuộc resource và hợp đồng. Không dùng JSON Merge Patch chỉ vì payload ngắn nếu dữ liệu cần chỉnh từng phần tử hoặc phân biệt rõ “xóa field” với “gán field thành null”.
+Which format is "better" depends on the resource and contract. Do not use JSON Merge Patch just for short payloads if data requires editing individual elements or distinguishing "delete field" from "set field to null."
 
-## 3. Thuật toán cốt lõi của RFC 7396
+## 3. Core algorithm of RFC 7396
 
-Có thể hiểu JSON Merge Patch như một hàm **`MergePatch(target, patch)`** nhận giá trị JSON đích và tài liệu patch, trả về giá trị JSON mới.
+You can think of JSON Merge Patch as a function **`MergePatch(target, patch)`** taking a target JSON value and a patch document, returning a new JSON value.
 
-Mã giả gần sát thuật toán trong RFC 7396:
+Pseudocode closely matching the algorithm in RFC 7396:
 
 ```text
 MergePatch(Target, Patch):
@@ -89,22 +89,22 @@ MergePatch(Target, Patch):
         return Patch
 ```
 
-Có ba nhánh cần ghi nhớ:
+Three branches to remember:
 
-1. **Patch là object:** duyệt từng tên thuộc tính; `null` thì xóa, còn giá trị khác thì áp dụng đệ quy lên thuộc tính tương ứng.
-2. **Patch không phải object** — chẳng hạn số, chuỗi, boolean, mảng hoặc JSON `null` ở **gốc** — thì thay thế **toàn bộ target** bằng giá trị patch đó.
-3. **Patch là object nhưng target không phải object:** target tại vị trí đó trước tiên được coi là đối tượng rỗng `{}`, sau đó các thuộc tính patch mới được xử lý.
+1. **Patch is an object:** iterate each property name; `null` deletes, while any other value recurses onto the corresponding property.
+2. **Patch is not an object** — such as a number, string, boolean, array, or JSON `null` at the **root** — replaces the **entire target** with that patch value.
+3. **Patch is an object while target is not an object:** target at that position is first treated as an empty object `{}`, and then the patch properties are processed.
 
-Đây là phép biến đổi ở **cấu trúc JSON**, chưa bao gồm xác thực, ràng buộc nghiệp vụ, lưu database hay transaction HTTP. API có thể từ chối kết quả hợp lệ về cú pháp Merge Patch nếu nó tạo resource không hợp lệ.
+This is a **JSON-structure** transformation; it does not yet include authentication, business constraints, database storage, or HTTP transactions. An API may reject a syntactically valid Merge Patch result if it produces an invalid resource.
 
-### Một ví dụ tối thiểu
+### A minimal example
 
-**Target trước cập nhật:**
+**Target before update:**
 
 ```json
 {
-  "name": "Tai nghe",
-  "description": "Không dây",
+  "name": "Headphones",
+  "description": "Wireless",
   "stock": 12
 }
 ```
@@ -113,59 +113,51 @@ Có ba nhánh cần ghi nhớ:
 
 ```json
 {
-  "name": "Tai nghe Bluetooth",
+  "name": "Bluetooth Headphones",
   "description": null
 }
 ```
 
-**Kết quả theo Merge Patch:**
+**Merge Patch result:**
 
 ```json
 {
-  "name": "Tai nghe Bluetooth",
+  "name": "Bluetooth Headphones",
   "stock": 12
 }
 ```
 
-`description` **không còn xuất hiện**. `stock` được giữ nguyên vì nó không có trong patch.
+`description` **no longer appears**. `stock` is preserved because it was absent from the patch.
 
-## 4. Ba trạng thái phải phân biệt: vắng mặt, null và giá trị cụ thể
+## 4. Three states to distinguish: absent, null, and concrete values
 
-Trong JSON, một thuộc tính **không tồn tại** khác với thuộc tính **có giá trị `null`**. Khi JSON trở thành tài liệu Merge Patch, ý nghĩa của chúng lại đặc biệt quan trọng.
+In JSON, a property that **does not exist** differs from a property **whose value is `null`**. When JSON becomes a Merge Patch document, their meanings matter especially.
 
-Giả sử target:
+Suppose target is:
 
 ```json
 {
   "nickname": "Mai",
-  "bio": "Thích Java",
+  "bio": "Loves Java",
   "active": true
 }
 ```
 
-| Nội dung của patch | Diễn giải | Kết quả liên quan |
+| Patch content | Interpretation | Resulting outcome |
 | --- | --- | --- |
-| `{}` | Không yêu cầu thay đổi field nào. | Giữ nguyên tất cả. |
-| `{"bio": "Học REST"}` | Gán `bio` thành chuỗi mới. | `bio` = `"Học REST"`. |
-| `{"bio": ""}` | Gán `bio` thành chuỗi rỗng. | `bio` tồn tại với giá trị `""`. |
-| `{"bio": null}` | Xóa thuộc tính `bio`. | `bio` không còn trong object kết quả. |
-| `{"active": false}` | Gán `active` thành boolean false. | `active` = `false`, không bị xem là thiếu. |
-| `{"nickname": null}` | Xóa `nickname`. | Object không còn `nickname`. |
-| `{"unknown": null}` | Yêu cầu xóa tên không tồn tại. | Về mặt thuật toán, không tạo thay đổi ở target. |
+| `{}` | Requests no field changes. | Everything preserved. |
+| `{"bio": "Learning REST"}` | Sets `bio` to the new string. | `bio` = `"Learning REST"`. |
+| `{"bio": ""}` | Sets `bio` to empty string. | `bio` exists with value `""`. |
+| `{"bio": null}` | Deletes `bio` property. | `bio` is no longer in the resulting object. |
+| `{"active": false}` | Sets `active` to boolean false. | `active` = `false`, not treated as missing. |
+| `{"nickname": null}` | Deletes `nickname`. | Object no longer has `nickname`. |
+| `{"unknown": null}` | Requests deleting a nonexistent name. | Algorithmically, produces no change on target. |
 
-**Không được dùng logic kiểu “field có giá trị false/0/chuỗi rỗng thì xem như không gửi”.** Đó là các giá trị JSON hợp lệ, khác `null` và khác vắng mặt.
+**Never use logic like "a field with false/0/empty string counts as not sent."** Those are valid JSON values, distinct from `null` and distinct from absent.
 
-### Vì sao không thể “gán null” cho một thuộc tính bằng Merge Patch?
+### Why can't Merge Patch "assign null" to a property?
 
-Giả sử resource cho phép:
-
-```json
-{
-  "middleName": null
-}
-```
-
-Client gửi:
+Suppose the resource permits:
 
 ```json
 {
@@ -173,9 +165,17 @@ Client gửi:
 }
 ```
 
-Theo Merge Patch, kết quả là **`{}`**, vì patch yêu cầu **xóa** `middleName`. Tương tự, nếu target đang có `"middleName": "An"`, patch trên cũng xóa thuộc tính đó. Không có cách nào trong JSON Merge Patch diễn đạt “hãy giữ thuộc tính `middleName` và đặt chính giá trị JSON của nó thành `null`” ở cấp field.
+The client sends:
 
-Nếu API **phân biệt nghiêm ngặt** giữa thuộc tính vắng mặt và thuộc tính có giá trị `null`, nên cân nhắc **JSON Patch**:
+```json
+{
+  "middleName": null
+}
+```
+
+Under Merge Patch, the result is **`{}`**, because the patch requests **deleting** `middleName`. Likewise, if target had `"middleName": "An"`, the patch above also deletes that property. There is no way in JSON Merge Patch to express "keep property `middleName` and set its JSON value to `null`" at the field level.
+
+If an API **strictly distinguishes** an absent property from a property whose value is `null`, consider **JSON Patch**:
 
 ```http
 PATCH /profiles/u-17 HTTP/1.1
@@ -190,7 +190,7 @@ Content-Type: application/json-patch+json
 ]
 ```
 
-Thao tác `replace` yêu cầu đường dẫn đích tồn tại theo quy tắc JSON Patch; nếu chưa tồn tại, cân nhắc `add`. `remove` trong JSON Patch mới biểu thị xóa field:
+`replace` requires the target path to exist under JSON Patch rules; if not yet present, consider `add`. `remove` in JSON Patch expresses deleting the field:
 
 ```json
 [
@@ -198,11 +198,11 @@ Thao tác `replace` yêu cầu đường dẫn đích tồn tại theo quy tắc
 ]
 ```
 
-**Lưu ý mô hình dữ liệu:** nếu hệ thống định nghĩa “xóa thuộc tính” và “lưu database NULL” là cùng một nghiệp vụ, đó là lựa chọn ánh xạ của server. Không nên lấy sự trùng nhau trong database để nói rằng hai trạng thái JSON “vắng mặt” và “null” là giống nhau.
+**Data-modeling note:** if the system defines "delete property" and "store database NULL" as the same business meaning, that is a server-side mapping choice. Do not cite database equivalence to claim the two JSON states "absent" and "null" are the same.
 
-## 5. Thay thế mảng: toàn bộ, không theo phần tử
+## 5. Array replacement: whole array, never element-by-element
 
-JSON Merge Patch hoạt động đệ quy với **object**, nhưng **không đệ quy vào array**. Khi giá trị patch tại một thuộc tính là mảng, mảng mới **thay nguyên giá trị** ở target.
+JSON Merge Patch recurses into **objects**, but **does not recurse into arrays**. When a patch property's value is an array, the new array **replaces the entire value** at the target.
 
 Target:
 
@@ -227,7 +227,7 @@ Patch:
 }
 ```
 
-Kết quả:
+Result:
 
 ```json
 {
@@ -238,24 +238,24 @@ Kết quả:
 }
 ```
 
-Phần tử `"spring"` và `"rest"` trong `tags` biến mất. Phần tử ảnh `id = 1` cũng biến mất. **Không có bước tìm object ảnh theo `id`, không có merge theo chỉ số, không có append tự động**.
+`"spring"` and `"rest"` in `tags` disappear. Image item `id = 1` also disappears. **There is no lookup of image objects by `id`, no index-based merge, and no automatic append.**
 
-### Bốn ý nghĩa khác nhau với một field kiểu mảng
+### Four distinct meanings for an array field
 
-Cho target `{"roles": ["reader", "editor"]}`:
+Given target `{"roles": ["reader", "editor"]}`:
 
-| Patch | Kết quả | Ý nghĩa |
+| Patch | Result | Meaning |
 | --- | --- | --- |
-| `{}` | `{"roles": ["reader", "editor"]}` | Không thay đổi `roles`. |
-| `{"roles": ["admin"]}` | `{"roles": ["admin"]}` | Thay toàn bộ danh sách bằng một phần tử. |
-| `{"roles": []}` | `{"roles": []}` | Giữ field nhưng đặt thành mảng rỗng. |
-| `{"roles": null}` | `{}` | Xóa hẳn thuộc tính `roles`. |
+| `{}` | `{"roles": ["reader", "editor"]}` | Leave `roles` unchanged. |
+| `{"roles": ["admin"]}` | `{"roles": ["admin"]}` | Replace entire list with one element. |
+| `{"roles": []}` | `{"roles": []}` | Keep field but set to an empty array. |
+| `{"roles": null}` | `{}` | Remove the `roles` property completely. |
 
-Hai thao tác “xóa field `roles`” và “đặt `roles` thành mảng rỗng” có thể dẫn tới nghiệp vụ khác nhau. Ví dụ, thiếu `roles` có thể bị validation từ chối, trong khi `roles: []` có nghĩa tài khoản không còn vai trò nào.
+"Deleting the `roles` field" and "setting `roles` to an empty array" can carry different business semantics. For instance, omitting `roles` may fail validation, whereas `roles: []` means the account holds no roles.
 
-### JSON null bên trong mảng có bị xóa không?
+### Is JSON null inside an array deleted?
 
-Không. Vì array là một giá trị được thay thế nguyên khối, các phần tử bên trong mảng **không được xử lý theo quy tắc xóa thuộc tính của object**.
+No. Because an array is a value replaced as a whole, elements inside the array **are not processed under the object property-deletion rule**.
 
 ```text
 Target: {"points": [1, 2, 3]}
@@ -263,24 +263,24 @@ Patch:  {"points": [null, 5]}
 Result: {"points": [null, 5]}
 ```
 
-`null` tại vị trí đầu tiên là **phần tử của mảng mới**. Quy tắc “`null` có nghĩa xóa” chỉ áp dụng cho cặp tên–giá trị trong **object đang được merge**.
+`null` at the first position is an **element of the new array**. The "`null` means delete" rule applies only to name–value pairs inside **objects being merged**.
 
-### Vì sao thay mảng dễ gây mất cập nhật?
+### Why does array replacement easily cause lost updates?
 
-Hai người dùng cùng đọc một resource:
+Two users read the same resource:
 
-1. Client A và B đều thấy `tags = ["java", "rest"]`.
-2. B thêm `"spring"` và cập nhật danh sách thành `["java", "rest", "spring"]`.
-3. A muốn bỏ `"rest"`, gửi patch `{"tags": ["java"]}` dựa trên dữ liệu cũ.
-4. Nếu không kiểm soát phiên bản, yêu cầu A thay cả mảng và vô tình **xóa cả `"spring"` mà B vừa thêm**.
+1. Clients A and B both see `tags = ["java", "rest"]`.
+2. B adds `"spring"` and updates the list to `["java", "rest", "spring"]`.
+3. A wants to remove `"rest"`, sending patch `{"tags": ["java"]}` based on stale data.
+4. Without version control, A's request replaces the entire array and accidentally **deletes `"spring"` that B just added**.
 
-Đây là lỗi **lost update**. Vì vậy, cập nhật mảng theo kiểu replace nên đi cùng **ETag và `If-Match`** hoặc cơ chế compare-and-swap tương đương ở tầng lưu trữ.
+This is a **lost update** bug. Therefore, replace-style array updates should pair with **ETag and `If-Match`** or an equivalent storage-layer compare-and-swap mechanism.
 
-Khi nghiệp vụ thường xuyên thêm/xóa một phần tử độc lập, cân nhắc endpoint quản lý thành viên như `PUT /projects/{id}/members/{userId}`, `DELETE /projects/{id}/members/{userId}` hoặc JSON Patch với điều kiện tiền đề phù hợp, thay vì luôn gửi toàn bộ array cũ.
+When business logic frequently adds/removes single independent items, consider membership endpoints like `PUT /projects/{id}/members/{userId}`, `DELETE /projects/{id}/members/{userId}`, or JSON Patch with suitable preconditions instead of always resending the whole old array.
 
-## 6. Merge đệ quy với object lồng nhau
+## 6. Recursive merging with nested objects
 
-Mảng bị thay nguyên khối, nhưng object lồng nhau được **merge theo từng field**.
+Arrays are replaced wholesale, whereas nested objects are **merged field by field**.
 
 Target:
 
@@ -315,7 +315,7 @@ Patch:
 }
 ```
 
-Kết quả:
+Result:
 
 ```json
 {
@@ -332,23 +332,23 @@ Kết quả:
 }
 ```
 
-`displayName`, `email` và `notifications` giữ nguyên. `phone` bị xóa; `theme` được gán giá trị mới.
+`displayName`, `email`, and `notifications` remain unchanged. `phone` is deleted; `theme` gets the new value.
 
-### Xóa toàn bộ object khác với xóa field bên trong
+### Deleting a whole object vs. deleting a field inside it
 
-| Target | Patch | Kết quả |
+| Target | Patch | Result |
 | --- | --- | --- |
 | `{"contact":{"email":"a","phone":"b"}}` | `{"contact":{"phone":null}}` | `{"contact":{"email":"a"}}` |
 | `{"contact":{"email":"a","phone":"b"}}` | `{"contact":null}` | `{}` |
-| `{"contact":{"email":"a"}}` | `{"contact":{}}` | Giữ nguyên `contact.email` |
+| `{"contact":{"email":"a"}}` | `{"contact":{}}` | Preserves `contact.email` |
 | `{"contact":"old"}` | `{"contact":{"email":"a"}}` | `{"contact":{"email":"a"}}` |
 | `{"contact":null}` | `{"contact":{"phone":null}}` | `{"contact":{}}` |
 
-Hàng cuối thường gây bất ngờ: `contact` ở target không phải object. Thuật toán tạo object rỗng để merge, sau đó `"phone": null` không tìm thấy tên để xóa. Kết quả là **`"contact": {}`**, không phải `"contact": null` hoặc không có `contact`.
+The last row often surprises people: `contact` in target is not an object. The algorithm creates an empty object to merge into, and then `"phone": null` finds no matching key to delete. The result is **`"contact": {}`**, not `"contact": null` and not omitting `contact`.
 
-### Khi giá trị thay đổi kiểu
+### When a value changes type
 
-JSON Merge Patch không ép field giữ kiểu cũ:
+JSON Merge Patch does not force a field to keep its previous type:
 
 ```text
 Target: {"limits": {"daily": 100, "monthly": 1000}}
@@ -356,13 +356,13 @@ Patch:  {"limits": 50}
 Result: {"limits": 50}
 ```
 
-Lúc này object `limits` bị thay bằng số. Đây là kết quả hợp lệ của **thuật toán**, nhưng rất có thể **không hợp lệ theo schema resource**. Server phải kiểm tra kiểu, giá trị và ràng buộc nghiệp vụ sau khi merge, trước khi lưu.
+Here the `limits` object is replaced by a number. This is a valid **algorithmic** outcome, yet very likely **invalid under the resource schema**. The server must validate types, values, and business constraints after merging and before persisting.
 
-## 7. Patch ở gốc tài liệu: không chỉ có object
+## 7. Patching at the document root: not only objects
 
-Trong thực tế, nhiều API chỉ nhận root object cho resource như sản phẩm, hồ sơ người dùng hay đơn hàng. Tuy nhiên, **thuật toán RFC 7396 áp dụng cho bất kỳ giá trị JSON hợp lệ nào**.
+In practice, many APIs accept only root objects for resources like products, user profiles, or orders. However, **the RFC 7396 algorithm applies to any valid JSON value**.
 
-| Target | Patch ở gốc | Kết quả theo thuật toán |
+| Target | Root patch | Algorithmic result |
 | --- | --- | --- |
 | `{"a":1}` | `{"b":2}` | `{"a":1,"b":2}` |
 | `{"a":1}` | `[]` | `[]` |
@@ -371,16 +371,16 @@ Trong thực tế, nhiều API chỉ nhận root object cho resource như sản 
 | `["red","blue"]` | `{"a":1}` | `{"a":1}` |
 | `{"a":1}` | `{}` | `{"a":1}` |
 
-**Phân biệt hai trường hợp null:**
+**Distinguish two null cases:**
 
-- Patch `{"a": null}`: xóa **thuộc tính `a`** của object gốc.
-- Patch chỉ là `null`: **thay toàn bộ tài liệu JSON** bằng giá trị JSON `null`.
+- Patch `{"a": null}`: deletes **property `a`** of the root object.
+- Patch `null` alone: **replaces the entire JSON document** with the JSON value `null`.
 
-Một REST API yêu cầu resource gốc là object có thể trả lỗi cho body `null`, `[]` hay `"text"`. Đây là **ràng buộc hợp đồng API**, không phải lý do thay đổi thuật toán Merge Patch để ngầm coi patch gốc `null` là “xóa toàn bộ resource”. Xóa resource thường được thiết kế bằng phương thức `DELETE` theo hợp đồng API.
+A REST API requiring the root resource to be an object may return an error for bodies `null`, `[]`, or `"text"`. That is an **API contract constraint**, not a reason to alter the Merge Patch algorithm to silently treat a root `null` patch as "delete the whole resource." Deleting a resource is usually designed with the `DELETE` method per API contract.
 
-## 8. Ví dụ xuyên suốt: cập nhật một sản phẩm
+## 8. End-to-end example: updating a product
 
-Giả sử `GET /products/p-42` trả về:
+Suppose `GET /products/p-42` returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -389,19 +389,19 @@ ETag: "product-42-v7"
 
 {
   "id": "p-42",
-  "name": "Bình giữ nhiệt",
-  "description": "Bình inox",
+  "name": "Insulated Bottle",
+  "description": "Stainless steel bottle",
   "price": 350000,
   "tags": ["outdoor", "sale"],
   "attributes": {
-    "color": "xanh",
+    "color": "blue",
     "capacityMl": 750
   },
   "status": "ACTIVE"
 }
 ```
 
-Client muốn đổi tên, xóa mô tả, thay nhãn và chỉ sửa màu sắc:
+The client wants to rename it, delete the description, replace the tags, and change only the color:
 
 ```http
 PATCH /products/p-42 HTTP/1.1
@@ -410,41 +410,41 @@ Accept: application/json
 If-Match: "product-42-v7"
 
 {
-  "name": "Bình giữ nhiệt 750 ml",
+  "name": "750 ml Insulated Bottle",
   "description": null,
   "tags": ["outdoor", "new"],
   "attributes": {
-    "color": "đen"
+    "color": "black"
   }
 }
 ```
 
-**Kết quả JSON mong đợi theo phép merge**:
+**Expected JSON result under the merge operation**:
 
 ```json
 {
   "id": "p-42",
-  "name": "Bình giữ nhiệt 750 ml",
+  "name": "750 ml Insulated Bottle",
   "price": 350000,
   "tags": ["outdoor", "new"],
   "attributes": {
-    "color": "đen",
+    "color": "black",
     "capacityMl": 750
   },
   "status": "ACTIVE"
 }
 ```
 
-Từ ví dụ này cần rút ra:
+Key takeaways from this example:
 
-- `description` biến mất hoàn toàn, không còn hiện diện với giá trị JSON `null`.
-- `tags` thay nguyên mảng. Nhãn `"sale"` không được giữ tự động.
-- `attributes` là object nên `capacityMl` vẫn bằng `750`.
-- `id`, `price` và `status` giữ nguyên vì patch không đề cập.
-- Nếu `description` là thuộc tính bắt buộc của resource, server phải **từ chối** kết quả này thay vì lưu một resource vi phạm invariant.
-- Server phải kiểm tra người gọi có quyền sửa `name`, `description`, `tags`, `attributes.color` hay không; Merge Patch **không tự cung cấp phân quyền**.
+- `description` disappears completely rather than remaining present with JSON `null`.
+- `tags` replaces the whole array. The `"sale"` tag is not automatically retained.
+- `attributes` is an object, so `capacityMl` stays `750`.
+- `id`, `price`, and `status` stay unchanged because the patch did not mention them.
+- If `description` were a required resource property, the server must **reject** this result instead of saving a resource violating an invariant.
+- The server must verify the caller has permission to edit `name`, `description`, `tags`, and `attributes.color`; Merge Patch **does not provide authorization automatically**.
 
-Khi thành công, API có thể trả:
+On success, the API can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -453,24 +453,24 @@ ETag: "product-42-v8"
 
 {
   "id": "p-42",
-  "name": "Bình giữ nhiệt 750 ml",
+  "name": "750 ml Insulated Bottle",
   "price": 350000,
   "tags": ["outdoor", "new"],
   "attributes": {
-    "color": "đen",
+    "color": "black",
     "capacityMl": 750
   },
   "status": "ACTIVE"
 }
 ```
 
-Hoặc trả `204 No Content` nếu hợp đồng không trả body; nếu dùng `204`, có thể kèm ETag mới khi thích hợp và không được gửi response body.
+Or return `204 No Content` if the contract returns no body; when using `204`, a new ETag may be included if appropriate and no response body may be sent.
 
-## 9. Đồng thời: ETag, If-Match và cập nhật nguyên tử
+## 9. Concurrency: ETag, If-Match, and atomic updates
 
-JSON Merge Patch **không tự giải quyết** race condition. Nếu hai client đọc cùng một phiên bản, cả hai có thể tạo patch hợp lệ nhưng thay đổi sau ghi đè thay đổi trước. Trường hợp mảng là ví dụ rõ nhất.
+JSON Merge Patch **does not automatically solve** race conditions. If two clients read the same version, both can build valid patches yet the later change overwrites the earlier one. Arrays are the clearest example.
 
-### Luồng optimistic concurrency
+### Optimistic concurrency flow
 
 ```mermaid
 sequenceDiagram
@@ -483,33 +483,33 @@ sequenceDiagram
     B->>S: GET /products/p-42
     S-->>B: 200 + ETag "v7" + tags [a,b]
     B->>S: PATCH tags [a,b,c], If-Match "v7"
-    S->>D: Cập nhật có điều kiện v7
-    D-->>S: Thành công, phiên bản v8
+    S->>D: Conditional update v7
+    D-->>S: Success, version v8
     S-->>B: 200 + ETag "v8"
     A->>S: PATCH tags [a], If-Match "v7"
-    S->>D: Kiểm tra phiên bản v7
-    D-->>S: Không khớp, hiện tại v8
+    S->>D: Check version v7
+    D-->>S: Mismatch, currently v8
     S-->>A: 412 Precondition Failed
-    A->>S: GET lại rồi quyết định cách merge
+    A->>S: Re-GET and decide how to merge
 ```
 
-`If-Match` kiểm tra **điều kiện tiền đề** trước khi cập nhật. ETag mạnh được dùng với so sánh mạnh cho `If-Match`; không nhầm nó với token xác thực hay quyền sở hữu resource. Khi phiên bản đã thay đổi, trả `412 Precondition Failed` thay vì âm thầm ghi đè.
+`If-Match` checks a **precondition** before updating. Strong ETags are used with strong comparison for `If-Match`; do not confuse them with authentication tokens or resource ownership. When the version has changed, return `412 Precondition Failed` instead of silently overwriting.
 
-Nếu API **bắt buộc** gửi precondition, trường hợp thiếu `If-Match` có thể được trả `428 Precondition Required` theo chính sách server. Cần triển khai kiểm tra phiên bản **nguyên tử cùng lúc ghi dữ liệu** (ví dụ version-column compare-and-swap hoặc transaction có khóa phù hợp). Mẫu “đọc ETag → kiểm tra → ghi không khóa” vẫn có race giữa lúc kiểm tra và lúc lưu.
+If an API **requires** sending a precondition, missing `If-Match` can return `428 Precondition Required` per server policy. Version checking must be implemented **atomically alongside data writing** (e.g., version-column compare-and-swap or a transaction with appropriate locking). A "read ETag → check → unlocked write" pattern still has a race between checking and saving.
 
-### PATCH có idempotent không?
+### Is PATCH idempotent?
 
-Phương thức `PATCH` **không được HTTP bảo đảm là idempotent trong mọi trường hợp**. Tuy nhiên, **phép JSON Merge Patch thuần** thường có tính idempotent trên cùng biểu diễn resource: áp dụng cùng patch một lần hoặc nhiều lần dẫn đến cùng cấu trúc JSON cuối, vì field được thay thế hoặc xóa.
+The `PATCH` method **is not guaranteed by HTTP to be idempotent in all cases**. However, **pure JSON Merge Patch operations** are often idempotent on the same resource representation: applying the same patch once or multiple times yields the same final JSON structure, because fields are replaced or deleted.
 
-Nhưng endpoint thực tế có thể cập nhật `updatedAt`, tạo audit event hoặc kích hoạt side effect mỗi lần; vì vậy không thể từ phép merge suy ra mọi HTTP response và side effect đều giống nhau. Với `If-Match`, **gửi lại cùng request sau khi lần đầu thành công** có thể trả `412` do ETag đã đổi. Client nên đọc lại resource để xác định trạng thái, tránh tự động coi `412` là thất bại chắc chắn của thao tác trước.
+Yet real endpoints may update `updatedAt`, create audit events, or trigger side effects on every call; thus you cannot deduce from the merge operation alone that every HTTP response and side effect are identical. With `If-Match`, **resending the same request after the first succeeds** may return `412` because the ETag changed. Clients should re-read the resource to determine state rather than assuming `412` proves the prior operation failed.
 
-### Transaction của PATCH
+### PATCH transactions
 
-Theo ngữ nghĩa HTTP PATCH, server cần áp dụng **toàn bộ tập thay đổi một cách nguyên tử**, không để client quan sát trạng thái chỉ mới cập nhật một phần. Với resource ánh xạ vào nhiều bảng hoặc gọi dịch vụ bên ngoài, cần thiết kế transaction, outbox, idempotency hoặc workflow phù hợp; một phép merge JSON thành công trong bộ nhớ không có nghĩa toàn bộ hệ thống đã cập nhật nguyên tử.
+Under HTTP PATCH semantics, the server must apply **the entire set of changes atomically**, never allowing clients to observe a partially updated state. For resources spanning multiple tables or calling external services, design appropriate transactions, outboxes, idempotency, or workflows; an in-memory JSON merge succeeding does not mean the whole system updated atomically.
 
-## 10. Cài đặt thuật toán JSON Merge Patch với Java/Jackson
+## 10. Implementing the JSON Merge Patch algorithm with Java/Jackson
 
-Ví dụ dưới đây minh họa **phần biến đổi JSON**; nó cố ý tách khỏi lưu database và logic REST để có thể kiểm tra đúng quy tắc RFC 7396.
+The example below illustrates **only the JSON transformation**; it is intentionally separated from database persistence and REST logic so RFC 7396 rules can be tested cleanly.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -527,10 +527,10 @@ public final class MergePatchUtil {
             throw new IllegalArgumentException("Patch must be a JSON node");
         }
 
-        // Với JSON null ở gốc, patch phải là NullNode, không phải Java null.
+        // For JSON null at the root, patch must be NullNode, not Java null.
         if (!patch.isObject()) {
-            // Mảng, chuỗi, số, boolean hoặc JSON null:
-            // thay thế toàn bộ target ở vị trí hiện tại.
+            // Array, string, number, boolean, or JSON null:
+            // replaces the entire target at the current location.
             return patch.deepCopy();
         }
 
@@ -556,7 +556,7 @@ public final class MergePatchUtil {
 }
 ```
 
-Ví dụ gọi hàm:
+Example invocation:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -576,19 +576,19 @@ JsonNode after = MergePatchUtil.apply(before, patch);
 // {"tags":["api"],"profile":{"age":20}}
 ```
 
-**Điểm cần kiểm tra khi sử dụng:**
+**Points to check when using:**
 
-- `JsonNode` cho phép phân biệt **thuộc tính vắng mặt**, `NullNode` và các giá trị hợp lệ như `false`/`0`/`[]`.
-- `deepCopy()` giúp không thay đổi bất ngờ `target` ban đầu trong ví dụ. Các node giá trị bất biến có thể được dùng lại theo cơ chế của Jackson.
-- Với target không phải object và patch là object, thuật toán tạo `{}` trước khi merge.
-- Đây là **hàm biến đổi thuần**, chưa có giới hạn kích thước/độ sâu body, bảo vệ recursion, schema validation, phân quyền hay transaction.
-- Việc merge vào một DTO Java thường khiến **field vắng mặt và field null bị mất khả năng phân biệt**, vì cả hai có thể trở thành `null` trong object. Vì vậy, **không dùng kiểu “deserialize request vào DTO rồi copy mọi field khác null”** để giả lập Merge Patch: cách đó sai cả với thao tác xóa lẫn các giá trị false, 0, mảng rỗng.
+- `JsonNode` distinguishes **absent properties**, `NullNode`, and valid values like `false`/`0`/`[]`.
+- `deepCopy()` avoids unexpectedly mutating the original `target` in the example. Immutable value nodes can be reused per Jackson's mechanics.
+- When target is not an object and patch is an object, the algorithm creates `{}` before merging.
+- This is a **pure transformation function**, lacking body size/depth limits, recursion protection, schema validation, authorization, or transactions.
+- Merging into a Java DTO usually makes **absent fields and null fields indistinguishable**, because both can become `null` in the object. Therefore, **never simulate Merge Patch by "deserializing the request into a DTO and copying non-null fields"**: that approach breaks both deletion and values like false, 0, and empty arrays.
 
-Trong ứng dụng thật, có thể dùng thư viện triển khai RFC 7396 đã được kiểm thử thay vì tự viết. Dù dùng thư viện nào, server vẫn phải thực hiện kiểm tra schema, quyền chỉnh field và invariant sau merge.
+In real applications, use a tested RFC 7396 library rather than writing your own. Regardless of library, the server must still enforce schema validation, field edit permissions, and post-merge invariants.
 
-## 11. Thiết kế endpoint PATCH bằng Spring
+## 11. Designing a PATCH endpoint with Spring
 
-Một endpoint Spring cần công bố rõ media type và ranh giới cập nhật. Sau đây là **khung controller minh họa**; các hàm service thể hiện trách nhiệm nghiệp vụ, không phải thư viện có sẵn của Spring.
+A Spring endpoint must declare media types and update boundaries clearly. Below is an **illustrative controller skeleton**; service methods express business responsibilities rather than built-in Spring library APIs.
 
 ```java
 @RestController
@@ -619,8 +619,8 @@ class ProductPatchController {
             return ResponseEntity.unprocessableEntity().build();
         }
 
-        // Thao tác service phải thực hiện trong transaction thích hợp:
-        // đọc + so sánh version + kiểm tra quyền + merge + validate + lưu.
+        // Service operation must run inside an appropriate transaction:
+        // read + version compare + permission check + merge + validate + save.
         PatchResult updated =
                 productService.patchWithVersionCheck(id, ifMatch, patch);
 
@@ -631,45 +631,45 @@ class ProductPatchController {
 }
 ```
 
-Trong đoạn code trên, `ProductService` và `PatchResult` là **kiểu ứng dụng phải tự định nghĩa**; đoạn này tập trung minh họa hợp đồng controller, chưa phải ứng dụng hoàn chỉnh có thể chạy độc lập.
+In the snippet above, `ProductService` and `PatchResult` are **application-defined types**; the snippet focuses on illustrating the controller contract, not a complete standalone application.
 
-Luồng service khuyến nghị:
+Recommended service flow:
 
 ```text
 PATCH /products/{id}
-  1. Xác thực caller và quyền truy cập resource theo tenant.
-  2. Giới hạn Content-Length, độ sâu JSON; parse đúng media type.
-  3. Kiểm tra If-Match và version dưới transaction/CAS.
-  4. Kiểm tra path/field được phép cập nhật
-     (id, ownerId, createdAt, permission... có thể read-only).
-  5. Lấy representation hiện tại; áp MergePatch.
-  6. Kiểm tra schema + validation + invariant nghiệp vụ.
-  7. Lưu nguyên tử và tăng version; xử lý side effect qua outbox nếu cần.
-  8. Trả 200 + resource + ETag mới hoặc 204 theo hợp đồng.
+  1. Authenticate caller and verify tenant-scoped resource access.
+  2. Enforce Content-Length and JSON depth limits; parse matching media type.
+  3. Verify If-Match and version under transaction/CAS.
+  4. Verify permitted paths/fields for update
+     (id, ownerId, createdAt, permissions... may be read-only).
+  5. Retrieve current representation; apply MergePatch.
+  6. Validate schema + field constraints + business invariants.
+  7. Persist atomically and increment version; handle side effects via outbox if needed.
+  8. Return 200 + resource + new ETag, or 204 per contract.
 ```
 
-Thứ tự bước có thể thay đổi đôi chút theo thiết kế tầng dữ liệu, nhưng **không được bỏ qua kiểm tra lại version khi commit**. Nếu một patch xóa trường bắt buộc, không được âm thầm chấp nhận rồi chờ lỗi ở lần GET sau.
+Step ordering may vary slightly with storage design, but **never skip re-checking the version at commit**. If a patch deletes a required field, never accept it silently and wait for an error on a subsequent GET.
 
-### Bảng phản hồi HTTP thường gặp
+### Common HTTP response table
 
-| Tình huống | Mã phản hồi phù hợp | Ghi chú |
+| Scenario | Suitable status code | Notes |
 | --- | --- | --- |
-| Merge và lưu thành công, trả representation mới. | **200 OK** | Có thể kèm ETag mới. |
-| Merge và lưu thành công, không trả body. | **204 No Content** | Không có response body. |
-| JSON sai cú pháp, request không đọc được. | **400 Bad Request** | Cung cấp lỗi đầu vào không làm lộ thông tin nhạy cảm. |
-| Media type không được hỗ trợ. | **415 Unsupported Media Type** | Ví dụ API chỉ hỗ trợ Merge Patch nhưng client gửi JSON Patch. |
-| Resource không tồn tại hoặc không được phép lộ sự tồn tại. | **404 Not Found** | Phù hợp với chiến lược bảo mật của API. |
-| Không có quyền cập nhật resource hoặc field. | **403 Forbidden** | Nếu API cho biết người dùng đã xác thực nhưng không có quyền. |
-| Trạng thái resource xung đột với thao tác hợp lệ. | **409 Conflict** | Ví dụ không thể đổi đơn đã chốt sang trạng thái chưa thanh toán. |
-| `If-Match` không khớp ETag hiện tại. | **412 Precondition Failed** | Tránh lost update. |
-| Server yêu cầu `If-Match` nhưng client không gửi. | **428 Precondition Required** | Do chính sách endpoint. |
-| JSON hợp lệ nhưng vi phạm schema/ràng buộc ngữ nghĩa. | **422 Unprocessable Content** | Ví dụ xóa trường bắt buộc hoặc nhập kiểu không hợp lệ; chính sách cần thống nhất. |
+| Merged and saved successfully, returning new representation. | **200 OK** | May include new ETag. |
+| Merged and saved successfully, no body returned. | **204 No Content** | No response body. |
+| Malformed JSON, unreadable request. | **400 Bad Request** | Provide input error without leaking sensitive info. |
+| Unsupported media type. | **415 Unsupported Media Type** | E.g., API supports only Merge Patch while client sent JSON Patch. |
+| Resource does not exist or existence must not be disclosed. | **404 Not Found** | Matches API security strategy. |
+| Lacks permission to update resource or field. | **403 Forbidden** | When API indicates caller is authenticated but unauthorized. |
+| Resource state conflicts with a valid operation. | **409 Conflict** | E.g., cannot change a finalized order back to unpaid. |
+| `If-Match` does not match current ETag. | **412 Precondition Failed** | Prevents lost updates. |
+| Server requires `If-Match` and client omitted it. | **428 Precondition Required** | Enforced by endpoint policy. |
+| Valid JSON violating schema or semantic constraints. | **422 Unprocessable Content** | E.g., deleting required field or invalid value type; policy must be consistent. |
 
-Một API cũng có thể dùng `400` cho nhiều lỗi validation theo hợp đồng đã công bố; điều quan trọng là **nhất quán và phân biệt được lỗi parse, điều kiện phiên bản và xung đột nghiệp vụ**.
+An API may also use `400` for many validation errors per its published contract; what matters is **consistency and distinguishing parse errors, version preconditions, and business conflicts**.
 
-### Trả lỗi theo hợp đồng
+### Returning errors per contract
 
-Có thể dùng định dạng `application/problem+json` cho lỗi:
+`application/problem+json` format can be used for errors:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -677,20 +677,20 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.test/problems/invalid-merge-patch",
-  "title": "Patch không hợp lệ theo quy tắc sản phẩm",
+  "title": "Patch invalid under product rules",
   "status": 422,
-  "detail": "Không thể xóa thuộc tính bắt buộc 'name'.",
+  "detail": "Cannot delete required property 'name'.",
   "instance": "/products/p-42"
 }
 ```
 
-`type` ở đây là URI ví dụ; không phải tài liệu quy phạm. Tránh đưa nội dung nhạy cảm của toàn bộ request, stack trace, key hay dữ liệu tenant khác vào response/log.
+`type` here is an example URI, not a normative reference. Avoid exposing full sensitive request contents, stack traces, keys, or other tenants' data in responses or logs.
 
-## 12. OpenAPI: mô tả rõ null nghĩa là xóa
+## 12. OpenAPI: explicitly state that null means deletion
 
-OpenAPI nên ghi đúng media type và **mô tả `null` mang nghĩa deletion**; nếu chỉ ghi “nullable” mà không giải thích, client có thể nghĩ `null` là một giá trị cần lưu.
+OpenAPI should specify the exact media type and **document that `null` means deletion**; marking it merely "nullable" without explanation can lead clients to think `null` is a value to persist.
 
-Ví dụ **OpenAPI 3.1** tối giản:
+Minimal **OpenAPI 3.1** example:
 
 ```yaml
 openapi: 3.1.0
@@ -700,10 +700,10 @@ info:
 paths:
   /products/{id}:
     patch:
-      summary: Cập nhật một phần sản phẩm bằng JSON Merge Patch
+      summary: Partially update a product with JSON Merge Patch
       description: >
-        Field vắng mặt giữ nguyên. null xóa thuộc tính khỏi JSON object.
-        Array được thay thế nguyên khối. Một số field là read-only.
+        Absent fields remain unchanged. null removes the property from the JSON object.
+        Arrays are replaced as a whole. Some fields are read-only.
       parameters:
         - in: path
           name: id
@@ -713,7 +713,7 @@ paths:
         - in: header
           name: If-Match
           required: true
-          description: Strong ETag của phiên bản được đọc gần nhất.
+          description: Strong ETag of the most recently read version.
           schema:
             type: string
       requestBody:
@@ -728,64 +728,64 @@ paths:
                   type: string
                 description:
                   type: [string, "null"]
-                  description: null nghĩa là xóa description.
+                  description: null means delete description.
                 tags:
                   type: [array, "null"]
                   items:
                     type: string
                   description: >
-                    array thay thế toàn bộ tags;
-                    null xóa thuộc tính tags nếu quy tắc cho phép.
+                    array replaces all of tags;
+                    null removes the tags property if business rules allow.
       responses:
         "200":
-          description: Cập nhật thành công; trả resource và ETag mới.
+          description: Updated successfully; returns resource and new ETag.
         "412":
-          description: If-Match không khớp phiên bản.
+          description: If-Match does not match version.
         "415":
-          description: Media type không được hỗ trợ.
+          description: Media type not supported.
         "422":
-          description: Patch vi phạm schema hoặc ràng buộc nghiệp vụ.
+          description: Patch violates schema or business constraints.
         "428":
-          description: Thiếu điều kiện If-Match bắt buộc.
+          description: Required If-Match precondition missing.
 ```
 
-**Lưu ý:** ví dụ ghi `name` là `string`, tức server không cho phép xóa field bắt buộc đó; còn `description` và `tags` có thể dùng `null` để xóa **nếu** quy tắc nghiệp vụ cho phép. OpenAPI 3.1 sử dụng kiểu `type: [string, "null"]` theo JSON Schema; cách biểu đạt nullable trong OpenAPI 3.0 khác.
+**Note:** the example defines `name` as `string`, meaning the server forbids deleting that required field; `description` and `tags` can use `null` to delete **if** business rules allow. OpenAPI 3.1 uses `type: [string, "null"]` per JSON Schema; expressing nullability in OpenAPI 3.0 differs.
 
-Schema của patch **khác** schema resource trả về. Một resource có `name` bắt buộc, nhưng patch không thể yêu cầu mọi client luôn gửi `name` vì mục đích là cập nhật một phần. Hãy mô tả riêng field nào sửa được, điều kiện xóa, giá trị hợp lệ và phản hồi lỗi. Với dữ liệu nhạy cảm hoặc phân quyền theo vai trò, schema không thay thế kiểm tra authorization ở server.
+The patch schema **differs** from the returned resource schema. A resource requires `name`, whereas the patch cannot require every client to always send `name` because its purpose is partial updates. Separately document which fields are editable, deletion conditions, valid values, and error responses. For sensitive data or role-based permissions, schemas never replace server-side authorization checks.
 
-## 13. Bảo mật và nhất quán nghiệp vụ
+## 13. Security and business consistency
 
-Dữ liệu JSON có cấu trúc giống resource có thể khiến developer vô tình cho client thay đổi những trường **không được phép**. Merge Patch không biết gì về người dùng hay các quy tắc nghiệp vụ.
+JSON matching the resource's shape can lead developers to accidentally let clients modify **disallowed fields**. Merge Patch knows nothing about users or business rules.
 
-### Kiểm tra quyền ở nhiều cấp
+### Multi-level permission checks
 
-- **Resource:** người gọi có thể sửa sản phẩm `p-42` trong tenant của họ hay không?
-- **Field:** có được sửa `price`, `roles`, `ownerId`, `status` hay chỉ `name`/`description`?
-- **Nested field:** nếu cho sửa `profile`, có được xóa `profile.security` bằng `{"profile":{"security":null}}` không?
-- **Type/shape:** có cho thay `settings` object thành string hoặc xóa `tags` không?
-- **Hành trình:** có cho sửa dữ liệu đơn hàng đã hoàn tất, hoặc tạo trạng thái không thể phục hồi không?
+- **Resource:** is the caller allowed to edit product `p-42` in their tenant?
+- **Field:** are they allowed to edit `price`, `roles`, `ownerId`, `status`, or only `name`/`description`?
+- **Nested field:** if allowed to edit `profile`, may they delete `profile.security` via `{"profile":{"security":null}}`?
+- **Type/shape:** may they replace a `settings` object with a string or delete `tags`?
+- **Lifecycle:** may they edit completed order data, or transition into an unrecoverable state?
 
-**Không chỉ lọc các field sau khi merge** nếu trước đó đã có side effect hoặc đã ghi dữ liệu. Cần kiểm tra intent, schema và quyền cập nhật trước khi commit, và xác nhận representation cuối cùng không vi phạm invariant.
+**Do not merely filter fields after merging** if side effects or writes already happened earlier. Check intent, schema, and update permissions before committing, and verify the final representation violates no invariants.
 
-### Các rủi ro khác
+### Other risks
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| **Mass assignment** qua object nested | Allowlist field được patch, chặn field read-only, kiểm tra JSON Pointer/path lồng nhau. |
-| **Payload quá lớn hoặc độ sâu quá sâu** | Giới hạn kích thước body, nesting depth và năng lực parser; đặt timeout/quotas phù hợp. |
-| **Lost update** khi nhiều client sửa mảng | Dùng ETag/If-Match và compare-and-swap ở tầng lưu trữ. |
-| **Xóa dữ liệu bắt buộc qua `null`** | Schema + validation + kiểm tra nghiệp vụ sau merge. |
-| **Lộ dữ liệu qua lỗi/log** | Không log patch chứa PII/token; ẩn thông tin nhạy cảm và kiểm soát quyền xem log. |
-| **Nhầm mảng rỗng với xóa field** | Ghi rõ khác biệt `[]` và `null` trong hợp đồng và test. |
-| **Ghi ra các hệ thống phụ thuộc không nguyên tử** | Transaction/outbox, idempotency, xử lý retry và reconciliation. |
+| **Mass assignment** via nested objects | Allowlist patchable fields, block read-only fields, inspect nested JSON Pointers/paths. |
+| **Oversized or overly deep payloads** | Cap body size, nesting depth, and parser cost; set suitable timeouts/quotas. |
+| **Lost updates** when multiple clients edit arrays | Use ETag/If-Match and storage-layer compare-and-swap. |
+| **Deleting required data via `null`** | Schema + validation + post-merge business checks. |
+| **Data exposure via errors/logs** | Never log patches containing PII/tokens; redact sensitive info and restrict log access. |
+| **Confusing empty array with deleting field** | Document the difference between `[]` and `null` in contracts and tests. |
+| **Non-atomic writes to dependent systems** | Transactions/outbox, idempotency, retry handling, and reconciliation. |
 
-Trường hợp role/permission đặc biệt nhạy cảm: không nên cho sửa role của người dùng qua một endpoint profile tổng quát chỉ vì field `roles` xuất hiện trong JSON response.
+Roles/permissions are especially sensitive: never let a general profile endpoint modify user roles just because `roles` appears in the JSON response.
 
-## 14. Test cases bắt buộc cho Merge Patch
+## 14. Required test cases for Merge Patch
 
-Đây là bảng phép thử **thuần trên cấu trúc JSON**. Đừng nhầm kết quả thuật toán với việc server nhất thiết chấp nhận resource cuối.
+Below is a test matrix for **pure JSON structure**. Do not confuse algorithmic results with the server necessarily accepting the final resource.
 
-| # | Target | Patch | Kết quả JSON theo RFC 7396 |
+| # | Target | Patch | JSON result per RFC 7396 |
 | --- | --- | --- | --- |
 | 1 | `{"a":1,"b":2}` | `{"a":3}` | `{"a":3,"b":2}` |
 | 2 | `{"a":1,"b":2}` | `{"a":null}` | `{"b":2}` |
@@ -804,55 +804,55 @@ Trường hợp role/permission đặc biệt nhạy cảm: không nên cho sử
 | 15 | `["a","b"]` | `{"x":1}` | `{"x":1}` |
 | 16 | `{"x":true,"y":0}` | `{"x":false,"y":0}` | `{"x":false,"y":0}` |
 
-Một bộ unit test cho `MergePatchUtil.apply` nên kiểm tra các trường hợp trên và xác nhận **target đầu vào không bị thay đổi**. Có thể thêm property-based testing để kiểm chứng các thuộc tính:
+A unit test suite for `MergePatchUtil.apply` should verify all cases above and confirm that **the input target is not mutated**. Property-based testing can also verify properties:
 
-- Patch object rỗng `{}` trên object target không làm đổi target.
-- Lặp lại cùng patch thuần trên kết quả tạo ra biểu diễn JSON tương đương.
-- Một mảng trong patch luôn thay nguyên giá trị hiện có.
-- Các field vắng mặt trong patch được giữ nguyên, ngoại trừ nơi một patch cấp cha thay toàn bộ giá trị bằng kiểu không phải object.
-- Kết quả của thuật toán không phụ thuộc thứ tự tên field trong object theo ý nghĩa JSON.
+- Applying an empty object patch `{}` to an object target leaves target unchanged.
+- Reapplying the same pure patch to its output produces an equivalent JSON representation.
+- An array in a patch always replaces the entire existing value.
+- Fields absent from a patch remain unchanged, unless a parent patch replaces the whole value with a non-object type.
+- Algorithm output is independent of object field ordering under JSON semantics.
 
-### Tích hợp HTTP và kiểm thử nghiệp vụ
+### HTTP integration and business testing
 
-Bảng thuần JSON chưa đủ. Bổ sung các trường hợp:
+Pure JSON cases alone are not enough. Add these cases:
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected outcome |
 | --- | --- |
-| PATCH đúng `application/merge-patch+json`, ETag hợp lệ, field được phép. | `200`/`204`, resource đúng theo merge, ETag mới. |
-| Body sai JSON. | `400`, không ghi thay đổi. |
-| Gửi `application/json-patch+json` nhưng endpoint chỉ hỗ trợ Merge Patch. | `415`. |
-| Bỏ `If-Match` khi endpoint yêu cầu. | `428` theo hợp đồng. |
-| Gửi ETag đã cũ sau khi client khác sửa mảng. | `412`, không lost update. |
-| Dùng `null` xóa field bắt buộc. | `422` hoặc mã validation đã công bố; không ghi trạng thái lỗi. |
-| Người dùng không có quyền sửa `roles`/`ownerId`. | `403` hoặc phản hồi chính sách tương ứng; không thay dữ liệu. |
-| Gửi mảng rỗng `[]` để thay danh sách. | Mảng trở thành rỗng nếu hợp đồng cho phép, không bị xóa field. |
-| Gửi JSON `null` ở gốc trong API chỉ chấp nhận object. | Từ chối theo contract, ví dụ `422`; không xóa toàn resource. |
-| Server lỗi khi xử lý thay đổi nhiều field. | Không lưu trạng thái cập nhật dở; không có side effect trùng. |
-| Retry cùng patch sau phản hồi timeout. | Không tạo side effect trùng; xử lý version/đọc lại để xác định trạng thái. |
+| Valid PATCH with `application/merge-patch+json`, valid ETag, permitted fields. | `200`/`204`, resource matches merge, new ETag. |
+| Malformed JSON body. | `400`, no changes persisted. |
+| Sending `application/json-patch+json` when endpoint supports only Merge Patch. | `415`. |
+| Omitting `If-Match` when endpoint requires it. | `428` per contract. |
+| Sending stale ETag after another client edited an array. | `412`, no lost update. |
+| Using `null` to delete a required field. | `422` or published validation code; invalid state not persisted. |
+| Caller unauthorized to edit `roles`/`ownerId`. | `403` or matching policy response; data unchanged. |
+| Sending empty array `[]` to replace list. | Array becomes empty if contract permits; field is not deleted. |
+| Sending root JSON `null` to an object-only API. | Rejected per contract, e.g., `422`; does not delete whole resource. |
+| Server error while processing multi-field change. | No half-updated state saved; no duplicate side effects. |
+| Retrying same patch after timeout response. | No duplicate side effects; version/re-read handled to determine state. |
 
-Với Java/Spring, có thể sử dụng `MockMvc` hoặc HTTP integration test để kiểm tra header, content type, status, body, version và transaction. Unit test thuật toán không thay thế kiểm thử bảo mật, validation và đồng thời.
+With Java/Spring, use `MockMvc` or HTTP integration tests to verify headers, content types, statuses, bodies, versions, and transactions. Unit tests of the algorithm do not replace security, validation, and concurrency testing.
 
-## 15. Các nhầm lẫn phổ biến
+## 15. Common misconceptions
 
-| Nhận định sai | Điều đúng |
+| Misconception | Fact |
 | --- | --- |
-| “`{"x":null}` nghĩa là lưu `x` bằng JSON null.” | Trong Merge Patch, nó **xóa field `x`** khỏi object đích. |
-| “Không gửi field cũng giống gửi `null`.” | Field vắng mặt nghĩa là không yêu cầu sửa; `null` là yêu cầu xóa. |
-| “Gửi một object trong array sẽ tự merge theo `id`.” | Mảng được thay nguyên khối, không tìm theo `id`. |
-| “`{"tags": []}` xóa thuộc tính `tags`.” | Nó giữ thuộc tính với **mảng rỗng**. `null` mới xóa thuộc tính. |
-| “`null` trong mảng cũng xóa phần tử.” | Phần tử null được giữ trong mảng thay thế. |
-| “JSON Merge Patch chỉ cho patch root object.” | RFC 7396 xử lý cả giá trị không phải object ở gốc; API có thể hạn chế vì schema resource. |
-| “Chỉ dùng `PATCH` là đủ để tránh lost update.” | Cần precondition/version hoặc chiến lược đồng thời phù hợp. |
-| “PATCH luôn idempotent.” | HTTP PATCH không được bảo đảm như vậy; phép merge thuần và side effect ứng dụng phải xem riêng. |
-| “Deserialize vào DTO và copy các field khác `null` là Merge Patch.” | Cách này làm mất yêu cầu xóa, dễ sai với null/vắng mặt và kiểu dữ liệu. |
-| “Merge xong là có thể lưu.” | Cần authn/authz, validation, ràng buộc miền, kiểm soát phiên bản, transaction. |
-| “Chỉ cần schema của resource dùng cho patch.” | Schema patch cần thể hiện field tùy chọn, null/deletion và các quyền sửa khác với resource. |
+| "`{"x":null}` means store `x` as JSON null." | In Merge Patch, it **deletes field `x`** from the target object. |
+| "Omitting a field is the same as sending `null`." | An absent field requests no change; `null` requests deletion. |
+| "Sending an object inside an array merges by `id`." | Arrays are replaced wholesale, never matched by `id`. |
+| "`{"tags": []}` deletes the `tags` property." | It keeps the property with an **empty array**. `null` deletes the property. |
+| "`null` inside an array also deletes elements." | Null elements are retained in the replacement array. |
+| "JSON Merge Patch only patches root objects." | RFC 7396 handles non-object root values too; APIs may restrict them due to resource schemas. |
+| "Using `PATCH` alone prevents lost updates." | Preconditions/versions or suitable concurrency strategies are required. |
+| "PATCH is always idempotent." | HTTP PATCH has no such guarantee; pure merge semantics and app side effects must be evaluated separately. |
+| "Deserializing into a DTO and copying non-`null` fields is Merge Patch." | That loses delete intents and breaks on null/absent distinctions and types. |
+| "Once merged, it is ready to save." | Authn/authz, validation, domain constraints, version control, and transactions are still needed. |
+| "The resource schema alone works for patch." | Patch schemas must express optional fields, null/deletion, and edit permissions distinct from the resource. |
 
-## 16. Bài thực hành: dự đoán kết quả và thiết kế API
+## 16. Practice exercise: predicting results and designing an API
 
-### Phần A — Áp dụng Merge Patch bằng tay
+### Part A — Applying Merge Patch by hand
 
-Resource ban đầu:
+Initial resource:
 
 ```json
 {
@@ -885,38 +885,38 @@ Patch:
 }
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Kết quả JSON theo **thuật toán RFC 7396** là gì?
-2. Thuộc tính nào bị xóa, thuộc tính nào còn giữ nguyên?
-3. Có phải `roles` sẽ thành `["reader","editor","admin"]` không? Vì sao?
-4. `manager` kết quả là `null`, vắng mặt hay `{}`? Giải thích.
-5. Nếu `roles` là field chỉ admin được sửa và caller không có quyền admin, HTTP response nên là gì? Có được lưu phần cập nhật `preferences` trước rồi mới trả lỗi không?
+1. What is the JSON result per the **RFC 7396 algorithm**?
+2. Which properties are deleted, and which are preserved?
+3. Will `roles` become `["reader","editor","admin"]`? Why or why not?
+4. Is the resulting `manager` `null`, absent, or `{}`? Explain.
+5. If `roles` is admin-only and the caller lacks admin permission, what should the HTTP response be? May the server save the `preferences` update first and then return an error?
 
-### Phần B — Chống cập nhật đè nhau
+### Part B — Preventing conflicting overwrites
 
-Hai client cùng đọc `tags = ["api", "java"]` với ETag `"v12"`. Client B gửi patch `{"tags":["api","java","spring"]}` và lưu thành `"v13"`. Client A gửi patch `{"tags":["java"]}` dựa trên phiên bản cũ.
+Two clients read `tags = ["api", "java"]` with ETag `"v12"`. Client B sends patch `{"tags":["api","java","spring"]}` and saves `"v13"`. Client A sends patch `{"tags":["java"]}` based on the stale version.
 
-Hãy ghi:
+Write:
 
-1. Request A với `If-Match` đúng cú pháp.
-2. Status hợp lý khi server thấy ETag hiện tại là `"v13"`.
-3. Client A cần làm gì nếu vẫn muốn xóa `"api"` mà **giữ** `"spring"` do B thêm?
-4. Nếu nhu cầu “chỉ xóa một nhãn” rất thường xuyên, API nên cân nhắc kiểu endpoint/patch nào?
+1. Client A's request with properly formatted `If-Match`.
+2. Expected status when the server sees the current ETag is `"v13"`.
+3. What Client A must do if it still wants to remove `"api"` while **keeping** `"spring"` added by B.
+4. If "remove a single tag" is very frequent, what endpoint/patch styles should the API consider?
 
-### Phần C — Thiết kế hợp đồng
+### Part C — Designing a contract
 
-Thiết kế `PATCH /products/{id}` cho các field `name` (bắt buộc), `description` (có thể xóa), `tags` (có thể đặt mảng rỗng nhưng **không được xóa field**), `attributes.color` (có thể sửa). Ghi:
+Design `PATCH /products/{id}` for fields `name` (required), `description` (deletable), `tags` (can be set to empty array but **field cannot be deleted**), and `attributes.color` (editable). Document:
 
-- Media type của request, If-Match, response thành công.
-- Những payload nào hợp lệ và payload nào phải bị từ chối.
-- Quy tắc cho `null` và array.
-- Error contract cho sai media type, stale ETag, xóa field bắt buộc, không có quyền sửa.
-- Tối thiểu tám test cases, gồm một trường hợp nested object và một trường hợp concurrency.
+- Request media type, If-Match, and success response.
+- Which payloads are valid and which must be rejected.
+- Rules for `null` and arrays.
+- Error contract for wrong media type, stale ETag, deleting a required field, and lacking edit permission.
+- At least eight test cases, including a nested-object case and a concurrency case.
 
-## 17. Lời giải tham khảo
+## 17. Reference solutions
 
-### Phần A — Kết quả merge thuần
+### Part A — Pure merge result
 
 ```json
 {
@@ -931,19 +931,19 @@ Thiết kế `PATCH /products/{id}` cho các field `name` (bắt buộc), `descr
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `bio` bị xóa vì patch chứa `"bio": null`.
-- `roles` được thay **nguyên mảng** bằng `["admin"]`; hai vai trò cũ không được giữ.
-- `preferences.theme` đổi thành `"dark"`; `alerts` bị xóa; `dailyDigest` vẫn bằng `false`.
-- `manager` ban đầu là JSON `null`. Vì patch `manager` là object, thuật toán coi target tại vị trí đó là `{}`, rồi `"email": null` không tìm thấy field để xóa. Do đó `manager` trở thành `{}`.
-- `id` và `displayName` không có trong patch nên giữ nguyên.
+- `bio` is deleted because the patch contains `"bio": null`.
+- `roles` is replaced **as a whole array** with `["admin"]`; the two old roles are not retained.
+- `preferences.theme` changes to `"dark"`; `alerts` is deleted; `dailyDigest` remains `false`.
+- `manager` was initially JSON `null`. Since the `manager` patch is an object, the algorithm treats target at that slot as `{}`, and `"email": null` finds no field to delete. Thus `manager` becomes `{}`.
+- `id` and `displayName` were absent from the patch and remain unchanged.
 
-**Kết quả thuật toán không đồng nghĩa server phải chấp nhận.** Nếu caller không có quyền sửa `roles`, server cần từ chối request theo chính sách (thường `403 Forbidden` nếu người dùng đã xác thực nhưng thiếu quyền), và **không lưu một phần `preferences`** rồi trả lỗi. Có thể chặn trước khi merge hoặc trước commit; yêu cầu atomicity vẫn phải được duy trì.
+**An algorithmic result does not mean the server must accept it.** If the caller lacks permission to edit `roles`, the server must reject the request per policy (typically `403 Forbidden` if authenticated without permission), and **must not persist a partial update to `preferences`** before returning the error. Rejecting before merging or before committing preserves atomicity.
 
-### Phần B — Tránh lost update
+### Part B — Avoiding lost updates
 
-Client A gửi:
+Client A sends:
 
 ```http
 PATCH /products/p-42 HTTP/1.1
@@ -953,39 +953,39 @@ If-Match: "v12"
 {"tags":["java"]}
 ```
 
-Server thấy resource đã là `"v13"` và trả `412 Precondition Failed`. A đọc lại danh sách `["api", "java", "spring"]`, xác nhận yêu cầu “xóa api” vẫn phù hợp, rồi tạo patch `{"tags":["java","spring"]}` với `If-Match: "v13"`. Nếu client thường chỉnh phần tử riêng lẻ, có thể cân nhắc **JSON Patch** hoặc **endpoint quản lý nhãn**; vẫn cần xử lý các trường hợp đồng thời theo hợp đồng.
+The server sees the resource is already `"v13"` and returns `412 Precondition Failed`. A re-reads `["api", "java", "spring"]`, confirms the "remove api" intent still applies, and builds patch `{"tags":["java","spring"]}` with `If-Match: "v13"`. If clients frequently edit individual elements, consider **JSON Patch** or a **tag management endpoint**; concurrent edge cases must still be handled per contract.
 
-### Phần C — Hợp đồng gợi ý
+### Part C — Suggested contract
 
-- `name` không cho xóa bằng `null`; nếu `name` phải luôn có, validate kết quả sau merge.
-- `description: null` xóa thuộc tính và được chấp nhận nếu optional.
-- `tags: []` được chấp nhận để làm rỗng danh sách; `tags: null` bị từ chối vì làm mất field bắt buộc.
-- `attributes: {"color": "black"}` cập nhật màu và giữ các thuộc tính khác.
-- `id`, `ownerId` hoặc field read-only không xuất hiện trong schema patch và phải bị chặn ở tầng server.
-- `If-Match` bắt buộc để ngăn lost update; cập nhật version phải nguyên tử.
-- Response `200` + body đã cập nhật và ETag mới hoặc `204` khi không trả representation, kèm bộ status lỗi rõ ràng.
+- `name` cannot be deleted via `null`; since `name` must always exist, validate the post-merge result.
+- `description: null` deletes the property and is accepted if optional.
+- `tags: []` is accepted to empty the list; `tags: null` is rejected because it removes a required field.
+- `attributes: {"color": "black"}` updates the color and preserves other attributes.
+- `id`, `ownerId`, or read-only fields do not appear in the patch schema and must be blocked server-side.
+- `If-Match` is required to prevent lost updates; version updates must be atomic.
+- Return `200` with updated body and new ETag or `204` with no representation, along with clear error statuses.
 
-## 18. Checklist sử dụng trong dự án thật
+## 18. Checklist for real projects
 
-- [ ] API công bố rõ `PATCH` + `application/merge-patch+json`; không nhầm với JSON Patch.
-- [ ] Tài liệu giải thích field vắng mặt, field `null`, mảng rỗng và giá trị cụ thể.
-- [ ] Đã quyết định hành vi xóa thuộc tính và ánh xạ tới database/resource representation.
-- [ ] Nếu cần lưu **JSON null** thực sự tại một field, đã chọn định dạng/hợp đồng hỗ trợ điều đó.
-- [ ] Nếu cần chỉnh phần tử mảng, đã xác định thao tác chuyên biệt hoặc chấp nhận replace cả mảng.
-- [ ] Có kiểm soát đồng thời bằng ETag/`If-Match` hoặc giải pháp tương đương ở tầng ghi dữ liệu.
-- [ ] Kiểm tra field read-only, nested field, role/tenant authorization và không cho mass assignment.
-- [ ] Kiểm tra schema, kiểu, ràng buộc nghiệp vụ **sau** khi merge và trước khi lưu.
-- [ ] PATCH được xử lý nguyên tử, không để lại resource cập nhật dở khi validation hoặc ghi thất bại.
-- [ ] Có giới hạn payload và độ sâu JSON, cách phản hồi lỗi đúng loại và logging an toàn.
-- [ ] Có OpenAPI riêng cho patch schema và mô tả `null` có nghĩa deletion.
-- [ ] Có unit tests cho thuật toán, HTTP integration tests, concurrency tests và nghiệp vụ quan trọng.
+- [ ] API explicitly advertises `PATCH` + `application/merge-patch+json`; never confused with JSON Patch.
+- [ ] Documentation explains absent fields, `null` fields, empty arrays, and concrete values.
+- [ ] Property deletion behavior and its mapping to database/resource representations are decided.
+- [ ] If storing actual **JSON null** on a field is required, a format/contract supporting it is chosen.
+- [ ] If editing array elements individually is required, dedicated operations are defined or full-array replacement is accepted.
+- [ ] Concurrency control uses ETag/`If-Match` or an equivalent write-layer solution.
+- [ ] Read-only fields, nested fields, and role/tenant authorization are checked; mass assignment is blocked.
+- [ ] Schema, types, and business rules are validated **after** merging and before persisting.
+- [ ] PATCH runs atomically, leaving no partially updated resource when validation or persistence fails.
+- [ ] Payload size and JSON depth limits, structured errors, and safe logging are in place.
+- [ ] OpenAPI defines a dedicated patch schema and documents `null` as deletion.
+- [ ] Unit tests for the algorithm, HTTP integration tests, concurrency tests, and key business tests exist.
 
-**Điểm cần ghi nhớ:** trong JSON Merge Patch, **thiếu field = không động vào**, **field có `null` = xóa thuộc tính**, **field có array = thay toàn bộ array**. Ba quy tắc này phải được thống nhất giữa client, OpenAPI, service và test; phần còn lại của thiết kế REST đảm bảo thao tác đó an toàn, đúng quyền và không làm mất dữ liệu khi nhiều người cùng cập nhật.
+**Key takeaway:** in JSON Merge Patch, **missing field = leave untouched**, **field with `null` = delete property**, **field with array = replace entire array**. These three rules must align across clients, OpenAPI, services, and tests; the rest of REST design ensures the operation is safe, authorized, and loses no data under concurrent updates.
 
-## Tài liệu chuẩn để tra cứu
+## Authoritative references
 
-- **RFC 7396 — JSON Merge Patch:** định nghĩa thuật toán, media type `application/merge-patch+json` và các ví dụ chuẩn. https://www.rfc-editor.org/rfc/rfc7396
-- **RFC 5789 — PATCH Method for HTTP:** ngữ nghĩa phương thức `PATCH`, tính nguyên tử và khả năng công bố định dạng được hỗ trợ. https://www.rfc-editor.org/rfc/rfc5789
-- **RFC 6902 — JavaScript Object Notation (JSON) Patch:** định dạng danh sách thao tác `add`/`remove`/`replace`/`move`/`copy`/`test`. https://www.rfc-editor.org/rfc/rfc6902
-- **RFC 9110 — HTTP Semantics:** phương thức HTTP, ETag, `If-Match` và các mã trạng thái liên quan. https://www.rfc-editor.org/rfc/rfc9110
-- **RFC 9457 — Problem Details for HTTP APIs:** cấu trúc `application/problem+json` cho lỗi API. https://www.rfc-editor.org/rfc/rfc9457
+- **RFC 7396 — JSON Merge Patch:** defines the algorithm, `application/merge-patch+json` media type, and normative examples. https://www.rfc-editor.org/rfc/rfc7396
+- **RFC 5789 — PATCH Method for HTTP:** `PATCH` method semantics, atomicity, and capability discovery. https://www.rfc-editor.org/rfc/rfc5789
+- **RFC 6902 — JavaScript Object Notation (JSON) Patch:** operation-list format for `add`/`remove`/`replace`/`move`/`copy`/`test`. https://www.rfc-editor.org/rfc/rfc6902
+- **RFC 9110 — HTTP Semantics:** HTTP methods, ETag, `If-Match`, and related status codes. https://www.rfc-editor.org/rfc/rfc9110
+- **RFC 9457 — Problem Details for HTTP APIs:** `application/problem+json` structure for API errors. https://www.rfc-editor.org/rfc/rfc9457

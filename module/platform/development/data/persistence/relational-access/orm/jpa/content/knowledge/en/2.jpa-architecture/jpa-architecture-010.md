@@ -1,30 +1,30 @@
-# Ranh giới trách nhiệm giữa JPA và cơ sở dữ liệu
+# Boundary of Responsibilities Between JPA and the Database
 
-Trong ứng dụng Java sử dụng ORM, lập trình viên thao tác với đối tượng, nhưng dữ liệu cuối cùng thường nằm trong các bảng của cơ sở dữ liệu quan hệ. **JPA (Jakarta Persistence) chuẩn hóa cách ứng dụng ánh xạ, truy vấn và quản lý các đối tượng được lưu trữ; cơ sở dữ liệu chịu trách nhiệm lưu dữ liệu, thực thi SQL, áp dụng các ràng buộc và bảo đảm các thuộc tính giao dịch mà hệ quản trị hỗ trợ.** Phân biệt đúng hai phạm vi này là nền tảng để thiết kế hệ thống có tính nhất quán, dễ bảo trì và hiệu năng tốt.
+In a Java application using an ORM, developers work with objects, yet data ultimately resides in relational database tables. **JPA (Jakarta Persistence) standardizes how an application maps, queries, and manages persisted objects; the database is responsible for storing data, executing SQL, enforcing constraints, and guaranteeing the transactional properties supported by the DBMS.** Properly distinguishing these two scopes is foundational to designing systems that are consistent, maintainable, and performant.
 
-Ví dụ, gọi \`entityManager.persist(customer)\` không có nghĩa bản ghi đã được ghi bền vững. Tại thời điểm đó, đối tượng có thể mới được đưa vào *persistence context*. Nhà cung cấp JPA sẽ quyết định thời điểm phát SQL phù hợp với chuẩn và cấu hình; cơ sở dữ liệu tiếp nhận SQL, kiểm tra ràng buộc, xử lý transaction và chỉ xác nhận commit khi giao dịch hoàn thành.
+For example, calling `entityManager.persist(customer)` does not mean the record has been durably persisted. At that moment, the object may only have been placed into the *persistence context*. The JPA provider will decide when to emit SQL in accordance with the specification and configuration; the database receives the SQL, checks constraints, processes the transaction, and only confirms a commit when the transaction completes.
 
-## 1. Nhìn toàn cảnh: ranh giới giữa các tầng
+## 1. Big picture: boundaries between layers
 
-Trước khi phân chia trách nhiệm, cần phân biệt **đặc tả JPA** với **nhà cung cấp triển khai JPA** (*persistence provider*):
+Before dividing responsibilities, distinguish the **JPA specification** from the **JPA implementation provider** (*persistence provider*):
 
-- **JPA / Jakarta Persistence** là đặc tả và bộ API, annotation chuẩn, chẳng hạn \`@Entity\`, \`@Id\`, \`EntityManager\`, JPQL và \`@Version\`.
-- **Persistence provider** như Hibernate ORM hoặc EclipseLink thực thi hợp đồng JPA: theo dõi entity, quản lý persistence context, tạo câu SQL, đọc kết quả và ánh xạ thành đối tượng.
-- **JDBC và driver** cung cấp kênh giao tiếp SQL với cơ sở dữ liệu trong nhiều mô hình triển khai JPA.
-- **Hệ quản trị cơ sở dữ liệu (DBMS)** như PostgreSQL, MySQL hoặc Oracle thực thi câu SQL, lưu dữ liệu, quản lý khóa, transaction, ràng buộc và tối ưu truy vấn.
-- **Ứng dụng Java** quyết định quy tắc nghiệp vụ, đơn vị công việc, thời điểm gọi API, chính sách xử lý lỗi và cách sử dụng kết quả.
+- **JPA / Jakarta Persistence** is the specification and set of standard APIs and annotations, such as `@Entity`, `@Id`, `EntityManager`, JPQL, and `@Version`.
+- **Persistence provider** such as Hibernate ORM or EclipseLink implements the JPA contract: tracking entities, managing the persistence context, generating SQL statements, reading results, and mapping them into objects.
+- **JDBC and driver** provide the SQL communication channel to the database in many JPA deployment models.
+- **Database management system (DBMS)** such as PostgreSQL, MySQL, or Oracle executes SQL statements, stores data, manages locks, transactions, constraints, and query optimization.
+- **Java application** decides business rules, units of work, when to call APIs, error-handling policies, and how results are used.
 
 ~~~text
-      ỨNG DỤNG JAVA
-  Nghiệp vụ, use case, transaction boundary
+      JAVA APPLICATION
+  Business logic, use cases, transaction boundaries
                   |
                   v
-      JPA: HỢP ĐỒNG CHUẨN
+      JPA: STANDARD CONTRACT
       @Entity, EntityManager, JPQL
                   |
                   v
     PERSISTENCE PROVIDER
-    Mapping, trạng thái managed,
+    Mapping, managed state,
     dirty checking, SQL generation
                   |
                   v
@@ -32,65 +32,65 @@ Trước khi phân chia trách nhiệm, cần phân biệt **đặc tả JPA** v
                   |
                   v
            DATABASE
-    SQL execution, data pages, index,
-    constraint, isolation, commit
+    SQL execution, data pages, indexes,
+    constraints, isolation, commit
 ~~~
 
-Đây là sơ đồ **luồng trách nhiệm**, không phải khẳng định bản thân đặc tả JPA là một tiến trình chạy riêng. Ứng dụng gọi API được chuẩn hóa; provider hiện thực API đó và trao đổi với database.
+This is a **responsibility flow** diagram, not a claim that the JPA specification itself is a separate running process. The application calls standardized APIs; the provider implements those APIs and communicates with the database.
 
-Một quyết định thiết kế thường liên quan đồng thời nhiều lớp. Chẳng hạn, \`@Version\` mô tả chiến lược khóa lạc quan ở tầng JPA; provider sử dụng giá trị version trong câu UPDATE có điều kiện; database thực thi câu UPDATE nguyên tử; ứng dụng chọn trả lỗi xung đột hay thử lại.
+One design decision often involves multiple layers simultaneously. For instance, `@Version` describes an optimistic locking strategy at the JPA layer; the provider uses the version value in a conditional UPDATE statement; the database executes that UPDATE atomically; the application chooses whether to return a conflict error or retry.
 
-## 2. Bảng phân định trách nhiệm
+## 2. Responsibility division table
 
-| Vấn đề | JPA và provider chịu trách nhiệm | Cơ sở dữ liệu chịu trách nhiệm |
+| Concern | JPA and provider are responsible for | Database is responsible for |
 | --- | --- | --- |
-| Ánh xạ dữ liệu | Mô tả entity, thuộc tính, quan hệ, kiểu dữ liệu và chuyển đổi giá trị | Chứa bảng, cột, khóa, kiểu dữ liệu vật lý |
-| Định danh | Gắn giá trị \`@Id\` với danh tính entity trong persistence context; phối hợp sinh khóa | Bảo đảm khóa chính/unique theo schema; có thể sinh identity hoặc sequence |
-| Truy vấn | Cung cấp JPQL/Criteria, tạo SQL, truyền tham số, ánh xạ kết quả | Phân tích, tối ưu, thực thi SQL, sử dụng index và trả dữ liệu |
-| Theo dõi thay đổi | Quản lý trạng thái managed, dirty checking, phát INSERT/UPDATE/DELETE khi cần | Thực hiện thao tác ghi thực tế lên dữ liệu |
-| Tính hợp lệ dữ liệu | Metadata ánh xạ và có thể phối hợp với Bean Validation hoặc kiểm tra nghiệp vụ | Thực thi NOT NULL, UNIQUE, FOREIGN KEY, CHECK, loại dữ liệu theo schema |
-| Transaction | Cung cấp API/tích hợp transaction, xác định lúc flush và gọi commit/rollback qua hạ tầng | Bảo đảm nguyên tử, cô lập, độ bền và cơ chế khóa theo khả năng DBMS |
-| Truy cập đồng thời | Cung cấp \`@Version\`, lock mode và API yêu cầu khóa | Thực thi điều kiện SQL, row lock, mức isolation, phát hiện deadlock/xung đột |
-| Cache | Persistence context là cache cấp một theo phạm vi quản lý; cache cấp hai là tùy chọn provider | Buffer cache, page cache và khả năng tối ưu truy cập dữ liệu của DBMS |
-| Schema | Có metadata và khả năng sinh DDL nếu cấu hình | Sở hữu schema thực tế và thực thi DDL, constraint, index |
-| Phục hồi và sao lưu | Không phải nhiệm vụ của JPA | Cơ chế backup, recovery, WAL/redo log, replication tùy DBMS |
-| Tính nhất quán giữa dịch vụ | Ứng dụng tổ chức workflow và transaction trong phạm vi hỗ trợ | Một transaction database quản lý tài nguyên thuộc phạm vi của nó; giao dịch phân tán cần thêm hạ tầng |
+| Data mapping | Describing entities, properties, relationships, data types, and value conversions | Containing tables, columns, keys, physical data types |
+| Identity | Associating `@Id` values with entity identity in the persistence context; coordinating key generation | Enforcing primary/unique keys per schema; optionally generating identity or sequence values |
+| Querying | Providing JPQL/Criteria, generating SQL, binding parameters, mapping results | Parsing, optimizing, executing SQL, using indexes, and returning data |
+| Change tracking | Managing the managed state, dirty checking, emitting INSERT/UPDATE/DELETE when needed | Performing actual write operations on data |
+| Data validity | Mapping metadata and optionally integrating with Bean Validation or business checks | Enforcing NOT NULL, UNIQUE, FOREIGN KEY, CHECK, and data types per schema |
+| Transactions | Providing transaction APIs/integration, deciding flush timing, and invoking commit/rollback via infrastructure | Guaranteeing atomicity, isolation, durability, and locking mechanisms per DBMS capabilities |
+| Concurrent access | Providing `@Version`, lock modes, and lock request APIs | Executing conditional SQL, row locks, isolation levels, detecting deadlocks/conflicts |
+| Caching | Persistence context serves as scoped first-level cache; second-level cache is a provider option | Buffer cache, page cache, and DBMS data access optimizations |
+| Schema | Having metadata and optional DDL generation when configured | Owning the actual schema and executing DDL, constraints, indexes |
+| Recovery and backup | Not JPA's job | Backup, recovery, WAL/redo logs, replication mechanisms depending on DBMS |
+| Cross-service consistency | Application organizes workflows and transactions within supported scope | A database transaction manages resources within its scope; distributed transactions need extra infrastructure |
 
-**Quy tắc thiết kế:** tính năng nào được JPA mô tả không nhất thiết đã tồn tại ở cơ sở dữ liệu. Annotation là một phần của mô hình ánh xạ; **schema đang vận hành** mới quyết định các ràng buộc vật lý thực tế.
+**Design rule:** a feature described by JPA does not necessarily exist in the database. Annotations are part of the mapping model; the **live schema** governs the actual physical constraints.
 
-## 3. Từ phương thức Java đến bản ghi: một lệnh ghi đi qua những gì?
+## 3. From Java method to row: what does a write command pass through?
 
-Giả sử có đối tượng \`Customer\` đã được ánh xạ tới bảng \`customers\`. Một thao tác thêm khách hàng có thể diễn ra theo trình tự:
+Suppose a `Customer` object is mapped to the `customers` table. An operation adding a customer can follow this sequence:
 
 ~~~text
-Ứng dụng                JPA provider                    Database
+Application             JPA provider                    Database
     |                         |                             |
     | begin transaction       |                             |
-    |------------------------>|-------- BEGIN (logic) ------>|
+    |------------------------>|-------- BEGIN (logical) --->|
     | persist(customer)       |                             |
-    |------------------------>| đánh dấu managed            |
-    |                         | lên lịch INSERT              |
+    |------------------------>| mark managed                |
+    |                         | schedule INSERT             |
     |                         |                             |
-    | flush / trước commit    |                             |
+    | flush / before commit   |                             |
     |------------------------>| INSERT INTO customers ...  |
     |                         |---------------------------->|
-    |                         |                     kiểm tra constraint
-    |                         |<---------- kết quả ---------|
+    |                         |                     check constraints
+    |                         |<---------- result ----------|
     | commit                  |                             |
     |------------------------>|----------- COMMIT --------->|
-    |                         |<--------- kết quả ----------|
-    |<----- thành công/lỗi ---|                             |
+    |                         |<--------- result -----------|
+    |<----- success/error ----|                             |
 ~~~
 
-Đây là diễn tiến điển hình, **không phải lịch phát SQL cố định**. Tùy chiến lược sinh khóa, flush mode, nhà cung cấp JPA và hoàn cảnh, INSERT có thể được gửi xuống DB ngay trong \`persist\`, trong \`flush\`, khi thực hiện truy vấn hoặc trước \`commit\`.
+This is a typical progression, **not a fixed SQL emission schedule**. Depending on key generation strategy, flush mode, JPA provider, and circumstances, INSERT may be sent to the DB during `persist`, during `flush`, when running a query, or before `commit`.
 
-Ba thời điểm phải phân biệt:
+Three moments must be distinguished:
 
-1. **\`persist(entity)\`:** chuyển một entity mới sang trạng thái được quản lý; provider sẽ sắp xếp công việc ghi cần thiết. Chưa thể suy ra transaction đã commit.
-2. **\`flush()\`:** yêu cầu provider đồng bộ các thay đổi đang chờ của persistence context với database. SQL có thể được thực thi, lỗi constraint có thể phát sinh, nhưng transaction vẫn chưa chắc hoàn tất.
-3. **\`commit()\`:** yêu cầu kết thúc transaction với kết quả thành công. Database xác nhận kết quả commit; nếu phát sinh lỗi, giao dịch không được xem là thành công. Một số ràng buộc trì hoãn chỉ được kiểm tra ở cuối transaction.
+1. **`persist(entity)`:** moves a new entity to the managed state; the provider schedules the necessary write work. You cannot conclude the transaction has committed.
+2. **`flush()`:** asks the provider to synchronize pending persistence context changes with the database. SQL may be executed, constraint errors may occur, yet the transaction is still not necessarily finished.
+3. **`commit()`:** requests completing the transaction successfully. The database confirms the commit outcome; if an error arises, the transaction is not considered successful. Some deferred constraints are checked only at transaction end.
 
-Ví dụ:
+Example:
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
@@ -98,8 +98,8 @@ EntityTransaction tx = em.getTransaction();
 try {
     tx.begin();
     em.persist(customer);
-    em.flush();  // Có thể phát SQL và ném lỗi ngay tại đây.
-    tx.commit(); // Mới là bước kết thúc transaction.
+    em.flush();  // May emit SQL and throw an error right here.
+    tx.commit(); // This is the step that ends the transaction.
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
         tx.rollback();
@@ -108,50 +108,50 @@ try {
 }
 ~~~
 
-Ví dụ sử dụng **EntityManager với RESOURCE_LOCAL transaction**. Trong Jakarta EE hay Spring, transaction thường do container/transaction manager điều phối nên mã ứng dụng có thể không gọi \`EntityTransaction\` trực tiếp.
+The example uses **an EntityManager with a RESOURCE_LOCAL transaction**. In Jakarta EE or Spring, transactions are usually coordinated by the container/transaction manager, so application code may not call `EntityTransaction` directly.
 
-Một điểm đặc biệt quan trọng: **flush thành công không đồng nghĩa commit thành công**. SQL đã chạy vẫn có thể bị rollback; xung đột hoặc lỗi kết nối cũng có thể xuất hiện ở giai đoạn commit.
+A particularly important point: **a successful flush is not synonymous with a successful commit**. SQL that already executed can still be rolled back; conflicts or connection errors can also surface at the commit stage.
 
-## 4. Persistence context không phải cơ sở dữ liệu
+## 4. Persistence context is not the database
 
-Persistence context là tập các thực thể đang được quản lý trong một đơn vị công việc. Provider duy trì danh tính entity trong context và theo dõi thay đổi, ví dụ:
+The persistence context is the set of entities managed within a unit of work. The provider maintains entity identity in the context and tracks changes, for example:
 
 ~~~java
 Customer a = em.find(Customer.class, 10L);
 Customer b = em.find(Customer.class, 10L);
 
-System.out.println(a == b); // Cùng instance managed trong cùng context.
+System.out.println(a == b); // Same managed instance within the same context.
 a.setDisplayName("Nguyen An");
-// Nếu transaction phù hợp đang hoạt động, provider có thể phát UPDATE khi flush.
+// If an appropriate transaction is active, the provider may emit UPDATE on flush.
 ~~~
 
-Điều này giúp lập trình theo đối tượng, nhưng cần hiểu giới hạn:
+This facilitates object-oriented programming, yet you must understand the limits:
 
-- **Context lưu trạng thái Java**, không phải bản sao đầy đủ hay trạng thái cập nhật liên tục của toàn bộ database.
-- Khi một entity đang managed, \`find\` theo cùng khóa có thể trả về instance trong context mà không cần đọc lại bảng.
-- Một transaction, ứng dụng khác hoặc stored procedure có thể thay đổi dữ liệu ngoài context hiện tại. Provider không nhất thiết tự biết thay đổi đó.
-- \`refresh(entity)\` có thể được dùng để yêu cầu tải lại trạng thái từ database trong những tình huống thích hợp, nhưng cần hiểu ảnh hưởng đến các thay đổi chưa flush.
-- Entity bị \`detach\`, \`clear\` hoặc đóng context sẽ không còn được tự động theo dõi thay đổi.
+- **The context stores Java state**, not a complete copy or continuously updated mirror of the entire database.
+- While an entity is managed, `find` by the same key can return the in-context instance without re-reading the table.
+- Another transaction, application, or stored procedure can modify data outside the current context. The provider does not automatically learn of that change.
+- `refresh(entity)` can be used to request reloading state from the database in appropriate situations, while understanding its impact on unflushed changes.
+- Entities removed via `detach`, `clear`, or context closure are no longer automatically tracked for changes.
 
-Không nên sử dụng persistence context như nguồn chân lý toàn hệ thống. **Database mới là nơi lưu dữ liệu được chia sẻ qua nhiều phiên làm việc và nhiều instance ứng dụng**, chịu chi phối bởi transaction và isolation.
+Do not use the persistence context as the system-wide source of truth. **The database is where shared data across sessions and application instances lives**, governed by transactions and isolation.
 
-### Trường hợp dễ nhầm: truy vấn lại nhưng vẫn thấy dữ liệu cũ
+### Common trap: re-querying yet still seeing stale data
 
-Giả sử:
+Suppose:
 
-1. Transaction A đọc \`Customer(id=10)\` vào persistence context.
-2. Transaction B cập nhật bản ghi đó và commit.
-3. Transaction A gọi \`find(Customer.class, 10L)\` lần nữa.
+1. Transaction A reads `Customer(id=10)` into the persistence context.
+2. Transaction B updates that record and commits.
+3. Transaction A calls `find(Customer.class, 10L)` again.
 
-Transaction A có thể nhận lại instance managed có giá trị cũ. Kết quả phụ thuộc cả cache ở tầng JPA lẫn isolation của database. \`EntityManager.find\` **không phải lệnh bắt buộc đọc dữ liệu mới nhất từ database**.
+Transaction A may receive the managed instance with old values. The outcome depends on both JPA-layer caching and database isolation. `EntityManager.find` **is not a command forcing a fresh read of the latest database data**.
 
-Do đó cần thiết kế phạm vi persistence context phù hợp, dùng locking/version khi cập nhật đồng thời, và tránh dựa vào một lần \`find\` như bằng chứng rằng dữ liệu chưa thay đổi.
+Therefore, design appropriate persistence context scopes, use locking/versioning for concurrent updates, and avoid treating a single `find` as proof that data has not changed.
 
-## 5. Ràng buộc dữ liệu: ai là người chốt cuối cùng?
+## 5. Data constraints: who has the final say?
 
-Hãy xét yêu cầu: **email của khách hàng không được trùng**, và mỗi khách hàng phải có email.
+Consider the requirement: **a customer's email must not be duplicated**, and every customer must have an email.
 
-### 5.1. JPA mô tả ánh xạ
+### 5.1. JPA describes the mapping
 
 ~~~java
 package com.example.persistence;
@@ -181,7 +181,7 @@ public class Customer {
     private long version;
 
     protected Customer() {
-        // Dành cho JPA.
+        // For JPA.
     }
 
     public Customer(String email, String displayName) {
@@ -207,11 +207,11 @@ public class Customer {
 }
 ~~~
 
-\`@Column(nullable = false, unique = true)\` cung cấp metadata cho ánh xạ và có thể được provider dùng khi **sinh schema**. Không nên suy luận rằng chỉ cần annotation này là bảng đang chạy chắc chắn có ràng buộc \`NOT NULL\` và \`UNIQUE\`. Đặc biệt nếu schema được tạo từ migration hoặc có trước, cần khai báo và kiểm tra các ràng buộc tại database.
+`@Column(nullable = false, unique = true)` supplies mapping metadata and can be used by the provider during **schema generation**. Do not infer that merely having this annotation means the running table actually has `NOT NULL` and `UNIQUE` constraints. Especially when the schema is created by migrations or pre-existing, declare and verify constraints in the database.
 
-### 5.2. Database thực thi ràng buộc
+### 5.2. The database enforces constraints
 
-Ví dụ DDL cho **PostgreSQL**:
+Example DDL for **PostgreSQL**:
 
 ~~~sql
 CREATE TABLE customers (
@@ -222,82 +222,82 @@ CREATE TABLE customers (
 );
 ~~~
 
-Trên bảng này, DBMS kiểm tra \`NOT NULL\`, \`UNIQUE\` và \`PRIMARY KEY\` bất kể SQL đến từ JPA, JDBC, công cụ quản trị hay một ứng dụng khác.
+On this table, the DBMS checks `NOT NULL`, `UNIQUE`, and `PRIMARY KEY` regardless of whether SQL comes from JPA, JDBC, an admin tool, or another application.
 
-Nếu hai request đồng thời kiểm tra "email này có tồn tại không?", cả hai đều có thể thấy **chưa tồn tại** rồi cùng cố INSERT. Kiểm tra trước tại tầng ứng dụng giúp phản hồi thân thiện nhưng **không loại bỏ race condition**. Ràng buộc \`UNIQUE\` ở database sẽ từ chối một thao tác xung đột theo ngữ nghĩa transaction và cơ chế xử lý của DBMS.
+If two concurrent requests check "does this email exist?", both can see **not yet existing** and both try to INSERT. Pre-checking at the application layer provides friendly feedback, yet **does not eliminate the race condition**. The database `UNIQUE` constraint rejects one conflicting operation per DBMS transaction semantics and handling.
 
 ~~~text
-Request A: SELECT email='a@example.com' -> chưa có
-Request B: SELECT email='a@example.com' -> chưa có
-Request A: INSERT email='a@example.com' -> có thể thành công
-Request B: INSERT email='a@example.com' -> bị chặn/từ chối do UNIQUE
+Request A: SELECT email='a@example.com' -> not found
+Request B: SELECT email='a@example.com' -> not found
+Request A: INSERT email='a@example.com' -> may succeed
+Request B: INSERT email='a@example.com' -> blocked/rejected by UNIQUE
 ~~~
 
-Ứng dụng cần **bắt lỗi phù hợp, rollback transaction và chuyển thành kết quả nghiệp vụ có ý nghĩa** (chẳng hạn "Email đã được sử dụng"). Tên và cấp exception cụ thể phụ thuộc provider, transaction manager và driver; không nên ràng buộc toàn bộ thiết kế vào chuỗi thông báo lỗi từ một DBMS.
+The application must **catch the error appropriately, roll back the transaction, and translate it into a meaningful business result** (such as "Email is already in use"). Specific exception names and levels depend on the provider, transaction manager, and driver; do not couple the entire design to error message text from one DBMS.
 
-### 5.3. Validation và constraint có mục tiêu khác nhau
+### 5.3. Validation and constraints have different goals
 
-| Cơ chế | Mục đích | Giới hạn |
+| Mechanism | Purpose | Limitation |
 | --- | --- | --- |
-| Kiểm tra nghiệp vụ trong ứng dụng | Thông báo sớm, quy tắc phụ thuộc ngữ cảnh | Dễ bị race condition; không bao phủ mọi client |
-| Bean Validation, ví dụ \`@NotNull\`, \`@Email\` | Kiểm tra dữ liệu đầu vào/đối tượng khi được tích hợp | Không thay thế ràng buộc vật lý và transaction |
-| Metadata JPA \`@Column\` / \`@Table\` | Mô tả ánh xạ, hỗ trợ sinh schema | Không chứng minh schema đang chạy có constraint |
-| Constraint tại database | Chốt tính hợp lệ cho tất cả lệnh ghi đi qua database | Không diễn đạt đầy đủ mọi quy tắc nghiệp vụ hoặc UX |
+| Application business checks | Early feedback, context-dependent rules | Prone to race conditions; does not cover all clients |
+| Bean Validation, e.g., `@NotNull`, `@Email` | Input/object validation when integrated | Does not replace physical constraints and transactions |
+| JPA metadata `@Column` / `@Table` | Describes mapping, aids schema generation | Does not prove the live schema has constraints |
+| Database constraints | Final validity gate for all writes going through the database | Does not express all business rules or UX |
 
-**Khuyến nghị:** kiểm tra điều kiện để cung cấp trải nghiệm tốt ở tầng ứng dụng, và đặt các bất biến dữ liệu mang tính hệ thống tại cơ sở dữ liệu khi có thể biểu đạt bằng constraint.
+**Recommendation:** perform checks at the application layer for good UX, and place system-wide data invariants in the database whenever expressible as constraints.
 
-## 6. Transaction: JPA điều phối thao tác, database thực thi tính nguyên tử
+## 6. Transactions: JPA coordinates operations, the database enforces atomicity
 
-Transaction là nơi ranh giới trách nhiệm dễ bị hiểu sai nhất.
+Transactions are where responsibility boundaries are most commonly misunderstood.
 
-**Ở phía JPA**, ứng dụng hoặc container thiết lập phạm vi transaction. Provider kết nối thao tác trên các entity với transaction đó, quyết định flush và chuyển lệnh ghi thành SQL.
+**On the JPA side**, the application or container sets transaction boundaries. The provider links entity operations to that transaction, decides flushes, and translates writes into SQL.
 
-**Ở phía database**, DBMS thực thi transaction với các thuộc tính ACID trong phạm vi cam kết của hệ quản trị và cấu hình:
+**On the database side**, the DBMS executes the transaction with ACID properties within the bounds of the engine's guarantees and configuration:
 
-- **Atomicity:** các thay đổi thuộc transaction hoặc được commit hoặc bị rollback.
-- **Consistency:** dữ liệu chuyển từ một trạng thái hợp lệ sang trạng thái hợp lệ theo các ràng buộc được DBMS thực thi; quy tắc nghiệp vụ ngoài schema vẫn do ứng dụng đảm nhiệm.
-- **Isolation:** các transaction đồng thời nhìn thấy và ảnh hưởng lẫn nhau theo mức isolation cùng cơ chế khóa/MVCC của DBMS.
-- **Durability:** dữ liệu đã commit được bảo vệ theo cơ chế độ bền mà DBMS và hạ tầng lưu trữ bảo đảm.
+- **Atomicity:** changes belonging to the transaction are either committed or rolled back.
+- **Consistency:** data transitions from one valid state to another according to DBMS-enforced constraints; business rules outside the schema remain the application's responsibility.
+- **Isolation:** concurrent transactions see and affect one another according to the isolation level and locking/MVCC mechanisms of the DBMS.
+- **Durability:** committed data is protected according to durability mechanisms guaranteed by the DBMS and storage infrastructure.
 
-JPA **không tự tạo ra ACID bằng cách giữ entity trong bộ nhớ**. Những tính chất này dựa trên database và transaction infrastructure.
+JPA **does not create ACID itself by holding entities in memory**. These properties rest on the database and transaction infrastructure.
 
-### 6.1. Ranh giới transaction cần bám theo một đơn vị công việc
+### 6.1. Transaction boundaries should follow a unit of work
 
-Ví dụ use case đặt hàng gồm:
+For example, an order placement use case consists of:
 
-1. Tạo đơn hàng.
-2. Tạo các dòng hàng.
-3. Cập nhật số lượng tồn kho trong cùng database.
+1. Creating the order.
+2. Creating order line items.
+3. Updating inventory quantity in the same database.
 
-Nếu các bước cần thành công hoặc thất bại cùng nhau, ứng dụng thường đặt chúng trong **một transaction database phù hợp**. Các hàm \`persist\` riêng lẻ không mặc nhiên tạo một commit chung nếu chương trình đã tách chúng vào các transaction khác nhau.
+If these steps must succeed or fail together, the application typically places them inside **one appropriate database transaction**. Individual `persist` calls do not automatically form a shared commit if the program splits them across separate transactions.
 
-Ngược lại, **gửi email, gọi HTTP API hoặc ghi sang database độc lập** không tự động tham gia transaction chỉ vì các lệnh đó nằm trong cùng phương thức Java có sử dụng JPA. Các hệ thống cần tính nhất quán xuyên ranh giới thường phải dùng cơ chế phù hợp như outbox pattern, thông điệp đáng tin cậy, saga hoặc hạ tầng transaction phân tán khi thực sự cần.
+Conversely, **sending an email, calling an HTTP API, or writing to an independent database** does not automatically participate in the transaction merely because those calls sit inside the same Java method using JPA. Systems needing cross-boundary consistency typically must use appropriate mechanisms such as the outbox pattern, reliable messaging, sagas, or distributed transaction infrastructure when truly needed.
 
-### 6.2. Isolation không phải thuộc tính của persistence context
+### 6.2. Isolation is not a property of the persistence context
 
-Ví dụ hai transaction cùng đọc số lượng hàng còn lại là 1 rồi đều đặt mua 1 sản phẩm. Chỉ dùng \`find\` và sửa thuộc tính Java không tự giải quyết tranh chấp. Cần kết hợp chiến lược cập nhật, locking hoặc SQL có điều kiện với mức isolation được chọn và quy tắc nghiệp vụ.
+For example, two transactions both read remaining stock as 1 and both order 1 item. Simply using `find` and mutating Java properties does not resolve contention. Update strategies, locking, or conditional SQL must be combined with the chosen isolation level and business rules.
 
-Mức isolation thực tế, hiện tượng *non-repeatable read*, *phantom*, *deadlock* và cách DB xử lý tranh chấp phụ thuộc hệ quản trị cùng cấu hình. JPA cung cấp API để yêu cầu những cơ chế nhất định; **DBMS là nơi thực thi chúng**.
+Actual isolation levels, *non-repeatable reads*, *phantoms*, *deadlocks*, and how the DB handles contention depend on the DBMS and configuration. JPA provides APIs to request certain mechanisms; **the DBMS enforces them**.
 
-## 7. Đồng thời: \`@Version\` và kiểm tra tại database
+## 7. Concurrency: `@Version` and database checking
 
-JPA cung cấp **optimistic locking** để phát hiện khi nhiều transaction cố cập nhật cùng entity. Ví dụ entity \`Customer\` ở trên có:
+JPA provides **optimistic locking** to detect when multiple transactions attempt to update the same entity. For example, the `Customer` entity above has:
 
 ~~~java
 @Version
 private long version;
 ~~~
 
-Giả sử cả transaction A và B đọc khách hàng có \`version = 7\`:
+Suppose both transactions A and B read a customer with `version = 7`:
 
 ~~~text
-A đọc: id=10, version=7
-B đọc: id=10, version=7
-A cập nhật -> điều kiện version=7 khớp -> version lên 8
-B cập nhật -> điều kiện version=7 không còn khớp -> xung đột
+A reads: id=10, version=7
+B reads: id=10, version=7
+A updates -> condition version=7 matches -> version becomes 8
+B updates -> condition version=7 no longer matches -> conflict
 ~~~
 
-Provider có thể phát câu SQL mang ý nghĩa tương tự:
+The provider may emit SQL with equivalent semantics to:
 
 ~~~sql
 UPDATE customers
@@ -305,20 +305,20 @@ SET display_name = ?, version = 8
 WHERE id = 10 AND version = 7;
 ~~~
 
-Đây là **minh họa cơ chế**, không bảo đảm SQL thực tế của mọi provider có đúng cú pháp hoặc cách gán version như trên. DB thực thi phép cập nhật có điều kiện. Khi không có hàng phù hợp, provider phát hiện xung đột và báo lỗi khóa lạc quan, thường thông qua \`OptimisticLockException\` hoặc lớp exception do framework bọc lại.
+This is a **mechanism illustration**, not a guarantee that every provider's actual SQL uses that exact syntax or version assignment. The DB executes the conditional update. When no matching row is updated, the provider detects the conflict and reports an optimistic lock error, typically via `OptimisticLockException` or a framework-wrapped exception class.
 
-Phân vai tại đây:
+Role division here:
 
-- JPA quy định ý nghĩa của \`@Version\` và ngữ nghĩa optimistic locking.
-- Provider tạo lệnh cập nhật/kiểm tra version phù hợp.
-- Database bảo đảm câu lệnh điều kiện chạy theo cơ chế đồng thời của nó.
-- Ứng dụng quyết định hiển thị xung đột, yêu cầu người dùng tải lại hay thử transaction mới theo một chính sách có kiểm soát.
+- JPA defines the meaning of `@Version` and optimistic locking semantics.
+- The provider constructs the appropriate version-checked update statement.
+- The database ensures the conditional statement executes under its concurrency mechanism.
+- The application decides whether to surface the conflict, ask the user to reload, or retry a fresh transaction under a controlled policy.
 
-**Lưu ý:** nếu một công cụ khác cập nhật trực tiếp bảng nhưng không tuân thủ quy tắc tăng version, optimistic locking của JPA có thể không nhận ra cập nhật đó. Việc chia sẻ bảng giữa nhiều hệ thống đòi hỏi quy ước cập nhật thống nhất.
+**Note:** if another tool updates the table directly without obeying the version-increment rule, JPA's optimistic locking may fail to detect that update. Sharing tables across multiple systems requires consistent update conventions.
 
-### Pessimistic locking là gì?
+### What is pessimistic locking?
 
-Khi cần khóa dữ liệu ngay lúc đọc hoặc trước khi cập nhật, JPA có các chế độ như \`LockModeType.PESSIMISTIC_WRITE\`:
+When data needs to be locked immediately upon reading or before updating, JPA provides modes such as `LockModeType.PESSIMISTIC_WRITE`:
 
 ~~~java
 Customer customer = em.find(
@@ -327,20 +327,20 @@ Customer customer = em.find(
         jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
 ~~~
 
-Provider yêu cầu khóa theo khả năng DBMS. Thời gian chờ khóa, phạm vi khóa, nguy cơ deadlock và cách xử lý lỗi là các đặc điểm chịu ảnh hưởng mạnh bởi database và transaction. Khóa bi quan cần transaction thích hợp và thường làm giảm mức độ đồng thời nếu dùng quá rộng.
+The provider requests locks according to DBMS capabilities. Lock wait timeouts, lock scope, deadlock risk, and error handling are heavily influenced by the database and transaction. Pessimistic locks require an appropriate transaction and typically reduce concurrency if used too broadly.
 
-## 8. Quan hệ trong Java và khóa ngoại trong database
+## 8. Relationships in Java and foreign keys in the database
 
-Giả sử mỗi \`OrderItem\` tham chiếu một \`Order\`:
+Suppose each `OrderItem` references an `Order`:
 
 ~~~java
-// Trong entity OrderItem, giả sử Order đã là một entity hợp lệ.
+// Inside OrderItem entity, assuming Order is a valid entity.
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
 @JoinColumn(name = "order_id", nullable = false)
 private Order order;
 ~~~
 
-Đây là **mô tả quan hệ trong mô hình JPA**. Provider dùng nó để ánh xạ đối tượng, thiết lập join, lưu giá trị khóa ngoại và quyết định khi tải quan hệ. Trong schema, ta vẫn mong đợi ràng buộc tương ứng:
+This is a **relationship description in the JPA model**. The provider uses it for object mapping, join construction, storing foreign key values, and deciding when to load the relationship. In the schema, we still expect the corresponding constraint:
 
 ~~~sql
 ALTER TABLE order_items
@@ -348,20 +348,20 @@ ADD CONSTRAINT fk_order_items_order
 FOREIGN KEY (order_id) REFERENCES orders(id);
 ~~~
 
-Ràng buộc FOREIGN KEY của database bảo vệ tính tham chiếu ngay cả khi dữ liệu được ghi ngoài JPA. Không nên dựa chỉ vào \`@ManyToOne(optional = false)\` hoặc \`@JoinColumn(nullable = false)\` để khẳng định cơ sở dữ liệu đã có khóa ngoại và \`NOT NULL\`.
+The database FOREIGN KEY constraint protects referential integrity even when data is written outside JPA. Do not rely solely on `@ManyToOne(optional = false)` or `@JoinColumn(nullable = false)` to claim the database already has a foreign key and `NOT NULL`.
 
-### Hai loại cascade có thể bị nhầm
+### Two kinds of cascade that can be confused
 
-| Cơ chế | Ai thực hiện? | Ý nghĩa |
+| Mechanism | Who executes it? | Meaning |
 | --- | --- | --- |
-| \`cascade = CascadeType.REMOVE\` | JPA provider | Khi xóa entity cha qua JPA, thao tác remove có thể lan sang các entity liên quan theo mapping |
-| \`ON DELETE CASCADE\` | Database | Khi một hàng cha bị xóa, DBMS tự động xóa các hàng con theo constraint |
+| `cascade = CascadeType.REMOVE` | JPA provider | When deleting a parent entity via JPA, the remove operation can propagate to related entities per mapping |
+| `ON DELETE CASCADE` | Database | When a parent row is deleted, the DBMS automatically deletes child rows per constraint |
 
-Hai cơ chế này có tác dụng liên quan nhưng **không hoán đổi tuyệt đối**. Chúng có thể khác về vòng đời entity, callback, SQL được phát và trạng thái của entity đang nằm trong persistence context. Nếu sử dụng cả hai, phải hiểu sự tương tác và kiểm tra behavior theo provider/DBMS đang chạy.
+These two mechanisms have related effects yet **are not strictly interchangeable**. They can differ in entity lifecycle, callbacks, emitted SQL, and the state of entities sitting in the persistence context. If both are used, understand their interaction and test behavior on the running provider/DBMS.
 
-## 9. JPA tạo truy vấn; database quyết định kế hoạch thực thi
+## 9. JPA generates queries; the database decides execution plans
 
-JPQL tập trung vào mô hình entity:
+JPQL focuses on the entity model:
 
 ~~~java
 List<Customer> customers = em.createQuery(
@@ -372,16 +372,16 @@ List<Customer> customers = em.createQuery(
     .getResultList();
 ~~~
 
-Provider phân tích JPQL và phát SQL tương ứng. Nhưng **độ nhanh của truy vấn không được JPA bảo đảm**. Database quyết định dùng index hay quét bảng, cách join, sắp xếp và xử lý bộ nhớ dựa trên thống kê dữ liệu, cấu trúc index, SQL thực tế và các điều kiện khác.
+The provider parses JPQL and emits corresponding SQL. However, **query speed is not guaranteed by JPA**. The database decides whether to use indexes or table scans, how to join, sort, and manage memory based on data statistics, index structures, actual SQL, and other conditions.
 
-Khi truy vấn chậm, cần quan sát cả hai phía:
+When a query is slow, inspect both sides:
 
-1. **JPA/provider:** JPQL, chiến lược fetch, SQL đã phát, số lượng truy vấn, batch size, cache, pagination.
-2. **Database:** execution plan (\`EXPLAIN\`/công cụ tương đương), index, thống kê, lượng dữ liệu, khóa và tài nguyên.
+1. **JPA/provider:** JPQL, fetch strategy, emitted SQL, query count, batch size, caching, pagination.
+2. **Database:** execution plan (`EXPLAIN`/equivalent tool), indexes, statistics, data volume, locks, and resources.
 
-### Vấn đề N+1: phần giao nhau của hai trách nhiệm
+### The N+1 problem: the intersection of two responsibilities
 
-Giả sử ứng dụng lấy danh sách 100 đơn hàng, sau đó vòng lặp truy cập \`order.getCustomer().getName()\`. Nếu quan hệ customer chưa được tải và provider dùng lazy load riêng cho từng tham chiếu, có thể xảy ra **1 truy vấn lấy đơn hàng + nhiều truy vấn lấy customer**.
+Suppose an application fetches a list of 100 orders, and a loop accesses `order.getCustomer().getName()`. If the customer relationship is not yet loaded and the provider lazy-loads each reference individually, **1 query for orders + many queries for customers** can occur.
 
 ~~~java
 List<Order> orders = em.createQuery(
@@ -389,65 +389,65 @@ List<Order> orders = em.createQuery(
         Order.class).getResultList();
 ~~~
 
-Ví dụ dùng \`JOIN FETCH\` để yêu cầu tải quan hệ customer cùng lúc với order, trong mô hình mà \`Order\` có quan hệ \`customer\`. Nó chỉ là **một lựa chọn**: với quan hệ collection, phân trang hay tập dữ liệu lớn cần cân nhắc cách truy vấn khác. Provider quyết định SQL được tạo; DBMS quyết định kế hoạch và chi phí của SQL đó.
+The example uses `JOIN FETCH` to request loading the customer relationship together with the order, in a model where `Order` has a `customer` relationship. It is just **one option**: for collection relationships, pagination, or large datasets, other querying approaches must be considered. The provider determines the generated SQL; the DBMS determines that SQL's execution plan and cost.
 
-Vì vậy, không thể đánh giá hiệu năng JPA chỉ dựa vào số dòng Java ít đi. **Mã ORM ngắn có thể tạo nhiều lệnh SQL**, và một câu JPQL đơn giản có thể trở nên đắt nếu thiếu index hoặc chứa join bất hợp lý.
+Therefore, you cannot evaluate JPA performance simply by having fewer lines of Java code. **Concise ORM code can produce many SQL statements**, and a simple JPQL statement can become expensive if indexes are missing or joins are inappropriate.
 
-## 10. Schema generation khác với schema migration
+## 10. Schema generation differs from schema migration
 
-JPA có khả năng mô tả schema từ entity và hỗ trợ cấu hình sinh bảng/cột trong một số tình huống. Nhà cung cấp JPA cũng thường có công cụ cập nhật schema riêng. Tuy vậy, hai công việc cần phân biệt:
+JPA can describe a schema from entities and supports generating tables/columns in certain settings. JPA providers also often include proprietary schema update tools. Nevertheless, two tasks must be distinguished:
 
-- **Schema generation:** tạo một schema từ mô hình ánh xạ, hữu ích cho demo, thử nghiệm hoặc môi trường kiểm soát chặt.
-- **Schema migration:** quản lý các thay đổi từ phiên bản schema đang vận hành sang phiên bản mới, có lịch sử, cơ chế kiểm soát triển khai và khả năng xử lý dữ liệu đang tồn tại.
+- **Schema generation:** creating a schema from a mapping model, useful for demos, testing, or tightly controlled environments.
+- **Schema migration:** managing changes from a live schema version to a new version, with history, deployment controls, and handling for existing data.
 
-Ví dụ thay \`Customer.email\` từ \`VARCHAR(100)\` sang \`VARCHAR(320)\` có thể kéo theo kiểm tra dữ liệu hiện có, thời gian khóa bảng và tương thích với các phiên bản ứng dụng đang chạy. JPA không tự quyết định chiến lược triển khai an toàn cho thay đổi này.
+For example, changing `Customer.email` from `VARCHAR(100)` to `VARCHAR(320)` may involve checking existing data, table lock duration, and compatibility with running application versions. JPA does not decide a safe rollout strategy for this change on its own.
 
-Trong hệ thống thực tế, thường dùng Flyway, Liquibase hoặc quy trình migration do đội vận hành quản lý. Provider ánh xạ entity với schema đã được tạo; khi entity và schema không khớp, có thể phát sinh lỗi truy vấn, chuyển đổi kiểu hoặc ràng buộc. **Thay annotation không tự bảo đảm database được nâng cấp tương ứng.**
+In real systems, Flyway, Liquibase, or operations-managed migration workflows are typically used. The provider maps entities against the created schema; when entities and schema diverge, query, type conversion, or constraint errors can occur. **Changing an annotation does not automatically ensure the database has been upgraded accordingly.**
 
-## 11. Những ranh giới khác dễ bỏ sót
+## 11. Other boundaries easily overlooked
 
-### 11.1. Kiểu dữ liệu và tính di động
+### 11.1. Data types and portability
 
-JPA cung cấp hệ thống ánh xạ các kiểu Java thường gặp, có thể kết hợp \`AttributeConverter\` để chuyển đổi giá trị. Tuy nhiên, kiểu cột vật lý, giới hạn precision/scale, múi giờ, collation, quy tắc so sánh chuỗi và chức năng JSON/array tùy database.
+JPA provides mapping for common Java types and can combine `AttributeConverter` to transform values. However, physical column types, precision/scale limits, time zones, collations, string comparison rules, and JSON/array capabilities vary by database.
 
-Ví dụ, \`BigDecimal\` trong Java nên được ánh xạ sang cột số có precision/scale phù hợp cho tiền tệ. Chỉ dùng \`BigDecimal\` không bảo đảm cơ sở dữ liệu sẽ lưu mọi giá trị mà không cắt hoặc làm tròn nếu schema không khớp.
+For example, `BigDecimal` in Java should be mapped to a numeric column with precision/scale appropriate for currency. Using `BigDecimal` alone does not guarantee the database will store every value without truncation or rounding if the schema does not match.
 
-### 11.2. Cache tầng JPA và cache database
+### 11.2. JPA-layer caching vs. database caching
 
-Persistence context cung cấp quản lý danh tính và cache cấp một; cache cấp hai của provider là tính năng cấu hình tùy chọn. Database có bộ nhớ đệm cho trang dữ liệu và kế hoạch truy vấn. Các loại cache có phạm vi và chính sách làm mới khác nhau.
+The persistence context provides identity management and first-level caching; the provider's second-level cache is an optional configured feature. The database has caches for data pages and query plans. Cache types have different scopes and refresh policies.
 
-Nếu dữ liệu thường xuyên bị chỉnh sửa ngoài JPA, cache cấp hai có thể cần cơ chế invalidation hoặc chiến lược sử dụng riêng. **Độ mới của dữ liệu không thể suy ra chỉ từ việc JPA đã gọi SELECT hay chưa.**
+If data is frequently modified outside JPA, second-level caching may need explicit invalidation or a dedicated usage strategy. **Data freshness cannot be inferred solely from whether JPA executed a SELECT.**
 
-### 11.3. Trigger, default và generated column
+### 11.3. Triggers, defaults, and generated columns
 
-Database có thể tự sửa cột nhờ trigger hoặc sinh giá trị mặc định. Sau khi INSERT/UPDATE, entity managed có thể chưa phản ánh ngay những thay đổi do database tạo ra nếu provider không được cấu hình để đọc lại. Trong trường hợp cần trạng thái mới nhất, phải chọn cơ chế đồng bộ hoặc gọi \`refresh\` theo ngữ cảnh.
+The database can modify columns itself via triggers or generate default values. After INSERT/UPDATE, a managed entity may not immediately reflect database-generated changes if the provider is not configured to re-read them. When the latest state is needed, choose a synchronization mechanism or call `refresh` as appropriate.
 
-### 11.4. Vòng đời tài nguyên
+### 11.4. Resource lifecycles
 
-Provider thường quản lý các JDBC statement và ánh xạ ResultSet, nhưng kết nối thật có thể được lấy từ connection pool do framework/container quản lý. EntityManager không nên được chia sẻ tùy ý giữa các thread. Transaction, connection và persistence context có thể có vòng đời khác nhau, dù framework thường gắn chúng lại trong phạm vi một request hoặc đơn vị công việc.
+The provider normally manages JDBC statements and maps `ResultSet`s, while actual connections may come from a connection pool managed by the framework/container. `EntityManager` should not be shared arbitrarily across threads. Transactions, connections, and persistence contexts can have different lifecycles, even though frameworks often align them within a request or unit of work.
 
-### 11.5. Quyền truy cập và bảo mật
+### 11.5. Access privileges and security
 
-JPA cho phép truy vấn bằng API và truyền tham số an toàn khi dùng đúng cách; nó không thay thế cơ chế quyền truy cập tại database, chính sách phân quyền nghiệp vụ của ứng dụng, bảo vệ thông tin nhạy cảm hoặc cấu hình kết nối. DBMS vẫn thực thi quyền của tài khoản kết nối.
+JPA allows querying via APIs and safe parameter binding when used properly; it does not replace database access permissions, application authorization policies, protection of sensitive data, or connection security configuration. The DBMS still enforces the privileges of the connecting account.
 
-## 12. Phân vai theo một tình huống đặt hàng
+## 12. Dividing roles in an ordering scenario
 
-Giả sử hệ thống có yêu cầu: khi người dùng đặt 3 sản phẩm, phải tạo đơn hàng, bảo đảm số tồn kho không âm và tránh việc hai đơn đồng thời lấy cùng một đơn vị tồn kho.
+Suppose a system has the requirement: when a user orders 3 items, create an order, ensure inventory never becomes negative, and prevent two concurrent orders from taking the same stock unit.
 
-| Quyết định hoặc hành động | Trách nhiệm chính |
+| Decision or action | Primary responsibility |
 | --- | --- |
-| Kiểm tra người dùng được phép đặt hàng, xác định giá/khuyến mại | Ứng dụng, tầng nghiệp vụ |
-| Ánh xạ \`Order\`, \`OrderItem\`, \`Inventory\` sang bảng | JPA metadata và provider |
-| Gom thao tác thành một đơn vị transaction | Ứng dụng/transaction manager |
-| Sinh câu SQL chèn đơn hàng và cập nhật tồn kho | Persistence provider hoặc SQL do ứng dụng cung cấp |
-| Bảo vệ khóa ngoại giữa order và order_items | Database FOREIGN KEY |
-| Bảo vệ \`quantity >= 0\` cho mọi đường ghi | Database CHECK constraint (nếu mô hình phù hợp) |
-| Tránh cập nhật đồng thời làm mất dữ liệu | Kết hợp chiến lược ứng dụng, JPA locking/SQL có điều kiện và cơ chế transaction database |
-| Quyết định khóa, isolation, thứ tự thực thi SQL | Database theo câu lệnh và cấu hình nhận được |
-| Khi DB báo constraint/lock conflict | Ứng dụng xử lý rollback, phản hồi và thử lại khi an toàn |
-| Gửi thông báo sang hệ thống khác sau khi đặt hàng | Ứng dụng và hạ tầng tích hợp, không phải tự động nhờ JPA |
+| Check whether the user is allowed to order, compute pricing/promotions | Application, business layer |
+| Map `Order`, `OrderItem`, `Inventory` to tables | JPA metadata and provider |
+| Group operations into a transactional unit | Application/transaction manager |
+| Generate SQL inserting order and updating inventory | Persistence provider or application-supplied SQL |
+| Protect foreign key between order and order_items | Database FOREIGN KEY |
+| Protect `quantity >= 0` across all write paths | Database CHECK constraint (when model fits) |
+| Prevent lost updates under concurrent writes | Combination of application strategy, JPA locking/conditional SQL, and DB transaction mechanism |
+| Decide locks, isolation, SQL execution order | Database per statements and configuration received |
+| When DB reports constraint/lock conflict | Application handles rollback, response, and safe retry |
+| Send notification to external system after placing order | Application and integration infrastructure, not automatic via JPA |
 
-Ví dụ, constraint ở DB có thể là:
+For example, a DB constraint can be:
 
 ~~~sql
 ALTER TABLE inventory
@@ -455,7 +455,7 @@ ADD CONSTRAINT ck_inventory_nonnegative
 CHECK (quantity >= 0);
 ~~~
 
-Ràng buộc này giúp chặn dữ liệu âm ở mọi đường ghi, nhưng không thay thế chính sách nghiệp vụ "hết hàng thì báo gì" và không tự quyết định cách tránh giữ khóa quá lâu. Khi cần kiểm soát cạnh tranh chặt chẽ, một câu UPDATE có điều kiện hoặc cơ chế khóa phù hợp có thể được cân nhắc:
+This constraint blocks negative data across every write path, yet does not replace the business policy for "what to report when out of stock" and does not itself decide how to avoid holding locks too long. When tight contention control is needed, a conditional UPDATE or an appropriate locking mechanism can be considered:
 
 ~~~sql
 UPDATE inventory
@@ -463,46 +463,46 @@ SET quantity = quantity - 3
 WHERE product_id = 42 AND quantity >= 3;
 ~~~
 
-Ứng dụng phải kiểm tra số hàng bị cập nhật và đặt thao tác trong transaction phù hợp. Đây là ví dụ SQL nhằm minh họa trách nhiệm của database; có thể thực hiện qua native query, JDBC hoặc cách khác tùy kiến trúc. Việc dùng SQL chuyên biệt này **không mâu thuẫn** với việc dùng JPA để quản lý phần còn lại của mô hình.
+The application must check the updated row count and place the operation inside an appropriate transaction. This SQL example illustrates database responsibility; it can be executed via native query, JDBC, or another method depending on architecture. Using such specialized SQL **does not conflict** with using JPA to manage the rest of the model.
 
-## 13. Những ngộ nhận phổ biến
+## 13. Common misconceptions
 
-| Ngộ nhận | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “\`persist\` chạy xong nghĩa là dữ liệu đã bền vững.” | Entity có thể mới đang managed; cần transaction thành công và database commit |
-| “Gọi \`flush\` cũng như \`commit\`.” | Flush đồng bộ SQL đang chờ; commit kết thúc transaction |
-| “Có \`@Column(unique=true)\` thì dữ liệu chắc chắn không bao giờ trùng.” | Cần xác nhận database thực tế có unique constraint phù hợp |
-| “JPA tự xử lý mọi vấn đề đồng thời.” | Cần chọn transaction/locking; DBMS là nơi thực thi và ứng dụng phải xử lý xung đột |
-| “Cứ dùng LAZY thì sẽ nhanh hơn.” | LAZY có thể gây N+1, lỗi truy cập ngoài context hoặc tải dữ liệu thiếu chủ đích |
-| “JPQL tốt thì database luôn chạy nhanh.” | Cần SQL phù hợp, index, thống kê và execution plan |
-| “Đổi entity nghĩa là schema tự đổi theo.” | Migration và schema thật cần được quản lý riêng |
-| “Cache của EntityManager chính là dữ liệu mới nhất.” | Context có thể chứa trạng thái đã đọc trước đó và không tự nhận biết cập nhật ngoài context |
-| “Dùng JPA thì không cần SQL hay kiến thức database.” | Hiểu SQL, ràng buộc, isolation và index vẫn thiết yếu |
+| "`persist` finished means data is already durable." | The entity may only be managed; a successful transaction and database commit are required |
+| "Calling `flush` is the same as `commit`." | Flush synchronizes pending SQL; commit ends the transaction |
+| "With `@Column(unique=true)`, data can never be duplicated." | Verify the actual database has the corresponding unique constraint |
+| "JPA handles all concurrency problems automatically." | Transaction/locking choices are required; the DBMS enforces them and the app must handle conflicts |
+| "Just using LAZY always makes things faster." | LAZY can cause N+1 queries, out-of-context access errors, or unintended loading |
+| "Good JPQL means the database always runs fast." | Proper SQL, indexes, statistics, and execution plans are needed |
+| "Changing an entity means the schema changes automatically." | Migrations and live schema must be managed separately |
+| "EntityManager's cache is always the freshest data." | Context may hold previously read state and does not detect out-of-context updates automatically |
+| "Using JPA means no need for SQL or database knowledge." | Understanding SQL, constraints, isolation, and indexes remains essential |
 
-## 14. Câu hỏi thực hành
+## 14. Practice questions
 
-**Câu 1.** Một ứng dụng có \`@Column(nullable=false)\` nhưng bảng thực tế cho phép NULL. Người dùng chạy SQL trực tiếp và chèn NULL thành công. Vấn đề nằm ở đâu?
+**Question 1.** An application has `@Column(nullable=false)` yet the live table allows NULL. A user runs direct SQL and inserts NULL successfully. Where is the issue?
 
-**Gợi ý:** annotation là metadata của JPA, còn database chỉ thực thi constraint tồn tại trong schema. Cần migration thêm \`NOT NULL\` sau khi xử lý dữ liệu không hợp lệ.
+**Hint:** annotations are JPA metadata, whereas the database only enforces constraints present in the schema. A migration adding `NOT NULL` is needed after cleaning invalid data.
 
-**Câu 2.** Trong một transaction, \`em.flush()\` thành công. Ngay sau đó ứng dụng rollback. Có thể kỳ vọng bản ghi mới vẫn tồn tại không?
+**Question 2.** Within a transaction, `em.flush()` succeeds. Immediately afterward, the application rolls back. Can we expect the new record to remain?
 
-**Gợi ý:** không. Flush khác commit; thay đổi chưa commit bị rollback trong transaction database.
+**Hint:** no. Flush differs from commit; uncommitted changes are rolled back in the database transaction.
 
-**Câu 3.** Hai transaction cùng sửa entity có \`@Version\`. Ai tạo cơ chế phát hiện xung đột?
+**Question 3.** Two transactions concurrently modify an entity with `@Version`. Who provides the conflict detection mechanism?
 
-**Gợi ý:** JPA quy định ngữ nghĩa; provider dựng thao tác có kiểm tra version; database thực thi phép cập nhật; ứng dụng quyết định xử lý xung đột.
+**Hint:** JPA defines the semantics; the provider constructs the version-checked operation; the database executes the update; the application decides how to handle conflicts.
 
-**Câu 4.** Một API chậm vì khi hiển thị 100 đơn hàng, provider chạy hơn 100 câu SELECT. Nên điều tra lớp nào?
+**Question 4.** An API is slow because when displaying 100 orders, the provider executes over 100 SELECT statements. Which layers should be investigated?
 
-**Gợi ý:** phía JPA xem fetch strategy và số câu SQL, phía database xem thời gian và kế hoạch thực thi. Có thể chọn \`JOIN FETCH\`, entity graph, projection hoặc truy vấn theo lô phù hợp.
+**Hint:** on the JPA side inspect fetch strategy and SQL count; on the database side inspect execution time and plans. Options include `JOIN FETCH`, entity graphs, projections, or appropriate batch queries.
 
-**Câu 5.** Cần đảm bảo \`email\` duy nhất kể cả khi có tác vụ nhập liệu chạy bằng JDBC ngoài ứng dụng JPA. Nên đặt quy tắc ở đâu?
+**Question 5.** `email` must remain unique even when an import job runs via JDBC outside the JPA application. Where should the rule live?
 
-**Gợi ý:** database phải có UNIQUE constraint; ứng dụng và JPA có thể kiểm tra trước để phản hồi tốt hơn nhưng không thay thế constraint.
+**Hint:** the database must have a UNIQUE constraint; the application and JPA can pre-check for better feedback, but cannot replace the constraint.
 
-## Kết luận
+## Conclusion
 
-**JPA là hợp đồng chuẩn để thao tác với dữ liệu quan hệ ở mức đối tượng; provider hiện thực hợp đồng đó; database là hệ thống thực thi SQL và lưu dữ liệu.** Trách nhiệm của chúng liên kết chặt chẽ nhưng có ranh giới rõ: JPA quản lý ánh xạ, entity và cách yêu cầu thao tác; DBMS thực thi constraint, transaction, locking, index, truy vấn và lưu trữ thực tế; ứng dụng quyết định nghiệp vụ, phạm vi transaction và cách phản ứng với lỗi.
+**JPA is the standard contract for working with relational data at the object level; the provider implements that contract; the database is the system executing SQL and storing data.** Their responsibilities are tightly linked yet have clear boundaries: JPA manages mappings, entities, and how operations are requested; the DBMS enforces constraints, transactions, locking, indexes, query execution, and physical storage; the application decides business rules, transaction scopes, and error responses.
 
-Khi thiết kế hay gỡ lỗi ORM, hãy tự hỏi ba điều: **JPA/provider đang quản lý trạng thái và sinh SQL thế nào? Database thực sự nhận và bảo đảm điều gì? Ứng dụng cần quyết định chính sách nào?** Trả lời được ba câu hỏi này giúp tránh nhầm lẫn giữa object state và dữ liệu đã commit, giữa annotation và constraint, cũng như giữa truy vấn Java gọn gàng và hiệu năng SQL thực tế.
+When designing or debugging an ORM, ask three things: **How are JPA/the provider managing state and generating SQL? What does the database actually receive and guarantee? What policies must the application decide?** Answering these three questions prevents confusing object state with committed data, annotations with constraints, and concise Java queries with actual SQL performance.

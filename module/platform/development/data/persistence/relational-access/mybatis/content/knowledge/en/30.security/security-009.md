@@ -1,84 +1,84 @@
-# Cấp quyền tối thiểu cho tài khoản cơ sở dữ liệu
+# Least Privilege for Database Accounts
 
-Một Mapper MyBatis chỉ chạy được các thao tác mà tài khoản JDBC có quyền thực hiện. Nếu datasource dùng tài khoản sở hữu toàn bộ lược đồ hoặc tài khoản quản trị, một lỗi SQL, một đường gọi thiếu kiểm tra hoặc một thành phần bị xâm nhập có thể có phạm vi tác động lớn hơn nhu cầu thật của ứng dụng.
+A MyBatis mapper can only execute operations that the JDBC account has privileges to perform. If the datasource uses an account owning the entire schema or an administrative account, a SQL bug, an unchecked call path, or a compromised component can have a far wider blast radius than the application actually needs.
 
-Nguyên tắc quyền tối thiểu là cấp cho mỗi tài khoản đúng các khả năng cần thiết cho vai trò của nó, trên đúng đối tượng và phạm vi cần dùng. Với ứng dụng MyBatis, điều này đòi hỏi đối chiếu Mapper, SQL, datasource, migration và các tác vụ vận hành thay vì cấp quyền rộng chỉ để mọi câu lệnh đều chạy được.
+The principle of least privilege grants each account strictly the capabilities required for its role, on the exact objects and scope needed. In MyBatis applications, this requires reviewing mappers, SQL, datasources, migrations, and operational tasks rather than granting broad privileges simply so every statement runs.
 
-## 1. Quyền database là một lớp bảo vệ riêng
+## 1. Database privileges are a separate defense layer
 
-Có ít nhất ba lớp khác nhau:
+There are at least three distinct layers:
 
 ```text
-Phân quyền ứng dụng
-    → Người dùng được thực hiện use case nào trên dữ liệu nào?
+Application authorization
+    → Which use cases on which data may the user perform?
 
-SQL và mapping
-    → Điều kiện tenant, owner, trạng thái và binding có đúng không?
+SQL and mapping
+    → Are tenant, owner, state, and binding conditions correct?
 
-Quyền tài khoản database
-    → Connection kỹ thuật được phép thực hiện những thao tác nào?
+Database account privileges
+    → Which operations is the technical connection permitted to perform?
 ```
 
-Tài khoản database thường được nhiều request dùng chung qua connection pool. Database không tự biết mỗi HTTP request thuộc người dùng nghiệp vụ nào chỉ vì Mapper có `#{userId}`.
+Database accounts are typically shared across many requests via a connection pool. The database does not automatically know which business user an HTTP request belongs to merely because the mapper has `#{userId}`.
 
-Do đó:
+Therefore:
 
-- Tài khoản chỉ được SELECT không tự bảo đảm mọi hàng SELECT đều thuộc đúng người dùng.
-- Điều kiện tenant trong SQL không thay thế việc giới hạn quyền DDL của tài khoản.
-- `#{...}` giúp binding giá trị nhưng không tự giảm các quyền đã cấp cho connection.
-- Quyền tối thiểu giảm phạm vi tác động, không thay thế kiểm tra quyền và thiết kế query.
+- An account with only `SELECT` does not guarantee every selected row belongs to the right user.
+- Tenant conditions in SQL do not replace restricting DDL privileges on the account.
+- `#{...}` provides value binding, not reduced privileges on the connection.
+- Least privilege limits blast radius; it does not replace authorization checks and query design.
 
-## 2. Tách tài khoản theo vai trò thực tế
+## 2. Separate accounts by actual operational role
 
-| Vai trò | Nhu cầu thường gặp | Những quyền thường không cần |
+| Role | Typical needs | Privileges usually unnecessary |
 |---|---|---|
-| Ứng dụng giao dịch | SELECT và các thao tác ghi cần thiết trên dữ liệu sở hữu | Tạo/drop bảng, quản lý role, cấp quyền cho người khác |
-| Báo cáo chỉ đọc | SELECT trên bảng/view được phép | INSERT, UPDATE, DELETE, quyền sequence không cần dùng |
-| Migration | Tạo/thay đổi đối tượng và chuyển dữ liệu theo kế hoạch | Quyền quản trị toàn server nếu phạm vi schema đã đủ |
-| Tác vụ vận hành chuyên biệt | Một tập thao tác như lưu trữ hoặc dọn dữ liệu | Mọi quyền trên toàn database chỉ vì chạy nền |
-| Theo dõi hệ thống | Các khả năng quan sát được xác định | Đọc mọi dữ liệu nghiệp vụ hoặc sửa lược đồ |
+| Transactional application | `SELECT` and required write operations on owned data | Creating/dropping tables, managing roles, granting privileges to others |
+| Read-only reporting | `SELECT` on permitted tables/views | `INSERT`, `UPDATE`, `DELETE`, unneeded sequence privileges |
+| Migration | Creating/altering objects and migrating data as planned | Server-wide admin privileges if schema scope suffices |
+| Specialized operational task | A defined set of operations such as archiving or purging | Full privileges across the entire database merely for running in the background |
+| System monitoring | Defined observability capabilities | Reading all business data or altering schemas |
 
-Không nhất thiết mỗi method Mapper có một tài khoản riêng. Tách theo ranh giới vận hành và khả năng cần dùng thường thực tế hơn.
+Not every mapper method needs its own account. Separating by operational boundaries and required capabilities is usually more practical.
 
-Một application instance chỉ làm nghiệp vụ đơn hàng không nên mặc định được sửa dữ liệu lương, quản lý tài khoản database hoặc xóa toàn bộ schema.
+An application instance handling only order workflows must not by default be able to edit payroll data, manage database accounts, or drop the entire schema.
 
-### Tách migration khỏi runtime
+### Separate migration from runtime
 
-Runtime thường cần DML, còn migration cần một phần DDL. Nếu dùng cùng một tài khoản, ứng dụng sẽ giữ các quyền nâng cấp lược đồ trong suốt thời gian phục vụ request.
+Runtime generally needs DML, whereas migrations need some DDL. If both share one account, the application retains schema-altering privileges throughout request serving.
 
-Có thể chạy migration bằng một bước triển khai riêng với credential riêng, rồi khởi động ứng dụng bằng tài khoản runtime. Với ứng dụng cho migration chạy lúc startup, cần nhận thức rõ tiến trình đó có thông tin kết nối và khả năng cao hơn trong giai đoạn nào.
+You can run migrations in a dedicated deployment step with separate credentials, then start the application with the runtime account. For applications running migrations at startup, clearly recognize which process holds elevated connection info and capabilities and during which phase.
 
-Chỉ đổi tên biến từ `adminUser` sang `appUser` không giảm quyền. Cần kiểm tra quyền hiệu lực trong database.
+Merely renaming a variable from `adminUser` to `appUser` does not reduce privileges. Verify effective privileges inside the database.
 
-## 3. Lập danh sách từ các statement thực sự dùng
+## 3. Inventory privileges from actually used statements
 
-Ví dụ một module đơn hàng:
+Example of an order module:
 
-| Thành phần | Thao tác SQL | Quyền cần xem xét |
+| Component | SQL operation | Privileges to review |
 |---|---|---|
-| `OrderQueryMapper.findById` | SELECT từ `shop.orders` | Quyền schema và SELECT các dữ liệu cần dùng |
-| `OrderCommandMapper.insert` | INSERT và lấy ID | INSERT, quyền cột trả về hoặc sequence tùy cách sinh key |
-| `OrderCommandMapper.changeStatus` | UPDATE status/version có điều kiện | UPDATE các cột đó và SELECT phục vụ điều kiện/RETURNING theo database |
-| `OrderExportMapper` | SELECT từ view báo cáo | SELECT trên view và ngữ nghĩa quyền của view |
-| Migration | ALTER TABLE, CREATE INDEX | Quyền sở hữu hoặc quyền DDL tương ứng |
+| `OrderQueryMapper.findById` | `SELECT` from `shop.orders` | Schema usage and `SELECT` on needed data |
+| `OrderCommandMapper.insert` | `INSERT` and key retrieval | `INSERT`, returned column or sequence privileges depending on key generation |
+| `OrderCommandMapper.changeStatus` | Conditional `UPDATE` of status/version | `UPDATE` on those columns and `SELECT` for conditions/`RETURNING` per database |
+| `OrderExportMapper` | `SELECT` from reporting view | `SELECT` on the view and the view's privilege semantics |
+| Migration | `ALTER TABLE`, `CREATE INDEX` | Ownership or corresponding DDL privileges |
 
-MyBatis `useGeneratedKeys`, `selectKey` hoặc một SQL provider có thể làm phát sinh nhu cầu không rõ khi chỉ nhìn tên method. Stored procedure cũng có thể chạy thao tác bên trong khác với vẻ ngoài của một lời gọi Mapper.
+MyBatis `useGeneratedKeys`, `selectKey`, or a SQL provider can introduce needs not obvious from the method name alone. Stored procedures can also execute internal operations differing from what a mapper call appears to do.
 
-Cần xét:
+Inspect:
 
-- Các bảng, view, sequence và routine thực tế được dùng.
-- Các cột đọc/ghi nếu muốn giới hạn ở mức cột.
-- Những câu lệnh chạy khi khởi động, kiểm tra sức khỏe hoặc xử lý nền.
-- Resource mapper được nạp vào từng `SqlSessionFactory`.
-- Các đường SQL viết tay ngoài Mapper chính.
+- Actual tables, views, sequences, and routines used.
+- Read/written columns if restricting at column level.
+- Statements executed at startup, health checks, or background processing.
+- Mapper resources loaded into each `SqlSessionFactory`.
+- Hand-written SQL paths outside primary mappers.
 
-Nếu không có use case DELETE, không cần cấp DELETE chỉ vì một mẫu cấu hình thường cấp đủ bốn quyền CRUD.
+If there is no `DELETE` use case, do not grant `DELETE` simply because a config template routinely grants all four CRUD privileges.
 
-## 4. Ví dụ role PostgreSQL có phạm vi rõ ràng
+## 4. Example PostgreSQL roles with clear scope
 
-Các SQL sau là minh họa cho một database PostgreSQL tên `shopdb`. Chúng cần được thực hiện bởi người hoặc quy trình quản trị có quyền phù hợp, theo kế hoạch cấp quyền của môi trường. Không dùng nguyên danh sách này cho mọi database hoặc mọi module.
+The SQL below illustrates a PostgreSQL database named `shopdb`. It must be executed by an administrator or provisioning process with appropriate authority, following the environment's privilege plan. Do not copy this exact list blindly for every database or module.
 
-### Tạo role sở hữu và role runtime
+### Create owner role and runtime roles
 
 ```sql
 CREATE ROLE shop_owner NOLOGIN;
@@ -114,11 +114,11 @@ GRANT order_reader TO order_report_login;
 GRANT shop_owner TO shop_migration_login;
 ```
 
-Đây là phần role/privilege, chưa phải cấu hình đầy đủ cơ chế xác thực, mật khẩu, chứng chỉ hoặc giới hạn kết nối. Credential cần được cấp qua quy trình quản lý bí mật phù hợp, không đặt một mật khẩu dùng chung trong bài SQL được commit.
+This covers roles/privileges only, not full configuration of authentication mechanisms, passwords, certificates, or connection limits. Credentials must be provisioned through a proper secrets management workflow, never placing a shared password inside committed SQL files.
 
-`order_api_login` và `order_report_login` không được làm thành viên `shop_owner`. Nếu runtime sở hữu bảng hoặc có thể chuyển sang role sở hữu, việc chỉ nhìn các lệnh GRANT DML sẽ không phản ánh toàn bộ quyền thực tế.
+`order_api_login` and `order_report_login` must not be members of `shop_owner`. If runtime owns tables or can switch to the owner role, looking only at DML `GRANT` statements will not reflect effective privileges.
 
-### Tạo schema với owner riêng
+### Create schema with a separate owner
 
 ```sql
 CREATE SCHEMA shop AUTHORIZATION shop_owner;
@@ -127,9 +127,9 @@ GRANT CONNECT ON DATABASE shopdb
     TO order_api_login, order_report_login, shop_migration_login;
 ```
 
-Ví dụ cấp CONNECT cụ thể không tự thu hồi quyền đã có qua `PUBLIC` hoặc các role khác. Cần audit những đường quyền đó trong môi trường thực tế.
+Explicitly granting `CONNECT` does not revoke existing grants via `PUBLIC` or other roles. Audit those privilege paths in the real environment.
 
-Migration có thể tạo đối tượng dưới role owner được chọn rõ ràng:
+Migrations can create objects under an explicitly chosen owner role:
 
 ```sql
 SET ROLE shop_owner;
@@ -145,11 +145,11 @@ CREATE TABLE shop.orders (
 RESET ROLE;
 ```
 
-`SET ROLE` ở đây thuộc phiên migration có quyền thành viên phù hợp. Runtime không cần giữ quyền chuyển sang `shop_owner`.
+`SET ROLE` here runs in a migration session with appropriate membership. Runtime must not retain permission to switch to `shop_owner`.
 
-Việc tạo đối tượng dưới owner thống nhất cũng quan trọng cho default privileges. Đối tượng do một role khác tạo có thể không nhận chính sách mặc định mà nhóm tưởng đã cấu hình.
+Creating objects under a consistent owner also matters for default privileges. Objects created by a different role may not inherit the default policies the team assumed were configured.
 
-## 5. Cấp quyền DML và sequence vừa đủ
+## 5. Grant just enough DML and sequence privileges
 
 ```sql
 GRANT USAGE ON SCHEMA shop
@@ -168,41 +168,41 @@ GRANT USAGE ON SEQUENCE shop.orders_id_seq
     TO order_runtime;
 ```
 
-Trong ví dụ:
+In this example:
 
-- Runtime được đọc đơn, tạo đơn và đổi trạng thái/version.
-- Runtime không được sửa `total_amount` bằng UPDATE chỉ nhờ các grant này.
-- Runtime không được DELETE hoặc TRUNCATE bảng chỉ vì có INSERT/UPDATE.
-- Reader chỉ có quyền đọc đã nêu, không cần lấy giá trị mới từ sequence.
+- Runtime can read orders, create orders, and change status/version.
+- Runtime cannot modify `total_amount` via `UPDATE` under these grants alone.
+- Runtime cannot `DELETE` or `TRUNCATE` the table simply because it has `INSERT`/`UPDATE`.
+- Reader only has the stated read privileges and does not need to fetch new values from the sequence.
 
-`BIGSERIAL` sử dụng sequence. Quyền trên bảng và quyền sử dụng sequence là các đối tượng riêng trong PostgreSQL. Nếu INSERT cần gọi sequence mà chưa có quyền tương ứng, ứng dụng có thể gặp lỗi dù đã có INSERT trên bảng.
+`BIGSERIAL` uses a sequence. Table privileges and sequence usage privileges are separate objects in PostgreSQL. If `INSERT` invokes a sequence without the corresponding privilege, the application may fail even with `INSERT` on the table.
 
-Cách sinh ID khác, chẳng hạn identity column, sequence gọi tường minh, `selectKey` hoặc bộ sinh ID phía ứng dụng, cần được đánh giá theo chính cơ chế đó. Không cấp mọi quyền trên mọi sequence như một phản xạ khi gặp lỗi generated key.
+Other ID generation methods, such as identity columns, explicit sequence calls, `selectKey`, or application-side ID generators, must be evaluated for their specific mechanism. Do not reflexively grant all privileges on all sequences when encountering a generated-key error.
 
-### Quyền mức cột có chi phí bảo trì
+### Column-level privileges carry maintenance cost
 
-Một SQL generated có thể UPDATE nhiều cột hơn use case cần. Với grant chỉ cho `status, version`, nó sẽ bị từ chối nếu ghi thêm cột khác. Đây có thể là tín hiệu tốt rằng Mapper chưa phù hợp hợp đồng, không phải lý do tự động mở rộng toàn bộ quyền.
+Generated SQL might `UPDATE` more columns than the use case needs. With grants limited to `status, version`, it will be rejected if it writes extra columns. That can be a useful signal that the mapper does not match the contract, rather than a reason to automatically broaden all privileges.
 
-Nếu ứng dụng thật có nghiệp vụ sửa số tiền hợp lệ, cần thiết kế thao tác và quyền tương ứng. Mục tiêu là đáp ứng đủ chức năng đã được duyệt, không làm ứng dụng không thể hoạt động.
+If the application genuinely has an approved use case to modify the amount, design the operation and matching grant. The goal is supporting approved functionality, not breaking the application.
 
-Quyền INSERT trong ví dụ được cấp ở mức bảng. Nếu cần hạn chế những cột được phép insert, có thể dùng quyền mức cột và xem xét ảnh hưởng của default, generated key và câu INSERT cụ thể.
+The `INSERT` privilege in the example is table-level. If restricting insertable columns is needed, column-level privileges can be used while considering defaults, generated keys, and exact `INSERT` statements.
 
-## 6. Quyền hiệu lực đến từ nhiều nguồn
+## 6. Effective privileges come from multiple sources
 
-Một tài khoản có thể có quyền qua:
+An account can acquire privileges via:
 
-- GRANT trực tiếp.
-- Role mà nó là thành viên và khả năng chuyển role.
-- Quyền của `PUBLIC`.
-- Việc sở hữu đối tượng.
-- Thuộc tính đặc biệt như superuser hoặc bypass RLS.
-- Routine/view có ngữ nghĩa thực thi dưới quyền khác.
+- Direct `GRANT`.
+- Roles it belongs to and role-switching capabilities.
+- `PUBLIC` privileges.
+- Object ownership.
+- Special attributes such as superuser or bypass RLS.
+- Routines/views with execution semantics under another role's privileges.
 
-Vì vậy, việc không thấy `GRANT DELETE TO order_api_login` không chứng minh tài khoản không thể xóa. Nó có thể nhận quyền qua `order_runtime`, một role cũ hoặc quyền sở hữu.
+Thus, not seeing `GRANT DELETE TO order_api_login` does not prove the account cannot delete. It might inherit privileges through `order_runtime`, a legacy role, or ownership.
 
-Không dùng tài khoản quản trị trong development rồi chỉ kiểm tra runtime ở production. Các lỗi thiếu quyền và những quyền thừa đều dễ bị bỏ qua nếu toàn bộ test chạy bằng owner.
+Never use an administrative account in development and only test runtime privileges in production. Missing-privilege failures and excess privileges are both easily missed if all tests run as owner.
 
-### Một số truy vấn kiểm tra PostgreSQL
+### Sample PostgreSQL inspection queries
 
 ```sql
 SELECT
@@ -223,19 +223,19 @@ SELECT
     ) AS can_use_order_sequence;
 ```
 
-Các truy vấn quyền hữu ích nhưng không thay thế hoàn toàn việc đăng nhập bằng tài khoản thật và chạy use case. Cần xét cả role hiện tại, khả năng `SET ROLE`, owner và các cơ chế quyền đặc biệt mà ứng dụng có thể sử dụng.
+Privilege inspection queries are helpful but do not fully replace logging in with the real account and running the use cases. Consider current roles, `SET ROLE` capabilities, ownership, and special privilege mechanisms the application might use.
 
-## 7. Đối tượng mới và default privileges
+## 7. New objects and default privileges
 
-Cấp quyền cho bảng hiện tại không tự bảo đảm mọi bảng tạo trong tương lai có cùng quyền. Cần chọn một chính sách:
+Granting privileges on existing tables does not automatically give newly created tables the same grants. Choose a policy:
 
-### Cấp cụ thể trong migration
+### Explicit grants in migrations
 
-Migration tạo bảng hoặc sequence mới rồi cấp đúng quyền cho các role cần dùng. Cách này dễ giữ phạm vi hẹp nếu các bảng trong cùng schema có độ nhạy cảm khác nhau.
+Migrations create a new table or sequence and then grant exact privileges to the needed roles. This makes it easy to keep scopes narrow when tables within the same schema vary in sensitivity.
 
-### Dùng default privileges cho một phạm vi đồng nhất
+### Default privileges for a uniform scope
 
-Ví dụ:
+Example:
 
 ```sql
 ALTER DEFAULT PRIVILEGES
@@ -244,17 +244,17 @@ ALTER DEFAULT PRIVILEGES
     GRANT SELECT ON TABLES TO order_reader;
 ```
 
-Lệnh này thể hiện ý định cấp SELECT cho các đối tượng bảng/view thuộc phạm vi tương ứng được `shop_owner` tạo về sau. Nó không cấp lại quyền cho mọi đối tượng đã tồn tại và không tự áp dụng cho đối tượng do một owner khác tạo.
+This states the intent to grant `SELECT` on future table/view objects in that scope created by `shop_owner`. It does not retroactively grant privileges on existing objects and does not automatically apply to objects created by a different owner.
 
-Chỉ dùng một grant tương lai rộng như vậy nếu `order_reader` thực sự được phép đọc mọi đối tượng thuộc phạm vi đó. Nếu schema có thể chứa bảng nhạy cảm mới, cấp cụ thể từng đối tượng có thể phù hợp hơn.
+Use such a broad future grant only if `order_reader` is truly permitted to read every object in that scope. If the schema may later hold sensitive new tables, explicit per-object grants may be safer.
 
-Tương tự, default privileges cho sequence phải được xem xét riêng. Không nghĩ rằng mặc định trên TABLES tự bao gồm sequence.
+Similarly, default privileges for sequences must be considered separately. Never assume default privileges on `TABLES` cover sequences automatically.
 
-Khi column-level privilege là một phần của thiết kế, migration thay cột hoặc tạo lại đối tượng cần cập nhật grant tương ứng. Kiểm tra quyền nên là một phần của kiểm chứng thay đổi lược đồ.
+When column-level privileges are part of the design, migrations altering columns or recreating objects must update corresponding grants. Privilege checks should be part of schema-change verification.
 
-## 8. Đặt đúng tài khoản vào datasource
+## 8. Put the right account into each datasource
 
-Một cấu hình runtime minh họa:
+Illustrative runtime configuration:
 
 ```yaml
 spring:
@@ -267,109 +267,109 @@ mybatis:
   mapper-locations: classpath*:mybatis/order/**/*.xml
 ```
 
-Các biến này cần trỏ tới tài khoản runtime, không phải tài khoản migration hoặc owner. Không log password hoặc toàn bộ chuỗi kết nối có chứa credential.
+These variables must point to the runtime account, not the migration or owner account. Never log passwords or full connection strings containing credentials.
 
-Tên datasource “readOnly” không tự giảm quyền. `@Transactional(readOnly = true)` cũng không thay việc cấp tài khoản chỉ đọc. Nếu cần một connection không thể ghi vì quyền database, hãy cấu hình và kiểm tra quyền của đúng tài khoản đó.
+Naming a datasource `readOnly` does not reduce privileges. `@Transactional(readOnly = true)` also does not replace provisioning a read-only account. When a connection must be unable to write at the database level, configure and verify privileges on that exact account.
 
-Với nhiều datasource:
+With multiple datasources:
 
 ```text
 Order transaction mapper
-    → SqlSessionFactory giao dịch
-        → datasource runtime
+    → Transactional SqlSessionFactory
+        → runtime datasource
 
 Report mapper
-    → SqlSessionFactory báo cáo
-        → datasource reader
+    → Reporting SqlSessionFactory
+        → reader datasource
 ```
 
-Cần kiểm tra `@MapperScan` hoặc cấu hình tương ứng gắn từng nhóm mapper với đúng factory. Một mapper đọc bị gắn nhầm vào datasource owner vẫn có thể chạy thành công nhưng vi phạm thiết kế quyền.
+Verify `@MapperScan` or equivalent configuration binds each mapper group to the right factory. A read mapper accidentally wired to the owner datasource will still run successfully while violating privilege design.
 
-### Connection pool và trạng thái phiên
+### Connection pools and session state
 
-Không tùy tiện `SET ROLE` sang quyền cao rồi trả connection về pool mà không có cơ chế phục hồi trạng thái đáng tin cậy. Request tiếp theo có thể nhận một phiên với khả năng khác dự kiến.
+Never arbitrarily run `SET ROLE` to elevate privileges and return the connection to the pool without reliable state restoration. The next request could receive a session with unexpected capabilities.
 
-Tách datasource theo vai trò thường dễ quan sát hơn việc đổi quyền tùy từng request. Nếu kiến trúc cần đổi role hoặc session context, phải có hợp đồng thiết lập, dọn trạng thái và kiểm chứng khi xảy ra lỗi.
+Separating datasources by role is usually easier to observe than switching roles per request. If the architecture requires switching roles or session context, establish explicit setup, cleanup, and error-path verification contracts.
 
-## 9. View, function và RLS cần được đánh giá riêng
+## 9. Views, functions, and RLS need separate evaluation
 
-### View hoặc báo cáo được giới hạn
+### Restricted views or reports
 
-Một tài khoản báo cáo có thể chỉ được SELECT trên view trả các cột hoặc dữ liệu đã tổng hợp cần thiết, thay vì toàn bảng gốc. Cần kiểm tra ngữ nghĩa quyền và cách thực thi của view theo database và cấu hình đang dùng.
+A reporting account may receive `SELECT` only on views returning required columns or aggregated data rather than full base tables. Verify view privilege semantics and execution modes for the database and configuration in use.
 
-Một view được đặt tên “safe” không tự chứng minh nó không làm lộ cột nhạy cảm hoặc không mở đường truy cập ngoài hợp đồng.
+A view named `safe` does not prove it avoids exposing sensitive columns or opening out-of-contract access paths.
 
-### Stored routine
+### Stored routines
 
-Tài khoản chỉ có EXECUTE trên một routine vẫn có thể gây tác động lớn nếu routine chạy dưới quyền owner và cho phép thao tác rộng. Cần xem cả quyền gọi lẫn nội dung và ngữ nghĩa thực thi của routine.
+An account with only `EXECUTE` on a routine can still cause wide impact if the routine runs under owner privileges and allows broad actions. Review both calling privileges and the routine's body and execution semantics.
 
-Các routine chạy dưới quyền cao hơn người gọi phải có phạm vi, cách phân giải tên và đầu vào được kiểm soát. Runtime không nên có khả năng tạo đối tượng trong một schema được code đặc quyền tin cậy rồi lợi dụng việc phân giải tên.
+Routines running with higher privileges than the caller must control scope, name resolution, and inputs. Runtime must not be able to create objects in a schema trusted by privileged code and abuse name resolution.
 
 ### Row-level security
 
-RLS có thể bổ sung kiểm soát theo hàng nếu hệ thống thiết kế đúng role, policy và ngữ cảnh người gọi. Không mặc định việc bật RLS là đủ khi runtime vẫn là owner hoặc có khả năng bypass phù hợp.
+RLS can add row-level enforcement if roles, policies, and caller context are properly designed. Never assume enabling RLS suffices if runtime remains the table owner or holds bypass privileges.
 
-Nếu policy phụ thuộc tenant trong trạng thái session, cần bảo đảm nguồn tenant đáng tin cậy và không bị lẫn qua pool. Một giá trị do client tùy ý chọn không trở thành quyền chỉ vì nó đã được đặt vào session database.
+If policies depend on tenant in session state, ensure the tenant source is trusted and never bleeds across the pool. A client-chosen value does not become authorization merely by being placed into the database session.
 
-Đây là các lớp bảo vệ có hợp đồng riêng, không phải khả năng MyBatis tự áp dụng khi thấy `tenantId` trong tham số.
+These are separate defense layers with their own contracts, not features MyBatis applies automatically upon seeing `tenantId` in parameters.
 
-## 10. Kiểm thử bằng đúng tài khoản runtime
+## 10. Test with the exact runtime account
 
-Một bộ kiểm chứng nên có cả thao tác được phép và bị từ chối.
+A verification suite should cover both allowed and denied operations.
 
-| Tài khoản | Thao tác | Kỳ vọng theo ví dụ |
+| Account | Operation | Expectation per example |
 |---|---|---|
-| Runtime | SELECT đơn hàng | Được phép về mặt quyền database |
-| Runtime | INSERT dùng sequence đã cấp | Được phép |
-| Runtime | UPDATE status/version | Được phép |
-| Runtime | UPDATE total_amount | Bị từ chối nếu không có nguồn quyền khác |
-| Runtime | DELETE hoặc TRUNCATE orders | Bị từ chối |
-| Runtime | CREATE TABLE trong schema shop | Bị từ chối |
-| Reader | SELECT dữ liệu được cấp | Được phép |
-| Reader | INSERT/UPDATE/DELETE | Bị từ chối |
-| Runtime | Chuyển sang role owner | Không được phép theo thiết kế |
+| Runtime | `SELECT` orders | Permitted at database privilege level |
+| Runtime | `INSERT` using granted sequence | Permitted |
+| Runtime | `UPDATE` status/version | Permitted |
+| Runtime | `UPDATE` `total_amount` | Denied if no other privilege source exists |
+| Runtime | `DELETE` or `TRUNCATE` orders | Denied |
+| Runtime | `CREATE TABLE` in schema `shop` | Denied |
+| Reader | `SELECT` granted data | Permitted |
+| Reader | `INSERT`/`UPDATE`/`DELETE` | Denied |
+| Runtime | Switch to owner role | Denied per design |
 
-Mỗi negative test cần được chạy trong một bối cảnh kiểm thử được kiểm soát. Với PostgreSQL, một lỗi trong transaction có thể khiến transaction ở trạng thái lỗi cho tới rollback; không để lỗi đầu làm các kiểm tra tiếp theo cho kết quả gây nhầm lẫn.
+Each negative test must run in a controlled test context. In PostgreSQL, an error inside a transaction puts the transaction into an aborted state until rollback; never let an initial failure cause subsequent checks to report misleading results.
 
-Test không nên chỉ đọc file GRANT rồi khẳng định đúng. Cần xác minh connection thực sự dùng tài khoản nào và thực thi các statement liên quan.
+Tests must not merely read the `GRANT` file and declare correctness. Verify which account the connection actually uses and execute the relevant statements.
 
-### Kiểm tra tích hợp MyBatis
+### MyBatis integration checks
 
-Ngoài quyền đơn lẻ, chạy:
+Beyond isolated grants, run:
 
-- Một luồng tạo đơn có generated key.
-- Một cập nhật có điều kiện và version.
-- Một giao dịch rollback nhiều thao tác.
-- Các mapper báo cáo với tài khoản reader.
-- Lần chạy sau migration thêm bảng/cột/sequence mới.
+- An order-creation flow with generated keys.
+- A conditional, versioned update.
+- A multi-operation transaction rollback.
+- Reporting mappers using the reader account.
+- Runs following migrations that add new tables/columns/sequences.
 
-Nếu các test dùng container database, hãy tách tài khoản khởi tạo/migration khỏi tài khoản mà application test dùng để chạy Mapper.
+If tests use database containers, separate the initialization/migration account from the account used by application tests to execute mappers.
 
-## 11. Xử lý lỗi thiếu quyền mà không mở rộng tùy tiện
+## 11. Handle missing-privilege errors without loosening arbitrarily
 
-| Lỗi hoặc biểu hiện | Hướng kiểm tra |
+| Error or symptom | What to check |
 |---|---|
-| Thiếu quyền schema | Runtime có USAGE ở schema cần truy cập không? |
-| Thiếu quyền sequence | Cách sinh ID dùng sequence nào và cần quyền nào? |
-| Chỉ một UPDATE bị từ chối | SQL có ghi cột ngoài hợp đồng hoặc quyền cột chưa đúng không? |
-| Bảng mới lỗi sau deploy | Migration đã cấp quyền và owner/default privileges có đúng không? |
-| Reader vẫn ghi được | Có role kế thừa, owner hoặc datasource bị cấu hình nhầm không? |
-| Chỉ môi trường đóng gói bị lỗi | Mapper/factory/datasource có khác với môi trường kiểm thử không? |
+| Missing schema privilege | Does runtime have `USAGE` on the target schema? |
+| Missing sequence privilege | Which sequence does ID generation use, and which privilege is needed? |
+| Only one `UPDATE` fails | Does SQL write an out-of-contract column or miss a column grant? |
+| New table fails after deploy | Did the migration grant privileges and set owner/default privileges properly? |
+| Reader can still write | Is there an inherited role, ownership, or misconfigured datasource? |
+| Fails only in packaged environment | Do mappers/factories/datasources differ from the test environment? |
 
-Không chữa mọi lỗi bằng `GRANT ALL ON ALL TABLES` hoặc dùng lại tài khoản admin. Trước hết xác định thao tác có thuộc chức năng hợp lệ không, sau đó sửa SQL, cấu hình hoặc grant nhỏ nhất cần thiết.
+Never fix every error with `GRANT ALL ON ALL TABLES` or reverting to an admin account. First verify whether the operation belongs to an approved feature, then fix the SQL, configuration, or minimal grant required.
 
-Khi bỏ một use case hoặc chuyển sang một thiết kế khác, quyền cũ cũng cần được xem lại. Quyền chỉ được cộng thêm qua nhiều năm sẽ dần xa nguyên tắc tối thiểu dù mỗi lần cấp ban đầu có lý do.
+When retiring a use case or changing designs, review old privileges too. Grants that only accumulate over years drift away from least privilege even if each addition had a reason at the time.
 
-## 12. Giới hạn của lớp bảo vệ này
+## 12. Limits of this defense layer
 
-Một tài khoản chỉ đọc vẫn có thể đọc toàn bộ dữ liệu mà nó được cấp SELECT. Nếu ứng dụng bị điều khiển để thực hiện truy vấn ngoài ý định, quyền chỉ đọc không ngăn việc lộ dữ liệu trong phạm vi đó.
+A read-only account can still read all data it has `SELECT` on. If the application is tricked into running an unintended query, read-only privileges do not prevent data disclosure within that scope.
 
-Một tài khoản được UPDATE status vẫn có thể thay đổi nhiều hàng nếu SQL thiếu điều kiện và quyền ở database không giới hạn theo hàng. Vì vậy, cần kết hợp:
+An account permitted to `UPDATE` status can still modify many rows if SQL lacks predicates and database privileges do not restrict rows. Therefore, combine:
 
-- Binding giá trị và allowlist cấu trúc SQL khi cần.
-- Điều kiện quyền đối tượng, tenant và trạng thái.
-- Giới hạn và kiểm chứng các thao tác batch.
-- Role database có phạm vi phù hợp.
-- Cấu hình migration, secret, pool và logging đúng trách nhiệm.
+- Value binding and SQL structural allowlists where needed.
+- Object, tenant, and state permission predicates.
+- Bounds and verification for batch operations.
+- Appropriately scoped database roles.
+- Properly separated migration, secret, pool, and logging configurations.
 
-Quyền tối thiểu tạo một giới hạn kỹ thuật độc lập cho connection MyBatis. Giá trị của nó nằm ở việc runtime có đủ khả năng thực hiện công việc đã xác định, đồng thời không giữ các quyền sở hữu, quản trị hoặc thao tác dữ liệu mà use case không cần.
+Least privilege provides an independent technical boundary for MyBatis connections. Its value lies in ensuring runtime has enough capability to perform its defined job while holding no ownership, administrative, or data-manipulation privileges that the use cases do not require.

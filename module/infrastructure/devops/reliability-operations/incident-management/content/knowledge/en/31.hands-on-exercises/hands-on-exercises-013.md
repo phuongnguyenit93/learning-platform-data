@@ -1,460 +1,460 @@
-# Dọn môi trường thử nghiệm và xác nhận không còn tác động ngoài dự kiến
+# Clean Up the Test Environment and Confirm Zero Unintended Impact
 
-Một buổi game day có thể kết thúc khi nhóm đã đạt mục tiêu diễn tập, nhưng môi trường chưa chắc đã trở về trạng thái an toàn. Fault injector vẫn đang chạy, feature flag vẫn bật, consumer vẫn bị pause, traffic vẫn trỏ sang test endpoint, alert vẫn bị silence hoặc tài khoản tạm thời vẫn còn quyền truy cập. Dữ liệu synthetic có thể còn trong queue, database, object storage hoặc hệ thống của đối tác. Nếu chỉ xóa namespace thử nghiệm mà không kiểm tra các side effect này, buổi diễn tập đã kết thúc trên lịch nhưng rủi ro vận hành vẫn còn.
+A game day may finish once the team meets its exercise goals, yet the environment is not necessarily back in a safe state. Fault injectors may still be active, feature flags enabled, consumers paused, traffic routed to test endpoints, alerts silenced, or temporary accounts still holding privileges. Synthetic data may linger in queues, databases, object storage, or partner systems. Simply deleting a test namespace without checking these side effects means the drill ended on the calendar while operational risks remain live.
 
-**Dọn môi trường thử nghiệm và xác nhận không còn tác động ngoài dự kiến** là năng lực kết thúc một bài thực hành/diễn tập bằng quy trình teardown có kiểm soát, khôi phục các cấu hình đã thay đổi, xử lý dữ liệu và tài nguyên tạm, thu hồi quyền truy cập, khôi phục monitoring và xác minh dịch vụ không còn chịu ảnh hưởng ngoài phạm vi. Người thực hiện phải biết chính xác tài nguyên nào thuộc exercise, thay đổi nào đã tạo ra, ai có quyền phê duyệt cleanup và bằng chứng nào chứng minh môi trường đã an toàn.
+**Cleaning up the test environment and confirming zero unintended impact** is the practice of closing out an exercise or drill through a controlled teardown workflow: reverting modified configs, handling temporary data and resources, revoking access, restoring monitoring, and verifying the service suffers no out-of-scope effects. Executors must know exactly which resources belong to the exercise, which changes were made, who approves cleanup, and what evidence proves the environment is safe.
 
-Cleanup không đơn giản là xóa mọi thứ có tên test. Có tài nguyên cần giữ để bảo toàn evidence; có dữ liệu cần đối soát trước khi xóa; có thay đổi phải rollback theo thứ tự; có hệ thống dùng chung không được tác động. Một quy trình tốt xác định inventory theo exercise ID, kiểm tra trạng thái thực tế, lập kế hoạch cleanup, thực hiện theo từng lớp, xác minh sau mỗi bước và chỉ kết thúc khi service owner xác nhận các recovery criteria.
+Cleanup is not blindly deleting everything containing `test` in its name. Some resources must be kept to preserve evidence; some data requires reconciliation before deletion; some changes must roll back in sequence; and shared systems must remain untouched. A sound procedure builds an inventory by exercise ID, checks actual states, plans cleanup, executes layer by layer, verifies after each step, and closes only when the service owner signs off on recovery criteria.
 
-Bài học thuộc chương **Bài thực hành** của module DEVOPS_INCIDENT_MANAGEMENT. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài thực hành này tập trung vào giai đoạn kết thúc exercise, khôi phục baseline và chứng minh không còn side effect ngoài dự kiến.
+This lesson belongs to the **Hands-on Exercises** chapter of module **DEVOPS_INCIDENT_MANAGEMENT**. The module develops service incident management capabilities from detection, impact triage, and Incident Command through investigation, mitigation, and recovery verification—while building emergency communications, blameless postmortems, runbook improvements, and response drills. This exercise focuses on closing out the drill, restoring baseline, and proving no unintended side effects remain.
 
-## Mục tiêu thực hành
+## Exercise Objectives
 
-Sau bài thực hành, người học có thể:
+After this exercise, learners will be able to:
 
-1. Xác định đầy đủ tài nguyên, thay đổi, dữ liệu và quyền truy cập được tạo trong một exercise.
-2. Dùng exercise ID, owner, namespace, label và change record để xác định đúng phạm vi cleanup.
-3. Phân biệt stop, rollback, reset, teardown, data reconciliation và recovery verification.
-4. Lập thứ tự cleanup an toàn, tránh xóa evidence hoặc tạo thêm side effect.
-5. Dừng inject, traffic generator và automation trước khi thu hồi hạ tầng.
-6. Khôi phục routing, feature flags, network rules, scaling, consumers và alerting.
-7. Xử lý test data, queue messages, external test transactions và temporary credentials.
-8. Kiểm tra tài nguyên mồ côi, quyền còn sót, alert silence, webhook và chi phí.
-9. Xác minh service health, business journey, data integrity và downstream dependencies.
-10. Lập cleanup record có evidence, owner, ngoại lệ và xác nhận kết thúc.
+1. Identify all resources, changes, data, and access grants created during an exercise.
+2. Use exercise IDs, owners, namespaces, labels, and change records to scope cleanup accurately.
+3. Distinguish stop, rollback, reset, teardown, data reconciliation, and recovery verification.
+4. Sequence cleanup safely to avoid destroying evidence or introducing new side effects.
+5. Halt injectors, traffic generators, and automation before tearing down infrastructure.
+6. Restore routing, feature flags, network rules, scaling, consumers, and alerting.
+7. Handle test data, queue messages, external test transactions, and temporary credentials.
+8. Audit for orphaned resources, lingering permissions, alert silences, webhooks, and cost leaks.
+9. Verify service health, business journeys, data integrity, and downstream dependencies.
+10. Produce a cleanup record with evidence, owners, exceptions, and final sign-off.
 
-## 1. Bối cảnh bài thực hành
+## 1. Exercise Context
 
-Bạn là nhóm vận hành vừa hoàn tất một game day cho service checkout trong môi trường staging cô lập. Mục tiêu của exercise là kiểm tra phản ứng khi checkout suy giảm và payment adapter trả về trạng thái timeout/unknown. Để mô phỏng, nhóm đã tạo một số thay đổi:
+You are the operations team that just completed a game day for the `checkout` service in an isolated staging environment. The exercise tested response when checkout degrades and `payment-adapter` returns timeout/`unknown` states. To simulate this, the team introduced several changes:
 
-- Tạo namespace và workload tạm có label theo exercise ID.
-- Bật một fault injector tạo latency trên dependency test.
-- Chạy traffic generator bằng synthetic account.
-- Bật feature flag chỉ dành cho test tenant.
-- Pause một consumer để mô phỏng backlog.
-- Tạo message synthetic và một số record test trong database staging.
-- Silence một alert trong cửa sổ diễn tập.
-- Cấp temporary role cho người tham gia.
-- Tạo dashboard, incident channel và artifacts có prefix EXERCISE.
-- Đăng ký webhook tới mock payment provider.
+- Created a temporary namespace and workloads labeled with the exercise ID.
+- Enabled a fault injector adding latency to a test dependency.
+- Ran a traffic generator using synthetic accounts.
+- Enabled a feature flag scoped to a test tenant.
+- Paused a consumer to simulate queue backlog.
+- Generated synthetic messages and test records in the staging database.
+- Silenced an alert for the drill window.
+- Granted temporary roles to participants.
+- Created dashboards, incident channels, and artifacts prefixed with `EXERCISE`.
+- Registered a webhook pointing to a mock payment provider.
 
-Exercise đã kết thúc đúng thời gian. Người điều phối tuyên bố dừng inject. Tuy nhiên, nhóm chưa có bằng chứng rằng mọi thay đổi đã được hoàn nguyên, mọi message test đã được xử lý hoặc loại bỏ, quyền tạm đã thu hồi và alert đã hoạt động lại.
+The exercise ended on schedule, and the facilitator announced stop-inject. However, the team does not yet have evidence that every change was reverted, all test messages were processed or cleared, temporary grants were revoked, and alerts are working again.
 
-Nhiệm vụ của bạn là thực hiện cleanup theo kế hoạch, xác minh trạng thái sau cleanup và lập biên bản bàn giao cho service owner.
+Your task is to execute cleanup per plan, verify post-cleanup state, and deliver a sign-off record to the service owner.
 
-### 1.1. Phạm vi giả định
+### 1.1. Assumed Scope
 
-- Chỉ thao tác trên staging/sandbox được ghi rõ trong exercise plan.
-- Mọi account, payment, order, message và customer data trong bài đều là synthetic.
-- Không thực hiện thao tác lên production.
-- Không gửi giao dịch thật tới payment provider.
-- Không xóa evidence cần giữ cho debrief hoặc audit.
-- Mọi hành động có side effect phải nằm trong cleanup plan đã được phê duyệt.
+- Operate strictly in the staging/sandbox explicitly named in the exercise plan.
+- All accounts, payments, orders, messages, and customer records in the drill are synthetic.
+- Never execute actions against production.
+- Never send real transactions to payment providers.
+- Never delete evidence required for debriefs or audits.
+- Every side-effecting step must reside in the approved cleanup plan.
 
-Nếu môi trường thực tế không khớp các giả định này, dừng lab và yêu cầu owner xác nhận scope trước khi thực hiện.
+If live conditions diverge from these assumptions, halt the lab and ask the owner to confirm scope before proceeding.
 
-## 2. Phân biệt các hoạt động kết thúc exercise
+## 2. Distinguishing Exercise Close-Out Activities
 
-Các từ thường được dùng thay thế nhau nhưng có ý nghĩa khác nhau:
+These terms are often used loosely yet carry distinct meanings:
 
-| Hoạt động | Mục đích | Ví dụ |
+| Activity | Purpose | Example |
 |---|---|---|
-| Stop | Ngăn exercise tiếp tục tạo hoạt động mới | Dừng inject/controller và traffic generator |
-| Rollback | Hoàn nguyên một thay đổi về trạng thái trước đó | Tắt fault injection, trả routing về cấu hình cũ |
-| Reset | Đưa một thành phần test về baseline đã xác định | Reset feature flag hoặc test fixture |
-| Teardown | Thu hồi tài nguyên được tạo riêng cho exercise | Xóa namespace/workload tạm sau khi giữ evidence |
-| Reconcile | Đối chiếu trạng thái và xử lý các operation/data chưa rõ | Đối chiếu payment test operations |
-| Verify | Thu thập bằng chứng rằng cleanup và recovery đạt yêu cầu | Kiểm tra SLI, queue age, access và alert |
-| Close out | Hoàn tất record, owner handoff và follow-up | Ký cleanup record, giao action còn mở |
+| Stop | Prevent the exercise from generating new activity | Stop injectors/controllers and traffic generators |
+| Rollback | Revert a change to its prior state | Disable fault injection; restore prior routing config |
+| Reset | Return a test component to defined baseline | Reset feature flags or test fixtures |
+| Teardown | Remove resources created solely for the exercise | Delete temporary namespace/workloads after saving evidence |
+| Reconcile | Verify states and disposition unclear operations/data | Reconcile test payment operations |
+| Verify | Gather evidence that cleanup and recovery meet standards | Check SLIs, queue age, access, and alerts |
+| Close out | Finalize records, owner handoffs, and follow-ups | Sign cleanup record; assign open actions |
 
-Không thể teardown trước khi stop workload nếu workload vẫn đang tạo resource hoặc message. Không thể xóa test data trước khi xác nhận evidence đã được lưu và trạng thái operation đã được đối soát. Không thể tuyên bố recovery chỉ vì lệnh rollback trả exit code 0.
+Never tear down workloads before stopping them if they continue creating resources or messages. Never delete test data before confirming evidence is preserved and operation states are reconciled. Never declare recovery simply because a rollback command exited 0.
 
-## 3. Nguyên tắc cleanup an toàn
+## 3. Safe Cleanup Principles
 
-### 3.1. Xác định scope trước khi thay đổi
+### 3.1. Establish Scope Before Making Changes
 
-Mọi tài nguyên cần gắn được với:
+Every resource must tie to:
 
 - Exercise ID.
-- Service/environment/region.
-- Namespace/project/account.
+- Service / environment / region.
+- Namespace / project / account.
 - Owner.
-- Creation/change record.
-- Cleanup action và expected end state.
+- Creation / change record.
+- Cleanup action and expected end state.
 
-Không xóa theo tên gần giống hoặc theo thời gian tạo nếu chưa chứng minh tài nguyên thuộc exercise. Tên resource có thể trùng với tài nguyên dùng chung.
+Never delete based on similar names or creation timestamps without proving the resource belongs to the exercise. Names can collide with shared resources.
 
-### 3.2. Giữ evidence trước khi teardown
+### 3.2. Preserve Evidence Before Teardown
 
-Trước khi xóa workload hoặc dữ liệu:
+Before deleting workloads or data:
 
-- Lưu timeline và decision log.
-- Lưu injects, dashboard snapshots và test outputs cần thiết.
-- Lưu resource inventory và labels.
-- Ghi các thay đổi đã thực hiện.
-- Lưu kết quả test và lỗi phát hiện.
-- Ghi rõ dữ liệu nào cần retention và ai được phép truy cập.
+- Save the timeline and decision log.
+- Save injects, dashboard snapshots, and needed test outputs.
+- Save the resource inventory and labels.
+- Record all changes performed.
+- Save test results and discovered bugs.
+- Specify which data needs retention and who may access it.
 
-Không giữ secret, token hoặc PII trong evidence. Redact dữ liệu nhạy cảm theo policy.
+Never retain secrets, tokens, or PII inside evidence. Redact sensitive fields per policy.
 
-### 3.3. Thực hiện theo thứ tự phụ thuộc
+### 3.3. Execute in Dependency Order
 
-Cleanup phải theo dependency graph. Ví dụ:
+Cleanup must follow the dependency graph. For example:
 
-1. Dừng controller/injector và traffic generator.
-2. Chặn việc tạo thêm test request/message.
-3. Khôi phục fault injection và routing.
-4. Khôi phục consumer/worker theo kế hoạch.
-5. Đối soát dữ liệu và queue.
-6. Thu hồi temporary access.
-7. Xóa resource ephemeral sau khi evidence đã lưu.
-8. Khôi phục alert/silence và monitoring.
-9. Kiểm tra service/business outcome.
+1. Stop controllers/injectors and traffic generators.
+2. Block creation of new test requests/messages.
+3. Revert fault injection and routing.
+4. Resume consumers/workers per plan.
+5. Reconcile data and queues.
+6. Revoke temporary access.
+7. Remove ephemeral resources after evidence is archived.
+8. Restore alerts/silences and monitoring.
+9. Verify service/business outcomes.
 
-Thứ tự cụ thể tùy scenario. Nếu một bước phụ thuộc bước khác, ghi prerequisite rõ trong cleanup plan.
+Exact order depends on the scenario. Document prerequisite dependencies explicitly in the cleanup plan.
 
-### 3.4. Ưu tiên thao tác idempotent và có thể kiểm tra
+### 3.4. Prefer Idempotent, Verifiable Actions
 
-Một cleanup step tốt có thể chạy lại an toàn hoặc có cách xác định đã hoàn tất. Trước khi thực hiện, biết:
+A good cleanup step can re-run safely or check completion explicitly. Before executing, know:
 
 - Current state.
 - Desired state.
 - Action.
 - Expected result.
 - Verification query/check.
-- Owner và rollback nếu cleanup gây lỗi.
+- Owner and rollback if cleanup causes errors.
 
-Không chạy lặp một thao tác restore, replay hoặc delete chỉ vì chưa thấy kết quả ngay. Kiểm tra state trước khi retry.
+Never blindly re-run restore, replay, or delete commands simply because results do not appear instantly. Inspect state before retrying.
 
-### 3.5. Có người chịu trách nhiệm xác nhận
+### 3.5. Maintain Clear Approval Accountability
 
-Người thực hiện command không nhất thiết là người có thẩm quyền xác nhận service đã phục hồi. Ghi rõ:
+The person running commands is not always authorized to certify service recovery. Name:
 
 - Cleanup operator.
-- Exercise Director hoặc coordinator.
+- Exercise Director or coordinator.
 - Service/platform owner.
-- Data/Payment/Security owner khi liên quan.
-- Người xác nhận cuối cùng.
+- Data/Payment/Security owner where relevant.
+- Final approver.
 
-## 4. Preflight: xác nhận bài diễn tập đã dừng
+## 4. Preflight: Confirm the Exercise Has Stopped
 
-Trước khi cleanup, xác nhận exercise đã kết thúc và không còn controller nào phát inject.
+Before cleaning up, confirm the exercise ended and no controller continues emitting injects.
 
-### 4.1. Kiểm tra trạng thái exercise
+### 4.1. Verify Exercise Status
 
-- Exercise Director xác nhận stop/end.
-- Controller xác nhận inject schedule đã disabled.
-- Traffic generator đã dừng và không còn process chạy nền.
-- Fault injection tool đã ngừng tạo lỗi.
-- Không có nhánh scenario đang chờ thực thi.
-- Participant biết exercise đã kết thúc.
-- Kênh exercise không còn được dùng như kênh incident thật.
+- Exercise Director confirms stop/end.
+- Controller confirms inject schedules are disabled.
+- Traffic generators stopped with zero background processes remaining.
+- Fault injection tools stopped injecting errors.
+- No pending scenario branches remain queued.
+- Participants know the exercise ended.
+- Exercise channels are no longer treated as live incident channels.
 
-### 4.2. Kiểm tra incident thật
+### 4.2. Check for Real Incidents
 
-Nếu phát hiện tín hiệu production hoặc customer impact thật:
+If production signals or real customer impacts surface:
 
-1. Dừng cleanup đang chạy nếu có nguy cơ ảnh hưởng hệ thống thật.
-2. Thông báo Safety Lead và service owner.
-3. Chuyển sang incident process chính thức.
-4. Bảo toàn evidence và audit trail.
-5. Chỉ tiếp tục cleanup các tài nguyên exercise khi Incident Commander/service owner xác nhận không ảnh hưởng ứng cứu.
+1. Halt any cleanup that could affect live systems.
+2. Notify the Safety Lead and service owner.
+3. Transition to the formal incident process.
+4. Preserve evidence and audit trails.
+5. Resume cleaning up exercise resources only once the Incident Commander / service owner confirms it will not interfere with response.
 
-Không để hoạt động dọn dẹp làm gián đoạn phản ứng với incident thật.
+Never let cleanup disrupt live incident response.
 
-### 4.3. Chốt danh sách người thực hiện
+### 4.3. Lock the Executor List
 
-Xác định ai đang giữ:
+Identify everyone holding:
 
-- Temporary admin role.
-- Break-glass access được cấp cho exercise.
-- Session hoặc token test.
-- Quyền thay đổi feature flag/routing.
-- Quyền truy cập namespace/project.
+- Temporary admin roles.
+- Break-glass access granted for the exercise.
+- Test sessions or tokens.
+- Feature flag/routing modification rights.
+- Namespace/project access.
 
-Thông báo thời điểm bắt đầu cleanup và kênh phối hợp. Không thu hồi quyền đang cần cho cleanup operator trước khi hoàn tất các bước phụ thuộc vào quyền đó.
+Announce cleanup start time and coordination channel. Never revoke permissions needed by cleanup operators before steps relying on those permissions finish.
 
-## 5. Lập inventory theo Exercise ID
+## 5. Build an Inventory by Exercise ID
 
-Inventory là danh sách đầy đủ những gì được tạo, thay đổi, tạm dừng hoặc silence trong exercise.
+The inventory lists everything created, modified, paused, or silenced during the exercise.
 
-### 5.1. Nhóm tài nguyên cần kiểm tra
+### 5.1. Resource Categories to Inspect
 
-| Nhóm | Ví dụ |
+| Category | Examples |
 |---|---|
-| Compute/container | Namespace, pod, deployment, job, node pool tạm |
-| Network/traffic | Route, ingress, DNS, firewall rule, service mesh fault |
-| Configuration | Feature flag, environment variable, config map, parameter |
-| Data | Synthetic row, object, snapshot, test schema, fixture |
-| Messaging | Queue, topic, consumer group, offset, DLQ, paused worker |
-| Identity/access | User, service account, role, token, temporary policy |
-| Observability | Alert silence, dashboard, recording rule, synthetic monitor |
-| Automation | Fault injector, load generator, scheduled job, webhook |
-| External sandbox | Mock provider account, callback URL, test transaction |
-| Collaboration | Exercise channel, incident record, temporary bridge |
-| Cost/resource | Volume, snapshot, reserved capacity, temporary cluster |
+| Compute/container | Temporary namespaces, pods, deployments, jobs, node pools |
+| Network/traffic | Routes, ingresses, DNS, firewall rules, service mesh faults |
+| Configuration | Feature flags, env vars, ConfigMaps, parameters |
+| Data | Synthetic rows, objects, snapshots, test schemas, fixtures |
+| Messaging | Queues, topics, consumer groups, offsets, DLQs, paused workers |
+| Identity/access | Users, service accounts, roles, tokens, temporary policies |
+| Observability | Alert silences, dashboards, recording rules, synthetic monitors |
+| Automation | Fault injectors, load generators, scheduled jobs, webhooks |
+| External sandbox | Mock provider accounts, callback URLs, test transactions |
+| Collaboration | Exercise channels, incident records, temporary bridges |
+| Cost/resources | Volumes, snapshots, reserved capacity, temporary clusters |
 
-### 5.2. Dùng nhãn và registry
+### 5.2. Use Labels and Registries
 
-Ví dụ metadata:
+Example metadata:
 
-- exercise_id: DRILL-INC-004
-- owner_team: checkout-reliability
-- environment: staging
-- created_by: exercise-controller
-- expires_at: thời điểm dự kiến kết thúc
-- cleanup_status: pending
+- `exercise_id`: `DRILL-INC-004`
+- `owner_team`: `checkout-reliability`
+- `environment`: `staging`
+- `created_by`: `exercise-controller`
+- `expires_at`: expected end timestamp
+- `cleanup_status`: `pending`
 
-Nếu tài nguyên không có label, dùng change record, audit log và owner confirmation để xác định. Không tự gán nhãn cho resource chưa rõ nguồn gốc rồi xóa theo label.
+When resources lack labels, use change records, audit logs, and owner confirmation to verify origin. Never slap labels onto unknown resources just to delete them by label.
 
-### 5.3. Phân loại inventory
+### 5.3. Classify Inventory Items
 
-Mỗi item có thể thuộc một trạng thái:
+Each item falls into one category:
 
-- Created: tạo mới cho exercise.
-- Modified: tài nguyên có sẵn đã bị thay đổi.
-- Paused/disabled: thành phần đã bị tạm dừng.
-- External: tài nguyên ở sandbox/vendor khác.
-- Evidence-only: cần giữ để phục vụ debrief/audit.
-- Shared: tài nguyên dùng chung, cần owner phê duyệt.
+- Created: newly provisioned for the exercise.
+- Modified: pre-existing resource that was altered.
+- Paused/disabled: component temporarily halted.
+- External: resource in another sandbox or vendor system.
+- Evidence-only: retained for debrief/audit.
+- Shared: multi-team resource requiring owner approval.
 
-### 5.4. Mẫu inventory
+### 5.4. Sample Inventory
 
-| Resource ID | Loại | Trạng thái trước exercise | Trạng thái hiện tại | Desired state | Owner |
+| Resource ID | Type | Pre-Exercise State | Current State | Desired State | Owner |
 |---|---|---|---|---|---|
-| drill-004-ns | Namespace | Không tồn tại | Có workload test | Đã lưu evidence rồi xóa | Platform |
-| checkout-fault-004 | Fault injector | Disabled | Enabled | Disabled | SRE |
-| checkout-test-flag | Feature flag | Off | On cho test tenant | Off | Checkout |
-| consumer-checkout-test | Consumer | Running | Paused | Running, lag bình thường | Messaging |
-| silence-drill-004 | Alert silence | Không có | Active | Removed/expired | Observability |
-| drill-004-role | Temporary role | Không tồn tại | Granted | Revoked | IAM |
-| payment-fixture-004 | Mock endpoint | Không tồn tại | Active | Disabled | Payment |
+| `drill-004-ns` | Namespace | Did not exist | Contains test workloads | Delete after archiving evidence | Platform |
+| `checkout-fault-004` | Fault injector | Disabled | Enabled | Disabled | SRE |
+| `checkout-test-flag` | Feature flag | Off | On for test tenant | Off | Checkout |
+| `consumer-checkout-test` | Consumer | Running | Paused | Running; normal lag | Messaging |
+| `silence-drill-004` | Alert silence | Absent | Active | Removed/expired | Observability |
+| `drill-004-role` | Temporary role | Did not exist | Granted | Revoked | IAM |
+| `payment-fixture-004` | Mock endpoint | Did not exist | Active | Disabled | Payment |
 
-Đây là inventory minh họa. Lab cần dùng đúng resource IDs trong môi trường giả lập được cấp.
+This inventory is illustrative. Labs must use actual resource IDs from the assigned sandbox.
 
-## 6. Chụp trạng thái và baseline trước cleanup
+## 6. Capture Pre-Cleanup State and Baseline
 
-Trước khi rollback hoặc teardown, ghi lại trạng thái hiện tại để có thể phân biệt side effect của exercise với trạng thái baseline.
+Before rolling back or tearing down, record current state so exercise side effects stay distinguishable from baseline.
 
-### 6.1. Snapshot cần thu thập
+### 6.1. Snapshots to Capture
 
-- Resource list và labels.
+- Resource lists and labels.
 - Feature flag/config values.
-- Traffic routes và serving revision.
-- Consumer state, offsets, queue depth/age.
-- Test data counts và reconciliation state.
-- Alert rules, silences và notification routes.
-- IAM grants, temporary identities và session list.
+- Traffic routes and serving revisions.
+- Consumer states, offsets, queue depth/age.
+- Test data counts and reconciliation status.
+- Alert rules, silences, and notification routes.
+- IAM grants, temporary identities, and active sessions.
 - External webhook/test provider state.
-- Service SLI/SLO và platform health.
-- Cost/resource usage nếu có.
+- Service SLIs/SLOs and platform health.
+- Cost/resource utilization if relevant.
 
-### 6.2. So sánh baseline
+### 6.2. Compare Against Baseline
 
-Baseline có thể lấy từ:
+Baselines come from:
 
-- Pre-exercise snapshot.
-- Change record.
-- Configuration repository.
+- Pre-exercise snapshots.
+- Change records.
+- Configuration repositories.
 - Infrastructure-as-code state.
-- Service catalog.
-- Dashboard đã được xác nhận.
-- Owner-provided expected state.
+- Service catalogs.
+- Verified dashboards.
+- Owner-supplied expected state.
 
-Nếu không có baseline, ghi rõ uncertainty và yêu cầu owner xác nhận. Không tự đoán giá trị trước exercise.
+If baseline is missing, note the uncertainty and ask the owner to verify. Never guess pre-exercise values.
 
-### 6.3. Bảo toàn audit
+### 6.3. Preserve Audit Trails
 
-Lưu:
+Record:
 
-- Ai đã thay đổi gì.
-- Thời điểm thay đổi.
-- Tool/API được dùng.
-- Trạng thái trước và sau.
-- Approval reference.
-- Cleanup action.
+- Who changed what.
+- Change timestamps.
+- Tools/APIs used.
+- Before and after states.
+- Approval references.
+- Cleanup actions.
 
-Không xóa audit record cùng lúc với resource test.
+Never delete audit records alongside test resources.
 
-## 7. Dừng automation và nguồn tạo tải
+## 7. Stop Automation and Load Sources
 
-Đây thường là bước đầu tiên của teardown sau khi đã chốt inventory.
+This is normally the first teardown step after locking the inventory.
 
-### 7.1. Dừng traffic generator
+### 7.1. Stop Traffic Generators
 
-Xác nhận:
+Confirm:
 
-- Process/job không còn chạy.
-- Không còn retry loop.
-- Scheduled task/cron đã disabled.
-- Không có client script chạy ở máy participant.
-- Synthetic request rate trở về baseline.
-- Không còn request mới đến mock provider.
+- Processes/jobs stopped running.
+- Zero retry loops remain.
+- Scheduled tasks/crons disabled.
+- No client scripts still running on participant laptops.
+- Synthetic request rate returned to baseline.
+- Zero new requests hitting mock providers.
 
-Chỉ kill process không đủ nếu controller có khả năng khởi động lại job. Cần disable schedule/automation source trước, sau đó xác nhận không còn worker đang chạy.
+Killing a process alone fails if a controller respawns the job. Disable schedules/automation sources first, then confirm zero workers remain running.
 
-### 7.2. Dừng fault injector
+### 7.2. Stop Fault Injectors
 
-Kiểm tra:
+Check:
 
 - Latency injection.
-- Packet loss hoặc network delay.
+- Packet loss or network delay.
 - CPU/memory stress.
-- Dependency failure simulation.
-- Chaos experiment schedule.
-- Sidecar/proxy fault policy.
-- Fault injection agent trên cluster/host.
+- Dependency failure simulations.
+- Chaos experiment schedules.
+- Sidecar/proxy fault policies.
+- Cluster/host fault injection agents.
 
-Xác nhận cả control plane lẫn data plane. Controller báo “stopped” nhưng sidecar policy vẫn được áp dụng là chưa hoàn tất.
+Verify both control plane and data plane. A controller reporting "stopped" while sidecar policies remain active is incomplete cleanup.
 
-### 7.3. Dừng scheduled inject và webhook
+### 7.3. Stop Scheduled Injects and Webhooks
 
 - Disable future inject jobs.
-- Hủy callback còn pending.
-- Tắt mock webhook.
-- Xóa subscription tạm nếu không còn cần.
-- Kiểm tra dead-letter hoặc retry của webhook.
+- Cancel pending callbacks.
+- Disable mock webhooks.
+- Remove temporary subscriptions no longer needed.
+- Inspect webhook dead-letter or retry queues.
 
-Giữ lại delivery log cần thiết trước khi xóa endpoint.
+Archive needed delivery logs before removing endpoints.
 
-## 8. Khôi phục fault injection, routing và cấu hình
+## 8. Revert Fault Injection, Routing, and Config
 
-Các thay đổi có thể tồn tại ngoài workload tạm. Cần khôi phục từng lớp và xác minh effective state.
+Changes can persist outside temporary workloads. Restore layer by layer and verify effective state.
 
-### 8.1. Network và traffic
+### 8.1. Network and Traffic
 
-Kiểm tra:
+Check:
 
-- Service route/ingress.
-- DNS override.
-- Traffic split/weight.
-- Service mesh fault policy.
-- Firewall/security group rule.
-- Proxy configuration.
-- Load balancer target.
-- Egress route và test endpoint.
+- Service routes/ingresses.
+- DNS overrides.
+- Traffic splits/weights.
+- Service mesh fault policies.
+- Firewall/security group rules.
+- Proxy configurations.
+- Load balancer targets.
+- Egress routes and test endpoints.
 
-So sánh với approved baseline. Không đặt route về một giá trị “mặc định” nếu service owner đã có change khác trong lúc exercise.
+Compare against approved baseline. Never reset a route to a generic "default" if the service owner applied another valid change during the drill.
 
-### 8.2. Feature flag và configuration
+### 8.2. Feature Flags and Configuration
 
-Kiểm tra:
+Check:
 
-- Flag chỉ dành cho test tenant.
-- Kill switch hoặc degradation mode.
-- Retry budget/timeout override.
-- Rate limit.
-- Circuit breaker.
-- Environment/config parameter.
-- Dynamic config và remote config cache.
+- Test-tenant-scoped flags.
+- Kill switches or degradation modes.
+- Retry budget/timeout overrides.
+- Rate limits.
+- Circuit breakers.
+- Environment/config parameters.
+- Dynamic config and remote config caches.
 
-Khôi phục đúng giá trị trước exercise hoặc giá trị mới đã được change owner phê duyệt. Nếu có change production/staging khác xảy ra đồng thời, phối hợp owner trước khi ghi đè.
+Restore exact pre-exercise values or newer values approved by the change owner. If concurrent staging/production changes happened, coordinate with owners before overwriting.
 
-### 8.3. Scaling và capacity
+### 8.3. Scaling and Capacity
 
-Kiểm tra:
+Check:
 
-- Replica count.
-- Autoscaling min/max.
+- Replica counts.
+- Autoscaling min/max bounds.
 - Reserved capacity.
-- Node pool tạm.
-- Resource quota.
+- Temporary node pools.
+- Resource quotas.
 - Worker concurrency.
 - Connection pool overrides.
 
-Không giảm capacity về baseline trước khi xác nhận traffic generator đã dừng và workload còn lại ổn định. Nếu service đang cần capacity cao hơn vì thay đổi hợp lệ khác, không ép trở về snapshot cũ.
+Never scale capacity down before confirming traffic generators stopped and remaining workloads stabilized. If the service requires higher capacity due to another valid change, do not force it back to an old snapshot.
 
-### 8.4. Verify effective state
+### 8.4. Verify Effective State
 
-Đối chiếu:
+Compare:
 
 - Desired configuration.
-- Control plane reported state.
+- Control-plane reported state.
 - Runtime state.
 - User/business metrics.
 
-Một config đã merge chưa chứng minh mọi instance đã nhận cấu hình. Một traffic rule đã update chưa chứng minh request thực tế đi theo route mong muốn.
+Merged config does not prove every instance loaded it. An updated traffic rule does not prove live requests follow the expected path.
 
-## 9. Khôi phục queue, consumer và worker
+## 9. Restore Queues, Consumers, and Workers
 
-Consumer bị pause hoặc message synthetic còn trong queue có thể gây tác động sau khi exercise kết thúc.
+Paused consumers or leftover synthetic messages can cause trouble long after the exercise ends.
 
-### 9.1. Kiểm tra trước khi resume
+### 9.1. Checks Before Resuming
 
-- Consumer group/partition nào bị pause?
-- Offset có bị thay đổi không?
-- Có message synthetic hoặc test-only event không?
-- Có duplicate/retry/DLQ message không?
-- Schema/handler có tương thích với message còn lại?
-- Downstream đã sẵn sàng chưa?
-- Có risk replay side effect không?
+- Which consumer groups/partitions were paused?
+- Were offsets altered?
+- Are synthetic messages or test-only events present?
+- Are duplicate/retry/DLQ messages present?
+- Do schemas/handlers match remaining messages?
+- Is downstream ready?
+- Is there replay side-effect risk?
 
-### 9.2. Phân loại message
+### 9.2. Classify Messages
 
-- Synthetic message có thể xóa theo policy sau khi evidence được lưu.
-- Message test đã được xử lý cần đối soát output.
-- Message bị retry cần xác định có thể replay an toàn hay không.
-- DLQ cần giữ để phân tích hoặc xử lý theo owner.
-- Message không rõ nguồn gốc không được xóa chỉ vì xuất hiện trong cửa sổ exercise.
+- Synthetic messages may be deleted per policy after saving evidence.
+- Processed test messages need output reconciliation.
+- Retried messages need safety review before replaying.
+- DLQ items should be retained for analysis or handled by the owner.
+- Unknown-origin messages must never be deleted solely because they fell within the exercise window.
 
-### 9.3. Resume consumer
+### 9.3. Resume Consumers
 
-1. Xác nhận traffic generator đã dừng.
-2. Kiểm tra queue/topic và consumer config.
-3. Xác định test message cần giữ, loại bỏ hoặc quarantine.
-4. Owner phê duyệt replay/cleanup nếu có side effect.
-5. Resume consumer theo runbook.
-6. Theo dõi processing rate, oldest age, lag và DLQ.
-7. Xác minh downstream outcome.
+1. Confirm traffic generators are stopped.
+2. Check queue/topic and consumer configs.
+3. Identify test messages to retain, purge, or quarantine.
+4. Obtain owner approval for any side-effecting replay/cleanup.
+5. Resume consumers per runbook.
+6. Monitor processing rate, oldest age, lag, and DLQ.
+7. Verify downstream outcomes.
 
-Không reset offset hoặc purge queue để làm dashboard sạch nếu chưa có approval và data reconciliation.
+Never reset offsets or purge queues just to tidy dashboards without approval and data reconciliation.
 
-### 9.4. Điều kiện hoàn tất queue cleanup
+### 9.4. Queue Cleanup Completion Criteria
 
-- Consumer state đúng baseline/desired state.
-- Backlog và oldest age đạt ngưỡng đã định.
-- Không còn test message ngoài inventory.
-- DLQ được xử lý hoặc có owner/expiry rõ.
-- Không phát sinh duplicate side effect.
-- Downstream đã xác nhận output hợp lệ.
+- Consumer state matches baseline/desired state.
+- Backlog and oldest age within defined thresholds.
+- No uninventoried test messages remain.
+- DLQs handled or assigned clear owners/expiries.
+- Zero duplicate side effects created.
+- Downstream confirms valid outputs.
 
-## 10. Đối soát và dọn dữ liệu synthetic
+## 10. Reconcile and Clean Up Synthetic Data
 
-Data cleanup phải bảo toàn evidence và tránh xóa nhầm dữ liệu thật.
+Data cleanup must protect evidence while avoiding accidental deletion of real records.
 
-### 10.1. Xác định nguồn dữ liệu
+### 10.1. Identify Data Stores
 
-Inventory theo:
+Inventory across:
 
-- Database/schema/table.
-- Tenant/test account.
-- Object storage bucket/prefix.
-- Cache/key prefix.
-- Search index.
-- Event store.
-- Queue/topic.
-- Audit log.
-- Mock provider fixture.
+- Databases/schemas/tables.
+- Tenants/test accounts.
+- Object storage buckets/prefixes.
+- Cache keys/prefixes.
+- Search indices.
+- Event stores.
+- Queues/topics.
+- Audit logs.
+- Mock provider fixtures.
 
-### 10.2. Dùng correlation và exercise ID
+### 10.2. Use Correlation and Exercise IDs
 
-Ưu tiên record có exercise ID hoặc test tenant. Nếu chỉ có timestamp, correlation ID hoặc naming convention, cần kết hợp nhiều nguồn để xác minh. Không xóa mọi record trong khoảng thời gian diễn tập vì có thể có dữ liệu staging hợp lệ của nhóm khác.
+Prefer records tagged with exercise IDs or test tenants. When relying on timestamps, correlation IDs, or naming patterns, corroborate across multiple sources. Never delete every record within the drill time window, as other teams' valid staging data may coexist.
 
-### 10.3. Trước khi xóa
+### 10.3. Before Deleting
 
-- Xác nhận record thuộc exercise.
-- Lưu evidence cần retention.
-- Đối soát logical operation và side effect.
-- Xác định record có liên kết với downstream không.
-- Xác định retention policy.
-- Có approval từ Data/Service Owner nếu thao tác có tác động.
-- Chạy preview/count trước.
+- Confirm records belong to the exercise.
+- Archive evidence required by retention.
+- Reconcile logical operations and side effects.
+- Identify downstream linked records.
+- Check retention policies.
+- Obtain Data/Service Owner approval for impactful mutations.
+- Run preview/count queries first.
 
-### 10.4. Ví dụ truy vấn kiểm tra, không xóa
+### 10.4. Example Read-Only Inspection Queries (No Deletion)
 
 ```sql
--- Chỉ kiểm tra số lượng record thuộc exercise trong schema test.
--- Thay schema/table/column bằng tên đã được owner xác nhận.
+-- Inspect exercise record counts strictly within the test schema.
+-- Replace schema/table/column with owner-verified names.
 SELECT
     exercise_id,
     COUNT(*) AS record_count
@@ -462,7 +462,7 @@ FROM staging_test.payment_operations
 WHERE exercise_id = 'DRILL-INC-004'
 GROUP BY exercise_id;
 
--- Kiểm tra trạng thái logical operation trước khi cleanup.
+-- Inspect logical operation statuses before cleanup.
 SELECT
     final_status,
     COUNT(*) AS operation_count
@@ -471,366 +471,366 @@ WHERE exercise_id = 'DRILL-INC-004'
 GROUP BY final_status;
 ```
 
-Các truy vấn trên chỉ minh họa read-only inspection. Việc xóa/repair dữ liệu phải tuân thủ data owner approval, transaction strategy, retention và recovery policy.
+These queries illustrate read-only inspection only. Any deletion or repair must follow data owner approvals, transaction strategies, retention rules, and recovery policies.
 
-### 10.5. Kiểm tra side effect ngoài database
+### 10.5. Check Off-Database Side Effects
 
-Payment/order test có thể tạo:
+Test payments/orders may have generated:
 
-- Email/SMS giả lập.
-- Webhook callback.
-- Notification event.
-- Inventory reservation.
-- Search/index update.
-- Analytics event.
-- Partner sandbox record.
+- Simulated emails/SMS.
+- Webhook callbacks.
+- Notification events.
+- Inventory reservations.
+- Search/index updates.
+- Analytics events.
+- Partner sandbox records.
 
-Xóa record nguồn không tự động xóa side effect ở downstream. Cần đối soát theo logical operation ID và owner từng hệ thống.
+Deleting source rows does not undo downstream side effects. Reconcile by logical operation ID with each system's owner.
 
-## 11. Thu hồi temporary identity và quyền truy cập
+## 11. Revoke Temporary Identities and Access
 
-Quyền tạm có thể tồn tại lâu hơn buổi diễn tập nếu không có expiry hoặc cleanup record.
+Temporary privileges outlive exercises unless tracked with expiries and cleanup records.
 
-### 11.1. Inventory identity
+### 11.1. Identity Inventory
 
-- Temporary user.
-- Service account.
-- IAM role binding.
-- Kubernetes RoleBinding/ClusterRoleBinding.
-- API token.
-- SSH certificate/key.
-- Cloud session.
-- Break-glass grant.
-- Test webhook secret.
-- Vendor sandbox credential.
+- Temporary users.
+- Service accounts.
+- IAM role bindings.
+- Kubernetes RoleBindings/ClusterRoleBindings.
+- API tokens.
+- SSH certificates/keys.
+- Cloud sessions.
+- Break-glass grants.
+- Test webhook secrets.
+- Vendor sandbox credentials.
 
-### 11.2. Thứ tự thu hồi
+### 11.2. Revocation Sequence
 
-1. Xác định cleanup operator còn cần quyền nào.
-2. Hoàn tất thao tác cần quyền đó.
+1. Identify which permissions cleanup operators still require.
+2. Complete steps needing those permissions.
 3. Revoke temporary grants.
-4. Invalidate session/token theo policy.
-5. Rotate secret nếu đã bị lộ hoặc dùng chung không đúng phạm vi.
-6. Kiểm tra access audit và active sessions.
-7. Xác nhận không còn identity test có quyền ngoài dự kiến.
+4. Invalidate sessions/tokens per policy.
+5. Rotate secrets if exposed or shared out of scope.
+6. Audit access logs and active sessions.
+7. Confirm no test identity retains unexpected privileges.
 
-Không thu hồi quyền của cleanup operator giữa chừng khiến họ mất khả năng hoàn tất hoặc xác minh. Cũng không giữ quyền tạm chỉ vì tiện cho lần sau.
+Never revoke an operator's access mid-cleanup and lock them out of finishing or verifying. Equally, never leave temporary access active for convenience next time.
 
-### 11.3. Kiểm tra quyền còn sót
+### 11.3. Check Lingering Permissions
 
-Đối chiếu grant list trước và sau exercise. Nếu một role được thêm vào group dùng chung, cần xác định membership và session đã được cập nhật ở mọi lớp. Revoke ở một control plane có thể chưa vô hiệu hóa session đang tồn tại.
+Compare grant lists before and after the exercise. If a role was added to a shared group, verify membership and sessions updated across every layer. Revoking at one control plane may leave existing sessions active.
 
-### 11.4. Không ghi secret vào cleanup record
+### 11.4. Never Put Secrets in Cleanup Records
 
-Ghi credential ID/secret reference và hành động thu hồi, không ghi giá trị secret. Nếu phát hiện secret xuất hiện trong log/chat/artifact, xử lý như một security exposure theo policy.
+Record credential IDs / secret references and revocation actions—never raw secret values. If any secret leaked into logs, chat, or artifacts, treat it as a security exposure per policy.
 
-## 12. Khôi phục monitoring, alerting và communication
+## 12. Restore Monitoring, Alerting, and Communications
 
-Exercise thường silence alert hoặc tạo dashboard tạm. Những thay đổi này có thể che giấu incident thật nếu không được khôi phục.
+Exercises commonly silence alerts or add temporary dashboards. Leaving those changes active can blind teams to real incidents.
 
-### 12.1. Alert và silence
+### 12.1. Alerts and Silences
 
-Kiểm tra:
+Check:
 
-- Silence có expiry tự động hay không.
-- Silence nào được tạo theo exercise ID.
-- Alert rule nào bị disable.
-- Routing/notification có bị đổi không.
-- Maintenance window có còn active.
-- Synthetic monitor có bị pause.
-- Escalation schedule có còn đúng.
+- Whether silences auto-expire.
+- Which silences carry the exercise ID.
+- Which alert rules were disabled.
+- Whether routing/notifications changed.
+- Whether maintenance windows remain active.
+- Whether synthetic monitors were paused.
+- Whether escalation schedules remain accurate.
 
-Xóa silence exercise sau khi controller xác nhận đã kết thúc. Không xóa silence/maintenance window của change khác nếu chưa xác minh owner.
+Remove exercise silences once the controller confirms the drill ended. Never delete silences or maintenance windows owned by other changes without owner confirmation.
 
-### 12.2. Dashboard và recording rules
+### 12.2. Dashboards and Recording Rules
 
-- Khôi phục dashboard filter/default.
-- Gỡ test-only panel nếu không còn cần.
-- Đảm bảo recording rule và alert query không tham chiếu metric đã retire.
-- Xác nhận telemetry pipeline nhận dữ liệu bình thường.
-- Kiểm tra no-data không bị hiển thị thành zero.
+- Restore default dashboard filters.
+- Remove test-only panels if no longer needed.
+- Ensure recording rules and alert queries do not reference retired metrics.
+- Confirm telemetry pipelines ingest normally.
+- Verify no-data states are not rendered as zeros.
 
-### 12.3. Kênh communication
+### 12.3. Communication Channels
 
-- Đánh dấu exercise channel là hoàn tất.
-- Cập nhật incident record với nhãn EXERCISE/CLOSED.
-- Không để status page/customer channel chứa nội dung giả lập.
-- Thu hồi bridge/meeting link tạm nếu không còn cần.
-- Lưu transcript theo policy và quyền truy cập.
-- Thông báo kết thúc exercise cho các đội tham gia.
+- Mark exercise channels completed.
+- Tag incident records `EXERCISE`/`CLOSED`.
+- Confirm status pages and customer channels hold zero simulated content.
+- Close temporary bridges/meeting links no longer needed.
+- Archive transcripts per policy and access controls.
+- Notify participating teams that the exercise is closed.
 
-### 12.4. Kiểm tra bằng alert test
+### 12.4. Verify with Alert Tests
 
-Nếu policy cho phép, dùng test notification hoặc synthetic alert có nhãn TEST để xác nhận:
+If policy permits, send a `TEST`-labeled test notification or synthetic alert to verify:
 
-- Rule evaluation hoạt động.
-- Notification tới đúng route.
-- On-call schedule đúng.
-- Acknowledgement và escalation hoạt động.
+- Rule evaluation works.
+- Notifications hit the right route.
+- On-call schedule is accurate.
+- Acknowledgement and escalation work.
 
-Không tạo page giả trong production nếu chưa có quy trình test alert được phê duyệt.
+Never trigger fake pages in production without an approved alert-testing procedure.
 
-## 13. Thu hồi tài nguyên ephemeral và external sandbox
+## 13. Tear Down Ephemeral and External Sandbox Resources
 
-Sau khi các dependency và evidence đã được xử lý, thu hồi tài nguyên chỉ phục vụ exercise.
+Once dependencies and evidence are handled, decommission resources provisioned solely for the exercise.
 
-### 13.1. Compute và container
+### 13.1. Compute and Containers
 
-- Namespace/project tạm.
-- Deployment, Job, CronJob.
-- Pod và service.
-- Temporary node pool.
-- Ephemeral volume.
-- Container registry artifact nếu policy cho phép xóa.
+- Temporary namespaces/projects.
+- Deployments, Jobs, CronJobs.
+- Pods and services.
+- Temporary node pools.
+- Ephemeral volumes.
+- Container registry artifacts if retention policy permits deletion.
 
-Kiểm tra volume có chứa evidence hoặc snapshot cần retention trước khi xóa.
+Check whether volumes hold evidence or snapshots needing retention before deleting.
 
-### 13.2. Cloud resource
+### 13.2. Cloud Resources
 
-- VM/instance.
-- Load balancer.
-- IP address.
-- Security group/rule.
-- Object storage prefix.
-- Snapshot/image.
-- Temporary database.
-- Secret/config object.
+- VMs/instances.
+- Load balancers.
+- IP addresses.
+- Security groups/rules.
+- Object storage prefixes.
+- Snapshots/images.
+- Temporary databases.
+- Secret/config objects.
 - Reserved capacity.
 
-### 13.3. External sandbox
+### 13.3. External Sandboxes
 
-- Mock payment provider.
-- Webhook endpoint.
-- Vendor test tenant.
-- Synthetic email/SMS sink.
-- Test DNS record.
-- Callback subscription.
+- Mock payment providers.
+- Webhook endpoints.
+- Vendor test tenants.
+- Synthetic email/SMS sinks.
+- Test DNS records.
+- Callback subscriptions.
 
-Nếu tài nguyên do vendor quản lý, owner cần xác nhận trạng thái từ phía vendor; không coi API request revoke là bằng chứng cuối nếu chưa có response/audit.
+For vendor-managed resources, obtain owner confirmation from the vendor side; never treat an API delete call as final proof without response/audit confirmation.
 
-### 13.4. Dọn resource theo allowlist
+### 13.4. Clean Up via Allowlist
 
-Chỉ thu hồi resource có inventory entry, owner và cleanup action được duyệt. Không dùng wildcard rộng hoặc xóa toàn bộ tài nguyên có prefix chung nếu nhiều exercise/team có thể dùng prefix đó.
+Delete only resources with an inventory entry, owner, and approved cleanup action. Never use broad wildcards or delete everything sharing a prefix if other teams/exercises may use that prefix.
 
-### 13.5. Kiểm tra orphan
+### 13.5. Hunt for Orphans
 
-Sau teardown, tìm:
+Post-teardown, search for:
 
-- Resource còn label exercise ID.
-- Resource không có owner.
-- Volume/snapshot không còn attachment.
-- Public IP hoặc load balancer không còn target.
-- Temporary role binding.
-- Scheduled job không còn owner.
-- DNS/route/webhook còn trỏ tới test endpoint.
-- Cost anomaly hoặc resource utilization bất thường.
+- Resources still tagged with the exercise ID.
+- Unowned resources.
+- Unattached volumes/snapshots.
+- Targetless public IPs or load balancers.
+- Temporary role bindings.
+- Unowned scheduled jobs.
+- DNS/routes/webhooks still pointing to test endpoints.
+- Cost anomalies or unusual resource usage.
 
-## 14. Xác minh service sau cleanup
+## 14. Post-Cleanup Service Verification
 
-Cleanup chỉ hoàn tất khi xác nhận hệ thống trở về desired state và không có side effect ngoài dự kiến.
+Cleanup is complete only when the system returns to desired state with zero unintended side effects.
 
-### 14.1. Kiểm tra theo lớp
+### 14.1. Layer-by-Layer Checks
 
-| Lớp | Cần xác minh |
+| Layer | What to Verify |
 |---|---|
 | Application | Health, error rate, latency, serving revision, feature flags |
-| Traffic/network | Route, DNS, ingress, firewall, mesh policy |
-| Compute | Workload, replica, autoscaling, resource quota |
-| Dependency | Database, cache, broker, identity, provider |
-| Queue/worker | Consumer active, lag, oldest age, DLQ, processing rate |
+| Traffic/network | Routes, DNS, ingress, firewalls, mesh policies |
+| Compute | Workloads, replicas, autoscaling, resource quotas |
+| Dependencies | Databases, caches, brokers, identity, providers |
+| Queue/worker | Active consumers, lag, oldest age, DLQ, processing rate |
 | Data | Synthetic records, reconciliation, invariants, downstream projections |
 | Security/access | Temporary grants revoked, sessions invalidated, secrets safe |
-| Observability | Alert active, silence removed, telemetry fresh, routing valid |
-| External | Mock endpoint disabled, webhook/test transaction closed |
-| Cost | Ephemeral resource removed, usage returned to expected range |
+| Observability | Alerts active, silences cleared, fresh telemetry, valid routing |
+| External | Mock endpoints disabled, test webhooks/transactions closed |
+| Cost | Ephemeral resources removed; usage back in expected band |
 
-### 14.2. Service health không đủ
+### 14.2. Service Health Alone Is Not Enough
 
-Một endpoint có thể healthy nhưng:
+An API endpoint may report healthy while:
 
-- Queue còn backlog.
-- Payment operation còn unknown.
-- Data projection chưa đồng bộ.
-- Test tenant còn feature flag.
-- Alert vẫn bị silence.
-- Temporary credential vẫn hoạt động.
+- Queues hold backlog.
+- Payment operations remain `unknown`.
+- Data projections lag out of sync.
+- Test tenants still carry feature flags.
+- Alerts stay silenced.
+- Temporary credentials remain valid.
 
-Vì vậy, xác minh phải bao gồm business journey, data integrity, downstream và security/access.
+Therefore, verification must span business journeys, data integrity, downstream systems, and security/access.
 
-### 14.3. Stable observation window
+### 14.3. Stable Observation Window
 
-Theo dõi service trong một khoảng thời gian phù hợp với traffic pattern và failure mode:
+Observe the service over a window suited to traffic patterns and failure modes:
 
-- SLI/SLO trở lại baseline/target.
-- Không có error spike sau khi fault injection tắt.
-- Queue age/lag ổn định.
-- Không có retry storm hoặc duplicate side effect.
-- Alert và synthetic monitor hoạt động.
-- Telemetry freshness đạt.
+- SLIs/SLOs back to baseline/targets.
+- No error spikes after fault injection stops.
+- Queue age/lag steady.
+- Zero retry storms or duplicate side effects.
+- Alerts and synthetic monitors operational.
+- Telemetry freshness meets requirements.
 
-Stable window không có một giá trị chung cho mọi service. Service owner cần xác định trước trong exercise plan hoặc recovery policy.
+There is no single universal stability window. Service owners define it upfront in the exercise plan or recovery policy.
 
-### 14.4. Kiểm tra ngoài phạm vi
+### 14.4. Out-of-Scope Spot Check
 
-So sánh region, tenant hoặc service không nằm trong exercise scope để phát hiện side effect lan rộng. Nếu thấy thay đổi ngoài dự kiến, dừng close-out và mở incident/change record phù hợp.
+Compare regions, tenants, and services outside exercise scope to spot unintended spillover. If unexpected changes appear, halt close-out and open an appropriate incident or change record.
 
-## 15. Tiêu chí xác nhận không còn tác động ngoài dự kiến
+## 15. Criteria Confirming Zero Unintended Impact
 
-Một checklist có thể được dùng làm exit gate:
+Use this exit gate checklist:
 
-1. Không còn exercise injector, load generator hoặc scheduled inject hoạt động.
-2. Không còn route, flag, network fault hoặc config override của exercise.
-3. Consumer/worker ở desired state; queue và DLQ được xử lý hoặc có owner.
-4. Synthetic data được đối soát và xử lý theo retention.
-5. Không còn external test transaction/webhook đang hoạt động.
-6. Temporary identity, role, token và session được thu hồi.
-7. Alert, silence, notification route và synthetic monitor hoạt động đúng.
-8. Resource ephemeral được xóa hoặc có owner/expiry exception.
-9. Service SLI, business journey và downstream recovery criteria đạt.
-10. Không có residual impact ngoài scope; ngoại lệ còn lại có owner và hạn.
-11. Evidence đã lưu và cleanup record hoàn tất.
-12. Service owner/Exercise Director xác nhận kết thúc.
+1. No exercise injectors, load generators, or scheduled injects remain active.
+2. No exercise routes, flags, network faults, or config overrides remain.
+3. Consumers/workers match desired state; queues and DLQs handled or owned.
+4. Synthetic data reconciled and handled per retention.
+5. No active external test transactions or webhooks remain.
+6. Temporary identities, roles, tokens, and sessions revoked.
+7. Alerts, silences, notification routes, and synthetic monitors work properly.
+8. Ephemeral resources deleted or covered by owner-approved expiry exceptions.
+9. Service SLIs, business journeys, and downstream recovery criteria pass.
+10. No unlogged out-of-scope residual impact; remaining exceptions have owners and due dates.
+11. Evidence archived and cleanup record completed.
+12. Service owner and Exercise Director sign off on completion.
 
-Không đánh dấu PASS nếu một điều kiện critical chưa được kiểm tra. Dùng trạng thái PARTIAL/BLOCKED và ghi rõ việc còn lại.
+Never mark `PASS` if a critical check went unverified. Use `PARTIAL`/`BLOCKED` and list remaining items.
 
-## 16. Bài lab theo từng bước
+## 16. Step-by-Step Lab Walkthrough
 
-Thực hiện bài tập trên một môi trường staging/sandbox được cấp riêng. Tất cả resource IDs dưới đây là tên giả lập để minh họa; thay bằng inventory do lab cung cấp.
+Run this exercise in a dedicated staging/sandbox environment. Resource IDs below are illustrative placeholders; substitute inventory from your assigned lab.
 
-### Bước 1 — Xác nhận stop và mở cleanup record
+### Step 1 — Confirm Stop and Open Cleanup Record
 
-1. Nhận xác nhận exercise đã kết thúc từ Exercise Director.
-2. Ghi cleanup operator, reviewer và service owner.
-3. Tạo cleanup record với exercise ID DRILL-INC-004.
-4. Xác nhận không có incident thật cần ưu tiên.
-5. Ghi thời điểm bắt đầu cleanup và kênh phối hợp.
+1. Obtain exercise-ended confirmation from the Exercise Director.
+2. Record cleanup operator, reviewer, and service owner.
+3. Open a cleanup record with exercise ID `DRILL-INC-004`.
+4. Confirm no higher-priority live incident is active.
+5. Record cleanup start timestamp and coordination channel.
 
-**Expected evidence:** exercise status là ended; cleanup record có owner, timestamp và scope.
+**Expected evidence:** exercise status is `ended`; cleanup record lists owners, timestamps, and scope.
 
-### Bước 2 — Thu thập inventory và baseline
+### Step 2 — Gather Inventory and Baseline
 
-1. Lấy danh sách resource theo exercise ID.
-2. Đối chiếu với change record và exercise plan.
-3. Ghi resource created/modified/paused/silenced.
-4. Chụp trạng thái feature flag, route, consumer, alert và IAM.
-5. Lưu evidence cần retention.
-6. Đánh dấu resource chưa rõ owner là unresolved; không xóa.
+1. List resources by exercise ID.
+2. Cross-check against change records and the exercise plan.
+3. Record created, modified, paused, and silenced resources.
+4. Snapshot feature flags, routes, consumers, alerts, and IAM state.
+5. Save evidence subject to retention.
+6. Tag unowned resources `unresolved`; do not delete.
 
-**Expected evidence:** inventory có resource ID, state, desired state, owner, cleanup action và verification.
+**Expected evidence:** inventory lists resource ID, current state, desired state, owner, cleanup action, and verification.
 
-### Bước 3 — Dừng nguồn tạo hoạt động
+### Step 3 — Halt Activity Generators
 
-1. Disable scheduled inject.
-2. Stop traffic generator.
-3. Stop fault injector.
-4. Disable webhook/mock callback.
-5. Kiểm tra process/job còn chạy.
-6. Theo dõi request/message rate trở về baseline.
+1. Disable scheduled injects.
+2. Stop traffic generators.
+3. Stop fault injectors.
+4. Disable mock webhooks/callbacks.
+5. Check for lingering processes/jobs.
+6. Watch request/message rates drop back to baseline.
 
-**Expected evidence:** không có inject mới, traffic synthetic dừng và fault policy không còn effective.
+**Expected evidence:** zero new injects, synthetic traffic stopped, fault policies no longer effective.
 
-### Bước 4 — Khôi phục config và traffic
+### Step 4 — Restore Config and Traffic
 
-1. Đối chiếu routing với baseline.
-2. Tắt feature flag test tenant.
-3. Gỡ network fault policy.
-4. Khôi phục timeout/retry/rate limit override nếu có.
-5. Kiểm tra autoscaling/replica count.
-6. Xác minh runtime state, không chỉ desired config.
+1. Compare routing against baseline.
+2. Disable test-tenant feature flags.
+3. Remove network fault policies.
+4. Revert timeout/retry/rate-limit overrides if any.
+5. Inspect autoscaling and replica counts.
+6. Verify runtime state, not just desired config.
 
-**Expected evidence:** config/route đúng desired state và business metric không còn phản ánh fault injection.
+**Expected evidence:** configs/routes match desired state and business metrics show no fault injection effects.
 
-### Bước 5 — Xử lý queue và dữ liệu
+### Step 5 — Handle Queues and Data
 
-1. Kiểm tra consumer pause state.
-2. Phân loại message synthetic, retry và DLQ.
-3. Đối soát logical operation và side effect.
-4. Xin approval trước replay/delete/repair.
-5. Resume consumer theo runbook.
-6. Theo dõi oldest age, lag, processing rate và downstream.
-7. Ghi dữ liệu chưa xử lý hết thành residual item có owner.
+1. Check consumer pause states.
+2. Classify synthetic, retry, and DLQ messages.
+3. Reconcile logical operations and side effects.
+4. Obtain approval before replaying, deleting, or repairing.
+5. Resume consumers per runbook.
+6. Monitor oldest age, lag, processing rate, and downstream.
+7. Log any leftover items as owned residuals.
 
-**Expected evidence:** consumer state đúng, backlog trong giới hạn và không còn unknown side effect không có owner.
+**Expected evidence:** consumer states accurate, backlog bounded, zero unowned unknown side effects.
 
-### Bước 6 — Thu hồi identity và quyền
+### Step 6 — Revoke Identities and Privileges
 
-1. Xác định cleanup operator còn cần quyền gì.
-2. Hoàn tất bước cần quyền đó.
-3. Revoke temporary role/user/token/service account.
-4. Invalidate session theo policy.
-5. Kiểm tra access audit và role bindings.
-6. Ghi credential exposure nếu phát hiện.
+1. Check which permissions operators still need.
+2. Finish steps requiring them.
+3. Revoke temporary roles, users, tokens, and service accounts.
+4. Invalidate sessions per policy.
+5. Inspect access audits and role bindings.
+6. Report any discovered credential exposures.
 
-**Expected evidence:** không còn temporary access grant hoặc session ngoài policy.
+**Expected evidence:** zero temporary access grants or out-of-policy sessions remain.
 
-### Bước 7 — Khôi phục monitoring
+### Step 7 — Restore Monitoring
 
-1. Remove exercise silence.
-2. Enable alert rules và synthetic checks đã pause.
-3. Khôi phục notification routing.
-4. Kiểm tra telemetry freshness và dropped samples.
-5. Gửi test notification theo policy.
-6. Kiểm tra dashboard không còn filter/annotation gây hiểu nhầm.
+1. Remove exercise silences.
+2. Re-enable paused alert rules and synthetic checks.
+3. Restore notification routing.
+4. Verify telemetry freshness and dropped samples.
+5. Send test notifications per policy.
+6. Verify dashboards lack misleading filters or annotations.
 
-**Expected evidence:** alert route hoạt động, silence exercise không còn và telemetry cập nhật.
+**Expected evidence:** alert routes active, exercise silences gone, telemetry updating.
 
-### Bước 8 — Teardown resource ephemeral
+### Step 8 — Tear Down Ephemeral Resources
 
-1. Đối chiếu resource với allowlist.
-2. Kiểm tra evidence/volume/snapshot retention.
-3. Chạy preview/dry-run.
-4. Review resource IDs và namespace/project.
-5. Xin approval nếu có shared resource.
-6. Thu hồi theo runbook đã phê duyệt.
-7. Kiểm tra orphan resource sau teardown.
+1. Cross-check resources against allowlist.
+2. Verify evidence/volume/snapshot retention.
+3. Run preview/dry-run.
+4. Review resource IDs and namespaces/projects.
+5. Obtain approval for any shared resources.
+6. Decommission per approved runbook.
+7. Scan for orphaned resources afterward.
 
-**Expected evidence:** resource tạm đã xóa hoặc có exception owner/expiry rõ.
+**Expected evidence:** temporary resources deleted or tracked with explicit owner/expiry exceptions.
 
-### Bước 9 — Service recovery verification
+### Step 9 — Verify Service Recovery
 
-1. Chạy synthetic journey test.
-2. Kiểm tra SLI/SLO theo region và cohort.
-3. Kiểm tra queue, data integrity và downstream.
-4. Xác minh feature flag, route và dependency.
-5. Theo dõi stable observation window.
-6. Yêu cầu service/domain owner xác nhận.
+1. Run synthetic journey tests.
+2. Inspect SLIs/SLOs across regions and cohorts.
+3. Verify queues, data integrity, and downstream systems.
+4. Confirm feature flags, routes, and dependencies.
+5. Complete the stable observation window.
+6. Request service/domain owner confirmation.
 
-**Expected evidence:** recovery criteria đạt và không có side effect ngoài scope.
+**Expected evidence:** recovery criteria pass with zero out-of-scope side effects.
 
-### Bước 10 — Close-out và bàn giao
+### Step 10 — Close Out and Hand Off
 
-1. Hoàn thiện cleanup record.
-2. Đính kèm evidence và kết quả verification.
-3. Ghi exception/residual action.
-4. Chỉ định owner và due date.
-5. Ghi người xác nhận cuối.
-6. Đóng exercise record theo policy.
+1. Finalize the cleanup record.
+2. Attach evidence and verification outputs.
+3. Record exceptions and residual actions.
+4. Assign owners and due dates.
+5. Record final approver.
+6. Close the exercise record per policy.
 
-**Expected evidence:** cleanup status là verified/closed hoặc blocked có lý do và owner.
+**Expected evidence:** cleanup status is `verified`/`closed`, or `blocked` with stated reasons and owners.
 
-## 17. Ví dụ lệnh kiểm tra an toàn
+## 17. Example Safe Inspection Commands
 
-Các lệnh dưới đây chỉ minh họa cách inventory/preview trong môi trường lab. Không chạy trên production hoặc namespace dùng chung. Xác nhận context, namespace và exercise ID trước khi thao tác. Bài học không cung cấp lệnh xóa hàng loạt; hành động teardown thực tế phải dùng runbook và approval của môi trường.
+The commands below illustrate read-only inventory/preview checks in a lab environment. Never run against production or shared namespaces. Verify context, namespace, and exercise ID beforehand. This lesson does not provide bulk-deletion commands; live teardown must follow your environment's approved runbooks and approvals.
 
-### 17.1. Kiểm tra Kubernetes resources theo label
+### 17.1. Inspect Kubernetes Resources by Label
 
 ```bash
-# Xác nhận context trước khi truy vấn.
+# Confirm context before querying.
 kubectl config current-context
 
-# Chỉ liệt kê resource có label exercise ID trong namespace lab.
+# List only resources carrying the exercise ID label in the lab namespace.
 kubectl get all -n checkout-drill-lab \
   -l exercise-id=DRILL-INC-004
 
-# Kiểm tra resource types khác có thể không xuất hiện trong "get all".
+# Check resource types that "get all" can omit.
 kubectl get pvc,configmap,secret,role,rolebinding,networkpolicy \
   -n checkout-drill-lab \
   -l exercise-id=DRILL-INC-004
 ```
 
-Trước khi dùng bất kỳ thao tác mutation nào, xác nhận context, namespace, label selector và resource owner. Một số resource cluster-scoped không nằm trong namespace; cần inventory riêng và approval riêng.
+Before executing any mutation, verify context, namespace, label selectors, and resource owners. Cluster-scoped resources live outside namespaces and require separate inventory and approvals.
 
-### 17.2. Kiểm tra trạng thái feature flag
+### 17.2. Check Feature Flag State
 
 ```text
 Exercise ID: DRILL-INC-004
@@ -843,7 +843,7 @@ Verification:
 - Synthetic journey no longer follows the exercise branch
 ```
 
-### 17.3. Kiểm tra alert silence
+### 17.3. Check Alert Silences
 
 ```text
 Silence ID: silence-drill-004
@@ -856,9 +856,9 @@ Verification:
 - Test notification is acknowledged
 ```
 
-### 17.4. Preview cleanup
+### 17.4. Preview Cleanup
 
-Một cleanup tool an toàn nên hỗ trợ preview/dry-run và chỉ hiển thị resource thuộc inventory được phê duyệt. Preview output cần được review trước khi thực hiện mutation:
+A safe cleanup tool should support preview/dry-run and surface only resources on the approved inventory. Review preview output before mutating anything:
 
 ```text
 Cleanup preview
@@ -874,11 +874,11 @@ Evidence retention blockers: 0
 Action: PENDING_APPROVAL
 ```
 
-Nếu preview cho thấy resource ngoài inventory, shared resource hoặc evidence blocker, không tiếp tục cleanup tự động.
+If preview shows resources outside the inventory, shared resources, or evidence retention blockers, halt automated cleanup.
 
-## 18. Mẫu cleanup manifest
+## 18. Sample Cleanup Manifest
 
-YAML dưới đây là mẫu quản lý trạng thái và owner. Nó không phải lệnh thực thi tự động. Các hành động destructive phải được ánh xạ sang runbook, approval và tool của tổ chức.
+The YAML below tracks state and ownership rather than serving as an auto-execution script. Destructive actions must map to approved organizational runbooks, approvals, and tools.
 
 ```yaml
 cleanup:
@@ -965,9 +965,9 @@ cleanup:
     verified_at: null
 ```
 
-Manifest phải phản ánh state thực tế. Không đánh dấu status verified chỉ vì action đã được gửi; cần bằng chứng từ verification field.
+Manifests must reflect true state. Never mark `verified` merely because an action was triggered; require observed evidence in verification fields.
 
-## 19. Mẫu cleanup verification record
+## 19. Sample Cleanup Verification Record
 
 ```yaml
 verification:
@@ -1010,203 +1010,203 @@ verification:
   service_owner_signoff: "pending"
 ```
 
-Verification record nên tham chiếu evidence ID hoặc canonical link; không nhúng credential hoặc raw sensitive data.
+Verification records should reference evidence IDs or canonical links; never embed credentials or raw sensitive data.
 
-## 20. Tiêu chí nghiệm thu bài lab
+## 20. Lab Acceptance Criteria
 
-Bài lab chỉ được coi là hoàn tất khi người học chứng minh được:
+The lab is complete only when learners demonstrate:
 
-| Hạng mục | Điều kiện đạt |
+| Area | Pass Condition |
 |---|---|
-| Exercise stop | Không còn inject, traffic generator hoặc fault automation |
-| Inventory | Tất cả resource trong scope có owner và desired state |
-| Configuration | Route, flag, network và scaling ở trạng thái được phê duyệt |
-| Queue | Consumer/worker đúng state, backlog/DLQ có kết quả rõ |
-| Data | Synthetic operation được đối soát, evidence được giữ theo policy |
-| Access | Temporary identity/grant/session được thu hồi |
-| Monitoring | Alert, silence, routing và telemetry hoạt động |
-| Ephemeral resources | Đã teardown hoặc có exception được owner chấp thuận |
-| Service health | SLI/business journey đạt recovery criteria |
-| Residual impact | Không có side effect ngoài scope chưa được ghi nhận |
-| Evidence | Có inventory, cleanup log và verification record |
-| Sign-off | Service owner và Exercise Director xác nhận |
+| Exercise stop | Zero active injectors, traffic generators, or fault automation |
+| Inventory | Every in-scope resource has an owner and desired state |
+| Configuration | Routes, flags, network, and scaling in approved state |
+| Queues | Consumers/workers healthy; backlog/DLQ dispositioned clearly |
+| Data | Synthetic operations reconciled; evidence retained per policy |
+| Access | Temporary identities, grants, and sessions revoked |
+| Monitoring | Alerts, silences, routing, and telemetry working |
+| Ephemeral resources | Torn down or covered by owner-approved exceptions |
+| Service health | SLIs/business journeys meet recovery criteria |
+| Residual impact | Zero unlogged out-of-scope side effects |
+| Evidence | Complete inventory, cleanup log, and verification record |
+| Sign-off | Service owner and Exercise Director confirm |
 
-Nếu có residual item hợp lệ, bài lab có thể kết thúc ở trạng thái PARTIAL/BLOCKED theo policy, nhưng không được báo “không còn tác động” khi chưa chứng minh.
+If valid residual items remain, the lab may close as `PARTIAL`/`BLOCKED` per policy, yet never claim "no unintended impact" without proof.
 
-## 21. Xử lý ngoại lệ và cleanup bị chặn
+## 21. Handling Exceptions and Blocked Cleanup
 
-Không phải mọi cleanup đều có thể hoàn tất ngay.
+Not every cleanup finishes right away.
 
-### 21.1. Các tình huống cần dừng
+### 21.1. Conditions Requiring a Stop
 
-- Resource không xác định được owner.
-- Resource có vẻ shared hoặc đang được sử dụng.
-- Data operation chưa rõ final state.
-- Evidence retention chưa được phê duyệt.
-- Cleanup tool báo resource ngoài inventory.
-- Temporary access cần cho một recovery task còn mở.
-- Service metric chưa ổn định.
-- Có incident/change mới đang diễn ra.
+- Resource owner cannot be determined.
+- Resource appears shared or actively used.
+- Data operations lack final states.
+- Evidence retention not yet approved.
+- Cleanup tool flags resources outside inventory.
+- Temporary access still needed for an open recovery task.
+- Service metrics remain unstable.
+- A new incident or change is underway.
 
-### 21.2. Ghi exception
+### 21.2. Recording Exceptions
 
-Mỗi exception cần:
+Each exception requires:
 
-- Resource/side effect.
-- Lý do chưa cleanup.
-- Risk nếu để tồn tại.
-- Compensating control.
-- Owner chịu trách nhiệm.
-- Due date/expiry.
+- Resource / side effect.
+- Reason cleanup is deferred.
+- Risk of leaving it in place.
+- Compensating controls.
+- Accountable owner.
+- Due date / expiry.
 - Approver.
-- Cách verify khi xử lý xong.
+- How it will be verified once resolved.
 
-Không để exception vô thời hạn. Nếu resource tạm cần giữ lại, phải có expiry hoặc review date.
+Never leave exceptions open-ended. Temporary resources kept around must carry an expiry or review date.
 
 ### 21.3. Escalation
 
-Escalate tới domain owner khi cleanup vượt authority hoặc có risk data/security. Nếu có impact thật, chuyển sang incident process. Nếu cleanup chỉ bị block vì thiếu access, xin đúng role theo quy trình; không dùng credential cá nhân khác hoặc bỏ qua audit.
+Escalate to domain owners when cleanup exceeds authority or poses data/security risk. If real impact occurs, transition to the incident process. If blocked strictly on missing access, request the proper role through official channels—never borrow someone else's personal credentials or bypass auditing.
 
-## 22. Các lỗi thường gặp khi dọn môi trường thử nghiệm
+## 22. Common Environment Cleanup Mistakes
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 |---|---|---|
-| Xóa namespace trước khi dừng injector | Fault policy còn chạy hoặc resource được tạo lại | Dừng controller và automation trước |
-| Xóa theo prefix rộng | Xóa nhầm resource của team khác | Inventory theo exercise ID và allowlist |
-| Không lưu evidence | Mất dữ liệu debrief/audit | Snapshot và retention review trước teardown |
-| Chỉ kiểm tra control plane | Runtime vẫn giữ config cũ | Verify effective state và business metric |
-| Resume consumer ngay | Replay side effect hoặc xử lý message test | Reconcile queue/data trước khi resume |
-| Purge queue để làm sạch dashboard | Mất message hợp lệ | Phân loại message, approval và evidence |
-| Xóa record nguồn nhưng bỏ webhook | Side effect còn ở downstream | Đối soát toàn bộ logical operation |
-| Thu hồi access quá sớm | Cleanup operator không thể hoàn tất | Handoff rồi revoke theo thứ tự |
-| Quên alert silence | Incident thật bị che | Kiểm tra silence và test route |
-| Tắt monitor test nhưng quên monitor chính | Blind spot kéo dài | Verify alert rule và telemetry freshness |
-| Chỉ xem API health | Data/queue vẫn chưa phục hồi | Kiểm tra business journey và invariants |
-| Không kiểm tra external sandbox | Webhook/transaction test còn hoạt động | Xác nhận trạng thái từ external owner |
-| Bỏ orphan volume/snapshot | Tốn chi phí và giữ dữ liệu nhạy cảm | Inventory resource mồ côi và retention |
-| Xóa audit log cùng resource | Mất khả năng truy vết | Giữ audit theo policy |
-| Đánh dấu hoàn tất khi action mới gửi | Cleanup chưa thực sự hiệu lực | Đòi hỏi observed state/evidence |
-| Không có owner cho residual item | Ngoại lệ bị bỏ quên | Giao owner, due date và expiry |
+| Deleting namespace before stopping injector | Fault policy keeps running or resources respawn | Stop controllers and automation first |
+| Deleting by broad prefix | Wipes another team's resources | Inventory by exercise ID and allowlist |
+| Skipping evidence archival | Loses debrief/audit records | Snapshot and review retention before teardown |
+| Checking control plane only | Runtime still holds stale config | Verify effective state and business metrics |
+| Resuming consumers immediately | Replays side effects or processes test messages | Reconcile queues/data before resuming |
+| Purging queues to clear dashboards | Drops valid messages | Classify messages; get approvals and evidence |
+| Deleting source rows, ignoring webhooks | Side effects persist downstream | Reconcile full logical operations |
+| Revoking access too early | Cleanup operator locked out mid-task | Hand off, then revoke in sequence |
+| Leaving alert silences active | Real incidents go unseen | Audit silences and test routes |
+| Disabling test monitor, forgetting main monitor | Prolonged blind spot | Verify alert rules and telemetry freshness |
+| Looking only at API health | Data/queues remain broken | Check business journeys and invariants |
+| Ignoring external sandboxes | Test webhooks/transactions stay live | Confirm state with external owner |
+| Leaving orphan volumes/snapshots | Wastes cost and retains sensitive data | Inventory orphaned resources and retention |
+| Deleting audit logs with test resources | Breaks traceability | Retain audits per policy |
+| Marking complete as soon as action fires | Cleanup has not taken effect yet | Require observed state and evidence |
+| Leaving residual items unowned | Exceptions get forgotten | Assign owners, due dates, and expiries |
 
-## 23. Tình huống thực hành
+## 23. Practice Scenarios
 
-**Tình huống A — Fault injector đã dừng nhưng latency vẫn cao.** Controller báo stopped, dashboard vẫn cho thấy dependency delay.
+**Scenario A — Fault injector stopped, yet latency stays high.** Controller reports stopped while dashboards still show dependency delay.
 
-*Yêu cầu:* Kiểm tra data-plane policy, sidecar, cache/config propagation và traffic generator còn chạy; không kết luận chỉ từ control-plane state.
+*Requirement:* Inspect data-plane policies, sidecars, cache/config propagation, and lingering traffic generators; never conclude solely from control-plane state.
 
-**Tình huống B — Namespace có resource không mang exercise label.**
+**Scenario B — Namespace contains unlabeled resources.**
 
-*Yêu cầu:* Đối chiếu audit/change record và owner; đưa vào unresolved inventory, không xóa theo phỏng đoán.
+*Requirement:* Cross-check audit/change records and owners; log as unresolved inventory rather than guessing and deleting.
 
-**Tình huống C — Consumer đã resume nhưng oldest message age tăng.**
+**Scenario C — Consumer resumed, yet oldest message age rises.**
 
-*Yêu cầu:* Kiểm tra throughput, partition skew, retry/DLQ và downstream; giữ cleanup ở trạng thái partial cho tới khi freshness đạt.
+*Requirement:* Check throughput, partition skew, retries/DLQ, and downstream; keep cleanup `partial` until freshness targets pass.
 
-**Tình huống D — Có 2 payment test operations unknown.**
+**Scenario D — Two test payment operations are `unknown`.**
 
-*Yêu cầu:* Đối soát với mock provider/ledger, giữ evidence và không xóa record hoặc retry mù.
+*Requirement:* Reconcile with mock provider/ledger, preserve evidence, and never delete records or retry blindly.
 
-**Tình huống E — Temporary admin role đã revoke nhưng session vẫn active.**
+**Scenario E — Temporary admin role revoked, yet session stays active.**
 
-*Yêu cầu:* Kiểm tra session/token invalidation và audit; phối hợp IAM owner.
+*Requirement:* Check session/token invalidation and audit logs; coordinate with IAM owner.
 
-**Tình huống F — Alert silence thuộc exercise đã hết hạn nhưng alert vẫn disabled.**
+**Scenario F — Exercise alert silence expired, yet alert remains disabled.**
 
-*Yêu cầu:* Kiểm tra rule state, notification route và config deployment; test notification sau khi khôi phục.
+*Requirement:* Check rule state, notification routing, and config deployment; run a test notification after restoring.
 
-**Tình huống G — Cleanup preview khớp thêm shared load balancer.**
+**Scenario G — Cleanup preview matches a shared load balancer.**
 
-*Yêu cầu:* Dừng bước teardown, xác định dependency và xin approval; không xóa shared resource.
+*Requirement:* Halt teardown step, map dependencies, and seek approval; never delete shared resources.
 
-**Tình huống H — Feature flag đã off trong control plane nhưng tenant vẫn nhận behavior test.**
+**Scenario H — Feature flag off in control plane, yet tenant still gets test behavior.**
 
-*Yêu cầu:* Kiểm tra cache/propagation/runtime instances và tenant targeting.
+*Requirement:* Inspect caches, propagation, runtime instances, and tenant targeting rules.
 
-**Tình huống I — Test webhook còn retry callback.**
+**Scenario I — Test webhook still retrying callbacks.**
 
-*Yêu cầu:* Dừng retry, đối soát delivery log, disable endpoint và xác nhận không còn callback pending.
+*Requirement:* Stop retries, reconcile delivery logs, disable endpoint, and confirm zero pending callbacks.
 
-**Tình huống J — Có orphan snapshot chứa dữ liệu test.**
+**Scenario J — Orphan snapshot holds test data.**
 
-*Yêu cầu:* Xác định owner, retention/evidence requirement và expiry trước khi xóa.
+*Requirement:* Identify owner, retention/evidence needs, and expiry before deleting.
 
-**Tình huống K — Synthetic email đã được gửi ra hộp thư ngoài sandbox.**
+**Scenario K — Synthetic email escaped to an external inbox.**
 
-*Yêu cầu:* Dừng gửi tiếp, thông báo owner/privacy theo policy, xác định recipient và lưu evidence cần thiết.
+*Requirement:* Stop further sends, notify owner/privacy per policy, identify recipients, and archive needed evidence.
 
-**Tình huống L — Stable window chưa hoàn tất khi thời gian cleanup kết thúc.**
+**Scenario L — Stability window incomplete when cleanup slot ends.**
 
-*Yêu cầu:* Ghi PARTIAL/BLOCKED, chỉ định owner theo dõi và không ký xác nhận no-impact.
+*Requirement:* Record `PARTIAL`/`BLOCKED`, assign an owner to monitor, and refuse to sign off on no-impact.
 
-**Tình huống M — Có change mới được deploy trong lúc exercise.**
+**Scenario M — A legitimate change deployed mid-exercise.**
 
-*Yêu cầu:* So sánh baseline/change record, phối hợp change owner và tránh rollback đè lên thay đổi hợp lệ.
+*Requirement:* Compare against baseline/change records, coordinate with change owner, and avoid rolling back over valid changes.
 
-**Tình huống N — Dashboard sạch nhưng telemetry pipeline không gửi dữ liệu.**
+**Scenario N — Dashboard looks clean, yet telemetry pipeline sends no data.**
 
-*Yêu cầu:* Kiểm tra freshness, collector, scrape và no-data state; không coi zero/blank là healthy.
+*Requirement:* Check freshness, collectors, scrapes, and no-data states; never read zero/blank as healthy.
 
-**Tình huống O — Một temporary role cần giữ để hoàn tất data repair.**
+**Scenario O — A temporary role must stay briefly to finish data repair.**
 
-*Yêu cầu:* Chuyển owner/authority rõ ràng, giới hạn scope/expiry và thu hồi sau khi domain owner xác nhận.
+*Requirement:* Transfer ownership/authority explicitly, bound scope/expiry, and revoke once domain owner signs off.
 
-**Tình huống P — Exercise kết thúc nhưng có dấu hiệu production incident thật.**
+**Scenario P — Exercise ends while signs of a real production incident appear.**
 
-*Yêu cầu:* Dừng cleanup có nguy cơ ảnh hưởng, chuyển sang incident process và chỉ tiếp tục teardown khi Incident Commander/service owner cho phép.
+*Requirement:* Halt risky cleanup, switch to the incident process, and resume teardown only once the Incident Commander / service owner approves.
 
-## 24. Checklist cleanup và xác nhận no-impact
+## 24. Cleanup and No-Impact Confirmation Checklist
 
-**Stop và preflight**
+**Stop and preflight**
 
-- [ ] Exercise Director xác nhận kết thúc.
-- [ ] Controller/inject schedule đã dừng.
-- [ ] Traffic generator/load job đã dừng.
-- [ ] Đã kiểm tra không có incident thật cần ưu tiên.
-- [ ] Cleanup operator, reviewer và service owner được xác định.
+- [ ] Exercise Director confirmed end.
+- [ ] Controllers/inject schedules stopped.
+- [ ] Traffic generators/load jobs stopped.
+- [ ] Confirmed no higher-priority live incident active.
+- [ ] Cleanup operator, reviewer, and service owner assigned.
 
-**Inventory và evidence**
+**Inventory and evidence**
 
-- [ ] Có exercise ID và scope/environment chính xác.
-- [ ] Inventory gồm resource created/modified/paused/silenced/external.
-- [ ] Mỗi item có owner, current state, desired state và verification.
-- [ ] Baseline và audit evidence được lưu.
-- [ ] Evidence cần retention được bảo toàn.
-- [ ] Resource ngoài inventory được giữ lại để xác minh.
+- [ ] Accurate exercise ID and scope/environment.
+- [ ] Inventory lists created/modified/paused/silenced/external resources.
+- [ ] Every item has owner, current state, desired state, and verification.
+- [ ] Baselines and audit evidence archived.
+- [ ] Evidence needing retention preserved.
+- [ ] Out-of-inventory resources left intact for verification.
 
-**Rollback và teardown**
+**Rollback and teardown**
 
-- [ ] Fault injection, automation và scheduled jobs đã tắt.
-- [ ] Routing, feature flags, network và scaling đã khôi phục.
-- [ ] Queue/consumer/DLQ được review trước khi resume hoặc purge.
-- [ ] Synthetic data và side effect được đối soát.
-- [ ] Temporary access/session/token được thu hồi đúng thứ tự.
-- [ ] Alert silence/rules/routing được khôi phục.
-- [ ] Ephemeral resources được teardown theo allowlist.
-- [ ] External sandbox/webhook được xác nhận đã dừng.
-- [ ] Orphan resource và cost được kiểm tra.
+- [ ] Fault injection, automation, and scheduled jobs disabled.
+- [ ] Routing, feature flags, network, and scaling restored.
+- [ ] Queues/consumers/DLQs reviewed before resuming or purging.
+- [ ] Synthetic data and side effects reconciled.
+- [ ] Temporary access/sessions/tokens revoked in order.
+- [ ] Alert silences/rules/routing restored.
+- [ ] Ephemeral resources torn down per allowlist.
+- [ ] External sandboxes/webhooks confirmed stopped.
+- [ ] Orphaned resources and costs checked.
 
 **Recovery verification**
 
-- [ ] Application/service health đạt.
-- [ ] Business journey và SLI/SLO đạt.
-- [ ] Queue age/lag/DLQ trong ngưỡng.
-- [ ] Data integrity/reconciliation đạt.
-- [ ] Downstream và external dependencies không còn side effect.
-- [ ] Monitoring/telemetry freshness hoạt động.
-- [ ] Stable observation window hoàn tất.
-- [ ] Region/cohort ngoài scope không bị ảnh hưởng.
+- [ ] Application/service health passes.
+- [ ] Business journeys and SLIs/SLOs pass.
+- [ ] Queue age/lag/DLQ within bounds.
+- [ ] Data integrity/reconciliation passes.
+- [ ] Downstream and external dependencies free of side effects.
+- [ ] Monitoring/telemetry freshness active.
+- [ ] Stable observation window complete.
+- [ ] Out-of-scope regions/cohorts unaffected.
 
 **Close-out**
 
-- [ ] Cleanup record có evidence và timestamp.
-- [ ] Residual item có owner, risk, due date và expiry.
-- [ ] Không còn critical blocker chưa xử lý.
-- [ ] Service owner xác nhận trạng thái.
-- [ ] Exercise Director ký close-out.
-- [ ] Follow-up action được đưa vào backlog.
+- [ ] Cleanup record includes evidence and timestamps.
+- [ ] Residual items have owners, risks, due dates, and expiries.
+- [ ] No unresolved critical blockers remain.
+- [ ] Service owner confirmed state.
+- [ ] Exercise Director signed close-out.
+- [ ] Follow-up actions logged in backlog.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Dọn môi trường thử nghiệm chỉ hoàn tất khi mọi thay đổi có inventory, được rollback/teardown theo đúng thứ tự và có bằng chứng xác nhận trạng thái thực tế.** Dừng nguồn tạo hoạt động trước, giữ evidence, đối soát queue và dữ liệu, khôi phục routing/config/monitoring, thu hồi quyền, dọn resource theo allowlist rồi kiểm tra lại business journey, data integrity và downstream.
+**Test environment cleanup completes only when every change is inventoried, rolled back or torn down in dependency order, and backed by evidence of actual live state.** Stop activity generators first, archive evidence, reconcile queues and data, restore routing/config/monitoring, revoke access, tear down allowlisted resources, and re-verify business journeys, data integrity, and downstream systems.
 
-Không xóa tài nguyên chưa rõ owner, không purge queue để làm dashboard sạch và không đánh dấu hoàn tất chỉ vì command trả thành công. Nếu còn residual impact hoặc stable window chưa đạt, ghi PARTIAL/BLOCKED với owner và thời hạn. Chỉ xác nhận không còn tác động ngoài dự kiến khi service owner có đủ evidence để ký bàn giao.
+Never delete unowned resources, never purge queues to clean up dashboards, and never mark complete merely because a command succeeded. If residual impacts remain or stability windows are incomplete, record `PARTIAL`/`BLOCKED` with owners and deadlines. Certify zero unintended impact only once the service owner holds enough evidence to sign off on handoff.

@@ -1,91 +1,91 @@
-# Kiểm thử mở rộng bằng các hợp đồng và tình huống lỗi
+# Testing Extensions Using Contracts and Failure Scenarios
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Một listener ghi nhận chuyển state có thể chạy đúng trong bản demo nhưng gây lỗi khi người dùng gửi lại form, một subflow kết thúc hoặc hệ thống đo lường bị gián đoạn. Một extension kiểm tra quyền có thể vượt qua unit test nhưng chưa hề được đăng ký với flow executor đang phục vụ HTTP. Vì vậy, kiểm thử phần mở rộng cần chứng minh cả hành vi riêng của extension lẫn cách nó tham gia vào hành trình nhiều bước.
+A listener recording state transitions may work fine in a demo yet fail when a user resubmits a form, a subflow ends, or the metrics backend experiences an outage. An authorization extension may pass unit tests yet never actually be registered with the flow executor serving HTTP traffic. Therefore, testing extensions must prove both the extension's isolated behavior and how it participates in a multi-step journey.
 
-Trong module **SPRING_WEB_FLOW**, bài này tập trung vào phần mở rộng gắn với state, event, transition và subflow của Spring Web Flow. Ví dụ xuyên suốt là hành trình gửi hồ sơ: `details → review → submit → done`, có nhánh quay lại và phục hồi khi dịch vụ tạm thời chưa sẵn sàng. Spring MVC tiếp nhận request; Web Flow điều phối; listener hỗ trợ quan sát hoặc thực thi một chính sách cắt ngang đã được xác định rõ.
+In the **SPRING_WEB_FLOW** module, this lesson focuses on extensions tied to Spring Web Flow's states, events, transitions, and subflows. The running example is an application submission journey: `details → review → submit → done`, with back navigation and recovery when a service is temporarily unavailable. Spring MVC accepts requests; Web Flow orchestrates navigation; listeners support observation or enforce a clearly defined cross-cutting policy.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết hợp đồng có đầu vào, kết quả quan sát được và các tác dụng phụ bị cấm.
-- Chọn đúng lớp kiểm thử cho listener, action, validator, bộ chuyển đổi và cấu hình đăng ký.
-- Kiểm chứng lỗi kỹ thuật, retry và vòng đời scope bằng các tình huống có thể lặp lại.
-- Phân biệt kết thúc một flow session, hoàn thành nghiệp vụ và commit dữ liệu.
-- Xác định phần nào cần flow engine thật, repository thật hoặc tích hợp HTTP.
+- Write contracts specifying inputs, observable outcomes, and forbidden side effects.
+- Pick the right test layer for listeners, actions, validators, converters, and registration config.
+- Verify technical failures, retries, and scope lifecycles with repeatable scenarios.
+- Distinguish terminating a flow session, completing a business operation, and committing data.
+- Identify which parts need the real flow engine, real repository, or HTTP integration.
 
-Ví dụ API trong bài dùng mốc **Spring Web Flow 3.0.0** để có chữ ký xác định; đây không phải tuyên bố về phiên bản mới nhất. Ví dụ kiểm thử dùng phong cách `junit.framework.TestCase` của bộ hỗ trợ kiểm thử flow; nếu dự án chỉ chạy JUnit Platform, cần cấu hình khả năng chạy các test kiểu này. Các đoạn mã là tài liệu thực hành để đưa vào dự án thử nghiệm, không tự tạo thêm mã nguồn trong module bài học.
+API examples in this lesson anchor on **Spring Web Flow 3.0.0** for concrete signatures; this is not a claim about the latest version. Test examples use the `junit.framework.TestCase` style of the flow test support classes; if a project runs only JUnit Platform, configure support for running those tests. Code snippets are practice material for a test project and do not themselves generate source files inside the lesson module.
 
-## 2. Hợp đồng của extension gồm những gì?
+## 2. What Makes Up an Extension's Contract?
 
-Hợp đồng là phát biểu về hành vi mà bên sử dụng được quyền dựa vào. Nó phải cụ thể hơn “listener hoạt động đúng”. Một hợp đồng hữu ích gồm:
+A contract is a statement of behavior that consumers are entitled to rely on. It must be more specific than "the listener works properly." A useful contract includes:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Element | Question to Answer | Example |
 |---|---|---|
-| Điều kiện trước | Extension được gọi ở thời điểm nào, dữ liệu nào đã tồn tại? | State đích đã được nhập; có flow đang hoạt động |
-| Đầu vào | Dữ liệu nào được đọc, giá trị thiếu được xử lý ra sao? | Chỉ dùng flow ID và state ID |
-| Kết quả | Có thể kiểm chứng điều gì sau lời gọi? | Sink nhận một bản ghi chuyển state |
-| Tác dụng phụ | Được phép thay đổi những gì? | Ghi telemetry; không đổi form hoặc outcome |
-| Chính sách lỗi | Lỗi nào được chặn, lỗi nào phải làm thao tác thất bại? | Sink telemetry mất kết nối không chặn điều hướng |
-| Vòng đời | Trạng thái tạm thuộc request, flow hay toàn ứng dụng? | Không giữ `RequestContext` trong singleton |
-| Lặp và đồng thời | Gọi lại hoặc hai execution cùng chạy có an toàn không? | Không dùng field `currentUser` chung |
-| Khả năng quan sát | Bằng chứng lỗi và phục hồi được lưu ở đâu? | Bộ đếm mẫu bị bỏ, mã lỗi nghiệp vụ |
+| Preconditions | When is the extension called and what data already exists? | Target state entered; an active flow exists |
+| Inputs | What data is read and how are missing values handled? | Uses only flow ID and state ID |
+| Outcomes | What can be verified after the call? | Sink receives one state-entry record |
+| Side effects | What is allowed to change? | Emits telemetry; does not alter form or outcome |
+| Error policy | Which errors are absorbed and which must fail the operation? | Telemetry sink outage does not block navigation |
+| Lifecycle | Is transient state request-, flow-, or application-scoped? | Never retains `RequestContext` in a singleton |
+| Repeat & concurrency | Are repeated calls or concurrent executions safe? | No shared `currentUser` field |
+| Observability | Where is evidence of errors and recovery recorded? | Dropped-sample counter, business error code |
 
-Không áp một chính sách lỗi cho mọi loại extension. Telemetry không thiết yếu thường có thể suy giảm chức năng. Kiểm tra quyền hoặc ghi nhận bắt buộc theo yêu cầu nghiệp vụ có thể cần từ chối thao tác. Với trường hợp thứ hai, hợp đồng phải nói rõ từ chối trước tác dụng phụ nào và trả kết quả nào cho người dùng.
+Do not apply a single error policy to every kind of extension. Non-critical telemetry can usually degrade gracefully. Authorization checks or mandatory business audits may need to reject operations. In the latter case, the contract must specify which side effects are blocked before rejection and what result is returned to the user.
 
-### 2.1. Ví dụ hợp đồng của listener quan sát
+### 2.1. Example Contract for an Observation Listener
 
-Đặt tên hợp đồng là `STATE_TELEMETRY_V1`:
+Name the contract `STATE_TELEMETRY_V1`:
 
-1. Mỗi lần engine thông báo đã vào một state, listener gửi đúng một mẫu tới sink trong lần callback đó.
-2. Mẫu chỉ gồm định danh flow và state, không chứa dữ liệu form hay tham số request.
-3. Listener không sửa scope, không phát thêm event và không tự điều hướng.
-4. Khi sink ném `TelemetryUnavailableException`, listener tăng bộ đếm mất mẫu và trả về bình thường.
-5. Những lỗi lập trình khác không bị bắt chung rồi bỏ qua.
+1. Each time the engine notifies that a state was entered, the listener sends exactly one sample to the sink during that callback.
+2. The sample contains only flow and state identifiers—no form data or request parameters.
+3. The listener does not mutate scopes, emit extra events, or hijack navigation.
+4. When the sink throws `TelemetryUnavailableException`, the listener increments a dropped-sample counter and returns normally.
+5. Other programming bugs are not caught indiscriminately and ignored.
 
-“Đúng một mẫu trong mỗi callback” không đồng nghĩa một mẫu cho mỗi thao tác nghiệp vụ. Quay lại một state tạo một lần vào state mới. Muốn thống kê số hồ sơ thực sự được tạo, cần bằng chứng từ dịch vụ nghiệp vụ hoặc dữ liệu đã commit.
+"Exactly one sample per callback" does not mean one sample per business action. Returning to a state creates another state-entry event. Counting how many applications were genuinely created requires evidence from the business service or committed data.
 
-### 2.2. Ví dụ hợp đồng của extension kiểm tra quyền
+### 2.2. Example Contract for an Authorization Extension
 
-Với extension chặn truy cập bước xác nhận:
+For an extension guarding access to the confirmation step:
 
-- Người dùng không có quyền không được gọi dịch vụ gửi hồ sơ.
-- Kết quả từ chối được chuyển thành trang hoặc thông báo theo chính sách của ứng dụng.
-- Không ghi form chứa dữ liệu cá nhân vào log từ chối.
-- Thay đổi quyền giữa hai request phải được xử lý theo chính sách đã chọn, không dựa vào một cờ quyền cũ vô thời hạn trong flow scope.
+- Unauthorized users must never reach the application submission service.
+- Denials translate to a page or message per application policy.
+- Forms containing personal data are never logged in denial logs.
+- Permission changes between two requests are handled per the chosen policy, rather than trusting a stale permission flag stored indefinitely in flow scope.
 
-Kiểm thử phải có cả khẳng định dương và khẳng định âm: có kết quả từ chối **và** số lần gọi dịch vụ bằng không.
+Tests must include both positive and negative assertions: a denial result **and** zero calls to the service.
 
-## 3. Hiểu đúng ranh giới callback trước khi đặt assertion
+## 3. Understand Callback Boundaries Before Writing Assertions
 
-`stateEntering` là điểm trước khi vào state, còn `stateEntered` là thông báo sau khi chuyển vào state. `exceptionThrown` thông báo lỗi trước khi handler của flow xử lý; quan sát được lỗi chưa chứng minh request cuối cùng thất bại. `sessionEnded` cũng được gọi khi một subflow session kết thúc, nên không thể xem mọi lần gọi là hoàn thành toàn bộ hành trình. Những ranh giới này được mô tả trong [Javadoc FlowExecutionListener 3.0.0](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/execution/FlowExecutionListener.html).
+`stateEntering` is the point before entering a state, whereas `stateEntered` is the notification after transitioning into the state. `exceptionThrown` notifies of an error before the flow's handlers process it; observing an error does not prove the overall request failed. `sessionEnded` is also called when a subflow session ends, so not every call indicates completion of the entire journey. These boundaries are documented in the [FlowExecutionListener 3.0.0 Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/execution/FlowExecutionListener.html).
 
-Các hệ quả đối với thiết kế test:
+Implications for test design:
 
-- Dùng tham số `session` của callback kết thúc để xác định session vừa kết thúc; không suy từ active session có thể đã đổi.
-- Khi kiểm tra lỗi có phục hồi, assertion phải bao gồm state cuối cùng và dữ liệu cần giữ lại.
-- Một callback hoàn tất request không phải bằng chứng transaction đã commit hoặc hệ thống ngoài đã nhận thông điệp.
-- Nếu thứ tự giữa hai extension là yêu cầu nghiệp vụ, cần kiểm thử cấu hình thực tế và kết quả của thứ tự đó.
+- Use the ending callback's `session` parameter to identify which session ended; do not infer it from an active session that may have changed.
+- When testing recoverable errors, assertions must include the final state and data preserved for recovery.
+- A request-completed callback is not proof that a database transaction committed or an external system received a message.
+- If ordering between two extensions is a business requirement, test the real configuration and the resulting behavior of that order.
 
-Không snapshot toàn bộ danh sách callback chỉ để khóa chặt chi tiết triển khai. Hãy kiểm tra các mốc có ý nghĩa đối với hợp đồng, chẳng hạn việc kiểm tra quyền xảy ra trước lời gọi ghi dữ liệu. Chỉ kiểm tra toàn bộ thứ tự khi chính thứ tự đầy đủ là hành vi đã được cam kết.
+Never snapshot the entire callback list just to lock down implementation details. Assert milestones meaningful to the contract—for example, that authorization runs before a persistence call. Only assert full ordering when the full sequence itself is a committed behavior.
 
-## 4. Chọn lớp kiểm thử theo bằng chứng cần có
+## 4. Choosing Test Layers by Required Evidence
 
-| Lớp | Dùng gì? | Chứng minh được | Chưa chứng minh được |
+| Layer | What Is Used? | What It Proves | What It Does Not Prove |
 |---|---|---|---|
-| Unit | Gọi trực tiếp extension với test double | Mapping dữ liệu, chính sách lỗi, không sửa scope | Engine có thực sự gọi nó không |
-| Flow integration | Flow XML và engine thật, dịch vụ giả | Event dẫn tới đúng state; listener được gọi trong vòng đời flow | Cấu hình MVC và repository production |
-| Configuration integration | Application context và registry/executor thực tế | Bean được đăng ký, bộ lọc flow đúng, phụ thuộc được nối đúng | Hành vi của trình duyệt |
-| Repository integration | Cơ chế lưu và khôi phục execution thực tế | Pause/resume, serialization nếu có, hết hạn và lock | Mọi tình huống mạng phía người dùng |
-| HTTP/end-to-end | MVC, session, form và trình duyệt hoặc HTTP client | Binding, redirect, execution key, kết quả người dùng thấy | Mọi tổ hợp lỗi của extension |
+| Unit | Call extension directly with test doubles | Data mapping, error policy, no scope mutation | Whether the engine actually calls it |
+| Flow integration | Flow XML and real engine, stubbed services | Events lead to right states; listener runs in flow lifecycle | Production MVC and repository config |
+| Configuration integration | Real application context and registry/executor | Bean registered, flow filter right, dependencies wired | Browser behavior |
+| Repository integration | Real execution storage and restoration | Pause/resume, serialization if used, expiration and locking | All client-side network scenarios |
+| HTTP / end-to-end | MVC, session, forms, and browser or HTTP client | Binding, redirects, execution keys, user-visible outcomes | Every extension error combination |
 
-`MockRequestContext` hữu ích cho việc gọi độc lập action hoặc listener, nhưng bản thân nó không chạy vòng đời engine. Xem [Javadoc MockRequestContext](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/test/MockRequestContext.html). Kiểm thử flow XML có thể dùng `AbstractXmlFlowExecutionTests`; lớp này cung cấp các điểm mở rộng cho tài nguyên và phụ thuộc flow. Xem [Javadoc AbstractXmlFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html).
+`MockRequestContext` is useful for invoking actions or listeners in isolation, but it does not run the engine lifecycle on its own. See [MockRequestContext Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/test/MockRequestContext.html). XML flow tests can use `AbstractXmlFlowExecutionTests`, which provides hooks for flow resources and dependencies. See [AbstractXmlFlowExecutionTests Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html).
 
-## 5. Ví dụ unit test: listener telemetry có chính sách lỗi rõ ràng
+## 5. Unit Test Example: Telemetry Listener with an Explicit Error Policy
 
-### 5.1. Mã extension
+### 5.1. Extension Code
 
-Đặt mã minh họa trong package `example.webflow`. Sink là cổng do ứng dụng định nghĩa, không phải API có sẵn của Spring Web Flow.
+Place illustrative code in package `example.webflow`. `Sink` is an application-defined port, not a built-in Spring Web Flow API.
 
 ```java
 package example.webflow;
@@ -131,13 +131,13 @@ public final class StateTelemetryListener implements FlowExecutionListener {
 }
 ```
 
-Mẫu dùng bộ đếm cục bộ để minh họa chính sách. Trong triển khai thật, có thể xuất bộ đếm qua hệ thống metrics phù hợp. `AtomicInteger` chỉ bảo vệ bộ đếm; sink vẫn phải có hợp đồng an toàn khi dùng chung. Không được suy ra toàn bộ listener đã an toàn đồng thời chỉ vì có một field atomic.
+The sample uses a local counter to illustrate the policy. In a real deployment, export the counter through an appropriate metrics system. `AtomicInteger` protects only the counter; the sink still needs a thread-safety contract for shared use. Never infer that the entire listener is thread-safe merely because it has one atomic field.
 
-Việc bắt ngoại lệ được đặt sát cổng sink và chỉ bắt loại lỗi đã định nghĩa. Nếu `record()` trả về ngay nhưng gửi dữ liệu bất đồng bộ, lỗi xảy ra sau đó phải do tầng bất đồng bộ xử lý; khối `catch` này không quan sát được lỗi ấy.
+Exception catching sits tightly around the sink port and catches only the defined error type. If `record()` returns immediately while dispatching asynchronously, failures occurring afterward must be handled by the async layer; this `catch` block cannot observe them.
 
-### 5.2. Test double có khả năng tiêm lỗi
+### 5.2. Fault-Injectable Test Double
 
-Fixture sau chỉ dành cho test, chạy tuần tự; danh sách của nó không phải bộ thu thập an toàn đồng thời.
+The following fixture is for sequential tests only; its list is not a thread-safe collector.
 
 ```java
 package example.webflow;
@@ -160,7 +160,7 @@ public final class RecordingSink implements StateTelemetryListener.Sink {
 }
 ```
 
-### 5.3. Kiểm tra hợp đồng thay vì chỉ kiểm tra không ném lỗi
+### 5.3. Testing the Contract Instead of Just "Does Not Throw"
 
 ```java
 package example.webflow;
@@ -200,15 +200,15 @@ public class StateTelemetryListenerTest extends TestCase {
 }
 ```
 
-Các test trên chứng minh phần xử lý callback với context giả. Chúng chưa chứng minh listener không cản điều hướng trong một flow thật. Assertion về `draftId` là một mẫu kiểm tra dữ liệu được bảo vệ; nếu hợp đồng bảo vệ nhiều scope hoặc output hơn, fixture phải đưa thêm những dữ liệu đó vào.
+These tests prove callback handling with a mock context. They do not prove the listener avoids blocking navigation in a real flow. Asserting `draftId` is an example of checking protected data; if the contract protects additional scopes or outputs, include those in the fixture as well.
 
-Có thể bổ sung một test cho sink ném `IllegalArgumentException` để chứng minh lỗi lập trình không bị bắt như lỗi mất kết nối. Khi đó test phải kiểm tra đúng ngoại lệ, không dùng `catch (Exception)` rồi coi mọi lỗi là đạt.
+You can add a test where the sink throws `IllegalArgumentException` to prove programming bugs are not swallowed like transient outage errors. That test should assert the exact exception rather than catching `Exception` and treating any error as passing.
 
-## 6. Kiểm thử listener cùng flow engine thật
+## 6. Testing the Listener with the Real Flow Engine
 
-### 6.1. Flow tối thiểu để kiểm tra điều hướng
+### 6.1. Minimal Flow for Testing Navigation
 
-Tài nguyên minh họa `src/test/resources/flows/review-flow.xml`:
+Illustrative resource `src/test/resources/flows/review-flow.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -231,11 +231,11 @@ Tài nguyên minh họa `src/test/resources/flows/review-flow.xml`:
 </flow>
 ```
 
-Flow này cố ý tách khỏi tác vụ gửi hồ sơ, form binding và database để đo riêng tác động của listener lên điều hướng. Bộ hỗ trợ test flow cung cấp môi trường kiểm thử view; test này không xác nhận template giao diện render đúng.
+This flow deliberately strips out application submission, form binding, and database calls to measure only the listener's effect on navigation. The flow test support sets up a test view environment; this test does not verify that UI templates render properly.
 
-### 6.2. Đăng ký trước khi start flow
+### 6.2. Registering Before Starting the Flow
 
-`setFlowExecutionListener()` gắn listener cho execution được khởi tạo tiếp theo trong lớp test. Đây là API của bộ hỗ trợ kiểm thử, không phải cách cấu hình bean production. Xem [AbstractExternalizedFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/test/execution/AbstractExternalizedFlowExecutionTests.html).
+`setFlowExecutionListener()` attaches the listener to the next execution started in the test class. This is a test-support API, not how production beans are configured. See [AbstractExternalizedFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/test/execution/AbstractExternalizedFlowExecutionTests.html).
 
 ```java
 package example.webflow;
@@ -315,170 +315,170 @@ public class ReviewFlowListenerTest extends AbstractXmlFlowExecutionTests {
 }
 ```
 
-`setEventId()` đặt event cho request giả của test. Nó giúp kiểm tra điều phối mà không phải giả lập cú pháp tham số của nút submit; cú pháp HTTP thật vẫn cần kiểm tra ở lớp MVC. Xem [MockExternalContext 3.0.0](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/test/MockExternalContext.html).
+`setEventId()` sets the event on the test mock request. It tests orchestration without simulating submit-button parameter syntax; real HTTP syntax still needs testing at the MVC layer. See [MockExternalContext 3.0.0](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/test/MockExternalContext.html).
 
-Assertion `before + 1` phù hợp với fixture cụ thể: từ `details` tới `review` chỉ có một lần vào state. Nếu flow bổ sung action-state trung gian, cần xem lại hợp đồng đang đo; không sửa số đếm tùy tiện để làm test xanh.
+Asserting `before + 1` fits this specific fixture: going from `details` to `review` enters one state. If an intermediate `action-state` is added to the flow, revisit the measured contract rather than arbitrarily adjusting counts to keep the test green.
 
-### 6.3. Tránh bỏ qua chính vòng đời cần kiểm tra
+### 6.3. Avoid Skipping the Very Lifecycle Under Test
 
-`setCurrentState()` có ích khi cô lập một transition. Tuy nhiên, nếu dùng nó để nhảy thẳng tới `review`, test có thể bỏ qua listener khởi tạo, input mapping hoặc dữ liệu tạo ở bước trước. Để kiểm tra hành trình listener, hãy khởi động flow rồi gửi event qua các bước liên quan. Bộ hỗ trợ flow mô tả cả khởi động, resume và assertion trạng thái trong [AbstractFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html).
+`setCurrentState()` is handy for isolating a single transition. However, using it to jump straight to `review` can bypass startup listeners, input mapping, or data created in earlier steps. To test a listener's journey, start the flow and send events through the relevant steps. Flow test support documents starting, resuming, and state assertions in [AbstractFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html).
 
-## 7. Ma trận lỗi: mỗi lỗi cần một kết quả quan sát được
+## 7. Failure Matrix: Every Error Needs an Observable Outcome
 
-Ví dụ sau là đặc tả kiểm thử cho ứng dụng gửi hồ sơ, không phải mọi dòng đều đã được flow tối thiểu ở trên triển khai.
+The table below is a test specification for the application-submission app; not every row is implemented by the minimal flow above.
 
-| Tình huống tiêm lỗi | Thiết lập | Kết quả bắt buộc | Assertion âm |
+| Fault-Injection Scenario | Setup | Required Outcome | Negative Assertion |
 |---|---|---|---|
-| Telemetry ngừng hoạt động | Sink ném lỗi mất kết nối đã định nghĩa | Điều hướng tiếp tục, tăng mất mẫu | Không đổi draft |
-| Dữ liệu form không hợp lệ | Thiếu trường bắt buộc hoặc sai định dạng | Ở lại bước nhập, có lỗi theo trường | Không gọi dịch vụ gửi |
-| Quyền bị thu hồi | Thu hồi quyền trước request xác nhận | Từ chối theo chính sách | Không ghi hồ sơ |
-| Dịch vụ tạm thời lỗi | Stub thất bại trước khi commit | Sang state phục hồi hoặc ở lại bước đã quy định | Không báo thành công |
-| Dịch vụ commit rồi timeout | Ghi thành công nhưng phản hồi bị mất | Tra cứu bằng khóa nghiệp vụ trước retry | Không tạo bản ghi thứ hai |
-| Event không được hỗ trợ | Gửi event không có transition tại state hiện tại | Kết quả xử lý lỗi được ứng dụng quy định | Không tự đi vào bước đặc quyền |
-| Subflow kết thúc | Flow con trả outcome về flow cha | Flow cha tiếp tục đúng nhánh | Không ghi nhận hoàn thành root sớm |
-| Execution hết hạn | Request mang key không còn tra cứu được | Phản hồi khôi phục hoặc khởi động lại đã định nghĩa | Không tái dùng draft của người khác |
-| Hai request cùng execution | Điều khiển hai request qua hàng rào đồng bộ | Xung đột được xử lý theo repository | Không ghi trùng nghiệp vụ |
-| Cleanup bị lỗi | Tác vụ lỗi chính và đóng tài nguyên cùng thất bại | Giữ nguyên dấu vết lỗi chính | Không thay thế nguyên nhân bằng lỗi phụ |
+| Telemetry goes down | Sink throws defined outage error | Navigation continues; dropped-sample count rises | Draft unchanged |
+| Invalid form data | Missing required field or bad format | Stays on input step with field errors | Submission service not called |
+| Permission revoked | Revoke permission before confirmation request | Denied per policy | Application not persisted |
+| Service temporarily fails | Stub fails before commit | Moves to recovery state or stays at defined step | Success not reported |
+| Service commits then times out | Write succeeds but response is lost | Looks up by business key before retrying | Second record not created |
+| Unsupported event | Send event with no transition in current state | Error handled per application policy | Does not enter privileged step |
+| Subflow ends | Child flow returns outcome to parent | Parent continues along right branch | Root completion not recorded prematurely |
+| Execution expired | Request carries key no longer resolvable | Defined recovery or restart response | Another user's draft not reused |
+| Two requests on same execution | Coordinate two requests through sync barrier | Contention handled per repository | Duplicate business write prevented |
+| Cleanup fails | Primary operation fails and resource close also fails | Primary error trace preserved | Secondary error does not mask root cause |
 
-Đối với mỗi dòng, ghi đủ: dữ liệu trước request, điểm tiêm lỗi, kết quả người dùng thấy, state hoặc outcome sau xử lý, dữ liệu bền vững và tài nguyên còn mở. Chỉ kiểm tra “có exception” chưa chứng minh chính sách lỗi đã được thực hiện đúng.
+For each row, record: pre-request data, fault injection point, user-visible result, post-processing state or outcome, durable data state, and remaining open resources. Simply asserting "an exception was thrown" does not prove the error policy was enforced properly.
 
-## 8. Kiểm thử action, validation và handler trong nhánh lỗi
+## 8. Testing Actions, Validation, and Handlers on Error Branches
 
-### 8.1. Phân biệt lỗi dự kiến với ngoại lệ kỹ thuật
+### 8.1. Distinguishing Expected Errors from Technical Exceptions
 
-Ví dụ, dịch vụ phát hiện hồ sơ hết hạn là một kết quả nghiệp vụ dự kiến. Ứng dụng có thể chuyển kết quả đó thành event `expired` rồi điều hướng tới state phù hợp. Mất kết nối không xác định là lỗi kỹ thuật; action hoặc exception handler chịu trách nhiệm chuyển nó thành kết quả phục hồi nếu chính sách cho phép.
+For example, a service detecting an expired application is an expected business result. The application can convert that result into an `expired` event and route to the appropriate state. An unexpected connection drop is a technical error; the action or exception handler is responsible for translating it into a recoverable state if policy allows.
 
-Không bắt mọi `RuntimeException` trong listener rồi coi như đã phục hồi flow. Listener chỉ quan sát lỗi không thay thế hợp đồng của action và handler. Nhánh phục hồi phải được kiểm chứng bằng cách thực sự gây lỗi trong action đang chạy.
+Never catch every `RuntimeException` in a listener and treat the flow as recovered. A listener only observes errors; it does not replace action and handler contracts. Recovery branches must be verified by actually triggering the failure in the running action.
 
-Một đặc tả theo Given/When/Then:
+A Given/When/Then specification:
 
 ```text
 Given:
-  Flow đang ở review, draftId = draft-42.
-  Form hợp lệ; người dùng có quyền gửi.
-  Dịch vụ được cấu hình lỗi tạm thời trước khi ghi dữ liệu.
+  Flow is at review, draftId = draft-42.
+  Form is valid; user is authorized to submit.
+  Service is configured to fail transiently before writing data.
 When:
-  Người dùng phát event confirm.
+  User fires the confirm event.
 Then:
-  Flow tới submissionUnavailable theo cấu hình handler.
-  draftId vẫn là draft-42.
-  Người dùng nhận thông báo có thể thử lại.
-  Không có hồ sơ đã lưu; không có thông báo hoàn thành.
+  Flow enters submissionUnavailable per handler configuration.
+  draftId remains draft-42.
+  User receives a retryable message.
+  No application is persisted; no completion notification is sent.
 When:
-  Dịch vụ hoạt động lại và người dùng phát event retry.
+  Service recovers and user fires the retry event.
 Then:
-  Flow đi đến outcome thành công.
-  Chỉ có một hồ sơ và một tác dụng phụ nghiệp vụ tương ứng.
+  Flow reaches the success outcome.
+  Exactly one application and one corresponding business side effect exist.
 ```
 
-Đây là đặc tả để triển khai cho flow nghiệp vụ có `submissionUnavailable` và `retry`, không phải test có thể chạy trực tiếp với XML ở mục 6.
+This is a specification to implement for a business flow having `submissionUnavailable` and `retry`, not a test directly runnable against the XML in section 6.
 
-### 8.2. Kiểm tra binding và validation đúng lớp
+### 8.2. Checking Binding and Validation at the Right Layer
 
-Validator độc lập có thể được kiểm thử với model và message context. Test flow cần bổ sung rằng validation thất bại giữ người dùng ở state thích hợp, bảo toàn draft và không chạy action gửi hồ sơ. Test HTTP phải gửi giá trị thô như ngày sai định dạng để kiểm tra cả binding/conversion trước validation.
+Standalone validators can be tested with a model and message context. Flow tests should add verification that failed validation keeps the user in the right state, preserves the draft, and skips the submission action. HTTP tests must submit raw values such as malformed dates to test binding/conversion prior to validation.
 
-Nếu unit test tự tạo một đối tượng ngày hợp lệ rồi đưa thẳng vào model, nó không kiểm tra được lỗi chuyển chuỗi người dùng nhập thành ngày. Tương tự, bơm thẳng event `confirm` không chứng minh nút submit và tên tham số trên trang được cấu hình đúng.
+If a unit test constructs a valid date object directly and puts it on the model, it never tests failing to parse user-entered strings into dates. Likewise, injecting `confirm` directly does not prove submit buttons and parameter names on the page are wired properly.
 
-### 8.3. Bảo toàn nguyên nhân lỗi
+### 8.3. Preserving the Root Cause of Errors
 
-Khi action bị framework bọc ngoại lệ, test nên xác định nguyên nhân nghiệp vụ hoặc kỹ thuật qua cause chain thay vì khóa toàn bộ thông điệp của wrapper. Đồng thời xác nhận handler đã đưa flow tới kết quả nào. Nếu lỗi chưa được xử lý, không tiếp tục `resume` execution đó với giả định engine đã tự rollback mọi trạng thái.
+When an action's exception is wrapped by the framework, tests should identify the business or technical cause along the cause chain rather than locking down the wrapper's entire message text. Also verify which outcome the handler routed the flow to. If an error was unhandled, never keep calling `resume` on that execution assuming the engine automatically rolled back all state.
 
-Lỗi đóng tài nguyên cần có quy tắc riêng: giữ lỗi gốc làm nguyên nhân chính, ghi nhận lỗi cleanup bằng cơ chế thích hợp của ứng dụng. Test có hai lỗi đồng thời sẽ phát hiện trường hợp cleanup che khuất lỗi khiến request thất bại ban đầu.
+Resource-cleanup failures need an explicit rule: keep the original failure as the primary cause and log/record the cleanup failure via the appropriate application mechanism. A test injecting two simultaneous errors catches cases where cleanup masks the failure that originally broke the request.
 
-## 9. Subflow, scope và lưu/khôi phục execution
+## 9. Subflows, Scopes, and Execution Save/Restore
 
-### 9.1. Subflow không phải root flow kết thúc
+### 9.1. A Subflow Is Not Root Flow Termination
 
-Với hành trình `application → verifyAddress → application`, lập ít nhất hai test: flow con xác minh thành công và flow con bị hủy. Listener ghi telemetry có thể ghi cả hai session. Listener phát thông báo “hồ sơ hoàn tất” phải có điều kiện rõ ràng về root session và outcome thành công.
+For a journey `application → verifyAddress → application`, write at least two tests: child flow verifies successfully, and child flow is cancelled. A telemetry listener may log both sessions. A listener emitting "application completed" must explicitly check for the root session and a success outcome.
 
-Kết quả cần kiểm tra gồm output mapping của flow con, state tiếp theo của flow cha, số thông báo hoàn thành và việc dữ liệu chỉ thuộc flow con không vô tình lọt sang dữ liệu cha. Hủy flow con không mặc nhiên là hủy toàn bộ root flow.
+Verify child-flow output mapping, the parent flow's next state, completion-notification count, and that child-only data does not accidentally leak into parent data. Cancelling a child flow does not automatically mean cancelling the entire root flow.
 
-### 9.2. Chọn scope bằng khoảng sống của dữ liệu
+### 9.2. Choosing Scopes by Data Lifetime
 
-| Dữ liệu | Khoảng sống dự kiến | Kiểm thử có ý nghĩa |
+| Data | Expected Lifetime | Meaningful Test |
 |---|---|---|
-| Mốc thời gian đo một request | Trong request | Request sau không dùng mốc của request trước |
-| Form của một bước | Khi ở view-state tương ứng, theo thiết kế model | Rời bước rồi quay lại có đúng chính sách khởi tạo |
-| Draft của flow hiện tại | Trong flow session | Chuyển bước giữ draft; execution khác không đọc được |
-| Dữ liệu chia sẻ cha/con | Trong conversation nếu được thiết kế như vậy | Flow con chỉ đọc/ghi những thuộc tính được cho phép |
-| Tài nguyên không tuần tự hóa được | Do dịch vụ hoặc hạ tầng quản lý | Không bị đưa vào snapshot execution |
+| Timestamp measuring one request | Within the request | Later request does not read previous request's timestamp |
+| Form for one step | While in corresponding `view-state`, per model design | Leaving step and returning follows expected initialization policy |
+| Current flow's draft | Within the flow session | Advancing steps preserves draft; another execution cannot read it |
+| Parent/child shared data | Within conversation if designed that way | Child flow reads/writes only permitted attributes |
+| Non-serializable resources | Managed by services or infrastructure | Never placed into execution snapshots |
 
-Không giữ `RequestContext`, request HTTP hoặc model của người dùng trong field singleton để tiện dùng ở callback sau. Dữ liệu tương quan cần đi theo scope phù hợp hoặc theo dịch vụ được thiết kế rõ ràng.
+Never keep `RequestContext`, HTTP requests, or user models in singleton fields for convenience in later callbacks. Correlation data should follow the appropriate scope or a clearly designed service.
 
-### 9.3. Round-trip qua repository thực tế
+### 9.3. Round-Trip Through the Real Repository
 
-Nếu cơ chế lưu execution có serialization, một phép kiểm tra `Serializable` riêng lẻ chưa đủ. Cần kiểm thử chuỗi: start → pause → lưu → khôi phục theo cơ chế triển khai → resume. Xác nhận dữ liệu cần thiết còn nguyên và listener vẫn hoạt động theo cấu hình sau khôi phục.
+If execution storage uses serialization, checking `Serializable` alone is not enough. Test the full sequence: start → pause → save → restore via the deployment mechanism → resume. Verify required data remains intact and listeners keep running as configured after restoration.
 
-Factory có API riêng để khôi phục phần trạng thái transient của execution; vì vậy, serialize rồi deserialize một đối tượng Java đơn thuần không đại diện đầy đủ cho quá trình repository thực tế. Xem [FlowExecutionImplFactory 3.0.0](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/engine/impl/FlowExecutionImplFactory.html).
+The factory has dedicated APIs to restore transient execution state; therefore, simply serializing and deserializing a plain Java object does not faithfully represent the real repository process. See [FlowExecutionImplFactory 3.0.0](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/engine/impl/FlowExecutionImplFactory.html).
 
-Khi kiểm tra hết hạn, gây ra chính điều kiện mất execution hoặc hết phiên của hạ tầng đang dùng. Lỗi có thể xảy ra trước khi callback của flow chạy, nên không mặc định `exceptionThrown` trong listener sẽ nhìn thấy mọi lỗi tra cứu key. Xác nhận phản hồi ở lớp MVC và trạng thái dữ liệu bền vững.
+When testing expiration, trigger the exact execution-loss or session-expiration condition used by your infrastructure. Errors can occur before flow callbacks ever run, so do not assume `exceptionThrown` in a listener sees every key-lookup failure. Verify MVC-layer responses and durable data state.
 
-## 10. Retry và tính không tạo trùng tác dụng phụ
+## 10. Retries and Preventing Duplicate Side Effects
 
-Giả sử dịch vụ đã tạo hồ sơ, nhưng phản hồi bị timeout. Người dùng thử lại, callback chạy lần nữa và gửi email lần thứ hai. Test chỉ mô phỏng lỗi trước khi ghi sẽ bỏ sót trường hợp này.
+Suppose the service created the application, yet the response timed out. The user retries, the callback runs again, and a second email goes out. A test that only simulates pre-write failures misses this case.
 
-Nên xây dựng ba kịch bản riêng:
+Build three distinct scenarios:
 
-1. Thất bại trước commit: retry có thể thực hiện thao tác chưa hoàn thành.
-2. Commit thành công, mất phản hồi: retry phải nhận diện thao tác đã hoàn tất bằng khóa ổn định.
-3. Hai request cùng cố thực hiện: tầng lưu trữ hoặc dịch vụ phải bảo đảm quy tắc chống trùng dưới cạnh tranh.
+1. Failure before commit: retry can complete the unfinished operation.
+2. Commit succeeded, response lost: retry must recognize the already-completed operation via a stable key.
+3. Two requests attempt execution simultaneously: the persistence or service layer must enforce deduplication under contention.
 
-Khóa chống trùng nên gắn với thao tác nghiệp vụ, chẳng hạn `(draftId, operationId)`, theo thiết kế ứng dụng. Không xem một execution key dùng cho điều hướng là khóa nghiệp vụ ổn định qua mọi lần khôi phục hay khởi động lại.
+Deduplication keys should be tied to the business operation, such as `(draftId, operationId)`, per application design. Never treat a navigation execution key as a stable business key across restorations or restarts.
 
 ```text
-Given: operationId op-17 chưa được thực hiện.
-When: dịch vụ lưu hồ sơ rồi mô phỏng mất phản hồi.
-And: request retry sử dụng lại operationId op-17.
-Then: số hồ sơ mới = 1.
-And: kết quả trả về tương ứng hồ sơ đã tạo.
-And: số thông báo nghiệp vụ được phát theo chính sách = 1.
+Given: operationId op-17 has not been executed yet.
+When: service saves the application and then simulates a lost response.
+And: retry request reuses operationId op-17.
+Then: new application count = 1.
+And: returned result matches the created application.
+And: business notifications emitted per policy = 1.
 ```
 
-Listener trong bộ nhớ không tự cung cấp bảo đảm xử lý đúng một lần. Nếu ứng dụng cần bảo đảm đó, hãy đặt cơ chế ở ranh giới giao dịch thích hợp, ví dụ unique constraint hoặc outbox theo yêu cầu hệ thống, rồi kiểm thử bằng cơ sở dữ liệu và cơ chế phát thông điệp thực tế.
+An in-memory listener does not provide exactly-once processing guarantees on its own. If the application needs that guarantee, place the mechanism at the right transaction boundary—such as a unique constraint or outbox per system requirements—and test it against a real database and message publisher.
 
-Không đưa nghiệp vụ gửi hồ sơ vào listener chỉ để dùng lại callback kết thúc. Action/service nên thể hiện tác vụ nghiệp vụ; listener quan sát kết quả hoặc hỗ trợ chính sách cắt ngang đã công bố.
+Never move application-submission business logic into a listener just to reuse a termination callback. Actions/services should express business work; listeners observe outcomes or enforce declared cross-cutting policies.
 
-## 11. Kiểm thử cấu hình, đồng thời và tính xác định
+## 11. Testing Configuration, Concurrency, and Determinism
 
-### 11.1. Bằng chứng listener được đăng ký thật
+### 11.1. Proof That the Listener Is Truly Registered
 
-Unit test và flow fixture tự đăng ký listener có thể cùng xanh dù cấu hình production bỏ quên bean. Cần một test dùng application context thực tế để khởi động flow mục tiêu qua executor và quan sát sink. Với listener chỉ áp dụng cho một nhóm flow, thêm flow ngoài nhóm để kiểm tra điều kiện lọc.
+Unit tests and flow fixtures that attach the listener manually can both pass even if production configuration forgot the bean. Write a test using the real application context to launch the target flow through the executor and observe the sink. For a listener scoped to a group of flows, add an out-of-group flow to verify the filter condition.
 
-Nếu có nhiều listener cùng tác động lên quyền, trace hoặc tài nguyên, kiểm tra hành vi phối hợp bằng cấu hình thật. Không dựa vào thứ tự bean được khai báo nếu hệ thống chưa có hợp đồng về thứ tự đó.
+If multiple listeners affect authorization, tracing, or resources, test their combined behavior with the real configuration. Do not rely on bean declaration order unless the system enforces an explicit ordering contract.
 
-### 11.2. Đồng thời trên hai execution và một execution
+### 11.2. Concurrency Across Two Executions vs. One Execution
 
-Hai tình huống cần tách biệt:
+Separate two scenarios:
 
-- Hai execution khác nhau dùng chung singleton listener: kiểm tra không lẫn định danh draft/người dùng và sink an toàn khi dùng chung.
-- Hai request thao tác cùng execution: kiểm tra cơ chế lock/xung đột của repository cùng khả năng chống trùng ở tầng nghiệp vụ.
+- Two different executions sharing a singleton listener: verify draft/user identities never mix and the sink is safe under concurrent use.
+- Two requests operating on the same execution: verify repository locking/conflict behavior together with business-layer deduplication.
 
-Dùng latch hoặc barrier để tạo đúng điểm giao nhau, đặt timeout và luôn giải phóng tài nguyên test. Không dùng `Thread.sleep()` với hy vọng hai request sẽ va chạm. Kiểm thử concurrency của fixture dùng danh sách không đồng bộ sẽ tạo lỗi giả, vì vậy cần đổi fixture phù hợp trước khi kiểm tra cạnh tranh.
+Use latches or barriers to create exact overlap points, set timeouts, and always release test resources. Never use `Thread.sleep()` hoping two requests collide. Testing concurrency on a fixture using a non-synchronized list produces false failures, so switch to an appropriate fixture before concurrency testing.
 
-### 11.3. Các yếu tố làm test thiếu ổn định
+### 11.3. Factors That Make Tests Flaky
 
-Tiêm clock vào extension đo thời gian thay vì so sánh với thời gian thật. Dùng ID cố định hoặc bộ sinh ID điều khiển được. Nếu có hàng đợi bất đồng bộ, chờ điều kiện với timeout hữu hạn và cung cấp thông tin chẩn đoán khi hết hạn.
+Inject a clock into timing extensions instead of comparing against real wall-clock time. Use fixed IDs or a controllable ID generator. If using asynchronous queues, await conditions with finite timeouts and emit diagnostic details on timeout.
 
-Mỗi test cần sink và trạng thái lỗi riêng; không dùng một cờ static khiến test chạy song song tác động lẫn nhau. Reset tài nguyên ngoài sau test phải dựa trên định danh của chính test đó.
+Each test needs its own sink and fault state; never use a static flag that causes parallel tests to interfere with each other. Resetting external test resources afterward must be scoped by that test's own identifier.
 
-## 12. Bài thực hành và tiêu chí hoàn thành
+## 12. Practice Exercise and Completion Criteria
 
-Bắt đầu với flow và listener ở mục 5–6, sau đó mở rộng trong một dự án thử nghiệm:
+Start with the flow and listener from sections 5–6, then extend them in a test project:
 
-1. Bổ sung action gửi hồ sơ và một state phục hồi có event `retry`.
-2. Viết đặc tả cho lỗi trước commit và lỗi sau commit nhưng mất phản hồi.
-3. Thêm subflow xác minh địa chỉ; kiểm tra hủy flow con không phát hoàn tất root.
-4. Thêm form binding/validation và kiểm tra dịch vụ không được gọi khi dữ liệu sai.
-5. Kiểm tra listener được đăng ký qua cấu hình executor mà ứng dụng HTTP sử dụng.
-6. Kiểm thử hết execution qua repository, sau đó kiểm tra phản hồi MVC.
+1. Add an application-submission action and a recovery state supporting a `retry` event.
+2. Write specifications for both pre-commit failure and post-commit failure with a lost response.
+3. Add an address-verification subflow; verify cancelling the child flow does not trigger root completion.
+4. Add form binding/validation and verify the service is not called when data is invalid.
+5. Verify the listener is registered via the executor configuration used by the HTTP application.
+6. Test execution expiration through the repository, then verify the MVC response.
 
-Tiêu chí chấp nhận:
+Acceptance criteria:
 
-- Mỗi yêu cầu có assertion về kết quả và tác dụng phụ, không chỉ số lần callback.
-- Lỗi có thể được tiêm một cách xác định, không phụ thuộc dịch vụ ngoài đang hỏng thật.
-- Nhánh phục hồi chứng minh draft còn đúng và request tiếp theo có hành vi đã quy định.
-- Test phân biệt rõ flow con, flow cha và dữ liệu bền vững.
-- Retry không tạo trùng thao tác đã hoàn tất.
-- Bộ test nói rõ phạm vi đã kiểm tra: unit, flow, cấu hình, repository hay HTTP.
+- Every requirement asserts outcomes and side effects, not just callback counts.
+- Faults can be injected deterministically without relying on a live external outage.
+- The recovery branch proves the draft remains intact and subsequent requests follow defined behavior.
+- Tests clearly distinguish child flows, parent flows, and durable state.
+- Retries never duplicate already-completed operations.
+- The test suite states clearly what scope was verified: unit, flow, configuration, repository, or HTTP.
 
-Một extension đáng tin cậy có hợp đồng đủ rõ để thay đổi triển khai mà vẫn giữ được điều người dùng quan sát: điều hướng đúng, lỗi được xử lý theo chính sách, dữ liệu không lẫn phiên và tác vụ nghiệp vụ không bị thực hiện trùng.
+A trustworthy extension has a contract clear enough to swap implementations while preserving what users observe: accurate navigation, errors handled per policy, zero cross-session data leakage, and business operations never executed twice.

@@ -1,186 +1,186 @@
-# Xem log, thực thi lệnh và cập nhật một service trong stack
+# Viewing Logs, Executing Commands, and Updating a Single Service in a Stack
 
-Khi một ứng dụng chạy bằng Docker Compose, mỗi service có thể tạo một hoặc nhiều container. Người vận hành cần biết service nào đang lỗi, đọc log đúng phạm vi, chạy lệnh kiểm tra bên trong container và cập nhật một thành phần mà không làm gián đoạn không cần thiết các thành phần còn lại.
+When an application runs with Docker Compose, each service can manage one or more containers. Operators need to identify which service is failing, read logs at the right scope, execute diagnostic commands inside containers, and update a single component without unnecessarily disrupting the rest of the stack.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học thực hành quản lý vòng đời container, cấu hình runtime, network và storage. Bài học này tập trung vào ba thao tác vận hành thường xuyên với Compose: quan sát log, thực thi lệnh trong container và triển khai thay đổi cho một service trong stack.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners practice managing container lifecycles, runtime configuration, networking, and storage. This lesson focuses on three routine operational tasks in Compose: inspecting logs, executing commands in containers, and deploying updates to a single service within a stack.
 
-## 1. Phân biệt project, service và container khi vận hành
+## 1. Distinguishing Project, Service, and Container in Operations
 
-Compose dùng ba khái niệm có liên quan nhưng không đồng nhất:
+Compose uses three related yet distinct concepts:
 
-| Khái niệm | Ý nghĩa khi vận hành | Ví dụ |
+| Concept | Operational Meaning | Example |
 |---|---|---|
-| Project | Nhóm tài nguyên của một lần triển khai Compose | `payments-prod` |
-| Service | Khai báo một thành phần trong Compose file | `api`, `worker`, `db` |
-| Container | Instance cụ thể được Docker Engine tạo từ service | `payments-prod-api-1` |
+| Project | Resource group for one Compose deployment | `payments-prod` |
+| Service | Component declaration in the Compose file | `api`, `worker`, `db` |
+| Container | Specific instance created by Docker Engine from a service | `payments-prod-api-1` |
 
-Một service có thể có nhiều container instance khi được scale. Vì vậy, khi nói “xem log service API”, Compose có thể tổng hợp log từ tất cả container thuộc service đó. Khi cần điều tra một replica cụ thể, phải xác định container tương ứng.
+A service can have multiple container instances when scaled. Consequently, "viewing API service logs" causes Compose to aggregate logs from all containers belonging to that service. When investigating a specific replica, you must identify the corresponding container.
 
-Các lệnh trong bài được chạy tại thư mục chứa file Compose. Nếu file có tên hoặc vị trí khác, dùng `-f` để chỉ định file và `-p` để chọn đúng project:
+Commands in this lesson assume you are in the directory containing the Compose file. If the file has a different name or path, pass `-f` to specify the file and `-p` to select the right project:
 
 ~~~bash
 docker compose -f deploy/compose.yaml -p payments-prod ps
 ~~~
 
-Tên project phải nhất quán giữa các lệnh. Nếu quên `-p` hoặc chạy từ thư mục khác làm Compose chọn project name khác, lệnh có thể nhắm đến một nhóm tài nguyên khác.
+The project name must stay consistent across commands. Forgetting `-p` or running from a different directory can cause Compose to pick a different project name and target the wrong set of resources.
 
-## 2. Xem trạng thái stack trước khi đọc log
+## 2. Checking Stack Status Before Reading Logs
 
-Bắt đầu bằng trạng thái tổng thể:
+Start with overall status:
 
 ~~~bash
 docker compose ps
 ~~~
 
-Lệnh này liệt kê container trong project, service, trạng thái, cổng được publish và health status nếu có. Có thể xem cả container đã dừng:
+This lists containers in the project, their service names, status, published ports, and health status if configured. To include stopped containers:
 
 ~~~bash
 docker compose ps --all
 ~~~
 
-Một số trạng thái thường gặp:
+Common statuses:
 
-- `Up` hoặc `running`: tiến trình container đang chạy.
-- `Exited`: tiến trình chính đã kết thúc; xem exit code và log.
-- `Restarting`: container đang lặp lại chu kỳ restart.
-- `healthy`: health check báo thành công.
-- `unhealthy`: health check thất bại theo ngưỡng đã khai báo.
-- `starting`: health check đang trong giai đoạn khởi động.
+- `Up` or `running`: the container process is executing.
+- `Exited`: the main process has terminated; check the exit code and logs.
+- `Restarting`: the container is repeating a restart cycle.
+- `healthy`: the health check is passing.
+- `unhealthy`: the health check has failed past the configured threshold.
+- `starting`: the health check is in its initial startup phase.
 
-Container ở trạng thái running chưa chắc ứng dụng đã sẵn sàng. Hãy xem health check, log và kiểm tra kết nối tới dependency. Ngược lại, một health check lỗi cũng không nhất thiết làm Docker tự restart container.
+A container in `running` state is not necessarily ready to serve. Check health checks, logs, and dependency connectivity. Conversely, a failing health check does not automatically cause Docker to restart the container.
 
-Để xem các service đã được Compose nhận diện:
+To see the service names recognized by Compose:
 
 ~~~bash
 docker compose config --services
 ~~~
 
-Lệnh này hữu ích khi cần xác nhận tên service chính xác trước khi chạy các lệnh như `logs`, `exec` hoặc `up`.
+This is useful for confirming exact service names before running commands such as `logs`, `exec`, or `up`.
 
-## 3. Xem log của toàn bộ project hoặc một service
+## 3. Viewing Logs for the Entire Project or a Single Service
 
-Xem log của tất cả service:
+View logs for all services:
 
 ~~~bash
 docker compose logs
 ~~~
 
-Chỉ xem log của API:
+View logs for only the API:
 
 ~~~bash
 docker compose logs api
 ~~~
 
-Theo dõi log mới theo thời gian thực:
+Follow new logs in real time:
 
 ~~~bash
 docker compose logs --follow api
 ~~~
 
-Có thể dùng dạng rút gọn `-f` cho `--follow`. Dừng theo dõi bằng Ctrl+C; thao tác này kết thúc lệnh theo dõi ở terminal, không dừng container.
+You can use `-f` as shorthand for `--follow`. Press Ctrl+C to stop following; this terminates only the terminal log viewer, not the container.
 
-Khi stack có nhiều service, nên giới hạn log theo service để giảm nhiễu:
+When a stack has many services, filter logs by service to reduce noise:
 
 ~~~bash
 docker compose logs -f api worker
 ~~~
 
-Lệnh trên theo dõi log của hai service được chỉ định. Nếu cần xem log database trong một khoảng thời gian cụ thể, chọn service và giới hạn số dòng:
+This follows logs for the two specified services. When inspecting database logs over a slice of history, select the service and limit lines:
 
 ~~~bash
 docker compose logs --tail=100 db
 ~~~
 
-## 4. Lọc log theo thời gian và định dạng
+## 4. Filtering Logs by Time and Formatting
 
-Compose hỗ trợ một số tùy chọn hữu ích khi điều tra:
+Compose provides several useful options during investigations:
 
-| Tùy chọn | Tác dụng |
+| Option | Effect |
 |---|---|
-| `--tail=100` | Chỉ lấy 100 dòng cuối của mỗi container |
-| `--since=10m` | Chỉ lấy log kể từ 10 phút trước |
-| `--since=2026-12-01T08:00:00` | Lấy log kể từ thời điểm chỉ định |
-| `--until=2026-12-01T08:30:00` | Giới hạn log đến thời điểm chỉ định |
-| `--timestamps` | Thêm timestamp vào từng dòng |
-| `--no-color` | Bỏ màu ANSI, tiện lưu hoặc xử lý output |
-| `--follow` | Tiếp tục theo dõi dòng log mới |
+| `--tail=100` | Fetch only the last 100 lines per container |
+| `--since=10m` | Fetch logs starting from 10 minutes ago |
+| `--since=2026-12-01T08:00:00` | Fetch logs from the specified timestamp |
+| `--until=2026-12-01T08:30:00` | Limit logs up to the specified timestamp |
+| `--timestamps` | Prepend timestamps to each line |
+| `--no-color` | Strip ANSI colors for saving or processing output |
+| `--follow` | Continue streaming new log lines |
 
-Ví dụ chỉ lấy log API trong 15 phút gần nhất:
+Example fetching API logs from the last 15 minutes:
 
 ~~~bash
 docker compose logs --since=15m --tail=200 --timestamps api
 ~~~
 
-Theo dõi log không màu của API và worker:
+Follow uncolored logs for API and worker:
 
 ~~~bash
 docker compose logs --follow --no-color --timestamps api worker
 ~~~
 
-Nếu log được thu thập bởi hệ thống bên ngoài, timestamp có thể đến từ ứng dụng, Docker logging driver hoặc collector. Cần thống nhất múi giờ và đồng bộ thời gian giữa các host để đối chiếu sự kiện.
+If logs are shipped by external collectors, timestamps may come from the application, the Docker logging driver, or the collector. Standardize timezones and synchronize clocks across hosts to correlate events accurately.
 
-## 5. Theo dõi log của một replica cụ thể
+## 5. Inspecting Logs for a Specific Replica
 
-Khi service được scale, log theo service có thể gộp output từ nhiều container. Trước tiên liệt kê container:
+When a service is scaled, service logs merge output from multiple containers. First list the containers:
 
 ~~~bash
 docker compose ps api
 ~~~
 
-Để lấy tên container của service:
+To retrieve container names for a service:
 
 ~~~bash
 docker compose ps --all --format json api
 ~~~
 
-Định dạng JSON có thể dùng trong script, nhưng cấu trúc output phụ thuộc phiên bản Compose. Có thể dùng tên container hiển thị trong `docker compose ps` rồi gọi Docker trực tiếp:
+JSON format works well in scripts, though exact fields vary by Compose version. You can take a container name shown by `docker compose ps` and call Docker directly:
 
 ~~~bash
 docker logs --since=10m --tail=100 payments-prod-api-2
 docker logs --follow payments-prod-api-2
 ~~~
 
-Tên `payments-prod-api-2` chỉ là ví dụ; hãy dùng tên container thực tế. Lệnh `docker logs` nhắm vào một container cụ thể, trong khi `docker compose logs api` nhắm vào service.
+`payments-prod-api-2` is an example; substitute the real container name. `docker logs` targets a single container, whereas `docker compose logs api` targets the service.
 
-Với phiên bản Compose hỗ trợ tùy chọn `--index`, có thể chọn instance theo thứ tự:
+On Compose versions supporting `--index`, you can select an instance by ordinal index:
 
 ~~~bash
 docker compose logs --index 2 api
 ~~~
 
-Index chỉ có ý nghĩa trong tập container của service tại thời điểm truy vấn. Khi container được tạo lại hoặc scale thay đổi, không nên xem index là định danh bền vững. Để lưu bằng chứng điều tra, ghi lại container ID hoặc tên container cùng thời điểm.
+An index applies only to the service's container list at query time. When containers are recreated or scaled, do not treat the index as a durable identifier. When recording investigation evidence, capture the container ID or container name alongside the timestamp.
 
-## 6. Hiểu log đến từ đâu và vì sao có thể thiếu log
+## 6. Where Logs Come From and Why Logs Can Be Missing
 
-Lệnh `docker compose logs` đọc log do Docker Engine lưu cho container thông qua logging driver. Nó chủ yếu hiển thị dữ liệu ứng dụng ghi ra stdout và stderr.
+`docker compose logs` reads logs stored by Docker Engine for containers via the logging driver. It primarily shows data written by the application to `stdout` and `stderr`.
 
-Nếu ứng dụng ghi log vào file nội bộ như `/var/log/app.log`, các dòng đó có thể không xuất hiện trong `docker compose logs`. Khi đó cần:
+If an application writes logs to an internal file such as `/var/log/app.log`, those lines will not appear in `docker compose logs`. In that situation:
 
-- Cấu hình ứng dụng ghi log ra stdout/stderr theo mô hình container.
-- Dùng log agent/collector đọc file nếu có lý do giữ log dạng file.
-- Kiểm tra logging driver và giới hạn lưu trữ log của Docker.
+- Configure the application to log to `stdout`/`stderr` per container best practices.
+- Run a log agent/collector reading the file if file-based logging is required.
+- Check Docker's logging driver and log retention limits.
 
-Một số logging driver không hỗ trợ truy xuất bằng `docker logs` theo cùng cách. Hành vi phụ thuộc driver và cấu hình daemon. Nếu log không xuất hiện, xác minh ứng dụng thực sự ghi stdout/stderr, logging driver đang dùng và hệ thống thu thập log.
+Some logging drivers do not support retrieval via `docker logs` in the same way. Behavior depends on the driver and daemon configuration. If logs are missing, verify that the application writes to `stdout`/`stderr`, check the active logging driver, and inspect log collection pipelines.
 
-Không nên giả định Docker giữ log vô hạn. Logging driver có thể xoay vòng hoặc gửi log sang backend bên ngoài. Cần cấu hình rotation/retention để tránh đầy disk và bảo đảm có đủ dữ liệu phục vụ điều tra.
+Do not assume Docker retains logs indefinitely. Logging drivers may rotate logs or ship them to external backends. Configure rotation and retention to avoid filling disks while retaining enough history for investigations.
 
-## 7. Thực thi lệnh trong container đang chạy bằng exec
+## 7. Executing Commands Inside a Running Container with `exec`
 
-`docker compose exec` chạy một tiến trình mới bên trong container đang hoạt động của service:
+`docker compose exec` starts a new process inside an active container of a service:
 
 ~~~bash
 docker compose exec api sh
 ~~~
 
-Nếu image có Bash:
+If the image includes Bash:
 
 ~~~bash
 docker compose exec api bash
 ~~~
 
-Lệnh này mở shell trong container API. Thoát shell bằng `exit`; tiến trình chính của container vẫn tiếp tục chạy.
+This opens a shell inside the API container. Exit the shell with `exit`; the container's main process continues running.
 
-Có thể chạy trực tiếp một lệnh mà không mở shell tương tác:
+You can run a command directly without opening an interactive shell:
 
 ~~~bash
 docker compose exec api printenv APP_ENV
@@ -188,108 +188,108 @@ docker compose exec api id
 docker compose exec api pwd
 ~~~
 
-Ví dụ kiểm tra kết nối DNS nội bộ nếu image có công cụ phù hợp:
+Example verifying internal DNS resolution if the image includes the tool:
 
 ~~~bash
 docker compose exec api getent hosts db
 ~~~
 
-Tên service `db` cần tồn tại trên network chung. Nếu image không có `getent`, `curl`, `psql` hoặc shell mong muốn, hãy dùng container chẩn đoán riêng cùng network thay vì cài công cụ tùy tiện vào image production.
+The service name `db` must exist on a shared network. If the image lacks `getent`, `curl`, `psql`, or a shell, attach a dedicated diagnostic container to the same network rather than installing extra tools into production images arbitrarily.
 
-## 8. Tùy chọn hữu ích của compose exec
+## 8. Useful Options for `compose exec`
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| `-i`, `--interactive` | Giữ stdin mở; mặc định thường bật |
-| `-t`, `--tty` | Cấp pseudo-TTY; mặc định bật |
-| `-T`, `--no-TTY` | Tắt pseudo-TTY, phù hợp script/CI |
-| `-u`, `--user` | Chạy lệnh với UID/GID hoặc user chỉ định |
-| `-w`, `--workdir` | Chọn working directory |
-| `-e`, `--env` | Bổ sung environment variable cho tiến trình được exec |
-| `--index` | Chọn container instance cụ thể khi service có nhiều replica |
+| `-i`, `--interactive` | Keep stdin open; typically enabled by default |
+| `-t`, `--tty` | Allocate a pseudo-TTY; typically enabled by default |
+| `-T`, `--no-TTY` | Disable pseudo-TTY, suitable for scripts/CI |
+| `-u`, `--user` | Run command as the specified UID/GID or user |
+| `-w`, `--workdir` | Choose working directory |
+| `-e`, `--env` | Add environment variables for the exec'd process |
+| `--index` | Target a specific container instance when a service has multiple replicas |
 
-Ví dụ chạy lệnh không cấp TTY:
+Example running a command without allocating a TTY:
 
 ~~~bash
 docker compose exec -T api ./bin/check-config
 ~~~
 
-Điều này phù hợp khi output được pipe hoặc chạy trong CI. Nếu để TTY mặc định trong pipeline, output có thể chứa ký tự điều khiển hoặc lệnh có thể xử lý stdin khác dự kiến.
+This fits pipelines or piped output. Leaving default TTY enabled in CI can inject control sequences or alter stdin handling unexpectedly.
 
-Chạy lệnh dưới user ứng dụng:
+Run a command as the application user:
 
 ~~~bash
 docker compose exec --user 10001:10001 api id
 ~~~
 
-Chọn thư mục làm việc:
+Select a working directory:
 
 ~~~bash
 docker compose exec --workdir /app api ls -la
 ~~~
 
-Chạy lệnh với biến tạm chỉ áp dụng cho tiến trình được exec:
+Run a command with a temporary variable scoped only to the exec'd process:
 
 ~~~bash
 docker compose exec -e LOG_LEVEL=debug api ./bin/diagnose
 ~~~
 
-Biến được truyền cho lệnh mới, không thay đổi environment của tiến trình chính và không cập nhật cấu hình container lâu dài.
+The variable is passed only to the new command; it does not alter the main process's environment or update long-lived container settings.
 
-## 9. exec khác run như thế nào?
+## 9. How `exec` Differs from `run`
 
-`exec` và `run` đều thực thi lệnh liên quan đến service nhưng có vòng đời khác nhau:
+Both `exec` and `run` execute commands associated with a service, yet they have different lifecycles:
 
-| Tiêu chí | `docker compose exec` | `docker compose run` |
+| Criterion | `docker compose exec` | `docker compose run` |
 |---|---|---|
-| Đối tượng | Container đang chạy của service | Tạo container one-off mới từ cấu hình service |
-| Container mới | Không | Có |
-| Dùng cho | Debug, kiểm tra, lệnh quản trị trong instance hiện tại | Migration, import/export, task một lần |
-| Kết thúc lệnh | Container service tiếp tục chạy | Container one-off kết thúc; có thể tự xóa với `--rm` |
-| Port | Dùng network/port của container hiện tại | Không publish port của service theo mặc định; có thể dùng `--service-ports` |
+| Target | Currently running container of the service | Creates a new one-off container from service config |
+| New container | No | Yes |
+| Typical use | Debugging, inspection, admin commands inside live instance | Migrations, imports/exports, one-off tasks |
+| When command finishes | Service container stays running | One-off container exits; auto-removed with `--rm` |
+| Ports | Shares network/ports of the existing container | Does not publish service ports by default; `--service-ports` available |
 
-Ví dụ chạy migration trong container API hiện có:
+Example running a migration inside the existing API container:
 
 ~~~bash
 docker compose exec api ./bin/migrate
 ~~~
 
-Chạy migration bằng container one-off:
+Running a migration in a one-off container:
 
 ~~~bash
 docker compose run --rm --no-deps api ./bin/migrate
 ~~~
 
-`run` tạo container mới với cấu hình service nhưng thay command bằng lệnh được chỉ định. Tùy chọn `--no-deps` ngăn Compose tự khởi động các dependency của service. Nếu migration cần database, phải bảo đảm database đã sẵn sàng trước đó.
+`run` creates a fresh container using the service's configuration while overriding the command with the specified command. `--no-deps` prevents Compose from starting the service's dependencies automatically. If the migration requires the database, verify the database is already ready beforehand.
 
-Với `docker compose run`, các port khai báo cho service không được publish ra host theo mặc định. Dùng `--service-ports` nếu thật sự cần publish các port đó:
+With `docker compose run`, ports declared on the service are not published to the host by default. Pass `--service-ports` only if publishing those ports is genuinely needed:
 
 ~~~bash
 docker compose run --rm --service-ports api ./bin/dev-server
 ~~~
 
-Không dùng `run` để thay đổi cấu hình lâu dài của service. Lệnh one-off thích hợp cho tác vụ hữu hạn; triển khai thay đổi service cần dùng quy trình cập nhật service.
+Never use `run` to apply persistent configuration changes to a service. One-off commands suit bounded tasks; service updates require the service update workflow.
 
-## 10. Chọn đúng lệnh cho từng mục đích
+## 10. Choosing the Right Command for Each Task
 
-| Mục đích | Lệnh phù hợp |
+| Task | Suitable Command |
 |---|---|
-| Theo dõi log API | `docker compose logs -f api` |
-| Xem log gần đây của database | `docker compose logs --since=10m --tail=200 db` |
-| Mở shell trong API đang chạy | `docker compose exec api sh` |
-| Kiểm tra environment của tiến trình mới | `docker compose exec api printenv APP_ENV` |
-| Chạy migration một lần | `docker compose run --rm --no-deps api ./bin/migrate` |
-| Build lại image của API | `docker compose build api` |
-| Pull image mới của API | `docker compose pull api` |
-| Cập nhật riêng API | `docker compose up -d --no-deps api` |
-| Cập nhật API và build image mới | `docker compose up -d --no-deps --build api` |
-| Restart tiến trình API hiện tại | `docker compose restart api` |
+| Follow API logs | `docker compose logs -f api` |
+| View recent database logs | `docker compose logs --since=10m --tail=200 db` |
+| Open a shell in running API | `docker compose exec api sh` |
+| Check env of a new process | `docker compose exec api printenv APP_ENV` |
+| Run a one-off migration | `docker compose run --rm --no-deps api ./bin/migrate` |
+| Rebuild API image | `docker compose build api` |
+| Pull new API image | `docker compose pull api` |
+| Update only API | `docker compose up -d --no-deps api` |
+| Update API and rebuild image | `docker compose up -d --no-deps --build api` |
+| Restart current API process | `docker compose restart api` |
 
-Lựa chọn đúng lệnh giúp tránh vô tình tạo container mới khi chỉ muốn xem trạng thái hoặc chạy một lệnh chẩn đoán.
+Choosing the right command prevents inadvertently spawning new containers when you only intended to inspect state or run diagnostics.
 
-## 11. Cập nhật một service trong stack
+## 11. Updating a Single Service in a Stack
 
-Giả sử project có các service:
+Suppose a project has these services:
 
 ~~~yaml
 services:
@@ -321,39 +321,39 @@ volumes:
   db-data:
 ~~~
 
-Nếu chỉ cần cập nhật API, không nhất thiết phải recreate proxy, worker và database. Compose hỗ trợ giới hạn service mục tiêu trong lệnh `up`.
+If only the API needs an update, there is no reason to recreate `proxy`, `worker`, and `db`. Compose allows scoping `up` to a target service.
 
-### 11.1. Build lại image của service
+### 11.1. Rebuilding a Service's Image
 
-Khi source code hoặc Dockerfile của API thay đổi:
+When the API's source code or Dockerfile changes:
 
 ~~~bash
 docker compose build api
 docker compose up -d --no-deps api
 ~~~
 
-Lệnh đầu build image cho service API. Lệnh sau áp dụng image mới bằng cách tạo lại container API nếu cần. `--no-deps` ngăn Compose khởi động hoặc cập nhật các dependency được khai báo của API trong thao tác này.
+The first command builds the image for `api`. The second applies the new image by recreating the API container if needed. `--no-deps` prevents Compose from starting or updating `api`'s declared dependencies during this operation.
 
-Có thể gộp thành:
+These can be combined:
 
 ~~~bash
 docker compose up -d --no-deps --build api
 ~~~
 
-Đây là cách tiện trong môi trường phát triển hoặc khi pipeline cần build tại host triển khai. Với production, nhiều nhóm build và kiểm tra image trong CI, push lên registry rồi triển khai theo digest để artifact được xác định rõ ràng.
+This is convenient in development or when pipelines build on the deployment host. In production, teams often build and scan images in CI, push them to a registry, and deploy by digest so artifacts are unambiguously pinned.
 
-### 11.2. Pull image mới từ registry
+### 11.2. Pulling a New Image from a Registry
 
-Nếu image đã được build và push ở CI:
+If the image was built and pushed in CI:
 
 ~~~bash
 docker compose pull api
 docker compose up -d --no-deps api
 ~~~
 
-Lệnh pull tải image được khai báo cho API. Lệnh up tạo lại container để dùng image mới. Nếu dùng tag mutable như `latest`, hãy ghi nhận digest thực tế để truy vết. Với release có kiểm soát, ưu tiên tham chiếu image bất biến bằng digest.
+`pull` downloads the declared image for `api`. `up` recreates the container to use the new image. If using mutable tags like `latest`, record the actual digest for traceability. For controlled releases, prefer immutable digest references.
 
-Ví dụ khai báo image theo digest:
+Example referencing an image by digest:
 
 ~~~yaml
 services:
@@ -361,194 +361,194 @@ services:
     image: registry.example.com/team/payments-api@sha256:REPLACE_WITH_REAL_DIGEST
 ~~~
 
-Thay chuỗi minh họa bằng digest do registry cung cấp. Không tự tạo digest hoặc chỉ dựa vào tag để chứng minh artifact không thay đổi.
+Replace the placeholder string with the real digest from the registry. Never fabricate digests or rely solely on mutable tags to prove artifact immutability.
 
-### 11.3. Cập nhật cấu hình runtime của một service
+### 11.3. Updating Runtime Configuration of a Single Service
 
-Nếu thay environment, mount, healthcheck hoặc cấu hình service trong Compose file, chạy:
-
-~~~bash
-docker compose up -d --no-deps api
-~~~
-
-Compose so sánh cấu hình hiện tại với container đã tạo và recreate API khi cần để áp dụng thay đổi. Lệnh `docker compose restart api` chỉ restart container hiện có, không áp dụng environment hoặc mount definition mới từ file Compose.
-
-Nếu thay đổi chỉ là nội dung file được mount và ứng dụng có thể reload, có thể không cần recreate. Tuy nhiên, phải kiểm tra semantics của mount và cơ chế reload của ứng dụng.
-
-## 12. Vai trò và giới hạn của --no-deps
-
-Tùy chọn `--no-deps` yêu cầu Compose không tự khởi động các service phụ thuộc khi chạy thao tác với service mục tiêu. Nó hữu ích khi:
-
-- Database và dependency đang chạy ổn định.
-- Chỉ muốn triển khai API.
-- Muốn tránh Compose thay đổi các service khác trong stack.
-- Quy trình vận hành đã có bước xác nhận dependency sẵn sàng.
-
-Ví dụ:
+When modifying `environment`, mounts, `healthcheck`, or service settings in the Compose file, run:
 
 ~~~bash
 docker compose up -d --no-deps api
 ~~~
 
-Tùy chọn này không bảo đảm dependency thực sự khỏe. Nó cũng không ngăn ứng dụng API cần kết nối tới dependency trong lúc khởi động. Trước khi dùng, kiểm tra:
+Compose compares the current configuration against the existing container and recreates `api` when needed to apply changes. `docker compose restart api` only restarts the existing container and does not apply new environment variables or mount definitions from the Compose file.
 
-- Dependency đã tồn tại và đang chạy.
-- Health check hoặc phép thử kết nối báo sẵn sàng.
-- Thay đổi API tương thích với phiên bản database/schema hiện tại.
-- Không cần cập nhật đồng thời network, secret hoặc volume của dependency.
+If the change is strictly to the contents of a mounted file and the application supports live reload, recreation might not be necessary. Verify mount semantics and the application's reload behavior first.
 
-Nếu thay đổi yêu cầu migration database, hãy lập kế hoạch migration riêng. Không giả định `--no-deps` sẽ tự chạy migration hoặc bảo đảm tương thích schema.
+## 12. Role and Limits of `--no-deps`
 
-## 13. Cập nhật service có nhiều replica
+The `--no-deps` flag tells Compose not to automatically start or manage dependent services when acting on the target service. It is useful when:
 
-Nếu service đã scale:
+- The database and dependencies are already running stably.
+- You only want to deploy the API.
+- You want to prevent Compose from modifying other services in the stack.
+- Operational steps have already verified dependency readiness.
+
+Example:
+
+~~~bash
+docker compose up -d --no-deps api
+~~~
+
+This flag does not verify that dependencies are healthy, nor does it keep the API from needing dependencies at startup. Before using it, confirm:
+
+- Dependencies already exist and are running.
+- Health checks or connectivity probes report ready.
+- The API changes are compatible with the current database/schema version.
+- No simultaneous updates to dependency networks, secrets, or volumes are needed.
+
+If the change requires a database migration, plan the migration separately. Never assume `--no-deps` runs migrations or guarantees schema compatibility.
+
+## 13. Updating a Service with Multiple Replicas
+
+If a service is scaled:
 
 ~~~bash
 docker compose up -d --scale api=3
 ~~~
 
-Khi cập nhật image hoặc cấu hình, Compose có thể recreate các container thuộc service theo trạng thái mong muốn. Tuy nhiên, Compose trên một Engine không cung cấp control plane cluster hoặc cam kết rolling update/high availability như một orchestrator đa node.
+When updating the image or configuration, Compose can recreate the service's containers to match desired state. However, Compose on a single Engine provides no cluster control plane or rolling-update/high-availability guarantees like a multi-node orchestrator.
 
-Trước khi cập nhật service nhiều replica:
+Before updating a multi-replica service:
 
-- Xác nhận ứng dụng stateless hoặc trạng thái được lưu ở backend dùng chung.
-- Có reverse proxy/load balancer phù hợp để phân phối request.
-- Health check phản ánh khả năng phục vụ thật.
-- Có đủ tài nguyên host để tạo container thay thế.
-- Kiểm tra connection draining, session và thời gian shutdown.
-- Xác định hành vi khi một hoặc nhiều replica cùng bị recreate.
+- Verify the application is stateless or stores state in a shared backend.
+- Ensure a suitable reverse proxy/load balancer distributes requests.
+- Ensure health checks reflect real readiness to serve.
+- Ensure enough host capacity exists to create replacement containers.
+- Verify connection draining, session handling, and shutdown timing.
+- Understand behavior when one or more replicas recreate concurrently.
 
-Không đặt cùng một host port cố định trên nhiều replica. Thường chỉ proxy publish port ra host; API nội bộ giao tiếp qua network Compose.
+Never assign the same fixed host port across multiple replicas. Typically only a proxy publishes host ports; internal APIs communicate over the Compose network.
 
-## 14. Kiểm chứng sau khi cập nhật
+## 14. Post-Update Verification
 
-Không kết luận triển khai thành công chỉ vì lệnh `up` trả về exit code 0. Kiểm tra trạng thái và log:
+Do not conclude a deployment succeeded merely because `up` exited with `0`. Check status and logs:
 
 ~~~bash
 docker compose ps api
 docker compose logs --since=5m --tail=200 api
 ~~~
 
-Kiểm tra image và thời điểm tạo container:
+Inspect image and container creation timestamp:
 
 ~~~bash
 docker compose ps --format json api
 docker inspect --format '{{.Image}} {{.Created}} {{.State.Status}}' payments-prod-api-1
 ~~~
 
-Thay tên container bằng giá trị thực tế. Xác nhận container đang dùng image mong muốn và trạng thái phù hợp.
+Replace the container name with the actual name. Confirm the container uses the expected image and status.
 
-Kiểm tra health:
+Check health:
 
 ~~~bash
 docker inspect --format '{{json .State.Health}}' payments-prod-api-1
 ~~~
 
-Nếu image không khai báo healthcheck, trường health có thể không tồn tại. Khi đó cần dùng endpoint hoặc smoke test riêng.
+If the image declares no healthcheck, the health field may be absent. Use a dedicated endpoint or smoke test in that case.
 
-Kiểm tra ứng dụng qua endpoint mà proxy công bố:
+Verify the application through the proxy-published endpoint:
 
 ~~~bash
 curl --fail --show-error http://localhost:8080/health
 ~~~
 
-Đường dẫn và cổng là ví dụ; thay bằng endpoint thật. Ngoài health endpoint, nên chạy một smoke test đại diện cho luồng nghiệp vụ quan trọng và xác nhận API giao tiếp được với database, cache hoặc broker.
+The path and port are examples; use your real endpoint. Beyond a health endpoint, run a smoke test covering a critical business flow and confirm the API communicates with the database, cache, or broker.
 
-Các điểm cần xác nhận:
+Points to confirm:
 
-1. Container mới dùng đúng image/version/digest.
-2. Environment, mount và secret reference đã được áp dụng.
-3. Health check báo healthy hoặc ứng dụng sẵn sàng theo tiêu chí đã định.
-4. Log không có lỗi khởi động, migration hoặc xác thực.
-5. Request mới đi qua được proxy tới API.
-6. Dependency và service không mục tiêu vẫn hoạt động.
-7. Không có restart loop hoặc lỗi tăng bất thường.
+1. New containers run the expected image/version/digest.
+2. Environment, mounts, and secret references are applied.
+3. Health checks report `healthy` or readiness criteria pass.
+4. Logs show no startup, migration, or authentication errors.
+5. New requests flow through the proxy to the API.
+6. Dependencies and non-target services continue operating cleanly.
+7. There are no restart loops or abnormal error spikes.
 
-## 15. Rollback một service
+## 15. Rolling Back a Service
 
-Nếu image mới gây lỗi, có thể quay lại image version/digest trước đó trong Compose file rồi chạy lại `up` cho service mục tiêu:
+If a new image causes issues, revert to the previous image version/digest in the Compose file and run `up` again for the target service:
 
 ~~~bash
 docker compose up -d --no-deps api
 ~~~
 
-Quy trình rollback nên có:
+A rollback workflow should include:
 
-1. Lưu lại image digest và cấu hình của bản đang lỗi.
-2. Xác định image version/digest trước đó đã được kiểm chứng.
-3. Cập nhật tham chiếu image trong cấu hình triển khai.
-4. Recreate riêng service API.
-5. Kiểm tra health, log và smoke test.
-6. Xác nhận dependency và schema vẫn tương thích với bản cũ.
+1. Recording the image digest and configuration of the failing release.
+2. Identifying the previously verified image version/digest.
+3. Updating the image reference in the deployment config.
+4. Recreating only the API service.
+5. Checking health, logs, and smoke tests.
+6. Verifying dependencies and schemas remain compatible with the older release.
 
-Nếu phiên bản mới đã chạy migration làm thay đổi schema không tương thích ngược, chỉ rollback image có thể không đủ. Cần có kế hoạch phục hồi dữ liệu hoặc migration tương thích ngược. Không xóa volume database để xử lý lỗi ứng dụng.
+If the newer release already ran schema migrations that are not backward-compatible, rolling back the image alone may not suffice. Plan data recovery or backward-compatible migrations. Never delete database volumes to work around an application bug.
 
-## 16. Thực thi lệnh quản trị và migration an toàn
+## 16. Safely Running Admin and Migration Commands
 
-Lệnh trong container có thể thay đổi dữ liệu hoặc trạng thái hệ thống. Trước khi chạy:
+Commands executed inside containers can modify data or system state. Before running:
 
-- Xác nhận đúng project và service.
-- Xác nhận đang ở môi trường development, staging hay production.
-- Xem lệnh có tác động lên database, queue, file hoặc secret không.
-- Ưu tiên lệnh read-only khi chỉ điều tra.
-- Dùng one-off container cho tác vụ hữu hạn khi phù hợp.
-- Ghi nhận kết quả và exit code.
+- Confirm the exact project and service.
+- Confirm whether you are in development, staging, or production.
+- Assess whether the command affects databases, queues, files, or secrets.
+- Prefer read-only commands when purely investigating.
+- Use one-off containers for bounded tasks when appropriate.
+- Record output and exit code.
 
-Ví dụ chạy migration một lần:
+Example running a one-off migration:
 
 ~~~bash
 docker compose run --rm --no-deps api ./bin/migrate
 ~~~
 
-Nếu migration cần database, kiểm tra database đã sẵn sàng trước khi chạy. Nếu migration phải chạy đúng một lần trong mỗi release, tích hợp nó vào pipeline có kiểm soát và tránh để nhiều replica API cùng tự chạy migration đồng thời nếu công cụ migration không hỗ trợ coordination.
+If the migration requires a database, confirm the database is ready before running. If migrations must execute exactly once per release, integrate them into a controlled pipeline step and prevent multiple API replicas from running migrations concurrently unless the migration tool handles coordination.
 
-Ví dụ chạy truy vấn kiểm tra read-only:
+Example read-only verification query:
 
 ~~~bash
 docker compose exec -T db psql -U app -d payments -c 'SELECT now();'
 ~~~
 
-Lệnh trên giả định image database có `psql` và credential được cấp qua cơ chế phù hợp. Không đưa password trực tiếp vào command line nếu có thể tránh.
+This command assumes the database image includes `psql` and credentials are supplied appropriately. Avoid passing passwords directly on command lines whenever possible.
 
-## 17. Troubleshooting khi log hoặc exec không hoạt động như mong đợi
+## 17. Troubleshooting When `logs` or `exec` Misbehave
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| `docker compose logs api` không có output | Ứng dụng ghi log vào file hoặc container đã dùng logging driver khác | Kiểm tra stdout/stderr và logging driver |
-| Không tìm thấy service | Sai service name hoặc sai Compose project/file | `docker compose config --services`, kiểm tra `-f` và `-p` |
-| `exec` báo container không chạy | Container đã exited hoặc service chưa tạo | `docker compose ps --all`, xem log và exit code |
-| Không mở được Bash | Image tối giản không cài Bash | Dùng `sh` nếu có hoặc chạy container chẩn đoán |
-| Script CI bị treo hoặc lỗi TTY | Pseudo-TTY được bật trong môi trường không tương tác | Dùng `docker compose exec -T` |
-| Lệnh exec chạy nhưng ứng dụng chính không nhận biến mới | `-e` chỉ áp dụng cho tiến trình exec | Cập nhật cấu hình service và recreate |
-| `up` cập nhật cả dependency ngoài dự kiến | Không dùng `--no-deps` hoặc cấu hình dependency thay đổi | Kiểm tra kế hoạch và chỉ định service mục tiêu |
-| API mới chạy nhưng request lỗi | Dependency chưa sẵn sàng, schema không tương thích hoặc config sai | Kiểm tra health, log, smoke test và dependency |
-| Không thấy container replica mong muốn | Scale hoặc project name không đúng | `docker compose ps`, `docker compose up --scale` |
-| Rollback image nhưng vẫn lỗi | Schema hoặc dữ liệu đã thay đổi | Kiểm tra migration và tương thích ngược |
+| `docker compose logs api` produces no output | App logs to a file or uses a different logging driver | Check `stdout`/`stderr` and logging driver |
+| Service not found | Wrong service name or wrong Compose project/file | `docker compose config --services`; check `-f` and `-p` |
+| `exec` reports container is not running | Container has exited or service was not created | `docker compose ps --all`; inspect logs and exit code |
+| Cannot open Bash | Minimal image lacks Bash | Use `sh` if present or run a diagnostic container |
+| CI script hangs or throws TTY error | Pseudo-TTY enabled in non-interactive environment | Use `docker compose exec -T` |
+| `exec` runs yet main app misses new variable | `-e` applies only to the exec'd process | Update service configuration and recreate |
+| `up` updates dependencies unexpectedly | Omitted `--no-deps` or dependency config changed | Review plan and target specific service |
+| New API starts yet requests fail | Dependency unready, incompatible schema, or wrong config | Check health, logs, smoke test, and dependencies |
+| Expected replica container missing | Incorrect scale or project name | Check `docker compose ps`, `docker compose up --scale` |
+| Rolled back image still fails | Schema or data already changed | Check migrations and backward compatibility |
 
-Khi cần so sánh log nhiều service, thêm timestamp và dùng cùng một khoảng thời gian:
+When comparing logs across multiple services, add timestamps and use the same time window:
 
 ~~~bash
 docker compose logs --since=20m --timestamps api db worker
 ~~~
 
-Điều này giúp đối chiếu thứ tự sự kiện giữa API, database và worker. Cần bảo vệ output vì log có thể chứa token, email, dữ liệu cá nhân hoặc thông tin nhạy cảm khác.
+This helps correlate event ordering across the API, database, and worker. Protect log output because logs may contain tokens, emails, personal data, or other sensitive details.
 
-## 18. Quy trình vận hành một service trong stack
+## 18. Operational Workflow for a Service in a Stack
 
-Một quy trình thực tế có thể thực hiện theo thứ tự:
+A practical step-by-step sequence:
 
-1. Xác nhận đúng project, file Compose và tên service.
-2. Xem trạng thái stack bằng `docker compose ps`.
-3. Đọc log gần đây của service và dependency liên quan.
-4. Dùng `exec` để kiểm tra môi trường hoặc trạng thái tiến trình nếu container đang chạy.
-5. Dùng `run --rm` cho tác vụ một lần cần container riêng.
-6. Xác định loại thay đổi: source/image, environment, mount, secret hay command.
-7. Build hoặc pull image mới nếu cần.
-8. Cập nhật riêng service bằng `up -d --no-deps <service>` khi dependency không cần thay đổi.
-9. Kiểm tra container, image, health, log và smoke test.
-10. Rollback service nếu kết quả không đạt, đồng thời kiểm tra tương thích dữ liệu.
+1. Confirm the right project, Compose files, and service name.
+2. Check stack status with `docker compose ps`.
+3. Inspect recent logs of the service and relevant dependencies.
+4. Use `exec` to inspect environment or process state if the container is running.
+5. Use `run --rm` for one-off tasks needing a separate container.
+6. Identify the type of change: source/image, environment, mounts, secrets, or command.
+7. Build or pull the new image if required.
+8. Update only the target service with `up -d --no-deps <service>` when dependencies need no changes.
+9. Verify containers, image, health, logs, and smoke tests.
+10. Roll back the service if verification fails, checking data compatibility.
 
-Ví dụ chuỗi lệnh cập nhật API từ image registry:
+Example command sequence updating an API from a registry image:
 
 ~~~bash
 docker compose ps
@@ -559,21 +559,21 @@ docker compose ps api
 docker compose logs --since=5m --tail=200 api
 ~~~
 
-Đây là chuỗi lệnh minh họa. Trong production, cần thực hiện theo release process, xác minh image digest, backup/migration khi cần và theo dõi sau triển khai.
+This is an illustrative sequence. In production, follow your release process, verify image digests, coordinate backups/migrations when needed, and monitor post-deploy behavior.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- `docker compose logs` đọc log theo project hoặc service; thêm `--since`, `--tail`, `--timestamps` và `--follow` để điều tra.
-- Log Compose chủ yếu đến từ stdout/stderr và phụ thuộc logging driver.
-- Service có thể có nhiều container; xác định replica cụ thể khi cần điều tra sâu.
-- `docker compose exec` chạy lệnh trong container service đang chạy.
-- `docker compose run --rm` tạo container one-off cho migration hoặc tác vụ hữu hạn.
-- Dùng `-T` khi chạy exec trong script/CI không có TTY.
-- `docker compose restart` không áp dụng environment hoặc mount definition mới.
-- Dùng `build` hoặc `pull`, sau đó `up -d --no-deps <service>` để cập nhật riêng service khi dependency không cần thay đổi.
-- `--no-deps` không kiểm tra dependency có khỏe hay không; phải xác minh trước khi cập nhật.
-- Kiểm chứng bằng trạng thái, image, health, log và smoke test; không chỉ dựa vào exit code của lệnh triển khai.
-- Compose trên một Engine không bảo đảm rolling update hoặc failover đa node.
-- Rollback cần xét cả image, cấu hình và khả năng tương thích schema/dữ liệu.
+- `docker compose logs` reads logs by project or service; add `--since`, `--tail`, `--timestamps`, and `--follow` during investigations.
+- Compose logs primarily capture `stdout`/`stderr` and depend on the logging driver.
+- Services can have multiple containers; target a specific replica when investigating deeply.
+- `docker compose exec` runs a command inside a running service container.
+- `docker compose run --rm` creates a one-off container for migrations or bounded tasks.
+- Use `-T` when running `exec` in scripts or CI without a TTY.
+- `docker compose restart` does not apply new environment or mount definitions.
+- Use `build` or `pull`, followed by `up -d --no-deps <service>`, to update a single service when dependencies do not need changes.
+- `--no-deps` does not check dependency health; verify readiness before updating.
+- Verify updates via status, image, health, logs, and smoke tests—never rely solely on deployment command exit codes.
+- Compose on a single Engine does not guarantee rolling updates or multi-node failover.
+- Rollbacks must account for images, configuration, and schema/data compatibility.
 
-Khi kết hợp log, exec và cập nhật service theo đúng phạm vi, người vận hành có thể điều tra lỗi nhanh hơn, chạy tác vụ quản trị có kiểm soát và triển khai thay đổi tập trung vào một thành phần của stack. Compose hỗ trợ thao tác đó trên Engine hiện tại; khả năng rollout và phục hồi đa node vẫn phụ thuộc nền tảng điều phối rộng hơn.
+By combining `logs`, `exec`, and scoped service updates, operators can diagnose failures faster, run administrative commands with control, and roll out changes focused on a single stack component. Compose supports these operations on the current Engine; multi-node rollouts and failover remain the domain of broader orchestration platforms.

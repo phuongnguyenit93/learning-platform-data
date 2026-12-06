@@ -1,35 +1,35 @@
-# Tự động nạp catalog từ repository và kiểm chứng cập nhật metadata
+# Automatically Ingesting Catalog from a Repository and Verifying Metadata Updates
 
-> **Chương:** Thực hành  
-> **Học phần:** **DEVOPS_BACKSTAGE** — xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ. Bài thực hành tập trung đưa metadata của service từ repository vào Software Catalog tự động, sau đó cập nhật repository và xác minh portal phản ánh đúng thay đổi.
+> **Chapter:** Hands-on Exercise  
+> **Module:** **DEVOPS_BACKSTAGE** — building a developer portal with Backstage, combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience. This hands-on exercise focuses on bringing service metadata from a repository into the Software Catalog automatically, then updating the repository and verifying that the portal accurately reflects the change.
 
-## 1. Mục tiêu và kết quả cần đạt
+## 1. Objectives and Expected Outcomes
 
-Trong bài này, bạn cấu hình Backstage để tự tìm repository trong GitHub organization có chứa file **catalog-info.yaml**, đăng ký entity vào Software Catalog và kiểm tra chu trình đồng bộ khi metadata thay đổi.
+In this exercise, you configure Backstage to automatically discover repositories in a GitHub organization containing a **catalog-info.yaml** file, register the entity in the Software Catalog, and test the synchronization cycle when metadata changes.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-1. Giải thích vai trò của entity descriptor, Catalog Location, provider và catalog processor.
-2. Tạo file catalog-info.yaml mô tả một Component với owner, system, lifecycle và annotations.
-3. Cấu hình GitHub integration và GitHub discovery provider để tự động phát hiện repository.
-4. Đăng ký provider vào Catalog backend và giới hạn repository được quét.
-5. Kiểm tra entity, source location, ownership relation và metadata trên Backstage UI.
-6. Thay đổi metadata trong repository, chờ đồng bộ và xác minh portal cập nhật.
-7. Chẩn đoán lỗi credential, branch/path, schema, owner reference, schedule và entity trùng.
-8. Áp dụng quyền truy cập tối thiểu và quy trình review an toàn cho nguồn metadata.
+1. Explain the roles of an entity descriptor, Catalog Location, provider, and catalog processor.
+2. Create a `catalog-info.yaml` file describing a Component with owner, system, lifecycle, and annotations.
+3. Configure GitHub integration and the GitHub discovery provider to automatically detect repositories.
+4. Register the provider in the Catalog backend and restrict which repositories are scanned.
+5. Inspect the entity, source location, ownership relation, and metadata in the Backstage UI.
+6. Modify metadata in the repository, wait for synchronization, and verify that the portal updates.
+7. Diagnose credential, branch/path, schema, owner reference, schedule, and duplicate entity errors.
+8. Apply least-privilege access and a safe review process for metadata sources.
 
-**Kết quả cuối:** Component **orders-api** xuất hiện trong Software Catalog từ repository đã được provider phát hiện. Khi catalog-info.yaml được cập nhật trên branch đã cấu hình, các trường metadata mới được phản ánh trên entity tương ứng mà không cần nhập lại entity thủ công.
+**Final outcome:** The Component **orders-api** appears in the Software Catalog from a repository detected by the provider. When `catalog-info.yaml` is updated on the configured branch, the new metadata fields are reflected on the corresponding entity without needing to re-import the entity manually.
 
-## 2. Mô hình hoạt động
+## 2. Operating Model
 
-Software Catalog lưu các entity mô tả phần mềm và quan hệ giữa chúng. Một entity thường được khai báo bằng YAML descriptor đặt trong source repository. Với GitHub discovery provider, Backstage định kỳ tìm repository phù hợp trong organization, phát hiện file catalog descriptor và đưa các location tương ứng vào Catalog.
+The Software Catalog stores entities describing software and relationships between them. An entity is typically declared via a YAML descriptor placed in a source repository. With the GitHub discovery provider, Backstage periodically finds matching repositories in the organization, detects catalog descriptor files, and adds the corresponding locations into the Catalog.
 
-Luồng tổng quát:
+General flow:
 
 ~~~mermaid
 flowchart TD
     A["GitHub organization"] --> B["Repository discovery provider"]
-    B --> C["Tìm catalog-info.yaml"]
+    B --> C["Find catalog-info.yaml"]
     C --> D["Catalog Location"]
     D --> E["Catalog processing"]
     E --> F["Validate descriptor"]
@@ -41,37 +41,37 @@ flowchart TD
     K --> H
 ~~~
 
-Các thành phần có trách nhiệm khác nhau:
+Each component has a distinct responsibility:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| catalog-info.yaml | Khai báo entity và metadata trong repository |
-| GitHub integration | Cung cấp kết nối tới GitHub API và credential |
-| GitHub discovery provider | Tìm repository phù hợp và tạo/cập nhật catalog locations |
-| Catalog Location | Chỉ ra nguồn descriptor mà Catalog cần đọc |
-| Catalog processor | Đọc, validate, chuẩn hóa descriptor và phân giải reference |
-| Software Catalog | Lưu entity cùng quan hệ đã xử lý |
-| Backstage UI | Hiển thị entity, owner, system, source và metadata |
+| catalog-info.yaml | Declares the entity and metadata in the repository |
+| GitHub integration | Provides connectivity to the GitHub API and credentials |
+| GitHub discovery provider | Finds matching repositories and creates/updates catalog locations |
+| Catalog Location | Points to the descriptor source that the Catalog needs to read |
+| Catalog processor | Reads, validates, normalizes descriptors, and resolves references |
+| Software Catalog | Stores entities along with processed relations |
+| Backstage UI | Displays entities, owners, systems, sources, and metadata |
 
-Cần phân biệt **repository discovery** với **entity processing**. Discovery tìm repository và nguồn descriptor; Catalog processing đọc nội dung YAML tại location và cập nhật entity. Repository mới có thể phải chờ chu kỳ discovery, trong khi location đã biết có thể được refresh để đọc nội dung mới.
+Distinguish between **repository discovery** and **entity processing**. Discovery finds repositories and descriptor sources; Catalog processing reads the YAML content at the location and updates the entity. A new repository may have to wait for a discovery cycle, whereas a known location can be refreshed to read updated content.
 
-## 3. Chuẩn bị môi trường lab
+## 3. Preparing the Lab Environment
 
-### 3.1. Yêu cầu
+### 3.1. Requirements
 
-- Một Backstage app đã chạy được với backend Catalog.
-- Một GitHub organization dành cho lab.
-- Một repository trong organization, ví dụ **orders-api**, có quyền đọc từ Backstage backend.
-- Branch mặc định hoặc branch phát hành đã thống nhất, ví dụ **main**.
-- Một GitHub token hoặc GitHub App credential có quyền tối thiểu để đọc organization/repository metadata và nội dung descriptor.
-- Một Group entity đã có trong Catalog để làm owner, ví dụ **group:default/platform-team**.
-- Quyền truy cập Backstage UI và backend logs.
+- A working Backstage app with the Catalog backend.
+- A GitHub organization for the lab.
+- A repository in the organization, for example **orders-api**, readable by the Backstage backend.
+- An agreed default or release branch, for example **main**.
+- A GitHub token or GitHub App credential with minimal permissions to read organization/repository metadata and descriptor contents.
+- An existing Group entity in the Catalog to serve as owner, for example **group:default/platform-team**.
+- Access to the Backstage UI and backend logs.
 
-Dùng repository thử nghiệm hoặc repository đã được phê duyệt. Không đưa token, password, private key hay dữ liệu production nhạy cảm vào Git.
+Use a test or approved repository. Do not put tokens, passwords, private keys, or sensitive production data into Git.
 
-### 3.2. Xác định thông tin lab
+### 3.2. Defining Lab Information
 
-| Thông tin | Giá trị ví dụ |
+| Information | Example Value |
 |---|---|
 | GitHub host | github.com |
 | Organization | acme-platform |
@@ -82,17 +82,17 @@ Dùng repository thử nghiệm hoặc repository đã được phê duyệt. Kh
 | Initial owner | group:default/platform-team |
 | System | commerce |
 
-Thay các giá trị ví dụ bằng giá trị thực trong môi trường lab. Tên repository trong URL GitHub có thể giữ kiểu chữ theo SCM; metadata.name của entity nên dùng chữ thường và dấu gạch ngang theo quy ước định danh Catalog.
+Replace the example values with real values in your lab environment. The repository name in the GitHub URL can retain its SCM casing; the entity's `metadata.name` should use lowercase letters and hyphens according to Catalog naming conventions.
 
-### 3.3. Kiểm tra Group owner
+### 3.3. Checking the Group Owner
 
-Catalog cần phân giải được entity reference trong spec.owner. Mở Catalog và tìm **Group:default/platform-team**.
+The Catalog needs to resolve the entity reference in `spec.owner`. Open the Catalog and search for **Group:default/platform-team**.
 
-Nếu Group chưa tồn tại, tạo hoặc đồng bộ Group từ nguồn danh tính/organization đã được quản lý trước khi kiểm tra Component. Không dùng owner reference chỉ tồn tại dưới dạng chuỗi nhưng không có entity tương ứng.
+If the Group does not exist yet, create or sync the Group from a managed identity/organization source before testing the Component. Do not use an owner reference that exists only as a string without a corresponding entity.
 
-## 4. Tạo entity descriptor trong repository
+## 4. Creating the Entity Descriptor in the Repository
 
-Tại root của repository orders-api, tạo file catalog-info.yaml:
+At the root of the `orders-api` repository, create the file `catalog-info.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -100,7 +100,7 @@ kind: Component
 metadata:
   name: orders-api
   title: Orders API
-  description: API quản lý vòng đời đơn hàng cho nền tảng commerce.
+  description: API managing order lifecycles for the commerce platform.
   tags:
     - java
     - commerce
@@ -115,37 +115,37 @@ spec:
   system: commerce
 ~~~
 
-Annotation backstage.io/techdocs-ref là tùy chọn và chỉ nên giữ khi repository có cấu trúc TechDocs hợp lệ, chẳng hạn mkdocs.yml và tài liệu tương ứng. Bài này tập trung vào Catalog; nếu chưa chuẩn bị TechDocs, có thể bỏ annotation đó.
+The `backstage.io/techdocs-ref` annotation is optional and should only be kept when the repository has a valid TechDocs structure, such as `mkdocs.yml` and corresponding documentation. This exercise focuses on the Catalog; if TechDocs is not prepared yet, you may omit that annotation.
 
-### 4.1. Ý nghĩa các field
+### 4.1. Field Meanings
 
-| Field | Ý nghĩa | Cách kiểm chứng |
+| Field | Meaning | Verification |
 |---|---|---|
-| apiVersion | Phiên bản schema entity | Có giá trị được Backstage hỗ trợ |
-| kind | Loại entity | Component cho service trong ví dụ |
-| metadata.name | Định danh ổn định của entity | Tạo entity ref component:default/orders-api |
-| metadata.title | Tên hiển thị | Hiện trên trang Catalog |
-| metadata.description | Mô tả chức năng | Hiện trong danh sách và trang chi tiết |
-| metadata.tags | Nhãn phân loại | Dùng tìm kiếm/lọc |
-| metadata.annotations | Metadata tích hợp công cụ | Liên kết repository hoặc TechDocs |
-| spec.type | Phân loại Component | service trong ví dụ |
-| spec.lifecycle | Giai đoạn vòng đời | production trong ví dụ |
-| spec.owner | Entity chịu trách nhiệm | Reference đến Group/User đã có |
-| spec.system | System mà Component thuộc về | Reference đến System đã có |
+| apiVersion | Entity schema version | Has a value supported by Backstage |
+| kind | Entity type | `Component` for the service in the example |
+| metadata.name | Stable entity identifier | Forms entity ref `component:default/orders-api` |
+| metadata.title | Display name | Appears on the Catalog page |
+| metadata.description | Functional description | Appears in listings and detail page |
+| metadata.tags | Classification labels | Used for searching/filtering |
+| metadata.annotations | Tool integration metadata | Links repository or TechDocs |
+| spec.type | Component classification | `service` in the example |
+| spec.lifecycle | Lifecycle stage | `production` in the example |
+| spec.owner | Responsible entity | Reference to an existing Group/User |
+| spec.system | System the Component belongs to | Reference to an existing System |
 
-metadata.name là một phần của identity. Nếu đổi field này, Catalog có thể coi đó là entity khác, không phải một lần cập nhật metadata thông thường. Trong bài thực hành, giữ metadata.name là orders-api.
+`metadata.name` is part of the identity. If this field is changed, the Catalog may treat it as a different entity rather than a normal metadata update. In this hands-on exercise, keep `metadata.name` as `orders-api`.
 
-### 4.2. Kiểm tra YAML trước khi commit
+### 4.2. Checking YAML Before Committing
 
-- Thụt lề bằng spaces, không dùng tab.
-- apiVersion, kind và metadata.name có mặt.
-- spec.owner trỏ tới Group/User tồn tại.
-- spec.system trỏ tới System tồn tại nếu khai báo.
-- Annotation dùng đúng key và repository slug.
-- Không chứa token hoặc secret.
-- Không có hai descriptor tạo cùng entity ref ngoài chủ đích.
+- Indent with spaces, do not use tabs.
+- `apiVersion`, `kind`, and `metadata.name` are present.
+- `spec.owner` points to an existing Group/User.
+- `spec.system` points to an existing System if declared.
+- Annotations use the correct keys and repository slug.
+- Contains no tokens or secrets.
+- No two descriptors unintentionally produce the same entity ref.
 
-Commit file lên branch đã chọn. Ví dụ:
+Commit the file to the chosen branch. Example:
 
 ~~~bash
 git add catalog-info.yaml
@@ -153,43 +153,43 @@ git commit -m "Add Backstage catalog metadata for orders-api"
 git push origin main
 ~~~
 
-Nếu branch dùng trong cấu hình không phải main, thay lệnh và cấu hình cho thống nhất.
+If the branch used in the configuration is not `main`, adjust the command and configuration consistently.
 
-## 5. Cài và đăng ký GitHub discovery provider
+## 5. Installing and Registering the GitHub Discovery Provider
 
-Backstage backend cần có module GitHub Catalog provider tương thích với phiên bản Backstage đang dùng.
+The Backstage backend requires the GitHub Catalog provider module compatible with the Backstage version in use.
 
-### 5.1. Thêm package
+### 5.1. Adding the Package
 
-Trong cấu trúc Backstage dùng backend package riêng, thêm module vào packages/backend:
+In a Backstage structure using a separate backend package, add the module to `packages/backend`:
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-github
 ~~~
 
-Dùng package manager và quy trình quản lý dependency của repository. Giữ version tương thích với các package Backstage hiện tại; không tự nâng toàn bộ Backstage trong bài lab.
+Use the repository's package manager and dependency management process. Keep versions compatible with current Backstage packages; do not upgrade all of Backstage on your own during the lab.
 
-### 5.2. Đăng ký module trong backend
+### 5.2. Registering the Module in the Backend
 
-Với backend system mới, mở packages/backend/src/index.ts và thêm module:
+With the new backend system, open `packages/backend/src/index.ts` and add the module:
 
 ~~~ts
 backend.add(import('@backstage/plugin-catalog-backend-module-github'));
 ~~~
 
-Đặt dòng đăng ký cạnh các module backend khác. Không thêm trùng cùng module nếu dự án đã đăng ký nó.
+Place the registration line alongside other backend modules. Do not register the same module twice if the project already has it registered.
 
-Nếu dự án đang dùng backend legacy, cách đăng ký provider khác theo cấu trúc và phiên bản Catalog backend. Hãy dùng hướng dẫn của đúng phiên bản dự án; không trộn cú pháp backend mới với backend legacy.
+If the project uses the legacy backend, the way providers are registered differs depending on the Catalog backend structure and version. Follow the guide for your exact project version; do not mix new backend syntax with legacy backend syntax.
 
-### 5.3. Kiểm tra module đã được nạp
+### 5.3. Verifying the Module Is Loaded
 
-Khởi động lại backend theo quy trình phát triển của dự án và kiểm tra log startup. Nếu module không được nạp, provider github sẽ không chạy dù file cấu hình YAML hợp lệ.
+Restart the backend according to the project's development process and check startup logs. If the module is not loaded, the `github` provider will not run even if the YAML configuration file is valid.
 
-Không nhầm GitHub integration với discovery provider: integration cấu hình kết nối/credential; discovery provider thực hiện việc tìm repository.
+Do not confuse GitHub integration with the discovery provider: integration configures connectivity/credentials; the discovery provider performs the repository search.
 
-## 6. Cấu hình GitHub integration và credential
+## 6. Configuring GitHub Integration and Credentials
 
-Trong app-config.yaml hoặc cấu hình môi trường tương ứng, thêm GitHub integration:
+In `app-config.yaml` or the corresponding environment configuration, add the GitHub integration:
 
 ~~~yaml
 integrations:
@@ -198,21 +198,21 @@ integrations:
       token: TOKEN_FROM_SECRET_ENV
 ~~~
 
-TOKEN_FROM_SECRET_ENV là ký hiệu thay thế. Khi cấu hình thật, tham chiếu biến môi trường/secret store theo cơ chế cấu hình của Backstage, ví dụ biến môi trường GITHUB_TOKEN. Thiết lập secret trong secret manager hoặc môi trường chạy backend. Không commit giá trị token thật vào app-config.yaml, Docker image, log hoặc repository.
+`TOKEN_FROM_SECRET_ENV` is a placeholder. In real configuration, reference an environment variable/secret store using Backstage's configuration mechanism, such as the `GITHUB_TOKEN` environment variable. Set the secret in a secret manager or the backend runtime environment. Do not commit real token values into `app-config.yaml`, Docker images, logs, or the repository.
 
-### 6.1. Quyền GitHub cần thiết
+### 6.1. Required GitHub Permissions
 
-Cấp quyền tối thiểu để provider đọc organization và repository mà nó cần phát hiện. Với fine-grained token/GitHub App, thường cần quyền đọc metadata và nội dung repository, cùng quyền đọc organization/repository listing tương ứng với cách provider được cấu hình. Với private repositories, quyền phải bao phủ đúng các repository mục tiêu.
+Grant least-privilege permissions for the provider to read the organization and repositories it needs to discover. With a fine-grained token/GitHub App, it typically needs read access to repository metadata and contents, along with read access to organization/repository listings corresponding to how the provider is configured. For private repositories, permissions must cover the target repositories.
 
-Không dùng token có quyền ghi source repository nếu provider chỉ cần discovery/read. Tuân theo chính sách GitHub organization và quy trình cấp credential của tổ chức.
+Do not use a token with write access to source repositories if the provider only needs discovery/read. Follow the GitHub organization policy and your organization's credential issuance process.
 
 ### 6.2. GitHub Enterprise
 
-Nếu dùng GitHub Enterprise, cấu hình host phải khớp hostname thực tế và provider phải trỏ đúng integration. Không dùng github.com cho repository ở host riêng.
+If using GitHub Enterprise, the configured `host` must match the actual hostname and the provider must point to the correct integration. Do not use `github.com` for repositories on a private host.
 
-## 7. Cấu hình tự động phát hiện repository
+## 7. Configuring Automatic Repository Discovery
 
-Thêm provider config vào app-config.yaml:
+Add the provider config to `app-config.yaml`:
 
 ~~~yaml
 catalog:
@@ -233,13 +233,13 @@ catalog:
             seconds: 15
 ~~~
 
-production là provider ID do dự án đặt tên; có thể chọn tên khác miễn nhất quán. Ví dụ này yêu cầu provider quét repository trong organization acme-platform, tìm file ở root của branch main và chạy theo lịch.
+`production` is a project-chosen provider ID; another name can be chosen as long as it is consistent. This example instructs the provider to scan repositories in the `acme-platform` organization, look for the file at the root of the `main` branch, and run on a schedule.
 
-### 7.1. Giới hạn repository được phát hiện
+### 7.1. Restricting Discovered Repositories
 
-Biểu thức repository: '.*' có thể bao phủ tất cả repository đáp ứng điều kiện khác. Trong môi trường dùng thật, nên giới hạn bằng pattern hoặc policy phù hợp, ví dụ chỉ quét các repository có tiền tố service- hoặc nhóm repository được quản lý. Kiểm tra cú pháp filter của phiên bản provider đang cài đặt trước khi dùng biểu thức phức tạp.
+The expression `repository: '.*'` can match all repositories meeting the other conditions. In real environments, restrict it with an appropriate pattern or policy, for example scanning only repositories prefixed with `service-` or a managed group of repositories. Check the filter syntax of the installed provider version before using complex expressions.
 
-Ví dụ filter repository có tiền tố service-:
+Example filtering repositories prefixed with `service-`:
 
 ~~~yaml
 filters:
@@ -247,19 +247,19 @@ filters:
   repository: '^service-.*'
 ~~~
 
-Nếu repository có tên orders-api thì pattern trên không khớp. Chọn pattern phù hợp với naming convention thực tế.
+If the repository is named `orders-api`, the pattern above will not match. Choose a pattern suitable for the actual naming convention.
 
-### 7.2. Nhiều organization hoặc branch
+### 7.2. Multiple Organizations or Branches
 
-Mỗi provider ID có thể cấu hình một phạm vi discovery riêng theo khả năng của module/version. Nếu cần quét nhiều organization, khai báo từng provider entry và bảo đảm host/credential phù hợp. Nếu branch chính là trunk hoặc develop, cập nhật filters.branch theo branch muốn làm nguồn sự thật.
+Each provider ID can configure a separate discovery scope depending on module/version capabilities. If multiple organizations need to be scanned, declare separate provider entries and ensure appropriate host/credentials. If the main branch is `trunk` or `develop`, update `filters.branch` to the branch intended as the source of truth.
 
-Không cấu hình provider quét mọi branch nếu nhiều branch chứa descriptor thử nghiệm hoặc metadata chưa được duyệt.
+Do not configure the provider to scan all branches if many branches contain experimental descriptors or unapproved metadata.
 
-### 7.3. Quy tắc Catalog
+### 7.3. Catalog Rules
 
-Catalog backend áp dụng allowlist entity kind. Kiểm tra catalog.rules của dự án cho phép các kind mà lab sử dụng, tối thiểu là Component và các kind liên quan như Group/System nếu cần phân giải owner/system.
+The Catalog backend enforces an entity kind allowlist. Verify that the project's `catalog.rules` permits the kinds used in the lab, at minimum `Component` and related kinds such as `Group`/`System` if needed to resolve owners/systems.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~yaml
 catalog:
@@ -274,60 +274,60 @@ catalog:
         - User
 ~~~
 
-Đây là cấu hình minh họa; hợp nhất với rules hiện tại của dự án thay vì ghi đè mất các kind hợp lệ khác. Không mở rộng allowlist tùy tiện.
+This is an illustrative configuration; merge it with the project's existing rules rather than overwriting and losing other valid kinds. Do not expand the allowlist arbitrarily.
 
-## 8. Chạy discovery và xác minh lần nạp đầu tiên
+## 8. Running Discovery and Verifying Initial Ingestion
 
-Sau khi cấu hình module, integration và provider:
+After configuring the module, integration, and provider:
 
-1. Kiểm tra backend khởi động không có lỗi parse config.
-2. Xác nhận module GitHub provider được nạp.
-3. Xác nhận credential có thể đọc organization.
-4. Xác nhận repository orders-api nằm trong filter và đúng branch.
-5. Xác nhận catalog-info.yaml nằm đúng path.
-6. Chờ chu kỳ discovery đầu tiên hoặc lịch đã cấu hình.
-7. Mở Software Catalog trên Backstage UI.
-8. Tìm orders-api và mở entity detail.
+1. Verify the backend starts without config parsing errors.
+2. Confirm the GitHub provider module is loaded.
+3. Confirm credentials can read the organization.
+4. Confirm the `orders-api` repository matches the filter and branch.
+5. Confirm `catalog-info.yaml` is at the right path.
+6. Wait for the first discovery cycle or configured schedule.
+7. Open the Software Catalog in the Backstage UI.
+8. Search for `orders-api` and open the entity detail page.
 
-Entity reference kỳ vọng:
+Expected entity reference:
 
 **Component:default/orders-api**
 
-### 8.1. Kiểm tra các trường hiển thị
+### 8.1. Checking Displayed Fields
 
-| Vị trí | Kết quả mong đợi |
+| Location | Expected Result |
 |---|---|
 | Entity title | Orders API |
-| Description | API quản lý vòng đời đơn hàng cho nền tảng commerce. |
+| Description | API managing order lifecycles for the commerce platform. |
 | Kind | Component |
 | Type | service |
 | Lifecycle | production |
-| Owner | Group platform-team |
-| System | commerce nếu System entity đã có |
+| Owner | Group `platform-team` |
+| System | `commerce` if the System entity exists |
 | Tags | java, commerce, backend |
-| Source | Location liên kết repository và catalog-info.yaml |
-| Repository annotation | GitHub project slug đúng |
+| Source | Location linking the repository and `catalog-info.yaml` |
+| Repository annotation | Correct GitHub project slug |
 
-Nếu owner không có link hoặc relation ownedBy không được tạo, kiểm tra Group entity và reference. Chuỗi owner hợp lệ về cú pháp vẫn có thể không phân giải nếu Group chưa được nạp.
+If the owner has no link or the `ownedBy` relation is not created, check the Group entity and reference. A syntactically valid owner string may still fail to resolve if the Group has not been ingested yet.
 
-### 8.2. Kiểm tra quan hệ
+### 8.2. Checking Relations
 
-Catalog xử lý entity reference để tạo quan hệ giữa Component và owner/System. Mở trang entity và kiểm tra:
+The Catalog processes entity references to create relations between the Component and its owner/System. Open the entity page and check:
 
-- Component được sở hữu bởi Group mong muốn.
-- Component thuộc System mong muốn nếu khai báo.
-- Link repository trỏ tới đúng repository.
-- Entity source/location phản ánh descriptor trong repository.
+- The Component is owned by the desired Group.
+- The Component belongs to the desired System if declared.
+- The repository link points to the correct repository.
+- Entity source/location reflects the descriptor in the repository.
 
-Không chỉ kiểm tra title. Một entity có thể xuất hiện trong Catalog nhưng owner hoặc system reference bị lỗi.
+Do not check only the title. An entity may appear in the Catalog while its owner or system reference is broken.
 
-## 9. Thay đổi metadata và kiểm chứng đồng bộ
+## 9. Modifying Metadata and Verifying Synchronization
 
-Đây là phần trọng tâm của bài thực hành. Thay đổi metadata trong source repository và kiểm tra entity hiện có được cập nhật.
+This is the core part of the hands-on exercise. Modify metadata in the source repository and verify that the existing entity is updated.
 
-### 9.1. Cập nhật descriptor
+### 9.1. Updating the Descriptor
 
-Sửa catalog-info.yaml trên branch đã cấu hình:
+Edit `catalog-info.yaml` on the configured branch:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -335,7 +335,7 @@ kind: Component
 metadata:
   name: orders-api
   title: Orders API
-  description: API xử lý đơn hàng, trạng thái giao hàng và đối soát cho nền tảng commerce.
+  description: API handling orders, shipping status, and reconciliation for the commerce platform.
   tags:
     - java
     - commerce
@@ -351,16 +351,16 @@ spec:
   system: commerce
 ~~~
 
-Trong lần cập nhật này:
+In this update:
 
-- Description được làm rõ hơn.
-- Thêm tag order-management.
-- Owner chuyển từ group:default/platform-team sang group:default/commerce-team.
-- Entity identity Component:default/orders-api được giữ nguyên.
+- The description is clarified further.
+- The `order-management` tag is added.
+- The owner changes from `group:default/platform-team` to `group:default/commerce-team`.
+- The entity identity `Component:default/orders-api` is preserved.
 
-Trước khi đổi owner, xác nhận Group commerce-team đã tồn tại trong Catalog. Nếu chưa, nạp Group từ nguồn tổ chức được quản lý trước.
+Before changing the owner, confirm that Group `commerce-team` already exists in the Catalog. If not, ingest the Group from a managed organizational source first.
 
-Commit và push thay đổi:
+Commit and push the change:
 
 ~~~bash
 git add catalog-info.yaml
@@ -368,203 +368,203 @@ git commit -m "Update orders-api catalog ownership and metadata"
 git push origin main
 ~~~
 
-### 9.2. Chờ provider và Catalog xử lý thay đổi
+### 9.2. Waiting for the Provider and Catalog to Process the Change
 
-Với repository đã được phát hiện, Catalog đang lưu location của descriptor. Khi source thay đổi, Catalog cần refresh location/entity để đọc nội dung mới. Provider cũng tiếp tục chạy theo schedule để phát hiện thay đổi về repository hoặc location.
+For an already discovered repository, the Catalog stores the descriptor's location. When the source changes, the Catalog needs to refresh the location/entity to read the new content. The provider also continues running on its schedule to detect repository or location changes.
 
-- Chờ provider schedule nếu vừa thêm repository mới hoặc thay đổi điều kiện discovery.
-- Với entity/location đã tồn tại, dùng chức năng Refresh trên trang Catalog nếu UI/permission của phiên bản triển khai hỗ trợ.
-- Theo dõi backend logs để xác nhận fetch và processing thành công.
-- Đợi Catalog processing hoàn tất rồi tải lại entity detail.
+- Wait for the provider schedule if a new repository was just added or discovery conditions changed.
+- For an existing entity/location, use the Refresh action on the Catalog page if supported by your deployment's UI/permissions.
+- Watch backend logs to confirm successful fetch and processing.
+- Wait for Catalog processing to finish, then reload the entity detail page.
 
-Thời gian cập nhật phụ thuộc schedule, cache, tốc độ GitHub API và hàng đợi xử lý Catalog. Không giả định commit vừa push sẽ xuất hiện tức thì.
+Update timing depends on the schedule, cache, GitHub API speed, and Catalog processing queue. Do not assume a freshly pushed commit will appear instantaneously.
 
-### 9.3. Bằng chứng cần ghi lại
+### 9.3. Evidence to Record
 
-| Bằng chứng | Trước cập nhật | Sau cập nhật |
+| Evidence | Before Update | After Update |
 |---|---|---|
-| Entity ref | Component:default/orders-api | Giữ nguyên |
-| Description | Mô tả ban đầu | Mô tả mới |
-| Tags | java, commerce, backend | Có thêm order-management |
+| Entity ref | Component:default/orders-api | Unchanged |
+| Description | Initial description | New description |
+| Tags | java, commerce, backend | Includes `order-management` |
 | Owner | platform-team | commerce-team |
-| Source repository | acme-platform/orders-api | Vẫn đúng repository |
-| Processing status | Thành công | Refresh/processing thành công |
+| Source repository | acme-platform/orders-api | Still correct repository |
+| Processing status | Succeeded | Refresh/processing succeeded |
 | Relations | ownedBy platform-team | ownedBy commerce-team |
 
-Chụp hoặc ghi nhận entity detail trước và sau cập nhật. Ghi commit SHA, thời điểm push, thời điểm Catalog refresh và kết quả hiển thị để có thể truy vết.
+Capture or record the entity detail before and after the update. Record the commit SHA, push timestamp, Catalog refresh timestamp, and displayed results for traceability.
 
-### 9.4. Phân biệt metadata update với entity identity change
+### 9.4. Distinguishing Metadata Updates from Entity Identity Changes
 
-Nếu đổi metadata.name từ orders-api sang orders-service, Catalog coi đó là entity ref mới. Entity cũ có thể được loại bỏ khi source được xử lý lại và entity mới được tạo. Đây không phải phép rename đơn giản trên cùng identity; cần kiểm tra các reference và liên kết khác đang trỏ tới entity cũ.
+If `metadata.name` is changed from `orders-api` to `orders-service`, the Catalog treats it as a new entity ref. The old entity may be removed when the source is reprocessed and the new entity is created. This is not a simple rename on the same identity; other references and links pointing to the old entity must be checked.
 
-Bài lab chỉ thay description, tags và owner để chứng minh cập nhật metadata mà không thay identity.
+This lab only changes `description`, `tags`, and `owner` to demonstrate updating metadata without changing identity.
 
-## 10. Kiểm tra qua Catalog API và backend logs
+## 10. Checking via the Catalog API and Backend Logs
 
-Có thể dùng Catalog UI hoặc API của môi trường để xác minh. API endpoint và authentication phụ thuộc phiên bản Backstage cùng cấu hình backend.
+You can use the Catalog UI or your environment's API to verify. The API endpoint and authentication depend on the Backstage version and backend configuration.
 
-Ví dụ gọi Catalog entities endpoint từ môi trường đã đăng nhập/được cấp quyền:
+Example calling the Catalog entities endpoint from a logged-in/authorized environment:
 
 ~~~bash
 curl -H "Authorization: Bearer $BACKSTAGE_TOKEN" \
   "http://localhost:7007/api/catalog/entities/by-name/component/default/orders-api"
 ~~~
 
-Nếu môi trường không cho gọi trực tiếp bằng bearer token, dùng session/auth flow được triển khai. Không đặt token thật vào shell history hoặc ghi token vào báo cáo lab.
+If the environment does not allow direct calls with a bearer token, use the deployed session/auth flow. Do not place real tokens in shell history or record tokens in lab reports.
 
-Kết quả cần đối chiếu:
+Results to cross-check:
 
-- kind là Component.
-- metadata.name vẫn là orders-api.
-- metadata.description và metadata.tags có giá trị mới.
-- spec.owner là group:default/commerce-team.
-- relations có quan hệ owner tương ứng khi Group đã được resolve.
-- metadata.annotations và source location vẫn trỏ đúng repository.
+- `kind` is `Component`.
+- `metadata.name` is still `orders-api`.
+- `metadata.description` and `metadata.tags` have the new values.
+- `spec.owner` is `group:default/commerce-team`.
+- `relations` has the corresponding owner relation once the Group is resolved.
+- `metadata.annotations` and source location still point to the correct repository.
 
-Nếu endpoint theo phiên bản không hỗ trợ route by-name trên, dùng API reference của Catalog backend trong bản Backstage đang cài hoặc kiểm tra qua UI. Không suy ra endpoint từ ví dụ nếu route không tồn tại.
+If the endpoint for your version does not support the `by-name` route above, use the Catalog backend API reference in your installed Backstage version or check via the UI. Do not infer an endpoint from an example if the route does not exist.
 
-### 10.1. Kiểm tra backend logs
+### 10.1. Checking Backend Logs
 
-Tìm log theo các từ khóa liên quan:
+Search logs for relevant keywords:
 
 - GitHub provider ID.
-- Organization và repository.
+- Organization and repository.
 - Catalog location URL.
 - Fetch/refresh operation.
-- Entity validation hoặc processing error.
-- GitHub API rate limit hoặc permission denied.
+- Entity validation or processing error.
+- GitHub API rate limit or permission denied.
 
-Không bật debug log chứa credential hoặc request header nhạy cảm trong production.
+Do not enable debug logs containing credentials or sensitive request headers in production.
 
-## 11. Xử lý sự cố thường gặp
+## 11. Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | Checks and Resolution |
 |---|---|---|
-| Không thấy repository | Provider chưa đăng ký hoặc filter không khớp | Kiểm tra module backend, provider ID, organization, branch và regex |
-| Repository có nhưng không có entity | Sai catalogPath, file không nằm trên branch đã chọn hoặc YAML không hợp lệ | Mở raw file trên đúng branch; kiểm tra path/case và schema |
-| Provider không kết nối GitHub | Token thiếu quyền, sai host hoặc hết hạn | Kiểm tra secret, GitHub integration và quyền read tối thiểu |
-| Private repo không được phát hiện | Credential không có quyền truy cập repository | Cấp quyền đọc đúng repository/org và kiểm tra app installation |
-| Entity báo processing error | YAML sai, field không đúng schema hoặc kind bị chặn | Xem processing error và catalog rules |
-| Owner không resolve | Group/User chưa có trong Catalog hoặc reference sai namespace/name | Nạp owner entity và xác minh entity ref |
-| Metadata cũ sau commit | Chưa tới schedule, location chưa refresh hoặc processing đang chờ | Refresh entity/location nếu được phép, kiểm tra schedule và logs |
-| Có hai entity trùng tên | Nhiều source khai báo cùng entity ref | Kiểm tra locations và chuẩn hóa một nguồn sở hữu |
-| Entity biến mất sau thay đổi | Descriptor bị xóa, provider filter không còn khớp hoặc repository mất quyền truy cập | Kiểm tra source, branch, filter và provider event |
-| API rate limit | Quét quá nhiều repository hoặc lịch chạy quá dày | Thu hẹp filter, điều chỉnh schedule và xem quota |
-| TechDocs link không hoạt động | Annotation trỏ tới thư mục không có cấu hình/docs | Kiểm tra mkdocs.yml và TechDocs build; bỏ annotation nếu chưa dùng |
+| Repository not seen | Provider not registered or filter does not match | Check backend module, provider ID, organization, branch, and regex |
+| Repository exists but no entity | Wrong `catalogPath`, file not on selected branch, or invalid YAML | Open raw file on the right branch; check path/case and schema |
+| Provider cannot connect to GitHub | Token lacks permission, wrong host, or expired | Check secret, GitHub integration, and minimal read permissions |
+| Private repo not discovered | Credential lacks access to repository | Grant read access to target repo/org and check app installation |
+| Entity reports processing error | Invalid YAML, invalid schema field, or blocked kind | View processing error and catalog rules |
+| Owner does not resolve | Group/User not in Catalog yet or wrong namespace/name in ref | Ingest owner entity and verify entity ref |
+| Stale metadata after commit | Schedule not reached, location not refreshed, or processing pending | Refresh entity/location if allowed; check schedule and logs |
+| Two entities with duplicate names | Multiple sources declare the same entity ref | Check locations and standardize on one owning source |
+| Entity disappears after change | Descriptor deleted, provider filter no longer matches, or repo lost access | Check source, branch, filter, and provider events |
+| API rate limit | Scanning too many repositories or schedule too frequent | Narrow filter, adjust schedule, and review quota |
+| TechDocs link not working | Annotation points to directory without config/docs | Check `mkdocs.yml` and TechDocs build; remove annotation if unused |
 
-### 11.1. Phân biệt lỗi discovery và lỗi processing
+### 11.1. Distinguishing Discovery Errors from Processing Errors
 
-Nếu repository không xuất hiện như một location, điều tra discovery/provider trước: organization, filter, credential, schedule và GitHub API.
+If a repository does not appear as a location, investigate discovery/provider first: organization, filter, credentials, schedule, and GitHub API.
 
-Nếu location đã tồn tại nhưng entity không hợp lệ hoặc không cập nhật, điều tra Catalog processing: fetch URL, YAML/schema, entity reference, catalog rules và processor logs.
+If the location exists but the entity is invalid or does not update, investigate Catalog processing: fetch URL, YAML/schema, entity references, catalog rules, and processor logs.
 
-Phân biệt hai lớp giúp tránh thay đổi credential khi lỗi thực tế chỉ là YAML sai, hoặc sửa descriptor khi provider chưa từng phát hiện repository.
+Separating these two layers avoids rotating credentials when the real issue is invalid YAML, or editing descriptors when the provider has never discovered the repository.
 
-## 12. Bảo mật và quản trị nguồn metadata
+## 12. Security and Governance of Metadata Sources
 
-Metadata trong Catalog ảnh hưởng cách người dùng tìm service, liên hệ owner và điều hướng công cụ. Vì vậy, cần quản trị nguồn dữ liệu như một phần của platform engineering.
+Metadata in the Catalog affects how users find services, contact owners, and navigate tools. Therefore, data sources must be governed as part of platform engineering.
 
-### 12.1. Credential
+### 12.1. Credentials
 
-- Lưu GitHub token/App credential trong secret manager.
-- Chỉ cấp quyền read cần thiết.
-- Xoay vòng credential và có owner chịu trách nhiệm.
-- Không đưa token vào catalog-info.yaml, Git history hoặc TechDocs.
-- Không log Authorization header hoặc secret environment.
+- Store GitHub tokens/App credentials in a secret manager.
+- Grant only necessary read permissions.
+- Rotate credentials and assign a responsible owner.
+- Do not put tokens into `catalog-info.yaml`, Git history, or TechDocs.
+- Do not log `Authorization` headers or secret environment variables.
 
-### 12.2. Kiểm soát repository discovery
+### 12.2. Controlling Repository Discovery
 
-- Giới hạn organization và repository filter theo phạm vi được quản lý.
-- Chỉ quét branch có quy trình review rõ.
-- Yêu cầu pull request review cho thay đổi catalog-info.yaml.
-- Đặt owner hợp lệ và kiểm tra Group/User reference.
-- Theo dõi entity không có owner, entity trùng và source bị stale.
-- Có quy trình gỡ repository khỏi Catalog khi archive/delete.
+- Restrict organizations and repository filters to a managed scope.
+- Scan only branches with a clear review process.
+- Require pull request reviews for `catalog-info.yaml` changes.
+- Assign valid owners and validate Group/User references.
+- Monitor ownerless entities, duplicate entities, and stale sources.
+- Establish a process to remove repositories from the Catalog when archived/deleted.
 
-### 12.3. Quyền trên Backstage
+### 12.3. Permissions in Backstage
 
-Authentication xác định người dùng là ai; authorization quyết định họ có thể xem hoặc thao tác gì. Không giả định mọi người dùng portal đều được quyền refresh, đăng ký hoặc sửa mọi entity. Áp dụng permission policy theo vai trò và quy trình quản trị của tổ chức.
+Authentication determines who the user is; authorization decides what they can view or perform. Do not assume every portal user is allowed to refresh, register, or edit every entity. Apply permission policies based on roles and organizational governance processes.
 
-Repository descriptor là dữ liệu đầu vào từ SCM. Chỉ chấp nhận repository thuộc phạm vi tin cậy và có code review phù hợp. Không đặt credential hoặc nội dung nhạy cảm trong metadata hiển thị rộng.
+Repository descriptors are input data from SCM. Only accept repositories within a trusted scope with proper code review. Do not place credentials or sensitive content in widely visible metadata.
 
-## 13. Bài thực hành mở rộng
+## 13. Extended Hands-on Exercises
 
-Sau khi hoàn thành Component orders-api, thực hiện các bài kiểm tra sau trong lab:
+After completing the `orders-api` Component, perform the following checks in the lab:
 
-### Bài A — Thêm repository thứ hai
+### Exercise A — Add a Second Repository
 
-1. Tạo repository inventory-api trong cùng organization.
-2. Thêm catalog-info.yaml với entity name duy nhất.
-3. Đảm bảo owner và system đã tồn tại.
-4. Chờ discovery schedule.
-5. Xác nhận entity mới xuất hiện mà không đăng ký location thủ công.
+1. Create an `inventory-api` repository in the same organization.
+2. Add `catalog-info.yaml` with a unique entity name.
+3. Ensure the owner and system already exist.
+4. Wait for the discovery schedule.
+5. Confirm the new entity appears without registering the location manually.
 
-**Kết quả mong đợi:** provider tự phát hiện repository thứ hai và Catalog tạo Component tương ứng.
+**Expected result:** The provider automatically detects the second repository and the Catalog creates the corresponding Component.
 
-### Bài B — Kiểm tra filter
+### Exercise B — Test Filters
 
-1. Tạo một repository không có catalog-info.yaml.
-2. Tạo một repository có descriptor trên branch khác branch cấu hình.
-3. Tạo một repository tên không khớp regex filter.
-4. Chạy/đợi discovery.
-5. So sánh repository nào được phát hiện và giải thích lý do.
+1. Create a repository without `catalog-info.yaml`.
+2. Create a repository with a descriptor on a branch different from the configured branch.
+3. Create a repository whose name does not match the regex filter.
+4. Run/wait for discovery.
+5. Compare which repositories are discovered and explain why.
 
-**Kết quả mong đợi:** chỉ repository đáp ứng organization, branch, path và filter được discovery provider xử lý.
+**Expected result:** Only repositories meeting organization, branch, path, and filter criteria are processed by the discovery provider.
 
-### Bài C — Kiểm tra owner reference sai
+### Exercise C — Test an Invalid Owner Reference
 
-1. Trong lab, thay owner thành một Group chưa tồn tại.
-2. Commit và chờ Catalog processing.
-3. Kiểm tra processing error hoặc relation bị thiếu.
-4. Tạo/nạp Group hợp lệ từ nguồn quản trị.
-5. Refresh và xác nhận relation ownedBy được phân giải.
+1. In the lab, change the owner to a non-existent Group.
+2. Commit and wait for Catalog processing.
+3. Inspect the processing error or missing relation.
+4. Create/ingest a valid Group from a managed source.
+5. Refresh and confirm the `ownedBy` relation resolves.
 
-**Kết quả mong đợi:** người học phân biệt lỗi cú pháp descriptor với lỗi reference không resolve.
+**Expected result:** Learners distinguish descriptor syntax errors from unresolved reference errors.
 
-### Bài D — Kiểm tra entity identity
+### Exercise D — Test Entity Identity
 
-1. Lưu lại entity ref hiện tại.
-2. Thực hiện thử nghiệm đổi metadata.name trên branch lab.
-3. Quan sát Catalog nhận diện entity mới và xử lý source cũ.
-4. Khôi phục metadata.name ban đầu.
-5. Ghi lại ảnh hưởng tới các entity reference.
+1. Record the current entity ref.
+2. Test changing `metadata.name` on a lab branch.
+3. Observe the Catalog recognizing a new entity and handling the old source.
+4. Restore the original `metadata.name`.
+5. Document the impact on entity references.
 
-**Kết quả mong đợi:** hiểu rằng metadata.name là identity, không phải trường hiển thị có thể đổi tùy ý.
+**Expected result:** Understand that `metadata.name` is identity, not a display field to be changed arbitrarily.
 
-## 14. Checklist nghiệm thu
+## 14. Acceptance Checklist
 
-- [ ] GitHub integration trỏ đúng host và credential được lấy từ secret.
-- [ ] GitHub discovery module đã được đăng ký trong Catalog backend.
-- [ ] Provider ID, organization, branch, path và schedule được cấu hình.
-- [ ] Repository nằm trong filter và có catalog-info.yaml hợp lệ.
-- [ ] Component xuất hiện tự động trong Software Catalog.
-- [ ] Entity ref, title, description, tags và annotations đúng.
-- [ ] Owner và System reference resolve được.
-- [ ] Source location liên kết tới đúng repository.
-- [ ] Đã commit cập nhật metadata trên đúng branch.
-- [ ] Catalog hiển thị description/tags/owner mới sau refresh/processing.
-- [ ] Entity identity vẫn giữ nguyên trong lần cập nhật metadata.
-- [ ] Backend logs không còn processing error liên quan.
-- [ ] Credential không bị commit hoặc ghi vào log.
-- [ ] Repository filter và permission phù hợp phạm vi tổ chức.
+- [ ] GitHub integration points to the right host and credentials come from secrets.
+- [ ] The GitHub discovery module is registered in the Catalog backend.
+- [ ] Provider ID, organization, branch, path, and schedule are configured.
+- [ ] The repository matches the filter and has a valid `catalog-info.yaml`.
+- [ ] The Component appears automatically in the Software Catalog.
+- [ ] Entity ref, title, description, tags, and annotations are correct.
+- [ ] Owner and System references resolve.
+- [ ] Source location links to the correct repository.
+- [ ] Metadata updates were committed on the correct branch.
+- [ ] Catalog displays the new description/tags/owner after refresh/processing.
+- [ ] Entity identity remained unchanged during the metadata update.
+- [ ] Backend logs have no remaining related processing errors.
+- [ ] Credentials were not committed or written to logs.
+- [ ] Repository filters and permissions fit the organizational scope.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. GitHub integration và GitHub discovery provider khác nhau ở nhiệm vụ nào?
-2. catalog-info.yaml có vai trò gì trong Software Catalog?
-3. Vì sao phải bảo đảm Group được nạp trước khi dùng nó làm spec.owner?
-4. Discovery provider khác Catalog processing như thế nào?
-5. Nếu repository vừa được tạo nhưng chưa xuất hiện trong Catalog, cần kiểm tra những điều kiện nào?
-6. Khi sửa description và tags, vì sao entity ref vẫn giữ nguyên?
-7. Nếu đổi metadata.name, Catalog có thể xử lý entity như thế nào?
-8. Tại sao discovery schedule quá dày có thể gây rate limit?
-9. Cần quyền GitHub nào ở mức nguyên tắc để provider đọc repository?
-10. Làm sao phân biệt lỗi repository discovery với lỗi descriptor processing?
-11. Vì sao không nên commit token vào app config?
-12. Bằng chứng nào chứng minh metadata update đã được Catalog xử lý thành công?
+1. How do GitHub integration and the GitHub discovery provider differ in responsibility?
+2. What role does `catalog-info.yaml` play in the Software Catalog?
+3. Why must you ensure a Group is ingested before using it as `spec.owner`?
+4. How does a discovery provider differ from Catalog processing?
+5. If a repository was just created but has not appeared in the Catalog yet, what conditions should you check?
+6. When editing `description` and `tags`, why does the entity ref remain unchanged?
+7. If `metadata.name` is changed, how may the Catalog handle the entity?
+8. Why can an overly frequent discovery schedule cause rate limits?
+9. In principle, what GitHub permissions are needed for the provider to read repositories?
+10. How do you distinguish a repository discovery error from a descriptor processing error?
+11. Why should tokens not be committed into app config?
+12. What evidence proves a metadata update was successfully processed by the Catalog?
 
-**Gợi ý đối chiếu:** (1) Integration cung cấp kết nối/credential; provider tìm repository và location. (2) Descriptor khai báo entity và metadata. (3) Catalog cần entity đích để resolve reference và tạo relation. (4) Discovery tìm source; processing đọc, validate và lưu entity. (5) Kiểm tra module, credential, organization, filter, branch, path và schedule. (6) kind/namespace/name tạo identity, còn description/tags là metadata có thể cập nhật. (7) Có thể tạo entity ref mới và loại bỏ entity cũ khi source được refresh. (8) Quét nhiều repository liên tục tiêu thụ GitHub API quota. (9) Quyền read metadata/content và quyền đọc organization/repository listing đúng phạm vi. (10) Location không xuất hiện là discovery; location có nhưng entity lỗi là processing. (11) Token là secret, có nguy cơ lộ qua Git/history/log. (12) Commit SHA, refresh/processing thành công, entity detail có giá trị mới và owner relation được resolve.
+**Reference answers:** (1) Integration provides connectivity/credentials; the provider finds repositories and locations. (2) The descriptor declares the entity and metadata. (3) The Catalog needs the target entity to resolve references and create relations. (4) Discovery finds sources; processing reads, validates, and stores entities. (5) Check module, credentials, organization, filter, branch, path, and schedule. (6) `kind`/`namespace`/`name` form identity, while `description`/`tags` are updatable metadata. (7) It may create a new entity ref and remove the old entity when the source refreshes. (8) Continuous scanning of many repositories consumes GitHub API quota. (9) Read permissions on metadata/contents and read permissions on organization/repository listings within scope. (10) Missing location is discovery; existing location with an invalid entity is processing. (11) Tokens are secrets and risk exposure via Git/history/logs. (12) Commit SHA, successful refresh/processing, entity detail showing new values, and resolved owner relation.
 
 ---
 
-**Nguyên tắc vận hành:** repository được quản lý là nguồn sự thật cho metadata của Component; provider chịu trách nhiệm tự phát hiện repository, Catalog chịu trách nhiệm validate và phân giải entity. Một lần cập nhật chỉ được xem là hoàn tất khi source, processing status, metadata hiển thị và các quan hệ owner/system đều được xác minh.
+**Operational principle:** Managed repositories are the source of truth for Component metadata; the provider is responsible for discovering repositories automatically, and the Catalog is responsible for validating and resolving entities. An update is only considered complete when the source, processing status, displayed metadata, and owner/system relations have all been verified.

@@ -1,170 +1,170 @@
-# Xử lý thay đổi khẩn cấp ngoài quy trình và đưa lại vào quản lý
+# Handling Emergency Out-of-Band Changes and Bringing Them Back Under Management
 
-Trong vận hành hạ tầng, đôi khi nhóm phải thay đổi tài nguyên trực tiếp trên cloud console, CLI của nhà cung cấp hoặc một công cụ khẩn cấp khác thay vì đi qua pull request và quy trình Terraform thông thường. Ví dụ, đội vận hành có thể cần mở tạm một quy tắc mạng để khôi phục dịch vụ, tăng dung lượng database khi hệ thống gần đầy hoặc thay đổi cấu hình load balancer để giảm tác động của sự cố.
+In infrastructure operations, teams sometimes must modify resources directly in the cloud console, via a provider CLI, or through another emergency tool rather than going through a pull request and normal Terraform workflow. For example, operations may need to temporarily open a network rule to restore service, increase database capacity when storage nears full, or adjust load balancer settings to mitigate an incident.
 
-Thay đổi ngoài Terraform có thể cần thiết để khôi phục dịch vụ nhanh, nhưng nó tạo ra khoảng cách giữa cấu hình HCL, Terraform state và hạ tầng thực tế. Nếu không ghi nhận và đưa thay đổi trở lại quy trình quản lý, lần `terraform plan` tiếp theo có thể hoàn nguyên thay đổi khẩn cấp, tạo lại tài nguyên đã xóa hoặc thay đổi một cấu hình mà nhóm đang dựa vào để duy trì dịch vụ.
+Out-of-band changes can be necessary to restore service quickly, yet they create a gap between HCL configuration, Terraform state, and live infrastructure. If unrecorded and not brought back under management, the next `terraform plan` may revert the emergency change, recreate deleted resources, or modify a configuration the team relies on to keep the service running.
 
-Bài này trình bày cách phối hợp nhóm khi có thay đổi khẩn cấp, ghi nhận quyết định, đánh giá drift, chọn cách đồng bộ HCL và state, kiểm thử kế hoạch rồi đưa hạ tầng trở lại quy trình review và triển khai có kiểm soát.
+This lesson explains how teams coordinate during emergency changes, record decisions, evaluate drift, choose how to sync HCL and state, test the plan, and return infrastructure to a reviewed, controlled deployment workflow.
 
-## 1. Thay đổi ngoài quy trình là gì?
+## 1. What Is an Out-of-Band Change?
 
-Thay đổi ngoài quy trình (out-of-band change) là thay đổi được thực hiện trực tiếp trên hệ thống đích mà không đi qua luồng quản lý hạ tầng đã thống nhất, chẳng hạn pull request, review, plan và apply. Thay đổi có thể được thực hiện bởi người vận hành, nhóm bảo mật, hệ thống tự động hoặc nhà cung cấp dịch vụ.
+An out-of-band change is a change made directly on the target system without passing through the agreed infrastructure management workflow—such as pull request, review, plan, and apply. Changes may be made by operators, security teams, automated systems, or service providers.
 
-Ví dụ:
+Examples:
 
-- Mở một cổng trên security group để khôi phục kết nối tới dịch vụ.
-- Tăng kích thước volume hoặc database để xử lý tình trạng thiếu dung lượng.
-- Tắt một thành phần đang gây lỗi để giảm ảnh hưởng của sự cố.
-- Sửa IAM policy để khôi phục quyền truy cập của workload.
-- Tạo thủ công một tài nguyên thay thế khi pipeline Terraform không thể chạy.
-- Xóa một tài nguyên bị nghi ngờ gây rủi ro bảo mật.
+- Opening a port on a security group to restore connectivity to a service.
+- Increasing volume or database size to resolve a capacity shortage.
+- Disabling a failing component to reduce incident impact.
+- Editing an IAM policy to restore workload access.
+- Manually creating a replacement resource when the Terraform pipeline cannot run.
+- Deleting a resource suspected of posing a security risk.
 
-Thay đổi khẩn cấp có thể hợp lý trong tình huống sự cố. Vấn đề phát sinh khi nhóm không ghi lại thay đổi, không xác định chủ sở hữu hoặc không cập nhật cấu hình quản lý sau khi dịch vụ đã ổn định.
+Emergency changes can be justified during an incident. Problems arise when teams fail to record the change, fail to assign an owner, or neglect to update managed configurations after the service stabilizes.
 
-## 2. Ba trạng thái cần đối chiếu
+## 2. Three States to Reconcile
 
-Khi có thay đổi ngoài Terraform, nhóm cần phân biệt ba trạng thái:
+When an out-of-band change occurs, the team must distinguish three states:
 
-| Thành phần | Vai trò | Câu hỏi cần trả lời |
+| Component | Role | Question to answer |
 | --- | --- | --- |
-| Cấu hình HCL | Mô tả trạng thái mong muốn | Nhóm muốn hạ tầng duy trì cấu hình nào sau sự cố? |
-| Terraform state | Ánh xạ địa chỉ Terraform với đối tượng và thuộc tính đã ghi nhận | Terraform đang quản lý đối tượng nào và state có phản ánh lần thay đổi gần nhất chưa? |
-| Hạ tầng thực tế | Trạng thái hiện tại trên cloud hoặc hệ thống đích | Tài nguyên đang chạy với cấu hình và ID nào? |
+| HCL configuration | Describes the desired state | Which configuration does the team want infrastructure to maintain after the incident? |
+| Terraform state | Maps Terraform addresses to recorded objects and attributes | Which objects does Terraform manage, and does state reflect the latest change? |
+| Live infrastructure | Current state in the cloud or target system | Which configuration and IDs are resources actually running with? |
 
-Một thay đổi thủ công thường cập nhật hạ tầng thực tế trước. Terraform state có thể chưa phản ánh thuộc tính mới cho đến khi provider refresh và state được ghi lại. HCL vẫn giữ trạng thái mong muốn cũ cho đến khi nhóm cập nhật mã nguồn.
+A manual change usually updates live infrastructure first. Terraform state may not reflect the new attributes until a provider refresh runs and state is written. HCL retains the old desired state until the team updates the source code.
 
-Vì vậy, không nên giả định rằng sửa trực tiếp trên cloud sẽ tự cập nhật file .tf hoặc state. Terraform cần một quy trình có chủ đích để phát hiện, đánh giá và đưa thay đổi vào quản lý.
+Therefore, never assume editing directly in the cloud automatically updates `.tf` files or state. Terraform requires a deliberate process to detect, evaluate, and bring changes under management.
 
-## 3. Nguyên tắc ứng phó khi phải thay đổi khẩn cấp
+## 3. Response Principles During Emergency Changes
 
-Trong sự cố, mục tiêu đầu tiên là bảo vệ dịch vụ và dữ liệu. Tuy nhiên, mọi thay đổi cần có dấu vết để nhóm khác có thể hiểu và tiếp tục quản lý.
+During an incident, the primary goal is protecting service availability and data. Even so, every change needs a trail so other teams can understand and continue managing it.
 
-Các nguyên tắc nên áp dụng:
+Principles to apply:
 
-1. Chỉ thay đổi phạm vi nhỏ nhất đủ để giảm tác động hoặc khôi phục dịch vụ.
-2. Dùng quyền khẩn cấp theo nguyên tắc least privilege và thời hạn ngắn.
-3. Ghi lại người thực hiện, thời điểm, tài nguyên, giá trị trước/sau và lý do.
-4. Liên kết thao tác với incident hoặc change record để có một nơi truy vết.
-5. Thông báo cho người sở hữu Terraform và người điều phối sự cố ngay khi có thể.
-6. Tránh chạy Terraform apply đồng thời với thao tác khẩn cấp trên cùng tài nguyên hoặc state.
-7. Sau khi dịch vụ ổn định, đưa quyết định về cấu hình vào pull request và plan được review.
+1. Change only the narrowest scope needed to mitigate impact or restore service.
+2. Use emergency permissions following least privilege and short lifetimes.
+3. Record who made the change, when, which resource, before/after values, and why.
+4. Link the action to an incident or change record for a single place of traceability.
+5. Notify the Terraform owner and incident coordinator as soon as possible.
+6. Avoid running `terraform apply` concurrently with emergency actions on the same resources or state.
+7. Once the service is stable, capture configuration decisions in a pull request and reviewed plan.
 
-Nếu tình huống đe dọa an toàn dữ liệu hoặc tính sẵn sàng, nhóm có thể cần hành động ngay theo quy trình break-glass đã được phê duyệt. Việc ghi nhận phải được thực hiện trong hoặc ngay sau thao tác, tùy khả năng của hệ thống.
+If a situation threatens data integrity or availability, teams may need to act immediately under an approved break-glass procedure. Recording must occur during or right after the action, depending on system capabilities.
 
-## 4. Phân vai trong nhóm
+## 4. Team Roles
 
-Phân vai rõ ràng giúp tránh việc nhiều người cùng sửa một tài nguyên hoặc mỗi người đưa ra một trạng thái mong muốn khác nhau.
+Clear role assignment prevents multiple people from editing the same resource or defining conflicting desired states.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Incident commander | Điều phối mức độ ưu tiên, quyết định phạm vi ứng phó và thông báo trạng thái |
-| Người thực hiện thay đổi | Thực hiện thao tác khẩn cấp, ghi lại bằng chứng và kết quả |
-| Terraform owner | Đánh giá ảnh hưởng tới HCL, state, module và pipeline |
-| Service owner | Xác nhận hành vi dịch vụ và trạng thái mong muốn sau sự cố |
-| Security/Platform reviewer | Đánh giá quyền truy cập, rủi ro và yêu cầu kiểm soát khi cần |
-| Người phê duyệt thay đổi | Review plan và cho phép đưa cấu hình trở lại quy trình chuẩn |
+| Incident commander | Coordinates priorities, decides response scope, and communicates status |
+| Change executor | Performs the emergency action, logs evidence, and records outcome |
+| Terraform owner | Assesses impact on HCL, state, modules, and pipelines |
+| Service owner | Confirms service behavior and desired post-incident state |
+| Security/Platform reviewer | Evaluates access permissions, risks, and control requirements as needed |
+| Change approver | Reviews plans and authorizes bringing configuration back into standard workflow |
 
-Trong nhóm nhỏ, một người có thể đảm nhiệm nhiều vai trò. Dù vậy, quyết định khẩn cấp, bằng chứng thao tác và review kế hoạch đưa lại vào Terraform vẫn cần được ghi nhận rõ.
+In small teams, one person may hold several roles. Even so, emergency decisions, action evidence, and plan reviews to bring changes back into Terraform must still be clearly recorded.
 
-## 5. Ghi nhận thay đổi ngay khi thực hiện
+## 5. Recording Changes as They Happen
 
-Một change record tốt giúp Terraform owner hiểu chính xác điều gì đã xảy ra. Tối thiểu cần ghi:
+A good change record helps the Terraform owner understand exactly what happened. At minimum, record:
 
-- Incident ID hoặc mã thay đổi.
-- Người thực hiện và nhóm chịu trách nhiệm.
-- Thời gian bắt đầu/kết thúc, múi giờ và công cụ đã dùng.
-- Tài khoản cloud, project/subscription, region và workspace liên quan.
-- Địa chỉ Terraform hoặc ID tài nguyên trên hệ thống đích.
-- Thuộc tính trước thay đổi, giá trị mới và lý do thay đổi.
-- Lệnh hoặc thao tác đã thực hiện, kết quả và bằng chứng quan sát.
-- Tác động tới dịch vụ, dữ liệu và bảo mật.
-- Thời hạn của thay đổi tạm thời, điều kiện rollback và người theo dõi.
+- Incident ID or change ID.
+- Actor and responsible team.
+- Start/end timestamps, time zone, and tools used.
+- Cloud account, project/subscription, region, and workspace involved.
+- Terraform address or resource ID on the target system.
+- Prior attribute values, new values, and justification.
+- Commands or actions executed, results, and observed evidence.
+- Impact on service, data, and security.
+- Expiration of temporary changes, rollback conditions, and follow-up owner.
 
-Không đưa secret, access key, token hoặc dữ liệu khách hàng vào change record. Có thể ghi tham chiếu tới nơi lưu trữ bằng chứng được kiểm soát quyền truy cập.
+Never put secrets, access keys, tokens, or customer data into change records. Reference an access-controlled evidence store instead.
 
-Ví dụ một bản ghi rút gọn:
+Example abbreviated record:
 
 ```text
 Incident: INC-2048
 Resource: aws_security_group.api
-Action: Thêm ingress TCP/8443 từ dải IP của hệ thống kiểm tra sức khỏe
-Reason: Khôi phục kiểm tra health endpoint sau thay đổi mạng
+Action: Added TCP/8443 ingress from the health-check system's IP range
+Reason: Restore health endpoint checks after network change
 Actor: on-call-platform
 Time: 2026-11-30T09:20:00+07:00
 Temporary: Yes
-Expiry/Review: Sau khi dịch vụ ổn định, tối đa 2 giờ
+Expiry/Review: After service stabilizes, max 2 hours
 Terraform owner: platform-infrastructure
-Evidence: Tham chiếu log thay đổi trong cloud audit
+Evidence: Reference change log in cloud audit
 ```
 
-Thông tin này chỉ minh họa cấu trúc bản ghi. Nhóm cần dùng hệ thống incident/change management đã được tổ chức chọn.
+This information illustrates record structure only. Teams should use the organization's chosen incident/change management system.
 
-## 6. Điều phối Terraform trong thời gian ứng phó
+## 6. Coordinating Terraform During Incident Response
 
-Thay đổi trực tiếp trên cloud không tự lấy Terraform state lock. Vì vậy, state lock không ngăn một người dùng console sửa tài nguyên trong lúc Terraform đang chạy.
+Direct changes in the cloud do not acquire a Terraform state lock. Thus, state locks do not prevent someone using the console from editing a resource while Terraform is running.
 
-Khi bắt đầu ứng phó:
+When beginning incident response:
 
-- Thông báo cho nhóm sở hữu pipeline và state liên quan.
-- Tạm dừng job triển khai đang chờ apply nếu nó có thể ghi đè thay đổi khẩn cấp.
-- Kiểm tra có tiến trình plan/apply nào đang hoạt động trên cùng state hay không.
-- Không chạy hai lệnh apply đồng thời trên cùng state.
-- Không dùng `-lock=false` để vượt qua lock conflict.
-- Không dùng `terraform force-unlock` nếu chưa xác minh tiến trình giữ khóa đã kết thúc và lock thực sự bị bỏ lại.
+- Notify the teams owning the relevant pipelines and states.
+- Pause deployment jobs awaiting apply if they could overwrite the emergency change.
+- Check whether any plan/apply process is currently active on the same state.
+- Do not run two apply commands concurrently on the same state.
+- Do not use `-lock=false` to bypass lock conflicts.
+- Do not run `terraform force-unlock` without confirming the lock-holding process has terminated and the lock is genuinely orphaned.
 
-Nếu một apply đang chạy, hãy phối hợp với người vận hành pipeline để biết thao tác đang ở giai đoạn nào. Không tùy tiện dừng tiến trình hoặc xóa lock khi chưa hiểu tác động tới state và hạ tầng.
+If an apply is already running, coordinate with the pipeline operator to check which stage the operation is in. Never abruptly kill processes or delete locks without understanding the impact on state and infrastructure.
 
-Sau khi thao tác khẩn cấp hoàn tất, xác định một cửa sổ rõ ràng để Terraform owner refresh, lập plan và đưa cấu hình trở lại quản lý. Trong khoảng này, các nhóm cần biết ai đang có quyền thay đổi tài nguyên.
+After emergency actions conclude, establish a clear window for the Terraform owner to refresh, plan, and return configuration to management. During this window, teams must know who holds authority to modify resources.
 
-## 7. Phát hiện drift sau thay đổi khẩn cấp
+## 7. Detecting Drift After Emergency Changes
 
-Drift là sự khác biệt giữa cấu hình mong muốn và trạng thái thực tế mà provider đọc được. Sau khi thay đổi ngoài Terraform, có thể chạy plan để quan sát khác biệt:
+Drift is the difference between desired configuration and live state read by the provider. After an out-of-band change, run plan to observe differences:
 
 ```bash
 terraform plan
 ```
 
-Plan thông thường refresh resource trước khi tính toán kế hoạch. Nó có thể cho thấy:
+A standard plan refreshes resources before computing changes. It may reveal:
 
-- Thuộc tính bị thay đổi tại chỗ.
-- Thuộc tính cần thay thế resource.
-- Tài nguyên không còn tồn tại.
-- Một resource được tạo thủ công chỉ được Terraform quản lý sau khi có cấu hình và được import vào state; Terraform không tự dò tìm mọi tài nguyên mới trong tài khoản cloud.
-- Data source hoặc output trả về giá trị khác.
+- Attributes modified in place.
+- Attributes requiring resource replacement.
+- Resources that no longer exist.
+- A manually created resource becomes managed by Terraform only after configuration is written and imported into state; Terraform does not automatically discover all new resources in a cloud account.
+- Data sources or outputs returning different values.
 
-Plan là công cụ quan sát và đánh giá; không nên apply ngay chỉ vì thấy drift. Trước tiên cần xác nhận thay đổi khẩn cấp có được chấp nhận lâu dài hay chỉ là biện pháp tạm thời.
+Plan is an observation and assessment tool; never apply right away just because drift appears. First confirm whether the emergency change should be kept long-term or was only a temporary measure.
 
-Nếu cần xem state sẽ thay đổi ra sao khi chỉ ghi nhận trạng thái hiện tại, có thể tạo refresh-only plan:
+To inspect how state would change when merely recording current reality, create a refresh-only plan:
 
 ```bash
 terraform plan -refresh-only -out=emergency-refresh.tfplan
 terraform show emergency-refresh.tfplan
 ```
 
-Refresh-only plan không thay đổi tài nguyên từ xa. Chỉ sau khi review và phê duyệt mới apply để cập nhật state:
+A refresh-only plan does not modify remote resources. Only apply it to update state after review and approval:
 
 ```bash
 terraform apply emergency-refresh.tfplan
 ```
 
-Không dùng refresh-only như cách thay thế cập nhật HCL. Nếu cấu hình vẫn mô tả trạng thái cũ, plan thông thường sau đó có thể đề xuất hoàn nguyên thay đổi khẩn cấp.
+Do not use refresh-only as a substitute for updating HCL. If configuration still describes the old state, subsequent standard plans may propose reverting the emergency change.
 
-## 8. Quyết định: giữ, hoàn nguyên hay loại bỏ thay đổi
+## 8. Deciding Whether to Keep, Revert, or Replace the Change
 
-Sau khi dịch vụ ổn định, incident commander cùng service owner và Terraform owner cần quyết định trạng thái mong muốn cuối cùng.
+Once the service stabilizes, the incident commander, service owner, and Terraform owner must decide on the final desired state.
 
-| Quyết định | Khi phù hợp | Hướng xử lý Terraform |
+| Decision | When appropriate | Terraform handling |
 | --- | --- | --- |
-| Giữ thay đổi | Thay đổi khẩn cấp đã chứng minh cần thiết và được chấp nhận lâu dài | Cập nhật HCL/variable/module để mô tả trạng thái mới, rồi review plan |
-| Hoàn nguyên | Thay đổi chỉ là biện pháp tạm thời hoặc không còn cần thiết | Giữ cấu hình mong muốn chuẩn, lập plan để đưa hạ tầng về trạng thái đó |
-| Thay bằng giải pháp khác | Biện pháp khẩn cấp có rủi ro hoặc chỉ giải quyết triệu chứng | Thiết kế thay đổi mới, kiểm thử và triển khai qua quy trình chuẩn |
-| Ngừng quản lý tài nguyên | Tài nguyên không còn thuộc phạm vi Terraform module | Cập nhật cấu hình và xử lý state binding theo kế hoạch được review |
+| Keep change | Emergency change proved necessary and is accepted long-term | Update HCL/variables/modules to describe the new state, then review plan |
+| Revert | Change was purely temporary or no longer needed | Keep standard desired configuration and plan to restore infrastructure to it |
+| Replace with another solution | Emergency measure carries risk or only treats symptoms | Design a new change, test, and deploy through the standard workflow |
+| Stop managing resource | Resource no longer belongs to the Terraform module scope | Update configuration and handle state binding per a reviewed plan |
 
-Không để một thay đổi tạm thời tồn tại vô thời hạn chỉ vì dịch vụ đang hoạt động. Hãy gắn thời hạn review hoặc ngày hết hiệu lực cho ngoại lệ.
+Do not let a temporary change persist indefinitely just because the service is working. Attach a review deadline or expiration date to every exception.
 
-## 9. Đưa thay đổi được chấp nhận trở lại HCL
+## 9. Bringing Approved Changes Back into HCL
 
-Nếu nhóm quyết định giữ thay đổi, Terraform configuration phải thể hiện trạng thái mong muốn mới. Ví dụ security group ban đầu chỉ cho phép HTTPS, nhưng trong sự cố nhóm mở thêm cổng kiểm tra:
+If the team decides to keep the change, Terraform configuration must express the new desired state. For example, a security group originally permitted only HTTPS, but during an incident the team opened an additional health-check port:
 
 ```hcl
 resource "aws_security_group" "api" {
@@ -190,30 +190,30 @@ resource "aws_security_group" "api" {
 }
 ```
 
-Ví dụ giả định rule mới đã được đánh giá và được phép giữ lại. Trong triển khai thực tế, nên truyền dải CIDR qua input variable, kiểm tra nguồn truy cập tối thiểu cần thiết và tuân theo chính sách mạng của tổ chức. Không sao chép một dải IP rộng từ thao tác khẩn cấp nếu chưa đánh giá rủi ro.
+This example assumes the new rule has been evaluated and approved for retention. In real deployments, pass CIDR ranges via input variables, verify least-privilege access sources, and follow organizational network policies. Do not copy a broad IP range from an emergency action without a risk review.
 
-Sau khi cập nhật HCL:
+After updating HCL:
 
-1. Tạo branch và pull request liên kết incident.
-2. Giải thích lý do giữ thay đổi, thời hạn nếu còn tạm thời và người chịu trách nhiệm.
-3. Chạy `terraform fmt` và `terraform validate`.
-4. Tạo plan mới sau khi refresh để so sánh HCL với trạng thái thực tế.
-5. Xác nhận plan không vô tình xóa, thay thế hoặc mở rộng quyền ngoài dự kiến.
-6. Review và merge theo chính sách repository.
+1. Create a branch and pull request linked to the incident.
+2. Explain why the change is kept, any expiration if still temporary, and the responsible owner.
+3. Run `terraform fmt` and `terraform validate`.
+4. Generate a new plan after refresh to compare HCL with live state.
+5. Verify the plan does not accidentally delete, replace, or broaden permissions unexpectedly.
+6. Review and merge according to repository policy.
 
-Nếu HCL đã khớp với thay đổi ngoài hệ thống, plan có thể không có hành động thay đổi resource. Việc apply plan được duyệt vẫn giúp Terraform ghi nhận snapshot state mới theo quy trình chuẩn.
+If HCL already matches the out-of-band change, the plan may show no resource modification actions. Applying the approved plan still lets Terraform record a fresh state snapshot through the standard workflow.
 
-## 10. Khi tài nguyên được tạo thủ công trong sự cố
+## 10. When a Resource Was Created Manually During an Incident
 
-Đôi khi nhóm phải tạo một resource mới trực tiếp trên cloud vì Terraform pipeline không thể hoạt động. Resource đó chưa có binding trong state. Nếu nhóm muốn tiếp tục quản lý nó bằng Terraform, cần:
+Sometimes teams must create a new resource directly in the cloud because the Terraform pipeline cannot operate. That resource has no binding in state. If the team wants to continue managing it with Terraform:
 
-1. Xác định ID và cấu hình thực tế của resource.
-2. Viết resource block tương ứng trong HCL.
-3. Dùng import block hoặc lệnh import để liên kết đối tượng có sẵn với địa chỉ Terraform.
-4. Chạy plan và điều chỉnh HCL để không tạo thay đổi ngoài dự kiến.
-5. Review kế hoạch trước khi apply.
+1. Identify the resource's ID and actual configuration.
+2. Write the corresponding resource block in HCL.
+3. Use an `import` block or import command to bind the existing object to the Terraform address.
+4. Run plan and adjust HCL so no unintended changes are proposed.
+5. Review the plan before applying.
 
-Ví dụ import block:
+Example `import` block:
 
 ```hcl
 resource "aws_s3_bucket" "incident_archive" {
@@ -226,156 +226,156 @@ import {
 }
 ```
 
-Import block cho phép đưa thao tác import vào quy trình plan/apply. Import không tạo bucket mới; nó liên kết resource đã tồn tại với địa chỉ cấu hình. HCL cần mô tả đúng các thuộc tính thực tế để plan không đề xuất thay đổi không mong muốn.
+An `import` block brings the import operation into the plan/apply workflow. Importing does not create a new bucket; it binds an existing resource to the configuration address. HCL must accurately describe existing attributes so the plan does not propose unwanted changes.
 
-Không import một tài nguyên vào hai địa chỉ Terraform hoặc hai state độc lập cùng lúc. Trước khi import, xác nhận rõ module/state nào là chủ sở hữu chính thức.
+Never import one resource into two Terraform addresses or two independent states at once. Before importing, verify which module/state is the authoritative owner.
 
-## 11. Khi tài nguyên bị xóa thủ công
+## 11. When a Resource Was Deleted Manually
 
-Nếu resource được quản lý đã bị xóa ngoài Terraform, refresh có thể phát hiện đối tượng không còn tồn tại. Plan thông thường có thể đề xuất tạo lại resource vì HCL vẫn khai báo nó.
+If a managed resource was deleted outside Terraform, a refresh detects that the object no longer exists. A standard plan may propose recreating the resource because HCL still declares it.
 
-Nhóm cần quyết định:
+The team must decide:
 
-- Nếu xóa là ngoài ý muốn và cần khôi phục, review plan tạo lại, đặc biệt với database, volume hoặc tài nguyên chứa dữ liệu.
-- Nếu xóa là chủ đích và tài nguyên không còn cần thiết, cập nhật HCL để phản ánh việc ngừng quản lý rồi review plan.
-- Nếu tài nguyên phải được giữ lại nhưng chuyển sang một module hoặc state khác, lập kế hoạch chuyển ownership và binding có kiểm soát.
+- If deletion was accidental and recovery is needed, review the recreation plan—especially for databases, volumes, or stateful data resources.
+- If deletion was intentional and the resource is no longer needed, update HCL to reflect retiring management and review the plan.
+- If the resource must remain under management but move to another module or state, plan a controlled ownership and binding transfer.
 
-Không dùng `terraform state rm` chỉ để làm biến mất một resource khỏi plan. Lệnh đó bỏ binding khỏi state nhưng không xóa tài nguyên từ xa; nếu HCL vẫn khai báo resource, Terraform có thể đề xuất tạo thêm một resource khác.
+Do not use `terraform state rm` merely to make a resource disappear from the plan. That command removes the binding from state without deleting the remote resource; if HCL still declares the resource, Terraform may propose creating another resource.
 
-## 12. Chuyển đổi từ thay đổi tạm thời sang cấu hình chuẩn
+## 12. Transitioning from Temporary Mitigations to Standard Configurations
 
-Thay đổi khẩn cấp thường được tạo để giảm tác động ngay lập tức, trong khi giải pháp dài hạn cần thời gian thiết kế. Nhóm nên phân biệt:
+Emergency changes are typically made for immediate mitigation, while long-term solutions require design time. Teams should distinguish:
 
-- **Biện pháp giảm thiểu tạm thời:** Có thời hạn, chủ sở hữu và điều kiện loại bỏ rõ ràng.
-- **Giải pháp khắc phục lâu dài:** Được thiết kế, kiểm thử và đưa vào HCL như trạng thái mong muốn chính thức.
+- **Temporary mitigation:** Has a clear expiration, owner, and removal condition.
+- **Long-term remediation:** Designed, tested, and committed into HCL as the official desired state.
 
-Ví dụ, mở tạm một dải IP để khôi phục kết nối có thể giúp dịch vụ hoạt động, nhưng giải pháp dài hạn có thể là kết nối private, cập nhật routing hoặc dùng một nhóm nguồn truy cập nhỏ hơn.
+For example, temporarily opening an IP range to restore connectivity may keep the service running, whereas the long-term solution might use private connectivity, updated routing, or a narrower set of access sources.
 
-Không nên biến mọi thao tác khẩn cấp thành cấu hình lâu dài chỉ để plan không còn drift. Terraform configuration phải phản ánh quyết định kiến trúc và chính sách được chấp thuận, không chỉ sao chép trạng thái hiện tại.
+Do not turn every emergency action into permanent configuration just to eliminate plan drift. Terraform configuration must reflect approved architectural decisions and policies, not merely mirror current reality.
 
-## 13. Review plan sau khi đưa thay đổi vào mã nguồn
+## 13. Reviewing the Plan After Updating Source Code
 
-Plan là điểm kiểm soát quan trọng trước khi thay đổi được đưa trở lại quy trình triển khai:
+Plan is a critical checkpoint before changes return to the deployment workflow:
 
 ```bash
 terraform plan -out=post-incident.tfplan
 terraform show post-incident.tfplan
 ```
 
-Người review cần xác nhận:
+Reviewers should confirm:
 
-- Resource và thuộc tính liên quan đúng với incident record.
-- Không có thay đổi ngoài phạm vi incident.
-- Không có resource bị replace hoặc destroy ngoài dự kiến.
-- Rule mạng, IAM policy và quyền truy cập vẫn theo nguyên tắc least privilege.
-- Các giá trị tạm thời đã có thời hạn hoặc kế hoạch loại bỏ.
-- Provider, module và state backend đúng môi trường.
-- Plan artifact thuộc đúng commit và root module đang được review.
+- Affected resources and attributes match the incident record.
+- No changes occur outside incident scope.
+- No unexpected resource replacements or destroys occur.
+- Network rules, IAM policies, and access permissions remain least-privilege.
+- Temporary values have expiration dates or removal plans.
+- Providers, modules, and state backend match the right environment.
+- The plan artifact belongs to the exact commit and root module under review.
 
-Nếu plan không khớp ý định, dừng quy trình và điều tra. Không dùng `-target` hoặc bỏ qua phần plan chưa hiểu để đẩy thay đổi qua nhanh hơn.
+If the plan does not match intent, stop and investigate. Do not use `-target` or ignore ununderstood plan sections to push changes through faster.
 
-## 14. Quản lý ngoại lệ và quyền break-glass
+## 14. Managing Exceptions and Break-Glass Privileges
 
-Quyền break-glass cho phép một số vai trò thực hiện thao tác khẩn cấp khi quy trình thông thường không đáp ứng yêu cầu thời gian. Quyền này cần được kiểm soát như một ngoại lệ có thể kiểm toán.
+Break-glass permissions allow designated roles to execute emergency actions when normal workflows cannot meet response times. These privileges must be controlled as auditable exceptions.
 
-Một chính sách phù hợp có thể yêu cầu:
+An appropriate policy may require:
 
-- Quyền khẩn cấp chỉ cấp cho nhóm on-call hoặc vai trò được chỉ định.
-- MFA hoặc cơ chế xác thực mạnh.
-- Phạm vi quyền giới hạn theo tài khoản, project, resource hoặc loại hành động.
-- Thời hạn cấp quyền ngắn và tự động hết hạn nếu nền tảng hỗ trợ.
-- Ghi log đầy đủ thao tác và người thực hiện.
-- Review sau sự cố bởi người không trực tiếp thực hiện nếu tổ chức yêu cầu tách nhiệm vụ.
-- Thu hồi quyền khẩn cấp sau khi hoàn tất.
+- Granting emergency permissions only to on-call teams or designated roles.
+- MFA or strong authentication mechanisms.
+- Scoping permissions by account, project, resource, or action type.
+- Short grant durations with automatic expiration where supported by the platform.
+- Full logging of actions and actors.
+- Post-incident review by someone who did not directly execute the change if the organization requires separation of duties.
+- Revoking emergency permissions immediately upon completion.
 
-Không dùng tài khoản dùng chung không truy vết được. Nếu cần quyền cao hơn để xử lý sự cố, change record phải ghi rõ lý do và thời gian sử dụng.
+Never use untraceable shared accounts. If elevated privileges are needed to resolve an incident, the change record must explicitly note the reason and duration of use.
 
-## 15. Đưa quy trình trở lại vận hành bình thường
+## 15. Returning to Normal Operations
 
-Sau khi thay đổi đã được đồng bộ với HCL và state, nhóm cần đóng vòng đời sự cố:
+After changes are synchronized with HCL and state, the team must close the incident lifecycle:
 
-1. Xác nhận dịch vụ ổn định theo chỉ số và kiểm tra của service owner.
-2. Xác nhận HCL phản ánh trạng thái được phê duyệt.
-3. Xác nhận state đang quản lý đúng resource và không có binding trùng.
-4. Chạy plan cuối để kiểm tra drift còn lại.
-5. Merge pull request và lưu liên kết tới incident/change record.
-6. Khôi phục pipeline triển khai và thông báo trạng thái cho các nhóm liên quan.
-7. Thu hồi quyền break-glass và dọn credential tạm theo chính sách.
-8. Đóng các ngoại lệ tạm thời hoặc chuyển chúng thành backlog có owner và deadline.
-9. Thực hiện post-incident review để xác định cách giảm nhu cầu thao tác ngoài quy trình trong tương lai.
+1. Confirm service stability via metrics and service owner verification.
+2. Confirm HCL reflects the approved state.
+3. Confirm state manages the right resources with no duplicate bindings.
+4. Run a final plan to check for any remaining drift.
+5. Merge the pull request and store links to the incident/change record.
+6. Re-enable deployment pipelines and notify relevant teams of the status.
+7. Revoke break-glass permissions and clean up temporary credentials per policy.
+8. Close temporary exceptions or convert them into backlog items with owners and deadlines.
+9. Conduct a post-incident review to identify ways to reduce future out-of-band changes.
 
-Nếu một thay đổi được giữ lại, cần cập nhật tài liệu vận hành hoặc module interface khi nó làm thay đổi cách nhóm sử dụng hạ tầng.
+If a change is kept, update operational documentation or module interfaces whenever it alters how teams use the infrastructure.
 
-## 16. Ví dụ luồng xử lý hoàn chỉnh
+## 16. Complete End-to-End Example Workflow
 
-Giả sử trong sự cố, on-call mở tạm cổng kiểm tra sức khỏe trên security group để khôi phục dịch vụ API. Sau khi dịch vụ ổn định, nhóm xác định rule cần giữ lại nhưng thu hẹp nguồn truy cập.
+Suppose during an incident, on-call temporarily opens a health-check port on a security group to restore the API service. After the service stabilizes, the team determines the rule should stay but with a narrower access source.
 
-Quy trình:
+Workflow:
 
 ```mermaid
 flowchart TD
-  A[Phát hiện sự cố] --> B[Incident commander xác định phạm vi]
-  B --> C[On-call thực hiện thay đổi khẩn cấp]
-  C --> D[Ghi incident record và bằng chứng]
-  D --> E[Ổn định dịch vụ, tạm dừng apply xung đột]
-  E --> F[Terraform owner chạy plan để phát hiện drift]
-  F --> G{Quyết định trạng thái mong muốn}
-  G -->|Giữ thay đổi| H[Cập nhật HCL và mở pull request]
-  G -->|Hoàn nguyên| I[Giữ cấu hình chuẩn và review plan khôi phục]
-  H --> J[Review plan và phê duyệt]
+  A[Incident detected] --> B[Incident commander defines scope]
+  B --> C[On-call executes emergency change]
+  C --> D[Log incident record and evidence]
+  D --> E[Stabilize service, pause conflicting applies]
+  E --> F[Terraform owner runs plan to detect drift]
+  F --> G{Decide desired state}
+  G -->|Keep change| H[Update HCL and open pull request]
+  G -->|Revert| I[Keep standard config and review restore plan]
+  H --> J[Review plan and approve]
   I --> J
-  J --> K[Apply theo quy trình chuẩn]
-  K --> L[Kiểm tra state, dịch vụ và đóng ngoại lệ]
+  J --> K[Apply via standard workflow]
+  K --> L[Verify state, service, and close exception]
 ```
 
-Kết quả cần có là một cấu hình HCL được review, state tiếp tục quản lý đúng tài nguyên, incident record liên kết với pull request và quyền khẩn cấp đã được thu hồi.
+The desired outcome is reviewed HCL configuration, state continuing to manage the right resources, the incident record linked to the pull request, and emergency permissions revoked.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Misconceptions
 
-**"Thay đổi trên cloud sẽ tự cập nhật HCL."** Không đúng. Terraform không tự sửa file cấu hình; nhóm phải quyết định và cập nhật mã nguồn.
+**"Cloud changes automatically update HCL."** False. Terraform never edits configuration files on its own; the team must decide and update source code.
 
-**"Chỉ cần refresh-only là đã đưa thay đổi vào quản lý lâu dài."** Không đúng. Refresh-only cập nhật state theo thực tế đọc được, nhưng HCL cũ vẫn có thể khiến plan sau đó đề xuất hoàn nguyên.
+**"Running refresh-only brings changes under long-term management."** False. Refresh-only updates state to match observed reality, yet old HCL can still cause subsequent plans to propose reverting the change.
 
-**"State lock ngăn người khác sửa resource trên console."** Không đúng. Lock điều phối các thao tác state của Terraform; nó không khóa API cloud đối với thao tác ngoài Terraform.
+**"State locking stops people from editing resources in the console."** False. Locks coordinate Terraform state operations; they do not lock cloud APIs against out-of-band actions.
 
-**"Plan không có create nghĩa là không có thay đổi."** Không đúng. Plan có thể chứa update, replace, destroy hoặc thay đổi output/state.
+**"A plan with zero creates means no changes."** False. A plan may contain updates, replacements, destroys, or output/state changes.
 
-**"Resource tạo thủ công nên xóa đi rồi tạo lại bằng Terraform."** Không phải lúc nào cũng đúng. Nếu resource cần giữ, import có thể đưa nó vào state và tiếp tục quản lý.
+**"Manually created resources should always be deleted and recreated with Terraform."** Not always true. If the resource should be kept, importing can bring it into state for ongoing management.
 
-**"Dùng state rm sẽ xóa resource khỏi cloud."** Không đúng. Lệnh này chỉ bỏ binding khỏi state.
+**"Using `state rm` deletes the resource from the cloud."** False. That command only removes the binding from state.
 
-**"Thay đổi khẩn cấp có thể giữ vô thời hạn nếu dịch vụ vẫn chạy."** Không đúng. Ngoại lệ cần owner, thời hạn review và quyết định chính thức.
+**"Emergency changes can stay forever if the service is running."** False. Exceptions require an owner, review deadline, and formal decision.
 
-**"Có thể bỏ qua review vì thay đổi đã được thực hiện trong sự cố."** Không đúng. Review sau sự cố là bước đưa quyết định trở lại quản lý có kiểm soát và ngăn drift kéo dài.
+**"Review can be skipped because the change was already made during the incident."** False. Post-incident review is the step that returns decisions to controlled management and prevents lingering drift.
 
-## 18. Checklist sau thay đổi khẩn cấp
+## 18. Post-Emergency Change Checklist
 
-Trước khi đóng incident và khôi phục pipeline, hãy xác nhận:
+Before closing the incident and re-enabling pipelines, confirm:
 
-- [ ] Có incident/change record với người thực hiện, thời điểm, tài nguyên và giá trị trước/sau.
-- [ ] Lý do và tác động của thay đổi đã được service owner xác nhận.
-- [ ] Terraform owner đã kiểm tra đúng root module, workspace và backend.
-- [ ] Không còn tiến trình Terraform xung đột đang apply trên cùng state.
-- [ ] Drift đã được đánh giá bằng plan; refresh-only chỉ dùng khi phù hợp.
-- [ ] Đã quyết định giữ, hoàn nguyên, thay thế hoặc ngừng quản lý thay đổi.
-- [ ] HCL và variable đã được cập nhật nếu thay đổi được giữ lại lâu dài.
-- [ ] Resource tạo thủ công đã được import nếu cần tiếp tục quản lý.
-- [ ] Plan sau thay đổi đã được review và phê duyệt.
-- [ ] State quản lý đúng resource và không có binding trùng.
-- [ ] Quyền break-glass và credential tạm đã được thu hồi.
-- [ ] Ngoại lệ còn lại có owner, deadline và kế hoạch xử lý.
+- [ ] An incident/change record exists with actor, timestamp, resources, and before/after values.
+- [ ] Reason and impact of the change were confirmed by the service owner.
+- [ ] The Terraform owner verified the right root module, workspace, and backend.
+- [ ] No conflicting Terraform processes are running apply on the same state.
+- [ ] Drift was evaluated via plan; refresh-only was used only where appropriate.
+- [ ] A decision was made to keep, revert, replace, or retire management of the change.
+- [ ] HCL and variables were updated if the change is kept long-term.
+- [ ] Manually created resources were imported if ongoing management is needed.
+- [ ] The post-change plan was reviewed and approved.
+- [ ] State manages the right resources with no duplicate bindings.
+- [ ] Break-glass privileges and temporary credentials were revoked.
+- [ ] Remaining exceptions have an owner, deadline, and remediation plan.
 
-## 19. Tự kiểm tra mức độ hiểu bài
+## 19. Self-Check Questions
 
-1. Thế nào là thay đổi ngoài quy trình và vì sao nó tạo drift?
-2. Phân biệt cấu hình HCL, Terraform state và hạ tầng thực tế sau một thao tác khẩn cấp.
-3. Vì sao state lock không ngăn thao tác trực tiếp trên cloud console?
-4. Khi nào nên giữ thay đổi bằng cách cập nhật HCL, khi nào nên hoàn nguyên?
-5. `terraform plan -refresh-only` và `terraform apply -refresh-only` khác nhau như thế nào?
-6. Nếu một resource được tạo thủ công nhưng cần tiếp tục quản lý bằng Terraform, nhóm nên làm gì?
-7. Vì sao không nên dùng `terraform state rm` để xóa một tài nguyên trên cloud?
-8. Những bằng chứng nào cần có trong incident/change record?
-9. Ai cần review plan sau khi thay đổi khẩn cấp được đưa vào HCL?
-10. Cần làm gì để quyền break-glass không trở thành một đường triển khai thường trực?
+1. What is an out-of-band change, and why does it cause drift?
+2. Distinguish HCL configuration, Terraform state, and live infrastructure after an emergency action.
+3. Why do state locks not prevent direct actions in the cloud console?
+4. When should a change be kept by updating HCL versus reverted?
+5. How do `terraform plan -refresh-only` and `terraform apply -refresh-only` differ?
+6. If a resource was created manually yet must continue being managed by Terraform, what should the team do?
+7. Why should you not use `terraform state rm` to delete a resource in the cloud?
+8. What evidence must be captured in an incident/change record?
+9. Who should review the plan after an emergency change is brought into HCL?
+10. What must be done so break-glass permissions do not become a permanent deployment path?
 
-Khi trả lời được các câu hỏi này, người học có thể phối hợp nhóm khi phải thay đổi hạ tầng khẩn cấp, ghi nhận và đánh giá drift, lựa chọn cách giữ hoặc hoàn nguyên thay đổi, đưa cấu hình trở lại HCL/state và khôi phục quy trình Terraform có review.
+Once you can answer these questions, you are ready to coordinate across teams during emergency infrastructure changes, record and evaluate drift, decide whether to keep or revert changes, bring configurations back into HCL/state, and restore a reviewed Terraform workflow.

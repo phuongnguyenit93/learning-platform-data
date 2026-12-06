@@ -1,457 +1,457 @@
-# Tạo bản tóm tắt hiện trạng và mục tiêu xử lý trước mắt
+# Creating a Situation Report and Immediate Response Objectives
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Soạn một **bản tóm tắt hiện trạng sự cố (situation report, SITREP)** ngắn, có mốc thời gian, nguồn bằng chứng và mức độ chắc chắn để cả nhóm hiểu cùng một tình hình.
-2. Phân biệt **điều đã quan sát**, **tác động đã xác nhận**, **ước lượng**, **giả thuyết** và **điều chưa biết**, tránh biến suy đoán kỹ thuật thành thông tin chính thức.
-3. Chọn và công bố **mục tiêu xử lý trước mắt** theo thứ tự ưu tiên: an toàn dữ liệu/người dùng, ngăn ảnh hưởng lan rộng, giảm thiểu tác động, rồi kiểm chứng khôi phục.
-4. Chuyển mục tiêu thành các hành động có người chịu trách nhiệm, kết quả mong đợi, giới hạn rủi ro và mốc đánh giá tiếp theo.
-5. Cập nhật SITREP khi có bằng chứng mới, khi thay đổi mức độ nghiêm trọng, khi phương án giảm thiểu không hiệu quả và khi bàn giao Incident Command.
+1. Draft a concise **incident situation report (SITREP)** with timestamps, evidence sources, and confidence levels so the entire team shares one understanding of the situation.
+2. Separate **observations**, **confirmed impact**, **estimates**, **hypotheses**, and **unknowns**, avoiding turning technical speculation into official statements.
+3. Select and announce **immediate response objectives** in priority order: data/user safety, containing spread, mitigating impact, and verifying recovery.
+4. Translate objectives into tasks with accountable owners, expected outputs, risk guardrails, and next review checkpoints.
+5. Update the SITREP when new evidence arrives, severity changes, mitigation proves ineffective, or Incident Command hands off.
 
-Bài học thuộc chương **Điều phối ứng phó** của **DEVOPS_INCIDENT_MANAGEMENT**: xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập. Ở giai đoạn điều phối, một bản tóm tắt đúng giúp người chỉ huy quyết định đúng việc cần làm **ngay bây giờ** mà không chờ có lời giải cho mọi câu hỏi.
+This lesson belongs to the **Response Coordination** chapter of **DEVOPS_INCIDENT_MANAGEMENT**: building service incident management capability from detection, impact classification, and Incident Command organization through investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvement, and drills. During coordination, an accurate summary enables the commander to decide what needs to happen **right now** without waiting for answers to every question.
 
-> **Nguyên tắc cốt lõi:** SITREP mô tả **tình hình được biết tại một thời điểm** và mục tiêu hành động tiếp theo. Nó phải được cập nhật khi hiểu biết thay đổi; không phải lời khẳng định nguyên nhân cuối cùng hay cam kết trước về thời gian khôi phục.
+> **Core Principle:** A SITREP describes **the known situation at a point in time** and the next action objectives. It must be updated as understanding evolves; it is neither a final root-cause declaration nor a premature promise of recovery time.
 
-## 1. SITREP là gì và vì sao cần?
+## 1. What Is a SITREP and Why Is It Needed?
 
-**Situation report (SITREP)** là bản tổng hợp ngắn có cấu trúc về trạng thái sự cố tại một mốc thời gian xác định. Nó là “ảnh chụp” chung mà Incident Commander (IC), Operations Lead, Communications Lead, chuyên gia kỹ thuật, quản lý trực và các nhóm hỗ trợ có thể đọc để biết:
+A **situation report (SITREP)** is a short, structured summary of an incident's state at a defined timestamp. It serves as the shared "snapshot" that the Incident Commander (IC), Operations Lead, Communications Lead, technical specialists, on-call managers, and supporting teams can read to know:
 
-- **Dịch vụ/người dùng nào đang chịu ảnh hưởng?** Phạm vi, biểu hiện, mức độ và xu hướng có bằng chứng.
-- **Ta biết điều gì, chưa biết điều gì?** Nguồn số liệu, độ mới của dữ kiện, các giả thuyết còn chờ xác minh.
-- **Tình trạng ứng phó hiện tại ra sao?** Severity, trạng thái xử lý, biện pháp đang thực hiện, rủi ro hoặc điểm nghẽn.
-- **Trong khoảng thời gian tới cần đạt điều gì?** Kết quả mong đợi, người chịu trách nhiệm, điều kiện dừng và mốc xem lại.
-- **Khi nào và ở đâu sẽ cập nhật tiếp?** Lịch cập nhật, kênh điều phối và bản ghi sự cố chuẩn.
+- **Which services/users are impacted?** Scope, symptoms, severity, and evidence-backed trends.
+- **What do we know, and what don't we know?** Data sources, freshness of facts, and hypotheses awaiting verification.
+- **What is the current response status?** Severity, lifecycle state, active mitigations, risks, or bottlenecks.
+- **What must be achieved in the next interval?** Expected outcomes, owners, stop conditions, and review checkpoints.
+- **When and where will the next update appear?** Update schedule, coordination channel, and canonical incident record.
 
-Một SITREP tốt giúp giảm thời gian người mới tham gia phải hỏi lại, tránh các nhóm hành động theo những giả định khác nhau, và cung cấp dữ kiện nhất quán cho thông báo nội bộ, khách hàng và postmortem.
+A strong SITREP reduces the time new arrivals spend asking for catch-up, keeps teams from acting on conflicting assumptions, and supplies consistent facts for internal updates, customer messaging, and the postmortem.
 
-### 1.1. Phân biệt với các loại tài liệu gần nhau
+### 1.1. Distinguishing Related Documents
 
-| Tài liệu | Chức năng | Khác SITREP ở đâu? |
+| Document | Function | How It Differs from a SITREP |
 | --- | --- | --- |
-| **Cảnh báo monitoring** | Thông báo một điều kiện vượt ngưỡng hoặc bất thường | Chỉ là tín hiệu, chưa mô tả đầy đủ tác động người dùng và ý định ứng phó. |
-| **Thông báo tuyên bố sự cố** | Ghi nhận tổ chức đã kích hoạt ứng phó; cấp incident ID, severity ban đầu, kênh và IC | Là mốc bắt đầu; SITREP tiếp tục tiến hóa trong quá trình xử lý. |
-| **SITREP** | Chụp lại bức tranh hiện tại, nêu mục tiêu và bước tiếp theo | Ngắn, định hướng quyết định, có thời điểm hiệu lực. |
-| **Timeline/decision log** | Lưu các sự kiện, thao tác, quyết định có thời điểm và tác giả | Chi tiết, theo trình tự; SITREP tóm lược từ dữ kiện và liên kết về timeline. |
-| **Technical investigation notes** | Lưu log, trace, phép thử, phân tích giả thuyết | Có thể dài và chuyên sâu; SITREP chỉ kéo lên phát hiện ảnh hưởng đến quyết định. |
-| **Thông báo khách hàng/status page** | Cập nhật tác động và tiến độ cho đối tượng bên ngoài | Được biên soạn từ sự thật đã kiểm chứng và phê duyệt; ít chi tiết nội bộ, bảo vệ dữ liệu nhạy cảm. |
-| **Postmortem** | Tái dựng toàn bộ sự cố, phân tích các điều kiện góp phần và cải tiến | Viết sau sự cố, với bằng chứng tổng hợp; không thay thế điều phối tức thời. |
+| **Monitoring alert** | Notifies of a threshold breach or anomaly | Only a signal; lacks full user impact and response intent. |
+| **Incident declaration notice** | Records that the organization activated response; issues incident ID, initial severity, channel, and IC | The starting milestone; the SITREP continues evolving throughout response. |
+| **SITREP** | Captures the current picture, states objectives, and sets next steps | Short, decision-oriented, carries an effective timestamp (`as_of`). |
+| **Timeline/decision log** | Stores events, actions, and decisions with timestamps and authors | Detailed and chronological; the SITREP summarizes from these facts and links back to the timeline. |
+| **Technical investigation notes** | Stores logs, traces, tests, and hypothesis analysis | May be long and deep; the SITREP elevates only findings that affect decisions. |
+| **Customer notice / status page** | Updates external audiences on impact and progress | Crafted from verified, approved facts; minimal internal detail, protects sensitive data. |
+| **Postmortem** | Reconstructs the entire incident, analyzes contributing conditions, and tracks improvements | Written post-incident with consolidated evidence; does not replace real-time coordination. |
 
-SITREP có thể được ghim trong kênh Incident Command, lưu trong incident-management tool hoặc xuất hiện ở mục “Current status” của bản ghi sự cố. **Chỉ một bản hiện hành được xem là nguồn tóm tắt chuẩn cho cùng incident**; các bản cũ vẫn được lưu với timestamp để tái dựng diễn biến.
+The SITREP may be pinned in the Incident Command channel, stored in the incident-management tool, or shown in the "Current status" section of the incident record. **Only one current version counts as the canonical summary for a given incident**; prior versions are retained with timestamps to reconstruct how understanding evolved.
 
-## 2. Nguồn dữ kiện và mức độ tin cậy
+## 2. Evidence Sources and Confidence Levels
 
-SITREP cần ngắn nhưng không mơ hồ. Trước khi viết, xác định **số liệu đo cái gì**, **ở đâu**, **trong khoảng thời gian nào** và **nguồn nào xác nhận**.
+A SITREP must be brief without being vague. Before writing, identify **what the metric measures**, **where**, **over what time window**, and **which source confirms it**.
 
-### 2.1. Những nguồn thường cần đối chiếu
+### 2.1. Sources Commonly Cross-Checked
 
-| Nguồn | Thông tin hữu ích | Giới hạn phải ghi nhớ |
+| Source | Useful Information | Limitations to Remember |
 | --- | --- | --- |
-| Metrics/APM | Tỷ lệ lỗi, latency, throughput, saturation, backlog, xu hướng theo vùng/phiên bản | Có thể trễ, bị lấy mẫu, thiếu telemetry khi thành phần giám sát lỗi. |
-| Synthetic checks | Khả năng thực hiện luồng chức năng quan trọng, ví dụ đăng nhập/checkout | Chỉ bao phủ kịch bản và khu vực mà test mô phỏng. |
-| Log/trace | Lỗi cụ thể, request path, dependency, tương quan theo thời điểm | Mẫu log không tự đại diện cho mọi người dùng; có thể chứa dữ liệu nhạy cảm. |
-| Ticket từ hỗ trợ/khách hàng | Dấu hiệu ảnh hưởng người dùng thực tế, phân đoạn bị tác động | Số ticket không phải số người dùng bị ảnh hưởng; báo cáo có độ trễ. |
-| Deployment/change log | Thời gian và phạm vi thay đổi hệ thống | Tương quan thời gian **không chứng minh** thay đổi gây sự cố. |
-| Runbook, SLO, lịch sử sự cố | Điều kiện kích hoạt, ngưỡng chất lượng, phương án giảm thiểu được phép | Cần kiểm tra phiên bản phù hợp; sự cố hiện tại có thể khác lần trước. |
+| Metrics/APM | Error rate, latency, throughput, saturation, backlog, trends by region/version | May lag, be sampled, or lose telemetry when monitoring components fail. |
+| Synthetic checks | Ability to complete critical flows like login/checkout | Covers only the scenarios and locations simulated by the test. |
+| Logs/traces | Specific errors, request paths, dependencies, temporal correlations | Log samples do not automatically represent all users; may contain sensitive data. |
+| Support/customer tickets | Signs of real user impact, affected segments | Ticket count does not equal affected user count; reports lag. |
+| Deployment/change logs | Timing and scope of system changes | Temporal correlation **does not prove** a change caused the incident. |
+| Runbooks, SLOs, incident history | Activation conditions, quality thresholds, authorized mitigations | Verify the applicable version; the current incident may differ from past ones. |
 
-**Kiểm tra độ mới:** “5xx đang 18%” có thể sai nếu dashboard hiển thị dữ liệu cuối cùng từ 10 phút trước. Nên ghi “18% trong cửa sổ 09:09–09:14 ICT, nguồn dashboard X, truy cập 09:15”. Với ảnh hưởng theo tỉ lệ, nêu mẫu số: số request, giao dịch hay người dùng; không suy diễn chúng bằng nhau.
+**Check freshness:** "5xx is at 18%" can be wrong if the dashboard shows data last updated 10 minutes ago. Write "18% in window 09:09–09:14 ICT, source dashboard X, checked at 09:15." For percentage impacts, state the denominator: requests, transactions, or users; never assume they are equivalent.
 
-### 2.2. Gắn nhãn sự thật, ước lượng và giả thuyết
+### 2.2. Labeling Facts, Estimates, and Hypotheses
 
-Một cách làm đơn giản là chia mọi câu quan trọng thành năm loại:
+A simple practice is grouping every key statement into five categories:
 
-| Nhãn | Cách hiểu | Ví dụ đúng |
+| Label | Meaning | Good Example |
 | --- | --- | --- |
-| **CONFIRMED (đã xác nhận)** | Có bằng chứng quan sát được từ nguồn đáng tin cậy, phù hợp phạm vi khẳng định | “Synthetic checkout tại Singapore thất bại 8/10 lần trong 09:10–09:15 ICT.” |
-| **ESTIMATED (ước lượng)** | Suy ra từ mẫu dữ liệu hoặc phép tính, có sai số/chưa đủ bao phủ | “Ước khoảng 10–15% yêu cầu checkout APAC thất bại, dựa vào telemetry hiện có.” |
-| **HYPOTHESIS (giả thuyết)** | Lời giải thích đang chờ kiểm tra | “Có thể liên quan thay đổi routing lúc 09:05; chưa xác nhận.” |
-| **UNKNOWN (chưa rõ)** | Câu hỏi chưa có bằng chứng đủ để kết luận | “Chưa rõ có phát sinh giao dịch ghi nhận hai lần hay không.” |
-| **DECIDED / IN PROGRESS** | Quyết định hoặc hành động, không phải dữ kiện nguyên nhân | “IC đã chấp thuận cô lập traffic từ vùng A; Ops đang thực thi.” |
+| **CONFIRMED** | Observable evidence from a reliable source matching the claim's scope | "Synthetic checkout in Singapore failed 8/10 runs between 09:10–09:15 ICT." |
+| **ESTIMATED** | Inferred from data samples or calculations with margin of error/incomplete coverage | "Estimated 10–15% of APAC checkout requests failing based on available telemetry." |
+| **HYPOTHESIS** | Explanation awaiting verification | "May be related to routing change at 09:05; unverified." |
+| **UNKNOWN** | Question lacking sufficient evidence to conclude | "Unknown whether any transactions committed twice." |
+| **DECIDED / IN PROGRESS** | Decision or action, not a causal fact | "IC approved isolating traffic from region A; Ops executing." |
 
-Không dùng ngôn ngữ chắc chắn như “chắc chắn do DB”, “toàn bộ khách hàng đều bị ảnh hưởng” hoặc “đã khôi phục hoàn toàn” khi bằng chứng mới chỉ hỗ trợ một phạm vi hẹp. Có thể nói rõ rằng một ước lượng có độ tin cậy thấp và **ngay lập tức giao người làm rõ**, thay vì bỏ qua hoàn toàn tác động.
+Never use absolute phrasing like "definitely caused by DB," "all customers affected," or "fully recovered" when evidence only covers a narrow scope. You can explicitly state that an estimate has low confidence and **immediately assign someone to clarify it**, rather than ignoring the impact altogether.
 
-### 2.3. Thời gian phải rõ loại và múi giờ
+### 2.3. Timestamps Must Specify Type and Timezone
 
-Tối thiểu phân biệt:
+At minimum, distinguish:
 
-- **`started_at`:** thời điểm ảnh hưởng bắt đầu, có thể chỉ là ước lượng.
-- **`detected_at`:** thời điểm tín hiệu được phát hiện.
-- **`declared_at`:** thời điểm kích hoạt incident chính thức.
-- **`observed_window`:** khoảng dữ liệu đang mô tả, ví dụ 09:09–09:14.
-- **`as_of`:** thời điểm trạng thái trong SITREP còn được coi là hiện hành.
-- **`next_update_at`:** thời điểm cam kết công bố lần cập nhật tiếp theo.
+- **`started_at`:** when impact began (may only be an estimate).
+- **`detected_at`:** when the signal was detected.
+- **`declared_at`:** when the incident was formally activated.
+- **`observed_window`:** the data range described, e.g., 09:09–09:14.
+- **`as_of`:** when the state in the SITREP is considered current.
+- **`next_update_at`:** committed timestamp for publishing the next update.
 
-Giữ timestamp ISO 8601 có offset hoặc UTC trong hệ thống; có thể hiển thị **ICT (UTC+07:00)** cho người trực ở Việt Nam. Đừng thay `declared_at` bằng thời điểm bắt đầu ảnh hưởng, cũng đừng coi `as_of` là thời gian của mọi phép đo bên dưới.
+Store ISO 8601 timestamps with offsets or UTC in systems; display **ICT (UTC+07:00)** for responders in Vietnam. Never replace `declared_at` with impact start time, and do not treat `as_of` as the measurement timestamp for every metric listed below it.
 
-## 3. Cấu trúc SITREP đủ ngắn để đọc nhanh
+## 3. A SITREP Structure Short Enough to Scan Quickly
 
-Một mẫu hiệu quả thường trả lời **Tình hình – Hành động – Mục tiêu – Rủi ro – Cập nhật tiếp**. Bản tóm tắt đầu tiên có thể còn thiếu số liệu; ghi **chưa rõ** và người chịu trách nhiệm bổ sung vẫn tốt hơn việc chờ hoàn chỉnh.
+An effective template answers **Situation – Actions – Objectives – Risks – Next Update**. The first summary may miss metrics; writing **unknown** with an owner to fill the gap beats waiting for perfection.
 
-| Thành phần | Câu hỏi bắt buộc | Ví dụ minh họa |
+| Component | Required Question | Illustrative Example |
 | --- | --- | --- |
-| **Định danh và thời điểm** | Đây là incident nào? Tóm tắt có hiệu lực lúc nào? | `INC-20260416-0042; as of 09:16 ICT` |
-| **Severity và trạng thái** | Đang được ưu tiên và xử lý ở giai đoạn nào? | `SEV-2 (tạm), INVESTIGATING` |
-| **Tác động hiện tại** | Người dùng/dịch vụ/vùng nào bị ảnh hưởng, mức độ bao nhiêu? | “Checkout APAC thất bại nhiều; ước 12–18% request lỗi.” |
-| **Bằng chứng và xu hướng** | Dữ kiện từ đâu, ở cửa sổ nào, đang tăng/giảm/không rõ? | “Gateway 5xx tăng 09:09–09:15; synthetic checkout lỗi.” |
-| **Điều chưa biết / giả thuyết** | Còn khoảng trống quan trọng nào? | “Chưa xác minh ảnh hưởng đến tính toàn vẹn giao dịch.” |
-| **Biện pháp hiện tại** | Đã làm, đang làm và kết quả quan sát là gì? | “Ops tạm dừng rollout, đang kiểm tra rollback.” |
-| **Mục tiêu trước mắt** | Kết quả ưu tiên cần đạt trong khung đánh giá gần nhất là gì? | “Ngăn tăng thêm yêu cầu thất bại; kiểm tra an toàn dữ liệu.” |
-| **Owner và phụ thuộc** | Ai chịu trách nhiệm? Có quyết định/chuyên gia nào đang chờ? | “Ops @payments-oncall; cần DB xác minh idempotency.” |
-| **Rủi ro, mốc cập nhật, liên kết** | Điều gì không được làm? Khi nào thông tin tiếp theo xuất hiện? | “Không replay khi chưa chứng minh an toàn; cập nhật 09:26.” |
+| **Identifier and timestamp** | Which incident is this? When is this summary valid? | `INC-20260416-0042; as of 09:16 ICT` |
+| **Severity and state** | What priority and lifecycle stage is it in? | `SEV-2 (provisional), INVESTIGATING` |
+| **Current impact** | Which users/services/regions are affected, and how badly? | "APAC checkout failing heavily; estimated 12–18% request errors." |
+| **Evidence and trend** | Where is data from, over what window, and is it rising/falling/unknown? | "Gateway 5xx rose 09:09–09:15; synthetic checkout failing." |
+| **Unknowns / hypotheses** | What critical gaps remain? | "Have not verified impact on transaction integrity." |
+| **Current measures** | What was done, is underway, and what is observed? | "Ops paused rollout, checking rollback readiness." |
+| **Immediate objectives** | What priority outcomes must be met in the next review window? | "Stop additional failed requests; verify data safety." |
+| **Owners and dependencies** | Who is accountable? What decisions/specialists are pending? | "Ops @payments-oncall; waiting on DB to verify idempotency." |
+| **Risks, update checkpoint, links** | What must not be done? When does the next update arrive? | "Do not replay before proving safety; next update 09:26." |
 
-Không cần ép mọi tình huống vào đúng chín dòng. **Sự rõ ràng và tính hữu dụng cho quyết định** quan trọng hơn việc điền đủ biểu mẫu. Tuy vậy, bỏ incident ID, ảnh hưởng, người chịu trách nhiệm hoặc thời gian cập nhật khiến bản tóm tắt khó sử dụng.
+You do not have to force every situation into exactly nine lines. **Clarity and usefulness for decision-making** matter more than filling out every box. Still, omitting the incident ID, impact, accountable owner, or next update time makes the summary hard to act on.
 
-### 3.1. Mẫu SITREP đầu tiên khi chưa rõ nguyên nhân
+### 3.1. First SITREP Template When Cause Is Unknown
 
 ```text
 [SITREP] INC-20260416-0042 | as of 09:16 ICT (UTC+07:00)
-Severity: SEV-2 (tạm) | State: INVESTIGATING
-Ảnh hưởng đã biết: Checkout APAC lỗi tăng, người dùng có thể không hoàn tất thanh toán.
-Dữ kiện: Gateway 5xx ~16% yêu cầu trong 09:11–09:15 ICT;
-         synthetic checkout lỗi tại 2 điểm kiểm thử (dashboard: <link>).
-Xu hướng: Đang cao hơn baseline, chưa đủ dữ liệu để kết luận đã giảm.
-Chưa rõ: Số khách hàng ảnh hưởng; giao dịch đã ghi nhận nhưng client timeout hay không.
-Giả thuyết (chưa xác minh): Thay đổi routing gần thời điểm lỗi tăng.
-Đang làm: Ops tạm dừng rollout; DB on-call kiểm tra trạng thái ghi giao dịch.
-Mục tiêu ưu tiên 1: Ngăn ảnh hưởng tăng và giữ an toàn tính toàn vẹn giao dịch.
-Mục tiêu ưu tiên 2: Chọn phương án giảm lỗi có kiểm soát, đo lại checkout.
-Owner: IC @ic-oncall; Ops @payments-primary; DB @db-oncall.
-Rủi ro/điều cấm tạm: Không replay giao dịch khi chưa kiểm tra idempotency.
-Cần quyết định: Có chuyển traffic/rollback theo runbook sau khi đánh giá rủi ro?
-Cập nhật tiếp: trước 09:26 ICT | Timeline: <incident record link>
+Severity: SEV-2 (provisional) | State: INVESTIGATING
+Known impact: APAC checkout errors elevated; users may fail to complete payment.
+Facts: Gateway 5xx ~16% of requests in 09:11–09:15 ICT;
+       synthetic checkout failing at 2 probe locations (dashboard: <link>).
+Trend: Above baseline; insufficient data to conclude decline.
+Unknown: Affected customer count; whether timed-out requests committed on backend.
+Hypothesis (unverified): Routing change near error onset.
+In progress: Ops paused rollout; DB on-call checking transaction write states.
+Objective P1: Prevent impact expansion and safeguard transaction integrity.
+Objective P2: Select controlled error-reduction option and re-measure checkout.
+Owners: IC @ic-oncall; Ops @payments-primary; DB @db-oncall.
+Risk/temporary prohibition: Do not replay transactions before verifying idempotency.
+Decision needed: Shift traffic/roll back per runbook after risk assessment?
+Next update: before 09:26 ICT | Timeline: <incident record link>
 ```
 
-Ở giai đoạn đầu, dữ kiện có thể rất ít. Nếu tỷ lệ lỗi hoặc khách hàng bị ảnh hưởng chưa đo được, ghi “chưa định lượng” và nêu nguồn kiểm tra tiếp theo. Tuyệt đối tránh bịa số liệu cho cảm giác mẫu “đầy đủ”.
+Early on, facts may be sparse. If error rate or affected customers cannot yet be measured, write "not yet quantified" and state the next verification source. Never fabricate numbers just to make a template look "complete."
 
-### 3.2. Ba lớp trình bày theo nhu cầu
+### 3.2. Three Layers of Detail by Audience
 
-Cùng một sự cố có thể cần ba độ chi tiết:
+The same incident may require three levels of detail:
 
-1. **Một câu để gọi chú ý:** “INC-…: checkout APAC tăng lỗi, đang đánh giá giảm thiểu; IC @…, cập nhật tiếp 09:26.”
-2. **SITREP 8–15 dòng cho điều phối:** tác động, bằng chứng, mục tiêu, owner, rủi ro và mốc tiếp theo.
-3. **Trang incident/timeline cho truy vết:** đồ thị, log đã được xử lý an toàn, các quyết định, thao tác, người thực hiện và kết quả đo.
+1. **One-line attention call:** "INC-…: APAC checkout errors rising, evaluating mitigation; IC @…, next update 09:26."
+2. **8–15 line coordination SITREP:** impact, evidence, objectives, owners, risks, and next checkpoint.
+3. **Incident/timeline page for traceability:** graphs, safely redacted logs, decisions, actions, executors, and measurements.
 
-Không sao chép hàng trăm dòng log vào thông báo chính. Đưa liên kết và một câu diễn giải để người chỉ huy quyết định; phần kỹ thuật chi tiết thuộc ghi chú điều tra có quyền truy cập phù hợp.
+Do not copy hundreds of log lines into the main update. Provide a link and a one-sentence interpretation so the commander can decide; deep technical notes stay in investigation logs with appropriate access controls.
 
-## 4. Mục tiêu xử lý trước mắt khác nhiệm vụ kỹ thuật như thế nào?
+## 4. How Do Immediate Objectives Differ from Technical Tasks?
 
-**Mục tiêu (objective)** mô tả **trạng thái mong muốn** của hệ thống hoặc trải nghiệm người dùng. **Hành động (action/task)** là việc một người hoặc nhóm làm để đạt trạng thái đó. **Giả thuyết (hypothesis)** là lời giải thích cần kiểm tra. **Tiêu chí xác minh (verification)** là bằng chứng cho phép kết luận mục tiêu đã đạt.
+An **objective** describes a **desired state** of the system or user experience. An **action/task** is what an individual or team does to reach that state. A **hypothesis** is an explanation to test. **Verification criteria** are the evidence permitting conclusion that the objective was met.
 
-Ví dụ:
+Example:
 
-| Loại | Câu diễn đạt | Vấn đề hoặc giá trị |
+| Type | Phrasing | Issue or Value |
 | --- | --- | --- |
-| Giả thuyết | “Có thể lỗi do thay đổi connection pool.” | Chưa đủ để làm mục tiêu. |
-| Hành động | “Rollback bản phát hành Payment API.” | Là một phương án; nếu rollback không giảm lỗi thì mục tiêu vẫn chưa đạt. |
-| Mục tiêu mơ hồ | “Sửa lỗi nhanh nhất có thể.” | Không thể kiểm chứng hay chia trách nhiệm rõ. |
-| **Mục tiêu tốt** | “Giảm tỷ lệ checkout thất bại về mức chấp nhận được theo ngưỡng vận hành và xác nhận luồng thanh toán an toàn.” | Nêu kết quả đối với người dùng và ràng buộc an toàn. |
-| **Bằng chứng xác minh** | “Tỷ lệ lỗi, synthetic checkout và trạng thái xử lý giao dịch đạt tiêu chí khôi phục trong khoảng quan sát quy định.” | Có thể quyết định tiến độ và chuyển trạng thái. |
+| Hypothesis | "Errors may be from the connection pool change." | Insufficient to serve as an objective. |
+| Action | "Roll back the Payment API release." | Just one option; if rollback does not reduce errors, the objective remains unmet. |
+| Vague objective | "Fix the bug as fast as possible." | Impossible to verify or assign clear accountability. |
+| **Good objective** | "Reduce checkout failure rate to an acceptable operational threshold and verify the payment flow is safe." | States user-facing outcome and safety constraint. |
+| **Verification evidence** | "Error rate, synthetic checkout, and transaction processing state meet recovery criteria over the defined observation window." | Supports progress decisions and state transitions. |
 
-Vì vậy, IC nên hỏi **“Ta cần kết quả gì trong khoảng tới?”** trước khi hỏi **“Ai sẽ chạy lệnh gì?”**. Nhiều hành động có thể cùng hướng tới một mục tiêu, và cần đổi hành động khi bằng chứng cho thấy chúng không hiệu quả.
+Therefore, the IC should ask **"What outcome do we need in the next interval?"** before asking **"Who will run which command?"**. Multiple actions can serve a single objective, and actions must change when evidence shows they are ineffective.
 
-### 4.1. Thứ tự ưu tiên khi tình hình còn bất định
+### 4.1. Priority Order Under Uncertainty
 
-Một hướng ưu tiên thường hữu ích trong quản lý sự cố dịch vụ:
+A commonly helpful priority order in service incident management:
 
-1. **Bảo vệ an toàn người dùng và tính toàn vẹn dữ liệu:** tránh mất, lộ hoặc xử lý trùng dữ liệu; ưu tiên yêu cầu bảo mật/pháp lý khi có liên quan.
-2. **Chặn ảnh hưởng lan rộng:** dừng rollout rủi ro, cô lập thành phần bất ổn hoặc giữ đường lui an toàn khi được phép.
-3. **Giảm tác động người dùng:** khôi phục đường đi tối thiểu, dùng failover/capacity/traffic shift/rollback nếu rủi ro chấp nhận được.
-4. **Xác minh khôi phục:** đo người dùng thật và kiểm thử chức năng, kiểm tra backlog/side effects, tránh tuyên bố hồi phục khi lỗi chỉ tạm giảm.
-5. **Duy trì thông tin liên lạc:** báo rõ điều đã biết, mốc cập nhật và điều kiện chuyển ưu tiên.
+1. **Protect user safety and data integrity:** prevent data loss, exposure, or duplicate processing; prioritize security/legal requirements when applicable.
+2. **Contain spread:** halt risky rollouts, isolate unstable components, or preserve safe fallback paths where authorized.
+3. **Reduce user impact:** restore a minimal working path using failover, capacity, traffic shifting, or rollback if risks are acceptable.
+4. **Verify recovery:** measure real user traffic and functional tests, check backlogs/side effects, and avoid declaring recovery when errors only dipped temporarily.
+5. **Maintain communications:** state what is known, update checkpoints, and criteria for reprioritizing.
 
-Đây là một **khung suy nghĩ**, không thay thế runbook hoặc quyền phê duyệt. Một hệ thống có yêu cầu an toàn vật lý, an ninh thông tin hay giao dịch tài chính có thể buộc dừng thao tác ngay để giữ bằng chứng hoặc bảo vệ tính toàn vẹn, dù cách đó làm chậm việc giảm 5xx.
+This is a **thinking framework**, not a substitute for runbooks or approval authorities. Systems with physical safety, information security, or financial transaction requirements may mandate halting operations immediately to preserve evidence or integrity, even if that slows down reducing 5xx errors.
 
-### 4.2. Cách viết một mục tiêu có thể điều hành
+### 4.2. How to Write an Actionable Objective
 
-Một mục tiêu xử lý trước mắt nên có:
+An immediate objective should include:
 
-- **Kết quả:** chức năng hoặc mức ảnh hưởng cần thay đổi, chẳng hạn “ngừng phát sinh giao dịch lỗi mới” hay “khôi phục khả năng xác thực”.
-- **Phạm vi:** dịch vụ, luồng, khu vực, nhóm người dùng nào.
-- **Chỉ báo kiểm chứng:** metric, synthetic, kiểm tra dữ liệu hoặc xác nhận người dùng, kèm thời gian quan sát.
-- **Owner:** một đầu mối chịu trách nhiệm tổng hợp kết quả; có thể giao thêm người thực hiện.
-- **Khung đánh giá:** lúc nào kiểm tra tiến triển và quyết định tiếp.
-- **Giới hạn an toàn:** điều kiện không được vi phạm và khi nào phải dừng hoặc leo thang.
+- **Outcome:** which function or impact level needs to change, e.g., "stop new failed transactions" or "restore authentication capability."
+- **Scope:** which service, flow, region, or user group.
+- **Verification indicators:** metrics, synthetics, data checks, or user confirmations, plus observation duration.
+- **Owner:** one accountable lead synthesizing results; additional executors may be assigned.
+- **Review window:** when to check progress and decide next steps.
+- **Safety guardrails:** conditions that must not be violated and when to stop or escalate.
 
-Ví dụ đầy đủ:
+Full example:
 
 ```text
 [OBJECTIVE O1] INC-20260416-0042
-Kết quả: Chặn sự gia tăng checkout thất bại tại APAC mà không gây xử lý
-         trùng giao dịch.
-Ưu tiên: P0 – bảo vệ người dùng và dữ liệu.
+Outcome: Stop further increase in APAC checkout failures without causing
+         duplicate transaction processing.
+Priority: P0 – protect users and data.
 Owner: Ops Lead @payments-primary.
-Bằng chứng: Tỷ lệ lỗi theo region, synthetic checkout và kiểm tra trạng thái
-            transaction/idempotency.
-Hành động đang cân nhắc: Tạm dừng rollout; đánh giá rollback có kiểm soát.
-Giới hạn: Không replay hoặc sửa dữ liệu giao dịch khi chưa được xác minh
-          và phê duyệt theo runbook.
-Điểm đánh giá: 09:25 ICT; báo IC ngay nếu có dấu hiệu mất/ghi trùng dữ liệu.
+Evidence: Error rate by region, synthetic checkout, and transaction/idempotency
+          state checks.
+Actions under consideration: Pause rollout; evaluate controlled rollback.
+Guardrail: Do not replay or alter transaction data before verification and
+           approval per runbook.
+Review checkpoint: 09:25 ICT; notify IC immediately upon signs of data loss/duplication.
 ```
 
-Những ký hiệu `P0`/`O1` chỉ là **thứ tự mục tiêu trong một incident**, không phải thay đổi severity toàn hệ thống. Khung thời gian, ngưỡng số liệu và thẩm quyền hành động phải tuân theo chính sách của tổ chức; mốc ví dụ ở đây không phải SLA chung.
+Labels like `P0`/`O1` are only **objective ordering within one incident**, not changes to overall system severity. Time windows, metric thresholds, and action authorities must follow organizational policy; timestamps here are examples, not universal SLAs.
 
-## 5. Từ SITREP đến quyết định: chu trình ngắn của Incident Commander
+## 5. From SITREP to Decision: The Incident Commander's Short Loop
 
-SITREP không phải một bản báo cáo được viết để “cho đủ thủ tục”. Nó tạo dữ liệu đầu vào cho **quyết định hiện tại**, rồi nhận phản hồi từ kết quả hành động để cập nhật bức tranh.
+A SITREP is not paperwork written "just for process." It feeds the **current decision**, then absorbs feedback from action results to refresh the picture.
 
 ```mermaid
 flowchart TD
-    A["Thu bằng chứng: tác động, metrics, phản ánh, thay đổi"] --> B["Chốt SITREP theo thời điểm: đã biết / chưa biết"]
-    B --> C["Xác định rủi ro, mục tiêu ưu tiên và điều kiện an toàn"]
-    C --> D["IC phân công owner và quyết định hành động được phép"]
-    D --> E["Ops/SME thực hiện, đo lại và ghi timeline"]
-    E --> F{"Mục tiêu đạt hoặc tình hình thay đổi lớn?"}
-    F -- "Đạt" --> G["Xác minh bền vững, chuyển mục tiêu hoặc trạng thái"]
-    F -- "Chưa hoặc xuất hiện rủi ro" --> H["Điều chỉnh ưu tiên / phương án / escalation"]
+    A["Gather evidence: impact, metrics, reports, changes"] --> B["Publish timestamped SITREP: known / unknown"]
+    B --> C["Identify risks, priority objectives, and safety guardrails"]
+    C --> D["IC assigns owners and authorizes permitted actions"]
+    D --> E["Ops/SMEs execute, re-measure, and log timeline"]
+    E --> F{"Objectives met or major situation shift?"}
+    F -- "Met" --> G["Verify sustained stability, transition objectives or state"]
+    F -- "Not yet or new risk" --> H["Adjust priorities / options / escalation"]
     H --> B
     G --> B
 ```
 
-### Bước 1 — Thu dữ kiện tối thiểu và chốt phạm vi
+### Step 1 — Gather Minimal Facts and Lock Scope
 
-Operations Lead và các SME trả lời nhanh:
+Operations Lead and SMEs answer quickly:
 
-- Luồng người dùng quan trọng nào không hoạt động? Tại vùng, phân đoạn, phiên bản nào?
-- Số liệu có nguồn, cửa sổ quan sát và baseline gì? Có độc lập giữa các nguồn không?
-- Có dấu hiệu mất dữ liệu, ghi trùng, truy cập trái phép hoặc ảnh hưởng pháp lý không?
-- Các biện pháp đang được thực thi có tạo thêm rủi ro hay phụ thuộc lẫn nhau không?
-- Incident đã có **ID, severity và người chỉ huy** nào trong hệ thống quản lý?
+- Which critical user flows are broken? In which regions, segments, or versions?
+- What are the sources, observation windows, and baselines for metrics? Are they corroborated by independent sources?
+- Are there signs of data loss, duplication, unauthorized access, or legal impact?
+- Do currently running measures introduce new risks or mutual dependencies?
+- Which **ID, severity, and commander** are recorded for the incident in the management system?
 
-Trong một sự cố lớn, IC không cần tự truy từng log. IC giao người chịu trách nhiệm tổng hợp và hỏi lại khi thông tin thiếu độ tin cậy.
+In a major incident, the IC does not need to query every log personally. The IC delegates consolidation to owners and challenges data lacking reliability.
 
-### Bước 2 — Phát hành bản hiện trạng đầu tiên
+### Step 2 — Publish the First Situation Report
 
-IC hoặc Scribe theo ủy quyền đăng SITREP trong kênh điều phối chính, gắn ID và thời gian `as_of`. Comms sử dụng phần đã xác minh để chuẩn bị cập nhật cho các bên liên quan. Nếu IC phải xử lý quá nhiều luồng, giao người chuyên duy trì SITREP, nhưng **IC vẫn chịu trách nhiệm chốt mục tiêu và ưu tiên ứng phó**.
+The IC or delegated Scribe posts the SITREP in the primary coordination channel with the ID and `as_of` timestamp. Comms uses verified items to prepare stakeholder updates. If the IC is handling too many streams, delegate SITREP maintenance, while **the IC retains responsibility for locking objectives and response priorities**.
 
-### Bước 3 — Chọn rất ít mục tiêu quan trọng
+### Step 3 — Pick Very Few Critical Objectives
 
-Trong vòng ứng phó gần nhất, thường nên tập trung **một đến ba mục tiêu rõ ràng**, tránh phân công 12 việc đồng hạng. Mục tiêu có thể song song khi có các owner riêng, chẳng hạn: (1) bảo vệ dữ liệu, (2) giảm lỗi người dùng, (3) xác minh phạm vi. Không để công việc điều tra nguyên nhân gốc chiếm hết năng lực nếu còn cách giảm thiểu an toàn.
+For the immediate response cycle, focus on **one to three clear objectives**, avoiding assigning 12 equal-priority tasks. Objectives can run in parallel with distinct owners—for example: (1) protect data, (2) reduce user errors, (3) verify scope. Do not let root-cause investigation consume all capacity when safe mitigations exist.
 
-### Bước 4 — Chuyển mục tiêu thành hành động có thể kiểm tra
+### Step 4 — Turn Objectives into Verifiable Actions
 
-Ví dụ:
+Example:
 
-| Mục tiêu | Hành động cụ thể | Owner | Dữ liệu báo lại |
+| Objective | Specific Action | Owner | Report-Back Data |
 | --- | --- | --- | --- |
-| Chặn lỗi tăng thêm | Tạm dừng rollout đang diễn ra theo chính sách; đánh giá khả năng rollback | Release/Ops | Thời điểm dừng, version/phạm vi, error rate sau thay đổi. |
-| Bảo vệ tính toàn vẹn thanh toán | Kiểm tra xem timeout có tương ứng giao dịch đã ghi sổ không | DB/Payments SME | Mẫu đối soát, kết luận giới hạn, rủi ro replay. |
-| Giảm thất bại người dùng | Đề xuất chuyển traffic hoặc rollback có kiểm soát | Ops, quyết định theo runbook/IC | Rủi ro, cửa sổ đo, tỷ lệ thành công sau can thiệp. |
-| Duy trì thông tin nhất quán | Soạn cập nhật ảnh hưởng và thời điểm cập nhật kế | Comms | Bản tin nội bộ/đối ngoại đã duyệt, nơi công bố. |
+| Stop error growth | Pause active rollout per policy; assess rollback feasibility | Release/Ops | Stop timestamp, version/scope, post-change error rate. |
+| Protect payment integrity | Check whether timed-out requests correspond to committed transactions | DB/Payments SME | Reconciliation sample, scope caveats, replay risk. |
+| Reduce user failures | Propose traffic shift or controlled rollback | Ops, decided per runbook/IC | Risks, measurement window, post-intervention success rate. |
+| Keep messaging aligned | Draft impact update and next update time | Comms | Approved internal/external notice, publication locations. |
 
-Khi một hành động cần approval, ghi **ai có thẩm quyền** và mốc phản hồi. Vai trò IC điều phối không tự động thay thế quy trình duyệt thay đổi dữ liệu, an ninh hoặc hành động rủi ro cao.
+When an action requires approval, record **who holds authority** and the expected response time. The IC coordination role does not automatically bypass approval workflows for data edits, security, or high-risk changes.
 
-### Bước 5 — Chọn mốc đánh giá và điều kiện đổi hướng
+### Step 5 — Set Review Checkpoints and Pivot Conditions
 
-Cập nhật theo cadence của runbook, nhưng khi có dấu hiệu ảnh hưởng lan rộng hoặc phát hiện rủi ro nghiêm trọng thì **thông báo ngay**, không đợi lần cập nhật định kỳ. Tại mốc đánh giá, mỗi owner cần nói:
+Update on the runbook cadence, but when impact widens or critical risks surface, **notify immediately** without waiting for scheduled intervals. At each review checkpoint, every owner reports:
 
-- Đã thử hoặc triển khai gì, lúc nào và trên phạm vi nào?
-- Kết quả đo được là gì, so với baseline hoặc mục tiêu?
-- Điều gì vẫn chưa biết? Có dữ kiện mâu thuẫn không?
-- Tiếp tục, dừng, đảo ngược hay chuyển phương án?
-- Cần IC quyết định hoặc huy động thêm ai?
+- What was tried or deployed, when, and on what scope?
+- What are the measured results compared to baseline or objective?
+- What remains unknown? Are there conflicting facts?
+- Continue, stop, revert, or switch options?
+- What IC decision or additional mobilization is needed?
 
-Sau đó IC chốt lại SITREP và mục tiêu cho vòng tiếp theo. Bản cũ vẫn được giữ để hỗ trợ timeline và học hỏi sau sự cố.
+The IC then locks in the refreshed SITREP and next-cycle objectives. Previous versions stay archived to support the timeline and post-incident learning.
 
-## 6. Chọn ưu tiên khi các phương án cạnh tranh
+## 6. Prioritizing Among Competing Options
 
-Trong sự cố, không phải hành động nào có thể “nhanh nhất” cũng an toàn. Dùng một bảng đánh giá ngắn để tránh sự hấp tấp:
+During an incident, the "fastest" action is not always safe. Use a brief evaluation table to avoid rushing:
 
-| Tiêu chí | Câu hỏi khi xem xét một phương án |
+| Criterion | Question When Evaluating an Option |
 | --- | --- |
-| **Lợi ích giảm ảnh hưởng** | Phương án có cải thiện đúng luồng người dùng đang hỏng không? Bao phủ phạm vi nào? |
-| **Rủi ro dữ liệu/an toàn** | Có thể gây mất, lặp, lộ dữ liệu, gián đoạn dài hơn hoặc hủy giao dịch không? |
-| **Khả năng đảo ngược** | Nếu thất bại, có rollback hoặc dừng nhanh và an toàn không? |
-| **Độ tin cậy bằng chứng** | Quyết định dựa trên phép đo, tài liệu đã kiểm tra hay giả thuyết chưa chứng minh? |
-| **Thời gian và phụ thuộc** | Mất bao lâu để thực hiện và kiểm chứng? Đang chờ quyền, người hoặc công cụ nào? |
-| **Ảnh hưởng đến năng lực đội ngũ** | Có cần nhiều nhóm thao tác đồng thời, tạo xung đột hoặc tăng tải IC không? |
+| **Impact reduction benefit** | Does this option fix the broken user flow? What scope does it cover? |
+| **Data/safety risk** | Could it cause data loss, duplication, exposure, longer outage, or canceled transactions? |
+| **Reversibility** | If it fails, can it be rolled back or stopped quickly and safely? |
+| **Evidence confidence** | Is the decision backed by measurements and verified docs, or unproven hypotheses? |
+| **Time and dependencies** | How long to execute and verify? What permissions, people, or tools are blocking it? |
+| **Team capacity impact** | Does it require concurrent multi-team changes, risk conflicts, or overload the IC? |
 
-Một ví dụ: với lỗi checkout và nguy cơ xử lý giao dịch hai lần, **replay hàng đợi ngay** có thể làm số liệu thành công cải thiện nhưng gây trùng giao dịch. Mục tiêu bảo vệ dữ liệu phải đặt giới hạn trước; Ops/DB kiểm tra idempotency, cơ chế đối soát và phê duyệt rồi mới cân nhắc replay. Việc trả lại lỗi có kiểm soát trong một khoảng ngắn đôi khi an toàn hơn một thao tác khiến trạng thái dữ liệu không thể phục hồi.
+Example: with checkout errors and suspected duplicate transaction risk, **immediately replaying the queue** might boost success metrics while creating double charges. Data safety must set guardrails first; Ops/DB verify idempotency, reconciliation mechanisms, and approvals before considering replay. Returning controlled errors briefly can be safer than an operation leaving data in an unrecoverable state.
 
-### 6.1. Mục tiêu không nên “khóa chết” vào một biện pháp
+### 6.1. Objectives Should Not Be "Hard-Coded" to One Measure
 
-Cách viết dễ gây sai lầm:
+Error-prone phrasing:
 
-> “Mục tiêu: rollback release mới trong 5 phút.”
+> "Objective: roll back the new release within 5 minutes."
 
-Câu này mô tả một **tác vụ** và ngầm giả định rollback chắc chắn hiệu quả. Cách viết rõ hơn:
+This describes a **task** and implicitly assumes rollback will definitely work. Clearer phrasing:
 
-> “Mục tiêu: đưa luồng checkout về trạng thái có thể hoàn tất an toàn; Ops đánh giá rollback, chuyển traffic hoặc cô lập thành phần lỗi, báo IC phương án ít rủi ro nhất và cách xác minh.”
+> "Objective: return the checkout flow to a state where transactions complete safely; Ops evaluates rollback, traffic shifting, or isolating the failing component, reporting the lowest-risk option and verification method to the IC."
 
-Nếu rollback không giảm lỗi, mục tiêu vẫn giữ nguyên; nhóm có thể đổi phương án mà không mất định hướng.
+If rollback fails to cut errors, the objective remains intact; the team can pivot options without losing direction.
 
-### 6.2. Tránh đặt deadline giả tạo
+### 6.2. Avoid Inventing Artificial Deadlines
 
-Đặt mốc **đánh giá lại** (review point) khác với hứa **khôi phục xong** (ETA). Khi chưa có cơ sở, hãy nói “Cập nhật tiếp trước 09:26” thay vì “Dịch vụ sẽ hoạt động lại lúc 09:26”. Mốc đánh giá giúp giữ nhịp mà không tạo áp lực đưa ra tuyên bố sai.
+Setting a **review point** differs from promising **time to recovery (ETA)**. When lacking grounds, say "Next update before 09:26" instead of "Service will be back at 09:26." Review points maintain rhythm without pressuring premature claims.
 
-Một mục tiêu có thể dùng tiêu chí định lượng, nhưng phải lấy ngưỡng từ SLO/runbook thực tế và số liệu đáng tin cậy. Không áp một mức “5xx dưới 1% trong 5 phút” cho mọi hệ thống. Dịch vụ giao dịch có thể cần thêm xác minh end-to-end, backlog, đối soát dữ liệu và điều kiện quan sát kéo dài trước khi công bố khôi phục.
+Objectives may use quantitative criteria, provided thresholds come from real SLOs/runbooks and reliable metrics. Never apply a blanket "5xx below 1% for 5 minutes" across every system. Transactional services may require end-to-end verification, backlog checks, data reconciliation, and extended observation before declaring recovery.
 
-## 7. Tình huống xuyên suốt: lỗi checkout và nghi vấn xử lý giao dịch trùng
+## 7. End-to-End Scenario: Checkout Errors and Suspected Duplicate Processing
 
-Giả sử nền tảng thương mại điện tử phục vụ nhiều khu vực qua Checkout API, Payments Service và hàng đợi callback. Lúc 09:09 ICT, tỷ lệ lỗi ở APAC tăng mạnh. Một bản rollout vừa được thực hiện, nhưng quan hệ nhân quả chưa được xác minh. Các mốc thời gian, số liệu, ký hiệu role và incident ID sau đây **là ví dụ huấn luyện**, không phải tiêu chuẩn vận hành chung.
+Assume an e-commerce platform serving multiple regions via Checkout API, Payments Service, and a callback queue. At 09:09 ICT, APAC error rates spike. A rollout recently occurred, though causality is unverified. Timestamps, numbers, role tags, and incident IDs below **are training examples**, not universal operational standards.
 
-### 7.1. Các sự kiện đã quan sát
+### 7.1. Observed Events
 
-| Thời điểm ICT | Dữ kiện hoặc hành động | Cách đưa vào SITREP |
+| Time (ICT) | Fact or Action | How to Reflect in SITREP |
 | --- | --- | --- |
-| **09:09** | Gateway 5xx tăng từ baseline khoảng 0,4% lên vùng 15–20% trong cửa sổ quan sát ban đầu. | “Lỗi tăng theo dashboard”; nêu nguồn, cửa sổ và chưa kết luận nguyên nhân. |
-| **09:11** | Synthetic checkout APAC thất bại liên tiếp; nhóm hỗ trợ nhận phản ánh không hoàn tất thanh toán. | Có bằng chứng chức năng ảnh hưởng người dùng; chưa có số người bị tác động chính xác. |
-| **09:12** | Incident được tuyên bố `INC-20260416-0042`, `SEV-2` tạm thời; IC tạm đã nhận. | Gắn ID, severity, thời gian và kênh điều phối chuẩn. |
-| **09:16** | Dashboard hiện khoảng 16% 5xx trong 09:11–09:15; chưa xác định giao dịch timeout có được ghi nhận ở backend không. | Tách tác động đã biết với rủi ro dữ liệu chưa rõ. |
-| **09:18** | Ops dừng rollout mới; DB kiểm tra idempotency và đối soát giao dịch. | Hai hành động có owner, mục tiêu và điều kiện an toàn khác nhau. |
-| **09:23** | DB xác nhận một mẫu giao dịch timeout vẫn được ghi thành công; cần kiểm tra ranh giới retry để tránh charge trùng. | Độ ưu tiên bảo vệ dữ liệu tăng; chưa triển khai replay. |
-| **09:27** | Đã thực hiện rollback có kiểm soát sau đánh giá; tỷ lệ 5xx giảm còn khoảng 5%, nhưng mẫu số cần đối chiếu và backlog chưa rõ. | Đã cải thiện nhưng **chưa chứng minh khôi phục hoàn toàn**. |
-| **09:39** | Sau quan sát, synthetic checkout đạt và lỗi về ngưỡng runbook; nhóm đối soát hoàn tất phần kiểm tra bắt buộc. | Ops đề xuất xác nhận khôi phục, IC cân nhắc dựa trên toàn bộ tiêu chí. |
+| **09:09** | Gateway 5xx jumps from ~0.4% baseline into the 15–20% range during initial observation window. | "Errors elevated per dashboard"; cite source, window, do not conclude cause. |
+| **09:11** | APAC synthetic checkout fails repeatedly; support receives reports of incomplete payments. | Evidence of user-facing functional impact; exact affected user count unknown. |
+| **09:12** | Incident declared `INC-20260416-0042`, provisional `SEV-2`; interim IC accepted. | Attach ID, severity, timestamp, and canonical coordination channel. |
+| **09:16** | Dashboard shows ~16% 5xx in 09:11–09:15; unknown whether timed-out transactions committed on backend. | Separate known impact from unverified data risk. |
+| **09:18** | Ops halts new rollout; DB checks idempotency and reconciles transactions. | Two tasks with distinct owners, objectives, and safety guardrails. |
+| **09:23** | DB confirms a sample of timed-out requests committed successfully; retry boundaries must be checked to prevent double charges. | Data safety priority rises; replay remains blocked. |
+| **09:27** | Controlled rollback executed after assessment; 5xx drops to ~5%, but denominator needs verification and backlog is unclear. | Improved, **not yet proven fully recovered**. |
+| **09:39** | After observation, synthetic checkout passes and errors meet runbook threshold; reconciliation team finishes required checks. | Ops proposes recovery confirmation; IC evaluates against all criteria. |
 
-SITREP phải thay đổi khi dữ kiện thay đổi. Lúc 09:16, câu hỏi lớn là **có làm mất/ghi trùng dữ liệu hay không**; đến 09:27, mục tiêu chuyển từ tìm phương án giảm thiểu sang **xác minh ổn định và xử lý hệ quả còn lại**.
+The SITREP must evolve as facts evolve. At 09:16, the big question is **whether data is being lost or duplicated**; by 09:27, the objective shifts from finding a mitigation to **verifying stability and handling residual consequences**.
 
-### 7.2. Bản tóm tắt vòng đầu
+### 7.2. Round-One Summary
 
 ```text
 [SITREP #1] INC-20260416-0042 | as of 09:16 ICT
-Severity: SEV-2 (tạm) | State: INVESTIGATING
-Impact: Checkout APAC lỗi tăng; customer impact đã xác nhận qua synthetic
-        và ticket, chưa định lượng được số người ảnh hưởng.
-Evidence: 5xx ~16% request từ 09:11–09:15 ICT, dashboard <link>.
-Known unknown: Có thể request timeout nhưng payment đã commit; chưa đối soát.
-Hypothesis: Có liên quan thay đổi routing, chưa chứng minh.
-Objective 1: Bảo vệ tính toàn vẹn giao dịch; tránh retry/replay không an toàn.
+Severity: SEV-2 (provisional) | State: INVESTIGATING
+Impact: APAC checkout errors elevated; customer impact confirmed via synthetic
+        and tickets, exact user count not yet quantified.
+Evidence: 5xx ~16% of requests 09:11–09:15 ICT, dashboard <link>.
+Known unknown: Requests may time out while payment commits; not yet reconciled.
+Hypothesis: Possibly related to routing change, unproven.
+Objective 1: Protect transaction integrity; prevent unsafe retry/replay.
   Owner: @db-oncall + @payments-primary | Review: 09:23.
-Objective 2: Chặn lan rộng và chọn phương án giảm lỗi.
+Objective 2: Contain spread and select error-reduction option.
   Owner: @ops-lead | Review: 09:25.
-In progress: Dừng rollout; kiểm tra idempotency và điều kiện rollback.
-Risk/guardrail: Không replay batch khi chưa xác minh an toàn và được phê duyệt.
-Next update: 09:26 ICT hoặc ngay khi tác động/rủi ro thay đổi.
+In progress: Pausing rollout; checking idempotency and rollback preconditions.
+Risk/guardrail: Do not batch-replay before safety verification and approval.
+Next update: 09:26 ICT or immediately if impact/risk changes.
 Incident timeline: <link>
 ```
 
-Nó không khẳng định nguyên nhân dù có deployment gần đó, đồng thời cung cấp **hai mục tiêu song song với người chịu trách nhiệm rõ ràng**.
+It avoids asserting causality despite a recent deployment, while providing **two parallel objectives with clear owners**.
 
-### 7.3. Bản cập nhật sau khi thực hiện biện pháp giảm thiểu
+### 7.3. Update After Executing Mitigation
 
 ```text
 [SITREP #2] INC-20260416-0042 | as of 09:28 ICT
-Severity: SEV-2 | State: MITIGATING / MONITORING (theo trạng thái công cụ)
-Impact: Checkout APAC vẫn có lỗi; tỷ lệ 5xx đang giảm.
-Evidence: Dashboard 09:25–09:27 ghi ~5% 5xx sau rollback;
-          synthetic đang cải thiện, chưa đủ cửa sổ xác minh khôi phục.
-Completed: Dừng rollout; rollback có kiểm soát 09:24–09:26 theo quyết định IC.
-Still unknown: Trạng thái backlog callback và phạm vi giao dịch timeout đã commit.
-Decision: Không replay backlog cho đến khi hoàn tất kiểm tra an toàn.
-Objective 1 (tiếp tục): Đối soát toàn vẹn giao dịch, owner @db-oncall,
-                        báo lại trước 09:35.
-Objective 2 (chuyển trọng tâm): Xác minh checkout ổn định theo runbook,
-                                owner @ops-lead, đo mọi vùng ảnh hưởng.
-Risks: Sự cải thiện tạm thời có thể che lỗi còn tồn tại; chú ý backlog.
-Next update: 09:38 ICT hoặc ngay khi phát hiện ảnh hưởng tăng trở lại.
+Severity: SEV-2 | State: MITIGATING / MONITORING (per tool state)
+Impact: APAC checkout still seeing errors; 5xx rate declining.
+Evidence: Dashboard 09:25–09:27 shows ~5% 5xx post-rollback;
+          synthetics improving, insufficient window to verify recovery.
+Completed: Rollout halted; controlled rollback 09:24–09:26 per IC decision.
+Still unknown: Callback backlog state and scope of timed-out committed transactions.
+Decision: Hold backlog replay until safety checks complete.
+Objective 1 (continuing): Reconcile transaction integrity, owner @db-oncall,
+                        report back before 09:35.
+Objective 2 (refocused): Verify checkout stability per runbook,
+                         owner @ops-lead, measure all affected regions.
+Risks: Temporary dip may mask lingering errors; watch backlog closely.
+Next update: 09:38 ICT or immediately if impact resurges.
 Timeline: <link>
 ```
 
-Nếu công cụ có trạng thái `MITIGATING` hoặc `MONITORING`, chọn **một trạng thái chính thức hiện hành** theo quy ước nội bộ; dòng ở trên nêu hai khả năng để minh họa điểm chuyển pha, không nên để dạng “MITIGATING / MONITORING” trong bản phát hành thật.
+If tooling defines `MITIGATING` or `MONITORING` states, choose **one current official state** per internal convention; the line above shows two possibilities to illustrate the phase transition and should not appear as "MITIGATING / MONITORING" in an actual publication.
 
-### 7.4. Đối chiếu mục tiêu và kết quả sau mỗi vòng
+### 7.4. Comparing Objectives and Outcomes After Each Cycle
 
-| Mục tiêu | Bằng chứng cần để đánh giá | Kết luận tại 09:28 | Bước tiếp |
+| Objective | Evidence Needed to Evaluate | Conclusion at 09:28 | Next Step |
 | --- | --- | --- | --- |
-| Giảm checkout thất bại | Error rate theo khu vực, synthetic, so sánh với baseline | **Cải thiện, chưa đủ xác minh** | Theo dõi thêm theo cửa sổ runbook. |
-| Giữ an toàn giao dịch | Đối soát transaction, dấu hiệu ghi trùng, điều kiện retry/replay | **Chưa hoàn tất** | Không replay; DB tiếp tục kiểm tra. |
-| Ngăn tác động lan rộng | Phạm vi request lỗi, traffic/rollout thay đổi, vùng liên quan | **Có tiến triển** sau rollback | Ops xác minh vùng và phiên bản còn hoạt động. |
-| Cập nhật các bên liên quan | SITREP hiện hành và thông điệp đã phê duyệt | **Đủ điều kiện cập nhật tiến độ**, chưa đủ xác nhận kết thúc | Comms thông báo đang cải thiện, chưa hứa giờ hoàn tất. |
+| Reduce checkout failures | Regional error rate, synthetics, baseline comparison | **Improved, insufficiently verified** | Monitor across runbook window. |
+| Keep transactions safe | Transaction reconciliation, duplicate signs, retry/replay conditions | **Incomplete** | Hold replay; DB continues checks. |
+| Prevent impact spread | Error request scope, traffic/rollout changes, related regions | **Progress** after rollback | Ops verifies active regions and versions. |
+| Update stakeholders | Current SITREP and approved messaging | **Ready for progress update**, not ready for closure | Comms reports improvement without promising completion time. |
 
-Từ đây, IC quyết định nhịp theo dõi, người giữ trách nhiệm và khi nào trạng thái được chuyển sang “recovered/resolved” theo chính sách. **“Error rate giảm” không tương đương “đã khôi phục”** nếu checkout vẫn thất bại với một số nhóm hoặc còn rủi ro giao dịch.
+From here, the IC sets the monitoring cadence, confirms ongoing owners, and decides when state may transition to "recovered/resolved" per policy. **"Error rate dropped" does not equal "recovered"** if checkout still fails for some segments or transaction risks persist.
 
-## 8. Giữ SITREP nhất quán qua các kênh và người tham gia
+## 8. Keeping the SITREP Consistent Across Channels and Responders
 
-### 8.1. Một bản chuẩn, nhiều bản diễn giải phù hợp đối tượng
+### 8.1. One Canonical Source, Audience-Appropriate Versions
 
-SITREP kỹ thuật có thể lưu các thông tin như component, giả thuyết, công cụ nội bộ và thao tác rollback. Communications Lead lấy phần **đã xác nhận** để soạn thông báo cho CS, quản lý, đối tác và khách hàng.
+The technical SITREP can carry component names, hypotheses, internal tools, and rollback steps. The Communications Lead extracts **confirmed** portions to draft updates for CS, management, partners, and customers.
 
-Một thông báo nội bộ hướng vận hành:
+An operations-oriented internal notice:
 
 ```text
 [INTERNAL UPDATE] INC-20260416-0042 | 09:28 ICT
-Checkout tại APAC vẫn có lỗi nhưng tỷ lệ lỗi đang giảm sau hành động
-giảm thiểu. Nhóm đang xác minh tính ổn định và tình trạng giao dịch
-còn tồn đọng. Chưa xác nhận thời điểm khôi phục hoàn toàn.
-Đầu mối phối hợp: <kênh incident>; cập nhật tiếp: 09:38 ICT.
+APAC checkout still experiences errors, though error rates are declining
+following mitigation. The team is verifying stability and pending transaction
+status. Full recovery time is not yet confirmed.
+Coordination point: <incident channel>; next update: 09:38 ICT.
 ```
 
-Một bản thông báo khách hàng có thể là:
+A customer-facing notice might read:
 
 ```text
-Chúng tôi đang xử lý tình trạng một số giao dịch thanh toán không hoàn tất
-ở một số khu vực. Hệ thống đã có dấu hiệu cải thiện; chúng tôi tiếp tục
-theo dõi và kiểm tra kết quả xử lý giao dịch. Chúng tôi sẽ cập nhật tiến độ
-trong thông báo tiếp theo.
+We are addressing an issue where some payment transactions are not completing
+in certain regions. Systems are showing signs of improvement; we continue to
+monitor and verify transaction processing outcomes. We will share further
+progress in our next update.
 ```
 
-Mẫu khách hàng chỉ dùng khi đã được kiểm chứng và phê duyệt theo quy trình truyền thông. Không công bố tên tài khoản nội bộ, giả thuyết bảo mật, URL dashboard riêng tư hoặc số liệu không phù hợp với đối tượng nhận. Tùy quy định, thông điệp cũng có thể cần hướng dẫn an toàn cho người dùng, ví dụ tránh thử lại một giao dịch không chắc trạng thái; hướng dẫn phải được nhóm nghiệp vụ xác nhận trước.
+Customer templates are used only once verified and approved per communications workflow. Never disclose internal account names, security hypotheses, private dashboard URLs, or metrics unsuitable for external audiences. Depending on policy, messaging may also require safe user guidance—such as avoiding retrying transactions of uncertain status—which must be confirmed by business/domain teams first.
 
-### 8.2. Khi hai nguồn dữ kiện không khớp
+### 8.2. When Two Evidence Sources Disagree
 
-Ví dụ APM báo error rate đã giảm, trong khi synthetic checkout tại một vùng vẫn lỗi. Không “lấy trung bình” để có con số trông nhất quán. Viết:
+For instance, APM reports error rates dropped while synthetic checkout in one region still fails. Do not "average them out" to look consistent. Write:
 
 ```text
 [CONFLICTING EVIDENCE] as of 09:32 ICT
-APM Gateway: 5xx giảm ở toàn APAC (cửa sổ 09:28–09:31).
-Synthetic Singapore: checkout vẫn thất bại 4/5 lần lúc 09:30–09:32.
-Chưa kết luận khôi phục. Owner @ops-lead kiểm tra phân đoạn, routing
-và độ trễ telemetry; báo kết quả 09:36 ICT.
+APM Gateway: 5xx dropped across APAC (09:28–09:31 window).
+Synthetic Singapore: checkout still failing 4/5 runs at 09:30–09:32.
+Not concluding recovery. Owner @ops-lead checking segmentation, routing,
+and telemetry lag; reporting back at 09:36 ICT.
 ```
 
-Một nguồn có thể đo request tầng gateway, nguồn kia đo hành trình người dùng hoàn chỉnh. Sự khác biệt tạo ra **một nhiệm vụ xác minh**, không phải lý do gạt bỏ dữ kiện bất tiện.
+One source may measure gateway-layer requests while the other measures the full user journey. Discrepancy creates **a verification task**, not a reason to discard inconvenient data.
 
-### 8.3. Thay đổi severity hoặc mất tính chính xác của số liệu
+### 8.3. Severity Changes or Loss of Metric Accuracy
 
-Khi phát hiện tác động lớn hơn, IC cập nhật severity **theo định nghĩa của tổ chức**, ghi lý do và mốc thời gian. SITREP kế tiếp phải phản ánh cấp độ mới và hành động liên quan. Khi số liệu bị thiếu hoặc hệ thống giám sát lỗi, ghi “telemetry không đầy đủ kể từ…” và tìm chỉ số thay thế; đừng tự suy diễn “không có lỗi” từ “không thấy dữ liệu”.
+When wider impact is found, the IC updates severity **per organizational definitions**, recording rationale and timestamp. The next SITREP must reflect the new level and associated actions. When metrics go missing or monitoring breaks, record "telemetry incomplete since…" and find substitute signals; never infer "no errors" from "no data."
 
-### 8.4. Nhịp cập nhật và bản nào là hiện hành
+### 8.4. Update Cadence and Which Version Is Current
 
-Kênh chính nên có **một nguồn liên kết đến SITREP mới nhất**. Mỗi lần phát hành:
+The primary channel should maintain **a single link pointing to the latest SITREP**. On every release:
 
-1. Ghi incident ID, số phiên bản hoặc mốc `as_of`.
-2. Nêu thay đổi quan trọng so với trước: tác động tăng/giảm, sự thật mới, quyết định, mục tiêu đổi, rủi ro mới.
-3. Đặt lại owner và mốc cập nhật.
-4. Lưu bản trước trong timeline, tránh sửa âm thầm những kết luận đã phát hành.
-5. Đồng bộ đầu mối truyền thông để tránh khách hàng thấy các trạng thái mâu thuẫn.
+1. Include incident ID, version number, or `as_of` timestamp.
+2. Highlight major changes since last version: rising/falling impact, new facts, decisions, changed objectives, new risks.
+3. Reset owners and update checkpoints.
+4. Keep prior versions in the timeline; avoid silently editing published conclusions.
+5. Sync with Communications Lead so customers do not see conflicting states.
 
-Nếu chưa có dữ kiện mới nhưng đến kỳ cập nhật, vẫn có thể ghi **“không có thay đổi đã xác minh; các hành động A/B đang tiếp tục; cập nhật tiếp…”**. Im lặng kéo dài làm người liên quan khó phân biệt đang điều tra với đã mất phối hợp.
+If no new facts emerge by the update checkpoint, still post **"no new verified changes; actions A/B continuing; next update…"**. Prolonged silence makes it hard for stakeholders to tell active investigation from lost coordination.
 
-## 9. Bàn giao IC, thay đổi mục tiêu và quyết định dưới áp lực
+## 9. IC Handoffs, Changing Objectives, and Decisions Under Pressure
 
-### 9.1. Bàn giao cần đưa theo bản trạng thái hiện hành
+### 9.1. Handoffs Must Carry the Current Situation Picture
 
-Khi thay IC hoặc Ops Lead, SITREP là điểm vào nhưng chưa đủ một mình. Bản bàn giao nên nêu:
+When changing IC or Ops Lead, the SITREP is an entry point but insufficient alone. Handoffs should state:
 
-- ID, severity, state, phạm vi và xu hướng tác động.
-- Nguồn dữ liệu chính và điều còn chưa rõ.
-- Các **mục tiêu đang mở**, owner, hành động chạy dở và thời gian cần quyết định.
-- Quyết định đã chốt, điều kiện rollback/dừng và các rủi ro chưa khép.
-- Lịch cập nhật, vai trò đang đảm nhiệm và người được gọi nhưng chưa ACK.
-- Link tới timeline, công cụ, cầu điều phối và các cuộc liên lạc nhạy cảm theo quyền hạn.
+- ID, severity, state, impact scope, and trend.
+- Primary data sources and remaining unknowns.
+- **Open objectives**, owners, in-flight actions, and decision deadlines.
+- Locked-in decisions, rollback/stop guardrails, and unclosed risks.
+- Update schedule, active role roster, and paged responders who have not yet ACKed.
+- Links to timeline, tools, coordination bridge, and restricted communications per permissions.
 
-Người nhận cần xác nhận đã nắm trạng thái và quyền truy cập; người cũ hoặc người điều phối tạm tiếp tục chịu trách nhiệm cho đến khi bàn giao có hiệu lực. Không chỉ nhắn “@B tiếp quản nhé” và rời kênh.
+The incoming responder must confirm understanding of state and access rights; the outgoing person or interim coordinator retains accountability until handoff takes effect. Never just post "@B taking over" and leave the channel.
 
-### 9.2. Mục tiêu cần đổi khi giả định bị bác bỏ
+### 9.2. Objectives Must Change When Assumptions Are Disproven
 
-Nếu ban đầu mục tiêu là “giảm checkout thất bại bằng rollback”, nhưng số liệu chứng minh rollback không cải thiện, **không tiếp tục rollback lặp lại để hoàn thành một chỉ tiêu hành động**. IC trở về mục tiêu gốc “giảm ảnh hưởng an toàn”, cập nhật bằng chứng phản bác, chọn giả thuyết/phương án khác và gắn mốc đo lại. Timeline ghi rõ lý do đổi phương án.
+If the initial objective was "reduce checkout failures via rollback," and data shows rollback did not improve things, **do not keep repeating rollbacks just to check off an action item**. The IC returns to the root objective "safely reduce impact," logs the contradicting evidence, picks another hypothesis/option, and sets a re-measurement checkpoint. The timeline records why the approach changed.
 
-### 9.3. Incident kéo dài qua nhiều ca
+### 9.3. Incidents Spanning Multiple Shifts
 
-Với sự cố kéo dài nhiều giờ hoặc ngày, có thể đặt mục tiêu theo các chân trời khác nhau:
+For incidents lasting hours or days, objectives can be structured by time horizon:
 
-| Chân trời | Ví dụ mục tiêu | Trách nhiệm |
+| Horizon | Example Objective | Accountability |
 | --- | --- | --- |
-| **Ngay lập tức** | Chặn lan rộng, bảo vệ dữ liệu và giữ một đường dịch vụ an toàn | IC và Ops trực tiếp, được đánh giá liên tục. |
-| **Vòng cập nhật gần nhất** | Đo hiệu quả phương án giảm thiểu, loại trừ rủi ro chính | Owners báo lại theo cadence, IC điều chỉnh. |
-| **Khi tình hình ổn định hơn** | Xử lý backlog có kiểm soát, xác nhận độ ổn định, lập kế hoạch bàn giao | Ops/SME và người nhận ca mới. |
-| **Sau khi khôi phục** | Tái dựng timeline, điều tra nguyên nhân góp phần, hoàn thiện action items | Nhóm postmortem và chủ sở hữu cải tiến. |
+| **Immediate** | Contain spread, protect data, keep a safe service path | Active IC and Ops, continuously evaluated. |
+| **Next update cycle** | Measure mitigation effectiveness, rule out key risks | Owners report on cadence, IC adjusts. |
+| **Once more stable** | Process backlog safely, verify sustained stability, plan handoff | Ops/SMEs and incoming shift. |
+| **Post-recovery** | Reconstruct timeline, analyze contributing conditions, finalize action items | Postmortem team and improvement owners. |
 
-Không đẩy các mục tiêu postmortem dài hạn thành ưu tiên cao hơn việc bảo vệ người dùng trong thời gian sự cố còn ảnh hưởng. Cũng không bỏ quên công việc sau sự cố: gắn owner/ticket rõ ràng sau khi chuyển trạng thái.
+Never prioritize long-term postmortem goals above protecting users while impact continues. Nor forget post-incident work: assign clear owners/tickets after state transitions.
 
-## 10. Biểu mẫu có cấu trúc để tự động hóa và truy vết
+## 10. Structured Templates for Automation and Traceability
 
-Các tổ chức có thể dùng incident-management tool, bot hoặc mẫu ticket để điền SITREP. Dưới đây là **ví dụ YAML vận hành** minh họa nội dung; nó **không phải** metadata của bài học và không buộc mọi hệ thống dùng cùng tên trường.
+Organizations may use incident-management tools, bots, or ticket templates to populate SITREPs. Below is an **illustrative operational YAML example**; it is **not** lesson metadata and does not force every system to use identical field names.
 
 ```yaml
 incident_id: INC-20260416-0042
@@ -460,139 +460,139 @@ as_of: "2026-04-16T09:28:00+07:00"
 severity: SEV-2
 state: MITIGATING
 impact:
-  summary: "Một phần checkout APAC vẫn không hoàn tất"
-  estimated_scope: "Chưa định lượng số khách hàng ảnh hưởng"
+  summary: "Subset of APAC checkout still failing to complete"
+  estimated_scope: "Affected customer count not yet quantified"
   data_window: "2026-04-16T09:25:00+07:00/2026-04-16T09:27:00+07:00"
-  source: "Gateway metrics và synthetic checkout"
+  source: "Gateway metrics and synthetic checkout"
   trend: improving
 facts:
-  - "Gateway 5xx giảm sau rollback có kiểm soát"
-  - "Synthetic checkout cải thiện, còn cần xác minh theo runbook"
+  - "Gateway 5xx decreased after controlled rollback"
+  - "Synthetic checkout improving, still requires verification per runbook"
 hypotheses:
-  - description: "Thay đổi routing có thể liên quan"
+  - description: "Routing change may be related"
     status: unverified
 unknowns:
-  - "Tính toàn vẹn của giao dịch timeout"
-  - "Backlog callback có cần đối soát thủ công hay không"
+  - "Integrity of timed-out transactions"
+  - "Whether callback backlog requires manual reconciliation"
 objectives:
   - id: O1
-    outcome: "Xác minh giao dịch không bị ghi trùng trước khi replay"
+    outcome: "Verify transactions are not duplicated before replay"
     owner: db-oncall
     review_at: "2026-04-16T09:35:00+07:00"
-    guardrail: "Không replay khi chưa có xác nhận an toàn"
+    guardrail: "Do not replay without safety confirmation"
   - id: O2
-    outcome: "Xác minh checkout ổn định ở toàn bộ vùng ảnh hưởng"
+    outcome: "Verify checkout stability across all affected regions"
     owner: ops-lead
     review_at: "2026-04-16T09:38:00+07:00"
 next_update_at: "2026-04-16T09:38:00+07:00"
-coordination_url: "<kênh nội bộ>"
+coordination_url: "<internal channel>"
 timeline_url: "<incident record>"
 ```
 
-Khi triển khai thật, cần xác định owner được nhận diện theo cơ chế tổ chức, kiểm tra dữ liệu từ nguồn có thẩm quyền, lưu timestamp đúng và phân quyền đọc/ghi. Việc tự động điền không miễn cho IC kiểm tra câu chữ: bot có thể lấy số liệu sai vùng, nhầm cửa sổ hoặc sử dụng telemetry cũ.
+In real deployments, ensure owners are resolved per organizational mechanisms, pull data from authoritative sources, store accurate timestamps, and enforce read/write permissions. Auto-population does not exempt the IC from reviewing wording: bots can pull metrics from the wrong region, wrong window, or stale telemetry.
 
-### 10.1. Cơ chế kiểm soát chất lượng bản SITREP
+### 10.1. Quality Checks for a SITREP
 
-Có thể thêm những kiểm tra đơn giản trong quy trình phát hành:
+Lightweight checks can be built into the publishing workflow:
 
-- **Tính nhất quán:** incident ID, severity, state khớp incident record mới nhất.
-- **Thời gian:** có `as_of` và `next_update_at` hợp lệ, nguồn số liệu nêu rõ cửa sổ.
-- **Tác động:** mỗi số phần trăm có đại lượng và phạm vi, tránh “20% khách hàng” khi chỉ đo 20% request.
-- **Trạng thái sự thật:** nguyên nhân chưa được chứng minh không xuất hiện như kết luận.
-- **Khả năng hành động:** có ít nhất một mục tiêu còn mở với owner và cách đánh giá.
-- **An toàn:** những rủi ro trọng yếu và điểm cần phê duyệt được nêu rõ; không lộ dữ liệu nhạy cảm.
-- **Truy vết:** quyết định lớn liên kết timeline; bản cũ không bị xóa mất lịch sử.
+- **Consistency:** incident ID, severity, and state match the latest incident record.
+- **Timing:** valid `as_of` and `next_update_at`; metric sources state their windows.
+- **Impact:** every percentage states its unit and scope, avoiding "20% of customers" when only 20% of requests were measured.
+- **Fact status:** unproven causes do not appear as conclusions.
+- **Actionability:** at least one open objective has an owner and evaluation criteria.
+- **Safety:** material risks and required approvals are explicit; no sensitive data leaked.
+- **Traceability:** major decisions link to timeline; older versions are not deleted from history.
 
-Nếu công cụ cảnh báo SITREP đã “stale” vì quá hạn cập nhật, đó là tín hiệu để nhắc người phụ trách xác minh, **không tự tạo ra số liệu hoặc kết luận**.
+If tooling flags a SITREP as "stale" due to a missed update deadline, treat it as a prompt to verify with the owner—**never auto-generate metrics or conclusions**.
 
-## 11. Sai lầm thường gặp và cách sửa
+## 11. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ viết “đang điều tra, chưa rõ ETA” | Người trực khác không biết phạm vi, người phụ trách hoặc hành động hiện tại | Thêm ảnh hưởng, chứng cứ, mục tiêu, owner và mốc cập nhật. |
-| Chép nguyên log và tất cả giả thuyết | IC bị ngập thông tin, khó thấy quyết định cần đưa ra | Tóm lược 1–2 phát hiện quan trọng, dẫn liên kết tới điều tra chi tiết. |
-| Coi dấu hiệu giảm lỗi là đã phục hồi | Khách hàng tiếp tục gặp lỗi, backlog hoặc side effects bị bỏ qua | Xác minh chức năng end-to-end và dữ liệu theo tiêu chí runbook. |
-| Đo request lỗi rồi báo tỉ lệ khách hàng bị ảnh hưởng | Sai phạm vi và làm mất lòng tin vào thông báo | Nêu rõ request/transaction/user, thời gian, vùng và giới hạn đo. |
-| Lấy mốc cập nhật làm ETA khôi phục | Tạo cam kết thiếu căn cứ và áp lực hành động vội | Cam kết **lần cập nhật tiếp**, chỉ cung cấp ETA khi có cơ sở. |
-| Liệt kê hàng chục task nhưng không có kết quả ưu tiên | Đội ngũ làm nhiều việc mà không biết điều gì quan trọng nhất | Chọn ít mục tiêu có kết quả, owner, điều kiện an toàn và điểm đánh giá. |
-| Tự ghi mọi việc vào SITREP nhưng không cập nhật timeline | Không có dấu vết đầy đủ cho handoff/postmortem | Đưa quyết định và thao tác chi tiết vào bản ghi chuẩn; SITREP dẫn liên kết. |
-| Sửa SITREP cũ để giấu kết luận đã sai | Khó tái dựng hiểu biết theo thời gian | Phát hành bản mới, nêu điều đã được điều chỉnh và lý do. |
-| Thông báo một giả thuyết ra ngoài như nguyên nhân | Gây hiểu nhầm, rủi ro truyền thông và lệch hướng điều tra | Phân tách CONFIRMED/ESTIMATED/HYPOTHESIS, phối hợp Comms. |
-| Đặt mục tiêu không xét an toàn dữ liệu | Giảm lỗi trước mắt nhưng tạo mất/ghi trùng dữ liệu | Nêu guardrail rõ và làm kiểm tra an toàn trước hành động không đảo ngược. |
+| Writing only "investigating, ETA unknown" | Other responders lack scope, owners, or active steps | Add impact, evidence, objectives, owners, and update checkpoint. |
+| Copying raw logs and every hypothesis | IC gets flooded, hard to spot needed decisions | Summarize 1–2 key findings and link to deep investigation notes. |
+| Treating dipping errors as full recovery | Customers keep hitting bugs; backlog or side effects missed | Verify end-to-end flows and data against runbook criteria. |
+| Measuring request errors and reporting customer percentage | Inaccurate scope and eroded trust in updates | Specify requests/transactions/users, window, region, and measurement limits. |
+| Using the update checkpoint as recovery ETA | Creates unfounded expectations and rushes actions | Commit to the **next update time**; provide ETA only with sound basis. |
+| Listing dozens of tasks without priority outcomes | Team stays busy without knowing what matters most | Choose a few outcome-based objectives with owners, guardrails, and review points. |
+| Putting everything in SITREP without updating timeline | Incomplete audit trail for handoffs/postmortems | Put detailed decisions and actions in the canonical record; SITREP links there. |
+| Editing old SITREPs to hide wrong conclusions | Hard to reconstruct understanding over time | Publish a new version noting what changed and why. |
+| Publishing a hypothesis externally as root cause | Misleads audiences, creates comms risk, biases investigation | Separate CONFIRMED/ESTIMATED/HYPOTHESIS and coordinate with Comms. |
+| Setting objectives without data safety checks | Cuts visible errors while causing data loss/duplication | State guardrails clearly and run safety checks before irreversible actions. |
 
-## 12. Checklist trước khi phát hành và khi cập nhật
+## 12. Pre-Publication and Update Checklist
 
-**Bản SITREP hiện tại có đủ để một người vừa vào ca hiểu phải làm gì không?**
+**Can someone just coming on shift understand what to do next from the current SITREP?**
 
-- [ ] Có **incident ID**, severity hiện hành, trạng thái và thời điểm `as_of` kèm múi giờ.
-- [ ] Nêu ảnh hưởng với dịch vụ, luồng người dùng, phạm vi và mức độ có thể kiểm chứng.
-- [ ] Số liệu có nguồn, khoảng quan sát, đơn vị/mẫu số; cảnh báo nếu telemetry trễ hoặc không đủ.
-- [ ] Đã tách sự thật đã xác minh khỏi ước lượng, giả thuyết và điều chưa biết.
-- [ ] Ghi những biện pháp đang làm, owner và kết quả đã quan sát, không đồng nhất task với mục tiêu.
-- [ ] Có **một vài mục tiêu ưu tiên** nhắm vào kết quả cần đạt cho người dùng/hệ thống.
-- [ ] Mỗi mục tiêu có owner, bằng chứng xác minh, mốc xem xét, rủi ro/giới hạn cần giữ.
-- [ ] Các quyết định đang chờ người phê duyệt được nêu rõ; không mặc định IC có mọi quyền.
-- [ ] Có lần cập nhật tiếp theo và người chịu trách nhiệm phát hành.
-- [ ] Liên kết kênh điều phối, dashboard và timeline đúng với incident ID chuẩn.
-- [ ] Comms nhận bản hiện hành để các bên nghe một thông điệp nhất quán.
-- [ ] Bản mới ghi rõ thay đổi lớn so với bản cũ; lịch sử cũ được giữ để phục vụ postmortem.
+- [ ] Includes **incident ID**, current severity, state, and `as_of` timestamp with timezone.
+- [ ] States impact on services, user journeys, scope, and verifiable magnitude.
+- [ ] Metrics cite source, observation window, unit/denominator; flags delayed or insufficient telemetry.
+- [ ] Separates verified facts from estimates, hypotheses, and unknowns.
+- [ ] Records active measures, owners, and observed results without confusing tasks with objectives.
+- [ ] Lists **a few priority objectives** aimed at user/system outcomes.
+- [ ] Each objective has an owner, verification evidence, review checkpoint, and risks/guardrails.
+- [ ] Decisions awaiting approvers are explicit; IC is not assumed to hold every authority.
+- [ ] Includes next update time and publishing owner.
+- [ ] Links coordination channel, dashboards, and timeline matching the canonical incident ID.
+- [ ] Comms receives the current version so audiences hear one consistent message.
+- [ ] New versions highlight major deltas from prior ones; history is preserved for the postmortem.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập A — Từ dữ kiện rời rạc đến SITREP
+### Exercise A — From Scattered Facts to SITREP
 
-Bạn nhận được những dòng sau vào 14:08 ICT:
+You receive these lines at 14:08 ICT:
 
-- “Auth API lỗi nhiều!”
-- “Grafana báo 5xx khoảng 9%, vùng EU, cửa sổ 14:02–14:07.”
-- “Synthetic login tại Frankfurt thất bại 7/10 lượt.”
-- “Có deploy 14:00; chắc do deploy.”
-- “Chưa biết mobile có ảnh hưởng hay không.”
-- “Đã khai báo incident `INC-20260416-0081`, SEV-2 tạm, IC @sre-primary.”
+- "Auth API failing a lot!"
+- "Grafana shows 5xx ~9%, EU region, 14:02–14:07 window."
+- "Synthetic login in Frankfurt failed 7/10 attempts."
+- "There was a deploy at 14:00; must be the deploy."
+- "Don't know if mobile is affected."
+- "Incident declared `INC-20260416-0081`, provisional SEV-2, IC @sre-primary."
 
-**Yêu cầu:** Viết bản SITREP tối đa 12 dòng, nêu ảnh hưởng, nguồn, điều chưa rõ, hai mục tiêu ưu tiên, owner đề xuất, giới hạn an toàn và mốc cập nhật. Không giả định deployment là nguyên nhân.
+**Prompt:** Write a SITREP of at most 12 lines stating impact, sources, unknowns, two priority objectives, proposed owners, safety guardrails, and next update checkpoint. Do not assume the deployment is the cause.
 
-*Gợi ý đáp án:* Tóm tắt Auth API tại EU đang lỗi 5xx ~9% (đơn vị: request, cửa sổ 14:02–14:07), synthetic login Frankfurt thất bại 7/10; ảnh hưởng mobile và nguyên nhân chưa rõ. Mục tiêu ưu tiên là bảo vệ đường đăng nhập an toàn và giảm lỗi tại EU; giao Ops kiểm tra phương án cô lập/rollback có kiểm soát, SME xác minh tác động theo client/region. Đặt mốc báo lại và điều kiện dừng nếu phương án gây ảnh hưởng rộng hơn. Không cần tự bịa ngưỡng phục hồi.
+*Suggested answer:* Summarize EU Auth API 5xx ~9% (unit: requests, window 14:02–14:07), Frankfurt synthetic login failing 7/10; mobile impact and cause unknown. Priority objectives are protecting a safe login path and reducing EU errors; task Ops with checking controlled isolation/rollback options and SME with verifying impact by client/region. Set a report-back time and stop conditions if an option widens impact. Do not invent recovery thresholds.
 
-### Bài tập B — Phân biệt mục tiêu với hành động
+### Exercise B — Separating Objectives from Actions
 
-Cho ba câu:
+Given three statements:
 
-1. “Restart toàn bộ Auth API ngay.”
-2. “Khôi phục khả năng đăng nhập bình thường tại EU, xác minh trên synthetic và traffic thật.”
-3. “Lỗi có thể do connection pool bị cạn.”
+1. "Restart the entire Auth API right now."
+2. "Restore normal login capability in EU, verified on synthetics and real traffic."
+3. "Errors may be from an exhausted connection pool."
 
-**Yêu cầu:** Gắn nhãn *hành động*, *mục tiêu* và *giả thuyết*; bổ sung một rủi ro cần đánh giá trước khi thực hiện câu 1.
+**Prompt:** Label each as *action*, *objective*, or *hypothesis*; add one risk to evaluate before executing statement 1.
 
-*Gợi ý đáp án:* Câu 1 là hành động; câu 2 là mục tiêu; câu 3 là giả thuyết. Restart đồng loạt có thể làm giảm capacity, xóa trạng thái hoặc làm lỗi lan rộng. Cần xem runbook, tính sẵn sàng và phương án thực thi từng phần an toàn.
+*Suggested answer:* Statement 1 is an action; statement 2 is an objective; statement 3 is a hypothesis. A simultaneous restart can reduce capacity, wipe state, or widen failures. Check the runbook, availability impact, and safe phased execution options first.
 
-### Bài tập C — Khi dữ kiện mâu thuẫn
+### Exercise C — When Evidence Conflicts
 
-09:30 dashboard cho thấy 5xx giảm dưới ngưỡng cảnh báo ở tất cả region, nhưng CS tiếp tục nhận báo cáo thanh toán bị ghi nhận mà giao diện báo thất bại. Ops muốn đóng incident.
+At 09:30 dashboards show 5xx below alert thresholds across all regions, yet CS continues receiving reports of payments being charged while the UI reports failure. Ops wants to close the incident.
 
-**Yêu cầu:** Đề xuất câu SITREP và quyết định của IC.
+**Prompt:** Propose a SITREP statement and IC decision.
 
-*Gợi ý đáp án:* Ghi **gateway 5xx đã cải thiện theo metric** nhưng trải nghiệm và tình trạng giao dịch có dấu hiệu bất nhất; **chưa xác nhận khôi phục**. Giao chủ sở hữu thanh toán/DB đối soát dữ liệu, kiểm tra end-to-end và trạng thái giao dịch, đánh giá mức độ nghiêm trọng lại nếu rủi ro dữ liệu tăng; giữ liên lạc và đặt điểm đánh giá tiếp theo. Không sử dụng việc hết cảnh báo làm điều kiện duy nhất để đóng.
+*Suggested answer:* Record that **gateway 5xx improved per metrics** while user experience and transaction state show inconsistency; **recovery not yet confirmed**. Task payments/DB owners to reconcile data, check end-to-end flows and transaction states, and reassess severity if data risk rises; maintain communications and set the next review checkpoint. Do not rely on cleared alerts as the sole closure criterion.
 
-### Bài tập D — Diễn tập nhóm
+### Exercise D — Team Drill
 
-Chia thành IC, Ops, Communications Lead và Scribe. Người hướng dẫn đưa ba gói thông tin cách nhau vài phút: (1) cảnh báo lỗi tăng, (2) giả thuyết kỹ thuật mới, (3) bằng chứng giảm lỗi nhưng có nghi vấn dữ liệu tồn đọng. Sau mỗi gói, nhóm phải:
+Split into IC, Ops, Communications Lead, and Scribe. The facilitator injects three information packets a few minutes apart: (1) rising error alert, (2) new technical hypothesis, (3) evidence of falling errors alongside suspected backlog issues. After each packet, the team must:
 
-1. Phát hành SITREP mới trong tối đa một trang ngắn và nêu điều gì thay đổi.
-2. Chọn tối đa ba mục tiêu trước mắt, gắn owner và tiêu chí kiểm chứng.
-3. Ra một quyết định hoặc giao nhiệm vụ có mốc báo lại.
-4. Đưa quyết định quan trọng vào timeline và tạo thông tin cho Comms.
+1. Issue an updated SITREP within one short page and state what changed.
+2. Select up to three immediate objectives with owners and verification criteria.
+3. Make a decision or assign a task with a report-back checkpoint.
+4. Log key decisions in the timeline and provide material for Comms.
 
-Nhóm quan sát đánh giá: người vừa tham gia có biết **tình hình hiện tại**, **nguyên nhân nào mới chỉ là giả thuyết**, **đích ưu tiên**, **ai chịu trách nhiệm** và **khi nào đánh giá lại** không?
+Observers evaluate whether a new arrival can tell **current situation**, **which causes are still hypotheses**, **priority targets**, **who is accountable**, and **when the next review occurs**.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao SITREP cần `as_of` khác với `detected_at` và `declared_at`?
-2. Câu “5xx giảm xuống 2%” còn thiếu gì để một IC quyết định đã khôi phục?
-3. Khác biệt giữa mục tiêu, hành động kỹ thuật và giả thuyết là gì?
-4. Khi có một phương án giảm lỗi nhanh nhưng có nguy cơ mất dữ liệu, cần đặt mục tiêu và giới hạn thế nào?
-5. Nếu dashboard và báo cáo khách hàng mâu thuẫn, có nên chọn một nguồn làm “sự thật duy nhất” để đóng incident?
-6. Khi đến kỳ cập nhật mà chưa có phát hiện mới, nhóm nên thông báo gì?
-7. Điều gì cần giữ lại để SITREP hỗ trợ bàn giao và postmortem không đổ lỗi?
+1. Why does a SITREP need an `as_of` timestamp distinct from `detected_at` and `declared_at`?
+2. What is missing from "5xx dropped to 2%" before an IC can decide recovery is complete?
+3. What is the difference between an objective, a technical action, and a hypothesis?
+4. When a fast error-reduction option risks data loss, how should objectives and guardrails be framed?
+5. If dashboards and customer reports conflict, should you pick one as the "single source of truth" to close the incident?
+6. When an update checkpoint arrives without new findings, what should the team communicate?
+7. What must be preserved so SITREPs support handoffs and blameless postmortems?
 
-**Kết quả mong đợi:** Người học có thể dựng một bức tranh hiện trạng **có thể kiểm chứng**, đồng thời công bố các mục tiêu ngắn hạn **hướng vào giảm ảnh hưởng một cách an toàn**, với người chịu trách nhiệm, bằng chứng đánh giá và nhịp cập nhật rõ ràng. SITREP khi đó trở thành công cụ ra quyết định của Incident Command, thay vì một bản tin thụ động.
+**Expected outcome:** Learners can construct a **verifiable current situation picture** while announcing short-term objectives **aimed at safely reducing impact**, with clear owners, evaluation evidence, and update cadences. The SITREP thus becomes Incident Command's decision-making tool rather than a passive bulletin.

@@ -1,30 +1,30 @@
-# Đăng ký listener riêng và listener dùng chung trong sự kiện vòng đời JPA
+# Registering Dedicated and Shared Listeners for JPA Lifecycle Events
 
-Trong **Jakarta Persistence (JPA)**, một entity trải qua nhiều sự kiện vòng đời: được tạo và chuẩn bị lưu, được nạp từ database, bị thay đổi, hoặc được đánh dấu để xóa. JPA cho phép ứng dụng gắn **callback** vào các mốc này để thực hiện những công việc liên quan trực tiếp đến vòng đời của dữ liệu.
+In **Jakarta Persistence (JPA)**, an entity goes through several lifecycle events: being created and prepared for saving, loaded from the database, modified, or marked for deletion. JPA lets an application attach **callbacks** to these milestones to perform work directly related to the data's lifecycle.
 
-Ví dụ, khi lưu `PurchaseOrder`, hệ thống có thể cần:
+For example, when saving `PurchaseOrder`, the system may need to:
 
-- Gán `createdAt` trước lần insert đầu tiên.
-- Gán `updatedAt` mỗi khi cập nhật entity.
-- Kiểm tra một số bất biến đơn giản của dữ liệu trước khi ghi.
-- Tính lại giá trị `@Transient` sau khi entity được nạp.
+- Set `createdAt` before the first insert.
+- Set `updatedAt` each time the entity is updated.
+- Check a few simple data invariants before writing.
+- Recompute a `@Transient` value after the entity is loaded.
 
-Nếu đặt logic đó trong mọi entity, code sẽ lặp lại và khó bảo trì. Nếu chuyển toàn bộ vào một listener toàn cục, có thể gây tác dụng ngoài ý muốn lên những entity không liên quan. JPA cung cấp những cách đăng ký khác nhau để cân bằng **tính riêng biệt** và **khả năng tái sử dụng**:
+Putting that logic inside every entity creates duplicated code that is hard to maintain. Moving everything into a single global listener can cause unintended side effects on unrelated entities. JPA offers different registration mechanisms to balance **specificity** and **reusability**:
 
-1. **Callback ngay trong entity**: method được gắn `@PrePersist`, `@PostLoad`… trong chính lớp entity hoặc mapped superclass.
-2. **Listener riêng cho entity**: lớp listener bên ngoài, được đăng ký với `@EntityListeners(...)` trên entity tương ứng.
-3. **Listener dùng chung**: một lớp listener được gắn lên nhiều entity hoặc trên một `@MappedSuperclass` để kế thừa.
-4. **Default entity listener cấp persistence unit**: đăng ký thông qua metadata XML `orm.xml` để dùng rộng cho những entities áp dụng cấu hình mặc định.
+1. **Callbacks directly inside the entity**: methods annotated with `@PrePersist`, `@PostLoad`, etc. inside the entity class itself or a mapped superclass.
+2. **Dedicated listener for an entity**: an external listener class registered with `@EntityListeners(...)` on that entity.
+3. **Shared listener**: a listener class attached to multiple entities or on a `@MappedSuperclass` for inheritance.
+4. **Persistence-unit-level default entity listener**: registered via `orm.xml` XML metadata to apply broadly to entities covered by default configuration.
 
-> **Nguyên tắc quan trọng:** `@EntityListeners` đăng ký lớp listener cho những entity được chỉ định; một lớp có tên `AuditListener` chỉ được viết ra **không tự động được chạy cho mọi entity**. Muốn sử dụng rộng, phải đăng ký ở từng nơi, qua mapped superclass hoặc metadata mặc định của persistence unit.
+> **Key principle:** `@EntityListeners` registers listener classes for the specified entities; simply writing a class named `AuditListener` **does not automatically run it for every entity**. To use it broadly, you must register it at each site, via a mapped superclass, or through persistence-unit default metadata.
 
-Bài học thuộc chương **Sự kiện vòng đời** của module **Data Persistence Relational Access ORM JPA**, tập trung vào cách đăng ký, chia sẻ, kế thừa, loại trừ và kiểm thử entity listeners, đồng thời chỉ rõ thời điểm callback chạy và những giới hạn cần tránh.
+This lesson belongs to the **Lifecycle Events** chapter of the **Data Persistence Relational Access ORM JPA** module, focusing on how to register, share, inherit, exclude, and test entity listeners, while clarifying when callbacks run and which limits to avoid.
 
 ---
 
-## 1. Entity listener giải quyết vấn đề gì?
+## 1. What problem do entity listeners solve?
 
-Giả sử ứng dụng có ba entity:
+Suppose an application has three entities:
 
 ```text
 Customer
@@ -48,7 +48,7 @@ Product
    updatedAt
 ```
 
-Cả ba đều cần audit timestamps. Một cách trực tiếp là viết trong mỗi entity:
+All three need audit timestamps. A direct approach is writing them in each entity:
 
 ```java
 @PrePersist
@@ -63,47 +63,47 @@ void beforeUpdate() {
 }
 ```
 
-Cách này có thể hợp lý nếu chỉ có một entity, nhưng khi dự án có hàng chục loại entity, nó tạo ra:
+This may be reasonable for a single entity, yet when a project has dozens of entity types, it produces:
 
-- Code lặp lại.
-- Nhiều nơi dùng quy tắc timestamp khác nhau.
-- Khó đổi chính sách chung.
-- Khó kiểm thử cùng một quy tắc trên nhiều entity.
-- Nguy cơ entity nào đó quên gắn `@PreUpdate`.
+- Duplicated code.
+- Different timestamp rules across places.
+- Difficulty changing a shared policy.
+- Difficulty testing the same rule across many entities.
+- Risk of some entity forgetting `@PreUpdate`.
 
-Đưa phần logic chung sang listener dùng lại sẽ giúp entity tập trung hơn vào dữ liệu và quy tắc domain riêng.
+Extracting common logic into a reusable listener lets entities stay focused on their own data and domain rules.
 
-Ngược lại, một quy tắc như “mã tham chiếu đơn hàng bắt buộc có tiền tố phù hợp” không nên áp cho mọi entity. Nó nên nằm trong domain model hoặc **listener riêng của PurchaseOrder**, thay vì một listener mặc định cho toàn bộ persistence unit.
+Conversely, a rule like "order reference code must have an appropriate prefix" should not apply to every entity. It belongs in the domain model or a **dedicated listener for PurchaseOrder**, rather than a default listener across the entire persistence unit.
 
-### 1.1. Ba vai trò thường gặp
+### 1.1. Three common roles
 
-| Nhu cầu | Vị trí phù hợp để cân nhắc |
+| Need | Suitable place to consider |
 | --- | --- |
-| Gán timestamp giống nhau cho nhiều entity | Listener dùng chung hoặc mapped superclass callback |
-| Kiểm tra invariant riêng của PurchaseOrder | Callback trong entity hoặc listener riêng |
-| Ghi trace kỹ thuật cho mọi entity | Default listener trong `orm.xml` khi thật sự cần |
-| Tính trường hiển thị không persistent sau khi load | `@PostLoad` trong entity hoặc listener riêng |
-| Gửi email sau khi đơn hàng commit | **Không** làm trực tiếp trong lifecycle callback; dùng event sau commit/outbox |
-| Ghi lịch sử thay đổi phức tạp liên quan nhiều bảng | Domain service, audit infrastructure hoặc outbox phù hợp hơn |
-| Authorization dựa trên người dùng hiện tại | Service/application boundary, không mặc định dựa vào callback |
+| Setting identical timestamps on many entities | Shared listener or mapped superclass callback |
+| Checking PurchaseOrder-specific invariants | In-entity callback or dedicated listener |
+| Technical trace logging for every entity | Default listener in `orm.xml` when genuinely needed |
+| Computing a non-persistent display field after load | `@PostLoad` in entity or dedicated listener |
+| Sending email after an order commits | **Do not** do directly in a lifecycle callback; use post-commit event/outbox |
+| Recording complex change history spanning multiple tables | Domain service, audit infrastructure, or outbox is more suitable |
+| Authorization based on current user | Service/application boundary, do not rely on callbacks by default |
 
-**Không phải hành vi nào xảy ra gần thao tác lưu entity cũng nên đưa vào lifecycle listener.**
+**Not every behavior occurring near an entity save operation belongs in a lifecycle listener.**
 
-## 2. Các sự kiện vòng đời cần biết
+## 2. Lifecycle events to know
 
-JPA cung cấp những annotation callback thông dụng sau:
+JPA provides the following common callback annotations:
 
-| Annotation | Mốc vòng đời | Nhu cầu minh họa |
+| Annotation | Lifecycle milestone | Illustrative need |
 | --- | --- | --- |
-| `@PrePersist` | Trước khi insert entity mới | Gán dữ liệu mặc định, createdAt |
-| `@PostPersist` | Sau thao tác persist/insert được xử lý tương ứng | Ghi nhận ID đã được tạo, xử lý trạng thái nội bộ |
-| `@PreUpdate` | Trước SQL update tương ứng | updatedAt, xác minh state |
-| `@PostUpdate` | Sau SQL update tương ứng | Quan sát update đã thực thi |
-| `@PreRemove` | Trước khi remove entity | Kiểm tra điều kiện xóa đơn giản |
-| `@PostRemove` | Sau thao tác delete tương ứng | Quan sát thao tác xóa |
-| `@PostLoad` | Sau khi JPA hoàn tất việc nạp/refresh entity theo ngữ nghĩa callback | Tính trường `@Transient` |
+| `@PrePersist` | Before inserting a new entity | Setting default data, `createdAt` |
+| `@PostPersist` | After the corresponding persist/insert operation is processed | Recording generated ID, internal state handling |
+| `@PreUpdate` | Before the corresponding SQL update | `updatedAt`, state verification |
+| `@PostUpdate` | After the corresponding SQL update | Observing that an update executed |
+| `@PreRemove` | Before removing an entity | Checking simple deletion preconditions |
+| `@PostRemove` | After the corresponding delete operation | Observing the delete operation |
+| `@PostLoad` | After JPA finishes loading/refreshing the entity per callback semantics | Computing `@Transient` fields |
 
-Import:
+Imports:
 
 ```java
 import jakarta.persistence.PrePersist;
@@ -115,41 +115,41 @@ import jakarta.persistence.PostRemove;
 import jakarta.persistence.PostLoad;
 ```
 
-### 2.1. Không nhầm PrePersist với constructor
+### 2.1. Do not confuse PrePersist with the constructor
 
-Constructor Java chạy khi object được tạo; `@PrePersist` chạy khi JPA thực hiện lifecycle persist của một entity mới.
+The Java constructor runs when the object is instantiated; `@PrePersist` runs when JPA executes the persist lifecycle for a new entity.
 
 ```java
 PurchaseOrder order = new PurchaseOrder();
-// Constructor: entity chưa cần thuộc persistence context.
+// Constructor: entity does not yet belong to a persistence context.
 
 em.persist(order);
-// Lifecycle persist có thể kích hoạt @PrePersist.
+// Persist lifecycle may trigger @PrePersist.
 ```
 
-Một entity có thể được tạo nhưng không bao giờ gọi `persist()`. Khi ấy không có lý do để `@PrePersist` chạy.
+An entity may be constructed without `persist()` ever being called. In that case, there is no reason for `@PrePersist` to run.
 
-### 2.2. Không nhầm PostPersist với sau commit
+### 2.2. Do not confuse PostPersist with after commit
 
-`@PostPersist` có thể được gọi sau SQL insert ở một mốc trước khi toàn bộ transaction commit. Nếu transaction về sau rollback, database không lưu thay đổi, dù callback đã chạy.
+`@PostPersist` may be called after the SQL insert at a point before the entire transaction commits. If the transaction later rolls back, the database does not retain the change even though the callback ran.
 
-Tương tự, `@PostUpdate` và `@PostRemove` **không phải cam kết transaction đã được commit thành công**.
+Likewise, `@PostUpdate` and `@PostRemove` **are not guarantees that the transaction committed successfully**.
 
-### 2.3. Thời điểm @PreUpdate có thể khác dự đoán
+### 2.3. `@PreUpdate` timing may differ from expectations
 
-Một entity managed bị thay đổi ở Java không nhất thiết lập tức có SQL UPDATE. Provider thường đồng bộ thay đổi ở flush/commit.
+A managed entity modified in Java does not necessarily trigger an immediate SQL UPDATE. Providers normally synchronize changes at flush/commit.
 
-Nếu entity không có thay đổi persistent cần ghi, không được dựa vào `@PreUpdate` như một callback chắc chắn chạy mỗi lần gọi một setter hoặc mỗi lần gọi `save()`.
+If the entity has no persistent changes to write, you must not rely on `@PreUpdate` as a callback guaranteed to run on every setter call or every `save()` call.
 
-### 2.4. @PostLoad không đồng nghĩa một lần mỗi HTTP request
+### 2.4. `@PostLoad` does not mean once per HTTP request
 
-`@PostLoad` gắn với vòng đời nạp entity, không phải vòng đời web request. Khi entity đã managed trong cùng persistence context, `find()` lặp lại có thể trả instance cũ mà không có một lượt load mới.
+`@PostLoad` is tied to the entity load lifecycle, not the web request lifecycle. When an entity is already managed in the same persistence context, repeated `find()` calls may return the existing instance without a new load.
 
-Đối với L2 cache và cách provider dựng entity, không nên dùng số lần gọi `@PostLoad` như phép đo số SQL SELECT.
+With L2 caches and provider entity hydration, `@PostLoad` invocation counts should not be used to measure SQL SELECT counts.
 
-## 3. Callback đặt trực tiếp trong entity
+## 3. Callbacks placed directly in an entity
 
-Cách đơn giản nhất là đánh dấu một method trong entity:
+The simplest form is annotating a method inside the entity:
 
 ```java
 package com.example.orders;
@@ -185,31 +185,31 @@ public class PurchaseOrder {
 }
 ```
 
-Đối với callback nằm trong entity, phương thức thường có:
+For a callback inside an entity, the method typically has:
 
-- Kiểu trả về `void`.
-- Không tham số.
-- Không được khai báo thành một static callback.
-- Là method có annotation lifecycle tương ứng.
-- Logic ngắn, tập trung vào state của entity đó.
+- A `void` return type.
+- No parameters.
+- Must not be declared as a static callback.
+- Annotated with the corresponding lifecycle annotation.
+- Short logic focused on that entity's state.
 
-### 3.1. Ưu điểm
+### 3.1. Advantages
 
-- Dễ tìm thấy quy tắc ngay trong entity.
-- Không cần thêm class listener.
-- Phù hợp với hành vi nội tại của một entity.
-- Có thể thao tác với private fields của chính entity.
+- Easy to locate rules directly inside the entity.
+- No extra listener class needed.
+- Fits intrinsic behavior of a single entity.
+- Can operate directly on private fields of the entity itself.
 
-### 3.2. Nhược điểm
+### 3.2. Disadvantages
 
-- Dễ trùng lặp khi nhiều entity có cùng chính sách.
-- Entity phình to nếu chứa nhiều logic kỹ thuật.
-- Một quy tắc chung bị rải ra nhiều lớp.
-- Khó tách chính sách auditing khỏi domain model.
+- Easy to duplicate when multiple entities share the same policy.
+- Entities bloat if filled with technical logic.
+- A shared rule gets scattered across many classes.
+- Hard to separate auditing policies from the domain model.
 
-### 3.3. Khi nào nên giữ callback trong entity?
+### 3.3. When to keep callbacks inside the entity?
 
-Ví dụ một `@PostLoad` chỉ tính trường trình bày của PurchaseOrder:
+For example, a `@PostLoad` that only computes a presentation field on PurchaseOrder:
 
 ```java
 @Transient
@@ -218,20 +218,20 @@ private String displayLabel;
 @PostLoad
 private void buildDisplayLabel() {
     displayLabel = reference == null
-        ? "(chưa có mã)"
-        : "Đơn " + reference;
+        ? "(no code yet)"
+        : "Order " + reference;
 }
 ```
 
-Đây là hành vi gắn chặt với entity và không cần tái sử dụng. Giữ nó trong entity có thể dễ hiểu hơn tạo một listener chỉ chứa một method.
+This behavior is tightly bound to the entity and does not need reuse. Keeping it in the entity can be easier to follow than creating a single-method listener class.
 
-**Lưu ý:** `@Transient` chỉ định giá trị không persistent, không tự động biến nó thành dữ liệu đáng tin để làm validation nghiệp vụ ở nơi khác.
+**Note:** `@Transient` marks the value non-persistent; it does not automatically make it trustworthy data for business validation elsewhere.
 
-## 4. Listener bên ngoài entity là gì?
+## 4. What is an external entity listener?
 
-Một **entity listener class** là lớp Java không cần được map thành JPA entity. Nó chứa những method được đánh dấu lifecycle annotations và nhận entity đang có sự kiện.
+An **entity listener class** is a Java class that does not need to be mapped as a JPA entity. It holds methods marked with lifecycle annotations and receives the entity experiencing the event.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.orders;
@@ -249,7 +249,7 @@ public class OrderRulesListener {
 }
 ```
 
-Để JPA biết listener này áp dụng cho PurchaseOrder, phải đăng ký:
+For JPA to know this listener applies to PurchaseOrder, it must be registered:
 
 ```java
 @Entity
@@ -259,29 +259,29 @@ public class PurchaseOrder {
 }
 ```
 
-### 4.1. Sự khác nhau về chữ ký method
+### 4.1. Difference in method signatures
 
-**Callback nằm trong entity:**
+**Callback inside an entity:**
 
 ```java
 @PrePersist
 void beforeInsert() {
-    // Không nhận tham số.
+    // Takes no parameters.
 }
 ```
 
-**Callback nằm trong listener class:**
+**Callback inside a listener class:**
 
 ```java
 @PrePersist
 public void beforeInsert(Object entity) {
-    // Nhận entity đang có sự kiện.
+    // Receives the entity undergoing the event.
 }
 ```
 
-Dùng tham số `Object` là lựa chọn rõ ràng cho listener tái sử dụng với nhiều entity types, đồng thời tránh gắn callback vào một kiểu entity cụ thể. Trong listener, có thể dùng `instanceof` hoặc interface để thao tác an toàn với entity phù hợp.
+Using an `Object` parameter is a clean choice for listeners reused across multiple entity types while avoiding coupling the callback to one specific entity type. Inside the listener, `instanceof` or an interface can be used to act safely on matching entities.
 
-### 4.2. Một listener có thể có nhiều callback
+### 4.2. A listener can have multiple callbacks
 
 ```java
 public class OrderRulesListener {
@@ -304,17 +304,17 @@ public class OrderRulesListener {
 }
 ```
 
-Các annotations xác định sự kiện; tên method `beforeInsert` hay `check` không phải magic name.
+The annotations determine the events; method names like `beforeInsert` or `check` are not magic names.
 
-### 4.3. Không viết callback như một service thông thường
+### 4.3. Do not write callbacks like an ordinary service
 
-Một listener JPA thường được provider tạo và quản lý theo vòng đời của nó. Đừng mặc định nó là Spring bean bình thường được constructor-inject chỉ vì class nằm trong một package Spring component scan.
+A JPA listener is typically instantiated and managed by the provider according to its own lifecycle. Do not assume it is a normal Spring bean with constructor injection just because the class sits in a Spring component-scan package.
 
-Nếu cần truy cập services bên ngoài, cách tích hợp dependency injection phụ thuộc môi trường (Jakarta EE/CDI, Spring và provider). Để ví dụ portable, giữ listener **stateless**, có constructor không tham số phù hợp và thao tác trên chính entity được truyền vào.
+If external services must be accessed, dependency injection integration depends on the environment (Jakarta EE/CDI, Spring, and provider). To keep examples portable, keep listeners **stateless**, with an appropriate no-arg constructor, operating on the passed-in entity itself.
 
-## 5. Đăng ký listener riêng bằng @EntityListeners
+## 5. Registering a dedicated listener with `@EntityListeners`
 
-Ví dụ PurchaseOrder cần một quy tắc riêng: kiểm tra mã tham chiếu và trạng thái hợp lệ trước insert/update.
+Suppose PurchaseOrder needs a dedicated rule: validating its reference code and status before insert/update.
 
 ```java
 package com.example.orders;
@@ -417,7 +417,7 @@ public enum OrderStatus {
 }
 ```
 
-Listener riêng:
+Dedicated listener:
 
 ```java
 package com.example.orders;
@@ -449,25 +449,25 @@ public class OrderRulesListener {
 }
 ```
 
-### 5.1. Tại sao gọi là listener riêng?
+### 5.1. Why call it a dedicated listener?
 
-Nó chỉ được gắn cho `PurchaseOrder`, và quy tắc của nó chỉ có ý nghĩa đối với đơn hàng. Không nên đem nó đăng ký trên `Product` hoặc `Customer`.
+It is attached only to `PurchaseOrder`, and its rules make sense only for orders. It should not be registered on `Product` or `Customer`.
 
-### 5.2. Khi callback ném exception
+### 5.2. When a callback throws an exception
 
-Nếu `validateForPersistence()` ném runtime exception trong lúc JPA thực thi callback, thao tác persistence có thể thất bại và transaction liên quan bị đánh dấu rollback.
+If `validateForPersistence()` throws a runtime exception while JPA is executing the callback, the persistence operation may fail and the associated transaction be marked for rollback.
 
-Không catch exception ngay trong listener rồi cho phép lưu entity sai một cách thầm lặng.
+Do not catch the exception inside the listener and silently allow an invalid entity to be saved.
 
-### 5.3. Listener không thay thế validation ở service
+### 5.3. Listeners do not replace service-layer validation
 
-Ứng dụng nên kiểm tra đầu vào sớm ở controller/service/domain command để trả thông điệp rõ cho người dùng. Listener là một lớp kiểm tra bổ sung gần lifecycle persistence, không phải nơi duy nhất bảo vệ mọi rule nghiệp vụ.
+Applications should validate inputs early in controllers, services, or domain commands to return clear messages to users. A listener is an extra validation layer near the persistence lifecycle, not the sole guardian of every business rule.
 
-Với ràng buộc database, vẫn cần `NOT NULL`, foreign keys, unique constraints và chính sách concurrency thích hợp.
+For database integrity, `NOT NULL`, foreign keys, unique constraints, and suitable concurrency policies are still required.
 
-## 6. Đăng ký nhiều listeners trên cùng entity
+## 6. Registering multiple listeners on the same entity
 
-Annotation `@EntityListeners` nhận danh sách classes:
+The `@EntityListeners` annotation accepts an array of classes:
 
 ```java
 @Entity
@@ -480,37 +480,37 @@ public class PurchaseOrder {
 }
 ```
 
-Có thể phân chia trách nhiệm:
+Responsibilities can be split:
 
-- `AuditStampListener`: timestamps áp dụng cho nhiều entities.
-- `OrderRulesListener`: invariant riêng của PurchaseOrder.
+- `AuditStampListener`: timestamps applied across multiple entities.
+- `OrderRulesListener`: invariants specific to PurchaseOrder.
 
-### 6.1. Thứ tự trong annotation có ý nghĩa
+### 6.1. Order inside the annotation matters
 
-Với nhiều listener classes được khai báo trên cùng một entity cho cùng sự kiện, thứ tự trong `@EntityListeners({...})` là thứ tự cần được xem xét theo mô hình callback của JPA.
+When multiple listener classes are declared on the same entity for the same event, the order in `@EntityListeners({...})` matters under JPA's callback model.
 
-Ví dụ:
+For example:
 
 ```text
 @PrePersist:
     AuditStampListener
     OrderRulesListener
-    [entity callback nếu có]
+    [entity callback if present]
 ```
 
-Nếu `OrderRulesListener` yêu cầu `createdAt` đã có, cần bảo đảm audit listener chạy trước trong quy tắc đăng ký áp dụng.
+If `OrderRulesListener` requires `createdAt` to already be set, you must ensure the audit listener runs first under the applicable registration rules.
 
-### 6.2. Đừng tạo phụ thuộc ngầm phức tạp giữa listeners
+### 6.2. Avoid complex hidden dependencies between listeners
 
-Nếu có năm listeners mỗi listener đòi state do listener khác tạo, hệ thống sẽ khó hiểu và khó bảo trì. Một cách tốt hơn là:
+If five listeners each require state produced by another listener, the system becomes hard to understand and maintain. Better practices:
 
-- Mỗi listener làm một việc độc lập.
-- Quy tắc phụ thuộc phức tạp nằm trong domain service.
-- Nếu thật sự cần một chuỗi xử lý có thứ tự, định nghĩa rõ trong một thành phần thay vì dựa vào quá nhiều callbacks.
+- Each listener performs an independent task.
+- Complex interdependent rules live in domain services.
+- If an ordered processing chain is truly needed, define it explicitly in a single component rather than relying on many callbacks.
 
-### 6.3. Listener có thể kết hợp với entity callback
+### 6.3. Listeners can combine with entity callbacks
 
-`@EntityListeners` không ngăn entity có một callback trực tiếp khác:
+`@EntityListeners` does not prevent an entity from having another direct callback:
 
 ```java
 @Entity
@@ -525,16 +525,16 @@ public class PurchaseOrder {
 
     @PostLoad
     private void updateDisplayLabel() {
-        displayLabel = "Đơn " + reference;
+        displayLabel = "Order " + reference;
     }
 }
 ```
 
-Đoạn trên chỉ minh họa việc phối hợp; field `reference` và mapping đầy đủ thuộc class `PurchaseOrder` trước đó.
+This snippet only illustrates combining them; the `reference` field and full mapping belong to the `PurchaseOrder` class shown earlier.
 
-## 7. Tái sử dụng một listener qua nhiều entity
+## 7. Reusing one listener across multiple entities
 
-Chỉ một listener class có thể được khai báo trên nhiều entity types:
+A single listener class can be declared on multiple entity types:
 
 ```java
 @Entity
@@ -563,9 +563,9 @@ public class PurchaseOrder implements AuditStamped {
 }
 ```
 
-Nhưng không nên giả định Java sẽ tự hiểu mọi entity đều có hai trường `createdAt` và `updatedAt`. Cần thiết kế một **hợp đồng Java** mà shared listener có thể gọi.
+However, you cannot assume Java automatically knows every entity has `createdAt` and `updatedAt` fields. You must design a **Java contract** that the shared listener can invoke.
 
-### 7.1. Interface cho các entity có audit timestamps
+### 7.1. Interface for entities with audit timestamps
 
 ```java
 package com.example.audit;
@@ -580,9 +580,9 @@ public interface AuditStamped {
 }
 ```
 
-Các entities muốn dùng cùng listener triển khai interface này.
+Entities wanting to use the same listener implement this interface.
 
-### 7.2. AuditStampListener dùng chung
+### 7.2. Shared `AuditStampListener`
 
 ```java
 package com.example.audit;
@@ -612,11 +612,11 @@ public class AuditStampListener {
 }
 ```
 
-### 7.3. Vì sao dùng instanceof?
+### 7.3. Why use `instanceof`?
 
-`AuditStampListener` có thể được đăng ký trên nhiều entity types. Chỉ entities thực hiện `AuditStamped` mới có thể nhận thao tác tương ứng.
+`AuditStampListener` may be registered across many entity types. Only entities implementing `AuditStamped` can receive the corresponding operations.
 
-Nếu hợp đồng của dự án bắt buộc mọi entity gắn listener phải triển khai `AuditStamped`, có thể thay nhánh bỏ qua bằng lỗi rõ ràng khi cấu hình sai:
+If the project contract mandates that every entity carrying the listener must implement `AuditStamped`, you can replace the skip branch with an explicit error on misconfiguration:
 
 ```java
 if (!(entity instanceof AuditStamped audit)) {
@@ -626,19 +626,19 @@ if (!(entity instanceof AuditStamped audit)) {
 }
 ```
 
-Nên quyết định rõ listener có hành vi **bỏ qua loại không áp dụng** hay **báo lỗi cấu hình**. Không trộn hai chính sách mà không có chủ đích.
+Decide explicitly whether the listener **ignores non-applicable types** or **fails on misconfiguration**. Do not mix the two policies unintentionally.
 
-### 7.4. Interface không tạo cột database
+### 7.4. Interfaces do not create database columns
 
-Chỉ có `implements AuditStamped` không tự tạo các cột persistent. Entity vẫn phải map `createdAt` và `updatedAt`, hoặc kế thừa mapping từ `@MappedSuperclass`.
+Simply writing `implements AuditStamped` does not automatically create persistent columns. Entities must still map `createdAt` and `updatedAt`, or inherit the mappings from a `@MappedSuperclass`.
 
-### 7.5. Timestamp có thể cần Clock injection
+### 7.5. Timestamps may require Clock injection
 
-`Instant.now()` giúp ví dụ ngắn, nhưng khiến test cố định thời gian khó hơn. Trong ứng dụng cần kiểm thử chính xác, có thể dùng một `Clock` hoặc time provider theo cơ chế dependency injection được hỗ trợ. Đừng tự giả định listener JPA luôn được Spring constructor injection.
+`Instant.now()` keeps examples concise, yet makes fixed-time testing harder. In applications needing deterministic testing, use a `Clock` or time provider via supported dependency injection. Do not assume JPA listeners always receive Spring constructor injection.
 
-## 8. Tái sử dụng thông qua @MappedSuperclass
+## 8. Reusing via `@MappedSuperclass`
 
-Một hướng khác là đưa fields và callback chung vào một mapped superclass.
+Another approach puts shared fields and callbacks into a mapped superclass.
 
 ```java
 package com.example.audit;
@@ -677,7 +677,7 @@ public abstract class AuditedEntity {
 }
 ```
 
-Entity kế thừa:
+Subclass entity:
 
 ```java
 @Entity
@@ -691,22 +691,22 @@ public class Customer extends AuditedEntity {
 }
 ```
 
-### 8.1. Khi nào phù hợp?
+### 8.1. When is this suitable?
 
-- Các entities thực sự chia sẻ **cấu trúc dữ liệu persistent**.
-- Dự án chấp nhận một base type chung.
-- Mọi entity kế thừa cần cùng audit callback.
-- Muốn giảm trùng lặp cả fields lẫn callback logic.
+- Entities genuinely share **persistent data structure**.
+- The project accepts a common base type.
+- Every inheriting entity needs the same audit callbacks.
+- You want to reduce duplication of both fields and callback logic.
 
-### 8.2. Hạn chế
+### 8.2. Limitations
 
-Java chỉ có **single class inheritance**, nên nếu entity đã cần một superclass khác, mô hình này có thể khó áp dụng.
+Java supports only **single class inheritance**, so if an entity already needs another superclass, this model can be awkward.
 
-Đồng thời, việc đưa logic vào superclass có thể làm mọi descendants bị ràng buộc với cùng chính sách ngay cả khi về sau một entity muốn ngoại lệ.
+Additionally, putting logic in a superclass can bind all descendants to the same policy even if one entity later requires an exception.
 
-### 8.3. Chia sẻ listener bằng mapped superclass, nhưng không chia sẻ method callback
+### 8.3. Sharing a listener via mapped superclass without sharing callback methods
 
-Một cách dung hòa:
+A middle ground:
 
 ```java
 @MappedSuperclass
@@ -732,70 +732,70 @@ public abstract class AuditTrackedEntity
 }
 ```
 
-Lúc này subclass kế thừa mapping fields và **listener registration** từ mapped superclass; listener logic vẫn nằm trong lớp riêng.
+Here subclasses inherit the field mappings and **listener registration** from the mapped superclass, while listener logic stays in a separate class.
 
-### 8.4. Ba mô hình nên phân biệt
+### 8.4. Three models to distinguish
 
-| Mô hình | Chia sẻ mapping | Chia sẻ callback logic | Cần entity đăng ký riêng? |
+| Model | Shares mapping? | Shares callback logic? | Needs per-entity registration? |
 | --- | --- | --- | --- |
-| Lặp lại `@EntityListeners` trên từng entity | Không | Có | Có |
-| Entity kế thừa `@MappedSuperclass` có callbacks | Có | Có, qua kế thừa method | Không trên từng subclass |
-| Entity kế thừa `@MappedSuperclass` có `@EntityListeners` | Có | Có, qua listener class | Không trên từng subclass |
+| Repeating `@EntityListeners` on each entity | No | Yes | Yes |
+| Entity extending `@MappedSuperclass` with callbacks | Yes | Yes, via method inheritance | No, not on each subclass |
+| Entity extending `@MappedSuperclass` with `@EntityListeners` | Yes | Yes, via listener class | No, not on each subclass |
 
-Lựa chọn phụ thuộc việc các entity có thật sự chung một mô hình dữ liệu hay chỉ muốn chung xử lý kỹ thuật.
+Choose based on whether the entities truly share a data model or only share technical processing.
 
-## 9. Listener dùng chung không đồng nghĩa listener mặc định
+## 9. Shared listener is not the same as default listener
 
-Hai cách dễ bị nhầm:
+Two approaches that are easily confused:
 
-**Listener dùng chung bằng Java annotation:**
+**Shared listener via Java annotation:**
 
 ```java
 @EntityListeners(AuditStampListener.class)
 public class Customer { /* ... */ }
 ```
 
-và:
+and:
 
 ```java
 @EntityListeners(AuditStampListener.class)
 public class Product { /* ... */ }
 ```
 
-Cùng một listener class nhưng vẫn có **đăng ký rõ ràng** ở các entity hoặc superclass.
+The same listener class, yet still **explicitly registered** on specific entities or superclasses.
 
-**Default entity listener cấp persistence unit:**
+**Persistence-unit-level default entity listener:**
 
-Được cấu hình thông qua `orm.xml` ở metadata mặc định; nó có thể áp dụng cho các entities trong phạm vi persistence unit theo quy tắc của JPA, không cần lặp annotation trên từng entity.
+Configured via `orm.xml` under default metadata; it can apply to entities within the persistence unit per JPA rules without repeating annotations on every entity.
 
-### 9.1. Khi nào nên chọn shared annotations?
+### 9.1. When to choose shared annotations?
 
-- Muốn kiểm soát chính xác entity nào có audit.
-- Một số entity không được tự ghi timestamp.
-- Có policy khác nhau theo nhóm entity.
-- Muốn đọc source code entity là thấy ngay listener được áp dụng.
-- Dự án không muốn dùng XML metadata cho việc này.
+- You want exact control over which entities receive auditing.
+- Some entities must not automatically write timestamps.
+- Different entity groups have different policies.
+- You want anyone reading an entity's source code to see immediately which listeners apply.
+- The project prefers not to use XML metadata for this.
 
-### 9.2. Khi nào nên chọn default listener?
+### 9.2. When to choose a default listener?
 
-- Quy tắc thực sự phổ biến trên hầu hết entities.
-- Muốn đăng ký tập trung cấp persistence unit.
-- Muốn tách metadata kỹ thuật khỏi các entity classes.
-- Cần policy có khả năng exclude những entity ngoại lệ.
+- The rule is genuinely universal across almost all entities.
+- You want centralized persistence-unit-level registration.
+- You want to separate technical metadata from entity classes.
+- You need a policy capable of excluding exceptional entities.
 
-**Không tự suy rằng “dùng chung nhiều nơi” có nghĩa phải cấu hình thành default listener.** Default listener có phạm vi rộng hơn và khả năng tạo side effects ngoài dự kiến lớn hơn.
+**Do not assume "used in many places" means it must be configured as a default listener.** Default listeners have broader reach and greater potential for unexpected side effects.
 
-## 10. Đăng ký listener mặc định qua orm.xml
+## 10. Registering a default listener via `orm.xml`
 
-JPA hỗ trợ XML object–relational mapping metadata, thường đặt tại:
+JPA supports XML object–relational mapping metadata, typically placed at:
 
 ```text
 src/main/resources/META-INF/orm.xml
 ```
 
-Có thể đăng ký một default listener trong `persistence-unit-defaults`.
+A default listener can be registered inside `persistence-unit-defaults`.
 
-### 10.1. Ví dụ GlobalLifecycleListener
+### 10.1. Example `GlobalLifecycleListener`
 
 ```java
 package com.example.audit;
@@ -829,9 +829,9 @@ public class GlobalLifecycleListener {
 }
 ```
 
-Đây là minh họa kỹ thuật tối giản. Trong ứng dụng sản xuất, log ở mức lifecycle cho mọi entity có thể tạo **khối lượng log rất lớn**, có thể chứa thông tin nhạy cảm nếu ghi thêm fields; nên sử dụng có kiểm soát.
+This is a minimal technical illustration. In production, lifecycle-level logging for every entity can generate **very high log volume** and expose sensitive data if extra fields are logged; use it carefully.
 
-### 10.2. orm.xml
+### 10.2. `orm.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -859,19 +859,19 @@ public class GlobalLifecycleListener {
 </entity-mappings>
 ```
 
-Ở đây:
+Here:
 
-- `entity-mappings` là root XML metadata.
-- `persistence-unit-defaults` chứa các mặc định áp dụng trong persistence unit.
-- `entity-listeners` đăng ký các default entity listener classes.
-- `entity-listener class="..."` dùng tên class đầy đủ.
-- `pre-persist` / `pre-update` liên kết event với method tương ứng.
+- `entity-mappings` is the root XML metadata element.
+- `persistence-unit-defaults` holds defaults applied across the persistence unit.
+- `entity-listeners` registers default entity listener classes.
+- `entity-listener class="..."` uses the fully qualified class name.
+- `pre-persist` / `pre-update` bind events to the corresponding methods.
 
-**XML được minh họa theo nhánh Jakarta Persistence 3.x.** Khi dự án sử dụng version đặc tả khác, namespace/schema/version cần tương thích với Jakarta Persistence version thực tế.
+**The XML follows the Jakarta Persistence 3.x branch.** When a project uses another specification version, the namespace, schema, and version must match the actual Jakarta Persistence version.
 
-### 10.3. Kết nối mapping file với persistence unit
+### 10.3. Connecting the mapping file to the persistence unit
 
-Trong `persistence.xml` có thể khai báo explicit mapping file:
+In `persistence.xml`, the mapping file can be declared explicitly:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -882,43 +882,43 @@ Trong `persistence.xml` có thể khai báo explicit mapping file:
     <persistence-unit name="catalogPU">
         <mapping-file>META-INF/orm.xml</mapping-file>
 
-        <!-- Các class, datasource và properties khác
-             được cấu hình theo môi trường ứng dụng. -->
+        <!-- Other classes, datasource, and properties
+             are configured per application environment. -->
     </persistence-unit>
 
 </persistence>
 ```
 
-Đây là file cấu hình rút gọn mang tính minh họa. Trong dự án thực tế, cần thêm những thành phần phù hợp với môi trường, chẳng hạn connection settings, provider, managed classes hoặc datasource/JTA settings.
+This is a simplified illustrative configuration file. In a real project, add environment-appropriate elements such as connection settings, provider, managed classes, or datasource/JTA settings.
 
-Một số cấu hình có thể tự nhận diện `META-INF/orm.xml` mặc định; khai báo `mapping-file` rõ ràng giúp thể hiện chủ đích và nên kiểm chứng theo cơ chế bootstrap đang dùng.
+Some setups automatically detect `META-INF/orm.xml` by default; declaring `mapping-file` explicitly makes intent clear and should be verified against your bootstrap mechanism.
 
-### 10.4. Tại sao không dùng @EntityListeners cho default listener?
+### 10.4. Why not use `@EntityListeners` for a default listener?
 
-`@EntityListeners` là annotation gắn với entity/mapped superclass. Nó không tự tạo quy tắc “mọi entity trong persistence unit đều đăng ký listener class này”.
+`@EntityListeners` is an annotation attached to an entity or mapped superclass. It does not create a rule that "every entity in the persistence unit registers this listener class".
 
-Default listeners cấp persistence unit được khai báo bằng XML metadata chuẩn hoặc cơ chế provider-specific khác. Không nhầm hai hình thức.
+Persistence-unit default listeners are declared via standard XML metadata or provider-specific mechanisms. Do not confuse the two forms.
 
-### 10.5. Không trộn annotation và XML tùy tiện
+### 10.5. Do not mix annotations and XML haphazardly
 
-Khi cùng một entity có:
+When a single entity has:
 
-- Default listener từ XML.
-- Listener kế thừa từ mapped superclass.
-- Listener riêng qua `@EntityListeners`.
-- Entity callback trực tiếp.
+- A default listener from XML.
+- An inherited listener from a mapped superclass.
+- A dedicated listener via `@EntityListeners`.
+- A direct in-entity callback.
 
-tất cả có thể tham gia lifecycle event theo thứ tự áp dụng. Cần tránh cùng một hành vi audit được đăng ký lặp ở nhiều tầng gây nhiều lần gọi hoặc side effects không mong muốn.
+all can participate in the lifecycle event according to application ordering rules. Avoid registering the same auditing behavior redundantly across multiple layers, which causes repeated invocations or unintended side effects.
 
-Một chính sách rõ ràng hơn là xác định **một điểm đăng ký chủ đạo cho từng loại hành vi**.
+A clearer policy is establishing **one primary registration point per category of behavior**.
 
-## 11. Loại trừ default listeners bằng @ExcludeDefaultListeners
+## 11. Excluding default listeners with `@ExcludeDefaultListeners`
 
-Một entity có thể không muốn nhận default listener.
+An entity may wish to opt out of default listeners.
 
-Ví dụ `AuditEvent` là bảng lưu bản ghi audit; nếu default listener của toàn persistence unit lại ghi audit mỗi khi lưu `AuditEvent`, hệ thống có thể phát sinh vòng lặp logic hoặc ghi không cần thiết.
+For instance, `AuditEvent` is a table storing audit records; if the persistence unit's default listener also logs an audit record every time an `AuditEvent` is saved, the system could cause logical recursion or unnecessary writes.
 
-JPA hỗ trợ:
+JPA supports:
 
 ```java
 import jakarta.persistence.Entity;
@@ -935,28 +935,28 @@ public class AuditEvent {
 }
 ```
 
-### 11.1. Tác động
+### 11.1. Impact
 
-`@ExcludeDefaultListeners` chỉ định bỏ qua những **default entity listeners** theo quy tắc inheritance/metadata áp dụng.
+`@ExcludeDefaultListeners` specifies skipping **default entity listeners** under applicable inheritance/metadata rules.
 
-Nó không có nghĩa:
+It does not mean:
 
-- Bỏ qua hoàn toàn mọi callback trong entity.
-- Bỏ qua tất cả listeners riêng mà entity đăng ký.
-- Vô hiệu hóa JPA dirty checking.
-- Bỏ qua database triggers hoặc database constraints.
-- Vô hiệu hóa Bean Validation một cách tổng quát.
+- Skipping all callbacks inside the entity altogether.
+- Skipping dedicated listeners registered on the entity.
+- Disabling JPA dirty checking.
+- Bypassing database triggers or database constraints.
+- Disabling Bean Validation globally.
 
-### 11.2. Khi nào nên dùng?
+### 11.2. When to use?
 
-- Entity kỹ thuật có policy riêng.
-- Entity đại diện cho audit/outbox nhưng không nên áp các default hooks.
-- Entity có dữ liệu bất biến không thích hợp với policy mặc định.
-- Có requirement giảm overhead trên một nhóm entity cụ thể.
+- Technical entities with their own policies.
+- Entities representing audit/outbox records that should not receive default hooks.
+- Entities with immutable data unsuitable for default policies.
+- Requirements to reduce overhead on a specific group of entities.
 
-### 11.3. Điều gì xảy ra nếu sau đó vẫn muốn listener riêng?
+### 11.3. What if you still want a dedicated listener afterward?
 
-Có thể kết hợp:
+They can be combined:
 
 ```java
 @Entity
@@ -967,13 +967,13 @@ public class AuditEvent {
 }
 ```
 
-Ý định là loại default listener nhưng vẫn dùng listener **riêng** được đăng ký cho entity.
+The intent is excluding default listeners while still applying the **dedicated** listener registered for the entity.
 
-## 12. Loại trừ listener kế thừa bằng @ExcludeSuperclassListeners
+## 12. Excluding inherited listeners with `@ExcludeSuperclassListeners`
 
-Listener được khai báo trên entity superclass hoặc mapped superclass có thể được kế thừa trong callback configuration của descendants.
+Listeners declared on an entity superclass or mapped superclass can be inherited in descendants' callback configurations.
 
-Ví dụ:
+Example:
 
 ```java
 @MappedSuperclass
@@ -983,7 +983,7 @@ public abstract class AuditTrackedEntity {
 }
 ```
 
-Một subclass:
+A subclass:
 
 ```java
 @Entity
@@ -992,9 +992,9 @@ public class Product extends AuditTrackedEntity {
 }
 ```
 
-có thể nhận `AuditStampListener` do thừa kế metadata từ superclass.
+can receive `AuditStampListener` by inheriting metadata from the superclass.
 
-Nếu một descendant cần **không kế thừa listener đó**, JPA hỗ trợ:
+If a descendant needs **not to inherit that listener**, JPA supports:
 
 ```java
 @Entity
@@ -1004,41 +1004,41 @@ public class SpecialProduct extends AuditTrackedEntity {
 }
 ```
 
-### 12.1. Phạm vi của @ExcludeSuperclassListeners
+### 12.1. Scope of `@ExcludeSuperclassListeners`
 
-Annotation này loại trừ **superclass entity listeners** theo semantics JPA.
+This annotation excludes **superclass entity listeners** per JPA semantics.
 
-Không được coi nó là “tắt hết callback của tất cả superclasses” theo nghĩa tùy ý; **entity callback methods được định nghĩa trực tiếp trong superclass** và listener classes là hai cơ chế khác nhau, cần phân biệt.
+It must not be treated as "disable all callbacks from all superclasses" arbitrarily; **entity callback methods defined directly inside a superclass** and listener classes are two distinct mechanisms that must be differentiated.
 
-### 12.2. Hai annotations exclude không thay thế nhau
+### 12.2. The two exclude annotations are not interchangeable
 
-| Annotation | Nhóm bị ảnh hưởng |
+| Annotation | Affected group |
 | --- | --- |
-| `@ExcludeDefaultListeners` | Default listeners cấp persistence unit |
-| `@ExcludeSuperclassListeners` | Listeners được kế thừa từ superclass theo JPA |
-| Cả hai | Hai nhóm listener tương ứng |
-| Không có | Các listeners áp dụng theo metadata/inheritance thông thường |
+| `@ExcludeDefaultListeners` | Persistence-unit-level default listeners |
+| `@ExcludeSuperclassListeners` | Listeners inherited from superclasses per JPA |
+| Both | Both corresponding listener groups |
+| Neither | Listeners applied per standard metadata/inheritance |
 
-Nếu subclass muốn bỏ cả hai nhóm, có thể dùng cả hai annotations theo nhu cầu.
+If a subclass wants to drop both groups, both annotations can be applied as needed.
 
-### 12.3. Không dùng exclude để thay đổi policy một cách khó hiểu
+### 12.3. Do not use exclusions to obscure policy
 
-Nếu một mô hình có quá nhiều subclasses và các quy tắc exclude chồng chéo, việc suy ra chính xác listener nào chạy trở nên khó khăn. Khi đó nên xem xét tách hierarchy hoặc dùng đăng ký tường minh theo entity thay vì một default quá rộng.
+If a model has too many subclasses with overlapping exclusion rules, figuring out exactly which listeners run becomes hard. At that point, consider splitting the hierarchy or using explicit per-entity registration instead of an overly broad default.
 
-## 13. Thứ tự thực thi callbacks giữa các nhóm
+## 13. Callback execution order across groups
 
-Khi nhiều callbacks áp dụng cùng một sự kiện, cần hiểu rằng thứ tự **không tùy tiện hoàn toàn**.
+When multiple callbacks apply to the same event, understand that the order is **not completely arbitrary**.
 
-Ở mức khái quát theo JPA:
+Generally in JPA:
 
-1. **Default entity listeners** của persistence unit, nếu không bị exclude.
-2. **Entity listeners được kế thừa** từ các superclass/mapped superclasses, đi từ cấp tổng quát tới cấp cụ thể theo quy tắc JPA.
-3. **Entity listeners khai báo trên entity**; thứ tự trong danh sách `@EntityListeners` có ý nghĩa.
-4. **Callback methods nằm trong entity hierarchy**, với những quy tắc kế thừa và override tương ứng.
+1. **Default entity listeners** of the persistence unit, if not excluded.
+2. **Inherited entity listeners** from superclasses/mapped superclasses, moving from the most general to the most specific level per JPA rules.
+3. **Entity listeners declared on the entity**; order in the `@EntityListeners` list is significant.
+4. **Callback methods inside the entity hierarchy**, subject to corresponding inheritance and override rules.
 
-XML metadata có thể tham gia vào việc khai báo và thứ tự; không nên dựa vào một thứ tự tự suy đoán nếu dự án kết hợp annotation và XML phức tạp.
+XML metadata can participate in declaring and ordering; do not rely on a guessed order if a project mixes complex annotations and XML.
 
-### 13.1. Ví dụ sơ đồ
+### 13.1. Diagram example
 
 ```text
 Persistence unit default:
@@ -1065,11 +1065,11 @@ OrderRulesListener.beforeInsert
 PurchaseOrder.localCallback
 ```
 
-Sơ đồ trên minh họa **ý tưởng thứ tự theo tầng đăng ký** trong một cấu hình đơn giản.
+The diagram illustrates **the concept of ordering by registration tier** in a simple setup.
 
-### 13.2. Vì sao thứ tự ảnh hưởng correctness?
+### 13.2. Why does order affect correctness?
 
-Nếu OrderRulesListener kiểm tra:
+If OrderRulesListener checks:
 
 ```java
 if (order.getCreatedAt() == null) {
@@ -1077,14 +1077,14 @@ if (order.getCreatedAt() == null) {
 }
 ```
 
-nhưng AuditStampListener lại là nơi điền createdAt, thứ tự hai listeners có thể quyết định kết quả.
+while AuditStampListener is what populates `createdAt`, the order of the two listeners can determine the outcome.
 
-Giải pháp tốt nhất thường là:
+The best solutions are usually:
 
-- Giảm phụ thuộc giữa callbacks.
-- Định nghĩa contract rõ.
-- Dùng service/domain method để điều phối những logic có quan hệ nhân quả phức tạp.
-- Kiểm thử thứ tự trong cấu hình JPA thực tế.
+- Reduce dependencies between callbacks.
+- Define clear contracts.
+- Use service/domain methods to orchestrate logic with complex causal dependencies.
+- Test ordering in the real JPA configuration.
 
 ### 13.3. Multiple listener classes
 
@@ -1095,7 +1095,7 @@ Giải pháp tốt nhất thường là:
 })
 ```
 
-khác với:
+differs from:
 
 ```java
 @EntityListeners({
@@ -1104,56 +1104,56 @@ khác với:
 })
 ```
 
-nếu cả hai callbacks cùng tham gia một lifecycle event và hành vi phụ thuộc thứ tự.
+if both callbacks participate in the same lifecycle event and behavior depends on order.
 
-### 13.4. Một listener nên có trách nhiệm rõ
+### 13.4. Each listener should have a clear responsibility
 
-Đừng chia một validation rule thành năm listeners rồi chỉ dựa vào thứ tự annotation để tạo nên một business workflow. Lifecycle callbacks phù hợp với hành vi ngắn, gần lifecycle; còn workflow có bước điều phối nên nằm ở service.
+Do not split one validation rule into five listeners and rely solely on annotation order to build a business workflow. Lifecycle callbacks suit short, lifecycle-close behavior; workflows requiring orchestration belong in services.
 
-## 14. Listener riêng, listener dùng chung và default listener: bảng so sánh
+## 14. Dedicated listener, shared listener, and default listener: comparison table
 
-| Tiêu chí | Listener riêng qua `@EntityListeners` | Listener dùng chung trên nhiều entities | Default listener qua XML |
+| Criterion | Dedicated listener via `@EntityListeners` | Shared listener across multiple entities | Default listener via XML |
 | --- | --- | --- | --- |
-| Phạm vi | Một entity / nhóm khai báo rõ | Nhiều entities đăng ký hoặc kế thừa | Rộng trong persistence unit |
-| Khả năng tái sử dụng | Có thể, nhưng thường chuyên biệt | Cao | Cao và phạm vi rộng |
-| Nơi đăng ký | Entity annotation | Nhiều entity annotations hoặc mapped superclass | `orm.xml` |
-| Dễ tìm từ source entity | Rõ ràng | Rõ nếu annotation trực tiếp, gián tiếp nếu kế thừa | Phải xem cấu hình XML |
-| Rủi ro tác động entity không liên quan | Thấp | Phụ thuộc điểm đăng ký | Cao hơn nếu logic không lọc |
-| Cách ngoại lệ | Gỡ/đổi registration | Tách hierarchy/registration | `@ExcludeDefaultListeners` |
-| Phù hợp | Quy tắc PurchaseOrder | Audit timestamps chung | Logging/chính sách thật sự phổ biến |
-| Độ phức tạp | Thấp | Trung bình | Trung bình đến cao |
+| Scope | One entity / explicitly declared group | Multiple registering or inheriting entities | Broad across the persistence unit |
+| Reusability | Possible, though usually specialized | High | High and wide-ranging |
+| Registration site | Entity annotation | Multiple entity annotations or mapped superclass | `orm.xml` |
+| Discoverability from entity source | Explicit | Clear if annotated directly; indirect if inherited | Must inspect XML configuration |
+| Risk of affecting unrelated entities | Low | Depends on registration point | Higher if logic does not filter |
+| Opt-out mechanism | Remove/change registration | Split hierarchy/registration | `@ExcludeDefaultListeners` |
+| Best suited for | PurchaseOrder-specific rules | Common audit timestamps | Truly universal logging/policies |
+| Complexity | Low | Medium | Medium to high |
 
-Không có một phương án tốt nhất cho mọi ứng dụng. Chọn theo **phạm vi quy tắc**, **mức độc lập**, **rủi ro side effect** và **khả năng quan sát cấu hình**.
+There is no single best option for every application. Choose based on **rule scope**, **independence**, **side-effect risk**, and **configuration visibility**.
 
-## 15. Lifecycle callback khác EntityManager lifecycle operation
+## 15. Lifecycle callbacks vs. EntityManager lifecycle operations
 
-Một lỗi khái niệm là coi callbacks có thể thay thế mọi service gọi `persist()`, `merge()`, `remove()` hay `refresh()`.
+A conceptual mistake is thinking callbacks can replace services calling `persist()`, `merge()`, `remove()`, or `refresh()`.
 
-Trong thực tế:
+In practice:
 
 ```java
 em.persist(order);
 ```
 
-yêu cầu chuyển entity mới vào persistence context. Callback là logic **được kích hoạt trong quá trình** xử lý lifecycle đó.
+requests transitioning a new entity into the persistence context. A callback is logic **triggered during** the processing of that lifecycle operation.
 
-Tương tự:
+Similarly:
 
 ```java
 em.remove(order);
 ```
 
-là operation xóa theo lifecycle; `@PreRemove` và `@PostRemove` có thể tham gia các mốc phù hợp.
+is a lifecycle deletion operation; `@PreRemove` and `@PostRemove` may participate at the appropriate milestones.
 
-### 15.1. Listener không tự được gọi khi tạo object
+### 15.1. Listeners are not called automatically on object instantiation
 
 ```java
 PurchaseOrder order = new PurchaseOrder("PO-100");
 ```
 
-Nếu không có JPA lifecycle operation, `@PrePersist` không chạy chỉ vì constructor hoàn thành.
+Without a JPA lifecycle operation, `@PrePersist` does not run just because the constructor finished.
 
-### 15.2. Listener không tự chạy với mọi SQL UPDATE
+### 15.2. Listeners do not run automatically on every SQL UPDATE
 
 ```java
 em.createQuery(
@@ -1166,26 +1166,26 @@ em.createQuery(
 .executeUpdate();
 ```
 
-JPQL **bulk UPDATE** không đi qua lifecycle update từng managed entity giống dirty checking thông thường. **Không nên dựa vào `@PreUpdate`/`@PostUpdate` để xử lý toàn bộ từng row bị bulk DML tác động.**
+A JPQL **bulk UPDATE** does not pass through the per-managed-entity update lifecycle like ordinary dirty checking. **Do not rely on `@PreUpdate`/`@PostUpdate` to process every row affected by bulk DML.**
 
-Tương tự, bulk DELETE, native SQL, JDBC jobs, stored procedures và database triggers không mặc nhiên kích hoạt callback JPA của từng entity.
+Likewise, bulk DELETEs, native SQL, JDBC jobs, stored procedures, and database triggers do not automatically fire per-entity JPA callbacks.
 
-### 15.3. Vì sao quan trọng đối với audit?
+### 15.3. Why does this matter for auditing?
 
-Nếu `updatedAt` chỉ được set trong `@PreUpdate`, một bulk JPQL UPDATE hoặc external writer có thể bỏ qua callback và không cập nhật timestamp.
+If `updatedAt` is set only in `@PreUpdate`, a bulk JPQL UPDATE or external writer can bypass the callback and fail to update the timestamp.
 
-Khi dự án có nhiều đường ghi dữ liệu, cần thiết kế audit consistency ở cấp hệ thống:
+When a project has multiple write paths, design audit consistency at the system level:
 
-- Managed-entity writes dùng JPA listener.
-- Bulk DML phải tự cập nhật audit columns phù hợp.
-- External writers dùng rule tương ứng hoặc database-side mechanism.
-- Database triggers nếu chọn thì phải có chính sách tránh cập nhật trùng/xung đột với JPA mapping.
+- Managed-entity writes use the JPA listener.
+- Bulk DML must update audit columns explicitly as appropriate.
+- External writers follow matching rules or a database-side mechanism.
+- Database triggers, if chosen, must follow a policy avoiding duplicate writes or conflicts with JPA mappings.
 
-## 16. Callback chạy trong transaction, không phải sau commit
+## 16. Callbacks run inside the transaction, not after commit
 
-Đây là giới hạn quan trọng nhất khi dùng listeners trong nghiệp vụ có side effects.
+This is the most critical limitation when using listeners in business logic with side effects.
 
-Ví dụ sai:
+Bad example:
 
 ```java
 public class OrderNotificationListener {
@@ -1201,11 +1201,11 @@ public class OrderNotificationListener {
 }
 ```
 
-Giả sử `@PostPersist` chạy, email đã được gửi, sau đó transaction rollback vì constraint violation hoặc optimistic conflict. Khách hàng nhận “đặt hàng thành công” dù đơn chưa được commit.
+Suppose `@PostPersist` runs and the email is sent, and then the transaction rolls back due to a constraint violation or optimistic conflict. The customer receives "order succeeded" even though the order was never committed.
 
-### 16.1. PostPersist không có nghĩa commit thành công
+### 16.1. PostPersist does not mean commit succeeded
 
-Cần phân biệt:
+Distinguish:
 
 ```text
 EntityManager.persist
@@ -1227,17 +1227,17 @@ Other SQL / validations
        +-- OR transaction ROLLBACKS
 ```
 
-Thời điểm chính xác của insert và callbacks có thể phụ thuộc chiến lược ID và provider. Sơ đồ chỉ nhấn mạnh: **@PostPersist có thể xảy ra trước kết quả commit cuối cùng**.
+Exact timing of inserts and callbacks may depend on the ID strategy and provider. The diagram emphasizes: **`@PostPersist` can occur before the final commit outcome**.
 
-### 16.2. Giải pháp: domain event sau commit
+### 16.2. Solution: post-commit domain events
 
-Nếu cần phát một event sau khi transaction thành công:
+If an event must be emitted after a transaction succeeds:
 
-- Domain service có thể ghi thay đổi và điều phối sự kiện sau commit theo transaction manager.
-- Spring có `@TransactionalEventListener(phase = AFTER_COMMIT)` cho những tình huống thích hợp.
-- Với yêu cầu tin cậy cao, dùng **transactional outbox**: ghi event vào bảng outbox trong cùng transaction, worker riêng phát hành sau commit.
+- A domain service can record changes and coordinate post-commit events via the transaction manager.
+- Spring provides `@TransactionalEventListener(phase = AFTER_COMMIT)` for suitable scenarios.
+- For high reliability requirements, use a **transactional outbox**: write the event to an outbox table in the same transaction, and let a separate worker publish after commit.
 
-### 16.3. Outbox phù hợp hơn cho nghiệp vụ cần bảo đảm
+### 16.3. Outbox fits business flows needing guarantees better
 
 ```text
 Transaction:
@@ -1251,37 +1251,37 @@ Transaction:
      Email/message broker
 ```
 
-Nếu transaction rollback, cả Order và OutboxEvent đều rollback. Worker gửi có thể cần idempotency vì message delivery thường không bảo đảm exactly-once.
+If the transaction rolls back, both Order and OutboxEvent roll back. The dispatching worker may require idempotency because message delivery usually does not guarantee exactly-once.
 
-### 16.4. Không gọi EntityManager/Query tùy tiện trong callback
+### 16.4. Do not call `EntityManager`/Query arbitrarily in callbacks
 
-Để tăng khả chuyển, lifecycle callback nên ưu tiên:
+To improve portability, lifecycle callbacks should prefer:
 
-- Đọc/điều chỉnh scalar state của entity đang được xử lý.
-- Kiểm tra giá trị đơn giản.
-- Tính field không persistent.
+- Reading/adjusting scalar state of the entity being processed.
+- Simple value checks.
+- Computing non-persistent fields.
 
-Tránh:
+Avoid:
 
-- Gọi `EntityManager.persist()`/`remove()` trên entity khác trong callback.
-- Thực hiện query đòi flush lồng nhau.
-- Thay đổi relationships phức tạp.
-- Truy cập nhiều entities khác trong cùng persistence context.
-- Tạo transaction mới.
-- Gọi external service không thể rollback.
+- Calling `EntityManager.persist()`/`remove()` on other entities inside a callback.
+- Running queries requiring nested flushes.
+- Mutating complex relationships.
+- Accessing many other entities in the same persistence context.
+- Creating new transactions.
+- Calling irreversible external services.
 
-Đây là những thao tác làm callback khó dự đoán, dễ gây recursion hoặc gặp giới hạn provider.
+These actions make callbacks unpredictable, prone to recursion, or subject to provider limits.
 
-## 17. Callback và truy cập quan hệ entity
+## 17. Callbacks and accessing entity relationships
 
-Giả sử Order có collection:
+Suppose Order has a collection:
 
 ```java
 @OneToMany(mappedBy = "order")
 private List<OrderLine> lines;
 ```
 
-Một listener:
+A listener:
 
 ```java
 @PostLoad
@@ -1295,32 +1295,32 @@ public void calculateTotal(Object entity) {
 }
 ```
 
-Mẫu này có vấn đề:
+This pattern has problems:
 
-- `lines` có thể LAZY.
-- Truy cập lines trong `@PostLoad` có thể kích hoạt SQL bất ngờ.
-- Có thể gây N+1 khi tải danh sách Orders.
-- Callback có thể chạy trong lúc provider còn đang dựng entity graph.
-- Tính tổng từ collection có thể là logic domain nên được thực hiện ở service/query phù hợp hơn.
+- `lines` may be LAZY.
+- Accessing `lines` in `@PostLoad` can trigger unexpected SQL.
+- Can cause N+1 queries when loading a list of Orders.
+- The callback may run while the provider is still assembling the entity graph.
+- Summing a collection may be domain logic better performed in a service or query.
 
-### 17.1. Nên làm gì?
+### 17.1. What should you do?
 
-Nếu cần tổng tiền trong trang danh sách:
+If totals are needed on a list view:
 
-- Dùng JPQL aggregation/DTO projection.
-- Dùng cột tổng đã được duy trì theo domain rule.
-- Tải association có chủ đích trong service khi cần.
-- Chỉ dùng `@PostLoad` cho những giá trị tính toán từ **fields đã sẵn có** của cùng entity nếu phù hợp.
+- Use JPQL aggregation/DTO projection.
+- Use a total column maintained by domain rules.
+- Intentionally fetch the association in the service when needed.
+- Use `@PostLoad` only for values computed from **already-available fields** on the same entity when appropriate.
 
-### 17.2. @PostLoad và refresh
+### 17.2. `@PostLoad` and refresh
 
-`EntityManager.refresh(entity)` có thể làm JPA tải lại state entity và kích hoạt callback `@PostLoad` theo vòng đời. Nhưng không dùng `refresh` chỉ để chạy lại một callback, vì nó còn có semantics làm mới dữ liệu từ database và có thể ghi đè managed changes.
+`EntityManager.refresh(entity)` can cause JPA to reload entity state and trigger the `@PostLoad` callback per lifecycle. Do not use `refresh` solely to re-run a callback, because it also refreshes data from the database and can overwrite managed changes.
 
-## 18. Listener và ID được tạo bởi database
+## 18. Listeners and database-generated IDs
 
-Một bẫy khác là dùng ID quá sớm trong `@PrePersist`.
+Another trap is using the ID too early in `@PrePersist`.
 
-Ví dụ:
+Example:
 
 ```java
 @Id
@@ -1328,11 +1328,11 @@ Ví dụ:
 private Long id;
 ```
 
-Với chiến lược `IDENTITY`, ID có thể chỉ có sau insert vào database. Trong `@PrePersist`, **không được giả định ID đã có giá trị**.
+With the `IDENTITY` strategy, the ID may only be assigned after inserting into the database. Inside `@PrePersist`, **never assume the ID already has a value**.
 
-### 18.1. Không dùng @PrePersist để bắt buộc ID do DB sinh
+### 18.1. Do not rely on a DB-generated ID in `@PrePersist`
 
-Sai:
+Wrong:
 
 ```java
 @PrePersist
@@ -1341,23 +1341,23 @@ void beforeInsert() {
 }
 ```
 
-Nếu `id == null`, code sẽ lỗi.
+If `id == null`, the code throws an error.
 
-### 18.2. @PostPersist có thể quan sát ID
+### 18.2. `@PostPersist` can observe the ID
 
-`@PostPersist` là mốc phù hợp hơn để tham khảo ID generated theo lifecycle contract của JPA. Nhưng **đó vẫn không phải sau commit**, nên không gửi sự kiện bên ngoài chỉ vì ID đã tồn tại.
+`@PostPersist` is a more appropriate milestone for referencing a generated ID per JPA's lifecycle contract. Still, **that is still not after commit**, so do not emit external events just because the ID exists.
 
-### 18.3. UUID do ứng dụng tạo
+### 18.3. Application-generated UUIDs
 
-Nếu ứng dụng chủ động tạo UUID trước persist, `@PrePersist` có thể thấy ID đó. Tuy nhiên, chính sách phát sinh ID nên được định nghĩa thống nhất; không xây listener phụ thuộc ngầm vào một strategy của provider nếu muốn khả chuyển.
+If the application proactively generates a UUID before persist, `@PrePersist` can see that ID. However, ID generation policy should be defined consistently; do not build listeners that implicitly depend on one provider strategy if you want portability.
 
-## 19. Listener có thể thay đổi field nào?
+## 19. Which fields can a listener modify?
 
-Một câu hỏi thực tế:
+A practical question:
 
-> “Có được sửa dữ liệu của entity trong @PrePersist hoặc @PreUpdate không?”
+> "Is it allowed to modify entity data inside `@PrePersist` or `@PreUpdate`?"
 
-Có thể dùng callback để thiết lập **non-relationship persistent state** của entity đang được xử lý, ví dụ timestamps hoặc normalize chuỗi.
+Callbacks may be used to set **non-relationship persistent state** of the entity being processed, such as timestamps or normalizing strings.
 
 ```java
 @PrePersist
@@ -1368,34 +1368,34 @@ public void beforePersist(Object entity) {
 }
 ```
 
-### 19.1. Thao tác phù hợp
+### 19.1. Appropriate operations
 
-- Gán `createdAt`.
-- Gán `updatedAt`.
-- Chuẩn hóa một scalar field.
-- Điền một giá trị mặc định hợp lệ.
-- Tính `@Transient` derived value sau load.
-- Kiểm tra một invariant đơn giản của entity.
+- Setting `createdAt`.
+- Setting `updatedAt`.
+- Normalizing a scalar field.
+- Filling a valid default value.
+- Computing a `@Transient` derived value after load.
+- Checking a simple invariant on the entity.
 
-### 19.2. Thao tác nên tránh
+### 19.2. Operations to avoid
 
-- Sửa foreign keys/relationship graph một cách phức tạp.
-- Gọi cascading persist/remove trên entity khác từ callback.
-- Truy vấn database để tìm entity khác.
-- Duyệt LAZY collections gây N+1.
-- Tạo thread hoặc transaction từ listener.
-- Gọi external systems.
-- Ném lỗi vì một service bên ngoài không khả dụng.
+- Modifying foreign keys/complex relationship graphs.
+- Triggering cascading persist/remove on other entities from a callback.
+- Querying the database to find another entity.
+- Traversing LAZY collections causing N+1 queries.
+- Spawning threads or transactions from a listener.
+- Calling external systems.
+- Failing because an external service is unavailable.
 
-Trong một thiết kế portable, lifecycle callbacks nên **ngắn, đồng bộ và dễ dự đoán**.
+In a portable design, lifecycle callbacks should be **short, synchronous, and predictable**.
 
-### 19.3. Không dùng listener để xử lý mọi business rule
+### 19.3. Do not use listeners to enforce every business rule
 
-Ví dụ “đơn có đủ hàng và khách hàng còn hạn mức công nợ” đòi đọc nhiều aggregates và có concurrency requirement. Nó thuộc domain service/transaction logic, không phải một `@PreUpdate` đơn giản.
+For example, "order has sufficient stock and customer has credit limit remaining" requires reading multiple aggregates and enforcing concurrency control. That belongs in domain service/transaction logic, not a simple `@PreUpdate`.
 
-## 20. Listener dùng chung nên stateless
+## 20. Shared listeners should be stateless
 
-Một listener có thể được provider tái sử dụng theo lifecycle/implementation riêng. Không nên đặt mutable request state trong fields của listener:
+A listener instance may be reused by the provider according to its own lifecycle/implementation. Do not store mutable request state in listener fields:
 
 ```java
 public class UnsafeAuditListener {
@@ -1409,9 +1409,9 @@ public class UnsafeAuditListener {
 }
 ```
 
-Các invocations đồng thời có thể trộn state và làm hành vi khó dự đoán.
+Concurrent invocations can mix state and produce unpredictable behavior.
 
-### 20.1. Thiết kế stateless
+### 20.1. Stateless design
 
 ```java
 public class AuditStampListener {
@@ -1425,35 +1425,35 @@ public class AuditStampListener {
 }
 ```
 
-Mọi dữ liệu cần xử lý đến từ tham số entity hoặc cấu hình bất biến phù hợp. Listener không ghi giữ entity vào instance field cho callback tiếp theo.
+All data to process comes from the entity parameter or appropriate immutable configuration. The listener does not retain the entity in an instance field for subsequent callbacks.
 
-### 20.2. Không giữ managed entity trong static collection
+### 20.2. Do not hold managed entities in static collections
 
-Ví dụ:
+For example:
 
 ```java
 static List<Object> pendingAudit = new ArrayList<>();
 ```
 
-rồi append mỗi callback là nguy hiểm:
+appending on each callback is dangerous:
 
-- Có thể memory leak.
-- Entity có thể detach/đổi state.
-- Không phản ánh commit/rollback.
-- Không an toàn khi concurrent.
-- Đưa JPA-managed objects ra ngoài persistence context.
+- Risk of memory leaks.
+- Entities can detach or change state.
+- Does not reflect commit/rollback.
+- Not thread-safe under concurrency.
+- Leaks JPA-managed objects outside the persistence context.
 
-Nếu cần audit event bền vững, dùng domain event/outbox thích hợp thay vì giữ entity trong bộ nhớ listener.
+If durable audit events are needed, use proper domain events/outbox instead of keeping entities in listener memory.
 
-### 20.3. Dependency injection là chi tiết môi trường
+### 20.3. Dependency injection is an environment detail
 
-Trong Jakarta EE/CDI integration, entity listeners có thể được hỗ trợ injection theo môi trường. Trong Java SE hoặc cấu hình Spring/Hibernate khác, hành vi có thể khác.
+Under Jakarta EE/CDI integration, entity listeners may receive injection depending on the environment. In Java SE or other Spring/Hibernate setups, behavior may differ.
 
-Không viết listener bắt buộc một `@Autowired` field phải có giá trị rồi giả định mọi JPA provider đều đáp ứng. Với yêu cầu portable, tách logic thuần Java hoặc dùng tích hợp DI được tài liệu hóa/kiểm thử cho đúng stack.
+Do not write a listener requiring an `@Autowired` field to be populated and assume every JPA provider satisfies it. For portability, keep pure Java logic separate or use DI integration documented and tested for your specific stack.
 
-## 21. Listener và Bean Validation
+## 21. Listeners and Bean Validation
 
-JPA có thể tích hợp Bean Validation; entity có thể dùng:
+JPA can integrate with Bean Validation; an entity may use:
 
 ```java
 @NotBlank
@@ -1461,7 +1461,7 @@ JPA có thể tích hợp Bean Validation; entity có thể dùng:
 private String reference;
 ```
 
-Callback riêng:
+A dedicated callback:
 
 ```java
 @PrePersist
@@ -1470,31 +1470,31 @@ public void beforePersist(Object entity) {
 }
 ```
 
-có thể bổ sung quy tắc, nhưng cần phân biệt:
+can supplement rules, yet the roles must be distinguished:
 
-| Cơ chế | Mục đích |
+| Mechanism | Purpose |
 | --- | --- |
-| Jakarta Bean Validation `@NotNull`, `@NotBlank`, custom validators | Ràng buộc dữ liệu theo nhóm validation |
-| Database `NOT NULL`, `CHECK`, `UNIQUE` | Bảo vệ dữ liệu ở DB |
-| JPA lifecycle callback | Xử lý logic tại mốc lifecycle entity |
-| Domain service | Điều phối use case, nhiều entities/transactions |
-| Transaction/version/lock | Kiểm soát concurrency |
+| Jakarta Bean Validation `@NotNull`, `@NotBlank`, custom validators | Data constraints per validation groups |
+| Database `NOT NULL`, `CHECK`, `UNIQUE` | Protecting data at the DB |
+| JPA lifecycle callbacks | Processing logic at entity lifecycle milestones |
+| Domain service | Coordinating use cases across entities/transactions |
+| Transactions/versioning/locking | Controlling concurrency |
 
-### 21.1. Không phụ thuộc một mình vào @PrePersist
+### 21.1. Do not rely on `@PrePersist` alone
 
-Nếu ứng dụng cập nhật entity bằng bulk query, callback không được kích hoạt theo từng entity, trong khi database constraints vẫn có thể ngăn dữ liệu sai.
+If the application updates entities via bulk queries, callbacks do not run per entity, whereas database constraints can still prevent invalid data.
 
-### 21.2. Thứ tự callback và validation có thể ảnh hưởng
+### 21.2. Callback and validation order can matter
 
-Nếu callback chuẩn hóa chuỗi trước persist và Bean Validation kiểm tra chuỗi, cần hiểu thời điểm lifecycle/validation tích hợp của stack đang dùng. Không nên dựa vào giả định thứ tự phức tạp mà chưa test integration.
+If a callback trims a string before persist while Bean Validation checks the string, you must understand your stack's lifecycle/validation integration timing. Do not rely on complex ordering assumptions without integration tests.
 
-### 21.3. Callback ném RuntimeException
+### 21.3. Callbacks throwing `RuntimeException`
 
-Nếu callback phát hiện state sai và ném unchecked exception, thao tác persistence trong transaction sẽ thất bại và transaction có thể bị đánh dấu rollback. Không nên bắt lỗi rồi tiếp tục commit như thể entity đã được lưu đúng.
+If a callback detects invalid state and throws an unchecked exception, the persistence operation in the transaction fails and the transaction may be marked for rollback. Do not swallow the error and proceed to commit as though the entity were saved validly.
 
-## 22. Cascades và thứ tự callbacks giữa entities
+## 22. Cascades and callback ordering across entities
 
-Một `PurchaseOrder` có nhiều `OrderLine`:
+A `PurchaseOrder` has many `OrderLine`s:
 
 ```java
 @OneToMany(
@@ -1504,31 +1504,31 @@ Một `PurchaseOrder` có nhiều `OrderLine`:
 private List<OrderLine> lines;
 ```
 
-`em.persist(order)` có thể cascade persist xuống child entities. Nếu cả parent và child đều có listeners, các callbacks tương ứng có thể được kích hoạt cho từng entity.
+`em.persist(order)` can cascade persist down to child entities. If both parent and child have listeners, the corresponding callbacks may fire for each entity.
 
-Nhưng cần phân biệt:
+However, distinguish:
 
-- **Thứ tự listeners của một entity cho cùng sự kiện** có quy tắc JPA.
-- **Thứ tự callbacks giữa nhiều entity instances trong một cascade/flush** không nên bị dùng làm business workflow ordering tuyệt đối.
+- **Listener order for one entity on the same event** follows JPA rules.
+- **Callback order across multiple entity instances in a cascade/flush** must not be relied on as an absolute business workflow order.
 
-### 22.1. Điều không nên giả định
+### 22.1. What not to assume
 
-Không nên viết:
+Do not write:
 
 ```text
-Parent @PostPersist -> luôn gửi dữ liệu cho child listener
-Child @PrePersist -> luôn chạy sau khi parent đã commit
+Parent @PostPersist -> always feeds data to child listener
+Child @PrePersist -> always runs after parent has committed
 ```
 
-Parent có thể chưa commit, SQL ordering tùy provider, ID generation và cascade strategy. Nếu child cần parent ID/state, dùng mapping và relationship management đúng trong domain model, không dùng callback order như cơ chế thông điệp giữa entities.
+The parent may not have committed yet, SQL ordering depends on the provider, ID generation, and cascade strategy. If a child needs parent ID/state, use proper mapping and relationship management in the domain model, not callback ordering as an inter-entity messaging bus.
 
-### 22.2. Không dùng callback để tự tạo cascade
+### 22.2. Do not use callbacks to implement custom cascades
 
-Nếu cần persist child cùng parent, dùng `CascadeType.PERSIST` có chủ đích hoặc service gọi `persist()` phù hợp. Không tự viết `em.persist(child)` trong `@PrePersist` của parent rồi kỳ vọng portable và không recursion.
+If children must persist alongside a parent, use `CascadeType.PERSIST` intentionally or have the service call `persist()`. Do not write `em.persist(child)` inside the parent's `@PrePersist` expecting portable, recursion-free behavior.
 
-## 23. Listener và inheritance hierarchy
+## 23. Listeners and inheritance hierarchies
 
-Giả sử:
+Suppose:
 
 ```text
 @MappedSuperclass AbstractDocument
@@ -1542,15 +1542,15 @@ Giả sử:
                @EntityListeners(CreditNoteRulesListener)
 ```
 
-Ở đây:
+Here:
 
-- `Invoice` có thể nhận listener kế thừa từ AbstractDocument và listener riêng của Invoice.
-- `CreditNote` có thể loại listener kế thừa từ superclass theo semantics `@ExcludeSuperclassListeners`.
-- Default listeners của persistence unit là một nhóm riêng, xử lý bằng `@ExcludeDefaultListeners` khi cần.
+- `Invoice` can receive the listener inherited from AbstractDocument plus Invoice's own listener.
+- `CreditNote` excludes the listener inherited from the superclass per `@ExcludeSuperclassListeners` semantics.
+- Persistence-unit default listeners form a separate group, handled via `@ExcludeDefaultListeners` when needed.
 
-### 23.1. Đừng nhầm callback method kế thừa và listener class kế thừa
+### 23.1. Do not confuse inherited callback methods with inherited listener classes
 
-**Method callback trong mapped superclass:**
+**Callback method inside a mapped superclass:**
 
 ```java
 @MappedSuperclass
@@ -1563,7 +1563,7 @@ public abstract class AbstractDocument {
 }
 ```
 
-**Listener class được khai báo trên mapped superclass:**
+**Listener class declared on a mapped superclass:**
 
 ```java
 @MappedSuperclass
@@ -1573,15 +1573,15 @@ public abstract class AbstractDocument {
 }
 ```
 
-Chúng không phải một cơ chế duy nhất. `@ExcludeSuperclassListeners` được thiết kế để điều chỉnh **inherited listener classes**, không phải dùng như một công tắc tổng quát xóa mọi method callback của base type.
+They are not the same mechanism. `@ExcludeSuperclassListeners` is designed to adjust **inherited listener classes**, not act as a blanket switch erasing all callback methods of the base type.
 
-### 23.2. Override callbacks
+### 23.2. Overriding callbacks
 
-Khi subclass override methods của superclass, cách JPA xem các callback methods liên quan có quy tắc kế thừa và override theo đặc tả. Không nên override một callback chỉ để “ngăn nó chạy” mà không hiểu metadata inheritance. Nếu cần policy khác biệt, thiết kế rõ với listeners/exclusions hoặc base class APIs thay vì dùng override như một mẹo không kiểm chứng.
+When a subclass overrides superclass methods, how JPA treats the related callback methods follows specification inheritance and override rules. Do not override a callback just to "stop it from running" without understanding metadata inheritance. When policies diverge, design explicitly with listeners/exclusions or base-class APIs rather than using overrides as an unverified trick.
 
-## 24. Không nhầm entity listener với Hibernate EventListener
+## 24. Do not confuse entity listeners with Hibernate `EventListener`
 
-Trong hệ sinh thái Hibernate, còn có event system mở rộng với các loại listener cho persist/update/flush/load hoặc collection events. Chúng có thể cung cấp khả năng khác JPA lifecycle callbacks.
+In the Hibernate ecosystem, there is also an extended event system with listener types for persist/update/flush/load or collection events. They offer capabilities beyond JPA lifecycle callbacks.
 
 ### 24.1. JPA standard
 
@@ -1591,36 +1591,36 @@ Trong hệ sinh thái Hibernate, còn có event system mở rộng với các lo
 @PostLoad
 ```
 
-Đây là những thành phần theo Jakarta Persistence.
+These components belong to Jakarta Persistence.
 
 ### 24.2. Provider-specific
 
-Các interface, APIs, event types hoặc service registry của Hibernate/Event system **không nằm trong bộ annotation lifecycle chuẩn JPA**.
+Hibernate/Event system interfaces, APIs, event types, or service registries **are not part of JPA's standard lifecycle annotations**.
 
-Chúng có thể phù hợp khi cần logic sâu hơn trong persistence engine, nhưng đổi JPA provider có thể yêu cầu viết lại.
+They can be appropriate when deeper hooks into the persistence engine are required, though switching JPA providers may require rewriting them.
 
-### 24.3. Khi nào chấp nhận provider extension?
+### 24.3. When are provider extensions acceptable?
 
-- Cần intercept SQL/bulk/collection events ở mức không có trong JPA standard.
-- Cần audit infrastructure chuyên sâu.
-- Provider được xác định cố định trong sản phẩm.
-- Có integration tests và tài liệu phụ thuộc version.
+- Need to intercept SQL/bulk/collection events at a level absent from standard JPA.
+- Need specialized auditing infrastructure.
+- The provider is fixed for the product.
+- Integration tests and version dependency documentation are maintained.
 
-Không nên gọi một callback Hibernate-specific là “default listener của JPA” nếu nó được cài bằng API provider.
+Do not call a Hibernate-specific callback a "JPA default listener" if it was registered via provider APIs.
 
-## 25. Một thiết kế hoàn chỉnh: audit chung và rules riêng
+## 25. A complete design: shared auditing and dedicated rules
 
-Giả sử module bán hàng có ba entity: `Customer`, `Product`, `PurchaseOrder`.
+Suppose a sales module has three entities: `Customer`, `Product`, `PurchaseOrder`.
 
-**Mục tiêu:**
+**Goals:**
 
-- Customer, Product, PurchaseOrder đều có `createdAt` và `updatedAt`.
-- PurchaseOrder có quy tắc riêng về `reference`.
-- AuditEvent không áp chính sách audit chung.
-- Không gửi thông báo email trực tiếp trong callback.
-- Một số thao tác batch update cần tự xử lý audit columns vì bypass callbacks.
+- Customer, Product, and PurchaseOrder all have `createdAt` and `updatedAt`.
+- PurchaseOrder has its own rule on `reference`.
+- AuditEvent does not apply the shared audit policy.
+- Email notifications are never sent directly inside callbacks.
+- Some batch update operations handle audit columns explicitly because they bypass callbacks.
 
-### 25.1. Cấu trúc Java gợi ý
+### 25.1. Suggested Java structure
 
 ```text
 com.example.audit
@@ -1640,9 +1640,9 @@ com.example.customer
     Customer.java
 ```
 
-### 25.2. Quyết định đăng ký
+### 25.2. Registration decision
 
-**Lựa chọn A — annotations riêng từng entity:**
+**Option A — per-entity annotations:**
 
 ```java
 @EntityListeners(AuditStampListener.class)
@@ -1664,7 +1664,7 @@ public class PurchaseOrder implements AuditStamped {
 }
 ```
 
-**Lựa chọn B — mapped superclass:**
+**Option B — mapped superclass:**
 
 ```java
 @MappedSuperclass
@@ -1687,17 +1687,17 @@ public class PurchaseOrder
 }
 ```
 
-**Lựa chọn C — default listener qua XML:**
+**Option C — default listener via XML:**
 
-Nếu audit policy thật sự áp cho gần như mọi entity, có thể đăng ký default listener, kèm `@ExcludeDefaultListeners` ở entity ngoại lệ. Khi ấy listener phải xử lý an toàn những entity không có audit fields.
+If the audit policy truly applies to nearly every entity, a default listener can be registered, paired with `@ExcludeDefaultListeners` on exceptions. The listener must then safely ignore entities lacking audit fields.
 
-**Không kích hoạt cùng một AuditStampListener đồng thời ở cả ba con đường cho cùng entity** nếu chưa kiểm soát cách metadata/lifecycle xử lý đăng ký lặp.
+**Do not activate the same `AuditStampListener` simultaneously across all three avenues on the same entity** without verifying how metadata/lifecycle handles duplicate registration.
 
-### 25.3. Vì sao tách OrderRulesListener?
+### 25.3. Why separate `OrderRulesListener`?
 
-Audit timestamps là policy kỹ thuật dùng chung. Kiểm tra reference/status của PurchaseOrder thuộc domain cụ thể. Hai trách nhiệm thay đổi bởi các lý do khác nhau nên để thành listeners khác nhau hoặc domain method riêng.
+Audit timestamps are a shared technical policy. Checking `PurchaseOrder` reference/status belongs to a specific domain. Because the two responsibilities change for different reasons, keep them in separate listeners or a dedicated domain method.
 
-### 25.4. Business rules phức tạp nằm trong service
+### 25.4. Complex business rules live in the service
 
 ```java
 @Transactional
@@ -1706,21 +1706,21 @@ public void confirmOrder(long orderId) {
         orderRepository.findById(orderId).orElseThrow();
 
     // Load/check inventory, customer status,
-    // payment authorization... theo use case.
+    // payment authorization... per use case.
 
     order.confirm();
 
-    // Ghi outbox theo transaction nếu cần.
+    // Write outbox within transaction if needed.
 }
 ```
 
-Không đưa phần kiểm tra kho, thanh toán hoặc gọi các repository khác vào `@PreUpdate` của PurchaseOrder.
+Do not put inventory checks, payment checks, or calls to other repositories inside PurchaseOrder's `@PreUpdate`.
 
-## 26. Kiểm thử listener riêng và listener dùng chung
+## 26. Testing dedicated and shared listeners
 
-Một unit test trực tiếp gọi method Java có thể xác nhận logic của listener, nhưng không chứng minh JPA đã **đăng ký** và **kích hoạt** listener đúng.
+A unit test invoking a Java method directly verifies the listener's logic, yet does not prove JPA **registered** and **triggered** the listener properly.
 
-Ví dụ:
+Example:
 
 ```java
 AuditStampListener listener =
@@ -1729,58 +1729,58 @@ AuditStampListener listener =
 listener.beforeInsert(new Product(...));
 ```
 
-chỉ kiểm tra method chạy khi được gọi thủ công; nó không xác nhận:
+only tests that the method executes when called manually; it does not confirm:
 
-- Annotation `@EntityListeners` được nhận diện.
-- XML `orm.xml` đã được load.
-- Listener kế thừa từ superclass.
-- Exclusion annotations được áp dụng.
-- @PreUpdate có thực sự kích hoạt khi flush.
-- @PostLoad chạy khi provider nạp entity.
+- `@EntityListeners` annotation is recognized.
+- `orm.xml` was loaded.
+- Listener inheritance from a superclass works.
+- Exclusion annotations took effect.
+- `@PreUpdate` actually fires at flush.
+- `@PostLoad` runs when the provider hydrates the entity.
 
-Vì vậy cần integration tests trên JPA provider thật.
+Therefore, integration tests against a real JPA provider are required.
 
-### 26.1. Ma trận kiểm thử gợi ý
+### 26.1. Suggested test matrix
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Persist PurchaseOrder mới | Audit listener và OrderRulesListener cùng được gọi |
-| Persist Customer | AuditStampListener chạy, OrderRulesListener không chạy |
-| Update Product với persistent changes | `updatedAt` được cập nhật theo policy |
-| Load entity từ persistence context mới | Callback `@PostLoad` chạy theo tình huống |
-| Remove entity | `@PreRemove`/`@PostRemove` nếu được đăng ký |
-| Entity không có modifications | Không dựa vào `@PreUpdate` để làm side effects |
-| Default listener qua orm.xml | Có chạy trên entity thuộc phạm vi mặc định |
-| Entity có `@ExcludeDefaultListeners` | Default listener không chạy |
-| Subclass có `@ExcludeSuperclassListeners` | Inherited listener bị loại theo kỳ vọng |
-| Kết hợp default/superclass/entity listeners | Thứ tự callbacks đúng và không có effects ngoài dự kiến |
-| JPQL bulk UPDATE | Không nhầm là từng entity `@PreUpdate` |
-| Transaction rollback sau @PostPersist | Không có thông báo external được gửi sai |
-| Nhiều entities trong cascade | Không phụ thuộc thứ tự callbacks giữa entities |
+| Persist new PurchaseOrder | Both audit listener and OrderRulesListener are called |
+| Persist Customer | AuditStampListener runs, OrderRulesListener does not |
+| Update Product with persistent changes | `updatedAt` updates per policy |
+| Load entity from fresh persistence context | `@PostLoad` callback runs as expected |
+| Remove entity | `@PreRemove`/`@PostRemove` if registered |
+| Entity without modifications | Do not rely on `@PreUpdate` for side effects |
+| Default listener via `orm.xml` | Runs on entities within default scope |
+| Entity with `@ExcludeDefaultListeners` | Default listener does not run |
+| Subclass with `@ExcludeSuperclassListeners` | Inherited listener is excluded as expected |
+| Combining default/superclass/entity listeners | Callback order is right with no unintended effects |
+| JPQL bulk UPDATE | Not mistaken for per-entity `@PreUpdate` |
+| Transaction rollback after `@PostPersist` | No erroneous external notifications sent |
+| Multiple entities in cascade | Do not depend on inter-entity callback order |
 
-### 26.2. Tách persistence contexts khi kiểm thử load
+### 26.2. Separate persistence contexts when testing load
 
-Nếu test:
+If a test runs:
 
 ```java
 Product p1 = em.find(Product.class, 101L);
 Product p2 = em.find(Product.class, 101L);
 ```
 
-trong cùng EntityManager, `p2` có thể là instance đã managed. Không nên coi hai `find` là hai lượt load độc lập.
+in the same EntityManager, `p2` may be the already-managed instance. Do not treat two `find` calls as two independent loads.
 
-Để kiểm thử `@PostLoad` trong ngữ cảnh phù hợp:
+To test `@PostLoad` in the proper context:
 
-1. Commit và đóng EntityManager đã persist.
-2. Tạo EntityManager khác.
-3. Gọi `find()` hoặc query để nạp entity.
-4. Xác nhận derived state/counter test phù hợp.
+1. Commit and close the EntityManager that persisted the fixture.
+2. Create a separate EntityManager.
+3. Call `find()` or a query to load the entity.
+4. Verify derived state or test counters appropriately.
 
-Không dựa vào callback count để suy số lượng SQL SELECT vì L1/L2 caching còn ảnh hưởng truy vấn.
+Do not infer SQL SELECT counts from callback counts because L1/L2 caching also affects queries.
 
-### 26.3. Test @PreUpdate cần sửa persistent field
+### 26.3. Testing `@PreUpdate` requires modifying a persistent field
 
-Một integration test phải thay đổi field được JPA map:
+An integration test must change a field mapped by JPA:
 
 ```java
 tx.begin();
@@ -1793,15 +1793,15 @@ em.flush();
 tx.commit();
 ```
 
-Không chỉ load entity rồi commit không đổi gì và khẳng định `@PreUpdate` luôn phải chạy.
+Do not simply load an entity, commit without changing anything, and assert `@PreUpdate` must always run.
 
-### 26.4. Test XML default listener
+### 26.4. Testing XML default listeners
 
-Cần bootstrap đúng persistence unit có mapping file. Một test chỉ instantiate listener class thủ công không xác nhận `orm.xml` đã được đưa vào metadata.
+Bootstrap the actual persistence unit containing the mapping file. A test that merely instantiates the listener class manually does not verify that `orm.xml` was included in the metadata.
 
-### 26.5. Test thứ tự callback với một trace đơn giản
+### 26.5. Testing callback order with a simple trace
 
-Có thể dùng một test-only trace collector an toàn trong phạm vi một test, ghi các marker:
+You can use a test-scoped trace collector recording markers:
 
 ```text
 default.prePersist
@@ -1810,169 +1810,169 @@ entityListener.prePersist
 entityCallback.prePersist
 ```
 
-Sau đó so với expected order cho cấu hình đang dùng. Tránh global mutable static recorder dùng chung giữa các parallel tests nếu không có isolation phù hợp.
+Then compare against the expected order for the configuration under test. Avoid global mutable static recorders shared across parallel tests without proper isolation.
 
-## 27. Những lỗi thường gặp
+## 27. Common pitfalls
 
-### Lỗi 1 — Tạo class có @PrePersist nhưng quên đăng ký
+### Pitfall 1 — Creating a class with `@PrePersist` and forgetting to register it
 
-Một class listener nằm trên classpath **không tự áp cho mọi entity**. Cần `@EntityListeners`, mapped superclass registration hoặc XML metadata phù hợp.
+A listener class on the classpath **does not automatically apply to every entity**. `@EntityListeners`, mapped superclass registration, or suitable XML metadata is required.
 
-### Lỗi 2 — Nhầm callback trong entity với callback trong listener
+### Pitfall 2 — Confusing in-entity callbacks with listener callbacks
 
-Entity callback không tham số; external listener callback nhận entity parameter. Đừng đổi chữ ký tùy tiện.
+Entity callbacks take no parameters; external listener callbacks take the entity parameter. Do not swap signatures casually.
 
-### Lỗi 3 — Gắn listener riêng cho mọi entity
+### Pitfall 3 — Attaching a dedicated listener to every entity
 
-Một listener kiểm tra `PurchaseOrder.reference` không phù hợp với Product/Customer. Cần scope đúng.
+A listener checking `PurchaseOrder.reference` does not fit Product or Customer. Scope listeners properly.
 
-### Lỗi 4 — Nhầm listener dùng chung với default listener
+### Pitfall 4 — Confusing a shared listener with a default listener
 
-Đăng ký cùng class cho nhiều entities không đồng nghĩa nó đã trở thành default listener cấp persistence unit.
+Registering the same class on multiple entities does not make it a persistence-unit-level default listener.
 
-### Lỗi 5 — Không kiểm tra orm.xml có được bootstrap không
+### Pitfall 5 — Not verifying `orm.xml` is bootstrapped
 
-Có XML file trong repository nhưng persistence unit không load metadata đó thì listener không chạy như dự kiến.
+Having an XML file in the repository without the persistence unit loading that metadata means the listener will not run as expected.
 
-### Lỗi 6 — Đăng ký audit lặp ở annotation và XML
+### Pitfall 6 — Registering auditing twice in annotations and XML
 
-Một quy tắc có thể bị áp lại hoặc tạo cấu hình khó suy luận. Cần một chiến lược đăng ký rõ.
+A rule can be applied twice or yield hard-to-reason-about configuration. Maintain one clear registration strategy.
 
-### Lỗi 7 — Nghĩ @ExcludeDefaultListeners tắt tất cả callbacks
+### Pitfall 7 — Thinking `@ExcludeDefaultListeners` disables all callbacks
 
-Nó nhắm vào default listeners, không phải toàn bộ JPA lifecycle.
+It targets default listeners, not the entire JPA lifecycle.
 
-### Lỗi 8 — Nghĩ @ExcludeSuperclassListeners xóa mọi superclass callbacks
+### Pitfall 8 — Thinking `@ExcludeSuperclassListeners` removes all superclass callbacks
 
-Nó liên quan inherited listener classes; method callbacks trực tiếp trong hierarchy có quy tắc khác.
+It applies to inherited listener classes; direct callback methods in the hierarchy follow different rules.
 
-### Lỗi 9 — Dựa vào tên method trước khi ghi
+### Pitfall 9 — Relying on method names before writing
 
-`beforePersist` không phải magic name. Callback được gắn bằng annotation/XML metadata.
+`beforePersist` is not a magic name. Callbacks are bound via annotations or XML metadata.
 
-### Lỗi 10 — Đưa mutable request state vào listener
+### Pitfall 10 — Putting mutable request state in a listener
 
-Provider có thể quản lý listener instances theo cách khiến state không an toàn khi concurrent. Giữ listeners stateless.
+Providers may manage listener instances in ways that make shared state unsafe under concurrency. Keep listeners stateless.
 
-### Lỗi 11 — Gửi email ở @PostPersist
+### Pitfall 11 — Sending email in `@PostPersist`
 
-`@PostPersist` chưa chắc transaction commit thành công. Email không tự rollback.
+`@PostPersist` does not guarantee transaction commit succeeds. Emails do not roll back automatically.
 
-### Lỗi 12 — Gọi EntityManager.persist() từ @PrePersist
+### Pitfall 12 — Calling `EntityManager.persist()` from `@PrePersist`
 
-Có thể gây recursion, provider-specific behavior và khó kiểm soát flush. Logic điều phối nên ở service.
+Can cause recursion, provider-specific behavior, and hard-to-control flushes. Orchestration logic belongs in services.
 
-### Lỗi 13 — Duyệt LAZY collection trong @PostLoad
+### Pitfall 13 — Iterating LAZY collections in `@PostLoad`
 
-Có thể kích hoạt truy vấn bổ sung/N+1 hoặc truy cập state đang dựng.
+Can trigger extra queries/N+1 or access partially hydrated state.
 
-### Lỗi 14 — Cho rằng @PreUpdate chạy mỗi lần save()
+### Pitfall 14 — Assuming `@PreUpdate` runs on every `save()`
 
-Nếu entity không dirty, SQL UPDATE có thể không xảy ra. Không dựa vào callback làm bộ đếm số lần gọi service.
+If the entity is not dirty, SQL UPDATE may not occur. Do not rely on callbacks as service invocation counters.
 
-### Lỗi 15 — Cho rằng @PrePersist luôn có ID generated
+### Pitfall 15 — Assuming `@PrePersist` always has the generated ID
 
-Với chiến lược IDENTITY, ID có thể chưa sẵn có trước insert.
+With the IDENTITY strategy, the ID may not be available before insert.
 
-### Lỗi 16 — Cho rằng callback được gọi sau commit
+### Pitfall 16 — Assuming callbacks run after commit
 
-Các Post callbacks không phải transaction after-commit events.
+Post callbacks are not transaction after-commit events.
 
-### Lỗi 17 — Cho rằng JPQL bulk update gọi @PreUpdate từng entity
+### Pitfall 17 — Assuming JPQL bulk update triggers per-entity `@PreUpdate`
 
-Bulk DML không sử dụng vòng đời managed entity từng row theo cách đó.
+Bulk DML does not go through the per-row managed entity lifecycle in that manner.
 
-### Lỗi 18 — Chỉ kiểm thử method listener bằng unit test thủ công
+### Pitfall 18 — Testing listener methods only via manual unit calls
 
-Chưa xác nhận registration, metadata, timing và provider integration.
+Does not confirm registration, metadata, timing, or provider integration.
 
-### Lỗi 19 — Dùng listener như transaction manager
+### Pitfall 19 — Using listeners as transaction managers
 
-Callback không thay `@Transactional`, `EntityTransaction` hoặc database constraints.
+Callbacks do not replace `@Transactional`, `EntityTransaction`, or database constraints.
 
-### Lỗi 20 — Đưa mọi business rule vào listener
+### Pitfall 20 — Putting all business rules in listeners
 
-Các quy tắc cần nhiều repositories, lock/version, external calls thuộc application/domain service thích hợp hơn.
+Rules requiring multiple repositories, locking/versioning, or external calls belong in application/domain services.
 
-### Lỗi 21 — Tự sửa foreign key/relationships từ listener
+### Pitfall 21 — Mutating foreign keys/relationships from a listener
 
-Có thể phá consistency của persistence context và khó portable.
+Can break persistence context consistency and harm portability.
 
-### Lỗi 22 — Chỉ sửa một subclass rồi nghĩ mọi descendants cùng listener policy
+### Pitfall 22 — Editing one subclass and assuming all descendants share the policy
 
-Inheritance, XML metadata và exclusion annotations phải được xét đúng phạm vi.
+Inheritance, XML metadata, and exclusion annotations must all be evaluated across their proper scope.
 
-### Lỗi 23 — Dùng listener để xóa hoặc refresh cache toàn bộ
+### Pitfall 23 — Using listeners to clear or refresh the entire cache
 
-Lifecycle callback không phải nơi gọi `Cache.evictAll()` hoặc `EntityManager.clear()` tùy tiện; có thể làm mất state và tạo side effects bất ngờ.
+A lifecycle callback is not the place to call `Cache.evictAll()` or `EntityManager.clear()` arbitrarily; it can discard state and cause surprising side effects.
 
-### Lỗi 24 — Không phân biệt EntityListener và Hibernate event SPI
+### Pitfall 24 — Failing to distinguish `EntityListener` from Hibernate event SPI
 
-Provider-specific events có khả năng khác nhưng không phải portable JPA lifecycle callbacks.
+Provider-specific events offer different capabilities, yet are not portable JPA lifecycle callbacks.
 
-## 28. Bài tập thực hành
+## 28. Practice exercises
 
-### Bài 1 — Listener riêng
+### Exercise 1 — Dedicated listener
 
-Tạo `OrderRulesListener` kiểm tra `PurchaseOrder.reference` khác null/trống ở `@PrePersist` và `@PreUpdate`.
+Create `OrderRulesListener` checking that `PurchaseOrder.reference` is non-null and non-blank in `@PrePersist` and `@PreUpdate`.
 
-**Gợi ý:** Dùng một class có hai method callbacks, đăng ký bằng `@EntityListeners(OrderRulesListener.class)` trên PurchaseOrder; không gắn trên Product.
+**Hint:** Use a class with two callback methods, registered via `@EntityListeners(OrderRulesListener.class)` on PurchaseOrder; do not attach it to Product.
 
-### Bài 2 — Audit dùng chung
+### Exercise 2 — Shared auditing
 
-Ba entities có `createdAt` và `updatedAt`. Muốn tránh lặp code.
+Three entities have `createdAt` and `updatedAt`. Avoid duplicated code.
 
-**Gợi ý:** Tạo interface `AuditStamped` và `AuditStampListener`, gắn listener lên các entities tương ứng hoặc một mapped superclass chung.
+**Hint:** Create an `AuditStamped` interface and `AuditStampListener`, attaching the listener to those entities or a shared mapped superclass.
 
-### Bài 3 — Phân biệt default và shared
+### Exercise 3 — Distinguishing default and shared
 
-Một listener class có `@PrePersist` được khai báo trên Customer và Product qua `@EntityListeners`.
+A listener class with `@PrePersist` is declared on Customer and Product via `@EntityListeners`.
 
-**Hỏi:** Nó tự chạy cho Invoice không?
+**Question:** Does it automatically run for Invoice?
 
-**Đáp án:** Không, trừ khi Invoice nhận listener qua đăng ký/kế thừa hoặc metadata mặc định khác phù hợp.
+**Answer:** No, unless Invoice receives the listener via explicit registration, inheritance, or other applicable default metadata.
 
-### Bài 4 — Default listener qua XML
+### Exercise 4 — Default listener via XML
 
-Đăng ký `GlobalLifecycleListener` cho cả persistence unit.
+Register `GlobalLifecycleListener` for the entire persistence unit.
 
-**Gợi ý:** Dùng `orm.xml` trong `persistence-unit-defaults/entity-listeners` và bảo đảm persistence unit load mapping file.
+**Hint:** Use `orm.xml` under `persistence-unit-defaults/entity-listeners` and verify the persistence unit loads the mapping file.
 
-### Bài 5 — Exclude default
+### Exercise 5 — Exclude default
 
-`AuditEvent` không muốn chạy GlobalLifecycleListener nhưng vẫn cần `AuditEventRulesListener`.
+`AuditEvent` should not run `GlobalLifecycleListener` yet still needs `AuditEventRulesListener`.
 
-**Gợi ý:** `@ExcludeDefaultListeners` cùng `@EntityListeners(AuditEventRulesListener.class)`.
+**Hint:** `@ExcludeDefaultListeners` together with `@EntityListeners(AuditEventRulesListener.class)`.
 
-### Bài 6 — Exclude superclass
+### Exercise 6 — Exclude superclass
 
-`SpecialProduct` kế thừa `AuditTrackedEntity` có `@EntityListeners(AuditStampListener.class)` nhưng không muốn inherited listener.
+`SpecialProduct` extends `AuditTrackedEntity` carrying `@EntityListeners(AuditStampListener.class)` but does not want the inherited listener.
 
-**Đáp án:** Xem `@ExcludeSuperclassListeners`; phải hiểu nó không tự loại mọi callback method trong superclass.
+**Answer:** Use `@ExcludeSuperclassListeners`; remember it does not automatically exclude direct callback methods in the superclass.
 
-### Bài 7 — Thứ tự listeners
+### Exercise 7 — Listener ordering
 
 `@EntityListeners({AuditStampListener.class, OrderRulesListener.class})`.
 
-**Hỏi:** Vì sao không nên đổi thứ tự tùy tiện?
+**Question:** Why shouldn't you reorder them arbitrarily?
 
-**Đáp án:** Nếu validation dựa trên timestamps do listener trước gán, đổi thứ tự có thể đổi kết quả. Nên giảm coupling hoặc kiểm thử rõ.
+**Answer:** If validation relies on timestamps set by the preceding listener, changing order can alter outcomes. Prefer reducing coupling or testing explicitly.
 
-### Bài 8 — IDENTITY ID
+### Exercise 8 — IDENTITY ID
 
-`Order.id` dùng `GenerationType.IDENTITY`. Listener `@PrePersist` muốn in ID.
+`Order.id` uses `GenerationType.IDENTITY`. A `@PrePersist` listener wants to print the ID.
 
-**Đáp án:** Không giả định ID đã được gán trước insert. `@PostPersist` là mốc phù hợp hơn để đọc generated ID, nhưng chưa phải after commit.
+**Answer:** Do not assume the ID is assigned before insert. `@PostPersist` is a better milestone for reading generated IDs, though still not after commit.
 
-### Bài 9 — Gửi email
+### Exercise 9 — Sending email
 
-`@PostPersist` của Order gửi email xác nhận; transaction sau đó rollback.
+Order's `@PostPersist` sends a confirmation email; the transaction later rolls back.
 
-**Đáp án:** Thiết kế sai. Dùng outbox/after-commit handling phù hợp.
+**Answer:** Flawed design. Use an outbox or appropriate after-commit handling.
 
-### Bài 10 — Bulk update
+### Exercise 10 — Bulk update
 
-Chạy:
+Execute:
 
 ```jpql
 UPDATE Product p
@@ -1980,169 +1980,169 @@ SET p.active = false
 WHERE p.price < 10
 ```
 
-**Hỏi:** `@PreUpdate` của từng Product có chạy không?
+**Question:** Does each Product's `@PreUpdate` run?
 
-**Đáp án:** Không được coi bulk JPQL DML là các entity lifecycle updates riêng lẻ. Cần tự duy trì audit data và xử lý persistence context/cache theo chiến lược.
+**Answer:** Do not treat bulk JPQL DML as individual entity lifecycle updates. Maintain audit data explicitly and manage persistence context/cache per strategy.
 
-### Bài 11 — PostLoad và LAZY collection
+### Exercise 11 — PostLoad and LAZY collections
 
-`@PostLoad` gọi `order.getLines().size()` cho 500 orders.
+`@PostLoad` calls `order.getLines().size()` across 500 orders.
 
-**Đáp án:** Có thể tạo N+1 và phụ thuộc vào fetch state. Dùng projection/fetch plan có chủ đích hoặc không đọc collection ở callback.
+**Answer:** Can trigger N+1 queries and depend on fetch state. Use an intentional projection/fetch plan or avoid reading collections in callbacks.
 
-### Bài 12 — Stateless listener
+### Exercise 12 — Stateless listener
 
-Một shared listener lưu `lastEntityId` trong instance field để dùng cho callback tiếp theo.
+A shared listener stores `lastEntityId` in an instance field for the next callback.
 
-**Đáp án:** Không an toàn/không đáng tin về lifecycle và concurrent access. Chỉ dùng dữ liệu của invocation hiện tại.
+**Answer:** Unsafe and unreliable regarding lifecycle and concurrent access. Use only data from the current invocation.
 
-### Bài 13 — Inheritance
+### Exercise 13 — Inheritance
 
-Một mapped superclass khai báo entity listener và phương thức `@PrePersist` trực tiếp. Subclass dùng `@ExcludeSuperclassListeners`.
+A mapped superclass declares an entity listener and a direct `@PrePersist` method. A subclass applies `@ExcludeSuperclassListeners`.
 
-**Hỏi:** Có tự động tắt cả hai loại không?
+**Question:** Does it automatically disable both?
 
-**Đáp án:** Không nên suy như vậy; annotation nhắm tới listener classes kế thừa, trong khi callback methods trong hierarchy có quy tắc riêng.
+**Answer:** Do not assume so; the annotation targets inherited listener classes, whereas callback methods in the hierarchy follow separate rules.
 
-### Bài 14 — Kiểm thử registration
+### Exercise 14 — Testing registration
 
-Một unit test khởi tạo `new AuditStampListener()` rồi gọi `beforeInsert(entity)` thành công.
+A unit test instantiates `new AuditStampListener()` and calls `beforeInsert(entity)` successfully.
 
-**Hỏi:** Đã đủ chứng minh JPA registration đúng chưa?
+**Question:** Is that sufficient proof that JPA registration is wired correctly?
 
-**Đáp án:** Chưa. Cần integration test thực hiện `em.persist()` trong persistence unit có metadata thực tế.
+**Answer:** Not yet. An integration test executing `em.persist()` inside a persistence unit with real metadata is required.
 
-### Bài 15 — Thiết kế policy
+### Exercise 15 — Policy design
 
-Ứng dụng có 80 entities, trong đó 60 cần audit timestamps, 20 entities hệ thống không cần.
+An application has 80 entities: 60 need audit timestamps, and 20 system entities do not.
 
-**Gợi ý:** Cân nhắc explicit shared listener hoặc mapped superclass cho 60 entities. Default XML listener chỉ phù hợp khi chính sách toàn cục và các exceptions được quản lý rõ, tránh làm 20 entities không liên quan chịu overhead.
+**Hint:** Consider an explicit shared listener or mapped superclass for the 60 entities. An XML default listener fits only when the policy is truly global and exceptions are managed cleanly, avoiding unnecessary overhead on the 20 unrelated entities.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-check questions
 
-**1. Entity listener khác callback trong entity thế nào?**
+**1. How does an entity listener differ from an in-entity callback?**
 
-Callback trong entity là method của chính entity; listener là class bên ngoài nhận entity đang có sự kiện.
+An in-entity callback is a method on the entity itself; a listener is an external class receiving the entity undergoing the event.
 
-**2. Annotation nào đăng ký listener classes cho entity?**
+**2. Which annotation registers listener classes on an entity?**
 
 `@EntityListeners`.
 
-**3. Listener class có @PrePersist tự động áp mọi entity không?**
+**3. Does a listener class with `@PrePersist` automatically apply to every entity?**
 
-Không. Phải được đăng ký theo metadata phù hợp.
+No. It must be registered via appropriate metadata.
 
-**4. Listener có thể được dùng lại cho nhiều entities không?**
+**4. Can a listener be reused across multiple entities?**
 
-Có, qua nhiều đăng ký `@EntityListeners` hoặc mapped superclass/default metadata.
+Yes, via multiple `@EntityListeners` registrations or mapped superclass/default metadata.
 
-**5. Một cách đặt audit fields dùng chung là gì?**
+**5. What is one way to place shared audit fields?**
 
-Dùng `@MappedSuperclass` với các persistent fields và callback hoặc listener registration kế thừa.
+Use a `@MappedSuperclass` with persistent fields and inherited callbacks or listener registration.
 
-**6. Cách đăng ký default listener cấp persistence unit chuẩn là gì?**
+**6. What is the standard way to register a persistence-unit-level default listener?**
 
-XML metadata `orm.xml` với `persistence-unit-defaults` / `entity-listeners`.
+`orm.xml` metadata with `persistence-unit-defaults` / `entity-listeners`.
 
-**7. @ExcludeDefaultListeners dùng để làm gì?**
+**7. What is `@ExcludeDefaultListeners` used for?**
 
-Loại default listeners áp dụng cho entity theo semantics JPA.
+Excluding default listeners applied to an entity per JPA semantics.
 
-**8. @ExcludeSuperclassListeners dùng để làm gì?**
+**8. What is `@ExcludeSuperclassListeners` used for?**
 
-Loại inherited entity listener classes theo quy tắc của JPA.
+Excluding inherited entity listener classes per JPA rules.
 
-**9. Hai annotation exclude có phải hoàn toàn giống nhau không?**
+**9. Are the two exclude annotations completely identical?**
 
-Không. Chúng nhắm tới hai nhóm listeners khác nhau.
+No. They target two distinct listener groups.
 
-**10. Method callback trong entity có nhận một tham số Object không?**
+**10. Does an in-entity callback method accept an `Object` parameter?**
 
-Không; callback method đặt trực tiếp trong entity dùng chữ ký không tham số.
+No; callback methods placed directly in an entity use a no-argument signature.
 
-**11. Callback method trong listener thường nhận gì?**
+**11. What does a callback method in a listener typically receive?**
 
-Entity object đang trải qua sự kiện lifecycle.
+The entity object undergoing the lifecycle event.
 
-**12. Tên method là beforePersist có đủ để nó tự chạy không?**
+**12. Is naming a method `beforePersist` enough for it to run automatically?**
 
-Không. Cần lifecycle annotation hoặc XML metadata đúng.
+No. A lifecycle annotation or valid XML metadata is required.
 
-**13. @PostPersist có nghĩa dữ liệu đã commit bền vững không?**
+**13. Does `@PostPersist` mean the data is durably committed?**
 
-Không.
+No.
 
-**14. Có nên gửi email trong @PostPersist không?**
+**14. Should you send emails in `@PostPersist`?**
 
-Không khi cần gắn với transaction commit; nên dùng after-commit/outbox.
+No when it must be tied to transaction commit; use after-commit/outbox instead.
 
-**15. @PreUpdate có luôn chạy mỗi lần service.save() không?**
+**15. Does `@PreUpdate` always run on every `service.save()` call?**
 
-Không. Nó gắn với lifecycle update thực tế và flush/dirty state.
+No. It depends on the actual update lifecycle, flush, and dirty state.
 
-**16. @PostLoad có thể chạy mỗi lần gọi find cùng ID trong một EntityManager không?**
+**16. Does `@PostLoad` run on every `find` call for the same ID within one EntityManager?**
 
-Không được giả định; persistence context có thể trả managed instance sẵn có.
+Do not assume so; the persistence context may return an already-managed instance.
 
-**17. @PrePersist có chắc đọc được generated IDENTITY ID không?**
+**17. Is `@PrePersist` guaranteed to see a generated IDENTITY ID?**
 
-Không.
+No.
 
-**18. Bulk JPQL UPDATE có kích hoạt @PreUpdate từng row không?**
+**18. Does a bulk JPQL UPDATE trigger `@PreUpdate` for every row?**
 
-Không theo managed-entity lifecycle thông thường.
+Not under the ordinary managed-entity lifecycle.
 
-**19. Callback có nên gọi repository khác và mở transaction mới không?**
+**19. Should a callback invoke another repository and open a new transaction?**
 
-Không nên cho thiết kế portable, dễ dự đoán; hãy điều phối ở service.
+No, not for a portable, predictable design; orchestrate in services.
 
-**20. Vì sao shared listener nên stateless?**
+**20. Why should shared listeners be stateless?**
 
-Vì vòng đời/sự tái sử dụng instances và concurrent callbacks không nên phụ thuộc mutable request state.
+Because instance lifecycle/reuse and concurrent callbacks must not depend on mutable request state.
 
-**21. Interface AuditStamped có tự map columns không?**
+**21. Does an `AuditStamped` interface map columns automatically?**
 
-Không. Entity vẫn cần persistent fields/mapping phù hợp.
+No. Entities still need corresponding persistent fields/mappings.
 
-**22. @MappedSuperclass dùng để làm gì?**
+**22. What is `@MappedSuperclass` used for?**
 
-Chia sẻ metadata và state mapping cho subclasses, có thể chia sẻ callback/registration.
+Sharing metadata and state mappings with subclasses, optionally sharing callbacks or listener registrations.
 
-**23. Nếu có default listener và entity listener, có thể cả hai chạy không?**
+**23. If both a default listener and an entity listener exist, can both run?**
 
-Có, nếu không bị exclusion hoặc metadata khác điều chỉnh.
+Yes, unless adjusted by exclusions or other metadata.
 
-**24. Vì sao không nên để nhiều listeners phụ thuộc lẫn nhau phức tạp?**
+**24. Why shouldn't multiple listeners have complex interdependencies?**
 
-Vì thứ tự callback biến thành hidden business workflow khó duy trì và kiểm thử.
+Because callback ordering turns into a hidden business workflow that is hard to maintain and test.
 
-**25. Annotation @EntityListeners có thể khai báo nhiều classes không?**
+**25. Can `@EntityListeners` declare multiple classes?**
 
-Có, bằng danh sách classes trong annotation.
+Yes, via a list of classes in the annotation.
 
-**26. Hibernate event listener SPI có phải @EntityListeners chuẩn JPA không?**
+**26. Is the Hibernate event listener SPI the standard JPA `@EntityListeners`?**
 
-Không; đó là extension của provider.
+No; that is a provider extension.
 
-**27. Unit test trực tiếp gọi listener có chứng minh JPA metadata được load không?**
+**27. Does a unit test calling a listener directly prove JPA metadata is loaded?**
 
-Không; cần integration test qua EntityManager.
+No; an integration test through `EntityManager` is needed.
 
-**28. Khi nào nên chọn listener riêng?**
+**28. When should you choose a dedicated listener?**
 
-Khi rule gắn với một entity hoặc nhóm entity rất cụ thể.
+When rules belong to a single entity or a very specific entity group.
 
-**29. Khi nào nên chọn listener dùng chung?**
+**29. When should you choose a shared listener?**
 
-Khi một logic có cùng ý nghĩa cho nhiều entities và có contract chung rõ ràng.
+When logic carries the same meaning for multiple entities with a clear shared contract.
 
-**30. Khi nào default listener đáng cân nhắc?**
+**30. When is a default listener worth considering?**
 
-Khi policy thật sự phổ biến trong persistence unit và ngoại lệ được xử lý rõ.
+When a policy is genuinely universal across the persistence unit and exceptions are cleanly handled.
 
-## 30. Tình huống tổng hợp: hệ thống đơn hàng và audit
+## 30. Comprehensive scenario: order and audit system
 
-Một ứng dụng có:
+An application has:
 
 ```text
 Customer
@@ -2153,16 +2153,16 @@ AuditEvent
 OutboxEvent
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Customer, Product, PurchaseOrder, OrderLine cần timestamps.
-2. PurchaseOrder phải có `reference` hợp lệ trước insert/update.
-3. AuditEvent và OutboxEvent không bị một global listener audit làm phát sinh recursion hoặc timestamp policy không cần thiết.
-4. Khi Order được tạo thành công, hệ thống sẽ gửi thông báo.
-5. Bulk update trạng thái Products phải giữ audit data đúng.
-6. Các callback phải dễ kiểm thử và có phạm vi rõ.
+1. Customer, Product, PurchaseOrder, and OrderLine need timestamps.
+2. PurchaseOrder must have a valid `reference` before insert/update.
+3. AuditEvent and OutboxEvent must not trigger recursion or unwanted timestamp policies from a global audit listener.
+4. When an Order is created successfully, the system sends a notification.
+5. Bulk status updates on Products must keep audit data accurate.
+6. Callbacks must be easy to test and clearly scoped.
 
-### 30.1. Lựa chọn kiến trúc
+### 30.1. Architectural choice
 
 ```text
 @MappedSuperclass AuditTrackedEntity
@@ -2178,16 +2178,16 @@ Yêu cầu:
 
 AuditEvent
    |
-   +-- Không dùng AuditTrackedEntity nếu không phù hợp
+   +-- Do not extend AuditTrackedEntity if inappropriate
 
 OutboxEvent
    |
-   +-- Được tạo bởi domain service trong transaction
+   +-- Created by the domain service inside the transaction
 ```
 
-Đây là **một phương án**, không phải cấu trúc bắt buộc. Nếu dự án không thích class inheritance, có thể dùng interface + explicit listener registrations.
+This is **one approach**, not a mandatory structure. If a project dislikes class inheritance, interfaces plus explicit listener registrations can be used instead.
 
-### 30.2. Luồng tạo PurchaseOrder
+### 30.2. Flow for creating a PurchaseOrder
 
 ```text
 HTTP POST /orders
@@ -2221,17 +2221,17 @@ Flush / Commit
               No durable outbox event
 ```
 
-### 30.3. Vì sao OrderRulesListener chỉ kiểm tra rule đơn giản?
+### 30.3. Why does `OrderRulesListener` only check simple rules?
 
-Đơn hàng đã được service kiểm tra quan hệ phức tạp (khách hàng, kho, quyền và transaction). Listener chỉ giữ invariant nội tại, ví dụ reference không rỗng. Không để listener tự gọi database để làm lại toàn bộ service workflow.
+The order has already had complex relationships (customer, inventory, permissions, and transactions) verified by the service. The listener only guards intrinsic invariants such as non-empty `reference`. Do not let the listener call the database to redo the entire service workflow.
 
-### 30.4. Vì sao không đặt email trong PostPersist?
+### 30.4. Why not send email inside PostPersist?
 
-Vì callback có thể chạy trước commit. Ghi outbox trong cùng transaction giúp thông báo phụ thuộc vào kết quả commit theo cách tin cậy hơn.
+Because the callback can execute before commit. Writing to the outbox in the same transaction makes notifications depend on the commit outcome far more reliably.
 
-### 30.5. Bulk update Products
+### 30.5. Bulk updating Products
 
-Một job:
+A job:
 
 ```jpql
 UPDATE Product p
@@ -2239,55 +2239,55 @@ SET p.active = false
 WHERE p.discontinued = true
 ```
 
-không được giả định sẽ tự chạy `AuditStampListener.@PreUpdate` từng Product. Job cần cập nhật audit columns theo rule phù hợp và giải quyết persistence context/cache nếu cần.
+must not assume `AuditStampListener.@PreUpdate` will run automatically per Product. The job must update audit columns per policy and handle persistence context/cache synchronization if needed.
 
-### 30.6. Integration tests bắt buộc ở tầng kiến trúc
+### 30.6. Required integration tests at the architectural level
 
-- Persist Order gọi audit và rules một cách chính xác.
-- Persist Product không gọi OrderRulesListener.
-- Outbox chỉ được commit khi transaction thành công.
-- Excluded entities không nhận default policy ngoài ý muốn.
-- Bulk jobs duy trì audit fields theo chính sách.
-- Có thể thay provider mà metadata lifecycle chuẩn vẫn có semantics mong muốn.
+- Persisting Order invokes both audit and rules correctly.
+- Persisting Product does not invoke OrderRulesListener.
+- Outbox is committed only when the transaction succeeds.
+- Excluded entities do not receive unintended default policies.
+- Bulk jobs maintain audit fields per policy.
+- Providers can be swapped while standard lifecycle metadata retains expected semantics.
 
-## 31. Ghi nhớ cuối bài
+## 31. Key takeaways
 
-JPA cung cấp cơ chế callback sự kiện vòng đời linh hoạt, nhưng điểm quan trọng nhất là **đăng ký đúng phạm vi**:
+JPA offers a flexible lifecycle event callback mechanism, yet the most critical factor is **registering at the right scope**:
 
 ```java
-// Listener riêng hoặc một trong nhiều listener:
+// Dedicated listener or one of several listeners:
 @EntityListeners(OrderRulesListener.class)
 
-// Nhiều listeners:
+// Multiple listeners:
 @EntityListeners({
     AuditStampListener.class,
     OrderRulesListener.class
 })
 
-// Không sử dụng default listener:
+// Do not use default listeners:
 @ExcludeDefaultListeners
 
-// Không kế thừa superclass listeners:
+// Do not inherit superclass listeners:
 @ExcludeSuperclassListeners
 ```
 
-Với nhu cầu dùng chung:
+For shared needs:
 
-- Gắn cùng listener class lên nhiều entities.
-- Hoặc dùng `@MappedSuperclass` để chia sẻ metadata/registration.
-- Hoặc dùng `orm.xml` để khai báo default listener cho persistence unit khi chính sách thật sự có phạm vi rộng.
+- Attach the same listener class across multiple entities.
+- Or use `@MappedSuperclass` to share metadata/registration.
+- Or use `orm.xml` to declare a persistence-unit default listener when the policy truly has broad scope.
 
-Những nguyên tắc cần giữ:
+Principles to uphold:
 
-1. **Một listener class không tự được kích hoạt nếu chưa được đăng ký** theo metadata.
-2. **Listener riêng** phù hợp quy tắc của một entity; **listener dùng chung** phù hợp chính sách nhiều entity; **default listener** là cấu hình rộng cấp persistence unit.
-3. **Thứ tự listeners và inheritance** có thể ảnh hưởng hành vi; dùng `@ExcludeDefaultListeners` và `@ExcludeSuperclassListeners` đúng nhóm.
-4. **Callback trong entity** có chữ ký khác callback trong listener class.
-5. **Callback nên ngắn, stateless, tập trung vào state của entity** và tránh điều phối nhiều entity/transactions từ bên trong.
-6. **@PostPersist/@PostUpdate/@PostRemove không có nghĩa sau commit**; dùng outbox hoặc cơ chế after-commit cho side effects bên ngoài.
-7. **Bulk JPQL/native SQL/external writers không tự kích hoạt lifecycle callbacks từng entity**; cần bảo đảm audit consistency ở những đường ghi đó.
-8. **Không nhầm @PreUpdate với một lời gọi save()**; callback phụ thuộc lifecycle update và flush.
-9. **Kiểm thử registration bằng EntityManager thật**, không chỉ tự gọi listener method trong unit test.
-10. **Tách business workflow khỏi persistence callback** để giảm phụ thuộc vào thứ tự ngầm và tránh lỗi concurrency.
+1. **A listener class does not fire automatically unless registered** via metadata.
+2. **Dedicated listeners** fit single-entity rules; **shared listeners** fit multi-entity policies; **default listeners** are broad persistence-unit configurations.
+3. **Listener ordering and inheritance** affect behavior; apply `@ExcludeDefaultListeners` and `@ExcludeSuperclassListeners` to the right groups.
+4. **In-entity callbacks** have a different signature from listener class callbacks.
+5. **Callbacks should be short, stateless, and focused on the entity's own state**, avoiding coordinating multiple entities or transactions internally.
+6. **`@PostPersist`/`@PostUpdate`/`@PostRemove` do not mean after commit**; use an outbox or after-commit mechanism for external side effects.
+7. **Bulk JPQL/native SQL/external writers do not automatically fire per-entity lifecycle callbacks**; ensure audit consistency on those write paths.
+8. **Do not confuse `@PreUpdate` with calling `save()`**; callbacks depend on update lifecycle and flush.
+9. **Test registration with a real `EntityManager`**, not just calling listener methods manually in unit tests.
+10. **Separate business workflows from persistence callbacks** to avoid hidden ordering dependencies and concurrency bugs.
 
-Khi được dùng đúng, listener riêng và listener dùng chung giúp code JPA rõ ràng, ít lặp, dễ tái sử dụng và dễ quản lý hơn. Khi phạm vi được đăng ký quá rộng hoặc callback bị dùng như một transaction/event bus, chúng có thể tạo side effects khó dự đoán. Hãy thiết kế listeners như **các hook vòng đời nhỏ và có hợp đồng rõ**, không phải nơi thay thế domain service hoặc transaction manager.
+When used properly, dedicated and shared listeners make JPA code cleaner, less repetitive, more reusable, and easier to manage. When registered too broadly or abused as a transaction/event bus, they produce unpredictable side effects. Design listeners as **small lifecycle hooks with clear contracts**, never as replacements for domain services or transaction managers.

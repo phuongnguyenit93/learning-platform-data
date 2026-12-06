@@ -1,243 +1,243 @@
-# Chọn nhóm đối chứng và nhóm thử nghiệm có ý nghĩa vận hành
+# Selecting Operationally Meaningful Control and Treatment Groups
 
-> **Chương:** Triển khai Canary  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu về downtime, tài nguyên và mức rủi ro. Người học thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Canary Deployment  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — comparing Recreate, Rolling Update, Blue-Green, and Canary based on downtime, resource, and risk requirements. Learners practice shifting traffic, checking health, observing releases, ensuring data compatibility, and rolling back on Kubernetes or cloud.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vai trò của **nhóm đối chứng (control/stable)** và **nhóm thử nghiệm (treatment/canary)** trong một đợt phát hành Canary.
-2. Chọn đơn vị phân nhóm phù hợp: request, session, người dùng, tenant, vùng, partition hoặc nhóm worker.
-3. Thiết kế nhóm thử nghiệm đủ đại diện cho hành vi và tải thực tế, đồng thời giới hạn phạm vi ảnh hưởng khi bản mới có lỗi.
-4. Dùng phân tầng, phân bổ ngẫu nhiên hoặc định tuyến ổn định để tránh sai lệch khi so sánh hai nhóm.
-5. Chọn chỉ số sức khỏe, chỉ số nghiệp vụ, mẫu số và khoảng quan sát phù hợp.
-6. Phân biệt Canary phục vụ an toàn phát hành với A/B testing phục vụ đánh giá thay đổi sản phẩm.
-7. Xây dựng kế hoạch tăng tỷ lệ, dừng, rollback hoặc mở rộng phát hành dựa trên bằng chứng.
+1. Explain the roles of the **control (stable) group** and the **treatment (canary) group** in a Canary release.
+2. Select an appropriate assignment unit: request, session, user, tenant, region, partition, or worker group.
+3. Design a treatment group representative enough of real behavior and load while limiting blast radius if the new version has bugs.
+4. Use stratification, randomization, or consistent routing to avoid bias when comparing the two groups.
+5. Choose appropriate health metrics, business metrics, denominators, and observation windows.
+6. Distinguish Canary for release safety from A/B testing for product change evaluation.
+7. Build a plan to ramp up, pause, roll back, or expand a release based on evidence.
 
-## 1. Vì sao cần nhóm đối chứng và nhóm thử nghiệm?
+## 1. Why do we need a control group and a treatment group?
 
-Canary là cách đưa phiên bản mới đến một phần traffic hoặc workload trước khi mở rộng cho toàn bộ hệ thống. Trong thời gian đó, phiên bản ổn định tiếp tục phục vụ phần còn lại. Việc chạy đồng thời tạo cơ hội so sánh hành vi của hai phiên bản trong cùng điều kiện vận hành.
+Canary is a way of exposing a new version to a portion of traffic or workloads before expanding to the entire system. During that time, the stable version continues serving the rest. Running concurrently provides an opportunity to compare the behavior of both versions under the same operating conditions.
 
-Ví dụ, một API tìm kiếm đang chạy phiên bản v1. Nhóm phát triển phát hành v2 với thay đổi thuật toán xếp hạng và truy vấn database. Nếu chỉ nhìn tổng error rate toàn hệ thống, lỗi tăng ở v2 có thể bị che khuất bởi phần lớn request vẫn đi vào v1. Nếu chỉ kiểm tra một vài request thủ công, nhóm vận hành có thể bỏ qua tải cao, dữ liệu hiếm hoặc thiết bị có hành vi khác biệt.
+For example, a search API is running version v1. The development team releases v2 with changes to the ranking algorithm and database queries. If you only look at the system-wide error rate, increased errors in v2 can be masked because most requests still go to v1. If you only check a few manual requests, the operations team may miss high load, edge-case data, or devices with different behavior.
 
-Canary cần hai nhóm được xác định rõ:
+Canary requires two clearly defined groups:
 
-- **Nhóm đối chứng (control/stable):** traffic hoặc workload tiếp tục chạy phiên bản đang ổn định, cung cấp mốc so sánh trong cùng thời gian.
-- **Nhóm thử nghiệm (treatment/canary):** nhóm được định tuyến tới phiên bản mới, nơi nhóm phát hành quan sát lỗi, độ trễ, tài nguyên và kết quả nghiệp vụ.
+- **Control/stable group:** traffic or workload continuing on the currently stable version, providing a contemporaneous comparison baseline.
+- **Treatment/canary group:** the group routed to the new version, where the release team observes errors, latency, resources, and business outcomes.
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ```mermaid
 flowchart TD
-    A[Traffic đủ điều kiện] --> B[Quy tắc phân nhóm]
-    B --> C[Nhóm đối chứng]
-    B --> D[Nhóm thử nghiệm]
+    A[Eligible traffic] --> B[Assignment rules]
+    B --> C[Control group]
+    B --> D[Treatment group]
     C --> E[Stable version]
     D --> F[Canary version]
-    E --> G[Metrics theo nhóm]
+    E --> G[Group-segmented metrics]
     F --> G
-    G --> H[So sánh cùng cửa sổ thời gian]
-    H --> I{Đạt guardrails?}
-    I -->|Có| J[Tăng tỷ lệ canary]
-    I -->|Không| K[Pause / đưa traffic về stable]
-    J --> L[Quan sát lại]
+    G --> H[Compare in same time window]
+    H --> I{Guardrails met?}
+    I -->|Yes| J[Increase canary share]
+    I -->|No| K[Pause / shift traffic to stable]
+    J --> L[Observe again]
     L --> I
 ```
 
-**Điều quan trọng:** control và canary phải có thể so sánh được. Nếu canary chỉ nhận request nhẹ, ít người dùng hoặc traffic nội bộ trong khi control nhận tải production phức tạp, chênh lệch metrics không thể hiện chính xác chất lượng phiên bản mới.
+**Key point:** control and canary must be comparable. If canary only receives lightweight requests, few users, or internal traffic while control handles complex production load, metric differences will not accurately reflect the quality of the new version.
 
-## 2. Phân biệt Canary với A/B testing
+## 2. Distinguishing Canary from A/B testing
 
-Hai phương pháp có thể dùng chung kỹ thuật chia traffic, nhưng câu hỏi và tiêu chí thành công khác nhau.
+Both methods may share traffic-splitting techniques, but their questions and success criteria differ.
 
-| Khía cạnh | Canary release | A/B testing |
+| Aspect | Canary release | A/B testing |
 |---|---|---|
-| Câu hỏi chính | Bản mới có an toàn và vận hành ổn định để mở rộng không? | Thay đổi sản phẩm nào tạo kết quả tốt hơn cho mục tiêu đã chọn? |
-| Nhóm đối chứng | Phiên bản stable đang phục vụ | Trải nghiệm/control hiện tại |
-| Nhóm thử nghiệm | Phiên bản candidate mới | Trải nghiệm/treatment mới |
-| Mục tiêu ưu tiên | Error, latency, saturation, dependency và nghiệp vụ không bị suy giảm | Conversion, engagement, retention hoặc chỉ số sản phẩm |
-| Thời gian | Theo giai đoạn rollout, có thể ngắn nếu đủ tín hiệu | Theo thời gian cần thiết để đạt mẫu và quan sát hành vi |
-| Quyết định | Tiếp tục, pause, rollback hoặc forward fix | Chọn phương án, thử nghiệm tiếp hoặc không kết luận |
-| Rủi ro | Giới hạn ảnh hưởng của lỗi release | Tránh kết luận sai về tác động của thay đổi |
+| Primary question | Is the new version safe and operationally stable to expand? | Which product change yields better outcomes for the chosen goal? |
+| Control group | Currently serving stable version | Current experience/control |
+| Treatment group | New candidate version | New experience/treatment |
+| Priority metrics | No degradation in errors, latency, saturation, dependencies, and business flows | Conversion, engagement, retention, or product metrics |
+| Duration | Staged per rollout, can be short if signals are sufficient | Duration needed to reach sample size and observe behavior |
+| Decision | Continue, pause, roll back, or forward fix | Pick winner, continue experimenting, or inconclusive |
+| Risk focus | Limit blast radius of release bugs | Avoid false conclusions about change impact |
 
-Một Canary có thể theo dõi conversion, nhưng không nên chỉ dựa vào conversion để quyết định an toàn. Bản mới có thể tăng conversion trong khi tỷ lệ thanh toán lỗi, độ trễ hoặc chi phí hạ tầng cũng tăng nguy hiểm.
+A Canary may monitor conversion, but safety decisions should not rely on conversion alone. A new version might boost conversion while payment failures, latency, or infrastructure costs also climb dangerously.
 
-A/B testing có thể cần ngẫu nhiên hóa, power thống kê và thời gian chạy dài hơn. Canary tập trung vào an toàn vận hành và có thể dừng ngay khi vượt ngưỡng bảo vệ. Không nên diễn giải một Canary ngắn với ít mẫu như một kết luận thống kê chắc chắn về tác động sản phẩm.
+A/B testing may require randomization, statistical power, and longer runtimes. Canary focuses on operational safety and can stop immediately when guardrails are breached. Do not interpret a short Canary with few samples as a statistically solid conclusion on product impact.
 
-## 3. Chọn đơn vị phân nhóm trước khi chọn tỷ lệ
+## 3. Choose the assignment unit before choosing the percentage
 
-Đơn vị phân nhóm (assignment unit) quyết định nhóm nào nhận phiên bản mới. Đây là lựa chọn quan trọng vì nó ảnh hưởng tính ổn định của trải nghiệm, khả năng so sánh và cách kiểm soát tác dụng phụ.
+The assignment unit determines which group receives the new version. This is an important choice because it affects experience stability, comparability, and how side effects are controlled.
 
-### 3.1. Phân nhóm theo request
+### 3.1. Request-level assignment
 
-Mỗi request được định tuyến độc lập đến stable hoặc canary, ví dụ 95%/5%.
+Each request is independently routed to stable or canary, e.g., 95%/5%.
 
-**Phù hợp khi:**
+**Suitable when:**
 
-- Request tương đối độc lập.
-- Không cần giữ một người dùng ở cùng phiên bản.
-- Dịch vụ stateless hoặc trạng thái được lưu ngoài và tương thích giữa các version.
-- Mục tiêu chính là kiểm tra khả năng xử lý request, latency, error và capacity.
+- Requests are relatively independent.
+- A user does not need to stay on the same version.
+- The service is stateless or state is stored externally and compatible across versions.
+- The main goal is checking request handling, latency, errors, and capacity.
 
-**Rủi ro:**
+**Risks:**
 
-- Cùng một người dùng có thể nhận v1 ở request này và v2 ở request tiếp theo.
-- Cache key, cookie, session hoặc response format có thể khác giữa phiên bản.
-- Kết nối dài/WebSocket/gRPC stream có thể gắn với một backend lâu hơn dự kiến.
-- Request không độc lập có thể tạo sai lệch nếu một thao tác gồm nhiều bước.
+- The same user may get v1 on one request and v2 on the next.
+- Cache keys, cookies, sessions, or response formats may differ between versions.
+- Long-lived connections/WebSockets/gRPC streams may stay bound to one backend longer than expected.
+- Non-independent requests can introduce bias if an action spans multiple steps.
 
-**Ví dụ:** gateway API stateless, request tìm kiếm độc lập, endpoint đọc catalog.
+**Examples:** stateless API gateways, independent search requests, catalog read endpoints.
 
-### 3.2. Phân nhóm theo session
+### 3.2. Session-level assignment
 
-Một session được gắn cố định với stable hoặc canary trong thời gian sống của session.
+A session is pinned to either stable or canary for the lifetime of the session.
 
-**Phù hợp khi:**
+**Suitable when:**
 
-- Một hành trình người dùng gồm nhiều request liên quan.
-- Cần giữ trải nghiệm nhất quán trong một phiên.
-- Có session identifier ổn định và cơ chế định tuyến hỗ trợ affinity.
+- A user journey consists of multiple related requests.
+- Experience consistency is needed within a session.
+- A stable session identifier and affinity-capable routing mechanism exist.
 
-**Rủi ro:**
+**Risks:**
 
-- Session có thể sống lâu hơn thời gian rollout.
-- Cookie hoặc session store có thể bị xóa, hết hạn hoặc thay đổi.
-- Sticky routing có thể tạo phân bố tải không đều.
-- Một người dùng mở nhiều session có thể vào cả hai nhóm.
+- Sessions may outlive the rollout window.
+- Cookies or session stores may be cleared, expire, or change.
+- Sticky routing can create uneven load distribution.
+- A user opening multiple sessions may enter both groups.
 
-**Ví dụ:** quy trình checkout gồm xem giỏ hàng, áp mã giảm giá và thanh toán; phiên tương tác nhiều bước.
+**Examples:** checkout workflows involving cart viewing, coupon application, and payment; multi-step interactive sessions.
 
-### 3.3. Phân nhóm theo người dùng hoặc tenant
+### 3.3. User- or tenant-level assignment
 
-Một user hoặc tenant luôn được gán cùng một phiên bản trong một giai đoạn thử nghiệm.
+A user or tenant is consistently assigned the same version during an experiment phase.
 
-**Phù hợp khi:**
+**Suitable when:**
 
-- Cần trải nghiệm nhất quán qua nhiều session.
-- Có thể dùng user ID hoặc tenant ID để gán cohort.
-- Muốn giới hạn Canary theo nhóm khách hàng hoặc tổ chức.
-- Cần đối chiếu hành vi theo cohort.
+- Consistent experience is needed across multiple sessions.
+- User ID or tenant ID can be used to assign cohorts.
+- You want to limit Canary by customer or organization group.
+- Behavior needs to be reconciled by cohort.
 
-**Rủi ro:**
+**Risks:**
 
-- Tenant lớn có thể tạo phần lớn tải Canary dù số tenant được chọn ít.
-- Nhóm người dùng có hành vi khác nhau có thể gây selection bias.
-- Một tenant có thể có nhiều ứng dụng/client hoặc workload dùng chung dữ liệu.
-- User ID không phải lúc nào cũng có sẵn ở tầng ingress trước khi định tuyến.
+- A large tenant can generate most of the Canary load even if few tenants are selected.
+- User groups with differing behaviors can cause selection bias.
+- One tenant may have multiple applications/clients or workloads sharing data.
+- User ID is not always available at the ingress layer before routing.
 
-**Ví dụ:** thử phiên bản API mới cho 2% tenant, hoặc một nhóm tài khoản nội bộ đã được chọn trước.
+**Examples:** testing a new API version for 2% of tenants, or a pre-selected group of internal accounts.
 
-### 3.4. Phân nhóm theo vùng, cluster hoặc partition
+### 3.4. Region-, cluster-, or partition-level assignment
 
-Định tuyến theo vùng địa lý, cluster, shard, queue partition hoặc nhóm worker.
+Routing by geographic region, cluster, shard, queue partition, or worker group.
 
-**Phù hợp khi:**
+**Suitable when:**
 
-- Muốn cô lập phạm vi triển khai theo topology.
-- Có thể kiểm soát vùng hoặc partition độc lập.
-- Muốn kiểm tra dependency, network và capacity ở một vùng trước khi mở rộng.
+- You want to isolate deployment scope by topology.
+- Regions or partitions can be controlled independently.
+- You want to validate dependencies, networking, and capacity in one region before expanding.
 
-**Rủi ro:**
+**Risks:**
 
-- Vùng Canary có thể có tải, dữ liệu hoặc hành vi khác vùng control.
-- Một partition có thể chứa dữ liệu nóng hoặc tenant lớn.
-- Sự cố vùng/cluster có thể bị nhầm với lỗi phiên bản.
-- Thay đổi consumer group/partition assignment có thể làm mất cân bằng hoặc xử lý trùng.
+- The Canary region may differ in load, data, or behavior from the control region.
+- One partition may contain hot data or a large tenant.
+- Regional/cluster incidents can be mistaken for version bugs.
+- Changing consumer group/partition assignments can cause imbalance or duplicate processing.
 
-**Ví dụ:** phát hành trước ở một region có traffic vừa phải nhưng đủ đại diện, hoặc một nhóm partition được chọn ngẫu nhiên từ nhiều mức tải.
+**Examples:** releasing first in a region with moderate yet representative traffic, or a set of partitions sampled across multiple load tiers.
 
-### 3.5. Bảng chọn đơn vị phân nhóm
+### 3.5. Assignment unit selection table
 
-| Đơn vị | Giữ phiên bản ổn định? | Ưu điểm | Điều cần kiểm soát |
+| Unit | Preserves stable version? | Advantages | What to control |
 |---|---|---|---|
-| Request | Không đảm bảo qua nhiều request | Dễ chia tỷ lệ traffic | Request độc lập, session/cache và connection |
-| Session | Trong một session | Giữ trải nghiệm của một hành trình | Session lifetime, sticky routing |
-| User | Qua nhiều session | So sánh cohort người dùng rõ hơn | Identity, nhiều thiết bị, selection bias |
-| Tenant | Trong phạm vi tổ chức | Giới hạn ảnh hưởng theo khách hàng | Kích thước tenant và phân bố tải |
-| Region/cluster | Theo vùng/cụm | Cô lập topology và hạ tầng | Khác biệt vùng, dữ liệu, network |
-| Partition/queue | Theo luồng hoặc shard | Phù hợp consumer và stream | Ordering, ownership, replay, skew |
+| Request | Not guaranteed across requests | Easy traffic splitting | Independent requests, sessions/caches, and connections |
+| Session | Within one session | Keeps a journey's experience consistent | Session lifetime, sticky routing |
+| User | Across multiple sessions | Clearer user cohort comparison | Identity, multi-device usage, selection bias |
+| Tenant | Within organization scope | Limits impact per customer | Tenant size and load distribution |
+| Region/cluster | By region/cluster | Isolates topology and infrastructure | Regional, data, and network differences |
+| Partition/queue | By stream or shard | Fits consumers and streams | Ordering, ownership, replay, skew |
 
-Không có đơn vị tốt nhất cho mọi hệ thống. Chọn đơn vị nhỏ nhất vẫn giữ được ngữ nghĩa nghiệp vụ và khả năng quan sát. Nếu một người dùng cần trải nghiệm nhất quán, không nên randomize từng request chỉ vì cấu hình router dễ hơn.
+There is no single best unit for every system. Choose the smallest unit that still preserves business semantics and observability. If a user requires a consistent experience, do not randomize every request simply because router configuration is easier.
 
-## 4. Tiêu chí chọn nhóm thử nghiệm có ý nghĩa vận hành
+## 4. Criteria for selecting an operationally meaningful treatment group
 
-Một nhóm Canary tốt cần đồng thời **giới hạn rủi ro** và **đủ đại diện**. Nếu chỉ chọn traffic rất nhỏ nhưng khác biệt hoàn toàn với production, nhóm có thể bỏ lỡ lỗi. Nếu chọn nhóm quá lớn hoặc có dữ liệu/tác dụng phụ nhạy cảm, lỗi có thể gây thiệt hại đáng kể.
+A good Canary group must simultaneously **limit risk** and **be representative**. If you only choose tiny traffic that differs completely from production, the team may miss bugs. If you pick a group that is too large or involves sensitive data/side effects, bugs can cause significant damage.
 
-### 4.1. Tính đại diện của traffic và hành vi
+### 4.1. Representativeness of traffic and behavior
 
-Đánh giá nhóm Canary có bao phủ những đặc tính quan trọng không:
+Evaluate whether the Canary group covers important characteristics:
 
-- Loại request và endpoint thường dùng.
-- Kích thước payload, số bản ghi, độ phức tạp truy vấn.
-- Người dùng mới/cũ, tenant nhỏ/lớn, quyền và loại tài khoản.
-- Web/mobile/API client và các phiên bản client đang hỗ trợ.
-- Vùng, timezone, ngôn ngữ và network condition.
-- Traffic giờ cao điểm, giờ thấp điểm và các đợt burst.
-- Luồng thành công, lỗi, retry, timeout và dữ liệu biên.
+- Commonly used request types and endpoints.
+- Payload sizes, record counts, and query complexity.
+- New/returning users, small/large tenants, permissions, and account types.
+- Web/mobile/API clients and supported client versions.
+- Regions, timezones, languages, and network conditions.
+- Peak traffic, off-peak traffic, and bursts.
+- Success paths, errors, retries, timeouts, and edge-case data.
 
-Không nhất thiết đưa mọi trường hợp hiếm vào Canary đầu tiên. Nhưng cần biết nhóm thử nghiệm có bỏ sót loại traffic nào quan trọng và lên kế hoạch kiểm tra riêng cho các loại đó.
+It is not necessary to include every rare edge case in the first Canary. However, you need to know which important traffic classes the treatment group omits and plan separate checks for them.
 
-### 4.2. Giới hạn bán kính ảnh hưởng
+### 4.2. Limiting the blast radius
 
-Trước khi chọn nhóm, xác định hậu quả nếu bản mới lỗi:
+Before picking the group, determine the consequences if the new version fails:
 
-- Có thể gây mất request hay chỉ làm chậm?
-- Có ghi dữ liệu, trừ tiền, gửi email hoặc phát webhook không?
-- Một lỗi có ảnh hưởng một request, một user, một tenant hay toàn bộ partition?
-- Có thể đảo traffic ngay không?
-- Dữ liệu đã ghi có thể được phiên bản cũ đọc không?
-- Có giới hạn quota hoặc rate limit cho nhóm Canary không?
+- Could it drop requests or only slow them down?
+- Does it write data, charge money, send emails, or fire webhooks?
+- Would a bug affect one request, one user, one tenant, or an entire partition?
+- Can traffic be flipped back immediately?
+- Can written data still be read by the old version?
+- Are there quota or rate limits for the Canary group?
 
-Với nghiệp vụ nhạy cảm, bắt đầu bằng nhóm nhỏ, ít tác dụng phụ hoặc dùng chế độ shadow/dry-run nếu phù hợp. Tuy nhiên, traffic shadow phải ngăn ghi dữ liệu và gọi tác dụng phụ thật; nếu không, nó có thể nhân đôi giao dịch.
+For sensitive business flows, start with a small group with minimal side effects or use shadow/dry-run mode if appropriate. However, shadow traffic must block real data writes and side effects; otherwise, it can duplicate transactions.
 
-### 4.3. Đủ lượng mẫu để quan sát
+### 4.3. Sufficient sample size for observation
 
-Một nhóm Canary quá nhỏ có thể không tạo đủ request để phát hiện lỗi hiếm hoặc đo latency ổn định. Một nhóm lớn hơn làm tăng khả năng quan sát nhưng tăng phạm vi ảnh hưởng.
+A Canary group that is too small may not generate enough requests to detect rare bugs or measure latency stably. A larger group improves observability but increases the blast radius.
 
-Cần xét:
+Consider:
 
-- Request/giây hoặc số job trong cửa sổ quan sát.
-- Tần suất lỗi nền và mức tăng lỗi cần phát hiện.
-- Độ biến động latency.
-- Tỷ lệ request thành công của từng loại nghiệp vụ.
-- Thời gian xử lý job và thời gian hoàn thành một hành trình.
-- Số lượng user/tenant độc lập, không chỉ số request.
+- Requests/second or jobs within the observation window.
+- Baseline error frequency and the error increase to detect.
+- Latency variance.
+- Request success rate per business flow.
+- Job processing time and end-to-end journey completion time.
+- Count of independent users/tenants, not just request counts.
 
-10.000 request từ một tenant lớn không tương đương 10.000 người dùng độc lập. Nếu đơn vị phân nhóm là tenant, số tenant và phân bố quy mô tenant mới là yếu tố quan trọng.
+10,000 requests from one large tenant do not equal 10,000 independent users. If the assignment unit is tenant, the number of tenants and tenant size distribution matter.
 
-### 4.4. Khả năng định tuyến và nhận diện
+### 4.4. Routability and identifiability
 
-Một nhóm chỉ có ý nghĩa nếu router xác định đúng ai thuộc nhóm nào và hệ thống ghi nhận được version đã phục vụ.
+A group is only meaningful if the router accurately identifies who belongs where and the system records which version served the request.
 
-Xác nhận:
+Verify:
 
-- Có khóa phân nhóm ổn định (user/session/tenant/partition ID) không?
-- Quy tắc hash/bucket có đồng nhất giữa các gateway không?
-- Có thể giữ một cohort trong cùng version khi restart router hoặc thay cấu hình không?
-- Có thể nhận biết version ở log, trace, metric và response metadata không?
-- Có thể loại trừ health check, bot, synthetic monitoring hoặc internal traffic khỏi mẫu phân tích không?
-- Có thể đưa một cohort về stable ngay khi cần không?
+- Is there a stable assignment key (user/session/tenant/partition ID)?
+- Are hash/bucketing rules consistent across all gateways?
+- Can a cohort stay on the same version across router restarts or config updates?
+- Is the version identifiable in logs, traces, metrics, and response metadata?
+- Can health checks, bots, synthetic monitoring, or internal traffic be excluded from analysis samples?
+- Can a cohort be reverted to stable immediately when needed?
 
-Không dùng dữ liệu cá nhân nhạy cảm trực tiếp làm routing key. Dùng ID nội bộ hoặc hash có kiểm soát, tránh ghi định danh người dùng vào metric label gây rò rỉ dữ liệu và cardinality tăng cao.
+Do not use sensitive personal data directly as a routing key. Use internal IDs or controlled hashes, and avoid writing user identifiers into metric labels where they cause data leaks and high cardinality.
 
-## 5. Chọn control group tương đương với treatment group
+## 5. Choosing a control group equivalent to the treatment group
 
-### 5.1. So sánh đồng thời
+### 5.1. Concurrent comparison
 
-Control và treatment nên được quan sát trong cùng khoảng thời gian để giảm ảnh hưởng của:
+Control and treatment should be observed during the same time window to reduce the impact of:
 
-- Thay đổi traffic theo giờ.
-- Chiến dịch marketing hoặc sự kiện bất thường.
-- Sự cố dependency xảy ra đồng thời.
-- Thay đổi giá, nội dung, cấu hình hoặc dữ liệu.
-- Tải hệ thống và tình trạng cluster.
+- Hourly traffic variations.
+- Marketing campaigns or anomalous events.
+- Concurrent dependency incidents.
+- Changes in pricing, content, configuration, or data.
+- System load and cluster health.
 
-Nếu so sánh canary buổi sáng với stable của ngày hôm trước, chênh lệch có thể do thời gian hoặc tải, không phải do phiên bản.
+If you compare a morning canary with stable from the previous day, differences may stem from time or load rather than the version.
 
-### 5.2. Phân bổ ngẫu nhiên hoặc hash ổn định
+### 5.2. Randomization or consistent hashing
 
-Khi các đơn vị có thể so sánh, phân bổ ngẫu nhiên giúp giảm thiên lệch chọn mẫu. Trong hệ thống phân tán, thường dùng hash ổn định từ một ID đã chọn:
+When units are comparable, randomization reduces sampling bias. In distributed systems, consistent hashing of a chosen ID is commonly used:
 
 ```text
 bucket = hash(experiment_key + assignment_id) mod 10000
@@ -248,158 +248,158 @@ else:
     route_to_stable()
 ```
 
-Ví dụ 500 basis points tương ứng 5%. Cần dùng cùng một thuật toán, cùng salt/version của quy tắc và cùng assignment ID ở mọi gateway. Không thay salt trong lúc thử nghiệm nếu muốn cohort ổn định.
+For example, 500 basis points corresponds to 5%. The exact same algorithm, rule salt/version, and assignment ID must be used at every gateway. Do not change the salt mid-experiment if you want stable cohorts.
 
-**Không hash theo request ID** nếu mục tiêu là giữ một user hoặc session nhất quán; mỗi request sẽ có thể rơi vào nhóm khác nhau.
+**Do not hash by request ID** if the goal is keeping a user or session consistent; each request may land in a different group.
 
-### 5.3. Phân tầng để tránh lệch mẫu
+### 5.3. Stratification to avoid sample skew
 
-Nếu traffic có nhiều loại khác nhau, chia thành các tầng (strata) trước khi phân nhóm:
+If traffic has distinct classes, divide it into strata before assigning groups:
 
-- Region: Bắc/Nam hoặc từng region cloud.
-- Client: web, iOS, Android, API partner.
-- User type: mới/cũ, free/paid hoặc tier nghiệp vụ.
-- Tenant size: nhỏ/vừa/lớn.
-- Request class: read/write, endpoint phổ biến/hiếm.
-- Traffic class: giờ cao điểm/thấp điểm.
+- Region: North/South or individual cloud regions.
+- Client: web, iOS, Android, partner API.
+- User type: new/returning, free/paid, or business tier.
+- Tenant size: small/medium/large.
+- Request class: read/write, frequent/rare endpoints.
+- Traffic class: peak/off-peak hours.
 
-Sau đó chọn control và canary trong từng tầng theo tỷ lệ phù hợp. Ví dụ không để toàn bộ Canary đến từ web trong khi control có cả mobile và partner API.
+Then select control and canary within each stratum in appropriate proportions. For instance, avoid letting all Canary traffic come from web while control includes mobile and partner APIs.
 
-Phân tầng không có nghĩa là mọi tầng phải có cùng số lượng. Tỷ lệ có thể phản ánh phân bố production, hoặc cố ý oversample một nhóm rủi ro cao nhưng phải phân tích riêng và không gộp kết quả một cách sai lệch.
+Stratification does not mean every stratum must have equal counts. Proportions can reflect production distribution, or intentionally oversample a high-risk group while analyzing separately rather than pooling results misleadingly.
 
-### 5.4. Kiểm tra cân bằng trước khi kết luận
+### 5.4. Check balance before drawing conclusions
 
-So sánh các đặc điểm nền của hai nhóm:
+Compare baseline characteristics of the two groups:
 
-| Đặc điểm | Control | Canary | Câu hỏi |
+| Characteristic | Control | Canary | Question |
 |---|---:|---:|---|
-| Request theo endpoint | Ghi nhận | Ghi nhận | Có cùng cơ cấu endpoint không? |
-| Region | Ghi nhận | Ghi nhận | Một nhóm có tập trung ở vùng riêng không? |
-| Client version | Ghi nhận | Ghi nhận | Canary có nhận client mới hơn không? |
-| Tenant size | Ghi nhận | Ghi nhận | Một tenant lớn có chi phối kết quả không? |
-| Payload size | Ghi nhận | Ghi nhận | Có cùng phân bố kích thước không? |
-| Read/write mix | Ghi nhận | Ghi nhận | Tỷ lệ ghi có cân bằng không? |
-| Traffic rate | Ghi nhận | Ghi nhận | Nhóm nào chịu burst hoặc tải khác? |
+| Requests by endpoint | Recorded | Recorded | Do they have the same endpoint mix? |
+| Region | Recorded | Recorded | Is one group concentrated in a specific region? |
+| Client version | Recorded | Recorded | Is Canary getting newer clients? |
+| Tenant size | Recorded | Recorded | Is one large tenant dominating results? |
+| Payload size | Recorded | Recorded | Do they share the same size distribution? |
+| Read/write mix | Recorded | Recorded | Is the write ratio balanced? |
+| Traffic rate | Recorded | Recorded | Which group experiences bursts or different load? |
 
-Nếu nhóm lệch đáng kể, hãy phân tầng lại, điều chỉnh cách gán cohort hoặc so sánh trong từng tầng. Không cố gắng “sửa” kết quả bằng cách chỉ nhìn một metric tổng hợp.
+If groups are noticeably skewed, re-stratify, adjust cohort assignment, or compare within individual strata. Do not try to "fix" results by looking at a single aggregate metric.
 
-## 6. Chọn kích thước nhóm và tỷ lệ Canary
+## 6. Choosing group size and Canary percentage
 
-### 6.1. Tỷ lệ khởi đầu là giới hạn phơi nhiễm, không phải công thức cố định
+### 6.1. Initial percentage is an exposure limit, not a fixed formula
 
-Một kế hoạch thường tăng theo các bước như:
+A plan typically ramps up in steps such as:
 
-| Giai đoạn | Tỷ lệ traffic candidate minh họa | Mục tiêu |
+| Stage | Illustrative candidate traffic share | Objective |
 |---|---:|---|
-| Smoke / internal | 0.1–1% hoặc nhóm nội bộ được kiểm soát | Xác nhận startup, route, dependency và lỗi nghiêm trọng |
-| Canary nhỏ | 1–5% | Quan sát lỗi, latency, saturation và nghiệp vụ |
-| Canary mở rộng | 10–25% | Kiểm tra thêm loại traffic và mức tải |
-| Gần toàn tải | 50% | Đánh giá khả năng chịu tải và hành vi khi hai version cùng chạy |
-| Promote | 100% | Hoàn tất phát hành, tiếp tục theo dõi sau rollout |
+| Smoke / internal | 0.1–1% or controlled internal group | Confirm startup, routing, dependencies, and critical errors |
+| Small Canary | 1–5% | Observe errors, latency, saturation, and business flows |
+| Expanded Canary | 10–25% | Test additional traffic classes and load levels |
+| Near full load | 50% | Evaluate load capacity and behavior with both versions running |
+| Promote | 100% | Complete release, continue post-rollout monitoring |
 
-Các mức trên chỉ là ví dụ. Với dịch vụ có tải lớn, 1% có thể vẫn là hàng nghìn request mỗi giây; với dịch vụ ít traffic, 1% có thể không đủ mẫu trong nhiều giờ. Chọn theo request rate, số cohort, rủi ro và mục tiêu phát hiện lỗi.
+These levels are examples only. For a high-load service, 1% can still be thousands of requests per second; for a low-traffic service, 1% may not yield enough samples for hours. Choose based on request rate, cohort count, risk, and error detection goals.
 
-### 6.2. Cân bằng giữa mẫu và rủi ro
+### 6.2. Balancing sample size and risk
 
-Cần xác định hai giới hạn:
+Define two bounds:
 
-- **Mức tối thiểu có ý nghĩa:** số request/user/job đủ để quan sát tín hiệu mục tiêu.
-- **Mức tối đa chấp nhận được:** số request/user/job và tác động nghiệp vụ có thể chịu nếu candidate lỗi.
+- **Meaningful minimum:** enough requests/users/jobs to observe target signals.
+- **Maximum acceptable exposure:** the number of requests/users/jobs and business impact tolerable if the candidate fails.
 
-Nếu mức tối thiểu lớn hơn mức tối đa, không nên đơn giản tăng Canary. Hãy giảm tác dụng phụ, dùng shadow traffic an toàn, kiểm thử synthetic, chọn một luồng ít rủi ro hơn hoặc cải thiện instrumentation.
+If the minimum exceeds the maximum, do not simply increase Canary share. Reduce side effects, use safe shadow traffic, run synthetic tests, pick a lower-risk flow, or improve instrumentation.
 
-### 6.3. Thời gian quan sát phải theo chu kỳ nghiệp vụ
+### 6.3. Observation time must follow the business cycle
 
-Không chỉ đặt thời gian theo phút:
+Do not set duration solely in minutes:
 
-- API đồng bộ có thể phát hiện lỗi kỹ thuật trong vài phút nếu đủ traffic.
-- Checkout có thể cần theo dõi đến khi đơn hàng hoàn tất và đối soát.
-- Worker có thể cần chờ một chu kỳ job hoặc đủ số thông điệp.
-- Batch ban đêm cần chờ dữ liệu đầu ra và đối chiếu.
-- Tác vụ định kỳ hàng tuần có thể cần môi trường thử nghiệm riêng để không chờ cả tuần mới có tín hiệu.
+- Synchronous APIs may surface technical errors within minutes if traffic is sufficient.
+- Checkout may need tracking until order completion and reconciliation.
+- Workers may need to wait for a job cycle or sufficient message volume.
+- Nightly batches require waiting for output data and reconciliation.
+- Weekly scheduled tasks may need a dedicated test environment so you do not wait a week for signals.
 
-Không mở rộng khi chưa quan sát hết luồng nghiệp vụ quan trọng. Nếu không thể chờ hết chu kỳ, cần ghi rõ phần chưa được kiểm chứng và dùng biện pháp kiểm thử bù.
+Do not expand before observing key business cycles. If waiting for a full cycle is impossible, document unverified parts and use compensating test measures.
 
-### 6.4. Mẫu và ý nghĩa thống kê
+### 6.4. Sample size and statistical significance
 
-Với chỉ số tỷ lệ như lỗi hoặc conversion, một vài trường hợp thành công/thất bại không đủ để kết luận. Cần xác định:
+For rate metrics such as error or conversion rates, a few successes/failures are insufficient to conclude. Define:
 
-- Baseline của control.
-- Mức suy giảm tối đa chấp nhận được (non-inferiority margin hoặc guardrail).
-- Số mẫu và độ biến động.
-- Mức tin cậy/power nếu cần kết luận thống kê.
-- Cách xử lý kiểm tra nhiều lần khi xem kết quả liên tục.
+- Control baseline.
+- Maximum acceptable degradation (non-inferiority margin or guardrail).
+- Sample size and variance.
+- Confidence level/power if statistical conclusions are needed.
+- How to handle repeated peeking when monitoring continuously.
 
-Canary vận hành thường dùng ngưỡng an toàn và phát hiện bất thường, không nhất thiết là thử nghiệm thống kê đầy đủ. Nếu mục tiêu là tuyên bố thay đổi làm tăng conversion, cần thiết kế A/B test đúng phương pháp thay vì kết luận từ một Canary nhỏ.
+Operational Canaries typically rely on safety thresholds and anomaly detection rather than full statistical hypothesis tests. If the goal is claiming a change improves conversion, design a proper A/B test instead of concluding from a small Canary.
 
-## 7. Metrics cần thu thập theo nhóm
+## 7. Metrics to collect per group
 
-### 7.1. Kỹ thuật và vận hành
+### 7.1. Technical and operational metrics
 
-| Nhóm metric | Ví dụ | Dùng để |
+| Metric group | Examples | Used to |
 |---|---|---|
-| Availability | Ready/Available, request success | Xác định candidate có phục vụ ổn định |
-| Error | 4xx/5xx, exception, timeout, retry | Phát hiện lỗi mới hoặc lỗi tăng |
-| Latency | p50/p95/p99, duration theo endpoint | Nhận biết regression hiệu năng |
-| Saturation | CPU, memory, throttling, connection pool | Phát hiện thiếu tài nguyên |
-| Dependency | DB latency, cache miss, queue lag | Phát hiện áp lực lan sang hệ thống phụ thuộc |
-| Runtime | Restart, OOMKilled, probe failure | Phát hiện bất ổn ở Pod |
-| Cost | CPU-seconds, memory, request cost | Nhận biết candidate tăng chi phí |
+| Availability | Ready/Available, request success | Determine whether candidate serves stably |
+| Error | 4xx/5xx, exceptions, timeouts, retries | Detect new or rising errors |
+| Latency | p50/p95/p99, duration by endpoint | Identify performance regressions |
+| Saturation | CPU, memory, throttling, connection pool | Detect resource exhaustion |
+| Dependency | DB latency, cache miss, queue lag | Detect pressure cascading to dependencies |
+| Runtime | Restarts, OOMKilled, probe failures | Detect Pod instability |
+| Cost | CPU-seconds, memory, request cost | Detect increased resource cost in candidate |
 
-### 7.2. Business metrics và tính đúng đắn
+### 7.2. Business metrics and correctness
 
-Tùy nghiệp vụ, có thể theo dõi:
+Depending on the domain, track:
 
-- Tỷ lệ checkout hoàn tất.
-- Tỷ lệ thanh toán thành công và số giao dịch cần đối soát.
-- Số đơn tạo trùng hoặc mất trạng thái.
-- Tỷ lệ tìm kiếm không có kết quả, kết quả lỗi hoặc sai định dạng.
-- Tỷ lệ job hoàn thành, retry và dead-letter.
-- Tỷ lệ webhook được xác nhận.
-- Tính toàn vẹn dữ liệu, số bản ghi chênh lệch hoặc lỗi schema.
+- Checkout completion rate.
+- Payment success rate and transactions needing reconciliation.
+- Duplicate orders or lost state counts.
+- Zero-result searches, malformed results, or search errors.
+- Job completion, retry, and dead-letter rates.
+- Webhook acknowledgment rate.
+- Data integrity, record discrepancies, or schema errors.
 
-Metric nghiệp vụ cần có **mẫu số** rõ. Ví dụ “10 thanh toán lỗi” không thể diễn giải nếu không biết tổng số lần thanh toán của từng nhóm.
+Business metrics require clear **denominators**. For example, "10 failed payments" cannot be interpreted without knowing the total payment attempts for each group.
 
-### 7.3. Gắn nhãn version và cohort
+### 7.3. Tagging version and cohort
 
-Log/trace/metrics nên nhận diện tối thiểu:
+Logs/traces/metrics should identify at minimum:
 
-- Service và release version.
-- Stable/canary cohort hoặc route.
-- Region/cluster khi cần.
+- Service and release version.
+- Stable/canary cohort or route.
+- Region/cluster when applicable.
 - Endpoint/request class.
-- Kết quả nghiệp vụ và trạng thái lỗi.
+- Business outcome and error status.
 
-Không đưa user ID, email, số điện thoại hoặc dữ liệu nhạy cảm vào label metric. Label có cardinality cao có thể làm hệ thống monitoring tốn tài nguyên và khó truy vấn. Dùng trace/log có kiểm soát để điều tra chi tiết, metric chỉ giữ chiều phân nhóm có cardinality phù hợp.
+Do not include user ID, email, phone number, or sensitive data in metric labels. High-cardinality labels make monitoring systems expensive and slow to query. Use controlled traces/logs for deep investigation; keep only bounded-cardinality grouping dimensions in metrics.
 
-### 7.4. So sánh với baseline và control
+### 7.4. Comparing against baseline and control
 
-Đừng chỉ so canary với ngưỡng tuyệt đối. Ví dụ p95 latency 300 ms có thể bình thường ở một endpoint nhưng rất xấu ở endpoint khác.
+Do not compare canary solely against absolute thresholds. For example, 300 ms p95 latency might be normal on one endpoint but terrible on another.
 
-Đánh giá theo:
+Evaluate against:
 
-1. Control và canary trong cùng cửa sổ thời gian.
-2. Baseline trước phát hành ở tải tương đương.
-3. Chênh lệch tuyệt đối và tương đối.
-4. Từng endpoint/cohort quan trọng, không chỉ tổng hợp.
-5. Tác động lên dependency và các dịch vụ liên quan.
+1. Control and canary in the same time window.
+2. Pre-release baseline at comparable load.
+3. Absolute and relative differences.
+4. Individual critical endpoints/cohorts, not just aggregates.
+5. Impact on dependencies and related services.
 
-Nếu cả control và canary cùng tăng lỗi, có thể là sự cố dependency hoặc traffic chung. Nếu chỉ canary xấu hơn, khả năng liên quan version tăng lên nhưng vẫn cần kiểm tra sai lệch cohort, node placement và route.
+If both control and canary see rising errors, the cause may be a shared dependency or general traffic event. If only canary degrades, version involvement is more likely, though cohort skew, node placement, and routing should still be checked.
 
-## 8. Định tuyến cohort ổn định trên Kubernetes hoặc cloud
+## 8. Stable cohort routing on Kubernetes or cloud
 
-Kubernetes Service cơ bản phân phối kết nối đến các endpoint đủ điều kiện; nó không tự cung cấp một chính sách Canary theo user/tenant với cohort ổn định. Cần chọn cơ chế routing phù hợp.
+A basic Kubernetes Service distributes connections to eligible endpoints; it does not natively provide a user/tenant Canary policy with stable cohorts. Choose an appropriate routing mechanism.
 
-### 8.1. Hai Deployment và hai Service
+### 8.1. Two Deployments and two Services
 
-Mẫu triển khai thường có hai Deployment:
+A common deployment pattern uses two Deployments:
 
-- Stable: chạy image đang phục vụ.
-- Canary: chạy image candidate.
+- Stable: runs the currently serving image.
+- Canary: runs the candidate image.
 
-Mỗi Deployment có Service riêng hoặc được quản lý bởi một rollout controller. Ingress, gateway, service mesh hoặc progressive delivery controller chịu trách nhiệm điều hướng.
+Each Deployment has its own Service or is managed by a rollout controller. An ingress, gateway, service mesh, or progressive delivery controller handles traffic steering.
 
-Ví dụ hai Service:
+Example with two Services:
 
 ```yaml
 apiVersion: v1
@@ -429,11 +429,11 @@ spec:
       targetPort: 8080
 ```
 
-Hai Service tách endpoint stable và canary. Việc phân chia tỷ lệ traffic và cohort phải do lớp routing phía trước thực hiện.
+The two Services separate stable and canary endpoints. Traffic ratio splitting and cohort routing must be performed by the routing layer in front.
 
-### 8.2. Chia traffic theo tỷ lệ ở lớp gateway
+### 8.2. Percentage-based traffic splitting at the gateway layer
 
-Ví dụ cấu hình Istio VirtualService minh họa tỷ lệ 95/5:
+Example Istio VirtualService configuration illustrating a 95/5 split:
 
 ```yaml
 apiVersion: networking.istio.io/v1
@@ -453,19 +453,19 @@ spec:
           weight: 5
 ```
 
-Đây là ví dụ weighted routing ở mức request. Tùy cấu hình gateway, connection reuse và routing policy, tỷ lệ quan sát thực tế có thể lệch khỏi tỷ lệ cấu hình. Nó không tự bảo đảm cùng một user luôn ở cùng nhóm.
+This is an example of request-level weighted routing. Depending on gateway settings, connection reuse, and routing policies, actual observed percentages may differ from configured weights. It does not guarantee the same user stays in the same group.
 
-### 8.3. Định tuyến theo user hoặc tenant ổn định
+### 8.3. Stable routing by user or tenant
 
-Nếu cần giữ cohort, gateway có thể dùng header/cookie đã được xác thực hoặc một khóa định danh nội bộ để gán nhóm. Quy tắc hash cần:
+To preserve cohorts, the gateway can use an authenticated header/cookie or internal identifier to assign groups. The hash rule must ensure:
 
-- Cùng một user/tenant luôn nhận cùng bucket trong thời gian thử nghiệm.
-- Stable/canary được chọn theo bucket có thể kiểm tra và tái lập.
-- Không tin header do client tùy ý gửi nếu header đó có thể tự đưa người dùng vào Canary.
-- Có cách loại trừ nhân viên/test traffic và cách kiểm soát quyền truy cập.
-- Có thể đổi tỷ lệ mà không làm cohort dao động ngoài kế hoạch.
+- The same user/tenant always receives the same bucket during the experiment.
+- Stable/canary selection by bucket is auditable and reproducible.
+- Arbitrary client-sent headers are not trusted if they allow users to force themselves into Canary.
+- Staff/test traffic exclusion and access controls are supported.
+- Percentages can be adjusted without unintended cohort churn.
 
-Ví dụ logic giả mã:
+Example pseudocode logic:
 
 ```text
 assignment_id = verified_tenant_id
@@ -479,11 +479,11 @@ else:
 record_release_cohort(route, release_version)
 ```
 
-Ở ví dụ này, 500/10.000 bucket là 5%. Hash cần được triển khai nhất quán ở gateway; không dùng salt ngẫu nhiên mới mỗi request. Nếu thay salt giữa chừng, user có thể đổi nhóm và làm nhiễu kết quả.
+In this example, 500/10,000 buckets equals 5%. The hash must be implemented consistently at the gateway; do not generate a new random salt per request. Changing the salt mid-rollout can shift users between groups and skew results.
 
-### 8.4. Canary với Argo Rollouts
+### 8.4. Canary with Argo Rollouts
 
-Argo Rollouts có thể quản lý các bước traffic weight và pause giữa các bước thông qua traffic router được tích hợp. Ví dụ rút gọn:
+Argo Rollouts can manage traffic weight steps and pauses between steps via an integrated traffic router. Abbreviated example:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -510,232 +510,231 @@ spec:
             duration: 10m
 ```
 
-Đây là cấu trúc minh họa. Cần cấu hình traffic router (ví dụ Istio/NGINX/ALB tùy integration), Service, selector, analysis và quyền controller theo tài liệu phiên bản đang dùng. Pause không tự tạo ra kết luận tốt/xấu; nhóm vận hành hoặc AnalysisTemplate cần đánh giá metrics trước khi promotion.
+This is an illustrative structure. Traffic routers (e.g., Istio/NGINX/ALB depending on integration), Services, selectors, analysis, and controller permissions must be configured per the documentation of your version. A pause does not inherently determine pass/fail; the operations team or an `AnalysisTemplate` must evaluate metrics before promotion.
 
-## 9. Thiết kế nhóm cho các loại workload
+## 9. Group design for different workload types
 
 ### 9.1. Stateless API
 
-Có thể phân nhóm theo request, session hoặc user:
+Can be grouped by request, session, or user:
 
-- Request-level phù hợp endpoint độc lập, stateless và có metrics theo version.
-- Session/user-level phù hợp hành trình nhiều bước hoặc trải nghiệm phải nhất quán.
-- Chia theo endpoint có thể kiểm tra một nhóm chức năng trước, nhưng không đại diện nếu chỉ chọn endpoint ít tải.
+- Request-level fits independent, stateless endpoints with versioned metrics.
+- Session/user-level fits multi-step journeys or experiences requiring consistency.
+- Endpoint splitting can test a subset of features first, though it is unrepresentative if only low-load endpoints are selected.
 
-Kiểm tra API contract, response schema, cache key và session compatibility khi stable và canary cùng hoạt động.
+Verify API contracts, response schemas, cache keys, and session compatibility while stable and canary run concurrently.
 
-### 9.2. Stateful service và database
+### 9.2. Stateful service and database
 
-Không nên tùy tiện chia một phần thao tác ghi vào database phiên bản mới nếu hai version không tương thích schema/protocol.
+Do not arbitrarily split write operations to a new database version if the two versions have incompatible schemas/protocols.
 
-Các lựa chọn an toàn hơn tùy kiến trúc:
+Safer options depending on architecture:
 
-- Canary client/reader trước, giữ writer ổn định.
-- Thử trên replica/read-only workload nếu replication và consistency cho phép.
-- Dùng shadow query không ghi để so sánh kết quả.
-- Thử với dữ liệu tổng hợp hoặc tenant cô lập.
-- Triển khai schema expand tương thích trước khi đưa code mới vào nhóm ghi.
+- Canary clients/readers first while keeping writers stable.
+- Test on replicas/read-only workloads if replication and consistency allow.
+- Use non-mutating shadow queries to compare results.
+- Test with synthetic data or an isolated tenant.
+- Roll out compatible expand schemas before introducing new code into the write pool.
 
-Nếu canary database node có role riêng, cần theo dõi replication, quorum, lag và failover theo hướng dẫn của hệ quản trị. Canary traffic không thay thế quy trình nâng cấp stateful.
+If a canary database node has a distinct role, monitor replication, quorum, lag, and failover per your DBMS guidelines. Canary traffic does not replace stateful upgrade procedures.
 
-### 9.3. Queue worker và background job
+### 9.3. Queue worker and background job
 
-Đơn vị phân nhóm có thể là queue, partition, consumer group hoặc một phần message được gán cohort.
+The assignment unit can be a queue, partition, consumer group, or a subset of cohort-tagged messages.
 
-Cần kiểm tra:
+Verify:
 
-- Message schema tương thích giữa producer/consumer cũ và mới.
-- Ordering và partition ownership có được giữ không?
-- Retry có tạo duplicate side effect không?
-- ACK/offset commit chỉ sau khi xử lý bền vững.
-- Canary không chiếm toàn bộ partition nóng hoặc tenant lớn.
-- Có thể dừng consumer mới mà không mất message và có thể replay an toàn.
+- Message schemas are compatible between old and new producers/consumers.
+- Ordering and partition ownership are preserved.
+- Retries do not create duplicate side effects.
+- ACKs/offset commits happen only after durable processing.
+- Canary does not monopolize hot partitions or large tenants.
+- New consumers can be stopped without losing messages and safely replayed.
 
-Không coi 5% số Pod là 5% số message. Phân bố message có thể lệch do partition, consumer concurrency và key skew.
+Do not treat 5% of Pods as 5% of messages. Message distribution can skew due to partitions, consumer concurrency, and key skew.
 
-### 9.4. Batch và scheduled job
+### 9.4. Batch and scheduled job
 
-Với batch job, có thể chọn subset dữ liệu hoặc một nhóm tenant để chạy thử:
+For batch jobs, select a data subset or tenant group for trial runs:
 
-- Chọn dữ liệu đại diện về kích thước, kiểu, trạng thái và quan hệ.
-- Chạy dry-run nếu ứng dụng hỗ trợ.
-- Ghi output vào namespace/path cô lập để đối chiếu.
-- Chỉ cho phép một job tạo tác dụng phụ thật nếu chưa có idempotency.
-- Xác nhận thời gian chạy, memory, retry, checkpoint và tính đầy đủ kết quả.
+- Pick representative data across sizes, types, states, and relationships.
+- Run dry-run mode if supported by the application.
+- Write output to an isolated namespace/path for reconciliation.
+- Allow only one job to produce real side effects if idempotency is absent.
+- Verify runtime, memory, retries, checkpoints, and output completeness.
 
-Một batch thử nghiệm trên dữ liệu quá sạch có thể bỏ lỡ lỗi production. Nên có dataset đã masking nhưng giữ phân bố và các trường hợp biên.
+A batch trial on overly clean data can miss production bugs. Use a masked dataset that preserves distributions and edge cases.
 
-## 10. Ví dụ thực hành: chọn control và canary cho API catalog
+## 10. Practice example: selecting control and canary for a catalog API
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-Một hệ thống catalog có:
+A catalog system has:
 
-- 70% request từ web, 20% từ mobile và 10% từ partner API.
-- 60% request là đọc; 40% có thao tác ghi hoặc cập nhật trạng thái.
-- Tenant nhỏ và tenant lớn có mức tải rất khác nhau.
-- v2 thay đổi truy vấn tìm kiếm và cách cache kết quả.
-- Một số client cũ vẫn sử dụng response schema hiện tại.
+- 70% requests from web, 20% from mobile, and 10% from partner APIs.
+- 60% read requests; 40% write or state-update operations.
+- Small and large tenants with vastly different load levels.
+- v2 changing search queries and result caching.
+- Some older clients still relying on the current response schema.
 
-Mục tiêu: kiểm tra v2 có làm tăng latency, lỗi API hoặc sai kết quả tìm kiếm trước khi mở rộng.
+Goal: verify whether v2 increases latency, API errors, or search inaccuracies before expanding.
 
-### 10.2. Chọn đơn vị và phân tầng
+### 10.2. Choosing unit and stratification
 
-Chọn tenant ID làm assignment unit để người dùng trong cùng tenant không đổi version liên tục. Trong mỗi nhóm tenant size và client mix, hash tenant ID vào bucket. Bắt đầu với 5% bucket Canary, 95% stable.
+Select tenant ID as the assignment unit so users within the same tenant do not constantly switch versions. Within each tenant-size and client-mix stratum, hash tenant IDs into buckets. Start with 5% Canary buckets, 95% stable.
 
-Không chỉ chọn 5% tenant đầu tiên theo thứ tự ID; điều đó có thể tạo cohort không đại diện. Phân tầng theo quy mô tenant, loại client và region, sau đó chọn tenant trong từng tầng.
+Do not simply pick the first 5% of tenants by ID order; that can produce an unrepresentative cohort. Stratify by tenant size, client type, and region, then sample tenants within each stratum.
 
-Với tenant rất lớn hoặc partner có traffic đặc biệt, quyết định riêng: có thể đưa một tenant vào nhóm pilot có giám sát, hoặc giữ ngoài Canary đầu tiên và kiểm thử hợp đồng API bằng test suite.
+For very large tenants or partners with special traffic, decide separately: either place one tenant in a closely monitored pilot group, or keep them out of the initial Canary and verify API contracts with a test suite.
 
-### 10.3. Xác định metrics
+### 10.3. Defining metrics
 
 Guardrails:
 
-- HTTP 5xx và timeout theo endpoint/client.
-- p95/p99 latency theo endpoint.
-- Cache error/miss và database query latency.
-- CPU/memory, connection pool và saturation.
-- Tỷ lệ tìm kiếm không có kết quả bất thường.
-- Tỷ lệ response schema validation failure.
-- Business metric liên quan đến thao tác catalog.
+- HTTP 5xx and timeouts by endpoint/client.
+- p95/p99 latency by endpoint.
+- Cache errors/misses and database query latency.
+- CPU/memory, connection pool, and saturation.
+- Anomalous zero-result search rate.
+- Response schema validation failure rate.
+- Business metrics tied to catalog operations.
 
-So sánh stable và canary cùng thời gian, cùng strata. Nếu canary có nhiều tenant lớn hơn, phân tích riêng theo tầng thay vì gộp trực tiếp.
+Compare stable and canary over the same time window and within the same strata. If canary contains more large tenants, analyze per stratum rather than pooling directly.
 
-### 10.4. Quy tắc dừng và mở rộng
+### 10.4. Stop and ramp-up rules
 
-- Bắt đầu 5% cohort và quan sát đủ số request/tenant đại diện.
-- Nếu error/latency vượt guardrail hoặc có sai lệch kết quả, pause tăng traffic và đưa cohort mới về stable theo cơ chế router.
-- Nếu một tầng có lỗi riêng, giữ tầng đó ở stable và điều tra; không để metric tổng che khuất.
-- Khi tất cả guardrail đạt và mẫu đủ, tăng lên 10%, 25%, 50% theo kế hoạch.
-- Sau khi promote 100%, tiếp tục theo dõi vì tải và cohort mới có thể làm xuất hiện lỗi chưa thấy ở giai đoạn nhỏ.
+- Start with a 5% cohort and observe enough representative requests/tenants.
+- If errors/latency breach guardrails or result discrepancies appear, pause traffic increases and revert affected cohorts to stable via the router.
+- If a specific stratum fails, hold that stratum on stable and investigate; do not let aggregate metrics hide it.
+- Once all guardrails pass and sample size is sufficient, ramp to 10%, 25%, and 50% per plan.
+- After promoting to 100%, keep monitoring because new load and cohorts can expose bugs unseen at smaller scales.
 
-Không mở rộng chỉ vì 5 phút đầu không có lỗi. Thời gian và lượng mẫu phải phù hợp tần suất nghiệp vụ và mức rủi ro.
+Do not expand just because the first 5 minutes were error-free. Duration and sample volume must match business frequency and risk level.
 
-## 11. Những sai lệch thường gặp khi chọn nhóm
+## 11. Common biases when selecting groups
 
 ### 11.1. Selection bias
 
-Chọn nhóm canary từ nhân viên nội bộ hoặc người dùng kỹ thuật có thể tạo kết quả quá tích cực: họ dùng thiết bị mới, ít dữ liệu cũ, ít luồng phức tạp và có cách thao tác khác khách hàng thật.
+Picking a canary group from internal employees or technical users can yield overly optimistic results: they use newer devices, less legacy data, fewer complex workflows, and interact differently than real customers.
 
-Internal cohort phù hợp cho smoke test ban đầu, nhưng không đại diện cho toàn bộ production. Sau smoke test cần mở sang cohort production có chọn lọc.
+An internal cohort works for initial smoke tests, not full production representation. Follow smoke testing by opening to a stratified production cohort.
 
 ### 11.2. Survivorship bias
 
-Nếu chỉ phân tích người dùng hoàn thành hành trình, những người gặp lỗi và bỏ cuộc có thể biến mất khỏi mẫu. Cần tính cả request/session thất bại, timeout và abandon theo định nghĩa rõ ràng.
+Analyzing only users who completed a journey omits users who hit errors and abandoned mid-way. Include failed requests/sessions, timeouts, and abandonments using clear definitions.
 
-### 11.3. Traffic không cân bằng
+### 11.3. Unbalanced traffic
 
-Canary có thể nhận ít request ghi, ít payload lớn hoặc ít tenant lớn hơn stable. Tổng latency có thể trông tốt dù candidate tệ hơn ở một nhóm quan trọng. Hãy phân tầng và phân tích theo endpoint/tenant/client.
+Canary may receive fewer write requests, fewer large payloads, or fewer big tenants than stable. Overall latency might look good even if candidate performs worse on a critical segment. Stratify and analyze by endpoint/tenant/client.
 
-### 11.4. Thay đổi nhiều yếu tố cùng lúc
+### 11.4. Changing multiple factors simultaneously
 
-Nếu cùng lúc thay image, config, schema, feature flag và routing, rất khó xác định nguyên nhân khi metrics xấu. Giữ phạm vi thay đổi có thể giải thích được, ghi lại từng revision và tách migration nếu cần.
+Changing image, config, schema, feature flags, and routing all at once makes root-cause identification difficult when metrics degrade. Keep changes explainable, record each revision, and separate migrations when needed.
 
-### 11.5. Nhiễm chéo giữa hai nhóm
+### 11.5. Cross-contamination between groups
 
-Nhiễm chéo xảy ra khi control bị ảnh hưởng bởi treatment hoặc ngược lại:
+Cross-contamination happens when control is affected by treatment or vice versa:
 
-- Hai version ghi cùng cache key nhưng dùng format khác nhau.
-- Canary tạo message mà consumer stable không hiểu.
-- User thuộc control nhưng đọc dữ liệu đã được candidate thay đổi.
-- Hai nhóm cùng gọi một dependency đang bị candidate làm quá tải.
-- Một request bắt đầu ở stable nhưng callback hoặc job tiếp tục ở canary.
+- Both versions write the same cache key using different formats.
+- Canary produces messages that stable consumers cannot parse.
+- Control users read data mutated by candidate.
+- Both groups call a shared dependency overloaded by candidate.
+- A request starts on stable, while its callback or job continues on canary.
 
-Cần đánh giá shared state, cache, queue, database, event và downstream side effect. Nếu không thể cô lập hoàn toàn, thiết kế compatibility và quan sát ảnh hưởng chéo.
+Evaluate shared state, caches, queues, databases, events, and downstream side effects. If full isolation is impossible, design for compatibility and monitor cross-impact.
 
-### 11.6. Nhìn tỷ lệ cấu hình thay cho tỷ lệ thực tế
+### 11.6. Looking at configured percentage instead of actual percentage
 
-Router cấu hình 5% nhưng request thực tế có thể là 2% hoặc 15% vì connection reuse, sticky session, tenant skew hoặc endpoint distribution. Luôn đo số request và số đơn vị phân nhóm thực sự được phục vụ bởi từng version.
+A router configured for 5% may yield 2% or 15% actual requests due to connection reuse, sticky sessions, tenant skew, or endpoint distribution. Always measure actual requests and assignment units served by each version.
 
-## 12. Runbook Canary: từ chọn nhóm đến quyết định
+## 12. Canary runbook: from group selection to decision
 
-### Trước khi bắt đầu
+### Before starting
 
-- Ghi release ID, image digest, config revision và schema version.
-- Chọn assignment unit và giải thích lý do.
-- Định nghĩa control/treatment, cohort key, hash/bucket và salt.
-- Ghi rõ strata, nhóm loại trừ và cách xử lý tenant lớn.
-- Xác nhận router có thể định tuyến, nhận diện version và đưa traffic về stable.
-- Xác định guardrails, business metrics, mẫu số và cửa sổ quan sát.
-- Xác nhận compatibility khi hai version cùng chạy và shared state.
-- Có người trực, dashboard, alert và runbook rollback.
+- Record release ID, image digest, config revision, and schema version.
+- Choose assignment unit and document rationale.
+- Define control/treatment, cohort key, hash/bucket, and salt.
+- Document strata, exclusion groups, and handling of large tenants.
+- Confirm the router can steer traffic, identify versions, and revert traffic to stable.
+- Define guardrails, business metrics, denominators, and observation windows.
+- Confirm compatibility during dual-version operation and shared state.
+- Ensure on-call coverage, dashboards, alerts, and a rollback runbook.
 
-### Trong Canary
+### During Canary
 
-1. Xác nhận tỷ lệ traffic thực tế và số cohort.
-2. Kiểm tra control/canary có cơ cấu tương đương.
-3. Theo dõi health, errors, latency, saturation và business outcomes.
-4. Kiểm tra theo từng endpoint, region, client và tenant size.
-5. Ghi checkpoint, thời gian quan sát và quyết định.
-6. Pause hoặc giảm tỷ lệ khi vượt guardrail.
-7. Không mở rộng khi chưa đủ mẫu hoặc có chỉ số chưa giải thích.
+1. Confirm actual traffic ratio and cohort counts.
+2. Check that control/canary have comparable composition.
+3. Monitor health, errors, latency, saturation, and business outcomes.
+4. Inspect by endpoint, region, client, and tenant size.
+5. Record checkpoints, observation time, and decisions.
+6. Pause or reduce share if guardrails are breached.
+7. Do not expand with insufficient samples or unexplained metrics.
 
-### Khi promote
+### When promoting
 
-- Tăng tỷ lệ theo các bước đã định.
-- Mỗi bước đều xác nhận routing và metrics.
-- Khi đạt 100%, giữ dashboard và alert trong thời gian theo dõi hậu phát hành.
-- Lưu kết quả, sai khác, quyết định và owner vào release record.
-- Sau thời gian ổn định, dọn cấu hình canary và revision cũ theo retention policy.
+- Increase percentage according to predefined steps.
+- Verify routing and metrics at each step.
+- Upon reaching 100%, retain dashboards and alerts through the post-release monitoring window.
+- Store outcomes, anomalies, decisions, and owner in the release record.
+- After stabilization, clean up canary config and old revisions per retention policy.
 
-### Khi rollback
+### When rolling back
 
-- Dừng cấp thêm traffic cho candidate hoặc đưa weight về 0.
-- Xác nhận stable còn khỏe và đủ capacity nhận toàn bộ traffic.
-- Xác minh route, session affinity và connection draining.
-- Đối soát request/job đã vào candidate và tác dụng phụ đã tạo.
-- Kiểm tra dữ liệu/schema/message có tương thích với stable.
-- Ghi nhận nguyên nhân, phạm vi cohort, thời điểm và bằng chứng phục hồi.
+- Stop sending further traffic to candidate or set weight to 0.
+- Confirm stable is healthy and has capacity for 100% traffic.
+- Verify routing, session affinity, and connection draining.
+- Reconcile requests/jobs handled by candidate and side effects created.
+- Check whether data/schemas/messages remain compatible with stable.
+- Record root cause, affected cohort scope, timestamps, and recovery evidence.
 
-## 13. Checklist đánh giá một thiết kế cohort
+## 13. Checklist for evaluating a cohort design
 
-| Câu hỏi | Đạt khi |
+| Question | Passing criteria |
 |---|---|
-| Đơn vị phân nhóm đã rõ chưa? | Có assignment unit phù hợp ngữ nghĩa nghiệp vụ |
-| Cohort có ổn định không? | Cùng user/session/tenant giữ đúng version theo thiết kế |
-| Có đại diện production không? | Bao phủ các strata và traffic class quan trọng |
-| Rủi ro có giới hạn không? | Có giới hạn cohort, tác dụng phụ và khả năng đưa về stable |
-| Control có so sánh được không? | Chạy đồng thời và có cơ cấu tương đương |
-| Có đủ mẫu không? | Có request/user/job đủ để đánh giá mục tiêu |
-| Có metrics theo version không? | Log/trace/metric nhận diện stable/canary rõ ràng |
-| Có business guardrails không? | Có mẫu số, SLO và chỉ số tính đúng đắn |
-| Có xử lý shared state không? | Schema/cache/queue/event tương thích hoặc cô lập |
-| Có quyết định rõ không? | Có tiêu chí continue, pause, promote và rollback |
-| Có bằng chứng không? | Dashboard, release record, routing report và checkpoint |
+| Is the assignment unit clear? | Assignment unit fits business semantics |
+| Is the cohort stable? | Same user/session/tenant stays on its designed version |
+| Is it representative of production? | Covers key strata and traffic classes |
+| Is risk bounded? | Limits on cohort size, side effects, and ability to revert to stable |
+| Is control comparable? | Concurrent execution with equivalent composition |
+| Are samples sufficient? | Enough requests/users/jobs to evaluate goals |
+| Are metrics version-tagged? | Logs/traces/metrics clearly distinguish stable/canary |
+| Are business guardrails defined? | Denominators, SLOs, and correctness indicators exist |
+| Is shared state handled? | Schemas/caches/queues/events are compatible or isolated |
+| Are decisions explicit? | Clear criteria for continue, pause, promote, and rollback |
+| Is evidence captured? | Dashboards, release records, routing reports, and checkpoints |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** Vì sao không nên chọn nhóm Canary chỉ gồm nhân viên nội bộ rồi kết luận phiên bản mới an toàn cho khách hàng?
+**Question 1.** Why shouldn't a Canary group consist only of internal employees to conclude a new version is safe for customers?
 
-*Gợi ý trả lời:* Nhân viên nội bộ có hành vi, thiết bị, dữ liệu và luồng sử dụng khác khách hàng thật. Nhóm này phù hợp smoke test nhưng không đủ đại diện production; cần mở rộng sang cohort có phân tầng.
+*Suggested answer:* Internal employees have different behaviors, devices, data, and usage paths than real customers. They are suitable for smoke tests but not representative of production; expand to a stratified cohort afterward.
 
-**Câu 2.** Một API có checkout gồm nhiều request liên tiếp. Nên randomize từng request hay gán theo session/user?
+**Question 2.** A checkout API consists of multiple sequential requests. Should we randomize each request or assign by session/user?
 
-*Gợi ý trả lời:* Thường nên gán theo session hoặc user để giữ trải nghiệm và trạng thái nhất quán. Request-level chỉ phù hợp khi request độc lập và hệ thống tương thích khi chuyển version.
+*Suggested answer:* Generally assign by session or user to keep experience and state consistent. Request-level is only appropriate when requests are independent and the system handles mid-flow version switches compatibly.
 
-**Câu 3.** Router cấu hình 5% Canary nhưng metrics cho thấy 18% request vào candidate. Điều gì cần kiểm tra?
+**Question 3.** The router is configured for 5% Canary, but metrics show 18% of requests hitting candidate. What should be checked?
 
-*Gợi ý trả lời:* Sticky session, tenant skew, connection routing, bucket assignment, endpoint mix và cách tính mẫu số. Cần đo traffic thực tế theo version thay vì tin tỷ lệ cấu hình.
+*Suggested answer:* Sticky sessions, tenant skew, connection routing, bucket assignment, endpoint mix, and denominator calculation. Measure actual traffic per version rather than trusting configured weights.
 
-**Câu 4.** Control và Canary cùng tăng lỗi database trong cùng thời điểm. Có thể kết luận bản mới là nguyên nhân không?
+**Question 4.** Both Control and Canary show increased database errors at the same time. Can we conclude the new version is the cause?
 
-*Gợi ý trả lời:* Chưa. Có thể dependency hoặc tải chung gặp sự cố. So sánh mức tăng theo version, query mix, connection pool và node/region; tìm bằng chứng candidate gây ảnh hưởng lan truyền.
+*Suggested answer:* Not yet. A shared dependency or common load spike may be failing. Compare error increases by version, query mix, connection pools, and node/region; look for evidence of candidate causing cascading impact.
 
-**Câu 5.** Vì sao cần phân tầng theo tenant size hoặc client version?
+**Question 5.** Why stratify by tenant size or client version?
 
-*Gợi ý trả lời:* Các nhóm này có tải và hành vi khác nhau. Phân tầng giúp tránh một cohort bị lệch, phát hiện lỗi chỉ xảy ra ở nhóm đặc thù và so sánh công bằng hơn.
+*Suggested answer:* These groups have different loads and behaviors. Stratification prevents cohort skew, catches bugs isolated to specific segments, and ensures fairer comparisons.
 
-**Câu 6.** Canary 1% không có lỗi trong vài phút. Có đủ cơ sở promote lên 100% không?
+**Question 6.** A 1% Canary has zero errors for a few minutes. Is that enough basis to promote to 100%?
 
-*Gợi ý trả lời:* Không nhất thiết. Cần đủ lượng mẫu, chu kỳ nghiệp vụ, traffic class quan trọng và guardrails. Tỷ lệ nhỏ có thể không gặp lỗi hiếm hoặc tải cao.
+*Suggested answer:* Not necessarily. Sufficient sample volume, business cycles, critical traffic classes, and guardrails are required. A tiny share may not encounter rare bugs or high load.
 
-**Câu 7.** Có thể shadow traffic sang candidate để kiểm tra không?
+**Question 7.** Can traffic be shadowed to candidate for validation?
 
-*Gợi ý trả lời:* Có thể nếu candidate không phát sinh side effect thật, không ghi dữ liệu dùng chung ngoài ý muốn và kết quả được so sánh an toàn. Shadow không tương đương phục vụ người dùng thật.
+*Suggested answer:* Yes, provided candidate causes no real side effects, does not mutate shared data unintentionally, and results are compared safely. Shadowing is not equivalent to serving real users.
 
-## Kết luận
+## Conclusion
 
-Một Canary có giá trị khi **nhóm đối chứng và nhóm thử nghiệm được chọn theo đơn vị phân nhóm đúng, có tính đại diện, so sánh được và giới hạn rủi ro**. Hãy xác định user/session/tenant/request/partition nào cần giữ ổn định; phân tầng khi traffic đa dạng; đo tỷ lệ thực tế; và gắn metrics kỹ thuật lẫn nghiệp vụ theo version.
+A Canary is valuable when **control and treatment groups are chosen with the right assignment unit, are representative, comparable, and risk-bounded**. Decide which users/sessions/tenants/requests/partitions must stay consistent; stratify diverse traffic; measure actual percentages; and tag both technical and business metrics by version.
 
-Tăng tỷ lệ chỉ khi đủ mẫu và các guardrail đạt. Khi có bất thường, giữ cohort trong trạng thái kiểm soát, xác định ảnh hưởng của shared state và đưa traffic về stable theo runbook. Canary không chỉ là chia một tỷ lệ request; đó là một phép kiểm chứng có thiết kế, có quan sát và có quyết định dựa trên bằng chứng.
-
+Increase share only when samples are sufficient and guardrails pass. When anomalies appear, keep cohorts controlled, assess shared-state impact, and shift traffic back to stable per the runbook. Canary is not just splitting a request percentage; it is a structured experiment with deliberate design, observation, and evidence-based decisions.

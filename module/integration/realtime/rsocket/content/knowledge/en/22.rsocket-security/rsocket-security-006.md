@@ -1,56 +1,56 @@
-# Xác thực JWT bằng ReactiveJwtDecoder
+# JWT Authentication with ReactiveJwtDecoder
 
-RSocket có thể mang bearer token trong metadata của SETUP frame hoặc trong metadata của từng request. Spring Security cung cấp tích hợp JWT cho RSocket: lớp bảo mật đọc bearer authentication metadata, gọi authentication manager và dùng **ReactiveJwtDecoder** để xác minh token. Sau khi xác thực thành công, ứng dụng có thể dùng Principal cùng các authority được ánh xạ từ claims để phân quyền theo route.
+RSocket can carry bearer tokens in the metadata of the `SETUP` frame or in the metadata of individual requests. Spring Security provides JWT integration for RSocket: the security layer reads bearer authentication metadata, invokes the authentication manager, and uses **`ReactiveJwtDecoder`** to verify the token. After successful authentication, the application can use the `Principal` and authorities mapped from claims to enforce route-level authorization.
 
-ReactiveJwtDecoder là thành phần giải mã và xác minh JWT theo mô hình reactive. Nó kiểm tra chữ ký bằng khóa tin cậy, kiểm tra các claim thời gian và issuer theo validator đã cấu hình, rồi trả về một Mono chứa Jwt đã được xác minh. Spring Security kết nối decoder này với RSocket thông qua cấu hình RSocketSecurity và phần JWT authentication.
+`ReactiveJwtDecoder` is the component that decodes and verifies JWTs reactively. It verifies the signature with a trusted key, checks time and issuer claims according to configured validators, and returns a `Mono` containing the verified `Jwt`. Spring Security connects this decoder to RSocket through the `RSocketSecurity` configuration and JWT authentication setup.
 
-Bài học trình bày cách cấu hình decoder từ issuer hoặc JWK Set URI, gửi bearer token từ RSocketRequester, bảo vệ SETUP và request, phân quyền theo scope, bổ sung audience validation và kiểm thử các trường hợp token hợp lệ hoặc không hợp lệ.
+This lesson covers configuring a decoder from an issuer or JWK Set URI, sending bearer tokens from `RSocketRequester`, protecting `SETUP` and requests, authorizing by scope, adding audience validation, and testing valid and invalid token scenarios.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của ReactiveJwtDecoder trong xác thực JWT cho RSocket.
-- Phân biệt giải mã token với xác minh chữ ký và xác thực danh tính.
-- Tạo ReactiveJwtDecoder từ issuer URI hoặc JWK Set URI.
-- Cấu hình Spring Security RSocket với JWT authentication.
-- Gửi bearer token trong SETUP metadata hoặc metadata của từng request.
-- Phân quyền theo route và authority được ánh xạ từ scope.
-- Bổ sung kiểm tra audience và giới hạn thuật toán chữ ký.
-- Xử lý token hết hạn, sai issuer, sai chữ ký và credential không hợp lệ.
-- Kiểm thử decoder và RSocket security theo hướng reactive.
+- Explain the role of `ReactiveJwtDecoder` in JWT authentication for RSocket.
+- Distinguish token decoding from signature verification and identity authentication.
+- Create a `ReactiveJwtDecoder` from an issuer URI or JWK Set URI.
+- Configure Spring Security RSocket with JWT authentication.
+- Send bearer tokens in `SETUP` metadata or per-request metadata.
+- Authorize by route and authorities mapped from scopes.
+- Add audience checks and restrict signature algorithms.
+- Handle expired tokens, invalid issuers, invalid signatures, and invalid credentials.
+- Test the decoder and RSocket security reactively.
 
-## 1. JWT trong RSocket
+## 1. JWT in RSocket
 
-JWT (JSON Web Token) là một token có cấu trúc gồm header, payload và signature. Header mô tả loại token cùng thuật toán ký; payload chứa claims như issuer, subject, audience, thời hạn và scope; signature giúp bên nhận xác minh token được phát hành bởi khóa đáng tin cậy.
+A JWT (JSON Web Token) is a structured token consisting of a header, payload, and signature. The header describes the token type and signing algorithm; the payload contains claims such as issuer, subject, audience, expiration, and scopes; the signature lets the receiver verify the token was issued using a trusted key.
 
-JWT thường được truyền dưới dạng chuỗi compact:
+JWTs are commonly transmitted in compact serialization:
 
 ~~~text
 base64url(header).base64url(payload).base64url(signature)
 ~~~
 
-Payload JWT có thể đọc được nếu token chỉ được ký theo JWS. Chữ ký bảo vệ tính toàn vẹn và nguồn phát hành; nó không mã hóa nội dung. Không đặt mật khẩu, secret hoặc dữ liệu riêng tư không cần thiết trong claims.
+The JWT payload is readable if the token is only signed via JWS. The signature protects integrity and origin; it does not encrypt the contents. Never place passwords, secrets, or unnecessary private data inside claims.
 
-RSocket dùng metadata extension để mang bearer token. Metadata này có thể xuất hiện trong:
+RSocket uses a metadata extension to carry bearer tokens. This metadata can appear in:
 
-- **SETUP frame**: xác thực connection ngay khi session được tạo.
-- **Request payload**: xác thực theo từng interaction.
+- **SETUP frame**: authenticates the connection immediately upon session creation.
+- **Request payload**: authenticates per interaction.
 
-Spring Security hỗ trợ cả hai cách. Phía nhận sử dụng JWT authentication để kiểm tra token và tạo Authentication. Các quy tắc authorization sau đó quyết định request có được phép thực hiện hay không.
+Spring Security supports both approaches. The receiving side uses JWT authentication to verify the token and build an `Authentication`. Authorization rules then determine whether the request is permitted to execute.
 
-### 1.1. Các thành phần tham gia
+### 1.1. Participating Components
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Authorization Server / Identity Provider | Phát hành JWT và công bố khóa công khai qua JWK Set |
-| RSocketRequester | Gửi bearer token trong metadata |
-| Bearer authentication metadata | Đóng gói token theo RSocket authentication extension |
-| RSocketSecurity | Cấu hình authentication và authorization cho RSocket |
-| ReactiveJwtDecoder | Xác minh token và chuyển thành Jwt |
-| ReactiveAuthenticationManager | Tạo Authentication từ credential đã xác minh |
-| PayloadSocketAcceptorInterceptor | Kết nối Spring Security với RSocket protocol |
-| Authorization rules | Kiểm tra authority, scope và route |
+| Authorization Server / Identity Provider | Issues JWTs and publishes public keys via JWK Set |
+| RSocketRequester | Sends bearer tokens in metadata |
+| Bearer authentication metadata | Wraps the token per the RSocket authentication extension |
+| RSocketSecurity | Configures authentication and authorization for RSocket |
+| ReactiveJwtDecoder | Verifies tokens and converts them into `Jwt` |
+| ReactiveAuthenticationManager | Creates `Authentication` from verified credentials |
+| PayloadSocketAcceptorInterceptor | Connects Spring Security to the RSocket protocol |
+| Authorization rules | Checks authorities, scopes, and routes |
 
 ~~~mermaid
 sequenceDiagram
@@ -59,63 +59,63 @@ sequenceDiagram
     participant I as Spring Security
     participant D as ReactiveJwtDecoder
     participant A as Authorization Server
-    C->>S: SETUP hoặc REQUEST + bearer metadata
+    C->>S: SETUP or REQUEST + bearer metadata
     S->>I: AuthenticationPayloadInterceptor
     I->>D: decode(token)
-    D->>A: Lấy JWK nếu chưa có khóa phù hợp
+    D->>A: Fetch JWK if matching key is not cached
     A-->>D: JWK Set / public key
-    D-->>I: Mono<Jwt> đã xác minh
-    I->>I: Tạo Authentication và kiểm tra quyền
-    I-->>S: Cho phép hoặc từ chối payload
-    S-->>C: Xử lý interaction hoặc trả lỗi
+    D-->>I: Verified Mono<Jwt>
+    I->>I: Create Authentication and check permissions
+    I-->>S: Allow or reject payload
+    S-->>C: Process interaction or return error
 ~~~
 
-## 2. ReactiveJwtDecoder làm gì?
+## 2. What Does ReactiveJwtDecoder Do?
 
-ReactiveJwtDecoder nhận chuỗi JWT và trả về một publisher chứa Jwt:
+`ReactiveJwtDecoder` accepts a JWT string and returns a publisher emitting a `Jwt`:
 
 ~~~java
 Mono<Jwt> decoded = jwtDecoder.decode(compactToken);
 ~~~
 
-Việc decode không chỉ là tách ba phần của chuỗi token. Decoder còn xác minh chữ ký và áp dụng các validator đã cấu hình. Một token có cú pháp đúng nhưng chữ ký sai, hết hạn hoặc sai issuer vẫn phải bị từ chối.
+Decoding does more than split the three parts of the token string. The decoder also verifies the signature and runs configured validators. A syntactically valid token with an invalid signature, expired timestamp, or wrong issuer must still be rejected.
 
-Các bước thường có:
+Typical steps include:
 
-1. Đọc header và xác định thuật toán ký.
-2. Tìm khóa phù hợp trong JWK Set hoặc khóa được cấu hình.
-3. Xác minh signature.
-4. Kiểm tra claim thời gian như exp và nbf.
-5. Kiểm tra issuer (iss) theo validator.
-6. Chạy các validator tùy chỉnh, ví dụ audience (aud).
-7. Trả về Jwt đã xác minh hoặc phát lỗi xác thực.
+1. Parse the header and determine the signing algorithm.
+2. Locate the matching key in the JWK Set or configured keys.
+3. Verify the signature.
+4. Check time-based claims such as `exp` and `nbf`.
+5. Check issuer (`iss`) via the validator.
+6. Run custom validators, such as audience (`aud`).
+7. Return the verified `Jwt` or emit an authentication error.
 
-ReactiveJwtDecoder trả về Mono nên có thể tham gia pipeline reactive mà không cần chặn thread bằng block(). Spring Security RSocket gọi decoder thông qua authentication manager; thông thường ứng dụng không cần tự gọi decode() trong từng handler.
+`ReactiveJwtDecoder` returns a `Mono`, allowing it to participate in reactive pipelines without blocking threads via `block()`. Spring Security RSocket invokes the decoder through the authentication manager; applications normally do not need to call `decode()` manually in handlers.
 
-### 2.1. ReactiveJwtDecoder và JwtDecoder
+### 2.1. ReactiveJwtDecoder vs. JwtDecoder
 
-| API | Kết quả | Cách sử dụng |
+| API | Result | Usage |
 |---|---|---|
-| JwtDecoder | Jwt trực tiếp hoặc lỗi đồng bộ | Ứng dụng đồng bộ |
-| ReactiveJwtDecoder | Mono<Jwt> | Ứng dụng reactive như WebFlux và RSocket |
+| `JwtDecoder` | Direct `Jwt` or synchronous exception | Synchronous applications |
+| `ReactiveJwtDecoder` | `Mono<Jwt>` | Reactive applications such as WebFlux and RSocket |
 
-RSocket server trong bài học sử dụng reactive pipeline. Dùng ReactiveJwtDecoder giúp việc lấy khóa, xác minh token và xử lý lỗi kết hợp được với Reactor mà không phải gọi API đồng bộ trên event loop.
+The RSocket server in this lesson uses a reactive pipeline. Using `ReactiveJwtDecoder` lets key fetching, token verification, and error handling compose with Reactor without making blocking calls on the event loop.
 
-### 2.2. Decoder không tự cấp quyền nghiệp vụ
+### 2.2. The Decoder Does Not Grant Business Permissions
 
-Decoder trả về claims đã xác minh. Nó không tự quyết định người dùng được đọc thiết bị nào hoặc gọi route nào. Spring Security ánh xạ JWT thành Authentication và authority; authorization rules hoặc service nghiệp vụ mới kiểm tra quyền truy cập cụ thể.
+The decoder returns verified claims. It does not decide which device a user can read or which route they can invoke. Spring Security maps the JWT into an `Authentication` and authorities; authorization rules or business services enforce specific access checks.
 
-Ví dụ:
+For example:
 
-- JWT hợp lệ có subject là user-42.
-- Token có scope devices:read.
-- User được xác thực thành công.
-- Request đến route devices.status được phép nếu route yêu cầu SCOPE_devices:read.
-- User vẫn cần được kiểm tra quyền truy cập thiết bị cụ thể theo tenant hoặc ownership trong service.
+- A valid JWT has subject `user-42`.
+- The token carries scope `devices:read`.
+- The user authenticates successfully.
+- A request to `devices.status` is allowed if the route requires `SCOPE_devices:read`.
+- The user still must be checked for access to the specific device by tenant or ownership in the service.
 
-## 3. Chuẩn bị dependency
+## 3. Preparing Dependencies
 
-Với Gradle và Spring Boot dependency management:
+With Gradle and Spring Boot dependency management:
 
 ~~~kotlin
 dependencies {
@@ -126,22 +126,22 @@ dependencies {
 }
 ~~~
 
-Các dependency có vai trò:
+Role of each dependency:
 
-| Dependency | Vai trò |
+| Dependency | Role |
 |---|---|
-| spring-boot-starter-rsocket | RSocket server/client và Spring Messaging integration |
-| spring-boot-starter-security | Hạ tầng Spring Security |
-| spring-boot-starter-security-oauth2-resource-server | JWT resource-server support và JOSE decoder trong Spring Boot 4 |
-| spring-security-rsocket | Authentication và authorization cho RSocket payload |
+| `spring-boot-starter-rsocket` | RSocket server/client and Spring Messaging integration |
+| `spring-boot-starter-security` | Spring Security infrastructure |
+| `spring-boot-starter-security-oauth2-resource-server` | JWT resource-server support and JOSE decoder in Spring Boot 4 |
+| `spring-security-rsocket` | Authentication and authorization for RSocket payloads |
 
-Dùng Spring Boot BOM hoặc dependency management để đồng bộ version Spring Security, Spring Framework, Reactor và RSocket. Không ghim một version Spring Security khác với version mà Spring Boot quản lý nếu chưa kiểm tra tính tương thích.
+Use the Spring Boot BOM or dependency management to align Spring Security, Spring Framework, Reactor, and RSocket versions. Never pin a different Spring Security version than what Spring Boot manages without verifying compatibility.
 
-Với Spring Boot 3, starter có tên spring-boot-starter-oauth2-resource-server. Từ Spring Boot 4, dùng tên mới spring-boot-starter-security-oauth2-resource-server; starter cũ được giữ lại trong giai đoạn chuyển tiếp nhưng đã deprecated.
+In Spring Boot 3, the starter is named `spring-boot-starter-oauth2-resource-server`. Starting with Spring Boot 4, use the new name `spring-boot-starter-security-oauth2-resource-server`; the old starter is kept during the transition period but is deprecated.
 
-## 4. Cấu hình ReactiveJwtDecoder từ issuer
+## 4. Configuring ReactiveJwtDecoder from Issuer
 
-Authorization Server công bố issuer URI trong claim iss của token và cung cấp metadata discovery endpoint để client tìm JWK Set URI. Spring Security có thể tạo decoder từ issuer:
+The Authorization Server publishes its issuer URI in the token's `iss` claim and exposes a metadata discovery endpoint so clients can locate the JWK Set URI. Spring Security can build a decoder from the issuer:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -160,13 +160,13 @@ public class JwtDecoderConfiguration {
 }
 ~~~
 
-ReactiveJwtDecoders.fromIssuerLocation thực hiện discovery để tìm JWK Set URI và tạo decoder với validator mặc định cho issuer. Khi token được xác minh, Spring Security cũng kiểm tra các claim thời gian như exp và nbf.
+`ReactiveJwtDecoders.fromIssuerLocation` performs discovery to locate the JWK Set URI and creates a decoder with default issuer validation. During verification, Spring Security also validates time claims such as `exp` and `nbf`.
 
-Issuer URI phải khớp với claim iss do Authorization Server phát hành. URL discovery phải được hỗ trợ bởi nhà cung cấp identity. Nếu issuer không chính xác hoặc metadata endpoint không truy cập được, việc lấy khóa và xác minh token sẽ thất bại.
+The issuer URI must match the `iss` claim issued by the Authorization Server. The discovery URL must be supported by the identity provider. If the issuer is incorrect or the metadata endpoint is unreachable, key retrieval and token verification will fail.
 
-### 4.1. Cấu hình qua application.yaml
+### 4.1. Configuring via application.yaml
 
-Spring Boot có thể tự cấu hình ReactiveJwtDecoder từ issuer URI:
+Spring Boot can auto-configure `ReactiveJwtDecoder` from an issuer URI:
 
 ~~~yaml
 spring:
@@ -177,11 +177,11 @@ spring:
           issuer-uri: https://idp.example.com/issuer
 ~~~
 
-Khi có dependency phù hợp và chưa khai báo decoder riêng, Spring Boot có thể tạo ReactiveJwtDecoder mặc định. Khai báo bean riêng khi cần tùy chỉnh validator, JWK lookup hoặc thuật toán tin cậy.
+When the appropriate dependencies are present and no custom decoder bean is declared, Spring Boot creates a default `ReactiveJwtDecoder`. Declare an explicit bean when customizing validators, JWK lookups, or trusted algorithms.
 
-### 4.2. Cấu hình bằng JWK Set URI
+### 4.2. Configuring with a JWK Set URI
 
-Nếu Authorization Server không cung cấp discovery endpoint hoặc ứng dụng cần chỉ định JWK Set URI trực tiếp, có thể tạo decoder bằng NimbusReactiveJwtDecoder:
+If the Authorization Server does not provide a discovery endpoint or the application needs to point directly to a JWK Set URI, build the decoder with `NimbusReactiveJwtDecoder`:
 
 ~~~java
 @Bean
@@ -202,13 +202,13 @@ ReactiveJwtDecoder jwtDecoder() {
 }
 ~~~
 
-JWK Set URI cho decoder biết nơi lấy khóa công khai. Khi tự tạo decoder theo cách này, vẫn cần validator để kiểm tra issuer và các claim thời gian. Chỉ biết nơi lấy public key không có nghĩa token được phát hành bởi đúng issuer mà ứng dụng tin cậy.
+The JWK Set URI tells the decoder where to fetch public keys. When constructing a decoder this way, still attach a validator to verify the issuer and timestamp claims. Knowing where to fetch public keys alone does not guarantee the token was issued by the exact issuer the application trusts.
 
-## 5. Bổ sung audience validation
+## 5. Adding Audience Validation
 
-Claim aud xác định resource server hoặc nhóm resource mà token được phát hành cho. Một token có chữ ký hợp lệ và issuer đúng vẫn có thể không dành cho RSocket service hiện tại.
+The `aud` claim identifies the resource server or resource group for which the token was issued. A token with a valid signature and correct issuer might still not be intended for the current RSocket service.
 
-Spring Security không mặc định yêu cầu mọi ứng dụng phải có một audience cụ thể. Nếu kiến trúc cần giới hạn token cho API này, hãy thêm OAuth2TokenValidator:
+Spring Security does not require a specific audience by default for all applications. If the architecture must restrict tokens to this API, add an `OAuth2TokenValidator`:
 
 ~~~java
 public final class AudienceValidator
@@ -217,7 +217,7 @@ public final class AudienceValidator
     private final String requiredAudience;
     private final OAuth2Error error = new OAuth2Error(
             "invalid_token",
-            "Token không có audience dành cho RSocket API",
+            "Token lacks the audience for the RSocket API",
             null);
 
     public AudienceValidator(String requiredAudience) {
@@ -234,7 +234,7 @@ public final class AudienceValidator
 }
 ~~~
 
-Kết hợp validator audience với validator mặc định:
+Combine the audience validator with the default validator:
 
 ~~~java
 @Bean
@@ -256,13 +256,13 @@ ReactiveJwtDecoder jwtDecoder() {
 }
 ~~~
 
-Trong ví dụ này, token phải vượt qua cả kiểm tra mặc định và audience validator. Nếu issuer phát hành token với nhiều audience, chỉ cần một giá trị trong danh sách khớp audience mà service yêu cầu.
+In this example, a token must pass both default checks and the audience validator. If the issuer emits tokens with multiple audiences, only one value in the list needs to match the service's required audience.
 
-Đây là cấu hình thay thế cho bean jwtDecoder đơn giản ở phần trước. Trong một ứng dụng, chỉ đăng ký một bean ReactiveJwtDecoder; không khai báo đồng thời nhiều bean cùng tên hoặc nhiều chính sách xác minh mâu thuẫn.
+This replaces the simpler `jwtDecoder` bean from the previous section. Within one application, register only one `ReactiveJwtDecoder` bean; do not declare multiple conflicting beans or conflicting verification policies simultaneously.
 
-## 6. Cấu hình RSocket Security với JWT
+## 6. Configuring RSocket Security with JWT
 
-RSocket Security sử dụng PayloadSocketAcceptorInterceptor để nối các interceptor bảo mật vào RSocket protocol. Với Spring Security, bật RSocket security và cấu hình JWT authentication:
+RSocket Security uses `PayloadSocketAcceptorInterceptor` to hook security interceptors into the RSocket protocol. In Spring Security, enable RSocket security and configure JWT authentication:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -299,22 +299,22 @@ public class RSocketSecurityConfiguration {
 }
 ~~~
 
-Phương thức jwt(Customizer.withDefaults()) cấu hình JWT authentication cho RSocket và sử dụng ReactiveJwtDecoder bean đã đăng ký. Khi nhận bearer authentication metadata, Spring Security giải mã token, xác thực token và tạo Authentication.
+`jwt(Customizer.withDefaults())` configures JWT authentication for RSocket using the registered `ReactiveJwtDecoder` bean. When bearer authentication metadata arrives, Spring Security decodes the token, validates it, and builds an `Authentication`.
 
-Các quy tắc authorization được xét theo thứ tự:
+Authorization rules are evaluated in order:
 
-- setup().authenticated() yêu cầu xác thực khi thiết lập connection.
-- route("devices.status") yêu cầu authority đọc thiết bị.
-- route("devices.events") cũng yêu cầu authority đọc thiết bị.
-- route("devices.command") yêu cầu authority ghi thiết bị.
-- anyRequest().authenticated() yêu cầu xác thực cho request có metadata chưa được quy tắc trước đó khớp.
-- anyExchange().permitAll() áp dụng cho payload tiếp theo không có metadata theo mô hình authorization của RSocket.
+- `setup().authenticated()` requires authentication when establishing the connection.
+- `route("devices.status")` requires the device-read authority.
+- `route("devices.events")` also requires the device-read authority.
+- `route("devices.command")` requires the device-write authority.
+- `anyRequest().authenticated()` requires authentication for requests carrying metadata not matched by earlier rules.
+- `anyExchange().permitAll()` applies to subsequent payloads without metadata under RSocket's authorization model.
 
-Nếu không muốn cho phép exchange không có metadata, hãy chọn quy tắc phù hợp với protocol và interaction của ứng dụng. Đừng sao chép anyExchange().permitAll() mà không hiểu nó áp dụng cho loại payload nào.
+If you do not want to allow metadata-less exchanges, pick rules aligned with your application's protocol and interactions. Do not copy `anyExchange().permitAll()` without understanding which payload types it matches.
 
-### 6.1. Khi chỉ xác thực theo từng request
+### 6.1. When Authenticating Only Per Request
 
-Nếu connection được chia sẻ và client chỉ gửi token theo từng request, không bắt buộc setup phải được xác thực bằng JWT của người dùng. Có thể bỏ quy tắc setup().authenticated() và yêu cầu authentication ở các route:
+If a connection is shared and clients only send tokens per request, `setup` does not have to be authenticated with a user's JWT. You can omit `setup().authenticated()` and enforce authentication on routes:
 
 ~~~java
 rsocket
@@ -329,30 +329,30 @@ rsocket
     .jwt(Customizer.withDefaults());
 ~~~
 
-Khi đó, request nghiệp vụ phải mang bearer authentication metadata. Nếu muốn xác thực cả ứng dụng tại SETUP lẫn user cuối ở từng request, giữ setup().authenticated() và gửi credential ứng dụng trong SETUP, sau đó gửi JWT của user trong request. Hai lớp credential phục vụ hai danh tính khác nhau.
+In that case, business requests must carry bearer authentication metadata. If you want to authenticate both the application at `SETUP` and the end user on each request, keep `setup().authenticated()`, send application credentials in `SETUP`, and send the user's JWT in requests. Two layers of credentials represent two distinct identities.
 
-### 6.2. Spring Boot tự đăng ký security interceptor
+### 6.2. Spring Boot Auto-Registers the Security Interceptor
 
-Khi dùng Spring Boot cùng các dependency RSocket Security phù hợp, auto-configuration có thể đăng ký SecuritySocketAcceptorInterceptor vào RSocket server. Trong trường hợp này, bean PayloadSocketAcceptorInterceptor được cấu hình bởi RSocketSecurity sẽ được nối vào hạ tầng RSocket.
+When using Spring Boot with the proper RSocket Security dependencies, auto-configuration registers `SecuritySocketAcceptorInterceptor` with the RSocket server. Thus, the `PayloadSocketAcceptorInterceptor` bean built via `RSocketSecurity` is wired into the RSocket infrastructure.
 
-Nếu tự tạo RSocketServer ngoài Spring Boot auto-configuration, cần gắn SecuritySocketAcceptorInterceptor vào server bằng RSocketServer interceptor registry. Không chỉ tạo bean security rồi giả định raw RSocketServer tự sử dụng bean đó.
+If building `RSocketServer` manually outside Spring Boot auto-configuration, attach `SecuritySocketAcceptorInterceptor` to the server via the `RSocketServer` interceptor registry. Never create a security bean and assume a raw `RSocketServer` uses it automatically.
 
-### 6.3. Phân biệt RSocket Security và WebFlux HTTP Security
+### 6.3. Distinguishing RSocket Security and WebFlux HTTP Security
 
-SecurityWebFilterChain bảo vệ HTTP exchange của WebFlux. Nó không tự động thay thế PayloadSocketAcceptorInterceptor để bảo vệ RSocket payload. Một ứng dụng vừa có REST API vừa có RSocket endpoint có thể cần cả hai cấu hình:
+`SecurityWebFilterChain` protects WebFlux HTTP exchanges. It does not automatically substitute for `PayloadSocketAcceptorInterceptor` in protecting RSocket payloads. An application exposing both REST APIs and RSocket endpoints may need both configurations:
 
-| Lớp | Cơ chế |
+| Layer | Mechanism |
 |---|---|
-| HTTP/REST | SecurityWebFilterChain và ServerHttpSecurity |
-| RSocket | RSocketSecurity và PayloadSocketAcceptorInterceptor |
+| HTTP/REST | `SecurityWebFilterChain` and `ServerHttpSecurity` |
+| RSocket | `RSocketSecurity` and `PayloadSocketAcceptorInterceptor` |
 
-Có thể dùng chung issuer, JWK Set và ReactiveJwtDecoder nếu các endpoint có cùng chính sách xác minh token, nhưng authorization rules của HTTP và RSocket vẫn được cấu hình ở đúng lớp.
+They can share the same issuer, JWK Set, and `ReactiveJwtDecoder` if endpoints share token verification policies, while HTTP and RSocket authorization rules remain configured at their respective layers.
 
-## 7. Gửi bearer token từ RSocketRequester
+## 7. Sending a Bearer Token from RSocketRequester
 
-RSocket định nghĩa Bearer Token Authentication Metadata Extension. Spring Security dùng MIME type của authentication metadata extension để nhận token.
+RSocket defines the Bearer Token Authentication Metadata Extension. Spring Security uses the authentication metadata extension MIME type to receive tokens.
 
-Ví dụ gửi token trong SETUP:
+Example sending a token in `SETUP`:
 
 ~~~java
 import io.rsocket.metadata.WellKnownMimeType;
@@ -375,13 +375,13 @@ Mono<RSocketRequester> requester =
                 .connectTcp("localhost", 7000);
 ~~~
 
-Token được gửi trong SETUP metadata. Sau khi connection được xác thực, các request trên connection có thể dùng Authentication gắn với session theo chính sách security.
+The token is sent in `SETUP` metadata. Once the connection is authenticated, requests on that connection can use the session-bound `Authentication` per security policy.
 
-Không dùng hằng BEARER_AUTHENTICATION_MIME_TYPE cũ của BearerTokenMetadata nếu nó đã deprecated trong version đang dùng. Hãy sử dụng MIME type chuẩn MESSAGE_RSOCKET_AUTHENTICATION và BearerTokenMetadata theo hướng dẫn của Spring Security.
+Do not use the legacy `BEARER_AUTHENTICATION_MIME_TYPE` constant on `BearerTokenMetadata` if it is deprecated in your version. Use the standard `MESSAGE_RSOCKET_AUTHENTICATION` MIME type and `BearerTokenMetadata` per Spring Security guidance.
 
-### 7.1. Gửi token theo từng request
+### 7.1. Sending Tokens Per Request
 
-Nếu một connection được nhiều user chia sẻ, xác thực ở SETUP có thể chỉ xác định danh tính của ứng dụng hoặc gateway. Token người dùng cuối có thể được gửi trong từng request:
+If a connection is shared among multiple users, authentication at `SETUP` may establish only the application or gateway identity. End-user tokens can be sent on each request:
 
 ~~~java
 public Mono<DeviceStatus> getStatus(
@@ -404,24 +404,24 @@ public Mono<DeviceStatus> getStatus(
 }
 ~~~
 
-Spring Security xác thực token của request và áp dụng authorization dựa trên Authentication tương ứng. Đây là mô hình phù hợp khi connection thuộc một service trung gian nhưng request đại diện cho nhiều người dùng.
+Spring Security validates the request's token and applies authorization based on that `Authentication`. This pattern fits when an intermediary service owns the connection while requests represent multiple users.
 
-### 7.2. Chọn SETUP hay request-time authentication
+### 7.2. Choosing SETUP vs. Request-Time Authentication
 
-| Tình huống | Cách phù hợp |
+| Scenario | Suitable Approach |
 |---|---|
-| Một người dùng sở hữu connection riêng | Token tại SETUP thường phù hợp |
-| Một gateway dùng connection chung cho nhiều user | Token theo từng request |
-| Cần xác thực ứng dụng ở SETUP và user ở request | Kết hợp cả hai |
-| Token cần thay đổi thường xuyên | Cân nhắc request-time auth hoặc tái tạo connection |
+| A single user owns a dedicated connection | Token at `SETUP` is usually suitable |
+| A gateway shares one connection for many users | Token per request |
+| Need to authenticate both app at `SETUP` and user at request | Combine both |
+| Tokens change frequently | Consider request-time auth or connection recreation |
 
-Token tại SETUP không tự được thay thế khi access token được refresh ở client. Nếu connection sống lâu hơn token, hãy thiết kế thời gian sống connection, reconnect hoặc xác thực từng request phù hợp.
+A token sent at `SETUP` is not automatically replaced when the client refreshes its access token. If a connection outlives the token, design connection lifetimes, reconnects, or per-request authentication accordingly.
 
-## 8. Scope và authority trong JWT
+## 8. Scopes and Authorities in JWT
 
-JWT từ OAuth 2.0 Authorization Server thường có claim scope hoặc scp. Spring Security ánh xạ scope thành GrantedAuthority với tiền tố SCOPE_.
+JWTs from an OAuth 2.0 Authorization Server typically contain a `scope` or `scp` claim. Spring Security maps scopes to `GrantedAuthority` instances prefixed with `SCOPE_`.
 
-Ví dụ payload JWT:
+Example JWT payload:
 
 ~~~json
 {
@@ -434,27 +434,27 @@ Ví dụ payload JWT:
 }
 ~~~
 
-Authorities tương ứng:
+Corresponding authorities:
 
 ~~~text
 SCOPE_devices:read
 SCOPE_devices:write
 ~~~
 
-Do đó, rule:
+Accordingly, the rule:
 
 ~~~java
 .route("devices.status")
     .hasAuthority("SCOPE_devices:read")
 ~~~
 
-sẽ yêu cầu token có scope devices:read. Nếu Authorization Server dùng claim roles hoặc permissions riêng, cần cấu hình converter để ánh xạ claim đó thành GrantedAuthority; không giả định mọi claim đều tự động trở thành authority.
+requires the token to contain scope `devices:read`. If the Authorization Server uses custom `roles` or `permissions` claims, configure a converter to map those claims into `GrantedAuthority`; do not assume arbitrary claims become authorities automatically.
 
-### 8.1. Authentication không thay thế kiểm tra quyền dữ liệu
+### 8.1. Authentication Does Not Replace Data Permission Checks
 
-Route authorization xác định người dùng có được gọi chức năng hay không. Nó không nhất thiết chứng minh người dùng có quyền trên từng resource ID.
+Route authorization decides whether a user can invoke an operation. It does not necessarily prove the user has rights to every resource ID.
 
-Ví dụ, scope devices:read cho phép gọi chức năng đọc thiết bị, nhưng service vẫn cần kiểm tra thiết bị có thuộc tenant hoặc phạm vi được cấp cho Principal hay không:
+For example, scope `devices:read` permits calling the device-read route, yet the service must still verify whether the device belongs to the tenant or scope granted to the `Principal`:
 
 ~~~java
 @MessageMapping("devices.status")
@@ -468,27 +468,27 @@ public Mono<DeviceStatus> status(
 }
 ~~~
 
-Không lấy tenant ID do client tự khai trong payload làm điều kiện duy nhất để truy vấn dữ liệu. Dùng Principal đã xác thực và chính sách phân quyền ở service.
+Do not rely solely on a client-supplied tenant ID in the payload to filter data queries. Use the authenticated `Principal` and service-level authorization policies.
 
-## 9. Các bước xác minh JWT
+## 9. JWT Verification Steps
 
-Một JWT hợp lệ cần thỏa các điều kiện phù hợp với chính sách của resource server:
+A valid JWT must satisfy the conditions dictated by the resource server's policy:
 
-| Thành phần | Kiểm tra |
+| Component | Verification |
 |---|---|
-| Signature | Chữ ký khớp với public key đáng tin cậy |
-| Algorithm | Thuộc danh sách thuật toán được chấp nhận |
-| Issuer (iss) | Đúng Authorization Server đã cấu hình |
-| Expiration (exp) | Token chưa hết hạn |
-| Not Before (nbf) | Token đã đến thời điểm được phép sử dụng |
-| Audience (aud) | Token được phát hành cho RSocket API nếu chính sách yêu cầu |
-| Claims | Các claim bắt buộc có kiểu và giá trị hợp lệ |
+| Signature | Signature matches a trusted public key |
+| Algorithm | Belongs to the allowlisted algorithms |
+| Issuer (`iss`) | Matches the configured Authorization Server |
+| Expiration (`exp`) | Token has not expired |
+| Not Before (`nbf`) | Token has reached its valid-from time |
+| Audience (`aud`) | Token was issued for the RSocket API if required by policy |
+| Claims | Required claims have valid types and values |
 
-ReactiveJwtDecoders.fromIssuerLocation tạo decoder với các validator mặc định cho issuer và timestamp. Nếu cần audience hoặc quy tắc riêng, thêm OAuth2TokenValidator. Đừng chỉ decode payload Base64 rồi tin claims mà không xác minh chữ ký.
+`ReactiveJwtDecoders.fromIssuerLocation` builds a decoder with default issuer and timestamp validators. If audience or custom rules are needed, add an `OAuth2TokenValidator`. Never simply Base64-decode the payload and trust claims without verifying the signature.
 
-### 9.1. Thuật toán ký
+### 9.1. Signing Algorithms
 
-NimbusReactiveJwtDecoder mặc định tin cậy RS256. Nếu Identity Provider dùng thuật toán khác, cấu hình rõ thuật toán được phép:
+`NimbusReactiveJwtDecoder` trusts `RS256` by default. If the Identity Provider uses another algorithm, explicitly configure permitted algorithms:
 
 ~~~java
 NimbusReactiveJwtDecoder decoder =
@@ -501,11 +501,11 @@ decoder.setJwtValidator(
         JwtValidators.createDefaultWithIssuer(issuer));
 ~~~
 
-Chỉ thêm thuật toán đã được thống nhất với Authorization Server. Không chọn thuật toán dựa trên giá trị không đáng tin cậy do token tự khai mà không có allowlist.
+Only add algorithms agreed upon with the Authorization Server. Never select an algorithm from untrusted token header values without an allowlist.
 
-### 9.2. Clock skew
+### 9.2. Clock Skew
 
-Các máy có thể lệch đồng hồ một khoảng nhỏ. Timestamp validator có thể được cấu hình clock skew phù hợp với hạ tầng. Khi thay validator mặc định, hãy kết hợp lại timestamp validator với issuer validator:
+Machines can experience minor clock drift. Timestamp validators can be configured with clock skew suited to the infrastructure. When replacing the default validator, re-combine the timestamp validator with the issuer validator:
 
 ~~~java
 OAuth2TokenValidator<Jwt> validator =
@@ -516,59 +516,59 @@ OAuth2TokenValidator<Jwt> validator =
 decoder.setJwtValidator(validator);
 ~~~
 
-Đoạn mã này giả định decoder là NimbusReactiveJwtDecoder và biến issuer đã được cấu hình. Không vô tình bỏ kiểm tra exp, nbf hoặc iss khi thêm validator tùy chỉnh.
+This snippet assumes the decoder is a `NimbusReactiveJwtDecoder` and `issuer` is configured. Do not accidentally drop `exp`, `nbf`, or `iss` checks when attaching custom validators.
 
-## 10. Xử lý lỗi xác thực
+## 10. Handling Authentication Errors
 
-Một số lỗi phổ biến:
+Common errors:
 
-| Lỗi | Nguyên nhân thường gặp | Kết quả |
+| Error | Common Cause | Outcome |
 |---|---|---|
-| Invalid signature | Token ký bằng khóa không được tin cậy hoặc bị sửa | Authentication thất bại |
-| Expired token | exp đã qua | Token bị từ chối |
-| Not yet valid | nbf nằm trong tương lai | Token bị từ chối |
-| Invalid issuer | iss không khớp cấu hình | Token bị từ chối |
-| Invalid audience | aud không chứa resource server yêu cầu | Token bị từ chối nếu có validator |
-| Unsupported algorithm | Thuật toán không thuộc allowlist | Token bị từ chối |
-| JWK unavailable | Không lấy được khóa từ JWK endpoint | Xác minh có thể thất bại |
-| Missing bearer metadata | Request cần auth nhưng không có credential | Authorization thất bại |
+| Invalid signature | Token signed with an untrusted key or tampered with | Authentication fails |
+| Expired token | `exp` is in the past | Token rejected |
+| Not yet valid | `nbf` is in the future | Token rejected |
+| Invalid issuer | `iss` does not match configuration | Token rejected |
+| Invalid audience | `aud` lacks the required resource server | Token rejected if validator is present |
+| Unsupported algorithm | Algorithm not in allowlist | Token rejected |
+| JWK unavailable | Unable to fetch keys from JWK endpoint | Verification may fail |
+| Missing bearer metadata | Request requires auth without credentials | Authorization fails |
 
-Nếu xác thực tại SETUP thất bại, connection mới có thể bị từ chối trước khi ứng dụng gửi request nghiệp vụ. Nếu xác thực theo request thất bại, interaction đó bị từ chối; cách xử lý connection tiếp tục hay kết thúc phụ thuộc loại lỗi và chính sách của server.
+If authentication at `SETUP` fails, the new connection may be rejected before the application sends business requests. If per-request authentication fails, that interaction is rejected; whether the connection continues or closes depends on the error type and server policy.
 
-Không trả token, chữ ký hoặc chi tiết nội bộ của decoder cho client. Log mã lỗi an toàn, route và correlation ID; không log toàn bộ bearer metadata.
+Do not return tokens, signatures, or internal decoder details to the client. Log safe error codes, routes, and correlation IDs; never log full bearer metadata.
 
-## 11. Quản lý JWK và vòng đời token
+## 11. JWK Management and Token Lifecycle
 
-JWK Set thường chứa nhiều public key với kid (key ID) để hỗ trợ xoay vòng khóa. Decoder chọn khóa tương ứng với header JWT và có thể tải lại JWK Set khi Authorization Server thay đổi khóa.
+A JWK Set often contains multiple public keys with `kid` (key IDs) to support key rotation. The decoder selects the key matching the JWT header and can refresh the JWK Set when the Authorization Server rotates keys.
 
-Các nguyên tắc vận hành:
+Operational practices:
 
-- Dùng HTTPS cho issuer metadata và JWK Set URI.
-- Giữ issuer URI chính xác và ổn định.
-- Cho phép key rotation theo cơ chế JWK.
-- Theo dõi lỗi truy cập JWK endpoint.
-- Không cache JWK vô thời hạn nếu thư viện cung cấp chính sách cache có thể cấu hình.
-- Cấu hình timeout và network egress để decoder có thể truy cập identity provider.
+- Use HTTPS for issuer metadata and JWK Set URIs.
+- Keep the issuer URI accurate and stable.
+- Support key rotation via JWK mechanisms.
+- Monitor JWK endpoint fetch failures.
+- Do not cache JWKs indefinitely if the library provides configurable cache policies.
+- Configure timeouts and network egress so the decoder can reach the identity provider.
 
-JWT thường là token tự chứa. Nếu token bị thu hồi trước exp, resource server không nhất thiết biết ngay trừ khi có cơ chế revocation/introspection hoặc trạng thái bổ sung. Có thể dùng token lifetime ngắn, xác thực lại theo request hoặc đóng các connection đã xác thực bằng token bị thu hồi.
+JWTs are typically self-contained tokens. If a token is revoked before `exp`, the resource server will not necessarily know immediately without a revocation/introspection mechanism or additional state. Consider short token lifetimes, per-request re-authentication, or closing connections authenticated with revoked tokens.
 
-## 12. Bảo vệ transport và credential
+## 12. Protecting Transport and Credentials
 
-Bearer token là credential dạng bearer: bất kỳ bên nào có token đều có thể thử sử dụng nó trong phạm vi token cho phép. Vì vậy:
+Bearer tokens are bearer credentials: any party holding the token can attempt to use it within its permitted scope. Therefore:
 
-1. Dùng TLS cho RSocket TCP hoặc WSS cho WebSocket trên mạng không tin cậy.
-2. Không đưa token vào URL, route hoặc log.
-3. Không gửi token qua connection plaintext.
-4. Giới hạn audience và scope theo service.
-5. Đặt thời hạn token phù hợp và refresh theo chính sách.
-6. Không lưu access token trong log, metric label hoặc exception message.
-7. Giới hạn quyền của service account và token machine-to-machine.
+1. Use TLS for RSocket TCP or WSS for WebSocket on untrusted networks.
+2. Never place tokens in URLs, routes, or logs.
+3. Never transmit tokens over plaintext connections.
+4. Scope audiences and permissions per service.
+5. Set appropriate token lifetimes and refresh policies.
+6. Never store access tokens in logs, metric labels, or exception messages.
+7. Restrict privileges of service accounts and machine-to-machine tokens.
 
-TLS bảo vệ token trên đường truyền. JWT signature bảo vệ tính toàn vẹn và nguồn phát hành. Hai cơ chế giải quyết hai lớp rủi ro khác nhau và nên được dùng cùng nhau.
+TLS protects tokens in transit. JWT signatures protect integrity and issuer authenticity. Both mechanisms address different layers of risk and should be used together.
 
-## 13. Kiểm thử ReactiveJwtDecoder
+## 13. Testing ReactiveJwtDecoder
 
-Có thể kiểm thử decoder độc lập bằng StepVerifier:
+The decoder can be tested standalone using `StepVerifier`:
 
 ~~~java
 StepVerifier.create(jwtDecoder.decode(validToken))
@@ -579,7 +579,7 @@ StepVerifier.create(jwtDecoder.decode(validToken))
         .verifyComplete();
 ~~~
 
-Với token không hợp lệ:
+With an invalid token:
 
 ~~~java
 StepVerifier.create(jwtDecoder.decode(expiredToken))
@@ -587,22 +587,22 @@ StepVerifier.create(jwtDecoder.decode(expiredToken))
         .verify();
 ~~~
 
-Trong unit test, dùng khóa test và JWK endpoint giả lập hoặc decoder được cấu hình bằng public key test. Không phụ thuộc Authorization Server production trong mỗi lần chạy test.
+In unit tests, use test keys and a mock JWK endpoint or a decoder configured with a test public key. Do not depend on a production Authorization Server on every test run.
 
-### 13.1. Kiểm thử RSocket security end-to-end
+### 13.1. End-to-End RSocket Security Testing
 
-Một integration test nên:
+An integration test should:
 
-1. Khởi động RSocket server cùng RSocketSecurityConfiguration.
-2. Cấu hình ReactiveJwtDecoder dùng khóa test.
-3. Tạo RSocketRequester gửi bearer metadata trong SETUP.
-4. Gọi route được phép với scope tương ứng.
-5. Gọi route cần scope khác và xác minh bị từ chối.
-6. Gửi token hết hạn hoặc chữ ký sai và xác minh authentication thất bại.
-7. Kiểm tra request-time authentication nếu server dùng connection chung.
-8. Xác minh token không xuất hiện trong log.
+1. Start the RSocket server with `RSocketSecurityConfiguration`.
+2. Configure `ReactiveJwtDecoder` using test keys.
+3. Build an `RSocketRequester` sending bearer metadata in `SETUP`.
+4. Call a permitted route with the matching scope.
+5. Call a route requiring a different scope and verify denial.
+6. Send an expired token or invalid signature and verify authentication fails.
+7. Test request-time authentication if the server supports shared connections.
+8. Verify tokens never appear in logs.
 
-Ví dụ client setup:
+Client setup example:
 
 ~~~java
 Mono<RSocketRequester> requester =
@@ -613,7 +613,7 @@ Mono<RSocketRequester> requester =
                 .connectTcp("localhost", 7000);
 ~~~
 
-Sau khi kết nối, gửi request:
+After connecting, send a request:
 
 ~~~java
 requester.flatMap(req ->
@@ -622,72 +622,72 @@ requester.flatMap(req ->
                 .retrieveMono(DeviceStatus.class));
 ~~~
 
-Nếu token được gửi ở SETUP, request sau đó dùng Authentication của connection theo cấu hình. Nếu token được gửi theo từng request, thêm metadata authentication vào request builder tương ứng.
+If the token was sent in `SETUP`, subsequent requests use the connection's `Authentication` per configuration. If tokens are sent per request, attach authentication metadata to the corresponding request builder.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-### Chỉ parse JWT mà không xác minh chữ ký
+### Parsing JWT Without Verifying Signature
 
-Base64 decode payload không chứng minh token đáng tin cậy. Dùng ReactiveJwtDecoder và JWK/public key được cấu hình.
+Base64-decoding the payload does not prove the token is trustworthy. Use `ReactiveJwtDecoder` and the configured JWK/public key.
 
-### Dùng JwtDecoder đồng bộ trong reactive flow
+### Using Synchronous JwtDecoder in a Reactive Flow
 
-Việc block để xác minh token có thể chặn event loop. Dùng ReactiveJwtDecoder và để Spring Security quản lý pipeline.
+Blocking to verify tokens can stall the event loop. Use `ReactiveJwtDecoder` and let Spring Security manage the pipeline.
 
-### Cấu hình issuer không khớp claim iss
+### Configuring an Issuer Not Matching the `iss` Claim
 
-Issuer URI phải khớp giá trị token và metadata của Authorization Server. Sai issuer làm mọi token bị từ chối.
+The issuer URI must match the token claim and Authorization Server metadata. A mismatched issuer causes every token to be rejected.
 
-### Chỉ cấu hình JWK Set URI mà quên issuer validator
+### Configuring Only JWK Set URI Without an Issuer Validator
 
-JWK Set URI cung cấp khóa. Khi tự tạo decoder, vẫn phải cấu hình validator issuer và timestamp.
+The JWK Set URI provides keys. When building a decoder manually, still configure issuer and timestamp validators.
 
-### Không kiểm tra audience
+### Skipping Audience Validation
 
-Token có thể hợp lệ nhưng được phát hành cho API khác. Thêm audience validator nếu service cần ràng buộc aud.
+A token may be valid yet issued for a different API. Add an audience validator if the service requires `aud` binding.
 
-### Dùng scope sai tiền tố
+### Using Wrong Scope Prefixes
 
-Spring ánh xạ scope thành authority có tiền tố SCOPE_. Rule cần dùng đúng tên authority, ví dụ SCOPE_devices:read.
+Spring maps scopes to `SCOPE_`-prefixed authorities. Rules must use the exact authority name, e.g., `SCOPE_devices:read`.
 
-### Chỉ cấu hình SecurityWebFilterChain
+### Configuring Only SecurityWebFilterChain
 
-HTTP security không tự bảo vệ RSocket payload. Cần bật RSocket Security và gắn PayloadSocketAcceptorInterceptor.
+HTTP security does not automatically protect RSocket payloads. Enable RSocket Security and attach `PayloadSocketAcceptorInterceptor`.
 
-### Gửi token trong SETUP nhưng kỳ vọng token tự refresh
+### Sending a Token in SETUP Expecting Automatic Refresh
 
-SETUP chỉ được gửi khi session bắt đầu. Khi token thay đổi, cần reconnect hoặc xác thực theo request tùy kiến trúc.
+`SETUP` is sent only when the session starts. When tokens change, reconnect or use per-request authentication depending on the architecture.
 
-### Tin claims để truy cập mọi resource
+### Trusting Claims to Access Every Resource
 
-JWT xác minh danh tính và claims. Service vẫn phải kiểm tra ownership, tenant và quyền trên resource cụ thể.
+JWTs verify identity and claims. Services must still check ownership, tenant, and permissions on specific resources.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-Trước khi đưa JWT authentication vào RSocket production, hãy xác nhận:
+Before deploying JWT authentication to RSocket production, confirm:
 
-1. Có dependency RSocket, Spring Security và OAuth2 Resource Server/JOSE phù hợp.
-2. ReactiveJwtDecoder được tạo từ issuer hoặc JWK Set URI tin cậy.
-3. Issuer validator và timestamp validator được giữ đầy đủ.
-4. Audience được kiểm tra nếu service yêu cầu.
-5. Danh sách thuật toán ký được giới hạn rõ ràng.
-6. RSocketSecurity bật JWT authentication bằng .jwt(...).
-7. PayloadSocketAcceptorInterceptor được gắn vào RSocket server.
-8. SETUP hoặc request metadata gửi bearer token theo đúng mô hình.
-9. Authorization rules kiểm tra scope/authority theo route.
-10. Service kiểm tra quyền truy cập resource và tenant cụ thể.
-11. Token được bảo vệ bằng TLS/WSS và không xuất hiện trong log.
-12. Token expiry, refresh, revocation và JWK rotation có chính sách rõ ràng.
-13. Kiểm thử token hợp lệ, hết hạn, sai issuer, sai signature và sai audience.
-14. Kiểm thử cả authentication ở SETUP và request-time nếu ứng dụng hỗ trợ hai cách.
+1. Compatible RSocket, Spring Security, and OAuth2 Resource Server/JOSE dependencies are present.
+2. `ReactiveJwtDecoder` is created from a trusted issuer or JWK Set URI.
+3. Issuer validator and timestamp validator remain intact.
+4. Audience is validated if required by the service.
+5. Allowed signing algorithms are explicitly restricted.
+6. `RSocketSecurity` enables JWT authentication via `.jwt(...)`.
+7. `PayloadSocketAcceptorInterceptor` is attached to the RSocket server.
+8. `SETUP` or request metadata sends bearer tokens per the chosen model.
+9. Authorization rules enforce scopes/authorities per route.
+10. Services check access rights on specific resources and tenants.
+11. Tokens are protected with TLS/WSS and never appear in logs.
+12. Policies exist for token expiry, refresh, revocation, and JWK rotation.
+13. Tests cover valid, expired, wrong-issuer, wrong-signature, and wrong-audience tokens.
+14. Both `SETUP` and request-time authentication are tested if the application supports both.
 
-## 16. Tổng kết
+## 16. Summary
 
-ReactiveJwtDecoder là thành phần reactive dùng để xác minh JWT và chuyển token thành Jwt đã được kiểm tra. Trong RSocket, Spring Security kết nối decoder với bearer authentication metadata thông qua RSocketSecurity và PayloadSocketAcceptorInterceptor. Token có thể được gửi trong SETUP để xác thực connection hoặc trong từng request khi một connection được nhiều người dùng chia sẻ.
+`ReactiveJwtDecoder` is the reactive component used to verify JWTs and convert tokens into validated `Jwt` instances. In RSocket, Spring Security connects the decoder with bearer authentication metadata through `RSocketSecurity` and `PayloadSocketAcceptorInterceptor`. Tokens can be sent in `SETUP` to authenticate the connection or per request when a connection is shared among multiple users.
 
-Một cấu hình đáng tin cậy cần xác minh chữ ký bằng khóa JWK phù hợp, kiểm tra issuer và thời hạn, bổ sung audience validator khi cần, giới hạn thuật toán ký và ánh xạ scope thành authority. Sau authentication, authorization rules bảo vệ route còn service kiểm tra quyền trên từng resource. Kết hợp decoder reactive, bearer metadata, TLS và kiểm thử end-to-end giúp RSocket xác thực JWT mà vẫn giữ pipeline bất đồng bộ.
+A reliable configuration verifies signatures with matching JWK keys, checks issuer and expiration, adds an audience validator when needed, restricts signing algorithms, and maps scopes to authorities. Following authentication, authorization rules protect routes while services enforce permissions on individual resources. Combining a reactive decoder, bearer metadata, TLS, and end-to-end tests allows RSocket to authenticate JWTs while preserving an asynchronous pipeline.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — RSocket Security](https://docs.spring.io/spring-security/reference/reactive/integrations/rsocket.html)
 - [Spring Security — Reactive OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html)

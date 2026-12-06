@@ -1,40 +1,40 @@
-# Thiết kế trang, card hoặc khả năng dùng chung cho plugin
+# Designing Pages, Cards, or Shared Capabilities for a Plugin
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng hình thức giao diện: trang độc lập, card trên Catalog entity hay tab nội dung chi tiết.
-- Tổ chức frontend plugin theo Frontend System mới của Backstage.
-- Tạo trang bằng `PageBlueprint` và liên kết bằng route reference.
-- Tạo entity card bằng `EntityCardBlueprint` và tab nội dung bằng `EntityContentBlueprint`.
-- Xây dựng component dùng chung theo hướng tách logic dữ liệu khỏi giao diện.
-- Cung cấp Utility API để các plugin khác sử dụng một khả năng chung.
-- Dùng Backstage UI để tạo trải nghiệm nhất quán và có thể truy cập.
-- Thiết kế loading, empty, error và permission states.
-- Kiểm thử component, extension và luồng điều hướng.
+- Choose the right UI form: standalone page, card on a Catalog entity, or detail content tab.
+- Organize a frontend plugin according to Backstage's New Frontend System.
+- Create a page using `PageBlueprint` and link it with route references.
+- Create an entity card using `EntityCardBlueprint` and a content tab using `EntityContentBlueprint`.
+- Build shared components by separating data logic from UI presentation.
+- Provide a Utility API for other plugins to consume a shared capability.
+- Use Backstage UI to create consistent and accessible experiences.
+- Design loading, empty, error, and permission states.
+- Test components, extensions, and navigation flows.
 
-## 1. Bắt đầu từ nhu cầu của người dùng
+## 1. Starting from User Needs
 
-Trong **DEVOPS_BACKSTAGE**, frontend plugin đưa các khả năng của developer portal tới đúng vị trí mà lập trình viên cần. Một tính năng có thể là trang tổng quan deployment, card hiển thị trạng thái build trên trang Component, hoặc một API dùng chung để nhiều plugin lấy thông tin deployment theo cùng một cách.
+In **DEVOPS_BACKSTAGE**, frontend plugins bring developer portal capabilities directly to where developers need them. A feature might be a deployment overview page, a card showing build status on a Component page, or a shared API allowing multiple plugins to fetch deployment information in a consistent way.
 
-Không phải tính năng nào cũng cần một trang riêng. Một trang mới có thể làm tăng số mục điều hướng và khiến người dùng phải rời khỏi ngữ cảnh của service. Ngược lại, một card nhỏ không phù hợp để chứa quy trình nhiều bước hoặc bảng dữ liệu lớn. Hãy xác định người dùng đang làm việc ở cấp độ toàn portal hay đang xem một entity cụ thể trước khi chọn cách trình bày.
+Not every feature needs its own dedicated page. A new page can clutter navigation items and force users out of their service context. Conversely, a small card is not suitable for multi-step workflows or large data tables. Determine whether users are working at the portal-wide level or viewing a specific entity before choosing the presentation form.
 
-| Hình thức | Dùng khi | Ví dụ trong developer portal |
+| Form | When to use | Example in the developer portal |
 | --- | --- | --- |
-| **Trang độc lập** | Người dùng cần làm việc trên nhiều entity hoặc thực hiện một workflow cấp portal | Trang xem các deployment trên nhiều cluster |
-| **Entity card** | Cần hiển thị vài thông tin quan trọng ngay trên trang Component | Card trạng thái deployment, owner hoặc cảnh báo |
-| **Entity content/tab** | Người dùng cần xem nội dung chi tiết gắn với một entity | Tab Deployment hiển thị rollout, events và lịch sử |
-| **Component dùng chung** | Nhiều trang/card cần cùng một cách hiển thị hoặc tương tác | Status badge, bảng tài nguyên, empty state |
-| **Utility API** | Nhiều plugin cần dùng chung logic hoặc kết nối dữ liệu | Client lấy deployment summary từ backend |
+| **Standalone page** | Users need to work across multiple entities or perform a portal-level workflow | A page to view deployments across multiple clusters |
+| **Entity card** | Need to display a few key pieces of information directly on a Component page | Deployment status, owner, or alert card |
+| **Entity content/tab** | Users need to view detailed content tied to a specific entity | Deployment tab showing rollouts, events, and history |
+| **Shared component** | Multiple pages/cards need the same display or interaction pattern | Status badge, resource table, empty state |
+| **Utility API** | Multiple plugins need to share logic or data connections | Client fetching deployment summaries from the backend |
 
-Các hình thức này có thể kết hợp. Một trang deployment tổng quan có thể dùng chung status component với entity card; cả hai cùng gọi một Utility API để tránh tạo hai cách lấy dữ liệu khác nhau.
+These forms can be combined. A deployment overview page can share a status component with an entity card; both can call a single Utility API to avoid creating two different ways of fetching data.
 
-## 2. Frontend System mới và cấu trúc plugin
+## 2. The New Frontend System and Plugin Structure
 
-Backstage frontend plugin đóng gói chức năng cho ứng dụng như trang, navigation, API, entity cards và các extension của plugin khác. Trong Frontend System mới, plugin được tạo bằng `createFrontendPlugin` và cung cấp chức năng thông qua các extension. Ứng dụng có thể phát hiện extension, lắp ghép chúng và cho phép integrator cấu hình vị trí hoặc hành vi.
+A Backstage frontend plugin packages application functionality such as pages, navigation, APIs, entity cards, and other plugin extensions. In the New Frontend System, plugins are created with `createFrontendPlugin` and provide functionality through extensions. The application can discover extensions, compose them, and allow integrators to configure their placement or behavior.
 
-Một cấu trúc package có thể dùng:
+A package structure might look like:
 
 ~~~text
 plugins/
@@ -54,17 +54,17 @@ plugins/
     └── package.json
 ~~~
 
-`plugin.ts` định nghĩa plugin và extension; `components/` chứa React component; `routes.ts` định nghĩa route reference; `api/` chứa implementation của API. Nếu API hoặc component cần được plugin khác sử dụng, hãy cân nhắc tách public contract sang package `deployment-react` hoặc package shared phù hợp.
+`plugin.ts` defines the plugin and extensions; `components/` holds React components; `routes.ts` defines route references; `api/` contains API implementations. If an API or component needs to be used by other plugins, consider extracting the public contract into a `deployment-react` package or an appropriate shared package.
 
-### 2.1. Tạo plugin và export mặc định
+### 2.1. Creating a Plugin and Default Export
 
-Trong Backstage monorepo, có thể bắt đầu bằng:
+In a Backstage monorepo, you can start with:
 
 ~~~bash
 yarn new
 ~~~
 
-Chọn loại plugin và khai báo ID. Plugin frontend hiện đại dùng ID chữ thường, phân cách bằng dấu gạch ngang. Ví dụ `deployment-overview`.
+Select the plugin type and declare an ID. Modern frontend plugins use lowercase, hyphen-separated IDs. For example, `deployment-overview`.
 
 Plugin instance:
 
@@ -85,19 +85,19 @@ Package entry point:
 export { deploymentOverviewPlugin as default } from './plugin';
 ~~~
 
-Mỗi package frontend plugin nên export plugin instance dưới dạng default export. App có thể cài package mà không phải biết tên biến nội bộ của plugin.
+Every frontend plugin package should export the plugin instance as its default export. The app can install the package without needing to know the internal variable name of the plugin.
 
-Các đoạn code trong bài minh họa từng extension độc lập. Trong plugin thực tế, hãy gom page, card, content và API extensions vào cùng một mảng `extensions` của một plugin instance thay vì khai báo nhiều default export trong cùng package.
+The code snippets in this lesson illustrate each extension independently. In a real plugin, group page, card, content, and API extensions into the same `extensions` array of a single plugin instance rather than declaring multiple default exports within the same package.
 
-**Lưu ý về scaffolding:** tài liệu Backstage hiện hành cho biết template plugin do `yarn new` tạo vẫn có thể dùng wiring của frontend system cũ. Nếu mục tiêu là Frontend System mới, hãy kiểm tra code scaffold và chuyển phần plugin wiring sang `createFrontendPlugin` cùng các blueprint tương ứng trước khi phát hành.
+**Note on scaffolding:** Current Backstage documentation notes that plugin templates generated by `yarn new` may still use legacy frontend system wiring. If your target is the New Frontend System, inspect the scaffolded code and convert the plugin wiring to `createFrontendPlugin` and the corresponding blueprints before publishing.
 
-## 3. Thiết kế trang độc lập bằng PageBlueprint
+## 3. Designing a Standalone Page with PageBlueprint
 
-Trang độc lập phù hợp khi chức năng có phạm vi rộng hơn một Component. Ví dụ, nhóm Platform cần xem trạng thái rollout của nhiều service, lọc theo cluster, namespace, owner và môi trường. Một trang tổng quan giúp người dùng xử lý công việc xuyên entity tại một nơi.
+A standalone page is appropriate when the functionality spans beyond a single Component. For example, a Platform team needs to view rollout statuses across multiple services and filter by cluster, namespace, owner, and environment. An overview page helps users handle cross-entity tasks in one place.
 
-### 3.1. Tạo route reference
+### 3.1. Creating a Route Reference
 
-Route reference biểu diễn một đích điều hướng mà không buộc plugin phải biết URL cuối cùng. App integrator có thể thay đổi path hoặc liên kết route của hai plugin mà không phải sửa logic tạo link.
+A route reference represents a navigation target without forcing the plugin to know the final URL. App integrators can change paths or link routes between two plugins without modifying the link-creation logic.
 
 ~~~ts
 // src/routes.ts
@@ -106,7 +106,7 @@ import { createRouteRef } from '@backstage/frontend-plugin-api';
 export const deploymentOverviewRouteRef = createRouteRef();
 ~~~
 
-### 3.2. Đăng ký PageBlueprint
+### 3.2. Registering PageBlueprint
 
 ~~~tsx
 // src/plugin.ts
@@ -140,25 +140,25 @@ export default createFrontendPlugin({
 });
 ~~~
 
-`PageBlueprint` tạo một page extension cho route. `title` xuất hiện trong page header và có thể dùng làm metadata điều hướng. `loader` tải component theo cơ chế lazy loading để phần code của trang chỉ được tải khi người dùng mở trang.
+`PageBlueprint` creates a page extension for a route. `title` appears in the page header and can be used as navigation metadata. `loader` loads the component via lazy loading so the page code is only fetched when the user opens the page.
 
-Có thể export named extension trong file nội bộ để test, nhưng package entry point vẫn chỉ cần export plugin instance mặc định. Không đưa extension nội bộ thành public API nếu consumer không cần truy cập trực tiếp.
+You can export named extensions internally for testing, while the package entry point still only needs to export the default plugin instance. Do not expose internal extensions as public API if consumers do not need direct access to them.
 
-### 3.3. Tổ chức nội dung trang
+### 3.3. Organizing Page Content
 
-Một trang deployment overview có thể được chia thành:
+A deployment overview page can be divided into:
 
-- Bộ lọc cluster, namespace, owner và trạng thái.
-- Tổng quan số lượng deployment thành công, đang chạy và thất bại.
-- Bảng các service có rollout gần đây.
-- Khu vực lỗi hoặc cảnh báo cần xử lý.
-- Link mở Catalog entity tương ứng.
+- Filters for cluster, namespace, owner, and status.
+- A summary of succeeded, running, and failed deployments.
+- A table of services with recent rollouts.
+- An error or alert area requiring attention.
+- Links to open the corresponding Catalog entity.
 
-Đặt bộ lọc và thông tin tổng quan ở đầu trang để người dùng hiểu phạm vi dữ liệu. Bảng chi tiết nên có phân trang hoặc tải theo nhu cầu khi số deployment lớn. Không tải toàn bộ cluster resources vào trình duyệt chỉ để hiển thị vài dòng đầu tiên.
+Place filters and summary information at the top of the page so users understand the scope of the data. Detailed tables should support pagination or on-demand loading when the number of deployments is large. Do not load all cluster resources into the browser just to display the first few rows.
 
-### 3.4. Cấu hình path tại app level
+### 3.4. Configuring Path at the App Level
 
-Plugin cung cấp path mặc định, nhưng app có thể điều chỉnh extension configuration. Ví dụ:
+A plugin provides a default path, but the app can adjust extension configuration. For example:
 
 ~~~yaml
 app:
@@ -168,15 +168,15 @@ app:
           path: /platform/deployments
 ~~~
 
-ID extension được hình thành từ kind, namespace và tên extension. Khi thay đổi path hoặc title, cần kiểm tra các link nội bộ và route binding đang sử dụng route reference đó.
+An extension ID is formed from kind, namespace, and extension name. When changing a path or title, check internal links and route bindings that use that route reference.
 
-## 4. Dùng route reference để điều hướng giữa plugin
+## 4. Using Route References for Cross-Plugin Navigation
 
-Không nên hard-code URL của plugin khác trong component. Nếu plugin Deployment muốn mở Catalog entity hoặc plugin Scaffolder, route reference giúp app quyết định đích điều hướng thực tế.
+Do not hard-code URLs of other plugins inside components. If the Deployment plugin wants to open a Catalog entity or the Scaffolder plugin, route references let the app decide the actual navigation target.
 
-### 4.1. Expose route cho plugin khác
+### 4.1. Exposing Routes to Other Plugins
 
-Plugin cung cấp route có thể expose route reference qua thuộc tính `routes`:
+A plugin providing a route can expose the route reference via the `routes` property:
 
 ~~~ts
 export default createFrontendPlugin({
@@ -188,7 +188,7 @@ export default createFrontendPlugin({
 });
 ~~~
 
-Component có thể dùng `useRouteRef` để tạo URL:
+Components can use `useRouteRef` to generate the URL:
 
 ~~~tsx
 import { useRouteRef } from '@backstage/frontend-plugin-api';
@@ -201,11 +201,11 @@ export function OpenDeploymentsLink() {
 }
 ~~~
 
-### 4.2. Dùng external route để giảm phụ thuộc chéo
+### 4.2. Using External Routes to Reduce Cross-Dependencies
 
-Nếu plugin A cần liên kết tới một chức năng thuộc plugin B, plugin A có thể khai báo `ExternalRouteRef` thay vì import trực tiếp route của plugin B. App integrator sẽ bind route tới đích phù hợp.
+If plugin A needs to link to a feature belonging to plugin B, plugin A can declare an `ExternalRouteRef` instead of directly importing plugin B's route. The app integrator binds the route to the appropriate target.
 
-Ví dụ cấu hình binding trong `app-config.yaml`:
+Example binding configuration in `app-config.yaml`:
 
 ~~~yaml
 app:
@@ -214,9 +214,9 @@ app:
       deployment-overview.catalogEntity: catalog.details
 ~~~
 
-Tên route binding cụ thể phải khớp với external route và route name mà plugin công bố. Nếu app không bind external route, link có thể không có đích. Có thể bind bằng code khi tạo app thay cho cấu hình YAML.
+The specific route binding names must match the external route and route name published by the plugins. If the app does not bind an external route, the link may have no target. Bindings can also be configured in code when creating the app instead of YAML configuration.
 
-External route được khai báo trong plugin:
+An external route is declared in the plugin:
 
 ~~~ts
 import { createExternalRouteRef } from '@backstage/frontend-plugin-api';
@@ -225,13 +225,13 @@ export const catalogEntityRouteRef = createExternalRouteRef({
   params: ['kind', 'namespace', 'name'],
 });
 
-// Trong createFrontendPlugin:
+// Inside createFrontendPlugin:
 externalRoutes: {
   catalogEntity: catalogEntityRouteRef,
 },
 ~~~
 
-Khi tạo link tới entity, kiểm tra route đã được bind vì external route có thể không có target:
+When creating a link to an entity, check whether the route is bound because an external route may not have a target:
 
 ~~~tsx
 import { useRouteRef } from '@backstage/frontend-plugin-api';
@@ -246,24 +246,24 @@ const entityPath = getCatalogEntityPath?.({
 return entityPath ? <a href={entityPath}>Open Component</a> : null;
 ~~~
 
-Route reference tạo lớp gián tiếp hữu ích cho plugin được chia sẻ giữa nhiều Backstage app. Mỗi app có thể chọn path và trang đích phù hợp với cấu trúc portal của mình.
+Route references create a useful indirection layer for plugins shared across multiple Backstage apps. Each app can choose paths and target pages fitting its own portal structure.
 
-## 5. Thiết kế entity card
+## 5. Designing an Entity Card
 
-Entity card hiển thị một phần thông tin gắn với Component, API, Resource hoặc entity khác. Card phù hợp với câu hỏi ngắn mà người dùng cần trả lời ngay khi mở trang entity:
+An entity card displays a piece of information tied to a Component, API, Resource, or other entity. Cards are well suited for short questions users need answered right when opening an entity page:
 
-- Service đang deploy ở cluster nào?
-- Bản release gần nhất thành công hay thất bại?
-- Có cảnh báo nào đang mở?
-- Ai là owner cần liên hệ?
+- Which cluster is the service deployed to?
+- Did the latest release succeed or fail?
+- Are there any open alerts?
+- Who is the owner to contact?
 
-Một card tốt tập trung vào một mục đích, ưu tiên thông tin quan trọng và cung cấp đường dẫn tới nơi xem chi tiết. Tránh đưa bảng dài, biểu đồ lớn hoặc form nhiều bước vào card nhỏ.
+A good card focuses on a single purpose, prioritizes important information, and provides a link to where details can be viewed. Avoid putting long tables, large charts, or multi-step forms inside a small card.
 
-### 5.1. Đăng ký EntityCardBlueprint
+### 5.1. Registering EntityCardBlueprint
 
-Entity card của Frontend System mới được tạo bằng `EntityCardBlueprint` từ `@backstage/plugin-catalog-react/alpha`:
+An entity card in the New Frontend System is created using `EntityCardBlueprint` from `@backstage/plugin-catalog-react/alpha`:
 
-Hai blueprint `EntityCardBlueprint` và `EntityContentBlueprint` hiện được export qua alpha entry point của Catalog React plugin. Kiểm tra phiên bản package trong Backstage app và theo dõi thay đổi API khi nâng cấp.
+Both `EntityCardBlueprint` and `EntityContentBlueprint` are currently exported via the alpha entry point of the Catalog React plugin. Check the package version in your Backstage app and track API changes during upgrades.
 
 ~~~tsx
 import { createFrontendPlugin } from '@backstage/frontend-plugin-api';
@@ -288,11 +288,11 @@ export default createFrontendPlugin({
 });
 ~~~
 
-`filter` giới hạn loại entity mà card được hiển thị. Ví dụ `kind:component` chỉ gắn card vào Component. Có thể dùng điều kiện phù hợp với loại entity mà plugin hỗ trợ.
+`filter` restricts which entity kinds the card is displayed on. For example, `kind:component` attaches the card only to Components. Use conditions appropriate for the entity types your plugin supports.
 
-### 5.2. Đọc entity context trong card
+### 5.2. Reading Entity Context Inside a Card
 
-Card có thể lấy entity hiện tại bằng `useEntity`:
+A card can retrieve the current entity using `useEntity`:
 
 ~~~tsx
 import { useEntity } from '@backstage/plugin-catalog-react';
@@ -309,19 +309,19 @@ export function DeploymentSummaryCard() {
     <Card>
       <CardHeader>Deployment</CardHeader>
       <CardBody>
-        <p>Cluster: {cluster ?? 'Chưa khai báo'}</p>
-        <p>Namespace: {namespace ?? 'Chưa khai báo'}</p>
+        <p>Cluster: {cluster ?? 'Not specified'}</p>
+        <p>Namespace: {namespace ?? 'Not specified'}</p>
       </CardBody>
     </Card>
   );
 }
 ~~~
 
-Ví dụ trên đọc Catalog metadata để hiển thị ngữ cảnh triển khai. Nếu card cần trạng thái runtime như replica hoặc rollout status, hãy gọi backend API qua Utility API hoặc API client đã được đăng ký. Annotation chỉ là metadata liên kết, không chứng minh workload đang khỏe mạnh.
+The example above reads Catalog metadata to display deployment context. If the card needs runtime status such as replicas or rollout status, call a backend API via a Utility API or registered API client. Annotations are only linking metadata and do not prove that a workload is healthy.
 
-### 5.3. Khi nào nên dùng EntityContentBlueprint?
+### 5.3. When to Use EntityContentBlueprint?
 
-Nếu chức năng cần nhiều dữ liệu hoặc thao tác, dùng tab nội dung thay cho card. `EntityContentBlueprint` tạo nội dung cho entity page và có thể đặt trong một tab group:
+If a feature requires substantial data or interactions, use a content tab instead of a card. `EntityContentBlueprint` creates content for the entity page and can be placed inside a tab group:
 
 ~~~tsx
 import { EntityContentBlueprint } from '@backstage/plugin-catalog-react/alpha';
@@ -342,30 +342,30 @@ const deploymentDetailsContent = EntityContentBlueprint.make({
 });
 ~~~
 
-Entity content là phần nội dung của entity page, không phải một page độc lập. Nó đã nằm trong router adapter của entity page nên không cần khai báo thêm page router bên trong tab. `group` có thể gom các tab theo chủ đề như Overview, Quality hoặc Deployment.
+Entity content is a section inside the entity page, not a standalone page. It already resides within the entity page's router adapter, so there is no need to declare an extra page router inside the tab. `group` can organize tabs by topic such as Overview, Quality, or Deployment.
 
-### 5.4. Card hay tab?
+### 5.4. Card or Tab?
 
-| Nhu cầu | Nên dùng |
+| Need | Recommended choice |
 | --- | --- |
-| Hiển thị 2–4 thuộc tính quan trọng | Entity card |
-| Hiển thị trạng thái hiện tại và một link hành động | Entity card |
-| Danh sách events dài hoặc lịch sử rollout | Entity content/tab |
-| Form thay đổi cấu hình hoặc workflow nhiều bước | Entity content/tab hoặc trang độc lập |
-| Nội dung không gắn với một entity cụ thể | Trang độc lập |
+| Display 2–4 key attributes | Entity card |
+| Display current status and one action link | Entity card |
+| Long event list or rollout history | Entity content/tab |
+| Configuration form or multi-step workflow | Entity content/tab or standalone page |
+| Content not tied to a specific entity | Standalone page |
 
-Card và tab có thể cùng tồn tại: card tóm tắt trạng thái, tab Deployment chứa chi tiết. Dùng cùng component hoặc API contract để dữ liệu hiển thị nhất quán.
+A card and a tab can coexist: the card summarizes status, while the Deployment tab holds the details. Use the same component or API contract so displayed data stays consistent.
 
-## 6. Xây dựng component dùng chung
+## 6. Building Shared Components
 
-Một component dùng chung nên thể hiện một khái niệm giao diện có thể tái sử dụng mà không mang theo phụ thuộc vào một trang cụ thể. Ví dụ:
+A shared component should represent a reusable UI concept without carrying dependencies on a specific page. For example:
 
-- `DeploymentStatusBadge` nhận trạng thái và hiển thị nhãn.
-- `ResourceTable` nhận danh sách resource và cột cần hiển thị.
-- `OwnerLink` nhận entity reference và tạo link tới owner.
-- `LoadingPanel`, `EmptyState` và `ErrorPanel` dùng chung giữa các trang.
+- `DeploymentStatusBadge` accepts a status and renders a label.
+- `ResourceTable` accepts a list of resources and columns to display.
+- `OwnerLink` accepts an entity reference and creates a link to the owner.
+- `LoadingPanel`, `EmptyState`, and `ErrorPanel` shared across pages.
 
-Ví dụ component presentational:
+Presentational component example:
 
 ~~~tsx
 type DeploymentStatus = 'healthy' | 'progressing' | 'failed' | 'unknown';
@@ -386,13 +386,13 @@ export function DeploymentStatusLabel({
 }
 ~~~
 
-Component này không tự gọi API, không đọc entity context và không biết nó đang nằm trong card hay page. Vì nhận dữ liệu qua props, nó dễ kiểm thử và có thể tái sử dụng ở nhiều vị trí.
+This component does not call APIs directly, does not read entity context, and does not know whether it lives inside a card or a page. Because it receives data via props, it is easy to test and reusable in multiple places.
 
-### 6.1. Tách presentational component khỏi data hook
+### 6.1. Separating Presentational Components from Data Hooks
 
-Khi một card và một page cần cùng dữ liệu, tách phần lấy dữ liệu thành hook hoặc API client:
+When a card and a page need the same data, extract the data-fetching logic into a hook or API client:
 
-Ví dụ sau giả sử type `DeploymentSummary` đã được khai báo trong contract dùng chung:
+The following example assumes the `DeploymentSummary` type is declared in a shared contract:
 
 ~~~tsx
 function DeploymentSummaryView({
@@ -410,27 +410,27 @@ function DeploymentSummaryView({
 }
 ~~~
 
-Card và page có thể gọi cùng hook/API rồi truyền kết quả vào `DeploymentSummaryView`. Cách này giữ cách hiển thị nhất quán mà không buộc hai nơi dùng chung toàn bộ layout.
+Both the card and the page can call the same hook/API and pass the result into `DeploymentSummaryView`. This keeps presentation consistent without forcing both places to share the entire layout.
 
-### 6.2. Chọn package để export component
+### 6.2. Choosing a Package to Export Components
 
-Nếu component chỉ dùng trong một plugin, đặt nó trong package plugin đó. Nếu plugin khác cần dùng, cân nhắc package `<plugin-id>-react` để export component, type, hook và API reference công khai.
+If a component is only used within one plugin, keep it in that plugin's package. If other plugins need to use it, consider a `<plugin-id>-react` package to export public components, types, hooks, and API references.
 
-Không export mọi file nội bộ. Public API nên nhỏ, có tên ổn định và có tài liệu về props, behavior, accessibility và dependency.
+Do not export every internal file. The public API should be small, stably named, and documented regarding props, behavior, accessibility, and dependencies.
 
-## 7. Cung cấp khả năng dùng chung bằng Utility API
+## 7. Providing Shared Capabilities with a Utility API
 
-Component dùng chung giải quyết phần giao diện. Utility API giải quyết phần chức năng mà nhiều plugin cần gọi, ví dụ lấy deployment summary, kiểm tra rollout hoặc chuẩn hóa dữ liệu từ backend.
+Shared components solve the UI presentation side. Utility APIs solve shared functional capabilities that multiple plugins need to call, such as fetching a deployment summary, checking a rollout, or normalizing data from the backend.
 
-Utility API có ba phần:
+A Utility API has three parts:
 
-1. TypeScript interface mô tả contract.
-2. `ApiRef` làm định danh để consumer lấy implementation.
-3. API extension cung cấp factory và implementation mặc định.
+1. A TypeScript interface describing the contract.
+2. An `ApiRef` acting as an identifier for consumers to retrieve the implementation.
+3. An API extension providing the factory and default implementation.
 
-### 7.1. Định nghĩa API contract
+### 7.1. Defining the API Contract
 
-Nếu plugin khác cần sử dụng API, đặt interface và API reference trong package `deployment-react` hoặc package public riêng:
+If other plugins need to consume the API, place the interface and API reference in a `deployment-react` package or a dedicated public package:
 
 ~~~ts
 // @internal/plugin-deployment-react/src/api/DeploymentApi.ts
@@ -451,11 +451,11 @@ export const deploymentApiRef = createApiRef<DeploymentApi>({
 });
 ~~~
 
-ID API theo mẫu `plugin.<plugin-id>.*` giúp framework nhận diện plugin sở hữu API và tránh plugin khác vô tình override nhầm.
+An API ID following the `plugin.<plugin-id>.*` pattern helps the framework identify the owning plugin and prevents other plugins from accidentally overriding it.
 
-### 7.2. Cung cấp implementation qua ApiBlueprint
+### 7.2. Providing the Implementation via ApiBlueprint
 
-Plugin chính cung cấp API extension và implementation:
+The main plugin provides the API extension and implementation:
 
 ~~~ts
 import {
@@ -468,7 +468,7 @@ import type { DeploymentApi } from '@internal/plugin-deployment-react';
 
 class DefaultDeploymentApi implements DeploymentApi {
   async getSummary(entityRef: string) {
-    // Gọi backend API và chuyển response về contract chung.
+    // Call the backend API and map the response to the shared contract.
     return {
       serviceName: entityRef,
       status: 'unknown' as const,
@@ -493,11 +493,11 @@ export default createFrontendPlugin({
 });
 ~~~
 
-Phần thân API trong ví dụ là placeholder minh họa contract; implementation thật cần dùng API backend, xử lý lỗi và xác thực theo chuẩn Backstage. API factory có thể khai báo dependencies tới các Utility API khác như Discovery API hoặc Fetch API nếu cần.
+The API body in the example is a placeholder illustrating the contract; a real implementation must use backend APIs, handle errors, and authenticate according to Backstage standards. The API factory can declare dependencies on other Utility APIs such as the Discovery API or Fetch API when needed.
 
-### 7.3. Sử dụng API trong component
+### 7.3. Consuming the API in a Component
 
-Consumer lấy implementation bằng `useApi`:
+Consumers retrieve the implementation using `useApi`:
 
 ~~~tsx
 import { useApi } from '@backstage/frontend-plugin-api';
@@ -539,19 +539,19 @@ export function DeploymentSummaryPanel({
 }
 ~~~
 
-Ví dụ minh họa cách lấy API từ dependency container và quản lý loading/response. Component production cần bổ sung error state, retry phù hợp và hủy hoặc bỏ qua request cũ nếu `entityRef` thay đổi khi request còn chạy.
+This example demonstrates retrieving an API from the dependency container and managing loading/response state. Production components should add proper error states, appropriate retry logic, and cancel or ignore stale requests if `entityRef` changes while a request is in flight.
 
-### 7.4. Vì sao không chia sẻ implementation bằng import trực tiếp?
+### 7.4. Why Not Share Implementations via Direct Imports?
 
-Nếu plugin B import class nội bộ từ plugin A, hai plugin bị phụ thuộc vào cấu trúc source và cách khởi tạo của nhau. Khi A thay đổi constructor hoặc backend transport, B có thể phải sửa theo.
+If plugin B imports an internal class from plugin A, both plugins become coupled to each other's source structure and instantiation details. When A changes its constructor or backend transport, B may break and require updates too.
 
-Utility API chỉ công bố contract. Plugin A giữ implementation; plugin B chỉ phụ thuộc vào interface và API reference. App integrator cũng có thể override implementation khi cần dùng một backend hoặc policy khác.
+A Utility API publishes only the contract. Plugin A owns the implementation; plugin B depends solely on the interface and API reference. App integrators can also override the implementation when a different backend or policy is required.
 
-## 8. Thiết kế giao diện nhất quán với Backstage UI
+## 8. Designing Consistent UI with Backstage UI
 
-Dùng component của Backstage UI để giữ typography, spacing, màu sắc, layout và accessibility nhất quán. Backstage UI cung cấp các primitive như `Box`, `Flex`, `Grid`, `Card`, `Button`, `Text` và `Table`.
+Use Backstage UI components to maintain consistent typography, spacing, colors, layout, and accessibility. Backstage UI provides primitives such as `Box`, `Flex`, `Grid`, `Card`, `Button`, `Text`, and `Table`.
 
-Ví dụ layout card:
+Card layout example:
 
 ~~~tsx
 import {
@@ -581,50 +581,50 @@ export function DeploymentHealthCard() {
 }
 ~~~
 
-Trong plugin, cài `@backstage/ui` nếu package chưa có dependency:
+In your plugin, install `@backstage/ui` if the package does not already depend on it:
 
 ~~~bash
 yarn --cwd plugins/deployment add @backstage/ui
 ~~~
 
-CSS global của Backstage UI được import tại root app. Plugin không nên tự import lại global stylesheet. Với Frontend System mới, `BUIProvider` được cấu hình qua app mặc định; ứng dụng cũ hoặc custom app shell cần kiểm tra hướng dẫn cài đặt riêng.
+Backstage UI global CSS is imported at the root app level. Plugins should not import global stylesheets again on their own. With the New Frontend System, `BUIProvider` is configured by the default app; legacy apps or custom app shells should check their specific setup instructions.
 
-### 8.1. Nguyên tắc thiết kế card
+### 8.1. Card Design Principles
 
-- Tiêu đề nói rõ card mô tả dữ liệu gì.
-- Hiển thị trạng thái và số liệu quan trọng trước.
-- Giữ số lượng field ở mức người đọc có thể quét nhanh.
-- Dùng label rõ ràng, không chỉ dựa vào màu sắc.
-- Có thời điểm cập nhật khi dữ liệu không real-time.
-- Link tới trang chi tiết khi cần thêm thông tin.
-- Giữ kích thước và spacing nhất quán với các card khác.
+- The header clearly states what data the card describes.
+- Display status and key metrics first.
+- Keep the number of fields low enough for quick scanning.
+- Use clear text labels rather than relying solely on color.
+- Include an updated timestamp when data is not real-time.
+- Link to a details page when more information is needed.
+- Keep sizing and spacing consistent with other cards.
 
-### 8.2. Responsive và accessibility
+### 8.2. Responsiveness and Accessibility
 
-Một card có thể nằm ở cột hẹp trên desktop hoặc chiếm toàn chiều rộng trên mobile. Dùng layout component có hỗ trợ responsive hoặc breakpoint thay vì cố định chiều rộng và chiều cao. Kiểm tra keyboard navigation, focus state, screen reader label, contrast và trạng thái disabled.
+A card may sit in a narrow column on desktop or span full width on mobile. Use layout components that support responsiveness or breakpoints instead of fixed widths and heights. Check keyboard navigation, focus states, screen reader labels, contrast, and disabled states.
 
-Nếu toàn bộ card là một link hoặc button, cung cấp accessible label. Nếu card chứa nhiều nút riêng, tránh lồng button bên trong một button khác. Với card tương tác, dùng component có hỗ trợ nested actions đúng chuẩn accessibility.
+If the entire card is a link or button, provide an accessible label. If the card contains multiple individual buttons, avoid nesting a button inside another button. For interactive cards, use components that support nested actions in an accessible manner.
 
-## 9. Thiết kế loading, empty, error và permission states
+## 9. Designing Loading, Empty, Error, and Permission States
 
-Giao diện plugin phải cho người dùng biết dữ liệu đang ở trạng thái nào. Một vùng trống không giải thích nguyên nhân khiến người dùng khó phân biệt service không có deployment với backend đang lỗi.
+Plugin UIs must tell users what state the data is in. An empty region with no explanation makes it hard for users to distinguish a service with no deployments from a failing backend.
 
-| Trạng thái | Cách hiển thị gợi ý |
+| State | Recommended presentation |
 | --- | --- |
-| Loading | Skeleton hoặc progress indicator; tránh nhấp nháy layout |
-| Empty | Giải thích chưa có dữ liệu và hướng dẫn bước tiếp theo |
-| Error | Thông báo ngắn, giữ nguyên ngữ cảnh và cho phép retry nếu phù hợp |
-| Forbidden | Giải thích người dùng không có quyền và chỉ dẫn liên hệ owner |
-| Stale data | Hiển thị thời điểm cập nhật gần nhất |
-| Partial data | Nêu rõ phần nào tải thành công và phần nào không có dữ liệu |
+| Loading | Skeleton or progress indicator; avoid layout shift |
+| Empty | Explain that no data exists yet and guide the next step |
+| Error | Short message preserving context and allowing retry when appropriate |
+| Forbidden | Explain the user lacks permission and guide them to contact the owner |
+| Stale data | Display the most recent update timestamp |
+| Partial data | Clearly indicate which part loaded successfully and which part is missing |
 
-Đối với card, trạng thái nên gọn. Đối với trang chi tiết, có thể cung cấp thông tin lỗi, correlation ID hoặc link tới tài liệu vận hành nếu người dùng có quyền xem.
+For cards, keep state displays compact. For detail pages, you can provide error details, a correlation ID, or a link to operational runbooks if the user is authorized to view them.
 
-## 10. Kết hợp Permission Framework trong frontend
+## 10. Integrating the Permission Framework in the Frontend
 
-Khi một nút thực hiện thao tác có kiểm soát quyền, frontend có thể dùng `usePermission` để ẩn hoặc disable hành động phù hợp với quyết định của Permission Framework.
+When a button performs a permission-controlled operation, the frontend can use `usePermission` to hide or disable the action in accordance with Permission Framework decisions.
 
-Ví dụ:
+Example:
 
 ~~~tsx
 import { usePermission } from '@backstage/plugin-permission-react';
@@ -643,15 +643,15 @@ export function RestartDeploymentButton() {
 }
 ~~~
 
-Frontend authorization cải thiện trải nghiệm và giúp người dùng không thực hiện thao tác họ không được phép. Nó không thay thế kiểm tra quyền tại backend. Backend route phải tự authorize request trước khi gọi hệ thống DevOps hoặc Kubernetes; người dùng vẫn có thể gọi API trực tiếp mà không thông qua nút trên giao diện.
+Frontend authorization improves UX and prevents users from attempting actions they are not allowed to take. It does not replace backend permission checks. Backend routes must still authorize requests before calling DevOps systems or Kubernetes; users can still call APIs directly without using the UI button.
 
-Nếu người dùng có thể xem dữ liệu nhưng không thể thay đổi, vẫn hiển thị nội dung đọc được và chỉ ẩn/disable phần action bị hạn chế. Không nên ẩn cả card chỉ vì user không có quyền thực hiện một hành động phụ.
+If a user can view data but cannot modify it, continue showing the readable content and only hide or disable the restricted action. Do not hide an entire card simply because the user lacks permission for a secondary action.
 
-## 11. Kiểm thử page, card và khả năng dùng chung
+## 11. Testing Pages, Cards, and Shared Capabilities
 
-Backstage cung cấp `@backstage/frontend-test-utils` để render component trong test app và kiểm thử extension.
+Backstage provides `@backstage/frontend-test-utils` to render components in a test app and test extensions.
 
-### 11.1. Kiểm thử component độc lập
+### 11.1. Testing Standalone Components
 
 ~~~tsx
 import { screen } from '@testing-library/react';
@@ -669,11 +669,11 @@ describe('DeploymentStatusLabel', () => {
 });
 ~~~
 
-Component presentational được kiểm thử bằng props và kết quả render. Nếu component dùng Utility API, cung cấp API mock qua tùy chọn `apis` của test helper.
+Presentational components are tested via props and rendered output. If a component consumes a Utility API, provide the mock API via the `apis` option of the test helper.
 
-### 11.2. Kiểm thử extension
+### 11.2. Testing Extensions
 
-`createExtensionTester` tạo môi trường kiểm thử cho một extension hoặc nhiều extension kết hợp:
+`createExtensionTester` creates a test harness for a single extension or multiple extensions combined:
 
 ~~~tsx
 import { screen } from '@testing-library/react';
@@ -696,22 +696,22 @@ describe('Deployment overview page', () => {
 });
 ~~~
 
-Với entity card, tạo test Catalog entity page rồi thêm card extension vào test harness. Kiểm tra card chỉ hiển thị với kind phù hợp và không xuất hiện với entity bị loại bởi filter.
+For entity cards, create a test Catalog entity page and add the card extension to the test harness. Verify the card only appears for matching kinds and does not show up for entities excluded by the filter.
 
-### 11.3. Kiểm thử route và API
+### 11.3. Testing Routes and APIs
 
-- Dùng `mountedRoutes` khi component tạo link qua route reference.
-- Mock Utility API để kiểm tra loading, success và error.
-- Kiểm tra permission allowed và denied.
-- Kiểm tra entity thiếu annotation hoặc metadata.
-- Kiểm tra card với entity Component, API và Resource.
-- Dùng Playwright cho luồng quan trọng trên app thật.
+- Use `mountedRoutes` when a component creates links via route references.
+- Mock Utility APIs to test loading, success, and error states.
+- Test both permission allowed and denied scenarios.
+- Test entities missing annotations or metadata.
+- Test cards with Component, API, and Resource entities.
+- Use Playwright for critical flows on the real app.
 
-Không chỉ kiểm tra trang render được. Hãy kiểm tra link có đúng đích, dữ liệu có đúng entity và action có tuân thủ permission.
+Do not only test that the page renders. Verify that links point to the right target, data matches the entity, and actions respect permissions.
 
-## 12. Phát triển plugin trong môi trường riêng
+## 12. Developing a Plugin in an Isolated Environment
 
-Plugin có thể có thư mục `dev/` để chạy trong một Backstage app nhỏ chỉ cài plugin đang phát triển.
+A plugin can include a `dev/` directory to run in a minimal Backstage app containing only the plugin under development.
 
 ~~~tsx
 // dev/index.ts
@@ -723,129 +723,129 @@ createDevApp({
 });
 ~~~
 
-Chạy từ thư mục plugin:
+Run from the plugin directory:
 
 ~~~bash
 yarn start
 ~~~
 
-Nếu plugin cần Catalog, Auth hoặc một plugin khác để hiển thị đầy đủ, thêm các feature đó vào `features` và bind route phụ thuộc bằng `bindRoutes` khi cần.
+If the plugin needs Catalog, Auth, or another plugin for full display, add those features to `features` and bind dependent routes with `bindRoutes` as needed.
 
-Môi trường riêng giúp kiểm tra nhanh component và extension. Trước khi phát hành, vẫn cần xác nhận plugin hoạt động khi cài trong app thật với theme, routes, permissions và API implementations của tổ chức.
+An isolated environment helps verify components and extensions quickly. Before publishing, still verify that the plugin works when installed in the real app with your organization's theme, routes, permissions, and API implementations.
 
-## 13. Frontend System cũ và khả năng tương thích
+## 13. The Legacy Frontend System and Compatibility
 
-Một số Backstage app hiện hữu vẫn dùng frontend system cũ. Những API thường gặp trong hệ thống cũ gồm:
+Some existing Backstage apps still use the legacy frontend system. Common APIs in the legacy system include:
 
-| Frontend System mới | Frontend System cũ |
+| New Frontend System | Legacy Frontend System |
 | --- | --- |
 | `createFrontendPlugin` | `createPlugin` |
 | `PageBlueprint` | `createRoutableExtension` |
 | `EntityCardBlueprint` | `createEntityCardExtension` |
 | `EntityContentBlueprint` | `createEntityContentExtension` |
-| `ApiBlueprint` | `createApiFactory` và API extension cũ |
-| `RouteRef` từ `@backstage/frontend-plugin-api` | RouteRef từ `@backstage/core-plugin-api` |
+| `ApiBlueprint` | `createApiFactory` and legacy API extensions |
+| `RouteRef` from `@backstage/frontend-plugin-api` | RouteRef from `@backstage/core-plugin-api` |
 
-Không trộn hai mô hình trong cùng một plugin mới nếu không có lý do tương thích rõ ràng. Nếu app chưa thể migrate, hãy dùng API tương ứng với frontend system hiện tại và lên kế hoạch chuyển đổi riêng. Với plugin mới hướng tới chia sẻ, ưu tiên các extension blueprint trực tiếp thay vì viết adapter legacy.
+Do not mix both models in the same new plugin without a clear compatibility reason. If the app cannot migrate yet, use the APIs corresponding to the current frontend system and plan a separate migration. For new plugins intended for sharing, prefer extension blueprints directly rather than writing legacy adapters.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Plugin cài được nhưng không có page | Chưa đăng ký PageBlueprint hoặc feature discovery không nhận package | Kiểm tra default export, app package discovery và extension list |
-| Page không có navigation item | Thiếu title hoặc page không được gắn vào app routes | Kiểm tra PageBlueprint và plugin configuration |
-| Link sang plugin khác bị undefined | External route chưa được bind hoặc target không tồn tại | Kiểm tra externalRoutes và route bindings |
-| Entity card không xuất hiện | Filter không khớp entity kind hoặc extension chưa được đăng ký | Kiểm tra filter và plugin extensions |
-| Card hiện sai entity | Filter quá rộng hoặc component đọc nhầm entity context | Kiểm tra filter và useEntity |
-| Tab entity page có router lỗi | Thêm router adapter thứ hai vào entity content | Xóa adapter; nội dung kế thừa router của entity page |
-| Hai plugin gọi backend theo cách khác nhau | Chưa có Utility API dùng chung | Tách API contract và đăng ký ApiBlueprint |
-| Giao diện khác nhau giữa các trang | Tự viết CSS hoặc component trùng lặp | Dùng Backstage UI và shared components |
-| Người dùng thấy nút nhưng thao tác bị từ chối | Frontend chưa dùng permission state | Dùng usePermission để cải thiện UI và giữ backend authorization |
-| Component test không tìm thấy API | Chưa cung cấp API mock | Truyền mock qua tùy chọn apis |
-| Route test không tạo được link | Chưa mount route reference trong test app | Cấu hình mountedRoutes |
-| Plugin mới vẫn dùng API legacy | Template scaffold sinh wiring cũ | Chuyển plugin sang createFrontendPlugin và blueprint tương ứng |
+| Plugin installs but no page appears | PageBlueprint not registered or feature discovery misses the package | Check default export, app package discovery, and extensions list |
+| Page has no navigation item | Missing title or page is not attached to app routes | Check PageBlueprint and plugin configuration |
+| Link to another plugin is undefined | External route is unbound or target does not exist | Check externalRoutes and route bindings |
+| Entity card does not appear | Filter does not match entity kind or extension not registered | Check filter and plugin extensions |
+| Card shows wrong entity | Filter too broad or component reads wrong entity context | Check filter and useEntity |
+| Entity page tab has router error | Added a second router adapter inside entity content | Remove the adapter; content inherits the entity page router |
+| Two plugins call backend differently | No shared Utility API | Extract API contract and register ApiBlueprint |
+| Inconsistent UI across pages | Custom CSS or duplicated components | Use Backstage UI and shared components |
+| User sees button but action is denied | Frontend does not check permission state | Use usePermission to improve UX while keeping backend authorization |
+| Component test cannot find API | API mock not provided | Pass mock via the apis option |
+| Route test fails to create link | Route reference not mounted in test app | Configure mountedRoutes |
+| New plugin still uses legacy APIs | Scaffold template generated legacy wiring | Migrate plugin to createFrontendPlugin and corresponding blueprints |
 
-## 15. Quy trình thiết kế và triển khai
+## 15. Design and Implementation Workflow
 
-1. **Xác định ngữ cảnh:** tính năng thuộc toàn portal hay một Catalog entity?
-2. **Chọn hình thức:** page cho workflow rộng; card cho thông tin tóm tắt; entity content cho nội dung chi tiết.
-3. **Xác định contract dữ liệu:** thống nhất type, trạng thái, entity reference và lỗi.
-4. **Tách logic dùng chung:** đặt data access trong Utility API; tách presentational component khỏi page.
-5. **Đăng ký extension:** dùng PageBlueprint, EntityCardBlueprint hoặc EntityContentBlueprint.
-6. **Thiết kế navigation:** dùng route reference và external route khi cần kết nối plugin khác.
-7. **Dùng UI system:** chọn component Backstage UI, đảm bảo responsive và accessibility.
-8. **Xử lý trạng thái:** loading, empty, error, permission denied và stale data.
-9. **Kiểm thử:** component, extension, route, API mock và permission.
-10. **Tích hợp app:** xác nhận extension discovery, route binding, configuration và theme trong Backstage app thật.
+1. **Identify context:** Does the feature belong portal-wide or to a single Catalog entity?
+2. **Choose the form:** Page for broad workflows; card for summary info; entity content for detailed content.
+3. **Define data contracts:** Align on types, statuses, entity references, and errors.
+4. **Extract shared logic:** Place data access in a Utility API; separate presentational components from pages.
+5. **Register extensions:** Use PageBlueprint, EntityCardBlueprint, or EntityContentBlueprint.
+6. **Design navigation:** Use route references and external routes when connecting to other plugins.
+7. **Use the UI system:** Pick Backstage UI components, ensuring responsiveness and accessibility.
+8. **Handle states:** Loading, empty, error, permission denied, and stale data.
+9. **Test:** Components, extensions, routes, API mocks, and permissions.
+10. **Integrate into app:** Verify extension discovery, route bindings, configuration, and theme in the real Backstage app.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập A — Chọn page hay card
+### Exercise A — Choosing Page or Card
 
-Nhóm Platform muốn hiển thị deployment status của Component `orders-api` và đồng thời có trang tổng quan tất cả deployment trên nhiều cluster.
+The Platform team wants to display the deployment status of Component `orders-api` while also having an overview page for all deployments across multiple clusters.
 
-Yêu cầu:
+Requirements:
 
-1. Chọn nội dung nào đặt trong entity card.
-2. Chọn nội dung nào đặt trong trang độc lập.
-3. Xác định component và API nào nên được dùng chung.
-4. Vẽ luồng điều hướng giữa card, entity page và deployment overview.
+1. Choose which content goes into the entity card.
+2. Choose which content goes into the standalone page.
+3. Identify which components and APIs should be shared.
+4. Sketch the navigation flow between the card, entity page, and deployment overview.
 
-### Bài tập B — Tạo trang độc lập
+### Exercise B — Creating a Standalone Page
 
-Tạo plugin `deployment-overview` với trang `/deployments`.
+Create the `deployment-overview` plugin with a `/deployments` page.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo route reference.
-2. Đăng ký PageBlueprint.
-3. Lazy-load component trang.
-4. Expose route qua plugin và tạo một link nội bộ dùng route reference.
-5. Kiểm thử page extension bằng `createExtensionTester`.
+1. Create a route reference.
+2. Register `PageBlueprint`.
+3. Lazy-load the page component.
+4. Expose the route via the plugin and create an internal link using the route reference.
+5. Test the page extension with `createExtensionTester`.
 
-### Bài tập C — Tạo entity card và tab chi tiết
+### Exercise C — Creating an Entity Card and Detail Tab
 
-Component có annotation cluster và namespace. Người dùng muốn xem tóm tắt ở Overview và thông tin rollout ở tab Deployment.
+A Component has cluster and namespace annotations. Users want to see a summary on Overview and rollout information in the Deployment tab.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo EntityCardBlueprint với filter chỉ áp dụng cho Component.
-2. Dùng `useEntity` để đọc metadata.
-3. Tạo EntityContentBlueprint cho tab Deployment.
-4. Giải thích vì sao tab content không cần router adapter riêng.
-5. Kiểm thử filter với Component và API.
+1. Create an `EntityCardBlueprint` with a filter that applies only to Components.
+2. Use `useEntity` to read metadata.
+3. Create an `EntityContentBlueprint` for the Deployment tab.
+4. Explain why tab content does not need its own router adapter.
+5. Test the filter with Component and API entities.
 
-### Bài tập D — Tạo Utility API dùng chung
+### Exercise D — Creating a Shared Utility API
 
-Hai plugin khác nhau cần lấy deployment summary của cùng một entity.
+Two different plugins need to retrieve the deployment summary of the same entity.
 
-Yêu cầu:
+Requirements:
 
-1. Định nghĩa interface `DeploymentApi`.
-2. Tạo `deploymentApiRef`.
-3. Đăng ký implementation qua ApiBlueprint.
-4. Dùng `useApi` trong card và page.
-5. Mock API trong unit test.
+1. Define the `DeploymentApi` interface.
+2. Create `deploymentApiRef`.
+3. Register the implementation via `ApiBlueprint`.
+4. Use `useApi` in both the card and the page.
+5. Mock the API in unit tests.
 
-### Bài tập E — Kiểm thử permission và error states
+### Exercise E — Testing Permissions and Error States
 
-Một số người dùng chỉ được xem deployment, một số người có quyền restart workload.
+Some users are only allowed to view deployments, while others have permission to restart workloads.
 
-Yêu cầu:
+Requirements:
 
-1. Dùng `usePermission` để ẩn hoặc disable nút restart.
-2. Bảo vệ backend route bằng cùng permission.
-3. Thiết kế loading, error và forbidden states.
-4. Kiểm tra bằng user có quyền và không có quyền.
-5. Giải thích vì sao kiểm tra frontend không thể thay thế backend authorization.
+1. Use `usePermission` to hide or disable the restart button.
+2. Protect the backend route with the same permission.
+3. Design loading, error, and forbidden states.
+4. Test with both an authorized user and an unauthorized user.
+5. Explain why frontend checks cannot replace backend authorization.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Hãy chọn UI theo công việc người dùng: page cho workflow cấp portal, entity card cho thông tin tóm tắt, entity content cho nội dung chi tiết. Frontend System mới cung cấp PageBlueprint, EntityCardBlueprint và EntityContentBlueprint để đăng ký các phần giao diện này.
+Choose UI forms based on user tasks: pages for portal-level workflows, entity cards for summary information, and entity content for detailed views. The New Frontend System provides `PageBlueprint`, `EntityCardBlueprint`, and `EntityContentBlueprint` to register these UI pieces.
 
-Component dùng chung giúp giữ trải nghiệm nhất quán; Utility API giúp các plugin chia sẻ contract và logic dữ liệu mà không phụ thuộc vào implementation nội bộ của nhau. Kết hợp route references, Backstage UI, permission checks và test utilities để tạo frontend plugin dễ tích hợp, dễ thay đổi và đáng tin cậy trong developer portal.
+Shared components keep the user experience consistent; Utility APIs let plugins share contracts and data logic without coupling to each other's internal implementations. Combine route references, Backstage UI, permission checks, and test utilities to build frontend plugins that are easy to integrate, evolve, and rely on in the developer portal.
 
-## Tài liệu chính thức để đối chiếu
+## Official Documentation References
 
 - [Frontend Plugins](https://backstage.io/docs/frontend-system/architecture/plugins/)
 - [Building Frontend Plugins](https://backstage.io/docs/frontend-system/building-plugins/)

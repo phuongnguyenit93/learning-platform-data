@@ -1,16 +1,16 @@
-# Kế thừa thực thể với JOINED trong Hibernate
+# Entity Inheritance with JOINED in Hibernate
 
-Trong Jakarta Persistence (JPA) và Hibernate ORM, `InheritanceType.JOINED` cho phép ánh xạ **một cây kế thừa entity Java** thành **nhiều bảng quan hệ**. Bảng của entity gốc chứa thuộc tính chung; mỗi entity lớp con có bảng lưu các thuộc tính riêng. Bản ghi con nối tới bản ghi cha bằng **cùng giá trị khóa chính** (*shared primary key*). Khi đọc, Hibernate ghép các bảng để tái tạo đúng đối tượng Java, kể cả khi truy vấn qua kiểu lớp cha.
+In Jakarta Persistence (JPA) and Hibernate ORM, `InheritanceType.JOINED` maps **a Java entity inheritance tree** to **multiple relational tables**. The root entity's table holds shared attributes; each subclass entity has a table storing its specific attributes. Child records link to parent records using the **same primary key value** (*shared primary key*). When reading, Hibernate joins the tables to reconstruct the proper Java object, even when querying through the parent class type.
 
-Đây là một lựa chọn quan trọng trong thiết kế persistence: nó thể hiện quan hệ **“là một” (is-a)** trong domain, giữ các cột riêng của subtype tách biệt, nhưng làm tăng số bảng và phép join. Bài học dùng API `jakarta.persistence.*` và giải thích theo Hibernate ORM 6.x; tên bảng, SQL phát sinh và một số tối ưu có thể thay đổi theo phiên bản Hibernate, JDBC driver và `Dialect`.
+This is an important persistence design choice: it expresses the **“is-a”** relationship in the domain and keeps subtype-specific columns separated, while increasing the number of tables and joins. This lesson uses the `jakarta.persistence.*` API and explains behavior based on Hibernate ORM 6.x; table names, generated SQL, and certain optimizations may vary by Hibernate version, JDBC driver, and `Dialect`.
 
-## 1. Từ cây lớp Java đến cấu trúc bảng
+## 1. From Java Class Tree to Table Structure
 
-Giả sử một hệ thống thanh toán có các hình thức:
+Suppose a payment system supports these forms:
 
-- `CardPayment` lưu bốn số cuối của thẻ và mã giao dịch cổng thanh toán.
-- `BankTransferPayment` lưu mã tham chiếu của ngân hàng.
-- Cả hai đều là một `Payment`: có ID, số tiền, đơn vị tiền tệ và phiên bản cập nhật.
+- `CardPayment` stores the last four digits of the card and the payment gateway transaction reference.
+- `BankTransferPayment` stores the bank's reference code.
+- Both are a `Payment`: having an ID, amount, currency code, and update version.
 
 ~~~text
                      Payment (abstract)
@@ -18,7 +18,7 @@ Giả sử một hệ thống thanh toán có các hình thức:
               CardPayment       BankTransferPayment
 ~~~
 
-Nếu tất cả nằm trong một bảng, phần lớn cột riêng của subtype có thể bị null. Nếu mỗi subclass có bảng độc lập chứa tất cả cột chung, schema lặp lại và truy vấn đa hình phức tạp hơn. `JOINED` chia dữ liệu thành:
+If everything sits in one table, most subtype-specific columns may be null. If each subclass has an independent table containing all shared columns, the schema duplicates columns and polymorphic queries become more complex. `JOINED` splits the data into:
 
 ~~~mermaid
 flowchart TD
@@ -29,22 +29,22 @@ flowchart TD
     P -->|"id = payment_id (PK + FK)"| B
 ~~~
 
-**Một `CardPayment` là một entity, dù nó có hai hàng vật lý trong database.** Khóa `card_payments.payment_id` là khóa chính của bảng con đồng thời là khóa ngoại tới `payments.id`. Hibernate không tạo một ID thứ hai cho subclass.
+**One `CardPayment` is one entity, even though it has two physical rows in the database.** The key `card_payments.payment_id` is the primary key of the child table and simultaneously a foreign key to `payments.id`. Hibernate does not generate a second ID for the subclass.
 
-### 1.1. Những điều JOINED giải quyết
+### 1.1. What JOINED Solves
 
-| Nhu cầu | JOINED đáp ứng thế nào? |
+| Need | How JOINED Addresses It |
 | --- | --- |
-| Chia sẻ thuộc tính giữa các subtype | Đặt thuộc tính chung ở bảng entity gốc. |
-| Thuộc tính riêng theo từng loại | Lưu ở bảng tương ứng với subclass; có thể có ràng buộc cột riêng. |
-| Tham chiếu đa hình từ entity khác | Association trỏ đến bảng gốc; kiểu thực tế có thể là bất kỳ subclass phù hợp. |
-| Truy vấn mọi subtype | HQL/JPQL query trên entity gốc lấy cả entity thuộc các subclass. |
-| Định danh thống nhất | ID được khai báo ở gốc và dùng lại làm PK/FK trong bảng con. |
-| Phân biệt kiểu Java khi tải | Hibernate kết hợp metadata và dữ liệu bảng con; discriminator có thể dùng nhưng không bắt buộc ở mọi JOINED mapping. |
+| Sharing attributes across subtypes | Places shared attributes in the root entity table. |
+| Type-specific attributes | Stores them in the subclass's corresponding table; can enforce per-column constraints. |
+| Polymorphic references from other entities | Association points to the root table; actual runtime type can be any matching subclass. |
+| Querying all subtypes | HQL/JPQL queries on the root entity retrieve entities of all subclasses. |
+| Unified identity | ID is declared at the root and reused as PK/FK in child tables. |
+| Distinguishing Java type on load | Hibernate combines metadata and child table data; a discriminator can be used but is not mandatory in all JOINED mappings. |
 
-## 2. Khai báo đầy đủ với JPA annotation
+## 2. Complete Declaration with JPA Annotations
 
-### 2.1. Entity gốc: `Payment`
+### 2.1. Root Entity: `Payment`
 
 **Payment.java**
 
@@ -78,7 +78,7 @@ public abstract class Payment {
     private long version;
 
     protected Payment() {
-        // Constructor không tham số dành cho JPA.
+        // No-arg constructor for JPA.
     }
 
     protected Payment(long amountMinor, String currencyCode) {
@@ -104,19 +104,19 @@ public abstract class Payment {
 }
 ~~~
 
-Trong ví dụ, số tiền được lưu theo đơn vị nhỏ nhất bằng `long`, chỉ là lựa chọn nghiệp vụ minh họa. Có thể dùng `BigDecimal` với cấu hình precision/scale phù hợp.
+In this example, monetary amounts are stored in minor units using `long`, which is purely an illustrative domain choice. `BigDecimal` with appropriate precision/scale configuration can also be used.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- `@Entity` trên `Payment` tạo **entity root có mapping bảng**. Dù Java class là `abstract`, bảng `payments` vẫn tồn tại.
-- `@Inheritance(strategy = InheritanceType.JOINED)` đặt chiến lược cho toàn bộ cây entity.
-- `@Id` và identifier generator nằm ở **gốc**; subclass kế thừa ID này.
-- `@Version` có thể đặt ở gốc để quản lý optimistic locking cho entity thuộc mọi subclass.
-- `GenerationType.IDENTITY` là lựa chọn đơn giản để minh họa SQL; dùng `SEQUENCE`/`AUTO` có thể phù hợp hơn với DBMS và yêu cầu JDBC batching cụ thể.
+- `@Entity` on `Payment` creates a **table-mapped entity root**. Even though the Java class is `abstract`, the `payments` table still exists.
+- `@Inheritance(strategy = InheritanceType.JOINED)` sets the strategy for the entire entity tree.
+- `@Id` and the identifier generator sit at the **root**; subclasses inherit this ID.
+- `@Version` can be placed at the root to manage optimistic locking for entities of all subclasses.
+- `GenerationType.IDENTITY` is a simple choice to illustrate SQL; `SEQUENCE`/`AUTO` may be better suited to specific DBMSs and JDBC batching requirements.
 
-Không đặt thêm một `@Id` độc lập ở `CardPayment` chỉ vì subclass có bảng riêng: điều đó phá vỡ ý nghĩa **một định danh cho một entity**.
+Do not place another independent `@Id` on `CardPayment` just because the subclass has its own table: doing so breaks the meaning of **one identifier for one entity**.
 
-### 2.2. Entity con: `CardPayment`
+### 2.2. Child Entity: `CardPayment`
 
 **CardPayment.java**
 
@@ -168,15 +168,15 @@ public class CardPayment extends Payment {
 }
 ~~~
 
-`@PrimaryKeyJoinColumn` chỉ định cột ở bảng subclass nối tới primary key của bảng root:
+`@PrimaryKeyJoinColumn` specifies the column in the subclass table joining to the root table's primary key:
 
 ~~~text
 card_payments.payment_id  →  payments.id
 ~~~
 
-Annotation này **không khai báo quan hệ `@OneToOne` giữa hai entity**. Hai bảng chứa các phần của cùng một entity được quản lý bằng `JOINED`. Khi tên khóa của subclass trùng theo quy tắc mặc định, có thể bỏ `@PrimaryKeyJoinColumn`; ở ví dụ này ta khai báo để dùng tên `payment_id` khác `id` của bảng gốc.
+This annotation **does not declare a `@OneToOne` relationship between two entities**. Two tables hold parts of the same entity managed via `JOINED`. When the subclass key name matches the default convention, `@PrimaryKeyJoinColumn` can be omitted; in this example, we declare it to use `payment_id` instead of the root table's `id`.
 
-### 2.3. Entity con: `BankTransferPayment`
+### 2.3. Child Entity: `BankTransferPayment`
 
 **BankTransferPayment.java**
 
@@ -215,11 +215,11 @@ public class BankTransferPayment extends Payment {
 }
 ~~~
 
-Các lớp con chỉ khai báo cột riêng. Những field gốc như `id`, `amountMinor`, `currencyCode`, `version` được kế thừa trong Java và lưu ở `payments`.
+Child classes declare only their specific columns. Root fields such as `id`, `amountMinor`, `currencyCode`, and `version` are inherited in Java and stored in `payments`.
 
-## 3. Schema vật lý và shared primary key
+## 3. Physical Schema and Shared Primary Key
 
-DDL minh họa theo cú pháp kiểu PostgreSQL hiện đại (cú pháp identity, kiểu cột và tên constraint có thể khác ở DBMS khác):
+Illustrative DDL in modern PostgreSQL-style syntax (identity syntax, column types, and constraint names may differ in other DBMSs):
 
 ~~~sql
 create table payments (
@@ -245,7 +245,7 @@ create table bank_transfer_payments (
 );
 ~~~
 
-Một `CardPayment` ID 1001 có thể có các dòng sau:
+A `CardPayment` with ID 1001 would have the following rows:
 
 **payments**
 
@@ -266,24 +266,24 @@ Một `CardPayment` ID 1001 có thể có các dòng sau:
 | ---: | --- |
 | 1002 | bank-trf-882 |
 
-Như vậy, hai hàng liên quan đến ID 1001 mô tả **một `CardPayment`**. Không có hàng `bank_transfer_payments(1001)` cho giao dịch đó khi dữ liệu nhất quán.
+Thus, the two rows associated with ID 1001 describe **one `CardPayment`**. There is no `bank_transfer_payments(1001)` row for that transaction when data is consistent.
 
-### 3.1. PK và FK trên cùng một cột
+### 3.1. PK and FK on the Same Column
 
-Cột `card_payments.payment_id` có hai ràng buộc:
+The `card_payments.payment_id` column carries two constraints:
 
-1. **Primary key**: không có hai hàng `card_payments` cùng ID.
-2. **Foreign key**: khi constraint được thực thi, không thể có hàng `card_payments` trỏ đến `payments.id` không tồn tại.
+1. **Primary key**: no two `card_payments` rows can share the same ID.
+2. **Foreign key**: when constraints are enforced, no `card_payments` row can point to a nonexistent `payments.id`.
 
-Đó là nền tảng integrity của `JOINED`. Nhưng lưu ý: hai FK độc lập từ hai bảng con **không ngăn** ID 1001 xuất hiện ở cả `card_payments` và `bank_transfer_payments`. Chúng cũng không bắt buộc mọi hàng `payments` phải có hàng ở đúng một bảng con. Hibernate quản lý tính nhất quán của hierarchy qua ORM; nếu có nhiều đường ghi SQL bên ngoài, cần thêm quy trình và/hoặc ràng buộc phù hợp để bảo đảm một entity chỉ thuộc một subtype.
+This is the integrity foundation of `JOINED`. Note, however: two independent FKs from two child tables **do not prevent** ID 1001 from appearing in both `card_payments` and `bank_transfer_payments`. Nor do they enforce that every `payments` row must have a row in exactly one child table. Hibernate manages hierarchy consistency through the ORM; if there are external SQL write paths, appropriate procedures and/or constraints are needed to ensure an entity belongs to only one subtype.
 
-### 3.2. Lớp cha `abstract` có tạo bảng không?
+### 3.2. Does an `abstract` Parent Class Create a Table?
 
-**Có.** `@Entity` + `JOINED` khiến `Payment` có bảng gốc ngay cả khi không thể gọi `new Payment()`. `abstract` là quy tắc phía Java, không tự ngăn script SQL chèn một hàng `payments` không có subtype.
+**Yes.** `@Entity` + `JOINED` causes `Payment` to have a root table even though `new Payment()` cannot be called. `abstract` is a Java-level rule; it does not prevent an SQL script from inserting a `payments` row without a subtype.
 
-Điều này khác `@MappedSuperclass`: mapped superclass chia sẻ khai báo cột cho các lớp con nhưng không trở thành entity được quản lý độc lập, không có bảng riêng và không thể được dùng làm polymorphic query root kiểu `from Payment` nếu chỉ có `@MappedSuperclass`.
+This differs from `@MappedSuperclass`: a mapped superclass shares column declarations with child classes but does not become an independently managed entity, has no separate table, and cannot be used as a polymorphic query root like `from Payment` if only `@MappedSuperclass` is present.
 
-## 4. Persist một entity JOINED: ghi nhiều bảng trong một transaction
+## 4. Persisting a JOINED Entity: Writing Multiple Tables in One Transaction
 
 ~~~java
 EntityManager entityManager = entityManagerFactory.createEntityManager();
@@ -312,33 +312,33 @@ try {
 }
 ~~~
 
-Đoạn code giả định một `EntityManagerFactory` đã được cấu hình và sử dụng **resource-local transactions**. Trong Spring hoặc JTA, transaction thường do container/framework quản lý; ví dụ này không đại diện cho mọi cơ chế transaction.
+This snippet assumes a configured `EntityManagerFactory` using **resource-local transactions**. In Spring or JTA, transactions are typically managed by the container/framework; this example does not represent all transaction mechanisms.
 
-Khi lưu `CardPayment`, Hibernate cần ghi:
+When saving `CardPayment`, Hibernate must write:
 
 ~~~sql
--- Bước 1: tạo phần chung; DB sinh id.
+-- Step 1: create the shared part; DB generates id.
 insert into payments (amount_minor, currency_code, version)
 values (?, ?, ?);
 
--- Bước 2: dùng id đó để ghi phần riêng của subclass.
+-- Step 2: use that id to write the subclass-specific part.
 insert into card_payments (
     payment_id, card_last4, gateway_reference
 )
 values (?, ?, ?);
 ~~~
 
-Hai `INSERT` có thể diễn ra vào thời điểm khác nhau tùy `flush` và identifier generation, nhưng chúng nằm trong cùng transaction ORM đang quản lý. Nếu bước ghi bảng con lỗi, ứng dụng cần rollback; không commit bảng cha riêng vì sẽ có thể để lại dữ liệu chưa đầy đủ.
+The two `INSERT` statements may occur at different times depending on `flush` and identifier generation, but they reside within the same ORM-managed transaction. If writing to the child table fails, the application must roll back; never commit the parent table alone, as that could leave incomplete data.
 
-### 4.1. Khóa chính được sinh một lần tại root
+### 4.1. Primary Key Generated Once at the Root
 
-Với `GenerationType.IDENTITY`, database tạo ID ở `payments`. Hibernate lấy giá trị đó để chèn `card_payments.payment_id`. Subclass **không cần một generator khác**.
+With `GenerationType.IDENTITY`, the database generates the ID in `payments`. Hibernate retrieves that value to insert `card_payments.payment_id`. Subclasses **do not need another generator**.
 
-Nếu sử dụng `SEQUENCE`, có thể cấu hình sequence ở gốc. Một số DBMS/Hibernate setup cho phép chuẩn bị trước ID và cải thiện batching; ngược lại `IDENTITY` thường đòi hỏi `INSERT` để nhận ID, ảnh hưởng khả năng batch. Chọn dựa trên DBMS, tải ghi và migration, không áp dụng quy tắc “mọi JOINED đều cần IDENTITY”.
+If using `SEQUENCE`, the sequence can be configured at the root. Some DBMS/Hibernate setups allow pre-allocating IDs and improving batching; conversely, `IDENTITY` often requires executing the `INSERT` to obtain the ID, impacting batching capability. Choose based on DBMS, write load, and migrations rather than applying a blanket rule that “every JOINED hierarchy needs IDENTITY.”
 
-### 4.2. Cây ba cấp
+### 4.2. Three-Level Trees
 
-Nếu mở rộng thành:
+If extended to:
 
 ~~~text
 Payment
@@ -346,21 +346,21 @@ Payment
         └── CardPayment
 ~~~
 
-và mỗi lớp là `@Entity` có bảng theo `JOINED`, một `CardPayment` có thể cần chèn vào **ba bảng** thuộc đường kế thừa. Hệ quả này càng quan trọng khi cây nhiều cấp hoặc yêu cầu ingest hàng loạt với throughput cao.
+and each class is an `@Entity` with a table under `JOINED`, a single `CardPayment` may need to insert into **three tables** along the inheritance path. This consequence becomes increasingly important with multi-level trees or high-throughput bulk ingestion requirements.
 
-## 5. Đọc dữ liệu: join để dựng đúng kiểu đối tượng
+## 5. Reading Data: Joining to Instantiate the Proper Object Type
 
-### 5.1. Tải một subclass cụ thể
+### 5.1. Loading a Specific Subclass
 
 ~~~java
 CardPayment card =
         entityManager.find(CardPayment.class, 1001L);
 
-System.out.println(card.getAmountMinor()); // Từ payments
-System.out.println(card.getCardLast4());    // Từ card_payments
+System.out.println(card.getAmountMinor()); // From payments
+System.out.println(card.getCardLast4());    // From card_payments
 ~~~
 
-Một SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 select
@@ -375,9 +375,9 @@ join payments p on p.id = c.payment_id
 where c.payment_id = ?;
 ~~~
 
-Hibernate lấy phần chung từ `payments`, phần riêng từ `card_payments` và tạo một `CardPayment` managed. Query trực tiếp subclass có thể chỉ cần các bảng trên đường kế thừa đó.
+Hibernate fetches the shared part from `payments`, the specific part from `card_payments`, and creates a managed `CardPayment`. Querying a subclass directly may require only the tables along that inheritance path.
 
-### 5.2. Truy vấn đa hình qua entity root
+### 5.2. Polymorphic Querying Through the Entity Root
 
 ~~~java
 List<Payment> payments = entityManager
@@ -396,7 +396,7 @@ for (Payment payment : payments) {
 }
 ~~~
 
-HQL/JPQL trên `Payment` có thể trả về mọi subclass trong hierarchy. Nếu phải nạp đầy đủ các loại, một dạng SQL có thể là:
+HQL/JPQL on `Payment` can return all subclasses in the hierarchy. If all types must be fully loaded, an SQL form could be:
 
 ~~~sql
 select
@@ -413,11 +413,11 @@ left join bank_transfer_payments b on b.payment_id = p.id
 order by p.id;
 ~~~
 
-SQL này minh họa **tại sao query đa hình có thể tốn nhiều join**. Hibernate có thể thay đổi cách tạo SQL và cách phân biệt subclass, ví dụ thêm biểu thức `CASE`, tùy mapping và phiên bản. Không được coi số và thứ tự các `JOIN` trong ví dụ là cam kết cố định.
+This SQL illustrates **why polymorphic queries can incur many joins**. Hibernate may vary how it generates SQL and distinguishes subclasses—such as adding a `CASE` expression—depending on mapping and version. Do not treat the number and order of `JOIN`s in this example as a fixed guarantee.
 
-### 5.3. Lọc theo loại bằng `TYPE` và truy cập field riêng với `TREAT`
+### 5.3. Filtering by Type with `TYPE` and Accessing Specific Fields with `TREAT`
 
-Khi chỉ cần CardPayment, có thể query trực tiếp:
+When only CardPayment is needed, you can query directly:
 
 ~~~java
 List<CardPayment> cards = entityManager
@@ -430,7 +430,7 @@ List<CardPayment> cards = entityManager
         .getResultList();
 ~~~
 
-Nếu cần kiểu trả về `Payment` nhưng chỉ lấy subtype thẻ:
+If a `Payment` return type is needed while retrieving only the card subtype:
 
 ~~~java
 List<Payment> cardsAsPayments = entityManager
@@ -441,7 +441,7 @@ List<Payment> cardsAsPayments = entityManager
         .getResultList();
 ~~~
 
-JPQL cung cấp `TYPE` để xét entity type. `TREAT` có thể dùng để downcast trong truy vấn:
+JPQL provides `TYPE` to inspect entity types. `TREAT` can be used to downcast within a query:
 
 ~~~java
 List<Payment> matching = entityManager
@@ -454,15 +454,15 @@ List<Payment> matching = entityManager
         .getResultList();
 ~~~
 
-Đây là downcast **ở mức truy vấn**, không phải ép kiểu Java sau khi lấy mọi row về RAM. Hibernate quyết định phần bảng subtype nào cần tham gia SQL tương ứng.
+This is a **query-level** downcast, not Java casting after pulling every row into RAM. Hibernate determines which subtype tables must participate in the corresponding SQL.
 
-### 5.4. JOINED không phải fetch join của association
+### 5.4. JOINED Is Not an Association Fetch Join
 
-Join `payments` với `card_payments` là phép nối hai phần của **một entity**. Nó không đồng nghĩa với việc các association bên trong `CardPayment`, ví dụ `@ManyToOne Merchant` hay `@OneToMany Refund`, đều được eager fetch. Những association đó có fetch plan riêng và có thể gây N+1 query khi truy cập tuần tự.
+Joining `payments` with `card_payments` connects two parts of **a single entity**. It does not mean associations inside `CardPayment`, such as `@ManyToOne Merchant` or `@OneToMany Refund`, are eagerly fetched. Those associations have their own fetch plans and can trigger N+1 queries when accessed sequentially.
 
-## 6. Quan hệ tới lớp gốc: một FK cho mọi subtype
+## 6. Relationships to the Root Class: One FK for All Subtypes
 
-Một `Invoice` có thể tham chiếu một khoản thanh toán bất kỳ:
+An `Invoice` can reference any payment:
 
 ~~~java
 @Entity
@@ -483,7 +483,7 @@ public class Invoice {
 }
 ~~~
 
-Đây là ví dụ độc lập; cần các import từ `jakarta.persistence.*`. FK của bảng `invoices` tham chiếu bảng **gốc**:
+This is a standalone snippet; `jakarta.persistence.*` imports are required. The FK of `invoices` references the **root** table:
 
 ~~~sql
 create table invoices (
@@ -494,15 +494,15 @@ create table invoices (
 );
 ~~~
 
-Khi tải `Invoice.payment`, entity thực có thể là `CardPayment` hoặc `BankTransferPayment`. Caller chỉ cần hợp đồng của lớp cha để xử lý hành vi chung. Nếu ứng dụng thiết kế một FK cho thẻ và một FK cho chuyển khoản, nó phải tự kiểm soát “chỉ một FK được điền”; sử dụng hierarchy có root entity giúp biểu diễn tốt hơn quan hệ is-a.
+When loading `Invoice.payment`, the actual entity may be `CardPayment` or `BankTransferPayment`. The caller only needs the parent class's contract to handle shared behavior. If an application designs one FK for card and one FK for transfer, it must manually enforce “only one FK is populated”; using a hierarchy with a root entity better represents the is-a relationship.
 
-Nếu association cố tình chỉ cho phép `CardPayment`, target type và integrity cần thiết kế theo subtype tương ứng. Không suy luận rằng mọi FK tới root sẽ tự bảo đảm business rule “chỉ được thanh toán bằng thẻ”.
+If an association is intentionally restricted to `CardPayment` only, the target type and integrity should be designed against the corresponding subtype. Do not infer that any FK to the root automatically enforces the business rule “only card payments are allowed.”
 
-## 7. Discriminator: tùy chọn với JOINED
+## 7. Discriminator: Optional with JOINED
 
-Với `SINGLE_TABLE`, các subtype nằm chung một bảng nên cần cơ chế phân biệt loại. Với `JOINED`, **sự tồn tại của hàng ở bảng con giúp Hibernate suy ra subtype**, vì vậy một mapping JOINED bình thường **không bắt buộc tự khai báo `@DiscriminatorColumn`**.
+With `SINGLE_TABLE`, subtypes share one table so a type-distinguishing mechanism is required. With `JOINED`, **the presence of a row in a child table allows Hibernate to infer the subtype**, so a normal JOINED mapping **does not strictly require declaring `@DiscriminatorColumn`**.
 
-Một biến thể khác là lưu loại payment ngay tại root:
+An alternative is storing the payment kind directly at the root:
 
 ~~~java
 @Entity
@@ -514,45 +514,45 @@ Một biến thể khác là lưu loại payment ngay tại root:
     length = 24
 )
 public abstract class Payment {
-    // Các thuộc tính gốc
+    // Root attributes
 }
 
 @Entity
 @Table(name = "card_payments")
 @DiscriminatorValue("CARD")
 public class CardPayment extends Payment {
-    // Thuộc tính thẻ
+    // Card attributes
 }
 
 @Entity
 @Table(name = "bank_transfer_payments")
 @DiscriminatorValue("BANK")
 public class BankTransferPayment extends Payment {
-    // Thuộc tính chuyển khoản
+    // Transfer attributes
 }
 ~~~
 
-Đây là **phương án thay thế** cho những khai báo ở phần 2. Đoạn rút gọn không phải toàn bộ ba source file chạy độc lập. Khi dùng phương án này, schema cần cột `payment_kind` và dữ liệu phải giữ giá trị tương ứng với subtype. Hibernate có hỗ trợ discriminator cho JOINED, nhưng hành vi mặc định, cách xử lý và SQL có thể thay đổi theo phiên bản/provider.
+This is an **alternative option** to the declarations in section 2. The abbreviated snippet is not three complete standalone source files. When using this option, the schema needs a `payment_kind` column and data must maintain values matching the subtype. Hibernate supports discriminators for JOINED, though default behavior, handling, and SQL may vary by version/provider.
 
-Cột discriminator **không thay thế** primary-key join hay foreign-key constraint. Một hàng `payments` ghi `payment_kind = 'CARD'` nhưng lại có hàng `bank_transfer_payments` là dữ liệu mâu thuẫn. DB FK đơn giản không tự so sánh enum discriminator với bảng subtype; ứng dụng cần ngăn dữ liệu sai ở mọi đường ghi, và có thể phải dùng thêm ràng buộc/trigger nếu có ghi trực tiếp bằng SQL.
+A discriminator column **does not replace** primary-key joins or foreign-key constraints. A `payments` row stating `payment_kind = 'CARD'` while having a row in `bank_transfer_payments` is contradictory data. Simple DB FKs do not automatically compare discriminator enums against subtype tables; the application must prevent invalid data on all write paths, and additional constraints/triggers may be needed if SQL writes occur directly.
 
-Không thêm discriminator chỉ vì đã quen với `SINGLE_TABLE`: hãy xác định lợi ích thực tế về schema, tương thích hệ thống hay truy vấn.
+Do not add a discriminator simply out of habit from `SINGLE_TABLE`: identify concrete benefits for schema, system compatibility, or queries.
 
-## 8. Thao tác UPDATE, DELETE và optimistic locking
+## 8. UPDATE, DELETE Operations, and Optimistic Locking
 
-### 8.1. Thay đổi thuộc tính subclass
+### 8.1. Modifying a Subclass Attribute
 
 ~~~java
 CardPayment card = entityManager.find(CardPayment.class, paymentId);
 card.changeGatewayReference("gw-card-902");
 ~~~
 
-Hibernate dirty-check entity managed và phát DML tùy mapping. Mặc dù field `gatewayReference` nằm ở `card_payments`, `@Version` nằm ở bảng `payments`: Hibernate cần bảo vệ optimistic locking trên toàn entity, không chỉ một nửa của nó.
+Hibernate dirty-checks managed entities and emits DML per mapping. Even though `gatewayReference` lives in `card_payments`, `@Version` sits in the `payments` table: Hibernate must protect optimistic locking across the whole entity, not just half of it.
 
-SQL có thể bao gồm cập nhật thuộc tính riêng và câu lệnh kiểm tra/tăng version ở bảng root:
+SQL may include updating the specific attribute and checking/incrementing the version in the root table:
 
 ~~~sql
--- Phác họa logic; thứ tự và số statement thực tế không cố định:
+-- Logical sketch; actual order and number of statements are not fixed:
 update card_payments
 set gateway_reference = ?
 where payment_id = ?;
@@ -562,84 +562,84 @@ set version = ?
 where id = ? and version = ?;
 ~~~
 
-Không dùng SQL minh họa này để thay thế cách Hibernate quản lý version. Nếu hai transaction sửa cùng entity đồng thời, transaction đến sau có thể gặp `OptimisticLockException` hoặc exception Hibernate tương ứng. Khi dùng native SQL để sửa bảng con, cần xử lý version theo cùng chính sách ứng dụng nếu muốn tránh bypass optimistic locking.
+Do not use this illustrative SQL to replace Hibernate's version management. If two transactions edit the same entity concurrently, the later transaction may encounter `OptimisticLockException` or the corresponding Hibernate exception. When using native SQL to modify child tables, handle version according to the same application policy to avoid bypassing optimistic locking.
 
-### 8.2. Xóa một entity lớp con
+### 8.2. Deleting a Child Entity
 
 ~~~java
 CardPayment card = entityManager.find(CardPayment.class, paymentId);
 entityManager.remove(card);
 ~~~
 
-Về mặt vật lý, xóa một entity JOINED thường cần xóa các hàng thuộc nó ở bảng con và bảng gốc, với thứ tự tuân thủ FK:
+Physically, deleting a JOINED entity typically requires deleting its rows in the child table and root table, in an order honoring FKs:
 
 ~~~sql
 delete from card_payments where payment_id = ?;
 delete from payments where id = ?;
 ~~~
 
-Hibernate có thể có điều kiện version và thêm thao tác liên quan tới association/cascade tùy mapping. Nếu `invoices` còn FK tới `payments.id`, DB có thể ngăn xóa parent, vì vậy phải thiết kế chính sách giữ lịch sử thanh toán và hành vi xóa trước khi sử dụng remove.
+Hibernate may include version conditions and additional association/cascade operations depending on mapping. If `invoices` still holds an FK to `payments.id`, the DB may block parent deletion, so payment history retention and deletion behavior must be designed before using remove.
 
-**`CascadeType.REMOVE` không phải cơ chế gắn hai hàng `payments` và `card_payments`.** Hibernate đã biết chúng là một entity theo metadata JOINED; cascade chỉ áp dụng đối với những entity khác được tham chiếu bởi association.
+**`CascadeType.REMOVE` is not the mechanism linking the `payments` and `card_payments` rows.** Hibernate already knows they are one entity via JOINED metadata; cascade applies only to other entities referenced through associations.
 
-### 8.3. Bulk HQL và native SQL
+### 8.3. Bulk HQL and Native SQL
 
-Bulk update/delete có thể được Hibernate chuyển thành nhiều statement khi hierarchy trải trên nhiều bảng. Chúng không có cùng semantics persistence context, callback và optimistic locking như thao tác từng managed entity. Sau bulk DML, các entity đang managed có thể bị stale.
+Bulk updates/deletes may be translated by Hibernate into multiple statements when a hierarchy spans multiple tables. They do not share the same persistence context, callback, and optimistic locking semantics as per-entity managed operations. After bulk DML, currently managed entities may become stale.
 
-Native SQL như:
+Native SQL such as:
 
 ~~~sql
 delete from payments where id = 1001;
 ~~~
 
-không nhất thiết xóa được các hàng subclass: tùy FK, lệnh có thể bị từ chối hoặc DB áp dụng `ON DELETE` đã cấu hình. Không dùng SQL chỉ tác động root khi muốn thay thế `entityManager.remove(subclass)` mà chưa thiết kế toàn bộ phụ thuộc.
+does not necessarily delete subclass rows: depending on FKs, the command may be rejected or the DB may apply a configured `ON DELETE` action. Do not use SQL targeting only the root to replace `entityManager.remove(subclass)` without designing all dependencies.
 
-## 9. Đánh đổi hiệu năng của JOINED
+## 9. Performance Trade-offs of JOINED
 
-| Trường hợp | Chi phí thường gặp | Hướng đánh giá |
+| Scenario | Typical Cost | Evaluation Approach |
 | --- | --- | --- |
-| Lưu một subclass | Chèn bảng root và bảng subclass (nhiều cấp thì nhiều bảng) | Số statement/transaction, ID generator, batch support |
-| Tải một subclass theo ID | Join root với các bảng trên đường kế thừa | Index trên shared PK/FK, execution plan |
-| Query tất cả root `Payment` | Có thể outer join nhiều bảng subclass để nhận diện/nạp loại | Số subtype, width, pagination, filter |
-| Query chỉ một subtype | Có thể tránh bảng của những subtype khác | Query cụ thể, execution plan thực tế |
-| Lọc theo cột chung | Dữ liệu nằm ở bảng root | Projection, index trên cột root, SQL Hibernate sinh |
-| Lọc theo cột subclass | Cần truy cập bảng subclass | Index theo điều kiện lọc, `TYPE`/`TREAT` |
-| Cập nhật field subclass | Có thể cập nhật thêm version ở root | Locking, contention, số DML |
-| Xóa subclass | Nhiều bảng và các FK phụ thuộc | Quy tắc xóa, transaction, retention |
+| Saving a subclass | Inserts into root and subclass tables (more levels mean more tables) | Statements/transaction, ID generator, batch support |
+| Loading a subclass by ID | Joins root with tables along the inheritance path | Indexes on shared PK/FK, execution plan |
+| Querying all root `Payment` | May outer join multiple subclass tables to identify/load types | Number of subtypes, width, pagination, filters |
+| Querying only one subtype | Can avoid other subtypes' tables | Specific queries, actual execution plan |
+| Filtering by shared columns | Data sits in the root table | Projections, indexes on root columns, Hibernate-generated SQL |
+| Filtering by subclass columns | Must access subclass table | Indexes for filter conditions, `TYPE`/`TREAT` |
+| Updating a subclass field | May also update version in the root | Locking, contention, DML count |
+| Deleting a subclass | Multiple tables and dependent FKs | Deletion rules, transactions, retention |
 
-### 9.1. Cây kế thừa rộng làm tăng join
+### 9.1. Wide Inheritance Trees Increase Joins
 
-Một truy vấn `select p from Payment p` trên hierarchy có 20 subtype có thể cần nhiều phép join, dù caller chỉ hiển thị `id` và `amountMinor`. Hibernate và optimizer có thể giảm một phần chi phí tùy projection; kết quả không thể khẳng định chỉ dựa trên mapping.
+A `select p from Payment p` query on a hierarchy with 20 subtypes may require many joins, even if the caller only displays `id` and `amountMinor`. Hibernate and the optimizer may reduce part of the cost depending on projections; the outcome cannot be confirmed from mapping alone.
 
-Nên cân nhắc:
+Consider:
 
-- Query trực tiếp subtype khi nghiệp vụ biết rõ loại.
-- Dùng DTO/projection nếu chỉ cần vài cột; kiểm tra SQL thay vì giả định Hibernate luôn chỉ đọc bảng root.
-- Phân trang và chỉ nạp chi tiết khi cần.
-- Xây index cho điều kiện lọc ở root và subtype; shared PK ở child đã phục vụ join chính, nhưng cột như `gateway_reference` có thể cần index riêng.
-- Đo `EXPLAIN`/query plan, DB CPU/I/O và latency dưới tập dữ liệu thật.
-- Giữ độ sâu và số nhánh kế thừa phù hợp, tránh thêm subtype chỉ để tái sử dụng vài method Java.
+- Querying subtypes directly when the business case knows the exact type.
+- Using DTOs/projections if only a few columns are needed; inspect the SQL rather than assuming Hibernate always reads only the root table.
+- Paginating and loading details only when necessary.
+- Building indexes for filter conditions on root and subtypes; the shared PK on the child already serves the primary join, but columns like `gateway_reference` may need dedicated indexes.
+- Measuring `EXPLAIN`/query plans, DB CPU/I/O, and latency under realistic datasets.
+- Keeping inheritance depth and branching appropriate, avoiding adding subtypes solely to reuse a few Java methods.
 
-### 9.2. JOINED không giải quyết N+1 association
+### 9.2. JOINED Does Not Solve Association N+1
 
-Phép join root/subclass là chi phí **inheritance loading**. Nếu mỗi payment có một `merchant` lazy và khi duyệt 100 payment ứng dụng lại gọi `getMerchant()`, có thể phát sinh N+1 queries do association. Dùng fetch plan/DTO/entity graph hoặc batch fetching phù hợp cho association; chỉ thay inheritance strategy chưa chắc giải quyết N+1.
+Root/subclass joins are an **inheritance loading** cost. If each payment has a lazy `merchant` and iterating over 100 payments calls `getMerchant()`, N+1 queries can occur due to the association. Use appropriate fetch plans/DTOs/entity graphs or batch fetching for associations; merely changing inheritance strategy is unlikely to solve N+1.
 
-### 9.3. Chi phí ghi và `IDENTITY`
+### 9.3. Write Costs and `IDENTITY`
 
-Trong ví dụ `IDENTITY` khiến DB sinh ID ở root; Hibernate phải có ID đó để chèn child. Việc chèn hàng loạt JOINED entity có thể chịu tác động của số bảng, khả năng gom statement cùng loại, thứ tự insert và JDBC batching. Nếu throughput quan trọng, đo với `SEQUENCE` hoặc generator phù hợp DBMS thay vì chỉ tối ưu câu `SELECT`.
+In the example, `IDENTITY` has the DB generate the ID at the root; Hibernate must obtain that ID before inserting into the child. Bulk inserting JOINED entities can be impacted by table count, grouping statements of the same type, insert order, and JDBC batching. If throughput matters, benchmark with `SEQUENCE` or a DBMS-appropriate generator rather than optimizing only `SELECT` statements.
 
-## 10. So sánh với các chiến lược khác
+## 10. Comparison with Other Strategies
 
-| Mô hình | Bảng | Polymorphic query qua root entity? | Ưu điểm | Đánh đổi |
+| Model | Tables | Polymorphic Query via Root Entity? | Advantages | Trade-offs |
 | --- | --- | --- | --- | --- |
-| `SINGLE_TABLE` | Một bảng cho cả hierarchy | Có | Dữ liệu của một entity trong một hàng; tránh join inheritance | Cột đặc thù thường nullable; constraint theo subtype khó hơn |
-| **`JOINED`** | Root + bảng mỗi subclass, nối bằng PK | Có | Schema chuẩn hóa; ràng buộc cột theo subtype | Ghi nhiều bảng và query đa hình có join |
-| `TABLE_PER_CLASS` | Mỗi concrete entity có bảng riêng chứa cả cột kế thừa | Có, nhưng thường dùng `UNION` hoặc dạng tương đương | Không cần nối root/subclass để đọc subtype | Lặp cột chung, truy vấn đa hình và ID generation phức tạp hơn |
-| `@MappedSuperclass` | Không tạo bảng cho mapped superclass | **Không** theo tên mapped superclass | Tái sử dụng field và mapping Java | Không có root entity đa hình |
-| `@SecondaryTable` | Một entity chia dữ liệu qua nhiều bảng | Không tạo thêm subtype | Tách cột của **một entity type** | Không biểu diễn kế thừa is-a |
-| Composition + association | Các entity/value object liên kết | Tùy thiết kế | Quan hệ và vòng đời linh hoạt | Không có polymorphism theo subclass mặc định |
+| `SINGLE_TABLE` | One table for the whole hierarchy | Yes | An entity's data in one row; avoids inheritance joins | Specific columns often nullable; per-subtype constraints harder |
+| **`JOINED`** | Root + table per subclass, linked by PK | Yes | Normalized schema; column constraints per subtype | Multi-table writes and polymorphic queries involve joins |
+| `TABLE_PER_CLASS` | Each concrete entity has its own table containing inherited columns as well | Yes, though typically uses `UNION` or equivalent | No root/subclass join needed to read a subtype | Duplicated shared columns, more complex polymorphic queries and ID generation |
+| `@MappedSuperclass` | No table created for the mapped superclass | **No** by mapped superclass name | Reuses Java fields and mappings | No polymorphic root entity |
+| `@SecondaryTable` | One entity splits data across multiple tables | Does not create additional subtypes | Separates columns of **one entity type** | Does not model is-a inheritance |
+| Composition + association | Linked entities/value objects | Depends on design | Flexible relationships and lifecycles | No built-in subclass polymorphism |
 
-### 10.1. Phân biệt với `@MappedSuperclass`
+### 10.1. Distinguishing from `@MappedSuperclass`
 
 ~~~java
 @MappedSuperclass
@@ -655,9 +655,9 @@ public class Product extends AuditedEntity {
 }
 ~~~
 
-`AuditedEntity` chỉ cung cấp mapping dùng chung, không có bảng và không phải entity query root. Nếu mục tiêu chỉ là chia sẻ `createdAt`, đừng tạo hierarchy JOINED với bảng riêng chỉ để tái sử dụng mã.
+`AuditedEntity` only provides shared mappings, has no table, and is not an entity query root. If the goal is merely sharing `createdAt`, do not create a JOINED hierarchy with separate tables just to reuse code.
 
-### 10.2. Phân biệt với `@SecondaryTable`
+### 10.2. Distinguishing from `@SecondaryTable`
 
 ~~~java
 @Entity
@@ -675,15 +675,15 @@ public class Order {
 }
 ~~~
 
-Ở đây chỉ có **một loại entity Order**, nhưng cột nằm ở hai bảng. Không có `CardPayment extends Payment` hay subclass nào. Nếu ứng dụng cần subtype thực sự, `JOINED` phản ánh mô hình tốt hơn; nếu chỉ muốn tách nhóm cột, `@SecondaryTable` có thể phù hợp.
+Here there is only **one entity type Order**, yet its columns reside in two tables. There is no `CardPayment extends Payment` or any subclass. If the application needs genuine subtypes, `JOINED` reflects the model better; if you only want to split column groups, `@SecondaryTable` may fit.
 
-### 10.3. Khi nào nên chọn composition?
+### 10.3. When Should Composition Be Chosen?
 
-Nếu phần “thẻ”, “chuyển khoản”, “ngân hàng” có vòng đời riêng, được thay đổi độc lập hoặc đến từ hệ thống bên ngoài, mô hình composition có thể tự nhiên hơn inheritance. Đừng dùng `JOINED` chỉ vì hai đối tượng có vài thuộc tính trùng nhau. Nó phù hợp khi có một **identity, lifecycle và hợp đồng type chung** thật sự.
+If “card,” “transfer,” and “bank” parts have independent lifecycles, change independently, or originate from external systems, a composition model may be more natural than inheritance. Do not use `JOINED` simply because two objects share a few overlapping attributes. It fits when there is a genuine **shared identity, lifecycle, and type contract**.
 
-## 11. Migration từ SINGLE_TABLE hoặc schema legacy sang JOINED
+## 11. Migrating from SINGLE_TABLE or Legacy Schemas to JOINED
 
-Giả sử hiện tại `payments` chứa mọi cột:
+Suppose `payments` currently contains all columns:
 
 ~~~text
 payments
@@ -691,17 +691,17 @@ payments
     card_last4, gateway_reference, bank_reference
 ~~~
 
-Đổi annotation thành `JOINED` **không tự di chuyển** `card_last4` và `bank_reference` sang bảng mới. Cần migration dữ liệu:
+Changing the annotation to `JOINED` **does not automatically move** `card_last4` and `bank_reference` to new tables. Data migration is required:
 
-1. Kiểm kê các loại payment và dữ liệu đặc thù; xác nhận `kind` hợp lệ, các trường bắt buộc không bị thiếu.
-2. Tạo bảng subclass với shared PK/FK, constraint và index thích hợp.
-3. Backfill dữ liệu riêng theo từng loại.
-4. Kiểm tra mỗi root payment có đúng subtype mong đợi; kiểm tra PK/FK và những hàng sai.
-5. Đồng bộ đường ghi trong thời gian triển khai để tránh dữ liệu mới chỉ xuất hiện ở schema cũ hoặc schema mới.
-6. Triển khai mapping JOINED và đối chiếu SQL ghi/đọc.
-7. Chỉ loại bỏ cột cũ sau khi chuyển đổi ổn định, có kế hoạch rollback/khôi phục.
+1. Inventory payment types and specific data; confirm `kind` is valid and required fields are not missing.
+2. Create subclass tables with appropriate shared PK/FK, constraints, and indexes.
+3. Backfill specific data per type.
+4. Verify each root payment has the expected subtype; check PK/FK and invalid rows.
+5. Synchronize write paths during deployment so new data does not appear only in the old or new schema.
+6. Deploy the JOINED mapping and verify read/write SQL.
+7. Drop old columns only after the cutover is stable, with a rollback/recovery plan.
 
-SQL backfill chỉ minh họa, giả định bảng mới rỗng và dữ liệu nguồn đã được làm sạch:
+Illustrative backfill SQL, assuming empty new tables and cleaned source data:
 
 ~~~sql
 insert into card_payments (
@@ -719,11 +719,11 @@ from payments
 where kind = 'BANK';
 ~~~
 
-Đối với database lớn, cần xử lý lock, batch/chunking, dữ liệu phát sinh trong quá trình backfill và idempotency khi chạy lại script.
+For large databases, handle locking, batching/chunking, incoming data during backfill, and idempotency when rerunning scripts.
 
-### 11.1. Kiểm tra các hàng root có số subtype sai
+### 11.1. Checking Root Rows with Wrong Subtype Counts
 
-Với **chỉ hai subclass** ở ví dụ và nghiệp vụ yêu cầu root luôn có **đúng một** subtype:
+With **only two subclasses** in the example and business rules requiring a root to always have **exactly one** subtype:
 
 ~~~sql
 select p.id
@@ -737,9 +737,9 @@ where
    + case when b.payment_id is null then 0 else 1 end) <> 1;
 ~~~
 
-Truy vấn sẽ tìm root có **0 hoặc 2** hàng subclass. Nếu có thêm subclass, hoặc root là concrete entity có thể tồn tại độc lập, điều kiện phải đổi cho đúng domain.
+This query finds roots with **0 or 2** subclass rows. If more subtypes are added, or the root is a concrete entity that can exist independently, adjust the condition to match the domain.
 
-Kiểm tra hướng ngược khi chưa có FK vật lý:
+Checking the reverse direction before physical FKs exist:
 
 ~~~sql
 select c.payment_id
@@ -748,50 +748,50 @@ left join payments p on p.id = c.payment_id
 where p.id is null;
 ~~~
 
-Khi FK thực sự được thực thi, trường hợp child không có parent bị chặn bởi DB. Với dữ liệu legacy trước khi áp constraint, câu kiểm kê vẫn có ích.
+When FKs are actively enforced, a child without a parent is blocked by the DB. For legacy data prior to applying constraints, this audit query remains useful.
 
-### 11.2. Hibernate không phải công cụ migration dữ liệu
+### 11.2. Hibernate Is Not a Data Migration Tool
 
-`hibernate.hbm2ddl.auto=update` không bảo đảm sẽ tách cột, backfill, xác nhận subtype đúng hoặc bảo toàn toàn bộ index/constraint khi đổi inheritance strategy. Hãy dùng công cụ migration có version, chẳng hạn Flyway/Liquibase, rồi có thể dùng schema validation của Hibernate như lớp kiểm tra bổ sung. Schema validation **không chứng minh** mọi invariant cross-table hoặc dữ liệu lịch sử đều hợp lệ.
+`hibernate.hbm2ddl.auto=update` is not guaranteed to split columns, backfill data, validate subtypes, or preserve all indexes/constraints when changing inheritance strategies. Use a versioned migration tool such as Flyway/Liquibase, and optionally use Hibernate schema validation as an additional verification layer. Schema validation **does not prove** all cross-table invariants or historical data are valid.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to Check | Remediation |
 | --- | --- | --- |
-| Hibernate báo không có cột `payment_id` | Tên `@PrimaryKeyJoinColumn` khác schema | Đối chiếu DDL, mapping, naming strategy và migration |
-| Không tải đúng subclass | Root thiếu child, có nhiều child hoặc discriminator lệch | Kiểm kê dữ liệu và mọi đường ghi SQL |
-| `ConstraintViolationException` khi persist | Trùng PK child, FK chưa có parent hoặc giá trị riêng không hợp lệ | Xem constraint name, transaction và dữ liệu |
-| Query `from Payment` chậm | Nhiều phép join cho subclass, thiếu index/giới hạn | Quan sát SQL và execution plan, dùng projection khi thích hợp |
-| Đổi trường con nhưng SQL cập nhật root | `@Version` đặt ở root cho optimistic locking | Kiểm tra versioning, đừng xem ngay là truy vấn thừa |
-| Xóa parent bằng SQL không thành công | FK từ child hoặc invoice giữ root | Thiết kế delete/retention theo quan hệ đầy đủ |
-| `@MappedSuperclass` không query được | Superclass không là entity | Dùng root `@Entity` nếu cần query/association đa hình |
-| Lớp con có `@Id` riêng dẫn đến mapping sai | Nhầm shared PK với entity độc lập | Khai báo ID ở root; child kế thừa |
-| Thêm subclass nhưng query/DDL lỗi | Entity chưa được đăng ký hoặc bảng mới chưa migration | Đồng bộ bootstrap, schema và code truy vấn |
+| Hibernate reports missing column `payment_id` | `@PrimaryKeyJoinColumn` name differs from schema | Align DDL, mapping, naming strategy, and migrations |
+| Wrong subtype loaded or load fails | Root missing child, has multiple children, or mismatched discriminator | Audit data and all SQL write paths |
+| `ConstraintViolationException` on persist | Duplicate child PK, FK missing parent, or invalid specific values | Inspect constraint name, transaction, and data |
+| `from Payment` query is slow | Many subclass joins, missing indexes/limits | Inspect SQL and execution plans, use projections where appropriate |
+| Changing child field emits SQL updating root | `@Version` placed at root for optimistic locking | Check versioning; do not immediately assume redundant queries |
+| Deleting parent via SQL fails | FKs from child or invoice hold the root | Design deletion/retention across all relationships |
+| `@MappedSuperclass` cannot be queried | Superclass is not an entity | Use an `@Entity` root if polymorphic queries/associations are needed |
+| Child class has its own `@Id` causing bad mapping | Confused shared PK with independent entity | Declare ID at root; child inherits it |
+| Adding subclass causes query/DDL errors | Entity not registered or new table not migrated | Synchronize bootstrap, schema, and query code |
 
-### 12.1. Quan sát SQL do Hibernate phát sinh
+### 12.1. Observing Hibernate-Generated SQL
 
-Trong môi trường phát triển, logger `org.hibernate.SQL` ở mức `DEBUG` có thể giúp nhìn statement; Hibernate 6 có logger `org.hibernate.orm.jdbc.bind` ở mức `TRACE` để điều tra tham số JDBC nếu thật sự cần. Tên cấu hình logger cụ thể phụ thuộc logging framework. Không bật bind trace rộng rãi khi có dữ liệu thanh toán nhạy cảm.
+In development, setting the `org.hibernate.SQL` logger to `DEBUG` helps inspect statements; Hibernate 6 has `org.hibernate.orm.jdbc.bind` at `TRACE` to inspect JDBC parameters when truly needed. Exact logger config names depend on the logging framework. Do not enable bind tracing broadly when sensitive payment data is present.
 
-Khi đo chi phí JOINED, cần đọc **SQL thực tế**, số bảng có trong plan, số row đã đọc, latency và số statement mỗi transaction. Không kết luận hiệu năng chỉ từ số annotation hoặc số subclass Java.
+When measuring JOINED cost, examine **actual SQL**, number of tables in the plan, rows read, latency, and statements per transaction. Do not judge performance solely from the number of annotations or Java subclasses.
 
-## 13. Bài tập suy luận
+## 13. Reasoning Exercises
 
-**Bài 1.** Một `CardPayment` có ID 27. Những hàng vật lý nào phải có trong sơ đồ bảng JOINED hai cấp? Vì sao không tạo thêm `cardId` bằng một generator riêng?
+**Exercise 1.** A `CardPayment` has ID 27. Which physical rows must exist in a two-level JOINED table schema? Why not generate a separate `cardId` using a separate generator?
 
-**Bài 2.** Một ID xuất hiện ở `payments` nhưng không xuất hiện ở bảng con nào, trong khi `Payment` là abstract. FK từ child tới root có tự phát hiện thiếu subtype không? Cần đối chiếu dữ liệu thế nào?
+**Exercise 2.** An ID appears in `payments` but does not appear in any child table, even though `Payment` is abstract. Does an FK from child to root automatically catch missing subtypes? How should data be reconciled?
 
-**Bài 3.** Một màn hình liệt kê hàng triệu payment và chỉ hiển thị `id`, `amountMinor`. Nên query entity đầy đủ hay dùng projection và kiểm tra SQL? Điều gì làm join inheritance trở nên đáng chú ý?
+**Exercise 3.** A screen lists millions of payments and displays only `id` and `amountMinor`. Should you query full entities or use a projection and check SQL? What makes join inheritance notable here?
 
-**Bài 4.** Cùng một root ID có mặt ở cả bảng thẻ và bảng chuyển khoản. PK/FK trên mỗi bảng con có ngăn tình trạng này không? Nếu không, cần kiểm soát integrity ở đâu?
+**Exercise 4.** The same root ID is present in both the card table and the transfer table. Do PK/FK constraints on each child table prevent this situation? If not, where should integrity be enforced?
 
-**Bài 5.** Khi đổi từ `SINGLE_TABLE` sang `JOINED`, có thể chỉ sửa annotation rồi chạy `ddl-auto=update` để chuyển dữ liệu không? Những bước migration cần thiết là gì?
+**Exercise 5.** When switching from `SINGLE_TABLE` to `JOINED`, can you simply edit annotations and run `ddl-auto=update` to move data? What migration steps are necessary?
 
-Gợi ý: (1) hai hàng có ID thống nhất; (2) không, FK hướng child→parent không bắt buộc phải có child; (3) projection và đo plan giúp tránh nạp không cần thiết; (4) hai bảng con độc lập có thể cùng chứa một ID nếu không có bảo vệ bổ sung; (5) cần tạo bảng, backfill, kiểm kê, quản lý traffic cutover rồi dọn schema.
+Hints: (1) two rows with a unified ID; (2) no, a child→parent FK does not enforce child existence; (3) projections and plan measurement avoid unnecessary loading; (4) two independent child tables can share an ID without extra protection; (5) create tables, backfill, verify, manage traffic cutover, then clean up schema.
 
-## 14. Tài liệu và nguyên tắc thiết kế
+## 14. Documentation and Design Principles
 
-- [Hibernate ORM 6.6 User Guide – entity inheritance](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#entity-inheritance): các chiến lược SINGLE_TABLE, JOINED, TABLE_PER_CLASS.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): các hợp đồng `@Entity`, `@Inheritance`, `@PrimaryKeyJoinColumn`, `@DiscriminatorColumn`, `@MappedSuperclass` và query đa hình.
-- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): chọn user guide, Javadoc và migration guide cho đúng phiên bản Hibernate đang dùng.
+- [Hibernate ORM 6.6 User Guide – entity inheritance](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#entity-inheritance): SINGLE_TABLE, JOINED, and TABLE_PER_CLASS strategies.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): contracts for `@Entity`, `@Inheritance`, `@PrimaryKeyJoinColumn`, `@DiscriminatorColumn`, `@MappedSuperclass`, and polymorphic queries.
+- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): select the user guide, Javadoc, and migration guide matching your Hibernate version.
 
-**Quy tắc cốt lõi:** `JOINED` lưu **một entity** trên **nhiều bảng có cùng primary key**. Nó phù hợp khi domain có subtype bền vững, cần polymorphism và muốn chuẩn hóa thuộc tính riêng. Đổi lại, mỗi thao tác ghi và truy vấn đa hình có thể cần nhiều statement/join hơn. Thiết kế shared PK/FK chính xác, giữ ranh giới transaction rõ ràng và kiểm tra SQL cùng schema thực tế sẽ giúp dùng `JOINED` có chủ đích.
+**Core Rule:** `JOINED` stores **one entity** across **multiple tables sharing the same primary key**. It fits when a domain has durable subtypes, requires polymorphism, and wants normalized specific attributes. In return, each write and polymorphic query may require more statements/joins. Designing shared PK/FK accurately, keeping transaction boundaries clear, and inspecting actual SQL and schemas will help you use `JOINED` deliberately.

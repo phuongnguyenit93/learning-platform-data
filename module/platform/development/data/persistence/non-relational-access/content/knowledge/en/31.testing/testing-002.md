@@ -1,38 +1,38 @@
-# Kiểm thử tích hợp bằng kho thực hoặc Testcontainers phù hợp
+# Integration Testing with Real Stores or Appropriate Testcontainers
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập các kho NoSQL theo mô hình document (**MongoDB**), key-value (**Redis**), wide-column (**Cassandra**) và graph (**Neo4j**). Việc dùng Mockito giả lập repository có ích cho unit test, nhưng **không đủ** để xác minh câu truy vấn, kiểu BSON/CQL/Cypher, tính nhất quán, timeout, TTL, chỉ mục, transaction, khóa/constraint, cách driver báo lỗi và hành vi dưới concurrency. Những điều này phụ thuộc database server thật.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access NoSQL stores across document (**MongoDB**), key-value (**Redis**), wide-column (**Cassandra**), and graph (**Neo4j**) models. Using Mockito to stub repositories helps unit tests, yet is **insufficient** to verify queries, BSON/CQL/Cypher types, consistency, timeouts, TTL, indexes, transactions, locks/constraints, driver error reporting, and behavior under concurrency. All of these depend on a real database server.
 
-Chủ đề của chương **Kiểm thử** là:
+The theme of the **Testing** chapter is:
 
-> **Kiểm thử tích hợp bằng kho thực hoặc Testcontainers phù hợp:** chạy các đường truy cập Java thật trên một phiên bản database phù hợp với môi trường vận hành, kiểm tra bằng chứng ghi/đọc, cô lập dữ liệu, mô phỏng sự cố và phân biệt những điều một container đơn lẻ *không thể* chứng minh.
+> **Integration testing with real stores or appropriate Testcontainers:** execute real Java access paths against a database version matching the operational environment, inspect write/read evidence, isolate data, inject faults, and distinguish what a single container *cannot* prove.
 
-Mục tiêu không phải dùng Docker cho mọi test. Mục tiêu là chọn **mức kiểm chứng nhỏ nhất nhưng đủ đáng tin** cho hành vi cần xác minh. Một bài test có thể pass trên MongoDB một node và fail trên replica set vì transaction/session; có thể pass với Redis không có ACL và fail khi deploy; hoặc pass với Neo4j không constraint nhưng tạo duplicate relationship dưới nhiều workers.
+The goal is not running Docker for every test. The goal is picking the **smallest yet sufficiently trustworthy verification level** for the behavior under test. A test may pass on single-node MongoDB yet fail on a replica set due to transactions/sessions; pass on Redis without ACLs yet fail on deployment; or pass on constraint-free Neo4j yet produce duplicate relationships under concurrent workers.
 
-**Kết quả học tập**:
+**Learning outcomes**:
 
-1. Chọn đúng lớp kiểm thử: unit, integration với container, multi-node/topology, staging/contract, benchmark và chaos.
-2. Dùng JUnit 5/Testcontainers chạy MongoDB, Redis, Cassandra, Neo4j phiên bản được kiểm soát; cấu hình Java drivers/Spring Data đúng địa chỉ đã map.
-3. Viết tests kiểm chứng **hành vi thực**: mapping, CRUD, query, index/constraint, TTL, LWT, transaction, graph traversal, error classification và pagination.
-4. Cô lập namespace/fixture giữa tests, làm sạch theo ownership, tránh phụ thuộc thứ tự thực thi và tránh test flakiness do thời gian/tải.
-5. Kiểm chứng race, retry, commit mơ hồ và eventual consistency bằng bằng chứng source, không suy rằng timeout = rollback.
-6. Vận hành trong CI có Docker runtime, tài nguyên, image cache, security, chẩn đoán khi fail và thứ tự test suites hợp lý.
+1. Choose the right test layer: unit, container integration, multi-node/topology, staging/contract, benchmark, and chaos.
+2. Use JUnit 5/Testcontainers to run controlled versions of MongoDB, Redis, Cassandra, and Neo4j; configure Java drivers/Spring Data with dynamically mapped addresses.
+3. Write tests verifying **real behavior**: mapping, CRUD, queries, indexes/constraints, TTL, LWT, transactions, graph traversals, error classification, and pagination.
+4. Isolate namespaces/fixtures across tests, clean up by ownership, avoid execution-order dependencies, and prevent timing/load flakiness.
+5. Verify races, retries, ambiguous commits, and eventual consistency with source evidence rather than assuming timeout equals rollback.
+6. Operate smoothly in CI with Docker runtimes, resource budgets, image caching, security hygiene, failure diagnostics, and sensible test-suite ordering.
 
-Bài sử dụng các ví dụ **Java 17+, JUnit Jupiter 5, Testcontainers dòng 1.20.x, MongoDB Java Sync Driver, Lettuce, Cassandra Java Driver 4.x và Neo4j Java Driver 5.x** để minh họa. Những API/package có thể đổi ở các dòng thư viện lớn hơn (đặc biệt Testcontainers 2.x); hãy dùng một BOM/lockfile nhất quán và xác minh code theo phiên bản thực của project. Dùng images và dependencies từ kho đáng tin, ghim tag/patch hoặc digest đã kiểm thử trong CI. **Không chạy thử nghiệm phá dữ liệu trên production.**
+This lesson uses **Java 17+, JUnit Jupiter 5, Testcontainers 1.20.x, MongoDB Java Sync Driver, Lettuce, Cassandra Java Driver 4.x, and Neo4j Java Driver 5.x** for examples. APIs/packages may change across major library lines (especially Testcontainers 2.x); maintain a consistent BOM/lockfile and verify code against your project's actual versions. Pull images and dependencies from trusted registries, pinning verified patch tags or digests in CI. **Never run destructive tests against production.**
 
-## 1. Integration test cần chứng minh điều gì?
+## 1. What Must an Integration Test Prove?
 
-Một unit test tốt trả lời: “Khi repository trả NotFound, service xử lý đúng chưa?” Một integration test cần trả lời những câu khác:
+A good unit test answers: "When the repository returns `NotFound`, does the service handle it properly?" An integration test must answer different questions:
 
-- Java driver có serialize `Instant`/`UUID`/`BigDecimal`/`Decimal128` đúng không?
-- BSON/CQL/Cypher query có thực sự tìm được bản ghi bằng partition/business key và tenant filter không?
-- Unique index hoặc constraint có ngăn hai writers cùng tạo một logical record không?
-- Redis `SET NX EX`/Lua/TTL có semantics như application giả định không?
-- Cassandra `IF NOT EXISTS` trả `[applied]` thế nào và timeout làm kết quả mơ hồ ra sao?
-- Neo4j `MERGE`/transaction có bảo vệ node identity và relationship cardinality đúng không?
-- Driver session, pool, cursor, prepared statement và reactive Publisher được dùng đúng lifecycle không?
-- Khi một store không sẵn sàng, code trả infrastructure error hay lặng lẽ biến thành NotFound?
+- Does the Java driver serialize `Instant`/`UUID`/`BigDecimal`/`Decimal128` accurately?
+- Does the BSON/CQL/Cypher query actually locate the record using partition/business keys and tenant filters?
+- Does the unique index or constraint block two writers from creating the same logical record?
+- Do Redis `SET NX EX`/Lua/TTL behave with the exact semantics the application assumes?
+- How does Cassandra `IF NOT EXISTS` return `[applied]`, and how do timeouts make outcomes ambiguous?
+- Do Neo4j `MERGE`/transactions protect node identity and relationship cardinality properly?
+- Are driver sessions, pools, cursors, prepared statements, and reactive Publishers managed with proper lifecycles?
+- When a store is unavailable, does code surface an infrastructure error or silently turn it into `NotFound`?
 
-### 1.1. Ví dụ mock pass nhưng production sai
+### 1.1. Example Where Mocks Pass Yet Production Fails
 
 ~~~java
 when(orderRepository.findById("O-101"))
@@ -42,27 +42,27 @@ assertEquals("READY",
     service.findById("O-101").status());
 ~~~
 
-Đoạn mock không phát hiện được repository thật quên `tenantId`, MongoDB mapping sai kiểu `_id`, Cassandra truy vấn thiếu partition key hoặc Neo4j query nhân bản rows khi MATCH nhiều edges. Cần giữ unit test cho logic thuần, **bổ sung integration test tại mỗi ranh giới driver/database**.
+That mock cannot catch a real repository forgetting `tenantId`, MongoDB mapping the wrong `_id` type, Cassandra querying without a partition key, or a Neo4j query multiplying rows when `MATCH`ing multiple edges. Keep unit tests for pure logic, and **add integration tests at every driver/database boundary**.
 
-### 1.2. Những rủi ro không được phủ chỉ bằng integration test một node
+### 1.2. Risks Uncovered by Single-Node Integration Tests Alone
 
-Một MongoDB container dạng replica set một node có thể giúp test transaction, nhưng không mô phỏng đủ election/lag của nhiều replicas. Redis một node không chứng minh failover/replication; Cassandra một node không thể kiểm chứng consistency quorum khi nodes mất mạng; Neo4j Community đơn node không thể kiểm chứng cluster routing/causal consistency của Enterprise. Phải **ghi rõ giới hạn topology** cho mỗi suite.
+A single-node MongoDB replica-set container lets you test transactions, yet does not simulate multi-replica elections or replication lag. Single-node Redis cannot prove failover or replication; single-node Cassandra cannot verify quorum consistency when nodes lose connectivity; single-node Neo4j Community cannot verify Enterprise cluster routing or causal consistency. Always **document topology limits** for each suite.
 
-## 2. Ma trận kiểm thử: từ nhanh đến gần production
+## 2. Testing Matrix: From Fast to Production-Like
 
-| Loại test | Tài nguyên | Trách nhiệm chính | Không chứng minh |
+| Test type | Resources | Primary responsibility | Does not prove |
 | --- | --- | --- | --- |
-| Unit + mocks/fakes | Trong JVM | Domain rules, mapping thuần, validation, branching | CQL/Cypher/BSON/Redis thật, lock/TTL |
-| Component integration | Một database container + Java adapter | Driver semantics, schema, index, query, per-store errors | Multi-node failover hoặc multi-store workflow |
-| Contract integration | App/module + một hay nhiều containers | Repository/service-to-DB contracts và cross-store composition | Độ trễ replication giống production |
-| Multi-node/topology test | Replica set/Redis Cluster/Cassandra cluster/Neo4j cluster phù hợp | Failover, quorum, routing, lag, partition behavior | Toàn bộ tải thực mà không benchmark |
-| Staging với service managed | Môi trường gần production, tài khoản hạn chế | IAM/TLS, quotas, managed features, version compat | An toàn nếu dùng dữ liệu production thật |
-| Load/performance test | Dataset và workload đại diện | Throughput, p95/p99, pool/CPU/IO, index cost | Correctness tự động nếu không assert |
-| Fault/chaos test | Proxy, kill/restart, network impairment | Retry, timeout, unknown commit, recovery | Exactly-once end-to-end chỉ từ một testcase |
+| Unit + mocks/fakes | In-JVM | Domain rules, pure mapping, validation, branching | Real CQL/Cypher/BSON/Redis, locks/TTL |
+| Component integration | One DB container + Java adapter | Driver semantics, schemas, indexes, queries, per-store errors | Multi-node failover or multi-store workflows |
+| Contract integration | App/module + one or more containers | Repository/service-to-DB contracts and cross-store composition | Production-like replication latency |
+| Multi-node/topology test | Appropriate replica set / Redis Cluster / Cassandra cluster / Neo4j cluster | Failover, quorum, routing, lag, partition behavior | Full real load without benchmarking |
+| Staging with managed services | Production-like environment, scoped accounts | IAM/TLS, quotas, managed features, version compatibility | Safe if using real production data |
+| Load/performance test | Representative dataset and workload | Throughput, p95/p99, pool/CPU/IO, index costs | Correctness automatically without assertions |
+| Fault/chaos test | Proxies, kill/restart, network impairment | Retries, timeouts, unknown commits, recovery | End-to-end exactly-once from a single test case |
 
-**Đơn vị kiểm thử phải đúng với câu hỏi.** Muốn biết `findById` map đúng document thì một MongoDB container có thể đủ. Muốn biết một MongoDB transaction có chịu secondary step-down và commit ambiguity không, cần topology hỗ trợ những failure modes đó. Muốn biết Redis cache mất dữ liệu có làm business command fail-open không, cần kết hợp ứng dụng và source-of-truth trong test.
+**The unit of testing must match the question.** To verify `findById` maps a document accurately, a MongoDB container suffices. To verify a MongoDB transaction survives secondary step-down and commit ambiguity, you need a topology supporting those failure modes. To verify losing Redis cache data does not make business commands fail-open, test the application alongside its source of truth.
 
-### 2.1. Test pyramid cho NoSQL
+### 2.1. NoSQL Test Pyramid
 
 ~~~text
                    Few topology / chaos
@@ -75,20 +75,20 @@ Một MongoDB container dạng replica set một node có thể giúp test trans
             /-------------------------------\
 ~~~
 
-Nên có nhiều unit tests nhanh và một tập integration tests có mục tiêu; không biến mọi getter/setter test thành khởi động bốn databases. Nhưng đừng ngược lại, chỉ chạy mocks và tin rằng drivers “sẽ tự hoạt động”.
+Maintain many fast unit tests alongside targeted integration tests; never make every getter/setter test spin up four databases. Conversely, never run mocks exclusively and trust that drivers "will just work."
 
-### 2.2. Chọn kho thực hay Testcontainers?
+### 2.2. Real Shared Store or Testcontainers?
 
-- **Testcontainers**: phù hợp khi cần chạy chính image database, dữ liệu ephemeral, CI có Docker-compatible runtime, reproducibility và startup/cleanup tự động.
-- **Kho test dùng chung**: phù hợp khi cần topology/capabilities chỉ có ở dịch vụ managed; bắt buộc có isolation, quyền hẹp, TTL/cleanup và kiểm soát tác động tới nhóm khác.
-- **Local Docker Compose**: hữu ích cho developer workflow/manual exploration; test harness vẫn cần biết readiness, lifecycle và không phụ thuộc localhost cố định khi chạy CI.
-- **Embedded fake/in-memory imitation**: không dùng làm bằng chứng cho storage semantics nếu implementation khác server thật.
+- **Testcontainers:** ideal when you need real database images, ephemeral data, Docker-compatible CI runtimes, reproducibility, and automatic startup/cleanup.
+- **Shared test stores:** suitable when needing topologies/capabilities exclusive to managed services; requires strict isolation, narrow permissions, TTL/cleanup, and blast-radius controls.
+- **Local Docker Compose:** useful for developer workflows and manual exploration; automated harnesses still need readiness probes, lifecycle management, and zero hardcoded localhost assumptions in CI.
+- **Embedded fakes / in-memory imitations:** never use as proof of storage semantics when implementations differ from real servers.
 
-Mỗi test suite nên chỉ rõ **backend version, feature set, replication/cluster topology, authentication mode và consistency/write concern**; cụm từ “đã test với Redis” mà không có cấu hình nào là chưa đủ.
+Every test suite should state **backend version, feature set, replication/cluster topology, authentication mode, and consistency/write concern**; saying "tested with Redis" without configuration details is insufficient.
 
-## 3. Lập test contract trước khi tạo container
+## 3. Define Test Contracts Before Creating Containers
 
-Giả sử Order source-of-truth là MongoDB, Redis cache, Cassandra giữ event history và Neo4j giữ graph relationships:
+Suppose the authoritative Order store is MongoDB, Redis caches, Cassandra holds event history, and Neo4j holds graph relationships:
 
 ~~~text
                      Order API / Java service
@@ -104,24 +104,24 @@ Giả sử Order source-of-truth là MongoDB, Redis cache, Cassandra giữ event
        (projection)         (projection)        (projection)
 ~~~
 
-Mỗi đường cần một hợp đồng quan sát được:
+Each path needs an observable contract:
 
-| Kho và tính năng | Input | Assertion có giá trị |
+| Store and feature | Input | Valuable assertions |
 | --- | --- | --- |
-| MongoDB lookup | `tenantId,orderId` | Trả đúng một Order hoặc NotFound; không lộ tenant khác |
-| MongoDB conditional update | Expected version và status | Một writer thắng; version tăng đúng một lần |
-| MongoDB transaction | Order change + outbox | Commit cả hai hoặc rollback cả hai khi có lỗi trước commit |
-| Redis cache | Scoped key, value, TTL | `GET` đúng; nil khác lỗi; expired key không còn theo thời gian |
-| Redis idempotency | Operation ID + payload hash | Cùng ID/hash không tăng effect lần hai |
-| Cassandra event insert | Full partition key, event ID | Row đúng primary key; conditional insert có `[applied]` |
-| Cassandra paging | N events lớn hơn page size | Tất cả rows được đọc đúng, không mất/trùng do client logic |
-| Neo4j node identity | Tenant + business ID | Unique constraint ngăn duplicate node |
-| Neo4j traversal | Order → Courier | Optional relationship khác root missing; tenant scope đúng |
-| Cross-store projection | Source event và retry/redelivery | Source đúng dù projection lỗi; eventual convergence/idempotency |
+| MongoDB lookup | `tenantId,orderId` | Returns one Order or NotFound; never leaks another tenant |
+| MongoDB conditional update | Expected version and status | One writer wins; version increments exactly once |
+| MongoDB transaction | Order change + outbox | Both commit or both roll back on pre-commit error |
+| Redis cache | Scoped key, value, TTL | Accurate `GET`; nil differs from error; expired key vanishes over time |
+| Redis idempotency | Operation ID + payload hash | Same ID/hash does not reapply effect |
+| Cassandra event insert | Full partition key, event ID | Row matches primary key; conditional insert returns `[applied]` |
+| Cassandra paging | N events > page size | All rows read accurately, no drops/duplicates from client logic |
+| Neo4j node identity | Tenant + business ID | Unique constraint blocks duplicate nodes |
+| Neo4j traversal | Order → Courier | Optional relationship differs from missing root; tenant scope holds |
+| Cross-store projection | Source event and retry/redelivery | Source stays right despite projection failure; eventual convergence/idempotency |
 
-### 3.1. Giao diện nghiệp vụ không được đồng nhất với driver result
+### 3.1. Business Interfaces Must Not Equate Directly to Driver Results
 
-Ví dụ:
+For example:
 
 ~~~text
 MongoDB: matchedCount=0
@@ -137,9 +137,9 @@ Neo4j: no relationship row
   Could mean optional Courier missing, not Order missing.
 ~~~
 
-Integration tests phải phân biệt các khả năng ấy qua **đọc source/receipt** và domain rules, không assert chung “exception xảy ra”.
+Integration tests must distinguish those possibilities by **reading source/receipts** and applying domain rules, rather than generically asserting "exception thrown."
 
-### 3.2. Định nghĩa test fixture
+### 3.2. Defining Test Fixtures
 
 ~~~json
 {
@@ -153,13 +153,13 @@ Integration tests phải phân biệt các khả năng ấy qua **đọc source/
 }
 ~~~
 
-Tạo thêm Order `O-101` ở tenant B nếu business ID chỉ unique trong tenant; dữ liệu cùng timestamp để kiểm tra sort tie-break, và một Order không tồn tại để kiểm tra NotFound. Dùng IDs **riêng mỗi test** nếu có thể, không dựa vào thứ tự chạy. Fixture phải phản ánh invariant và read/write schema dự kiến, không chỉ “insert rồi read bằng cùng adapter” vì cả hai có thể cùng che một bug mapping.
+Also create Order `O-101` under Tenant B when business IDs are unique only per tenant, records with identical timestamps to verify sort tie-breaking, and a nonexistent Order to verify `NotFound`. Use **unique IDs per test** where possible, never depending on execution order. Fixtures must reflect invariants and expected read/write schemas—not merely "insert and read back with the same adapter," since both could share the same mapping bug.
 
-## 4. Testcontainers: vòng đời, dependencies và cấu hình chung
+## 4. Testcontainers: Lifecycle, Dependencies, and Common Setup
 
-Testcontainers chạy database images dưới container runtime từ test JVM; mapped ports **không cố định** nên phải lấy host/port qua APIs của container. Không hardcode `localhost:27017`, `localhost:6379`, `localhost:9042` hay `localhost:7687` vì ports trong CI có thể khác.
+Testcontainers launches database images inside a container runtime from the test JVM; mapped ports **are not fixed**, so always retrieve host/port via container APIs. Never hardcode `localhost:27017`, `localhost:6379`, `localhost:9042`, or `localhost:7687` because CI ports can vary.
 
-### 4.1. Dependencies Gradle minh họa
+### 4.1. Illustrative Gradle Dependencies
 
 ~~~groovy
 dependencies {
@@ -167,8 +167,8 @@ dependencies {
         "org.junit:junit-bom:5.11.4")
     testImplementation "org.junit.jupiter:junit-jupiter"
 
-    // Version ở đây cố định cho ví dụ Testcontainers 1.x;
-    // dự án thật dùng một BOM / dependency lock đã kiểm chứng.
+    // Versions pinned here illustrate Testcontainers 1.x;
+    // real projects use one verified BOM / dependency lockfile.
     testImplementation platform(
         "org.testcontainers:testcontainers-bom:1.20.4")
     testImplementation "org.testcontainers:junit-jupiter"
@@ -178,7 +178,7 @@ dependencies {
 
     testImplementation "org.awaitility:awaitility:4.2.2"
     // MongoDB Java Driver, Lettuce, Cassandra Java Driver,
-    // Neo4j Java Driver được khai báo theo stack ứng dụng.
+    // Neo4j Java Driver declared per application stack.
 }
 
 test {
@@ -186,9 +186,9 @@ test {
 }
 ~~~
 
-Ví dụ dùng Testcontainers **1.20.x** để tên classes/packages trong phần sau nhất quán; Testcontainers **2.x có cấu trúc modules/packages khác**, nên nếu project dùng 2.x hãy đối chiếu tài liệu và cập nhật toàn bộ imports/dependencies, không trộn hai dòng API. Không tự chọn version driver/server chỉ vì snippet có thể biên dịch. Test source code phải gắn với BOM của project và CI.
+Examples use Testcontainers **1.20.x** so class/package names remain consistent throughout; Testcontainers **2.x changes module/package structures**, so if your project uses 2.x, check official docs and update all imports/dependencies consistently without mixing API lines. Never pick driver/server versions merely because a snippet compiles. Test code must align with the project and CI BOM.
 
-### 4.2. JUnit Jupiter integration
+### 4.2. JUnit Jupiter Integration
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -216,31 +216,31 @@ class RedisSmokeIT {
 }
 ~~~
 
-`@Container static` chia sẻ một instance trong test class theo JUnit Testcontainers extension; instance vẫn là **ephemeral** và thường bị dừng khi class kết thúc. Nếu test cần isolation tuyệt đối, reset dữ liệu giữa tests hoặc dùng instance per test với chi phí startup lớn hơn. Đừng sử dụng static shared DB rồi để tests mặc định chạy song song và cùng `FLUSHDB`/`DROP COLLECTION`.
+`@Container static` shares one instance across the test class via the JUnit Testcontainers extension; the instance remains **ephemeral** and stops when the class finishes. If tests require total isolation, reset data between tests or use per-test instances at higher startup cost. Never pair a static shared DB with parallel test execution where tests run `FLUSHDB` or `DROP COLLECTION`.
 
-### 4.3. Image tags, readiness và tài nguyên
+### 4.3. Image Tags, Readiness, and Resources
 
-Ví dụ `redis:7.4-alpine` là một tag minh họa cho nhánh Redis; **CI production-like nên pin bản vá/digest đã qua kiểm tra**, và ghi lại image digest trong artifact của test run. Redis GenericContainer cần được cấu hình readiness phù hợp nếu image start chậm, MongoDB transaction cần replica set ready, Cassandra thường mất nhiều thời gian hơn Redis để bootstrap. Dùng **wait strategy/safe health probe** và timeout theo service; không lạm dụng `Thread.sleep(20_000)` như “readiness”.
+Tags like `redis:7.4-alpine` illustrate a Redis release branch; **production-like CI should pin vetted patch tags or digests**, recording the image digest in test run artifacts. Configure appropriate readiness on Redis `GenericContainer` if images start slowly; MongoDB transactions need the replica set ready; Cassandra typically takes longer than Redis to bootstrap. Use **wait strategies / safe health probes** and per-service timeouts; avoid `Thread.sleep(20_000)` as "readiness."
 
-### 4.4. Điều kiện môi trường
+### 4.4. Environment Prerequisites
 
-- Có Docker Engine, Podman tương thích hoặc Testcontainers Cloud/runtime được hỗ trợ; không tự giả định CI luôn có privileged Docker.
-- CI runner đủ RAM/disk/CPU, nhất là khi khởi động đồng thời Cassandra + Neo4j + MongoDB.
-- Registry access và image provenance được kiểm soát; caching giúp giảm thời gian tải images.
-- Testcontainers cần quyền tạo/đóng containers và xử lý cleanup; không tắt cleanup mặc định chỉ vì muốn xem log.
-- Không dùng `withReuse(true)` trên shared CI nếu không có isolation/lifecycle policy rõ; reusable containers là convenience cho local development.
+- Docker Engine, compatible Podman, or a supported Testcontainers Cloud/runtime; never assume CI always grants privileged Docker.
+- Sufficient CI runner RAM/disk/CPU, especially when starting Cassandra + Neo4j + MongoDB together.
+- Controlled registry access and image provenance; caching cuts image pull times.
+- Testcontainers needs permission to create/stop containers and run reaper cleanup; never disable default cleanup just to read logs.
+- Never enable `withReuse(true)` on shared CI without clear isolation/lifecycle policies; reusable containers are a local dev convenience.
 
-## 5. Xác thực và quan sát trước khi chạy test
+## 5. Pre-Flight Verification and Observability
 
-Mỗi integration suite cần ba nhóm xác minh:
+Every integration suite needs three verification layers:
 
-1. **Container/driver ready**: có kết nối thành công với đúng instance/version, không chỉ “port TCP mở”.
-2. **Schema/fixture ready**: index, table, key, constraint, data seed tồn tại; không có race test chạy trước migration.
-3. **Hành vi under test**: assertion về kết quả nghiệp vụ và/hoặc DB state với meaningful failure message.
+1. **Container/driver ready:** successfully connected to the right instance/version, not merely "TCP port open."
+2. **Schema/fixture ready:** indexes, tables, keys, constraints, and seed data exist; no race where tests run before migrations.
+3. **Behavior under test:** business outcome and/or DB state assertions with meaningful failure messages.
 
-Một test `assertTrue(container.isRunning())` chỉ là smoke của infrastructure, **không chứng minh CRUD query đã đúng**. Ngược lại, một test fails vì Docker daemon không sẵn sàng không nên được tính là bằng chứng ứng dụng bị regression logic. Gắn environment prerequisite/diagnostics rõ cho CI.
+A test checking `assertTrue(container.isRunning())` is only an infrastructure smoke check—**it does not prove CRUD queries work**. Conversely, a test failing because the Docker daemon is down must not be counted as an application logic regression. Provide clear CI environment diagnostics.
 
-### 5.1. Test logs tối thiểu
+### 5.1. Minimum Test Logs
 
 ~~~text
 testClass=MongoOrderRepositoryIT
@@ -254,13 +254,13 @@ result=PASS/FAIL
 reasonClass=ASSERTION/DB_ERROR/ENVIRONMENT
 ~~~
 
-Không log passwords, tokens, raw documents chứa PII, nguyên connection strings có auth hoặc mọi query parameter. Khi test fail, lưu exception class/error code, redacted SQL/CQL/Cypher, container logs theo policy và timestamp để tái lập.
+Never log passwords, tokens, raw documents containing PII, full connection strings with credentials, or arbitrary query parameters. On failure, capture exception class/error code, redacted SQL/CQL/Cypher, container logs per policy, and timestamps for reproduction.
 
-## 6. MongoDBContainer: dùng server thật và replica set cho transaction
+## 6. MongoDBContainer: Real Server and Replica Set for Transactions
 
-MongoDB Java Driver thao tác với server theo BSON/document, codec, write concern và session. Để test basic CRUD, một MongoDB container có thể đủ; để test **multi-document transaction**, MongoDB cần một topology hỗ trợ transactions (thường replica set hoặc sharded cluster). Trong Testcontainers 1.x, `MongoDBContainer` có cách thiết lập replica set và `getReplicaSetUrl()` phục vụ kết nối test.
+The MongoDB Java Driver interacts with the server using BSON/documents, codecs, write concerns, and sessions. Basic CRUD can run on a single MongoDB container; **multi-document transactions** require a transaction-capable topology (typically a replica set or sharded cluster). In Testcontainers 1.x, `MongoDBContainer` sets up a replica set and exposes `getReplicaSetUrl()` for test connections.
 
-### 6.1. JUnit 5 với MongoDB Java Sync Driver
+### 6.1. JUnit 5 with MongoDB Java Sync Driver
 
 ~~~java
 import com.mongodb.client.MongoClient;
@@ -312,9 +312,9 @@ class MongoOrderRepositoryIT {
 }
 ~~~
 
-Test này chỉ minh họa **đường nối và query scoped**. Để chạy trong suite thật, thường nên inject adapter/`MongoClient` mà application dùng thay vì viết lại chính query logic ngay trong test; nếu test tự viết một query đúng nhưng adapter production dùng query khác, test vẫn pass. Fixture cần cleanup/collection riêng, còn tests nên seed schema/unique index theo migration đang dùng thật.
+This test illustrates only **wiring and a scoped query**. In real suites, inject the application's actual adapter/`MongoClient` rather than rewriting query logic directly in the test; if the test writes a correct query while the production adapter runs a broken one, the test still passes. Fixtures need isolated cleanup/collections and should seed schemas/unique indexes matching real migrations.
 
-### 6.2. Spring Boot `@DynamicPropertySource` cho MongoDB
+### 6.2. Spring Boot `@DynamicPropertySource` for MongoDB
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -342,20 +342,20 @@ class MongoSpringRepositoryIT {
     @Test
     void applicationContextBootsWithRealMongo() {
         assertTrue(MONGO.isRunning());
-        // Inject repository/service thực và assert nghiệp vụ.
+        // Inject real repository/service and assert business invariants.
     }
 }
 ~~~
 
-Code dùng properties của Spring Boot 3.x/Spring Data MongoDB tương thích; nếu application có config URI tự định nghĩa, thay bằng property key thực tế. Cần để Spring context nhận **đúng replica set URL** trước khi tạo MongoClient. Nếu app còn phụ thuộc Redis/Cassandra/Neo4j, tách test slices hoặc cấp những dependencies phù hợp, tránh một test Mongo bất ngờ khởi động cả bốn stores.
+This uses compatible Spring Boot 3.x / Spring Data MongoDB properties; if the application defines custom URI keys, substitute the actual property key. The Spring context must receive **the exact replica set URL** before creating `MongoClient`. If the app also depends on Redis/Cassandra/Neo4j, split test slices or provide appropriate dependencies so a Mongo test does not unexpectedly boot all four stores.
 
-### 6.3. Dùng `@ServiceConnection` có điều kiện
+### 6.3. Conditional Use of `@ServiceConnection`
 
-Một số phiên bản Spring Boot 3.x hỗ trợ Spring Boot Testcontainers `@ServiceConnection` để tạo `ConnectionDetails` từ container (kèm module `spring-boot-testcontainers`). Đây là tiện ích giảm cấu hình properties, **không thay** Testcontainers lifecycle, database schema, authentication hoặc bản chất kiểm thử. Khi có nhiều cùng loại connections (read/write clients), kiểm tra cách naming/connection details được map; không giả định một auto-connection sẽ biết client nào là reader.
+Recent Spring Boot 3.x releases support Spring Boot Testcontainers `@ServiceConnection` to synthesize `ConnectionDetails` from containers (with `spring-boot-testcontainers`). It is a convenience reducing property boilerplate—it **does not replace** Testcontainers lifecycles, database schemas, authentication, or testing rigor. When multiple connections of the same type exist (read vs. write clients), verify how names/connection details bind rather than assuming auto-configuration knows which client is the reader.
 
-## 7. MongoDB integration test: unique index, filter và optimistic locking
+## 7. MongoDB Integration Tests: Unique Indexes, Filters, and Optimistic Locking
 
-### 7.1. Tạo index trước test và assert uniqueness
+### 7.1. Create Indexes Before Tests and Assert Uniqueness
 
 ~~~java
 import com.mongodb.MongoWriteException;
@@ -385,11 +385,11 @@ MongoWriteException error = assertThrows(
 assertEquals(11000, error.getCode());
 ~~~
 
-MongoDB duplicate key code `11000` là một expected storage error. Test nên bổ sung trường hợp **cùng `orderId` nhưng tenant khác được phép** nếu index là composite, và kiểm tra business conflict mapping: app không nên đưa raw exception text/connection metadata ra HTTP. Dùng collection riêng; nếu unique index tạo trên dữ liệu đã trùng thì test fixture/setup phải fail rõ ràng.
+MongoDB duplicate key code `11000` is an expected storage error. Tests should also verify **same `orderId` under another tenant is allowed** for composite indexes, and test business conflict mapping: the app must never leak raw exception text or connection metadata over HTTP. Use dedicated collections; if unique index creation runs over pre-existing duplicates, fixture setup must fail loudly.
 
-**Lưu ý:** một unique index là một ràng buộc dữ liệu, không phải quyền truy cập. Test “t-B không đọc được O-101 của t-A” phải kiểm tra **application tenant query/auth**, không chỉ composite uniqueness.
+**Note:** a unique index is a data integrity constraint, not access control. Testing "t-B cannot read t-A's O-101" must verify **application tenant queries/authorization**, not just composite uniqueness.
 
-### 7.2. Conditional update không được ghi đè version
+### 7.2. Conditional Updates Must Not Overwrite Newer Versions
 
 ~~~java
 import com.mongodb.client.result.UpdateResult;
@@ -420,24 +420,24 @@ assertEquals(1L, first.getMatchedCount());
 assertEquals(0L, stale.getMatchedCount());
 ~~~
 
-Đoạn này cần fixture Order có `version=0L` và `status=NEW` trong cùng collection. Mục tiêu là bảo đảm **truy vấn thực có compare-and-set conditions**, chứ không test method mock trả true/false. Với actual service, khi `matchedCount=0` phải phân biệt NotFound, VersionConflict và InvalidTransition; một test khác nên kiểm chứng mapping domain outcome.
+This snippet expects an Order fixture with `version=0L` and `status=NEW` in the same collection. The goal is verifying **the real query enforces compare-and-set conditions**, rather than mocking a method returning true/false. In the real service, `matchedCount=0` must distinguish `NotFound`, `VersionConflict`, and `InvalidTransition`; another test should verify domain outcome mapping.
 
-### 7.3. Điều cần test với mapping POJO/BSON
+### 7.3. What to Test with POJO/BSON Mapping
 
-- Java `Instant`/`Date` được đọc lại đúng timezone/precision; không nhầm BSON Date milliseconds với nanoseconds.
-- `BigDecimal` được lưu dưới `Decimal128` hoặc representation đã thiết kế, không tự động chuyển sang double gây sai tiền.
-- `UUID` dùng representation/codec được cấu hình nhất quán khi đọc/ghi; test với legacy records nếu migration.
-- Nested arrays/documents, `null` vs missing fields, schemaVersion cũ/mới.
-- Partial update `$set("customer.name",...)` khác thay toàn bộ `customer`.
-- Query collation, partial/multikey indexes và `explain` trên fixture đủ lớn nếu cần.
+- Java `Instant`/`Date` reads back with right timezone/precision; never confuse BSON Date milliseconds with nanoseconds.
+- `BigDecimal` is stored as `Decimal128` or the designed representation, never silently cast to `double` and losing monetary accuracy.
+- `UUID` uses consistent configured representation/codecs across reads and writes; test legacy records if migrating.
+- Nested arrays/documents, `null` vs. missing fields, old vs. new `schemaVersion`.
+- Partial updates `$set("customer.name", ...)` vs. replacing all of `customer`.
+- Query collations, partial/multikey indexes, and `explain` on sufficiently large fixtures when needed.
 
-Một vòng round-trip `writeJavaPOJO → readSamePOJO` có thể che việc dùng cả hai phía cùng một codec sai. Để tăng tin cậy, inspect raw `Document` hoặc seed **literal expected BSON** độc lập với mapper khi cần kiểm tra contract định dạng.
+A `writeJavaPOJO → readSamePOJO` round-trip can hide symmetric bugs where both sides use the same broken codec. To boost confidence, inspect raw `Document`s or seed **literal expected BSON** independently of the mapper when checking format contracts.
 
-## 8. MongoDB transaction test: Order + outbox trong cùng boundary
+## 8. MongoDB Transaction Tests: Order + Outbox in the Same Boundary
 
-Một use case quan trọng: khi Order chuyển trạng thái, phải ghi event vào outbox trong **cùng MongoDB transaction** (nếu topology/driver/write concern hỗ trợ). Test phải tạo lỗi **sau bước đầu tiên nhưng trước commit**, rồi kiểm chứng cả hai không tồn tại/không đổi.
+A critical use case: when an Order transitions state, write an event to the outbox within the **same MongoDB transaction** (where topology/driver/write concern support it). Tests must inject a failure **after the first step but before commit**, then verify neither record exists or changed.
 
-### 8.1. Java transaction integration
+### 8.1. Java Transaction Integration
 
 ~~~java
 import com.mongodb.client.ClientSession;
@@ -474,7 +474,7 @@ try (ClientSession session = client.startSession()) {
                 .append("tenantId", "t-A")
                 .append("orderId", orderId));
 
-        // Bài kiểm thử rollback: giả lập lỗi trước commit.
+        // Rollback test: simulate failure before commit.
         throw new IllegalStateException("INJECT_ROLLBACK");
     } catch (IllegalStateException expected) {
         session.abortTransaction();
@@ -489,9 +489,9 @@ assertEquals(0L, outbox.countDocuments(
     eq("operationId", "op-" + orderId)));
 ~~~
 
-Đây là **khung test rollback** chỉ minh họa phương thức driver; production test cần thử cả **commit thành công** với đúng transaction manager/session được ứng dụng dùng, và phải assert `matchedCount==1` trước khi insert outbox. Mỗi operation sử dụng cùng `ClientSession`. Nếu application gọi repository không truyền session/reactive transaction context, test này tự viết bằng driver vẫn pass nhưng code thật **chưa được kiểm chứng**.
+This is a **rollback test skeleton** illustrating driver usage; production suites must also test **successful commits** through the application's actual transaction manager/session and assert `matchedCount==1` before inserting into outbox. Every operation shares the same `ClientSession`. If the application invokes a repository without passing the session or reactive transaction context, a hand-written driver test still passes while production code remains **unverified**.
 
-### 8.2. Lỗi sau commit là trường hợp khác
+### 8.2. Post-Commit Failures Are a Separate Case
 
 ~~~text
 T1: client sends transaction commit
@@ -500,15 +500,15 @@ T3: network drops before ACK
 T4: client sees timeout / unknown commit outcome
 ~~~
 
-Integration test rollback ở trên **không chứng minh** xử lý được T2–T4. Với unknown commit, phải có stable `operationId`/decision record, exact source reconciliation, idempotent retry và topology phù hợp để inject lỗi tại đúng thời điểm. Không coi `MongoSocketException` bất kỳ là bằng chứng transaction đã abort.
+The rollback integration test above **does not prove** handling of T2–T4. Unknown commits require stable `operationId`/decision records, exact source reconciliation, idempotent retries, and a topology capable of injecting faults at the right moment. Never treat an arbitrary `MongoSocketException` as proof the transaction aborted.
 
-### 8.3. Transaction test cần đúng deployment topology
+### 8.3. Transaction Tests Need Matching Deployment Topologies
 
-Một replica set một node giúp kiểm tra API/session/rollback. Muốn test election/replication lag/write concern majority, phải có nhiều replicas và fault injection với secondary/primary failure. Cần ghi rõ deployment có phải managed MongoDB, topology replica set/sharded, retryable writes, driver options và transaction timeouts không; không suy từ container một node sang production tất cả trường hợp.
+A single-node replica set exercises APIs/sessions/rollbacks. Testing elections, replication lag, and majority write concern requires multiple replicas and fault injection targeting primary/secondary nodes. Document whether deployment is managed MongoDB, replica set vs. sharded, retryable writes, driver options, and transaction timeouts; never extrapolate every case from a single-node container.
 
-## 9. Spring Data MongoDB integration: repository và mapping thật
+## 9. Spring Data MongoDB Integration: Real Repositories and Mapping
 
-Khi dùng Spring Data, integration test nên chạy **đúng repository implementation**:
+When using Spring Data, integration tests should invoke **the real repository implementation**:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -532,7 +532,7 @@ interface OrderMongoRepository
 }
 ~~~
 
-Trong Spring Boot test:
+In a Spring Boot test:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -559,9 +559,9 @@ void persistsThroughSpringDataMapping() {
 }
 ~~~
 
-Hai snippets trên được đặt **trong files/classes test phù hợp** khi triển khai; đoạn thứ hai là method/field trong test class đã khai báo `@SpringBootTest` và container. Trong code dự án, `@DataMongoTest` có thể phù hợp cho test slice, nhưng nó không tự mang toàn bộ business service/security code; chọn test slice/full context theo contract. Đừng để Spring Data auto-index-creation tùy tiện dưới principal đọc/ghi production: DDL thuộc migration riêng.
+Both snippets belong **inside appropriate test files/classes**; the second shows a field/method inside a test class annotated with `@SpringBootTest` and declaring the container. In real projects, `@DataMongoTest` suits repository slices, yet does not automatically bring in business services or security code; choose slice vs. full context per contract. Never allow Spring Data auto-index creation indiscriminately under production read/write principals: DDL belongs in dedicated migrations.
 
-### 9.1. Reactive MongoDB phải được subscribe để thực thi
+### 9.1. Reactive MongoDB Must Be Subscribed to Execute
 
 ~~~java
 import reactor.test.StepVerifier;
@@ -576,13 +576,13 @@ StepVerifier.create(read)
     .verifyComplete();
 ~~~
 
-Nếu chưa có fixture Order, test sẽ fail đúng lý do data missing. **Tạo `Mono` không đồng nghĩa network request đã chạy**, nên assertion chỉ kiểm tra publisher object không chứng minh database. Với transaction reactive, dùng `ReactiveMongoTransactionManager`/`TransactionalOperator` đúng context; đừng gọi `.block()` trong WebFlux event loop hoặc tự `subscribe()` bên trong service làm tác vụ chạy ngoài transaction boundary.
+Without an Order fixture, the test fails accurately for missing data. **Constructing a `Mono` does not execute a network request**, so assertions inspecting only the publisher object prove nothing about the database. For reactive transactions, use `ReactiveMongoTransactionManager`/`TransactionalOperator` in the right context; never call `.block()` on WebFlux event loops or call `.subscribe()` fire-and-forget inside services outside transaction boundaries.
 
-## 10. Redis GenericContainer: GET/SET/TTL trên server thật
+## 10. Redis GenericContainer: `GET`/`SET`/`TTL` on a Real Server
 
-Redis Testcontainers phổ biến với `GenericContainer` chạy image Redis phù hợp. Vì Redis có thể vận hành theo standalone, Sentinel, Cluster, ACL và persistence khác nhau, **một standalone container chỉ chứng minh hành vi của standalone**. Để kiểm tra `GET`, `SET NX`, `EXPIRE`, TTL và simple Lua thì standalone thường đủ; để kiểm tra failover/cluster slots cần topology riêng.
+Redis Testcontainers commonly use `GenericContainer` with a matching Redis image. Because Redis runs in standalone, Sentinel, or Cluster modes with varying ACLs and persistence, **a standalone container proves only standalone behavior**. Standalone usually suffices for `GET`, `SET NX`, `EXPIRE`, TTL, and simple Lua; failover and cluster slots need dedicated topologies.
 
-### 10.1. Java Lettuce cùng mapped port
+### 10.1. Java Lettuce with Mapped Ports
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -628,9 +628,9 @@ class RedisCacheIT {
 }
 ~~~
 
-Lettuce `RedisClient` và connection ở đây được đóng sau test; production thường giữ RedisClient/connection theo application lifecycle. Dùng unique keys cho từng test để tránh ghi đè dữ liệu test khác. `redis.get(keyB)==null` chứng minh **key B không có** trong Redis này; nó chưa chứng minh nguồn MongoDB không có Order B, và chưa kiểm tra principal người dùng có được phép truy cập tenant B.
+Here Lettuce `RedisClient` and connection close after the test; production typically keeps `RedisClient`/connections scoped to application lifecycle. Use unique keys per test to prevent overwriting other tests' data. `redis.get(keyB)==null` proves **key B is absent** in this Redis instance; it does not prove MongoDB lacks Order B, nor does it check whether the user principal is authorized for Tenant B.
 
-### 10.2. Key hết hạn không nên test bằng sleep cố định
+### 10.2. Never Test Key Expiration with Fixed Sleeps
 
 ~~~java
 import java.time.Duration;
@@ -649,9 +649,9 @@ await()
     .until(() -> redis.get(key) == null);
 ~~~
 
-Đoạn trên thuộc một method có `redis` đã mở, chỉ minh họa thời gian TTL. `Awaitility` chờ điều kiện xảy ra trong giới hạn và tránh một `Thread.sleep(2500)` vừa chậm vừa dễ flaky. Redis TTL dùng đồng hồ server; CI chịu scheduling/network jitter. Không assert key phải biến mất **đúng** giây thứ hai trên laptop hoặc CI; kiểm tra hợp đồng “sau một khoảng đủ, key không còn”.
+This snippet lives inside a method with an open `redis` connection, illustrating TTL timing. `Awaitility` waits for the condition within a bound, avoiding `Thread.sleep(2500)` which is both slow and flaky. Redis TTL uses the server clock, and CI suffers scheduling/network jitter. Never assert a key disappears at the **exact** second on a laptop or CI; test the contract "after a sufficient bound, the key is gone."
 
-### 10.3. `SET NX` và retry cùng key
+### 10.3. `SET NX` and Retrying the Same Key
 
 ~~~java
 import io.lettuce.core.SetArgs;
@@ -664,47 +664,47 @@ String second = redis.set(
     key, "sha256:AAA", SetArgs.Builder.nx().ex(60));
 
 assertEquals("OK", first);
-assertNull(second);  // NX không gán lại giá trị đã tồn tại.
+assertNull(second);  // NX does not overwrite an existing key.
 assertEquals("sha256:AAA", redis.get(key));
 ~~~
 
-**Chỉ một `SET NX`** không bảo đảm source-of-truth MongoDB Order đã commit: nếu ghi marker Redis xong process crash trước MongoDB write, lần retry sẽ nghĩ “đã áp dụng” dù source chưa được ghi. Test đúng cho **idempotency nghiệp vụ** cần marker/decision record và mutation trong atomicity boundary phù hợp hoặc thiết kế recovery, không chỉ Redis SET NX.
+**`SET NX` alone** does not guarantee the MongoDB Order source of truth committed: if the process crashes right after writing the Redis marker before MongoDB writes, retries think "already applied" even though source never updated. Proper **business idempotency** tests require markers/decision records and mutations inside an appropriate atomic boundary or recovery design, not Redis `SET NX` alone.
 
-### 10.4. Redis nil khác error
+### 10.4. Redis Nil Differs from Errors
 
-Test phải riêng:
+Separate tests for:
 
-- `GET` key chưa có → trả null/nil theo Lettuce API; có thể fallback source theo cache policy.
-- `GET` khi Redis tắt/network timeout → driver exception hoặc publisher error; **không phải cache miss** nếu policy không quy định.
-- `GET` với ACL không cho phép → `NOPERM`; không tự đọc bằng admin.
-- `SET` với invalid data hoặc type conflict → command error; không nên retry vô hạn.
+- `GET` missing key → returns null/nil per Lettuce API; may fall back to source per cache policy.
+- `GET` when Redis is down / network timeout → driver exception or publisher error; **not a cache miss** unless policy specifies otherwise.
+- `GET` without ACL permission → `NOPERM`; never automatically fall back to admin.
+- `SET` with invalid data or type conflict → command error; never retry infinitely.
 
-Với cache thuần, có thể fallback MongoDB khi Redis timeout; nhưng khi Redis giữ authorization/rate limit/quota critical thì cần threat model fail-open/fail-closed riêng.
+For pure caches, falling back to MongoDB on Redis timeout may make sense; yet when Redis stores critical authorization, rate limits, or quotas, build dedicated fail-open/fail-closed threat models and tests.
 
-## 11. Redis Lua, pipeline, Streams và concurrency tests
+## 11. Redis Lua, Pipelines, Streams, and Concurrency Tests
 
-### 11.1. Pipeline không bảo đảm all-or-nothing
+### 11.1. Pipelines Do Not Guarantee All-or-Nothing
 
-Một integration test có thể gửi nhiều commands qua Lettuce pipeline, thu từng `RedisFuture` và assert mỗi reply. Nhưng nếu connection mất sau flush, một số commands có thể đã chạy trên Redis dù futures không trả về. Đừng viết:
+An integration test can send multiple commands through a Lettuce pipeline, collect each `RedisFuture`, and assert every reply. Yet if the connection drops after flushing, some commands may have executed on Redis even though futures never return. Never write:
 
 ~~~java
 try {
     sendRedisPipeline(commands);
 } catch (Exception timeout) {
-    sendRedisPipeline(commands); // Không an toàn cho INCR.
+    sendRedisPipeline(commands); // Unsafe for INCR.
 }
 ~~~
 
-Nếu pipeline chỉ `SET` cùng deterministic key/value, replay có thể giữ giá trị cuối; nếu có `INCR` hoặc `XADD *`, replay có thể tạo side effects trùng. Integration test phải xác minh **đúng số lần tăng counter/stream entries**, không chỉ số futures hoàn tất.
+If a pipeline runs only `SET` with deterministic keys/values, replay may preserve the final state; if it includes `INCR` or `XADD *`, replay duplicates side effects. Integration tests must verify **the exact count of counter increments or stream entries**, not merely completed futures.
 
-### 11.2. Atomic Lua dedupe + effect trong một Redis instance
+### 11.2. Atomic Lua Deduplication + Effect in One Redis Instance
 
-Một script minh họa atomic decision bên trong Redis:
+An illustrative script executing an atomic decision inside Redis:
 
 ~~~lua
 -- KEYS[1]: marker hash, KEYS[2]: counter
 -- ARGV[1]: operationId, ARGV[2]: payloadHash
--- ARGV[3]: integer delta trong range nhỏ hợp lệ
+-- ARGV[3]: integer delta within valid small range
 local old = redis.call('HGET', KEYS[1], ARGV[1])
 if old then
     if old == ARGV[2] then return 'ALREADY' end
@@ -727,9 +727,9 @@ redis.call('INCRBY', KEYS[2], delta)
 return 'APPLIED'
 ~~~
 
-Test nên chạy script hai lần **cùng operation ID/hash** và assert counter chỉ tăng một lần, chạy lần ba với hash khác và assert `CONFLICT`. Chạy hai Java workers cùng ID để kiểm tra atomicity khi requests đua nhau. Script này chỉ mô tả một invariant **trong một Redis server/shard**, không có atomic commit với MongoDB. Với Lua, lỗi sau mutation **không tự rollback** các changes trước đó, nên cần validate kiểu keys/delta và các preconditions đủ để thao tác sau không lỗi. Ví dụ còn phải bảo đảm counter key có kiểu string chứa integer hợp lệ (không phải list), marker key đúng kiểu hash, overflow và durability/TTL/replication theo thiết kế.
+Tests should run the script twice with **the same operation ID/hash** asserting the counter increments once, and a third time with a different hash asserting `CONFLICT`. Run two Java workers concurrently with the same ID to verify atomicity under contention. This script enforces an invariant **within one Redis server/shard**, not an atomic commit with MongoDB. In Lua, errors after mutating **do not roll back** prior changes, so validate key types, delta bounds, and preconditions beforehand so subsequent mutations cannot fail. For example, verify the counter key is a string holding a valid integer (not a list), the marker key is a hash, plus overflow and durability/TTL/replication per design.
 
-### 11.3. Đối chiếu state sau khi replay
+### 11.3. Reconciling State After Replay
 
 ~~~text
 attempt #1: op-123, digest=AAA -> APPLIED, counter = 5
@@ -737,36 +737,36 @@ attempt #2: op-123, digest=AAA -> ALREADY, counter = 5
 attempt #3: op-123, digest=BBB -> CONFLICT, counter = 5
 ~~~
 
-Đây là **expected outcomes** cho một test nếu counter khởi đầu bằng 0 và delta=5. Không được coi `ALREADY` là success nếu payloadHash khác; cùng ID nhưng nội dung mới là conflict. TTL của marker phải vượt replay window hoặc source có receipt bền khác.
+These are **expected outcomes** when the counter starts at 0 and `delta=5`. Never treat `ALREADY` as success when `payloadHash` differs; same ID with new content is a conflict. Marker TTL must exceed the replay window, or the source must maintain another durable receipt.
 
-### 11.4. Redis Streams: redelivery sau ACK chưa tới
+### 11.4. Redis Streams: Redelivery Before ACK Arrives
 
-Trong test:
+In the test:
 
-1. `XADD` event có stable `operationId`.
-2. Worker đọc từ consumer group.
-3. Worker ghi MongoDB/order history theo operation ID.
-4. Test cố ý **không XACK** sau khi target write thành công.
-5. Consumer khác claim/replay pending entry theo cơ chế Streams phù hợp.
-6. Assert target không có bản ghi hoặc business effect thứ hai.
-7. ACK sau khi đã có evidence target applied.
+1. `XADD` an event carrying a stable `operationId`.
+2. Worker reads from consumer group.
+3. Worker writes MongoDB/order history keyed by `operationId`.
+4. Test intentionally **withholds `XACK`** after the target write succeeds.
+5. Another consumer claims/replays the pending entry via appropriate Streams mechanisms.
+6. Assert the target has no second record or second business effect.
+7. `XACK` only after confirmed evidence the target applied.
 
-Tránh nhầm **Redis stream entry ID** với **business operation ID**. Gửi lại `XADD *` có thể tạo stream entry ID mới; consumer idempotency cần stable ID trong payload, không dựa duy nhất vào entry ID nếu producer gửi lại logical event.
+Avoid confusing **Redis stream entry ID** with **business operation ID**. Re-emitting `XADD *` generates a fresh stream entry ID; consumer idempotency needs a stable ID in the payload rather than relying solely on entry ID if producers re-publish logical events.
 
-### 11.5. Redis Cluster và ACL không được mặc định từ standalone
+### 11.5. Redis Cluster and ACLs Cannot Be Assumed from Standalone
 
-Thêm những suites chuyên biệt khi production sử dụng:
+Add dedicated suites whenever production uses:
 
-- Redis Cluster: multi-key Lua/transaction với hash slots, redirections, failover, hot keys.
-- Redis Sentinel/replication: reconnect/replica lag, lost ACK/durability behavior.
-- ACL: reader `GET` được phép; `SET`/`FLUSHALL` và key khác namespace bị `NOPERM`.
-- TLS/auth: client thực xác thực server, credential rotation không bị fallback default admin.
+- Redis Cluster: multi-key Lua/transactions with hash slots, redirections, failover, hot keys.
+- Redis Sentinel/replication: reconnects/replica lag, lost ACK/durability behavior.
+- ACLs: reader `GET` permitted; `SET`/`FLUSHALL` and other namespaces return `NOPERM`.
+- TLS/auth: client authenticates server, credential rotation does not fall back to default admin.
 
-Generic RedisContainer không bật các chính sách này tự động. Nếu test chạy dưới default user không password và pass, nó **không chứng minh** role read-only hoặc TLS của production đúng.
+A generic `RedisContainer` does not enable these policies automatically. A test passing under a passwordless default user **proves nothing** about production read-only roles or TLS.
 
-## 12. Spring Data Redis integration: codec, TTL và key namespace
+## 12. Spring Data Redis Integration: Codecs, TTL, and Key Namespaces
 
-Khi ứng dụng dùng `RedisTemplate`/`ReactiveRedisTemplate`, integration test nên **gọi đúng bean/configuration** (serializer cho String/JSON/bytes, TTL, prefix) thay vì tạo riêng Lettuce connection chỉ để test một lệnh GET.
+When using `RedisTemplate`/`ReactiveRedisTemplate`, integration tests should **invoke the real bean/configuration** (serializers for String/JSON/bytes, TTL, prefixes) rather than opening a separate Lettuce connection just to test one `GET`.
 
 ~~~java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -788,11 +788,11 @@ void serializesOrderCacheKeyConsistently() {
         template.opsForValue().get(key));
     assertTrue(Boolean.TRUE.equals(template.hasKey(key)));
 
-    template.delete(key); // chỉ dọn key test này.
+    template.delete(key); // Clean up only this test's key.
 }
 ~~~
 
-Trong Spring Boot 3.x, mapping cho Redis thường là `spring.data.redis.host` và `spring.data.redis.port`. Với static `GenericContainer`:
+In Spring Boot 3.x, Redis properties are typically `spring.data.redis.host` and `spring.data.redis.port`. With a static `GenericContainer`:
 
 ~~~java
 @DynamicPropertySource
@@ -803,21 +803,21 @@ static void redisProperties(DynamicPropertyRegistry registry) {
 }
 ~~~
 
-Đây là **các đoạn đặt trong test class có annotations/imports tương ứng**. Nếu Redis service được cấu hình ACL/password, TLS hoặc Redis Cluster, dùng properties phù hợp để Testcontainers phản ánh đúng settings; không chỉ sửa host/port rồi coi đã test production config.
+Place these inside a test class with matching annotations/imports. If Redis uses ACLs/passwords, TLS, or Redis Cluster, configure matching properties so Testcontainers mirrors real settings rather than updating only host/port and claiming production config was tested.
 
-### 12.1. Serializer mismatch thường chỉ lộ trong integration
+### 12.1. Serializer Mismatches Often Surface Only in Integration
 
-Một `RedisTemplate<String, Object>` sử dụng JDK serialization có thể tạo bytes/key khác một service dùng JSON/String serializer. Hai services cùng nói key `orders:t-A:O-101` nhưng không đọc được giá trị của nhau. Test cross-adapter: writer dùng chính serializer production, reader dùng chính adapter production; inspect key type và payload schemaVersion nếu cần, không chỉ round-trip cùng một template.
+A `RedisTemplate<String, Object>` using JDK serialization generates different bytes/keys than a service using JSON/String serializers. Two services may reference `orders:t-A:O-101` yet fail to read each other's values. Run cross-adapter tests: writer uses production serializer, reader uses production adapter; inspect key types and payload `schemaVersion` when needed instead of round-tripping through a single template.
 
-### 12.2. Cache miss không được ghi đè quyền
+### 12.2. Cache Misses Must Not Bypass Authorization
 
-Nếu Redis entry `OrderSummary` chứa tenantId t-A nhưng HTTP actor thuộc t-B, cache hit không được bypass authorization. Integration test nên có **same orderId, different tenant keys**, Redis hit cũ với ACL đã đổi và fallback MongoDB bị lỗi; policy phải quyết định fail closed khi không có nguồn quyền đáng tin.
+If Redis caches `OrderSummary` for `tenantId` t-A yet the HTTP actor belongs to t-B, cache hits must never bypass authorization. Integration tests should include **same `orderId`, different tenant keys**, stale Redis hits after ACL changes, and failing MongoDB fallback; policies must fail closed without a trustworthy authorization source.
 
-## 13. CassandraContainer: thiết lập keyspace, table và CqlSession thật
+## 13. CassandraContainer: Real Keyspaces, Tables, and `CqlSession`
 
-Apache Cassandra có startup/cluster initialization tương đối nặng. Khi test chỉ driver mapping và CQL trong một data center đơn node, `CassandraContainer` là một lựa chọn thực tế; khi test quorum, node loss, multi-DC consistency, repair hoặc partition failure, **một container không đủ**. Chọn topology dựa trên yêu cầu chính xác.
+Apache Cassandra has relatively heavy startup and cluster initialization. For testing driver mappings and CQL in a single-node datacenter, `CassandraContainer` is practical; for testing quorum, node loss, multi-DC consistency, repair, or network partitions, **one container is insufficient**. Choose topologies matching exact requirements.
 
-### 13.1. CqlSession kết nối qua mapped contact point
+### 13.1. `CqlSession` Connecting Through Mapped Contact Points
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -866,8 +866,8 @@ class CassandraHistoryIT {
                 )
                 """);
 
-            // Metadata có thể được refresh bất đồng bộ
-            // sau CQL DDL; đợi rõ keyspace có trong metadata.
+            // Metadata may refresh asynchronously
+            // after CQL DDL; explicitly wait for keyspace presence.
             org.awaitility.Awaitility.await()
                 .atMost(java.time.Duration.ofSeconds(10))
                 .until(() -> session.getMetadata()
@@ -878,9 +878,9 @@ class CassandraHistoryIT {
 }
 ~~~
 
-`SimpleStrategy/replication_factor=1` chỉ dành cho **test một node**, không phải khuyến nghị production multi-DC. Khi setup schema CQL, **metadata có thể chưa cập nhật tức thì** ở mọi node/driver cache; test robust có thể dùng `await` cho metadata hoặc thực hiện một query xác nhận table ready sau schema agreement. Không đặt authentication/authorization disabled của default image làm bằng chứng rằng production Cassandra RBAC đúng.
+`SimpleStrategy/replication_factor=1` is strictly for **single-node tests**, never a multi-DC production recommendation. After CQL DDL setup, **metadata may not update instantaneously** across every node/driver cache; robust tests `await` metadata or execute a confirming probe after schema agreement. Never treat a default image's disabled auth/authorization as proof that production Cassandra RBAC works.
 
-### 13.2. Schema phục vụ đúng truy vấn
+### 13.2. Schemas Designed for the Exact Queries
 
 Fixture:
 
@@ -895,7 +895,7 @@ CREATE TABLE IF NOT EXISTS commerce_it.order_events (
 );
 ~~~
 
-Ví dụ truy vấn có full partition key:
+Example query using full partition key:
 
 ~~~sql
 SELECT event_id, payload_hash, created_at
@@ -904,9 +904,9 @@ WHERE tenant_id = ?
   AND order_id = ?;
 ~~~
 
-CQL `WHERE event_id=?` không có `tenant_id/order_id` không là query phục vụ table này theo mặc định; thêm `ALLOW FILTERING` để test “pass” có thể che vấn đề data model. Tạo một **negative test** cho query không được hỗ trợ và một positive test cho query có full partition key. Test query với tenant B phải không trả data tenant A, kể cả có cùng `order_id`.
+CQL `WHERE event_id=?` without `tenant_id/order_id` is not served by this table by default; adding `ALLOW FILTERING` just to make tests "pass" masks a broken data model. Add a **negative test** for unsupported queries alongside positive tests with full partition keys. Querying with Tenant B must never return Tenant A's data even with the same `orderId`.
 
-### 13.3. Prepared statement và binding thật
+### 13.3. Prepared Statements and Real Binding
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
@@ -939,11 +939,11 @@ assertEquals("event-001", row.getString("event_id"));
 assertEquals("sha256:AAA", row.getString("payload_hash"));
 ~~~
 
-Đoạn này thuộc một test method có `session` đang sống và schema đã chuẩn bị. Test thêm `null`/missing fields, compatibility codec, Java `Instant` precision và serialization của collection/map/UDT nếu ứng dụng dùng. Với Cassandra, upsert vào cùng primary key có thể thay giá trị columns, **không tự là unique insert-if-absent**, nên cần LWT nếu hợp đồng yêu cầu ngăn overwrite.
+This snippet lives inside a test method with an active `session` and prepared schema. Also test `null`/missing fields, codec compatibility, Java `Instant` precision, and collection/map/UDT serialization if used. In Cassandra, upserting the same primary key overwrites column values—it is **not automatically a unique insert-if-absent**, so use LWT whenever overwrites must be blocked.
 
-## 14. Cassandra LWT: kiểm tra `IF NOT EXISTS` và failure cases
+## 14. Cassandra LWT: Testing `IF NOT EXISTS` and Failure Cases
 
-Khi dùng conditional insert, CQL trả một row chứa `[applied]`. Test hai attempts cùng full key:
+With conditional inserts, CQL returns a row containing `[applied]`. Test two attempts on the same full key:
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
@@ -974,9 +974,9 @@ assertNotNull(second);
 assertFalse(second.getBoolean("[applied]"));
 ~~~
 
-Ở attempt thứ hai, `[applied]=false` có thể là **idempotent replay** nếu row đã tồn tại với payload hash tương ứng. Đọc theo full primary key (và consistency phù hợp với protocol) rồi so hash. Nếu cùng `eventId` nhưng payload hash khác, trả **ID_REUSE_CONFLICT**, không coi như success. Đừng test “second false” rồi bỏ qua payload.
+On the second attempt, `[applied]=false` may represent an **idempotent replay** if the existing row carries the matching payload hash. Read back by full primary key (at protocol-appropriate consistency) and compare hashes. If the same `eventId` arrives with a differing payload hash, return `ID_REUSE_CONFLICT` rather than success. Never test only "second returns false" while ignoring payload mismatches.
 
-### 14.1. LWT và concurrency
+### 14.1. LWT and Concurrency
 
 ~~~text
 Worker A                 Worker B
@@ -987,13 +987,13 @@ Worker A                 Worker B
        one applies, other sees existing
 ~~~
 
-Trong một cluster ổn định, hai LWT operations cạnh tranh trên cùng primary key được điều phối theo cơ chế conditional write. Test nên dùng barrier/latch cho hai workers, assert chỉ một value hiện tại và các outcomes có thể được đối soát. Một attempt có thể timeout hoặc trả lỗi transient do contention; nếu vậy **không tự assert đó là rollback** mà đọc source theo consistency phù hợp.
+In a stable cluster, two contending LWT operations on the same primary key coordinate under conditional write semantics. Tests should use barriers/latches across two workers and assert a single current value with reconcilable outcomes. An attempt may time out or throw a transient error under contention; **never assume that means rollback**—read the source at suitable consistency.
 
-### 14.2. Multi-node consistency không thể suy từ một node
+### 14.2. Multi-Node Consistency Cannot Be Inferred from One Node
 
-Với một node và replication factor 1, `ONE`, `QUORUM` hoặc `LOCAL_QUORUM` không cho bạn sự khác biệt meaningful về replica failures. Để test quorum semantics, phải dùng cluster nhiều nodes/replicas và tiêm sự cố. Cần hiểu cả `serial consistency` của LWT và regular consistency của đọc; `QUORUM` không là một chức năng security.
+With one node and `replication_factor=1`, `ONE`, `QUORUM`, and `LOCAL_QUORUM` reveal no meaningful difference under replica failures. Testing quorum semantics requires a multi-node/multi-replica cluster with injected faults. Understand both LWT `serial consistency` and regular read consistency; `QUORUM` is not a security feature.
 
-### 14.3. Cassandra counter không được retry mù
+### 14.3. Cassandra Counters Must Not Be Retried Blindly
 
 ~~~sql
 UPDATE commerce.order_counters
@@ -1001,25 +1001,25 @@ SET event_count = event_count + 1
 WHERE tenant_id='t-A' AND order_id='O-101';
 ~~~
 
-Counter mutations không idempotent theo mặc định. Một timeout sau commit có thể dẫn tới tăng lần thứ hai khi retry. Integration test nên cố ý gửi lại và chứng minh nguy cơ; nếu cần “đếm event đúng một lần”, dùng event ID/immutable rows và aggregation hoặc một decision protocol phù hợp, không chỉ bật driver retry trên counter.
+Counter mutations are not idempotent by default. A post-commit timeout can double-increment upon retry. Integration tests should intentionally replay and expose the risk; if exact event counts are required, store immutable rows keyed by event ID with aggregation or an explicit decision protocol rather than enabling driver retries on counters.
 
-### 14.4. Cassandra timestamps, TTL và tombstones
+### 14.4. Cassandra Timestamps, TTL, and Tombstones
 
 Test:
 
-- CQL `USING TTL` và reads sau expiry với thời gian chờ bounded.
-- Update cùng PK nhưng timestamp khác: field overwrite semantics theo Cassandra, không giống MongoDB `$setOnInsert`.
-- Delete tạo tombstones; một query có thể chậm dù chỉ trả ít rows.
-- Mixed schema versions có field mới optional, đọc không lỗi.
-- Đúng row partition key khi hàng triệu events cùng tenant/hot order.
+- CQL `USING TTL` and post-expiry reads with bounded waits.
+- Updates on the same PK with different timestamps: Cassandra's field overwrite semantics differ from MongoDB `$setOnInsert`.
+- Deletes generating tombstones; queries can slow down despite returning few rows.
+- Mixed schema versions with new optional fields reading cleanly.
+- Exact row partition keys when millions of events hit one tenant or hot order.
 
-Chỉ có một test “INSERT rồi SELECT được” là chưa đủ để kết luận Cassandra data model bền dưới TTL/tombstone/write skew.
+A single "INSERT then SELECT works" test never proves a Cassandra data model holds up under TTL, tombstones, and write skew.
 
-## 15. Cassandra paging và asynchronous execution
+## 15. Cassandra Paging and Asynchronous Execution
 
-Cassandra driver có page fetching; application không được giả định một query trả hết mọi rows trong page đầu. Test phải tạo nhiều hơn page size và kiểm tra **đủ, không mất/trùng, không làm vô hạn**.
+The Cassandra driver fetches results in pages; applications must never assume a single query returns all rows in the first page. Tests must insert more rows than the page size and verify **complete, duplicate-free, bounded traversal**.
 
-### 15.1. Đồng bộ, nhiều pages
+### 15.1. Synchronous Multi-Page Reads
 
 ~~~java
 import java.util.HashSet;
@@ -1034,12 +1034,12 @@ for (Row row : session.execute(statement)) {
     assertTrue(eventIds.add(row.getString("event_id")),
         "Duplicate event in iterator");
 }
-assertEquals(8, eventIds.size()); // fixture seed 8 events.
+assertEquals(8, eventIds.size()); // fixture seeded 8 events.
 ~~~
 
-Sync `ResultSet` iterator có thể fetch page sau khi cần; nếu test chỉ gọi `result.currentPage()` trên async result hoặc `one()` với nhiều rows, nó không chứng minh pagination đúng. Test data phải được seeded đúng 8 unique events **trước** assertion và không bị thay đổi giữa pages.
+The sync `ResultSet` iterator fetches subsequent pages as needed; tests calling only `result.currentPage()` on async results or `one()` on multi-row queries never prove pagination works. Seed exact test data (8 unique events) **before** asserting, without concurrent mutations across pages.
 
-### 15.2. AsyncResultSet: page đầu không là toàn bộ kết quả
+### 15.2. `AsyncResultSet`: The First Page Is Not the Entire Result
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet;
@@ -1051,7 +1051,7 @@ import java.util.concurrent.CompletionStage;
 CompletionStage<AsyncResultSet> stage =
     session.executeAsync(statement);
 
-// Ví dụ đặt trong test method "throws Exception":
+// Example inside a test method declaring "throws Exception":
 List<String> received = stage
     .thenCompose(firstPage ->
         collectPages(firstPage, new ArrayList<>()))
@@ -1076,21 +1076,21 @@ static CompletionStage<List<String>> collectPages(
 }
 ~~~
 
-Đây là ví dụ **sử dụng async API** của Cassandra Java Driver 4.x; code test thực phải await `CompletionStage` với **deadline rõ** rồi assert size/unique values, không bỏ stage rồi cho rằng đã đọc xong. Với hàng triệu rows, không thu vào `ArrayList` vô hạn: xử lý từng page theo stream/sink bounded. Đừng chạy blocking `get()`/`join()` ngay trên WebFlux event loop.
+This illustrates **Cassandra Java Driver 4.x async API usage**; real tests await `CompletionStage` with an **explicit deadline** before asserting sizes/uniqueness rather than discarding the stage. For millions of rows, never accumulate into an unbounded `ArrayList`: stream/sink each page boundedly. Never invoke blocking `get()`/`join()` on WebFlux event loops.
 
-### 15.3. Thứ tự paging và dữ liệu biến đổi
+### 15.3. Paging Order and Mutating Data
 
-Khi dữ liệu thay đổi giữa các pages, kết quả có thể phụ thuộc consistency, query và paging state. Test để xác minh hợp đồng cần seed dữ liệu ổn định hoặc thiết kế snapshot/event version. Không dùng Cassandra paging state như một cursor có thể áp bừa cho query parameters khác; paging state có thể chứa metadata cần bảo vệ và chịu hạn chế version/driver.
+When data mutates across pages, results vary with consistency, query shape, and paging state. Contract tests should seed stable data or design snapshots/event versions. Never reuse Cassandra paging state across different query parameters; paging state can carry metadata needing protection and has driver/version constraints.
 
-### 15.4. Test scale và tracing
+### 15.4. Scale and Tracing Tests
 
-Cassandra một node container sẽ cho thấy query correctness và paging cơ bản, nhưng không phản ánh network fan-out, repair, compaction, disk saturation, multi-DC/tombstones ở scale production. Dùng load/staging topology khi cần chứng minh partition width/index/selectivity; ghi rõ hạn chế môi trường đơn node.
+A single-node Cassandra container exposes basic query correctness and paging, yet hides network fan-out, repair, compaction, disk saturation, and multi-DC tombstones at production scale. Use load/staging topologies to prove partition width/index/selectivity and document single-node limits.
 
-## 16. Neo4jContainer: driver, Cypher và constraint trên graph thật
+## 16. Neo4jContainer: Real Driver, Cypher, and Constraints on a Real Graph
 
-Neo4j graph tests cần kiểm tra query traversal, cardinality, uniqueness, transaction rollback và mapping object/relationships. Một in-memory graph fake khó mô phỏng đầy đủ Cypher planner, node uniqueness, relationship behavior và transaction retry. Testcontainers có module `Neo4jContainer` cho tests dùng server thật.
+Neo4j graph tests must verify traversals, cardinality, uniqueness, transaction rollbacks, and object/relationship mapping. An in-memory graph fake poorly models the Cypher planner, node uniqueness, relationship behavior, and transaction retries. Testcontainers provides `Neo4jContainer` for real-server testing.
 
-### 16.1. Kết nối Neo4j Java Driver
+### 16.1. Connecting the Neo4j Java Driver
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1153,9 +1153,9 @@ class Neo4jGraphIT {
 }
 ~~~
 
-Password trong ví dụ là **credential lab ephemeral**, không dùng trong source code production hay shared clusters. Neo4j image/driver phiên bản cần tương thích; Neo4j 5.x syntax/edition khác 4.x/6.x. Nếu test instance có dữ liệu cũ do reusable containers, `MERGE` có thể mask setup lỗi; dùng ephemeral instance hoặc unique fixture IDs.
+The password here is an **ephemeral lab credential**, never for production code or shared clusters. Match Neo4j image and driver versions; Neo4j 5.x syntax/editions differ from 4.x/6.x. If reusable containers carry stale data, `MERGE` can mask setup bugs; use ephemeral instances or unique fixture IDs.
 
-### 16.2. Cấu hình Spring Boot Neo4j
+### 16.2. Configuring Spring Boot Neo4j
 
 ~~~java
 @DynamicPropertySource
@@ -1168,11 +1168,11 @@ static void neo4jProperties(DynamicPropertyRegistry registry) {
 }
 ~~~
 
-Đây là method thuộc Spring Boot `@SpringBootTest` class dùng `Neo4jContainer`, với imports Spring `DynamicPropertyRegistry`/`DynamicPropertySource` tương ứng. Không publish test database password vào build output/trace; một principal admin lab có thể phù hợp cho **schema bootstrap**, nhưng cần chạy thêm suite dùng **restricted reader/writer roles** nếu production dựa vào RBAC.
+Place this method inside a Spring Boot `@SpringBootTest` class using `Neo4jContainer`, with matching Spring `DynamicPropertyRegistry`/`DynamicPropertySource` imports. Never print test DB passwords into build output/traces; an ephemeral admin principal suits **schema bootstrap**, yet add a suite running under **restricted reader/writer roles** if production relies on RBAC.
 
-## 17. Neo4j: unique node identity, MERGE và concurrency
+## 17. Neo4j: Unique Node Identity, `MERGE`, and Concurrency
 
-### 17.1. Constraint phải được tạo trước khi kiểm tra uniqueness
+### 17.1. Constraints Must Exist Before Testing Uniqueness
 
 ~~~cypher
 CREATE CONSTRAINT order_unique IF NOT EXISTS
@@ -1180,15 +1180,15 @@ FOR (o:Order)
 REQUIRE (o.tenantId, o.orderId) IS UNIQUE;
 ~~~
 
-Những assertions cần có:
+Required assertions:
 
-1. Chạy migration tạo constraint thành công trên clean test graph.
-2. `MERGE` cùng tuple hai lần không tạo node thứ hai.
-3. `CREATE` node thứ hai với cùng tuple bị lỗi uniqueness.
-4. Tuple cùng `orderId` nhưng khác tenant vẫn được phép nếu composite constraint là business invariant.
-5. Hai writers đồng thời không tạo hai nodes dưới cùng identity.
+1. Schema migration creates the constraint cleanly on an empty test graph.
+2. `MERGE` on the same tuple twice does not create a second node.
+3. `CREATE` on a second node with the same tuple raises a uniqueness error.
+4. Same `orderId` under another tenant remains allowed if composite uniqueness is the business invariant.
+5. Two concurrent writers never create two nodes for the same identity.
 
-### 17.2. Dùng Java driver để kiểm tra kết quả
+### 17.2. Verifying Outcomes via the Java Driver
 
 ~~~java
 import org.neo4j.driver.exceptions.ClientException;
@@ -1224,9 +1224,9 @@ assertThrows(ClientException.class, () ->
 );
 ~~~
 
-Đây là snippet đặt **trong integration method với `session` được tạo**, dùng fixture ID riêng. `ClientException` có nhiều trường hợp lỗi; test robust nên xác minh **mã/nhóm Neo4j constraint violation** phù hợp với driver/server, không chỉ assert mọi ClientException đều đúng. Transaction callback phải không có side effects ngoài DB vì `executeWrite` có thể retry callback đối với transient errors.
+Place this snippet **inside an integration method with an initialized `session`** and isolated fixture IDs. `ClientException` covers many error kinds; robust tests verify the specific **Neo4j constraint-violation code/category** for your driver/server rather than asserting any `ClientException` passes. Transaction callbacks must avoid external side effects because `executeWrite` can retry callbacks on transient errors.
 
-### 17.3. Unique node chưa chắc ngăn duplicate relationships
+### 17.3. Unique Nodes Do Not Automatically Prevent Duplicate Relationships
 
 ~~~cypher
 MATCH (o:Order {tenantId: 't-A', orderId: 'O-101'})
@@ -1234,17 +1234,17 @@ MATCH (c:Courier {tenantId: 't-A', courierId: 'C-3'})
 CREATE (o)-[:ASSIGNED_TO]->(c);
 ~~~
 
-Nếu chạy `CREATE` hai lần, graph có thể xuất hiện hai relationships cùng type/endpoints nếu không có cơ chế khác. Cần test graph count, constraints/domain rules, và dùng `MERGE` theo đúng pattern khi yêu cầu reuse; với invariant “mỗi Order chỉ có một Courier hiện tại” còn phải xử lý **đổi Courier và concurrent assignment**, không chỉ MERGE cùng một cặp nodes.
+Running `CREATE` twice creates two relationships with identical types/endpoints unless guarded. Verify graph counts, constraints/domain rules, and use `MERGE` with proper patterns when reuse is intended; for invariants like "each Order has only one current Courier," also test **switching Couriers and concurrent assignments**, not just `MERGE`ing one pair of nodes.
 
-### 17.4. `MERGE` không sửa dữ liệu sai tenant
+### 17.4. `MERGE` Does Not Fix Cross-Tenant Data Bugs
 
-Test seed một Courier t-B và Order t-A, sau đó gọi service assignment t-A. Service phải từ chối liên kết cross-tenant. Một graph query chỉ lọc tenant ở Order rồi MATCH Courier theo ID có thể lộ/ghi sai. Neo4j role read/write có thể cấp quyền trên labels/graph nhưng **không tự hiểu business tenant** khi tenants cùng graph.
+Seed a Tenant B Courier and a Tenant A Order, then call the Tenant A assignment service. The service must reject cross-tenant links. A query filtering tenant only on `Order` and matching `Courier` by ID alone can leak or link across tenants. Neo4j read/write roles govern labels/graphs, yet **do not understand business tenants** inside a shared graph.
 
-## 18. Neo4j: optional relationship khác root missing
+## 18. Neo4j: Optional Relationships Differ from Missing Roots
 
-Một lỗi thực tế: dùng `MATCH (Order)-[:ASSIGNED_TO]->(Courier)` khiến một Order không có Courier bị mất khỏi kết quả.
+A real bug: using `MATCH (Order)-[:ASSIGNED_TO]->(Courier)` drops Orders that have no Courier yet.
 
-Query đúng khi Courier là optional:
+Proper query when Courier is optional:
 
 ~~~cypher
 MATCH (o:Order {
@@ -1258,23 +1258,23 @@ RETURN o.orderId AS orderId,
        c.courierId AS courierId;
 ~~~
 
-### 18.1. Ba tình huống phải phân biệt
+### 18.1. Three Cases to Distinguish
 
-| Fixture | Kết quả dự kiến |
+| Fixture | Expected result |
 | --- | --- |
-| Không có Order | Zero rows / domain NotFound |
-| Có Order, chưa có Courier | Có Order với Courier nullable |
-| Có Order, một Courier hợp lệ | Có Order và Courier ID |
-| Có Order, hai Courier edges bất hợp lệ | Test phát hiện cardinality/invariant violation |
-| Có Order t-A, edge tới Courier t-B | Không trả Courier t-B; log integrity issue |
+| Order absent | Zero rows / domain `NotFound` |
+| Order present, no Courier yet | Order present with nullable Courier |
+| Order present, one valid Courier | Order and Courier ID |
+| Order present, two invalid Courier edges | Test catches cardinality/invariant violation |
+| Order t-A linked to Courier t-B | Never return Courier t-B; log integrity error |
 
-### 18.2. Không chọn `single()` để che duplicate paths
+### 18.2. Do Not Use `list().get(0)` to Mask Duplicate Paths
 
-Nếu một Order có hai `ASSIGNED_TO` relationships, Cypher có thể trả **hai rows**. Driver `Result.single()` thường báo lỗi khi có nhiều hơn một row, điều này có thể giúp phát hiện invariant violation. Đừng đổi thành `list().get(0)` trong production để bỏ qua lỗi cardinality; sửa graph state/constraints/query. Với optional list of Couriers hợp lệ theo domain, hãy map sang collection và test distinct/order semantics rõ.
+If an Order has two `ASSIGNED_TO` relationships, Cypher returns **two rows**. The driver's `Result.single()` raises an error when more than one row exists, surfacing the invariant violation. Never replace `single()` with `list().get(0)` in production to hide cardinality bugs; fix graph state, constraints, or queries. Where an optional list of Couriers is domain-valid, map to a collection and test distinct/order semantics explicitly.
 
-### 18.3. Graph traversal phải được kiểm tra bằng graph thực
+### 18.3. Graph Traversals Must Run Against Real Graphs
 
-Ví dụ:
+Example:
 
 ~~~cypher
 MATCH (o:Order {
@@ -1285,11 +1285,11 @@ ORDER BY i.sku
 LIMIT 20;
 ~~~
 
-Integration tests cần seed 0,1,N edges, duplicate edges, nodes missing và tenant mismatch, rồi assert số rows, order và mapping. Với graph traversal sâu/super-node, bổ sung performance suite dùng `EXPLAIN`/`PROFILE`/DB Hits; một graph test vài nodes không chứng minh traversal scale.
+Integration tests should seed 0, 1, N edges, duplicate edges, missing nodes, and tenant mismatches, then assert row counts, ordering, and mapping. For deep traversals or supernodes, add a performance suite checking `EXPLAIN`/`PROFILE`/DB Hits; a tiny few-node graph test never proves traversal scaling.
 
-## 19. Neo4j transactions, retry callback và error classification
+## 19. Neo4j Transactions, Retried Callbacks, and Error Classification
 
-### 19.1. Transaction commit/rollback
+### 19.1. Transaction Commit/Rollback
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1315,23 +1315,23 @@ long count = session.executeRead(tx ->
 assertEquals(0L, count);
 ~~~
 
-Test này nên dùng **một fixture ID không tồn tại trước test**, sau đó gọi chính repository/service transaction manager của ứng dụng để tránh “test một lời gọi driver khác code production”. Neo4j managed transaction với callback ném lỗi trước commit phải rollback các changes thuộc transaction; nếu error xảy ra **sau commit nhưng trước ACK**, outcome có thể không xác định và cần reconcile.
+Use a **fixture ID absent before the test**, then invoke the application's actual repository/service transaction manager to avoid "testing a raw driver call that differs from production code." Managed Neo4j transactions whose callback throws before commit must roll back their changes; if an error hits **after commit yet before ACK**, outcome can be unknown and needs reconciliation.
 
-### 19.2. `executeWrite` callback có thể được retry
+### 19.2. `executeWrite` Callbacks Can Be Retried
 
-Nếu driver tự retry transaction callback sau transient error, callback phải không phát email, gọi payment API, tăng Redis counter hoặc tạo record ngoài Neo4j bằng ID mới mà không có idempotency. Đặt side effects trong outbox/transaction protocol hoặc thao tác idempotent có ledger tại destination. Integration test có thể inject lỗi transient ở network/proxy; không giả định driver luôn retry được mọi lỗi.
+Because the driver may retry callbacks on transient errors, callbacks must never send emails, call payment APIs, increment Redis counters, or create external records with fresh IDs lacking idempotency. Place side effects in outbox/transaction protocols or idempotent sinks with ledgers. Integration tests can inject transient network/proxy faults; never assume the driver retries every error.
 
-### 19.3. Production cluster requirements
+### 19.3. Production Cluster Requirements
 
-Một Neo4j Community container đủ cho CRUD/Cypher/constraint/transaction cơ bản. Nó **không chứng minh** cluster routing, causal chaining/bookmarks, read replica lag, Enterprise security fine-grained roles hoặc multi-db behavior nếu image/edition không hỗ trợ. Với những yêu cầu ấy, dùng topology test hoặc managed staging có quyền hạn chế, và kiểm tra version/edition rõ.
+A single Neo4j Community container suffices for basic CRUD, Cypher, constraints, and transactions. It **does not prove** cluster routing, causal chaining/bookmarks, read replica lag, Enterprise fine-grained RBAC, or multi-database behavior where edition/image lacks support. Use matching topology tests or restricted managed staging for those requirements, verifying exact version/edition.
 
-### 19.4. PROFILE không nên nằm trong mọi integration test
+### 19.4. `PROFILE` Does Not Belong in Every Integration Test
 
-`PROFILE` chạy query thật; trên mutations nó có thể ghi dữ liệu. Dùng `EXPLAIN` cho plan không thực thi, `PROFILE` có chọn lọc với query chỉ đọc trên fixture kiểm soát. Đừng dùng kết quả 3 nodes để khẳng định performance graph 30 triệu relationships; đưa vào performance/load suite riêng.
+`PROFILE` executes the query; on mutations it modifies data. Use `EXPLAIN` for non-executing plans, and `PROFILE` selectively for read-only queries on controlled fixtures. Never extrapolate 3-node test results to a 30-million-relationship graph; test scale in a dedicated performance/load suite.
 
-## 20. Integration test liên kho: authority, outbox và projections
+## 20. Cross-Store Integration Tests: Authority, Outbox, and Projections
 
-Khi một business operation chạm tới nhiều kho, integration test phải phân biệt **transaction nội bộ một kho** với **workflow phân tán không có transaction chung**.
+When a business operation spans multiple stores, integration tests must separate **single-store local transactions** from **distributed workflows lacking a shared transaction**.
 
 ~~~text
 POST /orders/O-101/confirm
@@ -1347,26 +1347,26 @@ POST /orders/O-101/confirm
  per-target durable receipts / checkpoints
 ~~~
 
-Một thành công ở MongoDB không có nghĩa cả ba projections đã xong. Test phải có trạng thái riêng như `DECISION_APPLIED` và `PROJECTIONS_PENDING`, rồi assert eventual convergence nếu đó là hợp đồng.
+Success in MongoDB does not mean all three projections have finished. Tests need explicit intermediate states such as `DECISION_APPLIED` and `PROJECTIONS_PENDING`, then assert eventual convergence where contracted.
 
-### 20.1. Bài test có hai giai đoạn
+### 20.1. Two-Phase Test Structure
 
-**Giai đoạn 1 — decision**:
+**Phase 1 — decision:**
 
-1. Gửi Order command với `tenantId,orderId,operationId` cố định.
-2. Assert Order source đã chuyển state đúng version.
-3. Assert outbox event cùng `operationId` được ghi trong transaction.
-4. Chưa bắt buộc Redis/Cassandra/Neo4j trả dữ liệu mới nếu consumers chưa chạy.
+1. Send Order command with fixed `tenantId,orderId,operationId`.
+2. Assert source Order transitioned state at exact version.
+3. Assert outbox event with matching `operationId` was written in the transaction.
+4. Do not require Redis/Cassandra/Neo4j to reflect new data before consumers run.
 
-**Giai đoạn 2 — projection**:
+**Phase 2 — projection:**
 
-1. Chạy consumers qua outbox/event stream thật hoặc một test-driven dispatcher dùng cùng adapter thực.
-2. Assert Redis cache đúng source version.
-3. Assert Cassandra event history có đúng một row theo primary key.
-4. Assert Neo4j event/Order graph không trùng node hoặc relationship.
-5. Redeliver cùng event và assert **business effects không tăng lần thứ hai**.
+1. Run consumers via real outbox/event streams or a test-driven dispatcher calling the real adapters.
+2. Assert Redis cache matches source version.
+3. Assert Cassandra event history has exactly one row per primary key.
+4. Assert Neo4j event/Order graph has no duplicate nodes or relationships.
+5. Redeliver the exact same event and assert **business effects do not execute a second time**.
 
-### 20.2. Dùng Awaitility cho eventual consistency có deadline
+### 20.2. Using Awaitility for Bounded Eventual Consistency
 
 ~~~java
 import static org.awaitility.Awaitility.await;
@@ -1376,8 +1376,8 @@ import java.util.UUID;
 
 String operationId = "it-" + UUID.randomUUID();
 
-// commandService / projections / dispatcher được inject
-// từ application và dùng real-store clients.
+// commandService / projections / dispatcher are injected
+// from the application and use real-store clients.
 commandService.confirm(
     "t-A", "O-101", operationId, 0L);
 
@@ -1400,13 +1400,13 @@ await()
     });
 ~~~
 
-Đây là **khung kiểm thử ứng dụng**: các biến `commandService`, `mongoAuthority`, `dispatcher`, `redisProjection`, `cassandraHistory` và `neo4jGraph` là adapters thực do test harness triển khai/inject; không phải APIs của Testcontainers. `countEvent` trên Cassandra nên query bằng đúng partition key và event ID, **không phải scan toàn cluster**. `dispatcher` phải có cơ chế lifecycle/stop và thread cleanup để test không rò workers sang test khác.
+This is an **application test harness skeleton**: `commandService`, `mongoAuthority`, `dispatcher`, `redisProjection`, `cassandraHistory`, and `neo4jGraph` are real adapters wired by the harness, not Testcontainers APIs. `countEvent` on Cassandra should query by exact partition key and event ID, **not scan the whole cluster**. `dispatcher` must expose lifecycle stop/thread cleanup so tests never leak background workers into subsequent tests.
 
-Nếu test không thỏa điều kiện trong 20 giây, Awaitility báo failure; không tự biến điều đó thành kết luận “source write rollback”. Đọc logs/receipts, source version và target errors để phân loại pending, dead letter hoặc mismatched projection.
+If the test times out at 20 seconds, Awaitility fails; never conclude "source write rolled back." Inspect logs/receipts, source version, and target errors to distinguish pending lag, dead letters, or mismatched projections.
 
-### 20.3. Phải test khi một đích thất bại
+### 20.3. You Must Test When One Target Fails
 
-Tắt riêng Redis test instance hoặc inject Redis adapter lỗi, nhưng giữ MongoDB source hoạt động:
+Stop the Redis test instance alone or inject a Redis adapter fault while keeping MongoDB healthy:
 
 ~~~text
 MongoDB decision/outbox: APPLIED
@@ -1415,24 +1415,24 @@ Cassandra history:         APPLIED
 Neo4j graph:               APPLIED
 ~~~
 
-Sau khi Redis phục hồi, projector phải xử lý lại cùng `operationId`/source version, không tạo Order source mới và không làm Cassandra/Neo4j có duplicate. **Không thực hiện hard-coded “gọi lại command API” để sửa cache miss**.
+Once Redis recovers, the projector must reprocess the same `operationId`/source version without creating a new Order or duplicating Cassandra/Neo4j entries. **Never hardcode "rerun the command API" to heal a cache miss.**
 
-### 20.4. At-least-once không có nghĩa business effects lặp
+### 20.4. At-Least-Once Does Not Mean Duplicated Business Effects
 
-Ngay sau target write, giả lập worker crash **trước khi ACK/checkpoint**. Khi event được replay:
+Right after the target write succeeds, simulate a worker crash **before ACK/checkpoint**. When the event replays:
 
-- MongoDB `operation_receipts` nhận ra cùng operation ID.
-- Redis cập nhật idempotent theo key/version hoặc atomic dedupe.
-- Cassandra history ghi theo stable event key, đối soát khi LWT `[applied]=false`.
-- Neo4j `MERGE` + constraint reuse node; relationship invariant vẫn được kiểm tra.
+- MongoDB `operation_receipts` recognizes the same operation ID.
+- Redis updates idempotently by key/version or atomic deduplication.
+- Cassandra history writes by stable event key and reconciles when LWT `[applied]=false`.
+- Neo4j `MERGE` + constraints reuse the node; relationship invariants are still checked.
 
-Đo **số lần request được gửi** và **số lần business effect được áp dụng** riêng. Một test có 3 attempts và 1 effect là hợp lệ nếu policy cho phép at-least-once delivery và idempotency đúng.
+Measure **requests sent** separately from **business effects applied**. A test recording 3 attempts and 1 effect is healthy when policy permits at-least-once delivery with working idempotency.
 
-## 21. Concurrency integration: không chỉ là mock hai threads
+## 21. Concurrency Integration: More Than Mocking Two Threads
 
-Race conditions thường không xuất hiện trong test chỉ chạy một request. Test phải tạo concurrent execution **chạm database thật**, với key/version contention, và assert postconditions sau khi toàn bộ futures hoàn tất.
+Race conditions rarely show up in single-request tests. Tests must drive concurrent execution **against real databases** with key/version contention and assert postconditions after all futures finish.
 
-### 21.1. Hai writers cùng phiên bản Order
+### 21.1. Two Writers on the Same Order Version
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1470,24 +1470,24 @@ try {
 }
 ~~~
 
-**Điều kiện:** fixture Order ban đầu có `version=0` và `status=NEW`; `orderWriter.transition` là adapter thật dùng atomic filter `tenantId + orderId + expectedVersion + expectedStatus`; chỉ tăng version khi matched. Test dùng `CountDownLatch` để bắt đầu gần nhau nhưng **không đảm bảo commit đồng thời**; lặp nhiều lần, dùng fixture IDs khác nhau và fault hooks để tăng khả năng tìm race.
+**Preconditions:** the initial Order fixture has `version=0` and `status=NEW`; `orderWriter.transition` is the real adapter using an atomic filter `tenantId + orderId + expectedVersion + expectedStatus`, incrementing version only when matched. `CountDownLatch` starts threads close together without **guaranteeing simultaneous server commits**; run multiple iterations with distinct fixture IDs and fault hooks to expose races.
 
-Nếu một future ném exception do connection/timeout, test không nên cứ assert “winner = 0” và gọi đó là CAS đúng. Cần phân loại transient failure, đọc source và điều tra. Không biến infrastructure error thành false/NotFound để che race.
+If one future throws a connection/timeout exception, never blindly assert `winners == 0` and claim CAS failed cleanly. Classify transient failures, inspect the source, and investigate. Never turn infrastructure errors into `false`/`NotFound` to hide races.
 
-### 21.2. Những race khác đáng thử
+### 21.2. Other Races Worth Testing
 
 | Race | Expected invariant |
 | --- | --- |
-| Hai Mongo upserts cùng `(tenantId,eventId)` | Một immutable event; duplicate-key race được đối soát |
-| Hai Redis Lua scripts cùng op ID | Counter tăng một lần, marker/hash nhất quán |
-| Hai Cassandra LWT `IF NOT EXISTS` cùng key | Một logical row, payloadHash không bị overwrite |
-| Hai Neo4j MERGE node identity | Một node dưới unique constraint |
-| Hai workers claim cùng outbox item | Lease/fencing + target idempotency ngăn double effect |
-| Hai writers assign Courier khác nhau | Domain cardinality/version conflict không cho hai current assignments |
-| Retry event cũ sau event mới | Source/projection version không bị lùi |
-| Read tenant A song song tenant B | Không shared mutable tenant state làm cross-tenant leak |
+| Two Mongo upserts with same `(tenantId,eventId)` | One immutable event; duplicate-key race reconciled |
+| Two Redis Lua scripts with same op ID | Counter increments once; marker/hash consistent |
+| Two Cassandra LWT `IF NOT EXISTS` with same key | One logical row; `payloadHash` never overwritten |
+| Two Neo4j `MERGE`s on same node identity | One node under unique constraint |
+| Two workers claiming same outbox item | Lease/fencing + target idempotency stop double effects |
+| Two writers assigning different Couriers | Domain cardinality/version conflict blocks two current assignments |
+| Stale event retried after newer event | Source/projection version never regresses |
+| Reading Tenant A concurrently with Tenant B | No shared mutable tenant state causes cross-tenant leakage |
 
-### 21.3. Idempotency test phải có payload mismatch
+### 21.3. Idempotency Tests Must Cover Payload Mismatch
 
 ~~~text
 Attempt 1: operationId=op-123, payloadHash=AAA -> APPLIED
@@ -1495,11 +1495,11 @@ Attempt 2: operationId=op-123, payloadHash=AAA -> ALREADY_APPLIED
 Attempt 3: operationId=op-123, payloadHash=BBB -> CONFLICT
 ~~~
 
-Nếu code chỉ kiểm tra operation ID tồn tại rồi coi payload mới là success, test phải fail. Đây là **semantic idempotency**, không thể chứng minh bằng mock `repository.exists=true` mà không xác minh hash/decision record tại source.
+If code checks only whether `operationId` exists and treats the new payload as success, the test must fail. This is **semantic idempotency**, which cannot be proved with a mocked `repository.exists=true` without verifying hashes/decision records at the source.
 
-## 22. Fault injection: kiểm tra đúng thời điểm bị hỏng
+## 22. Fault Injection: Breaking at the Exact Moment
 
-“Stop database rồi mong request ném exception” chỉ test **database chưa tiếp nhận write**. Trường hợp khó hơn là write **đã commit** nhưng client **mất ACK**. Một thiết kế integration test cần mô tả timeline:
+"Stop the database and expect an exception" tests only **a database that never received the write**. Harder cases arise when the write **committed** yet the client **lost the ACK**. Integration test designs should map the timeline:
 
 ~~~text
 T0 build request and operationId
@@ -1512,22 +1512,22 @@ T6 app persists progress receipt/checkpoint
 T7 broker ACK
 ~~~
 
-### 22.1. Bảng kiểm chứng theo điểm lỗi
+### 22.1. Verification Table by Failure Point
 
-| Điểm lỗi | Điều cần xác minh | Sai lầm thường gặp |
+| Failure point | What to verify | Common mistake |
 | --- | --- | --- |
-| Trước T1 | Request chưa gửi; có thể retry lần đầu | Gọi đó là commit ambiguity |
-| T1–T3 | Outcome có thể unknown khi transport đứt | Khẳng định toàn batch chưa ghi |
-| T3–T5 | **Commit có thể thành công, ACK mất** | Retry lệnh không idempotent mù |
-| T5–T6 | Source đã ACK, checkpoint chưa ghi | Replay phải không tạo effect thứ hai |
-| T6–T7 | Job DONE, broker chưa ACK | Consumer redelivery vẫn phải safe |
-| Trong transaction trước commit | Rollback nếu transaction manager abort đúng | So sánh với lỗi sau commit |
-| Replica/leader failover | Stale reads/unknown commit cần reconcile | Một replica trả missing = write failed |
-| Một projection unavailable | Source vẫn authority, target pending | Gọi lại business command nguồn |
+| Before T1 | Request never sent; safe to retry initially | Calling this commit ambiguity |
+| T1–T3 | Outcome may be unknown on transport drop | Claiming the entire batch never wrote |
+| T3–T5 | **Commit may succeed while ACK drops** | Blindly retrying non-idempotent commands |
+| T5–T6 | Source ACKed, checkpoint not yet saved | Replay must not create a second effect |
+| T6–T7 | Job DONE, broker not yet ACKed | Consumer redelivery stays safe |
+| Inside transaction pre-commit | Rollback if transaction manager aborts cleanly | Confusing with post-commit failure |
+| Replica/leader failover | Stale reads/unknown commits need reconciliation | Reading missing on one replica = write failed |
+| One projection unavailable | Source stays authoritative, target pending | Re-invoking the primary business command |
 
-### 22.2. Toxiproxy và lỗi mạng
+### 22.2. Toxiproxy and Network Faults
 
-Testcontainers có hỗ trợ tích hợp với **Toxiproxy** để làm chậm, ngắt và khôi phục đường TCP. Một topology test:
+Testcontainers integrates with **Toxiproxy** to throttle, sever, and restore TCP links. Test topology:
 
 ~~~text
 Java application/test
@@ -1539,11 +1539,11 @@ Java application/test
    Testcontainer database
 ~~~
 
-Khi cấu hình phải phân biệt **địa chỉ từ JVM host tới proxy**, **tên container trên shared Docker network**, và **địa chỉ database từ proxy**; không dùng `localhost` bên trong một container để trỏ tới container khác. Toxiproxy không tự bảo đảm ngắt ACK chính xác *sau commit*: cần thêm server-side failpoint hoặc một test hook tại ranh giới application để dựng tình huống deterministically, sau đó kiểm chứng bằng source read/operation receipt.
+When configuring, distinguish **the host-JVM address to the proxy**, **container names on a shared Docker network**, and **the database address from the proxy**; never use `localhost` inside one container to address another container. Toxiproxy alone does not guarantee dropping the ACK *strictly after commit*: add a server-side failpoint or application-boundary test hook for determinism, then verify via source reads/operation receipts.
 
-### 22.3. Test hook có thể tạo mất checkpoint xác định
+### 22.3. Test Hooks Create Deterministic Lost Checkpoints
 
-Trong một integration-only test adapter:
+Inside an integration-only test adapter:
 
 ~~~text
 1. Call real MongoDB transaction:
@@ -1555,46 +1555,46 @@ Trong một integration-only test adapter:
 6. Assert exactly one Order decision and one outbox event.
 ~~~
 
-Test này **không mô phỏng mất MongoDB commit ACK**, nhưng mô phỏng thực tế crash ở **giữa source commit và app checkpoint**, một failure mode quan trọng. Tách hai tests: (a) checkpoint crash đã commit chắc chắn, (b) unknown commit do network/failover, nếu có topology cho phép.
+This test **does not simulate a lost MongoDB commit ACK**, yet faithfully simulates crashing **between source commit and app checkpoint**, a major failure mode. Keep the two tests separate: (a) post-commit checkpoint crash, (b) network/failover unknown commit where topology permits.
 
-### 22.4. Timeout không chứng minh rollback
+### 22.4. Timeout Does Not Prove Rollback
 
 ~~~java
 assertThrows(TimeoutException.class,
     () -> runWriteWithVeryShortDeadline());
 
-// Không được viết tiếp:
-// assertNull(readOrder()); // giả định quá mạnh
+// Never follow with:
+// assertNull(readOrder()); // overly strong assumption
 ~~~
 
-Với một write bị timeout, sau đó đọc source theo stable operation ID và consistency policy; kết quả có thể applied, not applied hoặc chưa đủ bằng chứng. Test nên kiểm tra application trả `INDETERMINATE`/reconcile thay vì tự động xóa progress hoặc retry `INCR` lần hai.
+After a write times out, query the source by stable `operationId` under the consistency policy; the outcome may be applied, not applied, or lacking sufficient evidence. Tests should confirm the application returns `INDETERMINATE`/reconciles rather than auto-deleting progress or retrying `INCR` a second time.
 
-### 22.5. Thử ngắt client trong reactive flows
+### 22.5. Testing Client Cancellation in Reactive Flows
 
-Một WebFlux client cancel `Mono/Flux` trong lúc MongoDB query/Redis command/Neo4j transaction:
+When a WebFlux client cancels a `Mono`/`Flux` mid-MongoDB query, Redis command, or Neo4j transaction:
 
-- Assert Publisher nhận cancellation/cleanup theo contract.
-- Kiểm tra server cursor/connection/session được đóng hoặc reuse đúng.
-- Không khẳng định cancel có thể undo write đã commit.
-- Test subscription lại **không** tạo business effect thứ hai nếu operation phải idempotent.
-- Với Cassandra pages/streaming, xác nhận app không fetch/unbounded-buffer toàn bộ rows sau khi downstream ngừng nhận.
+- Assert the `Publisher` handles cancellation/cleanup per contract.
+- Verify server cursors/connections/sessions are closed or reused cleanly.
+- Never claim cancellation undoes an already-committed write.
+- Verify re-subscribing **does not** trigger a second business effect when idempotency is required.
+- For Cassandra paging/streaming, confirm the app does not fetch/unboundedly buffer all rows after downstream stops requesting.
 
-Một test `StepVerifier.create(Mono.just(...))` không chứng minh driver non-blocking hay cleanup của database; phải test **source Publisher thực** ở tầng integration.
+Testing `StepVerifier.create(Mono.just(...))` proves nothing about non-blocking driver I/O or database cleanup; test **real source Publishers** at the integration tier.
 
-## 23. Isolation và fixture cleanup: tránh flaky tests do dùng chung dữ liệu
+## 23. Isolation and Fixture Cleanup: Avoiding Shared-Data Flakes
 
-Lợi ích của containers là tạo được instance/namespace ngắn hạn, nhưng nếu tests chạy song song trên **cùng static container** thì dữ liệu và timing vẫn có thể va chạm. Những chiến lược:
+Containers give short-lived instances/namespaces, yet running tests in parallel against **the same static container** still risks data and timing collisions. Strategies:
 
-| Chiến lược | Ưu điểm | Rủi ro/cần cân nhắc |
+| Strategy | Advantage | Risk / consideration |
 | --- | --- | --- |
-| Container per test | Cô lập mạnh | Startup cost lớn, đặc biệt Cassandra |
-| Container per class + unique keys | Nhanh và đủ cho nhiều tests | Shared schema/state trong class, cleanup |
-| Shared container per suite | Giảm startup overhead | Phải cô lập namespace và quản lý Spring context cache |
-| Database/keyspace riêng theo suite | Dễ xóa/quan sát | Schema migration, privileges/resource cost |
-| Tenant/ID UUID riêng mỗi test | Ít collision | Có thể để lại data nếu cleanup lỗi |
-| Snapshot/seed fixture | Reproducible dữ liệu | Drift giữa migrations, dễ che state leakage |
+| Container per test | Strongest isolation | High startup cost, especially Cassandra |
+| Container per class + unique keys | Fast and enough for many tests | Shared schema/state within class, cleanup |
+| Shared container per suite | Lowest startup overhead | Must isolate namespaces and manage Spring context cache |
+| Separate database/keyspace per suite | Easy wipe and inspection | Schema migrations, permissions/resource cost |
+| Unique tenant/UUID per test | Low collision risk | Leaks data if cleanup fails |
+| Snapshot/seed fixture | Reproducible data | Migration drift, can hide state leakage |
 
-### 23.1. Unique IDs theo test
+### 23.1. Unique IDs per Test
 
 ~~~java
 String runId = UUID.randomUUID().toString();
@@ -1603,24 +1603,24 @@ String orderId = "O-" + runId;
 String redisKey = "it:orders:" + runId;
 ~~~
 
-Ghi những IDs vào test report/trace ở mức được phép để điều tra, nhưng không dùng IDs thực của khách hàng. Nếu test cần same business ID cross-tenants, giữ orderId giống nhau nhưng tenant prefix khác và xác minh isolation.
+Log these IDs in test reports/traces per policy for debugging, never real customer IDs. When testing identical business IDs across tenants, share `orderId` across distinct tenant prefixes and verify isolation.
 
-### 23.2. Cleanup theo ownership
+### 23.2. Cleanup by Ownership
 
-- MongoDB: xóa documents/collection chỉ thuộc fixture suite; không `dropDatabase` khi có suite khác dùng chung.
-- Redis: `DEL` những keys test tạo; tránh `FLUSHALL`/`FLUSHDB` trên shared Redis.
-- Cassandra: `TRUNCATE` table chuyên biệt khi suite sở hữu độc quyền; nếu shared keyspace, dùng unique partition keys/cleanup hiểu tombstones.
-- Neo4j: `MATCH (n:TestLabel {runId:$id}) DETACH DELETE n` chỉ trên graph fixture; không `MATCH(n) DETACH DELETE n` trong shared database.
+- MongoDB: delete only fixture documents/collections; never `dropDatabase` when other suites share it.
+- Redis: `DEL` only test-created keys; avoid `FLUSHALL`/`FLUSHDB` on shared Redis.
+- Cassandra: `TRUNCATE` dedicated tables owned exclusively by a suite; on shared keyspaces, use unique partition keys and tombstone-aware cleanup.
+- Neo4j: `MATCH (n:TestLabel {runId:$id}) DETACH DELETE n` strictly on fixture graphs; never `MATCH(n) DETACH DELETE n` in shared databases.
 
-Để cleanup mạnh, dùng `try/finally`/JUnit `@AfterEach`; nếu cleanup fail phải báo, không nuốt exception rồi để test sau nhiễm dữ liệu. Khi container bị hủy sau class, vẫn tránh test depends-on-order trong một class.
+For reliable cleanup, use `try/finally`/JUnit `@AfterEach`; report cleanup failures rather than swallowing exceptions and poisoning later tests. Even when a container dies after the class, avoid order-dependent tests inside the class.
 
-### 23.3. Thận trọng với Spring context caching
+### 23.3. Watch Out for Spring Context Caching
 
-Một `@SpringBootTest` context có thể được cache giữa test classes. Nếu context giữ `MongoClient` trỏ tới mapped port của container **đã dừng**, lớp test sau có thể kết nối nhầm port cũ. Chọn container lifecycle thống nhất với context lifecycle: một shared container cho context sống dài, hoặc tách contexts theo cấu hình/test slice; chỉ dùng `@DirtiesContext` khi thật sự cần, vì nó tăng thời gian suite.
+A `@SpringBootTest` context can be cached across test classes. If a cached context holds a `MongoClient` pointing to a **stopped** container's mapped port, the next test class fails trying the stale port. Align container lifecycle with context lifecycle: use a shared container for long-lived contexts, split contexts by config/test slice, and use `@DirtiesContext` only when genuinely necessary since it slows suites.
 
-### 23.4. Migration/setup phải deterministic
+### 23.4. Deterministic Migrations and Setup
 
-Một test không nên dựa vào test trước đã chạy `CREATE INDEX` hay seed node Customer. Dùng setup rõ:
+One test must never depend on an earlier test having run `CREATE INDEX` or seeded a Customer node. Use explicit setup:
 
 ~~~text
 start container
@@ -1632,11 +1632,11 @@ start container
     -> cleanup fixture
 ~~~
 
-Nếu migration chạy một lần/shared schema, ghi rõ test suite owner; không để thứ tự JUnit quyết định schema đã tồn tại hay chưa. Test idempotence của migration nên chạy riêng: apply hai lần có kết quả chấp nhận được, không mutate dữ liệu trái phép.
+If migrations run once per shared schema, document the suite owner; never let JUnit execution order decide whether schemas exist. Test migration idempotency separately: applying twice yields an acceptable outcome without illegally mutating data.
 
-## 24. CI pipeline: phân tầng thời gian, tài nguyên và fail-fast
+## 24. CI Pipelines: Tiering Time, Resources, and Fail-Fast
 
-Một suite khởi động MongoDB + Redis + Cassandra + Neo4j có thể tốn CPU/RAM/IO và thời gian. Không nên đưa mọi topology/chaos tests vào mỗi lần chạy unit test; cũng không nên bỏ integration tests vì startup chậm. Thiết kế pipeline theo rủi ro và chi phí:
+Booting MongoDB + Redis + Cassandra + Neo4j together consumes CPU, RAM, IO, and time. Never pack every topology/chaos test into every unit run, and never drop integration tests for slow startups. Tier pipelines by risk and cost:
 
 ~~~text
 Commit/PR:
@@ -1657,7 +1657,7 @@ Release/nightly:
   -> managed-service staging validations
 ~~~
 
-### 24.1. Tag tests rõ ràng
+### 24.1. Tag Tests Clearly
 
 ~~~java
 import org.junit.jupiter.api.Tag;
@@ -1667,7 +1667,7 @@ import org.junit.jupiter.api.Test;
 class MongoOrderRepositoryIT {
     @Test
     void readsFromRealMongoDB() {
-        // Gọi adapter dùng container thật.
+        // Calls adapter against real container.
     }
 }
 
@@ -1675,85 +1675,85 @@ class MongoOrderRepositoryIT {
 class CassandraMultiNodeIT {
     @Test
     void handlesReplicaLoss() {
-        // Chỉ chạy trong cluster test đã provision.
+        // Runs only on provisioned cluster tests.
     }
 }
 ~~~
 
-`@Tag` giúp build tool lọc loại test. Trong project lớn, một `integrationTest` source set/task riêng có thể rõ ràng hơn. Không cấu hình Gradle “include all” rồi lại coi một bài test đã skip vì thiếu Docker là PASS. Nếu môi trường CI bắt buộc phải có container runtime, thiếu Docker phải là **environment failure** để người vận hành nhận biết.
+`@Tag` lets build tools filter test categories. Large projects often benefit from a dedicated `integrationTest` source set/task. Never configure Gradle to "include all" and then treat tests skipped for missing Docker as `PASS`. Whenever CI requires a container runtime, missing Docker must be an **environment failure** visible to operators.
 
-### 24.2. Pipeline điều kiện tiên quyết
+### 24.2. Pipeline Prerequisites
 
-Trước suite:
+Before the suite:
 
-1. Kiểm tra Docker-compatible runtime được Testcontainers hỗ trợ.
-2. Kiểm tra image registry, network policy, CPU/RAM/disk, quyền tạo container.
-3. Ghi version/digest của database images và Java drivers.
-4. Đảm bảo credentials là **test secrets**, không phải production passwords.
-5. Khởi tạo schema qua migration version tương thích application code.
-6. Seed deterministic fixtures, không tải nguyên production snapshot chứa PII.
+1. Verify a Testcontainers-supported Docker-compatible runtime is available.
+2. Check image registries, network policies, CPU/RAM/disk, and container creation permissions.
+3. Record versions/digests of database images and Java drivers.
+4. Confirm credentials are **test secrets**, never production passwords.
+5. Initialize schemas via migrations matching application code versions.
+6. Seed deterministic fixtures rather than loading raw production snapshots containing PII.
 
-Sau suite:
+After the suite:
 
-1. Xuất JUnit XML/test reports và logs đã redacted.
-2. Dừng background projectors/threads/connection pools; để Testcontainers cleanup containers.
-3. Thu metrics latency/pool/resource cho suite có mục tiêu performance.
-4. Giữ thông tin seed/version/operation IDs để tái lập failures, không giữ raw sensitive records.
-5. Fail pipeline nếu test contract thất bại; phân loại timeout do host thiếu tài nguyên riêng khỏi logic assertion.
+1. Export JUnit XML/test reports and redacted logs.
+2. Stop background projectors, threads, and connection pools; let Testcontainers clean up containers.
+3. Capture latency/pool/resource metrics for performance-targeted suites.
+4. Retain seeds/versions/operation IDs to reproduce failures without saving raw sensitive records.
+5. Fail the pipeline on contract failures; separate host resource-starvation timeouts from logic assertion failures.
 
-### 24.3. Không chạy bốn database nặng đồng thời vô hạn
+### 24.3. Do Not Run Four Heavy Databases Unboundedly in Parallel
 
-Cassandra và Neo4j có thể cần nhiều bộ nhớ. Nếu mỗi JUnit class tự khởi động bốn containers và CI chạy song song hàng chục forks, node CI sẽ CPU-starve/timeout không ổn định. Cân bằng:
+Cassandra and Neo4j can be memory-hungry. If every JUnit class spins up all four containers and CI forks dozens of parallel runners, CI nodes starve CPU and time out unpredictably. Balance by:
 
-- Chia suites theo backend.
-- Giới hạn fork/concurrency cho integration tasks.
-- Reuse container trong **một suite** với fixture namespace tách biệt.
-- Cache image download nhưng không reuse data/credentials giữa unrelated jobs.
-- Đặt resource requests/limits phù hợp với database runtime; đừng điều chỉnh xuống quá thấp rồi benchmark kết luận server chậm.
+- Splitting suites per backend.
+- Capping fork/concurrency limits for integration tasks.
+- Reusing containers within **one suite** with isolated fixture namespaces.
+- Caching image downloads without sharing data/credentials across unrelated jobs.
+- Setting realistic database runtime resource requests/limits; never throttle them artificially and then benchmark slow servers.
 
-**Không dùng “thêm sleep” để chữa một CI bị starvation.** Điều tra waiting for health, pool, CPU, disk và test fixture isolation trước.
+**Never "add more sleep" to cure CI starvation.** Investigate health checks, pools, CPU, disk, and fixture isolation first.
 
-### 24.4. Matrix version và compatibility
+### 24.4. Version and Compatibility Matrices
 
-Một test pass với MongoDB 7.x/Redis 7.x/Cassandra 4.x/Neo4j 5.x không tự chứng minh mọi version khác. Nếu application hỗ trợ nhiều versions, dùng compatibility matrix theo policy:
+Passing against MongoDB 7.x / Redis 7.x / Cassandra 4.x / Neo4j 5.x does not automatically verify other versions. If the application supports multiple versions, maintain a policy-driven compatibility matrix:
 
-| Trường hợp | Matrix cần thiết |
+| Case | Matrix required |
 | --- | --- |
 | Driver patch upgrade | Current server + new driver, rollback driver |
-| MongoDB server upgrade | Current & target versions, index/transactions/change streams |
-| Redis 7 → Redis 8 | ACL/commands/serialization/Query Engine behavior theo deployment |
-| Cassandra 4.x → 5.x | CQL schema, driver consistency/idempotency, optional SAI |
+| MongoDB server upgrade | Current & target versions, indexes/transactions/change streams |
+| Redis 7 → Redis 8 | ACLs/commands/serialization/Query Engine behavior per deployment |
+| Cassandra 4.x → 5.x | CQL schemas, driver consistency/idempotency, optional SAI |
 | Neo4j 5.x → 6.x | Cypher syntax, constraints, RBAC, protocol/driver compatibility |
-| Spring Boot upgrades | Property binding, ServiceConnection, Data module/autoconfig |
+| Spring Boot upgrades | Property binding, `ServiceConnection`, Data modules/autoconfig |
 
-Version names chỉ là ví dụ các **nhánh cần cân nhắc**, không khẳng định deployment cụ thể đang hỗ trợ một ma trận như vậy. Test theo hỗ trợ chính thức của vendor và khả năng build thực của dự án, không mở rộng vô hạn.
+Version labels here are illustrative **branches to consider**, not claims about any specific deployment's support matrix. Test per official vendor support and your project's build capacity without unbounded expansion.
 
-## 25. Kiểm thử quyền, TLS, network policy và dữ liệu tenant
+## 25. Testing Permissions, TLS, Network Policies, and Tenant Data
 
-Testcontainers mặc định thường dùng đường nối thuận tiện cho developer. Nhưng production có database ACL/RBAC, TLS, user roles, network restrictions và secret rotation. Một read-only Java service kết nối được vào một Redis/Mongo test container với tài khoản admin **không chứng minh security config production hoạt động**.
+Default Testcontainers setups prioritize developer convenience. Production runs database ACLs/RBAC, TLS, scoped user roles, network firewalls, and secret rotation. A read-only Java service connecting to a Redis/Mongo container as admin **proves nothing about production security configuration**.
 
-### 25.1. Positive và negative permission tests
+### 25.1. Positive and Negative Permission Tests
 
 | Principal | Positive test | Negative test |
 | --- | --- | --- |
-| MongoDB reader | `find` đúng collection | `insert/update/drop/createUser` bị Unauthorized |
-| MongoDB writer | `find/insert/update` cần thiết | DDL và collection khác bị deny |
-| Redis reader | `GET` namespace cho phép | `SET/FLUSHALL` hoặc key namespace khác bị NOPERM |
-| Cassandra history writer | `SELECT/MODIFY` đúng table | `ALTER/DROP` hoặc table khác bị Unauthorized |
-| Neo4j graph reader | MATCH đúng label/edge/property scope | SET/CREATE/DELETE và admin commands bị chặn |
-| Migration account | DDL/backfill scoped theo job | DDL ngoài scope, credential bị revoke sau job |
+| MongoDB reader | `find` on authorized collection | `insert/update/drop/createUser` rejected `Unauthorized` |
+| MongoDB writer | Necessary `find/insert/update` | DDL and unrelated collections denied |
+| Redis reader | `GET` on permitted namespace | `SET/FLUSHALL` or foreign key namespaces return `NOPERM` |
+| Cassandra history writer | `SELECT/MODIFY` on target table | `ALTER/DROP` or other tables rejected `Unauthorized` |
+| Neo4j graph reader | `MATCH` within allowed label/edge/property scope | `SET/CREATE/DELETE` and admin commands blocked |
+| Migration account | Job-scoped DDL/backfill | Out-of-scope DDL; credentials revoked post-job |
 
-Phải kiểm tra **lỗi thuộc authorization**, không phải query syntax error, connection refused hay object missing. Với MongoDB code `13 Unauthorized` và Redis `NOPERM`, phân loại theo driver/version; negative test không được chứa lệnh có khả năng phá dữ liệu thật nếu policy cấu hình sai.
+Assert **authorization-specific errors**, not query syntax errors, connection refusals, or missing objects. Classify MongoDB code `13 Unauthorized` and Redis `NOPERM` per driver/version; negative tests must never issue commands capable of wiping real data if a policy is misconfigured.
 
-### 25.2. Không kiểm thử thao tác phá hủy trên shared production
+### 25.2. Never Run Destructive Tests Against Shared Production
 
-Một test cố gọi `DROP DATABASE` với reader rồi “mong bị từ chối” có thể xóa database thật nếu role sai. Chỉ làm trên database/container cô lập có dữ liệu giả, và guard môi trường. Dùng đúng principal test, kể cả khi setup/admin principal mạnh hơn chỉ được giữ trong fixture/migration setup.
+A test calling `DROP DATABASE` as a reader expecting denial can wipe a real database if the role is wrong. Run destructive permission tests strictly on isolated containers/databases with synthetic data and environment guards. Execute under the actual test principal even when a stronger setup/admin principal handles fixture/migration provisioning.
 
-### 25.3. TLS và identity phải được test theo topology tương ứng
+### 25.3. TLS and Identity Must Be Tested Against Matching Topologies
 
-Nếu production MongoDB/Redis/Cassandra/Neo4j yêu cầu TLS, tạo một suite có TLS và certificate verification phù hợp. **Đừng tắt hostname verification** chỉ để có test pass. Một client chạy không TLS trong Testcontainers không chứng minh production handshake thành công, nhất là khi có mTLS, CA rotation hoặc managed cloud endpoints.
+If production MongoDB/Redis/Cassandra/Neo4j requires TLS, create a suite testing TLS and proper certificate verification. **Never disable hostname verification** just to get tests green. A plaintext Testcontainers client proves nothing about production handshakes, especially with mTLS, CA rotation, or managed cloud endpoints.
 
-### 25.4. Cross-tenant negative tests
+### 25.4. Cross-Tenant Negative Tests
 
 ~~~text
 Seed:
@@ -1769,37 +1769,37 @@ Expect:
   never reveals tenant B amount or graph edges
 ~~~
 
-Tạo fixture tương tự ở Redis keys, Cassandra composite partition key và Neo4j nodes/edges. Database service role trên collection/table **không tự là row-level tenant isolation**; kiểm thử cả service authorization và query scope.
+Build matching fixtures for Redis keys, Cassandra composite partition keys, and Neo4j nodes/edges. Collection/table-level database roles **do not automatically enforce row-level tenant isolation**; test both service authorization and query scoping.
 
-### 25.5. Revoke/rotate credentials
+### 25.5. Credential Revocation and Rotation
 
-Với test container/provisioned staging:
+On test containers or provisioned staging:
 
-1. Tạo principal được hạn chế.
-2. Kết nối và đọc/ghi trong phạm vi cho phép.
+1. Create a restricted principal.
+2. Connect and read/write within permitted bounds.
 3. Rotate/revoke credentials.
-4. Tạo **connection mới** bằng secret cũ: phải thất bại theo contract.
-5. Kết nối mới bằng secret mới: chạy positive/negative tests.
-6. Xem session/pool cũ có cần bị đóng/invalidated theo backend hay không.
+4. Open a **new connection** using the old secret: must fail per contract.
+5. Open a new connection using the new secret: run positive/negative tests.
+6. Check whether old sessions/pools must be closed/invalidated per backend.
 
-Đổi secret trong secret manager không tự có nghĩa mọi TCP connections cũ đã hết quyền; test phải xem lifecycle thực.
+Updating a secret in a secret manager does not automatically revoke existing open TCP connections; tests must examine real connection lifecycles.
 
-## 26. Những phép đo đáng lưu lại khi integration test thất bại
+## 26. Measurements Worth Capturing When Integration Tests Fail
 
-Integration tests thất bại trên database thật thường khó chẩn đoán nếu chỉ biết “expected true but was false”. Nên lưu đủ bằng chứng:
+Real-database integration failures are hard to diagnose from `"expected true but was false"` alone. Capture rich evidence:
 
-| Nhóm | Bằng chứng |
+| Category | Evidence |
 | --- | --- |
-| Môi trường | DB image/version, driver version, CI job, resource limits, topology |
-| Container | Startup logs, readiness failures, mapped host/port (không kèm secret) |
-| Query | Shape/operation name, selected CQL/Cypher type, execution plan khi phù hợp |
+| Environment | DB image/version, driver version, CI job, resource limits, topology |
+| Container | Startup logs, readiness failures, mapped host/port (without secrets) |
+| Query | Operation/shape name, selected CQL/Cypher type, execution plan where relevant |
 | Driver | Error class/code, retry count, pool wait, timeout/cancellation |
 | Domain | Stable operation ID, expected version, tenant scope, state transition |
 | Consistency | Write/read concerns, LWT `[applied]`, source version, projection lag |
 | Concurrency | Seed, worker count, winning/losing outcomes, timestamps |
-| Result | Exact postconditions từ source, không chỉ HTTP response |
+| Outcome | Exact source postconditions, not just HTTP response |
 
-### 26.1. Một failure report tốt
+### 26.1. A Good Failure Report
 
 ~~~text
 Test: OrderConcurrencyIT.sameVersionOnlyOneWins
@@ -1814,21 +1814,21 @@ Suspected area: update filter omitted expectedVersion
 Next action: inspect query + run isolated reproduction
 ~~~
 
-Đây là **báo cáo lỗi giả định**. Nó nêu rõ backend state và probable cause, khác một stack trace “AssertionError” không có bối cảnh.
+This is a **hypothetical failure report**. It states backend state and probable cause—unlike a bare `"AssertionError"` stack trace devoid of context.
 
-### 26.2. Tránh tạo báo cáo sai từ clock/scheduling
+### 26.2. Avoid False Reports from Clocks and Scheduling
 
-Một test TTL/CDC/eventual consistency có thể fail do CI quá tải hoặc timeout budget không hợp lý. Đừng tự tăng timeout vô hạn hay skip test; ghi p95 startup, queue wait, resource usage và failure classification. Với contract eventual consistency, dùng polling có giới hạn và định nghĩa SLA; nếu timeout vượt budget thật thì failure vẫn có ý nghĩa.
+A TTL/CDC/eventual consistency test can fail due to overloaded CI or tight timeout budgets. Never stretch timeouts indefinitely or skip tests; record p95 startup, queue wait, resource utilization, and failure classification. For eventual consistency contracts, use bounded polling and defined SLAs; if timeouts exceed real budgets, the failure remains meaningful.
 
-### 26.3. Metrics của performance suite khác correctness suite
+### 26.3. Performance Suite Metrics Differ from Correctness Suites
 
-Kiểm thử tích hợp ưu tiên **tính đúng, điều kiện cạnh tranh, error semantics**. Nó thường dùng dữ liệu nhỏ và môi trường container đơn node, nên thời gian từ các tests này **không phải benchmark production throughput/p99**. Khi đánh giá index, hot partitions, tombstones, graph expansion hoặc GC, dùng workload/dataset và topology lớn hơn, warmup và tài nguyên có kiểm soát.
+Integration tests prioritize **correctness, race conditions, and error semantics**. They usually run on small datasets and single-node containers, so timings from them **are not production throughput/p99 benchmarks**. When evaluating indexes, hot partitions, tombstones, graph expansions, or GC, use larger datasets/topologies, warm-up phases, and controlled resources.
 
-## 27. Khi nào nên khởi động cả bốn containers trong một test?
+## 27. When Should One Test Start All Four Containers?
 
-Một test riêng `MongoOrderRepositoryIT` không cần chạy Redis/Cassandra/Neo4j; nhưng một workflow test **Order source → outbox → ba projections** có thể cần cả bốn databases. Tạo full topology **chỉ cho test có ranh giới nhiều kho**, không biến mỗi unit test thành full-stack boot.
+A focused `MongoOrderRepositoryIT` does not need Redis, Cassandra, or Neo4j; however, a workflow test covering **Order source → outbox → three projections** may need all four databases. Provision full topologies **only for multi-store boundary tests**, rather than turning every unit test into a full-stack boot.
 
-### 27.1. Khởi tạo kết hợp bằng JUnit 5
+### 27.1. Combined Provisioning with JUnit 5
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1874,9 +1874,9 @@ class OrderProjectionTopologyIT {
 }
 ~~~
 
-Đây chỉ là **test bootstrap topology**, chưa là application integration test hoàn chỉnh. Bước tiếp theo: cấp các mapped endpoints vào Spring/java clients, chạy schema migrations, seed Order + outbox, trigger consumers thật, assert target states và cleanup. Một test khởi động cả bốn containers chỉ để gọi `isRunning()` là quá đắt và gần như không kiểm chứng hành vi.
+This is merely a **topology bootstrap check**, not a complete application integration test. Next steps: wire mapped endpoints into Spring/Java clients, run schema migrations, seed Order + outbox, trigger real consumers, assert target states, and clean up. Starting all four containers solely to call `isRunning()` is expensive and verifies almost no business behavior.
 
-### 27.2. Spring Boot 3.x kết nối bốn backends
+### 27.2. Spring Boot 3.x Wiring Four Backends
 
 ~~~java
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -1905,19 +1905,19 @@ static void realStoreProperties(DynamicPropertyRegistry registry) {
 }
 ~~~
 
-Đặt method trong một class `@SpringBootTest` có đúng bốn static `@Container`. Property names ở trên theo convention Spring Boot 3.x, có thể khác nếu project dùng config custom hoặc adapter độc lập; driver vẫn cần **keyspace/DB đã bootstrap**, TLS/credential policy và mapping đúng beans. Cassandra Spring session có thể đòi keyspace tồn tại **trước** ApplicationContext startup, vì vậy tổ chức schema provisioning/container init hoặc separate migration phase rõ, không giả định `@BeforeEach` chạy kịp trước context.
+Place this method inside a `@SpringBootTest` class holding the four static `@Container` fields. These property names follow Spring Boot 3.x conventions and may differ for custom configs or standalone adapters; drivers still require **bootstrapped keyspaces/DBs**, TLS/credential policies, and matching bean mappings. Spring's Cassandra session may require the keyspace to exist **before** `ApplicationContext` startup, so structure schema provisioning/container init or separate migration phases carefully instead of assuming `@BeforeEach` runs before context initialization.
 
-### 27.3. Chia sẻ network không thay mapped endpoints
+### 27.3. Shared Networks Do Not Replace Mapped Endpoints
 
-Khi Java test process chạy trên host Docker, nối bằng `container.getHost()/getMappedPort()` thường phù hợp. Khi một **worker container** (ví dụ event dispatcher trong Docker) phải nói chuyện với database container khác, cần shared Docker network và network aliases; nó không thể dùng một mapped host port/`localhost` giống JVM host một cách tùy tiện. Thiết kế hai connection paths rõ, không truyền Docker internal name vào application chạy trên host mà không có DNS tương ứng.
+When Java tests run on the Docker host, `container.getHost()/getMappedPort()` works cleanly. When a **worker container** (such as a containerized event dispatcher) talks to another database container, use a shared Docker network and network aliases; it cannot arbitrarily reach host-mapped ports or `localhost` the way the host JVM does. Design both connection paths explicitly rather than passing Docker-internal hostnames to host-bound processes lacking matching DNS.
 
-### 27.4. Nếu dùng Kafka/broker còn phải tạo thêm container phù hợp
+### 27.4. Brokers Like Kafka Require Their Own Container Too
 
-Workflow thật có thể gồm Kafka/RabbitMQ/Redis Streams. Khi test outbox publisher, để chứng minh **delivery/ACK/redelivery semantics**, cần nguồn message thật hoặc một test adapter có hợp đồng cụ thể; không thay broker bằng một `List<Event>` rồi tuyên bố đã test consumer group/partition ordering. Đổi lại, các tests business mapper có thể dùng fake broker để chạy nhanh. Nêu rõ lớp nào được test.
+Real workflows may include Kafka, RabbitMQ, or Redis Streams. When testing outbox publishers to prove **delivery/ACK/redelivery semantics**, use a real message broker or a concrete contracted test adapter; never swap the broker for a `List<Event>` and claim consumer groups or partition ordering were tested. Conversely, mapper unit tests can use fake brokers for speed. State clearly which layer is under test.
 
-### 27.5. Không “mô phỏng production” chỉ vì có cùng bốn tên sản phẩm
+### 27.5. Do Not Claim "Production Simulation" Merely Because Product Names Match
 
-Sự khác biệt có thể rất lớn:
+Differences can be vast:
 
 ~~~text
 Local:
@@ -1933,75 +1933,75 @@ Production:
   Neo4j cluster with RBAC, routing
 ~~~
 
-Local integration có thể hoàn toàn hợp lệ để kiểm tra **repository contracts và data mappings**. Nhưng muốn kết luận consistency, failover, encryption, network policy hoặc cloud-managed feature thì phải có test phù hợp **đúng topology**.
+Local integration is completely valid for verifying **repository contracts and data mappings**. Yet claims about consistency, failover, encryption, network policies, or cloud-managed features require tests on **matching topologies**.
 
-## 28. Những anti-pattern làm integration tests có vẻ xanh nhưng thiếu giá trị
+## 28. Anti-Patterns That Make Integration Tests Look Green While Delivering Little Value
 
-### 28.1. “Mock repository đã pass nên không cần database”
+### 28.1. "Mock Repository Passed So We Don't Need a Database"
 
-Mocks kiểm tra interaction/logic, không xác minh syntax/query/index/transaction. Một query sai partition key vẫn pass nếu mock trả row. **Giải pháp:** ít nhất một test per access pattern với driver/server thật.
+Mocks verify interactions and logic, never query syntax, indexes, or transactions. A query using the wrong partition key still passes when a mock returns a row. **Fix:** at least one test per access pattern using the real driver/server.
 
-### 28.2. “Container chạy tức là adapter đúng”
+### 28.2. "Container Started Means the Adapter Works"
 
-`assertTrue(container.isRunning())` chỉ xác minh infrastructure startup. **Giải pháp:** gọi đúng application repository/DAO, assert returned value và actual database state, cùng negative/edge cases.
+`assertTrue(container.isRunning())` verifies only infrastructure startup. **Fix:** invoke the real application repository/DAO, assert returned values and actual database state, plus negative/edge cases.
 
-### 28.3. “Dùng Redis giả nên TTL chắc giống Redis thật”
+### 28.3. "Fake Redis Works, So Real Redis TTL Must Match"
 
-In-memory map có thể khác TTL eviction, Lua, Streams, ACL và Redis type semantics. **Giải pháp:** Redis integration test với image tương ứng, còn fake dùng cho domain unit tests.
+In-memory maps diverge from real TTL eviction, Lua, Streams, ACLs, and Redis types. **Fix:** Redis integration tests on the target image, reserving fakes for domain unit tests.
 
-### 28.4. “Cassandra INSERT hai lần không có hai rows, vậy đúng once”
+### 28.4. "Two Cassandra `INSERT`s Left One Row, So Exactly-Once Works"
 
-Cassandra INSERT cùng PK có thể upsert/overwrite payload, không phải chống duplicate event identity bằng LWT. **Giải pháp:** test `[applied]`, immutable hash, timeout ambiguity và source reconciliation.
+Cassandra `INSERT` on the same PK performs an upsert/overwrite rather than preventing duplicate event identity via LWT. **Fix:** test `[applied]`, immutable hashes, timeout ambiguity, and source reconciliation.
 
-### 28.5. “Neo4j MERGE ngăn mọi duplicate graph edges”
+### 28.5. "Neo4j `MERGE` Prevents All Duplicate Graph Edges"
 
-`MERGE` trên một pattern cụ thể không tự ngăn nhiều current assignments tới hai Courier khác nhau. **Giải pháp:** test graph cardinality/state machine/concurrency, constraints và version/locking protocol.
+`MERGE` on a specific pattern does not automatically prevent multiple current assignments to two different Couriers. **Fix:** test graph cardinality, state machines, concurrency, constraints, and version/locking protocols.
 
-### 28.6. “Timeout nghĩa là write thất bại chắc chắn”
+### 28.6. "Timeout Definitely Means Write Failed"
 
-Server có thể commit rồi mới mất ACK. **Giải pháp:** giữ operation ID, read source/decision ledger, phân loại `INDETERMINATE`, không retry non-idempotent effects mù.
+The server may have committed before the ACK dropped. **Fix:** retain operation IDs, read source/decision ledgers, classify `INDETERMINATE`, and avoid blind retries of non-idempotent effects.
 
-### 28.7. “Cứ Thread.sleep đủ lâu, eventual tests sẽ ổn”
+### 28.7. "Just `Thread.sleep` Long Enough and Eventual Tests Stabilize"
 
-Sleep có thể gây flaky/chậm, không có bounded SLA và không cung cấp lý do khi fail. **Giải pháp:** Awaitility/condition polling có timeout rõ, metrics, và test cả no-convergence case.
+Sleeps are flaky and slow, lack bounded SLAs, and hide failure causes. **Fix:** Awaitility/condition polling with explicit timeouts, metrics, and non-convergence tests.
 
-### 28.8. “Dọn toàn database giữa mỗi test là đơn giản”
+### 28.8. "Wiping the Entire Database Between Tests Is Simple"
 
-Nếu container/test DB dùng chung, `FLUSHALL`/`DROP DATABASE`/`MATCH(n) DETACH DELETE n` có thể xóa fixture của test khác hoặc production nếu cấu hình sai. **Giải pháp:** unique namespace/ownership, schema per suite và safe cleanup.
+In shared containers/test DBs, `FLUSHALL`/`DROP DATABASE`/`MATCH(n) DETACH DELETE n` can wipe another test's fixtures—or production if misconfigured. **Fix:** unique namespaces/ownership, per-suite schemas, and scoped cleanup.
 
-### 28.9. “Test dưới admin principal thì sản phẩm cũng sẽ chạy”
+### 28.9. "Tests Passed Under Admin Principal, So Production Will Run"
 
-Production thường dùng restricted roles. **Giải pháp:** positive/negative permission integration trên principal giống deployment thật, TLS/ACL topology phù hợp.
+Production runs under restricted roles. **Fix:** positive/negative permission integration tests using production-like principals, TLS, and ACL topologies.
 
-### 28.10. “Một node chứng minh quorum hoặc replica lag”
+### 28.10. "One Node Proves Quorum or Replica Lag"
 
-Không có đủ replicas để mô phỏng mạng phân tách, election hay read consistency multi-node. **Giải pháp:** topology-specific tests hoặc managed staging phù hợp.
+Without multiple replicas, you cannot simulate network partitions, elections, or multi-node read consistency. **Fix:** topology-specific tests or matching managed staging.
 
-### 28.11. “Mỗi class tự tạo đủ bốn databases”
+### 28.11. "Every Class Starts All Four Databases"
 
-Startup/resource cost và CI timeout cao, đặc biệt khi classes chạy song song. **Giải pháp:** component tests theo kho, full-stack tests chỉ cho workflows xuyên kho, có worker/resource budget.
+Causes steep startup/resource costs and CI timeouts, especially in parallel. **Fix:** per-store component suites, reserving full-stack tests for cross-store workflows within worker/resource budgets.
 
-### 28.12. “Chỉ so response API, không đọc source”
+### 28.12. "Assert Only the API Response Without Checking the Source"
 
-Một HTTP 200 có thể được trả trước khi write commit, hoặc từ cache stale. **Giải pháp:** assert source authoritative state/receipt, projection states theo freshness contract và business effects.
+An HTTP 200 can be returned before commit finishes or from a stale cache. **Fix:** assert authoritative source state/receipts, projection states per freshness contracts, and business effects.
 
-### 28.13. “Một test chạy được trên MongoDB 7 thì MongoDB 8 chắc đúng”
+### 28.13. "Tests Passed on MongoDB 7, So MongoDB 8 Must Work"
 
-Server/driver/query planner/feature behavior có thể đổi. **Giải pháp:** version matrix theo compatibility policy, migration tests và release gates.
+Server, driver, planner, and feature behaviors can change. **Fix:** version compatibility matrices, migration tests, and release gates.
 
-### 28.14. “Đặt retry vô hạn khi Docker startup chậm”
+### 28.14. "Infinite Retries When Docker Starts Slowly"
 
-Retry vô hạn có thể biến CI treo và che infra problem. **Giải pháp:** health/readiness có timeout, proper resources, error-classification và reproducible logs.
+Infinite retries hang CI and mask infrastructure defects. **Fix:** health/readiness probes with timeouts, adequate resources, error classification, and reproducible logs.
 
-### 28.15. “Chạy PROFILE/chaos trên production để test nhanh”
+### 28.15. "Running `PROFILE`/Chaos Against Production for Fast Testing"
 
-`PROFILE` có thể chạy mutation; chaos/drop/ACL tests có thể phá dữ liệu thật. **Giải pháp:** isolated test topology, approval, backup, scoped permissions và rollback.
+`PROFILE` can execute mutations; chaos/drop/ACL tests can corrupt live data. **Fix:** isolated test topologies, approvals, backups, scoped permissions, and rollback plans.
 
-## 29. Bài tập thực hành: xây test suite Java với bốn kho thật
+## 29. Practice Lab: Building a Java Test Suite Against Four Real Stores
 
-### 29.1. Đề bài tổng hợp
+### 29.1. Comprehensive Specification
 
-Xây một module Java/Spring Boot thực hiện:
+Build a Java/Spring Boot module implementing:
 
 ~~~text
 POST  /orders
@@ -2016,7 +2016,7 @@ Cassandra: append-only OrderEvent history
 Neo4j: Order -[:ASSIGNED_TO]-> Courier graph
 ~~~
 
-Một event/command chứa:
+Example event/command payload:
 
 ~~~json
 {
@@ -2029,75 +2029,75 @@ Một event/command chứa:
 }
 ~~~
 
-Đây là fixture minh họa; hash thực phải được tính từ canonical payload/semantics theo hợp đồng. **Không hardcode `payloadHash` giả như đây là digest của dữ liệu thật** khi đưa vào production. Người học phải thiết kế mapping Java, transaction boundary, per-store identities và tests phù hợp.
+This is an illustrative fixture; real hashes must be computed from canonical payloads/semantics per contract. **Never hardcode a dummy `payloadHash` as if it were a real data digest** in production. Learners must design Java mappings, transaction boundaries, per-store identities, and corresponding tests.
 
-### 29.2. Nhiệm vụ A — setup Testcontainers
+### 29.2. Task A — Testcontainers Setup
 
-1. Cấu hình JUnit 5 + Testcontainers BOM/versions nhất quán.
-2. Chạy `MongoDBContainer`, `GenericContainer` Redis, `CassandraContainer` và `Neo4jContainer` trong từng test suite hợp lý.
-3. Lấy host/port qua APIs, không hardcode fixed localhost port.
-4. Ghim image versions/digests được phê duyệt trong CI và ghi môi trường thử.
-5. Tạo schema bằng migration: MongoDB unique index, Cassandra primary key table, Neo4j uniqueness constraint.
-6. Chuẩn bị keys/test fixtures theo namespace cô lập; không dùng production data.
-7. Xác minh readiness bằng query có ý nghĩa, không chỉ `isRunning()`.
+1. Configure JUnit 5 + consistent Testcontainers BOM/versions.
+2. Run `MongoDBContainer`, Redis `GenericContainer`, `CassandraContainer`, and `Neo4jContainer` in appropriate suites.
+3. Read host/port via APIs; never hardcode fixed localhost ports.
+4. Pin approved image versions/digests in CI and log the test environment.
+5. Apply schemas via migrations: MongoDB unique indexes, Cassandra primary-key tables, Neo4j uniqueness constraints.
+6. Isolate keys/fixtures by namespace; never use production data.
+7. Verify readiness via meaningful queries rather than `isRunning()` alone.
 
-**Tiêu chí:** test class chạy độc lập, không phụ thuộc class khác hoặc thứ tự JUnit.
+**Pass criteria:** test classes run independently regardless of JUnit execution order.
 
-### 29.3. Nhiệm vụ B — MongoDB
+### 29.3. Task B — MongoDB
 
-1. Test save/load Order qua repository thật với nested fields/Instant/Decimal128.
-2. Test `tenantId + orderId` lookup và cross-tenant negative.
-3. Test unique index từ chối duplicate tuple cùng tenant.
-4. Test optimistic locking: hai updates cùng expectedVersion, chỉ một thắng.
-5. Test transaction Order+outbox commit; inject exception trước commit và assert cả hai rollback.
-6. Test retry cùng operation ID/payload hash là already applied.
-7. Test cùng ID nhưng altered payload bị conflict.
-8. Test unknown commit/lost checkpoint theo source decision record.
+1. Test saving/loading Orders via the real repository with nested fields/`Instant`/`Decimal128`.
+2. Test `tenantId + orderId` lookups and cross-tenant negative controls.
+3. Test unique index rejecting duplicate tuples within the same tenant.
+4. Test optimistic locking: two updates with the same `expectedVersion`, only one wins.
+5. Test Order + outbox transaction commit; inject an exception pre-commit and assert both roll back.
+6. Test retrying with the same operation ID/payload hash returns already applied.
+7. Test reusing the same ID with an altered payload triggers conflict.
+8. Test unknown commit/lost checkpoint handling via source decision records.
 
-**Tiêu chí:** không có duplicate authoritative Order hoặc event, version không tăng hai lần và timeout không tự trở thành NotFound.
+**Pass criteria:** zero duplicate authoritative Orders or events, version never increments twice, and timeouts never silently become `NotFound`.
 
-### 29.4. Nhiệm vụ C — Redis
+### 29.4. Task C — Redis
 
-1. Test `GET/SET` đúng scoped key namespace.
-2. Test cache miss khác lỗi Redis unavailable.
-3. Test TTL bằng Awaitility, không dùng sleep cứng một khoảng.
-4. Test `SET NX`, cùng ID/hash và ID/hash mismatch.
-5. Test atomic Lua operation cập nhật marker + counter đúng một lần.
-6. Test pipeline write với failure, không replay `INCR` mù.
-7. Test Streams redelivery sau target write nhưng trước `XACK`.
-8. Nếu production có ACL, thêm reader/writer restricted user tests và `NOPERM`.
+1. Test `GET`/`SET` under properly scoped key namespaces.
+2. Test cache miss separately from Redis-unavailable errors.
+3. Test TTL using Awaitility rather than fixed sleeps.
+4. Test `SET NX` with matching ID/hash and mismatched ID/hash.
+5. Test an atomic Lua operation updating marker + counter exactly once.
+6. Test pipeline writes with partial failures without blindly replaying `INCR`.
+7. Test Streams redelivery after target write but before `XACK`.
+8. If production uses ACLs, add restricted reader/writer user tests and `NOPERM` checks.
 
-**Tiêu chí:** Redis outage không khiến Order source bị ghi thêm; cache stale được repair/invalidated theo policy.
+**Pass criteria:** Redis outages never cause extra writes to the Order source; stale caches heal/invalidate per policy.
 
-### 29.5. Nhiệm vụ D — Cassandra
+### 29.5. Task D — Cassandra
 
-1. Tạo keyspace/table với partition key từ truy vấn cần hỗ trợ.
-2. Test prepared CQL insert/query và type mapping.
-3. Test `INSERT ... IF NOT EXISTS`: first `[applied]=true`, repeat false.
-4. Test payload mismatch cùng full primary key bị phát hiện.
-5. Test query sai partition key không được “sửa” bằng `ALLOW FILTERING`.
-6. Seed 8 events, page size 2, đọc đủ 8 IDs unique qua Sync/Async APIs.
-7. Test TTL/schema evolution/partition size với fixture phù hợp.
-8. Thiết kế riêng multi-node test nếu cần quorum/replica failure.
+1. Create keyspace/table with partition keys aligned to supported queries.
+2. Test prepared CQL inserts/queries and type mappings.
+3. Test `INSERT ... IF NOT EXISTS`: first `[applied]=true`, repeat `false`.
+4. Test mismatched payload under the same full primary key is detected.
+5. Test bad-partition-key queries are rejected rather than patched with `ALLOW FILTERING`.
+6. Seed 8 events with page size 2; collect all 8 unique IDs across Sync/Async APIs.
+7. Test TTL, schema evolution, and partition sizing with suitable fixtures.
+8. Design separate multi-node tests where quorum/replica failures matter.
 
-**Tiêu chí:** không mất rows do chỉ đọc page đầu, không dùng counter retry như idempotent event insert.
+**Pass criteria:** zero dropped rows from reading only page one; never retry counters as idempotent event inserts.
 
-### 29.6. Nhiệm vụ E — Neo4j
+### 29.6. Task E — Neo4j
 
-1. Seed Order/Courier nodes với tenant scope.
-2. Tạo uniqueness constraint và xác minh duplicate node bị chặn.
-3. Test `MERGE` cùng ID và so payload hash.
-4. Test Order có/không có Courier, phân biệt root missing.
-5. Test duplicate relationships và two-Courier assignment invariant.
-6. Test transaction rollback trước commit.
-7. Test callback retry không phát side effects ngoài graph.
-8. Dùng `EXPLAIN/PROFILE` có kiểm soát cho read traversal trên fixture đủ lớn.
+1. Seed tenant-scoped Order/Courier nodes.
+2. Create uniqueness constraints and verify duplicate nodes are blocked.
+3. Test `MERGE` on matching IDs with payload hash checks.
+4. Test Orders with and without Couriers, distinct from missing roots.
+5. Test duplicate relationships and the two-Courier assignment invariant.
+6. Test pre-commit transaction rollback.
+7. Test retried callbacks produce zero external non-graph side effects.
+8. Use `EXPLAIN`/`PROFILE` selectively on read traversals over sizable fixtures.
 
-**Tiêu chí:** graph không có duplicate logical nodes và không bị lộ edge cross-tenant.
+**Pass criteria:** zero duplicate logical nodes and zero cross-tenant edge leaks.
 
-### 29.7. Nhiệm vụ F — workflow xuyên kho
+### 29.7. Task F — Cross-Store Workflows
 
-Thực hiện ít nhất tám failure cases:
+Implement at least eight failure cases:
 
 ~~~text
 F1 MongoDB Order committed; outbox event not yet dispatched.
@@ -2110,102 +2110,102 @@ F7 Same operation ID replayed with different payload hash.
 F8 Old event arrives after newer source version.
 ~~~
 
-Với mỗi case, nộp bảng:
+For each case, submit this table:
 
-| Nội dung | Bằng chứng yêu cầu |
+| Item | Required evidence |
 | --- | --- |
 | Source decision | Order version/status/outbox receipt |
-| Store-specific outcome | Target data, error class/code hoặc `INDETERMINATE` |
+| Store-specific outcome | Target data, error class/code, or `INDETERMINATE` |
 | Retry behavior | Stable ID, attempts, bounded backoff |
-| Duplication | Count logical rows/nodes/effects |
-| Recovery | Checkpoint/consumer replay và eventual convergence |
-| Security | Tenant scope, quyền service không bị vượt |
+| Duplication | Logical row/node/effect counts |
+| Recovery | Checkpoint/consumer replay and eventual convergence |
+| Security | Tenant scope and service permissions respected |
 
-**Không** chỉ assert “đợi 2 giây thấy Redis có key”. Cần chỉ ra nguồn đã commit khi nào, target có thể lag, và khi retry có giữ uniqueness/version hay không.
+**Never** assert only "wait 2 seconds and Redis has the key." Show when the source committed, how targets can lag, and how retries preserve uniqueness and versions.
 
-### 29.8. Nhiệm vụ G — CI và reproducibility
+### 29.8. Task G — CI and Reproducibility
 
-1. Phân tách `unit`, `integration`, `topology` và `performance` tests.
-2. Chạy targeted integrations trên PR; full suites trên merge; chaos/topology theo release/nightly cadence phù hợp.
-3. Pin images/drivers, log versions/seed/test case.
-4. Đặt timeouts có căn cứ, quản lý parallel forks và RAM/CPU.
-5. Không dùng reusable database chứa data state từ job CI khác.
-6. Ghi JUnit XML, logs redacted, failure evidence và cleanup results.
-7. Mô phỏng Docker daemon unavailable để phân biệt environment failure với regression logic.
+1. Separate `unit`, `integration`, `topology`, and `performance` tests.
+2. Run targeted integration on PRs; full suites on merge; chaos/topology on release/nightly schedules.
+3. Pin images/drivers; log versions/seeds/test cases.
+4. Set justified timeouts; manage parallel forks and RAM/CPU.
+5. Never reuse databases carrying leftover state from other CI jobs.
+6. Archive JUnit XML, redacted logs, failure evidence, and cleanup reports.
+7. Simulate Docker daemon unavailability to confirm environment failures separate from logic regressions.
 
-### 29.9. Rubric chấm bài
+### 29.9. Grading Rubric
 
-| Tiêu chí | Đạt khi |
+| Criterion | Meets bar when |
 | --- | --- |
-| Real backend | Mỗi adapter có test trên database thật, không chỉ mocks |
-| Reproducibility | Image/driver versions, schema migration và fixture xác định |
-| Correctness | CRUD/mapping/query/tenant/constraints được assert |
-| Retry/transaction | Không coi timeout = rollback; có source reconciliation |
-| MongoDB | Replica set transaction, unique index, CAS |
-| Redis | TTL, NX, Lua/Streams, nil vs errors |
-| Cassandra | Full partition key, LWT, paging, row mapping |
-| Neo4j | Constraint, MERGE, optional edge, transaction |
-| Cross-store | Source authority vs projections, idempotent redelivery |
-| Isolation | Unique IDs/cleanup, không phụ thuộc thứ tự tests |
-| CI safety | No production credentials/data, bounded resources |
-| Observability | Error code, operationId, source state, diagnostics |
-| Limits acknowledged | Biết một-node test chưa chứng minh multi-node SLO |
+| Real backends | Every adapter has real-database tests, not just mocks |
+| Reproducibility | Image/driver versions, schema migrations, and fixtures are deterministic |
+| Correctness | CRUD/mapping/queries/tenants/constraints asserted |
+| Retries/transactions | Timeout never assumed = rollback; source reconciliation exists |
+| MongoDB | Replica-set transactions, unique indexes, CAS |
+| Redis | TTL, `NX`, Lua/Streams, nil vs. errors |
+| Cassandra | Full partition keys, LWT, paging, row mapping |
+| Neo4j | Constraints, `MERGE`, optional edges, transactions |
+| Cross-store | Authoritative source vs. projections, idempotent redelivery |
+| Isolation | Unique IDs/cleanup, zero order dependencies |
+| CI safety | Zero production credentials/data, bounded resources |
+| Observability | Error codes, `operationId`, source state, diagnostics |
+| Limits acknowledged | Recognizes single-node tests do not prove multi-node SLOs |
 
-## 30. Checklist kiểm tra trước khi đánh dấu integration suite đạt
+## 30. Checklist Before Marking an Integration Suite Complete
 
-- [ ] Test khởi chạy database **server thật**, đúng phiên bản/feature dự kiến.
-- [ ] Container health/readiness được xác nhận qua chức năng database, không chỉ mở TCP.
-- [ ] App/driver lấy đúng mapped host/port từ container, không hardcode localhost cố định.
-- [ ] Schema/index/constraint được provision độc lập với thứ tự JUnit classes.
-- [ ] Test **gọi repository/DAO thực**, không viết một query hoàn toàn khác adapter production.
-- [ ] Có contract cho found/not found/permission denied/timeout/version conflict/indeterminate.
-- [ ] Tests dùng business IDs/tenant keys riêng, không rò state giữa cases.
-- [ ] MongoDB BSON/POJO mapping, unique index, CAS và transaction rollback được kiểm.
-- [ ] MongoDB transaction suite có replica-set topology hỗ trợ và phân biệt lỗi trước/sau commit.
-- [ ] Redis nil/cache miss khác timeout/NOPERM, TTL được test bằng bounded polling.
-- [ ] Redis Lua/pipeline/Streams test replay đúng operationId, không double effects.
-- [ ] Cassandra schema từ access patterns, LWT `[applied]` và paging nhiều trang được kiểm.
-- [ ] Cassandra counter/TTL/consistency có cảnh báo phạm vi single-node.
-- [ ] Neo4j constraint, MERGE, optional relationships, tenant scope, rollback được kiểm.
-- [ ] Có ít nhất một concurrency test hai workers trên **cùng target thực**.
-- [ ] Có test “commit rồi mất checkpoint” và thiết kế cho unknown commit.
-- [ ] Cross-store outbox/projection dùng source version và idempotent redelivery.
-- [ ] Eventual consistency có bounded Awaitility và logs/receipts khi timeout.
-- [ ] Phân biệt environment/test-infra failure với business assertion failure.
-- [ ] Không thực hiện destructive negative tests trên DB production/shared.
-- [ ] Credentials, TLS, ACL/RBAC được test nếu là một phần production contract.
-- [ ] Client/session/cursor/background workers được đóng đúng vòng đời.
-- [ ] Test logs không ghi raw secrets, tokens hoặc dữ liệu PII.
-- [ ] CI pin image versions, đủ resource và có cleanup/reproducibility strategy.
-- [ ] Multi-node/failover/performance claims chỉ đưa ra khi đã có test topology/tải phù hợp.
+- [ ] Tests launch **real database servers** matching target versions and features.
+- [ ] Container health/readiness verified via database functionality, not open TCP ports alone.
+- [ ] App/driver reads dynamically mapped host/port from container APIs rather than hardcoding localhost.
+- [ ] Schemas/indexes/constraints provisioned independently of JUnit class order.
+- [ ] Tests **invoke real repositories/DAOs**, not completely separate test queries differing from production adapters.
+- [ ] Contracts cover found, not found, permission denied, timeout, version conflict, and indeterminate.
+- [ ] Tests use distinct business IDs/tenant keys with zero cross-case state leakage.
+- [ ] MongoDB BSON/POJO mapping, unique indexes, CAS, and transaction rollbacks tested.
+- [ ] MongoDB transaction suite uses a supported replica-set topology and separates pre- vs. post-commit failures.
+- [ ] Redis nil/cache miss separated from timeout/`NOPERM`; TTL tested via bounded polling.
+- [ ] Redis Lua/pipeline/Streams tests replay with exact `operationId` and zero double effects.
+- [ ] Cassandra schemas derived from access patterns; LWT `[applied]` and multi-page paging verified.
+- [ ] Cassandra counters/TTL/consistency include single-node scope caveats.
+- [ ] Neo4j constraints, `MERGE`, optional relationships, tenant scopes, and rollbacks verified.
+- [ ] At least one concurrency test runs two workers against the **same real target**.
+- [ ] Tested "commit then lost checkpoint" and designed for unknown commits.
+- [ ] Cross-store outbox/projections enforce source versions and idempotent redelivery.
+- [ ] Eventual consistency uses bounded Awaitility and logs/receipts on timeout.
+- [ ] Environment/test-infra failures distinguished cleanly from business assertion failures.
+- [ ] Zero destructive negative tests executed against production/shared DBs.
+- [ ] Credentials, TLS, and ACLs/RBAC tested whenever part of the production contract.
+- [ ] Clients/sessions/cursors/background workers closed per proper lifecycles.
+- [ ] Test logs redact raw secrets, tokens, and PII.
+- [ ] CI pins image versions, allocates sufficient resources, and maintains cleanup/reproducibility.
+- [ ] Multi-node/failover/performance claims backed by matching topology/load tests.
 
-## 31. Tổng kết và tài liệu tham khảo
+## 31. Summary and References
 
-**Integration test có giá trị khi nó kiểm chứng đúng phần sự thật mà mock không thể biết.** Với Java và các kho NoSQL:
+**Integration tests earn their keep by verifying the truths mocks cannot know.** For Java and NoSQL stores:
 
-1. **MongoDB:** kiểm tra driver/BSON, compound business keys, unique index, optimistic locking, replica-set transaction và outbox semantics.
-2. **Redis:** kiểm tra GET/SET/TTL, nil vs timeout, atomic Lua, Streams redelivery, ACL và cluster behavior *khi môi trường hỗ trợ*.
-3. **Cassandra:** kiểm tra CQL schema, full partition key, LWT `[applied]`, paging, consistency/TTL; multi-node tests là một lớp khác.
-4. **Neo4j:** kiểm tra Cypher, unique constraints, `MERGE`, optional relationships, graph cardinality và managed transaction rollback.
-5. **Cross-store:** kiểm tra authoritative source, projection lag, idempotent replay, per-target receipts và recovery; không suy mọi writes có một distributed transaction.
-6. **Quy trình:** Testcontainers giúp reproducibility và lifecycle, nhưng không thay test contracts, fixture isolation, security, test topology hoặc operational evidence.
+1. **MongoDB:** test driver/BSON, compound business keys, unique indexes, optimistic locking, replica-set transactions, and outbox semantics.
+2. **Redis:** test `GET`/`SET`/TTL, nil vs. timeouts, atomic Lua, Streams redelivery, ACLs, and cluster behavior *where supported*.
+3. **Cassandra:** test CQL schemas, full partition keys, LWT `[applied]`, paging, and consistency/TTL; multi-node tests form a separate tier.
+4. **Neo4j:** test Cypher, unique constraints, `MERGE`, optional relationships, graph cardinality, and managed transaction rollbacks.
+5. **Cross-store:** test authoritative sources, projection lag, idempotent replays, per-target receipts, and recovery without assuming one distributed transaction.
+6. **Process:** Testcontainers provides reproducibility and lifecycle management, yet never replaces test contracts, fixture isolation, security, topology testing, or operational evidence.
 
-### Tài liệu chính thức để đối chiếu theo phiên bản
+### Official Documentation for Version Verification
 
-- [Testcontainers for Java](https://java.testcontainers.org/): container lifecycle, JUnit 5, modules, networking và CI.
-- [Testcontainers — MongoDB Module](https://java.testcontainers.org/modules/databases/mongodb/): MongoDBContainer và replica set URL.
-- [Testcontainers — Cassandra Module](https://java.testcontainers.org/modules/databases/cassandra/): CassandraContainer và Java Driver connection.
-- [Testcontainers — Neo4j Module](https://java.testcontainers.org/modules/databases/neo4j/): Neo4jContainer và driver connection.
-- [Testcontainers — Toxiproxy Module](https://java.testcontainers.org/modules/toxiproxy/): fault injection qua network proxy.
-- [JUnit 5 User Guide](https://docs.junit.org/current/user-guide/): Jupiter annotations, extensions, tags và assertions.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` và dynamic connections.
-- [Spring Framework — DynamicPropertySource](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html): inject dynamic properties vào test ApplicationContext.
-- [MongoDB Java Sync Driver](https://www.mongodb.com/docs/drivers/java/sync/current/): CRUD, transactions, indexes và error semantics.
-- [Spring Data MongoDB Reference](https://docs.spring.io/spring-data/mongodb/reference/): repositories, mapping và reactive support.
-- [Redis Lettuce Reference](https://redis.github.io/lettuce/): Redis client API và lifecycle.
-- [Redis Documentation](https://redis.io/docs/latest/): TTL, ACL, Lua, Streams, Cluster.
-- [Apache Cassandra Java Driver](https://apache.github.io/cassandra-java-driver/4.19.0/): prepared queries, idempotence, LWT và paging.
-- [Neo4j Java Driver Manual](https://neo4j.com/docs/java-manual/current/): sessions, transactions, query results.
-- [Awaitility](https://github.com/awaitility/awaitility): bounded polling cho asynchronous assertions.
+- [Testcontainers for Java](https://java.testcontainers.org/): container lifecycles, JUnit 5, modules, networking, and CI.
+- [Testcontainers — MongoDB Module](https://java.testcontainers.org/modules/databases/mongodb/): `MongoDBContainer` and replica set URLs.
+- [Testcontainers — Cassandra Module](https://java.testcontainers.org/modules/databases/cassandra/): `CassandraContainer` and Java Driver connections.
+- [Testcontainers — Neo4j Module](https://java.testcontainers.org/modules/databases/neo4j/): `Neo4jContainer` and driver connections.
+- [Testcontainers — Toxiproxy Module](https://java.testcontainers.org/modules/toxiproxy/): fault injection via network proxies.
+- [JUnit 5 User Guide](https://docs.junit.org/current/user-guide/): Jupiter annotations, extensions, tags, and assertions.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` and dynamic connections.
+- [Spring Framework — DynamicPropertySource](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html): injecting dynamic properties into test `ApplicationContext`s.
+- [MongoDB Java Sync Driver](https://www.mongodb.com/docs/drivers/java/sync/current/): CRUD, transactions, indexes, and error semantics.
+- [Spring Data MongoDB Reference](https://docs.spring.io/spring-data/mongodb/reference/): repositories, mapping, and reactive support.
+- [Redis Lettuce Reference](https://redis.github.io/lettuce/): Redis Java client APIs and lifecycles.
+- [Redis Documentation](https://redis.io/docs/latest/): TTL, ACLs, Lua, Streams, Cluster.
+- [Apache Cassandra Java Driver](https://apache.github.io/cassandra-java-driver/4.19.0/): prepared queries, idempotence, LWT, and paging.
+- [Neo4j Java Driver Manual](https://neo4j.com/docs/java-manual/current/): sessions, transactions, and query results.
+- [Awaitility](https://github.com/awaitility/awaitility): bounded polling for asynchronous assertions.
 
-**Thông điệp cuối:** *Một bài kiểm thử tích hợp tốt không chỉ chứng minh database có thể khởi động; nó chứng minh ứng dụng đọc/ghi đúng bằng driver thật, xử lý đúng ranh giới giao dịch và lỗi, không lộ dữ liệu giữa tenants, và có cách khôi phục khi kết quả của một thao tác chưa xác định.*
+**Final takeaway:** *A good integration test does more than prove a database can boot; it proves the application reads and writes accurately through real drivers, handles transaction and error boundaries cleanly, prevents cross-tenant data leaks, and recovers safely when an operation's outcome is uncertain.*

@@ -1,773 +1,773 @@
-# Phục hồi lưu lượng từng bước và theo dõi tín hiệu bất thường
+# Phased Traffic Recovery and Monitoring Anomalous Signals
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao **đưa traffic trở lại 100% ngay sau khi API xanh** có thể tái kích hoạt sự cố; phân biệt khôi phục hạ tầng, khôi phục năng lực xử lý và khôi phục lưu lượng người dùng.
-- Thiết kế kế hoạch **ramp traffic theo từng nấc** với phạm vi, tỷ lệ, cohort, thời gian quan sát, điều kiện tăng/giữ/dừng/rollback, người phê duyệt và đường quay lại trạng thái an toàn.
-- Chọn và kết hợp **tín hiệu sớm** (saturation, queue age, retry, dependency, pool wait) với **tín hiệu kết quả** (business SLI, latency người dùng, correctness, accessibility), không để một biểu đồ xanh quyết định thay toàn bộ.
-- Thiết lập baseline và phát hiện bất thường theo vùng, tenant tier, route, phiên bản, canary/stable và thời điểm; hiểu giới hạn của ngưỡng tĩnh, tỷ lệ gộp, mẫu nhỏ và dữ liệu thiếu.
-- Kiểm soát các rủi ro khi tăng tải: autoscaling lag, connection pool, cache cold start, retry storm, queue backlog, session stickiness, shared dependencies, cross-region spillover và idempotency.
-- Điều phối thay đổi trong **Incident Command**, ghi nhận T_apply/T_effective, theo dõi sau từng nấc, quyết định rollback dựa trên guardrails và truyền thông đúng trạng thái.
-- Chuyển kết quả vào runbook, dashboard, alert, postmortem không đổ lỗi và game day để cải thiện năng lực **DEVOPS_INCIDENT_MANAGEMENT**.
+- Explain why **returning traffic to 100% as soon as APIs turn green** can re-trigger an incident; distinguish infrastructure restoration, processing capacity restoration, and user traffic recovery.
+- Design a **stepped traffic ramp plan** specifying scope, rates, cohorts, observation windows, advance/hold/stop/rollback conditions, approvers, and safe fallback paths.
+- Select and combine **leading signals** (saturation, queue age, retries, dependencies, pool wait) with **outcome signals** (business SLI, user latency, correctness, accessibility) rather than letting one green chart make the call.
+- Establish baselines and detect anomalies by region, tenant tier, route, version, canary/stable, and time of day; understand limits of static thresholds, aggregate rates, small samples, and missing data.
+- Control load-increase risks: autoscaling lag, connection pools, cache cold starts, retry storms, queue backlogs, session stickiness, shared dependencies, cross-region spillover, and idempotency.
+- Coordinate changes in **Incident Command**, log `T_apply`/`T_effective`, monitor each step, execute guardrail-driven rollbacks, and communicate status accurately.
+- Feed findings into runbooks, dashboards, alerts, blameless postmortems, and game days to strengthen **DEVOPS_INCIDENT_MANAGEMENT**.
 
-## 1. Vì sao phải phục hồi lưu lượng theo từng bước?
+## 1. Why Recover Traffic in Stages?
 
-Một dịch vụ thanh toán gặp sự cố quá tải DB. Đội đã load-shed phần lớn request, chuyển một phần traffic sang region dự phòng, giảm retry và khởi động lại worker. Sau vài phút, API trả 2xx, pods `Ready`, CPU thấp. Nếu lập tức chuyển toàn bộ traffic về, có thể xảy ra:
+A payment service suffered database overload. The team shed most requests, shifted partial traffic to a backup region, throttled retries, and restarted workers. Within minutes, the API returns 2xx, pods are `Ready`, and CPU is low. Shifting all traffic back immediately risks:
 
-- DB connection pool chưa tăng kịp; hàng đợi truy vấn tăng và p99 latency vọt lên.
-- Cache lạnh khiến read traffic dồn về DB nguồn.
-- Worker chưa drain xong backlog cũ; traffic mới cộng thêm khiến oldest message age tăng nhanh.
-- Retry từ client và gateway nhân request lên nhiều lần, tạo **retry storm**.
-- Region dự phòng tiếp tục giữ session cũ trong khi region chính nhận thêm traffic mới, dẫn đến tải không cân bằng.
-- Một dependency bên ngoài chưa phục hồi đủ capacity dù status page đã báo operational.
+- DB connection pools fail to scale fast enough; query queues back up and p99 latency spikes.
+- Cold caches send read traffic directly to the primary DB.
+- Workers have not drained old backlogs; new traffic pushes oldest message age sharply upward.
+- Client and gateway retries multiply request counts, creating a **retry storm**.
+- The backup region holds existing sessions while the primary region receives new load, creating unbalanced pressure.
+- An external dependency lacks capacity headroom even though its status page says operational.
 
-**API xanh ở tải thấp** chỉ chứng minh một phần năng lực hiện tại. Phục hồi lưu lượng là một thay đổi tải có tác động lên toàn bộ dependency graph; mỗi nấc phải chứng minh hệ thống chịu được thêm tải **mà không làm user outcome, dữ liệu hoặc an toàn suy giảm**.
+**A green API at low load** proves only partial current capacity. Traffic recovery is a load change across the entire dependency graph; every step must prove the system absorbs added traffic **without degrading user outcomes, data, or safety**.
 
-Trong chương **Phục hồi dịch vụ** của **DEVOPS_INCIDENT_MANAGEMENT**, đội cần tách các mốc:
+In the **Service Recovery** chapter of **DEVOPS_INCIDENT_MANAGEMENT**, teams separate milestones:
 
-1. **Mitigation có hiệu lực:** biện pháp giảm tác động như load shedding, circuit breaker, route shift hoặc rollback đang hoạt động.
-2. **Năng lực kỹ thuật ổn định ở tải hạn chế:** service nhận và xử lý được traffic trong phạm vi hiện tại.
-3. **Phục hồi lưu lượng từng phần:** tăng dần lượng người dùng/operations trên đường xử lý đã kiểm tra.
-4. **Phục hồi lưu lượng đầy đủ trong phạm vi:** tải đại diện được phục vụ qua các cửa sổ và gates đã thống nhất.
-5. **Đóng incident/bàn giao:** IC ghi quyết định, truyền thông và chuyển phần tồn đọng cho owner.
+1. **Mitigation effective:** protections like load shedding, circuit breakers, route shifts, or rollbacks are active.
+2. **Technical capacity stable at limited load:** service accepts and processes traffic within current bounds.
+3. **Partial traffic recovery:** gradually increasing users/operations along verified paths.
+4. **Full in-scope traffic recovery:** representative load served across agreed windows and gates.
+5. **Incident closure / handoff:** IC logs decisions, communicates, and hands off remaining backlog to owners.
 
-> **Nguyên tắc:** Mỗi lần tăng traffic là một thay đổi vận hành có rủi ro. Chỉ tăng khi bằng chứng của nấc hiện tại đủ trưởng thành, headroom và guardrails còn đạt, và đường rollback vẫn sẵn sàng.
+> **Principle:** Every traffic increase is a risky operational change. Advance only once current-step evidence matures, headroom and guardrails pass, and rollback paths remain ready.
 
-### 1.1. Phân biệt các cách giảm tải và phục hồi
+### 1.1. Comparing Load-Reduction and Recovery Mechanisms
 
-| Cơ chế | Tác dụng khi incident | Điều cần kiểm tra trước khi phục hồi |
+| Mechanism | Effect During Incident | What to Check Before Restoring |
 | --- | --- | --- |
-| **Load shedding/admission control** | Từ chối hoặc giới hạn request để bảo vệ hệ thống | Offered load, rejected logical intents, khả năng nhận tải trở lại |
-| **Rate limit** | Giới hạn tốc độ theo user/tenant/key | Quota, burst, fairness và tác động khách hàng |
-| **Circuit breaker** | Ngừng gọi dependency đang lỗi | Dependency đã khỏe theo hành trình thật chưa; half-open probes an toàn |
-| **Traffic shifting/failover** | Chuyển request sang region/cluster khác | Capacity, data locality, replication, routing và session behavior |
-| **Rollback** | Đưa code/config về trạng thái trước | Schema/message compatibility, flag, client và worker version |
-| **Feature disable/degraded mode** | Tắt một chức năng để giữ chức năng cốt lõi | Điều kiện bật lại, data integrity và nhóm người dùng bị hạn chế |
-| **Queue pause/backpressure** | Hạn chế producer/consumer để bảo vệ downstream | Backlog, oldest age, drain rate, retry/DLQ và side effects |
+| **Load shedding / admission control** | Rejects or limits requests to protect the system | Offered load, rejected logical intents, capacity to absorb load |
+| **Rate limit** | Caps rate per user/tenant/key | Quotas, bursts, fairness, customer impact |
+| **Circuit breaker** | Stops calling failing dependency | Whether dependency is healthy on real journeys; safe half-open probes |
+| **Traffic shifting / failover** | Routes requests to another region/cluster | Capacity, data locality, replication, routing, session behavior |
+| **Rollback** | Reverts code/config to prior state | Schema/message compatibility, flags, client and worker versions |
+| **Feature disable / degraded mode** | Turns off one feature to protect core journeys | Re-enable criteria, data integrity, restricted user cohorts |
+| **Queue pause / backpressure** | Throttles producers/consumers to protect downstream | Backlog, oldest age, drain rate, retries/DLQs, side effects |
 
-Các cơ chế có thể phối hợp. Đừng bật lại tất cả cùng lúc chỉ vì dashboard tổng hợp xanh; cần biết cơ chế nào đã hạn chế traffic và **phần traffic nào đang thực sự được phục vụ**.
+Mechanisms often work together. Never turn everything back on simultaneously just because an aggregate dashboard is green; know which controls limited traffic and **which share of demand is actually served**.
 
-### 1.2. Ramp traffic khác với ramp deployment
+### 1.2. Traffic Ramping Differs from Deployment Ramping
 
-- **Deployment ramp:** tăng số instance/phiên bản nhận traffic hoặc số vùng được rollout.
-- **Traffic ramp:** tăng tỷ lệ logical requests/users được định tuyến tới một đường xử lý, region, pool hay feature.
-- **Capacity ramp:** tăng worker/concurrency/connection hoặc tài nguyên phục vụ.
-- **Feature ramp:** bật một khả năng cho cohort ngày càng rộng.
+- **Deployment ramp:** increasing how many instances/versions or regions run new code.
+- **Traffic ramp:** increasing the share of logical requests/users routed to a path, region, pool, or feature.
+- **Capacity ramp:** increasing workers, concurrency, connections, or compute resources.
+- **Feature ramp:** enabling a capability for progressively wider cohorts.
 
-Bốn việc này có thể xảy ra cùng nhau nhưng **không tương đương**. Tăng worker concurrency có thể làm DB quá tải dù traffic không đổi; tăng traffic share có thể không làm số request tăng nếu tổng demand đang giảm. Runbook cần ghi rõ **đại lượng đang được thay đổi và nơi đo hiệu lực thực tế**.
+These four can happen together yet **are not equivalent**. Raising worker concurrency can overload a DB even with flat traffic; raising traffic weight might not raise request counts if total demand falls. Runbooks must state **which quantity is changing and where effective impact is measured**.
 
-## 2. Thiết kế kế hoạch ramp trước khi thay đổi
+## 2. Designing a Ramp Plan Before Making Changes
 
-### 2.1. Xác định mục tiêu và phạm vi
+### 2.1. Define Objectives and Scope
 
-Trước khi tăng traffic, IC và remediation lead cần trả lời:
+Before raising traffic, the IC and remediation lead must answer:
 
-- **Đang phục hồi đường nào?** Region, cluster, route, API version, worker pool, feature hay dependency?
-- **Nhóm nào sẽ được chuyển?** Canary cohort, tenant tier, client, region hoặc tỷ lệ logical operations.
-- **Traffic hiện ở đâu?** Region dự phòng, stable pool, queue, retry buffer hay đang bị load-shed?
-- **Mục tiêu của nấc này là gì?** Kiểm tra capacity, freshness, user journey, dependency, hay mở rộng phục vụ?
-- **Tổng tải dự kiến là bao nhiêu?** New traffic + backlog drain + retries + background jobs + synthetic.
-- **Có thể dừng và quay lại trạng thái trước không?** Ai có quyền, thao tác mất bao lâu, session/job in-flight sẽ ra sao?
-- **Hard safety gates là gì?** Không mất/nhân đôi payment, không lộ tenant, không ghi sai dữ liệu, không tạo retry storm.
+- **Which path is recovering?** Region, cluster, route, API version, worker pool, feature, or dependency?
+- **Which cohort moves next?** Canary cohort, tenant tier, client, region, or share of logical operations.
+- **Where is traffic currently?** Backup region, stable pool, queues, retry buffers, or load-shed?
+- **What is this step testing?** Capacity, freshness, user journeys, dependencies, or expanding service?
+- **What is the total expected load?** New traffic + backlog drain + retries + background jobs + synthetics.
+- **Can we stop and revert?** Who holds authority, how fast does it execute, and what happens to in-flight sessions/jobs?
+- **What are the hard safety gates?** No lost/duplicate payments, no tenant leaks, no corrupted writes, no retry storms.
 
-Không dùng “tăng 10%” nếu chưa biết đó là **10% tổng traffic**, 10% traffic hiện tại, 10% tenants hay 10% instances. Tỷ lệ và denominator phải viết rõ trong change log.
+Never say "increase 10%" without specifying **10% of total traffic**, 10% of current traffic, 10% of tenants, or 10% of instances. Percentages and denominators must appear explicitly in the change log.
 
-### 2.2. Chọn đơn vị ramp phù hợp
+### 2.2. Choosing the Right Ramp Unit
 
-| Đơn vị | Khi hữu ích | Cạm bẫy |
+| Unit | When Useful | Pitfalls |
 | --- | --- | --- |
-| **Traffic percentage** | L7 routing, weighted target, canary | DNS/cache/session stickiness khiến tỷ lệ thực khác cấu hình |
-| **Cohort/tenant allowlist** | Khách test/nhóm rủi ro thấp hoặc có owner | Một tenant enterprise có workload lớn hơn hàng nghìn tenant nhỏ |
-| **Region/zone** | Phục hồi failover hoặc data locality | Chuyển vùng có thể tạo spillover và cross-region latency |
-| **Logical operations/sec** | Admission control, worker capacity | Retries không được đếm thành logical demand |
-| **Worker concurrency** | Drain queue hoặc xử lý async | Tăng concurrency có thể gây DB/provider saturation |
-| **Feature exposure** | Mở lại chức năng đã tắt | Flag ON không chứng minh outcome tốt |
+| **Traffic percentage** | L7 routing, weighted targets, canaries | DNS/cache/session stickiness skews actual share vs. config |
+| **Cohort / tenant allowlist** | Test customers, low-risk or owned groups | One enterprise tenant can exceed thousands of small tenants |
+| **Region / zone** | Failover recovery or data locality | Shifting regions can trigger spillover and cross-region latency |
+| **Logical operations/sec** | Admission control, worker capacity | Retries must not count as logical demand |
+| **Worker concurrency** | Queue draining or async processing | Higher concurrency can saturate DBs or providers |
+| **Feature exposure** | Re-enabling disabled features | Flag ON does not prove good outcomes |
 
-Có thể kết hợp nhiều đơn vị, ví dụ “5% logical checkout intents của cohort web-standard tại region A qua v5.1, giữ traffic enterprise trên stable”. Phải bảo đảm **assignment ổn định và có thể kiểm tra**.
+Units can be combined—for example, "5% of logical checkout intents for web-standard cohort in region A on v5.1, keeping enterprise on stable." Ensure **stable, auditable assignment**.
 
-### 2.3. Định nghĩa các nấc tăng
+### 2.3. Defining Ramp Steps
 
-Một lịch ramp minh họa:
+An illustrative ramp schedule:
 
-| Nấc | Traffic share mục tiêu | Mục tiêu kiểm tra |
+| Step | Target Traffic Share | Verification Focus |
 | --- | ---: | --- |
-| 0 | 0% trên đường vừa phục hồi | Baseline/health probes và test tenant |
-| 1 | 1% | Xác minh route, auth, dữ liệu, guardrails |
-| 2 | 5% | Kiểm tra lỗi sớm, retry, pool và tail latency |
-| 3 | 10% | Xác nhận user SLI và tải nền bắt đầu ổn định |
-| 4 | 25% | Đánh giá queue, dependency, cache và capacity |
-| 5 | 50% | Kiểm tra hành vi dưới tải có ý nghĩa |
-| 6 | 75% | Kiểm tra gần tải bình thường và spillover |
-| 7 | 100% | Xác nhận full traffic trong phạm vi, giữ enhanced monitoring |
+| 0 | 0% on newly restored path | Baseline/health probes and test tenants |
+| 1 | 1% | Verify routes, auth, data paths, and guardrails |
+| 2 | 5% | Check early errors, retries, pools, and tail latency |
+| 3 | 10% | Confirm user SLIs and steady background load |
+| 4 | 25% | Evaluate queues, dependencies, caches, and capacity |
+| 5 | 50% | Test behavior under substantial load |
+| 6 | 75% | Check near-normal load and spillover |
+| 7 | 100% | Verify full in-scope traffic; retain enhanced monitoring |
 
-Đây **không phải tỷ lệ bắt buộc**. Một dịch vụ có thể cần 0,1% rồi 1%, hoặc bước lớn hơn nếu rủi ro thấp và cơ chế routing tin cậy. Các thao tác tiền tệ, dữ liệu quan trọng hoặc dịch vụ có dependency mong manh nên dùng bước nhỏ hơn, kiểm tra an toàn chặt hơn. Bước tăng phải theo **risk, capacity, sample size và khả năng rollback**, không theo thói quen.
+These are **not mandatory percentages**. A service might need 0.1% then 1%, or larger jumps if risk is low and routing is reliable. Financial flows, critical data, or fragile dependencies call for smaller steps and tighter safety checks. Step sizing must reflect **risk, capacity, sample size, and rollback speed**—not habit.
 
-### 2.4. Quy tắc tăng, giữ, dừng và rollback
+### 2.4. Rules for Advance, Hold, Stop, and Rollback
 
-| Quyết định | Khi nào | Hành động |
+| Decision | When | Action |
 | --- | --- | --- |
-| **ADVANCE** | Mọi gate của nấc hiện tại đạt, cohort đủ hạn, không có anomaly chưa giải thích | Tăng đúng một nấc, ghi T_apply/T_effective |
-| **HOLD** | Chỉ số chưa đủ mẫu, telemetry lag, trend không rõ hoặc dependency đang dao động | Giữ tỷ lệ hiện tại, thu thêm bằng chứng, không tăng |
-| **STOP/ABORT** | Guardrail vi phạm hoặc có tín hiệu nguy hiểm | Dừng tăng traffic, cô lập cohort/feature hoặc ngừng ramp |
-| **ROLLBACK** | Tác động xấu có liên quan nấc mới, đường quay lại an toàn và được policy cho phép | Trả traffic về mức trước, xác minh hiệu lực và hậu quả |
-| **RE-PLAN** | Root cause/assumption thay đổi, capacity hoặc dữ liệu không đáp ứng | Cập nhật kế hoạch, owner, gate và điều kiện bắt đầu lại |
+| **ADVANCE** | All current-step gates pass, cohort mature, no unexplained anomalies | Increase by exactly one step; log `T_apply`/`T_effective` |
+| **HOLD** | Insufficient samples, telemetry lag, unclear trend, or oscillating dependency | Hold current level, collect evidence, do not increase |
+| **STOP / ABORT** | Guardrail breached or dangerous signal appears | Halt ramp, isolate cohort/feature, or stop ramping |
+| **ROLLBACK** | Adverse impact linked to new step, safe fallback exists and policy permits | Revert traffic to prior level; verify effect and fallout |
+| **RE-PLAN** | Root cause/assumptions shifted, or capacity/data insufficient | Update plan, owners, gates, and restart criteria |
 
-**Không coi HOLD là thất bại.** Khi thiếu bằng chứng, giữ nấc hiện tại thường an toàn hơn tăng thêm. Khi có rủi ro data/security hard gate, hành động giảm tác động theo quy trình ngay, không đợi đủ cửa sổ SLI.
+**Never treat HOLD as failure.** When evidence is thin, holding steady is usually safer than pushing higher. When data/security hard gates trigger, mitigate immediately per policy without waiting for SLI windows.
 
-## 3. Xây dựng recovery gates trước mỗi nấc
+## 3. Setting Recovery Gates Before Every Step
 
-### 3.1. Tín hiệu cần theo dõi
+### 3.1. Signals to Track
 
-| Nhóm tín hiệu | Ví dụ | Vai trò trong quyết định |
+| Signal Group | Examples | Role in Decisions |
 | --- | --- | --- |
-| **User/business outcome** | Logical completion, checkout on-time, refund outcome, login journey | Chứng minh người dùng làm được việc cần làm |
-| **Error/availability** | 5xx, timeout, rejected requests, circuit opens | Phát hiện lỗi sớm theo route/region |
-| **Latency/tail** | p50/p95/p99, end-to-end deadline | Phát hiện trải nghiệm suy giảm trước khi timeout tăng |
-| **Saturation/headroom** | CPU, memory, DB pool wait, file descriptors, thread pool | Xác định còn sức chứa cho nấc tiếp theo |
-| **Queue/backlog** | Ready/in-flight/DLQ, oldest age, drain rate | Phát hiện công việc cũ bị kẹt hoặc backlog tăng |
-| **Retry/amplification** | Retry attempts/logical operation, timeout retries, redelivery | Nhận biết tải tự khuếch đại |
-| **Dependency** | Provider errors/latency, DNS, connection, rate limit | Kiểm tra đường phụ thuộc |
-| **Data correctness/freshness** | Duplicate, unknown outcomes, ledger reconciliation, CDC lag | Bảo vệ trạng thái nghiệp vụ |
-| **Security/access** | Unauthorized access, false deny, tenant isolation | Hard safety gate |
-| **Observability quality** | Scrape health, missing series, ingest lag, sampling/drop | Đánh giá liệu có thể tin vào kết luận |
+| **User / business outcome** | Logical completion, checkout on-time, refund outcome, login journey | Proves users can accomplish tasks |
+| **Error / availability** | 5xx, timeouts, rejected requests, circuit opens | Catches early errors by route/region |
+| **Latency / tail** | p50/p95/p99, deadline breaches, tail by route/region | Catches UX degradation before timeouts spike |
+| **Saturation / headroom** | CPU, memory, DB pool wait, file descriptors, thread pools | Gauges headroom for the next step |
+| **Queue / backlog** | Ready/in-flight/DLQ, oldest age, drain rate | Detects stuck older work or growing backlogs |
+| **Retry / amplification** | Retry attempts/logical operation, timeout retries, redeliveries | Identifies self-amplifying load |
+| **Dependency** | Provider errors/latency, DNS, connections, rate limits | Monitors external/downstream paths |
+| **Data correctness / freshness** | Duplicates, unknown outcomes, ledger reconciliation, CDC lag | Protects business state |
+| **Security / access** | Unauthorized access, false denies, tenant isolation | Hard safety gate |
+| **Observability quality** | Scrape health, missing series, ingest lag, sampling/drops | Determines whether conclusions are trustworthy |
 
-Không phải mọi metric đều là gate cho mọi dịch vụ. Chọn **tín hiệu có mối liên hệ với cơ chế gây incident** và hành trình người dùng, cùng một số guardrails bảo vệ chung.
+Not every metric serves as a gate for every service. Pick **signals tied to the incident mechanism** and user journeys, plus core protective guardrails.
 
-### 3.2. Tín hiệu dẫn dắt và tín hiệu kết quả
+### 3.2. Leading Signals vs. Outcome Signals
 
-- **Leading/early signals:** CPU/pool wait tăng, queue oldest age bắt đầu đi lên, retries/logical operation tăng, dependency p99 xấu, memory pressure. Chúng cảnh báo trước khi user SLI giảm sâu.
-- **Lagging/outcome signals:** checkout thất bại, đơn không xác nhận đúng hạn, người dùng gặp timeout, refund unknown, tỷ lệ hỗ trợ ticket tăng. Chúng cho biết tác động đã đến người dùng.
-- **Safety signals:** duplicate side effect, unauthorized access, state mismatch, data loss. Một phát hiện có thể đủ để dừng nấc, dù tỷ lệ thành công trung bình còn tốt.
+- **Leading / early signals:** rising CPU/pool wait, climbing queue oldest age, rising retries/logical operation, worsening dependency p99, memory pressure. These warn before user SLIs drop sharply.
+- **Lagging / outcome signals:** failed checkouts, unconfirmed orders past deadline, user timeouts, refund unknowns, rising support tickets. These show impact reaching users.
+- **Safety signals:** duplicate side effects, unauthorized access, state mismatches, data loss. A single finding can halt a step even while average completion looks high.
 
-Một ramp an toàn không đợi user impact lớn mới dừng; cũng không rollback chỉ vì CPU tăng nhẹ nếu còn headroom, SLI ổn định và ngưỡng đã được định nghĩa theo tải. Phải hiểu **mối quan hệ giữa early signal và outcome** qua baseline, load test, incident history và policy.
+Safe ramping neither waits for massive user harm to stop, nor rolls back over a minor CPU uptick if headroom remains, SLIs hold, and load-scaled thresholds allow it. Know **how leading signals map to outcomes** using baselines, load tests, incident history, and policy.
 
-### 3.3. Recovery gate minh họa
+### 3.3. Illustrative Recovery Gates
 
-| Gate | Điều kiện ví dụ | Quyết định nếu vi phạm |
+| Gate | Example Condition | Action If Breached |
 | --- | --- | --- |
-| Business completion | ≥ 99,0% logical operations hoàn tất đúng hạn trong cohort đã đủ deadline | HOLD/STOP, xem nhóm lỗi |
-| Error rate | Không tăng vượt guardrail so với baseline/threshold được duyệt | HOLD/STOP |
-| p99 latency | Không vượt SLO/guardrail theo route trọng yếu | HOLD, xem tail và dependency |
-| DB pool wait | Dưới ngưỡng an toàn, không tăng liên tục | Không tăng concurrency/traffic |
-| Queue oldest age | Không vượt budget; drain rate ≥ arrival rate khi cần drain | Giữ hoặc giảm producer/worker |
-| Retry amplification | Không tăng bất thường trên mỗi logical operation | Hạn retry, backoff, kiểm tra timeout |
-| Capacity headroom | Đủ dự phòng cho burst, failover và background work | Không mở nấc tiếp |
-| Data correctness | Không phát hiện duplicate/mismatch nguy hiểm | STOP và xử lý theo data incident policy |
-| Authorization | Không có false allow; positive/negative checks đạt | STOP, kích hoạt quy trình security |
-| Telemetry | Đủ coverage, freshness, mẫu và source độc lập | HOLD/UNVERIFIED |
+| Business completion | ≥ 99.0% logical operations finish on time in mature cohort | HOLD/STOP, inspect failing segment |
+| Error rate | Does not exceed guardrail vs. approved baseline/threshold | HOLD/STOP |
+| p99 latency | Within SLO/guardrail for critical routes | HOLD, inspect tail and dependencies |
+| DB pool wait | Below safety cap, not steadily climbing | Do not raise concurrency/traffic |
+| Queue oldest age | Within budget; drain rate ≥ arrival rate when draining | Hold or throttle producers/workers |
+| Retry amplification | No abnormal growth per logical operation | Cap retries, backoff, check timeouts |
+| Capacity headroom | Enough reserve for bursts, failover, and background work | Do not advance to next step |
+| Data correctness | Zero dangerous duplicates/mismatches detected | STOP and follow data incident policy |
+| Authorization | Zero false allows; positive/negative checks pass | STOP, engage security procedures |
+| Telemetry | Sufficient coverage, freshness, samples, and independent source | HOLD/UNVERIFIED |
 
-Các ngưỡng cụ thể phải lấy từ SLO, load profile và chính sách đã phê duyệt. **Không lấy một giá trị CPU chung** (ví dụ dưới 70%) làm điều kiện đủ: CPU thấp có thể do traffic không tới service, trong khi DB hoặc provider đang nghẽn.
+Specific numbers must come from SLOs, load profiles, and approved policies. **Never rely on one generic CPU rule** (like `< 70%`) as sufficient: low CPU can mean traffic never reached the service while the DB or provider is choked.
 
-### 3.4. Gate theo từng nấc có thể khác nhau
+### 3.4. Gates Can Evolve Across Ramp Steps
 
-Ở 1%, mục tiêu có thể là xác minh route, TLS, AuthZ, data path và không có side effect. Ở 25%, cần thêm capacity, queue và dependency. Ở 75–100%, cần chứng minh tải đại diện, autoscaling, failover headroom và không có spillover.
+At 1%, the goal may be verifying routes, TLS, AuthZ, data paths, and zero side effects. At 25%, capacity, queues, and dependencies matter more. At 75–100%, representative load, autoscaling, failover headroom, and zero spillover must be proven.
 
-| Nấc | Kiểm tra bổ sung |
+| Step | Additional Focus |
 | --- | --- |
-| 1–5% | Routing thực tế, đúng cohort, positive/negative auth, basic correctness |
-| 10–25% | Tail latency, retry, DB pool, cache, queue age, downstream rate limit |
+| 1–5% | Actual routing, right cohorts, positive/negative auth, basic correctness |
+| 10–25% | Tail latency, retries, DB pools, caches, queue age, downstream rate limits |
 | 50–75% | Load profile, autoscaling lag, cross-region capacity, backlog drain |
-| 100% | Normal offered load, burst, failover headroom, business SLIs, enhanced monitoring |
+| 100% | Normal offered load, bursts, failover headroom, business SLIs, enhanced monitoring |
 
-Không giảm kiểm tra data/security ở nấc nhỏ. **Một giao dịch sai hoặc lộ dữ liệu ở 1% vẫn là sự cố an toàn**, không phải lỗi có thể bỏ qua vì sample nhỏ.
+Never relax data/security checks at small steps. **One corrupted transaction or data leak at 1% is still a safety incident**, never dismissible due to small samples.
 
-## 4. Thiết lập baseline và nhận diện tín hiệu bất thường
+## 4. Establishing Baselines and Detecting Anomalies
 
-### 4.1. Baseline phải so cùng loại workload
+### 4.1. Baselines Must Match Workload Type
 
-Một baseline có ý nghĩa thường xét:
+A meaningful baseline matches:
 
-- Cùng route/hành trình và đơn vị logical operation.
-- Cùng region/tenant tier/client/version nếu các chiều này ảnh hưởng.
-- Cùng khung giờ hoặc chu kỳ có tải tương tự (weekday, giờ cao điểm, batch).
-- Cùng traffic mix, payload size, request complexity và dependency.
-- Cùng trạng thái feature flags, cache warmness, autoscaling và data freshness.
-- Cùng semantics của metric, sampling, histogram buckets và telemetry pipeline.
+- Same route/journey and logical operation unit.
+- Same region/tenant tier/client/version where these affect behavior.
+- Same time of day or load cycle (weekday, peak hours, batch windows).
+- Same traffic mix, payload sizes, request complexity, and dependencies.
+- Same feature flag states, cache warmness, autoscaling, and data freshness.
+- Same metric semantics, sampling, histogram buckets, and telemetry pipeline.
 
-Không so p99 của 100 request nhẹ ở canary với p99 của 100.000 request có payload lớn ở stable rồi kết luận canary tốt hơn. Nếu không có baseline tương đương, ghi rõ **mức bất định** và ưu tiên SLO/guardrail cùng các phép kiểm độc lập.
+Never compare p99 of 100 light canary requests against p99 of 100,000 heavy-payload stable requests and declare canary faster. Without a comparable baseline, state **uncertainty** and lean on SLOs/guardrails and independent checks.
 
-### 4.2. Ngưỡng tĩnh có ích nhưng không đủ
+### 4.2. Static Thresholds Help, Yet Are Insufficient
 
-Một alert như `p99 > 800 ms` dễ hiểu, nhưng có thể:
+An alert like `p99 > 800 ms` is intuitive, yet can:
 
-- Cảnh báo giả ở một route vốn có latency cao hợp lệ.
-- Không phát hiện bất thường khi baseline bình thường chỉ 80 ms nhưng tăng lên 500 ms.
-- Bỏ qua nhóm enterprise chậm nếu metric gộp còn thấp.
-- Không phân biệt một burst 10 giây với xu hướng tăng kéo dài.
-- Bị vô hiệu hóa khi series biến mất hoặc sample quá nhỏ.
+- Page falsely on routes with legitimately higher latency.
+- Miss regressions where normal baseline is 80 ms and spikes to 500 ms.
+- Overlook slow enterprise cohorts hidden inside low aggregate averages.
+- Fail to distinguish a 10-second burst from a sustained upward trend.
+- Go silent when series drop or sample sizes shrink.
 
-Kết hợp **SLO thresholds**, baseline theo nhóm, xu hướng, volume, và hard safety conditions. Đừng thay ngưỡng trong lúc incident chỉ để dashboard chuyển xanh; nếu cần thay đổi phải có owner, lý do, phạm vi và audit.
+Combine **SLO thresholds**, segmented baselines, trends, volumes, and hard safety rules. Never change thresholds mid-incident just to make dashboards green; any adjustment requires an owner, rationale, scope, and audit.
 
-### 4.3. So sánh bằng tỷ lệ và độ lệch tuyệt đối
+### 4.3. Compare Both Ratios and Absolute Deltas
 
-Ví dụ baseline p99 100 ms, sau ramp là 200 ms: tăng 2×. Baseline p99 2 giây, sau ramp là 2,1 giây: tăng 5%. Tỷ lệ phần trăm có thể làm nổi bật nhóm đầu, nhưng nhóm thứ hai có thể đã vi phạm SLO tuyệt đối. Báo cả:
+Suppose baseline p99 is 100 ms and post-ramp is 200 ms: a 2× jump. Or baseline p99 is 2 seconds and post-ramp is 2.1 seconds: a 5% increase. Ratios spotlight the first case, yet the second may already violate an absolute SLO. Report all of:
 
-- Giá trị tuyệt đối và SLO.
-- Độ lệch so baseline (absolute delta).
-- Tỷ lệ so baseline (relative change).
-- Count/volume và khoảng thời gian.
-- Phân nhóm/cửa sổ có tương đương hay không.
+- Absolute value and SLO.
+- Absolute delta vs. baseline.
+- Relative change vs. baseline.
+- Counts/volume and time interval.
+- Whether segments/windows are comparable.
 
-### 4.4. Robust baseline và biến động
+### 4.4. Robust Baselines and Variance
 
-Khi metric biến động mạnh, median và median absolute deviation (MAD) có thể ít nhạy với outliers hơn mean/standard deviation. Ví dụ khái niệm:
+For noisy metrics, median and median absolute deviation (MAD) resist outliers better than mean/standard deviation. Conceptual illustration:
 
 ```text
 median = median(x1, x2, ..., xn)
 MAD = median(|xi - median|)
 
-Một giá trị bất thường có thể được gắn cờ khi:
+An anomalous reading may be flagged when:
   |x_current - median_baseline| > k × MAD
 
-k phải được chọn/kiểm định theo dữ liệu, seasonality và false-positive cost.
-Không dùng công thức này thay cho SLO hoặc hard safety gates.
+k must be tuned/validated against data, seasonality, and false-positive cost.
+Never use this formula in place of SLOs or hard safety gates.
 ```
 
-Nếu MAD = 0 do metric ít biến động hoặc mẫu nhỏ, cần xử lý riêng; không chia cho 0 hay tự coi mọi biến động là outage. Với tỷ lệ có denominator nhỏ, cần xem count và phương pháp thống kê phù hợp thay vì chỉ dùng z-score.
+If MAD = 0 from flat metrics or tiny samples, handle separately rather than dividing by zero or flagging every jitter as an outage. For rates with small denominators, inspect raw counts and appropriate statistical bounds rather than raw z-scores.
 
-### 4.5. Phát hiện bất thường cần biết dữ liệu có tồn tại
+### 4.5. Anomaly Detection Requires Verifying Data Existence
 
-- **No data:** series không có mẫu; có thể không có traffic, target mất hoặc label thay đổi.
-- **Zero:** có mẫu đo hợp lệ và giá trị thực bằng 0.
-- **Stale:** giá trị cuối cũ do scrape/ingest dừng.
-- **Dropped/sampled:** chỉ một phần events được ghi.
-- **Delayed:** outcome chưa đủ deadline hoặc chưa ingest xong.
+- **No data:** series has zero samples; could be no traffic, lost target, or changed labels.
+- **Zero:** valid samples measured an actual value of 0.
+- **Stale:** last value frozen because scraping/ingestion stopped.
+- **Dropped / sampled:** only a fraction of events recorded.
+- **Delayed:** outcomes still before deadline or awaiting ingestion.
 
-Không đổi `absent` thành `0 errors` mà không kiểm tra heartbeat, target health, denominator và pipeline. Khi telemetry không đáng tin, **HOLD** hoặc dùng nguồn kiểm chứng thay thế đã phê duyệt.
+Never turn `absent` into `0 errors` without checking heartbeats, target health, denominators, and pipelines. When telemetry is untrustworthy, **HOLD** or use an approved alternate verification source.
 
-## 5. Kiểm soát tải khi tăng traffic
+## 5. Controlling Load During Traffic Increases
 
-### 5.1. Capacity không phải một con số CPU
+### 5.1. Capacity Is Not Just a CPU Number
 
-Một dịch vụ có thể nghẽn ở:
+A service can bottleneck on:
 
-- **DB connection pool:** số connection tối đa, wait time, lock và transaction duration.
-- **Thread/worker pool:** active workers, queueing, event loop lag, blocked threads.
-- **Memory/GC:** heap pressure, allocation rate, pause time, cache size.
-- **Network/file descriptors:** connection churn, socket exhaustion, DNS/TLS handshakes.
-- **Downstream quotas:** payment provider rate limit, API quota, database IOPS.
-- **Storage:** IOPS, throughput, object-store request rate, KMS limits.
-- **Shared infrastructure:** service mesh, NAT gateway, secrets/identity provider, logging pipeline.
+- **DB connection pools:** max connections, wait times, locks, transaction durations.
+- **Thread / worker pools:** active workers, queueing, event-loop lag, blocked threads.
+- **Memory / GC:** heap pressure, allocation rates, pause times, cache footprints.
+- **Network / file descriptors:** connection churn, socket exhaustion, DNS/TLS handshakes.
+- **Downstream quotas:** payment provider rate limits, API quotas, database IOPS.
+- **Storage:** IOPS, throughput, object-store request rates, KMS limits.
+- **Shared infrastructure:** service mesh, NAT gateways, secrets/identity providers, logging pipelines.
 
-Theo dõi **nút thắt thực sự** và headroom. Tăng traffic 2× không nhất thiết tăng CPU 2×; retries, cache miss, payload và lock contention có thể làm tải tăng phi tuyến.
+Watch **the actual bottleneck** and headroom. Doubling traffic does not necessarily double CPU; retries, cache misses, payloads, and lock contention drive non-linear load growth.
 
-### 5.2. Autoscaling có độ trễ
+### 5.2. Autoscaling Has Lag
 
-Autoscaler có thể cần thời gian để:
+Autoscalers take time to:
 
-1. Thu thập metric và đánh giá policy.
-2. Yêu cầu scheduler cấp tài nguyên.
-3. Pull image, khởi tạo container, warm-up runtime.
-4. Kết nối dependency, mở pool và đăng ký readiness.
-5. Đạt throughput thực tế.
+1. Collect metrics and evaluate scaling policies.
+2. Request scheduler capacity.
+3. Pull images, start containers, warm up runtimes.
+4. Connect to dependencies, open pools, register readiness.
+5. Reach actual steady throughput.
 
-Nếu tăng traffic nhanh hơn tốc độ mở rộng, service bị quá tải **trước khi** instance mới sẵn sàng. Không coi desired replicas bằng actual ready capacity. Ghi riêng `desired`, `scheduled`, `ready`, `serving` và throughput đo được.
+Ramping traffic faster than scaling converges overloads the service **before** new instances help. Never equate desired replicas with ready serving capacity. Track `desired`, `scheduled`, `ready`, `serving`, and measured throughput separately.
 
-### 5.3. Cache cold start và stampede
+### 5.3. Cache Cold Starts and Stampedes
 
-Khi route chuyển về region vừa phục hồi, cache có thể lạnh. Nhiều request cùng lúc miss cache, đẩy tải về DB; nếu hết TTL đồng loạt, cache stampede có thể tái diễn.
+When routing returns to a recovering region, caches may be cold. Simultaneous cache misses slam the DB; synchronized TTL expirations can trigger another cache stampede.
 
-Biện pháp có thể gồm warm-up có giới hạn, request coalescing, jitter TTL, stale-while-revalidate nếu contract cho phép, rate limit cache misses và kiểm tra freshness. **Không warm toàn bộ keyspace** bằng một truy vấn lớn trên DB đang yếu.
+Mitigations include bounded warm-up, request coalescing, TTL jitter, stale-while-revalidate if contract permits, rate-limiting cache misses, and freshness checks. **Never prewarm the entire keyspace** with a massive query against a weakened DB.
 
-### 5.4. Backlog và lưu lượng mới
+### 5.4. Backlog and New Traffic Together
 
-Nếu worker drain backlog đồng thời xử lý traffic mới, capacity phải đủ cho **arrivals + backlog + retries**. Ví dụ queue có 12.000 jobs, worker hoàn tất 400/phút và arrivals mới 300/phút:
+If workers drain backlog while handling live arrivals, capacity must cover **arrivals + backlog + retries**. Suppose a queue holds 12,000 jobs, workers complete 400/min, and new arrivals hit 300/min:
 
 ```text
 Net drain = completions - new arrivals
-          = 400 - 300 = 100 jobs/phút
+          = 400 - 300 = 100 jobs/min
 
-Estimated drain time = 12.000 / 100 = 120 phút
+Estimated drain time = 12,000 / 100 = 120 minutes
 ```
 
-Đây chỉ là ước lượng nếu throughput ổn định, job mix tương đương, không có retries/requeues và không tăng tải dependency. Queue ready giảm vì chuyển sang DLQ/in-flight không phải drain thành công; phải đối chiếu trạng thái cuối và oldest age.
+This estimate assumes stable throughput, consistent job mix, zero retries/requeues, and steady dependency load. Ready queue depth dropping because items move to DLQ or in-flight is not successful drain; verify final states and oldest age.
 
-### 5.5. Retry storm và khuếch đại tải
+### 5.5. Retry Storms and Load Amplification
 
-Một request logical có thể tạo nhiều attempts:
+One logical request can generate multiple attempts:
 
 ```text
 Retry amplification
-  = tổng dependency attempts
-    / số logical operations bắt đầu
+  = total dependency attempts
+    / logical operations initiated
 
-Ví dụ 1.000 logical checkouts tạo 2.800 attempts:
-  amplification = 2,8 attempts/logical operation
+Example: 1,000 logical checkouts trigger 2,800 attempts:
+  amplification = 2.8 attempts/logical operation
 ```
 
-Khi timeout, client/gateway/worker đều retry mà không có budget chung, một phần traffic có thể tạo nhiều request hơn chính demand ban đầu. Guardrails cần:
+On timeouts, uncoordinated retries across client, gateway, and worker can generate more load than original user demand. Guardrails require:
 
-- Exponential backoff có jitter và giới hạn attempts.
-- Retry budget theo dependency/logical operation.
-- Idempotency key cho side effects.
-- Deadline tổng và timeout theo từng hop.
-- Circuit breaker/backpressure, phân biệt lỗi retryable và permanent.
-- Không retry đồng thời ở nhiều lớp nếu không có phối hợp.
+- Exponential backoff with jitter and attempt caps.
+- Shared retry budgets per dependency/logical operation.
+- Idempotency keys for side effects.
+- Overall deadlines and per-hop timeouts.
+- Circuit breakers/backpressure distinguishing retryable from permanent errors.
+- Avoiding uncoordinated multi-layer retries.
 
-Khi tăng traffic, theo dõi **attempts/logical operation**, không chỉ request rate. Retry amplification tăng là tín hiệu dừng ramp sớm ngay cả khi error rate chưa tăng mạnh.
+During traffic ramps, track **attempts/logical operation**, not just raw request rate. Climbing retry amplification is an early stop signal even before error rates surge.
 
-### 5.6. Connection draining và session affinity
+### 5.6. Connection Draining and Session Affinity
 
-Traffic shift có thể ảnh hưởng các kết nối dài, websocket, gRPC stream, sticky sessions và job in-flight. Nếu đóng instance ngay khi chuyển route:
+Traffic shifts affect long-lived connections, WebSockets, gRPC streams, sticky sessions, and in-flight jobs. Terminating instances abruptly while shifting routes:
 
-- Người dùng đang thao tác bị ngắt.
-- Retry tạo duplicate nếu operation chưa idempotent.
-- Session còn giữ region cũ dù routing weight đã thay đổi.
-- Request mới và cũ đi qua policy/config khác nhau.
+- Cuts off active user actions.
+- Triggers non-idempotent retry duplicates.
+- Pins sessions to the old region despite updated weights.
+- Splits old and new requests across mismatched policies/configs.
 
-Dùng connection draining với deadline phù hợp, theo dõi active sessions/in-flight operations, bảo đảm retry và idempotency, kiểm tra effective routing chứ không chỉ cấu hình control plane.
+Use connection draining with sensible deadlines, monitor active sessions/in-flight jobs, enforce retries/idempotency, and verify effective routing rather than control-plane settings alone.
 
-## 6. Tăng lưu lượng giữa các vùng một cách an toàn
+## 6. Safely Increasing Cross-Region Traffic
 
-### 6.1. Trước khi chuyển traffic về region chính
+### 6.1. Before Shifting Traffic Back to the Primary Region
 
-Xác minh:
+Verify:
 
-- Writer/replica và data home có nhất quán theo policy.
-- Region chính đủ compute, DB, network, cache và dependency headroom.
-- DNS/L7/mesh routing propagation đã quan sát được từ các điểm vào cần thiết.
-- Session stickiness, connection draining và active requests được xử lý.
-- Async workers có thể xử lý message từ region dự phòng và phiên bản khác.
-- Không có split-brain hoặc hai vùng cùng ghi trái contract.
-- Có cách quay lại vùng dự phòng mà không làm mất committed operations.
+- Writer/replicas and data homes are consistent per policy.
+- Primary region has enough compute, DB, network, cache, and dependency headroom.
+- DNS/L7/mesh routing propagation is observed from required entrypoints.
+- Session stickiness, connection draining, and active requests are handled.
+- Async workers can process messages originating in the backup region or other versions.
+- Zero split-brain or conflicting multi-region writes exist.
+- Safe fallback to the backup region remains possible without losing committed operations.
 
-### 6.2. Không tăng tải ở vùng nhận traffic nếu vùng gửi chưa an toàn
+### 6.2. Never Add Load to the Target If the Source Is Unsafe
 
-Một kế hoạch shift nên xác định **source region, target region, current share, desired share, actual share, capacity và data consistency**. Nếu vùng B nhận 70% traffic mới nhưng vẫn phải phục vụ session/queue cũ của chính nó, headroom có thể không đủ dù metric của A đang xấu.
+A shift plan should record **source region, target region, current share, desired share, actual share, capacity, and data consistency**. If region B receives 70% new traffic while still carrying its own legacy sessions and queues, headroom may run short even while A looks worse.
 
-Không chỉ đo “A giảm lỗi” mà phải đo cả **B không bị suy giảm vì spillover**. Đặt guardrails cho vùng nhận và vùng gửi; nếu B vi phạm, dừng shift hoặc quay lại bước trước theo policy.
+Measure not only "A's errors falling," but also **B suffering zero spillover degradation**. Set guardrails on both sender and receiver; if B breaches, halt or revert per policy.
 
-### 6.3. Traffic routing thực tế có thể khác weighted config
+### 6.3. Actual Traffic Routing Can Diverge from Weighted Config
 
-Các yếu tố làm sai lệch tỷ lệ:
+Factors skewing real splits:
 
-- DNS TTL và resolver cache.
-- Session affinity/sticky cookie.
-- Connection reuse và long-lived streams.
-- Client retry và endpoint cache.
-- Geo routing và private network path.
-- Tenant allowlist/override và flag propagation.
+- DNS TTLs and resolver caches.
+- Session affinity / sticky cookies.
+- Connection reuse and long-lived streams.
+- Client retries and endpoint caches.
+- Geo-routing and private network paths.
+- Tenant allowlists/overrides and flag propagation.
 
-So **actual requests/logical operations by target** với configured weights. Nếu control plane báo 10% nhưng 40% operations tới target, ramp không ở mức đã định. Không tăng tiếp cho đến khi hiểu và kiểm soát được sự khác biệt.
+Compare **actual requests/logical operations by target** against configured weights. If control plane says 10% while 40% hits target, you are not at 10%. Pause ramping until the discrepancy is understood and controlled.
 
-## 7. Theo dõi bất thường theo nhiều lớp và nhiều cửa sổ
+## 7. Multi-Layer, Multi-Window Anomaly Monitoring
 
-### 7.1. Dashboard theo quyết định
+### 7.1. Decision-Oriented Dashboards
 
-Một dashboard phục hồi nên trả lời:
+A recovery dashboard should answer:
 
-1. **User impact:** logical journeys thành công/trễ/thất bại/unknown theo cohort.
+1. **User impact:** logical journeys succeeded/late/failed/unknown by cohort.
 2. **Traffic exposure:** offered, admitted, rejected, actual route share.
 3. **Latency:** p50/p95/p99, deadline breaches, tail by route/region.
-4. **Capacity:** resource headroom, pool wait, autoscaler desired vs ready.
-5. **Queue:** arrival/completion, ready/in-flight/DLQ, oldest age.
-6. **Retry/dependency:** attempts per logical operation, provider rate limits, breaker state.
-7. **Data/security:** duplicate/mismatch, freshness lag, false allow/deny.
-8. **Telemetry confidence:** sample count, missing series, collector drops, ingest delay.
-9. **Change markers:** T_apply/T_effective, release, flag, routing weight.
+4. **Capacity:** resource headroom, pool wait, autoscaler desired vs. ready.
+5. **Queue:** arrival/completion rates, ready/in-flight/DLQ, oldest age.
+6. **Retry / dependency:** attempts per logical operation, provider rate limits, breaker states.
+7. **Data / security:** duplicates/mismatches, freshness lag, false allows/denies.
+8. **Telemetry confidence:** sample counts, missing series, collector drops, ingest delay.
+9. **Change markers:** `T_apply`/`T_effective`, releases, flags, routing weights.
 
-Không nhồi mọi metric vào một panel. Mỗi panel cần có **đơn vị, denominator, scope và hành động nếu vi phạm**; annotate các lần tăng traffic để so sánh đúng.
+Avoid cramming every metric into one chart. Each panel needs **units, denominators, scope, and breach actions**; annotate ramp steps for clean comparison.
 
-### 7.2. Dùng nhiều cửa sổ để tránh phản ứng với nhiễu
+### 7.2. Multiple Windows Prevent Reacting to Noise
 
-Một burst ngắn có thể xuất hiện ngay sau nấc tăng, nhưng một cửa sổ dài có thể làm mờ spike nguy hiểm. Có thể kết hợp:
+Short bursts can appear right after a step increase, while overly long windows blur dangerous spikes. Combine:
 
-- **Cửa sổ ngắn:** phát hiện nhanh spike/error/saturation.
-- **Cửa sổ trung bình:** xác minh xu hướng và SLI sau ramp.
-- **Cửa sổ đủ hạn:** chờ business operation hoàn tất deadline.
-- **Cửa sổ ổn định:** bảo đảm kết quả duy trì khi traffic và backlog thay đổi.
+- **Short windows:** catch immediate spikes/errors/saturation.
+- **Medium windows:** confirm post-step trends and SLIs.
+- **Mature windows:** allow business operations to reach deadlines.
+- **Stability windows:** confirm results hold as traffic and backlogs evolve.
 
-Cửa sổ phải phù hợp với request volume, latency và chu kỳ nghiệp vụ. Một payment hoàn tất sau nhiều phút không thể đánh giá chỉ bằng cửa sổ 30 giây.
+Match windows to volume, latency, and business cycles. A multi-minute payment cannot be evaluated with a 30-second window.
 
-### 7.3. SLO error budget và burn rate
+### 7.3. SLO Error Budgets and Burn Rates
 
-Nếu SLO availability là **99,9%**, error budget ratio cho cùng định nghĩa là:
+If an availability SLO is **99.9%**, the allowed bad-event ratio under the same definition is:
 
 ```text
-Allowed bad-event ratio = 1 - 0,999 = 0,001 = 0,1%
+Allowed bad-event ratio = 1 - 0.999 = 0.001 = 0.1%
 
 Burn rate
   = observed bad-event ratio / allowed bad-event ratio
 
-Ví dụ observed bad-event ratio = 0,5%:
-  burn rate = 0,005 / 0,001 = 5
+Example observed bad-event ratio = 0.5%:
+  burn rate = 0.005 / 0.001 = 5
 ```
 
-Burn rate 5 nghĩa là tốc độ tiêu thụ error budget đang gấp 5 lần tốc độ cho phép theo cách định nghĩa cửa sổ đó. Đây là **tín hiệu về độ nghiêm trọng/ưu tiên**, không phải ngưỡng ramp phổ quát. Cần tính trên đúng SLI, đúng cohort và đúng thời gian; không dùng 5xx thay cho business bad events nếu journey bất đồng bộ.
+A burn rate of 5 means error budget is burning 5× faster than sustainable over that window's definition. This signals **severity/urgency**, not a universal ramp cutoff. Compute it on the right SLI, cohort, and timeframe; never substitute 5xx for business bad events in async journeys.
 
-### 7.4. Phân biệt anomaly với nguyên nhân
+### 7.4. Separating Anomalies from Causes
 
-Một metric tăng sau ramp không tự chứng minh nấc mới gây ra nó. Có thể do:
+A metric climbing post-step does not automatically prove that step caused it. Causes include:
 
-- Traffic mix thay đổi.
-- Batch job bắt đầu cùng lúc.
-- Dependency bên ngoài suy giảm.
-- Autoscaling/GC/cold cache.
-- Alert noise hoặc sampling thay đổi.
-- Một region khác spillover.
+- Traffic mix shifts.
+- Concurrent batch jobs starting.
+- External dependency degradation.
+- Autoscaling / GC / cold caches.
+- Alert noise or sampling shifts.
+- Spillover from another region.
 
-Ghi giả thuyết và dự đoán: “Nếu nấc 25% làm DB pool nghẽn, pool wait ở target tăng theo actual traffic share, stable có thể bị ảnh hưởng nếu dùng chung DB; giảm về 10% sẽ làm wait giảm sau thời gian nhất định.” Sau đó quan sát **trước–sau và các nhóm đối chứng**. Nếu nhiều thay đổi xảy ra đồng thời, ghi giới hạn quy kết.
+State hypotheses and falsifiable predictions: "If 25% saturates the DB pool, target pool wait will track actual traffic share, and stable may degrade if sharing the DB; dropping back to 10% will lower wait after X time." Observe **before–after and control groups**. Where multiple changes overlap, document causal limits.
 
-### 7.5. Tín hiệu hard stop không cần chờ thống kê
+### 7.5. Hard Stop Signals That Do Not Wait for Statistics
 
-Một số tín hiệu yêu cầu dừng ngay theo policy:
+Certain signals require immediate stops per policy:
 
-- Unauthorized access hoặc cross-tenant data exposure.
-- Duplicate charge/refund hoặc corruption được xác nhận.
-- Writer split-brain hoặc mất committed data.
-- Retry loop tạo tải tăng không kiểm soát.
-- Queue/DLQ tăng đột biến với side effects chưa rõ.
-- Region nhận traffic vượt giới hạn an toàn hoặc mất khả năng điều khiển.
-- Telemetry mất đến mức không thể giám sát một thay đổi rủi ro cao.
+- Unauthorized access or cross-tenant data exposure.
+- Confirmed duplicate charges/refunds or data corruption.
+- Writer split-brain or committed data loss.
+- Uncontrolled retry loops amplifying load.
+- Spiking queues/DLQs with unknown side effects.
+- Receiving region exceeding safety limits or losing control.
+- Telemetry loss severe enough to blind high-risk changes.
 
-Không chờ “hai cửa sổ liên tiếp” khi có dấu hiệu vi phạm hard safety gate. Dừng ramp và kích hoạt quy trình chuyên trách; **đừng đợi user SLI trung bình xác nhận nguy hiểm**.
+Never wait for "two consecutive windows" when hard safety gates trip. Stop the ramp and engage specialist protocols; **never wait for average user SLIs to confirm active harm**.
 
-## 8. Runbook ramp: quy trình vận hành từng nấc
+## 8. Ramp Runbook: Step-by-Step Operational Procedure
 
-### Bước 1. Chốt trạng thái ban đầu và đường quay lại
+### Step 1. Lock Initial State and Fallback Path
 
-Ghi routing weight hiện tại, region/cluster/feature đang nhận traffic, stable capacity, backlog, active sessions, dependencies và trạng thái dữ liệu. Xác định **fallback path** còn đủ capacity, ai có quyền đổi, thao tác mất bao lâu và điều gì xảy ra với operations đang xử lý.
+Record current routing weights, regions/clusters/features taking traffic, stable capacity, backlog, active sessions, dependencies, and data state. Confirm **fallback paths** hold capacity, who is authorized to revert, execution duration, and how in-flight operations behave.
 
-### Bước 2. Xác định mục tiêu của nấc đầu
+### Step 2. Pick a Meaningful, Safe Initial Target
 
-Bắt đầu với cohort/rate nhỏ có ý nghĩa và an toàn. Không chọn 1% nếu lượng mẫu quá nhỏ để phát hiện lỗi hoặc 1% vẫn đại diện một tenant cực lớn. Chọn **scope theo rủi ro và khả năng quan sát**; dùng synthetic ở test tenant cho đường ít traffic.
+Start with a small, meaningful, safe cohort/rate. Never pick 1% if samples are too tiny to detect bugs or if 1% includes one massive tenant. Size **scope by risk and observability**; use test-tenant synthetics for low-traffic paths.
 
-### Bước 3. Chốt gates và owner trước khi đổi
+### Step 3. Lock Gates and Owners Before Changing Anything
 
-IC ghi business SLI, latency, saturation, queue, retry, dependency, data/security và telemetry thresholds. Ghi rõ ai quan sát từng nhóm, ai ra quyết định advance/hold/rollback, ai thực hiện thay đổi và ai ghi timeline.
+The IC documents business SLIs, latency, saturation, queues, retries, dependencies, data/security, and telemetry thresholds. Name who watches each group, who decides advance/hold/rollback, who executes changes, and who scribes the timeline.
 
-### Bước 4. Áp dụng đúng một nấc, xác minh T_effective
+### Step 4. Apply Exactly One Step and Verify `T_effective`
 
-Một lệnh thay đổi config thành công chưa có nghĩa request đã dùng config mới. Quan sát actual routing/flag evaluations, target serving share, session và propagation. Ghi `T_apply` (lệnh/đổi config), `T_effective` (traffic thực sự bị ảnh hưởng).
+Config commands succeeding does not mean live requests hit the new path. Monitor actual routing/flag evaluations, target serving shares, sessions, and propagation. Log `T_apply` (command/config change) and `T_effective` (traffic actually shifted).
 
-### Bước 5. Theo dõi early signals và safety liên tục
+### Step 5. Watch Leading Signals and Safety Continuously
 
-Trong lúc chờ business outcomes trưởng thành, quan sát pool wait, p99, retry amplification, queue age, dependency rate limits, data/security signals. Nếu hard stop xuất hiện, dừng/rollback ngay theo quyền đã định; không chờ cohort đủ deadline.
+While awaiting mature business outcomes, track pool wait, p99, retry amplification, queue age, dependency rate limits, and data/security signals. If a hard stop triggers, halt/roll back immediately within granted authority—do not wait for cohort deadlines.
 
-### Bước 6. Chờ đủ outcome maturity và đánh giá từng cohort
+### Step 6. Wait for Outcome Maturity and Evaluate by Cohort
 
-Dùng logical operations bắt đầu trong cửa sổ sau `T_effective`, đợi deadline + ingest lag. Kiểm tra numerator/denominator/unknown, vùng, tenant tier, version, role và route. Không dùng request attempts làm mẫu số nếu SLI đo logical user journeys.
+Evaluate logical operations starting after `T_effective`, waiting for deadline + ingest lag. Check numerator/denominator/unknowns, regions, tenant tiers, versions, roles, and routes. Never use raw attempt counts in denominators for logical journey SLIs.
 
-### Bước 7. Quyết định ADVANCE/HOLD/STOP/ROLLBACK
+### Step 7. Decide ADVANCE / HOLD / STOP / ROLLBACK
 
-- **ADVANCE:** gates đạt và có headroom; tăng đúng một nấc.
-- **HOLD:** mẫu/telemetry chưa đủ hoặc metric dao động; giữ mức.
-- **STOP:** có anomaly chưa giải thích hoặc guardrail vi phạm; dừng tăng.
-- **ROLLBACK:** nấc mới tạo tác động xấu có căn cứ; đưa về mức an toàn và xác minh routing thực.
-- **RE-PLAN:** sửa capacity, retry, cache, dependency hoặc nguyên nhân; bắt đầu lại từ nấc đã được duyệt.
+- **ADVANCE:** gates pass with headroom; advance exactly one step.
+- **HOLD:** insufficient samples/telemetry or fluctuating metrics; hold steady.
+- **STOP:** unexplained anomaly or guardrail breach; stop increasing.
+- **ROLLBACK:** new step demonstrably harms system; revert to safe level and verify actual routing.
+- **RE-PLAN:** fix capacity, retries, caches, dependencies, or root cause; restart from approved step.
 
-### Bước 8. Kiểm tra spillover và backlog ở cả hai phía
+### Step 8. Check Both Sides for Spillover and Backlog
 
-Nếu chuyển traffic giữa vùng, kiểm tra target lẫn source. Đảm bảo backlog cũ không bị bỏ quên, worker không làm side effect trùng, traffic mới không lấn át công việc cần xử lý và các nhóm chưa đủ điều kiện không bị mở lại.
+During cross-region shifts, inspect both target and source. Ensure older backlogs are not forgotten, workers avoid duplicate side effects, new traffic does not starve pending cleanup, and ineligible cohorts stay restricted.
 
-### Bước 9. Giữ enhanced monitoring sau 100%
+### Step 9. Maintain Enhanced Monitoring After 100%
 
-100% traffic được route về không tự động là “incident đã đóng”. Theo dõi một khoảng đủ đại diện cho peak/batch/TTL/retry cycle theo policy; xác minh SLO, capacity headroom, queue drain và các residual. IC ghi T_recovered, phạm vi, bằng chứng và handoff.
+Reaching 100% routed traffic does not automatically mean "incident closed." Monitor across a representative peak/batch/TTL/retry cycle per policy; verify SLOs, capacity headroom, queue draining, and residuals. The IC logs `T_recovered`, scope, evidence, and handoff.
 
 ```mermaid
 flowchart TD
-    A[Mitigation ổn định ở traffic hạn chế] --> B[IC chốt scope, gates, fallback]
-    B --> C[Chọn nấc ramp nhỏ có ý nghĩa]
-    C --> D[Apply weight/flag, ghi T_apply]
-    D --> E[Xác minh actual exposure, ghi T_effective]
-    E --> F[Theo dõi early signals và hard safety]
-    F --> G{Hard stop hoặc anomaly nghiêm trọng?}
-    G -- Có --> H[STOP/ROLLBACK về mức an toàn]
-    H --> I[Xác minh hiệu lực và điều tra]
+    A[Mitigation stable at limited traffic] --> B[IC locks scope, gates, fallback]
+    B --> C[Select small meaningful ramp step]
+    C --> D[Apply weight/flag, log T_apply]
+    D --> E[Verify actual exposure, log T_effective]
+    E --> F[Monitor early signals and hard safety]
+    F --> G{Hard stop or severe anomaly?}
+    G -- Yes --> H[STOP/ROLLBACK to safe level]
+    H --> I[Verify effectiveness and investigate]
     I --> B
-    G -- Không --> J[Chờ business outcomes đủ hạn]
-    J --> K{Tất cả gates và cohort đạt?}
-    K -- Chưa đủ bằng chứng --> L[HOLD, không tăng]
+    G -- No --> J[Wait for mature business outcomes]
+    J --> K{All gates and cohorts pass?}
+    K -- Insufficient evidence --> L[HOLD, do not advance]
     L --> F
-    K -- Không đạt --> H
-    K -- Đạt --> M{Đã ở 100% phạm vi?}
-    M -- Chưa --> C
-    M -- Rồi --> N[Enhanced monitoring, IC xác nhận và handoff]
+    K -- Fail --> H
+    K -- Pass --> M{At 100% of scope?}
+    M -- No --> C
+    M -- Yes --> N[Enhanced monitoring, IC confirms, handoff]
 ```
 
-## 9. Khi nào phải rollback, và rollback có nghĩa gì?
+## 9. When to Roll Back, and What Rollback Actually Means
 
-### 9.1. Trigger cần được định nghĩa trước
+### 9.1. Predefined Triggers
 
-| Trigger | Ví dụ dấu hiệu | Hành động ban đầu |
+| Trigger | Example Signal | Initial Action |
 | --- | --- | --- |
-| User outcome regression | Business SLI giảm dưới hard threshold theo cohort đủ tin | HOLD/rollback theo policy |
-| Tail latency | p99 vượt SLO/guardrail hoặc tăng liên tục sau nấc | Dừng tăng, xem pool/dependency |
-| Saturation | Pool wait, queue age, memory/IOPS vượt giới hạn an toàn | Giảm admission/concurrency |
-| Retry amplification | Attempts/logical operation tăng vượt budget | Hạn retry, backoff, xem timeout |
-| Dependency failure | Provider 429/5xx, breaker mở liên tục | Không tăng, bảo vệ dependency |
-| Data correctness | Duplicate/mismatch/unknown nguy hiểm | Hard stop, data reconciliation |
-| Security | False allow, cross-tenant access, bypass policy | Hard stop và quy trình security |
-| Telemetry blind spot | Mất metric/audit ở nhóm vừa tăng traffic | HOLD hoặc rollback nếu không thể giám sát an toàn |
+| User outcome regression | Business SLI drops below hard threshold in reliable cohort | HOLD/rollback per policy |
+| Tail latency | p99 exceeds SLO/guardrail or climbs steadily post-step | Stop advancing, check pools/dependencies |
+| Saturation | Pool wait, queue age, memory/IOPS exceed safety bounds | Throttle admission/concurrency |
+| Retry amplification | Attempts/logical operation exceed budget | Cap retries, backoff, inspect timeouts |
+| Dependency failure | Provider 429/5xx, breaker opening repeatedly | Stop advancing, protect dependency |
+| Data correctness | Dangerous duplicates/mismatches/unknowns | Hard stop, data reconciliation |
+| Security | False allows, cross-tenant access, policy bypass | Hard stop and security protocols |
+| Telemetry blind spot | Missing metrics/audits in newly ramped segment | HOLD or roll back if unsafe to monitor |
 
-Giá trị số của từng trigger phải có trong runbook theo service. Không chờ tất cả signals cùng đỏ; một hard safety breach đủ kích hoạt hành động.
+Numeric trigger values belong in service-specific runbooks. Never wait for every signal to turn red; one hard safety breach triggers immediate action.
 
-### 9.2. Rollback không chỉ là đổi routing weight
+### 9.2. Rollback Is More Than Flipping Routing Weights
 
-Khi trả traffic về mức trước:
+When reverting traffic:
 
-- Xác minh **actual traffic** đã rời target, không chỉ control plane hiển thị.
-- Kiểm tra in-flight operations, sessions, long-lived connections và queue.
-- Đảm bảo stable/fallback còn headroom để nhận lại traffic.
-- Theo dõi các retry phát sinh từ request bị gián đoạn.
-- Kiểm tra data writes đã commit trên target có đồng bộ về nguồn canonical theo contract.
-- Ghi lại feature flags, schema, worker version và config không tự rollback cùng routing.
-- Giữ audit và xác minh các side effects không bị nhân đôi.
+- Verify **actual traffic** left the target, not just control-plane display.
+- Check in-flight operations, sessions, long-lived connections, and queues.
+- Confirm stable/fallback holds headroom for returning load.
+- Monitor retries triggered by interrupted requests.
+- Verify committed writes on target sync cleanly to canonical stores per contract.
+- Note that feature flags, schemas, worker versions, and configs do not auto-revert with routing.
+- Keep audits and ensure side effects do not duplicate.
 
-Nếu rollback về region khác nhưng region đó đã mất headroom, hành động có thể làm outage rộng hơn. Runbook phải có **fallback capacity** và điều kiện chọn đường thay thế.
+Rolling back to a region lacking headroom can widen the outage. Runbooks must specify **fallback capacity** and criteria for alternate paths.
 
-### 9.3. Sau rollback cần xác định điều gì thay đổi?
+### 9.3. Post-Rollback: Identify What Actually Changed
 
-Không vội ramp lại. So sánh:
+Do not rush to ramp again. Compare:
 
-- Metric nào giảm sau khi actual traffic share giảm?
-- Queue/DB lag có cần thời gian hồi phục không?
-- Dependency có quota/reset window?
-- Retry backlog có tiếp tục bắn dù traffic đã rollback?
-- Cache cần warm lại hay invalidate?
-- Có data mismatch cần reconciliation?
-- Nguyên nhân có được sửa, hay chỉ giảm tải để triệu chứng biến mất?
+- Which metrics dropped after actual traffic share dropped?
+- Do queues/DB lag need recovery time?
+- Do dependencies have quota/reset windows?
+- Are retry backlogs still firing despite traffic rollback?
+- Do caches need warming or invalidation?
+- Are there data mismatches needing reconciliation?
+- Was the root cause fixed, or did lower load merely hide symptoms?
 
-Nếu chỉ hạ traffic, service có thể xanh lại nhưng vẫn không đủ capacity cho demand bình thường. Ghi rõ trạng thái là **mitigated at reduced load**, không tuyên bố full recovery.
+If cutting traffic merely turned graphs green while leaving capacity insufficient for normal demand, mark status **mitigated at reduced load**—never full recovery.
 
-## 10. Case study giả định: ramp tới 25% phát hiện saturation và phải quay lại
+## 10. Hypothetical Case Study: Ramp to 25% Hits Saturation and Reverts
 
-> **Toàn bộ tên, thời gian, ngưỡng, số liệu và quyết định trong case này là giả định đào tạo.** Không coi đây là cấu hình hoặc SLO mặc định của production.
+> **All names, times, thresholds, figures, and decisions in this case are hypothetical for training.** Never treat them as default production configs or SLOs.
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-Một nền tảng checkout ở region A gặp quá tải DB pool. Đội bật admission control, chuyển một phần traffic sang region B và giới hạn retry. Sau xử lý, API tại A khỏe ở traffic thấp. Region B vẫn phục vụ traffic nền; đội cần khôi phục A mà không làm B quá tải hoặc tạo duplicate order.
+A checkout platform in region A suffered DB pool overload. The team enabled admission control, shifted traffic to region B, and capped retries. Post-fix, A's API looks healthy at low traffic. Region B still carries baseline load and cannot safely absorb everything long-term; A must recover without overloading B or duplicating orders.
 
-**Hành trình được đo:** logical checkout bắt đầu tại gateway và đạt trạng thái CONFIRMED, hiển thị cho buyer trong **2 phút**, không duplicate payment. Recovery gates ví dụ:
+**Measured journey:** logical checkout starts at gateway and reaches visible CONFIRMED for buyers within **2 minutes**, zero duplicate payments. Example recovery gates:
 
-- Business on-time SLI ≥ **99,0%** trên cohort đã đủ hạn.
-- p99 checkout end-to-end ≤ **800 ms**.
-- DB pool wait p95 ≤ **20 ms**, connection usage có headroom đã duyệt.
-- Queue oldest age ≤ **30 giây** và drain rate không thấp hơn arrivals khi đang xử lý backlog.
-- Retry amplification ≤ **1,2 attempts/logical operation**.
-- Không có duplicate charge/order, sai tenant hoặc unknown payment outcome không được kiểm soát.
-- Telemetry đủ coverage; cả A và B được theo dõi để phát hiện spillover.
+- Business on-time SLI ≥ **99.0%** on mature cohorts.
+- End-to-end checkout p99 ≤ **800 ms**.
+- DB pool wait p95 ≤ **20 ms**, connection usage within approved headroom.
+- Queue oldest age ≤ **30 seconds**, with drain rate ≥ arrivals while clearing backlog.
+- Retry amplification ≤ **1.2 attempts/logical operation**.
+- Zero duplicate charges/orders, cross-tenant leaks, or uncontrolled unknown payment outcomes.
+- Complete telemetry coverage; both A and B monitored for spillover.
 
-Các con số chỉ để học. Trong production, SLO và capacity guardrails phải dựa trên service profile, tải đại diện, risk appetite và policy.
+Numbers are for learning only. Production SLOs and guardrails depend on service profiles, representative load, risk appetite, and policy.
 
-### 10.2. Trạng thái trước ramp
+### 10.2. Pre-Ramp State
 
-| Thành phần | Trạng thái lúc 09:00 giả định |
+| Component | Hypothetical State at 09:00 |
 | --- | --- |
-| Region A | Chỉ nhận 0% traffic mới trên đường checkout vừa sửa; health probes pass |
-| Region B | Nhận 100% traffic đang hoạt động, còn capacity nhưng headroom giảm |
-| DB pool A | Đã tăng pool và sửa giới hạn, cần kiểm tra khi tải tăng |
-| Worker queue | Có backlog cũ, consumer vừa được phục hồi |
-| Cache | Một phần cache lạnh sau failover |
-| Retry | Retry budget đã giới hạn; cần theo dõi attempts/logical operation |
-| Data | Payment unknown của giai đoạn trước đang được đối soát |
-| Routing | Control plane có thể đổi weighted share; actual share cần đo từ requests |
+| Region A | Serving 0% new traffic on repaired checkout path; health probes pass |
+| Region B | Serving 100% active traffic, holding capacity with reduced headroom |
+| DB pool A | Pool resized and limits fixed; needs verification under rising load |
+| Worker queue | Legacy backlog present; consumers recently restored |
+| Cache | Partially cold after failover |
+| Retries | Retry budget capped; watching attempts/logical operation |
+| Data | Earlier unknown payments undergoing reconciliation |
+| Routing | Control plane adjusts weights; actual share measured from requests |
 
-Không bắt đầu ramp chỉ vì pods Ready. IC xác minh writer/worker, fallback B, data safety và khả năng quay lại 0%/mức trước.
+Never start ramping solely because pods are Ready. The IC verifies writer/workers, fallback B, data safety, and ability to revert to 0%/prior share.
 
-### 10.3. Lần ramp đầu: 25% cho thấy bất thường
+### 10.3. First Ramp Attempt: 25% Triggers Anomalies
 
-Mỗi hàng trong bảng dưới đây đại diện một **cohort 5 phút**. Business deadline là 2 phút và ingest lag giả định tối đa 2 phút, nên cohort chỉ đủ trưởng thành khoảng **4 phút sau khi cửa sổ kết thúc**. Early guardrails như pool wait/queue age vẫn được theo dõi liên tục và có thể buộc dừng ramp trước khi cohort trưởng thành.
+Each row represents a **5-minute cohort**. With a 2-minute business deadline and assumed 2-minute max ingest lag, cohorts mature roughly **4 minutes after window close**. Early guardrails like pool wait and queue age run continuously and can halt the ramp before cohort maturity.
 
-| Nấc | Traffic share thực tới A | Logical operations đủ mẫu | On-time success | p99 | Pool wait p95 | Queue oldest age | Retry amplification | Quyết định |
+| Step | Actual Share to A | Eligible Logical Ops | On-Time Success | p99 | Pool Wait p95 | Queue Oldest Age | Retry Amplification | Decision |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | 1% | 200 | 199/200 = 99,5% | 310 ms | 4 ms | 8 s | 1,02 | ADVANCE |
-| 2 | 5% | 1.000 | 997/1.000 = 99,7% | 340 ms | 5 ms | 9 s | 1,03 | ADVANCE |
-| 3 | 10% | 2.000 | 1.992/2.000 = 99,6% | 390 ms | 7 ms | 12 s | 1,04 | ADVANCE |
-| 4 | 25% | 5.000 | 4.910/5.000 = 98,2% | 2.800 ms | 68 ms | 70 s | 1,45 | STOP/ROLLBACK |
+| 1 | 1% | 200 | 199/200 = 99.5% | 310 ms | 4 ms | 8 s | 1.02 | ADVANCE |
+| 2 | 5% | 1,000 | 997/1,000 = 99.7% | 340 ms | 5 ms | 9 s | 1.03 | ADVANCE |
+| 3 | 10% | 2,000 | 1,992/2,000 = 99.6% | 390 ms | 7 ms | 12 s | 1.04 | ADVANCE |
+| 4 | 25% | 5,000 | 4,910/5,000 = 98.2% | 2,800 ms | 68 ms | 70 s | 1.45 | STOP/ROLLBACK |
 
-Ở 25%, business SLI giảm dưới 99%, p99 vượt 800 ms, pool wait vượt 20 ms, queue oldest age vượt 30 giây và retry amplification tăng. Đây là **nhiều tín hiệu cùng chỉ về saturation**, đủ cơ sở dừng nấc. Không cần đợi đến 50% để “chắc chắn hơn”.
+At 25%, business SLI fell below 99%, p99 exceeded 800 ms, pool wait breached 20 ms, queue oldest age exceeded 30 seconds, and retry amplification jumped. **Multiple signals pointed to saturation**, justifying an immediate halt—no need to push to 50% "just to be sure."
 
-### 10.4. Timeline lần rollback đầu
+### 10.4. First Rollback Timeline
 
-| Giờ giả định | Hành động/quan sát | Ý nghĩa |
+| Hypothetical Time | Action / Observation | Meaning |
 | --- | --- | --- |
-| 09:00 | IC duyệt ramp với gates và fallback | Có baseline và người quyết định |
-| 09:05 | A nhận 1% actual traffic | T_effective của nấc đầu |
-| 09:10 | Kết thúc cohort 1% đầu tiên | Bắt đầu chờ deadline và ingest |
-| 09:14 | Cohort 1% đủ hạn; gates đạt, không có safety issue | ADVANCE |
-| 09:15 | A nhận 5% actual traffic | Nấc tiếp theo |
-| 09:20 | Kết thúc cohort 5% | Bắt đầu chờ deadline và ingest |
-| 09:24 | Cohort 5% đủ hạn; gates đạt | ADVANCE |
-| 09:25 | A nhận 10% actual traffic | Nấc tiếp theo |
-| 09:30 | Kết thúc cohort 10% | Bắt đầu chờ deadline và ingest |
-| 09:34 | Cohort 10% đủ hạn; gates đạt | ADVANCE |
-| 09:35 | A nhận 25% actual traffic | Nấc tiếp theo |
-| 09:38 | Pool wait và queue age tăng, p99 xấu | Early anomaly |
-| 09:41 | IC dừng ramp, yêu cầu rollback actual share về 10% | STOP/ROLLBACK |
-| 09:42 | Routing thực trở về 10%; p99 và pool wait bắt đầu giảm | Rollback có hiệu lực |
-| 09:44 | Cohort 25% (09:35–09:40) đủ hạn và ingest; on-time SLI xác nhận 98,2% | Bằng chứng kết quả sau khi đã dừng |
-| 09:50 | Backlog vẫn cần drain, chưa ramp lại | Mitigated at 10% |
+| 09:00 | IC approves ramp with gates and fallback | Baseline and decision-maker locked |
+| 09:05 | A receives 1% actual traffic | `T_effective` of first step |
+| 09:10 | First 1% cohort ends | Waiting for deadline and ingest |
+| 09:14 | 1% cohort matures; gates pass, zero safety issues | ADVANCE |
+| 09:15 | A receives 5% actual traffic | Next step |
+| 09:20 | 5% cohort ends | Waiting for deadline and ingest |
+| 09:24 | 5% cohort matures; gates pass | ADVANCE |
+| 09:25 | A receives 10% actual traffic | Next step |
+| 09:30 | 10% cohort ends | Waiting for deadline and ingest |
+| 09:34 | 10% cohort matures; gates pass | ADVANCE |
+| 09:35 | A receives 25% actual traffic | Next step |
+| 09:38 | Pool wait and queue age spike, p99 degrades | Early anomaly |
+| 09:41 | IC halts ramp, orders rollback of actual share to 10% | STOP/ROLLBACK |
+| 09:42 | Actual routing returns to 10%; p99 and pool wait begin dropping | Rollback effective |
+| 09:44 | 25% cohort (09:35–09:40) matures and ingests; on-time SLI confirms 98.2% | Post-stop outcome confirmation |
+| 09:50 | Backlog still draining, holding ramp | Mitigated at 10% |
 
-Trong lúc chờ cohort 25% đủ hạn, đội đã thấy pool wait/queue age vượt hard guardrail nên dừng ngay; **không đợi business SLI** để phản ứng. Tỷ lệ 98,2% được ghi nhận lúc 09:44 để xác nhận tác động của cohort, không phải điều kiện IC phải chờ mới dừng.
+Before the 25% cohort matured, pool wait/queue age breached hard guardrails, so the team stopped immediately—**not waiting for business SLIs** to react. The 98.2% figure logged at 09:44 confirmed the cohort impact afterward, not a prerequisite to stop.
 
-### 10.5. Điều tra và điều chỉnh trước lần ramp thứ hai
+### 10.5. Investigation and Adjustments Before Second Ramp
 
-Giả thuyết được xác nhận ở mức đủ để hành động trong case:
+Case-level evidence confirmed:
 
-- Worker mới xử lý event nhanh hơn nhưng concurrency tối đa quá cao, cùng tranh DB connections với checkout API.
-- Cache lạnh khiến read miss tăng, làm query tới DB nhiều hơn.
-- Retry timeout ở gateway và worker chưa phối hợp budget, tạo 1,45 attempts/logical operation.
-- Region B vẫn nhận traffic nền và không thể tiếp tục gánh toàn bộ workload lâu dài.
+- New workers processed events faster, yet max concurrency was too high, competing with the checkout API for DB connections.
+- Cold caches drove elevated read misses, sending extra queries to the DB.
+- Gateway and worker timeouts lacked coordinated retry budgets, yielding 1.45 attempts/logical operation.
+- Region B kept serving baseline load and could not hold the full workload indefinitely.
 
-Đội thực hiện theo runbook:
+Per runbook, the team applied:
 
-1. Giữ A ở 10%, không tăng thêm.
-2. Giới hạn worker concurrency theo capacity DB, dành pool budget cho interactive checkout.
-3. Warm cache theo keyspace giới hạn, có rate limit; không quét toàn bộ DB.
-4. Đồng bộ retry budget, backoff và idempotency; giảm retry amplification.
-5. Drain backlog theo tốc độ an toàn, theo dõi oldest age và final states.
-6. Kiểm tra DB pool headroom, dependency và fallback B.
-7. Ghi T_apply/T_effective từng thay đổi; xác minh không tạo duplicate side effects.
+1. Hold A at 10%; do not increase.
+2. Cap worker concurrency against DB capacity, reserving pool budget for interactive checkout.
+3. Warm cache over a bounded keyspace with rate limits; avoid full DB scans.
+4. Align retry budgets, backoff, and idempotency to cut retry amplification.
+5. Drain backlog at a safe pace, tracking oldest age and final states.
+6. Verify DB pool headroom, dependencies, and fallback B.
+7. Log `T_apply`/`T_effective` per change; verify zero duplicate side effects.
 
-### 10.6. Lần ramp thứ hai: tăng dần sau khi sửa
+### 10.6. Second Ramp Attempt: Gradual Climb Post-Fix
 
-Mỗi hàng tiếp tục đại diện cohort 5 phút; với deadline 2 phút và ingest lag giả định 2 phút, quyết định ADVANCE được đưa ra sau khi cohort trưởng thành. Tỷ lệ traffic trong lúc chờ vẫn được giữ ổn định.
+Each row again represents a 5-minute cohort; with a 2-minute deadline and assumed 2-minute ingest lag, ADVANCE decisions wait for cohort maturity while holding traffic steady.
 
-| Nấc | Traffic share thực tới A | Logical operations đủ mẫu | On-time success | p99 | Pool wait p95 | Queue oldest age | Retry amplification | Quyết định |
+| Step | Actual Share to A | Eligible Logical Ops | On-Time Success | p99 | Pool Wait p95 | Queue Oldest Age | Retry Amplification | Decision |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 10% giữ | 10% | 2.000 | 1.992/2.000 = 99,6% | 390 ms | 7 ms | 12 s | 1,04 | BASELINE |
-| 25% | 25% | 5.000 | 4.970/5.000 = 99,4% | 520 ms | 10 ms | 16 s | 1,05 | ADVANCE |
-| 50% | 50% | 10.000 | 9.940/10.000 = 99,4% | 610 ms | 13 ms | 20 s | 1,06 | ADVANCE |
-| 75% | 75% | 15.000 | 14.910/15.000 = 99,4% | 690 ms | 16 ms | 24 s | 1,07 | ADVANCE |
-| 100% | 100% | 20.000 | 19.880/20.000 = 99,4% | 760 ms | 18 ms | 28 s | 1,08 | HOLD + enhanced monitoring |
+| 10% hold | 10% | 2,000 | 1,992/2,000 = 99.6% | 390 ms | 7 ms | 12 s | 1.04 | BASELINE |
+| 25% | 25% | 5,000 | 4,970/5,000 = 99.4% | 520 ms | 10 ms | 16 s | 1.05 | ADVANCE |
+| 50% | 50% | 10,000 | 9,940/10,000 = 99.4% | 610 ms | 13 ms | 20 s | 1.06 | ADVANCE |
+| 75% | 75% | 15,000 | 14,910/15,000 = 99.4% | 690 ms | 16 ms | 24 s | 1.07 | ADVANCE |
+| 100% | 100% | 20,000 | 19,880/20,000 = 99.4% | 760 ms | 18 ms | 28 s | 1.08 | HOLD + enhanced monitoring |
 
-Ở 100%, các tỷ lệ/giá trị giả định vẫn trong gate (p99 ≤ 800 ms, pool wait ≤ 20 ms, queue age ≤ 30 s, retry ≤ 1,2). Tuy nhiên đội **giữ mức 100%** để quan sát thêm thay vì lập tức đóng incident; cần kiểm tra tải peak, backlog cũ, region B đã giảm tải ổn định, payment unknown và data integrity.
+At 100%, all hypothetical values stayed inside gates (p99 ≤ 800 ms, pool wait ≤ 20 ms, queue age ≤ 30 s, retry ≤ 1.2). Yet the team **held at 100%** to monitor further rather than closing immediately—checking peak loads, legacy backlog, clean offload of region B, unknown payments, and data integrity.
 
-### 10.7. Timeline lần ramp thành công
+### 10.7. Successful Ramp Timeline
 
-| Giờ giả định | Điều đã xảy ra | Quyết định |
+| Hypothetical Time | What Happened | Decision |
 | --- | --- | --- |
-| 10:00 | Worker concurrency, cache warm-up, retry budget được điều chỉnh; A giữ 10% | Re-plan |
-| 10:05 | Bắt đầu cohort baseline ở mức 10% | Theo dõi |
-| 10:10 | Kết thúc cohort baseline; backlog age giảm, reconciliation không có mismatch mới | Chờ outcome trưởng thành |
-| 10:14 | Cohort 10% đủ hạn, gates đạt | ADVANCE |
-| 10:15 | 25% actual traffic | Theo dõi |
-| 10:20 | Kết thúc cohort 25% | Chờ deadline và ingest |
-| 10:24 | Cohort 25% đủ hạn, gates đạt | ADVANCE |
-| 10:25 | 50% actual traffic | Theo dõi |
-| 10:30 | Kết thúc cohort 50% | Chờ deadline và ingest |
-| 10:34 | Cohort 50% đủ hạn, gates đạt | ADVANCE |
-| 10:35 | 75% actual traffic | Theo dõi |
-| 10:40 | Kết thúc cohort 75% | Chờ deadline và ingest |
-| 10:44 | Cohort 75% đủ hạn, gates đạt | ADVANCE |
-| 10:45 | 100% actual traffic | HOLD tại full traffic |
-| 10:50 | Kết thúc cohort 100% đầu tiên | Chờ deadline và ingest |
-| 10:54 | Cohort 100% đủ hạn; các gates đạt | Tiếp tục HOLD và enhanced monitoring |
-| 11:10 | Outcome, capacity, queue, data và dependency ổn định qua cửa sổ tăng cường | Đủ cơ sở xét recovered |
-| 11:15 | IC xác nhận phục hồi theo scope giả định | T_recovered |
-| Sau 11:15 | Enhanced monitoring và handoff residual | Theo dõi sau phục hồi |
+| 10:00 | Worker concurrency, cache warm-up, retry budget adjusted; A held at 10% | Re-plan |
+| 10:05 | Baseline cohort begins at 10% | Monitor |
+| 10:10 | Baseline cohort ends; backlog age drops, reconciliation clean | Wait for outcome maturity |
+| 10:14 | 10% cohort matures, gates pass | ADVANCE |
+| 10:15 | 25% actual traffic | Monitor |
+| 10:20 | 25% cohort ends | Wait for deadline and ingest |
+| 10:24 | 25% cohort matures, gates pass | ADVANCE |
+| 10:25 | 50% actual traffic | Monitor |
+| 10:30 | 50% cohort ends | Wait for deadline and ingest |
+| 10:34 | 50% cohort matures, gates pass | ADVANCE |
+| 10:35 | 75% actual traffic | Monitor |
+| 10:40 | 75% cohort ends | Wait for deadline and ingest |
+| 10:44 | 75% cohort matures, gates pass | ADVANCE |
+| 10:45 | 100% actual traffic | HOLD at full traffic |
+| 10:50 | First 100% cohort ends | Wait for deadline and ingest |
+| 10:54 | 100% cohort matures; gates pass | Continue HOLD and enhanced monitoring |
+| 11:10 | Outcomes, capacity, queues, data, and dependencies stable across enhanced window | Grounds to evaluate recovery |
+| 11:15 | IC confirms recovery within hypothetical scope | `T_recovered` |
+| After 11:15 | Enhanced monitoring and residual handoff | Post-recovery monitoring |
 
-Các mốc “cohort trưởng thành” giả định deadline 2 phút và ingest lag được kiểm soát trong thời gian đã tính; thực tế phải dùng nguồn đo của dịch vụ. Nếu batch/peak cycle dài hơn, enhanced monitoring phải dài hơn.
+"Cohort mature" timings assume the 2-minute deadline and bounded ingest lag; real incidents must use actual service telemetry. Longer batch or peak cycles require longer enhanced monitoring.
 
-### 10.8. Tính toán tổng kết và giới hạn diễn giải
+### 10.8. Summary Math and Interpretation Limits
 
-Lần ramp đầu, 25% có:
+First ramp at 25%:
 
 ```text
-On-time SLI = 4.910 / 5.000 = 98,2%
-p99 = 2.800 ms > 800 ms
+On-time SLI = 4,910 / 5,000 = 98.2%
+p99 = 2,800 ms > 800 ms
 pool wait p95 = 68 ms > 20 ms
 queue oldest age = 70 s > 30 s
-retry amplification = 1,45 > 1,2
+retry amplification = 1.45 > 1.2
 
-=> Dừng nấc 25%, quay về mức 10% an toàn.
+=> Stop 25% step, return to safe 10% level.
 ```
 
-Lần ramp hai, ở 100%:
+Second ramp at 100%:
 
 ```text
-On-time SLI = 19.880 / 20.000 = 99,4%
+On-time SLI = 19,880 / 20,000 = 99.4%
 p99 = 760 ms <= 800 ms
 pool wait p95 = 18 ms <= 20 ms
 queue oldest age = 28 s <= 30 s
-retry amplification = 1,08 <= 1,2
+retry amplification = 1.08 <= 1.2
 
-=> Các guardrails minh họa đạt, nhưng vẫn cần safety, backlog,
-   peak/headroom và stability evidence trước khi IC xác nhận.
+=> Illustrative guardrails pass, yet safety, backlog,
+   peak/headroom, and stability evidence are still required before IC confirmation.
 ```
 
-Các tỷ lệ đều tính trên **logical operations đã đủ hạn**, không phải request attempts. Nếu một trong các mẫu có UNKNOWN, phải công bố count/bounds hoặc giữ UNVERIFIED theo policy; không tự coi unknown là success.
+All rates count **mature logical operations**, not request attempts. Where UNKNOWNs exist, report counts/bounds or hold UNVERIFIED per policy—never auto-count unknowns as successes.
 
-### 10.9. Thông báo trong quá trình ramp
+### 10.9. Communications During Ramping
 
-**09:31 — Dừng ramp tại 25%:**
+**09:31 — Halted ramp at 25%:**
 
-> Khi tăng lưu lượng trở lại region A lên mức 25%, độ trễ và thời gian chờ kết nối cơ sở dữ liệu tăng vượt ngưỡng an toàn; đội đã dừng tăng và đưa tỷ lệ về 10%. Các hành trình hiện tại tiếp tục được phục vụ qua đường đã kiểm tra, trong khi nhóm vận hành điều chỉnh năng lực xử lý và retry trước khi thử lại.
+> While ramping traffic back to region A at 25%, latency and database connection wait times exceeded safety thresholds; the team stopped the increase and returned traffic to 10%. Live journeys continue via verified paths while operations adjusts worker capacity and retry behavior before retrying.
 
-**10:42 — Đang tăng lại có kiểm soát:**
+**10:42 — Controlled ramp progressing:**
 
-> Sau khi giới hạn concurrency và điều chỉnh retry, lưu lượng đã được tăng dần qua các mức 25% và 50% với chỉ số người dùng và tài nguyên trong ngưỡng theo dõi. Đội tiếp tục kiểm tra backlog, phụ thuộc và tác động tại region dự phòng trước khi mở rộng tiếp.
+> After capping concurrency and tuning retries, traffic has progressively increased through 25% and 50% with user metrics and resource usage within monitored bounds. The team continues checking backlogs, dependencies, and backup region effects before expanding further.
 
-**11:15 — Xác nhận phục hồi theo case:**
+**11:15 — Recovery confirmed per case:**
 
-> Lưu lượng đã trở lại phạm vi phục vụ đầy đủ và các hành trình checkout đạt tiêu chí đúng hạn qua các cửa sổ quan sát đã xác minh. Các chỉ số capacity, hàng đợi, retry và dữ liệu thanh toán nằm trong giới hạn đã thống nhất; đội tiếp tục giám sát tăng cường sau phục hồi.
+> Traffic has returned to full declared service scope and checkout journeys met on-time criteria across verified observation windows. Capacity, queues, retries, and payment data remain within agreed bounds; the team maintains enhanced post-recovery monitoring.
 
-Thông điệp công khai không cần lộ pool size, routing weights nội bộ, dependency topology hoặc thông tin bảo mật.
+Public updates do not need pool sizes, internal routing weights, dependency topologies, or security details.
 
-## 11. Những tình huống dễ làm ramp thất bại
+## 11. Scenarios That Commonly Break Ramps
 
-### 11.1. Tăng theo phần trăm nhưng traffic tuyệt đối tăng đột biến
+### 11.1. Percentage Steps Masking Sharp Absolute Load Jumps
 
-10% traffic lúc 02:00 có thể là 100 RPS; 10% lúc peak có thể là 5.000 RPS. Tỷ lệ share không phải tải tuyệt đối. Luôn quan sát **RPS/logical operations, payload mix và offered load**.
+10% of traffic at 02:00 might be 100 RPS; 10% at peak might be 5,000 RPS. Share is not absolute load. Always monitor **RPS / logical operations, payload mix, and offered load**.
 
-### 11.2. Chỉ nhìn target region, bỏ quên source region
+### 11.2. Watching Target Region While Forgetting Source Region
 
-Khi chuyển 50% traffic từ A sang B, B có thể khỏe nhưng A còn active sessions hoặc queue. Kiểm tra hai vùng, các shared dependencies và dữ liệu cross-region. Không chỉ tối ưu vùng nhận traffic.
+Shifting 50% from A to B may look fine in B while A retains active sessions or queues. Inspect both regions, shared dependencies, and cross-region data—never optimize only the receiving side.
 
-### 11.3. Tăng traffic mới khi backlog chưa được kiểm soát
+### 11.3. Adding New Traffic Before Backlog Is Controlled
 
-Queue age có thể giảm lúc traffic thấp, nhưng tăng lại khi new arrivals cộng với old pending. Đặt drain-rate gate và owner cho DLQ/unknown; không dùng queue depth đơn độc.
+Queue age may drop at low traffic yet spike once new arrivals combine with old pending jobs. Enforce drain-rate gates and assign DLQ/unknown owners; never trust queue depth alone.
 
-### 11.4. Retry khiến số request tăng mà logical demand không tăng
+### 11.4. Retries Inflating Requests Without Logical Demand Changing
 
-Một client retry nhiều lần có thể làm RPS trông như traffic mới. Phân biệt `logical_started`, `attempts` và `finalized`. Nếu amplification tăng, nấc ramp có thể đang tự khuếch đại quá tải.
+Repeated client retries make RPS look like fresh traffic. Track `logical_started`, `attempts`, and `finalized` separately. Rising amplification means a ramp step may be self-amplifying overload.
 
-### 11.5. Canary không đại diện cho production
+### 11.5. Non-Representative Canaries
 
-Canary chỉ gồm tenant nhỏ, payload nhẹ hoặc một vùng; khi tăng tới enterprise/large jobs, bottleneck xuất hiện. Chọn cohort đại diện hoặc tăng từng nhóm rủi ro với guardrails riêng; không suy từ 1% sample nhỏ thành khả năng chịu 100%.
+Canaries covering only tiny tenants, light payloads, or one region fail when traffic scales to enterprise/large jobs. Choose representative cohorts or ramp risky segments separately with dedicated gates; never extrapolate 1% light samples to 100% resilience.
 
-### 11.6. Autoscaler tăng chậm hoặc không có metric đúng
+### 11.6. Slow Autoscalers or Wrong Scaling Metrics
 
-CPU có thể thấp nhưng queue wait cao; autoscaler dựa CPU không mở thêm workers. Kiểm tra metric scaling, ready capacity, warm-up và downstream constraints. Tăng replicas không luôn giúp nếu DB là bottleneck.
+CPU can stay low while queue wait spikes; CPU-based autoscalers will not add workers. Check scaling metrics, ready capacity, warm-up times, and downstream bottlenecks. Adding replicas rarely helps if the DB is the bottleneck.
 
-### 11.7. Warm-up gây quá tải
+### 11.7. Warm-Up Creating Overload
 
-Cache prewarm, index rebuild, TLS/session creation hoặc worker replay có thể tạo burst lớn. Rate-limit warm-up, chọn keyspace/tenant đại diện và theo dõi resource budget.
+Cache prewarming, index rebuilds, TLS/session storms, or worker replays generate heavy bursts. Rate-limit warm-up, target representative keys/tenants, and enforce resource budgets.
 
-### 11.8. Traffic shift làm mất stickiness hoặc phá phiên
+### 11.8. Traffic Shifts Breaking Stickiness or Sessions
 
-DNS/connection reuse/session cookie có thể giữ người dùng ở vùng cũ; hoặc chuyển giữa các vùng làm token/config khác nhau. Kiểm tra actual routing, in-flight requests và user journey, không chỉ control-plane weight.
+DNS, connection reuse, or session cookies pin users to old regions, or cross-region hops encounter different tokens/configs. Check actual routing, in-flight requests, and user journeys—not just control-plane weights.
 
-### 11.9. Thay đổi nhiều thứ cùng lúc làm mất khả năng chẩn đoán
+### 11.9. Changing Multiple Variables Simultaneously
 
-Nếu đồng thời tăng pool, worker, timeout, retry, cache và routing, kết quả tốt hơn không cho biết điều gì giúp. Khi incident cần giảm tác động nhanh, có thể phải thay nhiều thứ; hãy ghi rõ giới hạn quy kết và **không trì hoãn biện pháp an toàn** chỉ để làm thí nghiệm hoàn hảo.
+Changing pools, workers, timeouts, retries, caches, and routing together hides what actually helped. During urgent mitigation, simultaneous changes may be necessary; document attribution limits and **never delay safety** just to isolate variables.
 
-### 11.10. Dashboard không đủ coverage
+### 11.10. Incomplete Dashboard Coverage
 
-Metric biến mất khi traffic bằng 0, label mới không được scrape, trace sampling giảm khi tải cao. Có thể xuất hiện “0 errors” giả. Kiểm tra heartbeat, target discovery, denominator, ingest lag, dropped events và business ledger.
+Metrics vanish at zero traffic, new labels go unscraped, or trace sampling drops under load, faking "0 errors." Verify heartbeats, target discovery, denominators, ingest lag, dropped events, and business ledgers.
 
-## 12. Runbook và quyết định trong Incident Command
+## 12. Runbooks and Decisions in Incident Command
 
-### 12.1. Vai trò cần rõ
+### 12.1. Clear Role Assignments
 
-| Vai trò | Trách nhiệm trong ramp |
+| Role | Responsibility During Ramp |
 | --- | --- |
-| **Incident Commander (IC)** | Chốt scope, risk appetite, recovery gates; duyệt ADVANCE/HOLD/STOP/ROLLBACK theo policy |
-| **Remediation lead** | Thực hiện traffic/config/capacity changes, ghi T_apply/T_effective và đường rollback |
-| **SRE/Observability** | Theo dõi SLI, latency, saturation, anomaly, coverage và cohort |
-| **Service/DB SME** | Xác nhận capacity, pool, lock, replication, cache và headroom |
-| **Queue/Integration SME** | Retry, backlog, DLQ, provider quotas, idempotency và drain rate |
-| **Regional/network SME** | Routing, DNS, session affinity, cross-region spillover và failover |
-| **Business/data/security SME** | Xác minh outcome, data integrity, authorization và tác động khách |
-| **Communications lead** | Thông báo nấc ramp, phạm vi, trạng thái và giới hạn cho stakeholder |
-| **Scribe** | Ghi timeline, metric snapshot, quyết định, giả thuyết và residual owner |
+| **Incident Commander (IC)** | Locks scope, risk appetite, and recovery gates; approves ADVANCE/HOLD/STOP/ROLLBACK per policy |
+| **Remediation lead** | Executes traffic/config/capacity changes, logs `T_apply`/`T_effective` and rollback paths |
+| **SRE / Observability** | Tracks SLIs, latency, saturation, anomalies, coverage, and cohorts |
+| **Service / DB SME** | Confirms capacity, pools, locks, replication, caches, and headroom |
+| **Queue / Integration SME** | Monitors retries, backlogs, DLQs, provider quotas, idempotency, and drain rates |
+| **Regional / Network SME** | Checks routing, DNS, session affinity, cross-region spillover, and failover |
+| **Business / Data / Security SME** | Verifies outcomes, data integrity, authorization, and customer impact |
+| **Communications lead** | Reports ramp steps, scope, status, and limits to stakeholders |
+| **Scribe** | Records timeline, metric snapshots, decisions, hypotheses, and residual owners |
 
-Một người có thể kiêm vai trong nhóm nhỏ, nhưng phải có **người theo dõi độc lập với người thực hiện thay đổi** khi rủi ro cao, và IC phải biết ai có quyền dừng/rollback.
+One person may wear multiple hats in small teams, yet high-risk ramps require **observers independent of the change executor**, and the IC must know exactly who holds stop/rollback authority.
 
-### 12.2. Nhật ký từng nấc
+### 12.2. Per-Step Log Template
 
 ```text
 Incident / service / journey:
@@ -785,9 +785,9 @@ Decision owner / executor / evidence / rollback path:
 Residual operations / next review:
 ```
 
-Không chỉ lưu “tăng 25% thành công”. Ghi **actual share**, tải tuyệt đối, cohort và nguồn số liệu; nếu configured 25% nhưng actual 41%, đó là một sự kiện cần điều tra.
+Never log only "25% increase succeeded." Record **actual share**, absolute load, cohorts, and measurement sources; if configured is 25% while actual hits 41%, investigate immediately.
 
-### 12.3. Runbook YAML minh họa
+### 12.3. Illustrative Ramp Runbook YAML
 
 ```yaml
 service: checkout-platform
@@ -836,15 +836,15 @@ after_full:
   approver: "Incident Commander under local policy"
 ```
 
-Các mức ramp và ngưỡng trong YAML là **ví dụ đào tạo**. Không copy vào production nếu chưa điều chỉnh cho capacity, SLO, vùng, dependency và rủi ro nghiệp vụ. Runbook thực cần ghi người phê duyệt, quyền thay đổi, lệnh/đường thao tác, stop condition và cách xác minh actual state.
+Ramp steps and thresholds in this YAML are **training examples**. Never copy directly into production without tuning to capacity, SLOs, regions, dependencies, and business risks. Production runbooks must name approvers, change permissions, exact commands/paths, stop conditions, and actual-state verification steps.
 
-## 13. Bằng chứng và truy vấn minh họa trong quá trình ramp
+## 13. Illustrative Evidence and Queries During Ramping
 
-Các metric/label dưới đây là **tên giả định**. Trước khi dùng, xác nhận type, units, cardinality, sample policy và semantics. Truy vấn phải giới hạn phạm vi, tránh làm DB/Prometheus/log store quá tải.
+Metric/label names below are **hypothetical**. Before use, confirm types, units, cardinality, sampling policies, and semantics. Bound query scopes to avoid overloading DBs, Prometheus, or log stores.
 
-### 13.1. Actual traffic share tới target
+### 13.1. Actual Traffic Share Reaching Target
 
-Nếu hệ thống đếm logical starts theo route target:
+If the system counts logical starts by target route:
 
 ```promql
 sum by (target_region) (
@@ -852,7 +852,7 @@ sum by (target_region) (
 )
 ```
 
-Để tính share cần một denominator cùng scope:
+Computing share requires a same-scope denominator:
 
 ```promql
 sum by (target_region) (
@@ -865,9 +865,9 @@ sum(
 )
 ```
 
-Đây là minh họa cú pháp, cần xác minh label matching và series uniqueness trong Prometheus thực tế. Nếu metric đếm retries hoặc thiếu target label, share sai. Có thể dùng bảng aggregate từ routing logs/edge counters có audit để đối chiếu.
+This illustrates syntax; verify label matching and series uniqueness in real Prometheus setups. If the metric counts retries or drops target labels, share calculations skew. Cross-check against aggregated audited routing logs or edge counters.
 
-### 13.2. Retry amplification
+### 13.2. Retry Amplification
 
 ```promql
 sum by (region, dependency) (
@@ -882,9 +882,9 @@ clamp_min(
 )
 ```
 
-Chỉ chia được nếu numerator/denominator cùng scope và logical operations thực sự liên quan dependency đó. Một operation không gọi dependency không nên làm sai mẫu số. Trên thực tế nên có instrumentation theo journey/dependency hoặc business event.
+Divide only when numerator and denominator share the same scope and logical operations actually invoke that dependency. Operations skipping the dependency must not distort the denominator. In practice, instrument by journey/dependency or business event.
 
-### 13.3. p99 và queue age
+### 13.3. p99 and Queue Age
 
 ```promql
 histogram_quantile(
@@ -901,12 +901,12 @@ max by (region, queue) (
 )
 ```
 
-Histogram phải có bucket và đủ samples; p99 ở mẫu nhỏ rất nhiễu. Queue oldest ready age không bao gồm tất cả in-flight/DLQ/scheduled jobs; bổ sung business pending age và trạng thái cuối.
+Histograms need proper buckets and enough samples; p99 on tiny samples is noisy. Queue oldest ready age excludes in-flight, DLQ, and scheduled jobs in many brokers; supplement with business pending age and final states.
 
-### 13.4. Burn rate và missing telemetry
+### 13.4. Burn Rate and Missing Telemetry
 
 ```promql
-# Giả định bad-event ratio được tính theo đúng SLI đã định nghĩa.
+# Assumes bad-event ratio matches the exact defined SLI.
 (
   sum(rate(checkout_bad_logical_outcomes_total[5m]))
   /
@@ -916,9 +916,9 @@ Histogram phải có bucket và đủ samples; p99 ở mẫu nhỏ rất nhiễu
 0.001
 ```
 
-Mẫu trên dùng allowed bad-event ratio 0,001 tương ứng SLO 99,9% **chỉ để minh họa**; không áp dụng khi SLI có ngưỡng khác hoặc numerator/denominator không cùng cohort.
+This uses an allowed bad-event ratio of 0.001 (99.9% SLO) **for illustration only**; never apply where SLI thresholds differ or numerator/denominator cohorts mismatch.
 
-Kiểm tra target/series vắng mặt:
+Checking missing targets/series:
 
 ```promql
 absent_over_time(
@@ -926,11 +926,11 @@ absent_over_time(
 )
 ```
 
-Series vắng mặt có thể do không có traffic, target mất, label đổi hoặc telemetry dừng. Phải kiểm tra ingress/target heartbeat và denominator; **no series không phải 0 errors**.
+Absent series can mean zero traffic, dead targets, renamed labels, or halted telemetry. Check ingress/target heartbeats and denominators; **no series is not zero errors**.
 
-### 13.5. Phân tích trước–sau theo cohort
+### 13.5. Cohort-Based Before–After Analysis
 
-Truy vấn SQL giả định theo PostgreSQL, dùng parameter binding và một bảng business audit có một row/logical operation:
+Hypothetical PostgreSQL-style SQL using parameter binding and a business audit table with one row per logical operation:
 
 ```sql
 -- :from_utc, :to_utc, :as_of_utc, :scope are bound parameters.
@@ -954,47 +954,47 @@ GROUP BY target_region, tenant_tier_at_start, api_version_at_start
 ORDER BY target_region, tenant_tier_at_start, api_version_at_start;
 ```
 
-Giả định `VERIFIED_ON_TIME` và `UNKNOWN` là hai nhóm không giao nhau; late/failed là known not-on-time; một row = một logical operation; cohort labels được đóng băng khi bắt đầu. Nếu audit mất dữ liệu hoặc sample chưa trưởng thành, kết quả không đủ tin để dùng làm recovery gate. Tránh full scan bảng lớn khi DB đang phục hồi.
+Assumptions: `VERIFIED_ON_TIME` and `UNKNOWN` are disjoint; late/failed belong to known not-on-time; one row = one logical operation; cohort labels are frozen at initiation. If audits drop data or samples are immature, results cannot clear recovery gates. Avoid full scans on large tables while DBs recover.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 | --- | --- | --- |
-| Tăng từ 0 lên 100% vì API health xanh | Quá tải quay lại ngay khi demand thật tới | Ramp từng nấc với gates |
-| Chọn tỷ lệ nấc mà không định nghĩa denominator | Config 10% nhưng actual traffic 40% | Đo actual logical share và RPS |
-| Chỉ nhìn CPU | Bỏ qua pool, queue, dependency, retry | Theo dõi bottleneck graph |
-| Chỉ nhìn 5xx | Bỏ qua false deny, business failure, async lag | Business SLI và hard safety gates |
-| Tăng tiếp khi sample chưa đủ | Kết luận sớm từ vài request | HOLD tới khi outcomes trưởng thành |
-| Đợi đủ hai cửa sổ dù có data breach | Tác động an toàn tiếp diễn | Hard stop ngay theo policy |
-| Ramp canary với cohort quá nhẹ | Không đại diện enterprise/large payload | Cohort đại diện và gates riêng |
-| Coi autoscaler desired replicas là capacity | Pod chưa ready/warm | Đo actual serving capacity |
-| Drain queue bằng concurrency cao | DB/provider saturation | Capacity-aware drain và rate limit |
-| Retry ở nhiều lớp | Retry storm | Retry budget chung, backoff và idempotency |
-| Không tính backlog vào tổng load | Tải mới cộng tải cũ vượt capacity | Theo dõi arrivals + completions + age |
-| Chỉ đo target region | Vùng dự phòng bị spillover | Guardrails ở source và target |
-| Không theo dõi actual route | DNS/sticky session làm lệch tỷ lệ | Edge/routing audit và cohort exposure |
-| Rollback routing nhưng bỏ data writes | Mất/nhân đôi operations | Reconcile in-flight và committed state |
-| Dùng no data như zero error | Phục hồi giả do collector mất | Coverage/heartbeat/denominator checks |
-| Đóng incident ngay tại 100% | Peak/batch/TTL chưa được kiểm chứng | Enhanced monitoring theo policy |
+| Jumping 0% to 100% because API health is green | Overload returns as soon as real demand hits | Ramp in steps with gates |
+| Picking step percentages without denominators | Config says 10% while actual traffic hits 40% | Measure actual logical share and RPS |
+| Watching CPU alone | Misses pools, queues, dependencies, retries | Monitor the bottleneck graph |
+| Watching 5xx alone | Misses false denies, business failures, async lag | Business SLIs and hard safety gates |
+| Advancing with insufficient samples | Premature conclusions from a few requests | HOLD until outcomes mature |
+| Waiting two windows during a data breach | Ongoing safety harm | Hard stop immediately per policy |
+| Ramping canaries with overly light cohorts | Fails to represent enterprise/large payloads | Representative cohorts and dedicated gates |
+| Treating autoscaler desired replicas as capacity | Pods not yet ready or warmed | Measure actual serving capacity |
+| Draining queues via high concurrency | DB/provider saturation | Capacity-aware draining and rate limits |
+| Retrying across multiple uncoordinated layers | Retry storms | Shared retry budgets, backoff, idempotency |
+| Excluding backlog from total load | New load + backlog exceeds capacity | Track arrivals + completions + age |
+| Monitoring only the target region | Backup region suffers spillover | Guardrails on both source and target |
+| Ignoring actual routing | DNS/sticky sessions skew weights | Edge/routing audits and cohort exposure |
+| Rolling back routing while ignoring writes | Lost or duplicated operations | Reconcile in-flight and committed state |
+| Treating no-data as zero errors | False recovery from collector drops | Coverage/heartbeat/denominator checks |
+| Closing incident immediately at 100% | Peak/batch/TTL cycles remain untested | Enhanced monitoring per policy |
 
-## 15. Postmortem và cải tiến khả năng phục hồi lưu lượng
+## 15. Postmortems and Improving Traffic Recovery Capabilities
 
-### 15.1. Câu hỏi hồi cứu
+### 15.1. Postmortem Questions
 
-- Tại sao lần đầu tăng tới 25% đã làm pool wait, queue age và retry amplification tăng?
-- Baseline có phản ánh đúng workload và tenant tier không?
-- Có tín hiệu sớm nào xuất hiện trước user SLI regression? Alert có đủ nhạy và đúng scope không?
-- Tại sao autoscaling/cache/worker không sẵn sàng cho traffic mới?
-- Retry budget có được phối hợp giữa client, gateway và worker không?
-- Fallback region có headroom cho traffic được chuyển tới và workload nền không?
-- Actual traffic share có khác weighted config vì DNS/stickiness không?
-- Có logical operations in-flight hoặc unknown side effects khi rollback không?
-- Những cohort ít traffic hoặc telemetry thiếu có được ghi UNVERIFIED không?
-- Ai sở hữu backlog, DLQ, payment reconciliation và monitoring sau recovered?
+- Why did the initial jump to 25% spike pool wait, queue age, and retry amplification?
+- Did baselines reflect real workloads and tenant tiers?
+- Did leading signals appear prior to user SLI regression? Were alerts sensitive and well-scoped?
+- Why were autoscaling, caches, or workers unready for returning traffic?
+- Were retry budgets coordinated across clients, gateways, and workers?
+- Did the backup region have enough headroom for shifted traffic plus its baseline?
+- Did actual traffic share diverge from weighted config due to DNS/stickiness?
+- Were there in-flight logical operations or unknown side effects during rollback?
+- Were low-traffic or missing-telemetry cohorts properly marked UNVERIFIED?
+- Who owned backlogs, DLQs, payment reconciliation, and post-recovery monitoring?
 
-Không quy lỗi cho người “tăng traffic quá nhanh” khi hệ thống thiếu gate, dashboard không có actual share, autoscaler không phản ánh serving capacity hoặc runbook không định nghĩa stop condition. Mục tiêu là làm **hệ thống và quy trình** giúp quyết định an toàn hơn.
+Never blame an engineer for "ramping traffic too fast" when systems lacked gates, dashboards hid actual shares, autoscalers misreported serving capacity, or runbooks omitted stop conditions. Aim to improve **systems and processes** so safe decisions are the default.
 
-### 15.2. Mẫu ghi postmortem
+### 15.2. Postmortem Template
 
 ```text
 Incident / severity / affected journey:
@@ -1011,143 +1011,142 @@ Residual backlog/DLQ, owners, deadline and re-escalation:
 Actions, owners, validation, runbook and game day:
 ```
 
-### 15.3. Hành động cải tiến có thể kiểm định
+### 15.3. Verifiable Improvement Actions
 
-| Phát hiện | Hành động | Cách xác minh |
+| Finding | Action | Verification Method |
 | --- | --- | --- |
-| Ramp vượt capacity DB | Pool wait/DB saturation gate và worker concurrency budget | Game day ramp staging qua từng mức |
-| Actual share khác config | Đo effective routing/flag exposure | DNS/sticky session drill |
-| Retry amplification tăng | Retry budget xuyên client/gateway/worker | Fault injection timeout có giới hạn, kiểm tra attempts/logical |
-| Backlog chưa drain | Alert oldest age, drain-rate gate và owner | Replay test staging với DLQ/unknown |
-| Autoscaler lag | Warm capacity và scaling policy theo queue/latency | Test cold start và burst |
-| Cache lạnh gây DB stampede | Warm-up có rate limit, coalescing/jitter | Cache cold-start exercise |
-| Vùng dự phòng quá tải | Headroom và spillover guardrails | Failover load test |
-| Không có data safety gate | Idempotency/reconciliation/tenant checks | Timeout-after-commit và cross-tenant tests |
-| Dashboard no-data giả xanh | Heartbeat/coverage/ingest alerts | Mất collector một phần |
-| Đóng incident ngay 100% | Enhanced monitoring và re-escalation rules | Game day peak/batch cycle sau ramp |
+| Ramp exceeded DB capacity | Pool wait/DB saturation gate and worker concurrency budget | Staging ramp game day across all steps |
+| Actual share differed from config | Instrument effective routing/flag exposure | DNS/sticky session drill |
+| Retry amplification surged | Coordinated retry budget across client/gateway/worker | Bounded timeout fault injection checking attempts/logical |
+| Backlog failed to drain | Oldest-age alert, drain-rate gate, and owner | Staging replay test with DLQ/unknowns |
+| Autoscaler lag | Warm capacity and scaling policies tied to queues/latency | Cold start and burst test |
+| Cold cache caused DB stampede | Rate-limited warm-up, coalescing/jitter | Cache cold-start exercise |
+| Backup region overloaded | Regional headroom and spillover guardrails | Failover load test |
+| Missing data safety gate | Idempotency/reconciliation/tenant checks | Timeout-after-commit and cross-tenant tests |
+| No-data faked green dashboards | Heartbeat/coverage/ingest alerts | Partial collector outage drill |
+| Incident closed right at 100% | Enhanced monitoring and re-escalation rules | Game day running peak/batch cycle post-ramp |
 
-### 15.4. Game day phục hồi lưu lượng
+### 15.4. Traffic Recovery Game Day
 
-Trong sandbox/staging hoặc phạm vi được phê duyệt:
+In sandbox/staging or an authorized scope:
 
-1. Tạo baseline service healthy ở tải thấp, nhưng giới hạn pool/worker để có bottleneck biết trước.
-2. Ramp 1%, 5%, 10%; các nấc đầu đạt gate.
-3. Tại 25%, tạo saturation giả lập có kiểm soát và tăng retry amplification.
-4. Đội phải phát hiện early signals, dừng ramp và rollback trước khi business SLI suy giảm sâu.
-5. Giữ backlog và một nhóm in-flight operations để luyện reconciliation.
-6. Điều chỉnh worker concurrency, retry budget và cache warm-up.
-7. Ramp lại theo nấc; cung cấp một cohort ít traffic và telemetry missing để luyện HOLD/UNVERIFIED.
-8. Khi 100%, duy trì enhanced monitoring qua tải đại diện, kiểm tra source/target region.
-9. Ghi quyết định IC, thông báo trạng thái và postmortem với action owners.
+1. Establish a healthy low-load baseline with intentionally capped pools/workers creating a known bottleneck.
+2. Ramp 1%, 5%, 10%; initial steps pass gates.
+3. At 25%, trigger controlled saturation and rising retry amplification.
+4. Require the team to catch early signals, halt ramp, and roll back before business SLIs collapse.
+5. Retain backlog and in-flight operations to practice reconciliation.
+6. Tune worker concurrency, retry budgets, and cache warm-up.
+7. Ramp progressively again; include a low-traffic cohort and missing telemetry to practice HOLD/UNVERIFIED.
+8. At 100%, sustain enhanced monitoring across representative load, inspecting both source and target regions.
+9. Log IC decisions, status updates, and a blameless postmortem with action owners.
 
-Không thực hiện fault injection hoặc tạo tải gây ảnh hưởng khách hàng production nếu chưa có ủy quyền, scope, stop condition và rollback được phê duyệt.
+Never inject faults or generate load affecting production customers without explicit authorization, scope, stop conditions, and approved rollback.
 
-## 16. Checklist trực on-call khi ramp traffic
+## 16. On-Call Traffic Ramp Checklist
 
-- [ ] Đã xác định journey, affected scope, region source/target, tenant/role/version và data home.
-- [ ] Đã xác nhận mitigation có hiệu lực, fallback path còn capacity và rollback an toàn.
-- [ ] Đã định nghĩa rõ tỷ lệ ramp và denominator; phân biệt configured với actual traffic share.
-- [ ] Đã tính tổng offered load gồm new traffic, backlog, retries và background jobs.
-- [ ] Đã có baseline tương đương và business SLI theo logical operations.
-- [ ] Recovery gates gồm user outcome, latency/tail, saturation, queue, retry, dependency, data và security.
-- [ ] Hard safety signals có stop condition ngay; không đợi cửa sổ SLI khi có data/security breach.
-- [ ] Autoscaler desired/ready/serving capacity và warm-up được kiểm tra.
-- [ ] DB pool, locks, cache, worker, network, provider quotas có headroom.
-- [ ] Queue ready/in-flight/DLQ/oldest age và drain rate được theo dõi.
-- [ ] Retry budget, backoff, idempotency và attempts/logical operation được kiểm soát.
-- [ ] Session affinity, DNS TTL, connection draining và actual route propagation đã được kiểm tra.
-- [ ] Mỗi nấc có owner, IC decision, T_apply/T_effective và evidence.
-- [ ] Business cohorts đã đủ deadline và ingest lag trước khi dùng làm recovery proof.
-- [ ] Các vùng nguồn/đích và shared dependencies không có spillover regression.
-- [ ] Missing/stale telemetry được đánh dấu UNVERIFIED, không coi là zero error.
-- [ ] Có đủ mẫu/đại diện cho cohort trọng yếu; nhóm ít traffic có synthetic được duyệt nếu cần.
-- [ ] Sau 100% đã giữ enhanced monitoring qua tải/chu kỳ phù hợp.
-- [ ] Pending/unknown/late/DLQ có đối soát hoặc owner theo policy.
-- [ ] IC đã ghi phạm vi recovered, residual, điều kiện tái mở và thông điệp phù hợp.
+- [ ] Defined journey, affected scope, source/target regions, tenants/roles/versions, and data homes.
+- [ ] Confirmed mitigation is effective, fallback path holds capacity, and rollback is safe.
+- [ ] Explicitly defined ramp rates and denominators; separated configured from actual traffic share.
+- [ ] Computed total offered load covering new traffic, backlog, retries, and background jobs.
+- [ ] Established comparable baselines and logical-operation business SLIs.
+- [ ] Recovery gates cover user outcomes, latency/tail, saturation, queues, retries, dependencies, data, and security.
+- [ ] Hard safety signals trigger immediate stops without waiting for SLI windows on data/security breaches.
+- [ ] Verified autoscaler desired/ready/serving capacity and warm-up behavior.
+- [ ] Confirmed headroom on DB pools, locks, caches, workers, networks, and provider quotas.
+- [ ] Tracked queue ready/in-flight/DLQ/oldest age and drain rates.
+- [ ] Controlled retry budgets, backoff, idempotency, and attempts/logical operation.
+- [ ] Verified session affinity, DNS TTLs, connection draining, and actual route propagation.
+- [ ] Logged owner, IC decision, `T_apply`/`T_effective`, and evidence for every step.
+- [ ] Confirmed business cohorts passed deadlines and ingest lag before citing as recovery proof.
+- [ ] Verified source/target regions and shared dependencies have zero spillover regressions.
+- [ ] Marked missing/stale telemetry UNVERIFIED, never zero error.
+- [ ] Confirmed sufficient/representative samples for critical cohorts; approved synthetics for low-traffic paths.
+- [ ] Maintained enhanced monitoring at 100% across relevant load/cycles.
+- [ ] Reconciled or assigned policy-compliant owners for pending/unknown/late/DLQ items.
+- [ ] IC recorded recovery scope, residuals, reopen triggers, and issued appropriate communications.
 
-## 17. Bài tập tự kiểm tra và gợi ý đáp án
+## 17. Self-Check Exercises and Suggested Answers
 
-**Bài 1 – API xanh ở tải thấp.** Pods Ready, 5xx gần 0 khi service chỉ nhận 1% traffic. Có thể chuyển thẳng 100% không?
+**Exercise 1 – API green at low load.** Pods are Ready and 5xx is near 0 while serving 1% traffic. Can you shift straight to 100%?
 
-**Gợi ý:** Không. Cần ramp từng nấc với gates về user SLI, latency, capacity, queue, retry, dependency và safety; 1% không chứng minh khả năng chịu peak.
+**Hint:** No. Ramp progressively with gates for user SLIs, latency, capacity, queues, retries, dependencies, and safety; 1% never proves peak resilience.
 
-**Bài 2 – Định nghĩa tỷ lệ.** Control plane báo target nhận 10%, nhưng actual edge logs cho thấy 35% logical operations tới target. Nấc hiện tại là bao nhiêu?
+**Exercise 2 – Rate definitions.** Control plane reports 10% to target, yet edge logs show 35% of logical operations hitting target. What is the current step?
 
-**Gợi ý:** Actual exposure là 35% theo đơn vị logical operations, không phải 10%. Dừng tăng, tìm DNS/stickiness/rule override hoặc denominator mismatch trước khi tiếp tục.
+**Hint:** Actual exposure is 35% of logical operations, not 10%. Halt increases and inspect DNS/stickiness/rule overrides or denominator mismatches first.
 
-**Bài 3 – Chọn hành động.** Ở nấc 25%, p99 vượt gate và DB pool wait tăng gấp 5, nhưng business SLI chưa đủ deadline. ADVANCE, HOLD hay STOP?
+**Exercise 3 – Choosing an action.** At 25%, p99 breaches the gate and DB pool wait jumps 5×, while business SLIs have not reached deadline yet. ADVANCE, HOLD, or STOP?
 
-**Gợi ý:** STOP/HOLD ngay theo guardrail; nếu policy xác định vượt ngưỡng cần rollback thì rollback. Không đợi business outcome trưởng thành để phản ứng với saturation rõ.
+**Hint:** STOP/HOLD immediately per guardrails—and roll back if policy requires. Do not wait for mature business outcomes to respond to clear saturation.
 
-**Bài 4 – Retry storm.** Có 1.000 logical operations tạo 2.800 dependency attempts. Retry amplification bằng bao nhiêu?
+**Exercise 4 – Retry storm.** 1,000 logical operations emit 2,800 dependency attempts. What is retry amplification?
 
-**Gợi ý:** 2.800/1.000 = **2,8 attempts/logical operation**. Nếu budget là 1,2, phải dừng ramp, phối hợp retry/backoff và xem timeout.
+**Hint:** 2,800 / 1,000 = **2.8 attempts/logical operation**. Against a 1.2 budget, halt ramping, coordinate retries/backoff, and inspect timeouts.
 
-**Bài 5 – Backlog drain.** Backlog 12.000 jobs, completions 400/phút, arrivals 300/phút. Thời gian drain ước tính?
+**Exercise 5 – Backlog drain.** Backlog is 12,000 jobs, completions 400/min, arrivals 300/min. Estimated drain time?
 
-**Gợi ý:** Net drain 100 jobs/phút; 12.000/100 = **120 phút**, với giả định throughput/job mix ổn định và không requeue/DLQ đáng kể.
+**Hint:** Net drain 100 jobs/min; 12,000 / 100 = **120 minutes**, assuming steady throughput/job mix and minimal requeues/DLQ.
 
-**Bài 6 – CPU thấp nhưng queue tăng.** CPU 40%, DB pool wait 80 ms và oldest queue age 90 giây. Có nên tăng traffic không?
+**Exercise 6 – Low CPU while queues grow.** CPU is 40%, DB pool wait 80 ms, and oldest queue age 90 seconds. Should traffic increase?
 
-**Gợi ý:** Không. DB pool và queue đang cho thấy bottleneck; CPU thấp không chứng minh headroom toàn hệ thống. Giữ hoặc giảm tải, kiểm tra dependency/pool.
+**Hint:** No. DB pool and queue signal clear bottlenecks; low CPU does not prove system-wide headroom. Hold or reduce load and inspect dependencies/pools.
 
-**Bài 7 – Burn rate.** SLO 99,9% nên allowed bad-event ratio là 0,1%. Observed bad ratio 0,5%. Burn rate?
+**Exercise 7 – Burn rate.** SLO is 99.9%, giving an allowed bad-event ratio of 0.1%. Observed bad ratio is 0.5%. Burn rate?
 
-**Gợi ý:** 0,5%/0,1% = **5×**. Đây là tốc độ tiêu thụ budget, không phải tự động một ngưỡng ramp phổ quát; phải tính trên đúng SLI/cohort.
+**Hint:** 0.5% / 0.1% = **5×**. This reflects budget consumption speed, not an automatic universal ramp cutoff; compute on exact SLI/cohort.
 
-**Bài 8 – Không có telemetry.** Sau nấc 50%, series error biến mất và dashboard hiện 0. Có thể advance không?
+**Exercise 8 – Missing telemetry.** After stepping to 50%, the error series disappears and dashboards show 0. Can you advance?
 
-**Gợi ý:** Không. Kiểm tra target/heartbeat, denominator, scrape/ingest/drop và nguồn audit độc lập; nếu không tin được dữ liệu, HOLD/UNVERIFIED.
+**Hint:** No. Check targets/heartbeats, denominators, scrapes/ingest/drops, and independent audits; HOLD/UNVERIFIED if data cannot be trusted.
 
-**Bài 9 – Một nhóm nhỏ lỗi.** Tỷ lệ tổng 99,5%, nhưng enterprise tại A/v5.1 chỉ 84%. Có thể xác nhận full recovery không?
+**Exercise 9 – Small failing segment.** Overall rate is 99.5%, yet enterprise in A/v5.1 is 84%. Can full recovery be declared?
 
-**Gợi ý:** Không. Nhóm critical vẫn dưới gate; phân nhóm theo region/tier/version và xử lý riêng. Tỷ lệ gộp không che được tác động.
+**Hint:** No. A critical segment remains below gate; slice by region/tier/version and address separately. Aggregates cannot hide segment impact.
 
-**Bài 10 – Queue ready = 0.** Ready queue bằng 0, DLQ tăng 300, in-flight vẫn 500. Có phải backlog đã drain?
+**Exercise 10 – Ready queue = 0.** Ready queue is 0, DLQ rose by 300, and in-flight stays at 500. Has the backlog drained?
 
-**Gợi ý:** Không. Kiểm tra toàn bộ trạng thái job và business final outcomes; DLQ/in-flight không được bỏ qua.
+**Hint:** No. Check all job states and final business outcomes; DLQ/in-flight cannot be ignored.
 
-**Bài 11 – Autoscaling.** Desired replicas tăng từ 10 lên 30, nhưng chỉ 12 ready và 8 serving. Có thể coi capacity đã tăng 3×?
+**Exercise 11 – Autoscaling.** Desired replicas rose from 10 to 30, yet only 12 are ready and 8 are serving. Can capacity be considered 3×?
 
-**Gợi ý:** Không. Desired không phải serving capacity. Xác minh scheduler, startup, warm-up, dependency connections và throughput thực.
+**Hint:** No. Desired does not equal serving capacity. Check scheduling, startup, warm-up, dependency connections, and live throughput.
 
-**Bài 12 – Cache warm-up.** Đội chạy warm-up toàn keyspace và DB load tăng đột biến. Nên làm gì?
+**Exercise 12 – Cache warm-up.** The team prewarms the entire keyspace and DB load spikes. What should happen?
 
-**Gợi ý:** Dừng/giảm warm-up theo runbook, giới hạn keyspace/rate, request coalescing/jitter và ưu tiên key quan trọng. Không tạo thêm tải lên nguồn đang yếu.
+**Hint:** Stop/throttle warm-up per runbook, bound keyspaces/rates, use request coalescing/jitter, and prioritize hot keys. Avoid loading an already weak source.
 
-**Bài 13 – Failover spillover.** B nhận traffic từ A nhưng p99 tại B tăng, trong khi A hết lỗi. Đã phục hồi toàn dịch vụ chưa?
+**Exercise 13 – Failover spillover.** B absorbs A's traffic and B's p99 spikes while A's errors vanish. Has the service recovered globally?
 
-**Gợi ý:** Chưa. Cần đánh giá source và target cùng shared dependencies, capacity và user outcomes của cohort gốc; chuyển lỗi từ A sang B không phải phục hồi.
+**Hint:** No. Evaluate both source and target alongside shared dependencies, capacity, and original cohort user outcomes; moving failures from A to B is not recovery.
 
-**Bài 14 – Hard safety gate.** Ở nấc 1% phát hiện một duplicate charge đã xác minh. Số mẫu nhỏ, có nên tiếp tục tới 5% để xem có lặp không?
+**Exercise 14 – Hard safety gate.** At 1%, one confirmed duplicate charge appears. Given the small sample, should you advance to 5% to see if it recurs?
 
-**Gợi ý:** Không. Đây là hard safety breach; dừng/rollback theo quy trình, bảo toàn bằng chứng và đối soát. Không chờ tỷ lệ thống kê.
+**Hint:** No. That is a hard safety breach; stop/roll back per policy, preserve evidence, and reconcile. Never wait for statistical rates.
 
-**Bài 15 – Cohort chưa đủ hạn.** Checkout deadline 2 phút, cửa sổ kết thúc 10:00, ingest lag tối đa đã đo là 1 phút. Khi nào chốt cohort đầy đủ?
+**Exercise 15 – Immature cohort.** Checkout deadline is 2 minutes, window ends at 10:00, and max measured ingest lag is 1 minute. When can the cohort be finalized?
 
-**Gợi ý:** Ít nhất 10:03 theo giả định, vì phải đợi operation cuối đủ 2 phút và ingest thêm 1 phút. Nếu nguồn chưa xác minh lag, chờ đến khi coverage đủ.
+**Hint:** At least 10:03 under those assumptions, waiting 2 minutes for the last operation plus 1 minute for ingest. If lag is unverified, wait for full coverage.
 
-**Bài 16 – Rollback routing.** Đã đưa traffic share về 10%, nhưng session stickiness khiến 30% operations vẫn tới target. Có thể ghi rollback hoàn tất không?
+**Exercise 16 – Routing rollback.** Traffic weight reverted to 10%, yet session stickiness keeps 30% of operations hitting target. Can rollback be logged complete?
 
-**Gợi ý:** Chưa. Phải xác minh actual route và xử lý sessions/in-flight theo policy. Control-plane config không bằng effective traffic.
+**Hint:** No. Verify actual routing and handle sessions/in-flight work per policy. Control-plane settings do not equal effective traffic.
 
-**Bài 17 – Một nấc có nhiều thay đổi.** Cùng lúc tăng pool, worker, retry timeout và routing; SLI cải thiện. Có thể kết luận thay đổi nào là nguyên nhân?
+**Exercise 17 – Multiple changes in one step.** Pools, workers, retry timeouts, and routing all changed at once, and SLIs improved. Can you attribute which change caused it?
 
-**Gợi ý:** Không tách được đóng góp riêng. Ghi rõ các thay đổi và giới hạn quy kết; không trì hoãn giảm thiểu an toàn chỉ để thử từng biến, nhưng cải tiến instrumentation cho lần sau.
+**Hint:** Individual contributions cannot be separated. Record all changes and attribution limits; never delay safe mitigation just to isolate variables, though instrumentation should improve for next time.
 
-**Bài 18 – 100% traffic.** Các gates đạt khi lên 100%, nhưng chưa trải qua peak/batch cycle và backlog cũ chưa có owner. Có thể đóng incident không?
+**Exercise 18 – 100% traffic.** Gates passed at 100%, yet no peak/batch cycle has run and legacy backlog lacks owners. Can the incident close?
 
-**Gợi ý:** Không. Giữ enhanced monitoring, xác minh tải đại diện, residual/backlog và handoff. Full traffic share không tự đồng nghĩa incident đã đóng.
+**Hint:** No. Keep enhanced monitoring, verify representative load, handle residual/backlog, and complete handoffs. Full traffic share alone does not close an incident.
 
-**Bài 19 – Viết thông báo.** Hãy diễn đạt khi đội đã dừng ramp ở 25% do pool wait tăng và đưa về 10%.
+**Exercise 19 – Drafting an update.** Write an update after halting the ramp at 25% due to rising pool wait and reverting to 10%.
 
-**Gợi ý:** “Khi tăng lưu lượng về region A lên 25%, thời gian chờ kết nối cơ sở dữ liệu vượt ngưỡng; đội đã dừng tăng và đưa traffic về 10%. Các hành trình hiện tiếp tục qua đường đã kiểm tra, trong khi đội điều chỉnh concurrency, retry và backlog trước khi thử lại.”
+**Hint:** "When ramping traffic back to region A to 25%, database connection wait times exceeded thresholds; the team stopped the increase and reverted traffic to 10%. Current journeys continue via verified paths while the team tunes concurrency, retries, and backlogs before retrying."
 
-**Bài 20 – Quyết định ADVANCE/HOLD.** Business SLI đạt 99,5% nhưng telemetry queue stale 8 phút, không có source thay thế. Có nên advance?
+**Exercise 20 – ADVANCE/HOLD decision.** Business SLI hits 99.5%, yet queue telemetry is 8 minutes stale with no alternate source. Should you advance?
 
-**Gợi ý:** Không. Một gate quan trọng không thể quan sát đáng tin. HOLD/UNVERIFIED, khôi phục telemetry hoặc dùng nguồn thay thế đã được phê duyệt; không coi dữ liệu cũ là giá trị hiện tại.
+**Hint:** No. A critical gate cannot be reliably observed. HOLD/UNVERIFIED, restore telemetry or use an approved alternate source; never treat stale readings as current truth.
 
 ---
 
-**Ghi nhớ:** **Phục hồi lưu lượng từng bước và theo dõi tín hiệu bất thường** là quy trình tăng tải có kiểm soát, không phải thao tác bật lại một route. Mỗi nấc cần có **scope và actual traffic share rõ ràng**, business SLI theo logical operations, tín hiệu sớm về capacity/queue/retry/dependency, hard gates về dữ liệu và bảo mật, cửa sổ outcome đã trưởng thành, cùng đường HOLD/STOP/ROLLBACK có người chịu trách nhiệm. Khi đạt 100%, tiếp tục enhanced monitoring và xử lý phần tồn theo policy. Incident Commander chỉ xác nhận phục hồi trong phạm vi đã được chứng minh; các bất thường, quyết định và bài học được ghi lại để cải tiến runbook, alert, diễn tập và postmortem không đổ lỗi.
-
+**Key Takeaway:** **Phased traffic recovery and monitoring anomalous signals** is a controlled load-reintroduction workflow, not flipping a route switch. Every step requires **explicit scope and actual traffic shares**, logical-operation business SLIs, leading signals across capacity/queues/retries/dependencies, hard data and security gates, mature outcome windows, and an owned HOLD/STOP/ROLLBACK path. At 100%, sustain enhanced monitoring and resolve backlogs per policy. The Incident Commander confirms recovery strictly within proven scope; anomalies, decisions, and lessons feed back into runbooks, alerts, drills, and blameless postmortems.

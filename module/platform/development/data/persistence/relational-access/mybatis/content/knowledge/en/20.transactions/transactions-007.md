@@ -1,60 +1,60 @@
-# Rollback khi một bước ghi nhiều bảng thất bại
+# Rollback when a multi-table write step fails
 
-Một nghiệp vụ ghi nhiều bảng chỉ đúng khi các thay đổi bắt buộc được lưu cùng nhau. Ví dụ tạo đơn hàng, tạo dòng hàng và giảm tồn kho không thể được xem là ba thành công độc lập: nếu giảm tồn thất bại, các bản ghi đơn vừa tạo cũng phải được hủy theo hợp đồng của nghiệp vụ.
+A multi-table write operation is valid only when required changes are persisted together. For example, creating an order, inserting order lines, and decreasing inventory cannot be treated as three independent successes: if decreasing stock fails, the newly created order records must also be canceled under the business contract.
 
-MyBatis không tự gom các lời gọi mapper thành một giao dịch chỉ vì chúng nằm cạnh nhau trong Java. Ứng dụng phải đặt chúng vào cùng phạm vi transaction, phát hiện cả lỗi SQL lẫn kết quả nghiệp vụ không được chấp nhận, và rollback khi một bước bắt buộc thất bại.
+MyBatis does not automatically group mapper calls into a transaction just because they appear next to each other in Java. The application must place them within the same transaction scope, detect both SQL errors and unacceptable business outcomes, and roll back when a required step fails.
 
-Bài học minh họa MyBatis thuần với `JdbcTransactionFactory`, sau đó đối chiếu với đường quản lý transaction của Spring. Các bảng và thao tác phải sử dụng cơ chế lưu trữ hỗ trợ transaction phù hợp; rollback không thể tạo atomicity cho một tài nguyên vốn không tham gia giao dịch đó.
+This lesson demonstrates plain MyBatis with `JdbcTransactionFactory`, then compares it with Spring's transaction management path. Tables and operations must use storage engines supporting appropriate transactions; rollback cannot create atomicity for a resource that does not participate in that transaction.
 
-## 1. Xác định trạng thái đúng sau thành công và thất bại
+## 1. Define valid states after success and failure
 
-Giả sử nghiệp vụ gồm ba bước:
+Suppose the operation consists of three steps:
 
 1. INSERT `purchase_order`.
 2. INSERT `purchase_order_line`.
-3. UPDATE `inventory` để giảm tồn nếu đủ.
+3. UPDATE `inventory` to decrease stock if sufficient.
 
-Khi thành công, cả ba thay đổi phải tồn tại. Khi một bước thất bại trước khi hoàn thành transaction, trạng thái mong muốn là không có thay đổi nào của lần xử lý đó được giữ lại.
+On success, all three changes must exist. When any step fails before transaction completion, the desired state is that no changes from that execution are retained.
 
-| Bảng | Thành công | Thất bại và rollback |
+| Table | Success | Failure and rollback |
 | --- | --- | --- |
-| `purchase_order` | Có đơn mới | Không có đơn mới của lần xử lý |
-| `purchase_order_line` | Có dòng hàng tương ứng | Không có dòng hàng mới của lần xử lý |
-| `inventory` | Tồn giảm đúng số lượng | Tồn giữ nguyên so với trước transaction |
+| `purchase_order` | New order exists | No new order from this execution |
+| `purchase_order_line` | Corresponding order line exists | No new order line from this execution |
+| `inventory` | Stock decreased by exact quantity | Stock remains identical to before transaction |
 
-Rollback không có nghĩa xóa mọi dữ liệu trong các bảng. Nó hủy những thay đổi chưa commit thuộc transaction đang được rollback, không đụng tới các bản ghi đã tồn tại từ transaction khác theo cách xóa bảng thủ công.
+Rollback does not mean deleting all data in the tables. It cancels uncommitted changes belonging to the transaction being rolled back, without touching records already existing from other transactions as a manual table delete would.
 
 ```mermaid
 flowchart TD
-    A[Mở transaction] --> B[INSERT đơn hàng]
-    B --> C[INSERT dòng hàng]
-    C --> D[Giảm tồn có điều kiện]
-    D --> E{Mọi bước đạt hợp đồng?}
-    E -->|Có| F[COMMIT]
-    E -->|Không| G[ROLLBACK]
-    B -->|Lỗi| G
-    C -->|Lỗi| G
-    D -->|Lỗi| G
+    A[Open transaction] --> B[INSERT order]
+    B --> C[INSERT order line]
+    C --> D[Conditional stock decrement]
+    D --> E{All steps satisfy contract?}
+    E -->|Yes| F[COMMIT]
+    E -->|No| G[ROLLBACK]
+    B -->|Error| G
+    C -->|Error| G
+    D -->|Error| G
 ```
 
-## 2. Điều kiện để rollback bao phủ nhiều bảng
+## 2. Conditions for rollback to cover multiple tables
 
-Cần đáp ứng đồng thời:
+All of the following must be met simultaneously:
 
-- Các statement thuộc cùng đơn vị transaction cần được bảo vệ.
-- Không có bước nào commit sớm phần thay đổi bắt buộc phải đi chung.
-- Connection không auto-commit cho từng statement trong ví dụ MyBatis JDBC thuần.
-- Các tài nguyên tham gia hỗ trợ transaction tương ứng.
-- Lỗi được truyền tới nơi điều phối rollback thay vì bị bỏ qua.
-- Trạng thái “không thành công” được nhận diện, kể cả khi không có exception SQL.
+- Statements belong to the same transaction unit to be protected.
+- No step commits early any change that must move together.
+- The connection does not auto-commit individual statements in the plain MyBatis JDBC example.
+- Participating resources support the corresponding transaction semantics.
+- Errors are propagated to the rollback coordinator rather than ignored.
+- "Unsuccessful" states are recognized, even when no SQL exception occurs.
 
-Hai mapper lấy từ cùng một raw session có thể tham gia cùng transaction của session. Hai repository tự mở session riêng và tự commit không tự có tính atomic chỉ vì chúng dùng cùng DataSource.
+Two mappers obtained from the same raw session can participate in that session's transaction. Two repositories opening separate sessions and committing individually do not automatically gain atomicity just because they use the same DataSource.
 
-MyBatis local transaction cũng không tự cung cấp một giao dịch phân tán cho hai cơ sở dữ liệu độc lập.
+A MyBatis local transaction also does not automatically provide a distributed transaction across two independent databases.
 
-## 3. Schema minh họa
+## 3. Illustrative schema
 
-DDL sau dùng cú pháp identity như PostgreSQL. Với hệ quản trị khác, điều chỉnh kiểu cột và cách sinh khóa.
+The following DDL uses PostgreSQL-style identity syntax. For other DBMSs, adjust column types and key generation.
 
 ```sql
 CREATE TABLE inventory (
@@ -76,11 +76,11 @@ CREATE TABLE purchase_order_line (
 );
 ```
 
-Khóa ngoại giúp ngăn dòng hàng trỏ tới đơn hoặc sản phẩm không hợp lệ. Unique constraint trên `request_key` giúp nhận diện yêu cầu lặp, nhưng ứng dụng còn phải xác định cách phản hồi và đối chiếu nội dung khi gặp cùng khóa yêu cầu.
+Foreign keys help prevent order lines from pointing to invalid orders or products. A unique constraint on `request_key` helps detect repeated requests, though the application must also define how to respond and reconcile payloads when encountering the same request key.
 
-Trong ví dụ chỉ có một sản phẩm cho mỗi lần tạo đơn để tập trung vào ranh giới rollback. Với nhiều dòng, mọi lần INSERT và giảm tồn bắt buộc cũng phải nằm trong phạm vi được thiết kế.
+For focus on the rollback boundary, the example uses one product per order creation. With multiple lines, every required INSERT and stock decrement must likewise fall within the designed scope.
 
-## 4. Mapper cho từng bước ghi
+## 4. Mapper for each write step
 
 ```java
 public interface OrderWriteMapper {
@@ -112,11 +112,11 @@ public interface OrderWriteMapper {
 }
 ```
 
-Các annotation thuộc `org.apache.ibatis.annotations`. Ví dụ dùng Java 17 text block.
+The annotations belong to `org.apache.ibatis.annotations`. The example uses Java 17 text blocks.
 
-UPDATE tồn kho kết hợp điều kiện đủ hàng và phép trừ trong cùng statement. Không dựa vào một lần đọc cũ ở Java rồi ghi đè số tồn mà không kiểm tra dữ liệu hiện tại.
+The inventory UPDATE combines the sufficient-stock check and subtraction in the same statement. Do not rely on an old read in Java followed by overwriting stock without checking current data.
 
-Command nhận khóa đơn hàng:
+Command receiving the order key:
 
 ```java
 public class NewOrder {
@@ -141,9 +141,9 @@ public class NewOrder {
 }
 ```
 
-Mapper được đăng ký trong factory cấu hình `JdbcTransactionFactory`. Không cần đưa thao tác commit vào từng phương thức mapper.
+The mapper is registered in a factory configured with `JdbcTransactionFactory`. There is no need to place commit operations inside individual mapper methods.
 
-## 5. Điều phối rollback trong MyBatis thuần
+## 5. Coordinating rollback in plain MyBatis
 
 ```java
 import java.util.Objects;
@@ -197,121 +197,121 @@ public Long createOrder(String requestKey, Long productId, int quantity) {
 }
 ```
 
-Các đặc điểm quan trọng:
+Important characteristics:
 
-1. Chọn SIMPLE vì code kiểm tra số hàng thực thi ngay.
-2. Tắt auto-commit.
-3. Cả ba statement dùng cùng session.
-4. Chỉ commit sau khi tất cả bước đạt hợp đồng.
-5. Lỗi SQL hoặc lỗi nghiệp vụ do code ném ra đều đi vào rollback.
-6. Lỗi rollback được giữ dưới dạng suppressed để không che nguyên nhân ban đầu.
-7. `try-with-resources` luôn kết thúc phạm vi session.
+1. Chooses SIMPLE because the code checks executed row counts immediately.
+2. Disables auto-commit.
+3. All three statements use the same session.
+4. Commits only after all steps satisfy the contract.
+5. SQL errors or business errors thrown by code both enter rollback.
+6. Rollback failures are attached as suppressed so the original cause is not masked.
+7. `try-with-resources` always ends the session scope.
 
-Nếu phương thức thực tế có checked exception từ những bước khác, phải đưa chúng vào chính sách rollback tương ứng. Ví dụ chỉ có các lời gọi MyBatis và lỗi kiểm tra được biểu diễn bằng unchecked exception.
+If an actual method has checked exceptions from other steps, incorporate them into the appropriate rollback policy. The example contains only MyBatis calls and validation errors expressed as unchecked exceptions.
 
-## 6. UPDATE tác động 0 hàng cũng có thể là thất bại bắt buộc rollback
+## 6. An UPDATE affecting 0 rows can also be a failure requiring rollback
 
-Không phải mọi thất bại đều là exception từ JDBC.
+Not every failure is a JDBC exception.
 
-Trong ví dụ, giảm tồn 11 khi chỉ có 10 có thể trả về 0 hàng tác động. Câu SQL vẫn hợp lệ và thực thi xong, nhưng invariant nghiệp vụ không được đáp ứng.
+In the example, decrementing stock by 11 when only 10 exists can return 0 affected rows. The SQL statement is valid and finishes executing, yet the business invariant is not met.
 
-Nếu code bỏ qua kết quả rồi commit, đơn và dòng hàng vẫn được lưu dù chưa giảm tồn:
+If code ignores the result and commits, the order and order line are persisted even though stock was not decreased:
 
 ```java
 mapper.insertOrder(order);
 mapper.insertLine(order.getId(), productId, quantity);
-mapper.decreaseStock(productId, quantity); // Bỏ qua kết quả.
+mapper.decreaseStock(productId, quantity); // Ignores result.
 session.commit();
 ```
 
-Đây là lỗi ở quyết định thành công của ứng dụng, không phải MyBatis thiếu khả năng rollback. Cần chuyển kết quả không được chấp nhận thành một đường thất bại rõ ràng trước commit.
+This is a bug in the application's success decision, not a lack of rollback capability in MyBatis. Unacceptable results must be turned into an explicit failure path before commit.
 
-Trong những UPDATE khác, cách đếm hàng phù hợp hay hàng thực sự thay đổi có thể phụ thuộc DB và driver. Phải hiểu hợp đồng câu lệnh trước khi áp dụng quy tắc `rows == 1` cho mọi trường hợp. Với phép giảm số lượng dương theo khóa, dữ liệu thực sự thay đổi khi có hàng phù hợp theo mô hình ví dụ.
+In other UPDATEs, whether affected counts reflect matched rows or actually changed rows can depend on the DB and driver. Understand the statement contract before applying a `rows == 1` rule universally. For a positive decrement by key, data actually changes when a matching row exists under the example's model.
 
-## 7. Không bắt lỗi rồi tiếp tục commit phần còn lại
+## 7. Do not catch errors and continue committing the rest
 
-Một anti-pattern là bắt exception từ bước giữa, ghi log rồi bỏ qua:
+An anti-pattern is catching an exception from an intermediate step, logging it, and ignoring it:
 
 ```java
 try {
     mapper.insertLine(order.getId(), productId, quantity);
 } catch (RuntimeException failure) {
-    // Ghi nhận lỗi nhưng không báo thất bại cho đơn vị công việc.
+    // Logs error without reporting failure to the unit of work.
 }
 session.commit();
 ```
 
-Một số hệ quản trị có thể đánh dấu transaction không còn dùng được sau lỗi statement; hệ khác có thể vẫn cho phép tiếp tục một phần. Không dựa vào hành vi riêng đó để thay thế chính sách rollback của ứng dụng.
+Some DBMSs may mark a transaction unusable after a statement error; others may still allow continuing partially. Do not rely on that specific behavior as a substitute for the application's rollback policy.
 
-Nếu bước tạo dòng hàng là bắt buộc, lỗi phải làm toàn bộ nghiệp vụ thất bại. Có thể dịch exception sang lỗi nghiệp vụ, nhưng vẫn phải giữ đường rollback và thông tin nguyên nhân thích hợp.
+If the order-line step is required, an error must fail the entire business operation. You can translate the exception to a business error, but you must preserve the rollback path and appropriate cause information.
 
-Không dùng `finally` để luôn gọi commit. `finally` là nơi giải phóng tài nguyên theo thiết kế, không phải nơi tuyên bố mọi nhánh đều thành công.
+Do not use `finally` to unconditionally call commit. `finally` is for releasing resources by design, not for declaring every branch successful.
 
-## 8. Không dùng thao tác xóa bù để thay rollback trong cùng DB transaction
+## 8. Do not use compensating deletes instead of rollback within the same DB transaction
 
-Sau khi INSERT đơn thành công và bước sau lỗi, không nên tự viết một DELETE đơn hàng rồi coi đó tương đương rollback.
+After an order INSERT succeeds and a later step fails, do not manually write a DELETE for the order and treat it as equivalent to rollback.
 
-Các vấn đề có thể xuất hiện:
+Problems that can arise:
 
-- Đã có nhiều bảng được ghi hơn số bảng code nhớ để xóa bù.
-- Trigger, khóa ngoại hoặc dữ liệu phụ làm đường xóa phức tạp.
-- DELETE bù cũng có thể thất bại.
-- Có một khoảng thời gian dữ liệu không hoàn chỉnh đã được commit và bị bên khác quan sát.
+- More tables were written than the code remembers to delete in compensation.
+- Triggers, foreign keys, or auxiliary data complicate the delete path.
+- The compensating DELETE can itself fail.
+- There is a window where incomplete data was committed and observed by others.
 
-Nếu mọi thao tác có thể nằm trong cùng local transaction, rollback là cơ chế phù hợp để hủy các thay đổi chưa commit.
+If all operations can sit within the same local transaction, rollback is the proper mechanism to undo uncommitted changes.
 
-Khi tác động đã được commit hoặc trải qua nhiều hệ thống, có thể cần một quy trình bù được thiết kế riêng. Đó là một hợp đồng khác, không phải cùng thao tác rollback của JDBC.
+When side effects have already committed or span multiple systems, a specifically designed compensating workflow may be needed. That is a different contract, not the same operation as JDBC rollback.
 
-## 9. Những dữ liệu trong Java không được rollback tự động
+## 9. Java in-memory data is not automatically rolled back
 
-Cơ sở dữ liệu rollback không quay ngược bộ nhớ của ứng dụng:
+Database rollback does not rewind application memory:
 
 ```text
-insertOrder gán order.id = 123
-insertLine thất bại
-transaction rollback
-order.id vẫn có thể là 123 trong object Java
+insertOrder assigns order.id = 123
+insertLine fails
+transaction rolls back
+order.id may still be 123 in the Java object
 ```
 
-Không dùng ID trên object để kết luận đơn tồn tại sau lỗi. Không mặc định sequence hoặc identity trả lại giá trị đã cấp để ID tiếp theo liên tiếp.
+Do not use the ID on the object to conclude the order exists after an error. Do not assume sequences or identity columns return allocated values so that subsequent IDs remain contiguous.
 
-Các map, list hoặc biến đếm mà ứng dụng sửa trong quá trình xử lý cũng không tự khôi phục. Sau thất bại, cần tạo lại command hoặc đọc lại snapshot thích hợp trước khi xử lý tiếp.
+Maps, lists, or counters mutated by the application during processing are also not automatically restored. After a failure, recreate the command or re-read an appropriate snapshot before proceeding.
 
-Không tái sử dụng một session đã gặp lỗi như thể transaction còn nguyên vẹn. Kết thúc phạm vi, rollback và mở một đơn vị công việc mới khi có chính sách retry hợp lệ.
+Do not reuse a session that encountered an error as though the transaction were still intact. Close the scope, roll back, and open a new unit of work when a valid retry policy applies.
 
-## 10. Nếu dùng batch, lỗi có thể xuất hiện muộn hơn
+## 10. With batch, errors may surface later
 
-Trong BATCH, một mapper call có thể chỉ xếp statement vào hàng chờ. Lỗi unique constraint hoặc khóa ngoại có thể chỉ xuất hiện khi flush hoặc commit.
+In BATCH, a mapper call may only queue the statement. Unique constraint or foreign key errors may only appear at flush or commit.
 
-Không chuyển ví dụ SIMPLE sang BATCH rồi giữ nguyên các kiểm tra `mapper.insert(...) == 1`. Kết quả trả ngay không phải số hàng cuối cùng.
+Do not switch the SIMPLE example to BATCH and keep `mapper.insert(...) == 1` checks. Immediate return values are not final row counts.
 
-Một thiết kế batch cần:
+A batch design requires:
 
-- Có điểm flush phù hợp để phát hiện lỗi và lấy BatchResult.
-- Hiểu các update counts của JDBC.
-- Giữ các lần flush trong cùng transaction nếu toàn bộ công việc phải atomic.
-- Rollback cả những thao tác đã flush nhưng chưa commit khi bước sau thất bại.
+- Appropriate flush points to detect errors and obtain `BatchResult`.
+- Understanding JDBC update counts.
+- Keeping flushes inside the same transaction if the entire job must be atomic.
+- Rolling back even flushed-but-uncommitted operations when a later step fails.
 
-Flush không phải commit. Nếu commit sau mỗi lô, rollback ở lô sau không hủy được các lô trước đã commit. Phải chọn ranh giới theo invariant của nghiệp vụ, không chỉ theo kích thước bộ đệm batch.
+Flush is not commit. If committing after each chunk, rolling back a later chunk cannot undo earlier committed chunks. Choose boundaries by business invariants, not solely by batch buffer size.
 
-## 11. Lỗi commit và lỗi rollback cần được phân biệt
+## 11. Commit failures and rollback failures must be distinguished
 
-Có hai tình huống khác nhau:
+There are two different situations:
 
-| Thời điểm lỗi | Cách hiểu |
+| Timing of error | Interpretation |
 | --- | --- |
-| Bước ghi thất bại trước commit | Chưa tuyên bố hoàn thành transaction; thực hiện rollback theo cơ chế quản lý |
-| Commit gặp lỗi, nhất là lỗi kết nối | Caller có thể chưa biết server đã commit hay chưa |
+| Write step fails before commit | Transaction completion not declared; perform rollback via management mechanism |
+| Commit encounters error, especially connection error | Caller may not know whether server already committed |
 
-Trong tình huống commit chưa xác định, gọi rollback là một nỗ lực dọn dẹp và hoàn tất, không chứng minh commit chưa xảy ra. Không thể rollback một transaction đã được DB commit thành công.
+In an undetermined commit situation, calling rollback is a cleanup and termination effort, not proof that commit did not occur. A transaction already successfully committed by the DB cannot be rolled back.
 
-`request_key` giúp ứng dụng có cơ sở đối chiếu một yêu cầu đã được lưu hay chưa. Cơ chế retry phải xét kết quả đó, thay vì tạo thêm đơn mới chỉ vì caller nhận exception.
+`request_key` gives the application a basis to reconcile whether a request was persisted. Retry logic must inspect that outcome rather than creating another order merely because the caller received an exception.
 
-Nếu rollback cũng thất bại, giữ cả lỗi gốc và lỗi rollback để chẩn đoán. Đóng session và để connection pool hoặc hạ tầng xử lý handle không còn phù hợp theo cơ chế của nó; không tiếp tục gửi thêm câu ghi trên cùng phạm vi lỗi.
+If rollback also fails, keep both the original error and the rollback error for diagnostics. Close the session and let the connection pool or infrastructure handle the unhealthy handle per its mechanism; do not keep sending more write statements on the failed scope.
 
-## 12. Đường quản lý bằng Spring có cách viết khác
+## 12. Spring-managed paths have a different syntax
 
-Với MyBatis-Spring, service thường đặt transaction bằng `@Transactional` rồi gọi mapper được inject:
+With MyBatis-Spring, services usually place transactions via `@Transactional` and call injected mappers:
 
 ```java
 @Transactional
@@ -330,48 +330,48 @@ public Long createOrder(String requestKey, Long productId, int quantity) {
 }
 ```
 
-Đoạn này minh họa vị trí điều phối; các validation đầu vào như ví dụ MyBatis thuần vẫn cần được áp dụng. `@Transactional` thuộc Spring và phải có cấu hình datasource, factory, transaction manager cùng đường gọi qua proxy phù hợp.
+This snippet illustrates coordination placement; input validations like those in the plain MyBatis example still apply. `@Transactional` belongs to Spring and requires proper configuration of datasource, factory, transaction manager, and call routing through the proxy.
 
-Không gọi commit, rollback hoặc close thủ công trên `SqlSessionTemplate`. Spring quyết định kết quả transaction khi phương thức được thực thi qua cơ chế quản lý.
+Do not manually call commit, rollback, or close on `SqlSessionTemplate`. Spring decides transaction outcome when the method executes through the management mechanism.
 
-Mặc định thông thường của Spring rollback cho `RuntimeException` và `Error`. Với checked exception, cần cấu hình quy tắc rollback theo hợp đồng nghiệp vụ. Nếu một transaction bên trong đã đánh dấu rollback-only rồi caller bắt exception và tiếp tục, thao tác commit ngoài có thể vẫn bị từ chối; bắt lỗi không tự làm transaction trở lại trạng thái thành công.
+Spring's standard defaults roll back for `RuntimeException` and `Error`. For checked exceptions, configure rollback rules according to the business contract. If an inner transaction already marked rollback-only and the caller catches the exception and continues, the outer commit may still be rejected; catching an error does not restore a transaction to a healthy state.
 
-Nếu một bước được cố ý đưa vào transaction độc lập, nó không còn được rollback chung chỉ vì phương thức ngoài thất bại. Cần nhìn vào propagation và tài nguyên thật, không chỉ vị trí các dòng code.
+If a step is intentionally placed in an independent transaction, it is no longer rolled back together merely because the outer method fails. Look at propagation and actual resources, not just the placement of lines of code.
 
-## 13. Kiểm thử lỗi ở từng vị trí
+## 13. Testing errors at each step
 
-Chuẩn bị dữ liệu fixture đã được lưu trước ca kiểm thử, rồi thực hiện nghiệp vụ qua mapper thật.
+Prepare pre-persisted fixture data before the test case, then run the business logic through real mappers.
 
-| Ca kiểm thử | Cách tạo lỗi đại diện | Trạng thái cần xác nhận sau thất bại |
+| Test case | Representative error trigger | State to verify after failure |
 | --- | --- | --- |
-| Bước tạo đơn thất bại | Request key đã tồn tại | Không có dòng hàng hoặc giảm tồn mới |
-| Bước tạo dòng thất bại | Product ID không thỏa khóa ngoại | Đơn vừa tạo không được giữ lại |
-| Bước giảm tồn không đạt | Sản phẩm có tồn 10 nhưng yêu cầu 11 | Không có đơn/dòng mới, tồn vẫn 10 |
-| Thất bại sau một lần flush | Dùng batch với lỗi ở nhóm sau | Nhóm trước chưa commit cũng bị rollback |
-| Lỗi nghiệp vụ được ném chủ động | Kiểm tra kết quả trả về không đạt | Tất cả thay đổi của đơn vị công việc bị hủy |
-| Thành công | Tồn đủ và dữ liệu hợp lệ | Đủ đơn, dòng, tồn giảm đúng |
+| Order insert step fails | Request key already exists | No new order line or stock decrease |
+| Line insert step fails | Product ID violates foreign key | Newly inserted order is not retained |
+| Stock decrement unmet | Product has stock 10 but 11 requested | No new order/line, stock stays 10 |
+| Failure after a flush | Use batch with error in later group | Earlier uncommitted group is also rolled back |
+| Proactively thrown business error | Check returned result fails condition | All changes in unit of work are canceled |
+| Success | Sufficient stock and valid data | Order, line, and exact stock reduction exist |
 
-Với khóa ngoại ở schema ví dụ, product không tồn tại sẽ làm INSERT dòng lỗi trước bước giảm tồn. Đây là một cách kiểm tra rollback của đơn header sau khi nó đã được INSERT thành công trong transaction.
+With the foreign key in the example schema, a nonexistent product causes line INSERT to fail before the stock decrement step. This is a way to verify rollback of the order header after it was successfully inserted inside the transaction.
 
-Để chứng minh rollback, đọc trạng thái từ một connection hoặc transaction quan sát phù hợp sau khi đơn vị công việc kết thúc. Một truy vấn trong chính session chưa hoàn thành không đủ chứng minh dữ liệu đã hoặc chưa được commit cho bên ngoài.
+To prove rollback, read state from an appropriate observing connection or transaction after the unit of work finishes. Querying inside the same incomplete session is insufficient to prove whether data was committed externally.
 
-Không chỉ mock mapper thứ hai ném lỗi nếu mục tiêu là kiểm tra DB transaction. Mock giúp kiểm tra luồng điều phối, nhưng không xác nhận connection, auto-commit, transaction factory và ràng buộc DB thật đang hoạt động đúng.
+Do not merely mock the second mapper to throw an error if the goal is to test real DB transactions. Mocks help test orchestration logic, but do not verify that connections, auto-commit, transaction factory, and real DB constraints behave properly.
 
-## 14. Chú ý phạm vi của test framework và tác động bên ngoài
+## 14. Watch test framework scopes and external side effects
 
-Nếu test framework tự bao toàn bộ test trong một transaction rồi rollback cuối test, nó có thể che việc service thực tế commit sai phạm vi hoặc không đi qua transaction proxy như môi trường chạy thật. Chọn thiết kế test phản ánh đúng ranh giới đang cần xác nhận.
+If a test framework wraps the entire test in a transaction and rolls back at the end of the test, it can mask the fact that the actual service commits at the wrong scope or bypasses the transaction proxy as in production. Choose test designs reflecting the boundary being verified.
 
-Các tác động ngoài transaction cũng cần quan sát riêng:
+Effects outside the transaction also require separate observation:
 
-- Thông báo đã gửi không tự biến mất khi DB rollback.
-- File đã ghi không tự được khôi phục.
-- Cache ứng dụng không nhất thiết tự quay về trạng thái cũ.
-- Thay đổi ở DataSource khác không tự thuộc cùng local transaction.
+- Sent notifications do not disappear when the DB rolls back.
+- Written files are not automatically reverted.
+- Application caches do not necessarily revert to old state.
+- Changes in another DataSource do not automatically belong to the same local transaction.
 
-Với nghiệp vụ phải phát sinh sự kiện sau khi ghi nhiều bảng, cần thiết kế thời điểm phát sinh và khả năng xử lý lặp. Có thể lưu thông tin cần phát trong cùng transaction rồi xử lý sau, tùy kiến trúc của ứng dụng.
+For business operations that must emit events after writing multiple tables, design event emission timing and duplicate-handling capability. You can persist the event payload within the same transaction and process it afterward, depending on application architecture.
 
-## 15. Những điểm cần nhớ
+## 15. Key takeaways
 
-Rollback đúng bắt đầu từ ranh giới đúng: cùng transaction, không auto-commit từng bước và không commit sớm trong thành phần con. Mọi bước bắt buộc phải được kiểm tra, bao gồm trường hợp statement trả 0 hàng mà không ném lỗi.
+Proper rollback starts from proper boundaries: same transaction, no per-step auto-commit, and no early commit in child components. Every required step must be verified, including cases where a statement returns 0 rows without throwing an error.
 
-Trong MyBatis thuần, điều phối session, commit và rollback rõ ràng. Trong Spring, để transaction manager làm việc đó và truyền thất bại ra đúng ranh giới. Kiểm thử lỗi ở từng bước ghi bằng cơ sở dữ liệu thật sẽ chứng minh tính atomic tốt hơn việc chỉ quan sát đường thành công.
+In plain MyBatis, coordinate session, commit, and rollback explicitly. In Spring, let the transaction manager handle that and propagate failures to the proper boundary. Testing failures at each write step against a real database proves atomicity far better than observing only the happy path.

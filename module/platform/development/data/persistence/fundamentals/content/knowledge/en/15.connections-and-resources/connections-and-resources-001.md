@@ -1,24 +1,24 @@
-# Vòng đời kết nối từ ứng dụng tới kho dữ liệu
+# Connection Lifecycle from Application to Data Store
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Mô tả các bước từ lúc ứng dụng Java yêu cầu một kết nối cho đến khi câu SQL được gửi tới kho dữ liệu và tài nguyên được giải phóng.
-2. Phân biệt **kết nối vật lý**, **phiên làm việc (session)** ở database và **đối tượng `Connection` được mượn từ pool**.
-3. Sử dụng đúng `DataSource`, `Connection`, `PreparedStatement`, `ResultSet` và `try-with-resources` để tránh rò rỉ.
-4. Xác định ranh giới transaction và phản ứng thích hợp khi lỗi mạng, timeout, rollback hoặc mất kết nối lúc commit.
-5. Giải thích tác động của connection pool, số request đồng thời, thời gian giữ kết nối và giới hạn kết nối của database đối với hiệu năng.
-6. Lập kế hoạch theo dõi, kiểm thử và bảo vệ tài nguyên kết nối trong dịch vụ Java thực tế.
+1. Describe the steps from when a Java application requests a connection until the SQL statement is sent to the data store and resources are released.
+2. Distinguish between a **physical connection**, a database **session**, and a **`Connection` object borrowed from a pool**.
+3. Properly use `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, and `try-with-resources` to avoid leaks.
+4. Define transaction boundaries and respond appropriately to network errors, timeouts, rollbacks, or connection loss during commit.
+5. Explain the impact of connection pools, concurrent requests, connection hold time, and database connection limits on performance.
+6. Plan monitoring, testing, and protection of connection resources in real-world Java services.
 
-Bài thuộc chương **Kết nối và tài nguyên** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Để lưu trữ dữ liệu bền vững, hiểu mô hình dữ liệu, schema, truy vấn, chỉ mục và giao dịch là cần thiết; nhưng ứng dụng còn phải quản lý cách **đi vào** kho dữ liệu và cách **trả lại** tài nguyên khi có lỗi. Nội dung kết nối liên quan trực tiếp đến ranh giới persistence trong Java, cô lập, kiểm soát đồng thời, xử lý lỗi, bảo mật, sao lưu và tối ưu hiệu năng.
+This lesson belongs to the **Connections and Resources** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. For durable data persistence, understanding data models, schemas, queries, indexes, and transactions is essential; however, an application must also manage how it **enters** the data store and how it **returns** resources when errors occur. Connection handling directly relates to persistence boundaries in Java, isolation, concurrency control, error handling, security, backups, and performance optimization.
 
-## 1. Một request đi qua những tài nguyên nào?
+## 1. Which Resources Does a Request Pass Through?
 
-Giả sử người dùng mở màn hình đơn hàng gần đây. HTTP request đi vào một Java service, service gọi repository, repository truy vấn PostgreSQL và trả danh sách đơn hàng.
+Suppose a user opens the recent orders screen. An HTTP request enters a Java service, the service calls a repository, and the repository queries PostgreSQL and returns a list of orders.
 
 ~~~text
-Client HTTP
+HTTP Client
     |
     v
 Controller / Service (Java)
@@ -29,11 +29,11 @@ Repository / DAO
     v
 DataSource / connection pool
     |                 |
-    | mượn Connection| quản lý kết nối vật lý
+    | borrow Connection| manage physical connections
     v                 v
 JDBC Connection --> JDBC driver
                          |
-                         | socket / TLS / giao thức DB
+                         | socket / TLS / DB protocol
                          v
                  Database server
                 session + transaction
@@ -47,62 +47,63 @@ JDBC Connection --> JDBC driver
             ResultSet -> Java objects
                          |
                          v
-                 Trả Connection về pool
+                 Return Connection to pool
 ~~~
 
-Các tài nguyên có thời gian sống khác nhau:
+Resources have different lifetimes:
 
-| Tài nguyên | Được tạo hoặc lấy ở đâu? | Thời gian sống nên có |
+| Resource | Where is it created or obtained? | Intended lifetime |
 | --- | --- | --- |
-| `DataSource` | Cấu hình lúc khởi động ứng dụng | Thường dùng chung theo vòng đời service |
-| Kết nối vật lý tới DB | Driver/pool tạo khi cần, gồm giao thức mạng và session | Có thể tồn tại qua nhiều request |
-| `Connection` được mượn | `dataSource.getConnection()` | Chỉ trong phạm vi thao tác cần DB |
-| `PreparedStatement` | Từ một `Connection` | Trong phạm vi một truy vấn hoặc đợt truy vấn |
-| `ResultSet` | Từ việc thực thi statement | Cho đến khi đọc xong và đóng |
-| Transaction | Mở và kết thúc theo ranh giới nghiệp vụ | Đủ ngắn để bảo vệ thay đổi cần nguyên tử |
-| Object kết quả Java | Tạo khi chuyển dữ liệu từ `ResultSet` | Tùy nhu cầu xử lý, không cần giữ kết nối |
+| `DataSource` | Configured at application startup | Usually shared across the service lifecycle |
+| Physical connection to DB | Created by driver/pool when needed, including network protocol and session | Can persist across multiple requests |
+| Borrowed `Connection` | `dataSource.getConnection()` | Only within the scope of the operation needing the DB |
+| `PreparedStatement` | From a `Connection` | Within the scope of a query or query batch |
+| `ResultSet` | From executing a statement | Until reading finishes and it is closed |
+| Transaction | Opened and ended according to business boundaries | Short enough to protect changes requiring atomicity |
+| Java result objects | Created when mapping data from `ResultSet` | Depends on processing needs; no need to hold the connection |
 
-**Một request HTTP không đồng nghĩa với một kết nối vật lý mới.** Với connection pool, hàng trăm request có thể dùng luân phiên một nhóm kết nối đã được tạo sẵn. Ngược lại, một request có thể tạo nhiều giao dịch và nhiều lần mượn kết nối, tùy cách thiết kế.
+**One HTTP request does not equate to one new physical connection.** With a connection pool, hundreds of requests can take turns using a pre-created group of connections. Conversely, a single request may create multiple transactions and multiple connection borrows, depending on the design.
 
-## 2. Kết nối vật lý, session và kết nối logic
+## 2. Physical Connection, Session, and Logical Connection
 
-### 2.1. Khi tạo một kết nối vật lý mới
+### 2.1. When Creating a New Physical Connection
 
-Ở cấu hình JDBC thường gặp, driver cần xác lập giao tiếp tới database. Quá trình có thể bao gồm:
+In a typical JDBC configuration, the driver needs to establish communication with the database. The process may include:
 
-1. Xác định địa chỉ máy chủ, cổng và tên database; phân giải DNS nếu cần.
-2. Thiết lập kênh truyền, thường là TCP; một số môi trường hỗ trợ Unix-domain socket hoặc transport khác.
-3. Thương lượng TLS nếu được bật, bao gồm kiểm tra chứng chỉ và tên máy chủ theo cấu hình.
-4. Thực hiện bắt tay giao thức và xác thực tài khoản.
-5. DBMS cấp session hoặc tài nguyên xử lý cho kết nối, thiết lập những tham số ban đầu như múi giờ, schema, quyền và chế độ transaction.
+1. Resolving the server host address, port, and database name; performing DNS resolution if needed.
+2. Establishing the transport channel, usually TCP; some environments support Unix-domain sockets or other transports.
+3. Negotiating TLS if enabled, including verifying certificates and hostnames according to configuration.
+4. Performing the protocol handshake and account authentication.
+5. The DBMS allocates a session or processing resources for the connection, initializing parameters such as time zone, schema, privileges, and transaction mode.
 
-Các bước và thứ tự chính xác phụ thuộc PostgreSQL, MySQL, SQL Server, driver và hạ tầng mạng. **Tạo kết nối không miễn phí**: có độ trễ mạng, CPU, bộ nhớ và tài nguyên trên server. Đây là lý do các ứng dụng có lưu lượng đáng kể thường dùng pool.
+The exact steps and order depend on PostgreSQL, MySQL, SQL Server, the driver, and network infrastructure. **Creating a connection is not free**: it incurs network latency, CPU, memory, and server-side resources. This is why applications with significant traffic typically use a pool.
 
-Một kết nối vật lý đã được tạo có thể được sử dụng cho nhiều transaction liên tiếp, nhưng **không đồng nghĩa** là transaction, snapshot và khóa từ request trước còn được phép tồn tại sang request sau. Pool phải trả trạng thái session về mức phù hợp theo hợp đồng của nó; mã ứng dụng cũng phải đóng tài nguyên và hoàn tất transaction đúng cách.
+An established physical connection can be used for multiple consecutive transactions, but this **does not mean** transactions, snapshots, and locks from a previous request are allowed to persist into the next request. The pool must reset the session state to an appropriate level according to its contract; application code must also close resources and complete transactions properly.
 
-### 2.2. Điều gì xảy ra khi `getConnection()` chạy?
+### 2.2. What Happens When `getConnection()` Runs?
 
-Với `DriverManager.getConnection(...)`, ứng dụng thường yêu cầu driver thiết lập một kết nối mới. Với một `DataSource` do connection pool quản lý, `getConnection()` thường là thao tác **mượn (borrow/checkout)** một kết nối logic đại diện cho kết nối vật lý còn dùng được.
+With `DriverManager.getConnection(...)`, the application typically asks the driver to establish a new connection. With a `DataSource` managed by a connection pool, `getConnection()` is typically an operation to **borrow (checkout)** a logical connection representing a usable physical connection.
 
-Nếu pool có kết nối rảnh, nó có thể trả ngay. Nếu chưa có kết nối rảnh mà vẫn dưới giới hạn, pool có thể tạo thêm kết nối vật lý. Nếu đã tới giới hạn, lời gọi thường phải **chờ** cho đến khi một connection được trả, timeout hoặc bị hủy. Hợp đồng chính xác tùy pool.
+If the pool has an idle connection, it can return it immediately. If no idle connection is available and the pool is still below its limit, the pool may create an additional physical connection. If the limit has been reached, the call usually must **wait** until a connection is returned, times out, or is canceled. The exact contract depends on the pool.
 
 ~~~text
                      getConnection()
                            |
                            v
                   +----------------+
-                  | Pool có kết nối |
-                  | rảnh hợp lệ?   |
+                  | Does pool have |
+                  | valid idle     |
+                  | connection?    |
                   +-------+--------+
-                      Có  |  Không
+                      Yes |  No
                       |   | 
                       v   v
-                   Mượn  Có thể tạo thêm?
+                   Borrow Can create more?
                       |       |         |
-                      |      Có        Không
+                      |      Yes        No
                       |       |         |
                       |       v         v
-                      |   Mở vật lý   Chờ connection
+                      | Open physical Wait for connection
                       |       |         |
                       +-------+---------+
                               |
@@ -115,24 +116,24 @@ Nếu pool có kết nối rảnh, nó có thể trả ngay. Nếu chưa có k�
                       connection.close()
                               |
                               v
-                  Trả về pool hoặc loại bỏ
-                  nếu kết nối đã hỏng
+                  Return to pool or discard
+                  if connection is broken
 ~~~
 
-Hình này trình bày trực giác. Pool thực tế còn có kiểm tra tính hợp lệ, giới hạn lifetime/idle, chính sách tạo kết nối, circuit breaker hoặc các chi tiết triển khai khác.
+This diagram presents the intuition. Real-world pools also have validity checks, lifetime/idle limits, connection creation policies, circuit breakers, or other implementation details.
 
-### 2.3. `close()` có đóng socket ngay không?
+### 2.3. Does `close()` Close the Socket Immediately?
 
-- **Kết nối không dùng pool:** `Connection.close()` thường giải phóng kết nối vật lý và tài nguyên giao thức liên quan.
-- **Kết nối lấy từ pool:** `Connection.close()` thường đóng **handle logic** và trả kết nối vật lý về pool để request khác mượn.
+- **Non-pooled connection:** `Connection.close()` usually releases the physical connection and associated protocol resources.
+- **Pooled connection:** `Connection.close()` usually closes the **logical handle** and returns the physical connection to the pool for other requests to borrow.
 
-Vì thế, dù dùng pool, **luôn phải gọi `close()`**, tốt nhất qua `try-with-resources`. Không gọi `close()` vì nghĩ “pool sẽ tự quản lý” là nguyên nhân phổ biến khiến pool cạn kết nối.
+Therefore, even when using a pool, **you must always call `close()`**, preferably via `try-with-resources`. Not calling `close()` because you think "the pool will manage it automatically" is a common cause of pool exhaustion.
 
-Sau khi trả handle, không sử dụng lại nó. Một `Connection` đã được close không phải đối tượng để giữ trong field của singleton service và chia sẻ qua nhiều request.
+After returning the handle, do not reuse it. A closed `Connection` is not an object to store in a singleton service field and share across multiple requests.
 
-## 3. Vòng đời điển hình của một thao tác đọc
+## 3. Typical Lifecycle of a Read Operation
 
-Lấy ví dụ bảng đơn hàng:
+Take the orders table as an example:
 
 ~~~sql
 CREATE TABLE orders (
@@ -144,7 +145,7 @@ CREATE TABLE orders (
 );
 ~~~
 
-Một repository JDBC đọc tối đa 50 đơn gần đây:
+A JDBC repository reads up to 50 recent orders:
 
 ~~~java
 import java.math.BigDecimal;
@@ -201,37 +202,37 @@ public final class OrderQueries {
 }
 ~~~
 
-Ví dụ sử dụng Java 17 và `DataSource` được cấu hình bên ngoài. Lệnh `SELECT` trả về một danh sách **đã được đưa vào object Java** trước khi đóng kết nối; hàm không cố mang `ResultSet` sống ra khỏi phạm vi `try`.
+The example uses Java 17 and an externally configured `DataSource`. The `SELECT` statement returns a list **already materialized into Java objects** before closing the connection; the method does not attempt to keep the `ResultSet` alive outside the `try` scope.
 
-Có thể lần lượt theo dõi các bước:
+We can trace the steps sequentially:
 
-1. `getConnection()`: mượn handle, có thể chờ nếu pool bận.
-2. `prepareStatement(sql)`: tạo statement và các tài nguyên tương ứng; mức độ chuẩn bị trên server có thể phụ thuộc driver/cấu hình.
-3. `setLong`, `setInt`: gắn tham số an toàn, tránh ghép chuỗi SQL từ đầu vào không tin cậy.
-4. `executeQuery()`: driver gửi yêu cầu đến DB, DB phân tích, lập kế hoạch hoặc dùng kế hoạch phù hợp, thực thi rồi trả dữ liệu.
-5. `ResultSet.next()`: lấy lần lượt các hàng, có thể sử dụng bộ đệm/fetch theo cơ chế driver.
-6. Thoát `try`: đóng `ResultSet`, sau đó `PreparedStatement` và `Connection` theo thứ tự ngược lúc tạo.
-7. Trong pool, kết nối được trả về để phục vụ request khác.
+1. `getConnection()`: borrows a handle, possibly waiting if the pool is busy.
+2. `prepareStatement(sql)`: creates the statement and corresponding resources; the degree of server-side preparation may depend on the driver/configuration.
+3. `setLong`, `setInt`: safely binds parameters, avoiding SQL string concatenation from untrusted input.
+4. `executeQuery()`: the driver sends the request to the DB; the DB parses, plans or uses an appropriate plan, executes, and returns data.
+5. `ResultSet.next()`: fetches rows sequentially, possibly using buffering/fetching depending on driver mechanisms.
+6. Exiting `try`: closes `ResultSet`, then `PreparedStatement` and `Connection` in the reverse order of creation.
+7. In the pool, the connection is returned to serve other requests.
 
-Việc đóng `ResultSet` là quan trọng khi driver dùng cursor hoặc giữ tài nguyên phía server. `try-with-resources` cũng đóng tài nguyên khi có `SQLException` hoặc exception trong lúc chuyển dữ liệu.
+Closing `ResultSet` is important when the driver uses a cursor or holds server-side resources. `try-with-resources` also closes resources when a `SQLException` or an exception during data mapping occurs.
 
-### 3.1. Tại sao không trả thẳng `ResultSet` ra controller?
+### 3.1. Why Not Return `ResultSet` Directly to the Controller?
 
-`ResultSet` gắn với statement và connection. Khi connection bị đóng hoặc statement bị đóng, result set có thể không còn hợp lệ. Ngược lại, nếu giữ kết nối mở để controller từ từ duyệt, request có thể chiếm một slot pool rất lâu.
+`ResultSet` is tied to its statement and connection. When the connection or statement is closed, the result set may no longer be valid. Conversely, keeping the connection open for the controller to iterate slowly can cause a request to occupy a pool slot for a very long time.
 
-Trong phần lớn API phân trang, nên chuyển dữ liệu thành DTO/record hoặc đối tượng phù hợp **ngay tại ranh giới persistence** rồi đóng kết nối. Với streaming nhiều dữ liệu, cần thiết kế vòng đời stream, backpressure và chính sách đóng tài nguyên rõ ràng; không coi nó giống thao tác đọc một danh sách nhỏ.
+In most paginated APIs, data should be converted into DTOs/records or appropriate objects **right at the persistence boundary**, and the connection closed afterward. For high-volume streaming, stream lifecycle, backpressure, and explicit resource-closing policies must be designed; do not treat it like reading a small list.
 
-### 3.2. `autoCommit` ảnh hưởng ranh giới như thế nào?
+### 3.2. How Does `autoCommit` Affect Boundaries?
 
-Theo JDBC, connection có chế độ `autoCommit`. Nhiều driver/connection mặc định ở `true`, nơi mỗi statement được commit tự động theo quy tắc JDBC; với truy vấn có `ResultSet`, thời điểm statement được coi là hoàn tất còn phụ thuộc cách tiêu thụ và đóng kết quả.
+According to JDBC, a connection has an `autoCommit` mode. Many drivers/connections default to `true`, where each statement is automatically committed according to JDBC rules; for queries returning a `ResultSet`, when the statement is considered complete also depends on how the results are consumed and closed.
 
-Trong ví dụ chỉ đọc dữ liệu, không cần mở transaction nhiều câu lệnh. Nếu thao tác gồm nhiều bước phải nhìn hoặc sửa dữ liệu thống nhất, cần **quản lý transaction có chủ đích** qua `setAutoCommit(false)` hoặc transaction manager.
+In a read-only example, there is no need to open a multi-statement transaction. If an operation consists of multiple steps that must read or modify data consistently, you need to **intentionally manage the transaction** via `setAutoCommit(false)` or a transaction manager.
 
-## 4. Vòng đời kết nối trong một transaction ghi
+## 4. Connection Lifecycle in a Write Transaction
 
-Xét nghiệp vụ đặt hàng gồm **trừ tồn kho và thêm đơn hàng**. Hai câu SQL phải commit hoặc rollback cùng nhau.
+Consider an order placement operation consisting of **deducting inventory and inserting an order**. Both SQL statements must commit or rollback together.
 
-Chuẩn bị bảng minh họa trong database thử nghiệm:
+Prepare illustrative tables in a test database:
 
 ~~~sql
 CREATE TABLE products (
@@ -249,7 +250,7 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-Giả sử hàng `products(id = 101)` đã tồn tại và còn tồn kho. Một phương thức dùng **cùng Connection** cho hai câu SQL:
+Assume row `products(id = 101)` exists and has remaining stock. A method uses the **same Connection** for both SQL statements:
 
 ~~~java
 import java.sql.Connection;
@@ -327,47 +328,47 @@ public final class PurchaseRepository {
 }
 ~~~
 
-Code là ví dụ JDBC tối giản trên Java 17. `false` biểu thị không đủ tồn kho hoặc không có sản phẩm; lỗi SQL, kể cả trùng `request_key`, **được báo ra** để tầng nghiệp vụ xử lý, không bị coi là hết hàng. Trong ví dụ này khóa `request_key` giúp phát hiện yêu cầu trùng, nhưng chưa triển khai đầy đủ giao thức idempotency.
+The code is a minimal JDBC example on Java 17. `false` indicates insufficient stock or missing product; SQL errors, including duplicate `request_key`, **are propagated** for the business layer to handle, rather than being treated as out-of-stock. In this example, `request_key` helps detect duplicate requests, though a full idempotency protocol is not yet implemented.
 
-**Những mốc quan trọng:**
+**Key milestones:**
 
-- Cả `UPDATE` lẫn `INSERT` phải đi qua **cùng một connection, cùng transaction**.
-- Không xác nhận nghiệp vụ đã thành công chỉ vì `executeUpdate()` không ném lỗi; xác nhận chỉ sau khi `commit()` trả thành công.
-- Nếu thiếu tồn kho, `rollback()` kết thúc transaction chủ động; connection vẫn phải được close.
-- Nếu câu INSERT lỗi, rollback để hoàn lại phần trừ tồn kho.
-- Nếu `commit()` ném lỗi do mất mạng, rollback chỉ là nỗ lực dọn dẹp. **Client có thể không biết DB đã commit hay chưa**; dùng `request_key` và tra cứu trạng thái bằng kết nối mới trước khi thử lại.
-- Nếu có tầng transaction manager (Spring/JTA), tránh tự `commit()` trên connection do framework quản lý trừ khi đó là hợp đồng đã chọn.
+- Both `UPDATE` and `INSERT` must go through the **same connection, same transaction**.
+- Do not confirm the business operation succeeded just because `executeUpdate()` did not throw an error; confirm only after `commit()` returns successfully.
+- If stock is insufficient, `rollback()` actively ends the transaction; the connection must still be closed.
+- If the INSERT statement fails, rollback to undo the stock deduction.
+- If `commit()` throws an error due to network loss, rollback is merely a cleanup effort. **The client may not know whether the DB committed or not**; use `request_key` and look up the status using a new connection before retrying.
+- If a transaction manager layer (Spring/JTA) is present, avoid manually calling `commit()` on a framework-managed connection unless that is the chosen contract.
 
-Ví dụ không thực hiện retry tự động. Retry một nghiệp vụ có tác dụng phụ bên ngoài hoặc có thể đã commit cần được thiết kế theo idempotency và mã lỗi cụ thể.
+The example does not perform automatic retries. Retrying an operation that has external side effects or may have already committed must be designed around idempotency and specific error codes.
 
-### 4.1. Điều gì xảy ra với trạng thái connection sau transaction?
+### 4.1. What Happens to Connection State After a Transaction?
 
-Một connection có trạng thái session, ví dụ:
+A connection carries session state, for example:
 
-- `autoCommit`, mức cô lập, chế độ read-only.
-- Schema hiện hành, client session variables hoặc thông số session.
-- Transaction đang mở, các khóa được giữ và trạng thái lỗi của transaction.
-- Tài nguyên cursor, statement và temporary object tùy DBMS.
+- `autoCommit`, isolation level, read-only mode.
+- Current schema, client session variables, or session parameters.
+- Open transactions, held locks, and transaction error state.
+- Cursor resources, statements, and temporary objects depending on the DBMS.
 
-Một pool thông dụng cố gắng trả các thuộc tính JDBC về trạng thái cấu hình trước khi cấp cho request tiếp theo. Tuy nhiên, **không được giả định pool tự biết và reset mọi thay đổi session do ứng dụng thực hiện bằng SQL tùy ý**, ví dụ thay đổi search path, role, biến cấu hình hoặc tạo temporary table.
+A typical pool attempts to restore JDBC properties to their configured state before handing the connection to the next request. However, **do not assume the pool automatically knows about and resets every session change made by the application via arbitrary SQL**, such as changing search path, role, configuration variables, or creating temporary tables.
 
-Ở PostgreSQL, `SET LOCAL` có hiệu lực theo transaction; lựa chọn này có thể phù hợp hơn `SET` cấp session khi cần một cấu hình chỉ tồn tại trong transaction. Với truy cập đa tenant, cần thực hiện phân quyền chắc chắn ở tầng phù hợp và tránh để trạng thái tenant của request trước rò sang request tiếp theo.
+In PostgreSQL, `SET LOCAL` takes effect for the duration of the transaction; this option may be more suitable than session-level `SET` when a configuration only needs to exist within the transaction. With multi-tenant access, authorization must be enforced reliably at the appropriate layer, avoiding leaking the previous request's tenant state to the next request.
 
-## 5. Connection pool vận hành như thế nào?
+## 5. How Does a Connection Pool Operate?
 
-Một connection pool quản lý tập kết nối vật lý có thể tái sử dụng, thường gồm:
+A connection pool manages a set of reusable physical connections, typically including:
 
-- Giới hạn số lượng kết nối vật lý mở đồng thời.
-- Danh sách kết nối rảnh và đang được mượn.
-- Thời gian chờ mượn kết nối.
-- Kiểm tra kết nối bị hỏng hoặc đã hết hạn.
-- Chính sách thời gian tồn tại tối đa, thời gian nhàn rỗi và tạo mới.
-- Thống kê về số connection active, idle, pending và thời gian chờ.
+- A limit on the number of simultaneously open physical connections.
+- Lists of idle and borrowed connections.
+- Wait timeout for borrowing a connection.
+- Checks for broken or expired connections.
+- Policies for maximum lifetime, idle time, and new connection creation.
+- Metrics on active, idle, pending connections, and wait times.
 
-Ví dụ, một dịch vụ dùng HikariCP có cấu hình minh họa:
+For example, a service using HikariCP has an illustrative configuration:
 
 ~~~properties
-# Các tên tham số dưới đây là cấu hình HikariCP.
+# The parameter names below are HikariCP configurations.
 maximumPoolSize=12
 minimumIdle=4
 connectionTimeout=2000
@@ -375,136 +376,136 @@ idleTimeout=600000
 maxLifetime=1800000
 ~~~
 
-Các giá trị trên **chỉ là ví dụ**, không phải cấu hình tối ưu chung. `connectionTimeout` tính bằng mili giây trong HikariCP và giới hạn thời gian chờ mượn connection từ pool; `maxLifetime` đặt tuổi thọ tối đa của kết nối theo chính sách pool, không phải timeout của một câu SQL. Cần đối chiếu phiên bản thư viện và cấu hình datasource thực tế.
+The values above are **examples only**, not a universal optimal configuration. `connectionTimeout` is in milliseconds in HikariCP and limits the time spent waiting to borrow a connection from the pool; `maxLifetime` sets the maximum lifetime of a connection per pool policy, not the timeout of a SQL statement. You should consult the actual library version and datasource configuration.
 
-### 5.1. Các trạng thái cần phân biệt
+### 5.1. States to Distinguish
 
 ~~~text
-Chưa tạo
+Not yet created
     |
-    | tạo kết nối vật lý thành công
+    | physical connection created successfully
     v
-IDLE (đang rảnh trong pool)
+IDLE (free in pool)
     |
-    | mượn
+    | borrow
     v
-ACTIVE (được request sử dụng)
+ACTIVE (in use by request)
     |
     | commit/rollback + close handle
     v
 IDLE
     |
-    | quá tuổi thọ / bị lỗi / pool đóng
+    | exceeded lifetime / broken / pool closed
     v
 EVICTED / CLOSED
 ~~~
 
-Nếu connection đang ACTIVE bị ngắt mạng, thao tác SQL hoặc kiểm tra kế tiếp có thể báo lỗi; pool cần loại connection hỏng và cấp connection khác ở lần mượn sau theo chính sách. **Pool không tự bảo đảm một transaction dở dang sẽ được thực hiện tiếp trên kết nối mới**. Transaction đang làm dở thường phải được xử lý lại ở tầng nghiệp vụ.
+If an ACTIVE connection suffers a network disconnect, the subsequent SQL operation or check may report an error; the pool must discard the broken connection and issue another connection on the next borrow according to its policy. **The pool does not automatically guarantee an in-progress transaction will continue on a new connection.** An incomplete transaction usually has to be handled again at the business layer.
 
-### 5.2. “Pool càng lớn càng nhanh” là suy luận sai
+### 5.2. "The Bigger the Pool, the Faster It Is" Is a Flawed Assumption
 
-Giả sử có 8 bản sao service, mỗi bản sao cấu hình tối đa 30 connection. Riêng nhóm này **có thể tạo tới 240 kết nối DB**, chưa tính job nền, migration, công cụ giám sát, admin và dịch vụ khác. Nếu database chỉ cho phép số session thấp hơn hoặc không đủ CPU/RAM/IO để xử lý đồng thời từng ấy truy vấn, mở rộng pool sẽ làm tình hình tệ hơn.
+Suppose there are 8 service replicas, each configured with a maximum of 30 connections. This group alone **can create up to 240 DB connections**, not counting background jobs, migrations, monitoring tools, admin tools, and other services. If the database only permits a lower number of sessions or lacks sufficient CPU/RAM/IO to concurrently process that many queries, expanding the pool will make matters worse.
 
-Một mô hình ước lượng ban đầu dựa trên **Little's Law**:
+An initial estimation model based on **Little's Law**:
 
-`Số connection trung bình đang bận ≈ tốc độ thao tác DB (lần/giây) × thời gian giữ connection trung bình (giây)`
+`Average busy connections ≈ DB operation rate (ops/sec) × average connection hold time (seconds)`
 
-Ví dụ minh họa: 200 thao tác DB/s và mỗi thao tác giữ connection trung bình 60 ms thì số connection bận trung bình khoảng `200 × 0,06 = 12`. Đây là **trung bình trong điều kiện ổn định**; cần xét burst, phân bố thời gian giữ, p95/p99, thời gian chờ và mục tiêu DB. Không chỉ lấy kết quả 12 rồi kết luận chắc chắn pool 12 là đủ.
+Illustrative example: 200 DB ops/s and each operation holds a connection for an average of 60 ms gives an average of about `200 × 0.06 = 12` busy connections. This is a **steady-state average**; you must consider bursts, hold-time distribution, p95/p99, wait time, and DB targets. Do not just take 12 and conclude a pool of 12 is definitely enough.
 
-Thời gian giữ connection khác thời gian chạy một câu SQL: nó còn bao gồm các khoảng chờ trong Java, đọc result set, thao tác khác trong transaction và thời gian chờ khóa.
+Connection hold time differs from the execution time of a single SQL statement: it also includes waiting intervals in Java, reading the result set, other operations inside the transaction, and lock wait time.
 
-### 5.3. Phân biệt tải ở pool và tải ở database
+### 5.3. Distinguishing Pool Load from Database Load
 
-| Dấu hiệu | Diễn giải có thể có | Bước kiểm tra |
+| Symptom | Possible interpretation | Next checks |
 | --- | --- | --- |
-| Pending tăng, active luôn chạm max | Không còn connection rảnh | Xem connection leak, transaction dài, SQL chậm hoặc pool quá nhỏ |
-| Active ít nhưng API chậm | Chậm có thể nằm ở tầng khác | Kiểm tra mạng, CPU Java, cache, dịch vụ gọi ngoài |
-| Connection tạo mới liên tục | Lifetime, network, DB restart hoặc xác thực | Kiểm tra log pool, kết nối bị reset và churn |
-| Nhiều DB session nhưng throughput thấp | Quá nhiều truy vấn cùng chạy, chờ khóa/IO | Xem `pg_stat_activity`, lock wait, CPU/IO |
-| Pool báo timeout nhưng DB không quá tải | Request giữ connection quá lâu, cạn pool hoặc deadlock ứng dụng | Đo thời gian borrow/hold, stack và transaction |
-| DB báo “too many connections” | Tổng connection các ứng dụng vượt giới hạn | Kiểm tra tổng pool của các instance và dự phòng quản trị |
+| Pending increases, active always hits max | No idle connections remaining | Check for connection leaks, long transactions, slow SQL, or an undersized pool |
+| Low active, but slow API | Bottleneck may lie in another layer | Check network, Java CPU, cache, external service calls |
+| Connections constantly recreated | Lifetime, network, DB restart, or authentication | Check pool logs, reset connections, and churn |
+| Many DB sessions, but low throughput | Too many concurrent queries, lock/IO contention | Inspect `pg_stat_activity`, lock waits, CPU/IO |
+| Pool reports timeout, but DB is not overloaded | Requests hold connections too long, pool exhaustion, or application deadlock | Measure borrow/hold time, stack traces, and transactions |
+| DB reports "too many connections" | Total connections across applications exceed limit | Check total pools across all instances and reserve capacity for admin |
 
-Pool hữu ích nhất khi kết nối được **mượn đúng lúc cần DB và trả lại sớm**. Giữ connection trong lúc chờ HTTP call đến dịch vụ thanh toán hoặc gửi email có thể khiến pool cạn ngay cả khi SQL chạy rất nhanh.
+A pool is most effective when connections are **borrowed right when the DB is needed and returned early**. Holding a connection while waiting for an HTTP call to a payment service or sending an email can exhaust the pool even when SQL executes very quickly.
 
-## 6. Những loại timeout khác nhau
+## 6. Different Types of Timeouts
 
-Một lỗi “timeout” không cho biết tầng nào gặp vấn đề. Cần phân biệt rõ:
+A "timeout" error alone does not tell you which layer had the problem. You must clearly distinguish:
 
-| Loại timeout | Giai đoạn | Hậu quả chính |
+| Timeout type | Phase | Main consequence |
 | --- | --- | --- |
-| **Pool acquisition timeout** | Chờ `getConnection()` khi pool không có kết nối rảnh | Có thể chưa gửi bất kỳ SQL nào tới DB |
-| **Connect timeout** | Thiết lập kết nối mạng mới | Không bắt tay được trong thời gian cho phép |
-| **Login/authentication timeout** | Xác thực hoặc tạo phiên DB | Không thiết lập session đúng hạn |
-| **Socket/network read timeout** | Chờ byte phản hồi từ server | Trạng thái câu SQL/transaction có thể chưa rõ ở client |
-| **Statement/query timeout** | Chờ hoặc thực thi một SQL | Driver/DB có thể yêu cầu hủy statement; cần xác minh transaction |
-| **Transaction timeout** | Thời lượng toàn transaction | Phụ thuộc transaction manager/DB; có thể rollback hoặc báo lỗi |
-| **Idle-in-transaction timeout** | Session giữ transaction mở nhưng không tiến triển | DB có thể chấm dứt transaction/session để giải phóng tài nguyên |
-| **Idle/lifetime của pool** | Giữ kết nối nhàn rỗi hoặc quá tuổi | Pool loại/thay kết nối khi phù hợp |
+| **Pool acquisition timeout** | Waiting for `getConnection()` when the pool has no idle connections | May not have sent any SQL to the DB yet |
+| **Connect timeout** | Establishing a new network connection | Failed to complete handshake within allowed time |
+| **Login/authentication timeout** | Authenticating or creating a DB session | Failed to establish session in time |
+| **Socket/network read timeout** | Waiting for response bytes from server | State of the SQL/transaction may be unknown on the client |
+| **Statement/query timeout** | Waiting for or executing a SQL statement | Driver/DB may request statement cancellation; verify transaction state |
+| **Transaction timeout** | Duration of the entire transaction | Depends on transaction manager/DB; may rollback or error |
+| **Idle-in-transaction timeout** | Session keeps transaction open without making progress | DB may terminate transaction/session to release resources |
+| **Pool idle/lifetime** | Keeping connections idle or past max age | Pool evicts/replaces connections when appropriate |
 
-Một số khả năng cấu hình cụ thể:
+Some specific configuration capabilities:
 
-- JDBC có `Statement.setQueryTimeout(seconds)` nhưng hiệu lực và cơ chế cancel phụ thuộc driver/DBMS.
-- HikariCP có `connectionTimeout` để giới hạn thời gian **mượn**, không thay cho SQL timeout.
-- PostgreSQL hỗ trợ `statement_timeout`, `lock_timeout` và `idle_in_transaction_session_timeout` với ý nghĩa khác nhau.
-- Driver PostgreSQL có những tùy chọn liên quan đến kết nối và đọc socket; cần kiểm tra đơn vị và phạm vi trong tài liệu phiên bản driver đang dùng.
+- JDBC has `Statement.setQueryTimeout(seconds)`, though effectiveness and cancellation mechanics depend on the driver/DBMS.
+- HikariCP has `connectionTimeout` to limit **borrow** wait time, not as a substitute for SQL timeout.
+- PostgreSQL supports `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` with distinct meanings.
+- The PostgreSQL driver has options related to socket connect and read; check units and scope in the documentation for the driver version in use.
 
-**Không dùng một timeout dài cho tất cả tầng.** Ví dụ API có thời gian đáp ứng mục tiêu 2 giây nhưng pool cho chờ connection 30 giây là không nhất quán. Ngược lại, đặt SQL timeout quá ngắn có thể khiến truy vấn/transaction thường xuyên thất bại, tạo nhiều retry và tăng tải.
+**Do not use a single long timeout across all layers.** For instance, an API with a 2-second target response time while the pool allows waiting 30 seconds for a connection is inconsistent. Conversely, setting SQL timeout too short can cause queries/transactions to fail frequently, generating retries and increasing load.
 
-### 6.1. Timeout không có nghĩa thao tác chắc chắn chưa xảy ra
+### 6.1. A Timeout Does Not Mean the Operation Definitely Did Not Happen
 
-Nếu xảy ra pool acquisition timeout, request có thể chưa mượn được connection nên chưa gửi SQL trong nhánh đó. Nếu **socket timeout sau khi đã gửi UPDATE hoặc COMMIT**, trạng thái phía server không thể suy ra chỉ từ exception phía client.
+If a pool acquisition timeout occurs, the request likely never borrowed a connection and thus did not send SQL in that branch. If a **socket timeout occurs after sending UPDATE or COMMIT**, the server-side state cannot be inferred solely from the client-side exception.
 
-Với COMMIT, phản hồi có thể bị mất sau khi database đã commit. Cần định danh yêu cầu nghiệp vụ, ràng buộc duy nhất và cách tra cứu trạng thái bằng kết nối mới. Đừng retry nguyên một lệnh tạo đơn với khóa yêu cầu mới chỉ vì `SQLException` hoặc HTTP timeout.
+With COMMIT, the response may be lost after the database has already committed. You need a business request identifier, unique constraints, and a way to look up status using a new connection. Do not retry an entire order-creation command with a new request key simply because of a `SQLException` or HTTP timeout.
 
-## 7. Đóng tài nguyên đúng cách trong Java
+## 7. Closing Resources Properly in Java
 
-### 7.1. Quy tắc `try-with-resources`
+### 7.1. The `try-with-resources` Rule
 
-JDBC API cung cấp `AutoCloseable` cho `Connection`, `Statement` và `ResultSet`. Dùng mẫu:
+The JDBC API provides `AutoCloseable` for `Connection`, `Statement`, and `ResultSet`. Use the pattern:
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
      PreparedStatement statement = connection.prepareStatement(sql)) {
 
-    // Thiết lập tham số và thực thi.
+    // Set parameters and execute.
     try (ResultSet resultSet = statement.executeQuery()) {
         while (resultSet.next()) {
-            // Chuyển dữ liệu thành DTO hoặc xử lý kết quả.
+            // Map data to DTO or process results.
         }
     }
 }
 ~~~
 
-Khi thoát khối, tài nguyên được đóng theo thứ tự ngược lúc mở. Nếu có exception ở phần chính rồi `close()` cũng ném lỗi, Java có thể đính kèm lỗi đóng dưới dạng **suppressed exception**; không nên chỉ xem thông báo lỗi cuối cùng mà bỏ nguyên nhân đầu tiên.
+When exiting the block, resources are closed in the reverse order of opening. If an exception occurs in the main body and `close()` also throws an error, Java can attach the closing error as a **suppressed exception**; do not inspect only the final error message and miss the root cause.
 
-### 7.2. Một cách làm sai phổ biến
+### 7.2. A Common Anti-Pattern
 
 ~~~java
-// Ví dụ sai: hàm tạo kết nối nhưng không đóng sau khi đọc.
+// Bad example: method creates a connection without closing it after reading.
 Connection connection = dataSource.getConnection();
 PreparedStatement statement = connection.prepareStatement(sql);
 ResultSet rs = statement.executeQuery();
-return rs; // Tài nguyên còn mở và vòng đời không rõ.
+return rs; // Resources remain open with an unclear lifecycle.
 ~~~
 
-Nếu nhiều request lặp lại, số connection đang bị mượn tăng lên; cuối cùng pool có thể không còn slot rảnh. Một số pool có phát hiện leak theo thời gian giữ connection, nhưng **leak detection là công cụ quan sát**, không thay cho đóng tài nguyên.
+If many requests repeat this, the number of borrowed connections grows; eventually, the pool may run out of free slots. Some pools have leak detection based on connection hold time, but **leak detection is an observation tool**, not a replacement for closing resources.
 
-Tương tự, không giữ `Connection`, `PreparedStatement` hoặc `ResultSet` làm field mutable trong singleton service rồi dùng từ nhiều thread. Trong phần lớn thiết kế, hãy chia sẻ **`DataSource`**, còn connection và statement có vòng đời theo một tác vụ/transaction; không giả định object JDBC an toàn để nhiều thread cùng sử dụng.
+Similarly, do not store `Connection`, `PreparedStatement`, or `ResultSet` as mutable fields in a singleton service and use them from multiple threads. In most designs, share the **`DataSource`**, while connections and statements have lifecycles scoped to a single task/transaction; do not assume JDBC objects are safe for concurrent multi-threaded use.
 
-### 7.3. Đọc dữ liệu khối lượng lớn và cursor
+### 7.3. Reading Large Data Volumes and Cursors
 
-Đọc một triệu hàng vào `List` có thể làm tăng heap và giữ connection rất lâu. Nếu dùng streaming hoặc cursor:
+Reading one million rows into a `List` can bloat the heap and hold the connection for a very long time. If using streaming or cursors:
 
-- Cấu hình kích thước fetch phù hợp với driver và workload.
-- Bảo đảm stream/cursor đóng được khi client ngắt kết nối hoặc xử lý ném lỗi.
-- Giới hạn thời gian transaction và tránh giữ pool slot khi consumer xử lý chậm.
-- Với PostgreSQL JDBC, cách streaming sử dụng server-side cursor thường có yêu cầu riêng, trong đó chế độ autocommit và fetch size có thể ảnh hưởng; cần kiểm tra tài liệu của phiên bản driver.
+- Configure a fetch size appropriate for the driver and workload.
+- Ensure the stream/cursor can be closed if the client disconnects or processing throws an error.
+- Limit transaction duration and avoid holding a pool slot when the consumer processes slowly.
+- With PostgreSQL JDBC, streaming using a server-side cursor often has specific requirements, where autocommit mode and fetch size can matter; consult the driver version's documentation.
 
-Một API phân trang thường có lợi khi truy vấn theo trang nhỏ và chuyển thành DTO; streaming phù hợp cho tác vụ batch đã được thiết kế riêng về tài nguyên và backpressure.
+A paginated API typically benefits from querying in small pages and mapping to DTOs; streaming suits batch jobs specifically designed around resource management and backpressure.
 
-## 8. Kết nối, transaction và framework
+## 8. Connections, Transactions, and Frameworks
 
-Trong Spring, `@Transactional` thường giao việc mở/đóng transaction cho transaction manager, có thể liên kết một JDBC connection với luồng xử lý trong phạm vi transaction.
+In Spring, `@Transactional` usually delegates opening/closing transactions to a transaction manager, which can bind a JDBC connection to the executing thread for the scope of the transaction.
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -526,78 +527,78 @@ public class OrderService {
 }
 ~~~
 
-`OrderRepository` và `CreateOrderCommand` trong ví dụ là các lớp của ứng dụng, chưa được định nghĩa tại đây. Đoạn code minh họa **ranh giới khai báo**, không phải chương trình chạy độc lập. Hai lời gọi repository phải thực sự tham gia cùng transaction manager và datasource thì mới ở chung một transaction.
+`OrderRepository` and `CreateOrderCommand` in the example are application classes not defined here. The snippet illustrates **declarative boundaries**, not a standalone runnable program. Both repository calls must actually participate in the same transaction manager and datasource to share a single transaction.
 
-Những điểm cần hiểu:
+Key points to understand:
 
-- Ở cấu hình Spring dùng proxy, self-invocation (`this.method()`) thường không kích hoạt interceptor `@Transactional`.
-- Exception xảy ra sau một câu SQL không tự rollback nếu transaction manager không được cấu hình rollback cho loại exception đó; mặc định Spring thường rollback cho unchecked exception, còn checked exception có chính sách riêng.
-- Đoạn code **bên trong** phương thức `@Transactional` có thể chạy trước khi transaction manager thực sự commit. Không phát thông điệp “đã commit” cho hệ thống bên ngoài nếu commit còn chưa xong.
-- ORM có thể trì hoãn SQL đến `flush()` hoặc commit; entity trong persistence context không chứng minh dữ liệu đã lưu bền.
-- Với connection pool, đóng handle logic sau transaction thường trả nó về pool. Việc framework quản lý lifecycle có thể khiến bạn không thấy lời gọi `close()` trực tiếp ở tầng service, nhưng cơ chế giải phóng tài nguyên vẫn phải tồn tại.
+- In proxy-based Spring configurations, self-invocation (`this.method()`) typically bypasses the `@Transactional` interceptor.
+- An exception occurring after a SQL statement does not automatically trigger a rollback if the transaction manager is not configured to roll back for that exception type; by default, Spring usually rolls back for unchecked exceptions, while checked exceptions have separate rules.
+- Code **inside** a `@Transactional` method executes before the transaction manager actually commits. Do not emit "committed" messages to external systems if the commit has not finished yet.
+- An ORM may defer SQL until `flush()` or commit; an entity in the persistence context does not prove data is durably saved.
+- With a connection pool, closing the logical handle after the transaction typically returns it to the pool. Framework lifecycle management may mean you do not see direct `close()` calls in the service layer, but the resource release mechanism must still exist.
 
-Một transaction liên quan **hai database độc lập** không tự trở nên nguyên tử chỉ vì cùng đặt trong một phương thức `@Transactional`. Cần xem phạm vi transaction manager và thiết kế nhất quán liên hệ thống, ví dụ outbox/saga hoặc giao dịch phân tán khi thật sự phù hợp.
+A transaction involving **two independent databases** does not automatically become atomic simply by being placed inside a single `@Transactional` method. You must check transaction manager scope and design cross-system consistency, such as outbox/saga or distributed transactions when truly appropriate.
 
-## 9. Lỗi kết nối và khôi phục có chủ đích
+## 9. Connection Errors and Intentional Recovery
 
-### 9.1. Các sự cố thường thấy
+### 9.1. Common Incidents
 
-- **DB chưa sẵn sàng lúc startup:** pool không tạo được kết nối ban đầu; chính sách khởi động thất bại hoặc chờ phụ thuộc cấu hình.
-- **Mất mạng hoặc phân vùng mạng:** socket có thể bị reset hoặc treo; một kết nối đang active có thể chết sau khi SQL được gửi.
-- **Database restart/failover:** session cũ không còn phù hợp; pool phải bỏ các kết nối lỗi và tạo phiên mới đến endpoint đúng.
-- **Credential/token hết hạn hoặc bị rotate:** kết nối mới không xác thực được nếu pool dùng credential cũ.
-- **Session bị database cắt do idle timeout:** pool có thể đang giữ handle tới kết nối vật lý đã bị đóng; cần validation/eviction phù hợp.
-- **Too many connections:** DB hết slot hoặc tài nguyên chấp nhận session; tăng số thread Java không giúp được.
-- **Resource leak:** application không trả connection hoặc statement, làm pool cạn dần.
-- **Transaction giữ khóa lâu:** database vẫn kết nối được, nhưng câu SQL phải chờ khóa; có thể trông giống “DB đơ”.
+- **DB unavailable at startup:** the pool fails to create initial connections; startup policy fails fast or waits depending on configuration.
+- **Network loss or partition:** sockets may reset or hang; an active connection can die after SQL has been sent.
+- **Database restart/failover:** old sessions are no longer valid; the pool must discard broken connections and create new sessions to the right endpoint.
+- **Expired or rotated credentials/tokens:** new connections fail authentication if the pool uses stale credentials.
+- **Session closed by DB due to idle timeout:** the pool may hold handles to closed physical connections; appropriate validation/eviction is needed.
+- **Too many connections:** the DB runs out of slots or resources to accept sessions; adding Java threads will not help.
+- **Resource leak:** the application fails to return connections or statements, gradually exhausting the pool.
+- **Transaction holding locks too long:** the database is still reachable, but SQL statements wait on locks; this can look like a "frozen DB."
 
-### 9.2. Quy trình xử lý theo nơi lỗi xảy ra
+### 9.2. Handling Procedure by Failure Point
 
-| Điểm lỗi | Điều nên làm | Điều không thể suy ra |
+| Failure point | What to do | What cannot be inferred |
 | --- | --- | --- |
-| Không mượn được connection | Kiểm tra pool metrics, giới hạn và tình trạng DB; trả lỗi có thể retry ở tầng request | Không kết luận query cụ thể chậm |
-| Kết nối mới thất bại | Kiểm tra DNS, mạng, TLS, xác thực, DB limit và failover | Không mặc nhiên do sai SQL |
-| SQL lỗi trước COMMIT | Rollback transaction khi có thể, đóng tài nguyên; xét mã lỗi và ràng buộc | Không mặc nhiên mọi lỗi đều transient |
-| COMMIT mất phản hồi | Tra cứu idempotency key/trạng thái bằng kết nối mới, rồi quyết định retry | Không biết chắc đã rollback |
-| Pool connection hỏng | Để pool loại bỏ và tạo lại kết nối theo chính sách | Không thể “nối tiếp” transaction cũ trên socket mới |
-| API client timeout | Phân biệt timeout request, pool, SQL và mạng | Không chắc backend không còn đang xử lý |
+| Unable to borrow connection | Check pool metrics, limits, and DB health; return retryable error at request layer | Cannot conclude a specific query is slow |
+| New connection fails | Check DNS, network, TLS, authentication, DB limits, and failover | Do not assume it is caused by bad SQL |
+| SQL error before COMMIT | Rollback transaction when possible, close resources; inspect error code and constraints | Do not assume every error is transient |
+| COMMIT loses response | Look up idempotency key/status using a new connection, then decide whether to retry | Cannot be sure it rolled back |
+| Broken pooled connection | Let pool discard and recreate connection per policy | Cannot "resume" the old transaction on a new socket |
+| API client timeout | Distinguish request, pool, SQL, and network timeouts | Cannot be sure backend is no longer processing |
 
-Khi retry, cần **giới hạn số lần, backoff, phân loại lỗi và idempotency**. Một transaction thất bại vì deadlock hoặc serialization conflict có thể hợp lý để retry toàn bộ, nếu mọi side effect được thiết kế an toàn khi lặp. Lỗi unique constraint hoặc quyền truy cập thông thường không được sửa bằng retry vô hạn.
+When retrying, you need **attempt limits, backoff, error classification, and idempotency**. A transaction failing due to deadlock or serialization conflict may be reasonable to retry in full, provided all side effects are designed to be safe when repeated. Unique constraint or permission errors are generally not fixed by infinite retries.
 
-### 9.3. Failover và endpoint database
+### 9.3. Failover and Database Endpoints
 
-Sau failover, hostname hoặc proxy DB có thể trỏ đến primary mới. Pool còn connection tới primary cũ phải nhận diện lỗi, bỏ connection hỏng và thiết lập session mới. DNS TTL, proxy, driver, trạng thái replication và cách đảm bảo **không ghi vào node read-only** đều cần được kiểm tra theo kiến trúc thật.
+After failover, a DB hostname or proxy may point to a new primary. Pools still holding connections to the old primary must detect errors, discard broken connections, and establish new sessions. DNS TTL, proxies, drivers, replication status, and how to ensure **no writes hit a read-only node** must all be verified against the real architecture.
 
-Một connection mới hoạt động sau failover **không có nghĩa** transaction đang mở trước failover đã commit. Nếu client từng gửi COMMIT nhưng không nhận phản hồi, vẫn phải thực hiện quy trình xác minh kết quả trên dữ liệu mới.
+A new connection working after failover **does not mean** an open transaction prior to failover committed. If the client sent COMMIT and did not receive a response, the verification procedure on the new data must still be executed.
 
-## 10. Bảo mật và cô lập tenant từ lúc mở kết nối
+## 10. Security and Tenant Isolation from Connection Opening
 
-Kết nối database thường chứa thông tin xác thực và có quyền truy cập dữ liệu quan trọng. Bảo mật cần được xử lý ngay từ cấu hình `DataSource`:
+Database connections often carry credentials and access privileges to critical data. Security must be handled right from `DataSource` configuration:
 
-1. Lấy mật khẩu/token từ secret manager hoặc cơ chế cấu hình bảo mật; tránh hard-code trong source hay ghi lộ vào log.
-2. Bật mã hóa truyền tải và **kiểm tra chứng chỉ máy chủ** phù hợp; “có TLS” không tự đồng nghĩa đã kiểm tra đúng endpoint.
-3. Cấp quyền DB tối thiểu theo vai trò ứng dụng; tách quyền chạy migration và quyền truy cập thông thường khi phù hợp.
-4. Thực thi tenant authorization rõ ràng ở service/database. Sử dụng cùng một DB user cho nhiều tenant không được phép làm rò rỉ dữ liệu giữa họ.
-5. Thận trọng khi thay đổi `SET ROLE`, `search_path`, session variables hoặc context tenant trên pooled connection; phải quản lý thời gian sống và reset đầy đủ.
-6. Khi rotate credential, thiết kế cách connection mới nhận credential và cách pool loại kết nối cũ mà không gây gián đoạn quá mức.
+1. Retrieve passwords/tokens from a secret manager or secure configuration mechanism; avoid hard-coding in source code or exposing them in logs.
+2. Enable transport encryption and appropriate **server certificate verification**; "having TLS" does not automatically mean the right endpoint was verified.
+3. Grant least-privilege DB permissions per application role; separate migration privileges from normal runtime access where appropriate.
+4. Enforce clear tenant authorization in the service/database. Sharing the same DB user across multiple tenants must never permit data leakage between them.
+5. Exercise caution when changing `SET ROLE`, `search_path`, session variables, or tenant context on pooled connections; lifetime and complete resets must be managed.
+6. When rotating credentials, design how new connections pick up credentials and how the pool drains old connections without excessive disruption.
 
-Cần bảo vệ cả câu SQL và dữ liệu trong telemetry: log đầy đủ connection URL có user/password, tham số PII hoặc statement chứa thông tin nhạy cảm có thể trở thành sự cố bảo mật.
+Protect both SQL statements and telemetry data: logging full connection URLs with user/password, PII parameters, or statements containing sensitive data can become a security incident.
 
-## 11. Quan sát vòng đời kết nối trong hệ thống đang chạy
+## 11. Observing Connection Lifecycle in a Running System
 
-Cần đo từ phía ứng dụng **và** DB để tránh kết luận một chiều:
+Measurements should be taken from both the application **and** DB sides to avoid one-sided conclusions:
 
-| Vị trí | Chỉ số nên có | Câu hỏi cần trả lời |
+| Location | Recommended metrics | Questions to answer |
 | --- | --- | --- |
-| Pool | Active, idle, pending, max | Request có đang chờ mượn kết nối không? |
-| Pool | Thời gian acquire, thời gian giữ connection, timeout | Nghẽn xảy ra trước SQL hay trong transaction? |
-| Driver/network | Lỗi connect/reset, TLS/auth error, socket timeout | Kết nối vật lý có ổn định không? |
-| Application | Số request, độ trễ p95/p99, exception theo công đoạn | Những API nào giữ connection lâu? |
-| Database | Số session active/idle, long-running transaction | Có transaction mở mà không làm việc không? |
-| Database | Lock wait, deadlock, CPU, I/O, query duration | Connection bận vì cạnh tranh/SQL chậm hay vì thiếu tài nguyên? |
-| Database | Connections per application/user/host | Instance nào đang chiếm kết nối bất thường? |
+| Pool | Active, idle, pending, max | Are requests waiting to borrow connections? |
+| Pool | Acquire time, hold time, timeouts | Is the bottleneck before SQL or inside transactions? |
+| Driver/network | Connect/reset errors, TLS/auth errors, socket timeouts | Are physical connections stable? |
+| Application | Request count, p95/p99 latency, exceptions by stage | Which APIs hold connections for a long time? |
+| Database | Active/idle sessions, long-running transactions | Are transactions open without doing work? |
+| Database | Lock waits, deadlocks, CPU, I/O, query duration | Are connections busy due to contention/slow SQL or resource shortage? |
+| Database | Connections per application/user/host | Which instance is occupying an abnormal number of connections? |
 
-Trong PostgreSQL, có thể tham khảo tình trạng session:
+In PostgreSQL, you can inspect session status:
 
 ~~~sql
 SELECT application_name,
@@ -609,7 +610,7 @@ GROUP BY application_name, state
 ORDER BY application_name, state;
 ~~~
 
-Và phát hiện những transaction đang mở quá lâu:
+And detect transactions open for too long:
 
 ~~~sql
 SELECT pid,
@@ -624,58 +625,58 @@ WHERE datname = current_database()
 ORDER BY xact_start;
 ~~~
 
-Quyền xem chi tiết session phụ thuộc quyền DB và cấu hình. Dùng dữ liệu này cùng metrics pool để xác định request nào giữ connection, transaction có đang chờ khóa hay không và liệu số kết nối tăng bất thường.
+Permission to view session details depends on DB roles and configuration. Use this data together with pool metrics to identify which requests hold connections, whether transactions are waiting on locks, and whether connection counts are growing abnormally.
 
-Chỉ nhìn `max_connections` của PostgreSQL là chưa đủ để chọn `maximumPoolSize`: cần dự phòng kết nối cho quản trị, background jobs, migration và các service khác. Còn phải xét năng lực CPU, RAM, I/O, tần suất và độ nặng của câu SQL.
+Looking solely at PostgreSQL's `max_connections` is not enough to choose `maximumPoolSize`: you must reserve connections for administration, background jobs, migrations, and other services. You must also consider CPU, RAM, I/O capacity, query frequency, and query weight.
 
-## 12. Kiểm thử vòng đời kết nối
+## 12. Testing Connection Lifecycle
 
-Một môi trường test có database thực và pool nhỏ giúp tái hiện rõ những sai lầm thường gặp.
+A test environment with a real database and a small pool helps clearly reproduce common mistakes.
 
-**Thí nghiệm A — rò rỉ kết nối:** cấu hình pool tối đa 2 kết nối. Trong một bản thử nghiệm, giữ hai `Connection` mà không `close()`; request thứ ba sẽ phải chờ hoặc timeout theo cấu hình. Sau đó sửa bằng `try-with-resources` và quan sát số active trở về bình thường. Không chạy thí nghiệm này trên production.
+**Experiment A — connection leak:** configure a pool with a maximum of 2 connections. In a test run, hold two `Connection` instances without calling `close()`; the third request will wait or time out according to configuration. Then fix using `try-with-resources` and observe active counts return to normal. Do not run this experiment in production.
 
-**Thí nghiệm B — transaction thất bại:** bắt đầu transaction, trừ tồn kho, sau đó cố INSERT trùng khóa UNIQUE để nhận lỗi. Kiểm tra rollback, tồn kho ban đầu và connection được trả về pool. Sau một lỗi SQL ở PostgreSQL, transaction có thể ở trạng thái aborted cho đến rollback; request tiếp theo không được nhận lại một session còn lỗi.
+**Experiment B — failed transaction:** start a transaction, deduct stock, then attempt an INSERT violating a UNIQUE constraint to trigger an error. Verify rollback, initial stock restoration, and connection return to the pool. After a SQL error in PostgreSQL, a transaction may remain in an aborted state until rollback; the next request must not receive a session still in an error state.
 
-**Thí nghiệm C — SQL chậm với pool nhỏ:** tạo công việc DB chậm trong môi trường thử nghiệm có kiểm soát; đo active, pending, acquire timeout và thời gian giữ connection. Phân biệt “SQL làm connection bận” với “pool thiếu kết nối dù SQL nhanh”.
+**Experiment C — slow SQL with a small pool:** create slow DB work in a controlled test environment; measure active, pending, acquire timeout, and connection hold time. Distinguish "SQL keeping connections busy" from "pool lacking connections despite fast SQL."
 
-**Thí nghiệm D — cắt kết nối:** khởi động lại database thử nghiệm hoặc tạo lỗi mạng theo công cụ được môi trường hỗ trợ. Quan sát pool loại kết nối hỏng, thời gian phục hồi và lỗi trả về ứng dụng; không giả định transaction dở dang được hoàn tất tự động.
+**Experiment D — connection drop:** restart the test database or inject network errors using tools supported by the environment. Observe the pool discarding broken connections, recovery time, and errors returned to the application; do not assume incomplete transactions complete automatically.
 
-**Thí nghiệm E — mất phản hồi COMMIT:** dùng bản ghi có `request_key` duy nhất, mô phỏng client mất phản hồi sau khi gửi commit. Kiểm tra cách request mới truy vấn trạng thái bằng key và tránh tạo bản ghi trùng; phân biệt retry an toàn với việc gửi lại yêu cầu logic bằng key khác.
+**Experiment E — lost COMMIT response:** use a record with a unique `request_key` and simulate the client losing the response after sending commit. Verify how a new request queries status by key and avoids creating duplicate records; distinguish safe retries from resending a logical request with a different key.
 
-Một test chỉ chạy nhiều thread trong một JVM có ích nhưng chưa phản ánh đầy đủ tình huống nhiều instance sử dụng cùng database. Khi kiểm tra giới hạn pool tổng, cần chạy nhiều tiến trình và đo số session trên DB.
+A test running only multiple threads within one JVM is helpful, but it does not fully reflect multiple instances sharing the same database. When testing total pool limits, run multiple processes and measure session counts on the DB.
 
-## 13. Những sai lầm cần tránh
+## 13. Pitfalls to Avoid
 
-**“Pool tự thu hồi mọi kết nối nên không cần đóng.”** Pool thường không thể biết chính xác khi nào application đã dùng xong một connection chưa được đóng; nó có thể ghi cảnh báo leak, nhưng vẫn có nguy cơ cạn pool.
+**"The pool automatically reclaims every connection, so closing isn't needed."** A pool generally cannot know precisely when an application has finished using an unclosed connection; it may log leak warnings, yet the risk of pool exhaustion remains.
 
-**“`Connection.close()` nghĩa là phải mở TCP mới ở request sau.”** Với pooled connection, close thường trả handle vào pool; tái sử dụng kết nối vật lý là mục đích cốt lõi.
+**"`Connection.close()` means a new TCP connection must be opened on the next request."** With a pooled connection, close typically returns the handle to the pool; reusing physical connections is the core purpose.
 
-**“Đã `@Transactional` thì hai repository chắc chắn dùng cùng connection.”** Cần xác minh cùng transaction manager/datasource và lời gọi đi qua cơ chế transaction của framework.
+**"Since it's `@Transactional`, two repositories definitely share the same connection."** You must verify they share the same transaction manager/datasource and that the call goes through the framework's transaction mechanism.
 
-**“Tăng pool size sẽ giải quyết mọi timeout.”** Nếu DB nghẽn CPU, I/O hoặc lock, thêm connection có thể tăng tranh chấp và làm p95/p99 xấu hơn.
+**"Increasing pool size will solve every timeout."** If the DB is bottlenecked on CPU, I/O, or locks, adding connections can increase contention and worsen p95/p99.
 
-**“Timeout chứng minh câu ghi chưa xảy ra.”** Đặc biệt khi mất phản hồi COMMIT, client có thể không biết trạng thái đã commit; phải xác minh.
+**"A timeout proves the write statement did not happen."** Especially when losing a COMMIT response, the client may not know the commit status; it must verify.
 
-**“JDBC connection an toàn để chia sẻ trong singleton.”** Không được giả định `Connection`/`ResultSet` có thể dùng đồng thời bởi nhiều thread; chia sẻ `DataSource` và quản lý connection theo thao tác.
+**"JDBC connections are safe to share in a singleton."** Do not assume `Connection`/`ResultSet` can be used concurrently by multiple threads; share `DataSource` and manage connections per operation.
 
-**“Đọc từ `ResultSet` xong là tài nguyên đã tự dọn.”** Cần đóng result set, statement và connection theo hợp đồng; đừng dựa vào GC.
+**"Once finished reading from `ResultSet`, resources clean themselves up."** You must close the result set, statement, and connection per contract; do not rely on GC.
 
-**“Kết nối rảnh là không chiếm tài nguyên DB.”** Một session idle vẫn có thể chiếm bộ nhớ/slot; số lượng pool trên mọi instance phải được tính chung.
+**"Idle connections consume no DB resources."** An idle session can still consume memory/slots; pool counts across all instances must be budgeted together.
 
-## 14. Bài tập vận dụng
+## 14. Applied Exercises
 
-**Bài 1 — vẽ vòng đời:** từ HTTP request tới PostgreSQL, hãy vẽ các mốc: mượn connection, prepare/bind, execute, đọc `ResultSet`, close statement, close connection. Đánh dấu bước nào pool có thể tạo kết nối vật lý và bước nào chỉ trả connection logic.
+**Exercise 1 — draw the lifecycle:** from an HTTP request to PostgreSQL, sketch the milestones: borrow connection, prepare/bind, execute, read `ResultSet`, close statement, close connection. Mark which step the pool might create a physical connection and which step only returns a logical connection.
 
-**Bài 2 — sửa rò rỉ:** một repository trả `ResultSet` cho controller và không đóng `PreparedStatement`. Hãy thay bằng API trả `List<OrderDto>` và dùng `try-with-resources`. Giải thích tại sao điều này giảm thời gian giữ connection.
+**Exercise 2 — fix a leak:** a repository returns a `ResultSet` to a controller and does not close the `PreparedStatement`. Replace it with an API returning `List<OrderDto>` and use `try-with-resources`. Explain why this reduces connection hold time.
 
-**Bài 3 — chọn kích thước pool:** một ứng dụng có 6 instance, mỗi pool tối đa 20 kết nối; cùng DB còn 30 kết nối dành cho công việc khác. Hãy tính **mức tối đa dự kiến** có thể dùng (6 × 20 + 30 = 150), so sánh với ngân sách DB và đề xuất phép đo acquire/hold để quyết định kích thước thực. Không chọn size chỉ theo số HTTP thread.
+**Exercise 3 — choose pool size:** an application has 6 instances, each with a pool max of 20 connections; the same DB also reserves 30 connections for other work. Calculate the **projected maximum** usage (`6 × 20 + 30 = 150`), compare it with the DB budget, and propose acquire/hold measurements to decide the actual size. Do not pick the size based solely on HTTP thread count.
 
-**Bài 4 — xử lý timeout:** request A lỗi khi chưa mượn được connection, request B mất kết nối lúc COMMIT, request C bị `statement_timeout`. Với từng trường hợp, nêu điều có thể biết chắc và hành động tiếp theo; vì sao không nên dùng một chính sách retry giống hệt nhau?
+**Exercise 4 — handle timeouts:** request A fails before borrowing a connection, request B loses connection during COMMIT, and request C hits `statement_timeout`. For each case, state what can be known for certain and the next action; why shouldn't the exact same retry policy be used?
 
-**Bài 5 — đa tenant:** request đầu `SET search_path` trên pooled connection rồi trả pool; request sau đến từ tenant khác. Phân tích nguy cơ nếu session state không được reset. Đề xuất cách giới hạn session setting theo transaction hoặc cơ chế pool bảo đảm reset, kết hợp xác thực quyền truy cập.
+**Exercise 5 — multi-tenancy:** the first request runs `SET search_path` on a pooled connection and returns it to the pool; the next request comes from a different tenant. Analyze the risks if session state is not reset. Propose ways to scope session settings to the transaction or ensure pool reset mechanisms, combined with access authorization checks.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Vòng đời kết nối không chỉ gồm mở socket và gửi SQL.** Nó bao gồm thiết lập phiên DB, mượn và trả connection, tạo và đóng statement/result set, ranh giới transaction, timeout, kiểm tra kết nối lỗi, quyền truy cập và quan sát tài nguyên. Với Java, nên chia sẻ `DataSource`, quản lý `Connection` theo phạm vi công việc, sử dụng `try-with-resources`, và chỉ xác nhận nghiệp vụ sau ranh giới commit thích hợp.
+**The connection lifecycle is not just opening a socket and sending SQL.** It includes DB session setup, borrowing and returning connections, creating and closing statements/result sets, transaction boundaries, timeouts, broken connection validation, access permissions, and resource observability. In Java, share `DataSource`, manage `Connection` per unit of work, use `try-with-resources`, and only confirm business outcomes after an appropriate commit boundary.
 
-Connection pool giảm chi phí mở kết nối nhưng cũng tạo giới hạn tài nguyên cần đo và bảo vệ. Một pool tốt không thay thế SQL đúng, transaction ngắn, kiểm soát đồng thời, idempotency hay cơ chế xử lý failover; những phần đó cùng tạo nên lớp persistence vừa đúng đắn vừa vận hành ổn định.
+Connection pools reduce connection establishment overhead, but they also impose resource limits that must be measured and protected. A good pool does not replace correct SQL, short transactions, concurrency control, idempotency, or failover handling; together, those pieces form a persistence layer that is both correct and operationally stable.

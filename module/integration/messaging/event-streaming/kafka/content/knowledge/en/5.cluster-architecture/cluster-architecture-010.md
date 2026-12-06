@@ -1,29 +1,29 @@
-# Phân biệt lỗi client, lỗi broker và lỗi điều phối cụm
+# Distinguishing client errors, broker errors, and cluster coordination errors
 
-Khi một ứng dụng không gửi được record hoặc consumer không đọc được dữ liệu từ Apache Kafka, thông báo lỗi thường xuất hiện ở phía client. Tuy nhiên, nơi phát hiện lỗi không nhất thiết là nơi gây ra lỗi. Một producer có thể nhận timeout vì broker đang quá tải, vì partition chưa có leader hoặc vì controller quorum trong KRaft chưa thể hoàn tất một thay đổi metadata. Ngược lại, chỉ một ứng dụng có thể thất bại do serializer, cấu hình bảo mật hoặc logic xử lý của chính nó trong khi cụm Kafka vẫn hoạt động bình thường.
+When an application fails to send a record or a consumer cannot read data from Apache Kafka, error messages typically appear on the client side. However, where an error is observed is not necessarily where the error originated. A producer can receive a timeout because a broker is overloaded, because a partition has no leader yet, or because the controller quorum in KRaft has not been able to complete a metadata change. Conversely, a single application can fail due to its own serializer, security configuration, or processing logic while the Kafka cluster continues operating normally.
 
-Để xử lý đúng, cần phân biệt ba lớp chính:
+To troubleshoot properly, distinguish three main layers:
 
-- **Lỗi client:** phát sinh trong ứng dụng, Kafka client library hoặc cấu hình kết nối của ứng dụng.
-- **Lỗi broker:** phát sinh tại broker đang phục vụ request hoặc quản lý dữ liệu partition, replica và tài nguyên cục bộ.
-- **Lỗi điều phối cụm:** phát sinh trong control plane, đặc biệt là controller và KRaft metadata quorum, nơi quản lý metadata, đăng ký broker, bầu controller và thay đổi trạng thái partition.
+- **Client errors:** originate in the application, Kafka client library, or the application's connection configuration.
+- **Broker errors:** originate on the broker serving requests or managing partition data, replicas, and local resources.
+- **Cluster coordination errors:** originate in the control plane, specifically the controller and KRaft metadata quorum, which manage metadata, broker registration, controller election, and partition state changes.
 
-Ba lớp có thể liên quan với nhau. Một sự cố broker có thể dẫn đến thay đổi leader do controller điều phối; trong thời gian metadata cập nhật, client có thể nhận lỗi tạm thời. Vì vậy, không nên chỉ nhìn tên exception ở ứng dụng rồi kết luận ngay nguyên nhân.
+The three layers can interact with one another. A broker failure can trigger a leader change coordinated by the controller; while metadata updates, clients may receive temporary errors. Therefore, do not look only at the exception name in the application and jump immediately to a root cause.
 
-## 1. Nhìn Kafka như hai mặt phẳng hoạt động
+## 1. Viewing Kafka as two operating planes
 
-Để phân loại lỗi, trước tiên cần hiểu luồng request và vai trò của các thành phần trong cụm.
+To classify errors, first understand request flows and component roles within the cluster.
 
-Kafka có thể được nhìn theo hai mặt phẳng:
+Kafka can be viewed as two operating planes:
 
-- **Data plane:** producer gửi record đến partition leader; consumer fetch record từ broker; replica follower sao chép dữ liệu từ leader.
-- **Control plane:** controller quản lý metadata cụm, broker registration, topic, partition assignment, leader election và các thay đổi cấu trúc.
+- **Data plane:** producers send records to partition leaders; consumers fetch records from brokers; follower replicas copy data from leaders.
+- **Control plane:** controllers manage cluster metadata, broker registration, topics, partition assignments, leader elections, and structural changes.
 
-Trong kiến trúc KRaft, controller duy trì metadata log bằng cơ chế Raft. Các controller tạo thành một quorum. Broker nhận metadata và thực hiện vai trò data plane; trong cấu hình combined, một node có thể đồng thời mang vai trò broker và controller.
+In the KRaft architecture, controllers maintain the metadata log via the Raft mechanism. Controllers form a quorum. Brokers receive metadata and perform data-plane roles; in a combined configuration, a single node can simultaneously carry both broker and controller roles.
 
 ~~~mermaid
 flowchart TB
-    subgraph Client["Ứng dụng và Kafka client"]
+    subgraph Client["Applications and Kafka clients"]
         P["Producer"]
         C["Consumer"]
         A["AdminClient"]
@@ -54,280 +54,280 @@ flowchart TB
     Q --> B3
 ~~~
 
-Producer và consumer thường trao đổi trực tiếp với broker phục vụ partition. Chúng không cần gọi controller cho từng record. Tuy nhiên, khi topic được tạo, partition đổi leader, broker gia nhập hoặc metadata thay đổi, control plane phải phối hợp và phân phối trạng thái mới cho các broker.
+Producers and consumers normally communicate directly with the broker serving the partition. They do not need to call the controller for every record. However, when a topic is created, a partition changes leaders, a broker joins, or metadata changes, the control plane must coordinate and distribute the new state to brokers.
 
-Điều này giải thích vì sao mất quorum controller không nhất thiết làm dừng ngay mọi request produce/fetch đang hoạt động. Những partition vẫn có leader hợp lệ có thể tiếp tục phục vụ một số request data plane. Nhưng các thay đổi metadata và những leader election cần controller có thể bị đình trệ; partition không có leader mới có thể tiếp tục unavailable cho đến khi điều phối phục hồi.
+This explains why losing the controller quorum does not necessarily stop all active produce/fetch requests immediately. Partitions that still have a valid leader can continue serving some data-plane requests. However, metadata changes and leader elections requiring the controller may stall; partitions without a new leader may remain unavailable until coordination recovers.
 
-## 2. Lỗi client: vấn đề nằm ở ứng dụng hoặc phía kết nối
+## 2. Client errors: problems in the application or connection side
 
-Lỗi client thường ảnh hưởng đến một ứng dụng, một instance, một consumer group hoặc một luồng xử lý cụ thể. Các ứng dụng khác vẫn có thể sử dụng cùng cụm Kafka bình thường.
+Client errors typically affect a specific application, instance, consumer group, or processing flow. Other applications can continue using the same Kafka cluster normally.
 
-### 2.1. Lỗi serialize và deserialize
+### 2.1. Serialization and deserialization errors
 
-Producer phải chuyển key và value thành byte trước khi gửi. Consumer phải chuyển byte nhận được thành kiểu dữ liệu ứng dụng. Nếu serializer/deserializer không tương thích với dữ liệu, lỗi xuất hiện ở phía client.
+Producers must convert keys and values into bytes before sending. Consumers must convert received bytes into application data types. If serializers/deserializers are incompatible with the data, errors occur on the client side.
 
-Ví dụ thường gặp:
+Common examples:
 
-- Producer dùng JSON serializer nhưng cấu hình topic hoặc consumer mong đợi Avro.
-- Một field bắt buộc bị thiếu hoặc có kiểu dữ liệu không hợp lệ.
-- Schema thay đổi nhưng consumer chưa tương thích.
-- Consumer cố parse một payload rỗng hoặc null như JSON object.
-- Key serializer giữa các producer không thống nhất, làm thay đổi cả dữ liệu key và cách chọn partition.
+- Producer uses a JSON serializer while topic configuration or consumers expect Avro.
+- A required field is missing or has an invalid data type.
+- Schema changed while consumers are not yet compatible.
+- Consumer tries to parse an empty or null payload as a JSON object.
+- Key serializers across producers are inconsistent, altering both key data and partition selection.
 
-Các lỗi có thể xuất hiện dưới dạng SerializationException, DeserializationException hoặc RecordDeserializationException tùy client và framework.
+Errors may appear as SerializationException, DeserializationException, or RecordDeserializationException depending on the client and framework.
 
-Cách xử lý:
+How to handle:
 
-1. Ghi lại topic, partition, offset và thông tin schema của record lỗi nếu có.
-2. Kiểm tra serializer/deserializer và schema compatibility giữa producer, consumer.
-3. Phân biệt record không hợp lệ với lỗi hạ tầng.
-4. Với record không thể deserialize, đưa record vào dead-letter topic sau số lần xử lý phù hợp thay vì retry vô hạn.
-5. Giữ nguyên raw bytes hoặc metadata cần thiết để có thể điều tra và phát lại.
+1. Record the topic, partition, offset, and schema info of the failing record if available.
+2. Check serializer/deserializer settings and schema compatibility between producer and consumer.
+3. Distinguish invalid records from infrastructure errors.
+4. For undeserializable records, send the record to a dead-letter topic after an appropriate number of attempts instead of retrying infinitely.
+5. Preserve raw bytes or necessary metadata so it can be investigated and replayed.
 
-Lỗi deserialize thường gắn với một record hoặc một schema cụ thể. Nếu tất cả consumer cùng lỗi trên mọi partition sau một lần triển khai, cần kiểm tra thay đổi phiên bản schema hoặc cấu hình chung của ứng dụng.
+Deserialization errors are often tied to a specific record or schema. If all consumers fail across all partitions right after a deployment, check schema version changes or shared application configuration.
 
-### 2.2. Cấu hình client và kết nối
+### 2.2. Client and connection configuration
 
-Client có thể không kết nối được do:
+A client may fail to connect due to:
 
-- Sai bootstrap server hoặc sai port.
-- DNS không phân giải được hostname broker.
-- Địa chỉ advertised.listeners mà broker công bố không thể truy cập từ mạng của client.
-- Firewall, network policy hoặc routing chặn kết nối.
-- TLS truststore/keystore sai, chứng chỉ hết hạn hoặc hostname không khớp.
-- SASL mechanism, username, password hoặc cấu hình JAAS không đúng.
-- Client dùng phiên bản protocol hoặc cấu hình không tương thích với môi trường.
+- Wrong bootstrap server or wrong port.
+- DNS failing to resolve broker hostnames.
+- `advertised.listeners` addresses published by brokers being unreachable from the client's network.
+- Firewalls, network policies, or routing blocking connections.
+- Incorrect TLS truststore/keystore, expired certificates, or hostname mismatch.
+- Incorrect SASL mechanism, username, password, or JAAS configuration.
+- Client using a protocol version or configuration incompatible with the environment.
 
-Một điểm dễ nhầm là client có thể kết nối thành công đến bootstrap broker nhưng thất bại khi kết nối đến broker leader thực tế. Bootstrap server chỉ giúp client lấy metadata ban đầu. Sau đó client kết nối đến địa chỉ broker được quảng bá trong metadata.
+A subtle trap is when a client connects successfully to the bootstrap broker yet fails to connect to the actual leader broker. Bootstrap servers only help the client fetch initial metadata. Afterwards, the client connects to broker addresses advertised in metadata.
 
-Vì vậy, khi chỉ một môi trường mạng gặp lỗi, hãy kiểm tra advertised.listeners và khả năng truy cập đến tất cả broker, không chỉ bootstrap address.
+Therefore, when only one network environment encounters errors, inspect advertised.listeners and reachability to all brokers, not just the bootstrap address.
 
-### 2.3. Authentication và authorization
+### 2.3. Authentication and authorization
 
-Authentication xác minh danh tính client; authorization kiểm tra client có quyền thực hiện hành động hay không.
+Authentication verifies client identity; authorization checks whether the client has permission to perform the action.
 
-Ví dụ:
+Examples:
 
-- SASL authentication thất bại do credential hoặc mechanism sai.
-- TLS handshake thất bại do chứng chỉ hoặc trust chain.
-- Client không có ACL để ghi vào topic.
-- Consumer không có quyền đọc topic hoặc truy cập consumer group.
-- AdminClient không có quyền tạo topic hoặc thay đổi cấu hình.
+- SASL authentication fails due to wrong credentials or mechanism.
+- TLS handshake fails due to certificates or trust chain.
+- Client lacks ACL to write to the topic.
+- Consumer lacks permission to read the topic or access the consumer group.
+- AdminClient lacks permission to create topics or modify configurations.
 
-Các lỗi bảo mật thường có tính lặp lại cho đến khi credential, chứng chỉ hoặc ACL được sửa. Retry liên tục không giải quyết được lỗi cấu hình hoặc thiếu quyền.
+Security errors typically repeat until credentials, certificates, or ACLs are fixed. Endless retries cannot resolve misconfiguration or missing permissions.
 
-Cần phân biệt nguồn lỗi: credential sai thường do client secret/configuration; ACL bị từ chối là quyết định authorization của broker dựa trên principal và policy hiện tại. Cả hai đều có thể xuất hiện thành exception trong ứng dụng.
+Distinguish the error source: bad credentials usually come from client secrets/configuration; denied ACLs are broker authorization decisions based on the principal and current policy. Both can surface as exceptions in the application.
 
-### 2.4. Timeout và backpressure phía ứng dụng
+### 2.4. Application-side timeouts and backpressure
 
-Timeout là triệu chứng, không phải kết luận về nguyên nhân.
+A timeout is a symptom, not a conclusion about the root cause.
 
-Một producer có thể timeout vì:
+A producer can time out because:
 
-- Ứng dụng tạo record nhanh hơn khả năng gửi và buffer đầy.
-- Broker phản hồi chậm hoặc không thể truy cập.
-- Network bị mất gói hoặc độ trễ cao.
-- Partition đang chuyển leader.
-- Request timeout hoặc delivery timeout cấu hình quá thấp.
-- Consumer xử lý chậm khiến lag tăng, nhưng producer vẫn gửi bình thường.
+- The application generates records faster than send capacity and the buffer fills up.
+- The broker responds slowly or is unreachable.
+- The network suffers packet loss or high latency.
+- The partition is transitioning leaders.
+- Request timeout or delivery timeout is configured too low.
+- Consumers process slowly causing lag to rise, though producers continue sending normally.
 
-Cần phân biệt timeout của API gửi, request timeout đến broker và delivery timeout của producer. Khi timeout, ứng dụng có thể không biết chắc broker đã ghi record hay chưa. Nếu gửi lại mà không có cơ chế chống trùng, nghiệp vụ có thể bị xử lý hai lần.
+Distinguish send-API timeouts, broker request timeouts, and producer delivery timeouts. On a timeout, the application may not know for sure whether the broker wrote the record. If resent without deduplication, business logic may execute twice.
 
-Idempotent producer giúp hạn chế duplicate do retry của producer trong phạm vi session và protocol được Kafka hỗ trợ. Với side effect bên ngoài Kafka như ghi database, gọi REST hoặc gửi thanh toán, ứng dụng vẫn cần idempotency key, event ID hoặc transaction/outbox phù hợp.
+Idempotent producers help limit retry duplicates within the session and protocol scope supported by Kafka. For side effects outside Kafka such as database writes, REST calls, or payment dispatches, applications still need idempotency keys, event IDs, or appropriate transaction/outbox patterns.
 
-### 2.5. Lỗi lập trình và xử lý consumer
+### 2.5. Programming and consumer processing errors
 
-Các lỗi chỉ xuất hiện trong một consumer có thể đến từ:
+Errors appearing in only one consumer can stem from:
 
-- NullPointerException hoặc lỗi logic nghiệp vụ.
-- Database downstream không truy cập được.
-- Consumer commit offset sai thời điểm.
-- Xử lý bất đồng bộ làm mất kiểm soát thứ tự.
-- Handler bị block quá lâu khiến poll interval vượt giới hạn.
-- Retry vô hạn một record độc hại hoặc dữ liệu không hợp lệ.
+- NullPointerException or business logic bugs.
+- Downstream database unreachable.
+- Consumer committing offsets at the wrong time.
+- Asynchronous processing losing ordering control.
+- Handler blocking too long, causing the poll interval to exceed its limit.
+- Infinite retries on a poison-pill record or invalid data.
 
-Trong Spring Kafka, exception từ listener có thể được xử lý bởi error handler. Với lỗi dữ liệu không thể phục hồi, có thể dùng DefaultErrorHandler cùng DeadLetterPublishingRecoverer và backoff hữu hạn để chuyển record sang dead-letter topic. Với lỗi tạm thời của hệ thống downstream, retry có giới hạn và backoff tăng dần thường phù hợp hơn.
+In Spring Kafka, exceptions from listeners can be handled by an error handler. For unrecoverable data errors, DefaultErrorHandler with DeadLetterPublishingRecoverer and bounded backoff can route records to a dead-letter topic. For transient downstream system errors, bounded retries with exponential backoff are usually more appropriate.
 
-Không nên cấu hình mọi exception đều retry vô hạn. Điều đó có thể khiến một partition bị kẹt ở một record lỗi và làm consumer lag tăng liên tục.
+Do not configure every exception to retry infinitely. That can wedge a partition on a single failing record and cause consumer lag to grow continuously.
 
-## 3. Lỗi broker: vấn đề ở data plane hoặc tài nguyên broker
+## 3. Broker errors: issues in the data plane or broker resources
 
-Broker lưu partition log, phục vụ produce/fetch, duy trì replica và quản lý tài nguyên cục bộ. Một broker lỗi có thể chỉ ảnh hưởng đến các partition có replica hoặc leader trên broker đó, nhưng cũng có thể lan rộng nếu broker giữ nhiều partition quan trọng hoặc cụm thiếu tài nguyên dự phòng.
+Brokers store partition logs, serve produce/fetch requests, maintain replicas, and manage local resources. A failing broker may affect only partitions with replicas or leaders on that broker, yet can have wider impact if it holds many critical partitions or the cluster lacks spare capacity.
 
-### 3.1. Broker mất kết nối hoặc dừng hoạt động
+### 3.1. Broker disconnects or stops operating
 
-Nguyên nhân có thể là:
+Possible causes include:
 
-- Tiến trình Kafka bị crash hoặc bị restart.
-- Máy chủ mất điện hoặc hệ điều hành lỗi.
-- Broker bị OOM hoặc CPU quá tải.
-- Network giữa broker và các node khác bị gián đoạn.
-- Disk đầy, disk lỗi hoặc log directory không thể ghi.
-- JVM pause dài do garbage collection.
+- Kafka process crashed or restarted.
+- Host lost power or OS failed.
+- Broker hit OOM or CPU overload.
+- Network between the broker and other nodes was interrupted.
+- Disk full, disk error, or log directory unwritable.
+- Long JVM pause due to garbage collection.
 
-Hệ quả phụ thuộc replica assignment và trạng thái ISR:
+Consequences depend on replica assignments and ISR status:
 
-- Nếu partition có replica còn hoạt động và đủ điều kiện, controller có thể điều phối bầu leader mới.
-- Trong lúc leader election và metadata cập nhật, producer/consumer có thể gặp lỗi tạm thời.
-- Nếu partition chỉ có một replica trên broker lỗi, partition đó có thể unavailable.
-- Nếu replica không còn đủ điều kiện hoặc ISR bị thu hẹp, producer có thể không ghi được khi yêu cầu acks và min.insync.replicas không được đáp ứng.
+- If a partition has surviving eligible replicas, the controller can coordinate a new leader election.
+- During leader election and metadata updates, producers/consumers may encounter temporary errors.
+- If a partition has only one replica on the failed broker, that partition may become unavailable.
+- If replicas are no longer eligible or ISR shrinks, producers may be unable to write when required acks and min.insync.replicas are not satisfied.
 
-Không nên kết luận toàn bộ cluster đã down chỉ vì một broker không phản hồi. Hãy xác định partition nào có leader hoặc replica trên broker đó, và partition nào thực sự ở trạng thái offline.
+Do not conclude the entire cluster is down merely because one broker is unresponsive. Identify which partitions have leaders or replicas on that broker, and which partitions are actually offline.
 
-### 3.2. Leader và replica không đồng bộ
+### 3.2. Leader and replicas out of sync
 
-Mỗi partition có một leader và có thể có nhiều follower replica. Producer ghi vào leader; follower fetch dữ liệu từ leader để bắt kịp log.
+Each partition has one leader and may have multiple follower replicas. Producers write to the leader; followers fetch data from the leader to keep up with the log.
 
-Các trạng thái quan trọng:
+Important states:
 
-- **ISR (In-Sync Replicas):** tập replica đang theo kịp leader theo tiêu chí Kafka.
-- **Under-replicated partition:** partition có replica không theo kịp hoặc chưa đủ trạng thái đồng bộ mong muốn.
-- **Offline partition:** partition hiện không có leader khả dụng.
+- **ISR (In-Sync Replicas):** the set of replicas keeping up with the leader per Kafka's criteria.
+- **Under-replicated partition:** a partition with a replica falling behind or lacking desired sync status.
+- **Offline partition:** a partition currently without an available leader.
 
-Một số mã lỗi thường gặp:
+Several common error codes:
 
-| Mã lỗi hoặc exception | Ý nghĩa khái quát | Hướng kiểm tra |
+| Error code or exception | General meaning | What to check |
 |---|---|---|
-| NOT_LEADER_OR_FOLLOWER | Broker nhận request không còn là leader/follower phù hợp cho request đó | Metadata client, leader hiện tại và quá trình chuyển leader |
-| LEADER_NOT_AVAILABLE | Partition chưa có leader khả dụng | Replica, ISR, broker và controller |
-| NOT_ENOUGH_REPLICAS | Số replica hiện có không đáp ứng điều kiện ghi | ISR và min.insync.replicas |
-| NOT_ENOUGH_REPLICAS_AFTER_APPEND | Sau khi append, số replica đáp ứng yêu cầu vẫn không đủ | Trạng thái replication và kết quả ghi có thể chưa rõ với ứng dụng |
-| REQUEST_TIMED_OUT | Request không hoàn thành trong thời hạn | Broker load, network, disk và timeout config |
-| UNKNOWN_TOPIC_OR_PARTITION | Broker không nhận diện topic/partition trong metadata hiện tại | Tên topic, quyền, metadata propagation và topic creation |
-| BROKER_NOT_AVAILABLE | Broker đích không khả dụng cho request | Broker process, network và advertised.listeners |
+| NOT_LEADER_OR_FOLLOWER | Receiving broker is no longer the appropriate leader/follower for that request | Client metadata, current leader, and leader transitions |
+| LEADER_NOT_AVAILABLE | Partition currently has no available leader | Replicas, ISR, brokers, and controller |
+| NOT_ENOUGH_REPLICAS | Available replicas do not meet write conditions | ISR and min.insync.replicas |
+| NOT_ENOUGH_REPLICAS_AFTER_APPEND | After appending, sufficient replicas still did not meet requirements | Replication status and write outcome may be uncertain to the application |
+| REQUEST_TIMED_OUT | Request did not complete within the deadline | Broker load, network, disk, and timeout configs |
+| UNKNOWN_TOPIC_OR_PARTITION | Broker does not recognize the topic/partition in current metadata | Topic name, permissions, metadata propagation, and topic creation |
+| BROKER_NOT_AVAILABLE | Target broker is unavailable for the request | Broker process, network, and advertised.listeners |
 
-Tên exception ở client có thể bọc mã lỗi protocol. Hãy xem root cause và error code thực tế nếu framework cung cấp.
+Client exceptions may wrap protocol error codes. Inspect the root cause and actual error code if provided by the framework.
 
-### 3.3. Disk, network và tài nguyên broker
+### 3.3. Disk, network, and broker resources
 
-Một broker vẫn có thể sống nhưng không phục vụ tốt nếu tài nguyên cạn kiệt.
+A broker can remain alive yet fail to serve well if resources are exhausted.
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng chẩn đoán |
+| Symptom | Possible cause | Diagnostic direction |
 |---|---|---|
-| Produce latency tăng | Disk flush chậm, CPU cao, network nghẽn, request queue dài | Broker metrics, disk latency, network và request handler |
-| Fetch latency tăng | Broker quá tải, replica lag, network chậm | Fetch request latency, bytes in/out, replica fetcher |
-| Under-replicated partitions tăng | Follower không theo kịp leader | Replication traffic, disk, network, broker load |
-| Offline log directory | Disk lỗi hoặc mount không còn khả dụng | Log directory health, filesystem và broker logs |
-| Request timeout diện rộng | Broker quá tải hoặc network partition | Request queue, processor idle, network và broker logs |
-| Một broker liên tục restart | OOM, cấu hình JVM, disk hoặc lỗi hệ điều hành | Process logs, GC logs, kernel/system logs |
+| Rising produce latency | Slow disk flush, high CPU, network congestion, long request queue | Broker metrics, disk latency, network, and request handlers |
+| Rising fetch latency | Overloaded broker, replica lag, slow network | Fetch request latency, bytes in/out, replica fetchers |
+| Rising under-replicated partitions | Followers falling behind leader | Replication traffic, disk, network, broker load |
+| Offline log directory | Disk failure or mount no longer available | Log directory health, filesystem, and broker logs |
+| Widespread request timeouts | Broker overload or network partition | Request queue, processor idle, network, and broker logs |
+| One broker restarting repeatedly | OOM, JVM settings, disk, or OS error | Process logs, GC logs, kernel/system logs |
 
-Không nên chỉ tăng timeout để che giấu broker quá tải. Timeout lớn hơn có thể làm request tồn đọng lâu hơn và che khuất thời điểm sự cố bắt đầu. Hãy xác định tài nguyên nào đang là nút thắt.
+Do not merely raise timeouts to hide an overloaded broker. Larger timeouts keep requests backed up longer and obscure when the incident started. Identify which resource is the bottleneck.
 
-### 3.4. acks và min.insync.replicas khi broker gặp sự cố
+### 3.4. acks and min.insync.replicas during broker failures
 
-Producer config acks xác định mức xác nhận ghi:
+Producer config acks specifies the write acknowledgment level:
 
-- acks=0: producer không chờ broker xác nhận.
-- acks=1: chờ leader xác nhận append.
-- acks=all: chờ các replica trong ISR đáp ứng điều kiện xác nhận theo cấu hình broker.
+- acks=0: producer does not wait for broker acknowledgment.
+- acks=1: waits for leader append acknowledgment.
+- acks=all: waits for replicas in ISR to satisfy acknowledgment conditions per broker configuration.
 
-min.insync.replicas đặt ngưỡng ISR tối thiểu để một lần ghi với acks=all được chấp nhận. Nếu ISR giảm dưới ngưỡng này, broker từ chối ghi với lỗi liên quan đến NOT_ENOUGH_REPLICAS.
+min.insync.replicas sets the minimum ISR threshold for an acks=all write to be accepted. If ISR drops below this threshold, the broker rejects writes with errors related to NOT_ENOUGH_REPLICAS.
 
-Ví dụ, replication factor là 3 và min.insync.replicas là 2. Nếu một broker mất kết nối và ISR còn 2 replica, producer có thể tiếp tục ghi với acks=all. Nếu ISR chỉ còn 1, broker từ chối ghi để bảo vệ mức độ bền vững đã cấu hình.
+For example, replication factor is 3 and min.insync.replicas is 2. If one broker disconnects and ISR still has 2 replicas, producers can continue writing with acks=all. If ISR drops to 1, the broker rejects writes to protect the configured durability level.
 
-Cấu hình này là một đánh đổi giữa availability và durability. Không nên tùy tiện hạ min.insync.replicas hoặc chuyển acks xuống 1 chỉ để làm mất lỗi, vì có thể làm tăng nguy cơ mất dữ liệu khi leader gặp sự cố tiếp theo.
+This configuration is a trade-off between availability and durability. Do not arbitrarily lower min.insync.replicas or switch acks down to 1 just to make errors disappear, as that can increase data-loss risk if the leader subsequently fails.
 
-## 4. Lỗi điều phối cụm: controller và KRaft metadata quorum
+## 4. Cluster coordination errors: controller and KRaft metadata quorum
 
-Lỗi điều phối khác lỗi xử lý record tại broker. Nó ảnh hưởng đến việc cụm thống nhất metadata và quyết định broker nào đang giữ vai trò leader cho từng partition.
+Coordination errors differ from record-processing errors on brokers. They affect the cluster's ability to agree on metadata and decide which broker holds the leader role for each partition.
 
-### 4.1. Vai trò của controller trong KRaft
+### 4.1. Role of the controller in KRaft
 
-Trong KRaft, các controller duy trì metadata log bằng Raft. Một controller được bầu làm active controller; các controller còn lại tham gia quorum để sao chép metadata log và có thể đảm nhận vai trò active khi cần.
+In KRaft, controllers maintain the metadata log using Raft. One controller is elected as the active controller; remaining controllers participate in the quorum to replicate the metadata log and can take over the active role when needed.
 
-Controller quản lý các thay đổi như:
+The controller manages changes such as:
 
-- Đăng ký và theo dõi trạng thái broker.
-- Tạo hoặc xóa topic.
-- Tạo partition và thay đổi assignment.
-- Bầu leader và xử lý thay đổi trạng thái partition.
-- Cập nhật metadata để broker và client sử dụng.
+- Registering and monitoring broker status.
+- Creating or deleting topics.
+- Creating partitions and changing assignments.
+- Electing leaders and handling partition state changes.
+- Updating metadata for brokers and clients to use.
 
-Controller không nhận mọi record produce/fetch thay cho partition leader. Vì thế, cần phân biệt lỗi controller với lỗi broker đang trực tiếp phục vụ dữ liệu.
+The controller does not receive every produce/fetch record in place of partition leaders. Therefore, distinguish controller errors from errors on brokers directly serving data.
 
-### 4.2. Mất quorum controller
+### 4.2. Loss of controller quorum
 
-Quorum cần đa số thành viên để tiếp tục tiến triển. Với ba controller, cần ít nhất hai thành viên hoạt động và giao tiếp được để có majority. Nếu chỉ còn một controller, quorum không thể commit metadata mới.
+A quorum needs a majority of members to keep making progress. With three controllers, at least two healthy, communicating members are required for a majority. If only one controller remains, the quorum cannot commit new metadata.
 
-Khi mất quorum:
+When quorum is lost:
 
-- Controller không thể tiếp tục commit metadata log một cách an toàn.
-- Thay đổi cấu trúc như tạo topic, thay đổi partition assignment hoặc các thao tác điều phối có thể thất bại hoặc chờ.
-- Nếu active controller mất và không còn quorum để bầu controller mới, control plane không thể phục hồi vai trò active.
-- Một số partition đang có leader và metadata đã ổn định có thể tiếp tục phục vụ data plane.
-- Partition cần leader election mới hoặc thay đổi metadata có thể tiếp tục unavailable cho đến khi quorum phục hồi.
+- Controllers cannot continue safely committing the metadata log.
+- Structural changes such as creating topics, altering partition assignments, or coordination operations may fail or hang.
+- If the active controller is lost and no quorum remains to elect a new controller, the control plane cannot restore the active role.
+- Some partitions that already have leaders and stable metadata may continue serving the data plane.
+- Partitions needing a new leader election or metadata change may remain unavailable until quorum recovers.
 
-Đây là lý do controller quorum cần số node lẻ phù hợp, phân bố failure domain hợp lý và có giám sát riêng. Chạy ba controller trên cùng một máy hoặc cùng một failure domain không tạo ra khả năng chịu lỗi thực tế như ba miền độc lập.
+This is why a controller quorum needs an appropriate odd number of nodes, proper failure-domain distribution, and dedicated monitoring. Running three controllers on the same machine or the same failure domain does not provide real fault tolerance comparable to three independent domains.
 
-### 4.3. Controller election và metadata propagation
+### 4.3. Controller election and metadata propagation
 
-Khi active controller dừng hoặc mất kết nối, quorum có thể bầu controller mới nếu còn majority. Trong quá trình chuyển vai trò:
+When the active controller stops or loses connectivity, the quorum can elect a new controller if a majority remains. During the role transition:
 
-- Một số thao tác AdminClient có thể timeout hoặc nhận lỗi tạm thời.
-- Broker có thể cần cập nhật metadata.
-- Partition leader có thể thay đổi.
-- Client có thể tạm thời dùng metadata cũ và gửi request đến broker không còn là leader.
-- Các request có thể thành công trở lại sau khi metadata mới được phân phối và client refresh metadata.
+- Some AdminClient operations may time out or receive temporary errors.
+- Brokers may need to update metadata.
+- Partition leaders may change.
+- Clients may temporarily use stale metadata and send requests to a broker that is no longer leader.
+- Requests can succeed again once new metadata is distributed and clients refresh metadata.
 
-Những lỗi như NOT_CONTROLLER hoặc lỗi metadata liên quan thường cần xem trong ngữ cảnh Admin API và trạng thái controller, không nên tự động quy thành broker lưu dữ liệu bị hỏng.
+Errors such as NOT_CONTROLLER or related metadata errors should usually be examined in the context of Admin APIs and controller state, rather than automatically assuming brokers storing data are corrupted.
 
-### 4.4. Broker registration và cluster identity
+### 4.4. Broker registration and cluster identity
 
-Khi broker khởi động, nó phải tham gia đúng cluster và đăng ký với controller. Một số lỗi khởi động hoặc gia nhập cụm có thể đến từ:
+When a broker starts, it must join the right cluster and register with the controller. Startup or cluster-join failures can result from:
 
-- Cluster ID không khớp.
-- Node ID bị trùng hoặc cấu hình không đúng.
-- Metadata directory đã format với cluster identity khác.
-- Controller quorum không thể truy cập.
-- Cấu hình listener hoặc security giữa broker và controller không tương thích.
-- Broker bị fencing hoặc bị loại khỏi trạng thái cụm.
+- Mismatched Cluster ID.
+- Duplicate Node ID or misconfiguration.
+- Metadata directory already formatted with a different cluster identity.
+- Controller quorum unreachable.
+- Incompatible listener or security configuration between broker and controller.
+- Broker fenced or excluded from cluster state.
 
-Với KRaft, metadata directory và cluster ID là phần quan trọng của danh tính cụm. Không nên tùy tiện xóa metadata directory hoặc chạy lại lệnh format để thử khắc phục một broker không gia nhập được. Cần đọc log khởi động, xác định trạng thái storage và đối chiếu cluster identity trước khi can thiệp.
+With KRaft, metadata directories and cluster IDs are key parts of cluster identity. Do not arbitrarily delete metadata directories or re-run format commands to try fixing a broker that fails to join. Read startup logs, inspect storage state, and verify cluster identity before intervening.
 
-## 5. Bảng phân biệt ba nhóm lỗi
+## 5. Comparison table of the three error groups
 
-| Tiêu chí | Lỗi client | Lỗi broker | Lỗi điều phối cụm |
+| Criterion | Client error | Broker error | Cluster coordination error |
 |---|---|---|---|
-| Phạm vi thường gặp | Một ứng dụng, instance hoặc consumer group | Một broker hoặc các partition liên quan | Metadata và nhiều broker/partition |
-| Thành phần chính | Code, client config, serializer, network phía client | Broker process, partition log, replica, disk, network | Active controller, controller quorum, metadata log |
-| Ví dụ | SerializationException, sai SASL config, ACL thiếu quyền, lỗi listener | Broker unavailable, leader unavailable, ISR giảm, disk đầy | Mất controller quorum, controller election, broker registration lỗi |
-| Triệu chứng | Chỉ một client hoặc một loại record thất bại | Partition cụ thể unavailable hoặc latency tăng theo broker | Admin operation thất bại, metadata/leader transition bị đình trệ |
-| Dữ liệu đã ghi chưa? | Có thể chưa gửi, đã ghi hoặc kết quả chưa rõ nếu timeout | Có thể đã append một phần hoặc chưa đáp ứng durability | Request có thể chờ hoặc thất bại do metadata chưa thể thay đổi |
-| Hướng xử lý | Sửa code, schema, credential, network/config client | Khôi phục broker, disk, replica và ISR | Khôi phục majority controller, controller election và metadata propagation |
+| Typical scope | One application, instance, or consumer group | One broker or involved partitions | Metadata and multiple brokers/partitions |
+| Primary component | Code, client config, serializers, client-side networking | Broker process, partition logs, replicas, disk, network | Active controller, controller quorum, metadata log |
+| Examples | SerializationException, wrong SASL config, missing ACL permission, listener error | Broker unavailable, leader unavailable, ISR shrunk, disk full | Lost controller quorum, controller election, broker registration error |
+| Symptoms | Only one client or one record type fails | Specific partitions unavailable or latency rises per broker | Admin operations fail, metadata/leader transitions stall |
+| Was data written? | May not be sent, written, or uncertain if timed out | May be partially appended or fail durability requirements | Requests may wait or fail because metadata cannot change |
+| Remediation direction | Fix code, schema, credentials, client network/config | Recover broker, disk, replicas, and ISR | Restore controller majority, controller election, and metadata propagation |
 
-Bảng này mô tả phạm vi thường gặp. Một lỗi client có thể là hậu quả của broker hoặc controller; ngược lại, một cấu hình sai được triển khai đồng loạt có thể khiến mọi client cùng thất bại dù cụm vẫn khỏe.
+This table describes typical scopes. A client error can be a downstream consequence of a broker or controller issue; conversely, a misconfiguration rolled out across all services can cause every client to fail simultaneously even while the cluster is healthy.
 
-## 6. Quy trình chẩn đoán theo thứ tự
+## 6. Ordered diagnostic procedure
 
-Khi có sự cố, hãy bắt đầu từ phạm vi ảnh hưởng rồi mới đi sâu vào từng thành phần.
+When an incident occurs, start from the blast radius before drilling into individual components.
 
-### Bước 1: Xác định lỗi xảy ra ở đâu và khi nào
+### Step 1: Identify where and when the error occurs
 
-Ghi nhận:
+Record:
 
-- Thời điểm bắt đầu và kết thúc.
-- Ứng dụng, client ID, consumer group và topic liên quan.
-- Partition, offset và broker được nhắc trong exception.
-- Lỗi ảnh hưởng một record, một partition, một broker hay toàn bộ cụm.
-- Các thay đổi gần đây: deploy ứng dụng, rotate certificate, đổi ACL, restart broker, tăng partition hoặc thay đổi cấu hình.
+- Start and end timestamps.
+- Involved applications, client IDs, consumer groups, and topics.
+- Partitions, offsets, and brokers mentioned in exceptions.
+- Whether the error affects one record, one partition, one broker, or the entire cluster.
+- Recent changes: application deployments, certificate rotations, ACL changes, broker restarts, partition increases, or configuration changes.
 
-Nếu chỉ một consumer gặp SerializationException trên một offset, hãy bắt đầu từ dữ liệu và deserializer. Nếu nhiều producer/consumer cùng gặp lỗi trên nhiều topic trong cùng thời điểm, cần mở rộng kiểm tra sang broker, network và controller.
+If only one consumer hits SerializationException on one offset, start with the data and deserializer. If multiple producers/consumers fail across multiple topics simultaneously, broaden inspection to brokers, networking, and controllers.
 
-### Bước 2: Đọc root cause và khả năng retry
+### Step 2: Read the root cause and retriability
 
-Không chỉ ghi lại dòng exception ngoài cùng. Hãy lấy nguyên nhân sâu nhất, error code Kafka nếu có, broker trả lời và trạng thái retryable.
+Do not capture only the outermost exception line. Obtain the deepest root cause, Kafka error code if present, responding broker, and retryable status.
 
-Phân loại ban đầu:
+Initial classification:
 
-- Lỗi dữ liệu/schema/configuration cố định: thường không retry cho đến khi sửa nguyên nhân.
-- Lỗi leader/metadata tạm thời: client có thể refresh metadata và retry theo cơ chế của Kafka.
-- Lỗi broker quá tải hoặc network chập chờn: retry có backoff và giới hạn.
-- Lỗi authorization: sửa ACL hoặc credential, không retry vô hạn.
-- Timeout không rõ kết quả: kiểm tra event ID và khả năng duplicate trước khi gửi lại bằng logic nghiệp vụ.
+- Fixed data/schema/configuration errors: normally do not retry until the cause is fixed.
+- Temporary leader/metadata errors: clients can refresh metadata and retry per Kafka's mechanism.
+- Overloaded broker or flaky network errors: retry with backoff and limits.
+- Authorization errors: fix ACLs or credentials, do not retry infinitely.
+- Timeouts with uncertain outcome: check event IDs and duplicate risk before resending via business logic.
 
-### Bước 3: Kiểm tra topic, leader, replica và ISR
+### Step 3: Check topics, leaders, replicas, and ISR
 
-Dùng lệnh mô tả topic:
+Use the topic describe command:
 
 ~~~bash
 kafka-topics.sh \
@@ -336,18 +336,18 @@ kafka-topics.sh \
   --topic orders
 ~~~
 
-Quan sát:
+Observe:
 
-- Partition có leader hay không.
-- Danh sách replicas và ISR.
-- Partition nào under-replicated hoặc offline.
-- Có nhiều partition cùng phụ thuộc vào một broker bị lỗi không.
+- Whether partitions have leaders.
+- Replica lists and ISR.
+- Which partitions are under-replicated or offline.
+- Whether many partitions depend on a single failed broker.
 
-Nếu một broker vừa restart, hãy theo dõi ISR có phục hồi hay không. Không ép leader election hoặc xóa dữ liệu replica khi chưa hiểu trạng thái bản sao.
+If a broker just restarted, watch whether ISR recovers. Do not force leader elections or delete replica data before understanding copy states.
 
-### Bước 4: Kiểm tra controller quorum trong KRaft
+### Step 4: Check the controller quorum in KRaft
 
-Có thể xem trạng thái quorum bằng công cụ metadata quorum:
+Check quorum status with the metadata quorum tool:
 
 ~~~bash
 kafka-metadata-quorum.sh \
@@ -356,26 +356,26 @@ kafka-metadata-quorum.sh \
   --status
 ~~~
 
-Kiểm tra leader ID, epoch, số voter và trạng thái quorum theo phiên bản Kafka đang vận hành. Nếu lệnh không truy cập được, hãy kiểm tra broker endpoint, listener, bảo mật và log của các controller.
+Check leader ID, epoch, voter count, and quorum status per your Kafka version. If the command cannot connect, check broker endpoints, listeners, security, and controller logs.
 
-Trong môi trường production, cần kiểm tra riêng log controller và broker, vì lỗi controller không phải lúc nào cũng xuất hiện đầy đủ trong log của broker đang nhận request từ ứng dụng.
+In production, inspect controller and broker logs separately, because controller errors do not always appear completely in the logs of brokers receiving application requests.
 
-### Bước 5: Kiểm tra broker và hạ tầng
+### Step 5: Check brokers and infrastructure
 
-Kiểm tra:
+Check:
 
-- Tiến trình Kafka và restart count.
-- CPU, heap, garbage collection và memory pressure.
-- Disk utilization, latency, dung lượng trống và log directory.
-- Network throughput, retransmission và kết nối giữa broker/controller.
-- Request latency, request queue và network processor.
-- Replica fetch lag, under-replicated partitions và offline partitions.
+- Kafka processes and restart counts.
+- CPU, heap, garbage collection, and memory pressure.
+- Disk utilization, latency, free space, and log directories.
+- Network throughput, retransmissions, and broker/controller connectivity.
+- Request latency, request queues, and network processors.
+- Replica fetch lag, under-replicated partitions, and offline partitions.
 
-Các metric thường hữu ích gồm UnderReplicatedPartitions, OfflinePartitionsCount, IsrShrinksPerSec, request latency, request handler idle, network processor idle và disk/log directory health. Tên metric hoặc cách expose có thể khác theo phiên bản và cấu hình.
+Useful metrics typically include UnderReplicatedPartitions, OfflinePartitionsCount, IsrShrinksPerSec, request latency, request handler idle, network processor idle, and disk/log directory health. Exact metric names or exposure methods may vary by version and configuration.
 
-### Bước 6: Kiểm tra consumer group và downstream
+### Step 6: Check consumer groups and downstream systems
 
-Nếu producer vẫn ghi được nhưng ứng dụng không xử lý kịp, kiểm tra lag:
+If producers can still write yet the application cannot keep up, inspect lag:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -384,26 +384,26 @@ kafka-consumer-groups.sh \
   --group billing-service
 ~~~
 
-Xác định lag tăng ở partition nào, consumer nào không có assignment, offset có tiến triển không và listener có bị kẹt ở một record lỗi hay không. Kiểm tra thêm database, HTTP service hoặc hệ thống downstream mà listener gọi đến.
+Determine which partitions show rising lag, which consumers lack assignments, whether offsets are advancing, and whether listeners are stuck on a failing record. Also inspect databases, HTTP services, or downstream systems called by listeners.
 
-### Bước 7: Xác nhận phục hồi bằng dữ liệu và hành vi ứng dụng
+### Step 7: Confirm recovery using data and application behavior
 
-Sau khi sửa nguyên nhân:
+After fixing the root cause:
 
-- Produce một record kiểm thử có event ID xác định.
-- Xác nhận broker trả kết quả và record xuất hiện trong partition dự kiến.
-- Consume record bằng group phù hợp.
-- Kiểm tra không có duplicate hoặc side effect lặp.
-- Xác nhận ISR, offline partition, consumer lag và controller quorum đã ổn định.
-- Theo dõi một khoảng thời gian đủ dài để chắc chắn lỗi không tái diễn.
+- Produce a test record with a known event ID.
+- Verify the broker returns a result and the record appears in the expected partition.
+- Consume the record with the appropriate group.
+- Verify there are no duplicates or repeated side effects.
+- Verify ISR, offline partitions, consumer lag, and controller quorum have stabilized.
+- Monitor long enough to be confident the error does not recur.
 
-## 7. Xử lý retry đúng cách trong Java và Spring Kafka
+## 7. Handling retries properly in Java and Spring Kafka
 
-Retry chỉ có ích khi lỗi có khả năng tự phục hồi. Một chính sách tốt cần phân loại lỗi, backoff, giới hạn số lần thử và cơ chế chống trùng.
+Retries are only useful when errors can self-recover. A sound policy requires error classification, backoff, attempt limits, and deduplication mechanisms.
 
-### 7.1. Producer: quan sát kết quả gửi
+### 7.1. Producer: observing send outcomes
 
-Với Spring Kafka 3.x, KafkaTemplate.send trả về CompletableFuture. Có thể ghi nhận kết quả gửi và phân loại exception:
+With Spring Kafka 3.x, KafkaTemplate.send returns a CompletableFuture. Send results and exception classification can be captured:
 
 ~~~java
 @Service
@@ -420,13 +420,13 @@ public class EventPublisher {
             .send("orders", event.orderId(), event)
             .whenComplete((result, exception) -> {
                 if (exception != null) {
-                    // Ghi event ID, topic, key và root cause.
-                    // Chuyển lỗi đến chính sách retry phù hợp.
+                    // Log event ID, topic, key, and root cause.
+                    // Route error to the appropriate retry policy.
                     handlePublishFailure(event, exception);
                     return;
                 }
 
-                // Ghi nhận topic, partition và offset khi cần.
+                // Record topic, partition, and offset when needed.
                 handlePublishSuccess(event, result);
             });
     }
@@ -434,98 +434,98 @@ public class EventPublisher {
     private void handlePublishFailure(
             OrderCreated event,
             Throwable exception) {
-        // Phân loại retriable/permanent và xử lý idempotent.
+        // Classify retriable/permanent and handle idempotently.
     }
 
     private void handlePublishSuccess(
             OrderCreated event,
             SendResult<String, OrderCreated> result) {
-        // Ghi nhận metadata của record đã gửi.
+        // Record metadata of the sent record.
     }
 }
 ~~~
 
-Đây là ví dụ minh họa. Trong hệ thống thực tế, cần bảo đảm event ID ổn định và không nuốt exception khiến caller tưởng rằng nghiệp vụ đã hoàn tất. Nếu việc publish là một phần của transaction nghiệp vụ, cân nhắc transactional outbox thay vì chỉ dựa vào callback.
+This is an illustrative example. In real systems, ensure event IDs are stable and do not swallow exceptions causing callers to assume business work succeeded. If publishing is part of a business transaction, consider a transactional outbox rather than relying solely on callbacks.
 
-### 7.2. Consumer: retry có giới hạn và dead-letter
+### 7.2. Consumer: bounded retries and dead-lettering
 
-Với lỗi tạm thời từ database hoặc dịch vụ downstream, có thể retry với backoff tăng dần. Với lỗi schema hoặc payload không hợp lệ, thường nên chuyển record sang dead-letter topic sau khi lưu đủ thông tin điều tra.
+For transient errors from databases or downstream services, retry with exponential backoff. For schema or invalid-payload errors, it is usually best to route the record to a dead-letter topic after preserving enough diagnostic context.
 
-Spring Kafka cung cấp DefaultErrorHandler và DeadLetterPublishingRecoverer để xây dựng cơ chế này. Cấu hình cần xác định rõ:
+Spring Kafka provides DefaultErrorHandler and DeadLetterPublishingRecoverer to build this mechanism. Configuration should clearly define:
 
-- Exception nào được retry.
-- Exception nào được coi là không thể phục hồi.
-- Số lần retry và thời gian backoff.
-- Topic đích của dead-letter record.
-- Cách giữ key, headers và exception metadata.
-- Quy trình phát lại sau khi sửa lỗi dữ liệu hoặc code.
+- Which exceptions are retried.
+- Which exceptions are treated as non-recoverable.
+- Retry count and backoff intervals.
+- Destination topic for dead-letter records.
+- How keys, headers, and exception metadata are preserved.
+- Replay procedures after fixing data or code bugs.
 
-Không nên retry vô hạn một record lỗi vì nó có thể làm partition không tiến triển và tăng lag cho toàn bộ consumer group.
+Do not retry a failing record infinitely because it can stall a partition and raise lag for the entire consumer group.
 
-### 7.3. Timeout và kết quả ghi không chắc chắn
+### 7.3. Timeouts and uncertain write outcomes
 
-Nếu producer timeout, không phải lúc nào cũng biết record đã được ghi hay chưa. Hãy dùng idempotent producer và cấu hình retry phù hợp. Ở tầng nghiệp vụ, gắn event ID hoặc idempotency key để consumer có thể nhận diện bản tin gửi lại.
+If a producer times out, it is not always clear whether the record was written. Use an idempotent producer and appropriate retry settings. At the business layer, attach an event ID or idempotency key so consumers can recognize redelivered messages.
 
-Nếu side effect nằm trong database, dùng unique constraint, inbox table hoặc transaction phù hợp. Kafka exactly-once không tự mở rộng thành exactly-once cho mọi hệ thống bên ngoài.
+If side effects reside in a database, use unique constraints, inbox tables, or appropriate transactions. Kafka exactly-once does not automatically extend into exactly-once across every external system.
 
-### 7.4. Không retry mù quáng các lỗi fencing hoặc bảo mật
+### 7.4. Do not blindly retry fencing or security errors
 
-Một số lỗi cần thay đổi trạng thái ứng dụng hoặc cấu hình thay vì retry cùng request:
+Certain errors require changing application state or configuration rather than retrying the same request:
 
-- ProducerFencedException: producer transactional đã bị fencing bởi producer khác cùng transactional ID; instance cũ cần dừng.
-- AuthenticationException: credential hoặc cấu hình authentication cần được sửa.
-- AuthorizationException: principal thiếu quyền; cần kiểm tra ACL.
-- SerializationException: dữ liệu hoặc serializer cần được sửa.
-- RecordTooLargeException: cần kiểm tra kích thước record và giới hạn tương ứng.
-- InvalidTopicException hoặc cấu hình không hợp lệ: cần sửa tên topic hoặc cấu hình.
+- ProducerFencedException: transactional producer has been fenced by another producer with the same transactional ID; the old instance must stop.
+- AuthenticationException: credentials or authentication configuration must be fixed.
+- AuthorizationException: principal lacks permissions; check ACLs.
+- SerializationException: data or serializer must be fixed.
+- RecordTooLargeException: check record size and corresponding limits.
+- InvalidTopicException or invalid configuration: fix topic name or configuration.
 
-Đối với lỗi broker/leader tạm thời, Kafka client thường có cơ chế retry và metadata refresh. Hãy hiểu cấu hình retries, delivery.timeout.ms, request.timeout.ms, retry.backoff.ms và enable.idempotence thay vì tự viết vòng lặp retry không giới hạn bên ngoài client.
+For transient broker/leader errors, Kafka clients normally have built-in retry and metadata refresh mechanisms. Understand retries, delivery.timeout.ms, request.timeout.ms, retry.backoff.ms, and enable.idempotence rather than writing unbounded retry loops outside the client.
 
-## 8. Tình huống thực tế và cách suy luận
+## 8. Real-world scenarios and reasoning
 
-### Tình huống A: Chỉ một consumer không đọc được record
+### Scenario A: Only one consumer fails to read a record
 
-Một consumer báo DeserializationException tại một offset, trong khi consumer group khác vẫn đọc topic bình thường.
+One consumer reports DeserializationException at a specific offset, while other consumer groups continue reading the topic normally.
 
-Khả năng cao là lỗi dữ liệu, schema hoặc deserializer của ứng dụng. Kiểm tra raw record, schema version và cấu hình consumer. Nếu record không thể xử lý, đưa vào dead-letter theo chính sách rồi cho partition tiếp tục.
+Most likely this is a data, schema, or application deserializer issue. Inspect the raw record, schema version, and consumer configuration. If the record cannot be processed, route it to a dead-letter topic per policy and let the partition continue.
 
-### Tình huống B: Nhiều producer cùng timeout trên một broker
+### Scenario B: Multiple producers time out on the same broker
 
-Nhiều ứng dụng gửi đến các partition có leader trên broker-2 và cùng timeout. Các partition trên broker khác vẫn hoạt động.
+Multiple applications sending to partitions whose leaders reside on broker-2 all time out. Partitions on other brokers continue working.
 
-Đây là dấu hiệu cần kiểm tra broker-2, network, disk, request queue và leader assignment. Xem partition nào offline hoặc under-replicated, sau đó kiểm tra broker log và tài nguyên máy chủ.
+This is a sign to inspect broker-2, its network, disk, request queue, and leader assignments. Check which partitions are offline or under-replicated, then inspect broker logs and host resources.
 
-### Tình huống C: Topic creation và AdminClient đều thất bại
+### Scenario C: Topic creation and AdminClient both fail
 
-Các lệnh tạo topic hoặc thay đổi partition thất bại trong khi một số producer vẫn ghi vào partition đang hoạt động.
+Commands to create topics or alter partitions fail while some producers continue writing to active partitions.
 
-Cần kiểm tra active controller, KRaft quorum, controller log và khả năng broker kết nối đến controller. Nếu mất majority, control plane không thể commit metadata mới dù một số data-plane request vẫn chạy.
+Inspect the active controller, KRaft quorum, controller logs, and broker-to-controller connectivity. If majority is lost, the control plane cannot commit new metadata even though some data-plane requests keep running.
 
-### Tình huống D: Một broker dừng, ISR giảm và producer bị từ chối ghi
+### Scenario D: A broker stops, ISR shrinks, and producers are rejected
 
-Topic có replication factor 3, min.insync.replicas 2 và acks=all. Sau khi broker mất kết nối, một số partition chỉ còn một replica trong ISR.
+A topic has replication factor 3, min.insync.replicas 2, and acks=all. After a broker disconnects, several partitions have only one replica left in ISR.
 
-Broker từ chối ghi để giữ điều kiện durability đã cấu hình. Khôi phục broker hoặc replica để ISR trở lại ngưỡng. Không hạ min.insync.replicas chỉ để loại bỏ lỗi khi chưa đánh giá nguy cơ mất dữ liệu.
+The broker rejects writes to uphold the configured durability condition. Recover the broker or replicas so ISR returns above the threshold. Do not lower min.insync.replicas solely to clear errors without evaluating data-loss risk.
 
-### Tình huống E: Mọi client từ một mạng đều không truy cập được
+### Scenario E: All clients from one network cannot connect
 
-Client trong cùng một subnet timeout khi kết nối đến broker, nhưng client trong mạng khác vẫn hoạt động.
+Clients in one subnet time out connecting to brokers, while clients in another network continue working.
 
-Kiểm tra firewall, DNS, route, TLS inspection và advertised.listeners. Việc broker khỏe không bảo đảm mọi mạng client đều truy cập được địa chỉ mà broker quảng bá.
+Check firewalls, DNS, routes, TLS inspection, and advertised.listeners. A healthy broker does not guarantee every client network can reach the addresses the broker advertises.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common misconceptions
 
-- **“Exception xuất hiện ở producer nghĩa là lỗi do producer.”** Client là nơi quan sát lỗi; nguyên nhân có thể nằm ở broker, network hoặc controller.
-- **“Timeout chắc chắn record chưa được ghi.”** Kết quả có thể không rõ. Gửi lại cần có idempotency hoặc event ID.
-- **“Một broker chết đồng nghĩa toàn bộ cluster dừng.”** Ảnh hưởng phụ thuộc partition leader, replica, ISR và phân bố tải.
-- **“Mất controller quorum làm mọi produce/fetch dừng ngay.”** Data plane của partition đang có leader có thể tiếp tục một số hoạt động; các thay đổi metadata và leader election cần controller có thể bị đình trệ.
-- **“NOT_LEADER_OR_FOLLOWER nghĩa là dữ liệu hỏng.”** Thường cần refresh metadata và kiểm tra leader assignment; đây có thể là lỗi tạm thời trong chuyển leader.
-- **“Retry tất cả exception sẽ làm hệ thống bền vững hơn.”** Retry lỗi cố định làm tăng tải, kéo dài sự cố và có thể giữ partition ở một record không thể xử lý.
-- **“Hạ min.insync.replicas luôn là cách khôi phục nhanh.”** Điều này làm giảm mức bảo vệ dữ liệu khi replica không đủ.
-- **“KRaft controller và broker là một vai trò.”** Chúng có thể cùng nằm trên một node ở chế độ combined, nhưng vai trò điều phối metadata và phục vụ partition vẫn khác nhau.
+- **"An exception appearing in the producer means the producer caused the error."** The client is where the error is observed; the cause may lie in a broker, network, or controller.
+- **"A timeout guarantees the record was not written."** The outcome can be ambiguous. Resending requires idempotency or an event ID.
+- **"One dead broker means the entire cluster stops."** Impact depends on partition leaders, replicas, ISR, and load distribution.
+- **"Losing the controller quorum immediately stops all produce/fetch."** The data plane for partitions that still have leaders can continue some operations; metadata changes and leader elections requiring the controller may stall.
+- **"NOT_LEADER_OR_FOLLOWER means data is corrupted."** Usually metadata needs refreshing and leader assignment checked; this can be a temporary error during leader transitions.
+- **"Retrying every exception makes the system more resilient."** Retrying permanent errors adds load, prolongs incidents, and can pin a partition on an unprocessable record.
+- **"Lowering min.insync.replicas is always a quick recovery fix."** This lowers data protection when replicas are insufficient.
+- **"KRaft controller and broker are one role."** They can reside on the same node in combined mode, yet metadata coordination and partition serving remain distinct roles.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Lỗi client, lỗi broker và lỗi điều phối cụm khác nhau ở nơi phát sinh và phạm vi ảnh hưởng. Lỗi client thường nằm ở code, schema, serializer, cấu hình kết nối hoặc bảo mật. Lỗi broker liên quan đến tiến trình, partition leader, replica, ISR và tài nguyên máy chủ. Lỗi điều phối cụm liên quan đến controller, metadata log và quorum KRaft.
+Client errors, broker errors, and cluster coordination errors differ in origin and blast radius. Client errors typically lie in code, schemas, serializers, connection settings, or security. Broker errors involve broker processes, partition leaders, replicas, ISR, and host resources. Cluster coordination errors involve the controller, metadata log, and KRaft quorum.
 
-Khi xử lý sự cố, hãy xác định phạm vi trước, đọc root cause và error code, kiểm tra leader/ISR, sau đó xác minh controller quorum và tài nguyên broker. Chỉ retry lỗi có khả năng phục hồi, dùng backoff và giới hạn số lần thử; với timeout hoặc side effect bên ngoài Kafka, luôn thiết kế idempotency. Cách phân loại theo data plane và control plane giúp tìm đúng thành phần cần khôi phục, giảm retry không cần thiết và bảo vệ tính nhất quán của luồng sự kiện.
+When troubleshooting, determine the scope first, read the root cause and error code, inspect leaders/ISR, and then verify the controller quorum and broker resources. Only retry recoverable errors, using backoff and attempt limits; for timeouts or side effects outside Kafka, always design for idempotency. Classifying along the data plane and control plane helps locate the exact component needing recovery, cuts unnecessary retries, and protects event-stream consistency.

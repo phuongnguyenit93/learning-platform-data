@@ -1,21 +1,21 @@
-# Phân tích ảnh hưởng của selector, priority, message group và topic fan-out
+# Analyzing the Impact of Selectors, Priority, Message Groups, and Topic Fan-Out
 
-> **Chương:** Hiệu năng  
-> **Học phần:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — tìm hiểu Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ bằng queue, topic, routing và JMS; thực hành producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Phạm vi:** Phân tích bốn yếu tố ảnh hưởng trực tiếp tới routing và dispatch: **message selector**, **priority**, **message group** và **topic fan-out**. Ví dụ chính dùng Artemis 2.x, Java 17 và Jakarta JMS; phần Classic chỉ rõ khác biệt quan trọng về priority và Network/JMS behavior.
+> **Chapter:** Performance  
+> **Course:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — exploring Apache ActiveMQ Classic and Artemis for asynchronous communication with queues, topics, routing, and JMS; hands-on Java producer/consumer, acknowledgments, transactions, redelivery, DLQ, security, and reliable broker operations.  
+> **Scope:** Analyzing four features that directly affect routing and dispatch: **message selectors**, **priority**, **message groups**, and **topic fan-out**. Primary examples use Artemis 2.x, Java 17, and Jakarta JMS; Classic sections highlight key differences in priority and Network/JMS behavior.
 
-## 1. Vì sao throughput thay đổi dù số producer và consumer không đổi?
+## 1. Why Throughput Changes Even When Producer and Consumer Counts Stay Constant
 
-Một dịch vụ xử lý đơn hàng có một queue công việc và một topic sự kiện. Khi tải tăng, đội vận hành thử lần lượt:
+An order-processing service has one work queue and one event topic. As load grows, the operations team tries each change in turn:
 
-- Thêm selector để mỗi consumer chỉ nhận tenant hoặc loại event của mình.
-- Tăng priority cho lệnh khẩn.
-- Gán `JMSXGroupID` theo order để giữ thứ tự.
-- Thêm nhiều subscriber để mỗi phòng ban nhận một bản event.
+- Adding selectors so each consumer receives only its tenant or event type.
+- Raising priority for urgent commands.
+- Setting `JMSXGroupID` per order to preserve ordering.
+- Adding more subscribers so each department gets a copy of events.
 
-Cả bốn thay đổi đều có thể làm giảm throughput hoặc tăng latency dù **số producer, kích thước message và số broker không đổi**. Lý do là broker phải làm thêm công việc khi chọn message, sắp lịch dispatch, duy trì group ownership hoặc tạo reference cho nhiều subscriber.
+All four changes can lower throughput or raise latency even though **producer count, message size, and broker count remain unchanged**. The reason is that the broker performs extra work evaluating filters, scheduling dispatch, maintaining group ownership, or creating references for multiple subscribers.
 
-Một phép đo `messages/sec` tổng thể không đủ để kết luận. Cần biết message nào được chọn, message nào đang chờ, consumer nào sở hữu group, subscriber nào đang offline và thời gian từ publish tới business commit.
+An overall `messages/sec` figure is not enough to draw conclusions. You need to know which messages are selected, which are waiting, which consumer owns which group, which subscribers are offline, and how long elapses from publish to business commit.
 
 ~~~mermaid
 flowchart TD
@@ -28,15 +28,15 @@ flowchart TD
     C --> M["Metrics: rate, age, backlog, p95/p99"]
 ~~~
 
-**Câu hỏi xuyên suốt bài:** mỗi tính năng có tạo ra lợi ích nghiệp vụ nào, chi phí broker nào, và chỉ số nào chứng minh cấu hình đó đáng giữ?
+**Guiding question throughout this lesson:** what business benefit does each feature provide, what broker cost does it incur, and what metrics prove the configuration is worth keeping?
 
-## 2. Message selector: giảm công việc không phù hợp, nhưng tăng chi phí lọc
+## 2. Message Selectors: Less Unwanted Consumer Work, Higher Filter Cost
 
-### 2.1. Selector làm việc ở đâu?
+### 2.1. Where Do Selectors Operate?
 
-JMS selector là biểu thức dạng SQL-92 subset dùng để lọc message dựa trên **header và message properties**. Selector được cung cấp khi consumer/subscription được tạo; broker/provider chỉ dispatch message thỏa điều kiện cho consumer đó.
+A JMS selector is a SQL-92 subset expression that filters messages based on **headers and message properties**. The selector is supplied when creating a consumer/subscription; the broker/provider dispatches only matching messages to that consumer.
 
-Ví dụ:
+Example:
 
 ~~~sql
 tenant = 'acme'
@@ -44,7 +44,7 @@ AND eventType IN ('invoice.created', 'invoice.paid')
 AND schemaVersion >= 2
 ~~~
 
-Message cần có các properties tương ứng:
+The message must carry the corresponding properties:
 
 ~~~java
 TextMessage message = context.createTextMessage(payload);
@@ -53,11 +53,11 @@ message.setStringProperty("eventType", "invoice.created");
 message.setIntProperty("schemaVersion", 2);
 ~~~
 
-Selector **không phải bộ lọc tùy ý trên body JSON/XML**. Broker không tự parse body để tìm trường `customer.address.city`; nếu cần lọc theo trường đó, producer phải đưa giá trị thành message property phù hợp hoặc định tuyến tới destination riêng.
+Selectors are **not arbitrary filters over JSON/XML bodies**. The broker does not parse message bodies to inspect `customer.address.city`; to filter on that field, the producer must promote it to a message property or route to a separate destination.
 
-Các kiểu property phải nhất quán:
+Property types must stay consistent:
 
-| Property | Kiểu nên gửi | Selector |
+| Property | Recommended Type | Selector |
 |---|---|---|
 | `tenant` | String | `tenant = 'acme'` |
 | `eventType` | String | `eventType IN ('created','paid')` |
@@ -65,19 +65,19 @@ Các kiểu property phải nhất quán:
 | `riskScore` | Number | `riskScore BETWEEN 80 AND 100` |
 | `urgent` | Boolean | `urgent = TRUE` |
 
-Đừng gửi `schemaVersion` lúc là chuỗi `"2"`, lúc là integer `2` rồi mong phép so sánh số hoạt động giống nhau. Property names và kiểu dữ liệu cần được coi là một phần của **message contract**.
+Do not send `schemaVersion` sometimes as string `"2"` and sometimes as integer `2` expecting numeric comparisons to behave uniformly. Property names and types must be treated as part of the **message contract**.
 
-### 2.2. Selector được đánh giá khi nào?
+### 2.2. When Are Selectors Evaluated?
 
-Với queue, consumer đăng ký selector; broker xét message nào phù hợp để dispatch cho consumer đó. Message không khớp selector **không bị ACK hoặc xóa chỉ vì consumer đã nhìn thấy queue**. Nó vẫn có thể chờ consumer khác có selector phù hợp, hoặc nằm backlog nếu không có consumer nào nhận.
+On a queue, a consumer registers a selector; the broker evaluates which messages match for dispatch to that consumer. Non-matching messages are **not ACKed or deleted merely because a consumer inspected the queue**. They remain for another consumer with a matching selector, or accumulate as backlog if no consumer matches.
 
-Với topic, selector gắn với subscription. Message chỉ được chuyển vào subscription khi thỏa filter của subscription đó. Với durable subscription, message phù hợp có thể được giữ khi subscriber offline; message không thỏa selector không phải là backlog của subscription ấy.
+On a topic, the selector attaches to a subscription. A message enters the subscription only if it satisfies that subscription's filter. For durable subscriptions, matching messages are retained while the subscriber is offline; non-matching messages do not become backlog for that subscription.
 
-Không nên mô tả mọi implementation là một thuật toán scan cố định. Chi phí thực tế phụ thuộc provider, cấu trúc queue, index/cache, số selector, tỷ lệ match, message properties và concurrency. Điều cần đo là **CPU/routing cost, dispatch rate và queue age** trên đúng version broker.
+Do not describe every implementation as a fixed scan algorithm. Actual cost depends on provider, queue internals, indexing/caching, selector count, match ratio, message properties, and concurrency. Measure **CPU/routing cost, dispatch rate, and queue age** on your exact broker version.
 
-### 2.3. Selector tốt và selector gây tốn kém
+### 2.3. Good Selectors vs. Costly Selectors
 
-**Selector có phạm vi hẹp, ổn định:**
+**Narrow, stable selector:**
 
 ~~~sql
 eventType = 'invoice'
@@ -85,7 +85,7 @@ AND tenant = 'acme'
 AND schemaVersion >= 3
 ~~~
 
-**Selector phức tạp, khó quản lý:**
+**Complex, hard-to-manage selector:**
 
 ~~~sql
 (tenant = 'acme' OR tenant = 'globex' OR tenant = 'initech')
@@ -94,60 +94,60 @@ AND (riskScore >= 80 OR urgent = TRUE OR sourceRegion <> 'legacy')
 AND schemaVersion >= 2
 ~~~
 
-Biểu thức thứ hai không mặc nhiên “chậm gấp N lần”, nhưng tăng số nhánh logic, khiến contract khó kiểm soát và khó benchmark. Nếu nhiều consumer dùng các selector gần giống nhau trên một queue lớn, hãy kiểm tra chi phí dispatch và tỷ lệ message không match.
+The second expression is not automatically "N times slower," but it multiplies logic branches, complicates the contract, and makes benchmarking harder. If many consumers use similar selectors on a large queue, inspect dispatch cost and non-match rates.
 
-Một số nguyên tắc:
+Key guidelines:
 
-- Đặt property cần lọc **ngay khi publish**; không dùng body parsing trong consumer để mô phỏng selector.
-- Giữ tên và kiểu property thống nhất giữa các producer.
-- Tránh selector chứa nhiều nhánh `OR` nếu có thể biểu diễn bằng routing/destination rõ hơn.
-- Không tạo hàng trăm consumer với selector khác nhau chỉ để thay thế thiết kế partition/topic.
-- Theo dõi **message age** và số message chưa được consumer nào nhận; queue count cao không nói được selector nào đang chặn tiến độ.
-- Xác thực selector lúc khởi động và có test cho từng biểu thức; selector sai cú pháp có thể làm consumer không tạo được.
+- Set filterable properties **at publish time**; do not parse bodies inside consumers to emulate selectors.
+- Keep property names and types uniform across producers.
+- Avoid selectors with many `OR` branches when explicit routing/destinations express the intent better.
+- Do not create hundreds of consumers with distinct selectors just to replace partitioning/topics.
+- Monitor **message age** and unmatched counts; total queue depth alone does not reveal which selector is stalled.
+- Validate selectors at startup and unit-test each expression; syntax errors can prevent consumer creation.
 
-### 2.4. Selector có thể tạo backlog “không ai nhận”
+### 2.4. Selectors Can Create "Orphaned" Backlog
 
-Giả sử queue có 100.000 message:
+Suppose a queue has 100,000 messages:
 
-- 80.000 message có `tenant='acme'`.
-- 15.000 message có `tenant='globex'`.
-- 5.000 message có `tenant='legacy'`.
+- 80,000 messages have `tenant='acme'`.
+- 15,000 messages have `tenant='globex'`.
+- 5,000 messages have `tenant='legacy'`.
 
-Chỉ có consumer với selector `tenant='acme'`. Consumer có thể xử lý hết 80.000 message phù hợp nhưng 20.000 message còn lại vẫn tồn tại. Tăng concurrency của consumer acme **không giúp** 20.000 message kia.
+Only a consumer with selector `tenant='acme'` is running. It drains all 80,000 matching messages while the remaining 20,000 sit indefinitely. Scaling `acme` consumer concurrency **does nothing** for those 20,000 messages.
 
-Cần một trong các phương án:
+Choose one of these approaches:
 
-1. Bổ sung consumer có selector tương ứng cho tenant khác.
-2. Dùng consumer không selector cho queue catch-all có chủ đích.
-3. Tách tenant thành destination riêng nếu đó là boundary vận hành/bảo mật phù hợp.
-4. Có quy trình xử lý tenant không hợp lệ/legacy và cảnh báo oldest-message age.
+1. Add consumers with matching selectors for other tenants.
+2. Run a non-selector consumer on an explicit catch-all queue.
+3. Split tenants into separate destinations if that aligns with operational/security boundaries.
+4. Establish handling for invalid/legacy tenants and alert on oldest-message age.
 
-Không dùng một consumer “bắt tất cả” nếu nó có thể lấy message của consumer chuyên biệt trước khi message được xử lý đúng.
+Never attach an unrestricted "catch-all" consumer to the same queue if it can steal messages meant for specialized consumers before proper processing.
 
-### 2.5. Khi nào nên dùng selector, khi nào nên route thành queue riêng?
+### 2.5. When to Use Selectors vs. Routing to Separate Queues
 
-| Nhu cầu | Selector phù hợp? | Cân nhắc |
+| Requirement | Selector Suitable? | Considerations |
 |---|---|---|
-| Một vài consumer cần subset ổn định theo event type | Có thể | Selector đơn giản, test contract |
-| Nhiều tenant với quota/SLA/retention riêng | Thường nên tách destination | Cách ly backlog, ACL và capacity rõ |
-| Phân luồng dựa trên loại message nhỏ và ít | Có thể | Header/property đủ dùng |
-| Routing phức tạp theo nhiều thuộc tính, thay đổi thường xuyên | Cần cân nhắc | Producer routing hoặc broker address/queue policy |
-| Lọc theo nested JSON/body | Không trực tiếp bằng JMS selector | Parse trước khi publish hoặc routing service |
-| Một nhóm message phải có thứ tự riêng | Selector không đủ | Kết hợp queue partition và message group |
+| A few consumers need stable subsets by event type | Possibly | Keep selector simple, test contract |
+| Multiple tenants with separate quotas/SLAs/retention | Usually split destinations | Clear isolation of backlog, ACLs, and capacity |
+| Routing across a small, fixed set of message types | Possibly | Headers/properties suffice |
+| Complex multi-attribute routing changing frequently | Re-evaluate | Producer routing or broker address/queue policies |
+| Filtering on nested JSON/body fields | Not directly via JMS selector | Extract before publish or use a routing service |
+| A message group requires strict per-key ordering | Selector alone is insufficient | Combine queue partitions and message groups |
 
-Selector là **điều kiện nhận**, không tự tạo quota, fairness hay tenant isolation hoàn chỉnh.
+A selector is a **receipt filter**; it does not provide quotas, fairness, or full tenant isolation.
 
-## 3. Message priority: xử lý việc quan trọng trước, nhưng có thể làm đói việc thường
+## 3. Message Priority: Serving Urgent Work First Can Starve Normal Work
 
-### 3.1. Priority JMS có miền giá trị nào?
+### 3.1. What Is the JMS Priority Range?
 
-JMS định nghĩa `JMSPriority` từ **0 đến 9**:
+JMS defines `JMSPriority` from **0 to 9**:
 
-- 0: thấp nhất.
-- 4: giá trị mặc định khi producer không chỉ định.
-- 9: cao nhất.
+- 0: lowest.
+- 4: default when the producer does not specify one.
+- 9: highest.
 
-Producer có thể đặt priority qua `JMSProducer`:
+Producers set priority via `JMSProducer`:
 
 ~~~java
 JMSProducer producer = context.createProducer()
@@ -157,51 +157,51 @@ JMSProducer producer = context.createProducer()
 producer.send(queue, message);
 ~~~
 
-Hoặc chọn giá trị theo từng message:
+Or vary it per message:
 
 ~~~java
 producer.setPriority(2).send(queue, normalMessage);
 producer.setPriority(8).send(queue, urgentMessage);
 ~~~
 
-Giá trị priority là metadata của message, không phải quyền ưu tiên CPU của consumer và cũng không đảm bảo một message đang được xử lý sẽ bị ngắt để nhường chỗ cho message khẩn.
+Priority is message metadata, not consumer CPU scheduling priority, nor does it preempt an in-progress message to make room for an urgent one.
 
-### 3.2. Priority ảnh hưởng thứ tự dispatch, không tạo preemption
+### 3.2. Priority Influences Dispatch Order Without Preemption
 
-Broker có thể ưu tiên dispatch message priority cao hơn khi chọn message kế tiếp. Tuy vậy, **không nên coi đây là total ordering tuyệt đối**:
+The broker may prioritize dispatching higher-priority messages when choosing the next delivery. However, **do not treat this as absolute total ordering**:
 
-- Message priority thấp đã được dispatch/in-flight trước đó không tự quay lại queue khi message priority cao đến.
-- Prefetch/consumer window và batch dispatch có thể làm nhiều message đã được giao trước khi broker nhìn thấy message khẩn mới.
-- Nhiều consumer xử lý song song có thể hoàn tất theo thứ tự khác thứ tự nhận.
-- Provider và cấu hình broker có thể có khác biệt về cách áp dụng priority.
+- Low-priority messages already dispatched/in-flight are not pulled back to the queue when a high-priority message arrives.
+- Prefetch/consumer windows and batch dispatch may have already delivered lower-priority messages before the broker sees the new urgent one.
+- Multiple concurrent consumers can finish messages in a different order than received.
+- Providers and broker configurations vary in how priority is enforced.
 
-Nếu yêu cầu nghiệp vụ là “lệnh khẩn phải hoàn tất trong 2 giây”, chỉ set `JMSPriority=9` là không đủ. Cần SLO riêng, consumer capacity dành riêng, queue riêng hoặc scheduler có fairness, và đo thời gian từ publish đến business commit.
+If a business requirement states "urgent orders must finish within 2 seconds," setting `JMSPriority=9` alone is not enough. You need dedicated SLOs, dedicated consumer capacity, dedicated queues, or fair scheduling, measuring from publish to business commit.
 
-### 3.3. Starvation khi tải priority cao liên tục
+### 3.3. Starvation Under Sustained High-Priority Load
 
-Gọi:
+Let:
 
-- \(\lambda_H\): tốc độ đến của message priority cao.
-- \(\lambda_L\): tốc độ đến của message priority thấp.
-- \(\mu\): năng lực xử lý tổng của consumer pool.
+- \(\lambda_H\): arrival rate of high-priority messages.
+- \(\lambda_L\): arrival rate of low-priority messages.
+- \(\mu\): total processing capacity of the consumer pool.
 
-Nếu `\(\lambda_H \geq \mu\)` trong thời gian dài, toàn bộ năng lực có thể bị message ưu tiên cao chiếm; message thấp bị trì hoãn vô hạn hoặc tăng backlog. Ngay cả khi `\(\lambda_H < \mu\)`, burst kéo dài có thể làm p99 của priority thấp tăng mạnh.
+If `\(\lambda_H \geq \mu\)` over a sustained period, high-priority messages can consume all capacity; low-priority messages face unbounded delay or growing backlog. Even when `\(\lambda_H < \mu\)`, prolonged bursts can spike low-priority p99 sharply.
 
-**Priority không tự cung cấp weighted fair scheduling.** Nếu cần bảo đảm mỗi lớp công việc có capacity tối thiểu, hãy tách queue:
+**Priority does not provide weighted fair scheduling.** To guarantee minimum capacity per work class, separate queues:
 
 ~~~text
-orders.urgent  -> consumer pool U, capacity dành riêng
+orders.urgent  -> consumer pool U, dedicated capacity
 orders.normal  -> consumer pool N
 orders.bulk    -> consumer pool B
                     |
               shared downstream
 ~~~
 
-Có thể áp dụng scheduler cấp ứng dụng hoặc quota giữa các queue, nhưng phải kiểm soát downstream. Đừng đặt tất cả message vào một queue rồi hy vọng priority giải quyết fairness.
+Application-level schedulers or cross-queue quotas can also be applied, provided downstream capacity is controlled. Do not dump all classes into one queue hoping priority will ensure fairness.
 
-### 3.4. Classic cần kiểm tra cấu hình priority
+### 3.4. Classic Requires Checking Priority Configuration
 
-Trong ActiveMQ Classic, khả năng sắp xếp message theo priority có thể cần bật policy `prioritizedMessages` tùy phiên bản/cấu hình. Mảnh cấu hình minh họa trong `activemq.xml`:
+In ActiveMQ Classic, priority-based message ordering may require enabling the `prioritizedMessages` policy depending on version/configuration. Illustrative snippet in `activemq.xml`:
 
 ~~~xml
 <destinationPolicy>
@@ -213,29 +213,29 @@ Trong ActiveMQ Classic, khả năng sắp xếp message theo priority có thể 
 </destinationPolicy>
 ~~~
 
-Đây là fragment để hợp nhất với `destinationPolicy` hiện hữu. Không áp dụng cấu hình Classic này cho Artemis. Sau khi bật, benchmark lại thứ tự dispatch, throughput và fairness; ưu tiên message có thể thay đổi cách queue được tổ chức và tăng chi phí xử lý.
+Merge this fragment into the existing `destinationPolicy`. Do not apply this Classic config to Artemis. After enabling, re-benchmark dispatch order, throughput, and fairness; message prioritization can alter queue organization and increase processing overhead.
 
-Với Artemis, priority là metadata JMS được broker hỗ trợ; vẫn phải kiểm tra effective behavior theo version, queue, consumer window và concurrency thực tế. Không giả định một cấu hình của Classic có thể copy sang Artemis.
+In Artemis, priority is JMS metadata supported by the broker; still verify effective behavior for your release, queue, consumer window, and actual concurrency. Never assume a Classic setting translates directly to Artemis.
 
-## 4. Message group: giữ các message cùng khóa trên cùng consumer
+## 4. Message Groups: Pinning Same-Key Messages to One Consumer
 
-### 4.1. Vấn đề cần giải quyết
+### 4.1. Problem Being Solved
 
-Một queue `orders.work` có 8 consumer. Nếu tất cả message được phân phối tùy theo consumer sẵn sàng, hai message cập nhật cùng `order-42` có thể đến hai consumer khác nhau và hoàn tất không theo thứ tự.
+A queue `orders.work` has 8 consumers. If messages are distributed arbitrarily to whichever consumer is ready, two updates for the same `order-42` can land on two consumers and finish out of order.
 
-Message grouping dùng property `JMSXGroupID` để chỉ định khóa nhóm:
+Message grouping uses the `JMSXGroupID` property to specify the group key:
 
 ~~~java
 message.setStringProperty("JMSXGroupID", "order-42");
 ~~~
 
-Broker hỗ trợ grouping sẽ gắn một group với một consumer owner tại một thời điểm, để message tiếp theo cùng group tiếp tục được chuyển cho owner đó trong vòng đời group. Những group khác vẫn có thể được phân phối cho consumer khác.
+A broker supporting grouping pins each group to one owner consumer at a time, so subsequent messages in that group continue going to that owner during the group's lifecycle. Other groups can still be distributed across other consumers.
 
-**Group key nên phản ánh aggregate cần thứ tự**, ví dụ order ID, account ID hoặc device ID; không dùng một giá trị cố định cho toàn bộ queue nếu muốn song song.
+**The group key should match the aggregate requiring ordering**, such as order ID, account ID, or device ID; never use a single constant value across the entire queue if parallelism is desired.
 
-### 4.2. Đóng group bằng sequence marker
+### 4.2. Closing a Group with the Sequence Marker
 
-ActiveMQ Artemis và Classic hỗ trợ convention `JMSXGroupSeq`. Giá trị âm `-1` thường được dùng làm **marker kết thúc group**, cho broker biết ownership của group có thể được giải phóng sau message đó:
+ActiveMQ Artemis and Classic support the `JMSXGroupSeq` convention. Negative `-1` is commonly used as the **group-close marker**, telling the broker that group ownership can be released after that message:
 
 ~~~java
 TextMessage close = context.createTextMessage("close-order-stream");
@@ -244,59 +244,59 @@ close.setIntProperty("JMSXGroupSeq", -1);
 producer.send(queue, close);
 ~~~
 
-Chỉ gửi marker khi luồng nghiệp vụ thực sự đóng aggregate hoặc không còn message nào cần đi tiếp trong group. Nếu phát marker quá sớm, message đến sau có thể được gán owner mới; điều đó không thay thế sequence/version validation ở business layer.
+Emit this marker only when the business stream truly closes the aggregate or no further messages will follow for that group. Sending it too early allows later messages to be assigned a new owner; moreover, grouping never replaces sequence/version validation in the business layer.
 
-### 4.3. Parallelism bị giới hạn bởi số group hoạt động
+### 4.3. Parallelism Is Bounded by Active Group Count
 
-Một xấp xỉ hữu ích:
+A useful approximation:
 
 \[
-\text{consumer concurrency hữu ích}
-\leq \min(\text{số group đang hoạt động}, \text{số consumer sẵn sàng}).
+\text{effective consumer concurrency}
+\leq \min(\text{active group count}, \text{available consumer count}).
 \]
 
-Ví dụ có 8 consumer nhưng chỉ 2 group nóng, nhiều nhất chỉ 2 consumer có thể xử lý hai group đó cùng lúc theo group ownership. Sáu consumer còn lại có thể rảnh.
+For example, with 8 consumers and only 2 active groups, at most 2 consumers can process those two groups concurrently under group ownership. The other six consumers sit idle.
 
-Nếu 1 group `global` chứa 70% message, tăng consumer từ 8 lên 32 không giải quyết bottleneck của group đó. Đây là **hot group**, không phải thiếu consumer tổng thể.
+If 1 group `global` carries 70% of traffic, scaling consumers from 8 to 32 will not clear that group's bottleneck. That is a **hot group**, not an overall consumer shortage.
 
-### 4.4. Phân phối group bị lệch
+### 4.4. Skewed Group Distribution
 
-| Phân bố | Hiện tượng | Hướng xử lý |
+| Distribution | Symptom | Mitigation |
 |---|---|---|
-| Nhiều group nhỏ, tải đều | Consumer pool sử dụng tốt | Duy trì số consumer và đo |
-| Ít group hơn consumer | Consumer rảnh | Chấp nhận giới hạn tuần tự hoặc chia aggregate nếu domain cho phép |
-| Một group chiếm đa số tải | Một consumer bị nóng | Chọn partition key phù hợp hơn, chia aggregate hoặc tối ưu handler |
-| Group tồn tại rất lâu | Ownership giữ lâu, khó cân bằng | Đóng group đúng lúc, theo dõi owner và lifecycle |
-| Consumer owner chết | Broker cần phục hồi/redeliver và gán ownership lại | Kiểm tra recovery, duplicate và idempotency |
+| Many small groups, balanced load | Consumer pool well utilized | Maintain consumer count and measure |
+| Fewer groups than consumers | Idle consumers | Accept sequential bound or split aggregate if domain permits |
+| One group dominates load | One hot consumer | Pick a finer partition key, split aggregate, or optimize handler |
+| Very long-lived groups | Sticky ownership hinders rebalancing | Close groups promptly, monitor owners and lifecycles |
+| Owner consumer crashes | Broker recovers/redelivers and reassigns owner | Test recovery, duplicates, and idempotency |
 
-Không tạo group ID ngẫu nhiên cho từng message nếu mục tiêu là thứ tự theo order: khi mỗi message một group, grouping gần như mất tác dụng. Ngược lại, dùng cùng group ID cho tất cả order sẽ biến queue thành một luồng tuần tự.
+Do not generate a random group ID per message if order per order is required: one group per message defeats grouping. Conversely, using one group ID for all orders serializes the entire queue.
 
-### 4.5. Group giữ thứ tự nhận, không bảo đảm thứ tự side effect nếu app tự xử lý song song
+### 4.5. Groups Preserve Delivery Order, Not Side-Effect Order If the App Parallelizes Internally
 
-Ví dụ consumer nhận tuần tự:
+Suppose a consumer receives sequentially:
 
 ~~~text
 order-42 version 10 -> consumer A
 order-42 version 11 -> consumer A
 ~~~
 
-Nhưng nếu consumer A đưa hai message vào hai thread/HTTP call độc lập, version 11 có thể commit trước version 10. Grouping chỉ kiểm soát phân phối ở broker; **business handler không được phá thứ tự sau khi nhận**.
+If consumer A dispatches both messages onto two independent threads/HTTP calls, version 11 can commit before version 10. Grouping only governs broker dispatch; **business handlers must not break ordering after receipt**.
 
-Cách bảo vệ:
+Protections:
 
-- Xử lý tuần tự trong một consumer lane cho mỗi group.
-- Ghi `aggregateVersion`/sequence trong DB và từ chối hoặc defer version đến sai thứ tự.
-- Idempotency theo event ID.
-- Không ACK trước khi side effect có thể phục hồi.
-- Khi có retry/DLQ/replay, xác định cách xử lý gap version.
+- Process sequentially within one consumer lane per group.
+- Store `aggregateVersion`/sequence in the DB and reject or defer out-of-order versions.
+- Enforce idempotency by event ID.
+- Do not ACK before side effects are durable.
+- Define how version gaps are handled across retries/DLQ/replay.
 
-Priority khác nhau trong cùng một group cũng có thể ảnh hưởng thứ tự dispatch tùy provider. Nếu strict per-aggregate order quan trọng, dùng priority nhất quán trong group hoặc tách queue/class mà không phá sequence.
+Varying priorities within the same group can also affect dispatch order depending on provider. Where strict per-aggregate ordering matters, keep priority uniform within a group or split queues/classes without breaking sequence.
 
-## 5. Topic fan-out: một publish có thể tạo nhiều bản giao độc lập
+## 5. Topic Fan-Out: One Publish Can Produce Many Independent Deliveries
 
-### 5.1. Fan-out hoạt động như thế nào?
+### 5.1. How Fan-Out Works
 
-Topic cho phép nhiều subscriber nhận cùng một event. Trong Artemis, address routing kiểu **MULTICAST** thường có queue/subscription riêng cho từng subscriber (đặc biệt durable subscription). Broker route một message tới các subscription thỏa điều kiện.
+Topics allow multiple subscribers to receive the same event. In Artemis, **MULTICAST** address routing typically creates a separate queue/subscription per subscriber (especially durable subscriptions). The broker routes one published message to matching subscriptions.
 
 ~~~text
                  Topic / address: orders.events
@@ -311,36 +311,36 @@ Topic cho phép nhiều subscriber nhận cùng một event. Trong Artemis, addr
              Consumer B    Consumer A    Consumer C
 ~~~
 
-Một message publish có thể sinh nhiều **queue references/deliveries**. Không nhất thiết broker sao chép nguyên payload thành một file cho mỗi subscriber, nhưng routing metadata, queue references, persistence work, dispatch, network bytes và backlog có thể tăng theo số subscription nhận message.
+One publish can generate multiple **queue references/deliveries**. The broker does not necessarily duplicate the raw payload into a separate file per subscriber, yet routing metadata, queue references, persistence work, dispatch, network bytes, and backlog can all scale with matching subscriptions.
 
-Nếu có \(N\) subscriber đều match, số lượt giao logic xấp xỉ \(N\) cho một event; đây là cách tính workload, không phải khẳng định chi tiết storage nội bộ của mọi provider.
+With \(N\) matching subscribers, logical deliveries per event are approximately \(N\); this models workload, not internal storage details of every provider.
 
-### 5.2. Durable và non-durable subscription khác nhau ở đâu?
+### 5.2. Durable vs. Non-Durable Subscriptions
 
-- **Non-durable subscription:** subscriber thường chỉ nhận message khi đang active. Nếu không có subscription phù hợp tại thời điểm publish, broker không giữ một backlog lâu dài cho subscriber đã biến mất.
-- **Durable subscription:** broker duy trì subscription identity và giữ message phù hợp khi subscriber offline, theo policy/persistence của broker. Khi subscriber quay lại, backlog có thể được dispatch.
-- **Shared durable subscription:** nhiều consumer cùng chia sẻ một durable subscription theo semantics JMS/provider, hữu ích cho scale-out; vẫn cần hiểu ordering và concurrency.
+- **Non-durable subscription:** subscribers typically receive messages only while active. If no matching subscription exists at publish time, the broker retains no long-term backlog for vanished subscribers.
+- **Durable subscription:** the broker maintains subscription identity and retains matching messages while the subscriber is offline per broker policy/persistence. When the subscriber reconnects, the backlog can be dispatched.
+- **Shared durable subscription:** multiple consumers share one durable subscription per JMS/provider semantics, enabling scale-out; ordering and concurrency still require care.
 
-Trong Artemis, durable subscription được hiện thực qua queue gắn với topic/address. Queue đó có backlog riêng, nên một subscriber offline lâu ngày có thể giữ lượng lớn message dù các subscriber khác xử lý bình thường.
+In Artemis, durable subscriptions are backed by queues attached to the topic/address. Each queue holds its own backlog, so a long-offline subscriber can accumulate huge backlogs even while all other subscribers keep up.
 
-### 5.3. Fan-out cost không chỉ là số subscriber
+### 5.3. Fan-Out Cost Is More Than Just Subscriber Count
 
-Chi phí tăng theo:
+Cost scales with:
 
-- Số subscription nhận message.
-- Tỷ lệ message match selector của từng subscription.
-- Persistent/non-persistent delivery và storage durability.
-- Consumer rate khác nhau, đặc biệt subscriber chậm/offline.
-- Kích thước payload, network egress và số vùng nhận.
-- Retention/backlog của durable subscription.
-- Selector complexity và routing metadata.
-- ACK/transaction overhead và redelivery.
+- Number of receiving subscriptions.
+- Selector match ratio per subscription.
+- Persistent/non-persistent delivery and storage durability.
+- Divergent consumer rates, especially slow/offline subscribers.
+- Payload size, network egress, and receiving regions.
+- Retention/backlog of durable subscriptions.
+- Selector complexity and routing metadata.
+- ACK/transaction overhead and redeliveries.
 
-**Một subscriber chậm không nên làm đội khác mất message**, nhưng có thể làm tăng storage/disk usage và chi phí quản trị của broker. Cần theo dõi backlog theo từng subscription, không chỉ tổng topic rate.
+**A slow subscriber should not cause other teams to lose messages**, but it can increase broker storage/disk usage and operational overhead. Monitor backlog per subscription, not just aggregate topic rate.
 
-### 5.4. Selector trên topic subscription
+### 5.4. Selectors on Topic Subscriptions
 
-Một subscription có thể lọc event:
+A subscription can filter events:
 
 ~~~java
 Topic topic = context.createTopic("orders.events");
@@ -352,55 +352,55 @@ JMSConsumer fraud = context.createConsumer(
         topic, "riskScore >= 80");
 ~~~
 
-Trong ví dụ, mỗi subscriber chỉ quan tâm một tập message. Nếu event không match selector của billing, nó không tạo backlog trong subscription billing; nhưng có thể vẫn match fraud/audit subscription khác.
+Here, each subscriber cares about a specific subset. If an event misses billing's selector, it adds no backlog to billing's subscription, though it may still match fraud/audit.
 
-Selector phải được định nghĩa ổn định trong contract. Nếu thay selector của durable subscription, cần hiểu việc tạo lại/đổi identity subscription và backlog cũ theo provider; không đổi tên subscription ngẫu nhiên mỗi lần deploy vì có thể tạo queue durable mới và để queue cũ tồn tại.
+Selectors must be stable in the contract. Changing a durable subscription's selector requires understanding how the provider recreates/reidentifies the subscription and handles old backlog; never randomize subscription names on each deploy, as that orphans old durable queues.
 
-### 5.5. Fan-out lớn: khi nào tách topic hoặc tạo projection?
+### 5.5. Heavy Fan-Out: When to Split Topics or Build Projections
 
-| Nhu cầu | Thiết kế nên cân nhắc |
+| Need | Design to Consider |
 |---|---|
-| 3–5 nhóm nhận event giống nhau, tải vừa | Một topic, subscription rõ ràng |
-| Nhiều subscriber, mỗi subscriber filter khác nhau | Selector subscription hoặc topic/address phân loại |
-| Subscriber có SLA/retention riêng | Queue/address riêng để cô lập backlog |
-| Một consumer cần replay dài hạn, audit | Durable subscription hoặc kho event chuyên dụng theo yêu cầu retention |
-| Subscriber bên ngoài có bandwidth thấp | Relay/egress riêng, batch/rate control |
-| Subscriber không đáng tin hoặc quyền riêng | Tách destination/security boundary |
+| 3–5 groups receiving the same events, moderate load | One topic with clear subscriptions |
+| Many subscribers, each filtering differently | Subscription selectors or categorized topics/addresses |
+| Subscribers with distinct SLAs/retention | Separate queues/addresses to isolate backlog |
+| Consumer needing long-term replay/audit | Durable subscription or dedicated event store matching retention needs |
+| External low-bandwidth subscribers | Dedicated relay/egress with batch/rate controls |
+| Untrusted subscribers or distinct permissions | Separate destinations/security boundaries |
 
-Đừng nhân topic chỉ để tránh một selector đơn giản; nhưng cũng đừng gom hàng chục workload có retention, SLA và security khác nhau vào một address nếu không có kiểm soát.
+Do not proliferate topics just to avoid a simple selector; equally, do not cram dozens of workloads with conflicting retention, SLAs, and security into one uncontrolled address.
 
-## 6. Bốn cơ chế tương tác và các trade-off
+## 6. How the Four Mechanisms Interact and Trade Off
 
-| Cơ chế | Tăng khả năng | Chi phí/rủi ro | Khi nào nên dùng |
+| Mechanism | Enables | Cost/Risk | When to Use |
 |---|---|---|---|
-| Selector | Consumer nhận đúng subset | Evaluation/routing overhead, message không match bị backlog | Subset ổn định theo property |
-| Priority | Dispatch công việc quan trọng sớm hơn | Starvation, reorder, in-flight thấp priority | Một số lớp urgency có SLA |
-| Message group | Ordering/affinity theo aggregate | Hot group, giảm parallelism, ownership lifecycle | Cần xử lý tuần tự theo key |
-| Topic fan-out | Nhiều subscriber độc lập nhận event | Nhiều references, storage/network/dispatch cost | Event cần nhiều bounded consumers |
+| Selector | Consumers receive only their subset | Evaluation/routing overhead, unmatched message backlog | Stable property-based subsets |
+| Priority | Earlier dispatch of urgent work | Starvation, reordering, low-priority in-flight messages | Distinct urgency classes with SLAs |
+| Message group | Per-aggregate ordering/affinity | Hot groups, reduced parallelism, ownership lifecycle | Strict per-key sequential handling |
+| Topic fan-out | Independent subscribers receive events | Multiple references, storage/network/dispatch cost | Events consumed by multiple bounded services |
 
-### 6.1. Selector + group
+### 6.1. Selector + Group
 
-Nếu selector khác nhau giữa consumer cùng queue, phải xác minh mỗi group có consumer phù hợp cho mọi message của nó. Một group có thể bị giữ backlog vì message tiếp theo không khớp selector của consumer đang nhận group hoặc topology selector không nhất quán.
+When consumers on the same queue have differing selectors, verify every group has an eligible consumer for all its messages. A group can stall if its next message misses the selector of the consumer holding that group or if selectors are inconsistent.
 
-Khi cần strict order, ưu tiên **một selector policy thống nhất** cho các consumer cùng queue/group, hoặc route các nhóm nghiệp vụ sang queue riêng trước khi áp dụng grouping.
+For strict ordering, prefer a **uniform selector policy** across consumers on a queue/group, or route business subsets to separate queues before applying grouping.
 
-### 6.2. Priority + group
+### 6.2. Priority + Group
 
-Priority chọn message nào được dispatch sớm hơn; group ràng buộc consumer ownership. Hai cơ chế có mục tiêu khác nhau. Nếu một group có message priority 2 và 9, thứ tự message được dispatch có thể không còn là thứ tự publish theo cách ứng dụng mong đợi. Không trộn priority biến động với strict per-order sequence nếu chưa test.
+Priority picks which message dispatches sooner; group binds consumer ownership. They serve different goals. If a group contains both priority 2 and priority 9 messages, dispatch order can diverge from publish order as expected by the application. Never mix varying priorities with strict per-order sequences without testing.
 
-### 6.3. Selector + topic fan-out
+### 6.3. Selector + Topic Fan-Out
 
-Selector giúp mỗi subscriber chỉ nhận event liên quan, giảm số delivery ở các subscription không match. Tuy vậy, broker vẫn cần xử lý routing/filter và duy trì subscription state. Nếu hàng trăm subscriber có selector phức tạp, đo chi phí trên broker thay vì chỉ nhìn số message tới consumer.
+Selectors ensure each subscriber receives only relevant events, cutting deliveries on non-matching subscriptions. Still, the broker must evaluate routing/filters and maintain subscription state. With hundreds of complex-selector subscribers, measure broker cost rather than looking only at consumer delivery rates.
 
-### 6.4. Group + topic fan-out
+### 6.4. Group + Topic Fan-Out
 
-Topic fan-out nhân bản **luồng tham chiếu** tới các subscription; grouping áp dụng trong phạm vi queue/subscription xử lý. Group ID giống nhau trên hai subscription **không tạo một global owner duy nhất** giữa các subscriber độc lập. Mỗi subscription có thể xử lý aggregate riêng; nếu cần đồng bộ side effect giữa các subscriber, dùng version/coordination ở business layer.
+Topic fan-out replicates **reference streams** across subscriptions; grouping operates within each consuming queue/subscription. Identical group IDs across two subscriptions **do not create a single global owner** across independent subscribers. Each subscription processes the aggregate independently; coordinating side effects across subscribers requires version/coordination logic in the business layer.
 
-## 7. Cấu hình Artemis: queue filter và multicast subscription
+## 7. Artemis Configuration: Queue Filters and Multicast Subscriptions
 
-### 7.1. Queue ANYCAST cho workload cần selector
+### 7.1. ANYCAST Queue for Selector Workloads
 
-Mảnh cấu hình trong phần `<addresses>` của `broker.xml` Artemis:
+Fragment inside `<addresses>` of Artemis `broker.xml`:
 
 ~~~xml
 <address name="perf.work">
@@ -410,11 +410,11 @@ Mảnh cấu hình trong phần `<addresses>` của `broker.xml` Artemis:
 </address>
 ~~~
 
-JMS queue `perf.work` được producer/consumer sử dụng. Consumer selector có thể lọc các properties của message.
+Producers/consumers target JMS queue `perf.work`. Consumer selectors filter on message properties.
 
-### 7.2. Multicast address với filter tĩnh cho từng queue
+### 7.2. Multicast Address with Static Queue Filters
 
-Khi muốn route theo một số loại event ổn định, broker có thể có queue filter:
+To route stably by event category, the broker can attach queue filters:
 
 ~~~xml
 <address name="perf.events">
@@ -430,13 +430,13 @@ Khi muốn route theo một số loại event ổn định, broker có thể có
 </address>
 ~~~
 
-Đây là ví dụ cấu hình queue filter Artemis; kiểm tra cú pháp/schema và queue provisioning của phiên bản broker đang dùng. Filter queue và JMS consumer selector đều là biểu thức filter ở broker nhưng **được gắn vào hai điểm khác nhau**: queue routing và consumer subscription. Không cấu hình cả hai chồng lấn mà không có lý do, vì message có thể bị lọc ở tầng routing trước khi tới consumer.
+This illustrates Artemis queue filter configuration; check exact schema syntax and queue provisioning for your broker version. Queue filters and JMS consumer selectors are both broker-evaluated filter expressions, but **attach at two different points**: queue routing vs consumer subscription. Avoid overlapping both needlessly, as messages can be dropped at routing before ever reaching the consumer.
 
-Nếu các queue đã được tạo bằng management API/auto-create, không tạo trùng trong XML. Hợp nhất với address và security settings hiện có.
+If queues are already created via management API/auto-create, do not duplicate them in XML. Merge into existing address and security settings.
 
-### 7.3. Classic priority policy
+### 7.3. Classic Priority Policy
 
-Với ActiveMQ Classic, nếu cần priority ordering, kiểm tra policy hỗ trợ và cấu hình:
+On ActiveMQ Classic, if priority ordering is required, verify policy support and configure:
 
 ~~~xml
 <destinationPolicy>
@@ -448,15 +448,15 @@ Với ActiveMQ Classic, nếu cần priority ordering, kiểm tra policy hỗ tr
 </destinationPolicy>
 ~~~
 
-Đây là cấu hình Classic trong `activemq.xml`, không phải `broker.xml` Artemis. Khi bật, benchmark lại cả throughput và starvation; không mặc định bật cho mọi queue vì một queue không cần priority có thể không được lợi.
+This is Classic config in `activemq.xml`, not Artemis `broker.xml`. After enabling, re-benchmark throughput and starvation; do not enable globally by default if queues do not need priority, as it adds overhead.
 
-## 8. Lab Java/Jakarta JMS: đo selector, priority, group và fan-out
+## 8. Java/Jakarta JMS Lab: Measuring Selectors, Priority, Groups, and Fan-Out
 
-Lab dùng **Artemis 2.40.0**, Java 17, Jakarta JMS 3.1. Broker cần queue `perf.work` và topic/address `perf.events` được provision; user lab có quyền send/consume. Các ví dụ chạy với broker lab, không dùng queue production.
+The lab uses **Artemis 2.40.0**, Java 17, and Jakarta JMS 3.1. The broker must have queue `perf.work` and topic/address `perf.events` provisioned; the lab user needs send/consume permissions. Run examples against a lab broker, never production queues.
 
 ### 8.1. Maven
 
-Cấu trúc:
+Layout:
 
 ~~~text
 jms-dispatch-performance/
@@ -508,9 +508,9 @@ jms-dispatch-performance/
 </project>
 ~~~
 
-### 8.2. Java producer và các consumer mode
+### 8.2. Java Producer and Consumer Modes
 
-Tạo `src/main/java/lab/DispatchFeaturesLab.java`:
+Create `src/main/java/lab/DispatchFeaturesLab.java`:
 
 ~~~java
 package lab;
@@ -696,16 +696,16 @@ public final class DispatchFeaturesLab {
 }
 ~~~
 
-**Cách đọc lab:**
+**How to interpret the lab:**
 
-- Mode `send` phát 100 message có tenant/eventType/schemaVersion/priority/group ID. Đây là dữ liệu thử, không đại diện benchmark production.
-- Mode `selector` chỉ nhận message thỏa selector. Message khác vẫn có thể còn trong queue.
-- Mode `group` nhận từ queue không selector; để kiểm tra group ownership, chạy **nhiều process consumer đồng thời** và ghi lại process ID/consumer ID cùng group ID. Một process một consumer không chứng minh phân phối giữa nhiều consumer.
-- Mode `topic-subscribe` tạo hai non-durable subscriptions có selector; phải khởi động subscriber **trước** publisher nếu muốn nhận toàn bộ 30 event.
-- Topic sample dùng `AUTO_ACKNOWLEDGE` và chỉ minh họa fan-out; muốn kiểm tra durable backlog cần tạo durable subscription với identity ổn định, publish khi subscriber offline, rồi reconnect bằng đúng identity.
-- Producer tạo UUID cho mỗi event mới; nếu retry cùng một event do timeout, caller phải giữ **eventId ban đầu**, không gọi lại UUID generator.
+- `send` emits 100 messages with tenant/eventType/schemaVersion/priority/group ID. This is test data, not a production benchmark.
+- `selector` receives only matching messages. Non-matching messages remain in the queue.
+- `group` consumes without a selector; to verify group ownership, run **multiple consumer processes concurrently** and log process/consumer ID alongside group ID. A single process with one consumer cannot demonstrate cross-consumer distribution.
+- `topic-subscribe` creates two non-durable subscriptions with selectors; start subscribers **before** the publisher to receive all 30 events.
+- The topic sample uses `AUTO_ACKNOWLEDGE` purely to demonstrate fan-out; to test durable backlog, create a durable subscription with a stable identity, publish while offline, then reconnect with the same identity.
+- The producer creates a UUID per new event; if retrying the same event after a timeout, callers must keep the **original `eventId`** rather than calling the UUID generator again.
 
-### 8.3. Chạy các mode
+### 8.3. Running the Modes
 
 PowerShell:
 
@@ -715,282 +715,282 @@ $env:BROKER_USER = "lab"
 $env:BROKER_PASSWORD = "LAB_ONLY_PASSWORD"
 mvn -q -DskipTests package
 
-# Terminal 1: gửi vào queue.
+# Terminal 1: send to queue.
 mvn -q exec:java "-Dexec.mainClass=lab.DispatchFeaturesLab" "-Dexec.args=send"
 
-# Terminal 2: chỉ nhận tenant acme + invoice.
+# Terminal 2: receive only acme + invoice.
 mvn -q exec:java "-Dexec.mainClass=lab.DispatchFeaturesLab" "-Dexec.args=selector"
 
-# Chạy hai hoặc nhiều process group consumer để quan sát ownership.
+# Run two or more group consumer processes to observe ownership.
 mvn -q exec:java "-Dexec.mainClass=lab.DispatchFeaturesLab" "-Dexec.args=group"
 
-# Terminal subscriber phải chạy trước.
+# Subscriber terminal must run first.
 mvn -q exec:java "-Dexec.mainClass=lab.DispatchFeaturesLab" "-Dexec.args=topic-subscribe"
 
-# Terminal publisher.
+# Publisher terminal.
 mvn -q exec:java "-Dexec.mainClass=lab.DispatchFeaturesLab" "-Dexec.args=topic-publish"
 ~~~
 
-Queue và topic phải được broker provision đúng; user lab có quyền cần thiết. Nếu chạy selector sau group consumer, một phần queue có thể đã bị consume. Hãy reset **queue lab** theo procedure quản trị trước mỗi lần so sánh để dataset giống nhau.
+Queue and topic must be properly provisioned on the broker, and the lab user must have required permissions. If you run `selector` after `group`, part of the queue will already be consumed. Reset the **lab queue** per administrative procedures before each comparison so datasets match.
 
-## 9. Benchmark: đo từng tính năng riêng rồi mới đo tổ hợp
+## 9. Benchmarking: Measure Each Feature Alone Before Combining
 
-### 9.1. Baseline phải cố định
+### 9.1. Baseline Must Be Fixed
 
-Trước khi bật selector/priority/group/fan-out, ghi baseline:
+Before enabling selectors/priority/groups/fan-out, record the baseline:
 
-- Broker và client version, JVM, CPU/memory/disk/network.
+- Broker and client versions, JVM, CPU/memory/disk/network.
 - Queue/address, routing type, persistence mode, page policy.
-- Message size distribution (p50/p95), headers/properties và serialization.
-- Producer rate, transaction/batch size, number of producers.
+- Message size distribution (p50/p95), headers/properties, and serialization.
+- Producer rate, transaction/batch size, producer count.
 - Consumer count, concurrency, prefetch/window/ack mode.
-- Tỷ lệ message xử lý thành công, redelivery, DLQ.
-- Warm-up, thời gian đo, dataset, số lần lặp và điều kiện tải.
+- Successful processing rate, redelivery, DLQ.
+- Warm-up, measurement duration, dataset, run count, and load conditions.
 
-Không so sánh một lượt non-persistent 1 KiB với một lượt persistent 64 KiB rồi quy toàn bộ chênh lệch cho selector.
+Never compare a 1 KiB non-persistent run against a 64 KiB persistent run and blame the whole difference on selectors.
 
-### 9.2. Thứ tự benchmark đề xuất
+### 9.2. Recommended Benchmark Order
 
-| Lượt | Biến thay đổi duy nhất | Câu hỏi |
+| Run | Single Changed Variable | Question |
 |---|---|---|
-| B0 | Không selector, priority mặc định, không group, 1 subscriber | Baseline throughput/latency |
-| B1 | Selector đơn giản, match 90% | Chi phí lọc ở tỷ lệ match cao |
-| B2 | Selector đơn giản, match 10% | Backlog và dispatch khi phần lớn không phù hợp |
-| B3 | Nhiều selector/consumer khác nhau | CPU và routing overhead có tăng? |
-| B4 | Priority 0/4/9 theo tỷ lệ cố định | Dispatch order và starvation |
+| B0 | No selector, default priority, no group, 1 subscriber | Baseline throughput/latency |
+| B1 | Simple selector, 90% match | Filter overhead at high match rate |
+| B2 | Simple selector, 10% match | Backlog and dispatch when most messages do not match |
+| B3 | Many differing selectors/consumers | Do CPU and routing overhead grow? |
+| B4 | Fixed mix of priorities 0/4/9 | Dispatch order and starvation |
 | B5 | Group count = consumer count | Parallelism/affinity |
-| B6 | Group count ít hơn consumer | Consumer idle/hot group |
-| B7 | Topic subscriber tăng 1→5→20 | Routing, storage refs và network egress |
-| B8 | Durable subscriber offline trong một khoảng | Backlog retention và disk |
-| B9 | Kết hợp selector + group + priority + fan-out | Tương tác, không suy từ kết quả riêng lẻ |
+| B6 | Fewer groups than consumers | Idle consumers / hot group |
+| B7 | Topic subscribers scaled 1→5→20 | Routing, storage refs, and network egress |
+| B8 | Durable subscriber offline for an interval | Backlog retention and disk usage |
+| B9 | Combined selector + group + priority + fan-out | Interaction effects, never inferred from isolated runs |
 
-Chỉ thay một biến trong B1–B8. B9 mới là phép thử cấu hình gần production.
+Change only one variable in B1–B8. B9 tests the production-like combination.
 
-### 9.3. Chỉ số bắt buộc
+### 9.3. Mandatory Metrics
 
-| Metric | Diễn giải | Cần tách theo |
+| Metric | Interpretation | Break Down By |
 |---|---|---|
-| Publish rate | Producer gửi message/giây | Producer, destination, priority |
-| Dispatch/delivery rate | Broker giao message/giây | Queue/subscription, selector |
-| Business completion rate | Consumer commit nghiệp vụ/giây | Consumer group, event type |
+| Publish rate | Producer sends/second | Producer, destination, priority |
+| Dispatch/delivery rate | Broker deliveries/second | Queue/subscription, selector |
+| Business completion rate | Consumer business commits/second | Consumer group, event type |
 | End-to-end latency | Event created → business commit | p50/p95/p99, tenant, priority |
-| Queue depth | Message chưa hoàn tất tại queue | Queue, subscription |
-| Oldest message age | Tuổi message lâu nhất | Selector/durable subscription |
-| Delivering/in-flight | Message đang giao/chưa ACK | Consumer và group |
-| Consumer utilization | Thời gian consumer bận/rảnh | Consumer ID, group ownership |
-| Broker CPU/GC | Chi phí xử lý/filter/routing | Node và process |
+| Queue depth | Incomplete messages in queue | Queue, subscription |
+| Oldest message age | Age of oldest waiting message | Selector/durable subscription |
+| Delivering/in-flight | Dispatched/unACKed messages | Consumer and group |
+| Consumer utilization | Busy vs idle time per consumer | Consumer ID, group ownership |
+| Broker CPU/GC | Filter/routing/processing cost | Node and process |
 | Storage I/O/bytes | Journal/page/large-message | Queue/subscription persistent |
-| Network bytes | Ingress/egress | Subscriber, vùng, protocol |
-| DLQ/redelivery | Lỗi xử lý hoặc delivery lặp | Event type/group |
+| Network bytes | Ingress/egress | Subscriber, zone, protocol |
+| DLQ/redelivery | Processing errors or repeated deliveries | Event type/group |
 
-Không dùng tổng queue depth để kết luận selector nhanh/chậm. Message không match vẫn nằm lại và có thể khiến oldest age tăng trong khi consumer match đang báo throughput cao.
+Do not use total queue depth to judge selector speed. Non-matching messages stay behind and drive up oldest age even while matching consumers report high throughput.
 
-### 9.4. Cách tính thông lượng fan-out
+### 9.4. Calculating Fan-Out Throughput
 
-Giả sử publisher phát \(R\) message/giây, trung bình có \(N_m\) subscription match mỗi message. Delivery workload logic xấp xỉ:
+Suppose a publisher emits \(R\) messages/second with an average of \(N_m\) matching subscriptions per message. Logical delivery workload is approximately:
 
 \[
 R_{\text{deliveries}} \approx R \times N_m.
 \]
 
-Ví dụ 2.000 event/s, trung bình 6 subscription match:
+For example, 2,000 events/s with an average of 6 matching subscriptions:
 
 \[
-R_{\text{deliveries}} \approx 12.000 \text{ delivery/s}.
+R_{\text{deliveries}} \approx 12,000 \text{ deliveries/s}.
 \]
 
-Đây là ước lượng số lượt delivery logic, **không** phải dự báo chính xác CPU hoặc disk. Message persistence, payload size, ACK batch, durable/offline subscriber và protocol overhead có thể làm cost khác nhiều.
+This estimates logical deliveries, **not** exact CPU or disk usage. Persistence, payload size, ACK batching, durable/offline subscribers, and protocol overhead can shift real costs substantially.
 
-### 9.5. Tính match ratio và backlog
+### 9.5. Calculating Match Ratio and Backlog
 
-Gọi \(r\) là tỷ lệ message match selector, \(R\) là ingress rate và \(\mu\) là năng lực consumer đối với message phù hợp. Consumer chỉ có thể xử lý tối đa phần phù hợp:
+Let \(r\) be the selector match ratio, \(R\) the ingress rate, and \(\mu\) consumer capacity for matching messages. Consumers only see the eligible fraction:
 
 \[
 R_{\text{eligible}} = R \times r.
 \]
 
-Nếu \(\mu < R_{\text{eligible}}\), backlog phù hợp tăng. Nếu \(\mu\) lớn nhưng selector không bao phủ một tập message, **unmatched backlog** vẫn tồn tại. Phải đo cả match ratio và số message không có consumer phù hợp.
+If \(\mu < R_{\text{eligible}}\), eligible backlog grows. If \(\mu\) is ample yet selectors leave a subset uncovered, **unmatched backlog** still accumulates. Measure both match ratio and orphaned message counts.
 
-## 10. Tối ưu từng cơ chế theo mục tiêu
+## 10. Optimizing Each Mechanism for Its Goal
 
-### 10.1. Tối ưu selector
+### 10.1. Optimizing Selectors
 
-- Chuẩn hóa schema property và type ở producer.
-- Giữ selector nhỏ, rõ, có test; hạn chế selector động được sinh từ cấu hình tùy ý.
-- Với phân vùng lớn và ổn định, ưu tiên destination riêng để tách backlog, ACL và capacity.
-- Không tạo consumer selector chồng lấn mà không biết message nào thuộc owner nào.
-- Theo dõi oldest age của message không match; tạo consumer catch-all/quarantine có chủ đích.
-- Tránh filter theo property không được producer luôn set; selector với giá trị NULL có thể không match như kỳ vọng.
+- Standardize property schemas and types on producers.
+- Keep selectors small, clear, and tested; avoid dynamically generated arbitrary selectors.
+- For large, stable partitions, prefer separate destinations to isolate backlog, ACLs, and capacity.
+- Avoid overlapping consumer selectors without clear ownership rules.
+- Track oldest age of unmatched messages; provision deliberate catch-all/quarantine consumers.
+- Avoid filtering on properties not always set by producers; selectors comparing `NULL` values may not behave as expected.
 
-### 10.2. Tối ưu priority
+### 10.2. Optimizing Priority
 
-- Chỉ dùng một vài lớp priority có ý nghĩa nghiệp vụ (ví dụ urgent/normal/bulk).
-- Đặt capacity riêng hoặc weighted scheduler nếu cần fairness.
-- Đặt SLA cho priority thấp; cảnh báo starvation khi oldest age vượt ngưỡng.
-- Tránh để producer tùy ý đặt mọi message thành 9; kiểm soát quyền/contract ở application.
-- Không dùng priority để thay partition hoặc queue riêng khi backlog phải được cô lập.
-- Đo reorder và số message in-flight sau khi đổi policy.
+- Use only a few meaningful business priority tiers (e.g., urgent/normal/bulk).
+- Dedicate capacity or weighted schedulers where fairness is required.
+- Set SLAs for lower priorities; alert on starvation when oldest age exceeds thresholds.
+- Prevent producers from arbitrarily tagging everything as priority 9; enforce governance at the application/contract layer.
+- Do not substitute priority for partitions or separate queues when backlogs must be isolated.
+- Measure reordering and in-flight counts after policy changes.
 
-### 10.3. Tối ưu message group
+### 10.3. Optimizing Message Groups
 
-- Chọn group key đủ phân tán nhưng vẫn trùng với aggregate cần thứ tự.
-- Đếm số group hoạt động và phân phối message/group (p50/p95/max).
-- Theo dõi consumer owner và group có tuổi cao; phát hiện hot key.
-- Giữ xử lý trong group tuần tự; không đẩy callback vào executor không kiểm soát.
-- Đóng group khi lifecycle thật sự kết thúc nếu semantics ứng dụng cho phép.
-- Nếu một aggregate quá nóng, xem lại mô hình domain; chia group chỉ khi chấp nhận thay đổi ordering invariant.
+- Choose a group key with wide distribution that still matches the aggregate needing ordering.
+- Measure active group counts and messages-per-group distributions (p50/p95/max).
+- Monitor consumer owners and aged groups; detect hot keys.
+- Keep per-group processing sequential; never offload callbacks onto uncontrolled executors.
+- Close groups when lifecycles genuinely end if application semantics allow.
+- If a single aggregate is too hot, revisit domain modeling; split groups only when relaxing the ordering invariant is acceptable.
 
-### 10.4. Tối ưu topic fan-out
+### 10.4. Optimizing Topic Fan-Out
 
-- Chỉ tạo subscription cho consumer có nhu cầu thực.
-- Dùng durable khi cần nhận offline; quản lý retention/expiry và dọn subscription đã bỏ.
-- Theo dõi backlog từng durable subscription; một subscriber cũ có thể giữ storage lâu dài.
-- Selector subscription đơn giản, schema rõ.
-- Dùng queue/address riêng khi cần quota, retention, SLA hoặc ACL khác.
-- Đo network egress theo số subscriber và region; payload lớn có thể làm fan-out đắt hơn routing metadata.
+- Create subscriptions only for consumers with real needs.
+- Use durable subscriptions when offline retention is required; manage retention/expiry and retire abandoned subscriptions.
+- Monitor backlog per durable subscription; one stale subscriber can retain storage indefinitely.
+- Keep subscription selectors simple with clear schemas.
+- Use separate queues/addresses when quotas, retention, SLAs, or ACLs differ.
+- Measure network egress by subscriber and region; large payloads can make fan-out far costlier than routing metadata.
 
-## 11. Tương tác gây hiểu lầm trong production
+## 11. Misleading Interactions in Production
 
-### 11.1. Selector + priority
+### 11.1. Selector + Priority
 
-Consumer selector chỉ nhận subset; priority sắp thứ tự trong tập message có thể dispatch. Nếu message priority 9 không match selector của consumer khẩn, nó vẫn không được consumer đó nhận. Priority không vượt qua selector hoặc ACL.
+A consumer selector receives only a subset; priority orders dispatch within eligible messages. If a priority 9 message does not match an urgent consumer's selector, that consumer still will not receive it. Priority never bypasses selectors or ACLs.
 
-### 11.2. Priority + group
+### 11.2. Priority + Group
 
-Một group có message priority khác nhau. Broker có thể ưu tiên message cao hơn trong queue, trong khi group giữ owner. Nếu nghiệp vụ cần version tuần tự, ưu tiên phải được thiết kế sao cho không phá sequence; không suy từ group ownership rằng thứ tự publish luôn được giữ khi priority khác nhau.
+A group contains messages with differing priorities. The broker may dispatch higher-priority items first within the queue while the group keeps the same owner. If business logic needs strict sequential versions, priorities must not break sequence; never assume group ownership preserves publish order when priorities vary.
 
-### 11.3. Group + fan-out
+### 11.3. Group + Fan-Out
 
-Một topic multicast có nhiều durable subscriptions. Mỗi subscription có queue/dispatch riêng; group ownership được thực thi **trong từng queue**, không phải giữa tất cả subscriber. Cùng một order có thể được xử lý song song bởi billing và audit, nhưng từng subscription cần idempotency và sequence guard riêng.
+A multicast topic has multiple durable subscriptions. Each subscription has its own queue/dispatch; group ownership applies **per queue**, not across all subscribers. One order may be processed concurrently by billing and audit, so each subscription needs its own idempotency and sequence guards.
 
-### 11.4. Durable fan-out + selector
+### 11.4. Durable Fan-Out + Selector
 
-Một durable subscription giữ backlog khi subscriber offline. Nếu selector của subscription chỉ match 10% event, nó chỉ giữ phần phù hợp; các event không match có thể được giao cho subscription khác. Thay selector/identity có thể để lại subscription queue cũ. Trước khi xóa subscription, phải xác định backlog nào bị loại.
+A durable subscription retains backlog while offline. If its selector matches 10% of events, it retains only that 10%; non-matching events can still go to other subscriptions. Changing selectors/identities can orphan old subscription queues. Before deleting a subscription, identify what backlog will be discarded.
 
-### 11.5. Một queue, nhiều consumer và selector lệch nhau
+### 11.5. One Queue, Multiple Consumers, Divergent Selectors
 
-Consumer A selector tenant=acme, consumer B selector tenant=globex. Đây có thể là cách chia workload nhưng phải xác nhận mọi tenant đều có consumer phù hợp và group không bị phân chia sai. Nếu một consumer ngừng, tenant tương ứng có thể backlog dù consumer khác đang rảnh. Destination riêng thường dễ capacity planning hơn khi tenant là boundary lớn.
+Consumer A uses `tenant=acme`; consumer B uses `tenant=globex`. This can partition work, provided every tenant has matching consumers and groups are not split improperly. If one consumer stops, its tenant builds backlog even while the other consumer sits idle. Separate destinations usually simplify capacity planning when tenants are major boundaries.
 
-## 12. Runbook khi throughput giảm sau khi bật một tính năng
+## 12. Runbook When Throughput Drops After Enabling a Feature
 
-### Bước 1 — xác nhận dataset và thay đổi
+### Step 1 — Confirm Dataset and Changes
 
-Ghi rõ release, config revision, producer rate, message size, persistent mode, selector, priority mix, group count và số subscription. So với baseline cùng điều kiện.
+Record release, config revision, producer rate, message size, persistence mode, selectors, priority mix, group counts, and subscription counts. Compare against a baseline under identical conditions.
 
-### Bước 2 — phân biệt backlog loại nào
+### Step 2 — Classify the Backlog
 
-- Queue backlog toàn bộ tăng: consumer capacity hoặc broker bottleneck.
-- Chỉ message không match tăng: selector coverage thiếu.
-- Priority thấp tăng trong khi priority cao ổn: starvation.
-- Một group/consumer có tuổi cao: hot group hoặc owner bị nghẽn.
-- Một durable subscription tăng: subscriber chậm/offline hoặc selector không còn phù hợp.
-- Broker network egress tăng: fan-out/subscriber count hoặc payload lớn.
+- Entire queue backlog growing: insufficient consumer capacity or broker bottleneck.
+- Only unmatched messages growing: missing selector coverage.
+- Low-priority growing while high-priority clears: starvation.
+- One group/consumer aging: hot group or stalled owner.
+- One durable subscription growing: slow/offline subscriber or obsolete selector.
+- Broker network egress spiking: fan-out/subscriber count or large payloads.
 
-### Bước 3 — xem delivering và consumer utilization
+### Step 3 — Inspect Delivering Counts and Consumer Utilization
 
-Nhiều message in-flight nhưng business commit thấp có thể do handler/DB chậm hoặc prefetch/window lớn. Consumer rảnh trong khi backlog tồn tại có thể do selector mismatch, group count thấp hoặc subscriber không hoạt động.
+High in-flight counts with low business commits point to slow handlers/DB or oversized prefetch/window. Idle consumers alongside growing backlog point to selector mismatches, too few groups, or inactive subscriptions.
 
-### Bước 4 — kiểm tra broker resource
+### Step 4 — Check Broker Resources
 
-CPU/GC, disk I/O, journal/page, network bytes, address size, connection churn và flow control. Không chỉ tăng consumer nếu bottleneck là broker routing hoặc network egress.
+Inspect CPU/GC, disk I/O, journal/paging, network bytes, address size, connection churn, and flow control. Do not blindly add consumers if the bottleneck is broker routing or network egress.
 
-### Bước 5 — thay một biến và đo lại
+### Step 5 — Change One Variable and Re-Measure
 
-Giảm độ phức tạp selector, tách queue, cân bằng group key, giới hạn priority classes hoặc dọn durable subscription đã hết vòng đời theo policy. Chỉ thay một yếu tố để biết nguyên nhân.
+Simplify selectors, split queues, rebalance group keys, cap priority classes, or retire expired durable subscriptions per policy. Change one factor at a time to verify causality.
 
-### Bước 6 — xác nhận correctness
+### Step 6 — Verify Correctness
 
-Sau tối ưu, kiểm tra message không mất, không bị xử lý sai tenant, per-group order còn đúng, durable subscriber vẫn nhận đủ và priority SLA/fairness đạt yêu cầu. Throughput cao hơn nhưng sai business ordering không phải tối ưu thành công.
+After tuning, verify zero message loss, no cross-tenant misrouting, intact per-group ordering, complete durable subscriber delivery, and adherence to priority SLAs/fairness. Higher throughput that breaks business ordering is not a successful optimization.
 
-## 13. Những anti-pattern nên tránh
+## 13. Anti-Patterns to Avoid
 
-- **Selector trên body:** JMS selector không phải JSONPath; chuyển property cần lọc thành header/property hoặc routing trước.
-- **Selector không có consumer bao phủ:** message nằm backlog vô hạn; cần coverage test và alert oldest age.
-- **Priority 9 cho mọi producer:** phá ý nghĩa ưu tiên, có thể làm đói message thường.
-- **Một group ID cho toàn queue:** tuần tự hóa toàn workload, làm giảm parallelism.
-- **Group ID ngẫu nhiên mỗi message:** không giữ được ordering theo aggregate.
-- **Xử lý async ngoài listener mà không version guard:** broker dispatch đúng nhưng business commit đảo thứ tự.
-- **Topic với quá nhiều durable subscriber không owner:** queue/subscription tích backlog, chiếm storage.
-- **Tạo durable subscription mới mỗi lần deploy:** để lại subscription cũ và backlog không được quản lý.
-- **Dùng selector để mô phỏng quota tenant:** không có capacity isolation; tách queue khi cần SLA riêng.
-- **Benchmark chỉ nhìn messages/sec:** bỏ qua p99, unmatched backlog, DLQ và network/storage cost.
+- **Selectors on bodies:** JMS selectors are not JSONPath; promote filter fields to headers/properties or route upstream.
+- **Uncovered selectors:** messages accumulate endlessly; write coverage tests and alert on oldest age.
+- **Priority 9 on all producers:** destroys priority meaning and starves normal traffic.
+- **One group ID for the whole queue:** serializes all work and kills parallelism.
+- **Random group ID per message:** fails to preserve per-aggregate ordering.
+- **Async processing outside listeners without version guards:** broker dispatches in order while business commits race out of order.
+- **Topics with unowned durable subscribers:** queues/subscriptions hoard backlog and fill storage.
+- **New durable subscription name every deploy:** leaves orphaned subscriptions and unmanaged backlog behind.
+- **Using selectors to simulate tenant quotas:** provides no capacity isolation; split queues for separate SLAs.
+- **Benchmarking only `messages/sec`:** ignores p99, unmatched backlog, DLQs, and network/storage cost.
 
-## 14. Ma trận kiểm thử hiệu năng và tính đúng
+## 14. Performance and Correctness Test Matrix
 
-| ID | Kịch bản | PASS khi |
+| ID | Scenario | PASS Criteria |
 |---|---|---|
-| SEL-01 | Selector match 100% | Throughput/latency baseline được ghi |
-| SEL-02 | Selector match 10% | Unmatched message được giữ/định tuyến đúng; oldest age có metric |
-| SEL-03 | Không có consumer match | Alert phát hiện backlog không có owner |
-| PRI-01 | Priority 0/4/9 | Dispatch behavior đúng provider; không giả định preemption |
-| PRI-02 | High-priority sustained load | Đo được starvation/latency của priority thấp |
-| PRI-03 | Chia queue urgent/normal | Fairness và SLA của từng lớp đạt |
-| GRP-01 | N group phân đều trên M consumer | Group không bị xử lý đồng thời sai invariant |
-| GRP-02 | Một hot group | Nhận diện giới hạn parallelism và oldest age |
-| GRP-03 | Consumer owner restart | Redelivery/reassignment đúng; side effect idempotent |
-| GRP-04 | Gửi `JMSXGroupSeq=-1` | Group ownership được giải phóng theo provider behavior |
-| FAN-01 | 1, 5, 20 subscriber | Đo delivery rate, CPU, egress và storage |
-| FAN-02 | Durable subscriber offline | Backlog được giữ đúng và phục hồi khi subscriber online |
-| FAN-03 | Selector khác nhau theo subscription | Mỗi subscriber chỉ nhận message phù hợp |
-| MIX-01 | Selector + priority + group | Không phá routing và ordering contract |
-| MIX-02 | Fan-out + slow subscriber | Subscriber khác tiếp tục; backlog chậm được cô lập/alert |
+| SEL-01 | 100% selector match | Baseline throughput/latency recorded |
+| SEL-02 | 10% selector match | Unmatched messages retained/routed properly; oldest age metered |
+| SEL-03 | No matching consumer | Alert detects unowned backlog |
+| PRI-01 | Priorities 0/4/9 | Dispatch follows provider behavior; no preemption assumed |
+| PRI-02 | Sustained high-priority load | Low-priority starvation/latency measured |
+| PRI-03 | Split urgent/normal queues | Per-class fairness and SLAs met |
+| GRP-01 | N groups evenly spread over M consumers | Groups never processed concurrently violating invariants |
+| GRP-02 | Single hot group | Parallelism limit and oldest age identified |
+| GRP-03 | Owner consumer restart | Redelivery/reassignment works; side effects idempotent |
+| GRP-04 | Send `JMSXGroupSeq=-1` | Group ownership released per provider behavior |
+| FAN-01 | 1, 5, 20 subscribers | Delivery rate, CPU, egress, and storage measured |
+| FAN-02 | Durable subscriber offline | Backlog retained and delivered upon reconnect |
+| FAN-03 | Different selectors per subscription | Each subscriber receives only matching messages |
+| MIX-01 | Selector + priority + group | Routing and ordering contracts remain intact |
+| MIX-02 | Fan-out + slow subscriber | Other subscribers proceed; slow backlog isolated/alerted |
 
-Không đánh dấu PASS chỉ vì test không ném exception. Cần kiểm tra **message IDs, event IDs, counts, order/version, business effects, queue/subscription depth và latency**.
+Never mark PASS merely because no exception was thrown. Verify **message IDs, event IDs, counts, order/versions, business effects, queue/subscription depths, and latency**.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. Selector `tenant='acme'` không nhận message tenant=globex. Message có bị xóa không?**  
-Không. Với queue, message không match consumer selector vẫn có thể nằm trong queue để consumer phù hợp khác nhận. Nếu không có consumer phù hợp, backlog sẽ tồn tại.
+**1. Selector `tenant='acme'` skips `tenant=globex` messages. Are those messages deleted?**  
+No. On a queue, non-matching messages remain for other eligible consumers. If none match, backlog accumulates.
 
-**2. Có thể dùng JMS selector để lọc trường nested trong JSON body không?**  
-Không trực tiếp. Selector dựa trên JMS headers/properties; producer cần đưa trường cần lọc thành property hoặc định tuyến trước.
+**2. Can a JMS selector filter nested fields inside a JSON body?**  
+Not directly. Selectors inspect JMS headers/properties; producers must copy filterable fields to properties or route upstream.
 
-**3. Priority 9 có thể ngắt consumer đang xử lý priority 2 không?**  
-Không. Priority ảnh hưởng lựa chọn dispatch tiếp theo theo provider; không phải preemption của business handler.
+**3. Can a priority 9 message preempt a consumer currently processing a priority 2 message?**  
+No. Priority affects next-dispatch selection per provider, not preemption of active business handlers.
 
-**4. Vì sao 16 consumer nhưng throughput chỉ bằng 2 consumer?**  
-Có thể chỉ có 2 active group, một hot group, downstream bottleneck hoặc selector làm phần lớn consumer không có message phù hợp. Kiểm tra group distribution và consumer utilization.
+**4. Why might 16 consumers achieve only the throughput of 2 consumers?**  
+There may be only 2 active groups, one hot group, a downstream bottleneck, or selectors leaving most consumers with no eligible messages. Inspect group distribution and consumer utilization.
 
-**5. Topic có 10 durable subscribers, mỗi event match tất cả. Chi phí logic gần bao nhiêu delivery?**  
-Khoảng 10 delivery/subscription references cho một event; storage và CPU cụ thể tùy provider, persistence và consumer backlog.
+**5. A topic has 10 durable subscribers and every event matches all of them. Roughly how many logical deliveries occur per event?**  
+About 10 deliveries/subscription references per event; exact storage and CPU depend on provider, persistence, and consumer backlog.
 
-**6. Hai subscriber dùng cùng `JMSXGroupID` có được cùng một owner không?**  
-Không. Group ownership có scope queue/subscription; mỗi subscriber độc lập có thể xử lý group đó riêng.
+**6. Do two subscribers sharing `JMSXGroupID` share a single owner?**  
+No. Group ownership is scoped per queue/subscription; each independent subscriber can process that group separately.
 
-**7. Vì sao bật priority có thể làm message thường tăng tuổi dù consumer vẫn khỏe?**  
-High-priority arrivals có thể chiếm phần lớn dispatch capacity; JMS priority không bảo đảm weighted fairness.
+**7. Why can enabling priority age normal messages even when consumers are healthy?**  
+High-priority arrivals can saturate dispatch capacity; JMS priority does not guarantee weighted fairness.
 
-**8. Durable subscriber offline có ảnh hưởng broker disk không?**  
-Có thể. Message match subscription được giữ làm backlog theo persistence/retention policy, dù các subscriber khác đã nhận xong.
+**8. Can an offline durable subscriber impact broker disk?**  
+Yes. Matching messages accumulate as backlog per persistence/retention policies even while other subscribers keep up.
 
-**9. Khi nào nên tách queue thay vì tăng độ phức tạp selector?**  
-Khi tenant/class có SLA, quota, security, retention hoặc scaling độc lập; queue riêng làm boundary capacity rõ hơn.
+**9. When should you split queues instead of making selectors more complex?**  
+When tenants/classes need independent SLAs, quotas, security, retention, or scaling; separate queues establish cleaner capacity boundaries.
 
-**10. Vì sao cần đo p99 và oldest age cùng throughput?**  
-Throughput trung bình có thể tăng trong khi message priority thấp, unmatched tenant hoặc durable subscriber bị đói lâu; p99/age phát hiện phần bị bỏ lại.
+**10. Why measure p99 and oldest age alongside throughput?**  
+Average throughput can climb while low-priority messages, unmatched tenants, or stale durable subscribers starve; p99 and age catch what is left behind.
 
-## 16. Checklist thiết kế và vận hành
+## 16. Design and Operations Checklist
 
-- [ ] Selector chỉ dùng JMS headers/properties, property type/name được chuẩn hóa.
-- [ ] Có consumer coverage cho mọi selector; unmatched backlog có alert.
-- [ ] Selector expression đơn giản, được test với positive/negative cases.
-- [ ] Priority nằm trong 0–9, có quy tắc lớp urgency và fairness.
-- [ ] Đã kiểm tra provider có bật/áp dụng priority đúng kỳ vọng, nhất là Classic policy.
-- [ ] Có giám sát starvation và oldest age của priority thấp.
-- [ ] Group ID là aggregate key có phân bố tốt; không dùng một group toàn queue.
-- [ ] Đã đo active group count, hot key và consumer owner distribution.
-- [ ] Business handler không xử lý song song phá thứ tự sau dispatch.
-- [ ] Group close marker chỉ phát khi lifecycle thật sự kết thúc.
-- [ ] Topic subscriber được quản lý identity, selector và lifecycle.
-- [ ] Durable subscription có owner, retention và quy trình retire.
-- [ ] Fan-out được sizing theo số subscription match, payload, persistence và network egress.
-- [ ] Đã benchmark riêng từng tính năng và tổ hợp trên đúng broker/client version.
-- [ ] Có throughput, p95/p99, queue depth, oldest age, delivering, CPU/GC, I/O, disk và network metrics.
-- [ ] Có test restart, redelivery, duplicate, offline subscriber và slow consumer.
-- [ ] Không đánh đổi correctness/order/security chỉ để tăng messages/sec.
+- [ ] Selectors use only JMS headers/properties with standardized property names/types.
+- [ ] Every selector has consumer coverage; unmatched backlog is alerted.
+- [ ] Selector expressions are simple and tested with positive/negative cases.
+- [ ] Priorities lie within 0–9 with explicit urgency tiers and fairness rules.
+- [ ] Verified provider applies priority as expected, especially Classic policy settings.
+- [ ] Starvation and oldest age of low-priority messages are monitored.
+- [ ] Group IDs use well-distributed aggregate keys; never one group for the entire queue.
+- [ ] Active group count, hot keys, and consumer owner distribution are measured.
+- [ ] Business handlers do not break post-dispatch ordering via uncontrolled concurrency.
+- [ ] Group-close markers are emitted only when aggregate lifecycles truly end.
+- [ ] Topic subscriber identities, selectors, and lifecycles are managed.
+- [ ] Durable subscriptions have owners, retention limits, and retirement procedures.
+- [ ] Fan-out is sized for matching subscriptions, payloads, persistence, and network egress.
+- [ ] Features are benchmarked individually and combined on exact broker/client versions.
+- [ ] Metrics include throughput, p95/p99, queue depth, oldest age, delivering, CPU/GC, I/O, disk, and network.
+- [ ] Tested restart, redelivery, duplicates, offline subscribers, and slow consumers.
+- [ ] Never traded correctness, ordering, or security just to boost `messages/sec`.
 
-## 17. Kết luận
+## 17. Conclusion
 
-**Selector quyết định message nào đủ điều kiện tới consumer; priority ảnh hưởng thứ tự dispatch; message group ràng buộc consumer ownership theo khóa; topic fan-out nhân số subscription cần nhận event.** Mỗi tính năng giải quyết một nhu cầu riêng và tạo một loại chi phí riêng.
+**Selectors decide which messages are eligible for a consumer; priority influences dispatch order; message groups bind consumer ownership by key; topic fan-out multiplies subscriptions receiving an event.** Each mechanism solves a distinct problem and introduces a distinct cost.
 
-Muốn hiệu năng ổn định, hãy giữ selector đơn giản và có coverage, dùng priority có fairness, chọn group key phân tán nhưng giữ đúng aggregate order, quản lý durable subscriber và sizing fan-out theo storage/network thực tế. Benchmark phải đo **throughput cùng p95/p99, oldest-message age, backlog theo từng queue/subscription và tính đúng nghiệp vụ**. Một cấu hình nhanh hơn nhưng để message không match nằm vô hạn, group nóng bị nghẽn hoặc subscriber offline chiếm đầy đĩa là một cấu hình chưa đạt yêu cầu.
+For predictable performance, keep selectors simple and covered, pair priority with fairness, pick distributed group keys that match aggregate ordering, manage durable subscribers, and size fan-out for real storage/network capacity. Benchmarks must measure **throughput alongside p95/p99, oldest-message age, per-queue/subscription backlog, and business correctness**. A faster configuration that strands unmatched messages, chokes on a hot group, or fills disk via offline subscribers fails to meet production requirements.

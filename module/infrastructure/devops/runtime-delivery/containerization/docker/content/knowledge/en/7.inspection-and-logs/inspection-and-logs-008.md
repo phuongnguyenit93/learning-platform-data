@@ -1,85 +1,85 @@
-# Sao chép tệp kiểm tra bằng docker cp
+# Copying Diagnostic Files with `docker cp`
 
-Khi xử lý sự cố Docker, kỹ sư thường cần **lấy một file kết quả kiểm tra, file cấu hình hoặc log của ứng dụng từ container ra máy đang chạy Docker CLI** để xem, đối chiếu và gửi cho người phụ trách. Đôi khi ta cũng cần đưa một file kiểm thử nhỏ vào container để xác minh cách ứng dụng đọc cấu hình. Lệnh `docker cp` đáp ứng nhu cầu này mà không đòi hỏi phải cài thêm `scp` hay `ssh` vào image và có thể làm việc cả với **container đang chạy hoặc đã dừng**.
+When troubleshooting Docker issues, engineers frequently need to **copy a diagnostic output file, configuration file, or application log from a container to the machine running the Docker CLI** to inspect, compare, and share with owners. Sometimes you also need to copy a small test file into a container to verify how an application reads configuration. The `docker cp` command fulfills this need without requiring `scp` or `ssh` inside the image, and it works with both **running and stopped containers**.
 
-Bài này thuộc chương **Kiểm tra và nhật ký** của module Docker, nơi người học kết hợp Docker Engine, container, filesystem, volume, mạng và quy trình vận hành để tìm nguyên nhân lỗi bằng bằng chứng thực tế. Trọng tâm là sử dụng `docker cp` đúng hướng, đọc hiểu hành vi với tệp/thư mục, kiểm tra quyền truy cập và lựa chọn cách thu thập bằng chứng phù hợp.
+This lesson belongs to the **Inspection and Logs** chapter of the Docker module, where learners combine Docker Engine, containers, filesystems, volumes, networking, and operational procedures to find root causes using concrete evidence. The focus is on using `docker cp` in the right direction, understanding file/directory semantics, checking permissions, and choosing the right evidence-collection method.
 
-> **Phạm vi:** Các bài thực hành dùng Linux container `busybox:1.36`. Đa số lệnh Docker CLI dùng được trên Linux, macOS hoặc Windows có Docker Desktop; các lệnh thao tác thư mục ở host như `mkdir -p`, `tar` và `sha256sum` bên dưới là cú pháp Bash/Linux/WSL. Dùng đường dẫn phù hợp khi chạy PowerShell hoặc CMD.
+> **Scope:** The labs use the Linux container `busybox:1.36`. Most Docker CLI commands work on Linux, macOS, or Windows with Docker Desktop; host-side directory commands below such as `mkdir -p`, `tar`, and `sha256sum` use Bash/Linux/WSL syntax. Use the corresponding path syntax when running PowerShell or CMD.
 
-## 1. Docker cp làm được gì?
+## 1. What Can `docker cp` Do?
 
-`docker cp` (*copy*) sao chép **file hoặc thư mục** theo hai chiều:
+`docker cp` (*copy*) copies **files or directories** in either direction:
 
-1. **Container → máy chạy Docker CLI:** lấy log, report, file cấu hình hoặc artifact kiểm thử.
-2. **Máy chạy Docker CLI → container:** đưa file cấu hình mẫu, script hỗ trợ chẩn đoán hoặc dữ liệu test vào filesystem của một container đã tồn tại.
+1. **Container → Docker CLI machine:** retrieve logs, reports, config files, or test artifacts.
+2. **Docker CLI machine → container:** place sample config files, diagnostic helper scripts, or test data into an existing container's filesystem.
 
 ```mermaid
 flowchart LR
-    L["Máy chạy Docker CLI<br/>./results/check.txt"] <-->|"docker cp"| D["Docker Engine API"]
-    D <-->|"truy cập filesystem container"| C["Container<br/>/work/check.txt"]
-    D -. "Docker context có thể kết nối từ xa" .-> R["Engine tại máy khác hoặc Docker Desktop VM"]
+    L["Docker CLI machine<br/>./results/check.txt"] <-->|"docker cp"| D["Docker Engine API"]
+    D <-->|"accesses container filesystem"| C["Container<br/>/work/check.txt"]
+    D -. "Docker context may connect remotely" .-> R["Engine on another host or Docker Desktop VM"]
 ```
 
-**Lưu ý:** Đường dẫn file *local* là đường dẫn tại nơi **Docker CLI được gọi**. Khi context trỏ tới một Docker daemon trên máy khác, `docker cp` vẫn sao chép giữa **máy có CLI** và container trên Engine đích thông qua Docker API. Không mặc định hiểu đường dẫn `./results` là thư mục trên server remote.
+**Note:** *Local* file paths resolve on the machine where the **Docker CLI is invoked**. When a context points to a Docker daemon on a remote host, `docker cp` still copies between the **CLI machine** and the container on the target Engine via the Docker API. Never assume `./results` refers to a folder on the remote server.
 
-So sánh nhanh với những thao tác thường đi cùng:
+Quick comparison with related mechanisms:
 
-| Lệnh/cơ chế | Vai trò | Khi nên dùng |
+| Command / Mechanism | Role | When to Use |
 | --- | --- | --- |
-| `docker cp` | Sao chép tệp/thư mục giữa local CLI và container hiện có | Thu thập bằng chứng, thử file cấu hình, lấy report nhỏ |
-| `docker exec` | Chạy lệnh **trong container đang chạy** | Đọc file bằng `cat`, tính checksum, kiểm tra tiến trình |
-| `docker logs` | Đọc stdout/stderr do logging driver ghi nhận | Xem log ứng dụng ghi ra console |
-| `docker inspect` | Đọc metadata và cấu hình container | Xác minh đường dẫn mount, trạng thái, image, logging driver |
-| `COPY` trong Dockerfile | Thêm file vào **image trong lúc build** | Đóng gói chương trình và tài nguyên cố định của image |
-| Bind mount / Docker volume | Gắn storage cho container sử dụng và lưu bền vững | File cần cập nhật thường xuyên, dữ liệu cần tồn tại sau recreate |
+| `docker cp` | Copy files/directories between local CLI and an existing container | Gathering evidence, testing config files, fetching small reports |
+| `docker exec` | Run commands **inside a running container** | Reading files via `cat`, computing checksums, checking processes |
+| `docker logs` | Read stdout/stderr captured by the logging driver | Viewing console logs emitted by the application |
+| `docker inspect` | Read container metadata and configuration | Verifying mount paths, state, image, logging driver |
+| `COPY` in Dockerfile | Add files into an **image during build** | Packaging application code and immutable image assets |
+| Bind mount / Docker volume | Attach persistent or shared storage to containers | Files edited frequently, data that must survive recreate |
 
-`docker cp` thao tác với **filesystem của một container cụ thể**; nó không tự thay đổi image gốc hoặc Dockerfile. Nếu container bị xóa và tạo lại từ image cũ, những thay đổi chỉ nằm trong writable layer của container cũ sẽ không đi theo container mới.
+`docker cp` operates on a **specific container's filesystem**; it does not modify the source image or Dockerfile. If the container is removed and recreated from the old image, changes written only into the old container's writable layer do not carry over to the new container.
 
-## 2. Cú pháp và cách nhận biết đường dẫn
+## 2. Syntax and Path Resolution
 
-### 2.1. Sao chép hai chiều
+### 2.1. Bidirectional Copy
 
 ```bash
-# Từ container ra máy có CLI
-docker cp CONTAINER:/duong/dan/trong/container ./duong-dan-tren-host
+# From container to the CLI machine
+docker cp CONTAINER:/path/in/container ./path-on-host
 
-# Từ máy có CLI vào container
-docker cp ./tep-tren-host CONTAINER:/duong/dan/trong/container
+# From the CLI machine into container
+docker cp ./file-on-host CONTAINER:/path/in/container
 ```
 
-Có thể dùng tên container hoặc ID container; `docker container cp` là cách viết đầy đủ của `docker cp`.
+You can specify either a container name or container ID; `docker container cp` is the full subcommand form of `docker cp`.
 
 ```text
 docker cp [OPTIONS] CONTAINER:SRC_PATH DEST_PATH
 docker cp [OPTIONS] SRC_PATH CONTAINER:DEST_PATH
 ```
 
-Các quy tắc:
+Rules:
 
-- **`CONTAINER:PATH`** biểu thị path ở trong container; dấu hai chấm `:` phân định tên container và đường dẫn.
-- Path của container được tính từ root filesystem `/`. Có thể viết `demo:/tmp/result.txt` hoặc `demo:tmp/result.txt`; trong thực hành nên luôn viết dấu `/` để dễ hiểu.
-- Path local có thể là đường dẫn tuyệt đối hoặc tương đối với thư mục hiện tại của terminal chạy Docker CLI.
-- Khi tên file local chứa dấu `:`, viết đường dẫn tường minh bằng `./` hoặc path tuyệt đối để tránh bị phân tích thành `CONTAINER:PATH`.
-- Với đường dẫn Windows dạng `C:\...`, hãy dùng đường dẫn theo terminal và Docker context đang sử dụng; đừng ghép cú pháp đường dẫn Linux và Windows tùy ý.
-- **Container có thể đang chạy hoặc đã dừng**. Điều kiện quan trọng là đối tượng container vẫn còn tồn tại; `docker rm` đã xóa nó thì không thể lấy file từ container đó nữa.
+- **`CONTAINER:PATH`** denotes a path inside the container; the colon `:` separates container name and path.
+- Container paths resolve from the root filesystem `/`. You can write `demo:/tmp/result.txt` or `demo:tmp/result.txt`; in practice, always include the leading `/` for clarity.
+- Local paths can be absolute or relative to the current directory of the terminal running the Docker CLI.
+- If a local filename contains `:`, specify it explicitly with `./` or an absolute path so it is not parsed as `CONTAINER:PATH`.
+- For Windows paths like `C:\...`, match the terminal and Docker context you are using; do not mix Linux and Windows path conventions arbitrarily.
+- **The container can be running or stopped.** The key requirement is that the container object still exists; once `docker rm` deletes it, you can no longer copy files from it.
 
-### 2.2. Những trường hợp thường gặp
+### 2.2. Common Usage Patterns
 
-| Mục đích | Lệnh mẫu | Kết quả |
+| Goal | Sample Command | Result |
 | --- | --- | --- |
-| Lấy một report | `docker cp app:/work/report.txt ./report.txt` | File `report.txt` ở local |
-| Lấy file vào thư mục đã có | `docker cp app:/work/report.txt ./reports/` | `./reports/report.txt` |
-| Đưa config vào container | `docker cp ./test.json app:/work/test.json` | File tại `/work/test.json` của container |
-| Sao chép toàn bộ thư mục | `docker cp app:/work/reports ./backup/` | Nếu `./backup/` có sẵn, nhận `./backup/reports` |
-| Sao chép **nội dung** thư mục | `docker cp app:/work/reports/. ./backup/` | Đặt các mục nằm trong `reports` trực tiếp vào `./backup` |
+| Retrieve one report | `docker cp app:/work/report.txt ./report.txt` | Local file `report.txt` |
+| Copy file into existing directory | `docker cp app:/work/report.txt ./reports/` | `./reports/report.txt` |
+| Push config into container | `docker cp ./test.json app:/work/test.json` | File at `/work/test.json` in container |
+| Copy entire directory | `docker cp app:/work/reports ./backup/` | If `./backup/` exists, creates `./backup/reports` |
+| Copy **contents** of directory | `docker cp app:/work/reports/. ./backup/` | Places items inside `reports` directly into `./backup` |
 
-Trước khi chạy các ví dụ có đích kết thúc bằng `/`, phải bảo đảm thư mục đích thực sự đã tồn tại. `docker cp` **không tự tạo mọi thư mục cha**.
+Before running commands whose destination ends with `/`, ensure the destination directory already exists. `docker cp` **does not automatically create missing parent directories**.
 
-## 3. Thực hành đầy đủ: từ container ra host rồi sao chép lại
+## 3. Full Lab: Copying Out to Host and Back Again
 
-Bài thực hành dưới đây chỉ tạo một container BusyBox riêng và các file kiểm thử giả lập. Không chạm vào dữ liệu production.
+The lab below creates an isolated BusyBox container and synthetic test files. Never touch production data.
 
-### Bước 1 — Tạo container đang chạy và một file báo cáo
+### Step 1 — Create a Running Container and a Report File
 
 ```bash
 docker run -d --name docker-cp-lab busybox:1.36 sleep 3600
@@ -88,47 +88,47 @@ docker exec docker-cp-lab sh -c 'echo result=ok > /work/reports/check.txt'
 docker exec docker-cp-lab cat /work/reports/check.txt
 ```
 
-Dòng cuối kỳ vọng in:
+Expected final output:
 
 ```text
 result=ok
 ```
 
-Lệnh `docker exec` chỉ để **tạo nguồn dữ liệu có thể kiểm chứng**. `docker cp` không đòi hỏi container phải cài `cat`, `tar` hoặc bất kỳ công cụ sao chép riêng nào.
+`docker exec` is used here solely to **create verifiable source data**. `docker cp` does not require the container to have `cat`, `tar`, or any copy utilities installed.
 
-### Bước 2 — Chép file kiểm tra ra host
+### Step 2 — Copy the Check File to the Host
 
 ```bash
 docker cp docker-cp-lab:/work/reports/check.txt ./check-from-container.txt
 ```
 
-Đây là chiều **container → local**. Sau lệnh, terminal đang đứng trong thư mục nào thì file `check-from-container.txt` được tạo ở thư mục đó (nếu có quyền ghi). Kiểm tra nội dung:
+This copies **container → local**. After running, `check-from-container.txt` is created in the terminal's current directory (assuming write permission). Verify its contents:
 
 ```bash
 cat ./check-from-container.txt
 ```
 
-Với PowerShell, có thể dùng `Get-Content .\check-from-container.txt` để xem nội dung thay cho `cat` trên Bash.
+In PowerShell, use `Get-Content .\check-from-container.txt` instead of Bash `cat`.
 
-### Bước 3 — Chép một file local ngược vào container
+### Step 3 — Copy a Local File Back into the Container
 
 ```bash
 docker cp ./check-from-container.txt docker-cp-lab:/work/reports/roundtrip.txt
 docker exec docker-cp-lab cat /work/reports/roundtrip.txt
 ```
 
-Đây là chiều **local → container**. Đích `/work/reports` đã tồn tại từ bước 1, nên Docker có thể tạo file `roundtrip.txt`. Nội dung kỳ vọng vẫn là `result=ok`.
+This copies **local → container**. Because `/work/reports` already exists from Step 1, Docker creates `roundtrip.txt`. Expected content remains `result=ok`.
 
-Muốn chắc chắn byte không bị thay đổi khi sao chép, có thể đối chiếu SHA-256:
+To guarantee no bytes changed during copy, compare SHA-256 hashes:
 
 ```bash
 sha256sum ./check-from-container.txt
 docker exec docker-cp-lab sha256sum /work/reports/roundtrip.txt
 ```
 
-Hai mã hash phải giống nhau nếu nội dung giống hệt. Các hệ Windows có thể kiểm tra file host bằng `Get-FileHash -Algorithm SHA256 .\check-from-container.txt`. Việc kiểm tra hash đặc biệt hữu ích với file nhị phân, report lớn hoặc artifact cần lưu làm bằng chứng.
+Both hashes must match if contents are identical. On Windows, check the host file with `Get-FileHash -Algorithm SHA256 .\check-from-container.txt`. Verifying hashes is especially useful for binary files, large reports, or forensic artifacts.
 
-### Bước 4 — Thử chép từ container đã dừng
+### Step 4 — Test Copying from a Stopped Container
 
 ```bash
 docker stop docker-cp-lab
@@ -136,235 +136,235 @@ docker ps -a --filter name=docker-cp-lab
 docker cp docker-cp-lab:/work/reports/check.txt ./check-from-stopped.txt
 ```
 
-Container đã `exited` nhưng chưa bị xóa; `docker cp` vẫn có thể sao chép file nằm trong filesystem của nó. Đây là công cụ rất hữu ích khi ứng dụng crash: `docker exec` không chạy được trong container đã dừng, còn `docker cp` vẫn có thể lấy log file, cấu hình hoặc crash artifact nếu file đó còn tồn tại và có thể truy cập.
+The container is `exited` yet not removed; `docker cp` can still extract files from its filesystem. This is invaluable after an app crash: `docker exec` cannot run inside a stopped container, whereas `docker cp` can still retrieve log files, configs, or crash dumps as long as those files exist and are accessible.
 
-Sau khi lưu đủ bằng chứng, dọn container demo:
+Once you have collected the evidence, clean up the demo container:
 
 ```bash
 docker rm docker-cp-lab
 ```
 
-Giữ hoặc xóa các file host `check-from-container.txt` và `check-from-stopped.txt` theo nhu cầu bài tập; Docker không tự xóa file đã được sao chép ra ngoài.
+Keep or remove the host files `check-from-container.txt` and `check-from-stopped.txt` as needed for the exercise; Docker does not delete files already copied out.
 
-## 4. Quy tắc sao chép file và thư mục: dễ nhầm nhất
+## 4. File and Directory Copy Rules: Most Common Pitfalls
 
-Sự tồn tại của đường dẫn đích, loại đối tượng nguồn và hậu tố `/.` ở cuối đường dẫn thư mục nguồn quyết định Docker đặt dữ liệu vào đâu. Thay vì đoán, hãy kiểm tra cây thư mục đích trước khi sao chép.
+Whether the destination path exists, whether the source is a file or directory, and whether a trailing `/.` is appended to a directory source determine where Docker places files. Always verify the target tree beforehand instead of guessing.
 
-### 4.1. Nguồn là file
+### 4.1. Source Is a File
 
-Giả sử nguồn `docker-cp-lab:/work/reports/check.txt` là file:
+Suppose the source `docker-cp-lab:/work/reports/check.txt` is a file:
 
-| Đích local | Hành vi |
+| Local Destination | Behavior |
 | --- | --- |
-| `./result.txt` chưa tồn tại, thư mục cha đã có | Tạo file mới `result.txt` |
-| `./result.txt` đã là file | **Ghi đè** nội dung file đích |
-| `./backup/` đã là thư mục | Đặt file vào `./backup/check.txt` |
-| `./missing/` chưa tồn tại, kết thúc bằng `/` | **Lỗi**, vì yêu cầu đích là thư mục có sẵn |
-| `./missing/sub/result.txt` và `./missing` chưa có | **Lỗi**, vì Docker không tạo các thư mục cha còn thiếu |
+| `./result.txt` does not exist, parent directory exists | Creates new file `result.txt` |
+| `./result.txt` is an existing file | **Overwrites** the destination file |
+| `./backup/` is an existing directory | Places file at `./backup/check.txt` |
+| `./missing/` does not exist, ends with `/` | **Error**, because trailing `/` requires an existing directory |
+| `./missing/sub/result.txt` and `./missing` do not exist | **Error**, because Docker does not create missing parent directories |
 
-**Không sao chép file kiểm thử vào đường dẫn chứa dữ liệu quan trọng mà không kiểm tra trước:** `docker cp` có thể ghi đè file cùng tên ở đích. Cần tạo một thư mục riêng cho bằng chứng.
+**Never copy test files into paths holding important data without checking first:** `docker cp` silently overwrites files with matching names at the destination. Create a dedicated directory for collected evidence.
 
-### 4.2. Nguồn là thư mục
+### 4.2. Source Is a Directory
 
-Giả sử trong container có:
+Suppose the container has:
 
 ```text
 /work/reports/
 └── check.txt
 ```
 
-Khi đích là **thư mục đã tồn tại**, hai lệnh khác nhau:
+When the destination is an **existing directory**, two commands behave differently:
 
 ```bash
-# Chép cả thư mục reports vào trong thư mục backup có sẵn
+# Copies the reports directory itself into the existing backup directory
 docker cp docker-cp-lab:/work/reports ./backup/
 
-# Chép các mục BÊN TRONG reports vào backup
+# Copies items INSIDE reports into backup
 docker cp docker-cp-lab:/work/reports/. ./backup/
 ```
 
-Kết quả:
+Results:
 
 ```text
-# Lệnh 1:
+# Command 1:
 ./backup/reports/check.txt
 
-# Lệnh 2:
+# Command 2:
 ./backup/check.txt
 ```
 
-Các lệnh này minh họa quy tắc đường dẫn, **không cần chạy sau khi đã xóa `docker-cp-lab` ở mục 3**. Nếu muốn thử, hãy tạo lại container và thư mục chứa file như bước 1, đồng thời tạo sẵn thư mục local `backup`.
+These commands illustrate path rules and **cannot run after `docker-cp-lab` was removed in Section 3**. To test them, recreate the container and file as in Step 1 and create a local `backup` directory first.
 
-Với nguồn là thư mục và đích **chưa có** nhưng thư mục cha đã có, Docker tạo thư mục đích và chép **nội dung** nguồn vào đó. Nếu đích đã là file thì không thể sao chép cả thư mục vào file, nên lệnh báo lỗi.
+When the source is a directory and the destination **does not exist** (while its parent does), Docker creates the destination directory and copies the source's **contents** into it. If the destination is already a file, copying a directory into a file fails with an error.
 
-> **Quy tắc cần nhớ:** `/.` ở **cuối đường dẫn nguồn là thư mục** có nghĩa “chỉ chép nội dung bên trong”. Dấu `/` cuối đường dẫn một mình không thể thay cho `/.`.
+> **Rule to remember:** `/.` at the **end of a directory source path** means "copy only the contents inside." A trailing `/` alone is not equivalent to `/.`.
 
-## 5. Quyền sở hữu, quyền truy cập và symbolic link
+## 5. Ownership, Permissions, and Symbolic Links
 
-### 5.1. UID, GID và mode của file
+### 5.1. File UID, GID, and Mode
 
-Mặc định, `docker cp` sao chép đệ quy đối với thư mục và cố gắng bảo toàn permissions, nhưng **quyền sở hữu được gán theo phía đích**:
+By default, `docker cp` copies directories recursively and tries to preserve permissions, while **ownership is assigned according to the destination side**:
 
-- **Local → container:** file mới thường mang UID/GID của `root` ở phía container.
-- **Container → local:** file mới thường mang UID/GID của người chạy `docker cp` tại local.
-- Cờ `-a`/`--archive` cố gắng **giữ UID/GID theo nguồn** thay vì mặc định theo đích; kết quả có thể còn phụ thuộc quyền, user namespace, rootless Docker và filesystem.
+- **Local → container:** new files typically receive `root` UID/GID on the container side.
+- **Container → local:** new files typically receive the UID/GID of the local user running `docker cp`.
+- The `-a`/`--archive` flag attempts to **preserve source UID/GID** instead of defaulting to the destination; exact results still depend on permissions, user namespaces, rootless Docker, and filesystem behavior.
 
-Ví dụ:
+Examples:
 
 ```bash
 docker cp -a docker-cp-lab:/work/reports/check.txt ./check-preserve-owner.txt
 docker cp -a ./check-from-container.txt docker-cp-lab:/work/reports/preserved.txt
 ```
 
-**Cẩn trọng:** Những lệnh trên đòi hỏi container demo còn tồn tại. Đặt quyền sở hữu theo UID/GID nguồn có thể khiến ứng dụng chạy user không phải root không đọc/ghi được file; giữ nguyên owner không phải lúc nào cũng đúng với mục tiêu vận hành. Kiểm tra bằng `ls -ln` hoặc `stat` trên Linux; với Docker Desktop và host Windows/macOS, quyền sở hữu hiển thị có thể chịu ảnh hưởng của lớp filesystem và cơ chế chia sẻ file.
+**Caution:** these commands require the demo container to still exist. Keeping source UID/GID ownership can prevent a non-root app user from reading/writing copied files, so preserving owner is not always operationally desirable. Inspect ownership with `ls -ln` or `stat` on Linux; on Docker Desktop with Windows/macOS hosts, displayed ownership can be affected by file-sharing layers.
 
-### 5.2. Symbolic link và -L
+### 5.2. Symbolic Links and `-L`
 
-Mặc định, nếu `SRC_PATH` là symbolic link, Docker sao chép **liên kết**, không tự sao chép nội dung file mà liên kết trỏ tới. Khi muốn **theo liên kết ở đường dẫn nguồn**, dùng:
+By default, when `SRC_PATH` is a symbolic link, Docker copies the **link itself**, not the target file's contents. To **follow symlinks in the source path**, use:
 
 ```bash
 docker cp -L docker-cp-lab:/work/current-report.txt ./actual-report.txt
 ```
 
-Ví dụ giả định `/work/current-report.txt` là symlink dẫn tới file thật. Trước khi dùng `-L`, kiểm tra liên kết trỏ đến đâu để tránh vô tình đọc dữ liệu ngoài phạm vi mong muốn. Việc sao chép một thư mục chứa symlink cũng cần phân biệt **file liên kết** với **file đích của liên kết** khi kiểm tra kết quả.
+This example assumes `/work/current-report.txt` is a symlink pointing to an actual file. Before using `-L`, inspect where the symlink points to avoid inadvertently reading unintended data. When copying directories containing symlinks, distinguish **link files** from **target files** during verification.
 
-## 6. Sao chép bằng luồng tar qua stdin/stdout
+## 6. Copying via Tar Streams Through `stdin`/`stdout`
 
-Ngoài đường dẫn thông thường, `docker cp` hỗ trợ ký hiệu `-` để làm việc với **luồng tar archive**:
+Besides standard paths, `docker cp` supports `-` to work with **tar archive streams**:
 
-- `docker cp CONTAINER:SOURCE -`: ghi archive tar ra **stdout**.
-- `docker cp - CONTAINER:DEST_DIR`: đọc archive tar từ **stdin** và giải nén vào thư mục đích trong container.
+- `docker cp CONTAINER:SOURCE -`: writes a tar archive to **stdout**.
+- `docker cp - CONTAINER:DEST_DIR`: reads a tar archive from **stdin** and extracts it into the target container directory.
 
-Trên Bash/Linux/WSL, có thể liệt kê thành phần archive mà không ghi ra đĩa:
+On Bash/Linux/WSL, you can list archive contents without writing to disk:
 
 ```bash
 docker cp docker-cp-lab:/work/reports - | tar -tf -
 ```
 
-Để đưa nhiều file local trong thư mục `./samples` vào `/work/reports` đã tồn tại:
+To pack multiple local files from `./samples` into existing `/work/reports`:
 
 ```bash
 tar -cf - -C ./samples . | docker cp - docker-cp-lab:/work/reports
 ```
 
-Những lệnh này cần tạo container và các thư mục trước, cùng công cụ `tar` trên máy local. **Đường dẫn đích trong container phải là thư mục** khi Docker đọc tar từ stdin.
+These commands require the container and directories to exist beforehand, along with `tar` on the local host. **The container destination path must be a directory** when Docker reads tar from stdin.
 
-Một ví dụ lấy một file để lọc nội dung:
+Example extracting a single file to filter its content:
 
 ```bash
 docker cp docker-cp-lab:/work/reports/check.txt - | tar -xOf -
 ```
 
-`docker cp ... -` **không xuất ra text thô của file**. Nó xuất archive tar; vì thế không nối trực tiếp vào `grep` hoặc lưu ra `.txt` mà quên giải nén. Khi ghi tar ra file trên Windows PowerShell phiên bản cũ, thao tác redirection binary có thể làm sai byte; nên dùng terminal hỗ trợ luồng binary an toàn hoặc công cụ tar thích hợp.
+`docker cp ... -` **does not output plain raw file text**. It outputs a tar archive, so do not pipe it directly into `grep` or save it as `.txt` without extracting. On older Windows PowerShell versions, binary redirection can corrupt byte streams; use a terminal supporting binary-safe pipes or proper tar tooling.
 
-**Bảo mật khi giải nén:** Archive lấy từ một container chưa đáng tin cậy có thể chứa tên file, quyền và symlink không mong muốn. Xem danh sách với `tar -tf -`, chỉ giải nén vào thư mục cách ly và kiểm tra đường dẫn để tránh ghi đè hoặc tạo file sai vị trí.
+**Extraction security:** Archives copied from untrusted containers may contain unexpected filenames, permissions, or symlinks. Inspect entries with `tar -tf -`, extract only into isolated directories, and check paths to prevent overwriting or writing files outside the intended folder.
 
-## 7. Khi nào docker cp phù hợp và khi nào nên dùng cơ chế khác?
+## 7. When Is `docker cp` Appropriate vs. Other Mechanisms?
 
-### 7.1. Thu thập log hoặc file kiểm tra sau lỗi
+### 7.1. Collecting Logs or Diagnostic Files After a Failure
 
-Giả sử ứng dụng viết log ở `/var/log/myapp/diagnostic.log` bên trong filesystem container. Nếu container đã dừng:
+Suppose an application writes logs to `/var/log/myapp/diagnostic.log` inside the container filesystem. If the container has stopped:
 
 ```bash
 docker ps -a
 docker cp failed-app:/var/log/myapp/diagnostic.log ./diagnostic.log
 ```
 
-Lệnh chỉ có tác dụng nếu container `failed-app` vẫn còn và file thực sự tồn tại ở đường dẫn đó. Khi ứng dụng ghi log ra **stdout/stderr**, `docker logs failed-app` thường phù hợp hơn. Không nên đoán mọi log của Docker đều nằm trong `/var/log` của container: logging driver có thể lưu và chuyển log ở tầng Docker Engine.
+This works only if `failed-app` still exists and the file is present at that path. When apps log to **stdout/stderr**, `docker logs failed-app` is usually more appropriate. Never assume all Docker logs live inside `/var/log` in the container: logging drivers handle and store console streams at the Docker Engine layer.
 
-### 7.2. Đọc file khi không có shell trong image
+### 7.2. Reading Files When the Image Has No Shell
 
-Một image tối giản hoặc distroless có thể không có `sh`, `cat` hay `tar`, nên `docker exec CONTAINER sh` thất bại. Nếu biết đúng đường dẫn, `docker cp` có thể lấy file ra để đọc bằng công cụ **ở host**, miễn container và file còn truy cập được.
+A minimal or distroless image may omit `sh`, `cat`, and `tar`, causing `docker exec CONTAINER sh` to fail. If you know the exact path, `docker cp` can extract the file so you can read it using **host tools**, as long as the container and file remain accessible.
 
-Trường hợp này rất hữu ích khi kiểm tra cấu hình không nhạy cảm hoặc report do ứng dụng xuất ra. Đừng thêm shell/debug tools vào image production chỉ để thực hiện một lần sao chép file.
+This is very handy for inspecting non-sensitive configs or application-generated reports. Never add shells or debug tools to production images just to copy out a file once.
 
-### 7.3. Sao chép file không thay thế volume hoặc bind mount
+### 7.3. Copying Files Does Not Replace Volumes or Bind Mounts
 
-`docker cp` là thao tác **một lần**: sau khi copy, việc sửa file phía host không tự thay đổi bản đã chép vào container, và ngược lại. Với dữ liệu cần dùng lâu dài:
+`docker cp` is a **one-time** operation: afterward, editing the host file does not update the copy inside the container, and vice versa. For ongoing or durable data:
 
-| Nhu cầu | Cơ chế phù hợp hơn |
+| Need | Better Mechanism |
 | --- | --- |
-| Đưa code và file tĩnh cố định vào image | Dockerfile `COPY` + build image |
-| Chia sẻ thư mục host với container trong phát triển | Bind mount |
-| Dữ liệu ứng dụng tồn tại sau khi xóa/recreate container | Named volume hoặc storage bền vững phù hợp |
-| Cấp file chứa secret trong hệ triển khai hỗ trợ | Secret/config management với quyền phù hợp |
-| Sao lưu một volume | Quy trình backup volume có tính nhất quán và kiểm tra restore |
-| Lấy một file lỗi cụ thể để điều tra | `docker cp` |
+| Bake code and static assets into the image | Dockerfile `COPY` + image build |
+| Share host folder with container during development | Bind mount |
+| Persist application data across container deletion/recreation | Named volume or appropriate persistent storage |
+| Provide secret files in supported orchestrators/runtimes | Secret/config management with tight permissions |
+| Back up a volume | Consistent volume backup procedure with tested restore |
+| Extract one specific file from a failed container | `docker cp` |
 
-Nếu container có mount ở `/data`, nên xem `docker inspect` trường `Mounts` để biết dữ liệu nằm trên volume hay bind mount. `docker cp` **không phải công cụ sao lưu dữ liệu volume đáng tin cậy**: Docker có những giới hạn khi sao chép từ một số mount do người dùng tạo, đường dẫn đặc biệt hoặc pseudo filesystem như `/proc`, `/sys`, `/dev` và `tmpfs`. Với dữ liệu cần sao lưu nhất quán, hãy dùng phương án backup dành cho volume và cơ sở dữ liệu tương ứng.
+If a container mounts `/data`, inspect `Mounts` via `docker inspect` to see whether the data resides in a volume or bind mount. `docker cp` **is not a reliable volume backup tool**: Docker has limitations copying from certain user-created mounts, special paths, or pseudo-filesystems such as `/proc`, `/sys`, `/dev`, and `tmpfs`. For consistent backups, use procedures built specifically for your volumes and databases.
 
 ### 7.4. Docker Compose
 
-Nếu đang quản lý ứng dụng nhiều service bằng Compose, có lệnh tương đương nhận **tên service**:
+When managing multi-service apps with Compose, the equivalent subcommand accepts a **service name**:
 
 ```bash
 docker compose cp api:/app/reports/check.txt ./check.txt
 docker compose cp ./test-config.json api:/app/config/test-config.json
 ```
 
-Ví dụ giả định service `api` và các đường dẫn đã tồn tại phù hợp. Khi một service có nhiều replica, tùy chọn `--index` giúp chọn instance cần sao chép. `docker cp` thông thường nhận **tên hoặc ID container cụ thể**, nên cần phân biệt tên service Compose với tên container thực tế.
+This assumes service `api` and those paths exist appropriately. When a service has multiple replicas, `--index` selects which instance to copy from/to. Regular `docker cp` expects a **specific container name or ID**, so distinguish Compose service names from actual container names.
 
-## 8. Xử lý lỗi và giới hạn thường gặp
+## 8. Troubleshooting Common Errors and Limitations
 
-| Hiện tượng | Nguyên nhân đáng kiểm tra | Hướng xử lý |
+| Symptom | Likely Causes to Check | Resolution |
 | --- | --- | --- |
-| `No such container` | Sai tên/ID; container đã bị xóa; đang dùng Docker context khác | `docker ps -a`, `docker context show` |
-| `Could not find the file ... in container` | Đường dẫn bên trong container sai hoặc file không tồn tại | Kiểm tra path, image, biến cấu hình và nơi ứng dụng thực sự ghi |
-| `No such file or directory` ở host | File nguồn local không tồn tại, thư mục cha của đích chưa có | Kiểm tra thư mục terminal, chuẩn bị thư mục đích |
-| `destination directory must exist` | Đích có dấu `/` nhưng chưa phải thư mục hiện hữu | Tạo thư mục đích trước khi copy |
-| File vào nhầm `backup/reports` thay vì `backup` | Chép thư mục nguồn không có hậu tố `/.` | Dùng đúng cấu trúc đường dẫn; kiểm tra cây file trước/sau |
-| File bị ghi đè | File cùng tên đã có ở đích | Chọn tên file khác, tạo thư mục riêng, sao lưu đích trước |
-| `permission denied` | Quyền của local/Engine hoặc đích; filesystem chỉ đọc; user namespace | Kiểm tra `docker info`, quyền, UID/GID, mount và loại filesystem |
-| File trong container có owner `root` | Mặc định copy vào container đặt owner theo phía đích | Kiểm tra user chạy ứng dụng, điều chỉnh owner bằng quy trình phù hợp hoặc `-a` khi có chủ đích |
-| Symlink được chép thay vì nội dung đích | Mặc định không follow symlink ở nguồn | Kiểm tra `readlink`, cân nhắc `-L` |
-| File host có nội dung tar khó đọc | Dùng `docker cp ... -` và xem stdout như text | Pipe qua `tar` để đọc/extract archive |
-| Copy ở Docker context remote không thấy file mong đợi | Hiểu nhầm path local là path trên server Engine | Xác nhận file nằm tại máy chạy CLI và context đúng |
-| Không lấy được `/proc` hoặc mount đặc biệt | Một số pseudo filesystem, tmpfs, user mounts bị giới hạn | Dùng cách kiểm tra thích hợp, chẳng hạn `docker exec` + công cụ đọc/tar khi hỗ trợ |
+| `No such container` | Wrong name/ID; container removed; wrong Docker context | `docker ps -a`, `docker context show` |
+| `Could not find the file ... in container` | Wrong path inside container or file not yet created | Verify path, image contents, config, and where app actually writes |
+| `No such file or directory` on host | Local source missing, or destination parent folder missing | Check current terminal directory and create destination parent |
+| `destination directory must exist` | Destination ends in `/` yet is not an existing directory | Create target directory before copying |
+| Files landed in `backup/reports` instead of `backup` | Copied directory source without trailing `/.` | Use trailing `/.` when appropriate; check tree before/after |
+| File was overwritten | File with same name already existed at destination | Pick a distinct name, use a clean folder, back up target first |
+| `permission denied` | Local/Engine/destination permissions, read-only FS, user namespace | Check `docker info`, permissions, UID/GID, mounts, filesystem type |
+| File inside container is owned by `root` | Local → container defaults ownership to destination (`root`) | Check app user, adjust ownership via proper workflow or `-a` intentionally |
+| Symlink copied instead of target file | Default does not dereference source symlinks | Inspect with `readlink`; consider `-L` |
+| Host file shows garbled tar bytes | Used `docker cp ... -` and treated stdout as plain text | Pipe through `tar` to list or extract archive |
+| Remote Docker context copy missing expected file | Confused local path with path on Engine server | Verify file resides on the CLI machine and context is right |
+| Cannot copy `/proc` or special mounts | Pseudo-filesystems, tmpfs, and certain mounts are restricted | Use another method, e.g., `docker exec` with reader/tar if available |
 
-Để định vị lỗi, nên đi theo thứ tự: **đúng Docker context → đúng container → đúng path nguồn → đúng loại đích (file/thư mục) → đủ quyền → kiểm tra nội dung sau copy**. Cách này giúp tránh can thiệp vào image hoặc Dockerfile khi vấn đề thực ra chỉ là đường dẫn.
+To isolate errors quickly, follow this order: **right Docker context → right container → right source path → right destination type (file vs. dir) → sufficient permissions → verify copied contents**. This avoids rebuilding images or editing Dockerfiles when the issue is simply a path mismatch.
 
-## 9. Bảo vệ bằng chứng và dữ liệu nhạy cảm
+## 9. Protecting Evidence and Sensitive Data
 
-Một file được đưa ra khỏi container có thể chứa **token, password, dữ liệu khách hàng, thông tin nội bộ, địa chỉ dịch vụ và đường dẫn hệ thống**. Trước khi lưu hoặc gửi file:
+Files extracted from a container may contain **tokens, passwords, customer data, internal details, service addresses, and system paths**. Before storing or sharing them:
 
-1. Xác định đây là file nào, nguồn ở container/Engine nào và thời điểm thu thập.
-2. Ưu tiên sao chép **đúng file cần điều tra**; tránh copy toàn bộ filesystem hoặc thư mục chứa secret.
-3. Chọn thư mục host có quyền truy cập phù hợp; không để báo cáo nhạy cảm trong repository hoặc thư mục chia sẻ công khai.
-4. Nếu cần xác minh tính toàn vẹn, ghi lại checksum SHA-256, kích thước file và ngữ cảnh thu thập; không tự chỉnh sửa bản gốc dùng làm bằng chứng.
-5. Với file nhị phân hoặc archive, dùng công cụ đọc phù hợp; tránh xem stream tar là văn bản hoặc giải nén dữ liệu không tin cậy vào thư mục có tài liệu quan trọng.
+1. Record which file it is, which container/Engine it came from, and when it was collected.
+2. Copy **only the exact file needed for investigation**; avoid copying entire filesystems or secret directories.
+3. Save files to a host folder with tight access controls; never commit sensitive reports into repositories or shared public folders.
+4. To verify integrity, record the SHA-256 checksum, file size, and collection context; never modify the original evidence copy.
+5. For binaries or archives, use appropriate viewers; avoid treating tar streams as text or extracting untrusted archives into directories holding sensitive files.
 
-`docker cp` cần quyền truy cập Docker Engine, mà trên nhiều cài đặt quyền đó có thể tương đương đặc quyền rất cao ở host. Không mở quyền Docker socket cho mọi người chỉ để sao chép file và không sử dụng container production để thử ghi đè cấu hình khi chưa có quy trình triển khai.
+`docker cp` requires Docker Engine access, which on many setups equates to high privileges on the host. Never open Docker socket access broadly just to copy files, and never test config overrides directly in production containers outside deployment workflows.
 
-## 10. Câu hỏi tự kiểm tra và bài tập
+## 10. Self-Check Questions and Exercises
 
-### Bài tập thực hành
+### Hands-On Lab
 
-Trên một Docker Engine được phép sử dụng:
+On a permitted Docker Engine:
 
-1. Tạo container `docker-cp-lab` và file `/work/reports/check.txt` theo mục 3. Xác minh nội dung bằng `docker exec`.
-2. Sao chép file ra host, ghi lại nội dung và SHA-256. Sao chép bản đó vào container dưới một tên mới rồi so sánh checksum.
-3. Tạo thư mục local `backup`. Dự đoán đường dẫn kết quả khi dùng `docker cp docker-cp-lab:/work/reports ./backup/` và `docker cp docker-cp-lab:/work/reports/. ./backup/`. Kiểm tra sự khác nhau.
-4. Dừng container, thử sao chép lại file khi container ở trạng thái `exited` và giải thích vì sao vẫn thực hiện được.
-5. Thử `docker cp docker-cp-lab:/work/reports/check.txt - | tar -tf -` trên Bash/Linux/WSL để quan sát `-` biểu thị archive tar, không phải text thuần.
-6. Dọn container `docker-cp-lab`; giữ file bằng chứng cần thiết ở host, tránh để lại file/thư mục dùng thử không cần thiết.
+1. Create container `docker-cp-lab` and `/work/reports/check.txt` as in Section 3. Verify content with `docker exec`.
+2. Copy the file to the host, recording its content and SHA-256 hash. Copy it back into the container under a new filename and compare checksums.
+3. Create a local directory `backup`. Predict the resulting paths for `docker cp docker-cp-lab:/work/reports ./backup/` vs. `docker cp docker-cp-lab:/work/reports/. ./backup/`. Test and verify the difference.
+4. Stop the container, copy the file again while `exited`, and explain why this still works.
+5. Run `docker cp docker-cp-lab:/work/reports/check.txt - | tar -tf -` on Bash/Linux/WSL to verify `-` produces a tar archive rather than raw text.
+6. Remove `docker-cp-lab`; keep needed evidence files on the host and clean up unnecessary temporary files/folders.
 
-### Câu hỏi suy luận
+### Conceptual Questions
 
-1. `docker cp` khác `docker exec` và Dockerfile `COPY` ở giai đoạn nào trong vòng đời container?
-2. Vì sao `docker cp` vẫn có thể lấy file từ container đã `exited`, trong khi `docker exec` không thể thực thi lệnh trong container đã dừng?
-3. Nêu sự khác nhau giữa `/reports` và `/reports/.` khi nguồn là thư mục và đích đã tồn tại.
-4. Nếu một file được copy vào container có owner `root` nhưng ứng dụng chạy UID 10001, bạn cần kiểm tra điều gì trước khi sửa?
-5. Khi sao chép một symlink, tại sao kết quả mặc định có thể không giống file thật mà nó trỏ tới? `-L` tác động thế nào?
-6. Vì sao `docker cp CONTAINER:/file -` không thể trực tiếp coi là dòng văn bản thuần?
-7. Lý do gì khiến `docker cp` không nên là chiến lược duy nhất để sao lưu database volume hoặc cấp cấu hình cho service production?
-8. Khi dùng Docker context từ xa, file `./backup/check.txt` được lưu tại máy có CLI hay máy chạy Engine?
+1. At which stage of the container lifecycle do `docker cp`, `docker exec`, and Dockerfile `COPY` differ?
+2. Why can `docker cp` still extract files from an `exited` container while `docker exec` cannot run commands in a stopped container?
+3. Explain the difference between `/reports` and `/reports/.` when copying a directory into an existing destination directory.
+4. If a file copied into a container is owned by `root` while the application runs as UID 10001, what should you check before fixing it?
+5. When copying a symlink, why might the default result differ from the target file? How does `-L` change it?
+6. Why can't `docker cp CONTAINER:/file -` be treated directly as plain text lines?
+7. Why shouldn't `docker cp` be your sole strategy for backing up database volumes or supplying production service configurations?
+8. When using a remote Docker context, is `./backup/check.txt` written on the CLI machine or the Engine server?
 
-## Tài liệu tham khảo
+## References
 
-- [Docker CLI — docker container cp](https://docs.docker.com/reference/cli/docker/container/cp/): cú pháp, trạng thái container, copy file/thư mục, quyền sở hữu, symbolic link, stream tar và các trường hợp đặc biệt.
-- [Docker CLI — docker compose cp](https://docs.docker.com/reference/cli/docker/compose/cp/): sao chép theo tên service và chọn replica.
-- [Docker CLI — docker container exec](https://docs.docker.com/reference/cli/docker/container/exec/): chạy lệnh trong container đang hoạt động.
-- [Docker CLI — docker container logs](https://docs.docker.com/reference/cli/docker/container/logs/): xem log stdout/stderr của ứng dụng.
-- [Docker CLI — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): metadata container, mount và trạng thái.
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): dữ liệu bền vững và phương án sao lưu volume.
-- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): chia sẻ dữ liệu giữa host và container.
+- [Docker CLI — docker container cp](https://docs.docker.com/reference/cli/docker/container/cp/): syntax, container state, file/directory copying, ownership, symlinks, tar streams, and edge cases.
+- [Docker CLI — docker compose cp](https://docs.docker.com/reference/cli/docker/compose/cp/): copying by Compose service name and replica index.
+- [Docker CLI — docker container exec](https://docs.docker.com/reference/cli/docker/container/exec/): executing commands in a running container.
+- [Docker CLI — docker container logs](https://docs.docker.com/reference/cli/docker/container/logs/): viewing application stdout/stderr logs.
+- [Docker CLI — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): container metadata, mounts, and state.
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): persistent data and volume backup approaches.
+- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): sharing data between host and container.

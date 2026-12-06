@@ -1,21 +1,21 @@
-# Ranh giới xác thực, phân quyền và kiểm tra dữ liệu
+# Authentication, Authorization, and Data Validation Boundaries
 
-Một flow đặt lịch có thể đi qua các màn hình **nhập thông tin → xem lại → xác nhận → hoàn tất**. Spring Web Flow (SWF) giúp mô tả hành trình đó bằng `view-state`, `action-state`, `event` và `transition`, giữ dữ liệu qua các bước trong `flowScope` hoặc `conversationScope`. Nhưng một flow chạy đúng về mặt điều hướng vẫn có thể không an toàn: người dùng chưa đăng nhập có thể truy cập một URL, người dùng A có thể gửi ID bản nháp của người B, hoặc client cố tình gửi event và trường form khác với giao diện.
+An appointment booking flow might go through the screens **enter details → review → confirm → complete**. Spring Web Flow (SWF) helps describe that journey using `view-state`, `action-state`, `event`, and `transition`, keeping data across steps in `flowScope` or `conversationScope`. However, a flow that works properly in terms of navigation can still be insecure: an unauthenticated user might access a URL, user A might submit user B's draft ID, or a client might deliberately send events and form fields that differ from the UI.
 
-Chủ đề của bài là **ranh giới xác thực, phân quyền và kiểm tra dữ liệu** trong module `SPRING_WEB_FLOW`. Mục tiêu là biết mỗi lớp chịu trách nhiệm bảo vệ điều gì, cách phối hợp Spring Security với Spring MVC/Web Flow, và cách kiểm thử cả đường đi hợp lệ lẫn yêu cầu bị sửa đổi. Các ví dụ mô tả nguyên tắc an toàn; API và cấu hình cụ thể phải được kiểm tra theo dòng Spring Framework/Web Flow đang dùng.
+The topic of this lesson is **authentication, authorization, and data validation boundaries** in the `SPRING_WEB_FLOW` module. The goal is to understand what each layer is responsible for protecting, how to coordinate Spring Security with Spring MVC/Web Flow, and how to test both valid paths and tampered requests. The examples illustrate security principles; specific APIs and configurations must be verified against the Spring Framework/Web Flow version in use.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **authentication**, **authorization**, **data binding**, **validation** và **business invariants**.
-2. Vẽ được các ranh giới tin cậy từ trình duyệt tới servlet filter, Spring MVC, Web Flow, service và database.
-3. Xác định điểm kiểm tra quyền ở **URL/flow/state** và tại **đối tượng nghiệp vụ/hành động thực sự**.
-4. Hiểu vì sao `_eventId`, `execution`, dữ liệu `flowScope` và session ID đều không tự chứng minh người gửi được phép thực hiện một thao tác.
-5. Giới hạn các field được bind, validate cả dữ liệu lẫn quy tắc nghiệp vụ và bảo vệ thao tác ghi trước CSRF hoặc submit lặp.
-6. Thiết kế kiểm thử cho chuyển state, subflow, quyền sở hữu bản nháp, session timeout, nhiều tab và khôi phục sau lỗi.
+1. Distinguish between **authentication**, **authorization**, **data binding**, **validation**, and **business invariants**.
+2. Map trust boundaries from the browser to the servlet filter, Spring MVC, Web Flow, service, and database.
+3. Identify permission check points at the **URL/flow/state** level and at the **domain object/actual action** level.
+4. Understand why `_eventId`, `execution`, `flowScope` data, and session IDs do not by themselves prove that the sender is allowed to perform an operation.
+5. Restrict bindable fields, validate both data and business rules, and protect write operations against CSRF or duplicate submissions.
+6. Design tests for state transitions, subflows, draft ownership, session timeouts, multiple tabs, and error recovery.
 
-Ví dụ xuyên suốt là flow đặt lịch khám:
+The running example is an appointment booking flow:
 
 ~~~mermaid
 stateDiagram-v2
@@ -30,28 +30,28 @@ stateDiagram-v2
     cancelled --> [*]
 ~~~
 
-Người dùng được phép chỉnh sửa bản nháp của mình, nhưng chỉ được xác nhận khi đã đăng nhập, sở hữu bản nháp, dữ liệu còn hợp lệ và slot lịch chưa bị người khác đặt. Giao diện có thể ẩn nút “Xác nhận” khi thiếu quyền; **server vẫn phải kiểm tra các điều kiện đó**.
+Users are allowed to edit their own drafts, but can only confirm when authenticated, owning the draft, having valid data, and when the appointment slot has not yet been booked by someone else. The UI may hide the "Confirm" button when permissions are missing; **the server must still check those conditions**.
 
-## 2. Từ ngữ dễ nhầm: năm loại kiểm tra độc lập
+## 2. Easily Confused Terms: Five Independent Checks
 
-| Loại kiểm tra | Câu hỏi phải trả lời | Ví dụ với flow đặt lịch |
+| Check Type | Question to Answer | Example with the Booking Flow |
 | --- | --- | --- |
-| **Xác thực (authentication)** | Người gửi request là ai? | Session đã đăng nhập dưới tài khoản nào? |
-| **Phân quyền (authorization)** | Người này có được làm hành động trên tài nguyên này? | Người A có quyền xác nhận bản nháp #42 không? |
-| **Binding** | Những trường nào từ request được ghi vào model? | Chỉ nhận `phone` và `appointmentDate`, không nhận `ownerId` |
-| **Validation** | Dữ liệu có đúng định dạng, phạm vi và quan hệ hợp lệ? | Ngày hẹn hợp lệ, số điện thoại đúng định dạng |
-| **Ràng buộc nghiệp vụ (invariants)** | Thao tác còn hợp lệ trong trạng thái hiện tại của hệ thống? | Slot còn trống, bản nháp chưa xác nhận, không tạo hai lịch trùng |
+| **Authentication** | Who is sending the request? | Which account is the session logged in as? |
+| **Authorization** | Is this user allowed to perform this action on this resource? | Does user A have permission to confirm draft #42? |
+| **Binding** | Which fields from the request are written to the model? | Accept only `phone` and `appointmentDate`, not `ownerId` |
+| **Validation** | Does the data have valid format, range, and relationships? | Valid appointment date, correctly formatted phone number |
+| **Business invariants** | Is the operation still valid in the current system state? | Slot is still available, draft is unconfirmed, no duplicate appointments created |
 
-**Một kiểm tra không thay cho kiểm tra khác.** Bean Validation có thể xác nhận `appointmentDate` là ngày tương lai, nhưng không biết người gửi có sở hữu bản nháp hay slot vừa bị người khác giữ. Spring Security xác nhận tài khoản, nhưng không tự biết tất cả quy tắc của nghiệp vụ đặt lịch.
+**One check does not replace another.** Bean Validation can confirm that `appointmentDate` is a future date, but it does not know whether the sender owns the draft or whether the slot was just reserved by someone else. Spring Security verifies the account, but does not automatically know all the rules of the booking domain.
 
-Vì HTTP request và các tham số đến từ client, hãy xem mọi giá trị do trình duyệt gửi là **không đáng tin cậy cho tới khi server kiểm tra**, kể cả những giá trị xuất hiện trong một hidden field hoặc URL đã được Web Flow tạo ra.
+Because HTTP requests and parameters come from the client, treat every value sent by the browser as **untrusted until verified by the server**, including values that appear in a hidden field or a URL generated by Web Flow.
 
-## 3. Bản đồ ranh giới tin cậy của một flow
+## 3. Trust Boundary Map of a Flow
 
 ~~~mermaid
 flowchart TD
-    A["Trình duyệt / HTTP request<br/>event, form, cookie, URL"] --> B["Servlet Filter Chain<br/>Spring Security: authentication, CSRF"]
-    B --> C["DispatcherServlet / MVC Handler<br/>URL và request mapping"]
+    A["Browser / HTTP request<br/>event, form, cookie, URL"] --> B["Servlet Filter Chain<br/>Spring Security: authentication, CSRF"]
+    B --> C["DispatcherServlet / MVC Handler<br/>URL and request mapping"]
     C --> D["Spring Web Flow<br/>flow execution, state, event, transition"]
     D --> E["Binding + Validation<br/>allowed fields, constraints"]
     E --> F["Service / Method Security<br/>ownership, permission, state, transaction"]
@@ -62,41 +62,41 @@ flowchart TD
     H --> A
 ~~~
 
-Sơ đồ biểu diễn **các lớp kiểm soát**, không khẳng định mọi yêu cầu luôn chạy qua mọi hộp theo đúng thứ tự minh họa. Chẳng hạn, một request bị từ chối ở security filter sẽ không vào flow; một request chỉ render view có thể không gọi service ghi dữ liệu.
+The diagram represents **control layers**; it does not assert that every request always passes through every box in the exact order illustrated. For example, a request rejected at the security filter will not enter the flow; a request that only renders a view may not invoke a write service.
 
-### 3.1. Ranh giới 1 — từ client tới HTTP server
+### 3.1. Boundary 1 — From Client to HTTP Server
 
-Client có thể:
+Clients can:
 
-- Sửa query string, form body, hidden field và `_eventId`.
-- Gửi lại request đã từng thành công; mở hai tab với các execution khác nhau.
-- Giữ một URL hoặc execution key cũ rồi thử dùng sau timeout/logout.
-- Gửi trực tiếp POST mà không bấm nút trên giao diện.
-- Tạo request qua trình duyệt nạn nhân nếu ứng dụng không chống CSRF phù hợp.
+- Modify query strings, form bodies, hidden fields, and `_eventId`.
+- Replay a previously successful request; open two tabs with different executions.
+- Keep an old URL or execution key and try using it after timeout/logout.
+- Send a POST directly without clicking a button in the UI.
+- Trigger requests through a victim's browser if the application lacks proper CSRF protection.
 
-Vì vậy **không dùng điều kiện hiển thị nút** hay validation JavaScript làm hàng rào bảo mật. Chúng cải thiện trải nghiệm, còn mọi quyết định có ảnh hưởng nghiệp vụ phải được kiểm tra tại server.
+Therefore, **do not use button visibility conditions** or JavaScript validation as security barriers. They improve user experience, while every decision with business impact must be verified on the server.
 
-### 3.2. Ranh giới 2 — Spring Security và Spring MVC
+### 3.2. Boundary 2 — Spring Security and Spring MVC
 
-Security filter chain có thể xác định danh tính, duy trì security context, kiểm soát URL, áp dụng CSRF, thiết lập session policy và xử lý lỗi chưa đăng nhập hoặc bị từ chối. `DispatcherServlet` và Web Flow tiếp tục xử lý request đã qua tầng này.
+The security filter chain can establish identity, maintain the security context, control URL access, enforce CSRF, configure session policy, and handle unauthenticated or access-denied errors. `DispatcherServlet` and Web Flow continue processing requests that pass this layer.
 
-**URL authorization** trả lời “có được truy cập endpoint flow không?” nhưng thường **không đủ** để trả lời “có được xác nhận bản nháp cụ thể không?”. Một đường dẫn như `/booking` có thể phục vụ cả việc nhập form lẫn event cuối cùng tạo giao dịch.
+**URL authorization** answers "is access to the flow endpoint allowed?" but is usually **not enough** to answer "is confirming a specific draft allowed?". A path like `/booking` can serve both entering the form and the final event that creates the transaction.
 
-### 3.3. Ranh giới 3 — Web Flow execution và state
+### 3.3. Boundary 3 — Web Flow Execution and State
 
-Web Flow biết **state hiện tại** và **những transition được định nghĩa**. Ví dụ event `confirm` gửi khi đang ở `details` không nên được xem như đang ở `review`. Tuy vậy, nếu transition `confirm` hợp lệ ở `review` thì điều đó chỉ cho biết hành trình **cho phép sự kiện**, không chứng minh người gửi có quyền tác động lên bản nháp hay dữ liệu vẫn còn hợp lệ.
+Web Flow knows the **current state** and the **defined transitions**. For instance, a `confirm` event sent while in `details` should not be treated as if it were in `review`. However, if the `confirm` transition is valid in `review`, that only indicates the journey **allows the event**; it does not prove the sender has permission to act on the draft or that the data is still valid.
 
-### 3.4. Ranh giới 4 — service và database
+### 3.4. Boundary 4 — Service and Database
 
-Service quyết định **ai được phép làm gì trên bản ghi nào**, kiểm tra dữ liệu ở thời điểm commit và bao bọc transaction. Database cung cấp ràng buộc duy nhất, khóa/concurrency control hoặc optimistic locking tùy thiết kế.
+The service decides **who is allowed to do what on which record**, validates data at commit time, and wraps transactions. The database provides unique constraints, locking/concurrency control, or optimistic locking depending on the design.
 
-Kiểm tra quyền sở hữu ở service giúp bảo vệ hành động dù nó được gọi từ **Web Flow, REST API, batch job hay một controller khác**. Chỉ dựa vào flow XML sẽ để ngỏ những đường gọi khác.
+Checking ownership in the service protects the action whether it is called from **Web Flow, a REST API, a batch job, or another controller**. Relying solely on flow XML leaves other call paths exposed.
 
-## 4. Xác thực: bảo vệ điểm vào và duy trì danh tính
+## 4. Authentication: Protecting Entry Points and Maintaining Identity
 
-**Xác thực** trả lời danh tính của principal. Trong ứng dụng Servlet dùng Spring Security, security filter chain thường xử lý đăng nhập và security context. Sau khi người dùng đăng nhập, Web Flow vẫn cần tích hợp đúng với request, session và cơ chế phục hồi flow execution.
+**Authentication** answers the identity of the principal. In Servlet applications using Spring Security, the security filter chain typically handles login and the security context. Once a user logs in, Web Flow still needs to integrate properly with requests, sessions, and the flow execution restoration mechanism.
 
-Ví dụ cấu hình Spring Security theo phong cách **Spring Framework 6 / Spring Security 6**, giả định ứng dụng thực sự ánh xạ flow vào `/booking` hoặc `/booking/**`:
+An example Spring Security configuration in the style of **Spring Framework 6 / Spring Security 6**, assuming the application actually maps the flow to `/booking` or `/booking/**`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -121,39 +121,39 @@ public class SecurityConfiguration {
 }
 ~~~
 
-Đây là **đoạn cấu hình mẫu**: cần đối chiếu URL thật, các endpoint logout/error/static assets, session policy và security configuration hiện có. Nếu ứng dụng có API, nhiều `SecurityFilterChain` hoặc đường dẫn flow khác, áp dụng chính sách theo đúng request matcher và thứ tự chain; không ghép máy móc đoạn mẫu vào production. Cú pháp và module Spring Security thay đổi theo thế hệ Spring; mã này không dành trực tiếp cho Spring Security cấu hình `WebSecurityConfigurerAdapter` cũ.
+This is a **sample configuration snippet**: you need to verify actual URLs, logout/error/static asset endpoints, session policy, and existing security configuration. If the application has APIs, multiple `SecurityFilterChain` beans, or other flow paths, apply policies according to the exact request matchers and chain order; do not copy this snippet blindly into production. Spring Security syntax and modules vary by Spring generation; this code is not intended directly for legacy `WebSecurityConfigurerAdapter` configurations.
 
-Điểm cần hiểu:
+Key points to understand:
 
-- `authenticated()` buộc request khớp đường dẫn phải có principal đã xác thực.
-- `csrf(Customizer.withDefaults())` giữ bảo vệ CSRF theo cấu hình mặc định; **form POST phải gửi token hợp lệ**.
-- URL bắt đầu một flow và URL tiếp tục flow execution có thể khác nhau tùy mapping. Cần kiểm tra **cả hai**, kể cả URL sau redirect.
-- Luồng đăng nhập thành công **không cấp quyền tự động** đối với mọi bản nháp đặt lịch.
+- `authenticated()` requires requests matching the path to have an authenticated principal.
+- `csrf(Customizer.withDefaults())` keeps CSRF protection enabled with default settings; **POST forms must send a valid token**.
+- The URL starting a flow and the URL continuing a flow execution may differ depending on mappings. Check **both**, including post-redirect URLs.
+- A successful login flow **does not automatically grant permission** for every appointment draft.
 
-### 4.1. Khi session hoặc trạng thái đăng nhập thay đổi
+### 4.1. When the Session or Login State Changes
 
-Một flow đang dở có thể gặp logout, session timeout, đổi tài khoản hoặc quy tắc phân quyền thay đổi giữa các bước. Vì vậy:
+An in-progress flow may encounter logout, session timeout, account switching, or authorization rule changes between steps. Therefore:
 
-1. Khi tiếp tục flow, server phải nhận diện đúng principal theo session/security context hiện tại.
-2. Quyền trên bản ghi phải được kiểm tra **lại ở thao tác nhạy cảm**, đặc biệt tại `confirm`.
-3. Nếu không còn xác thực hoặc không còn quyền, tránh tiết lộ bản nháp; điều hướng về nơi đăng nhập/khởi tạo lại phù hợp.
-4. Không coi việc đã vượt qua bước xác thực ở đầu flow là giấy phép cố định cho toàn bộ thời gian sống của flow.
+1. When resuming a flow, the server must identify the principal based on the current session/security context.
+2. Permissions on the record must be **re-checked at sensitive operations**, especially at `confirm`.
+3. If no longer authenticated or authorized, avoid leaking the draft; redirect to the appropriate login/re-initialization point.
+4. Do not treat passing authentication at the start of a flow as a permanent pass for the entire lifetime of the flow.
 
-Không lưu mật khẩu, access token, private key hay dữ liệu xác thực nhạy cảm vào `flowScope`, hidden field hoặc flow execution URL. Những scope đó phục vụ trạng thái hành trình, không phải kho bí mật.
+Do not store passwords, access tokens, private keys, or sensitive authentication data in `flowScope`, hidden fields, or flow execution URLs. Those scopes are for journey state, not a secrets vault.
 
-## 5. Phân quyền: flow/state là kiểm soát bổ sung, service là chốt cuối
+## 5. Authorization: Flow/State as Additional Control, Service as the Final Gate
 
-Có **ba cấp độ** phân quyền thường cần phối hợp:
+There are **three levels** of authorization that typically need to work together:
 
-| Cấp | Ví dụ | Điểm hạn chế nếu dùng một mình |
+| Level | Example | Limitation If Used Alone |
 | --- | --- | --- |
-| **URL/entry** | Chỉ tài khoản đăng nhập được mở `/booking` | Không xác định bản nháp của ai |
-| **Flow/state/transition** | Chỉ vai trò `ROLE_RECEPTIONIST` được vào state quản trị | Không tự giải quyết quyền ở mức từng bản ghi |
-| **Service/object** | Chỉ chủ bản nháp hoặc nhân viên được phân công mới được xác nhận | Cần thiết kế và thực thi đầy đủ chính sách nghiệp vụ |
+| **URL/entry** | Only logged-in accounts can open `/booking` | Does not identify whose draft it is |
+| **Flow/state/transition** | Only `ROLE_RECEPTIONIST` can enter admin states | Does not resolve record-level permissions on its own |
+| **Service/object** | Only the draft owner or assigned staff can confirm | Requires full design and enforcement of business policies |
 
-### 5.1. Phân quyền khai báo trong Web Flow
+### 5.1. Declarative Authorization in Web Flow
 
-Spring Web Flow có hỗ trợ khai báo security constraint ở mức **flow/state** thông qua phần tử `<secured>` khi dùng tích hợp Spring Security và listener tương ứng. Ví dụ minh họa:
+Spring Web Flow supports declaring security constraints at the **flow/state** level via the `<secured>` element when using Spring Security integration and the corresponding listener. Illustrative example:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -170,13 +170,13 @@ Spring Web Flow có hỗ trợ khai báo security constraint ở mức **flow/st
 </flow>
 ~~~
 
-Đoạn XML chỉ minh họa **khai báo yêu cầu vai trò**; để nó thực sự có tác dụng, ứng dụng phải cấu hình đúng integration Spring Security của SWF, chẳng hạn `SecurityFlowExecutionListener`, theo **reference của phiên bản đang sử dụng**. Không xem một thẻ `<secured>` đặt trong XML là bằng chứng bảo mật đã được kích hoạt.
+This XML snippet only illustrates **declaring a role requirement**; for it to actually take effect, the application must properly configure SWF's Spring Security integration, such as `SecurityFlowExecutionListener`, according to **the reference guide of the version in use**. Do not treat a `<secured>` tag placed in XML as proof that security is active.
 
-Security attributes/roles như `ROLE_USER` mô tả chính sách chung. Với quyền cấp theo **bookingId cụ thể**, phải xác minh ở service; không cố nhồi mọi điều kiện sở hữu bản ghi vào logic ẩn/hiện màn hình.
+Security attributes/roles like `ROLE_USER` describe general policies. For permissions granted per **specific `bookingId`**, verify them in the service; do not try to cram all record ownership conditions into screen visibility logic.
 
-### 5.2. Phân quyền theo đối tượng và quyền nghiệp vụ
+### 5.2. Object-Level and Business Permission Authorization
 
-Ví dụ một service chỉ cho tài khoản có authority phù hợp xác nhận bản nháp của mình:
+Example of a service that only allows an account with the appropriate authority to confirm its own draft:
 
 ~~~java
 import org.springframework.security.access.AccessDeniedException;
@@ -197,42 +197,42 @@ public class BookingService {
     @Transactional
     public void confirm(long bookingId, Authentication authentication) {
         BookingDraft draft = bookingRepository.findByIdForUpdate(bookingId)
-            .orElseThrow(() -> new AccessDeniedException("Không được truy cập bản nháp"));
+            .orElseThrow(() -> new AccessDeniedException("Cannot access draft"));
 
         if (!draft.getOwnerUsername().equals(authentication.getName())) {
-            throw new AccessDeniedException("Không có quyền xác nhận bản nháp");
+            throw new AccessDeniedException("Not authorized to confirm draft");
         }
 
         if (!draft.isReadyForConfirmation()) {
-            throw new IllegalStateException("Bản nháp chưa đủ điều kiện");
+            throw new IllegalStateException("Draft is not ready for confirmation");
         }
 
-        // Kiểm tra slot còn trống, ràng buộc trùng lặp và lưu trong transaction.
+        // Check slot availability, duplicate constraints, and save within transaction.
         draft.confirm();
         bookingRepository.save(draft);
     }
 }
 ~~~
 
-Đoạn mã **minh họa ranh giới bảo mật**, không phải lớp có thể biên dịch độc lập: `BookingRepository`, `BookingDraft`, repository locking và kiểm tra slot phải do ứng dụng cung cấp. `@PreAuthorize` chỉ hoạt động nếu method security được bật (ví dụ `@EnableMethodSecurity` ở cấu hình phù hợp) và lời gọi đi qua cơ chế proxy/interception của Spring; lời gọi nội bộ cùng bean có thể không đi qua proxy. Với request HTTP, lấy `Authentication` đáng tin cậy từ Spring Security, **không** từ form field `username` do client cung cấp.
+This code snippet **illustrates the security boundary**, not a standalone compilable class: `BookingRepository`, `BookingDraft`, repository locking, and slot checks must be provided by the application. `@PreAuthorize` only works if method security is enabled (e.g., `@EnableMethodSecurity` in the appropriate configuration) and the call goes through Spring's proxy/interception mechanism; self-invocation within the same bean may bypass the proxy. For HTTP requests, obtain the trusted `Authentication` from Spring Security, **not** from a client-supplied `username` form field.
 
-Thiết kế production thường thêm kiểm soát cạnh tranh, transaction isolation, idempotency và constraint ở database. Việc dùng `findByIdForUpdate` chỉ là một chiến lược; nếu chọn optimistic locking bằng `@Version`, cách xử lý xung đột sẽ khác.
+Production designs typically add concurrency control, transaction isolation, idempotency, and database constraints. Using `findByIdForUpdate` is just one strategy; if you choose optimistic locking with `@Version`, conflict handling will differ.
 
-### 5.3. Check quyền ở đâu khi nhiều transition dùng chung service?
+### 5.3. Where to Check Permissions When Multiple Transitions Share a Service?
 
-Giả sử có cả:
+Suppose there are both:
 
-- flow dành cho khách: `confirm` bản nháp của chính họ;
-- flow dành cho nhân viên: `approve` bản nháp được phân công;
-- API nội bộ thực hiện thao tác tương tự.
+- a customer flow: `confirm` their own draft;
+- a staff flow: `approve` an assigned draft;
+- an internal API performing a similar operation.
 
-Mỗi hành động phải có **quy tắc quyền tương ứng tại service**, không mặc định vì một flow gọi vào service nghĩa là đã được cấp phép. Người có quyền `BOOKING_CONFIRM` chưa chắc có `BOOKING_APPROVE`; chủ sở hữu bản nháp không nhất thiết có quyền thao tác trên mọi trạng thái hồ sơ.
+Each action must have **its corresponding permission rule at the service layer**, without assuming that because a flow calls the service it is already authorized. Someone with `BOOKING_CONFIRM` does not necessarily have `BOOKING_APPROVE`; a draft owner does not necessarily have permission to act on every record status.
 
-Nguyên tắc **deny by default**: đường không có chính sách hợp lệ phải bị từ chối; kiểm tra quyền càng sát hành động ghi càng khó bị bỏ sót do thay đổi giao diện.
+**Deny by default** principle: paths without a valid policy must be rejected; the closer permission checks are to the write action, the harder they are to bypass through UI changes.
 
-## 6. Ranh giới dữ liệu: binding không phải validation
+## 6. Data Boundaries: Binding Is Not Validation
 
-Trong form nhiều bước, trình duyệt có thể gửi:
+In a multi-step form, the browser might send:
 
 ~~~http
 POST /booking?execution=e1s2 HTTP/1.1
@@ -241,11 +241,11 @@ Content-Type: application/x-www-form-urlencoded
 _eventId=next&phone=0900000000&ownerId=another-user&price=0
 ~~~
 
-`ownerId` và `price` có thể chưa bao giờ xuất hiện trên giao diện nhưng người gửi vẫn thêm được vào request. Nếu model binder ghi tự động mọi thuộc tính, dữ liệu bất hợp pháp có thể chui vào bản nháp.
+`ownerId` and `price` may never have appeared in the UI, yet the sender can still add them to the request. If the model binder automatically writes every property, illegitimate data can slip into the draft.
 
-### 6.1. Khai báo danh sách field được phép bind
+### 6.1. Declaring the List of Bindable Fields
 
-Trong Web Flow, phần tử `<binder>` cho phép khai báo các property được nhận từ request tại một `view-state`:
+In Web Flow, the `<binder>` element lets you declare which properties are accepted from the request in a `view-state`:
 
 ~~~xml
 <view-state id="details" view="booking/details" model="bookingForm">
@@ -259,148 +259,148 @@ Trong Web Flow, phần tử `<binder>` cho phép khai báo các property đượ
 </view-state>
 ~~~
 
-Đây là một **đoạn flow**; class `BookingForm` và validator phải được định nghĩa trong ứng dụng. Danh sách trên dự kiến chỉ tiếp nhận `phone`, `appointmentDate` và `note`; các trường `ownerId`, `price`, `status`, `role` hay `approvedBy` **không thuộc input có thể sửa**. Luôn kiểm chứng cách binder, converter và validation xử lý field không hợp lệ với phiên bản SWF đang dùng.
+This is a **flow snippet**; the `BookingForm` class and validator must be defined in the application. The list above is intended to accept only `phone`, `appointmentDate`, and `note`; fields such as `ownerId`, `price`, `status`, `role`, or `approvedBy` **are not editable inputs**. Always verify how the binder, converters, and validation handle disallowed fields in the SWF version you are using.
 
-Một hướng thiết kế tốt là tách:
+A good design approach is to separate:
 
-- **Form object**: chỉ gồm dữ liệu client được phép khai báo.
-- **Flow draft / domain object**: chứa trạng thái nghiệp vụ server kiểm soát.
-- **Entity/database record**: chứa owner, price, status và version được quyết định ở server.
+- **Form object**: contains only data the client is allowed to submit.
+- **Flow draft / domain object**: contains server-controlled business state.
+- **Entity/database record**: contains owner, price, status, and version decided on the server.
 
-Không gắn trực tiếp entity có trường đặc quyền làm model bind tự động rồi trông chờ validation phát hiện mọi thay đổi. **Mass assignment** xảy ra trước cả khi kiểm tra business rule nếu cho phép binding quá rộng.
+Do not attach an entity with privileged fields directly as an auto-bound model and expect validation to catch every modification. **Mass assignment** happens before business rules are even checked if overly broad binding is allowed.
 
-### 6.2. Validation theo từng state và trước khi commit
+### 6.2. Validation per State and Before Commit
 
-Có thể đặt các mức:
+You can organize validation across layers:
 
-| Lớp kiểm tra | Kiểm tra gì? | Ví dụ |
+| Check Layer | What Is Checked? | Example |
 | --- | --- | --- |
-| Client-side UX | Gợi ý nhanh về field | Nhắc nhập số điện thoại |
-| Binding/conversion | Chuỗi thành ngày, số, enum; property được phép | `appointmentDate` đúng kiểu |
-| Field/Bean Validation | Định dạng, bắt buộc, độ dài, phạm vi | `phone` đúng pattern, ghi chú không quá dài |
-| Cross-field validation | Các field có quan hệ logic | Ngày hẹn nằm trong khoảng cho phép |
-| Domain/service validation | Quy tắc nghiệp vụ, quyền, trạng thái mới nhất | Slot còn trống, thuộc đúng chủ sở hữu |
-| Database constraints | Ngăn dữ liệu không nhất quán khi cạnh tranh | Unique/index/check/locking |
+| Client-side UX | Quick field hints | Prompting to enter a phone number |
+| Binding/conversion | String to date, number, enum; allowed properties | `appointmentDate` has valid type |
+| Field/Bean Validation | Format, required, length, range | `phone` matches pattern, note is not too long |
+| Cross-field validation | Logically related fields | Appointment date falls within allowed range |
+| Domain/service validation | Business rules, permissions, latest state | Slot is still available, belongs to the right owner |
+| Database constraints | Prevent inconsistent data under concurrency | Unique/index/check/locking |
 
-Một form ở bước `details` có thể hợp lệ lúc nhấn `next`, nhưng lịch hẹn đã bị đặt bởi người khác khi tới `review`. Vì vậy phải **kiểm tra lại điều kiện nghiệp vụ ngay trước khi xác nhận**, trong transaction phù hợp.
+A form at the `details` step might be valid when clicking `next`, yet the appointment slot could be booked by someone else by the time the user reaches `review`. Therefore, you must **re-check business conditions right before confirmation**, inside an appropriate transaction.
 
-Với Web Flow, cơ chế gọi validator và thời điểm validation phụ thuộc `view-state`, model và cấu hình transition; các tùy chọn bỏ qua validation phải được kiểm tra đặc biệt ở transition nhạy cảm. Không xem việc chuyển tới `review` là chứng chỉ dữ liệu đã được xác thực cho mọi bước về sau.
+With Web Flow, the mechanism for invoking validators and validation timing depends on `view-state`, the model, and transition configuration; options that skip validation must be examined especially carefully on sensitive transitions. Do not treat transitioning to `review` as a certificate that the data is validated for all subsequent steps.
 
-### 6.3. Lỗi validation không nên rò dữ liệu nhạy cảm
+### 6.3. Validation Errors Should Not Leak Sensitive Data
 
-Thông báo như “Thông tin chưa hợp lệ” và lỗi theo field là phù hợp cho người dùng. Không đưa stack trace, câu SQL, token, chi tiết policy nội bộ hoặc dữ liệu thuộc tài khoản khác ra view. Mã lỗi phía server có thể được log bằng correlation ID, nhưng tránh ghi nguyên session ID, token hoặc toàn bộ body chứa dữ liệu cá nhân.
+Messages like "Invalid information" and field-level errors are appropriate for users. Do not output stack traces, SQL queries, tokens, internal policy details, or data belonging to other accounts in the view. Server-side error codes can be logged with a correlation ID, while avoiding logging raw session IDs, tokens, or entire bodies containing personal data.
 
-## 7. Sự kiện điều hướng không phải lệnh được tin tưởng
+## 7. Navigation Events Are Not Trusted Commands
 
-Web Flow nhận event để chọn transition. Một form có thể gửi:
+Web Flow receives events to choose transitions. A form might submit:
 
 ~~~html
 <form method="post" action="/booking?execution=e1s2">
-  <!-- Thêm CSRF token theo cơ chế Spring Security/view rendering của dự án -->
+  <!-- Add CSRF token according to the project's Spring Security/view rendering mechanism -->
   <input name="phone" value="0900000000">
-  <button type="submit" name="_eventId_next">Tiếp tục</button>
+  <button type="submit" name="_eventId_next">Continue</button>
 </form>
 ~~~
 
-Tên tham số event nêu trên là **mẫu thường gặp của Web Flow**, nhưng URL, flow execution key và cách render CSRF token phải theo tích hợp MVC/view thực tế. Đoạn HTML chưa hoàn chỉnh để triển khai production.
+The event parameter name above is a **common Web Flow pattern**, but the URL, flow execution key, and how the CSRF token is rendered must follow your actual MVC/view integration. The HTML snippet is incomplete for production deployment.
 
-### 7.1. Client có thể tự gửi event
+### 7.1. Clients Can Fabricate Events
 
-Kẻ gửi request có thể thay `_eventId=next` bằng `_eventId=confirm` hoặc gửi một event hợp lệ mà nút đã bị ẩn. Engine phải chỉ thực hiện **transition được định nghĩa cho state hiện tại**; song với transition hợp lệ, **action phía server vẫn cần authorization và validation**.
+A requester can replace `_eventId=next` with `_eventId=confirm` or send a valid event whose button was hidden. The engine should only execute **transitions defined for the current state**; however, even for a valid transition, **server-side actions still require authorization and validation**.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
-    R["POST event confirm"] --> S{"State hiện tại có transition confirm?"}
-    S -->|"Không"| X["Xử lý event không hợp lệ / lỗi theo cấu hình"]
-    S -->|"Có"| A{"Principal có quyền trên bookingId?"}
-    A -->|"Không"| D["Access denied; không thay đổi nghiệp vụ"]
-    A -->|"Có"| V{"Dữ liệu và trạng thái còn hợp lệ?"}
-    V -->|"Không"| E["Thông báo lỗi an toàn / quay về review"]
-    V -->|"Có"| T["Commit một lần trong transaction"]
+    R["POST event confirm"] --> S{"Does current state have confirm transition?"}
+    S -->|"No"| X["Handle invalid event / error per configuration"]
+    S -->|"Yes"| A{"Does principal have permission on bookingId?"}
+    A -->|"No"| D["Access denied; no business changes"]
+    A -->|"Yes"| V{"Are data and state still valid?"}
+    V -->|"No"| E["Safe error message / return to review"]
+    V -->|"Yes"| T["Commit once in transaction"]
 ~~~
 
-Hệ thống không cho client chỉ định state đích tùy ý. Tuy nhiên policy bảo mật vẫn phải được kiểm tra tại những action có hiệu ứng, ngay cả khi state graph đã định nghĩa đầy đủ.
+The system does not let the client specify an arbitrary target state. Nevertheless, security policies must still be checked at actions with side effects, even when the state graph is fully defined.
 
-### 7.2. `execution` và cookie phiên không phải bằng chứng phân quyền
+### 7.2. `execution` and Session Cookies Are Not Proof of Authorization
 
-Một số cấu hình SWF dùng execution key trong URL để tìm flow execution hoặc snapshot. Giá trị như `execution=e1s2` giúp server xác định ngữ cảnh tiếp tục, **không chứng minh quyền sở hữu dữ liệu**. Session ID xác định phiên HTTP; security context xác định danh tính theo cấu hình; service vẫn phải xác định quyền trên booking ID.
+Some SWF configurations use an execution key in the URL to look up a flow execution or snapshot. A value like `execution=e1s2` helps the server identify the continuation context; it **does not prove data ownership**. The session ID identifies the HTTP session; the security context establishes identity per configuration; the service must still verify permissions on the booking ID.
 
-Do execution key và URL có thể xuất hiện trong browser history, Referer hoặc log, tránh đặt secret, dữ liệu cá nhân hay access token trong chúng. Nếu triển khai có nhiều node, phải kiểm tra chính sách repository, session replication/sticky routing và timeout để flow không bị phục hồi sai.
+Because execution keys and URLs can appear in browser history, Referer headers, or logs, avoid placing secrets, personal data, or access tokens in them. In multi-node deployments, verify repository policies, session replication/sticky routing, and timeouts so flows are not restored incorrectly.
 
-## 8. CSRF, XSS và phương thức HTTP
+## 8. CSRF, XSS, and HTTP Methods
 
-### 8.1. CSRF là vấn đề khác với authentication
+### 8.1. CSRF Is a Different Problem from Authentication
 
-Một người dùng đã đăng nhập vẫn có thể bị website khác kích hoạt một request thay đổi trạng thái nếu trình duyệt tự đính cookie phiên vào request và server không có biện pháp chống CSRF thích hợp.
+An already logged-in user can still have a state-changing request triggered by another website if the browser automatically attaches the session cookie to requests and the server lacks proper CSRF protection.
 
-Đối với flow sử dụng **session cookie và form POST**:
+For flows using **session cookies and form POSTs**:
 
-1. Bật CSRF protection của Spring Security cho các request thay đổi trạng thái.
-2. Đảm bảo **tất cả form POST trong các view-state** gửi token hợp lệ. Tùy view engine, token có thể được tự chèn bởi integration hoặc cần khai báo rõ.
-3. Kiểm tra transition POST, Ajax/fragment request và endpoint phụ có gửi token đúng cách.
-4. Không chuyển hành động ghi sang GET để né vấn đề token.
-5. Cấu hình cookie phù hợp (`Secure`, `HttpOnly`, `SameSite`) và HTTPS; `SameSite` hỗ trợ giảm rủi ro nhưng không thay thế chính sách CSRF đầy đủ.
+1. Enable Spring Security's CSRF protection for state-changing requests.
+2. Ensure **all POST forms in view-states** send a valid token. Depending on the view engine, the token may be auto-injected by integration or require explicit declaration.
+3. Verify that POST transitions, Ajax/fragment requests, and auxiliary endpoints send the token properly.
+4. Do not switch write actions to GET to avoid token issues.
+5. Configure appropriate cookie attributes (`Secure`, `HttpOnly`, `SameSite`) and HTTPS; `SameSite` helps reduce risk but does not replace a full CSRF policy.
 
-Nếu ứng dụng có API stateless với mô hình xác thực khác, thiết kế CSRF phải được đánh giá dựa trên **cách trình duyệt gửi thông tin xác thực**, không chỉ dựa trên tên API.
+If the application has stateless APIs with a different authentication model, CSRF design must be evaluated based on **how the browser sends credentials**, not just the API name.
 
-### 8.2. XSS trong view có thể phá nhiều hàng rào bảo vệ
+### 8.2. XSS in Views Can Break Multiple Security Barriers
 
-Dữ liệu form có thể được hiển thị lại ở trang review. Nếu template in raw HTML từ field người dùng, nội dung độc hại có thể chạy trong origin của ứng dụng, làm suy yếu cả CSRF protection và session safety.
+Form data may be re-displayed on the review page. If a template prints raw HTML from user fields, malicious content can execute within the application's origin, undermining both CSRF protection and session safety.
 
-- Escape/encode output theo context HTML, attribute, JavaScript hoặc URL; không nối chuỗi người dùng vào JavaScript không kiểm soát.
-- Ưu tiên template engine mặc định escape, tránh dùng các biểu thức render HTML thô cho dữ liệu người dùng.
-- Cân nhắc CSP và giới hạn thông tin nhạy cảm trên view.
-- Validation input là hữu ích nhưng **không thay thế output encoding**.
+- Escape/encode output according to HTML, attribute, JavaScript, or URL context; do not concatenate user strings into JavaScript without control.
+- Prefer template engines that escape by default, avoiding raw HTML rendering expressions for user data.
+- Consider CSP and limit sensitive information on views.
+- Input validation is useful, but **does not replace output encoding**.
 
-### 8.3. GET chỉ nên đọc
+### 8.3. GET Should Only Read
 
-Truy cập `GET /booking` có thể khởi tạo flow hoặc hiển thị state. Không dùng GET để xác nhận giao dịch, xóa dữ liệu, gửi email hoặc thực hiện thao tác có tác dụng phụ nghiệp vụ. Browser history, preview bot, cache và link prefetch có thể kích hoạt GET ngoài mong đợi.
+Accessing `GET /booking` may initialize a flow or display a state. Do not use GET to confirm transactions, delete data, send emails, or perform operations with business side effects. Browser history, preview bots, caches, and link prefetching can trigger GET requests unexpectedly.
 
-## 9. Scope và session: dữ liệu sống lâu không làm tăng độ tin cậy
+## 9. Scopes and Sessions: Longer-Lived Data Does Not Increase Trust
 
-Web Flow có `requestScope`, `flashScope`, `viewScope`, `flowScope`, `conversationScope`, và có thể truy cập `sessionScope` trong cấu hình phù hợp. **Vòng đời dài hơn chỉ có nghĩa dữ liệu được giữ lại lâu hơn**, không chứng minh dữ liệu đúng hay có quyền.
+Web Flow has `requestScope`, `flashScope`, `viewScope`, `flowScope`, `conversationScope`, and can access `sessionScope` in appropriate configurations. **A longer lifecycle only means data is retained longer**; it does not prove the data is accurate or authorized.
 
-| Nơi giữ dữ liệu | Ví dụ phù hợp | Rủi ro nếu dùng sai |
+| Storage Location | Appropriate Example | Risk If Misused |
 | --- | --- | --- |
-| `requestScope` | Giá trị tạm của một request | Nhầm tưởng request sau còn giữ |
-| `flashScope` | Thông báo trong quá trình chuyển bước | Đưa bí mật vào thông báo/view |
-| `viewScope` | Dữ liệu phục vụ view-state | Gắn quyền dài hạn vào state hiển thị |
-| `flowScope` | Bản nháp một execution | Xem dữ liệu cached là đã được ủy quyền vĩnh viễn |
-| `conversationScope` | Ngữ cảnh chung của flow cha và subflow | Rò/chia sẻ dữ liệu quá rộng giữa subflow |
-| `sessionScope` / `HttpSession` | Thông tin thuộc cả phiên thực sự cần thiết | Dùng chung qua nhiều flow/tab, phình bộ nhớ, dữ liệu cũ |
-| Database | Lịch hẹn đã xác nhận, owner và version | Thiếu transaction, constraint và phân quyền truy vấn |
+| `requestScope` | Temporary value for a single request | Mistakenly assuming the next request still retains it |
+| `flashScope` | Message during a step transition | Putting secrets into notifications/views |
+| `viewScope` | Data serving a view-state | Attaching long-term permissions to display state |
+| `flowScope` | Draft of a single execution | Treating cached data as permanently authorized |
+| `conversationScope` | Shared context between parent flow and subflow | Leaking/sharing data too broadly across subflows |
+| `sessionScope` / `HttpSession` | Truly necessary session-wide info | Shared across multiple flows/tabs, memory bloat, stale data |
+| Database | Confirmed appointments, owner, and version | Missing transactions, constraints, and query authorization |
 
-### 9.1. Tình huống đổi tài khoản khi flow chưa kết thúc
+### 9.1. Switching Accounts While a Flow Is Incomplete
 
-Giả sử người A mở bản nháp #42, logout rồi người B đăng nhập trên cùng trình duyệt. Một execution còn tồn tại không thể là cơ sở cho B xác nhận bản nháp A.
+Suppose user A opens draft #42, logs out, and then user B logs in on the same browser. An existing execution cannot be the basis for B to confirm A's draft.
 
-Điểm kiểm tra:
+Checkpoints:
 
-1. Security context hiện tại là ai?
-2. Bản nháp #42 thuộc ai và đang ở trạng thái nào?
-3. Có quyền tiếp tục, xem lại hoặc xác nhận trên bản nháp đó không?
-4. Khi không đủ quyền, ứng dụng có chặn hành động và không render thông tin A cho B không?
+1. Who is the current security context?
+2. Who owns draft #42 and what status is it in?
+3. Is there permission to continue, review, or confirm that draft?
+4. When permissions are insufficient, does the application block the action and avoid rendering A's information to B?
 
-Cần bảo đảm cơ chế session fixation protection, logout invalidation và security context lifecycle được cấu hình đúng ở Spring Security. Không tự tạo cơ chế “đã đăng nhập” bằng cách lưu chuỗi username vào `flowScope` rồi tin chuỗi đó ở bước cuối.
+Ensure session fixation protection, logout invalidation, and security context lifecycle are properly configured in Spring Security. Do not build your own "logged in" mechanism by storing a username string in `flowScope` and trusting that string at the final step.
 
-### 9.2. Nhiều tab và cạnh tranh dữ liệu
+### 9.2. Multiple Tabs and Data Concurrency
 
-Một HTTP session có thể chứa nhiều execution hoặc nhiều tab cùng tham gia một execution. Người dùng có thể xác nhận hai lần hoặc quay lại snapshot cũ. Vì vậy:
+An HTTP session can hold multiple executions, or multiple tabs can participate in the same execution. A user might confirm twice or navigate back to an old snapshot. Therefore:
 
-- Dùng **idempotency key**, unique constraint hoặc cơ chế nghiệp vụ tương ứng để ngăn xử lý lặp.
-- Dùng **optimistic locking**/phiên bản bản ghi hoặc khóa transaction để phát hiện thay đổi cạnh tranh.
-- Không coi xử lý request trên cùng session là tuần tự/atomic.
-- Nếu flow execution hoặc snapshot đã hết hạn, trả thông báo phù hợp; không cố gắng tái sử dụng dữ liệu cũ để commit.
+- Use an **idempotency key**, unique constraints, or an equivalent business mechanism to prevent duplicate processing.
+- Use **optimistic locking**/record versioning or transaction locks to detect concurrent modifications.
+- Do not assume request processing on the same session is sequential/atomic.
+- If a flow execution or snapshot has expired, return an appropriate message; do not attempt to reuse stale data to commit.
 
-Trong hệ thống phân tán, cần kiểm tra session repository và flow execution repository có hoạt động đúng khi request chuyển node hay không. Session store chia sẻ không thay thế authorization theo đối tượng.
+In distributed systems, verify that the session repository and flow execution repository work properly when requests switch nodes. A shared session store does not replace object-level authorization.
 
-## 10. Subflow và các nhánh lỗi cũng cần bảo vệ
+## 10. Subflows and Error Branches Also Need Protection
 
-Subflow cho phép tái sử dụng một hành trình nhỏ trong flow lớn, ví dụ xác minh danh tính hoặc chọn phương thức thanh toán. Input của subflow có thể đến từ flow cha, nhưng **nguồn gốc từ một flow khác không làm dữ liệu tự an toàn**.
+Subflows allow reusing a smaller journey within a larger flow, such as verifying identity or selecting a payment method. Subflow inputs may come from the parent flow, but **originating from another flow does not automatically make data safe**.
 
-Ví dụ conceptual:
+Conceptual example:
 
 ~~~mermaid
 flowchart LR
@@ -410,19 +410,19 @@ flowchart LR
     D --> E["Database"]
 ~~~
 
-Phải kiểm tra:
+Must verify:
 
-- **Input boundary:** subflow chỉ nhận input cần thiết; tham số như `bookingId` phải được kiểm tra nguồn và quyền sở hữu.
-- **Event/output boundary:** event `verified` từ subflow mô tả một kết quả, không tự cấp quyền vô hạn cho các service khác.
-- **Permission changes:** quyền và dữ liệu có thể đổi giữa lúc subflow bắt đầu và kết thúc.
-- **Exception/recovery:** khi service bị từ chối quyền hoặc bản ghi không còn hợp lệ, không được chuyển bừa sang end-state thành công.
-- **Data isolation:** tránh để thông tin của một subflow trong `conversationScope` nếu các nhánh khác không cần đọc.
+- **Input boundary:** the subflow only receives necessary inputs; parameters like `bookingId` must have their source and ownership checked.
+- **Event/output boundary:** a `verified` event from a subflow describes a result; it does not automatically grant unlimited permissions to other services.
+- **Permission changes:** permissions and data can change between when the subflow starts and when it finishes.
+- **Exception/recovery:** when a service denies permission or a record is no longer valid, never blindly transition to a success end-state.
+- **Data isolation:** avoid placing a subflow's data in `conversationScope` if other branches do not need to read it.
 
-Các exception như `AccessDeniedException` và lỗi nghiệp vụ cần được xử lý theo đúng chính sách. Không cố ý bắt mọi exception rồi trả event `success`; việc đó che mất lỗi bảo mật hoặc làm người dùng tưởng giao dịch đã hoàn tất.
+Exceptions such as `AccessDeniedException` and business errors must be handled according to policy. Do not intentionally catch all exceptions and return a `success` event; doing so hides security errors or tricks users into thinking a transaction completed.
 
-## 11. Ví dụ kết nối flow với service bảo mật
+## 11. Example Connecting a Flow to a Secured Service
 
-Giả sử `bookingId` là định danh server tạo và được gắn với principal đã xác thực. Một flow có thể chứa đoạn chuyển:
+Suppose `bookingId` is a server-generated identifier associated with an authenticated principal. A flow might contain a transition snippet:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -439,9 +439,9 @@ Giả sử `bookingId` là định danh server tạo và được gắn với pr
 </flow>
 ~~~
 
-Đoạn XML này là **minh họa ý định điều phối**, không phải một flow chạy độc lập. `currentUser` phải do tích hợp bảo mật phía server cung cấp, không phải biến tự khai từ hidden field; class/bean, input mapping, view, exception handling và trạng thái `details` phải được định nghĩa ở flow thực tế. Khi triển khai, tránh lấy principal từ tham số request: service có thể truy cập authentication qua Spring Security hoặc nhận đối tượng principal được Spring resolve đáng tin cậy.
+This XML snippet **illustrates orchestration intent**, not a standalone runnable flow. `currentUser` must be provided by server-side security integration, not a variable populated from a hidden field; classes/beans, input mappings, views, exception handling, and the `details` state must be defined in the real flow. In implementation, avoid taking the principal from request parameters: the service can access authentication through Spring Security or receive a principal object reliably resolved by Spring.
 
-Một phương án khác là chỉ truyền `bookingId` vào service rồi service xác định principal từ `SecurityContextHolder` trong ngữ cảnh request:
+Another option is to pass only `bookingId` to the service and have the service resolve the principal from `SecurityContextHolder` within the request context:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -452,102 +452,102 @@ Authentication authentication =
 
 if (authentication == null || !authentication.isAuthenticated()) {
     throw new org.springframework.security.access.AccessDeniedException(
-        "Yêu cầu đăng nhập");
+        "Authentication required");
 }
 
-// Service tiếp tục kiểm tra authority, owner, trạng thái và transaction.
+// Service continues checking authority, owner, state, and transaction.
 ~~~
 
-Đây là đoạn mã tham khảo nằm **bên trong phương thức service**, không phải đoạn class hoàn chỉnh. Nếu sử dụng cơ chế authentication đặc biệt như anonymous, phải áp dụng policy nhận diện principal phù hợp thay vì chỉ dựa vào `isAuthenticated()`.
+This is a reference snippet **inside a service method**, not a complete class. If special authentication mechanisms like anonymous authentication are used, apply an appropriate principal identification policy rather than relying solely on `isAuthenticated()`.
 
-### 11.1. Trình tự xác nhận an toàn
+### 11.1. Secure Confirmation Sequence
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant HTTP as Security Filter
     participant Flow as Web Flow
     participant Svc as BookingService
     participant DB as Database
     User->>HTTP: POST confirm + CSRF token + cookie
-    HTTP->>HTTP: Xác thực + kiểm tra CSRF
-    HTTP->>Flow: Request được phép đi tiếp
-    Flow->>Flow: Đối chiếu execution/state/transition
-    Flow->>Svc: confirm(bookingId) với security context
-    Svc->>Svc: Kiểm tra authority, owner, trạng thái
-    Svc->>DB: Giao dịch + constraint / locking
-    DB-->>Svc: Commit hoặc conflict
-    Svc-->>Flow: Thành công hoặc lỗi có kiểm soát
-    Flow-->>User: View kết quả tương ứng
+    HTTP->>HTTP: Authenticate + verify CSRF
+    HTTP->>Flow: Request allowed to proceed
+    Flow->>Flow: Match execution/state/transition
+    Flow->>Svc: confirm(bookingId) with security context
+    Svc->>Svc: Check authority, owner, state
+    Svc->>DB: Transaction + constraints / locking
+    DB-->>Svc: Commit or conflict
+    Svc-->>Flow: Success or controlled error
+    Flow-->>User: Corresponding result view
 ~~~
 
-Nếu người dùng không có quyền, service phải dừng **trước khi ghi**. Nếu dữ liệu không còn hợp lệ, flow cần hiển thị lỗi và hướng phục hồi theo chính sách. Nếu commit đã thành công mà browser gửi request lại, service phải tránh tạo bản ghi thứ hai.
+If the user lacks permission, the service must stop **before writing**. If the data is no longer valid, the flow needs to display errors and recovery guidance according to policy. If the commit already succeeded and the browser resends the request, the service must avoid creating a second record.
 
-## 12. Ma trận đe dọa và biện pháp kiểm soát
+## 12. Threat and Control Matrix
 
-| Đe dọa / sai sót | Ranh giới bị tác động | Biện pháp chính | Kiểm thử quan trọng |
+| Threat / Mistake | Affected Boundary | Primary Control | Key Test |
 | --- | --- | --- | --- |
-| Chưa đăng nhập vẫn mở flow | HTTP/Spring Security | Route authentication; deny by default | GET/POST chưa login bị chặn |
-| Người A mở `bookingId` của B | Service/object authorization | Kiểm tra owner và authority trên server | Thay ID vẫn nhận 403/404 theo policy, không rò nội dung |
-| Gửi event `confirm` khi nút bị ẩn | Flow và service | State transition + reauthorization | Event trực tiếp không bypass permission |
-| Gửi `price=0` / `role=ADMIN` | Binder/domain | Whitelist field; server tính field đặc quyền | Field lạ không sửa dữ liệu |
-| Form thiếu/sai dữ liệu | Validation | Converter, field/cross-field validation | Hiện lỗi, không commit |
-| Slot bị người khác đặt trước commit | Service/database | Kiểm tra lại trong transaction, locking/constraint | Cạnh tranh đồng thời được xử lý |
-| Gửi POST từ website khác | CSRF boundary | CSRF token hợp lệ; cookie/security phù hợp | Thiếu hoặc sai token bị chặn |
-| Script trong ghi chú người dùng | View/XSS | Output encoding theo context, CSP nếu phù hợp | Review không chạy HTML/JS nhập vào |
-| Refresh/submit hai lần | Service/database | Idempotency, unique constraint | Chỉ một tác dụng nghiệp vụ |
-| Session hết hạn giữa flow | Security/session/repository | Xử lý execution không còn hợp lệ | Không lộ dữ liệu; có đường bắt đầu lại |
-| Subflow nhận input giả | Subflow/service | Validate input, kiểm tra quyền theo đối tượng | Input không thuộc phiên bị từ chối |
-| Error handler coi lỗi là thành công | Flow/error handling | Phân loại lỗi, giữ transaction semantics | Exception không tạo end-state success |
-| Log session ID và token | Observability | Mask/loại secret khỏi log | Log không chứa credential |
+| Unauthenticated user opens flow | HTTP/Spring Security | Route authentication; deny by default | Unauthenticated GET/POST blocked |
+| User A opens B's `bookingId` | Service/object authorization | Check owner and authority on server | Swapping ID returns 403/404 per policy, no content leak |
+| Sending `confirm` event when button is hidden | Flow and service | State transition + reauthorization | Direct event does not bypass permission |
+| Sending `price=0` / `role=ADMIN` | Binder/domain | Field whitelist; server computes privileged fields | Extra fields do not alter data |
+| Form missing/invalid data | Validation | Converter, field/cross-field validation | Errors shown, no commit |
+| Slot booked by someone else before commit | Service/database | Re-check inside transaction, locking/constraints | Concurrent access handled |
+| POST sent from another website | CSRF boundary | Valid CSRF token; appropriate cookie/security settings | Missing or invalid token blocked |
+| Script in user notes | View/XSS | Context-aware output encoding, CSP if appropriate | Review does not execute injected HTML/JS |
+| Refresh/double submit | Service/database | Idempotency, unique constraint | Only one business effect |
+| Session expires mid-flow | Security/session/repository | Handle invalid execution | No data leaked; restart path available |
+| Subflow receives forged input | Subflow/service | Validate input, check object-level permissions | Input outside session rejected |
+| Error handler treats failure as success | Flow/error handling | Classify errors, preserve transaction semantics | Exceptions do not produce success end-state |
+| Logging session IDs and tokens | Observability | Mask/exclude secrets from logs | Logs contain no credentials |
 
-## 13. Kịch bản kiểm thử bảo mật thực hành
+## 13. Practical Security Test Scenarios
 
-### 13.1. Bộ dữ liệu thử
+### 13.1. Test Dataset
 
-Chuẩn bị trong môi trường test:
+Prepare in the test environment:
 
-- **User A** có authority `BOOKING_CONFIRM`, sở hữu bản nháp `draft-A`.
-- **User B** có cùng authority, chỉ sở hữu `draft-B`.
-- **User C** đã đăng nhập nhưng không có authority xác nhận.
-- **Anonymous** chưa đăng nhập.
-- Một slot lịch có thể bị chiếm bởi transaction song song.
+- **User A** with authority `BOOKING_CONFIRM`, owning draft `draft-A`.
+- **User B** with the same authority, owning only `draft-B`.
+- **User C** logged in, but without confirmation authority.
+- **Anonymous** not logged in.
+- An appointment slot that can be claimed by a concurrent transaction.
 
-Không dùng tài khoản thật hoặc dữ liệu khách hàng thật trong kiểm thử.
+Do not use real accounts or real customer data in testing.
 
-### 13.2. Bảng test theo ranh giới
+### 13.2. Boundary Test Table
 
-| Test | Tác động | Kỳ vọng |
+| Test | Action | Expected Result |
 | --- | --- | --- |
-| T01 | Anonymous mở `/booking` | Không vào flow cần xác thực |
-| T02 | User A mở `draft-A` | Có thể xem/chỉnh trong quyền được cấp |
-| T03 | User A thử mở `draft-B` bằng URL/input | Bị từ chối; không hiển thị chi tiết của B |
-| T04 | User C gửi `confirm` cho bản nháp bất kỳ | Bị từ chối tại service |
-| T05 | User A gửi event không thuộc state hiện tại | Không đi tới state cấm |
-| T06 | User A sửa hidden field `ownerId` hoặc `price` | Binder không chấp nhận các thay đổi đặc quyền |
-| T07 | User A gửi thiếu CSRF token | Request thay đổi trạng thái bị chặn |
-| T08 | User A gửi form ngày hẹn không hợp lệ | Validation báo lỗi; service không commit |
-| T09 | User A gửi hai POST confirm cùng dữ liệu | Không tạo hai giao dịch |
-| T10 | Hai request cùng chiếm một slot | Chỉ một commit thành công hoặc kết quả phù hợp với business rule |
-| T11 | User A logout, User B login rồi dùng URL execution cũ | Không thể thao tác bằng quyền/dữ liệu của A |
-| T12 | Flow hết hạn trước `confirm` | Lỗi có kiểm soát, không commit, có thể bắt đầu lại |
-| T13 | Subflow trả event `verified` giả/không hợp lệ | Không bypass kiểm tra nghiệp vụ cuối cùng |
-| T14 | Ghi chú chứa HTML/JS rồi mở review | Nội dung được escape, không thực thi script |
-| T15 | Service ném `AccessDeniedException` | Không bị chuyển thành thành công; không thay đổi dữ liệu |
+| T01 | Anonymous opens `/booking` | Cannot enter flow requiring authentication |
+| T02 | User A opens `draft-A` | Can view/edit within granted permissions |
+| T03 | User A tries to open `draft-B` via URL/input | Denied; B's details are not displayed |
+| T04 | User C sends `confirm` for any draft | Denied at service layer |
+| T05 | User A sends an event not belonging to the current state | Does not transition to forbidden state |
+| T06 | User A modifies hidden field `ownerId` or `price` | Binder rejects privileged changes |
+| T07 | User A sends request missing CSRF token | State-changing request blocked |
+| T08 | User A submits form with invalid appointment date | Validation reports error; service does not commit |
+| T09 | User A sends two confirm POSTs with same data | Does not create two transactions |
+| T10 | Two requests compete for the same slot | Only one commits successfully or result conforms to business rules |
+| T11 | User A logs out, User B logs in and uses old execution URL | Cannot act with A's permissions or data |
+| T12 | Flow expires before `confirm` | Controlled error, no commit, can restart |
+| T13 | Subflow returns forged/invalid `verified` event | Does not bypass final business check |
+| T14 | Note contains HTML/JS and review is opened | Content is escaped, script does not execute |
+| T15 | Service throws `AccessDeniedException` | Not turned into success; no data modified |
 
-### 13.3. Phân lớp kiểm thử
+### 13.3. Test Layering
 
-**Kiểm thử Spring Security/HTTP:** dùng `MockMvc` hoặc test tương đương để xác nhận filter chain, session/cookie, CSRF và route authorization. Kiểm tra request thật có chứa execution key và token đúng.
+**Spring Security/HTTP tests:** use `MockMvc` or equivalent to verify filter chains, sessions/cookies, CSRF, and route authorization. Test real requests containing valid execution keys and tokens.
 
-**Kiểm thử state machine:** dùng hạ tầng kiểm thử Web Flow (như `AbstractXmlFlowExecutionTests` trong những phiên bản có hỗ trợ) hoặc integration test phù hợp để xem event nào hợp lệ ở mỗi state, kiểm tra back/cancel và xử lý validation error. State test đơn lẻ không thay thế kiểm thử HTTP security.
+**State machine tests:** use Web Flow testing infrastructure (such as `AbstractXmlFlowExecutionTests` in supported versions) or suitable integration tests to verify which events are valid in each state, check back/cancel, and verify validation error handling. Isolated state tests do not replace HTTP security tests.
 
-**Kiểm thử service:** gọi service qua Spring context có method security hoặc đặt test cho policy kiểm tra owner/authority, transaction, optimistic locking và idempotency. Với `@PreAuthorize`, test phải đi qua proxy bảo mật để phản ánh runtime.
+**Service tests:** call services through a Spring context with method security enabled, or write tests for owner/authority policies, transactions, optimistic locking, and idempotency. For `@PreAuthorize`, tests must go through the security proxy to reflect runtime behavior.
 
-**Kiểm thử tích hợp:** chạy từ trình duyệt/HTTP qua filter → MVC → SWF → service/database trong môi trường test, thử nhiều tab, logout giữa chừng, session timeout và phục hồi sau lỗi. Đây là bước chứng minh các ranh giới hoạt động **cùng nhau**.
+**Integration tests:** run from browser/HTTP through filter → MVC → SWF → service/database in a test environment, testing multiple tabs, mid-flow logout, session timeout, and error recovery. This step proves the boundaries work **together**.
 
-## 14. Tình huống phân tích: một flow có thể đúng điều hướng nhưng sai bảo mật
+## 14. Case Analysis: A Flow Can Have Correct Navigation Yet Be Insecure
 
-Giả sử flow chỉ định:
+Suppose a flow specifies:
 
 ~~~xml
 <view-state id="review" view="booking/review">
@@ -557,63 +557,63 @@ Giả sử flow chỉ định:
 </view-state>
 ~~~
 
-Người dùng A mở bản nháp của B do ID được truyền vào flow. Các màn hình, state và transition đều chạy đúng; `save` vẫn có thể tác động lên dữ liệu của B nếu service không kiểm tra owner.
+User A opens B's draft because the ID is passed into the flow. All screens, states, and transitions work properly; `save` can still affect B's data if the service does not verify the owner.
 
-Hãy sửa thiết kế bằng cách phân công rõ:
+Fix the design by clearly assigning responsibilities:
 
-1. Khi vào URL flow, **Spring Security** yêu cầu đăng nhập.
-2. Khi nạp `bookingId`, **service** chỉ trả dữ liệu khi principal có quyền xem.
-3. Tại `details`, **binder** chỉ nhận field khách hàng có quyền cập nhật.
-4. Khi đi từ `details` sang `review`, **validation** kiểm tra dữ liệu hợp lệ để hiển thị.
-5. Khi nhận event `confirm`, **service** kiểm tra lại principal, owner, version, slot, ràng buộc nghiệp vụ và thực hiện commit có kiểm soát trùng.
-6. Khi hết session hoặc phát sinh lỗi, **Web Flow** trả về trạng thái/thông báo phục hồi an toàn; không tiết lộ dữ liệu và không tự bỏ qua xác thực.
+1. Upon entering the flow URL, **Spring Security** requires login.
+2. When loading `bookingId`, the **service** only returns data if the principal has view permission.
+3. At `details`, the **binder** only accepts fields the customer is allowed to update.
+4. When moving from `details` to `review`, **validation** checks data validity for display.
+5. Upon receiving the `confirm` event, the **service** re-checks principal, owner, version, slot, business constraints, and executes a duplicate-controlled commit.
+6. Upon session expiration or errors, **Web Flow** returns a safe recovery state/message; it does not leak data or silently bypass authentication.
 
-Hành trình **đúng** và nghiệp vụ **được phép** là hai câu hỏi riêng. Cùng một transition có thể hợp lệ về state nhưng không được phép cho principal hiện tại.
+A **correct** journey and an **authorized** business operation are two separate questions. The same transition can be state-valid yet unauthorized for the current principal.
 
-## 15. Checklist khi review một flow có dữ liệu người dùng
+## 15. Review Checklist for a Flow Handling User Data
 
-- [ ] Xác định đường URL vào flow và URL tiếp tục execution; cả hai đi qua policy HTTP phù hợp.
-- [ ] Spring Security xác thực principal và có cơ chế xử lý session/logout đúng.
-- [ ] Mỗi action đọc/ghi bản ghi đều kiểm tra quyền **trên chính bản ghi đó**.
-- [ ] Nếu dùng khai báo `<secured>`, đã xác minh integration/listener thực sự hoạt động.
-- [ ] Không xem hidden field, execution key, event hoặc dữ liệu trong `flowScope` là bằng chứng cấp quyền.
-- [ ] Model binder khai báo whitelist field; field nhạy cảm chỉ được server quyết định.
-- [ ] Binding, field/cross-field validation và business validation có trách nhiệm riêng.
-- [ ] Quy tắc nghiệp vụ được kiểm tra lại tại thời điểm commit trong transaction phù hợp.
-- [ ] Request ghi được bảo vệ CSRF; GET không gây hiệu ứng nghiệp vụ.
-- [ ] View escape dữ liệu người dùng; không render nội dung HTML/JS không tin cậy.
-- [ ] Session, conversation scope, subflow không giữ hoặc tiết lộ dữ liệu quá rộng.
-- [ ] Có chiến lược idempotency và xử lý cạnh tranh giữa các request.
-- [ ] Event không hợp lệ, session timeout, quyền bị thu hồi và lỗi service đều được xử lý an toàn.
-- [ ] Test HTTP, flow state, service và tích hợp đều có kịch bản bị từ chối.
+- [ ] Identify both flow entry URLs and execution continuation URLs; both pass through appropriate HTTP policies.
+- [ ] Spring Security authenticates the principal and properly handles session/logout lifecycle.
+- [ ] Every read/write action on a record checks permissions **on that specific record**.
+- [ ] If using declarative `<secured>`, verify the integration/listener is actually active.
+- [ ] Never treat hidden fields, execution keys, events, or `flowScope` data as proof of authorization.
+- [ ] Model binder declares a field whitelist; sensitive fields are decided solely by the server.
+- [ ] Binding, field/cross-field validation, and business validation have distinct responsibilities.
+- [ ] Business rules are re-checked at commit time within an appropriate transaction.
+- [ ] Write requests are CSRF-protected; GET causes no business side effects.
+- [ ] Views escape user data; untrusted HTML/JS content is not rendered raw.
+- [ ] Session, conversation scope, and subflows do not retain or expose overly broad data.
+- [ ] Idempotency and concurrency control strategies exist across requests.
+- [ ] Invalid events, session timeouts, revoked permissions, and service errors are handled safely.
+- [ ] HTTP, flow state, service, and integration tests all include denial scenarios.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Xác thực thành công có chứng minh người dùng sở hữu bản nháp không?** Không. Danh tính chỉ trả lời “ai”; quyền sở hữu và quyền thao tác phải được kiểm tra riêng.
+**1. Does successful authentication prove the user owns the draft?** No. Identity only answers "who"; ownership and operation permissions must be checked separately.
 
-**2. Vì sao cần binding whitelist khi đã dùng `@Valid`?** `@Valid` kiểm tra tính hợp lệ của dữ liệu đã được bind; nó không tự giới hạn field nào client được phép thay đổi. Whitelist ngăn mass assignment ngay tại ranh giới nhận dữ liệu.
+**2. Why is a binding whitelist needed when `@Valid` is already used?** `@Valid` checks the validity of already-bound data; it does not automatically restrict which fields a client is allowed to modify. A whitelist prevents mass assignment right at the data-intake boundary.
 
-**3. Một event `confirm` có transition hợp lệ có được phép commit không?** Chỉ khi service đồng thời xác minh principal, authority/owner, trạng thái nghiệp vụ và điều kiện transaction.
+**3. Should a `confirm` event with a valid transition be allowed to commit?** Only when the service simultaneously verifies the principal, authority/owner, business state, and transaction conditions.
 
-**4. Vì sao kiểm tra quyền lúc mở flow chưa đủ?** Session, vai trò, owner và trạng thái dữ liệu có thể thay đổi trong lúc người dùng ở các bước tiếp theo; flow có thể còn mở trong nhiều tab.
+**4. Why is checking permissions when opening the flow not enough?** Sessions, roles, ownership, and data state can change while the user is on subsequent steps; the flow may also remain open across multiple tabs.
 
-**5. CSRF token có thay thế kiểm tra quyền trên `bookingId` không?** Không. Token chống request giả mạo từ origin khác trong mô hình dùng cookie; quyền đối tượng vẫn phải kiểm tra ở server.
+**5. Does a CSRF token replace permission checks on `bookingId`?** No. The token prevents forged requests from another origin in cookie-based models; object-level permissions must still be checked on the server.
 
-**6. Khi người dùng nhập dữ liệu đúng tại `details`, có thể bỏ kiểm tra ở `confirm` không?** Không. Dữ liệu có thể lỗi thời hoặc quy tắc nghiệp vụ bị thay đổi do yêu cầu khác.
+**6. If the user enters valid data at `details`, can validation at `confirm` be skipped?** No. Data may become stale or business rules may change due to other requests.
 
-**7. Dữ liệu ở `flowScope` có đáng tin hơn form field không?** Scope giữ dữ liệu đã được thu thập/xử lý trong một execution, nhưng dữ liệu có thể bắt nguồn từ client, lỗi thời hoặc không còn phù hợp với principal hiện tại. Cần kiểm tra theo mục đích dùng.
+**7. Is data in `flowScope` more trustworthy than form fields?** Scope retains data collected/processed during an execution, but the data may have originated from the client, become stale, or no longer match the current principal. Validate according to intended use.
 
-**8. Vì sao cần test quyền ở cả flow và service?** Flow test chứng minh điều hướng đúng; service test chứng minh thao tác nghiệp vụ bảo vệ quyền sở hữu và transaction, kể cả qua những đường gọi khác.
+**8. Why test permissions in both the flow and the service?** Flow tests verify navigation correctness; service tests prove the business operation protects ownership and transactions, including across other call paths.
 
-## 17. Tài liệu đọc thêm
+## 17. Further Reading
 
-- [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — flow definition, execution, state, binding, validation, SecurityFlowExecutionListener và test.
-- [Spring Security — Servlet Applications](https://docs.spring.io/spring-security/reference/servlet/) — authentication, authorization, session management và filter chain.
+- [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — flow definitions, executions, states, binding, validation, `SecurityFlowExecutionListener`, and testing.
+- [Spring Security — Servlet Applications](https://docs.spring.io/spring-security/reference/servlet/) — authentication, authorization, session management, and filter chains.
 - [Spring Security — Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html) — route authorization.
-- [Spring Security — CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html) — bảo vệ request thay đổi trạng thái với cookie-based session.
-- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html) — `@EnableMethodSecurity`, `@PreAuthorize` và proxy.
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — phân quyền theo đối tượng và deny by default.
-- [OWASP Mass Assignment Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html) — tránh bind field đặc quyền.
-- [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html) — encoding theo ngữ cảnh.
+- [Spring Security — CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html) — protecting state-changing requests with cookie-based sessions.
+- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html) — `@EnableMethodSecurity`, `@PreAuthorize`, and proxies.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — object-level authorization and deny by default.
+- [OWASP Mass Assignment Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html) — avoiding binding privileged fields.
+- [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html) — context-aware encoding.
 
-**Điểm cần nhớ:** **Spring Security** xác định danh tính và bảo vệ request; **Spring Web Flow** kiểm soát hành trình state/event/transition; **binder và validator** kiểm soát input; **service và database** bảo vệ quyền sở hữu, bất biến nghiệp vụ và tính nhất quán khi commit. Một flow an toàn phải thực thi đầy đủ các ranh giới đó cả khi người dùng bấm nút bình thường lẫn khi request bị chỉnh sửa, gửi lặp hoặc phục hồi từ phiên cũ.
+**Key takeaway:** **Spring Security** establishes identity and protects requests; **Spring Web Flow** controls the state/event/transition journey; **binders and validators** control inputs; **services and databases** protect ownership, business invariants, and commit consistency. A secure flow must enforce all of these boundaries both when users click buttons normally and when requests are tampered with, replayed, or restored from an old session.

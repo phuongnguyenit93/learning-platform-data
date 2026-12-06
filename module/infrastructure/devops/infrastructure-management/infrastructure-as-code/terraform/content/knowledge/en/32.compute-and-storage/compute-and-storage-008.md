@@ -1,59 +1,59 @@
-# Thực hành thay đổi kích thước hoặc image và kiểm tra tác động thay thế
+# Practicing Size or Image Changes and Inspecting Replacement Impact
 
-Thay đổi kích thước máy chủ hoặc image là một trong những thao tác Terraform thường gặp khi tăng năng lực, vá hệ điều hành hoặc chuyển workload sang image đã được phê duyệt. Tuy nhiên, không phải mọi thay đổi đều có cùng tác động. Một thuộc tính có thể được cập nhật tại chỗ (in-place), trong khi thuộc tính khác buộc Terraform hủy resource cũ và tạo resource mới (replacement). Replacement có thể gây gián đoạn, thay đổi địa chỉ IP, làm mất dữ liệu trên disk gắn với vòng đời instance hoặc yêu cầu cập nhật các dependency.
+Changing a server's size or image is one of the most common Terraform operations when scaling capacity, patching operating systems, or moving workloads to an approved image. However, not all changes carry the same impact. One attribute may update in place, while another forces Terraform to destroy the old resource and create a new resource (replacement). Replacements can cause downtime, change IP addresses, lose data on disks tied to the instance lifecycle, or require updating dependencies.
 
-Terraform provider quyết định thuộc tính nào hỗ trợ update và thuộc tính nào yêu cầu tạo lại resource. Hành vi cụ thể phụ thuộc loại resource, phiên bản provider, API của cloud và cấu hình hiện tại. Vì vậy, không nên suy luận tác động chỉ từ tên thuộc tính. Cần đọc plan, xác định thứ tự create/destroy, kiểm tra storage persistence và chuẩn bị phương án rollout/rollback trước khi apply.
+Terraform providers determine which attributes support updates and which require recreating the resource. Exact behavior depends on resource type, provider version, cloud APIs, and current configuration. Therefore, never infer impact solely from attribute names. Read the plan, verify create/destroy ordering, check storage persistence, and prepare rollout/rollback procedures before applying.
 
-Sau bài học này, người học có thể:
+After completing this lesson, learners can:
 
-- Phân biệt update in-place và replacement trong Terraform plan.
-- Đánh giá tác động khi đổi instance type, machine size hoặc image ID.
-- Hiểu vai trò của provider schema và API trong quyết định replacement.
-- Đọc ký hiệu `-/+`, `+/-`, `~` và các thuộc tính `known after apply`.
-- Dùng `create_before_destroy`, `prevent_destroy` và `ignore_changes` đúng mục đích.
-- Tách vòng đời compute khỏi persistent storage khi cần giữ dữ liệu.
-- Lập kế hoạch backup, snapshot, migration và rollback.
-- Kiểm tra dependency, IP/DNS, health check và capacity trong quá trình thay thế.
-- Thu thập bằng chứng trước/sau và xác minh trạng thái sau apply.
+- Distinguish in-place updates from replacements in Terraform plans.
+- Assess impacts when changing instance type, machine size, or image ID.
+- Understand the role of provider schemas and APIs in replacement decisions.
+- Interpret `-/+`, `+/-`, `~`, and `known after apply` indicators.
+- Use `create_before_destroy`, `prevent_destroy`, and `ignore_changes` purposefully.
+- Separate compute lifecycles from persistent storage when data must be preserved.
+- Plan backups, snapshots, migrations, and rollbacks.
+- Inspect dependencies, IP/DNS, health checks, and capacity during replacement.
+- Collect before/after evidence and verify post-apply state.
 
-## 1. In-place update và replacement là gì?
+## 1. What Are In-Place Updates and Replacements?
 
-Terraform so sánh configuration với state và thông tin đọc từ provider để xác định hành động cần thực hiện. Với một resource, thay đổi có thể được xử lý theo hai cách chính:
+Terraform compares configuration against state and information read from the provider to decide what actions to perform. For a given resource, changes are handled in two primary ways:
 
-- **In-place update:** provider gọi API cập nhật thuộc tính trên resource hiện có. Resource identity thường được giữ nguyên, nhưng dịch vụ vẫn có thể cần stop/start hoặc có một khoảng gián đoạn.
-- **Replacement:** Terraform tạo resource mới và loại bỏ resource cũ, hoặc loại bỏ resource cũ rồi mới tạo resource mới. Resource ID thường thay đổi; dependency và dữ liệu gắn với resource cần được đánh giá lại.
+- **In-place update:** the provider calls an API to update attributes on the existing resource. Resource identity usually stays the same, though the service may still require a stop/start or experience brief disruption.
+- **Replacement:** Terraform creates a new resource and removes the old one, or removes the old one before creating the new one. The resource ID typically changes; dependencies and data attached to the resource must be re-evaluated.
 
-Một thay đổi in-place không đồng nghĩa zero downtime. Ví dụ đổi machine size có thể yêu cầu dừng máy, đổi cấu hình phần cứng ảo rồi khởi động lại. Ngược lại, replacement không nhất thiết gây downtime nếu kiến trúc hỗ trợ chạy song song, health check và chuyển traffic có kiểm soát.
+An in-place change does not mean zero downtime. For instance, changing machine size may require stopping the machine, altering virtual hardware settings, and starting it again. Conversely, a replacement does not necessarily cause downtime if the architecture supports parallel execution, health checks, and controlled traffic switching.
 
-### Provider quyết định hành vi theo từng thuộc tính
+### Providers Determine Behavior Per Attribute
 
-Terraform Core xây dựng plan dựa trên schema và logic của provider. Provider có thể đánh dấu thuộc tính cần replacement hoặc thực hiện update qua API. Cloud API cũng có giới hạn riêng: một số thuộc tính bất biến sau khi tạo, một số có thể đổi nhưng cần stop/start, một số chỉ cho phép tăng dung lượng mà không cho phép giảm.
+Terraform Core constructs plans based on provider schemas and logic. Providers may mark attributes as requiring replacement or perform updates via API. Cloud APIs also impose rules: some attributes are immutable after creation, some can change via stop/start, and some only allow scaling up without scaling down.
 
-Do đó:
+Therefore:
 
-- Không kết luận `instance_type` luôn in-place hoặc luôn replacement cho mọi provider/resource.
-- Không kết luận thay đổi image luôn an toàn chỉ vì plan hiển thị một resource.
-- Kiểm tra đúng resource type, provider version và plan được tạo trong môi trường mục tiêu.
-- Nếu plan không rõ do thuộc tính unknown, cần xác định input và dependency trước khi approve.
+- Never conclude `instance_type` is always in-place or always replacement across all providers/resources.
+- Never conclude an image change is always safe just because the plan shows a single resource.
+- Check the exact resource type, provider version, and plan generated in the target environment.
+- If a plan is unclear due to unknown values, clarify inputs and dependencies before approving.
 
-## 2. Đọc dấu hiệu hành động trong Terraform plan
+## 2. Reading Action Indicators in a Terraform Plan
 
-Các ký hiệu thường gặp trong plan:
+Common plan symbols:
 
-| Ký hiệu | Ý nghĩa tổng quát | Điều cần xem |
+| Symbol | General Meaning | What to Inspect |
 | --- | --- | --- |
-| `+` | Tạo resource mới. | Resource ID mới, dependency và chi phí. |
-| `~` | Cập nhật resource tại chỗ. | Thuộc tính nào đổi, có stop/start hoặc gián đoạn không. |
-| `-` | Hủy resource. | Dữ liệu, dependency và tác động mất dịch vụ. |
-| `-/+` | Hủy resource cũ rồi tạo resource mới. | Có khoảng trống dịch vụ và dữ liệu bị xóa không. |
-| `+/-` | Tạo resource mới trước rồi hủy resource cũ. | Có thể chạy song song không, tên/IP/quota có xung đột không. |
-| `<=` | Đọc data source. | Dữ liệu provider trả về có thay đổi input resource không. |
+| `+` | Create new resource. | New resource ID, dependencies, and cost. |
+| `~` | Update resource in place. | Which attributes change; whether stop/start or disruption occurs. |
+| `-` | Destroy resource. | Data, dependencies, and service outage impact. |
+| `-/+` | Destroy old resource then create new resource. | Whether service gap or data deletion occurs. |
+| `+/-` | Create new resource first then destroy old resource. | Whether parallel run is possible; name/IP/quota conflicts. |
+| `<=` | Read data source. | Whether provider-returned data changes resource inputs. |
 
-Plan có thể hiển thị thêm các thuộc tính `known after apply` khi giá trị chỉ xác định sau khi provider thực hiện thao tác. Nếu thuộc tính quan trọng như ID, endpoint hoặc disk mapping chưa biết, reviewer cần hiểu vì sao và liệu điều đó ảnh hưởng thứ tự rollout hay không.
+Plans may also show attributes as `known after apply` when values are determined only after the provider executes the operation. If critical attributes like IDs, endpoints, or disk mappings are unknown, reviewers must understand why and whether that affects rollout ordering.
 
-### Ví dụ replacement
+### Replacement Example
 
-Một plan có thể thể hiện:
+A plan might show:
 
 ```text
 # aws_instance.application must be replaced
@@ -64,21 +64,21 @@ Một plan có thể thể hiện:
     }
 ```
 
-Đây là ví dụ minh họa cách plan mô tả replacement; nội dung chính xác phụ thuộc provider và phiên bản. Reviewer cần xác nhận resource cũ có bị hủy trước khi resource mới sẵn sàng hay không, và những resource khác có tham chiếu instance ID cũ hay không.
+This illustrates how a plan describes replacement; exact output depends on the provider and version. Reviewers must confirm whether the old resource is destroyed before the new one is ready and whether other resources reference the old instance ID.
 
-### Đọc toàn bộ plan, không chỉ dòng summary
+### Read the Full Plan, Not Just the Summary Line
 
-Summary như `1 to add, 0 to change, 1 to destroy` không cho biết đủ thứ tự và tác động. Cần mở diff của từng resource, xem thuộc tính bị đổi, dependency graph, output và resource phụ thuộc. Một replacement có thể kéo theo thay đổi ở load balancer target, DNS record, IAM attachment, volume attachment hoặc autoscaling group.
+A summary like `1 to add, 0 to change, 1 to destroy` does not convey ordering or impact. Open every resource diff, examine changed attributes, the dependency graph, outputs, and dependent resources. A single replacement can ripple into load balancer targets, DNS records, IAM attachments, volume attachments, or autoscaling groups.
 
-## 3. Thay đổi machine size hoặc instance type
+## 3. Changing Machine Size or Instance Type
 
-Machine size quyết định CPU, memory, network throughput hoặc đặc tính phần cứng ảo. Thay đổi size thường nhằm tăng năng lực, xử lý tải cao hoặc giảm chi phí. Tác động phụ thuộc cloud API và loại compute resource.
+Machine size determines CPU, memory, network throughput, or virtual hardware characteristics. Resizing usually aims to add capacity, handle load spikes, or cut costs. Impact depends on the cloud API and compute resource type.
 
-Ví dụ AWS EC2:
+AWS EC2 example:
 
 ```hcl
 variable "instance_type" {
-  description = "EC2 instance type cho application"
+  description = "EC2 instance type for the application"
   type        = string
   default     = "t3.small"
 }
@@ -95,34 +95,34 @@ resource "aws_instance" "application" {
 }
 ```
 
-Khi `instance_type` đổi từ `t3.small` sang `t3.medium`, AWS có thể cần instance ở trạng thái stopped để đổi loại máy rồi start lại. Provider có thể biểu diễn thao tác này dưới dạng update in-place. Nhưng với loại resource hoặc nền tảng khác, thay đổi size có thể yêu cầu replacement. Hãy dùng plan và tài liệu provider của đúng phiên bản để xác nhận.
+When `instance_type` changes from `t3.small` to `t3.medium`, AWS may need the instance stopped to switch machine type and restarted. The provider may represent this as an in-place update. Yet on another resource type or platform, changing size may force replacement. Use the plan and provider documentation for your exact version to confirm.
 
-### Những yếu tố cần kiểm tra trước khi đổi size
+### Factors to Check Before Resizing
 
-- Instance type mới có sẵn trong region/zone và có đủ quota không?
-- CPU architecture có tương thích AMI, binary, driver và license không?
-- Memory/network capacity có đáp ứng workload không?
-- Có cần stop/start hoặc maintenance window không?
-- Instance có dùng instance store ephemeral không?
-- Elastic IP, ENI, placement group hoặc reservation có giới hạn gì không?
-- Autoscaling group/launch template có cần cập nhật đồng bộ không?
-- Health check và application startup time có phù hợp không?
+- Is the new instance type available in the region/zone with sufficient quota?
+- Is the CPU architecture compatible with the AMI, binaries, drivers, and licenses?
+- Do memory/network capacities meet workload needs?
+- Is a stop/start or maintenance window required?
+- Does the instance use ephemeral instance store?
+- Are there Elastic IP, ENI, placement group, or reservation constraints?
+- Do autoscaling groups/launch templates need coordinated updates?
+- Are health checks and application startup times appropriate?
 
-### Thay đổi size trong Auto Scaling Group
+### Changing Size in an Auto Scaling Group
 
-Nếu compute được quản lý bởi launch template và Auto Scaling Group, cập nhật launch template có thể ảnh hưởng đến instance mới, còn instance hiện tại có thể tiếp tục chạy cấu hình cũ cho đến khi có instance refresh hoặc thay thế có kiểm soát.
+If compute is managed via a launch template and Auto Scaling Group, updating the launch template affects new instances while existing instances may keep running the old configuration until an instance refresh or controlled replacement occurs.
 
-Không giả định chỉ đổi launch template là toàn bộ fleet đã được nâng cấp. Cần xác định rollout strategy, minimum healthy percentage, warm-up time, health check và khả năng rollback.
+Never assume changing a launch template alone has upgraded the whole fleet. Define rollout strategy, minimum healthy percentage, warm-up time, health checks, and rollback capabilities.
 
-## 4. Thay đổi image hoặc AMI
+## 4. Changing Images or AMIs
 
-Image chứa hệ điều hành, package nền, agent, runtime và cấu hình khởi tạo. Thay đổi image thường là thao tác nhạy cảm vì có thể tạo instance mới thay cho instance cũ.
+Images contain the OS, base packages, agents, runtimes, and startup configuration. Changing images is usually a sensitive operation because it can replace existing instances with new ones.
 
-Ví dụ pin AMI ID:
+Pinned AMI ID example:
 
 ```hcl
 variable "ami_id" {
-  description = "AMI đã được kiểm thử và phê duyệt"
+  description = "Tested and approved AMI"
   type        = string
 }
 
@@ -138,11 +138,11 @@ resource "aws_instance" "application" {
 }
 ```
 
-Khi AMI ID thay đổi, `aws_instance` thường cần replacement vì image của instance không thể được thay đổi như một thuộc tính thông thường sau khi máy đã được tạo. Plan cần cho thấy rõ instance cũ và instance mới.
+When the AMI ID changes, `aws_instance` typically requires replacement because an instance's image cannot be swapped as an ordinary attribute after creation. The plan must clearly show old and new instances.
 
-### Lựa chọn image qua data source
+### Selecting Images via Data Source
 
-Có thể tìm image theo owner, tên và filter:
+Images can be looked up by owner, name, and filters:
 
 ```hcl
 data "aws_ami" "approved" {
@@ -167,34 +167,34 @@ resource "aws_instance" "application" {
 }
 ```
 
-Với `most_recent = true`, image mới nhất thỏa filter có thể thay đổi giữa các lần plan khi image mới được publish. Điều này có thể tạo replacement dù HCL không thay đổi. Với production, nên có quy trình promote image đã kiểm thử và pin ID hoặc version cụ thể trong release input.
+With `most_recent = true`, the newest matching image can change between plans whenever a new image is published. This can trigger replacements even when HCL did not change. For production, use a promotion workflow for tested images and pin specific IDs or versions in release inputs.
 
-### Kiểm tra image trước khi thay thế
+### Pre-Replacement Image Checks
 
-- Owner/publisher của image có đáng tin không?
-- Image có đúng architecture, OS, disk layout và boot mode không?
-- Agent quản lý, monitoring, security tooling và backup đã có chưa?
-- User data/cloud-init có tương thích không?
-- Package/runtime version có tương thích ứng dụng không?
-- Image đã được scan và test trong môi trường staging chưa?
-- Có thể khởi động, đăng ký service và pass health check không?
-- Có cần migrate dữ liệu local hoặc cấu hình instance không?
+- Are the image owner/publisher trustworthy?
+- Does the image match required architecture, OS, disk layout, and boot mode?
+- Are management, monitoring, security, and backup agents included?
+- Is user data/cloud-init compatible?
+- Are package/runtime versions compatible with the application?
+- Has the image been scanned and tested in staging?
+- Can it boot, register services, and pass health checks?
+- Do local data or instance configurations need migration?
 
-## 5. Thay đổi storage và phân biệt disk theo vòng đời
+## 5. Changing Storage and Separating Disks by Lifecycle
 
-Compute resource và storage có thể có vòng đời khác nhau. Trước khi thay image hoặc instance, phải xác định dữ liệu nằm ở đâu:
+Compute resources and storage can have distinct lifecycles. Before changing an image or instance, identify where data resides:
 
-- Root disk được tạo cùng instance.
-- Data disk được quản lý như resource độc lập.
-- Instance store hoặc ephemeral disk gắn với vòng đời máy.
-- Network file system hoặc managed database storage.
-- Object storage và dữ liệu ngoài compute instance.
+- Root disks created alongside the instance.
+- Data disks managed as independent resources.
+- Instance stores or ephemeral disks tied to the machine lifecycle.
+- Network file systems or managed database storage.
+- Object storage and data outside the compute instance.
 
-Nếu dữ liệu quan trọng chỉ nằm trên root disk có `delete_on_termination = true`, replacement có thể làm mất dữ liệu khi instance cũ bị terminate. Với dữ liệu cần tồn tại qua replacement, hãy dùng storage độc lập hoặc cơ chế backup/restore phù hợp.
+If critical data resides only on a root disk with `delete_on_termination = true`, replacement can delete the data when the old instance terminates. For data that must survive replacement, use independent storage or proper backup/restore mechanisms.
 
-### Root EBS volume
+### Root EBS Volumes
 
-Ví dụ cấu hình root block device:
+Root block device configuration example:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -211,11 +211,11 @@ resource "aws_instance" "application" {
 }
 ```
 
-Với `delete_on_termination = true`, root volume bị xóa khi instance bị terminate theo hành vi của EC2. Nếu cần giữ root disk khi instance bị thay thế, có thể cân nhắc cấu hình retention phù hợp, nhưng cần quản lý vòng đời volume còn lại và tránh để volume cũ trở thành tài nguyên mồ côi.
+With `delete_on_termination = true`, the root volume is deleted when the instance terminates per EC2 behavior. If the root disk must be preserved during instance replacement, configure retention appropriately while managing leftover volumes to avoid orphaned resources.
 
-### Data volume độc lập
+### Independent Data Volumes
 
-Với dữ liệu cần tồn tại qua instance replacement, có thể quản lý EBS volume riêng:
+For data that must survive instance replacement, manage an EBS volume separately:
 
 ```hcl
 resource "aws_ebs_volume" "application_data" {
@@ -237,44 +237,44 @@ resource "aws_volume_attachment" "application_data" {
 }
 ```
 
-Khi instance được thay thế trong cùng Availability Zone, volume độc lập có thể được detach khỏi instance cũ và attach vào instance mới theo thứ tự dependency phù hợp. EBS volume không thể attach tùy ý vào instance ở Availability Zone khác; thay đổi zone có thể yêu cầu snapshot/copy và tạo volume mới.
+When the instance is replaced in the same Availability Zone, the independent volume can detach from the old instance and attach to the new instance in proper dependency order. An EBS volume cannot attach across Availability Zones; changing zones typically requires snapshotting/copying and creating a new volume.
 
-### Tăng dung lượng không đồng nghĩa filesystem tự mở rộng
+### Increasing Capacity Does Not Auto-Expand the Filesystem
 
-Một số volume cho phép tăng kích thước tại chỗ nhưng không cho phép giảm kích thước trực tiếp. Sau khi cloud volume được mở rộng, partition và filesystem trong operating system có thể vẫn giữ kích thước cũ. Cần có bước OS-level grow/resize phù hợp, kiểm tra filesystem type và backup trước khi thao tác.
+Some volumes allow increasing size in place while disallowing direct decreases. After the cloud volume expands, OS partitions and filesystems may remain at the old size. Perform appropriate OS-level grow/resize steps, verify filesystem type, and take backups before operating.
 
-Không gộp cloud volume resize và filesystem resize thành một giả định duy nhất. Plan có thể cho thấy volume đã đổi size, nhưng không chứng minh hệ điều hành đã sử dụng hết dung lượng mới.
+Never conflate cloud volume resizing with filesystem resizing into a single assumption. A plan can show the volume changed size without proving the OS has utilized the extra capacity.
 
-## 6. Đọc tác động replacement tới dữ liệu và dependency
+## 6. Reading Replacement Impact on Data and Dependencies
 
-Khi một compute resource bị replacement, các đối tượng tham chiếu ID của nó có thể cần thay đổi theo:
+When a compute resource is replaced, objects referencing its ID may also need changes:
 
-- Network interface và volume attachment.
-- Load balancer target registration.
-- DNS record trỏ tới IP/hostname.
-- Monitoring, backup và security agent.
-- IAM instance profile hoặc service registration.
-- Autoscaling group hoặc orchestration controller.
-- External system lưu instance ID.
+- Network interfaces and volume attachments.
+- Load balancer target registrations.
+- DNS records pointing to IPs/hostnames.
+- Monitoring, backup, and security agents.
+- IAM instance profiles or service registrations.
+- Autoscaling groups or orchestration controllers.
+- External systems storing instance IDs.
 
-Một số dependency được Terraform biểu diễn trực tiếp qua reference trong HCL; một số khác nằm ngoài graph và chỉ xuất hiện trong quy trình vận hành. Hãy lập danh sách cả hai.
+Some dependencies are expressed directly via HCL references; others live outside the graph and appear only in operational workflows. List both.
 
-### Kiểm tra dependency graph
+### Inspecting the Dependency Graph
 
-Terraform xây graph từ các reference. Ví dụ `aws_volume_attachment.application_data` tham chiếu cả volume và instance nên Terraform biết attachment phụ thuộc vào hai resource. Tuy nhiên, một hệ thống CMDB hoặc service registry bên ngoài không tự động xuất hiện trong graph nếu không có integration.
+Terraform builds the graph from references. For instance, `aws_volume_attachment.application_data` references both the volume and the instance, so Terraform knows the attachment depends on both resources. However, an external CMDB or service registry does not automatically appear in the graph without integration.
 
-Khi plan thay thế instance, kiểm tra:
+When planning instance replacement, check:
 
-1. Resource nào phải tạo trước?
-2. Resource nào phải detach hoặc xóa trước?
-3. Có dependency nào bị thay ID không?
-4. Có external consumer cần cập nhật không?
-5. Có thể chạy instance cũ và mới song song không?
-6. Có đủ quota/IP/volume capacity để tạo thêm resource tạm thời không?
+1. Which resources must be created first?
+2. Which resources must be detached or deleted first?
+3. Do any dependencies experience ID changes?
+4. Do external consumers need updates?
+5. Can old and new instances run in parallel?
+6. Are quotas/IPs/volume capacity sufficient for temporary extra resources?
 
-## 7. Dùng `create_before_destroy` khi cần chạy song song
+## 7. Using `create_before_destroy` When Parallel Execution Is Needed
 
-Lifecycle meta-argument `create_before_destroy` yêu cầu Terraform tạo resource thay thế trước khi hủy resource cũ khi provider và dependency graph cho phép.
+The lifecycle meta-argument `create_before_destroy` directs Terraform to create the replacement resource before destroying the old one when the provider and dependency graph permit.
 
 ```hcl
 resource "aws_instance" "application" {
@@ -288,22 +288,22 @@ resource "aws_instance" "application" {
 }
 ```
 
-Điều này có thể giảm khoảng trống dịch vụ trong replacement, nhưng không tự tạo ra zero downtime. Ứng dụng vẫn cần health check, load balancer, đăng ký target và quy trình chuyển traffic.
+This can reduce the service gap during replacement, though it does not create zero downtime by itself. The application still needs health checks, load balancers, target registration, and traffic-shifting workflows.
 
-### Giới hạn của create-before-destroy
+### Limitations of Create-Before-Destroy
 
-- Resource mới có thể không tạo được nếu tên hoặc địa chỉ phải duy nhất.
-- Quota hoặc capacity có thể không đủ để chạy cả hai resource.
-- Static IP, ENI hoặc volume attachment có thể không cho phép gắn đồng thời.
-- Dependency downstream có thể cần thay đổi để trỏ sang resource mới.
-- Terraform có thể lan truyền hành vi create-before-destroy sang dependency để giữ thứ tự graph.
-- Nếu provider yêu cầu xóa resource cũ trước, tùy chọn này có thể không giải quyết được ràng buộc API.
+- The new resource may fail to create if names or addresses must be unique.
+- Quotas or capacity may be insufficient to run both resources.
+- Static IPs, ENIs, or volume attachments may not allow simultaneous attachment.
+- Downstream dependencies may need updates to point to the new resource.
+- Terraform may propagate `create_before_destroy` to dependencies to maintain graph order.
+- If the provider requires deleting the old resource first, this option cannot override API constraints.
 
-Hãy chỉ bật khi có kế hoạch vận hành cụ thể. Kiểm tra plan để chắc chắn Terraform thực hiện thứ tự mong muốn và xác minh resource mới healthy trước khi traffic chuyển.
+Enable it only with a concrete operational plan. Inspect the plan to confirm Terraform executes the desired order, and verify the new resource is healthy before shifting traffic.
 
-## 8. Dùng `prevent_destroy` để bảo vệ resource quan trọng
+## 8. Using `prevent_destroy` to Protect Critical Resources
 
-`prevent_destroy` khiến Terraform báo lỗi nếu plan cần destroy resource trong khi lifecycle rule vẫn còn trong configuration.
+`prevent_destroy` makes Terraform error if a plan needs to destroy the resource while the lifecycle rule remains in configuration.
 
 ```hcl
 resource "aws_ebs_volume" "critical_data" {
@@ -318,15 +318,15 @@ resource "aws_ebs_volume" "critical_data" {
 }
 ```
 
-Điều này hữu ích với volume hoặc resource không được phép xóa trong quy trình thông thường. Tuy nhiên, `prevent_destroy` không phải backup và không phải khóa bảo vệ ở cloud IAM. Nó chỉ là guardrail trong Terraform configuration.
+This helps protect volumes or resources that must not be deleted in routine workflows. However, `prevent_destroy` is neither a backup nor a cloud IAM lock. It is purely a guardrail in Terraform configuration.
 
-Nếu xóa hẳn resource block khỏi configuration, lifecycle rule cũng biến mất; Terraform có thể lên plan destroy resource. Vì vậy, kết hợp với quyền cloud hạn chế, backup, retention policy và review bắt buộc.
+If you delete the resource block entirely from configuration, the lifecycle rule disappears as well; Terraform can then plan destroying the resource. Therefore, combine it with restricted cloud permissions, backups, retention policies, and mandatory reviews.
 
-`prevent_destroy` cũng có thể chặn replacement vì replacement bao gồm destroy resource cũ. Khi cần thay resource có bảo vệ này, phải có migration/exception process rõ ràng thay vì xóa guardrail tùy tiện.
+`prevent_destroy` can also block replacements because replacement involves destroying the old resource. When a protected resource must be replaced, follow a clear migration/exception process rather than stripping the guardrail casually.
 
-## 9. Dùng `ignore_changes` có chọn lọc
+## 9. Using `ignore_changes` Selectively
 
-`ignore_changes` yêu cầu Terraform bỏ qua khác biệt của một số thuộc tính trong bước update. Nó có thể phù hợp khi một hệ thống khác được phép quản lý thuộc tính đó sau khi tạo resource.
+`ignore_changes` instructs Terraform to ignore diffs on specified attributes during updates. It suits cases where another system is authorized to manage an attribute after resource creation.
 
 ```hcl
 resource "aws_instance" "application" {
@@ -339,15 +339,15 @@ resource "aws_instance" "application" {
 }
 ```
 
-Ví dụ này bỏ qua thay đổi tag do hệ thống patch management ghi. Chỉ dùng khi ownership của tag đã được xác định.
+This example ignores changes to a tag written by a patch management system. Use it only when ownership of the tag is clearly established.
 
-Không nên dùng `ignore_changes = all` hoặc bỏ qua `ami`/`instance_type` chỉ để plan không còn replacement. Cách đó có thể che giấu image cũ, cấu hình compute không đạt chuẩn hoặc drift cần xử lý. Nếu một thuộc tính do hệ thống khác quản lý, ghi rõ owner, lý do, phạm vi và cách audit.
+Avoid using `ignore_changes = all` or ignoring `ami`/`instance_type` just to suppress replacements in a plan. Doing so hides outdated images, non-compliant compute configurations, or drift needing attention. If another system manages an attribute, document the owner, rationale, scope, and audit method.
 
-## 10. Phân biệt thay đổi thuộc tính với thay đổi địa chỉ resource
+## 10. Distinguishing Attribute Changes from Resource Address Changes
 
-Replacement do thay đổi thuộc tính khác với việc đổi Terraform address. Nếu đổi tên resource block hoặc thay cấu trúc `count`/`for_each`, Terraform có thể hiểu resource cũ bị xóa và resource mới được tạo dù remote object không cần thay đổi.
+Replacements triggered by attribute changes differ from changing a Terraform address. Renaming a resource block or changing `count`/`for_each` structures can make Terraform interpret the old resource as deleted and a new one as created even though the remote object does not need changing.
 
-Ví dụ đổi tên:
+Renaming example:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -356,7 +356,7 @@ resource "aws_instance" "app" {
 }
 ```
 
-Đổi thành:
+Changed to:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -365,7 +365,7 @@ resource "aws_instance" "application" {
 }
 ```
 
-Nếu chỉ đổi address mà resource identity cần được giữ, dùng `moved` block phù hợp:
+If only the address changes and resource identity must be preserved, use an appropriate `moved` block:
 
 ```hcl
 moved {
@@ -374,86 +374,86 @@ moved {
 }
 ```
 
-`moved` block giúp Terraform chuyển mapping trong state từ address cũ sang address mới. Nó không làm thay đổi image hoặc size và không thay thế quy trình migration resource. Sau khi đổi address, plan phải được kiểm tra để xác nhận không có destroy/create ngoài ý muốn.
+A `moved` block tells Terraform to remap state from the old address to the new address. It does not change images or sizes and does not replace resource migration procedures. After changing addresses, inspect the plan to verify no unintended destroy/create occurs.
 
-## 11. Pin image và quản lý quy trình promotion
+## 11. Pinning Images and Managing Promotion Workflows
 
-Một data source chọn image mới nhất có thể làm kết quả plan thay đổi khi image mới được publish. Điều này hữu ích trong môi trường tự động cập nhật nhưng có thể khiến production replacement xảy ra ngoài thời điểm dự kiến.
+A data source picking the latest image can alter plan results whenever a new image is published. While helpful in auto-updating environments, it can trigger production replacements at unexpected times.
 
-Một quy trình promotion có kiểm soát:
+A controlled promotion workflow:
 
-1. Build image trong pipeline riêng.
-2. Scan image và chạy test bảo mật.
-3. Triển khai image vào dev.
-4. Chạy integration/acceptance tests.
-5. Promote cùng image ID/version sang staging.
-6. Xác nhận health, performance và compatibility.
-7. Cấp image ID cụ thể làm input cho production Terraform.
-8. Tạo plan và review replacement.
-9. Apply trong maintenance/release window phù hợp.
-10. Giữ image cũ trong thời hạn rollback được phê duyệt.
+1. Build the image in a dedicated pipeline.
+2. Scan the image and run security tests.
+3. Deploy the image to dev.
+4. Run integration/acceptance tests.
+5. Promote the exact same image ID/version to staging.
+6. Verify health, performance, and compatibility.
+7. Pass the concrete image ID as input to production Terraform.
+8. Generate a plan and review replacements.
+9. Apply within an appropriate maintenance/release window.
+10. Retain the old image for the approved rollback period.
 
-Không để production tự động lấy `most_recent` nếu nhóm cần kiểm soát chính xác thời điểm thay đổi image. Nếu dùng image lookup động, hãy tạo một bước promotion ghi lại ID cụ thể trước khi plan production.
+Do not let production automatically pull `most_recent` if teams need exact control over when image changes happen. If dynamic image lookup is used, insert a promotion step that pins the concrete ID prior to production planning.
 
-## 12. Backup và snapshot trước replacement
+## 12. Backups and Snapshots Before Replacement
 
-Trước khi thay image hoặc compute resource, hãy xác định dữ liệu nào phải tồn tại sau khi instance cũ bị terminate.
+Before changing an image or compute resource, confirm which data must survive after the old instance terminates.
 
 Backup checklist:
 
-- Xác định root disk, data disk và ephemeral storage.
-- Xác nhận backup/snapshot gần nhất và retention.
-- Kiểm tra snapshot có hoàn tất và có thể restore không.
-- Với database, dùng cơ chế backup/replication nhất quán theo engine.
-- Nếu filesystem có ghi đang hoạt động, cân nhắc quiesce/freeze hoặc application-consistent backup.
-- Xác nhận KMS key vẫn khả dụng và quyền restore còn hiệu lực.
-- Xác định RPO/RTO và người chịu trách nhiệm phục hồi.
-- Kiểm tra chi phí snapshot và thời gian restore.
+- Identify root disks, data disks, and ephemeral storage.
+- Confirm the latest backups/snapshots and retention.
+- Verify snapshots are completed and restorable.
+- For databases, use engine-consistent backup/replication mechanisms.
+- If filesystems have active writes, consider quiescing/freezing or application-consistent backups.
+- Confirm KMS keys remain available and restore permissions are valid.
+- Define RPO/RTO and recovery owners.
+- Check snapshot costs and restore durations.
 
-Snapshot crash-consistent không nhất thiết tương đương backup application-consistent. Với workload ghi dữ liệu liên tục, cần quy trình nhất quán theo ứng dụng hoặc database.
+Crash-consistent snapshots do not necessarily equate to application-consistent backups. Workloads writing data continuously require application- or database-consistent procedures.
 
-### Không coi snapshot là bằng chứng đã restore được
+### Never Treat Snapshot Existence as Proof of Restorability
 
-Snapshot tồn tại chỉ chứng minh bản snapshot đã được tạo. Hãy kiểm tra quy trình restore trong môi trường test định kỳ, xác nhận dữ liệu và thời gian phục hồi.
+An existing snapshot only proves the snapshot job ran. Test restore procedures periodically in test environments, verifying both data and recovery time.
 
-## 13. Blue/green và rolling replacement
+## 13. Blue/Green and Rolling Replacement
 
-Nếu workload cần availability cao, có thể dùng chiến lược blue/green hoặc rolling update thay vì thay một instance duy nhất tại chỗ.
+If a workload requires high availability, use blue/green or rolling update strategies rather than replacing a single instance in place.
 
-### Blue/green
+### Blue/Green
 
-- Blue là nhóm instance hiện đang phục vụ.
-- Green là nhóm instance mới dùng image/size đã được kiểm thử.
-- Green được tạo và kiểm tra health trước khi nhận traffic.
-- Traffic được chuyển qua load balancer/DNS/service discovery.
-- Theo dõi lỗi và latency sau chuyển đổi.
-- Chỉ xóa Blue sau khi đạt tiêu chí ổn định và thời gian rollback.
+- Blue is the currently serving instance group.
+- Green is the new instance group running the tested image/size.
+- Green is provisioned and health-checked before receiving traffic.
+- Traffic switches via load balancer/DNS/service discovery.
+- Monitor errors and latency after switching.
+- Delete Blue only after stability criteria and rollback window pass.
 
-### Rolling update
+### Rolling Update
 
-Thay từng phần của fleet, giữ một tỷ lệ capacity healthy trong suốt quá trình. Với Auto Scaling Group, instance refresh có thể giúp triển khai launch template version mới theo batch và health criteria.
+Replace slices of the fleet while keeping a healthy capacity percentage throughout. With Auto Scaling Groups, instance refresh rolls out new launch template versions by batch and health criteria.
 
-Terraform quản lý desired configuration và một số tham số rollout. Hệ thống autoscaling/orchestrator thực hiện thay thế instance theo policy của nó. Cần hiểu rõ ai sở hữu lifecycle: Terraform, ASG instance refresh hay deployment controller.
+Terraform manages desired configuration and some rollout settings. Autoscaling/orchestration systems replace instances per their policies. Clarify who owns the lifecycle: Terraform, ASG instance refresh, or a deployment controller.
 
-## 14. Kiểm tra tác động tới IP, DNS và service identity
+## 14. Checking Impact on IP, DNS, and Service Identity
 
-Replacement có thể tạo instance ID và private IP mới. Nếu client kết nối trực tiếp tới IP cũ hoặc hệ thống ngoài lưu instance ID, replacement có thể làm gián đoạn dù instance mới healthy.
+Replacement can generate a new instance ID and private IP. If clients connect directly to the old IP or external systems cache the instance ID, replacement can cause outages even when the new instance is healthy.
 
-Trước khi apply, kiểm tra:
+Before applying, check:
 
-- Workload có dùng DNS/service discovery thay vì hard-code IP không?
-- Elastic IP có được giữ và có thể gắn sang instance mới không?
-- ENI có thể detach/attach theo đúng Availability Zone và dependency không?
-- Load balancer target registration có tự cập nhật không?
-- Health check có đủ thời gian cho startup không?
-- Certificate, IAM identity hoặc host registration có phụ thuộc instance ID không?
-- Monitoring/backup agent có đăng ký lại sau khi thay máy không?
+- Does the workload rely on DNS/service discovery rather than hardcoded IPs?
+- Is an Elastic IP preserved and re-associable to the new instance?
+- Can ENIs detach/attach within the right Availability Zone and dependency order?
+- Does load balancer target registration update automatically?
+- Do health checks allow enough startup time?
+- Do certificates, IAM identities, or host registrations depend on instance ID?
+- Do monitoring/backup agents re-register after machine replacement?
 
-Nếu cần giữ endpoint ổn định, hãy dùng load balancer, DNS record hoặc network identity độc lập với instance lifecycle.
+When stable endpoints are needed, use load balancers, DNS records, or network identities decoupled from the instance lifecycle.
 
-## 15. Quy trình tạo và review plan
+## 15. Plan Generation and Review Workflow
 
-Trước khi tạo plan, xác nhận workspace, backend, provider identity, Terraform version và provider lock file. Sau đó tạo plan lưu lại để review.
+Before creating a plan, verify workspace, backend, provider identity, Terraform version, and provider lock file. Then generate and save the plan for review.
 
 ```bash
 terraform fmt -check
@@ -462,143 +462,143 @@ terraform plan -out=compute-change.tfplan
 terraform show -no-color compute-change.tfplan
 ```
 
-Đây là lệnh minh họa cho quy trình; không chạy lệnh chỉ để đọc bài học. Trong HCP Terraform/Enterprise, có thể review plan trong run UI hoặc API theo workflow của workspace.
+These commands illustrate the workflow; do not run commands solely while reading the lesson. In HCP Terraform/Enterprise, plans can be reviewed in the run UI or API per workspace workflow.
 
-### Bảng review plan
+### Plan Review Table
 
-| Câu hỏi | Bằng chứng cần xem |
+| Question | Evidence to Inspect |
 | --- | --- |
-| Image nào được dùng? | AMI/image ID cũ và mới, owner và version. |
-| Size nào thay đổi? | Instance type, CPU/memory hoặc capacity attributes. |
-| Update hay replacement? | Action của resource và thuộc tính gây replacement. |
-| Thứ tự thay thế ra sao? | `-/+`, `+/-`, dependency graph và lifecycle settings. |
-| Disk có bị xóa không? | Root block device, `delete_on_termination`, volume resource. |
-| Endpoint có đổi không? | Instance ID, private/public IP, DNS, ENI và load balancer. |
-| Có đủ capacity không? | Quota, subnet IP, AZ capacity và volume limits. |
-| Có dữ liệu unknown không? | `known after apply`, data source và dependency. |
-| Rollback có khả thi không? | Image cũ, snapshot, capacity và traffic switch. |
+| Which image is used? | Old and new AMI/image IDs, owner, and version. |
+| What sizes change? | Instance type, CPU/memory, or capacity attributes. |
+| Update or replacement? | Resource action and attribute causing replacement. |
+| What is the replacement order? | `-/+`, `+/-`, dependency graph, and lifecycle settings. |
+| Are disks deleted? | Root block device, `delete_on_termination`, volume resources. |
+| Do endpoints change? | Instance ID, private/public IPs, DNS, ENIs, and load balancers. |
+| Is capacity sufficient? | Quotas, subnet IPs, AZ capacity, and volume limits. |
+| Are there unknown values? | `known after apply`, data sources, and dependencies. |
+| Is rollback feasible? | Old image, snapshots, capacity, and traffic switches. |
 
-### Những trường hợp cần dừng để điều tra
+### Cases Requiring Investigation and Stop
 
-- Plan xóa volume chứa dữ liệu quan trọng.
-- AMI/image owner hoặc version không được phê duyệt.
-- Replacement xuất hiện ngoài dự kiến.
-- Instance mới và cũ không thể cùng tồn tại do tên, IP hoặc quota.
-- Resource phụ thuộc vẫn trỏ vào ID cũ.
-- Plan thay đổi nhiều resource ngoài phạm vi.
-- State/backend/workspace không đúng môi trường.
-- Không có backup hoặc rollback phù hợp với dữ liệu.
+- The plan deletes a volume containing critical data.
+- AMI/image owner or version is unapproved.
+- Unexpected replacements appear.
+- Old and new instances cannot coexist due to names, IPs, or quotas.
+- Dependent resources still point to old IDs.
+- The plan modifies resources outside intended scope.
+- State/backend/workspace points to the wrong environment.
+- Adequate backups or rollback paths do not exist for data.
 
-## 16. Thực hiện apply và theo dõi rollout
+## 16. Executing Apply and Monitoring Rollout
 
-Sau khi plan được review, apply đúng plan đã phê duyệt theo quy trình workspace.
+After plan review, apply the exact approved plan following workspace procedures.
 
-Trước apply:
+Before apply:
 
-- Xác nhận plan chưa stale.
-- Xác nhận không có run khác đang apply cùng state.
-- Xác nhận approval, change window và owner.
-- Xác nhận backup/snapshot hoàn tất.
-- Xác nhận quota/capacity và network dependencies.
-- Xác nhận rollback artifact và image cũ vẫn sẵn sàng.
+- Confirm the plan is not stale.
+- Confirm no other run is applying to the same state.
+- Confirm approvals, change window, and owner.
+- Confirm backups/snapshots are complete.
+- Confirm quotas/capacity and network dependencies.
+- Confirm rollback artifacts and the old image remain available.
 
-Trong apply:
+During apply:
 
-- Theo dõi resource nào đang tạo, cập nhật, detach hoặc xóa.
-- Kiểm tra diagnostics từ provider.
-- Theo dõi health check và service metrics.
-- Không can thiệp thủ công vào resource đang được Terraform quản lý nếu không có quy trình incident.
-- Nếu lỗi giữa chừng, xác định trạng thái remote và state trước khi retry.
+- Track which resources are being created, updated, detached, or deleted.
+- Watch for provider diagnostics.
+- Monitor health checks and service metrics.
+- Avoid manual interventions on Terraform-managed resources outside an incident runbook.
+- If an error occurs midway, determine remote and state status before retrying.
 
-Sau apply:
+After apply:
 
-- Xác nhận resource ID mới và thuộc tính mong đợi.
-- Xác nhận data volume đã attach và mount đúng.
-- Xác nhận service healthy và endpoint đúng.
-- Xác nhận monitoring, backup và security agent hoạt động.
-- Chạy plan tiếp theo để phát hiện diff ngoài ý muốn.
-- Lưu run ID, commit, plan và kết quả kiểm tra.
+- Verify new resource IDs and expected attributes.
+- Verify data volumes attached and mounted properly.
+- Verify services are healthy and endpoints respond accurately.
+- Verify monitoring, backup, and security agents are active.
+- Run a follow-up plan to detect unintended diffs.
+- Record run ID, commit, plan, and verification results.
 
-## 17. Kiểm tra compute sau replacement
+## 17. Verifying Compute After Replacement
 
 Control-plane checks:
 
-- Instance/VM có trạng thái running/ready không?
-- Image ID và instance type có đúng không?
-- Security groups, subnet, ENI và IAM identity có đúng không?
-- Root/data volumes có đúng size, type và encryption không?
-- Instance profile/managed identity có hoạt động không?
-- Tags và metadata có đúng environment/owner không?
+- Is the instance/VM in `running`/`ready` state?
+- Are image ID and instance type correct?
+- Are security groups, subnet, ENI, and IAM identity correct?
+- Do root/data volumes match expected size, type, and encryption?
+- Does the instance profile/managed identity work?
+- Do tags and metadata reflect environment/owner?
 
 Data-plane/application checks:
 
-- Boot và cloud-init hoàn tất.
-- Agent/monitoring/security tooling đã đăng ký.
-- Service process đang chạy và listener đúng port.
-- Health check pass từ load balancer hoặc service monitor.
-- Synthetic transaction hoặc smoke test thành công.
-- Error rate, latency và saturation không vượt ngưỡng.
-- Client kết nối được qua DNS/service endpoint mong đợi.
+- Boot and cloud-init completed.
+- Agents/monitoring/security tooling registered.
+- Service processes are running and listening on expected ports.
+- Health checks pass from load balancer or service monitor.
+- Synthetic transactions or smoke tests succeed.
+- Error rates, latency, and saturation stay within thresholds.
+- Clients connect through expected DNS/service endpoints.
 
-Không chỉ dựa vào trạng thái `running`. Một VM running vẫn có thể không khởi động được ứng dụng, mount disk hoặc đăng ký service.
+Never rely solely on `running` status. A running VM may still fail to start the application, mount disks, or register services.
 
-## 18. Xác minh storage và dữ liệu sau thay đổi
+## 18. Verifying Storage and Data After Changes
 
-Với mỗi volume quan trọng, xác nhận:
+For each critical volume, verify:
 
-- Volume ID đúng và không bị thay ngoài dự kiến.
-- Size, type, IOPS/throughput và encryption đúng.
-- Snapshot/backup có thể truy cập.
-- Volume được attach vào instance mới đúng device mapping.
-- Filesystem được mount đúng và có quyền phù hợp.
-- Dung lượng hiển thị trong OS khớp với cloud volume sau khi grow filesystem.
-- Application đọc/ghi dữ liệu thử nghiệm thành công.
-- Không có volume cũ bị bỏ quên hoặc volume mới không được quản lý.
+- Volume ID is accurate and was not unexpectedly replaced.
+- Size, type, IOPS/throughput, and encryption are correct.
+- Snapshots/backups remain accessible.
+- The volume attached to the new instance with the right device mapping.
+- The filesystem mounted properly with expected permissions.
+- OS-reported capacity matches the cloud volume after filesystem expansion.
+- Application read/write tests succeed.
+- No orphaned old volumes or unmanaged new volumes remain.
 
-### Kiểm tra tính toàn vẹn dữ liệu
+### Checking Data Integrity
 
-Với dữ liệu quan trọng, dùng checksum, database consistency check hoặc application-level validation phù hợp. Một volume attach thành công không chứng minh dữ liệu không bị hỏng hoặc ứng dụng đang dùng đúng data directory.
+For critical data, apply checksums, database consistency checks, or appropriate application-level validations. A successfully attached volume does not prove data is uncorrupted or the application points to the correct data directory.
 
-## 19. Rollback khi image hoặc size mới không đạt
+## 19. Rollback When a New Image or Size Fails
 
-Rollback strategy phụ thuộc loại thay đổi:
+Rollback strategy depends on change type:
 
-| Thay đổi | Cách rollback thường gặp | Rủi ro cần lưu ý |
+| Change | Typical Rollback Approach | Risks to Watch |
 | --- | --- | --- |
-| Image replacement | Redeploy image ID cũ hoặc chuyển traffic về nhóm cũ. | Image cũ phải còn được giữ và tương thích dữ liệu mới. |
-| Instance size update | Đặt lại instance type cũ và apply plan mới. | Có thể cần stop/start và capacity cũ có thể không còn. |
-| Data volume increase | Thường không thể giảm volume tại chỗ; giữ size lớn hoặc restore/migrate sang volume mới. | Không cố giảm size trực tiếp nếu API không hỗ trợ. |
-| Volume replacement | Restore snapshot vào volume mới, xác minh dữ liệu rồi attach. | Cần kiểm tra AZ, encryption key và downtime. |
-| Fleet rollout | Dừng rollout và chuyển traffic về version cũ. | Cần giữ capacity và health của nhóm cũ. |
+| Image replacement | Redeploy old image ID or shift traffic back to old group. | Old image must still exist and remain compatible with new data. |
+| Instance size update | Revert to old instance type and apply a new plan. | May require stop/start and prior capacity may be unavailable. |
+| Data volume increase | Usually cannot shrink in place; keep larger size or restore/migrate to a new volume. | Do not try to shrink directly if API does not support it. |
+| Volume replacement | Restore snapshot to a new volume, verify data, then attach. | Check AZ, encryption key, and downtime. |
+| Fleet rollout | Halt rollout and route traffic back to old version. | Maintain capacity and health of the old group. |
 
-Không phải mọi thay đổi đều có rollback đối xứng. Ví dụ volume đã tăng size có thể không giảm lại được. Trong trường hợp đó, rollback có thể giữ nguyên volume lớn hơn, hoặc tạo volume mới từ snapshot nếu cần phục hồi trạng thái cũ.
+Not every change has a symmetrical rollback. For example, an expanded volume may not be shrinkable. In such cases, rollback may keep the larger volume, or create a new volume from a snapshot if reverting to the prior state is mandatory.
 
-### Không rollback bằng cách chỉ khôi phục state
+### Do Not Roll Back Simply by Restoring Old State
 
-Khôi phục Terraform state cũ không tự khôi phục image, instance, volume hoặc remote data. State restore có thể làm Terraform hiểu sai resource identity hiện tại. Ưu tiên thay đổi HCL về cấu hình an toàn, tạo plan mới và reconcile state với remote infrastructure.
+Restoring old Terraform state does not revert images, instances, volumes, or remote data. Restoring state can mislead Terraform about current resource identities. Prefer reverting HCL to a safe configuration, generating a new plan, and reconciling state with remote infrastructure.
 
-## 20. Drift và thay đổi ngoài Terraform
+## 20. Drift and Changes Outside Terraform
 
-Compute/storage có thể bị thay đổi bởi console, autoscaling controller, patch manager hoặc hệ thống backup. Khi remote state khác configuration, Terraform plan có thể đề xuất update hoặc replacement.
+Compute/storage can be modified via console, autoscaling controllers, patch managers, or backup systems. When remote state differs from configuration, Terraform plans may propose updates or replacements.
 
-Trước khi apply plan sửa drift:
+Before applying a plan that fixes drift:
 
-1. Xác định actor và lý do thay đổi nếu audit log có dữ liệu.
-2. Xác nhận thay đổi là hợp lệ hay trái policy.
-3. Kiểm tra dữ liệu và service impact.
-4. Cập nhật HCL nếu thay đổi được chấp nhận.
-5. Nếu cần khôi phục, lập plan và approval.
-6. Kiểm tra không có controller khác tiếp tục ghi đè thuộc tính.
+1. Identify the actor and reason from audit logs if available.
+2. Confirm whether the change was legitimate or violated policy.
+3. Evaluate data and service impact.
+4. Update HCL if the change is accepted.
+5. If reverting is needed, generate a plan and obtain approval.
+6. Confirm no external controller continues overwriting attributes.
 
-Ví dụ Auto Scaling Group có thể thay instance ngoài Terraform theo desired capacity. Terraform nên quản lý launch template và ASG configuration; không nên cố quản lý từng instance ephemeral như resource độc lập nếu controller mới là owner của vòng đời instance.
+For example, an Auto Scaling Group may replace instances outside Terraform based on desired capacity. Terraform should manage the launch template and ASG configuration; avoid managing ephemeral individual instances directly when another controller owns instance lifecycles.
 
-## 21. Kiểm thử thay đổi image/size
+## 21. Testing Image/Size Changes
 
-Kiểm thử nên tách logic cấu hình khỏi integration test trên cloud thật.
+Testing should separate configuration logic tests from integration tests on real cloud infrastructure.
 
-### Terraform Test/plan assertions
+### Terraform Test/Plan Assertions
 
-Có thể kiểm tra input được truyền vào resource:
+You can assert inputs passed to resources:
 
 ```hcl
 run "uses_approved_compute_size" {
@@ -611,122 +611,122 @@ run "uses_approved_compute_size" {
 
   assert {
     condition     = aws_instance.application.instance_type == "t3.medium"
-    error_message = "Application phải dùng instance type đã được test truyền vào."
+    error_message = "Application must use the tested instance type provided."
   }
 
   assert {
     condition     = aws_instance.application.ami == "ami-test-approved"
-    error_message = "Application phải dùng image ID đã được phê duyệt."
+    error_message = "Application must use the approved image ID."
   }
 }
 ```
 
-Assertion này kiểm tra cấu hình dự kiến. Nó không chứng minh provider sẽ update in-place hay replacement trong mọi phiên bản; hành vi đó cần được kiểm tra trong plan với provider version đã ghim.
+This assertion validates intended configuration. It does not prove whether the provider updates in place or replaces across all versions; verify that behavior in plans with pinned provider versions.
 
-### Integration test
+### Integration Tests
 
-Trong account/project test cô lập, có thể kiểm tra:
+In an isolated test account/project, test:
 
-- Tạo instance từ image mới.
-- Thay instance size và xác nhận stop/start hoặc replacement behavior.
-- Attach data volume độc lập vào instance mới.
-- Xác minh dữ liệu tồn tại sau replacement.
-- Kiểm tra health check và endpoint switch.
-- Thử rollback về image/size cũ.
+- Launching instances from the new image.
+- Changing instance size and confirming stop/start or replacement behavior.
+- Attaching independent data volumes to new instances.
+- Verifying data survives replacement.
+- Checking health checks and endpoint switching.
+- Testing rollback to old image/size.
 
-Không chạy integration test apply vào production. Dùng fixture, quota và cleanup riêng; xác định trước resource nào sẽ bị tạo/xóa.
+Never run integration apply tests against production. Use isolated fixtures, quotas, and cleanup; identify beforehand which resources will be created/deleted.
 
-## 22. Bằng chứng cần lưu
+## 22. Evidence to Retain
 
-Một change record tốt giúp người khác hiểu resource đã thay đổi thế nào và dữ liệu được bảo vệ ra sao.
+A thorough change record helps others understand how resources changed and how data was protected.
 
-| Nhóm | Bằng chứng |
+| Category | Evidence |
 | --- | --- |
-| Change scope | Ticket, owner, environment, workspace và mục đích. |
-| Source | Commit SHA, image ID/version và provider lock version. |
-| Before state | Instance ID, type, image, volume IDs, size và attachment mapping. |
-| Plan | Action summary, thuộc tính gây replacement, thứ tự create/destroy và saved plan reference. |
-| Backup | Snapshot/backup ID, thời điểm và kết quả validation. |
-| Approval | Reviewer, approver, change window và quyết định. |
-| Apply | Run ID, actor, timestamps và diagnostics. |
-| After state | Resource IDs, image/size, volume attachment, IP/DNS và service health. |
-| Data verification | Mount, checksum/database check hoặc application test. |
-| Rollback readiness | Image cũ, snapshot, traffic switch và owner. |
+| Change scope | Ticket, owner, environment, workspace, and purpose. |
+| Source | Commit SHA, image ID/version, and provider lock version. |
+| Before state | Instance ID, type, image, volume IDs, size, and attachment mappings. |
+| Plan | Action summary, attributes causing replacement, create/destroy ordering, and saved plan reference. |
+| Backup | Snapshot/backup ID, timestamp, and validation results. |
+| Approval | Reviewer, approver, change window, and decision. |
+| Apply | Run ID, actor, timestamps, and diagnostics. |
+| After state | Resource IDs, image/size, volume attachments, IP/DNS, and service health. |
+| Data verification | Mounts, checksums/database checks, or application tests. |
+| Rollback readiness | Old image, snapshots, traffic switches, and owner. |
 
-Không đưa credential, raw state hoặc plan chứa dữ liệu nhạy cảm vào ticket công khai. Lưu evidence trong hệ thống có quyền truy cập phù hợp.
+Never put credentials, raw state, or plans with sensitive values into public tickets. Store evidence in systems with proper access controls.
 
-## 23. Lỗi thường gặp và cách xử lý
+## 23. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Đổi image làm instance replacement | Image ID là thuộc tính cần tạo instance mới. | Review replacement, backup disk và rollout strategy. |
-| Đổi size nhưng service bị gián đoạn | Provider/API cần stop/start hoặc workload không chịu được restart. | Dùng maintenance window, health check và capacity dự phòng. |
-| Replacement làm mất dữ liệu | Dữ liệu nằm trên root/ephemeral disk bị xóa theo instance. | Tách data volume, backup/snapshot và xác minh retention. |
-| Volume tăng size nhưng OS vẫn thấy dung lượng cũ | Partition/filesystem chưa được mở rộng. | Thực hiện OS-level grow/resize theo filesystem và kiểm tra sau đó. |
-| `create_before_destroy` không tạo được resource mới | Tên duy nhất, quota, IP hoặc attachment constraint. | Thiết kế naming/identity mới hoặc rollout qua fleet/load balancer. |
-| `prevent_destroy` chặn plan | Replacement cần destroy resource cũ. | Thực hiện migration/exception có review; không gỡ guardrail tùy tiện. |
-| Plan không thay image dù image mới đã publish | Data source filter/cache/refresh hoặc input đang pin ID cũ. | Kiểm tra data source, filter và giá trị image ID thực tế. |
-| Plan tự đổi image qua nhiều lần | Dùng `most_recent` và image catalog thay đổi. | Promote và pin image ID/version cho release. |
-| Instance mới healthy nhưng traffic vẫn vào instance cũ | Target registration/DNS/endpoint chưa chuyển. | Kiểm tra load balancer, service discovery và TTL. |
-| Volume cũ còn tồn tại sau replacement | Retention hoặc delete-on-termination không xóa volume. | Reconcile ownership, backup và cleanup theo policy. |
-| Rollback state làm plan phá resource | State không phản ánh remote resource hiện tại. | Reconcile HCL/state và tạo plan mới, không restore state như rollback mặc định. |
+| Image change triggers instance replacement | Image ID requires creating a new instance. | Review replacement, back up disks, and plan rollout strategy. |
+| Size change disrupts service | Provider/API requires stop/start or workload cannot tolerate restart. | Use maintenance window, health checks, and standby capacity. |
+| Replacement loses data | Data lived on root/ephemeral disk deleted with instance. | Separate data volumes, back up/snapshot, and verify retention. |
+| Volume size grew but OS still shows old size | Partition/filesystem not yet expanded. | Run OS-level grow/resize per filesystem and verify afterward. |
+| `create_before_destroy` fails creating new resource | Unique name, quota, IP, or attachment constraints. | Design new naming/identity or roll out via fleet/load balancer. |
+| `prevent_destroy` blocks plan | Replacement requires destroying old resource. | Follow reviewed migration/exception process; do not strip guardrails lightly. |
+| Plan keeps old image even after new image published | Data source filter/cache/refresh or pinned old ID input. | Inspect data source, filters, and actual image ID value. |
+| Plan swaps images automatically across runs | Using `most_recent` while image catalog updates. | Promote and pin release image ID/version. |
+| New instance healthy yet traffic hits old instance | Target registration/DNS/endpoint not updated. | Inspect load balancer, service discovery, and TTLs. |
+| Old volume lingers after replacement | Retention or delete-on-termination left volume behind. | Reconcile ownership, backups, and cleanup per policy. |
+| Restoring state causes plan to destroy resources | State no longer matches current remote resources. | Reconcile HCL/state and generate a new plan; do not use state restore as default rollback. |
 
-## 24. Quy trình thực hành end-to-end
+## 24. End-to-End Practice Workflow
 
-1. **Xác định mục tiêu:** nâng size, đổi image, tăng storage hay thay compute resource.
-2. **Xác định owner:** workspace, account, region, resource address và service owner.
-3. **Thu thập baseline:** instance/image/size, volume IDs, IP/DNS, health và dependencies.
-4. **Đánh giá dữ liệu:** root disk, data disk, ephemeral storage, backup và RPO/RTO.
-5. **Chuẩn bị input:** pin image version và chọn size đã kiểm thử.
-6. **Chạy static checks/test:** format, validate và plan assertions.
-7. **Tạo plan:** đọc action, ForceNew/replacement, thứ tự create/destroy và dependency changes.
-8. **Đánh giá rollout:** downtime, quota, IP, health checks, traffic switch và maintenance window.
-9. **Backup:** tạo snapshot/backup và xác minh khả năng restore.
-10. **Review/approve:** compute owner, storage owner và platform/security review theo mức độ rủi ro.
-11. **Apply:** dùng plan đã review và theo dõi run.
-12. **Xác minh compute:** image, size, ID, network, IAM và service health.
-13. **Xác minh storage:** volume, encryption, mount, filesystem và data integrity.
-14. **Xác minh traffic:** DNS, load balancer, endpoint và application smoke test.
-15. **Post-apply plan:** kiểm tra không còn diff ngoài ý muốn.
-16. **Lưu evidence:** commit, plan, backup, approval, run ID và kết quả kiểm tra.
-17. **Theo dõi:** metrics, error rate, capacity và drift sau thay đổi.
+1. **Define objective:** resize, swap image, expand storage, or replace compute resource.
+2. **Identify owners:** workspace, account, region, resource address, and service owner.
+3. **Collect baseline:** instance/image/size, volume IDs, IP/DNS, health, and dependencies.
+4. **Assess data:** root disk, data disks, ephemeral storage, backups, and RPO/RTO.
+5. **Prepare inputs:** pin image version and pick tested size.
+6. **Run static checks/tests:** format, validate, and plan assertions.
+7. **Generate plan:** read actions, ForceNew/replacements, create/destroy ordering, and dependency changes.
+8. **Evaluate rollout:** downtime, quotas, IPs, health checks, traffic switching, and maintenance window.
+9. **Back up:** create snapshots/backups and verify restorability.
+10. **Review/approve:** compute owner, storage owner, and platform/security review based on risk.
+11. **Apply:** execute the reviewed plan and monitor the run.
+12. **Verify compute:** image, size, ID, networking, IAM, and service health.
+13. **Verify storage:** volumes, encryption, mounts, filesystems, and data integrity.
+14. **Verify traffic:** DNS, load balancer, endpoints, and application smoke tests.
+15. **Post-apply plan:** confirm no unintended diffs remain.
+16. **Store evidence:** commit, plan, backups, approvals, run ID, and test results.
+17. **Monitor:** metrics, error rates, capacity, and drift post-change.
 
-## 25. Checklist review trước và sau replacement
+## 25. Pre- and Post-Replacement Review Checklist
 
-**Compute và image**
+**Compute and Image**
 
-- Image ID/version có được phê duyệt và pin không?
-- Architecture, OS, agent và package có tương thích không?
-- Size mới có quota/capacity trong region/AZ không?
-- Provider version và plan có chỉ rõ in-place hay replacement không?
-- Có cần stop/start hoặc maintenance window không?
+- Is the image ID/version approved and pinned?
+- Are architecture, OS, agents, and packages compatible?
+- Does the new size have quota/capacity in the region/AZ?
+- Do provider version and plan clearly show in-place vs. replacement?
+- Is a stop/start or maintenance window needed?
 
-**Storage và dữ liệu**
+**Storage and Data**
 
-- Dữ liệu nằm trên root, data hay ephemeral disk?
-- `delete_on_termination` có đúng yêu cầu retention không?
-- Volume có được tách khỏi instance lifecycle khi cần không?
-- Snapshot/backup đã hoàn tất và có thể restore chưa?
-- Filesystem có cần grow sau khi volume tăng size không?
-- Có kiểm tra data integrity sau attach/restore không?
+- Does data reside on root, data, or ephemeral disks?
+- Does `delete_on_termination` match retention requirements?
+- Are volumes separated from instance lifecycles when needed?
+- Have snapshots/backups completed and been verified restorable?
+- Does the filesystem need growing after a volume size increase?
+- Has data integrity been checked after attach/restore?
 
-**Dependency và availability**
+**Dependencies and Availability**
 
-- Resource nào tham chiếu instance ID cũ?
-- IP, ENI, DNS và load balancer target có thay đổi không?
-- Có thể chạy old/new resource song song không?
-- `create_before_destroy` có khả thi với naming, quota và attachment không?
-- `prevent_destroy` có chặn migration dự kiến không?
-- Health check, traffic switch và rollback có tiêu chí rõ không?
+- Which resources reference the old instance ID?
+- Do IPs, ENIs, DNS, or load balancer targets change?
+- Can old/new resources run in parallel?
+- Is `create_before_destroy` feasible with naming, quotas, and attachments?
+- Does `prevent_destroy` block planned migrations?
+- Are health checks, traffic switching, and rollback criteria explicit?
 
-**Plan và evidence**
+**Plan and Evidence**
 
-- Workspace, account, region và commit đúng không?
-- Plan có replacement hoặc destroy ngoài dự kiến không?
-- Saved plan có được bảo vệ và chưa stale không?
-- Approval, backup, run ID và after-state evidence đã được lưu chưa?
-- Post-apply plan có ổn định không?
+- Are workspace, account, region, and commit correct?
+- Does the plan contain unexpected replacements or destroys?
+- Is the saved plan protected and non-stale?
+- Are approvals, backups, run ID, and after-state evidence stored?
+- Is the post-apply plan clean?
 
-## Kết luận
+## Conclusion
 
-Thay đổi machine size, image hoặc storage có thể là update in-place hoặc replacement tùy resource, provider và cloud API. Terraform plan là bằng chứng quan trọng để xác định action, thuộc tính gây replacement và thứ tự create/destroy; reviewer còn phải đánh giá downtime, dependency, IP/DNS và vòng đời dữ liệu. Hãy tách persistent storage khỏi compute khi cần giữ dữ liệu, backup trước thao tác rủi ro, dùng lifecycle meta-arguments có chủ đích và kiểm tra service/data sau apply. Một thay đổi chỉ hoàn tất khi compute mới healthy, dữ liệu được bảo toàn, traffic hoạt động đúng và evidence có thể truy vết.
+Changing machine size, image, or storage can result in either an in-place update or a replacement depending on the resource, provider, and cloud API. The Terraform plan is essential evidence to determine actions, attributes triggering replacement, and create/destroy ordering; reviewers must also evaluate downtime, dependencies, IP/DNS, and data lifecycles. Separate persistent storage from compute when data must be kept, take backups before risky operations, use lifecycle meta-arguments deliberately, and verify services and data after applying. A change is complete only when new compute is healthy, data is preserved, traffic flows properly, and evidence is traceable.

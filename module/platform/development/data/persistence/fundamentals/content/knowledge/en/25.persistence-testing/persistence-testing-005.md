@@ -1,70 +1,70 @@
-# Kiểm thử commit, rollback và các trường hợp lỗi giữa giao dịch
+# Testing Commit, Rollback, and Mid-Transaction Failure Cases
 
-> **Chương:** Kiểm thử lưu trữ  
-> **Phạm vi:** `DATA_PERSISTENCE_FUNDAMENTALS` — kiểm chứng tính bền vững và nhất quán của dữ liệu trong Java, từ lược đồ, câu lệnh SQL, giao dịch, cô lập và kiểm soát đồng thời đến lỗi kết nối, bảo mật, khôi phục và hiệu năng.
+> **Chapter:** Persistence Testing  
+> **Scope:** `DATA_PERSISTENCE_FUNDAMENTALS` — verifying data durability and consistency in Java, from schemas, SQL statements, transactions, isolation, and concurrency control to connection failures, security, recovery, and performance.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Thiết kế test chứng minh rằng nhiều câu SQL trong một nghiệp vụ **cùng commit hoặc cùng rollback**, thay vì chỉ kiểm tra giá trị trả về từ phương thức Java.
-2. Phân biệt trạng thái giao dịch **chắc chắn thành công**, **chắc chắn rollback** và **chưa xác định** khi mất kết nối đúng thời điểm commit.
-3. Chèn lỗi tại các điểm giữa transaction, sau thao tác JDBC, khi vi phạm constraint và khi commit; quan sát dữ liệu thực tế bằng kết nối/giao dịch độc lập.
-4. Dùng JUnit 5, Spring `@Transactional`, Spring JDBC và PostgreSQL chạy trong Testcontainers để kiểm thử ngữ nghĩa database thật.
-5. Kiểm tra concurrency, deadlock, serialization failure, retry, idempotency và tác động ra ngoài database mà không đưa ra kết luận sai từ test tự rollback hoặc mock.
-6. Lập ma trận kiểm thử và tiêu chí nghiệm thu cho nghiệp vụ persistence trong môi trường CI và vận hành.
+1. Design tests proving multiple SQL statements in a business operation **commit together or roll back together**, rather than only checking Java method return values.
+2. Distinguish **guaranteed committed**, **guaranteed rolled back**, and **unknown** transaction outcomes when connections drop right at commit time.
+3. Inject faults mid-transaction, after JDBC operations, on constraint violations, and at commit; observe actual state via independent connections/transactions.
+4. Use JUnit 5, Spring `@Transactional`, Spring JDBC, and PostgreSQL running in Testcontainers to test real database semantics.
+5. Test concurrency, deadlocks, serialization failures, retries, idempotency, and external side effects without drawing false conclusions from auto-rolling-back tests or mocks.
+6. Build a test matrix and acceptance criteria for persistence workflows in CI and operations.
 
-## 1. Vì sao kiểm thử một câu `INSERT` thành công là chưa đủ?
+## 1. Why Is Testing One Successful `INSERT` Not Enough?
 
-Giả sử hệ thống chuyển `30.00` từ ví A sang ví B. Nghiệp vụ gồm ba thay đổi:
+Suppose a system transfers `30.00` from wallet A to wallet B. The operation consists of three mutations:
 
-1. Trừ số dư của A.
-2. Cộng số dư của B.
-3. Ghi một bản ghi chuyển tiền duy nhất theo `request_id` để đối soát và chống lặp yêu cầu.
+1. Debit A's balance.
+2. Credit B's balance.
+3. Insert a unique transfer record keyed by `request_id` for reconciliation and deduplication.
 
-Nếu chỉ kiểm tra câu `UPDATE` trừ tiền chạy được, ta chưa biết điều gì xảy ra khi câu cộng tiền hoặc ghi nhật ký thất bại. Một transaction đúng phải bảo vệ bất biến:
+Checking only that the debit `UPDATE` runs tells us nothing about what happens if the credit or log insert fails. A sound transaction must uphold these invariants:
 
-- **Atomicity:** không có trạng thái cuối cùng chỉ trừ ví A mà không cộng ví B.
-- **Consistency:** số dư không âm, khóa ngoại và tính duy nhất của `request_id` còn được giữ; trong ví dụ không có phí, tổng hai ví không đổi.
-- **Isolation:** các giao dịch đồng thời không được đọc/ghi theo cách làm hỏng bất biến đã định.
-- **Durability:** sau commit được xác nhận và theo cam kết độ bền của database, dữ liệu phải tồn tại qua những dạng sự cố mà cấu hình bảo đảm.
+- **Atomicity:** no final state where wallet A is debited without crediting wallet B.
+- **Consistency:** non-negative balances, foreign keys, and `request_id` uniqueness remain intact; in this fee-free example, the sum of both wallets stays constant.
+- **Isolation:** concurrent transactions cannot read/write in ways that violate defined invariants.
+- **Durability:** once commit is acknowledged and subject to the database's durability guarantees, data survives failures covered by that configuration.
 
-ACID là **yêu cầu về hành vi**, không phải kết quả có thể chứng minh chỉ bằng mock repository. Test phải quan sát **trạng thái thật trong PostgreSQL**, đúng transaction boundary của ứng dụng Java.
+ACID is a **behavioral requirement**, not something provable with mock repositories alone. Tests must observe **real state in PostgreSQL** across the Java application's exact transaction boundaries.
 
 ```mermaid
 sequenceDiagram
     participant App as Java service
     participant DB as PostgreSQL
-    App->>DB: BEGIN (qua transaction manager)
+    App->>DB: BEGIN (via transaction manager)
     App->>DB: INSERT transfer_record
     App->>DB: UPDATE debit A
     App->>DB: UPDATE credit B
-    alt Tất cả hợp lệ
+    alt All valid
         App->>DB: COMMIT
-        DB-->>App: COMMIT thành công
-    else Lỗi trước commit
+        DB-->>App: COMMIT succeeded
+    else Error before commit
         App->>DB: ROLLBACK
-        DB-->>App: Không còn thay đổi chưa commit
+        DB-->>App: No uncommitted changes remain
     end
 ```
 
-Sơ đồ biểu diễn kết quả khi client còn kết nối và transaction manager nhận được câu trả lời. Nó **chưa bao quát** trường hợp DB đã commit nhưng kết nối mất trước khi Java nhận xác nhận; trường hợp này phải được kiểm thử riêng.
+The diagram shows outcomes while the client stays connected and the transaction manager receives an answer. It **does not cover** cases where the DB committed yet the connection dropped before Java received confirmation; that scenario must be tested separately.
 
-## 2. Các mức độ kiểm thử persistence
+## 2. Persistence Testing Levels
 
-| Mức | Công cụ thường dùng | Chứng minh được | Chưa chứng minh được |
+| Level | Common Tools | What It Proves | What It Does Not Prove |
 | --- | --- | --- | --- |
-| Unit test | JUnit 5 + fake/mock | Nhánh nghiệp vụ, điều kiện đầu vào, gọi port/repository dự kiến | SQL thật, khóa hàng, rollback và commit thực. |
-| Repository integration test | PostgreSQL thật qua Testcontainers | Mapping, SQL, constraint, kiểu dữ liệu, số hàng cập nhật | Toàn bộ ranh giới transaction của use case nếu chỉ gọi repository riêng lẻ. |
-| Service transaction test | Spring context + PostgreSQL | Cùng commit/rollback trên nhiều câu SQL, propagation và lỗi trong transaction | Hành vi lúc mạng đứt đúng thời điểm COMMIT nếu không fault injection ở tầng kết nối. |
-| Concurrency test | Nhiều kết nối/transaction thực, barrier điều phối | Khóa, deadlock, lost update, optimistic conflict, retry | Mọi lịch trình race có thể xảy ra nếu chỉ chạy vài lượt. |
-| Recovery/chaos test | Network proxy, restart/failover có kiểm soát, DB riêng | Kết quả chưa xác định, phục hồi kết nối, đối soát theo khóa, độ bền theo cấu hình | Mọi lỗi phần cứng và mọi kịch bản production. |
+| Unit test | JUnit 5 + fake/mock | Business branches, input conditions, expected port/repository calls | Real SQL, row locks, actual rollback and commit. |
+| Repository integration test | Real PostgreSQL via Testcontainers | Mapping, SQL, constraints, data types, affected row counts | Full use-case transaction boundary if calling repositories individually. |
+| Service transaction test | Spring context + PostgreSQL | Atomic commit/rollback across SQL statements, propagation, in-tx failures | Network drop right at COMMIT without connection-level fault injection. |
+| Concurrency test | Multiple real connections/txs, coordination barriers | Locks, deadlocks, lost updates, optimistic conflicts, retries | Every possible race schedule if run only a few times. |
+| Recovery/chaos test | Network proxy, controlled restart/failover, isolated DB | Unknown outcomes, connection recovery, key reconciliation, configured durability | All hardware failures and every production scenario. |
 
-**Nguyên tắc:** unit test kiểm tra logic nhanh; integration test kiểm tra sự thật của hệ quản trị dữ liệu. Không dùng H2 giả lập để kết luận về PostgreSQL `FOR UPDATE`, SQLSTATE, transaction isolation, `ON CONFLICT`, WAL hoặc ngữ nghĩa constraint nếu chức năng dựa vào hành vi đặc thù PostgreSQL.
+**Principle:** unit tests check logic fast; integration tests check the reality of the database engine. Never use simulated H2 to draw conclusions about PostgreSQL `FOR UPDATE`, SQLSTATE, transaction isolation, `ON CONFLICT`, WAL, or constraint semantics when functionality relies on PostgreSQL-specific behavior.
 
-## 3. Dựng ví dụ có các bất biến có thể đo
+## 3. Building an Example with Measurable Invariants
 
-Lược đồ PostgreSQL:
+PostgreSQL schema:
 
 ```sql
 CREATE TABLE wallet_account (
@@ -86,28 +86,28 @@ INSERT INTO wallet_account(id, balance)
 VALUES (1, 100.00), (2, 50.00);
 ```
 
-Đây là **mô hình sư phạm** cho chuyển tiền nội bộ không có phí. Một hệ thống tiền tệ thật cần ledger bất biến, định danh tiền tệ, phân quyền, đối soát và quy định tài chính phù hợp; không nên dùng một bảng số dư và một transfer record làm thiết kế kế toán hoàn chỉnh.
+This is a **pedagogical model** for fee-free internal transfers. Real financial systems need immutable ledgers, currency identifiers, authorization, reconciliation, and regulatory compliance; never use one balance table and one transfer record as a complete accounting design.
 
-**Trạng thái trước test:**
+**Pre-test state:**
 
-| Ví | Số dư |
+| Wallet | Balance |
 | --- | ---: |
 | A (`id = 1`) | 100.00 |
 | B (`id = 2`) | 50.00 |
-| **Tổng** | **150.00** |
+| **Total** | **150.00** |
 
-Sau giao dịch `A → B`, số tiền `30.00`:
+After transferring `30.00` from `A → B`:
 
-| Kết quả | A | B | Số dòng `transfer_record` mới |
+| Outcome | A | B | New `transfer_record` rows |
 | --- | ---: | ---: | ---: |
-| Commit thành công | 70.00 | 80.00 | 1 |
-| Rollback bất kỳ điểm nào trước commit | 100.00 | 50.00 | 0 |
+| Successful commit | 70.00 | 80.00 | 1 |
+| Rollback at any point pre-commit | 100.00 | 50.00 | 0 |
 
-Không chỉ assert tổng bằng `150.00`: lỗi “không cập nhật gì” vẫn giữ nguyên tổng. Cần assert **cả hai số dư, bản ghi transfer và kết quả transaction**.
+Do not assert only that the sum equals `150.00`: a “no-op” bug preserves the sum too. Assert **both balances, the transfer record, and the transaction outcome**.
 
-## 4. Đặt transaction ở đúng ranh giới service
+## 4. Placing the Transaction at the Right Service Boundary
 
-Ví dụ Spring JDBC với `JdbcTemplate`. Service nhận một hook dùng để chèn lỗi trong test; triển khai production của hook là no-op.
+Spring JDBC example with `JdbcTemplate`. The service accepts a hook to inject failures in tests; the production implementation is a no-op.
 
 ```java
 public interface TransferFaultHook {
@@ -122,12 +122,12 @@ import org.springframework.stereotype.Component;
 public class NoopTransferFaultHook implements TransferFaultHook {
     @Override
     public void checkpoint(String point) {
-        // Production không chèn lỗi.
+        // Production injects no faults.
     }
 }
 ```
 
-Nghiệp vụ:
+Business service:
 
 ```java
 import java.math.BigDecimal;
@@ -156,15 +156,15 @@ public class TransferService {
             throw new IllegalArgumentException("Invalid transfer");
         }
 
-        // Bản ghi trạng thái cuối và thay đổi số dư cùng transaction.
-        // Khóa UNIQUE/PK trên request_id chặn thực hiện lại cùng mã.
+        // Final status record and balance changes share one transaction.
+        // UNIQUE/PK on request_id blocks re-executing the same key.
         jdbc.update("""
             INSERT INTO transfer_record
                 (request_id, from_account_id, to_account_id, amount, status)
             VALUES (?, ?, ?, ?, 'SUCCEEDED')
             """, requestId, fromId, toId, amount);
 
-        // Khóa hai hàng theo cùng thứ tự để giảm nguy cơ deadlock.
+        // Lock both rows in consistent order to reduce deadlock risk.
         long first = Math.min(fromId, toId);
         long second = Math.max(fromId, toId);
         lockAccount(first);
@@ -194,7 +194,7 @@ public class TransferService {
     }
 
     private void lockAccount(long id) {
-        // Không có hàng sẽ phát lỗi và làm transaction rollback.
+        // Missing row throws and rolls back the transaction.
         jdbc.queryForObject(
             "SELECT id FROM wallet_account WHERE id = ? FOR UPDATE",
             Long.class,
@@ -204,20 +204,20 @@ public class TransferService {
 }
 ```
 
-**Điều kiện để ví dụ đúng:**
+**Conditions for this example to be correct:**
 
-- `@Transactional` phải được Spring áp dụng khi gọi **qua bean proxy**, có transaction manager phù hợp cùng `DataSource` mà `JdbcTemplate` sử dụng. Gọi `this.transfer(...)` bên trong chính bean có thể bỏ qua interceptor ở cấu hình proxy thông thường.
-- Hai câu `UPDATE` và `INSERT` đều dùng **cùng transaction**. Đối với các exception unchecked không bị nuốt, cấu hình Spring thông thường đánh dấu rollback.
-- `SELECT ... FOR UPDATE` khóa hai ví theo thứ tự ID ổn định để giảm khả năng hai transfer ngược chiều chờ nhau; không bảo đảm không có deadlock khi hệ thống còn các thứ tự khóa khác.
-- `CHECK (balance >= 0)` và `UPDATE ... AND balance >= ?` tạo lớp bảo vệ ở database, không chỉ dựa vào kiểm tra ở Java.
-- Mã này **từ chối request trùng bằng khóa chính**, nhưng chưa triển khai giao thức trả lại kết quả cũ. Phần retry/idempotency sẽ trình bày riêng.
-- Hook chèn lỗi **chỉ do test kiểm soát**, tuyệt đối không lấy tên checkpoint từ client/API để cho người dùng làm lỗi transaction.
+- `@Transactional` must be applied by Spring when called **through the bean proxy**, backed by a transaction manager sharing the same `DataSource` used by `JdbcTemplate`. Calling `this.transfer(...)` inside the same bean bypasses the proxy interceptor in standard proxy configurations.
+- Both `UPDATE`s and the `INSERT` run in **the same transaction**. Uncaught unchecked exceptions mark rollback under default Spring settings.
+- `SELECT ... FOR UPDATE` locks both wallets in a stable ID order to reduce mutual wait between opposite transfers; it does not eliminate deadlocks if other lock orderings exist elsewhere.
+- `CHECK (balance >= 0)` and `UPDATE ... AND balance >= ?` provide database-level defense, not Java checks alone.
+- This code **rejects duplicate requests via primary key**, yet does not implement returning the previous outcome. Retries/idempotency are covered separately.
+- Fault hooks are **controlled strictly by tests**; never take checkpoint names from clients/APIs allowing users to abort transactions.
 
-## 5. Một lỗi ở giữa transaction phải rollback toàn bộ
+## 5. A Mid-Transaction Error Must Roll Back Everything
 
-### 5.1. Lỗi ngay sau khi trừ số dư
+### 5.1. Failure right after debiting
 
-Giả sử hook `AFTER_DEBIT` ném `RuntimeException`. Ở thời điểm ấy, trong transaction database đã thực hiện `INSERT transfer_record` và `UPDATE wallet_account` cho ví A. Nhưng Java chưa được phép báo thành công vì thao tác cộng B chưa hoàn tất.
+Suppose the `AFTER_DEBIT` hook throws `RuntimeException`. At that point, the DB transaction has executed `INSERT transfer_record` and `UPDATE wallet_account` for wallet A. Yet Java must not report success because crediting B has not completed.
 
 ```mermaid
 sequenceDiagram
@@ -225,41 +225,41 @@ sequenceDiagram
     participant S as TransferService
     participant DB as PostgreSQL
     T->>S: transfer(requestId, A, B, 30.00)
-    S->>DB: INSERT transfer_record (chưa commit)
-    S->>DB: UPDATE A = A - 30.00 (chưa commit)
+    S->>DB: INSERT transfer_record (uncommitted)
+    S->>DB: UPDATE A = A - 30.00 (uncommitted)
     S--xS: InjectedFault AFTER_DEBIT
     S->>DB: ROLLBACK
     S-->>T: Exception
-    T->>DB: SELECT qua giao dịch/kết nối mới
-    DB-->>T: A=100.00; B=50.00; transfer không tồn tại
+    T->>DB: SELECT via new transaction/connection
+    DB-->>T: A=100.00; B=50.00; transfer does not exist
 ```
 
-**Đây là bằng chứng rollback thực**, vì câu SQL trừ tiền đã được database xử lý, nhưng sau exception trạng thái commit cuối cùng không chứa thay đổi nào.
+**This is real rollback evidence**, because the debit SQL was processed by the database, yet post-exception committed state holds none of those changes.
 
-### 5.2. Lỗi sau khi cộng B, trước commit
+### 5.2. Failure after crediting B, before commit
 
-Chèn lỗi ở `AFTER_CREDIT` kiểm tra rằng cả ba thao tác SQL có thể đã chạy mà vẫn bị rollback. Kết quả mong đợi vẫn là `A=100.00`, `B=50.00` và không có `transfer_record`.
+Injecting a fault at `AFTER_CREDIT` checks that all three SQL operations ran yet still rolled back. Expected results remain `A=100.00`, `B=50.00`, and zero `transfer_record` rows.
 
-Đừng chỉ kiểm tra `assertThrows`. Phương thức cũng có thể ném exception **trước khi gửi SQL đầu tiên**; khi ấy test vẫn xanh nhưng không kiểm chứng được việc rollback những thay đổi đã thực thi. Phải chọn checkpoint sau thao tác SQL và assert dữ liệu của **toàn bộ bất biến**.
+Do not only assert `assertThrows`. The method might throw **before sending the first SQL**; the test would pass without verifying rollback of executed writes. Place checkpoints after SQL operations and assert **every invariant**.
 
-### 5.3. Lỗi do constraint
+### 5.3. Constraint failures
 
-Ví dụ `request_id` đã tồn tại, `amount` không hợp lệ hoặc một khóa ngoại trỏ tới ví không có thật:
+For instance, existing `request_id`, invalid `amount`, or a foreign key pointing to a non-existent wallet:
 
-- PostgreSQL kiểm tra các constraint tương ứng và báo lỗi.
-- Spring JDBC thường dịch lỗi integrity thành `DataIntegrityViolationException` hoặc subtype như `DuplicateKeyException`.
-- Không được bắt exception rồi bỏ qua khi transaction vẫn đang ở trạng thái lỗi. Một số lỗi SQL khiến transaction PostgreSQL bị **aborted** cho tới rollback hoặc savepoint rollback.
-- Ở service boundary, exception không được che giấu thành một kết quả “thành công một phần”.
+- PostgreSQL checks constraints and reports an error.
+- Spring JDBC usually translates integrity errors into `DataIntegrityViolationException` or subtypes like `DuplicateKeyException`.
+- Never catch and ignore exceptions while leaving the transaction in an errored state. Some SQL errors put PostgreSQL transactions into **aborted** state until rollback or savepoint rollback.
+- At the service boundary, exceptions must never be masked as a “partial success”.
 
-Nếu một sự kiện ngoài database (gửi email, gọi HTTP, publish message) diễn ra **trước commit**, rollback không đảo ngược sự kiện ngoài ấy. Muốn “gửi thông báo sau khi transfer thực sự commit”, có thể dùng **transactional outbox**: ghi outbox row trong cùng transaction, sau commit một worker gửi và retry idempotent.
+If an external side effect (sending email, HTTP call, publishing a message) happens **before commit**, rollback does not undo that external effect. To “notify only after transfer commits”, use a **transactional outbox**: write an outbox row in the same transaction, and let a post-commit worker send and retry idempotently.
 
-## 6. Test integration bằng PostgreSQL thật
+## 6. Integration Testing with Real PostgreSQL
 
-Với Java 17+, JUnit 5, Spring Boot 3.x, Testcontainers và PostgreSQL, có thể dùng một instance DB riêng cho bài test. Các ví dụ giả định schema của phần 3 được áp bằng migration hoặc SQL initialization trong test profile.
+With Java 17+, JUnit 5, Spring Boot 3.x, Testcontainers, and PostgreSQL, tests can use a dedicated DB instance. Examples assume the schema from section 3 is applied via migrations or SQL initialization in the test profile.
 
-Phụ thuộc cần có về mặt khái niệm: `spring-boot-starter-test`, `spring-boot-starter-jdbc`, driver PostgreSQL, Testcontainers PostgreSQL/JUnit Jupiter và transaction manager của Spring. Tên artifact/cấu hình cụ thể phụ thuộc bản Spring Boot/Testcontainers đang sử dụng; **không dùng database production làm môi trường thử nghiệm**.
+Conceptual dependencies: `spring-boot-starter-test`, `spring-boot-starter-jdbc`, PostgreSQL driver, Testcontainers PostgreSQL/JUnit Jupiter, and Spring's transaction manager. Exact artifact names/configs depend on your Spring Boot/Testcontainers version; **never test against a production database**.
 
-### 6.1. Test container và môi trường độc lập
+### 6.1. Test container and isolated environment
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -330,8 +330,8 @@ class TransferIntegrationTest {
 
     @BeforeEach
     void resetData() {
-        // Test không được chú thích @Transactional ở class/method.
-        // Schema phải tồn tại từ migration/test initialization.
+        // Test must not be annotated @Transactional at class/method level.
+        // Schema must exist from migrations/test initialization.
         faultHook.failAt = null;
         jdbc.update("DELETE FROM transfer_record");
         jdbc.update("DELETE FROM wallet_account");
@@ -353,21 +353,21 @@ class TransferIntegrationTest {
             """, Integer.class, requestId);
     }
 
-    // Các @Test được trình bày tiếp ở phần 6.2 và 6.3.
+    // @Test methods are shown in sections 6.2 and 6.3.
 }
 ```
 
-**Ghi chú để áp dụng code:**
+**Notes for applying the code:**
 
-- `@DynamicPropertySource` trỏ datasource vào container PostgreSQL, không phải DB developer hoặc production. `@Container` quản lý vòng đời container của test.
-- `@TestConfiguration` cung cấp hook test với `@Primary` để thay thế hook no-op trong context. Reset biến fault trước mỗi test, không chạy các test dùng biến hook chung song song nếu chưa tách instance/test isolation.
-- Không chú thích cả lớp test bằng `@Transactional`: trong Spring Test, transaction của test mặc định **rollback khi test kết thúc**; service với propagation `REQUIRED` có thể chỉ tham gia transaction test, khiến “commit test” không kiểm chứng commit thật.
-- Dữ liệu test được reset trước mỗi ca; với suite lớn, cân nhắc schema/container tách riêng, transaction control rõ ràng và không phụ thuộc thứ tự test.
-- `@SpringBootTest` yêu cầu có ứng dụng/cấu hình Spring Boot trong project; các lớp `TransferService`, `TransferFaultHook` và schema phải ở đúng package/context của bài test. Đoạn này là mẫu tích hợp, không phải một file Java đơn lẻ có thể chạy không cần dự án.
+- `@DynamicPropertySource` points the datasource to the PostgreSQL container, not a developer or production DB. `@Container` manages the test container lifecycle.
+- `@TestConfiguration` provides the `@Primary` test hook replacing the no-op bean in context. Reset the fault flag before each test; do not run tests sharing the hook in parallel without isolating instances/contexts.
+- Do not annotate the whole test class with `@Transactional`: in Spring Test, the test transaction **rolls back at test end** by default; a service with `REQUIRED` propagation merely joins the test transaction, preventing “commit tests” from verifying real commits.
+- Test data is reset before each case; for large suites, consider isolated schemas/containers, explicit transaction control, and order independence.
+- `@SpringBootTest` requires a Spring Boot application/configuration in the project; `TransferService`, `TransferFaultHook`, and the schema must reside in the test's proper package/context. This snippet is an integration template, not a standalone zero-project file.
 
-### 6.2. Test commit thành công
+### 6.2. Testing successful commit
 
-Thêm method sau vào `TransferIntegrationTest`:
+Add the following method to `TransferIntegrationTest`:
 
 ```java
 @Test
@@ -377,19 +377,19 @@ void commitsAllChangesTogether() {
     transferService.transfer(
             requestId, 1L, 2L, new BigDecimal("30.00"));
 
-    // Lời gọi service qua Spring proxy đã trả về sau commit.
-    // Query ngoài test transaction quan sát trạng thái đã commit.
+    // Service call through Spring proxy returned after commit.
+    // Query outside any test transaction observes committed state.
     assertEquals(new BigDecimal("70.00"), balanceOf(1L));
     assertEquals(new BigDecimal("80.00"), balanceOf(2L));
     assertEquals(1, countTransfer(requestId));
 }
 ```
 
-**Giá trị của test này:** nếu method `@Transactional` thực sự commit khi proxy trả về, những truy vấn sau đó qua `JdbcTemplate` không nằm trong transaction test bao ngoài sẽ quan sát được dữ liệu cuối cùng. Nếu query đọc trên cùng transaction chưa commit, nó có thể thấy thay đổi **chưa commit** và cho false positive.
+**Value of this test:** if the `@Transactional` method really commits when the proxy returns, subsequent queries via `JdbcTemplate` outside an enclosing test transaction observe the final state. If a query reads inside the same uncommitted transaction, it sees **uncommitted** changes and gives a false positive.
 
-Khi cần kiểm chứng rõ từ một connection độc lập, có thể mở giao dịch đọc mới thông qua `TransactionTemplate` hoặc một datasource/query client riêng; kiểm tra cả isolation và việc không có transaction test bao quanh.
+When explicit verification from an independent connection is needed, open a fresh read transaction via `TransactionTemplate` or a separate datasource/query client; check both isolation and the absence of an enclosing test transaction.
 
-### 6.3. Hai test rollback sau SQL
+### 6.3. Two rollback tests after SQL execution
 
 ```java
 @Test
@@ -421,9 +421,9 @@ void rollsBackWhenFailureOccursAfterCredit() {
 }
 ```
 
-Hai test này không phụ thuộc vào thời điểm JPA dirty checking vì dùng `JdbcTemplate`: SQL `UPDATE` được thực thi trước checkpoint; transaction vẫn chưa commit. Nếu triển khai bằng JPA, có thể cần `EntityManager.flush()` trước checkpoint để bảo đảm SQL/constraint được thử tại đúng điểm, nhưng **flush không phải commit** và vẫn có thể rollback.
+These two tests do not depend on JPA dirty-checking timing because they use `JdbcTemplate`: SQL `UPDATE`s execute before the checkpoint while the transaction remains uncommitted. Under JPA, `EntityManager.flush()` may be needed before the checkpoint to ensure SQL/constraints run at the right point, keeping in mind **flush is not commit** and still rolls back.
 
-### 6.4. Test constraint và trùng request
+### 6.4. Constraint and duplicate request tests
 
 ```java
 import org.springframework.dao.DataIntegrityViolationException;
@@ -457,16 +457,16 @@ void insufficientFundsRollsBackRecord() {
 }
 ```
 
-Điểm quan trọng của test duplicate: DB từ chối request trùng trước khi trừ tiền lần hai; **nó chưa phải API idempotent hoàn chỉnh**, vì client đang nhận exception. Muốn trả lại kết quả thành công trước đó, tầng xử lý bên ngoài transaction lỗi cần mở một transaction mới để đọc `transfer_record` theo `request_id`, so sánh `fromId/toId/amount`, rồi trả đúng kết quả bền vững nếu payload khớp; cùng khóa với payload khác phải báo xung đột.
+Key takeaway of the duplicate test: the DB rejects the duplicate request before debiting twice; **it is not yet a complete idempotent API**, because the client receives an exception. To return the prior success outcome, a handler outside the failed transaction must open a fresh transaction to read `transfer_record` by `request_id`, compare `fromId/toId/amount`, and return the persisted outcome if payloads match; same key with a different payload must report a conflict.
 
-Nếu chỉ mock `repository.save(...)` để ném exception, test không chứng minh rằng unique constraint thật tồn tại, SQL thực tế không lỗi mapping, hoặc rollback được các `UPDATE` đã chạy.
+If you merely mock `repository.save(...)` to throw an exception, the test fails to prove the real unique constraint exists, SQL mappings have no errors, or previously executed `UPDATE`s rolled back.
 
-## 7. Những bẫy của `@Transactional` trong kiểm thử
+## 7. Pitfalls of `@Transactional` in Testing
 
-### 7.1. Test tự rollback có thể làm ta tưởng rollback của service hoạt động
+### 7.1. Auto-rolling-back tests can trick you into thinking service rollback works
 
 ```java
-// CẨN THẬN: transaction của Spring Test mặc định rollback cuối test.
+// CAUTION: Spring Test's transaction rolls back at test end by default.
 @Transactional
 @Test
 void misleadingCommitTest() {
@@ -475,86 +475,86 @@ void misleadingCommitTest() {
 }
 ```
 
-Ở đây test có thể nhìn thay đổi do service `@Transactional(propagation = REQUIRED)` tham gia cùng transaction của test. Nhưng cuối test transaction bị rollback; **chưa chứng minh commit thực**.
+Here the test sees changes because the service's `@Transactional(propagation = REQUIRED)` joined the test's transaction. Yet at test end the transaction rolls back; **real commit was never proven**.
 
-Cách đúng cho bài kiểm thử commit:
+Right approach for commit tests:
 
-1. Không có transaction test bao ngoài, hoặc dùng cơ chế điều khiển transaction test rõ ràng như `TestTransaction` khi thật sự cần.
-2. Gọi method service qua Spring bean proxy để transaction được mở/commit đúng cấu hình.
-3. Sau khi service trả về, đọc từ giao dịch/kết nối khác.
-4. Assert cả số dư và transfer record. Có thể khởi động lại DB trong một bài test độ bền riêng nếu cấu hình cho phép.
+1. Avoid an outer test transaction, or use explicit test transaction control like `TestTransaction` when truly necessary.
+2. Call the service method through the Spring bean proxy so the transaction opens/commits as configured.
+3. After the service returns, read from a separate transaction/connection.
+4. Assert both balances and the transfer record. You can also restart the DB in a separate durability test if configuration permits.
 
-### 7.2. `@Transactional` không áp dụng vì self-invocation
+### 7.2. `@Transactional` bypassed via self-invocation
 
-Nếu một phương thức trong cùng bean gọi `this.transfer(...)`, interceptor proxy có thể không chạy. Khi đó repository có thể thực thi từng câu SQL trong transaction riêng/autocommit, tạo trạng thái cập nhật dở dang.
+If a method in the same bean calls `this.transfer(...)`, the proxy interceptor may not run. Each SQL statement then executes in its own transaction/autocommit, creating half-completed updates.
 
-Test cần gọi đúng đường đi production (controller → application service → repository), không gọi một helper nội bộ rồi suy diễn rằng proxy được áp dụng. Khi có yêu cầu propagation đặc biệt (`REQUIRES_NEW`, `NESTED`), phải kiểm tra transaction manager và cách gọi thực tế; đừng mặc định mọi thiết lập đều hỗ trợ savepoint như nhau.
+Tests should follow the production call path (controller → application service → repository), not call an internal helper and assume proxies apply. With special propagations (`REQUIRES_NEW`, `NESTED`), verify both the transaction manager and actual call mechanics; do not assume all setups support savepoints identically.
 
-### 7.3. Catch exception rồi tiếp tục
+### 7.3. Catching exceptions and continuing
 
 ```java
 @Transactional
 public void flawedOperation() {
     try {
-        jdbc.update("INSERT INTO ..."); // Có thể ném lỗi.
+        jdbc.update("INSERT INTO ..."); // May throw.
     } catch (RuntimeException error) {
-        // Sai: nuốt lỗi rồi tiếp tục trả về 'success'.
+        // Wrong: swallows error and proceeds to return 'success'.
     }
 }
 ```
 
-Spring mặc định rollback cho unchecked exception **nếu exception thoát ra qua transaction interceptor**. Nếu bắt và nuốt lỗi, một số loại lỗi không tự đánh dấu rollback-only ở Spring, trong khi PostgreSQL có thể đã đưa transaction vào trạng thái aborted. Kết quả là commit lỗi muộn, rollback bất ngờ hoặc hành vi khác với dự kiến.
+Spring rolls back by default for unchecked exceptions **if the exception escapes the transaction interceptor**. Catching and swallowing the error can leave Spring without rollback-only set, while PostgreSQL may already have put the transaction into aborted state. This leads to late commit failures, unexpected rollbacks, or unintended behavior.
 
-Với nested transaction, một nhánh đã đánh dấu **rollback-only** nhưng bên ngoài cố commit có thể gây `UnexpectedRollbackException`. Test phải assert trạng thái database cuối, không chỉ assert thông điệp lỗi.
+With nested transactions, an inner branch marked **rollback-only** while the outer scope tries to commit can throw `UnexpectedRollbackException`. Tests must assert final database state, not just error messages.
 
-### 7.4. Checked exception và chính sách rollback
+### 7.4. Checked exceptions and rollback rules
 
-Trong cấu hình Spring truyền thống, mặc định rollback với `RuntimeException` và `Error`; checked exception có thể **không** làm rollback trừ khi cấu hình `rollbackFor` hoặc chính sách tương ứng. Nếu phương thức ném một checked business exception sau khi thực thi SQL, hãy viết test chỉ ra kỳ vọng commit/rollback rõ ràng và cấu hình tương ứng.
+In traditional Spring setups, rollback defaults to `RuntimeException` and `Error`; checked exceptions may **not** trigger rollback unless `rollbackFor` or matching policies are configured. If a method throws a checked business exception after executing SQL, write explicit tests stating expected commit/rollback behavior and verify the configuration.
 
-Đừng suy ra “bất kỳ exception nào cũng rollback” khi chưa xem chính sách transaction của hệ thống và thời điểm exception được ném.
+Never assume “any exception triggers rollback” without checking the system's transaction policy and when the exception is thrown.
 
-## 8. Lỗi trước commit khác lỗi mất kết nối lúc commit
+## 8. Failures Before Commit vs. Connection Loss at Commit
 
-### 8.1. Ba nhóm trạng thái kết quả
+### 8.1. Three outcome categories
 
-| Tình huống | Điều có thể kết luận | Hành động của ứng dụng |
+| Situation | What Can Be Concluded | Application Action |
 | --- | --- | --- |
-| Transaction manager nhận xác nhận `COMMIT` thành công từ DB | Giao dịch đã được commit theo cam kết DB và cấu hình durability. | Trả thành công, ghi metric, tiếp tục. |
-| Lỗi trong transaction và rollback thành công được xác nhận | Những thay đổi chưa commit thuộc transaction đã bị rollback. | Trả lỗi, retry **theo ngữ nghĩa** khi phù hợp. |
-| Mất kết nối/timeout quanh `COMMIT`, không nhận được kết quả cuối | **Chưa xác định**: DB có thể đã commit dù client nhận exception. | Đối soát bằng khóa yêu cầu bền vững trên kết nối mới; không tạo request ID mới để retry mù quáng. |
+| Transaction manager receives `COMMIT` confirmation from DB | Transaction committed per DB guarantees and durability config. | Return success, record metrics, continue. |
+| Failure inside transaction and rollback is confirmed | Uncommitted changes belonging to the transaction rolled back. | Return failure, retry **semantically** when appropriate. |
+| Connection loss/timeout around `COMMIT`, no final result received | **Unknown**: DB may have committed despite client exception. | Reconcile by durable request key on a new connection; do not mint a new request ID to blindly retry. |
 
-Một lỗi do server từ chối câu SQL trước commit có thể rõ nghĩa hơn timeout mạng; nhưng nếu kết nối bị mất mà không nhận được kết quả cuối, vẫn phải cân nhắc điều gì đã được DB thực hiện.
+A server-rejected SQL error before commit is clearer than a network timeout; yet whenever a connection drops without a final response, you must consider what the DB may have executed.
 
 ```mermaid
 sequenceDiagram
     participant J as Java client
     participant P as PostgreSQL
     J->>P: COMMIT
-    P->>P: Ghi nhận commit
-    P--xJ: Phản hồi COMMIT bị mất
-    Note over J: Exception không chứng minh rollback
-    J->>P: Kết nối mới: SELECT theo request_id
-    P-->>J: Kết quả đã commit nếu thấy bản ghi
+    P->>P: Records commit
+    P--xJ: COMMIT response lost
+    Note over J: Exception does not prove rollback
+    J->>P: New connection: SELECT by request_id
+    P-->>J: Committed outcome if record is found
 ```
 
-**Quan trọng:** ném `RuntimeException` tại `AFTER_CREDIT` trong phương thức Java chỉ mô phỏng **lỗi trước commit**, không mô phỏng được trường hợp **COMMIT đã thành công nhưng ACK bị mất**. Vì vậy test rollback ở phần 6 không thể thay thế test recovery của commit unknown.
+**Important:** throwing `RuntimeException` at `AFTER_CREDIT` in Java only simulates a **pre-commit failure**, not **COMMIT succeeding while ACK is lost**. Hence the rollback tests in section 6 cannot replace recovery tests for unknown commits.
 
-### 8.2. Test commit unknown bằng fault injection ở đúng tầng
+### 8.2. Testing unknown commits with fault injection at the right layer
 
-Một bài thử chuyên sâu có thể sử dụng network proxy (ví dụ Toxiproxy), fault injection trong driver hoặc môi trường database độc lập để:
+An advanced test can use a network proxy (e.g. Toxiproxy), driver-level fault injection, or an isolated database environment to:
 
-1. Gửi một request cố định `request_id = K`.
-2. Tạo tình huống phía client không nhận được kết quả commit cuối cùng; ghi lại sự kiện và loại lỗi.
-3. **Không giả định đã rollback**; khi kết nối được phục hồi, mở một session mới và tra cứu `transfer_record WHERE request_id = K` trên authoritative primary.
-4. Nếu bản ghi `K` tồn tại, kiểm tra payload và số dư/bút toán tương ứng; trả kết quả cũ, không trừ/cộng thêm lần nữa.
-5. Nếu tạm thời không thể đọc DB, giữ trạng thái **UNKNOWN/PENDING_RECONCILIATION** theo hợp đồng ứng dụng; không tuyên bố thất bại dứt khoát.
-6. Nếu không có bản ghi `K` và yêu cầu được phép thử lại, **chỉ retry với cùng khóa K**, để unique constraint chặn hai lần áp dụng khi lần trước thực sự đã commit hoặc đang còn xử lý.
+1. Send a request with a fixed `request_id = K`.
+2. Induce a situation where the client misses the final commit result; log the event and error type.
+3. **Never assume rollback**; once connectivity recovers, open a new session and look up `transfer_record WHERE request_id = K` on the authoritative primary.
+4. If record `K` exists, verify payload and matching balances/entries; return the old outcome without debiting/crediting again.
+5. If the DB is temporarily unreachable, retain **UNKNOWN/PENDING_RECONCILIATION** status per application contract; do not declare definitive failure.
+6. If record `K` is absent and retries are permitted, **retry only with the same key K**, letting the unique constraint block double execution if the prior attempt actually committed or is still in flight.
 
-**Không nhầm hai thí nghiệm:** kill PostgreSQL backend **trước khi commit** có thể chỉ kiểm tra rollback do mất session; nó không chứng minh đã tái hiện được ACK mất *sau* commit. Muốn kiểm tra đúng commit unknown cần kiểm soát/quan sát thời điểm gửi `COMMIT` và đường trả lời; hoặc viết test trạng thái recovery từ cả hai khả năng đã commit/chưa commit.
+**Do not confuse two experiments:** killing a PostgreSQL backend **before commit** may only test session-loss rollback; it does not prove lost ACK *after* commit. Properly testing unknown commits requires controlling/observing the `COMMIT` send point and return path, or testing recovery from both committed and uncommitted states.
 
-### 8.3. Giao thức đối soát với request ID
+### 8.3. Reconciliation protocol with request ID
 
-Một service đối soát sau lỗi nên làm việc với bản ghi DB bền vững:
+A post-failure reconciliation service should work with durable DB records:
 
 ```sql
 SELECT request_id, from_account_id, to_account_id,
@@ -563,67 +563,67 @@ FROM transfer_record
 WHERE request_id = :requestId;
 ```
 
-| Kết quả đọc lại | Quyết định |
+| Read-back Result | Decision |
 | --- | --- |
-| Có `SUCCEEDED` và payload khớp | Trả thành công đã ghi nhận; không chạy transfer thêm lần nữa. |
-| Có `SUCCEEDED` nhưng payload khác | Báo xung đột idempotency key, không tự đổi dữ liệu. |
-| Chưa tìm thấy | Không khẳng định ngay “lần trước rollback”; kiểm tra khả năng request còn đang chạy và retry với **cùng khóa** theo chính sách. |
-| Không truy cập được authoritative DB | Giữ trạng thái chưa xác định, retry đối soát có giới hạn và thông báo phù hợp. |
+| `SUCCEEDED` with matching payload | Return recorded success; do not run transfer again. |
+| `SUCCEEDED` with different payload | Report idempotency key conflict; do not modify data. |
+| Not found yet | Do not immediately claim “previous attempt rolled back”; check if still in flight and retry with **same key** per policy. |
+| Authoritative DB unreachable | Keep unknown status, retry reconciliation with bounds, and notify appropriately. |
 
-Đối soát chỉ đáng tin khi tra cứu đúng **nguồn dữ liệu authoritative**; replica đang lag có thể chưa thấy transfer đã commit. Nếu cần dùng read replica, phải có cơ chế xác nhận đã bắt kịp mốc cần thiết.
+Reconciliation is reliable only when querying **the authoritative data source**; a lagging replica may not yet show a committed transfer. If read replicas must be used, ensure a mechanism confirms they caught up to the required point.
 
-## 9. Kiểm thử lỗi từ PostgreSQL và quyết định retry
+## 9. Testing PostgreSQL Errors and Retry Decisions
 
-Một số mã SQLSTATE thường gặp với PostgreSQL:
+Common PostgreSQL SQLSTATE codes:
 
-| SQLSTATE / lỗi | Nghĩa thường gặp | Kỳ vọng test |
+| SQLSTATE / Error | Common Meaning | Test Expectation |
 | --- | --- | --- |
-| `23505` | Unique violation | Transaction bị từ chối/rollback, không sinh transfer trùng. |
-| `23503` | Foreign key violation | Không ghi bản ghi tham chiếu ví không tồn tại. |
-| `23514` | Check violation | Không cho phép số dư âm hoặc amount không hợp lệ. |
-| `40001` | Serialization failure | Rollback và có thể retry **toàn bộ transaction** trên transaction mới. |
-| `40P01` | Deadlock detected | Một transaction bị chọn làm nạn nhân; rollback, retry có backoff khi an toàn. |
-| `55P03` | Lock not available (ví dụ NOWAIT) | Bỏ cuộc/chờ hoặc retry theo chính sách, không giả định mọi lỗi lock đều như deadlock. |
-| `57014` | Query canceled, có thể do statement timeout | Xác định timeout ở đâu, rollback transaction nếu cần; không tự suy ra mọi trường hợp mất kết nối đều đã rollback. |
-| Mất kết nối trong lúc `COMMIT` | Không nhận được outcome tin cậy | Đối soát theo khóa bền vững; không retry bằng request mới. |
+| `23505` | Unique violation | Transaction rejected/rolled back, no duplicate transfer created. |
+| `23503` | Foreign key violation | No record written referencing a non-existent wallet. |
+| `23514` | Check violation | Negative balances or invalid amounts forbidden. |
+| `40001` | Serialization failure | Roll back and optionally retry **entire transaction** on a new transaction. |
+| `40P01` | Deadlock detected | One transaction chosen as victim; roll back, retry with backoff when safe. |
+| `55P03` | Lock not available (e.g. NOWAIT) | Abort/wait or retry per policy; do not treat all lock errors like deadlocks. |
+| `57014` | Query canceled, possibly statement timeout | Identify where timeout occurred, roll back if needed; do not assume every disconnect rolled back. |
+| Connection loss during `COMMIT` | No reliable outcome received | Reconcile by durable key; do not retry with a new request ID. |
 
-Không nên dựa hoàn toàn vào text của exception để phân loại. JDBC có `SQLException.getSQLState()`; Spring có lớp exception dịch lỗi nhưng vẫn nên giữ operation ID, SQLSTATE và tên constraint ở log đã làm sạch dữ liệu nhạy cảm.
+Do not classify solely by exception message text. JDBC provides `SQLException.getSQLState()`; Spring wraps exceptions yet you should still capture operation ID, SQLSTATE, and constraint name in sanitized logs.
 
-**Retry phải nằm ở đúng cấp độ:** với `40001`/`40P01`, một transaction đã thất bại thường phải được thực thi lại từ đầu bằng session/transaction mới, sau khi đọc lại trạng thái và kiểm tra bất biến. Retry riêng câu `UPDATE` lỗi bên trong transaction đã aborted thường không hoạt động như mong muốn.
+**Retries must happen at the right scope:** on `40001`/`40P01`, a failed transaction generally must re-execute from scratch in a new session/transaction after re-reading state and re-checking invariants. Retrying only the failed `UPDATE` inside an aborted transaction normally fails.
 
-### 9.1. Test deadlock hoặc xung đột đồng thời
+### 9.1. Deadlock or concurrent contention tests
 
-Không tạo hai thread ngẫu nhiên rồi hy vọng sẽ có race. Dùng barrier/latch hoặc một test database có thể điều khiển thời điểm khóa:
+Do not spawn two random threads hoping for a race. Use barriers/latches or a test database with controllable lock timing:
 
 ```text
 Transaction T1                     Transaction T2
 BEGIN                              BEGIN
 LOCK account 1                     LOCK account 2
-barrier: cả hai giữ khóa           barrier: cả hai giữ khóa
-thử LOCK account 2                 thử LOCK account 1
-=> có vòng chờ; DB phát hiện deadlock và chọn nạn nhân
-=> test kiểm tra ít nhất một transaction thất bại phù hợp,
-   không đoán trước T1 hay T2 luôn bị rollback
+barrier: both hold a lock          barrier: both hold a lock
+attempt LOCK account 2             attempt LOCK account 1
+=> wait cycle; DB detects deadlock and picks victim
+=> test verifies at least one transaction fails appropriately,
+   without hardcoding that T1 or T2 always rolls back
 ```
 
-Trong thực tế, thiết kế khóa theo thứ tự cố định có thể ngăn đúng lịch trình trên. Test phục vụ **phơi bày lỗi nếu hai đường nghiệp vụ khóa khác thứ tự**, và test sau sửa phải xác minh không còn vòng chờ ở lịch trình đã tái hiện.
+In practice, fixed lock ordering prevents this exact schedule. Tests serve to **expose bugs if two code paths lock in opposite orders**, and post-fix tests confirm no wait cycle occurs on the reproduced schedule.
 
-Khi chạy concurrency test:
+When running concurrency tests:
 
-- Mỗi luồng dùng transaction/connection riêng; không chia sẻ `EntityManager` hoặc một `Connection` mutable giữa thread.
-- Dùng timeout hữu hạn cho latch/future để CI không treo mãi.
-- Khởi tạo dữ liệu sạch, quan sát số dư và tổng sau khi cả hai transaction kết thúc.
-- Không suy ra một lần test xanh chứng minh không còn deadlock ở mọi lịch trình.
+- Each thread uses its own transaction/connection; never share an `EntityManager` or mutable `Connection` across threads.
+- Use finite timeouts on latches/futures so CI never hangs indefinitely.
+- Seed clean initial state and inspect balances and totals after both transactions finish.
+- Do not infer from one passing run that deadlocks cannot occur under any schedule.
 
-### 9.2. Kiểm thử isolation theo loại bất biến
+### 9.2. Testing isolation by invariant type
 
-Một test khác cho hai giao dịch cùng đọc rồi ghi ở `READ COMMITTED` có thể phát hiện lost update nếu code tính giá trị mới trên Java và chạy `UPDATE balance = ?` không điều kiện. Với ví dụ này, câu `UPDATE balance = balance - ? WHERE balance >= ?` cùng row lock giúp bảo vệ bất biến đơn giản trên một hàng.
+Another test running two concurrent read-then-write transactions at `READ COMMITTED` exposes lost updates if Java computes the new balance and executes an unconditional `UPDATE balance = ?`. In our example, `UPDATE balance = balance - ? WHERE balance >= ?` plus row locks protects single-row invariants.
 
-Với bất biến liên quan **nhiều hàng**, cần xét thêm predicate locking, `SERIALIZABLE`, khóa guard row, unique/exclusion constraint hoặc mô hình ledger phù hợp. Chọn mức isolation là quyết định nghiệp vụ, không phải nhãn “an toàn hơn” mà không kiểm chứng throughput và lỗi retry.
+For **multi-row** invariants, consider predicate locking, `SERIALIZABLE`, guard row locks, unique/exclusion constraints, or ledger models. Choosing isolation levels is a business decision, not a “safer” label applied without measuring throughput and retry failures.
 
-## 10. Savepoint và transaction con không phải một lần commit độc lập
+## 10. Savepoints and Subtransactions Are Not Independent Commits
 
-Trong PostgreSQL, `SAVEPOINT` giúp tạo một điểm có thể rollback **bên trong transaction hiện tại**:
+In PostgreSQL, `SAVEPOINT` creates a rollback point **within the current transaction**:
 
 ```sql
 BEGIN;
@@ -634,7 +634,7 @@ WHERE id = 1;
 
 SAVEPOINT before_optional_step;
 
--- Giả sử bước phụ thất bại, có thể:
+-- Suppose the auxiliary step fails, we can:
 ROLLBACK TO SAVEPOINT before_optional_step;
 
 UPDATE wallet_account
@@ -644,27 +644,27 @@ WHERE id = 2;
 COMMIT;
 ```
 
-`ROLLBACK TO SAVEPOINT` không hoàn tác các thao tác **trước** savepoint, cũng không tạo commit riêng cho phần trước savepoint. Nếu transaction ngoài rollback, toàn bộ thay đổi chưa commit vẫn bị hủy.
+`ROLLBACK TO SAVEPOINT` does not undo operations **before** the savepoint, nor does it independently commit the work before the savepoint. If the outer transaction rolls back, all uncommitted changes are discarded.
 
-Trong Spring, `Propagation.NESTED` có thể dựa vào savepoint khi transaction manager/tài nguyên hỗ trợ. `REQUIRES_NEW` khác: nó tạo transaction riêng có thể commit độc lập với transaction ngoài. Nếu một log nghiệp vụ hoặc outbox **bắt buộc rollback cùng giao dịch chính**, đặt nó vào `REQUIRES_NEW` thường là sai.
+In Spring, `Propagation.NESTED` can rely on savepoints when supported by the transaction manager/resource. `REQUIRES_NEW` differs: it creates an independent transaction that can commit separately from the outer transaction. If an audit log or outbox row **must roll back together with the main transaction**, putting it in `REQUIRES_NEW` is usually wrong.
 
-**Cần test propagation theo đúng cấu hình:** hai phương thức `@Transactional` có annotation khác nhau không chứng minh đã tạo hai transaction nếu gọi qua `this` hoặc transaction manager không hỗ trợ cách propagation mong đợi.
+**Test propagation with the exact configuration:** two differently annotated `@Transactional` methods do not prove two transactions were created if called via `this` or if the transaction manager lacks expected propagation support.
 
-## 11. Lỗi sau commit và side effect ngoài database
+## 11. Post-Commit Failures and External Side Effects
 
-Đoạn mã:
+Snippet:
 
 ```java
 @Transactional
 public void transferThenEmail(...) {
-    // Trừ A, cộng B, ghi transfer vào database.
-    emailClient.sendConfirmation(...); // Không nằm trong transaction DB.
+    // Debit A, credit B, write transfer to database.
+    emailClient.sendConfirmation(...); // Not inside the DB transaction.
 }
 ```
 
-Nếu email đã gửi nhưng transaction rollback, người dùng nhận xác nhận sai. Nếu DB commit thành công nhưng ứng dụng chết trước khi gửi email, thông báo bị bỏ sót. Kiểm thử transaction DB **không đủ** để chứng minh hiệu quả cuối cùng của hai hệ thống.
+If the email sends yet the transaction rolls back, the user gets a false confirmation. If the DB commits yet the app crashes before sending the email, the notification is lost. DB transaction testing **is not enough** to prove end-to-end reliability across two systems.
 
-Giải pháp thông dụng là **transactional outbox**:
+A common solution is the **transactional outbox**:
 
 ```sql
 CREATE TABLE transfer_outbox (
@@ -675,99 +675,99 @@ CREATE TABLE transfer_outbox (
 );
 ```
 
-Khi chuyển tiền, ghi outbox row trong **cùng transaction** với chuyển số dư; worker sau đó gửi message/email và đánh dấu kết quả. Cần test rằng rollback không để lại outbox row và commit có transfer + outbox row. Vì worker có thể gửi lặp nếu mất ACK, consumer/provider phải idempotent theo event ID hoặc business key, không cam kết “exactly once” toàn hệ thống chỉ nhờ transaction DB.
+During the transfer, insert the outbox row in **the same transaction** as the balance updates; a worker later sends the message/email and records completion. Test that rollback leaves no outbox row and commit persists both transfer + outbox row. Since workers can redeliver after lost ACKs, consumers/providers must be idempotent by event ID or business key rather than promising system-wide “exactly once” from a DB transaction alone.
 
-## 12. Test crash và durability: kiểm chứng đúng phạm vi
+## 12. Crash and Durability Tests: Verifying Within Scope
 
-**Commit thành công** và **durability** có liên hệ nhưng không trùng với việc một lời gọi Java đã return. Cần xác định PostgreSQL chạy với những cấu hình nào (`fsync`, `synchronous_commit`, WAL/storage, replication/failover).
+**Successful commit** and **durability** are related, yet neither is identical to a Java call returning. Determine which PostgreSQL settings are active (`fsync`, `synchronous_commit`, WAL/storage, replication/failover).
 
-Các bài thử nâng cao:
+Advanced tests:
 
-| Sự cố giả lập | Mục tiêu | Giới hạn kết luận |
+| Simulated Failure | Objective | Scope Limit of Conclusion |
 | --- | --- | --- |
-| Kill process Java sau khi DB commit | Đọc lại transfer bằng service mới | Kiểm tra dữ liệu ở DB vẫn tồn tại, không nhất thiết đã kiểm tra crash của DB. |
-| Kill client connection trước khi gửi COMMIT | DB rollback session chưa commit trong trường hợp bình thường | Không chứng minh commit-ACK-loss. |
-| Mất response sau khi COMMIT được DB xử lý | Đối soát request ID, không double-apply | Cần fault injection/quan sát chính xác thời điểm ở tầng mạng. |
-| Restart PostgreSQL sau commit đã xác nhận | Khởi động lại, kiểm tra dữ liệu sau recovery | Chỉ chứng minh trong giới hạn kiểu restart và cấu hình đang kiểm tra. |
-| Crash/failover database có kiểm soát | Kiểm tra RPO/RTO, timeline, dữ liệu đã ack | Không suy rộng sang mọi dạng mất đĩa hoặc hỏng storage. |
-| Restore backup tới mốc thời gian | Đối soát transfer trước/sau target | Thuộc bài kiểm thử backup/PITR, không thay thế test rollback runtime. |
+| Kill Java process after DB commit | Re-read transfer via a new service | Verifies data remains in DB, does not necessarily test DB crash. |
+| Kill client connection before sending COMMIT | DB rolls back uncommitted session normally | Does not prove commit-ACK-loss. |
+| Lost response after COMMIT processed by DB | Reconcile by request ID, no double-apply | Requires fault injection/exact timing observation at network layer. |
+| Restart PostgreSQL after acknowledged commit | Restart and check data post-recovery | Proves only within the tested restart style and configuration. |
+| Controlled DB crash/failover | Verify RPO/RTO, timeline, acknowledged data | Does not generalize to every disk loss or storage corruption. |
+| Restore backup to point in time | Reconcile transfers before/after target | Belongs to backup/PITR testing, does not replace runtime rollback tests. |
 
-Không thực hiện kill process database, proxy packet fault hoặc thay đổi `fsync` trên production để “test nhanh”. Các kịch bản này cần **môi trường cách ly**, quota thời gian, snapshot và quy trình khôi phục.
+Never kill database processes, drop proxy packets, or alter `fsync` in production for a “quick test”. These scenarios require an **isolated environment**, time budgets, snapshots, and recovery procedures.
 
-## 13. Ma trận kiểm thử tối thiểu trước khi release
+## 13. Minimum Pre-Release Test Matrix
 
-| ID | Điểm tiêm lỗi hoặc hành động | Kỳ vọng dữ liệu sau cùng |
+| ID | Fault Injection Point or Action | Final Data Expectation |
 | --- | --- | --- |
-| T01 | Giao dịch hợp lệ, không lỗi | A giảm 30, B tăng 30, một transfer đã commit. |
-| T02 | Exception ngay sau `INSERT transfer_record` | Không đổi số dư, không có transfer. |
-| T03 | Exception sau `UPDATE` trừ A | A/B giữ nguyên, transfer rollback. |
-| T04 | Exception sau `UPDATE` cộng B | A/B giữ nguyên, transfer rollback. |
-| T05 | Không đủ số dư | Không có số dư âm, transfer không tồn tại. |
-| T06 | Request ID trùng | Không trừ/cộng lần hai; API đối soát kết quả cũ khi payload khớp. |
-| T07 | Request ID trùng nhưng payload khác | Không ghi dữ liệu mới; trả xung đột. |
-| T08 | Vi phạm FK/`CHECK`/`UNIQUE` | Lỗi được phân loại, transaction rollback đúng. |
-| T09 | Hai transfer chạy đồng thời cùng ví | Không mất cập nhật; tổng số dư và bất biến còn đúng. |
-| T10 | Deadlock hoặc `40001` | Transaction lỗi rollback, retry toàn transaction có giới hạn. |
-| T11 | Statement timeout trước commit | Không để lại giao dịch dở dang; đóng/rollback đúng trạng thái session. |
-| T12 | Commit ACK mất, DB có record `K` | Reconcile trả kết quả đã commit; không double-apply. |
-| T13 | Commit ACK mất, DB không có record `K` | Retry cùng khóa theo chính sách, không sinh khóa mới. |
-| T14 | DB unavailable khi reconcile | `UNKNOWN`/pending; không tự suy ra rollback. |
-| T15 | Outbox insert thất bại | Transfer cùng transaction rollback. |
-| T16 | Commit thành công + worker gửi thông báo lặp | Consumer/provider idempotent, không nhân đôi tác động. |
-| T17 | Test vô tình có transaction test bao ngoài | Phát hiện và sửa test; phải thực sự kiểm tra commit ngoài transaction test. |
-| T18 | Restart/restore trên môi trường cách ly | Đối soát dữ liệu, schema, recovery target và RPO/RTO. |
+| T01 | Valid transaction, no faults | A down 30, B up 30, one committed transfer. |
+| T02 | Exception right after `INSERT transfer_record` | Unchanged balances, no transfer. |
+| T03 | Exception after debit `UPDATE` on A | A/B unchanged, transfer rolled back. |
+| T04 | Exception after credit `UPDATE` on B | A/B unchanged, transfer rolled back. |
+| T05 | Insufficient funds | No negative balance, transfer does not exist. |
+| T06 | Duplicate request ID | Not debited/credited twice; API reconciles old outcome when payload matches. |
+| T07 | Duplicate request ID with different payload | No new write; returns conflict. |
+| T08 | FK/`CHECK`/`UNIQUE` violation | Error classified, transaction rolled back cleanly. |
+| T09 | Two concurrent transfers on same wallet | No lost updates; total balance and invariants hold. |
+| T10 | Deadlock or `40001` | Failed transaction rolls back, bounded full-transaction retry. |
+| T11 | Statement timeout pre-commit | No partial transaction; session closed/rolled back cleanly. |
+| T12 | Lost commit ACK, DB has record `K` | Reconcile returns committed outcome; no double-apply. |
+| T13 | Lost commit ACK, DB lacks record `K` | Retry same key per policy, do not mint new key. |
+| T14 | DB unavailable during reconcile | `UNKNOWN`/pending; do not assume rollback. |
+| T15 | Outbox insert fails | Transfer rolls back together in same transaction. |
+| T16 | Successful commit + worker sends duplicate notifications | Idempotent consumer/provider, no duplicate effect. |
+| T17 | Test accidentally wrapped in outer test transaction | Catch and fix test; must truly check commit outside test transaction. |
+| T18 | Restart/restore in isolated environment | Reconcile data, schema, recovery target, and RPO/RTO. |
 
-**Mức kiểm tra nên có:** assert exception/SQLSTATE khi phù hợp, assert **cả trạng thái nguồn và đích**, số dòng transfer/outbox, tính duy nhất `request_id`, điều kiện số dư không âm và khả năng đọc bằng transaction mới. Không dựa vào một câu `SELECT COUNT(*)` duy nhất để kết luận mọi bất biến tài chính đã đúng.
+**Recommended checks:** assert exceptions/SQLSTATEs where appropriate, assert **both source and destination state**, transfer/outbox row counts, `request_id` uniqueness, non-negative balance invariants, and readability from a new transaction. Never rely on a single `SELECT COUNT(*)` to conclude all financial invariants hold.
 
-## 14. Thiết kế kiểm thử ổn định trong CI
+## 14. Designing Stable Tests in CI
 
-1. **Cách ly môi trường:** dùng Testcontainers PostgreSQL hoặc database test chỉ dành cho CI; user DB phải có quyền tối thiểu và không có secrets production.
-2. **Schema có kiểm soát:** chạy migration như production (Flyway/Liquibase nếu dự án dùng); không thay lược đồ tùy tiện giữa các test.
-3. **Dữ liệu xác định:** tạo fixture bằng SQL/transaction rõ ràng và reset giữa test; không phụ thuộc thứ tự chạy.
-4. **Ranh giới test:** không bọc test commit trong `@Transactional` mặc định rollback; mở transaction mới khi kiểm tra committed state.
-5. **Fault injection chính xác:** checkpoint sau SQL, hook có thể reset và không chịu điều khiển từ request HTTP.
-6. **Không flaky concurrency:** barrier/latch, timeout hữu hạn, ghi nhận thứ tự sự kiện; chạy nhiều lịch trình nhưng vẫn chấp nhận tính nondeterministic khi DB chọn transaction bị deadlock.
-7. **Retry không che lỗi:** giới hạn số lần và backoff; giữ nguyên request ID, log attempt/outcome và kiểm tra final invariant.
-8. **Bằng chứng vận hành:** thu thập transaction latency, deadlock count, SQLSTATE, số rollback, số trạng thái commit unknown và tiến độ reconcile.
-9. **Tách loại thử nghiệm:** unit/integration chạy thường xuyên; chaos/restart/failover chạy ở môi trường riêng khi có năng lực phục hồi phù hợp.
-10. **Dọn dẹp an toàn:** dùng DB test riêng; không xóa dữ liệu thật hoặc retry một thao tác tài chính trên production để “kiểm tra”.
+1. **Environment isolation:** use Testcontainers PostgreSQL or a CI-dedicated test database; DB user must have least privilege and no production secrets.
+2. **Controlled schemas:** run production-like migrations (Flyway/Liquibase if used); never mutate schemas arbitrarily across tests.
+3. **Deterministic data:** build fixtures with explicit SQL/transactions and reset between tests; no order dependency.
+4. **Test boundaries:** never wrap commit tests in default-rollback `@Transactional`; open a fresh transaction when checking committed state.
+5. **Precise fault injection:** checkpoints after SQL, resettable hooks, never controllable from HTTP requests.
+6. **Non-flaky concurrency:** barriers/latches, finite timeouts, event order logging; run multiple schedules while accepting nondeterminism in which transaction DB picks as deadlock victim.
+7. **Retries without hiding bugs:** bounded attempts and backoff; preserve request ID, log attempts/outcomes, and check final invariants.
+8. **Operational evidence:** collect transaction latency, deadlock counts, SQLSTATEs, rollbacks, unknown commit counts, and reconciliation progress.
+9. **Tiered test separation:** unit/integration run frequently; chaos/restart/failover run in isolated environments with proper recovery capability.
+10. **Safe cleanup:** use dedicated test DBs; never delete real data or retry a financial operation in production to “check”.
 
-Một test pass có nghĩa hẹp: **nó kiểm chứng giả thuyết trong điều kiện và lịch trình được tạo ra**. Chất lượng persistence test đến từ tập kịch bản đúng, quan sát sau commit/rollback, fixture tin cậy và khả năng tái hiện lỗi.
+A passing test has a narrow meaning: **it verified a hypothesis under the generated conditions and schedule**. Persistence test quality comes from the right scenario set, post-commit/rollback observation, reliable fixtures, and failure reproducibility.
 
-## 15. Bài thực hành
+## 15. Practice Lab
 
-**Bối cảnh:** ứng dụng Java cho phép chuyển tiền giữa hai ví. Database là PostgreSQL; tầng truy cập dùng Spring JDBC. Hai ví ban đầu lần lượt có `100.00` và `50.00`. Nghiệp vụ chuyển `30.00` và ghi `transfer_record`.
+**Context:** a Java application transfers funds between two wallets. The database is PostgreSQL; the access layer uses Spring JDBC. Both wallets start with `100.00` and `50.00` respectively. The operation transfers `30.00` and writes `transfer_record`.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo schema `wallet_account` và `transfer_record` như phần 3, bảo đảm có `CHECK`/FK/PK và giá trị decimal.
-2. Xây `TransferService` với ranh giới `@Transactional`, khóa hai ví theo thứ tự, debit có điều kiện và credit trong cùng transaction.
-3. Thiết lập PostgreSQL Testcontainers; cho Spring Boot test kết nối qua `@DynamicPropertySource`. Đảm bảo migration được chạy trước test.
-4. Viết test commit thành công rồi đọc từ transaction/kết nối mới; assert cả A, B và transfer record.
-5. Tạo fault hook `AFTER_DEBIT` và `AFTER_CREDIT`, ném unchecked exception tại từng checkpoint và chứng minh rollback hoàn toàn.
-6. Test vi phạm unique request ID, không đủ tiền, thiếu ví đích và amount không hợp lệ. Phân biệt input validation và database constraint.
-7. Cố tình thêm `@Transactional` trên class test rồi quan sát sự khác biệt giữa “thấy dữ liệu chưa commit” và “đã commit thật”; sửa test để loại bỏ false positive.
-8. Viết test đồng thời với hai transfer ngược chiều; đo thời gian chờ khóa, kiểm tra không có số dư âm và tổng không đổi. Thêm test deadlock bằng thứ tự khóa đối nghịch trên môi trường test nếu cần.
-9. Thiết kế thử nghiệm mất ACK lúc commit; từ cả hai kết quả có/không có record, triển khai giao thức retry cùng `request_id` và kiểm tra không double-apply.
-10. Nếu có outbox, test rollback kéo theo outbox rollback; test worker gửi lặp phải idempotent.
+1. Create schemas `wallet_account` and `transfer_record` as in section 3, ensuring `CHECK`/FK/PK and decimal types.
+2. Build `TransferService` with `@Transactional` boundaries, ordered wallet locking, conditional debit, and credit in one transaction.
+3. Set up PostgreSQL Testcontainers; connect Spring Boot tests via `@DynamicPropertySource`. Ensure migrations run before tests.
+4. Write a successful commit test and read from a new transaction/connection; assert A, B, and transfer record.
+5. Build fault hooks `AFTER_DEBIT` and `AFTER_CREDIT`, throw unchecked exceptions at each checkpoint, and prove full rollback.
+6. Test duplicate request ID violation, insufficient funds, missing destination wallet, and invalid amounts. Distinguish input validation from DB constraints.
+7. Intentionally add `@Transactional` on the test class and observe the difference between “seeing uncommitted data” and “real commit”; fix the test to remove the false positive.
+8. Write concurrency tests with two opposing transfers; measure lock wait times, verify no negative balances, and verify constant totals. Add a deadlock test with opposing lock orders in a test environment if needed.
+9. Design a lost commit ACK experiment; from both record-present and record-absent outcomes, implement a retry protocol using the same `request_id` and verify no double-apply.
+10. If an outbox exists, test that rollback includes outbox rollback; test duplicate worker delivery is idempotent.
 
-**Câu hỏi tự đánh giá**
+**Self-assessment questions**
 
-1. Vì sao `assertThrows` sau một lỗi ngay đầu phương thức không chứng minh đã rollback các câu SQL?
-2. Vì sao test commit có `@Transactional` trên method test có thể là false positive?
-3. Lệnh `JdbcTemplate.update` đã trả số hàng cập nhật có đồng nghĩa transaction đã commit không?
-4. Trong Spring, khác nhau giữa exception unchecked thoát ra khỏi proxy và checked exception không cấu hình rollback là gì?
-5. Làm sao kiểm tra bản ghi transfer đã commit mà không chỉ đọc dữ liệu chưa commit trong cùng context?
-6. Vì sao PostgreSQL unique constraint trên `request_id` cần đi kèm việc so sánh payload khi retry?
-7. Deadlock và serialization failure thường nên retry ở cấp độ câu SQL hay toàn transaction?
-8. Vì sao ném lỗi trước `COMMIT` không kiểm thử được trường hợp DB commit thành công nhưng ACK bị mất?
-9. Nếu không tìm thấy `request_id` ngay sau timeout, có đủ cơ sở tuyên bố giao dịch trước đã rollback không?
-10. Vì sao email gửi trước commit không thể được “rollback” cùng transaction DB?
-11. `SAVEPOINT` khác `REQUIRES_NEW` về commit độc lập thế nào?
-12. Những phép đo nào cần có để đánh giá test crash/restore đúng theo cấu hình durability và RPO/RTO?
+1. Why does `assertThrows` after a failure right at the start of a method fail to prove SQL statements rolled back?
+2. Why can a commit test with `@Transactional` on the test method be a false positive?
+3. Does `JdbcTemplate.update` returning an updated row count mean the transaction committed?
+4. In Spring, what is the difference between an unchecked exception escaping the proxy and a checked exception without configured rollback rules?
+5. How do you verify a transfer record committed instead of reading uncommitted data inside the same context?
+6. Why must a PostgreSQL unique constraint on `request_id` be paired with payload comparison on retry?
+7. Should deadlocks and serialization failures normally be retried at the SQL statement level or the whole transaction level?
+8. Why does throwing an error before `COMMIT` fail to test the case where the DB committed yet the ACK was lost?
+9. If `request_id` is not found immediately after a timeout, is that sufficient proof the prior transaction rolled back?
+10. Why can an email sent before commit not be “rolled back” alongside the DB transaction?
+11. How does `SAVEPOINT` differ from `REQUIRES_NEW` regarding independent commits?
+12. Which measurements are needed to evaluate crash/restore tests against durability settings and RPO/RTO?
 
-## Ghi nhớ
+## Key Takeaways
 
-Kiểm thử transaction phải đo **trạng thái bền vững cuối cùng** chứ không chỉ đường đi của code. Với nhiều thao tác ghi, hãy chứng minh cùng commit hoặc cùng rollback sau lỗi ở từng checkpoint, xác minh từ giao dịch độc lập và kiểm tra các bất biến bằng PostgreSQL thật.
+Transaction testing must measure **final durable state**, not only code execution paths. Across multiple writes, prove they commit together or roll back together after failures at each checkpoint, verify from an independent transaction, and check invariants on real PostgreSQL.
 
-Lỗi trước commit đã rollback được xác nhận khác hẳn mất kết nối quanh commit. Khi outcome **chưa xác định**, tra cứu trạng thái authoritative theo khóa yêu cầu bền vững, retry có giới hạn với **cùng request ID** và không lặp tác động ngoài database. Kết hợp test constraint, concurrency, transaction propagation, outbox và phục hồi cách ly để bảo vệ tính đúng đắn của persistence trong Java.
+Confirmed pre-commit rollback errors differ sharply from connection loss around commit. When outcomes are **unknown**, query authoritative state by durable request key, perform bounded retries with **the same request ID**, and avoid repeating external side effects. Combine constraint, concurrency, transaction propagation, outbox, and isolated recovery tests to safeguard persistence correctness in Java.

@@ -1,10 +1,10 @@
-# Dùng curl để xem trường, nội dung, mã trạng thái và thời gian
+# Using `curl` to Inspect Headers, Content, Status Codes, and Timing
 
-Một người dùng báo: “API không trả dữ liệu”. Nhóm client nói đã gọi `GET /v1/orders/812`, nhóm backend nói API trả `200 OK`, còn gateway ghi một số yêu cầu `504 Gateway Timeout`. Trước khi kết luận bên nào sai, cần trả lời những câu hỏi có thể đo được: **request thực sự đi đến URL nào, dùng method nào, các trường header nào được gửi và nhận, HTTP status cuối là gì, body có được truyền đủ không, thời gian nằm ở DNS, kết nối, TLS, chờ response hay tải nội dung?**
+A user reports: "The API is returning no data." The client team says they called `GET /v1/orders/812`, the backend team says the API returns `200 OK`, and the gateway logged several `504 Gateway Timeout` responses. Before deciding who is wrong, you must answer measurable questions: **which URL did the request actually hit, with which method, which header fields were sent and received, what was the final HTTP status, was the entire body transferred, and was time spent in DNS, connect, TLS, waiting for response, or downloading content?**
 
-`curl` là một công cụ dòng lệnh hữu ích để quan sát các khía cạnh đó. Nó không tự chứng minh nguyên nhân gốc, nhưng giúp tạo ra **mẫu request có thể tái hiện và tập bằng chứng nhỏ, rõ ràng** để đối chiếu với log, metrics và traces của server.
+`curl` is a useful command-line tool for observing those aspects. It does not prove root cause on its own, yet it produces a **reproducible sample request and a compact, clear evidence set** to cross-reference against server logs, metrics, and traces.
 
-Ví dụ đầu tiên:
+First example:
 
 ```bash
 curl --silent --show-error \
@@ -14,50 +14,50 @@ curl --silent --show-error \
   'https://api.example.test/v1/orders/812'
 ```
 
-Kết quả giả định:
+Hypothetical output:
 
 ```text
 status=200 http=2 total=0.184s
 ```
 
-Ta biết phía cURL đã nhận HTTP status 200 trong khoảng thời gian đo được và báo HTTP/2 cho transfer. Nhưng **chưa thể biết** JSON có hợp lệ, order có thực sự tồn tại trong database nào, CDN có phục vụ từ cache hay origin dùng HTTP/1.1 ở chặng sau. Muốn biết điều đó cần thu thêm bằng chứng, không suy diễn từ một dòng output.
+We now know cURL received HTTP status 200 within that measured duration and reported HTTP/2 for the transfer. However, we **still do not know** whether the JSON is valid, whether the order exists in any database, whether a CDN served from cache, or whether the origin used HTTP/1.1 downstream. Determining those requires gathering more evidence rather than extrapolating from one output line.
 
-Bài **“Dùng curl để xem trường, nội dung, mã trạng thái và thời gian”** thuộc chương **Quan sát và chẩn đoán**, trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Module hướng tới hiểu hành trình HTTP request–response qua **URL, method, status code, header, body, phiên bản giao thức và kết nối**, thực hành **cache, redirect, content negotiation và lỗi truyền tải**. Bài này cung cấp phương pháp sử dụng cURL để quan sát từng lớp và đọc kết quả theo ngữ nghĩa HTTP.
+This lesson **"Using `curl` to Inspect Headers, Content, Status Codes, and Timing"** belongs to the **Observability and Diagnostics** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The module covers the HTTP request–response journey across **URL, method, status code, headers, body, protocol version, and connection**, with hands-on **caching, redirects, content negotiation, and transport errors**. This lesson teaches how to use cURL to observe each layer and interpret results per HTTP semantics.
 
-Toàn bộ miền `example.test`, các mã yêu cầu, token mẫu, kết quả in ra và response bodies là **dữ liệu minh họa**. Các lệnh không phải yêu cầu người học thực hiện trên hệ thống thật. Khi thực hành, dùng sandbox/endpoint được cho phép; không gửi request gây side effect đến tài khoản hoặc dữ liệu production.
+All `example.test` domains, request IDs, sample tokens, printed outputs, and response bodies are **illustrative data**. Commands are not instructions to probe live production systems. When practicing, use authorized sandboxes/endpoints; never send side-effecting requests against production accounts or data.
 
-> **Quy tắc ưu tiên:** Tách **HTTP status** khỏi **cURL exit code** và **lỗi nghiệp vụ trong body**; tách **headers** khỏi **body** và **timing**; tách **kết nối do cURL quan sát** khỏi các kết nối CDN/gateway–origin. Không đăng raw `Authorization`, `Cookie`, `Set-Cookie`, signed URL hoặc trace chứa dữ liệu nhạy cảm lên ticket/chat.
+> **Priority rule:** Separate **HTTP status** from **cURL exit code** and **business errors inside the body**; separate **headers** from **body** and **timing**; separate **connections observed by cURL** from CDN/gateway–origin connections. Never post raw `Authorization`, `Cookie`, `Set-Cookie`, signed URLs, or traces containing sensitive data to tickets or chats.
 
-## 1. cURL quan sát được gì và giới hạn ở đâu?
+## 1. What Can cURL Observe and Where Are Its Limits?
 
-### 1.1. cURL và libcurl
+### 1.1. cURL and libcurl
 
-`curl` là ứng dụng dòng lệnh sử dụng thư viện `libcurl` để thực hiện transfer qua các protocol được hỗ trợ. Trong bài học, trọng tâm là HTTP/HTTPS. Cần phân biệt:
+`curl` is a CLI application powered by `libcurl` to execute transfers over supported protocols. In this lesson, the focus is HTTP/HTTPS. Distinguish:
 
-- **Request được tạo:** URL, method, headers và body/coding do options quyết định.
-- **HTTP response được nhận:** status, headers, message content và actual version.
-- **Transfer result:** cURL exit code, lỗi DNS/TCP/TLS/timeout/framing, số bytes và thời gian.
-- **Application interpretation:** parse JSON, kiểm tra schema, trạng thái nghiệp vụ; các bước này thường cần công cụ hoặc logic khác.
+- **Constructed request:** URL, method, headers, and body/coding determined by options.
+- **Received HTTP response:** status, headers, message content, and actual version.
+- **Transfer result:** cURL exit code, DNS/TCP/TLS/timeout/framing errors, byte counts, and timing.
+- **Application interpretation:** parsing JSON, validating schema, business state; these usually require other tools or logic.
 
-Các tính năng/tùy chọn có thể phụ thuộc **phiên bản cURL** và cách binary được build (TLS backend, HTTP/2, HTTP/3, Brotli, Zstandard). **Không giả định máy nào cũng hỗ trợ mọi option.**
+Features and options can depend on the **cURL version** and build flags (TLS backend, HTTP/2, HTTP/3, Brotli, Zstandard). **Never assume every machine supports every option.**
 
-### 1.2. Dấu hiệu cần thu thập tối thiểu
+### 1.2. Minimum Signals to Collect
 
-| Nhóm | Điều cần ghi | Cách quan sát sơ bộ |
+| Group | What to record | Initial way to observe |
 |---|---|---|
-| Request | Method, scheme, host, port, route template | Lệnh gọi và `--verbose` đã lọc, contract |
+| Request | Method, scheme, host, port, route template | Invoked command and filtered `--verbose`, contract |
 | Response | HTTP status | `--write-out '%{http_code}'` |
-| Protocol | HTTP version thực nhận từ phía cURL | `%{http_version}` |
+| Protocol | Actual HTTP version received by cURL | `%{http_version}` |
 | Headers | `Content-Type`, `Content-Encoding`, `Location`, `ETag`, `Retry-After` | `--include`/`--dump-header` |
-| Body | Độ dài, type, sự hoàn tất | `--output`, `%{size_download}`, exit code |
-| Timing | DNS, connect, TLS, first byte, total | `--write-out` với các `time_*` |
-| Redirect | Số lần, URL cuối, status cuối | `--location`, `%{num_redirects}`, `%{url_effective}` |
-| Proxy | CONNECT status, proxy policy | `%{http_connect}` nếu được hỗ trợ |
-| Error | cURL process exit code, stderr | Shell `$?` ngay sau lệnh, loại lỗi được báo |
+| Body | Length, type, completion | `--output`, `%{size_download}`, exit code |
+| Timing | DNS, connect, TLS, first byte, total | `--write-out` with `time_*` |
+| Redirects | Count, final URL, final status | `--location`, `%{num_redirects}`, `%{url_effective}` |
+| Proxy | CONNECT status, proxy policy | `%{http_connect}` when supported |
+| Error | cURL process exit code, stderr | Shell `$?` immediately after command, reported error type |
 
-**Nhớ:** cách hiển thị các header fields phụ thuộc tool và protocol, không phải lúc nào cũng là các dòng raw HTTP/1.1 trên dây. Với HTTP/2/3, cURL có thể dựng một dạng text dễ đọc từ binary frames.
+**Remember:** how header fields are displayed depends on the tool and protocol, and does not always match raw HTTP/1.1 wire lines. Over HTTP/2 or HTTP/3, cURL formats readable text from binary frames.
 
-### 1.3. Một request không nhất thiết chỉ có một response/hop
+### 1.3. One Request Does Not Necessarily Mean One Response or Hop
 
 ```mermaid
 flowchart LR
@@ -65,29 +65,29 @@ flowchart LR
     B --> C["CDN / gateway"]
     C --> D["Origin HTTP server"]
     D --> E["Business service / DB"]
-    C --> F["Cache hoặc redirect"]
+    C --> F["Cache or redirect"]
     F --> A
     D --> C
     C --> A
 ```
 
-Một lệnh cURL có thể qua proxy CONNECT, nhận HTTP informational response, redirect đến URL khác, thực hiện nhiều attempts hoặc được CDN cache. Phải ghi rõ **status nào ở hop nào** để không coi `200 Connection Established` của proxy là `200 OK` của API.
+A single cURL command may traverse a proxy CONNECT tunnel, receive informational HTTP responses, redirect to another URL, execute multiple attempts, or hit a CDN cache. Always note **which status came from which hop** so you never mistake a proxy's `200 Connection Established` for the API's `200 OK`.
 
-### 1.4. Những điều cURL một mình không chứng minh
+### 1.4. What cURL Alone Does Not Prove
 
-Một `HTTP 200` không xác nhận business workflow hoàn tất; một `504` không chứng minh POST chưa commit. `%{http_version}` mô tả transfer cURL quan sát, **không xác nhận version ở mọi upstream hop**. Một `%{time_starttransfer}` lớn không tự chứng minh database chậm: có thể có DNS, proxy, gateway, retries, queue hoặc other transport factors.
+An `HTTP 200` does not verify a business workflow finished; a `504` does not prove a POST never committed. `%{http_version}` describes the transfer cURL observed, **not the version on every upstream hop**. A high `%{time_starttransfer}` does not prove the database is slow: DNS, proxies, gateways, retries, queueing, or other transport factors could be responsible.
 
-**Bằng chứng chẩn đoán tốt** ghép dữ liệu từ cURL với request ID, gateway logs, origin traces và business operation records mà không làm lộ credentials.
+**Strong diagnostic evidence** pairs cURL output with request IDs, gateway logs, origin traces, and business records without exposing credentials.
 
-## 2. Kiểm tra binary và cấu trúc lệnh cURL
+## 2. Checking Your Binary and Command Structure
 
-### 2.1. Phiên bản và những thư viện có sẵn
+### 2.1. Version and Available Libraries
 
 ```bash
 curl --version
 ```
 
-Output ví dụ:
+Example output:
 
 ```text
 curl 8.x.x ...
@@ -95,9 +95,9 @@ Features: ... HTTP2 ... SSL ...
 Protocols: ... http https ...
 ```
 
-Đây là ví dụ **đã rút gọn**, không phải output nguyên văn của một cURL build cụ thể. Quan sát danh sách features/protocols và các thư viện build. Nếu HTTP/3/Brotli/Zstandard không được hỗ trợ, không coi lỗi khi yêu cầu chúng là lỗi server.
+This is an **abbreviated example**, not verbatim output from a specific cURL build. Check listed features, protocols, and build libraries. If HTTP/3, Brotli, or Zstandard is unsupported locally, do not treat errors requesting them as server bugs.
 
-Trợ giúp:
+Help:
 
 ```bash
 curl --help
@@ -105,35 +105,35 @@ curl --help all
 curl --manual
 ```
 
-`--manual` có thể dài; tra tài liệu phù hợp với chính phiên bản cURL đang dùng trước khi sử dụng một write-out variable mới.
+`--manual` can be lengthy; consult documentation matching your exact cURL version before relying on a new write-out variable.
 
-### 2.2. Cú pháp cơ bản
+### 2.2. Basic Syntax
 
 ```bash
 curl [options] 'https://api.example.test/v1/orders/812'
 ```
 
-**Phải phân biệt shell:** ví dụ trong bài dùng syntax của shell kiểu Bash/Zsh và dấu `\` để nối dòng. Trong **Windows PowerShell**, dấu nối dòng thông thường là backtick; `$TOKEN`, quoting và alias `curl` (đặc biệt Windows PowerShell 5.1 có thể map sang `Invoke-WebRequest`) không hoàn toàn giống Bash. Dùng `curl.exe` nếu cần gọi binary thật trên Windows, và đổi cú pháp biến môi trường/quote tương ứng. Những ví dụ `--output /dev/null` theo Unix cần đổi thành thiết bị bỏ output thích hợp như `--output NUL` với curl.exe trên Windows.
+**Distinguish shells carefully:** examples here use Bash/Zsh-style syntax with `\` line continuations. In **Windows PowerShell**, the line-continuation character is backtick; `$TOKEN`, quoting, and the `curl` alias (notably in Windows PowerShell 5.1, where `curl` maps to `Invoke-WebRequest`) behave differently from Bash. Invoke `curl.exe` explicitly when running the real binary on Windows and adjust environment variables and quoting accordingly. Unix `--output /dev/null` examples must use an appropriate sink like `--output NUL` with `curl.exe` on Windows.
 
-Trước khi làm việc với API thật, có thể kiểm tra:
+Before working with a real API, check:
 
 ```powershell
 curl.exe --version
 ```
 
-Không copy nguyên lệnh Bash nhiều dòng vào PowerShell rồi kết luận cURL sai khi shell đã biến đổi arguments.
+Never paste multi-line Bash commands verbatim into PowerShell and blame cURL when the shell mangled the arguments.
 
-### 2.3. Quote URL để bảo vệ query khỏi shell
+### 2.3. Quote URLs to Shield Queries from the Shell
 
 ```bash
 curl 'https://api.example.test/v1/search?q=java&limit=20'
 ```
 
-Dấu `&` có ý nghĩa đặc biệt với shell nếu URL không được quote. Dấu `?`, `*` hoặc dấu ngoặc cũng có thể ảnh hưởng expansion. Tuy nhiên quote URL **không làm cho secret trong query an toàn**: URL vẫn có thể xuất hiện trong process arguments, proxy/access logs và shell history.
+`&` has special shell meaning if the URL is unquoted. `?`, `*`, or parentheses can also trigger shell expansion. However, quoting a URL **does not make secrets in query strings safe**: URLs can still appear in process arguments, proxy/access logs, and shell history.
 
-Khi URI có giá trị từ người dùng, dùng **URL encoding đúng contract** thay vì tự nối raw strings tùy tiện.
+When URIs contain user input, apply **contract-compliant URL encoding** rather than concatenating raw strings.
 
-### 2.4. Timeouts nên được đặt ngay từ đầu
+### 2.4. Set Timeouts from the Start
 
 ```bash
 curl --connect-timeout 3 --max-time 12 \
@@ -141,12 +141,12 @@ curl --connect-timeout 3 --max-time 12 \
   'https://api.example.test/v1/orders/812'
 ```
 
-- `--connect-timeout` hạn chế thời gian thiết lập connection (theo định nghĩa cURL, bao gồm các pha cần để kết nối).
-- `--max-time` giới hạn thời gian tổng transfer, trong đó có thể có redirect/retry theo cách cURL áp dụng.
-- Nếu timeout xảy ra, cURL có thể **không nhận được HTTP status**, hoặc có thể đã nhận headers rồi body bị dở; phải kiểm tra thêm output/phase.
-- Không đặt timeout quá thấp rồi gọi dịch vụ “chậm” khi network path tự mất nhiều thời gian.
+- `--connect-timeout` bounds connection establishment time (per cURL's definition, covering the phases required to connect).
+- `--max-time` bounds total transfer time, which may include redirects and retries per cURL behavior.
+- If a timeout triggers, cURL may have **no HTTP status**, or may have received headers with an incomplete body; inspect output and phase.
+- Never set timeouts unrealistically low and label the service "slow" when the network path naturally takes longer.
 
-### 2.5. Một lệnh chẩn đoán không nên luôn in toàn bộ body
+### 2.5. Diagnostic Commands Should Not Always Print Full Bodies
 
 ```bash
 curl --silent --show-error \
@@ -155,13 +155,13 @@ curl --silent --show-error \
   'https://api.example.test/v1/orders/812'
 ```
 
-`--output /dev/null` bỏ response content khỏi màn hình; `--write-out` vẫn in metadata. Đây là cách bắt đầu an toàn hơn khi chưa rõ body chứa gì.
+`--output /dev/null` keeps response content off the terminal while `--write-out` prints metadata. This is a safer default when you do not yet know what the body contains.
 
-**Lưu ý:** đây là **GET thật**, vẫn có thể làm tăng counter, query, audit events hoặc rate quota; `GET` được định nghĩa safe về HTTP semantics nhưng không có nghĩa được phép stress-test hệ thống ngoài thẩm quyền.
+**Note:** this is still a **real GET**, capable of incrementing counters, running queries, triggering audits, or consuming rate quota; `GET` being safe in HTTP semantics does not authorize stress-testing systems outside your scope.
 
-## 3. Xem HTTP status và phân biệt với lỗi của cURL
+## 3. Viewing HTTP Status and Distinguishing It from cURL Errors
 
-### 3.1. Xem status gọn bằng --write-out
+### 3.1. Compact Status Output via `--write-out`
 
 ```bash
 curl --silent --show-error \
@@ -171,37 +171,37 @@ curl --silent --show-error \
   'https://api.example.test/v1/orders/812'
 ```
 
-Output có thể là:
+Possible output:
 
 ```text
 200
 ```
 
-Trong lệnh này:
+In this command:
 
-- `--silent` tắt progress meter và một số thông báo.
-- `--show-error` giữ thông báo lỗi dù ở silent mode.
-- `--output /dev/null` bỏ response body khỏi stdout.
-- `--write-out` hiển thị status sau transfer theo data cURL có được.
-- `%{http_code}` mô tả **HTTP response code được ghi nhận**, thường là final status sau redirect nếu đã bật follow.
+- `--silent` disables the progress meter and certain messages.
+- `--show-error` preserves error messages despite silent mode.
+- `--output /dev/null` discards the response body from stdout.
+- `--write-out` displays post-transfer status from data cURL captured.
+- `%{http_code}` prints the **recorded HTTP response code**, typically the final status after redirects if follow is enabled.
 
-`%{response_code}` cũng được cURL hiện đại hỗ trợ như tên tương đương; sử dụng `http_code` rộng rãi trong các ví dụ.
+`%{response_code}` is also supported in modern cURL as an alias; `http_code` is widely used in examples.
 
-### 3.2. HTTP status khác exit code
+### 3.2. HTTP Status Differs from Exit Code
 
-| Quan sát | Nghĩa | Điều cần làm |
+| Observation | Meaning | What to do |
 |---|---|---|
-| `HTTP 200`, exit 0 | Transfer thành công ở cấp cURL | Kiểm tra Content-Type/body/business result nếu cần |
-| `HTTP 404`, exit 0 theo mặc định | Server trả 404 hợp lệ, cURL vẫn nhận response được | Xử lý HTTP 404, không gọi transport error |
-| `HTTP 500`, exit 0 theo mặc định | Có HTTP 500, cURL đã đọc response | Xem response emitter, request ID, origin/gateway logs |
-| `HTTP 000`, exit 6 | Thường DNS resolution failure | Kiểm tra hostname/resolver/proxy; 000 không phải HTTP status |
-| `HTTP 000`, exit 7 | Thường connect failure | Kiểm tra target IP/port/proxy/firewall |
-| `HTTP 000`, exit 28 | Timeout trước response hoặc pha chưa rõ | Kiểm tra phase/timings/headers đã nhận chưa |
-| `HTTP 200` nhưng exit không 0 | Có thể lỗi về sau trong transfer/ghi output | Không coi body chắc đã hoàn chỉnh |
+| `HTTP 200`, exit 0 | Transfer succeeded at cURL level | Inspect Content-Type/body/business result if needed |
+| `HTTP 404`, exit 0 by default | Server returned a valid 404; cURL received the response | Handle HTTP 404; do not call it a transport error |
+| `HTTP 500`, exit 0 by default | Received HTTP 500; cURL read the response | Check response emitter, request ID, origin/gateway logs |
+| `HTTP 000`, exit 6 | Typically DNS resolution failure | Check hostname/resolver/proxy; 000 is not an HTTP status |
+| `HTTP 000`, exit 7 | Typically connect failure | Check target IP/port/proxy/firewall |
+| `HTTP 000`, exit 28 | Pre-response timeout or unclear phase | Check phase/timings/whether headers arrived |
+| `HTTP 200` yet non-zero exit | Likely failure later during transfer/writing output | Do not assume the body is complete |
 
-**Không dùng riêng exit 0 để khẳng định HTTP 2xx.** Theo mặc định cURL không coi các HTTP status 4xx/5xx là lỗi transport. Muốn một script coi chúng là nonzero exit, xem `--fail` và `--fail-with-body` ở phần sau.
+**Never use exit 0 alone to conclude HTTP 2xx.** By default cURL does not treat 4xx/5xx HTTP statuses as transport errors. To make scripts exit non-zero on HTTP errors, see `--fail` and `--fail-with-body` below.
 
-### 3.3. Cách đọc exit status trong Bash
+### 3.3. Reading Exit Status in Bash
 
 ```bash
 curl --silent --show-error --output /dev/null \
@@ -212,20 +212,20 @@ rc=$?
 printf 'curl_exit=%s\n' "$rc"
 ```
 
-Lấy `$?` **ngay sau cURL**; nếu chạy lệnh khác trước thì `$?` đã đổi. Script ở PowerShell cần lấy process exit status qua `$LASTEXITCODE` với binary thật.
+Capture `$?` **immediately after cURL**; running another command first overwrites `$?`. PowerShell scripts using `curl.exe` should check `$LASTEXITCODE`.
 
-Một `curl_exit=0` chỉ cho biết transfer kết thúc theo tiêu chí của cURL, **không đảm bảo user được cấp quyền hoặc database cập nhật đúng**.
+`curl_exit=0` only means the transfer finished per cURL criteria; **it does not guarantee the user was authorized or the database updated properly**.
 
-### 3.4. --fail và --fail-with-body
+### 3.4. `--fail` and `--fail-with-body`
 
 ```bash
 curl --fail --silent --show-error \
   'https://api.example.test/v1/orders/812'
 ```
 
-`--fail` thường khiến cURL trả error code **22** khi HTTP status >= 400 và không xuất body lỗi như mặc định. Có một số caveat (đặc biệt auth/proxy challenges) theo tài liệu cURL, nên không dùng nó làm cơ chế classification duy nhất.
+`--fail` typically makes cURL exit with code **22** on HTTP status >= 400 and suppresses error body output by default. Per cURL docs there are caveats (notably auth/proxy challenges), so do not rely on it as the sole classification mechanism.
 
-Từ cURL 7.76.0, có `--fail-with-body`:
+Since cURL 7.76.0, `--fail-with-body` is available:
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -234,9 +234,9 @@ curl --fail-with-body --silent --show-error \
   'https://api.example.test/v1/orders/812'
 ```
 
-`--fail-with-body` giữ khả năng nhận body lỗi trong transfer nhưng trả nonzero exit cho HTTP >= 400. Lệnh trên vẫn **cố ý bỏ body ra /dev/null** để tránh lộ thông tin trong môi trường thực hành. Muốn xem body Problem Details có kiểm soát phải dùng sandbox/endpoint được phép.
+`--fail-with-body` keeps receiving error bodies during transfer while still returning non-zero exit for HTTP >= 400. The command above still **intentionally sends the body to `/dev/null`** to avoid leaking sensitive info in practice. To inspect Problem Details bodies safely, use an authorized sandbox/endpoint.
 
-### 3.5. Không nhầm ba loại status
+### 3.5. Do Not Confuse Three Kinds of Status
 
 ```text
 curl process exit code: 22
@@ -244,40 +244,40 @@ HTTP response status:     403
 Business response code:   "ORDER_ACCESS_DENIED"
 ```
 
-Chúng đến từ ba lớp khác nhau:
+They come from three separate layers:
 
-- Exit 22: CLI policy xử lý một HTTP response khi bật fail option.
-- HTTP 403: server/intermediary từ chối theo semantics HTTP.
-- Business code: chi tiết domain/API contract có thể nằm trong response body.
+- Exit 22: CLI policy reacting to an HTTP error when a fail option is enabled.
+- HTTP 403: server/intermediary denial under HTTP semantics.
+- Business code: domain/API contract detail carried inside the response body.
 
-Để viết metrics và retry policy, cần giữ cả status/exceptions và safe business reason codes riêng, không gộp thành “curl failed”.
+For metrics and retry logic, keep status/exceptions and safe business reason codes distinct instead of collapsing everything into "curl failed."
 
-### 3.6. 401, 403, 404, 409 và 422 cần hành động khác nhau
+### 3.6. 401, 403, 404, 409, and 422 Require Different Actions
 
-| HTTP status | Cách hiểu chung trong API | Bằng chứng nên xem |
+| HTTP status | Common API meaning | Evidence to inspect |
 |---|---|---|
-| `401 Unauthorized` | Credential chưa được chấp nhận | `WWW-Authenticate`, issuer/audience/expiry policy |
-| `403 Forbidden` | Không được phép hoặc bị WAF/gateway policy chặn | Safe policy decision, response source |
-| `404 Not Found` | Không thấy tài nguyên, đôi khi che giấu resource ngoài quyền | Route match, trusted object visibility |
-| `405 Method Not Allowed` | Method không được resource hỗ trợ | `Allow` header |
+| `401 Unauthorized` | Credential missing or rejected | `WWW-Authenticate`, issuer/audience/expiry policy |
+| `403 Forbidden` | Unauthorized or blocked by WAF/gateway policy | Safe policy decision, response source |
+| `404 Not Found` | Resource missing, or masked unauthorized resource | Route match, trusted object visibility |
+| `405 Method Not Allowed` | Method unsupported by resource | `Allow` header |
 | `409 Conflict` | Resource/business state conflict | Version/state transition, safe problem code |
-| `412 Precondition Failed` | Conditional request/ETag sai | `If-Match`, current version |
-| `415 Unsupported Media Type` | Request representation/coding không hỗ trợ | Content-Type/Content-Encoding |
-| `422 Unprocessable Content` | Nội dung hiểu được nhưng semantic validation thất bại | Field/business validation code |
-| `429 Too Many Requests` | Quota/rate limit | Retry-After, request rate, retry count |
+| `412 Precondition Failed` | Conditional request/ETag mismatch | `If-Match`, current version |
+| `415 Unsupported Media Type` | Request representation/coding unsupported | `Content-Type`/`Content-Encoding` |
+| `422 Unprocessable Content` | Syntax understood, semantic validation failed | Field/business validation code |
+| `429 Too Many Requests` | Quota/rate limit | `Retry-After`, request rate, retry count |
 
-**Không tự refresh access token khi nhận 409/415/422 hoặc 429.** Đọc status, response headers và API contract để xác định đúng lớp lỗi.
+**Never blindly refresh access tokens on `409`/`415`/`422` or `429`.** Read the status, response headers, and API contract to identify the actual failing layer.
 
-## 4. Xem các trường HTTP response: -i, -I, -D và -v
+## 4. Inspecting HTTP Response Fields: `-i`, `-I`, `-D`, and `-v`
 
-### 4.1. Dùng --include (-i): response headers cùng body
+### 4.1. Using `--include` (`-i`): Response Headers Plus Body
 
 ```bash
 curl --include --max-time 10 \
   'https://api.example.test/v1/health'
 ```
 
-Output minh họa:
+Illustrative output:
 
 ```http
 HTTP/1.1 200 OK
@@ -288,11 +288,11 @@ X-Request-ID: req-2c91
 {"status":"UP"}
 ```
 
-`-i`/`--include` đưa response headers vào output cùng response body; không biến request thành HEAD. Khi response được nén/binary, trộn headers và body vào terminal có thể gây rối hoặc rò nội dung.
+`-i`/`--include` prepends response headers to the response body output; it does not turn the request into HEAD. When responses are compressed or binary, mixing headers and body on a terminal causes garbled output or leaks content.
 
-**Dùng `-i` khi nào?** Chỉ nên dùng với response text nhỏ, không nhạy cảm, ở sandbox. Với production troubleshooting, ưu tiên lấy metadata có kiểm soát và loại bỏ body.
+**When to use `-i`?** Only for small, non-sensitive text responses in a sandbox. In production troubleshooting, prefer capturing bounded metadata and discarding bodies.
 
-### 4.2. Dùng --head (-I): gửi method HEAD
+### 4.2. Using `--head` (`-I`): Sends Method HEAD
 
 ```bash
 curl --head --max-time 10 \
@@ -308,11 +308,11 @@ Content-Length: 15
 
 ```
 
-`-I`/`--head` thường khiến cURL **gửi HEAD request**, không phải “gửi GET rồi chỉ in headers”. Theo HTTP semantics, HEAD response **không có body**, dù Content-Length có thể mô tả representation của GET tương ứng.
+`-I`/`--head` makes cURL **send a HEAD request**, not "send GET and print only headers." Per HTTP semantics, a HEAD response **has no body**, even though `Content-Length` can describe the corresponding GET representation.
 
-**Bẫy thường gặp:** GET có thể là `200` nhưng HEAD nhận `405` nếu router chưa hỗ trợ/contract khác. Đừng dùng status của HEAD để khẳng định GET luôn có status giống hệt trong mọi triển khai.
+**Common trap:** GET may return `200` while HEAD returns `405` if the router does not support HEAD or has a different contract. Never assume HEAD's status proves GET behaves identically everywhere.
 
-### 4.3. Dùng --dump-header (-D): tách headers ra một đích
+### 4.3. Using `--dump-header` (`-D`): Saving Headers to a Separate Destination
 
 ```bash
 curl --dump-header - \
@@ -322,9 +322,9 @@ curl --dump-header - \
   'https://api.example.test/v1/health'
 ```
 
-`--dump-header -` đưa headers ra stdout, còn response body đi `/dev/null`. Đây vẫn là GET thật, nên phù hợp hơn `-I` nếu đang điều tra headers của **GET**.
+`--dump-header -` writes headers to stdout while sending the response body to `/dev/null`. This remains a real GET, making it better than `-I` when inspecting headers of **GET**.
 
-Khi lưu headers ra file:
+To save headers to a file:
 
 ```bash
 curl --dump-header response-headers.txt \
@@ -332,21 +332,21 @@ curl --dump-header response-headers.txt \
   'https://api.example.test/v1/health'
 ```
 
-**Chỉ làm trong sandbox và kiểm soát file đầu ra**: header dump có thể chứa `Set-Cookie`, `Location` với signed URL, CORS metadata hoặc challenge details. Không upload file này lên ticket trước khi redact.
+**Do this only in a sandbox and control the output file**: header dumps can contain `Set-Cookie`, `Location` with signed URLs, CORS metadata, or auth challenge details. Never attach the file to a ticket before redacting.
 
-### 4.4. So sánh -i, -I, -D, -v
+### 4.4. Comparing `-i`, `-I`, `-D`, `-v`
 
-| Option | Request method mặc định | Output | Dùng tốt nhất khi |
+| Option | Default request method | Output | Best used when |
 |---|---|---|---|
-| `-i` / `--include` | GET | Response headers **kèm** body | Response text nhỏ, sandbox |
-| `-I` / `--head` | HEAD | Response headers, không body | Kiểm tra HEAD semantics/metadata |
-| `-D -` / `--dump-header -` | GET | Headers ra stdout; body theo `-o` | Cần GET nhưng không muốn in body |
-| `-v` / `--verbose` | GET | Thêm diagnostics ra stderr | TLS/proxy/redirect, chỉ với data an toàn |
-| `-sS -o /dev/null -w ...` | GET | Chỉ status/timing tùy format | Triage tự động, ít lộ thông tin |
+| `-i` / `--include` | GET | Response headers **and** body | Small text responses in sandbox |
+| `-I` / `--head` | HEAD | Response headers, no body | Checking HEAD semantics/metadata |
+| `-D -` / `--dump-header -` | GET | Headers to stdout; body per `-o` | Need GET without printing body |
+| `-v` / `--verbose` | GET | Adds diagnostics to stderr | TLS/proxy/redirect with safe data only |
+| `-sS -o /dev/null -w ...` | GET | Only formatted status/timing | Automated triage, minimal leak risk |
 
-**Tuyệt đối không thay `-I` bằng `-X HEAD` rồi mặc định có behavior giống nhau.** `-X/--request` chủ yếu thay method token; các thiết lập nhận/đọc body có thể không tương ứng. Dùng `-I` để thực hiện HEAD.
+**Never replace `-I` with `-X HEAD` assuming identical behavior.** `-X`/`--request` mainly alters the method token; body-handling expectations may not match HEAD semantics. Use `-I` for HEAD.
 
-### 4.5. Verbose (-v) in gì?
+### 4.5. What Does Verbose (`-v`) Print?
 
 ```bash
 curl --verbose --max-time 10 \
@@ -354,41 +354,41 @@ curl --verbose --max-time 10 \
   'https://api.example.test/v1/health'
 ```
 
-Thông tin verbose có thể bao gồm:
+Verbose output can include:
 
-- DNS/proxy/connect và TLS/ALPN negotiation.
-- Request method, request target và các trường headers cURL gửi.
-- Response status và headers.
-- Reuse connection, redirect/connection close.
-- Một số cảnh báo protocol hoặc certificate.
+- DNS/proxy/connect and TLS/ALPN negotiation.
+- Request method, request target, and request headers sent by cURL.
+- Response status and headers.
+- Connection reuse, redirects, and connection closes.
+- Protocol or certificate warnings.
 
-Thông thường dữ liệu diagnostic đi **stderr**, response body đi stdout hoặc tới `-o`. Nhưng stdout/stderr có thể được redirect/gộp ở shell, và verbose có thể chứa **Authorization/Cookie/Proxy-Authorization, URL và các giá trị nhạy cảm**. Không gọi `-v` với token thật rồi chép log nguyên văn. Dùng sandbox credentials, redaction có kiểm soát hoặc logs ở gateway đã làm sạch.
+Normally diagnostic lines go to **stderr** while the response body goes to stdout or `-o`. However, shells may merge stdout/stderr, and verbose output can expose **`Authorization`/`Cookie`/`Proxy-Authorization`, URLs, and sensitive values**. Never run `-v` with real tokens and paste raw logs. Use sandbox credentials, controlled redaction, or sanitized gateway logs.
 
-### 4.6. Trường header cần đọc theo mục tiêu
+### 4.6. Which Headers to Inspect for Which Goal
 
-| Header | Ý nghĩa cần kiểm tra | Ví dụ câu hỏi |
+| Header | Semantics to check | Example question |
 |---|---|---|
-| `Content-Type` | Media type của body/representation | Đây là JSON hay HTML login? |
-| `Content-Length` | Độ dài content theo HTTP semantics | Body có bị cắt? |
-| `Content-Encoding` | Content coding của representation | Client cần gzip/br decoder? |
-| `Location` | URI liên quan 201/3xx | Redirect có đổi host/scheme/method? |
-| `Cache-Control` | Chính sách cache | Có private/no-store/max-age? |
-| `ETag` | Validator của representation | 304/If-Match có nhất quán? |
-| `Vary` | Headers tham gia chọn variant | gzip/identity có bị cache lẫn? |
-| `Age` | Thời gian response đã nằm trong cache theo semantics | Dữ liệu cũ có thể do CDN? |
-| `WWW-Authenticate` | Challenge của origin/protected resource | Vì sao 401? |
-| `Proxy-Authenticate` | Challenge của forward proxy | Vì sao CONNECT 407? |
-| `Retry-After` | Gợi ý thời gian retry | Có hợp deadline/idempotency? |
-| `Allow` | Methods resource hỗ trợ | Tại sao 405? |
-| `Access-Control-Allow-*` | Chính sách CORS | Vì sao browser chặn actual request? |
-| `Content-Range` | Byte range trả về | Vì sao 206/416? |
-| `X-Request-ID`/trace fields | Tương quan qua hops | Có khớp gateway logs không? |
+| `Content-Type` | Media type of body/representation | Is this JSON or an HTML login page? |
+| `Content-Length` | Content length per HTTP semantics | Was the body truncated? |
+| `Content-Encoding` | Content coding of representation | Does the client need a gzip/br decoder? |
+| `Location` | URI associated with 201/3xx | Did the redirect change host/scheme/method? |
+| `Cache-Control` | Caching policy | Is private/no-store/max-age set? |
+| `ETag` | Representation validator | Are 304/`If-Match` consistent? |
+| `Vary` | Request headers influencing variant choice | Could gzip/identity be mixed in cache? |
+| `Age` | Estimated time response sat in cache | Could stale data come from CDN? |
+| `WWW-Authenticate` | Origin/protected resource challenge | Why did 401 happen? |
+| `Proxy-Authenticate` | Forward proxy challenge | Why did CONNECT return 407? |
+| `Retry-After` | Suggested retry wait | Does it fit deadline/idempotency? |
+| `Allow` | Methods supported by the resource | Why did 405 happen? |
+| `Access-Control-Allow-*` | CORS policy | Why did the browser block the actual request? |
+| `Content-Range` | Byte range returned | Why 206 or 416? |
+| `X-Request-ID`/trace fields | Cross-hop correlation | Does it match gateway logs? |
 
-Một tên header được hiển thị không tự chứng minh chính xác **bên nào** tạo ra header, vì intermediary có thể thay/sinh/xóa field. Cần đối chiếu logs hoặc response source tin cậy.
+Seeing a header name does not prove **which component** emitted it, since intermediaries can modify, insert, or remove headers. Cross-check logs or trusted response sources.
 
-### 4.7. HTTP/2 và HTTP/3 không có status line văn bản trên wire
+### 4.7. HTTP/2 and HTTP/3 Have No Textual Status Line on the Wire
 
-Với HTTP/1.1, output giống:
+In HTTP/1.1, output looks like:
 
 ```http
 HTTP/1.1 200 OK
@@ -396,11 +396,11 @@ Content-Type: application/json
 
 ```
 
-HTTP/2/3 dùng pseudo-header `:status: 200` và các binary frames/streams. cURL/verbose/header dump có thể trình bày một dạng **text dễ đọc**, không phải raw wire encoding. Không kết luận HTTP/2 dùng HTTP/1.1 wire format chỉ vì một tool in dòng mô tả HTTP version/status.
+HTTP/2 and HTTP/3 use `:status: 200` pseudo-headers and binary frames/streams. cURL verbose/header dumps render a **human-readable text view**, not raw wire encoding. Never claim HTTP/2 uses HTTP/1.1 wire syntax just because a tool prints a readable version/status line.
 
-### 4.8. Response có nhiều header blocks
+### 4.8. Responses Can Have Multiple Header Blocks
 
-Request có thể gặp:
+A request can encounter:
 
 ```http
 HTTP/1.1 100 Continue
@@ -412,11 +412,11 @@ Content-Type: application/json
 {"orderId":813}
 ```
 
-`100 Continue` là **informational response**, `201 Created` là final response. Một header dump có thể chứa nhiều header blocks cho informational + final; nếu qua proxy CONNECT, có thể còn header block của CONNECT. Nếu follow redirect, sẽ có headers của từng hop.
+`100 Continue` is an **informational response**, while `201 Created` is the final response. A header dump can hold multiple blocks for informational + final responses, plus a CONNECT header block when traversing a proxy, plus headers for each hop when following redirects.
 
-**Đừng lấy dòng HTTP đầu tiên của toàn output làm final status khi có 1xx/proxy/redirect.** Dùng `%{http_code}` để lấy final result cURL ghi nhận và đối chiếu từng header block theo thứ tự.
+**Never take the first HTTP line in the entire output as the final status when `1xx`, proxies, or redirects are involved.** Use `%{http_code}` for cURL's final status and inspect each header block in order.
 
-### 4.9. 204 và 304 có headers nhưng không có content
+### 4.9. 204 and 304 Carry Headers Without Content
 
 ```http
 HTTP/1.1 204 No Content
@@ -431,26 +431,26 @@ Cache-Control: max-age=60
 
 ```
 
-Hai response này có thể có headers hữu ích, nhưng không chứa response content theo semantics. Không yêu cầu curl “hiển thị JSON 304” hoặc kết luận body bị cắt vì `-i` không in nội dung sau headers.
+Both responses carry useful headers while having no response content per HTTP semantics. Never expect cURL to "print 304 JSON" or assume `-i` showing nothing after headers means a truncated body.
 
-## 5. Xem response body đúng cách: text, JSON và binary
+## 5. Viewing Response Bodies Safely: Text, JSON, and Binary
 
-### 5.1. Body mặc định có thể ra stdout
+### 5.1. Default Body Output Goes to Stdout
 
 ```bash
 curl --max-time 10 \
   'https://api.example.test/v1/health'
 ```
 
-Nếu server trả JSON, cURL có thể in:
+If the server returns JSON, cURL prints:
 
 ```json
 {"status":"UP"}
 ```
 
-Nhưng **không phải mọi body là text**. Tệp PDF, ảnh, dữ liệu protobuf, gzip bytes, binary stream hoặc dữ liệu nhạy cảm không nên đưa lên terminal/log. Ưu tiên `--output /dev/null` trong triage ban đầu.
+However, **not every body is text**. PDFs, images, protobuf, gzip bytes, binary streams, or sensitive records should never be printed to terminals or logs. Prefer `--output /dev/null` during initial triage.
 
-### 5.2. Tách body vào file trong sandbox
+### 5.2. Writing Bodies to a File in a Sandbox
 
 ```bash
 curl --silent --show-error \
@@ -459,11 +459,11 @@ curl --silent --show-error \
   'https://api.example.test/v1/health'
 ```
 
-Đây chỉ là ví dụ cho **public/non-sensitive sandbox response**. File có thể chứa body lỗi HTML hoặc Problem Details dù tên có đuôi `.json`; kiểm tra HTTP status và Content-Type trước khi parse.
+This applies only to **public/non-sensitive sandbox responses**. Even a file named `.json` can contain an HTML error page or Problem Details; inspect HTTP status and `Content-Type` before parsing.
 
-Đừng lưu response nhạy cảm ra thư mục chia sẻ hoặc commit vào repository. Không dùng response body của resource protected làm bằng chứng chat mặc định.
+Never save sensitive responses into shared directories or commit them to Git. Never paste private resource bodies into public chats by default.
 
-### 5.3. Content-Type khác Accept
+### 5.3. `Content-Type` Can Differ from `Accept`
 
 Request:
 
@@ -474,7 +474,7 @@ Accept: application/json
 
 ```
 
-Response giả định:
+Hypothetical response:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -483,9 +483,9 @@ Content-Type: text/html; charset=utf-8
 <html><body>Blocked by gateway</body></html>
 ```
 
-`Accept: application/json` thể hiện ưu tiên của client, nhưng response có thể vẫn là HTML (ví dụ gateway-generated error page) tùy implementation/semantics. **Đọc Content-Type thực nhận trước khi parse JSON.**
+`Accept: application/json` states client preference, yet the response may still be HTML (e.g., a gateway-generated error page) depending on implementation/semantics. **Read the actual received `Content-Type` before attempting JSON parsing.**
 
-### 5.4. Gzip: --compressed và giải nén tự động
+### 5.4. Gzip: `--compressed` and Automatic Decompression
 
 ```bash
 curl --compressed \
@@ -494,11 +494,11 @@ curl --compressed \
   'https://api.example.test/v1/health'
 ```
 
-`--compressed` yêu cầu content codings mà build cURL có thể xử lý và **tự giải nén** response được chọn. Nếu server gửi `Content-Encoding: gzip`, body hiển thị cho người dùng thường là **dữ liệu sau giải nén**, không phải gzip bytes trên network.
+`--compressed` advertises content codings supported by your cURL build and **automatically decompresses** the selected response. If the server sends `Content-Encoding: gzip`, the body shown to the user is **post-decompression**, not the gzip bytes on the wire.
 
-Muốn xem bytes đúng trên wire để điều tra, cần một phương pháp đo **ở ranh giới trước decoder** được hỗ trợ; không mặc định output của curl sau `--compressed` là raw compressed bytes. Dùng sandbox, không chia sẻ packet/TLS dumps nhạy cảm.
+To inspect exact wire bytes for troubleshooting, measure at a **supported pre-decoder boundary**; never assume cURL output under `--compressed` represents raw compressed wire bytes. Use sandboxes and never share sensitive packet/TLS captures.
 
-### 5.5. Chỉ đặt header Accept-Encoding không giống --compressed
+### 5.5. Manually Setting `Accept-Encoding` Is Not `--compressed`
 
 ```bash
 curl --header 'Accept-Encoding: gzip' \
@@ -508,9 +508,9 @@ curl --header 'Accept-Encoding: gzip' \
   'https://api.example.test/v1/health'
 ```
 
-Yêu cầu gzip bằng `-H` không nhất thiết bật auto-decompression giống option `--compressed`. Đừng tự thêm header mà thiếu decoder rồi nói JSON “bị lỗi”.
+Requesting gzip via `-H` does not necessarily enable automatic decompression the way `--compressed` does. Never add the header manually without a decoder and then claim the JSON is "corrupted."
 
-### 5.6. Response body có thể bị cắt sau khi nhận HTTP 200
+### 5.6. Response Bodies Can Truncate After Receiving HTTP 200
 
 ```text
 Response headers:
@@ -523,17 +523,17 @@ Client:
   Connection reset / unexpected EOF
 ```
 
-cURL có thể báo transfer error khi dữ liệu chưa đủ theo framing, dù status đã là 200. Khi đó cần ghi:
+cURL may report a transfer error when bytes fall short of framing expectations even though status was 200. Record:
 
-- HTTP status đã nhận.
-- Declared Content-Length (nếu có).
-- Received bytes và loại exit/error.
+- Received HTTP status.
+- Declared `Content-Length` (if present).
+- Received bytes and exit/error code.
 - `Content-Encoding`.
-- Stream/connection completion và gateway/origin logs.
+- Stream/connection completion and gateway/origin logs.
 
-**Một lỗi parse JSON tại cuối body có thể chỉ là hậu quả của transfer chưa hoàn chỉnh.** Không coi 200 trong headers là chứng minh “body OK”.
+**A JSON parse failure near the end of a body is often just a symptom of an incomplete transfer.** Never treat `200` headers as proof that "the body is fine."
 
-### 5.7. Dạng response problem+json
+### 5.7. `problem+json` Responses
 
 ```http
 HTTP/1.1 409 Conflict
@@ -543,11 +543,11 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Conflict","status":409,"code":"ORDER_STATE_CONFLICT"}
 ```
 
-Với API chọn Problem Details, `status` trong body là advisory; status thực của response ở status line/`:status` vẫn là căn cứ cho xử lý HTTP. Field `code` ở đây là extension theo API contract, không phải field bắt buộc của RFC 9457.
+For Problem Details APIs, `status` inside the body is advisory; the status in the HTTP status line/`:status` remains authoritative for HTTP handling. The `code` field here is an API-contract extension, not a required RFC 9457 member.
 
-Không in `detail` vào log nếu chứa customer data, raw SQL, credential hoặc nội dung riêng của object ngoài quyền.
+Never log `detail` if it leaks customer data, raw SQL, credentials, or object details outside authorized access.
 
-### 5.8. Byte ranges và tải một phần
+### 5.8. Byte Ranges and Partial Downloads
 
 ```bash
 curl --header 'Range: bytes=0-999' \
@@ -557,11 +557,11 @@ curl --header 'Range: bytes=0-999' \
   'https://files.example.test/v1/manual.pdf'
 ```
 
-Nếu server hỗ trợ và chọn trả range, response có thể là `206 Partial Content` kèm `Content-Range`. Nếu range ngoài giới hạn có thể trả `416 Range Not Satisfiable`. Lệnh không in file binary ra terminal.
+If the server supports and serves the range, it can reply `206 Partial Content` with `Content-Range`. An out-of-bounds range can return `416 Range Not Satisfiable`. The command avoids printing binary bytes to the terminal.
 
-Với `Content-Encoding`, byte ranges áp dụng cho **selected encoded representation**, không mặc nhiên là decoded bytes. Cần giữ Range/ETag/coding nhất quán khi resume.
+With `Content-Encoding`, byte ranges apply to the **selected encoded representation**, not automatically decoded bytes. Keep Range/ETag/coding consistent when resuming downloads.
 
-### 5.9. Một response từ cache không cho biết tình trạng origin ngay lúc đó
+### 5.9. A Cached Response Does Not Reflect Current Origin Health
 
 ```http
 HTTP/1.1 200 OK
@@ -573,29 +573,29 @@ Content-Type: application/json
 {"version":8}
 ```
 
-`Age` có thể cho thấy response đã nằm trong shared cache; `200` là thành công từ góc nhìn client, nhưng không nhất thiết origin vừa xử lý request ấy. Để xác định nguồn, cần cache-status/edge logs và request ID; không chỉ suy từ `Age`.
+`Age` can indicate the response sat in a shared cache; `200` is a client-side success, yet does not mean the origin just processed the request. Confirm the source via cache-status/edge logs and request IDs rather than inferring from `Age` alone.
 
-## 6. Đo thời gian với --write-out (-w)
+## 6. Measuring Timing with `--write-out` (`-w`)
 
-### 6.1. Những mốc quan trọng
+### 6.1. Key Milestones
 
-cURL cung cấp các biến timing thường gặp:
+cURL provides common timing variables:
 
-| Biến `-w` | Ý nghĩa khái quát | Nên dùng để kiểm tra |
+| `-w` variable | General meaning | Best used to check |
 |---|---|---|
-| `%{time_namelookup}` | Thời gian từ đầu tới hoàn tất phân giải tên | DNS/resolver/proxy DNS behavior |
-| `%{time_connect}` | Thời gian từ đầu tới hoàn tất kết nối TCP hoặc pha kết nối tương ứng | Connect path/route/firewall |
-| `%{time_appconnect}` | Thời gian tới khi hoàn tất handshake bảo mật/application connect phù hợp | TLS handshake, proxy tunnel; giải thích theo tool/version |
-| `%{time_pretransfer}` | Thời gian đến khi bắt đầu transfer ở trạng thái sẵn sàng | TLS/proxy protocol setup |
-| `%{time_starttransfer}` | Thời gian từ đầu đến khi nhận byte đầu tiên của response | TTFB, có thể gồm connect/queue/server wait |
-| `%{time_total}` | Tổng thời gian hoàn tất transfer | Trải nghiệm từ phía cURL |
-| `%{time_redirect}` | Thời gian dành cho các redirect trước transfer cuối, nếu có | Chi phí redirect chain |
-| `%{size_download}` | Số bytes download theo định nghĩa cURL | Transfer size, cần xét content decoding |
-| `%{speed_download}` | Tốc độ download đo được | Body throughput, phụ thuộc kích thước/timing |
+| `%{time_namelookup}` | Elapsed time from start until name lookup completes | DNS/resolver/proxy DNS behavior |
+| `%{time_connect}` | Elapsed time from start until TCP connect (or equivalent phase) completes | Connect path/route/firewall |
+| `%{time_appconnect}` | Elapsed time until security/application connect handshake completes, if applicable | TLS handshake, proxy tunnel; interpret per tool/version |
+| `%{time_pretransfer}` | Elapsed time until ready to begin transfer | TLS/proxy protocol setup |
+| `%{time_starttransfer}` | Elapsed time from start until first response byte arrives | TTFB, possibly including connect/queue/server wait |
+| `%{time_total}` | Total elapsed time to complete transfer | End-to-end duration from cURL's perspective |
+| `%{time_redirect}` | Time spent on redirects before the final transfer, if any | Redirect chain overhead |
+| `%{size_download}` | Downloaded bytes per cURL definition | Transfer size; account for content decoding |
+| `%{speed_download}` | Measured download speed | Body throughput; depends on size/timing |
 
-Các `time_*` thường là **các mốc tích lũy tính bằng giây từ đầu transfer**, không phải từng pha độc lập. Chi tiết có thể khác với connection reuse, proxy, protocol version, redirects và cách cURL xây dựng transfer. Luôn ghi **curl --version** khi so sánh môi trường.
+`time_*` variables are typically **cumulative timestamps in seconds from transfer start**, not isolated per-phase durations. Behavior can shift with connection reuse, proxies, protocol versions, redirects, and cURL internals. Always record `curl --version` when comparing environments.
 
-### 6.2. Lệnh đo sáu mốc
+### 6.2. Command Measuring Six Milestones
 
 ```bash
 curl --silent --show-error \
@@ -606,13 +606,13 @@ curl --silent --show-error \
   'https://api.example.test/v1/orders/812'
 ```
 
-Output giả định:
+Hypothetical output:
 
 ```text
 dns=0.010s tcp=0.045s tls=0.120s ready=0.122s ttfb=0.850s total=0.910s
 ```
 
-Từ đó, nếu đây là **một HTTPS connection mới, trực tiếp, không redirect và không proxy**, có thể xấp xỉ:
+Assuming a **fresh, direct HTTPS connection with no redirects and no proxy**, you can approximate:
 
 ```text
 DNS                         ~ 0.010 s
@@ -622,35 +622,35 @@ Ready-to-first-byte delay   ~ 0.850 - 0.122 = 0.728 s
 Body receive interval       ~ 0.910 - 0.850 = 0.060 s
 ```
 
-Đây là **ước tính từ các mốc cURL**, không phải tách latency theo distributed trace hoàn chỉnh. `ready-to-first-byte` còn có thể bao gồm request upload, gateway queue, application compute, upstream wait và network transfer. **Không đồng nhất khoảng 0.728 s với thời gian database query**.
+These are **estimates from cURL milestones**, not a full distributed-trace breakdown. `ready-to-first-byte` still covers request upload, gateway queueing, application compute, upstream waits, and network round-trips. **Never equate 0.728 s directly with database query time.**
 
-### 6.3. TTFB khác tổng thời gian
+### 6.3. TTFB Differs from Total Duration
 
-Ví dụ:
+Example:
 
 ```text
 TTFB=0.100 s, total=12.000 s
 ```
 
-Server hoặc intermediary gửi headers/byte đầu sớm nhưng body transfer lâu, hoặc response là streaming. Cần xem:
+The server or intermediary sent headers/first byte quickly, yet body transfer took long or streamed continuously. Inspect:
 
-- Số bytes body.
+- Body byte size.
 - Download duration/throughput.
 - Chunked/HTTP/2/HTTP/3 stream completion.
 - Backpressure/flow control.
-- Client consumer, proxy buffer, network retransmissions.
+- Client consumer speed, proxy buffers, network retransmissions.
 
-Ngược lại:
+Conversely:
 
 ```text
 TTFB=8.000 s, total=8.050 s
 ```
 
-thì phần lớn thời gian xảy ra **trước khi có byte đầu**, có thể do gateway queue, origin compute, dependency hoặc các pha thiết lập connection. So sánh gateway/origin spans để tách nguyên nhân.
+means most of the time happened **before the first byte**, pointing toward gateway queueing, origin compute, dependencies, or connection setup. Compare gateway/origin spans to isolate the cause.
 
-### 6.4. Connection reuse làm timing khác
+### 6.4. Connection Reuse Alters Timings
 
-Nếu cURL hoặc libcurl tái sử dụng kết nối đang mở, DNS/TCP/TLS mới có thể **không xảy ra** cho request tiếp theo. Một số biến timing có thể bằng 0 hoặc thể hiện mốc khác mong đợi.
+When cURL or libcurl reuses an open connection, fresh DNS/TCP/TLS setup may **not happen** on subsequent requests. Certain timing variables may report 0 or unexpected values.
 
 ```text
 Operation A: new TLS connection
@@ -661,9 +661,9 @@ Expected:
   B may avoid all or some setup.
 ```
 
-Không kết luận B “không dùng TLS” vì `time_appconnect=0`. Để xác nhận reuse cần diagnostics từ tool hoặc connection telemetry, không suy từ một biến đơn lẻ.
+Never claim B "skipped TLS" because `time_appconnect=0`. Confirm reuse using tool diagnostics or connection telemetry rather than relying on one variable.
 
-### 6.5. Redirects làm tổng thời gian tăng
+### 6.5. Redirects Increase Total Duration
 
 ```bash
 curl --location --max-redirs 5 \
@@ -673,17 +673,17 @@ curl --location --max-redirs 5 \
   'https://old.example.test/v1/catalog'
 ```
 
-Một kết quả:
+Output such as:
 
 ```text
 http=200 redirects=2 redirect_time=0.300s total=0.850s
 ```
 
-cho biết có hai redirects được theo sau. **Không tự nói hai redirects đều do origin**: edge/CDN/WAF/auth service có thể tạo một hop. Thời gian cuối có thể gồm DNS/connect/TLS lại vì đổi origin.
+shows two redirects were followed. **Do not assume both redirects came from the origin**: edge/CDN/WAF/auth services can generate hops. Final timing may include fresh DNS/connect/TLS when switching origins.
 
-### 6.6. Đo một response streaming không như API JSON ngắn
+### 6.6. Measuring Streaming Responses Differs from Short JSON APIs
 
-Với `text/event-stream`, long polling hoặc chunked stream, `time_total` có thể rất lớn **theo thiết kế**, trong khi TTFB thấp. Cần phân biệt:
+For `text/event-stream`, long polling, or chunked streams, `time_total` can be very large **by design**, while TTFB is low. Distinguish:
 
 ```text
 Response headers received = true
@@ -691,13 +691,13 @@ First event received        = true
 Stream completed            = no (connection intentionally remains open)
 ```
 
-Không gán stream chưa đóng sau 60 giây là server “kẹt” nếu contract yêu cầu stream dài. Cần xem streaming protocol, heartbeat/idle timeout và cancellation.
+Do not call a stream open after 60 seconds "hung" if the contract specifies a persistent stream. Inspect streaming protocol, heartbeats/idle timeouts, and cancellation.
 
-### 6.7. Tốc độ tải và kích thước không chỉ do network
+### 6.7. Download Speed and Size Are Not Purely Network
 
-Nếu response có `Content-Encoding: gzip`, bytes trước và sau giải nén khác nhau. Nếu cURL có auto decompression, cần hiểu số size được báo và cách library đo. Nếu kết nối có HTTP/2/3 framing, TLS overhead cũng không tương đương content bytes.
+With `Content-Encoding: gzip`, pre- and post-decompression bytes differ. If cURL auto-decompresses, know what size variable is reported and how the library computes it. HTTP/2/3 framing and TLS overhead also differ from payload bytes.
 
-Một báo cáo tốt ghi:
+A clear report states:
 
 ```text
 HTTP status: 200
@@ -711,21 +711,21 @@ time_total: 0.910 s
 Body completed: yes/no/unknown
 ```
 
-Không suy `Content-Length = String.length()` hoặc rằng `size_download` luôn là số bytes JSON giải nén ở Java/Browser.
+Never assume `Content-Length = String.length()` or that `size_download` always matches decoded JSON bytes in Java or browsers.
 
-### 6.8. p95/p99 không thể tính đáng tin từ một cURL sample
+### 6.8. p95/p99 Cannot Be Estimated Reliably from One cURL Sample
 
-Một request 50 ms **không chứng minh** production p99 tốt. Để tìm tail latency, cần sample count có ý nghĩa, phân vùng theo route/version/zone, histograms ở telemetry và controls để tránh warming/cache/retry bias.
+A single 50 ms request **does not prove** production p99 is healthy. Finding tail latency requires statistically meaningful sample counts, segmentation by route/version/zone, telemetry histograms, and controls against warm-cache/retry bias.
 
-Không dùng vòng lặp cURL tạo tải lớn vào production khi chưa được cho phép; performance testing cần ngân sách request, rate limit, dữ liệu an toàn và phối hợp vận hành.
+Never run high-volume cURL loops against production without authorization; load testing requires a request budget, rate limits, safe test data, and operational coordination.
 
-### 6.9. Đồng hồ máy và mốc UTC
+### 6.9. Machine Clocks and UTC Milestones
 
-`%{time_total}` là elapsed duration; để ghép request với gateway logs cần thêm **timestamp UTC có timezone**, request ID và định danh route. Nếu nhiều máy lệch đồng hồ, trừ raw timestamps có thể cho latency âm. Ưu tiên monotonic elapsed đo tại một process cho thời lượng.
+`%{time_total}` is an elapsed duration; correlating with gateway logs requires a **UTC timestamp with timezone**, request ID, and route identifier. Across machines with clock skew, subtracting raw timestamps can yield negative latency. Prefer monotonic elapsed durations measured within a single process.
 
-## 7. Dùng --write-out để xây bản ghi chẩn đoán gọn
+## 7. Building Compact Diagnostic Records with `--write-out`
 
-### 7.1. Một định dạng một dòng an toàn
+### 7.1. A Safe Single-Line Format
 
 ```bash
 curl --silent --show-error \
@@ -735,9 +735,9 @@ curl --silent --show-error \
   'https://api.example.test/v1/orders/812'
 ```
 
-Ưu điểm: output không có body, ít khả năng chép nhầm PII. Tuy nhiên bản ghi này **không thu Content-Type, Content-Encoding hoặc request ID**; muốn kết luận codec/representation vẫn cần headers đã lọc ở các công cụ/hops thích hợp.
+Advantage: output omits the body, lowering accidental PII leakage. However, this record **lacks `Content-Type`, `Content-Encoding`, and request ID**; confirming codecs or representations still requires filtered headers from appropriate tools or hops.
 
-### 7.2. Khai báo template để dễ đọc trong Bash
+### 7.2. Defining a Readable Template Variable in Bash
 
 ```bash
 format='http=%{http_code} version=%{http_version} ttfb=%{time_starttransfer} total=%{time_total}\n'
@@ -748,9 +748,9 @@ curl --silent --show-error \
   'https://api.example.test/v1/health'
 ```
 
-`%{...}` là cú pháp **cURL write-out**, không phải biến shell; dùng single quotes cho template nếu không cần shell interpolation. Trong shell script có nhiều lần gọi, cần tách kết quả và exit code cho từng attempt.
+`%{...}` is **cURL write-out syntax**, not shell variables; wrap templates in single quotes when shell interpolation is unwanted. In scripts invoking cURL multiple times, capture output and exit code separately per attempt.
 
-### 7.3. URL cuối cùng sau redirect
+### 7.3. Final URL After Redirects
 
 ```bash
 curl --location --max-redirs 5 \
@@ -759,9 +759,9 @@ curl --location --max-redirs 5 \
   'https://old.example.test/v1/catalog'
 ```
 
-`%{url_effective}` **có thể chứa query secrets**, signed URLs hoặc authorization callback parameters. Chỉ dùng trên public/sandbox URLs đã kiểm soát; trong incident logs nên ghi final origin/route template **đã redact**, không lưu raw URL.
+`%{url_effective}` **can contain secret query parameters**, signed URLs, or authorization callback codes. Run this only on controlled public/sandbox URLs; in incident logs record only a **redacted** final origin/route template, never the raw URL.
 
-### 7.4. Ghi HTTP status và exit code riêng
+### 7.4. Recording HTTP Status and Exit Code Separately
 
 ```bash
 curl --silent --show-error \
@@ -773,18 +773,18 @@ rc=$?
 printf 'curl_exit=%s\n' "$rc"
 ```
 
-Nếu response `404` và không bật `--fail`, kết quả có thể là:
+If the response is `404` without `--fail`, output may be:
 
 ```text
 http=404 total=0.078
 curl_exit=0
 ```
 
-Đó không phải bug: cURL nhận response thành công ở cấp transport/HTTP message; **API không tìm thấy tài nguyên** theo semantics 404.
+That is not a bug: cURL completed the HTTP transfer cleanly, and the **API reported resource not found** per 404 semantics.
 
-### 7.5. Write-out JSON nếu công cụ hỗ trợ
+### 7.5. JSON Write-Out When Supported
 
-Một số phiên bản cURL mới hỗ trợ các trường tổng hợp như `%{json}` trong `--write-out`:
+Modern cURL builds support aggregate fields like `%{json}` in `--write-out`:
 
 ```bash
 curl --silent --show-error \
@@ -794,29 +794,29 @@ curl --silent --show-error \
   'https://api.example.test/v1/health'
 ```
 
-**Chú ý:** tập fields và phiên bản hỗ trợ thay đổi; JSON tổng hợp có thể chứa **URL hiệu lực, IP hoặc thông tin không phù hợp để chia sẻ**. Chỉ dùng trong sandbox và lọc/allowlist trước khi xuất ra logs. Không coi mọi trường trong output JSON là an toàn tự động.
+**Caution:** supported fields vary by version, and the JSON object may include **effective URLs, IPs, or other data unsuitable for sharing**. Use only in sandboxes and filter/allowlist fields before logging. Never assume every field in `%{json}` is automatically safe.
 
-### 7.6. Không dùng write-out để “biến” status thành kết luận
+### 7.6. Do Not Treat Write-Out Status as a Complete Verdict
 
-Một format:
+A format like:
 
 ```text
 http=200 version=2 total=0.120
 ```
 
-không trả lời:
+does not answer:
 
-- Response body có parse JSON thành công không?
-- Token có scope phù hợp không?
-- Gateway có phục vụ từ cache không?
-- Order có business state PENDING không?
-- Request đã qua bao nhiêu HTTP/1.1 connections phía upstream?
+- Did the response body parse as valid JSON?
+- Did the token hold the expected scope?
+- Did the gateway serve from cache?
+- Is the order's business state `PENDING`?
+- How many HTTP/1.1 connections did the request traverse upstream?
 
-Phải ghi **evidence gaps** và chọn thêm công cụ/nguồn dữ liệu thay vì viết kết luận vượt mức phép đo.
+Document **evidence gaps** and bring in additional tools/logs rather than concluding beyond what was measured.
 
-## 8. Tạo request đúng method, URL, headers và body
+## 8. Crafting Requests with Proper Method, URL, Headers, and Body
 
-### 8.1. GET mặc định
+### 8.1. Default GET
 
 ```bash
 curl --silent --show-error \
@@ -824,9 +824,9 @@ curl --silent --show-error \
   'https://api.example.test/v1/catalog'
 ```
 
-Với một URL HTTP(S), cURL mặc định gửi GET khi không có option thay method. Header `Accept` có thể yêu cầu JSON theo content negotiation. **Không phải mọi endpoint trả JSON chỉ vì có `Accept: application/json`**; xem Content-Type/status thực.
+Given an HTTP(S) URL with no method-changing options, cURL defaults to GET. `Accept` requests JSON via content negotiation. **Not every endpoint returns JSON just because `Accept: application/json` was sent**; inspect actual `Content-Type` and status.
 
-### 8.2. Request header tùy chỉnh với -H
+### 8.2. Custom Request Headers with `-H`
 
 ```bash
 curl --silent --show-error \
@@ -837,9 +837,9 @@ curl --silent --show-error \
   'https://api.example.test/v1/health'
 ```
 
-`-H`/`--header` thêm hoặc thay request headers theo cách cURL xử lý. Đừng tự thêm `Host`/`Content-Length`/`Transfer-Encoding`/`Connection` khi chưa hiểu message framing, host validation và proxy behavior; cURL/HTTP stack thường quản lý những trường đó.
+`-H`/`--header` adds or overrides request headers per cURL rules. Avoid manually setting `Host`/`Content-Length`/`Transfer-Encoding`/`Connection` unless you understand framing, host validation, and proxy rules; cURL/the HTTP stack normally manages those.
 
-### 8.3. Query parameters với --get và --data-urlencode
+### 8.3. Query Parameters with `--get` and `--data-urlencode`
 
 ```bash
 curl --get \
@@ -849,11 +849,11 @@ curl --get \
   'https://api.example.test/v1/search'
 ```
 
-`--get` chuyển dữ liệu tạo từ `--data*` thành query string cho GET, còn `--data-urlencode` giúp encode giá trị theo form/query rules mà cURL hỗ trợ.
+`--get` moves data supplied via `--data*` into the GET query string, while `--data-urlencode` encodes values per form/query rules supported by cURL.
 
-**Ranh giới bảo mật:** query parameters có thể được ghi trong URL/history/access logs. Không dùng `--get` để đưa password, token, session ID hoặc mã xác thực vào URI.
+**Security boundary:** query parameters can appear in URLs, shell history, and access logs. Never use `--get` to pass passwords, tokens, session IDs, or authorization codes in the URI.
 
-### 8.4. Gửi JSON với --data
+### 8.4. Sending JSON with `--data`
 
 ```bash
 curl --request POST \
@@ -865,13 +865,13 @@ curl --request POST \
   'https://api.example.test/v1/sandbox/orders'
 ```
 
-`--data`/`-d` thường làm cURL chọn method POST (nếu không có override) và gửi body theo các options. Nếu không đặt Content-Type, cURL thường mặc định `application/x-www-form-urlencoded` cho `--data`; **khi gửi JSON, đặt Content-Type phù hợp**.
+`--data`/`-d` causes cURL to default to POST (unless overridden) and send a request body. Without an explicit `Content-Type`, cURL typically defaults to `application/x-www-form-urlencoded` for `--data`; **when sending JSON, set `Content-Type` explicitly**.
 
-Đừng chạy lệnh POST trên production nếu không được phép; ví dụ tạo record chỉ dành cho sandbox. Một POST thành công có thể trả `201 Created` và `Location`, không phải luôn `200`.
+Never run mutating POSTs in production without authorization; record-creation examples belong strictly to sandboxes. A successful POST may return `201 Created` with `Location`, not always `200`.
 
-### 8.5. --json phụ thuộc phiên bản
+### 8.5. `--json` Depends on Version
 
-cURL 7.82.0 trở lên có option `--json` giúp gửi JSON với các headers phù hợp:
+cURL 7.82.0 and newer provide `--json` to send JSON with appropriate headers:
 
 ```bash
 curl --json '{"name":"Demo","quantity":2}' \
@@ -879,9 +879,9 @@ curl --json '{"name":"Demo","quantity":2}' \
   'https://api.example.test/v1/sandbox/orders'
 ```
 
-`--json` hỗ trợ công việc cấu hình Content-Type/Accept và body, **không tự đảm bảo JSON schema, business rules hay server hỗ trợ endpoint**. Trên bản cURL cũ, dùng `--data` + `-H` và kiểm tra binary version.
+`--json` sets `Content-Type`/Accept and body conveniently, **yet does not validate JSON schemas, business rules, or server support**. On older cURL builds, use `--data` + `-H` and check your binary version.
 
-### 8.6. PUT, PATCH và DELETE
+### 8.6. PUT, PATCH, and DELETE
 
 ```bash
 curl --request PATCH \
@@ -897,20 +897,20 @@ curl --request DELETE \
   'https://api.example.test/v1/sandbox/items/demo-123'
 ```
 
-Những method này có thể thay đổi dữ liệu, nên chỉ dùng sandbox hoặc được phép rõ ràng. `DELETE` thường được định nghĩa idempotent về HTTP semantics, nhưng response status giữa attempts có thể khác và backend vẫn có side effects/phụ thuộc contract.
+Because these methods mutate state, run them only in sandboxes or with explicit permission. `DELETE` is defined as idempotent in HTTP semantics, yet response statuses across repeated attempts can vary and backends still incur contract-dependent side effects.
 
-### 8.7. Không nhầm -X với hành vi đầy đủ của method
+### 8.7. Do Not Confuse `-X` with Full Method Semantics
 
-`-X`/`--request` chỉ định method string, nhưng **không biến mọi option khác thành semantics chuẩn của method ấy**. Ví dụ:
+`-X`/`--request` overrides the method token, **without changing how other options handle bodies or framing**. For instance:
 
 ```bash
-# Không nên dùng để mô phỏng HEAD:
+# Avoid using this to simulate HEAD:
 curl --request HEAD 'https://api.example.test/v1/health'
 ```
 
-Với HEAD, dùng `-I`/`--head`. Với POST JSON, dùng `--data`/`--json` và content-type phù hợp. Với GET query, dùng `--get`/`--data-urlencode` thay vì gắn body tùy ý để rồi suy server sai.
+For HEAD, use `-I`/`--head`. For POST JSON, use `--data`/`--json` with the right content type. For GET queries, use `--get`/`--data-urlencode` rather than attaching arbitrary bodies and blaming the server.
 
-### 8.8. Form-urlencoded khác JSON
+### 8.8. Form-Urlencoded Differs from JSON
 
 ```bash
 curl --data-urlencode 'username=demo' \
@@ -919,9 +919,9 @@ curl --data-urlencode 'username=demo' \
   'https://api.example.test/v1/sandbox/forms'
 ```
 
-Đây là request form-urlencoded theo cURL options, không phải JSON. Không đưa password thật vào lệnh/terminal history để thực hành. Nếu API chỉ nhận JSON mà bạn gửi form, có thể nhận `415 Unsupported Media Type` theo contract.
+This sends a form-urlencoded request, not JSON. Never put real passwords on the command line or in shell history. If an API only accepts JSON and receives form data, it may return `415 Unsupported Media Type` per contract.
 
-### 8.9. Multipart/form-data và upload
+### 8.9. Multipart/Form-Data and Uploads
 
 ```bash
 curl --form 'description=sample document' \
@@ -930,11 +930,11 @@ curl --form 'description=sample document' \
   'https://api.example.test/v1/sandbox/uploads'
 ```
 
-`--form`/`-F` xây multipart/form-data với boundary do cURL quản lý. **Chỉ upload file sandbox không nhạy cảm**. Không tự đặt header `Content-Type: multipart/form-data` thiếu boundary rồi cho rằng server multipart parser bị lỗi.
+`--form`/`-F` builds `multipart/form-data` with a cURL-managed boundary. **Upload only non-sensitive sandbox files.** Never manually set `Content-Type: multipart/form-data` without a boundary and claim the server's multipart parser is broken.
 
-Với request có file upload lớn, cần theo dõi `size_upload`/upload timing, server body size limits, `Expect: 100-continue` khi có, proxy buffering và timeouts. Không in file contents khi verbose/debug.
+For large uploads, watch `size_upload`/upload timing, server body size limits, `Expect: 100-continue` when used, proxy buffering, and timeouts. Never print file contents during verbose/debug runs.
 
-### 8.10. Upload raw binary và --data-binary
+### 8.10. Raw Binary Uploads and `--data-binary`
 
 ```bash
 curl --request POST \
@@ -944,9 +944,9 @@ curl --request POST \
   'https://api.example.test/v1/sandbox/raw-upload'
 ```
 
-`--data-binary` giữ bytes từ file theo semantics của option, khác các xử lý của `--data` đối với một số inputs. Nếu file lớn, cân nhắc cách streaming/upload phù hợp; mọi request này cần endpoint kiểm thử an toàn.
+`--data-binary` preserves raw bytes from files per option semantics, unlike `--data`'s text transformations on certain inputs. For large files, consider appropriate streaming uploads; all such tests require safe test endpoints.
 
-### 8.11. If-Match và idempotency khi có side effect
+### 8.11. `If-Match` and Idempotency for Side Effects
 
 ```bash
 curl --request PATCH \
@@ -957,11 +957,11 @@ curl --request PATCH \
   'https://api.example.test/v1/sandbox/profile'
 ```
 
-`If-Match` giúp optimistic concurrency; nếu validator không khớp có thể nhận `412 Precondition Failed`. Nó không thay authorization. Với POST tạo payment/booking, server có thể hỗ trợ idempotency key theo contract, nhưng **không mặc định mọi API hỗ trợ**.
+`If-Match` supports optimistic concurrency; a stale validator can yield `412 Precondition Failed`. It does not replace authorization. For POSTs creating payments or bookings, servers may support idempotency keys per contract, though **never assume every API supports them**.
 
-## 9. Theo dõi redirect: Location, -L và từng HTTP hop
+## 9. Following Redirects: `Location`, `-L`, and Per-Hop Inspection
 
-### 9.1. Theo mặc định cURL không nhất thiết follow redirects
+### 9.1. By Default cURL Does Not Automatically Follow Redirects
 
 ```bash
 curl --silent --show-error \
@@ -970,7 +970,7 @@ curl --silent --show-error \
   'https://old.example.test/v1/catalog'
 ```
 
-Nếu response:
+If the response is:
 
 ```http
 HTTP/1.1 301 Moved Permanently
@@ -979,9 +979,9 @@ Content-Length: 0
 
 ```
 
-thì output status sẽ là `301` cho hop đó. Đọc `Location` để biết target **nhưng đừng tự chép signed URL hoặc callback URI có token vào logs**.
+the output status is `301` for that hop. Read `Location` for the target, **but never copy signed URLs or callback URIs containing tokens into logs**.
 
-### 9.2. Bật --location (-L)
+### 9.2. Enabling `--location` (`-L`)
 
 ```bash
 curl --location --max-redirs 5 \
@@ -991,11 +991,11 @@ curl --location --max-redirs 5 \
   'https://old.example.test/v1/catalog'
 ```
 
-Nếu redirect thành công tới resource cuối, status có thể là 200; `num_redirects` cho biết số redirects được theo sau trong transfer. `--max-redirs` giới hạn chain, tránh loop vô tận.
+If redirects resolve to the final resource, the status may be `200`, and `num_redirects` reports how many redirects were followed. `--max-redirs` bounds the chain to stop infinite loops.
 
-**Không bật `-L` khi mục tiêu là quan sát hop đầu**; `-L` có thể che 301/302 ban đầu nếu chỉ nhìn final status.
+**Do not enable `-L` when you want to inspect the first hop**; `-L` masks initial `301`/`302` hops if you only read the final status.
 
-### 9.3. Quan sát chain với headers
+### 9.3. Inspecting the Chain with Headers
 
 ```bash
 curl --location --max-redirs 5 \
@@ -1005,7 +1005,7 @@ curl --location --max-redirs 5 \
   'https://old.example.test/v1/catalog'
 ```
 
-Output có thể có nhiều header blocks:
+Output can contain multiple header blocks:
 
 ```http
 HTTP/1.1 301 Moved Permanently
@@ -1016,25 +1016,25 @@ Content-Type: application/json
 
 ```
 
-Đây là **dạng trình bày có tính minh họa**, không phải raw HTTP/2 wire syntax. Chặng đầu có thể dùng HTTP/1.1, chặng sau HTTP/2; cURL chỉ thấy các chặng mà nó trực tiếp kết nối, không có nghĩa origin phía sau CDN dùng cùng version.
+This is an **illustrative representation**, not raw HTTP/2 wire syntax. The first hop can use HTTP/1.1 while the next uses HTTP/2; cURL only sees hops it connects to directly, which does not prove origins behind a CDN share the same version.
 
-### 9.4. Redirect có thể thay method
+### 9.4. Redirects Can Change Methods
 
-Các status:
+Statuses:
 
-| Status | Ý nghĩa liên quan tới chuyển hướng |
+| Status | Redirect-related meaning |
 |---|---|
-| `301 Moved Permanently` | Chuyển resource theo semantics lâu dài; client behavior với POST có lịch sử đổi method |
-| `302 Found` | Chuyển tạm thời; nhiều clients có behavior đổi POST→GET |
-| `303 See Other` | Theo dõi bằng retrieval request như GET theo semantics |
-| `307 Temporary Redirect` | Giữ method và body |
-| `308 Permanent Redirect` | Giữ method và body |
+| `301 Moved Permanently` | Permanent resource move; clients historically vary on changing POST method |
+| `302 Found` | Temporary move; many clients change POST→GET |
+| `303 See Other` | Follow with a retrieval request such as GET per semantics |
+| `307 Temporary Redirect` | Preserves method and body |
+| `308 Permanent Redirect` | Preserves method and body |
 
-Vì vậy với POST/PATCH có side effect, **không tự bật follow và replay body** sang origin khác khi chưa xét request đã được xử lý chưa, body replayable không, Authorization/Cookie có bị forward không và idempotency.
+Hence for side-effecting POST/PATCH requests, **never blindly auto-follow and replay the body** to another origin without checking whether the request already executed, whether the body is replayable, whether `Authorization`/Cookies forward, and idempotency.
 
-### 9.5. -X có thể làm redirect khó đoán
+### 9.5. `-X` Can Make Redirects Unpredictable
 
-Nếu dùng:
+Using:
 
 ```bash
 curl --location --request POST \
@@ -1042,9 +1042,9 @@ curl --location --request POST \
   'https://api.example.test/v1/sandbox/submit'
 ```
 
-thì cURL có chính sách redirect riêng và `--request POST` có thể giữ/customize method token qua redirects theo cách không giống mong đợi. Không dùng tổ hợp này làm “mẫu mặc định”. Để chẩn đoán chính xác, xem actual method ở từng hop; khi gửi POST có body, không dùng auto-follow nếu chưa hiểu behavior/risks.
+triggers cURL's redirect rules where `--request POST` can keep or override the method token across hops unexpectedly. Never treat this combination as a "default pattern." Inspect actual methods per hop; for POSTs with bodies, avoid auto-follow unless behavior and risks are well understood.
 
-### 9.6. Cross-origin redirects và credentials
+### 9.6. Cross-Origin Redirects and Credentials
 
 ```text
 Request:
@@ -1055,29 +1055,29 @@ Response:
   302 Location: https://other.example.test/data
 ```
 
-Access token có audience cho API ban đầu **không được mặc định chuyển sang origin khác**. cURL có các hành vi bảo vệ credential khi redirect và tùy chọn như `--location-trusted` làm giảm bảo vệ; **không dùng `--location-trusted` với credentials thật chỉ để “sửa 401 sau redirect”**.
+An access token scoped to the original API **must not be forwarded by default to another origin**. cURL protects credentials across redirects unless weakened by options like `--location-trusted`; **never use `--location-trusted` with real credentials just to "fix a 401 after redirect."**
 
-Hãy ghi destination origin/scheme, redirect status/method, token audience và safe source logs; không log token.
+Log destination origin/scheme, redirect status/method, token audience, and safe source logs; never log the token.
 
-### 9.7. Final 200 HTML có thể chỉ là trang login
+### 9.7. A Final 200 HTML Can Just Be a Login Page
 
 ```text
 GET /v1/orders/812 -> 302 Location: /login
 GET /login          -> 200 Content-Type: text/html
 ```
 
-Nếu bật `--location`, `%{http_code}` báo final 200. Nhưng API client mong JSON, nên người học cần kiểm tra:
+With `--location` on, `%{http_code}` reports final `200`. Yet an API client expects JSON, so verify:
 
-- `num_redirects` và `Location` từng hop.
-- URL cuối **đã redact**.
+- `num_redirects` and `Location` per hop.
+- **Redacted** final URL.
 - Final `Content-Type`.
 - Session/authentication flow.
 
-Không coi final 200 HTML là Order API thành công chỉ vì mã HTTP là 200.
+Never treat a final 200 HTML login page as Order API success just because the HTTP code is 200.
 
-## 10. Dùng curl kiểm tra cache và conditional requests
+## 10. Using `curl` to Inspect Caching and Conditional Requests
 
-### 10.1. Quan sát Cache-Control, Age và ETag
+### 10.1. Inspecting `Cache-Control`, `Age`, and `ETag`
 
 ```bash
 curl --dump-header - \
@@ -1086,7 +1086,7 @@ curl --dump-header - \
   'https://api.example.test/v1/catalog'
 ```
 
-Output mẫu:
+Sample output:
 
 ```http
 HTTP/1.1 200 OK
@@ -1098,16 +1098,16 @@ Vary: Accept-Encoding
 
 ```
 
-Ý nghĩa:
+Meanings:
 
-- `Cache-Control` mô tả cache directives.
-- `Age` là một thông tin liên quan tới độ tuổi representation trong cache.
-- `ETag` là validator opaque do server cung cấp.
-- `Vary` chỉ ra request fields ảnh hưởng đến lựa chọn representation.
+- `Cache-Control` states caching directives.
+- `Age` reports estimated time the representation has been in cache.
+- `ETag` is a server-supplied opaque validator.
+- `Vary` lists request fields affecting representation selection.
 
-**Không tự khẳng định cache hit** chỉ từ Age/headers nếu chưa kiểm tra cache status hoặc logs. Một intermediary có thể sinh/sửa các fields.
+**Do not assert a cache hit** solely from `Age`/headers without checking cache status or logs, as intermediaries can insert or modify headers.
 
-### 10.2. Gửi If-None-Match để kiểm tra revalidation
+### 10.2. Sending `If-None-Match` to Test Revalidation
 
 ```bash
 curl --header 'If-None-Match: "catalog-v7"' \
@@ -1117,7 +1117,7 @@ curl --header 'If-None-Match: "catalog-v7"' \
   'https://api.example.test/v1/catalog'
 ```
 
-Khi validator phù hợp và conditions cho phép, server có thể trả:
+When the validator matches and conditions allow, the server may reply:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -1126,11 +1126,11 @@ Cache-Control: public, max-age=60
 
 ```
 
-`304` **không có response content**. Client/cache cần stored representation hợp lệ để sử dụng. cURL gọi trực tiếp 304 không tự hiển thị JSON body của cached representation; đừng ghi “server gửi JSON rỗng”.
+`304` **carries no response content**. Clients/caches rely on a valid stored representation. Running cURL directly and getting `304` does not print cached JSON; never write "server sent empty JSON."
 
-### 10.3. ETag và If-Match cho cập nhật
+### 10.3. `ETag` and `If-Match` for Updates
 
-Nếu API yêu cầu optimistic concurrency:
+When an API requires optimistic concurrency:
 
 ```http
 PATCH /v1/orders/812 HTTP/1.1
@@ -1140,13 +1140,13 @@ Content-Type: application/json
 {"note":"demo"}
 ```
 
-Một validator cũ có thể dẫn đến `412 Precondition Failed`. Với endpoint cụ thể, có thể còn `428 Precondition Required` nếu thiếu precondition bắt buộc.
+A stale validator yields `412 Precondition Failed`, or `428 Precondition Required` on endpoints demanding a precondition header.
 
-**ETag không cấp quyền.** Người dùng vẫn cần authentication/authorization trên resource; không dùng ETag hợp lệ để bypass tenant/owner checks.
+**ETags do not grant permissions.** Callers still need authentication/authorization on the resource; a valid ETag never bypasses tenant or owner checks.
 
-### 10.4. Cache và gzip variants
+### 10.4. Caching and Gzip Variants
 
-Hai requests khác `Accept-Encoding` có thể dẫn đến hai variants:
+Two requests differing in `Accept-Encoding` can produce two variants:
 
 ```text
 Request A: Accept-Encoding: gzip
@@ -1156,23 +1156,23 @@ Request B: Accept-Encoding: identity
 Response B: Content-Encoding absent
 ```
 
-Nếu CDN cache không phân biệt variants phù hợp, một client nhận gzip bytes mà không có decoder có thể lỗi JSON. Cần đối chiếu `Accept-Encoding`, `Content-Encoding`, `Vary`, strong/weak ETag semantics và cache key.
+If a CDN cache fails to separate variants properly, a client without a decoder may receive gzip bytes and fail JSON parsing. Inspect `Accept-Encoding`, `Content-Encoding`, `Vary`, strong/weak ETag semantics, and cache keys.
 
-Một strong ETag không được dùng để khẳng định byte-level equivalence của two representations có bytes khác nhau theo cách vi phạm validator semantics. Không sửa bằng cách tắt cache cho toàn hệ thống khi chưa xác minh phạm vi.
+Never reuse a strong ETag to assert byte-level equivalence across representations whose wire bytes differ in violation of validator rules. Avoid disabling caching globally before isolating the scope.
 
-### 10.5. Cache phải cô lập dữ liệu riêng
+### 10.5. Caches Must Isolate Private Data
 
-Với URL order riêng cho Alice:
+For Alice's private order URL:
 
 ```http
 Cache-Control: private, no-store
 ```
 
-đó là ví dụ một policy hạn chế lưu trữ; yêu cầu cụ thể tùy dữ liệu. Với requests mang `Authorization`, shared caches chịu các restrictions theo RFC 9111; với cookies/custom API keys, cần đánh giá cache key/isolation rõ.
+is one example restriction policy; exact requirements depend on the data. Requests carrying `Authorization` face shared-cache restrictions under RFC 9111; cookies and custom API keys require explicit cache key/isolation analysis.
 
-Nếu CDN phục vụ body Alice cho Bob chỉ vì cùng URI, đây là **sự cố phân quyền/cô lập cache**, không chỉ là một lỗi cURL. Không dùng real tokens hoặc body riêng để trình diễn sự cố cho cộng đồng.
+If a CDN serves Alice's body to Bob just because they share a URI, that is an **authorization/cache-isolation incident**, not a cURL quirk. Never post real tokens or private bodies publicly to demonstrate the bug.
 
-### 10.6. 206/416 khi làm partial transfer
+### 10.6. `206`/`416` for Partial Transfers
 
 ```bash
 curl --header 'Range: bytes=0-999' \
@@ -1180,7 +1180,7 @@ curl --header 'Range: bytes=0-999' \
   'https://files.example.test/v1/manual.pdf'
 ```
 
-Response hợp lệ có thể là:
+A valid response might be:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -1190,23 +1190,23 @@ Content-Type: application/pdf
 
 ```
 
-Đây là headers minh họa; `--output /dev/null` không in 1000 bytes binary. Nếu resource chỉ có 5000 bytes và client yêu cầu một range không hợp lệ, server có thể trả 416 với `Content-Range: bytes */5000`.
+These are illustrative headers; `--output /dev/null` avoids printing 1,000 binary bytes. If the resource has 5,000 bytes and the requested range is invalid, the server can reply `416` with `Content-Range: bytes */5000`.
 
-### 10.7. Không coi cache là lớp duy nhất gây “dữ liệu cũ”
+### 10.7. Caching Is Not the Only Cause of "Stale Data"
 
-Cũng có thể:
+Other possibilities:
 
-- Origin đang đọc replica trễ.
-- Client/browser Service Worker đang giữ local state.
-- Gateway phục vụ stale response theo policy.
-- Client đã follow redirect sang environment khác.
-- Application response body có business state chậm cập nhật.
+- Origin is reading a lagging replica.
+- Client/browser Service Worker holds local state.
+- Gateway served a stale response per policy.
+- Client redirected to a different environment.
+- Application business state updates asynchronously.
 
-**Bằng chứng:** cache-status/headers, origin version, ETag, read replica metrics, request IDs, final URL và timestamps.
+**Evidence:** cache-status/headers, origin version, ETag, read-replica metrics, request IDs, final URL, and timestamps.
 
-## 11. Content negotiation: Accept, Content-Type, Accept-Encoding
+## 11. Content Negotiation: `Accept`, `Content-Type`, `Accept-Encoding`
 
-### 11.1. Accept chọn media type
+### 11.1. `Accept` Selects Media Type
 
 ```bash
 curl --header 'Accept: application/json' \
@@ -1216,15 +1216,15 @@ curl --header 'Accept: application/json' \
   'https://api.example.test/v1/catalog'
 ```
 
-Nếu nhận:
+Output:
 
 ```text
 status=200 type=application/json
 ```
 
-thì media type cuối được báo là JSON. Nhưng không chứng minh body parse thành công hoặc đúng schema. Nếu response `406 Not Acceptable`, cần xem server variants và `Accept` thực.
+confirms JSON as the reported media type. It does not prove the body parses or matches schema. If you receive `406 Not Acceptable`, inspect server variants and the exact `Accept` header sent.
 
-### 11.2. Accept-Encoding chọn content coding
+### 11.2. `Accept-Encoding` Selects Content Coding
 
 ```bash
 curl --compressed \
@@ -1234,9 +1234,9 @@ curl --compressed \
   'https://api.example.test/v1/catalog'
 ```
 
-Tùy build, cURL hỗ trợ gzip/br/zstd/deflate và có thể tự giải nén. Nếu server chọn `identity`, response không nhất thiết có `Content-Encoding`. **`--compressed` không đồng nghĩa bắt server nén mọi response**; server có thể dùng ngưỡng kích thước hoặc type policy.
+Depending on build, cURL advertises gzip/br/zstd/deflate and auto-decompresses. If the server picks `identity`, `Content-Encoding` may be absent. **`--compressed` does not force the server to compress every response**; servers apply size thresholds and media-type policies.
 
-### 11.3. Charset và UTF-8
+### 11.3. Charset and UTF-8
 
 ```http
 HTTP/1.1 200 OK
@@ -1245,30 +1245,30 @@ Content-Type: text/plain; charset=utf-8
 Xin chào
 ```
 
-Số bytes UTF-8 có thể khác số ký tự hiển thị. Nếu text thành `Xin chÃ o`, cần kiểm tra encoder/decoder và charset, không suy ngay HTTP/2 hoặc gzip sai.
+UTF-8 byte counts can differ from visible character counts. If text renders as `Xin chÃ o`, check encoders/decoders and charsets instead of immediately blaming HTTP/2 or gzip.
 
-JSON trao đổi giữa các hệ thống theo RFC 8259 dùng UTF-8, còn một số legacy endpoints có charset khác. cURL không phải JSON validator đầy đủ; xem Content-Type và parse bytes bằng decoder/JSON parser đúng contract trong sandbox.
+Interoperable JSON per RFC 8259 uses UTF-8, while some legacy endpoints use other charsets. cURL is not a JSON validator; verify `Content-Type` and parse with a contract-compliant decoder/parser in a sandbox.
 
-### 11.4. 406 khác 415
+### 11.4. `406` Differs from `415`
 
-| Status | Tập trung vào | Ví dụ |
+| Status | Focuses on | Example |
 |---|---|---|
-| `406 Not Acceptable` | Response representation không đáp ứng acceptability | Client chỉ nhận XML, server chỉ cung cấp JSON |
-| `415 Unsupported Media Type` | Request representation/coding không được endpoint hỗ trợ | Client POST XML tới API chỉ nhận JSON; hoặc unsupported compressed request |
+| `406 Not Acceptable` | Response representation does not satisfy client acceptability | Client accepts XML only; server serves JSON only |
+| `415 Unsupported Media Type` | Request representation/coding unsupported by endpoint | Client POSTs XML to a JSON-only API, or sends an unsupported compressed request |
 
-Chẩn đoán bằng `Accept`, `Accept-Encoding` **ở request** và `Content-Type`, `Content-Encoding` **ở response**, cùng request `Content-Type/Content-Encoding` khi có body.
+Diagnose using request `Accept`/`Accept-Encoding`, response `Content-Type`/`Content-Encoding`, and request `Content-Type`/`Content-Encoding` when a body is sent.
 
-### 11.5. Gzip không phải encryption
+### 11.5. Gzip Is Not Encryption
 
-Một HTTP response gzip qua plain HTTP vẫn có thể bị đọc sau giải nén bởi bên quan sát đường truyền. Muốn bảo vệ dữ liệu trên network, dùng HTTPS/TLS có certificate verification đúng. Không dùng gzip, Base64 hoặc `Accept-Encoding` như giải pháp bảo mật.
+A gzipped response over plain HTTP can still be decompressed and read by anyone observing the wire. Protect network traffic with HTTPS/TLS and proper certificate verification. Never treat gzip, Base64, or `Accept-Encoding` as security controls.
 
-### 11.6. Nén ảnh hưởng thời gian nhưng không luôn có lợi
+### 11.6. Compression Affects Timing, Not Always Positively
 
-Một JSON body nén còn 20% kích thước có thể download nhanh hơn, nhưng CPU nén/giải nén và TTFB tăng. Nếu response rất nhỏ, compression overhead có thể cao hơn lợi ích.
+Compressing JSON to 20% size speeds download, yet increases compression/decompression CPU and TTFB. For tiny payloads, compression overhead can outweigh savings.
 
-Đo **encoded/decoded bytes ở đúng boundaries**, TTFB, total time, CPU và error rates theo codec/version; đừng suy compression ratio chỉ từ `size_download` khi chưa hiểu auto decompression.
+Measure **encoded/decoded bytes at explicit boundaries**, TTFB, total time, CPU, and error rates per codec/version; never infer compression ratios solely from `size_download` without understanding auto-decompression.
 
-## 12. Quan sát HTTP/1.1, HTTP/2, HTTP/3 thực sự được dùng
+## 12. Observing the Actual HTTP/1.1, HTTP/2, or HTTP/3 Version Used
 
 ### 12.1. HTTP/1.1
 
@@ -1279,7 +1279,7 @@ curl --http1.1 --max-time 10 \
   'https://api.example.test/v1/health'
 ```
 
-Một output như `actual=1.1` xác nhận **cURL đã dùng HTTP/1.1 trên transfer được quan sát**, không bảo đảm CDN tới origin cũng dùng HTTP/1.1.
+Output `actual=1.1` confirms **cURL used HTTP/1.1 on the observed transfer**, without proving the CDN-to-origin hop also used HTTP/1.1.
 
 ### 12.2. HTTP/2
 
@@ -1290,7 +1290,7 @@ curl --http2 --max-time 10 \
   'https://api.example.test/v1/health'
 ```
 
-`--http2` cần cURL build có HTTP/2 support, và HTTPS thường dùng ALPN để thương lượng `h2`. Nếu actual là `1.1` hoặc cURL báo option unsupported, không được tự kết luận origin broken; kiểm tra binary, proxy, TLS ALPN, server và route.
+`--http2` requires a cURL build with HTTP/2 support, and HTTPS normally negotiates `h2` via ALPN. If actual is `1.1` or cURL reports an unsupported option, do not jump to "origin broken"; check binary capabilities, proxies, TLS ALPN, server config, and routing.
 
 ### 12.3. HTTP/3
 
@@ -1301,25 +1301,25 @@ curl --http3 --max-time 10 \
   'https://api.example.test/v1/health'
 ```
 
-`--http3` cần build hỗ trợ QUIC/HTTP/3, hạ tầng edge hỗ trợ và đường UDP phù hợp. Tùy phiên bản cURL, có thể thử HTTP/3 rồi fallback về phiên bản khác; `--http3-only` có semantics khác khi được hỗ trợ.
+`--http3` requires QUIC/HTTP/3 build support, edge support, and an open UDP path. Depending on cURL version, it may attempt HTTP/3 and fall back; `--http3-only` behaves more strictly where supported.
 
-**Luôn xem actual version**, đừng coi flag `--http3` hoặc `Alt-Svc: h3=":443"` là bằng chứng request đã dùng HTTP/3.
+**Always inspect the actual version**, never treating `--http3` or `Alt-Svc: h3=":443"` as proof a request used HTTP/3.
 
-### 12.4. So sánh actual protocol bằng một bảng
+### 12.4. Comparing Actual Protocols in One Table
 
-| Thành phần | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Component | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Request line trên wire | `GET /path HTTP/1.1` | Pseudo-headers | Pseudo-headers |
-| Response status trên wire | `HTTP/1.1 200 OK` | `:status: 200` | `:status: 200` |
+| Wire request line | `GET /path HTTP/1.1` | Pseudo-headers | Pseudo-headers |
+| Wire response status | `HTTP/1.1 200 OK` | `:status: 200` | `:status: 200` |
 | Headers | Textual fields | HPACK | QPACK |
-| Body framing | Content-Length/chunked/close theo rules | DATA frames/streams | HTTP/3 frames/QUIC streams |
-| Transport HTTPS | TCP/TLS | TCP/TLS | QUIC/TLS 1.3 |
+| Body framing | `Content-Length`/chunked/close per rules | DATA frames/streams | HTTP/3 frames/QUIC streams |
+| HTTPS transport | TCP/TLS | TCP/TLS | QUIC/TLS 1.3 |
 | Client diagnostics | Status/framing/connection | Stream reset/GOAWAY | QUIC/H3 connection/stream errors |
-| Content-Type/Encoding | HTTP semantics chung | Không đổi | Không đổi |
+| `Content-Type`/`Encoding` | Shared HTTP semantics | Unchanged | Unchanged |
 
-**HTTP version khác nhau không làm JSON thay đổi charset hay status semantics.** Một 404 vẫn là 404; một 200 vẫn có thể có body bị cắt sau headers.
+**Different HTTP versions do not alter JSON charset or status semantics.** A `404` stays `404`; a `200` can still have a truncated body after headers.
 
-### 12.5. Cùng URL qua nhiều HTTP versions
+### 12.5. Same URL Across Multiple HTTP Versions
 
 ```text
 curl --http2 -> CDN incoming h2
@@ -1328,9 +1328,9 @@ gateway -> service outgoing h2
 origin log says HTTP/2
 ```
 
-Không mâu thuẫn. Phải ghi version theo **từng hop**, nơi TLS termination và request IDs. Cột `%{http_version}` chỉ phản ánh phía cURL, không đo trực tiếp kết nối CDN–origin.
+No contradiction exists. Record versions **per hop**, TLS termination points, and request IDs. `%{http_version}` reflects only cURL's leg, not CDN–origin links.
 
-### 12.6. HTTP/2 stream reset trước/sau headers
+### 12.6. HTTP/2 Stream Reset Before vs. After Headers
 
 ```text
 Case A:
@@ -1343,35 +1343,35 @@ Case B:
   Body incomplete
 ```
 
-Với Case A, không tự gán HTTP 500; với Case B, không tự khẳng định JSON hoàn chỉnh chỉ từ status 200. cURL có thể trả nonzero exit vì stream error, cần đối chiếu reset/GOAWAY và gateway/origin telemetry.
+In Case A, never invent HTTP 500; in Case B, never declare JSON complete solely from status 200. cURL exits non-zero on stream errors; correlate reset/GOAWAY with gateway/origin telemetry.
 
-### 12.7. HTTP/3 QUIC failure khác HTTP 503
+### 12.7. HTTP/3 QUIC Failure Differs from HTTP 503
 
-Nếu QUIC handshake thất bại trước response, chưa có `:status` nên **không có HTTP 503 từ origin được quan sát**. Nếu actual HTTP/3 response chứa `:status: 503`, đó là HTTP status đúng nghĩa. Ghi riêng transport error và HTTP result.
+If the QUIC handshake fails before any response, no `:status` exists and **no origin HTTP 503 was observed**. If an HTTP/3 response carries `:status: 503`, that is a real HTTP status. Keep transport errors separate from HTTP statuses.
 
-### 12.8. X-Forwarded-Proto không phải HTTP version
+### 12.8. `X-Forwarded-Proto` Is Not the HTTP Version
 
-Header `X-Forwarded-Proto: https` thường mô tả **scheme** được quan sát ở một trust boundary, không phải version HTTP/1.1/2/3. Nó có thể do client tự gửi nếu gateway không strip/overwrite, nên không dùng như chứng cứ tin cậy về topology.
+`X-Forwarded-Proto: https` typically indicates the **URI scheme** observed at a trust boundary, not HTTP/1.1 vs HTTP/2 vs HTTP/3. It can also be spoofed by clients if the gateway fails to strip/overwrite it, so never rely on it unverified for topology.
 
-## 13. Quan sát DNS, kết nối, TLS và forward proxy
+## 13. Observing DNS, Connections, TLS, and Forward Proxies
 
-### 13.1. cURL exit code giúp khoanh lớp trước HTTP
+### 13.1. cURL Exit Codes Narrow Down Pre-HTTP Layers
 
-| Exit code thường gặp | Ý nghĩa khái quát | Bằng chứng tiếp theo |
+| Common exit code | General meaning | Next evidence to collect |
 |---|---|---|
-| `6` | Không phân giải được host | URL hostname, DNS resolver/answer, proxy selection |
-| `7` | Kết nối tới host/port thất bại | IP/port, firewall, LB, proxy |
-| `28` | Timeout | Pha DNS/connect/TLS/first byte/body, deadline |
+| `6` | Could not resolve host | URL hostname, DNS resolver/answer, proxy selection |
+| `7` | Failed to connect to host/port | IP/port, firewall, LB, proxy |
+| `28` | Timeout | DNS/connect/TLS/first-byte/body phase, deadline |
 | `35` | TLS/SSL connect error | Certificate/ALPN/TLS error category, proxy interception |
-| `47` | Quá nhiều redirects | Redirect chain, Location, loop |
-| `52` | Empty reply from server | Server/intermediary close, response headers absent |
-| `56` | Lỗi receive network data | Reset, stream/peer close, proxy logs |
-| `60` | Certificate authentication/verification problem | Chain/hostname/trust/time |
-| `22` | HTTP error khi bật fail option | HTTP response code 4xx/5xx |
+| `47` | Too many redirects | Redirect chain, `Location`, loop |
+| `52` | Empty reply from server | Server/intermediary close, missing response headers |
+| `56` | Failure receiving network data | Reset, stream/peer close, proxy logs |
+| `60` | Certificate verification problem | Chain/hostname/trust/clock |
+| `22` | HTTP error with fail option enabled | HTTP 4xx/5xx response code |
 
-Mô tả là hướng phân loại cơ bản, không thay thế tài liệu của cURL version thực tế. **cURL exit code không phải HTTP status code**. Nếu cURL đã nhận response headers rồi lỗi ở body, có thể tồn tại HTTP status cùng exit nonzero.
+These descriptions are basic triage hints, not substitutes for your exact cURL version's manual. **cURL exit codes are not HTTP status codes.** When cURL receives response headers and later fails mid-body, both an HTTP status and a non-zero exit code can exist.
 
-### 13.2. Timeout khi DNS/connect không giống 504
+### 13.2. DNS/Connect Timeouts Differ from 504
 
 ```text
 curl_exit=28
@@ -1379,9 +1379,9 @@ http_code=000
 time_connect=0
 ```
 
-Kết quả này gợi ý lỗi trước response, nhưng chỉ dựa vào một số `time_connect=0` vẫn chưa chứng minh chính xác pha nào. Cần stderr error type, actual proxy routing, resolver/connect telemetry.
+Suggests a failure before a response, though `time_connect=0` alone does not pinpoint the exact phase. Inspect stderr error details, actual proxy routing, and resolver/connect telemetry.
 
-Ngược lại:
+By contrast:
 
 ```text
 curl_exit=0
@@ -1389,30 +1389,30 @@ http_code=504
 time_starttransfer=8.000
 ```
 
-Đó là **HTTP 504 Gateway Timeout** đã nhận. Gateway có thể không nhận upstream kịp; origin có thể tiếp tục chạy sau khi gateway trả 504.
+shows a received **HTTP 504 Gateway Timeout**. The gateway timed out waiting on upstream; the origin might still be running after the gateway returned 504.
 
-### 13.3. Không vô hiệu hóa TLS verification
+### 13.3. Never Disable TLS Verification
 
-**Không dùng:**
+**Do not run:**
 
 ```bash
-# CỐ Ý KHÔNG KHUYẾN NGHỊ
+# INTENTIONALLY NOT RECOMMENDED
 curl --insecure 'https://api.example.test/v1/health'
 ```
 
-`--insecure`/`-k` bỏ một số xác minh certificate, có thể làm lộ Bearer token/cookie tới endpoint giả mạo. Nếu certificate error:
+`--insecure`/`-k` skips certificate validation, risking leaking Bearer tokens or cookies to an attacker endpoint. For certificate errors, check:
 
-- Kiểm tra hostname và SNI.
+- Hostname and SNI.
 - Certificate SAN/validity/chain.
-- Hệ thống trust store/CA.
-- Proxy TLS interception và corporate CA policy.
-- Đồng bộ đồng hồ, môi trường và zone.
+- System trust store/CA.
+- Proxy TLS interception and corporate CA policy.
+- System clock sync, environment, and zone.
 
-Sửa cấu hình trust/certificate theo chính sách bảo mật; không coi “bỏ validation thì chạy” là giải pháp.
+Fix trust/certificate configuration per security policy rather than treating "skipping validation makes it work" as a solution.
 
-### 13.4. Custom CA khi được tổ chức cung cấp
+### 13.4. Custom CAs Provided by Your Organization
 
-Trong môi trường sandbox/corporate có CA tin cậy theo chính sách:
+In a sandbox/corporate environment with a policy-approved CA:
 
 ```bash
 curl --cacert /path/to/approved-ca.pem \
@@ -1422,9 +1422,9 @@ curl --cacert /path/to/approved-ca.pem \
   'https://api.example.test/v1/health'
 ```
 
-`--cacert` chỉ định CA bundle theo TLS backend hỗ trợ. File CA được tổ chức phê duyệt phải là **certificate/trust material đúng**, không phải private key. Đừng tạo CA giả rồi import toàn máy để “hết lỗi”.
+`--cacert` specifies a CA bundle supported by the TLS backend. Approved CA files must contain **trust certificates**, never private keys. Never generate fake CAs and install them machine-wide just to silence errors.
 
-### 13.5. Ghi nhận TLS negotiation bằng verbose an toàn
+### 13.5. Safely Observing TLS Negotiation via Verbose
 
 ```bash
 curl --verbose --max-time 10 \
@@ -1432,13 +1432,13 @@ curl --verbose --max-time 10 \
   'https://api.example.test/v1/health'
 ```
 
-Verbose có thể giúp thấy TLS backend, ALPN offerings/selection, certificate/connection metadata và protocol result. Nhưng **không có output format bất biến** giữa TLS backends/cURL versions. Không parse human-readable verbose output bằng regex như API được cam kết ổn định.
+Verbose output reveals TLS backend, ALPN offerings/selection, certificate/connection metadata, and negotiated protocol. However, **output format varies across TLS backends and cURL versions**. Never write brittle regex parsers expecting stable verbose text.
 
-Nếu dùng credentials thật, không thu raw verbose. Dùng test endpoint và redaction.
+When using real credentials, never capture raw verbose output. Use test endpoints and redaction.
 
-### 13.6. Forward proxy khác reverse proxy
+### 13.6. Forward Proxy vs. Reverse Proxy
 
-Một forward proxy có thể nhận:
+A forward proxy may receive:
 
 ```http
 CONNECT api.example.test:443 HTTP/1.1
@@ -1446,18 +1446,18 @@ Host: api.example.test:443
 
 ```
 
-và trả:
+and reply:
 
 ```http
 HTTP/1.1 200 Connection Established
 
 ```
 
-Sau CONNECT, cURL có thể tạo TLS session tới origin trong tunnel. `200 Connection Established` là **status của proxy tunnel**, không phải status API GET.
+After CONNECT, cURL establishes a TLS session to the origin inside the tunnel. `200 Connection Established` is the **proxy tunnel status**, not the API GET status.
 
-Trong khi reverse proxy/CDN thường là endpoint mà client kết nối như origin URL. Nó có thể tạo 502/504 hoặc 403 trước khi request tới application server, nhưng client không cần cấu hình `--proxy` để gặp reverse proxy.
+By contrast, a reverse proxy/CDN is the endpoint the client treats as the origin URL. It can emit `502`/`504` or `403` before reaching the application server without needing `--proxy` on the client.
 
-### 13.7. Theo dõi CONNECT status bằng http_connect
+### 13.7. Tracking CONNECT Status with `http_connect`
 
 ```bash
 curl --proxy 'http://proxy.example.test:3128' \
@@ -1467,19 +1467,19 @@ curl --proxy 'http://proxy.example.test:3128' \
   'https://api.example.test/v1/health'
 ```
 
-Trên các bản cURL hỗ trợ `http_connect`:
+On cURL builds supporting `http_connect`:
 
-- `connect=200`: proxy chấp nhận tunnel, chưa chứng minh origin GET 200.
-- `connect=407`: proxy yêu cầu authentication.
-- `api=401` sau CONNECT 200: origin/gateway API yêu cầu credential.
+- `connect=200`: proxy opened tunnel; does not prove origin GET returned 200.
+- `connect=407`: proxy requires authentication.
+- `api=401` after `CONNECT 200`: origin/gateway API requires credentials.
 
-Không trộn `Proxy-Authenticate` và `WWW-Authenticate`.
+Never confuse `Proxy-Authenticate` with `WWW-Authenticate`.
 
-### 13.8. NO_PROXY và environment khác nhau
+### 13.8. `NO_PROXY` and Differing Environments
 
-cURL có thể chịu ảnh hưởng bởi environment variables proxy như `HTTPS_PROXY`/`https_proxy`, `HTTP_PROXY`/`http_proxy`, `ALL_PROXY` và `NO_PROXY` tùy semantics/platform. Hai máy cùng gọi URL có thể đi qua các proxy khác nhau.
+cURL honors proxy environment variables like `HTTPS_PROXY`/`https_proxy`, `HTTP_PROXY`/`http_proxy`, `ALL_PROXY`, and `NO_PROXY` per platform semantics. Two machines hitting the same URL may traverse completely different proxy paths.
 
-Khi lỗi chỉ xảy ra ở CI/container:
+When errors happen only in CI/containers:
 
 ```text
 Laptop: direct TLS to api.example.test
@@ -1490,11 +1490,11 @@ Symptoms:
   CI CONNECT -> 407
 ```
 
-Đây là proxy authentication/routing difference, không đủ bằng chứng nói origin Orders API sai. Không in proxy URL nếu có credential embedded; ghi host/port và policy identifiers an toàn.
+This is a proxy auth/routing difference, not proof the Orders API is broken. Never print proxy URLs containing embedded credentials; log only host/port and safe policy IDs.
 
-### 13.9. --resolve để kiểm tra endpoint được cho phép
+### 13.9. `--resolve` for Testing Authorized Endpoints
 
-Trong một sandbox được kiểm soát:
+In a controlled sandbox:
 
 ```bash
 curl --resolve 'api.example.test:443:192.0.2.10' \
@@ -1503,15 +1503,15 @@ curl --resolve 'api.example.test:443:192.0.2.10' \
   'https://api.example.test/v1/health'
 ```
 
-`--resolve` cung cấp mapping hostname:port → IP cho cURL, có thể giúp chẩn đoán khác biệt DNS/edge trong môi trường thử nghiệm. Địa chỉ `192.0.2.10` thuộc dải **TEST-NET-1 chỉ để minh họa**, không phải server thật. Nó không tự bỏ TLS hostname verification.
+`--resolve` supplies a `hostname:port → IP` mapping to cURL, helpful for diagnosing DNS/edge differences in test environments. `192.0.2.10` is from **TEST-NET-1 for illustration only**, not a real server. It does not disable TLS hostname verification.
 
-**Không dùng bypass DNS/edge/WAF trên production khi chưa được phép**; direct-to-origin có thể vi phạm network/security policy và tạo kết luận không đại diện đường đi user thực.
+**Never bypass DNS/edge/WAF in production without authorization**; direct-to-origin tests can violate network/security policies and mislead because they skip real user paths.
 
-### 13.10. --connect-to cũng không phải chứng minh root cause
+### 13.10. `--connect-to` Also Does Not Prove Root Cause
 
-`--connect-to` có thể thay endpoint kết nối trong khi giữ semantics của URL theo option. Tùy mục đích, nó hữu ích để thử một endpoint đã phê duyệt, nhưng **không đồng nghĩa thay Host/SNI/authority tùy ý là an toàn**. Khi dùng trong sandbox phải ghi rõ actual destination, certificate/hostname behavior, proxy selection và vì sao phép thử khác đường production.
+`--connect-to` swaps the TCP destination endpoint while preserving URL semantics per option rules. Useful for approved endpoint tests, yet **it does not make arbitrary `Host`/SNI/authority overrides safe**. In sandboxes, record the actual destination, certificate/hostname behavior, proxy selection, and how the test differs from production paths.
 
-### 13.11. HTTP status 502/504 ở gateway và upstream evidence
+### 13.11. Gateway `502`/`504` vs. Upstream Evidence
 
 ```text
 Client curl:
@@ -1525,13 +1525,13 @@ Origin:
   request handler completed after 10s
 ```
 
-Với bằng chứng này có thể kết luận gateway timeout trước khi origin xong. Nếu request là POST payment, origin có thể đã commit — **không retry blind**; cần idempotency record hoặc status lookup.
+From this evidence, the gateway timed out before the origin finished. If the call was a payment POST, the origin may already have committed—**never retry blindly**; rely on idempotency records or status lookups.
 
-## 14. Authorization, cookies và CORS khi chẩn đoán bằng cURL
+## 14. Authorization, Cookies, and CORS When Diagnosing with cURL
 
-### 14.1. Gửi Bearer token đúng chỗ
+### 14.1. Sending a Bearer Token Properly
 
-Trong sandbox có token được cấp cho API:
+In a sandbox with an issued API token:
 
 ```bash
 curl --header "Authorization: Bearer $ACCESS_TOKEN" \
@@ -1542,9 +1542,9 @@ curl --header "Authorization: Bearer $ACCESS_TOKEN" \
   'https://api.example.test/v1/orders/812'
 ```
 
-Lệnh là ví dụ Bash. Dùng environment variable có thể giảm nhu cầu gõ literal token vào history, nhưng **expanded command-line arguments/process inspection, logs và crash reports vẫn là rủi ro**. Với production nên dùng credential provider/secret handling được tổ chức phê duyệt. Không chép lệnh sau khi biến đã expand vào ticket.
+This is a Bash example. Using an environment variable avoids typing literal tokens into shell history, yet **expanded command-line arguments, process inspection, logs, and crash dumps still pose exposure risks**. In production, use approved credential providers/secret handling. Never paste expanded commands into tickets.
 
-### 14.2. 401 với WWW-Authenticate
+### 14.2. `401` with `WWW-Authenticate`
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1554,9 +1554,9 @@ Content-Length: 0
 
 ```
 
-401 ở protected resource gắn với authentication challenge. Các lỗi có thể liên quan token hết hạn, signature/audience/issuer/purpose hoặc không có credential. **Không tự kết luận chính xác từ 401 nếu thiếu challenge và verifier logs**, không in raw token để “debug”.
+`401` on a protected resource accompanies an authentication challenge, reflecting issues like expired tokens, invalid signatures/audience/issuer/purpose, or missing credentials. **Never draw exact conclusions from `401` without inspecting the challenge and verifier logs**, and never print raw tokens to debug.
 
-### 14.3. 403 không có nghĩa token hết hạn
+### 14.3. `403` Does Not Mean the Token Expired
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -1565,30 +1565,30 @@ Content-Length: 0
 
 ```
 
-Token có thể hợp lệ nhưng thiếu `orders:cancel` hoặc user không được phép truy cập tài nguyên. Có thể có 403 do WAF/edge policy, không phải authorization của app; xem response source và safe reason code.
+The token may be valid yet lack `orders:cancel`, or the user lacks object permission. `403` can also come from WAF/edge rules rather than app authorization; verify response emitter and safe reason codes.
 
-### 14.4. Basic authentication minh họa
+### 14.4. Illustrative Basic Authentication
 
-cURL có `--user` để tạo Basic auth tùy cơ chế/flags:
+cURL provides `--user` for Basic auth depending on options:
 
 ```bash
-# Chỉ là placeholder, không chạy với password thật trong history.
+# Placeholder only; never run real passwords in shell history.
 curl --user 'demo-user:demo-password' \
   --silent --show-error \
   'https://api.example.test/v1/sandbox/basic-protected'
 ```
 
-**Không đặt password thật vào command line** để thực hành. Basic credentials chỉ Base64-encode username/password trong HTTP representation, không encryption; phải dùng TLS và secret handling phù hợp. Một số cách truyền `--user` qua CLI/process list vẫn có nguy cơ lộ.
+**Never pass real passwords on the command line** during practice. Basic credentials merely Base64-encode `username:password`, offering zero encryption; always require TLS and proper secret handling. Passing `--user` via CLI/process lists risks exposure.
 
-### 14.5. Cookie authentication khác Bearer
+### 14.5. Cookie Authentication Differs from Bearer
 
-Cookie có thể được gửi bằng header hoặc cookie jar options, nhưng raw `Cookie` và `Set-Cookie` chứa session IDs phải được bảo vệ. **Không dump cookie jar ra ticket**, không commit vào Git.
+Cookies can be passed via headers or cookie-jar options, yet raw `Cookie` and `Set-Cookie` headers carry session IDs and must be protected. **Never dump cookie jars into tickets** or commit them to Git.
 
-Nếu API dựa trên cookie session và ghi dữ liệu, server cần CSRF controls thích hợp. cURL **không thực thi browser CSRF/CORS policy như browser**, nên một POST thành công từ cURL không chứng minh browser cross-origin request an toàn.
+If an API relies on session cookies for state-changing requests, the server needs CSRF defenses. cURL **does not enforce browser CSRF/CORS policies**, so a working cURL POST does not prove cross-origin browser requests are safe.
 
-### 14.6. cURL không thực thi CORS
+### 14.6. cURL Does Not Enforce CORS
 
-Một browser có thể báo “blocked by CORS” trong khi:
+A browser may report "blocked by CORS" while:
 
 ```bash
 curl --silent --show-error \
@@ -1597,9 +1597,9 @@ curl --silent --show-error \
   'https://api.example.test/v1/orders/812'
 ```
 
-trả 200. Không phải mâu thuẫn: CORS là browser-enforced policy, cURL không áp dụng chính sách đó.
+returns `200`. That is no contradiction: CORS is a browser-enforced policy that cURL does not enforce.
 
-Để điều tra, mô phỏng **một preflight tương ứng** trong sandbox:
+To investigate, simulate a **corresponding preflight** in a sandbox:
 
 ```bash
 curl --request OPTIONS \
@@ -1612,7 +1612,7 @@ curl --request OPTIONS \
   'https://api.example.test/v1/orders/812'
 ```
 
-Kết quả mong đợi tùy CORS policy, có thể là:
+Depending on CORS policy, output might be:
 
 ```http
 HTTP/1.1 204 No Content
@@ -1623,15 +1623,15 @@ Vary: Origin
 
 ```
 
-**Lưu ý:** Lệnh cURL chỉ quan sát HTTP response của OPTIONS; nó không tái hiện toàn bộ browser CORS enforcement/cookie/credentials mode. Phải đối chiếu DevTools/Console của browser, actual GET có được gửi không và headers/cookies được expose thế nào.
+**Note:** cURL only observes the HTTP response to OPTIONS; it does not replicate full browser CORS enforcement, cookie rules, or credentials mode. Cross-check browser DevTools/Console, whether the actual GET was sent, and which headers/cookies were exposed.
 
-### 14.7. Preflight 204 không cấp quyền nghiệp vụ
+### 14.7. Preflight `204` Does Not Grant Business Authorization
 
-Nếu OPTIONS trả 204 với allow headers, đó chỉ là CORS response. GET/POST thật vẫn phải authentication/authorization/business validation. Không để origin controller bỏ kiểm tra quyền vì “CORS đã PASS”.
+An OPTIONS `204` with allow headers is solely a CORS check. The actual GET/POST still undergoes authentication, authorization, and business validation. Never skip origin authorization checks just because "CORS passed."
 
-### 14.8. Không log raw security fields
+### 14.8. Never Log Raw Security Fields
 
-Không chép nguyên:
+Never copy verbatim:
 
 ```text
 Authorization: Bearer <REAL_TOKEN>
@@ -1640,7 +1640,7 @@ Set-Cookie: __Host-session=<SESSION_ID>; Secure; HttpOnly
 Proxy-Authorization: Basic <SECRET>
 ```
 
-Có thể ghi:
+Instead record:
 
 ```json
 {
@@ -1653,11 +1653,11 @@ Có thể ghi:
 }
 ```
 
-Đây là event minh họa. Chỉ dùng safe reason codes từ authentication middleware/gateway tin cậy, không tự decode hoặc log credential.
+This is an illustrative event. Use only safe reason codes from trusted auth middleware/gateways; never decode or log credentials.
 
-## 15. Timeout, retry, rate limit và side effects
+## 15. Timeouts, Retries, Rate Limits, and Side Effects
 
-### 15.1. Connect timeout khác overall timeout
+### 15.1. Connect Timeout Differs from Overall Timeout
 
 ```bash
 curl --connect-timeout 2 \
@@ -1668,11 +1668,11 @@ curl --connect-timeout 2 \
   'https://api.example.test/v1/health'
 ```
 
-Nếu mất hơn 2 giây để kết nối, connect timeout có thể xảy ra. Nếu đã kết nối nhưng server chờ lâu hoặc body transfer dài vượt 10 giây, overall max-time có thể kích hoạt. **Cùng exit code 28**, cần phân pha bằng timings và exception messages/logs.
+If establishing the connection exceeds 2 seconds, connect timeout fires. If connected, yet server wait or body transfer exceeds 10 seconds, overall `max-time` fires. **Both yield exit code 28**, so inspect timings, stderr messages, and logs to identify the phase.
 
-### 15.2. --retry và phạm vi được phép
+### 15.2. `--retry` and Permitted Scope
 
-cURL có `--retry` cho một số tình huống được coi là transient theo cURL version/policy:
+cURL offers `--retry` for errors considered transient per cURL version/policy:
 
 ```bash
 curl --retry 2 \
@@ -1684,11 +1684,11 @@ curl --retry 2 \
   'https://api.example.test/v1/health'
 ```
 
-Lệnh trên chỉ minh họa một GET sandbox. Các flags `--retry-connrefused`, `--retry-all-errors` hoặc `--retry-max-time` thay đổi policy; **không bật `--retry-all-errors` cho POST payment/booking**.
+This illustrates a sandbox GET. Flags like `--retry-connrefused`, `--retry-all-errors`, and `--retry-max-time` alter policy; **never enable `--retry-all-errors` on payment or booking POSTs**.
 
-**HTTP method safe/idempotent semantics vẫn cần API contract cụ thể**. GET có thể retry bounded khi read operation đúng thiết kế; POST side effects có thể xảy ra dù response thất bại.
+**HTTP safe/idempotent semantics still require an explicit API contract.** Well-designed read GETs can use bounded retries; POST side effects can occur even when responses fail.
 
-### 15.3. Retry-After
+### 15.3. `Retry-After`
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -1697,20 +1697,20 @@ Content-Length: 0
 
 ```
 
-`Retry-After` có thể là **delay-seconds** hoặc **HTTP-date** theo HTTP grammar. Đọc đúng cú pháp, kết hợp với overall deadline và retry budget. Đừng đổi account/token để lách quota. Cũng không tự retry mọi `503` khi origin có thể đang overload và nhiều tầng cùng retry.
+`Retry-After` can be **delay-seconds** or an **HTTP-date** per HTTP grammar. Parse both syntaxes cleanly and respect overall deadlines and retry budgets. Never rotate accounts/tokens to evade quotas, nor blindly retry every `503` when overloaded upstreams face multi-layer retry storms.
 
-### 15.4. 504 không chứng minh POST chưa commit
+### 15.4. `504` Does Not Prove a POST Never Committed
 
 ```text
 Client POST /v1/payments -> 504 after 8s
 Origin may finish at 9s and commit.
 ```
 
-Nếu user muốn “thử lại thanh toán”, cần **idempotency key và business operation status lookup** theo contract. Một key mới trong retry có thể tạo operation mới; không gọi POST cURL lặp tùy tiện chỉ vì thấy 504.
+If a user wants to "retry payment," use an **idempotency key and business status lookup** per contract. Generating a fresh key on retry can create a second operation; never re-run mutating POST `curl` commands blindly just because you saw `504`.
 
-### 15.5. Stable Idempotency-Key theo API contract
+### 15.5. Stable `Idempotency-Key` Per API Contract
 
-Ví dụ minh họa request:
+Illustrative request:
 
 ```http
 POST /v1/sandbox/payments HTTP/1.1
@@ -1721,9 +1721,9 @@ Content-Type: application/json
 {"orderId":812,"amount":250000,"currency":"VND"}
 ```
 
-Đây là **header theo contract ứng dụng/provider**, không phải mọi server hỗ trợ tự động. Muốn retry an toàn cần server dedupe atomic, bound key tới logical operation/payload/user, kiểm tra authorization và lưu/tra trạng thái transaction. cURL không tự bổ sung những bảo đảm này.
+This is an **application/provider contract header**, not automatically supported by every server. Safe retries require atomic server-side deduplication, binding the key to logical operation/payload/user, authorization checks, and durable state lookup. cURL does not enforce those guarantees on its own.
 
-### 15.6. Tổng retries có thể nhân lên nhiều tầng
+### 15.6. Total Retries Multiply Across Layers
 
 ```text
 Client SDK:      up to 3 attempts
@@ -1732,13 +1732,13 @@ Downstream SDK:  up to 3 attempts per gateway attempt
 Upper bound in an aligned scenario: 3 × 3 × 3 = 27 calls
 ```
 
-27 là kịch bản biên khi mọi tầng dùng hết attempts, không phải số requests chắc chắn xảy ra. Thu **attempt count, retry reason, backoff, deadline, status sequence, idempotency key** thay vì chỉ nhìn request rate ở origin. Retry amplification có thể gây 429/503 dù số user không tăng.
+27 is the worst-case bound if every layer exhausts attempts, not the guaranteed call count on every request. Track **attempt counts, retry reasons, backoff, deadlines, status sequences, and idempotency keys** instead of watching only origin RPS. Retry amplification can trigger 429/503 outages without any increase in user traffic.
 
-### 15.7. Long-running streaming không phù hợp max-time quá ngắn
+### 15.7. Long-Running Streams Need Larger `max-time`
 
-Một `text/event-stream` có thể được thiết kế mở nhiều phút/giờ. `--max-time 10` sẽ dừng transfer sau 10 giây, không chứng minh server lỗi nếu stream vẫn hoạt động đúng contract. Phân biệt connect timeout, idle timeout, expected stream duration, heartbeats và cancellation.
+A `text/event-stream` may stay open for minutes or hours by design. `--max-time 10` aborts the transfer at 10 seconds without proving a server error if the stream is operating per contract. Distinguish connect timeouts, idle timeouts, expected stream lifetimes, heartbeats, and cancellations.
 
-### 15.8. --limit-rate chỉ giới hạn tốc độ transfer của client
+### 15.8. `--limit-rate` Throttles Only Client Transfer Speed
 
 ```bash
 curl --limit-rate 100K \
@@ -1747,107 +1747,107 @@ curl --limit-rate 100K \
   'https://files.example.test/v1/demo.bin'
 ```
 
-Lệnh giới hạn download/transfer speed từ phía client theo cURL behavior. Nếu TTFB và total thay đổi, đó có thể là **do cURL throttling tự đặt**, không phải production network issue. Không dùng kết quả đo với rate limiting flag để kết luận throughput server tự nhiên.
+This throttles cURL's own transfer speed. Any TTFB/total shifts reflect **self-imposed client throttling**, not production network issues. Never cite rate-limited runs as natural server throughput.
 
-### 15.9. Bảo vệ connection pool và body consumption
+### 15.9. Protect Connection Pools and Body Consumption
 
-Khi cURL đọc response body vào `/dev/null`, transfer vẫn có thể tiêu thụ bytes theo pipeline để hoàn tất theo policy. Trong Java/SDK khác, phải đọc hết hoặc close/cancel stream đúng để giải phóng tài nguyên/flow-control. Không chỉ nhận headers rồi bỏ dangling streams trong một client load test.
+When cURL discards bodies to `/dev/null`, transfers still drain bytes per protocol rules. In Java or other SDKs, fully consume or explicitly close/cancel response streams to free resources and flow-control windows—never leave dangling streams after reading headers in load tests.
 
-## 16. Bảng chẩn đoán nhanh từ output cURL
+## 16. Quick Diagnostic Tables from cURL Output
 
-### 16.1. Trước khi có HTTP response
+### 16.1. Before Any HTTP Response
 
-| Output hoặc triệu chứng | Lớp nghi vấn đầu tiên | Bằng chứng thu tiếp | Điều chưa được chứng minh |
+| Output or symptom | First suspect layer | Next evidence | What is NOT yet proven |
 |---|---|---|---|
-| `curl: (6) Could not resolve host` | DNS/hostname/proxy DNS | URL host, resolver, zone, proxy env | Origin trả 500 |
-| `curl: (7) Failed to connect` | Connect/port/firewall/LB | IP/port, connect timing, listener/route | Token sai |
-| `curl: (28) Operation timed out` | Deadline ở một trong nhiều pha | Mốc DNS/connect/TLS/TTFB/body, request ID | HTTP 504 nhất định được nhận |
-| `curl: (35) SSL connect error` | TLS/ALPN/peer | TLS error category, SNI, supported versions | JSON parser lỗi |
-| `curl: (60) certificate problem` | Trust/PKI/hostname | Certificate SAN/chain, clock, approved CA | Có thể tắt verification an toàn |
-| `HTTP=000` | cURL không có valid final HTTP response code | cURL exit/status, stderr, phase | Server gửi HTTP 000 |
-| CONNECT `407` | Proxy auth | Proxy-Authenticate, proxy account policy | Origin Bearer token hết hạn |
-| QUIC handshake fail | HTTP/3/QUIC/UDP/TLS | Actual protocol, QUIC errors, fallback path | Origin trả HTTP 503 |
-| H2 stream reset trước headers | H2 stream/intermediary | RST_STREAM code, GOAWAY, gateway logs | Có HTTP status 500 |
+| `curl: (6) Could not resolve host` | DNS/hostname/proxy DNS | URL host, resolver, zone, proxy env | Origin returned 500 |
+| `curl: (7) Failed to connect` | Connect/port/firewall/LB | IP/port, connect timing, listener/route | Invalid token |
+| `curl: (28) Operation timed out` | Deadline in one of several phases | DNS/connect/TLS/TTFB/body milestones, request ID | HTTP 504 was received |
+| `curl: (35) SSL connect error` | TLS/ALPN/peer | TLS error category, SNI, supported versions | JSON parser broken |
+| `curl: (60) certificate problem` | Trust/PKI/hostname | Certificate SAN/chain, clock, approved CA | Safe to disable verification |
+| `HTTP=000` | cURL received no valid final HTTP code | cURL exit/status, stderr, phase | Server sent HTTP 000 |
+| CONNECT `407` | Proxy auth | `Proxy-Authenticate`, proxy account policy | Origin Bearer token expired |
+| QUIC handshake fail | HTTP/3/QUIC/UDP/TLS | Actual protocol, QUIC errors, fallback path | Origin returned HTTP 503 |
+| H2 stream reset before headers | H2 stream/intermediary | `RST_STREAM` code, GOAWAY, gateway logs | HTTP status 500 occurred |
 
-**Cách diễn giải:** nếu cURL báo exit 28, đừng ghi trong incident là “server returned 504” nếu `%{http_code}` không cho thấy 504. Một **HTTP 504** khác một **client timeout**.
+**Interpretation rule:** when cURL exits with 28, never write "server returned 504" in an incident unless `%{http_code}` actually showed 504. An **HTTP 504** differs from a **client timeout**.
 
-### 16.2. Có HTTP 3xx/4xx
+### 16.2. HTTP 3xx/4xx Received
 
-| Output | Lớp nghi vấn | Bằng chứng nên xem |
+| Output | Suspect layer | Evidence to inspect |
 |---|---|---|
-| `301/302/307/308` | Redirect/origin/gateway | Location, method, host/scheme, chain, auth forwarding |
-| `401` | Authentication | WWW-Authenticate, safe validator reason, issuer/audience |
-| `403` | Authorization/WAF/policy | Response emitter, rule decision, tenant/owner scope an toàn |
-| `404` | Routing/not found/masked privacy | Actual route, resource visibility; không lộ owner |
-| `405` | Method contract | Method và Allow |
-| `406` | Content negotiation | Accept, supported representations |
-| `407` | Forward proxy authentication | Proxy-Authenticate và CONNECT |
-| `408` | Server timeout receiving request | Request upload timing, framing, read deadline |
+| `301/302/307/308` | Redirect/origin/gateway | `Location`, method, host/scheme, chain, auth forwarding |
+| `401` | Authentication | `WWW-Authenticate`, safe validator reason, issuer/audience |
+| `403` | Authorization/WAF/policy | Response emitter, rule decision, safe tenant/owner scope |
+| `404` | Routing/not found/privacy masking | Actual route, resource visibility; do not expose owner |
+| `405` | Method contract | Method and `Allow` |
+| `406` | Content negotiation | `Accept`, supported representations |
+| `407` | Forward proxy authentication | `Proxy-Authenticate` and CONNECT |
+| `408` | Server timeout reading request | Upload timing, framing, read deadline |
 | `409` | Business state | Version/state transition/reason code |
-| `412` | Preconditions | If-Match/ETag, resource version |
+| `412` | Preconditions | `If-Match`/ETag, resource version |
 | `413` | Content/body size policy | Upload bytes, ingress limits |
-| `415` | Media type/content coding | Content-Type/Content-Encoding |
-| `416` | Range | Range/Content-Range/current length |
-| `421` | Misdirected Request | Host/:authority, SNI, connection reuse |
+| `415` | Media type/content coding | `Content-Type`/`Content-Encoding` |
+| `416` | Range | `Range`/`Content-Range`/current length |
+| `421` | Misdirected Request | `Host`/`:authority`, SNI, connection reuse |
 | `422` | Semantic validation | Field/business rules |
 | `425` | Early data/replay protection | TLS early data, method/replay policy |
-| `428` | Precondition policy | Required If-Match/If-Unmodified-Since |
-| `429` | Throttling/rate limit | Retry-After, attempts, quota key an toàn |
-| `431` | Headers quá lớn | Header counts/sizes, cookies/token bloat (không raw values) |
+| `428` | Precondition policy | Required `If-Match`/`If-Unmodified-Since` |
+| `429` | Throttling/rate limit | `Retry-After`, attempts, safe quota key |
+| `431` | Headers too large | Header counts/sizes, cookies/token bloat (no raw values) |
 
-**Không dùng HTTP status làm chứng cứ độc lập xác định response emitter.** Một `403` có thể do WAF, origin auth policy hoặc proxy policy. Tham chiếu trusted logs và request ID.
+**Never treat HTTP status alone as proof of response emitter.** A `403` can come from WAF, origin auth, or proxy policy. Cross-check trusted logs and request IDs.
 
-### 16.3. HTTP 5xx và trạng thái intermediaries
+### 16.3. HTTP 5xx and Intermediary Statuses
 
-| Status/triệu chứng | Giả thuyết đáng ưu tiên | Bằng chứng |
+| Status / symptom | Priority hypothesis | Evidence |
 |---|---|---|
-| `500 Internal Server Error` | Exception app/framework/dependency | Safe exception category, origin span, request ID |
-| `501 Not Implemented` | Server không hỗ trợ functionality | Method/protocol capability |
-| `502 Bad Gateway` | Gateway không nhận upstream response hợp lệ | Upstream connect/reset/parser errors |
-| `503 Service Unavailable` | Overload, maintenance, admission control, dependency | Retry-After, pool/queue/circuit breaker |
-| `504 Gateway Timeout` | Gateway chờ upstream quá deadline | Gateway timeout, origin completion, dependency spans |
-| Non-standard `499` trong proxy log | Proxy/vendor convention thường liên quan client close | Vendor semantics, client timeout/cancel |
-| Vendor `52x` | Provider-specific error | Vendor documentation và edge diagnostics |
+| `500 Internal Server Error` | App/framework/dependency exception | Safe exception category, origin span, request ID |
+| `501 Not Implemented` | Server lacks requested feature | Method/protocol capability |
+| `502 Bad Gateway` | Gateway received invalid upstream response | Upstream connect/reset/parser errors |
+| `503 Service Unavailable` | Overload, maintenance, admission control, dependency | `Retry-After`, pool/queue/circuit breaker |
+| `504 Gateway Timeout` | Gateway timed out waiting on upstream | Gateway timeout, origin completion, dependency spans |
+| Non-standard `499` in proxy logs | Proxy/vendor convention typically tied to client close | Vendor semantics, client timeout/cancel |
+| Vendor `52x` | Provider-specific error | Vendor documentation and edge diagnostics |
 
-Các mã vendor không có semantics chung của RFC 9110; không mô tả là status origin đã phát nếu chúng chỉ ở gateway log.
+Vendor-specific codes lack universal RFC 9110 semantics; never describe them as origin-emitted HTTP statuses if they appear only in gateway logs.
 
-### 16.4. HTTP 2xx nhưng ứng dụng vẫn lỗi
+### 16.4. HTTP 2xx Yet Application Still Errors
 
-| Triệu chứng | Giả thuyết | Bằng chứng |
+| Symptom | Hypothesis | Evidence |
 |---|---|---|
-| `200` + JSON parse EOF | Body bị cắt, invalid JSON hoặc codec sai | Content-Length, Content-Encoding, bytes, stream completion |
-| `200` + HTML login page | Followed redirect/SSO/cookie session | Final Content-Type, redirect chain, auth flow |
-| `200` + business `PENDING` | Workflow còn chạy | Job/business status endpoint |
-| `201` + Location | Resource được tạo | Location đã lọc, auth/permissions cho GET tiếp |
-| `202` + job QUEUED | Async accepted | Job/queue state; chưa khẳng định done |
-| `204` + client parse JSON | Client hiểu sai bodyless status | Status trước parse |
-| `206` + file corrupt khi resume | Range/coding/validator mismatch | Content-Range, ETag, stored bytes |
-| `304` + no JSON body | Đúng HTTP revalidation semantics | Stored representation, ETag/cache key |
-| HEAD `200` + no body | Đúng HTTP HEAD semantics | Method và headers |
-| `200` + data stale | Cache/replica/client state | Age/Cache-Control/ETag, cache hit, origin version |
+| `200` + JSON parse EOF | Truncated body, invalid JSON, or wrong codec | `Content-Length`, `Content-Encoding`, bytes, stream completion |
+| `200` + HTML login page | Followed redirect/SSO/cookie session | Final `Content-Type`, redirect chain, auth flow |
+| `200` + business `PENDING` | Workflow still running | Job/business status endpoint |
+| `201` + `Location` | Resource created | Filtered `Location`, auth/permissions for follow-up GET |
+| `202` + job `QUEUED` | Async accepted | Job/queue state; do not assume completion |
+| `204` + client parses JSON | Client mishandles bodyless status | Status checked before parse |
+| `206` + corrupt file on resume | Range/coding/validator mismatch | `Content-Range`, ETag, stored bytes |
+| `304` + no JSON body | Valid HTTP revalidation semantics | Stored representation, ETag/cache key |
+| HEAD `200` + no body | Valid HTTP HEAD semantics | Method and headers |
+| `200` + stale data | Cache/replica/client state | `Age`/`Cache-Control`/ETag, cache hit, origin version |
 
-### 16.5. Timing triage
+### 16.5. Timing Triage
 
-| Dữ liệu cURL | Giả thuyết | Bằng chứng phân biệt |
+| cURL data | Hypothesis | Distinguishing evidence |
 |---|---|---|
-| time_namelookup rất cao | DNS/resolver | DNS answer/zone/proxy selection |
-| time_connect cao | TCP route/target | IP/port/firewall/LB metrics |
-| time_appconnect cao | TLS/proxy handshake | SNI/ALPN/certificate/proxy logs |
-| time_starttransfer cao | Request/upload, gateway queue, origin/dependency wait | Gateway ingress/upstream spans và request body size |
-| time_total cao nhưng TTFB thấp | Body transfer/streaming/backpressure | Bytes, encoded/decoded size, stream status |
-| only p99 cao, sample cURL nhanh | Tail issues/zone/route/version | Histograms, traces lỗi, controlled samples |
-| time_redirect lớn | Redirect chain overhead | Number of hops, sanitized Location, DNS/TLS per origin |
-| time_appconnect=0 trên reused connection | Không mở TLS handshake mới | Connection reuse metadata; không tự nói plaintext |
+| Very high `time_namelookup` | DNS/resolver | DNS answer/zone/proxy selection |
+| High `time_connect` | TCP route/target | IP/port/firewall/LB metrics |
+| High `time_appconnect` | TLS/proxy handshake | SNI/ALPN/certificate/proxy logs |
+| High `time_starttransfer` | Request/upload, gateway queue, origin/dependency wait | Gateway ingress/upstream spans and request body size |
+| High `time_total` with low TTFB | Body transfer/streaming/backpressure | Bytes, encoded/decoded size, stream status |
+| Only p99 high, cURL sample fast | Tail issues/zone/route/version | Histograms, error traces, controlled samples |
+| Large `time_redirect` | Redirect chain overhead | Hop count, sanitized `Location`, per-origin DNS/TLS |
+| `time_appconnect=0` on reused connection | No fresh TLS handshake | Connection reuse metadata; does not imply plaintext |
 
-### 16.6. Ranh giới của bảng triage
+### 16.6. Limits of Triage Tables
 
-Mỗi dòng là **giả thuyết để kiểm tra**, không phải kết luận. Nếu `TTFB=8s`, phần lớn delay có thể ở CDN queue hoặc upstream chứ không nhất thiết database. Nếu `200` với JSON lỗi, có thể client đã nhận body HTML sau redirect. Cần **trước–sau, request ID, headers, status và scope ảnh hưởng**.
+Every row is a **hypothesis to test**, not a verdict. With `TTFB=8s`, most delay may sit in a CDN queue or upstream rather than a database. With `200` and bad JSON, the client may have received HTML after a redirect. Always collect **before–after context, request IDs, headers, status, and impact scope**.
 
-## 17. Runbook thu thập bằng chứng với cURL
+## 17. Evidence-Collection Runbook with cURL
 
-### Bước 1 — Xác định một request mẫu an toàn
+### Step 1 — Define a Safe Sample Request
 
-Chọn sandbox GET/HEAD hoặc endpoint không thay đổi dữ liệu được cho phép:
+Pick an authorized sandbox GET/HEAD or non-mutating endpoint:
 
 ```text
 Environment: staging
@@ -1856,20 +1856,20 @@ Route: /v1/orders/{orderId}
 Origin: https://api.example.test
 Time (UTC): 2026-11-29T10:00:00Z
 User impact: only order summary retrieval
-Request ID: req-2c91, nếu đã có
+Request ID: req-2c91, if already known
 ```
 
-Không ghi full URL/query chứa token hoặc order ID thật trong ticket nếu không cần.
+Omit full URLs/queries carrying tokens or real order IDs from tickets when unnecessary.
 
-### Bước 2 — Kiểm tra cURL version và proxy environment
+### Step 2 — Check cURL Version and Proxy Environment
 
 ```bash
 curl --version
 ```
 
-Ghi binary version/features, OS/shell, HTTP2/3 codec support và proxy selector theo dữ liệu được phép. Không dump environment variables chứa proxy password, API key, client secret.
+Record binary version/features, OS/shell, HTTP2/3 codec support, and proxy selector within allowed boundaries. Never dump environment variables containing proxy passwords, API keys, or client secrets.
 
-### Bước 3 — Chạy phép đo status và timing không in body
+### Step 3 — Measure Status and Timing Without Printing Body
 
 ```bash
 curl --connect-timeout 3 --max-time 12 \
@@ -1879,9 +1879,9 @@ curl --connect-timeout 3 --max-time 12 \
   'https://api.example.test/v1/health'
 ```
 
-Ghi exit code riêng ngay sau lệnh. Nếu không có response, ưu tiên DNS/connect/TLS/proxy theo error category.
+Capture the exit code immediately afterward. If no HTTP response arrived, prioritize DNS/connect/TLS/proxy based on error category.
 
-### Bước 4 — Chỉ khi cần mới xem headers
+### Step 4 — Inspect Headers Only When Needed
 
 ```bash
 curl --dump-header - \
@@ -1891,28 +1891,28 @@ curl --dump-header - \
   'https://api.example.test/v1/health'
 ```
 
-Chỉ chép **allowlisted headers**: status, Content-Type/Encoding/Length (không cần raw values khi nhạy cảm), Location đã lọc, Cache-Control/Age/ETag, Retry-After và request ID đã validate.
+Record only **allowlisted headers**: status, Content-Type/Encoding/Length (omit sensitive values), filtered `Location`, `Cache-Control`/`Age`/`ETag`, `Retry-After`, and validated request IDs.
 
-### Bước 5 — Tách redirect/authorization/cache
+### Step 5 — Separate Redirects, Authorization, and Caching
 
-Nếu nhận 301/302:
+If receiving `301`/`302`:
 
-- Đọc hop đầu và Location.
-- Nếu cần, bật `--location --max-redirs 5` trên sandbox.
-- Quan sát method, status/content type và origin cuối.
+- Read the first hop and `Location`.
+- If needed, test `--location --max-redirs 5` in a sandbox.
+- Check method, final status/content type, and final origin.
 
-Nếu nhận 401/403:
+If receiving `401`/`403`:
 
-- Kiểm tra challenge/policy reason code an toàn.
-- Không paste token vào verbose/ticket.
+- Check safe challenge/policy reason codes.
+- Never paste tokens into verbose output or tickets.
 
-Nếu nhận 304/200 cũ:
+If receiving `304`/stale `200`:
 
-- Kiểm tra validators, `Vary`, cache status, origin version.
+- Check validators, `Vary`, cache status, and origin version.
 
-### Bước 6 — Tách protocol và content coding
+### Step 6 — Isolate Protocol and Content Coding
 
-Khi lỗi chỉ xảy ra ở một client:
+When failures affect only one client:
 
 ```text
 Try safely:
@@ -1927,20 +1927,20 @@ Record:
   transfer completion
 ```
 
-Không xem một phép so sánh h1/h2 với khác cache path là bằng chứng codec bug chắc chắn. Giữ payload, status, auth state và network path càng tương đồng càng tốt.
+Do not treat comparing h1 vs h2 across different cache paths as proof of a codec bug. Keep payload, status, auth state, and network path as comparable as possible.
 
-### Bước 7 — Đối chiếu gateway, origin và downstream
+### Step 7 — Correlate Gateway, Origin, and Downstream
 
-Từ request ID/time/route:
+Using request ID/timestamp/route:
 
 - Gateway: ingress status, upstream status/duration/attempts, response source.
-- Origin: handler log, safe exception/business code, response completion.
-- Downstream: DB pool/slow query/circuit breaker, queue.
+- Origin: handler logs, safe exception/business codes, response completion.
+- Downstream: DB pool/slow queries/circuit breakers, queues.
 - Client: actual status/exit code, headers, bytes/timings.
 
-Không tự nói “origin không nhận request” chỉ vì thiếu trace — có thể sampling/propagation/log ingestion gaps.
+Never claim "origin never received the request" solely from a missing trace—sampling, propagation, or log-ingestion gaps may be responsible.
 
-### Bước 8 — Viết kết luận theo mức bằng chứng
+### Step 8 — Write Conclusions Aligned to Evidence Level
 
 ```text
 Observed:
@@ -1959,27 +1959,27 @@ Next action:
   Do not retry POST payment based on this GET sample
 ```
 
-Đừng báo “database down” khi mới đo gateway 504. Một kết luận chưa đủ dữ liệu vẫn có giá trị nếu nêu đúng **đã thấy gì, chưa thấy gì, kiểm tra tiếp ở đâu**.
+Never announce "database down" when you have only observed gateway 504. An incomplete conclusion is valuable when it states **what is observed, what remains unknown, and where to look next**.
 
-### Bước 9 — Kiểm chứng sau thay đổi
+### Step 9 — Verify After Changes
 
-Sau khi sửa, kiểm tra trên:
+After applying a fix, test across:
 
-- Cùng method/route và một sample lỗi cũ có kiểm soát.
-- Client/cURL versions khác nhau.
-- HTTP/1.1, HTTP/2 và HTTP/3 khi có hỗ trợ/ý nghĩa.
-- Cache hit/miss và redirects.
-- 401/403/409/415/429 cases ở môi trường test.
-- Body completion và content negotiation.
-- Error rate/p95/p99 và attempt counts theo metrics.
+- Same method/route and controlled reproduction of the prior failing sample.
+- Different client/cURL versions.
+- HTTP/1.1, HTTP/2, and HTTP/3 where supported/applicable.
+- Cache hit/miss and redirects.
+- `401`/`403`/`409`/`415`/`429` test cases.
+- Body completion and content negotiation.
+- Error rates, p95/p99, and attempt counts in metrics.
 
-**Một cURL sample 200 không chứng minh toàn bộ incident đã khắc phục**, đặc biệt khi lỗi chỉ ở một zone/tenant/client hoặc ở tail latency.
+**A single `200` cURL sample does not prove an incident is resolved**, especially for zone-, tenant-, client-, or tail-latency-specific issues.
 
-## 18. Mười ca điều tra tích hợp bằng cURL
+## 18. Ten Integrated Diagnostic Cases Using cURL
 
-### Ca 1 — API trả 200 nhưng trình duyệt báo lỗi
+### Case 1 — API Returns 200 Yet Browser Errors
 
-**Quan sát:**
+**Observed:**
 
 ```text
 curl GET -> HTTP 200, JSON body
@@ -1987,11 +1987,13 @@ Browser fetch -> TypeError: Failed to fetch
 Browser Network: OPTIONS preflight 401
 ```
 
-**Giả thuyết đúng hướng:** browser CORS preflight bị chặn trước actual GET. cURL không thực thi CORS. **Bằng chứng:** OPTIONS status/allow headers, Origin, actual GET có được gửi không, gateway policies.
+**Likely hypothesis:** browser CORS preflight was blocked before the actual GET. cURL does not enforce CORS. **Evidence:** OPTIONS status/allow headers, `Origin`, whether actual GET fired, gateway policies.
 
-**Không nên làm:** refresh Bearer token của GET hoặc đổi JSON serializer trước khi kiểm tra preflight.
+**Do not:** refresh GET's Bearer token or rewrite the JSON serializer before fixing preflight.
 
-### Ca 2 — HTTP 200 nhưng SDK báo Unexpected end of JSON
+### Case 2 — HTTP 200 Yet SDK Reports Unexpected End of JSON
+
+**Observed:**
 
 ```text
 HTTP headers received: 200
@@ -2000,11 +2002,11 @@ Downloaded: 1200 bytes
 curl exit: transfer/receive error
 ```
 
-**Giả thuyết:** body bị cắt do connection/stream close trước khi nhận đủ. **Bằng chứng:** declared/received bytes, origin flush, gateway reset/timeout, Content-Encoding.
+**Hypothesis:** body truncated due to premature connection/stream close. **Evidence:** declared vs received bytes, origin flush, gateway resets/timeouts, `Content-Encoding`.
 
-**Không nên làm:** khẳng định JSON schema sai chỉ từ message của parser.
+**Do not:** claim the JSON schema is invalid based solely on the parser error message.
 
-### Ca 3 — 200 là trang login, không phải API JSON
+### Case 3 — 200 Is a Login Page, Not Order JSON
 
 ```text
 GET /v1/orders/812 -> 302 /login
@@ -2012,11 +2014,11 @@ GET /v1/orders/812 -> 302 /login
 Client JSON parser fails
 ```
 
-**Giả thuyết:** session/login redirect. **Bằng chứng:** Location từng hop, final Content-Type, cookie presence an toàn, redirect count.
+**Hypothesis:** session/login redirect. **Evidence:** `Location` per hop, final `Content-Type`, safe cookie presence, redirect count.
 
-**Không nên làm:** coi final 200 là order success.
+**Do not:** treat final 200 as Order API success.
 
-### Ca 4 — curl exit 28 và HTTP=000
+### Case 4 — `curl` Exit 28 and `HTTP=000`
 
 ```text
 curl exit: 28
@@ -2024,22 +2026,22 @@ http_code: 000
 time_connect: unknown or not completed
 ```
 
-**Giả thuyết:** transport deadline, có thể DNS/connect/TLS/request wait. **Bằng chứng:** phase timings, DNS/proxy selection, stderr và gateway ingress logs.
+**Hypothesis:** transport deadline, potentially DNS/connect/TLS/request wait. **Evidence:** phase timings, DNS/proxy selection, stderr, gateway ingress logs.
 
-**Không nên làm:** viết “server returned HTTP 504” khi không có HTTP response đó.
+**Do not:** write "server returned HTTP 504" when no such HTTP response existed.
 
-### Ca 5 — Proxy 407 nhưng origin health check vẫn tốt
+### Case 5 — Proxy 407 While Origin Health Check Passes
 
 ```text
 curl via corporate proxy: CONNECT -> 407
 Direct sandbox network: GET -> 200
 ```
 
-**Giả thuyết:** proxy authentication/routing policy. **Bằng chứng:** proxy hostname/port, Proxy-Authenticate scheme, egress account status.
+**Hypothesis:** proxy authentication/routing policy. **Evidence:** proxy hostname/port, `Proxy-Authenticate` scheme, egress account state.
 
-**Không nên làm:** đưa API Bearer token vào Proxy-Authorization.
+**Do not:** put the origin API Bearer token into `Proxy-Authorization`.
 
-### Ca 6 — CDN trả dữ liệu cũ
+### Case 6 — CDN Serves Stale Data
 
 ```text
 Client response: 200, Age 55, ETag "v7"
@@ -2047,11 +2049,11 @@ Origin latest representation: ETag "v8"
 Cache hit observed at edge
 ```
 
-**Giả thuyết:** cache freshness/invalidation/variant selection. **Bằng chứng:** Cache-Control/Vary/cache key, origin version, edge logs.
+**Hypothesis:** cache freshness/invalidation/variant selection. **Evidence:** `Cache-Control`/`Vary`/cache key, origin version, edge logs.
 
-**Không nên làm:** quy lỗi database transaction khi origin đã có v8.
+**Do not:** blame database transactions when the origin already serves v8.
 
-### Ca 7 — HTTP/2 yêu cầu nhưng actual 1.1
+### Case 7 — HTTP/2 Requested Yet Actual Is 1.1
 
 ```text
 curl --http2 ...
@@ -2059,11 +2061,11 @@ write-out actual=1.1
 Corporate proxy selected
 ```
 
-**Giả thuyết:** negotiation/fallback/proxy path. **Bằng chứng:** `curl --version`, ALPN, proxy config, actual response version.
+**Hypothesis:** negotiation/fallback/proxy path. **Evidence:** `curl --version`, ALPN, proxy config, actual response version.
 
-**Không nên làm:** kết luận attack/downgrade mà chưa có chứng cứ.
+**Do not:** claim an attack or downgrade without evidence.
 
-### Ca 8 — 429 tăng do retry amplification
+### Case 8 — 429 Spikes Due to Retry Amplification
 
 ```text
 User traffic stable
@@ -2072,11 +2074,11 @@ Gateway requests per operation triple
 429 rises
 ```
 
-**Giả thuyết:** retries khuếch đại tải; POST có nguy cơ duplicate side effects. **Bằng chứng:** attempts per operation, idempotency keys, Retry-After, rate-limit logs.
+**Hypothesis:** retries amplify load; POSTs risk duplicate side effects. **Evidence:** attempts per operation, idempotency keys, `Retry-After`, rate-limit logs.
 
-**Không nên làm:** xoay API keys để vượt quota hoặc tăng retry hơn nữa.
+**Do not:** rotate API keys to bypass quotas or increase retries further.
 
-### Ca 9 — 504 của gateway nhưng origin commit
+### Case 9 — Gateway 504 While Origin Committed
 
 ```text
 Client POST payment -> HTTP 504 at 8s
@@ -2084,11 +2086,11 @@ Origin transaction commits at 9s
 Client wants to POST again
 ```
 
-**Giả thuyết được xác nhận bởi dữ liệu ca:** gateway deadline ngắn hơn origin work, business outcome **đã commit** dù client nhận 504.
+**Hypothesis confirmed by case data:** gateway deadline is shorter than origin processing; business outcome **already committed** despite client receiving 504.
 
-**Hành động:** reconciliation/status lookup, stable idempotency key theo contract; không tự gửi lại POST với key mới.
+**Action:** reconciliation/status lookup and stable idempotency key per contract; never resend POST with a fresh key.
 
-### Ca 10 — Gzip chỉ lỗi ở một client
+### Case 10 — Gzip Fails on Only One Client
 
 ```text
 Browser GET -> Content-Encoding br, parsed JSON OK
@@ -2096,51 +2098,51 @@ Java GET -> Content-Encoding br, JSON parser sees binary
 curl --compressed GET -> readable body
 ```
 
-**Giả thuyết:** browser/cURL có auto-decompression mà Java path chưa có decoder tương ứng; cũng có thể các clients nhận variants/caches khác nhau.
+**Hypothesis:** browser/cURL auto-decompresses while the Java path lacks a matching decoder; or clients received different variants/caches.
 
-**Bằng chứng:** actual Accept-Encoding/Content-Encoding per client, SDK decoder config, compressed/decoded bytes, cache status, stream completion.
+**Evidence:** actual `Accept-Encoding`/`Content-Encoding` per client, SDK decoder config, compressed/decoded bytes, cache status, stream completion.
 
-**Không nên làm:** tắt TLS, thay JSON schema hoặc mặc định server sai khi chưa xác minh decoding boundary.
+**Do not:** disable TLS, alter JSON schemas, or blame the server before checking decoding boundaries.
 
-## 19. Bài tập thực hành có đáp án: đọc đúng cURL và HTTP
+## 19. Practice Exercises with Answers: Reading cURL and HTTP Accurately
 
-Mỗi bài yêu cầu mô tả **đã biết**, **chưa biết**, và **lệnh hoặc dữ liệu cần thu thêm**. Các lệnh/URL ví dụ chỉ dùng cho sandbox; không thực hiện request thay đổi dữ liệu ngoài phạm vi được phép.
+Each exercise asks you to state **what is known**, **what is unknown**, and **which command or data to collect next**. Example commands and URLs are for sandboxes only; never send mutating requests outside authorized scopes.
 
-### A — Xem HTTP status mà không in body
+### A — Check HTTP Status Without Printing Body
 
-**Yêu cầu:** Với `GET https://api.example.test/v1/health`, viết lệnh cURL in status và bỏ body.
+**Task:** For `GET https://api.example.test/v1/health`, write a cURL command printing status and discarding the body.
 
-### B — HEAD hay GET?
+### B — HEAD or GET?
 
 ```bash
 curl -I 'https://api.example.test/v1/orders/812'
 ```
 
-**Hỏi:** Lệnh này có gửi GET rồi bỏ body không? Nếu server trả 405 có chứng minh GET cũng 405 không?
+**Question:** Does this send GET and discard the body? If the server returns 405, does that prove GET also returns 405?
 
-### C — Headers của GET
+### C — Headers of a GET
 
-**Yêu cầu:** Muốn xem response headers của **GET**, không in body, có thể dùng tổ hợp nào thay vì `-I`?
+**Task:** To view response headers of a **GET** without printing the body, which option combination replaces `-I`?
 
-### D — Status và exit code
+### D — Status and Exit Code
 
 ```text
 http_code=404
 curl_exit=0
 ```
 
-**Hỏi:** Có mâu thuẫn không? Làm thế nào để script coi HTTP 4xx/5xx là nonzero exit?
+**Question:** Is this contradictory? How do you make scripts exit non-zero on HTTP 4xx/5xx?
 
-### E — HTTP=000 và exit 6
+### E — `HTTP=000` and Exit 6
 
 ```text
 http_code=000
 curl_exit=6
 ```
 
-**Hỏi:** Server có trả HTTP 000 không? Cần kiểm tra lớp nào?
+**Question:** Did the server return HTTP 000? Which layer must be checked?
 
-### F — HTTP=000 và exit 28
+### F — `HTTP=000` and Exit 28
 
 ```text
 http_code=000
@@ -2148,9 +2150,9 @@ curl_exit=28
 time_total=10.000
 ```
 
-**Hỏi:** Có thể kết luận HTTP 504 chưa?
+**Question:** Can we conclude HTTP 504 occurred?
 
-### G — 200 sau fail-with-body?
+### G — 200 After `--fail-with-body`?
 
 ```bash
 curl --fail-with-body \
@@ -2159,15 +2161,15 @@ curl --fail-with-body \
   'https://api.example.test/v1/health'
 ```
 
-**Hỏi:** Option nào quyết định exit code khi HTTP >= 400? Có nhất thiết in body lỗi không?
+**Question:** Which option controls the exit code on HTTP >= 400? Must the error body be printed to screen?
 
-### H — -v có an toàn?
+### H — Is `-v` Safe?
 
-**Tình huống:** Support yêu cầu gửi raw `curl -v` output kèm Bearer token thật.
+**Scenario:** Support asks for raw `curl -v` output for a request carrying a real Bearer token.
 
-**Hỏi:** Có nên làm không? Thu gì thay thế?
+**Question:** Should you send it? What should you collect instead?
 
-### I — Accept vs Content-Type
+### I — `Accept` vs. `Content-Type`
 
 ```http
 GET /orders/812 HTTP/1.1
@@ -2177,27 +2179,27 @@ HTTP/1.1 403 Forbidden
 Content-Type: text/html
 ```
 
-**Hỏi:** Có nên parse body như JSON chỉ vì Accept?
+**Question:** Should the body be parsed as JSON solely because `Accept` asked for JSON?
 
-### J — 204 No Content
+### J — `204 No Content`
 
 ```text
 POST /orders/812/cancel -> 204
 Client calls JSON parser and reports EOF.
 ```
 
-**Hỏi:** Lỗi ở phía HTTP server hay client response handling?
+**Question:** Is the bug on the HTTP server or in client response handling?
 
-### K — 304 Not Modified
+### K — `304 Not Modified`
 
 ```http
 HTTP/1.1 304 Not Modified
 ETag: "catalog-v7"
 ```
 
-**Hỏi:** cURL có phải hiển thị JSON body không?
+**Question:** Should cURL print a JSON body here?
 
-### L — 100 Continue rồi 201
+### L — `100 Continue` Followed by `201`
 
 ```http
 HTTP/1.1 100 Continue
@@ -2206,63 +2208,63 @@ HTTP/1.1 201 Created
 Location: /orders/813
 ```
 
-**Hỏi:** Response nào là final?
+**Question:** Which response is final?
 
-### M — Redirect 301
+### M — `301` Redirect
 
 ```text
 GET old.example.test -> 301 api.example.test
 ```
 
-**Yêu cầu:** Lệnh nào xem status **đầu tiên**? Lệnh nào follow và giới hạn redirects?
+**Task:** Which command inspects the **first** status? Which follows with a redirect cap?
 
-### N — Final 200 HTML login
+### N — Final `200` HTML Login
 
 ```text
 Initial API request: 302 /login
 Final after -L: 200 text/html
 ```
 
-**Hỏi:** Có thể kết luận API trả JSON thành công không?
+**Question:** Can we conclude the API succeeded in returning JSON?
 
-### O — Method sau redirect
+### O — Method After Redirect
 
-**Tình huống:** POST tạo payment nhận 307 tới một host khác.
+**Scenario:** A payment POST receives `307` to a different host.
 
-**Hỏi:** Có nên tự động follow và chuyển body/token không? Vì sao?
+**Question:** Should the client auto-follow and forward the body/token? Why or why not?
 
-### P — Gửi JSON body
+### P — Sending a JSON Body
 
-**Yêu cầu:** Khi dùng `--data '{"x":1}'`, cần đặt header nào để API hiểu JSON?
+**Task:** When using `--data '{"x":1}'`, which header is needed so the API parses it as JSON?
 
-### Q — --json có trên mọi cURL không?
+### Q — Is `--json` Available Everywhere?
 
-**Hỏi:** Muốn dùng `curl --json` thì cần kiểm tra gì trước?
+**Question:** Before relying on `curl --json`, what must you verify?
 
-### R — GET query tiếng Việt
+### R — Vietnamese GET Query
 
-**Yêu cầu:** Gọi route search với `q=Xin chào` mà không tự nối ký tự UTF-8/thô vào URL, dùng options nào?
+**Task:** Call the search route with `q=Xin chào` without appending raw UTF-8 characters manually to the URL; which options should you use?
 
-### S — Content-Length của tiếng Việt
+### S — `Content-Length` of Vietnamese Text
 
-**Tình huống:** Server gửi UTF-8 `Xin chào`.
+**Scenario:** Server sends UTF-8 `Xin chào`.
 
-**Hỏi:** Body dài bao nhiêu bytes và có thể lấy Java String.length() làm Content-Length không?
+**Question:** How many bytes is the body, and can Java `String.length()` serve as `Content-Length`?
 
-### T — Gzip response
+### T — Gzip Response
 
 ```text
 Content-Encoding: gzip
 Body looks binary when printed.
 ```
 
-**Hỏi:** Nên dùng option nào để cURL yêu cầu coding được hỗ trợ và tự decompress?
+**Question:** Which option lets cURL advertise supported codings and auto-decompress?
 
-### U — -H Accept-Encoding khác --compressed
+### U — `-H Accept-Encoding` vs. `--compressed`
 
-**Hỏi:** Nếu chỉ thêm `-H 'Accept-Encoding: gzip'`, có chắc cURL tự decompress body không?
+**Question:** If you only add `-H 'Accept-Encoding: gzip'`, does cURL necessarily auto-decompress the body?
 
-### V — time_starttransfer rất cao
+### V — Very High `time_starttransfer`
 
 ```text
 dns=0.010
@@ -2272,9 +2274,9 @@ ttfb=5.000
 total=5.050
 ```
 
-**Hỏi:** Có thể quy database chậm từ các số này không? Bằng chứng cần thêm?
+**Question:** Can we blame a slow database from these numbers alone? What evidence is missing?
 
-### W — time_total cao, TTFB thấp
+### W — High `time_total`, Low TTFB
 
 ```text
 ttfb=0.050
@@ -2282,26 +2284,26 @@ total=20.000
 Content-Type: text/event-stream
 ```
 
-**Hỏi:** Có thể đây là hành vi bình thường không?
+**Question:** Could this be normal behavior?
 
-### X — time_appconnect bằng 0
+### X — `time_appconnect` Equals 0
 
-**Tình huống:** Một GET trên connection reuse báo `time_appconnect=0`.
+**Scenario:** A GET over a reused connection reports `time_appconnect=0`.
 
-**Hỏi:** Có chứng minh request không dùng TLS không?
+**Question:** Does that prove the request did not use TLS?
 
-### Y — DNS vs connect timeout
+### Y — DNS vs. Connect Timeout
 
-**Yêu cầu:** Phân biệt exit 6 (DNS) với exit 7 (connect) bằng hai loại bằng chứng.
+**Task:** Distinguish exit 6 (DNS) from exit 7 (connect) using two pieces of evidence.
 
-### Z — TLS certificate error
+### Z — TLS Certificate Error
 
 ```text
 curl_exit=60
 Certificate hostname mismatch.
 ```
 
-**Hỏi:** Có nên dùng `-k`/`--insecure` như giải pháp không?
+**Question:** Should you use `-k`/`--insecure` as the fix?
 
 ### AA — Proxy CONNECT 407
 
@@ -2310,7 +2312,7 @@ http_connect=407
 http_code=000
 ```
 
-**Hỏi:** Lớp nào cần điều tra? Có nên refresh origin Bearer token không?
+**Question:** Which layer should you investigate? Should you refresh the origin Bearer token?
 
 ### AB — CONNECT 200, API 401
 
@@ -2319,31 +2321,31 @@ http_connect=200
 http_code=401
 ```
 
-**Hỏi:** 200 và 401 có mâu thuẫn không?
+**Question:** Do `200` and `401` contradict each other?
 
-### AC — HTTP/2 preference
+### AC — HTTP/2 Preference
 
 ```text
 curl --http2
 http_version=1.1
 ```
 
-**Hỏi:** Flag hay kết quả đo nào là bằng chứng actual protocol?
+**Question:** Which value—the flag or the measurement—is proof of actual protocol?
 
-### AD — HTTP/3 Alt-Svc
+### AD — HTTP/3 `Alt-Svc`
 
 ```http
 HTTP/1.1 200 OK
 Alt-Svc: h3=":443"
 ```
 
-**Hỏi:** Response hiện tại đã dùng HTTP/3 chưa?
+**Question:** Did this response already use HTTP/3?
 
-### AE — DevTools h3, origin log h1
+### AE — DevTools `h3`, Origin Log `h1`
 
-**Hỏi:** Có mâu thuẫn không, và cần đo versions ở đâu?
+**Question:** Is this contradictory, and where must versions be measured?
 
-### AF — HTTP/2 RST_STREAM sau 200
+### AF — HTTP/2 `RST_STREAM` After 200
 
 ```text
 :status=200
@@ -2351,13 +2353,13 @@ Received DATA=1000 bytes
 RST_STREAM before END_STREAM
 ```
 
-**Hỏi:** Ghi body completed=true được không?
+**Question:** Can you record `body completed=true`?
 
-### AG — HTTP/3 QUIC handshake failure
+### AG — HTTP/3 QUIC Handshake Failure
 
-**Hỏi:** Có thể dùng HTTP 503 làm status của failure khi chưa nhận `:status` không?
+**Question:** Can you use HTTP 503 as the failure status when no `:status` was received?
 
-### AH — Cache Age và ETag
+### AH — Cache `Age` and `ETag`
 
 ```http
 HTTP/1.1 200 OK
@@ -2365,13 +2367,13 @@ Age: 55
 ETag: "catalog-v7"
 ```
 
-**Hỏi:** Có thể kết luận origin vừa trả v7 không?
+**Question:** Can we conclude the origin just generated v7?
 
-### AI — Cache trả gzip sai variant
+### AI — Cache Serves Wrong Gzip Variant
 
-**Tình huống:** Client chỉ chấp nhận identity, CDN trả gzip bytes.
+**Scenario:** Client only accepts `identity`; CDN serves gzip bytes.
 
-**Hỏi:** Cần xem request/response headers và cache configuration nào?
+**Question:** Which request/response headers and cache configs must you inspect?
 
 ### AJ — Range
 
@@ -2379,51 +2381,51 @@ ETag: "catalog-v7"
 Range: bytes=0-999
 ```
 
-**Hỏi:** Status/headers nào phản ánh range thành công? Nếu out of range có thể nhận mã nào?
+**Question:** Which status/headers indicate a served range? What code may appear if out of range?
 
-### AK — 405 Method Not Allowed
+### AK — `405 Method Not Allowed`
 
 ```http
 HTTP/1.1 405 Method Not Allowed
 Allow: GET, HEAD
 ```
 
-**Hỏi:** `Allow` có cấp quyền GET cho mọi user không?
+**Question:** Does `Allow` grant GET permission to every user?
 
-### AL — 429 Retry-After
+### AL — `429 Retry-After`
 
 ```http
 HTTP/1.1 429 Too Many Requests
 Retry-After: 30
 ```
 
-**Hỏi:** Có nên đổi token và gọi lại ngay để vượt giới hạn không?
+**Question:** Should you switch tokens and retry immediately to bypass the limit?
 
-### AM — 504 payment
+### AM — `504` Payment
 
-**Tình huống:** Client POST payment nhận 504, origin có thể đã commit.
+**Scenario:** Client POST payment receives `504`, and the origin may have committed.
 
-**Hỏi:** Có được thử lại bằng key mới vô điều kiện không?
+**Question:** Can you unconditionally retry with a fresh key?
 
-### AN — CORS preflight và curl
+### AN — CORS Preflight and cURL
 
-**Tình huống:** cURL GET 200, browser OPTIONS 401 và không gửi GET.
+**Scenario:** cURL GET returns 200; browser OPTIONS returns 401 and never sends GET.
 
-**Hỏi:** Có kết luận GET của browser đã bị origin API từ chối không?
+**Question:** Can we conclude the browser's GET was rejected by the origin API?
 
-### AO — HAR và credential
+### AO — HAR and Credentials
 
-**Tình huống:** Người hỗ trợ muốn raw HAR/cURL verbose của request có session cookie.
+**Scenario:** Support asks for raw HAR/cURL verbose output for a request carrying a session cookie.
 
-**Hỏi:** Có thể chia sẻ ngay không? Chỉ nên giữ các trường nào?
+**Question:** Can you share it directly? Which fields should you keep instead?
 
-### AP — một lần curl 50 ms
+### AP — One 50 ms `curl` Sample
 
-**Tình huống:** Một cURL GET trả 200 trong 50 ms, production p99 vẫn 8 giây.
+**Scenario:** One cURL GET returns 200 in 50 ms, yet production p99 remains 8 seconds.
 
-**Hỏi:** Điều gì còn thiếu để bác bỏ incident latency?
+**Question:** What is missing before you can dismiss the latency incident?
 
-### AQ — 202 Accepted
+### AQ — `202 Accepted`
 
 ```http
 HTTP/1.1 202 Accepted
@@ -2432,9 +2434,9 @@ Location: /jobs/42
 {"state":"QUEUED"}
 ```
 
-**Hỏi:** Có thể kết luận job đã hoàn thành không?
+**Question:** Can we conclude the job finished?
 
-### AR — cURL exit 0, business code lỗi
+### AR — cURL Exit 0, Business Error Code
 
 ```http
 HTTP/1.1 200 OK
@@ -2443,184 +2445,184 @@ Content-Type: application/json
 {"success":false,"error":"ORDER_STATE_CONFLICT"}
 ```
 
-**Hỏi:** Nên phân biệt những lớp nào?
+**Question:** Which layers should you distinguish?
 
-### AS — Request ID thiếu ở origin log
+### AS — Request ID Missing from Origin Logs
 
-**Tình huống:** Gateway có request ID và 502, origin tìm không thấy trace.
+**Scenario:** Gateway logged request ID and `502`, yet origin shows no matching trace.
 
-**Hỏi:** Có thể chắc chắn request chưa tới origin không?
+**Question:** Is it certain the request never reached the origin?
 
-### AT — Header Content-Encoding và nén hai lần
+### AT — `Content-Encoding` and Double Decompression
 
-**Tình huống:** cURL tự decompress response, script lại gọi gzip decoder.
+**Scenario:** cURL auto-decompresses the response, and a downstream script runs a gzip decoder again.
 
-**Hỏi:** Có thể xảy ra lỗi gì? Cần kiểm tra thông tin nào?
+**Question:** What error occurs? Which facts must you check?
 
-### Đáp án và giải thích
+### Answers and Explanations
 
-1. **A:** `curl --silent --show-error --output /dev/null --write-out '%{http_code}\n' 'https://api.example.test/v1/health'`. Không in body; vẫn gửi GET.
-2. **B:** `-I` gửi **HEAD**, không phải GET rồi bỏ body. HEAD 405 không tự chứng minh GET 405; thử GET an toàn với `-D - -o /dev/null`.
-3. **C:** Dùng `curl --dump-header - --output /dev/null URL`. Nó gửi GET và hiển thị response headers, không in body.
-4. **D:** Không mâu thuẫn. cURL mặc định có thể exit 0 khi nhận HTTP 404. Dùng `--fail`/`--fail-with-body` theo phiên bản và vẫn giữ HTTP status riêng.
-5. **E:** 000 không phải HTTP status. Exit 6 thường là DNS resolution failure; kiểm tra hostname, resolver, proxy selection và môi trường.
-6. **F:** Không. Exit 28 là timeout do cURL; nếu không thấy status 504, không ghi “gateway returned 504”. Xác định pha DNS/connect/TLS/TTFB/body.
-7. **G:** `--fail-with-body` yêu cầu nonzero exit khi HTTP error; `--output /dev/null` vẫn bỏ body khỏi màn hình. Option được hỗ trợ từ cURL 7.76.0.
-8. **H:** Không. Verbose có thể lộ token, cookies, signed URLs. Dùng sandbox token, safe HTTP status, request ID, headers allowlist và metadata ở gateway.
-9. **I:** Không. `Accept` của request không bảo đảm Content-Type cuối là JSON; 403 HTML có thể do gateway/WAF. Xem response source và content type.
-10. **J:** 204 theo HTTP không có response content; client không nên parse JSON body. Lỗi có thể nằm ở client response handling.
-11. **K:** Không. 304 không có body; cần stored representation hợp lệ theo cache revalidation rules.
-12. **L:** 201 Created là final response; 100 Continue chỉ informational. Không coi 100 là kết quả tạo order.
-13. **M:** Không `-L` để xem hop đầu, ví dụ `curl -o /dev/null -w '%{http_code}\n' URL`. Follow có giới hạn: `curl -L --max-redirs 5 ...`.
-14. **N:** Không. Final 200 là trang login HTML. Xem redirect chain, Content-Type, session/cookie policy, không parse như order JSON.
-15. **O:** Không tự follow POST 307. 307 giữ method/body, có nguy cơ replay side effect và chuyển credential tới origin khác; kiểm tra audience/idempotency/policy.
-16. **P:** `Content-Type: application/json`; có thể kèm `Accept: application/json`. `--data` tự chọn POST khi không override nhưng mặc định media type thường là form-urlencoded.
-17. **Q:** Kiểm tra `curl --version`; `--json` xuất hiện từ cURL 7.82.0. Không coi option này tự xác thực JSON schema.
-18. **R:** `curl --get --data-urlencode 'q=Xin chào' 'https://api.example.test/v1/search'`. Không đưa token trong query.
-19. **S:** `Xin chào` là 9 UTF-8 bytes, không phải 8 UTF-16 units; HTTP length phải theo bytes sau các codings phù hợp.
-20. **T:** `--compressed` để cURL quảng bá coding được hỗ trợ và tự giải nén response được chọn; vẫn kiểm tra headers và build capabilities.
-21. **U:** Không chắc. Header thủ công khác việc bật cURL auto-decompression. Xác định body bytes sau HTTP stack và decoder config.
-22. **V:** Chưa thể quy database chậm. TTFB gồm kết nối, upload, gateway queue và origin/dependencies. Cần gateway/origin spans, request IDs, network/proxy timings.
-23. **W:** Có thể. `text/event-stream` thường mở lâu có chủ đích; tổng thời gian lớn có thể là lifecycle stream. Xem heartbeat/contract/cancel policy.
-24. **X:** Không. Connection reuse có thể không làm TLS handshake mới nên time_appconnect 0 không chứng minh plaintext.
-25. **Y:** Exit 6: resolver/hostname/DNS result. Exit 7: connect tới IP/port/proxy/firewall/LB. Thu phase, environment và routing.
-26. **Z:** Không. Cần sửa certificate SAN/chain/trust/SNI/clock hoặc cấu hình proxy được phép, không bỏ TLS verification.
-27. **AA:** CONNECT 407 thuộc forward proxy authentication. Kiểm tra Proxy-Authenticate và proxy account/config, không refresh origin Bearer token.
-28. **AB:** Không mâu thuẫn: proxy đã mở tunnel, origin/protected API trả 401 yêu cầu credential theo WWW-Authenticate.
-29. **AC:** `--http2` là yêu cầu/preference; `%{http_version}=1.1` là actual version cURL quan sát. Xem ALPN/proxy/server/build support.
-30. **AD:** Chưa. HTTP/1.1 status line xác nhận response ấy ở h1; Alt-Svc chỉ quảng bá khả năng HTTP/3 cho request phù hợp.
-31. **AE:** Có thể hoàn toàn hợp lệ. Đo client–CDN, CDN–gateway và gateway–origin bằng per-hop logs/trace IDs.
-32. **AF:** Không. Headers đã đến nhưng body chưa hoàn tất; ghi response status 200 và bodyCompleted=false, RST_STREAM reason.
-33. **AG:** Không. QUIC handshake failure trước HTTP response không có status `:status: 503`, nên không bịa HTTP 503.
-34. **AH:** Không. Edge/cache có thể trả bản v7. Cần Age/Cache-Control/cache-status, origin version và ETag/validators.
-35. **AI:** So `Accept-Encoding` request, `Content-Encoding` response, `Vary: Accept-Encoding`, ETag/cache key/hit và CDN transform config.
-36. **AJ:** Khi range hợp lệ có thể là 206 và `Content-Range: bytes 0-999/total`; không thỏa có thể 416.
-37. **AK:** Không. `Allow` liệt kê methods resource hỗ trợ, không cấp permission user; authentication/authorization vẫn cần.
-38. **AL:** Không. 429 là rate-limit; áp Retry-After/deadline/budget, không xoay credential để lách quota.
-39. **AM:** Không. POST trước có thể đã commit; cần idempotency stable key/status lookup/reconciliation theo contract trước retry.
-40. **AN:** Không. Browser OPTIONS preflight 401 có thể chặn actual GET; cURL không thực thi CORS policy.
-41. **AO:** Không chia sẻ raw HAR/verbose khi có cookies/token. Thu route template, timestamp, request ID, status, safe challenge, content type, timing, actual version; redact PII.
-42. **AP:** Một mẫu không phản ánh p99; cần histograms theo route/zone/version, load/time window, errors, attempts và traces của slow requests.
-43. **AQ:** Chưa. 202 nghĩa accepted, job QUEUED; cần job status/queue/worker evidence, không coi workflow đã hoàn tất.
-44. **AR:** Phân biệt cURL transfer exit 0, HTTP 200 và business error JSON. Với API, contract chọn status/body phải được diễn giải riêng.
-45. **AS:** Chưa. Trace sampling, propagation lỗi, ingress mismatch hoặc logs trễ có thể khiến không thấy; đối chiếu gateway upstream failure phase và metrics.
-46. **AT:** Có thể báo `Not in GZIP format` hoặc decoder error vì double-decompression. Kiểm tra Content-Encoding và vị trí SDK auto-decompress so với application decoder.
+1. **A:** `curl --silent --show-error --output /dev/null --write-out '%{http_code}\n' 'https://api.example.test/v1/health'`. Prints no body; still sends GET.
+2. **B:** `-I` sends **HEAD**, not GET with discarded body. HEAD 405 does not prove GET 405; test GET safely with `-D - -o /dev/null`.
+3. **C:** Use `curl --dump-header - --output /dev/null URL`. It sends GET and displays response headers without printing the body.
+4. **D:** Not contradictory. By default cURL exits 0 on HTTP 404. Use `--fail`/`--fail-with-body` per version while still tracking HTTP status separately.
+5. **E:** `000` is not an HTTP status. Exit 6 typically indicates DNS resolution failure; check hostname, resolver, proxy selection, and environment.
+6. **F:** No. Exit 28 is a cURL timeout; without seeing status `504`, never say "gateway returned 504." Identify the DNS/connect/TLS/TTFB/body phase.
+7. **G:** `--fail-with-body` triggers a non-zero exit on HTTP errors; `--output /dev/null` still keeps the body off stdout. Added in cURL 7.76.0.
+8. **H:** No. Verbose output can leak tokens, cookies, and signed URLs. Share sandbox tokens, safe HTTP status, request ID, allowlisted headers, and gateway metadata.
+9. **I:** No. Request `Accept` does not guarantee JSON `Content-Type`; 403 HTML often comes from a gateway/WAF. Check response emitter and content type.
+10. **J:** Under HTTP, 204 has no response content; clients must not parse JSON. The bug lies in client response handling.
+11. **K:** No. 304 has no body; caches rely on stored representations per cache revalidation rules.
+12. **L:** `201 Created` is the final response; `100 Continue` is informational only. Never treat 100 as order creation success.
+13. **M:** Omit `-L` to inspect the first hop, e.g., `curl -o /dev/null -w '%{http_code}\n' URL`. Follow with a cap: `curl -L --max-redirs 5 ...`.
+14. **N:** No. Final 200 is the HTML login page. Inspect redirect chain, `Content-Type`, and session/cookie policy instead of parsing as order JSON.
+15. **O:** Do not auto-follow POST 307. `307` keeps method and body, risking replaying side effects and sending credentials to another origin; check audience, idempotency, and policy.
+16. **P:** `Content-Type: application/json`, optionally alongside `Accept: application/json`. `--data` selects POST when un-overridden, yet defaults media type to form-urlencoded.
+17. **Q:** Run `curl --version`; `--json` was added in cURL 7.82.0. Do not assume `--json` validates JSON schema.
+18. **R:** `curl --get --data-urlencode 'q=Xin chào' 'https://api.example.test/v1/search'`. Never put tokens in query parameters.
+19. **S:** `Xin chào` is 9 UTF-8 bytes, not 8 UTF-16 units; HTTP `Content-Length` counts bytes after applicable codings.
+20. **T:** `--compressed` lets cURL advertise supported codings and auto-decompress selected responses; still inspect headers and build capabilities.
+21. **U:** Not necessarily. Setting the header manually differs from enabling cURL's auto-decompression flag. Verify body bytes against HTTP stack and decoder settings.
+22. **V:** You cannot blame the database yet. TTFB includes connect, upload, gateway queues, and origin/dependencies. Gather gateway/origin spans, request IDs, and network/proxy timings.
+23. **W:** Possibly normal. `text/event-stream` intentionally stays open; large total time reflects stream lifetime. Inspect heartbeats, contract, and cancellation policy.
+24. **X:** No. Reused connections skip fresh TLS handshakes, so `time_appconnect=0` does not prove plaintext.
+25. **Y:** Exit 6: resolver/hostname/DNS answers. Exit 7: connecting to IP/port/proxy/firewall/LB. Collect phase, environment, and routing.
+26. **Z:** No. Fix certificate SAN/chain/trust/SNI/clock or approved proxy config—never disable TLS verification.
+27. **AA:** CONNECT 407 belongs to forward proxy authentication. Inspect `Proxy-Authenticate` and proxy account/config; do not refresh the origin Bearer token.
+28. **AB:** Not contradictory: the proxy opened the tunnel (`200`), and the origin/protected API requested credentials (`401`) via `WWW-Authenticate`.
+29. **AC:** `--http2` is a request/preference; `%{http_version}=1.1` is the actual protocol cURL observed. Inspect ALPN, proxies, server config, and build support.
+30. **AD:** Not yet. The HTTP/1.1 status line confirms that response used h1; `Alt-Svc` only advertises HTTP/3 capability for future eligible requests.
+31. **AE:** Completely valid. Measure client–CDN, CDN–gateway, and gateway–origin separately via per-hop logs and trace IDs.
+32. **AF:** No. Headers arrived, yet the body is incomplete; record status 200, `bodyCompleted=false`, and the `RST_STREAM` reason.
+33. **AG:** No. A QUIC handshake failure before any HTTP response has no `:status: 503`; never invent HTTP 503.
+34. **AH:** No. Edge/cache may have served v7. Check `Age`/`Cache-Control`/cache-status, origin version, and ETag/validators.
+35. **AI:** Compare request `Accept-Encoding`, response `Content-Encoding`, `Vary: Accept-Encoding`, ETag/cache key/hit status, and CDN transform config.
+36. **AJ:** Valid ranges typically return `206` with `Content-Range: bytes 0-999/total`; out-of-range requests may return `416`.
+37. **AK:** No. `Allow` lists methods the resource supports, without granting user permissions; authentication/authorization still apply.
+38. **AL:** No. `429` is rate limiting; honor `Retry-After`, deadlines, and retry budgets—never rotate credentials to evade quotas.
+39. **AM:** No. The earlier POST may have committed; use a stable idempotency key, status lookup, and reconciliation per contract before retrying.
+40. **AN:** No. A 401 on browser OPTIONS preflight blocks sending the actual GET; cURL does not enforce CORS policies.
+41. **AO:** Never share raw HAR/verbose dumps containing cookies or tokens. Share route template, timestamp, request ID, status, safe challenge code, content type, timing, actual version, and redacted PII.
+42. **AP:** One sample does not represent p99; examine histograms by route/zone/version, load/time windows, errors, retry attempts, and slow-request traces.
+43. **AQ:** Not yet. `202` means accepted with job `QUEUED`; check job status/queue/worker evidence rather than assuming workflow completion.
+44. **AR:** Separate cURL transfer exit 0, HTTP 200, and the JSON business error. APIs with custom status/body contracts must be interpreted at each layer.
+45. **AS:** Not yet. Trace sampling, broken propagation, ingress mismatches, or delayed logs can hide origin entries; check gateway upstream failure phases and metrics.
+46. **AT:** Likely `Not in GZIP format` or a decoder error due to double-decompression. Check `Content-Encoding` and whether the SDK already auto-decompressed before the script's decoder.
 
-## 20. Checklist dùng cURL để chẩn đoán HTTP an toàn
+## 20. Checklist for Diagnosing HTTP Safely with cURL
 
-### 20.1. Chuẩn bị và quyền truy cập
+### 20.1. Preparation and Access Control
 
-1. **Xác nhận URL/endpoint và môi trường được phép gọi.**
-2. **Không thực hành POST/PATCH/DELETE trên production nếu chưa được cho phép.**
-3. **Kiểm tra cURL version và features** trước khi dùng các options mới.
-4. **Phân biệt Bash/Zsh, PowerShell và curl.exe** khi copy lệnh.
-5. **Đặt URL trong quotes** để shell không xử lý ký tự đặc biệt ngoài ý muốn.
-6. **Không đưa credential, callback code hoặc signed token vào URL/query.**
-7. **Thiết lập connect timeout và overall max time hợp lý.**
-8. **Đặt request budget/rate-limit cho mọi phép thử lặp.**
+1. **Confirm authorized URL/endpoint and target environment.**
+2. **Never run POST/PATCH/DELETE in production without explicit authorization.**
+3. **Verify cURL version and features** before using newer flags.
+4. **Distinguish Bash/Zsh, PowerShell, and `curl.exe`** when copying commands.
+5. **Quote URLs** so shells do not interpret special characters unexpectedly.
+6. **Never put credentials, callback codes, or signed tokens in URLs/queries.**
+7. **Set sensible connect timeouts and overall max-time limits.**
+8. **Enforce request budgets/rate limits on repeated probes.**
 
-### 20.2. HTTP status và cURL exit code
+### 20.2. HTTP Status and cURL Exit Codes
 
-9. **Dùng `-w '%{http_code}'` để đọc HTTP status** khi có response.
-10. **Không coi `HTTP=000` là HTTP status do server gửi.**
-11. **Đọc cURL exit code riêng**, nhất là DNS/connect/TLS/timeout.
-12. **Không dùng exit 0 làm bằng chứng HTTP 2xx.**
-13. **Hiểu `--fail`/`--fail-with-body`** và phiên bản hỗ trợ.
-14. **Tách 401/403/404 khỏi 409/412/415/422 và 429.**
-15. **Tách client timeout khỏi HTTP 504 của gateway.**
-16. **Tách HTTP status khỏi business status trong JSON.**
-17. **Không coi status 200 chứng minh response body hoàn chỉnh.**
-18. **Xác định response emitter** bằng gateway/origin logs khi cần.
+9. **Use `-w '%{http_code}'` to inspect HTTP status** when a response arrives.
+10. **Never treat `HTTP=000` as a server-sent HTTP status.**
+11. **Inspect cURL exit codes separately**, especially for DNS/connect/TLS/timeouts.
+12. **Never use exit 0 as proof of HTTP 2xx.**
+13. **Understand `--fail`/`--fail-with-body`** and version requirements.
+14. **Separate `401`/`403`/`404` from `409`/`412`/`415`/`422` and `429`.**
+15. **Separate client timeouts from gateway HTTP `504`.**
+16. **Separate HTTP status from JSON business status.**
+17. **Never treat status 200 as proof of a complete response body.**
+18. **Identify the response emitter** via gateway/origin logs when needed.
 
-### 20.3. Các trường và body
+### 20.3. Headers and Bodies
 
-19. **Dùng `-i` cho GET response headers + body**, chỉ với dữ liệu test không nhạy cảm.
-20. **Dùng `-I` cho HEAD**, không coi nó là GET headers mặc định.
-21. **Dùng `-D - -o /dev/null` để xem headers của GET** và bỏ body.
-22. **Không copy raw `-v`/`--trace` output** khi có token/cookie.
-23. **Kiểm tra Content-Type trước khi parse JSON.**
-24. **Kiểm tra Content-Encoding và auto-decompression** trước khi xử lý bytes.
-25. **Không gán charset/JSON parser lỗi nếu body đã bị cắt.**
-26. **Đọc Content-Length như bytes, không số ký tự.**
-27. **Đối với HEAD/204/304, không mong response content.**
-28. **Dùng `--output /dev/null` làm mặc định khi chỉ cần metadata.**
-29. **Không lưu response private dưới dạng file log/báo cáo công khai.**
-30. **Đọc final headers và informational/redirect header blocks riêng.**
+19. **Use `-i` for GET response headers + body** only with non-sensitive test data.
+20. **Use `-I` for HEAD**, never assuming it yields default GET headers.
+21. **Use `-D - -o /dev/null` to view GET headers** while discarding the body.
+22. **Never copy raw `-v`/`--trace` output** when tokens/cookies are present.
+23. **Verify `Content-Type` before parsing JSON.**
+24. **Check `Content-Encoding` and auto-decompression** before reading bytes.
+25. **Never blame charset/JSON parsers if the body was truncated.**
+26. **Read `Content-Length` as bytes, not characters.**
+27. **For HEAD/`204`/`304`, expect no response content.**
+28. **Default to `--output /dev/null`** when only metadata is needed.
+29. **Never save private responses to public log or report files.**
+30. **Separate final headers from informational/redirect header blocks.**
 
-### 20.4. Thời gian và transfer
+### 20.4. Timing and Transfers
 
-31. **Đo time_namelookup, time_connect, time_appconnect.**
-32. **Đo time_pretransfer, time_starttransfer và time_total.**
-33. **Hiểu time_* thường là mốc tích lũy**, không cộng bừa các mốc.
-34. **Không quy toàn bộ TTFB cho database** khi thiếu server traces.
-35. **Phân biệt TTFB cao với body download chậm.**
-36. **Phân biệt streaming lâu đúng contract với timeout thực.**
-37. **Nhận biết connection reuse** có thể bỏ qua DNS/TLS handshake mới.
-38. **Đo redirect count/time và actual final URL có kiểm soát.**
-39. **Không lấy một cURL sample làm production p99.**
-40. **Gắn UTC timestamp/request ID và phân vùng theo route/zone/version.**
+31. **Measure `time_namelookup`, `time_connect`, `time_appconnect`.**
+32. **Measure `time_pretransfer`, `time_starttransfer`, and `time_total`.**
+33. **Remember `time_*` are usually cumulative milestones**—never sum them blindly.
+34. **Never blame the database for full TTFB** without server traces.
+35. **Distinguish high TTFB from slow body downloads.**
+36. **Distinguish long-lived contract streams from real timeouts.**
+37. **Recognize connection reuse** skips fresh DNS/TLS handshakes.
+38. **Track redirect count/time and controlled final URLs.**
+39. **Never treat one cURL sample as production p99.**
+40. **Attach UTC timestamps/request IDs and slice by route/zone/version.**
 
-### 20.5. Request và negotiation
+### 20.5. Requests and Content Negotiation
 
-41. **Dùng GET mặc định khi đang đo endpoint đọc.**
-42. **Dùng `-H` để gửi Accept/Content-Type đúng contract.**
-43. **Dùng `--get --data-urlencode` cho query cần encode.**
-44. **Không dùng `-X HEAD` thay cho `-I`.**
-45. **Với JSON POST, đặt Content-Type: application/json.**
-46. **Biết `--json` là tùy chọn có yêu cầu phiên bản.**
-47. **Với multipart, để cURL quản lý boundary.**
-48. **Phân biệt Accept với Content-Type và Accept-Encoding.**
-49. **Không mặc định `--compressed` chứng minh server đã nén response.**
-50. **Không coi gzip/Base64 là encryption bảo mật.**
+41. **Use default GET when probing read endpoints.**
+42. **Use `-H` for contract-matching `Accept`/`Content-Type`.**
+43. **Use `--get --data-urlencode` for encoded query parameters.**
+44. **Never substitute `-X HEAD` for `-I`.**
+45. **For JSON POSTs, set `Content-Type: application/json`.**
+46. **Remember `--json` requires a supporting cURL version.**
+47. **For multipart, let cURL manage boundaries.**
+48. **Distinguish `Accept` from `Content-Type` and `Accept-Encoding`.**
+49. **Never assume `--compressed` proves the server compressed the response.**
+50. **Never treat gzip or Base64 as security encryption.**
 
-### 20.6. Cache, redirect và giao thức
+### 20.6. Caching, Redirects, and Protocols
 
-51. **Ghi từng redirect hop**: status, Location đã lọc, method, protocol.
-52. **Dùng `--max-redirs` khi bật `--location`.**
-53. **Không tự follow cross-origin POST với credential/body secret.**
-54. **Không dùng `--location-trusted` để lách redirect auth policy.**
-55. **Kiểm tra Cache-Control/Age/ETag/Vary** khi dữ liệu cũ.
-56. **Hiểu 304 revalidation không có response body.**
-57. **Giữ Range/Content-Range/ETag/coding nhất quán khi resume.**
-58. **Cache protected/private data phải cô lập đúng user/tenant.**
-59. **Đọc actual `%{http_version}`**, không suy từ `--http2`/`--http3` flags.
-60. **Phân biệt protocol client–CDN với CDN–origin.**
-61. **Không gán h2 stream reset hoặc QUIC handshake failure thành HTTP 500/503 khi chưa có status.**
+51. **Record each redirect hop:** status, filtered `Location`, method, protocol.
+52. **Pair `--location` with `--max-redirs`.**
+53. **Never auto-follow cross-origin POSTs carrying credentials or secret bodies.**
+54. **Never use `--location-trusted` to bypass redirect auth policies.**
+55. **Check `Cache-Control`/`Age`/`ETag`/`Vary` for stale data.**
+56. **Remember `304` revalidation has no response body.**
+57. **Keep `Range`/`Content-Range`/`ETag`/coding consistent across resumes.**
+58. **Protected/private caches must isolate by principal/tenant/policy.**
+59. **Read actual `%{http_version}`**, not `--http2`/`--http3` flags.
+60. **Distinguish client–CDN protocol from CDN–origin protocol.**
+61. **Never label h2 stream resets or QUIC handshake failures as HTTP 500/503 without a status.**
 
-### 20.7. Proxy, bảo mật và retry
+### 20.7. Proxies, Security, and Retries
 
-62. **Phân biệt proxy CONNECT 200/407 với final API response.**
-63. **Không gửi Bearer token của origin cho forward proxy.**
-64. **Không tắt TLS certificate verification bằng `-k`/`--insecure`.**
-65. **Không log Authorization, Proxy-Authorization, Cookie, Set-Cookie hoặc raw HAR.**
-66. **Không dùng cURL GET success làm bằng chứng browser CORS success.**
-67. **Kiểm tra OPTIONS preflight riêng khi browser chặn request.**
-68. **Không bật `--retry-all-errors` cho POST gây side effect** nếu chưa có idempotency contract.
-69. **Phân biệt cURL exit 28, HTTP 429 và gateway 504.**
-70. **Không xoay token để lách rate limit hoặc policy denial.**
-71. **Dùng stable idempotency/reconciliation trước khi retry payment/booking.**
-72. **Đối chiếu client measurements với logs/metrics/traces** bằng request ID/timestamps.
-73. **Nêu giả thuyết cạnh tranh và bằng chứng còn thiếu**, không bịa root cause.
-74. **Sau thay đổi, kiểm tra lại error rate, latency, redirect/cache/proxy paths và business correctness.**
+62. **Separate proxy `CONNECT` `200`/`407` from final API responses.**
+63. **Never send origin Bearer tokens to forward proxies.**
+64. **Never disable TLS certificate checks with `-k`/`--insecure`.**
+65. **Never log `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, or raw HARs.**
+66. **Never cite cURL GET success as proof browser CORS works.**
+67. **Inspect `OPTIONS` preflights separately when browsers block requests.**
+68. **Never enable `--retry-all-errors` on side-effecting POSTs** without an idempotency contract.
+69. **Separate cURL exit 28, HTTP 429, and gateway 504.**
+70. **Never rotate tokens to bypass rate limits or policy denials.**
+71. **Use stable idempotency/reconciliation before retrying payments/bookings.**
+72. **Correlate client measurements with logs/metrics/traces** via request IDs and timestamps.
+73. **State competing hypotheses and missing evidence** rather than inventing root causes.
+74. **After fixes, re-verify error rates, latency, redirect/cache/proxy paths, and business correctness.**
 
-### 20.8. Bảng lệnh nhớ nhanh
+### 20.8. Quick Command Reference Table
 
-| Mục tiêu | Lệnh/cú pháp cốt lõi |
+| Goal | Core command/syntax |
 |---|---|
-| Xem HTTP status, bỏ body | `curl -sS -o /dev/null -w '%{http_code}\n' URL` |
-| Xem GET response headers, bỏ body | `curl -D - -o /dev/null URL` |
-| Gửi HEAD | `curl -I URL` |
-| Headers kèm body | `curl -i URL` |
-| Verbose chẩn đoán kết nối (sandbox) | `curl -v -o /dev/null URL` |
-| Đo tổng thời gian | `curl -sS -o /dev/null -w '%{time_total}\n' URL` |
-| Đo TTFB | `curl -sS -o /dev/null -w '%{time_starttransfer}\n' URL` |
-| In actual HTTP version | `curl -sS -o /dev/null -w '%{http_version}\n' URL` |
-| Theo redirect có giới hạn | `curl -L --max-redirs 5 URL` |
-| Content decompression theo cURL build | `curl --compressed URL` |
-| Gửi GET query đã encode | `curl -G --data-urlencode 'q=abc' URL` |
-| JSON POST trong sandbox | `curl -H 'Content-Type: application/json' -d '{"x":1}' URL` |
-| TLS trust từ CA approved | `curl --cacert /path/to/ca.pem URL` |
+| Check HTTP status, discard body | `curl -sS -o /dev/null -w '%{http_code}\n' URL` |
+| View GET response headers, discard body | `curl -D - -o /dev/null URL` |
+| Send HEAD | `curl -I URL` |
+| Headers plus body | `curl -i URL` |
+| Verbose connection diagnostics (sandbox) | `curl -v -o /dev/null URL` |
+| Measure total time | `curl -sS -o /dev/null -w '%{time_total}\n' URL` |
+| Measure TTFB | `curl -sS -o /dev/null -w '%{time_starttransfer}\n' URL` |
+| Print actual HTTP version | `curl -sS -o /dev/null -w '%{http_version}\n' URL` |
+| Follow redirects with cap | `curl -L --max-redirs 5 URL` |
+| Content decompression per build | `curl --compressed URL` |
+| Send encoded GET query | `curl -G --data-urlencode 'q=abc' URL` |
+| JSON POST in sandbox | `curl -H 'Content-Type: application/json' -d '{"x":1}' URL` |
+| TLS trust via approved CA | `curl --cacert /path/to/ca.pem URL` |
 
-Với bảng lệnh ngắn, **thay URL bằng sandbox**, đặt timeouts phù hợp và không dùng lệnh hiển thị body với nội dung nhạy cảm. Các tổ hợp ở bảng nhằm nhớ cú pháp; quy trình điều tra thực tế còn cần request ID, headers, stream completion và sources ở các hop liên quan.
+In this quick table, **substitute a sandbox URL**, set proper timeouts, and avoid body-printing commands on sensitive payloads. These combinations help recall syntax; full investigations still require request IDs, headers, stream completion, and multi-hop sources.
 
-**Kết luận:** cURL giúp người học nhìn thấy **mã trạng thái HTTP**, **request/response headers**, **nội dung**, **phiên bản kết nối được quan sát** và **các mốc thời gian DNS–connect–TLS–TTFB–total** mà không phải đoán từ một thông báo “API lỗi”. Bắt đầu bằng `-sS -o /dev/null -w` để lấy metadata ít rủi ro; dùng `-D -` cho headers của GET, `-I` khi chủ động muốn HEAD, `-i`/`-v` chỉ trên dữ liệu test được phép; đọc Content-Type/Encoding, redirect/cache/proxy semantics, body completion và HTTP/1.1–3 thực tế. Tách cURL exit code khỏi HTTP status, đừng biến 200 thành bảo đảm business success hoặc 504 thành kết luận POST chưa commit. Khi bằng chứng cURL chưa đủ, liên hệ request ID với gateway, origin và dependency logs/traces, ghi rõ điều còn chưa xác định và kiểm chứng lại sau khi sửa.
+**Conclusion:** cURL lets you observe **HTTP status codes**, **request/response headers**, **content**, **observed protocol versions**, and **DNS–connect–TLS–TTFB–total timing milestones** instead of guessing from a vague "API error." Start with `-sS -o /dev/null -w` for low-risk metadata; use `-D -` for GET headers, `-I` when intentionally sending HEAD, and `-i`/`-v` only on authorized test data; inspect `Content-Type`/`Encoding`, redirect/cache/proxy semantics, body completion, and actual HTTP/1.1–3 versions. Separate cURL exit codes from HTTP statuses, never equate `200` with business success or `504` with an uncommitted POST. When cURL evidence alone falls short, link request IDs to gateway, origin, and dependency logs/traces, state remaining unknowns explicitly, and re-verify after fixes.

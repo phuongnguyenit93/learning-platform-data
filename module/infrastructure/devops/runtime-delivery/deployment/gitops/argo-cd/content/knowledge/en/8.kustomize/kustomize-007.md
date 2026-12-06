@@ -1,66 +1,66 @@
-# Quản lý remote base cùng quyền truy cập nguồn phụ thuộc
+# Managing Remote Bases and Access Permissions for Dependent Sources
 
-Một Application có thể clone repository cấu hình thành công nhưng vẫn không tạo được manifests. Với Kustomize, nguyên nhân có thể nằm ở remote base: quá trình build cần tải thêm cấu hình từ repository khác, bằng mạng, thông tin xác thực và công cụ của môi trường repo-server.
+An Application can clone its configuration repository successfully and still fail to generate manifests. With Kustomize, the cause may lie in a remote base: the build process must fetch additional configuration from another repository using the network, credentials, and tools of the `repo-server` environment.
 
-Remote base cần được quản lý như một dependency triển khai. Bài học tập trung vào cách khai báo nguồn, khóa revision, xác định identity thực sự được dùng và chọn phương án phù hợp khi dependency yêu cầu credential riêng.
+A remote base must be managed as a deployment dependency. This lesson focuses on declaring the source, pinning revisions, identifying which identity is actually used, and choosing an appropriate strategy when a dependency requires separate credentials.
 
-Ví dụ dùng hai repository Git và một ConfigMap. Các URL, tên ref và credential đều là dữ liệu minh họa; không cần workload đang chạy để kiểm tra cấu trúc và kết quả render.
+The example uses two Git repositories and a ConfigMap. URLs, ref names, and credentials are illustrative data; no running workload is needed to inspect structure and rendering results.
 
-## 1. Remote base nằm trong bước render
+## 1. Remote Bases Execute During the Render Step
 
-Luồng đơn giản:
+Simple flow:
 
 ~~~mermaid
 flowchart LR
-    A["Application trỏ repository cấu hình"] --> B["Repo-server lấy revision cấu hình"]
-    B --> C["Kustomize đọc overlay"]
-    C --> D["Tải remote base ở repository khác"]
-    D --> E["Kết hợp resource và patch"]
+    A["Application points to config repository"] --> B["Repo-server fetches config revision"]
+    B --> C["Kustomize reads overlay"]
+    C --> D["Fetches remote base from another repository"]
+    D --> E["Combines resources and patches"]
     E --> F["Desired manifests"]
-    F --> G["Argo CD so sánh với cluster"]
+    F --> G["Argo CD compares with cluster"]
 ~~~
 
-Kết nối thành công đến repository chính mới xác nhận một phần của đường đi. Kustomize còn có thể gặp lỗi khi tải base, chọn ref, tìm thư mục hoặc xử lý dependency lồng bên trong base.
+Successfully connecting to the primary repository confirms only part of the path. Kustomize can still fail while fetching the base, resolving the ref, locating the directory, or resolving nested dependencies inside the base.
 
-Remote base không phải một Application khác được Argo CD sync trước. Nó cung cấp tài liệu đầu vào cho lần build của Application đang xét.
+A remote base is not another Application synced first by Argo CD. It supplies input documents for the build of the Application under consideration.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Nguồn hoặc dependency | Ai truy cập? | Thời điểm |
+| Source or Dependency | Who Accesses It? | When |
 | --- | --- | --- |
-| Repository chính của Application | Thành phần lấy và render nguồn của Argo CD | Khi chuẩn bị nguồn |
-| Remote base Git | Kustomize/Git trong môi trường render | Khi build |
-| Container image | Kubelet/container runtime qua cấu hình workload | Khi chạy Pod |
-| API dịch vụ bên ngoài | Ứng dụng hoặc Job | Khi workload hoạt động |
+| Primary repository of Application | Argo CD source-fetching and rendering components | When preparing source |
+| Git remote base | Kustomize/Git in the rendering environment | During build |
+| Container image | Kubelet/container runtime via workload config | When running Pods |
+| External service APIs | Application or Job | While workload runs |
 
-`imagePullSecret` của Pod không tự cấp quyền tải remote base cho repo-server. Tương tự, quyền kubeconfig vào cluster không thay thế quyền đọc Git.
+A Pod's `imagePullSecret` does not grant `repo-server` permission to fetch remote bases. Likewise, kubeconfig access to the cluster does not substitute for Git read permissions.
 
-## 2. Đọc đúng URL repository, thư mục và ref
+## 2. Read Repository URL, Directory, and Ref Correctly
 
-Một tham chiếu Git remote base có dạng:
+A Git remote base reference has the form:
 
 ~~~yaml
 resources:
   - 'https://git.example.com/platform/k8s-bases.git//apps/orders/base?ref=v1.4.2'
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `https://git.example.com/platform/k8s-bases.git` là URL Git repository.
-- `//apps/orders/base` chọn thư mục Kustomization bên trong repository.
-- `ref=v1.4.2` chọn ref Git dùng để lấy nội dung.
+- `https://git.example.com/platform/k8s-bases.git` is the Git repository URL.
+- `//apps/orders/base` selects the Kustomization directory inside the repository.
+- `ref=v1.4.2` selects the Git ref used to fetch content.
 
-Kustomize hỗ trợ remote directory qua URL Git HTTPS hoặc SSH với thư mục và query phù hợp. `ref` có thể là branch, tag hoặc full commit hash mà Git server cho phép fetch; short hash không được hỗ trợ trong cú pháp remote ref được tài liệu mô tả. Xem [Kustomize remote targets](https://github.com/kubernetes-sigs/kustomize/blob/master/examples/remoteBuild.md).
+Kustomize supports remote directories over HTTPS or SSH Git URLs with the appropriate path and query parameters. `ref` can be a branch, tag, or full commit hash that the Git server allows fetching; short hashes are not supported in documented remote ref syntax. See [Kustomize remote targets](https://github.com/kubernetes-sigs/kustomize/blob/master/examples/remoteBuild.md).
 
-Đường dẫn có `//` sau repository khác với hai dấu gạch chéo trong `https://`. Nếu đặt sai ranh giới, Kustomize có thể hiểu nhầm thư mục là một phần repository hoặc không tìm thấy Kustomization.
+The `//` delimiter after the repository differs from the double slash in `https://`. Placing the delimiter in the wrong spot can cause Kustomize to treat the directory as part of the repo name or fail to locate the Kustomization.
 
-Đặt URL trong dấu nháy giúp thể hiện rõ một chuỗi YAML, nhất là khi thêm query như `&submodules=false`. Việc quote URL không mã hóa credential và không làm nguồn trở nên đáng tin cậy hơn.
+Quoting the URL clarifies it as a YAML string, especially when adding queries like `&submodules=false`. Quoting a URL does not encrypt credentials or make the source more trustworthy.
 
-Bài này xét remote base Git. Một URL trả về file YAML trực tiếp có cơ chế tải và điều kiện truy cập khác; không suy ra mọi URL HTTP đều sử dụng cùng quy trình clone và credential.
+This lesson covers Git remote bases. A URL serving a raw YAML file directly has different fetch mechanics and access conditions; do not assume all HTTP URLs follow the same clone workflow and credential model.
 
-## 3. Khóa revision của dependency riêng với revision Application
+## 3. Pin Dependency Revisions Independently of the Application Revision
 
-Giả sử Application dùng:
+Suppose the Application uses:
 
 ~~~yaml
 source:
@@ -69,32 +69,32 @@ source:
   path: environments/dev
 ~~~
 
-Còn Kustomization bên trong dùng remote base `?ref=main`. Có hai branch khác nhau, ở hai repository khác nhau. Chúng không tự đồng bộ commit hoặc được Argo CD biến thành một revision chung.
+And the Kustomization inside uses a remote base `?ref=main`. Those are two different branches in two different repositories. They do not stay commit-synchronized or get merged into a single revision by Argo CD.
 
-Ngay cả khi Application khóa repository chính vào một commit, remote base vẫn có thể đổi nếu nó theo branch thay đổi được. Muốn tái tạo lần render, cần ghi lại revision của mọi đầu vào có thể ảnh hưởng.
+Even when an Application pins the primary repository to a commit, the remote base can still change if it tracks a mutable branch. To reproduce a render, record the revision of every input that can affect it.
 
-Dạng khóa theo commit:
+Commit-pinned form:
 
 ~~~yaml
 resources:
   - 'https://git.example.com/platform/k8s-bases.git//apps/orders/base?ref=REPLACE_WITH_FULL_BASE_COMMIT_SHA'
 ~~~
 
-Đây là mẫu có placeholder. Thay bằng full commit SHA đã xác minh trong repository base trước khi build. Không dùng chuỗi viết tắt chỉ vì nó phân biệt được commit trên máy cá nhân.
+This template contains a placeholder. Replace it with a verified full commit SHA from the base repository before building. Do not use an abbreviated hash simply because it is unique on your personal machine.
 
-| Lựa chọn ref | Hệ quả vận hành |
+| Ref Choice | Operational Consequence |
 | --- | --- |
-| Branch | Có thể nhận nội dung mới mà không sửa tham chiếu trong overlay |
-| Tag | Dễ liên hệ với bản phát hành; cần chính sách tránh di chuyển tag |
-| Full commit | Chỉ rõ nội dung Git; vẫn cần repository và commit còn fetch được |
+| Branch | Can receive new content without editing the overlay reference |
+| Tag | Easy to tie to releases; requires policy to prevent moving tags |
+| Full commit | Identifies exact Git content; still requires repository and commit to remain fetchable |
 
-Pin commit không tự chứng minh nguồn được review hoặc người phát hành đáng tin. Nó giúp giữ định danh nội dung khi dependency đã được lựa chọn.
+Pinning a commit does not prove the source was reviewed or its publisher is trusted. It preserves content identity once a dependency has been chosen.
 
-Nếu base đó tiếp tục tham chiếu một remote base theo branch, chuỗi dependency vẫn chưa được khóa toàn bộ. Cần đi theo đồ thị tham chiếu đến các đầu vào thực sự.
+If that base itself references another remote base via a branch, the dependency chain is not fully pinned. Follow the reference graph to the real leaf inputs.
 
-## 4. Ví dụ hai repository tự chứa
+## 4. Self-Contained Two-Repository Example
 
-Repository base:
+Base repository:
 
 ~~~text
 k8s-bases/
@@ -126,7 +126,7 @@ data:
   AUDIT_ENABLED: "false"
 ~~~
 
-Repository cấu hình Application:
+Application configuration repository:
 
 ~~~text
 runtime-config/
@@ -168,13 +168,13 @@ data:
   ENVIRONMENT: dev
 ~~~
 
-Kết quả mong muốn là ConfigMap `orders-runtime` trong `orders-dev`, có `LOG_LEVEL: debug`, `ENVIRONMENT: dev` và vẫn giữ `AUDIT_ENABLED: "false"` từ base.
+The expected output is ConfigMap `orders-runtime` in `orders-dev`, with `LOG_LEVEL: debug`, `ENVIRONMENT: dev`, while keeping `AUDIT_ENABLED: "false"` from the base.
 
-Repository chính chỉ lưu khác biệt môi trường và tham chiếu dependency. Nó không tự chứa toàn bộ dữ liệu để build khi nguồn base không truy cập được.
+The primary repository stores only environment differences and dependency references. It is not self-contained enough to build when the base source is unreachable.
 
-## 5. Application và credential của repository chính
+## 5. Application and Credentials of the Primary Repository
 
-Application mẫu:
+Sample Application:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -193,9 +193,9 @@ spec:
     namespace: orders-dev
 ~~~
 
-Ví dụ chưa bật auto-sync. Namespace đích cần được chuẩn bị, project phải cho phép nguồn, đích và ConfigMap.
+The example does not enable auto-sync. The destination namespace must be prepared, and the project must permit the source, destination, and ConfigMaps.
 
-Với repository chính private qua HTTPS, Secret có thể có cấu trúc:
+For a private primary repository over HTTPS, the Secret may be structured as:
 
 ~~~yaml
 apiVersion: v1
@@ -213,90 +213,90 @@ stringData:
   password: REPLACE_WITH_READ_ONLY_TOKEN
 ~~~
 
-Secret chỉ chứa placeholder minh họa. Token thật cần được cấp và quản lý bằng cơ chế bí mật của môi trường, không commit dạng rõ. Identity `orders-config-reader` trong ví dụ được dự kiến đọc repository chính và repository base đã được cho phép ở phía Git provider.
+The Secret contains illustrative placeholders only. Real tokens must be issued and managed using your environment's secret mechanism, never committed in plaintext. The `orders-config-reader` identity in this example is expected to have read access on both the primary repository and the base repository on the Git provider.
 
-Điều quan trọng là **credential được chọn cho repository Application**, không phải tên Kubernetes Secret của một repository bất kỳ. Một Secret lưu riêng cho base chưa tạo ra cơ chế tự chuyển identity trong bước Kustomize tải dependency.
+What matters is the **credential selected for the Application's repository**, not an arbitrary Kubernetes Secret named after another repository. A separate Secret stored for the base does not create an automatic identity-switching mechanism when Kustomize fetches dependencies.
 
-## 6. Hiểu giới hạn credential kế thừa
+## 6. Understand Credential Inheritance Limits
 
-Theo tài liệu Argo CD, private remote base dùng HTTPS username/password hoặc SSH private key có thể kế thừa thông tin xác thực từ repository của Application. Cách này hoạt động khi remote base dùng cùng credential hoặc private key phù hợp. Nó không tự lấy credential khác của những repository mà Argo CD đã biết. Xem [Private Remote Bases](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#private-remote-bases).
+Per Argo CD documentation, private remote bases using HTTPS username/password or SSH private keys can inherit credentials from the Application's repository. This works when the remote base uses the same credentials or matching private key. It does not automatically look up different credentials from other repositories registered in Argo CD. See [Private Remote Bases](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#private-remote-bases).
 
-Ma trận để suy luận:
+Matrix for reasoning:
 
-| Repository chính và base | Điều cần kiểm tra |
+| Primary Repo and Base | What to Check |
 | --- | --- |
-| Cả hai public | Mạng, trust, URL, ref và khả năng build |
-| Chính private, base private dùng cùng identity | Identity đó có quyền đọc cả hai repository và cơ chế kế thừa phù hợp không |
-| Chính private, base private cần identity khác | Không kỳ vọng Argo CD tự chọn Secret riêng của base |
-| Chính public không cấu hình credential, base private | Không có identity hợp lệ để kế thừa chỉ từ kết nối public |
-| Base tiếp tục dùng dependency private khác | Quyền và cơ chế truy cập cần đáp ứng cả chuỗi phụ thuộc |
+| Both public | Network, trust, URL, ref, and buildability |
+| Primary private, base private using same identity | Does that identity have read access to both repos and compatible inheritance? |
+| Primary private, base private needing different identity | Do not expect Argo CD to auto-select a separate base Secret |
+| Primary public with no credentials configured, base private | No valid identity to inherit from an unauthenticated public connection |
+| Base uses another private dependency | Permissions and access mechanism must cover the entire dependency chain |
 
-Cùng host không có nghĩa cùng quyền. Một token hoặc deploy key được cấp cho repository A có thể không được phép đọc B. Cùng tên người dùng cũng không chứng minh cùng credential hoặc scope.
+Same host does not imply same permissions. A token or deploy key issued for repository A may not have read access to B. Sharing a username also does not prove the same credential or scope applies.
 
-Nếu đang dùng loại xác thực khác như ứng dụng tích hợp của Git provider, workload identity hay client certificate, cần kiểm tra hỗ trợ remote-base của phiên bản và đường tải thực tế. Không suy rộng mô tả username/password hoặc SSH key thành bảo đảm cho mọi loại credential.
+If using another authentication mechanism such as Git provider apps, workload identity, or client certificates, verify remote-base support in your version and actual fetch path. Do not generalize descriptions of username/password or SSH keys into guarantees for every credential type.
 
-Credential template có thể giúp Argo CD chọn credential cho repository chính. Nó không biến toàn bộ Secret repository trong cluster thành một kho credential để Kustomize tự tra theo từng dependency.
+Credential templates help Argo CD match credentials for primary repositories. They do not turn all repository Secrets in the cluster into a credential store for Kustomize to look up per dependency.
 
-## 7. Quyền Git, trust, mạng và quyền triển khai là các lớp riêng
+## 7. Git Permissions, Trust, Network, and Deployment Permissions Are Separate Layers
 
-Một lần tải base thành công cần nhiều điều kiện cùng đúng:
+A successful base fetch requires multiple conditions to hold simultaneously:
 
-1. Repo-server phân giải và kết nối được Git host.
-2. Client tin cậy server TLS hoặc SSH host key.
-3. Credential xác thực thành công.
-4. Git provider cho identity đọc repository và ref cần lấy.
-5. Kustomize tìm được thư mục và build hợp lệ.
+1. `repo-server` resolves and connects to the Git host.
+2. The client trusts the TLS server certificate or SSH host key.
+3. Credentials authenticate successfully.
+4. The Git provider grants the identity read access to the repository and ref.
+5. Kustomize locates the directory and builds cleanly.
 
-Kubernetes RBAC và AppProject liên quan bước triển khai sau đó; chúng không cấp quyền đọc Git.
+Kubernetes RBAC and AppProjects govern the later deployment phase; they do not grant Git read access.
 
-Với HTTPS dùng CA riêng, cần cấu hình trust phù hợp trong Argo CD. CA repository được quản lý qua `argocd-tls-certs-cm`. Với SSH, known host keys được quản lý qua `argocd-ssh-known-hosts-cm`. Xem [Private Repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/).
+For HTTPS with private CAs, configure trust properly in Argo CD. Repository CAs are managed via `argocd-tls-certs-cm`. For SSH, known host keys are managed via `argocd-ssh-known-hosts-cm`. See [Private Repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/).
 
-Không thay lỗi CA bằng cách tăng scope token. Không thay lỗi quyền repository bằng việc tắt kiểm tra TLS. Khi có custom tooling hoặc cách tải dependency riêng, cần xác nhận nó thật sự sử dụng trust store đã cấu hình.
+Do not treat a CA error by expanding token scope. Do not treat a repository permission error by disabling TLS verification. When using custom tooling or custom dependency fetchers, confirm they actually honor the configured trust store.
 
-Mạng của laptop khác mạng repo-server. Proxy, DNS, firewall hoặc NetworkPolicy có thể cho phép repository chính nhưng chặn host của base. Nếu base dùng dependency ở host thứ ba, cần đưa host đó vào sơ đồ phụ thuộc thay vì chỉ kiểm tra hai URL đầu tiên.
+Your laptop network differs from `repo-server`'s network. Proxies, DNS, firewalls, or NetworkPolicies may allow the primary repository while blocking the base host. If a base depends on a third host, include that host in your dependency diagram rather than inspecting only the first two URLs.
 
-Khi Git host đổi chứng thư hoặc SSH key, xử lý xác minh và cập nhật trust theo nguồn đáng tin cậy. Không tự động tin mọi key vừa quan sát từ mạng chỉ để build thành công.
+When a Git host rotates certificates or SSH keys, verify and update trust from an authoritative source. Do not blindly trust whatever key is seen on the wire just to make builds pass.
 
-## 8. Repository allow-list không phải bộ lọc toàn chuỗi dependency
+## 8. Repository Allow-Lists Do Not Filter the Full Dependency Chain
 
-Tài liệu security của Argo CD nêu repository allow-list chỉ giới hạn repository ban đầu được clone. Các khả năng của Kustomize như remote base có thể theo thêm repository khác ngoài danh sách đó. Xem [Remote bases and Helm chart dependencies](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/#remote-bases-and-helm-chart-dependencies).
+Argo CD security documentation notes that repository allow-lists only restrict the initial repository cloned. Kustomize capabilities like remote bases can follow additional repositories outside that list. See [Remote bases and Helm chart dependencies](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/#remote-bases-and-helm-chart-dependencies).
 
-Hệ quả: người có quyền sửa một repository được tin cậy có thể thay tham chiếu dependency và làm thay đổi tài nguyên được render. Vì vậy, khi review một pull request, URL remote base và ref cũng là nội dung triển khai cần kiểm tra.
+Consequence: someone with commit access to a trusted repository can alter dependency references and change the rendered resources. Therefore, when reviewing a pull request, remote base URLs and refs are also deployment-critical content to check.
 
-Không diễn giải `sourceRepos` như một allow-list tự động cho mọi Git URL được Kustomize tải tiếp. Nó vẫn có vai trò ở nguồn Application, nhưng không thay thế các biện pháp quản lý dependency.
+Do not interpret `sourceRepos` as an automatic allow-list for every Git URL Kustomize fetches downstream. It still governs the Application source, but it does not replace dependency controls.
 
-Một thiết kế có thể kết hợp:
+A sound design can combine:
 
-- Giới hạn người sửa tham chiếu nguồn và yêu cầu review phù hợp.
-- Pin ref đã được chấp nhận và giữ hồ sơ nguồn gốc.
-- Dùng quyền Git đọc đúng những repository cần thiết.
-- Quản lý egress của môi trường render theo kiến trúc.
-- Dùng nguồn mirror hoặc nội dung đã vendor khi cần tách ranh giới quyền.
+- Restricting who can modify source references and requiring appropriate reviews.
+- Pinning approved refs and retaining provenance records.
+- Scoping Git read permissions strictly to required repositories.
+- Controlling egress from the rendering environment per architecture.
+- Using internal mirrors or vendored content when permission boundaries must be separated.
 
-Credential kế thừa cũng là lý do cần xem xét kỹ nguồn dependency. Không đưa token vào URL trong `resources`; URL có thể xuất hiện trong Git, log lỗi và lịch sử thao tác.
+Credential inheritance is another reason to scrutinize dependency sources. Never embed tokens in URLs inside `resources`; URLs can appear in Git, error logs, and operation history.
 
-## 9. Khi dependency thật sự cần credential khác
+## 9. When a Dependency Truly Needs Different Credentials
 
-Nếu repository chính và base thuộc hai miền quyền không thể dùng cùng identity, hãy thay đổi cách cung cấp dependency thay vì chỉ thêm Secret của base rồi lặp lại sync.
+If the primary repository and base belong to two permission domains that cannot share an identity, change how the dependency is supplied rather than adding a base Secret and retrying syncs.
 
-Các phương án:
+Options:
 
-| Phương án | Lợi ích | Công việc phải quản lý |
+| Option | Benefit | Ongoing Management |
 | --- | --- | --- |
-| Identity đọc một tập repository đã xác định | Giữ remote base trực tiếp nếu cơ chế kế thừa phù hợp | Scope, thu hồi và phạm vi tin cậy |
-| Vendor base vào repository cấu hình | Build không cần credential Git thứ hai | Quy trình cập nhật và truy vết upstream |
-| Mirror base vào nguồn nội bộ phù hợp | Giữ nguồn phân phối chủ động | Đồng bộ mirror, quyền và ref |
-| CI lấy từng nguồn bằng credential riêng rồi xuất đầu vào đã kiểm chứng | Tách việc lấy dependency khỏi repo-server | Artifact, provenance và quy trình promotion |
+| Identity granted read access to a defined set of repos | Keeps direct remote bases if inheritance fits | Scope, revocation, and trust boundary |
+| Vendor the base into the config repository | Build needs no second Git credential | Update workflow and upstream traceability |
+| Mirror the base to an accessible internal source | Maintains active distributed source | Mirror syncing, permissions, and refs |
+| CI fetches each source with separate credentials and outputs verified inputs | Decouples dependency fetching from `repo-server` | Artifacts, provenance, and promotion pipeline |
 
-Đây là các lựa chọn kiến trúc, không phải tính năng tự động mà một Secret có thể bật. Chọn theo ranh giới tổ chức và yêu cầu vận hành.
+These are architectural choices, not automatic features enabled by a Secret. Choose based on organizational boundaries and operational requirements.
 
-Một pipeline CI có thể được cấp hai identity riêng để chuẩn bị gói cấu hình. Việc đó không có nghĩa nên đưa cả hai credential thành biến môi trường chung cho mọi Application trong repo-server.
+A CI pipeline may hold two separate identities to assemble a configuration package. That does not mean both credentials should be placed as global environment variables across all Applications in `repo-server`.
 
-Không cần cấp token quản trị rộng toàn tổ chức chỉ để tránh lỗi auth của một base. Nếu giải pháp dùng chung identity, ghi rõ tập repository mà identity đó được đọc và kiểm tra provider thực thi đúng scope.
+Do not issue broad org-wide admin tokens just to bypass an auth error on one base. If sharing an identity, document the exact set of repositories it may read and verify the provider enforces that scope.
 
-## 10. Vendor dependency nhưng vẫn giữ truy vết
+## 10. Vendoring Dependencies While Preserving Traceability
 
-Một cấu trúc vendor:
+A vendored structure:
 
 ~~~text
 runtime-config/
@@ -311,14 +311,14 @@ runtime-config/
         └── patch-environment.yaml
 ~~~
 
-Overlay chuyển sang:
+The overlay switches to:
 
 ~~~yaml
 resources:
   - ../../vendor/orders-base
 ~~~
 
-`upstream-metadata.yaml` có thể lưu dữ liệu quy trình, chẳng hạn:
+`upstream-metadata.yaml` can record process metadata, for example:
 
 ~~~yaml
 upstreamRepository: https://git.example.com/platform/k8s-bases.git
@@ -327,45 +327,45 @@ upstreamCommit: REPLACE_WITH_VERIFIED_COMMIT
 importedFor: orders
 ~~~
 
-File metadata này không phải Kubernetes resource và không được đưa vào `resources` của Kustomization. Nó phục vụ cập nhật, review và truy vết.
+This metadata file is not a Kubernetes resource and must not be listed in Kustomization `resources`. It supports updates, reviews, and traceability.
 
-Quy trình cập nhật nên lấy revision upstream cụ thể, so sánh nội dung, build các overlay sử dụng rồi review thay đổi. Tránh sửa âm thầm bản vendor mà không ghi nhận phần khác upstream.
+Update workflows should pull a specific upstream revision, diff contents, build dependent overlays, and review changes. Avoid silently editing vendored copies without documenting deviations from upstream.
 
-Vendor base không bảo đảm build hoàn toàn offline. Nếu nội dung đã vendor vẫn chứa remote resource, component từ xa, submodule hoặc plugin gọi mạng, cần xử lý các dependency đó. Kiểm tra đồ thị đầu vào thay vì chỉ thấy thư mục `vendor`.
+Vendoring a base does not guarantee completely offline builds. If vendored content still contains remote resources, remote components, submodules, or network-calling plugins, address those dependencies as well. Inspect the input graph rather than assuming a `vendor` directory makes it self-contained.
 
-## 11. Kiểm tra dependency ngoài cache và môi trường cá nhân
+## 11. Test Dependencies Beyond Caches and Personal Environments
 
-Build local:
+Local build:
 
 ~~~powershell
 kustomize version
 kustomize build ./environments/dev
 ~~~
 
-Nếu dùng Kustomize nhúng trong kubectl:
+If using Kustomize embedded in `kubectl`:
 
 ~~~powershell
 kubectl version --client
 kubectl kustomize ./environments/dev
 ~~~
 
-Build remote có thể truy cập mạng ngay cả khi chưa apply lên cluster. Nó cũng có thể sử dụng credential helper, SSH agent, known_hosts và proxy của máy cá nhân. Kết quả thành công ở laptop chưa chứng minh môi trường repo-server có cùng điều kiện.
+A remote build touches the network even when not applying to a cluster. It can also leverage credential helpers, SSH agents, `known_hosts`, and proxies on your personal machine. Success on a laptop does not prove `repo-server` shares the same conditions.
 
-Có thể kiểm tra ref đã công bố trong một môi trường được phép truy cập:
+You can check published refs in an authorized environment:
 
 ~~~powershell
 git ls-remote https://git.example.com/platform/k8s-bases.git 'refs/heads/main' 'refs/tags/v1.4.2' 'refs/tags/v1.4.2^{}'
 ~~~
 
-Với annotated tag, cần phân biệt tag object và commit mà tag trỏ đến. Lấy full commit đã xác minh để pin, không chọn ngẫu nhiên dòng hash đầu tiên của output.
+For annotated tags, distinguish the tag object from the commit the tag points to. Take the verified full commit to pin, rather than randomly grabbing the first hash line in the output.
 
-Lệnh Git trên chỉ kiểm tra theo identity và môi trường nơi lệnh chạy. Nó không kiểm tra patch trong overlay hoặc kết quả Kubernetes manifests.
+The Git command above checks only under the identity and environment where it runs. It does not validate overlay patches or resulting Kubernetes manifests.
 
-Khi kiểm tra xoay vòng credential hay khôi phục sau sự cố, cần một lần đọc nguồn mới có bằng chứng. Cache đang chứa manifests cũ có thể làm một lần xem kết quả trông bình thường dù quyền fetch mới đã hỏng. Không xóa cache diện rộng như bước mặc định; dùng cơ chế refresh phù hợp với Application và theo dõi kết quả.
+When verifying credential rotation or incident recovery, ensure a fresh, evidenced source read. Caches holding old manifests can make a view look normal even after new fetch permissions are broken. Do not wipe caches broadly as a default step; use the appropriate Application refresh mechanism and observe results.
 
-## 12. Đọc kết quả từ Argo CD theo từng lớp
+## 12. Read Output from Argo CD Layer by Layer
 
-Các lệnh tham khảo:
+Reference commands:
 
 ~~~powershell
 argocd repo list
@@ -375,83 +375,83 @@ argocd app manifests orders-dev
 argocd app diff orders-dev
 ~~~
 
-Tách các kết luận:
+Separate conclusions:
 
-- Repository chính kết nối được: chưa xác nhận remote base đọc được.
-- Không còn lỗi sinh manifest: cần kiểm tra nội dung desired có đúng không.
-- Desired manifests đúng: chưa xác nhận live đã sync.
-- Sync thành công: cần đánh giá resource và chức năng ứng dụng theo mục tiêu vận hành.
+- Primary repo connects: does not verify the remote base is readable.
+- No manifest generation errors: verify whether desired content is correct.
+- Desired manifests are right: does not verify live is synced.
+- Sync succeeded: assess resources and application behavior against operational goals.
 
-Trên Application bật auto-sync, refresh phát hiện thay đổi có thể dẫn đến sync theo chính sách hiện có. Dùng Application thử nghiệm chưa bật auto-sync khi chỉ muốn kiểm tra dependency.
+On Applications with auto-sync enabled, a refresh detecting changes can trigger a sync under active policies. Use a test Application without auto-sync when simply testing dependencies.
 
-Nếu có lỗi, đọc thông báo cụ thể của bước manifest generation. Một lỗi auth hoặc checkout base thường xảy ra trước khi có một bộ desired manifests mới hợp lệ. Tăng quyền apply trong Kubernetes không giải quyết được lỗi tải Git.
+If errors occur, read the specific message from the manifest generation step. Auth or base checkout failures happen before valid desired manifests exist. Granting broader Kubernetes apply permissions will not fix a Git fetch failure.
 
-Đối với lỗi render, không bật `allowEmpty` hay force sync như cách xử lý chung. Mục tiêu là khôi phục đầu vào đúng để Argo CD tạo được bộ tài nguyên mong muốn.
+For rendering errors, do not enable `allowEmpty` or force sync as a general workaround. The goal is restoring valid inputs so Argo CD generates the intended resource set.
 
-Thông tin nên ghi nhận gồm Application, source revision, URL/ref dependency, thời điểm, công cụ và lỗi đã loại bỏ dữ liệu nhạy cảm. Không đính kèm token, private key hoặc toàn bộ repository Secret.
+Information to record includes Application, source revision, dependency URL/ref, timestamp, tool, and sanitized errors. Never attach tokens, private keys, or full repository Secrets.
 
-## 13. Phân loại lỗi remote base
+## 13. Triage Remote Base Errors
 
-| Lỗi hoặc quan sát | Khả năng cần kiểm tra | Hướng xử lý |
+| Error or Observation | Possibility to Check | Remediation |
 | --- | --- | --- |
-| Main repository kết nối được, build báo auth với base | Credential kế thừa không có quyền hoặc base cần identity khác | Xác định identity của repository chính và quyền provider |
-| Đã thêm Secret riêng cho base nhưng vẫn lỗi | Giả định tự chọn credential theo dependency | Đối chiếu giới hạn tích hợp, chọn cách cung cấp dependency phù hợp |
-| Repository not found | URL sai, thiếu quyền hoặc provider che repository private | Kiểm tra bằng identity dự kiến, không chỉ từ tài khoản cá nhân |
-| Ref không fetch được | Sai ref, short hash hoặc commit không còn truy cập được | Xác minh full ref/commit và khả năng fetch của server |
-| Không tìm thấy Kustomization | Sai đường dẫn sau `//` hoặc nội dung ref khác dự kiến | Xem cấu trúc tại đúng revision |
-| x509 hoặc certificate lỗi | CA, hostname hoặc trust chain | Cập nhật trust đúng host và xác minh chứng thư |
-| Host key verification failed | Known host thiếu hoặc key thay đổi | Xác minh host key rồi cập nhật nguồn trust |
-| Permission denied publickey | SSH identity hoặc quyền repository | Kiểm tra key được kế thừa và quyền read |
-| Timeout | DNS, mạng, proxy, Git server hoặc giới hạn thời gian | Xác định giai đoạn chậm trước khi đổi timeout |
-| Build chỉ chạy ở laptop | Môi trường cá nhân có agent/helper/quyền khác | So sánh môi trường render thực tế |
-| Root và base đúng nhưng vẫn lỗi ở URL khác | Dependency lồng hoặc submodule | Mở rộng sơ đồ nguồn và kiểm tra quyền ở tầng đó |
-| Desired đổi dù root commit không đổi | Có ref dependency thay đổi được hoặc đầu vào ngoài | Kiểm tra chuỗi revision, pin và build lại có truy vết |
+| Primary repo connects; build reports auth error on base | Inherited credential lacks access or base needs different identity | Identify primary repo identity and provider permissions |
+| Added separate Secret for base, still fails | Assumed automatic per-dependency credential lookup | Review integration limits; choose a suitable dependency delivery model |
+| Repository not found | Wrong URL, missing permissions, or provider hides private repo | Test with intended identity, not just personal account |
+| Ref cannot be fetched | Wrong ref, short hash, or unreachable commit | Verify full ref/commit and server fetchability |
+| Kustomization not found | Wrong path after `//` or ref content differs from expected | Inspect directory layout at exact revision |
+| `x509` or certificate error | CA, hostname, or trust chain | Update trust for exact host and verify certificate |
+| Host key verification failed | Missing known host or changed key | Verify host key, then update trust source |
+| `Permission denied (publickey)` | SSH identity or repo permission | Check inherited key and read permissions |
+| Timeout | DNS, network, proxy, Git server, or time limits | Identify which phase stalls before raising timeouts |
+| Build works only on laptop | Personal environment has different agent/helper/permissions | Compare against actual rendering environment |
+| Root and base look right, error on another URL | Nested dependency or submodule | Expand source graph and verify permissions at that tier |
+| Desired changes despite unchanged root commit | Mutable dependency ref or external input | Check revision chain, pin, and rebuild with traceability |
 
-Kustomize có query điều khiển fetch như timeout và submodules theo phiên bản. Chỉ đổi timeout sau khi hiểu nơi đang chờ; giới hạn của Kustomize và timeout của quá trình render Argo CD là những lớp khác nhau.
+Kustomize provides fetch query options like `timeout` and `submodules` depending on version. Only adjust timeouts after identifying where it waits; Kustomize limits and Argo CD rendering timeouts are separate layers.
 
-Không giả định token mới tự sửa trust, hoặc CA mới tự cấp quyền. Giữ kết quả kiểm tra theo từng lớp giúp tránh thay nhiều cấu hình mà không biết yếu tố nào thực sự giải quyết lỗi.
+Do not assume a new token fixes trust, or a new CA grants permissions. Tracking checks layer by layer avoids changing multiple settings without knowing which one resolved the issue.
 
-## 14. Cập nhật, rollback và xoay vòng quyền dependency
+## 14. Updating, Rolling Back, and Rotating Dependency Credentials
 
-**Cập nhật base:** đổi ref trong repository cấu hình bằng một thay đổi có thể review. Build mọi overlay dùng ref đó, xem resource thêm/xóa và các field đổi giá trị. Khi chấp nhận, triển khai theo chính sách của môi trường.
+**Updating the base:** update the ref in the configuration repository via a reviewable change. Build all overlays referencing it, inspect added/removed resources and changed fields. Once approved, deploy per environment policy.
 
-**Rollback:** đưa tham chiếu và các patch liên quan về bộ đầu vào đã biết. Nếu chỉ đổi base ref mà patch đã được sửa theo schema mới, tổ hợp cũ có thể không build được. Giữ bộ reference và cấu hình tương thích cùng nhau.
+**Rollback:** revert references and related patches together to a known-good input set. If you revert only the base ref while patches were already updated for a newer schema, the old combination may fail to build. Keep references and compatible configurations paired.
 
-**Xoay vòng credential:** lập danh sách Application và dependency đang dùng identity cũ, cấp credential mới với scope cần thiết, cập nhật nguồn Secret có thẩm quyền rồi kiểm tra một lần fetch mới. Chỉ thu hồi credential cũ sau khi xác nhận đường đi theo quy trình.
+**Credential rotation:** inventory Applications and dependencies using the old identity, issue the new credential with needed scopes, update the authoritative Secret source, and verify a fresh fetch. Revoke the old credential only after confirming the path per runbook.
 
-**Thay đổi quyền của base:** trước khi chuyển repository từ public sang private hoặc đổi nhóm sở hữu, kiểm tra những Application phụ thuộc. Một thay đổi access ở Git có thể làm nhiều lần render thất bại dù các repository Application không đổi.
+**Changing base permissions:** before switching a repository from public to private or changing owning groups, check dependent Applications. A Git access change can break many renders even when Application repositories remain untouched.
 
-**Giữ nguồn cũ:** pin commit không giúp rollback nếu repository đã bị xóa hoặc commit không còn fetch được. Chính sách mirror, lưu giữ và backup cần phù hợp thời gian giữ bản triển khai.
+**Retaining old sources:** pinning a commit cannot enable rollback if the repository is deleted or the commit is no longer fetchable. Mirror, retention, and backup policies must match deployment retention needs.
 
-Những thao tác trên thuộc quản lý dependency và quyền truy cập. Chúng không đòi hỏi xóa workload đang chạy chỉ để chứng minh rằng một base có thể tải lại.
+These actions belong to dependency and access management. They do not require deleting running workloads just to prove a base can be re-fetched.
 
-## 15. Bài thực hành có kiểm soát
+## 15. Controlled Lab Exercise
 
-Chuẩn bị hai repository thử nghiệm đúng cấu trúc của bài. Dùng ConfigMap để tránh phụ thuộc image và ứng dụng bên ngoài.
+Prepare two test repositories matching the lesson structure. Use ConfigMaps to avoid external image and application dependencies.
 
-Thực hiện lần lượt:
+Perform in order:
 
-1. Commit base, ghi nhận full commit SHA và thay placeholder trong overlay.
-2. Build overlay dev, kiểm tra ba giá trị data cùng namespace.
-3. Tạo Application thử nghiệm trỏ repository cấu hình, chưa bật auto-sync.
-4. Kiểm tra manifests do Argo CD tạo và đối chiếu với local.
-5. Tạo commit mới ở base nhưng chưa đổi ref trong overlay; chứng minh đầu vào đã pin vẫn chọn nội dung cũ.
-6. Cập nhật ref qua một thay đổi có review và quan sát diff.
-7. Nếu thử private base, dùng identity read được đúng hai repository theo kế hoạch.
-8. Ghi lại phương án nếu base bắt buộc dùng credential riêng không phù hợp cơ chế kế thừa.
+1. Commit the base, record the full commit SHA, and replace the placeholder in the overlay.
+2. Build the `dev` overlay and verify all three data values and the namespace.
+3. Create a test Application pointing to the config repository, with auto-sync disabled.
+4. Inspect manifests generated by Argo CD and compare against local output.
+5. Make a new commit in the base without changing the overlay ref; verify the pinned input still renders old content.
+6. Update the ref via a reviewed change and observe the diff.
+7. If testing a private base, use an identity granted read access to both repositories as planned.
+8. Document the chosen strategy if the base strictly requires separate credentials incompatible with inheritance.
 
-Có thể thử một lỗi không tác động quyền thật bằng cách đặt sai path của base ở nhánh thử nghiệm, quan sát lỗi rồi khôi phục. Nếu cần thử lỗi quyền, chỉ dùng identity và repository lab dành riêng, không thu hồi credential của hệ thống đang sử dụng.
+You can safely test a non-permission failure by putting a wrong base path on a test branch, observing the error, and reverting. If testing permission failures, use only dedicated lab identities and repositories; never revoke active system credentials.
 
-Bạn cần giải thích được:
+You should be able to explain:
 
-- Vì sao `repo list` thành công chưa chứng minh remote base hợp lệ?
-- Credential nào được kỳ vọng dùng để tải base?
-- Vì sao thêm một repository Secret khác chưa chắc sửa được lỗi?
-- Root commit và base commit đóng vai trò gì?
-- Repository allow-list bảo vệ phạm vi nào?
-- Khi nào vendor hoặc mirror phù hợp hơn tải remote trực tiếp?
+- Why `repo list` succeeding does not prove a remote base is valid?
+- Which credential is expected to fetch the base?
+- Why adding another repository Secret may not resolve the error?
+- What roles the root commit and base commit play?
+- What scope the repository allow-list protects?
+- When vendoring or mirroring fits better than direct remote fetching?
 
-Mẫu hồ sơ dependency:
+Dependency profile template:
 
 ~~~text
 Application:
@@ -468,4 +468,4 @@ Fetch and render validation:
 Update/rollback procedure:
 ~~~
 
-Bài học hoàn thành khi bạn truy vết được toàn bộ nguồn dùng để render, xác định đúng quyền truy cập của môi trường repo-server và tái tạo được kết quả từ bộ revision đã ghi nhận.
+This lesson is complete when you can trace every source used during rendering, identify exact permissions in the `repo-server` environment, and reproduce output from the recorded revision set.

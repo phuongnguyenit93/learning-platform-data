@@ -1,34 +1,34 @@
-# Container khác máy ảo ở cơ chế cách ly và phần nhân hệ điều hành
+# How Containers Differ from Virtual Machines in Isolation Mechanisms and the OS Kernel
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao **container Linux dùng chung nhân (kernel) của hệ điều hành đang chạy Docker Engine**, còn máy ảo thông thường có **nhân của hệ điều hành khách (guest kernel) riêng**.
-- Phân biệt vai trò của **Linux namespaces**, **control groups (cgroups)** và lớp hệ thống tệp của container.
-- Dự đoán điều gì xảy ra với tiến trình, mạng, tài nguyên và mức độ cách ly khi chạy nhiều container trên một máy.
-- Giải thích đúng trường hợp Docker Desktop trên Windows/macOS và container Windows, tránh hiểu nhầm rằng container Linux chạy trực tiếp trên mọi loại kernel.
-- Chọn container, máy ảo hoặc kết hợp cả hai theo yêu cầu triển khai và ranh giới tin cậy.
+- Explain why **Linux containers share the kernel of the operating system running Docker Engine**, whereas a typical virtual machine has its own **guest operating system kernel (guest kernel)**.
+- Distinguish the roles of **Linux namespaces**, **control groups (cgroups)**, and the container filesystem layer.
+- Predict what happens to processes, networking, resources, and isolation levels when running multiple containers on a single machine.
+- Correctly explain Docker Desktop on Windows/macOS and Windows containers, avoiding the misconception that Linux containers run directly on any kernel type.
+- Choose containers, virtual machines, or a combination of both based on deployment requirements and trust boundaries.
 
-## 1. Hai mô hình giải quyết hai bài toán cách ly khác nhau
+## 1. Two Models Solving Two Different Isolation Problems
 
-**Máy ảo (virtual machine, VM)** ảo hóa phần cứng: hypervisor cung cấp CPU, bộ nhớ, thiết bị và đĩa ảo cho một **hệ điều hành khách**. Hệ điều hành khách khởi động nhân của chính nó, quản lý tiến trình và cung cấp các lời gọi hệ thống cho ứng dụng bên trong VM.
+A **virtual machine (VM)** virtualizes hardware: a hypervisor provides virtual CPUs, memory, devices, and disks to a **guest operating system**. The guest OS boots its own kernel, manages processes, and handles system calls for applications inside the VM.
 
-**Container** theo mô hình Docker trên Linux là **cách ly ở mức hệ điều hành**: các ứng dụng vẫn chạy dưới dạng tiến trình Linux thông thường. Runtime cấu hình những góc nhìn tài nguyên khác nhau cho mỗi nhóm tiến trình và áp dụng giới hạn tài nguyên. Các tiến trình đó vẫn thực hiện lời gọi hệ thống tới **cùng một Linux kernel** đang chạy trên máy chủ Docker.
+A **container** in Docker's Linux model is **OS-level isolation**: applications still run as regular Linux processes. The runtime configures distinct resource views for each process group and applies resource limits. Those processes still make system calls to the **same Linux kernel** running on the Docker host.
 
-Hình dung trên một máy chủ Linux:
+Visualized on a Linux host:
 
 ~~~mermaid
 flowchart TB
-    subgraph CON["Container: một Linux kernel"]
+    subgraph CON["Container: a single Linux kernel"]
         direction TB
-        CA["Container A<br/>App + thư viện + file"]
-        CB["Container B<br/>App + thư viện + file"]
-        CK["Linux kernel của host"]
+        CA["Container A<br/>App + libraries + files"]
+        CB["Container B<br/>App + libraries + files"]
+        CK["Host Linux kernel"]
         CA -->|"system calls"| CK
         CB -->|"system calls"| CK
     end
-    subgraph VM["Máy ảo: mỗi VM có guest kernel"]
+    subgraph VM["Virtual machine: each VM has a guest kernel"]
         direction TB
         VA["VM A<br/>App + guest OS + kernel A"]
         VB["VM B<br/>App + guest OS + kernel B"]
@@ -38,36 +38,36 @@ flowchart TB
     end
 ~~~
 
-Sơ đồ lược bớt lớp phần cứng, tiến trình quản lý và các lớp mạng/đĩa để tập trung vào điểm khác biệt quyết định: **ranh giới kernel**. Container A và B có thể thấy hostname, cây tiến trình, giao diện mạng và thư mục gốc khác nhau, nhưng việc xử lý system call của chúng vẫn diễn ra trong cùng một kernel. Hai VM bình thường có thể chạy hai kernel và thậm chí hai hệ điều hành khách khác nhau nếu nền tảng ảo hóa hỗ trợ.
+The diagram omits the hardware layer, management processes, and networking/disk layers to focus on the decisive difference: the **kernel boundary**. Containers A and B can see different hostnames, process trees, network interfaces, and root directories, yet their system calls are handled inside the same kernel. Two VMs can normally run two different kernels and even two different guest operating systems if supported by the virtualization platform.
 
-Một *Docker image* chứa những thành phần ứng dụng cần trong **user space**: chương trình, thư viện, runtime, cấu hình và các lớp hệ thống tệp. Image Linux **không cần chứa một Linux kernel để khởi động riêng**. Khi tạo container từ image, Docker Engine phối hợp với runtime (như containerd và runc trên Linux) để tạo, cấu hình và khởi chạy tiến trình có cách ly.
+A *Docker image* contains the components an application needs in **user space**: programs, libraries, runtime, configuration, and filesystem layers. A Linux image **does not need to contain a separate Linux kernel to boot**. When creating a container from an image, Docker Engine coordinates with the runtime (such as containerd and runc on Linux) to create, configure, and launch an isolated process.
 
-> **Nguyên tắc cần nhớ:** Container là các tiến trình có môi trường thực thi được cách ly; VM là một môi trường phần cứng ảo có thể khởi động hệ điều hành khách riêng.
+> **Key principle:** A container is a set of processes with an isolated execution environment; a VM is a virtualized hardware environment capable of booting its own guest OS.
 
-## 2. Linux namespaces: mỗi container thấy một góc nhìn riêng
+## 2. Linux Namespaces: Each Container Sees Its Own View
 
-**Namespace** là cơ chế của Linux kernel làm cho một tiến trình chỉ nhìn thấy hoặc sử dụng một phạm vi nhất định của tài nguyên hệ thống. Những tiến trình thuộc các namespace khác nhau có thể nhận diện tài nguyên theo những cách khác nhau dù chúng nằm trên cùng host.
+A **namespace** is a Linux kernel mechanism that restricts a process to seeing or using only a specific scope of system resources. Processes in different namespaces can perceive resources differently even though they reside on the same host.
 
-| Namespace | Tài nguyên được cách ly | Hiện tượng dễ quan sát trong container |
+| Namespace | Isolated resource | Easily observed behavior in a container |
 | --- | --- | --- |
-| **PID** | Không gian mã số tiến trình và khả năng nhìn thấy tiến trình | Lệnh `ps` thường chỉ hiện các tiến trình thuộc container; tiến trình chính có thể mang PID 1 ở bên trong. |
-| **Mount** | Danh sách điểm gắn hệ thống tệp | Thư mục `/` và các mount có thể khác với host và container khác. |
-| **Network** | Giao diện mạng, địa chỉ IP, bảng định tuyến, cổng và nhiều tài nguyên mạng khác | Mỗi container trên mạng bridge thường có giao diện mạng và địa chỉ IP riêng. |
-| **UTS** | Hostname và NIS domain name | Đổi hostname trong phạm vi được phép không nhất thiết đổi hostname của host. |
-| **IPC** | Một số tài nguyên giao tiếp liên tiến trình | Hai container mặc định không tự động dùng chung toàn bộ tài nguyên IPC. |
-| **User** | Ánh xạ user ID và group ID | UID 0 trong một user namespace có thể được ánh xạ thành UID không có đặc quyền ngoài host khi cấu hình phù hợp. |
+| **PID** | Process ID space and process visibility | The `ps` command typically shows only processes inside the container; the main process can hold PID 1 internally. |
+| **Mount** | List of filesystem mount points | The `/` directory and mounts can differ from the host and other containers. |
+| **Network** | Network interfaces, IP addresses, routing tables, ports, and other network resources | Each container on a bridge network typically gets its own network interface and IP address. |
+| **UTS** | Hostname and NIS domain name | Changing the hostname within permitted bounds does not necessarily change the host's hostname. |
+| **IPC** | Certain inter-process communication resources | Two containers do not automatically share all IPC resources by default. |
+| **User** | User ID and group ID mapping | UID 0 inside a user namespace can be mapped to an unprivileged UID outside on the host when configured appropriately. |
 
-Linux còn có các loại namespace khác, nhưng những loại trên là trọng tâm để hiểu Docker. **Việc một loại namespace tồn tại không đồng nghĩa nó luôn được tạo mới cho mọi container:** cách cấu hình runtime, chế độ chạy và tùy chọn như `--network=host` hay `--pid=host` có thể khiến container dùng chung namespace với host. User namespace cũng **không mặc nhiên được bật** trong mọi cách cài Docker.
+Linux has additional namespace types, but these are central to understanding Docker. **The existence of a namespace type does not mean a new one is always created for every container:** runtime configuration, run mode, and options like `--network=host` or `--pid=host` can cause a container to share namespaces with the host. User namespaces are also **not enabled by default** in all Docker installations.
 
-### Ví dụ: tại sao PID 1 và hostname thay đổi được?
+### Example: Why Can PID 1 and the Hostname Change?
 
-Giả sử host có hàng trăm tiến trình và tên `server-01`. Khi chạy một container thông thường:
+Suppose a host has hundreds of processes and the hostname `server-01`. When running a standard container:
 
 ~~~bash
 docker run --rm -it --hostname lab-container alpine:3.21 sh
 ~~~
 
-Trong terminal bên trong container, chạy:
+Inside the container terminal, run:
 
 ~~~sh
 hostname
@@ -75,21 +75,21 @@ ps
 uname -r
 ~~~
 
-- `hostname` thường trả về `lab-container`: namespace UTS tạo góc nhìn hostname riêng.
-- `ps` chỉ liệt kê ít tiến trình thuộc PID namespace của container; tiến trình `sh` có thể là PID 1 trong ví dụ này. Trên host Linux, cùng tiến trình đó vẫn tồn tại và có thể mang một PID khác.
-- `uname -r` trả về phiên bản **kernel đang thực thi tiến trình**. Nếu Docker Engine chạy trực tiếp trên Linux host, phiên bản này là phiên bản kernel của host; nó không phải kernel được đóng gói trong image Alpine.
+- `hostname` typically returns `lab-container`: the UTS namespace provides an isolated hostname view.
+- `ps` lists only the few processes belonging to the container's PID namespace; the `sh` process may be PID 1 in this example. On the Linux host, that same process still exists and may hold a different PID.
+- `uname -r` returns the version of the **kernel executing the process**. If Docker Engine runs directly on a Linux host, this is the host's kernel version; it is not a kernel packaged inside the Alpine image.
 
-Lệnh `exit` kết thúc shell và container sẽ được xóa vì có `--rm`. Các kết quả có thể khác đôi chút tùy phiên bản Docker, kernel và cách Docker Engine được triển khai.
+Running `exit` terminates the shell and removes the container because of `--rm`. Exact outputs may vary slightly depending on the Docker version, kernel, and how Docker Engine is deployed.
 
-**Namespace không tạo ra kernel mới.** Nó thay đổi góc nhìn hoặc phạm vi truy cập của tiến trình đối với tài nguyên do *cùng kernel* quản lý.
+**Namespaces do not create a new kernel.** They alter a process's view or access scope over resources managed by the *same kernel*.
 
-## 3. Cgroups: giới hạn tài nguyên, không phải nhân riêng
+## 3. Cgroups: Resource Limits, Not a Separate Kernel
 
-Nếu namespaces trả lời câu hỏi **“tiến trình thấy những gì?”**, thì **control groups (cgroups)** chủ yếu trả lời **“một nhóm tiến trình được dùng bao nhiêu tài nguyên và được theo dõi thế nào?”**.
+If namespaces answer **"what can a process see?"**, then **control groups (cgroups)** primarily answer **"how many resources can a process group use, and how is it tracked?"**.
 
-Linux cgroups hỗ trợ theo dõi và kiểm soát những tài nguyên như CPU, bộ nhớ và số lượng tiến trình. Docker sử dụng khả năng của kernel để chuyển giới hạn khai báo tại dòng lệnh thành thiết lập phù hợp ở host.
+Linux cgroups support tracking and controlling resources such as CPU, memory, and process count. Docker uses these kernel capabilities to translate limits declared on the command line into corresponding host settings.
 
-Ví dụ chạy một container với giới hạn bộ nhớ, CPU và số tiến trình:
+Example running a container with memory, CPU, and process limits:
 
 ~~~bash
 docker run -d --name demo-kernel --hostname container-demo \
@@ -102,97 +102,97 @@ docker inspect --format '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.Host
 docker rm -f demo-kernel
 ~~~
 
-Nếu gõ trên **PowerShell**, hãy viết lệnh `docker run` trên **một dòng** hoặc sử dụng ký tự nối dòng của PowerShell thay cho dấu `\` trong ví dụ Bash ở trên.
+If typing in **PowerShell**, write the `docker run` command on **one line** or use PowerShell's line-continuation character instead of `\` from the Bash example above.
 
-Giải thích:
+Explanation:
 
-- `--memory=256m` yêu cầu giới hạn khoảng 256 MiB bộ nhớ; khi vượt giới hạn, tiến trình có thể bị xử lý bằng cơ chế hết bộ nhớ (OOM) của kernel.
-- `--cpus=0.5` đặt hạn mức CPU tương đương khoảng một nửa khả năng của một CPU logic khi được xét trên chu kỳ điều tiết; **không** cấp một “nửa CPU vật lý” riêng.
-- `--pids-limit=64` giới hạn số tác vụ được đếm bởi bộ điều khiển PIDs.
-- `docker inspect` cho biết cấu hình Docker đã nhận. Việc thực thi giới hạn phụ thuộc hỗ trợ của Docker Engine, kernel và cgroups trên host.
+- `--memory=256m` requests a limit of approximately 256 MiB of memory; exceeding it can trigger the kernel's out-of-memory (OOM) handler against the process.
+- `--cpus=0.5` sets a CPU quota equivalent to roughly half the capacity of one logical CPU over the throttling period; it does **not** allocate a dedicated "half physical CPU."
+- `--pids-limit=64` limits the number of tasks counted by the PIDs controller.
+- `docker inspect` shows the configuration Docker received. Actual enforcement depends on Docker Engine, kernel, and host cgroup support.
 
-**Cgroups không thay thế namespaces**: một container có thể thấy ít tiến trình nhưng vẫn tiêu tốn nhiều CPU nếu không bị giới hạn; hoặc có giới hạn CPU dù đang chia sẻ namespace mạng với host. Cũng không nên hiểu cgroups là ranh giới an ninh hoàn chỉnh: khả năng kiểm soát tài nguyên và khả năng chống khai thác lỗ hổng kernel là hai vấn đề khác nhau.
+**Cgroups do not replace namespaces:** a container may see only a few processes yet still consume heavy CPU if unrestricted; or it may have a CPU limit while sharing the host's network namespace. Nor should cgroups be treated as a complete security boundary: resource control and preventing kernel vulnerability exploits are two distinct concerns.
 
-## 4. Hệ thống tệp và image: giống một máy riêng nhưng vẫn là tiến trình host
+## 4. Filesystem and Image: Looks Like a Separate Machine, Still a Host Process
 
-Container có một cây thư mục nhìn từ bên trong, thường được tạo từ các lớp image **chỉ đọc** cộng với một lớp có thể ghi cho container. Các trình điều khiển lưu trữ như OverlayFS có thể hợp nhất những lớp đó thành một góc nhìn hệ thống tệp.
+A container sees an internal directory tree, typically constructed from **read-only** image layers plus one writable layer for the container. Storage drivers such as OverlayFS merge these layers into a unified filesystem view.
 
-Ví dụ, image ứng dụng có thể gồm:
+For example, an application image might consist of:
 
 ~~~text
-Image ứng dụng
-├── Các lớp base image: tiện ích và thư viện user space
-├── Các lớp cài runtime / package
-└── Lớp chứa ứng dụng và cấu hình
+Application image
+├── Base image layers: user-space utilities and libraries
+├── Runtime / package installation layers
+└── Application and configuration layer
         ↓ docker run
 Container
-├── Góc nhìn filesystem hợp nhất
-└── Lớp ghi riêng của container
+├── Merged filesystem view
+└── Container's own writable layer
 ~~~
 
-Một tiến trình trong container có thể thấy `/etc`, `/usr` và `/app` như thể nó có hệ thống tệp riêng. Điều đó **không chứng minh có hệ điều hành đầy đủ hay kernel riêng**: các tệp là user space; lời gọi như `open()` hoặc `mount()` vẫn do Linux kernel đang chạy xử lý theo quyền và namespace của tiến trình.
+A process inside a container can see `/etc`, `/usr`, and `/app` as if it had its own filesystem. That **does not prove it has a full operating system or a separate kernel**: the files are user space; calls like `open()` or `mount()` are still handled by the running Linux kernel according to the process's permissions and namespaces.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Lớp ghi của container**: thường mất khi container bị xóa, trừ khi dữ liệu đã được lưu ra ngoài.
-- **Volume/bind mount**: dùng để cung cấp hoặc lưu dữ liệu bên ngoài vòng đời của lớp ghi container; cách chia sẻ và quyền truy cập do cấu hình mount quyết định.
-- **Đĩa ảo của VM**: là thiết bị lưu trữ được trình bày cho hệ điều hành khách, nơi guest OS có thể quản lý hệ thống tệp của chính nó.
+- **Container writable layer**: typically lost when the container is removed, unless data is persisted externally.
+- **Volume / bind mount**: provides or stores data outside the lifecycle of the container's writable layer; sharing and access permissions are governed by the mount configuration.
+- **VM virtual disk**: a storage device presented to the guest OS, where the guest OS manages its own filesystem.
 
-Vì vậy, việc hai container cùng dùng chung image base giúp tái sử dụng lớp image và tăng hiệu quả phân phối, nhưng các container vẫn có thể có cấu hình, tiến trình và lớp ghi độc lập.
+Thus, two containers sharing the same base image reuse image layers and improve distribution efficiency, yet each container retains independent configuration, processes, and writable layers.
 
-## 5. Bảng so sánh container Linux và máy ảo
+## 5. Comparison Table: Linux Containers vs. Virtual Machines
 
-| Tiêu chí | Container Linux thông thường | Máy ảo thông thường |
+| Criterion | Typical Linux Container | Typical Virtual Machine |
 | --- | --- | --- |
-| **Đối tượng được ảo hóa/cách ly** | Các tiến trình, góc nhìn tài nguyên và giới hạn tài nguyên ở mức OS. | Phần cứng/thiết bị ảo cho một hệ điều hành khách. |
-| **Kernel xử lý system call** | Dùng chung Linux kernel nơi Docker Engine thực sự chạy. | Guest kernel của từng VM xử lý lời gọi từ ứng dụng khách. |
-| **Khởi động** | Chủ yếu tạo môi trường cách ly rồi chạy tiến trình ứng dụng. | Khởi động VM và hệ điều hành khách trước khi ứng dụng chạy. |
-| **Chi phí tài nguyên thường gặp** | Thường nhẹ hơn và khởi chạy nhanh hơn vì không phải khởi động một guest kernel cho mỗi container. | Thường có chi phí bộ nhớ, lưu trữ và khởi động của mỗi guest OS. |
-| **Mức độ cách ly** | Có namespace, cgroup và các cơ chế bảo vệ khác, nhưng chia sẻ bề mặt tấn công của kernel. | Ranh giới kernel riêng thường mạnh hơn trước lỗi của một guest, tùy hypervisor và cấu hình. |
-| **Hệ điều hành** | Container Linux cần tương thích với Linux kernel đang cung cấp system call. | Có thể chạy các guest OS khác nhau nếu hypervisor và phần cứng hỗ trợ. |
-| **Đóng gói ứng dụng** | Image, Dockerfile, registry; dễ tái tạo các lớp user space. | Image đĩa VM, cấu hình VM và bản cài guest OS. |
-| **Quản trị và cập nhật** | Kernel được cập nhật ở môi trường host/VM chạy engine; các package trong image phải cập nhật riêng. | Cần quản lý hệ điều hành khách, kernel, package và cấu hình trong VM. |
-| **Ứng dụng phù hợp** | Dịch vụ, job, quy trình CI/CD, microservices, môi trường thử nghiệm tái lập. | Cách ly tenant mạnh hơn, cần guest kernel/OS riêng, chạy hệ điều hành khác hoặc môi trường có chính sách VM. |
+| **What is virtualized/isolated** | Processes, resource views, and OS-level resource limits. | Virtual hardware/devices for a guest OS. |
+| **Kernel handling syscalls** | Shares the Linux kernel where Docker Engine actually runs. | Each VM's guest kernel handles calls from guest applications. |
+| **Startup** | Primarily sets up the isolated environment and runs the app process. | Boots the VM and guest OS before the application starts. |
+| **Typical resource overhead** | Usually lighter and faster to start because no guest kernel is booted per container. | Usually incurs memory, storage, and boot overhead per guest OS. |
+| **Isolation level** | Uses namespaces, cgroups, and other protections, but shares the kernel attack surface. | Separate kernel boundary generally isolates guest failures better, depending on hypervisor and config. |
+| **Operating system** | Linux containers must be compatible with the Linux kernel providing syscalls. | Can run different guest OSes if supported by the hypervisor and hardware. |
+| **Application packaging** | Images, Dockerfiles, registries; easy to reproduce user-space layers. | VM disk images, VM configurations, and guest OS installations. |
+| **Management and updates** | Kernel is updated on the host/VM running the engine; packages in images must be updated separately. | Must manage guest OS, kernel, packages, and configs inside each VM. |
+| **Suitable use cases** | Services, jobs, CI/CD pipelines, microservices, reproducible test environments. | Stronger tenant isolation, custom guest kernel/OS needs, different OS, or VM-mandated environments. |
 
-Các nhận định về “nhanh hơn”, “nhẹ hơn” và “cách ly mạnh hơn” là **xu hướng kiến trúc**, không phải cam kết tuyệt đối về hiệu năng hay an ninh cho mọi môi trường. Máy ảo có thể dùng kỹ thuật tối ưu bộ nhớ; container có thể gặp tải khởi động, mạng, I/O hoặc giới hạn khắt khe; cả hai đều cần hardening.
+Statements about "faster," "lighter," and "stronger isolation" are **architectural tendencies**, not absolute guarantees of performance or security in every environment. VMs can employ memory optimization techniques; containers can experience heavy startup, network, or I/O load or strict limits; both require hardening.
 
-## 6. Điểm dễ nhầm: Docker Desktop và container trên Windows
+## 6. Common Confusion: Docker Desktop and Containers on Windows
 
-Câu “container chia sẻ kernel của host” cần xác định **host nào đang thực thi container**.
+The statement "containers share the host kernel" requires identifying **which host is actually executing the container**.
 
-### Trên máy Linux
+### On a Linux machine
 
-Nếu Docker Engine chạy trực tiếp trên Linux, container Linux bình thường dùng chung **Linux kernel của máy đó**. Lệnh `uname -r` ở trong container thường báo cùng phiên bản kernel với host Linux. Image Ubuntu và image Alpine có user space khác nhau nhưng vẫn có thể chạy trên cùng kernel Linux.
+If Docker Engine runs directly on Linux, standard Linux containers share **that machine's Linux kernel**. Running `uname -r` inside a container usually reports the same kernel version as the Linux host. An Ubuntu image and an Alpine image have different user spaces, yet both can run on the same Linux kernel.
 
-### Trên macOS hoặc Windows với Docker Desktop
+### On macOS or Windows with Docker Desktop
 
-Kernel macOS và kernel Windows không cung cấp trực tiếp toàn bộ giao diện Linux kernel cho tiến trình Linux container. Vì vậy, Docker Desktop chạy workload Linux container bên trong một **môi trường Linux ảo hóa** (ví dụ sử dụng WSL 2 hoặc một VM Linux, tùy hệ điều hành và cấu hình).
+Neither the macOS kernel nor the Windows kernel directly provides the full Linux kernel interface for Linux container processes. Therefore, Docker Desktop runs Linux container workloads inside a **virtualized Linux environment** (for example using WSL 2 or a Linux VM, depending on the OS and settings).
 
 ~~~text
-Máy người dùng Windows/macOS
-└── Môi trường Linux ảo hóa của Docker Desktop
+User's Windows/macOS machine
+└── Docker Desktop's virtualized Linux environment
     ├── Linux kernel
     ├── Container A ──┐
-    └── Container B ──┴── dùng chung Linux kernel bên trên
+    └── Container B ──┴── share the Linux kernel above
 ~~~
 
-Khi chạy `uname -r` trong Linux container trên Docker Desktop, kết quả là kernel của môi trường Linux này, **không phải kernel Windows hay macOS**. Docker Desktop giúp trải nghiệm sử dụng lệnh Docker gần giống nhau, nhưng không loại bỏ nhu cầu có một Linux kernel thực sự.
+When running `uname -r` inside a Linux container on Docker Desktop, the output is the kernel of this Linux environment, **not the Windows or macOS kernel**. Docker Desktop makes the Docker CLI experience nearly identical, but it does not eliminate the requirement for an actual Linux kernel.
 
-### Với Windows containers
+### With Windows containers
 
-**Windows container ở chế độ process isolation** dùng chung kernel Windows của host tương thích. Windows còn cung cấp **Hyper-V isolation**, trong đó một môi trường ảo hóa riêng được dùng để tăng cách ly. Hai chế độ này không nên đồng nhất với mô hình Linux container thông thường.
+**Windows containers in process isolation mode** share a compatible host Windows kernel. Windows also offers **Hyper-V isolation**, where a separate virtualized environment is used to increase isolation. These two modes should not be conflated with the standard Linux container model.
 
-Hệ quả thực hành: không thể kết luận một image Linux chạy trực tiếp trên Windows kernel chỉ vì lệnh `docker run` được gọi từ PowerShell. Tương tự, khả năng chạy image còn phụ thuộc kiến trúc CPU, ABI, phiên bản kernel và những tính năng kernel mà ứng dụng sử dụng.
+Practical consequence: you cannot conclude that a Linux image runs directly on the Windows kernel just because `docker run` was invoked from PowerShell. Likewise, whether an image can run depends on CPU architecture, ABI, kernel version, and the kernel features the application uses.
 
-## 7. Khác biệt về bảo mật: ranh giới tin cậy nằm ở đâu?
+## 7. Security Differences: Where Does the Trust Boundary Lie?
 
-Sự khác biệt về kernel có tác động trực tiếp đến threat model.
+The kernel difference directly shapes the threat model.
 
-**Container** sử dụng kernel chung. Nếu ứng dụng trong container khai thác được một lỗi kernel có liên quan, mức ảnh hưởng có thể vượt quá container. Docker mặc định kết hợp nhiều cơ chế giảm rủi ro: namespace, hạn chế Linux capabilities, seccomp, tùy nền tảng có AppArmor/SELinux và giới hạn tài nguyên. Hiệu lực cụ thể tùy môi trường và cấu hình.
+**Containers** use a shared kernel. If an application inside a container exploits a relevant kernel vulnerability, the blast radius can extend beyond the container. Docker combines multiple default mitigations: namespaces, restricted Linux capabilities, seccomp, AppArmor/SELinux depending on the platform, and resource limits. Exact effectiveness depends on the environment and configuration.
 
-**VM** có guest kernel riêng và hypervisor làm ranh giới giữa các guest; lỗi trong guest kernel thường có ranh giới lan truyền khác so với các container chia sẻ kernel, nhưng hypervisor, kênh I/O ảo hóa và cấu hình VM cũng có bề mặt tấn công.
+**VMs** have separate guest kernels with a hypervisor acting as the boundary between guests; bugs in a guest kernel generally have a different propagation boundary compared to containers sharing a kernel, though the hypervisor, virtualized I/O channels, and VM configuration also carry an attack surface.
 
-Ví dụ một lệnh container để minh họa các quyền hạn chế:
+Example container command illustrating restricted privileges:
 
 ~~~bash
 docker run --rm \
@@ -204,58 +204,58 @@ docker run --rm \
   alpine:3.21 sh -c 'id; uname -r'
 ~~~
 
-Trong lệnh này, `--read-only` giảm khả năng ghi lên root filesystem; `--cap-drop=ALL` loại các Linux capabilities được cấp cho container; `--security-opt=no-new-privileges` ngăn tiến trình tăng đặc quyền qua những cơ chế như setuid khi thực thi; `--network=none` bỏ kết nối mạng thông thường; `--user` chạy ứng dụng bằng UID/GID khác 0. Đây là **minh họa defense in depth**, không phải công thức áp dụng nguyên xi cho mọi ứng dụng: dịch vụ có thể cần mạng, cổng, thư mục ghi hoặc capabilities cụ thể.
+In this command, `--read-only` restricts writes to the root filesystem; `--cap-drop=ALL` drops Linux capabilities granted to the container; `--security-opt=no-new-privileges` prevents processes from gaining privileges through mechanisms like setuid on exec; `--network=none` disables regular network connectivity; `--user` runs the application with a non-zero UID/GID. This is an **illustration of defense in depth**, not a copy-paste recipe for every application: a service may require networking, ports, writable directories, or specific capabilities.
 
-Ngược lại, các cấu hình như `--privileged`, chia sẻ namespace với host, gắn socket Docker của host (`/var/run/docker.sock`), hoặc mount đường dẫn nhạy cảm của host có thể làm suy yếu mạnh tính cách ly. **Root trong container** cũng không tự động có nghĩa là người dùng không có đặc quyền trên host: cần xem user namespace, capabilities và các cấu hình bảo vệ thực tế.
+Conversely, configurations such as `--privileged`, sharing host namespaces, mounting the host Docker socket (`/var/run/docker.sock`), or mounting sensitive host paths can severely weaken isolation. **Root inside a container** also does not automatically mean unprivileged on the host: you must inspect user namespaces, capabilities, and actual security settings.
 
-Nên đánh giá kết hợp: **ranh giới kernel**, quyền runtime, dữ liệu được mount, kết nối mạng, quyền truy cập Docker API, nguồn image và chính sách cập nhật bản vá. Chạy container bên trong VM là mô hình phổ biến khi muốn có hiệu quả đóng gói của container đồng thời có thêm ranh giới ảo hóa giữa các nhóm workload.
+Evaluate these together: **kernel boundary**, runtime privileges, mounted data, network connectivity, Docker API access, image provenance, and patching policy. Running containers inside VMs is a common pattern when you want the packaging efficiency of containers alongside an extra virtualization boundary between workload groups.
 
-## 8. Quyết định dùng container, VM hay cả hai
+## 8. Deciding Between Containers, VMs, or Both
 
-| Tình huống | Hướng lựa chọn | Lý do |
+| Scenario | Recommended direction | Reason |
 | --- | --- | --- |
-| Triển khai nhiều bản sao API Linux, build và phát hành thường xuyên | **Container** | Đóng gói cùng cấu hình user space, khởi tạo nhanh, thuận tiện scale và CI/CD. |
-| Chạy hệ điều hành hoặc kernel khác với môi trường máy chủ | **VM** | Guest OS có kernel và môi trường hệ thống riêng; phù hợp khi tính năng phụ thuộc OS/kernel. |
-| Chạy ứng dụng của nhiều bên với yêu cầu ranh giới cách ly mạnh | **VM hoặc container trong các VM tách biệt** | Giảm mức độ chia sẻ kernel giữa các bên, tùy mô hình đe dọa và yêu cầu vận hành. |
-| Máy phát triển Windows/macOS cần chạy Linux container | **Docker Desktop với môi trường Linux ảo hóa** | Linux container vẫn cần Linux kernel. |
-| Hệ thống gồm nhiều dịch vụ chạy trên cụm VM/cloud | **Kết hợp** | VM cung cấp lớp hạ tầng và ranh giới host; container cung cấp cách đóng gói, chạy và quản lý dịch vụ. |
+| Deploying multiple replicas of a Linux API with frequent builds and releases | **Containers** | Packages consistent user-space configuration, fast startup, convenient for scaling and CI/CD. |
+| Running a different OS or kernel from the host server | **VMs** | Guest OS has its own kernel and system environment; suited when features depend on OS/kernel. |
+| Running multi-party applications requiring strong isolation boundaries | **VMs or containers inside separate VMs** | Reduces kernel sharing across parties, depending on threat model and operational needs. |
+| Windows/macOS developer machine needing to run Linux containers | **Docker Desktop with virtualized Linux environment** | Linux containers still require a Linux kernel. |
+| Multi-service system running on a VM/cloud cluster | **Combined** | VMs provide the infrastructure layer and host boundary; containers provide packaging, execution, and service management. |
 
-Không nên lựa chọn chỉ theo mức độ nhẹ của image. Hãy hỏi: ứng dụng cần kernel/OS nào, ai có quyền chạy mã, các workload có cùng mức độ tin cậy không, dữ liệu nào được mount, cần giới hạn tài nguyên ra sao và ai chịu trách nhiệm vá kernel.
+Do not decide solely based on image lightness. Ask: which kernel/OS does the application require, who is allowed to run code, do workloads share the same trust level, what data is mounted, how must resources be limited, and who is responsible for kernel patching?
 
-## 9. Những hiểu nhầm thường gặp
+## 9. Common Misconceptions
 
-1. **“Mỗi Docker container là một máy Linux thu nhỏ.”** Sai về mặt kernel: container có thể có user space riêng nhưng không khởi động guest Linux kernel riêng trong mô hình thông thường.
-2. **“Container thấy PID 1 nên đó là PID 1 của host.”** Sai: PID namespace có thể ánh xạ các số PID khác nhau cho cùng một tiến trình; host vẫn quản lý tiến trình đó.
-3. **“Giới hạn CPU hoặc RAM tạo ra phần cứng ảo riêng.”** Sai: cgroups kiểm soát việc sử dụng tài nguyên dùng chung, không tạo CPU hay RAM vật lý mới.
-4. **“Image Ubuntu bắt buộc host phải chạy Ubuntu.”** Sai: Linux user space Ubuntu có thể chạy trên một Linux kernel tương thích của distro khác, miễn đáp ứng kiến trúc và yêu cầu ứng dụng.
-5. **“Docker Linux container chạy trực tiếp trên nhân Windows/macOS.”** Sai trong mô hình Docker Desktop thông thường: lớp Linux ảo hóa cung cấp kernel.
-6. **“Container luôn an toàn như VM vì đã có namespace.”** Không có bảo đảm này. Mức cách ly phụ thuộc kernel chung, đặc quyền, chính sách và cấu hình; VM cũng cần hardening.
-7. **“Xóa container sẽ xóa mọi dữ liệu của ứng dụng.”** Không nhất thiết: dữ liệu trong volume và bind mount có vòng đời khác với lớp ghi của container.
+1. **"Every Docker container is a miniature Linux machine."** False regarding the kernel: a container can have its own user space, but it does not boot a separate guest Linux kernel in the standard model.
+2. **"The container sees PID 1, so it is PID 1 on the host."** False: the PID namespace maps different PID numbers to the same process; the host still manages that process.
+3. **"CPU or RAM limits create dedicated virtual hardware."** False: cgroups control usage of shared resources; they do not create new physical CPU or RAM.
+4. **"An Ubuntu image forces the host to run Ubuntu."** False: Ubuntu Linux user space can run on a compatible Linux kernel from another distro, provided architecture and application requirements are met.
+5. **"Docker Linux containers run directly on the Windows/macOS kernel."** False in the standard Docker Desktop model: a virtualized Linux layer provides the kernel.
+6. **"Containers are always as secure as VMs because they have namespaces."** There is no such guarantee. Isolation depends on the shared kernel, privileges, policies, and configuration; VMs also require hardening.
+7. **"Deleting a container deletes all application data."** Not necessarily: data in volumes and bind mounts has a different lifecycle from the container's writable layer.
 
-## 10. Bài tập suy luận
+## 10. Reasoning Exercises
 
-**Tình huống A.** Trên một Linux host chạy hai container: A dùng Alpine, B dùng Ubuntu. Bên trong A và B, lệnh `hostname` trả về hai tên khác nhau nhưng `uname -r` trả về cùng phiên bản Linux kernel. Có mâu thuẫn không?
+**Scenario A.** On a Linux host, two containers are running: A uses Alpine, B uses Ubuntu. Inside A and B, `hostname` returns different names while `uname -r` returns the same Linux kernel version. Is there a contradiction?
 
-*Gợi ý đáp án:* Không. Namespace UTS có thể cung cấp hostname riêng; Alpine và Ubuntu cung cấp user space khác nhau; hai container cùng dùng kernel của Linux host.
+*Answer hint:* No. The UTS namespace can provide distinct hostnames; Alpine and Ubuntu provide different user spaces; both containers share the Linux host's kernel.
 
-**Tình huống B.** Một container bị cấu hình `--memory=256m`, còn một VM có 2 GiB RAM ảo. Vì sao không thể kết luận container đang có “máy tính ảo 256 MiB”?
+**Scenario B.** A container is configured with `--memory=256m`, while a VM has 2 GiB of virtual RAM. Why can't you conclude the container has a "256 MiB virtual computer"?
 
-*Gợi ý đáp án:* `--memory` là giới hạn áp lên nhóm tiến trình bằng cgroups. VM được trình bày phần cứng ảo và có guest OS quản lý không gian bộ nhớ được cấp. Cả hai có giới hạn tài nguyên, nhưng cơ chế và ranh giới kernel khác nhau.
+*Answer hint:* `--memory` is a limit enforced on a process group via cgroups. A VM is presented virtual hardware and has a guest OS managing its allocated memory space. Both impose resource limits, but the mechanisms and kernel boundaries differ.
 
-**Tình huống C.** Trên Windows chạy Docker Desktop, Linux container báo kernel Linux khi chạy `uname -r`. Điều này chứng minh Windows đang dùng Linux kernel làm kernel của Windows không?
+**Scenario C.** On Windows running Docker Desktop, a Linux container reports a Linux kernel when running `uname -r`. Does this prove Windows is using the Linux kernel as the Windows OS kernel?
 
-*Gợi ý đáp án:* Không. Docker Desktop dùng môi trường Linux ảo hóa để chạy tiến trình Linux; hệ điều hành Windows vẫn có kernel của nó.
+*Answer hint:* No. Docker Desktop uses a virtualized Linux environment to run Linux processes; the Windows OS still runs its own kernel.
 
-**Tình huống D.** Một ứng dụng không tin cậy cần quyền `--privileged` và mount nhiều thư mục của host. Có nên coi container mặc định là ranh giới bảo mật đủ mạnh?
+**Scenario D.** An untrusted application requires `--privileged` and mounts multiple host directories. Should the container be treated as an adequate default security boundary?
 
-*Gợi ý đáp án:* Không. Các đặc quyền và mount đó tăng khả năng tương tác với host, có thể phá vỡ những giả định cách ly. Cần xem lại quyền tối thiểu và đánh giá VM hoặc lớp cách ly bổ sung theo threat model.
+*Answer hint:* No. Those privileges and mounts increase host interaction and can break isolation assumptions. Review least-privilege requirements and evaluate VMs or additional isolation layers according to the threat model.
 
-## 11. Ghi nhớ để chuyển sang Docker Engine, image và Compose
+## 11. Takeaways Before Moving to Docker Engine, Images, and Compose
 
-Khi đọc Dockerfile, hãy nhớ bạn đang mô tả **những gì cần cho user space của ứng dụng**, không biên dịch một guest kernel cho từng container. Khi chạy `docker run` hoặc cấu hình Compose, hãy tách ba câu hỏi:
+When reading a Dockerfile, remember you are describing **what is needed for the application's user space**, not compiling a guest kernel per container. When running `docker run` or configuring Compose, separate three questions:
 
-1. **Tiến trình nhìn thấy gì?** Namespace, filesystem, mount và mạng.
-2. **Tiến trình được dùng bao nhiêu?** Cgroups và giới hạn CPU/RAM/PIDs.
-3. **Tiến trình có thể làm gì với host và container khác?** User, capabilities, seccomp, cơ chế bảo vệ kernel, mount, Docker API và thiết lập mạng.
+1. **What does the process see?** Namespaces, filesystem, mounts, and networking.
+2. **How much can the process use?** Cgroups and CPU/RAM/PID limits.
+3. **What can the process do to the host and other containers?** User, capabilities, seccomp, kernel protections, mounts, Docker API, and network settings.
 
-Điểm khác biệt nền tảng là: **container Linux thường chia sẻ một kernel Linux**, còn **VM thông thường sở hữu guest kernel riêng**. Hiểu chính xác điều này giúp chọn mô hình triển khai, xử lý lỗi tương thích OS, đặt giới hạn tài nguyên và đánh giá rủi ro bảo mật khi vận hành Docker.
+The foundational difference is: **Linux containers typically share a single Linux kernel**, whereas **typical VMs own separate guest kernels**. Understanding this accurately helps you select deployment models, troubleshoot OS compatibility issues, set resource limits, and assess security risks when operating Docker.

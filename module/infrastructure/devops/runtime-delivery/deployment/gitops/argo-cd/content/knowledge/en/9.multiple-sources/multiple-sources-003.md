@@ -1,54 +1,54 @@
-# Kết hợp chart bên ngoài với Helm values trong Git riêng
+# Combining an External Chart with Helm Values in a Separate Git Repository
 
-Một đội vận hành có thể muốn dùng nguyên Helm chart do bên khác phát hành, đồng thời review cấu hình môi trường trong Git của mình. Argo CD hỗ trợ cách tổ chức này bằng một Application có nhiều source: source Helm cung cấp chart, source Git cung cấp file values.
+An operations team may want to use a Helm chart published by another party unmodified while reviewing environment configuration in their own Git repository. Argo CD supports this setup with a single Application that has multiple sources: a Helm source providing the chart, and a Git source providing values files.
 
-Bài học hướng dẫn khai báo `sources`, liên kết `ref` với `$values`, chuẩn bị quyền cho từng nguồn và kiểm tra bộ revision tạo ra manifests. Bạn cũng sẽ phân biệt nguồn chỉ cung cấp values với nguồn tạo thêm tài nguyên Kubernetes.
+This lesson walks through declaring `sources`, linking `ref` with `$values`, preparing permissions for each source, and verifying the revision set that generates manifests. You will also distinguish a values-only source from a source that creates additional Kubernetes resources.
 
-Ví dụ dùng chart `hello-world` từ Helm examples và một repository Git values riêng. Repository Git là dữ liệu minh họa; bạn cần thay bằng nguồn thực hành. Chart dùng để quan sát cơ chế; trước khi sync, chọn image tag được môi trường của bạn chấp nhận.
+The example uses the `hello-world` chart from Helm examples and a separate values Git repository. The Git repository is illustrative data; replace it with a real practice source. The chart is used to observe the mechanism; before syncing, choose an image tag approved for your environment.
 
-## 1. Tách quyền sở hữu chart và cấu hình môi trường
+## 1. Separating chart ownership and environment configuration
 
-Mô hình có hai đầu vào:
+The model has two inputs:
 
 ~~~mermaid
 flowchart LR
-    A["Helm repository: chart và version"] --> C["Helm render"]
-    B["Git riêng: common + values dev"] --> C
+    A["Helm repository: chart and version"] --> C["Helm render"]
+    B["Separate Git: common + dev values"] --> C
     C --> D["Desired Kubernetes manifests"]
-    D --> E["Argo CD compare và sync"]
+    D --> E["Argo CD compare and sync"]
 ~~~
 
-Đội phát hành chart quản lý template, mặc định và package version. Đội sử dụng quản lý values, lựa chọn version chart và đích triển khai.
+The chart publishing team manages templates, defaults, and package versions. The consuming team manages values, chart version selection, and deployment destinations.
 
-Một số lợi ích thực tế:
+Practical benefits include:
 
-- Không cần sao chép chart chỉ để sửa replica hoặc Service type.
-- Có thể review values cùng chính sách môi trường trong Git.
-- Cập nhật chart và cập nhật cấu hình có thể được kiểm tra riêng.
-- Có thể sử dụng cơ chế xác thực khác nhau cho repository chart và Git values.
+- No need to fork/copy a chart just to change replicas or Service type.
+- Values can be reviewed alongside environment policies in Git.
+- Chart updates and configuration updates can be tested separately.
+- Different authentication mechanisms can be used for the chart repository and the values Git repository.
 
-Đổi lại, triển khai phụ thuộc nhiều nguồn hơn. Cần ghi nhận cả chart version và Git revision, cùng quyền, trust và khả năng kết nối của môi trường render.
+In return, deployments depend on more sources. You must record both the chart version and the Git revision, along with permissions, trust, and connectivity of the rendering environment.
 
-Đây vẫn là một Application triển khai một tập tài nguyên liên quan. Multi-source không tự tạo vòng đời độc lập cho mỗi source và không phải cơ chế gom tùy ý các ứng dụng không liên quan.
+This remains a single Application deploying one set of related resources. Multi-source does not automatically give each source an independent lifecycle and is not a mechanism for arbitrarily grouping unrelated applications.
 
-## 2. Kiểm tra khả năng của Argo CD và CRD
+## 2. Checking Argo CD and CRD capabilities
 
-Argo CD hỗ trợ lấy Helm values từ Git repository riêng thông qua multiple sources từ phiên bản `v2.6`. Hệ thống cần có server, CRD và công cụ tương thích; không chỉ dựa vào phiên bản CLI trên laptop. Xem [Argo CD Helm — Values Files](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#values-files).
+Argo CD supports reading Helm values from a separate Git repository via multiple sources starting in version `v2.6`. The system needs a compatible server, CRDs, and tools; do not rely solely on the CLI version on a laptop. See [Argo CD Helm — Values Files](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#values-files).
 
-Kiểm tra tham khảo:
+Reference checks:
 
 ~~~powershell
 argocd version
 kubectl explain application.spec.sources --api-version=argoproj.io/v1alpha1
 ~~~
 
-`kubectl explain` đọc schema CRD đã cài. Nếu hệ thống không hiểu `sources` hoặc các trường liên quan, cần xử lý tương thích cài đặt trước khi chẩn đoán đường dẫn values.
+`kubectl explain` reads the installed CRD schema. If the cluster does not recognize `sources` or related fields, resolve installation compatibility before troubleshooting values paths.
 
-Trong Application, dùng `spec.sources` là mảng các source. Khi khai báo `sources`, cấu hình `source` đơn không được dùng để cộng thêm một nguồn. Tránh giữ một chart ở `source` rồi chỉ đặt Git values ở `sources` và kỳ vọng chúng tự kết hợp.
+In the Application, use `spec.sources` as an array of sources. When `sources` is declared, the singular `source` configuration is not used to add one more source. Avoid keeping a chart in `source` while placing only Git values in `sources` and expecting them to combine automatically.
 
-## 3. Chọn chart ngoài và đọc hợp đồng values
+## 3. Selecting an external chart and reading its values contract
 
-Bài sử dụng:
+This lesson uses:
 
 ~~~text
 Repository: https://helm.github.io/examples
@@ -56,24 +56,24 @@ Chart: hello-world
 Chart version: 0.1.0
 ~~~
 
-Repository chính thức hướng dẫn sử dụng endpoint trên, và index đã công bố phiên bản `hello-world 0.1.0`. Xem [Helm examples](https://github.com/helm/examples) và [chart index](https://github.com/helm/examples/blob/gh-pages/index.yaml).
+The official repository documents using that endpoint, and its index publishes `hello-world 0.1.0`. See [Helm examples](https://github.com/helm/examples) and [chart index](https://github.com/helm/examples/blob/gh-pages/index.yaml).
 
-Chart có các khóa như `replicaCount`, `image`, `fullnameOverride`, `service` và `serviceAccount`. Đọc values cùng template của package bạn chọn; không mặc định mọi chart có cùng cấu trúc. Tham khảo [values của hello-world](https://github.com/helm/examples/blob/main/charts/hello-world/values.yaml).
+The chart defines keys such as `replicaCount`, `image`, `fullnameOverride`, `service`, and `serviceAccount`. Read the values and templates of the package you choose; do not assume all charts share the same structure. Refer to [hello-world values](https://github.com/helm/examples/blob/main/charts/hello-world/values.yaml).
 
-Có thể kiểm tra package bằng Helm:
+You can inspect the package with Helm:
 
 ~~~powershell
 helm show chart hello-world --repo https://helm.github.io/examples --version 0.1.0
 helm show values hello-world --repo https://helm.github.io/examples --version 0.1.0
 ~~~
 
-Những lệnh này truy cập nguồn chart bằng môi trường máy đang chạy. Repo-server cần có đường truy cập tương ứng khi Argo CD render.
+These commands access the chart source from the machine running them. The repo-server needs corresponding network access when Argo CD renders.
 
-Không dùng giá trị `appVersion` để chọn chart version trong Application. Hai trường có ý nghĩa khác nhau. Image của workload cũng là một đầu vào riêng; một chart version cố định không tự bảo đảm image phù hợp yêu cầu vận hành hiện tại.
+Do not use `appVersion` to pick the chart version in the Application. The two fields have different meanings. The workload image is also a separate input; a fixed chart version does not guarantee an image meets current operational requirements.
 
-## 4. Tổ chức repository Git values
+## 4. Organizing the values Git repository
 
-Cấu trúc đề xuất cho bài thực hành:
+Recommended structure for the hands-on exercise:
 
 ~~~text
 runtime-values/
@@ -118,15 +118,15 @@ service:
   port: 8080
 ~~~
 
-`environments/prod/hello-world.yaml` có thể dành cho đích khác và không được Application dev đọc trong bài. Tên thư mục không làm Argo CD tự chọn môi trường; chỉ những file được tham chiếu mới là đầu vào.
+`environments/prod/hello-world.yaml` may target another destination and is not read by the dev Application in this lesson. Directory names do not make Argo CD automatically pick an environment; only explicitly referenced files become inputs.
 
-Thay placeholder image tag bằng giá trị đã được xác minh trước khi sync. Đầu ra có thể render hợp lệ dù chuỗi image chưa kéo được, vì Helm không kiểm tra registry image thay cho Kubernetes runtime.
+Replace the image tag placeholder with a verified value before syncing. Output can render cleanly even if the image string cannot be pulled, because Helm does not verify image registries on behalf of the Kubernetes runtime.
 
-`serviceAccount.create: false` giữ bài thực hành dùng ServiceAccount mặc định của namespace thay vì tạo thêm ServiceAccount từ chart. Nếu yêu cầu workload cần danh tính riêng, cấu hình và quyền phải được thiết kế theo yêu cầu đó.
+`serviceAccount.create: false` keeps the lab using the namespace's default ServiceAccount rather than creating an extra ServiceAccount from the chart. If a workload requires a dedicated identity, its configuration and permissions must be designed accordingly.
 
-Các file values chỉ là dữ liệu cho chart. Chúng không cần có `apiVersion`, `kind` và `metadata` của tài nguyên Kubernetes.
+Values files are purely data for the chart. They do not need Kubernetes resource fields such as `apiVersion`, `kind`, and `metadata`.
 
-## 5. Khai báo Application với hai source
+## 5. Declaring the Application with two sources
 
 `applications/hello-multi-dev.yaml`:
 
@@ -159,49 +159,49 @@ spec:
     namespace: hello-multi-dev
 ~~~
 
-Thay Git URL bằng repository chứa các file đã tạo. Namespace đích cần có sẵn hoặc được quản lý bằng một cơ chế riêng. Manifest này chưa bật auto-sync.
+Replace the Git URL with the repository containing the files you created. The target namespace must already exist or be managed via a separate mechanism. This manifest does not enable auto-sync yet.
 
-Hai source có vai trò khác nhau:
+The two sources have different roles:
 
-| Source | Vai trò | Ý nghĩa targetRevision |
+| Source | Role | Meaning of targetRevision |
 | --- | --- | --- |
-| Helm repository | Lấy package hello-world để render | Chart version `0.1.0` |
-| Git repository với `ref: values` | Cung cấp nội dung file values | Git branch `main` trong ví dụ |
+| Helm repository | Fetch the `hello-world` package to render | Chart version `0.1.0` |
+| Git repository with `ref: values` | Supply values file contents | Git branch `main` in this example |
 
-`skipTests: true` loại các manifest Helm test khỏi đầu ra theo tùy chọn hỗ trợ của phiên bản đang dùng. Nó không biến kết quả render thành bằng chứng ứng dụng đã được kiểm thử đầy đủ.
+`skipTests: true` excludes Helm test manifests from the output per the supported option in the running version. It does not turn rendering output into proof that the application has been fully tested.
 
-Helm được sử dụng để tạo manifests; Argo CD quản lý vòng đời Application và tài nguyên. Việc cấu hình `releaseName` không tạo một Helm release history độc lập để quản lý bằng `helm upgrade`.
+Helm is used to generate manifests; Argo CD manages the Application and resource lifecycle. Setting `releaseName` does not create an independent Helm release history to manage via `helm upgrade`.
 
-## 6. Hiểu chính xác ref và $values
+## 6. Understanding ref and $values accurately
 
-`ref: values` đặt một tên tham chiếu cho source Git. Tên đó tạo biến đường dẫn `$values` để source Helm chọn file.
+`ref: values` assigns a reference name to the Git source. That name creates the `$values` path variable for the Helm source to select files.
 
-Ví dụ:
+Example:
 
 ~~~text
 $values/helm/hello-world/common.yaml
     │
-    └── gốc của repository có ref: values
+    └── root of the repository with ref: values
 ~~~
 
-Đường dẫn được tính từ **gốc repository Git được ref chỉ đến**. Nó không tính từ:
+The path is resolved from **the root of the Git repository referenced by `ref`**. It is not resolved from:
 
-- Thư mục chứa Application YAML.
-- Gốc chart sau giải nén.
-- Tên thư mục môi trường của người dùng.
-- Một trường `path` tưởng tượng trên source Helm.
+- The directory containing the Application YAML.
+- The unpacked chart root.
+- A user's environment directory name.
+- An imaginary `path` field on the Helm source.
 
-Biến ref chỉ được đặt ở đầu đường dẫn file values. Ví dụ `helm/$values/common.yaml` không phải cách viết tương đương.
+The ref variable may only appear at the beginning of a values file path. For example, `helm/$values/common.yaml` is not an equivalent syntax.
 
-Tên `values` là lựa chọn trong ví dụ, không phải tên bắt buộc. Nếu đổi source Git thành `ref: config`, các đường dẫn phải đổi thành `$config/...` tương ứng.
+The name `values` is an example choice, not a mandatory name. If you change the Git source to `ref: config`, paths must correspondingly change to `$config/...`.
 
-Các quy tắc ref, đường dẫn gốc và khả năng dùng Git làm nguồn values được mô tả tại [Helm value files from external Git repository](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/#helm-value-files-from-external-git-repository).
+Ref rules, root path resolution, and using Git as a values source are documented in [Helm value files from external Git repository](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/#helm-value-files-from-external-git-repository).
 
-`$values` trong Application là cú pháp của Argo CD. Không cần tạo biến môi trường VALUES trên repo-server. Nếu dùng shell hoặc hệ thống template để sinh manifest, phải bảo đảm chuỗi `$values` được giữ nguyên cho Argo CD xử lý.
+`$values` in the Application is Argo CD syntax. There is no need to create an environment variable named `VALUES` on the repo-server. If using a shell or templating system to generate manifests, ensure the `$values` string is preserved intact for Argo CD to process.
 
-## 7. Không đặt path khi source chỉ cung cấp values
+## 7. Do not set path when a source only supplies values
 
-Source Git trong ví dụ không có `path`:
+The Git source in the example has no `path`:
 
 ~~~yaml
 - repoURL: https://git.example.com/labs/runtime-values.git
@@ -209,9 +209,9 @@ Source Git trong ví dụ không có `path`:
   ref: values
 ~~~
 
-Mục đích là chỉ cung cấp file values. Nếu thêm `path` vào source này, Argo CD còn cố tạo Kubernetes manifests từ thư mục được chọn.
+Its purpose is solely to provide values files. If you add `path` to this source, Argo CD will also attempt to generate Kubernetes manifests from the selected directory.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 - repoURL: https://git.example.com/labs/runtime-values.git
@@ -220,15 +220,15 @@ Ví dụ:
   path: environments/dev
 ~~~
 
-Đây không phải cách thay đổi gốc của `$values`. Nó yêu cầu thêm một lần sinh resource ở `environments/dev`. Các file values bình thường trong thư mục đó có thể không phải Kubernetes resource hợp lệ hoặc gây hành vi ngoài ý định.
+This is not a way to change the root of `$values`. It requests an additional resource generation pass on `environments/dev`. Ordinary values files in that directory might not be valid Kubernetes resources or could cause unintended behavior.
 
-Nếu một nguồn Git thực sự cần vừa cung cấp values vừa cung cấp resource như ConfigMap riêng, phải chỉ rõ thư mục manifests và kiểm tra đầu ra của vai trò bổ sung đó.
+If a Git source genuinely needs to provide both values and resources such as a dedicated ConfigMap, clearly specify the manifests directory and inspect the output of that additional role.
 
-Nguồn có `ref` không được đồng thời khai báo `chart` để dùng một Helm chart khác làm kho values. Trường hợp của bài là lấy values từ Git.
+A source with `ref` cannot simultaneously declare `chart` to use another Helm chart as a values file store. This lesson's case is sourcing values from Git.
 
-## 8. Kiểm tra thứ tự file values và override khác
+## 8. Checking valueFiles order and other overrides
 
-Trong Application mẫu:
+In the sample Application:
 
 ~~~yaml
 valueFiles:
@@ -236,20 +236,20 @@ valueFiles:
   - $values/environments/dev/hello-world.yaml
 ~~~
 
-File dev nằm sau nên thắng đối với các khóa trùng. Dự đoán:
+The dev file comes later, so it wins for overlapping keys. Prediction:
 
-| Khóa | Giá trị cho render | Nguồn quyết định |
+| Key | Value for render | Deciding source |
 | --- | --- | --- |
-| `replicaCount` | `2` | File dev |
-| `fullnameOverride` | `multi-source-demo` | File common |
-| `service.type` | `ClusterIP` | File common |
-| `service.port` | `8080` | File dev |
-| `image.tag` | Giá trị đã thay placeholder | File common |
-| `serviceAccount.create` | `false` | File common |
+| `replicaCount` | `2` | dev file |
+| `fullnameOverride` | `multi-source-demo` | common file |
+| `service.type` | `ClusterIP` | common file |
+| `service.port` | `8080` | dev file |
+| `image.tag` | Value replacing placeholder | common file |
+| `serviceAccount.create` | `false` | common file |
 
-Map `service` giữ type từ common và nhận port từ dev. Không coi file dev là toàn bộ values thay thế cho common.
+The `service` map retains `type` from common and takes `port` from dev. Do not treat the dev file as replacing the entire common values structure.
 
-Thứ tự ưu tiên tổng quát còn có các lớp inline và parameters:
+The general precedence order also includes inline layers and parameters:
 
 ~~~text
 chart values.yaml
@@ -259,15 +259,15 @@ chart values.yaml
     < parameters
 ~~~
 
-Khi có `valuesObject`, phần `values` dạng chuỗi bị bỏ qua. Parameters cao hơn vẫn có thể che thay đổi trong file Git. Xem [Helm Value Precedence](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-value-precedence).
+When `valuesObject` is present, the string `values` field is ignored. Higher-precedence parameters can still shadow changes in Git files. See [Helm Value Precedence](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-value-precedence).
 
-Thứ tự source trong `sources` không thay cho thứ tự `valueFiles`. Việc Git values nằm ở phần tử sau source Helm không có nghĩa nó là một Kubernetes manifest được merge từng trường vào Deployment.
+The order of sources in `sources` does not substitute for `valueFiles` order. The Git values entry appearing after the Helm source does not mean it is a Kubernetes manifest merged field-by-field into the Deployment.
 
-Khi một giá trị không thay đổi như dự kiến, đọc cả `helm.parameters`, `helm.valuesObject` và các nguồn override đang quản lý Application trước khi sửa tiếp file môi trường.
+When a value does not change as expected, check `helm.parameters`, `helm.valuesObject`, and any override sources managing the Application before continuing to edit the environment file.
 
-## 9. Cho phép đúng nguồn và đích trong AppProject
+## 9. Allowing the right sources and destinations in AppProject
 
-Ví dụ project cho bài thực hành:
+Example project for the lab:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -276,7 +276,7 @@ metadata:
   name: multi-source-lab
   namespace: argocd
 spec:
-  description: Thuc han chart ben ngoai va values trong Git rieng
+  description: Practice external chart and values in separate Git
   sourceRepos:
     - https://helm.github.io/examples
     - https://git.example.com/labs/runtime-values.git
@@ -285,17 +285,17 @@ spec:
       namespace: hello-multi-dev
 ~~~
 
-Project cần cho phép các source mà Application khai báo, gồm cả source chỉ cung cấp values. Nếu Git URL được thay, cập nhật danh sách tương ứng.
+The project must permit the sources declared by the Application, including values-only sources. If the Git URL changes, update the list accordingly.
 
-Manifest trên tập trung vào nguồn và đích; cần bổ sung chính sách loại tài nguyên, role và các giới hạn của môi trường theo yêu cầu quản trị. Đừng dùng nó như một chính sách hoàn chỉnh cho mọi workload.
+The manifest above focuses on sources and destinations; add resource kind policies, roles, and environment restrictions as required by governance. Do not use it as a complete policy for all workloads.
 
-AppProject cho phép dùng một URL không tự cấp credential đọc URL đó. Tương tự, credential hợp lệ không mở rộng danh sách destination hoặc quyền Kubernetes của Argo CD. Các vai trò của project được mô tả trong [Argo CD Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+AppProject permitting a URL does not automatically provide credentials to read that URL. Likewise, valid credentials do not expand the project's destination list or Argo CD's Kubernetes permissions. Project roles are described in [Argo CD Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Nguồn chart private và Git values private có thể cần identity khác nhau. Đây là các source Application khai báo rõ, có thể được cấu hình credential theo từng repository; khác với giả định một công cụ bên trong build tự tải dependency bất kỳ bằng Secret riêng.
+A private chart source and a private values Git repository may require different identities. These are explicitly declared Application sources and can have per-repository credentials configured—unlike assuming a tool inside a build downloads arbitrary dependencies using its own Secret.
 
-## 10. Cấu hình repository Git values private
+## 10. Configuring a private values Git repository
 
-Với HTTPS username/token, Secret có thể có cấu trúc:
+For HTTPS username/token, a Secret can have the structure:
 
 ~~~yaml
 apiVersion: v1
@@ -313,26 +313,26 @@ stringData:
   password: REPLACE_WITH_READ_ONLY_TOKEN
 ~~~
 
-Secret nằm trong namespace Argo CD control plane, giả định là `argocd`. Credential thật cần được quản lý bằng cơ chế bí mật phù hợp; không commit token dạng rõ vào Git.
+The Secret resides in the Argo CD control plane namespace, assumed to be `argocd`. Real credentials should be managed through an appropriate secrets mechanism; do not commit plaintext tokens to Git.
 
-Trong ví dụ chart public, không cần tự thêm username/password cho source chart. Nếu chart chuyển sang repository private, cấu hình repository Helm cùng credential phù hợp cho URL đó; đừng đưa Git token vào `valueFiles` hoặc URL.
+In the public chart example, there is no need to add username/password for the chart source. If the chart moves to a private repository, configure a Helm repository with appropriate credentials for that URL; do not place Git tokens inside `valueFiles` or URLs.
 
-Các định nghĩa repository và thông tin xác thực được mô tả tại [Declarative Setup — Repositories](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#repositories).
+Repository definitions and authentication details are documented in [Declarative Setup — Repositories](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#repositories).
 
-Ngoài auth, kiểm tra:
+Beyond auth, verify:
 
-- CA hoặc SSH known hosts cho Git provider.
-- Kết nối từ repo-server đến cả Git host, Helm repository và nơi tải package.
-- Thời hạn token và scope read.
-- URL thực tế có khớp cấu hình repository hoặc credential template không.
+- CA certificates or SSH known hosts for the Git provider.
+- Connectivity from repo-server to the Git host, Helm repository, and package download host.
+- Token expiration and read scopes.
+- Whether the actual URL matches the repository configuration or credential template.
 
-Một Helm index có thể dẫn đến package ở host khác. Repo-server cần tải được package, không chỉ mở được trang index. Không bật gửi credential đến mọi domain như cách xử lý chung khi chưa hiểu nguồn tải.
+A Helm index may point to packages hosted on another domain. The repo-server must be able to download the package, not merely reach the index page. Do not enable sending credentials to every domain as a blanket fix without understanding the download source.
 
-## 11. Ghi lại hai revision để tái tạo triển khai
+## 11. Recording both revisions to reproduce deployments
 
-Trong ví dụ, chart được chọn theo version `0.1.0` nhưng Git values theo `main`. Một commit mới trên Git values có thể đổi desired manifests mà chart version không đổi.
+In the example, the chart is pinned to version `0.1.0`, while Git values track `main`. A new commit on Git values can change desired manifests even though the chart version has not changed.
 
-Để khóa bộ đầu vào cho một môi trường, có thể thay source values:
+To lock the input set for an environment, you can update the values source:
 
 ~~~yaml
 - repoURL: https://git.example.com/labs/runtime-values.git
@@ -340,9 +340,9 @@ Trong ví dụ, chart được chọn theo version `0.1.0` nhưng Git values the
   ref: values
 ~~~
 
-Đây là mẫu có placeholder, cần thay bằng commit thật. Source chart vẫn ghi chart version riêng.
+This is a placeholder template and must be replaced with a real commit. The chart source still records its chart version separately.
 
-Một hồ sơ triển khai nên ghi:
+A deployment record should capture:
 
 ~~~text
 Chart repository:
@@ -356,48 +356,48 @@ Release name:
 Target cluster/namespace:
 ~~~
 
-Hai source không được commit nguyên tử như một Git commit chung. Nếu phát hành mới cần cả chart mới và values mới, cập nhật hai reference thành một cấu hình Application được review, rồi kiểm tra tổ hợp đó.
+The two sources are not committed atomically as one Git commit. If a new release requires both a new chart and new values, update both references in a reviewed Application configuration, then test that combination.
 
-Khóa chart version và commit values giúp tái tạo đầu vào nhưng không khóa mọi yếu tố ngoài. Image dùng tag thay đổi được, chart dependency tải từ xa hoặc nguồn package bị thay thế vẫn cần chính sách quản lý riêng.
+Locking chart version and values commit reproduces inputs, but does not lock every external factor. Mutable image tags, remotely fetched chart dependencies, or replaced packages still require separate management policies.
 
-Khi rollback, xác định lại cả chart reference lẫn commit values và những override liên quan. Chỉ đưa chart về version cũ trong khi giữ values không tương thích có thể làm render lỗi.
+When rolling back, re-identify both the chart reference and the values commit along with any related overrides. Rolling back only the chart version while keeping incompatible values can cause rendering to fail.
 
-## 12. Đối chiếu bằng Helm cục bộ
+## 12. Verifying locally with Helm
 
-Sau khi lấy repository values ở revision cần kiểm tra, có thể render:
+After checking out the values repository at the target revision, you can render locally:
 
 ~~~powershell
 helm template hello-multi-dev hello-world --repo https://helm.github.io/examples --version 0.1.0 --namespace hello-multi-dev --skip-tests -f ./runtime-values/helm/hello-world/common.yaml -f ./runtime-values/environments/dev/hello-world.yaml
 ~~~
 
-Hai đường dẫn `-f` trên là file local sau khi bạn chuẩn bị checkout. Không truyền nguyên chuỗi `$values/...` vào Helm CLI rồi kỳ vọng Helm tra repository Argo CD; đó là cú pháp được Argo CD giải quyết trước khi gọi Helm.
+The two `-f` paths above are local files after you prepare the checkout. Do not pass the literal string `$values/...` to the Helm CLI expecting Helm to query Argo CD's repository; that syntax is resolved by Argo CD before invoking Helm.
 
-Để đối chiếu có ý nghĩa, dùng cùng:
+For a meaningful comparison, use the exact same:
 
-- Chart package/version và dependencies.
-- Git values revision, nội dung file và thứ tự file.
-- Release name, namespace cùng các tham số render.
-- Phiên bản Helm và ngữ cảnh API phù hợp nếu chart có nhánh theo capabilities.
+- Chart package/version and dependencies.
+- Git values revision, file contents, and file order.
+- Release name, namespace, and render parameters.
+- Helm version and API capabilities context if the chart branches on capabilities.
 
-Đầu ra cục bộ có thể giúp kiểm tra Deployment dùng hai replica và Service có port `8080` trong bài. Xem [template Deployment của chart](https://github.com/helm/examples/blob/main/charts/hello-world/templates/deployment.yaml) để hiểu các values được sử dụng.
+Local output helps confirm the Deployment uses two replicas and the Service uses port `8080` in this lesson. See the [chart's Deployment template](https://github.com/helm/examples/blob/main/charts/hello-world/templates/deployment.yaml) to understand how values are used.
 
-Render không cài release và chưa xác nhận image kéo được hoặc Pod phục vụ thành công. Argo CD vẫn cần kiểm tra quyền, apply và theo dõi workload ở những bước sau.
+Rendering does not install a release and does not confirm the image can be pulled or that Pods will serve traffic. Argo CD still needs to verify permissions, apply resources, and monitor workloads in subsequent steps.
 
-Không dùng `helm upgrade` để kiểm chứng trên cùng tài nguyên mà Application Argo CD đang quản lý. Đọc desired manifests và diff là bước phù hợp trước khi sync.
+Do not use `helm upgrade` to validate against the same resources managed by an Argo CD Application. Reading desired manifests and diffs is the proper step before syncing.
 
-## 13. Tạo Application từ manifest đầy đủ
+## 13. Creating the Application from a full manifest
 
-Sau khi file Application và hai nguồn đã chuẩn bị:
+Once the Application file and both sources are ready:
 
 ~~~powershell
 argocd app create hello-multi-dev --file ./applications/hello-multi-dev.yaml
 ~~~
 
-Lệnh tạo Application là một thao tác thay đổi cấu hình Argo CD; chỉ thực hiện trong phạm vi lab đã chuẩn bị. Với Application do Git, ApplicationSet hoặc Application cha quản lý, cập nhật ở đúng nguồn thay vì tạo một đối tượng cạnh tranh.
+Creating an Application modifies Argo CD configuration; perform it only within the prepared lab scope. For Applications managed by Git, an ApplicationSet, or a parent Application, update the true owning source rather than creating a competing object.
 
-Multi-source nên được biểu diễn bằng manifest đầy đủ. Những flag đơn nguồn như `--repo` và `--path` không mô tả đầy đủ hai source của bài. Xem [argocd app create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_create/) và hướng dẫn multiple sources.
+Multi-source should be represented by a full manifest. Single-source flags like `--repo` and `--path` do not fully describe the two sources in this lesson. See [argocd app create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_create/) and the multiple-sources guide.
 
-Tiếp tục quan sát:
+Continue observing:
 
 ~~~powershell
 argocd app get hello-multi-dev
@@ -405,80 +405,80 @@ argocd app manifests hello-multi-dev
 argocd app diff hello-multi-dev
 ~~~
 
-Kiểm tra manifest thật trước khi sync:
+Verify the real manifests before syncing:
 
-- Deployment mong muốn có replicas `2`.
-- Tên được tạo phù hợp `fullnameOverride`.
-- Image đã thay placeholder và đúng ý định.
-- Service dùng port `8080`, targetPort phù hợp container.
-- Không có resource lạ do source values bị thêm `path`.
-- Không có warning về nhiều source tạo cùng identity ngoài ý định.
+- The desired Deployment has `2` replicas.
+- Generated names match `fullnameOverride`.
+- The image placeholder has been replaced as intended.
+- The Service uses port `8080`, with a `targetPort` matching the container.
+- No unexpected resources appear from accidentally adding `path` to the values source.
+- No unintended warnings about multiple sources producing the same identity.
 
-`argocd app manifests` cho biết manifests đã render, không phải bảng values hợp nhất hay bản sao của live state. Xem [app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/).
+`argocd app manifests` shows the rendered manifests, not a merged values table or a copy of live state. See [app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/).
 
-## 14. Hiểu đúng source chỉ cung cấp values và resource trùng
+## 14. Understanding values-only sources and duplicate resources correctly
 
-Hai trường hợp cần phân biệt:
+Distinguish two cases:
 
-**Git chỉ cung cấp values.** Source có `ref`, không có `path` và các file được tham chiếu bằng `$values/...`. Nó không tạo một ConfigMap tương ứng với file values.
+**Git supplying values only.** The source has `ref` and no `path`, and files are referenced via `$values/...`. It does not create a ConfigMap corresponding to the values file.
 
-**Git đồng thời tạo resource.** Source có `path` trỏ thư mục manifests. Argo CD sinh tài nguyên của nguồn này và kết hợp với tài nguyên từ chart.
+**Git also creating resources.** The source has a `path` pointing to a manifests directory. Argo CD generates resources from this source and combines them with resources from the chart.
 
-Nếu hai source tạo cùng group, kind, namespace và name, tài nguyên từ source đứng sau được chọn và Argo CD báo `RepeatedResourceWarning`. Đây là chọn resource khi kết hợp nguồn, khác với merge values cho Helm. Không kỳ vọng Argo CD tự strategic merge hai Deployment trùng tên.
+If two sources create the same group, kind, namespace, and name, the resource from the later source is selected and Argo CD reports `RepeatedResourceWarning`. This is resource selection during source combination, unlike merging values for Helm. Do not expect Argo CD to automatically perform a strategic merge on two identically named Deployments.
 
-Ví dụ một source Git bổ sung Deployment cùng tên chart để override toàn bộ resource cần được thiết kế và review rõ. Với nhu cầu chỉ đổi replica hoặc image đã được chart hỗ trợ, values thường diễn đạt ý định dễ theo dõi hơn.
+For instance, using a supplementary Git source to provide a Deployment with the chart's name to override the entire resource must be deliberately designed and reviewed. When you only need to change replicas or images already supported by the chart, values usually express intent more clearly.
 
-Một lần sync của Application xét bộ tài nguyên kết hợp. Source chỉ cung cấp values không phải một bước sync riêng cần chạy trước source Helm.
+A single Application sync evaluates the combined resource set. A values-only source is not a separate sync step that runs prior to the Helm source.
 
-## 15. Điều tra lỗi theo nguồn và giai đoạn
+## 15. Troubleshooting errors by source and stage
 
-| Quan sát | Khả năng cần kiểm tra | Cách xử lý |
+| Observation | Possibility to check | Remediation |
 | --- | --- | --- |
-| Không nhận `sources` hoặc `ref` | CRD/server không phù hợp | Kiểm tra phiên bản và schema đã cài |
-| File values không tìm thấy | Ref sai, path sai hoặc file không có ở revision | Tính từ gốc Git source, xem đúng commit |
-| Sửa `path` Git nhưng file vẫn không tìm thấy | Nhầm path sinh resource với gốc biến ref | Sửa đường dẫn `$values/...` từ gốc repository |
-| Không phân giải `$values` | Chưa có `ref: values` hoặc tên không khớp | Đối chiếu alias và vị trí biến ở đầu đường dẫn |
-| Chart tải được, Git values báo auth | Credential Git chưa đúng | Kiểm tra source Git riêng và quyền read |
-| Git values đọc được, chart không tải được | Repo/package URL, version hoặc auth chart | Kiểm tra index và package của source Helm |
-| Project từ chối một source | Thiếu URL trong sourceRepos | Cập nhật đúng chính sách nguồn được phép |
-| Values file đổi nhưng desired không đổi | Override cao hơn hoặc chart không dùng khóa | Xem parameters, valuesObject và template |
-| Desired đúng nhưng live vẫn cũ | Chưa sync hoặc operation lỗi | Xem diff, operation và quyền apply |
-| File values bị coi là resource | Source values có path ngoài ý định | Bỏ path nếu nguồn chỉ cung cấp values |
-| Có RepeatedResourceWarning | Nhiều nguồn sinh cùng resource identity | Xác minh thứ tự và ý định, không coi là merge values |
-| Pod ImagePullBackOff | Image reference hoặc quyền kéo image | Điều tra workload, không sửa Git credential một cách máy móc |
+| `sources` or `ref` not recognized | Incompatible CRD/server | Check installed version and schema |
+| Values file not found | Wrong ref, wrong path, or file missing at revision | Resolve from Git source root; verify exact commit |
+| Edited Git `path` but file still missing | Confused resource `path` with ref root | Fix `$values/...` path from repository root |
+| Unable to resolve `$values` | Missing `ref: values` or mismatched name | Match alias and ensure variable is at start of path |
+| Chart loads, Git values reports auth error | Incorrect Git credentials | Check separate Git source and read permissions |
+| Git values readable, chart fails to download | Repo/package URL, version, or chart auth | Check Helm source index and package download |
+| Project rejects a source | URL missing from `sourceRepos` | Update allowed source policy appropriately |
+| Values file changed but desired unchanged | Higher override or chart does not use key | Check `parameters`, `valuesObject`, and templates |
+| Desired correct but live remains old | Not synced yet or operation failed | Check diff, operation, and apply permissions |
+| Values file treated as resource | Values source has unintended `path` | Remove `path` if source only supplies values |
+| `RepeatedResourceWarning` present | Multiple sources emit same resource identity | Verify order and intent; do not assume values merge |
+| Pod `ImagePullBackOff` | Image reference or image pull permissions | Investigate workload; do not blindly edit Git credentials |
 
-Một file values thiếu có thể được bỏ qua nếu bật `ignoreMissingValueFiles`. Với file dev bắt buộc của bài, để thiếu file làm render thất bại giúp phát hiện lỗi. Chỉ bật bỏ qua khi đó là override tùy chọn đã được thiết kế.
+A missing values file can be ignored if `ignoreMissingValueFiles` is enabled. For the required dev file in this lesson, letting a missing file fail rendering helps catch errors. Enable ignoring only when an optional override is intentionally designed.
 
-Nếu cần hard refresh để đọc lại nguồn, kiểm tra chính sách auto-sync trước. Application đang tự động triển khai có thể sync khi kết quả so sánh mới phát hiện diff. Bài sử dụng manifest chưa bật auto-sync để xem trước.
+If a hard refresh is needed to re-read sources, check the auto-sync policy first. An Application deploying automatically may trigger a sync when the new comparison detects a diff. This lesson uses a manifest with auto-sync disabled for previewing.
 
-Không dán credential hoặc values chứa bí mật vào báo cáo lỗi. Các output manifests, thông báo và file values cần được xử lý theo phạm vi chia sẻ phù hợp.
+Do not paste credentials or values containing secrets into bug reports. Rendered manifests, messages, and values files must be handled according to appropriate sharing boundaries.
 
-## 16. Bài thực hành và kiểm tra hoàn thành
+## 16. Hands-on exercise and completion check
 
-Thực hiện trên repository và namespace lab:
+Perform on your lab repository and namespace:
 
-1. Đọc metadata cùng values của chart đã chọn, xác nhận version.
-2. Tạo file common và dev trong Git values, thay image placeholder.
-3. Cấu hình project, credential Git nếu cần và namespace đích.
-4. Tạo Application có hai source như mẫu, chưa bật auto-sync.
-5. Kiểm tra desired manifests theo bảng dự đoán.
-6. Đổi riêng replica trong file dev, commit rồi quan sát thay đổi khi Git source theo branch.
-7. Pin source values vào một commit đã kiểm chứng và ghi lại bộ chart/version/commit.
-8. Chỉ sync sau khi diff đúng phạm vi và image phù hợp.
+1. Inspect metadata and values of the chosen chart, confirming the version.
+2. Create common and dev files in Git values, replacing the image placeholder.
+3. Configure the project, Git credentials if needed, and target namespace.
+4. Create the two-source Application as shown, without enabling auto-sync.
+5. Check desired manifests against the prediction table.
+6. Change replicas solely in the dev file, commit, and observe changes while the Git source tracks a branch.
+7. Pin the values source to a verified commit and record the chart/version/commit set.
+8. Sync only after the diff matches scope and the image is appropriate.
 
-Thử nghiệm một lỗi có kiểm soát: viết sai tên ref hoặc một đoạn đường dẫn values ở nhánh lab, đọc thông báo rồi khôi phục. Không cần thay quyền của repository thật để chứng minh cơ chế.
+Run a controlled error test: mistype the `ref` name or a path segment for values on a lab branch, read the error message, and then restore it. There is no need to alter permissions on a real repository to verify the mechanism.
 
-Bạn cần giải thích được:
+You should be able to explain:
 
-- Vì sao chart ngoài và values riêng cần hai source?
-- `targetRevision` có ý nghĩa gì ở từng source?
-- `$values` trỏ vào đâu và vì sao không phải biến môi trường?
-- Khi nào cần bỏ `path` ở source Git?
-- Vì sao hai source có thể dùng credential khác nhau?
-- Thứ tự valueFiles khác thứ tự sources như thế nào?
-- Cần giữ những reference nào để rollback có kiểm chứng?
+- Why an external chart and separate values need two sources.
+- What `targetRevision` means on each source.
+- Where `$values` points and why it is not an environment variable.
+- When `path` should be omitted on a Git source.
+- Why the two sources can use different credentials.
+- How `valueFiles` order differs from `sources` order.
+- Which references must be preserved for a verified rollback.
 
-Mẫu kết quả bàn giao:
+Handover report template:
 
 ~~~text
 Application:
@@ -494,4 +494,4 @@ Expected rendered resources:
 Validation result:
 ~~~
 
-Bài thực hành đạt yêu cầu khi bạn tái tạo được manifests từ chart đã chọn và đúng commit values, giải thích được mọi file đầu vào và xác định chính xác nguồn cần sửa khi có thay đổi môi trường.
+The exercise is complete when you can reproduce manifests from the chosen chart and exact values commit, explain every input file, and pinpoint the exact source to modify when an environment configuration changes.

@@ -1,41 +1,41 @@
-# Khởi tạo Backstage lab và quản lý cấu hình bằng Git
+# Initializing a Backstage Lab and Managing Configuration with Git
 
-## 1. Mục tiêu bài thực hành
+## 1. Exercise Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, người học xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ. Bài thực hành này tập trung vào việc khởi tạo một Backstage lab có thể chạy local, quản lý cấu hình và các định nghĩa portal bằng Git, rồi chuẩn bị nền tảng để mở rộng sang plugin, công cụ DevOps và danh tính.
+In the **DEVOPS_BACKSTAGE** module, learners build a developer portal with Backstage, combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience. This hands-on exercise focuses on initializing a locally runnable Backstage lab, managing configurations and portal definitions with Git, and laying the foundation to extend into plugins, DevOps tools, and identity.
 
-Một portal nội bộ thường phát triển nhanh từ một ứng dụng thử nghiệm thành điểm truy cập chung của nhiều đội. Nếu cấu hình chỉ tồn tại trên máy của một người, thay đổi khó review, khó tái tạo và dễ thất lạc khi nâng cấp. Nếu đưa secret hoặc cấu hình môi trường riêng vào Git, portal có thể vô tình làm lộ credential hoặc kết nối nhầm hệ thống.
+An internal portal often grows rapidly from a trial application into a shared access point for many teams. If configuration exists only on one person's machine, changes are hard to review, hard to reproduce, and easy to lose during upgrades. If secrets or environment-specific configurations are committed into Git, the portal may accidentally expose credentials or connect to the wrong system.
 
-Bài này xây dựng một quy trình có thể lặp lại:
+This exercise builds a repeatable workflow:
 
-1. Tạo ứng dụng Backstage từ bộ khởi tạo chính thức.
-2. Chạy portal local và xác minh frontend/backend.
-3. Đưa cấu hình không nhạy cảm vào Git.
-4. Tách cấu hình theo môi trường và quản lý secret bên ngoài repository.
-5. Khai báo Software Catalog bằng entity descriptor.
-6. Chuẩn bị Software Template và TechDocs theo cấu trúc có thể review.
-7. Kiểm tra cấu hình, tài liệu và catalog trước khi merge.
-8. Thiết lập quy tắc review, ownership và bảo vệ nhánh.
-9. Xác minh portal có thể được dựng lại từ repository sạch.
+1. Create a Backstage application from the official initializer.
+2. Run the portal locally and verify frontend/backend.
+3. Put non-sensitive configuration into Git.
+4. Separate configuration by environment and manage secrets outside the repository.
+5. Declare the Software Catalog using entity descriptors.
+6. Prepare a Software Template and TechDocs in a reviewable structure.
+7. Validate configuration, documentation, and the catalog before merging.
+8. Set up review rules, ownership, and branch protection.
+9. Verify the portal can be rebuilt from a clean repository.
 
-Sau bài học, người học có thể giải thích cấu trúc một Backstage app, khởi tạo và chạy lab, phân biệt cấu hình dùng chung với cấu hình riêng của môi trường, quản lý thay đổi bằng pull request, và chuẩn bị một catalog entry, template cùng TechDocs tối thiểu.
+After this lesson, learners can explain the structure of a Backstage app, initialize and run the lab, distinguish shared configuration from environment-specific configuration, manage changes via pull requests, and prepare a minimal catalog entry, template, and TechDocs.
 
-## 2. Kiến trúc lab và phạm vi thực hành
+## 2. Lab Architecture and Hands-on Scope
 
-### 2.1. Thành phần của lab
+### 2.1. Lab Components
 
-Lab mô phỏng một tổ chức có nhóm Platform Engineering và một service tên Payments API. Portal cung cấp:
+The lab simulates an organization with a Platform Engineering team and a service named `payments-api`. The portal provides:
 
-- **Software Catalog:** danh mục service, system, API, resource và owner.
-- **Metadata ownership:** xác định nhóm chịu trách nhiệm, lifecycle và quan hệ phụ thuộc.
-- **Software Templates:** tạo repository service mới theo chuẩn tổ chức.
-- **TechDocs:** hiển thị tài liệu kỹ thuật gần source code.
-- **Plugin surface:** nơi tích hợp thêm CI/CD, source control, Kubernetes hoặc công cụ quan sát.
-- **Identity:** xác thực người dùng và ánh xạ danh tính vào nhóm/role.
+- **Software Catalog:** catalog of services, systems, APIs, resources, and owners.
+- **Metadata ownership:** identifies responsible teams, lifecycles, and dependency relations.
+- **Software Templates:** creates new service repositories conforming to organizational standards.
+- **TechDocs:** renders technical documentation close to source code.
+- **Plugin surface:** integration points for CI/CD, source control, Kubernetes, or observability tools.
+- **Identity:** authenticates users and maps identities to groups/roles.
 
-Bài này tạo app local và chuẩn bị file cấu hình, catalog descriptor, skeleton template và tài liệu. Việc kết nối hệ thống doanh nghiệp thật cần endpoint, quyền và secret do tổ chức cấp; không dùng credential production trong lab.
+This exercise creates a local app and prepares configuration files, catalog descriptors, a template skeleton, and documentation. Connecting real enterprise systems requires endpoints, permissions, and secrets granted by the organization; do not use production credentials in the lab.
 
-### 2.2. Sơ đồ kiến trúc
+### 2.2. Architecture Diagram
 
 ~~~mermaid
 flowchart TB
@@ -54,42 +54,42 @@ flowchart TB
     Documentation --> Docs
 ~~~
 
-Backstage app là một ứng dụng web có frontend và backend. Các plugin được tích hợp vào app, trong khi catalog entity, template, TechDocs source và cấu hình có thể được quản lý trong một hoặc nhiều repository Git tùy mô hình tổ chức.
+A Backstage app is a web application consisting of a frontend and a backend. Plugins are integrated into the app, while catalog entities, templates, TechDocs sources, and configuration can be managed in one or more Git repositories depending on the organizational model.
 
-### 2.3. Quy ước lab
+### 2.3. Lab Conventions
 
-Dùng các giá trị giả lập:
+Use the following simulated values:
 
-| Thành phần | Giá trị trong lab |
+| Component | Lab Value |
 |---|---|
 | Portal | backstage-lab |
-| Tổ chức | Example Engineering |
-| Nhóm sở hữu | platform-engineering |
-| Service mẫu | payments-api |
+| Organization | Example Engineering |
+| Owning team | platform-engineering |
+| Sample service | payments-api |
 | System | commerce |
-| Môi trường | local development |
+| Environment | local development |
 | Repository | backstage-lab |
-| Port frontend thường dùng | 3000 |
-| Port backend thường dùng | 7007 |
+| Common frontend port | 3000 |
+| Common backend port | 7007 |
 
-Các port là mặc định thường gặp trong app template; kiểm tra cấu hình được sinh ra nếu project của bạn dùng giá trị khác.
+These ports are common defaults in the app template; check the generated configuration if your project uses different values.
 
-## 3. Chuẩn bị môi trường phát triển
+## 3. Preparing the Development Environment
 
-### 3.1. Công cụ cần có
+### 3.1. Required Tools
 
 - Git.
-- Node.js phiên bản LTS được phiên bản Backstage đã chọn hỗ trợ.
-- Corepack hoặc Yarn theo package manager của project.
-- Trình soạn thảo hỗ trợ TypeScript, YAML và Markdown.
+- An LTS Node.js version supported by the selected Backstage version.
+- Corepack or Yarn according to the project's package manager.
+- An editor supporting TypeScript, YAML, and Markdown.
 - Terminal.
-- Trình duyệt web hiện đại.
+- A modern web browser.
 
-Docker hữu ích khi lab cần database, identity provider hoặc dependency giả lập. Không bắt buộc để chạy portal local cơ bản.
+Docker is useful when the lab needs a database, identity provider, or mock dependencies. It is not required to run the basic local portal.
 
-### 3.2. Kiểm tra phiên bản
+### 3.2. Checking Versions
 
-Trước khi tạo app, kiểm tra môi trường:
+Before creating the app, inspect the environment:
 
 ~~~bash
 node --version
@@ -98,37 +98,37 @@ yarn --version
 git --version
 ~~~
 
-Không chọn Node version chỉ dựa trên máy cá nhân đang cài. Đọc yêu cầu engines và package manager của template Backstage sẽ dùng. Ghi phiên bản Node, Yarn và Backstage vào tài liệu lab để các thành viên tái tạo cùng môi trường.
+Do not pick a Node version solely based on what happens to be installed on your personal machine. Read the `engines` and `packageManager` requirements of the Backstage template you will use. Record the Node, Yarn, and Backstage versions in the lab documentation so team members can reproduce the exact same environment.
 
-### 3.3. Cố định toolchain
+### 3.3. Pinning the Toolchain
 
-Một repository dùng chung nên xác định phiên bản Node và package manager. Có thể dùng file cấu hình Node version của tổ chức và trường packageManager trong package manifest nếu template hỗ trợ.
+A shared repository should specify the Node and package manager versions. You can use the organization's Node version config file and the `packageManager` field in the package manifest if supported by the template.
 
-Không nâng đồng thời Node, Yarn, Backstage packages và plugin versions trong một thay đổi lớn nếu chưa có lý do. Khi dependency thay đổi, giữ lockfile trong Git để các lần cài đặt có thể tái lập.
+Do not upgrade Node, Yarn, Backstage packages, and plugin versions simultaneously in one large change without reason. When dependencies change, keep the lockfile in Git so installations are reproducible.
 
-### 3.4. Kiểm tra quyền truy cập
+### 3.4. Checking Access Permissions
 
-Nếu tạo repository trên Git hosting, cần quyền tạo repository và cấu hình branch protection. Nếu chỉ thực hành local, có thể tạo repository Git cục bộ trước rồi kết nối remote sau.
+If creating a repository on a Git hosting platform, you need permissions to create the repository and configure branch protection. If practicing locally only, you can create a local Git repository first and connect a remote later.
 
-Không đưa access token vào lệnh shell được lưu trong history, file README hoặc output CI. Dùng credential manager hoặc secret store phù hợp.
+Do not put access tokens in shell commands saved in history, README files, or CI output. Use an appropriate credential manager or secret store.
 
-## 4. Tạo Backstage application
+## 4. Creating the Backstage Application
 
-### 4.1. Khởi tạo từ app scaffolder
+### 4.1. Initializing from the App Scaffolder
 
-Backstage cung cấp công cụ tạo app ban đầu. Tại thư mục làm việc:
+Backstage provides a tool to create the initial app. In your working directory:
 
 ~~~bash
 npx @backstage/create-app@latest
 ~~~
 
-Khi công cụ hỏi tên ứng dụng, nhập **backstage-lab**. Bộ khởi tạo sẽ tạo cấu trúc project, dependencies, app package và backend package theo phiên bản hiện hành.
+When the tool prompts for the application name, enter **backstage-lab**. The initializer creates the project structure, dependencies, app package, and backend package according to the current version.
 
-Đối với lab dùng chung hoặc môi trường có yêu cầu tái lập, ghi lại phiên bản generator đã dùng. Nếu cần tái tạo chính xác, dùng phiên bản generator đã được nhóm phê duyệt thay vì luôn lấy latest.
+For a shared lab or environments requiring reproducibility, record the generator version used. If exact reproduction is needed, use a team-approved generator version instead of always pulling `latest`.
 
-### 4.2. Cấu trúc project điển hình
+### 4.2. Typical Project Structure
 
-Một Backstage app thường có cấu trúc gần như sau; tên thư mục có thể thay đổi theo template và phiên bản:
+A Backstage app typically has a structure similar to the following; directory names may vary by template and version:
 
 ~~~text
 backstage-lab/
@@ -151,70 +151,70 @@ backstage-lab/
   .gitignore
 ~~~
 
-Ý nghĩa chính:
+Key meanings:
 
-- app-config.yaml: cấu hình mặc định dùng chung.
-- app-config.local.yaml: cấu hình riêng cho máy phát triển nếu project được cấu hình nạp file này.
-- packages/app: frontend app và các route/plugin được gắn vào giao diện.
-- packages/backend: backend app và backend plugin.
-- plugins: plugin nội bộ hoặc plugin được phát triển cùng repository.
-- examples: entity mẫu hoặc nội dung tham khảo.
-- yarn.lock: khóa dependency để cài đặt tái lập.
-- catalog-info.yaml: metadata của chính portal nếu repository đăng ký nó vào catalog.
+- `app-config.yaml`: shared default configuration.
+- `app-config.local.yaml`: developer machine-specific configuration if the project is configured to load this file.
+- `packages/app`: frontend app and routes/plugins wired into the UI.
+- `packages/backend`: backend app and backend plugins.
+- `plugins`: internal plugins or plugins developed alongside the repository.
+- `examples`: sample entities or reference content.
+- `yarn.lock`: locks dependencies for reproducible installs.
+- `catalog-info.yaml`: metadata for the portal itself if the repository registers it in the catalog.
 
-Không giả định mọi file đều có sẵn. Đọc cấu trúc do generator tạo ra và giữ các convention của phiên bản project.
+Do not assume every file is present by default. Inspect the structure generated by the scaffolder and follow the conventions of your project version.
 
-### 4.3. Cài dependencies
+### 4.3. Installing Dependencies
 
-Đi vào thư mục app và dùng package manager được project khai báo:
+Navigate into the app directory and use the package manager declared by the project:
 
 ~~~bash
 cd backstage-lab
 yarn install
 ~~~
 
-Nếu project dùng Yarn phiên bản mới, CI có thể dùng chế độ immutable install để phát hiện lockfile không đồng bộ. Chọn cú pháp theo Yarn release đã pin trong repository.
+If the project uses a modern Yarn version, CI may use immutable install mode to detect out-of-sync lockfiles. Choose syntax matching the Yarn release pinned in the repository.
 
-Nếu cài đặt thất bại, kiểm tra Node version, package manager, registry, proxy và lỗi native dependency trước khi thay đổi package version.
+If installation fails, check Node version, package manager, registry, proxy, and native dependency errors before altering package versions.
 
-### 4.4. Chạy portal local
+### 4.4. Running the Portal Locally
 
 ~~~bash
 yarn dev
 ~~~
 
-Mở địa chỉ frontend được terminal hiển thị, thường là http://localhost:3000. Backend thường lắng nghe cổng 7007 trong template tiêu chuẩn.
+Open the frontend address printed by the terminal, typically `http://localhost:3000`. The backend typically listens on port `7007` in the standard template.
 
-Xác minh:
+Verify:
 
-- Trang portal tải được.
-- Frontend gọi được backend.
-- Catalog page hiển thị được.
-- Không có lỗi cấu hình nghiêm trọng trong terminal.
-- Backend không lộ stack trace hoặc secret lên giao diện.
-- Có thể dừng app bằng thao tác interrupt trong terminal.
+- The portal page loads.
+- The frontend can call the backend.
+- The Catalog page renders.
+- There are no critical configuration errors in the terminal.
+- The backend does not expose stack traces or secrets to the UI.
+- The app can be stopped via an interrupt signal in the terminal.
 
-Nếu app không khởi động, kiểm tra port conflict, Node version, dependencies và config parsing trước khi sửa plugin.
+If the app fails to start, check port conflicts, Node version, dependencies, and config parsing before modifying plugins.
 
-## 5. Quản lý cấu hình bằng Git
+## 5. Managing Configuration with Git
 
-### 5.1. Nguyên tắc config as code
+### 5.1. Config as Code Principles
 
-Cấu hình ảnh hưởng hành vi portal cần được review và có lịch sử thay đổi. Repository nên chứa:
+Configuration affecting portal behavior should be reviewed and version-controlled. The repository should contain:
 
-- Cấu hình mặc định không nhạy cảm.
-- Cấu hình theo môi trường không chứa secret.
-- Catalog locations và entity descriptors.
+- Non-sensitive default configuration.
+- Environment-specific configuration without secrets.
+- Catalog locations and entity descriptors.
 - Software Template definitions.
-- TechDocs source và mkdocs configuration.
-- Plugin registration và permission policy.
-- Tài liệu vận hành, owner và quyết định kiến trúc.
+- TechDocs source and `mkdocs.yml` configuration.
+- Plugin registrations and permission policies.
+- Operational documentation, owners, and architecture decisions.
 
-Git cung cấp lịch sử, diff, review, rollback và khả năng tái tạo. Git không phải secret manager. Không commit password, OAuth client secret, signing key, token, private key hoặc credential database.
+Git provides history, diffs, review, rollback, and reproducibility. Git is not a secret manager. Never commit passwords, OAuth client secrets, signing keys, tokens, private keys, or database credentials.
 
-### 5.2. Khởi tạo repository
+### 5.2. Initializing the Repository
 
-Nếu generator chưa tạo Git repository:
+If the generator did not create a Git repository:
 
 ~~~bash
 git init
@@ -223,28 +223,28 @@ git add .
 git commit -m "chore: initialize Backstage lab"
 ~~~
 
-Trước khi add, xem .gitignore và kiểm tra file cấu hình local, cache, build output, log và secret. Không dùng git add -f để ép file local hoặc secret vào repository.
+Before running `add`, inspect `.gitignore` and check for local config files, caches, build outputs, logs, and secrets. Never use `git add -f` to force local files or secrets into the repository.
 
-### 5.3. Phân chia cấu hình
+### 5.3. Splitting Configuration
 
-Một cách tổ chức phổ biến:
+A common organization pattern:
 
-| File | Mục đích | Có commit? |
+| File | Purpose | Commit? |
 |---|---|---|
-| app-config.yaml | Cấu hình mặc định không nhạy cảm | Có |
-| app-config.production.yaml | Cấu hình production không chứa secret | Có |
-| app-config.local.yaml | Cấu hình riêng máy phát triển | Thường không |
-| app-config.<environment>.yaml | Overlay theo môi trường | Có nếu không chứa secret |
-| .env hoặc file secret local | Giá trị nhạy cảm cho máy cá nhân | Không |
-| catalog-info.yaml | Metadata entity của repository | Có |
-| templates/** | Định nghĩa template | Có |
-| docs/**, mkdocs.yml | Tài liệu TechDocs | Có |
+| app-config.yaml | Non-sensitive default configuration | Yes |
+| app-config.production.yaml | Production configuration without secrets | Yes |
+| app-config.local.yaml | Developer machine-specific configuration | Usually no |
+| app-config.<environment>.yaml | Environment-specific overlay | Yes if secret-free |
+| .env or local secret file | Sensitive values for a personal machine | No |
+| catalog-info.yaml | Repository entity metadata | Yes |
+| templates/** | Template definitions | Yes |
+| docs/**, mkdocs.yml | TechDocs documentation | Yes |
 
-Backstage config loader có thể ghép nhiều config file theo thứ tự được truyền khi khởi chạy. Không giả định mọi file overlay tự động được nạp trong mọi lệnh; kiểm tra script start và cấu hình deployment của app.
+The Backstage config loader can merge multiple config files in the order passed at startup. Do not assume every overlay file is automatically loaded in every command; check the project's start scripts and deployment configuration.
 
-### 5.4. Ví dụ app-config.yaml tối thiểu
+### 5.4. Minimal `app-config.yaml` Example
 
-Ví dụ sau minh họa cấu hình local cơ bản. Điều chỉnh theo config schema và plugin đang cài:
+The following example illustrates basic local configuration. Adjust according to the config schema and installed plugins:
 
 ~~~yaml
 app:
@@ -275,27 +275,27 @@ techdocs:
     type: local
 ~~~
 
-Đây là cấu hình minh họa cho lab. Cấu hình backend CORS, CSP, auth, catalog provider và TechDocs cần khớp phiên bản plugin thực tế. Không mở origin thành wildcard trong production chỉ để khắc phục lỗi CORS.
+This is an illustrative configuration for the lab. Backend CORS, CSP, auth, catalog provider, and TechDocs settings must match actual plugin versions. Do not open origins to a wildcard in production merely to work around a CORS error.
 
-### 5.5. Tách config theo môi trường
+### 5.5. Separating Config by Environment
 
-Cấu hình chung nên giữ giá trị mặc định an toàn. Overlay môi trường chỉ thay đổi những gì thực sự khác:
+Shared configuration should hold safe defaults. Environment overlays should change only what actually differs:
 
-- Base URL của portal.
+- Portal Base URL.
 - Backend URL.
 - CORS origin.
-- Catalog provider endpoint.
+- Catalog provider endpoints.
 - TechDocs publisher.
-- Auth provider.
+- Auth providers.
 - Integrations.
 - Logging/observability.
-- Feature hoặc plugin settings.
+- Feature or plugin settings.
 
-Không copy toàn bộ app-config vào từng môi trường nếu chỉ một vài field khác nhau. Config trùng lặp dễ drift và làm một môi trường bỏ lỡ bản sửa bảo mật.
+Do not copy the entire `app-config` into each environment if only a few fields differ. Duplicated configuration drifts easily and causes one environment to miss security fixes.
 
-### 5.6. Secret bằng environment variable hoặc secret manager
+### 5.6. Secrets via Environment Variables or a Secret Manager
 
-Khi config cần secret, dùng tham chiếu environment variable theo cú pháp cấu hình được Backstage hỗ trợ và inject giá trị từ môi trường triển khai. Không ghi giá trị secret thật vào ví dụ hoặc Git.
+When config needs a secret, use environment variable references using Backstage-supported config syntax and inject values from the deployment environment. Do not write real secret values into examples or Git.
 
 ~~~yaml
 integrations:
@@ -304,96 +304,96 @@ integrations:
       token: <GITHUB_TOKEN_FROM_SECRET_STORE>
 ~~~
 
-Placeholder trong ví dụ phải được thay bằng cơ chế tham chiếu secret thực tế của runtime, không phải chuỗi literal. Tên biến và cách inject cần nhất quán giữa local, CI và production.
+The placeholder in the example must be replaced with the runtime's actual secret reference mechanism, not a literal string. Variable names and injection methods must be consistent across local, CI, and production.
 
-Các quy tắc:
+Rules:
 
-- Secret không nằm trong Git history.
-- Secret không xuất hiện trong CI log hoặc config dump.
-- Mỗi môi trường dùng credential riêng.
-- Cấp quyền tối thiểu cho token.
-- Có rotation và revoke.
-- Không chia sẻ token cá nhân cho service runtime.
-- Nếu secret đã commit, xóa khỏi file là chưa đủ; cần revoke/rotate và xử lý lịch sử theo quy trình security.
+- Secrets must never exist in Git history.
+- Secrets must never appear in CI logs or config dumps.
+- Each environment uses separate credentials.
+- Grant least-privilege permissions to tokens.
+- Implement rotation and revocation.
+- Do not share personal tokens for service runtimes.
+- If a secret has been committed, deleting it from the file is not enough; revoke/rotate it and sanitize history per security procedures.
 
-### 5.7. Git workflow cho thay đổi config
+### 5.7. Git Workflow for Config Changes
 
-Một thay đổi config nên đi theo luồng:
+A config change should follow this flow:
 
-1. Tạo branch từ main.
-2. Chỉnh app-config, catalog descriptor hoặc plugin config.
-3. Chạy config validation và lint.
-4. Chạy app/test phù hợp.
-5. Review diff, đặc biệt URL, CORS, auth, catalog locations và quyền.
-6. Mở pull request.
-7. CODEOWNERS hoặc owner nhóm Platform review.
-8. Merge sau khi checks pass.
-9. Deploy cấu hình từ commit đã được phê duyệt.
-10. Theo dõi portal và lưu release reference.
+1. Create a branch from `main`.
+2. Edit `app-config`, catalog descriptors, or plugin config.
+3. Run config validation and linting.
+4. Run appropriate app/tests.
+5. Review the diff, especially URLs, CORS, auth, catalog locations, and permissions.
+6. Open a pull request.
+7. CODEOWNERS or Platform team owners review.
+8. Merge after checks pass.
+9. Deploy configuration from the approved commit.
+10. Monitor the portal and record the release reference.
 
-Không chỉnh trực tiếp production config trên server rồi quên đưa thay đổi về Git. Nếu có emergency change, phải tạo commit/hotfix và reconcile để Git tiếp tục là nguồn chuẩn.
+Do not edit production config directly on a server and forget to bring the change back to Git. If an emergency change occurs, create a commit/hotfix and reconcile so Git remains the source of truth.
 
-## 6. Xác thực và kiểm tra cấu hình
+## 6. Validating and Testing Configuration
 
-### 6.1. Config schema
+### 6.1. Config Schema
 
-Backstage và plugin khai báo schema cho cấu hình của mình. Sai key, sai kiểu dữ liệu hoặc thiếu required field có thể làm backend không khởi động hoặc plugin không hoạt động.
+Backstage and its plugins declare schemas for their configuration. A wrong key, wrong data type, or missing required field can prevent the backend from starting or break a plugin.
 
-Trước khi merge:
+Before merging:
 
-- Kiểm tra YAML parse.
-- Kiểm tra schema config của app/plugin.
-- Kiểm tra required value theo environment.
-- Kiểm tra URL và port.
-- Kiểm tra CORS/CSP.
-- Kiểm tra không có secret literal.
-- Kiểm tra config overlay được nạp đúng thứ tự.
+- Verify YAML parsing.
+- Validate app/plugin config schemas.
+- Check required values per environment.
+- Check URLs and ports.
+- Check CORS/CSP.
+- Verify no literal secrets are present.
+- Check config overlays are loaded in the right order.
 
-Có thể dùng lệnh config check của Backstage CLI nếu phiên bản project cung cấp:
+You can use the Backstage CLI config check command if provided by your project version:
 
 ~~~bash
 yarn backstage-cli config:check
 ~~~
 
-Kiểm tra lệnh có trong CLI của project đang dùng và chạy trong thư mục phù hợp. Nếu CLI báo plugin schema hoặc config path không hợp lệ, xử lý nguyên nhân thay vì bỏ qua check.
+Verify the command exists in your project's CLI and run it in the appropriate directory. If the CLI reports an invalid plugin schema or config path, resolve the root cause instead of skipping the check.
 
-### 6.2. Kiểm tra cấu hình hiệu lực
+### 6.2. Checking Effective Configuration
 
-Trong môi trường phát triển, xác minh app thực sự nhận đúng config file và environment. Nếu cần in config để debug, thực hiện trong môi trường an toàn, lọc/redact secret và không lưu output vào CI log.
+In development, verify the app actually receives the right config files and environment. If printing config is needed for debugging, do so in a secure environment, filter/redact secrets, and do not save output into CI logs.
 
-Không dùng config dump chứa secret làm artifact chia sẻ. Kiểm tra cả config precedence để tránh local override che lỗi trong file dùng chung.
+Never use a config dump containing secrets as a shared artifact. Also check config precedence to avoid local overrides masking errors in shared files.
 
-### 6.3. Kiểm tra startup
+### 6.3. Startup Checks
 
-Sau khi config thay đổi:
+After configuration changes:
 
-1. Khởi động backend.
-2. Xem log startup.
-3. Kiểm tra plugin đã được khởi tạo.
-4. Mở frontend.
-5. Kiểm tra request tới backend.
-6. Mở Catalog và trang liên quan.
-7. Xác minh không có lỗi authorization hoặc integration.
-8. Kiểm tra health endpoint theo hướng dẫn của app.
+1. Start the backend.
+2. Inspect startup logs.
+3. Verify plugins initialized.
+4. Open the frontend.
+5. Check requests to the backend.
+6. Open the Catalog and related pages.
+7. Verify there are no authorization or integration errors.
+8. Check the health endpoint per the app's documentation.
 
-Một app khởi động được không đồng nghĩa mọi integration đã kết nối thành công. Test từng plugin hoặc catalog provider riêng.
+An app starting up does not mean every integration connected successfully. Test each plugin or catalog provider individually.
 
-## 7. Đưa Software Catalog vào Git
+## 7. Putting the Software Catalog into Git
 
-### 7.1. Entity descriptor là gì?
+### 7.1. What Is an Entity Descriptor?
 
-Software Catalog lưu metadata về phần mềm và quan hệ của nó. Entity descriptor thường là YAML file tên catalog-info.yaml được đặt trong repository của component hoặc được cung cấp qua catalog location.
+The Software Catalog stores metadata about software and its relationships. An entity descriptor is typically a YAML file named `catalog-info.yaml` placed in a component's repository or provided via a catalog location.
 
-Một entity cần định danh, loại, metadata và spec theo schema của kind. Owner nên tham chiếu tới một User hoặc Group entity hợp lệ.
+An entity requires an identifier, kind, metadata, and spec matching the kind's schema. The owner should reference a valid User or Group entity.
 
-### 7.2. Ví dụ Component payments-api
+### 7.2. Example `payments-api` Component
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý thanh toán cho hệ thống commerce
+  description: Payment processing API for the commerce system
   annotations:
     github.com/project-slug: example-org/payments-api
     backstage.io/techdocs-ref: dir:.
@@ -409,18 +409,18 @@ spec:
     - resource:default/payments-database
 ~~~
 
-Ví dụ yêu cầu Group, System và Resource được đăng ký trong catalog. Nếu các reference chưa tồn tại hoặc sai namespace, catalog có thể hiển thị relation unresolved.
+This example requires the Group, System, and Resource to be registered in the catalog. If referenced entities do not exist yet or have the wrong namespace, the catalog may display unresolved relations.
 
-### 7.3. Khai báo Group và System
+### 7.3. Declaring Group and System
 
-Một nhóm sở hữu cần có entity Group hợp lệ. Ví dụ:
+An owning team needs a valid Group entity. Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Group
 metadata:
   name: platform-engineering
-  description: Nhóm xây dựng và vận hành developer platform
+  description: Team building and operating the developer platform
 spec:
   type: team
   profile:
@@ -428,55 +428,55 @@ spec:
   children: []
 ~~~
 
-System mô tả tập hợp component có mục đích chung:
+A System describes a collection of components sharing a common purpose:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: System
 metadata:
   name: commerce
-  description: Hệ thống thương mại điện tử
+  description: E-commerce system
 spec:
   owner: group:default/platform-engineering
 ~~~
 
-Nếu dùng Identity Provider hoặc organizational catalog provider, xác định rõ nguồn chuẩn của User/Group. Tránh khai báo trùng entity thủ công với dữ liệu đồng bộ từ IdP.
+If using an Identity Provider or organizational catalog provider, clearly establish the source of truth for Users/Groups. Avoid manually declaring duplicate entities alongside IdP-synced data.
 
-### 7.4. Đăng ký location
+### 7.4. Registering Locations
 
-Có thể đăng ký entity qua Catalog UI trong lab hoặc cấu hình catalog location trỏ tới file/repository đã được phê duyệt. Với môi trường thật, ưu tiên source control là nguồn chuẩn và giới hạn ai có quyền đăng ký location.
+Entities can be registered via the Catalog UI in the lab or by configuring catalog locations pointing to approved files/repositories. In real environments, prefer source control as the source of truth and restrict who is permitted to register locations.
 
-Catalog location chỉ nên trỏ tới repository tin cậy. Không cho phép người dùng tùy ý đăng ký URL bên ngoài nếu policy không cho phép; điều đó có thể đưa entity hoặc nguồn dữ liệu không được kiểm soát vào portal.
+Catalog locations should only point to trusted repositories. Do not let users arbitrarily register external URLs if policy forbids it; doing so can introduce uncontrolled entities or data sources into the portal.
 
-### 7.5. Metadata ownership phải có trách nhiệm thật
+### 7.5. Ownership Metadata Must Carry Real Accountability
 
-Owner không nên là tên cá nhân rời rạc hoặc nhóm không tồn tại. Cần:
+An owner should not be an isolated individual name or a non-existent group. Ensure:
 
-- Group có owner và membership được duy trì.
-- Component có owner rõ.
-- System có owner.
-- Lifecycle đúng với trạng thái thực.
-- Relation phụ thuộc phản ánh kiến trúc.
-- Metadata được cập nhật khi team hoặc service thay đổi.
+- Groups have owners and maintained memberships.
+- Components have clear owners.
+- Systems have owners.
+- Lifecycles match actual operational status.
+- Dependency relations reflect the architecture.
+- Metadata is updated when teams or services change.
 
-Catalog chỉ hữu ích khi dữ liệu được duy trì và có quy trình review.
+The Catalog is only useful when data is maintained and governed by a review process.
 
-## 8. Chuẩn bị Software Template
+## 8. Preparing a Software Template
 
-### 8.1. Template giải quyết vấn đề gì?
+### 8.1. What Problem Do Templates Solve?
 
-Software Template giúp developer tạo service theo chuẩn tổ chức mà không phải tự nhớ mọi bước:
+Software Templates help developers create services conforming to organizational standards without having to remember every step manually:
 
-- Tạo repository từ skeleton.
-- Tạo cấu trúc source và tài liệu.
-- Thêm catalog-info.yaml.
-- Thêm pipeline mẫu.
-- Áp dụng owner, lifecycle và system.
-- Đăng ký component vào catalog.
+- Creating a repository from a skeleton.
+- Creating source and documentation structure.
+- Adding `catalog-info.yaml`.
+- Adding a sample pipeline.
+- Applying owner, lifecycle, and system.
+- Registering the component in the catalog.
 
-Template không nên nhúng token hoặc quyền quản trị. Các action publish cần được cấu hình với identity backend có scope phù hợp.
+Templates should not embed tokens or administrative privileges. Publish actions must be configured with an appropriately scoped backend identity.
 
-### 8.2. Cấu trúc template
+### 8.2. Template Structure
 
 ~~~text
 templates/
@@ -491,9 +491,9 @@ templates/
         index.md
 ~~~
 
-Template descriptor mô tả form, input validation và các bước scaffolder. Skeleton chứa file được render để tạo repository mới.
+The template descriptor defines the form, input validation, and scaffolder steps. The skeleton contains files rendered to create the new repository.
 
-### 8.3. Ví dụ Template descriptor tối thiểu
+### 8.3. Minimal Template Descriptor Example
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -501,27 +501,27 @@ kind: Template
 metadata:
   name: node-service
   title: Node.js Service
-  description: Tạo service Node.js theo chuẩn nội bộ
+  description: Create a Node.js service following internal standards
 spec:
   owner: group:default/platform-engineering
   type: service
   parameters:
-    - title: Thông tin service
+    - title: Service information
       required:
         - name
         - owner
       properties:
         name:
-          title: Tên service
+          title: Service name
           type: string
           pattern: '^[a-z0-9-]+$'
         owner:
-          title: Nhóm sở hữu
+          title: Owner group
           type: string
           ui:field: OwnerPicker
   steps:
     - id: fetch
-      name: Tạo source từ skeleton
+      name: Create source from skeleton
       action: fetch:template
       input:
         url: ./skeleton
@@ -529,31 +529,31 @@ spec:
           name: payments-api
   output:
     text:
-      - title: Source đã được tạo
-        content: Kiểm tra output của scaffolder và đăng ký repository vào catalog.
+      - title: Source created
+        content: Check scaffolder output and register the repository in the catalog.
 ~~~
 
-Đây là skeleton để minh họa cấu trúc, không phải template publish hoàn chỉnh. Trong template thật, giá trị đầu vào phải được truyền từ parameters, validate, rồi dùng action publish repository và catalog register đã được cài đặt, cấu hình và cấp quyền. Không hardcode tên service như ví dụ vào template production.
+This is a skeleton illustrating structure, not a complete publishing template. In a real template, input values must be passed from `parameters`, validated, and then used with installed, configured, and authorized repository publish and catalog register actions. Never hardcode a service name like the example into a production template.
 
-### 8.4. Guardrails cho template
+### 8.4. Guardrails for Templates
 
-- Validate tên repository và namespace.
-- Owner phải là Group được phép.
-- Chỉ publish tới organization/repository host allowlist.
-- Không cho người dùng nhập tùy ý URL action hoặc script.
-- Không đưa secret vào skeleton.
-- Không cho template tạo quyền admin.
-- Gắn catalog-info.yaml và TechDocs annotation đúng.
-- Ghi version/template owner.
-- Test template bằng repository thử nghiệm trước khi publish cho toàn tổ chức.
+- Validate repository names and namespaces.
+- Owner must be an allowed Group.
+- Publish only to allowlisted organizations/repository hosts.
+- Do not let users input arbitrary action URLs or scripts.
+- Do not put secrets into the skeleton.
+- Do not allow templates to grant admin privileges.
+- Attach `catalog-info.yaml` and proper TechDocs annotations.
+- Record template version/owner.
+- Test templates using a trial repository before publishing organization-wide.
 
-## 9. Chuẩn bị TechDocs
+## 9. Preparing TechDocs
 
-### 9.1. Tài liệu gần source code
+### 9.1. Documentation Close to Source Code
 
-TechDocs biến tài liệu Markdown trong repository thành site được Backstage hiển thị. Cách làm này giúp tài liệu đi cùng thay đổi code và có thể review bằng pull request.
+TechDocs turns Markdown documentation in a repository into a site displayed by Backstage. This approach ensures documentation evolves with code changes and can be reviewed via pull requests.
 
-Một cấu trúc thường gặp:
+A common structure:
 
 ~~~text
 payments-api/
@@ -566,150 +566,150 @@ payments-api/
     troubleshooting.md
 ~~~
 
-### 9.2. Cấu hình mkdocs.yml
+### 9.2. `mkdocs.yml` Configuration
 
 ~~~yaml
 site_name: Payments API
 nav:
-  - Tổng quan: index.md
-  - Kiến trúc: architecture.md
-  - Vận hành: operations.md
-  - Xử lý sự cố: troubleshooting.md
+  - Overview: index.md
+  - Architecture: architecture.md
+  - Operations: operations.md
+  - Troubleshooting: troubleshooting.md
 plugins:
   - techdocs-core
 ~~~
 
-Nội dung docs phải có owner, hướng dẫn chạy local, dependency, dashboard, alert và quy trình recovery. Không đưa secret, private endpoint không cần thiết hoặc dữ liệu khách hàng vào tài liệu.
+Docs content should include owner, local run instructions, dependencies, dashboards, alerts, and recovery procedures. Do not put secrets, unnecessary private endpoints, or customer data into documentation.
 
-### 9.3. Annotation catalog
+### 9.3. Catalog Annotation
 
-Component cần annotation TechDocs trỏ tới source docs. Trong ví dụ ở mục Catalog, annotation dir:. cho biết tài liệu nằm cùng repository và được lấy theo cách phù hợp với publisher/build pipeline đã cấu hình.
+The Component needs a TechDocs annotation pointing to the docs source. In the Catalog section example, the `dir:.` annotation indicates that documentation resides in the same repository and is retrieved according to the configured publisher/build pipeline.
 
-Đảm bảo TechDocs generator, publisher và backend reader cùng sử dụng storage location đúng. Local publisher tiện cho lab nhưng không nên mặc định dùng cho production nhiều replica nếu không có storage chia sẻ và retention phù hợp.
+Ensure the TechDocs generator, publisher, and backend reader all point to the correct storage location. The local publisher is convenient for labs, but should not be used by default for multi-replica production without shared storage and proper retention.
 
-### 9.4. Build và kiểm tra tài liệu
+### 9.4. Building and Checking Documentation
 
-- Kiểm tra Markdown links.
-- Kiểm tra navigation.
-- Build TechDocs bằng generator được project cấu hình.
-- Kiểm tra plugin TechDocs hiển thị index và reader.
-- Kiểm tra quyền đọc tài liệu nếu có nội dung nội bộ.
-- Kiểm tra artifact được publish đúng location.
+- Verify Markdown links.
+- Verify navigation.
+- Build TechDocs using the project-configured generator.
+- Verify the TechDocs plugin displays the index and reader.
+- Check read permissions for documentation if it contains internal content.
+- Verify artifacts are published to the right location.
 
-Không đánh dấu tài liệu hoàn tất chỉ vì Markdown tồn tại trong Git; cần xác minh build và portal đọc được.
+Do not mark documentation complete just because Markdown files exist in Git; verify that the build succeeds and the portal can read them.
 
-## 10. Identity và tích hợp công cụ DevOps
+## 10. Identity and DevOps Tool Integrations
 
-### 10.1. Authentication khác ownership
+### 10.1. Authentication Differs from Ownership
 
-Authentication xác định người dùng là ai. Catalog ownership mô tả team chịu trách nhiệm về component. Hai thứ liên quan nhưng không thay thế nhau.
+Authentication determines who the user is. Catalog ownership describes which team is responsible for a component. They are related, but do not replace each other.
 
-Một người đăng nhập thành công chưa chắc được phép chạy mọi template hoặc xem mọi dữ liệu. Một Group trong catalog cũng không tự động chứng minh thành viên của IdP nếu chưa có cơ chế đồng bộ/mapping.
+A user who logs in successfully is not necessarily allowed to run every template or view all data. Likewise, a Group in the catalog does not automatically prove IdP membership without a synchronization/mapping mechanism.
 
-### 10.2. Chuẩn bị identity provider
+### 10.2. Preparing an Identity Provider
 
-Trong lab:
+In the lab:
 
-- Dùng provider development phù hợp với template hoặc IdP sandbox.
-- Tạo user/group test.
-- Xác minh identity mapping và namespace.
-- Không dùng guest access trong production.
-- Không đưa client secret vào Git.
-- Kiểm tra session, logout và callback URL.
+- Use a development provider appropriate for the template or a sandbox IdP.
+- Create test users/groups.
+- Verify identity mapping and namespaces.
+- Do not use guest access in production.
+- Do not put client secrets into Git.
+- Test sessions, logout, and callback URLs.
 
-Khi tích hợp OIDC hoặc provider khác, dùng module provider tương ứng với phiên bản Backstage và cấu hình backend đã cài. Kiểm tra redirect URI, issuer, audience, client ID, secret và claim mapping.
+When integrating OIDC or another provider, use the provider module matching your installed Backstage version and backend setup. Verify redirect URI, issuer, audience, client ID, secret, and claim mapping.
 
-### 10.3. Tích hợp Git hosting
+### 10.3. Git Hosting Integration
 
-Git integration có thể hỗ trợ đọc repository, import catalog, publish template và hiển thị liên kết source. Token nên:
+Git integration can support reading repositories, importing the catalog, publishing templates, and showing source links. Tokens should:
 
-- Thuộc service account hoặc app identity.
-- Có quyền tối thiểu.
-- Giới hạn organization/repository nếu có thể.
-- Được lưu trong secret manager.
-- Có expiration/rotation.
-- Không dùng token cá nhân của developer cho runtime.
+- Belong to a service account or app identity.
+- Have least-privilege permissions.
+- Be scoped to specific organizations/repositories where possible.
+- Be stored in a secret manager.
+- Have expiration/rotation.
+- Never use a developer's personal token for runtime.
 
-### 10.4. Tích hợp CI/CD và Kubernetes
+### 10.4. CI/CD and Kubernetes Integrations
 
-Plugin CI/CD có thể hiển thị pipeline status; Kubernetes plugin có thể hiển thị workload metadata. Trước khi bật:
+CI/CD plugins can show pipeline status; the Kubernetes plugin can show workload metadata. Before enabling:
 
-- Xác định API endpoint và authentication.
-- Cấp quyền read-only khi chỉ cần quan sát.
-- Hạn chế namespace/cluster.
-- Tránh expose Secret hoặc workload environment.
-- Bật audit.
-- Kiểm tra thông tin nhạy cảm không xuất hiện trong UI.
-- Xác định hành động nào chỉ hiển thị và hành động nào có thể thay đổi hệ thống.
+- Identify API endpoints and authentication.
+- Grant read-only permissions when only observability is needed.
+- Restrict namespaces/clusters.
+- Avoid exposing Secrets or workload environment variables.
+- Enable auditing.
+- Verify sensitive data does not appear in the UI.
+- Clarify which actions are view-only and which can mutate systems.
 
-Portal là mặt phẳng truy cập tập trung. Một plugin có quyền rộng có thể làm tăng blast radius; cấp quyền cho backend plugin theo least privilege.
+The portal is a centralized access plane. A plugin with overly broad permissions increases the blast radius; grant backend plugin permissions following least privilege.
 
-## 11. Plugin extension và cấu trúc frontend/backend
+## 11. Plugin Extensions and Frontend/Backend Structure
 
-### 11.1. Plugin gồm những gì?
+### 11.1. What Does a Plugin Include?
 
-Một plugin Backstage có thể bao gồm frontend, backend, API contract, config schema và permission integration. Không phải plugin nào cũng cần backend; không phải plugin frontend nào cũng được phép gọi trực tiếp hệ thống bên ngoài.
+A Backstage plugin can include frontend, backend, API contracts, config schemas, and permission integrations. Not every plugin needs a backend; not every frontend plugin should be allowed to call external systems directly.
 
-Tạo plugin theo CLI và convention của phiên bản app. Giữ code plugin tách biệt để có thể test, review và nâng cấp độc lập.
+Scaffold plugins using the CLI and conventions of your app version. Keep plugin code modular so it can be tested, reviewed, and upgraded independently.
 
-### 11.2. Frontend route và entity page
+### 11.2. Frontend Routes and Entity Pages
 
-Plugin frontend thường được gắn vào route của app hoặc tab/entity page. Khi thêm plugin:
+Frontend plugins are typically attached to app routes or entity page tabs/cards. When adding a plugin:
 
-- Kiểm tra package version tương thích.
-- Import đúng extension.
-- Đăng ký route.
-- Kiểm tra navigation.
-- Kiểm tra permission/visibility.
-- Kiểm tra empty/loading/error states.
-- Không đưa credential vào frontend bundle.
+- Check package version compatibility.
+- Import the right extension.
+- Register the route.
+- Verify navigation.
+- Check permissions/visibility.
+- Verify empty/loading/error states.
+- Never bundle credentials into the frontend.
 
-### 11.3. Backend plugin
+### 11.3. Backend Plugins
 
-Backend plugin là nơi tích hợp secret, service credentials, API và policy. Cần:
+Backend plugins are where secrets, service credentials, APIs, and policies are integrated. Ensure:
 
-- Dùng config schema.
-- Xác thực caller.
-- Kiểm tra authorization.
-- Giới hạn outbound network.
-- Timeout/retry có kiểm soát.
-- Redact log.
-- Không expose raw secret hoặc internal stack trace.
-- Có health/metrics phù hợp.
+- Use a config schema.
+- Authenticate callers.
+- Enforce authorization.
+- Restrict outbound network calls.
+- Apply bounded timeouts/retries.
+- Redact logs.
+- Never expose raw secrets or internal stack traces.
+- Provide appropriate health/metrics.
 
-### 11.4. Quy trình review plugin
+### 11.4. Plugin Review Process
 
-1. Xác định use case và owner.
-2. Kiểm tra plugin source, license và maintenance.
-3. Kiểm tra dependency compatibility.
-4. Review permission và outbound calls.
-5. Kiểm tra config schema.
-6. Chạy unit/integration tests.
-7. Test trong lab.
-8. Thêm docs và runbook.
-9. Merge qua pull request.
-10. Theo dõi sau deploy.
+1. Define the use case and owner.
+2. Check plugin source, license, and maintenance status.
+3. Check dependency compatibility.
+4. Review permissions and outbound calls.
+5. Inspect config schema.
+6. Run unit/integration tests.
+7. Test in the lab.
+8. Add docs and runbooks.
+9. Merge via pull request.
+10. Monitor after deployment.
 
-## 12. CI checks cho repository Backstage
+## 12. CI Checks for the Backstage Repository
 
-### 12.1. Những kiểm tra nên có
+### 12.1. Recommended Checks
 
-- Install dependencies từ lockfile.
+- Install dependencies from the lockfile.
 - TypeScript compile/type check.
 - Lint.
 - Unit tests.
 - Config schema check.
-- YAML parse.
+- YAML parsing.
 - Catalog entity validation.
 - Template validation.
 - TechDocs build.
-- Dependency/security scan theo policy.
-- Build frontend/backend.
+- Dependency/security scanning per policy.
+- Frontend/backend builds.
 - Secret scanning.
 
-Không nhất thiết mọi check phải chạy ở mọi commit nếu chi phí lớn. Có thể tách fast checks cho pull request và full build cho merge/release.
+Not every check must run on every commit if cost is high. Fast checks can run on pull requests, with full builds on merge/release.
 
-### 12.2. Pipeline mẫu ở mức khái niệm
+### 12.2. Conceptual Sample Pipeline
 
 ~~~yaml
 name: backstage-checks
@@ -737,21 +737,21 @@ jobs:
         run: yarn backstage-cli config:check
 ~~~
 
-Pipeline này là mẫu tham khảo. Điều chỉnh theo Node/Yarn và scripts được tạo trong repository. Một số project có script test hoặc build khác nhau. Không copy pipeline vào production mà chưa xác minh action versions, permissions, package manager và secret exposure.
+This pipeline is a reference template. Adjust according to the Node/Yarn versions and scripts generated in your repository. Different projects have different test or build scripts. Do not copy a pipeline into production without verifying action versions, permissions, package manager, and secret exposure.
 
-### 12.3. Branch protection
+### 12.3. Branch Protection
 
-Nhánh chính nên yêu cầu:
+The main branch should require:
 
-- Pull request.
-- Review từ owner.
+- Pull requests.
+- Owner reviews.
 - Required status checks.
-- Không force push tùy tiện.
-- Không commit trực tiếp từ bot không được kiểm soát.
-- CODEOWNERS cho app-config, catalog, templates và permission policy.
-- Audit cho thay đổi cấu hình production.
+- No arbitrary force pushes.
+- No direct commits from uncontrolled bots.
+- CODEOWNERS for `app-config`, catalog, templates, and permission policies.
+- Auditing for production configuration changes.
 
-Ví dụ CODEOWNERS ở mức ý tưởng:
+Conceptual CODEOWNERS example:
 
 ~~~text
 /app-config*.yaml        @example-org/platform-engineering
@@ -760,240 +760,239 @@ Ví dụ CODEOWNERS ở mức ý tưởng:
 /packages/backend/       @example-org/platform-engineering
 ~~~
 
-Thay organization/team bằng team slug thực tế và kiểm tra Git hosting có bật CODEOWNERS review.
+Replace organization/team with actual team slugs and verify that the Git host has CODEOWNERS review enabled.
 
-## 13. Quản lý thay đổi và rollback cấu hình
+## 13. Change Management and Configuration Rollback
 
-### 13.1. Config change là release change
+### 13.1. A Config Change Is a Release Change
 
-Thay đổi app-config có thể làm portal không khởi động, mất catalog source hoặc mở rộng quyền. Vì vậy config cần:
+Changing `app-config` can prevent the portal from starting, drop catalog sources, or widen permissions. Therefore, config changes require:
 
 - Diff review.
 - Schema validation.
 - Owner approval.
-- Environment scope.
-- Release reference.
+- Environment scoping.
+- Release references.
 - Post-deploy verification.
-- Rollback commit hoặc config revision.
+- Rollback commit or config revision.
 
-### 13.2. Rollback bằng Git
+### 13.2. Rollback with Git
 
-Nếu thay đổi config gây lỗi:
+If a config change causes an outage:
 
-1. Xác định commit gây lỗi.
-2. Kiểm tra impact và secret rotation.
-3. Revert commit hoặc tạo hotfix đã review.
-4. Chạy lại validation.
-5. Deploy config revision đã được phê duyệt.
-6. Xác minh backend startup và plugin behavior.
-7. Ghi incident/release evidence.
+1. Identify the offending commit.
+2. Assess impact and secret rotation needs.
+3. Revert the commit or create a reviewed hotfix.
+4. Re-run validation.
+5. Deploy the approved config revision.
+6. Verify backend startup and plugin behavior.
+7. Record incident/release evidence.
 
-Không dùng Git revert để khôi phục secret đã bị lộ; secret cần revoke/rotate riêng.
+Do not rely on `git revert` to remediate an exposed secret; secrets must be revoked/rotated separately.
 
-### 13.3. Tránh config drift
+### 13.3. Avoiding Config Drift
 
-Config drift xuất hiện khi local, staging và production có giá trị khác nhau ngoài ý muốn. Giảm drift bằng:
+Config drift occurs when local, staging, and production have unintended divergent values. Reduce drift through:
 
 - Shared defaults.
-- Environment overlays nhỏ.
-- Secret injection ngoài Git.
-- Versioned config.
+- Small environment overlays.
+- Secret injection outside Git.
+- Versioned configuration.
 - CI validation.
 - Runtime config inventory.
-- Periodic diff giữa desired và actual.
-- Không chỉnh trực tiếp trên server nếu không có reconciliation.
+- Periodic diffs between desired and actual states.
+- No direct edits on servers without reconciliation.
 
-## 14. Bài thực hành: dựng portal và quản lý config qua pull request
+## 14. Hands-on Exercise: Building the Portal and Managing Config via Pull Request
 
-### Mục tiêu
+### Objective
 
-Tạo Backstage app local, đưa cấu hình cơ bản vào Git, đăng ký một Component và Group, chuẩn bị template skeleton và TechDocs, rồi thực hành thay đổi config qua branch/PR.
+Create a local Backstage app, put basic configuration into Git, register a Component and Group, prepare a template skeleton and TechDocs, and practice config changes through branches/PRs.
 
-### Chuẩn bị
+### Preparation
 
-- Node LTS phù hợp với Backstage release đã chọn.
-- Corepack/Yarn theo project.
+- LTS Node compatible with the chosen Backstage release.
+- Corepack/Yarn per project.
 - Git.
-- Backstage app mới.
-- Repository local hoặc Git hosting sandbox.
-- User/group giả lập.
-- Không dùng secret production.
+- Fresh Backstage app.
+- Local repository or sandbox Git host.
+- Simulated users/groups.
+- No production secrets.
 
-### Bước 1 — Khởi tạo app
+### Step 1 — Initialize the App
 
-1. Chạy create-app.
-2. Đặt tên backstage-lab.
-3. Cài dependencies.
-4. Chạy yarn dev.
-5. Mở portal.
-6. Kiểm tra frontend/backend và terminal log.
-7. Ghi Node/Yarn/Backstage version vào lab README.
+1. Run `create-app`.
+2. Name it `backstage-lab`.
+3. Install dependencies.
+4. Run `yarn dev`.
+5. Open the portal.
+6. Check frontend/backend and terminal logs.
+7. Document Node/Yarn/Backstage versions in the lab README.
 
-### Bước 2 — Đưa config vào Git
+### Step 2 — Put Config into Git
 
-1. Kiểm tra app-config.yaml.
-2. Tạo cấu hình local nếu cần và xác nhận file đó được ignore.
-3. Tách base URL, CORS và plugin settings theo môi trường.
-4. Xóa secret literal khỏi config.
-5. Thêm README mô tả biến môi trường cần có.
-6. Chạy config check.
-7. Khởi động lại app và xác minh config được nạp.
-8. Commit cấu hình không nhạy cảm.
+1. Inspect `app-config.yaml`.
+2. Create local config if needed and verify it is ignored.
+3. Separate base URL, CORS, and plugin settings by environment.
+4. Remove literal secrets from config.
+5. Add a README describing required environment variables.
+6. Run config check.
+7. Restart the app and verify config loads.
+8. Commit non-sensitive configuration.
 
-### Bước 3 — Tạo catalog entity
+### Step 3 — Create Catalog Entities
 
-1. Tạo Group platform-engineering.
-2. Tạo System commerce.
-3. Tạo Component payments-api.
-4. Gán owner và system.
-5. Thêm annotation repository và TechDocs.
-6. Đăng ký catalog location.
-7. Kiểm tra entity page và relations.
-8. Sửa reference nếu owner/system unresolved.
+1. Create Group `platform-engineering`.
+2. Create System `commerce`.
+3. Create Component `payments-api`.
+4. Assign owner and system.
+5. Add repository and TechDocs annotations.
+6. Register the catalog location.
+7. Check entity pages and relations.
+8. Fix references if owner/system are unresolved.
 
-### Bước 4 — Chuẩn bị Software Template
+### Step 4 — Prepare a Software Template
 
-1. Tạo thư mục templates/node-service.
-2. Tạo template.yaml.
-3. Tạo skeleton gồm README, package manifest và catalog-info.
-4. Thêm owner input và validation.
-5. Kiểm tra action publish/register đã được cấu hình trong lab.
-6. Chạy thử template với repository sandbox.
-7. Xác minh component được tạo và xuất hiện trong catalog.
+1. Create directory `templates/node-service`.
+2. Create `template.yaml`.
+3. Create skeleton containing README, package manifest, and `catalog-info`.
+4. Add owner input and validation.
+5. Check whether publish/register actions are configured in the lab.
+6. Test the template with a sandbox repository.
+7. Verify the created component appears in the catalog.
 
-Nếu chưa cấu hình publisher action, dừng ở bước validate form và fetch skeleton; không giả định template đã publish repository thành công.
+If publisher actions are not configured yet, stop at validating the form and fetching the skeleton; do not assume the template has successfully published a repository.
 
-### Bước 5 — Chuẩn bị TechDocs
+### Step 5 — Prepare TechDocs
 
-1. Tạo docs/index.md và operations.md.
-2. Tạo mkdocs.yml.
-3. Thêm TechDocs annotation vào Component.
-4. Chạy generator/build theo cấu hình lab.
-5. Xác minh docs được publish và hiển thị trong portal.
-6. Kiểm tra links và navigation.
+1. Create `docs/index.md` and `operations.md`.
+2. Create `mkdocs.yml`.
+3. Add the TechDocs annotation to the Component.
+4. Run the generator/build per lab config.
+5. Verify docs are published and displayed in the portal.
+6. Check links and navigation.
 
-### Bước 6 — Thực hành Git review
+### Step 6 — Practice Git Review
 
-1. Tạo branch feature/catalog-and-docs.
-2. Thay đổi description hoặc owner của component.
-3. Chạy YAML/config validation.
-4. Xem git diff.
-5. Mở pull request.
-6. Yêu cầu owner review.
-7. Merge sau khi checks pass.
-8. Xác minh portal phản ánh metadata mới.
-9. Nếu cấu hình gây lỗi, revert trong branch riêng và kiểm tra lại.
+1. Create branch `feature/catalog-and-docs`.
+2. Change the description or owner of the component.
+3. Run YAML/config validation.
+4. Review `git diff`.
+5. Open a pull request.
+6. Request owner review.
+7. Merge after checks pass.
+8. Verify the portal reflects the new metadata.
+9. If a configuration causes an error, revert in a separate branch and re-verify.
 
-### Bảng ghi kết quả
+### Results Log Table
 
-| Hạng mục | Bằng chứng | Kết quả |
+| Item | Evidence | Result |
 |---|---|---|
-| App khởi động | Terminal và portal URL |  |
-| Toolchain | Node/Yarn version |  |
-| Config được quản lý bằng Git | Commit và diff |  |
-| Secret không nằm trong Git | Secret scan/review |  |
-| Catalog Group/System/Component | Entity page và relations |  |
-| Owner metadata | Group reference hợp lệ |  |
-| Template | Form và skeleton output |  |
-| TechDocs | Build và portal reader |  |
-| CI checks | Pipeline result |  |
-| Config rollback | Revert commit và portal health |  |
+| App startup | Terminal and portal URL | |
+| Toolchain | Node/Yarn versions | |
+| Config managed by Git | Commit and diff | |
+| No secrets in Git | Secret scan/review | |
+| Catalog Group/System/Component | Entity pages and relations | |
+| Owner metadata | Valid Group reference | |
+| Template | Form and skeleton output | |
+| TechDocs | Build and portal reader | |
+| CI checks | Pipeline result | |
+| Config rollback | Revert commit and portal health | |
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Vì sao cấu hình dùng chung cần được quản lý bằng Git?
-- Những file nào nên commit và file nào phải ignore?
-- Vì sao Git không thay thế secret manager?
-- Làm thế nào tránh app-config.local che lỗi ở cấu hình dùng chung?
-- Catalog owner cần tham chiếu tới entity nào?
-- Vì sao Group trong catalog không tự động đồng nghĩa với membership trong IdP?
-- Template nên giới hạn repository host và owner ra sao?
-- TechDocs build thành công nhưng portal không hiển thị thì cần kiểm tra gì?
-- Plugin backend cần quyền gì để gọi hệ thống bên ngoài?
-- Khi config production lỗi, quy trình rollback và secret rotation khác nhau thế nào?
+- Why should shared configuration be managed with Git?
+- Which files should be committed and which must be ignored?
+- Why does Git not replace a secret manager?
+- How do you prevent `app-config.local` from masking errors in shared config?
+- What entity kinds should a catalog owner reference?
+- Why does a Group in the catalog not automatically imply membership in the IdP?
+- How should templates restrict repository hosts and owners?
+- If TechDocs builds successfully but the portal does not display it, what should you check?
+- What permissions does a backend plugin need to call external systems?
+- When production config fails, how do rollback and secret rotation differ?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Backstage app được tạo và chạy local.
-- Toolchain và lockfile được ghi nhận.
-- Config không nhạy cảm được quản lý bằng Git.
-- Local secret/config không bị commit.
-- Config validation và startup check đạt.
-- Catalog có Group, System và Component với owner hợp lệ.
-- Template skeleton có thể validate và tạo source mẫu.
-- TechDocs build và hiển thị trong portal.
-- Git pull request có review và checks.
-- Có thể rollback config bằng commit/revert và xác minh portal hoạt động.
+- The Backstage app is created and runs locally.
+- Toolchain and lockfile are documented.
+- Non-sensitive config is managed with Git.
+- Local secrets/config are not committed.
+- Config validation and startup checks pass.
+- Catalog contains Group, System, and Component with valid owners.
+- Template skeleton validates and produces sample source.
+- TechDocs builds and renders in the portal.
+- Git pull requests have reviews and checks.
+- Config can be rolled back via commit/revert with verified portal health.
 
-## 15. Troubleshooting thường gặp
+## 15. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| App không start | Node/Yarn không tương thích hoặc config sai | Version, terminal log, config check |
-| Port đã được dùng | App khác chiếm cổng | Kiểm tra process và port mapping |
-| Frontend không gọi backend | Base URL/CORS/backend chưa chạy | Browser network, backend log |
-| Catalog entity không xuất hiện | Location chưa đăng ký hoặc parse lỗi | Catalog processing status và YAML |
-| Owner unresolved | Group/User chưa có trong catalog hoặc sai namespace | Entity reference và org provider |
-| Template không chạy | Action chưa cài/cấu hình hoặc input sai | Scaffolder task log |
-| Template publish bị từ chối | Token thiếu quyền hoặc host không allowlist | Backend log và integration scope |
-| TechDocs trống | Annotation, generator hoặc publisher sai | TechDocs build log và entity annotation |
-| Git CI khác local | Toolchain/lockfile/config drift | Node/Yarn version và env overlay |
-| Secret bị thiếu runtime | Environment variable chưa được inject | Secret store và deployment environment |
-| Plugin không hiển thị | Chưa gắn route/extension hoặc version mismatch | App route registration và package tree |
-| CORS bị chặn | Origin không khớp cấu hình | Browser console và backend CORS config |
+| App fails to start | Incompatible Node/Yarn or invalid config | Versions, terminal logs, config check |
+| Port already in use | Another app occupies the port | Check processes and port mappings |
+| Frontend cannot reach backend | Base URL/CORS/backend not running | Browser network tab, backend logs |
+| Catalog entity missing | Location not registered or parse error | Catalog processing status and YAML |
+| Owner unresolved | Group/User missing from catalog or wrong namespace | Entity reference and org provider |
+| Template fails to run | Action not installed/configured or invalid input | Scaffolder task logs |
+| Template publish denied | Token lacks permission or host not allowlisted | Backend logs and integration scope |
+| TechDocs blank | Wrong annotation, generator, or publisher | TechDocs build logs and entity annotation |
+| Git CI differs from local | Toolchain/lockfile/config drift | Node/Yarn versions and env overlays |
+| Runtime secret missing | Environment variable not injected | Secret store and deployment environment |
+| Plugin not showing | Route/extension not wired or version mismatch | App route registration and package tree |
+| Blocked by CORS | Origin does not match config | Browser console and backend CORS config |
 
-Không sửa bằng cách tắt toàn bộ security policy hoặc mở wildcard origin. Xác định đúng lớp gây lỗi và thay đổi nhỏ nhất cần thiết.
+Do not fix issues by disabling entire security policies or opening wildcard origins. Identify the exact failing layer and make the smallest necessary change.
 
-## 16. Checklist trước khi chia sẻ Backstage lab
+## 16. Checklist Before Sharing the Backstage Lab
 
-### Toolchain và source
+### Toolchain and Source
 
-- [ ] Node version tương thích với Backstage release.
-- [ ] Package manager và lockfile được pin.
-- [ ] README có hướng dẫn cài đặt/chạy.
-- [ ] Project có thể cài từ repository sạch.
-- [ ] Không commit cache, build output hoặc local state.
+- [ ] Node version is compatible with the Backstage release.
+- [ ] Package manager and lockfile are pinned.
+- [ ] README contains setup/run instructions.
+- [ ] Project installs cleanly from a fresh repository.
+- [ ] Caches, build outputs, or local state are not committed.
 
 ### Configuration
 
-- [ ] app-config dùng chung không chứa secret.
-- [ ] Local config được ignore.
-- [ ] Environment overlay được nạp có chủ đích.
-- [ ] CORS/CSP giới hạn theo môi trường.
-- [ ] Config schema validation được chạy.
-- [ ] Không log config chứa secret.
+- [ ] Shared `app-config` contains no secrets.
+- [ ] Local config is ignored.
+- [ ] Environment overlays are loaded intentionally.
+- [ ] CORS/CSP are scoped per environment.
+- [ ] Config schema validation is run.
+- [ ] Config dumps containing secrets are never logged.
 
-### Catalog và Templates
+### Catalog and Templates
 
-- [ ] Entity có name/kind/spec hợp lệ.
-- [ ] Owner Group tồn tại và có trách nhiệm.
-- [ ] System/Resource relations hợp lệ.
-- [ ] Catalog location là nguồn tin cậy.
-- [ ] Template có owner, validation và host allowlist.
-- [ ] Template không chứa credential.
+- [ ] Entities have valid `name`/`kind`/`spec`.
+- [ ] Owner Group exists and carries accountability.
+- [ ] System/Resource relations are valid.
+- [ ] Catalog locations come from trusted sources.
+- [ ] Templates have owners, validation, and host allowlists.
+- [ ] Templates contain no credentials.
 
-### TechDocs và Plugins
+### TechDocs and Plugins
 
-- [ ] mkdocs.yml và docs được quản lý bằng Git.
-- [ ] TechDocs build và reader hoạt động.
-- [ ] Plugin version tương thích.
-- [ ] Backend plugin dùng least privilege.
-- [ ] Log và UI không lộ dữ liệu nhạy cảm.
+- [ ] `mkdocs.yml` and docs are managed with Git.
+- [ ] TechDocs build and reader work.
+- [ ] Plugin versions are compatible.
+- [ ] Backend plugins follow least privilege.
+- [ ] Logs and UI do not leak sensitive data.
 
-### Git và vận hành
+### Git and Operations
 
-- [ ] Pull request yêu cầu review.
-- [ ] CODEOWNERS/branch protection được cấu hình.
-- [ ] CI có lint/test/config validation.
-- [ ] Có quy trình rollback config.
-- [ ] Secret có rotation và owner.
-- [ ] Handover có dashboard/runbook nếu lab được triển khai dùng chung.
+- [ ] Pull requests require reviews.
+- [ ] CODEOWNERS/branch protection are configured.
+- [ ] CI runs lint/test/config validation.
+- [ ] A config rollback procedure exists.
+- [ ] Secrets have rotation and owners.
+- [ ] Handover includes dashboards/runbooks if the lab is deployed for shared use.
 
-## 17. Tự đánh giá
+## 17. Self-Assessment
 
-Người học hoàn thành bài khi có thể dựng lại Backstage lab từ repository, giải thích cấu hình nào được quản lý bằng Git và cấu hình nào phải lấy từ secret store, đăng ký catalog entity có ownership hợp lệ, validate template và build TechDocs.
+Learners complete the exercise when they can rebuild the Backstage lab from the repository, explain which configurations belong in Git versus a secret store, register catalog entities with valid ownership, validate templates, and build TechDocs.
 
-**Sai lầm cần tránh:** commit local config hoặc secret; dùng token cá nhân lâu dài cho backend; thay đổi trực tiếp cấu hình production ngoài Git; bỏ qua config schema; khai báo owner không tồn tại; mở catalog location tùy ý; cho template publish tới host không kiểm soát; và xem portal khởi động thành công là bằng chứng mọi plugin/integration đã hoạt động.
+**Pitfalls to avoid:** committing local config or secrets; using long-lived personal tokens for the backend; editing production config outside Git; skipping config schema checks; declaring non-existent owners; opening arbitrary catalog locations; allowing templates to publish to uncontrolled hosts; and treating a successful portal startup as proof that all plugins/integrations work.
 
-Kết quả cuối cùng là một Backstage lab có thể tái tạo, review và mở rộng: cấu hình được version hóa, secret nằm ngoài Git, metadata có owner, template có guardrail, TechDocs đi cùng source và các tích hợp được bổ sung qua quy trình có kiểm soát.
-
+The end result is a reproducible, reviewable, and extensible Backstage lab: configuration is versioned, secrets live outside Git, metadata has owners, templates have guardrails, TechDocs lives alongside source, and integrations are added through controlled workflows.

@@ -1,8 +1,8 @@
-# Read-after-write và độ trễ khi đọc từ replica
+# Read-After-Write and Replica Lag
 
-## 1. Ghi thành công nhưng đọc ngay lại thấy dữ liệu cũ
+## 1. Write Succeeded, Yet an Immediate Read Returns Stale Data
 
-Người dùng tạo đơn hàng, REST API trả **201 Created** với `Location: /v1/orders/o-42`. Trình duyệt lập tức gọi `GET /v1/orders/o-42` để hiển thị chi tiết nhưng nhận **404 Not Found**. Vài trăm mili giây sau, gọi lại thì đơn xuất hiện. Không nhất thiết có lỗi ở transaction ghi: ứng dụng có thể **ghi vào primary nhưng đọc từ read replica chưa kịp nhận thay đổi**.
+A user creates an order, and the REST API returns **201 Created** with `Location: /v1/orders/o-42`. The browser immediately calls `GET /v1/orders/o-42` to display the details, only to receive **404 Not Found**. A few hundred milliseconds later, retrying the GET succeeds and shows the order. There is not necessarily any bug in the write transaction: the application may be **writing to the primary while reading from a read replica that has not yet applied the change**.
 
 ~~~mermaid
 sequenceDiagram
@@ -12,89 +12,89 @@ sequenceDiagram
     participant R as Read replica
     C->>A: POST /v1/orders
     A->>P: INSERT order o-42
-    P-->>A: COMMIT thành công
+    P-->>A: COMMIT succeeded
     A-->>C: 201 Created + Location
-    Note over P,R: Sao chép bất đồng bộ đang trễ
+    Note over P,R: Asynchronous replication is lagging
     C->>A: GET /v1/orders/o-42
     A->>R: SELECT order o-42
-    R-->>A: Chưa có hàng
-    A-->>C: 404 (thấy như không tồn tại)
-    P-->>R: WAL/changes được áp dụng
+    R-->>A: Row not present yet
+    A-->>C: 404 (appears nonexistent)
+    P-->>R: WAL/changes applied
     C->>A: GET /v1/orders/o-42
     A->>R: SELECT order o-42
-    R-->>A: Có order o-42
-    A-->>C: 200 + JSON mới
+    R-->>A: Order o-42 found
+    A-->>C: 200 + fresh JSON
 ~~~
 
-Bài thuộc chương **Nhất quán nghiệp vụ** của module **INTEGRATION_API_REST**: thiết kế REST theo resource, URI, HTTP method/status và hợp đồng dữ liệu; học phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử với Java/Spring hoặc công nghệ tương đương. Ở đây, vấn đề cần giải quyết là **hợp đồng quan sát sau khi ghi** chứ không đơn thuần tối ưu truy vấn.
+This lesson belongs to the **Business Consistency** chapter of the **INTEGRATION_API_REST** module: designing REST APIs around resources, URIs, HTTP methods/statuses, and data contracts; covering pagination, caching, idempotency, OpenAPI, authentication/authorization, error handling, and testing in Java/Spring or equivalent stacks. Here, the core problem is the **post-write visibility contract**, not merely query optimization.
 
-Mục tiêu sau bài: giải thích vì sao read replica có thể trễ, phân biệt read-your-writes với strong/eventual consistency, chọn cách đọc primary hoặc chờ replica hợp lý, thiết kế HTTP contract rõ ràng, triển khai Java/Spring an toàn, quan sát replica lag và kiểm thử trường hợp ghi xong nhưng replica chưa theo kịp.
+By the end of this lesson, you will be able to explain why read replicas lag, distinguish read-your-writes from strong and eventual consistency, decide appropriately between reading the primary or waiting on a replica, design explicit HTTP contracts, implement safe Java/Spring routing, monitor replica lag, and test write-then-lagging-replica scenarios.
 
-## 2. Ba khái niệm phải phân biệt
+## 2. Three Concepts to Distinguish
 
-### 2.1. Commit, replication và khả năng quan sát
+### 2.1. Commit, Replication, and Visibility
 
-Trong kiến trúc primary–replica dùng sao chép bất đồng bộ:
+In a primary–replica architecture using asynchronous replication:
 
-1. **Primary commit:** thay đổi đã được commit theo bảo đảm durability/transaction của primary.
-2. **Replication delivery:** log hoặc thay đổi được chuyển đến replica.
-3. **Replica apply/visibility:** replica áp dụng thay đổi và query sau đó nhìn thấy phiên bản mới.
+1. **Primary commit:** changes have committed under the primary's durability and transaction guarantees.
+2. **Replication delivery:** logs or changes are transmitted to the replica.
+3. **Replica apply/visibility:** the replica applies the changes, making the new version visible to subsequent queries.
 
-Ba mốc không nhất thiết xảy ra cùng lúc. Một HTTP `201` trả sau **primary commit** không tự cam kết rằng **mọi replica** đã áp dụng thay đổi. Nếu failover hoặc sự cố xảy ra, dữ liệu đã ACK ở primary nhưng chưa sao chép có thể còn thêm rủi ro mất/rollback tùy cấu hình durability và failover; không nên đồng nhất “primary trả commit” với “đã bền vững trên toàn vùng”.
+These three milestones do not necessarily happen together. Returning HTTP `201` after **primary commit** does not guarantee that **all replicas** have applied the change. If a failover or outage occurs, changes acknowledged by the primary but not yet replicated may also face loss or rollback risk depending on durability and failover configuration; never equate "primary acknowledged commit" with "durably replicated everywhere."
 
 ~~~text
 t0 primary: order.status = CREATED, version = 1
 t1 primary COMMIT UPDATE status = PAID, version = 2
-t2 API trả 200 cho PATCH
+t2 API returns 200 for PATCH
 t3 replica SELECT -> CREATED, version = 1  (stale)
-t4 replica replay commit -> PAID, version = 2
+t4 replica replays commit -> PAID, version = 2
 t5 replica SELECT -> PAID, version = 2
 ~~~
 
-Độ trễ phụ thuộc tải ghi, network, I/O, replay, transaction dài, topology, cross-region và khả năng replica tạm dừng. **Không thiết kế với giả định “replica luôn chậm đúng 100 ms”**; phân phối độ trễ có đuôi dài và có thể thay đổi khi incident.
+Lag depends on write load, network, disk I/O, replay speed, long transactions, topology, cross-region distance, and replica pauses. **Never design around an assumption like "replicas always lag by exactly 100 ms"**; latency distributions have long tails and shift drastically during incidents.
 
-### 2.2. Những mức nhất quán có liên quan
+### 2.2. Relevant Consistency Models
 
-| Mô hình | Điều được bảo đảm về quan sát | Ví dụ |
+| Model | Visibility Guarantee | Example |
 |---|---|---|
-| **Eventual consistency** | Nếu không có ghi mới và hệ thống tiếp tục hoạt động, replica có thể hội tụ về phiên bản mới | GET ngay sau PATCH có thể thấy trạng thái cũ |
-| **Read-your-writes (RYW)** | Trong phạm vi session/actor được quy ước, các đọc sau ghi của chính actor phải thấy ghi ấy hoặc phiên bản mới hơn | Người vừa đổi địa chỉ thấy địa chỉ mới |
-| **Monotonic reads** | Cùng một session không đi lùi về phiên bản cũ hơn đã thấy | Sau khi thấy v7, không thấy lại v6 |
-| **Causal consistency** | Quan sát các thao tác theo phụ thuộc nhân quả, bao gồm nhưng rộng hơn RYW | B thấy phản hồi cho thông điệp A sau khi thấy A |
-| **Linearizability** | Mỗi thao tác như xảy ra tại một thời điểm duy nhất giữa invocation và response, tôn trọng thứ tự thực | Đọc sau một ghi đã hoàn tất trên đối tượng thấy hiệu ứng của ghi đó, kể cả giữa các client |
+| **Eventual consistency** | If writes stop and the system keeps running, replicas converge to the latest version | A GET right after PATCH may see old state |
+| **Read-your-writes (RYW)** | Within a defined session/actor scope, an actor's reads after writing observe that write or a newer version | A user who just updated their address sees the new address |
+| **Monotonic reads** | Within the same session, reads never step backward to an older version than already seen | After observing v7, never observe v6 again |
+| **Causal consistency** | Operations are observed in causal dependency order; broader than RYW | User B sees replies to message A only after seeing A |
+| **Linearizability** | Each operation appears to occur atomically at a single point between invocation and response, respecting real-time order | A read after a completed write on an object sees that write's effect, even across different clients |
 
-**RYW không phải linearizability:** đọc primary trong một hệ thống primary đơn có thể đáp ứng nhiều trường hợp, nhưng việc chuyển leader/failover, cache, giao dịch khác và các nguồn dữ liệu ngoài DB quyết định bảo đảm toàn hệ thống. **RYW cũng không đồng nghĩa “mọi client nhìn thấy ngay”**: nó thường là lời hứa với chính session vừa ghi.
+**RYW is not linearizability:** reading from the primary in a single-primary setup covers many cases, yet leader switches/failovers, caches, other transactions, and external data stores determine end-to-end guarantees. **Nor does RYW mean "every client sees it immediately"**: it is normally a guarantee scoped to the session that performed the write.
 
-### 2.3. “Đọc mới nhất” có thể có nhiều nghĩa
+### 2.3. "Read Latest" Can Mean Different Things
 
-Với order `o-42`, client có thể cần một trong ba hợp đồng:
+For order `o-42`, clients might need one of three contracts:
 
-- **Ngay sau POST:** nhìn thấy *ít nhất* order vừa tạo, tránh 404 giả do replica trễ.
-- **Ngay sau PATCH:** thấy *tối thiểu version 8* mà chính mình vừa ghi; nếu user khác đã cập nhật version 9, v9 cũng có thể chấp nhận.
-- **Dashboard tổng hợp:** chấp nhận dữ liệu trễ vài giây để giảm tải primary, nhưng cần ghi rõ độ mới và không dùng cho quyết định tài chính tức thời.
+- **Right after POST:** observe *at least* the newly created order, avoiding false 404s from replica lag.
+- **Right after PATCH:** observe *at least version 8* that the actor just wrote; if another user already updated to version 9, v9 is also acceptable.
+- **Summary dashboard:** tolerate a few seconds of staleness to offload the primary, while clearly labeling freshness and avoiding real-time financial decisions on stale data.
 
-Định nghĩa “mới nhất” chỉ theo đồng hồ server hoặc `updatedAt` có thể không đủ: clock giữa các node lệch, nhiều update trong cùng milli-giây và một bản đọc có thể thuộc snapshot cũ. **Version đơn điệu, commit position hoặc đọc primary** thường là công cụ tin cậy hơn khi cần ràng buộc freshness.
+Defining "latest" solely by server wall clock or `updatedAt` can fail: clocks drift across nodes, multiple updates happen within the same millisecond, and a read may inspect an old snapshot. **Monotonic versions, commit positions, or primary reads** are far more reliable when enforcing freshness.
 
-## 3. Vì sao hệ thống có read replica?
+## 3. Why Do Systems Use Read Replicas?
 
-Replica có ích để **phân tải đọc**, tăng locality ở nhiều region, phục vụ reporting hoặc tách query nặng khỏi primary. Đổi lại:
+Replicas help **offload read traffic**, improve regional locality, serve reporting queries, and isolate heavy analytics from the primary. The trade-offs:
 
-| Lợi ích | Giá phải trả |
+| Benefit | Cost |
 |---|---|
-| Scale nhiều truy vấn GET | Phát sinh cửa sổ stale reads |
-| Đọc gần vị trí người dùng | Cross-region replication latency khó đoán |
-| Reporting/search không đè primary | Độ mới phụ thuộc pipeline áp dụng thay đổi |
-| Khả năng failover tùy kiến trúc | Cần kiểm tra RPO/RTO, fencing và nguy cơ mất commit chưa replicate |
+| Scale high GET volumes | Introduces stale-read windows |
+| Low-latency reads near users | Unpredictable cross-region replication lag |
+| Reporting/search offloaded from primary | Freshness depends on apply pipeline |
+| Failover capability depending on architecture | Requires verifying RPO/RTO, fencing, and risk of losing unreplicated commits |
 
-Một replica có thể **đã nhận log nhưng chưa apply**; chỉ nhìn network latency hoặc số byte nhận được không đủ kết luận câu lệnh SELECT sẽ thấy version mới. Với PostgreSQL, các tín hiệu như WAL receive/replay position và `pg_last_xact_replay_timestamp()` giúp quan sát, nhưng một con số “lag = 0” không bảo đảm mọi request đã gặp đúng commit hoặc read transaction dùng snapshot mới. Với MySQL/GTID, nguyên tắc tương tự nhưng cách chờ/applied position phụ thuộc engine/cấu hình.
+A replica can **have received logs without applying them yet**; checking network latency or bytes received does not prove a `SELECT` will observe the new version. In PostgreSQL, signals like WAL receive/replay positions and `pg_last_xact_replay_timestamp()` provide visibility, yet a reported "lag = 0" does not guarantee every request sees a given commit or runs under a fresh snapshot. MySQL/GTID follows similar principles, with wait/applied semantics depending on engine and configuration.
 
-Đặc biệt, **replica lag khác cache staleness**. Một GET có thể vẫn cũ vì CDN, application cache hoặc client cache **ngay cả khi replica đã bắt kịp primary**. Cần xác định tất cả tầng đọc, không chỉ nhìn dashboard DB.
+Crucially, **replica lag differs from cache staleness**. A GET may still return old data due to a CDN, application cache, or client cache **even after the replica has caught up with the primary**. Account for every read tier, not only DB dashboards.
 
-## 4. Hợp đồng HTTP sau POST, PUT và PATCH
+## 4. HTTP Contracts After POST, PUT, and PATCH
 
-HTTP không định nghĩa rằng `201 Created` hoặc `204 No Content` bắt mọi read replica đồng bộ tức thời. REST API phải **nêu rõ khả năng đọc lại kết quả** và cung cấp cách lấy dữ liệu mới phù hợp với nghiệp vụ.
+HTTP does not specify that `201 Created` or `204 No Content` forces every read replica to synchronize immediately. A REST API must **state its post-write read visibility** and give clients an appropriate way to retrieve fresh data.
 
-### 4.1. POST đồng bộ: trả representation vừa ghi
+### 4.1. Synchronous POST: Returning the Newly Written Representation
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -113,11 +113,11 @@ Cache-Control: no-store
 {"id":"o-42","status":"CREATED","version":1}
 ~~~
 
-Response body có thể được **lắp từ dữ liệu đã commit trên primary**, nên UI có thể hiển thị đơn mới mà **chưa phải GET lần nữa**. `Location` vẫn là URI chuẩn cho các request sau, nhưng nếu GET tại URI đó được route tới replica bất kỳ thì **vẫn có cửa sổ 404 giả**. Giải pháp trả body giảm một round-trip, **không tự tạo cam kết RYW** cho các GET kế tiếp.
+The response body can be **assembled from data committed on the primary**, allowing the UI to render the new order without **issuing another GET immediately**. `Location` remains the canonical URI for later requests, though routing a GET on that URI to an arbitrary replica **still opens a false-404 window**. Returning the body saves a round-trip, **but does not automatically establish RYW** for subsequent GETs.
 
-`Idempotency-Key` ở đây là hợp đồng do server công bố: nếu request POST timeout rồi retry cùng ý định, service phải chống tạo trùng bằng ledger/transaction/unique constraint phù hợp. RYW không thay idempotency; chúng giải quyết hai nguy cơ khác nhau: **ghi hai lần** và **đọc phiên bản cũ**.
+`Idempotency-Key` here is a server-enforced contract: if POST times out and retries with the same intent, the service prevents duplicate creation via ledger/transaction/unique constraints. RYW does not replace idempotency; they address two distinct risks: **writing twice** vs **reading a stale version**.
 
-### 4.2. PUT/PATCH thành công: body hoặc version tối thiểu
+### 4.2. Successful PUT/PATCH: Body or Minimum Version
 
 ~~~http
 PATCH /v1/orders/o-42 HTTP/1.1
@@ -125,7 +125,7 @@ Authorization: Bearer <redacted>
 If-Match: "order-v6"
 Content-Type: application/merge-patch+json
 
-{"deliveryNote":"Gọi trước khi giao"}
+{"deliveryNote":"Call before delivery"}
 
 HTTP/1.1 200 OK
 Content-Type: application/json
@@ -133,14 +133,14 @@ ETag: "order-v7"
 Cache-Control: no-store
 
 {"id":"o-42","status":"CREATED","version":7,
- "deliveryNote":"Gọi trước khi giao"}
+ "deliveryNote":"Call before delivery"}
 ~~~
 
-Hoặc API có thể trả `204 No Content` với validator đúng hợp đồng và không gửi body. **`If-Match`/`412 Precondition Failed` ngăn lost update**, nhưng **không bảo đảm** GET kế tiếp qua replica đã thấy version v7. Đây là hai trục độc lập: *an toàn khi ghi* và *độ mới khi đọc*.
+Alternatively, the API can return `204 No Content` with a contract-compliant validator and no body. **`If-Match`/`412 Precondition Failed` prevents lost updates**, yet **does not guarantee** the next GET via a replica sees v7. These are two independent axes: *write safety* and *read freshness*.
 
-Nếu client có `ETag: "order-v7"` từ response PATCH rồi gửi `If-None-Match: "order-v7"` tới replica đang ở v6, replica có thể trả **200 với v6**, khiến giao diện đi lùi. Ngược lại, nếu client đang giữ v6 và gửi `If-None-Match: "order-v6"`, replica v6 có thể trả **304**, mặc dù primary đã ở v7. **Conditional GET cũng cần đi qua đường đọc đáp ứng freshness contract**; `ETag` không tự sửa replica lag.
+If the client receives `ETag: "order-v7"` from PATCH and then sends `If-None-Match: "order-v7"` to a replica still at v6, the replica may return **200 with v6**, causing the UI to regress. Conversely, if the client holds v6 and sends `If-None-Match: "order-v6"`, a v6 replica may return **304** even though the primary is at v7. **Conditional GETs must also route through a path satisfying the freshness contract**; `ETag` does not fix replica lag on its own.
 
-### 4.3. 202 Accepted là chuyện khác
+### 4.3. 202 Accepted Is a Different Case
 
 ~~~http
 POST /v1/reports HTTP/1.1
@@ -156,45 +156,45 @@ Content-Type: application/json
 {"id":"op-71","status":"QUEUED"}
 ~~~
 
-Với `202`, server mới **chấp nhận yêu cầu**, chưa hứa công việc đã hoàn tất. Client theo dõi operation resource; không tự diễn giải GET resource kết quả trả 404 là replica lag khi job còn QUEUED. Trang thái `SUCCEEDED` chỉ nên được công bố khi hiệu ứng nghiệp vụ tương ứng đã commit và có đường đọc phù hợp; nếu operation status nằm trong store khác, cần thiết kế chuyển trạng thái/đối soát để tránh “đã xong” giả.
+With `202`, the server has only **accepted the request**, not promised completion. The client tracks the operation resource; do not interpret a 404 on the eventual result resource as replica lag while the job is still `QUEUED`. `SUCCEEDED` should only be exposed once the corresponding business effect has committed and has a suitable read path; if operation status lives in a separate store, design state transitions and reconciliation so you do not prematurely report "done."
 
-### 4.4. Khi nào 404 là “không tồn tại”, khi nào chỉ “chưa thấy”?
+### 4.4. When Is 404 "Does Not Exist" vs Merely "Not Yet Visible"?
 
-Một replica trả không có hàng không thể tự phân biệt **resource chưa tạo**, **đã bị xóa** hay **đã tạo nhưng chưa replicate**. Nếu endpoint hứa RYW thì trả ngay 404 từ replica khi caller vừa tạo là **vi phạm hợp đồng**, không phải một cách dùng 404 “hợp lệ” vì replica chưa thấy.
+A replica returning zero rows cannot distinguish **resource never created**, **resource deleted**, or **created but not yet replicated**. If an endpoint promises RYW, returning 404 from a replica to the caller that just created the resource is a **contract violation**, not a "valid" 404 caused by lag.
 
-API có thể:
+The API can:
 
-- đọc primary cho những GET cần RYW;
-- nhận một consistency token/version tối thiểu và chờ hoặc fallback;
-- công bố rõ endpoint chỉ eventual consistency, kèm trạng thái “đang đồng bộ” ở tầng UX khi cần.
+- read from the primary for GETs requiring RYW;
+- accept a consistency token or minimum version and wait or fall back;
+- explicitly document eventual consistency on the endpoint, paired with a "syncing" UX state where needed.
 
-Không biến mọi 404 thành 202/503 tùy tiện: khi **không có bằng chứng đang chờ replication**, 404 vẫn có ý nghĩa resource không tồn tại/không nhìn thấy theo policy. Đặc biệt, **404 trung tính do authorization** không được phân biệt bằng thông điệp “replica chưa đồng bộ” để lộ sự tồn tại order của tenant khác.
+Never turn every 404 into 202 or 503 arbitrarily: when **there is no reason to expect pending replication**, 404 still means the resource does not exist or is invisible per policy. In particular, a **neutral authorization 404** must never be distinguished with a "replica still syncing" message that leaks the existence of another tenant's order.
 
-## 5. Năm chiến lược đọc sau ghi
+## 5. Five Read-After-Write Strategies
 
-| Chiến lược | Ưu điểm | Đánh đổi / khi dùng |
+| Strategy | Advantage | Trade-off / When to Use |
 |---|---|---|
-| **Trả DTO trong response ghi** | Không cần GET để vẽ ngay UI | GET sau đó vẫn có thể stale; body tăng kích thước |
-| **Đọc primary cho critical GET** | Dễ hiểu, đường đọc nhất quán với commit của primary | Tăng tải primary; failover/cache vẫn cần xem xét |
-| **Session read affinity trong một khoảng** | RYW cho user vừa ghi, tận dụng replica ở các request khác | Phải quản lý session across instances, TTL và identity |
-| **Version/commit-position gating** | Chờ đến khi replica đạt version cần thiết | Tốn round-trip, timeout; cần token an toàn, version đúng |
-| **Bounded wait + fallback primary** | Cân bằng tải replica và độ mới | Complexity/cost; fallback có thể tăng tải primary lúc replication incident |
+| **Return DTO in write response** | No extra GET needed to render UI immediately | Subsequent GETs may still be stale; larger response payload |
+| **Read primary for critical GETs** | Simple; read path aligns directly with primary commits | Adds load to primary; still requires failover/cache handling |
+| **Short-lived session read affinity** | RYW for the writing user while keeping other reads on replicas | Must manage cross-instance session state, TTL, and identity |
+| **Version/commit-position gating** | Waits until replica reaches required version | Adds latency/timeouts; requires secure tokens and accurate versioning |
+| **Bounded wait + primary fallback** | Balances replica offload and freshness | Complexity/cost; fallback can spike primary load during lag incidents |
 
-### 5.1. Đọc primary là lựa chọn mặc định an toàn cho thao tác nhạy cảm
+### 5.1. Primary Reads as the Safe Default for Sensitive Operations
 
-Các endpoint như xác nhận thanh toán, chuyển khoản, điều chỉnh tồn kho hay trạng thái đơn ngay sau checkout thường cần **freshness mạnh**. Đọc primary theo transaction/snapshot phù hợp dễ vận hành hơn một hệ token phiên bản phức tạp.
+Endpoints such as payment confirmation, fund transfers, inventory adjustments, or immediate post-checkout order status usually need **strong freshness**. Reading the primary under the right transaction/snapshot is easier to operate than a complex version-token system.
 
-Không vì tất cả request GET có tính “safe” theo HTTP mà mặc định chúng đều có thể đọc replica. **HTTP safe/idempotent mô tả tác dụng của method**, không nói gì về mô hình nhất quán backend. Cũng không nhầm `@Transactional(readOnly=true)` của Spring với “sẽ route sang replica”: annotation này **không tự quyết định datasource**.
+Do not assume that because GET is HTTP-"safe," every GET can read from a replica. **HTTP safe/idempotent describes method semantics**, not backend consistency. Likewise, do not confuse Spring's `@Transactional(readOnly=true)` with "routes to replica": that annotation **does not automatically select datasources**.
 
-### 5.2. Sticky read sau ghi theo actor/session
+### 5.2. Sticky Reads After Write per Actor/Session
 
-Sau khi actor A ghi order, hệ thống có thể đặt **“read primary until”** trong session server-side hoặc một context được ký/giới hạn TTL. Các GET của A đến resource liên quan sẽ route primary trong khoảng nhất định; actor B vẫn đọc replica nếu hợp đồng cho phép.
+After actor A writes an order, the system can set a **"read primary until"** timestamp in server-side session state or a signed, TTL-bounded context. Actor A's GETs to related resources route to the primary for that window; actor B can still read replicas if the contract allows.
 
-**Không dùng một thời gian chờ cố định như bảo đảm tuyệt đối**: replica có thể trễ hơn TTL. Nếu sau TTL muốn vẫn hứa RYW, phải lưu và kiểm **version đã quan sát** chứ không chỉ chờ 2 giây. Sticky session của load balancer chỉ gắn với **application instance**, không nhất thiết gắn với primary database; muốn có hiệu lực phải có logic read routing thực sự.
+**Never treat a fixed duration as an absolute guarantee**: a replica can lag longer than the TTL. To guarantee RYW beyond a heuristic window, store and check the **observed version** rather than merely waiting 2 seconds. Load-balancer sticky sessions bind to an **application instance**, not automatically to the primary database; routing logic must be explicitly implemented.
 
-### 5.3. Consistency token hoặc minimum version
+### 5.3. Consistency Token or Minimum Version
 
-Server có thể trả một **token opaque đã ký**, gắn với `actor/tenant/resource/version/expiry`; client gửi lại token khi GET. Service chỉ trả từ replica nếu thấy version **lớn hơn hoặc bằng** minimum version. Token phải được xác minh trước khi dùng, không tin client tự khai `version=999999` để buộc primary nhận tải vô hạn.
+The server can return a **signed opaque token** bound to `actor/tenant/resource/version/expiry`, which the client sends back on GET. The service serves from a replica only if the replica holds a version **greater than or equal to** the minimum version. Validate the token before trusting it—never let clients pass raw `version=999999` to force unlimited primary load.
 
 ~~~http
 HTTP/1.1 201 Created
@@ -209,61 +209,61 @@ Authorization: Bearer <redacted>
 X-Read-After-Write: <same-opaque-token>
 ~~~
 
-**`X-Read-After-Write` là header minh họa do API tự định nghĩa, không phải header HTTP tiêu chuẩn.** Nếu triển khai phải document trong OpenAPI, giới hạn độ dài, tính phí/quota read strong và kiểm tra token thuộc actor/resource hiện tại. Token đọc **không phải quyền truy cập**: kiểm object-level authorization vẫn bắt buộc. Đối với cache, cân nhắc không lưu (`no-store`) hoặc có cache key/`Vary` an toàn theo consistency mode; proxy thường không hiểu tự động token này.
+**`X-Read-After-Write` is an illustrative custom header, not a standard HTTP header.** If implemented, document it in OpenAPI, cap its length, account for strong-read quotas/costs, and verify the token matches the current actor and resource. A read token **is not an access credential**: object-level authorization remains mandatory. For caches, consider `no-store` or safe cache keys/`Vary` by consistency mode; proxies will not understand this header automatically.
 
-Token version đơn điệu theo resource chỉ giúp nếu dữ liệu có **version tăng đúng cho mọi ghi**, và khi đọc lại có thể kiểm version. Khi **DELETE**, hàng biến mất nên không thể kiểm version từ hàng: cần tombstone/high-watermark hoặc route primary để phân biệt delete đã thấy với replica còn hàng cũ. Với nhiều resource liên quan, version của một order **không chứng minh** aggregate/search index đã cập nhật; cần checkpoint ở cấp dataset/pipeline hoặc chấp nhận stale view rõ ràng.
+Per-resource monotonic version tokens work only if **every write increments version properly** and reads can inspect it. On **DELETE**, the row disappears so version cannot be read from the row: use tombstones/high-watermarks or route deletes/checks to the primary so a lagging replica does not resurrect deleted rows. Across multiple related resources, a single order's version **does not prove** aggregates or search indices are updated; use dataset/pipeline checkpoints or document stale views explicitly.
 
-### 5.4. Chờ replica có giới hạn rồi fallback
+### 5.4. Bounded Wait on Replica Then Fallback
 
 ~~~text
-GET resource với minimumVersion=7
+GET resource with minimumVersion=7
   -> authenticate + authorize actor/tenant
-  -> đọc replica (scoped query)
-  -> nếu version >= 7: trả DTO
-  -> nếu version < 7 hoặc chưa có: chờ ngắn/đọc lại có giới hạn
-  -> nếu hết deadline: đọc primary để bảo đảm RYW, hoặc trả lỗi rõ
-  -> nếu primary cũng không bảo đảm: không trả dữ liệu cũ như "đã mới"
+  -> read replica (scoped query)
+  -> if version >= 7: return DTO
+  -> if version < 7 or absent: brief bounded wait/re-read
+  -> if deadline expires: read primary to guarantee RYW, or return clear error
+  -> if primary also cannot guarantee: do not return stale data as "fresh"
 ~~~
 
-**Không chờ vô hạn trên HTTP worker/event loop**: đặt deadline, giới hạn số polling, jitter, concurrency cap cho số request đang chờ và chống retry storm. Nếu fallback primary ngay lập tức cho mọi request trong giờ cao điểm, replica không còn giúp scale; đo tỷ lệ fallback và điều chỉnh policy. Với request chi phí cao, có thể trả 503 + `Retry-After` **nếu hợp đồng cho phép và không thể đáp ứng freshness**, thay vì giả vờ 200 với dữ liệu cũ.
+**Never wait unbounded on an HTTP worker or event loop**: enforce deadlines, poll caps, jitter, concurrency limits on waiting requests, and protection against retry storms. If every request immediately falls back to the primary during peak hours, replicas stop offloading traffic; track fallback rates and tune policy. For expensive queries, returning 503 + `Retry-After` is valid **when permitted by contract and freshness cannot be met**, instead of falsely returning 200 with stale data.
 
-### 5.5. Chờ commit position của database
+### 5.5. Waiting on Database Commit Position
 
-Thay vì version business, hạ tầng có thể dùng **vị trí log đã commit** (ví dụ PostgreSQL WAL LSN hoặc MySQL GTID) để chứng minh replica đã replay đủ xa. Hệ thống cần **capture position gắn đúng với commit**: lấy LSN **trong** transaction và xem là commit token là sai vì transaction có thể chưa commit. Một LSN lấy trên primary **sau khi commit được xác nhận** có thể là *upper bound bảo thủ* (chờ lâu hơn cần thiết), chứ không tự nhiên là “LSN đúng của order”.
+Instead of business versions, infrastructure can use **committed log positions** (such as PostgreSQL WAL LSN or MySQL GTID) to prove a replica has replayed far enough. Capture the position **bound directly to commit**: reading an LSN *inside* an open transaction and treating it as a commit token is wrong because the transaction has not committed yet. Reading an LSN on the primary **after commit returns** can serve as a *conservative upper bound* (potentially waiting longer than necessary), rather than the order's exact LSN.
 
-Các cơ chế chờ theo database có khác biệt về replication mode, timeline/failover, topology và thời gian timeout. Nếu replica được promote sau sự cố, **token vị trí cũ có thể không còn so sánh trực tiếp trên timeline mới**. Không xây cơ chế vị trí log chỉ từ chuỗi `pg_last_wal_replay_lsn()` mà bỏ qua transaction boundaries và failover.
+Database wait mechanisms vary with replication mode, timelines/failovers, topology, and timeouts. If a replica is promoted after an incident, **old position tokens may no longer compare cleanly on the new timeline**. Do not build log-position gating solely from `pg_last_wal_replay_lsn()` strings while ignoring transaction boundaries and failovers.
 
-## 6. Chọn freshness contract theo nghiệp vụ, không theo “GET là đọc nhẹ”
+## 6. Choosing Freshness Contracts by Business Need, Not "GET Is Lightweight"
 
-| Use case | Hợp đồng tối thiểu phù hợp | Đường đọc gợi ý |
+| Use Case | Minimum Appropriate Contract | Recommended Read Path |
 |---|---|---|
-| Sau tạo order, hiển thị chi tiết của chính user | **RYW**: thấy order đã commit | DTO ngay trong 201; GET detail qua primary hoặc version gate |
-| Sau đổi địa chỉ giao hàng | **RYW/monotonic** cho actor | PATCH trả DTO/version; GET không xuống dưới version đó |
-| Kiểm tra trạng thái trước trừ tiền/giao hàng | **Strong/current authoritative state** tại transaction thực thi | Kiểm trên primary/owner của state, khóa/version phù hợp |
-| Danh sách lịch sử nhiều năm | Có thể **eventual** với độ trễ được ghi rõ | Read replica + pagination nhất quán |
-| Dashboard analytics | Thường chấp nhận stale có giới hạn | Replica/read model, hiển thị `dataAsOf` hoặc watermark |
-| Tra cứu quyền truy cập/token đã thu hồi | Cần chính sách freshness **nghiêm ngặt** | Không dựa hoàn toàn replica chậm hoặc cache quyền cũ |
-| Search index/eventual projection | Có thể nhất quán trễ độc lập với DB replica | Checkpoint riêng + UX “đang cập nhật” |
+| Showing order details to the creating user right after POST | **RYW**: sees committed order | DTO directly in 201; detail GET via primary or version gate |
+| After updating shipping address | **RYW/monotonic** for actor | PATCH returns DTO/version; GET never returns below that version |
+| Checking state before charging or shipping | **Strong/current authoritative state** at execution transaction | Check on primary/state owner with proper locking/versioning |
+| Multi-year history listing | Can be **eventual** with documented lag | Read replica + consistent pagination |
+| Analytics dashboard | Typically accepts bounded staleness | Replica/read model, expose `dataAsOf` or watermark |
+| Checking permissions or revoked tokens | Requires **strict** freshness policy | Never rely solely on lagging replicas or stale auth caches |
+| Search index / eventual projection | May lag independently of DB replicas | Dedicated checkpoint + "updating" UX |
 
-**Cách quyết định:** trước tiên nêu việc gì sẽ sai nếu đọc bản cũ. Nếu chỉ hiển thị dashboard ít quan trọng, latency thấp có thể đáng đổi. Nếu dữ liệu cũ khiến thanh toán lại, giao trùng hoặc cho phép user đã bị thu hồi quyền xem dữ liệu, chọn đường authoritative và kiểm transaction boundary. Đừng biến vấn đề **an toàn lệnh ghi** thành bài toán “đọc vài lần xem đã mới chưa”.
+**How to decide:** first ask what goes wrong if stale data is read. For a low-stakes dashboard, lower latency may be worth the trade-off. If stale reads cause double charges, duplicate shipments, or allow revoked users to view data, choose the authoritative path and enforce transaction boundaries. Do not turn a **write-safety problem** into "poll reads a few times until it looks fresh."
 
-### 6.1. Độ mới là thuộc tính của response, không chỉ DB
+### 6.1. Freshness Is a Property of the Response, Not Just the DB
 
-Hệ thống có thể định nghĩa SLO như “99,9% GET danh sách nhìn thấy commit sau tối đa 2 giây”, nhưng **SLO thống kê không phải bảo đảm RYW tuyệt đối**. Nếu API công bố bounded staleness, cần quy định cách đo, khoảng thời gian, hành vi khi vượt ngưỡng và ngoại lệ lúc failover. Không ghi trong OpenAPI “strongly consistent” chỉ vì bình thường replica chậm ít.
+A system may declare an SLO like "99.9% of list GETs observe commits within 2 seconds," yet **a statistical SLO is not an absolute RYW guarantee**. When publishing bounded staleness, specify how it is measured, the time window, behavior when exceeded, and failover exceptions. Never claim "strongly consistent" in OpenAPI merely because replicas usually lag very little.
 
-Một thuộc tính `dataAsOf`/`replicaCheckpoint` có thể hữu ích cho reporting, nhưng **thời điểm replay cuối cùng không chứng minh snapshot có đủ mọi thay đổi của một resource** nếu đọc qua nhiều nguồn hoặc cache. Nếu yêu cầu cụ thể “tôi vừa ghi v8”, dùng floor version v8 hoặc primary.
+A `dataAsOf` or `replicaCheckpoint` field helps for reporting, but **last replay timestamp does not prove a snapshot contains all changes for a resource** when reading across multiple sources or caches. When the requirement is specifically "I just wrote v8," enforce a v8 floor or read the primary.
 
-### 6.2. UI và client cần hành vi rõ ràng
+### 6.2. UI and Clients Need Clear Behavior
 
-Client sau `201` nên sử dụng representation trả về nếu có và điều hướng tới `Location` khi cần, không lập tức tự coi 404 từ đường eventual là “tạo thất bại”. Với endpoint công bố eventual consistency, có thể hiển thị **đang đồng bộ** và refresh bằng backoff có deadline; không poll từng 10 ms hoặc retry vô hạn. Nếu server hứa RYW nhưng trả 404 giả, đó là lỗi server/API contract cần sửa **tại đường đọc**, không chỉ che bằng spinner phía client.
+After `201`, clients should consume the returned representation when present and navigate to `Location` as needed, rather than immediately treating a 404 from an eventual read path as "creation failed." On documented eventual-consistency endpoints, display a **syncing** indicator and refresh with bounded backoff; never poll every 10 ms or retry forever. If the server promises RYW and returns a false 404, that is a server/API contract bug to fix **in the read path**, not paper over with a client spinner.
 
-Nếu POST timeout và không rõ đã commit, client dùng **Idempotency-Key** hoặc operation ID để đối soát; không tạo lần nữa với key mới. Một read replica chưa thấy bản ghi **không phải bằng chứng transaction ghi thất bại**.
+If a POST times out with an unknown commit outcome, clients reconcile via **Idempotency-Key** or operation ID—never by retrying with a fresh key. A read replica not yet showing the record **is not proof that the write transaction failed**.
 
-## 7. Spring Boot: tách command path và hai read paths có chủ đích
+## 7. Spring Boot: Explicitly Separating the Command Path and Two Read Paths
 
-Ví dụ minh họa **Java 17+, Spring Boot 3.x, Spring MVC, Spring Data/JDBC hoặc JPA phía sau adapter**. Ứng dụng có hai datasource được cấu hình ngoài ví dụ: `primary` và `readReplica`. Không tự route bằng cách đoán annotation.
+Example using **Java 17+, Spring Boot 3.x, Spring MVC, and Spring Data/JDBC or JPA behind adapters**. The application configures two datasources externally: `primary` and `readReplica`. Never rely on guessing routing from annotations.
 
-### 7.1. Ports có tên rõ ràng
+### 7.1. Explicitly Named Ports
 
 ~~~java
 record CreateOrderRequest(
@@ -273,20 +273,20 @@ record OrderView(UUID id, String status, long version) {}
 record Actor(UUID tenantId, UUID customerId) {}
 
 interface OrderCommandPort {
-    // Ghi trên primary trong transaction đúng.
+    // Writes to primary inside the proper transaction.
     OrderView insert(Actor actor, CreateOrderRequest request);
 }
 
 interface OrderReadPort {
-    // Tất cả truy vấn đều có scope tenant/customer từ Actor đáng tin.
+    // All queries are scoped to tenant/customer from a trusted Actor.
     Optional<OrderView> findVisible(Actor actor, UUID id);
     List<OrderView> listVisible(Actor actor, int limit);
 }
 ~~~
 
-Để tránh đưa cùng bean vào cả hai vai trò, lớp adapter thực có thể đặt `@Qualifier("primaryOrderReader")` và `@Qualifier("replicaOrderReader")` hoặc dùng kiểu interface riêng. Hai adapter phải **thực sự chọn datasource đúng**; `@Transactional(readOnly=true)` không tự tạo split primary/replica. Với JPA, EntityManager/transaction manager tương ứng datasource phải được cấu hình nhất quán; với JDBC dùng `JdbcTemplate` trên datasource cụ thể sẽ rõ hơn.
+To avoid injecting the same bean into both roles, adapter classes can use `@Qualifier("primaryOrderReader")` and `@Qualifier("replicaOrderReader")` or distinct interface types. Both adapters must **genuinely target their respective datasources**; `@Transactional(readOnly=true)` does not split primary/replica traffic on its own. With JPA, configure matching EntityManagers and transaction managers per datasource; with JDBC, explicit `JdbcTemplate` instances per datasource are even clearer.
 
-### 7.2. Ghi vào primary, trả DTO đã được xác nhận commit
+### 7.2. Write to Primary, Return Committed DTO
 
 ~~~java
 @Service
@@ -307,9 +307,9 @@ class OrderCommandService {
 }
 ~~~
 
-Khi controller gọi service qua Spring transactional proxy, transaction **commit trước khi lời gọi service trả kết quả cho controller** (nếu commit thành công). Nếu commit lỗi, không được gửi `201`. `OrderCommandPort.insert` phải dùng **cùng primary transaction manager/connection**; nếu port tự ghi qua connection khác, giả định atomicity bị phá vỡ. Response DTO nên được tạo từ dữ liệu transaction đã ghi, không yêu cầu một GET mới từ replica trước khi trả.
+When the controller calls the service through the Spring transactional proxy, the transaction **commits before the service call returns to the controller** (if commit succeeds). If commit fails, `201` must not be sent. `OrderCommandPort.insert` must participate in the **same primary transaction manager/connection**; writing through a separate connection breaks atomicity. Build the response DTO from data persisted in that transaction rather than issuing a new GET to a replica before returning.
 
-### 7.3. GET detail qua primary, GET danh sách qua replica
+### 7.3. Detail GET via Primary, List GET via Replica
 
 ~~~java
 @Service
@@ -338,9 +338,9 @@ class OrderQueryService {
 }
 ~~~
 
-Trong ví dụ, `GET detail` được chọn **authoritative** để user vừa tạo order thấy bản ghi; `GET collection` chọn **eventual** cho tải lớn. Đây là **quyết định riêng của API mẫu**; nếu UI cần order mới **xuất hiện ngay trong collection**, cũng phải route list qua primary, dùng consistency floor ở cấp collection hoặc thể hiện trạng thái đang đồng bộ. Không hứa RYW trên collection rồi đọc replica vô điều kiện.
+In this example, detail `GET` is **authoritative** so a user who just created an order sees it; collection `GET` is **eventual** for high read throughput. That is a **contract choice specific to the sample API**; if the UI requires newly created orders to **appear immediately in the collection**, route the list query through the primary as well, apply a collection-level consistency floor, or surface a syncing state. Never promise RYW on a collection while unconditionally reading a replica.
 
-### 7.4. HTTP controller không “tự đồng bộ” bằng sleep
+### 7.4. HTTP Controller Does Not "Sync" via Sleep
 
 ~~~java
 @RestController
@@ -380,16 +380,16 @@ class OrderController {
 }
 ~~~
 
-Đoạn code là **khung tích hợp**, cần import từ Spring Web/Security/Jakarta Validation và hiện thực `ActorFactory`/`ResourceNotVisibleException`/adapter. `@Valid` chỉ kiểm constraint nếu DTO có annotation và provider Bean Validation được cấu hình; demo kiểm quantity ở service. `ActorFactory` phải chỉ lấy tenant/customer sau khi JWT đã xác thực chữ ký, issuer, audience, expiry và membership; **không tin `tenantId` từ query hay body**. Route `POST` phải có authorization theo scope, idempotency nếu hợp đồng hỗ trợ, và kiểm tra nghiệp vụ trong transaction.
+This snippet is an **integration skeleton**, requiring Spring Web/Security/Jakarta Validation imports and implementations of `ActorFactory`, `ResourceNotVisibleException`, and adapters. `@Valid` validates constraints only if DTO fields carry annotations and Bean Validation is active; the demo also validates quantity in the service. `ActorFactory` must extract tenant/customer only after JWT signature, issuer, audience, expiry, and membership are verified; **never trust `tenantId` from query parameters or bodies**. The `POST` route needs scope authorization, idempotency if supported by contract, and business checks inside the transaction.
 
-**Không dùng `Thread.sleep(500)` sau POST để “đợi replica”**: nó không có ngưỡng bảo đảm, chặn worker và tăng latency. Code không tự chuyển read-only transaction qua replica; lựa chọn reader là quyết định hiển thị bằng dependency injection. Một GET strong có thể tăng tải primary, nên cần capacity planning/rate limits riêng.
+**Never call `Thread.sleep(500)` after POST to "wait for the replica"**: it gives no guarantee, blocks worker threads, and inflates latency. This code does not rely on auto-routing read-only transactions to replicas; choosing a reader is explicit via dependency injection. Strong GETs increase primary load, so plan capacity and rate limits accordingly.
 
-## 8. Khi cần read replica nhưng không muốn trả phiên bản thấp hơn
+## 8. When Replicas Are Needed Without Serving Older Versions
 
-Một ứng dụng lớn có thể tránh dồn **mọi GET** vào primary bằng cách mang một *minimum version* đã được server xác minh. Đoạn service dưới đây tập trung vào **quy tắc chọn nơi đọc**, không mô tả ký/giải mã token:
+High-scale applications can avoid sending **every GET** to the primary by carrying a server-verified *minimum version*. The service below focuses on **read-source selection logic**, omitting token signing/verification details:
 
 ~~~java
-// Chỉ được tạo sau khi verify chữ ký/expiry/scope của token.
+// Created only after verifying token signature, expiry, and scope.
 record VerifiedReadFloor(
     UUID tenantId, UUID orderId, long minVersion) {}
 
@@ -415,7 +415,7 @@ class VersionAwareOrderReader {
             return candidate.get();
         }
 
-        // Replica absent/stale; primary vẫn truy vấn scoped.
+        // Replica absent/stale; primary query remains scoped.
         OrderView fresh = primary.findVisible(actor, id)
             .orElseThrow(ResourceNotVisibleException::new);
         if (fresh.version() < floor.minVersion()) {
@@ -426,28 +426,28 @@ class VersionAwareOrderReader {
 }
 ~~~
 
-`AccessDeniedException`, `ConsistencyUnavailableException` và `ResourceNotVisibleException` cần được ánh xạ HTTP phù hợp. `floor` phải đến từ token đã **xác thực bằng khóa server-side**, có hạn sử dụng, không cho client tự đặt version cực lớn để gây DoS. Nếu scope còn phụ thuộc customer/subject, cũng phải kiểm tra **actor identity và quyền đọc**; chỉ kiểm tenant ID như minh họa không đủ cho hệ hỗ trợ nhiều customer cùng tenant. `OrderReadPort.findVisible` luôn có predicate quyền, cả primary lẫn replica.
+`AccessDeniedException`, `ConsistencyUnavailableException`, and `ResourceNotVisibleException` must map to appropriate HTTP statuses. `floor` must come from a **server-key-verified**, expiring token—never allow clients to supply huge arbitrary versions as a DoS vector against the primary. If scope also depends on customer/subject, check **actor identity and read permissions** as well; checking only `tenantId` as shown is insufficient when multiple customers share a tenant. `OrderReadPort.findVisible` always enforces authorization predicates on both primary and replica.
 
-**Giới hạn của cách này:**
+**Limitations of this approach:**
 
-- Nó bảo đảm **không trả thấp hơn version tối thiểu** nếu version tăng đơn điệu và primary hiện tại còn bảo toàn commit.
-- Nó **không bảo đảm** replica không chậm cho các read **không mang floor**, cũng không biến projection `/orders/search` thành strongly consistent.
-- Nếu order đã bị xóa, cần tombstone/version của lệnh xóa hoặc primary để tránh replica trả lại hàng cũ.
-- Nếu primary sau failover có version thấp hơn floor, **không được lặng lẽ trả bản thấp hơn**; kích hoạt chính sách error/reconciliation thay vì tuyên bố RYW đã được đáp ứng.
+- It guarantees **never returning older than the minimum version** provided versions increase monotonically and the current primary preserves commits.
+- It **does not guarantee** fresh replica reads for requests **without a floor**, nor does it make `/orders/search` projections strongly consistent.
+- If an order was deleted, tombstones, deletion versions, or primary reads are required so a replica does not resurrect stale rows.
+- If the primary after a failover has a version lower than the floor, **never silently return the older version**; trigger an error/reconciliation policy rather than pretending RYW was satisfied.
 
-### 8.1. Bounded wait trên replica cần kiểm soát tài nguyên
+### 8.1. Bounded Wait on Replicas Needs Resource Caps
 
-Thay vì fallback ngay, có thể poll replica với deadline ngắn. Nhưng mỗi request chờ giữ tài nguyên; ví dụ 1.000 requests chờ 2 giây có thể tự tạo overload khi replica lag. Nên có **concurrency cap, timeout toàn yêu cầu, retry có jitter, metrics** và chính sách khi hết thời gian. Với Spring MVC/JDBC, chờ đồng bộ tiêu servlet worker; WebFlux/R2DBC có thể sử dụng non-blocking delay, nhưng cũng phải giới hạn số subscription.
+Instead of immediate fallback, you can poll the replica up to a short deadline. However, every waiting request holds resources; 1,000 requests waiting 2 seconds can self-inflict an outage during replica lag. Enforce **concurrency caps, end-to-end timeouts, jittered retries, metrics**, and an expiration policy. With Spring MVC/JDBC, synchronous waits occupy servlet threads; WebFlux/R2DBC can use non-blocking delays, yet still require subscription limits.
 
-## 9. Transaction isolation, cache và multi-region: những đường vòng làm mất RYW
+## 9. Transaction Isolation, Caches, and Multi-Region: Bypass Paths That Break RYW
 
-### 9.1. Một read transaction cũ có thể tiếp tục nhìn snapshot cũ
+### 9.1. An Older Read Transaction Can Keep Seeing an Old Snapshot
 
-Ngay cả khi replica đã apply commit, một transaction đọc với **repeatable-read snapshot được mở trước đó** có thể vẫn thấy trạng thái cũ tùy database. “Chờ WAL replay đủ xa” không tự thay snapshot của transaction đang mở. Hãy bắt đầu **query/transaction mới** sau khi đạt checkpoint; không giữ transaction/EntityManager dài và kỳ vọng nó refresh tự động.
+Even after a replica applies a commit, a read transaction running under a **previously opened repeatable-read snapshot** can still observe stale state depending on the database engine. "Waiting for WAL replay to catch up" does not refresh an already-open transaction's snapshot. Start a **fresh query/transaction** after reaching the checkpoint; do not hold long-lived transactions or EntityManagers expecting them to refresh automatically.
 
-Với Spring, `@Transactional(readOnly=true)` chủ yếu là **hint/transaction mode**, không phải bảo đảm freshness; một transaction read đã dùng replica có thể kéo mọi repository call sau đó vào cùng datasource/snapshot. Cấu hình routing dựa vào `TransactionSynchronizationManager.isCurrentTransactionReadOnly()` cần được review thứ tự acquisition connection và proxy/self-invocation; ví dụ trên chủ động chọn adapter để giảm sự mơ hồ.
+In Spring, `@Transactional(readOnly=true)` is mainly a **hint/transaction mode**, not a freshness guarantee; a read transaction bound to a replica can pin all subsequent repository calls inside it to that same datasource/snapshot. Any routing based on `TransactionSynchronizationManager.isCurrentTransactionReadOnly()` must carefully audit connection acquisition ordering and proxy/self-invocation; the examples above inject explicit adapters to eliminate ambiguity.
 
-### 9.2. CDN và application cache có thể phá hợp đồng
+### 9.2. CDNs and Application Caches Can Break the Contract
 
 ~~~http
 GET /v1/orders/o-42 HTTP/1.1
@@ -462,60 +462,60 @@ Content-Type: application/json
 {"id":"o-42","status":"PAID","version":7}
 ~~~
 
-Ngay cả GET đi primary vẫn có thể bị trả dữ liệu cũ nếu gateway, Redis cache, ứng dụng hoặc browser dùng stale entry. Dữ liệu đơn có quyền truy cập nhạy cảm thường chọn `Cache-Control: no-store`. Nếu cần cache để scale, key phải gồm tenant/actor hoặc policy visibility, phiên bản representation/`Vary` tương ứng; invalidate đúng lúc sau ghi và đánh giá RYW trên cả **đường cache hit lẫn miss**.
+Even a GET routed to the primary can return stale data if a gateway, Redis cache, application cache, or browser serves a stale entry. Sensitive order data typically uses `Cache-Control: no-store`. If caching is needed for scale, keys must include tenant/actor or visibility policy, representation version, and appropriate `Vary` headers; invalidate on write and test RYW on both **cache hits and misses**.
 
-Một `304 Not Modified` do cache/replica trả theo ETag v6 có thể gây “không cập nhật” giả khi primary đã ở v7; cần đánh giá freshness trước khi áp conditional request. **Không dùng `ETag` như authentication token hoặc expose version nội bộ nhạy cảm** nếu policy không cho phép.
+A `304 Not Modified` returned by a cache or stale replica against ETag v6 causes false "no change" observations when the primary is already at v7; evaluate freshness before honoring conditional requests. **Never use `ETag` as an authentication token or leak sensitive internal versions** when disallowed by policy.
 
-### 9.3. Phân quyền có thể stale hơn chính bản ghi
+### 9.3. Authorization Can Lag Behind the Record Itself
 
-User vừa bị thu hồi quyền truy cập, nhưng read replica chứa bảng ACL/tenant membership cũ: query scoped theo **quyền cũ** có thể vẫn trả dữ liệu. Vì thế “query theo tenant” là điều kiện cần, chưa đủ nếu **nguồn quyền** cũng eventual. Với thao tác nhạy cảm, phân quyền dùng nguồn đủ mới, token TTL/revocation policy phù hợp và tái kiểm quyền tại điểm thực thi. Không nhận `X-Tenant-Id` do caller tự khai để chọn primary hay mở rộng scope.
+A user's access was just revoked, yet a read replica still holds stale ACL or tenant-membership rows: a query scoped against **stale permissions** can still return data. Thus, "tenant-scoped queries" are necessary but insufficient when the **authorization source** is also eventual. For sensitive actions, check authorization against a sufficiently fresh source with appropriate token TTL/revocation policies, and re-verify permissions at execution time. Never accept a caller-supplied `X-Tenant-Id` to select the primary or widen scope.
 
-### 9.4. Failover và cross-region cần định nghĩa lại bảo đảm
+### 9.4. Failover and Cross-Region Topologies Redefine Guarantees
 
-Nếu primary A đã ACK ghi nhưng replica B chưa nhận commit rồi B được promote, ứng dụng có thể thấy commit “biến mất” tùy chế độ replication/failover. Không dùng RYW token cũ để giả vờ dữ liệu chắc chắn còn ở B: cần RPO được công bố, kiểm soát promotion/fencing, event/reconciliation và phát hiện divergence. **Synchronous replication có thể giảm một loại rủi ro**, nhưng đổi lấy latency/availability và vẫn phải thiết kế query/caches.
+If primary A acknowledged a write, then failed over to replica B before B received the commit, applications can see commits "disappear" depending on replication and failover settings. Never use an old RYW token to pretend data is guaranteed present on B: publish an explicit RPO, enforce promotion fencing, use events/reconciliation, and detect divergence. **Synchronous replication reduces one class of data loss**, at the cost of latency and availability, while still requiring careful query and cache design.
 
-Nếu một actor ghi ở region X rồi GET ở region Y, session affinity tới **app region** không bảo đảm data region Y đã catch up. Policy có thể route RYW về leader region, chờ checkpoint hoặc dùng tối thiểu version đã ký. Cần đặt timeout/circuit breaker để tránh thác lỗi khi leader không truy cập được.
+If an actor writes in region X and reads in region Y, session affinity to an **application region** does not guarantee region Y's data replica has caught up. Policies can route RYW reads back to the leader region, wait for checkpoints, or enforce signed minimum versions. Set timeouts and circuit breakers to prevent cascading failures when the leader region is unreachable.
 
-## 10. Quan sát replica lag và tỷ lệ vi phạm hợp đồng
+## 10. Observing Replica Lag and Contract Violation Rates
 
-Chỉ đo replica lag ở database là chưa đủ để kết luận API có RYW. Một **dashboard vận hành** nên kết hợp:
+Measuring DB replication lag alone is not enough to prove API RYW. An **operational dashboard** should combine:
 
-| Tín hiệu | Ý nghĩa | Cẩn trọng |
+| Signal | Meaning | Caution |
 |---|---|---|
-| WAL/GTID receive/replay position, apply delay | Replica đang ở đâu so với primary | Không luôn đo trực tiếp freshness của từng resource |
-| `replica_read_stale_total` | Số lần đọc replica trả version thấp hơn floor | Phải có floor/version quan sát được |
-| `ryw_fallback_primary_total` | Số lần fallback từ replica sang primary | Tăng đột biến báo replica chậm hoặc policy quá gắt |
-| `ryw_wait_duration` p50/p95/p99 | Thời gian chờ replica đạt checkpoint | Theo dõi đuôi dài, timeout và concurrency |
-| `read_source` primary/replica/cache | Phân bổ tải và nơi stale phát sinh | Label theo nhóm route, không user ID/token |
-| `post_then_get_not_found` | Tỷ lệ 404 sau tạo thành công có căn cứ correlation | Phân biệt 404 visibility thật và 404 giả |
-| Primary CPU/IO/connections, replica replay lag | Chi phí fallback và tải query | Tránh fallback storm làm primary sụp |
+| WAL/GTID receive/replay position, apply delay | Where the replica stands relative to the primary | Does not always measure per-resource freshness directly |
+| `replica_read_stale_total` | Replica reads returning a version below the floor | Requires observable floors/versions |
+| `ryw_fallback_primary_total` | Fallbacks from replica to primary | Spikes indicate replica lag or overly strict policies |
+| `ryw_wait_duration` p50/p95/p99 | Wait time for replica to reach checkpoint | Watch tail latency, timeouts, and concurrency |
+| `read_source` primary/replica/cache | Load distribution and where staleness originates | Label by route template, never user IDs or tokens |
+| `post_then_get_not_found` | Rate of correlated 404s right after successful creation | Distinguish genuine visibility 404s from lag-induced false 404s |
+| Primary CPU/I/O/connections, replica replay lag | Fallback cost and query load | Prevent fallback storms from overloading the primary |
 
-Metrics/log không được chứa JWT, raw consistency token, địa chỉ khách hàng hoặc Redis key có PII. Dùng **route template**, outcome category, region/replica ID đã cho phép và correlation ID. Với tracing, ghi span: `write_commit` → `read_source` → `freshness_floor_met`, không serialise toàn bộ order vào span attributes.
+Metrics and logs must never contain JWTs, raw consistency tokens, customer addresses, or Redis keys with PII. Use **route templates**, outcome categories, allowed region/replica IDs, and correlation IDs. In distributed traces, record spans such as `write_commit` → `read_source` → `freshness_floor_met` without serializing whole orders into span attributes.
 
-Đặt alert dựa trên **SLO người dùng**: ví dụ số GET strong không đạt minimum version sau deadline, tỷ lệ fallback hoặc 404 giả trong session; replica lag kỹ thuật là **leading indicator**, không thay kiểm thử API từ bên ngoài. Khi lag tăng, có thể tạm route những endpoint critical qua primary và giảm lưu lượng export/reporting theo kế hoạch năng lực.
+Alert on **user-facing SLOs**: e.g., strong GETs missing minimum versions after deadlines, fallback ratios, or false 404 rates within a session; DB lag metrics are **leading indicators**, not substitutes for external API testing. When lag spikes, temporarily route critical endpoints to the primary and shed export/reporting load per capacity plans.
 
-## 11. Kiểm thử: giả lập replica trễ và xác minh response thực
+## 11. Testing: Simulating Lagging Replicas and Verifying Real Responses
 
-### 11.1. Ma trận các tình huống
+### 11.1. Scenario Matrix
 
-| Ca | Điều kiện | Kỳ vọng |
+| Case | Condition | Expected Behavior |
 |---|---|---|
-| C01 | POST tạo order, primary commit | **201 + Location + DTO** đúng, không đọc replica trong đường trả response |
-| C02 | Replica chưa có order, GET detail critical | **200 từ primary**, không 404 giả |
-| C03 | Replica v6, primary v7, floor v7 | Không trả v6; primary fallback hoặc chờ đến v7 |
-| C04 | Replica v8, floor v7 | Có thể trả v8 nếu visibility/policy cho phép |
-| C05 | Không có floor, GET list eventual | Có thể vắng order mới nếu contract đã công bố |
-| C06 | `If-None-Match: "order-v6"`, primary v7 | Không trả 304 giả từ replica v6 trên đường RYW |
-| C07 | Floor/token tenant B gửi cho order tenant A | Từ chối/404 theo policy; không tiết lộ row A |
-| C08 | User bị thu hồi quyền, ACL replica cũ | Không trả dữ liệu nếu contract yêu cầu revocation freshness |
-| C09 | Replica không bắt kịp trước deadline | Fallback/error đúng, không treo worker vô hạn |
-| C10 | Failover khiến version primary mới thấp hơn floor | Không khẳng định RYW thành công; cảnh báo/reconcile |
-| C11 | Order đã DELETE nhưng replica còn bản cũ | Không “hồi sinh” ở đường strong |
-| C12 | Cache giữ ETag/DTO v6 sau PATCH v7 | Cache bị bypass/invalidate/validate đúng contract |
-| C13 | POST mất response rồi retry | Idempotency ngăn tạo thêm order, không dựa vào 404 replica |
-| C14 | Nhiều request strong khi replica lag | Fallback bounded, primary không bị bão tải |
+| C01 | POST creates order, primary commits | **201 + Location + DTO** accurate; response path does not read replica |
+| C02 | Replica lacks order, critical GET detail | **200 from primary**, no false 404 |
+| C03 | Replica at v6, primary at v7, floor v7 | Must not return v6; primary fallback or wait until v7 |
+| C04 | Replica at v8, floor v7 | May return v8 if visibility/policy allows |
+| C05 | No floor, eventual list GET | New order may be absent if contract allows |
+| C06 | `If-None-Match: "order-v6"`, primary v7 | Must not return false 304 from v6 replica on RYW path |
+| C07 | Tenant B floor/token sent for Tenant A order | Rejected / 404 per policy; Tenant A row never exposed |
+| C08 | User permissions revoked, replica ACL stale | Must not return data when contract requires revocation freshness |
+| C09 | Replica fails to catch up before deadline | Proper fallback or error; worker never hangs indefinitely |
+| C10 | Failover leaves new primary below floor | Must not claim RYW succeeded; alert/reconcile |
+| C11 | Order DELETEd, replica still holds old row | Must not "resurrect" on strong read path |
+| C12 | Cache holds v6 ETag/DTO after v7 PATCH | Cache bypassed/invalidated/validated per contract |
+| C13 | POST loses response and retries | Idempotency prevents duplicate order; does not infer failure from 404 replica |
+| C14 | Surge of strong reads during replica lag | Bounded fallback; primary protected from storm |
 
-### 11.2. JUnit/Mockito: chứng minh chọn đúng nguồn đọc
+### 11.2. JUnit/Mockito: Proving Correct Read Source Selection
 
 ~~~java
 @ExtendWith(MockitoExtension.class)
@@ -555,45 +555,45 @@ class OrderConsistencyTest {
 }
 ~~~
 
-Ví dụ cần imports JUnit 5/Mockito và các kiểu minh họa ở Mục 7–8. `VerifiedReadFloor` trong unit test là **giá trị đã xác minh giả định**; hãy kiểm chữ ký/expiry/actor scope thực ở test token verifier. Đừng biến floor do client tự truyền thành input tin cậy ở production.
+This requires JUnit 5/Mockito imports and the illustrative types from Sections 7–8. `VerifiedReadFloor` in the unit test is an **assumed pre-verified value**; test signature, expiry, and actor-scope verification separately in token-verifier tests. Never accept raw client-supplied floors in production.
 
-### 11.3. HTTP integration test quan trọng hơn unit test routing
+### 11.3. HTTP Integration Tests Matter More Than Routing Unit Tests
 
-Với Spring MVC, test qua `MockMvc` nên khẳng định POST trả `201`/`Location`/DTO và GET detail **cùng actor** thấy version vừa ghi, dù replica stub cố ý trả rỗng. Dùng `@SpringBootTest` + `@AutoConfigureMockMvc`, `@MockitoBean` đúng boundary và Spring Security Test `jwt()` cho các test contract. **`jwt()` chỉ mô phỏng principal**, không thay kiểm tra signature/issuer/audience trên resource-server integration test.
+With Spring MVC, `MockMvc` tests should assert that POST returns `201`/`Location`/DTO and a detail GET **by the same actor** returns the committed version even when a stubbed replica returns empty. Combine `@SpringBootTest`, `@AutoConfigureMockMvc`, `@MockitoBean` at the proper boundary, and Spring Security Test `jwt()` for contract tests. **`jwt()` only mocks the principal**—it does not verify signature, issuer, or audience checks in resource-server integration tests.
 
-Với database thật, dùng môi trường primary–replica có thể **tạm dừng replay có kiểm soát** (ví dụ test infrastructure/containers hoặc network fault injection phù hợp engine), tạo commit, gọi HTTP ngay rồi cho replica bắt kịp. Test cả failover, replica outage, snapshot cũ, cache hit và thao tác DELETE. Không giả lập replica lag bằng `Thread.sleep(200)` rồi coi test deterministic: dùng synchronization/checkpoint có timeout và đo **version quan sát được**.
+With a real database, use a primary–replica setup capable of **controlled replay pauses** (e.g., container infrastructure or engine-appropriate network fault injection), commit a write, execute the HTTP read immediately, and then let the replica catch up. Test failover, replica outages, stale snapshots, cache hits, and DELETE operations as well. Never simulate replica lag with `Thread.sleep(200)` and treat the test as deterministic: use synchronization/checkpoints with timeouts and assert **observed versions**.
 
-### 11.4. Chứng minh consistency không che lỗi bảo mật
+### 11.4. Proving Consistency Never Masks Security Violations
 
-Tạo order của tenant A; tenant B gọi cùng ID khi primary có order nhưng replica chưa có. B **không** được nhận “replica đang chờ order A” hoặc `409` với trạng thái A. Test 404 trung tính, không body/header/ETag khác biệt có thể dùng để dò. Cùng lúc kiểm tra user A đọc được order vừa ghi. Truy vấn primary **vẫn phải scoped**, không cho consistency token đóng vai trò authorization.
+Create an order for Tenant A; have Tenant B request the same ID while the primary has the order and the replica does not. Tenant B **must not** receive "replica waiting for order A" or `409` revealing A's state. Assert a neutral `404` with no body, header, or ETag differences usable for probing. Simultaneously verify User A can read the newly written order. Primary queries **must stay scoped**; never allow a consistency token to substitute for authorization.
 
-## 12. Bài tập áp dụng và checklist
+## 12. Applied Exercise and Checklist
 
-**Tình huống:** hệ thống checkout có primary ở region A, replica ở region B. `POST /v1/orders` commit thành công, trả `201 Location`, sau đó mobile app tại B gọi `GET /v1/orders/{id}` và thấy 404 trong 800 ms. Một số user thử lại POST vì tưởng đơn không tạo, gây trùng.
+**Scenario:** A checkout system runs its primary in region A and a replica in region B. `POST /v1/orders` commits successfully and returns `201 Location`; a mobile app in region B then calls `GET /v1/orders/{id}` and sees 404 for 800 ms. Some users retry POST assuming the order was not created, producing duplicates.
 
-**Yêu cầu:** xác định nguyên nhân có thể, chọn hợp đồng RYW cho GET detail, xử lý retry POST, thiết kế test và metric để xác minh giải pháp.
+**Tasks:** Identify possible causes, choose an RYW contract for detail GETs, handle POST retries, and design tests and metrics to verify the fix.
 
-**Lời giải tham khảo:**
+**Reference Solution:**
 
-1. Phân biệt primary commit, replica replay và cache; đo lag/correlation, không kết luận chắc chắn do replica trước khi kiểm router, transaction và cache.
-2. Trả DTO/id/version trong `201`; định tuyến **GET detail critical đến primary** hoặc dùng version gate có token đã ký, bounded wait và primary fallback. Nếu GET collection vẫn eventual, document riêng và UX có trạng thái pending.
-3. POST dùng `Idempotency-Key` scoped và outcome durable; retry **cùng key** cho cùng ý định, không dựa vào GET replica để quyết định tạo mới.
-4. Test replica cố ý trễ, GET detail của actor tạo vẫn 200 với version đã commit, tenant khác vẫn 404 trung tính; test duplicate POST, ETag v6/v7, timeout/failover.
-5. Theo dõi lag p95/p99, fallback ratio, 404-after-201, primary load và hợp đồng RYW; ngăn fallback storm.
+1. Separate primary commit, replica replay, and caching; measure lag and correlation rather than blaming the replica before checking routers, transactions, and caches.
+2. Return DTO/id/version in `201`; route **critical detail GETs to the primary** or use version gating with signed tokens, bounded wait, and primary fallback. If collection GETs remain eventual, document that explicitly and show a pending UX state.
+3. Have POST enforce scoped `Idempotency-Key` with durable outcomes; retry with the **same key** for the same intent rather than relying on replica GETs to decide whether to re-create.
+4. Test with an intentionally delayed replica: the creating actor's detail GET returns 200 with the committed version while other tenants receive a neutral 404; test duplicate POSTs, v6/v7 ETags, and timeouts/failover.
+5. Track p95/p99 lag, fallback ratio, 404-after-201 rates, primary load, and RYW compliance; protect against fallback storms.
 
-**Câu hỏi nâng cao:** PATCH trả `204` với ETag v8; client lập tức GET qua replica và nhận body v7. Hệ thống đã giải quyết lost update nếu dùng `If-Match` đúng chưa? **Có thể đã ngăn lost update tại thời điểm ghi**, nhưng vẫn **vi phạm RYW** nếu client được hứa nhìn thấy v8. Cần sửa read routing/freshness; thêm `If-None-Match` không đủ.
+**Advanced Question:** PATCH returns `204` with ETag v8; the client immediately runs GET against a replica and receives body v7. If `If-Match` was used properly, did the system solve lost updates? **It may have prevented lost updates on write**, yet **it still violates RYW** if the client was promised visibility of v8. Fix read routing/freshness; adding `If-None-Match` alone is not enough.
 
-**Checklist trước production:**
+**Pre-Production Checklist:**
 
-- [ ] Chỉ rõ endpoint nào **eventual**, endpoint nào hứa RYW/strong; không đồng nhất HTTP 201 với replica đã catch up.
-- [ ] Có response DTO/`Location`/version sau ghi, đồng thời contract GET sau đó phù hợp.
-- [ ] Không dùng `@Transactional(readOnly=true)` để suy luận datasource; reader primary/replica được chọn và test rõ.
-- [ ] Nếu dùng floor token: ký, TTL, scope actor/tenant/resource, kiểm minimum version; xử lý DELETE/failover.
-- [ ] Chờ replica có deadline, concurrency cap và fallback/error policy; không sleep cố định.
-- [ ] ETag/304, app cache, CDN, session và permission source không phá RYW hay tenant isolation.
-- [ ] Ghi qua transaction đúng, có idempotency/reconciliation để xử lý POST timeout; precondition bảo vệ lost update.
-- [ ] Test lag thực, stale 404/200/304, quyền, cache, failover, nhiều region; có metric quan sát SLO.
+- [ ] Specify explicitly which endpoints are **eventual** and which promise RYW/strong reads; never equate HTTP 201 with replica catch-up.
+- [ ] Return DTO/`Location`/version after writes, paired with a matching subsequent GET contract.
+- [ ] Never infer datasource routing from `@Transactional(readOnly=true)`; explicitly configure and test primary vs replica readers.
+- [ ] If using floor tokens: sign them, set TTLs, scope to actor/tenant/resource, enforce minimum version, and handle DELETE/failover.
+- [ ] Replica waits enforce deadlines, concurrency caps, and fallback/error policies—no fixed sleeps.
+- [ ] ETags/304s, application caches, CDNs, sessions, and permission sources never break RYW or tenant isolation.
+- [ ] Writes execute in proper transactions with idempotency/reconciliation for POST timeouts; preconditions guard against lost updates.
+- [ ] Test real lag, stale 404/200/304 responses, authorization, caches, failover, and cross-region flows; expose SLO metrics.
 
-**Đọc thêm:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111), [PostgreSQL — Monitoring Streaming Replication](https://www.postgresql.org/docs/current/monitoring-stats.html), [PostgreSQL — Warm Standby](https://www.postgresql.org/docs/current/warm-standby.html), [Spring — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html), [Spring — Testing](https://docs.spring.io/spring-framework/reference/testing.html).
+**Further Reading:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111), [PostgreSQL — Monitoring Streaming Replication](https://www.postgresql.org/docs/current/monitoring-stats.html), [PostgreSQL — Warm Standby](https://www.postgresql.org/docs/current/warm-standby.html), [Spring — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html), [Spring — Testing](https://docs.spring.io/spring-framework/reference/testing.html).
 
-**Kết luận:** read replica giúp scale nhưng **thời điểm commit trên primary và thời điểm dữ liệu quan sát được ở replica là hai mốc khác nhau**. Một REST API đáng tin phải nêu rõ freshness contract, dùng primary hoặc version-aware read khi cần RYW, giữ HTTP/ETag/cache nhất quán với lời hứa đó và kiểm thử cả replica lag lẫn bảo mật đa tenant. Không thể chữa stale read chỉ bằng “retry vài lần” mà bỏ qua đường dữ liệu và điều kiện nghiệp vụ.
+**Conclusion:** Read replicas help scale reads, yet **primary commit time and replica visibility time are two distinct milestones**. A trustworthy REST API declares its freshness contract, routes to the primary or uses version-aware reads when RYW is required, keeps HTTP/ETag/cache behavior aligned with that promise, and tests both replica lag and multi-tenant security. Stale reads cannot be fixed merely by "retrying a couple of times" while ignoring the data path and business invariants.

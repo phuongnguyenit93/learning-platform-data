@@ -1,38 +1,38 @@
-# Phân biệt local value với input variable và output value
+# Distinguishing local values from input variables and output values
 
-Trong Terraform, input variable, local value và output value đều mang dữ liệu trong cấu hình, nhưng chúng giải quyết ba nhu cầu khác nhau. Input variable nhận giá trị từ người dùng hoặc module cha; local value đặt tên cho biểu thức được tính bên trong một module; output value công bố kết quả mà module muốn cung cấp cho người gọi hoặc người vận hành.
+In Terraform, input variables, local values, and output values all carry data within a configuration, but they solve three different needs. Input variables accept values from users or a parent module; local values name expressions computed inside a module; output values expose results that a module provides to callers or operators.
 
-Phân biệt đúng ba khái niệm này giúp thiết kế module có giao diện rõ ràng, tránh lặp biểu thức và kiểm soát luồng dữ liệu khi triển khai hạ tầng. Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, chúng kết nối với provider, resource, module, đồ thị phụ thuộc và quy trình plan/apply. Bài thuộc chương **Giá trị cục bộ và đầu ra**.
+Properly distinguishing these three concepts helps design modules with clear interfaces, avoid repeated expressions, and control data flow during infrastructure deployment. Within the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, they connect with providers, resources, modules, the dependency graph, and the plan/apply workflow. This lesson belongs to the **Local values and outputs** chapter.
 
-## 1. Ba vai trò trong một module Terraform
+## 1. Three roles in a Terraform module
 
-| Khái niệm | Khai báo bằng | Mục đích | Ai cung cấp hoặc sử dụng? |
+| Concept | Declared with | Purpose | Who provides or consumes it? |
 |---|---|---|---|
-| Input variable | variable block | Nhận cấu hình từ bên ngoài module | Người chạy root module hoặc module cha truyền vào |
-| Local value | locals block | Đặt tên và tái sử dụng biểu thức nội bộ | Các biểu thức khác trong cùng module tham chiếu |
-| Output value | output block | Công bố một giá trị từ module | Module cha hoặc người vận hành root module sử dụng |
+| Input variable | `variable` block | Receive configuration from outside the module | Passed in by the root module operator or parent module |
+| Local value | `locals` block | Name and reuse internal expressions | Referenced by other expressions in the same module |
+| Output value | `output` block | Expose a value from the module | Consumed by a parent module or root module operator |
 
-Có thể hình dung luồng dữ liệu như sau:
+The data flow can be visualized as follows:
 
 ```mermaid
 flowchart LR
-    A["Người chạy Terraform hoặc module cha"] --> B["Input variables: var.*"]
+    A["Terraform operator or parent module"] --> B["Input variables: var.*"]
     B --> C["Local values: local.*"]
-    B --> D["Resource và data source"]
+    B --> D["Resources and data sources"]
     D --> C
     C --> E["Resource arguments"]
     C --> F["Output values"]
     D --> F
-    F --> G["Module cha hoặc terraform output"]
+    F --> G["Parent module or terraform output"]
 ```
 
-Sơ đồ thể hiện luồng thường gặp. Một local value có thể tham chiếu input variable, resource, data source hoặc output của module con; output value có thể công bố local value hoặc thuộc tính của tài nguyên. Terraform xác định các phụ thuộc thông qua những tham chiếu này khi xây dựng đồ thị thực thi.
+The diagram illustrates the typical flow. A local value can reference input variables, resources, data sources, or child module outputs; an output value can expose a local value or resource attributes. Terraform determines dependencies through these references when building the execution graph.
 
-## 2. Input variable: dữ liệu đi vào module
+## 2. Input variable: data entering a module
 
-Input variable là giao diện để người dùng cấu hình module từ bên ngoài. Nó cho phép thay đổi hành vi hoặc tham số triển khai mà không cần sửa mã nguồn của module.
+An input variable is the interface through which users configure a module from outside. It allows changing deployment behavior or parameters without modifying the module's source code.
 
-Khai báo bằng block variable:
+Declared with a `variable` block:
 
 ```hcl
 variable "project_name" {
@@ -53,13 +53,13 @@ variable "instance_count" {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- project_name không có default, vì vậy người gọi phải cung cấp giá trị.
-- environment có giá trị mặc định là development.
-- instance_count nhận một số và mặc định là 2.
+- `project_name` has no default, so the caller must provide a value.
+- `environment` has a default value of `development`.
+- `instance_count` accepts a number and defaults to `2`.
 
-Bên trong module, tham chiếu input variable bằng tiền tố var.:
+Inside the module, reference an input variable with the `var.` prefix:
 
 ```hcl
 locals {
@@ -67,13 +67,13 @@ locals {
 }
 ```
 
-Input variable phù hợp với các thông tin mà người dùng cần quyết định, chẳng hạn tên dự án, region, số lượng máy, CIDR mạng, kích thước instance hoặc lựa chọn bật/tắt một tính năng.
+Input variables are suitable for information that users need to decide, such as project name, region, instance count, network CIDR, instance size, or feature toggles.
 
-Giá trị cho input variable có thể đến từ nhiều nguồn như tệp tfvars, tham số -var, biến môi trường TF_VAR_..., giá trị mặc định hoặc đối số do module cha truyền vào. Cách cung cấp giá trị cần được hiểu rõ khi chạy trong CI/CD để tránh pipeline phụ thuộc vào nhập tương tác.
+Values for input variables can come from many sources, such as `tfvars` files, `-var` flags, `TF_VAR_...` environment variables, default values, or arguments passed by a parent module. How values are supplied should be clear when running in CI/CD so pipelines do not depend on interactive input.
 
-### 2.1. Ràng buộc và kiểm tra đầu vào
+### 2.1. Input constraints and validation
 
-Input variable có thể khai báo type, description, default và các thuộc tính khác như sensitive hoặc validation. Type constraint giúp Terraform kiểm tra cấu trúc dữ liệu; validation giúp đặt quy tắc nghiệp vụ cho giá trị.
+Input variables can declare `type`, `description`, `default`, and other attributes such as `sensitive` or `validation`. Type constraints help Terraform check data structure; validation enforces business rules on values.
 
 ```hcl
 variable "environment" {
@@ -91,13 +91,13 @@ variable "environment" {
 }
 ```
 
-Ví dụ này giới hạn tên môi trường vào một tập giá trị cho phép. Khi người dùng truyền giá trị khác, Terraform báo lỗi validation và không tiếp tục lập kế hoạch như thể đầu vào hợp lệ.
+This example restricts the environment name to an allowed set of values. When a user passes another value, Terraform reports a validation error and does not proceed with planning as if the input were valid.
 
-Input variable là phần hợp đồng công khai của module. Vì vậy, nên đặt tên rõ nghĩa, mô tả đơn vị hoặc phạm vi giá trị và chỉ đặt default khi module thực sự có lựa chọn mặc định hợp lý.
+Input variables form part of a module's public contract. Therefore, use clear names, describe units or value ranges, and only set a default when the module genuinely has a sensible default choice.
 
-## 3. Local value: tên gọi cho biểu thức nội bộ
+## 3. Local value: names for internal expressions
 
-Local value cho phép đặt tên cho một biểu thức để tái sử dụng trong cùng module. Local value được khai báo trong một hoặc nhiều block locals (có chữ s) và được tham chiếu bằng tiền tố local.
+A local value lets you name an expression for reuse within the same module. Local values are declared in one or more `locals` blocks (with an `s`) and referenced with the `local.` prefix.
 
 ```hcl
 locals {
@@ -113,13 +113,13 @@ locals {
 }
 ```
 
-Các local value trên lần lượt:
+The local values above respectively:
 
-- Tạo tiền tố tên tài nguyên từ tên dự án và môi trường.
-- Tạo map tag dùng chung cho các tài nguyên.
-- Tính toán một giá trị boolean dựa trên môi trường.
+- Build a resource name prefix from the project name and environment.
+- Create a shared tag map for resources.
+- Compute a boolean value based on the environment.
 
-Sau khi khai báo, các phần khác trong cùng module có thể tham chiếu:
+Once declared, other parts of the same module can reference them:
 
 ```hcl
 resource "aws_s3_bucket" "logs" {
@@ -128,23 +128,23 @@ resource "aws_s3_bucket" "logs" {
 }
 ```
 
-Đây là ví dụ minh họa cho AWS provider; tên bucket thực tế phải đáp ứng quy tắc đặt tên của S3 và không trùng trong phạm vi áp dụng. Cấu hình provider và các điều kiện triển khai cụ thể được khai báo ở phần tương ứng của dự án.
+This is an illustrative example for the AWS provider; actual bucket names must comply with S3 naming rules and be unique within the applicable scope. Provider configuration and specific deployment prerequisites are declared in the corresponding parts of the project.
 
-Local value hữu ích khi:
+Local values are useful when:
 
-- Một biểu thức dài được dùng ở nhiều vị trí.
-- Nhiều resource cần cùng một bộ tag hoặc quy ước tên.
-- Cần gom logic tính toán từ nhiều input variable.
-- Muốn làm rõ ý nghĩa nghiệp vụ của một biểu thức trong cấu hình.
-- Muốn thay đổi cách tính nội bộ mà không làm thay đổi giao diện input/output của module.
+- A long expression is used in multiple places.
+- Multiple resources need the same set of tags or naming convention.
+- Computation logic from multiple input variables needs to be consolidated.
+- You want to clarify the business meaning of an expression in the configuration.
+- You want to change internal computation without altering the module's input/output interface.
 
-Local value không phải tham số đầu vào. Người gọi module không truyền trực tiếp giá trị cho local.name_prefix và cũng không thể ghi đè local value bằng đối số module. Muốn người gọi lựa chọn giá trị, hãy khai báo input variable rồi dùng local để tính toán từ biến đó.
+A local value is not an input parameter. Module callers do not pass values directly to `local.name_prefix` and cannot override a local value via module arguments. If callers should choose a value, declare an input variable and use a local to compute from that variable.
 
-### 3.1. Phạm vi và cách tham chiếu local value
+### 3.1. Scope and referencing local values
 
-Local value chỉ có phạm vi trong module nơi nó được khai báo. Một module con không thể tham chiếu trực tiếp local của module cha, và module cha cũng không thể đọc trực tiếp local value của module con.
+A local value is scoped only to the module where it is declared. A child module cannot directly reference a parent module's locals, and a parent module cannot directly read a child module's local values.
 
-Ví dụ:
+Example:
 
 ```hcl
 locals {
@@ -156,19 +156,19 @@ resource "example_service" "api" {
 }
 ```
 
-Trong ví dụ này, local.resource_name chỉ dùng được trong module chứa block locals. Nếu module khác cần giá trị đó, module hiện tại phải công bố nó bằng output value.
+In this example, `local.resource_name` can only be used in the module containing the `locals` block. If another module needs that value, the current module must expose it via an output value.
 
-Resource type example_service trong đoạn mã là tên minh họa cho một resource của provider cụ thể; khi thực hành, thay bằng resource type thực tế mà provider đang sử dụng.
+The `example_service` resource type in the snippet is an illustrative name for a specific provider resource; in practice, replace it with the actual resource type used by your provider.
 
-Có thể khai báo nhiều block locals trong cùng module để tổ chức cấu hình theo nhóm. Tuy nhiên, mỗi local name trong module phải duy nhất. Không dùng cùng một tên local ở hai block khác nhau để mong Terraform tự chọn một giá trị.
+Multiple `locals` blocks can be declared in the same module to organize configuration by group. However, each local name within a module must be unique. Do not reuse the same local name across two different blocks expecting Terraform to pick one.
 
-Local value có thể tham chiếu input variable, local value khác, data source, resource và module output. Terraform phân tích các tham chiếu để xác định thứ tự phụ thuộc. Tránh tạo vòng tham chiếu, ví dụ local.a phụ thuộc local.b trong khi local.b lại phụ thuộc local.a.
+A local value can reference input variables, other local values, data sources, resources, and module outputs. Terraform analyzes references to determine dependency order. Avoid creating reference cycles, such as `local.a` depending on `local.b` while `local.b` also depends on `local.a`.
 
-### 3.2. Local value không phải tài nguyên được quản lý
+### 3.2. Local values are not managed resources
 
-Một local value chỉ là một biểu thức có tên trong cấu hình. Nó không tạo ra tài nguyên, không có địa chỉ resource riêng và không được quản lý như một đối tượng độc lập trong state.
+A local value is only a named expression in the configuration. It does not create a resource, has no resource address of its own, and is not managed as an independent object in state.
 
-Ví dụ:
+Example:
 
 ```hcl
 locals {
@@ -176,13 +176,13 @@ locals {
 }
 ```
 
-local.app_name được Terraform tính toán khi cần đánh giá cấu hình. Nếu giá trị đầu vào thay đổi, kết quả của biểu thức cũng có thể thay đổi. Bản thân local không tạo ra thao tác tạo, sửa hoặc xóa hạ tầng; các resource sử dụng kết quả đó mới quyết định thay đổi tài nguyên.
+`local.app_name` is evaluated by Terraform whenever the configuration needs to be evaluated. If input values change, the expression result can also change. The local itself performs no create, update, or delete operations on infrastructure; the resources using that result determine resource changes.
 
-## 4. Output value: dữ liệu đi ra khỏi module
+## 4. Output value: data leaving a module
 
-Output value công bố một giá trị từ module. Nó tạo thành giao diện đầu ra để module cha có thể sử dụng kết quả, hoặc để người vận hành xem thông tin quan trọng sau khi triển khai root module.
+An output value exposes a value from a module. It forms the output interface so a parent module can consume results, or so operators can inspect important information after deploying the root module.
 
-Khai báo bằng block output:
+Declared with an `output` block:
 
 ```hcl
 output "application_name" {
@@ -191,9 +191,9 @@ output "application_name" {
 }
 ```
 
-Trong ví dụ, output application_name công bố giá trị local name_prefix. Người gọi không truy cập local trực tiếp; họ đọc output đã được module công bố.
+In this example, the `application_name` output exposes the local value `name_prefix`. Callers do not access the local directly; they read the output exposed by the module.
 
-Output cũng thường trả về thuộc tính của resource:
+Outputs also commonly return resource attributes:
 
 ```hcl
 output "logs_bucket_name" {
@@ -202,11 +202,11 @@ output "logs_bucket_name" {
 }
 ```
 
-Giá trị output chỉ được xác định khi biểu thức tương ứng có thể được Terraform đánh giá. Nếu output tham chiếu thuộc tính của resource vừa tạo, Terraform sẽ xử lý phụ thuộc để lấy giá trị sau khi resource được tạo hoặc đọc.
+An output value is only resolved when its expression can be evaluated by Terraform. If an output references an attribute of a newly created resource, Terraform manages the dependency to obtain the value after the resource is created or read.
 
-### 4.1. Output của module con và root module
+### 4.1. Child module and root module outputs
 
-Giả sử một dự án có cấu trúc:
+Suppose a project has the structure:
 
 ```text
 terraform-project/
@@ -221,7 +221,7 @@ terraform-project/
         └── outputs.tf
 ```
 
-Module con application khai báo output:
+The child module `application` declares outputs:
 
 ```hcl
 # modules/application/outputs.tf
@@ -236,7 +236,7 @@ output "bucket_name" {
 }
 ```
 
-Root module gọi module con và truyền input:
+The root module calls the child module and passes inputs:
 
 ```hcl
 # main.tf in root module
@@ -248,7 +248,7 @@ module "application" {
 }
 ```
 
-Root module có thể tham chiếu output của module con bằng cú pháp module.<module_name>.<output_name>:
+The root module can reference child module outputs using `module.<module_name>.<output_name>`:
 
 ```hcl
 # outputs.tf in root module
@@ -263,11 +263,11 @@ output "logs_bucket_name" {
 }
 ```
 
-Chỉ những giá trị được module con công bố qua output mới có thể được module cha tham chiếu theo cách này. Nếu một giá trị nội bộ cần được sử dụng bên ngoài module, hãy cân nhắc có nên đưa nó thành output hay không. Không nên công bố quá nhiều chi tiết nội bộ khiến giao diện module khó thay đổi.
+Only values exposed by the child module via outputs can be referenced by the parent module this way. If an internal value is needed outside the module, consider whether it should become an output. Avoid exposing too many internal details that make the module interface hard to evolve.
 
-### 4.2. Xem output sau khi triển khai
+### 4.2. Viewing outputs after deployment
 
-Với root module, có thể xem các output đã được lưu bằng lệnh:
+For the root module, stored outputs can be inspected with:
 
 ```shell
 terraform output
@@ -275,15 +275,15 @@ terraform output application_name
 terraform output -json
 ```
 
-Lệnh đầu tiên hiển thị các output của root module. Lệnh thứ hai truy vấn một output cụ thể. Tùy chọn -json xuất dữ liệu ở định dạng JSON, hữu ích cho script hoặc công cụ tự động hóa.
+The first command displays root module outputs. The second queries a specific output. The `-json` flag emits data in JSON format, useful for scripts or automation tools.
 
-Lưu ý rằng các output được đánh dấu sensitive thường được che trong đầu ra thông thường, nhưng các tùy chọn -json và -raw có thể hiển thị giá trị nhạy cảm ở dạng rõ. Chỉ dùng các tùy chọn này trong môi trường và quy trình có kiểm soát quyền truy cập; tránh đưa kết quả vào log hoặc artifact công khai.
+Note that outputs marked `sensitive` are generally masked in standard output, whereas `-json` and `-raw` can reveal sensitive values in plaintext. Use these flags only in environments and workflows with controlled access; avoid writing the results into logs or public artifacts.
 
-Output của module con không tự động trở thành output hiển thị ở root. Nếu muốn người vận hành xem hoặc hệ thống bên ngoài sử dụng một giá trị, root module cần công bố lại giá trị đó qua output của chính root module.
+Child module outputs do not automatically become visible at the root level. If operators or external systems need to read a value, the root module must re-export it via its own output.
 
-### 4.3. Bảo vệ output nhạy cảm
+### 4.3. Protecting sensitive outputs
 
-Nếu output chứa dữ liệu nhạy cảm, có thể đánh dấu sensitive = true:
+If an output contains sensitive data, it can be marked `sensitive = true`:
 
 ```hcl
 output "service_endpoint" {
@@ -293,29 +293,29 @@ output "service_endpoint" {
 }
 ```
 
-Thuộc tính sensitive giúp Terraform che giá trị trong một số đầu ra CLI và giao diện. Nó không mã hóa giá trị và không loại giá trị khỏi state. Người có quyền đọc state hoặc truy vấn output theo cách phù hợp vẫn có thể lấy dữ liệu đó. Vì vậy, cần bảo vệ backend, phân quyền truy cập state và cẩn trọng khi xuất output vào log hoặc artifact.
+The `sensitive` attribute causes Terraform to mask the value in certain CLI outputs and UI displays. It does not encrypt the value and does not remove it from state. Anyone with permission to read state or query outputs appropriately can still retrieve that data. Therefore, protect the backend, restrict state access permissions, and handle outputs carefully in logs or artifacts.
 
-Không nên công bố mật khẩu, token hoặc private key qua output chỉ vì có thể đánh dấu sensitive. Hãy cân nhắc liệu module có thực sự cần trả dữ liệu đó hay không và dùng secret manager hoặc cơ chế chia sẻ bí mật phù hợp.
+Do not expose passwords, tokens, or private keys through outputs just because they can be marked `sensitive`. Consider whether the module genuinely needs to return that data and use a secrets manager or appropriate secret-sharing mechanism instead.
 
-## 5. So sánh trực tiếp input variable, local value và output value
+## 5. Direct comparison of input variables, local values, and output values
 
-| Tiêu chí | Input variable | Local value | Output value |
+| Criterion | Input variable | Local value | Output value |
 |---|---|---|---|
-| Hướng dữ liệu | Đi vào module | Dùng nội bộ module | Đi ra khỏi module |
-| Cú pháp khai báo | variable "name" {} | locals { name = ... } | output "name" {} |
-| Cách tham chiếu | var.name | local.name | module.child.name từ module cha; terraform output ở root |
-| Người quyết định giá trị | Người chạy hoặc module cha | Biểu thức trong module | Biểu thức do module công bố |
-| Có default? | Có thể có | Giá trị là biểu thức | Không có default |
-| Phạm vi | Module khai báo biến | Module khai báo local | Công bố qua giao diện module |
-| Mục đích | Cấu hình module | Tổ chức logic và tránh lặp | Chia sẻ kết quả |
+| Data direction | Entering the module | Used internally in the module | Leaving the module |
+| Declaration syntax | `variable "name" {}` | `locals { name = ... }` | `output "name" {}` |
+| How to reference | `var.name` | `local.name` | `module.child.name` from parent; `terraform output` at root |
+| Who determines value | Operator or parent module | Expression inside the module | Expression exposed by the module |
+| Has default? | Can have one | Value is an expression | No default |
+| Scope | Module declaring the variable | Module declaring the local | Exposed through the module interface |
+| Purpose | Configure the module | Organize logic and avoid repetition | Share results |
 
-Có thể nhớ theo ba câu hỏi:
+You can remember them with three questions:
 
-- **Input variable:** Module cần nhận thông tin nào từ bên ngoài?
-- **Local value:** Module cần tính toán hoặc đặt tên cho giá trị trung gian nào?
-- **Output value:** Module muốn cung cấp kết quả nào cho bên ngoài?
+- **Input variable:** What information does the module need from outside?
+- **Local value:** What intermediate values does the module need to compute or name?
+- **Output value:** What results does the module want to provide externally?
 
-Ba khái niệm có thể kết hợp trong một luồng:
+All three concepts combine in a single flow:
 
 ```hcl
 variable "project_name" {
@@ -339,13 +339,13 @@ output "application_name" {
 }
 ```
 
-Người chạy truyền project_name và có thể chọn environment; Terraform dùng hai input để tính local.application_name; module công bố kết quả qua output application_name.
+The operator passes `project_name` and may choose `environment`; Terraform uses both inputs to compute `local.application_name`; the module exposes the result via the `application_name` output.
 
-## 6. Kết hợp cả ba trong một ví dụ thực tế
+## 6. Combining all three in a practical example
 
-Giả sử cần tạo một module lưu trữ log cho ứng dụng. Người dùng chọn tên dự án và môi trường; module tính tên bucket, gắn tag chung và trả về tên bucket sau khi tạo.
+Suppose you need a module to store application logs. Users choose the project name and environment; the module computes the bucket name, attaches common tags, and returns the bucket name after creation.
 
-**Tệp variables.tf:**
+**File `variables.tf`:**
 
 ```hcl
 variable "project_name" {
@@ -360,7 +360,7 @@ variable "environment" {
 }
 ```
 
-**Tệp locals.tf:**
+**File `locals.tf`:**
 
 ```hcl
 locals {
@@ -378,7 +378,7 @@ locals {
 }
 ```
 
-**Tệp main.tf:**
+**File `main.tf`:**
 
 ```hcl
 resource "aws_s3_bucket" "logs" {
@@ -387,7 +387,7 @@ resource "aws_s3_bucket" "logs" {
 }
 ```
 
-**Tệp outputs.tf:**
+**File `outputs.tf`:**
 
 ```hcl
 output "logs_bucket_name" {
@@ -396,33 +396,33 @@ output "logs_bucket_name" {
 }
 ```
 
-Luồng xử lý:
+Processing flow:
 
-1. Người chạy cung cấp project_name; environment nhận giá trị được truyền vào hoặc dùng default.
-2. Terraform tính local.bucket_name và local.common_tags.
-3. Resource aws_s3_bucket.logs dùng các local value để cấu hình bucket.
-4. Output logs_bucket_name công bố tên bucket từ thuộc tính resource.
-5. Nếu đây là module con, module cha có thể lấy giá trị qua module.<tên_module>.logs_bucket_name. Nếu đây là root module, người vận hành có thể xem bằng lệnh terraform output logs_bucket_name.
+1. The operator supplies `project_name`; `environment` takes the passed value or uses the default.
+2. Terraform computes `local.bucket_name` and `local.common_tags`.
+3. Resource `aws_s3_bucket.logs` uses the local values to configure the bucket.
+4. Output `logs_bucket_name` exposes the bucket name from the resource attribute.
+5. If this is a child module, the parent module can retrieve the value via `module.<module_name>.logs_bucket_name`. If this is the root module, an operator can view it with `terraform output logs_bucket_name`.
 
-Tên bucket trong ví dụ cần được kiểm tra theo quy tắc đặt tên và tính duy nhất của S3. Cấu hình provider và phiên bản provider cũng phải được khai báo phù hợp trước khi khởi tạo dự án.
+The bucket name in this example must be checked against S3 naming and uniqueness rules. Provider configuration and provider version constraints must also be declared properly before initializing the project.
 
-## 7. Quan hệ phụ thuộc và lỗi thường gặp
+## 7. Dependencies and common errors
 
-Terraform tạo đồ thị phụ thuộc dựa trên tham chiếu giữa các biểu thức. Ví dụ, resource sử dụng local.bucket_name, trong khi local này sử dụng var.project_name. Terraform hiểu rằng giá trị đầu vào cần có trước khi đánh giá local và resource cần local trước khi cấu hình resource được hoàn tất.
+Terraform builds the dependency graph from references between expressions. For example, a resource uses `local.bucket_name`, while that local uses `var.project_name`. Terraform understands that input values are needed before evaluating the local and that the resource needs the local before resource configuration is complete.
 
-Không cần khai báo depends_on chỉ để mô tả các tham chiếu dữ liệu đã thể hiện rõ trong biểu thức. depends_on phù hợp với phụ thuộc ẩn mà Terraform không thể suy ra từ tham chiếu trực tiếp; dùng không cần thiết có thể làm đồ thị phức tạp và giảm khả năng lập kế hoạch chính xác.
+There is no need to declare `depends_on` just to describe data references already explicit in expressions. `depends_on` is for hidden dependencies that Terraform cannot infer from direct references; unnecessary use can complicate the graph and reduce planning precision.
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Không tìm thấy var.name | Chưa khai báo input variable hoặc tham chiếu sai tên | Kiểm tra block variable và tên biến |
-| Không tìm thấy local.name | Local chưa được khai báo hoặc sai tên | Kiểm tra các block locals trong đúng module |
-| Module cha không truy cập được local của module con | Local value chỉ có phạm vi nội bộ module | Khai báo output trong module con rồi tham chiếu output từ module cha |
-| Module cha không thấy output | Module con chưa khai báo output hoặc sai tên output | Kiểm tra block output và biểu thức module.<name>.<output> |
-| Có vòng phụ thuộc | Các local hoặc resource tham chiếu lẫn nhau tạo chu trình | Tách biểu thức và loại bỏ tham chiếu vòng |
-| Output chưa có giá trị trước apply | Output phụ thuộc thuộc tính chỉ có sau khi resource được tạo hoặc đọc | Chạy plan để xem dự kiến và apply theo quy trình được phê duyệt trước khi lấy kết quả cuối |
-| Giá trị nhạy cảm xuất hiện trong log | Chưa đánh dấu sensitive hoặc công cụ bên ngoài in dữ liệu | Kiểm tra output, quyền truy cập state và cách pipeline xử lý dữ liệu |
+| `var.name` not found | Input variable not declared or misspelled | Check the `variable` block and variable name |
+| `local.name` not found | Local not declared or misspelled | Check `locals` blocks in the right module |
+| Parent module cannot access child module's local | Local values are scoped internally to the module | Declare an output in the child module and reference the output from the parent |
+| Parent module does not see output | Child module has not declared the output or output name is wrong | Check the `output` block and the `module.<name>.<output>` expression |
+| Dependency cycle | Locals or resources reference each other in a loop | Split expressions and eliminate circular references |
+| Output has no value before apply | Output depends on an attribute available only after the resource is created or read | Run plan to inspect projected changes and apply per approved workflow before reading final results |
+| Sensitive value appears in logs | `sensitive` not set or external tool prints the data | Check outputs, state access permissions, and how the pipeline handles data |
 
-Các lệnh thường dùng để kiểm tra cấu hình:
+Common commands to verify configuration:
 
 ```shell
 terraform fmt -recursive
@@ -431,35 +431,35 @@ terraform validate
 terraform plan
 ```
 
-Lệnh terraform validate kiểm tra cấu trúc và tính hợp lệ của cấu hình sau khi khởi tạo thư mục làm việc. Lệnh terraform plan đánh giá thay đổi dựa trên cấu hình, input, state và provider. Hãy xem xét kế hoạch trước khi chạy lệnh terraform apply.
+`terraform validate` checks configuration structure and internal consistency after initializing the working directory. `terraform plan` evaluates changes based on configuration, inputs, state, and providers. Review the plan before running `terraform apply`.
 
-## 8. Nguyên tắc thiết kế module rõ ràng
+## 8. Principles for clean module design
 
-- Dùng input variable cho những giá trị mà người gọi cần quyết định hoặc tùy chỉnh.
-- Dùng local value cho biểu thức trung gian, quy tắc đặt tên và dữ liệu dùng chung trong module.
-- Dùng output value để công bố các kết quả thực sự hữu ích cho module cha hoặc người vận hành.
-- Đặt tên nhất quán và mô tả rõ mục đích của variable, local và output.
-- Giữ local value trong phạm vi nội bộ; chỉ công bố qua output khi có nhu cầu tích hợp.
-- Tránh lặp lại biểu thức dài trong nhiều resource; gom phần tính toán phù hợp vào locals.
-- Không tạo output dư thừa làm lộ chi tiết nội bộ hoặc dữ liệu nhạy cảm.
-- Bảo vệ state và output nhạy cảm; sensitive không thay thế việc phân quyền truy cập.
-- Kiểm tra cấu hình bằng terraform fmt, terraform validate và terraform plan trước khi áp dụng.
+- Use input variables for values callers need to decide or customize.
+- Use local values for intermediate expressions, naming rules, and data shared within the module.
+- Use output values to expose results that are genuinely useful to a parent module or operator.
+- Name variables, locals, and outputs consistently and clearly describe their purpose.
+- Keep local values internal; expose via output only when integration requires it.
+- Avoid repeating long expressions across multiple resources; group appropriate calculations into `locals`.
+- Do not create redundant outputs that leak internal details or sensitive data.
+- Protect state and sensitive outputs; `sensitive` does not replace access control.
+- Verify configurations with `terraform fmt`, `terraform validate`, and `terraform plan` before applying.
 
 ## Checklist
 
-- [ ] Input variable đại diện cho giá trị cần nhận từ người dùng hoặc module cha.
-- [ ] Input variable có type và description phù hợp; default chỉ dùng khi có lựa chọn hợp lý.
-- [ ] Local value được khai báo trong block locals và tham chiếu bằng local.<name>.
-- [ ] Local value chỉ được sử dụng trong module nơi nó được khai báo.
-- [ ] Các biểu thức dùng chung được gom vào locals khi điều đó giúp cấu hình dễ đọc.
-- [ ] Output value được khai báo bằng block output và có biểu thức value.
-- [ ] Module cha truy cập output của module con bằng module.<module_name>.<output_name>.
-- [ ] Root module công bố lại output cần hiển thị cho người vận hành.
-- [ ] Giá trị nhạy cảm được bảo vệ trong state, output, log và artifact.
-- [ ] Không có vòng phụ thuộc giữa locals và resource.
-- [ ] Cấu hình vượt qua terraform fmt, terraform validate và đã được xem xét bằng terraform plan.
+- [ ] Input variables represent values to be received from users or a parent module.
+- [ ] Input variables have appropriate types and descriptions; defaults are used only when sensible.
+- [ ] Local values are declared in `locals` blocks and referenced via `local.<name>`.
+- [ ] Local values are used only within the module where they are declared.
+- [ ] Shared expressions are grouped into `locals` when doing so improves readability.
+- [ ] Output values are declared with `output` blocks and have a `value` expression.
+- [ ] Parent modules access child module outputs via `module.<module_name>.<output_name>`.
+- [ ] The root module re-exports outputs that operators need to inspect.
+- [ ] Sensitive values are protected in state, outputs, logs, and artifacts.
+- [ ] There are no dependency cycles among locals and resources.
+- [ ] Configuration passes `terraform fmt`, `terraform validate`, and has been reviewed with `terraform plan`.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform Language: Local Values](https://developer.hashicorp.com/terraform/language/values/locals)
 - [Terraform Language: Input Variables](https://developer.hashicorp.com/terraform/language/values/variables)

@@ -1,71 +1,71 @@
-# Khôi phục từ điểm kiểm tra đã xác nhận
+# Recovering from a Confirmed Checkpoint
 
-> **Chương:** Lỗi và khôi phục  
+> **Chapter:** Errors and Recovery  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Chỉ lựa chọn điểm kiểm tra có bằng chứng hoàn tất và có thể khôi phục; trả hệ xử lý về trạng thái nhất quán với vị trí nguồn, phát lại đúng phần chưa được bảo toàn và kiểm chứng kết quả trước khi tiếp tục hoặc công bố.
+> **Focus:** Select only a checkpoint with proof of completion and restorability; return the processing system to a state consistent with source positions, replay only the unpreserved portion, and verify results before resuming or publishing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **checkpoint đang tạo**, **đã được một worker ACK**, **đã được coordinator xác nhận hoàn tất** và **đã được lưu bền vững để có thể restore**.
-2. Giải thích tại sao **checkpoint có số thế hệ lớn nhất không nhất thiết là checkpoint hợp lệ để khôi phục**; cần kiểm tra manifest, metadata, state và khả năng truy xuất các thành phần.
-3. Xác định điểm bắt đầu replay **theo từng nguồn/partition**, phân biệt `fetchedOffset`, `safeNextOffset` và `sourceAcknowledgedPosition`.
-4. Khôi phục **keyed state, dedup history, pending events, window/timer metadata, source progress và output state** về cùng một mốc nhất quán.
-5. Phân tích các cửa sổ lỗi: **crash trước khi checkpoint hoàn tất, ACK bị mất, source progress đi trước state, sink commit đi trước ACK và lỗi giữa restore/replay**.
-6. Dùng **Java 17, Collections và Stream API** mô phỏng checkpoint C10 được xác nhận, C11 còn dang dở, crash, chọn C10, replay hai partition, đối soát C12 và ghi sink idempotent.
-7. Lập kế hoạch recovery, kiểm thử fault injection, backpressure, checkpoint retention, source log retention và xử lý dữ liệu không thể replay trong **batch, streaming và xử lý phân tán**.
+1. Distinguish an **in-progress checkpoint**, one **ACKed by a single worker**, one **confirmed complete by the coordinator**, and one **durably retained and usable for restore**.
+2. Explain why **the highest-generation checkpoint is not necessarily valid for recovery**; you must verify manifests, metadata, state, and component accessibility.
+3. Determine the replay starting point **per source/partition**, distinguishing `fetchedOffset`, `safeNextOffset`, and `sourceAcknowledgedPosition`.
+4. Restore **keyed state, dedup history, pending events, window/timer metadata, source progress, and output state** to the same consistent cut.
+5. Analyze failure windows: **crashes before checkpoint completion, lost ACKs, source progress advancing ahead of state, sink commits ahead of ACKs, and failures mid-restore/replay**.
+6. Use **Java 17, Collections, and Stream API** to simulate a confirmed checkpoint C10, an incomplete C11, a crash, selecting C10, replaying two partitions, reconciling C12, and writing to an idempotent sink.
+7. Plan recovery, fault-injection testing, backpressure, checkpoint retention, source log retention, and unreplayable data handling across **batch, streaming, and distributed processing**.
 
-## 1. Một checkpoint mới hơn chưa chắc đáng tin hơn
+## 1. A Newer Checkpoint Is Not Always Safer
 
-Giả sử một pipeline tổng hợp doanh thu xử lý dữ liệu từ hai partition `P0`, `P1`:
+Suppose a revenue-aggregating pipeline processes two partitions `P0`, `P1`:
 
 ~~~text
 Checkpoint C10:
-  P0 đã an toàn đến trước offset 2
-  P1 đã an toàn đến trước offset 1
+  P0 safe up to offset 2 (exclusive)
+  P1 safe up to offset 1 (exclusive)
   State: BOOK=120, PEN=65
   Coordinator: COMPLETED / CONFIRMED
 
 Checkpoint C11:
-  P0 đã chạy đến trước offset 3
-  P1 đã chạy đến trước offset 3
-  Một số worker đã ghi snapshot
-  Coordinator: PENDING, thiếu ACK của P1
+  P0 ran up to offset 3 (exclusive)
+  P1 ran up to offset 3 (exclusive)
+  Some workers wrote snapshots
+  Coordinator: PENDING, missing P1 ACK
 
 CRASH!
 ~~~
 
-Sau restart, lựa chọn **C11 chỉ vì 11 lớn hơn 10** có thể sai. Snapshot của P1, các bản ghi đang bay trên mạng, dedup state hoặc bộ tổng hợp có thể chưa khớp với cursor ở C11.
+After restart, picking **C11 merely because 11 exceeds 10** can corrupt data. P1's snapshot, in-flight records, dedup state, or aggregators may not match the cursor in C11.
 
-**Lựa chọn an toàn trong hợp đồng ví dụ:** Chỉ dùng **C10** vì C10 đã được coordinator hoàn tất và có manifest/state hợp lệ. Những thay đổi sau C10 phải **được phát lại** từ nguồn có thể replay.
+**Safe choice under the example contract:** Use only **C10**, because C10 was completed by the coordinator with valid manifest/state. Changes after C10 must **be replayed** from a replayable source.
 
-Một điểm dễ nhầm: **worker báo “tôi đã ghi state” không đồng nghĩa toàn job có checkpoint đã xác nhận**. Nếu một operator mới lưu state nhưng operator downstream chưa xử lý xong barrier, toàn bộ ảnh chụp có thể chưa tạo thành một mốc khôi phục nhất quán.
+A common pitfall: **a worker reporting "I wrote my state" does not mean the whole job has a confirmed checkpoint**. If one operator saved state while a downstream operator had not yet processed the barrier, the overall snapshot does not form a consistent recovery point.
 
-### 1.1. Chủ đề này thuộc DATA_PROCESSING như thế nào?
+### 1.1. How This Topic Fits DATA_PROCESSING
 
-Một pipeline thường gồm:
+A pipeline typically follows:
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn / broker"] --> B["Decode / normalize"]
+    A["Source / broker"] --> B["Decode / normalize"]
     B --> C["Validate / filter / dedup"]
     C --> D["Keyed state / join / window"]
     D --> E["Group / aggregate"]
-    E --> F["Sink / báo cáo"]
+    E --> F["Sink / report"]
     D --> G["Checkpoint state"]
     A --> H["Checkpoint source positions"]
-    G --> I["Manifest được xác nhận"]
+    G --> I["Confirmed manifest"]
     H --> I
-    I --> J["Restore + replay sau lỗi"]
+    I --> J["Restore + replay after failure"]
     J --> A
 ~~~
 
-Khi worker lỗi, khôi phục không chỉ là “đọc lại file”. Nó phải trả toàn bộ **trạng thái tính toán và tiến độ nguồn** về cùng một điểm, sau đó bảo đảm phát lại không làm mất hoặc nhân đôi đóng góp ở sink.
+When a worker fails, recovery is more than "re-reading the file". It must return all **computation state and source progress** to the same point, then ensure replays neither drop nor duplicate contributions at the sink.
 
-## 2. Năm trạng thái của một checkpoint
+## 2. Five States of a Checkpoint
 
-Trong bài này, ta định nghĩa một vòng đời logic:
+In this lesson, we define a logical lifecycle:
 
 ~~~text
 REQUESTED
@@ -79,40 +79,40 @@ CONFIRMED
 RETAINED / ELIGIBLE_FOR_RESTORE
 ~~~
 
-Nhánh lỗi:
+Failure branches:
 
 ~~~text
-IN_PROGRESS ──timeout / thiếu snapshot──> ABORTED
+IN_PROGRESS ──timeout / missing snapshot──> ABORTED
 SNAPSHOTS_READY ──verify fail─────────> ABORTED
-CONFIRMED ──artifact hỏng/mất─────────> UNUSABLE
+CONFIRMED ──corrupted/missing artifact──> UNUSABLE
 ~~~
 
-**Các tên trạng thái là mô hình giảng dạy**, không phải API chung cho Kafka, Flink, Spark hay một framework cụ thể.
+**These state names are a teaching model**, not a universal API for Kafka, Flink, Spark, or any specific framework.
 
-| Trạng thái | Đã xảy ra điều gì? | Có chọn để restore ngay? |
+| State | What Happened? | Select for Immediate Restore? |
 | --- | --- | --- |
-| `REQUESTED` | Coordinator đề nghị tạo checkpoint | **Không** |
-| `IN_PROGRESS` | Worker đang chụp state/barrier, có thể chưa đủ input | **Không** |
-| `SNAPSHOTS_READY` | Một số/tất cả thành phần đã báo xong phần mình; coordinator chưa commit manifest hoàn tất | **Không**, trừ khi giao thức có bằng chứng hoàn tất tương đương |
-| `CONFIRMED` | Coordinator đã xác nhận một checkpoint nhất quán, lưu trạng thái hoàn tất theo giao thức | **Ứng viên** để restore |
-| `RETAINED / ELIGIBLE_FOR_RESTORE` | Bản đã xác nhận còn đủ dữ liệu, phiên bản và quyền truy xuất để restore | **Có**, sau validation |
-| `ABORTED` | Checkpoint không hoàn tất hoặc bị hủy | **Không** |
-| `UNUSABLE` | Metadata nói đã hoàn tất nhưng state artifact bị thiếu/hỏng/không tương thích | **Không**, phải fallback hoặc chuyển xử lý lỗi |
+| `REQUESTED` | Coordinator initiated checkpoint | **No** |
+| `IN_PROGRESS` | Workers capturing state/barriers, inputs may still be incomplete | **No** |
+| `SNAPSHOTS_READY` | Some/all components reported done; coordinator has not committed completion manifest | **No**, unless protocol defines equivalent proof |
+| `CONFIRMED` | Coordinator confirmed a consistent checkpoint and persisted completion per protocol | **Candidate** for restore |
+| `RETAINED / ELIGIBLE_FOR_RESTORE` | Confirmed version still retains intact data, compatible versions, and read access | **Yes**, after validation |
+| `ABORTED` | Checkpoint did not finish or was cancelled | **No** |
+| `UNUSABLE` | Metadata claims completed yet state artifact is missing/corrupt/incompatible | **No**, fall back or escalate error |
 
-### 2.1. “Đã xác nhận” là bằng chứng nào?
+### 2.1. What Counts as "Confirmed" Evidence?
 
-Với một hệ thống checkpoint phân tán, bằng chứng thường cần:
+In a distributed checkpointing system, proof typically requires:
 
-- Một **checkpoint ID/generation** duy nhất trong phạm vi job/epoch.
-- Snapshot state của **mọi operator/partition bắt buộc** đã được ghi theo giao thức.
-- Manifest xác định các state handles/objects, source positions và metadata.
-- Coordinator hoặc backend đã **commit trạng thái hoàn tất** bằng thao tác bền vững/được bảo vệ nguyên tử.
-- Có khả năng kiểm tra artifact tồn tại, checksum/schema và quyền truy xuất.
-- Tính tương thích của phiên bản rule, state serializer, topology và ownership.
+- A unique **checkpoint ID/generation** within job/epoch scope.
+- State snapshots of **every mandatory operator/partition** persisted per protocol.
+- A manifest identifying state handles/objects, source positions, and metadata.
+- The coordinator or backend **committed completion status** via durable/atomically guarded writes.
+- Verifiable artifact existence, checksums/schemas, and access permissions.
+- Compatibility of rule versions, state serializers, topology, and ownership.
 
-Không tự suy rằng “tất cả file snapshot hiện có trong folder” nghĩa checkpoint đã **được xác nhận**. Có thể vẫn thiếu output/in-flight data hoặc marker hoàn tất.
+Never assume "all snapshot files exist in the folder" means the checkpoint is **confirmed**. Outputs, in-flight buffers, or completion markers may still be missing.
 
-### 2.2. ACK operator khác xác nhận toàn checkpoint
+### 2.2. Operator ACK Differs from Full Checkpoint Confirmation
 
 ~~~mermaid
 sequenceDiagram
@@ -120,71 +120,71 @@ sequenceDiagram
     participant P0 as Worker P0
     participant P1 as Worker P1
     participant AGG as Aggregator
-    CP->>P0: Bắt đầu C11
-    CP->>P1: Bắt đầu C11
-    CP->>AGG: Bắt đầu C11
+    CP->>P0: Start C11
+    CP->>P1: Start C11
+    CP->>AGG: Start C11
     P0-->>CP: ACK snapshot P0
     AGG-->>CP: ACK snapshot AGG
-    Note over P1: Crash / chưa ACK
-    Note over CP: C11 KHÔNG CONFIRMED
+    Note over P1: Crash / un-ACKed
+    Note over CP: C11 NOT CONFIRMED
 ~~~
 
-`P0` và `AGG` đã trả ACK không giúp `P1` biến thành hoàn tất. Hệ có thể **retry checkpoint** hoặc **abort C11**, nhưng khi recovery phải nhìn vào **checkpoint hoàn tất cuối cùng có thể khôi phục**, chẳng hạn C10.
+`P0` and `AGG` sending ACKs does not make `P1` complete. The system may **retry checkpointing** or **abort C11**, yet recovery must look to **the last completed recoverable checkpoint**, such as C10.
 
-### 2.3. Metadata CONFIRMED cũng cần được xác minh
+### 2.3. CONFIRMED Metadata Still Needs Verification
 
-Một manifest nói `COMPLETED` nhưng một state handle đã bị xóa do retention lỗi có thể **không restore được**. Thuật toán recovery cần kiểm tra **usable**, không chỉ `status`.
+A manifest saying `COMPLETED` whose state handle was deleted by broken retention **cannot restore**. Recovery algorithms must check **usable**, not just `status`.
 
-Nếu C11 là `CONFIRMED` nhưng artifact hỏng, còn C10 nguyên vẹn, một engine có thể **fallback C10** khi chính sách cho phép. Nếu không còn checkpoint nào dùng được, phải báo lỗi/đọc lại nguồn chuẩn, **không tạo state rỗng rồi giữ cursor đã ack**.
+If C11 is `CONFIRMED` yet corrupted while C10 remains intact, an engine may **fall back to C10** if policy permits. If no usable checkpoint exists, fail/rebuild cleanly from canonical sources—**never initialize empty state while keeping acked cursors**.
 
-## 3. Chọn checkpoint để phục hồi
+## 3. Selecting a Checkpoint for Recovery
 
-Một quy trình khôi phục cần chọn **mốc vừa đủ tin cậy vừa tương thích**:
+A recovery workflow picks **a point that is both trustworthy and compatible**:
 
 ~~~mermaid
 flowchart TD
-    A["Worker / job khởi động lại"] --> B["Liệt kê checkpoint được xác nhận"]
-    B --> C["Xét ứng viên mới nhất"]
-    C --> D{"Manifest + state handles đủ?"}
-    D -->|Không| E["Đánh dấu unusable + xét mốc cũ hơn"]
-    D -->|Có| F{"Schema, rules, topology tương thích?"}
-    F -->|Không| E
-    F -->|Có| G{"Nguồn còn replay được từ vị trí đã lưu?"}
-    G -->|Không| H["BLOCK / snapshot-backfill recovery"]
-    G -->|Có| I["Restore state + positions + timers"]
-    I --> J["Fencing owner cũ, bật replay"]
-    J --> K["Đối soát rồi tiếp tục checkpoint"]
+    A["Worker / job restarts"] --> B["List confirmed checkpoints"]
+    B --> C["Inspect newest candidate"]
+    C --> D{"Manifest + state handles intact?"}
+    D -->|No| E["Mark unusable + inspect older point"]
+    D -->|Yes| F{"Schema, rules, topology compatible?"}
+    F -->|No| E
+    F -->|Yes| G{"Source still replayable from saved position?"}
+    G -->|No| H["BLOCK / snapshot-backfill recovery"]
+    G -->|Yes| I["Restore state + positions + timers"]
+    I --> J["Fence old owner, start replay"]
+    J --> K["Reconcile then resume checkpointing"]
     E --> C
 ~~~
 
-### 3.1. Quy tắc lựa chọn
+### 3.1. Selection Rules
 
-1. Liệt kê checkpoint **đã được xác nhận hoàn tất** theo metadata của đúng `jobId/runId`.
-2. Xếp theo thế hệ/mốc phục hồi được giao thức xác định, không chỉ tên file/timestamp OS.
-3. Kiểm tra **manifest**, số thành phần bắt buộc, state handles, checksum và khả năng đọc.
-4. Xác minh **schema/rulesVersion/serializer/topology** hoặc tồn tại cơ chế migration đã phê duyệt.
-5. Kiểm tra nguồn có thể **replay từ vị trí đã lưu**; nếu retention đã hết hạn, checkpoint có state vẫn chưa đủ.
-6. Chỉ sau khi xác minh mới thay working state, offset/cursor, watermark, timer, dedup và ownership epoch.
-7. Nếu một ứng viên không dùng được, fallback checkpoint cũ **chỉ khi còn khả năng replay và idempotency**; không chọn thế hệ thiếu dữ liệu vì muốn giảm thời gian khôi phục.
+1. List checkpoints **confirmed complete** in metadata for the exact `jobId/runId`.
+2. Order by protocol-defined generation/recovery point, not filename strings or OS timestamps.
+3. Verify the **manifest**, required component count, state handles, checksums, and readability.
+4. Verify **schema/rulesVersion/serializer/topology** compatibility or approved migration paths.
+5. Verify the source can **replay from saved positions**; if retention expired, having state alone is insufficient.
+6. Only after verification, replace working state, offsets/cursors, watermarks, timers, dedup, and ownership epoch.
+7. If a candidate is unusable, fall back to an older checkpoint **only while replayability and idempotency hold**; never pick an incomplete generation just to speed up recovery.
 
-**Lưu ý:** Một số hệ thống dùng cơ chế chọn checkpoint nội bộ và không lộ tùy chọn fallback cho ứng dụng. Quy trình trên là **cách đánh giá bảo đảm kết quả**, không yêu cầu tự viết lại recovery engine.
+**Note:** Some frameworks handle checkpoint selection internally without exposing fallback choices to user code. The steps above serve as **a model for verifying correctness guarantees**, not an instruction to rewrite engine internals.
 
-### 3.2. Không chọn theo “offset cao nhất”
+### 3.2. Never Pick by "Highest Offset"
 
-Ví dụ:
+Example:
 
 ~~~text
 C10 confirmed: P0.next=2, P1.next=1
 C11 pending  : P0.next=3, P1.next=3
 ~~~
 
-Nếu chọn C11 vì `3 > 2`, hệ thống có thể bỏ qua bản ghi đã đọc nhưng **chưa được state snapshot hoàn tất** ở P1. **Vị trí lớn không đồng nghĩa tiến độ đã an toàn.**
+Picking C11 because `3 > 2` risks skipping records read on P1 that **never completed their state snapshot**. **A larger position does not mean safer progress.**
 
-Ngay cả hai partition đều có `next=3` cũng chưa tạo **một thứ tự toàn cục**. Cần một cut/source snapshot nhất quán với operator state, không phải phép `max` qua các offset.
+Even if both partitions show `next=3`, that alone creates no **global ordering**. You need a cut/source snapshot consistent with operator state, not `max` across offsets.
 
-## 4. Checkpoint phải phục hồi cùng trạng thái và cùng vị trí
+## 4. A Checkpoint Must Restore Matching State and Positions
 
-Ở mức logic:
+Logically:
 
 \[
 Checkpoint_C =
@@ -193,59 +193,59 @@ Positions_C,\ State_C,\ Metadata_C
 \bigr)
 \]
 
-Trong trường hợp đơn giản mà `Positions_C` là **prefix an toàn** theo từng partition:
+In the simple case where `Positions_C` is a per-partition **safe prefix**:
 
 \[
 State_C =
 Fold\Bigl(\bigcup_p InputPrefix(p,Positions_C[p])\Bigr)
 \]
 
-với chuẩn hóa, filter, dedup, business rules và thứ tự được định nghĩa. Nếu có dữ liệu in-flight hoặc operator không tái lập state chỉ từ prefix, checkpoint còn phải lưu **thông tin in-flight** hoặc dùng giao thức snapshot phù hợp.
+with defined normalization, filters, dedup, business rules, and ordering. When in-flight data exists or operators cannot reconstruct state purely from a prefix, checkpoints must also capture **in-flight records** or use appropriate snapshot barriers.
 
-### 4.1. `nextOffset` là vị trí sẽ đọc tiếp
+### 4.1. `nextOffset` Is the Next Position to Read
 
-Theo hợp đồng của ví dụ:
+Under this example's contract:
 
 ~~~text
-P0 xử lý an toàn offsets 0,1
+P0 safely processed offsets 0,1
 P0.nextOffset=2
 
-P1 xử lý an toàn offset 0
+P1 safely processed offset 0
 P1.nextOffset=1
 ~~~
 
-Khôi phục sẽ đọc từ **P0 offset 2** và **P1 offset 1**, không đọc từ `max(2,1)` cho cả hai. Trong Kafka và một số log, offset có thể không liên tiếp vì compaction hoặc control records; khi đó phải theo **hợp đồng source connector**, không mặc định `next=last+1`.
+Recovery reads from **P0 offset 2** and **P1 offset 1**, not `max(2,1)` for both. In Kafka and other logs, offsets may be non-contiguous due to compaction or control records; follow the **source connector contract** rather than assuming `next=last+1`.
 
-### 4.2. Bốn loại progress dễ bị nhầm
+### 4.2. Four Easily Confused Progress Markers
 
-| Tên | Ý nghĩa | Có đủ để restore? |
+| Name | Meaning | Sufficient to Restore? |
 | --- | --- | --- |
-| `lastFetched` | Đã thấy một message ở vị trí đó | Không |
-| `lastDispatched` | Đã giao task xử lý | Không |
-| `lastApplied` | Đã cập nhật state đang chạy | Chưa chắc bền vững |
-| `safeCheckpointedNext` | Prefix đã được checkpoint cùng state | Có thể, nếu checkpoint được **xác nhận và usable** |
-| `sourceAckedNext` | Nguồn tin consumer đã hoàn tất prefix nào theo contract | Không thay thế checkpoint/sink |
+| `lastFetched` | Saw a message at this position | No |
+| `lastDispatched` | Handed off to a worker task | No |
+| `lastApplied` | Updated in-flight working state | Not guaranteed durable |
+| `safeCheckpointedNext` | Prefix checkpointed together with state | Yes, if checkpoint is **confirmed and usable** |
+| `sourceAckedNext` | Prefix the source believes consumer finished per contract | Does not replace checkpoint/sink |
 
-Một hệ có thể fetched đến 100, applied đến 95, checkpointed đến 80 và source ack ở 80. Sau crash, worker nên restore **state ở 80 và replay từ 80** (theo kiểu `nextOffset` trong ví dụ), chứ không tiếp tục từ 101.
+A system might have fetched to 100, applied to 95, checkpointed at 80, and acked the source at 80. After crashing, the worker must restore **state at 80 and replay from 80** (per this example's `nextOffset` style), not resume from 101.
 
-### 4.3. State nào cần trở về cùng mốc?
+### 4.3. Which States Must Return to the Same Cut?
 
-| State | Vì sao cần? | Hậu quả nếu khôi phục sai |
+| State | Why Needed? | Consequence of Mismatched Restore |
 | --- | --- | --- |
-| Accumulator/count/sum theo key | Có kết quả của prefix đã đọc | Mất hoặc đếm trùng aggregate |
-| Dedup signatures/IDs | Phân biệt replay và same-ID conflict | Tính trùng cùng sự kiện |
-| Pending out-of-order/gap | Chứa event đang chờ phiên bản | ACK xong rồi mất event chờ |
-| Window state + watermark + timers | Ghi đúng ON_TIME/FINAL/cleanup | Phát final lặp hoặc bỏ late event |
-| Join/reference state | Chứa record chờ bên nguồn khác | Mất kết quả join |
-| Source positions/epochs | Xác định replay và ownership | Bỏ sót hoặc đọc trùng prefix |
-| Output version / pending commits | Phân biệt report snapshot/delta và retry | Ghi trùng sink |
-| Rules/schema/serializer version | Giải nghĩa state khi restore | Fold khác quy tắc gốc |
+| Per-key accumulators/counts/sums | Reflects prefix already read | Drops or double-counts aggregates |
+| Dedup signatures/IDs | Separates replays from same-ID conflicts | Double-counts identical events |
+| Pending out-of-order/gaps | Holds events awaiting predecessors | ACKed then lost pending events |
+| Window state + watermarks + timers | Drives ON_TIME/FINAL/cleanup accurately | Duplicate finals or dropped late events |
+| Join/reference state | Holds records awaiting the other stream | Dropped join matches |
+| Source positions/epochs | Defines replay points and ownership | Skipped or re-read prefixes |
+| Output versions / pending commits | Separates report snapshots/deltas and retries | Duplicate sink writes |
+| Rules/schema/serializer versions | Interprets restored state | Folds diverge from original rules |
 
-Không nhất thiết mọi trường trên nằm trong **một file**. Nhưng một recovery có bảo đảm phải giải thích được các thành phần được **bảo toàn, liên hệ và phục hồi nhất quán** như thế nào.
+These fields need not sit in **a single file**. Yet a guaranteed recovery must explain how all components are **preserved, linked, and restored consistently**.
 
-## 5. Sau restore: replay không phải tính lại mọi thứ từ đầu
+## 5. After Restore: Replay Does Not Mean Recomputing Everything from Scratch
 
-Giả sử C10 chứa:
+Suppose C10 holds:
 
 ~~~text
 nextOffsets = {P0:2, P1:1}
@@ -253,133 +253,133 @@ totals      = {BOOK:120, PEN:65}
 seen IDs    = {E-100,E-101,E-104}
 ~~~
 
-Nếu C11 chưa xác nhận, mọi thao tác sau C10 là **working progress chưa an toàn cho recovery**. Sau restart:
+While C11 remains unconfirmed, all mutations past C10 are **untrusted working progress**. On restart:
 
-1. **Bỏ working state** của lượt chạy hỏng, không gộp nó với C10.
-2. Restore `totals`, `seen IDs` và `nextOffsets` từ **cùng C10**.
-3. Từ P0 đọc lại offset `2,3,...`; từ P1 đọc lại offset `1,2,...`.
-4. Với mỗi record, chạy lại validation/dedup/transform/aggregate đúng rules version.
-5. Chỉ nâng source safe position **sau một checkpoint tiếp theo được xác nhận** theo giao thức.
-6. Kiểm tra source range/manifest và report ở sink trước khi công bố công việc hoàn tất.
+1. **Discard working state** from the crashed run; never merge it with C10.
+2. Restore `totals`, `seen IDs`, and `nextOffsets` from **the same C10**.
+3. Re-read offsets `2,3,...` from P0 and offsets `1,2,...` from P1.
+4. For each record, rerun validation/dedup/transform/aggregation using the exact rules version.
+5. Advance safe source positions **only after a subsequent checkpoint confirms** per protocol.
+6. Verify source ranges/manifests and sink reports before declaring completion.
 
-**Không dùng “chênh lệch giữa RAM trước crash và C10” như một delta để cộng**. RAM trước crash có thể chứa cập nhật chưa đến sink, retry, partial hoặc trạng thái bất nhất.
+**Never compute "the diff between pre-crash RAM and C10" and add it as a delta.** Pre-crash RAM may hold unpersisted updates, retries, partials, or inconsistent states.
 
-### 5.1. Replay có thể đếm trùng attempt nhưng không được đếm trùng nghiệp vụ
+### 5.1. Replays Can Repeat Attempts Without Repeating Business Counts
 
-Một event có thể được xử lý trong lượt chạy hỏng rồi **đọc lại** sau restart. Những lần thử đọc/áp dụng **không phải** đều là một đóng góp nghiệp vụ cuối.
+An event may process during the crashed run and get **re-read** after restart. Those read/processing attempts **are not** separate final business contributions.
 
-Ví dụ:
+Example:
 
 ~~~text
-C10: state chưa có E-102
-Working attempt trước crash: đã cộng E-102
-Crash: bỏ working state chưa checkpoint
-Replay E-102 từ source: cộng E-102 đúng một lần vào state mới
+C10: state does not yet contain E-102
+Working attempt pre-crash: added E-102
+Crash: uncheckpointed working state discarded
+Replay E-102 from source: adds E-102 once into fresh state
 ~~~
 
-Trong khi đó, nếu event `E-100` đã thuộc C10 rồi xuất hiện lần nữa ở partition khác, **dedup state phục hồi từ C10** phải loại duplicate. Đó là hai hiện tượng replay khác nhau: **replay sau crash chưa có trong checkpoint** và **duplicate nghiệp vụ đã có trong checkpoint**.
+Meanwhile, if `E-100` was already in C10 and reappears on another partition, **dedup state restored from C10** suppresses the duplicate. Those are two different phenomena: **post-crash replay of uncheckpointed work** vs. **business duplicate already inside the checkpoint**.
 
-### 5.2. Sink có thể đã commit trước crash
+### 5.2. The Sink May Have Committed Before the Crash
 
-Nếu producer đã phát **delta** `ADD(30)` sang sink rồi crash trước checkpoint, replay delta một lần nữa có thể nhân đôi tác động.
+If the producer sent **delta** `ADD(30)` to the sink and crashed before checkpointing, replaying the delta can double the effect.
 
-Một số lựa chọn:
+Options:
 
-- Transaction/output commit phối hợp với checkpoint.
-- Idempotency key theo `(source,eventId)` hoặc một namespace phù hợp.
-- Snapshot/upsert theo `(key,version)` có conflict check.
-- Outbox/transactional state store khi phù hợp kiến trúc.
-- Nếu không có cơ chế đó, công bố guarantee **at-least-once delivery** và rủi ro duplicate rõ ràng.
+- Coordinate output commits/transactions with checkpoints.
+- Use idempotency keys by `(source,eventId)` or an appropriate namespace.
+- Use versioned snapshot/upserts keyed by `(key,version)` with conflict checks.
+- Use outbox/transactional state stores where appropriate.
+- Lacking those, explicitly document **at-least-once delivery** and duplicate risk.
 
-**Checkpoint được xác nhận chưa đủ để chứng minh sink bên ngoài cũng exactly-once.** Phải xác định phạm vi commit và tác động có thể lặp.
+**A confirmed checkpoint alone does not prove an external sink is also exactly-once.** Define commit scopes and potential duplicate effects clearly.
 
-## 6. Cửa sổ lỗi: xác nhận checkpoint không phải mọi ACK
+## 6. Failure Windows: Confirming a Checkpoint Is Not Just Receiving ACKs
 
-| Điểm xảy ra lỗi | Những gì còn có thể tin | Hành vi phục hồi |
+| Failure Point | What Remains Trustworthy | Recovery Behavior |
 | --- | --- | --- |
-| Trước khi yêu cầu checkpoint | Mốc completed cũ nhất còn usable | Restore mốc đó và replay |
-| Trong lúc worker chụp state | Snapshot có thể dang dở | Bỏ checkpoint chưa xác nhận |
-| Một số operator đã ACK, một số chưa | Chưa có manifest completed | Không chọn snapshot riêng lẻ |
-| Mọi worker ACK nhưng coordinator chưa ghi completion marker | Phụ thuộc giao thức; chưa có bằng chứng hoàn tất bền vững | Không tự tuyên bố completed |
-| Sau confirmed marker, trước source ACK | State/cursor snapshot an toàn; nguồn có thể replay | Restore snapshot và xử lý replay/ack đúng |
-| Sau source ACK, trước sink commit | Chỉ an toàn nếu checkpoint còn đủ state để retry publish | Khôi phục commit output từ snapshot |
-| Sink commit, ACK về coordinator mất | Sink có thể đã lưu kết quả | Readback/idempotent retry |
-| Checkpoint confirmed nhưng object state bị xóa/hỏng | Manifest không còn usable | Fallback hoặc BLOCK |
-| Source log hết retention trước safe nextOffset | Không còn replay được prefix | BLOCK/đọc snapshot chuẩn và đối soát |
-| Crash khi restore dở | State mới có thể mới nạp một phần | Bỏ phiên restore dở, bắt đầu lại từ confirmed checkpoint |
+| Before requesting checkpoint | Oldest usable completed point | Restore that point and replay |
+| While workers snapshot state | Snapshot may be partial | Discard unconfirmed checkpoint |
+| Some operators ACKed, others did not | No completed manifest | Do not select individual snapshots |
+| All workers ACKed before coordinator writes completion marker | Protocol-dependent; no durable completion proof | Never self-declare completed |
+| After confirmed marker, before source ACK | State/cursor snapshot safe; source can replay | Restore snapshot and handle replay/ack cleanly |
+| After source ACK, before sink commit | Safe only if checkpoint still retains state to retry publish | Re-publish output from snapshot |
+| Sink committed, ACK to coordinator lost | Sink may already hold result | Readback / idempotent retry |
+| Confirmed checkpoint has missing/corrupt state object | Manifest no longer usable | Fall back or BLOCK |
+| Source log retention expired before `safeNextOffset` | Prefix unreplayable | BLOCK / read canonical snapshot and reconcile |
+| Crash mid-restore | New state may be half-loaded | Discard partial restore, restart from confirmed checkpoint |
 
-### 6.1. “Mọi worker ACK” chưa chắc đã bền vững
+### 6.1. "All Workers ACKed" May Still Not Be Durable
 
-Trong một số giao thức, ACK được gửi trước khi coordinator persist completion marker. Nếu coordinator crash sau khi nhận ACK nhưng **trước** việc ghi marker, sau restart có thể không có bằng chứng checkpoint hoàn tất.
+In some protocols, ACKs arrive before the coordinator persists its completion marker. If the coordinator crashes after receiving ACKs yet **before** persisting the marker, restarts find no durable completion proof.
 
-Không nên ghép ACK rời từ nhiều worker thành một checkpoint “tự xác nhận”. **Mốc xác nhận hoàn tất phải do giao thức checkpoint định nghĩa**.
+Never stitch together stray worker ACKs into a "self-confirmed" checkpoint. **Completion must be defined by the checkpoint protocol itself**.
 
-### 6.2. “Đã có checkpoint C11 trên đĩa” chưa chắc đã đủ
+### 6.2. "Checkpoint C11 Exists on Disk" Is Insufficient
 
-State files có thể được ghi lên object storage trước khi coordinator xác nhận. Nếu job hủy C11 vì thiếu một operator, các file ấy chỉ là **orphan/prepared artifacts**.
+State files may upload to object storage before coordinator confirmation. If the job aborts C11 because one operator failed, those files are merely **orphan/prepared artifacts**.
 
-Quét folder lấy file có số generation lớn nhất rồi restore là hành vi rủi ro. Phải dựa vào **manifest confirmed**; khi cleanup orphan cần tránh xóa nhầm state handles vẫn được checkpoint khác tham chiếu.
+Scanning a folder for the highest generation number and restoring from it is dangerous. Rely strictly on **confirmed manifests**; when cleaning orphans, avoid deleting shared state handles referenced by earlier valid checkpoints.
 
-### 6.3. Checkpoint cần kiểm tra được tính toàn vẹn
+### 6.3. Checkpoints Must Pass Integrity Checks
 
-Một ứng viên dùng được có thể cần:
+A usable candidate typically requires:
 
-- Tất cả artifact được tham chiếu còn tồn tại.
-- Checksum/hash xác nhận không bị hỏng trong truyền/lưu, nếu backend hỗ trợ.
-- Schema/serializer tương thích.
-- Encryption key/quyền truy cập còn hợp lệ.
-- Đủ base snapshot + incremental delta phụ thuộc.
-- Source positions còn nằm trong vùng có thể replay.
+- All referenced artifacts still exist.
+- Checksums/hashes confirm no storage/transfer corruption, if supported by backend.
+- Schema/serializer compatibility.
+- Encryption keys and read permissions remain valid.
+- Base snapshots plus all incremental deltas remain intact.
+- Source positions stay within replayable retention.
 
-Một `CONFIRMED` nhưng không đọc được **không phải** điểm khôi phục khả dụng. Hệ thống phải có đường fallback/khôi phục khác hoặc dừng rõ ràng.
+An unreadable `CONFIRMED` checkpoint **is not** a usable recovery point. Fall back cleanly or halt explicitly.
 
-## 7. Checkpoint được xác nhận không giống savepoint hay output commit
+## 7. Confirmed Checkpoints Differ from Savepoints and Output Commits
 
-| Khái niệm | Mục đích chính | Không tự bảo đảm |
+| Concept | Primary Purpose | Does Not Guarantee By Itself |
 | --- | --- | --- |
-| **Completed checkpoint** | Một mốc state/input progress có thể recovery theo giao thức | Output sink ngoài đã commit |
-| **Savepoint** | Điểm lưu state có chủ đích cho migration/nâng cấp ở một số framework | Cùng retention/semantics với checkpoint tự động |
-| **Source ACK/commit** | Nguồn biết phần progress nào đã được xử lý theo contract | State của worker còn có thể restore |
-| **Sink commit** | Kết quả bên đích được ghi/hiển thị | Mọi partition của nguồn đã đủ |
-| **Job SUCCEEDED** | Phạm vi công việc hữu hạn và yêu cầu publish đã được xác minh | Một stream vô hạn đã kết thúc |
+| **Completed checkpoint** | Recoverable state/input progress cut per protocol | External sink outputs committed |
+| **Savepoint** | Intentional state snapshot for migrations/upgrades in some engines | Same retention/semantics as automatic checkpoints |
+| **Source ACK/commit** | Tells source which prefix finished per contract | Worker state remains restorable |
+| **Sink commit** | Target results persisted/visible | All source partitions finished |
+| **Job SUCCEEDED** | Finite scope and publication requirements verified | An unbounded stream ended |
 
-Ví dụ một streaming job có thể tạo **hàng nghìn checkpoint hoàn tất** nhưng vẫn đang nhận sự kiện liên tục. Không gắn `SUCCEEDED` cho toàn luồng chỉ vì checkpoint mới nhất được xác nhận.
+A streaming job can take **thousands of completed checkpoints** while still consuming events indefinitely. Never mark an entire stream `SUCCEEDED` just because the latest checkpoint confirmed.
 
-Trong batch, một checkpoint giúp **tiếp tục từ giữa job**, nhưng job chỉ được hoàn tất khi **manifest, quality, partial aggregates và sink commit** đáp ứng hợp đồng.
+In batch, checkpoints enable **mid-job resumption**, yet the job only completes when **manifests, quality gates, partial aggregates, and sink commits** satisfy the contract.
 
-## 8. Hợp đồng khôi phục minh họa cho hai partition
+## 8. Illustrative Two-Partition Recovery Contract
 
-Ta dùng một ví dụ **hữu hạn** có source snapshot bất biến. Các trường:
+We use a **finite** example with an immutable source snapshot. Fields:
 
 ~~~text
 SourceRecord(partitionId, offset, eventId, sku, amountVnd)
 ~~~
 
-Hợp đồng:
+Contract:
 
-1. `partitionId` thuộc `{P0,P1}`, offset trong từng partition **liên tiếp 0..3**; đây là giả định của source mô phỏng, không phải thuộc tính chung của mọi broker.
-2. `sku` chỉ nhận `BOOK` hoặc `PEN`; `amountVnd` phải **lớn hơn 0**, integer `long`, tổng dùng `Math.addExact`.
-3. `eventId` duy nhất **toàn job**; cùng ID/payload được xem duplicate dù nằm khác partition, cùng ID khác payload là **CONFLICT và fail-closed**.
-4. Mỗi bản ghi được phân loại `ACCEPTED`, `DUPLICATE` hoặc `INVALID`; invalid vẫn được **đếm/advance source prefix** theo chính sách bài, không im lặng bỏ.
-5. Một checkpoint phải chụp **đồng thời** `nextOffsets`, `totals`, `seenEventIds`, các counters và `rulesVersion/inputSnapshot`.
-6. Coordinator chỉ xác nhận checkpoint sau ACK của **`P0`,`P1`,`AGGREGATOR`** và sau một thao tác lưu completion marker mô phỏng.
-7. Không ACK source progress theo candidate **chưa confirmed**.
-8. Khi khôi phục, chọn checkpoint confirmed mới nhất hợp lệ, replay tới manifest cuối, đối soát theo SKU và công bố **snapshot** vào sink bằng `(jobId,reportVersion)`.
+1. `partitionId` is in `{P0,P1}`, with offsets per partition **contiguous 0..3**; this is an assumption of the simulated source, not a property of every broker.
+2. `sku` accepts only `BOOK` or `PEN`; `amountVnd` must be **> 0**, integer `long`, summed with `Math.addExact`.
+3. `eventId` is unique **job-wide**; identical ID/payload across partitions is `DUPLICATE`, while same ID with differing payload is **CONFLICT and fail-closed**.
+4. Each record classifies as `ACCEPTED`, `DUPLICATE`, or `INVALID`; invalids are **counted and advance the source prefix** per this lesson's policy rather than being silently ignored.
+5. A checkpoint must capture **simultaneously** `nextOffsets`, `totals`, `seenEventIds`, counters, and `rulesVersion/inputSnapshot`.
+6. The coordinator confirms a checkpoint only after ACKs from **`P0`, `P1`, and `AGGREGATOR`** and a simulated completion-marker write.
+7. Never ACK source progress from an **unconfirmed** candidate.
+8. On recovery, pick the latest valid confirmed checkpoint, replay to the final manifest, reconcile by SKU, and publish a **snapshot** to the sink keyed by `(jobId,reportVersion)`.
 
-### 8.1. Dữ liệu nguồn
+### 8.1. Source Data
 
-| Partition | Offset | Event ID | SKU | Amount (VND) | Kết quả theo hợp đồng |
+| Partition | Offset | Event ID | SKU | Amount (VND) | Contract Outcome |
 | --- | ---: | --- | --- | ---: | --- |
 | P0 | 0 | E-100 | BOOK | 120 | `ACCEPTED` |
 | P0 | 1 | E-101 | PEN | 40 | `ACCEPTED` |
 | P0 | 2 | E-102 | BOOK | 30 | `ACCEPTED` |
 | P0 | 3 | E-103 | PEN | 50 | `ACCEPTED` |
 | P1 | 0 | E-104 | PEN | 25 | `ACCEPTED` |
-| P1 | 1 | E-100 | BOOK | 120 | `DUPLICATE` xuyên partition |
+| P1 | 1 | E-100 | BOOK | 120 | Cross-partition `DUPLICATE` |
 | P1 | 2 | E-105 | PEN | −9 | `INVALID` |
 | P1 | 3 | E-106 | BOOK | 80 | `ACCEPTED` |
 
-Đáp án nguồn hoàn chỉnh:
+Complete source truth:
 
 \[
 8_{\mathrm{received}}=6_{\mathrm{accepted}}+
@@ -398,16 +398,16 @@ PEN=40+50+25=115\;\mathrm{VND}
 GrandTotal=345\;\mathrm{VND}
 \]
 
-### 8.2. Hai checkpoint và một crash
+### 8.2. Two Checkpoints and a Crash
 
-Lịch xử lý:
+Execution timeline:
 
 ~~~text
 P0 offset 0: E-100 BOOK+120
 P1 offset 0: E-104 PEN+25
 P0 offset 1: E-101 PEN+40
 
-C10 PREPARED → mọi operator ACK → C10 CONFIRMED
+C10 PREPARED → all operators ACK → C10 CONFIRMED
 C10 nextOffsets={P0:2,P1:1}
 C10 totals={BOOK:120,PEN:65}
 C10 received=3,accepted=3,duplicate=0,invalid=0
@@ -416,13 +416,13 @@ P0 offset 2: E-102 BOOK+30
 P1 offset 1: E-100 DUPLICATE
 P1 offset 2: E-105 INVALID
 
-C11 PREPARED → P0 ACK, AGGREGATOR ACK, P1 chưa ACK
-C11 PENDING (không được chọn)
+C11 PREPARED → P0 ACK, AGGREGATOR ACK, P1 un-ACKed
+C11 PENDING (must not be selected)
 
 CRASH!
 ~~~
 
-Trước crash, working state đã có:
+Before the crash, working state held:
 
 ~~~text
 nextOffsets={P0:3,P1:3}
@@ -430,7 +430,7 @@ totals={BOOK:150,PEN:65}
 received=6,accepted=4,duplicate=1,invalid=1
 ~~~
 
-Nhưng checkpoint gần nhất **được xác nhận** vẫn là C10. Sau khôi phục từ C10:
+Yet the latest **confirmed** checkpoint remains C10. After restoring C10:
 
 ~~~text
 nextOffsets={P0:2,P1:1}
@@ -438,16 +438,16 @@ totals={BOOK:120,PEN:65}
 received=3,accepted=3,duplicate=0,invalid=0
 ~~~
 
-### 8.3. Replay và checkpoint C12
+### 8.3. Replay and Checkpoint C12
 
-Sau restore:
+After restore:
 
 ~~~text
-P0 replay offsets 2,3
-P1 replay offsets 1,2,3
+P0 replays offsets 2,3
+P1 replays offsets 1,2,3
 ~~~
 
-Tập ID `E-100` trong C10 giúp nhận duplicate ở P1 offset 1. Sau khi xử lý hết các vị trí:
+`E-100` in C10's seen set detects the duplicate at P1 offset 1. After processing all remaining positions:
 
 ~~~text
 nextOffsets={P0:4,P1:4}
@@ -455,37 +455,37 @@ totals={BOOK:230,PEN:115}
 received=8,accepted=6,duplicate=1,invalid=1
 ~~~
 
-C12 được **xác nhận** và nguồn được ACK theo trạng thái an toàn. Chỉ sau đối soát đủ nguồn và snapshot, pipeline mới gửi report version 1 tới sink.
+C12 is **confirmed**, and the source ACKs safely. Only after full source and snapshot reconciliation does the pipeline publish report version 1 to the sink.
 
-### 8.4. Sink ACK bị mất
+### 8.4. Lost Sink ACK
 
 ~~~text
 publish run=sales-recovery-01/v1 → STORED
-ACK của lượt publish đầu tiên bị mất
-publish lại đúng nội dung       → REPLAY_IGNORED
+First publish ACK lost
+re-publish identical content    → REPLAY_IGNORED
 readback                        → BOOK=230, PEN=115, total=345
 ~~~
 
-Gửi lại **snapshot** cùng `(jobId,version)` phải không tạo bản đóng góp mới. Nếu cùng khóa version nhưng nội dung khác, đó là **CONFLICT**, không được tự chọn bản sau.
+Resending the **snapshot** with the same `(jobId,version)` creates no duplicate contribution. Same version key with differing content triggers **CONFLICT** rather than overwriting blindly.
 
-Trong mô phỏng, state và checkpoint/sink chỉ nằm trong RAM của chương trình Java để học cơ chế. **Chưa có bảo đảm durability hay transaction khi mất điện**, và source ACK mô phỏng không phải API broker thật.
+In this simulation, state, checkpoints, and sink reside purely in JVM RAM to teach mechanics. **There is no crash durability or power-loss transaction safety**, and simulated source ACKs are not real broker APIs.
 
-## 9. Java 17: chỉ restore checkpoint đã xác nhận
+## 9. Java 17: Restore Only Confirmed Checkpoints
 
-Ví dụ sau xây một pipeline tối giản với các thành phần:
+The example builds a minimal pipeline with:
 
-| Thành phần | Vai trò | Điều được mô phỏng |
+| Component | Role | What Is Simulated |
 | --- | --- | --- |
-| `State` | Cộng doanh thu, kiểm tra bản ghi, dedup xuyên partition | Working state trong RAM |
-| `Snapshot` | Bản sao bất biến của state và `nextOffsets` | Nội dung một checkpoint candidate |
-| `Catalog` | Nhận snapshot và ACK của các thành phần, tạo `CONFIRMED` | Coordinator + completion marker **trong RAM** |
-| `SourceAcks` | Chỉ cho ack các position thuộc snapshot đã xác nhận | Rào chắn source progress |
-| `InMemorySink` | Lưu báo cáo theo `(jobId,version)` | Upsert/idempotency trong RAM |
-| `main` | Mô phỏng C10, C11 pending, crash, replay, C12 và sink retry | Bài kiểm tra các bất biến |
+| `State` | Sums revenue, validates rows, dedups across partitions | In-memory working state |
+| `Snapshot` | Immutable copy of state and `nextOffsets` | Candidate checkpoint payload |
+| `Catalog` | Tracks snapshots and component ACKs, produces `CONFIRMED` | In-memory coordinator + completion marker |
+| `SourceAcks` | Permits acking only positions from confirmed snapshots | Source progress barrier |
+| `InMemorySink` | Stores reports keyed by `(jobId,version)` | In-memory upsert/idempotency |
+| `main` | Simulates C10, pending C11, crash, replay, C12, and sink retry | Invariant test suite |
 
-**Chương trình không tạo file Java trên đĩa trong STEP 4**; đoạn code là nội dung kiến thức để người học có thể tự lưu thành file riêng khi thực hành.
+**The program does not write Java files to disk in STEP 4**; the snippet is instructional content for learners to save and run locally.
 
-### 9.1. Mã nguồn hoàn chỉnh: `ConfirmedCheckpointRecoveryDemo.java`
+### 9.1. Complete Source Code: `ConfirmedCheckpointRecoveryDemo.java`
 
 ~~~java
 import java.util.*;
@@ -506,8 +506,8 @@ public class ConfirmedCheckpointRecoveryDemo {
         long duplicate, long invalid
     ) {
         Snapshot {
-            // Event la record chi gom String va long.
-            // Snapshot KHONG chia se mutable Map voi State.
+            // Event is a record of String and long only.
+            // Snapshot does NOT share mutable Maps with State.
             nextOffsets = Map.copyOf(nextOffsets);
             totals = Map.copyOf(totals);
             seenEventIds = Map.copyOf(seenEventIds);
@@ -581,8 +581,8 @@ public class ConfirmedCheckpointRecoveryDemo {
                 || event.amountVnd() <= 0L) {
                 long nextInvalid = Math.addExact(
                     invalid, 1L);
-                // Policy demo: invalid da duoc phan loai
-                // va dem, nen cho phep advance prefix.
+                // Demo policy: invalid was classified and
+                // counted, so prefix advancement is permitted.
                 invalid = nextInvalid;
                 received = nextReceived;
                 nextOffsets.put(partition, nextPosition);
@@ -592,8 +592,8 @@ public class ConfirmedCheckpointRecoveryDemo {
             Event old = seenEventIds.get(event.id());
             if (old != null) {
                 if (!old.equals(event)) {
-                    // Khong advance offset voi conflict:
-                    // phai cho nguon/quarantine quyet dinh.
+                    // Do not advance offset on conflict:
+                    // source/quarantine decision required.
                     throw new IllegalStateException(
                         "SAME_ID_PAYLOAD_CONFLICT");
                 }
@@ -611,7 +611,7 @@ public class ConfirmedCheckpointRecoveryDemo {
             long nextAccepted = Math.addExact(
                 accepted, 1L);
 
-            // Tinh truoc, mutate sau; don luong trong demo.
+            // Compute first, mutate after; single-threaded demo.
             totals.put(event.sku(), nextSkuTotal);
             seenEventIds.put(event.id(), event);
             accepted = nextAccepted;
@@ -685,8 +685,8 @@ public class ConfirmedCheckpointRecoveryDemo {
                     "CHECKPOINT_CONFIRMATION_OUT_OF_ORDER");
             }
 
-            // Production: marker nay phai DURABLE, co giao
-            // thuc consistent snapshot va state handles.
+            // Production: this marker must be DURABLE, with
+            // consistent snapshot and state-handle protocol.
             confirmed.put(generation, candidate);
         }
 
@@ -872,7 +872,7 @@ public class ConfirmedCheckpointRecoveryDemo {
                 + sorted(c10.nextOffsets())
                 + " totals=" + sorted(c10.totals()));
 
-        // Tiep tuc 3 delivery, C11 chi moi PREPARED.
+        // Process 3 more deliveries, C11 only PREPARED.
         apply(state, source, "P0", 2);
         apply(state, source, "P1", 1);
         apply(state, source, "P1", 2);
@@ -917,8 +917,8 @@ public class ConfirmedCheckpointRecoveryDemo {
                 + sorted(state.nextOffsets)
                 + " totals=" + sorted(state.totals));
 
-        // CRASH: working state vung nho se bi bo.
-        // Chon mốc CONFIRMED, KHONG chon C11.
+        // CRASH: in-memory working state is discarded.
+        // Pick CONFIRMED point, NOT C11.
         Snapshot chosen = catalog.latestConfirmed();
         if (chosen.generation() != 10
             || !chosen.jobId().equals(jobId)
@@ -939,7 +939,7 @@ public class ConfirmedCheckpointRecoveryDemo {
                 + sorted(state.nextOffsets)
                 + " totals=" + sorted(state.totals));
 
-        // Nhan ban ghi tu safe nextOffset cua TUNG partition.
+        // Consume records from EACH partition's safe nextOffset.
         for (String partition : List.of("P0", "P1")) {
             List<SourceRow> log = source.get(partition);
             int next = state.nextOffsets.get(partition);
@@ -953,7 +953,7 @@ public class ConfirmedCheckpointRecoveryDemo {
             Map.of("BOOK", 230L, "PEN", 115L),
             8L, 6L, 1L, 1L);
 
-        // Them kiem tra same-ID conflict, state phai giu nguyen.
+        // Also test same-ID conflict; state must remain intact.
         State conflictProbe = State.restore(c10);
         boolean eventConflictRejected = false;
         try {
@@ -993,7 +993,7 @@ public class ConfirmedCheckpointRecoveryDemo {
                 + sorted(c12.nextOffsets())
                 + " totals=" + sorted(c12.totals()));
 
-        // Oracle/source coverage cho batch huu han.
+        // Oracle/source coverage for finite batch.
         long expectedDeliveries = source.values().stream()
             .mapToLong(List::size)
             .sum();
@@ -1014,7 +1014,7 @@ public class ConfirmedCheckpointRecoveryDemo {
 
         InMemorySink sink = new InMemorySink();
         PublishResult first = sink.publish(report);
-        // Gia lap ACK lan publish dau bi that lac.
+        // Simulate lost ACK on initial publish.
         PublishResult retry = sink.publish(report);
 
         boolean reportConflictRejected = false;
@@ -1056,14 +1056,14 @@ public class ConfirmedCheckpointRecoveryDemo {
 }
 ~~~
 
-Biên dịch và chạy trong môi trường Java 17 trở lên:
+Compile and run in Java 17 or newer:
 
 ~~~bash
 javac ConfirmedCheckpointRecoveryDemo.java
 java ConfirmedCheckpointRecoveryDemo
 ~~~
 
-### 9.2. Đầu ra dự kiến
+### 9.2. Expected Output
 
 ~~~text
 C10_CONFIRMED next={P0=2, P1=1} totals={BOOK=120, PEN=65}
@@ -1081,116 +1081,116 @@ sinkReadback=PASS
 recovery=PASS
 ~~~
 
-### 9.3. Đối soát ba mốc trạng thái
+### 9.3. Reconciling Three State Points
 
-| Mốc | `nextOffsets` | `totals` | Nhánh phân loại | Có thể restore? |
+| Point | `nextOffsets` | `totals` | Classification Branch | Safe to Restore? |
 | --- | --- | --- | --- | --- |
-| **C10 confirmed** | `{P0:2,P1:1}` | `{BOOK:120,PEN:65}` | 3 accepted | **Có** |
-| **C11 staged** | `{P0:3,P1:3}` | `{BOOK:150,PEN:65}` | 4 accepted, 1 duplicate, 1 invalid | **Không** |
-| **Sau crash/restore** | `{P0:2,P1:1}` | `{BOOK:120,PEN:65}` | 3 accepted | **Có**, từ C10 |
-| **C12 confirmed** | `{P0:4,P1:4}` | `{BOOK:230,PEN:115}` | 6 accepted, 1 duplicate, 1 invalid | **Có** |
+| **C10 confirmed** | `{P0:2,P1:1}` | `{BOOK:120,PEN:65}` | 3 accepted | **Yes** |
+| **C11 staged** | `{P0:3,P1:3}` | `{BOOK:150,PEN:65}` | 4 accepted, 1 duplicate, 1 invalid | **No** |
+| **Post-crash/restore** | `{P0:2,P1:1}` | `{BOOK:120,PEN:65}` | 3 accepted | **Yes**, from C10 |
+| **C12 confirmed** | `{P0:4,P1:4}` | `{BOOK:230,PEN:115}` | 6 accepted, 1 duplicate, 1 invalid | **Yes** |
 
-Kết quả `C11_PENDING` không được chọn dù nội dung staged của nó **trông có vẻ hợp lý** và nguồn đã đọc qua sáu lần nhận. Không có completion marker và ACK của đủ thành phần, nên **không có bằng chứng khôi phục nhất quán** theo giao thức mô phỏng.
+`C11_PENDING` is rejected even though its staged values **look plausible** and the source had read past six deliveries. Without a completion marker and ACKs from all required components, there is **no consistent recovery proof** under the simulated protocol.
 
-### 9.4. Vì sao chương trình đặt `Catalog.confirm()` riêng?
+### 9.4. Why Does the Program Separate `Catalog.confirm()`?
 
-Nếu `prepare()` tự động tương đương `confirm()`, bất cứ worker nào ghi xong snapshot đều có thể vô tình công bố một điểm khôi phục chưa hoàn chỉnh.
+If `prepare()` automatically meant `confirm()`, any single worker finishing its snapshot could accidentally publish an incomplete recovery point.
 
-Ở đây:
+Here:
 
-- `Catalog.prepare` lưu **candidate**.
-- `Catalog.ack` ghi ACK của từng participant.
-- `Catalog.confirm` chỉ nhận candidate đã đủ `REQUIRED`.
-- `Catalog.latestConfirmed` chỉ nhìn kho **confirmed**, bỏ qua C11 còn staged.
-- `SourceAcks.advance` kiểm tra checkpoint có đúng trong kho confirmed trước khi tiến cursor.
+- `Catalog.prepare` stores the **candidate**.
+- `Catalog.ack` records each participant's ACK.
+- `Catalog.confirm` accepts only candidates holding all `REQUIRED` participants.
+- `Catalog.latestConfirmed` queries only the **confirmed** map, ignoring staged C11.
+- `SourceAcks.advance` verifies the checkpoint is confirmed before advancing cursors.
 
-Đây là **mô phỏng logic**, không phải giao thức đồng thuận bền vững: `Catalog` ở RAM, không chống được crash của chính coordinator. Trong production, completion marker và state artifacts cần được hệ thống checkpoint bảo vệ.
+This is a **logical simulation**, not a durable consensus protocol: `Catalog` resides in RAM and would not survive a coordinator crash. In production, completion markers and state artifacts must be durably persisted by the checkpointing backend.
 
-### 9.5. Vì sao snapshot phải chụp `seenEventIds`?
+### 9.5. Why Must Snapshots Capture `seenEventIds`?
 
-Sau C10, E-100 đã được cộng vào `BOOK=120` từ P0 offset 0. Khi replay suffix P1 offset 1, E-100 xuất hiện lần nữa với cùng payload.
+Before C10, E-100 contributed `BOOK=120` from P0 offset 0. When replaying P1's suffix at offset 1, E-100 reappears with the exact same payload.
 
-Nếu khôi phục `totals` nhưng **không khôi phục `seenEventIds`**, xử lý E-100 như event mới sẽ cộng thêm 120 và có thể ra **BOOK=350** thay vì **230** sau khi đủ nguồn.
+If you restore `totals` yet **forget `seenEventIds`**, E-100 gets treated as new, adding another 120 and producing **BOOK=350** instead of **230** at the end.
 
-Đó là lỗi *state rollback không đầy đủ*: một phần trạng thái ở generation C10, phần dedup lại bị đặt về rỗng.
+That is an *incomplete state rollback* bug: aggregates stay at generation C10 while dedup state resets to empty.
 
-### 9.6. Vì sao không ACK nguồn theo C11?
+### 9.6. Why Not ACK the Source Using C11?
 
-Nếu ack source `P0:3,P1:3` từ C11 mà crash trước khi xác nhận checkpoint, sau restart nguồn có thể không phát lại phần dữ liệu từ C10 tới vị trí đó, trong khi state của C11 **không được bảo đảm tồn tại**. Kết quả có thể thiếu đóng góp từ P0 offset 2 hoặc cách phân loại duplicate/invalid của P1.
+If you ACK `P0:3,P1:3` from C11 and crash before checkpoint confirmation, restarts may find the source no longer redelivers offsets between C10 and C11 while C11's state **is not guaranteed to exist**. Contributions from P0 offset 2 or duplicate/invalid classifications on P1 would be lost.
 
-Vì vậy, `earlySourceAckRejected=true` là một **kiểm thử quan trọng**: chứng minh code không cho candidate chưa confirmed làm tiến độ nguồn an toàn.
+Thus `earlySourceAckRejected=true` is a **critical test**: proving the code blocks unconfirmed candidates from advancing source progress.
 
-### 9.7. Giới hạn kỹ thuật cần ghi nhớ
+### 9.7. Technical Limitations to Keep in Mind
 
-1. **Không có durability:** `Catalog`, `SourceAcks` và `InMemorySink` dùng `Map` trong RAM, mất điện sẽ xóa dữ liệu. Crash chỉ mô phỏng bằng cách thay `State`.
-2. **Không có transaction thật:** các lời gọi `confirm`, `advance`, `publish` chưa được bao trong một giao thức phân tán; production cần xử lý crash giữa chúng.
-3. **Một luồng xử lý:** `State`, `Catalog` và sink không an toàn nếu nhiều thread cùng ghi; muốn scale phải có state owner/lock/barrier/transaction phù hợp.
-4. **Offset liên tiếp:** `SourceRow` được giả định có offset bằng index trong list. Broker khác có thể có gap/compaction/resume token.
-5. **Không có TTL dedup:** `seenEventIds` giữ toàn job hữu hạn; streaming vô hạn cần backend và horizon replay hợp lệ.
-6. **Invalid chỉ được đếm:** sản xuất có thể bắt buộc quarantine bền vững và audit trước khi advance progress.
-7. **Không có window/join state thật:** bài phân tích chúng theo khái niệm nhưng demo chỉ có sum theo SKU.
-8. **Không đọc checkpoint từ disk/obj store:** `latestConfirmed` chưa kiểm checksum, khả năng restore source hoặc compatibility ngoài metadata chuỗi trong `main`.
-9. **Không có broker ACK/network timeout thật:** `SourceAcks` chỉ chặn một lần cập nhật map, còn `sink.publish` chỉ so equality.
-10. **Một source snapshot bất biến:** ví dụ không xử lý source schema migration, rebalance, late events hay sink side effects ngoài phạm vi report.
+1. **No durability:** `Catalog`, `SourceAcks`, and `InMemorySink` use in-memory `Map`s wiped on power loss. Crashes are simulated merely by replacing `State`.
+2. **No real transactions:** `confirm`, `advance`, and `publish` are not wrapped in a distributed protocol; production must handle crashes between them.
+3. **Single-threaded:** `State`, `Catalog`, and sink are unsafe under concurrent writers; scaling requires proper state owners/locks/barriers/transactions.
+4. **Contiguous offsets:** `SourceRow` assumes offsets match list indices. Real brokers may have gaps/compaction/resume tokens.
+5. **No dedup TTL:** `seenEventIds` retains the entire finite job; unbounded streaming requires backed storage and valid replay horizons.
+6. **Invalids only counted:** production may mandate durable quarantine and audits before advancing progress.
+7. **No real window/join state:** discussed conceptually, yet the demo only sums by SKU.
+8. **No disk/object-store reads:** `latestConfirmed` checks no checksums, source replayability, or compatibility beyond string metadata in `main`.
+9. **No real broker ACKs/network timeouts:** `SourceAcks` only guards an in-memory map update, and `sink.publish` checks equality.
+10. **Single immutable source snapshot:** excludes schema migration, rebalances, late events, or external side effects beyond report publication.
 
-**Phân biệt rạch ròi:** Code chứng minh cách tổ chức mô phỏng các bất biến; **chưa chứng minh** một deployment thực có end-to-end exactly-once.
+**Draw a sharp line:** the code demonstrates invariant-preserving structure; it **does not prove** a real deployment has end-to-end exactly-once.
 
-## 10. Khôi phục thất bại giữa chừng thì làm gì?
+## 10. What If Recovery Fails Mid-Way?
 
-Không thể giả định một lần restore luôn hoàn thành. Một checkpoint có thể có nhiều state handles, dữ liệu phục hồi hàng gigabyte, hàng triệu khóa và nhiều partition.
+Never assume a restore always runs to completion. A checkpoint can hold numerous state handles, gigabytes of data, millions of keys, and many partitions.
 
-### 10.1. Restore phải có ranh giới commit riêng
+### 10.1. Restores Need Their Own Commit Boundary
 
-Giả sử khôi phục C10:
-
-~~~text
-1. Đọc metadata C10
-2. Khôi phục state của partition P0
-3. Khôi phục 30% state của partition P1
-4. Worker crash lần nữa
-~~~
-
-Sau restart tiếp theo, **không được dùng mảnh state P0 vừa khôi phục của lần cũ và mảnh P1 mới tải để tự tạo một C10 hoàn chỉnh** nếu không có giao thức chụp/phục hồi xác nhận tính nhất quán.
-
-Một thiết kế an toàn thường:
-
-1. Chọn thế hệ checkpoint đã xác nhận.
-2. Tạo vùng state/namespace/restore attempt **riêng**.
-3. Tải đủ dữ liệu, validate checksum và metadata.
-4. Khôi phục timers/pending/dedup/offset/owner mapping.
-5. Chỉ sau khi **tất cả thành phần sẵn sàng** mới bật xử lý nguồn và công bố owner mới.
-6. Nếu restore fail, bỏ vùng state chưa hoàn tất, retry theo budget từ mốc đã xác nhận.
-
-Các framework có thể dùng cơ chế nội bộ khác, nhưng cùng một nguyên tắc: **partial restore không trở thành checkpoint mới bằng cách suy đoán**.
-
-### 10.2. Recovery có thể lặp đi lặp lại
-
-Một worker có thể crash trong lúc replay sau C10. Khi đó:
-
-- Nếu chưa có checkpoint mới hoàn tất, vẫn có thể restore lại **C10**.
-- Nếu C12 đã hoàn tất và usable, lần sau có thể chọn **C12**, phù hợp retention/compatibility.
-- Nếu sink đã nhận report từ lần replay trước, các lần publish lại phải **idempotent**.
-- Nếu source không còn giữ dữ liệu sau mốc C10, phải **BLOCK hoặc phục hồi từ nguồn canonical khác**; không thể làm như mọi sự kiện còn tồn tại.
-
-Điểm khôi phục được xác nhận là **mốc tham chiếu ổn định**, không phải cam kết rằng recovery chỉ chạy đúng một lần.
-
-### 10.3. Fencing owner cũ
-
-Trong phân tán, một worker bị mất heartbeat có thể vẫn đang chạy trong lúc coordinator khởi động owner mới. Hai worker cùng ghi sink cho một khóa là nguy cơ:
+Suppose restoring C10:
 
 ~~~text
-Owner cũ epoch=5: xử lý A version 100
-Owner mới epoch=6: restore C10 và tiến A version 101
-Owner cũ tỉnh lại: gửi snapshot A version 100
+1. Read C10 metadata
+2. Restore partition P0 state
+3. Restore 30% of partition P1 state
+4. Worker crashes again
 ~~~
 
-Nếu sink chỉ nhận “last request wins”, snapshot version 100 có thể ghi đè 101. Có thể dùng **lease/epoch/fencing token**, cùng kiểm tra version của output để từ chối owner lỗi thời. `status=RECOVERING` của coordinator **không tự dừng** network request đang bay từ owner cũ.
+On the next restart, **never stitch together P0's half-loaded state from the failed restore with a fresh load of P1** as a complete C10 without an integrity-verified restore protocol.
 
-## 11. Source ACK, checkpoint confirmation và sink commit
+A safe design typically:
 
-### 11.1. Một thứ tự khôi phục khả thi
+1. Selects the confirmed checkpoint generation.
+2. Allocates a **dedicated** state/namespace/restore attempt area.
+3. Loads all state, validating checksums and metadata.
+4. Restores timers/pending/dedup/offsets/owner mappings.
+5. Only once **every component is ready**, enables source intake and announces the new owner.
+6. If restore fails, discards the incomplete attempt and retries within budget from the confirmed checkpoint.
 
-Mô hình logic cho công việc stateful:
+Engines differ internally, yet share one rule: **a partial restore never becomes a valid checkpoint by guesswork**.
+
+### 10.2. Recovery Can Repeat Multiple Times
+
+A worker may crash again while replaying after C10. Then:
+
+- If no newer checkpoint confirmed yet, restore **C10** again.
+- Once C12 completes and is usable, future crashes can pick **C12** per retention/compatibility.
+- If the sink already stored the report from an earlier replay, subsequent publishes must be **idempotent**.
+- If the source no longer retains data past C10, **BLOCK or recover from another canonical source**; never pretend missing events still exist.
+
+A confirmed recovery point is a **stable reference cut**, not a promise that recovery runs only once.
+
+### 10.3. Fencing Old Owners
+
+In distributed runs, a worker missing heartbeats may still be alive while the coordinator starts a new owner. Two workers writing the sink for the same key is dangerous:
+
+~~~text
+Old owner epoch=5: computes A version 100
+New owner epoch=6: restores C10 and advances A version 101
+Old owner wakes up: sends snapshot A version 100
+~~~
+
+If the sink simply applies "last request wins", stale version 100 overwrites 101. Enforce **leases/epochs/fencing tokens** plus monotonic output version checks to reject stale owners. Setting coordinator `status=RECOVERING` **does not automatically halt** in-flight network requests from an old owner.
+
+## 11. Source ACK, Checkpoint Confirmation, and Sink Commit
+
+### 11.1. One Viable Recovery Sequence
+
+Logical sequence for stateful processing:
 
 ~~~mermaid
 sequenceDiagram
@@ -1198,248 +1198,248 @@ sequenceDiagram
     participant W as Workers
     participant CP as Checkpoint coordinator
     participant Sink as Idempotent sink
-    Src->>W: Records theo offset
+    Src->>W: Records by offset
     W->>W: Dedup/aggregate/window state
     CP->>W: Trigger C12
     W-->>CP: State handles + positions + ACKs
     CP->>CP: Durable completion marker C12
     CP-->>W: C12 CONFIRMED
-    W->>Src: Commit source progress (theo protocol)
+    W->>Src: Commit source progress (per protocol)
     W->>Sink: Publish versioned snapshot
     Sink-->>W: Stored / replay ignored
-    W->>Sink: Readback nếu ACK không rõ
+    W->>Sink: Readback if ACK unknown
 ~~~
 
-**Đây là sơ đồ khái niệm.** Một số engine thực hiện sink prepare/commit **đồng bộ với checkpoint** theo thứ tự khác; có hệ giữ source offsets trong checkpoint mà không thực hiện một ACK riêng như sơ đồ. Không cố chuyển sơ đồ thành thứ tự API cho mọi hệ thống.
+**This is a conceptual diagram.** Some engines prepare/commit sink outputs **synchronously with checkpoints** in another order; others track source offsets inside checkpoints without a separate source ACK step. Do not turn this diagram into a rigid API call order for every system.
 
-### 11.2. Tại sao không ACK trước khi checkpoint hoàn tất?
+### 11.2. Why Not ACK Before Checkpoint Completes?
 
-Nếu ACK khiến nguồn xóa hoặc không cho replay prefix, một `C11` chưa được xác nhận không bảo vệ state đã tính trong prefix ấy.
+If ACKing allows the source to delete or refuse replaying a prefix, an unconfirmed `C11` does not protect state computed in that prefix:
 
 ~~~text
 Working cursor P1=3
-C11 chưa confirmed
+C11 unconfirmed
 Source ACK P1=3
-Crash → restore C10 với P1=1
-Source không còn replay được P1 offsets 1,2
+Crash → restore C10 with P1=1
+Source can no longer replay P1 offsets 1,2
 ~~~
 
-Kết quả có thể thiếu thông tin khử trùng lặp, phân loại invalid hoặc bản ghi hợp lệ. Thiết kế phải biết **source còn khả năng replay đến đâu** chứ không chỉ biết worker đã thấy vị trí nào.
+Deduplication info, invalid classifications, or valid records may vanish. Designs must know **how far back the source remains replayable**, not just which position a worker saw.
 
-### 11.3. ACK nguồn thành công không có nghĩa sink thành công
+### 11.3. Source ACK Success Does Not Mean Sink Success
 
-Ngay cả khi C12 confirmed và source ACK an toàn, nếu sink đang `PUBLISHING` nhưng chưa commit, hệ thống không được ghi `SUCCEEDED`. Checkpoint state có thể giúp **phát lại snapshot report** mà không cần đọc lại toàn nguồn, nhưng phải có transaction/idempotency phù hợp.
+Even when C12 confirms and source ACKs succeed, if the sink sits in `PUBLISHING` uncommitted, the job must not report `SUCCEEDED`. Checkpoint state lets you **re-publish the report snapshot** without re-reading the entire source, provided proper transactions/idempotency exist.
 
-### 11.4. Phân biệt sink snapshot và sink delta
+### 11.4. Distinguishing Sink Snapshots from Sink Deltas
 
-Với báo cáo:
+For a report snapshot:
 
 ~~~text
 SNAPSHOT run=sales-recovery-01, version=1
 BOOK=230, PEN=115
 ~~~
 
-Gửi lại **cùng snapshot** nên trả idempotent success. Ngược lại:
+Resending the **same snapshot** returns idempotent success. Conversely:
 
 ~~~text
 DELTA event=E-106, BOOK += 80
 ~~~
 
-Nếu sink cộng delta hai lần vì ACK thất lạc, kết quả bị nhân đôi. Dùng **idempotency key theo sự kiện hoặc transaction** nếu phải ghi delta; không dùng `(jobId,version)` cho tất cả các delta khác nhau trong một job nếu nó khiến các delta hợp lệ bị coi là một bản trùng.
+If the sink adds the delta twice due to a lost ACK, totals double. Use **per-event idempotency keys or transactions** for deltas; never key all distinct deltas in a job by `(jobId,version)` or valid deltas get misclassified as duplicates.
 
-### 11.5. Exactly-once phải có phạm vi
+### 11.5. Exactly-Once Requires an Explicit Scope
 
-| Phạm vi được tuyên bố | Cần chứng minh |
+| Claimed Scope | Must Prove |
 | --- | --- |
-| Một phép fold trong bộ nhớ | Không áp dụng cùng sự kiện logic hai lần trong state hiện hành |
-| Checkpoint/replay của state | State và positions khôi phục nhất quán, dedup theo horizon |
-| State + source ACK | Không ACK prefix chưa có cách khôi phục |
-| State + external sink | Side effect có transaction/idempotency hoặc commit protocol |
-| End-to-end job | Manifest nguồn đủ, error policy, checkpoint, sink và terminal status được xác minh |
+| In-memory fold | Never applies the same logical event twice within current state |
+| State checkpoint/replay | State and positions restore consistently, dedup covers horizon |
+| State + source ACK | Never ACKs a prefix lacking recovery |
+| State + external sink | Side effects have transactions/idempotency or commit protocols |
+| End-to-end job | Source manifest complete, error policy, checkpoints, sink, and terminal status verified |
 
-Không gọi “exactly-once end-to-end” chỉ vì broker phát lại được và engine có checkpoint. Tính đúng của report còn phụ thuộc **ID, rules, lỗi nguồn, late events, source coverage, sink semantics** và sự nhất quán của các bước.
+Never claim "end-to-end exactly-once" simply because the broker replays and the engine checkpoints. Report accuracy still depends on **IDs, rules, source errors, late events, source coverage, sink semantics**, and end-to-end consistency.
 
-## 12. Checkpoint với event time, window và join
+## 12. Checkpoints with Event Time, Windows, and Joins
 
-### 12.1. Một window có nhiều vòng đời
+### 12.1. Windows Have Multi-Stage Lifecycles
 
-Với tumbling window `[10:00,10:05)`, cho allowed lateness 2 phút:
+For tumbling window `[10:00,10:05)` with 2-minute allowed lateness:
 
 ~~~text
-Watermark 10:05 → phát ON_TIME
-Watermark 10:06 → vẫn chấp nhận late event hợp lệ
-Watermark 10:07 → FINAL theo chính sách minh họa
-Watermark 10:08 → có thể cleanup nếu retention/commit cho phép
+Watermark 10:05 → emit ON_TIME
+Watermark 10:06 → still accepts valid late events
+Watermark 10:07 → FINAL per illustrative policy
+Watermark 10:08 → eligible for cleanup if retention/commit allow
 ~~~
 
-Một checkpoint ở **watermark 10:06** có thể cần giữ:
+A checkpoint at **watermark 10:06** may need to retain:
 
-- Tổng theo `(key,window)`, count, min/max...
-- Dấu `ON_TIME` đã phát.
-- Phiên bản snapshot output đã công bố.
-- Dedup của những event đã được tính.
+- Per-`(key,window)` sums, counts, min/max...
+- Whether `ON_TIME` already emitted.
+- Published output snapshot version.
+- Dedup state of counted events.
 - Watermark/timer metadata.
-- Pending/retraction hoặc sửa số liệu do late event.
+- Pending updates/retractions from late events.
 
-Restore **chỉ tổng số** mà không restore timer và output version có thể phát một bản ON_TIME lần hai rồi bị downstream cộng như delta, hoặc chốt window không đúng lúc.
+Restoring **only the sum** without timers and output versions can emit a second `ON_TIME` that downstream sums as a delta, or finalize windows at the wrong time.
 
-### 12.2. Watermark không phải offset
+### 12.2. Watermarks Are Not Offsets
 
-`watermark=10:06` nói về **tiến độ event time theo hợp đồng engine**, còn `P0.nextOffset=500` nói về vị trí log đã checkpoint.
+`watermark=10:06` tracks **event-time progress per engine contract**, whereas `P0.nextOffset=500` tracks checkpointed log position.
 
-Hai dữ kiện cần phối hợp nhưng **không thể thay thế nhau**. Nếu khôi phục watermark mới nhưng positions cũ, nhiều event timestamp cũ có thể bị đánh `TOO_LATE` trong khi trước crash chúng chưa được xử lý an toàn.
+Both must stay aligned and **cannot substitute for each other**. Restoring a newer watermark alongside older offsets marks valid replayed events `TOO_LATE` even though they were never safely processed before the crash.
 
-### 12.3. State của join hai nguồn
+### 12.3. Two-Source Join State
 
-Giả sử:
+Suppose:
 
 ~~~text
 Stream A: PaymentReceived(orderId=O-01)
 Stream B: OrderCreated(orderId=O-01)
 ~~~
 
-`PaymentReceived` có thể đã đọc, được lưu vào **pending join** nhưng chưa có order để kết hợp. Nếu checkpoint source A đã tiến nhưng không lưu pending state, recovery có thể **mất payment khỏi kết quả join**.
+`PaymentReceived` may have been read into **pending join state** awaiting its matching order. If source A's checkpoint advances without persisting pending join state, recovery **drops the payment from join outputs**.
 
-Checkpoint cần bao gồm trạng thái chờ từ cả hai nguồn và tiến độ `nextOffset` tương ứng, hoặc có cơ chế replay an toàn. Lỗi một nguồn chậm không phải lý do để đồng nhất offset của hai nguồn.
+Checkpoints must capture pending state from both streams alongside their respective `nextOffset` cursors, or support safe replay. One slow source is no excuse to equate offsets across independent sources.
 
-### 12.4. Session và window cleanup
+### 12.4. Sessions and Window Cleanup
 
-Với session windows, một late event có thể làm hai session **merge**; timer cleanup cho session cũ phải được quản lý theo cơ chế engine. Restore từ checkpoint cần biết **session nào còn khả năng thay đổi**, timer nào đã đăng ký và output nào cần retract/update.
+In session windows, a late event can **merge** two sessions; cleanup timers for old sessions must follow engine lifecycle rules. Restoring from a checkpoint must know **which sessions remain mutable**, which timers are registered, and which outputs need retractions/updates.
 
-Không tự đặt state TTL theo **thời điểm crash hoặc restart** nếu điều đó làm thay đổi allowed-lateness contract. Một lần restart không nên tự kéo dài thời gian chấp nhận late event của tất cả window.
+Never base state TTL on **crash or restart wall-clock time** if doing so alters the allowed-lateness contract. Restarting should not silently extend late-event acceptance across every window.
 
-## 13. Batch, micro-batch và streaming chọn mốc khôi phục khác nhau
+## 13. Batch, Micro-Batch, and Streaming Choose Different Recovery Points
 
-| Khía cạnh | Batch hữu hạn | Micro-batch | Streaming liên tục |
+| Aspect | Finite Batch | Micro-Batch | Continuous Streaming |
 | --- | --- | --- | --- |
-| **Đầu vào** | File/snapshot/range manifest | Offset range theo epoch | Log/stream liên tục |
-| **Checkpoint** | Giữa stage hoặc sau nhóm task | State và epoch progress | Barrier/state backend định kỳ |
-| **Restore** | Từ checkpoint hoàn tất hoặc rerun job | Khôi phục epoch committed trước | Từ checkpoint usable gần nhất |
-| **Replay** | Rerun range/task chưa commit | Rerun epoch chưa an toàn | Reconsume từ cursor khôi phục |
-| **Fan-in** | Chờ tất cả task logic của manifest | Chờ mọi partition của epoch | Theo checkpoint/watermark/chặng |
-| **Output** | File/report versioned/atomic publish | Sink theo epoch idempotent | Transaction/upsert/delta có semantics |
-| **Đích cuối** | `SUCCEEDED` sau nguồn đủ và sink commit | Epoch succeeded từng đợt | Luồng không có final toàn cục tự nhiên |
-| **Lỗi đặc biệt** | Partial attempt/straggler | Duplicate epoch output | Window state/timer/dedup lâu dài |
+| **Input** | File/snapshot/range manifest | Offset ranges per epoch | Continuous log/stream |
+| **Checkpoint** | Between stages or task groups | State and epoch progress | Periodic barriers/state backends |
+| **Restore** | From completed checkpoint or job rerun | Restore prior committed epoch | From latest usable checkpoint |
+| **Replay** | Rerun uncommitted ranges/tasks | Rerun unsafe epoch | Reconsume from recovery cursor |
+| **Fan-in** | Wait for all logical tasks in manifest | Wait for all partitions in epoch | Per checkpoint/watermark/stage |
+| **Output** | Versioned/atomic file/report publish | Idempotent per-epoch sink | Transactions/upserts/deltas with semantics |
+| **End state** | `SUCCEEDED` after full source + sink commit | Per-epoch succeeded | No natural global final for unbounded stream |
+| **Special risks** | Partial attempts/stragglers | Duplicate epoch output | Long-lived window state/timers/dedup |
 
-### 13.1. Batch: có thể rerun toàn bộ từ nguồn
+### 13.1. Batch: Whole-Job Rerun from Source
 
-Nếu nguồn hữu hạn và immutable, thay vì duy trì checkpoint trung gian, hệ có thể **rerun toàn job** rồi atomically replace report version. Chi phí là phải tính lại từ đầu, nhưng giao thức có thể đơn giản hơn.
+If inputs are finite and immutable, instead of maintaining mid-job checkpoints, a job may **rerun from scratch** and atomically swap report versions. Recomputing costs more compute, yet protocols stay simpler.
 
-Rerun an toàn cần:
+Safe reruns require:
 
-- Manifest/snapshot nguồn không thay đổi.
-- Rules/schema version đã chốt.
-- Phân loại invalid/duplicate nhất quán.
-- Sink không append report lần mới lên report cũ một cách làm tăng kết quả.
-- Chỉ publish khi **đủ task/partition**, không nhầm task attempt với task logic.
+- Unchanged source manifest/snapshot.
+- Pinned rules/schema versions.
+- Consistent invalid/duplicate classification.
+- Sink never appends new reports atop old ones additively.
+- Publishing only when **all tasks/partitions finish**, never confusing task attempts with logical tasks.
 
-### 13.2. Micro-batch: epoch chưa commit cần được xử lý lại
+### 13.2. Micro-Batch: Uncommitted Epochs Must Re-Execute
 
 ~~~text
 epoch 40: COMPLETED, output version 40
-epoch 41: state đã tính, checkpoint/output chưa COMMITTED
+epoch 41: state computed, checkpoint/output NOT COMMITTED
 CRASH
 restore epoch 40
-replay input của epoch 41
-commit output epoch 41 một cách idempotent
+replay epoch 41 input
+commit epoch 41 output idempotently
 ~~~
 
-Không được nhảy từ 40 sang 42 chỉ vì input offset của 42 đã được fetched. Nếu hệ có output 41 ở sink nhưng commit marker bị mất, phải **đối soát theo epoch/version** trước khi ghi lại.
+Never jump from 40 to 42 just because epoch 42's input offsets were fetched. If epoch 41 output exists at the sink while its commit marker was lost, **reconcile by epoch/version** before writing again.
 
-### 13.3. Streaming: checkpoint hoàn tất nhưng job tiếp tục
+### 13.3. Streaming: Checkpoints Confirm While the Job Keeps Running
 
-Một job event stream có thể có C100, C101, C102 đã hoàn tất và tiếp tục chạy nhiều năm. Recovery từ C102 chỉ đưa nó trở lại **một mốc xử lý**, không chứng minh đã xử lý hết mọi nguồn hoặc mọi cửa sổ.
+An event-stream job can have C100, C101, and C102 completed and keep running for years. Recovering from C102 merely returns to **a consistent processing point**, not proof that all sources or windows finished.
 
-Để quan sát completeness theo window, cần watermark/lateness/finalization riêng; để xem còn bao nhiêu dữ liệu chưa xử lý, cần source lag/positions theo partition. **Đừng dùng checkpoint ID lớn làm bằng chứng rằng báo cáo đã bắt kịp toàn nguồn.**
+Track window completeness via watermarks/lateness/finalization, and remaining unconsumed data via per-partition source lag/positions. **Never treat high checkpoint IDs as proof that reports caught up with all sources.**
 
-## 14. Checkpoint và điều tiết tải khi recovery
+## 14. Checkpoints and Load Control During Recovery
 
-### 14.1. Chi phí phải được tính trước
+### 14.1. Account for Recovery Costs Up Front
 
-Recovery có thể đồng thời gây:
+Recovery can simultaneously trigger:
 
-- Đọc state snapshot lớn từ object store.
-- Giải nén/deserialization, nạp index và timer.
-- Replay hàng triệu sự kiện từ broker.
-- Phát lại request tới DB/sink hoặc rehydrate cache.
-- Dồn tải vào một vài hot partitions.
-- Đồng bộ và checkpoint lại khi đã bắt kịp.
+- Reading large state snapshots from object storage.
+- Decompressing/deserializing and rebuilding indices and timers.
+- Replaying millions of events from brokers.
+- Re-sending requests to DBs/sinks or rehydrating caches.
+- Concentrating load onto a few hot partitions.
+- Barrier alignment and re-checkpointing once caught up.
 
-Nếu toàn bộ worker restart rồi cùng replay **tối đa tốc độ**, hệ thống downstream có thể lại quá tải, khiến recovery lặp đi lặp lại.
+If all workers restart and replay at **full throttle**, downstream systems overload again, trapping the system in a crash-recovery loop.
 
-### 14.2. Recovery backpressure
+### 14.2. Recovery Backpressure
 
-Một chiến lược có thể gồm:
+A recovery strategy can include:
 
-1. Giới hạn worker/concurrency trong lúc restore.
-2. Áp dụng rate limit vào source replay nếu broker hỗ trợ.
-3. Giới hạn `in-flight`, queue bytes và số request sink.
-4. Chờ checkpoint/commit hợp lệ trước khi ACK tiến độ mới.
-5. Theo dõi gap/backlog, hot key và retry storm.
-6. Sau khi bắt kịp và đối soát, tăng dần tới tốc độ xử lý bình thường.
+1. Capping worker/concurrency levels during restore.
+2. Rate-limiting source replay if supported by the broker.
+3. Bounding `in-flight` items, queue bytes, and sink requests.
+4. Awaiting valid checkpoints/commits before ACKing new progress.
+5. Monitoring gaps/backlogs, hot keys, and retry storms.
+6. Gradually ramping up to normal throughput once caught up and reconciled.
 
-**Backpressure phải bảo vệ tính đúng:** không xóa state chưa checkpoint hoặc đánh dấu source offset đã xử lý chỉ để giảm hàng đợi.
+**Backpressure must preserve correctness:** never evict uncheckpointed state or mark source offsets processed just to shrink queues.
 
-### 14.3. Khoảng checkpoint và chi phí replay
+### 14.3. Checkpoint Interval vs. Replay Cost
 
-| Checkpoint thường xuyên | Checkpoint thưa |
+| Frequent Checkpoints | Infrequent Checkpoints |
 | --- | --- |
-| Tốn CPU, I/O, network và storage thường xuyên hơn | Ít overhead checkpoint trong quá trình chạy |
-| Recovery thường replay ít hơn | Có thể cần replay nguồn dài hơn |
-| Cần dọn checkpoint cũ an toàn | Phụ thuộc retention nguồn lâu hơn |
-| Có thể tạo backpressure tại barrier | Recovery time và áp lực downstream có thể cao |
+| Higher ongoing CPU, I/O, network, and storage overhead | Lower steady-state checkpoint overhead |
+| Shorter replays on recovery | Longer source replays on recovery |
+| Requires safe cleanup of older checkpoints | Demands longer source log retention |
+| May introduce backpressure at barriers | Longer recovery time and higher downstream replay burst |
 
-Không có “checkpoint cứ mỗi 5 giây” là tối ưu mặc định. Cần đo **state size, snapshot duration, throughput, RPO/RTO, nguồn retention, sink limits và thời gian khôi phục thực tế**.
+There is no universal "checkpoint every 5 seconds" rule. Measure **state size, snapshot duration, throughput, RPO/RTO, source retention, sink limits, and real recovery time**.
 
-### 14.4. Retention của checkpoint
+### 14.4. Checkpoint Retention
 
-Giữ duy nhất một checkpoint mới nhất dễ gây rủi ro nếu nó **được xác nhận nhưng artifact lỗi**. Giữ nhiều thế hệ có thể hỗ trợ fallback, nhưng:
+Keeping only the single latest checkpoint is risky if it **confirmed yet holds corrupted artifacts**. Retaining multiple generations enables fallback, provided you watch out for:
 
-- Chúng có thể chia sẻ base snapshot/incremental artifacts; dọn sai có thể làm hỏng nhiều thế hệ.
-- Checkpoint cũ hơn có thể **không còn replay được từ nguồn** do log retention.
-- Rules/schema/topology mới có thể không tương thích với checkpoint quá cũ.
-- Retention cũng chịu chi phí lưu trữ và quyền truy cập.
+- Shared base snapshots/incremental files: sloppy cleanup can break multiple generations.
+- Older checkpoints becoming **unreplayable from source** due to log retention expiry.
+- New rules/schemas/topologies turning older checkpoints incompatible.
+- Storage cost and access-control policies.
 
-**Chính sách giữ checkpoint và chính sách giữ source log cần được thiết kế cùng nhau**, không xem là hai cấu hình độc lập.
+**Design checkpoint retention and source log retention together**, not as two unrelated settings.
 
-## 15. Ma trận kiểm thử trước khi tin vào recovery
+## 15. Test Matrix Before Trusting Recovery
 
-Chạy một job bình thường không lỗi đến `SUCCEEDED` **không chứng minh** quy trình recovery đúng. Cần chủ ý gây lỗi tại những điểm mà state, source progress và sink có thể lệch nhau.
+A job running cleanly to `SUCCEEDED` **proves nothing** about recovery. Intentionally inject failures where state, source progress, and sink can diverge.
 
-### 15.1. Kiểm thử chọn checkpoint
+### 15.1. Checkpoint Selection Tests
 
-| Tình huống | Dữ liệu của coordinator | Phản ứng đúng |
+| Situation | Coordinator State | Right Reaction |
 | --- | --- | --- |
-| C10 confirmed, C11 chỉ prepared | Chưa đủ ACK/marker C11 | Chọn C10 |
-| C11 có ACK P0 và AGGREGATOR, thiếu P1 | 2/3 ACK | Không confirm C11 |
-| C11 đã nhận mọi ACK nhưng chưa commit marker | Trạng thái completion chưa bền vững | Không tự chọn C11 |
-| C11 confirmed nhưng thiếu artifact P1 | Không usable | Fallback mốc usable có thể replay hoặc BLOCK |
-| C11 confirmed nhưng serializer mới không tương thích | Metadata mismatch | Migration có kiểm soát hoặc fallback/BLOCK |
-| C10 confirmed nhưng nguồn đã xóa phần cần replay | Không đủ retention | BLOCK, khôi phục snapshot canonical khác nếu có |
-| C10 confirmed, C11 aborted, C12 chưa có | C10 vẫn là confirmed cuối | Restore C10, không trộn C11 |
-| C10/C11 đều confirmed và usable | Hai mốc hợp lệ | Ưu tiên mốc phù hợp mới hơn theo giao thức |
-| Không có checkpoint nào được xác nhận | Chưa có safe recovery point | Rerun từ nguồn ban đầu/snapshot nếu còn hoặc BLOCK |
+| C10 confirmed, C11 only prepared | C11 lacks full ACKs/marker | Select C10 |
+| C11 has P0 and AGGREGATOR ACKs, missing P1 | 2/3 ACKs | Do not confirm C11 |
+| C11 received all ACKs before marker commit | Completion not durable | Do not auto-select C11 |
+| C11 confirmed yet P1 artifact missing | Unusable | Fall back to replayable usable point or BLOCK |
+| C11 confirmed yet new serializer incompatible | Metadata mismatch | Controlled migration, fallback, or BLOCK |
+| C10 confirmed yet source deleted replay suffix | Insufficient retention | BLOCK, recover from canonical snapshot if available |
+| C10 confirmed, C11 aborted, no C12 | C10 remains last confirmed | Restore C10, never mix C11 |
+| C10/C11 both confirmed and usable | Two valid cuts | Prefer newer compatible point per protocol |
+| No confirmed checkpoints exist | No safe recovery point | Rerun from initial source/snapshot if available, else BLOCK |
 
-### 15.2. Kiểm thử crash tại ranh giới dữ liệu
+### 15.2. Boundary Crash Tests
 
-| Điểm chèn crash | Điều có thể xảy ra | Bất biến cần kiểm |
+| Crash Point | What May Have Happened | Invariant to Assert |
 | --- | --- | --- |
-| Trước khi fetch | Chưa đọc record mới | Không tự tăng state/progress |
-| Sau fetch, trước validate | Event đang trong RAM | Replay được hoặc pending durable |
-| Sau validate/dedup, trước mutate aggregate | Một nhánh đã được phân loại tạm | Restore/replay không mất nhánh |
-| Sau mutate aggregate, trước checkpoint | State RAM mới chưa bền vững | Restore confirmed cũ và replay |
-| Sau worker snapshot, trước coordinator marker | Candidate còn incomplete | Không được chọn candidate |
-| Sau coordinator marker, trước source ACK | Source có thể phát lại | Restore mốc confirmed và replay an toàn |
-| Sau source ACK, trước sink publish | Checkpoint còn state/report có thể tái tạo | Retry publish, không báo SUCCEEDED sớm |
-| Sau sink commit, trước ACK client | Kết quả có thể đã lưu | Idempotent retry/readback |
-| Trong lúc fallback checkpoint cũ | State mới có thể tải một phần | Bỏ partial restore và tải lại |
-| Trong rebalance/handover | Hai owner có thể đang chạy | Fencing token/epoch chặn owner cũ |
-| Khi source retention vừa hết | Không fetch được suffix | Không giả lập success hoặc bỏ qua |
-| Sau window FINAL, trước cleanup checkpoint | Timer/state chưa đồng bộ | Không phát final/tính delta trùng |
+| Before fetch | No new record read | Do not advance state/progress |
+| After fetch, before validate | Event in RAM | Replayable or durable pending |
+| After validate/dedup, before mutate | Branch temporarily classified | Restore/replay loses no branch |
+| After mutate, before checkpoint | New RAM state unpersisted | Restore last confirmed and replay |
+| After worker snapshot, before coordinator marker | Incomplete candidate | Never select candidate |
+| After coordinator marker, before source ACK | Source may redeliver | Restore confirmed and replay safely |
+| After source ACK, before sink publish | Checkpoint retains state to regenerate report | Retry publish; don't mark SUCCEEDED early |
+| After sink commit, before client ACK | Result may already be saved | Idempotent retry / readback |
+| Mid-fallback to older checkpoint | Partial new state loaded | Discard partial restore and reload |
+| During rebalance/handover | Two owners running concurrently | Fencing token/epoch blocks old owner |
+| Right as source retention expires | Suffix unfetchable | Do not fake success or skip silently |
+| After window FINAL, before checkpoint cleanup | Timers/state out of sync | No duplicate finals or duplicate deltas |
 
-### 15.3. Bất biến cần đối soát
+### 15.3. Reconciliation Invariants
 
-Với batch mô phỏng tám record, khi đã hoàn tất:
+For the 8-record sample batch upon completion:
 
 \[
 N_{\mathrm{read}}=
@@ -1449,7 +1449,7 @@ N_{\mathrm{invalid}}=
 6+1+1=8
 \]
 
-Đồng thời:
+And:
 
 \[
 State_{\mathrm{BOOK}}=230,\quad
@@ -1457,32 +1457,32 @@ State_{\mathrm{PEN}}=115,\quad
 Total=345
 \]
 
-**Cần so theo từng SKU**, không chỉ một tổng chung: `BOOK=240,PEN=105` cũng tổng 345 nhưng sai nghiệp vụ.
+**Compare per SKU**, not just one grand total: `BOOK=240,PEN=105` also totals 345 yet is wrong.
 
-Đối với một checkpoint đã xác nhận, các thành phần trong snapshot phải cùng generation:
+For a confirmed checkpoint, all components in the snapshot must belong to the same generation:
 
 \[
 Positions(C),\ Dedup(C),\ Aggregates(C),\
 WindowState(C),\ OutputMetadata(C)
 \]
 
-Nếu state đã chụp khi chỉ có P1 offset 1, nhưng progress trong manifest lại là P1 offset 3, checkpoint **không biểu diễn một cut an toàn** theo mô hình prefix của bài.
+If state captured only P1 offset 1 while manifest progress lists P1 offset 3, the checkpoint **does not represent a safe cut** under the prefix model.
 
-### 15.4. Negative tests quan trọng
+### 15.4. Key Negative Tests
 
-- Bản ghi offset 3 tới khi đang cần offset 2: **không được nhảy prefix** trong source có offsets liên tiếp.
-- Cùng `eventId` nhưng amount khác: **CONFLICT**, không chọn payload tới sau.
-- Sink cùng `(jobId,version)` và payload khác: **CONFLICT**, không overwrite.
-- Worker cũ gửi report version thấp hơn sau failover: sink phải từ chối nếu giao thức yêu cầu phiên bản mới nhất.
-- Có một record còn pending nhưng job đã gắn `SUCCEEDED`: test phải **fail**.
-- Checkpoint C11 không đủ ACK nhưng source ACK theo C11: test phải **fail**.
-- Checkpoint confirmed artifact hỏng: restore phải báo **unusable**, không âm thầm dùng map rỗng.
-- Source không còn dữ liệu từ safe nextOffset: phải báo **unrecoverable/fallback-needed**, không tiếp tục từ fetched offset mới.
-- Restore state nhưng quên dedup history: test replay E-100 phải phát hiện **BOOK tăng sai lên 350** trong ví dụ.
+- Offset 3 arrives when offset 2 is expected: **never skip prefix** on contiguous-offset sources.
+- Same `eventId` with differing amount: **CONFLICT**, never pick later arrival.
+- Sink same `(jobId,version)` with differing payload: **CONFLICT**, never overwrite.
+- Old worker sends lower report version after failover: sink rejects when protocol mandates latest version.
+- Pending record exists yet job marks `SUCCEEDED`: test must **fail**.
+- C11 lacks full ACKs yet source ACKs per C11: test must **fail**.
+- Confirmed checkpoint artifact corrupted: restore must report **unusable**, never silently start from empty maps.
+- Source lost data from `safeNextOffset`: must report **unrecoverable/fallback-needed**, never silently skip to newest offset.
+- State restored without dedup history: replaying E-100 must catch **BOOK wrongly jumping to 350** in the example.
 
-### 15.5. Differential và fault injection
+### 15.5. Differential and Fault-Injection Suite
 
-Một bộ kiểm thử tổng quát:
+General test harness:
 
 ~~~text
 oracle = runSequentially(sourceSnapshot, rulesVersion)
@@ -1499,308 +1499,308 @@ for crashPoint in allRelevantBoundaries:
     assert sinkReport == oracle.report
 ~~~
 
-Đây là **pseudocode chiến lược kiểm thử**, không phải command để chạy trong STEP 4. Trên hệ thật, cần bao gồm crash khi coordinator đang ghi marker, khi object store chậm và khi network mất ACK.
+This is **test strategy pseudocode**, not a command to run in STEP 4. On real systems, include crashes while the coordinator writes markers, slow object storage, and lost network ACKs.
 
-**Test fault injection tăng độ tin cậy chứ không thay thế lập luận về giao thức.** Một trăm lần restart thành công không chứng minh mọi trạng thái phân tán đều an toàn nếu vẫn thiếu consistent snapshot hoặc idempotency.
+**Fault injection builds confidence without replacing protocol reasoning.** A hundred clean restarts do not prove distributed safety if consistent snapshots or idempotency are missing.
 
-## 16. Quan sát checkpoint nào thực sự an toàn
+## 16. Observing Which Checkpoints Are Truly Safe
 
-| Chỉ số/thuộc tính | Vai trò | Cảnh báo khi |
+| Metric/Property | Role | Alert When |
 | --- | --- | --- |
-| `latest_requested_checkpoint_id` | Thế hệ checkpoint vừa yêu cầu | Tăng nhưng không có thế hệ hoàn tất |
-| `latest_confirmed_checkpoint_id` | Mốc đã được coordinator xác nhận | Đứng yên lâu |
-| `latest_usable_checkpoint_id` | Mốc confirmed còn artifact và compatibility | Nhỏ hơn confirmed hoặc không tồn tại |
-| `checkpoint_age_seconds` | Độ cũ mốc phục hồi khả dụng | Vượt ngưỡng recovery/SLO |
-| `checkpoint_duration_seconds` | Thời gian tạo snapshot/confirm | Tăng cùng backpressure |
-| `checkpoint_failed_total` | Số lần abort/timeout/lỗi | Có xu hướng tăng |
-| `checkpoint_ack_pending` | Thành phần chưa ACK mốc hiện tại | Một partition chậm kéo dài |
-| `checkpoint_state_bytes` | Kích thước state/in-flight | Lớn vượt capacity |
-| `source_fetched_position` | Đã đọc tới đâu | Tiến quá xa so với safe progress |
-| `source_safe_next_position` | Boundary phục hồi của từng partition | Không tăng hoặc lệch với ACK |
-| `source_acked_position` | Nguồn ghi nhận tiến độ | Vượt safe checkpoint trái contract |
-| `recovery_selected_generation` | Mốc được chọn sau crash | Fallback bất ngờ nhiều thế hệ |
-| `recovery_replay_records_total` | Số record được đọc lại | Tăng đột biến |
-| `recovery_duration_seconds` | Thời gian đạt trạng thái có thể phục vụ | Vượt RTO |
-| `recovery_attempts_total` | Số lần restore/restart | Retry storm |
-| `source_retention_gap` | Nguồn thiếu log cần replay | Recovery có thể bất khả thi |
-| `dedup_conflict_total` | Xung đột ID/payload | Cần đối soát nguồn |
-| `sink_idempotent_replay_total` | Report trùng được bỏ qua | Retry tăng |
-| `sink_commit_unknown_total` | Timeout khi chưa biết kết quả commit | Cần readback |
-| `reconciliation_mismatch_total` | Output khác nguồn/oracle | **BLOCK publish** |
+| `latest_requested_checkpoint_id` | Most recently requested checkpoint generation | Increases without completions |
+| `latest_confirmed_checkpoint_id` | Last point confirmed by coordinator | Stagnates for long periods |
+| `latest_usable_checkpoint_id` | Confirmed point with intact artifacts and compatibility | Trails confirmed or none exists |
+| `checkpoint_age_seconds` | Age of usable recovery point | Exceeds recovery/SLO threshold |
+| `checkpoint_duration_seconds` | Time to snapshot/confirm | Rises alongside backpressure |
+| `checkpoint_failed_total` | Aborts/timeouts/failures | Trending upward |
+| `checkpoint_ack_pending` | Components not yet ACKing current point | One partition lags chronically |
+| `checkpoint_state_bytes` | State/in-flight size | Exceeds capacity |
+| `source_fetched_position` | How far source has been read | Races far ahead of safe progress |
+| `source_safe_next_position` | Per-partition recovery boundary | Stalled or disagrees with ACKs |
+| `source_acked_position` | Source's recorded progress | Exceeds safe checkpoint against contract |
+| `recovery_selected_generation` | Generation picked post-crash | Unexpected multi-generation fallback |
+| `recovery_replay_records_total` | Records re-read on replay | Sudden spikes |
+| `recovery_duration_seconds` | Time until serviceable again | Exceeds RTO |
+| `recovery_attempts_total` | Restores/restarts | Retry storm |
+| `source_retention_gap` | Source lacks logs needed for replay | Recovery potentially impossible |
+| `dedup_conflict_total` | ID/payload conflicts | Needs source reconciliation |
+| `sink_idempotent_replay_total` | Duplicate reports ignored | Rising retries |
+| `sink_commit_unknown_total` | Timeouts with unknown commit outcome | Needs readback |
+| `reconciliation_mismatch_total` | Output disagrees with source/oracle | **BLOCK publish** |
 
-### 16.1. Đo khoảng cách giữa fetch và checkpoint
+### 16.1. Measuring Gap Between Fetch and Checkpoint
 
-Giả sử:
+Suppose:
 
 ~~~text
 P0 fetchedNext=10000
 P0 checkpointedNext=7000
 ~~~
 
-Khoảng cách `3000` ở đây là **đơn vị offset**, không mặc nhiên bằng **3000 record** nếu log có gap/compaction/control records. Nhưng đây là dấu hiệu worker có thể phải replay phần lớn tiến độ mới nhất sau crash.
+The `3000` gap is in **offset units**, not automatically **3000 records** if logs have gaps/compaction/control records. Still, it signals workers will replay substantial recent work after a crash.
 
-Cần gắn metric theo **stage/partition**, không rút gọn thành một `maxOffset` của toàn cluster.
+Track metrics **per stage/partition**, never collapsing to a single cluster-wide `maxOffset`.
 
-### 16.2. Nhận diện checkpoint pending quá lâu
+### 16.2. Diagnosing Stalled Pending Checkpoints
 
-Một checkpoint được yêu cầu cách đây 5 phút nhưng vẫn thiếu ACK từ operator join có thể do:
+A checkpoint requested 5 minutes ago still awaiting an ACK from a join operator can indicate:
 
-- Backpressure ở một input.
-- Snapshot state lớn hoặc I/O backend chậm.
-- Operator crash hoặc mạng mất kết nối.
-- Barrier bị chậm vì partition lag.
-- Pending async side effects chưa đến mốc an toàn.
+- Backpressure on one input.
+- Large state snapshots or slow storage I/O.
+- Crashed operator or lost network link.
+- Barrier delayed by partition lag.
+- Pending async side effects not yet at a safe cut.
 
-Không giải quyết bằng cách **tự đánh dấu coordinator confirmed** khi vẫn thiếu operator. Hãy điều tra thiếu ACK, thời gian snapshot và cơ chế barrier đúng của engine.
+Never fix it by **marking the coordinator confirmed manually** while operators remain missing. Inspect missing ACKs, snapshot durations, and engine barrier alignment.
 
-### 16.3. Tránh bùng cardinality ở metric
+### 16.3. Avoid Metric Cardinality Explosions
 
-Không gắn hàng triệu `eventId`, `accountId`, session ID hoặc file path đầy đủ vào nhãn metric; chúng vừa gây áp lực bộ nhớ hệ observability vừa có thể làm lộ dữ liệu không cần thiết.
+Never attach millions of `eventId`s, `accountId`s, session IDs, or full file paths as metric labels; they overload observability storage and leak unnecessary data.
 
-Nên dùng nhãn có giới hạn như `job`, `stage`, `partition`, `result`, và lưu chi tiết audit theo sự kiện tại kho có phân quyền/retention phù hợp.
+Use bounded labels like `job`, `stage`, `partition`, `result`, and store event-level audit trails in permissioned, retention-governed stores.
 
-## 17. Runbook phục hồi từ checkpoint đã xác nhận
+## 17. Runbook for Recovering from a Confirmed Checkpoint
 
-### 17.1. Giai đoạn A: dừng tác động không an toàn
+### 17.1. Phase A: Halt Unsafe Mutations
 
-1. Đánh dấu run/operator đang lỗi `RECOVERING`, không công bố output mới là final.
-2. Fencing owner cũ bằng epoch/lease hoặc cách tương đương nếu xử lý phân tán.
-3. Ngăn source ACK vượt mốc có thể phục hồi theo giao thức.
-4. Ghi nhận `jobId`, source snapshot, rules version, attempt/epoch và nguồn sự cố.
-5. Không xóa state artifacts hoặc source log đang được recovery tham chiếu.
+1. Mark the failing run/operator `RECOVERING`; do not publish new outputs as final.
+2. Fence old owners via epochs/leases or equivalents in distributed setups.
+3. Prevent source ACKs from advancing past recoverable boundaries per protocol.
+4. Record `jobId`, source snapshot, rules version, attempt/epoch, and incident source.
+5. Preserve state artifacts and source logs referenced by recovery.
 
-### 17.2. Giai đoạn B: chọn mốc
+### 17.2. Phase B: Select Recovery Point
 
-1. Tra **danh sách completed checkpoints**, không lấy folder newest.
-2. Kiểm tra manifest, số operator bắt buộc, checksum, state handles.
-3. Xác minh tương thích serializer, rules và topology/partition layout.
-4. Kiểm tra có thể replay từ mỗi source position.
-5. Chọn **newest confirmed usable** và ghi rõ nguyên nhân nếu phải fallback.
-6. Nếu không có mốc nào dùng được, **BLOCK** và chuyển sang recovery từ nguồn canonical/snapshot theo kế hoạch, không tự tạo dữ liệu.
+1. Query the **completed checkpoints list**, not newest directory entries.
+2. Verify manifest, required operators, checksums, and state handles.
+3. Verify serializer, rules, and topology/partition compatibility.
+4. Confirm replayability from each source position.
+5. Pick **newest confirmed usable**, documenting any fallback reason.
+6. If none are usable, **BLOCK** and recover from canonical sources/snapshots per plan without inventing data.
 
-### 17.3. Giai đoạn C: restore nhất quán
+### 17.3. Phase C: Consistent Restore
 
-1. Tạo vùng restore riêng; nạp state theo đúng generation.
-2. Khôi phục keyed/window/join/dedup state, pending, timers và source positions.
-3. Reassign owners và chặn epoch cũ.
-4. Chờ mọi thành phần đủ điều kiện phục vụ.
-5. Nếu một thành phần restore lỗi, bỏ lần restore dở; không trộn với state thế hệ khác.
+1. Allocate an isolated restore workspace; load state matching the generation.
+2. Restore keyed/window/join/dedup state, pending items, timers, and source positions.
+3. Reassign owners and fence old epochs.
+4. Wait until every component is ready to serve.
+5. If any component fails restore, discard the partial restore; never mix generations.
 
-### 17.4. Giai đoạn D: replay và chụp mốc mới
+### 17.4. Phase D: Replay and Snapshot Next Cut
 
-1. Resume từ `safeNextOffset` từng partition theo checkpoint.
-2. Điều tiết tốc độ replay tránh overload downstream.
-3. Thực thi lại validation/dedup/business rules cùng version.
-4. Theo dõi replay count, conflict, pending gaps và window lateness.
-5. Chỉ tăng safe checkpointed source position khi mốc mới **được xác nhận**.
-6. Nếu replay làm lộ data conflict, dừng hoặc quarantine theo policy; không tùy chọn last-arrival-wins.
+1. Resume from each partition's `safeNextOffset` per checkpoint.
+2. Throttle replay rate to avoid overloading downstream.
+3. Re-run validation/dedup/business rules at identical versions.
+4. Monitor replay counts, conflicts, pending gaps, and window lateness.
+5. Advance safe checkpointed source positions only once a new point **confirms**.
+6. If replay exposes data conflicts, halt or quarantine per policy; never pick last-arrival-wins arbitrarily.
 
-### 17.5. Giai đoạn E: đối soát và công bố
+### 17.5. Phase E: Reconcile and Publish
 
-1. Xác minh đủ manifest/ranges/partitions hoặc checkpoint/window boundary cần thiết.
-2. So kết quả **theo key/window/version** với oracle/canonical snapshot.
-3. Publish qua sink có idempotency/transaction phù hợp.
-4. Nếu ACK không rõ, **readback trước khi retry gây tác động**.
-5. Chỉ ghi `SUCCEEDED` sau khi kết quả và commit được xác minh.
-6. Ghi thông tin recovery: mốc checkpoint, replay range, corrections, lỗi và metric.
+1. Verify all required manifests/ranges/partitions or checkpoint/window boundaries.
+2. Reconcile results **by key/window/version** against oracle/canonical snapshots.
+3. Publish via idempotent/transactional sink protocols.
+4. If an ACK is ambiguous, **read back before retrying mutating operations**.
+5. Mark `SUCCEEDED` only after outputs and commits are verified.
+6. Log recovery metadata: checkpoint used, replay ranges, corrections, errors, and metrics.
 
-### 17.6. Khi runbook phải dừng lại
+### 17.6. When the Runbook Must Stop
 
-Các trường hợp cần thông báo rõ:
+Report clear failure reasons:
 
-- **`NO_CONFIRMED_CHECKPOINT`:** chưa từng có mốc xác nhận.
-- **`CHECKPOINT_ARTIFACT_MISSING`:** manifest có nhưng state không đọc được.
-- **`INCOMPATIBLE_STATE_VERSION`:** schema/rules không thể restore an toàn.
-- **`SOURCE_REPLAY_UNAVAILABLE`:** log từ safeNextOffset không còn.
-- **`DEDUP_SCOPE_UNKNOWN`:** không xác định replay sẽ tính trùng hay không.
-- **`SINK_COMMIT_UNKNOWN`:** chưa biết sink có ghi thành công.
-- **`RECONCILIATION_FAILED`:** kết quả sai hoặc thiếu input/partition.
+- **`NO_CONFIRMED_CHECKPOINT`:** no confirmed cut exists.
+- **`CHECKPOINT_ARTIFACT_MISSING`:** manifest exists yet state is unreadable.
+- **`INCOMPATIBLE_STATE_VERSION`:** schema/rules cannot restore safely.
+- **`SOURCE_REPLAY_UNAVAILABLE`:** logs since `safeNextOffset` are gone.
+- **`DEDUP_SCOPE_UNKNOWN`:** cannot determine whether replay will duplicate.
+- **`SINK_COMMIT_UNKNOWN`:** unclear whether sink committed.
+- **`RECONCILIATION_FAILED`:** wrong totals or missing inputs/partitions.
 
-Không tự xử lý các tình huống này bằng cách “skip record rồi tiếp tục” khi công việc có hợp đồng tính đúng tiền, tồn kho hoặc báo cáo nghiệp vụ.
+Never resolve these by "skip record and continue" when contracts govern money, inventory, or official business reporting.
 
-## 18. Những ngộ nhận khiến recovery mất hoặc nhân đôi dữ liệu
+## 18. Misconceptions That Lose or Duplicate Data During Recovery
 
-| Ngộ nhận | Rủi ro | Cách hiểu đúng |
+| Misconception | Risk | Correct Understanding |
 | --- | --- | --- |
-| “Checkpoint mới nhất có ID lớn nhất là tốt nhất.” | Chọn bản chưa hoàn tất | Chọn **confirmed + usable + compatible + replayable** |
-| “Worker ghi snapshot xong nghĩa cả job đã checkpoint xong.” | Thiếu state của operator khác | Cần coordinator completion theo giao thức |
-| “Một số worker ACK là đủ.” | Snapshot partial | Mọi participant bắt buộc phải có bằng chứng hoàn tất |
-| “Mọi ACK đã tới, không cần completion marker.” | Coordinator crash không còn mốc bền vững | Cần xác nhận durable/completion metadata |
-| “File checkpoint nằm trên đĩa nghĩa có thể restore.” | File orphan/hỏng/thiếu dependency | Kiểm manifest, checksums, state handles |
-| “CONFIRMED thì chắc chắn restore được.” | Artifact bị xóa, nguồn hết retention | Kiểm **usable**, fallback/BLOCK |
-| “Offset lớn hơn nghĩa sự kiện cũ đã xử lý an toàn.” | Offset fetched không phải safe prefix | Dùng source progress của checkpoint |
-| “P0 offset lớn hơn P1 offset nghĩa toàn hệ đã tiến xa hơn.” | Offset khác partition không so toàn cục | Giữ vector theo partition |
-| “Khôi phục state mới nhất trong RAM sẽ tiết kiệm replay.” | Working state chưa được snapshot | Bỏ working state lỗi, restore checkpoint confirmed |
-| “Khôi phục totals đủ rồi, dedup state không quan trọng.” | Replay E-100 nhân đôi BOOK | Restore dedup cùng generation |
-| “Cộng phần RAM sau crash vào C10 sẽ ra C11.” | Double count hoặc tính nhầm partial | Replay từ nguồn theo mốc C10 |
-| “C11 chưa confirmed nhưng source ACK theo C11 vẫn an toàn.” | Mất khả năng replay suffix | Chỉ ACK theo checkpoint/protocol an toàn |
-| “Source ACK đồng nghĩa sink ACK.” | Output bên ngoài chưa commit | Đối soát sink và nguồn riêng |
-| “Sink timeout nghĩa chắc chắn ghi thất bại.” | Retry tạo double effect | Query idempotency key/transaction status |
-| “Snapshot report gửi lại phải cộng thêm.” | Nhân đôi báo cáo | Upsert theo version, không cộng snapshot |
-| “Exactly-once state nghĩa exactly-once ở API ngoài.” | Side effects lặp | Có transaction/idempotency end-to-end |
-| “Restore watermark mới với offset cũ không sao.” | Bỏ late event hợp lệ | Restore state/watermark/timers nhất quán |
-| “Session window chỉ cần restore sum.” | Mất merge/timer/retraction | Restore toàn window lifecycle |
-| “Tăng worker trong recovery không cần fencing.” | Owner cũ ghi đè kết quả mới | Epoch/lease/fencing |
-| “Source log đã hết thì cứ chạy từ offset gần nhất.” | Mất dữ liệu mà không báo | BLOCK hoặc snapshot/backfill có đối soát |
-| “Số tổng cuối đúng là đủ.” | Các key sai bù trừ nhau | Đối soát theo key/window/version |
-| “Có checkpoint thành công là batch SUCCEEDED.” | Còn input/task/sink chưa commit | Completion barrier/manifest riêng |
-| “Retry không giới hạn giúp recovery chắc chắn thành công.” | Retry storm, sink quá tải, retention hết | Budget, backoff, backpressure và giám sát |
-| “Đo nhiều metric hơn thì không ảnh hưởng pipeline.” | Cardinality, logging overhead, rò dữ liệu | Metrics bounded và phân quyền audit |
+| "Newest checkpoint with highest ID is best." | Picks incomplete checkpoint | Pick **confirmed + usable + compatible + replayable** |
+| "Worker saved snapshot means whole job checkpointed." | Missing other operators' state | Requires coordinator completion per protocol |
+| "Some worker ACKs are enough." | Partial snapshot | Every mandatory participant must show completion proof |
+| "All ACKs arrived, no completion marker needed." | Coordinator crash leaves no durable point | Requires durable completion metadata |
+| "Checkpoint file on disk means restorable." | Orphan/corrupt/incomplete dependencies | Verify manifests, checksums, state handles |
+| "CONFIRMED guarantees restorable." | Deleted artifacts or expired source retention | Check **usable**, fall back/BLOCK |
+| "Higher offset means older events succeeded safely." | Fetched offset is not safe prefix | Use checkpointed source progress |
+| "P0 offset > P1 offset means whole system is further." | Offsets across partitions are incomparable | Track per-partition vectors |
+| "Restoring latest RAM state saves replay." | Unsnapshotted working state | Discard bad working state; restore confirmed checkpoint |
+| "Restoring totals is enough; dedup state doesn't matter." | E-100 replay doubles BOOK | Restore dedup from same generation |
+| "Adding post-crash RAM diff to C10 yields C11." | Double counts or miscomputes partials | Replay from source starting at C10 |
+| "C11 unconfirmed yet ACKing source per C11 is safe." | Loses suffix replayability | ACK strictly per safe confirmed checkpoint |
+| "Source ACK equals sink ACK." | External output uncommitted | Reconcile sink and source separately |
+| "Sink timeout guarantees write failed." | Retry creates double effect | Query idempotency key/transaction status |
+| "Resending snapshot report should add to totals." | Doubles reports | Upsert by version, never add snapshots |
+| "Exactly-once state implies exactly-once external API." | Duplicate side effects | Requires end-to-end transactions/idempotency |
+| "Restoring newer watermark with older offsets is fine." | Drops valid late events | Restore state/watermarks/timers consistently |
+| "Session windows only need sums restored." | Loses merges/timers/retractions | Restore full window lifecycle |
+| "Adding recovery workers needs no fencing." | Old owner overwrites new results | Epochs/leases/fencing |
+| "Source log expired, just start from earliest available." | Silent data loss | BLOCK or snapshot/backfill with reconciliation |
+| "Matching grand total is enough." | Per-key errors cancel out | Reconcile by key/window/version |
+| "Successful checkpoint means batch SUCCEEDED." | Uncommitted inputs/tasks/sinks remain | Separate completion barrier/manifest |
+| "Unlimited retries guarantee recovery succeeds." | Retry storms, sink overload, retention expiry | Budgets, backoff, backpressure, monitoring |
+| "Adding more metrics never hurts pipelines." | Cardinality, logging overhead, data leaks | Bounded metrics and permissioned audits |
 
-## 19. Bài tập tình huống
+## 19. Scenario Exercises
 
-### 19.1. Tình huống A: điểm khôi phục nào được dùng?
+### 19.1. Scenario A: Which Recovery Point Is Used?
 
-Một cluster ghi:
+A cluster records:
 
 ~~~text
-C40: CONFIRMED, tất cả state handles còn, compatible
-C41: ABORTED vì timeout operator P2
-C42: PREPARED, P0/P1 ACK, P2 chưa ACK
+C40: CONFIRMED, all state handles intact, compatible
+C41: ABORTED due to operator P2 timeout
+C42: PREPARED, P0/P1 ACKed, P2 un-ACKed
 CRASH
 ~~~
 
-**Yêu cầu:** Chọn mốc để restore; nêu vì sao không dùng C42; ghi điều kiện còn phải xác minh.
+**Task:** Pick the restore point; explain why C42 is rejected; list remaining verification checks.
 
-**Hướng giải:** C40 là **ứng viên** mới nhất được xác nhận. Trước khi restore, phải kiểm artifact, schema/rules và **source replay availability**. Không dùng C42 vì P2 chưa ACK; file snapshot của P0/P1 không đủ tạo cut toàn cụm.
+**Guidance:** C40 is the latest confirmed **candidate**. Before restoring, verify artifacts, schemas/rules, and **source replay availability**. Reject C42 because P2 never ACKed; P0/P1 snapshots alone cannot form a cluster-wide cut.
 
-### 19.2. Tình huống B: checkpoint xác nhận nhưng nguồn thiếu dữ liệu
+### 19.2. Scenario B: Confirmed Checkpoint Yet Source Lacks Data
 
 ~~~text
 C40 confirmed:
   P0.safeNext=500
-Source P0 sau retention:
+Source P0 after retention:
   earliestReadable=650
 ~~~
 
-**Yêu cầu:** Có được resume ngay từ 650 không? Còn phương án nào?
+**Task:** May we resume immediately from 650? What alternatives exist?
 
-**Hướng giải:** **Không**, vì có thể mất offsets 500..649 theo nguồn có offset liên tiếp. Cần giữ job `BLOCKED/RECOVERING`; kiểm tra còn checkpoint khác **phù hợp và có replay**, hoặc nguồn canonical snapshot/backfill thay thế, rồi đối soát. Điểm checkpoint mới hơn có thể giúp nếu nó **được xác nhận, usable, compatible và cho nguồn đọc lại từ vị trí phù hợp**. Không bịa dữ liệu bị mất.
+**Guidance:** **No**, offsets 500..649 would be lost in a contiguous-offset source. Keep job `BLOCKED/RECOVERING`; look for another **compatible replayable** checkpoint, or an authoritative canonical snapshot/backfill, and reconcile. A newer checkpoint helps only if **confirmed, usable, compatible, and replayable from its position**. Never fabricate lost data.
 
-### 19.3. Tình huống C: sink đã có kết quả nhưng client mất ACK
+### 19.3. Scenario C: Sink Saved Result Yet Client Lost ACK
 
 ~~~text
 Publish report run=J1/v3, sum=900
-Sink STORED nhưng mất phản hồi
-Client timeout và muốn gửi lại
+Sink STORED yet response lost
+Client times out and wants to resend
 ~~~
 
-**Yêu cầu:** Khi nào có thể retry an toàn?
+**Task:** When is retrying safe?
 
-**Hướng giải:** Nếu sink có idempotency key `(J1,v3)` với content equality, retry cùng report có thể trả “already stored” mà không cộng thêm. Nếu cùng version/payload khác phải báo conflict. Khi sink không có API readback/transaction/idempotency, không thể giả định retry là exactly-once.
+**Guidance:** If the sink enforces idempotency key `(J1,v3)` with content equality, retrying the same report returns "already stored" without adding again. Same version with differing payload must raise conflict. If the sink lacks readback/transactions/idempotency, retrying cannot be assumed exactly-once.
 
-### 19.4. Tình huống D: checkpoint có pending event
+### 19.4. Scenario D: Checkpoint Contains Pending Events
 
 ~~~text
 Key A:
   lastAppliedVersion=5
   pending={version7: SET(100)}
-Source offset của v7 đã ACK
+Source offset of v7 already ACKed
 ~~~
 
-**Yêu cầu:** State checkpoint phải giữ gì?
+**Task:** What must checkpoint state retain?
 
-**Hướng giải:** Nếu source không còn replay v7, checkpoint phải giữ **pending event v7**, lastAppliedVersion và state value, cùng thông tin gap v6, dedup/offset. Nếu chỉ giữ `lastAppliedVersion=5` và source ACK đã vượt v7, một crash sẽ làm mất v7. Chưa được gắn key `COMPLETED` vì vẫn thiếu v6.
+**Guidance:** If the source will no longer replay v7, the checkpoint must retain **pending event v7**, `lastAppliedVersion`, and current state value, plus gap metadata for v6 and dedup/offsets. Storing only `lastAppliedVersion=5` after ACKing v7 loses v7 on crash. Do not mark key `COMPLETED` while v6 remains missing.
 
-### 19.5. Tình huống E: recovery xuyên nhiều worker
+### 19.5. Scenario E: Multi-Worker Recovery
 
 ~~~text
-Worker cũ epoch=11 đã bị mất heartbeat
-Worker mới epoch=12 đã restore và ghi A version=30
-Worker cũ tiếp tục ghi A version=29 sau khi mạng phục hồi
+Old worker epoch=11 lost heartbeat
+New worker epoch=12 restored and wrote A version=30
+Old worker resumes and writes A version=29 after network heals
 ~~~
 
-**Yêu cầu:** Sử dụng biện pháp nào để tránh overwrite?
+**Task:** Which safeguard prevents overwriting?
 
-**Hướng giải:** Fencing token/epoch/lease ở nơi ghi, kết hợp output version monotonic và idempotency nếu phù hợp. Không chỉ dựa vào việc coordinator “đã đánh dấu worker cũ offline”.
+**Guidance:** Fencing tokens/epochs/leases at the sink, paired with monotonic output versioning and idempotency as appropriate. Never rely solely on the coordinator "marking the old worker offline".
 
-### 19.6. Tình huống F: window và checkpoint thuộc hai mốc khác nhau
+### 19.6. Scenario F: Window and Checkpoint from Different Cuts
 
 ~~~text
 State snapshot:
-  window W0 còn OPEN tại watermark=10:04
-Resume metadata sai:
-  watermark=10:08 (W0 đã vượt FINAL)
+  window W0 still OPEN at watermark=10:04
+Wrong resume metadata:
+  watermark=10:08 (W0 past FINAL)
 ~~~
 
-**Yêu cầu:** Điều gì có thể sai?
+**Task:** What goes wrong?
 
-**Hướng giải:** Bản ghi W0 còn phải replay có thể bị coi quá muộn và bị loại, trong khi trước crash W0 vẫn mở; đồng thời timer/FINAL có thể chạy sai. Watermark, window state, timer metadata và safe source position phải cùng một điểm khôi phục.
+**Guidance:** Replayed records for W0 may be misclassified as too late and dropped even though W0 was open pre-crash; timers/FINAL may misfire too. Watermarks, window state, timer metadata, and safe source positions must share one consistent recovery cut.
 
-## 20. Tự kiểm tra
+## 20. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Một checkpoint đang `IN_PROGRESS` khác gì checkpoint đã `CONFIRMED`?
-2. Khi worker P0 và aggregator đã ACK nhưng P1 chưa ACK, có nên chọn checkpoint ấy để restore không? Vì sao?
-3. “Tất cả worker ACK” có luôn đồng nghĩa completion marker đã bền vững không?
-4. Vì sao checkpoint đã `CONFIRMED` vẫn có thể **không usable**?
-5. Nêu bốn yếu tố cần kiểm tra trước khi chọn mốc khôi phục.
-6. Với C10 `{P0:2,P1:1}`, worker sẽ replay từ offset nào trên từng partition?
-7. C11 mới hơn C10 nhưng chưa confirmed. Khi crash, có thể giữ totals từ C11 và positions từ C10 không?
-8. Tại sao source offset cần đi cùng partition ID và input snapshot?
-9. Khác biệt giữa fetched position, applied position, checkpointed position và source ACK?
-10. Khi P0 offset 12 đã hoàn tất nhưng offset 11 còn pending, vì sao không lấy `maxSeenOffset+1=13` làm safe cursor?
-11. Trong ví dụ tám record, có bao nhiêu accepted, duplicate và invalid? Tổng BOOK/PEN là bao nhiêu?
-12. Nếu restore totals của C10 nhưng không restore `seenEventIds`, E-100 tại P1 có thể làm BOOK sai thành bao nhiêu?
-13. Khi C11 chưa confirmed, lệnh ACK source theo C11 phải được xử lý thế nào?
-14. Sau crash trong lúc đang restore C10, có được trộn một nửa state restore cũ với lần restore mới không?
-15. Nếu source retention đã hết trước `safeNextOffset`, vì sao không thể tự tiếp tục từ offset hiện có?
-16. At-least-once replay có thể bảo vệ điều gì và gây rủi ro gì với sink append?
-17. Sink đã STORED report v1 nhưng ACK bị mất; khi retry cùng report v1 cần kết quả nào?
-18. Cùng report v1 nhưng payload khác thì sao?
-19. Tại sao `status=SUCCEEDED` không được phát chỉ sau khi checkpoint C12 hoàn tất?
-20. Khi restore một event-time window, những metadata nào ngoài sum nên phục hồi?
-21. Tại sao một join pending event đã ACK nhưng không có trong checkpoint là lỗi nghiêm trọng?
-22. Checkpoint barrier khác completion barrier thế nào?
-23. Khi hai owner cùng tồn tại trong rebalance, cần cơ chế gì để worker cũ không ghi đè?
-24. Checkpoint quá thưa và quá thường xuyên có những đánh đổi nào?
-25. Nêu năm điểm chèn crash cần test trước khi tuyên bố pipeline recovery đúng.
-26. Những metric nào giúp phân biệt checkpoint requested, confirmed và usable?
-27. Một job có checkpoint mới nhất là C105 nhưng source log trước vị trí cần replay không còn. Lúc này làm gì?
-28. Chương trình Java trong bài đã mô phỏng được những tính chất nào và **chưa** chứng minh được bảo đảm nào?
+1. How does an `IN_PROGRESS` checkpoint differ from a `CONFIRMED` checkpoint?
+2. When P0 and aggregator ACKed while P1 did not, should that checkpoint be selected for restore? Why?
+3. Does "all workers ACKed" always mean the completion marker is durable?
+4. Why can a `CONFIRMED` checkpoint still be **unusable**?
+5. Name four checks required before choosing a recovery point.
+6. With C10 `{P0:2,P1:1}`, from which offsets will workers replay each partition?
+7. C11 is newer than C10 yet unconfirmed. On crash, can we keep totals from C11 and positions from C10?
+8. Why must source offsets travel with partition IDs and input snapshots?
+9. Distinguish fetched position, applied position, checkpointed position, and source ACK.
+10. When P0 offset 12 finished while offset 11 remains pending, why not use `maxSeenOffset+1=13` as safe cursor?
+11. In the 8-record example, how many accepted, duplicate, and invalid records exist? What are BOOK and PEN totals?
+12. If C10 totals restore without `seenEventIds`, what wrong value might BOOK reach after E-100 on P1?
+13. When C11 is unconfirmed, how must a source ACK citing C11 be handled?
+14. After crashing mid-restore of C10, may you mix half-restored state from the failed attempt with a new attempt?
+15. If source retention expired past `safeNextOffset`, why can't you just resume from the earliest remaining offset?
+16. What does at-least-once replay protect, and what risk does it pose to append sinks?
+17. The sink STORED report v1 yet its ACK was lost; what outcome should retrying report v1 return?
+18. What if the same report v1 arrives with a differing payload?
+19. Why isn't `status=SUCCEEDED` emitted right after checkpoint C12 confirms?
+20. When restoring an event-time window, what metadata besides sum should be recovered?
+21. Why is an ACKed join pending event absent from the checkpoint a critical bug?
+22. How does a checkpoint barrier differ from a completion barrier?
+23. When two owners overlap during a rebalance, what prevents the old worker from overwriting?
+24. What are the trade-offs between too-sparse and too-frequent checkpoints?
+25. Name five crash-injection points to test before trusting pipeline recovery.
+26. Which metrics separate requested, confirmed, and usable checkpoints?
+27. A job's latest checkpoint is C105, yet source logs before its replay point are gone. What do you do?
+28. Which properties did the lesson's Java program demonstrate, and which guarantees did it **not** prove?
 
-### Gợi ý trả lời
+### Reference Answers
 
-1. `IN_PROGRESS` chỉ là yêu cầu/chụp state dở; `CONFIRMED` là mốc hoàn tất theo giao thức coordinator.
-2. **Không**, vì thiếu ACK của P1, chưa có bằng chứng toàn checkpoint nhất quán.
-3. **Không.** Có thể coordinator crash trước durable completion marker.
-4. Artifact thiếu/hỏng, checksum sai, schema không tương thích hoặc nguồn không replay được từ mốc ấy.
-5. Trạng thái confirmed; đủ manifest/artifacts; rules/serializer compatibility; source replay availability. Có thể cần epoch/fencing và sink compatibility.
-6. P0 bắt đầu **offset 2**; P1 bắt đầu **offset 1**.
-7. **Không**, vì trạng thái và vị trí thuộc hai thế hệ khác nhau; có thể double count/mất dữ liệu.
-8. Offset chỉ có nghĩa trong phạm vi partition/stream; snapshot nguồn cố định tập dữ liệu cần replay.
-9. Fetched là đã nhận; applied là working state; checkpointed là mốc bền vững; source ACK là tiến độ nguồn ghi nhận theo contract.
-10. Vì prefix có **lỗ hổng offset 11** chưa an toàn; không thể bỏ qua trong source không có snapshot in-flight đặc biệt.
+1. `IN_PROGRESS` is an unfinished snapshot request; `CONFIRMED` is completed per coordinator protocol.
+2. **No**, P1's ACK is missing, leaving no proof of a globally consistent checkpoint.
+3. **No.** The coordinator may crash before persisting the durable completion marker.
+4. Missing/corrupted artifacts, checksum failure, incompatible schema, or unreplayable source logs.
+5. Confirmed status; intact manifest/artifacts; rules/serializer compatibility; source replay availability (plus epoch/fencing and sink compatibility as needed).
+6. P0 starts at **offset 2**; P1 starts at **offset 1**.
+7. **No**, state and positions come from different generations, causing double-counting or data loss.
+8. Offsets only have meaning within a partition/stream; snapshots pin the replayable dataset.
+9. Fetched = received; applied = working state; checkpointed = durable cut; source ACK = source-recorded progress per contract.
+10. Because the prefix has an unsafe **gap at offset 11** that cannot be skipped without special in-flight snapshotting.
 11. **8 = 6 accepted + 1 duplicate + 1 invalid**; BOOK=**230**, PEN=**115**, total=**345 VND**.
-12. BOOK có thể sai thành **350 VND**, do E-100 cộng thêm 120.
-13. **Reject**, chỉ cho ACK theo mốc đã xác nhận/safe protocol.
-14. **Không**, cần bỏ partial restore không được xác nhận rồi khôi phục lại mốc nhất quán.
-15. Có thể mất phần dữ liệu nằm giữa mốc cần replay và earliest readable; cần BLOCK, nguồn canonical/backfill hoặc checkpoint khác hợp lệ.
-16. Cho phép xử lý lại input chưa an toàn, nhưng delta append có thể bị **tính hai lần** nếu thiếu idempotency.
-17. `REPLAY_IGNORED` hoặc idempotent success; sink chỉ giữ một report đúng nội dung.
-18. **CONFLICT**, không tự overwrite/nhân đôi.
-19. Vì phải kiểm source coverage, business invariants, error policy, sink commit/readback và terminal status.
-20. Window state, watermark, timers, pending late events, dedup, output version/dấu ON_TIME/FINAL và source positions.
-21. ACK làm nguồn có thể không replay; pending join mất sẽ làm mất output hợp lệ.
-22. Checkpoint barrier tạo **điểm recovery khi job còn chạy**; completion barrier bảo đảm đã hoàn tất phạm vi input/output bắt buộc.
-23. Fencing token/epoch/lease cùng output version và idempotency phù hợp.
-24. Quá thưa: replay lâu/RTO cao; quá thường: overhead I/O/CPU/barrier/storage tăng. Cần đo thực tế.
-25. Ví dụ: sau fetch, sau mutate trước checkpoint, sau worker ACK trước coordinator marker, sau source ACK trước sink, sau sink commit trước ACK client.
-26. `requested_checkpoint_id`, `confirmed_checkpoint_id`, `usable_checkpoint_id`, checkpoint age, pending ACK và failed total.
-27. Không bịa recovery. Kiểm checkpoint khác confirmed/usable với safe replay, hoặc khôi phục từ nguồn canonical; nếu không có thì BLOCK.
-28. Mô phỏng confirmed-vs-pending, replay per partition, dedup, source-ACK guard, sink idempotency và đối soát; **chưa chứng minh** durability, checkpoint transaction, concurrency safety hoặc exactly-once thật.
+12. BOOK jumps wrongly to **350 VND** because E-100 adds 120 twice.
+13. **Reject**, allowing ACKs only from confirmed/safe checkpoints.
+14. **No**, discard the unconfirmed partial restore and reload a clean consistent cut.
+15. Records between the replay point and earliest readable would be lost; BLOCK, use canonical backfill, or pick another valid checkpoint.
+16. Protects unfinished inputs from being lost, yet append deltas risk **double-counting** without idempotency.
+17. `REPLAY_IGNORED` or idempotent success; sink retains one valid report.
+18. **CONFLICT**, never overwrite or duplicate.
+19. You must still verify source coverage, business invariants, error policies, sink commit/readback, and terminal status.
+20. Window state, watermark, timers, pending late events, dedup, output versions / ON_TIME / FINAL markers, and source positions.
+21. ACK prevents source replay; losing the pending join drops valid outputs.
+22. Checkpoint barriers establish **mid-run recovery points**; completion barriers certify all mandatory inputs/outputs finished.
+23. Fencing tokens/epochs/leases plus output versions and idempotency.
+24. Too sparse: slow replays / high RTO; too frequent: higher I/O, CPU, barrier, and storage overhead. Measure in practice.
+25. E.g., after fetch, after mutate before checkpoint, after worker ACK before coordinator marker, after source ACK before sink, after sink commit before client ACK.
+26. `requested_checkpoint_id`, `confirmed_checkpoint_id`, `usable_checkpoint_id`, checkpoint age, pending ACKs, and failure totals.
+27. Never fake recovery. Check other confirmed/usable replayable checkpoints, or rebuild from canonical sources; otherwise BLOCK.
+28. Simulated confirmed-vs-pending, per-partition replay, dedup, source-ACK guard, sink idempotency, and reconciliation; **did not prove** durability, checkpoint transactions, concurrency safety, or real exactly-once.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Khôi phục từ checkpoint đã xác nhận** không phải “chọn snapshot có ID cao nhất”. Chỉ dùng mốc **confirmed, usable, compatible và có khả năng replay**.
-- **ACK của một worker khác xác nhận toàn checkpoint.** Cần completion marker và đầy đủ state handles theo giao thức coordinator.
-- **State, dedup, pending, watermark/timers và vị trí nguồn phải cùng một mốc**. Khôi phục chắp vá các thế hệ có thể mất hoặc nhân đôi dữ liệu.
-- **Replay bắt đầu từ safe next position của từng partition**, không dùng fetched offset mới nhất hay max offset toàn hệ.
-- **Không ACK nguồn theo candidate chưa confirmed** khi điều đó có thể làm mất khả năng phát lại sự kiện chưa được snapshot.
-- **Sink có commit boundary riêng**. ACK bị mất không chứng minh ghi thất bại; hãy dùng idempotency/versioning và readback.
-- **Recovery có thể thất bại và lặp lại**, cần partial-restore isolation, fencing worker cũ, checkpoint retention, source log retention và backpressure có kiểm soát.
-- **Đúng về mặt logic phải đi kèm đối soát**: source coverage, counters, kết quả theo key/window và sink commit, không chỉ một con số grand total.
-- **Batch, micro-batch, streaming và phân tán** đều cần mốc đã xác nhận, nhưng có giao thức source, checkpoint, window và completion khác nhau.
+- **Recovering from a confirmed checkpoint** never means "pick the snapshot with the highest ID". Use only cuts that are **confirmed, usable, compatible, and replayable**.
+- **One worker's ACK does not confirm the whole checkpoint.** Require completion markers and full state handles per coordinator protocol.
+- **State, dedup, pending items, watermarks/timers, and source positions must share the same cut.** Patching generations together drops or duplicates data.
+- **Replay starts from each partition's safe next position**, not the latest fetched offset or global max offset.
+- **Never ACK the source using an unconfirmed candidate** if doing so forfeits replayability of unsnapshotted events.
+- **Sinks have their own commit boundary.** Lost ACKs do not prove failed writes; use idempotency/versioning and readbacks.
+- **Recovery itself can fail and repeat**, requiring isolated partial restores, old-owner fencing, checkpoint retention, source log retention, and controlled backpressure.
+- **Logical correctness requires reconciliation**: source coverage, counters, per-key/window outputs, and sink commits—never just one grand total.
+- **Batch, micro-batch, streaming, and distributed pipelines** all require confirmed cuts, though with distinct source, checkpoint, window, and completion protocols.
 
-Trong **DATA_PROCESSING**, khôi phục không đơn giản là khởi động lại pipeline Java Collections/Stream API. Mục tiêu là tiếp tục từ **một sự thật đã được xác nhận**, phát lại đúng các bước chưa bền vững, bảo toàn trạng thái chuẩn hóa, lọc, join, gom nhóm và tổng hợp, đồng thời đảm bảo downstream không nhận kết quả thiếu hoặc bị nhân đôi. Trước khi tuyên bố phục hồi thành công, hãy trả lời: **“Checkpoint nào thật sự đã hoàn tất và còn dùng được, nguồn phải phát lại từ đâu, state nào được khôi phục, và bằng chứng nào xác nhận sink đã nhận đúng kết quả?”**
+In **DATA_PROCESSING**, recovery is more than restarting a Java Collections/Stream API pipeline. The goal is resuming from **a confirmed truth**, replaying only unpersisted steps, preserving normalization, filtering, joining, grouping, and aggregation state, and ensuring downstream consumers never receive incomplete or duplicated results. Before declaring recovery successful, answer: **"Which checkpoint truly completed and remains usable, where must sources replay from, which state was restored, and what evidence proves the sink received the exact right results?"**

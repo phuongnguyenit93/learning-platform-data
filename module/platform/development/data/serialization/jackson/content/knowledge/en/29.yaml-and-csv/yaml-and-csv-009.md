@@ -1,14 +1,14 @@
-# Đọc ghi nhiều dòng CSV theo từng bản ghi
+# Reading and Writing Multi-Row CSV Record by Record
 
-CSV thường được dùng để trao đổi dữ liệu dạng bảng: đơn hàng, khách hàng, danh sách sản phẩm, dữ liệu kế toán hoặc file import/export từ hệ thống đối tác. Khi file chỉ có vài chục dòng, đọc toàn bộ thành một danh sách rồi xử lý có thể đơn giản. Nhưng với file lớn, cách đó làm tăng bộ nhớ sử dụng, khiến ứng dụng khó kiểm soát lỗi từng bản ghi và khó duy trì luồng xử lý ổn định.
+CSV is commonly used to exchange tabular data: orders, customers, product lists, accounting data, or import/export files from partner systems. When a file has only a few dozen rows, reading everything into a list and processing it can be simple. However, with large files, that approach increases memory usage, makes per-record error control difficult, and undermines stable stream processing.
 
-Jackson CSV cung cấp module `jackson-dataformat-csv` để ánh xạ giữa bản ghi CSV và kiểu Java. Hai API quan trọng cho xử lý nhiều bản ghi theo luồng là `MappingIterator<T>` khi đọc và `SequenceWriter` khi ghi. Chúng cho phép ứng dụng xử lý từng record tuần tự mà không cần tạo một collection chứa toàn bộ file.
+Jackson CSV provides the `jackson-dataformat-csv` module to map between CSV records and Java types. Two essential APIs for streaming multi-record processing are `MappingIterator<T>` for reading and `SequenceWriter` for writing. They allow applications to process records sequentially without building a collection containing the entire file.
 
-Khi làm việc với CSV, cần nhớ rằng một record logic không nhất thiết tương ứng với một dòng vật lý. Một field được đặt trong dấu nháy có thể chứa dấu phẩy hoặc ký tự xuống dòng. Vì vậy, hãy để parser CSV xác định ranh giới record, thay vì tự chia file bằng `readLine()` hoặc `split(",")`.
+When working with CSV, remember that a logical record does not necessarily correspond to a physical line. A quoted field can contain commas or newline characters. Therefore, let the CSV parser determine record boundaries instead of splitting the file manually with `readLine()` or `split(",")`.
 
-## 1. CSV gồm nhiều record và field
+## 1. CSV consists of multiple records and fields
 
-Một file CSV cơ bản có thể có header và nhiều record:
+A basic CSV file may have a header and multiple records:
 
 ~~~csv
 orderId,customer,quantity,unitPrice
@@ -17,21 +17,21 @@ ORD-1002,Minh,1,89000.00
 ORD-1003,An,4,45000.00
 ~~~
 
-Mỗi record gồm các field phân tách bằng dấu phẩy. Header mô tả tên cột, các record tiếp theo chứa dữ liệu.
+Each record consists of comma-separated fields. The header describes column names, and subsequent records contain data.
 
-CSV không có hệ thống kiểu dữ liệu phong phú như JSON hoặc XML. Về bản chất, field thường được đọc từ văn bản rồi chuyển đổi sang kiểu Java theo schema và target type. Ví dụ:
+CSV does not have a rich type system like JSON or XML. Essentially, fields are read from text and then converted to Java types according to the schema and target type. For example:
 
-- `orderId` được ánh xạ thành `String`.
-- `quantity` được chuyển thành `int`.
-- `unitPrice` được chuyển thành `BigDecimal`.
-- Ngày tháng có thể cần định dạng cụ thể.
-- Field rỗng cần một chính sách riêng: chuỗi rỗng, null, giá trị mặc định hay lỗi validation.
+- `orderId` is mapped to `String`.
+- `quantity` is converted to `int`.
+- `unitPrice` is converted to `BigDecimal`.
+- Dates may require a specific format.
+- Empty fields need an explicit policy: empty string, null, default value, or validation error.
 
-Không nên giả định mọi file CSV đều có cùng dấu phân cách, encoding, quy tắc quote hoặc header. Hợp đồng file cần xác định các quy tắc này trước khi parse.
+Do not assume every CSV file uses the same delimiter, encoding, quoting rules, or header. The file contract must define these rules before parsing.
 
-## 2. Vì sao xử lý theo từng bản ghi?
+## 2. Why process record by record?
 
-Giả sử file có vài triệu record. Cách đọc tất cả vào `List<OrderRow>` sẽ tạo một object cho mỗi record và giữ chúng trong heap cho tới khi xử lý xong:
+Suppose a file has several million records. Reading everything into `List<OrderRow>` allocates an object for every record and holds them in the heap until processing finishes:
 
 ~~~java
 List<OrderRow> rows = mapper
@@ -45,15 +45,15 @@ for (OrderRow row : rows) {
 }
 ~~~
 
-Cách này dễ viết nhưng có một số hạn chế:
+This approach is easy to write, yet has several drawbacks:
 
-- Bộ nhớ tăng theo số lượng record.
-- Thời gian chờ trước khi xử lý record đầu tiên có thể dài.
-- Một lỗi ở record sau có thể làm cả thao tác đọc danh sách thất bại.
-- Khó áp dụng backpressure hoặc batch commit.
-- Không phù hợp với file lớn hơn nhiều so với heap khả dụng.
+- Memory grows proportionally to the number of records.
+- Wait time before processing the first record can be long.
+- An error in a later record can cause the entire list read operation to fail.
+- Difficult to apply backpressure or batch commits.
+- Unsuitable for files much larger than available heap.
 
-Đọc theo từng record giúp bộ nhớ gần như không phụ thuộc tổng số dòng, nếu ứng dụng không giữ lại những record đã xử lý:
+Reading record by record keeps memory usage nearly independent of total row count, provided the application does not retain already processed records:
 
 ~~~text
 CSV input
@@ -73,11 +73,11 @@ MappingIterator<OrderRow>
    +--> ...
 ~~~
 
-Mỗi lần gọi `nextValue()` lấy ra một record tiếp theo. Ứng dụng có thể validate, ghi database, phát event hoặc ghi kết quả rồi giải phóng tham chiếu tới record trước.
+Each call to `nextValue()` retrieves the next record. The application can validate, write to a database, emit an event, or write output, and then release references to the previous record.
 
-## 3. Thêm Jackson CSV dependency
+## 3. Adding the Jackson CSV dependency
 
-Với Gradle, khai báo module CSV cùng dòng phiên bản Jackson đang được dự án quản lý:
+With Gradle, declare the CSV module on the same Jackson version line managed by the project:
 
 ~~~gradle
 dependencies {
@@ -85,9 +85,9 @@ dependencies {
 }
 ~~~
 
-Nếu dự án không dùng BOM hoặc dependency management, cần khai báo version tương thích với `jackson-core`, `jackson-annotations` và `jackson-databind`. Không trộn các phiên bản Jackson khác nhau trong cùng runtime.
+If the project does not use a BOM or dependency management, declare a version compatible with `jackson-core`, `jackson-annotations`, and `jackson-databind`. Do not mix different Jackson versions in the same runtime.
 
-Các import chính:
+Main imports:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.csv.CsvMapper;
@@ -97,11 +97,11 @@ import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.SequenceWriter;
 ~~~
 
-`CsvMapper` mở rộng Databind cho định dạng CSV. Nó dùng `CsvSchema` để xác định tên cột, thứ tự cột, header và một số quy tắc định dạng CSV.
+`CsvMapper` extends Databind for the CSV format. It uses `CsvSchema` to define column names, column order, headers, and CSV formatting rules.
 
-## 4. Tạo DTO cho một record
+## 4. Creating a DTO for a single record
 
-Mỗi CSV record thường được ánh xạ thành một object Java. Ví dụ:
+Each CSV record is typically mapped into a Java object. For example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -146,13 +146,13 @@ public class OrderRow {
 }
 ~~~
 
-DTO nên phản ánh hợp đồng CSV, không nhất thiết là entity JPA. Việc dùng một kiểu trung gian giúp tách parsing và validation khỏi persistence model. Nó cũng tránh để CSV field trực tiếp thay đổi entity hoặc các thuộc tính nhạy cảm.
+The DTO should reflect the CSV contract, not necessarily a JPA entity. Using an intermediate type decouples parsing and validation from the persistence model. It also prevents CSV fields from directly mutating entities or sensitive properties.
 
-Với Java record, Jackson CSV có thể hỗ trợ record tùy phiên bản Databind và cấu hình creator. Nếu gặp vấn đề constructor/parameter name hoặc version compatibility, JavaBean DTO với getter/setter là một lựa chọn đơn giản và dễ tương thích.
+With Java records, Jackson CSV can support records depending on Databind version and creator configuration. If constructor/parameter name or version compatibility issues arise, a JavaBean DTO with getters/setters is a simple and broadly compatible choice.
 
-## 5. Khai báo schema có header
+## 5. Declaring a schema with a header
 
-Khi file có header, schema cần biết header sẽ được đọc từ record đầu tiên. Có thể tạo schema từ DTO:
+When a file has a header, the schema must know the header will be read from the first record. A schema can be generated from the DTO:
 
 ~~~java
 CsvMapper mapper = new CsvMapper();
@@ -162,9 +162,9 @@ CsvSchema schema = mapper
     .withHeader();
 ~~~
 
-`schemaFor(OrderRow.class)` tạo schema dựa trên property mà Jackson nhận diện. `withHeader()` bật chế độ dùng hàng đầu làm header.
+`schemaFor(OrderRow.class)` creates a schema based on properties recognized by Jackson. `withHeader()` enables using the first row as the header.
 
-Đọc file theo từng record:
+Reading the file record by record:
 
 ~~~java
 try (Reader input = Files.newBufferedReader(
@@ -184,21 +184,21 @@ try (Reader input = Files.newBufferedReader(
 }
 ~~~
 
-Các bước:
+Steps:
 
-1. Mở file bằng `Reader` với encoding đã thống nhất, ví dụ UTF-8.
-2. Tạo `ObjectReader` cho kiểu record.
-3. Gắn `CsvSchema` có header.
-4. Gọi `readValues(input)` để nhận `MappingIterator`.
-5. Lặp `hasNextValue()` và `nextValue()`.
-6. Xử lý xong từng record rồi chuyển sang record tiếp theo.
-7. Đóng iterator và input khi hoàn tất hoặc khi có lỗi.
+1. Open the file with a `Reader` using an agreed encoding, such as UTF-8.
+2. Create an `ObjectReader` for the record type.
+3. Attach the header-enabled `CsvSchema`.
+4. Call `readValues(input)` to obtain a `MappingIterator`.
+5. Loop with `hasNextValue()` and `nextValue()`.
+6. Finish processing each record before moving to the next.
+7. Close the iterator and input when done or upon error.
 
-`MappingIterator` là abstraction quan trọng cho đọc nhiều giá trị từ một nguồn. Không gọi `readAll()` nếu mục tiêu là giữ bộ nhớ thấp, vì phương thức đó materialize các record thành collection.
+`MappingIterator` is the key abstraction for reading multiple values from a single source. Do not call `readAll()` when the goal is keeping memory low, as that method materializes records into a collection.
 
-## 6. Dùng schema rỗng khi header quyết định tên cột
+## 6. Using an empty schema when the header dictates column names
 
-Nếu tên cột trong file là nguồn quyết định và thứ tự cột có thể khác nhau, có thể dùng schema chỉ bật header:
+If column names in the file are the authoritative source and column order can vary, use an empty schema with header enabled:
 
 ~~~java
 CsvSchema schema = CsvSchema.emptySchema().withHeader();
@@ -208,9 +208,9 @@ ObjectReader reader = mapper
     .with(schema);
 ~~~
 
-Parser đọc header để xác định tên cột tương ứng với property. Cách này hữu ích khi file có cùng tập tên cột nhưng producer có thể đổi thứ tự.
+The parser reads the header to map column names to properties. This is useful when files have the same column set yet producers may reorder columns.
 
-Ví dụ file A:
+Example file A:
 
 ~~~csv
 orderId,customer,quantity,unitPrice
@@ -224,20 +224,20 @@ customer,unitPrice,orderId,quantity
 Lan,100.00,ORD-1,2
 ~~~
 
-Với header-based schema, parser có thể ánh xạ theo tên cột thay vì phụ thuộc vị trí cố định, miễn tên cột khớp với property hoặc alias mà Jackson nhận diện.
+With a header-based schema, the parser can map by column name instead of relying on fixed position, provided column names match properties or aliases recognized by Jackson.
 
-Nếu cần kiểm soát chặt danh sách cột, hãy khai báo schema rõ ràng và kiểm tra header trước khi xử lý dữ liệu. Đừng dựa vào việc một parser tolerant sẽ tự phát hiện mọi typo ở header.
+If strict control over the column list is needed, declare an explicit schema and validate headers before processing data. Do not rely on a tolerant parser to automatically catch every typo in headers.
 
-## 7. Đọc CSV không có header
+## 7. Reading CSV without a header
 
-Một số hệ thống xuất file không có header:
+Some systems export files without a header:
 
 ~~~csv
 ORD-1001,Lan,2,125000.50
 ORD-1002,Minh,1,89000.00
 ~~~
 
-Trong trường hợp này, thứ tự cột là một phần của hợp đồng. Tạo schema theo đúng thứ tự:
+In this case, column order is part of the contract. Build the schema in the exact order:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -248,7 +248,7 @@ CsvSchema schema = CsvSchema.builder()
     .build();
 ~~~
 
-Sau đó đọc:
+Then read:
 
 ~~~java
 ObjectReader reader = mapper
@@ -262,24 +262,24 @@ try (MappingIterator<OrderRow> rows = reader.readValues(input)) {
 }
 ~~~
 
-Không bật `withHeader()` khi file không có header. Nếu bật nhầm, record dữ liệu đầu tiên có thể bị hiểu là tên cột và bị mất khỏi dữ liệu thực tế.
+Do not enable `withHeader()` when the file has no header. Enabling it by mistake can cause the first data record to be interpreted as column names and lost from actual data.
 
-Khi không có header, việc thay đổi thứ tự cột là thay đổi hợp đồng. Nên lưu schema/version của file trong metadata, tên file hoặc manifest import để chọn đúng cấu hình.
+Without a header, changing column order is a contract change. Store the file's schema/version in metadata, filenames, or an import manifest to select the right configuration.
 
-## 8. Đọc từng record bằng MappingIterator
+## 8. Reading record by record with MappingIterator
 
-`MappingIterator<T>` cung cấp các phương thức thường dùng:
+`MappingIterator<T>` provides commonly used methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `hasNextValue()` | Kiểm tra còn record có thể đọc; có thể ném `IOException` |
-| `nextValue()` | Đọc và trả về record tiếp theo |
-| `hasNext()` | Kiểm tra còn phần tử theo giao diện Iterator |
-| `next()` | Lấy phần tử tiếp theo theo giao diện Iterator |
-| `readAll()` | Đọc tất cả phần còn lại vào collection |
-| `close()` | Đóng parser/tài nguyên đọc mà iterator sở hữu |
+| `hasNextValue()` | Checks whether another readable record exists; may throw `IOException` |
+| `nextValue()` | Reads and returns the next record |
+| `hasNext()` | Checks whether another element exists per Iterator interface |
+| `next()` | Retrieves the next element per Iterator interface |
+| `readAll()` | Reads all remaining records into a collection |
+| `close()` | Closes the parser/reading resources owned by the iterator |
 
-Đối với luồng đọc có thể phát sinh I/O hoặc lỗi mapping, `hasNextValue()` và `nextValue()` cho phép xử lý lỗi bằng `IOException` rõ ràng. Ví dụ:
+For streams that may encounter I/O or mapping failures, `hasNextValue()` and `nextValue()` allow handling `IOException` explicitly. Example:
 
 ~~~java
 try (MappingIterator<OrderRow> rows = reader.readValues(input)) {
@@ -290,11 +290,11 @@ try (MappingIterator<OrderRow> rows = reader.readValues(input)) {
 }
 ~~~
 
-Nếu cần giữ số record đã xử lý, dùng bộ đếm tăng sau mỗi record đọc thành công. Đừng giả định số record bằng số dòng vật lý của file, vì field có thể chứa newline bên trong dấu quote.
+If you need to track the processed record count, use a counter incremented after each successfully read record. Do not assume record count equals the physical line count of the file, because fields may contain newlines inside quotes.
 
-## 9. CSV record không đồng nghĩa với dòng vật lý
+## 9. A CSV record is not synonymous with a physical line
 
-CSV cho phép field có dấu phẩy, dấu quote và newline nếu được quote đúng cách. Ví dụ:
+CSV allows fields with commas, quotes, and newlines if properly quoted. Example:
 
 ~~~csv
 id,description,amount
@@ -304,12 +304,12 @@ Line two",200.00
 3,"He said ""hello""",50.00
 ~~~
 
-Record thứ hai trải dài trên hai dòng vật lý nhưng vẫn là một record CSV. Record thứ ba chứa dấu quote được escape bằng cách nhân đôi dấu quote.
+The second record spans two physical lines yet is a single CSV record. The third record contains quotes escaped by doubling the quote.
 
-Vì vậy, không nên làm:
+Therefore, never do this:
 
 ~~~java
-// Sai cho CSV tổng quát.
+// Wrong for general CSV.
 String line;
 while ((line = bufferedReader.readLine()) != null) {
     String[] columns = line.split(",");
@@ -317,18 +317,18 @@ while ((line = bufferedReader.readLine()) != null) {
 }
 ~~~
 
-Đoạn code này hỏng khi field có dấu phẩy, quote hoặc newline. Nó cũng không xử lý đầy đủ các quy tắc escaping và encoding.
+This code breaks when fields contain commas, quotes, or newlines. It also fails to handle full escaping and encoding rules.
 
-Hãy để `CsvMapper` và parser CSV quản lý ranh giới record. Trong log, nên phân biệt:
+Let `CsvMapper` and the CSV parser manage record boundaries. In logs, distinguish:
 
-- Record index: thứ tự record logic trong file.
-- Physical line: dòng văn bản mà parser đang đọc, nếu parser cung cấp thông tin đó.
+- Record index: logical record sequence number in the file.
+- Physical line: the text line the parser is reading, if provided by the parser.
 
-Khi báo lỗi, record index thường là thông tin ổn định hơn cho người dùng file CSV.
+When reporting errors, the record index is usually more stable information for CSV file users.
 
-## 10. Kiểm tra và validate từng record
+## 10. Checking and validating each record
 
-Parsing thành công không đồng nghĩa dữ liệu nghiệp vụ hợp lệ. Sau khi Jackson tạo `OrderRow`, ứng dụng cần kiểm tra các quy tắc:
+Successful parsing does not mean business data is valid. After Jackson constructs `OrderRow`, the application must check rules:
 
 ~~~java
 private void validate(OrderRow row, long recordNumber) {
@@ -356,7 +356,7 @@ private void validate(OrderRow row, long recordNumber) {
 }
 ~~~
 
-Có thể dùng Bean Validation:
+Bean Validation can be used:
 
 ~~~java
 public class OrderRow {
@@ -373,17 +373,17 @@ public class OrderRow {
     @DecimalMin("0.00")
     private BigDecimal unitPrice;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Sau khi parse, gọi `Validator.validate(row)` cho từng record. Jackson CSV không tự chạy Bean Validation chỉ vì DTO có annotation. Ứng dụng cần gọi validator hoặc thực hiện validation trong một bước riêng.
+After parsing, call `Validator.validate(row)` for each record. Jackson CSV does not automatically run Bean Validation merely because a DTO has annotations. The application must invoke the validator or perform validation in a separate step.
 
-Nếu dùng primitive như `int`, cần cân nhắc trường hợp cột thiếu/rỗng có thể dẫn tới giá trị mặc định hoặc lỗi coercion theo cấu hình. Với dữ liệu import cần phân biệt thiếu và zero, wrapper `Integer` hoặc DTO field dạng `String` ở bước raw parsing có thể giúp biểu diễn rõ hơn.
+When using primitives such as `int`, consider that missing/empty columns may result in default values or coercion errors depending on configuration. For import data that needs to distinguish missing from zero, wrapper `Integer` or `String` DTO fields in a raw parsing step can express intent more clearly.
 
-## 11. Phân biệt field rỗng, null và thiếu cột
+## 11. Distinguishing empty fields, null, and missing columns
 
-CSV không có cú pháp null thống nhất. Các trường hợp sau có thể mang ý nghĩa khác nhau:
+CSV has no uniform null syntax. The following cases may have different meanings:
 
 ~~~csv
 id,name,comment
@@ -393,25 +393,25 @@ id,name,comment
 4,Binh,hello
 ~~~
 
-Tùy schema và parser feature, field trống hoặc `""` có thể được ánh xạ thành chuỗi rỗng, null hoặc một giá trị khác. Chuỗi `NULL` thường chỉ là văn bản literal trừ khi ứng dụng tự quy định.
+Depending on the schema and parser features, a blank field or `""` may map to an empty string, null, or another value. The string `NULL` is usually just literal text unless specified otherwise by the application.
 
-Cần xác định hợp đồng:
+The contract must determine:
 
-- Empty field có nghĩa là chuỗi rỗng hay null?
-- Cột không có trong header có được phép không?
-- Record thiếu cột cuối có được chấp nhận không?
-- Cột thừa có bị từ chối hay bỏ qua?
-- Giá trị `NULL`, `N/A` hoặc `-` có quy ước đặc biệt không?
+- Does an empty field mean an empty string or null?
+- Are columns not in the header allowed?
+- Are records missing trailing columns accepted?
+- Are extra columns rejected or ignored?
+- Do values like `NULL`, `N/A`, or `-` carry special conventions?
 
-Jackson CSV có các feature cho việc xử lý cột thiếu, cột thừa, dòng trống và giá trị rỗng. Tên và hành vi cụ thể cần kiểm tra theo phiên bản module đang dùng. Không nên bật các feature tolerant mà không kiểm thử trường hợp biên.
+Jackson CSV has features for handling missing columns, extra columns, blank lines, and empty values. Exact names and behaviors must be checked for the module version in use. Do not enable tolerant features without testing edge cases.
 
-Nếu file đến từ đối tác và null semantics quan trọng, hãy chuẩn hóa bằng một lớp import rõ ràng hoặc giữ raw field dạng string rồi chuyển đổi theo quy tắc nghiệp vụ.
+If files come from partners and null semantics matter, normalize via an explicit import layer or keep raw fields as strings and convert according to business rules.
 
-## 12. Ghi nhiều record theo luồng bằng SequenceWriter
+## 12. Streaming writes of multiple records with SequenceWriter
 
-Khi xuất CSV, không cần tạo một chuỗi khổng lồ trong bộ nhớ. `SequenceWriter` ghi từng object nối tiếp vào một generator.
+When exporting CSV, there is no need to construct a huge string in memory. `SequenceWriter` writes each object sequentially to a generator.
 
-Tạo schema có header:
+Create a header-enabled schema:
 
 ~~~java
 CsvSchema schema = mapper
@@ -419,7 +419,7 @@ CsvSchema schema = mapper
     .withHeader();
 ~~~
 
-Ghi từng record:
+Write each record:
 
 ~~~java
 try (Writer output = Files.newBufferedWriter(
@@ -433,9 +433,9 @@ try (Writer output = Files.newBufferedWriter(
 }
 ~~~
 
-`writeValues(output)` tạo writer cho nhiều root values liên tiếp. Mỗi lần gọi `write(row)`, Jackson ghi một CSV record theo schema. Nếu schema có header, header được ghi theo cấu hình của schema khi sequence bắt đầu.
+`writeValues(output)` creates a writer for multiple consecutive root values. Each `write(row)` call lets Jackson write one CSV record per the schema. If the schema has a header, the header is written per schema configuration when the sequence starts.
 
-Với một nguồn dữ liệu lớn, hãy lấy record theo từng trang hoặc từng batch rồi ghi tuần tự:
+With a large data source, fetch records by page or batch and write sequentially:
 
 ~~~java
 try (Writer output = Files.newBufferedWriter(path, StandardCharsets.UTF_8);
@@ -455,23 +455,23 @@ try (Writer output = Files.newBufferedWriter(path, StandardCharsets.UTF_8);
 }
 ~~~
 
-Ví dụ trên giữ mỗi batch khoảng 500 record trong bộ nhớ. Có thể thay repository paging bằng cursor/stream nếu tầng dữ liệu hỗ trợ. Cần quản lý transaction và tài nguyên database phù hợp với thời gian xuất file.
+The example holds roughly 500 records in memory per batch. Repository paging can be replaced with a cursor/stream if supported by the data layer. Manage database transactions and resources appropriately for the export duration.
 
-### 12.1. Ghi tất cả bằng một lần gọi
+### 12.1. Writing all in one call
 
-Với dữ liệu nhỏ đã có sẵn trong collection, `ObjectWriter` cũng có thể ghi nhiều giá trị:
+For small datasets already in a collection, `ObjectWriter` can also write multiple values:
 
 ~~~java
 mapper.writer(schema).writeValue(output, orderRows);
 ~~~
 
-Đây là cách ngắn gọn khi dữ liệu đã có trong bộ nhớ. Khi cần kiểm soát rõ việc lấy và ghi từng record, `SequenceWriter` thể hiện luồng streaming trực tiếp hơn.
+This is concise when data is already in memory. When explicit control over fetching and writing each record is needed, `SequenceWriter` expresses the streaming flow more directly.
 
-Không nên gọi `writeValueAsString()` cho từng record rồi nối các chuỗi bằng dấu phẩy. CSV cần quản lý quote, escape, line separator và header; để Jackson ghi toàn bộ record qua schema.
+Do not call `writeValueAsString()` for individual records and join the strings with commas. CSV must manage quotes, escaping, line separators, and headers; let Jackson write all records through the schema.
 
-## 13. Schema khi ghi có header và không có header
+## 13. Schemas when writing with and without a header
 
-Có header:
+With header:
 
 ~~~java
 CsvSchema schema = mapper
@@ -479,13 +479,13 @@ CsvSchema schema = mapper
     .withHeader();
 ~~~
 
-Không có header:
+Without header:
 
 ~~~java
 CsvSchema schema = mapper.schemaFor(OrderRow.class);
 ~~~
 
-Hoặc khai báo thứ tự cột rõ ràng:
+Or declare column order explicitly:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -496,13 +496,13 @@ CsvSchema schema = CsvSchema.builder()
     .build();
 ~~~
 
-Schema quyết định thứ tự và tên cột. Với hợp đồng tích hợp, nên dùng schema tường minh để tránh việc thêm property vào DTO vô tình làm thay đổi output CSV.
+The schema dictates column order and names. For integration contracts, use an explicit schema so adding a property to a DTO does not accidentally alter CSV output.
 
-Nếu schema được tạo từ class, thứ tự property phụ thuộc introspection và cấu hình Jackson. Hãy kiểm tra header và thứ tự cột bằng test contract, nhất là khi file được consumer khác sử dụng.
+If the schema is generated from a class, property order depends on introspection and Jackson configuration. Verify headers and column order via contract tests, especially when files are consumed by other systems.
 
-## 14. Cấu hình dấu phân cách, quote và line separator
+## 14. Configuring delimiters, quotes, and line separators
 
-CSV thường dùng dấu phẩy, nhưng một số file dùng dấu chấm phẩy hoặc tab. Có thể cấu hình `CsvSchema` với separator phù hợp:
+CSV commonly uses commas, yet some files use semicolons or tabs. `CsvSchema` can be configured with the appropriate separator:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -514,9 +514,9 @@ CsvSchema schema = CsvSchema.builder()
     .withHeader();
 ~~~
 
-Các quy tắc quote/escape và line separator cũng thuộc schema/parser configuration. Jackson CSV cung cấp các phương thức cấu hình schema tương ứng, nhưng API cụ thể có thể thay đổi theo phiên bản. Hãy kiểm tra Javadoc của `CsvSchema` trong dependency đang dùng và kiểm thử bằng file mẫu thực tế.
+Quoting/escaping rules and line separators also belong to schema/parser configuration. Jackson CSV provides corresponding schema configuration methods, though exact APIs can vary by version. Check the Javadoc of `CsvSchema` in your dependency and test with actual sample files.
 
-Ví dụ CSV dùng dấu chấm phẩy:
+Example CSV using semicolons:
 
 ~~~csv
 orderId;customer;quantity
@@ -524,20 +524,20 @@ ORD-1;Lan;2
 ORD-2;Minh;1
 ~~~
 
-Không tự thay dấu phẩy bằng dấu chấm phẩy trên chuỗi CSV sau khi ghi. Dữ liệu field có thể chứa cả hai ký tự; separator phải được cấu hình ở parser/writer.
+Do not replace commas with semicolons on the CSV string after writing. Field data may contain both characters; the separator must be configured on the parser/writer.
 
-Nếu consumer yêu cầu CRLF (`\r\n`) hoặc một kiểu quote cụ thể, hãy cấu hình line separator/quote char ở schema hoặc writer tương ứng. Kiểm tra cả byte output và khả năng đọc lại bằng parser của consumer.
+If consumers require CRLF (`\r\n`) or a specific quote style, configure the line separator/quote char on the schema or writer accordingly. Verify both byte output and readability by the consumer's parser.
 
-## 15. Xử lý lỗi khi đọc theo record
+## 15. Handling errors while reading record by record
 
-Lỗi có thể xảy ra ở nhiều cấp:
+Errors can happen at multiple levels:
 
-- Lỗi cú pháp CSV: quote không đóng, dấu phân cách sai hoặc dữ liệu bị cắt.
-- Lỗi mapping: giá trị không chuyển được sang kiểu Java.
-- Lỗi validation: record parse được nhưng vi phạm quy tắc nghiệp vụ.
-- Lỗi hạ tầng: stream đọc bị ngắt hoặc file không truy cập được.
+- CSV syntax errors: unclosed quotes, wrong delimiter, or truncated data.
+- Mapping errors: value cannot convert to Java type.
+- Validation errors: record parses yet violates business rules.
+- Infrastructure errors: stream interrupted or file inaccessible.
 
-Khi dùng `MappingIterator`, lỗi có thể xuất hiện khi gọi `hasNextValue()` hoặc `nextValue()`. Bao quanh vòng lặp bằng xử lý lỗi phù hợp:
+When using `MappingIterator`, errors can occur when calling `hasNextValue()` or `nextValue()`. Wrap the loop in appropriate error handling:
 
 ~~~java
 long recordNumber = 0;
@@ -558,17 +558,17 @@ try (MappingIterator<OrderRow> rows = reader.readValues(input)) {
 }
 ~~~
 
-`recordNumber + 1` chỉ là ước lượng record đang đọc nếu lỗi xảy ra trong parser trước khi `nextValue()` trả về. Với thông báo chính xác hơn, có thể khai thác location/line metadata từ exception hoặc parser nếu phiên bản cung cấp. Nhớ rằng physical line có thể khác logical record number.
+`recordNumber + 1` is only an estimate of the record being read if the failure occurs in the parser before `nextValue()` returns. For more accurate reporting, inspect location/line metadata from the exception or parser if provided by your version. Remember that physical line numbers can differ from logical record numbers.
 
-Không bắt `Exception` quá rộng quanh toàn bộ import rồi đổi tất cả thành “CSV không hợp lệ”. Lỗi từ `process(row)` có thể là lỗi database hoặc lỗi nghiệp vụ; phân loại riêng để không báo sai nguyên nhân.
+Do not catch an overly broad `Exception` around the whole import and turn everything into "Invalid CSV". An error from `process(row)` could be a database or business error; categorize separately so causes are not misreported.
 
-## 16. Tiếp tục hay dừng khi một record lỗi?
+## 16. Continue or stop when one record fails?
 
-Có hai chính sách import phổ biến.
+There are two common import policies.
 
 ### 16.1. Fail fast
 
-Dừng toàn bộ import khi gặp record đầu tiên không hợp lệ:
+Stop the entire import at the first invalid record:
 
 ~~~java
 while (rows.hasNextValue()) {
@@ -578,18 +578,18 @@ while (rows.hasNextValue()) {
 }
 ~~~
 
-Phù hợp khi:
+Appropriate when:
 
-- File là một giao dịch logic cần toàn bộ hoặc không gì cả.
-- Các record phụ thuộc lẫn nhau.
-- Sai một record khiến các record còn lại không thể xử lý an toàn.
-- Hợp đồng import yêu cầu file phải hợp lệ hoàn toàn.
+- The file is a single logical all-or-nothing transaction.
+- Records depend on each other.
+- One bad record makes processing remaining records unsafe.
+- The import contract requires the entire file to be valid.
 
-Nếu đã ghi một số record vào database trước khi lỗi xảy ra, cần xác định transaction rollback được toàn bộ hay có trạng thái import dở dang. Đọc streaming không tự đảm bảo tính atomic.
+If some records were already written to the database before the failure occurred, determine whether the transaction rolls back completely or leaves a partial import state. Streaming reads do not automatically guarantee atomicity.
 
-### 16.2. Tiếp tục và thu thập lỗi theo record
+### 16.2. Continue and collect per-record errors
 
-Nếu nghiệp vụ cho phép import record hợp lệ và báo lại record lỗi, có thể xử lý từng record riêng:
+If business rules allow importing valid records and reporting invalid ones, handle each record individually:
 
 ~~~java
 List<CsvRowError> errors = new ArrayList<>();
@@ -613,15 +613,15 @@ try (MappingIterator<OrderRow> rows = reader.readValues(input)) {
 }
 ~~~
 
-Đoạn code này chỉ có thể tiếp tục khi parser vẫn ở trạng thái đọc được và lỗi được phát hiện sau khi một record đã được parse hoàn chỉnh. Nếu cú pháp CSV bị hỏng đến mức parser không xác định được ranh giới record tiếp theo, không nên cố bỏ qua tùy tiện.
+This snippet can only continue when the parser remains in a readable state and the error is detected after a record was completely parsed. If CSV syntax is corrupted to the point where the parser cannot determine the next record boundary, do not try to skip arbitrarily.
 
-Không bắt mọi `IOException` trong thân vòng lặp để tiếp tục. Lỗi đọc stream hoặc lỗi cấu trúc parser thường cần dừng luồng. Hãy phân biệt lỗi validation của một object với lỗi parser khiến không thể đồng bộ lại vị trí record.
+Do not catch every `IOException` inside the loop body to keep going. Stream read errors or structural parser errors generally require halting the stream. Distinguish validation errors on a parsed object from parser errors that break record boundary synchronization.
 
-Đối với file lớn, không giữ mọi lỗi trong một `List` vô hạn. Có thể ghi lỗi ra file riêng, database staging hoặc giới hạn số lỗi được lưu/hiển thị.
+For large files, do not store all errors in an unbounded `List`. Write errors to a separate file, a staging database, or cap the number of stored/displayed errors.
 
-## 17. Xử lý theo batch và transaction
+## 17. Batch processing and transactions
 
-Xử lý từng record tối ưu bộ nhớ, nhưng ghi database một record mỗi transaction có thể tốn chi phí. Có thể gom thành batch nhỏ:
+Processing record by record optimizes memory, yet committing to a database one record per transaction can be costly. Group into small batches:
 
 ~~~java
 List<OrderRow> batch = new ArrayList<>(500);
@@ -642,16 +642,16 @@ if (!batch.isEmpty()) {
 }
 ~~~
 
-Batch giúp cân bằng:
+Batching balances:
 
-- Bộ nhớ giới hạn bởi kích thước batch.
-- Ít lần round-trip database hơn.
-- Có thể commit từng batch.
-- Có thể ghi checkpoint để resume.
+- Memory bounded by batch size.
+- Fewer database round-trips.
+- Ability to commit per batch.
+- Ability to write checkpoints for resuming.
 
-Tuy nhiên, commit từng batch có nghĩa import có thể hoàn thành một phần. Nếu cần atomic toàn file, transaction kéo dài có thể gây lock và giữ tài nguyên lâu; một mô hình staging table hoặc job import có trạng thái thường phù hợp hơn.
+However, committing per batch means an import can finish partially. If whole-file atomicity is required, long-running transactions can hold locks and resources too long; a staging table or stateful import job model is usually better.
 
-Một pipeline có thể có các trạng thái:
+A pipeline can have these states:
 
 ~~~text
 RECEIVED
@@ -673,11 +673,11 @@ COMMIT / PUBLISH
 COMPLETED
 ~~~
 
-Việc parse, validate, stage và commit nên có ranh giới rõ. Không nên để việc đọc CSV trực tiếp tạo ra side effect không thể đảo ngược trước khi biết file có đáp ứng yêu cầu hay không.
+Parsing, validation, staging, and committing should have clear boundaries. Do not let reading CSV directly trigger irreversible side effects before knowing whether the file satisfies requirements.
 
-## 18. Ghi CSV từ nguồn dữ liệu streaming
+## 18. Writing CSV from streaming data sources
 
-Nếu dữ liệu xuất đến từ database, tránh tải toàn bộ bảng vào `List`. Có thể dùng cursor, iterator hoặc paging:
+If exported data comes from a database, avoid loading the entire table into a `List`. Use cursors, iterators, or paging:
 
 ~~~java
 try (Writer output = Files.newBufferedWriter(
@@ -696,23 +696,23 @@ try (Writer output = Files.newBufferedWriter(
 }
 ~~~
 
-Ví dụ trên minh họa luồng dữ liệu, nhưng việc ném checked exception từ lambda cần được chuyển đổi cẩn thận và xử lý lại ở boundary. Có thể dùng vòng lặp iterator nếu muốn giữ `IOException` trong chữ ký mà không bọc thành unchecked exception.
+This illustrates the data flow, though throwing checked exceptions from lambdas must be translated carefully and handled at the boundary. You can use an iterator loop if you prefer keeping `IOException` in the method signature without wrapping in an unchecked exception.
 
-Cũng cần chú ý transaction và cursor của repository. Một stream database thường phải được tiêu thụ trong phạm vi transaction/session còn mở. Đừng trả stream ra ngoài rồi đóng transaction trước khi ghi CSV.
+Also pay attention to repository transactions and cursors. A database stream usually must be consumed while its transaction/session remains open. Never return a stream out and close the transaction before writing CSV.
 
-## 19. Ghi file an toàn và xử lý lỗi giữa chừng
+## 19. Safe file writing and handling mid-way errors
 
-Khi xuất file lớn, lỗi có thể xảy ra sau khi đã ghi một phần. Nếu ghi trực tiếp vào file đích, consumer có thể nhìn thấy file chưa hoàn chỉnh.
+When exporting large files, an error can occur after writing partial output. If writing directly to the destination file, consumers might see an incomplete file.
 
-Một quy trình an toàn hơn:
+A safer workflow:
 
-1. Ghi vào file tạm trong cùng filesystem.
-2. Đóng `SequenceWriter` và output stream để flush dữ liệu.
-3. Kiểm tra số record và trạng thái xuất.
-4. Nếu thành công, rename/move file tạm sang tên đích theo thao tác atomic nếu filesystem hỗ trợ.
-5. Nếu thất bại, xóa file tạm theo chính sách dọn dẹp.
+1. Write to a temporary file on the same filesystem.
+2. Close `SequenceWriter` and the output stream to flush data.
+3. Verify record counts and export status.
+4. If successful, rename/move the temporary file to the target name atomically if the filesystem supports it.
+5. On failure, delete the temporary file per cleanup policy.
 
-Ví dụ khung:
+Skeleton example:
 
 ~~~java
 Path temporary = exportPath.resolveSibling(
@@ -742,44 +742,44 @@ try {
 }
 ~~~
 
-`ATOMIC_MOVE` phụ thuộc filesystem và có thể không được hỗ trợ. Nếu không hỗ trợ, cần quyết định fallback phù hợp. Không nên xóa file đích cũ trước khi file mới đã hoàn tất nếu muốn giữ bản export đang được consumer sử dụng.
+`ATOMIC_MOVE` depends on the filesystem and may not be supported. If unsupported, define an appropriate fallback. Do not delete the old destination file before the new file is complete if you want to keep the active export available to consumers.
 
-Với file import, có thể ghi kết quả xử lý và error report thành các file tạm rồi công bố chúng cùng một job manifest sau khi hoàn tất.
+For import files, processing results and error reports can be written to temporary files and published alongside a job manifest once complete.
 
-## 20. Streaming không tự động giải quyết mọi giới hạn tài nguyên
+## 20. Streaming does not automatically solve every resource limit
 
-`MappingIterator` và `SequenceWriter` giảm nhu cầu giữ toàn bộ record trong heap, nhưng ứng dụng vẫn cần giới hạn:
+`MappingIterator` and `SequenceWriter` reduce the need to hold all records in the heap, yet the application still needs limits on:
 
-- Kích thước file/request tối đa.
-- Độ dài field và số lượng cột.
-- Số lượng record tối đa hoặc thời gian job.
-- Kích thước batch.
-- Số lượng lỗi được lưu.
-- Số job import/export chạy đồng thời.
-- Tốc độ đọc/ghi và áp lực lên database hoặc downstream service.
+- Maximum file/request size.
+- Field length and column count.
+- Maximum record count or job duration.
+- Batch size.
+- Number of stored errors.
+- Number of concurrent import/export jobs.
+- Read/write throughput and pressure on databases or downstream services.
 
-Một field có thể chứa chuỗi rất lớn; một record có thể có rất nhiều cột. Streaming theo record không ngăn một record đơn lẻ chiếm nhiều bộ nhớ.
+A single field can contain a massive string; a single record can have very many columns. Record-by-record streaming does not stop a single record from consuming excessive memory.
 
-Hãy kiểm soát cả tầng upload/HTTP, parser configuration và application processing. Với file không tin cậy, cần có giới hạn thời gian, dung lượng và quyền truy cập filesystem phù hợp.
+Control the upload/HTTP layer, parser configuration, and application processing. For untrusted files, enforce time limits, size limits, and appropriate filesystem permissions.
 
-## 21. CSV injection khi xuất dữ liệu cho spreadsheet
+## 21. CSV injection when exporting data for spreadsheets
 
-Nếu CSV được mở trong Excel hoặc một ứng dụng spreadsheet, field bắt đầu bằng các ký tự như `=`, `+`, `-` hoặc `@` có thể bị diễn giải thành công thức. Đây là rủi ro CSV/formula injection khi dữ liệu chứa nội dung do người dùng kiểm soát.
+If a CSV is opened in Excel or a spreadsheet application, fields starting with characters such as `=`, `+`, `-`, or `@` may be interpreted as formulas. This is the CSV/formula injection risk when data contains user-controlled content.
 
-Ví dụ field:
+Example field:
 
 ~~~csv
 customer,comment
 Lan,"=HYPERLINK(""https://example.invalid"",""open"")"
 ~~~
 
-Jackson CSV sẽ quote/escape theo quy tắc CSV; việc đó không nhất thiết ngăn spreadsheet thực thi công thức. Nếu file dành cho người dùng mở trong spreadsheet, cần một chính sách xuất an toàn theo consumer, chẳng hạn prefix giá trị nguy hiểm theo quy ước đã kiểm thử hoặc xuất định dạng không thực thi công thức. Việc thêm dấu nháy CSV đơn thuần không phải biện pháp đủ trong mọi spreadsheet.
+Jackson CSV quotes/escapes per CSV rules; doing so does not necessarily stop spreadsheets from executing formulas. If the file is meant for users to open in spreadsheets, establish a safe export policy per consumer, such as prefixing dangerous values according to a tested convention or exporting in a format that does not execute formulas. Simply adding CSV quotes is not sufficient in every spreadsheet application.
 
-Không áp dụng biến đổi này cho mọi tích hợp máy-máy một cách tùy tiện, vì nó làm thay đổi dữ liệu. Hãy xác định rõ mục đích file và tách serializer/export profile dành cho spreadsheet nếu cần.
+Do not apply this transformation arbitrarily to machine-to-machine integrations, because it alters the data. Clearly determine the file's purpose and separate spreadsheet export profiles/serializers if needed.
 
-## 22. Kiểm thử đọc và ghi nhiều record
+## 22. Testing multi-record reading and writing
 
-Test đọc nhiều record:
+Test reading multiple records:
 
 ~~~java
 @Test
@@ -810,7 +810,7 @@ void readsCsvRecordsOneByOne() throws Exception {
 }
 ~~~
 
-Test ghi nhiều record:
+Test writing multiple records:
 
 ~~~java
 @Test
@@ -846,26 +846,26 @@ void writesHeaderAndMultipleRecords() throws Exception {
 }
 ~~~
 
-Đối với test contract, so sánh nội dung CSV chính xác khi thứ tự cột, separator và line separator là yêu cầu bắt buộc. Nếu chỉ kiểm tra các chuỗi con, test có thể không phát hiện cột bị đảo thứ tự hoặc record bị ghép sai.
+For contract tests, compare exact CSV content when column order, separator, and line separator are strict requirements. If only substrings are checked, tests may miss swapped columns or malformed records.
 
-Bổ sung test cho:
+Add tests for:
 
-- Header bị thiếu hoặc có tên sai.
-- Thứ tự header thay đổi.
-- File không có header.
-- Field chứa dấu phẩy, dấu quote và newline.
-- Record thiếu/thừa cột.
-- Field rỗng, quoted empty và marker null.
-- Giá trị số sai định dạng.
-- Dòng trống.
-- Encoding không đúng.
-- Lỗi parser ở giữa file.
-- Lỗi xử lý nghiệp vụ ở một record.
-- Output file tạm không được công bố nếu ghi thất bại.
+- Missing or misspelled headers.
+- Reordered headers.
+- Headerless files.
+- Fields containing commas, quotes, and newlines.
+- Records missing/having extra columns.
+- Empty fields, quoted empty strings, and null markers.
+- Malformed numeric values.
+- Blank lines.
+- Incorrect encoding.
+- Parser errors mid-file.
+- Business processing errors on a record.
+- Temporary output files not being published if writing fails.
 
-## 23. Ví dụ một service import hoàn chỉnh theo record
+## 23. Example of a complete record-by-record import service
 
-Một service import có thể kết hợp reader, validation, batch và error context:
+An import service can combine the reader, validation, batching, and error context:
 
 ~~~java
 public ImportSummary importFile(Path path) {
@@ -911,100 +911,100 @@ public ImportSummary importFile(Path path) {
 }
 ~~~
 
-Đây là skeleton minh họa. Nếu `rows.nextValue()` ném lỗi parse/mapping, `IOException` ở ngoài sẽ dừng import; chỉ các lỗi validation được bắt bên trong mới cho phép tiếp tục. Nếu muốn tiếp tục sau mapping error, cần xác định parser có thể phục hồi an toàn tại ranh giới record hay không. Không nên giả định mọi lỗi CSV đều có thể skip một record.
+This is an illustrative skeleton. If `rows.nextValue()` throws a parse/mapping error, the outer `IOException` stops the import; only validation errors caught inside allow continuing. If continuing after mapping errors is desired, verify whether the parser can recover safely at record boundaries. Do not assume every CSV error can skip a single record.
 
-Với file rất lớn, thay `List<CsvRowError>` bằng error sink hoặc file report streaming. Nếu cần batch transaction, hãy thay `importOne()` bằng staging/batch service và xác định rõ cách xử lý partial commit.
+For very large files, replace `List<CsvRowError>` with an error sink or streaming report file. If batch transactions are needed, replace `importOne()` with a staging/batch service and clearly define partial commit handling.
 
-## 24. Những lỗi thường gặp
+## 24. Common mistakes
 
-### Dùng readAll() cho file lớn
+### Using readAll() for large files
 
-`readAll()` tạo collection chứa toàn bộ record. Dùng vòng lặp `MappingIterator` để xử lý từng record.
+`readAll()` builds a collection holding every record. Use a `MappingIterator` loop to process record by record.
 
-### Dùng readLine() và split(",")
+### Using readLine() and split(",")
 
-Cách này hỏng với dấu phẩy, quote và newline trong field. Dùng CSV parser.
+This breaks on commas, quotes, and newlines inside fields. Use a CSV parser.
 
-### Nhầm record với dòng vật lý
+### Confusing records with physical lines
 
-Một quoted field có thể chứa newline. Đếm record logic bằng vòng lặp iterator, không đếm `readLine()`.
+A quoted field can contain newlines. Count logical records via the iterator loop, not by counting `readLine()` calls.
 
-### Bật header cho file không có header
+### Enabling header for a headerless file
 
-Record đầu tiên có thể bị hiểu thành tên cột. Dùng schema không header và khai báo đúng thứ tự.
+The first record may be interpreted as column names. Use a headerless schema and declare the exact order.
 
-### Dựa vào thứ tự DTO mà không kiểm tra schema
+### Relying on DTO field order without verifying the schema
 
-Thêm property có thể làm thay đổi CSV output. Dùng schema tường minh và contract test.
+Adding properties can change CSV output. Use an explicit schema and contract tests.
 
-### Nghĩ rằng Jackson tự validate nghiệp vụ
+### Thinking Jackson performs business validation automatically
 
-Jackson chỉ ánh xạ dữ liệu. Gọi Bean Validation hoặc logic domain cho từng record.
+Jackson only maps data. Invoke Bean Validation or domain logic for each record.
 
-### Nuốt mọi lỗi để tiếp tục
+### Swallowing all errors to continue
 
-Parser có thể mất khả năng xác định ranh giới record. Chỉ tiếp tục với lỗi record đã parse hoàn chỉnh và có thể xử lý an toàn.
+The parser may lose track of record boundaries. Only continue on errors for records that parsed completely and can be handled safely.
 
-### Giữ tất cả lỗi trong bộ nhớ
+### Holding all errors in memory
 
-Error list cũng có thể tăng vô hạn. Ghi lỗi ra sink hoặc giới hạn số lượng.
+Error lists can also grow unbounded. Write errors to a sink or cap their count.
 
-### Không đóng iterator/writer
+### Failing to close iterators/writers
 
-Tài nguyên parser/generator và file có thể bị giữ mở. Dùng try-with-resources.
+Parser/generator resources and files can remain open. Use try-with-resources.
 
-### Ghi trực tiếp vào file đích
+### Writing directly to the destination file
 
-Lỗi giữa chừng có thể để lại file nửa chừng. Ghi file tạm rồi công bố khi hoàn tất.
+Mid-way failures can leave a half-written file. Write to a temporary file and publish once complete.
 
-### Nghĩ streaming loại bỏ mọi giới hạn bộ nhớ
+### Assuming streaming removes all memory limits
 
-Một field đơn lẻ hoặc một batch vẫn có thể quá lớn. Giới hạn file, field, record và concurrency.
+A single oversized field or batch can still be too large. Limit files, fields, records, and concurrency.
 
-### Không xem xét CSV injection
+### Ignoring CSV injection
 
-Quote CSV không ngăn spreadsheet diễn giải công thức. Xác định profile export an toàn theo consumer.
+CSV quoting does not prevent spreadsheets from evaluating formulas. Define safe export profiles per consumer.
 
-## 25. Quy trình đọc/ghi CSV nhiều record
+## 25. Workflow for reading/writing multi-record CSV
 
-1. Xác định delimiter, quote/escape, encoding, line separator và quy ước null/empty.
-2. Xác định file có header hay không và header có thể đổi thứ tự không.
-3. Tạo DTO riêng cho một CSV record.
-4. Khai báo `CsvSchema` tường minh hoặc tạo từ DTO theo hợp đồng.
-5. Dùng `CsvMapper` và `ObjectReader` để tạo `MappingIterator`.
-6. Lặp `hasNextValue()`/`nextValue()` và xử lý từng record.
-7. Validate field và quy tắc nghiệp vụ ngay sau khi parse.
-8. Chọn fail-fast hay tiếp tục theo record dựa trên khả năng parser phục hồi và chính sách import.
-9. Dùng batch/staging khi cần cân bằng bộ nhớ, transaction và hiệu năng.
-10. Khi xuất, dùng `SequenceWriter` để ghi từng object vào stream.
-11. Với file lớn, lấy dữ liệu theo cursor/page thay vì materialize toàn bộ collection.
-12. Đóng iterator, writer và stream bằng try-with-resources.
-13. Ghi file tạm rồi rename khi export hoàn tất.
-14. Giới hạn kích thước file, field, record, batch, lỗi và concurrency.
-15. Test header, thứ tự cột, quote, newline, null, encoding và lỗi giữa file.
+1. Define delimiter, quotes/escaping, encoding, line separator, and null/empty conventions.
+2. Determine whether the file has a header and whether headers can be reordered.
+3. Create a dedicated DTO for a single CSV record.
+4. Declare an explicit `CsvSchema` or generate one from the DTO per contract.
+5. Use `CsvMapper` and `ObjectReader` to create a `MappingIterator`.
+6. Iterate with `hasNextValue()`/`nextValue()` and process each record.
+7. Validate fields and business rules right after parsing.
+8. Choose fail-fast or continue-per-record based on parser recovery capability and import policy.
+9. Use batching/staging when balancing memory, transactions, and performance.
+10. When exporting, use `SequenceWriter` to write each object to a stream.
+11. For large files, fetch data by cursor/page instead of materializing the whole collection.
+12. Close iterators, writers, and streams using try-with-resources.
+13. Write to a temporary file and rename once export finishes.
+14. Limit file size, field size, record count, batch size, error count, and concurrency.
+15. Test headers, column order, quotes, newlines, nulls, encoding, and mid-file errors.
 
-## 26. Bảng ghi nhớ
+## 26. Quick reference table
 
-| Nhu cầu | Cách làm |
+| Need | Approach |
 |---|---|
-| Đọc CSV nhiều record | `ObjectReader.readValues(...)` |
-| Xử lý record tuần tự | `MappingIterator<T>` |
-| Tránh tải toàn bộ file vào heap | Không gọi `readAll()` |
-| Đọc file có header | `CsvSchema.withHeader()` |
-| Đọc file không header | Schema khai báo thứ tự cột, không bật header |
-| Header quyết định tên cột | `CsvSchema.emptySchema().withHeader()` |
-| Ghi nhiều record | `ObjectWriter.writeValues(...)` và `SequenceWriter` |
-| Ghi header | Schema có `withHeader()` |
-| Ghi theo batch | Lặp batch và gọi `SequenceWriter.write(...)` |
-| Xử lý dấu phân cách | Cấu hình `CsvSchema` |
-| Field có comma/quote/newline | Để CSV parser/writer xử lý quoting |
-| Validation từng record | Bean Validation hoặc domain validation |
-| Báo lỗi theo vị trí | Record index và parser location nếu có |
-| Xuất file an toàn | Ghi `.part`, đóng writer rồi move |
-| Bảo vệ file import | Giới hạn kích thước, field, record và concurrency |
+| Read multi-record CSV | `ObjectReader.readValues(...)` |
+| Process records sequentially | `MappingIterator<T>` |
+| Avoid loading whole file into heap | Do not call `readAll()` |
+| Read file with header | `CsvSchema.withHeader()` |
+| Read headerless file | Schema declaring column order, without header enabled |
+| Header dictates column names | `CsvSchema.emptySchema().withHeader()` |
+| Write multiple records | `ObjectWriter.writeValues(...)` and `SequenceWriter` |
+| Write header | Schema with `withHeader()` |
+| Write in batches | Iterate batches and call `SequenceWriter.write(...)` |
+| Handle delimiters | Configure `CsvSchema` |
+| Fields with commas/quotes/newlines | Let CSV parser/writer handle quoting |
+| Validate each record | Bean Validation or domain validation |
+| Report errors by position | Record index and parser location if available |
+| Safe file export | Write `.part`, close writer, then move |
+| Protect file imports | Limit size, fields, records, and concurrency |
 
-## 27. Kết luận
+## 27. Conclusion
 
-Đọc ghi CSV nhiều dòng theo từng bản ghi giúp xử lý file lớn với bộ nhớ có giới hạn và cho phép kiểm soát validation, lỗi và transaction theo từng record hoặc batch. Với Jackson CSV, `CsvMapper` và `CsvSchema` định nghĩa cách ánh xạ cột; `MappingIterator<T>` đọc tuần tự từng record; `SequenceWriter` ghi tuần tự nhiều object ra stream.
+Reading and writing multi-row CSV record by record enables processing large files with bounded memory and allows controlling validation, errors, and transactions per record or per batch. With Jackson CSV, `CsvMapper` and `CsvSchema` define column mapping; `MappingIterator<T>` reads records sequentially; `SequenceWriter` writes multiple objects sequentially to a stream.
 
-Hãy để parser quản lý ranh giới record vì một record CSV có thể trải dài nhiều dòng vật lý. Xác định rõ header, thứ tự cột, delimiter, quote, encoding và null semantics; validate từng object sau khi parse; chọn chính sách fail-fast hay tiếp tục có chủ đích; và dùng batch/staging khi cần quản lý transaction. Khi export, ghi từng record qua `SequenceWriter`, đóng tài nguyên đúng cách và công bố file sau khi hoàn tất. Streaming giảm bộ nhớ tổng thể, nhưng vẫn cần giới hạn kích thước field, file, batch và số job chạy đồng thời.
+Let the parser manage record boundaries because a single CSV record can span multiple physical lines. Explicitly specify headers, column order, delimiters, quotes, encoding, and null semantics; validate each object after parsing; choose fail-fast or continue policies deliberately; and use batching/staging when managing transactions. On export, write records via `SequenceWriter`, close resources properly, and publish files only after completion. Streaming lowers total memory footprint, yet limits on field sizes, file sizes, batches, and concurrent jobs remain necessary.

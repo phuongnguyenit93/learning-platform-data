@@ -1,12 +1,12 @@
-# ConnectionFactory tự cấu hình và trường hợp cần bean tùy chỉnh
+# Auto-Configured ConnectionFactory and When Custom Beans Are Needed
 
-> **Chương:** Spring Boot  
-> **Phạm vi:** Spring Boot 3.x, Spring JMS, `jakarta.jms.ConnectionFactory`, Apache ActiveMQ Classic và ActiveMQ Artemis. Mục tiêu là hiểu **Spring Boot tạo và chọn ConnectionFactory như thế nào**, khi nào chỉ cần cấu hình property, và khi nào phải tự khai báo bean.  
-> **Quy ước:** Các ví dụ dùng Spring Boot 3.x/Jakarta Messaging. Chọn phiên bản dependency cụ thể theo BOM của ứng dụng; không trộn các client `javax.jms` cũ vào ví dụ này.
+> **Chapter:** Spring Boot  
+> **Scope:** Spring Boot 3.x, Spring JMS, `jakarta.jms.ConnectionFactory`, Apache ActiveMQ Classic, and ActiveMQ Artemis. The goal is to understand **how Spring Boot creates and selects a ConnectionFactory**, when property configuration alone suffices, and when you must declare a custom bean.  
+> **Convention:** Examples use Spring Boot 3.x/Jakarta Messaging. Pick exact dependency versions from your application's BOM; do not mix legacy `javax.jms` clients into these examples.
 
-## 1. Vì sao phải hiểu cơ chế tự cấu hình?
+## 1. Why understand the auto-configuration mechanism?
 
-Một dịch vụ Spring Boot gửi và nhận lệnh qua JMS:
+A Spring Boot service sends and receives commands over JMS:
 
 ```java
 @Service
@@ -23,60 +23,60 @@ public class OrderPublisher {
 }
 ```
 
-`JmsTemplate` cần một `ConnectionFactory` để mở kết nối và session tới broker. Trong ứng dụng dùng starter phù hợp, **Spring Boot thường tạo bean này** từ classpath và các thuộc tính `spring.activemq.*` hoặc `spring.artemis.*`. Bạn không phải viết `@Bean ConnectionFactory` chỉ để điền URL, username và password.
+`JmsTemplate` needs a `ConnectionFactory` to open connections and sessions to the broker. With the appropriate starter present, **Spring Boot normally creates this bean** from the classpath and `spring.activemq.*` or `spring.artemis.*` properties. You do not need to write `@Bean ConnectionFactory` merely to supply a URL, username, and password.
 
-Vấn đề thường xuất hiện khi dự án thêm một `@Bean ConnectionFactory` “cho chủ động”: mặc dù kết nối vẫn có thể hoạt động, Spring Boot có thể **rút lui khỏi phần tạo ConnectionFactory mặc định**, khiến property đã khai báo không còn điều khiển factory đang dùng. Nếu vô tình tạo hai factory, `JmsTemplate` và `@JmsListener` còn có thể sử dụng **khác broker**.
+Problems arise when a project adds a `@Bean ConnectionFactory` "just to be explicit": even if connections appear to work, Spring Boot may **back off from creating the default ConnectionFactory**, leaving your configured properties unable to control the active factory. If two factories are created unintentionally, `JmsTemplate` and `@JmsListener` may even end up talking to **different brokers**.
 
-Bài này trả lời ba câu hỏi:
+This article answers three questions:
 
-1. **Ai tạo ConnectionFactory?** Auto-configuration của Boot hay một bean do ứng dụng khai báo?
-2. **Property thực sự tác động đến bean nào?** Broker URL, caching, pooling, listener settings có những tầng khác nhau.
-3. **Tùy chỉnh ở tầng nào?** Chỉ thay listener container, bọc native factory, hay tạo hai factory độc lập?
+1. **Who creates the ConnectionFactory?** Boot auto-configuration or an application-declared bean?
+2. **Which bean do properties actually affect?** Broker URL, caching, pooling, and listener settings sit at different layers.
+3. **At which layer should you customize?** Only tweak the listener container, wrap the native factory, or build two independent factories?
 
-## 2. Đường đi của các bean khi không tùy chỉnh
+## 2. Bean flow without customization
 
 ```mermaid
 flowchart TB
-    D["Classpath: Spring JMS + broker client"] --> AC["Boot auto-configuration<br/>Classic hoặc Artemis"]
+    D["Classpath: Spring JMS + broker client"] --> AC["Boot auto-configuration<br/>Classic or Artemis"]
     Y["application.yml<br/>spring.activemq.* / spring.artemis.*"] --> AC
-    AC --> CF["jakarta.jms.ConnectionFactory<br/>(native / wrapper theo config)"]
+    AC --> CF["jakarta.jms.ConnectionFactory<br/>(native / wrapper per config)"]
     CF --> T["JmsTemplate"]
     CF --> LC["JMS listener container factory"]
     T --> SEND["Producer @Service"]
     LC --> LISTEN["@JmsListener"]
 ```
 
-Trong phạm vi Spring Boot 3.x, cần phân biệt:
+Within Spring Boot 3.x, distinguish:
 
-- **Native/provider ConnectionFactory:** do thư viện Classic hoặc Artemis cung cấp, hiểu transport URL và các setting riêng của broker.
-- **Spring caching/pooling wrapper:** bao quanh native factory, quản lý việc tái sử dụng tài nguyên. Bean được inject có thể là wrapper chứ không phải class native.
-- **`JmsTemplate`:** client helper tạo `Connection`/`Session` từ factory khi gửi, không quyết định broker URL nếu đã được inject factory.
-- **Listener container factory:** tạo và cấu hình các container làm việc cho `@JmsListener`: concurrency, transaction, destination type, error handling.
-- **`DefaultJmsListenerContainerFactoryConfigurer`:** thành phần Spring Boot hỗ trợ mang cấu hình mặc định của Boot vào listener container factory tùy chỉnh.
+- **Native/provider ConnectionFactory:** supplied by the Classic or Artemis library, understanding the transport URL and broker-specific settings.
+- **Spring caching/pooling wrapper:** wraps the native factory to manage resource reuse. The injected bean may be this wrapper rather than the native class.
+- **`JmsTemplate`:** client helper obtaining `Connection`/`Session` from the factory when sending; it does not determine the broker URL once injected with a factory.
+- **Listener container factory:** creates and configures worker containers for `@JmsListener`: concurrency, transactions, destination type, error handling.
+- **`DefaultJmsListenerContainerFactoryConfigurer`:** Spring Boot helper that transfers Boot's defaults into a custom listener container factory.
 
-Các bean có quan hệ phụ thuộc, **không đồng nghĩa** với việc Spring Boot luôn tạo đủ tất cả trong mọi classpath. Cơ chế điều kiện (`@ConditionalOnClass`, `@ConditionalOnMissingBean` và số lượng bean có thể chọn) quyết định thành phần nào thực sự xuất hiện.
+These beans depend on one another, which **does not mean** Spring Boot always creates all of them on every classpath. Conditional mechanisms (`@ConditionalOnClass`, `@ConditionalOnMissingBean`, and candidate bean counts) determine which components actually appear.
 
-### 2.1. Khi nào Spring Boot tạo bean mặc định?
+### 2.1. When does Spring Boot create default beans?
 
-Về mặt thiết kế, auto-configuration cho Classic/Artemis chỉ hoạt động khi:
+By design, Classic/Artemis auto-configuration activates only when:
 
-1. Có các thư viện Spring JMS và provider client tương thích trên classpath.
-2. Module auto-configuration của Spring Boot tương ứng được áp dụng và không bị loại trừ.
-3. Các điều kiện tạo factory không bị **bean do ứng dụng định nghĩa trước** làm cho không còn phù hợp.
-4. Các điều kiện phụ thuộc cấu hình/broker mode được thỏa mãn.
+1. Compatible Spring JMS and provider client libraries are on the classpath.
+2. The corresponding Spring Boot auto-configuration module is active and not excluded.
+3. Factory creation conditions are not bypassed by **an application-defined bean**.
+4. Configuration/broker-mode conditions are satisfied.
 
-Boot sử dụng cơ chế **back off**: khi ứng dụng cung cấp một bean `jakarta.jms.ConnectionFactory` phù hợp, phần tự tạo provider ConnectionFactory thường **không tạo thêm bản mặc định**.
+Boot uses **back-off**: once the application provides a matching `jakarta.jms.ConnectionFactory` bean, the provider ConnectionFactory auto-configuration typically **skips creating a default one**.
 
-Cần đọc đúng giới hạn của kết luận này:
+Read the boundaries of this conclusion accurately:
 
-- Boot **nhường quyền tạo ConnectionFactory** không đồng nghĩa **tắt toàn bộ Spring JMS auto-configuration**.
-- Khi chỉ có một ConnectionFactory khả dụng và không có `JmsTemplate` do ứng dụng tạo, Boot thường vẫn có thể tạo `JmsTemplate` dùng factory đó.
-- Nếu tồn tại nhiều ConnectionFactory, các bean tự cấu hình đòi hỏi **một candidate rõ ràng** có thể không được tạo hoặc chọn nhầm nếu bạn thiếu `@Primary`/`@Qualifier`; khi đó nên cấu hình template và listener factory tường minh.
-- Điều kiện chính xác có thể khác theo version Spring Boot. Đừng phán đoán từ tên class; hãy xem **Condition Evaluation Report** của ứng dụng thực tế.
+- Boot **backing off from ConnectionFactory creation** does **not disable all Spring JMS auto-configuration**.
+- When a single ConnectionFactory candidate exists and no custom `JmsTemplate` is declared, Boot can still create `JmsTemplate` backed by that factory.
+- If multiple ConnectionFactories exist, auto-configured beans expecting a **single clear candidate** may fail to instantiate or pick an unintended bean without `@Primary`/`@Qualifier`; in that case, configure templates and listener factories explicitly.
+- Exact conditions can vary across Spring Boot versions. Do not guess from class names; check your application's **Condition Evaluation Report**.
 
-### 2.2. Đừng nhầm Spring Boot 3.x với client JMS của Boot 2.x
+### 2.2. Do not confuse Spring Boot 3.x with Boot 2.x JMS clients
 
-Spring Boot 3.x dùng **Jakarta Messaging**:
+Spring Boot 3.x uses **Jakarta Messaging**:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -84,15 +84,15 @@ import jakarta.jms.Message;
 import jakarta.jms.Session;
 ```
 
-Các client ActiveMQ Classic 5.x cũ sử dụng `javax.jms.*` không tự trở thành `jakarta.jms.*` chỉ vì thêm Spring Boot starter. Chúng là **hai namespace API khác nhau**, gây lỗi biên dịch/runtime hoặc điều kiện auto-config không khớp nếu trộn classpath.
+Legacy ActiveMQ Classic 5.x clients using `javax.jms.*` do not become `jakarta.jms.*` just by adding a Spring Boot starter. They are **two distinct API namespaces**, causing compile/runtime errors or failed auto-config conditions if mixed on the classpath.
 
-Với Spring Boot 3.x, hãy dùng starter và dependency management phù hợp của Boot; không chèn thủ công một client `javax.jms` cũ vì thấy cùng tên class `ActiveMQConnectionFactory`. Cần xác minh artifact/phiên bản nào cung cấp Jakarta API và tính tương thích broker.
+With Spring Boot 3.x, use Boot's matching starter and dependency management; do not manually insert an old `javax.jms` client simply because the class name `ActiveMQConnectionFactory` looks identical. Verify which artifact/version provides the Jakarta API and broker compatibility.
 
-## 3. Trường hợp 1 — ActiveMQ Artemis: chỉ dùng property là đủ
+## 3. Case 1 — ActiveMQ Artemis: properties alone suffice
 
 ### 3.1. Dependency
 
-Trong dự án đã dùng Spring Boot BOM hoặc `spring-boot-starter-parent`:
+In a project using the Spring Boot BOM or `spring-boot-starter-parent`:
 
 ```xml
 <dependency>
@@ -101,9 +101,9 @@ Trong dự án đã dùng Spring Boot BOM hoặc `spring-boot-starter-parent`:
 </dependency>
 ```
 
-Không đặt version riêng cho starter nếu đã để BOM Spring Boot quản lý. Đảm bảo không thêm đồng thời starter Classic nếu ứng dụng chỉ sử dụng Artemis; hai provider cùng hiện diện sẽ làm việc suy luận auto-configuration khó hơn.
+Do not specify a separate version on the starter when the Spring Boot BOM manages it. Ensure the Classic starter is not added alongside if the application uses only Artemis; having both providers complicates reasoning about auto-configuration.
 
-### 3.2. `application.yml` cho Artemis native broker
+### 3.2. `application.yml` for an Artemis native broker
 
 ```yaml
 spring:
@@ -125,17 +125,17 @@ app:
     orders-queue: orders.commands
 ```
 
-**Đặc điểm:**
+**Key points:**
 
-- `spring.artemis.mode=native` yêu cầu kết nối broker bên ngoài, tránh vô tình chọn chế độ embedded khi classpath có các thư viện hỗ trợ broker nhúng.
-- `spring.artemis.broker-url` xác định địa chỉ Artemis theo giao thức native mà client được chọn hỗ trợ.
-- User/password nên lấy từ secret/env thay vì ghi giá trị thật vào repository.
-- `spring.jms.cache.*` nói về lớp cache do Spring JMS/Boot quản lý trong cấu hình tương ứng; nó **không** phải tham số mạng của Artemis.
-- `spring.jms.listener.*` điều chỉnh listener container mặc định. Đây không phải lý do tự thay thế `ConnectionFactory`.
+- `spring.artemis.mode=native` requires connecting to an external broker, preventing accidental embedded mode if server libraries exist on the classpath.
+- `spring.artemis.broker-url` specifies the Artemis address over the native protocol supported by the selected client.
+- User/password should come from secrets/env rather than committing real values to the repository.
+- `spring.jms.cache.*` configures the caching layer managed by Spring JMS/Boot; it is **not** an Artemis network parameter.
+- `spring.jms.listener.*` tunes the default listener container. This is not a reason to replace `ConnectionFactory`.
 
-**Điều kiện chạy:** broker ở `localhost:61616` phải đang hoạt động, protocol/acceptor tương thích, tài khoản có quyền send/consume và queue `orders.commands` có thể được tạo hoặc đã được provision. `localhost` bên trong Docker container là chính container đó, không phải mặc nhiên host hay container broker khác.
+**Runtime prerequisites:** a broker at `localhost:61616` must be up, the protocol/acceptor must match, the account must have send/consume permissions, and `orders.commands` must be created or pre-provisioned. `localhost` inside a Docker container refers to that container itself, not automatically the host or another broker container.
 
-### 3.3. Producer và consumer tối thiểu
+### 3.3. Minimal producer and consumer
 
 ```java
 import org.springframework.jms.annotation.JmsListener;
@@ -156,17 +156,17 @@ public class OrdersMessaging {
 
     @JmsListener(destination = "orders.commands")
     public void receive(String orderJson) {
-        // Validate schema, xử lý nghiệp vụ và chỉ hoàn tất khi thành công.
+        // Validate schema, execute business logic, and complete only on success.
         System.out.println("Order received: " + orderJson);
     }
 }
 ```
 
-Ở đây Spring Boot có thể cung cấp `JmsTemplate` và listener container factory mặc định. Nếu project cần xử lý JSON thành DTO, thêm `MessageConverter` thích hợp hoặc parse/validate tại consumer; **MessageConverter không phải ConnectionFactory**, nên không cần thay connection factory chỉ để thay cách serialize body.
+Here Spring Boot supplies `JmsTemplate` and the default listener container factory. If the project needs JSON-to-DTO conversion, add an appropriate `MessageConverter` or parse/validate in the consumer; a **MessageConverter is not a ConnectionFactory**, so you never replace the connection factory just to change body serialization.
 
-### 3.4. Nếu dùng ActiveMQ Classic thay vì Artemis
+### 3.4. If using ActiveMQ Classic instead of Artemis
 
-Dùng starter dành cho Classic:
+Use the Classic starter:
 
 ```xml
 <dependency>
@@ -175,7 +175,7 @@ Dùng starter dành cho Classic:
 </dependency>
 ```
 
-Và cấu hình:
+And configuration:
 
 ```yaml
 spring:
@@ -189,31 +189,31 @@ spring:
       session-cache-size: 5
 ```
 
-**Không dùng `spring.artemis.*` để cấu hình Classic**, và không dùng `spring.activemq.*` để mong Artemis native client tự đọc. Mặc dù broker Artemis có thể hỗ trợ OpenWire, **client protocol phải khớp**: Classic JMS client nói OpenWire, còn Artemis native JMS client nói Artemis Core.
+**Do not use `spring.artemis.*` to configure Classic**, and do not expect `spring.activemq.*` to configure the Artemis native client. Even though an Artemis broker can accept OpenWire, the **client protocol must match**: Classic JMS client speaks OpenWire, whereas Artemis native JMS client speaks Artemis Core.
 
-Trong Classic, URI `failover:(tcp://broker-a:61616,tcp://broker-b:61616)` có thể được đưa thẳng vào `spring.activemq.broker-url`; vì vậy **chỉ cần failover URI chưa phải lý do bắt buộc viết custom bean**.
+In Classic, `failover:(tcp://broker-a:61616,tcp://broker-b:61616)` can go straight into `spring.activemq.broker-url`; thus, **needing a failover URI alone is not a mandatory reason to write a custom bean**.
 
-## 4. Điều chỉnh bằng property hay tạo bean: quy tắc quyết định
+## 4. Tune by properties or write a bean: decision rules
 
-| Yêu cầu | Cách ưu tiên | Có cần `@Bean ConnectionFactory`? |
+| Requirement | Preferred approach | Need `@Bean ConnectionFactory`? |
 |---|---|---|
-| Đổi broker URL, username, password | `spring.activemq.*` hoặc `spring.artemis.*` | **Không** |
-| Đổi số session cache | `spring.jms.cache.*` khi Boot quản lý cache | **Không** |
-| Đổi concurrency listener | `spring.jms.listener.*` hoặc listener container factory riêng | **Không** |
-| Đổi queue/topic của listener | `@JmsListener`/listener factory, destination name | **Không** |
-| Đổi JSON converter | `MessageConverter` | **Không** |
-| Classic cần failover transport URI | Đặt failover URI vào property | **Thường không** |
-| Nhà cung cấp cần native tuning không được Boot expose | Cấu hình native factory rồi bọc khi cần | **Có thể cần** |
-| Hai broker/credential/protocol độc lập | Hai bean ConnectionFactory **có tên** + template/listener factory tường minh | **Có** |
-| Dùng JNDI hoặc ConnectionFactory do app server cấp | Cấu hình JNDI hoặc bean từ JNDI | **Có thể**, tùy môi trường |
-| Dùng credential hoặc TLS policy cấp động theo tổ chức | Tích hợp custom provider/wrapper, secret rotation | **Có thể**, cần xác minh lifecycle |
-| Thay transaction/ACK mode listener | Listener container factory (không thay native factory) | **Không** |
+| Change broker URL, username, password | `spring.activemq.*` or `spring.artemis.*` | **No** |
+| Change session cache count | `spring.jms.cache.*` when Boot manages caching | **No** |
+| Change listener concurrency | `spring.jms.listener.*` or custom listener container factory | **No** |
+| Change listener queue/topic | `@JmsListener`/listener factory, destination name | **No** |
+| Change JSON converter | `MessageConverter` | **No** |
+| Classic failover transport URI | Put failover URI in property | **Usually no** |
+| Provider needs native tuning not exposed by Boot | Configure native factory and wrap if needed | **Possibly** |
+| Two independent brokers/credentials/protocols | Two **named** ConnectionFactory beans + explicit templates/listener factories | **Yes** |
+| Using JNDI or app-server-managed ConnectionFactory | Configure JNDI or look up bean from JNDI | **Possibly**, depends on environment |
+| Organization-level dynamic credentials or TLS policy | Custom provider/wrapper integration, secret rotation | **Possibly**, verify lifecycle |
+| Change listener transaction/ACK mode | Listener container factory (not native factory) | **No** |
 
-**Nguyên tắc:** chỉ thay ConnectionFactory nếu vấn đề thuộc **nguồn kết nối hoặc chính sách tạo Connection/Session**. Vấn đề của listener, serializer hay nghiệp vụ phải sửa ở tầng của chúng.
+**Rule of thumb:** only replace `ConnectionFactory` if the requirement concerns the **connection source or Connection/Session creation policy**. Listener, serializer, and business concerns belong at their own layers.
 
-## 5. Trường hợp 2 — Tùy chỉnh listener mà vẫn giữ ConnectionFactory do Boot tạo
+## 5. Case 2 — Customizing the listener while keeping Boot's ConnectionFactory
 
-Một nhu cầu phổ biến: listener xử lý queue `orders.commands` cần transaction và concurrency `2–5`. Không nên thay bean native factory vì lý do này.
+A common requirement: a listener handling `orders.commands` needs transactions and concurrency `2–5`. Do not replace the native factory bean for this.
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -237,20 +237,20 @@ public class OrdersListenerConfiguration {
         DefaultJmsListenerContainerFactory factory =
                 new DefaultJmsListenerContainerFactory();
 
-        // Giữ phần cấu hình mặc định từ Spring Boot
-        // trước khi ghi đè những chính sách cụ thể của listener.
+        // Preserve Spring Boot default settings
+        // before overriding listener-specific policies.
         configurer.configure(factory, connectionFactory);
 
         factory.setConcurrency("2-5");
         factory.setSessionTransacted(true);
-        factory.setPubSubDomain(false); // Queue, không phải Topic.
+        factory.setPubSubDomain(false); // Queue, not Topic.
 
         return factory;
     }
 }
 ```
 
-Dùng bean listener factory đã khai báo:
+Use the declared listener factory bean:
 
 ```java
 @JmsListener(
@@ -258,24 +258,24 @@ Dùng bean listener factory đã khai báo:
     containerFactory = "ordersListenerFactory"
 )
 public void handleOrder(String json) {
-    processOrder(json); // Hàm nghiệp vụ của ứng dụng.
+    processOrder(json); // Application business method.
 }
 ```
 
-Trong trường hợp này:
+In this setup:
 
-- `ConnectionFactory` vẫn có thể do Boot auto-configure từ `application.yml`.
-- `DefaultJmsListenerContainerFactoryConfigurer` kế thừa các setting mặc định phù hợp thay vì vô tình bỏ qua Boot configuration.
-- `sessionTransacted=true` chỉ kiểm soát transaction của **JMS Session**. Nó không tự gộp transaction JDBC của database nghiệp vụ vào cùng transaction.
-- Nếu handler ném exception, transaction JMS có thể rollback theo container semantics; cần kiểm thử retry/redelivery trong môi trường thật.
+- `ConnectionFactory` can still be auto-configured by Boot from `application.yml`.
+- `DefaultJmsListenerContainerFactoryConfigurer` inherits Boot's defaults rather than accidentally discarding Boot configuration.
+- `sessionTransacted=true` only controls the **JMS Session** transaction. It does not automatically enlist the business database's JDBC transaction.
+- If the handler throws an exception, the JMS transaction rolls back per container semantics; test retries/redelivery in a real environment.
 
-**Lưu ý phiên bản:** API `DefaultJmsListenerContainerFactoryConfigurer` trong namespace `org.springframework.boot.autoconfigure.jms` được trình bày theo Spring Boot 3.x. Với Boot khác major, xác minh package và availability trong dependency đang dùng.
+**Version note:** `DefaultJmsListenerContainerFactoryConfigurer` in package `org.springframework.boot.autoconfigure.jms` reflects Spring Boot 3.x. On other Boot major versions, verify the package and availability in your dependencies.
 
-## 6. Trường hợp 3 — Viết ConnectionFactory tùy chỉnh cho Artemis native tuning
+## 6. Case 3 — Writing a custom ConnectionFactory for Artemis native tuning
 
-Giả sử ứng dụng cần kiểm soát **consumer window size** của native Artemis client, nhưng phiên bản Spring Boot được chọn không cung cấp property thuận tiện để biểu diễn đúng chính sách. Khi đó có thể định nghĩa factory rõ ràng rồi (nếu cần) bọc bằng Spring `CachingConnectionFactory`.
+Suppose the application needs to control the native Artemis client's **consumer window size**, and the chosen Spring Boot version does not expose a convenient property for that policy. You can declare the factory explicitly and (if needed) wrap it with Spring `CachingConnectionFactory`.
 
-### 6.1. Custom bean: native factory bên trong, cache bên ngoài
+### 6.1. Custom bean: native factory inside, cache outside
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -299,7 +299,7 @@ public class ArtemisConnectionConfiguration {
                 new ActiveMQConnectionFactory(
                         brokerUrl, username, password);
 
-        // Native Artemis tuning; kiểm chứng giá trị với workload.
+        // Native Artemis tuning; validate values against workload.
         nativeFactory.setConsumerWindowSize(1024 * 1024);
 
         CachingConnectionFactory cache =
@@ -313,7 +313,7 @@ public class ArtemisConnectionConfiguration {
 }
 ```
 
-Property dành riêng cho custom bean:
+Dedicated properties for the custom bean:
 
 ```yaml
 app:
@@ -323,25 +323,25 @@ app:
     password: $${ARTEMIS_PASSWORD}
 ```
 
-**Điểm cực kỳ quan trọng:** khi bạn đã chủ động đăng ký một bean `jakarta.jms.ConnectionFactory`, phần auto-configuration tạo native ConnectionFactory của Boot **thường sẽ back off**. Do đó:
+**Crucial point:** once you register your own `jakarta.jms.ConnectionFactory` bean, Boot's auto-configuration for the native ConnectionFactory **usually backs off**. Consequently:
 
-- `app.jms.*` ở ví dụ là property **do chính ứng dụng đọc**, không phải tên property mặc định của Boot.
-- Thay `spring.artemis.broker-url` trong `application.yml` **không làm bean bên trên tự đổi URL** nếu constructor đang đọc `app.jms.broker-url`.
-- `spring.jms.cache.session-cache-size` **không tự điều khiển** một `CachingConnectionFactory` bạn tạo bằng tay và đã set cứng `10`.
-- `JmsTemplate` và listener auto-configuration vẫn có thể dùng factory custom này nếu nó là candidate phù hợp và bạn chưa thay chúng.
-- Native factory cần cùng hệ `jakarta.jms` với Boot 3.x; không chèn nhầm Artemis/Classic client `javax.jms`.
+- `app.jms.*` in this example are **application-defined properties**, not Boot defaults.
+- Changing `spring.artemis.broker-url` in `application.yml` **will not update the bean above** if it reads `app.jms.broker-url`.
+- `spring.jms.cache.session-cache-size` **does not control** a manually instantiated `CachingConnectionFactory` where you hard-coded `10`.
+- `JmsTemplate` and listener auto-configuration can still use this custom factory if it is an unambiguous candidate and you have not replaced them.
+- The native factory must match Boot 3.x's `jakarta.jms`; never mix in a `javax.jms` Artemis/Classic client.
 
-### 6.2. Vì sao bọc cache phải có chủ đích?
+### 6.2. Why wrap with caching deliberately?
 
-`CachingConnectionFactory` của Spring có thể tái sử dụng Connection, Session và producer theo cấu hình, giảm overhead tạo session khi dùng `JmsTemplate`. Tuy nhiên:
+Spring's `CachingConnectionFactory` reuses Connections, Sessions, and producers per configuration, reducing session creation overhead with `JmsTemplate`. However:
 
-- Số session được cache **không** chính là giới hạn số session active tối đa hoặc kích thước thread pool.
-- Cache consumer có thể tạo hành vi khó suy luận với selector, durable subscriptions hoặc lifecycle, vì thế ví dụ đặt `cacheConsumers=false`.
-- Một wrapper giúp tối ưu không có nghĩa tất cả resource nên được cache/pool đồng thời.
-- Nếu dùng `JmsPoolConnectionFactory` của thư viện pooled-jms, phải hiểu quan hệ với Spring caching; **tránh chồng nhiều tầng cache/pool một cách vô ý**.
-- Khi tự tạo custom factory, bạn chịu trách nhiệm kiểm tra lifecycle, TLS, reconnect, version compatibility, timeout và đóng tài nguyên phù hợp.
+- Cached session count is **not** a cap on active sessions or thread pool size.
+- Caching consumers can produce subtle behavior with selectors, durable subscriptions, or lifecycles, which is why the example sets `cacheConsumers=false`.
+- A helpful wrapper does not mean every resource should be cached/pooled at once.
+- If using `JmsPoolConnectionFactory` from `pooled-jms`, understand how it interacts with Spring caching; **avoid accidentally stacking multiple cache/pool layers**.
+- When writing a custom factory, you take responsibility for lifecycle, TLS, reconnects, version compatibility, timeouts, and proper resource shutdown.
 
-Nếu yêu cầu chỉ là tăng số session cache lên 10 và không cần native tuning, cách **đơn giản hơn** là giữ Boot auto-config và đặt:
+If the goal is merely increasing the session cache size to 10 without native tuning, the **simpler** approach is keeping Boot auto-config and setting:
 
 ```yaml
 spring:
@@ -350,23 +350,23 @@ spring:
       session-cache-size: 10
 ```
 
-Đừng dùng bean tùy chỉnh chỉ để lặp lại hành vi có sẵn trong properties.
+Never write a custom bean just to duplicate behavior already available via properties.
 
-### 6.3. Classic cũng có thể custom, nhưng đừng dùng sai provider
+### 6.3. Classic can be customized too, but do not pick the wrong provider
 
-Với ActiveMQ Classic, factory native thuộc package `org.apache.activemq.ActiveMQConnectionFactory`, URI điển hình:
+For ActiveMQ Classic, the native factory lives in `org.apache.activemq.ActiveMQConnectionFactory`, with a typical URI:
 
 ```text
 failover:(tcp://broker-a:61616,tcp://broker-b:61616)?randomize=false
 ```
 
-Đây là **Classic OpenWire failover URI**, không phải cú pháp chung của Artemis native. Nếu chỉ cần URI này, thường chỉ cần đặt nó vào `spring.activemq.broker-url`. Chỉ viết bean nếu có tuning/native TLS/provider extension không thể giải quyết sạch bằng properties.
+This is a **Classic OpenWire failover URI**, not generic Artemis native syntax. If you only need this URI, simply put it into `spring.activemq.broker-url`. Write a bean only when native TLS/tuning/provider extensions cannot be expressed cleanly via properties.
 
-## 7. Trường hợp 4 — Hai broker: hai ConnectionFactory và wiring tường minh
+## 7. Case 4 — Two brokers: two ConnectionFactories and explicit wiring
 
-Một service cần đọc lệnh từ Artemis broker **orders** và ghi audit vào Artemis broker **audit**. Hai connection độc lập, credential khác nhau. Không nên tạo một `ConnectionFactory` duy nhất rồi thay URL động trên shared object.
+A service reads commands from the **orders** Artemis broker and writes audit events to the **audit** Artemis broker. These are two independent connections with distinct credentials. Never build a single `ConnectionFactory` and mutate its URL dynamically on a shared object.
 
-### 7.1. Cấu hình hai endpoint
+### 7.1. Configuring both endpoints
 
 ```yaml
 app:
@@ -381,7 +381,7 @@ app:
       password: $${AUDIT_BROKER_PASSWORD}
 ```
 
-### 7.2. Hai bean ConnectionFactory, template và listener container
+### 7.2. Two ConnectionFactory beans, templates, and listener containers
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -445,7 +445,7 @@ public class MultiBrokerJmsConfiguration {
 }
 ```
 
-Dùng tường minh:
+Explicit usage:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -474,69 +474,69 @@ public class OrderBridge {
 }
 ```
 
-**Cảnh báo về transaction:** hai broker khác nhau không tự có transaction phân tán. Ví dụ trên chỉ minh họa **đường đi của các bean**. Nếu việc send audit thành công nhưng commit nhận orders thất bại, message có thể được giao lại và audit bị gửi trùng. Với nghiệp vụ cần đáng tin cậy, dùng idempotency/outbox/transaction coordinator thích hợp thay vì xem method bridge là exactly-once.
+**Transaction warning:** two different brokers do not automatically share a distributed transaction. The example above illustrates only **bean wiring**. If the audit send succeeds but the orders receive commit fails, the message can be redelivered and audit duplicated. For reliable business workflows, use idempotency/outbox/an appropriate transaction coordinator rather than treating the bridge method as exactly-once.
 
-### 7.3. Tại sao không inject theo type chung?
+### 7.3. Why not inject by plain type?
 
-Khi có hai bean `ConnectionFactory` và hai bean `JmsTemplate`:
+With two `ConnectionFactory` beans and two `JmsTemplate` beans:
 
 ```java
-// Mơ hồ: có hai JmsTemplate!
+// Ambiguous: two JmsTemplate beans exist!
 public OrderBridge(JmsTemplate template) { ... }
 ```
 
-Spring có thể báo lỗi không chọn được bean (`NoUniqueBeanDefinitionException`), hoặc nếu một bean được chọn bằng `@Primary` thì code không rõ ràng về broker đích. Với nhiều broker, dùng:
+Spring may throw `NoUniqueBeanDefinitionException`, or if one bean is marked `@Primary`, the code becomes unclear about which broker it targets. With multiple brokers, use:
 
-- `@Qualifier("ordersConnectionFactory")` và `@Qualifier("auditConnectionFactory")` cho factory.
-- `@Qualifier("ordersJmsTemplate")`/`@Qualifier("auditJmsTemplate")` cho template.
-- `containerFactory="ordersListenerFactory"` cho listener.
-- `@Primary` **chỉ** khi thực sự có một broker mặc định được tổ chức quy định; không dùng để che wiring mơ hồ.
+- `@Qualifier("ordersConnectionFactory")` and `@Qualifier("auditConnectionFactory")` for factories.
+- `@Qualifier("ordersJmsTemplate")`/`@Qualifier("auditJmsTemplate")` for templates.
+- `containerFactory="ordersListenerFactory"` for listeners.
+- `@Primary` **only** when the organization genuinely designates a default broker; never use it to mask ambiguous wiring.
 
-**Lưu ý:** trong ví dụ nhiều broker, listener factory được cấu hình **trực tiếp**, không gọi `DefaultJmsListenerContainerFactoryConfigurer`. Như vậy các mặc định `spring.jms.listener.*` không tự động được kế thừa. Nếu muốn dùng cấu hình chung, áp dụng configurer có chủ đích hoặc cấu hình rõ các thuộc tính trong factory.
+**Note:** in the multi-broker example, the listener factory is configured **directly** without calling `DefaultJmsListenerContainerFactoryConfigurer`. Thus `spring.jms.listener.*` defaults are not inherited automatically. If shared settings are desired, invoke the configurer intentionally or set properties explicitly on the factory.
 
-## 8. Điều kiện bean: các lỗi thường làm cấu hình trông đúng nhưng chạy sai
+## 8. Bean conditions: common mistakes that look right yet behave wrong
 
-### 8.1. “Tôi đặt `spring.artemis.broker-url` nhưng app vẫn kết nối broker cũ”
+### 8.1. "I set `spring.artemis.broker-url`, yet the app still connects to the old broker"
 
-Nguyên nhân có thể:
+Possible causes:
 
-1. Một `@Bean ConnectionFactory` của ứng dụng đã thay thế tự cấu hình.
-2. Bean tùy chỉnh đọc `app.jms.broker-url` hoặc hardcode URL khác.
-3. Bean factory được tạo trong một `@Configuration` của thư viện dùng chung.
-4. Một `@Primary` hoặc `@Qualifier` khiến `JmsTemplate` dùng factory không như dự định.
-5. Profile/env khác ghi đè property đúng từ `application.yml`.
+1. An application `@Bean ConnectionFactory` replaced auto-configuration.
+2. The custom bean reads `app.jms.broker-url` or hard-codes another URL.
+3. A factory bean was defined inside a shared library `@Configuration`.
+4. `@Primary` or `@Qualifier` points `JmsTemplate` to an unexpected factory.
+5. Another profile or env var overrides the file property from `application.yml`.
 
-**Cách kiểm tra:** xem tên và class bean `ConnectionFactory`, nguồn property đang có hiệu lực, Condition Evaluation Report, rồi kiểm tra endpoint ở connection thực.
+**How to check:** inspect the `ConnectionFactory` bean name and class, the active property source, the Condition Evaluation Report, and the actual connection endpoint.
 
-### 8.2. “Vì sao không có `ConnectionFactory`?”
+### 8.2. "Why is there no `ConnectionFactory` bean?"
 
-Kiểm tra:
+Check:
 
-- Đã thêm đúng **starter** và classpath client chưa?
-- Spring Boot major có cùng API `jakarta.jms` với client không?
-- Có loại trừ JMS/ActiveMQ/Artemis auto-configuration không?
-- Có kích hoạt broker mode không phù hợp, ví dụ embedded khi chỉ mong native?
-- Có trộn cả Classic và Artemis starter mà không biết provider nào được chọn?
-- Có profile, test slice hoặc cấu hình condition khiến auto-configuration không áp dụng?
+- Are the right **starter** and client classpath present?
+- Does the Spring Boot major match the client's `jakarta.jms` API?
+- Was JMS/ActiveMQ/Artemis auto-configuration excluded?
+- Was an unsuitable broker mode activated, such as embedded when native was intended?
+- Were both Classic and Artemis starters mixed without knowing which provider was selected?
+- Did a profile, test slice, or condition prevent auto-configuration from running?
 
-Không giải quyết vấn đề bằng cách ngẫu nhiên khai báo thêm một factory rồi không kiểm tra nguyên nhân. Điều đó có thể khiến cấu hình ngày càng khó bảo trì.
+Do not "fix" this by arbitrarily adding a manual factory without diagnosing why. That makes configuration progressively harder to maintain.
 
-### 8.3. “Có factory nhưng không có `JmsTemplate` hoặc `@JmsListener` không chạy”
+### 8.3. "There is a factory, yet `JmsTemplate` is missing or `@JmsListener` does not run"
 
-Kiểm tra **tầng cao hơn factory**:
+Check **above the factory layer**:
 
-- Có Spring JMS và điều kiện tạo `JmsTemplate` không?
-- Có **một candidate** ConnectionFactory rõ ràng không?
-- Có ai đã định nghĩa `JmsTemplate` riêng và làm Boot back off không?
-- `@JmsListener` được Spring quản lý, annotation infrastructure/`@EnableJms` có hoạt động không?
-- Tên listener container factory đúng không? Destination/selector/credential phù hợp chứ?
-- Listener có bị lỗi connect/TLS/auth nhưng ứng dụng vẫn startup không?
+- Are Spring JMS and `JmsTemplate` creation conditions met?
+- Is there **one clear candidate** `ConnectionFactory`?
+- Did someone define a custom `JmsTemplate` causing Boot to back off?
+- Is `@JmsListener` Spring-managed, and is annotation infrastructure/`@EnableJms` active?
+- Is the listener container factory name right? Do destination/selector/credentials match?
+- Did the listener fail connect/TLS/auth while the application kept running?
 
-Không nên quy mọi lỗi listener về native ConnectionFactory; listener container có lifecycle và settings riêng.
+Do not blame every listener failure on the native ConnectionFactory; listener containers have their own lifecycle and settings.
 
-### 8.4. Trùng lớp cache/pool
+### 8.4. Stacked cache/pool layers
 
-Một kiểu cấu hình khó quan sát:
+An opaque configuration stack:
 
 ```text
 Boot caching wrapper
@@ -545,27 +545,27 @@ Boot caching wrapper
             -> provider native factory
 ```
 
-Khi mỗi tầng đều giữ session/connection, shutdown và pool limit khó hiểu. Không cài thêm `pooled-jms` rồi bật pooling/caching từ nhiều nơi mà không có lý do và load test rõ ràng.
+When each layer retains sessions/connections, shutdown and pool limits become unpredictable. Never add `pooled-jms` and enable pooling/caching in multiple places without a clear reason and load tests.
 
-Trong cấu hình mặc định, hãy ưu tiên **một chiến lược tái sử dụng tài nguyên có chủ đích**: Boot JMS cache theo properties, hoặc pool nếu workload cần và library/Boot version hỗ trợ; tránh một lớp wrapper không cần thiết.
+By default, prefer **one deliberate resource-reuse strategy**: Boot JMS caching via properties, or pooling when workload demands it and your Boot/library versions support it; avoid unnecessary extra wrapper layers.
 
-## 9. Kiểm chứng ứng dụng thực sự inject factory nào
+## 9. Verifying which factory the application actually injects
 
-### 9.1. Bật condition report khi chẩn đoán
+### 9.1. Enable the condition report during diagnostics
 
-Một cách tạm thời:
+Temporary option:
 
 ```text
 java -jar app.jar --debug
 ```
 
-Hoặc bật log cho Spring Boot auto-configuration theo môi trường. Condition Evaluation Report cho biết auto-configuration nào phù hợp/không phù hợp và lý do. Nếu Actuator đã được dùng, endpoint `conditions` cũng có thể hỗ trợ kiểm tra theo chính sách bảo mật của ứng dụng.
+Or enable Spring Boot auto-configuration logging for your environment. The Condition Evaluation Report shows which auto-configurations matched or missed and why. If Actuator is enabled, the `conditions` endpoint can also assist under your app's security policy.
 
-**Không bật công khai các endpoint actuator nhạy cảm trong production chỉ để debug.** Chúng có thể lộ cấu trúc ứng dụng hoặc cấu hình; chỉ mở cho người vận hành được xác thực.
+**Never expose sensitive Actuator endpoints publicly in production just for debugging.** They can leak application structure or configuration; restrict them to authenticated operators.
 
-### 9.2. In bean name và runtime type trong môi trường thử nghiệm
+### 9.2. Print bean names and runtime types in test environments
 
-Thêm cấu hình tạm thời:
+Temporary diagnostic configuration:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -599,28 +599,28 @@ public class JmsWiringInspector {
 }
 ```
 
-**Cách diễn giải:**
+**Interpretation:**
 
-- Nếu thấy `org.springframework.jms.connection.CachingConnectionFactory`, bean đã được **wrap**; không thể chỉ từ class này biết ngay provider bên trong.
-- Nếu thấy hai factory beans, phải kiểm tra template/listener dùng cái nào.
-- Tên bean và type chỉ xác minh **wiring tại Spring Context**, chưa xác minh kết nối network thành công hoặc quyền queue/topic.
-- Đừng in broker password, token hoặc raw property chứa secret.
+- If you see `org.springframework.jms.connection.CachingConnectionFactory`, the bean is **wrapped**; the outer class name alone does not reveal the underlying provider.
+- If two factory beans appear, verify which one templates/listeners use.
+- Bean names and types confirm **Spring Context wiring** only, not network connectivity or queue/topic permissions.
+- Never print broker passwords, tokens, or raw properties containing secrets.
 
-Có thể dùng `ApplicationContext` trong `@SpringBootTest` để assert số lượng/tên bean, nhưng **đừng chỉ assert bean tồn tại rồi coi integration test đã PASS**.
+You can assert bean counts/names via `ApplicationContext` in `@SpringBootTest`, yet **do not treat bean existence assertions alone as a passing integration test**.
 
-### 9.3. Kiểm thử kết nối và routing riêng
+### 9.3. Testing connectivity and routing separately
 
-Đề xuất hai tầng kiểm thử:
+Recommended two-tier testing:
 
-| Tầng | Thiết lập | Tiêu chí |
+| Tier | Setup | Criteria |
 |---|---|---|
-| **Context test** | `@SpringBootTest` load cấu hình test | Có đúng số bean ConnectionFactory/JmsTemplate và listener factory, đúng qualifier |
-| **Integration test** | Broker Classic/Artemis chạy thật hoặc Testcontainers phù hợp | Send/receive đến đúng destination, authentication/TLS đúng, timeout/reconnect/transaction hoạt động |
+| **Context test** | `@SpringBootTest` loading test configuration | Exact number of ConnectionFactory/JmsTemplate/listener factory beans with right qualifiers |
+| **Integration test** | Real Classic/Artemis broker or matching Testcontainers | Send/receive to right destination, auth/TLS verified, timeouts/reconnects/transactions work |
 
-Ví dụ assertions ở context test:
+Example assertions in a context test:
 
 ```java
-// Pseudocode JUnit + AssertJ; context được inject bởi Spring Test.
+// JUnit + AssertJ pseudocode; context injected by Spring Test.
 assertThat(context.getBeansOfType(ConnectionFactory.class))
         .containsKey("ordersConnectionFactory")
         .containsKey("auditConnectionFactory");
@@ -629,30 +629,30 @@ assertThat(context.getBeansOfType(JmsTemplate.class))
         .containsKey("auditJmsTemplate");
 ```
 
-Khi chạy integration test multi-broker, nên dùng **hai broker thực sự khác nhau**, không trỏ cả hai factory vào cùng một URL rồi tuyên bố wiring đúng.
+When running multi-broker integration tests, use **two genuinely distinct brokers** rather than pointing both factories at the same URL and declaring wiring verified.
 
-## 10. Production checklist cho ConnectionFactory
+## 10. Production checklist for ConnectionFactory
 
-| Câu hỏi | Kết quả cần xác minh |
+| Question | What to verify |
 |---|---|
-| Đang dùng Classic hay Artemis? | Starter, provider client và protocol khớp |
-| Spring Boot 3.x có phụ thuộc `jakarta.jms` đồng bộ? | Không trộn `javax.jms` cũ vào wiring |
-| Có custom `@Bean ConnectionFactory` không? | Nếu có, biết rõ tại sao Boot back off |
-| URL và credentials lấy từ đâu? | Profile/env/secrets rõ ràng, không lộ password |
-| Factory được cache/pool mấy tầng? | Một chính sách có chủ đích và được load test |
-| Listener có dùng đúng factory? | Listener container factory được chọn tường minh khi cần |
-| Có nhiều broker không? | Bean name/qualifier và templates riêng; không phụ thuộc may rủi vào `@Primary` |
-| Concurrency được cấu hình ở đâu? | Listener container, không nhầm với số cache sessions |
-| Transaction được cấu hình ở đâu? | Session/container hoặc transaction manager; không tự coi business DB là cùng transaction |
-| Failover/TLS có đúng với provider? | URI, CA/certificate, reconnect policy được kiểm thử |
-| Shutdown/restart có sạch không? | Connection/pool đóng đúng, listener ngừng nhận và phục hồi ổn định |
-| Điều kiện auto-config đã được kiểm tra? | Condition report và runtime beans khớp thiết kế |
+| Classic or Artemis? | Starter, provider client, and protocol match |
+| Does Spring Boot 3.x align on `jakarta.jms`? | No legacy `javax.jms` mixed into wiring |
+| Is there a custom `@Bean ConnectionFactory`? | If yes, clear reason why Boot backs off |
+| Where do URL and credentials come from? | Clear profile/env/secrets, no leaked passwords |
+| How many cache/pool layers wrap the factory? | One deliberate strategy, load tested |
+| Do listeners use the intended factory? | Listener container factory selected explicitly when needed |
+| Are multiple brokers used? | Distinct bean names/qualifiers and templates; never rely on `@Primary` by luck |
+| Where is concurrency configured? | Listener container, not confused with cached session count |
+| Where are transactions configured? | Session/container or transaction manager; never assume business DB shares it |
+| Do failover/TLS match the provider? | URI, CA/certificates, reconnect policy tested |
+| Is shutdown/restart clean? | Connections/pools close cleanly; listeners stop and recover reliably |
+| Have auto-config conditions been inspected? | Condition report and runtime beans match design |
 
-## 11. Bài tập tình huống
+## 11. Scenario exercises
 
-**Bài 1 — Không cần custom:** Dịch vụ Artemis chỉ muốn đổi URL sang `tcp://artemis-prod:61616`, tăng cache sessions lên 8 và listener concurrency lên 4. Viết `application.yml` mà không khai báo `@Bean ConnectionFactory`.
+**Exercise 1 — No custom bean needed:** An Artemis service only needs to change the URL to `tcp://artemis-prod:61616`, raise cached sessions to 8, and set listener concurrency to 4. Write `application.yml` without declaring `@Bean ConnectionFactory`.
 
-**Bài 2 — Bean làm property bị bỏ qua:** Developer khai báo:
+**Exercise 2 — Bean causes properties to be ignored:** A developer declares:
 
 ```java
 @Bean
@@ -662,32 +662,32 @@ ConnectionFactory connectionFactory() {
 }
 ```
 
-nhưng vận hành đổi `spring.artemis.broker-url` sang broker mới. Giải thích vì sao setting có thể không tác động đến factory thực tế và đưa ra hai cách sửa.
+while operations updates `spring.artemis.broker-url` to a new broker. Explain why the setting may not affect the active factory and give two fixes.
 
-**Bài 3 — Không sửa factory khi chỉ muốn listener transaction:** Dự án cần listener nhận từ queue với `concurrency=3-6` và transacted session. Nên thêm bean gì, có nên sử dụng `DefaultJmsListenerContainerFactoryConfigurer` không?
+**Exercise 3 — Do not alter factory when only listener transactions are needed:** A project needs a queue listener with `concurrency=3-6` and a transacted session. Which bean should be added, and should `DefaultJmsListenerContainerFactoryConfigurer` be used?
 
-**Bài 4 — Multi-broker:** Ứng dụng có hai factory `ordersConnectionFactory` và `auditConnectionFactory`. Một bean `JmsTemplate` inject theo type báo mơ hồ. Sửa bằng bean names/qualifiers như thế nào, và cấu hình `@JmsListener` ra sao?
+**Exercise 4 — Multi-broker:** An application has two factories `ordersConnectionFactory` and `auditConnectionFactory`. A `JmsTemplate` injected by type reports ambiguity. How do you fix it with bean names/qualifiers, and how do you configure `@JmsListener`?
 
-**Bài 5 — Namespace mismatch:** Ứng dụng Spring Boot 3.x thêm một thư viện client ActiveMQ Classic cũ triển khai `javax.jms.ConnectionFactory`. Vì sao class này không thể thay thế trực tiếp `jakarta.jms.ConnectionFactory`? Nêu hướng chọn dependency đúng.
+**Exercise 5 — Namespace mismatch:** A Spring Boot 3.x application adds a legacy ActiveMQ Classic client library implementing `javax.jms.ConnectionFactory`. Why can't this class directly replace `jakarta.jms.ConnectionFactory`? Describe the right dependency choice.
 
-**Bài 6 — Hai commit:** Trong listener nhận orders, ứng dụng gửi audit tới broker thứ hai rồi xử lý DB. Vì sao chỉ thêm `@Transactional` không thể mặc nhiên bảo đảm cả ba việc nhận JMS, gửi JMS khác broker và ghi DB commit nguyên tử?
+**Exercise 6 — Two commits:** Inside an orders listener, the app sends an audit message to a second broker and updates the DB. Why doesn't adding `@Transactional` alone guarantee atomic commit across JMS receive, second-broker JMS send, and DB write?
 
-### Gợi ý lời giải ngắn
+### Short solution hints
 
-1. Dùng `spring.artemis.broker-url`, `spring.jms.cache.session-cache-size` và `spring.jms.listener.concurrency`; kiểm tra giá trị concurrency phù hợp số consumer/session.
-2. Bean tự khai báo làm native factory auto-config back off; xóa bean để dùng Boot hoặc chuyển bean sang đọc property ứng dụng có chủ đích.
-3. Tạo `DefaultJmsListenerContainerFactory` riêng và dùng configurer để giữ các mặc định Boot trước khi override.
-4. Tạo `ordersJmsTemplate`/`auditJmsTemplate` tường minh, inject `@Qualifier`; listener chỉ định `containerFactory` đúng broker.
-5. Hai namespace Java API khác nhau; dùng starter/client Jakarta-compatible tương ứng BOM của Boot 3.x.
-6. Mỗi JMS broker và DB có transaction boundary riêng; cần thiết kế outbox/idempotency hoặc giao dịch phân tán đã cấu hình, không suy diễn từ một annotation.
+1. Use `spring.artemis.broker-url`, `spring.jms.cache.session-cache-size`, and `spring.jms.listener.concurrency`; verify concurrency matches consumer/session capacity.
+2. Custom bean causes native factory auto-config to back off; either delete the bean to use Boot or have the bean read application properties intentionally.
+3. Create a custom `DefaultJmsListenerContainerFactory` and call the configurer to retain Boot defaults before overriding.
+4. Create explicit `ordersJmsTemplate`/`auditJmsTemplate` beans, inject with `@Qualifier`; specify the matching broker's `containerFactory` on listeners.
+5. Different Java API namespaces; use the Jakarta-compatible starter/client matching the Boot 3.x BOM.
+6. Each JMS broker and DB has its own transaction boundary; design outbox/idempotency or configured distributed transactions instead of relying on one annotation.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Spring Boot Reference — JMS](https://docs.spring.io/spring-boot/reference/messaging/jms.html): auto-configuration, Classic/Artemis starters, caching/pooling và listener properties.
-- [Spring Boot API — DefaultJmsListenerContainerFactoryConfigurer](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/autoconfigure/jms/DefaultJmsListenerContainerFactoryConfigurer.html): cách kế thừa cấu hình listener do Boot chuẩn bị (đối chiếu version).
-- [Spring Framework — JMS](https://docs.spring.io/spring-framework/reference/integration/jms.html): `JmsTemplate`, container và transaction.
-- [Spring Framework — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-framework/reference/integration/jms/annotated.html): `@JmsListener` và `@EnableJms`.
-- [ActiveMQ Artemis — JMS/Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): client và broker connection.
-- [ActiveMQ Classic — Failover Transport](https://activemq.apache.org/components/classic/documentation/failover-transport-reference): Classic failover URI và lưu ý retry.
+- [Spring Boot Reference — JMS](https://docs.spring.io/spring-boot/reference/messaging/jms.html): auto-configuration, Classic/Artemis starters, caching/pooling, and listener properties.
+- [Spring Boot API — DefaultJmsListenerContainerFactoryConfigurer](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/autoconfigure/jms/DefaultJmsListenerContainerFactoryConfigurer.html): inheriting Boot-prepared listener settings (check version).
+- [Spring Framework — JMS](https://docs.spring.io/spring-framework/reference/integration/jms.html): `JmsTemplate`, containers, and transactions.
+- [Spring Framework — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-framework/reference/integration/jms/annotated.html): `@JmsListener` and `@EnableJms`.
+- [ActiveMQ Artemis — JMS/Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): client and broker connections.
+- [ActiveMQ Classic — Failover Transport](https://activemq.apache.org/components/classic/documentation/failover-transport-reference): Classic failover URI and retry notes.
 
-**Kết luận:** Với một broker và nhu cầu thông thường, **ưu tiên Spring Boot auto-configured ConnectionFactory** qua starter và properties. Chỉ viết `@Bean ConnectionFactory` khi có yêu cầu native/provider chưa biểu diễn được, factory cấp từ môi trường đặc biệt hoặc **nhiều broker độc lập**. Khi đã tự khai báo, phải quản lý rõ **thứ tự ưu tiên bean, qualifier, cache/pool và wiring của JmsTemplate/@JmsListener** — vì cấu hình nhìn có vẻ đúng trong `application.yml` chưa chứng minh runtime đang dùng factory đó.
+**Conclusion:** For a single broker and standard needs, **prefer Spring Boot's auto-configured ConnectionFactory** via starter and properties. Write a `@Bean ConnectionFactory` only when you need unexposed native/provider settings, environment-supplied factories, or **multiple independent brokers**. Once declared manually, you must explicitly manage **bean precedence, qualifiers, caching/pooling, and `JmsTemplate`/`@JmsListener` wiring**—because settings that look right in `application.yml` do not prove runtime uses that factory.

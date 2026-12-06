@@ -1,71 +1,71 @@
-# Tổ chức đường dẫn và quy ước phiên bản cho tệp phân phối
+# Organizing Paths and Versioning Conventions for Distributed Files
 
-> **Chương:** Kho Raw. **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành, gồm hosted/proxy/group repository, Maven, npm, Docker registry, quyền truy cập, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Raw Repositories. **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — operating Sonatype Nexus Repository to manage, distribute, and control artifacts across the build/release pipeline, including hosted/proxy/group repositories, Maven, npm, Docker registries, access control, CI/CD, backup, and troubleshooting.
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Objectives
 
-Một nhóm nền tảng dùng Nexus để phân phối các tệp không tuân theo định dạng package chuyên biệt: CLI binary, bộ cài đặt, tài liệu tĩnh, file cấu hình mẫu, firmware, model, archive dữ liệu và bundle triển khai. Sau vài tháng, kho có các tên khó hiểu như release.zip, release-final.zip, latest.tar.gz và linux.zip. Không ai biết file thuộc ứng dụng nào, phiên bản nào đã phát hành, nền tảng nào tương thích hoặc file nào được phép xóa.
+A platform team uses Nexus to distribute files that do not follow a specialized package format: CLI binaries, installers, static documentation, sample configuration files, firmware, models, data archives, and deployment bundles. After a few months, the repository accumulates confusing names like `release.zip`, `release-final.zip`, `latest.tar.gz`, and `linux.zip`. Nobody knows which application a file belongs to, which version was released, which platform is compatible, or which files are safe to delete.
 
-Raw repository lưu trữ và phân phối tệp tùy ý qua HTTP. Nó **không tự áp đặt tọa độ và version** như Maven, NuGet hay npm. Đội ngũ cần tự định nghĩa path, tên file, version, metadata và retention để giữ kho có thể tìm kiếm, kiểm chứng và vận hành lâu dài.
+A Raw repository stores and distributes arbitrary files over HTTP. It **does not enforce coordinates and versions** like Maven, NuGet, or npm. Teams must define paths, filenames, versions, metadata, and retention themselves to keep the repository searchable, verifiable, and maintainable long-term.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt Raw repository với repository có package coordinates.
-2. Thiết kế layout có namespace, sản phẩm, kênh phát hành, version và platform.
-3. Đặt tên version cho release, prerelease, nightly và build nội bộ.
-4. Phát hành nhiều tệp liên quan cùng manifest, checksum và chữ ký.
-5. Upload/download qua HTTP PUT/GET và kiểm tra status/nội dung.
-6. Thiết kế quyền theo path, content selector, group member order và retention.
-7. Tránh ghi đè release, xử lý rollback và làm sạch artifact theo owner/lifecycle.
+1. Distinguish Raw repositories from repositories with package coordinates.
+2. Design layouts containing namespace, product, release channel, version, and platform.
+3. Name versions for release, prerelease, nightly, and internal builds.
+4. Publish multiple related files alongside manifests, checksums, and signatures.
+5. Upload/download via HTTP PUT/GET and verify status/content.
+6. Design path-based permissions, content selectors, group member order, and retention.
+7. Prevent release overwrites, handle rollbacks, and clean up artifacts by owner/lifecycle.
 
-Hostname, repository và package trong bài là ví dụ; thay bằng quy ước được tổ chức phê duyệt.
+Hostnames, repositories, and packages in this lesson are examples; substitute your organization's approved conventions.
 
-## 2. Raw repository lưu gì và không tự hiểu điều gì?
+## 2. What Does a Raw Repository Store and What Does It Not Understand?
 
-Raw là format dành cho nội dung tệp tùy ý. Một Raw hosted repository nhận file theo đường dẫn HTTP PUT và cung cấp file qua URL repository. Ví dụ:
+Raw is a format for arbitrary file content. A Raw hosted repository receives files at an HTTP PUT path and serves files via the repository URL. Example:
 
 ```text
 https://nexus.example.internal/repository/raw-releases/
 ```
 
-Nếu upload file tới path tools/agent/2.4.1/linux-amd64/agent.tar.gz, URL tải tương ứng là:
+If a file is uploaded to `tools/agent/2.4.1/linux-amd64/agent.tar.gz`, the corresponding download URL is:
 
 ```text
 https://nexus.example.internal/repository/raw-releases/tools/agent/2.4.1/linux-amd64/agent.tar.gz
 ```
 
-Nexus hiểu format raw, content path và asset; nó không tự hiểu tools, agent, 2.4.1 hay linux-amd64 có nghĩa gì trong nghiệp vụ. Đây là quy ước của đội sở hữu kho.
+Nexus understands the raw format, content path, and asset; it does not inherently know what `tools`, `agent`, `2.4.1`, or `linux-amd64` mean in business terms. Those are conventions established by the team owning the repository.
 
-| Khả năng | Raw repository | Maven/NuGet/npm |
+| Capability | Raw Repository | Maven/NuGet/npm |
 | --- | --- | --- |
-| Tệp tùy ý | Có | Bị chi phối bởi cấu trúc/metadata format |
-| Package coordinates/ID/version | Do tổ chức biểu diễn trong path/tên/manifest | Có mô hình package riêng |
-| Tìm kiếm metadata nghiệp vụ | Cần quy ước, naming hoặc catalog ngoài | Có thể dựa vào metadata format |
-| Upload HTTP PUT tới path | Có hỗ trợ cho Raw hosted | Không phải cách upload phổ quát cho mọi format |
-| Tự resolve dependency | Không | Tùy package manager/format |
-| Version immutability | Phải thiết kế bằng policy/quyền/CI | Có cơ chế version riêng, vẫn cần policy |
+| Arbitrary files | Yes | Governed by format structure/metadata |
+| Package coordinates/ID/version | Represented by organization in paths/names/manifests | Has its own package model |
+| Searching business metadata | Requires conventions, naming, or an external catalog | Can rely on format metadata |
+| HTTP PUT upload to path | Supported for Raw hosted | Not a universal upload method across all formats |
+| Automatic dependency resolution | No | Depends on package manager/format |
+| Version immutability | Must be designed via policies/permissions/CI | Has format-specific version mechanisms, still needs policies |
 
-**Hệ quả:** với Raw, path là một phần của API phân phối. Thay đổi folder hoặc filename có thể phá link được dùng bởi installer, script, tài liệu, CDN hoặc pipeline downstream.
+**Consequence:** with Raw, the path is part of the distribution API. Changing folders or filenames can break links used by installers, scripts, documentation, CDNs, or downstream pipelines.
 
-### 2.1. Chọn loại repository
+### 2.1. Choosing the Repository Type
 
-- **Raw hosted:** nơi tổ chức publish file do mình sở hữu; phù hợp release binary và tài liệu đã duyệt.
-- **Raw proxy:** proxy static website hoặc directory structure qua HTTP(S), ví dụ archive từ upstream. Nội dung được proxy mà không sửa HTML hay rewrite absolute URL.
-- **Raw group:** hợp nhất nhiều Raw repository. Khi client hỏi một path, Nexus kiểm tra member theo thứ tự và trả nội dung khớp đầu tiên; Raw group không tự giải quyết xung đột giữa member.
+- **Raw hosted:** where the organization publishes files it owns; suited for approved release binaries and documentation.
+- **Raw proxy:** proxies static websites or directory structures over HTTP(S), such as upstream archives. Content is proxied without modifying HTML or rewriting absolute URLs.
+- **Raw group:** combines multiple Raw repositories. When a client requests a path, Nexus checks members in order and returns the first matching content; a Raw group does not automatically resolve conflicts between members.
 
-Raw proxy phù hợp nguồn static file, nhưng không phải scanner tổng quát cho mọi binary tùy ý. Sonatype lưu ý Repository Firewall của Raw proxy chỉ bao phủ open-source component từ registry được hỗ trợ và có trong catalog; không phải dịch vụ malware scanning cho bất kỳ file nào. Xem [Raw Repositories](https://help.sonatype.com/en/raw-repositories.html).
+Raw proxy is suitable for static file sources, but it is not a general-purpose scanner for arbitrary binaries. Sonatype notes that Repository Firewall on a Raw proxy only covers open-source components from supported registries present in the catalog; it is not a malware scanning service for any arbitrary file. See [Raw Repositories](https://help.sonatype.com/en/raw-repositories.html).
 
-## 3. Thiết kế layout đường dẫn
+## 3. Designing the Path Layout
 
-Một layout tốt phải trả lời từ URL: tệp thuộc team/sản phẩm nào, release channel nào, version/build nào, platform/architecture nào, và file là binary, archive, checksum, signature hay metadata.
+A good layout should answer directly from the URL: which team/product the file belongs to, which release channel, which version/build, which platform/architecture, and whether the file is a binary, archive, checksum, signature, or metadata.
 
-### 3.1. Layout đề xuất
+### 3.1. Recommended Layout
 
 ```text
 <namespace>/<product>/<channel>/<version>/<platform>/<filename>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 acme/desktop-agent/stable/2.4.1/windows-x64/agent-2.4.1-windows-x64.zip
@@ -75,47 +75,47 @@ acme/desktop-agent/beta/2.5.0-rc.2/linux-x64/agent-2.5.0-rc.2-linux-x64.tar.gz
 acme/desktop-agent/nightly/2026.11.30.1452/linux-x64/agent-nightly-2026.11.30.1452.tar.gz
 ```
 
-| Tầng | Ví dụ | Quy tắc |
+| Layer | Example | Rule |
 | --- | --- | --- |
-| Namespace/team | acme, payments, research | Tên ổn định; tránh tên cá nhân hoặc sprint |
-| Product/project | desktop-agent, payment-connector | Một định danh nhất quán |
-| Channel | stable, beta, nightly | Phân biệt độ ổn định và lifecycle |
-| Version/build | 2.4.1, 2.5.0-rc.2, 2026.11.30.1452 | Không trộn version sản phẩm với build ID |
-| Platform | linux-x64, linux-arm64, windows-x64 | Vocabulary chuẩn; phân biệt OS/CPU/ABI khi cần |
-| Filename | agent-2.4.1-linux-x64.tar.gz | Tự mô tả; tránh final/final2/latest làm version |
+| Namespace/team | acme, payments, research | Stable name; avoid personal or sprint names |
+| Product/project | desktop-agent, payment-connector | Consistent identifier |
+| Channel | stable, beta, nightly | Distinguish stability and lifecycle |
+| Version/build | 2.4.1, 2.5.0-rc.2, 2026.11.30.1452 | Do not mix product versions with build IDs |
+| Platform | linux-x64, linux-arm64, windows-x64 | Standard vocabulary; distinguish OS/CPU/ABI when needed |
+| Filename | agent-2.4.1-linux-x64.tar.gz | Self-describing; avoid final/final2/latest as versions |
 
-Nếu file độc lập platform, ví dụ PDF hướng dẫn, có thể dùng all hoặc bỏ tầng platform. Không tạo thư mục không có ý nghĩa chỉ để mọi sản phẩm trông giống nhau.
+If a file is platform-independent, such as a PDF guide, use `all` or omit the platform layer. Do not create meaningless directories just to make every product look identical.
 
-### 3.2. Quy tắc path an toàn
+### 3.2. Safe Path Rules
 
-- Dùng chữ thường thống nhất; quy định cách dùng dấu gạch nối và dấu chấm.
-- Tránh khoảng trắng, ký tự điều khiển và ký tự đặc biệt trong URL nếu không có quy tắc encode thống nhất.
-- Không dùng .., đường dẫn tuyệt đối hoặc tên file do người dùng nhập trực tiếp mà chưa normalize/validate.
-- Không đưa token, email cá nhân, tên máy, IP nội bộ nhạy cảm hoặc bí mật vào URL; URL có thể xuất hiện trong log/proxy history.
-- Tránh path quá sâu hoặc filename quá dài gây lỗi trên client, CDN, filesystem hoặc công cụ đóng gói.
-- Nếu có Unicode, quy định normalization và encoding giữa producer/consumer; ưu tiên ASCII cho artifact path liên hệ thống.
-- Không thay nội dung release đã phát hành ở cùng path; tăng version hoặc build ID để tạo path mới.
+- Use lowercase consistently; standardize hyphen and dot usage.
+- Avoid spaces, control characters, and special characters in URLs unless a consistent encoding rule exists.
+- Never use `..`, absolute paths, or raw user-supplied filenames without normalization/validation.
+- Never put tokens, personal emails, hostnames, sensitive internal IPs, or secrets into URLs; URLs can appear in logs/proxy histories.
+- Avoid overly deep paths or long filenames that cause errors in clients, CDNs, filesystems, or packaging tools.
+- If Unicode is present, define normalization and encoding between producers/consumers; prefer ASCII for cross-system artifact paths.
+- Never modify published release content at the same path; increment the version or build ID to create a new path.
 
-**Một path chỉ nên có một ý nghĩa trong suốt vòng đời của nó.**
+**A path should have only one meaning throughout its entire lifecycle.**
 
-## 4. Quy ước version cho release và build
+## 4. Versioning Conventions for Releases and Builds
 
-Raw không ép buộc SemVer, CalVer hay scheme khác. Chọn cách phù hợp với lifecycle sản phẩm và ghi thành quy ước nhóm.
+Raw does not enforce SemVer, CalVer, or any other scheme. Choose one suited to the product lifecycle and document it as a team convention.
 
-### 4.1. Release ổn định: Semantic Versioning
+### 4.1. Stable Releases: Semantic Versioning
 
-Nếu artifact có version tương thích theo API, SemVer thường hữu ích:
+If artifacts have API-compatible versions, SemVer is often useful:
 
 ```text
 MAJOR.MINOR.PATCH
 2.4.1
 ```
 
-- **MAJOR:** thay đổi không tương thích.
-- **MINOR:** thêm chức năng tương thích ngược.
-- **PATCH:** sửa lỗi tương thích ngược.
+- **MAJOR:** incompatible changes.
+- **MINOR:** backward-compatible feature additions.
+- **PATCH:** backward-compatible bug fixes.
 
-Prerelease có thể dùng suffix:
+Prereleases can use suffixes:
 
 ```text
 2.5.0-alpha.1
@@ -124,11 +124,11 @@ Prerelease có thể dùng suffix:
 2.5.0
 ```
 
-Theo SemVer, bản phát hành không có prerelease identifier có precedence cao hơn prerelease cùng MAJOR.MINOR.PATCH. Build metadata sau dấu cộng không quyết định precedence; nếu cần định danh duy nhất cho pipeline, dùng build ID riêng trong path/filename/manifest. Xem [Semantic Versioning 2.0.0](https://semver.org/).
+Under SemVer, a release without a prerelease identifier has higher precedence than a prerelease with the same MAJOR.MINOR.PATCH. Build metadata after a plus sign does not affect precedence; if unique pipeline identification is needed, use a separate build ID in the path/filename/manifest. See [Semantic Versioning 2.0.0](https://semver.org/).
 
-### 4.2. Build định kỳ: Calendar Versioning hoặc build ID
+### 4.2. Scheduled Builds: Calendar Versioning or Build IDs
 
-Với tài liệu, snapshot dữ liệu, firmware hoặc nightly build, version theo lịch có thể phù hợp:
+For documentation, data snapshots, firmware, or nightly builds, calendar versioning can fit well:
 
 ```text
 2026.11.30
@@ -136,34 +136,34 @@ Với tài liệu, snapshot dữ liệu, firmware hoặc nightly build, version 
 2026.11.30+build.1452
 ```
 
-Quy định timezone và độ chính xác nếu build ID được sinh theo thời gian. Hai runner có thể build trong cùng một giây; thêm sequence, pipeline ID hoặc commit short SHA để bảo đảm duy nhất.
+Specify the timezone and precision if build IDs are time-based. Two runners can build within the same second; add a sequence number, pipeline ID, or short commit SHA to guarantee uniqueness.
 
-Ví dụ:
+Example:
 
 ```text
 acme/data-bundle/nightly/2026.11.30.1452/all/data-bundle-2026.11.30.1452.tar.zst
 ```
 
-Không dùng timestamp duy nhất làm chứng cứ nguồn gốc. Ghi thêm commit SHA, source revision, builder identity và pipeline URL trong release manifest.
+Do not rely solely on timestamps as proof of provenance. Record commit SHA, source revision, builder identity, and pipeline URL in the release manifest.
 
-### 4.3. Snapshot, nightly và pointer mutable
+### 4.3. Snapshots, Nightlies, and Mutable Pointers
 
-Một channel nightly có thể có nhiều build cùng ngày. Không ghi đè nightly/latest.tar.gz nếu consumer cần tái lập. Dùng path duy nhất:
+A nightly channel can have multiple builds on the same day. Do not overwrite `nightly/latest.tar.gz` if consumers need reproducibility. Use unique paths:
 
 ```text
 acme/desktop-agent/nightly/2026.11.30.1452/linux-x64/agent-2026.11.30.1452-linux-x64.tar.gz
 acme/desktop-agent/nightly/2026.11.30.1810/linux-x64/agent-2026.11.30.1810-linux-x64.tar.gz
 ```
 
-Có thể tạo pointer riêng cho bản nightly hiện tại:
+You can create a separate pointer for the current nightly build:
 
 ```text
 acme/desktop-agent/channels/nightly/current.json
 ```
 
-Pointer này là nội dung **mutable** theo thiết kế; nó chứa version/build ID và path bất biến của binary. Tách mutable channel metadata khỏi immutable release payload để cập nhật con trỏ không thay lịch sử build.
+This pointer is **mutable** by design; it contains the version/build ID and the immutable path to the binary. Separate mutable channel metadata from immutable release payloads so updating the pointer does not alter build history.
 
-### 4.4. Tách version sản phẩm và version định dạng file
+### 4.4. Separating Product Version from File Format Version
 
 ```json
 {
@@ -175,11 +175,11 @@ Pointer này là nội dung **mutable** theo thiết kế; nó chứa version/bu
 }
 ```
 
-Không dùng một con số version chung cho API, schema dữ liệu và binary nếu chúng có lifecycle độc lập.
+Do not share a single version number across an API, data schema, and binary if they have independent lifecycles.
 
-## 5. Filename và bộ artifact có thể kiểm chứng
+## 5. Filenames and Verifiable Artifact Bundles
 
-Tên file nên giúp người tải nhận biết nội dung ngay cả khi file được tải ra máy, đính kèm ticket hoặc copy sang mirror khác.
+Filenames should allow downloaders to identify the content even after saving locally, attaching to tickets, or copying to another mirror.
 
 ```text
 <product>-<version>-<os>-<arch>.<extension>
@@ -194,9 +194,9 @@ Tên file nên giúp người tải nhận biết nội dung ngay cả khi file 
 | Release metadata | release-manifest.json |
 | Signature | release-manifest.json.sig |
 
-Tránh latest.zip làm tên duy nhất, release-final-final2.zip không xác định source version hoặc agent-linux.zip khi có nhiều kiến trúc.
+Avoid `latest.zip` as the sole name, `release-final-final2.zip` without source version, or `agent-linux.zip` when multiple architectures exist.
 
-Một release thường gồm binary/archive, manifest, checksum, signature, SBOM và tài liệu. Ví dụ:
+A release typically includes binaries/archives, manifests, checksums, signatures, SBOMs, and documentation. Example:
 
 ```text
 acme/desktop-agent/stable/2.4.1/
@@ -211,16 +211,16 @@ acme/desktop-agent/stable/2.4.1/
   metadata/release-notes.md
 ```
 
-### 5.1. Checksum
+### 5.1. Checksums
 
-Checksum giúp phát hiện file lỗi hoặc khác với artifact đã ghi nhận:
+Checksums help detect corrupted files or mismatches against recorded artifacts:
 
 ```bash
 sha256sum desktop-agent-2.4.1-linux-x64.tar.gz > SHA256SUMS
 sha256sum -c SHA256SUMS
 ```
 
-Với nhiều platform, tạo checksum từ staging directory và giữ relative path nhất quán:
+For multiple platforms, generate checksums from the staging directory and keep relative paths consistent:
 
 ```bash
 find linux-x64 linux-arm64 windows-x64 -type f -print0 |
@@ -228,13 +228,13 @@ find linux-x64 linux-arm64 windows-x64 -type f -print0 |
   xargs -0 sha256sum > metadata/SHA256SUMS
 ```
 
-Đây là lệnh minh họa Linux. Trên Windows có thể dùng Get-FileHash với SHA256; format manifest phải quy định delimiter, filename escaping và encoding nhất quán. Tạo checksum theo trình tự rõ ràng để tránh checksum file tự chứa checksum của chính nó.
+This is an illustrative Linux command. On Windows, `Get-FileHash` with SHA256 can be used; manifest formats must specify consistent delimiters, filename escaping, and encoding. Generate checksums in a clear order so the checksum file does not include a checksum of itself.
 
-Checksum truyền cùng binary giúp phát hiện hỏng dữ liệu, nhưng nếu attacker thay được cả binary lẫn checksum thì checksum không chứng minh publisher đáng tin. Kết hợp chữ ký số và xác minh signer/key từ kênh tin cậy.
+Checksums distributed alongside binaries detect data corruption, but if an attacker can replace both the binary and the checksum, the checksum does not prove publisher trustworthiness. Combine with digital signatures and verify the signer/key via a trusted channel.
 
-### 5.2. Release manifest
+### 5.2. Release Manifest
 
-Manifest mô tả bộ artifact mà release mong đợi:
+The manifest describes the set of artifacts expected for the release:
 
 ```json
 {
@@ -261,29 +261,29 @@ Manifest mô tả bộ artifact mà release mong đợi:
 }
 ```
 
-Digest và byte size là placeholder minh họa; pipeline phải thay bằng dữ liệu tính từ file thật. Manifest có thể upload sau khi mọi binary/checksum đã được tạo để đại diện cho bộ release đã staging.
+Digests and byte sizes are illustrative placeholders; the pipeline must substitute values computed from real files. The manifest can be uploaded after all binaries/checksums are created to represent the staged release bundle.
 
-### 5.3. Chữ ký và provenance
+### 5.3. Signatures and Provenance
 
-Với release cần xác thực nguồn gốc:
+For releases requiring origin verification:
 
-- Ký manifest/checksum bằng private key được quản lý trong HSM/KMS hoặc signing service.
-- Publish public key, certificate chain hoặc trust metadata qua kênh đã xác thực riêng; không tin public key tải cùng file chưa kiểm chứng.
-- Ghi commit, builder, pipeline ID, thời điểm và build inputs.
-- Xác minh chữ ký trước khi cài đặt hoặc thực thi binary.
-- Lưu SBOM/provenance cạnh version path và liên kết digest tới binary.
+- Sign manifests/checksums using private keys managed in an HSM/KMS or signing service.
+- Publish public keys, certificate chains, or trust metadata via a separately authenticated channel; do not trust a public key downloaded alongside an unverified file.
+- Record commit, builder, pipeline ID, timestamp, and build inputs.
+- Verify signatures before installing or executing binaries.
+- Store SBOM/provenance alongside the version path and bind digests to binaries.
 
-Raw repository chỉ lưu và phân phối file. Nó không tự tạo signature, attest provenance hoặc kiểm tra consumer đã xác minh chúng.
+A Raw repository only stores and distributes files. It does not generate signatures, attest provenance, or enforce that consumers verify them.
 
-## 6. Upload vào Raw hosted bằng HTTP PUT
+## 6. Uploading to Raw Hosted via HTTP PUT
 
-Sonatype hỗ trợ upload file vào Raw hosted bằng HTTP PUT tới repository path:
+Sonatype supports uploading files to Raw hosted via HTTP PUT to a repository path:
 
 ```text
 /repository/<repository-name>/<path-of-file>
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 curl --fail-with-body --show-error --silent \
@@ -292,25 +292,25 @@ curl --fail-with-body --show-error --silent \
   "https://nexus.example.internal/repository/raw-releases/acme/desktop-agent/stable/2.4.1/linux-x64/desktop-agent-2.4.1-linux-x64.tar.gz"
 ```
 
-Lệnh mẫu dùng curl có hỗ trợ fail-with-body; với curl cũ, kiểm tra HTTP status riêng. Credential phải đến từ secret manager/runtime environment, không ghi literal vào script, Git hoặc log. Publisher production chỉ cần quyền add/edit trong namespace được giao.
+The sample uses a curl version supporting `--fail-with-body`; with older curl versions, check HTTP status separately. Credentials must come from a secret manager/runtime environment, never written literally into scripts, Git, or logs. Production publishers only need add/edit permissions within their assigned namespace.
 
-Tài liệu Sonatype mô tả HTTP PUT bằng curl --upload-file và path dưới /repository/<repo>/<file>. Xem [Raw Repositories](https://help.sonatype.com/en/raw-repositories.html) và [programmatic upload guidance](https://support.sonatype.com/hc/en-us/articles/115006744008-Repository-How-can-I-programmatically-upload-files-into-Nexus-3).
+Sonatype documentation describes HTTP PUT using `curl --upload-file` and paths under `/repository/<repo>/<file>`. See [Raw Repositories](https://help.sonatype.com/en/raw-repositories.html) and [programmatic upload guidance](https://support.sonatype.com/hc/en-us/articles/115006744008-Repository-How-can-I-programmatically-upload-files-into-Nexus-3).
 
-### 6.1. Upload một release nhiều file
+### 6.1. Uploading a Multi-File Release
 
-1. Build và test trong staging directory.
-2. Tạo filename/path theo quy ước.
-3. Sinh checksum, manifest, SBOM và signature.
-4. Kiểm tra manifest tham chiếu đủ file và hash tồn tại.
-5. Upload binary và metadata vào version path mới.
-6. GET/HEAD từng URL để xác nhận status, size và digest.
-7. Chỉ sau khi mọi file xác minh thành công mới cập nhật pointer mutable như channels/stable/current.json.
+1. Build and test in a staging directory.
+2. Create filenames/paths following conventions.
+3. Generate checksums, manifest, SBOM, and signatures.
+4. Verify the manifest references all files and hashes exist.
+5. Upload binaries and metadata to a new version path.
+6. GET/HEAD each URL to confirm status, size, and digest.
+7. Only after every file verifies successfully, update mutable pointers such as `channels/stable/current.json`.
 
-Website tĩnh nhiều HTML/CSS/JS/image cũng có thể được đưa lên bằng nhiều HTTP PUT requests. Nếu upload một phần thất bại, không cập nhật pointer release; chạy lại có kiểm soát và xác minh từng asset.
+Static websites with multiple HTML/CSS/JS/image files can also be uploaded via multiple HTTP PUT requests. If a partial upload fails, do not update the release pointer; rerun in a controlled manner and verify each asset.
 
-### 6.2. Upload nhiều file bằng script
+### 6.2. Uploading Multiple Files via Script
 
-Ví dụ Bash tối giản:
+Minimal Bash example:
 
 ```bash
 set -euo pipefail
@@ -330,21 +330,21 @@ while IFS= read -r -d '' file; do
 done < <(find ./staging -type f -print0)
 ```
 
-Trước khi chạy, bảo đảm staging chỉ chứa file được duyệt, không chứa symlink ngoài phạm vi, tên file đã normalize và version path là release mới. Không chạy bằng credential admin.
+Before running, ensure staging contains only approved files, no out-of-scope symlinks, normalized filenames, and a new release version path. Do not run with admin credentials.
 
-### 6.3. Không mặc định PUT cùng path là an toàn
+### 6.3. Do Not Assume PUTting to the Same Path Is Safe
 
-Raw không có package identity như NuGet. Nếu cùng path được PUT lại, nội dung tại URL có thể thay đổi theo cấu hình repository và quyền. Thiết kế release path bất biến:
+Raw lacks package identity like NuGet. If the same path is PUT again, content at the URL can change depending on repository configuration and permissions. Design immutable release paths:
 
-- Tăng version/build ID khi nội dung thay đổi.
-- Chặn quyền edit/delete của consumer.
-- Chỉ cấp publish cho release job có kiểm soát.
-- Nếu dùng overwrite/mutable pointer, giới hạn vào vùng path riêng và ghi audit log.
-- Giữ checksum/signature của release trong release record ngoài repository.
+- Increment the version/build ID when content changes.
+- Block edit/delete permissions for consumers.
+- Grant publish permissions only to controlled release jobs.
+- If using overwrites/mutable pointers, restrict them to a dedicated path zone and record audit logs.
+- Keep release checksums/signatures in a release record outside the repository.
 
-## 7. Download và Content-Disposition
+## 7. Downloads and Content-Disposition
 
-Sau khi upload, file được tải qua URL repository path:
+After upload, files are downloaded via the repository path URL:
 
 ```bash
 curl --fail --location --show-error \
@@ -354,15 +354,15 @@ curl --fail --location --show-error \
 sha256sum -c SHA256SUMS
 ```
 
-Khi download, dùng URL versioned đã được release record phê duyệt; kiểm tra HTTP status, size và hash; xác minh chữ ký nếu release yêu cầu. Không coi HTML lỗi đăng nhập/404 là file hợp lệ và không dùng local cache cũ làm chứng cứ server đang có file.
+When downloading, use versioned URLs approved by the release record; check HTTP status, size, and hash; verify signatures if required by the release. Do not treat HTML login/404 error pages as valid files, and do not use stale local caches as proof that the server holds the file.
 
-Raw repository có trường **Content Disposition**. Repository mới mặc định dùng Attachment, khiến browser tải file như attachment; có thể đổi sang Inline nếu muốn browser hiển thị nội dung như trang web. Với static website, Inline có thể phù hợp; với binary/installer, Attachment thường phù hợp hơn. Thay đổi này ảnh hưởng cách browser xử lý response, không đổi path hoặc nội dung. Xem [Raw Repositories](https://help.sonatype.com/en/raw-repositories.html).
+A Raw repository has a **Content Disposition** field. New repositories default to Attachment, causing browsers to download files as attachments; it can be changed to Inline if you want browsers to render content like web pages. For static websites, Inline may fit; for binaries/installers, Attachment is usually better. Changing this affects how browsers handle responses without altering paths or content. See [Raw Repositories](https://help.sonatype.com/en/raw-repositories.html).
 
-Không mặc định Raw repository cung cấp cache-control policy đúng với mọi CDN/browser. Nếu cần cache immutable release lâu dài nhưng không cache pointer mutable, thiết kế reverse proxy/CDN/header policy đã kiểm thử; tránh cache nhầm current.json.
+Do not assume a Raw repository provides the right cache-control policy for every CDN/browser. If you need to cache immutable releases long-term without caching mutable pointers, design a tested reverse proxy/CDN/header policy; avoid accidentally caching `current.json`.
 
-## 8. Raw group và xung đột path
+## 8. Raw Groups and Path Conflicts
 
-Raw group thường dùng để gom nhiều site hoặc thư mục tĩnh:
+A Raw group is often used to combine multiple static sites or directories:
 
 ```text
 raw-group
@@ -371,15 +371,15 @@ raw-group
   └── raw-docs
 ```
 
-Nếu nhiều member có cùng path, Nexus Raw group **không merge directory và không giải quyết conflict theo version**. Nó kiểm tra member theo thứ tự cấu hình và trả content khớp đầu tiên. Vì vậy:
+If multiple members share the same path, a Nexus Raw group **does not merge directories and does not resolve conflicts by version**. It checks members in configured order and returns the first matching content. Therefore:
 
-- Thứ tự member là một phần của contract phân phối.
-- Path trùng có thể làm member phía sau bị che khuất.
-- Không dựa vào group để tự hợp nhất index/listing từ nhiều site.
-- Trước khi đổi member order, kiểm tra URL trùng và consumer phụ thuộc thứ tự.
-- Nếu cần file tổng hợp, tạo index/catalog riêng trong pipeline và publish vào path duy nhất.
+- Member order is part of the distribution contract.
+- Duplicate paths can shadow later members.
+- Do not rely on a group to automatically merge indexes/listings from multiple sites.
+- Before changing member order, check overlapping URLs and consumers relying on order.
+- If a combined file is needed, generate a dedicated index/catalog in the pipeline and publish it to a unique path.
 
-Namespace giúp giảm xung đột:
+Namespaces help reduce conflicts:
 
 ```text
 acme/team-a/tool-a/...
@@ -387,60 +387,60 @@ acme/team-b/tool-b/...
 partner/vendor-x/product-y/...
 ```
 
-Raw proxy không sửa nội dung website. Absolute URL trong HTML tiếp tục trỏ tới host gốc và có thể bypass proxy. Rà link tuyệt đối trước khi công bố endpoint mới. Xem [Raw Repositories — Proxying and Grouping](https://help.sonatype.com/en/raw-repositories.html).
+Raw proxies do not modify website content. Absolute URLs in HTML continue pointing to the original host and may bypass the proxy. Review absolute links before publishing a new endpoint. See [Raw Repositories — Proxying and Grouping](https://help.sonatype.com/en/raw-repositories.html).
 
-## 9. Quyền truy cập theo path và trách nhiệm sở hữu
+## 9. Path-Based Access Control and Ownership
 
-Một Raw repository có thể chứa artifact của nhiều nhóm. Không nhất thiết tất cả developer cần read/write toàn repository.
+A single Raw repository may store artifacts from multiple teams. Not all developers need read/write access across the entire repository.
 
-| Vai trò | Quyền đề xuất | Phạm vi |
+| Role | Recommended Permissions | Scope |
 | --- | --- | --- |
-| Consumer/download | Read/browse | Repository/path cần dùng |
-| CI publisher | Add/edit | Namespace sản phẩm pipeline sở hữu |
-| Release approver | Approve ngoài repository; publish qua protected job | Stable channel |
-| Repository administrator | Quản lý config, task, security | Số người hạn chế |
-| Cleanup job | Delete nếu được giao | Path/lifecycle được duyệt |
+| Consumer/download | Read/browse | Needed repositories/paths |
+| CI publisher | Add/edit | Product namespace owned by pipeline |
+| Release approver | Approve externally; publish via protected job | Stable channel |
+| Repository administrator | Manage config, tasks, security | Restricted number of people |
+| Cleanup job | Delete if assigned | Approved paths/lifecycles |
 
-Raw Content Selector hỗ trợ match cơ bản theo format và path. Path cần bắt đầu bằng dấu /. Ví dụ selector namespace:
+Raw Content Selectors support basic matching by format and path. Paths must start with `/`. Example namespace selector:
 
 ```text
 format == "raw" and path =^ "/acme/desktop-agent/"
 ```
 
-Đây là biểu thức prefix path minh họa; xác minh operator/cú pháp theo edition và cấu hình instance. Gắn selector vào Repository Content Selector privilege và cấp privilege đó cho role. Raw thuộc nhóm format hỗ trợ selector cơ bản (format/path). Trong PostgreSQL/HA, Sonatype khuyến nghị tránh regex không cần thiết vì hiệu năng; ưu tiên equality/prefix khi có thể. Xem [Content Selectors](https://help.sonatype.com/en/content-selectors.html).
+This is an illustrative path-prefix expression; verify operators/syntax for your edition and instance configuration. Attach the selector to a Repository Content Selector privilege and grant that privilege to a role. Raw belongs to the formats supporting basic selectors (format/path). In PostgreSQL/HA setups, Sonatype recommends avoiding unnecessary regexes for performance; prefer equality/prefix when possible. See [Content Selectors](https://help.sonatype.com/en/content-selectors.html).
 
-Với từng path prefix, ghi team owner/contact kỹ thuật, loại dữ liệu, channel, retention, rollback window, ai được publish/delete, nguồn tạo artifact và pipeline ID. Dùng team/service làm owner thay vì tên cá nhân.
+For each path prefix, record the owner team/technical contact, data type, channel, retention, rollback window, who may publish/delete, artifact source, and pipeline ID. Use teams/services as owners rather than individual names.
 
-## 10. Version retention và dọn dẹp Raw repository
+## 10. Version Retention and Raw Repository Cleanup
 
-Raw không có version semantics để biết path nào là release cũ, version nào là latest hoặc file nào đang được consumer dùng. Retention cần dựa trên path convention, owner và policy riêng.
+Raw lacks version semantics to know which path is an old release, which version is latest, or which file consumers are still using. Retention must rely on path conventions, owners, and separate policies.
 
-| Channel | Ví dụ path | Retention cần quyết định |
+| Channel | Path Example | Retention Decision Needed |
 | --- | --- | --- |
-| Stable release | .../stable/2.4.1/... | Giữ theo vòng đời hỗ trợ và rollback |
-| Beta/RC | .../beta/2.5.0-rc.2/... | Giữ trong cửa sổ kiểm thử |
-| Nightly | .../nightly/2026.11.30.1452/... | Giữ số ngày/build gần nhất |
-| Temporary/staging | .../staging/<pipeline-id>/... | Dọn sau publish/verify hoặc hết TTL |
-| Mutable pointer | .../channels/stable/current.json | Chỉ giữ nội dung hiện hành; lịch sử lưu trong release record |
+| Stable release | .../stable/2.4.1/... | Retain per support and rollback lifecycle |
+| Beta/RC | .../beta/2.5.0-rc.2/... | Retain within testing window |
+| Nightly | .../nightly/2026.11.30.1452/... | Retain last N days/builds |
+| Temporary/staging | .../staging/<pipeline-id>/... | Clean up after publish/verify or TTL expiry |
+| Mutable pointer | .../channels/stable/current.json | Keep only current content; store history in release records |
 
-Thời hạn cụ thể phụ thuộc hợp đồng, audit, dung lượng và rollback policy. Không áp một con số retention cho mọi file.
+Exact retention periods depend on contracts, audits, storage capacity, and rollback policies. Do not apply one single retention number to all files.
 
-### 10.1. Quy trình cleanup có kiểm soát
+### 10.1. Controlled Cleanup Workflow
 
-1. Liệt kê path candidate theo channel/version/build age.
-2. Lấy owner từ catalog/path convention.
-3. Loại mọi release còn được deploy, rollback hoặc tham chiếu bởi manifest/pointer.
-4. Xuất danh sách dry-run kèm reason, size, owner và thời điểm publish.
-5. Yêu cầu approval với stable releases và artifact có compliance requirement.
-6. Xóa qua API/UI/HTTP method được hỗ trợ với credential delete tối thiểu.
-7. Sau cleanup, kiểm tra URL đã xóa trả status dự kiến và consumer không còn phụ thuộc path đó.
-8. Ghi audit record; đo lại storage sau cơ chế soft-delete/compaction nếu áp dụng.
+1. List candidate paths by channel/version/build age.
+2. Retrieve owners from the catalog/path conventions.
+3. Exclude any release still deployed, eligible for rollback, or referenced by manifests/pointers.
+4. Export a dry-run list with reason, size, owner, and publish timestamp.
+5. Require approval for stable releases and artifacts with compliance requirements.
+6. Delete via supported API/UI/HTTP methods using least-privilege delete credentials.
+7. After cleanup, verify deleted URLs return expected status and consumers no longer depend on those paths.
+8. Record an audit entry; re-measure storage after soft-delete/compaction mechanisms if applicable.
 
-Không xóa trực tiếp file trong blob store filesystem. Không giả định cleanup generic tự hiểu version semantics trong Raw path. Script retention phải parse quy ước path, có dry-run, allowlist/denylist, approval và log.
+Never delete files directly from the blob store filesystem. Never assume generic cleanup automatically understands version semantics in Raw paths. Retention scripts must parse path conventions, provide dry-run mode, allowlist/denylist support, approvals, and logging.
 
-### 10.2. Mutable pointer
+### 10.2. Mutable Pointers
 
-Một path như channels/stable/current.json có thể thay đổi sau mỗi release. Đây là ngoại lệ có chủ đích:
+A path like `channels/stable/current.json` can change after every release. This is an intentional exception:
 
 ```json
 {
@@ -450,95 +450,95 @@ Một path như channels/stable/current.json có thể thay đổi sau mỗi rel
 }
 ```
 
-Client tải manifest, xác minh chữ ký/checksum rồi mới tải binary versioned. Pointer không chứa binary và không thay thế release manifest bất biến. Nếu pointer bị cache ở CDN/browser, cần cache ngắn hoặc revalidation riêng.
+Clients download the manifest, verify signatures/checksums, and only then download the versioned binary. The pointer contains no binary and does not replace the immutable release manifest. If pointers are cached by a CDN/browser, apply short caching or dedicated revalidation.
 
-## 11. URL compatibility cho consumer
+## 11. URL Compatibility for Consumers
 
-Một client có thể nhúng URL Raw trong installer, script, tài liệu hoặc pipeline. Cần coi những thành phần sau là public contract:
+Clients may embed Raw URLs in installers, scripts, documentation, or pipelines. Treat the following components as a public contract:
 
-| Thành phần URL | Có nên đổi? | Quy tắc |
+| URL Component | Should Change? | Rule |
 | --- | --- | --- |
-| Hostname Nexus | Hạn chế đổi | Dùng DNS alias/gateway ổn định nếu có |
-| Repository name | Hạn chế đổi | Cần redirect/migration và thông báo consumer |
-| Namespace/product | Không đổi tùy tiện | Định danh dài hạn |
-| Channel/version | Thêm path mới được | Không tái sử dụng path cho release khác |
-| Platform/filename | Theo schema đã công bố | Giữ tương thích installer/client |
-| Checksum/manifest path | Cố định trong version | Consumer cần biết nơi xác minh |
+| Nexus hostname | Avoid changing | Use stable DNS aliases/gateways if available |
+| Repository name | Avoid changing | Requires redirects/migration and consumer notice |
+| Namespace/product | Do not change arbitrarily | Long-term identifier |
+| Channel/version | Adding new paths allowed | Do not reuse paths for different releases |
+| Platform/filename | Follow published schema | Maintain installer/client compatibility |
+| Checksum/manifest path | Fixed per version | Consumers need a predictable verification location |
 
-Nếu đổi layout, có thể duy trì path cũ như compatibility alias trong thời gian chuyển tiếp; alias nên trỏ tới nội dung versioned đã xác minh. Tránh duy trì nhiều bản mutable không owner.
+If changing layouts, you may maintain old paths as compatibility aliases during a transition period; aliases should point to verified versioned content. Avoid maintaining multiple unowned mutable copies.
 
-## 12. Xử lý lỗi thường gặp
+## 12. Common Troubleshooting Scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| PUT trả 401 | Credential thiếu/sai hoặc chưa xác thực | Kiểm tra token/user, realm và request URL |
-| PUT trả 403 | Thiếu add/edit hoặc selector không match path | Kiểm tra role, repository privilege và path |
-| PUT trả 400/404 | URL/path sai, repository không tồn tại | Xác minh repository name, encoding và target path |
-| PUT thành công nhưng GET 404 | Upload vào path/repo khác hoặc URL tải sai | So URL upload response với URL download |
-| File tải được nhưng sai nội dung | Path bị ghi đè hoặc pipeline publish nhầm version | So checksum, audit log, owner và build ID |
-| Browser hiển thị file thay vì tải | Content Disposition Inline | Kiểm tra repository Content Disposition |
-| Browser tải HTML thay vì render site | Content Disposition Attachment | Chọn Inline nếu static site cần hiển thị |
-| Raw group trả file từ team khác | Path trùng và member order ưu tiên repo kia | Kiểm tra group order và namespace |
-| Website qua proxy vẫn gọi host gốc | HTML chứa absolute URL; Raw proxy không rewrite | Rà HTML/CSS/JS và external origin |
-| Một phần website thiếu file | Upload dừng giữa chừng hoặc relative path sai | So manifest với danh sách GET/HEAD |
-| Cleanup xóa nhầm release | Thiếu owner/retention inventory hoặc parser sai | Dừng job, kiểm tra backup/audit và allowlist |
-| URL lộ secret | Token nhúng vào query/path | Thu hồi secret, chuyển sang auth header/credential phù hợp |
+| PUT returns 401 | Missing/wrong credentials or unauthenticated | Check token/user, realm, and request URL |
+| PUT returns 403 | Missing add/edit or selector does not match path | Check roles, repository privileges, and path |
+| PUT returns 400/404 | Invalid URL/path, nonexistent repository | Verify repository name, encoding, and target path |
+| PUT succeeds but GET 404 | Uploaded to different path/repo or wrong download URL | Compare upload response URL with download URL |
+| File downloads with wrong content | Path overwritten or pipeline published wrong version | Compare checksum, audit log, owner, and build ID |
+| Browser displays file instead of downloading | Content Disposition Inline | Check repository Content Disposition |
+| Browser downloads HTML instead of rendering site | Content Disposition Attachment | Select Inline if static site needs rendering |
+| Raw group returns file from another team | Duplicate path and member order favors the other repo | Check group order and namespaces |
+| Proxied website still calls origin host | HTML has absolute URLs; Raw proxy does not rewrite | Inspect HTML/CSS/JS and external origins |
+| Partial website missing files | Upload aborted mid-way or wrong relative paths | Compare manifest against GET/HEAD list |
+| Cleanup deleted wrong release | Missing owner/retention inventory or parser bug | Stop job, check backup/audit and allowlist |
+| URL leaks secret | Token embedded in query/path | Revoke secret, switch to proper auth header/credentials |
 
-### Quy trình điều tra nhanh
+### Quick Investigation Procedure
 
-1. Lấy repository, exact path, HTTP method, status code và timestamp.
-2. Kiểm tra authentication, role, selector và quyền repository.
-3. So path upload với path download, gồm URL encoding và filename.
-4. Kiểm tra Content-Disposition/Content-Type nếu browser xử lý sai.
-5. Đối chiếu manifest/checksum và build ID nếu nội dung sai.
-6. Nếu Raw group, kiểm tra member order và path collision.
-7. Nếu Raw proxy, xác minh remote source và absolute links.
-8. Kiểm tra cleanup task/audit log trước khi kết luận file biến mất.
+1. Gather repository, exact path, HTTP method, status code, and timestamp.
+2. Verify authentication, roles, selectors, and repository permissions.
+3. Compare upload path with download path, including URL encoding and filename.
+4. Check Content-Disposition/Content-Type if browsers handle files incorrectly.
+5. Compare manifests/checksums and build IDs if content is wrong.
+6. If Raw group, check member order and path collisions.
+7. If Raw proxy, verify remote source and absolute links.
+8. Check cleanup task/audit logs before concluding a file vanished.
 
-Không khắc phục lỗi 403 bằng cách cấp admin cho pipeline hoặc lỗi path collision bằng cách đổi thứ tự group mà không kiểm tra ảnh hưởng consumer.
+Do not fix 403 errors by granting admin to a pipeline, or path collisions by changing group order without checking consumer impact.
 
-## 13. Bài thực hành: xuất bản một bộ release Raw có version
+## 13. Hands-on Lab: Publishing a Versioned Raw Release Bundle
 
-**Bối cảnh lab:** Nexus có Raw hosted repository raw-releases, user ci-publisher có quyền add/edit đúng namespace /acme/desktop-agent/, user ci-reader chỉ có read. Bộ release mẫu gồm archive Linux, installer Windows và metadata.
+**Lab context:** Nexus has a Raw hosted repository `raw-releases`, user `ci-publisher` with add/edit permissions strictly on namespace `/acme/desktop-agent/`, and user `ci-reader` with read-only access. The sample release bundle contains a Linux archive, Windows installer, and metadata.
 
-### Thực hiện
+### Execution
 
-1. Chốt layout namespace/product/channel/version/platform/filename cho release 2.4.1.
-2. Tạo staging directory cho Linux x64, Windows x64 và metadata; loại file tạm/secret.
-3. Tạo release-manifest.json có product/version/build ID, path, platform, size và SHA-256 thực.
-4. Sinh SHA256SUMS từ binary và xác minh trước upload.
-5. Upload bằng HTTP PUT/curl với credential ci-publisher vào versioned path.
-6. GET/HEAD từng URL; kiểm tra status, content length và checksum sau download.
-7. Dùng ci-reader thử upload và xác nhận request bị từ chối; không dùng admin token.
-8. Thử upload lại cùng path trong lab và ghi nhận policy/behavior; không dùng stable path cho nội dung khác.
-9. Nếu dùng channels/stable/current.json, chỉ cập nhật sau khi mọi artifact versioned đã verify.
-10. Tạo cleanup dry-run cho nightly/staging cũ dựa trên path và owner; loại stable đang support.
-11. Lưu manifest, hash, signer/build ID, URL và approval vào release record.
+1. Finalize the namespace/product/channel/version/platform/filename layout for release 2.4.1.
+2. Create a staging directory for Linux x64, Windows x64, and metadata; exclude temp files/secrets.
+3. Create `release-manifest.json` with product/version/build ID, paths, platforms, sizes, and actual SHA-256 values.
+4. Generate `SHA256SUMS` from binaries and verify before upload.
+5. Upload via HTTP PUT/curl with `ci-publisher` credentials to the versioned path.
+6. GET/HEAD each URL; verify status, content length, and post-download checksums.
+7. Attempt an upload with `ci-reader` and confirm the request is denied; do not use an admin token.
+8. Try re-uploading to the same path in the lab and record the policy/behavior; never reuse stable paths for different content.
+9. If using `channels/stable/current.json`, update it only after all versioned artifacts are verified.
+10. Generate a cleanup dry-run for old nightlies/staging based on path and owner; exclude supported stable releases.
+11. Record the manifest, hashes, signer/build ID, URLs, and approval in the release record.
 
-### Phiếu nghiệm thu
+### Acceptance Sheet
 
-| Mã | Điều kiện PASS | Bằng chứng |
+| ID | PASS Condition | Evidence |
 | --- | --- | --- |
-| RAW-01 | Layout có namespace/product/channel/version/platform nhất quán | Bảng path đã duyệt |
-| RAW-02 | Release version và build ID duy nhất | Release manifest |
-| RAW-03 | Filename tự mô tả sản phẩm/version/platform | Inventory file |
-| RAW-04 | Checksum khớp file staging | SHA-256 trước upload |
-| RAW-05 | HTTP PUT bằng publisher least privilege | Request log/status, user/role |
-| RAW-06 | HTTP GET tải lại đúng bytes | Download hash khớp |
-| RAW-07 | Manifest mô tả đủ artifact bộ phát hành | Manifest audit |
-| RAW-08 | Consumer chỉ đọc không upload được | Permission-denied |
-| RAW-09 | Group path collision/member order được hiểu | Test cùng path trên lab group |
-| RAW-10 | Cleanup có owner, dry-run và approval | Candidate report |
-| RAW-11 | Mutable pointer chỉ cập nhật sau verify | Pointer và release record |
+| RAW-01 | Layout has consistent namespace/product/channel/version/platform | Approved path table |
+| RAW-02 | Unique release version and build ID | Release manifest |
+| RAW-03 | Filenames self-describe product/version/platform | File inventory |
+| RAW-04 | Checksums match staged files | Pre-upload SHA-256 |
+| RAW-05 | HTTP PUT uses least-privilege publisher | Request logs/status, user/role |
+| RAW-06 | HTTP GET downloads exact matching bytes | Matching download hash |
+| RAW-07 | Manifest describes all release bundle artifacts | Manifest audit |
+| RAW-08 | Read-only consumer cannot upload | Permission-denied |
+| RAW-09 | Group path collision/member order understood | Same-path test on lab group |
+| RAW-10 | Cleanup has owner, dry-run, and approval | Candidate report |
+| RAW-11 | Mutable pointer updated only after verification | Pointer and release record |
 
-**Câu hỏi tự kiểm tra:** Vì sao Raw repository không tự hiểu SemVer hoặc package coordinates? Tại sao path nên chứa namespace, product, channel, version và platform? Khi nào dùng SemVer, CalVer hoặc build ID? Vì sao release stable không nên upload đè cùng version path? Checksum khác chữ ký số thế nào? Tại sao cần manifest cho bộ release nhiều platform? Raw group xử lý path trùng giữa member như thế nào? Vì sao Raw proxy có thể trả absolute link trỏ upstream? Content selector Raw cần path bắt đầu bằng ký tự nào? Làm sao dọn nightly/staging mà giữ artifact rollback?
+**Self-Check Questions:** Why does a Raw repository not natively understand SemVer or package coordinates? Why should paths include namespace, product, channel, version, and platform? When do you use SemVer, CalVer, or build IDs? Why should stable releases not be overwritten at the same version path? How do checksums differ from digital signatures? Why is a manifest needed for multi-platform release bundles? How does a Raw group handle duplicate paths across members? Why can a Raw proxy return absolute links pointing upstream? What character must a Raw Content Selector path begin with? How do you clean up nightlies/staging while preserving rollback artifacts?
 
-Người học đạt yêu cầu khi thiết kế URL Raw ổn định, publish bộ artifact có version/manifest/checksum, xác minh file tải lại, phân quyền theo namespace và giải thích cách giữ/xóa release an toàn.
+Learners pass when they design stable Raw URLs, publish a versioned artifact bundle with manifests/checksums, verify downloaded files, assign namespace-scoped permissions, and explain how to safely retain/delete releases.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [Sonatype — Raw Repositories](https://help.sonatype.com/en/raw-repositories.html): Raw hosted/proxy/group, HTTP PUT upload, Content-Disposition và first-match behavior.
-- [Sonatype Support — Programmatic upload to Nexus 3](https://support.sonatype.com/hc/en-us/articles/115006744008-Repository-How-can-I-programmatically-upload-files-into-Nexus-3): direct HTTP PUT cho Raw và các format hỗ trợ.
-- [Sonatype — Content Selectors](https://help.sonatype.com/en/content-selectors.html): path/format selectors, giới hạn Raw và lưu ý regex trong PostgreSQL/HA.
-- [Sonatype — Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html): REST API cho assets/components và repository operations.
-- [Semantic Versioning 2.0.0](https://semver.org/): version MAJOR.MINOR.PATCH và prerelease precedence.
+- [Sonatype — Raw Repositories](https://help.sonatype.com/en/raw-repositories.html): Raw hosted/proxy/group, HTTP PUT uploads, Content-Disposition, and first-match behavior.
+- [Sonatype Support — Programmatic upload to Nexus 3](https://support.sonatype.com/hc/en-us/articles/115006744008-Repository-How-can-I-programmatically-upload-files-into-Nexus-3): direct HTTP PUT for Raw and supported formats.
+- [Sonatype — Content Selectors](https://help.sonatype.com/en/content-selectors.html): path/format selectors, Raw limitations, and regex notes for PostgreSQL/HA.
+- [Sonatype — Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html): REST API for assets/components and repository operations.
+- [Semantic Versioning 2.0.0](https://semver.org/): MAJOR.MINOR.PATCH versioning and prerelease precedence.

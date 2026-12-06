@@ -1,33 +1,33 @@
-# CPU affinity với cpuset và cân nhắc khi gắn ứng dụng vào CPU cụ thể
+# CPU Affinity with cpuset and Considerations When Pinning Applications to Specific CPUs
 
-CPU affinity là khả năng giới hạn những CPU logic mà một tiến trình hoặc nhóm tiến trình được phép chạy. Trong container, Docker có thể áp dụng giới hạn này bằng tùy chọn cpuset, qua đó yêu cầu kernel chỉ lập lịch các tiến trình thuộc container trên một tập CPU được chọn. Cấu hình này hữu ích khi cần cô lập workload theo lõi CPU, giữ một ứng dụng gần với vùng cache hoặc NUMA node nhất định, hay dành một nhóm CPU cho tác vụ có yêu cầu độ trễ.
+CPU affinity is the ability to restrict which logical CPUs a process or group of processes is allowed to run on. In containers, Docker can apply this restriction using the cpuset option, instructing the kernel to schedule the container's processes only on a selected set of CPUs. This configuration is useful when you need to isolate workloads by CPU core, keep an application close to a specific cache domain or NUMA node, or dedicate a group of CPUs to latency-sensitive tasks.
 
-Gắn container vào một CPU cụ thể không đồng nghĩa container được sở hữu độc quyền CPU đó. Các tiến trình khác trên host hoặc container khác vẫn có thể chạy trên cùng CPU nếu chúng không bị ràng buộc bởi chính sách tương ứng. CPU affinity cũng khác với giới hạn quota: cpuset quyết định tiến trình được phép chạy ở đâu, còn quota quyết định lượng thời gian CPU mà nhóm tiến trình có thể sử dụng trong một chu kỳ. Chọn sai CPU hoặc đặt cpuset quá hẹp có thể làm giảm hiệu năng, tăng tranh chấp và gây mất cân bằng tải.
+Pinning a container to a specific CPU does not mean the container exclusively owns that CPU. Other processes on the host or other containers can still run on the same CPU if they are not constrained by corresponding policies. CPU affinity also differs from quota limits: cpuset decides where processes are allowed to run, while quota decides how much CPU time a process group can consume in a period. Choosing the wrong CPUs or setting a cpuset too narrow can reduce performance, increase contention, and cause load imbalance.
 
-Trong chương **Giới hạn tài nguyên và đọc hành vi của cgroups**, người học tìm hiểu cách kernel phân phối và giới hạn CPU, bộ nhớ cùng các tài nguyên khác cho container. Nội dung thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, nơi người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+In the chapter **Resource Limits and Reading cgroups Behavior**, learners explore how the kernel distributes and limits CPU, memory, and other resources for containers. This content belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, where learners practice building, distributing, and running images, as well as managing networking, storage, resources, security, and the deployment lifecycle.
 
-## 1. CPU affinity và cpuset là gì?
+## 1. What Are CPU Affinity and cpuset?
 
-Một máy Linux có thể có nhiều CPU logic. CPU logic là đơn vị mà kernel lập lịch tiến trình; nó thường tương ứng với một hardware thread do CPU vật lý cung cấp. Một lõi vật lý có thể cung cấp nhiều CPU logic nếu bật SMT/Hyper-Threading.
+A Linux machine can have multiple logical CPUs. A logical CPU is the unit on which the kernel schedules processes; it usually corresponds to a hardware thread provided by a physical CPU. One physical core can provide multiple logical CPUs if SMT/Hyper-Threading is enabled.
 
-CPU affinity mô tả tập CPU mà một thread được phép chạy trên đó. Linux cung cấp cơ chế affinity ở cấp thread thông qua các system call như sched_setaffinity và sched_getaffinity. Kernel không lập lịch thread ra ngoài tập CPU được phép, trừ khi cấu hình affinity thay đổi hoặc CPU được điều chỉnh theo các điều kiện hệ thống.
+CPU affinity describes the set of CPUs a thread is permitted to run on. Linux provides thread-level affinity mechanisms through system calls such as sched_setaffinity and sched_getaffinity. The kernel does not schedule the thread outside the allowed CPU set, unless the affinity configuration changes or CPUs are adjusted under system conditions.
 
-Cpuset là controller của cgroups dùng để giới hạn tập CPU và, trên hệ thống NUMA, tập memory node mà các tiến trình trong cgroup có thể sử dụng. Khi Docker áp dụng cpuset cho container, runtime cấu hình cgroup tương ứng để giới hạn phạm vi CPU của các tiến trình thuộc container.
+Cpuset is a cgroups controller used to restrict the set of CPUs and, on NUMA systems, the set of memory nodes that processes in the cgroup can use. When Docker applies cpuset to a container, the runtime configures the corresponding cgroup to limit the CPU range of the container's processes.
 
-Hai khái niệm liên quan nhưng không đồng nhất:
+Two related but distinct concepts:
 
-- **Thread affinity:** tập CPU được phép của một thread cụ thể.
-- **Cgroup cpuset:** tập CPU được phép cho toàn bộ nhóm tiến trình trong cgroup.
-- **CPU quota:** lượng thời gian CPU tối đa mà cgroup được dùng trong một khoảng thời gian.
-- **CPU shares/weight:** trọng số tương đối khi nhiều nhóm cạnh tranh CPU trong cùng phạm vi.
+- **Thread affinity:** the allowed CPU set for a specific thread.
+- **Cgroup cpuset:** the allowed CPU set for the entire process group in the cgroup.
+- **CPU quota:** the maximum CPU time the cgroup may use within an interval.
+- **CPU shares/weight:** relative weight when multiple groups contend for CPU within the same scope.
 
-Nếu cgroup chỉ cho phép CPU 2 và 3, thread bên trong container không thể dùng CPU 0 hoặc 1, ngay cả khi affinity riêng của thread yêu cầu một tập rộng hơn. Ngược lại, affinity riêng của thread có thể thu hẹp tập CPU được phép thêm nữa.
+If a cgroup only allows CPUs 2 and 3, a thread inside the container cannot use CPU 0 or 1, even if the thread's own affinity requests a wider set. Conversely, a thread's own affinity can narrow the allowed CPU set even further.
 
-## 2. CPU logic, lõi vật lý và NUMA
+## 2. Logical CPUs, Physical Cores, and NUMA
 
-Trước khi chọn CPU, cần hiểu cách host đánh số và bố trí CPU. Một máy có thể có nhiều socket, mỗi socket có nhiều lõi vật lý và mỗi lõi có một hoặc nhiều CPU logic. Với hệ thống NUMA, bộ nhớ được chia thành các node gắn với một nhóm CPU; truy cập bộ nhớ local node thường có độ trễ thấp hơn truy cập bộ nhớ ở node khác.
+Before selecting CPUs, you need to understand how the host numbers and lays out its CPUs. A machine can have multiple sockets, each socket has multiple physical cores, and each core has one or more logical CPUs. On NUMA systems, memory is divided into nodes attached to a group of CPUs; accessing local-node memory typically has lower latency than accessing memory on another node.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ~~~text
 Host
@@ -43,26 +43,26 @@ Host
     └── CPU 7
 ~~~
 
-Đây chỉ là ví dụ minh họa. Không thể giả định CPU 0 và CPU 1 luôn là hai lõi vật lý riêng, hoặc CPU 0-3 luôn thuộc NUMA node 0. Thứ tự CPU logic phụ thuộc firmware, kernel và topology của máy.
+This is only an illustrative example. You cannot assume CPU 0 and CPU 1 are always two separate physical cores, or that CPUs 0–3 always belong to NUMA node 0. Logical CPU numbering depends on firmware, kernel, and machine topology.
 
-### 2.1. Xem topology trên Linux
+### 2.1. Viewing Topology on Linux
 
-Một số lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 lscpu
 lscpu -e
 ~~~
 
-Lệnh lscpu hiển thị socket, core, thread, NUMA node và các đặc tính CPU. Lệnh lscpu -e hiển thị bảng CPU logic, core, socket và node tương ứng.
+The lscpu command displays sockets, cores, threads, NUMA nodes, and CPU characteristics. The lscpu -e command prints a table of logical CPUs with their corresponding cores, sockets, and nodes.
 
-Có thể xem danh sách CPU online:
+You can check the list of online CPUs:
 
 ~~~bash
 cat /sys/devices/system/cpu/online
 ~~~
 
-Xem quan hệ CPU với NUMA node:
+Check the relationship between CPUs and NUMA nodes:
 
 ~~~bash
 for f in /sys/devices/system/node/node*/cpulist; do
@@ -71,32 +71,32 @@ for f in /sys/devices/system/node/node*/cpulist; do
 done
 ~~~
 
-Đường dẫn và nội dung phụ thuộc kernel, topology và việc hệ thống có NUMA hay không. Trên máy không có nhiều NUMA node, việc gắn cpuset-mems thường không mang lại lợi ích đáng kể.
+Paths and contents depend on the kernel, topology, and whether the system has NUMA. On machines without multiple NUMA nodes, setting cpuset-mems usually provides no significant benefit.
 
-### 2.2. SMT và CPU sibling
+### 2.2. SMT and CPU Siblings
 
-Với SMT, hai CPU logic có thể chia sẻ tài nguyên của cùng một lõi vật lý. Gắn hai workload nặng vào hai logical CPU sibling không tương đương với việc cấp hai lõi vật lý độc lập. Chúng có thể cạnh tranh execution unit, cache và băng thông nội bộ của lõi.
+With SMT, two logical CPUs can share resources of the same physical core. Pinning two heavy workloads to two sibling logical CPUs is not equivalent to giving them two independent physical cores. They can contend for execution units, caches, and internal core bandwidth.
 
-Nếu mục tiêu là giảm tranh chấp giữa workload, hãy kiểm tra topology sibling trước khi chọn CPU. Trên Linux có thể xem:
+If the goal is to reduce contention between workloads, inspect sibling topology before selecting CPUs. On Linux you can check:
 
 ~~~bash
 cat /sys/devices/system/cpu/cpu0/topology/thread_siblings_list
 ~~~
 
-Danh sách trả về các CPU logic cùng chia sẻ một lõi vật lý với CPU được chỉ định. Không nên xây dựng cấu hình cpuset dựa trên số CPU logic đơn thuần khi yêu cầu thực tế là số lõi vật lý.
+The list returns the logical CPUs that share a physical core with the specified CPU. Do not build a cpuset configuration based solely on logical CPU count when the actual requirement is physical core count.
 
-## 3. Phân biệt cpuset với quota và shares
+## 3. Distinguishing cpuset from Quota and Shares
 
-Docker cung cấp nhiều cơ chế kiểm soát CPU. Chúng giải quyết các vấn đề khác nhau:
+Docker provides multiple CPU control mechanisms. They solve different problems:
 
-| Cơ chế | Docker option | Tác dụng |
+| Mechanism | Docker Option | Effect |
 |---|---|---|
-| CPU affinity/cpuset | --cpuset-cpus | Giới hạn CPU logic mà container được phép chạy |
-| Memory node affinity | --cpuset-mems | Giới hạn NUMA memory node mà container được phép sử dụng |
-| CPU quota | --cpus hoặc --cpu-quota/--cpu-period | Giới hạn tổng thời gian CPU trong chu kỳ |
-| CPU shares | --cpu-shares | Trọng số tương đối khi các nhóm cạnh tranh CPU |
+| CPU affinity/cpuset | --cpuset-cpus | Limits which logical CPUs the container is allowed to run on |
+| Memory node affinity | --cpuset-mems | Limits which NUMA memory nodes the container is allowed to use |
+| CPU quota | --cpus or --cpu-quota/--cpu-period | Limits total CPU time per period |
+| CPU shares | --cpu-shares | Relative weight when groups contend for CPU |
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -106,45 +106,45 @@ docker run -d \
   example/orders-api:1.0
 ~~~
 
-Container chỉ được chạy trên CPU logic 2 và 3, đồng thời bị giới hạn tổng thời gian CPU tương đương khoảng 1,5 CPU trong dài hạn theo quota. Nó có thể chạy song song trên hai CPU trong một phần chu kỳ, nhưng tổng thời gian bị quota giới hạn.
+The container can only run on logical CPUs 2 and 3, while also being capped at a total CPU time equivalent to roughly 1.5 CPUs over time by the quota. It can run in parallel on both CPUs for part of a period, but total time is capped by the quota.
 
-Nếu chỉ đặt cpuset-cpus=2-3 mà không đặt quota, container có thể sử dụng tối đa các CPU được phép tùy tải và chính sách cạnh tranh. Nếu chỉ đặt quota 1.5 mà không đặt cpuset, scheduler có thể chạy container trên nhiều CPU khác nhau miễn tổng thời gian không vượt quota.
+If you set only cpuset-cpus=2-3 without setting a quota, the container can use up to the maximum capacity of those allowed CPUs depending on load and contention policies. If you set only quota 1.5 without setting cpuset, the scheduler can run the container across different CPUs as long as total time stays within quota.
 
-### 3.1. Cpuset không dành riêng CPU độc quyền
+### 3.1. Cpuset Does Not Reserve Exclusive CPUs
 
-Đặt cpuset-cpus=2 không có nghĩa CPU 2 chỉ dành cho container. Tiến trình host và container khác vẫn có thể chạy trên CPU 2 nếu affinity/cgroup của chúng cho phép. Cpuset chỉ giới hạn tập CPU hợp lệ của nhóm được cấu hình.
+Setting cpuset-cpus=2 does not mean CPU 2 is reserved solely for the container. Host processes and other containers can still run on CPU 2 if their affinity/cgroups allow it. Cpuset only restricts the valid CPU set for the configured group.
 
-Nếu cần CPU độc quyền hoặc giảm nhiễu cho workload nhạy độ trễ, phải phối hợp với cấu hình scheduler, CPU isolation, IRQ affinity, housekeeping CPU và chính sách của host. Không suy luận rằng cpuset đơn lẻ tạo ra CPU reservation độc quyền.
+If exclusive CPUs or reduced interference are required for latency-sensitive workloads, you must coordinate with scheduler settings, CPU isolation, IRQ affinity, housekeeping CPUs, and host policies. Do not infer that a standalone cpuset creates an exclusive CPU reservation.
 
-### 3.2. Shares không phải tỷ lệ cố định khi CPU rảnh
+### 3.2. Shares Are Not a Fixed Ratio When CPU Is Idle
 
-CPU shares là trọng số tương đối trong cạnh tranh, không phải giới hạn cứng hoặc phân vùng CPU. Khi không có nhóm khác cạnh tranh, container có thể dùng nhiều CPU hơn tỷ lệ shares của nó. Khi có tranh chấp, scheduler dùng trọng số để phân phối thời gian tương đối.
+CPU shares are a relative weight under contention, not a hard limit or CPU partition. When no other group is contending, a container can use more CPU than its shares ratio. Under contention, the scheduler uses weights to distribute relative time.
 
-Cpuset lại quyết định nơi workload có thể chạy. Một container có shares cao nhưng cpuset chỉ có một CPU vẫn bị giới hạn vào CPU đó. Một container có cpuset rộng nhưng quota thấp vẫn bị quota giới hạn tổng thời gian.
+Cpuset, on the other hand, decides where a workload can run. A container with high shares whose cpuset has only one CPU is still restricted to that CPU. A container with a wide cpuset but a low quota is still capped on total time by the quota.
 
-## 4. Cấu hình cpuset bằng Docker CLI
+## 4. Configuring cpuset with the Docker CLI
 
-Tùy chọn --cpuset-cpus nhận danh sách CPU logic hoặc dải CPU. Ví dụ:
+The --cpuset-cpus option accepts a list of logical CPUs or CPU ranges. Examples:
 
 ~~~bash
-# Chỉ dùng CPU logic 2
+# Use only logical CPU 2
 docker run --rm --cpuset-cpus="2" example/worker:1.0
 
-# Dùng CPU 2 và 3
+# Use CPUs 2 and 3
 docker run --rm --cpuset-cpus="2,3" example/worker:1.0
 
-# Dùng các CPU từ 2 đến 5
+# Use CPUs 2 through 5
 docker run --rm --cpuset-cpus="2-5" example/worker:1.0
 
-# Kết hợp dải và CPU riêng
+# Combine a range and an individual CPU
 docker run --rm --cpuset-cpus="0-2,6" example/worker:1.0
 ~~~
 
-Danh sách phải nằm trong tập CPU được host cho phép và online. Nếu chỉ định CPU không hợp lệ hoặc không được cgroup cha cho phép, thao tác tạo container có thể thất bại.
+The list must be within the set of CPUs allowed by the host and online. If you specify an invalid CPU or one disallowed by a parent cgroup, container creation may fail.
 
-### 4.1. Giới hạn NUMA memory node bằng cpuset-mems
+### 4.1. Restricting NUMA Memory Nodes with cpuset-mems
 
-Trên máy NUMA, --cpuset-mems có thể giới hạn memory node mà tiến trình được phép cấp phát:
+On NUMA machines, --cpuset-mems can restrict which memory nodes processes are allowed to allocate from:
 
 ~~~bash
 docker run -d \
@@ -154,23 +154,23 @@ docker run -d \
   example/analytics:1.0
 ~~~
 
-Ví dụ chọn CPU logic 0-3 và memory node 0. Cần xác nhận các CPU đó thực sự thuộc node 0 và host hỗ trợ NUMA. Nếu CPU và memory node không được chọn phù hợp, ứng dụng có thể truy cập bộ nhớ từ xa hoặc bị giới hạn khả năng cấp phát.
+This example selects logical CPUs 0–3 and memory node 0. Verify that those CPUs actually belong to node 0 and that the host supports NUMA. If CPUs and memory nodes are mismatched, the application may access remote memory or face allocation limits.
 
-### 4.2. Cập nhật cpuset của container đang chạy
+### 4.2. Updating cpuset on a Running Container
 
-Docker hỗ trợ cập nhật một số giới hạn tài nguyên của container bằng docker update:
+Docker supports updating certain container resource limits via docker update:
 
 ~~~bash
 docker update --cpuset-cpus="4-5" analytics
 ~~~
 
-Khả năng cập nhật và điều kiện áp dụng phụ thuộc Docker Engine, kernel và cgroup driver. Trước khi thay đổi trên workload production, xác minh CPU đích đang online và nằm trong cpuset cha. Theo dõi ứng dụng sau cập nhật để phát hiện thay đổi latency hoặc hiệu năng.
+Update capability and conditions depend on Docker Engine, kernel, and cgroup driver. Before changing a production workload, verify the target CPUs are online and within the parent cpuset. Monitor the application after updating to detect latency or performance shifts.
 
-Không nên đổi cpuset liên tục như một cách cân bằng tải thủ công nếu chưa đo lường. Việc di chuyển thread giữa CPU có thể làm mất locality của cache và gây dao động latency.
+Do not continuously rotate cpuset as a manual load-balancing method without measuring. Moving threads between CPUs can break cache locality and cause latency fluctuations.
 
-## 5. Cấu hình cpuset trong Docker Compose
+## 5. Configuring cpuset in Docker Compose
 
-Compose service hỗ trợ thuộc tính cpuset để chỉ định CPU logic:
+A Compose service supports the cpuset attribute to specify logical CPUs:
 
 ~~~yaml
 services:
@@ -179,7 +179,7 @@ services:
     cpuset: "2-3"
 ~~~
 
-Có thể kết hợp với quota:
+It can be combined with quota:
 
 ~~~yaml
 services:
@@ -189,93 +189,93 @@ services:
     cpus: 2.0
 ~~~
 
-Trong ví dụ, service được phép chạy trên CPU logic 2-5 và có giới hạn CPU tương đương 2 CPU. Cần phân biệt cpuset là tập CPU hợp lệ và cpus là giới hạn thời gian CPU.
+In the example, the service is allowed to run on logical CPUs 2–5 and has a CPU limit equivalent to 2 CPUs. Distinguish cpuset as the allowed CPU set and cpus as the CPU time limit.
 
-Compose file có thể được dùng trên nhiều máy có topology khác nhau. Nếu máy A có CPU 0-7 còn máy B chỉ có CPU 0-3, cấu hình cpuset 4-5 có thể chạy trên A nhưng thất bại trên B. Không nên dùng cùng một cpuset cứng cho các host không đồng nhất nếu chưa kiểm tra topology.
+A Compose file may be used across machines with different topologies. If machine A has CPUs 0–7 while machine B only has CPUs 0–3, a cpuset of 4–5 can run on A but fail on B. Do not apply the same hardcoded cpuset across heterogeneous hosts without checking topology.
 
-### 5.1. Chọn cpuset theo môi trường
+### 5.1. Choosing cpuset per Environment
 
-Có thể duy trì file Compose override hoặc biến cấu hình riêng theo từng nhóm host. Tuy nhiên, cpuset không phải lúc nào cũng là thuộc tính nội suy phù hợp với mọi mô hình triển khai. Nên quản lý cấu hình theo profile phần cứng hoặc template đã kiểm chứng và xác nhận kết quả bằng docker compose config trước khi tạo container.
+You can maintain Compose override files or environment-specific configuration variables per host group. However, cpuset is not always an attribute suited for interpolation in every deployment model. Manage configurations by verified hardware profiles or templates and confirm the result with docker compose config before creating containers.
 
-### 5.2. Kiểm tra Compose đã áp dụng cấu hình
+### 5.2. Verifying Compose Applied the Configuration
 
-Xem mô hình Compose:
+Inspect the Compose model:
 
 ~~~bash
 docker compose config
 ~~~
 
-Sau khi container được tạo, kiểm tra giá trị runtime bằng:
+After the container is created, check runtime values with:
 
 ~~~bash
-docker inspect -f '{{.HostConfig.CpusetCpus}}' ten-container
-docker inspect -f '{{.HostConfig.CpusetMems}}' ten-container
+docker inspect -f '{{.HostConfig.CpusetCpus}}' container-name
+docker inspect -f '{{.HostConfig.CpusetMems}}' container-name
 ~~~
 
-Inspect cho biết cấu hình Docker đã lưu cho container. Để xác minh kernel thực sự áp dụng giới hạn, cần kiểm tra cgroup của tiến trình và affinity hiệu lực.
+Inspect shows the Docker configuration stored for the container. To verify the kernel actually enforces the restriction, check the process's cgroup and effective affinity.
 
-## 6. Cpuset trong cgroups v1 và v2
+## 6. Cpuset in cgroups v1 and v2
 
-Docker sử dụng cgroups để áp dụng giới hạn tài nguyên. Cách thể hiện cpuset trên filesystem cgroup khác nhau giữa cgroups v1 và v2.
+Docker uses cgroups to enforce resource limits. How cpuset is exposed on the cgroup filesystem differs between cgroups v1 and v2.
 
 ### 6.1. Cgroups v1
 
-Trong cgroups v1, cpuset là một controller riêng. Các file thường gặp:
+In cgroups v1, cpuset is a separate controller. Common files:
 
-- cpuset.cpus: danh sách CPU được phép.
-- cpuset.mems: danh sách NUMA memory node được phép.
-- cpuset.effective_cpus hoặc thông tin tương ứng tùy kernel: tập CPU thực tế được phép sau khi xét ràng buộc cha.
+- cpuset.cpus: list of allowed CPUs.
+- cpuset.mems: list of allowed NUMA memory nodes.
+- cpuset.effective_cpus or equivalent info depending on the kernel: actual allowed CPU set after accounting for parent constraints.
 
-Đường dẫn cgroup cụ thể phụ thuộc systemd, cgroup driver, Docker và mount layout. Có thể dùng findmnt để xem controller được mount ở đâu và đọc /proc/self/cgroup để xác định cgroup của tiến trình.
+The exact cgroup path depends on systemd, cgroup driver, Docker, and mount layout. You can use findmnt to see where controllers are mounted and read /proc/self/cgroup to locate the process's cgroup.
 
 ### 6.2. Cgroups v2
 
-Trong cgroups v2, các controller được hợp nhất trong một hierarchy. Cpuset có các file như:
+In cgroups v2, controllers are unified in a single hierarchy. Cpuset has files such as:
 
-- cpuset.cpus: tập CPU được yêu cầu cho cgroup.
-- cpuset.cpus.effective: tập CPU thực tế được cấp sau khi xét giới hạn của các cgroup cha và CPU online.
-- cpuset.mems: tập NUMA memory node được yêu cầu.
-- cpuset.mems.effective: tập memory node thực tế có hiệu lực.
+- cpuset.cpus: requested CPU set for the cgroup.
+- cpuset.cpus.effective: actual effective CPU set granted after accounting for parent cgroup limits and online CPUs.
+- cpuset.mems: requested NUMA memory node set.
+- cpuset.mems.effective: effective memory node set.
 
-Trên cgroup v2, controller phải được bật ở cgroup cha và cgroup phải có cấu hình hợp lệ theo quy tắc kernel. Docker/runtime thường thiết lập những điều kiện này khi tạo container. Không tự ghi trực tiếp vào file cgroup của container đang chạy để thay thế Docker; thay đổi thủ công có thể xung đột với runtime hoặc systemd.
+On cgroup v2, the controller must be enabled on the parent cgroup and the cgroup must have a valid configuration per kernel rules. Docker/runtime normally sets up these conditions when creating a container. Do not write directly to a running container's cgroup files to bypass Docker; manual edits can conflict with the runtime or systemd.
 
-### 6.3. Xác định cgroup version
+### 6.3. Identifying the Cgroup Version
 
-Trên Linux host:
+On a Linux host:
 
 ~~~bash
 stat -fc %T /sys/fs/cgroup
 ~~~
 
-Kết quả thường là cgroup2fs khi dùng cgroups v2. Với cgroups v1, các controller có thể được mount ở những hierarchy riêng. Có thể xem thêm:
+The output is typically cgroup2fs when using cgroups v2. With cgroups v1, controllers can be mounted in separate hierarchies. You can check further:
 
 ~~~bash
 cat /proc/self/cgroup
 findmnt -t cgroup,cgroup2
 ~~~
 
-Kết quả phụ thuộc môi trường host và cgroup namespace. Container có thể chỉ nhìn thấy một phần hierarchy hoặc một mount cgroup đã được giới hạn.
+Results depend on the host environment and cgroup namespace. A container may only see a subset of the hierarchy or a restricted cgroup mount.
 
-## 7. Xác minh CPU được phép của container
+## 7. Verifying Allowed CPUs for a Container
 
-Nên xác minh ở nhiều lớp:
+Verify across multiple layers:
 
-1. Docker metadata cho biết cấu hình đã yêu cầu.
-2. Cgroup file cho biết cpuset mà kernel áp dụng cho nhóm.
-3. Thread affinity cho biết tập CPU cụ thể của tiến trình.
-4. Quan sát runtime cho biết workload thực sự chạy trên CPU nào theo thời gian.
+1. Docker metadata shows the requested configuration.
+2. Cgroup files show the cpuset enforced by the kernel on the group.
+3. Thread affinity shows the exact CPU set of the process.
+4. Runtime observation shows which CPUs the workload actually runs on over time.
 
-### 7.1. Kiểm tra cấu hình Docker
+### 7.1. Checking Docker Configuration
 
 ~~~bash
-docker inspect -f 'cpuset={{.HostConfig.CpusetCpus}} mems={{.HostConfig.CpusetMems}}' ten-container
+docker inspect -f 'cpuset={{.HostConfig.CpusetCpus}} mems={{.HostConfig.CpusetMems}}' container-name
 ~~~
 
-Giá trị rỗng thường có nghĩa không đặt giới hạn cpuset tường minh ở cấu hình container; tiến trình vẫn chịu giới hạn của cgroup cha hoặc affinity khác.
+An empty value usually means no explicit cpuset limit was set in the container config; processes remain subject to parent cgroups or other affinity settings.
 
-### 7.2. Kiểm tra cgroup từ bên trong container
+### 7.2. Checking Cgroup from Inside the Container
 
-Trên cgroups v2, nếu cgroup mount và file được hiển thị trong container:
+On cgroups v2, if the cgroup mount and files are visible inside the container:
 
 ~~~bash
 cat /sys/fs/cgroup/cpuset.cpus
@@ -283,94 +283,94 @@ cat /sys/fs/cgroup/cpuset.cpus.effective
 cat /sys/fs/cgroup/cpuset.mems.effective
 ~~~
 
-Đường dẫn có thể khác nếu cgroup namespace hoặc mount layout khác. Nếu container không thấy file, hãy kiểm tra trên host bằng cách xác định cgroup path của container từ /proc hoặc Docker metadata, rồi đọc file tương ứng trên host.
+Paths may differ if the cgroup namespace or mount layout differs. If the container cannot see the files, check from the host by finding the container's cgroup path from /proc or Docker metadata and reading the corresponding files on the host.
 
-Không lấy cpuset.cpus đơn lẻ làm bằng chứng cuối cùng. Tập effective phản ánh các ràng buộc từ cgroup cha và trạng thái CPU online.
+Do not take cpuset.cpus alone as final proof. The effective set reflects constraints from parent cgroups and CPU online states.
 
-### 7.3. Kiểm tra affinity của tiến trình
+### 7.3. Checking Process Affinity
 
-Nếu container có util-linux taskset:
+If the container has util-linux taskset:
 
 ~~~bash
 taskset -pc 1
 ~~~
 
-Lệnh trên hiển thị affinity của PID 1 trong namespace tiến trình hiện tại. Với ứng dụng đa luồng, cần kiểm tra từng thread vì affinity có thể được thay đổi riêng theo thread:
+This command shows the affinity of PID 1 in the current process namespace. For multithreaded applications, inspect each thread because affinity can be set per thread:
 
 ~~~bash
 grep Cpus_allowed_list /proc/1/status
 ~~~
 
-Trên host, có thể xem các thread của tiến trình container và trường Cpus_allowed_list tương ứng trong /proc. Không phải mọi image đều chứa taskset; không nên cài thêm công cụ quản trị vào production image chỉ để kiểm tra nếu có thể dùng host hoặc công cụ quan sát chuyên dụng.
+On the host, you can inspect threads of the container process and the corresponding Cpus_allowed_list field in /proc. Not every image includes taskset; do not install admin tools into production images solely for inspection if you can use the host or dedicated observability tools.
 
-### 7.4. Quan sát CPU thực tế
+### 7.4. Observing Actual CPU Execution
 
-Các lệnh như top, htop, pidstat hoặc ps có thể giúp quan sát tải CPU. Trong htop, bật hiển thị CPU riêng lẻ để xem workload đang chạy trên CPU logic nào. Kết quả tức thời không đủ để đánh giá locality hoặc mức độ tranh chấp; nên thu thập theo khoảng thời gian và tải đại diện.
+Commands like top, htop, pidstat, or ps can help observe CPU load. In htop, enable per-CPU display to see which logical CPUs the workload is running on. Point-in-time results are not enough to assess locality or contention; collect over an interval under representative load.
 
-## 8. Lợi ích khi gắn ứng dụng vào CPU cụ thể
+## 8. Benefits of Pinning Applications to Specific CPUs
 
-CPU affinity có thể hữu ích trong một số trường hợp:
+CPU affinity can be helpful in certain scenarios:
 
-- **Giảm dao động vị trí chạy:** thread ít di chuyển giữa các CPU hơn, có thể cải thiện cache locality trong workload phù hợp.
-- **NUMA locality:** gắn CPU và memory node tương ứng có thể giảm truy cập bộ nhớ từ xa.
-- **Tách workload:** phân chia tập CPU cho nhóm ứng dụng để giảm cạnh tranh giữa các nhóm.
-- **Đáp ứng latency:** workload nhạy độ trễ có thể hưởng lợi khi được bố trí trên CPU đã đo và kiểm soát.
-- **Benchmark ổn định hơn:** giới hạn tập CPU giúp kiểm soát biến số vị trí chạy trong một số phép đo.
-- **Thiết kế real-time hoặc gần real-time:** affinity có thể là một thành phần trong cấu hình scheduler và CPU isolation rộng hơn.
+- **Reduced execution location jitter:** threads migrate less between CPUs, which can improve cache locality in suitable workloads.
+- **NUMA locality:** aligning CPUs and corresponding memory nodes can reduce remote memory access.
+- **Workload partitioning:** dividing CPU sets among application groups to reduce cross-group contention.
+- **Latency responsiveness:** latency-sensitive workloads can benefit when placed on measured, controlled CPUs.
+- **More stable benchmarks:** restricting CPU sets helps control execution-placement variables in certain tests.
+- **Real-time or near-real-time designs:** affinity can be one component within broader scheduler and CPU isolation configurations.
 
-Những lợi ích này không tự động xuất hiện chỉ vì đặt cpuset. Hiệu quả phụ thuộc tải, topology, scheduler, IRQ, SMT, cache, memory locality và các workload khác trên host. Cần benchmark trước và sau trong điều kiện tương đương.
+These benefits do not appear automatically just from setting cpuset. Effectiveness depends on load, topology, scheduler, IRQs, SMT, caches, memory locality, and other workloads on the host. Benchmark before and after under equivalent conditions.
 
-## 9. Rủi ro khi pin vào CPU cụ thể
+## 9. Risks of Pinning to Specific CPUs
 
-### 9.1. Giảm khả năng cân bằng tải
+### 9.1. Reduced Load-Balancing Capability
 
-Linux scheduler có thể di chuyển thread giữa các CPU để cân bằng tải. Khi cpuset quá hẹp, scheduler có ít lựa chọn hơn. Nếu CPU được chọn đang bận bởi tiến trình khác, container có thể bị chờ dù CPU khác trong host đang rảnh.
+The Linux scheduler can migrate threads between CPUs to balance load. When cpuset is too narrow, the scheduler has fewer options. If the chosen CPU is busy with another process, the container may have to wait even though other CPUs on the host are idle.
 
-Một container bị giới hạn vào CPU 2 không thể tự chuyển sang CPU 3 khi CPU 2 quá tải. Nếu mục tiêu chỉ là giới hạn tổng CPU, quota hoặc shares có thể phù hợp hơn pin cứng.
+A container restricted to CPU 2 cannot automatically move to CPU 3 when CPU 2 is overloaded. If the goal is simply to cap total CPU, quota or shares may be more suitable than hard pinning.
 
-### 9.2. Cache locality có thể tốt hơn hoặc tệ hơn
+### 9.2. Cache Locality Can Get Better or Worse
 
-Giữ thread trên một CPU có thể tăng khả năng tái sử dụng cache cục bộ. Tuy nhiên, nếu nhiều thread cùng bị ép lên một CPU hoặc các CPU sibling cùng lõi, tranh chấp có thể tăng. Thread cũng có thể cần dữ liệu đang nằm trong cache của CPU khác; pin cứng có thể làm tăng cache miss.
+Keeping threads on one CPU can increase local cache reuse. However, if multiple threads are forced onto one CPU or sibling CPUs on the same core, contention can increase. Threads might also need data sitting in another CPU's cache; hard pinning can increase cache misses.
 
-### 9.3. CPU hotplug và thay đổi topology
+### 9.3. CPU Hotplug and Topology Changes
 
-CPU có thể offline/online do bảo trì, power management hoặc thay đổi cấu hình host. Tập CPU cấu hình có thể không còn hợp lệ hoặc effective cpuset thay đổi. Cần giám sát CPU online và kiểm tra sau reboot hoặc thay đổi phần cứng.
+CPUs can go offline/online due to maintenance, power management, or host configuration changes. The configured CPU set may become invalid or the effective cpuset may change. Monitor online CPUs and re-check after reboots or hardware changes.
 
-### 9.4. IRQ và kernel housekeeping
+### 9.4. IRQs and Kernel Housekeeping
 
-CPU chạy workload ứng dụng vẫn có thể xử lý interrupt, softirq và tác vụ kernel. Pin container vào CPU không tự chuyển IRQ ra khỏi CPU đó. Với workload latency-sensitive, cần phối hợp IRQ affinity, RPS/XPS, housekeeping CPU và chính sách kernel theo thiết kế của host.
+A CPU running an application workload can still handle interrupts, softirqs, and kernel tasks. Pinning a container to a CPU does not automatically move IRQs off that CPU. For latency-sensitive workloads, coordinate IRQ affinity, RPS/XPS, housekeeping CPUs, and kernel policies according to host design.
 
-### 9.5. Tăng độ phức tạp vận hành
+### 9.5. Increased Operational Complexity
 
-Cấu hình cpuset gắn chặt với topology từng máy. Khi chuyển workload sang host khác, nâng cấp instance type hoặc thay đổi số CPU, cấu hình có thể không còn phù hợp. Một cấu hình cpuset duy trì lâu dài cần inventory phần cứng và quy trình cập nhật.
+Cpuset configurations are tightly coupled to each machine's topology. When moving workloads to another host, upgrading instance types, or changing CPU counts, the configuration may no longer fit. A long-lived cpuset configuration requires hardware inventory and update procedures.
 
-## 10. Chọn CPU theo mục tiêu workload
+## 10. Choosing CPUs Based on Workload Goals
 
-Không nên bắt đầu bằng việc chọn một số CPU tùy ý. Trước tiên xác định mục tiêu:
+Do not start by picking arbitrary CPU numbers. Identify the goal first:
 
-| Mục tiêu | Hướng cấu hình nên xem xét |
+| Goal | Configuration Direction to Consider |
 |---|---|
-| Chỉ muốn giới hạn tổng CPU | Dùng --cpus hoặc quota |
-| Muốn chia trọng số khi tranh chấp | Dùng CPU shares/weight |
-| Muốn workload chỉ chạy trên một nhóm CPU | Dùng cpuset-cpus |
-| Muốn gắn với vùng NUMA gần bộ nhớ | Kết hợp cpuset-cpus và cpuset-mems sau khi xem topology |
-| Muốn CPU độc quyền, giảm nhiễu | Cần CPU isolation và cấu hình host rộng hơn, không chỉ cpuset |
-| Muốn pin từng thread khác nhau | Dùng thread affinity trong ứng dụng hoặc công cụ quản trị, đồng thời tuân thủ cgroup cpuset |
+| Only limit total CPU | Use --cpus or quota |
+| Share weights under contention | Use CPU shares/weight |
+| Restrict workload to a group of CPUs | Use cpuset-cpus |
+| Align with a NUMA memory region | Combine cpuset-cpus and cpuset-mems after inspecting topology |
+| Exclusive CPUs, reduced noise | Requires CPU isolation and broader host config, not just cpuset |
+| Pin individual threads differently | Use thread affinity in the app or admin tools while respecting cgroup cpuset |
 
-### 10.1. Dành nhóm CPU cho workload
+### 10.1. Dedicating a CPU Group to a Workload
 
-Giả sử host có CPU logic 0-7. Sau khi kiểm tra topology, nhóm vận hành quyết định dành CPU 2-3 cho workload API và CPU 4-5 cho worker batch:
+Suppose a host has logical CPUs 0–7. After checking topology, the operations team decides to allocate CPUs 2–3 to the API workload and CPUs 4–5 to batch workers:
 
 ~~~bash
 docker run -d --name api --cpuset-cpus="2-3" example/api:1.0
 docker run -d --name batch --cpuset-cpus="4-5" example/batch:1.0
 ~~~
 
-Hai container có tập CPU được phép riêng, nhưng CPU 2-5 không mặc nhiên là độc quyền. Host service hoặc container khác vẫn có thể chạy trên những CPU này nếu không được cấu hình giới hạn tương ứng. Nếu muốn giảm tranh chấp, phải phân bổ cả workload host và IRQ theo chính sách hệ thống.
+The two containers have separate allowed CPU sets, yet CPUs 2–5 are not inherently exclusive. Host services or other containers can still run on these CPUs unless configured with corresponding limits. To reduce contention, both host workloads and IRQs must be allocated per system policy.
 
-### 10.2. NUMA-aware placement
+### 10.2. NUMA-Aware Placement
 
-Giả sử topology cho thấy CPU 0-3 thuộc NUMA node 0 và CPU 4-7 thuộc node 1. Một workload cần bộ nhớ lớn có thể được cấu hình:
+Suppose topology shows CPUs 0–3 belong to NUMA node 0 and CPUs 4–7 belong to node 1. A memory-intensive workload can be configured:
 
 ~~~bash
 docker run -d \
@@ -380,45 +380,45 @@ docker run -d \
   example/analytics:1.0
 ~~~
 
-Mục tiêu là chạy CPU và cấp phát memory gần cùng NUMA node. Tuy nhiên, ứng dụng vẫn có thể có truy cập remote memory qua các cơ chế khác, và memory policy cùng hành vi cấp phát cần được kiểm tra. Không sao chép cấu hình này sang host có topology khác mà chưa xác minh.
+The goal is to run CPUs and allocate memory on the same NUMA node. However, the application can still incur remote memory accesses via other mechanisms, and memory policies and allocation behavior must be verified. Do not copy this configuration to a host with a different topology without verification.
 
-## 11. CPU affinity ở cấp ứng dụng
+## 11. Application-Level CPU Affinity
 
-Một ứng dụng có thể tự thiết lập affinity cho thread bằng API hệ điều hành hoặc thư viện. Ví dụ trên Linux, sched_setaffinity cho phép đặt tập CPU cho một thread. Công cụ taskset có thể kiểm tra hoặc thay đổi affinity của process/thread.
+An application can set thread affinity itself via OS APIs or libraries. For example, on Linux, sched_setaffinity allows setting a thread's CPU set. The taskset utility can inspect or modify process/thread affinity.
 
-Ví dụ kiểm tra PID:
+Example inspecting a PID:
 
 ~~~bash
 taskset -pc 1234
 ~~~
 
-Ví dụ đặt process vào CPU 2 và 3:
+Example placing a process on CPUs 2 and 3:
 
 ~~~bash
 taskset -pc 2,3 1234
 ~~~
 
-Thao tác này chỉ có hiệu lực trong tập CPU mà cgroup và các ràng buộc cha cho phép. Nếu cgroup cpuset chỉ cho phép CPU 2, việc đặt affinity process thành 2,3 sẽ không mở rộng quyền chạy sang CPU 3 nếu CPU 3 nằm ngoài tập được phép; kernel áp dụng giao của các giới hạn.
+This operation is only effective within the CPU set allowed by the cgroup and parent constraints. If the cgroup cpuset only allows CPU 2, setting process affinity to 2,3 will not expand execution rights to CPU 3 if CPU 3 lies outside the allowed set; the kernel enforces the intersection of limits.
 
-Với ứng dụng đa luồng, affinity có thể được đặt riêng cho từng thread. Pin toàn bộ process và pin từng thread là hai chiến lược khác nhau. Trước khi áp dụng trong code, cần kiểm tra thư viện runtime, thread pool và khả năng thay đổi số thread.
+In multithreaded applications, affinity can be set per thread. Pinning an entire process and pinning individual threads are two different strategies. Before applying this in code, inspect the runtime library, thread pool, and dynamic thread scaling behavior.
 
-### 11.1. Không pin từng thread một cách tùy tiện
+### 11.1. Do Not Pin Individual Threads Arbitrarily
 
-Một thread pool có thể tạo hoặc hủy thread theo tải. Nếu ứng dụng chỉ pin những thread tồn tại lúc khởi động, các thread mới có thể nhận affinity mặc định từ thread cha hoặc từ cgroup, tùy cách tạo. Nếu pin sai, một số thread có thể dồn vào cùng CPU trong khi CPU khác không được dùng.
+A thread pool can create or destroy threads based on load. If an application pins only threads that exist at startup, new threads may inherit default affinity from the parent thread or from the cgroup, depending on how they are created. If pinned poorly, several threads can pile onto the same CPU while other CPUs go unused.
 
-Nên:
+You should:
 
-- Đo số thread và mức sử dụng CPU theo workload thực tế.
-- Xác định thread quan trọng về latency hoặc throughput.
-- Ưu tiên để scheduler tự cân bằng nếu chưa có bằng chứng cần pin.
-- Kiểm tra affinity của tất cả thread sau khi ứng dụng ổn định.
-- Kiểm tra lại sau khi thay đổi runtime, thread pool hoặc số replica.
+- Measure thread counts and CPU usage under real workloads.
+- Identify threads critical to latency or throughput.
+- Prefer letting the scheduler load-balance unless evidence proves pinning is needed.
+- Check affinity of all threads once the application stabilizes.
+- Re-check after changing runtimes, thread pools, or replica counts.
 
-## 12. Tương tác với các giới hạn CPU khác
+## 12. Interaction with Other CPU Limits
 
-Cpuset có thể kết hợp với quota, shares và memory limits. Cần tránh cấu hình chồng chéo làm workload bị giới hạn quá mức.
+Cpuset can be combined with quota, shares, and memory limits. Avoid overlapping limits that overly constrain the workload.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -430,75 +430,75 @@ docker run -d \
   example/worker:1.0
 ~~~
 
-Container chỉ được chạy trên CPU 2-5, có quota tương đương 2 CPU, giới hạn memory 2 GiB và giới hạn số process. Nếu workload cần nhiều thread nhưng quota thấp, nhiều thread có thể cùng cạnh tranh thời gian CPU trong chu kỳ quota.
+The container can only run on CPUs 2–5, has a quota equivalent to 2 CPUs, a 2 GiB memory limit, and a process limit. If the workload needs many threads while quota is low, multiple threads will contend for CPU time within the quota period.
 
-Theo dõi throttling:
+Monitor throttling:
 
-- Cgroups v2: xem cpu.stat, đặc biệt các trường nr_periods, nr_throttled và throttled_usec.
-- Cgroups v1: xem cpu.stat trong hierarchy CPU controller và các file quota tương ứng.
+- Cgroups v2: inspect cpu.stat, especially nr_periods, nr_throttled, and throttled_usec.
+- Cgroups v1: inspect cpu.stat in the CPU controller hierarchy and corresponding quota files.
 
-Throttling tăng có thể là dấu hiệu quota quá thấp, nhưng cần xem cùng throughput, latency và mức sử dụng CPU. Cpuset quá hẹp có thể làm CPU được chọn luôn bận, trong khi quota vẫn chưa đạt mức mong muốn.
+Rising throttling can indicate the quota is too low, though it must be viewed alongside throughput, latency, and CPU usage. A cpuset that is too narrow can keep selected CPUs at 100% while quota has not yet reached the desired level.
 
-## 13. Chẩn đoán vấn đề hiệu năng do cpuset
+## 13. Diagnosing Performance Issues Caused by cpuset
 
-Khi một container chạy chậm sau khi pin CPU, kiểm tra theo trình tự:
+When a container runs slowly after CPU pinning, inspect in order:
 
-1. Xác nhận Docker thực sự áp dụng cpuset nào.
-2. Xác định CPU logic đó thuộc core, socket và NUMA node nào.
-3. Kiểm tra CPU có online và có nằm trong cpuset effective không.
-4. Kiểm tra thread affinity thực tế của ứng dụng.
-5. Đo mức sử dụng từng CPU và tải từ tiến trình host khác.
-6. Kiểm tra quota throttling và shares/weight.
-7. Kiểm tra SMT sibling, cache locality và NUMA remote memory.
-8. Kiểm tra IRQ/softirq và các tác vụ kernel trên CPU được chọn.
-9. So sánh latency, throughput và CPU usage với cấu hình không pin.
+1. Confirm which cpuset Docker actually applied.
+2. Identify which core, socket, and NUMA node those logical CPUs belong to.
+3. Check whether the CPUs are online and inside the effective cpuset.
+4. Check the application's actual thread affinity.
+5. Measure per-CPU utilization and load from other host processes.
+6. Check quota throttling and shares/weight.
+7. Check SMT siblings, cache locality, and NUMA remote memory access.
+8. Check IRQs/softirqs and kernel tasks on the selected CPUs.
+9. Compare latency, throughput, and CPU usage against an unpinned configuration.
 
-Các công cụ như lscpu, taskset, pidstat, mpstat, perf và htop có thể hỗ trợ điều tra. Một số công cụ yêu cầu package hoặc quyền bổ sung; không cấp privileged cho container chỉ để chạy công cụ quan sát. Thường có thể quan sát từ host với quyền quản trị phù hợp.
+Tools such as lscpu, taskset, pidstat, mpstat, perf, and htop can assist investigation. Some tools require additional packages or permissions; do not grant privileged mode to a container just to run observability tools. You can usually observe from the host with appropriate administrative rights.
 
-### 13.1. Triệu chứng và nguyên nhân
+### 13.1. Symptoms and Causes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Container không khởi động với cpuset đã chọn | CPU không tồn tại, offline hoặc ngoài cpuset cha | Kiểm tra CPU online và cgroup hierarchy |
-| Container chỉ dùng một CPU dù cpuset có nhiều CPU | Thread affinity hẹp, ứng dụng ít thread hoặc bottleneck khác | Kiểm tra Cpus_allowed_list và mức song song |
-| CPU được pin luôn 100% trong khi host còn CPU rảnh | Cpuset quá hẹp hoặc workload khác cùng chạy trên CPU đó | Mở rộng tập CPU hoặc phân bổ lại workload |
-| Latency tăng sau khi pin | Cache locality xấu, SMT contention hoặc IRQ trên CPU đó | Đo topology, cache miss và IRQ |
-| NUMA memory tăng truy cập remote | CPU và memory node không tương ứng | Kiểm tra cpuset.mems và NUMA placement |
-| Throttling dù nhiều CPU trong cpuset | CPU quota thấp hơn nhu cầu | Kiểm tra cpu.stat và quota |
-| Hiệu năng thay đổi sau reboot | CPU numbering hoặc topology/online state thay đổi | Kiểm tra lscpu và effective cpuset |
+| Container fails to start with selected cpuset | CPU does not exist, is offline, or is outside parent cpuset | Check online CPUs and cgroup hierarchy |
+| Container uses only one CPU despite multiple CPUs in cpuset | Narrow thread affinity, few threads, or another bottleneck | Check Cpus_allowed_list and parallelism level |
+| Pinned CPU stays at 100% while host has idle CPUs | Cpuset is too narrow or another workload runs on that CPU | Widen CPU set or redistribute workloads |
+| Latency rises after pinning | Poor cache locality, SMT contention, or IRQs on that CPU | Measure topology, cache misses, and IRQs |
+| Remote NUMA memory access increases | CPUs and memory nodes do not match | Check cpuset.mems and NUMA placement |
+| Throttling occurs despite multiple CPUs in cpuset | CPU quota is lower than demand | Check cpu.stat and quota |
+| Performance changes after reboot | CPU numbering or topology/online state changed | Check lscpu and effective cpuset |
 
-## 14. Quy trình áp dụng cpuset có kiểm soát
+## 14. Controlled Procedure for Applying cpuset
 
-1. Đo baseline của ứng dụng khi không pin CPU.
-2. Xác định mục tiêu: locality, phân vùng workload, NUMA hay latency.
-3. Kiểm tra topology bằng lscpu và sysfs.
-4. Kiểm tra CPU online, cpuset cha và controller cgroup.
-5. Chọn tập CPU đủ rộng cho mức song song của ứng dụng.
-6. Nếu dùng NUMA, chọn memory node tương ứng và đo truy cập bộ nhớ.
-7. Cấu hình --cpuset-cpus hoặc thuộc tính cpuset trong Compose.
-8. Kết hợp quota/shares chỉ khi có yêu cầu giới hạn hoặc chia trọng số.
-9. Xác minh bằng docker inspect, cgroup effective cpuset và thread affinity.
-10. Benchmark dưới tải đại diện, so sánh latency, throughput, throttling và CPU utilization.
-11. Kiểm tra host workload, IRQ và container khác có cùng sử dụng CPU hay không.
-12. Ghi lại cấu hình theo nhóm phần cứng và kiểm tra lại sau thay đổi host.
+1. Measure the application's baseline without CPU pinning.
+2. Identify the goal: locality, workload partitioning, NUMA, or latency.
+3. Inspect topology with lscpu and sysfs.
+4. Check online CPUs, parent cpuset, and cgroup controllers.
+5. Choose a CPU set wide enough for the application's parallelism.
+6. If using NUMA, choose matching memory nodes and measure memory access.
+7. Configure --cpuset-cpus or the Compose cpuset attribute.
+8. Combine quota/shares only when capping or relative weighting is required.
+9. Verify with docker inspect, cgroup effective cpuset, and thread affinity.
+10. Benchmark under representative load, comparing latency, throughput, throttling, and per-CPU utilization.
+11. Check whether host workloads, IRQs, and other containers share the CPUs.
+12. Document configurations per hardware group and re-verify after host changes.
 
-## 15. Checklist trước khi phát hành
+## 15. Pre-Release Checklist
 
-- Đã xác định mục tiêu của CPU affinity.
-- Đã phân biệt cpuset với quota và CPU shares.
-- Đã kiểm tra CPU logic, core, socket, SMT sibling và NUMA topology.
-- CPU được chọn đang online và nằm trong giới hạn cgroup cha.
-- Tập CPU đủ rộng cho số thread và mức song song của ứng dụng.
-- Đã xem xét workload host, container khác và IRQ trên CPU được chọn.
-- Nếu dùng NUMA, CPU và memory node được chọn theo topology thực tế.
-- Đã xác minh cấu hình Docker và effective cpuset của kernel.
-- Đã kiểm tra affinity ở cấp thread nếu ứng dụng tự pin.
-- Đã benchmark trước/sau dưới tải tương đương.
-- Đã kiểm tra CPU throttling, latency, throughput và mức sử dụng từng CPU.
-- Có quy trình cập nhật khi topology hoặc số CPU host thay đổi.
+- Defined the goal of CPU affinity.
+- Distinguished cpuset from quota and CPU shares.
+- Inspected logical CPUs, cores, sockets, SMT siblings, and NUMA topology.
+- Selected CPUs are online and within parent cgroup limits.
+- CPU set is wide enough for the application's thread count and parallelism.
+- Reviewed host workloads, other containers, and IRQs on the chosen CPUs.
+- If using NUMA, CPUs and memory nodes are selected per actual topology.
+- Verified Docker configuration and kernel effective cpuset.
+- Checked thread-level affinity if the application pins threads itself.
+- Benchmarked before/after under equivalent load.
+- Checked CPU throttling, latency, throughput, and per-CPU utilization.
+- Process exists to update config when host topology or CPU count changes.
 
-## 16. Nguyên tắc kết luận
+## 16. Concluding Principles
 
-CPU affinity giới hạn nơi thread được phép chạy; cpuset áp dụng giới hạn đó cho một nhóm tiến trình trong cgroup. Docker cung cấp --cpuset-cpus và --cpuset-mems để cấu hình tập CPU logic và NUMA memory node cho container. Đây là công cụ kiểm soát placement, khác với quota giới hạn thời gian CPU và shares điều chỉnh trọng số khi tranh chấp.
+CPU affinity restricts where threads are permitted to run; cpuset applies that restriction to a process group in a cgroup. Docker provides --cpuset-cpus and --cpuset-mems to configure logical CPU sets and NUMA memory nodes for a container. This is a placement control tool, distinct from quota (which caps CPU time) and shares (which adjust weight under contention).
 
-Pin CPU có thể cải thiện locality hoặc giảm nhiễu trong workload phù hợp, nhưng cũng làm giảm khả năng cân bằng tải và gắn cấu hình với topology cụ thể của host. Cpuset không dành riêng CPU độc quyền, không tự di chuyển IRQ và không bảo đảm hiệu năng tốt hơn. Hãy kiểm tra topology, chọn tập CPU có lý do, xác minh cgroup effective state và benchmark trước khi đưa cấu hình vào production.
+Pinning CPUs can improve locality or reduce noise for appropriate workloads, but it also reduces load-balancing flexibility and couples configurations to specific host topologies. Cpuset does not reserve exclusive CPUs, does not automatically migrate IRQs, and does not guarantee better performance. Inspect topology, choose CPU sets deliberately, verify effective cgroup state, and benchmark before promoting configurations to production.

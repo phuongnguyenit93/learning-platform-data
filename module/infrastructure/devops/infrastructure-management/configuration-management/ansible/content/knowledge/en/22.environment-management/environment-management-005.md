@@ -1,16 +1,16 @@
-# Kiểm tra ma trận giá trị hiệu lực trước khi chạy
+# Verifying the Effective Values Matrix Before Execution
 
-Trong quản lý cấu hình hạ tầng bằng Ansible, cùng một playbook hoặc role có thể triển khai trên **dev**, **staging** và **production**, nhưng các giá trị biến thực sự mà task sử dụng không nhất thiết giống giá trị ở file người vận hành vừa sửa. Một biến có thể được khai báo trong inventory, kế thừa từ nhóm host, ghi đè trong host_vars, đặt lại ở play, role hoặc extra vars. Nếu không kiểm tra trước, ứng dụng production có thể nhận nhầm địa chỉ database dev, cổng dịch vụ không mong muốn hoặc chế độ debug quá chi tiết.
+In infrastructure configuration management with Ansible, the same playbook or role can deploy to **dev**, **staging**, and **production**, yet the actual variable values used by a task do not necessarily match the file an operator just edited. A variable may be declared in the inventory, inherited from a host group, overridden in `host_vars`, or set again at the play, role, or extra vars level. Without pre-run verification, a production application could accidentally receive a dev database address, an unintended service port, or overly verbose debug logging.
 
-**Ma trận giá trị hiệu lực** (*effective values matrix*) là bảng so sánh giá trị cuối cùng của các biến quan trọng trên **từng host thuộc từng môi trường** với một baseline đã được phê duyệt. Bài học thuộc chương **Quản lý môi trường** của module Ansible, gắn kỹ năng này với inventory, playbook, biến Jinja2, roles, collections, Vault và kiểm tra thay đổi trước khi vận hành nhiều máy.
+An **effective values matrix** is a table comparing the final values of critical variables on **each host across each environment** against an approved baseline. This lesson belongs to the **Environment Management** chapter of the Ansible module, connecting this skill with inventories, playbooks, Jinja2 variables, roles, collections, Vault, and pre-change checks prior to multi-host operations.
 
-Mục tiêu sau bài học: biết xác định giá trị hiệu lực và nguồn ghi đè, tổ chức baseline theo môi trường, dùng **ansible-inventory** quan sát biến được hợp nhất, dùng **ansible.builtin.assert** chặn sai cấu hình ngay trước deployment, và tránh làm lộ secrets trong quá trình kiểm tra.
+Lesson objectives: learn how to determine effective values and override sources, organize per-environment baselines, use **ansible-inventory** to inspect merged variables, use **ansible.builtin.assert** to block misconfigurations right before deployment, and avoid leaking secrets during verification.
 
-## 1. Giá trị hiệu lực khác giá trị khai báo ở một file
+## 1. Effective Values Differ from Values Declared in a Single File
 
-**Giá trị hiệu lực** của một biến là giá trị Ansible thực sự nhìn thấy khi một task đánh giá biến đó trên một host, sau khi đã xét các nguồn biến và thứ tự ưu tiên.
+The **effective value** of a variable is the value Ansible actually sees when a task evaluates that variable on a host, after accounting for all variable sources and precedence order.
 
-Ví dụ, nếu cùng một biến xuất hiện ở ba nguồn:
+For example, if the same variable appears in three sources:
 
 ~~~yaml
 # roles/web_app/defaults/main.yml
@@ -27,27 +27,27 @@ app_port: 8443
 app_port: 9443
 ~~~
 
-Trong tình huống thông thường, host production không có override dùng 8443, còn host app-prod-02 dùng 9443. Tuy vậy, nếu playbook khai báo thêm biến cấp play hoặc pipeline truyền extra vars, task vẫn có thể thấy giá trị khác. Do đó đọc một file riêng lẻ không đủ để xác nhận trạng thái cuối.
+In a normal scenario, production hosts without an override use 8443, while host app-prod-02 uses 9443. However, if the playbook declares another play-level variable or the pipeline passes extra vars, the task can still see a different value. Therefore, reading a single file in isolation is not enough to confirm the final state.
 
-Cần trả lời ba câu hỏi trước khi chạy: **host nào** chịu tác động, **biến nào** task thực sự sử dụng và **giá trị đó** có khớp chính sách môi trường không.
+Before running, answer three questions: **which hosts** are impacted, **which variables** the task actually uses, and **whether those values** match the environment policy.
 
-### Chọn biến đưa vào ma trận
+### Selecting Variables for the Matrix
 
-| Biến | Mục đích | Điều kiện cần kiểm tra |
+| Variable | Purpose | Condition to Verify |
 | --- | --- | --- |
-| **app_environment** | Định danh dev/staging/prod | Phải đúng môi trường đang triển khai |
-| **app_port** | Cổng ứng dụng | Là số nguyên 1–65535 và khớp baseline |
-| **app_db_endpoint** | Địa chỉ database | Prod không trỏ sang tài nguyên dev |
-| **app_tls_enabled** | Bật TLS | Đúng kiểu boolean và chính sách |
-| **app_log_level** | Cấp độ log | Thuộc danh sách được chấp nhận |
-| **app_deploy_batch** | Số host mỗi đợt | Số nguyên dương, phù hợp độ rủi ro |
-| **vault_app_db_password** | Credential nhạy cảm | Chỉ kiểm tra tồn tại/khả dụng, không hiển thị plaintext |
+| **app_environment** | Dev/staging/prod identifier | Must match the target deployment environment |
+| **app_port** | Application port | Integer 1–65535 matching the baseline |
+| **app_db_endpoint** | Database address | Prod does not point to dev resources |
+| **app_tls_enabled** | Enable TLS | Correct boolean type and policy |
+| **app_log_level** | Log level | Belongs to the accepted list |
+| **app_deploy_batch** | Hosts per batch | Positive integer appropriate for risk level |
+| **vault_app_db_password** | Sensitive credential | Check existence/usability only, never display plaintext |
 
-Với secret, tuyệt đối không tạo một bảng so sánh chứa password/token thực. Có thể kiểm tra sự hiện diện và khả năng sử dụng bằng các task được che log hoặc kiểm tra hậu điều kiện của dịch vụ.
+For secrets, never build a comparison table containing real passwords or tokens. You can verify presence and usability with log-masked tasks or service post-condition checks.
 
-## 2. Ma trận kỳ vọng cho hai môi trường
+## 2. Expected Matrix for Two Environments
 
-Giả sử hạ tầng có hai máy dev và hai máy prod. Nhóm duyệt baseline sau:
+Suppose the infrastructure has two dev hosts and two prod hosts. The team approves the following baseline:
 
 | Environment | Host | Port | Log level | TLS | Batch |
 | --- | --- | ---: | --- | --- | ---: |
@@ -56,13 +56,13 @@ Giả sử hạ tầng có hai máy dev và hai máy prod. Nhóm duyệt baselin
 | prod | app-prod-01 | 8443 | warn | true | 1 |
 | prod | app-prod-02 | 8443 | info | true | 1 |
 
-Đây là **giá trị giả định phục vụ bài học**, không phải chính sách bắt buộc với mọi hệ thống. Hai host trong cùng môi trường có thể khác nhau có chủ đích, chẳng hạn app-dev-02 thử cổng 8082. Sự khác biệt cần được ghi nhận rõ, không nên bị bỏ qua chỉ vì cùng thuộc nhóm dev.
+These are **hypothetical values for learning purposes**, not a mandatory policy for every system. Two hosts in the same environment may intentionally differ, such as app-dev-02 testing port 8082. Differences should be explicitly documented rather than ignored just because both hosts belong to the dev group.
 
-Một bảng kiểm tra vận hành thực tế còn nên ghi **kiểu dữ liệu, nguồn ghi đè, người phê duyệt, trạng thái PASS/FAIL, phiên bản inventory/role và thời điểm kiểm tra**. Baseline phải được review độc lập; nếu sinh giá trị kỳ vọng từ chính giá trị đang kiểm tra thì một lỗi cấu hình có thể làm cả hai cột sai giống nhau.
+A real operational verification table should also record **data type, override source, approver, PASS/FAIL status, inventory/role version, and check timestamp**. The baseline must be independently reviewed; if expected values are generated from the very configuration being checked, a configuration bug could make both columns wrong in the exact same way.
 
-## 3. Tạo inventory tách biệt theo môi trường
+## 3. Creating Environment-Separated Inventories
 
-Dùng project minh họa:
+Use the illustrative project:
 
 ~~~text
 ansible-project/
@@ -84,7 +84,7 @@ ansible-project/
 └── verify-effective-vars.yml
 ~~~
 
-### 3.1. Cấu hình dev
+### 3.1. Dev Configuration
 
 ~~~yaml
 # inventories/dev/hosts.yml
@@ -122,9 +122,9 @@ app_deploy_batch: 2
 app_port: 8082
 ~~~
 
-**Kết quả dự kiến:** app-dev-01 có cổng 8081 từ group_vars/app.yml, trong khi app-dev-02 có cổng 8082 do host_vars ghi đè. Cả hai nhận environment, log level, TLS và endpoint từ group_vars/all.yml.
+**Expected result:** app-dev-01 gets port 8081 from group_vars/app.yml, whereas app-dev-02 gets port 8082 due to the host_vars override. Both inherit environment, log level, TLS, and endpoint from group_vars/all.yml.
 
-### 3.2. Cấu hình prod
+### 3.2. Prod Configuration
 
 ~~~yaml
 # inventories/prod/hosts.yml
@@ -161,16 +161,16 @@ app_deploy_batch: 1
 app_log_level: info
 ~~~
 
-Hai host prod đều dùng cổng 8443, bật TLS và trỏ về database prod, nhưng app-prod-02 ghi đè log level thành info. Dải 192.0.2.0/24 và miền example.invalid là dữ liệu dành cho tài liệu, không đại diện cho host hoặc database có thật.
+Both prod hosts use port 8443, enable TLS, and point to the prod database, while app-prod-02 overrides log level to info. The 192.0.2.0/24 block and example.invalid domain are documentation data and do not represent real hosts or databases.
 
-Việc đặt các thư mục group_vars/host_vars cạnh inventory giúp Ansible nạp biến nhóm/host theo cơ chế thông thường của các plugin và vars plugin mặc định. Với cấu hình Ansible đặc biệt, cần xác minh chính nguồn biến thực tế đang được nạp.
+Placing group_vars/host_vars directories next to the inventory enables Ansible to load group/host variables using standard plugin and default vars plugin behavior. For custom Ansible configurations, verify the exact variable sources being loaded.
 
-## 4. Hiểu precedence trước khi tin vào kết quả
+## 4. Understand Precedence Before Trusting Results
 
-Đối với các nguồn đang dùng trong ví dụ, có thể ghi nhớ một sơ đồ ưu tiên đơn giản:
+For the sources used in this example, you can keep a simple precedence diagram in mind:
 
 ~~~text
-Role defaults (dễ ghi đè)
+Role defaults (easily overridden)
        ↓
 Inventory: group_vars/all
        ↓
@@ -178,42 +178,42 @@ Inventory: group_vars/app
        ↓
 Inventory: host_vars/host
        ↓
-Play vars, vars_files và các nguồn có ưu tiên cao hơn
+Play vars, vars_files, and higher-precedence sources
        ↓
-Task vars / biến được nạp động tùy ngữ cảnh
+Task vars / dynamically loaded context-dependent variables
        ↓
-Extra vars (-e: rất cao)
+Extra vars (-e: very high)
 ~~~
 
-Sơ đồ trên chỉ minh họa **một phần** quy tắc Ansible; không phải danh sách precedence đầy đủ. Vai trò của role vars, block vars, include_vars, set_fact, registered vars và các plugin có thể làm thay đổi kết quả thực tế.
+This diagram illustrates only **part** of Ansible's rules; it is not the complete precedence list. Role vars, block vars, include_vars, set_fact, registered vars, and plugins can alter the actual outcome.
 
-Các điểm cần chú ý:
+Key points to watch:
 
-- **Role defaults** thường ở mức thấp; nên đặt các đầu vào cho phép ghi đè ở đây.
-- **Host vars** có thể ghi đè giá trị group vars tương ứng, như ví dụ app-dev-02.
-- **Host thuộc nhiều nhóm:** khi nhiều nhóm cùng cấp đặt một biến, cần xét quy tắc hợp nhất, quan hệ cha/con và khi thích hợp là **ansible_group_priority** được xác định trong inventory.
-- **Play vars và vars_files** thường ghi đè các giá trị từ inventory; chỉ xem inventory chưa thể thấy hết.
-- **Extra vars** có độ ưu tiên rất cao và dễ gây lệch kỳ vọng nếu pipeline thêm tham số trong bước deploy.
-- **Biến kết nối** như ansible_user, ansible_connection, ansible_become chịu ảnh hưởng của các quy tắc biến/cấu hình riêng; không nên mặc nhiên suy luận rằng tham số CLI luôn thắng mọi biến inventory.
+- **Role defaults** are typically low precedence; place overridable inputs here.
+- **Host vars** can override corresponding group vars, as in the app-dev-02 example.
+- **Hosts in multiple groups:** when multiple sibling groups set a variable, account for merge rules, parent/child relationships, and where appropriate **ansible_group_priority** defined in the inventory.
+- **Play vars and vars_files** normally override inventory values; inspecting the inventory alone will not reveal them.
+- **Extra vars** have very high precedence and easily cause expectation mismatches if pipelines inject parameters at deploy time.
+- **Connection variables** such as ansible_user, ansible_connection, and ansible_become are subject to specific variable/configuration rules; do not assume CLI flags always beat every inventory variable.
 
-Với các biến tác động đến production, nên dùng một bảng ghi rõ nơi nào **được phép ghi đè** và ai được phê duyệt. Tránh cùng một biến xuất hiện không có chủ đích ở nhiều nguồn với ưu tiên khó hiểu.
+For variables affecting production, maintain a table specifying where overrides **are permitted** and who approves them. Avoid letting the same variable appear unintentionally across multiple sources with confusing precedence.
 
-## 5. Quan sát snapshot inventory đã hợp nhất
+## 5. Inspecting the Merged Inventory Snapshot
 
-Từ thư mục ansible-project, chạy:
+From the ansible-project directory, run:
 
 ~~~bash
-# Xác nhận tên và cấu trúc nhóm
+# Verify group names and structure
 ansible-inventory -i inventories/dev/hosts.yml --graph
 ansible-inventory -i inventories/prod/hosts.yml --graph
 
-# Quan sát kết quả biến từ inventory cho từng host
+# Inspect inventory variable output for each host
 ansible-inventory -i inventories/dev/hosts.yml --host app-dev-01 --yaml
 ansible-inventory -i inventories/dev/hosts.yml --host app-dev-02 --yaml
 ansible-inventory -i inventories/prod/hosts.yml --host app-prod-02 --yaml
 ~~~
 
-Với dữ liệu mẫu, những trường trọng yếu trên app-dev-02 có ý nghĩa tương đương:
+With the sample data, the key fields on app-dev-02 are equivalent to:
 
 ~~~yaml
 ansible_host: 192.0.2.12
@@ -225,22 +225,22 @@ app_db_endpoint: dev-db.example.invalid
 app_deploy_batch: 2
 ~~~
 
-Phần trên là **đầu ra dự kiến**, chưa phải kết quả đã chạy trên máy thật.
+The output above is **expected output**, not output from running against live machines.
 
-Lệnh **ansible-inventory --host** thích hợp để kiểm tra cách các biến inventory và group_vars/host_vars được nạp, nhưng có giới hạn quan trọng: nó không chạy playbook, nên thường **không phản ánh play vars, role vars, include_vars hay set_fact chỉ xuất hiện trong quá trình chạy playbook**. Nó cũng không tự xác định giá trị có đúng baseline nghiệp vụ hay không.
+**ansible-inventory --host** is suitable for verifying how inventory and group_vars/host_vars are loaded, but it has an important limitation: it does not execute playbooks, so it generally **does not reflect play vars, role vars, include_vars, or set_fact values that only appear during playbook execution**. Nor does it automatically verify whether values match the business baseline.
 
-Nếu inventory chứa secret, đầu ra các lệnh **--host** và **--list** có thể chứa thông tin nhạy cảm. Chỉ đọc tại môi trường tin cậy; không sao chép bản dump toàn bộ vào ticket, artifact hoặc log CI công khai.
+If the inventory contains secrets, **--host** and **--list** output may expose sensitive data. Inspect them only in trusted environments; never copy full dumps into tickets, artifacts, or public CI logs.
 
-## 6. Kiểm tra bằng playbook assert và baseline độc lập
+## 6. Verifying with an Assert Playbook and an Independent Baseline
 
-Để xác thực, tạo file **verify-effective-vars.yml**. Playbook chứa bảng **expected_by_host** được review riêng, rồi dùng **ansible.builtin.assert** so sánh giá trị hiệu lực trên mỗi host.
+To validate, create **verify-effective-vars.yml**. The playbook contains an independently reviewed **expected_by_host** table and uses **ansible.builtin.assert** to compare effective values on each host.
 
-Ví dụ này chỉ chạy **assert** và **debug**, tắt fact gathering, không triển khai tệp hay quản lý service. Do đó có thể thử với địa chỉ IP minh họa mà không cần kết nối SSH tới các host đó.
+This example runs only **assert** and **debug**, disables fact gathering, and does not deploy files or manage services. Thus, it can be tested with illustrative IP addresses without SSHing into those hosts.
 
 ~~~yaml
 # verify-effective-vars.yml
 ---
-- name: Xác nhận giá trị hiệu lực của nhóm app
+- name: Verify effective values of the app group
   hosts: app
   gather_facts: false
 
@@ -279,14 +279,14 @@ Ví dụ này chỉ chạy **assert** và **debug**, tắt fact gathering, khôn
         app_deploy_batch: 1
 
   tasks:
-    - name: Host có mặt trong baseline đã duyệt
+    - name: Host is present in approved baseline
       ansible.builtin.assert:
         that:
           - inventory_hostname in expected_by_host
         fail_msg: >-
-          Host {{ inventory_hostname }} chưa có trong ma trận kỳ vọng.
+          Host {{ inventory_hostname }} is not in the expected matrix.
 
-    - name: Xác thực kiểu và miền giá trị
+    - name: Validate types and value ranges
       ansible.builtin.assert:
         that:
           - app_environment in ['dev', 'prod']
@@ -300,9 +300,9 @@ Ví dụ này chỉ chạy **assert** và **debug**, tắt fact gathering, khôn
           - app_db_endpoint is string
           - app_db_endpoint | length > 0
         fail_msg: >-
-          Một biến trên {{ inventory_hostname }} sai kiểu hoặc ngoài miền hợp lệ.
+          A variable on {{ inventory_hostname }} has an invalid type or out-of-range value.
 
-    - name: Đối chiếu giá trị hiệu lực với baseline theo host
+    - name: Compare effective values against per-host baseline
       ansible.builtin.assert:
         that:
           - app_environment == expected_by_host[inventory_hostname].app_environment
@@ -312,9 +312,9 @@ Ví dụ này chỉ chạy **assert** và **debug**, tắt fact gathering, khôn
           - app_db_endpoint == expected_by_host[inventory_hostname].app_db_endpoint
           - app_deploy_batch == expected_by_host[inventory_hostname].app_deploy_batch
         fail_msg: >-
-          Giá trị của {{ inventory_hostname }} không khớp ma trận đã phê duyệt.
+          Values on {{ inventory_hostname }} do not match the approved matrix.
 
-    - name: Hiển thị tóm tắt các giá trị công khai
+    - name: Display summary of public values
       ansible.builtin.debug:
         msg:
           host: "{{ inventory_hostname }}"
@@ -326,29 +326,29 @@ Ví dụ này chỉ chạy **assert** và **debug**, tắt fact gathering, khôn
           deploy_batch: "{{ app_deploy_batch }}"
 ~~~
 
-Các phép kiểm tra được tách thành bước **phạm vi**, **kiểu/miền**, rồi **so sánh baseline**, để thông báo lỗi dễ diễn giải. Phần debug chỉ in dữ liệu ví dụ không nhạy cảm; khi áp dụng thật cần rà soát lại các trường có thể đưa vào log.
+Checks are split into **scope**, **type/range**, and **baseline comparison** steps so failure messages are easy to interpret. The debug output prints only non-sensitive example data; in production use, audit which fields are safe to log.
 
-### Thực thi trên dev và prod
+### Executing on Dev and Prod
 
 ~~~bash
-# Kiểm tra cú pháp và host mục tiêu của dev
+# Check syntax and target hosts for dev
 ansible-playbook -i inventories/dev/hosts.yml verify-effective-vars.yml --syntax-check
 ansible-playbook -i inventories/dev/hosts.yml verify-effective-vars.yml --list-hosts
 
-# Chạy preflight dev
+# Run dev preflight
 ansible-playbook -i inventories/dev/hosts.yml verify-effective-vars.yml
 
-# Chạy preflight prod (inventory khác)
+# Run prod preflight (different inventory)
 ansible-playbook -i inventories/prod/hosts.yml verify-effective-vars.yml
 ~~~
 
-Nếu các file được tạo chính xác như ví dụ, mỗi host sẽ vượt qua các assert. Nếu có host chưa được phê duyệt trong baseline, giá trị sai kiểu hoặc vượt giới hạn, hoặc khác kỳ vọng, playbook sẽ trả trạng thái lỗi để pipeline có thể dừng bước deploy.
+If the files are created exactly as in the examples, every host will pass all assertions. If an unapproved host appears, a value has the wrong type or is out of bounds, or a value differs from expectations, the playbook returns a failure status so the pipeline can halt deployment.
 
-**Vì sao không thể chỉ dùng preflight độc lập?** File minh họa kiểm tra inventory và các biến trong chính play này. Nếu playbook triển khai thực tế lại nạp vars_files, role vars, include_vars hoặc set_fact, chúng có thể làm đổi biến sau khi preflight độc lập kết thúc. Với hệ thống thật, nên đặt cùng các assert **ngay trước các task có tác động**, hoặc bảo đảm preflight nạp đúng tập nguồn biến và version role/collection mà triển khai sẽ dùng.
+**Why not rely solely on a standalone preflight?** The illustrative file checks the inventory and variables within that play alone. If the real deployment playbook later loads vars_files, role vars, include_vars, or set_fact, they can alter variables after the standalone preflight finishes. On real systems, place the same assertions **right before state-changing tasks**, or ensure the preflight loads the exact same variable sources and role/collection versions that deployment will use.
 
-## 7. Thử cố tình tạo sai lệch để xem preflight phát hiện
+## 7. Deliberately Introducing Mismatches to Test Preflight Detection
 
-### 7.1. Ghi đè bằng extra vars
+### 7.1. Overriding via Extra Vars
 
 ~~~bash
 ansible-playbook -i inventories/dev/hosts.yml \
@@ -357,27 +357,27 @@ ansible-playbook -i inventories/dev/hosts.yml \
   --extra-vars '{"app_port": 9999}'
 ~~~
 
-Lệnh đưa vào số nguyên 9999 bằng cú pháp JSON, vì vậy kiểm tra kiểu có thể vẫn PASS nhưng phép đối chiếu kỳ vọng 8081 phải **FAIL**. Cách truyền **-e app_port=9999** dạng key=value thường tạo giá trị chuỗi; kiểm tra kiểu nguyên cũng có thể FAIL. Đây là lý do cần kiểm tra cả **kiểu** và **giá trị**.
+The command injects integer 9999 using JSON syntax, so the type check may still PASS while the comparison against expected 8081 must **FAIL**. Passing **-e app_port=9999** in key=value format typically creates a string value; the integer type check may fail as well. This is why checking both **type** and **value** matters.
 
-Tất cả task trong ví dụ chỉ là assert/debug, nên việc thử sai lệch không sửa cấu hình host.
+All tasks in the example are assert/debug only, so testing mismatches does not modify host configurations.
 
-### 7.2. Ghi đè bằng host_vars
+### 7.2. Overriding via host_vars
 
-Chỉnh giá trị mẫu trong **inventories/prod/host_vars/app-prod-02.yml** thành:
+Edit the sample value in **inventories/prod/host_vars/app-prod-02.yml** to:
 
 ~~~yaml
 ---
 app_log_level: debug
 ~~~
 
-Khi chạy preflight prod, app-prod-02 sẽ có log level khác baseline info, khiến assert đối chiếu thất bại. Nếu đổi log level là chủ đích, người chịu trách nhiệm phải review và sửa baseline; nếu là nhầm lẫn, khôi phục inventory. Không nên tự động sửa baseline theo giá trị actual chỉ để chuyển FAIL thành PASS.
+When running the prod preflight, app-prod-02 will have a log level differing from the info baseline, causing the comparison assertion to fail. If changing the log level was intentional, the owner must review and update the baseline; if accidental, revert the inventory. Never auto-update the baseline from actual values just to turn FAIL into PASS.
 
-### 7.3. Ghi đè trong play hoặc role
+### 7.3. Overriding Inside a Play or Role
 
-Giả sử playbook triển khai có:
+Suppose a deployment playbook has:
 
 ~~~yaml
-- name: Deploy ứng dụng
+- name: Deploy application
   hosts: app
   vars:
     app_port: 9000
@@ -385,121 +385,121 @@ Giả sử playbook triển khai có:
     - web_app
 ~~~
 
-Ngay cả khi **ansible-inventory --host app-prod-01** hiển thị 8443, các task trong play có thể thấy 9000. Khi role còn tạo biến tính toán qua Jinja2 hoặc set_fact, giá trị thực được sử dụng có thể thay đổi nữa.
+Even when **ansible-inventory --host app-prod-01** shows 8443, tasks in the play may see 9000. When a role also computes derived variables via Jinja2 or set_fact, the actual value used can shift further.
 
-Hướng xử lý là đặt bước xác thực gần **vị trí dùng biến** (trước task template, service hoặc deployment), dùng cùng tập biến và ngữ cảnh. Nếu role hỗ trợ một biến cuối riêng, ví dụ **app_effective_port**, hãy kiểm tra giá trị đã chuẩn hóa đó cùng biến đầu vào.
+The solution is to place validation close to **where the variable is consumed** (before template, service, or deployment tasks), using the same variable set and context. If the role exposes a dedicated final variable, such as **app_effective_port**, validate that normalized value alongside the input variable.
 
-### 7.4. Kết quả render Jinja2 cũng phải phù hợp
+### 7.4. Jinja2 Rendered Output Must Also Be Valid
 
-Giả sử template có:
+Suppose a template contains:
 
 ~~~jinja2
 listen_port={{ app_port | int }}
 tls_enabled={{ app_tls_enabled | ternary('yes', 'no') }}
 ~~~
 
-Một chuỗi **"8443"** vẫn có thể được filter **int** chuyển thành 8443 khi render. Nhưng nếu chính sách yêu cầu input là integer, đây vẫn là sai kiểu. Hãy kiểm tra biến **trước khi render**, đồng thời kiểm tra đầu ra template nếu ứng dụng đòi cú pháp hoặc logic bổ sung.
+A string **"8443"** can still be converted to 8443 by the **int** filter during rendering. However, if policy requires the input to be an integer, that is still a type violation. Validate variables **before rendering**, and also validate template output if the application enforces additional syntax or logic constraints.
 
-## 8. Kiểm tra secret trong môi trường mà không làm lộ bí mật
+## 8. Validating Environment Secrets Without Exposing Them
 
-Một số giá trị hiệu lực quan trọng nhất lại là dữ liệu cần được bảo vệ bởi **Ansible Vault** hoặc một secret manager. Không dùng **debug** để in password, không lưu giá trị vào ma trận và không đưa dump hostvars đầy đủ vào log pipeline.
+Some of the most critical effective values are data protected by **Ansible Vault** or a secret manager. Never use **debug** to print passwords, never store secret values in the matrix, and never dump full hostvars into pipeline logs.
 
-Đối với biến mật khẩu, có thể kiểm tra sự hiện diện và kiểu mà không in giá trị:
+For password variables, you can verify presence and type without printing values:
 
 ~~~yaml
-- name: Kiểm tra secret đã được cung cấp
+- name: Verify secret is provided
   ansible.builtin.assert:
     that:
       - vault_app_db_password is defined
       - vault_app_db_password is string
       - vault_app_db_password | length > 0
     quiet: true
-    fail_msg: Thiếu credential cho môi trường đang chạy.
+    fail_msg: Missing credential for the active environment.
   no_log: true
 ~~~
 
-Đây là đoạn task để đưa vào play **đã nạp đúng biến bí mật**. Nếu mật khẩu được mã hóa bằng Vault, phải cung cấp đúng nguồn khóa khi chạy playbook, ví dụ **--vault-id prod@prompt**. Nhãn Vault ID giúp tổ chức nguồn khóa nhưng không thay thế kiểm soát quyền truy cập thực sự.
+This task snippet is meant to be placed in a play **that has already loaded the secret variables**. If the password is encrypted with Vault, supply the matching key source when running the playbook, such as **--vault-id prod@prompt**. Vault ID labels help organize key sources, but do not replace real access control.
 
-Kiểm tra **biến có tồn tại** không chứng minh credential đó còn hợp lệ với database hoặc API; khi cần, bổ sung bước kiểm tra kết nối chuyên biệt, giữ **no_log** và thông báo lỗi không chứa bí mật. Ngoài ra phải bảo vệ file cấu hình được render trên managed node, quyền truy cập CI, log và bản sao lưu.
+Checking **that a variable exists** does not prove the credential is still valid against the database or API; when needed, add a dedicated connectivity check task while keeping **no_log** enabled and ensuring error messages contain no secrets. Also protect rendered configuration files on managed nodes, CI access rights, logs, and backups.
 
-## 9. Tích hợp ma trận vào quy trình thay đổi hạ tầng
+## 9. Integrating the Matrix into Infrastructure Change Workflows
 
-Một quy trình phù hợp cho môi trường production có thể như sau:
+A suitable workflow for production environments can follow this flow:
 
 ~~~mermaid
 flowchart TD
-    A[Chọn môi trường và inventory] --> B[Xem host mục tiêu]
-    B --> C[Quan sát biến inventory]
-    C --> D[Đối chiếu ma trận bằng assert]
-    D --> E{Tất cả host PASS?}
-    E -- Không --> F[Dừng và sửa hoặc phê duyệt lại baseline]
-    E -- Có --> G[Kiểm tra playbook và dự đoán thay đổi]
-    G --> H{Thay đổi phù hợp?}
-    H -- Không --> F
-    H -- Có --> I[Triển khai canary]
-    I --> J[Kiểm tra hậu triển khai]
-    J --> K[Mở rộng theo đợt]
+    A[Select environment and inventory] --> B[Inspect target hosts]
+    B --> C[Inspect inventory variables]
+    C --> D[Compare against matrix with assert]
+    D --> E{All hosts PASS?}
+    E -- No --> F[Stop and fix or re-approve baseline]
+    E -- Yes --> G[Validate playbook and preview changes]
+    G --> H{Changes appropriate?}
+    H -- No --> F
+    H -- Yes --> I[Deploy canary]
+    I --> J[Post-deployment verification]
+    J --> K[Expand rollout in batches]
 ~~~
 
-Ví dụ lệnh cho một playbook triển khai **site.yml** đã được xây dựng riêng:
+Example commands for a separately constructed deployment playbook **site.yml**:
 
 ~~~bash
-# 1. Kiểm tra đúng inventory và danh sách host
+# 1. Verify correct inventory and host list
 ansible-playbook -i inventories/prod/hosts.yml \
   verify-effective-vars.yml --list-hosts
 
-# 2. So sánh toàn bộ host prod với baseline
+# 2. Compare all prod hosts against the baseline
 ansible-playbook -i inventories/prod/hosts.yml \
   verify-effective-vars.yml
 
-# 3. Kiểm tra cú pháp playbook triển khai thật
+# 3. Syntax-check the actual deployment playbook
 ansible-playbook -i inventories/prod/hosts.yml \
   site.yml --syntax-check
 
-# 4. Mô phỏng thay đổi trên canary, nếu module hỗ trợ
+# 4. Simulate changes on a canary, if modules support it
 ansible-playbook -i inventories/prod/hosts.yml \
   site.yml --limit app-prod-01 --check --diff
 
-# 5. Áp dụng thật sau khi đã đánh giá kết quả
+# 5. Apply for real after reviewing the results
 ansible-playbook -i inventories/prod/hosts.yml \
   site.yml --limit app-prod-01
 ~~~
 
-Lệnh từ bước 3 cần **site.yml**, connection, quyền become và các collections/roles thực tế; file này không nằm trong ví dụ project tối thiểu. Khi có Vault, thêm nguồn khóa và xử lý đầu ra diff an toàn. **--check** không bảo đảm mô phỏng đầy đủ mọi module hoặc toàn bộ tác dụng phụ, nên vẫn cần môi trường thử nghiệm phù hợp và triển khai theo đợt.
+Commands from step 3 onward require an actual **site.yml**, connection setup, become privileges, and real collections/roles; that file is not part of the minimal example project. When Vault is used, supply the key source and handle diff output safely. **--check** does not guarantee full simulation of every module or side effect, so appropriate test environments and batched rollouts remain necessary.
 
-Để kết quả preflight còn hiệu lực tại lúc deploy, pipeline phải giữ ổn định **inventory revision, extra vars, phiên bản role/collection, cấu hình Ansible và nguồn khóa** giữa các bước. Nếu sau bước kiểm tra có người sửa biến hoặc pipeline áp dụng extra vars mới, cần kiểm tra lại.
+For preflight results to remain valid at deployment time, the pipeline must pin **inventory revision, extra vars, role/collection versions, Ansible config, and key sources** across steps. If someone edits variables or the pipeline injects new extra vars after verification, re-run verification.
 
-## 10. Những lỗi thường gặp
+## 10. Common Pitfalls
 
-| Dấu hiệu | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Inventory cho thấy port đúng, deployment dùng port khác | Play vars, role vars hoặc extra vars ghi đè | Assert trong đúng ngữ cảnh task dùng biến |
-| Hai host cùng nhóm có giá trị khác nhau | Host vars hoặc group vars khác tác động | Kiểm tra từng host và ghi override có chủ đích |
-| Port là chuỗi thay vì số | INI hoặc -e key=value làm mất kiểu mong đợi | Dùng YAML/JSON có kiểu rõ và assert schema |
-| Host prod trỏ tới database dev | Nạp sai inventory/biến hoặc nhầm source | So sánh cả environment và endpoint |
-| Preflight PASS nhưng task sau dùng biến khác | set_fact/include_vars được thực hiện về sau | Kiểm tra ngay trước tác động thực tế |
-| Tất cả host PASS dù policy sai | Baseline sinh tự động từ actual | Dùng baseline được review độc lập |
-| Biến secret lộ trên log | Dùng debug, dump hostvars hoặc diff nhạy cảm | Che output, dùng no_log và giới hạn quyền artifact |
-| Host không xuất hiện trong preflight | Sai inventory, hosts pattern hoặc --limit | Kiểm tra --list-hosts và danh sách host kỳ vọng |
-| Check mode PASS nhưng deploy thực tế lỗi | Module không mô phỏng hết side effect | Thử trên staging và triển khai canary |
-| Giá trị từ nhóm phụ bất ngờ được áp dụng | Chồng nhiều group cùng cấp, group_priority khác kỳ vọng | Thiết kế hierarchy rõ và kiểm tra kết quả inventory |
+| Inventory shows the right port, deployment uses a different port | Play vars, role vars, or extra vars override it | Assert inside the exact task context where the variable is used |
+| Two hosts in the same group have different values | Host vars or other group vars interfere | Inspect each host and document intentional overrides |
+| Port is a string instead of an integer | INI format or `-e key=value` drops expected type | Use typed YAML/JSON and schema assertions |
+| Prod host points to dev database | Wrong inventory/variables loaded or wrong source | Compare both environment and endpoint values |
+| Preflight PASSes yet later tasks use different variables | `set_fact`/`include_vars` runs afterward | Assert right before the actual state-changing action |
+| All hosts PASS despite policy violation | Baseline auto-generated from actual values | Use an independently reviewed baseline |
+| Secret variable leaks in logs | `debug`, hostvars dump, or sensitive diff used | Mask output, use `no_log`, and restrict artifact permissions |
+| Host missing from preflight | Wrong inventory, hosts pattern, or `--limit` | Check `--list-hosts` and the expected host list |
+| Check mode PASSes but live deploy fails | Module does not simulate all side effects | Test in staging and run canary deployments |
+| Value from a secondary group unexpectedly applies | Overlapping sibling groups, unexpected `group_priority` | Design a clear hierarchy and inspect inventory results |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1 – Đọc ma trận.** Với inventory ở mục 3, xác định app_port, app_log_level, app_tls_enabled, app_deploy_batch cho từng host. Ghi rõ nguồn biến quyết định từng giá trị khác biệt.
+**Exercise 1 – Read the matrix.** Using the inventory in Section 3, determine app_port, app_log_level, app_tls_enabled, and app_deploy_batch for every host. Identify the variable source governing each differing value.
 
-**Bài 2 – Kiểm tra override host.** Đổi app_port trong host_vars/app-dev-02.yml thành 9090. Dự đoán đầu ra ansible-inventory và phép assert nào FAIL. Nếu thay đổi này được phê duyệt, baseline cần được cập nhật như thế nào?
+**Exercise 2 – Test a host override.** Change app_port in host_vars/app-dev-02.yml to 9090. Predict the ansible-inventory output and which assertion will FAIL. If this change were approved, how should the baseline be updated?
 
-**Bài 3 – Extra vars.** Chạy preflight dev với extra vars app_port=9999 ở dạng JSON và dạng key=value. So sánh điều kiện kiểu và điều kiện đối chiếu baseline sẽ phản ứng thế nào.
+**Exercise 3 – Extra vars.** Run the dev preflight with extra vars app_port=9999 in JSON format and in key=value format. Compare how the type assertion and baseline comparison assertion react.
 
-**Bài 4 – Thêm staging.** Tạo inventory staging riêng với hai host và bộ giá trị hợp lý cho môi trường trước production. Bổ sung host vào expected_by_host và thêm staging vào tập môi trường hợp lệ. Giải thích vì sao không nên sao chép toàn bộ cấu hình prod mà không review.
+**Exercise 4 – Add staging.** Create a separate staging inventory with two hosts and sensible pre-production values. Add the hosts to expected_by_host and add staging to the allowed environment set. Explain why you should not copy all prod configuration without review.
 
-**Bài 5 – Role và Jinja2.** Một role có default app_port=8080 nhưng task template nhận biến được đặt ở play vars. Trình bày lý do ansible-inventory không đủ để kiểm tra và đề xuất vị trí đặt assert trong role.
+**Exercise 5 – Roles and Jinja2.** A role defaults app_port=8080, while the template task receives a variable overridden in play vars. Explain why ansible-inventory is insufficient for checking this and propose where to place assertions inside the role.
 
-**Bài 6 – Secrets.** Một đồng nghiệp đề xuất in toàn bộ hostvars để so sánh password giữa dev và prod. Thiết kế cách xác nhận credential có mặt, đúng nguồn khóa và dùng được mà không ghi plaintext vào ma trận.
+**Exercise 6 – Secrets.** A colleague proposes printing all hostvars to compare passwords between dev and prod. Design a way to confirm credentials are present, come from the right key source, and work without writing plaintext into the matrix.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Ma trận giá trị hiệu lực cần kết hợp **môi trường, inventory, host, tên biến, kiểu, giá trị cuối, baseline độc lập và bằng chứng PASS/FAIL**. Dùng **ansible-inventory** để kiểm tra kết quả hợp nhất từ inventory; dùng **ansible.builtin.assert** trong đúng ngữ cảnh playbook hoặc role để xác nhận giá trị task sẽ thực sự sử dụng.
+An effective values matrix should combine **environment, inventory, host, variable name, type, final value, independent baseline, and PASS/FAIL evidence**. Use **ansible-inventory** to inspect merged inventory results; use **ansible.builtin.assert** inside the right playbook or role context to verify the values tasks will actually consume.
 
-Đặc biệt, đừng bỏ qua **host_vars, play vars, extra vars, biến nạp động và Jinja2**, vì chúng có thể làm khác biệt giữa giá trị nhìn thấy trong file và kết quả triển khai. Giữ bí mật ngoài log, kiểm tra phạm vi host, áp dụng check mode khi phù hợp rồi triển khai canary. Cách làm này giúp hạ tầng dev, staging và production được quản lý nhất quán và giảm rủi ro sai cấu hình trên nhiều máy.
+Especially, never overlook **host_vars, play vars, extra vars, dynamically loaded variables, and Jinja2**, as they can create differences between what is visible in a file and what happens at deployment. Keep secrets out of logs, verify host scope, apply check mode where appropriate, and deploy via canaries. This keeps dev, staging, and production infrastructure managed consistently and reduces multi-host misconfiguration risk.

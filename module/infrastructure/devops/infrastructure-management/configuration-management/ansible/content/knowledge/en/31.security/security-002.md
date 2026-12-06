@@ -1,63 +1,63 @@
-# Bảo vệ SSH key, become credential và khóa giải mã Vault
+# Protecting SSH Keys, Become Credentials, and Vault Decryption Keys
 
-Trong tự động hóa cấu hình hạ tầng bằng Ansible, một playbook không chỉ quyết định **thay đổi gì** mà còn cần xác định **ai được phép kết nối, ai có quyền thực hiện thay đổi đặc quyền và ai được giải mã bí mật**. Ba loại bí mật thường gặp là **SSH private key**, **become credential** (mật khẩu hoặc cơ chế nâng quyền) và **Ansible Vault password/key**. Chúng có mục đích khác nhau, phạm vi cấp quyền khác nhau và phải được bảo vệ ở nhiều thời điểm: khi lưu trữ, khi truyền tới controller, trong lúc job chạy, trong log, trong artifact và khi xoay vòng hoặc thu hồi.
+In infrastructure configuration automation with Ansible, a playbook not only determines **what changes**, but must also establish **who is permitted to connect, who has the right to perform privileged changes, and who can decrypt secrets**. Three common secret types are **SSH private keys**, **become credentials** (passwords or escalation mechanisms), and **Ansible Vault passwords/keys**. They serve different purposes, have different authorization scopes, and must be protected at multiple stages: at rest, in transit to the controller, during job execution, in logs, in artifacts, and during rotation or revocation.
 
-Bài học thuộc chương **Bảo mật** của module Ansible. Nội dung liên kết inventory, SSH, playbook, roles, biến Jinja2, Vault, kiểm tra thay đổi trước khi chạy, CI/CD và vận hành nhiều host nhất quán. Mục tiêu là thiết lập quy trình mà **playbook có thể tái lập nhưng không cần để lộ private key, sudo password hay Vault password trong Git, command line hoặc log**.
+This lesson belongs to the **Security** chapter of the Ansible module. Its content ties together inventory, SSH, playbooks, roles, Jinja2 variables, Vault, pre-run change checks, CI/CD, and consistent multi-host operations. The goal is to establish a workflow where **playbooks are reproducible without exposing private keys, sudo passwords, or Vault passwords in Git, the command line, or logs**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt ba loại credential và thiết lập mô hình quyền tối thiểu cho từng loại.
-- Bảo vệ SSH private key, xác thực danh tính máy chủ và kiểm soát SSH agent trong controller/CI.
-- Quy định rõ thời điểm dùng `become`, cách cung cấp mật khẩu nâng quyền an toàn và cách tránh lạm dụng root.
-- Mã hóa dữ liệu bằng Vault, bảo vệ khóa giải mã, sử dụng `--vault-id` và tách khóa theo môi trường.
-- Thiết kế inventory/role/playbook và quy trình chạy thử không vô tình đưa bí mật vào log, `--diff` hay artifact.
-- Lập kế hoạch luân chuyển khóa, thu hồi quyền và ứng phó sự cố lộ credential.
+- Distinguish the three credential types and establish a least-privilege model for each.
+- Protect SSH private keys, verify host identity, and control SSH agents in controllers/CI.
+- Define clearly when to use `become`, how to supply escalation passwords safely, and how to avoid overusing root.
+- Encrypt data with Vault, protect decryption keys, use `--vault-id`, and separate keys by environment.
+- Design inventories/roles/playbooks and dry-run workflows that do not accidentally leak secrets into logs, `--diff`, or artifacts.
+- Plan key rotation, permission revocation, and incident response when credentials are exposed.
 
-## 1. Ba loại credential không thể thay thế cho nhau
+## 1. Three Non-Interchangeable Credential Types
 
-| Loại | Được dùng ở đâu? | Dùng để làm gì? | Nếu bị lộ |
+| Type | Where Is It Used? | What Does It Do? | If Compromised |
 | --- | --- | --- | --- |
-| **SSH private key** | Controller hoặc môi trường job khi mở kết nối SSH | Chứng minh danh tính tài khoản SSH với host đích | Kẻ khác có thể đăng nhập tới những host tin khóa đó, tùy các biện pháp kiểm soát còn lại |
-| **Become credential** | Lúc Ansible thực hiện privilege escalation trên host đã kết nối | Cho phép dùng `sudo`, `su` hoặc cơ chế nâng quyền phù hợp | Kẻ có quyền kết nối có thể tăng đặc quyền ngoài phạm vi dự kiến |
-| **Vault password/key** | Controller hoặc job dùng để giải mã nội dung Ansible Vault | Mở file/biến bí mật được mã hóa ở trạng thái lưu trữ | Những file Vault được bảo vệ bằng khóa đó có thể bị giải mã |
+| **SSH private key** | Controller or job runtime when opening an SSH connection | Proves the SSH account's identity to the target host | An attacker can log into hosts trusting that key, subject to other controls |
+| **Become credential** | When Ansible performs privilege escalation on a connected host | Authorizes `sudo`, `su`, or an appropriate escalation method | Someone with connection access can escalate privileges beyond intended scope |
+| **Vault password/key** | Controller or job used to decrypt Ansible Vault content | Unlocks secret files/variables encrypted at rest | Vault files protected by that key can be decrypted |
 
-Ví dụ: người dùng `automation` dùng SSH key để vào máy Linux với quyền thường; task cần ghi `/etc/example-app` dùng `become: true`; file Vault chứa token ứng dụng và, nếu chính sách yêu cầu, một biến mật khẩu sudo. **SSH key không tự động cho phép trở thành root; Vault password không phải là mật khẩu SSH hoặc mật khẩu sudo.**
+For example: the `automation` user uses an SSH key to access a Linux machine with standard rights; a task needing to write `/etc/example-app` uses `become: true`; a Vault file holds application tokens and, if policy requires, a sudo password variable. **An SSH key does not automatically grant root access; a Vault password is neither an SSH password nor a sudo password.**
 
 ```mermaid
 flowchart TD
-    G["Git: playbook + file Vault đã mã hóa"] --> C["Ansible controller / CI / AWX"]
-    K["SSH key từ kho credential"] --> C
-    V["Vault key từ secret store"] --> C
-    C --> D["Giải mã biến cần thiết trong runtime"]
-    C --> S["SSH tới user automation"]
-    S --> B{"Task có cần đặc quyền?"}
-    B -- "Không" --> T["Chạy tác vụ với quyền user"]
-    B -- "Có" --> P["become / sudo theo chính sách"]
+    G["Git: playbook + encrypted Vault file"] --> C["Ansible controller / CI / AWX"]
+    K["SSH key from credential store"] --> C
+    V["Vault key from secret store"] --> C
+    C --> D["Decrypt needed variables at runtime"]
+    C --> S["SSH as automation user"]
+    S --> B{"Does task need privilege?"}
+    B -- "No" --> T["Run task as unprivileged user"]
+    B -- "Yes" --> P["become / sudo per policy"]
     D --> T
     D --> P
-    P --> R["Thay đổi file, package, service"]
+    P --> R["Modify files, packages, services"]
     T --> R
 ```
 
-Sơ đồ là mô hình luồng quyền, không có nghĩa mọi secret sau khi giải mã đều phải được truyền lên host. Một số secret chỉ được controller dùng (chẳng hạn Vault password), còn secret ứng dụng có thể cần được đặt trong file trên host với quyền truy cập hạn chế.
+The diagram models permission flow; it does not mean every decrypted secret must be sent to the host. Some secrets are used only on the controller (such as the Vault password), while application secrets may need to be placed in files on the host with restricted access permissions.
 
-### Quy tắc cốt lõi
+### Core rules
 
-1. **Tách credential theo mục đích**: Git/SCM, SSH tới host, sudo/become, Vault và token ứng dụng là những quyền khác nhau.
-2. **Tách theo môi trường**: development, staging và production không dùng chung credential chỉ để tiện vận hành.
-3. **Tách người sở hữu và phạm vi**: credential của CI không mặc nhiên có cùng quyền như credential của quản trị viên con người.
-4. **Không lưu dạng rõ trong mã nguồn**: đặc biệt trong `inventory`, `group_vars`, `host_vars`, `ansible.cfg` hoặc các commit cũ.
-5. **Giảm tối đa khả năng quan sát secret**: không đặt vào command line, log, diff, screenshot, output debug hoặc artifact CI.
-6. **Có khả năng thu hồi**: mỗi credential phải có chủ sở hữu, phạm vi, quy trình xoay vòng và điểm hủy bỏ.
+1. **Separate credentials by purpose**: Git/SCM, host SSH, sudo/become, Vault, and application tokens are distinct permissions.
+2. **Separate by environment**: development, staging, and production must not share credentials merely for operational convenience.
+3. **Separate owners and scopes**: CI credentials do not inherently carry the same privileges as human administrator credentials.
+4. **Never store in plaintext in source code**: especially in `inventory`, `group_vars`, `host_vars`, `ansible.cfg`, or old commits.
+5. **Minimize secret observability**: never place secrets on the command line, in logs, diffs, screenshots, debug output, or CI artifacts.
+6. **Ensure revocability**: every credential must have an owner, scope, rotation procedure, and revocation point.
 
-## 2. Bảo vệ SSH private key: từ khi sinh đến khi thu hồi
+## 2. Protecting SSH Private Keys: From Generation to Revocation
 
-SSH key pair có hai thành phần:
+An SSH key pair has two components:
 
-- **Public key**: được đưa vào `authorized_keys` hoặc cơ chế quản lý định danh host để cho phép đăng nhập.
-- **Private key**: phải ở phía người dùng/controller/runner được ủy quyền. Không chép private key lên host chỉ để host “biết mình là ai”.
+- **Public key**: placed in `authorized_keys` or a host identity management system to permit login.
+- **Private key**: must remain on the authorized user/controller/runner side. Never copy the private key onto managed hosts just so the host "knows who you are."
 
-Với controller Linux/Unix, ví dụ tạo key dành riêng cho môi trường lab:
+For a Linux/Unix controller, an example generating a key dedicated to a lab environment:
 
 ```bash
 ssh-keygen -t ed25519 -a 100 \
@@ -65,9 +65,9 @@ ssh-keygen -t ed25519 -a 100 \
   -C "ansible-lab-automation"
 ```
 
-Hãy đặt **passphrase phù hợp** khi được hỏi và bảo vệ passphrase riêng. Tùy yêu cầu FIPS hoặc chính sách mật mã của tổ chức, loại key được phép có thể khác; không tự ép Ed25519 trên môi trường không hỗ trợ.
+Set an **appropriate passphrase** when prompted and protect the passphrase separately. Depending on FIPS requirements or organizational cryptography policies, permitted key types may differ; do not force Ed25519 in unsupported environments.
 
-Sau khi tạo:
+After generation:
 
 ```bash
 chmod 700 "$HOME/.ssh"
@@ -76,62 +76,62 @@ ssh-keygen -y -f "$HOME/.ssh/ansible_lab_ed25519" \
   > "$HOME/.ssh/ansible_lab_ed25519.pub"
 ```
 
-`ssh-keygen -y` trích public key từ private key (có thể yêu cầu passphrase). Nó **không phải bước bắt buộc** vì `ssh-keygen` thông thường đã tạo file `.pub` khi sinh cặp khóa. Chỉ dùng khi cần tái tạo public key một cách có chủ đích.
+`ssh-keygen -y` extracts the public key from the private key (it may prompt for the passphrase). It is **not a mandatory step** because `ssh-keygen` normally creates the `.pub` file when generating the pair. Use it only when you intentionally need to regenerate the public key.
 
-Quyền `0600` ngăn các user khác đọc private key qua quyền POSIX thông thường, nhưng **không chống được root, malware, backup không bảo vệ hoặc việc nội dung bị chép vào log**. Với runner trên Windows, quyền truy cập được kiểm soát bằng ACL phù hợp chứ không sao chép các lệnh `chmod` máy Linux theo máy móc.
+`0600` permissions prevent other users from reading the private key through standard POSIX permissions, but **do not protect against root, malware, unprotected backups, or contents copied into logs**. For Windows runners, access is controlled using appropriate NTFS ACLs rather than mechanically copying Linux `chmod` commands.
 
-### Nơi nên và không nên lưu private key
+### Where to store and not store private keys
 
-| Vị trí | Đánh giá | Ghi chú |
+| Location | Assessment | Notes |
 | --- | --- | --- |
-| Secret manager/KMS + cơ chế cấp ngắn hạn | Ưu tiên cho automation | Giới hạn danh tính runner và log truy cập |
-| Credential store của AWX/Controller | Phù hợp khi quản lý job tập trung | Phân quyền Machine Credential và Organization |
-| Private key file trên máy quản trị được kiểm soát | Có thể chấp nhận cho lab/vận hành | Passphrase, quyền file và quản lý thiết bị |
-| SSH agent có thời hạn sống | Hữu ích để dùng khóa mà không nhập lại passphrase nhiều lần | Bảo vệ socket và không forward bừa bãi |
-| Repository Git, kể cả private repo | Không nên | Lịch sử commit, fork và clone mở rộng phạm vi rò rỉ |
-| Docker image/CI artifact/log | Không nên | Có thể lưu dài hạn, nhân bản và khó thu hồi |
-| Shared filesystem không phân quyền | Không | Nhiều tiến trình/user có thể đọc khóa |
+| Secret manager/KMS + short-lived issuance | Preferred for automation | Restricts runner identity and logs access |
+| AWX/Controller credential store | Suitable for centralized job management | Enforce RBAC on Machine Credentials and Organizations |
+| Private key file on a controlled admin machine | Acceptable for labs/operations | Passphrase, file permissions, and device management |
+| Time-limited SSH agent | Useful to use keys without repeated passphrase prompts | Protect socket and avoid indiscriminate forwarding |
+| Git repository, even private repos | Discouraged | Commit history, forks, and clones widen leak scope |
+| Docker images/CI artifacts/logs | Discouraged | Can persist long-term, get replicated, and are hard to revoke |
+| Unpermissioned shared filesystem | No | Multiple processes/users can read the key |
 
-**Mã hóa một SSH private key bằng Vault rồi commit lên Git** không phải lựa chọn mặc định tốt hơn secret manager. Ngay cả khi mã hóa lúc lưu, job vẫn cần giải mã key để sử dụng và phải xử lý vòng đời file tạm, quyền, log và truy cập. Nếu tổ chức chủ động cho phép mô hình này, phải có quy trình review và phân quyền riêng.
+**Encrypting an SSH private key with Vault and committing it to Git** is not inherently better than a secret manager. Even when encrypted at rest, the job still has to decrypt the key for use and manage temporary file lifecycles, permissions, logs, and access. If an organization explicitly allows this pattern, it must have a dedicated review and authorization process.
 
-### Không dùng chung một SSH key cho mọi host và môi trường
+### Do not share one SSH key across all hosts and environments
 
-Tốt hơn là có cặp khóa riêng hoặc identity có quyền tương đương được phân phạm vi cho các nhóm host. Nếu cùng một key có thể đăng nhập vào cả development và production, một sự cố ở môi trường dev có thể làm tăng mức độ ảnh hưởng tới production.
+It is better to use separate key pairs or scoped equivalent identities per host group. If the same key can log into both development and production, an incident in dev can escalate blast radius into production.
 
-Đối với user `automation` trên host, nên giới hạn quyền đăng nhập, chỉ cho phép mạng/controller cần thiết, thiết lập cơ chế thu hồi và ghi log theo chính sách. Khi có nền tảng SSH certificate ngắn hạn hoặc identity tập trung, có thể dùng thay cho key tĩnh dài hạn.
+For the `automation` user on hosts, restrict login rights, permit only required networks/controllers, establish revocation procedures, and enable logging per policy. When short-lived SSH certificates or centralized identity platforms are available, use them instead of long-lived static keys.
 
-## 3. Xác thực host key: tránh kết nối nhầm máy
+## 3. Host Key Verification: Avoiding Connecting to the Wrong Machine
 
-Bảo vệ private key chưa đủ. Ansible cũng phải **xác minh danh tính máy SSH đích**, để tránh cấp credential hoặc chạy tác vụ trên máy giả mạo.
+Protecting the private key is not enough. Ansible must also **verify the identity of the target SSH machine**, to avoid sending credentials or running tasks against an impostor host.
 
-OpenSSH thường lưu danh tính host đã tin tại `~/.ssh/known_hosts`. Trong `ansible.cfg` có thể bật kiểm tra:
+OpenSSH typically stores trusted host identities in `~/.ssh/known_hosts`. In `ansible.cfg`, verification can be enabled:
 
 ```ini
 [defaults]
 host_key_checking = True
 ```
 
-Ở controller Linux, có thể kiểm tra một mục đã lưu:
+On a Linux controller, you can inspect a stored entry:
 
 ```bash
 ssh-keygen -F 192.0.2.71 -f "$HOME/.ssh/known_hosts"
 ```
 
-Địa chỉ `192.0.2.71` ở đây chỉ là IP minh họa. Với hệ thống thật, phải xác nhận hostname/IP đúng và **đối chiếu fingerprint host key qua một kênh đáng tin cậy**, ví dụ inventory quản trị được kiểm soát, console/metadata đã xác thực hoặc quy trình cấp máy. Lệnh `ssh-keyscan` chỉ lấy khóa mà một endpoint mạng cung cấp; bản thân nó **không chứng minh endpoint là máy đúng**.
+The address `192.0.2.71` here is only an illustrative IP. For real systems, confirm the correct hostname/IP and **verify the host key fingerprint through a trusted channel**, such as a controlled administrative inventory, authenticated console/metadata, or machine provisioning workflow. `ssh-keyscan` merely fetches whatever key a network endpoint presents; by itself, it **does not prove the endpoint is the right machine**.
 
-Không dùng các cách sau như giải pháp lâu dài:
+Do not use the following as a long-term solution:
 
 ```ini
-# Cấu hình thiếu an toàn: không áp dụng cho production
+# Insecure configuration: do not apply to production
 [defaults]
 host_key_checking = False
 ```
 
-Khi host được cài lại và host key thay đổi, hãy xác nhận nguyên nhân trước khi cập nhật `known_hosts`. Việc tự xóa khóa cũ và nhận khóa mới mà không kiểm chứng có thể che giấu tình huống kết nối tới host không đúng.
+When a host is rebuilt and its host key changes, confirm the reason before updating `known_hosts`. Blindly deleting old keys and accepting new ones without verification can mask connecting to an unintended host.
 
-### SSH agent và agent forwarding
+### SSH agent and agent forwarding
 
-Trong phiên shell tương tác được phép, có thể nạp key vào agent:
+In an authorized interactive shell session, keys can be loaded into an agent:
 
 ```bash
 eval "$(ssh-agent -s)"
@@ -139,13 +139,13 @@ ssh-add "$HOME/.ssh/ansible_lab_ed25519"
 ssh-add -l
 ```
 
-`ssh-add -l` hiển thị các identity được agent quản lý, không in private key. SSH agent giữ khả năng ký với khóa trong ngữ cảnh tiến trình; **bất kỳ tiến trình không đáng tin nào truy cập được socket của agent có thể lạm dụng khả năng xác thực**, dù không đọc được trực tiếp byte private key.
+`ssh-add -l` displays identities managed by the agent without printing private keys. The SSH agent retains the ability to sign with the key in its process context; **any untrusted process that can access the agent's socket can abuse authentication**, even without directly reading the private key bytes.
 
-Bởi vậy, nên dùng agent/session ngắn hạn, tránh chia sẻ `SSH_AUTH_SOCK` với container hoặc job không đáng tin, tắt agent sau khi hoàn tất và **không bật SSH agent forwarding nếu không thật sự cần**. Agent forwarding làm tăng phạm vi tiến trình có thể yêu cầu agent ký; hãy ưu tiên thiết kế đường kết nối/bastion riêng được tổ chức cho phép.
+Therefore, use short-lived agents/sessions, avoid sharing `SSH_AUTH_SOCK` with untrusted containers or jobs, stop the agent when finished, and **do not enable SSH agent forwarding unless truly required**. Agent forwarding expands the set of processes that can ask the agent to sign; prefer organization-approved bastion/connection paths instead.
 
-## 4. Inventory nên tham chiếu identity, không nhúng bí mật
+## 4. Inventories Should Reference Identities, Not Embed Secrets
 
-Một inventory cơ bản cho staging:
+A basic staging inventory:
 
 **`inventories/staging/hosts.yml`**
 
@@ -163,9 +163,9 @@ all:
         ansible_become_method: sudo
 ```
 
-Ví dụ chưa khai báo password hoặc private key. Controller có thể sử dụng identity đã được cung cấp bởi SSH agent/Machine Credential của AWX hoặc cấu hình kết nối được phê duyệt.
+This example declares neither a password nor a private key. The controller can use an identity provided by an SSH agent, an AWX Machine Credential, or an approved connection setup.
 
-Nếu cần chỉ định file key trên controller, Ansible có tùy chọn:
+If you need to specify a key file on the controller, Ansible provides an option:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -173,28 +173,28 @@ ansible-playbook -i inventories/staging/hosts.yml \
   --private-key "$HOME/.ssh/ansible_lab_ed25519"
 ```
 
-Tùy chọn `--private-key` chỉ tham chiếu **đường dẫn file trên controller**, không đưa nội dung khóa vào command line. Nhưng lệnh này vẫn có thể bị lưu trong lịch sử shell cùng đường dẫn; cần xem đường dẫn có tiết lộ thông tin nhạy cảm hay không.
+The `--private-key` option only references a **file path on the controller**; it does not place the key contents on the command line. However, this command and path may still be recorded in shell history; assess whether the path reveals sensitive information.
 
-Có thể đặt `ansible_ssh_private_key_file` trong inventory nếu tất cả controller có cùng đường dẫn được quản lý phù hợp, nhưng **đừng biến đường dẫn cá nhân của laptop thành hợp đồng bất biến của repository**. Với pipeline, tốt hơn là cung cấp SSH identity từ credential store, runner hoặc agent đã chuẩn bị.
+You may set `ansible_ssh_private_key_file` in the inventory if every controller shares the exact same properly managed path, but **do not turn a personal laptop path into a hardcoded repository contract**. For pipelines, it is better to supply the SSH identity from a credential store, runner, or prepared agent.
 
-Những thứ không nên làm:
+What not to do:
 
 ```yaml
-# Ví dụ sai: không nhúng secret trong inventory
+# Incorrect example: do not embed secrets in inventory
 ansible_password: "REAL_PASSWORD_HERE"
 ansible_become_password: "REAL_SUDO_PASSWORD_HERE"
 ```
 
-Trong thực tế, **ngay cả giá trị “mẫu” cũng không nên được thay bằng mật khẩu thật trong file không mã hóa**. Với mật khẩu cần thiết, dùng Vault/secret manager hoặc prompt tương tác theo mục 6–8.
+In practice, **not even "sample" values should ever be replaced with real passwords in unencrypted files**. When passwords are required, use Vault/a secret manager or interactive prompts as covered in sections 6–8.
 
-## 5. Become không phải một kiểu kết nối mới
+## 5. Become Is Not a New Connection Type
 
-Ansible trước hết phải **kết nối được** tới host bằng account SSH/WinRM hoặc phương thức đã cấu hình. Sau đó, một số task có thể **nâng quyền** qua `become`.
+Ansible must first **connect** to the host using the configured SSH/WinRM account or connection method. Afterward, individual tasks can **escalate privileges** via `become`.
 
-Ví dụ role tạo file chỉ đọc ở `/etc/example-app`:
+Example of a role creating a read-only file under `/etc/example-app`:
 
 ```yaml
-- name: Bảo đảm thư mục ứng dụng tồn tại
+- name: Ensure application directory exists
   become: true
   become_user: root
   ansible.builtin.file:
@@ -205,30 +205,30 @@ Ví dụ role tạo file chỉ đọc ở `/etc/example-app`:
     mode: "0755"
 ```
 
-Tài khoản `automation` là danh tính SSH. `become_user: root` là danh tính chạy tác vụ đặc quyền. Việc kết nối thành công bằng SSH key **không có nghĩa** account đó có quyền sudo, và mật khẩu sudo **không dùng để đăng nhập SSH**.
+The `automation` account is the SSH identity. `become_user: root` is the identity executing the privileged task. A successful SSH key connection **does not mean** that account has sudo rights, and a sudo password **is not used to log into SSH**.
 
-### Ba cách điều khiển become
+### Three ways to control become
 
-| Cách | Ví dụ | Khi nào phù hợp? |
+| Method | Example | When Is It Appropriate? |
 | --- | --- | --- |
-| Khai báo theo play | `become: true` ở play | Hầu hết task của play cần quyền nâng cao |
-| Khai báo theo task/block | `become: true` chỉ với task tạo file ở `/etc` | Muốn giới hạn đặc quyền đúng nơi cần |
-| Tham số dòng lệnh | `--become` hoặc `-b` | Chạy một playbook đã thiết kế cho cơ chế này từ CLI |
+| Play-level declaration | `become: true` on the play | Most tasks in the play require elevated privileges |
+| Task/block-level declaration | `become: true` only on the task creating `/etc` files | You want to scope privileges strictly where needed |
+| Command-line flag | `--become` or `-b` | Running a playbook designed for this flag from the CLI |
 
-Ví dụ tránh nâng quyền không cần thiết:
+Example avoiding unnecessary privilege escalation:
 
 ```yaml
 ---
-- name: Kiểm tra và cấu hình host bằng quyền phù hợp
+- name: Check and configure host with appropriate privileges
   hosts: app
   gather_facts: false
   become: false
 
   tasks:
-    - name: Kiểm tra kết nối thông thường
+    - name: Verify standard connectivity
       ansible.builtin.ping:
 
-    - name: Tạo thư mục chỉ root được phép quản lý
+    - name: Create directory managed only by root
       become: true
       ansible.builtin.file:
         path: /etc/example-app
@@ -238,17 +238,17 @@ Ví dụ tránh nâng quyền không cần thiết:
         mode: "0755"
 ```
 
-Một số module và thao tác cần nâng quyền để truy cập dữ liệu nhạy cảm hoặc sửa cấu hình. Đừng bật `become: true` ở toàn bộ play chỉ theo thói quen nếu nhiều task có thể chạy dưới user ít quyền.
+Some modules and operations require escalation to access sensitive data or modify configuration. Do not set `become: true` on an entire play out of habit if many tasks can run under a low-privilege user.
 
-**Lưu ý về sudoers:** các module Ansible có thể thực thi thông qua Python, temporary files hoặc cơ chế plugin; viết allowlist sudo chỉ cho một vài lệnh shell rồi giả định mọi module vẫn chạy có thể gây lỗi hoặc mở quyền không như dự kiến. Hãy thiết kế tài khoản triển khai và chính sách privilege escalation cùng đội hệ thống, kiểm thử chính xác các thao tác được phép và giới hạn inventory/host phù hợp.
+**Note on sudoers:** Ansible modules may execute via Python, temporary files, or plugin mechanisms; writing a sudo allowlist for only a few shell commands and assuming all modules will still work can cause failures or grant unintended rights. Design deployment accounts and privilege escalation policies together with the systems team, test the exact permitted operations, and restrict inventories/hosts appropriately.
 
-## 6. Become password: prompt, Vault hay secret store?
+## 6. Become Password: Prompt, Vault, or Secret Store?
 
-Có ba hướng thường gặp:
+There are three common approaches:
 
-### 6.1. Prompt tương tác với `--ask-become-pass`
+### 6.1. Interactive prompt with `--ask-become-pass`
 
-Trên máy quản trị được phép, chạy:
+On an authorized admin machine, run:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -256,82 +256,82 @@ ansible-playbook -i inventories/staging/hosts.yml \
   --ask-become-pass
 ```
 
-Tùy chọn `--ask-become-pass` (viết ngắn `-K`) yêu cầu người vận hành nhập mật khẩu nâng quyền; không phải đưa mật khẩu vào lệnh. Điều này phù hợp cho lab và tác vụ tương tác, nhưng không phù hợp với job CI không có người nhập.
+`--ask-become-pass` (short form `-K`) prompts the operator to type the escalation password without placing it in the command. This works well for labs and interactive tasks, but is unsuitable for unattended CI jobs.
 
-**Phân biệt:** `--ask-pass`/`-k` hỏi mật khẩu **kết nối SSH**, trong khi `--ask-become-pass`/`-K` hỏi mật khẩu **nâng quyền** sau kết nối. `--ask-vault-pass` hoặc `--vault-id ...@prompt` lại hỏi **khóa giải mã Vault**. Không dùng một loại prompt thay thế loại còn lại.
+**Distinction:** `--ask-pass`/`-k` prompts for the **SSH connection** password, whereas `--ask-become-pass`/`-K` prompts for the **privilege escalation** password after connection. Meanwhile, `--ask-vault-pass` or `--vault-id ...@prompt` prompts for the **Vault decryption key**. Never confuse one prompt type for another.
 
-### 6.2. Biến `ansible_become_password` được giải mã từ Vault
+### 6.2. `ansible_become_password` variable decrypted from Vault
 
-Ansible có biến kết nối `ansible_become_password`, có thể lấy từ một secret Vault khác tên.
+Ansible provides the `ansible_become_password` connection variable, which can reference a differently named Vault secret.
 
-**`inventories/staging/group_vars/all/vars.yml`** — file không nhạy cảm:
+**`inventories/staging/group_vars/all/vars.yml`** — non-sensitive file:
 
 ```yaml
 ---
 ansible_become_password: "{{ vault_staging_become_password }}"
 ```
 
-**`inventories/staging/group_vars/all/vault.yml`** — file **phải được tạo bằng Vault và mã hóa trên đĩa**, trước khi commit:
+**`inventories/staging/group_vars/all/vault.yml`** — file that **must be created with Vault and encrypted on disk** before committing:
 
 ```yaml
 ---
-vault_staging_become_password: "<mật khẩu sudo do secret owner cấp>"
-vault_staging_api_token: "<token thử nghiệm do secret owner cấp>"
+vault_staging_become_password: "<sudo password issued by secret owner>"
+vault_staging_api_token: "<test token issued by secret owner>"
 ```
 
-Đoạn YAML thứ hai **chỉ minh họa nội dung logic trước khi mã hóa**; không tạo file plaintext chứa secret thật rồi commit. Ở mục 8 sẽ có lệnh tạo file mã hóa trực tiếp.
+The second YAML snippet **only illustrates the logical content before encryption**; never create a plaintext file containing real secrets and commit it. Section 8 shows the command to create the encrypted file directly.
 
-Khi inventory được nạp và Vault được mở khóa, biểu thức Jinja2 cung cấp giá trị cho `ansible_become_password` mà không cần nhập mật khẩu sudo riêng. Điều này yêu cầu khóa Vault ở phía controller và phải bảo vệ cả credential giải mã.
+When the inventory is loaded and Vault is unlocked, the Jinja2 expression supplies the value for `ansible_become_password` without requiring a separate sudo password prompt. This requires the Vault key on the controller, and the decryption credential must also be protected.
 
-Không nên dùng đồng thời `--ask-become-pass` và biến `ansible_become_password` mà không hiểu mức ưu tiên: **biến Ansible có thể ghi đè lựa chọn CLI**, khiến mật khẩu thực tế khác giá trị vừa nhập.
+Do not combine `--ask-become-pass` and the `ansible_become_password` variable without understanding precedence: **Ansible variables can override the CLI flag**, resulting in an effective password different from what you just typed.
 
-### 6.3. Credential store/AWX hoặc identity không cần lưu password tĩnh
+### 6.3. Credential store/AWX or passwordless identity
 
-Trong pipeline và AWX/Automation Controller, ưu tiên cấp credential theo job qua hệ thống bí mật được phê duyệt. Nhiều môi trường dùng Machine Credential có thông tin become; một số hệ thống hỗ trợ cấp credential động/secret manager.
+In pipelines and AWX/Automation Controller, prefer supplying credentials per job via an approved secret system. Many environments use a Machine Credential holding become details; some platforms support dynamic credential issuance/secret managers.
 
-Với sudo không yêu cầu mật khẩu, vẫn phải tuân thủ **quyền tối thiểu**: nếu cho phép account `automation` chạy mọi lệnh như root trên mọi host, việc lộ SSH key đồng nghĩa rủi ro đặc quyền rất lớn. Một chính sách `NOPASSWD` quá rộng không phải cách “giải quyết bí mật” an toàn. Chỉ áp dụng cơ chế không mật khẩu khi đã đánh giá đặc quyền, phạm vi host, khả năng audit và biện pháp giảm thiểu khác.
+Even with passwordless sudo, **least privilege** still applies: if the `automation` account can run any command as root across all hosts, a compromised SSH key brings severe privilege risk. An overly broad `NOPASSWD` policy is not a safe way to "avoid managing secrets." Apply passwordless mechanisms only after evaluating privileges, host scope, auditing capabilities, and compensating controls.
 
-## 7. Ansible Vault bảo vệ thứ gì và không bảo vệ thứ gì?
+## 7. What Does Ansible Vault Protect, and What Does It Not?
 
-**Ansible Vault** giúp mã hóa file biến hoặc một giá trị bí mật để nội dung có thể được lưu trong repository/nguồn triển khai mà không xuất hiện ở dạng rõ.
+**Ansible Vault** encrypts variable files or single secret values so contents can be stored in a repository/deployment source without appearing in plaintext.
 
-Ví dụ một file `vault.yml` trong `group_vars` có thể chứa:
+For example, a `vault.yml` file in `group_vars` might contain:
 
 - `vault_staging_become_password`
 - `vault_staging_api_token`
-- Mật khẩu database hoặc thông số nhạy cảm khác cần cho role
+- Database passwords or other sensitive parameters needed by a role
 
-**Vault mã hóa dữ liệu khi lưu trữ**. Nó không tự động bảo vệ:
+**Vault encrypts data at rest.** It does not automatically protect:
 
-- Password Vault dùng để mở file.
-- Dữ liệu sau khi được giải mã trong memory của controller/job.
-- File cấu hình chứa bí mật được render lên host đích.
-- Thông tin secret bị lộ do task `debug`, `--diff`, log exception hoặc shell command.
-- Bản sao plaintext đã từng commit vào Git trước khi mã hóa.
+- The Vault password used to unlock the file.
+- Data once decrypted in the memory of the controller/job.
+- Configuration files containing secrets rendered onto target hosts.
+- Secret values leaked via `debug` tasks, `--diff`, exception logs, or shell commands.
+- Plaintext copies previously committed to Git prior to encryption.
 
 ```mermaid
 flowchart LR
-    A["Git: file Vault encrypted"] --> B["Controller có Vault key"]
-    B --> C["Giải mã biến trong runtime"]
-    C --> D["Module / Jinja2 dùng secret"]
-    D --> E["Host nhận cấu hình theo quyền file"]
+    A["Git: encrypted Vault file"] --> B["Controller with Vault key"]
+    B --> C["Decrypt variables at runtime"]
+    C --> D["Modules / Jinja2 consume secret"]
+    D --> E["Host receives config with file permissions"]
     F["Secret store: Vault key"] --> B
-    G["Job log / artifact"] -. "Không được chứa plaintext secret" .-> E
+    G["Job logs / artifacts"] -. "Must not contain plaintext secrets" .-> E
 ```
 
-Vault password nên là **bí mật riêng** có độ mạnh và vòng đời quản lý độc lập. Dùng chính mật khẩu của tài khoản sudo làm Vault password tạo sự liên kết không cần thiết giữa hai lớp bảo vệ.
+The Vault password should be a **separate secret** with strong entropy and an independent management lifecycle. Reusing the sudo account's password as the Vault password unnecessarily couples two defense layers.
 
-### File Vault và biến `!vault`
+### Vault files and `!vault` variables
 
-Ansible hỗ trợ nhiều cách mã hóa:
+Ansible supports several encryption forms:
 
-| Cách | Đặc điểm | Phù hợp |
+| Approach | Characteristics | Best Fit |
 | --- | --- | --- |
-| **File mã hóa toàn bộ** | Nội dung file `vault.yml` trên đĩa không đọc được nếu chưa mở khóa | Tập hợp nhiều secret trong một môi trường |
-| **Giá trị được mã hóa** (inline encrypted variable) | File YAML còn các biến thường, riêng giá trị nhạy cảm là block `!vault` | Chỉ một số field nhạy cảm giữa nhiều biến |
-| **Secret manager bên ngoài** | Bí mật được truy xuất/cấp theo cơ chế của nền tảng | Nhu cầu truy cập động, audit và rotation tập trung |
+| **Whole-file encryption** | `vault.yml` on disk is unreadable until unlocked | A group of secrets for one environment |
+| **Encrypted value** (inline encrypted variable) | YAML file keeps normal variables clear; sensitive values use a `!vault` block | Only a few sensitive fields among many variables |
+| **External secret manager** | Secrets retrieved/issued via platform integration | Dynamic access, auditing, and centralized rotation needs |
 
-Ví dụ khi muốn mã hóa một biến đơn lẻ, có thể dùng lệnh tương tác thay vì truyền secret làm tham số:
+For example, to encrypt a single variable, use an interactive command rather than passing the secret as an argument:
 
 ```bash
 ansible-vault encrypt_string \
@@ -339,11 +339,11 @@ ansible-vault encrypt_string \
   --stdin-name vault_staging_api_token
 ```
 
-Lệnh sẽ cần nhận secret từ **stdin** và mật khẩu Vault qua prompt; cách cung cấp stdin phải được thực hiện trên terminal/đường truyền được kiểm soát, tránh lưu secret vào shell history hoặc CI log. Output là cấu trúc YAML chứa `!vault` để đưa vào tệp biến phù hợp. Không dùng kiểu `ansible-vault encrypt_string 'REAL_SECRET'`, vì đối số có thể xuất hiện trong lịch sử shell hoặc danh sách tiến trình.
+The command reads the secret from **stdin** and the Vault password via a prompt; feeding stdin must be done over a controlled terminal/channel so secrets do not enter shell history or CI logs. Output is a YAML structure with `!vault` ready to place in an appropriate variables file. Never run `ansible-vault encrypt_string 'REAL_SECRET'`, as the argument can appear in shell history or process listings.
 
-## 8. Tạo, kiểm tra và chỉnh sửa một file Vault đúng cách
+## 8. Creating, Inspecting, and Editing a Vault File Properly
 
-Trong cấu trúc ví dụ, tạo file bí mật staging **trực tiếp dưới dạng được mã hóa**:
+In the example structure, create the staging secret file **directly in encrypted form**:
 
 ```bash
 ansible-vault create \
@@ -351,69 +351,69 @@ ansible-vault create \
   inventories/staging/group_vars/all/vault.yml
 ```
 
-Khi editor được mở, nhập các biến bí mật được chủ sở hữu cấp:
+When the editor opens, enter the secret variables issued by their owner:
 
 ```yaml
 ---
-vault_staging_become_password: "<giá trị bí mật staging>"
-vault_staging_api_token: "<giá trị token staging>"
+vault_staging_become_password: "<staging secret value>"
+vault_staging_api_token: "<staging token value>"
 ```
 
-**Các giá trị trong code block là placeholder.** Đừng dùng chính chúng làm credential. Sau khi lưu đúng cách qua Vault, nội dung file trên đĩa phải ở dạng mã hóa (thường có header `$ANSIBLE_VAULT;...`), không chứa YAML plaintext.
+**Values inside the code block are placeholders.** Do not use them as credentials. Once saved properly via Vault, the file on disk must be encrypted (typically starting with a `$ANSIBLE_VAULT;...` header), containing no plaintext YAML.
 
-Để xem hoặc sửa, dùng:
+To view or edit, use:
 
 ```bash
-# Chỉ xem khi có quyền và không ghi output vào log
+# View only when authorized and without saving output to logs
 ansible-vault view \
   --vault-id staging@prompt \
   inventories/staging/group_vars/all/vault.yml
 
-# Chỉnh sửa nội dung với quy trình giải mã/tái mã hóa của Vault
+# Edit contents through Vault's decrypt/re-encrypt workflow
 ansible-vault edit \
   --vault-id staging@prompt \
   inventories/staging/group_vars/all/vault.yml
 ```
 
-`ansible-vault view` sẽ **hiển thị plaintext vào terminal**, vì thế không dùng lệnh này trong CI job có log được giữ hoặc trong buổi chia sẻ màn hình không được kiểm soát. `edit` có thể tạo dữ liệu tạm theo editor hoặc môi trường hệ điều hành; lựa chọn editor đáng tin, đảm bảo quyền thư mục tạm và loại bỏ swap/backup plaintext theo chính sách.
+`ansible-vault view` **prints plaintext to the terminal**, so never run it in CI jobs that retain logs or during uncontrolled screen sharing. `edit` may create temporary data depending on the editor or OS environment; choose a trusted editor, ensure temporary directory permissions, and clean up plaintext swap/backup files per policy.
 
-Kiểm tra thông tin nhận dạng file ở mức tối thiểu (không giải mã):
+Inspect minimal file header info (without decrypting):
 
 ```bash
 head -n 1 inventories/staging/group_vars/all/vault.yml
 ```
 
-Header giúp nhận diện định dạng Vault nhưng **không chứng minh secret đang được bảo vệ đúng key** hoặc người khác không thể giải mã nó. Cần kiểm soát password, file permission, lịch sử Git và quyền repository.
+The header identifies the Vault format, but **does not prove the secret is protected with the right key** or that unauthorized parties cannot decrypt it. You must still manage passwords, file permissions, Git history, and repository access.
 
-### Đừng chuyển plaintext sang Vault sau khi đã đẩy Git
+### Do not convert plaintext to Vault after pushing to Git
 
-Nếu mật khẩu từng tồn tại trong một commit, việc mã hóa ở commit mới **không xóa secret khỏi lịch sử, các clone hay artifact cũ**. Khi phát hiện, cần thu hồi/rotate mật khẩu, kiểm tra phạm vi lộ và xử lý repository history theo quy trình sự cố. Không tuyên bố an toàn chỉ vì file ở HEAD hiện đã được mã hóa.
+If a password ever existed in a commit, encrypting it in a later commit **does not remove the secret from history, clones, or old artifacts**. Upon discovery, revoke/rotate the password, assess exposure scope, and clean repository history according to incident response procedures. Never declare a repository safe simply because `HEAD` now holds an encrypted file.
 
-## 9. `--vault-id` và tách khóa theo môi trường
+## 9. `--vault-id` and Separating Keys by Environment
 
-`--vault-id` có dạng `label@source`, ví dụ:
+`--vault-id` has the form `label@source`, for example:
 
 ```bash
-# Nhập mật khẩu Vault của staging khi được hỏi
+# Prompt for the staging Vault password
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/security-lab.yml \
   --vault-id staging@prompt
 
-# Khi job cần mở file của hai miền bí mật riêng biệt
+# When a job must open files from two separate secret domains
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/security-lab.yml \
   --vault-id staging@prompt \
   --vault-id shared@prompt
 ```
 
-Trong đó:
+Here:
 
-- `staging` và `shared` là **nhãn vault ID** dùng để định danh nguồn khóa.
-- `@prompt` yêu cầu nhập password từ terminal.
-- Có thể dùng nguồn khóa khác được Ansible hỗ trợ, như đường dẫn file hoặc script client, khi được tổ chức cho phép.
-- **Nhãn Vault ID không thay thế một chính sách cấp quyền**. Điều quan trọng là dùng **password khác nhau**, kiểm soát ai được cấp nguồn khóa, và kiểm tra chính sách khớp Vault ID của Ansible/controller nếu cần cách ly nghiêm ngặt.
+- `staging` and `shared` are **vault ID labels** identifying the key source.
+- `@prompt` requests the password from the terminal.
+- Other Ansible-supported key sources—such as file paths or client scripts—can be used where permitted by the organization.
+- **Vault ID labels do not replace an authorization policy.** What matters is using **different passwords**, controlling who receives each key source, and checking Ansible/controller Vault ID matching policies when strict isolation is required.
 
-Ví dụ sử dụng script lấy password qua hệ thống bí mật trong runner:
+Example using a script to fetch the password from a secret system on a runner:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -421,35 +421,35 @@ ansible-playbook -i inventories/staging/hosts.yml \
   --vault-id staging@/usr/local/bin/get-staging-vault-password
 ```
 
-Đường dẫn này **chỉ minh họa interface của password client script**, không phải chương trình sẵn có. Script phải nhận quyền tối thiểu, lấy khóa qua secret store theo danh tính job, chỉ xuất mật khẩu cần thiết vào stdout, không ghi log hoặc echo thêm dữ liệu, và thất bại rõ ràng nếu không được cấp quyền. Không tạo script hardcode mật khẩu rồi commit vào Git.
+This path **only illustrates the password client script interface**, not a prebuilt program. The script must run with least privilege, fetch the key from the secret store according to the job's identity, print only the required password to stdout without extra logs or echoes, and fail clearly if unauthorized. Never create a script with hardcoded passwords and commit it to Git.
 
-### Vì sao không dùng một khóa Vault cho tất cả môi trường?
+### Why not use one Vault key for all environments?
 
-Một khóa dùng chung có thể giải mã secret của cả development và production. Khi runner dev hoặc người dùng dev bị lộ Vault key, rủi ro lan sang production.
+A shared key can decrypt both development and production secrets. If a dev runner or dev user leaks the Vault key, the risk spreads to production.
 
-Thiết kế tốt hơn:
+A better design:
 
 ```text
 inventories/
 ├── development/
 │   └── group_vars/
 │       └── all/
-│           └── vault.yml    # mã hóa bằng khóa dev
+│           └── vault.yml    # encrypted with dev key
 ├── staging/
 │   └── group_vars/
 │       └── all/
-│           └── vault.yml    # mã hóa bằng khóa staging
+│           └── vault.yml    # encrypted with staging key
 └── production/
     └── group_vars/
         └── all/
-            └── vault.yml    # mã hóa bằng khóa production
+            └── vault.yml    # encrypted with production key
 ```
 
-Các file có thể nằm trong repo được phép, nhưng **password giải mã mỗi môi trường phải ở hệ thống bí mật riêng** và chỉ được cấp cho runner/Job Template tương ứng.
+Encrypted files may reside in an authorized repository, but **each environment's decryption password must live in a separate secret system** and be granted only to the corresponding runner/Job Template.
 
-## 10. Playbook minh họa: dùng cả ba lớp quyền
+## 10. Illustrative Playbook: Using All Three Security Layers
 
-Cấu trúc bài lab:
+Lab structure:
 
 ```text
 ansible-security-lab/
@@ -464,7 +464,7 @@ ansible-security-lab/
         └── group_vars/
             └── all/
                 ├── vars.yml
-                └── vault.yml      # file được Ansible Vault mã hóa
+                └── vault.yml      # file encrypted with Ansible Vault
 ```
 
 **`ansible.cfg`**
@@ -497,7 +497,7 @@ all:
 ansible_become_password: "{{ vault_staging_become_password }}"
 ```
 
-**`inventories/staging/group_vars/all/vault.yml`** là file đã tạo bằng `ansible-vault create` ở mục 8, chứa hai biến bí mật minh họa.
+**`inventories/staging/group_vars/all/vault.yml`** is the file created via `ansible-vault create` in section 8, containing the two illustrative secret variables.
 
 **`playbooks/templates/app-secret.json.j2`**
 
@@ -512,16 +512,16 @@ ansible_become_password: "{{ vault_staging_become_password }}"
 
 ```yaml
 ---
-- name: Cấp cấu hình cho máy thử nghiệm an toàn
+- name: Provision configuration on lab host securely
   hosts: app
   gather_facts: false
   become: false
 
   tasks:
-    - name: Xác minh kết nối SSH với user không đặc quyền
+    - name: Verify SSH connectivity as unprivileged user
       ansible.builtin.ping:
 
-    - name: Tạo thư mục cấu hình bằng quyền root
+    - name: Create configuration directory with root privileges
       become: true
       ansible.builtin.file:
         path: /etc/example-app
@@ -530,7 +530,7 @@ ansible_become_password: "{{ vault_staging_become_password }}"
         group: root
         mode: "0755"
 
-    - name: Ghi file cấu hình chứa secret, không ghi vào job log
+    - name: Write configuration file with secret, omitting from job log
       become: true
       ansible.builtin.template:
         src: app-secret.json.j2
@@ -541,46 +541,46 @@ ansible_become_password: "{{ vault_staging_become_password }}"
       no_log: true
 ```
 
-Ở đây:
+Here:
 
-1. **SSH private key** chứng thực account `automation` khi kết nối.
-2. **Become credential** chỉ được sử dụng khi task cần ghi `/etc`.
-3. **Vault password** ở controller giải mã `vault_staging_become_password` và `vault_staging_api_token`.
-4. **`no_log: true`** hạn chế xuất nội dung của task chứa secret trong output Ansible.
-5. **`mode: "0600"` và owner root** giảm số tiến trình/user có thể đọc secret sau khi file được tạo trên host.
+1. **The SSH private key** authenticates the `automation` account upon connection.
+2. **The become credential** is used only when tasks need to write under `/etc`.
+3. **The Vault password** on the controller decrypts `vault_staging_become_password` and `vault_staging_api_token`.
+4. **`no_log: true`** limits exposure of the secret-handling task's details in Ansible output.
+5. **`mode: "0600"` and root ownership** reduce the processes/users able to read the secret once created on the host.
 
-**File đích là plaintext trên host.** Vault không tự mã hóa file `/etc/example-app/secret.json` sau khi render; nếu host bị truy cập đặc quyền hoặc backup không được bảo vệ, secret vẫn có thể bị đọc. Với ứng dụng thực tế, hãy xác định cơ chế nạp secret, quyền runtime, hệ thống secret manager và vòng đời file phù hợp.
+**The target file is plaintext on the host.** Vault does not keep `/etc/example-app/secret.json` encrypted after rendering; if the host suffers privileged compromise or unprotected backups, the secret can still be read. For real applications, define appropriate secret loading mechanisms, runtime permissions, secret manager integration, and file lifecycles.
 
-Các IP và account chỉ là dữ liệu minh họa; không chạy lên production hoặc địa chỉ không thuộc quyền quản lý.
+IPs and accounts are illustrative only; never run against production or addresses you are not authorized to manage.
 
-## 11. Chạy thử theo từng lớp bảo vệ
+## 11. Testing Layer by Layer
 
-Từ thư mục gốc `ansible-security-lab/`, sau khi đã thay địa chỉ và cấu hình user/SSH key/host key bằng máy lab thật:
+From the `ansible-security-lab/` root directory, after replacing addresses and setting up the user/SSH key/host key on a real lab machine:
 
 ```bash
-# Kiểm tra nhóm và phạm vi host
+# Inspect groups and host scope
 ansible-inventory -i inventories/staging/hosts.yml \
   --vault-id staging@prompt --graph
 
-# Xem host nào được chọn mà chưa triển khai
+# Preview targeted hosts without deploying
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/security-lab.yml \
   --vault-id staging@prompt --limit stg-app-01 --list-hosts
 
-# Kiểm tra cấu trúc playbook
+# Validate playbook syntax
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/security-lab.yml \
   --vault-id staging@prompt --syntax-check
 
-# Mô phỏng trên đúng host thử nghiệm
+# Simulate on the specific test host
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/security-lab.yml \
   --vault-id staging@prompt --limit stg-app-01 --check
 ```
 
-Bài lab chứa template secret nên **không mặc định thêm `--diff`** vào toàn bộ job. Nếu cần xem diff của tác vụ không nhạy cảm, tách hoặc giới hạn diff theo thiết kế playbook; không đưa token vào artifact CI rồi hy vọng lọc lại sau.
+Because the lab includes a secret template, **do not add `--diff` to the whole job by default**. If you need diffs for non-sensitive tasks, separate or restrict diff output in the playbook design; never emit tokens into CI artifacts hoping to scrub them later.
 
-Lệnh triển khai thật trên VM được phép:
+Actual deployment command on an authorized VM:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -590,26 +590,26 @@ ansible-playbook -i inventories/staging/hosts.yml \
   --private-key "$HOME/.ssh/ansible_lab_ed25519"
 ```
 
-Lệnh cuối **tạo/thay file ở `/etc/example-app` trên host đích**, nên chỉ dùng sau khi kiểm tra địa chỉ, fingerprint SSH, chính sách sudo và bí mật staging. Với agent/Controller cung cấp key, bỏ `--private-key` tương ứng.
+This final command **creates/modifies files under `/etc/example-app` on the target host**, so run it only after verifying the address, SSH fingerprint, sudo policy, and staging secrets. When an agent/Controller supplies the key, omit `--private-key` accordingly.
 
-### Vì sao hai lần prompt có thể xuất hiện?
+### Why might two prompts appear?
 
-Khi file SSH key được đặt passphrase, OpenSSH có thể cần hỏi **passphrase của private key**. Ansible đồng thời yêu cầu **Vault password** do `--vault-id staging@prompt`. Vì become password được lấy từ file Vault trong bài lab, không cần `--ask-become-pass`. Đó là hai loại bí mật khác nhau, do hai thành phần khác nhau sử dụng.
+When the SSH key file has a passphrase, OpenSSH may ask for the **private key passphrase**. Simultaneously, Ansible asks for the **Vault password** because of `--vault-id staging@prompt`. Since the become password comes from the Vault file in this lab, `--ask-become-pass` is unnecessary. Those are two different secrets used by two different components.
 
-Nếu bạn bỏ cấu hình `ansible_become_password` từ inventory và muốn nhập sudo password bằng tay, có thể thêm `--ask-become-pass`. Khi đó sẽ có thêm prompt thứ ba, và cần bảo đảm không còn nguồn biến become password khác đang được ưu tiên.
+If you remove `ansible_become_password` from the inventory and want to enter the sudo password manually, you can add `--ask-become-pass`. That introduces a third prompt, and you must ensure no other source of the become password variable takes precedence.
 
-### Hạn chế của check mode
+### Limitations of check mode
 
-`--check` không chứng minh một playbook hoàn toàn “không tác động”: khả năng mô phỏng phụ thuộc module, plugin và script tự viết; host vẫn có thể nhận kết nối và một số tác vụ đặc biệt được cấu hình chạy thật. Nếu thư mục đích chưa tồn tại, task template có thể bị skip/fail trong check mode. Vì thế phải thử thật trên máy lab đã được cho phép, sau đó chạy lại để kiểm tra idempotence và quyền file.
+`--check` does not prove a playbook has "no effect": simulation accuracy depends on modules, plugins, and custom scripts; hosts still receive connections, and some tasks may be configured to run unconditionally. If the target directory does not exist yet, a template task may skip or fail in check mode. Therefore, always test on an authorized lab machine and re-run to verify idempotence and file permissions.
 
-## 12. Giữ secret khỏi log, debug và artifact
+## 12. Keeping Secrets Out of Logs, Debug Output, and Artifacts
 
-### 12.1. `no_log: true` có phạm vi giới hạn
+### 12.1. `no_log: true` has a limited scope
 
-Ví dụ một task có secret:
+Example of a secret-handling task:
 
 ```yaml
-- name: Render cấu hình nhạy cảm
+- name: Render sensitive configuration
   ansible.builtin.template:
     src: secret.conf.j2
     dest: /etc/example-app/secret.conf
@@ -620,52 +620,52 @@ Ví dụ một task có secret:
   no_log: true
 ```
 
-`no_log: true` giúp Ansible không in dữ liệu nhạy cảm của task vào output thông thường. Tuy nhiên nó **không che được** bí mật đã xuất hiện ở task khác, output của plugin ngoài, log của ứng dụng, file tạm do script tạo, command line hoặc artifact có quyền đọc quá rộng.
+`no_log: true` stops Ansible from printing the task's sensitive data in normal output. However, it **does not hide** secrets appearing in other tasks, third-party plugin output, application logs, temporary files created by scripts, command lines, or overly permissive artifacts.
 
-Không viết:
+Do not write:
 
 ```yaml
-# Sai: có thể làm lộ secret qua log
-- name: In tất cả biến để kiểm tra
+# Incorrect: can expose secrets in logs
+- name: Print all variables for inspection
   ansible.builtin.debug:
     var: hostvars[inventory_hostname]
 ```
 
-Không đưa mật khẩu trực tiếp vào CLI:
+Do not pass passwords directly on the CLI:
 
 ```bash
-# Sai: không sử dụng mẫu này với secret thật
+# Incorrect: do not use this pattern with real secrets
 ansible-playbook site.yml -e 'ansible_become_password=REAL_PASSWORD'
 ```
 
-Extra vars có mức ưu tiên cao và có thể vô tình ghi đè giá trị từ Vault. Command line có thể được ghi trong shell history hoặc quan sát qua cơ chế hệ thống. Dùng prompt/secret store/Vault thay vì biến bí mật dạng rõ trong `-e`.
+Extra vars have high precedence and can inadvertently override Vault values. Command lines can be saved in shell history or observed via OS process inspection. Use prompts, secret stores, or Vault instead of plaintext secret variables in `-e`.
 
-### 12.2. Ansible Vault không tự xóa secret khỏi CI output
+### 12.2. Ansible Vault does not scrub secrets from CI output
 
-Nếu CI lưu `--diff`, `-vvv`, output callback, event artifacts hoặc file debug, dữ liệu nhạy cảm có thể bị phát tán. Những thao tác nên thực hiện trước khi bật lưu log:
+If CI stores `--diff`, `-vvv`, callback outputs, event artifacts, or debug files, sensitive data can spread. Steps to take before enabling log retention:
 
-- Rà soát task dùng `register`, `debug`, `failed_when` và output của module.
-- Đặt `no_log` cho tác vụ thực sự xử lý plaintext secret.
-- Không lưu bản dump toàn bộ inventory/hostvars.
-- Chỉ lưu metadata cần thiết (commit, role/collection version, host scope, status) thay vì nội dung biến.
-- Cấp quyền đọc artifact theo môi trường, đặt retention và kiểm tra các bản sao trên self-hosted runner.
-- Xóa file tạm chứa secret đúng lúc; runner phải được dọn giữa các job.
+- Audit tasks using `register`, `debug`, `failed_when`, and module outputs.
+- Set `no_log` on tasks that actually handle plaintext secrets.
+- Never save full dumps of inventory or `hostvars`.
+- Retain only necessary metadata (commit, role/collection version, host scope, status) rather than variable contents.
+- Restrict artifact read permissions by environment, set retention limits, and check copies left on self-hosted runners.
+- Delete temporary secret files promptly; runners must be cleaned between jobs.
 
-Bất kỳ secret nào đã lọt vào log/artifact được chia sẻ phải được đánh giá là **có thể đã lộ**, không chỉ là một lỗi hiển thị.
+Any secret that has landed in shared logs or artifacts must be treated as **potentially compromised**, not merely a display glitch.
 
-## 13. Bảo vệ credential trong CI/CD và AWX/Controller
+## 13. Protecting Credentials in CI/CD and AWX/Controller
 
-### 13.1. CI runner
+### 13.1. CI runners
 
-Một pipeline triển khai thường cần ít nhất ba nguồn bí mật:
+A deployment pipeline typically requires at least three secret sources:
 
-1. **Identity SSH** để kết nối host.
-2. **Quyền sudo/become** tương ứng với tài khoản automation trên host.
-3. **Vault password hoặc danh tính secret manager** để giải mã biến.
+1. **SSH identity** to connect to hosts.
+2. **Sudo/become rights** matching the automation account on hosts.
+3. **Vault password or secret manager identity** to decrypt variables.
 
-Không nên copy cả ba vào repository hoặc Docker image. Một mô hình tốt là runner/Job được cấp danh tính ngắn hạn, đọc những secret được phép, dùng trong runtime rồi thu hồi khi job kết thúc.
+Do not copy all three into the repository or a Docker image. A better model is granting the runner/job a short-lived identity that reads authorized secrets, uses them at runtime, and expires when the job ends.
 
-Ví dụ lệnh chạy khi runner đã được chuẩn bị một password-client script an toàn:
+Example command when the runner has a secure password-client script prepared:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -674,73 +674,73 @@ ansible-playbook -i inventories/staging/hosts.yml \
   --limit stg-app-01
 ```
 
-Ví dụ giả định **SSH identity đã được runner cấp riêng**. Script password-client cũng chỉ là interface minh họa, cần được triển khai trên runner đáng tin. Không commit script chứa mật khẩu hardcode, không in secret ra log và không đặt file khóa trong thư mục được upload làm artifact.
+This example assumes the **SSH identity is supplied separately by the runner**. The password-client script is only an illustrative interface that must be deployed on a trusted runner. Never commit scripts with hardcoded passwords, print secrets to logs, or place key files inside directories uploaded as artifacts.
 
-**Self-hosted runner** có rủi ro tích lũy credential, SSH agent socket hoặc file tạm từ job trước. Cần dọn workspace, cô lập job không tin cậy, kiểm soát quyền hệ điều hành và dùng runner tạm thời khi có thể. Không cho phép pull request từ nguồn không tin cậy tự ý thực thi mã trên runner có quyền vào production.
+**Self-hosted runners** risk accumulating credentials, SSH agent sockets, or temporary files from earlier jobs. Clean workspaces, isolate untrusted jobs, enforce OS permissions, and use ephemeral runners whenever possible. Never let pull requests from untrusted sources execute arbitrary code on runners that have production access.
 
 ### 13.2. AWX/Automation Controller
 
-Trong AWX/Automation Controller, có thể quản lý các loại credential qua giao diện và RBAC:
+In AWX/Automation Controller, credentials are managed through the UI and RBAC:
 
-| Credential của Controller | Mục đích | Biện pháp |
+| Controller Credential | Purpose | Safeguards |
 | --- | --- | --- |
-| **Machine** | SSH/WinRM tới host | Gắn đúng inventory/job, quyền chỉ cần thiết |
-| **Vault** | Mở file Vault của môi trường | Khóa riêng cho staging/production, hạn chế quyền launch |
-| **Source Control** | Lấy repository Git | Chỉ quyền đọc SCM, không dùng khóa deploy host |
-| **Cloud/Custom Credential** | Lấy secret hoặc gọi API phù hợp | Phạm vi API nhỏ nhất, audit sử dụng |
+| **Machine** | SSH/WinRM to hosts | Bind only to appropriate inventories/jobs; grant minimum rights |
+| **Vault** | Unlocks environment Vault files | Separate keys for staging/production; restrict launch rights |
+| **Source Control** | Fetches Git repositories | Read-only SCM rights; do not reuse host deploy keys |
+| **Cloud/Custom Credential** | Fetches secrets or calls APIs | Narrowest API scope; audit usage |
 
-**Không gộp quyền**: user có quyền sửa mã Git không nhất thiết được quyền launch Job Template production dùng Machine Credential có khả năng sudo. Quyền xem job output cũng cần được phân theo nhóm vì metadata host và lỗi module có thể chứa thông tin nhạy cảm.
+**Do not conflate permissions**: a user who can edit Git code should not automatically have permission to launch a production Job Template using a sudo-capable Machine Credential. Job output viewing permissions must also be scoped by team because host metadata and module errors can contain sensitive details.
 
-Job template nên chọn đúng inventory, Execution Environment và các credential cần thiết; khi chạy production phải có bước kiểm tra phạm vi, phê duyệt và cơ chế audit phù hợp.
+Job templates should specify the exact inventory, Execution Environment, and required credentials; production runs must enforce scope checks, approvals, and appropriate auditing.
 
-## 14. Quản lý quyền file, thời gian sống và đường truyền
+## 14. Managing File Permissions, Lifetimes, and Transit
 
-Secret có nhiều điểm tiếp xúc trong vòng đời:
+Secrets have multiple exposure points throughout their lifecycle:
 
-| Giai đoạn | Rủi ro | Cách giảm thiểu |
+| Stage | Risk | Mitigation |
 | --- | --- | --- |
-| Tạo key | Key yếu hoặc key được sao lưu không kiểm soát | Thuật toán/policy được phê duyệt, passphrase và nơi lưu đúng |
-| Lưu lâu dài | File bị copy vào Git hoặc backup | Secret manager, Vault, ACL và mã hóa backup |
-| Cấp cho runner | Identity job có quyền quá rộng | Workload identity, thời hạn và quyền theo môi trường |
-| Kết nối | SSH host giả mạo hoặc bị MITM | Xác minh host key, TLS và route đáng tin |
-| Giải mã | Secret xuất hiện trong temp/memory | File tạm có quyền hạn chế, dọn sau job, không ghi log |
-| Chạy tác vụ | Secret trong lệnh, env, diff hoặc stdout | Module/credential interface phù hợp, `no_log` khi cần |
-| Ghi lên host | File plaintext bị đọc bởi user khác | Owner/mode/ACL, runtime identity, encrypted storage khi thích hợp |
-| Lưu bằng chứng | Artifact chứa secret hoặc hostvars | Rà soát, RBAC, retention, không lưu raw secret |
-| Thu hồi | Khóa cũ vẫn còn được tin | Xóa `authorized_keys`/quyền, rotate password và xác nhận chấm dứt quyền |
+| Key generation | Weak key or uncontrolled backups | Approved algorithms/policies, passphrase, proper storage |
+| Long-term storage | File copied into Git or backups | Secret manager, Vault, ACLs, and encrypted backups |
+| Runner provisioning | Job identity overly broad | Workload identity, short lifetime, environment-scoped rights |
+| Connection | Spoofed SSH host or MITM | Host key verification, TLS, trusted routing |
+| Decryption | Secret in temp files/memory | Restricted temp files, post-job cleanup, no logging |
+| Task execution | Secret in commands, env, diff, or stdout | Proper module/credential interfaces, `no_log` where needed |
+| Writing to host | Plaintext file read by other users | Owner/mode/ACLs, runtime identity, encrypted storage if appropriate |
+| Evidence storage | Artifacts contain secrets or hostvars | Review, RBAC, retention, do not store raw secrets |
+| Revocation | Old keys still trusted | Remove from `authorized_keys`/permissions, rotate passwords, verify termination |
 
-**Chuyển secret qua connection được mã hóa** không tự giải quyết mọi rủi ro. SSH/TLS bảo vệ dữ liệu trên đường truyền trong phạm vi cấu hình đúng, nhưng không bảo vệ secret khỏi controller đã bị chiếm quyền hoặc file plaintext đặt sai mode trên host đích.
+**Sending secrets over an encrypted connection** does not solve every risk. SSH/TLS protects data in transit when configured properly, but does not protect a secret from a compromised controller or a plaintext file written with the wrong permissions on the target host.
 
-## 15. Xoay vòng và thu hồi từng loại credential
+## 15. Rotating and Revoking Each Credential Type
 
-### 15.1. SSH key
+### 15.1. SSH keys
 
-Một quy trình xoay key hạn chế gián đoạn:
+A key rotation workflow minimizing disruption:
 
-1. Tạo identity mới theo chính sách, lưu private key ở kho an toàn.
-2. Đưa public key mới vào tài khoản đích qua quy trình được phép, giữ khóa cũ hoạt động ngắn hạn.
-3. Kiểm tra đăng nhập Ansible bằng identity mới trên host thử nghiệm.
-4. Cập nhật CI/AWX Machine Credential và thử job.
-5. Thu hồi public key cũ khỏi `authorized_keys` hoặc hệ thống SSH certificate/identity.
-6. Kiểm tra key cũ không còn được chấp nhận; xóa bản sao và cập nhật audit theo chính sách.
+1. Generate a new identity per policy and store the private key in a secure vault.
+2. Deploy the new public key to target accounts via an approved process, keeping the old key active briefly.
+3. Test Ansible login with the new identity on a test host.
+4. Update CI/AWX Machine Credentials and run a verification job.
+5. Revoke the old public key from `authorized_keys` or the SSH certificate/identity system.
+6. Verify the old key is rejected; delete copies and update audit records per policy.
 
-Không xóa khóa cũ trước khi xác minh khóa mới, tránh khóa chính bạn khỏi các host. Với nhiều máy, triển khai theo từng đợt có kênh truy cập cứu hộ.
+Never delete the old key before verifying the new key, to avoid locking yourself out of hosts. Across many machines, roll out in batches while keeping a break-glass recovery channel.
 
-### 15.2. Become password/quyền sudo
+### 15.2. Become password / sudo permissions
 
-Khi đổi mật khẩu sudo hoặc chính sách sudoers:
+When changing sudo passwords or sudoers policies:
 
-- Đồng bộ trước nguồn credential mới và thời điểm hiệu lực.
-- Kiểm tra kết nối SSH riêng với thao tác nâng quyền.
-- Xác nhận user automation có quyền thực hiện đúng những task đã được phê duyệt.
-- Không nhầm đổi mật khẩu tài khoản với thay đổi `sudoers` hoặc khả năng dùng NOPASSWD.
-- Rà soát audit và giới hạn phạm vi host khi quyền sudo thay đổi.
+- Synchronize the new credential source and effective time beforehand.
+- Test SSH login separately from privilege escalation.
+- Confirm the automation user can still run the exact approved tasks.
+- Do not confuse changing an account password with changing `sudoers` or `NOPASSWD` rules.
+- Review audits and host scope limits whenever sudo privileges change.
 
-Khi phát hiện SSH key bị lộ, nếu tài khoản đó có sudo passwordless phạm vi rộng thì sự cố có thể đã vượt qua lớp SSH. Cần đánh giá lại cả đường nâng quyền và các credential khác có thể truy cập được sau khi đăng nhập.
+When an SSH key is exposed, if that account has broad passwordless sudo, the breach may already have bypassed the SSH layer. Re-evaluate both privilege escalation paths and any other credentials reachable after login.
 
 ### 15.3. Vault password
 
-Khi cần thay khóa bảo vệ file Vault, Ansible hỗ trợ thao tác **rekey**. Ví dụ dạng lệnh tương tác:
+When changing the key protecting a Vault file, Ansible supports **rekey**. Example interactive command:
 
 ```bash
 ansible-vault rekey \
@@ -749,98 +749,98 @@ ansible-vault rekey \
   inventories/staging/group_vars/all/vault.yml
 ```
 
-Lệnh sẽ yêu cầu **khóa cũ và khóa mới** phù hợp với cách gọi. Sau rekey cần kiểm tra có thể giải mã bằng khóa mới, cập nhật secret store/CI/AWX, đồng bộ lịch chuyển đổi và thu hồi khóa cũ khi các file được chuyển hết.
+The command prompts for **the old and new keys** according to the invocation flags. After rekeying, verify decryption with the new key, update the secret store/CI/AWX, coordinate cutover timing, and retire the old key once all files are migrated.
 
-**Rekey Vault không thay mật khẩu của dịch vụ nằm bên trong.** Nếu file Vault chứa API token đã bị lộ, phải **rotate token ở hệ thống cấp token**, cập nhật giá trị trong Vault và kiểm tra token cũ đã bị thu hồi. Thay Vault password một mình không vô hiệu hóa token cũ.
+**Rekeying Vault does not change service passwords stored inside.** If a Vault file holds an exposed API token, you must **rotate the token in the issuing system**, update the value in Vault, and confirm the old token is revoked. Changing the Vault password alone does not invalidate old tokens.
 
-Nên lập danh sách file thuộc từng Vault ID và owner, tránh sót file cũ dùng khóa đã thu hồi. Nếu nhiều phiên bản repository vẫn chứa file được mã hóa bằng khóa cũ, chính sách lưu bản cũ và quản lý key phải được xem xét riêng.
+Maintain an inventory of files per Vault ID and owner so no old files remain encrypted with a retired key. If past repository revisions still hold files encrypted with the old key, evaluate archival and key management policies separately.
 
-## 16. Mô hình tấn công thường gặp và cách phòng tránh
+## 16. Common Attack Patterns and Defenses
 
-| Tình huống | Hậu quả | Biện pháp |
+| Scenario | Consequence | Mitigation |
 | --- | --- | --- |
-| Commit SSH private key vào Git | Key có thể bị clone và dùng để đăng nhập | Thu hồi key, phát hành key mới, xử lý lịch sử/backup |
-| SSH host key checking bị tắt | Rủi ro kết nối nhầm host, MITM | Xác thực fingerprint, bật checking |
-| Một Machine Credential được dùng cho mọi môi trường | Phạm vi ảnh hưởng lớn khi lộ | Credential riêng theo môi trường/vai trò |
-| `NOPASSWD: ALL` cho tài khoản deploy trên nhiều host | Lộ SSH key có thể kéo theo quyền root | Chính sách đặc quyền tối thiểu và giám sát |
-| Lưu become password rõ trong inventory | Lộ qua Git, file share, CI | Vault, prompt hoặc credential store |
-| Vault password nằm trong repo cạnh file Vault | Mã hóa không còn ý nghĩa bảo vệ | Tách khóa sang secret store có RBAC |
-| Chạy `--diff` cho template có token | Token xuất hiện trong log/artifact | `no_log`, không ghi diff nội dung nhạy cảm |
-| `debug: var=hostvars` | In biến/secret ngoài ý muốn | Chỉ in metadata không nhạy cảm cần thiết |
-| Secret truyền qua `-e password=...` | Lộ qua CLI và lịch sử | Prompt/secret manager/Vault |
-| Dùng cùng Vault key cho dev và production | Lộ dev có thể giải mã prod | Tách khóa và quyền theo môi trường |
-| Runner giữ file/agent socket sau job | Job khác có thể dùng lại credential | Ephemeral runner, cleanup, cô lập workload |
-| Chỉ đổi Vault password sau khi API token lộ | Token cũ vẫn dùng được | Thu hồi token tại hệ thống nguồn, cập nhật Vault |
+| Committing SSH private key to Git | Key can be cloned and used to log in | Revoke key, issue new key, clean history/backups |
+| SSH host key checking disabled | Risk of connecting to wrong host, MITM | Verify fingerprint, enable checking |
+| One Machine Credential shared across all environments | Wide blast radius upon leak | Separate credentials per environment/role |
+| `NOPASSWD: ALL` for deploy account across many hosts | SSH key leak can lead to root access | Least-privilege policy and monitoring |
+| Plaintext become password stored in inventory | Leaked via Git, file shares, CI | Vault, prompt, or credential store |
+| Vault password committed beside Vault file in repo | Encryption offers no protection | Move key to an RBAC-protected secret store |
+| Running `--diff` on templates containing tokens | Token appears in logs/artifacts | `no_log`, suppress diffs on sensitive content |
+| `debug: var=hostvars` | Unintended variable/secret output | Print only required non-sensitive metadata |
+| Passing secrets via `-e password=...` | Exposed via CLI and history | Prompt/secret manager/Vault |
+| Same Vault key used for dev and production | Dev compromise can decrypt prod | Separate keys and access by environment |
+| Runner keeps files/agent sockets after jobs | Later jobs can reuse credentials | Ephemeral runners, cleanup, workload isolation |
+| Changing only Vault password after API token leak | Old token remains valid | Revoke token at source system, update Vault |
 
-### Khi nghi ngờ credential đã bị lộ
+### When a credential compromise is suspected
 
-1. **Khoanh vùng** loại credential, hệ thống và môi trường chịu ảnh hưởng.
-2. **Ngăn tiếp tục sử dụng** theo quy trình xử lý sự cố, có thể tạm dừng job hoặc thu hồi quyền.
-3. **Rotate/revoke ở nguồn thực**: SSH key, sudo credential, Vault password và token ứng dụng theo đúng quan hệ.
-4. **Rà soát log và phạm vi**: CI artifacts, repository history, SSH/sudo audit, AWX job events và bản sao backup.
-5. **Kiểm tra hệ thống đích** để xác định đã có truy cập trái phép hoặc thay đổi ngoài mong đợi hay chưa.
-6. **Khôi phục vận hành** với credential mới, test trên phạm vi nhỏ rồi triển khai rộng.
-7. **Lưu bằng chứng sự cố và cải thiện kiểm soát** để tránh tái diễn, không phát tán lại plaintext secret trong báo cáo.
+1. **Scope** the affected credential types, systems, and environments.
+2. **Halt further use** per incident response procedures, such as pausing jobs or revoking access.
+3. **Rotate/revoke at the actual source**: SSH keys, sudo credentials, Vault passwords, and application tokens as appropriate.
+4. **Audit logs and exposure**: CI artifacts, repository history, SSH/sudo audits, AWX job events, and backups.
+5. **Inspect target systems** to determine whether unauthorized access or unexpected changes occurred.
+6. **Restore operations** with new credentials, test on a small scope, and roll out gradually.
+7. **Preserve incident evidence and tighten controls** to prevent recurrence, without re-exposing plaintext secrets in reports.
 
-Nếu một khóa đã nằm trong lịch sử Git, đừng chỉ xóa dòng đó ở commit hiện tại rồi coi secret không còn lộ. **Thu hồi và thay khóa** là bước ưu tiên; việc viết lại lịch sử, dọn cache và bản sao cần phối hợp với các chủ sở hữu hệ thống.
+If a key entered Git history, do not merely delete that line in the current commit and assume the secret is safe. **Revoking and replacing the key** is the priority; rewriting history, purging caches, and cleaning copies require coordination with system owners.
 
-## 17. Checklist trước khi chạy Ansible trên nhiều máy
+## 17. Pre-Run Checklist for Multi-Host Ansible Jobs
 
-Trước một job staging hoặc production, xác nhận:
+Before a staging or production job, confirm:
 
-1. **Inventory/phạm vi:** `--list-hosts` và `--limit` chọn đúng host; không ghép nhầm dev/prod.
-2. **Danh tính SSH:** key/tài khoản riêng cho môi trường, có owner, quyền lưu an toàn.
-3. **Host trust:** fingerprint SSH đã được kiểm chứng, host key checking bật, không chấp nhận host mới tùy tiện.
-4. **Quyền become:** chỉ bật trên task cần thiết; account có quyền sudo phù hợp, không phải root toàn diện nếu không cần.
-5. **Vault:** file mã hóa đúng môi trường, key không nằm cùng repo hoặc artifact, Vault ID được đặt đúng.
-6. **Dependency:** Ansible Core, roles, collections và inventory vars đã được kiểm tra phiên bản/nguồn.
-7. **Tác vụ nhạy cảm:** không `debug` secret, không truyền password qua `-e`, cấu hình `no_log` phù hợp.
-8. **Diff/log:** xem `--check` trong phạm vi hỗ trợ; chỉ bật `--diff` khi chắc chắn không lộ secret.
-9. **Quyền file đích:** file secret có owner/group/mode/ACL phù hợp; tránh để lộ trong backup không kiểm soát.
-10. **Runner/controller:** identity của job ngắn hạn, không chia sẻ SSH agent socket hoặc file tạm với tác vụ không tin cậy.
-11. **Hậu kiểm:** xác nhận quyền truy cập, service/health và kết quả thực tế; không chỉ dựa vào task `ok`.
-12. **Recovery:** có đường truy cập cứu hộ, lịch xoay key và phương án thu hồi khi job thất bại hoặc bị lộ.
+1. **Inventory/scope:** `--list-hosts` and `--limit` select the intended hosts; dev and prod are not mixed.
+2. **SSH identity:** environment-specific key/account with an assigned owner and secure storage permissions.
+3. **Host trust:** SSH fingerprints verified, host key checking enabled, no blind acceptance of new hosts.
+4. **Become permissions:** enabled only on required tasks; account has scoped sudo privileges, not blanket root if unneeded.
+5. **Vault:** file encrypted for the right environment, key stored outside the repo/artifacts, correct Vault ID configured.
+6. **Dependencies:** Ansible Core, roles, collections, and inventory vars checked for version and provenance.
+7. **Sensitive tasks:** no `debug` on secrets, no passwords passed via `-e`, proper `no_log` configuration.
+8. **Diff/logs:** use `--check` within its limits; enable `--diff` only when guaranteed not to expose secrets.
+9. **Target file permissions:** secret files have proper owner/group/mode/ACLs; avoid exposure in uncontrolled backups.
+10. **Runner/controller:** short-lived job identity; never share SSH agent sockets or temp files with untrusted tasks.
+11. **Post-checks:** verify access permissions, service health, and actual state; do not rely solely on `ok` status.
+12. **Recovery:** break-glass access path, key rotation schedule, and revocation plan ready if the job fails or leaks.
 
-Đây là checklist giảm rủi ro, **không phải cam kết** rằng chạy check mode đã loại bỏ hoàn toàn tác động hoặc mọi credential đã được bảo vệ tuyệt đối.
+This checklist reduces risk; it is **not a guarantee** that running check mode eliminates all impact or that credentials are completely invulnerable.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-**Bài 1 — Phân biệt bí mật.** Liệt kê ba credential SSH private key, sudo/become password và Vault password. Với từng loại, xác định nơi dùng, ai được cấp, secret nào nó có thể mở và cách thu hồi.
+**Exercise 1 — Distinguishing secrets.** List the three credentials: SSH private key, sudo/become password, and Vault password. For each, identify where it is used, who receives it, what secrets it unlocks, and how it is revoked.
 
-**Bài 2 — SSH identity an toàn.** Trên VM Linux lab được cấp quyền, tạo cặp key riêng có passphrase, đặt quyền file và cấu hình tài khoản automation. Xác minh host fingerprint qua kênh đáng tin, rồi chạy `ansible.builtin.ping`. Không commit private key.
+**Exercise 2 — Secure SSH identity.** On an authorized Linux lab VM, generate a dedicated key pair with a passphrase, set file permissions, and configure the automation account. Verify the host fingerprint over a trusted channel, then run `ansible.builtin.ping`. Do not commit the private key.
 
-**Bài 3 — Become theo task.** Viết playbook có task `ping` không nâng quyền, task `file` tạo thư mục ở `/etc` với `become: true`. Quan sát kết quả nếu tài khoản không có sudo và giải thích vì sao kết nối SSH thành công chưa đủ.
+**Exercise 3 — Task-level become.** Write a playbook with an unprivileged `ping` task and a `file` task creating a directory in `/etc` with `become: true`. Observe the result if the account lacks sudo and explain why SSH login success alone is insufficient.
 
-**Bài 4 — Ba kiểu prompt.** Giải thích chức năng `--ask-pass`, `--ask-become-pass` và `--vault-id staging@prompt`. Với một VM lab, thử cấp đúng hai/ba lớp credential theo thiết kế mà không truyền secret trên command line.
+**Exercise 4 — Three prompt flags.** Explain the purpose of `--ask-pass`, `--ask-become-pass`, and `--vault-id staging@prompt`. With a lab VM, supply two or three credential layers as designed without passing secrets on the command line.
 
-**Bài 5 — File Vault tách theo môi trường.** Tạo hai file Vault riêng cho staging và development với giá trị giả lập; thử giải mã bằng đúng và sai password. Nêu vì sao nhãn Vault ID không thể thay cho chính sách cấp quyền và khóa riêng.
+**Exercise 5 — Environment-separated Vault files.** Create two separate Vault files for staging and development with synthetic values; test decryption with right and wrong passwords. Explain why a Vault ID label cannot replace authorization policies and separate keys.
 
-**Bài 6 — Secret và template.** Dùng cấu trúc mục 10 để render một file JSON thử nghiệm dưới quyền root. Xác nhận file có mode `0600`, không để token giả lập xuất hiện trong output job, và chạy lại để xem trạng thái idempotence.
+**Exercise 6 — Secrets and templates.** Use the section 10 layout to render a test JSON file as root. Confirm the file has mode `0600`, ensure the synthetic token does not appear in job output, and re-run to observe idempotence.
 
-**Bài 7 — Tìm điểm rò rỉ log.** Xem một playbook có `debug: var=hostvars[inventory_hostname]` và task template chứa token. Xác định nguy cơ với `--diff`, verbosity và artifact; sửa playbook để chỉ lưu bằng chứng không nhạy cảm.
+**Exercise 7 — Finding log leaks.** Inspect a playbook containing `debug: var=hostvars[inventory_hostname]` and a token-bearing template task. Identify risks with `--diff`, verbosity, and artifacts; refactor the playbook to log only non-sensitive evidence.
 
-**Bài 8 — Kịch bản xoay vòng.** Lập kế hoạch thay SSH key, Vault password và API token cho một nhóm host staging. Với mỗi loại, xác định thứ tự cấp mới, thử nghiệm, thu hồi cũ, dọn log và cách tránh mất kết nối.
+**Exercise 8 — Rotation scenario.** Plan the rotation of an SSH key, Vault password, and API token for a staging host group. For each, specify the order of issuing new values, testing, revoking old ones, cleaning logs, and avoiding loss of connectivity.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. SSH private key, become password và Vault password có thể dùng thay nhau không? Vì sao?
-2. Vì sao `chmod 600` quan trọng nhưng chưa đủ bảo vệ private key?
-3. Lệnh `ssh-keyscan` có tự xác minh danh tính máy SSH không?
-4. `--ask-pass`, `--ask-become-pass` và `--vault-id ...@prompt` hỏi những loại secret nào?
-5. Nếu user SSH đã đăng nhập được nhưng task `become: true` thất bại, cần kiểm tra những gì?
-6. Vì sao không đặt `ansible_become_password` dạng rõ trong `group_vars`?
-7. Vault bảo vệ bí mật khi lưu ở Git nhưng có tự bảo vệ file secret được render lên host không?
-8. Vì sao bật `--diff` có thể nguy hiểm với template nhạy cảm, dù file nguồn được Vault mã hóa?
-9. Khi rekey một file Vault chứa API token bị lộ, token cũ có tự bị vô hiệu hóa không?
-10. Nếu job dùng cùng một key cho staging và production, mức ảnh hưởng của sự cố có thể tăng thế nào?
-11. Vì sao `no_log: true` không phải giải pháp cho mọi kênh rò rỉ secret?
-12. Những bằng chứng không nhạy cảm nào nên lưu để audit mà không cần xuất password hoặc private key?
+1. Can an SSH private key, become password, and Vault password be used interchangeably? Why or why not?
+2. Why is `chmod 600` necessary yet insufficient to protect a private key?
+3. Does `ssh-keyscan` by itself verify an SSH host's identity?
+4. Which types of secrets do `--ask-pass`, `--ask-become-pass`, and `--vault-id ...@prompt` prompt for?
+5. If an SSH user logs in successfully but a `become: true` task fails, what should you check?
+6. Why should plaintext `ansible_become_password` not be placed in `group_vars`?
+7. Vault protects secrets stored in Git, but does it automatically protect secret files rendered onto managed hosts?
+8. Why can enabling `--diff` be dangerous with sensitive templates, even when the source file is Vault-encrypted?
+9. When rekeying a Vault file that contains a leaked API token, is the old token automatically invalidated?
+10. If jobs share the same key for staging and production, how can an incident's impact grow?
+11. Why is `no_log: true` not a cure-all for every secret leakage channel?
+12. What non-sensitive evidence should be stored for auditing without printing passwords or private keys?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **SSH key xác thực kết nối**, **become credential nâng quyền** và **Vault password giải mã dữ liệu được bảo vệ**. Ba lớp phải có owner, phạm vi và vòng đời riêng.
-- **SSH private key phải được giữ kín**, bảo vệ bằng passphrase, quyền file/secret manager và host-key verification; không đặt khóa trong Git hoặc artifact.
-- **Become chỉ nên dùng khi cần**, với sudo/đặc quyền được kiểm soát, không mặc định chạy toàn bộ playbook dưới root.
-- **Vault chỉ bảo vệ dữ liệu được mã hóa khi lưu trữ**; plaintext trong runtime, log, diff và file trên host vẫn cần bảo vệ.
-- **Tách credential và Vault key theo môi trường**, kiểm soát runner/AWX RBAC, rà soát output trước khi lưu, và có quy trình rotate/revoke khi có sự cố.
-- **Kết hợp inventory, kiểm tra kết nối, syntax/check mode, phân quyền file và health check** để vận hành hạ tầng bằng Ansible nhất quán mà không hy sinh bảo mật.
+- **SSH keys authenticate connections**, **become credentials escalate privileges**, and **Vault passwords decrypt protected data**. All three layers require separate owners, scopes, and lifecycles.
+- **SSH private keys must remain secret**, protected by passphrases, file permissions/secret managers, and host-key verification; never place keys in Git or artifacts.
+- **Become should be used only when required**, with controlled sudo/escalation privileges—never run entire playbooks as root by default.
+- **Vault only protects encrypted data at rest**; plaintext at runtime, in logs, diffs, and host files still requires protection.
+- **Separate credentials and Vault keys by environment**, enforce runner/AWX RBAC, review outputs before retention, and maintain rotate/revoke procedures for incidents.
+- **Combine inventory scoping, connection verification, syntax/check mode, file permissions, and health checks** to operate infrastructure consistently with Ansible without sacrificing security.

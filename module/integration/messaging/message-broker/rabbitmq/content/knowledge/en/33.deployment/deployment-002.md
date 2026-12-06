@@ -1,283 +1,283 @@
-# Chọn tài nguyên CPU, bộ nhớ, đĩa và giới hạn hệ điều hành cho RabbitMQ
+# Choosing CPU, Memory, Disk, and OS Limits for RabbitMQ
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một hệ thống nhắn tin bất đồng bộ dùng RabbitMQ có thể trông đơn giản: Java hoặc Spring AMQP publish vào exchange, RabbitMQ định tuyến bằng binding/routing key tới queue, consumer nhận message và gửi acknowledgement. Nhưng khi triển khai thật, broker phải đồng thời duy trì TCP/TLS connections, Erlang processes, queue leaders, quorum replicas, write-ahead logs (WAL), message persistence, publisher confirms, consumer acknowledgements, retry/DLX và các metrics vận hành.
+An asynchronous messaging system using RabbitMQ may look simple: Java or Spring AMQP publishes to an exchange, RabbitMQ routes via bindings/routing keys to a queue, and a consumer receives the message and sends an acknowledgement. In real deployments, however, the broker must simultaneously maintain TCP/TLS connections, Erlang processes, queue leaders, quorum replicas, write-ahead logs (WAL), message persistence, publisher confirms, consumer acknowledgements, retry/DLX, and operational metrics.
 
-**Số CPU, RAM hoặc GB đĩa được cấp không thể xác định chỉ bằng tổng số message/ngày.** Hai workload đều 10 triệu message/ngày có thể cần hạ tầng rất khác nhau nếu một bên gửi đều message 300 B không lưu lâu, còn bên kia có burst 10.000 message/giây, payload 16 KiB, quorum queue ba replica và consumer có thể dừng 30 phút.
+**Provisioned CPU, RAM, or GB of disk cannot be determined solely from total messages per day.** Two workloads each processing 10 million messages/day may need vastly different infrastructure if one sends steady 300 B messages with no retention while the other has 10,000 messages/second bursts, 16 KiB payloads, three-replica quorum queues, and consumers that may pause for 30 minutes.
 
-Bài thuộc chương **Triển khai** của module RabbitMQ. Sau bài này, bạn có thể:
+This lesson belongs to the **Deployment** chapter of the RabbitMQ module. After this lesson, you will be able to:
 
-1. Xác định yêu cầu đầu vào: số queue/connection, tốc độ publish/ack, payload, retention/backlog, replication và SLO phục hồi.
-2. Chọn **CPU và mô hình phân phối tải** dựa trên benchmark, tránh hiểu nhầm nhiều CPU/nhiều node luôn tăng throughput tuyến tính.
-3. Chọn **RAM và memory watermark** để tránh OOM và để hệ điều hành đủ page cache; phân biệt memory alarm với memory limit của container.
-4. Chọn **disk capacity, IOPS và latency**, tính thêm dữ liệu quorum/stream replicas, disk headroom và chi phí compaction/recovery.
-5. Cấu hình **file descriptors (nofile)**, Erlang port limit, một số giới hạn OS/container và nhận biết tác động của network/TCP.
-6. Triển khai trên VM/systemd hoặc Kubernetes/Operator, kiểm tra cấu hình thật qua CLI/Prometheus và hiệu chỉnh dựa trên tải giống production.
+1. Define input requirements: queue/connection counts, publish/ack rates, payload sizes, retention/backlog, replication, and recovery SLOs.
+2. Select **CPU and load-distribution models** from benchmarks, avoiding the misconception that more CPUs/nodes always scale throughput linearly.
+3. Choose **RAM and memory watermarks** to prevent OOMs and leave enough OS page cache; distinguish memory alarms from container memory limits.
+4. Choose **disk capacity, IOPS, and latency**, accounting for quorum/stream replicas, disk headroom, and compaction/recovery overhead.
+5. Configure **file descriptors (nofile)**, Erlang port limits, OS/container limits, and recognize network/TCP impacts.
+6. Deploy on VM/systemd or Kubernetes/Operator, verify actual runtime settings via CLI/Prometheus, and tune under production-like load.
 
-> **Phiên bản và nguồn:** Các ngưỡng mặc định và hướng dẫn nền được đối chiếu với tài liệu RabbitMQ 4.4. Những con số trong **kịch bản sizing** chỉ để minh họa cách tính, không phải cấu hình tối ưu hoặc bảo đảm hiệu năng cho mọi hệ thống. Tải thực tế phải được đo bằng cùng loại queue, persistence, TLS, confirms, ack, replica placement và đặc tính storage của production.
+> **Version and source note:** Default thresholds and baseline guidance are cross-checked against RabbitMQ 4.4 documentation. Numbers in the **sizing scenarios** only illustrate calculation methods, not optimal configs or performance guarantees for every system. Real load must be measured using the exact queue types, persistence, TLS, confirms, acks, replica placement, and storage characteristics of production.
 
-## 1. Bắt đầu từ workload, không bắt đầu từ cấu hình máy
+## 1. Start from the Workload, Not the Machine Specs
 
-Trước khi mua VM, cấp Kubernetes resources hoặc chọn volume, lập hồ sơ yêu cầu:
+Before purchasing VMs, allocating Kubernetes resources, or selecting volumes, profile the requirements:
 
-| Thông số | Câu hỏi phải trả lời | Vì sao ảnh hưởng sizing? |
+| Parameter | Questions to Answer | Why It Affects Sizing |
 | --- | --- | --- |
-| **Arrival rate** | Trung bình, p95, peak message/giây; burst kéo dài bao lâu? | CPU, network, lưu trữ và backlog tăng theo lượng ghi thực |
-| **Payload** | Kích thước body p50/p95/p99, headers, persistence? | Byte lưu trữ, network, TLS CPU và disk I/O khác nhau |
-| **Routing fan-out** | Một event được copy vào bao nhiêu queue? | 1 event có thể tạo 1, 3 hoặc 10 queue-message insertions |
-| **Queue/stream type** | Classic queue, quorum queue hay stream? | Dữ liệu/log/replica và đường ghi có yêu cầu RAM, CPU, disk khác nhau |
-| **Replica placement** | Có bao nhiêu replica cho từng quorum queue/stream? | Một ghi có thể kéo theo nhiều node và nhiều disk |
-| **Retention/backlog** | Consumer có thể dừng bao lâu; cần giữ message bao lâu? | Dung lượng đĩa, thời gian catch-up, không chỉ tốc độ đến |
-| **Consumers** | Successful ack/s, prefetch, concurrency, p95 DB/API latency? | Quyết định queue tăng hay giảm |
-| **Connections** | Bao nhiêu publisher/consumer/IoT clients đồng thời, TLS? | FD, TCP buffers, RAM và scheduler/process overhead |
-| **Topology** | Bao nhiêu vhosts, queues, bindings, consumers, dynamic queues? | Metadata memory, process scheduling, file handles và churn |
-| **SLO** | P95 publish confirm, processing lag, RPO/RTO và thời gian failover? | Buộc giữ dư năng lực khi một node/consumer chết |
-| **Growth** | Tăng tải 6–12 tháng, batch/replay từ outbox hoặc DLQ? | Quyết định reserve thay vì chỉ đủ cho tải hôm nay |
+| **Arrival rate** | Average, p95, peak messages/second; how long do bursts last? | CPU, network, storage, and backlog grow with actual write volume |
+| **Payload** | p50/p95/p99 body size, headers, persistence? | Storage bytes, network, TLS CPU, and disk I/O vary |
+| **Routing fan-out** | How many queues receive a copy of one event? | 1 event may trigger 1, 3, or 10 queue-message insertions |
+| **Queue/stream type** | Classic queue, quorum queue, or stream? | Data/log/replicas and write paths have different RAM, CPU, disk needs |
+| **Replica placement** | How many replicas per quorum queue/stream? | A single write may involve multiple nodes and disks |
+| **Retention/backlog** | How long can consumers be down; how long must messages be kept? | Disk capacity and catch-up time, not just arrival rate |
+| **Consumers** | Successful acks/s, prefetch, concurrency, p95 DB/API latency? | Determines whether queues grow or drain |
+| **Connections** | Concurrent publisher/consumer/IoT clients, TLS? | FDs, TCP buffers, RAM, and scheduler/process overhead |
+| **Topology** | Number of vhosts, queues, bindings, consumers, dynamic queues? | Metadata memory, process scheduling, file handles, and churn |
+| **SLO** | P95 publish confirm, processing lag, RPO/RTO, and failover time? | Forces headroom for when a node/consumer dies |
+| **Growth** | 6–12 month traffic growth, outbox or DLQ batch/replays? | Drives reserve capacity rather than sizing only for today's load |
 
-Ví dụ hồ sơ:
+Example profile:
 
 ```text
 Service: orders-event-ingestion
-Peak accepted to queue: 2.000 message/s
+Peak accepted to queue: 2,000 messages/s
 P95 payload: 4 KiB
-Destination: một quorum queue có 3 replicas
-Backlog khi consumer dừng: tối đa 30 phút
-Nhiều queue khác dùng chung broker: có
-Client connections toàn cluster: khoảng 1.500
-Mục tiêu: vẫn phục vụ nếu một node mất và đủ chỗ để replay
+Destination: one quorum queue with 3 replicas
+Backlog during consumer outage: up to 30 minutes
+Other queues sharing the broker: yes
+Cluster-wide client connections: ~1,500
+Goal: keep serving if one node fails and hold enough space for replay
 ```
 
-**Phạm vi phải nhất quán:** `publish_rate` của exchange không luôn bằng `ingress_rate` của từng queue. Nếu một event match ba bindings, mỗi queue có lượt ghi riêng; memory/disk phải dự toán theo queue và replica, không theo event đầu nguồn một cách máy móc.
+**Keep scope consistent:** exchange `publish_rate` does not always equal each queue's `ingress_rate`. If one event matches three bindings, each queue performs its own write; memory/disk must be estimated per queue and per replica, not mechanically from upstream events.
 
-### 1.1. Xác định bốn “ngân sách” riêng
+### 1.1. Define Four Separate "Budgets"
 
-- **CPU budget:** đủ xử lý protocol, routing, TLS, queue operations, Raft consensus, timers, metrics.
-- **Memory budget:** đủ Erlang VM/processes, connections, queues/WAL, nhưng không đẩy OS/container vào OOM.
-- **Storage budget:** đủ dữ liệu hiện có, backlog/retention, indexes/WAL/compaction, replica recovery và *free-space reserve*.
-- **OS resource budget:** đủ open files/sockets, Erlang ports/processes, network bandwidth và những giới hạn container/cgroup.
+- **CPU budget:** sufficient for protocol handling, routing, TLS, queue operations, Raft consensus, timers, and metrics.
+- **Memory budget:** sufficient for Erlang VM/processes, connections, queues/WAL without pushing the OS/container into OOM.
+- **Storage budget:** sufficient for existing data, backlog/retention, indexes/WAL/compaction, replica recovery, and *free-space reserve*.
+- **OS resource budget:** sufficient for open files/sockets, Erlang ports/processes, network bandwidth, and container/cgroup limits.
 
-Không dùng disk lớn để bù cho CPU thiếu, hoặc thêm RAM để che lỗi consumer chậm. Capacity plan tốt xác định **nút cổ chai thật**.
+Do not use a large disk to compensate for insufficient CPU, or add RAM to hide slow-consumer bugs. Good capacity planning identifies the **true bottleneck**.
 
-## 2. Các mốc production ban đầu và cách hiểu đúng
+## 2. Initial Production Baselines and How to Interpret Them
 
-Tài liệu RabbitMQ Production Deployment Guidelines đưa **mức tối thiểu tham khảo trên mỗi node production**:
+RabbitMQ Production Deployment Guidelines state a **reference minimum per production node**:
 
 - **4 CPU cores**;
 - **4 GiB RAM**;
-- storage có độ bền và hiệu năng phù hợp workload;
-- không colocate RabbitMQ với database hoặc dịch vụ gây tải disk/network I/O lớn.
+- storage with durability and performance suited to the workload;
+- do not colocate RabbitMQ with databases or services generating heavy disk/network I/O.
 
-Đây là **điểm khởi đầu để kiểm thử**, không phải lời khẳng định 4 vCPU/4 GiB chạy tốt mọi quorum queue/stream. Các môi trường dev/QA nhẹ có thể thấp hơn, nhưng một node CPU đơn lẻ hoặc storage cạnh tranh nặng không phù hợp định hướng production.
+This is a **starting point for testing**, not a claim that 4 vCPU/4 GiB handles every quorum queue/stream well. Lightweight dev/QA environments can be smaller, but a single-CPU node or heavily contended storage is unsuitable for production.
 
-| Hạ tầng | Mức khởi đầu minh họa | Mục tiêu | Điều phải kiểm tra trước dùng thật |
+| Infrastructure | Illustrative Starting Point | Goal | What to Verify Before Production |
 | --- | --- | --- | --- |
-| Dev/lab | 1–2 vCPU, 1–2 GiB RAM, disk thử nghiệm | Hiểu CLI, AMQP, thử cơ chế | Không đại diện throughput/HA |
-| Production tải nhẹ–vừa | **Ít nhất 4 cores, 4 GiB RAM/node** theo hướng dẫn | Có nền đủ kiểm thử | Watermark, queue counts, TLS, CPU throttling |
-| Quorum workload nhiều message | Có thể cần 4–8+ cores, 8–16+ GiB/node | WAL/replication và backlog tốt hơn | Đo Raft WAL, IOPS, p95 confirm, peak backlog |
-| Stream throughput/retention lớn | Sizing bằng tốc độ byte/s, retention và disk I/O | Lưu/đọc log ổn định | SSD/NVMe, network, segment retention, replication |
-| Nhiều client connections | Sizing RAM/FD và TCP buffers | Tránh socket exhaustion | Peak connections/node, FD, memory/process count |
+| Dev/lab | 1–2 vCPU, 1–2 GiB RAM, test disk | Learn CLI, AMQP, test mechanisms | Not representative of throughput/HA |
+| Light–moderate production | **At least 4 cores, 4 GiB RAM/node** per guidelines | Sufficient baseline for testing | Watermarks, queue counts, TLS, CPU throttling |
+| High-throughput quorum workload | May need 4–8+ cores, 8–16+ GiB/node | Better WAL/replication and backlog handling | Measure Raft WAL, IOPS, p95 confirm, peak backlog |
+| Heavy stream throughput/retention | Size by bytes/s, retention, and disk I/O | Stable log writes/reads | SSD/NVMe, network, segment retention, replication |
+| Many client connections | Size RAM/FD and TCP buffers | Avoid socket exhaustion | Peak connections/node, FD, memory/process count |
 
-Các khoảng 4–8+ và 8–16+ GiB là **gợi ý kịch bản để thử nghiệm**, không phải số liệu RabbitMQ cam kết. Cần test tải với application thực và độ dự phòng khi node down.
+Ranges like 4–8+ and 8–16+ GiB are **scenario suggestions for testing**, not RabbitMQ performance guarantees. Always load-test with the real application and reserve capacity for node-down conditions.
 
-## 3. Chọn CPU: đo work thực tế trước khi scale
+## 3. Choosing CPU: Measure Actual Work Before Scaling
 
-### 3.1. RabbitMQ dùng CPU cho những hoạt động nào?
+### 3.1. What Does RabbitMQ Use CPU For?
 
-| Hoạt động | CPU thường tiêu thụ ở đâu? |
+| Activity | Where CPU Is Typically Consumed |
 | --- | --- |
-| Chấp nhận nhiều TLS/AMQP connections | TLS handshakes, xác thực, frame encode/decode, heartbeat |
-| Exchange routing | Match routing keys/bindings, fan-out sang nhiều queue |
-| Classic queues | Queue processes, delivery, persistence/index |
+| Accepting many TLS/AMQP connections | TLS handshakes, authentication, frame encode/decode, heartbeats |
+| Exchange routing | Matching routing keys/bindings, fan-out to multiple queues |
+| Classic queues | Queue processes, delivery, persistence/indexing |
 | Quorum queues | Leader + followers, Raft coordination, log management, replication |
-| Streams | Message append, compression (nếu có), retention/index, consumers |
-| Consumer delivery/ack | Lập lịch Erlang processes, thông điệp in-flight, ack bookkeeping |
-| Metrics/management | Thu thập/serialize số liệu, đặc biệt nhiều queues/connections |
-| Connection/channel churn | Tạo và dọn processes/handles, sockets và metadata liên tục |
+| Streams | Message append, compression (if enabled), retention/index, consumers |
+| Consumer delivery/ack | Erlang process scheduling, in-flight messages, ack bookkeeping |
+| Metrics/management | Collecting/serializing stats, especially with many queues/connections |
+| Connection/channel churn | Continuously creating and cleaning up processes/handles, sockets, and metadata |
 
-Erlang runtime sử dụng scheduler threads để chạy Erlang processes trên nhiều CPU. Tuy vậy, **một queue hot hoặc một queue leader có thể trở thành nút cổ chai**: nâng node từ 4 lên 16 vCPU không có nghĩa throughput của một queue đơn lẻ tăng bốn lần.
+The Erlang runtime uses scheduler threads to run Erlang processes across multiple CPUs. However, **a single hot queue or queue leader can become a bottleneck**: upgrading a node from 4 to 16 vCPUs does not mean a single queue's throughput quadruples.
 
-### 3.2. Chỉ số cần nhìn để biết thiếu CPU hay thiếu thứ khác
+### 3.2. Metrics to Watch to Tell CPU Shortage Apart from Other Bottlenecks
 
-- CPU usage theo **từng node**, theo phút và p95; trong container xem cả **CPU throttling**.
-- Erlang scheduler utilization/run queue khi workload căng.
+- CPU usage **per node**, per minute and p95; in containers also check **CPU throttling**.
+- Erlang scheduler utilization/run queue under heavy load.
 - Publisher confirm throughput/latency; consumer delivery/ack throughput.
-- Queue leader placement và number of hot queues; số connections/channels.
-- Disk IOPS, fsync latency, disk utilization và TCP retransmits.
-- Application DB/API p95 latency và consumer successful commits/s.
+- Queue leader placement and number of hot queues; connection/channel counts.
+- Disk IOPS, fsync latency, disk utilization, and TCP retransmits.
+- Application DB/API p95 latency and consumer successful commits/s.
 
-Ví dụ:
+Example:
 
 ```text
-RabbitMQ node A: CPU 95%, confirm latency tăng
+RabbitMQ node A: CPU 95%, confirm latency rising
 RabbitMQ node B: CPU 30%, node C: CPU 25%
-Một quorum queue leader đang ở node A, còn các queue khác ít tải
+One quorum queue leader sits on node A, while other queues have light load
 
-=> Cần kiểm tra leader placement, partitioning và queue topology;
-   tăng 4 vCPU cho cả B, C có thể không giải quyết nút cổ chai ở A.
+=> Inspect leader placement, partitioning, and queue topology;
+   adding 4 vCPUs to B and C may not relieve the bottleneck on A.
 ```
 
-Ngược lại, nếu CPU chỉ 30% nhưng disk fsync p99 tăng hàng trăm ms, cần xem **storage latency**, không ưu tiên mua thêm CPU.
+Conversely, if CPU is only 30% while disk fsync p99 spikes to hundreds of ms, inspect **storage latency** rather than buying more CPU first.
 
-### 3.3. Sizing CPU thực nghiệm
+### 3.3. Empirical CPU Sizing
 
-Một phương pháp có thể tái lập:
+A repeatable method:
 
-1. Cấp một cấu hình ban đầu theo production minimum và chạy RabbitMQ đúng queue type/replicas.
-2. Chạy payload p95, TLS, publisher confirms, manual consumer acknowledgements và DB mock/realistic delay.
-3. Tăng arrival rate theo bậc có giới hạn; ghi CPU, throttling, confirm latency, ack rate, disk p99 latency.
-4. Xác định throughput **bền vững** trước khi latency hoặc alarms tăng mạnh.
-5. Để dư CPU cho peak/replay/failover; chạy thêm test khi một node không phục vụ.
-6. Chỉ thêm vCPU/nodes sau khi biết nút cổ chai đang là Erlang scheduler, một queue leader, storage, network hay backend DB.
+1. Provision an initial configuration at the production minimum running RabbitMQ with exact queue types/replicas.
+2. Run p95 payloads, TLS, publisher confirms, manual consumer acknowledgements, and a mock/realistic DB delay.
+3. Step up arrival rate in bounded increments; record CPU, throttling, confirm latency, ack rate, and disk p99 latency.
+4. Identify the **sustainable** throughput before latency or alarms climb sharply.
+5. Leave CPU headroom for peaks/replays/failover; run an additional test with one node unavailable.
+6. Only add vCPUs/nodes after identifying whether the bottleneck is the Erlang scheduler, a single queue leader, storage, network, or backend DB.
 
-**Tránh CPU overcommit quá mức trên VM và CPU limit quá thấp trên Kubernetes.** Cgroup throttling có thể làm tăng tail latency, khiến broker chậm trả publisher confirms dù CPU trên máy host còn đủ.
+**Avoid excessive CPU overcommit on VMs and overly tight CPU limits on Kubernetes.** Cgroup throttling can inflate tail latency, delaying publisher confirms even when host CPU has spare capacity.
 
-### 3.4. Tăng node không thay thế thiết kế queue
+### 3.4. Adding Nodes Does Not Replace Queue Design
 
-Khi mở rộng từ ba node lên năm node:
+When scaling from three nodes to five nodes:
 
-- Số connection có thể phân tán rộng hơn.
-- Queue leaders/replicas có thêm vị trí đặt; một số workload nhiều queues có thể tăng throughput.
-- **Một queue duy nhất** không tự biến thành năm queue độc lập.
-- Cluster metadata và replication có overhead; số node tăng không kéo theo hiệu năng tuyến tính.
+- Connections can spread across more nodes.
+- Queue leaders/replicas gain more placement targets; workloads with many queues may gain throughput.
+- **A single queue** does not magically split into five independent queues.
+- Cluster metadata and replication add overhead; more nodes do not guarantee linear performance gains.
 
-Nếu một queue hot đang là giới hạn, cân nhắc sharding theo tenant/hash business key hoặc dùng stream/super stream phù hợp, đồng thời giữ thứ tự message theo key nếu nghiệp vụ yêu cầu.
+If one hot queue is the limit, consider sharding by tenant/business-key hash or using a stream/super stream while preserving per-key ordering if required by the business.
 
-## 4. Chọn RAM: watermark không phải memory hard limit
+## 4. Choosing RAM: The Watermark Is Not a Hard Memory Limit
 
-### 4.1. Cơ chế memory alarm
+### 4.1. Memory Alarm Mechanism
 
-Mặc định RabbitMQ dùng:
+By default RabbitMQ uses:
 
 ```ini
-# RabbitMQ 4.x default: khoảng 60% RAM node được runtime nhận diện
+# RabbitMQ 4.x default: roughly 60% of node RAM visible to the runtime
 vm_memory_high_watermark.relative = 0.6
 ```
 
-Khi footprint RabbitMQ vượt ngưỡng, memory alarm được kích hoạt và **publishing connections có thể bị chặn trên toàn cluster**. Khi bộ nhớ giảm xuống ngưỡng an toàn, broker có thể bỏ alarm. Mức này **không phải hard cap**: Erlang VM vẫn có thể dùng thêm RAM; nếu hết RAM/cgroup limit, OS có thể kết thúc process.
+When RabbitMQ's footprint crosses the threshold, a memory alarm triggers and **publishing connections can be blocked cluster-wide**. Once memory drops below the safe threshold, the broker clears the alarm. This threshold is **not a hard cap**: the Erlang VM can still allocate more RAM; if physical RAM/cgroup limits are exhausted, the OS may terminate the process.
 
-Không xem câu “node có 8 GiB” là “RabbitMQ dùng được toàn bộ 8 GiB”:
+Do not read "the node has 8 GiB" as "RabbitMQ can use all 8 GiB":
 
 ```text
 VM/node RAM           : 8 GiB
-RabbitMQ watermark    : 0,6 × 8 = 4,8 GiB
-Phần dành cho OS/cache: khoảng 3,2 GiB trong mô hình đơn giản
+RabbitMQ watermark    : 0.6 × 8 = 4.8 GiB
+Reserved for OS/cache : ~3.2 GiB in a simple model
 
-Memory alarm phát tại khoảng 4,8 GiB RabbitMQ footprint;
-không phải đến khi VM dùng đủ 8 GiB mới bắt đầu bảo vệ.
+Memory alarm triggers at ~4.8 GiB RabbitMQ footprint;
+it does not wait until the VM hits all 8 GiB before protecting itself.
 ```
 
-Tài liệu hướng dẫn khoảng `vm_memory_high_watermark.relative = 0.4–0.7` với VM production, và cảnh báo cẩn trọng trên `0.7` vì cần RAM cho OS/filesystem cache. **Không hạ/tăng ngưỡng chỉ để làm biến mất alarm**; phải kiểm tra áp lực backlog, connections, binaries, quorum WAL và available memory thật.
+Docs recommend `vm_memory_high_watermark.relative = 0.4–0.7` for production VMs and warn to be cautious above `0.7` because RAM is needed for OS/filesystem cache. **Do not raise/lower the threshold merely to silence alarms**; examine backlog pressure, connections, binaries, quorum WAL, and actual available memory.
 
-### 4.2. Container/Kubernetes: ưu tiên absolute watermark
+### 4.2. Containers/Kubernetes: Prefer an Absolute Watermark
 
-Trong container, RabbitMQ có thể không luôn phát hiện chính xác cgroup memory limit. Vì vậy thường nên đặt **absolute memory watermark**, hoặc sử dụng RabbitMQ Cluster Operator để Operator cấu hình phù hợp:
+Inside containers, RabbitMQ may not always detect the exact cgroup memory limit. Therefore, it is usually better to set an **absolute memory watermark**, or use the RabbitMQ Cluster Operator so it configures an appropriate value:
 
 ```ini
-# Ví dụ pod/VM có 8 GiB RAM dành riêng cho RabbitMQ.
-# Đây là ví dụ sizing, không phải giá trị tự động an toàn.
+# Example pod/VM with 8 GiB RAM dedicated to RabbitMQ.
+# This is a sizing example, not an automatically safe value.
 vm_memory_high_watermark.absolute = 4Gi
 ```
 
-Điểm cần cân nhắc khi đặt 4Gi:
+Considerations when setting `4Gi`:
 
-- Headroom cho Erlang allocator, kernel/socket buffers, OS filesystem page cache.
-- Cgroup limit và `OOMKilled` của container; cả page cache có thể ảnh hưởng container memory usage.
-- Quorum/stream WAL/segments và load tăng trong lúc catch-up.
-- Runtime có thể dùng **nhiều hơn** watermark, vì đây là cơ chế flow control chứ không giới hạn OS.
-- Nếu dùng Operator, kiểm tra cấu hình nó tự sinh trước khi ghi đè; tránh song song hai nguồn cấu hình xung đột.
+- Headroom for the Erlang allocator, kernel/socket buffers, and OS filesystem page cache.
+- Cgroup limits and container `OOMKilled`; page cache can also count toward container memory usage.
+- Quorum/stream WAL/segments and load spikes during catch-up.
+- The runtime can consume **more** than the watermark because it is a flow-control mechanism, not an OS cap.
+- If using the Operator, inspect what it generates before overriding; avoid two conflicting config sources.
 
-Ví dụ cấu hình **không nên làm**:
+Example of what **not** to do:
 
 ```ini
-# Pod memory limit chỉ 4Gi nhưng watermark cũng 4Gi.
-# RabbitMQ có thể OOM trước/sau khi alarm kịp phát huy tác dụng.
+# Pod memory limit is only 4Gi yet watermark is also 4Gi.
+# RabbitMQ may OOM before/after the alarm can take effect.
 vm_memory_high_watermark.absolute = 4Gi
 ```
 
-Nếu pod giới hạn 4Gi, phải chọn watermark thấp hơn **với khoảng trống được đo** thay vì đặt bằng hard limit.
+If a pod is capped at 4Gi, choose a lower watermark **with measured headroom** instead of setting it equal to the hard limit.
 
-### 4.3. Những thành phần ăn RAM
+### 4.3. What Consumes RAM
 
-| Thành phần | Lý do sử dụng bộ nhớ |
+| Component | Why It Uses Memory |
 | --- | --- |
-| Erlang VM và process heap | Queue processes, consumers, timers, internal state |
+| Erlang VM and process heaps | Queue processes, consumers, timers, internal state |
 | Connections/channels | TCP buffers, protocol state, heartbeats, security/TLS |
-| Message binaries và in-flight deliveries | Payload, unacked messages, consumer prefetch |
-| Queue metadata/topology | Queue, exchange, binding, policy, tracking state |
-| Quorum queue Raft/WAL | Log entries đang được gom/ghi xuống đĩa, replication state |
-| Streams | Buffers, index/cache, delivery state và OS page cache |
-| Metrics/management | Thống kê số lượng lớn object, charts và endpoint response |
+| Message binaries and in-flight deliveries | Payloads, unacked messages, consumer prefetch |
+| Queue metadata/topology | Queues, exchanges, bindings, policies, tracking state |
+| Quorum queue Raft/WAL | Log entries buffered/flushed to disk, replication state |
+| Streams | Buffers, index/cache, delivery state, and OS page cache |
+| Metrics/management | Stats across large object counts, charts, and endpoint responses |
 
-Không lấy `messages_ready × average_body_bytes` làm chính xác RAM của broker. Nhiều durable messages nằm trên đĩa, nhưng bộ nhớ vẫn tăng vì metadata, queue/consumer state và log buffers.
+Do not treat `messages_ready × average_body_bytes` as exact broker RAM. Many durable messages live on disk, yet memory still grows due to metadata, queue/consumer state, and log buffers.
 
-### 4.4. Lưu ý riêng quorum queue WAL
+### 4.4. Specific Note on Quorum Queue WAL
 
-Quorum queues ghi qua Raft log/WAL. Một số tham số như:
+Quorum queues write through a Raft log/WAL. Parameters such as:
 
 ```ini
-# Chỉ điều chỉnh sau benchmark và theo đúng phiên bản RabbitMQ.
-# Ví dụ giảm ngưỡng WAL, không phải tuning mặc định production:
+# Adjust only after benchmarking and for your exact RabbitMQ version.
+# Example lowering WAL threshold, not a default production tuning:
 # raft.wal_max_size_bytes = 64000000
 ```
 
-có thể tác động cả memory và disk/flush frequency. Tài liệu RabbitMQ 4.4 nhấn mạnh **cấp ít nhất khoảng ba lần kích thước giới hạn WAL hiệu lực cho memory node**, nhiều hơn cho throughput cao (bốn lần là điểm thử tham khảo). Điều này **không** có nghĩa mỗi queue riêng có thêm từng ấy RAM hay tự chọn WAL size rồi nhân với số queue.
+can affect both memory and disk/flush frequency. RabbitMQ 4.4 docs emphasize **provisioning at least roughly three times the effective WAL size limit for node memory**, and more for high throughput (four times is a reference test point). This does **not** mean each individual queue gets that much RAM or that you pick a WAL size and multiply by queue count.
 
-Trong production ưu tiên đo `memory_breakdown`, WAL metrics, allocator/RSS và performance trước khi thay giá trị. Không tự giảm WAL limit như biện pháp sửa mọi memory alarm.
+In production, inspect `memory_breakdown`, WAL metrics, allocator/RSS, and performance before changing defaults. Do not blindly shrink the WAL limit as a fix for every memory alarm.
 
-## 5. Chọn đĩa: capacity và hiệu năng I/O là hai bài toán
+## 5. Choosing Disk: Capacity and I/O Performance Are Two Separate Problems
 
-### 5.1. Không dùng storage tạm cho dữ liệu quan trọng
+### 5.1. Never Use Ephemeral Storage for Critical Data
 
-Quorum queues và streams dựa trên dữ liệu bền vững. Node mất volume sau restart có thể phải đồng bộ lại toàn bộ replica; trong trường hợp xấu có thể mất khả năng khôi phục quorum hoặc làm quá tải network/leader.
+Quorum queues and streams rely on persistent data. A node losing its volume on restart may have to resync the entire replica; in the worst case it can lose the ability to restore quorum or overload the network/leader.
 
-**Nguyên tắc thiết kế:**
+**Design rules:**
 
-- Dùng **persistent volumes** với đặc tính fsync và durability đáng tin.
-- Ưu tiên **SSD/NVMe** có latency ổn định, đặc biệt với quorum queues/streams.
-- Mỗi RabbitMQ node có **data directory của riêng mình**; **không chia sẻ** cùng thư mục Mnesia/quorum/stream data cho nhiều node, dù filesystem dùng chung hỗ trợ POSIX.
-- Tránh đặt RabbitMQ data directory trên distributed filesystem/NFS có semantics fsync/latency không phù hợp, trừ khi đã kiểm chứng với backend cụ thể.
-- Quản lý mount/PVC cùng định danh node ổn định, khôi phục node/cụm theo runbook; không biến RabbitMQ stateful broker thành pod ephemeral tùy tiện.
-- Snapshot/backup chiến lược riêng; một volume snapshot không tự thay thế high availability hoặc backup được kiểm tra restore.
+- Use **persistent volumes** with reliable fsync and durability semantics.
+- Prefer **SSD/NVMe** with consistent latency, especially for quorum queues/streams.
+- Each RabbitMQ node gets its **own data directory**; **never share** the same Mnesia/quorum/stream directory across multiple nodes, even on a POSIX-compliant shared filesystem.
+- Avoid placing RabbitMQ data directories on distributed filesystems/NFS with unsuitable fsync/latency semantics unless verified for that specific backend.
+- Manage mounts/PVCs alongside stable node identities and follow node/cluster recovery runbooks; do not treat a stateful RabbitMQ broker like an arbitrary ephemeral pod.
+- Maintain a separate snapshot/backup strategy; a volume snapshot alone does not replace high availability or restore-tested backups.
 
-### 5.2. Xác định backlog tối đa
+### 5.2. Determine Maximum Backlog
 
-Giả sử queue nhận ổn định:
+Suppose a queue receives steadily:
 
 ```text
-λ = 2.000 messages/s
-Consumer down = 30 phút = 1.800 giây
-B0 = 0, RabbitMQ vẫn chấp nhận publish
+λ = 2,000 messages/s
+Consumer down = 30 minutes = 1,800 seconds
+B0 = 0, RabbitMQ still accepts publishes
 
-Backlog = λ × thời gian
-        = 2.000 × 1.800
-        = 3.600.000 messages
+Backlog = λ × duration
+        = 2,000 × 1,800
+        = 3,600,000 messages
 ```
 
-Nếu payload p95 khoảng **4 KiB** (4.096 byte), payload logic ở một queue:
+With a p95 payload of **4 KiB** (4,096 bytes), logical payload in one queue:
 
 ```text
-3.600.000 × 4.096
-    = 14.745.600.000 bytes
-    ≈ 13,73 GiB payload logic
+3,600,000 × 4,096
+    = 14,745,600,000 bytes
+    ≈ 13.73 GiB logical payload
 ```
 
-Đây mới là **body bytes của message**, chưa có headers, index, Raft WAL, segment files, compaction/reclamation, DLQ/retry queue, phần publisher outstanding hoặc OS/filesystem overhead. Với quorum queue có ba replica, mỗi replica có data/log riêng; **tổng payload tương ứng trên ba node** khoảng:
+This is only **message body bytes**, excluding headers, indexes, Raft WAL, segment files, compaction/reclamation, DLQ/retry queues, publisher outstanding buffers, or OS/filesystem overhead. For a three-replica quorum queue, each replica maintains its own data/log; **total replicated payload across three nodes** is roughly:
 
 ```text
-3 × 13,73 GiB = 41,19 GiB (payload replicated tối thiểu, xấp xỉ)
+3 × 13.73 GiB = 41.19 GiB (minimum logical replicated payload, approx.)
 
-Giả định 1 replica nằm ở mỗi node:
-    khoảng 13,73 GiB payload / node
-    + dữ liệu queue khác, WAL, metadata, compaction
+Assuming 1 replica per node:
+    ~13.73 GiB payload / node
+    + other queue data, WAL, metadata, compaction
     + free disk reserve / node
 ```
 
-**Không cấp mỗi node đúng 13,73 GiB disk**: con số trên chỉ là payload. Dung lượng đủ dùng cần tính **dung lượng đang có**, hoạt động phục hồi, retention/delayed retry/DLX và **dự phòng**.
+**Do not give each node exactly 13.73 GiB of disk**: that figure is raw payload only. Adequate capacity must include **existing data**, recovery operations, retention/delayed retry/DLX, and **headroom**.
 
-### 5.3. Dùng disk overhead đo được
+### 5.3. Use Measured Disk Overhead
 
-Một công thức planning hữu ích cho **từng node**:
+A useful planning formula **per node**:
 
 ```text
 required_usable_disk(node)
@@ -289,64 +289,64 @@ required_usable_disk(node)
       + operating_free_space_reserve
 ```
 
-Ví dụ kiểm thử cho thấy body 4 KiB tạo ra **5,5 KiB disk hiệu dụng/replica** trong giai đoạn backlog; giá trị 5,5 KiB này chỉ là **giả định test**:
+Suppose testing shows a 4 KiB body consumes **5.5 KiB effective disk/replica** during backlog; this 5.5 KiB figure is a **test assumption**:
 
 ```text
-3.600.000 × 5.632 bytes
-    = 20.275.200.000 bytes ≈ 18,88 GiB / replica
+3,600,000 × 5,632 bytes
+    = 20,275,200,000 bytes ≈ 18.88 GiB / replica
 
-Nếu một node giữ 1 replica của queue này:
-    18,88 GiB data growth dự báo
-    + khoảng lưu trữ đã sử dụng
-    + overhead của queue khác
-    + khoảng trống cho compaction/recovery
-    + disk_free_limit và buffer vận hành
+If one node holds 1 replica of this queue:
+    18.88 GiB projected data growth
+    + already used storage
+    + overhead of other queues
+    + space for compaction/recovery
+    + disk_free_limit and operational buffer
 ```
 
-Với topology nhiều queue, tính theo **replica placement thực tế**; không lấy tổng disk cả cluster chia ba khi các queue leader/replica hoặc streams không phân bố đều.
+For multi-queue topologies, calculate from **actual replica placement**; do not take total cluster disk and divide by three when queue leaders/replicas or streams are unevenly distributed.
 
-### 5.4. Disk free watermark: đủ chỗ để broker phanh
+### 5.4. Disk Free Watermark: Enough Room for the Broker to Brake
 
-RabbitMQ mặc định:
+RabbitMQ default:
 
 ```ini
 disk_free_limit.absolute = 50MB
 ```
 
-Mức **50MB phù hợp tutorial/dev**, nhưng thường không an toàn cho production. Khi disk free của node xuống dưới limit, RabbitMQ kích hoạt **disk alarm và chặn publisher**; trong khoảng chuyển trạng thái hoặc khi dữ liệu đang được flush, disk vẫn có thể hết trước khi alarm ngăn hoàn toàn mọi ghi.
+**50MB works for tutorials/dev**, but is generally unsafe for production. When a node's free disk drops below the limit, RabbitMQ triggers a **disk alarm and blocks publishers**; during transition or while buffered writes flush, disk can still run out completely before the alarm halts all writes.
 
-RabbitMQ Production Deployment Guidelines gợi ý **disk free minimum watermark ít nhất cỡ memory high watermark**. Ví dụ nếu node có memory watermark 4GiB, disk free limit khoảng **4GiB trở lên** là điểm đánh giá tối thiểu; hệ thống backlog lớn có thể cần nhiều hơn.
+RabbitMQ Production Deployment Guidelines suggest a **minimum disk free watermark at least on par with the memory high watermark**. For example, if a node's memory watermark is 4GiB, a disk free limit of **4GiB or higher** is a minimum baseline to evaluate; systems with large backlogs may need more.
 
 ```ini
-# Ví dụ với volume/queue sizing đủ lớn
+# Example with sufficiently large volume/queue sizing
 disk_free_limit.absolute = 8GB
 ```
 
-**Phân biệt:** `disk_free_limit.absolute = 8GB` **không** giới hạn queue tổng cộng 8GB; broker muốn luôn còn **ít nhất 8GB trống** trên filesystem data dir. Nếu còn 9GB free mà disk đang mất 2GB/phút, đội vận hành cần alert từ trước, không đợi free nhỏ hơn 8GB.
+**Distinction:** `disk_free_limit.absolute = 8GB` does **not** cap total queue size at 8GB; the broker wants **at least 8GB free** on the data dir filesystem. If 9GB remains free while disk is filling at 2GB/minute, operations needs an alert well before free space drops below 8GB.
 
-### 5.5. Dung lượng đĩa đủ nhưng disk chậm vẫn thất bại
+### 5.5. Enough Disk Space Still Fails if the Disk Is Slow
 
-Quorum queues persist data xuống đĩa và streams cũng rất disk-I/O-heavy. Hai SSD cùng ghi “1 TB” có thể có:
+Quorum queues persist data to disk and streams are also very disk-I/O-heavy. Two SSDs both labeled "1 TB" can differ wildly in:
 
-- IOPS random write khác nhau.
-- Fsync latency p95/p99 khác nhau.
-- Throughput tuần tự khác nhau.
-- Burst credit/IOPS cap, noisy-neighbor effects khác nhau.
-- Latency khi volume snapshot/replication hoặc compaction khác nhau.
+- Random write IOPS.
+- Fsync latency p95/p99.
+- Sequential throughput.
+- Burst credits/IOPS caps and noisy-neighbor effects.
+- Latency during volume snapshots/replication or compaction.
 
-Các chỉ số phải đo:
+Metrics to measure:
 
 - Node disk read/write bytes/s, IOPS.
 - Fsync/write latency p95/p99, disk queue depth, utilization/iowait.
-- RabbitMQ publisher confirm latency (gắn với persistence/replication).
+- RabbitMQ publisher confirm latency (tied to persistence/replication).
 - Quorum leader/follower lag, WAL/segments, compaction.
-- Disk free bytes so với `disk_free_limit` và tốc độ tăng backlog.
+- Free disk bytes compared to `disk_free_limit` and backlog growth rate.
 
-**Không giải quyết IOPS thiếu bằng việc chỉ tăng disk GB.** Với cloud block storage, capacity và provisioned IOPS/throughput đôi khi là những tham số độc lập.
+**Never try to fix insufficient IOPS simply by adding disk GB.** On cloud block storage, capacity and provisioned IOPS/throughput are often independent parameters.
 
-## 6. CPU, RAM, disk phải tính cùng với replication và mạng
+## 6. CPU, RAM, and Disk Must Be Sized Together with Replication and Network
 
-Một quorum queue ba replica có thể ghi lên ba disks và trao đổi dữ liệu giữa các node. Tăng disk của node A không giải quyết được node B có network yếu hoặc node C thiếu free disk.
+A three-replica quorum queue can write to three disks and exchange data across nodes. Adding disk to node A will not fix node B having a weak network or node C running out of free disk.
 
 ```mermaid
 flowchart LR
@@ -356,50 +356,50 @@ flowchart LR
     A --- DA["Disk A"]
     B --- DB["Disk B"]
     C --- DC["Disk C"]
-    A -.->|"publisher confirm khi đạt điều kiện quorum"| P
+    A -.->|"publisher confirm when quorum condition is met"| P
 ```
 
-Đối với network, RabbitMQ production guide dùng một công thức sơ bộ cho throughput tối thiểu:
+For networking, the RabbitMQ production guide uses a rough formula for minimum throughput:
 
 ```text
-minimum_link_bits_per_second ≈ MR × MS × 1,10 × 8
+minimum_link_bits_per_second ≈ MR × MS × 1.10 × 8
 
 MR: p95 messages/s
 MS: p95 message size, bytes
-1,10: phần dự phòng protocol metadata
+1.10: protocol metadata overhead allowance
 ```
 
-Ví dụ 2.000 message/s × 4.096 byte × 1,1 × 8 ≈ **72,1 Mbit/s** cho **một luồng dữ liệu** theo ước lượng thô. Nó chưa cộng đầy đủ fan-out, quorum replication giữa các node, management traffic, client consumes, TLS overhead thực hoặc burst/sync. Không dùng 72 Mbit/s làm bảo đảm network minimum của toàn cluster ba node.
+For example, 2,000 messages/s × 4,096 bytes × 1.1 × 8 ≈ **72.1 Mbit/s** for **one data stream** as a rough estimate. It does not fully include fan-out, inter-node quorum replication, management traffic, client consumes, actual TLS overhead, or bursts/sync. Do not treat 72 Mbit/s as a guaranteed network minimum for an entire three-node cluster.
 
-### 6.1. Failover làm tăng tải trên node còn lại
+### 6.1. Failover Increases Load on Surviving Nodes
 
-Nếu cluster ba node được sizing sát 100% CPU/IOPS/connection capacity khi cả ba chạy, một node mất sẽ dồn client và queue responsibilities lên hai node. Bảo đảm quorum queue có hai replica sống **không có nghĩa** hai node còn lại đủ năng lực throughput/SLO.
+If a three-node cluster is sized close to 100% CPU/IOPS/connection capacity when all three run, losing one node pushes client load and queue responsibilities onto two nodes. Guaranteeing a quorum queue has two live replicas **does not mean** the two remaining nodes have enough capacity to meet throughput/SLOs.
 
-Cần thử:
+Test this explicitly:
 
-- Đóng một node qua planned maintenance/`drain` theo runbook.
-- Quan sát publisher confirm p95/p99, consumer throughput, disk IOPS và memory headroom.
-- Để backlog phát sinh trong gián đoạn, sau đó đo thời gian catch-up.
-- Kiểm tra replica recovery khi node quay lại: resynchronization tạo tải disk/network mới.
-- Không rollout node tiếp theo trước khi replica và tài nguyên của cluster ổn định.
+- Shut down one node via planned maintenance/`drain` per the runbook.
+- Observe publisher confirm p95/p99, consumer throughput, disk IOPS, and memory headroom.
+- Allow a backlog to accumulate during the interruption, then measure catch-up time.
+- Verify replica recovery when the node returns: resynchronization adds fresh disk/network load.
+- Do not roll the next node before cluster replicas and resources have stabilized.
 
-## 7. Giới hạn OS: file descriptors, sockets và Erlang ports
+## 7. OS Limits: File Descriptors, Sockets, and Erlang Ports
 
-### 7.1. FD gồm cả TCP sockets và files
+### 7.1. FDs Include Both TCP Sockets and Files
 
-Trên Linux, RabbitMQ process tiêu thụ file descriptors cho:
+On Linux, the RabbitMQ process consumes file descriptors for:
 
-- TCP sockets của publishers, consumers, cluster peers và listeners.
+- TCP sockets for publishers, consumers, cluster peers, and listeners.
 - Log/data/queue store files, segments/WAL.
-- Pipes và các handle I/O khác.
+- Pipes and other I/O handles.
 
-Nếu FD gần hết, client mới có thể không kết nối được, các thao tác mở file bị chậm hoặc lỗi `EMFILE: too many open files`. RabbitMQ **không có resource alarm FD tương tự memory/disk alarm**, vì vậy cần monitor proactive.
+If FDs near exhaustion, new clients may fail to connect, file opens slow down, or errors like `EMFILE: too many open files` appear. RabbitMQ **has no FD resource alarm equivalent to memory/disk alarms**, so proactive monitoring is required.
 
-Tài liệu RabbitMQ khuyến nghị production tối thiểu **cỡ 50K open file handles**, và hướng dẫn cài đặt trên Linux thường dùng **65.536** làm mốc khởi đầu. Hệ thống nhiều client/queues cần lớn hơn theo tính toán và đo thực tế.
+RabbitMQ documentation recommends a production minimum of **around 50K open file handles**, and Linux installation guides commonly use **65,536** as a starting point. Systems with many clients/queues require higher values based on calculation and measurement.
 
-### 7.2. Công thức sơ bộ cho `nofile`
+### 7.2. Rough Formula for `nofile`
 
-Hướng dẫn production đưa gợi ý:
+The production guide suggests:
 
 ```text
 recommended_open_file_handles
@@ -407,38 +407,38 @@ recommended_open_file_handles
       + number_of_queues_on_node
 ```
 
-Đây là **ước lượng ban đầu**, không phải giới hạn cứng. Ngoài queue count còn có file handles cho logs, stream segments và workload storage riêng; nên thêm operational reserve và kiểm thử.
+This is an **initial estimate**, not a hard ceiling. Beyond queue count, logs, stream segments, and storage files also consume handles; add operational reserve and test under load.
 
-Ví dụ:
+Example:
 
 ```text
-p95 connections/node = 10.000
-Queue resources/node = 2.000
+p95 connections/node = 10,000
+Queue resources/node = 2,000
 
-Ballpark nofile ≈ 2 × 10.000 + 2.000 = 22.000
-Chọn mức triển khai ví dụ 65.536 FD để có headroom,
-rồi đo fd_used / fd_total ở peak và sau failover.
+Ballpark nofile ≈ 2 × 10,000 + 2,000 = 22,000
+Choose e.g. 65,536 FDs for deployment headroom,
+then measure fd_used / fd_total at peak and after failover.
 ```
 
-Nếu cluster có 60.000 client connections và ba node phân bố đều, mỗi node dự kiến 20.000 connections **khi cả ba sống**; khi một node mất, LB/clients có thể dồn 30.000 hoặc hơn lên mỗi node còn lại. Sizing FD phải tính **peak sau failover** thay vì chỉ lấy số trung bình bình thường.
+If a cluster has 60,000 client connections evenly split across three nodes, each node sees 20,000 connections **when all three are up**; if one node fails, LBs/clients may push 30,000 or more onto each surviving node. FD sizing must account for **post-failover peak** rather than normal averages.
 
-### 7.3. Per-process limit và runtime port limit
+### 7.3. Per-Process Limit and Runtime Port Limit
 
-Có ít nhất hai lớp:
+There are at least two layers:
 
-| Lớp | Cấu hình/nguồn | Kiểm tra |
+| Layer | Config / Source | How to Inspect |
 | --- | --- | --- |
 | Linux process limit | systemd `LimitNOFILE`, container runtime ulimit | `/proc/<beam-pid>/limits` |
 | Erlang runtime port limit | `ERL_MAX_PORTS` | `rabbitmqctl eval 'erlang:system_info(port_limit).'` |
 | Kernel-wide handles | `fs.file-max`, process/file usage | `sysctl fs.file-max`, OS metrics |
 
-RabbitMQ Networking Guide lưu ý `ERL_MAX_PORTS` thường mặc định khoảng **65.536**. Nếu đặt `nofile` cao hơn đáng kể, cần chỉnh `ERL_MAX_PORTS` phù hợp; chỉ tăng ulimit nhưng runtime vẫn thấp có thể không đạt số kết nối mong muốn.
+The RabbitMQ Networking Guide notes `ERL_MAX_PORTS` typically defaults to around **65,536**. If setting `nofile` substantially higher, adjust `ERL_MAX_PORTS` accordingly; raising ulimit alone while leaving the runtime port limit low may prevent reaching the desired connection count.
 
-Đo trên **PID của RabbitMQ process đang chạy**, không lấy `ulimit -n` của terminal administrator làm bằng chứng server đã nhận giới hạn mới.
+Measure against the **PID of the running RabbitMQ process**, not an administrator terminal's `ulimit -n` as proof the server picked up the new limit.
 
-### 7.4. Ví dụ systemd drop-in
+### 7.4. Example systemd Drop-In
 
-Trên VM Linux dùng systemd, một ví dụ:
+On a Linux VM using systemd, an example:
 
 ```ini
 # /etc/systemd/system/rabbitmq-server.service.d/limits.conf
@@ -446,91 +446,91 @@ Trên VM Linux dùng systemd, một ví dụ:
 LimitNOFILE=65536
 ```
 
-Sau khi được triển khai có kiểm soát, áp dụng:
+Once deployed in a controlled manner, apply:
 
 ```bash
 sudo systemctl daemon-reload
 
-# Restart chỉ trong maintenance window, đảm bảo HA/quorum trước.
+# Restart only during a maintenance window, verifying HA/quorum first.
 sudo systemctl restart rabbitmq-server
 
-# Kiểm tra trạng thái service và limits thực tế
+# Verify service status and effective limits
 sudo systemctl status rabbitmq-server
 rabbitmq-diagnostics status
 rabbitmqctl eval 'erlang:system_info(port_limit).'
 ```
 
-Nếu cần limit > 65.536, có thể phải đặt `ERL_MAX_PORTS` qua cấu hình môi trường của service trước khi restart. Không tự tăng lên hàng trăm nghìn mà không kiểm tra RAM, client connection churn, CPU và resource usage thực.
+If limits > 65,536 are needed, `ERL_MAX_PORTS` may need to be set via the service's environment config before restarting. Do not bump limits into the hundreds of thousands without checking RAM, client connection churn, CPU, and real resource usage.
 
-### 7.5. Kiểm tra limit trên Linux
+### 7.5. Checking Limits on Linux
 
 ```bash
-# Xem server đang báo FD, memory, disk, Erlang runtime
+# View FDs, memory, disk, Erlang runtime reported by the server
 rabbitmq-diagnostics status
 
-# Lấy PID Erlang VM theo diagnostic status hoặc service manager,
-# thay <BEAM_PID> bằng PID thực:
+# Obtain Erlang VM PID from diagnostic status or service manager,
+# replacing <BEAM_PID> with the actual PID:
 cat /proc/<BEAM_PID>/limits
 
-# Kiểm tra kernel-wide maximum file handles
+# Check kernel-wide maximum file handles
 sysctl fs.file-max
 
-# Trên host systemd: cấu hình limit của service
+# On systemd host: configured limit of the service
 systemctl show rabbitmq-server -p LimitNOFILE
 ```
 
-Chú ý: trên Kubernetes, PID namespace và quyền truy cập `/proc` khác VM. Cần chạy lệnh trong đúng container hoặc môi trường quản trị được phép; không giả định đổi config trên host đã tác động lên process đang chạy.
+Note: in Kubernetes, PID namespaces and `/proc` access differ from VMs. Run commands inside the appropriate container or authorized admin context; do not assume changing host configs affects the running containerized process.
 
-### 7.6. Những giới hạn hệ điều hành liên quan khác
+### 7.6. Other Relevant Operating System Limits
 
-| Giới hạn/yếu tố | Tình huống cần quan tâm | Thực hành |
+| Limit / Factor | When to Pay Attention | Practice |
 | --- | --- | --- |
-| TCP listen backlog | Nhiều client reconnect cùng lúc | Kiểm tra kernel `net.core.somaxconn` và backlog listener thật |
-| TCP buffers | Hàng chục nghìn connections hoặc payload lớn | Theo dõi memory per connection, cân nhắc sizing buffers có kiểm thử |
-| Ephemeral ports / TIME_WAIT | Ứng dụng tạo connection cho mỗi message hoặc proxy churn cao | Ưu tiên connection reuse; không vội vã chỉnh kernel timeouts |
-| Process/thread scheduling | Quá nhiều channels/processes/queues, CPU throttling | Đo Erlang scheduler/run queue và resource footprint |
-| Filesystem inode/quota | Disk còn byte nhưng tạo file lỗi | Kiểm tra `df -i`, mount quotas, read-only/errors |
-| Page cache và swap | RAM sát cgroup limit/host pressure | Chừa RAM OS/cache, kiểm tra swap/OOM events |
-| DNS và file/network firewall | Cluster/CLI không tìm peer, failover khó | Node names ổn định, DNS hai chiều và distribution ports đúng |
-| Clock synchronization | Metrics, tracing và audit timestamps lệch | Dùng NTP/time sync, đo time drift |
+| TCP listen backlog | Many clients reconnecting simultaneously | Check kernel `net.core.somaxconn` and actual listener backlog |
+| TCP buffers | Tens of thousands of connections or large payloads | Track memory per connection; size buffers with testing |
+| Ephemeral ports / TIME_WAIT | Apps creating a connection per message or high proxy churn | Prefer connection reuse; do not hastily tweak kernel timeouts |
+| Process/thread scheduling | Excessive channels/processes/queues, CPU throttling | Measure Erlang scheduler/run queue and resource footprint |
+| Filesystem inodes/quotas | Free bytes remain yet file creation fails | Check `df -i`, mount quotas, read-only/errors |
+| Page cache and swap | RAM near cgroup limit/host pressure | Leave RAM for OS/cache; monitor swap/OOM events |
+| DNS and file/network firewalls | Cluster/CLI cannot find peers, failover stalls | Stable node names, bidirectional DNS, and proper distribution ports |
+| Clock synchronization | Skewed metrics, tracing, and audit timestamps | Use NTP/time sync and measure time drift |
 
-**Không copy một bộ `sysctl` ngẫu nhiên từ Internet** vào production. Các tham số kernel liên quan TCP queue, limits và memory cần được xem theo Linux/kernel version, container runtime, network topology, rồi load test.
+**Do not copy a random `sysctl` block from the Internet** into production. Kernel parameters for TCP queues, limits, and memory must be evaluated against the Linux/kernel version, container runtime, and network topology, then load-tested.
 
-## 8. Ví dụ cấu hình production trên VM Linux
+## 8. Production Configuration Example on a Linux VM
 
-Giả sử một node có:
+Assume each node has:
 
-- VM chuyên dụng: **4 vCPU, 8 GiB RAM**;
-- NVMe/SSD volume bền vững, **200 GiB** cho RabbitMQ data;
-- Cụm ba node, các queue quan trọng dùng quorum queue ba replica;
-- Một network private ổn định, TLS cho publisher/consumer và quyền truy cập giới hạn.
+- Dedicated VM: **4 vCPU, 8 GiB RAM**;
+- Durable NVMe/SSD volume, **200 GiB** for RabbitMQ data;
+- Three-node cluster, critical queues using three-replica quorum queues;
+- Stable private network, TLS for publishers/consumers, and restricted access.
 
-Đây là **bài toán minh họa**, không phải cấu hình tối ưu mặc định.
+This is an **illustrative exercise**, not a default optimal configuration.
 
-### 8.1. `rabbitmq.conf`: bảo vệ tài nguyên
+### 8.1. `rabbitmq.conf`: Protecting Resources
 
 ```ini
-# Ví dụ trên VM 8 GiB. Chừa headroom OS/page cache.
+# Example on an 8 GiB VM. Leave headroom for OS/page cache.
 vm_memory_high_watermark.absolute = 4Gi
 
-# Chọn theo backlog dự báo và thời gian phản ứng.
+# Chosen from projected backlog and reaction time.
 disk_free_limit.absolute = 8GB
 
-# Mọi thông số khác như TLS listener, users/vhosts,
-# queue policies, cluster settings phải được quản lý riêng.
+# All other settings such as TLS listeners, users/vhosts,
+# queue policies, and cluster settings must be managed separately.
 ```
 
-`vm_memory_high_watermark.absolute` là ngưỡng RabbitMQ bắt đầu chặn publishers; không phải giới hạn OS. `disk_free_limit.absolute` là **free bytes tối thiểu**, không phải quota queue.
+`vm_memory_high_watermark.absolute` is the threshold where RabbitMQ begins blocking publishers; it is not an OS cap. `disk_free_limit.absolute` is the **minimum free bytes**, not a queue quota.
 
-### 8.2. FD/process và thư mục dữ liệu
+### 8.2. FDs/Processes and Data Directory
 
-- Đặt `LimitNOFILE=65536` trên service.
-- Đảm bảo `ERL_MAX_PORTS` đủ nếu hệ thống đòi trên mức mặc định.
-- Mount volume bền vững đến **RabbitMQ data directory thật**. Không đo nhầm filesystem root.
-- Mỗi node có thư mục dữ liệu riêng, đúng node name; không clone live data directory qua node khác.
-- Giám sát log, đĩa và bộ nhớ trên từng node; tránh cài DB chung IOPS-heavy với RabbitMQ.
+- Set `LimitNOFILE=65536` on the service.
+- Ensure `ERL_MAX_PORTS` is sufficient if exceeding the default.
+- Mount the persistent volume at the **actual RabbitMQ data directory**. Do not measure the root filesystem by mistake.
+- Each node gets its own data directory and exact node name; never clone a live data directory to another node.
+- Monitor logs, disk, and memory on every node; avoid colocating an IOPS-heavy DB with RabbitMQ.
 
-### 8.3. Đọc lại sau khi khởi động
+### 8.3. Read Back After Startup
 
 ```bash
 rabbitmq-diagnostics status
@@ -540,33 +540,33 @@ rabbitmq-diagnostics listeners
 
 rabbitmqctl eval 'erlang:system_info(port_limit).'
 
-# Kiểm tra thư mục dữ liệu thực tế được status báo;
-# ví dụ đường dẫn mặc định trên nhiều Linux installation:
+# Inspect the actual data directory reported by status;
+# default path on many Linux installations:
 df -h /var/lib/rabbitmq
 df -i /var/lib/rabbitmq
 ```
 
-Nếu `status` báo memory limit hoặc disk free limit khác điều dự kiến, phải điều tra **cấu hình nào có hiệu lực** trước khi đưa node vào cluster production. Đọc các tham số trong `rabbitmq.conf` không đủ xác minh runtime có dùng chúng.
+If `status` reports a different memory limit or disk free limit than expected, investigate **which config is effective** before admitting the node to a production cluster. Reading lines in `rabbitmq.conf` is not proof the runtime applied them.
 
-## 9. Ví dụ Kubernetes: resource requests/limits và PVC
+## 9. Kubernetes Example: Resource Requests/Limits and PVCs
 
-Kubernetes thêm cgroups, CPU throttling, PVC, storage class, network policy, pod eviction và node scheduling vào bài toán. RabbitMQ khuyến nghị dùng **RabbitMQ Cluster Operator** để quản lý cluster/pod, vì Operator biết các yêu cầu đặc thù của stateful broker và có thể tự cấu hình memory threshold từ resources.
+Kubernetes introduces cgroups, CPU throttling, PVCs, StorageClasses, network policies, pod eviction, and node scheduling. RabbitMQ recommends the **RabbitMQ Cluster Operator** to manage clusters/pods because the Operator understands stateful broker requirements and can automatically compute memory thresholds from resources.
 
-### 9.1. Ý nghĩa của requests và limits
+### 9.1. Meaning of Requests and Limits
 
-| Cấu hình Kubernetes | Nghĩa | Rủi ro nếu đặt sai |
+| Kubernetes Setting | Meaning | Risk If Misconfigured |
 | --- | --- | --- |
-| `resources.requests.cpu` | CPU scheduler dùng để bố trí pod | Quá thấp dễ colocate quá nhiều workload, tranh chấp CPU |
-| `resources.limits.cpu` | CPU có thể bị throttled khi đạt quota | Đặt quá thấp gây confirm latency và tail latency tăng |
-| `resources.requests.memory` | Memory scheduler dự kiến dành cho pod | Quá thấp có thể đặt node quá đông, tạo áp lực |
-| `resources.limits.memory` | Cgroup hard memory limit | Vượt limit có thể OOMKilled, kể cả memory watermark thấp hơn |
-| PVC size | Dung lượng volume yêu cầu | Không cam kết IOPS/throughput hoặc latency |
-| StorageClass | Backend lưu trữ, fsync/latency và reclaim policy | Chọn loại chậm làm quorum confirm kéo dài |
+| `resources.requests.cpu` | CPU scheduler uses to place the pod | Too low causes over-colocation and CPU contention |
+| `resources.limits.cpu` | CPU can be throttled when quota is hit | Too low spikes confirm latency and tail latency |
+| `resources.requests.memory` | Memory scheduler reserves for the pod | Too low packs nodes too densely, creating pressure |
+| `resources.limits.memory` | Cgroup hard memory limit | Exceeding limit causes `OOMKilled`, even if watermark is lower |
+| PVC size | Requested volume capacity | Does not guarantee IOPS/throughput or latency |
+| StorageClass | Storage backend, fsync/latency, reclaim policy | Choosing a slow class drags out quorum confirms |
 
-Ví dụ **fragment Kubernetes** mô tả mong muốn tài nguyên **cho một container RabbitMQ**, không phải manifest RabbitmqCluster hoàn chỉnh:
+Example **Kubernetes fragment** describing resource desires **for one RabbitMQ container**, not a complete `RabbitmqCluster` manifest:
 
 ```yaml
-# Fragment thuộc pod spec/container spec, KHÔNG deploy trực tiếp.
+# Fragment inside pod spec/container spec, DO NOT deploy directly.
 containers:
   - name: rabbitmq
     resources:
@@ -578,52 +578,52 @@ containers:
         memory: "8Gi"
 ```
 
-Khi dùng Operator, đặt resources qua **trường API của Operator phiên bản đang dùng**, không copy fragment trên vào sai vị trí của custom resource. Operator có thể tự sinh `vm_memory_high_watermark.absolute` từ memory limit; **không ghi đè bằng giả định khác** khi chưa kiểm tra cấu hình hiệu lực.
+When using the Operator, configure resources through the **API fields of your Operator version** rather than pasting this fragment into the wrong place in a custom resource. The Operator may auto-generate `vm_memory_high_watermark.absolute` from the memory limit; **do not override based on assumptions** without checking the effective config.
 
-### 9.2. PVC và scheduling
+### 9.2. PVCs and Scheduling
 
-- Mỗi pod/node cần **PVC riêng** có storage đủ nhanh và độ bền phù hợp; không dùng cùng data dir.
-- Ưu tiên phân bố replicas trên nhiều worker nodes/availability zones khi hạ tầng cho phép và latency liên vùng đáp ứng yêu cầu cluster.
-- Không tùy tiện dùng ephemeral storage cho Mnesia/quorum/stream data.
-- Kiểm tra `volumeBindingMode`, topology/zone của storage, khả năng reschedule pod với PVC.
-- Dùng `PodDisruptionBudget` và rolling update có kiểm tra quorum; đừng evict đồng thời hai trong ba node khi quorum queue có ba replica.
-- Duy trì định danh node ổn định qua StatefulSet/headless Service, tránh thay hostname và mất liên hệ với dữ liệu cũ.
+- Each pod/node needs its **own PVC** with fast enough storage and appropriate durability; never share a data dir.
+- Prefer spreading replicas across multiple worker nodes/availability zones when infrastructure allows and cross-zone latency meets cluster requirements.
+- Do not arbitrarily use ephemeral storage for Mnesia/quorum/stream data.
+- Check `volumeBindingMode`, storage topology/zone, and pod rescheduling compatibility with the PVC.
+- Use a `PodDisruptionBudget` and quorum-aware rolling updates; do not evict two of three nodes simultaneously when a quorum queue has three replicas.
+- Maintain stable node identities via StatefulSet/headless Service; avoid changing hostnames and breaking continuity with existing data.
 
-### 9.3. CPU throttling, OOMKilled và disk pressure
+### 9.3. CPU Throttling, OOMKilled, and Disk Pressure
 
-Khi ứng dụng thấy publisher confirm p99 tăng:
+When applications observe rising publisher confirm p99 latency:
 
-1. Xem `container_cpu_cfs_throttled_seconds_total` hoặc metric tương ứng của Kubernetes/runtime.
-2. Kiểm tra CPU use và limit/request, scheduler run queue, node oversubscription.
-3. Xem `container_memory_working_set_bytes`, memory limit và OOMKilled reason.
-4. Xem PVC free/latency/IOPS, kubelet disk pressure, RabbitMQ alarms.
-5. Phân biệt network/DB dependency với broker bottleneck.
+1. Check `container_cpu_cfs_throttled_seconds_total` or the equivalent Kubernetes/runtime metric.
+2. Check CPU usage vs. limits/requests, scheduler run queue, and node oversubscription.
+3. Check `container_memory_working_set_bytes`, memory limit, and `OOMKilled` reasons.
+4. Check PVC free space/latency/IOPS, kubelet disk pressure, and RabbitMQ alarms.
+5. Separate network/DB dependencies from broker bottlenecks.
 
-**OOMKilled có thể diễn ra trước khi memory alarm giải cứu hệ thống** nếu watermark sát hard limit hoặc memory tăng đột ngột. Đặt readiness/liveness probes đúng; tránh dùng memory/disk alarm để tự restart liên tục một node stateful đang thiếu tài nguyên.
+**`OOMKilled` can happen before the memory alarm rescues the system** if the watermark sits too close to the hard limit or memory spikes suddenly. Configure readiness/liveness probes carefully; avoid setups where memory/disk alarms trigger continuous restarts of a resource-starved stateful node.
 
-## 10. Giám sát resource usage và rủi ro trước khi alarm
+## 10. Monitoring Resource Usage and Risks Before Alarms Trigger
 
-### 10.1. Chỉ số RabbitMQ cấp node
+### 10.1. Node-Level RabbitMQ Metrics
 
-| Chỉ số | Nguồn | Dùng để làm gì? |
+| Metric | Source | Purpose |
 | --- | --- | --- |
-| `mem_used`, `mem_limit`, `mem_alarm` | Management API `/api/nodes` | RAM so với watermark và alarm state |
-| `disk_free`, `disk_free_limit`, `disk_free_alarm` | Management API | Free disk so với low-watermark |
-| `fd_used`, `fd_total` | Management API | FD ratio và headroom |
-| `rabbitmq_process_resident_memory_bytes` | Prometheus `/metrics` | Resident memory theo node |
-| `rabbitmq_resident_memory_limit_bytes` | Prometheus | Memory watermark byte |
-| `rabbitmq_disk_space_available_bytes` | Prometheus | Free disk thực |
+| `mem_used`, `mem_limit`, `mem_alarm` | Management API `/api/nodes` | RAM vs. watermark and alarm state |
+| `disk_free`, `disk_free_limit`, `disk_free_alarm` | Management API | Free disk vs. low-watermark |
+| `fd_used`, `fd_total` | Management API | FD ratio and headroom |
+| `rabbitmq_process_resident_memory_bytes` | Prometheus `/metrics` | Per-node resident memory |
+| `rabbitmq_resident_memory_limit_bytes` | Prometheus | Memory watermark in bytes |
+| `rabbitmq_disk_space_available_bytes` | Prometheus | Actual free disk space |
 | `rabbitmq_disk_space_available_limit_bytes` | Prometheus | Disk free watermark |
-| `rabbitmq_process_open_fds` | Prometheus | Đang dùng bao nhiêu FD |
-| `rabbitmq_process_max_fds` | Prometheus | FD limit node |
+| `rabbitmq_process_open_fds` | Prometheus | Open FDs in use |
+| `rabbitmq_process_max_fds` | Prometheus | Node FD limit |
 | `rabbitmq_alarms_memory_used_watermark` | Prometheus | Memory alarm (0/1) |
 | `rabbitmq_alarms_free_disk_space_watermark` | Prometheus | Disk alarm (0/1) |
 
-Các metric names dựa trên RabbitMQ Prometheus exporter 4.x. Kiểm tra `/metrics` ở version thực tế trước khi dùng rule; dashboard sẽ sai nếu scrape endpoint/detailed-family khác nhưng vẫn dùng tên metric cũ.
+Metric names follow the RabbitMQ Prometheus exporter 4.x. Verify `/metrics` on your actual version before writing alert rules; dashboards break if scrape endpoints/detailed families differ while old metric names are referenced.
 
-### 10.2. Cảnh báo nên đặt trước điểm nguy hiểm
+### 10.2. Alerts Should Fire Before the Danger Point
 
-Ví dụ công thức vận hành:
+Example operational formulas:
 
 ```text
 memory_headroom_bytes = memory_watermark_bytes - memory_used_bytes
@@ -634,16 +634,16 @@ fd_headroom_count     = fd_total - fd_used
 fd_usage_ratio        = fd_used / fd_total
 ```
 
-Nếu disk free còn 20 GiB, disk limit 8 GiB và tốc độ đầy đĩa 2 GiB/phút:
+If 20 GiB of disk remains free, the disk limit is 8 GiB, and disk is filling at 2 GiB/minute:
 
 ```text
 headroom = 20 - 8 = 12 GiB
-time_to_disk_alarm ≈ 12 / 2 = 6 phút
+time_to_disk_alarm ≈ 12 / 2 = 6 minutes
 ```
 
-Dù free disk đang còn **20 GiB**, với tốc độ ghi hiện tại incident có thể ở sát ngưỡng! Alert phải xét **tốc độ thay đổi**, không chỉ free GB.
+Even with **20 GiB free**, at the current write rate an incident is minutes away! Alerts must factor in **rate of change**, not just raw free GB.
 
-### 10.3. Các biểu đồ không thể thiếu
+### 10.3. Essential Dashboard Panels
 
 ```text
 Dashboard / node
@@ -658,242 +658,242 @@ Dashboard / node
  └─ Scrape availability, cluster partitions and pod/service status
 ```
 
-Từng metric cần có **per-node view**, vì node A chạm disk limit có thể chặn publish toàn cluster dù trung bình disk usage còn tốt. Cảnh báo dựa trên `max`/`min` theo node phù hợp, không trung bình toàn cluster rồi che hotspot.
+Every metric needs a **per-node view**, because node A hitting its disk limit can block publishes cluster-wide even if cluster average disk usage looks fine. Base alerts on per-node `max`/`min` as appropriate rather than cluster averages that hide hotspots.
 
-## 11. Cách nhận diện nút cổ chai từ dấu hiệu thực tế
+## 11. Identifying Bottlenecks from Real Symptoms
 
-| Dấu hiệu | Khả năng chính | Cần đo trước khi tăng tài nguyên |
+| Symptom | Primary Suspect | Measure Before Adding Resources |
 | --- | --- | --- |
-| CPU gần 100%, disk latency vẫn thấp | CPU-bound routing/queue/TLS/metadata | Per-node CPU, scheduler, leader, channel/connection churn |
-| CPU thấp nhưng confirm p99 rất cao | Disk fsync/IOPS, network replication, quorum leader | Disk latency, queue member health, RTT |
-| RSS gần watermark, publishers bị chặn | Memory pressure, connections/queues, WAL | `memory_breakdown`, cgroup, page cache, backlog |
-| Disk free thấp, disk alarm | Backlog/retention, queue replicas, logs | Data directory mount, queue/stream bytes, reclaim/compaction |
-| FD gần limit, connections mới lỗi | High connection count hoặc churn/file handles | `fd_used/fd_total`, OS `nofile`, Erlang port limit |
-| CPU/IO/disk thấp mà ack/s không tăng | DB/API bottleneck, consumer concurrency/prefetch | DB p95 latency, successful ack, retry rate |
-| Sau 1 node failover, cả hai node còn lại bị nghẽn | Sizing không có failover headroom | Rebalanced connections/queue leaders, quorum health |
-| Network throughput cao, retries tăng | Payload/replication/reconnect, packet loss | Bytes/s per node, RTT, retransmits, QoS/MTU |
-| Queue count tăng theo request ID | Tạo queue per request/tenant churn | Queue creation rate, metadata usage, owner/lifecycle |
+| CPU near 100%, disk latency still low | CPU-bound routing/queue/TLS/metadata | Per-node CPU, scheduler, leaders, channel/connection churn |
+| Low CPU yet very high confirm p99 | Disk fsync/IOPS, replication network, quorum leader | Disk latency, queue member health, RTT |
+| RSS near watermark, publishers blocked | Memory pressure, connections/queues, WAL | `memory_breakdown`, cgroup, page cache, backlog |
+| Low disk free, disk alarm | Backlog/retention, queue replicas, logs | Data directory mount, queue/stream bytes, reclaim/compaction |
+| FDs near limit, new connections failing | High connection count or churn/file handles | `fd_used/fd_total`, OS `nofile`, Erlang port limit |
+| Low CPU/IO/disk yet ack/s flat | DB/API bottleneck, consumer concurrency/prefetch | DB p95 latency, successful acks, retry rate |
+| After 1-node failover, remaining two choke | Sized without failover headroom | Rebalanced connections/queue leaders, quorum health |
+| High network throughput, rising retries | Payload/replication/reconnects, packet loss | Bytes/s per node, RTT, retransmits, QoS/MTU |
+| Queue count rising with request IDs | Per-request/tenant queue creation churn | Queue creation rate, metadata usage, owner/lifecycle |
 
-**Nguyên tắc:** không tăng RAM vì CPU cao, không tăng CPU vì disk chậm, không chỉ tăng disk capacity khi IOPS thấp. Đặt một giả thuyết, đo đúng tầng và thử thay đổi có kiểm soát.
+**Rule:** do not add RAM for high CPU, do not add CPU for slow disks, and do not add disk capacity alone when IOPS is the bottleneck. Form a hypothesis, measure the right layer, and test changes under control.
 
-## 12. Kịch bản sizing đầy đủ: hệ thống đơn hàng ba node
+## 12. Complete Sizing Scenario: Three-Node Order System
 
-### 12.1. Đầu vào giả định
+### 12.1. Assumed Inputs
 
 ```text
-Cluster: 3 nodes, quorum queue 3 replicas
-Arrival peak: 2.000 messages/s tới orders.created.q
-Payload p95: 4 KiB (4.096 bytes)
-Consumer outage cần chịu: 30 phút
-Connections toàn cluster: 1.500 bình thường, 2.400 sau failover/burst
-Topology: còn nhiều queue khác không tính trong bài này
-SLO: publisher confirm ổn định khi 1 node bị bảo trì
+Cluster: 3 nodes, 3-replica quorum queue
+Arrival peak: 2,000 messages/s to orders.created.q
+Payload p95: 4 KiB (4,096 bytes)
+Consumer outage tolerance: 30 minutes
+Cluster-wide connections: 1,500 normal, 2,400 post-failover/burst
+Topology: several other queues omitted from this calculation
+SLO: stable publisher confirms during 1-node maintenance
 ```
 
-### 12.2. Tính backlog và disk
+### 12.2. Backlog and Disk Calculation
 
 ```text
-Outage seconds = 1.800
-Backlog messages = 2.000 × 1.800 = 3.600.000
+Outage seconds = 1,800
+Backlog messages = 2,000 × 1,800 = 3,600,000
 
-Payload/replica = 3.600.000 × 4.096
-                = 14.745.600.000 bytes ≈ 13,73 GiB
+Payload/replica = 3,600,000 × 4,096
+                = 14,745,600,000 bytes ≈ 13.73 GiB
 
-Nếu 3 replicas:
-    tổng payload logic across replicas ≈ 41,19 GiB
-    mỗi node lưu 1 replica ≈ 13,73 GiB payload
+With 3 replicas:
+    total logical payload across replicas ≈ 41.19 GiB
+    each node stores 1 replica ≈ 13.73 GiB payload
 ```
 
-Sau đó cộng:
+Then add:
 
-- Quorum WAL/index/segment/compaction theo **bytes/message thực đo**.
-- Queue/stream khác có replica trên node ấy.
-- Retention backlog sau khi consumer khôi phục, DLQ/retry, spike/replay.
-- Base filesystem/data usage của RabbitMQ hiện có.
-- `disk_free_limit` và headroom trước alarm.
-- Volume resize/migration time, snapshots/logs, khả năng chịu một disk failure.
+- Quorum WAL/index/segment/compaction based on **measured bytes/message**.
+- Other queues/streams with replicas on that node.
+- Retained backlog during consumer recovery, DLQ/retries, spikes/replays.
+- Existing RabbitMQ base filesystem/data usage.
+- `disk_free_limit` and pre-alarm headroom.
+- Volume resize/migration time, snapshots/logs, and single-disk failure tolerance.
 
-Ví dụ chọn **200 GiB SSD/PVC mỗi node** là **ứng viên để benchmark** trong kịch bản trên, không thể xác nhận đủ chỉ từ 3,6 triệu message của một queue. Hệ thống có nhiều queue/streams có thể cần gấp nhiều lần.
+For instance, picking **200 GiB durable SSD/PVC per node** is a **candidate to benchmark** for this scenario, not proven sufficient solely from 3.6 million messages in one queue. Systems with many queues/streams may require multiples of that.
 
-### 12.3. CPU/RAM/FD đề xuất **để thử nghiệm**
+### 12.3. Proposed CPU/RAM/FD **for Testing**
 
-| Thành phần | Giá trị lab/staging production-like đề xuất thử | Vì sao phải đo tiếp? |
+| Component | Proposed Production-Like Lab/Staging Value | Why Further Measurement Is Needed |
 | --- | --- | --- |
-| CPU | 4 vCPU/node để bắt đầu, nâng nếu benchmark cần | Quorum leader placement, TLS, queue routing, replication |
+| CPU | Start at 4 vCPU/node, raise if benchmark requires | Quorum leader placement, TLS, queue routing, replication |
 | RAM | 8 GiB/node | Quorum WAL, Erlang runtime, TCP buffers, OS page cache |
-| Memory watermark | 4 GiB absolute/node | Cần đo RSS/cgroup để không OOM |
-| Disk | 200 GiB SSD/NVMe bền/node | Backlog + replica + free headroom + stream/queue khác |
-| Disk free limit | 8GB/node | Tốc độ tăng disk có thể yêu cầu reserve lớn hơn |
-| FD | 65.536/node làm khởi điểm | Test connections sau failover, queue/file count |
-| Network | Private link đủ throughput/latency thấp | Raft replication, client delivery, failover catch-up |
-| Queue replicas | 3 theo nhu cầu HA đã chọn | Phải phân bố đúng node; đa số 2/3 để ghi an toàn |
+| Memory watermark | 4 GiB absolute/node | Measure RSS/cgroup to avoid OOM |
+| Disk | 200 GiB durable SSD/NVMe/node | Backlog + replica + free headroom + other streams/queues |
+| Disk free limit | 8GB/node | Faster disk fill rates may require a larger reserve |
+| FD | 65,536/node starting point | Test connections after failover, queue/file counts |
+| Network | Private link with high throughput/low latency | Raft replication, client delivery, failover catch-up |
+| Queue replicas | 3 per chosen HA requirement | Must be spread across nodes; 2/3 majority for safe writes |
 
-Bảng trên **không phải bill of materials đã được duyệt**. Chỉ sau khi chạy workload có messages/s, bytes/s, ack delay, publisher confirms, consumer failure, disk latency và RAM/FD thực tế mới có thể chốt production sizing.
+This table is **not an approved bill of materials**. Only after running the workload with real messages/s, bytes/s, ack delays, publisher confirms, consumer failures, disk latency, and real RAM/FD metrics can production sizing be finalized.
 
-### 12.4. Ước lượng nhu cầu xả backlog
+### 12.4. Estimating Backlog Drain Capacity
 
-Sau 30 phút outage có `3.600.000` message. Khi hệ thống phục hồi, producer vẫn gửi `2.000/s`:
+After a 30-minute outage, `3,600,000` messages sit queued. When the system recovers, producers continue sending `2,000/s`:
 
 ```text
-Nếu consumer xử lý 4.000 successful ack/s:
-    net drain = 4.000 - 2.000 = 2.000/s
-    clear time = 3.600.000 / 2.000 = 1.800 s = 30 phút
+If consumers process 4,000 successful acks/s:
+    net drain = 4,000 - 2,000 = 2,000/s
+    clear time = 3,600,000 / 2,000 = 1,800 s = 30 minutes
 
-Nếu cần xả trong 15 phút (900 s):
+If backlog must clear within 15 minutes (900 s):
     μ_required = λ_new + backlog / target_seconds
-               = 2.000 + 3.600.000 / 900
-               = 6.000 successful ack/s
+               = 2,000 + 3,600,000 / 900
+               = 6,000 successful acks/s
 ```
 
-Điều này có thể yêu cầu scale consumer, DB, network/queue topology **và** broker; chỉ tăng disk giúp **giữ backlog**, không làm backlog tự xả nhanh hơn.
+Achieving that may require scaling consumers, DB, network/queue topology, **and** the broker; larger disks only **hold the backlog**, they do not drain it faster.
 
-## 13. Load test và xác nhận cấu hình trước go-live
+## 13. Load Testing and Validating Configuration Before Go-Live
 
-### 13.1. Dùng workload tương đương production
+### 13.1. Use Production-Equivalent Workloads
 
-Một bài PerfTest thuần RabbitMQ chỉ phản ánh những gì công cụ đã được cấu hình mô phỏng. Khi sản phẩm thực dùng quorum queues, persistence, publisher confirms, manual ack và Java/Spring processing:
+A raw RabbitMQ PerfTest only reflects what the tool is configured to simulate. When the real product uses quorum queues, persistence, publisher confirms, manual acks, and Java/Spring processing:
 
-- Benchmark phải bật queue type và replication chính xác.
-- Payload có distribution kích thước thực; dùng p95/p99, không chỉ 100-byte message.
-- Publisher confirms và số outstanding in-flight phải tương đương.
-- Consumers ack thủ công/khối lượng xử lý hợp lý; DB/API latency cần được đo riêng.
-- TLS, DNS, network path và LB tương tự production.
-- Data volume đã có queue backlog/compaction; không chỉ test queue luôn rỗng.
-- Thử cả steady load, peak burst, consumer outage, node loss và catch-up.
+- Benchmarks must enable the exact queue types and replication.
+- Payloads must follow real size distributions; test p95/p99, not just 100-byte messages.
+- Publisher confirms and outstanding in-flight counts must match.
+- Consumers must use manual acks and realistic processing work; DB/API latency must be measured separately.
+- TLS, DNS, network paths, and LBs should mirror production.
+- Data volumes should already contain queue backlog/compaction; do not test only on empty queues.
+- Test steady load, peak bursts, consumer outages, node loss, and catch-up.
 
-### 13.2. Quy trình đo theo bước
+### 13.2. Step-by-Step Measurement Procedure
 
-1. **Baseline:** CPU/RAM/disk/FD/IOPS khi không có traffic; log config và versions.
-2. **Steady state:** chạy tải đến trung bình, ghi p50/p95/p99 publish confirm và ack throughput.
-3. **Peak:** tăng arrival rate theo bậc, không vượt disk limit; ghi throughput ổn định và điểm latency tăng.
-4. **Backlog:** tạm dừng consumer trong staging (không dừng broker), đo disk growth và RAM; đối chiếu công thức.
-5. **Recovery:** mở lại consumer, đo `μ_success`, thời gian clear backlog, replica compaction.
-6. **Failover:** có kiểm soát dừng/drain một node, đo CPU/disk/FD của hai node còn lại.
-7. **Reconnect storm:** mô phỏng clients reconnect theo kịch bản thực, không tạo hàng chục nghìn kết nối ngoài kiểm soát.
-8. **Acceptance:** so sánh với SLO và headroom tối thiểu, lưu kết quả; chỉ nâng cấu hình nếu nút cổ chai rõ ràng.
+1. **Baseline:** CPU/RAM/disk/FD/IOPS with zero traffic; log configs and versions.
+2. **Steady state:** drive average load; record p50/p95/p99 publish confirm and ack throughput.
+3. **Peak:** step up arrival rate without crossing disk limits; record sustainable throughput and where latency bends.
+4. **Backlog:** pause consumers in staging (keep broker running), measure disk growth and RAM; compare against formulas.
+5. **Recovery:** resume consumers, measure `μ_success`, backlog clear time, and replica compaction.
+6. **Failover:** cleanly stop/drain one node, measure CPU/disk/FD on the surviving two nodes.
+7. **Reconnect storm:** simulate realistic client reconnects without creating tens of thousands of uncontrolled connections.
+8. **Acceptance:** compare against SLOs and minimum headroom, save results; scale only if a clear bottleneck exists.
 
-### 13.3. Tiêu chí nghiệm thu có thể dùng làm mẫu
+### 13.3. Sample Acceptance Criteria
 
-| Tiêu chí | Ví dụ điều kiện cần chứng minh bằng test |
+| Criterion | Example Condition to Prove via Testing |
 | --- | --- |
-| Publishing | Không có message mất ngoài semantics đã chấp nhận; xác định rõ confirm/nack/timeout |
-| Consumer processing | Ack/s đạt nhu cầu, idempotency và retry/DLX hoạt động |
-| CPU | Không sustained throttling hoặc saturation nguy hiểm ở peak |
-| RAM | Memory dùng còn headroom trước watermark, không OOMKilled |
-| Đĩa | Free > disk limit và còn buffer đáp ứng incident response time |
-| I/O | Fsync latency không phá publisher confirm SLO |
-| FD | Còn dư FD/ports ngay cả sau failover/reconnect |
-| Replication | Quorum có đa số, replica recovery không gây resource alarm dây chuyền |
-| Observability | Scrape từng node; alerts gửi tới đúng owner/runbook |
-| Recovery | T_clear và event end-to-end lag đạt mục tiêu |
+| Publishing | Zero message loss beyond accepted semantics; confirm/nack/timeout outcomes clear |
+| Consumer processing | Target acks/s achieved; idempotency and retry/DLX working |
+| CPU | No sustained throttling or dangerous saturation at peak |
+| RAM | Memory remains below watermark with headroom; zero `OOMKilled` |
+| Disk | Free space > disk limit with buffer matching incident response time |
+| I/O | Fsync latency does not breach publisher confirm SLO |
+| FD | Spare FDs/ports remain even after failover/reconnect |
+| Replication | Quorum keeps majority; replica recovery causes no cascading resource alarms |
+| Observability | Every node scraped; alerts route to proper owners/runbooks |
+| Recovery | `T_clear` and end-to-end event lag meet targets |
 
-## 14. Runbook cho các lỗi tài nguyên sau triển khai
+## 14. Post-Deployment Resource Incident Runbooks
 
-### 14.1. CPU cao và publisher confirm chậm
+### 14.1. High CPU and Slow Publisher Confirms
 
-1. Kiểm tra CPU từng node, cgroup throttling/VM steal time, RabbitMQ scheduler run queue.
-2. Đo queue leader placement, TLS connection churn và fan-out.
-3. So sánh disk fsync latency/network RTT và application DB latency.
-4. Nếu CPU thực sự là giới hạn, tăng cores hoặc phân bố workload/queue leaders; nếu queue hot, cân nhắc sharding.
-5. Duy trì publisher confirms, không tắt để đạt benchmark cao hơn mà đánh mất bảo đảm cần thiết.
+1. Check per-node CPU, cgroup throttling/VM steal time, and RabbitMQ scheduler run queue.
+2. Check queue leader placement, TLS connection churn, and fan-out.
+3. Compare disk fsync latency/network RTT against application DB latency.
+4. If CPU is genuinely the limit, add cores or spread workload/queue leaders; if one queue is hot, consider sharding.
+5. Keep publisher confirms enabled—never disable them to boost benchmark numbers at the expense of durability guarantees.
 
-### 14.2. Memory alarm hoặc OOMKilled
+### 14.2. Memory Alarm or OOMKilled
 
-1. Xem `rabbitmq-diagnostics alarms`, memory breakdown, watermark hiện tại.
-2. Kiểm tra node/pod memory limit và cgroup/OOM events, number of connections, queue memory/WAL.
-3. Giảm tốc publisher có kiểm soát, tăng consumer processing nếu downstream còn capacity.
-4. Chọn thêm RAM hoặc điều chỉnh watermark **sau khi đo**; không đặt watermark ngang hard memory limit.
-5. Khôi phục publisher confirm/outbox pending sau khi alarm clear, tránh replay ồ ạt.
+1. Inspect `rabbitmq-diagnostics alarms`, memory breakdown, and current watermark.
+2. Check node/pod memory limits and cgroup/OOM events, connection counts, and queue memory/WAL.
+3. Throttle publishers safely; increase consumer processing if downstream has headroom.
+4. Add RAM or tune the watermark **after measuring**; never set the watermark equal to the hard memory limit.
+5. Recover pending publisher confirms/outbox once alarms clear, avoiding a sudden replay flood.
 
-### 14.3. Disk alarm hoặc I/O latency cao
+### 14.3. Disk Alarm or High I/O Latency
 
-1. Xác định **đúng filesystem data dir** và disk headroom.
-2. Xem queue/stream backlog, WAL segments, retention và compaction, đo IOPS/fsync.
-3. Mở rộng SSD/PVC hoặc bổ sung IOPS khi cần; phân biệt thiếu space với thiếu performance.
-4. Không xóa thủ công RabbitMQ data/WAL/segment files để giải phóng dung lượng.
-5. Khi storage phục hồi, theo dõi delayed messages, DLQ, publisher confirms và quorum health.
+1. Identify the **exact data dir filesystem** and disk headroom.
+2. Inspect queue/stream backlog, WAL segments, retention, and compaction; measure IOPS/fsync.
+3. Expand SSD/PVC or add provisioned IOPS as needed; separate lack of space from lack of performance.
+4. Never manually delete RabbitMQ data/WAL/segment files to free space.
+5. Once storage recovers, monitor delayed messages, DLQ, publisher confirms, and quorum health.
 
-### 14.4. Cạn FD/connection lỗi
+### 14.4. FD Exhaustion / Connection Failures
 
-1. Xem `fd_used`/`fd_total`, process `nofile`, `ERL_MAX_PORTS`.
-2. So sánh connections đang mở với connection churn, source client và queue files.
-3. Sửa ứng dụng tạo connection/channel mỗi message, dùng pooling/caching đúng cách.
-4. Nếu cần tăng `nofile`/runtime port limit, thực hiện rolling restart có kiểm tra quorum.
-5. Xác minh limit thực của PID mới và tỷ lệ FD sau peak/failover.
+1. Check `fd_used`/`fd_total`, process `nofile`, and `ERL_MAX_PORTS`.
+2. Compare open connections against connection churn, client sources, and queue files.
+3. Fix applications creating connections/channels per message; use proper pooling/caching.
+4. If raising `nofile`/runtime port limit is needed, perform a quorum-checked rolling restart.
+5. Verify the effective limit on the new PID and FD ratio after peak/failover.
 
-## 15. Checklist triển khai và câu hỏi tự kiểm tra
+## 15. Deployment Checklist and Self-Check Questions
 
-### 15.1. Checklist trước production
+### 15.1. Pre-Production Checklist
 
-- [ ] Có hồ sơ workload: message/s, payload p95, fan-out, queue type, replicas, retention/outage.
-- [ ] Đã chọn CPU theo benchmark, không chỉ theo số message/ngày.
-- [ ] Node production thử từ mốc 4 cores/4 GiB theo hướng dẫn và tăng theo workload.
-- [ ] RAM cho RabbitMQ **và** OS/page cache, có memory watermark phù hợp; container ưu tiên absolute.
-- [ ] Quorum/stream WAL và data directory nằm trên durable SSD/NVMe phù hợp, không share thư mục giữa nodes.
-- [ ] Disk sizing tính backlog, replica placement, overhead/compaction và disk free reserve.
-- [ ] `disk_free_limit` production đã được chọn lớn hơn mức tutorial 50MB.
-- [ ] OS `nofile`, Erlang `ERL_MAX_PORTS`, sockets/FD đủ cho peak và failover; kiểm tra PID thực.
-- [ ] Kubernetes resources, operator-generated config, PVC và pod scheduling không xung đột.
-- [ ] CPU throttling, RAM/cgroup OOM, IOPS, fsync, FD, RabbitMQ alarms được monitor từng node.
-- [ ] Publisher confirms, consumer manual acknowledgements, retry/DLX và idempotency được test dưới tải.
-- [ ] Đã test mất một node, consumer outage, backlog catch-up và replica recovery mà không chạm alarm.
-- [ ] Có quyền vận hành, secret/TLS, runbook, backup/restore plan và người chịu trách nhiệm cảnh báo.
+- [ ] Workload profile documented: messages/s, p95 payload, fan-out, queue types, replicas, retention/outage.
+- [ ] CPU chosen via benchmarking, not daily message totals alone.
+- [ ] Production nodes start from the 4-core/4-GiB guideline and scale with workload.
+- [ ] RAM sized for RabbitMQ **and** OS/page cache with suitable memory watermark; containers prefer absolute.
+- [ ] Quorum/stream WAL and data directories live on durable SSD/NVMe with no shared dirs between nodes.
+- [ ] Disk sizing includes backlog, replica placement, overhead/compaction, and free-disk reserve.
+- [ ] Production `disk_free_limit` chosen well above the 50MB tutorial default.
+- [ ] OS `nofile`, Erlang `ERL_MAX_PORTS`, sockets/FDs sized for peak and failover; verified on live PID.
+- [ ] Kubernetes resources, operator-generated configs, PVCs, and pod scheduling do not conflict.
+- [ ] CPU throttling, RAM/cgroup OOMs, IOPS, fsync, FDs, and RabbitMQ alarms monitored per node.
+- [ ] Publisher confirms, manual consumer acknowledgements, retry/DLX, and idempotency load-tested.
+- [ ] Single-node loss, consumer outage, backlog catch-up, and replica recovery tested without tripping alarms.
+- [ ] Operational access, secrets/TLS, runbooks, backup/restore plan, and alert ownership in place.
 
-### 15.2. Câu hỏi ôn tập
+### 15.2. Review Questions
 
-**Câu 1.** RabbitMQ production cần tối thiểu 4 cores và 4 GiB RAM/node. Có thể kết luận đó là cấu hình đủ cho 20.000 quorum messages/s?
+**Q1.** RabbitMQ production requires at least 4 cores and 4 GiB RAM/node. Can we conclude that suffices for 20,000 quorum messages/s?
 
-> **Không.** Đây là mức tối thiểu tham khảo theo production guide; queue type, payload, replicas, confirms và disk latency quyết định capacity thực.
+> **No.** That is a baseline reference minimum in the production guide; queue type, payload, replicas, confirms, and disk latency determine real capacity.
 
-**Câu 2.** Container giới hạn memory 4Gi, đặt `vm_memory_high_watermark.absolute=4Gi` có an toàn không?
+**Q2.** A container has a 4Gi memory limit; is setting `vm_memory_high_watermark.absolute=4Gi` safe?
 
-> **Không nên.** Watermark không phải hard cap, cần headroom OS/cgroup/allocator và đo trước khi chọn giá trị thấp hơn.
+> **Not recommended.** The watermark is not a hard cap; you need OS/cgroup/allocator headroom and must measure before choosing a lower value.
 
-**Câu 3.** Cluster ba node, quorum queue ba replicas và backlog payload 10 GiB. Chỉ cần 10 GiB disk cho toàn cluster?
+**Q3.** Three-node cluster, three-replica quorum queue, and 10 GiB payload backlog. Is 10 GiB total disk enough for the whole cluster?
 
-> **Không.** Mỗi replica lưu dữ liệu riêng; tổng payload replicated khoảng 30 GiB trước overhead. Cấp dung lượng theo từng node và tính disk free reserve.
+> **No.** Each replica stores its own data; total replicated payload is ~30 GiB before overhead. Provision capacity per node including free-disk reserve.
 
-**Câu 4.** Disk 500 GiB nhưng fsync p99 cao, publisher confirms chậm. Có cần ưu tiên tăng lên 1 TB không?
+**Q4.** Disk is 500 GiB, yet fsync p99 is high and publisher confirms are slow. Should we prioritize upgrading to 1 TB?
 
-> Không nhất thiết. Cần đo **IOPS/latency**, có thể phải đổi storage class/provisioned IOPS/NVMe thay vì chỉ tăng GB.
+> Not necessarily. Measure **IOPS/latency**; you may need a faster storage class/provisioned IOPS/NVMe rather than more GB.
 
-**Câu 5.** `fd_used=50.000`, `fd_total=65.536`; memory/disk alarms đều false. Có thể bỏ qua FD không?
+**Q5.** `fd_used=50,000`, `fd_total=65,536`; memory/disk alarms are both false. Can FDs be ignored?
 
-> **Không.** FD đang dùng hơn 75%, cần cảnh báo chủ động, kiểm tra số connections/file handles và peak reconnect/failover.
+> **No.** FDs are over 75% utilized; set proactive alerts and check connection/file-handle counts plus peak reconnect/failover demand.
 
-**Câu 6.** Đặt `LimitNOFILE=200000` nhưng RabbitMQ vẫn nhận ít connections hơn kỳ vọng. Cần kiểm tra gì?
+**Q6.** `LimitNOFILE=200000` was set, yet RabbitMQ accepts fewer connections than expected. What should be checked?
 
-> Process đã restart với limit mới chưa, `ERL_MAX_PORTS` có đủ không, RAM per connection và kernel/container limits. Không suy ra từ `ulimit` của shell.
+> Whether the process restarted with the new limit, whether `ERL_MAX_PORTS` is high enough, RAM per connection, and kernel/container limits. Never rely on shell `ulimit`.
 
-**Câu 7.** Queue leader node A đang CPU 95%, B/C còn nhiều CPU. Thêm vCPU chỉ cho B/C có chắc tăng tốc queue A không?
+**Q7.** Queue leader on node A is at 95% CPU while B/C have ample CPU. Will adding vCPUs only to B/C speed up queue A?
 
-> **Không.** Cần xác định queue leader bottleneck, phân phối tải, sharding hoặc tăng năng lực node đúng chỗ.
+> **No.** Identify the queue leader bottleneck, redistribute load, shard, or scale the right node's capacity.
 
-**Câu 8.** Quorum queue còn đủ hai trong ba replicas nên chắc chắn vẫn đáp ứng cùng throughput khi một node bị mất?
+**Q8.** Because a quorum queue has two of three replicas remaining, is it guaranteed to sustain the same throughput when one node is lost?
 
-> **Không.** Quorum cho phép tiếp tục đồng thuận nhưng CPU/disk/network và client connections có thể dồn lên các node còn lại.
+> **No.** Quorum lets consensus continue, but CPU/disk/network and client connections shift onto the surviving nodes.
 
-**Câu 9.** RabbitMQ disk alarm bật khi disk đã dùng 8GB hay khi disk trống xuống dưới 8GB với `disk_free_limit.absolute=8GB`?
+**Q9.** With `disk_free_limit.absolute=8GB`, does the RabbitMQ disk alarm trigger when 8GB of disk is used or when free disk drops below 8GB?
 
-> Khi **dung lượng trống** của filesystem dữ liệu xuống thấp hơn mức limit; không phải quota tổng dữ liệu queue.
+> When **free space** on the data filesystem drops below the limit; it is not a total queue-data quota.
 
-**Câu 10.** Khi broker memory/disk alarm, publisher Java chưa có confirm nhưng ứng dụng đã phát sinh event. Có thể tính event nằm chắc trong queue không?
+**Q10.** During a broker memory/disk alarm, a Java publisher has not received a confirm yet the application generated the event. Can we assume the event is safely in the queue?
 
-> Không. Confirm chưa về thì kết quả có thể không rõ. Cần giữ trạng thái pending ở outbox, retry idempotent và theo dõi backlog ngoài RabbitMQ.
+> No. Without a confirm, the outcome is uncertain. Keep the pending state in an outbox, retry idempotently, and monitor backlog outside RabbitMQ.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Production Deployment Guidelines](https://www.rabbitmq.com/docs/production-checklist): mức tối thiểu CPU/RAM, memory/disk thresholds, FD, lưu trữ và network, clustering.
-- [RabbitMQ — Memory Threshold and Limit](https://www.rabbitmq.com/docs/memory): relative/absolute watermark, container cgroups và memory alarms.
-- [RabbitMQ — Free Disk Space Alarms](https://www.rabbitmq.com/docs/disk-alarms): `disk_free_limit`, disk alarms và đặc điểm filesystem.
-- [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): publisher back-pressure và tác động toàn cluster.
-- [RabbitMQ — Networking](https://www.rabbitmq.com/docs/networking): file handle limit, `ERL_MAX_PORTS`, TCP sockets, bandwidth và ports.
-- [RabbitMQ — Persistence Configuration](https://www.rabbitmq.com/docs/persistence-conf): classic/quorum/stream storage và WAL.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft replication, resource needs, disk/compaction và majority.
-- [RabbitMQ — RabbitMQ on Kubernetes](https://www.rabbitmq.com/docs/kubernetes): Operator, resources, PVC và vận hành node.
-- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): metrics và scrape per node.
-- [RabbitMQ — Performance Testing](https://perftest.rabbitmq.com/): đo throughput và latency bằng RabbitMQ PerfTest.
-- [RabbitMQ — Linux Installation](https://www.rabbitmq.com/docs/install-debian): systemd `LimitNOFILE`, container ulimits và verify.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): xử lý publish và consumer delivery bền vững.
+- [RabbitMQ — Production Deployment Guidelines](https://www.rabbitmq.com/docs/production-checklist): CPU/RAM minimums, memory/disk thresholds, FDs, storage and network, clustering.
+- [RabbitMQ — Memory Threshold and Limit](https://www.rabbitmq.com/docs/memory): relative/absolute watermarks, container cgroups, and memory alarms.
+- [RabbitMQ — Free Disk Space Alarms](https://www.rabbitmq.com/docs/disk-alarms): `disk_free_limit`, disk alarms, and filesystem characteristics.
+- [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): publisher back-pressure and cluster-wide impact.
+- [RabbitMQ — Networking](https://www.rabbitmq.com/docs/networking): file handle limits, `ERL_MAX_PORTS`, TCP sockets, bandwidth, and ports.
+- [RabbitMQ — Persistence Configuration](https://www.rabbitmq.com/docs/persistence-conf): classic/quorum/stream storage and WAL.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft replication, resource needs, disk/compaction, and majority.
+- [RabbitMQ — RabbitMQ on Kubernetes](https://www.rabbitmq.com/docs/kubernetes): Operator, resources, PVCs, and node operations.
+- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): metrics and per-node scraping.
+- [RabbitMQ — Performance Testing](https://perftest.rabbitmq.com/): measuring throughput and latency with RabbitMQ PerfTest.
+- [RabbitMQ — Linux Installation](https://www.rabbitmq.com/docs/install-debian): systemd `LimitNOFILE`, container ulimits, and verification.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): durable handling of publishes and consumer deliveries.
 
-**Ghi nhớ:** chọn CPU/RAM/disk/OS limits là **bài toán theo workload và mục tiêu phục hồi**, không phải cuộc thi chọn node mạnh nhất. Bắt đầu từ số queue, message size, peak arrival, replica placement, thời gian consumer down và SLO; thử nghiệm trên cấu hình sản xuất tương tự, giữ memory/disk/FD headroom, quan sát từng node và mở rộng đúng nút cổ chai.
+**Takeaway:** choosing CPU/RAM/disk/OS limits is a **workload and recovery-goal problem**, not a contest to pick the biggest node. Start from queue counts, message size, peak arrival, replica placement, consumer outage window, and SLOs; test on production-like configs, preserve memory/disk/FD headroom, monitor per node, and scale the true bottleneck.

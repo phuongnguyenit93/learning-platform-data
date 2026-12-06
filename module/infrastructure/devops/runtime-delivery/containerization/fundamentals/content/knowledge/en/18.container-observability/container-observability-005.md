@@ -1,38 +1,38 @@
-# Đo CPU, bộ nhớ, network I/O và block I/O bằng docker stats
+# Measuring CPU, Memory, Network I/O, and Block I/O with docker stats
 
-Trong chương **Quan sát trạng thái, log và dấu vết vận hành**, lệnh `docker stats` cung cấp cái nhìn nhanh về tài nguyên mà container đang sử dụng. Lệnh hiển thị CPU, memory, network I/O, block I/O và số process/task. Đây là điểm bắt đầu hữu ích khi cần xác định container nào đang tiêu thụ nhiều tài nguyên hoặc có dấu hiệu bất thường.
+In the **Observing Operational State, Logs, and Traces** chapter, the `docker stats` command provides a quick overview of the resources a container is consuming. It displays CPU, memory, network I/O, block I/O, and the number of processes/tasks. It is a useful starting point when identifying which container is consuming excessive resources or showing abnormal behavior.
 
-Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, container chạy các tiến trình được cô lập bằng namespaces và được theo dõi, giới hạn bằng cgroups. `docker stats` trình bày số liệu runtime theo cách dễ đọc, nhưng mỗi cột có đơn vị và cách tính riêng. CPU % là tỷ lệ sử dụng CPU được tính từ chênh lệch bộ đếm theo thời gian; memory là lượng bộ nhớ đang được tính so với giới hạn hiển thị; network I/O và block I/O là các bộ đếm byte đọc/ghi tích lũy. Muốn biết tốc độ hoặc xu hướng, cần lấy nhiều mẫu và tính chênh lệch.
+In **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, containers run processes isolated by namespaces and tracked and limited by cgroups. `docker stats` presents runtime figures in an easy-to-read table, though each column has its own unit and calculation method. CPU % is a utilization ratio calculated from counter deltas over time; memory is the accounted memory relative to the displayed limit; network I/O and block I/O are cumulative byte read/write counters. To determine rates or trends, you must collect multiple samples and compute the delta.
 
-## 1. docker stats dùng để làm gì?
+## 1. What Is `docker stats` Used For?
 
-Lệnh cơ bản:
+Basic command:
 
 ~~~bash
 docker stats
 ~~~
 
-Docker CLI liên tục cập nhật bảng thống kê cho các container đang chạy. Có thể chỉ định một hoặc nhiều container:
+The Docker CLI continuously updates a statistics table for running containers. You can specify one or more containers:
 
 ~~~bash
 docker stats api
 docker stats api database redis
 ~~~
 
-Kết quả thường có các cột:
+Output typically includes these columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| CONTAINER ID | ID rút gọn của container |
-| NAME | Tên container |
-| CPU % | Mức sử dụng CPU được tính trong khoảng lấy mẫu |
-| MEM USAGE / LIMIT | Memory usage và giới hạn hoặc tổng memory khả dụng được hiển thị |
-| MEM % | Tỷ lệ memory usage so với mẫu số hiển thị |
-| NET I/O | Tổng byte nhận và gửi qua network |
-| BLOCK I/O | Tổng byte đọc và ghi qua block device |
-| PIDS | Số process/task được tính trong container |
+| CONTAINER ID | Short container ID |
+| NAME | Container name |
+| CPU % | CPU utilization calculated over the sampling interval |
+| MEM USAGE / LIMIT | Memory usage and the displayed limit or total available memory |
+| MEM % | Ratio of memory usage to the displayed denominator |
+| NET I/O | Cumulative bytes received and transmitted over the network |
+| BLOCK I/O | Cumulative bytes read from and written to block devices |
+| PIDS | Number of processes/tasks accounted in the container |
 
-Ví dụ đầu ra minh họa:
+Illustrative sample output:
 
 ~~~text
 CONTAINER ID   NAME       CPU %   MEM USAGE / LIMIT   MEM %   NET I/O        BLOCK I/O       PIDS
@@ -40,51 +40,51 @@ a1b2c3d4e5f6   api        42.15%  384MiB / 1GiB       37.50%  12.4MB / 8MB   64M
 b2c3d4e5f6a1   database   18.70%  710MiB / 2GiB       34.67%  4MB / 9MB     1.2GB / 3.4GB  42
 ~~~
 
-Các giá trị trên chỉ để minh họa cách đọc, không phải benchmark hoặc ngưỡng khuyến nghị. Một mẫu số liệu không cho biết đầy đủ container đang khỏe hay gặp sự cố. Cần so sánh theo thời gian và kết hợp với log, health status, latency, throughput và metric của host.
+These values merely illustrate how to read the table; they are not benchmarks or recommended thresholds. A single sample does not fully show whether a container is healthy or failing. Compare over time and correlate with logs, health status, latency, throughput, and host metrics.
 
-### 1.1. Chế độ stream và chế độ một lần
+### 1.1. Streaming Mode vs. Single-Snapshot Mode
 
-Mặc định `docker stats` chạy liên tục và cập nhật số liệu theo từng mẫu. Nhấn Ctrl+C để dừng lệnh theo dõi; thao tác này chỉ dừng client hiển thị, không dừng container.
+By default, `docker stats` runs continuously and updates statistics sample by sample. Press Ctrl+C to stop watching; this only stops the display client and does not stop any containers.
 
-Để lấy một mẫu rồi kết thúc:
+To capture a single sample and exit:
 
 ~~~bash
 docker stats --no-stream
 ~~~
 
-Có thể chỉ định container:
+You can target specific containers:
 
 ~~~bash
 docker stats --no-stream api
 ~~~
 
-Chế độ một lần hữu ích cho script hoặc kiểm tra nhanh. Tuy nhiên, một mẫu không thể hiện xu hướng, tốc độ tăng hoặc biến động theo tải. Với CPU và I/O, việc quan sát nhiều mẫu thường có giá trị hơn.
+Single-snapshot mode is useful for scripts or quick checks. However, a single sample cannot reveal trends, growth rates, or load fluctuations. For CPU and I/O, observing multiple samples is usually more informative.
 
-### 1.2. Hiển thị cả container đã dừng
+### 1.2. Including Stopped Containers
 
-Mặc định lệnh hiển thị các container đang chạy. Dùng `--all` hoặc `-a` để yêu cầu hiển thị cả container đã dừng:
+By default, the command displays running containers. Use `--all` or `-a` to request stopped containers as well:
 
 ~~~bash
 docker stats --all
 ~~~
 
-Container đã dừng không còn phát sinh usage mới; các cột có thể rỗng hoặc không có số liệu hoạt động như container đang chạy. Khi điều tra, cần phân biệt container exited với container đang chạy nhưng không tạo tải.
+Stopped containers no longer generate new usage; their columns may appear blank or lack active metrics like running containers. When investigating, distinguish exited containers from running containers that happen to be idle.
 
-### 1.3. Không nhầm stats với cấu hình limit
+### 1.3. Do Not Confuse Stats with Configured Limits
 
-`docker stats` chủ yếu trả lời câu hỏi container đang sử dụng tài nguyên như thế nào. Nó không thay thế việc kiểm tra cấu hình CPU, memory, PID hoặc I/O limit.
+`docker stats` primarily answers how a container is currently using resources. It does not replace verifying CPU, memory, PID, or I/O limit configurations.
 
-Ví dụ memory đang dùng 300 MiB và cột limit hiển thị 1 GiB không có nghĩa container đã được cấp phát trước 1 GiB RAM. Limit là ranh giới cấu hình; usage là lượng đang được sử dụng. Có thể dùng `docker inspect` và cgroup metrics để xác minh giới hạn được cấu hình và giới hạn hiệu lực.
+For instance, seeing 300 MiB used against a 1 GiB limit does not mean 1 GiB of RAM has been pre-allocated to the container. The limit is a configured boundary; usage is what is currently consumed. Use `docker inspect` and cgroup metrics to verify configured limits and effective limits.
 
-## 2. Đo CPU bằng CPU %
+## 2. Measuring CPU with CPU %
 
-Cột CPU % thể hiện mức tiêu thụ CPU của container. Docker tính phần trăm dựa trên chênh lệch CPU time giữa các mẫu và thời gian CPU của hệ thống trong cùng khoảng đo, có điều chỉnh theo số CPU logic đang hoạt động.
+The `CPU %` column represents the container's CPU consumption. Docker computes the percentage from the delta in CPU time between samples relative to system CPU time over the same interval, scaled by the number of active logical CPUs.
 
-CPU usage không phải một bộ đếm phần trăm tích lũy. Nó là giá trị được tính từ hai mẫu thống kê. Khi workload thay đổi nhanh, CPU % cũng có thể tăng giảm theo từng khoảng lấy mẫu.
+CPU usage is not a cumulative percentage counter. It is calculated across consecutive statistical samples. When workload demand shifts rapidly, CPU % can fluctuate from one sampling interval to the next.
 
-### 2.1. Cách đọc CPU %
+### 2.1. How to Read CPU %
 
-Ví dụ:
+Example:
 
 ~~~text
 NAME      CPU %
@@ -92,18 +92,18 @@ api       75.00%
 worker   180.00%
 ~~~
 
-Có thể hiểu:
+This can be interpreted as:
 
-- `api` đang tiêu thụ tương đương khoảng 0,75 logical CPU trong khoảng lấy mẫu.
-- `worker` đang tiêu thụ tương đương khoảng 1,8 logical CPU trong khoảng lấy mẫu.
+- `api` is consuming the equivalent of about 0.75 logical CPUs during the sampling interval.
+- `worker` is consuming the equivalent of about 1.8 logical CPUs during the sampling interval.
 
-Trên hệ thống nhiều CPU, CPU % có thể vượt 100%. Điều đó không nhất thiết là lỗi: container có thể chạy nhiều thread trên nhiều logical CPU cùng lúc. Mức 100% thường tương đương một logical CPU được sử dụng đầy đủ theo cách hiển thị của Docker CLI; 200% tương đương khoảng hai logical CPU.
+On multi-CPU systems, CPU % can exceed 100%. That is not necessarily an error: a container can run multiple threads across multiple logical CPUs concurrently. A value of 100% generally corresponds to one full logical CPU in Docker CLI output; 200% corresponds to roughly two logical CPUs.
 
-Cách diễn giải phần trăm cần gắn với nền tảng và công cụ đang hiển thị. Không so sánh trực tiếp CPU % của Docker với một dashboard khác nếu dashboard đó chuẩn hóa theo tổng số core hoặc áp dụng công thức khác.
+Interpretation depends on the platform and reporting tool. Do not compare Docker's CPU % directly with another dashboard if that dashboard normalizes against total host cores or uses a different formula.
 
-### 2.2. CPU usage không phải CPU limit
+### 2.2. CPU Usage Is Not the CPU Limit
 
-Giả sử container có quota tương đương 2 CPU core:
+Suppose a container has a quota equivalent to 2 CPU cores:
 
 ~~~bash
 docker run -d \
@@ -112,19 +112,19 @@ docker run -d \
   example/api:1.0
 ~~~
 
-Container có thể dùng 0,2 core khi tải thấp, 1 core khi tải vừa hoặc tiến gần 2 core khi tải cao. Giới hạn 2 core không có nghĩa Docker giữ sẵn hai core cho container.
+The container may use 0.2 cores under light load, 1 core under moderate load, or approach 2 cores under heavy load. A 2-core limit does not mean Docker reserves two dedicated cores exclusively for that container.
 
-Nếu container không đặt quota cứng, CPU % vẫn có thể tăng khi workload dùng nhiều CPU. Container vẫn chịu cạnh tranh với các workload khác và ràng buộc ở parent cgroup hoặc host.
+If a container has no hard quota, CPU % can still rise as the workload demands more CPU. The container remains subject to contention with other workloads and any constraints at parent cgroups or the host.
 
-### 2.3. CPU quota, CPU weight và cpuset khác nhau
+### 2.3. CPU Quota, CPU Weight, and cpuset Differ
 
-Ba cơ chế thường bị nhầm:
+Three mechanisms are often confused:
 
-- **CPU quota** giới hạn thời gian CPU được dùng trong một period. Docker có thể cấu hình bằng `--cpus`, `--cpu-quota` và `--cpu-period`.
-- **CPU weight/shares** điều chỉnh tỷ lệ tương đối khi các cgroup cạnh tranh CPU. Nó không phải hard cap cố định.
-- **cpuset** giới hạn tập CPU mà container được phép chạy, nhưng không tự nó quy định tổng thời gian CPU được dùng trong mỗi period.
+- **CPU quota** limits how much CPU time can be used within a period. Docker configures this via `--cpus`, `--cpu-quota`, and `--cpu-period`.
+- **CPU weight/shares** adjusts relative proportion when cgroups contend for CPU. It is not a fixed hard cap.
+- **cpuset** restricts the set of CPUs a container is allowed to execute on, without by itself defining total CPU time allowed per period.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -135,28 +135,28 @@ docker run -d \
   example/worker:1.0
 ~~~
 
-Trong cấu hình này, quota tương đương 1,5 core là ràng buộc CPU cứng; shares là trọng số tương đối; cpuset cho phép chạy trên CPU 0 đến 3 nếu host và runtime hỗ trợ cấu hình đó.
+In this configuration, the 1.5-core quota is a hard CPU cap; shares set relative weighting; and cpuset restricts execution to CPUs 0 through 3 if supported by the host and runtime.
 
-CPU % cao nhưng vẫn thấp hơn quota có thể là hoạt động bình thường. Nếu CPU % chạm trần và latency tăng, cần kiểm tra throttling, số thread runnable và tải của host.
+High CPU % that stays below quota can be normal behavior. If CPU % hits the ceiling and latency climbs, check for throttling, runnable thread counts, and overall host load.
 
-### 2.4. CPU throttling và triệu chứng
+### 2.4. CPU Throttling and Symptoms
 
-Khi cgroup dùng hết quota trong một period, kernel có thể throttle tiến trình cho tới chu kỳ tiếp theo. Dấu hiệu thường gặp:
+When a cgroup exhausts its quota during a period, the kernel can throttle its processes until the next period. Common signs include:
 
-- CPU % tiến gần mức quota cho phép.
-- Latency tăng khi tải đồng thời cao.
-- Request queue hoặc thời gian chờ xử lý tăng.
-- Các bộ đếm throttling trong cgroup tăng.
+- CPU % approaching the allowed quota.
+- Latency spiking under high concurrency.
+- Growing request queues or wait times.
+- Increasing throttling counters in the cgroup.
 
-`docker stats` không trình bày đầy đủ mọi bộ đếm throttling. Trên Linux cgroup v2, có thể đọc `cpu.stat` trong cgroup tương ứng; các trường như `nr_throttled` và `throttled_usec` giúp điều tra. Trên cgroup v1, tên file và trường có thể khác.
+`docker stats` does not expose all throttling counters directly. On Linux cgroup v2, you can inspect `cpu.stat` in the corresponding cgroup; fields like `nr_throttled` and `throttled_usec` aid investigation. On cgroup v1, file and field names may differ.
 
-Không tăng CPU limit chỉ vì CPU % cao. Hãy xem workload có cần thêm năng lực CPU không, hay vấn đề nằm ở lock contention, I/O wait, dependency chậm hoặc thuật toán tốn CPU.
+Do not raise CPU limits merely because CPU % is high. Determine whether the workload genuinely needs more CPU capacity or whether the bottleneck lies in lock contention, I/O wait, a slow dependency, or an inefficient algorithm.
 
-## 3. Đo memory bằng MEM USAGE / LIMIT
+## 3. Measuring Memory with MEM USAGE / LIMIT
 
-Cột `MEM USAGE / LIMIT` hiển thị memory usage và giới hạn hoặc tổng memory khả dụng được Docker báo cáo cho container.
+The `MEM USAGE / LIMIT` column displays memory usage alongside the limit or total available memory Docker reports for the container.
 
-Ví dụ:
+Example:
 
 ~~~text
 NAME       MEM USAGE / LIMIT
@@ -164,78 +164,78 @@ api        384MiB / 1GiB
 database   710MiB / 2GiB
 ~~~
 
-Container api đang sử dụng khoảng 384 MiB so với mẫu số 1 GiB. Container database đang dùng khoảng 710 MiB so với 2 GiB.
+The `api` container is using about 384 MiB out of a 1 GiB denominator. The `database` container is using about 710 MiB out of 2 GiB.
 
-Memory usage có thể gồm nhiều loại bộ nhớ được tính vào cgroup, không chỉ heap của ứng dụng. Nó có thể liên quan tới anonymous memory, page cache, tmpfs và các thành phần khác tùy kernel và cách tính của Docker.
+Memory usage can encompass several kinds of memory charged to the cgroup, not just the application's heap. It may include anonymous memory, page cache, tmpfs, and other components depending on the kernel and Docker's accounting.
 
-### 3.1. MEM % là tỷ lệ so với limit hiển thị
+### 3.1. MEM % Is the Ratio to the Displayed Limit
 
-Nếu usage là 384 MiB và limit là 1 GiB:
+If usage is 384 MiB and limit is 1 GiB:
 
 ~~~text
 1 GiB = 1024 MiB
 MEM % = 384 / 1024 x 100 = 37.5%
 ~~~
 
-MEM % giúp so sánh nhanh usage với mẫu số Docker hiển thị. Tuy nhiên, phải hiểu mẫu số đó là gì. Nếu container không có memory limit riêng, Docker có thể hiển thị tổng memory khả dụng của host hoặc môi trường Linux VM. Đây không phải cam kết rằng container được dành riêng lượng RAM đó.
+MEM % gives a quick comparison against Docker's displayed denominator. However, understand what that denominator actually is. If the container has no explicit memory limit, Docker may display the total available memory of the host or Linux VM environment. This is not a guarantee that the container has that amount of RAM dedicated to it.
 
-Trên Docker Desktop, Linux container chạy trong Linux VM do Docker Desktop quản lý. Memory khả dụng và giới hạn hiệu lực phụ thuộc cấu hình tài nguyên của VM cùng giới hạn container.
+On Docker Desktop, Linux containers run inside a Linux VM managed by Docker Desktop. Available memory and effective limits depend on the VM's resource allocation as well as container limits.
 
-### 3.2. Memory usage không đồng nghĩa heap
+### 3.2. Memory Usage Does Not Equal Heap
 
-Một ứng dụng Java có thể có heap 256 MiB nhưng memory usage của container cao hơn vì còn có:
+A Java application might have a 256 MiB heap while container memory usage is much higher because of:
 
-- Metaspace và code cache.
-- Thread stack.
-- Direct buffer và native allocation.
-- Shared library và memory mapping.
-- Page cache và dữ liệu file-backed.
-- tmpfs và shared memory.
-- Bộ nhớ kernel được tính vào cgroup theo cấu hình kernel.
+- Metaspace and code cache.
+- Thread stacks.
+- Direct buffers and native allocations.
+- Shared libraries and memory mappings.
+- Page cache and file-backed data.
+- `tmpfs` and shared memory.
+- Kernel memory charged to the cgroup depending on kernel configuration.
 
-Tương tự, tiến trình Node.js hoặc Python có thể dùng native memory ngoài heap hoặc object heap mà runtime báo cáo.
+Similarly, Node.js or Python processes can consume native memory outside the runtime-reported object heap.
 
-Nếu dashboard chỉ đo heap mà `docker stats` báo memory cao, cần so sánh đúng loại metric. Không kết luận ứng dụng rò rỉ heap chỉ từ MEM USAGE.
+If a dashboard measures only heap while `docker stats` reports high memory, compare the right metric types. Never conclude an application has a heap leak based solely on `MEM USAGE`.
 
-### 3.3. Cách tính memory trên Linux và Windows
+### 3.3. Memory Accounting on Linux vs. Windows
 
-Trên Linux, Docker CLI thường điều chỉnh số memory hiển thị bằng cách trừ phần cache được xem là có thể thu hồi. Với cgroup v1, phép tính có thể dùng `total_inactive_file`; với cgroup v2, dùng `inactive_file`. Vì vậy, giá trị `MEM USAGE` trong `docker stats` có thể thấp hơn `memory.current` đọc trực tiếp từ cgroup.
+On Linux, the Docker CLI typically adjusts the displayed memory figure by subtracting cache considered reclaimable. On cgroup v1, this calculation may subtract `total_inactive_file`; on cgroup v2, `inactive_file`. Consequently, `MEM USAGE` in `docker stats` can be lower than `memory.current` read directly from the cgroup.
 
-Trên Windows, cách hiển thị memory không áp dụng cùng phép trừ cache như Linux. Khi so sánh số liệu giữa Linux container và Windows container, cần kiểm tra hệ điều hành và nguồn metric.
+On Windows, memory display does not apply the same Linux cache subtraction. When comparing metrics between Linux containers and Windows containers, check the operating system and metric source.
 
-### 3.4. Memory limit và OOM
+### 3.4. Memory Limits and OOM
 
-Nếu container chạm memory limit, kernel có thể thu hồi memory có thể thu hồi hoặc kích hoạt OOM handling khi không thể đáp ứng yêu cầu cấp phát. Tiến trình có thể bị kết thúc và container có thể thoát tùy tình huống.
+If a container reaches its memory limit, the kernel may reclaim reclaimable memory or trigger OOM handling if it cannot satisfy an allocation request. Processes may be terminated and the container may exit depending on the situation.
 
-Một mẫu MEM % thấp không bảo đảm không có OOM trong giờ cao điểm. Hãy theo dõi:
+A single low MEM % sample does not guarantee OOM won't occur during peak load. Track:
 
-- Memory usage theo thời gian.
-- Mức tăng của usage trong giờ cao điểm.
-- Trạng thái OOMKilled trong `docker inspect`.
-- Restart count và exit code.
-- Cgroup `memory.events` trên Linux cgroup v2.
-- Heap, native memory, tmpfs và concurrency của ứng dụng.
+- Memory usage over time.
+- Usage growth during peak hours.
+- `OOMKilled` status in `docker inspect`.
+- Restart counts and exit codes.
+- Cgroup `memory.events` on Linux cgroup v2.
+- Application heap, native memory, `tmpfs`, and concurrency.
 
-Ví dụ kiểm tra trạng thái:
+Example status check:
 
 ~~~bash
 docker inspect --format 'OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}} RestartCount={{.RestartCount}}' api
 ~~~
 
-Nếu OOM xảy ra, cần xác định thành phần memory tăng và workload tại thời điểm đó. Tăng limit mà không tìm nguyên nhân có thể chỉ trì hoãn lỗi hoặc làm host thiếu RAM.
+When OOM happens, identify which memory component grew and what workload ran at that moment. Increasing the limit without finding the cause may only postpone the failure or starve the host of RAM.
 
-## 4. Đo network I/O bằng NET I/O
+## 4. Measuring Network I/O with NET I/O
 
-Cột `NET I/O` hiển thị tổng byte nhận và gửi qua network của container. Thông thường hai số có thứ tự:
+The `NET I/O` column displays cumulative bytes received and transmitted over the container's network. The two numbers usually follow the order:
 
 ~~~text
 RX / TX
 ~~~
 
-- **RX (received):** dữ liệu container nhận.
-- **TX (transmitted):** dữ liệu container gửi.
+- **RX (received):** data received by the container.
+- **TX (transmitted):** data sent by the container.
 
-Ví dụ:
+Example:
 
 ~~~text
 NAME       NET I/O
@@ -243,50 +243,50 @@ api        120MB / 85MB
 database   18MB / 42MB
 ~~~
 
-Container api đã nhận khoảng 120 MB và gửi khoảng 85 MB theo bộ đếm được hiển thị. Đây là lượng dữ liệu tích lũy trong vòng đời thống kê của container, không phải tốc độ MB/s tại đúng thời điểm đọc.
+The `api` container has received roughly 120 MB and transmitted roughly 85 MB according to the displayed counters. This is cumulative volume over the container's statistics lifetime, not the instantaneous MB/s rate at the moment of reading.
 
-### 4.1. NET I/O không phải bandwidth hiện tại
+### 4.1. NET I/O Is Not Current Bandwidth
 
-Nếu NET I/O tăng từ 100 MB lên 160 MB trong 10 giây, tốc độ nhận trung bình trong khoảng đó là:
+If `NET I/O` increases from 100 MB to 160 MB over 10 seconds, the average receive rate during that interval is:
 
 ~~~text
 (160 MB - 100 MB) / 10 s = 6 MB/s
 ~~~
 
-Để tính tốc độ, cần ghi lại hai mẫu ở hai thời điểm. Một mẫu duy nhất chỉ cho biết tổng byte đã truyền, không cho biết tốc độ hiện tại.
+To compute a rate, record two samples at two timestamps. A single sample shows total bytes transferred, not current throughput.
 
-Khi lấy mẫu, giữ cùng một container instance. Nếu container bị recreate giữa hai lần đọc, bộ đếm có thể bắt đầu lại và phép tính delta sẽ sai hoặc âm.
+When sampling, track the same container instance. If the container is recreated between two readings, counters reset and the delta calculation will be wrong or negative.
 
-### 4.2. Network I/O không cho biết latency hoặc lỗi ứng dụng
+### 4.2. Network I/O Does Not Show Latency or Application Errors
 
-NET I/O cao có thể là tải bình thường nếu API phục vụ nhiều request hoặc truyền file lớn. NET I/O thấp cũng có thể xuất hiện khi request bị treo do dependency, DNS hoặc timeout.
+High NET I/O may simply reflect normal traffic if an API serves many requests or transfers large files. Low NET I/O can also occur when requests stall on dependencies, DNS, or timeouts.
 
-Để hiểu network behavior, kết hợp:
+To understand network behavior, combine:
 
-- RX/TX rate.
-- Request rate và response size.
-- Connection count.
-- TCP retransmission và socket state ở host.
-- HTTP latency, error rate và timeout.
-- Metric của load balancer hoặc network plugin.
+- RX/TX rates.
+- Request rate and response size.
+- Connection counts.
+- Host TCP retransmissions and socket states.
+- HTTP latency, error rates, and timeouts.
+- Load balancer or network plugin metrics.
 
-`docker stats` không cung cấp đầy đủ packet loss, RTT, retransmission, DNS latency hoặc số request đang xử lý.
+`docker stats` does not report packet loss, RTT, retransmissions, DNS latency, or in-flight request counts.
 
-### 4.3. Container cần network interface nào?
+### 4.3. Which Network Interfaces Does a Container Use?
 
-Network I/O được tổng hợp từ các interface mà Docker/runtime thống kê cho container. Với container tham gia nhiều network, số liệu có thể phản ánh traffic qua nhiều interface. Không nên coi NET I/O là số liệu của một endpoint hoặc một service cụ thể nếu container có nhiều luồng giao tiếp.
+Network I/O aggregates the interfaces accounted by Docker/runtime for the container. For containers attached to multiple networks, metrics reflect traffic across multiple interfaces. Do not treat `NET I/O` as traffic for a single endpoint or service if the container handles multiple communication paths.
 
-Với host network mode hoặc nền tảng khác biệt, cách quy thuộc traffic có thể khác. Cần xác minh semantics trên hệ điều hành và network mode đang chạy.
+In `host` network mode or across different platforms, traffic attribution semantics can differ. Verify behavior for your OS and network mode.
 
-## 5. Đo block I/O bằng BLOCK I/O
+## 5. Measuring Block I/O with BLOCK I/O
 
-Cột `BLOCK I/O` hiển thị số byte đọc và ghi qua block device được thống kê cho container. Thứ tự thường là:
+The `BLOCK I/O` column shows bytes read from and written to block devices accounted for the container. The order is normally:
 
 ~~~text
 READ / WRITE
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 NAME       BLOCK I/O
@@ -294,51 +294,51 @@ api        64MB / 20MB
 database   1.2GB / 3.4GB
 ~~~
 
-Database đã phát sinh lượng đọc và ghi lớn hơn API trong khoảng vòng đời bộ đếm được hiển thị. Điều đó có thể phù hợp với workload database, nhưng cần xem thêm latency và số operation để đánh giá.
+The database generated much higher reads and writes than the API over the counter's lifetime. That can be expected for a database workload, though you must also check latency and operation counts to evaluate performance.
 
-### 5.1. Block I/O là byte tích lũy, không phải dung lượng volume
+### 5.1. Block I/O Is Cumulative Bytes, Not Volume Size
 
-BLOCK I/O không phải dung lượng dữ liệu đang chiếm trên volume. Nó cũng không phải kích thước image hoặc writable layer.
+`BLOCK I/O` is not the disk space occupied on a volume. Nor is it the image size or writable layer size.
 
-Phân biệt:
+Distinguish:
 
-- **BLOCK I/O:** byte đọc/ghi qua block device theo thống kê của runtime/cgroup.
-- **Volume usage:** dung lượng file hiện đang chiếm trên volume.
-- **Image size:** dung lượng các layer image.
-- **Filesystem usage:** dung lượng đã dùng và còn trống trên filesystem.
-- **I/O latency:** thời gian chờ hoàn tất thao tác đọc/ghi.
+- **BLOCK I/O:** bytes read/written through block devices per runtime/cgroup accounting.
+- **Volume usage:** size of files currently stored on a volume.
+- **Image size:** size of image layers.
+- **Filesystem usage:** used and free capacity on a filesystem.
+- **I/O latency:** time spent waiting for read/write operations to complete.
 
-Một database có thể đọc đi đọc lại cùng một file nhiều lần, làm BLOCK I/O tăng lớn trong khi dung lượng volume không đổi. Ngược lại, volume có thể đầy nhưng I/O trong khoảng vừa đo thấp.
+A database may repeatedly read the same file, driving up `BLOCK I/O` while volume disk usage stays constant. Conversely, a volume might be nearly full while recent I/O activity is low.
 
-### 5.2. Tính tốc độ đọc/ghi từ delta
+### 5.2. Calculating Read/Write Rate from Deltas
 
-Giả sử BLOCK I/O ghi nhận:
+Suppose `BLOCK I/O` records:
 
-- Mẫu đầu: Read 200 MB, Write 80 MB.
-- Mẫu sau 10 giây: Read 260 MB, Write 110 MB.
+- First sample: Read 200 MB, Write 80 MB.
+- Sample 10 seconds later: Read 260 MB, Write 110 MB.
 
-Khi đó:
+Then:
 
 ~~~text
 Read rate  = (260 - 200) MB / 10 s = 6 MB/s
 Write rate = (110 - 80) MB / 10 s = 3 MB/s
 ~~~
 
-Đây là tốc độ trung bình trong khoảng đo, không phải peak IOPS hay latency. Nếu cần IOPS, cần số operation; nếu cần latency, cần metric ở tầng block device hoặc storage system.
+This is the average rate over the measurement window, not peak IOPS or latency. For IOPS, you need operation counts; for latency, you need metrics at the block device or storage system layer.
 
-### 5.3. Không phải mọi storage đều được biểu diễn như nhau
+### 5.3. Not All Storage Is Represented Equally
 
-Container có thể ghi vào writable layer, named volume, bind mount hoặc storage driver khác. Số liệu block I/O phụ thuộc kernel, cgroup controller, filesystem, storage driver và cách runtime quy thuộc I/O.
+Containers can write to the writable layer, named volumes, bind mounts, or other storage drivers. Block I/O figures depend on the kernel, cgroup controller, filesystem, storage driver, and how the runtime attributes I/O.
 
-Một số môi trường hoặc loại storage có thể không cung cấp số liệu giống nhau. Docker Desktop còn có lớp Linux VM và chia sẻ filesystem với host; số liệu bên trong VM không nhất thiết tương đương bộ đếm đĩa vật lý trên Windows hoặc macOS.
+Some environments or storage types may not report identical counters. Docker Desktop also involves a Linux VM layer and host filesystem sharing; metrics inside the VM do not necessarily match physical disk counters on Windows or macOS.
 
-Khi cần phân tích sâu, kết hợp `docker stats` với `iostat`, metric của host, volume driver hoặc hệ thống lưu trữ. Không suy ra latency hoặc IOPS chỉ từ BLOCK I/O.
+For deeper analysis, pair `docker stats` with `iostat`, host metrics, volume driver metrics, or storage system telemetry. Never infer latency or IOPS from `BLOCK I/O` alone.
 
-## 6. PIDS: số process/task của container
+## 6. PIDS: Container Process/Task Count
 
-Cột PIDS hiển thị số process/task được tính trong container. Trên Linux, số này có thể bao gồm thread, không chỉ process nhìn thấy trong một danh sách đơn giản.
+The `PIDS` column displays the number of processes/tasks accounted inside the container. On Linux, this figure can include threads, not just processes shown in a basic process list.
 
-Ví dụ:
+Example:
 
 ~~~text
 NAME       PIDS
@@ -347,333 +347,333 @@ worker     96
 database   42
 ~~~
 
-PIDS cao có thể do nhiều worker, thread pool hoặc process con. Nó không phải số request đang xử lý và không trực tiếp thể hiện CPU usage.
+High `PIDS` may result from multiple workers, thread pools, or child processes. It is not the number of active requests and does not directly indicate CPU usage.
 
-Nếu PIDS tăng liên tục, cần điều tra process/thread leak, worker pool không giới hạn hoặc tiến trình con không được thu hồi. Có thể so sánh với giới hạn PIDs đã cấu hình:
+If `PIDS` climbs continuously, investigate process/thread leaks, unbounded worker pools, or unreaped child processes. Compare against the configured PID limit:
 
 ~~~bash
 docker inspect --format 'PidsLimit={{.HostConfig.PidsLimit}}' worker
 ~~~
 
-Trên Linux cgroup v2, `pids.current` và `pids.max` cung cấp số task hiện tại và giới hạn của cgroup tương ứng. Một giới hạn 0 hoặc không đặt trong cấu hình Docker không đồng nghĩa hệ thống không có ràng buộc ở parent cgroup.
+On Linux cgroup v2, `pids.current` and `pids.max` provide the current task count and limit for the corresponding cgroup. A value of `0` or unset in Docker configuration does not mean there is no constraint enforced by a parent cgroup.
 
-## 7. Lấy mẫu và tính tốc độ đúng cách
+## 7. Sampling and Calculating Rates Properly
 
-CPU %, memory usage, network I/O và block I/O có cách đo khác nhau. Cần phân biệt:
+CPU %, memory usage, network I/O, and block I/O are measured differently. Distinguish them:
 
-| Cột | Bản chất | Cần lấy nhiều mẫu? |
+| Column | Nature | Multiple Samples Needed? |
 |---|---|---|
-| CPU % | Mức sử dụng được tính từ chênh lệch CPU time | Docker tính từ mẫu liên tiếp; cần quan sát theo thời gian để thấy xu hướng |
-| Memory | Mức sử dụng tại thời điểm lấy mẫu | Một mẫu cho biết trạng thái hiện tại; nhiều mẫu cho biết xu hướng |
-| NET I/O | Byte RX/TX tích lũy | Có, nếu muốn tính tốc độ |
-| BLOCK I/O | Byte read/write tích lũy | Có, nếu muốn tính tốc độ |
-| PIDS | Số task hiện tại | Có, nếu muốn theo dõi tăng/giảm |
+| CPU % | Utilization derived from CPU time deltas | Docker computes from consecutive samples; watch over time to spot trends |
+| Memory | Usage at sampling time | One sample shows current state; multiple samples show trends |
+| NET I/O | Cumulative RX/TX bytes | Yes, if calculating transfer rates |
+| BLOCK I/O | Cumulative read/write bytes | Yes, if calculating I/O rates |
+| PIDS | Current task count | Yes, if tracking growth or drops |
 
-### 7.1. Dùng khoảng lấy mẫu phù hợp
+### 7.1. Choosing an Appropriate Sampling Interval
 
-Ví dụ theo dõi liên tục:
+Example of continuous monitoring:
 
 ~~~bash
 docker stats api
 ~~~
 
-Nếu cần ghi nhận một số mẫu theo lịch, có thể dùng lệnh một lần và để hệ thống giám sát gọi định kỳ:
+To record periodic snapshots on a schedule, run single-snapshot mode from your monitoring system:
 
 ~~~bash
 docker stats --no-stream api
 ~~~
 
-Khoảng lấy mẫu phải phù hợp với mục tiêu:
+Match the sampling interval to the goal:
 
-- Vài giây để quan sát burst hoặc kiểm tra tương tác.
-- Hàng chục giây hoặc vài phút để quan sát xu hướng ngắn hạn.
-- Khoảng dài hơn để theo dõi workload nền, nhưng cần lưu ý peak ngắn có thể bị bỏ lỡ.
+- A few seconds to catch bursts or observe interactively.
+- Tens of seconds or a few minutes for short-term trends.
+- Longer intervals for baseline tracking, keeping in mind short spikes may be missed.
 
-Đối với production, nên dùng hệ thống metrics có timestamp và retention thay vì dựa vào terminal mở liên tục.
+In production, use a metrics system with timestamps and retention rather than relying on an open terminal window.
 
-### 7.2. Công thức tốc độ network và block I/O
+### 7.2. Network and Block I/O Rate Formula
 
-Với bộ đếm byte tích lũy:
+For cumulative byte counters:
 
 ~~~text
 Rate (bytes/second) = (counter_2 - counter_1) / (time_2 - time_1)
 ~~~
 
-Đổi sang MiB/s:
+Convert to MiB/s:
 
 ~~~text
 MiB/s = Rate (bytes/second) / 1,048,576
 ~~~
 
-Đảm bảo hai mẫu thuộc cùng container instance và cùng metric. Nếu container restart hoặc recreate giữa hai mẫu, đánh dấu chuỗi đo bị gián đoạn và bắt đầu baseline mới.
+Ensure both samples come from the same container instance and the same metric. If the container restarted or was recreated between samples, mark the series as interrupted and establish a new baseline.
 
-### 7.3. Bộ đếm reset và container lifecycle
+### 7.3. Counter Resets and Container Lifecycle
 
-Bộ đếm NET I/O và BLOCK I/O gắn với container/runtime statistics. Khi container được xóa rồi tạo lại, ID mới có thể bắt đầu bộ đếm từ đầu. Nếu chỉ theo dõi tên container, có thể nhầm một instance mới với instance cũ.
+`NET I/O` and `BLOCK I/O` counters belong to the container/runtime statistics lifecycle. When a container is removed and recreated, the new ID starts counters from zero. Tracking only by container name can confuse a new instance with an old one.
 
-Khi lưu metrics, nên gắn container ID, service name, image digest, host và timestamp. Tên container có thể được tái sử dụng; ID giúp phân biệt vòng đời từng instance.
+When storing metrics, attach container ID, service name, image digest, host, and timestamp. Container names can be reused; IDs distinguish individual instance lifecycles.
 
-## 8. Tùy chỉnh output bằng --format
+## 8. Customizing Output with `--format`
 
-Docker hỗ trợ Go template để chỉ hiển thị các cột cần thiết. Ví dụ:
+Docker supports Go templates to display only selected columns. Example:
 
 ~~~bash
 docker stats --no-stream \
   --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}"
 ~~~
 
-Có thể hiển thị dạng gọn:
+A compact format:
 
 ~~~bash
 docker stats --no-stream \
   --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}"
 ~~~
 
-Một số placeholder thường dùng:
+Common placeholders:
 
-| Placeholder | Nội dung |
+| Placeholder | Content |
 |---|---|
-| `{{.Container}}` | Container ID hoặc định danh container |
-| `{{.Name}}` | Tên container |
+| `{{.Container}}` | Container ID or identifier |
+| `{{.Name}}` | Container name |
 | `{{.ID}}` | Container ID |
 | `{{.CPUPerc}}` | CPU percentage |
-| `{{.MemUsage}}` | Memory usage và limit |
+| `{{.MemUsage}}` | Memory usage and limit |
 | `{{.MemPerc}}` | Memory percentage |
 | `{{.NetIO}}` | Network I/O |
 | `{{.BlockIO}}` | Block I/O |
-| `{{.PIDs}}` | Số process/task |
+| `{{.PIDs}}` | Process/task count |
 
-Định dạng cụ thể phụ thuộc phiên bản Docker CLI. Có thể dùng `docker stats --format '{{json .}}' --no-stream` để nhận object JSON cho từng container nếu phiên bản hỗ trợ placeholder JSON. Kiểm tra bằng `docker stats --help` khi triển khai script tự động.
+Exact formatting depends on the Docker CLI version. You can use `docker stats --format '{{json .}}' --no-stream` to emit JSON objects per container if supported by your CLI version. Check `docker stats --help` when writing automated scripts.
 
-### 8.1. Dùng output có cấu trúc cho automation
+### 8.1. Using Structured Output for Automation
 
-Output dạng bảng thuận tiện cho người đọc nhưng không lý tưởng để parse vì đơn vị và khoảng trắng có thể thay đổi. Với automation, ưu tiên định dạng JSON hoặc lấy metrics từ Docker API/Prometheus exporter có schema rõ ràng.
+Table output is convenient for humans, but poor for parsing because units and whitespace can change. For automation, prefer JSON output or pull metrics from the Docker API or a Prometheus exporter with an explicit schema.
 
-Không viết parser phụ thuộc vào vị trí cột cố định hoặc chuỗi như MB, MiB nếu có thể lấy số liệu thô có đơn vị xác định.
+Never write parsers that depend on fixed column offsets or strings like `MB` or `MiB` when raw numeric values with explicit units are available.
 
-### 8.2. Theo dõi nhiều container
+### 8.2. Monitoring Multiple Containers
 
-Có thể xem toàn bộ container đang chạy:
+You can watch all running containers:
 
 ~~~bash
 docker stats
 ~~~
 
-Hoặc lọc danh sách trước rồi truyền tên/ID cụ thể. Khi một host chạy nhiều project, cần gắn tên service, project và môi trường để biết container nào thuộc workload nào.
+Or filter the container list first and pass specific names or IDs. When one host runs multiple projects, tag service, project, and environment so you know which container belongs to which workload.
 
-## 9. Dùng docker compose stats
+## 9. Using `docker compose stats`
 
-Với ứng dụng được quản lý bằng Compose, có thể dùng:
+For applications managed by Compose, you can run:
 
 ~~~bash
 docker compose stats
 ~~~
 
-Lệnh này hiển thị thống kê tài nguyên của các container thuộc project Compose. Có thể chỉ định service hoặc dùng các tùy chọn được hỗ trợ bởi phiên bản Compose, ví dụ chế độ một lần hoặc format output.
+This displays resource statistics for containers belonging to the Compose project. You can target specific services or pass options supported by your Compose version, such as single-snapshot or formatted output.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker compose stats api database
 ~~~
 
-Nếu cần kiểm tra container thực tế, có thể lấy tên/ID bằng:
+If you need to inspect underlying containers, list their names/IDs with:
 
 ~~~bash
 docker compose ps
 ~~~
 
-Sau đó dùng `docker stats` với ID hoặc tên container. Điều này hữu ích khi một service có nhiều replica hoặc container được tạo lại.
+Then pass the specific container ID or name to `docker stats`. This helps when a service is scaled across multiple replicas or when containers have been recreated.
 
-Không nhầm tên service Compose với container ID. Một service có thể có nhiều container khi scale; mỗi container có usage riêng.
+Do not confuse a Compose service name with a container ID. A scaled service has multiple containers, each with its own resource usage.
 
-## 10. So sánh usage với giới hạn cấu hình
+## 10. Comparing Usage Against Configured Limits
 
-`docker stats` hiển thị usage và một số giới hạn liên quan, nhưng khi cần xác minh cấu hình hãy dùng inspect và cgroup.
+`docker stats` displays usage and some associated limits, but to verify exact configuration, inspect both `docker inspect` and cgroups.
 
-### 10.1. Xem giới hạn CPU
+### 10.1. Viewing CPU Limits
 
 ~~~bash
 docker inspect --format 'NanoCpus={{.HostConfig.NanoCpus}} CpuQuota={{.HostConfig.CpuQuota}} CpuPeriod={{.HostConfig.CpuPeriod}} CpuShares={{.HostConfig.CpuShares}} CpusetCpus={{.HostConfig.CpusetCpus}}' api
 ~~~
 
-Các trường này cho biết cấu hình CPU được lưu trong Docker. Giá trị không đặt hoặc 0 có ý nghĩa tùy trường; cần đối chiếu với cấu hình runtime và cgroup trên host.
+These fields reflect the CPU settings stored in Docker. Unset or zero values carry specific meanings per field; cross-check with runtime and host cgroup configuration.
 
-### 10.2. Xem giới hạn memory và swap
+### 10.2. Viewing Memory and Swap Limits
 
 ~~~bash
 docker inspect --format 'Memory={{.HostConfig.Memory}} MemorySwap={{.HostConfig.MemorySwap}} MemoryReservation={{.HostConfig.MemoryReservation}}' api
 ~~~
 
-Trong Docker, `MemorySwap` thường là tổng giới hạn memory cộng swap, không phải riêng lượng swap. Nếu cần đánh giá áp lực memory, xem thêm `memory.current`, `memory.max`, `memory.events` trên cgroup v2 hoặc file tương ứng của cgroup v1.
+In Docker, `MemorySwap` generally represents the combined limit for memory plus swap, not swap alone. To evaluate memory pressure, also inspect `memory.current`, `memory.max`, and `memory.events` on cgroup v2, or their cgroup v1 equivalents.
 
-### 10.3. Xem giới hạn PIDs
+### 10.3. Viewing PID Limits
 
 ~~~bash
 docker inspect --format 'PidsLimit={{.HostConfig.PidsLimit}}' api
 ~~~
 
-Trên cgroup v2, so sánh với:
+On cgroup v2, compare with:
 
 ~~~bash
 cat /sys/fs/cgroup/pids.current
 cat /sys/fs/cgroup/pids.max
 ~~~
 
-Đường dẫn cgroup nhìn từ container có thể khác do cgroup namespace và mount. Nếu không truy cập được, người vận hành Linux host có thể xác định PID và cgroup path để đọc đúng file.
+The cgroup path visible from inside a container can differ due to cgroup namespaces and mounts. If inaccessible inside, a Linux host operator can locate the PID and its cgroup path to read the actual files.
 
-### 10.4. Xác minh cgroup v2
+### 10.4. Verifying cgroup v2
 
-Các file thường gặp:
+Common files:
 
-| Controller | Usage hoặc bộ đếm | Limit hoặc điều khiển |
+| Controller | Usage or Counters | Limits or Controls |
 |---|---|---|
 | CPU | `cpu.stat` | `cpu.max`, `cpu.weight`, `cpuset.cpus` |
 | Memory | `memory.current`, `memory.stat`, `memory.events` | `memory.max`, `memory.high`, `memory.swap.max` |
 | PIDs | `pids.current` | `pids.max` |
-| I/O | `io.stat` | `io.max`, trọng số I/O nếu được bật |
+| I/O | `io.stat` | `io.max`, I/O weights if enabled |
 
-Không phải host nào cũng dùng cgroup v2. Cgroup v1 có cấu trúc và tên file khác. Nếu container không thấy file cgroup, không kết luận rằng Docker không áp dụng limit; hãy kiểm tra phiên bản cgroup và vị trí hierarchy.
+Not every host runs cgroup v2. Cgroup v1 uses different directory layouts and filenames. If a container does not see expected cgroup files, do not assume Docker failed to apply limits; verify the cgroup version and hierarchy path.
 
-## 11. Những giới hạn của docker stats
+## 11. Limitations of `docker stats`
 
-`docker stats` hữu ích cho kiểm tra nhanh nhưng không phải hệ thống quan sát đầy đủ.
+`docker stats` is helpful for quick checks, but it is not a full observability system.
 
-Nó không cung cấp trực tiếp:
+It does not directly provide:
 
-- CPU throttling chi tiết trong mọi phiên bản.
-- Memory breakdown đầy đủ theo heap, native memory, page cache và tmpfs.
-- Network latency, packet loss, retransmission hoặc DNS timing.
-- Block I/O latency, queue depth và đầy đủ IOPS.
-- Per-request latency, throughput và error rate.
-- Chi tiết dependency như database query time hoặc cache hit ratio.
-- Lịch sử dài hạn nếu không có hệ thống thu thập và lưu trữ metrics.
+- Detailed CPU throttling metrics across all versions.
+- Full memory breakdown across heap, native memory, page cache, and `tmpfs`.
+- Network latency, packet loss, retransmissions, or DNS timing.
+- Block I/O latency, queue depth, or complete IOPS.
+- Per-request latency, throughput, and error rates.
+- Dependency details like database query times or cache hit ratios.
+- Long-term history without an external metrics collection and storage system.
 
-Ngoài ra:
+Additionally:
 
-- Số liệu phụ thuộc kernel, cgroup version, Docker Engine và OS.
-- Docker Desktop có lớp Linux VM đối với Linux container.
-- Container restart hoặc recreate có thể làm bộ đếm tích lũy reset.
-- Nhiều công cụ áp dụng cách tính memory khác nhau.
-- Container tham gia nhiều network hoặc dùng host network có thể có semantics network khác.
-- I/O qua volume, overlay filesystem và storage driver có thể được quy thuộc khác nhau.
+- Numbers depend on the kernel, cgroup version, Docker Engine, and OS.
+- Docker Desktop adds a Linux VM layer for Linux containers.
+- Container restarts or recreations reset cumulative counters.
+- Different tools use different memory accounting formulas.
+- Multi-network containers or `host` network mode may have different network accounting semantics.
+- I/O across volumes, overlay filesystems, and storage drivers may be attributed differently.
 
-Vì vậy, hãy dùng `docker stats` để phát hiện dấu hiệu và định hướng điều tra, sau đó dùng công cụ chuyên sâu đúng tầng.
+Use `docker stats` to spot symptoms and guide investigations, then switch to specialized tools at the right layer.
 
-## 12. Kết hợp với công cụ quan sát khác
+## 12. Combining with Other Observation Tools
 
-### 12.1. docker inspect
+### 12.1. `docker inspect`
 
-Dùng để xem cấu hình, trạng thái, restart count, OOMKilled, network và mount. Ví dụ:
+Used to inspect configuration, state, restart counts, `OOMKilled`, networking, and mounts. Example:
 
 ~~~bash
 docker inspect --format 'Status={{.State.Status}} OOMKilled={{.State.OOMKilled}} Restarts={{.RestartCount}}' api
 ~~~
 
-Inspect phản ánh metadata của container; nó không thay thế metrics time-series.
+Inspect reflects container metadata; it does not replace time-series metrics.
 
-### 12.2. docker top
+### 12.2. `docker top`
 
 ~~~bash
 docker top api
 ~~~
 
-Dùng để xem process đang chạy trong container. Nếu CPU cao, có thể xác định process nào đang tồn tại rồi điều tra ứng dụng hoặc thread. Kết quả không thay thế profiler.
+Used to view running processes inside the container. When CPU is high, you can identify active processes and narrow down the application or thread. Output does not replace a profiler.
 
-### 12.3. docker logs
+### 12.3. `docker logs`
 
 ~~~bash
 docker logs --since 10m --tail 200 api
 ~~~
 
-Log giúp liên hệ thời điểm CPU/memory tăng với request, lỗi, retry, garbage collection hoặc hoạt động nền. Không ghi secret hoặc dữ liệu nhạy cảm vào log.
+Logs help correlate spikes in CPU or memory with incoming requests, errors, retries, garbage collection, or background jobs. Never log secrets or sensitive data.
 
-### 12.4. Công cụ trên Linux host
+### 12.4. Linux Host Tools
 
-Tùy nhu cầu, có thể dùng:
+Depending on need, you can use:
 
-- `top` hoặc `htop` để xem process và CPU/memory.
-- `iostat` để xem throughput, IOPS và thời gian chờ block device.
-- `vmstat` để xem memory, swap, runnable process và I/O wait.
-- `ss` để xem socket và kết nối.
-- cgroup files để đọc usage, limit và event.
-- Prometheus và exporter phù hợp để lưu metrics theo thời gian.
+- `top` or `htop` to view processes and CPU/memory.
+- `iostat` to inspect block device throughput, IOPS, and wait times.
+- `vmstat` to inspect memory, swap, runnable processes, and I/O wait.
+- `ss` to examine sockets and connections.
+- cgroup files to read usage, limits, and events.
+- Prometheus and appropriate exporters to store metrics over time.
 
-Không phải công cụ nào cũng có trong runtime image. Có thể chạy công cụ trên host hoặc trong container debug riêng, không cần thêm package debug vào image production.
+Not every tool is installed in runtime images. Run diagnostic tools on the host or in a separate debug container rather than adding debug packages to production images.
 
-### 12.5. Dashboard và alert
+### 12.5. Dashboards and Alerts
 
-Trong production, thu thập metrics định kỳ và gắn nhãn theo service, environment, host, container ID và image version. Alert nên dựa trên ngưỡng cùng thời gian duy trì, không chỉ một mẫu spike.
+In production, collect metrics periodically and label them by service, environment, host, container ID, and image version. Alerts should trigger on sustained threshold breaches over time rather than single-sample spikes.
 
-Ví dụ các tín hiệu cần theo dõi:
+Example signals to monitor:
 
-- CPU usage cao kéo dài kèm throttling và latency tăng.
-- Memory tiến gần limit trong nhiều mẫu hoặc OOM event xuất hiện.
-- NET I/O tăng bất thường cùng request rate hoặc egress.
-- BLOCK I/O tăng cùng latency storage.
-- PIDS tăng liên tục hoặc tiến gần pids.max.
-- Container restart hoặc health status chuyển unhealthy.
+- Sustained high CPU usage accompanied by throttling and rising latency.
+- Memory approaching the limit across multiple samples or OOM events occurring.
+- Abnormal NET I/O spikes alongside request rates or egress traffic.
+- Rising BLOCK I/O alongside storage latency.
+- Steadily increasing PIDS or values approaching `pids.max`.
+- Container restarts or health status transitioning to `unhealthy`.
 
-Ngưỡng cần được thiết kế theo baseline và SLO của workload. Không áp dụng một ngưỡng CPU hoặc memory chung cho mọi service.
+Thresholds must be tuned to each workload's baseline and SLOs. Do not apply a single static CPU or memory threshold across all services.
 
-## 13. Quy trình điều tra theo từng cột
+## 13. Column-by-Column Investigation Workflow
 
-Khi một container có dấu hiệu bất thường, thực hiện theo thứ tự:
+When a container shows abnormal behavior, proceed in order:
 
-1. Xác định đúng container ID, service và thời điểm xảy ra.
-2. Lấy nhiều mẫu `docker stats` để xem xu hướng.
-3. Kiểm tra container state, restart count và OOMKilled bằng inspect.
-4. Xác định cột nào bất thường: CPU, memory, NET I/O, BLOCK I/O hay PIDS.
-5. Kiểm tra giới hạn cấu hình và cgroup tương ứng.
-6. Kết hợp log, process list và metric ứng dụng.
-7. Xem metric host để phát hiện contention hoặc thiếu tài nguyên toàn máy.
-8. Xác định nguyên nhân ở ứng dụng, dependency, storage, network hay sizing.
-9. Thay đổi một tham số có chủ đích và đo lại.
-10. Ghi nhận mẫu đo, khoảng thời gian, đơn vị và container ID.
+1. Identify the exact container ID, service, and timestamp.
+2. Collect multiple `docker stats` samples to observe trends.
+3. Check container state, restart count, and `OOMKilled` via `inspect`.
+4. Pinpoint which column is abnormal: CPU, memory, NET I/O, BLOCK I/O, or PIDS.
+5. Verify configured limits and corresponding cgroup counters.
+6. Correlate with logs, process lists, and application metrics.
+7. Check host metrics to detect machine-wide contention or exhaustion.
+8. Isolate root cause across application, dependency, storage, network, or sizing.
+9. Change one parameter deliberately and re-measure.
+10. Record samples, time intervals, units, and container IDs.
 
-### 13.1. CPU cao
+### 13.1. High CPU
 
-- Kiểm tra CPU % theo nhiều mẫu.
-- Xem quota và throttling.
-- Xác định process bằng docker top.
-- Đối chiếu request rate, queue và latency.
-- Dùng profiler hoặc trace nếu cần tìm đoạn code tiêu thụ CPU.
+- Monitor CPU % across multiple samples.
+- Check quota and throttling counters.
+- Identify processes with `docker top`.
+- Correlate with request rate, queues, and latency.
+- Use a profiler or trace if needed to pinpoint CPU-intensive code paths.
 
-### 13.2. Memory cao
+### 13.2. High Memory
 
-- Xem MEM USAGE/LIMIT và xu hướng.
-- Kiểm tra OOMKilled, restart count và memory events.
-- Phân biệt heap, native memory, page cache và tmpfs.
-- Xem concurrency, cache policy và file tạm.
-- Không tăng memory limit trước khi hiểu nguyên nhân.
+- Check `MEM USAGE / LIMIT` and its trajectory.
+- Inspect `OOMKilled`, restart count, and memory events.
+- Distinguish heap, native memory, page cache, and `tmpfs`.
+- Review concurrency, caching policies, and temporary files.
+- Never raise memory limits before understanding the root cause.
 
-### 13.3. Network I/O cao hoặc thấp bất thường
+### 13.3. Abnormally High or Low Network I/O
 
-- Tính RX/TX rate từ hai mẫu.
-- So với request rate và kích thước payload.
-- Kiểm tra network mode, interface và service dependency.
-- Xem socket, timeout, retransmission và error rate bằng công cụ phù hợp.
+- Calculate RX/TX rates from two samples.
+- Compare against request rate and payload sizes.
+- Inspect network mode, interfaces, and service dependencies.
+- Examine sockets, timeouts, retransmissions, and error rates with appropriate tools.
 
-### 13.4. Block I/O cao
+### 13.4. High Block I/O
 
-- Tính read/write rate từ delta.
-- Xác định workload đọc/ghi nhiều.
-- Kiểm tra storage latency, IOPS và queue depth trên host.
-- Phân biệt byte I/O với dung lượng volume.
-- Kiểm tra database checkpoint, log flush, cache miss hoặc batch job.
+- Calculate read/write rates from deltas.
+- Identify I/O-heavy workloads.
+- Check storage latency, IOPS, and queue depth on the host.
+- Distinguish I/O bytes from volume disk consumption.
+- Check database checkpoints, log flushes, cache misses, or batch jobs.
 
-### 13.5. PIDS tăng
+### 13.5. Rising PIDS
 
-- So sánh số task theo thời gian.
-- Kiểm tra pids.max.
-- Xem process tree và thread pool.
-- Tìm process con không được thu hồi hoặc thread leak.
+- Compare task counts over time.
+- Check `pids.max`.
+- Inspect the process tree and thread pools.
+- Look for unreaped child processes or thread leaks.
 
-## 14. Bài thực hành: quan sát CPU, memory và I/O
+## 14. Practice Lab: Observing CPU, Memory, and I/O
 
-Bài thực hành tạo một số container lab để quan sát các cột khác nhau. Các lệnh có thể tiêu thụ tài nguyên trong thời gian ngắn; chạy trên môi trường thử nghiệm và dọn container sau khi hoàn thành.
+This lab creates temporary containers to observe different columns. Commands may consume resources briefly; run in a test environment and clean up afterward.
 
-### 14.1. Tạo container tạo tải CPU
+### 14.1. Create a CPU-Load Container
 
 ~~~bash
 docker run -d \
@@ -684,17 +684,17 @@ docker run -d \
   sh -c 'while :; do :; done'
 ~~~
 
-Quan sát:
+Observe:
 
 ~~~bash
 docker stats stats-cpu
 ~~~
 
-CPU % có thể tiến gần mức nửa logical CPU do quota 0,5 core. Giá trị cụ thể phụ thuộc host và cách lấy mẫu.
+CPU % should approach half of one logical CPU due to the 0.5-core quota. Exact values depend on the host and sampling timing.
 
-### 14.2. Tạo container dùng memory
+### 14.2. Create a Memory-Using Container
 
-Dùng Python để cấp phát một vùng memory rồi giữ tiến trình:
+Use Python to allocate memory and keep the process alive:
 
 ~~~bash
 docker run -d \
@@ -704,15 +704,15 @@ docker run -d \
   python -c "import time; data=bytearray(128*1024*1024); time.sleep(600)"
 ~~~
 
-Quan sát:
+Observe:
 
 ~~~bash
 docker stats stats-memory
 ~~~
 
-Memory usage sẽ tăng sau khi tiến trình cấp phát và chạm các trang memory. Không phải toàn bộ byte được yêu cầu cấp phát đều nhất thiết được tính ngay theo cùng một thời điểm nếu hệ điều hành sử dụng lazy allocation.
+Memory usage rises once the process allocates and touches memory pages. Not all requested bytes are necessarily accounted immediately at the exact same instant if the OS uses lazy allocation.
 
-### 14.3. Tạo block I/O
+### 14.3. Generate Block I/O
 
 ~~~bash
 docker run -d \
@@ -722,23 +722,23 @@ docker run -d \
   sh -c 'dd if=/dev/zero of=/tmp/sample.bin bs=1M count=64 conv=fsync; sleep 600'
 ~~~
 
-Lệnh ghi file vào filesystem của container rồi chờ. Quan sát:
+This writes a file inside the container filesystem and sleeps. Observe:
 
 ~~~bash
 docker stats stats-block
 ~~~
 
-BLOCK I/O có thể tăng trong khi file được ghi. Kết quả cụ thể phụ thuộc storage driver, filesystem, cache và host. Sau khi lệnh dd hoàn tất, bộ đếm vẫn giữ tổng byte đã ghi; nó không phải tốc độ ghi hiện tại.
+`BLOCK I/O` increases while the file is being written. Exact numbers depend on the storage driver, filesystem, caching, and host. After `dd` completes, the counter retains total bytes written; it is not the current write rate.
 
-### 14.4. Tạo network I/O giữa hai container
+### 14.4. Generate Network I/O Between Two Containers
 
-Tạo network lab:
+Create a lab network:
 
 ~~~bash
 docker network create stats-net
 ~~~
 
-Chạy web server:
+Run a web server:
 
 ~~~bash
 docker run -d \
@@ -747,7 +747,7 @@ docker run -d \
   nginx:alpine
 ~~~
 
-Chạy client gửi nhiều request:
+Run a client sending multiple requests:
 
 ~~~bash
 docker run -d \
@@ -757,77 +757,77 @@ docker run -d \
   sh -c 'i=0; while [ "$i" -lt 1000 ]; do wget -qO- http://stats-web/ >/dev/null; i=$((i+1)); done; sleep 600'
 ~~~
 
-Quan sát cả hai container:
+Observe both containers:
 
 ~~~bash
 docker stats stats-web stats-client
 ~~~
 
-Client sẽ phát sinh TX/RX, còn web server nhận request và gửi response. NET I/O là tổng byte, nên hãy quan sát sự thay đổi giữa các mẫu nếu muốn ước lượng tốc độ.
+The client generates TX/RX traffic while the web server receives requests and sends responses. `NET I/O` shows cumulative bytes, so observe changes across samples if estimating transfer rate.
 
-### 14.5. Xem toàn bộ lab và dọn tài nguyên
+### 14.5. View All Lab Containers and Clean Up
 
 ~~~bash
 docker stats --no-stream stats-cpu stats-memory stats-block stats-web stats-client
 ~~~
 
-Dọn container:
+Clean up containers and network:
 
 ~~~bash
 docker rm -f stats-cpu stats-memory stats-block stats-web stats-client
 docker network rm stats-net
 ~~~
 
-Nếu một lệnh tạo container thất bại, kiểm tra trạng thái trước khi chạy lại để tránh tạo nhiều container lab trùng tên.
+If any container creation command fails, verify container state before retrying to avoid name collisions with leftover lab containers.
 
-## 15. Những lỗi thường gặp khi đọc docker stats
+## 15. Common Mistakes When Reading `docker stats`
 
-**Xem NET I/O như MB/s.** Đây là byte tích lũy; cần lấy delta chia thời gian để có tốc độ.
+**Treating NET I/O as MB/s.** It is cumulative bytes; divide the delta by elapsed time to get a rate.
 
-**Xem BLOCK I/O như dung lượng volume.** Đây là byte đọc/ghi qua block device, không phải kích thước file đang lưu.
+**Treating BLOCK I/O as volume size.** It is bytes read/written through block devices, not stored file size.
 
-**Cho rằng CPU % không thể vượt 100%.** Một container có thể sử dụng nhiều logical CPU cùng lúc; CPU % có thể lớn hơn 100.
+**Assuming CPU % cannot exceed 100%.** A container can utilize multiple logical CPUs simultaneously; CPU % can exceed 100%.
 
-**Xem CPU % cao là chắc chắn lỗi.** Workload CPU-bound có thể sử dụng nhiều CPU một cách bình thường. Cần đối chiếu latency, throughput và throttling.
+**Assuming high CPU % always indicates an error.** CPU-bound workloads can legitimately consume high CPU. Cross-check latency, throughput, and throttling.
 
-**Xem memory limit là RAM được cấp trước.** Limit là ranh giới cgroup, không phải reservation hoặc usage.
+**Treating memory limit as pre-allocated RAM.** Limit is a cgroup ceiling, not a reservation or active usage.
 
-**Cho rằng docker stats memory luôn bằng memory.current.** Docker CLI có thể trừ cache có thể thu hồi trên Linux; công cụ khác có cách tính khác.
+**Assuming `docker stats` memory always equals `memory.current`.** The Docker CLI may subtract reclaimable cache on Linux; other tools calculate memory differently.
 
-**Không thấy container đã dừng.** Mặc định stats tập trung container đang chạy; dùng --all để xem phạm vi rộng hơn.
+**Missing stopped containers.** By default, `stats` focuses on running containers; pass `--all` to see a broader list.
 
-**Tính tốc độ từ hai container instance khác nhau.** Recreate có thể làm bộ đếm reset. Phải đối chiếu container ID.
+**Computing rates across two different container instances.** Recreation resets counters. Always verify container IDs.
 
-**Chỉ lấy một mẫu rồi kết luận.** Một mẫu không cho biết xu hướng, burst hoặc thời gian duy trì của vấn đề.
+**Drawing conclusions from a single sample.** One sample misses trends, bursts, and duration of an issue.
 
-**Cho rằng stats cho biết latency I/O.** BLOCK I/O là byte đọc/ghi, không phải thời gian chờ. Dùng metric storage chuyên sâu để phân tích latency.
+**Assuming stats reports I/O latency.** `BLOCK I/O` shows read/write bytes, not wait times. Use specialized storage metrics to analyze latency.
 
-**Dùng output bảng để parse trong script.** Đơn vị và format có thể thay đổi. Ưu tiên JSON hoặc API có schema.
+**Parsing table output in scripts.** Units and formatting can vary. Prefer JSON or schema-defined APIs.
 
-**So sánh số liệu Linux container và Windows container mà không xét cách tính.** Cách thống kê memory và I/O phụ thuộc nền tảng. Ghi rõ OS và môi trường runtime.
+**Comparing Linux and Windows container figures without accounting for calculation differences.** Memory and I/O accounting depend on the platform. Always note the OS and runtime environment.
 
-## 16. Checklist sử dụng docker stats
+## 16. `docker stats` Usage Checklist
 
-- [ ] Đã xác định đúng container ID, tên và service.
-- [ ] Đã phân biệt chế độ stream với --no-stream.
-- [ ] Đã hiểu CPU % được tính từ mẫu theo thời gian và có thể vượt 100%.
-- [ ] Đã phân biệt CPU usage với quota, weight và cpuset.
-- [ ] Đã hiểu MEM USAGE/LIMIT là usage so với mẫu số hiển thị, không phải RAM cấp trước.
-- [ ] Đã lưu ý cách Docker CLI điều chỉnh cache trên Linux và khác biệt Windows.
-- [ ] Đã phân biệt NET I/O RX/TX tích lũy với bandwidth.
-- [ ] Đã phân biệt BLOCK I/O read/write với dung lượng volume và latency.
-- [ ] Đã hiểu PIDS có thể tính cả thread/task và không phải request count.
-- [ ] Đã lấy nhiều mẫu khi cần tính tốc độ hoặc theo dõi xu hướng.
-- [ ] Đã kiểm tra container ID khi bộ đếm bị reset do recreate.
-- [ ] Đã dùng --format hoặc JSON phù hợp cho automation.
-- [ ] Đã đối chiếu cấu hình limit bằng docker inspect.
-- [ ] Đã dùng cgroup metrics khi cần kiểm tra chi tiết.
-- [ ] Đã kết hợp stats với logs, top, inspect và metrics ứng dụng.
-- [ ] Đã xét khác biệt Linux, Windows và Docker Desktop.
-- [ ] Đã dọn container và network lab sau thực hành.
+- [ ] Identified the exact container ID, name, and service.
+- [ ] Distinguished streaming mode from `--no-stream`.
+- [ ] Understood that CPU % is computed across time intervals and can exceed 100%.
+- [ ] Distinguished CPU usage from quota, weight, and cpuset.
+- [ ] Understood that `MEM USAGE / LIMIT` is usage against the displayed denominator, not pre-allocated RAM.
+- [ ] Accounted for Linux cache adjustments and Windows differences in Docker CLI output.
+- [ ] Distinguished cumulative `NET I/O` RX/TX from bandwidth.
+- [ ] Distinguished `BLOCK I/O` read/write bytes from volume size and latency.
+- [ ] Understood that `PIDS` can include threads/tasks and is not a request count.
+- [ ] Collected multiple samples when calculating rates or tracking trends.
+- [ ] Verified container IDs when counters reset due to recreation.
+- [ ] Used `--format` or JSON appropriately for automation.
+- [ ] Cross-checked configured limits with `docker inspect`.
+- [ ] Used cgroup metrics when detailed verification is required.
+- [ ] Combined `stats` with `logs`, `top`, `inspect`, and application metrics.
+- [ ] Accounted for differences across Linux, Windows, and Docker Desktop.
+- [ ] Cleaned up lab containers and networks after practice.
 
-## 17. Kết luận
+## 17. Conclusion
 
-`docker stats` là công cụ nhanh để quan sát CPU, memory, network I/O, block I/O và số process/task của container. CPU % được tính từ chênh lệch bộ đếm theo thời gian và có thể vượt 100% khi container sử dụng nhiều logical CPU. Memory usage là số đo tại thời điểm lấy mẫu và phải được hiểu cùng giới hạn hiển thị, cách tính cache và cgroup. NET I/O cùng BLOCK I/O là bộ đếm byte nhận/gửi hoặc đọc/ghi tích lũy, không phải tốc độ hiện tại, dung lượng volume hay latency.
+`docker stats` is a quick tool for observing a container's CPU, memory, network I/O, block I/O, and process/task counts. CPU % is derived from counter deltas over time and can exceed 100% when a container uses multiple logical CPUs. Memory usage is a point-in-time measurement that must be interpreted alongside the displayed limit, cache accounting, and cgroups. `NET I/O` and `BLOCK I/O` are cumulative received/transmitted or read/write byte counters, not current transfer rates, volume usage, or latency.
 
-Để điều tra chính xác, hãy lấy nhiều mẫu, giữ đúng container ID, tính delta cho bộ đếm tích lũy và đối chiếu usage với giới hạn cấu hình. Dùng `docker inspect` và cgroup files khi cần kiểm tra sâu, đồng thời kết hợp log, process, metric ứng dụng và host. Khi hiểu đúng ý nghĩa từng cột, `docker stats` giúp phát hiện sớm bất thường và định hướng điều tra mà không nhầm số đo hiện tại với giới hạn tài nguyên.
+To investigate accurately, collect multiple samples, track exact container IDs, compute deltas for cumulative counters, and compare usage against configured limits. Use `docker inspect` and cgroup files when deeper verification is required, and combine logs, processes, application metrics, and host metrics. When each column is properly understood, `docker stats` surfaces anomalies early and guides investigations without confusing live measurements with resource limits.

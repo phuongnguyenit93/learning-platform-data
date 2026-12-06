@@ -1,129 +1,129 @@
-# Tối ưu cache bằng cách thay đổi mã nguồn và tệp phụ thuộc
+# Optimizing Build Cache by Changing Source Code and Dependency Files
 
-Một Dockerfile có thể build đúng nhưng mỗi khi lập trình viên sửa một dòng code, pipeline lại mất nhiều phút để tải và cài toàn bộ dependencies. Một Dockerfile được sắp xếp hợp lý thì **tái sử dụng bước cài dependency** khi chỉ đổi source, nhưng vẫn **cài lại dependency đúng lúc** khi `package.json` hoặc `package-lock.json` đổi.
+A Dockerfile may build correctly, yet every time a developer edits a single line of code, the pipeline spends several minutes downloading and installing all dependencies again. A properly ordered Dockerfile **reuses the dependency installation step** when only source code changes, while still **reinstalling dependencies at the right time** when `package.json` or `package-lock.json` changes.
 
-Bài thực hành tổng hợp này dùng một ứng dụng Node.js có HTTP endpoint và unit test, hai Dockerfile đối chứng, BuildKit/Buildx và các thay đổi có chủ đích. Người học quan sát log `CACHED`, thời gian và kết quả chạy thực tế để phân biệt **instruction/layer cache**, **cache mount**, **build context**, **CI external cache** và những trường hợp phải invalidate cache.
+This end-to-end lab uses a Node.js application with an HTTP endpoint and unit test, two contrasting Dockerfiles, BuildKit/Buildx, and intentional file edits. Learners observe `CACHED` logs, timings, and actual runtime outputs to distinguish **instruction/layer cache**, **cache mounts**, **build context**, **CI external cache**, and cases where cache must be invalidated.
 
-Bài thuộc chương **Thực hành tổng hợp**, module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, kết nối Docker Engine, image layers, Dockerfile, BuildKit, Compose, registry, kiểm soát tài nguyên và bảo mật chuỗi cung ứng. Mục tiêu không phải “ép Docker luôn báo CACHED”, mà là **tái sử dụng công việc hợp lệ mà không dùng cache sai dữ liệu**.
+This lesson belongs to the **End-to-End Practice** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, connecting Docker Engine, image layers, Dockerfile, BuildKit, Compose, registries, resource controls, and supply-chain security. The goal is not "forcing Docker to always report CACHED," but **reusing valid work without serving stale data from the wrong cache**.
 
-> **Nguyên tắc:** Đưa đầu vào ít thay đổi lên trước, đầu vào hay thay đổi xuống sau; tách manifest/lockfile khỏi source; khi bước cài lại là cần thiết, tận dụng BuildKit cache mount để giảm tải package download.
+> **Principle:** Place infrequently changing inputs earlier and frequently changing inputs later; separate manifest/lockfile from source code; when reinstallation is genuinely needed, leverage BuildKit cache mounts to reduce package download overhead.
 
-## 1. Mục tiêu và bằng chứng phải thu được
+## 1. Objectives and Evidence to Collect
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích tại sao `COPY . .` trước `RUN npm ci` làm source changes khiến dependency install cache miss.
-2. Dùng `COPY package.json package-lock.json` trước install, `COPY src/` và `COPY test/` sau install.
-3. Phân biệt **layer cache hit** (lệnh không chạy) và **cache mount reuse** (lệnh chạy nhưng package archives sẵn có).
-4. Tạo `.dockerignore` để loại bỏ `node_modules`, logs, temporary files và secrets.
-5. Sinh lockfile bằng npm và giải thích tại sao `npm ci` fail khi manifest/lockfile không đồng bộ.
-6. Dùng multi-stage deps → unit-test → runtime, kiểm thử stage cần thiết bằng `--target`.
-7. Thử các phép đo: build đầu, build lặp, đổi source, đổi lockfile, đổi file bị ignore.
-8. Ghi lại `CACHED`/execution của từng bước và đo thời gian **thực**, không bịa số.
-9. Giải thích ảnh hưởng cache từ `ARG`, base image, Dockerfile instruction, platform, builder khác.
-10. Kiểm tra HTTP health, kết quả test và tránh tối ưu cache bằng cách bỏ kiểm thử.
-11. Biết khi nào cần `--no-cache`, `--pull` và khi nào không nên `prune` trên host chia sẻ.
-12. Áp dụng external registry cache trong CI mà không mở quyền ghi cache cho untrusted PRs.
-13. Liên hệ cache với secure builds, provenance, digest, SBOM, vulnerability scanning và reproducibility.
+1. Explain why placing `COPY . .` before `RUN npm ci` causes source changes to miss the dependency install cache.
+2. Use `COPY package.json package-lock.json` before install, and `COPY src/` and `COPY test/` after install.
+3. Distinguish a **layer cache hit** (command does not run) from **cache mount reuse** (command runs, but package archives are already present).
+4. Create `.dockerignore` to exclude `node_modules`, logs, temporary files, and secrets.
+5. Generate a lockfile with npm and explain why `npm ci` fails when the manifest and lockfile are out of sync.
+6. Use a multi-stage `deps → unit-test → runtime` design, testing the required stage with `--target`.
+7. Run controlled measurements: initial build, repeated build, source change, lockfile change, and ignored file change.
+8. Record `CACHED`/execution status for each step and measure **real** timings without fabricating numbers.
+9. Explain cache impacts from `ARG`, base image, Dockerfile instructions, platform, and different builders.
+10. Verify HTTP health and test results, avoiding "optimizing cache" by skipping tests.
+11. Know when to use `--no-cache` and `--pull`, and when not to `prune` on a shared host.
+12. Apply external registry caching in CI without granting cache write access to untrusted PRs.
+13. Connect caching to secure builds, provenance, digests, SBOMs, vulnerability scanning, and reproducibility.
 
-| Tình huống | Đầu vào thay đổi | Dockerfile chưa tối ưu | Dockerfile tối ưu |
+| Scenario | Changed input | Unoptimized Dockerfile | Optimized Dockerfile |
 | --- | --- | --- | --- |
-| A: lần đầu | Chưa có cached state tương ứng | Cài dependencies | Cài dependencies |
-| B: lặp ngay | Không đổi tệp/flags/builder | CACHED các bước phù hợp | CACHED các bước phù hợp |
-| C: sửa source | `src/greeting.js` và test | `COPY . .` miss → `npm ci` thường chạy lại | `deps` vẫn CACHED; chỉ test/runtime source đổi |
-| D: đổi dependency | `package.json` + `package-lock.json` | `npm ci` chạy lại | `npm ci` chạy lại; npm download cache có thể reuse |
-| E: tệp bị ignore | `build-logs/notes.txt` | Không ảnh hưởng `COPY` khi ignore đúng | Không ảnh hưởng image build |
-| F: kiểm thử runtime | Image đã build | HTTP response/health đúng | HTTP response/health đúng |
+| A: first run | No matching cached state yet | Installs dependencies | Installs dependencies |
+| B: immediate repeat | No changes to files/flags/builder | CACHED appropriate steps | CACHED appropriate steps |
+| C: source edit | `src/greeting.js` and test | `COPY . .` misses → `npm ci` typically reruns | `deps` stays CACHED; only test/runtime source changes |
+| D: dependency change | `package.json` + `package-lock.json` | `npm ci` reruns | `npm ci` reruns; npm download cache can be reused |
+| E: ignored file | `build-logs/notes.txt` | Does not affect `COPY` when properly ignored | Does not affect image build |
+| F: runtime verification | Built image | HTTP response/health valid | HTTP response/health valid |
 
-**Lưu ý:** bảng thể hiện kỳ vọng về cache dependencies khi giữ nguyên base image, Docker context, builder, platform và build inputs. Không hứa hẹn thời gian hoặc step numbers giống nhau giữa các máy.
+**Note:** The table reflects expected dependency cache behavior when keeping base image, Docker context, builder, platform, and build inputs constant. Exact durations or step numbers are not guaranteed across machines.
 
-## 2. Cách BuildKit kiểm tra và tái sử dụng kết quả
+## 2. How BuildKit Checks and Reuses Results
 
 ~~~mermaid
 flowchart TD
-    INPUT["Build context: package.json, lockfile, src, test"] --> IGNORE[".dockerignore: loại files không cần thiết"]
+    INPUT["Build context: package.json, lockfile, src, test"] --> IGNORE[".dockerignore: exclude unnecessary files"]
     IGNORE --> GRAPH["Dockerfile → BuildKit build graph"]
-    GRAPH --> LOOKUP{"Cache key hợp lệ và dữ liệu còn?"}
-    LOOKUP -->|Có| HIT["CACHED: reuse result, không chạy command"]
-    LOOKUP -->|Không| EXEC["Execute instruction, lưu result mới"]
-    EXEC --> MOUNT{"RUN có cache mount?"}
-    MOUNT -->|Có| PKG["Package manager dùng lại archive nếu có"]
-    MOUNT -->|Không| NET["Có thể tải packages từ network"]
-    HIT --> OUTPUT["Bước tiếp theo / image output"]
+    GRAPH --> LOOKUP{"Valid cache key and data present?"}
+    LOOKUP -->|Yes| HIT["CACHED: reuse result, skip command"]
+    LOOKUP -->|No| EXEC["Execute instruction, store new result"]
+    EXEC --> MOUNT{"RUN has cache mount?"}
+    MOUNT -->|Yes| PKG["Package manager reuses archive if present"]
+    MOUNT -->|No| NET["May download packages from network"]
+    HIT --> OUTPUT["Next step / image output"]
     PKG --> OUTPUT
     NET --> OUTPUT
 ~~~
 
-Build cache tồn tại ở **builder**. Builder so từng bước và cache dependencies; khi một bước thay đổi, những bước phụ thuộc phía sau có thể phải chạy lại. Không nên hiểu mọi dòng Dockerfile đều tạo một filesystem layer độc lập: `CMD`, `ENV` hoặc `USER` có thể chỉ đổi image metadata, còn BuildKit tối ưu graph và snapshots.
+Build cache lives in the **builder**. The builder compares each step and caches dependencies; when a step changes, downstream dependent steps may have to rerun. Do not assume every Dockerfile line creates a separate filesystem layer: `CMD`, `ENV`, or `USER` may only alter image metadata, while BuildKit optimizes the graph and snapshots.
 
-### 2.1. Những đầu vào ảnh hưởng cache
+### 2.1. Inputs that affect caching
 
-| Đầu vào | Ảnh hưởng đến cache |
+| Input | Impact on cache |
 | --- | --- |
-| Base image digest | Base đổi khiến result downstream có thể không dùng lại |
-| Nội dung Dockerfile instruction | Đổi `RUN`, `COPY` hay flags làm cache key đổi |
-| `COPY`/`ADD` source | Builder tính checksum từ nội dung/metadata liên quan |
-| `RUN --mount=type=bind` | Source metadata liên quan ảnh hưởng cache key |
-| Build ARG/ENV khi được sử dụng | Giá trị khác có thể invalidate bước sử dụng và phía sau |
-| Files trong context không bị ignore | Nếu được copy/bind, chúng có thể gây invalidation |
-| Target OS/architecture | Stage/base/build output khác theo platform |
-| Builder và cache store | Builder mới hoặc garbage collection có thể không có cached result |
-| BuildKit/frontend version | Có thể ảnh hưởng cấu trúc graph/cache compatibility |
+| Base image digest | Changing the base prevents downstream results from being reused |
+| Dockerfile instruction content | Changing `RUN`, `COPY`, or flags changes the cache key |
+| `COPY`/`ADD` sources | Builder computes checksums from relevant content/metadata |
+| `RUN --mount=type=bind` | Relevant source metadata affects the cache key |
+| Build ARG/ENV when used | Different values can invalidate the using step and downstream steps |
+| Unignored files in context | If copied/bound, they can trigger invalidation |
+| Target OS/architecture | Stage/base/build outputs differ by platform |
+| Builder and cache store | A new builder or garbage collection may lack cached results |
+| BuildKit/frontend version | Can affect graph structure/cache compatibility |
 
-**Chi tiết quan trọng:** theo Docker Docs, **mtime không được dùng trong checksum** của `COPY`/`ADD` (và file inputs liên quan). Chỉ chạm timestamp bằng `touch` mà không đổi content/metadata khác thường **không** invalidate cache. Muốn thử “sửa source”, phải sửa **nội dung thực**.
+**Important detail:** according to Docker Docs, **mtime is not included in the checksum** for `COPY`/`ADD` (and related file inputs). Merely touching a timestamp with `touch` without changing content or other metadata usually **does not** invalidate the cache. To test a "source edit," you must change **actual content**.
 
-### 2.2. Vì sao `COPY . .` trước install làm cache miss?
+### 2.2. Why `COPY . .` before install causes cache misses
 
 ~~~mermaid
 flowchart LR
     BASE["FROM node"] --> ALL["COPY . .<br/>package files + source + tests"]
     ALL --> INSTALL["RUN npm ci"]
     INSTALL --> APP["CMD application"]
-    CHANGE["Sửa src/greeting.js"] --> ALL
+    CHANGE["Edit src/greeting.js"] --> ALL
     ALL -.-> MISS["COPY miss"]
     MISS -.-> REDO["RUN npm ci rerun"]
 ~~~
 
-Thay đổi `src/greeting.js` làm state của bước `COPY . .` đổi. Bước `RUN npm ci` nhận filesystem trước lệnh khác nên không thể dựa vào cached result trước đó trong cùng đường build, dù `package-lock.json` không thay.
+Changing `src/greeting.js` alters the state produced by `COPY . .`. The `RUN npm ci` step sees a different preceding filesystem and cannot rely on its previous cached result in that build path, even though `package-lock.json` did not change.
 
-### 2.3. Layer cache và package download cache khác nhau
+### 2.3. Layer cache and package download cache are different
 
-| Thuộc tính | Instruction/layer cache | `RUN --mount=type=cache` |
+| Property | Instruction/layer cache | `RUN --mount=type=cache` |
 | --- | --- | --- |
-| Câu hỏi | Bước này cần chạy lại không? | Khi chạy lại, có dữ liệu tải/tính cũ để dùng không? |
-| Khi không đổi dependency | `RUN npm ci` có thể hiển thị `CACHED` | Lệnh không chạy, không cần đọc npm cache |
-| Khi đổi lockfile | `RUN npm ci` phải chạy lại | Các tarballs đã tải có thể reuse |
-| Nơi lưu | Internal BuildKit builder cache | Directory riêng trong builder storage |
-| Có nằm trong final image? | Kết quả RUN có thể xuất thành layers | **Nội dung mount không tự nằm trong image layer** |
-| Có thể bị GC? | Có | Có |
-| Được export qua `--cache-to`? | Các build cache records/layers tùy backend | **Cache mount contents không tự được export** |
-| Hữu ích khi mọi lần build khác nhau? | Hạn chế | Có thể có, tùy package cache còn |
-| Cần an toàn với mount trống? | Không áp dụng | **Có, build phải đúng khi mount trống** |
+| Question | Does this step need to run again? | When running again, is previously downloaded/computed data available? |
+| When dependencies do not change | `RUN npm ci` may show `CACHED` | Command does not run; no need to read npm cache |
+| When lockfile changes | `RUN npm ci` must rerun | Previously downloaded tarballs can be reused |
+| Storage location | Internal BuildKit builder cache | Separate directory in builder storage |
+| Included in final image? | RUN output may become layers | **Mount contents are not automatically in image layers** |
+| Subject to GC? | Yes | Yes |
+| Exported via `--cache-to`? | Build cache records/layers depend on backend | **Cache mount contents are not automatically exported** |
+| Useful when every build differs? | Limited | Potentially useful if package cache remains |
+| Must be safe with empty mount? | Not applicable | **Yes, builds must succeed with an empty mount** |
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 RUN --mount=type=cache,id=npm-cache-003,target=/root/.npm,sharing=locked \
     npm ci --omit=dev --no-audit --no-fund
 ~~~
 
-- `target=/root/.npm`: thư mục download cache của npm trong build stage chạy root.
-- `id=npm-cache-003`: tên cache riêng cho lab.
-- `sharing=locked`: nhiều builds dùng cùng cache sẽ chờ nhau khi cần ghi, tránh truy cập đồng thời; một lựa chọn bảo thủ, không phải yêu cầu bắt buộc cho mọi npm workload.
-- `npm ci`: cài chính xác dependency tree theo lockfile; không chọn version ngẫu nhiên từ cache mount.
-- `--omit=dev`: cài production dependencies; test lab sử dụng built-in Node test runner nên không cần devDependencies.
-- `--no-audit --no-fund`: giúp log/timing ổn định hơn; **không thay scanner và security policy của CI**.
+- `target=/root/.npm`: npm's download cache directory in a build stage running as root.
+- `id=npm-cache-003`: dedicated cache ID for this lab.
+- `sharing=locked`: concurrent builds sharing this cache wait on writes to avoid simultaneous access races; a conservative choice, not strictly required for every npm workload.
+- `npm ci`: installs the exact dependency tree from the lockfile; does not pick random versions from the cache mount.
+- `--omit=dev`: installs production dependencies; the lab tests use the built-in Node test runner so devDependencies are unnecessary.
+- `--no-audit --no-fund`: keeps logs/timings more consistent; **does not replace CI scanners or security policies**.
 
-Nếu `RUN npm ci` in `CACHED`, nó không thực thi lệnh. Nếu `RUN npm ci` thực thi nhưng npm cache mount có package archive từ lần trước, tốc độ tải có thể cải thiện. Đừng gọi hai hiện tượng đó cùng là “cache hit” mà không chỉ rõ loại nào.
+If `RUN npm ci` prints `CACHED`, it did not execute the command. If `RUN npm ci` executes while the npm cache mount holds package archives from a prior run, download speed may improve. Do not call both phenomena a "cache hit" without specifying which kind.
 
-## 3. Thiết kế lab và an toàn
+## 3. Lab Design and Safety
 
-Lab chạy bằng **Bash trên Linux hoặc WSL 2** với Docker Linux Engine và Buildx. macOS hoặc PowerShell có cú pháp `sed -i` và bind mount khác, nên chỉnh phần edit path cho đúng shell. Không dùng daemon production hoặc host có workload quan trọng để thử các lệnh thay state.
+The lab runs in **Bash on Linux or WSL 2** with a Docker Linux Engine and Buildx. macOS or PowerShell have different `sed -i` and bind-mount syntax, so adjust file-editing commands for your shell. Do not use a production daemon or a host with critical workloads to test state-changing commands.
 
 ~~~text
 docker-cache-lab-003/
 ├── package.json
-├── package-lock.json         (npm sinh)
+├── package-lock.json         (generated by npm)
 ├── .dockerignore
 ├── Dockerfile.bad
 ├── Dockerfile.good
@@ -132,7 +132,7 @@ docker-cache-lab-003/
 │   └── server.js
 ├── test/
 │   └── greeting.test.js
-└── build-logs/               (được loại khỏi context)
+└── build-logs/               (excluded from context)
 ~~~
 
 ### 3.1. Preflight
@@ -145,11 +145,11 @@ docker buildx ls
 docker info --format 'OSType={{.OSType}} Architecture={{.Architecture}}'
 ~~~
 
-Yêu cầu: Engine chạy Linux containers, quyền pull `node:24-alpine` và npm registry, quyền tạo images và một container thử nghiệm; port host `127.0.0.1:18093` chưa bận. **Dùng cùng một Docker context và cùng builder** trong mọi phép đo, nếu không kết quả cache không còn so sánh được.
+Requirements: Engine running Linux containers, access to pull `node:24-alpine` and reach the npm registry, permission to create images and a test container, and host port `127.0.0.1:18093` unused. **Use the exact same Docker context and builder** across all measurements; otherwise cache results are no longer comparable.
 
-Một Docker context remote có thể build tốt nhưng **không mount được host path `$PWD`** khi sinh lockfile. Khi dùng remote daemon, chọn Node/npm trên máy có source hoặc một builder/test host khác phù hợp.
+A remote Docker context may build fine yet **fail to mount the host path `$PWD`** when generating the lockfile. When using a remote daemon, run Node/npm on the machine holding the source or choose another suitable builder/test host.
 
-### 3.2. Tạo thư mục riêng
+### 3.2. Create a dedicated directory
 
 ~~~bash
 mkdir -p docker-cache-lab-003/src docker-cache-lab-003/test \
@@ -158,9 +158,9 @@ cd docker-cache-lab-003
 pwd
 ~~~
 
-Nếu thư mục đã có dữ liệu, chọn thư mục/tên khác trước khi làm. Không sửa project công việc đang dùng để học phép đo.
+If the directory already contains data, choose another directory/name before proceeding. Do not modify an active work project to practice these measurements.
 
-## 4. Tạo source, manifests và test
+## 4. Create Source, Manifests, and Tests
 
 ### 4.1. package.json
 
@@ -178,7 +178,7 @@ Nếu thư mục đã có dữ liệu, chọn thư mục/tên khác trước khi
 }
 ~~~
 
-Đây là ví dụ học cache với dependency version cố định. Không dùng suy luận “đã pin = an toàn”; trong CI thật vẫn cần scan CVEs, license và review phiên bản.
+This is a cache-learning example with a fixed dependency version. Do not equate "pinned = secure"; real CI still requires CVE scanning, license checks, and version review.
 
 ### 4.2. src/greeting.js
 
@@ -194,7 +194,7 @@ function formatGreeting(name) {
 module.exports = { formatGreeting };
 ~~~
 
-`lodash` được ứng dụng thực sự dùng để đổi chuỗi `build_cache` thành `Build Cache`.
+`lodash` is actually used by the app to convert `build_cache` into `Build Cache`.
 
 ### 4.3. src/server.js
 
@@ -219,7 +219,7 @@ http.createServer((req, res) => {
 });
 ~~~
 
-`/health` trả `ok`, `/` trả greeting; đây là app minh họa, không có TLS/auth/rate-limiting production.
+`/health` returns `ok`, `/` returns the greeting; this is an illustrative app without production TLS/auth/rate-limiting.
 
 ### 4.4. test/greeting.test.js
 
@@ -238,7 +238,7 @@ test("formatGreeting normalizes a name", () => {
 });
 ~~~
 
-Unit test kiểm tra code và dependency trên cùng install stage; nó không thay smoke test của final image.
+The unit test verifies the code and dependency in the same install stage; it does not replace a smoke test of the final image.
 
 ### 4.5. .dockerignore
 
@@ -257,11 +257,11 @@ secrets
 .DS_Store
 ~~~
 
-`.dockerignore` là yếu tố của thí nghiệm. `build-logs/` chứa log mỗi lần chạy; nếu không ignore, Dockerfile.bad dùng `COPY . .` có thể bị cache miss **chỉ vì log của lần build trước đã thay đổi**. `node_modules` của host có thể mang native binaries không hợp Linux/architecture và làm context rất lớn. `.env`, private keys và secrets không nên gửi vào context/image.
+`.dockerignore` is part of the experiment. `build-logs/` holds logs from each run; if not ignored, `Dockerfile.bad` using `COPY . .` would suffer cache misses **simply because the previous build's log changed**. Host `node_modules` can carry native binaries incompatible with Linux/target architecture and bloat the context. `.env`, private keys, and secrets should never be sent to the context/image.
 
-### 4.6. Sinh package-lock.json mà không cần Node trên host
+### 4.6. Generate package-lock.json without Node on the host
 
-Trong thư mục lab có `package.json`:
+Inside the lab directory containing `package.json`:
 
 ~~~bash
 docker run --rm \
@@ -277,20 +277,20 @@ test -s package-lock.json
 grep -n '"lodash"' package-lock.json | head
 ~~~
 
-Lệnh chạy npm trong container phụ trợ, ghi lockfile vào thư mục lab. `--package-lock-only` tạo/cập nhật lock nhưng không cài `node_modules` trên host; `--user`, `HOME=/tmp` và npm cache tạm giúp giảm lỗi quyền trên Linux bind mount. Trên Docker Desktop/WSL hoặc remote filesystem, ownership/mount path có thể cần điều chỉnh theo chính môi trường, **không dùng chmod 777**.
+This runs npm in a helper container, writing the lockfile into the lab directory. `--package-lock-only` creates/updates the lock without installing `node_modules` on the host; `--user`, `HOME=/tmp`, and a temporary npm cache help avoid permission issues on Linux bind mounts. On Docker Desktop/WSL or remote filesystems, ownership/mount paths may need environment-specific adjustment; **never use `chmod 777`**.
 
-`npm ci` cần manifest và lockfile tương thích. Không tự tay sửa lockfile cho khớp “trông có vẻ đúng”: khi dependency đổi, dùng npm cập nhật cả hai rồi review diff.
+`npm ci` requires compatible manifest and lockfile. Do not hand-edit the lockfile to make it "look right": when dependencies change, use npm to update both and review the diff.
 
-## 5. Hai Dockerfile đối chứng
+## 5. Two Contrasting Dockerfiles
 
-### 5.1. Dockerfile.bad: cố ý đặt COPY sai vị trí
+### 5.1. Dockerfile.bad: intentionally placing COPY in the wrong position
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
 FROM node:24-alpine
 WORKDIR /app
 
-# Bad: source cũng ảnh hưởng cache của npm ci.
+# Bad: source changes also affect npm ci cache.
 COPY . .
 RUN npm ci --omit=dev --no-audit --no-fund
 
@@ -305,13 +305,13 @@ flowchart LR
     A["FROM node"] --> B["COPY . .: manifests + src + tests"]
     B --> C["RUN npm ci"]
     C --> D["CMD"]
-    E["Chỉ sửa src/greeting.js"] --> B
+    E["Only edit src/greeting.js"] --> B
     B -.-> F["COPY miss → npm ci miss"]
 ~~~
 
-**Đây là anti-pattern có chủ đích.** Nó vẫn có thể build đúng, nhưng sửa bất kỳ file không bị ignore trong context khiến `COPY . .` đổi; `npm ci` thường phải chạy lại dù dependency manifest không đổi.
+**This is an intentional anti-pattern.** It still builds correctly, but editing any unignored file in the context invalidates `COPY . .`; `npm ci` usually has to rerun even though the dependency manifest did not change.
 
-### 5.2. Dockerfile.good: dependency trước, source sau
+### 5.2. Dockerfile.good: dependencies first, source after
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -322,7 +322,7 @@ COPY package.json package-lock.json ./
 RUN --mount=type=cache,id=npm-cache-003,target=/root/.npm,sharing=locked \
     npm ci --omit=dev --no-audit --no-fund
 
-# Chỉ chạy stage này khi build --target unit-test.
+# Runs only when building --target unit-test.
 FROM deps AS unit-test
 COPY src/ ./src/
 COPY test/ ./test/
@@ -345,32 +345,32 @@ flowchart TD
     MAN --> INSTALL["deps: RUN npm ci<br/>layer cache + npm download cache"]
     INSTALL --> UNIT["unit-test: COPY src, test → npm test"]
     INSTALL --> RT["runtime: COPY node_modules"]
-    SRC["Sửa source"] --> UNIT
+    SRC["Edit source"] --> UNIT
     SRC --> COPY["runtime: COPY src"]
     COPY --> IMAGE["runtime image"]
     RT --> IMAGE
-    LOCK["Sửa lockfile"] --> MAN
+    LOCK["Edit lockfile"] --> MAN
 ~~~
 
-**Quan trọng:** `unit-test` không tự chạy khi chỉ build `--target runtime`, vì runtime không tham chiếu stage test. Phải **build `--target unit-test` tường minh** trong lab/CI để unit tests thật sự chạy. Các bước sau chạy cả target test và runtime rồi smoke-test runtime.
+**Important:** `unit-test` does not run automatically when only building `--target runtime`, because `runtime` does not reference the `test` stage. You must **explicitly build `--target unit-test`** in the lab/CI for unit tests to actually execute. The following steps build both the test and runtime targets and then smoke-test runtime.
 
-### 5.3. Vì sao Dockerfile.good tối ưu mà vẫn an toàn hơn?
+### 5.3. Why is Dockerfile.good both optimized and safer?
 
-- Dependency layer phụ thuộc vào `package.json` + `package-lock.json`, không phụ thuộc source/test files.
-- `npm ci` kiểm soát version tree theo lockfile.
-- Stage test dùng source và modules vừa cài; runtime không mang test files.
-- Runtime chỉ lấy modules và source cần thiết, không `COPY . .` bừa bãi.
-- Non-root `node` user cho runtime; npm install trong isolated build stage root.
-- Cache mount không lưu package source/tokens vào final image theo cơ chế mặc định.
-- Khi lockfile đổi, dependency layer **phải** invalidate. Tốc độ tối ưu không được đánh đổi tính đúng đắn.
+- The dependency layer depends on `package.json` + `package-lock.json`, not source/test files.
+- `npm ci` enforces the version tree according to the lockfile.
+- The test stage uses the installed modules and source; runtime does not carry test files.
+- Runtime copies only necessary modules and source instead of a broad `COPY . .`.
+- Non-root `node` user for runtime; npm install runs in an isolated root build stage.
+- Cache mounts do not bake package sources/tokens into the final image by default.
+- When the lockfile changes, the dependency layer **must** invalidate. Speed optimization must not compromise correctness.
 
-**Chú ý:** `node:24-alpine` là tag thuận tiện cho lab, có thể đổi digest theo thời gian. Production nên pin base digest và có quy trình cập nhật base/scan. `--no-audit` chỉ tắt npm audit output ở build lab, không thay vulnerability gate của CI.
+**Note:** `node:24-alpine` is a convenient lab tag whose digest can change over time. Production should pin base digests and have a controlled base-update/scan process. `--no-audit` only disables npm audit output in the lab build, not CI vulnerability gates.
 
-## 6. Đo lần đầu: build hai Dockerfile
+## 6. First Measurement: Building Both Dockerfiles
 
-Ở đầu lab, **không** chạy `docker builder prune` hoặc xóa Buildx builder để giả vờ tạo “cold cache”. Builder có thể được dùng bởi project khác. Nếu đã từng xây image giống hệt, một số steps có thể CACHED ngay từ đầu; hãy ghi nhận thực tế và tiếp tục so các **thay đổi đối chứng**.
+At the start of the lab, **do not** run `docker builder prune` or delete a Buildx builder to simulate a "cold cache." The builder may be used by other projects. If an identical image was built previously, some steps may be `CACHED` from the start; record what actually happens and proceed to compare the **controlled edits**.
 
-### 6.1. Xác nhận đúng thư mục/context/builder
+### 6.1. Verify directory/context/builder
 
 ~~~bash
 pwd
@@ -387,7 +387,7 @@ docker context show
 docker buildx ls
 ~~~
 
-`test -s` chỉ kiểm tra file tồn tại/không rỗng, không chứng minh source/lockfile đúng cú pháp. Nếu một preflight fail, dừng và sửa file trong lab trước khi chạy build.
+`test -s` only checks that files exist and are non-empty, not that source/lockfiles are syntactically valid. If a preflight check fails, stop and fix the lab file before running builds.
 
 ### 6.2. Build Dockerfile.bad
 
@@ -405,11 +405,11 @@ docker buildx build \
 printf 'A1 bad elapsed: %s seconds\n' "$SECONDS"
 ~~~
 
-Kỳ vọng ở lần build chưa có cached state: `COPY . .` và `RUN npm ci` thực thi, npm tải/cài `lodash`. `--load` nạp **single-platform** image vào local Engine để chạy. `--progress=plain` in chi tiết BuildKit thay vì progress bar.
+Expected on an uncached run: `COPY . .` and `RUN npm ci` execute, and npm downloads/installs `lodash`. `--load` loads the **single-platform** image into the local Engine so it can run. `--progress=plain` prints detailed BuildKit logs instead of a progress bar.
 
-**Lưu ý:** các bước tải image hoặc npm registry phụ thuộc network/CDN/caches và có thể nhanh/chậm bất kể thứ tự Dockerfile. Không so tuyệt đối thời gian A1 và B1 để kết luận tối ưu; đây là hai build graphs khác nhau, có cache/base warmup chéo. So sự **lặp lại của một bước install khi chỉ đổi source** mới là thí nghiệm phân biệt.
+**Note:** image pulls or npm registry fetches depend on network/CDN/caches and can be fast or slow regardless of Dockerfile order. Do not compare raw A1 vs. B1 wall-clock times to claim optimization; those are two different build graphs with cross-warmup of base/caches. Comparing whether **the install step reruns when only source changes** is the discriminating experiment.
 
-### 6.3. Build Dockerfile.good target unit-test trước
+### 6.3. Build Dockerfile.good target unit-test first
 
 ~~~bash
 set -o pipefail
@@ -426,7 +426,7 @@ docker buildx build \
 printf 'A1 good test elapsed: %s seconds\n' "$SECONDS"
 ~~~
 
-Lệnh thật sự thực hiện `RUN npm test` ở stage `unit-test`. Nếu test fail, **không** tiếp tục build runtime như thể đã qua quality gate. Trong thực tế CI nên tách test và build artifacts theo policy, nhưng kết quả test phải được kiểm soát bằng exit code.
+This command actually executes `RUN npm test` in the `unit-test` stage. If tests fail, **do not** continue building runtime as if the quality gate passed. In real CI, tests and artifact builds can be structured per policy, but test results must be enforced by exit code.
 
 ### 6.4. Build Dockerfile.good target runtime
 
@@ -445,11 +445,11 @@ docker buildx build \
 printf 'A1 good runtime elapsed: %s seconds\n' "$SECONDS"
 ~~~
 
-Do vừa build `unit-test`, `deps` thường đã được tạo trong **cùng builder**, nên runtime build có thể in `CACHED` tại bước `npm ci` ngay lần đầu bạn build target runtime. Đây là hành vi đúng, **không** phải lab thất bại.
+Because `unit-test` was just built, `deps` has already been built in the **same builder**, so the runtime build may print `CACHED` on `npm ci` even on your first build of target `runtime`. This is expected behavior, **not** a failed lab.
 
-### 6.5. Đọc log đúng cách
+### 6.5. Reading logs properly
 
-Ví dụ log rút gọn, **không phải kết quả được đo trên máy của bạn**:
+Condensed log example, **not actual measurements from your machine**:
 
 ~~~text
 #8 [deps 3/3] RUN --mount=type=cache,id=npm-cache-003,target=/root/.npm ... npm ci ...
@@ -459,27 +459,27 @@ Ví dụ log rút gọn, **không phải kết quả được đo trên máy c�
 #9 ... 1 test passed
 ~~~
 
-Ở lần lặp:
+On a repeat run:
 
 ~~~text
 #8 CACHED [deps 3/3] RUN --mount=type=cache ... npm ci ...
 #9 CACHED [unit-test 3/3] RUN npm test
 ~~~
 
-**Step numbers (`#8`, `#9`) thay đổi theo BuildKit version và build graph**. Không chấm bài bằng số bước cố định; chấm bằng description của `RUN npm ci` và trạng thái `CACHED`/executed.
+**Step numbers (`#8`, `#9`) vary by BuildKit version and build graph.** Do not grade by fixed step numbers; grade by the `RUN npm ci` step description and its `CACHED`/executed status.
 
-### 6.6. Câu hỏi trước khi chạy lần tiếp theo
+### 6.6. Questions before the next run
 
-- Có đúng một `npm ci` trong mỗi build graph?
-- `Dockerfile.good` có copy manifests trước source?
-- `--target unit-test` đã chạy `npm test`, không chỉ tồn tại câu lệnh trong Dockerfile?
-- Runtime image có copy test files không?
-- `build-logs` có được exclude bởi `.dockerignore` không?
-- Các logs có đang ghi lại Docker context, builder và timestamp để so sánh không?
+- Is there exactly one `npm ci` in each build graph?
+- Does `Dockerfile.good` copy manifests before source?
+- Did `--target unit-test` actually run `npm test`, rather than just having the instruction sit in the Dockerfile?
+- Does the runtime image copy test files?
+- Is `build-logs` excluded by `.dockerignore`?
+- Do your logs record the Docker context, builder, and timestamps for comparison?
 
-## 7. Đo lần B: build lại khi không đổi dữ liệu đầu vào
+## 7. Measurement B: Rebuild Without Changing Inputs
 
-Giữ nguyên mọi file, Docker context, builder và build options. Lặp lại cả hai:
+Keep all files, Docker context, builder, and build options unchanged. Repeat both:
 
 ~~~bash
 set -o pipefail
@@ -508,11 +508,11 @@ docker buildx build \
 printf 'B runtime elapsed: %s seconds\n' "$SECONDS"
 ~~~
 
-Nếu không đổi inputs và builder còn cache, bước `RUN npm ci` trong cả hai thường có `CACHED`. Stage unit-test `RUN npm test` cũng có thể `CACHED`. BuildKit **không chạy lại test** khi cache hợp lệ, vì test stage output được tái sử dụng.
+When inputs do not change and the builder retains its cache, `RUN npm ci` in both should show `CACHED`. The `unit-test` stage `RUN npm test` can also show `CACHED`. BuildKit **does not rerun tests** when cache is valid, because the test stage output is reused.
 
-Đây là một điểm đáng nhớ: khi CI policy muốn test **luôn thực thi** trên một schedule mới, việc để `RUN npm test` được cache có thể không đáp ứng ý định ấy. Khi đó dùng **test command bên ngoài Docker build**, hoặc cơ chế invalidate có chủ đích cho test stage, không phá dependency cache trên toàn build một cách tùy tiện.
+This is a point worth remembering: when a CI policy requires tests **to always execute** on a fresh schedule, letting `RUN npm test` stay cached may not satisfy that intent. In that case, use an **external test command outside Docker build** or an intentional invalidation mechanism for the test stage, rather than arbitrarily busting the dependency cache across the entire build.
 
-### 7.1. Đọc bằng chứng
+### 7.1. Reading the evidence
 
 ~~~bash
 grep -n -E 'CACHED|npm ci|npm test|COPY ' \
@@ -521,35 +521,35 @@ grep -n -E 'CACHED|npm ci|npm test|COPY ' \
   build-logs/B-good-runtime-repeat.log
 ~~~
 
-Một dòng có `RUN npm ci` **không** tự nói lệnh đã chạy. Phải xem cạnh nó có `CACHED` hay output npm đã thực thi hay không.
+A line containing `RUN npm ci` **does not** by itself mean the command ran. You must check whether `CACHED` or actual npm execution output appears next to it.
 
-### 7.2. Vì sao thời gian vẫn không bằng 0?
+### 7.2. Why is elapsed time still not 0?
 
-Ngay cả khi các bước cached, Docker CLI còn phải:
+Even when steps are cached, Docker CLI still has to:
 
-- Khởi tạo Buildx/BuildKit session.
-- Kiểm tra input context, metadata và xác định cache graph.
-- Load/export image qua `--load`.
-- Truy vấn base/registry tùy flags và trạng thái cache.
-- Ghi log, network, filesystem metadata.
+- Initialize a Buildx/BuildKit session.
+- Inspect input context, metadata, and resolve the cache graph.
+- Load/export the image via `--load`.
+- Query base/registry depending on flags and cache state.
+- Write logs, network, and filesystem metadata.
 
-Vì thế “B nhanh hơn A” là hữu ích, nhưng **tốc độ thuần** không phải bằng chứng duy nhất. Quan sát từng `RUN` quan trọng hơn.
+So "B is faster than A" is helpful, but **raw speed** is not the sole proof. Inspecting each `RUN` step is more important.
 
-## 8. Đo lần C: thay đổi duy nhất mã nguồn và unit test
+## 8. Measurement C: Change Only Source Code and Unit Tests
 
-Đây là phép thử **quan trọng nhất**. Mục tiêu là đổi nội dung source thật sự, **không đổi `package.json`/`package-lock.json`**.
+This is the **most important** experiment. The goal is to change actual source content **without changing `package.json`/`package-lock.json`**.
 
-Trong lab, đổi lời chào:
+In the lab, update the greeting string:
 
 ~~~text
-Trước:
+Before:
 Hello Build Cache from Docker cache lab
 
-Sau:
+After:
 Hello Build Cache from Docker cache practice
 ~~~
 
-Trên Linux Bash/GNU sed:
+On Linux Bash/GNU sed:
 
 ~~~bash
 sed -i 's/from Docker cache lab/from Docker cache practice/' \
@@ -558,9 +558,9 @@ sed -i 's/from Docker cache lab/from Docker cache practice/' \
 grep -n 'from Docker cache' src/greeting.js test/greeting.test.js
 ~~~
 
-Trên macOS BSD sed hoặc editor khác, sửa hai file bằng tay theo đúng nội dung trên; **không sửa lockfile**. Unit test được cập nhật cho output mới nên tiếp tục PASS.
+On macOS BSD sed or another editor, edit the two files manually to match the exact content above; **do not edit the lockfile**. The unit test is updated for the new output so it continues to PASS.
 
-### 8.1. Build lại Dockerfile.bad sau source change
+### 8.1. Rebuild Dockerfile.bad after source change
 
 ~~~bash
 set -o pipefail
@@ -574,17 +574,17 @@ docker buildx build \
 printf 'C bad elapsed: %s seconds\n' "$SECONDS"
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
-[COPY . .]         → không cached, vì src/test đổi
-[RUN npm ci]       → chạy lại dù package-lock không đổi
-[CMD / metadata]   → build ra image mới
+[COPY . .]         → not cached, because src/test changed
+[RUN npm ci]       → reruns even though package-lock did not change
+[CMD / metadata]   → builds a new image
 ~~~
 
-Mục đích của bước này là phát hiện **re-install dư thừa**. `npm ci` của Dockerfile.bad không có BuildKit cache mount trong mẫu, nên có thể phải tải lại gói (tùy package registry/base image/cache khác). Đừng tự kết luận lần nào cũng tải lại qua mạng; cần đọc npm logs/network để chứng minh.
+The purpose of this step is to expose **redundant re-installation**. `Dockerfile.bad`'s `npm ci` lacks a BuildKit cache mount in the sample, so it may have to re-download packages (depending on package registry/base image/other caches). Do not assume it hits the network every time without checking npm logs/network activity.
 
-### 8.2. Build lại test stage của Dockerfile.good
+### 8.2. Rebuild the test stage of Dockerfile.good
 
 ~~~bash
 set -o pipefail
@@ -599,19 +599,19 @@ docker buildx build \
 printf 'C test elapsed: %s seconds\n' "$SECONDS"
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 [deps COPY package.json package-lock.json]  → CACHED
 [deps RUN npm ci]                          → CACHED
-[unit-test COPY src/]                      → chạy lại
-[unit-test COPY test/]                     → chạy lại
-[unit-test RUN npm test]                   → chạy lại, test PASS
+[unit-test COPY src/]                      → reruns
+[unit-test COPY test/]                     → reruns
+[unit-test RUN npm test]                   → reruns, tests PASS
 ~~~
 
-`npm test` chạy lại **là đúng** vì source/test code đã thay; không được cố cache nó qua một source change để “tối ưu” sai.
+`npm test` rerunning **is correct** because source/test code changed; never try to cache tests across a source change just to achieve a misleading "optimization."
 
-### 8.3. Build lại runtime stage của Dockerfile.good
+### 8.3. Rebuild the runtime stage of Dockerfile.good
 
 ~~~bash
 set -o pipefail
@@ -626,33 +626,33 @@ docker buildx build \
 printf 'C runtime elapsed: %s seconds\n' "$SECONDS"
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 [deps COPY package manifests]    → CACHED
 [deps RUN npm ci]                 → CACHED
-[runtime COPY --from=deps]        → CACHED hoặc được tái sử dụng
-[runtime COPY src/]              → chạy lại
-[final image metadata/export]    → phản ánh source mới
+[runtime COPY --from=deps]        → CACHED or reused
+[runtime COPY src/]              → reruns
+[final image metadata/export]    → reflects new source
 ~~~
 
-**Kết luận có thể kiểm chứng:** `Dockerfile.good` đã **tách dependency install khỏi source-only changes**. Nó không làm mọi bước cached; nó **chỉ invalidate phần cần invalidate**.
+**Verifiable conclusion:** `Dockerfile.good` successfully **decoupled dependency installation from source-only changes**. It does not make every step cached; it **invalidates only what needs to be invalidated**.
 
-### 8.4. Giữ nguồn bằng chứng
+### 8.4. Preserve evidence sources
 
-Ghi vào bảng của bạn:
+Record in your table:
 
-| Log | `RUN npm ci` cached? | `npm test` cached? | Thời gian đo (s) |
+| Log | `RUN npm ci` cached? | `npm test` cached? | Measured elapsed (s) |
 | --- | --- | --- | --- |
-| `C-bad-source-change.log` | Dự kiến **không** | Không có test stage | Điền từ máy bạn |
-| `C-good-test-source-change.log` | Dự kiến **có** | Dự kiến **không** | Điền từ máy bạn |
-| `C-good-runtime-source-change.log` | Dự kiến **có** | Không thuộc build target này | Điền từ máy bạn |
+| `C-bad-source-change.log` | Expected **No** | No test stage | Fill from your machine |
+| `C-good-test-source-change.log` | Expected **Yes** | Expected **No** | Fill from your machine |
+| `C-good-runtime-source-change.log` | Expected **Yes** | Not in this build target | Fill from your machine |
 
-Đừng thay `Điền từ máy bạn` bằng số tưởng tượng trong tài liệu báo cáo. Nếu kết quả khác kỳ vọng, phần troubleshooting sẽ giúp tìm builder/base/context/lockfile thay đổi.
+Do not replace `Fill from your machine` with made-up numbers in reports. If results differ from expectations, the troubleshooting section will help locate changed builder/base/context/lockfile inputs.
 
-## 9. Smoke test runtime sau source-only change
+## 9. Runtime Smoke Test After Source-Only Change
 
-Dù cache tối ưu đến đâu, ứng dụng phải **chạy đúng**. Trong lab, hai images có thể được thử từng cái một để tránh trùng container name/port.
+No matter how optimized the cache is, the application must **run properly**. In the lab, the two images can be tested one at a time to avoid container name/port conflicts.
 
 ### 9.1. Test Dockerfile.good
 
@@ -669,22 +669,22 @@ curl --fail --silent --show-error http://127.0.0.1:18093/health
 curl --fail --silent --show-error http://127.0.0.1:18093/
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 ok
 Hello Build Cache from Docker cache practice
 ~~~
 
-Đây là **output minh họa**, phụ thuộc đúng những file bạn đã sửa. Nếu `curl` thất bại, kiểm tra `docker logs` và `docker inspect .State`, không kết luận ngay là lỗi cache.
+This is **illustrative output**, depending on the exact files you edited. If `curl` fails, check `docker logs` and `docker inspect .State` instead of immediately blaming the cache.
 
-### 9.2. Dọn container trước khi thử bản bad
+### 9.2. Clean up the container before testing the bad image
 
 ~~~bash
 docker rm -f cachelab003-api
 ~~~
 
-Lệnh `rm -f` có tác động xóa container, nên chỉ dùng khi đã chắc tên này thuộc lab; không dùng với container khác. Image và build cache vẫn giữ để tiếp tục thí nghiệm.
+`rm -f` deletes the container, so only run it when certain this name belongs to the lab; do not use it on other containers. Images and build cache remain intact for the next experiment.
 
 ### 9.3. Test Dockerfile.bad
 
@@ -699,28 +699,28 @@ curl --fail --silent --show-error http://127.0.0.1:18093/
 docker rm -f cachelab003-api
 ~~~
 
-Nếu cả hai đều trả lời như nhau, phần **functionality** là tương đương trong tình huống lab; khác biệt chính nằm ở **số lần cài dependency** và cấu trúc caching. Đừng kết luận “Dockerfile.bad không chạy đúng” chỉ vì thiết kế cache không tối ưu.
+If both respond identically, **functionality** is equivalent in this lab scenario; the main difference lies in **how many times dependencies were installed** and the caching structure. Do not conclude "Dockerfile.bad does not run properly" solely because its cache design is suboptimal.
 
-### 9.4. Điều gì được và chưa được kiểm chứng?
+### 9.4. What has and has not been verified?
 
-Đã kiểm tra:
+Verified:
 
-- Stage test cho code với production dependency tree.
-- Runtime container chạy dưới `USER node`.
-- Cổng host chỉ publish trên `127.0.0.1`.
-- HTTP health/response đúng sau khi source thay đổi.
+- Test stage runs code against the production dependency tree.
+- Runtime container runs under `USER node`.
+- Host port is published only on `127.0.0.1`.
+- HTTP health/response are accurate after source changes.
 
-Chưa kiểm chứng: image vulnerability policy, rootless runtime, multi-platform artifacts, high-concurrency performance, load testing, OOM behavior, TLS, SBOM/provenance. Phần CI/security sau bài chỉ ra cách mở rộng.
+Not yet verified: image vulnerability policy, rootless runtime, multi-platform artifacts, high-concurrency performance, load testing, OOM behavior, TLS, SBOM/provenance. The CI/security sections later in this lesson explain how to extend verification.
 
-## 10. Đo lần D: thay đổi dependency và lockfile
+## 10. Measurement D: Change Dependencies and Lockfile
 
-Khác với lần C, lần D phải **buộc dependency install cache miss** một cách đúng đắn. Thêm một package ví dụ `dayjs@1.11.13` vào **package.json và package-lock.json**.
+Unlike run C, run D must **properly force a dependency install cache miss**. Add a package, e.g., `dayjs@1.11.13`, to **package.json and package-lock.json**.
 
-Trong lab, không dùng package mới cho ứng dụng để giữ thay đổi **chỉ ở dependency manifests**. Điều này chỉ phục vụ thí nghiệm cache; trong sản phẩm thực, không nên giữ dependency không được sử dụng.
+In the lab, we do not use the new package in the app so the change remains **isolated to dependency manifests**. This is solely for the caching experiment; in real products, unused dependencies should not be kept.
 
-### 10.1. Tạo thay đổi có consistency
+### 10.1. Create a consistent change
 
-Bằng npm trong container helper trên Linux Bash:
+Using npm inside the helper container on Linux Bash:
 
 ~~~bash
 docker run --rm \
@@ -736,9 +736,9 @@ docker run --rm \
 grep -n '"dayjs"' package.json package-lock.json | head
 ~~~
 
-**Không sửa source/test ở lần D**. Lệnh `npm pkg set` cập nhật `package.json`, sau đó `npm install --package-lock-only` đồng bộ lockfile. Nếu package registry unavailable, sửa lỗi network/lockfile rồi mới tiếp tục; không xóa lockfile hoặc dùng `npm install` ngẫu nhiên trong Dockerfile.good để vượt lỗi.
+**Do not edit source/test in run D.** `npm pkg set` updates `package.json`, then `npm install --package-lock-only` syncs the lockfile. If the package registry is unavailable, fix network/lockfile issues before continuing; do not delete the lockfile or casually switch to `npm install` in `Dockerfile.good` to bypass errors.
 
-### 10.2. Build lại Dockerfile.good test target
+### 10.2. Rebuild Dockerfile.good test target
 
 ~~~bash
 set -o pipefail
@@ -752,17 +752,17 @@ docker buildx build \
 printf 'D test elapsed: %s seconds\n' "$SECONDS"
 ~~~
 
-Dự kiến:
+Expected:
 
 ~~~text
 [deps COPY package manifests]  → cache miss
-[deps RUN npm ci]               → CHẠY LẠI
-[unit-test RUN npm test]        → CHẠY LẠI / phụ thuộc state mới
+[deps RUN npm ci]               → RERUNS
+[unit-test RUN npm test]        → RERUNS / depends on new state
 ~~~
 
-Nếu `npm ci` không chạy lại sau khi thực sự đổi `package.json` và lockfile, cần điều tra có đang build **đúng context** không, files đã được save chưa và Dockerfile/target có trỏ tới các manifests thật không.
+If `npm ci` does not rerun after actually changing `package.json` and the lockfile, investigate whether you are building the **right context**, whether files were saved, and whether the Dockerfile/target points to the real manifests.
 
-### 10.3. Build lại runtime target
+### 10.3. Rebuild runtime target
 
 ~~~bash
 set -o pipefail
@@ -776,21 +776,21 @@ docker buildx build \
 printf 'D runtime elapsed: %s seconds\n' "$SECONDS"
 ~~~
 
-Do `deps` vừa được build từ test target, bước `RUN npm ci` ở lần build runtime có thể đã **CACHED**; không được hiểu rằng “đổi lockfile mà npm không rerun”. Phải xem log `D-good-test-deps-change.log`, **bước đầu tiên sau đổi manifests**.
+Because `deps` was just built by the test target, `RUN npm ci` in the runtime build may already show **CACHED**; do not misinterpret this as "the lockfile changed yet npm did not rerun." Always inspect `D-good-test-deps-change.log`, the **first build after modifying manifests**.
 
-### 10.4. Đọc khác biệt cache mount
+### 10.4. Understanding the cache mount difference
 
-Ở lần D, BuildKit không được phép tái dùng kết quả install cũ vì dependency tree mới. Tuy nhiên:
+In run D, BuildKit is not allowed to reuse the old install result because the dependency tree is new. However:
 
-- `lodash` tarball/version cũ có thể đã có trong `/root/.npm` cache mount.
-- Npm có thể chỉ cần tải thêm `dayjs`.
-- `node_modules` được `npm ci` dựng lại đúng lockfile trong new image layer.
-- Cache mount **không tự đảm bảo** 0 network calls; registry metadata/revalidation, missing archives và settings có thể cần network.
-- npm cache data có thể bị GC; lần đầu sau chuyển builder sẽ không còn.
+- The old `lodash` tarball/version may already exist in the `/root/.npm` cache mount.
+- npm may only need to download `dayjs`.
+- `node_modules` is rebuilt accurately by `npm ci` from the lockfile into the new image layer.
+- A cache mount **does not guarantee** 0 network calls; registry metadata/revalidation, missing archives, and settings may still require network access.
+- npm cache data can be garbage collected; the first run after switching builders will not have it.
 
-**Tối ưu đúng:** `RUN npm ci` **rerun vì lockfile khác**, nhưng tốc độ có thể được cải thiện vì package download cache. Cố ép `RUN npm ci` vẫn cached bằng cách không copy lockfile hoặc xóa dependency metadata khỏi cache key là **sai tính đúng đắn**.
+**Proper optimization:** `RUN npm ci` **reruns because the lockfile changed**, while speed can benefit from the package download cache. Trying to force `RUN npm ci` to stay cached by omitting the lockfile or removing dependency metadata from the cache key **breaks correctness**.
 
-### 10.5. So với Dockerfile.bad
+### 10.5. Compare with Dockerfile.bad
 
 ~~~bash
 set -o pipefail
@@ -804,34 +804,34 @@ docker buildx build \
 printf 'D bad elapsed: %s seconds\n' "$SECONDS"
 ~~~
 
-Ở lần này, cả hai Dockerfiles đều cần cài lại dependency. Tuy nhiên Dockerfile.good có cache mount, còn Dockerfile.bad mẫu **không**. Nếu muốn tách riêng tác động của cache mount khỏi tác động của COPY ordering, hãy tạo một Dockerfile thứ ba có cùng thứ tự good nhưng bỏ cache mount; **không nhầm chênh lệch thời gian của bad vs good là do riêng cache mount**.
+This time, both Dockerfiles must reinstall dependencies. However, `Dockerfile.good` has a cache mount while the sample `Dockerfile.bad` **does not**. To isolate the effect of the cache mount from the effect of `COPY` ordering, create a third Dockerfile with the same good ordering but without the cache mount; **do not attribute the entire time difference between bad and good solely to the cache mount**.
 
-### 10.6. Kiểm tra package mới nằm trong runtime image
+### 10.6. Verify the new package is in the runtime image
 
 ~~~bash
 docker run --rm cachelab003:good \
   node -e 'console.log(require("dayjs")().isValid())'
 ~~~
 
-Kỳ vọng `true`, vì package đã được cài theo lockfile. Đây là lệnh thực thi trong **lab image**, không phải lệnh quét bảo mật. Đừng để một dependency thừa tồn tại trong image production chỉ để kiểm tra caching.
+Expect `true`, confirming the package was installed per the lockfile. This is a command executed inside the **lab image**, not a security scan. Do not leave an unused dependency inside a production image just to test caching.
 
-### 10.7. Khi package.json và package-lock.json không đồng bộ
+### 10.7. When package.json and package-lock.json are out of sync
 
-Một case lỗi học tập:
+A learning failure case:
 
 ~~~text
 package.json:         dayjs = 1.11.13
-package-lock.json:    chưa cập nhật dayjs
+package-lock.json:    not yet updated with dayjs
 RUN npm ci:           FAIL
 ~~~
 
-Đây là **điều nên xảy ra** để CI không âm thầm sửa dependency graph. Khắc phục đúng: tạo lockfile mới bằng npm, review diff, commit cùng manifest, rồi build lại. Không chuyển từ `npm ci` sang `npm install` chỉ để pipeline xanh.
+This is **what should happen** so CI does not silently alter the dependency graph. Proper fix: regenerate the lockfile with npm, review the diff, commit it together with the manifest, and rebuild. Never switch from `npm ci` to `npm install` merely to make the pipeline green.
 
-## 11. Đo lần E: thay đổi file bị .dockerignore loại trừ
+## 11. Measurement E: Modify a File Excluded by .dockerignore
 
-Phần này chứng minh rằng **context hygiene** không chỉ giúp giảm dữ liệu gửi tới builder mà còn tránh cache invalidation do file local không liên quan.
+This section proves that **context hygiene** not only shrinks data sent to the builder, but also prevents cache invalidation caused by unrelated local files.
 
-### 11.1. Ghi một tệp chỉ dành cho phép đo
+### 11.1. Write a file solely for this measurement
 
 ~~~bash
 printf 'This file is deliberately ignored by Docker build context.\n' \
@@ -840,15 +840,15 @@ printf 'This file is deliberately ignored by Docker build context.\n' \
 test -s build-logs/notes.txt
 ~~~
 
-`.dockerignore` đã chứa:
+`.dockerignore` already contains:
 
 ~~~dockerignore
 build-logs
 ~~~
 
-Vì thế `COPY . .` trong Dockerfile.bad **không** copy tệp này. Nếu mọi thứ khác giữ nguyên, việc đổi `notes.txt` không làm khác checksum của source mà `COPY . .` sử dụng.
+Therefore, `COPY . .` in `Dockerfile.bad` **does not** copy this file. With everything else unchanged, modifying `notes.txt` does not alter the source checksum used by `COPY . .`.
 
-### 11.2. Build lặp lại và quan sát
+### 11.2. Rebuild and observe
 
 ~~~bash
 set -o pipefail
@@ -865,47 +865,47 @@ docker buildx build \
   2>&1 | tee build-logs/E-good-ignored-file.log
 ~~~
 
-Kỳ vọng: khi không đổi file khác, `COPY . .` ở bad và `deps`/`COPY src` ở good có thể đều `CACHED`. Nếu kết quả bất thường, kiểm tra `.dockerignore`, builder/cache state và có file **không bị ignore** nào khác thay đổi hay không.
+Expected: when no other files change, `COPY . .` in bad and `deps`/`COPY src` in good can all show `CACHED`. If results are unexpected, check `.dockerignore`, builder/cache state, and whether any **unignored** file changed.
 
-### 11.3. Nếu quên ignore build logs?
+### 11.3. What if you forget to ignore build logs?
 
-Một lỗi thực tế:
+A real-world mistake:
 
 ~~~text
 Dockerfile: COPY . .
 CI: build ... | tee build.log
-Build log thay đổi mỗi lần
-COPY . . lấy build.log
-→ context thay đổi → cache miss dù source app không đổi
+Build log changes every run
+COPY . . picks up build.log
+→ context changes → cache miss even though app source didn't change
 ~~~
 
-Điều tương tự xảy ra khi build context vô tình có:
+The same happens when the build context accidentally includes:
 
-- `node_modules/` của host.
-- `coverage/` tạo từ test.
-- Tệp `.DS_Store` hoặc editor swap/temp files.
-- Local `.env` hay credential files.
-- `.git/` (Git metadata, refs, hooks), nếu ứng dụng không cần.
-- `dist/` build artifact cũ.
-- Logs từ các lệnh `docker buildx`.
+- Host `node_modules/`.
+- `coverage/` generated by tests.
+- `.DS_Store` or editor swap/temp files.
+- Local `.env` or credential files.
+- `.git/` (Git metadata, refs, hooks), if the application does not need it.
+- Old `dist/` build artifacts.
+- Logs from `docker buildx` commands.
 
-**Đừng “fix” bằng cách bỏ test/logging**. Hãy quản lý build context và thứ tự instructions đúng.
+**Do not "fix" this by disabling tests or logging.** Manage the build context and instruction ordering properly.
 
-### 11.4. Vì sao không nên đưa .dockerignore vào một luật quá rộng?
+### 11.4. Why shouldn't `.dockerignore` use an overly broad rule?
 
-Nếu viết:
+If you write:
 
 ~~~dockerignore
 *
 ~~~
 
-rồi không tạo exception đầy đủ, Dockerfile có thể không thấy `package.json`, `package-lock.json`, `src/` hoặc `test/`, dẫn đến `COPY failed: file not found`. Một bộ ignore rules phải **giữ toàn bộ source cần build** và **loại phần không cần**.
+without sufficient exceptions, the Dockerfile may not see `package.json`, `package-lock.json`, `src/`, or `test/`, causing `COPY failed: file not found`. Ignore rules must **keep all sources needed for the build** and **exclude what is unnecessary**.
 
-Trong project thật có generated code hoặc vendor dependencies, cần xác định điều gì được commit, điều gì sinh ra trong build và điều gì phải tồn tại trong context. Đừng xem `*.json` là “rác” khi package-lock chính là cache boundary.
+In real projects with generated code or vendored dependencies, determine what is committed, what is generated during the build, and what must exist in the context. Do not treat `*.json` as "junk" when `package-lock.json` is the cache boundary.
 
-## 12. Đo lần F: chỉ đổi timestamp, nội dung không đổi
+## 12. Measurement F: Change Only Timestamp, Content Unchanged
 
-Trên Linux, sau khi xác nhận build vừa thành công và không ai khác chỉnh file:
+On Linux, after confirming the previous build succeeded and no one else edited files:
 
 ~~~bash
 touch src/greeting.js
@@ -917,45 +917,45 @@ docker buildx build \
   2>&1 | tee build-logs/F-touch-source.log
 ~~~
 
-Theo Docker Docs, `mtime` của tệp `COPY` không nằm trong cache checksum. Vì vậy **chỉ đổi mtime** thường không làm `COPY src/` cache miss.
+According to Docker Docs, file `mtime` for `COPY` is not included in the cache checksum. Thus **changing only mtime** typically does not cause `COPY src/` to miss cache.
 
-Nếu cached result không được dùng, kiểm tra:
+If the cached result is not reused, check:
 
-1. Thao tác edit/format tool có vô tình đổi **nội dung hoặc mode** của file không?
-2. Có đổi `ARG`, Dockerfile, builder/context, base image hay platform không?
-3. Builder có bị garbage collected hoặc cache import/export khác không?
-4. Dùng đúng `Dockerfile.good` và `--target runtime` không?
+1. Did an editor/formatting tool accidentally alter file **content or mode**?
+2. Did `ARG`, Dockerfile, builder/context, base image, or platform change?
+3. Was the builder garbage-collected, or did cache import/export differ?
+4. Did you use the right `Dockerfile.good` and `--target runtime`?
 
-**Không dựa vào timestamp là tín hiệu chắc chắn để buộc build lại**. Nếu thật sự cần invalidate một bước, dùng cơ chế có chủ đích và có audit.
+**Do not rely on timestamps as a reliable signal to force a rebuild.** If you genuinely need to invalidate a step, use an intentional, auditable mechanism.
 
-## 13. Bảng tổng hợp kết quả đo (điền từ log thật)
+## 13. Measurement Summary Table (Fill from Actual Logs)
 
-Lấy thông tin trong `build-logs/`. Ký hiệu:
+Extract information from `build-logs/`. Legend:
 
-- `HIT`: bước `RUN npm ci` hiện `CACHED`.
-- `MISS`: bước `RUN npm ci` thật sự thực thi.
-- `N/A`: build target không đi qua bước đó hoặc bước không tồn tại.
-- `? `: log thiếu thông tin, cần kiểm tra lại.
-- **Elapsed** là thời gian đo từ máy; không điền theo mong đợi.
+- `HIT`: `RUN npm ci` step shows `CACHED`.
+- `MISS`: `RUN npm ci` step actually executed.
+- `N/A`: build target does not traverse that step or step does not exist.
+- `? `: log lacks information; re-check needed.
+- **Elapsed** is the time measured on your machine; do not fill with expected numbers.
 
-| Case | Log | `npm ci` HIT/MISS | `npm test` HIT/MISS | Elapsed (giây thực tế) | Ghi chú |
+| Case | Log | `npm ci` HIT/MISS | `npm test` HIT/MISS | Elapsed (actual seconds) | Notes |
 | --- | --- | --- | --- | --- | --- |
-| A1 bad | `A1-bad.log` | Tự điền | N/A | Tự điền | Lần đầu đối chứng |
-| A1 good test | `A1-good-test.log` | Tự điền | Tự điền | Tự điền | Stage có test |
-| A1 good runtime | `A1-good-runtime.log` | Thường HIT sau test stage | N/A | Tự điền | Dùng lại deps |
-| B bad | `B-bad-repeat.log` | Thường HIT | N/A | Tự điền | Không đổi source |
-| B good test | `B-good-test-repeat.log` | Thường HIT | Thường HIT | Tự điền | Không đổi source |
-| B good runtime | `B-good-runtime-repeat.log` | Thường HIT | N/A | Tự điền | Không đổi source |
-| C bad | `C-bad-source-change.log` | Thường MISS | N/A | Tự điền | Source/test đổi |
-| C good test | `C-good-test-source-change.log` | **HIT kỳ vọng** | **MISS kỳ vọng** | Tự điền | Chỉ source/test đổi |
-| C good runtime | `C-good-runtime-source-change.log` | **HIT kỳ vọng** | N/A | Tự điền | Runtime COPY src đổi |
-| D good test | `D-good-test-deps-change.log` | **MISS kỳ vọng** | Thường MISS | Tự điền | Manifest+lock đổi |
-| D good runtime | `D-good-runtime-deps-change.log` | Thường HIT sau D test | N/A | Tự điền | Cùng builder |
-| D bad | `D-bad-deps-change.log` | MISS | N/A | Tự điền | Dependency đổi |
-| E bad/good | `E-*-ignored-file.log` | HIT kỳ vọng | N/A | Tự điền | Chỉ ignored file đổi |
-| F good | `F-touch-source.log` | HIT kỳ vọng | N/A | Tự điền | Chỉ mtime |
+| A1 bad | `A1-bad.log` | Fill in | N/A | Fill in | Initial baseline |
+| A1 good test | `A1-good-test.log` | Fill in | Fill in | Fill in | Stage with tests |
+| A1 good runtime | `A1-good-runtime.log` | Typically HIT after test stage | N/A | Fill in | Reuses deps |
+| B bad | `B-bad-repeat.log` | Typically HIT | N/A | Fill in | No source changes |
+| B good test | `B-good-test-repeat.log` | Typically HIT | Typically HIT | Fill in | No source changes |
+| B good runtime | `B-good-runtime-repeat.log` | Typically HIT | N/A | Fill in | No source changes |
+| C bad | `C-bad-source-change.log` | Typically MISS | N/A | Fill in | Source/test edited |
+| C good test | `C-good-test-source-change.log` | **Expected HIT** | **Expected MISS** | Fill in | Only source/test edited |
+| C good runtime | `C-good-runtime-source-change.log` | **Expected HIT** | N/A | Fill in | Runtime COPY src changed |
+| D good test | `D-good-test-deps-change.log` | **Expected MISS** | Typically MISS | Fill in | Manifest+lock changed |
+| D good runtime | `D-good-runtime-deps-change.log` | Typically HIT after D test | N/A | Fill in | Same builder |
+| D bad | `D-bad-deps-change.log` | MISS | N/A | Fill in | Dependency changed |
+| E bad/good | `E-*-ignored-file.log` | Expected HIT | N/A | Fill in | Only ignored file changed |
+| F good | `F-touch-source.log` | Expected HIT | N/A | Fill in | Only mtime |
 
-### 13.1. Lệnh lọc log
+### 13.1. Log filtering commands
 
 ~~~bash
 grep -n -E 'CACHED|npm ci|npm test|COPY ' \
@@ -964,36 +964,36 @@ grep -n -E 'CACHED|npm ci|npm test|COPY ' \
   build-logs/C-good-runtime-source-change.log \
   build-logs/D-good-test-deps-change.log
 
-# Một log đầy đủ để xem các bước có dữ liệu:
+# Inspect a full log to see steps with data:
 less build-logs/D-good-test-deps-change.log
 ~~~
 
-**Không tự động grep `CACHED` rồi đếm tổng số dòng để tuyên bố tối ưu thành công.** Cần xác định **đúng bước dependency install** và những inputs liên quan của nó.
+**Do not blindly grep for `CACHED` and count lines to claim successful optimization.** You must inspect **the specific dependency install step** and its relevant inputs.
 
-### 13.2. Định lượng hiệu quả đúng cách
+### 13.2. Quantifying effectiveness properly
 
-Một báo cáo có thể ghi:
+A report can record:
 
 ~~~text
-Metric 1: Có/không phải chạy npm ci khi source-only change?
-Metric 2: Thời gian rebuild sau source-only change.
-Metric 3: Thời gian dependency install sau lockfile change.
-Metric 4: Bytes chuyển qua build context, kích thước final image.
-Metric 5: Có bị lỗi test hoặc sai package version không?
-Metric 6: Có SBOM/provenance và policy gate thích hợp khi release không?
+Metric 1: Did npm ci have to run on a source-only change? (Yes/No)
+Metric 2: Rebuild duration after a source-only change.
+Metric 3: Dependency install duration after a lockfile change.
+Metric 4: Bytes transferred in build context; final image size.
+Metric 5: Any test failures or mismatched package versions?
+Metric 6: Are SBOM/provenance and proper policy gates present at release?
 ~~~
 
-**Kết luận đúng** chỉ khi build đạt functional/security requirements và các bước cache được chứng minh. Một lần nhanh do registry gần hơn hoặc CPU nhàn hơn không tự đủ làm bằng chứng.
+**A valid conclusion** holds only when the build meets functional/security requirements and cache steps are verified. A single faster run due to a closer registry or idle CPU is not sufficient proof.
 
-### 13.3. Không so sánh “cold build” khi cache chưa thật sự lạnh
+### 13.3. Do not compare "cold builds" when the cache is not truly cold
 
-Ví dụ `docker buildx build --no-cache` bỏ instruction layer cache trong build đó, nhưng cache mount npm **có thể vẫn còn**. Do vậy lệnh này không mô phỏng chính xác runner mới hoàn toàn không có cache, và không tạo cơ sở so sánh mạng với `npm ci` ở môi trường sạch.
+For instance, `docker buildx build --no-cache` skips instruction layer cache for that build, yet the npm cache mount **may still exist**. Thus that command does not accurately simulate a brand-new runner with zero cache, and does not provide a clean network baseline for `npm ci`.
 
-Muốn đo cold start chặt chẽ, dùng **một builder/VM thử nghiệm riêng đã có kế hoạch khởi tạo và cleanup**, không prune shared builder đang phục vụ công việc khác. Ghi lại trạng thái builder/cache trước khi đo.
+To measure cold starts rigorously, use **a dedicated test builder/VM with a planned setup and cleanup**, rather than pruning a shared builder serving other work. Record builder/cache state before measuring.
 
-## 14. Cache key nâng cao: ARG, environment và bước bị đặt sai
+## 14. Advanced Cache Keys: ARG, Environment, and Misplaced Steps
 
-### 14.1. Tại sao ARG có thể làm cache miss?
+### 14.1. Why can ARG cause a cache miss?
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -1001,9 +1001,9 @@ ARG BUILD_LABEL=dev
 RUN echo "label=$BUILD_LABEL"
 ~~~
 
-Nếu thay giá trị `BUILD_LABEL` khi build, bước `RUN` liên quan có thể invalidate. Với một `ARG` được khai báo trước `RUN`, thay giá trị có thể làm cache miss từ điểm nó được dùng/được đưa vào environment của RUN theo Dockerfile semantics.
+If `BUILD_LABEL` changes at build time, the associated `RUN` step may invalidate. For an `ARG` declared before `RUN`, changing its value can miss cache starting from where it is used/injected into `RUN`'s environment per Dockerfile semantics.
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~dockerfile
 FROM node:24-alpine
@@ -1014,22 +1014,22 @@ RUN npm ci
 COPY src/ ./src/
 ~~~
 
-Nếu pipeline đổi `--build-arg GIT_COMMIT` theo mỗi commit, việc để `ARG` ảnh hưởng `RUN npm ci` sớm **có thể phá dependency cache** dù lockfile không đổi.
+If the pipeline changes `--build-arg GIT_COMMIT` on every commit, letting `ARG` affect `RUN npm ci` early **can bust the dependency cache** even when the lockfile never changes.
 
-Tốt hơn: chỉ khai báo/dùng build metadata tại **bước cuối** hoặc tạo OCI labels bằng release/exporter workflow phù hợp, không đặt một cache-busting build arg trước expensive dependency install.
+Better: declare/use build metadata only at **the final steps**, or generate OCI labels via the appropriate release/exporter workflow rather than placing a cache-busting build arg before an expensive dependency install.
 
-### 14.2. Biến môi trường ảnh hưởng tới cài packages
+### 14.2. Environment variables affecting package installation
 
-Nếu bạn đổi:
+If you change:
 
 ~~~dockerfile
 ENV NODE_ENV=production
 RUN npm ci --omit=dev
 ~~~
 
-so với môi trường không khai báo `NODE_ENV`, cache graph và npm behavior có thể khác. Đừng thay env/flags qua lại giữa các phép đo rồi kết luận do source change.
+compared to an environment without `NODE_ENV` declared, the cache graph and npm behavior can differ. Do not toggle env/flags back and forth across measurements and attribute differences to source edits.
 
-### 14.3. COPY thứ tự nhưng quên lockfile
+### 14.3. Ordering COPY while forgetting the lockfile
 
 Anti-pattern:
 
@@ -1040,28 +1040,28 @@ COPY package-lock.json ./
 COPY src/ ./src/
 ~~~
 
-Bước cài dependency **không phụ thuộc vào lockfile đúng lúc**, dễ tạo tree khác với CI expectations. Tối ưu cache bằng cách loại lockfile khỏi dependency step là **không đúng tính tái hiện**. Luôn `COPY package.json package-lock.json ./` trước `RUN npm ci`.
+The dependency install step **does not depend on the lockfile at the right time**, risking a different dependency tree than CI expects. "Optimizing cache" by removing the lockfile from the dependency step **breaks reproducibility**. Always `COPY package.json package-lock.json ./` before `RUN npm ci`.
 
-### 14.4. Build scripts có thể ghi vào cache hoặc mang native dependencies
+### 14.4. Build scripts can write to cache or introduce native dependencies
 
-Trong project Node thật, `npm ci` có thể chạy lifecycle scripts và cài native modules. Nếu dependencies compile native `.node` addons, chúng phải tương thích **OS/architecture/libc** của runtime. Đừng copy `node_modules` từ host macOS sang Linux Alpine chỉ để tiết kiệm thời gian; `node:alpine` dùng musl, khác nhiều image glibc.
+In real Node projects, `npm ci` may run lifecycle scripts and build native modules. If dependencies compile native `.node` addons, they must match the runtime **OS/architecture/libc**. Never copy `node_modules` from a macOS host into Linux Alpine just to save time; `node:alpine` uses musl, unlike many glibc images.
 
-Cache key và BuildKit stage phải tôn trọng `linux/amd64`, `linux/arm64` và target platform. Một `node_modules` installation cho ARM64 không nên bị tái sử dụng như artifact hợp lệ cho amd64. Với multi-platform builds, xây dependency stages theo target phù hợp và kiểm thử từng platform.
+Cache keys and BuildKit stages must respect `linux/amd64`, `linux/arm64`, and target platforms. An ARM64 `node_modules` installation must never be reused as a valid artifact for amd64. For multi-platform builds, build dependency stages per target platform and test each platform.
 
-## 15. Cache của BuildKit và image layers không phải một “kho duy nhất”
+## 15. BuildKit Cache and Image Layers Are Not a "Single Store"
 
-Có ít nhất bốn nhóm cần phân biệt:
+At least four areas must be distinguished:
 
-| Lớp | Ví dụ | Ai quản lý? |
+| Layer | Example | Who manages it? |
 | --- | --- | --- |
-| BuildKit instruction cache | `COPY` và `RUN` result snapshots | Buildx builder |
+| BuildKit instruction cache | `COPY` and `RUN` result snapshots | Buildx builder |
 | BuildKit cache mount | `/root/.npm` tarball cache | BuildKit builder local storage |
-| Local Engine image store | `cachelab003:good` sau `--load` | Docker daemon |
-| External build cache | Registry `:buildcache-main` hoặc GitHub Actions cache | Registry/CI backend, builder import/export |
+| Local Engine image store | `cachelab003:good` after `--load` | Docker daemon |
+| External build cache | Registry `:buildcache-main` or GitHub Actions cache | Registry/CI backend, builder import/export |
 
-`docker image ls` liệt kê images trong **Engine**, không phải toàn bộ internal BuildKit cache records. `docker buildx du` có thể cho biết dung lượng cache của builder được chọn; `docker system df` nói về Docker Engine objects và có thể không thể hiện đầy đủ mọi cache mount trên builder backend khác.
+`docker image ls` lists images in the **Engine**, not all internal BuildKit cache records. `docker buildx du` can show cache size for the selected builder; `docker system df` reports Docker Engine objects and may not reflect all cache mounts on a different builder backend.
 
-### 15.1. Kiểm tra builder và dung lượng mà không xóa gì
+### 15.1. Inspecting builder and disk usage without deleting anything
 
 ~~~bash
 docker buildx ls
@@ -1070,36 +1070,36 @@ docker image ls --filter reference='cachelab003:*'
 docker system df
 ~~~
 
-`docker buildx du` và `docker system df` chủ yếu dùng để quan sát; các con số có thể khác theo driver, Docker Engine version, containerd image store và GC state.
+`docker buildx du` and `docker system df` are mainly observational; numbers can vary by driver, Docker Engine version, containerd image store, and GC state.
 
-### 15.2. Tại sao image đã xóa nhưng cache vẫn còn?
+### 15.2. Why does cache remain after deleting an image?
 
-Xóa `cachelab003:good` khỏi local image store không nhất thiết xóa BuildKit snapshots hoặc npm cache mount. Ngược lại, BuildKit GC có thể loại cache records dù bạn còn image tag trong Engine. Đừng dùng image tag list như proxy cho cache hit certainty.
+Deleting `cachelab003:good` from the local image store does not necessarily delete BuildKit snapshots or the npm cache mount. Conversely, BuildKit GC may evict cache records even while an image tag still sits in the Engine. Do not use the image tag list as a proxy for cache hit certainty.
 
-### 15.3. Buildx builders tách biệt
+### 15.3. Isolated Buildx builders
 
-`docker buildx ls` có thể cho thấy các builders với driver `docker`, `docker-container`, remote hoặc Kubernetes. Chuyển builder nghĩa là chuyển nơi quản lý cache (trừ những phần đã externalize/import), khiến lần build mới không nhìn thấy cached result cũ. Một lệnh `docker context use` cũng có thể đổi daemon/builder context phù hợp.
+`docker buildx ls` may show builders using `docker`, `docker-container`, remote, or Kubernetes drivers. Switching builders means switching cache stores (except what was externalized/imported), so a new build will not see old cached results. Running `docker context use` can also switch the effective daemon/builder context.
 
-Trong lab **không tự thay builder giữa B, C, D, E, F**. Nếu bất đắc dĩ phải chuyển, ghi nhận cache reset là thay đổi môi trường chứ không quy về source edit.
+In this lab, **do not switch builders between B, C, D, E, and F**. If forced to switch, note the cache reset as an environment change rather than blaming a source edit.
 
-## 16. Khi nào dùng --no-cache, --no-cache-filter và --pull?
+## 16. When to Use `--no-cache`, `--no-cache-filter`, and `--pull`?
 
-Các flag này phục vụ mục tiêu khác nhau:
+These flags serve different purposes:
 
-| Flag/biện pháp | Mục đích | Giới hạn |
+| Flag/measure | Purpose | Limitation |
 | --- | --- | --- |
-| `--no-cache` | Không tái dùng instruction cache cho build đó | Không đảm bảo cache mounts/network caches rỗng |
-| `--no-cache-filter deps` | Invalidate có chọn lọc stage `deps` khi backend/version hỗ trợ | Các downstream cần thiết vẫn phải rebuild |
-| `--pull` | Yêu cầu kiểm tra/tải base image mới hơn khi cần | Không tự chạy vulnerability scan |
-| Đổi `package-lock.json` | Khi dependency tree được cập nhật hợp lệ | Khiến install layer miss là đúng |
-| Đổi Dockerfile instruction | Khi logic build/options đổi | Invalidate có thể lan downstream |
-| Builder/CI cache reset | Khi cần một phép đo cold hoặc khắc phục corrupt cache | Không nên làm trên shared infrastructure |
-| `docker buildx prune` | Dọn cache theo scope có chủ đích | **Có thể xóa cache project khác và làm CI chậm** |
+| `--no-cache` | Do not reuse instruction cache for that build | Does not guarantee cache mounts/network caches are empty |
+| `--no-cache-filter deps` | Selectively invalidate stage `deps` when supported by backend/version | Necessary downstream stages still rebuild |
+| `--pull` | Check/fetch a newer base image when needed | Does not automatically run a vulnerability scan |
+| Edit `package-lock.json` | When the dependency tree is legitimately updated | Intentionally misses the install layer |
+| Edit Dockerfile instruction | When build logic/options change | Invalidation can cascade downstream |
+| Builder/CI cache reset | When a cold measurement is required or to fix corrupt cache | Should not be done on shared infrastructure |
+| `docker buildx prune` | Clean cache within an intentional scope | **Can wipe other projects' caches and slow down CI** |
 
-### 16.1. Ví dụ --no-cache-filter
+### 16.1. Example of `--no-cache-filter`
 
 ~~~bash
-# Chỉ trong lab, khi muốn kiểm tra riêng dependency stage
+# Only in the lab, when wanting to test the dependency stage specifically
 docker buildx build \
   --file Dockerfile.good \
   --target runtime \
@@ -1110,44 +1110,44 @@ docker buildx build \
   .
 ~~~
 
-Khi thực hiện, đừng báo “source-only change gây miss” vì bạn vừa **cố ý ép stage deps rebuild**. Đây là dụng cụ chẩn đoán, không là kết quả benchmark C.
+When doing this, do not report "source-only change caused a miss" because you just **intentionally forced the deps stage to rebuild**. This is a diagnostic tool, not benchmark C.
 
-### 16.2. --pull và mutable base tag
+### 16.2. `--pull` and mutable base tags
 
-Base image tag có thể bị cập nhật. Nếu bạn dùng:
+Base image tags can be updated. If you write:
 
 ~~~dockerfile
 FROM node:24-alpine
 ~~~
 
-một lần build sau có thể lấy digest mới hoặc vẫn dùng base đang cached tùy trạng thái builder và flags. Khi base đổi, dependency stage có thể cần rebuild dù package manifests không đổi. Trong release production, thường pin base digest và có automation/chính sách nâng version an toàn thay vì “cứ giữ cache cũ”.
+a later build may pull a new digest or keep using a cached base depending on builder state and flags. When the base changes, the dependency stage may need to rebuild even if package manifests did not change. In production releases, usually pin the base digest and establish safe version-bump automation/policies instead of "just keeping old cache."
 
-### 16.3. RUN apt-get update hoặc npm install có tự phát hiện CVE mới không?
+### 16.3. Do cached `RUN apt-get update` or `npm install` detect new CVEs automatically?
 
-Không. BuildKit cache lookup của lệnh `RUN` **không kiểm tra tự động trạng thái package repository phía ngoài**. Nếu `RUN apk add ...` hoặc `RUN apt-get update ...` bị cached, command không chạy lại để nhận security updates. Tương tự, `RUN npm ci` được cached sẽ không “kiểm tra advisory mới” cho package đã lock.
+No. BuildKit cache lookup for `RUN` **does not automatically inspect external package repository states**. If `RUN apk add ...` or `RUN apt-get update ...` is cached, the command does not rerun to pick up security updates. Similarly, a cached `RUN npm ci` will not "check new advisories" for locked packages.
 
-Cần **quy trình scan SBOM/image theo advisory DB mới**, nâng version/base có chủ đích rồi build image digest mới. Không dựa vào “đã build hôm nay” như bằng chứng mọi package đều mới.
+You need an **SBOM/image scanning process against current advisory DBs**, intentional base/version upgrades, and building a new image digest. Never rely on "built today" as proof that all packages are up to date.
 
-## 17. Áp dụng vào CI: vì sao local có cache nhưng runner mới lại chậm?
+## 17. Applying to CI: Why Is Local Cached While a New Runner Is Slow?
 
-Khi chạy liên tiếp trên laptop, Dockerfile.good có thể reuse deps layer từ BuildKit local cache. Trong CI, mỗi job có thể dùng VM/runner mới, Buildx builder mới và cache storage trống.
+When running sequentially on a laptop, `Dockerfile.good` reuses the `deps` layer from BuildKit's local cache. In CI, each job may spin up a fresh VM/runner, a fresh Buildx builder, and empty cache storage.
 
 ~~~mermaid
 flowchart TD
     CI1["CI run #1, runner A"] --> BUILD1["Build image<br/>deps cache generated"]
-    BUILD1 --> END1["Runner A terminated<br/>local cache có thể mất"]
-    CI2["CI run #2, runner B"] --> MISS["Builder mới:<br/>không có deps cached layer"]
+    BUILD1 --> END1["Runner A terminated<br/>local cache may be lost"]
+    CI2["CI run #2, runner B"] --> MISS["New builder:<br/>lacks deps cached layer"]
     REG["OCI registry cache<br/>:buildcache-main"] --> IMPORT["--cache-from"]
     IMPORT --> CI2
-    CI2 --> EXPORT["--cache-to mode=max<br/>sau build được phép ghi"]
+    CI2 --> EXPORT["--cache-to mode=max<br/>after authorized build"]
     EXPORT --> REG
 ~~~
 
-**Tối ưu layer ordering chỉ giải quyết một nửa bài toán CI**. Nếu builder không có cache giữa runs, dù `COPY package.json` đứng đầu, runner vẫn phải làm lại bước cài package. Cần cân nhắc **external BuildKit cache** để import/export qua những lần build.
+**Layer ordering alone solves only half the CI problem.** If the builder has no cache between runs, even with `COPY package.json` first, the runner still has to redo package installation. Consider **external BuildKit cache** to import/export across builds.
 
-### 17.1. Registry cache với Buildx
+### 17.1. Registry cache with Buildx
 
-Ví dụ **chỉ minh họa**, không chạy khi chưa có quyền truy cập registry:
+**Illustrative example only**; do not run without registry access:
 
 ~~~bash
 IMAGE="ghcr.io/your-org/cachelab003"
@@ -1165,22 +1165,22 @@ docker buildx build \
   .
 ~~~
 
-Lệnh thay đổi remote registry; chỉ dùng với `IMAGE`, `CACHE_REF` thuộc repository được cấp phép. Không dùng namespace `your-org` nguyên văn và không thử ghi vào image repository của người khác.
+This command modifies a remote registry; only use `IMAGE` and `CACHE_REF` belonging to an authorized repository. Do not use `your-org` literally and do not attempt to write to someone else's image repository.
 
-### 17.2. Vì sao mode=max?
+### 17.2. Why `mode=max`?
 
-- `mode=min`: export cache cần cho image output cuối theo mô hình cache backend.
-- `mode=max`: export cache nhiều intermediate stages hơn, hữu ích cho **multi-stage Dockerfile** gồm deps/test/runtime.
-- Với pipeline chỉ xuất final stage, nhiều cache entries của stage khác có thể không có trong cache exporter ở mode=min.
-- `mode=max` thường tốn storage/bandwidth hơn; đánh đổi với tốc độ rebuild.
+- `mode=min`: exports cache needed for the final image output according to the cache backend model.
+- `mode=max`: exports cache for more intermediate stages, useful for **multi-stage Dockerfiles** with `deps`/`test`/`runtime`.
+- For pipelines exporting only the final stage, many cache entries for other stages may be missing under `mode=min`.
+- `mode=max` typically costs more storage/bandwidth, trading off against rebuild speed.
 
-Registry cache là **một object/cache reference riêng**, không nên trùng với image tag dùng làm kết quả phát hành. Nếu ghi đè cache ref với image ref, bạn có thể phá nghĩa của cả hai.
+Registry cache is **a separate cache object/reference**, and should not reuse the release image tag. Overwriting the cache ref with an image ref breaks the semantics of both.
 
-### 17.3. Yêu cầu backend/driver
+### 17.3. Backend/driver requirements
 
-Theo tài liệu Docker, registry cache exporter với default `docker` driver phụ thuộc vào **containerd image store** được bật; nếu không, chọn Buildx driver có hỗ trợ như `docker-container` hoặc cấu hình Engine phù hợp.
+Per Docker documentation, the registry cache exporter with the default `docker` driver depends on the **containerd image store** being enabled; otherwise, choose a supported Buildx driver such as `docker-container` or configure the Engine accordingly.
 
-Không suy “Docker buildx có cài” là mọi cache exporter đều hoạt động. Khi exporter báo unsupported, kiểm tra:
+Do not assume "Docker buildx is installed" means every cache exporter works. When an exporter reports unsupported, check:
 
 ~~~bash
 docker buildx version
@@ -1188,33 +1188,33 @@ docker buildx ls
 docker info
 ~~~
 
-Trên host dùng chung, không tự thay default builder/daemon storage backend để chữa một exercise. Liên hệ người quản trị và chọn builder do CI quản lý.
+On a shared host, do not change the default builder/daemon storage backend yourself just to pass an exercise. Coordinate with the administrator and use a CI-managed builder.
 
-### 17.4. External cache KHÔNG tự chứa npm cache mount
+### 17.4. External cache does NOT automatically include npm cache mounts
 
-Đây là khác biệt thường gặp:
+This is a common distinction:
 
 ~~~text
 CI run A:
-  deps RUN npm ci → tạo image layer và lưu npm tarballs trong cache mount
+  deps RUN npm ci → creates image layer and stores npm tarballs in cache mount
 
 Export --cache-to registry:
-  có thể xuất BuildKit result/layers của deps
-  KHÔNG tự xuất /root/.npm cache mount data
+  may export BuildKit result/layers of deps
+  DOES NOT automatically export /root/.npm cache mount data
 
 CI run B:
-  import image layers từ registry → deps RUN có thể CACHED
-  nếu lockfile đổi → deps RUN rerun
-  npm download cache mount của runner B có thể rỗng
+  imports image layers from registry → deps RUN can be CACHED
+  if lockfile changes → deps RUN reruns
+  runner B's npm download cache mount may be empty
 ~~~
 
-Vì vậy, cache layer có thể hoạt động xuyên CI runs trong khi **npm package download cache mount không tồn tại** trên runner mới. Đừng mô tả `--cache-to` như một giải pháp tự động chia sẻ mọi contents của `RUN --mount=type=cache`.
+Thus, layer caching can work across CI runs while the **npm package download cache mount is absent** on a fresh runner. Do not describe `--cache-to` as automatically sharing all contents of `RUN --mount=type=cache`.
 
-Có các cơ chế/workarounds để chuyển cache mount data riêng nhưng cần kiểm tra security, tính đồng thời, quota và platform dependencies. Với phần lớn pipeline, ưu tiên **đúng layer boundaries** và **registry cache hợp lệ** trước khi thêm thủ thuật phức tạp.
+Mechanisms/workarounds exist to transfer cache mount data separately, but they require reviewing security, concurrency, quotas, and platform dependencies. For most pipelines, prioritize **clean layer boundaries** and **valid registry caching** before adding complex workarounds.
 
-## 18. CI sample: test trước, build candidate và cache được kiểm soát
+## 18. CI Sample: Test First, Build Candidate, Controlled Cache
 
-Ví dụ GitHub Actions dưới đây thể hiện cấu trúc release-ready cơ bản (cần thay repository, quyền và versions theo tổ chức). Workflow chỉ trigger trên `main` đã được bảo vệ; untrusted pull requests **không được phép** ghi cache ref mà release job sẽ tin dùng.
+The GitHub Actions example below illustrates a basic release-ready structure (replace repository, permissions, and versions per your organization). The workflow triggers only on a protected `main` branch; untrusted pull requests **must not be permitted** to write to the cache ref trusted by release jobs.
 
 ~~~yaml
 name: docker-cache-lab
@@ -1271,45 +1271,45 @@ jobs:
           sbom: true
 ~~~
 
-**Điều kiện áp dụng:**
+**Preconditions for use:**
 
-- `your-org` phải thay bằng GitHub organization/repository có quyền GHCR package push.
-- Ví dụ dùng version tags của Actions để dễ đọc; **production phải pin từng Action theo full commit SHA được duyệt**, kiểm soát dependency updates.
-- GHCR `GITHUB_TOKEN` phải có `packages:write` và repository/package permissions phù hợp.
-- Các lệnh truy cập registry và build cache có thể thất bại do permissions, network hoặc backend driver.
-- Job test `push: false` và target `unit-test` chạy `npm test`; job runtime **không tự chạy lại test stage**. Nếu test fail, GitHub Actions dừng trước push.
-- Mẫu này **chưa có smoke test trên candidate digest**, vulnerability policy gate, Cosign verification, approval và deployment. Không gọi nó là một release security pipeline hoàn chỉnh.
-- Candidate image chỉ được coi là đủ điều kiện phát hành sau khi kiểm tra **chính OCI digest** của image đã push trong một quy trình đầy đủ.
+- Replace `your-org` with a GitHub organization/repository with GHCR package push rights.
+- The example uses Action version tags for readability; **production must pin each Action by an approved full commit SHA** and manage dependency updates.
+- GHCR `GITHUB_TOKEN` must have `packages:write` and appropriate repository/package permissions.
+- Registry and build cache operations can fail due to permissions, network, or backend drivers.
+- The `push: false` test job with target `unit-test` runs `npm test`; the runtime job **does not rerun the test stage**. If tests fail, GitHub Actions halts before pushing.
+- This template **does not yet include smoke tests on the candidate digest**, vulnerability policy gates, Cosign verification, approvals, and deployment. Do not call it a complete release security pipeline.
+- A candidate image is only eligible for release after verifying **the exact OCI digest** of the pushed image in a complete workflow.
 
-### 18.1. Bổ sung artifact-level test và scan, không rebuild
+### 18.1. Add artifact-level testing and scanning, without rebuilding
 
-Sau `docker/build-push-action`, lấy `steps.<build_id>.outputs.digest`, tạo `registry/image@sha256:...` rồi:
+After `docker/build-push-action`, grab `steps.<build_id>.outputs.digest`, construct `registry/image@sha256:...`, and then:
 
-1. `docker pull image@digest`, chạy HTTP smoke/integration test trên **đúng image đã push**.
-2. Quét `registry://image@digest` bằng Docker Scout hoặc scanner với policy/exit code.
-3. Kiểm tra SBOM/provenance và platform coverage.
-4. Ký/verify nếu release policy yêu cầu.
-5. Gắn release tag cho **chính digest đó** mà không build lại.
-6. Deploy theo `image@digest`.
+1. `docker pull image@digest` and run HTTP smoke/integration tests against **the exact pushed image**.
+2. Scan `registry://image@digest` with Docker Scout or a scanner enforcing policy/exit codes.
+3. Inspect SBOM/provenance and platform coverage.
+4. Sign/verify if required by release policy.
+5. Apply the release tag to **that exact digest** without rebuilding.
+6. Deploy by `image@digest`.
 
-Lý do: external cache làm build nhanh, nhưng không chứng minh bản release là cùng artifact đã kiểm tra. **Tối ưu cache và bảo vệ chuỗi cung ứng cần đi cùng nhau**.
+Rationale: external cache makes builds faster, but does not prove the release is the exact tested artifact. **Cache optimization and supply-chain security must go hand in hand.**
 
-### 18.2. Không cho pull requests không tin cậy ghi shared release cache
+### 18.2. Do not allow untrusted pull requests to write to the shared release cache
 
-Một shared cache `:buildcache-main` bị ghi bởi pipeline chạy code untrusted có thể tạo nguy cơ cache poisoning hoặc race/overwrite. Một thiết kế an toàn hơn:
+A shared `:buildcache-main` cache written by pipelines running untrusted code creates risks of cache poisoning or race/overwrite issues. A safer design:
 
-| Nguồn CI | Đọc cache | Ghi cache |
+| CI source | Read cache | Write cache |
 | --- | --- | --- |
-| PR từ fork/untrusted branch | Chỉ đọc cache từ nguồn được duyệt nếu policy cho phép | **Không** ghi shared protected cache |
-| Trusted main branch | Đọc cache đã kiểm soát | Được ghi protected cache ref |
-| Release signing/promotion | Có thể đọc trusted cache khi build | Không nên để tùy ý ghi hoặc thay release artifact |
-| Scheduled rebuild/security patch | Đọc cache theo policy | Ghi ref/version thuộc trust domain được duyệt |
+| PR from fork/untrusted branch | Read-only from approved sources if policy permits | **Never** write to shared protected cache |
+| Trusted main branch | Read controlled cache | Allowed to write protected cache ref |
+| Release signing/promotion | May read trusted cache during build | Should not arbitrarily overwrite or alter release artifacts |
+| Scheduled rebuild/security patch | Read cache per policy | Write ref/version within approved trust domain |
 
-Nếu tổ chức dùng `type=gha`, cũng cần hiểu GitHub Actions cache scopes, API token, quota, read/write restrictions và vấn đề cache mounts không tự được export. Không đưa secrets vào cache key hay cache tarballs.
+If your organization uses `type=gha`, also understand GitHub Actions cache scopes, API tokens, quotas, read/write restrictions, and the caveat that cache mounts are not automatically exported. Never embed secrets into cache keys or cache tarballs.
 
-## 19. Cache và bảo mật: nhanh không đủ
+## 19. Cache and Security: Fast Is Not Enough
 
-### 19.1. Đừng đặt token vào ARG/ENV
+### 19.1. Do not put tokens into ARG/ENV
 
 Anti-pattern:
 
@@ -1319,9 +1319,9 @@ RUN npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN" \
     && npm ci
 ~~~
 
-Dữ liệu `ARG` có thể xuất hiện trong build metadata/provenance/logs, token có thể lưu lại trong file npm config hoặc layers. **Không áp dụng ví dụ này** với credential thật.
+`ARG` data can appear in build metadata/provenance/logs, and the token can persist inside npm config files or layers. **Do not apply this example** with real credentials.
 
-Thay vào đó, BuildKit có secret mount cho private npm configuration:
+Instead, BuildKit provides secret mounts for private npm configuration:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -1334,10 +1334,10 @@ RUN --mount=type=secret,id=npmrc,target=/root/.npmrc,required=true \
     npm ci --omit=dev --no-audit --no-fund
 ~~~
 
-Khi build, truyền secret từ source được cấp quyền:
+When building, pass the secret from an authorized source:
 
 ~~~bash
-# NPMRC_PATH trỏ file bảo mật do CI secret manager cấp trong môi trường phù hợp
+# NPMRC_PATH points to a secure file supplied by the CI secret manager in an appropriate environment
 docker buildx build \
   --secret id=npmrc,src="$NPMRC_PATH" \
   --tag cachelab003:private-demo \
@@ -1345,78 +1345,78 @@ docker buildx build \
   .
 ~~~
 
-Đây là **mẫu riêng**, không chạy nguyên dạng với Dockerfile.good của lab (Dockerfile.good hiện **không yêu cầu secret**). Việc mount file secret không có nghĩa script không thể tự log/copy token. Npm download cache có thể chứa metadata/artifacts của private packages; hạn chế quyền truy cập và retention của cache mount/external cache cho đúng trust boundary.
+This is a **separate sample**, not meant to be run unmodified against the lab's `Dockerfile.good` (`Dockerfile.good` currently **requires no secret**). Mounting a secret file does not prevent scripts from logging/copying the token themselves. The npm download cache may contain metadata/artifacts of private packages; restrict access and retention of cache mounts/external caches to the proper trust boundary.
 
-### 19.2. Nội dung secret không tự làm invalidation
+### 19.2. Secret contents do not automatically trigger invalidation
 
-BuildKit **không tự dùng bytes của secret mount làm cache key**. Nếu token/secret thay, bước `RUN` có thể tiếp tục CACHED vì command và public inputs không đổi. Điều này giúp bảo vệ nội dung secret, nhưng nếu build outcome thật sự cần chạy lại sau rotation, hãy invalidate bước một cách **có chủ đích** bằng một tham số **không bí mật**, ví dụ policy/credential epoch counter, và ghi audit.
+BuildKit **does not automatically include the bytes of a secret mount in the cache key**. If a token/secret rotates, the `RUN` step may remain `CACHED` because the command and public inputs did not change. This protects the secret's content, though if a build outcome genuinely needs to rerun after rotation, invalidate the step **intentionally** using a **non-secret** parameter, such as a policy/credential epoch counter, and record an audit trail.
 
-Không đưa raw password/token vào `--build-arg CACHEBUST=...`. Build ARG values có thể được lưu ở metadata/provenance; cache-bust value phải không nhạy cảm.
+Do not put raw passwords/tokens into `--build-arg CACHEBUST=...`. Build ARG values can be stored in metadata/provenance; cache-bust values must be non-sensitive.
 
-### 19.3. Cache poisoning và rủi ro của nguồn base
+### 19.3. Cache poisoning and base source risks
 
-- Base `FROM` từ một tag không được kiểm soát có thể bị thay bởi một digest khác; pin digest và verify registry provenance khi cần.
-- Package tarballs trong npm cache mount có integrity checks theo lockfile, nhưng vẫn phải xác thực dependency source, scripts và supply-chain policy.
-- BuildKit cache imported từ registry cần có **trust/permissions** tương xứng; không cho untrusted jobs ghi protected cache.
-- Cache exporter không phải nơi lưu secrets hay signing keys.
-- `npm ci --no-audit` không tương đương “không có CVEs”; scan image runtime sau build.
-- Một cached `npm ci` không tự cập nhật packages cũ khi CVE mới xuất hiện; dùng lockfile update/base update + rebuild được duyệt.
-- Stage `COPY src` không được bỏ qua vì “đã cached dependencies”; ứng dụng cần artifact mới phản ánh source mới.
+- A `FROM` base referencing an uncontrolled tag can be swapped to a different digest; pin digests and verify registry provenance when required.
+- Package tarballs in the npm cache mount undergo integrity checks against the lockfile, yet dependency sources, scripts, and supply-chain policies must still be validated.
+- BuildKit cache imported from a registry requires commensurate **trust/permissions**; never let untrusted jobs write to a protected cache.
+- Cache exporters are not places to store secrets or signing keys.
+- `npm ci --no-audit` does not equal "CVE-free"; scan the runtime image after build.
+- A cached `npm ci` does not automatically update old packages when new CVEs appear; use approved lockfile/base updates + rebuilds.
+- The `COPY src` stage must not be skipped just because "dependencies were cached"; the application needs a fresh artifact reflecting the new source.
 
-### 19.4. Multi-platform và native dependencies
+### 19.4. Multi-platform and native dependencies
 
-Nếu thêm `--platform linux/amd64,linux/arm64`:
+If adding `--platform linux/amd64,linux/arm64`:
 
-- Từng platform phải có image manifest và runnable runtime.
-- Node native addons có thể cần compile theo target architecture, glibc/musl ABI.
-- Không copy một `node_modules` đã cài trên macOS hoặc amd64 vào image ARM64 chỉ nhờ chọn platform tag.
-- Cache mount npm lưu archives có thể dùng lại một số packages nhưng **không phải installed `node_modules` chung cho mọi architecture**.
-- Buildx builder có thể cần native nodes/QEMU/cross-compiler tương ứng; đo cache per-platform.
-- Scanner/CI phải test mỗi platform bắt buộc, không chỉ amd64.
+- Each platform must have its own image manifest and runnable runtime.
+- Node native addons may need compilation for the target architecture and glibc/musl ABI.
+- Never copy `node_modules` installed on macOS or amd64 into an ARM64 image simply because you selected a platform tag.
+- The npm cache mount stores archives that may be reusable across some packages, **not an installed `node_modules` shared across all architectures**.
+- Buildx builders may need native nodes/QEMU/cross-compilers; measure cache per platform.
+- Scanners/CI must test every required platform, not just amd64.
 
-## 20. Troubleshooting: cache hit sai kỳ vọng
+## 20. Troubleshooting: Unexpected Cache Hits or Misses
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra và cách xử lý |
+| Symptom | Common cause | Check and resolution |
 | --- | --- | --- |
-| `npm ci` chạy lại sau mỗi sửa source ở bad | `COPY . .` trước install | Tách `COPY package manifests` trước `RUN npm ci` |
-| Good vẫn rerun npm sau source edit | Đổi builder, base, ARG, manifests hoặc Dockerfile thực | Xem `buildx ls`, log `COPY`, diff manifests |
-| Good `COPY src` không đổi dù đã “touch” | mtime không nằm trong checksum | Sửa content thật và đọc lại source |
-| Good không phát hiện sửa code | Đang build sai context/path hoặc bị ignore | `pwd`, build context `.`, `.dockerignore`, Dockerfile COPY paths |
-| `npm ci` báo package-lock mismatch | Đổi `package.json` nhưng chưa update lock | Tạo lockfile bằng npm, commit/review |
-| `npm ci` báo ENOENT package-lock | Lock chưa tạo hoặc bị ignore | `test -s package-lock.json`, `.dockerignore` |
-| `npm ci` chạy lại dù lock không đổi | Trước bước install có `ARG`/instruction đổi | Đọc Dockerfile history và verbose logs |
-| Image thiếu module | Runtime copy modules sai path hoặc cài với sai flags | `COPY --from=deps`, `npm ci` logs, module require |
-| App chạy nhưng test không được thực thi | Chỉ build `--target runtime` | Build `--target unit-test` tường minh |
-| Node test chạy nhưng CI xanh dù test fail | Exit code bị swallow bởi pipe/CI step | `set -o pipefail`, no `|| true` |
-| Build log thay đổi làm bad luôn miss | Logs bị copy trong `COPY . .` | Ignore `build-logs/` |
-| Cache mount có mà vẫn download | Cache bị GC/miss hoặc package mới | Điều tra npm log, builder, network, lock |
-| Cache mount trống trong CI mới | Cache mount không được external-export mặc định | Import layer cache; cân nhắc mount persistence riêng |
-| `cache-to type=registry` unsupported | Builder driver/containerd store không phù hợp | `buildx ls`, docs cache backends |
-| Registry cache không được import | Wrong ref, auth, cache chưa có, offline | `cache-from` log, permissions, verify ref |
-| Untrusted PR ghi đè protected cache | Cache IAM/workflow permissions sai | Tách trust scope, chỉ main trusted ghi |
-| `docker image ls` không hiện BuildKit cache | Engine image store và builder cache khác | `docker buildx du`, builder selection |
-| `--load` mất multi-platform index | Classic image store/exporter limits | Dùng `--push` với OCI registry khi multi-platform |
-| `--no-cache` nhưng npm vẫn nhanh | Cache mount/download caches vẫn còn | Không coi đây là hoàn toàn cold |
-| `--pull` làm mọi thứ rebuild | Base digest cập nhật | Đây có thể là security patch hợp lệ |
-| Dùng mtime để cache-bust không hiệu quả | Docker ignores mtime for COPY checksum | Thay version/input có chủ đích |
-| File secret xuất hiện trong image | `COPY . .`, ARG/ENV, không ignore | Rà soát context, rotate, BuildKit secrets |
-| Khác biệt giữa amd64 và arm64 | Native deps hoặc stage platform sai | Kiểm tra manifest, native modules, target test |
-| Build được nhưng runtime HTTP không lên | Startup, port, process exited | `docker logs`, inspect, port bind |
-| `docker buildx prune` ảnh hưởng jobs khác | Shared cache bị xóa | Không prune host shared, dùng managed GC |
+| `npm ci` reruns after every source edit in bad | `COPY . .` before install | Separate `COPY package manifests` before `RUN npm ci` |
+| Good still reruns npm after source edit | Changed builder, base, ARG, manifests, or actual Dockerfile | Check `buildx ls`, `COPY` logs, diff manifests |
+| Good `COPY src` does not update after `touch` | mtime is not in checksum | Edit actual content and re-read source |
+| Good misses code edits | Building wrong context/path or excluded by ignore | Check `pwd`, build context `.`, `.dockerignore`, Dockerfile COPY paths |
+| `npm ci` reports package-lock mismatch | Edited `package.json` without updating lock | Regenerate lockfile via npm, commit/review |
+| `npm ci` reports ENOENT package-lock | Lock not created or ignored | `test -s package-lock.json`, `.dockerignore` |
+| `npm ci` reruns even though lock unchanged | Earlier `ARG`/instruction changed | Read Dockerfile history and verbose logs |
+| Image missing module | Runtime copied modules from wrong path or installed with wrong flags | Check `COPY --from=deps`, `npm ci` logs, module requires |
+| App runs but tests never executed | Only built `--target runtime` | Explicitly build `--target unit-test` |
+| Node tests fail yet CI stays green | Exit code swallowed by pipe/CI step | `set -o pipefail`, no `|| true` |
+| Changing build logs causes bad to always miss | Logs copied by `COPY . .` | Ignore `build-logs/` |
+| Cache mount exists yet still downloads | Cache GC'd/missed or new package added | Inspect npm logs, builder, network, lockfile |
+| Cache mount empty in new CI runner | Cache mounts are not exported externally by default | Import layer cache; consider separate mount persistence |
+| `cache-to type=registry` unsupported | Incompatible builder driver/containerd store | Check `buildx ls`, cache backend docs |
+| Registry cache not imported | Wrong ref, auth, missing cache, offline | Check `cache-from` logs, permissions, verify ref |
+| Untrusted PR overwrote protected cache | Misconfigured cache IAM/workflow permissions | Separate trust scopes; only trusted main writes |
+| `docker image ls` does not show BuildKit cache | Engine image store differs from builder cache | `docker buildx du`, builder selection |
+| `--load` loses multi-platform index | Classic image store/exporter limits | Use `--push` with OCI registry for multi-platform |
+| `--no-cache` yet npm is still fast | Cache mount/download caches still present | Do not treat as truly cold |
+| `--pull` rebuilds everything | Base digest updated | This can be a valid security patch |
+| Using mtime to cache-bust does not work | Docker ignores mtime for COPY checksum | Change version/input intentionally |
+| Secret file appears in image | `COPY . .`, ARG/ENV, not ignored | Audit context, rotate, use BuildKit secrets |
+| Differences between amd64 and arm64 | Native deps or wrong stage platform | Check manifest, native modules, target tests |
+| Build succeeds but runtime HTTP fails to start | Startup, port, process exited | Check `docker logs`, inspect, port binding |
+| `docker buildx prune` affects other jobs | Shared cache deleted | Do not prune shared host; use managed GC |
 
-### 20.1. Cây quyết định khi kết quả khác kỳ vọng
+### 20.1. Decision tree when results differ from expectations
 
 ~~~mermaid
 flowchart TD
-    A["Sau đổi source, npm ci lại RUN"] --> B{"Dùng Dockerfile.bad?"}
-    B -->|Có| FIX["Đổi thứ tự COPY theo Dockerfile.good"]
-    B -->|Không| C{"package.json / lockfile có đổi không?"}
-    C -->|Có| EXPECT["Cài lại dependencies là ĐÚNG"]
-    C -->|Không| D{"Cùng builder/context/platform/base?"}
-    D -->|Không| RESET["Cache store khác hoặc base changed"]
-    D -->|Có| E{"File khác bị copy/bind hoặc ARG đổi?"}
-    E -->|Có| INPUT["Giảm build context / đặt ARG phù hợp"]
-    E -->|Không| CACHE["Xem detailed BuildKit logs và cache availability"]
+    A["After source edit, npm ci RERUNS"] --> B{"Using Dockerfile.bad?"}
+    B -->|Yes| FIX["Reorder COPY per Dockerfile.good"]
+    B -->|No| C{"Did package.json / lockfile change?"}
+    C -->|Yes| EXPECT["Reinstalling dependencies is CORRECT"]
+    C -->|No| D{"Same builder/context/platform/base?"}
+    D -->|No| RESET["Different cache store or base changed"]
+    D -->|Yes| E{"Other copied/bound files or ARG changed?"}
+    E -->|Yes| INPUT["Trim build context / move ARG appropriately"]
+    E -->|No| CACHE["Inspect detailed BuildKit logs and cache availability"]
     EXPECT --> VERIFY["Unit test + runtime smoke test"]
     FIX --> VERIFY
     RESET --> VERIFY
@@ -1424,98 +1424,98 @@ flowchart TD
     CACHE --> VERIFY
 ~~~
 
-**Không sửa cache issue bằng cách bỏ qua test hoặc bỏ lockfile**. Nếu dependencies thật sự đổi, cache miss là tính năng bảo đảm đúng đắn.
+**Never fix a cache issue by skipping tests or dropping the lockfile.** If dependencies truly changed, a cache miss is a correctness feature.
 
-## 21. Tiêu chí hoàn thành bài lab
+## 21. Lab Completion Criteria
 
-Để coi thực hành thành công, không chỉ cần image build PASS. Hãy nộp **bằng chứng** ở từng nhóm:
+To consider the practice successful, merely having an image build PASS is not enough. Submit **evidence** in each group:
 
-### 21.1. Tính đúng đắn của source và dependencies
+### 21.1. Source and dependency correctness
 
-- [ ] `package.json` có `lodash` với version cụ thể.
-- [ ] `package-lock.json` được tạo bằng npm và đồng bộ manifest.
-- [ ] `npm ci` thành công trước và sau khi thêm `dayjs`.
-- [ ] `npm test` thật sự chạy trong `unit-test` target.
-- [ ] Sau sửa source, unit test kỳ vọng message mới và PASS.
-- [ ] Final runtime `cachelab003:good` chạy được, `/health` trả `ok`.
-- [ ] Runtime chạy `USER node`, không cần root.
-- [ ] `node_modules` không được copy từ host vào image.
+- [ ] `package.json` specifies `lodash` with an explicit version.
+- [ ] `package-lock.json` was generated by npm and stays in sync with the manifest.
+- [ ] `npm ci` succeeds before and after adding `dayjs`.
+- [ ] `npm test` actually ran in the `unit-test` target.
+- [ ] After source edits, unit tests assert the new message and PASS.
+- [ ] Final runtime `cachelab003:good` runs and `/health` returns `ok`.
+- [ ] Runtime runs as `USER node`, without root.
+- [ ] `node_modules` was not copied from the host into the image.
 
-### 21.2. Chứng minh cache behavior
+### 21.2. Verifying cache behavior
 
-- [ ] Lưu log A1, B, C, D, E, F vào thư mục bị ignore.
-- [ ] Đánh dấu chính xác bước `RUN npm ci` và trạng thái `CACHED`/executed.
-- [ ] Chỉ sửa source: bad mất cache install, good giữ dependency layer cache.
-- [ ] Đổi dependency/lockfile: good cài lại đúng lúc, không dùng install layer cũ.
-- [ ] Có thể giải thích npm cache mount tận dụng tarball mà không tự cache `node_modules` sai phiên bản.
-- [ ] Sửa file dưới `build-logs/` không ảnh hưởng build context khi `.dockerignore` đúng.
-- [ ] Chỉ `touch` file không được gọi là thay đổi nội dung.
-- [ ] Thời gian trong báo cáo lấy từ máy thực hành, không bịa số.
-- [ ] Giữ nguyên builder/context/platform/flags cho các phép so sánh.
+- [ ] Saved logs A1, B, C, D, E, and F in an ignored directory.
+- [ ] Accurately marked the `RUN npm ci` step and its `CACHED`/executed state.
+- [ ] Source-only edit: bad misses install cache, good keeps dependency layer cached.
+- [ ] Dependency/lockfile change: good reinstalls at the right time instead of reusing an old install layer.
+- [ ] Can explain how npm cache mount reuses tarballs without caching mismatched `node_modules` versions.
+- [ ] Editing a file under `build-logs/` does not affect the build context when `.dockerignore` is configured properly.
+- [ ] Merely running `touch` on a file is not treated as a content change.
+- [ ] Timings in reports come from the actual practice machine, never fabricated.
+- [ ] Kept builder/context/platform/flags constant across comparisons.
 
-### 21.3. An toàn và vận hành
+### 21.3. Safety and operations
 
-- [ ] Không dùng `docker builder prune`/`docker system prune` trên shared daemon.
-- [ ] Không đưa `.env`, private keys hoặc tokens vào build context/layers.
-- [ ] Không dùng token thật qua `ARG`/`ENV`.
-- [ ] Hiểu rằng external cache không tự mang cache mount contents.
-- [ ] CI chỉ cho nguồn đáng tin ghi protected cache.
-- [ ] Không kết luận cache hit là image đã được vulnerability scan.
-- [ ] Nếu phát hành, scan/ký/kiểm tra **OCI digest của artifact cuối cùng**, không rebuild từ cùng source rồi gọi là cùng gói.
-- [ ] Có kế hoạch cleanup chỉ với images/containers của lab.
+- [ ] Did not run `docker builder prune`/`docker system prune` on a shared daemon.
+- [ ] Did not put `.env`, private keys, or tokens into build context/layers.
+- [ ] Did not pass real tokens via `ARG`/`ENV`.
+- [ ] Understands that external cache does not automatically carry cache mount contents.
+- [ ] CI allows only trusted sources to write to protected caches.
+- [ ] Does not conclude a cache hit means an image passed vulnerability scanning.
+- [ ] If releasing, scan/sign/verify **the final artifact's OCI digest**, rather than rebuilding from the same source and calling it the same package.
+- [ ] Have a cleanup plan targeting only the lab's images/containers.
 
-## 22. Thử thách mở rộng có kiểm soát
+## 22. Controlled Extension Challenges
 
-### 22.1. Thử thách 1 — tách hiệu ứng thứ tự COPY và npm cache mount
+### 22.1. Challenge 1 — decouple the effects of COPY ordering and npm cache mount
 
-Hiện hai Dockerfiles khác nhau ở **hai đặc điểm**: COPY ordering và có/không cache mount. Muốn kết luận có căn cứ về tác động riêng từng yếu tố, thiết kế một ma trận 2×2:
+Currently the two Dockerfiles differ in **two dimensions**: COPY ordering and presence/absence of a cache mount. To draw a grounded conclusion about each factor individually, design a 2×2 matrix:
 
-| Biến thể | COPY manifests trước source? | npm cache mount? |
+| Variant | COPY manifests before source? | npm cache mount? |
 | --- | --- | --- |
-| A | Không | Không |
-| B | Có | Không |
-| C | Không | Có |
-| D | Có | Có |
+| A | No | No |
+| B | Yes | No |
+| C | No | Yes |
+| D | Yes | Yes |
 
-Dùng cùng base image, flags, lockfile và builder. Sau source-only change, so `RUN npm ci` cache hit theo chiều **thứ tự COPY**. Sau lockfile change, so thời gian package download theo chiều **cache mount**. Không đổi nhiều biến cùng lúc rồi quy mọi chênh lệch cho một nguyên nhân.
+Use the same base image, flags, lockfile, and builder. After a source-only change, compare `RUN npm ci` cache hits along the **COPY ordering** axis. After a lockfile change, compare package download times along the **cache mount** axis. Never change multiple variables at once and attribute all differences to a single cause.
 
-**Không cần tạo thêm biến thể trong module data của bài học này**; thử thách là bài tập trong lab riêng của người học.
+**No need to add extra variants to this lesson's module data**; this challenge is an exercise in the learner's own lab.
 
-### 22.2. Thử thách 2 — sửa tệp test nhưng không sửa source
+### 22.2. Challenge 2 — edit the test file without editing source
 
-Chỉ thay assertion message/test name trong `test/greeting.test.js` (không thay package manifests). Dự đoán:
+Change only the assertion message/test name in `test/greeting.test.js` (without changing package manifests). Predict:
 
-- Dockerfile.bad `COPY . .` miss → cài dependencies lại.
-- Dockerfile.good `deps` vẫn cached.
-- Dockerfile.good `unit-test` chạy lại `RUN npm test`.
-- Dockerfile.good `runtime` có thể giữ image cached vì stage runtime **không copy test/** và không phụ thuộc `unit-test`.
+- `Dockerfile.bad` `COPY . .` misses → reinstalls dependencies.
+- `Dockerfile.good` `deps` stays cached.
+- `Dockerfile.good` `unit-test` reruns `RUN npm test`.
+- `Dockerfile.good` `runtime` can remain cached because the `runtime` stage **does not copy `test/`** and does not depend on `unit-test`.
 
-Đây là sự phân tách hữu ích: **test input đổi không có nghĩa production runtime bytes phải đổi**. Tuy nhiên, CI vẫn phải chạy kiểm tra test mới trước phát hành.
+This is a useful separation: **changed test inputs do not mean production runtime bytes must change**. Still, CI must run the new test check before releasing.
 
-### 22.3. Thử thách 3 — thêm file data vào source
+### 22.3. Challenge 3 — add a data file to source
 
-Thêm file `src/message.txt` và chỉnh server đọc nó. Nếu Dockerfile.good đã dùng `COPY src/ ./src/`, file mới được đưa vào runtime; dependency stage không đổi. Nếu Dockerfile chỉ copy vài `.js` cố định, file mới có thể không được đóng gói. Tối ưu cache không được làm mất application assets hoặc configs cần thiết.
+Add `src/message.txt` and update the server to read it. Because `Dockerfile.good` already uses `COPY src/ ./src/`, the new file is included in runtime while the dependency stage stays unchanged. If a Dockerfile only copied specific fixed `.js` files, the new file would be missing. Cache optimization must never drop required application assets or configs.
 
-### 22.4. Thử thách 4 — thay base image digest
+### 22.4. Challenge 4 — change the base image digest
 
-Pin một base image digest đã duyệt, ghi lại nó, sau đó cập nhật theo chính sách tới digest mới. Dự đoán cache invalidation và kiểm chứng rằng image mới được scan/test, không chỉ nhìn thấy cached dependency output. Đừng dùng một base `:latest` thay đổi không có log làm thí nghiệm khó lặp lại.
+Pin an approved base image digest, record it, and then update it per policy to a new digest. Predict cache invalidation and verify that the new image is scanned/tested rather than merely seeing cached dependency output. Do not use a shifting `:latest` base without logging, which makes experiments hard to reproduce.
 
-### 22.5. Thử thách 5 — buildx cache registry có kiểm soát
+### 22.5. Challenge 5 — controlled Buildx registry cache
 
-Trên một registry/staging lab được cấp phép:
+On an authorized lab registry/staging environment:
 
-1. Dùng builder hỗ trợ `type=registry`.
-2. Build/push một lần với `--cache-to ...mode=max`.
-3. Dùng một builder/runner lab mới và `--cache-from` cùng ref.
-4. Chứng minh `RUN npm ci` có thể CACHED do imported result khi lockfile không đổi.
-5. Đổi lockfile; quan sát `RUN npm ci` rerun và npm cache mount có thể vẫn trống trên builder mới.
-6. Kiểm tra ai có quyền ghi cache, log import/export và scan đúng final image digest.
+1. Use a builder supporting `type=registry`.
+2. Build/push once with `--cache-to ...mode=max`.
+3. Use a fresh lab builder/runner and `--cache-from` with the same ref.
+4. Prove `RUN npm ci` can be `CACHED` from the imported result when the lockfile has not changed.
+5. Modify the lockfile; observe `RUN npm ci` rerunning while the npm cache mount may still be empty on the fresh builder.
+6. Audit who can write to the cache, inspect import/export logs, and scan the exact final image digest.
 
-Đây là bài tập **có tác động registry và IAM**. Không chạy lên protected production caches nếu không được phép.
+This exercise **impacts registries and IAM**. Do not run it against protected production caches without authorization.
 
-## 23. Dọn đúng đối tượng lab và giữ bằng chứng
+## 23. Clean Up Exact Lab Objects and Retain Evidence
 
-### 23.1. Kiểm tra trước khi xóa
+### 23.1. Check before deleting
 
 ~~~bash
 docker ps -a --filter name=cachelab003-api
@@ -1523,105 +1523,105 @@ docker image ls --filter reference='cachelab003:*'
 docker buildx ls
 ~~~
 
-Phải xác nhận container/image names thuộc lab. Nếu tên trùng một project khác, **không** dùng lệnh xóa chỉ dựa trên prefix.
+Confirm that container/image names belong to the lab. If names collide with another project, **do not** run deletion commands based solely on a prefix.
 
-### 23.2. Xóa container và image lab (tùy chọn)
+### 23.2. Delete lab containers and images (optional)
 
 ~~~bash
-# Chỉ khi container này thực sự do lab tạo và còn tồn tại
+# Only if this container was genuinely created by the lab and still exists
 docker rm -f cachelab003-api
 
-# Chỉ xóa đúng local image tags do lab tạo, khi không còn container tham chiếu
+# Only remove exact local image tags created by the lab, once no containers reference them
 docker image rm cachelab003:bad cachelab003:good cachelab003:test
 ~~~
 
-Lệnh có thể trả `No such container`/`No such image` nếu đã dọn từ trước; điều đó không có nghĩa cần xóa thêm tài nguyên khác.
+The commands may return `No such container`/`No such image` if already cleaned up; that does not mean you should delete other resources.
 
-**Không tự chạy:**
+**Do not run:**
 
 ~~~bash
-# Lệnh nguy hiểm cho môi trường chia sẻ: KHÔNG chạy trong lab
+# Dangerous commands for shared environments: DO NOT run in the lab
 docker system prune --all --volumes
 docker buildx prune --all
 ~~~
 
-Chúng có thể ảnh hưởng cache, unused images, volumes và dữ liệu của workload khác. Cache mount/npm archives còn trong builder có thể được GC theo chính sách quản trị, **không bắt buộc phá toàn builder để dọn ba image tags**.
+They can affect caches, unused images, volumes, and data belonging to other workloads. Cache mounts/npm archives remaining in the builder can be garbage-collected under administrative policy; **you do not have to destroy the entire builder to clean up three image tags**.
 
-### 23.3. Giữ build logs phục vụ đánh giá
+### 23.3. Keep build logs for evaluation
 
-`build-logs/` chứa bằng chứng so sánh A–F và đã bị ignore khỏi build context. Bạn có thể giữ nó riêng trong lab cho tới khi hoàn tất bài thực hành. Trước khi chia sẻ ra ngoài, rà soát registry hosts, image names, đường dẫn riêng, network information hoặc package metadata có thể nhạy cảm.
+`build-logs/` contains the A–F comparison evidence and is already ignored from the build context. You may keep it locally in the lab until completing the practice. Before sharing externally, review for sensitive registry hosts, image names, private paths, network information, or package metadata.
 
-Không cần đưa `build-logs` vào image hoặc release artifact. Không commit npm credentials, `.env` hay Docker config auth tokens.
+Do not include `build-logs` in the image or release artifact. Never commit npm credentials, `.env` files, or Docker config auth tokens.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. **Tại sao `COPY . .` trước `npm ci` gây cache miss khi đổi source?** Vì state đầu vào của bước install thay đổi.
-2. **Tại sao `COPY package.json package-lock.json` trước source lại tốt?** Nó tạo ranh giới cache riêng cho dependencies.
-3. **Khi chỉ đổi source, `RUN npm ci` ở Dockerfile.good nên thế nào?** Cache hit nếu builder/cache/base/flags không đổi.
-4. **Khi đổi lockfile, `RUN npm ci` có nên cached không?** Không; phải cài dependency tree mới.
-5. **Cache mount giúp gì khi install layer bị miss?** Tái sử dụng package download cache còn lưu.
-6. **Cache mount có chứa kết quả `node_modules` trong final image không?** Không tự động; bước `npm ci` tạo modules trong layer của build stage.
-7. **`--cache-to type=registry` có tự export `/root/.npm` mount không?** Không.
-8. **`npm ci` khác `npm install` ở CI thế nào?** Nó cài theo lockfile và fail khi manifest/lock không đồng bộ.
-9. **Vì sao không copy host `node_modules`?** Khác OS/architecture, rác không kiểm soát và làm context/cache nhiễu.
-10. **Nếu sửa file ở `build-logs/`, khi nào cache bị ảnh hưởng?** Khi tệp không được ignore và bị copy/bind vào build graph.
-11. **Có thể dùng `touch` để chắc chắn cache miss cho COPY không?** Không; mtime không tham gia checksum.
-12. **Log `RUN npm ci` có từ khóa CACHED nói gì?** Lệnh không được chạy, BuildKit tái sử dụng result.
-13. **RUN npm ci thật sự chạy nhưng tải ít package có thể nhờ gì?** Cache mount/npm tarballs còn dữ liệu.
-14. **Source test mới có chạy nếu chỉ build runtime target của Dockerfile.good?** Không; unit-test stage cần build tường minh.
-15. **Vì sao unit test cần rerun khi source đổi?** Để kiểm tra hành vi mới; cache hit test cũ không đủ.
-16. **Dockerfile.good runtime có copy thư mục `test/` không?** Không.
-17. **Sau source change, bad và good có thể đều chạy app đúng không?** Có; tối ưu cache không quyết định logic ứng dụng.
-18. **Làm sao đo thời gian không bịa số?** Ghi log và `SECONDS`/`time` từ máy thực tế.
-19. **Một run build nhanh hơn có tự chứng minh layer hit không?** Không; phải đọc BuildKit log.
-20. **Vì sao cần cùng builder trong các phép so sánh?** Cache storage phụ thuộc builder; đổi builder làm sai đối chứng.
-21. **Chuyển Docker context có ảnh hưởng cache không?** Có thể, vì daemon/builder thực tế khác.
-22. **Vì sao `docker image ls` không đủ quan sát BuildKit cache?** Image store khác builder cache store.
-23. **`docker buildx du` dùng để làm gì?** Quan sát dung lượng cache của builder.
-24. **`--no-cache` có xóa npm cache mount không?** Không nhất thiết.
-25. **`--no-cache-filter deps` giúp gì?** Cố ý invalidate stage deps theo phạm vi được hỗ trợ.
-26. **`--pull` có nghĩa image đã được scan không?** Không; nó liên quan cập nhật base image.
-27. **Thay base digest có thể làm install layer miss không?** Có.
-28. **RUN apk/apt/npm đã cached có tự cập nhật CVEs mới không?** Không; phải scan/nâng versions có chủ đích.
-29. **Nếu `ARG GIT_COMMIT` đổi trước install, tác động gì?** Có thể invalidate RUN install dù manifests không đổi.
-30. **Vì sao không bỏ lockfile để “cải thiện cache”?** Vì làm mất kiểm soát resolution/tính tái hiện.
-31. **`.dockerignore` có phải cách che secrets khỏi mọi build metadata không?** Không; vẫn cần secret manager và review context.
-32. **Vì sao không dùng ARG cho NPM_TOKEN?** Có nguy cơ lộ trong metadata, logs, layers/provenance.
-33. **BuildKit secret mount có tự invalidate khi credential thay không?** Không theo nội dung secret.
-34. **Vì sao không cho PR untrusted ghi protected registry cache?** Cache poisoning/trust-boundary risk.
-35. **`mode=max` external cache hữu ích cho gì?** Intermediate multi-stage cache records.
-36. **Tại sao runner mới chậm dù Dockerfile được tối ưu?** Không có local builder cache; cần import external cache.
-37. **Tại sao registry layer cache import có nhưng npm download cache rỗng?** Cache mount contents không đi cùng external exporter.
-38. **Node native modules có cần quan tâm platform không?** Có; installed binaries có thể phụ thuộc architecture/libc.
-39. **Có nên chạy `docker system prune --volumes` để kết thúc lab không?** Không trên shared host; có thể gây mất dữ liệu.
-40. **Tối ưu cache có cho phép bỏ container smoke test không?** Không; caching và functional correctness là hai mục tiêu riêng.
-41. **Image dùng cache đã qua CVE scan lần trước có đủ cho release hiện tại không?** Không; scan phải phù hợp digest/policy/advisory hiện tại.
-42. **Khi dependency đã thay, “npm ci cache miss” là lỗi hay đúng?** Đúng, đó là invalidation cần thiết.
-43. **Vì sao CI nên pin base image digest?** Kiểm soát thay đổi build input và supply-chain provenance.
-44. **Kết luận quan trọng nhất của bài là gì?** Source change giữ dependency layer cache; dependency change buộc cập nhật dependencies; cache mount chỉ tăng tốc phần tải.
-45. **Bạn chứng minh kết luận đó bằng gì?** Log BuildKit, thay đổi file có kiểm soát, unit tests, smoke tests và bảng đo thực.
+1. **Why does `COPY . .` before `npm ci` cause a cache miss when source changes?** Because the input state of the install step changes.
+2. **Why is `COPY package.json package-lock.json` before source better?** It establishes a separate cache boundary for dependencies.
+3. **When only source changes, what should `RUN npm ci` in Dockerfile.good do?** Cache hit if builder/cache/base/flags remain unchanged.
+4. **When the lockfile changes, should `RUN npm ci` stay cached?** No; it must install the new dependency tree.
+5. **How does a cache mount help when the install layer misses?** It reuses preserved package download caches.
+6. **Does a cache mount place `node_modules` into the final image?** Not automatically; the `npm ci` step creates modules inside the build stage layer.
+7. **Does `--cache-to type=registry` automatically export the `/root/.npm` mount?** No.
+8. **How does `npm ci` differ from `npm install` in CI?** It installs strictly from the lockfile and fails if manifest/lockfile are out of sync.
+9. **Why not copy host `node_modules`?** Different OS/architecture, uncontrolled artifacts, and polluted context/cache.
+10. **When does editing a file under `build-logs/` affect the cache?** When the file is not ignored and gets copied/bound into the build graph.
+11. **Can `touch` reliably force a cache miss for COPY?** No; mtime is not part of the checksum.
+12. **What does `CACHED` on `RUN npm ci` mean?** The command did not execute; BuildKit reused a prior result.
+13. **If `RUN npm ci` actually runs yet downloads few packages, what likely helped?** A populated cache mount/npm tarballs.
+14. **Do new source tests run if you only build the runtime target of Dockerfile.good?** No; the `unit-test` stage must be built explicitly.
+15. **Why must unit tests rerun when source changes?** To verify the new behavior; a stale test cache hit is insufficient.
+16. **Does Dockerfile.good runtime copy the `test/` directory?** No.
+17. **After a source change, can both bad and good still run the app accurately?** Yes; cache optimization does not dictate application logic.
+18. **How do you measure time without fabricating numbers?** Save logs and record `SECONDS`/`time` from the actual machine.
+19. **Does a faster build run automatically prove a layer cache hit?** No; you must inspect the BuildKit log.
+20. **Why use the same builder across comparisons?** Cache storage belongs to the builder; switching builders invalidates the comparison.
+21. **Does switching Docker context affect caching?** Potentially, because the effective daemon/builder differs.
+22. **Why isn't `docker image ls` enough to inspect BuildKit cache?** The Engine image store is separate from the builder cache store.
+23. **What is `docker buildx du` used for?** Inspecting the selected builder's cache disk usage.
+24. **Does `--no-cache` delete the npm cache mount?** Not necessarily.
+25. **What does `--no-cache-filter deps` do?** Intentionally invalidates the `deps` stage where supported.
+26. **Does `--pull` mean the image has been scanned?** No; it relates to updating the base image.
+27. **Can changing the base digest cause the install layer to miss?** Yes.
+28. **Do cached `RUN apk`/`apt`/`npm` steps automatically fetch new CVE patches?** No; you must scan and intentionally bump versions.
+29. **If `ARG GIT_COMMIT` changes before install, what happens?** It can invalidate `RUN` install even when manifests do not change.
+30. **Why shouldn't you drop the lockfile to "improve caching"?** Because doing so sacrifices resolution control and reproducibility.
+31. **Does `.dockerignore` hide secrets from all build metadata?** No; secret managers and context audits are still needed.
+32. **Why not use ARG for NPM_TOKEN?** Risk of exposure in metadata, logs, layers, and provenance.
+33. **Does a BuildKit secret mount automatically invalidate when the credential rotates?** Not based on secret content.
+34. **Why shouldn't untrusted PRs write to a protected registry cache?** Cache poisoning and trust-boundary risks.
+35. **What is `mode=max` external cache useful for?** Intermediate multi-stage cache records.
+36. **Why is a fresh CI runner slow despite an optimized Dockerfile?** It lacks local builder cache; external cache import is needed.
+37. **Why might registry layer cache import work while npm download cache is empty?** Cache mount contents are not exported with external layer exporters.
+38. **Do Node native modules care about platform?** Yes; installed binaries can depend on architecture/libc.
+39. **Should you run `docker system prune --volumes` at the end of the lab?** Not on a shared host; it can cause data loss.
+40. **Does cache optimization allow skipping container smoke tests?** No; caching and functional correctness are separate goals.
+41. **Is a cached image that passed an earlier CVE scan sufficient for today's release?** No; scanning must match the current digest, policy, and advisories.
+42. **When dependencies change, is an "npm ci cache miss" an error or correct behavior?** Correct behavior; it is necessary invalidation.
+43. **Why should CI pin base image digests?** To control build input changes and supply-chain provenance.
+44. **What is the key takeaway of this lesson?** Source changes keep dependency layers cached; dependency changes force dependency updates; cache mounts speed up downloads.
+45. **How do you prove that conclusion?** BuildKit logs, controlled file edits, unit tests, smoke tests, and actual measurement tables.
 
-## 25. Tài liệu tham khảo chính thức
+## 25. Official References
 
-- [Docker Docs – Docker build cache](https://docs.docker.com/build/cache/): mô hình build caching và layer dependencies.
-- [Docker Docs – Build cache invalidation](https://docs.docker.com/build/cache/invalidation/): cache keys, COPY/ADD/RUN behavior, mtime, ARG và secrets.
-- [Docker Docs – Optimize cache usage in builds](https://docs.docker.com/build/cache/optimize/): order layers, .dockerignore, bind/cache mounts và external cache.
-- [Docker Docs – Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `COPY`, `RUN --mount=type=cache`, `--mount=type=secret`, arguments và stages.
-- [Docker Docs – Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): tách deps/tests/runtime và copy stage artifacts.
-- [Docker Docs – .dockerignore and build context](https://docs.docker.com/build/concepts/context/#dockerignore-files): giảm context và kiểm soát sources.
-- [Docker Docs – Cache storage backends](https://docs.docker.com/build/cache/backends/): inline, registry, local và GHA cache availability.
-- [Docker Docs – Registry cache](https://docs.docker.com/build/cache/backends/registry/): `mode=max` và OCI registry cache exporter.
-- [Docker Docs – GitHub Actions cache management](https://docs.docker.com/build/ci/github-actions/cache/): scope, permissions, backend và cache-mount caveats.
-- [Docker Docs – GitHub Actions with Docker Build](https://docs.docker.com/build/ci/github-actions/): build-push-action và workflow examples.
-- [Docker Docs – Docker Build secrets](https://docs.docker.com/build/building/secrets/): bảo vệ credentials trong build stage.
-- [Docker Docs – Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): target architecture, QEMU/native builders.
-- [Docker Docs – Build attestations](https://docs.docker.com/build/metadata/attestations/): SBOM/provenance và registry/exporter.
-- [Docker Docs – Docker Scout](https://docs.docker.com/scout/): quét vulnerabilities theo OCI images và chính sách.
+- [Docker Docs – Docker build cache](https://docs.docker.com/build/cache/): build caching model and layer dependencies.
+- [Docker Docs – Build cache invalidation](https://docs.docker.com/build/cache/invalidation/): cache keys, COPY/ADD/RUN behavior, mtime, ARG, and secrets.
+- [Docker Docs – Optimize cache usage in builds](https://docs.docker.com/build/cache/optimize/): layer ordering, `.dockerignore`, bind/cache mounts, and external caches.
+- [Docker Docs – Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `COPY`, `RUN --mount=type=cache`, `--mount=type=secret`, arguments, and stages.
+- [Docker Docs – Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): separating deps/tests/runtime and copying stage artifacts.
+- [Docker Docs – .dockerignore and build context](https://docs.docker.com/build/concepts/context/#dockerignore-files): shrinking context and controlling sources.
+- [Docker Docs – Cache storage backends](https://docs.docker.com/build/cache/backends/): inline, registry, local, and GHA cache availability.
+- [Docker Docs – Registry cache](https://docs.docker.com/build/cache/backends/registry/): `mode=max` and OCI registry cache exporter.
+- [Docker Docs – GitHub Actions cache management](https://docs.docker.com/build/ci/github-actions/cache/): scope, permissions, backends, and cache-mount caveats.
+- [Docker Docs – GitHub Actions with Docker Build](https://docs.docker.com/build/ci/github-actions/): `build-push-action` and workflow examples.
+- [Docker Docs – Docker Build secrets](https://docs.docker.com/build/building/secrets/): protecting credentials during build stages.
+- [Docker Docs – Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): target architectures, QEMU/native builders.
+- [Docker Docs – Build attestations](https://docs.docker.com/build/metadata/attestations/): SBOM/provenance and registries/exporters.
+- [Docker Docs – Docker Scout](https://docs.docker.com/scout/): scanning OCI images for vulnerabilities and enforcing policies.
 - [Docker Docs – docker buildx build](https://docs.docker.com/reference/cli/docker/buildx/build/): `--progress`, `--target`, `--load`, cache flags.
-- [Docker Docs – docker buildx du](https://docs.docker.com/reference/cli/docker/buildx/du/): đọc kích thước builder cache.
-- [Docker Docs – docker buildx prune](https://docs.docker.com/reference/cli/docker/buildx/prune/): phạm vi xóa cache và cảnh báo.
-- [npm CLI – npm ci](https://docs.npmjs.com/cli/v11/commands/npm-ci): lockfile-based clean install và CI behavior.
+- [Docker Docs – docker buildx du](https://docs.docker.com/reference/cli/docker/buildx/du/): inspecting builder cache usage.
+- [Docker Docs – docker buildx prune](https://docs.docker.com/reference/cli/docker/buildx/prune/): cache deletion scope and warnings.
+- [npm CLI – npm ci](https://docs.npmjs.com/cli/v11/commands/npm-ci): lockfile-based clean install and CI behavior.
 - [npm CLI – npm install](https://docs.npmjs.com/cli/v11/commands/npm-install): package/lockfile changes.
-- [npm CLI – npm pkg](https://docs.npmjs.com/cli/v11/commands/npm-pkg): chỉnh sửa package manifest có kiểm soát.
+- [npm CLI – npm pkg](https://docs.npmjs.com/cli/v11/commands/npm-pkg): controlled package manifest editing.
 
-**Mô hình ghi nhớ:** **Docker build cache tối ưu đúng là tách đầu vào theo mức độ thay đổi.** Với Node.js: **COPY package manifests → RUN npm ci (có cache mount) → COPY src/test → RUN tests → xuất runtime image**. Khi chỉ sửa source, `RUN npm ci` nên **CACHED**; khi lockfile đổi, `RUN npm ci` **phải chạy lại**, còn cache mount có thể giảm tải lại packages. `.dockerignore` giúp những file ngoài ý muốn không làm context đổi; CI cần external cache nhưng không tự export cache-mount bytes. Mỗi phép thử phải ghi lại logs/timing **thật**, và image cuối cùng vẫn phải kiểm thử, quét và công bố theo **OCI digest** trước khi dùng trong môi trường quan trọng.
+**Mental model to remember:** **Proper Docker build cache optimization separates inputs by rate of change.** For Node.js: **COPY package manifests → RUN npm ci (with cache mount) → COPY src/test → RUN tests → export runtime image**. When only source changes, `RUN npm ci` should be **CACHED**; when the lockfile changes, `RUN npm ci` **must rerun**, while the cache mount can cut down package re-downloads. `.dockerignore` prevents unintended files from altering the context; CI needs external caching, though it does not automatically export cache-mount bytes. Every test must record **real** logs/timings, and the final image must still be tested, scanned, and published by **OCI digest** before use in critical environments.

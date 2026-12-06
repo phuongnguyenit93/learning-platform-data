@@ -1,48 +1,48 @@
-# Giới hạn độ sâu, số phần tử, độ dài và mở rộng thực thể
+# Bounding Depth, Element Count, Length, and Entity Expansion
 
-## 1. Tình huống: một SOAP request hợp cú pháp vẫn có thể làm cạn tài nguyên
+## 1. Scenario: A Syntactically Valid SOAP Request Can Still Exhaust Resources
 
-Ứng dụng **Spring Web Services (Spring-WS)** nhận yêu cầu `SubmitOrderRequest` từ đối tác. Hợp đồng XSD/WSDL quy định đơn hàng gồm một số trường, và ứng dụng dùng JAXB để chuyển XML thành Java object. Một request trông giống XML bình thường có thể gây ra:
+A **Spring Web Services (Spring-WS)** application receives a `SubmitOrderRequest` from a partner. The XSD/WSDL contract defines an order with several fields, and the application uses JAXB to bind XML into Java objects. A normal-looking XML request can cause:
 
-- **Độ sâu lồng nhau quá lớn**: parser, validator hoặc code đệ quy tốn CPU/stack và có thể phát sinh `StackOverflowError`.
-- **Quá nhiều phần tử**: cùng một chiều sâu thấp nhưng có hàng trăm nghìn sibling elements khiến DOM/JAXB tiêu thụ heap.
-- **Text/attribute quá dài**: một trường string vài chục MB gây cấp phát bộ nhớ, logging, XPath hoặc xử lý regex tốn kém.
-- **Mở rộng thực thể (entity expansion)**: một XML ngắn dùng DTD/entity khiến lượng text/nodes phát sinh sau parse lớn hơn nhiều so với byte nhận vào.
-- **Tải tài nguyên bên ngoài**: external entities, external DTD, XInclude hoặc schema imports gây rò file nội bộ, SSRF hay tiêu thụ network.
-- **Payload nén hoặc attachment quá lớn sau giải nén**: HTTP `Content-Length` thấp nhưng dữ liệu thực cần xử lý rất lớn.
+- **Excessive nesting depth**: parsers, validators, or recursive code burn CPU/stack and can trigger `StackOverflowError`.
+- **Too many elements**: even at shallow depth, hundreds of thousands of sibling elements cause DOM/JAXB to exhaust heap.
+- **Oversized text/attributes**: a single multi-megabyte string field triggers heavy memory allocation, logging, XPath, or regex processing.
+- **Entity expansion**: a short XML document using DTD/entities expands after parsing into far more text/nodes than the incoming bytes.
+- **External resource loading**: external entities, external DTDs, XInclude, or schema imports leak local files, cause SSRF, or consume network resources.
+- **Compressed payloads or oversized attachments after decompression**: HTTP `Content-Length` is small, yet actual data to process is huge.
 
-Một giới hạn duy nhất như “HTTP request tối đa 2 MB” **không đủ** để bao phủ mọi trường hợp. Ví dụ XML 200 KB có thể chứa hàng nghìn tầng lồng nhau; còn XML 1 MB đã nén có thể bung ra lớn hơn nhiều hoặc chứa external entity khiến parser đọc nguồn dữ liệu ngoài.
+A single limit like "HTTP request max 2 MB" is **not enough** to cover every case. For instance, 200 KB of XML can contain thousands of nested levels; 1 MB of compressed XML can expand dramatically or contain an external entity causing the parser to fetch external data.
 
-Bài này thuộc chương **Bảo vệ xử lý XML** của module `SPRING_WEB_SERVICES`. Chúng ta liên kết bảo mật parser với quá trình **contract-first (XSD/WSDL)**, SOAP message factory, JAXB, endpoint/interceptor, SOAP client, XML/WS-Security, chứng chỉ, SOAP Fault và kiểm thử tương thích hệ thống doanh nghiệp. Trọng tâm là **đặt và kiểm chứng hạn mức tài nguyên XML theo nhiều lớp**, không phải chỉ ngăn XXE bằng một flag.
+This lesson belongs to the **XML Processing Security** chapter of module `SPRING_WEB_SERVICES`. We connect parser security with **contract-first (XSD/WSDL)** development, SOAP message factories, JAXB, endpoints/interceptors, SOAP clients, XML/WS-Security, certificates, SOAP Faults, and enterprise interoperability testing. The focus is on **enforcing and verifying multi-layered XML resource quotas**, not merely toggling one anti-XXE flag.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại XML resource exhaustion theo độ sâu, số node, text/attribute length, entity expansion và tài nguyên ngoài.
-2. Phân biệt **byte input**, **số XML events**, **kích thước cây DOM/JAXB**, **thời gian CPU** và **heap** — những tài nguyên có điểm đo khác nhau.
-3. Dùng các JAXP security properties như `jdk.xml.maxElementDepth`, `jdk.xml.entityExpansionLimit`, `jdk.xml.totalEntitySizeLimit`.
-4. Từ chối DTD, hạn chế external entities, XInclude, external schema/XSLT ở đúng parser/validator/transformer.
-5. Thiết kế **application-level counting limits** cho số element, độ dài text và attribute khi JAXP không cung cấp một quota tổng quát.
-6. Hiểu vì sao cấu hình riêng `DocumentBuilderFactory` **không tự bảo vệ toàn bộ Spring-WS/SAAJ/JAXB pipeline**.
-7. Thiết kế hạn mức ở gateway/servlet, XML parser, XSD validator, endpoint và các SOAP attachments.
-8. Viết các test tại/qua ngưỡng, phát Fault/HTTP error có kiểm soát và theo dõi metrics an toàn.
+1. Classify XML resource exhaustion across depth, node count, text/attribute length, entity expansion, and external resources.
+2. Distinguish **input bytes**, **XML event counts**, **DOM/JAXB tree size**, **CPU time**, and **heap**—resources measured at different points.
+3. Use JAXP security properties such as `jdk.xml.maxElementDepth`, `jdk.xml.entityExpansionLimit`, and `jdk.xml.totalEntitySizeLimit`.
+4. Reject DTDs, restrict external entities, XInclude, and external schemas/XSLT at the right parsers, validators, and transformers.
+5. Design **application-level counting limits** for element count, text length, and attribute length when JAXP lacks a universal quota.
+6. Understand why configuring a standalone `DocumentBuilderFactory` **does not automatically protect the entire Spring-WS/SAAJ/JAXB pipeline**.
+7. Place limits at gateway/servlet, XML parser, XSD validator, endpoint, and SOAP attachment layers.
+8. Write boundary tests at and above thresholds, emit controlled Fault/HTTP errors, and track safe metrics.
 
-## 2. Phân biệt năm kiểu “kích thước” của XML
+## 2. Five Different Kinds of XML "Size"
 
-| Tài nguyên | Ví dụ | Vì sao nguy hiểm? | Kiểm soát chính |
+| Resource | Example | Why Dangerous? | Primary Control |
 | --- | --- | --- | --- |
-| **Số byte** | SOAP Envelope 50 MB | I/O, buffer, heap, mạng | Reverse proxy / HTTP input-stream byte quota |
-| **Độ sâu** | `<a><a><a>...` lồng 2.000 cấp | Stack recursion, CPU, parser/validator | `maxElementDepth` + streaming depth counter |
-| **Số phần tử / thuộc tính** | 300.000 `<item/>` hay một element có 10.000 attributes | DOM/JAXB object count, validation, GC | Element count tự đếm, `elementAttributeLimit` |
-| **Text/giá trị dài** | `<description>` chứa 20 MB text | String/char arrays, regex, logs, DB | Giới hạn text và attribute, XSD length + application counters |
-| **Thực thể / nguồn ngoài** | Internal entity recursion, external DTD | Giãn nở cấp số nhân, đọc file/SSRF | Cấm DTD/XXE, JAXP entity limits, external access restrictions |
+| **Byte count** | 50 MB SOAP Envelope | I/O, buffers, heap, network | Reverse proxy / HTTP input-stream byte quota |
+| **Depth** | `<a><a><a>...` nested 2,000 levels | Stack recursion, CPU, parser/validator | `maxElementDepth` + streaming depth counter |
+| **Element / attribute count** | 300,000 `<item/>` or an element with 10,000 attributes | DOM/JAXB object count, validation, GC | Custom element counter, `elementAttributeLimit` |
+| **Long text / values** | `<description>` containing 20 MB text | Strings/char arrays, regex, logs, DB | Text and attribute limits, XSD length + application counters |
+| **Entities / external sources** | Internal entity recursion, external DTD | Exponential expansion, file read/SSRF | Forbid DTD/XXE, JAXP entity limits, external access restrictions |
 
-Hai XML đều 100 KB trên wire vẫn có thể gây CPU/memory khác hẳn vì XML tree, JAXB allocations, signature canonicalization, schema validation hoặc XPath.
+Two XML payloads both measuring 100 KB on the wire can consume vastly different CPU/memory across XML trees, JAXB allocations, signature canonicalization, schema validation, or XPath.
 
-### 2.1. Độ sâu và số phần tử là hai đại lượng độc lập
+### 2.1. Depth and Element Count Are Independent Dimensions
 
-XML sâu:
+Deep XML:
 
 ```xml
 <root>
@@ -56,7 +56,7 @@ XML sâu:
 </root>
 ```
 
-XML rộng:
+Wide XML:
 
 ```xml
 <root>
@@ -67,34 +67,34 @@ XML rộng:
 </root>
 ```
 
-XML đầu có nhiều mức lồng nhau hơn; XML sau có nhiều phần tử cùng cấp. Giới hạn **độ sâu 64** không ngăn hàng triệu `<item/>` có độ sâu 2. Ngược lại, quota **10.000 elements** chưa chắc chặn chuỗi 2.000 elements lồng nhau trước khi code đệ quy gặp giới hạn stack.
+The first has more nesting levels; the second has many sibling elements. A **depth limit of 64** does not stop millions of `<item/>` elements at depth 2. Conversely, a quota of **10,000 elements** may not stop 2,000 nested elements before recursive code overflows the stack.
 
-### 2.2. Độ dài của một trường và tổng lượng text là khác nhau
+### 2.2. Single-Field Length Differs from Total Text Volume
 
-Một request có 100.000 phần tử `<note>`, mỗi phần tử chỉ 50 ký tự, vẫn tạo tổng text 5 triệu ký tự. Vì vậy cần ít nhất:
+A request with 100,000 `<note>` elements of just 50 characters each still produces 5 million characters of text. Thus you need at least:
 
-- Giới hạn **text length của từng field** theo contract.
-- Giới hạn **tổng text/characters của message**.
-- Giới hạn **số element**, kể cả element rỗng.
-- Giới hạn **byte thực tế đọc** ở transport.
+- **Per-field text length** limits per contract.
+- **Total message text/character** limits.
+- **Element count** limits, including empty elements.
+- **Actual bytes read** limits at transport.
 
-XML parser có thể chia cùng một text node thành nhiều `CHARACTERS` events. Khi tự kiểm tra text trong streaming, không được chỉ kiểm tra từng event riêng lẻ mà bỏ qua **tổng text qua nhiều events**.
+XML parsers can split a single text node across multiple `CHARACTERS` events. When checking text in streaming code, never inspect individual events in isolation while ignoring **cumulative text across events**.
 
-### 2.3. Attribute count, attribute value và XML name length
+### 2.3. Attribute Count, Attribute Value, and XML Name Length
 
-`jdk.xml.elementAttributeLimit` giới hạn số **attributes trên một element** ở JDK XML processors có hỗ trợ, nhưng **không thay thế** giới hạn độ dài giá trị của attribute.
+`jdk.xml.elementAttributeLimit` bounds the **number of attributes on a single element** in supporting JDK XML processors, but **does not substitute** for limiting attribute value length.
 
-Ví dụ:
+Example:
 
 ```xml
 <order externalReference="ABC-123" source="PARTNER-A"/>
 ```
 
-Một attacker có thể tạo **một attribute rất dài**, dù chỉ có một attribute nên không vượt `elementAttributeLimit`. `jdk.xml.maxXMLNameLimit` liên quan độ dài tên XML, không phải độ dài text/attribute values. Cần tách hai loại giới hạn.
+An attacker can send **one very long attribute**, staying well under `elementAttributeLimit`. `jdk.xml.maxXMLNameLimit` bounds XML name lengths, not text/attribute values. Keep both limit types separate.
 
-### 2.4. Đừng hiểu `maxOccurs` trong XSD là quota cho toàn Envelope
+### 2.4. Do Not Mistake XSD `maxOccurs` for a Full-Envelope Quota
 
-Một XSD có:
+An XSD containing:
 
 ```xml
 <xs:element name="item"
@@ -103,28 +103,28 @@ Một XSD có:
             maxOccurs="100"/>
 ```
 
-quy định số lần xuất hiện của `item` ở **vị trí XSD cụ thể** khi schema validation thực sự được chạy. Nó không tự giới hạn:
+governs occurrences of `item` at that **specific XSD location** when schema validation actually runs. It does not automatically bound:
 
-- Toàn bộ SOAP Envelope/Header;
-- Payload chưa đi tới validation;
+- The entire SOAP Envelope/Header;
+- Payloads prior to reaching validation;
 - XML attachments;
-- XML của schema ngoài hoặc WSDL;
-- Các phần tử không chịu constraint này;
-- Bộ nhớ/CPU do parser dùng **trước khi validation** phát hiện lỗi.
+- External schemas or WSDL XML;
+- Elements outside that constraint;
+- Memory/CPU consumed by the parser **before validation** detects the error.
 
-`maxOccurs` là một **ràng buộc hợp đồng**, không phải lớp chặn resource exhaustion duy nhất.
+`maxOccurs` is a **contract constraint**, not a standalone resource-exhaustion defense.
 
-## 3. Mô hình các cuộc tấn công và hậu quả
+## 3. Attack Models and Consequences
 
-### 3.1. Deeply nested XML
+### 3.1. Deeply Nested XML
 
-Ví dụ nhỏ:
+Small example:
 
 ```xml
 <a><a><a><a><a>data</a></a></a></a></a>
 ```
 
-Nếu nhiều lớp lập trình xử lý bằng đệ quy:
+If code walks XML recursively:
 
 ```java
 void visit(Node node) {
@@ -136,13 +136,13 @@ void visit(Node node) {
 }
 ```
 
-thì độ sâu quá lớn có thể tạo call stack quá sâu. Dù parser SAX/StAX xử lý streaming, code application hoặc XML Signature/canonicalization vẫn có thể đi theo cấu trúc cây.
+excessive depth produces deep call stacks. Even with streaming SAX/StAX parsers, application code or XML Signature canonicalization may still traverse tree structures.
 
-**Phòng vệ:** giới hạn chiều sâu **trước khi xây dựng cây lớn**, dùng JAXP `maxElementDepth` khi hỗ trợ, đồng thời giới hạn tổng số phần tử và quy tắc XSD.
+**Defense:** bound depth **before building large trees**, use JAXP `maxElementDepth` where supported, and enforce total element limits and XSD rules.
 
-### 3.2. Wide XML và nhiều object
+### 3.2. Wide XML and Object Proliferation
 
-Ví dụ một đơn hàng có 5 dòng hợp lệ:
+Example of a valid 5-line order:
 
 ```xml
 <ord:items xmlns:ord="urn:example:orders:v1">
@@ -154,30 +154,30 @@ Ví dụ một đơn hàng có 5 dòng hợp lệ:
 </ord:items>
 ```
 
-Nếu một client gửi 100.000 `item` theo cùng pattern, XML có thể vẫn well-formed và độ sâu không đổi. Nhưng JAXB có thể tạo 100.000 Java objects, schema validator xử lý nhiều nodes và business service có thể thực hiện quá nhiều công việc.
+If a client sends 100,000 `item` elements in the same pattern, the XML remains well-formed and shallow. Yet JAXB may instantiate 100,000 Java objects, the schema validator processes all those nodes, and the business service performs excessive work.
 
-**Phòng vệ:** `maxOccurs` theo nghiệp vụ, **maxTotalElements** độc lập với XSD, business collection limits, HTTP body quota, backpressure và request concurrency limits.
+**Defense:** business-aligned `maxOccurs`, **maxTotalElements** independent of XSD, business collection caps, HTTP body quotas, backpressure, and request concurrency limits.
 
-### 3.3. Text node, CDATA và chuỗi Unicode dài
+### 3.3. Text Nodes, CDATA, and Long Unicode Strings
 
 ```xml
 <ord:description xmlns:ord="urn:example:orders:v1">
-    Nội dung mô tả ngắn
+    Short description text
 </ord:description>
 ```
 
-Một field mô tả có thể bị thay bằng text rất dài hoặc CDATA có cùng tác dụng cấp phát bộ nhớ. `CDATA` vẫn là nội dung ký tự XML, không phải một cách vượt quota tổng text.
+A description field can be replaced with massive text or CDATA having the same memory allocation effect. `CDATA` is still XML character data, never a bypass around total text quotas.
 
-Một chuỗi Java có `length()` đếm **UTF-16 code units**, khác số Unicode code points và số byte UTF-8. Vì vậy:
+A Java `String.length()` counts **UTF-16 code units**, differing from Unicode code points and UTF-8 byte counts. Therefore:
 
-- Dùng **byte quota** để bảo vệ transport và buffer;
-- Dùng **character quota** để bảo vệ xử lý XML/Java;
-- Dùng giới hạn **code point/grapheme** khi hợp đồng yêu cầu chiều dài theo trải nghiệm người dùng;
-- Chốt định nghĩa thống nhất giữa client và server trong XSD/business rules.
+- Use **byte quotas** to protect transport and buffers;
+- Use **character quotas** to protect XML/Java processing;
+- Use **code point/grapheme** limits when the contract requires user-perceived length;
+- Keep definitions consistent between client and server in XSD/business rules.
 
-### 3.4. Entity expansion: XML nhỏ, nội dung giải nén lớn
+### 3.4. Entity Expansion: Small XML, Huge Unpacked Content
 
-Ví dụ đồ chơi dưới đây mô tả nguyên lý mở rộng thực thể nội bộ:
+This toy example illustrates internal entity expansion:
 
 ```xml
 <?xml version="1.0"?>
@@ -188,11 +188,11 @@ Ví dụ đồ chơi dưới đây mô tả nguyên lý mở rộng thực thể
 <root>&pair;</root>
 ```
 
-`&pair;` có thể được thay thành `ABAB` nếu parser xử lý internal entities. Tấn công kiểu **“billion laughs”** dùng nhiều tầng tham chiếu để nhân lượng text/nodes và làm cạn bộ nhớ/CPU. Không cần tạo payload cực lớn để hiểu mối nguy: vấn đề là **tỉ lệ giãn nở**, không chỉ bytes đầu vào.
+`&pair;` can expand to `ABAB` if the parser processes internal entities. **"Billion laughs"** attacks layer multiple reference levels to multiply text/nodes and exhaust memory/CPU. You do not need massive payloads to grasp the danger: the risk is the **expansion ratio**, not just input bytes.
 
-**Ưu tiên:** với SOAP application không cần DTD, **từ chối DOCTYPE toàn bộ**. Khi thực sự phải hỗ trợ DTD legacy, vẫn cần giới hạn entity expansion, kích thước từng entity/tổng entity, external access và resource quotas.
+**Priority:** for SOAP applications that do not need DTDs, **reject DOCTYPE completely**. When legacy DTDs must be supported, bound entity expansions, individual/total entity sizes, external access, and resource quotas.
 
-### 3.5. External entity (XXE), đọc file và SSRF
+### 3.5. External Entities (XXE), File Reads, and SSRF
 
 ```xml
 <?xml version="1.0"?>
@@ -202,23 +202,23 @@ Ví dụ đồ chơi dưới đây mô tả nguyên lý mở rộng thực thể
 <order>&external;</order>
 ```
 
-Đây chỉ là ví dụ minh họa **cú pháp nguy hiểm**; không cần chạy với tệp thật. Nếu parser tự tải external entity từ input không tin cậy, có thể đọc file nội bộ, gọi URL không được phép (SSRF) hoặc làm chậm service.
+This only illustrates **dangerous syntax**; never run it against real files. If a parser loads external entities from untrusted input, it can read local files, call unauthorized URLs (SSRF), or stall the service.
 
-**Phòng vệ:** từ chối DTD khi có thể; nếu không, tắt external general/parameter entities, external DTD loading, chặn external access bằng JAXP properties và resolver fail-closed.
+**Defense:** reject DTDs whenever possible; otherwise disable external general/parameter entities, external DTD loading, block external access via JAXP properties, and use fail-closed resolvers.
 
-### 3.6. External schema, XSLT và XInclude
+### 3.6. External Schemas, XSLT, and XInclude
 
-Ngay cả khi đã chặn DTD trong parser chính, các thành phần khác có thể đọc tài nguyên ngoài:
+Even with DTDs blocked in the main parser, other components can fetch external resources:
 
-- `xsi:schemaLocation` trong XML;
-- `xs:include` / `xs:import` khi biên dịch schema;
-- `xsl:import` / `xsl:include` hoặc `document()` trong XSLT;
-- `xi:include` nếu XInclude được bật;
-- External references trong một số XML Signature/validation flows.
+- `xsi:schemaLocation` in XML;
+- `xs:include` / `xs:import` during schema compilation;
+- `xsl:import` / `xsl:include` or `document()` in XSLT;
+- `xi:include` if XInclude is enabled;
+- External references in certain XML Signature/validation flows.
 
-Do đó **chống XXE tại DocumentBuilderFactory chưa đủ**. Mỗi XML factory/validator/transformer được dùng phải có **external resource policy riêng**, cùng với outbound network restrictions.
+Hence **XXE protection on `DocumentBuilderFactory` alone is insufficient**. Every XML factory/validator/transformer in use must have its own **external resource policy**, alongside outbound network restrictions.
 
-## 4. Thiết kế nhiều lớp phòng vệ cho Spring-WS
+## 4. Designing Multi-Layered Defenses for Spring-WS
 
 ```mermaid
 flowchart TD
@@ -231,31 +231,31 @@ flowchart TD
     B --> R["SOAP response / SOAP Fault"]
     R --> O["Output size + security checks"]
     O --> C
-    P -.->|"reject"| E1["HTTP 413/4xx theo transport policy"]
-    M -.->|"parse failure"| E2["SOAP/HTTP error theo message policy"]
-    V -.->|"limit exceeded"| E3["SOAP Fault hoặc controlled rejection"]
+    P -.->|"reject"| E1["HTTP 413/4xx per transport policy"]
+    M -.->|"parse failure"| E2["SOAP/HTTP error per message policy"]
+    V -.->|"limit exceeded"| E3["SOAP Fault or controlled rejection"]
 ```
 
-Các lớp phải **bổ trợ**, không thay thế nhau:
+Layers must **complement**, not replace, each other:
 
-| Lớp | Kiểm soát | Điều không tự bảo đảm |
+| Layer | Controls | What It Does Not Guarantee Alone |
 | --- | --- | --- |
-| Reverse proxy/gateway | Request bytes, compressed/uncompressed limits theo stack, connection timeout, rate/concurrency | Độ sâu XML, JAXB object allocations |
-| Servlet filter/transport | Đọc tối đa N bytes dù request chunked | Entity expansion sau parse |
-| XML parser | DTD/external resources, JAXP processing limits | Tổng nghiệp vụ `items` hoặc text fields nếu không có quota |
-| StAX/SAX stream counting | Depth/elements/characters/attributes trong XML stream | Không giúp nếu SOAP factory **đã dựng cây lớn trước đó** |
-| XSD validation | `minOccurs`, `maxOccurs`, `maxLength`, types, sequence | Mọi resource quota trước validation |
-| JAXB/endpoint logic | Giới hạn collections/field lengths sau mapping | Bảo vệ trước khi object đã được tạo |
-| WS-Security/XML Signature | Xác thực, integrity, encryption, signed parts | Tự giới hạn toàn bộ XML CPU/memory |
-| Runtime/infra | Heap, CPU, pod/container memory, concurrency, thread limits | Thay thế kiểm tra input ở application layer |
+| Reverse proxy/gateway | Request bytes, compressed/uncompressed limits per stack, connection timeouts, rate/concurrency | XML depth, JAXB object allocations |
+| Servlet filter/transport | Reads at most N bytes even if chunked | Post-parse entity expansion |
+| XML parser | DTD/external resources, JAXP processing limits | Business `items` totals or text fields without custom quotas |
+| StAX/SAX stream counting | Depth/elements/characters/attributes in XML stream | Does not help if the SOAP factory **already built a huge tree earlier** |
+| XSD validation | `minOccurs`, `maxOccurs`, `maxLength`, types, sequences | Resource quotas prior to validation |
+| JAXB/endpoint logic | Post-mapping collection/field length caps | Protection before objects were allocated |
+| WS-Security/XML Signature | Authentication, integrity, encryption, signed parts | Bounding total XML CPU/memory |
+| Runtime/infra | Heap, CPU, pod/container memory, concurrency, thread limits | Replacing input checks at the application layer |
 
-**Nguyên tắc:** từ chối input càng sớm càng tốt **ở lớp có thể đo chính xác tài nguyên đó**. Ví dụ giới hạn 1 MB tại transport giúp ngăn body 100 MB trước khi JAXB cấp phát, nhưng phải có depth/entity/element quotas độc lập để ngăn XML độc hại nhỏ.
+**Principle:** reject input as early as possible **at the layer that can accurately measure that resource**. For example, a 1 MB transport limit stops a 100 MB body before JAXB allocates anything, yet you still need independent depth/entity/element quotas to stop small malicious XML.
 
-### 4.1. Trình tự xử lý thực tế
+### 4.1. Actual Processing Sequence
 
 ```text
-HTTP bytes (có thể chunked/compressed)
-   -> (decompression khi stack hỗ trợ, có quota riêng)
+HTTP bytes (possibly chunked/compressed)
+   -> (decompression if supported by stack, with its own quota)
    -> servlet input stream
    -> SOAP message factory / parser
    -> MessageDispatcher / EndpointMapping
@@ -265,47 +265,47 @@ HTTP bytes (có thể chunked/compressed)
    -> SOAP response/Fault
 ```
 
-`EndpointInterceptor.handleRequest` thường chạy **sau khi SOAP message đã parse để mapping**. Nếu đặt toàn bộ bảo vệ XML vào interceptor, parser/message factory có thể đã tiêu tốn nhiều tài nguyên **trước khi interceptor chạy**. Đây là sai lầm thiết kế thường gặp.
+`EndpointInterceptor.handleRequest` usually runs **after the SOAP message has already been parsed for mapping**. Putting all XML protections in an interceptor allows the parser/message factory to burn resources **before the interceptor ever runs**. That is a common design mistake.
 
-### 4.2. Đầu vào phải có chủ sở hữu giới hạn rõ ràng
+### 4.2. Assign Clear Ownership for Input Limits
 
-Trong một tổ chức, nên xác định:
+In an organization, clarify:
 
-1. Đội gateway chịu trách nhiệm limit HTTP body/concurrency trước application.
-2. Đội nền tảng cấu hình SOAP message factory, XML parsers/JAXP provider, external resource controls.
-3. Đội API dùng XSD/WSDL với các `maxOccurs`/`maxLength` phù hợp.
-4. Đội nghiệp vụ áp dụng collection/content quotas sau JAXB.
-5. Đội SRE/security kiểm thử, giám sát rejection rates, thời gian parse, heap và cập nhật limit khi workload thay đổi.
+1. The gateway team owns HTTP body/concurrency limits ahead of the application.
+2. The platform team configures SOAP message factories, XML parsers/JAXP providers, and external resource controls.
+3. The API team authors XSDs/WSDLs with appropriate `maxOccurs`/`maxLength` facets.
+4. The application team enforces collection/content quotas post-JAXB.
+5. SRE/security teams test, monitor rejection rates, parse latencies, heap usage, and adjust limits as workloads evolve.
 
-Không để một giới hạn quan trọng “nằm giữa hai đội” mà không có owner và test.
+Never leave a critical limit "between two teams" without an owner and tests.
 
-## 5. Các giới hạn tài nguyên JAXP của JDK
+## 5. JDK JAXP Resource Limits
 
-**Java API for XML Processing (JAXP)** cung cấp một số thuộc tính hạn mức cho những XML processors đi kèm JDK. Trên JDK hiện đại, các property names thường được biểu diễn dưới dạng `jdk.xml.*`.
+**Java API for XML Processing (JAXP)** provides limit properties for JDK-bundled XML processors. On modern JDKs, property names generally follow the `jdk.xml.*` naming scheme.
 
-| JAXP system property | Đo lường | Nhóm rủi ro |
+| JAXP System Property | What It Measures | Risk Group |
 | --- | --- | --- |
-| `jdk.xml.maxElementDepth` | Độ sâu element tối đa | XML lồng quá sâu |
-| `jdk.xml.elementAttributeLimit` | Số attributes tối đa của **một element** | Element có quá nhiều attributes |
-| `jdk.xml.maxXMLNameLimit` | Kích thước tên XML, bao gồm tên element/attribute, namespace prefix/URI | Name/namespace rất dài |
-| `jdk.xml.entityExpansionLimit` | Số lần entity expansion | Entity expansion bomb |
-| `jdk.xml.entityReplacementLimit` | Tổng node được tạo bởi entity references | Thực thể làm tăng số node |
-| `jdk.xml.totalEntitySizeLimit` | Tổng kích thước general/parameter entities | Thực thể tạo nội dung lớn |
-| `jdk.xml.maxGeneralEntitySizeLimit` | Kích thước tối đa của một general entity | Một entity quá lớn |
-| `jdk.xml.maxParameterEntitySizeLimit` | Kích thước tối đa của một parameter entity | Parameter entities quá lớn |
-| `jdk.xml.maxOccurLimit` | Độ phức tạp của schema content model khi dựng grammar liên quan `maxOccurs` | XSD grammar quá lớn |
-| `jdk.xml.xpathExprGrpLimit` | Số nhóm trong biểu thức XPath | XPath expression phức tạp |
-| `jdk.xml.xpathExprOpLimit` | Số toán tử trong một XPath expression | XPath expression phức tạp |
-| `jdk.xml.xpathTotalOpLimit` | Tổng toán tử XPath trong XSLT stylesheet | XSLT phức tạp |
+| `jdk.xml.maxElementDepth` | Maximum element nesting depth | Deeply nested XML |
+| `jdk.xml.elementAttributeLimit` | Max attributes on **a single element** | Elements with excessive attributes |
+| `jdk.xml.maxXMLNameLimit` | XML name length, including element/attribute names and namespace prefix/URI | Extremely long names/namespaces |
+| `jdk.xml.entityExpansionLimit` | Number of entity expansions | Entity expansion bombs |
+| `jdk.xml.entityReplacementLimit` | Total nodes produced by entity references | Entities inflating node counts |
+| `jdk.xml.totalEntitySizeLimit` | Total size of general/parameter entities | Entities producing massive text |
+| `jdk.xml.maxGeneralEntitySizeLimit` | Max size of a single general entity | Oversized single entity |
+| `jdk.xml.maxParameterEntitySizeLimit` | Max size of a single parameter entity | Oversized parameter entities |
+| `jdk.xml.maxOccurLimit` | Schema content-model grammar complexity for `maxOccurs` | Huge XSD grammars |
+| `jdk.xml.xpathExprGrpLimit` | Number of groups in an XPath expression | Complex XPath expressions |
+| `jdk.xml.xpathExprOpLimit` | Number of operators in an XPath expression | Complex XPath expressions |
+| `jdk.xml.xpathTotalOpLimit` | Total XPath operators in an XSLT stylesheet | Complex XSLT |
 
-**Hai nhầm lẫn quan trọng:**
+**Two common misconceptions:**
 
-- `jdk.xml.maxOccurLimit` **không** giới hạn số `<item>` runtime trong một SOAP request; nó liên quan độ phức tạp khi dựng **XSD grammar**. Muốn giới hạn số XML elements, dùng bộ đếm riêng và XSD constraints.
-- `jdk.xml.maxXMLNameLimit` **không** giới hạn giá trị của một element/attribute như `<description>...`. Muốn giới hạn tổng text hoặc value length, dùng application budget và schema validation.
+- `jdk.xml.maxOccurLimit` does **not** limit runtime `<item>` occurrences in a SOAP request; it governs complexity when building an **XSD grammar**. To cap runtime XML elements, use a dedicated counter and XSD constraints.
+- `jdk.xml.maxXMLNameLimit` does **not** limit element/attribute values like `<description>...`. To cap total text or value length, use application budgets and schema validation.
 
-### 5.1. Cấu hình tại JVM startup
+### 5.1. Configuration at JVM Startup
 
-Ví dụ cấu hình cho **một hệ thống thử nghiệm**:
+Example configuration for **a test system**:
 
 ```bash
 java \
@@ -318,67 +318,67 @@ java \
   -jar orders-soap-service.jar
 ```
 
-**Các con số chỉ là ví dụ để học**, không phải defaults hoặc giá trị production bắt buộc. Một SOAP Envelope có WS-Security Signature, namespaces/headers và JAXB payload phức tạp có thể cần hạn mức lớn hơn. Chọn ngưỡng dựa trên **contract thực tế, đo kiểm, worst-case hợp lệ và tài nguyên triển khai**.
+**These numbers are illustrative examples for learning**, not mandatory defaults or production values. A SOAP Envelope carrying WS-Security Signatures, namespaces/headers, and complex JAXB payloads may require higher thresholds. Choose limits based on **real contracts, measurements, valid worst-case payloads, and available capacity**.
 
-Với JDK XML processors, một giá trị limit **nhỏ hơn hoặc bằng 0 thường mang nghĩa không giới hạn**; không dùng `0` với ý định “cấm entity expansion”. Để chặn DTD/external entities, hãy **cấm DTD** và tắt external access riêng, không phụ thuộc một limit số.
+In JDK XML processors, a limit value **less than or equal to 0 usually means unlimited**; never pass `0` intending to "forbid entity expansion". To block DTDs/external entities, **forbid DTDs** and disable external access explicitly rather than relying on a numeric cap.
 
-### 5.2. Cấu hình qua factory hoặc JAXP configuration
+### 5.2. Configuration via Factory or JAXP Config
 
-Các JAXP properties có thể được đặt theo provider/JDK thông qua **factory**, **system properties** hoặc **JAXP config file**. Quy tắc ưu tiên và cú pháp factory-level phụ thuộc provider/phiên bản. Ví dụ Oracle JDK documentation mô tả URI property:
+Depending on provider/JDK, JAXP properties can be set via **factories**, **system properties**, or a **JAXP config file**. Precedence and factory-level syntax depend on provider and version. For example, Oracle JDK documentation describes the property URI:
 
 ```text
 http://www.oracle.com/xml/jaxp/properties/maxElementDepth
 ```
 
-liên hệ với:
+corresponding to:
 
 ```text
 jdk.xml.maxElementDepth
 ```
 
-**Không tự giả định** mọi XML processor bên thứ ba/SAAJ provider đều áp dụng property đó. Khi dùng các thư viện như Xerces bên ngoài, Woodstox, Axiom hoặc một SAAJ implementation khác, cần kiểm tra **tài liệu provider thực tế** và test rằng XML vượt ngưỡng bị từ chối.
+**Never assume** every third-party XML processor or SAAJ provider honors those properties. When using external Xerces, Woodstox, Axiom, or another SAAJ implementation, check the **actual provider documentation** and test that XML exceeding limits is rejected.
 
-### 5.3. Defaults thay đổi theo Java version và chế độ xử lý
+### 5.3. Defaults Vary by Java Version and Processing Mode
 
-Các JDK releases, cấu hình `FEATURE_SECURE_PROCESSING` và file `jaxp.properties` có thể cung cấp mức mặc định khác nhau. Vì vậy không nên thiết kế bảo mật bằng cách ghi cứng rằng “Java luôn giới hạn 64.000 entity expansions” hoặc “max depth mặc định là 100” cho mọi môi trường.
+JDK releases, `FEATURE_SECURE_PROCESSING` settings, and `jaxp.properties` files can yield different defaults. Therefore, never design security assuming "Java always caps entity expansions at 64,000" or "default max depth is 100" across all environments.
 
-Quy trình đúng:
+Proper process:
 
-1. Xác định **JDK vendor + major/update version** chạy production.
-2. Xác định XML provider thực sự được chọn cho DOM/SAX/StAX/JAXB/transformer.
-3. Đặt explicit quotas phù hợp và kiểm tra settings unsupported.
-4. Chạy boundary tests cho từng factory/message path.
-5. Chạy lại khi nâng Spring-WS, Java, JAXB, SAAJ/AXIOM hoặc WS-Security stack.
+1. Identify the **JDK vendor and major/update version** running in production.
+2. Identify the actual XML provider selected for DOM/SAX/StAX/JAXB/transformers.
+3. Set explicit appropriate quotas and fail if required settings are unsupported.
+4. Run boundary tests for every factory/message path.
+5. Re-run after upgrading Spring-WS, Java, JAXB, SAAJ/AXIOM, or the WS-Security stack.
 
-### 5.4. `FEATURE_SECURE_PROCESSING` là cần thiết nhưng không toàn năng
+### 5.4. `FEATURE_SECURE_PROCESSING` Is Necessary but Not All-Powerful
 
-`XMLConstants.FEATURE_SECURE_PROCESSING` giúp nhiều JAXP factories bật chế độ hạn chế tài nguyên/chức năng nguy hiểm. Nhưng:
+`XMLConstants.FEATURE_SECURE_PROCESSING` instructs many JAXP factories to enable resource/feature safeguards. However:
 
-- Không thay thế việc **từ chối DOCTYPE**.
-- Không bảo đảm mọi external resource access đều bị chặn ở mọi provider.
-- Không tự đặt **tổng số elements** hay **độ dài business fields** theo contract.
-- Không giới hạn HTTP body bytes hoặc decompressed payload.
-- Không thay thế giới hạn concurrency, CPU/memory và timeout.
+- It does not replace **rejecting DOCTYPE**.
+- It does not guarantee every external resource access is blocked across every provider.
+- It does not enforce **total element counts** or **business field lengths** per contract.
+- It does not bound HTTP body bytes or decompressed payloads.
+- It does not replace concurrency, CPU/memory, and timeout limits.
 
-Đặc biệt, StAX `XMLInputFactory` không có cùng cơ chế FSP như DOM/SAX; cần sử dụng các StAX properties và resource limits tương ứng.
+In particular, StAX `XMLInputFactory` does not share the exact same FSP mechanism as DOM/SAX; apply corresponding StAX properties and resource limits.
 
-### 5.5. Thứ tự khai báo có thể quan trọng
+### 5.5. Initialization Order Matters
 
-Khi đặt system properties, làm ở **JVM startup** trước khi các XML factories được khởi tạo để tránh phụ thuộc cache/provider và ảnh hưởng đồng thời. Không nên thay đổi `System.setProperty("jdk.xml.maxElementDepth", ...)` mỗi request; đây là cấu hình process-wide có thể tạo race hoặc làm thay đổi behavior của các service khác trong cùng JVM.
+When using system properties, set them at **JVM startup** before XML factories initialize to avoid provider caching issues and concurrency hazards. Never mutate `System.setProperty("jdk.xml.maxElementDepth", ...)` per request; it is process-wide state that can introduce races or alter other services in the same JVM.
 
-Nếu một factory hỗ trợ setting cục bộ, dùng factory-level config cho những parser do ứng dụng **thực sự sở hữu**, không tạo một parser mới nhưng framework vẫn dùng parser khác.
+When a factory supports local settings, apply factory-level config to parsers the application **actually owns**, rather than configuring a standalone parser while the framework uses a different one.
 
-## 6. Từ chối DOCTYPE và external resources: phòng thủ chính cho entity expansion/XXE
+## 6. Rejecting DOCTYPE and External Resources: Primary Defense for Entity Expansion and XXE
 
-Với các SOAP endpoints thông thường, XML message không có lý do hợp lệ để cung cấp DTD từ bên ngoài. Chính sách an toàn nhất thường là:
+For standard SOAP endpoints, XML messages have no valid reason to supply external DTDs. The safest policy is usually:
 
-> **Không chấp nhận DOCTYPE trong SOAP messages không tin cậy.**
+> **Do not accept DOCTYPE in untrusted SOAP messages.**
 
-Khi cấm DTD, bạn đồng thời làm giảm khả năng khai thác internal/external entities từ DTD. Nhưng vẫn cần các hạn mức depth/elements/text và những điểm XML processing khác.
+Forbidding DTDs simultaneously eliminates DTD-based internal and external entity exploitation. Still keep depth/element/text limits and other XML processing controls.
 
-### 6.1. Cấu hình DOM `DocumentBuilderFactory`
+### 6.1. Configuring DOM `DocumentBuilderFactory`
 
-Ví dụ Java 17+ dùng JDK DOM provider:
+Java 17+ example using the JDK DOM provider:
 
 ```java
 import java.io.InputStream;
@@ -399,7 +399,7 @@ public final class SecureDomParser {
         factory.setNamespaceAware(true);
         factory.setXIncludeAware(false);
 
-        // Đối với SOAP đầu vào không tin cậy: từ chối DTD.
+        // For untrusted SOAP inputs: reject DTDs.
         factory.setFeature(
             "http://apache.org/xml/features/disallow-doctype-decl",
             true
@@ -409,7 +409,7 @@ public final class SecureDomParser {
             true
         );
 
-        // Defense-in-depth: không tải tài nguyên ngoài qua parser.
+        // Defense-in-depth: prevent fetching external resources via parser.
         factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
         factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 
@@ -422,23 +422,23 @@ public final class SecureDomParser {
             }
         );
 
-        // InputStream phải đã được giới hạn kích thước trước đây.
+        // InputStream must already be size-bounded beforehand.
         return builder.parse(xml);
     }
 }
 ```
 
-**Điểm quan trọng:**
+**Key points:**
 
-- `newDefaultInstance()` là API Java 9+ ưu tiên JDK built-in provider. Trong một dự án dùng XML provider khác, phải kiểm tra feature support theo provider.
-- Bất kỳ `ParserConfigurationException`/`IllegalArgumentException` nào khi đặt security feature/property phải khiến **ứng dụng không tiếp tục parse input không tin cậy**. Không `catch` rồi bỏ qua.
-- `ACCESS_EXTERNAL_DTD`/`ACCESS_EXTERNAL_SCHEMA` chặn external access phát sinh trong các công đoạn được hỗ trợ; chúng **không chặn việc ứng dụng chủ động mở một URL không tin cậy làm input stream ban đầu**.
-- `setExpandEntityReferences(false)` (nếu được dùng) chỉ ảnh hưởng biểu diễn entity references ở DOM; **không thay thế** việc cấm DTD/external resources.
-- Đây chỉ là parser do chính hàm này tạo. Spring-WS `SaajSoapMessageFactory` không tự chuyển sang parser này vì bạn tạo bean `SecureDomParser` trong ứng dụng.
+- `newDefaultInstance()` is a Java 9+ API preferring the built-in JDK provider. In projects using another XML provider, verify feature support for that provider.
+- Any `ParserConfigurationException`/`IllegalArgumentException` when setting security features/properties must **stop the application from parsing untrusted input**. Never `catch` and ignore.
+- `ACCESS_EXTERNAL_DTD`/`ACCESS_EXTERNAL_SCHEMA` block external accesses during supported stages; they **do not stop an application from explicitly opening an untrusted URL as its initial input stream**.
+- `setExpandEntityReferences(false)` (if used) only affects how entity references appear in the DOM; it **does not replace** forbidding DTDs/external resources.
+- This only configures the parser created by this method. Spring-WS `SaajSoapMessageFactory` does not automatically switch to this parser just because a `SecureDomParser` bean exists.
 
 ### 6.2. SAX `SAXParserFactory`
 
-Khi dùng SAX/`XMLReader` để xử lý streaming:
+When using SAX/`XMLReader` for streaming:
 
 ```java
 import java.io.InputStream;
@@ -479,13 +479,13 @@ public final class SecureSaxParser {
 }
 ```
 
-Đây là code minh họa API; `DefaultHandler` chỉ minh họa parser hoạt động, chưa giới hạn **số elements/text**. Nếu bạn cần đếm cấu trúc SAX, hãy dùng một `ContentHandler` có state/budget như StAX ở mục 8.
+This snippet illustrates the API; `DefaultHandler` merely demonstrates parsing and does not limit **element/text counts**. If you need structural counting in SAX, use a stateful/budgeted `ContentHandler` similar to the StAX approach in Section 8.
 
-**Lưu ý:** dùng `reader.parse(...)` trực tiếp giúp tránh một số overload `SAXParser.parse(..., handler)` có thể thay EntityResolver đã đăng ký trên reader. Khi cần resolver riêng, hãy kiểm thử chính xác code path được ứng dụng sử dụng.
+**Note:** calling `reader.parse(...)` directly avoids `SAXParser.parse(..., handler)` overloads that may overwrite the `EntityResolver` registered on the reader. When custom resolvers are required, test the exact code path used by the application.
 
 ### 6.3. StAX `XMLInputFactory`
 
-StAX thường phù hợp để đếm XML events theo streaming, nhưng DTD và external resolution vẫn phải được cấu hình:
+StAX is well suited for streaming XML event counting, yet DTDs and external resolution must still be disabled:
 
 ```java
 import javax.xml.stream.XMLInputFactory;
@@ -522,23 +522,23 @@ public final class SecureStaxFactory {
 }
 ```
 
-**Lưu ý StAX:** tắt `SUPPORT_DTD` không nhất thiết làm parser **ném exception khi gặp DOCTYPE**; một số provider có thể bỏ qua DTD. Nếu policy cần **từ chối** thay vì bỏ qua, cần test hoặc phát hiện sự kiện DTD theo provider (ví dụ `XMLStreamConstants.DTD`) và fail-closed khi gặp nó.
+**StAX note:** setting `SUPPORT_DTD=false` does not always cause the parser to **throw an exception upon seeing DOCTYPE**; some providers simply ignore the DTD. If policy requires **rejecting** rather than ignoring, test or explicitly detect DTD events per provider (e.g., `XMLStreamConstants.DTD`) and fail closed when encountered.
 
-`newDefaultFactory()` ưu tiên built-in JDK provider trên Java 9+; nếu Spring-WS/JAXB dùng Woodstox hoặc provider khác, test lại cách provider thực hiện các property này.
+`newDefaultFactory()` prefers the built-in JDK provider on Java 9+; if Spring-WS/JAXB uses Woodstox or another provider, test how that provider handles these properties.
 
-### 6.4. Khi bắt buộc phải hỗ trợ DTD legacy
+### 6.4. When Legacy DTDs Must Be Supported
 
-Một số XML workflow cũ cần internal DTD. Khi đó:
+Some older XML workflows require internal DTDs. In that case:
 
-1. Không cho phép external general entities.
-2. Không cho phép external parameter entities.
-3. Không tải external DTD tự do.
-4. Có `EntityResolver`/`XMLResolver` từ chối hoặc ánh xạ **chỉ các tài nguyên đã cho phép**.
-5. Đặt `entityExpansionLimit`, `totalEntitySizeLimit`, `maxGeneralEntitySizeLimit`, `maxParameterEntitySizeLimit`.
-6. Vẫn đo byte, depth, element count, text length.
-7. Cấm network egress không cần thiết ở hạ tầng.
+1. Disallow external general entities.
+2. Disallow external parameter entities.
+3. Disallow arbitrary external DTD loading.
+4. Configure an `EntityResolver`/`XMLResolver` that rejects or maps **only approved resources**.
+5. Set `entityExpansionLimit`, `totalEntitySizeLimit`, `maxGeneralEntitySizeLimit`, and `maxParameterEntitySizeLimit`.
+6. Still enforce byte, depth, element count, and text length limits.
+7. Block unnecessary network egress at the infrastructure layer.
 
-Các SAX/Xerces feature thường gặp là:
+Common SAX/Xerces features include:
 
 ```text
 http://xml.org/sax/features/external-general-entities = false
@@ -546,15 +546,15 @@ http://xml.org/sax/features/external-parameter-entities = false
 http://apache.org/xml/features/nonvalidating/load-external-dtd = false
 ```
 
-**Không** áp dụng các feature có tên giống nhau cho mọi provider rồi bỏ qua lỗi “not recognized”. Security setting không được hỗ trợ phải được xử lý như lỗi cấu hình nếu nó là defense bắt buộc.
+**Do not** apply provider-specific feature names uniformly and swallow "not recognized" errors. Any unsupported mandatory defense must fail as a configuration error.
 
-### 6.5. Vẫn phải chặn XInclude
+### 6.5. Still Block XInclude
 
-`setXIncludeAware(false)` trên DOM factory (khi hỗ trợ) là một lớp bảo vệ riêng. DTD/external entity controls không đồng nghĩa mọi công cụ `xi:include` bị chặn. Cần xác nhận các XML processors khác có bật XInclude hoặc resolver riêng hay không.
+`setXIncludeAware(false)` on DOM factories (where supported) is a separate guard. DTD/external entity controls do not mean every `xi:include` mechanism is disabled. Check whether other XML processors enable XInclude or use custom resolvers.
 
-## 7. Secure XML transformation và schema validation
+## 7. Secure XML Transformation and Schema Validation
 
-Trong Spring-WS, XML có thể đi qua XSLT transformer, XSD schema compiler, JAXB unmarshaller hoặc WS-Security canonicalization. Bảo vệ parser đầu tiên **không tự bảo đảm** các bước sau không nạp tài nguyên ngoài.
+In Spring-WS, XML may pass through XSLT transformers, XSD schema compilers, JAXB unmarshallers, or WS-Security canonicalization. Securing the first parser **does not guarantee** subsequent steps cannot load external resources.
 
 ### 7.1. `TransformerFactory` / XSLT
 
@@ -587,11 +587,11 @@ public final class SecureTransformFactory {
 }
 ```
 
-Việc cấm external stylesheet access ngăn các cơ chế như `xsl:include`/`xsl:import` và một số dạng `document()` tải tài nguyên ngoài thông qua processor. Tuy vậy, **đừng cho input XML không tin cậy chọn bất kỳ XSL stylesheet nào** rồi coi `FEATURE_SECURE_PROCESSING` là sandbox an toàn.
+Disabling external stylesheet access blocks mechanisms like `xsl:include`/`xsl:import` and certain `document()` calls from loading external resources via the processor. Even so, **never let untrusted XML input select arbitrary XSL stylesheets** and treat `FEATURE_SECURE_PROCESSING` as a complete sandbox.
 
-Một `Transformer` identity không tự an toàn nếu nhận một `StreamSource` từ URL không tin cậy do ứng dụng đã tự mở trước đó. Hạn chế **initial resource access** ở application input layer.
+An identity `Transformer` is not safe if given a `StreamSource` pointing to an untrusted URL opened earlier by the application. Constrain **initial resource access** at the application input layer.
 
-### 7.2. `SchemaFactory` và `Validator`
+### 7.2. `SchemaFactory` and `Validator`
 
 ```java
 import java.io.InputStream;
@@ -625,7 +625,7 @@ public final class SecureSchemaValidation {
         );
         Validator validator = schema.newValidator();
 
-        // Defense-in-depth trên Validator cụ thể.
+        // Defense-in-depth on the specific Validator instance.
         validator.setProperty(
             XMLConstants.ACCESS_EXTERNAL_DTD, ""
         );
@@ -637,13 +637,13 @@ public final class SecureSchemaValidation {
 }
 ```
 
-Đoạn này giả định `trustedXsd` đến từ một **resource đã được đóng gói/chọn bởi ứng dụng**, không phải URL từ client. Nếu XSD cần nhiều includes/imports hợp lệ, dùng schema catalog/`LSResourceResolver` strict để ánh xạ **đúng các tài nguyên đã cho phép** vào local resources; không tắt toàn bộ security để schema compiler có thể truy cập Internet.
+This assumes `trustedXsd` comes from a **packaged/application-selected resource**, never a client URL. If the XSD requires valid includes/imports, configure a strict schema catalog/`LSResourceResolver` mapping **only approved identifiers** to local resources; never disable security so the compiler can reach the internet.
 
-**Điểm cần nhớ:** một custom resolver đặt trên `SchemaFactory` **không đương nhiên được kế thừa bởi mọi `Validator`**. Khi cần resolver/allowlist, đặt và kiểm tra trên các đối tượng thực tế được dùng ở compile và validate phases.
+**Remember:** a custom resolver set on `SchemaFactory` is **not automatically inherited by every `Validator`**. When an allowlist resolver is needed, set and verify it on the actual objects used in both compile and validate phases.
 
-### 7.3. XML parser và schema validator là hai tầng khác nhau
+### 7.3. XML Parser and Schema Validator Are Distinct Layers
 
-Một XML input:
+An XML input:
 
 ```xml
 <ord:Order xmlns:ord="urn:example:orders:v1">
@@ -651,54 +651,54 @@ Một XML input:
 </ord:Order>
 ```
 
-có thể hoàn toàn well-formed, không có DTD và nằm dưới byte/depth quotas. Nhưng nó có thể vi phạm business schema (ví dụ `itemCount` tối đa 1.000). **XSD validation** bắt contract violation; **parser quota** bắt resource violation.
+may be completely well-formed, free of DTDs, and under byte/depth quotas. Yet it violates the business schema (e.g., `itemCount` max 1,000). **XSD validation** catches contract violations; **parser quotas** catch resource violations.
 
-Ngược lại, một XML quá sâu có thể làm parser tốn tài nguyên **trước** khi XSD validation xác định phần tử không hợp contract. Cần cả hai.
+Conversely, deeply nested XML can exhaust parser resources **before** XSD validation identifies any contract error. You need both.
 
-### 7.4. Tài nguyên ngoài không chỉ là XXE
+### 7.4. External Resources Go Beyond XXE
 
-`ACCESS_EXTERNAL_DTD` và `ACCESS_EXTERNAL_SCHEMA` giới hạn các protocol mà processor có thể dùng khi nạp dependencies. Nếu cấp `https`, điều đó **không phải host allowlist**; processor vẫn có thể truy cập những HTTPS resources không mong muốn nếu không có resolver/policy egress riêng.
+`ACCESS_EXTERNAL_DTD` and `ACCESS_EXTERNAL_SCHEMA` restrict which protocols a processor may use when loading dependencies. Allowing `https` is **not a host allowlist**; the processor can still contact unwanted HTTPS endpoints without a dedicated resolver/egress policy.
 
-Với SOAP integration doanh nghiệp, ưu tiên XSD/WSDL và transforms được đóng gói và versioned cùng ứng dụng. Chỉ cho phép tải động khi có use case thật, resource allowlist và kiểm thử phù hợp.
+In enterprise SOAP integrations, prefer XSD/WSDL files and transforms packaged and versioned with the application. Only allow dynamic fetching when truly required, backed by resource allowlists and thorough testing.
 
-## 8. Tự đếm độ sâu, số phần tử và độ dài bằng StAX
+## 8. Counting Depth, Element Count, and Length Manually with StAX
 
-JAXP có một số resource limits, nhưng **không có một thuộc tính `jdk.xml.totalElementCountLimit` phổ quát** để tự động giới hạn tổng số elements hay tổng độ dài business text cho mọi XML provider. Với yêu cầu rõ về số lượng và độ dài, cần **application-level budget**.
+JAXP offers several resource limits, yet **there is no universal `jdk.xml.totalElementCountLimit` property** bounding total elements or total business text length across all XML providers. When explicit counts and lengths are required, implement an **application-level budget**.
 
-StAX cho phép duyệt XML theo events:
+StAX lets you walk XML events sequentially:
 
 ```text
 START_ELEMENT  -> depth++, totalElements++
-                 kiểm tra attribute count/value lengths
-CHARACTERS    -> tăng textByDepth[depth], totalText
-CDATA         -> cũng là text
+                  check attribute count / value lengths
+CHARACTERS    -> increment textByDepth[depth], totalText
+CDATA         -> also counts as text
 END_ELEMENT   -> depth--
-DTD           -> từ chối
-ENTITY_REFERENCE -> từ chối (với policy không dùng entities)
+DTD           -> reject
+ENTITY_REFERENCE -> reject (under no-entities policy)
 ```
 
-Điểm khó: parser có thể chia một field `description` thành **nhiều `CHARACTERS` events**. Do đó kiểm tra từng chunk riêng lẻ không đủ; cần cộng dồn độ dài các chunk.
+Subtlety: a parser can split a single `description` field across **multiple `CHARACTERS` events**. Checking each chunk individually is insufficient; accumulate lengths across chunks.
 
-### 8.1. Một bộ ngân sách XML có thể kiểm tra được
+### 8.1. A Testable XML Budget Set
 
-Ví dụ giả định contract cho một SOAP request nhỏ:
+Hypothetical contract example for a small SOAP request:
 
-| Giới hạn | Giá trị minh họa | Ý nghĩa |
+| Limit | Illustrative Value | Meaning |
 | --- | ---: | --- |
-| `maxDepth` | 32 | Tổng độ sâu XML, gồm Envelope/Header/Body |
-| `maxElements` | 5.000 | Tổng số START_ELEMENT của toàn message |
-| `maxAttributesPerElement` | 32 | Số attributes của một element |
-| `maxAttributeValueChars` | 1.024 | Độ dài giá trị một attribute |
-| `maxTotalAttributeChars` | 16.384 | Tổng độ dài các attribute values |
-| `maxDirectTextCharsPerElement` | 4.096 | Text trực tiếp tích lũy trên mỗi element |
-| `maxTotalTextChars` | 65.536 | Tổng text và các ký tự không thuộc element data cũng được đo |
-| `maxXmlBytes` | 256 KiB | Byte đọc vào trước khi parse |
+| `maxDepth` | 32 | Maximum XML depth, including Envelope/Header/Body |
+| `maxElements` | 5,000 | Total `START_ELEMENT` count across the message |
+| `maxAttributesPerElement` | 32 | Attributes per single element |
+| `maxAttributeValueChars` | 1,024 | Length of a single attribute value |
+| `maxTotalAttributeChars` | 16,384 | Total length across all attribute values |
+| `maxDirectTextCharsPerElement` | 4,096 | Accumulated direct text on each element |
+| `maxTotalTextChars` | 65,536 | Total text including non-element character data |
+| `maxXmlBytes` | 256 KiB | Bytes read before parsing |
 
-**Đây là ngưỡng minh họa để học và test, không phải production defaults.** Một SOAP Envelope có `wsse:Security`, certificate, signature, encrypted payload hoặc nhiều namespace attributes hợp lệ có thể cần ngưỡng khác. Chốt budget bằng cách đo payloads hợp lệ lớn nhất + biên độ vận hành.
+**These thresholds are illustrative for learning and testing, not production defaults.** A SOAP Envelope carrying `wsse:Security`, certificates, signatures, encrypted payloads, or valid namespace attributes may require higher limits. Set budgets by measuring the largest valid payloads plus operational headroom.
 
-### 8.2. Code StAX kiểm tra cấu trúc
+### 8.2. StAX Structural Budget Enforcement Code
 
-Ví dụ dưới đây giả định `SecureStaxFactory.newReader(...)` ở mục 6.3 đã tạo parser tắt DTD/external entities. Code giới hạn số START_ELEMENT, độ sâu, attributes và text **trước khi tạo JAXB object**.
+The example below assumes `SecureStaxFactory.newReader(...)` from Section 6.3 creates a parser with DTDs/external entities disabled. It bounds `START_ELEMENT` count, depth, attributes, and text **before constructing JAXB objects**.
 
 ```java
 import java.io.InputStream;
@@ -729,8 +729,8 @@ public final class XmlEventBudget {
         long allAttributeChars = 0;
         long allTextChars = 0;
 
-        // Mỗi element có tổng text trực tiếp riêng;
-        // các CHARACTERS events liên tiếp đều được cộng dồn.
+        // Each element tracks its own direct text total;
+        // consecutive CHARACTERS events are accumulated.
         long[] directText = new long[MAX_DEPTH + 1];
 
         try {
@@ -802,8 +802,8 @@ public final class XmlEventBudget {
                         depth--;
                     }
                     default -> {
-                        // Start document, processing instructions, v.v.
-                        // Byte quota ở transport vẫn là bắt buộc.
+                        // Start document, processing instructions, etc.
+                        // Transport byte quota remains mandatory.
                     }
                 }
             }
@@ -823,19 +823,19 @@ public final class XmlEventBudget {
 }
 ```
 
-Ví dụ dùng Java 17 switch arrow syntax; cần `SecureStaxFactory` ở mục 6.3. Một `InputStream` được truyền vào **phải đã có byte cap** và được đóng bởi caller; `XMLStreamReader.close()` không bảo đảm đóng underlying stream ở mọi provider.
+This uses Java 17 switch arrow syntax and requires `SecureStaxFactory` from Section 6.3. The passed `InputStream` **must already be byte-capped** and closed by the caller; `XMLStreamReader.close()` is not guaranteed to close the underlying stream across all providers.
 
-**Những giới hạn của code minh họa:**
+**Limitations of this illustrative code:**
 
-- `MAX_DIRECT_TEXT` tính text trực tiếp của từng element, không cộng text của con cháu vào parent. `MAX_TOTAL_TEXT` bảo vệ tổng message.
-- `COMMENT` được tính vào tổng text; processing instructions, namespace declarations, XML names và entity handling còn cần parser/JAXP/byte quota riêng.
-- Một số parser tạo một chuỗi attribute/text lớn **trước khi code kiểm tra `length()`**; byte cap và parser-specific limits vẫn phải thực thi ở lớp trước.
-- Event counter chưa xác minh **SOAP Envelope QName**, một Body duy nhất, Header semantics, schema và authorization. Đó là những kiểm tra độc lập.
-- Code này không tự chặn một service đã dùng **SAAJ/DOM parse trước khi gọi hàm**. Nó chỉ ngăn object materialization **nếu thực sự chạy trước parser nặng và trên cùng input**.
+- `MAX_DIRECT_TEXT` counts direct text of each element without rolling descendant text into parents. `MAX_TOTAL_TEXT` caps the whole message.
+- `COMMENT` counts toward total text; processing instructions, namespace declarations, XML names, and entity handling still require parser/JAXP/byte quotas.
+- Some parsers materialize a large attribute/text string **before code checks `length()`**; byte caps and parser-specific limits must still operate earlier.
+- The event counter does not verify **SOAP Envelope QName**, single Body rules, Header semantics, schemas, or authorization. Those are separate checks.
+- This code does not stop a service that already parsed via **SAAJ/DOM before calling this method**. It prevents object materialization **only if it genuinely runs ahead of heavy parsers on the same input**.
 
-### 8.3. Vì sao dùng mảng theo depth?
+### 8.3. Why Track an Array Indexed by Depth?
 
-Với một XML:
+Given XML:
 
 ```xml
 <root>
@@ -844,19 +844,19 @@ Với một XML:
 </root>
 ```
 
-Giá trị `description` đầu có thể được báo thành nhiều events `abc`, `def` và `ghi`. Tổng text trực tiếp là 9 ký tự, không phải “event lớn nhất 3”. Mảng `directText[depth]` được reset khi vào/ra element để tính cộng dồn **cho element đang mở**.
+The first `description` value may arrive as separate events `abc`, `def`, and `ghi`. Total direct text is 9 characters, not "largest event = 3". `directText[depth]` resets on element entry/exit to accumulate text **for the currently open element**.
 
-Khi text nằm ở cấp cha xen giữa nhiều phần tử con, logic trên giữ counter của cha trong slot depth tương ứng khi đi xuống con, nên vẫn có thể đo text trực tiếp của cha xuyên suốt thời gian element còn mở.
+When parent-level text is interleaved with child elements, keeping the parent's count at its depth slot preserves accurate direct-text accounting across the parent element's lifetime.
 
-### 8.4. Độ dài text và code points
+### 8.4. Text Length vs Code Points
 
-`xml.getTextLength()` thường trả về số `char` trong buffer của `XMLStreamReader`, tức đơn vị **UTF-16 code units** ở Java. Nếu business contract đo Unicode code points, phải có phép đo riêng và test với ký tự ngoài Basic Multilingual Plane.
+`xml.getTextLength()` typically returns the `char` count in `XMLStreamReader`'s buffer, i.e., **UTF-16 code units** in Java. If the business contract measures Unicode code points, measure separately and test characters outside the Basic Multilingual Plane.
 
-Với security quota, một giới hạn theo `char` vẫn hữu ích để tránh cấp phát; với hợp đồng XSD `maxLength` cần xác minh semantics schema/type và JAXB provider.
+For security quotas, `char`-based limits still effectively cap allocation; for XSD `maxLength` contracts, verify schema/type and JAXB provider semantics.
 
-### 8.5. Đừng tạo bộ đếm mới sau khi parser đã tiêu tốn bộ nhớ
+### 8.5. Do Not Add a Counter After the Parser Already Allocated Memory
 
-Sai:
+Wrong:
 
 ```text
 Servlet receives 10 MB XML
@@ -865,9 +865,9 @@ Servlet receives 10 MB XML
     -> rejects at 5,001st element
 ```
 
-Ngay khi đếm và từ chối thành công, memory cost của DOM **đã xảy ra**.
+By the time counting rejects the request, the DOM memory cost has **already been paid**.
 
-Tốt hơn:
+Better:
 
 ```text
 Transport byte cap
@@ -876,22 +876,22 @@ Transport byte cap
     -> JAXB / endpoint
 ```
 
-Nếu kiến trúc Spring-WS message factory không cho chèn event counting trước khi nó tạo tree, hãy ưu tiên các limits **ở factory/provider và transport**, hoặc dùng một ingestion pipeline phù hợp, thay vì quảng cáo `EndpointInterceptor` như một biện pháp bảo vệ sớm.
+If the Spring-WS message factory architecture prevents inserting event counting before tree creation, prioritize **factory/provider and transport limits**, or a proper ingestion pipeline, rather than claiming an `EndpointInterceptor` provides early protection.
 
-## 9. Giới hạn byte từ transport: chống payload lớn trước XML parser
+## 9. Transport Byte Limits: Stopping Huge Payloads Before the XML Parser
 
-### 9.1. `Content-Length` không đủ
+### 9.1. `Content-Length` Is Not Enough
 
-Một request HTTP có thể gửi `Content-Length: 10485760`, nhưng cũng có thể dùng **chunked transfer encoding** mà không có Content-Length hữu ích. Vì vậy:
+An HTTP request might send `Content-Length: 10485760`, or use **chunked transfer encoding** without a usable `Content-Length`. Therefore:
 
-- Có thể reject sớm nếu header Content-Length vượt quota.
-- Vẫn phải **đếm bytes thực sự được đọc** từ request body.
-- Giới hạn riêng cho request **sau giải nén** nếu stack cho phép nén HTTP.
-- Không buffer toàn bộ request vô hạn rồi mới kiểm tra size.
+- Reject early if `Content-Length` exceeds the quota.
+- Still **count bytes actually read** from the request body.
+- Enforce a separate limit **after decompression** if HTTP compression is enabled.
+- Never buffer the entire request unbounded before checking size.
 
-### 9.2. Một InputStream wrapper giới hạn số byte đọc
+### 9.2. An `InputStream` Wrapper That Bounds Bytes Read
 
-Đoạn Java sau minh họa giới hạn byte ở **điểm bắt đầu parse**:
+The following Java snippet illustrates byte capping **at the start of parsing**:
 
 ```java
 import java.io.FilterInputStream;
@@ -934,7 +934,7 @@ public final class ByteLimitInputStream extends FilterInputStream {
 
     @Override
     public long skip(long requested) throws IOException {
-        // Không cho skip() vượt qua byte counter.
+        // Do not let skip() bypass the byte counter.
         byte[] scratch = new byte[4096];
         long skipped = 0;
         while (skipped < requested) {
@@ -957,7 +957,7 @@ public final class ByteLimitInputStream extends FilterInputStream {
 
     @Override
     public void mark(int readlimit) {
-        // mark/reset không được hỗ trợ.
+        // mark/reset is not supported.
     }
 
     @Override
@@ -974,7 +974,7 @@ public final class ByteLimitInputStream extends FilterInputStream {
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 try (InputStream raw = source.openStream();
@@ -985,19 +985,19 @@ try (InputStream raw = source.openStream();
 }
 ```
 
-`source.openStream()` trong ví dụ là **một input source do ứng dụng đã tin tưởng/chọn**, không được là URL do client tự ý cung cấp; các class ở hai mục trên cần tồn tại. Đây là **demo scan input**, chưa phải mã cắm sẵn vào `MessageDispatcherServlet`.
+`source.openStream()` here represents **an application-trusted/selected input source**, never an arbitrary client-supplied URL; the classes from the previous two sections must exist. This is an **input-scan demo**, not drop-in code for `MessageDispatcherServlet`.
 
-**Quan trọng:** nếu kết quả scanning không được dùng để truyền cùng một payload đã kiểm tra tới Spring-WS, parser của Spring-WS vẫn có thể đọc một stream khác hoặc parse lại với cấu hình không an toàn. Đừng hiểu một scan demo là đã harden message factory thật. Phải triển khai pipeline có ownership rõ ràng và test end-to-end.
+**Important:** if the scan result is not coupled with passing the exact same checked payload to Spring-WS, Spring-WS's parser may still read another stream or re-parse with an insecure configuration. Do not treat an isolated scan demo as hardening the real message factory. Implement a pipeline with clear ownership and test end-to-end.
 
-### 9.3. Một chi tiết của byte wrapper
+### 9.3. A Subtle Detail of Byte Wrappers
 
-Wrapper có thể phải đọc **byte vượt quota đầu tiên** để phát hiện input còn dữ liệu; sau đó ném `IOException`, không trả dữ liệu đó cho parser. Đây là hành vi thích hợp cho **giới hạn dữ liệu được chấp nhận**, dù số bytes network thực sự tiêu thụ có thể lớn hơn quota một chút.
+The wrapper may need to read the **first over-quota byte** to detect remaining input, then throw `IOException` without returning that byte to the parser. This is appropriate for **bounding accepted data**, even though total network bytes consumed may slightly exceed the quota.
 
-Nếu parser dùng `mark/reset` hoặc wrapper khác, API trên có thể không phù hợp trực tiếp. Với servlet, cần một `HttpServletRequestWrapper`/`ServletInputStream` tương thích container và async semantics, hoặc cấu hình giới hạn tại connector/proxy. Không tự ép `InputStream` này vào một servlet API mà không kiểm tra integration.
+If a parser relies on `mark/reset` or other wrappers, this API may not fit directly. In servlets, use a container-compatible `HttpServletRequestWrapper`/`ServletInputStream` supporting async semantics, or configure limits at the connector/proxy. Never force this `InputStream` into servlet APIs without integration testing.
 
-### 9.4. Giới hạn ở reverse proxy và servlet
+### 9.4. Limits at Reverse Proxy and Servlet
 
-Một triển khai tốt thường dùng:
+A solid deployment typically layers:
 
 ```text
 Reverse proxy / gateway:
@@ -1018,26 +1018,26 @@ XML stack:
   total elements/text counters
 ```
 
-Giới hạn “max upload size” của multipart handler không đương nhiên áp dụng cho **mọi SOAP POST raw XML**. Phải kiểm tra endpoint mapping và content type thực tế.
+Multipart handlers' "max upload size" does not automatically apply to **raw XML SOAP POST requests**. Verify actual endpoint mappings and content types.
 
-### 9.5. Cẩn thận với compressed SOAP payload
+### 9.5. Watch Out for Compressed SOAP Payloads
 
-Một HTTP request có `Content-Encoding: gzip` hoặc một attachment nén có thể nhỏ trên wire nhưng rất lớn sau giải nén. Nếu hạ tầng hỗ trợ automatic decompression:
+An HTTP request with `Content-Encoding: gzip` or a compressed attachment can be small on the wire yet huge after decompression. When infrastructure performs automatic decompression:
 
-- Đặt giới hạn byte **trước giải nén** và **sau giải nén** khi có thể.
-- Giới hạn tỷ lệ giãn nở/CPU/timeout.
-- Đặt quota riêng cho attachments, MTOM/XOP và dữ liệu ngoài SOAP Body.
-- Không chỉ tin Content-Length của dữ liệu nén.
+- Enforce byte limits both **before decompression** and **after decompression** wherever possible.
+- Bound expansion ratios, CPU, and timeouts.
+- Set separate quotas for attachments, MTOM/XOP, and data outside the SOAP Body.
+- Never rely solely on the `Content-Length` of compressed bytes.
 
-SOAP `MTOM` có thể mang binary parts lớn; một quota cho XML elements trong Envelope **không tự giới hạn attachment bytes**.
+SOAP `MTOM` can carry large binary parts; a quota on XML elements in the Envelope **does not bound attachment bytes**.
 
-## 10. Giới hạn cấu trúc phải áp dụng trên đúng Spring-WS message factory
+## 10. Structural Limits Must Apply to the Actual Spring-WS Message Factory
 
-Trong Spring-WS, `WebServiceMessageFactory` quyết định cách XML/SOAP được tạo từ input stream. Các implementation có thể dựa trên **SAAJ** hoặc **AXIOM/StAX** tùy phiên bản và dependencies.
+In Spring-WS, `WebServiceMessageFactory` determines how XML/SOAP is constructed from an input stream. Implementations may rely on **SAAJ** or **AXIOM/StAX** depending on version and dependencies.
 
-### 10.1. `SaajSoapMessageFactory` và DOM memory model
+### 10.1. `SaajSoapMessageFactory` and the DOM Memory Model
 
-SAAJ thường dùng DOM-like object model. Việc đọc SOAP Envelope có thể tạo cấu trúc **trong bộ nhớ**, trước khi endpoint interceptor hoặc JAXB method chạy.
+SAAJ generally uses a DOM-like in-memory object model. Reading the SOAP Envelope can materialize the tree **in memory** before endpoint interceptors or JAXB methods run.
 
 ```text
 HTTP input
@@ -1047,30 +1047,30 @@ HTTP input
    -> EndpointAdapter/JAXB
 ```
 
-Nếu muốn giới hạn độ sâu/expansion **trước** khi SAAJ xây cây lớn, phải kiểm soát parser/provider mà SAAJ **thực sự dùng**, đồng thời đặt HTTP byte cap. Việc tạo riêng một `DocumentBuilderFactory` hardened trong một Spring bean **không tự chứng minh SAAJ sử dụng nó**.
+To bound depth/expansion **before** SAAJ constructs a huge tree, you must control the parser/provider SAAJ **actually uses**, paired with an HTTP byte cap. Defining a standalone hardened `DocumentBuilderFactory` bean **does not prove SAAJ uses it**.
 
-Đừng kỳ vọng rằng `PayloadValidatingInterceptor` sẽ cứu được application khỏi XML bomb đã làm parser cạn heap trong giai đoạn tạo SOAP message.
+Do not expect `PayloadValidatingInterceptor` to rescue the application from an XML bomb that already exhausted heap while building the SOAP message.
 
-### 10.2. `AxiomSoapMessageFactory` và streaming
+### 10.2. `AxiomSoapMessageFactory` and Streaming
 
-AXIOM dựa trên StAX và có thể phù hợp với một số trường hợp xử lý stream hiệu quả hơn; các tùy chọn caching/streaming phụ thuộc phiên bản Spring-WS. Tuy vậy:
+AXIOM is based on StAX and can handle certain streaming workloads more efficiently; caching/streaming options depend on the Spring-WS version. However:
 
-- Streaming không tự cấm DTD/XXE.
-- Streaming không tự đặt `maxTotalElements` hoặc text quotas của ứng dụng.
-- Payload read-once có thể xung đột với logging, validation hoặc security interceptors cần đọc nhiều lần.
-- WS-Security có thể yêu cầu xây/biến đổi cây XML, phát sinh memory/CPU đáng kể.
+- Streaming does not automatically forbid DTD/XXE.
+- Streaming does not automatically enforce application `maxTotalElements` or text quotas.
+- Read-once payloads can conflict with logging, validation, or security interceptors needing multiple reads.
+- WS-Security may require building/transforming the XML tree, incurring significant memory/CPU cost.
 
-Do đó, chọn streaming là một **tối ưu kiến trúc có thể hỗ trợ giới hạn**, không phải security toggle hoàn chỉnh. Cần test với các SOAP operation thực tế, nhất là khi bật WS-Security/MTOM.
+Thus, streaming is an **architectural optimization that supports limits**, not a complete security toggle. Test with real SOAP operations, especially when WS-Security/MTOM are enabled.
 
-### 10.3. JAXB unmarshaller có thể tạo parser riêng
+### 10.3. JAXB Unmarshallers Can Spawn Their Own Parsers
 
-Nếu ứng dụng gọi trực tiếp:
+If the application directly calls:
 
 ```java
 unmarshaller.unmarshal(new StreamSource(untrustedInput));
 ```
 
-thì tùy JAXB provider và source type, implementation có thể tự tạo parser. Để kiểm soát parser theo chính sách, khi phù hợp hãy **cung cấp một `XMLStreamReader` hardened**:
+depending on the JAXB provider and source type, the implementation may instantiate its own parser. To enforce parser policy, where appropriate **supply a hardened `XMLStreamReader`**:
 
 ```java
 XMLStreamReader reader =
@@ -1078,45 +1078,45 @@ XMLStreamReader reader =
 
 try {
     Object value = jaxbUnmarshaller.unmarshal(reader);
-    // Kiểm tra JAXB root/type và business limits.
+    // Check JAXB root/type and business limits.
 } finally {
     reader.close();
 }
 ```
 
-Đây là mảnh code với `jaxbUnmarshaller` là `jakarta.xml.bind.Unmarshaller` (hoặc `javax` theo stack), `limitedInput` là byte-capped stream. Khi cần đếm structure trong **cùng một lần đọc**, sử dụng một `StreamReaderDelegate`/`XMLFilter` có quota nằm trên đường dẫn parser mà JAXB thật sự sử dụng, thay vì quét một lần rồi truyền reader đã bị tiêu thụ.
+Here `jaxbUnmarshaller` is `jakarta.xml.bind.Unmarshaller` (or `javax` per stack), and `limitedInput` is a byte-capped stream. To count structure in a **single pass**, place a quota-enforcing `StreamReaderDelegate`/`XMLFilter` on the parser pipeline JAXB actually reads, rather than scanning once and passing an exhausted reader.
 
-### 10.4. Tránh đọc một XML stream hai lần mà không hiểu chi phí
+### 10.4. Avoid Reading an XML Stream Twice Without Understanding the Cost
 
 ```text
 Byte stream
-  -> scan toàn XML (StAX), rồi lưu lại bytes
-  -> reparse toàn XML (SAAJ/JAXB)
+  -> scan entire XML (StAX), buffer bytes
+  -> re-parse entire XML (SAAJ/JAXB)
 ```
 
-Cách này có thể cần buffering lớn, tốn CPU gấp đôi và phát sinh rủi ro khi một lần parse bật security khác lần sau. Có thể dùng cho một số use cases có **bounded input buffer nhỏ**, nhưng không nên tự động coi là tối ưu.
+This approach can require large buffers, double CPU cost, and create risk if the two passes use different parser security settings. It may work for use cases with **small bounded input buffers**, but should not automatically be assumed optimal.
 
-Với dữ liệu lớn, thiết kế **một pipeline streaming đã hardened** hoặc giới hạn input đủ nhỏ ở transport rồi để provider/parser enforce những quotas nội tại. Hãy đo memory/latency dưới tải.
+For larger data, build **a single hardened streaming pipeline** or cap inputs small enough at transport so provider/parser intrinsic quotas hold. Measure memory and latency under load.
 
-### 10.5. Kiểm tra runtime provider thực tế
+### 10.5. Inspect the Actual Runtime Provider
 
-Khi debug security settings, ghi metadata an toàn:
+When debugging security settings, log safe metadata:
 
 ```text
-javaVersion       = 21.x (ví dụ)
+javaVersion       = 21.x (example)
 soapFactoryClass  = org.springframework.ws.soap.saaj.SaajSoapMessageFactory
 xmlProvider       = JDK default / selected provider
 parserQuotas      = applied and tested
 requestByteCap    = configured and tested
 ```
 
-Không ghi private keys, credentials hoặc raw SOAP message. Nếu container hoặc dependency bổ sung XML provider khác khi deploy, cấu hình giới hạn có thể thay đổi; regression tests phải kiểm tra behavior chứ không chỉ config file.
+Never log private keys, credentials, or raw SOAP messages. If a container or dependency introduces a different XML provider at deployment time, limit behavior can change; regression tests must verify runtime behavior rather than config files alone.
 
-## 11. XSD contract: giới hạn nghiệp vụ bổ trợ parser budgets
+## 11. XSD Contracts: Business Limits Complement Parser Budgets
 
-Với Spring-WS **contract-first**, XSD/WSDL quy định kiểu dữ liệu, số lượng phần tử và độ dài field. Hạn mức parser vẫn cần hoạt động **trước schema validation**, bởi XML có thể tiêu tốn tài nguyên trước khi XSD phát hiện lỗi.
+In **contract-first** Spring-WS, XSD/WSDL defines data types, element counts, and field lengths. Parser limits must still run **before schema validation**, because XML can exhaust resources before XSD detects an error.
 
-### 11.1. XSD ví dụ cho đơn hàng
+### 11.1. Example Order XSD
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1168,32 +1168,32 @@ Với Spring-WS **contract-first**, XSD/WSDL quy định kiểu dữ liệu, s�
 </xs:schema>
 ```
 
-Contract quy định `orderId` từ 1 đến 64 ký tự, `sku` 1–40 ký tự, `quantity` từ 1 đến 1.000 và tối đa 100 `item` trong một request. Nhưng **JAXB không nhất thiết enforce mọi facets khi không có schema validation**.
+The contract specifies `orderId` 1–64 characters, `sku` 1–40 characters, `quantity` 1–1,000, and up to 100 `item` entries per request. Yet **JAXB does not necessarily enforce all facets unless schema validation is enabled**.
 
-### 11.2. XSD không thay thế toàn bộ quotas
+### 11.2. XSD Does Not Replace All Quotas
 
-| XSD constraint | Bảo vệ | Không tự bảo vệ |
+| XSD Constraint | Protects | Does Not Protect Alone |
 | --- | --- | --- |
-| `xs:maxLength` | Độ dài value tại field có type tương ứng | Byte input, tổng text toàn Envelope, bộ nhớ parser trước validation |
-| `xs:maxOccurs` | Số element tại một vị trí trong content model | Tổng số element SOAP Header/Body và parser CPU |
-| `xs:pattern` | Định dạng field | Regex quá phức tạp, XXE, độ sâu XML |
-| `xs:sequence`/`xs:choice` | Cấu trúc payload | Parser/transport limits |
-| `xs:any` | Extensibility khi được cho phép | Hạn mức extension XML nếu thiếu policy |
+| `xs:maxLength` | Value length for that typed field | Input bytes, total Envelope text, pre-validation parser memory |
+| `xs:maxOccurs` | Element count at one position in content model | Total SOAP Header/Body elements and parser CPU |
+| `xs:pattern` | Field format | Overly complex regexes, XXE, XML depth |
+| `xs:sequence`/`xs:choice` | Payload structure | Parser/transport limits |
+| `xs:any` | Extensibility when permitted | Extension XML quotas if policy is missing |
 
-Một schema chứa `xs:any`/`maxOccurs="unbounded"` rộng hơn nhu cầu thật có thể mở rộng attack surface. Nếu nghiệp vụ chỉ cho 100 dòng đơn hàng, nên diễn đạt limit tại contract.
+A schema using `xs:any` or `maxOccurs="unbounded"` more broadly than necessary widens the attack surface. If business rules allow only 100 order lines, express that limit in the contract.
 
-### 11.3. Validation thường chạy sau SOAP message factory
+### 11.3. Validation Typically Runs After the SOAP Message Factory
 
-Spring-WS `PayloadValidatingInterceptor` có thể validate request theo XSD **khi được cấu hình**, nhưng:
+Spring-WS `PayloadValidatingInterceptor` validates requests against an XSD **when configured**, yet:
 
 ```text
-HTTP -> MessageFactory parse SOAP -> EndpointMapping
+HTTP -> MessageFactory parses SOAP -> EndpointMapping
      -> PayloadValidatingInterceptor -> JAXB -> @Endpoint
 ```
 
-Như vậy parser có thể đã xây SOAP message trước khi interceptor từ chối `maxLength` hay `maxOccurs`. Cần giới hạn byte/DTD/element depth tại **các lớp trước**.
+Thus the parser may already build the SOAP message before the interceptor rejects `maxLength` or `maxOccurs`. Enforce byte/DTD/element-depth caps in **earlier layers**.
 
-### 11.4. SOAP Header cũng phải được giới hạn
+### 11.4. SOAP Headers Must Also Be Bounded
 
 ```xml
 <soap:Header
@@ -1203,23 +1203,23 @@ Như vậy parser có thể đã xây SOAP message trước khi interceptor từ
 </soap:Header>
 ```
 
-Ngay cả khi Body hợp schema, hàng nghìn header blocks hoặc `CorrelationId` quá dài vẫn có thể chiếm tài nguyên. Cần giới hạn số header blocks, total elements/bytes, attribute/text length, kiểm tra QName/cardinality và validate ID trước khi đưa vào logs.
+Even with a schema-valid Body, thousands of header blocks or an oversized `CorrelationId` can consume resources. Bound header block counts, total elements/bytes, attribute/text lengths, verify QNames/cardinality, and validate IDs before logging.
 
-### 11.5. XML Schema length và Unicode
+### 11.5. XML Schema Length and Unicode
 
-Length facets phụ thuộc XML Schema datatype, không luôn bằng số byte UTF-8 hoặc `String.length()` trong Java (UTF-16 code units). Với dữ liệu Unicode đa byte, hãy test riêng cả **wire byte quota**, **XML text budget** và **semantic XSD maxLength**.
+Length facets depend on the XML Schema datatype and do not always equal UTF-8 byte counts or Java `String.length()` (UTF-16 code units). For multi-byte Unicode data, separately test **wire byte quotas**, **XML text budgets**, and **semantic XSD `maxLength`**.
 
-## 12. WS-Security, XML Signature và XML Encryption cũng cần quotas
+## 12. WS-Security, XML Signature, and XML Encryption Also Need Quotas
 
-Một SOAP request có WS-Security có thể lớn hơn payload nghiệp vụ vì:
+A SOAP request using WS-Security can be larger than the business payload because of:
 
-- `wsse:Security` chứa token/certificate dạng Base64;
-- `ds:Signature`, `ds:Reference` và `ds:Transforms`;
-- `wsu:Timestamp`, security token references;
-- `xenc:EncryptedData` và dữ liệu sau giải mã;
-- MTOM/XOP binary attachments hoặc MIME parts.
+- `wsse:Security` containing Base64 tokens/certificates;
+- `ds:Signature`, `ds:Reference`, and `ds:Transforms`;
+- `wsu:Timestamp` and security token references;
+- `xenc:EncryptedData` and decrypted XML;
+- MTOM/XOP binary attachments or MIME parts.
 
-### 12.1. Không chỉ giới hạn SOAP Body
+### 12.1. Do Not Bound Only the SOAP Body
 
 ```text
 Whole SOAP Envelope:
@@ -1236,54 +1236,54 @@ Attachments:
     independent byte/count/decompression quotas
 ```
 
-`MAX_DIRECT_TEXT=4096` ở ví dụ mục 8 **có thể quá thấp** cho một certificate Base64 hợp lệ. Các ngưỡng minh họa không được copy sang production trước khi đo worst-case messages và các header thật.
+`MAX_DIRECT_TEXT=4096` in Section 8's example **may be too low** for a valid Base64 certificate. Never copy illustrative thresholds into production without measuring real headers and worst-case valid messages.
 
-### 12.2. Signature không tự bảo vệ parser
+### 12.2. Signatures Do Not Automatically Protect the Parser
 
-XML Signature chứng minh integrity của **những parts được ký** khi verification thành công. Nó không tự:
+XML Signature proves integrity of **the signed parts** once verification succeeds. It does not automatically:
 
-- Chặn entity expansion/XXE trong parser.
-- Giới hạn CPU của reference transforms/canonicalization.
-- Chặn hàng nghìn elements ngoài phạm vi ký.
-- Bảo đảm toàn SOAP Header được bảo vệ.
-- Giải quyết XML Signature wrapping/ID ambiguity.
+- Block entity expansion/XXE in the parser.
+- Cap CPU cost of reference transforms/canonicalization.
+- Block thousands of unsigned elements outside signature scope.
+- Guarantee all SOAP Headers are protected.
+- Prevent XML Signature Wrapping or ID ambiguity.
 
-Khi dùng WSS4J, cần hạn chế allowed algorithms/transforms, references, external resource access và kiểm tra signed-parts coverage theo policy. Parser vẫn phải từ chối XML độc hại **trước khi xử lý chữ ký tốn kém**.
+When using WSS4J, restrict allowed algorithms/transforms, references, and external resource access, and check signed-parts coverage per policy. Parsers must still reject malicious XML **before expensive signature processing**.
 
-### 12.3. XML Encryption cần giới hạn plaintext sau giải mã
+### 12.3. XML Encryption Needs Post-Decryption Plaintext Limits
 
-`xenc:EncryptedData` có thể che cấu trúc XML thật. Sau decryption, JAXB/validator có thể thấy XML sâu, nhiều elements hoặc text rất dài. Vì vậy giới hạn ciphertext/attachments bytes ở transport **không thay thế** quota cho decrypted XML tại lớp đọc plaintext.
+`xenc:EncryptedData` hides the underlying XML structure. After decryption, JAXB/validators may see deep XML, excessive elements, or huge text. Therefore, bounding ciphertext/transport bytes **does not replace** decrypted XML quotas at the plaintext-reading layer.
 
-### 12.4. Interceptor bảo mật không phải lớp chống XML bomb đầu tiên
+### 12.4. Security Interceptors Are Not the First Anti-XML-Bomb Layer
 
-`Wss4jSecurityInterceptor` thường chạy **sau khi SOAP message factory đã parse input đủ để dispatch**. Nếu SAAJ xây DOM trước, một XML bomb có thể tiêu tốn tài nguyên trước security interceptor. WS-Security verification và XML parser hardening phải được thiết kế riêng.
+`Wss4jSecurityInterceptor` typically runs **after the SOAP message factory parsed enough input to dispatch**. If SAAJ constructs a DOM first, an XML bomb can exhaust resources before the security interceptor runs. Design WS-Security verification and XML parser hardening independently.
 
-### 12.5. TLS/mTLS không giới hạn XML structure
+### 12.5. TLS/mTLS Does Not Bound XML Structure
 
-Chứng chỉ TLS xác thực peer và bảo vệ kết nối, nhưng một client đã xác thực vẫn có thể gửi XML quá lớn do lỗi client hoặc tấn công. **Authentication không thay thế quotas.**
+TLS certificates authenticate peers and protect transport connections, yet an authenticated client can still send oversized XML due to bugs or compromise. **Authentication does not replace quotas.**
 
-## 13. Khi vượt hạn mức: SOAP Fault, HTTP error và xử lý an toàn
+## 13. When Quotas Are Exceeded: SOAP Faults, HTTP Errors, and Safe Handling
 
-Một XML input có thể bị từ chối trước hoặc sau khi Spring-WS tạo SOAP message:
+An XML input may be rejected before or after Spring-WS builds a SOAP message:
 
-| Vị trí phát hiện | Ví dụ | Phản hồi hợp lý |
+| Detection Layer | Example | Appropriate Response |
 | --- | --- | --- |
-| Gateway/HTTP input | Request body vượt byte cap | HTTP 413 hoặc rejection theo transport policy |
-| TLS/proxy | Handshake thất bại, rate limit | Connection/HTTP error; không bắt buộc có SOAP Fault |
-| XML parser | DOCTYPE bị cấm, depth/entity vượt giới hạn | Controlled parse/transport error; có thể không tạo được SOAP Fault |
-| SOAP processing khi còn message hợp lệ | SOAP validation/processing violation | SOAP Fault Sender/Client nếu runtime có thể tạo message |
-| XSD validation interceptor | `maxOccurs`/`maxLength` sai contract | SOAP validation Fault theo service policy |
-| Business endpoint | Dữ liệu đã parse nhưng vượt business quota | Public business Fault/rejection theo contract |
+| Gateway/HTTP input | Request body exceeds byte cap | HTTP 413 or transport-policy rejection |
+| TLS/proxy | Handshake failure, rate limit | Connection/HTTP error; SOAP Fault not required |
+| XML parser | Forbidden DOCTYPE, depth/entity limit exceeded | Controlled parse/transport error; may not produce a SOAP Fault |
+| SOAP processing with valid message | SOAP validation/processing violation | Sender/Client SOAP Fault if runtime can build a message |
+| XSD validation interceptor | `maxOccurs`/`maxLength` contract violation | SOAP validation Fault per service policy |
+| Business endpoint | Parsed data exceeds business quota | Public business Fault/rejection per contract |
 
-### 13.1. Không hứa mọi lỗi parser đều thành SOAP Fault
+### 13.1. Do Not Promise Every Parser Error Becomes a SOAP Fault
 
-Nếu parser không thể tạo Envelope hợp lệ, Spring-WS có thể chưa có `SoapMessage` để ghi `soap:Fault`. Khi đó HTTP 400/413 hoặc đóng kết nối có thể hợp lý hơn cố tạo một XML fragment không chuẩn.
+If the parser cannot construct a valid Envelope, Spring-WS may not even have a `SoapMessage` to write `soap:Fault` into. Returning HTTP 400/413 or closing the connection is better than emitting malformed XML fragments.
 
-**SOAP 1.1** có Fault code `Client`/`Server`. **SOAP 1.2** có `Sender`/`Receiver` và cấu trúc `Code`/`Reason`/`Detail`. Không ghép SOAP 1.2 Fault vào SOAP 1.1 Envelope.
+**SOAP 1.1** uses Fault codes `Client`/`Server`. **SOAP 1.2** uses `Sender`/`Receiver` with `Code`/`Reason`/`Detail`. Never embed a SOAP 1.2 Fault inside a SOAP 1.1 Envelope.
 
-### 13.2. Ví dụ SOAP Fault công khai
+### 13.2. Example Public SOAP Fault
 
-Một SOAP 1.1 Fault minh họa khi XML request không đáp ứng policy:
+Illustrative SOAP 1.1 Fault when an XML request violates policy:
 
 ```xml
 <soap:Envelope
@@ -1291,15 +1291,15 @@ Một SOAP 1.1 Fault minh họa khi XML request không đáp ứng policy:
     <soap:Body>
         <soap:Fault>
             <faultcode>soap:Client</faultcode>
-            <faultstring>Yêu cầu XML không được chấp nhận</faultstring>
+            <faultstring>XML request was not accepted</faultstring>
         </soap:Fault>
     </soap:Body>
 </soap:Envelope>
 ```
 
-Đây là **public policy minh họa**, không phải output tự động của mọi JAXP parser/`PayloadValidatingInterceptor`. Nếu contract có XSD Fault Detail, đưa vào **mã lỗi ổn định và requestId an toàn**; không công bố stack trace, parser implementation, filesystem path hoặc raw XML do đối tác gửi.
+This is an **illustrative public policy**, not the automatic output of every JAXP parser or `PayloadValidatingInterceptor`. If the contract defines an XSD Fault Detail, include a **stable error code and safe requestId**; never expose stack traces, parser implementations, filesystem paths, or partner-supplied raw XML.
 
-### 13.3. Không nuốt parser exception rồi cho nghiệp vụ chạy
+### 13.3. Never Swallow Parser Exceptions and Proceed to Business Logic
 
 Anti-pattern:
 
@@ -1307,21 +1307,21 @@ Anti-pattern:
 try {
     validateXml(input);
 } catch (Exception ignored) {
-    // Không được tiếp tục xử lý request không đạt security policy.
+    // Never continue processing a request that failed security policy.
 }
 processOrder(input);
 ```
 
-Nếu một security property unsupported, XML input quá sâu hoặc DTD xuất hiện, phải **fail closed** theo policy. Không sử dụng partial SOAP object sau parse failure để gọi nghiệp vụ.
+If a security property is unsupported, XML is too deep, or DOCTYPE appears, **fail closed** per policy. Never invoke business logic with a partial SOAP object after a parse failure.
 
-### 13.4. Không log nguyên XML bị từ chối
+### 13.4. Do Not Log Rejected Raw XML Verbatim
 
 ```java
-// Anti-pattern: có thể copy XML rất lớn và lộ token/PII.
+// Anti-pattern: can copy massive XML and leak tokens/PII.
 logger.warn("SOAP input rejected: {}", rawSoapXml);
 ```
 
-Một input 10 MB có thể biến thành log rất lớn và gây thêm memory/IO pressure. Nên log **metadata đã lọc**:
+A 10 MB input turns into huge logs and adds memory/I/O pressure. Log **filtered metadata** instead:
 
 ```text
 event=SOAP_XML_LIMIT_EXCEEDED
@@ -1333,57 +1333,57 @@ soapVersion=1.1
 bytesReceived=...
 ```
 
-Không đưa `wsse:Security`, Bearer token, password, private key, SOAP Body chứa PII hoặc full parser exception message ra log công khai. Exception details chỉ nên xuất hiện trong internal restricted logs sau redaction phù hợp.
+Never write `wsse:Security`, Bearer tokens, passwords, private keys, SOAP Bodies containing PII, or full parser exception messages to public logs. Detailed exception info belongs only in restricted internal logs after proper redaction.
 
-### 13.5. Đừng cố tạo Fault sau khi JVM đã cạn tài nguyên
+### 13.5. Do Not Try to Build a Fault After JVM Exhaustion
 
-`OutOfMemoryError` hoặc `StackOverflowError` có thể khiến chính hành vi serialize Fault cũng thất bại. Không dùng `catch (Throwable)` để nuốt những errors này rồi cố tiếp tục xử lý request. Mục tiêu phải là **từ chối trước khi quá tải**, kết hợp process/container memory limits, concurrency quotas và health monitoring.
+`OutOfMemoryError` or `StackOverflowError` can cause Fault serialization itself to fail. Never `catch (Throwable)` to swallow those errors and keep processing requests. The goal must be **rejecting before overload**, paired with process/container memory limits, concurrency quotas, and health monitoring.
 
-## 14. Logging, metrics và cảnh báo theo nhóm hạn mức
+## 14. Logging, Metrics, and Alerting by Quota Group
 
-### 14.1. Các chỉ số nên theo dõi
+### 14.1. Recommended Metrics to Track
 
-| Chỉ số (tên đề xuất) | Mục đích | Cần lưu ý |
+| Metric (Suggested Name) | Purpose | Notes |
 | --- | --- | --- |
-| `soap_xml_rejections_total{reason}` | Tần suất reject do XML budgets | Label reason là tập nhỏ |
-| `soap_xml_parse_duration_seconds` | Độ trễ parser | Kết hợp CPU/GC/active requests |
-| `soap_xml_max_depth` | Độ sâu thực tế của accepted messages | Chọn threshold dựa trên dữ liệu hợp lệ |
-| `soap_xml_elements` | Số XML elements được parse | Không cho request tiếp tục nếu vượt cap |
-| `soap_xml_text_chars` | Tổng text được xử lý | Không log raw text |
-| `soap_payload_bytes` | Byte request/response | Tách compressed/decompressed khi áp dụng |
-| `soap_active_requests` | Mức concurrency | Cần kết hợp rate limit/backpressure |
-| `jvm_memory_used_bytes` | Áp lực heap | Kết hợp GC pause/throttling |
-| `soap_security_failures_total{type}` | WS-Security failure trends | Không dùng user ID làm label |
+| `soap_xml_rejections_total{reason}` | Rejection rate by XML budget | Keep `reason` labels a small fixed set |
+| `soap_xml_parse_duration_seconds` | Parser latency | Correlate with CPU/GC/active requests |
+| `soap_xml_max_depth` | Actual depth of accepted messages | Tune thresholds from valid traffic |
+| `soap_xml_elements` | Parsed XML element count | Reject before exceeding cap |
+| `soap_xml_text_chars` | Total text processed | Never log raw text |
+| `soap_payload_bytes` | Request/response bytes | Separate compressed/decompressed where applicable |
+| `soap_active_requests` | Concurrency level | Combine with rate limits/backpressure |
+| `jvm_memory_used_bytes` | Heap pressure | Pair with GC pauses/throttling |
+| `soap_security_failures_total{type}` | WS-Security failure trends | Never use user ID as a label |
 
-Đây là **metric suggestions**, không phải tên metrics mặc định của Spring-WS.
+These are **metric suggestions**, not built-in Spring-WS metric names.
 
-### 14.2. Một request ID xuyên suốt
+### 14.2. One End-to-End Request ID
 
-Trong một tích hợp, HTTP trace ID, SOAP `CorrelationId` và WS-Addressing `MessageID` có thể cùng tồn tại nhưng khác nhau. Dùng một internal ID do service chọn/validate để nối logs giữa:
+In an integration, an HTTP trace ID, SOAP `CorrelationId`, and WS-Addressing `MessageID` may coexist and differ. Use a service-generated/validated internal ID to correlate logs across:
 
 ```text
 Gateway -> Servlet -> SOAP parser -> Interceptor -> Business
                                 -> SOAP Fault/response
 ```
 
-Giới hạn ký tự/độ dài của client-supplied ID để tránh log injection. Cleanup MDC/thread-local sau mỗi request, kể cả nhánh từ chối trước dispatcher.
+Restrict characters/length on client-supplied IDs to prevent log injection. Clean up MDC/thread-locals after every request, including pre-dispatcher rejections.
 
-### 14.3. Alert theo pattern thay vì chỉ theo một lỗi
+### 14.3. Alert on Patterns Rather Than Isolated Errors
 
-Ví dụ:
+Example:
 
 ```text
-soap_xml_rejections_total{reason="MAX_DEPTH"} tăng mạnh
-soap_xml_parse_duration_seconds p99 tăng
-soap_active_requests tăng
-GC pressure và heap usage tăng
+soap_xml_rejections_total{reason="MAX_DEPTH"} spikes
+soap_xml_parse_duration_seconds p99 rises
+soap_active_requests rises
+GC pressure and heap usage rise
 ```
 
-Pattern này có thể báo hiệu input độc hại, đối tác triển khai sai hoặc quota quá thấp. Dùng thông tin đã xác thực về đối tác và môi trường để điều tra, không kết luận tấn công chỉ từ một request lẻ.
+This pattern can signal malicious input, a misconfigured partner, or a too-tight quota. Investigate using verified partner and environment context rather than jumping to conclusions from one isolated request.
 
-### 14.4. Parser diagnostics có thể chứa dữ liệu do caller điều khiển
+### 14.4. Parser Diagnostics Can Include Caller-Controlled Data
 
-Một `SAXParseException` hoặc JAXB mapping exception có thể chứa path, XML snippet, schema location hoặc dữ liệu do caller gửi. Nên dùng error categories ổn định:
+A `SAXParseException` or JAXB mapping exception may embed paths, XML snippets, schema locations, or caller data. Emit stable error categories:
 
 ```text
 DTD_FORBIDDEN
@@ -1395,13 +1395,13 @@ TOTAL_ENTITY_SIZE_EXCEEDED
 EXTERNAL_ACCESS_DENIED
 ```
 
-Không trả raw exception message trong SOAP Fault hoặc gắn raw input thành metrics label.
+Never return raw exception messages in SOAP Faults or put raw inputs into metric labels.
 
-## 15. Kiểm thử đơn vị các giới hạn bằng input nhỏ, an toàn
+## 15. Unit Testing Limits with Small, Safe Inputs
 
-Để kiểm tra quota, **không cần tạo XML bomb thực sự cực lớn**. Chỉ tạo input ngay dưới, đúng và ngay trên ngưỡng demo để bảo đảm parser/rejection behavior.
+To verify quotas, **you do not need a giant real XML bomb**. Construct inputs just below, exactly at, and one unit above a demo threshold to verify parser/rejection behavior.
 
-### 15.1. Kiểm tra byte quota
+### 15.1. Testing Byte Quotas
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1424,7 +1424,7 @@ class ByteLimitInputStreamTest {
 
             assertThrows(IOException.class, () -> {
                 while (limited.read() != -1) {
-                    // Cố tình đọc hết để chạm byte thứ 11.
+                    // Intentionally read through to hit the 11th byte.
                 }
             });
         }
@@ -1444,9 +1444,9 @@ class ByteLimitInputStreamTest {
 }
 ```
 
-Code sử dụng helper ở mục 9 và JUnit 5. Test thứ nhất xác nhận **không chấp nhận byte thứ 11** khi cap là 10; test thứ hai xác nhận boundary đúng ngưỡng không bị từ chối.
+This code uses the helper from Section 9 and JUnit 5. The first test confirms **the 11th byte is rejected** when the cap is 10; the second confirms the exact boundary is accepted.
 
-### 15.2. Kiểm tra depth budget
+### 15.2. Testing Depth Budgets
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -1477,24 +1477,24 @@ class XmlEventBudgetTest {
 }
 ```
 
-Test sử dụng `XmlEventBudget` từ mục 8 (`MAX_DEPTH=32`) và `SecureStaxFactory` từ mục 6. Đây là Java 17+ demo, không chạy trong bài viết nếu chưa tạo các class thực tế.
+This test uses `XmlEventBudget` from Section 8 (`MAX_DEPTH=32`) and `SecureStaxFactory` from Section 6. It is a Java 17+ demo that requires the real classes to compile.
 
-### 15.3. Kiểm tra total elements, không chỉ depth
+### 15.3. Testing Total Elements, Not Just Depth
 
 ```java
 String wideXml =
     "<root>" + "<item/>".repeat(5_000) + "</root>";
 
-// root + 5,000 item = 5,001 elements; cap là 5,000.
+// root + 5,000 items = 5,001 elements; cap is 5,000.
 assertThrows(
     XMLStreamException.class,
     () -> validate(wideXml)
 );
 ```
 
-Đây là một đoạn assertion để đặt **bên trong test class mục 15.2**, không phải class độc lập. Test giúp chứng minh một XML rộng có depth nhỏ nhưng số elements cao vẫn bị chặn.
+This assertion snippet belongs **inside the test class from Section 15.2**, not as a standalone class. It proves shallow wide XML with excessive elements is still blocked.
 
-### 15.4. Kiểm tra text nối từ nhiều events
+### 15.4. Testing Text Split Across Multiple Events
 
 ```xml
 <root>
@@ -1502,11 +1502,11 @@ assertThrows(
 </root>
 ```
 
-Một parser có thể sinh nhiều text chunks. Với quota đủ thấp trong một test-specific budget, phải kiểm tra **tổng direct text** của `description` chứ không so `MAX_DIRECT_TEXT` riêng với từng chunk. Tương tự, test một element có nhiều text segments xen kẽ comments/children.
+A parser may emit multiple text chunks. Using a low test-specific budget, assert that **total direct text** on `description` is checked rather than comparing `MAX_DIRECT_TEXT` per chunk. Similarly, test an element whose text segments are interspersed with comments or child elements.
 
-### 15.5. Kiểm tra DOCTYPE bị cấm
+### 15.5. Testing Forbidden DOCTYPE
 
-Với DOM parser hardened mục 6.1:
+With the hardened DOM parser from Section 6.1:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -1529,39 +1529,39 @@ assertThrows(
 );
 ```
 
-Đây là mảnh code **bên trong một test method**, dùng payload rất nhỏ để thử tính năng chặn DOCTYPE. Không cần tạo “billion laughs” thực tế. Với StAX, `SUPPORT_DTD=false` có thể **bỏ qua** DOCTYPE thay vì tự reject; nếu policy bắt buộc từ chối hoàn toàn, test riêng behavior của **provider đang dùng** và điều chỉnh implementation cho fail-closed.
+This snippet belongs **inside a test method**, using a tiny payload to verify DOCTYPE blocking. No real "billion laughs" payload is needed. In StAX, `SUPPORT_DTD=false` may **ignore** DOCTYPE instead of throwing; if policy mandates outright rejection, test your **actual provider's behavior** and enforce fail-closed handling.
 
-### 15.6. Kiểm tra unsupported security feature
+### 15.6. Testing Unsupported Security Features
 
-Khi một XML provider ném lỗi do không hỗ trợ `disallow-doctype-decl` hoặc `ACCESS_EXTERNAL_DTD`, test phải coi đây là **startup/config failure**, không bỏ qua rồi tiếp tục parse. Cần kiểm thử bằng cùng provider/classpath/JDK image như production.
+When an XML provider throws because `disallow-doctype-decl` or `ACCESS_EXTERNAL_DTD` is unsupported, tests must verify this triggers a **startup/config failure**, never silently continuing to parse. Test with the exact provider, classpath, and JDK image used in production.
 
-## 16. Kiểm thử xuyên qua Spring-WS, HTTP và các tầng thực tế
+## 16. Testing Across Spring-WS, HTTP, and Real Runtime Layers
 
-Một unit test gọi trực tiếp `SecureDomParser.parse(...)` chỉ xác nhận **parser đó** được cấu hình an toàn. Nó **không** chứng minh:
+A unit test calling `SecureDomParser.parse(...)` directly only proves **that parser** is securely configured. It does **not** prove:
 
-- Spring-WS `SaajSoapMessageFactory` sử dụng cùng provider/settings.
-- Servlet filter đặt byte cap trước parsing.
-- Proxy xử lý chunked/compressed body đúng.
-- JAXB hoặc WS-Security không tạo parser khác với limits yếu hơn.
-- Các SOAP attachments được giới hạn.
-- Request bị reject **trước khi business service gây side effect**.
+- Spring-WS `SaajSoapMessageFactory` uses the same provider/settings.
+- A servlet filter enforces byte caps before parsing.
+- Proxies handle chunked/compressed bodies properly.
+- JAXB or WS-Security does not create another parser with weaker limits.
+- SOAP attachments are bounded.
+- Requests are rejected **before business services cause side effects**.
 
-### 16.1. Hai nhóm test khác nhau
+### 16.1. Distinct Test Categories
 
-| Test | Phạm vi xác minh | Không kiểm chứng |
+| Test | Verification Scope | What It Does Not Verify |
 | --- | --- | --- |
-| `XmlEventBudget` unit test | Counter và StAX settings đã chọn | Servlet, SAAJ, gateway, TLS |
-| `SecureDomParser` unit test | DOM DTD rejection | Parser do Spring-WS dùng |
-| `MockWebServiceClient` | Spring-WS dispatcher, endpoint, interceptors | HTTP transport limits hoặc request reader của server thực |
-| HTTP integration test | Servlet, message factory, parser, response policy | Proxy/CDN ngoài hệ thống test nếu không triển khai |
-| Gateway end-to-end test | Proxy → servlet → SOAP stack | Chưa chắc bao phủ mọi external partner implementation |
-| Load/concurrency test | Memory/CPU/latency khi nhiều requests | Không thay thế đúng/sai schema/security |
+| `XmlEventBudget` unit test | Counter and selected StAX settings | Servlet, SAAJ, gateway, TLS |
+| `SecureDomParser` unit test | DOM DTD rejection | Parser used by Spring-WS |
+| `MockWebServiceClient` | Spring-WS dispatcher, endpoints, interceptors | HTTP transport limits or real server request readers |
+| HTTP integration test | Servlet, message factory, parser, response policy | External proxies/CDNs unless deployed in test |
+| Gateway end-to-end test | Proxy → servlet → SOAP stack | Arbitrary external partner implementations |
+| Load/concurrency test | Memory/CPU/latency under concurrent requests | Schema/security correctness |
 
-Nhiều `MockWebServiceClient` tests gửi XML bằng `withPayload` tạo nguồn payload trực tiếp và có thể **bỏ qua đường đọc HTTP bytes**. Nếu mục tiêu là kiểm tra oversized HTTP input trước SOAP parser, cần chạy test qua HTTP layer thật.
+Many `MockWebServiceClient` tests submit XML via `withPayload`, building payload sources directly and **bypassing HTTP byte reading**. To verify oversized HTTP inputs before the SOAP parser, run tests through a real HTTP layer.
 
-### 16.2. SOAP request tối thiểu qua HTTP
+### 16.2. Minimal SOAP Request over HTTP
 
-Giả sử service test chạy ở `http://localhost:8080/ws` và có operation `SubmitOrderRequest`. Lưu `submit-order.xml`:
+Suppose the test service runs at `http://localhost:8080/ws` and exposes `SubmitOrderRequest`. Save `submit-order.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1580,7 +1580,7 @@ Giả sử service test chạy ở `http://localhost:8080/ws` và có operation 
 </soap:Envelope>
 ```
 
-Gửi request SOAP 1.1:
+Send a SOAP 1.1 request:
 
 ```bash
 curl -i -X POST "http://localhost:8080/ws" \
@@ -1589,318 +1589,318 @@ curl -i -X POST "http://localhost:8080/ws" \
   --data-binary @submit-order.xml
 ```
 
-`localhost:8080` và SOAPAction là **giả định**; cần có service sandbox local đang chạy và lấy URL/action thật từ WSDL. Trên Windows PowerShell, dùng `curl.exe` và điều chỉnh quote/tiếp dòng. Lệnh này chỉ xác minh happy path, chưa phải security test.
+`localhost:8080` and `SOAPAction` are **assumptions**; you need a running local sandbox service and the real URL/action from its WSDL. On Windows PowerShell, use `curl.exe` and adjust quoting/line continuations. This command verifies only the happy path, not security.
 
-### 16.3. Bộ negative tests qua HTTP
+### 16.3. HTTP Negative Test Suite
 
-| Mã test | Input/điều kiện | Mong đợi |
+| Test ID | Input / Condition | Expectation |
 | --- | --- | --- |
-| HTTP-01 | SOAP hợp lệ dưới quota | Thành công, endpoint chạy đúng một lần |
-| HTTP-02 | Body bytes **bằng** cap | Không bị reject *chỉ vì* byte limit (nếu XML vẫn hợp lệ) |
-| HTTP-03 | Body bytes **vượt** cap một byte | Bị reject, không vào nghiệp vụ |
-| HTTP-04 | Chunked body vượt cap, không có Content-Length | Vẫn bị reject khi đọc quá quota |
-| HTTP-05 | SOAP XML có DOCTYPE nhỏ | Bị từ chối hoặc không được xử lý theo chính sách rõ |
-| HTTP-06 | Depth = max, hợp schema | Không bị reject *chỉ vì* depth |
-| HTTP-07 | Depth = max + 1 | Bị từ chối trước xử lý nghiệp vụ |
-| HTTP-08 | Width vượt total element count | Bị từ chối dù depth thấp |
-| HTTP-09 | Một attribute value quá dài | Bị từ chối đúng policy |
-| HTTP-10 | Tổng text vượt cap qua nhiều fields | Bị từ chối dù từng field nhỏ |
-| HTTP-11 | XML Header lớn nhưng Body nhỏ | Whole-Envelope budget phát hiện |
-| HTTP-12 | XSD `maxOccurs`=100 nhưng 101 items | Bị từ chối bởi schema/business validation |
-| HTTP-13 | SOAP 1.2 Envelope với stack chỉ hỗ trợ SOAP 1.1 | Version/protocol failure rõ ràng |
-| HTTP-14 | Gzip body nhỏ, decompressed body vượt cap | Được kiểm soát theo decompress policy nếu stack hỗ trợ |
-| HTTP-15 | MTOM attachment vượt quota | Bị giới hạn theo attachment policy |
-| HTTP-16 | Signed SOAP message hợp lệ ở ngưỡng | Không bị reject nhầm do WS-Security headers |
-| HTTP-17 | Encrypted payload lớn sau decryption | Plaintext quota phát hiện khi thích hợp |
-| HTTP-18 | Nhiều concurrent requests sát quota | CPU/heap/thread limits vẫn ổn định |
-| HTTP-19 | XML malformed (không có SOAP Envelope hoàn chỉnh) | Không cố tạo SOAP Fault sai chuẩn |
-| HTTP-20 | Lỗi giới hạn xuất hiện | Response/log không lộ raw request/token/stack trace |
+| HTTP-01 | Valid SOAP under all quotas | Succeeds, endpoint executes once |
+| HTTP-02 | Body bytes **equal** to cap | Not rejected *solely* by byte limit (if XML is valid) |
+| HTTP-03 | Body bytes **exceed** cap by 1 byte | Rejected, business logic never runs |
+| HTTP-04 | Chunked body exceeding cap, no `Content-Length` | Still rejected once bytes read exceed quota |
+| HTTP-05 | SOAP XML with small DOCTYPE | Rejected or unhandled per explicit policy |
+| HTTP-06 | Depth = max, schema-valid | Not rejected *solely* for depth |
+| HTTP-07 | Depth = max + 1 | Rejected before business processing |
+| HTTP-08 | Width exceeding total element count | Rejected despite shallow depth |
+| HTTP-09 | One oversized attribute value | Rejected per policy |
+| HTTP-10 | Total text exceeding cap across fields | Rejected even though each field is small |
+| HTTP-11 | Huge XML Header with tiny Body | Caught by whole-Envelope budget |
+| HTTP-12 | XSD `maxOccurs`=100 with 101 items | Rejected by schema/business validation |
+| HTTP-13 | SOAP 1.2 Envelope against SOAP 1.1-only stack | Clear version/protocol failure |
+| HTTP-14 | Small gzip body expanding past cap | Enforced by decompression policy if supported |
+| HTTP-15 | MTOM attachment exceeding quota | Bounded by attachment policy |
+| HTTP-16 | Valid signed SOAP message near limits | Not falsely rejected due to WS-Security headers |
+| HTTP-17 | Encrypted payload large after decryption | Caught by plaintext quota where applicable |
+| HTTP-18 | Many concurrent requests near quota | CPU/heap/thread limits stay stable |
+| HTTP-19 | Malformed XML (incomplete SOAP Envelope) | Does not emit invalid SOAP Fault |
+| HTTP-20 | Limit error occurs | Response/logs leak no raw request/tokens/stack trace |
 
-### 16.4. Test không chỉ HTTP status
+### 16.4. Test More Than HTTP Status
 
-Với `CancelOrder` hoặc `SubmitOrder` có side effect, mỗi rejection test cần xác nhận:
+For side-effecting operations like `CancelOrder` or `SubmitOrder`, every rejection test should assert:
 
 ```text
-Input vượt quota
-    -> Không gọi OrderService.submit(...)
-    -> Không ghi database/message queue
-    -> Không gọi outbound SOAP/REST service phụ thuộc
-    -> Response hợp policy (SOAP Fault hoặc HTTP reject)
-    -> Có requestId/limit reason trong logs nội bộ an toàn
+Input exceeds quota
+    -> OrderService.submit(...) not called
+    -> No database/message queue writes
+    -> No outbound dependent SOAP/REST calls
+    -> Policy-compliant response (SOAP Fault or HTTP rejection)
+    -> requestId/limit reason recorded in safe internal logs
 ```
 
-Nếu chỉ assert HTTP 413/400 mà backend đã xử lý một phần, hệ thống vẫn không đạt yêu cầu an toàn. Có thể sử dụng mock/spy nghiệp vụ trong integration test để chứng minh **zero side effect**.
+Asserting only HTTP 413/400 while the backend partially executed still fails safety requirements. Use business mocks/spies in integration tests to prove **zero side effects**.
 
-### 16.5. Test đúng provider và dependency versions
+### 16.5. Test on the Real Provider and Dependency Versions
 
-Một test dùng `DocumentBuilderFactory.newDefaultInstance()` có thể pass trong khi production dùng một SAAJ provider khác. Khi chuẩn bị release:
+A test using `DocumentBuilderFactory.newDefaultInstance()` can pass while production uses a different SAAJ provider. Before release:
 
-1. Dùng đúng Docker image/JDK vendor/version của production.
-2. Ghi nhận XML provider/SAAJ implementation thực sự được classpath lựa chọn.
-3. Chạy tests qua `MessageDispatcherServlet` và actual SOAP message factory.
-4. Chạy lại nếu nâng Spring-WS, JDK, JAXB, WSS4J hoặc servlet container.
-5. Không chỉ kiểm tra flags bằng unit test; chứng minh input vượt ngưỡng **bị reject**.
+1. Run on the exact production Docker image, JDK vendor, and version.
+2. Log which XML provider/SAAJ implementation the classpath actually resolves.
+3. Run tests through `MessageDispatcherServlet` and the real SOAP message factory.
+4. Re-run after upgrading Spring-WS, JDK, JAXB, WSS4J, or the servlet container.
+5. Never just unit test flags; prove over-limit inputs **are actually rejected**.
 
-### 16.6. Test hiệu năng với tải vừa phải
+### 16.6. Performance Testing with Moderate Payloads
 
-Trong sandbox, chọn fixtures có kích thước **hữu hạn và an toàn**: 10/100/1.000 elements, độ sâu 8/16/32, text 1/4/16 KiB; tăng dần trong giới hạn đã xác định. Theo dõi:
+In a sandbox, pick **finite, safe** fixtures: 10/100/1,000 elements, depth 8/16/32, text 1/4/16 KiB, scaling within defined bounds. Monitor:
 
 - request latency p50/p95/p99;
 - CPU %, memory/GC, active threads;
-- số parser-limit rejects;
-- failure rate của valid requests;
-- ảnh hưởng của WS-Security signing/verification và XSD validation.
+- parser-limit rejection counts;
+- failure rate of valid requests;
+- overhead from WS-Security signing/verification and XSD validation.
 
-Không cần tạo input hàng GB hay “billion laughs” thật để chứng minh guard. Test tại `max` và `max+1` có tính lặp lại và ít rủi ro hơn.
+You do not need gigabyte payloads or real "billion laughs" to verify guards. Testing at `max` and `max+1` is repeatable and far safer.
 
-### 16.7. Test XSD validation sau parser không phải thay thế parser test
+### 16.7. Post-Parser XSD Tests Do Not Replace Parser Tests
 
-Nếu gửi 101 `item` và service từ chối đúng `maxOccurs=100`, đó là bằng chứng **schema validation hoạt động**. Nó chưa chứng minh DTD bị cấm, body bytes được giới hạn hoặc parser không chấp nhận 2.000 tầng XML.
+Sending 101 `item` elements and seeing `maxOccurs=100` reject it proves **schema validation works**. It does not prove DTDs are forbidden, body bytes are bounded, or the parser rejects 2,000 nested XML levels.
 
-Một bộ kiểm thử đầy đủ phải có **assertions riêng** cho từng lớp guard.
+A complete test suite needs **dedicated assertions** for each guard layer.
 
-## 17. Chẩn đoán lỗi XML processing security thường gặp
+## 17. Diagnosing Common XML Processing Security Failures
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Investigate |
 | --- | --- | --- |
-| Bật FSP nhưng XXE vẫn tải file | Chưa cấm DOCTYPE/external entities hoặc parser khác được dùng | Hardening đúng provider, test DTD/external resolution |
-| DOM unit test pass nhưng SOAP request vẫn gây OOM | SAAJ parse bằng provider khác trước interceptor | Xác minh message factory, JAXP limits, transport bytes |
-| XML sâu bị reject trong test nhưng production không | Test chạy parser khác hoặc JVM properties không có hiệu lực | Kiểm tra runtime JDK/provider và integration path |
-| Nhiều sibling `item` vượt giới hạn mà không bị chặn | Chỉ cấu hình `maxElementDepth` | Thêm total element counter và XSD maxOccurs |
-| Value attribute 1 MB vẫn được nhận | Chỉ đặt `elementAttributeLimit` (đếm attributes) | Đặt per-value/total attribute length và byte cap |
-| Field text dài nhưng mỗi event dưới limit | Chỉ kiểm tra từng `CHARACTERS` chunk | Cộng dồn text trên một element và toàn message |
-| `maxXMLNameLimit` không chặn text dài | Property giới hạn **tên XML**, không phải text | Dùng application text budget/XSD maxLength |
-| `maxOccurLimit` không chặn 10.000 items | Đây là limit XSD grammar, không phải runtime element count | Dùng `maxOccurs` + total elements |
-| DTD StAX bị bỏ qua không báo lỗi | `SUPPORT_DTD=false` có thể cho behavior bỏ qua | Test provider, dùng fail-closed DTD policy |
-| Parser chặn external entities nhưng XSLT vẫn tải URL | Transformer chưa được harden | `ACCESS_EXTERNAL_STYLESHEET` và trusted stylesheet/resolver |
-| XSD compiler truy cập Internet | `xs:import`/`xs:include` được tải ngoài | `ACCESS_EXTERNAL_SCHEMA=""` và strict local catalog |
-| XML dưới byte limit vẫn gây CPU cao | Depth, XPath, signature transforms hoặc schema phức tạp | Kiểm tra structural budgets/algorithm limits |
-| Gzip body nhỏ nhưng sau decompress quá lớn | Chỉ cap compressed bytes | Cap post-decompression, ratio/CPU |
-| SOAP Attachment làm cạn disk | Chỉ cap XML Envelope, không cap MIME/MTOM | Attachment count/bytes/storage quota |
-| XML input bị reject nhưng logs nở lớn | Log raw XML/exception | Dùng metadata, truncation/redaction |
-| SOAP client nhận HTML HTTP 413 thay vì Fault | Proxy từ chối trước SOAP parser | Phân biệt HTTP transport error với SOAP Fault |
-| Client nhận parse exception nhưng server không có request log | Lỗi có thể xảy ra trước dispatcher/interceptor | Gateway/servlet/parser logs và tracing |
-| Cấu hình security property ném exception rồi bị bỏ qua | App tiếp tục parse với defaults | Fail startup/stop request khi guard không hỗ trợ |
-| SOAP response ký bị lỗi sau filter | Interceptor sửa XML sau signing | Kiểm tra security order/signed parts |
-| Request valid WS-Security bị reject do text cap | Budget demo quá nhỏ cho Base64 token | Đo và điều chỉnh theo valid message worst-case |
-| Parser-limit errors tăng sau nâng Java | Defaults/provider behavior thay đổi | Regression tests, explicit quotas, release notes |
+| FSP enabled yet XXE still loads files | DOCTYPE/external entities not disabled, or different parser used | Harden exact provider, test DTD/external resolution |
+| DOM unit tests pass yet SOAP requests OOM | SAAJ parses with another provider before interceptors | Check message factory, JAXP limits, transport bytes |
+| Deep XML rejected in tests but not production | Test runs different parser or JVM properties ineffective | Check runtime JDK/provider and integration path |
+| Excessive sibling `item` elements slip through | Only `maxElementDepth` configured | Add total element counter and XSD `maxOccurs` |
+| 1 MB attribute value still accepted | Only `elementAttributeLimit` (counts attributes) set | Add per-value/total attribute length and byte caps |
+| Long text passes when each event is under limit | Checked individual `CHARACTERS` chunks only | Accumulate text per element and across whole message |
+| `maxXMLNameLimit` fails to stop long text | Property limits **XML names**, not text content | Use application text budget / XSD `maxLength` |
+| `maxOccurLimit` fails to stop 10,000 items | Governs XSD grammar complexity, not runtime element count | Use `maxOccurs` + total elements budget |
+| StAX silently ignores DTD without error | `SUPPORT_DTD=false` may ignore rather than throw | Test provider, enforce fail-closed DTD policy |
+| Parser blocks external entities yet XSLT fetches URL | Transformer not hardened | Set `ACCESS_EXTERNAL_STYLESHEET` and trusted stylesheets/resolvers |
+| XSD compiler reaches the internet | `xs:import`/`xs:include` fetched remotely | Set `ACCESS_EXTERNAL_SCHEMA=""` and strict local catalog |
+| XML under byte cap still spikes CPU | Depth, XPath, signature transforms, or complex schema | Check structural budgets / algorithm limits |
+| Small gzip body balloons after decompression | Only compressed bytes capped | Cap post-decompression size, ratio/CPU |
+| SOAP attachment fills disk | Only XML Envelope capped, not MIME/MTOM | Enforce attachment count/bytes/storage quotas |
+| Rejected XML bloats logs | Logging raw XML/exceptions | Log filtered metadata, truncate/redact |
+| SOAP client gets HTML HTTP 413 instead of Fault | Proxy rejected before SOAP parser | Distinguish HTTP transport errors from SOAP Faults |
+| Client sees parse exception with no server request log | Failure happened before dispatcher/interceptors | Check gateway/servlet/parser logs and tracing |
+| Security property exception caught and ignored | App continues parsing with defaults | Fail startup / reject requests when guard is unsupported |
+| Signed SOAP response fails after filter | Interceptor mutated XML after signing | Check security order / signed parts |
+| Valid WS-Security request rejected by text cap | Demo budget too small for Base64 token | Measure and tune for worst-case valid messages |
+| Parser-limit errors spike after Java upgrade | Defaults/provider behavior changed | Regression tests, explicit quotas, release notes |
 
-### 17.1. Quy trình phân tích theo lớp
+### 17.1. Layered Diagnostic Flow
 
 ```text
-1. Request đã đến gateway/servlet chưa?
+1. Did the request reach gateway/servlet?
     |-- no  -> DNS/TLS/proxy/security filter
     |-- yes
-2. Body bytes/chunked/decompressed size có vượt quota?
+2. Did body bytes / chunked / decompressed size exceed quota?
     |-- yes -> HTTP/input limit
     |-- no
-3. XML provider đã từ chối DTD/external resource chưa?
+3. Did XML provider reject DTD/external resources?
     |-- fail -> parser security settings
     |-- pass
-4. Depth/elements/attrs/text có được đo trước object materialization?
-    |-- no  -> thiếu guard đúng vị trí
+4. Were depth/elements/attrs/text measured before object materialization?
+    |-- no  -> missing guard at right stage
     |-- yes
-5. SOAP version/Envelope QName đúng?
+5. Are SOAP version / Envelope QName valid?
     |-- no  -> SOAP protocol
     |-- yes
-6. XSD/JAXB có kiểm tra đúng Body contract?
+6. Did XSD/JAXB validate Body contract?
     |-- no  -> schema/adapter
     |-- yes
-7. WS-Security/authorization/business limits đã qua?
+7. Did WS-Security/authorization/business limits pass?
     |-- no  -> security/business policy
     |-- yes -> invoke endpoint
 ```
 
-Chẩn đoán bằng **sự kiện đầu tiên thất bại** sẽ giúp không nhầm XML parser error với SOAP Fault nghiệp vụ hoặc HTTP proxy rejection.
+Diagnosing by the **first failing gate** prevents confusing XML parser errors with business SOAP Faults or HTTP proxy rejections.
 
-### 17.2. Những cách sửa sai thường gặp
+### 17.2. Common Wrong Fixes
 
-- **Sai:** tăng heap để chấp nhận mọi XML sâu. **Đúng:** đặt depth/element/text budgets, sau đó sizing heap cho workload hợp lệ.
-- **Sai:** chỉ bật `FEATURE_SECURE_PROCESSING` rồi tuyên bố chống XXE. **Đúng:** cấm DTD, external access và test provider.
-- **Sai:** đặt `maxOccurs` trong XSD rồi bỏ byte cap. **Đúng:** schema và transport quotas bổ sung nhau.
-- **Sai:** log raw SOAP bị reject để debug. **Đúng:** log IDs, limit reason/counters, dữ liệu đã lọc.
-- **Sai:** thêm interceptor chạy **sau SAAJ** rồi gọi là pre-parse protection. **Đúng:** harden parser/message factory và transport từ đầu.
-- **Sai:** tắt validation để đối tác cũ gửi payload lớn hơn. **Đúng:** thương lượng thay contract, có versioning/budget rõ.
-- **Sai:** cho phép `https` trong `ACCESS_EXTERNAL_SCHEMA` và coi là đủ host allowlist. **Đúng:** dùng strict resolver/catalog và outbound restrictions.
+- **Wrong:** increasing heap to accept arbitrarily deep XML. **Right:** set depth/element/text budgets, then size heap for valid workloads.
+- **Wrong:** enabling only `FEATURE_SECURE_PROCESSING` and declaring XXE solved. **Right:** forbid DTDs, disable external access, and test the provider.
+- **Wrong:** relying on XSD `maxOccurs` and dropping byte caps. **Right:** schema and transport quotas complement each other.
+- **Wrong:** logging raw rejected SOAP XML for debugging. **Right:** log IDs, limit reasons/counters, and filtered metadata.
+- **Wrong:** adding an interceptor **after SAAJ** and calling it pre-parse protection. **Right:** harden parsers/message factories and transport upfront.
+- **Wrong:** disabling validation so a legacy partner can send larger payloads. **Right:** negotiate contract updates with clear versioning and budgets.
+- **Wrong:** allowing `https` in `ACCESS_EXTERNAL_SCHEMA` and treating it as a host allowlist. **Right:** use strict resolvers/catalogs and outbound restrictions.
 
-### 17.3. Một policy cho nhiều kênh tích hợp
+### 17.3. One Policy Across Multiple Integration Channels
 
-Nếu service cùng nhận SOAP qua HTTPS và JMS (khi stack hỗ trợ), **cùng XML quota** vẫn nên áp dụng tại message parser, nhưng transport byte/concurrency/ack/redelivery policies khác nhau. Không được mặc định HTTP 413 có ý nghĩa với JMS consumer. Điều quan trọng là **input phải bị từ chối trước business side effect** và không gây retry/redelivery loop không kiểm soát.
+If a service accepts SOAP over both HTTPS and JMS (where supported by the stack), the **same XML quotas** still apply at the message parser, while transport byte, concurrency, ack, and redelivery policies differ. Never assume HTTP 413 makes sense for a JMS consumer. What matters is **rejecting invalid input before business side effects** without triggering uncontrolled retry/redelivery loops.
 
-## 18. Bài thực hành có đáp án
+## 18. Practice Exercises with Answers
 
-### Bài 1. Cùng byte size nhưng khác độ sâu
+### Exercise 1. Same Byte Size, Different Depth
 
-Hai request SOAP đều dài 20 KiB. Request A có độ sâu XML 8, request B có độ sâu 300.
+Two SOAP requests are both 20 KiB. Request A has XML depth 8; request B has depth 300.
 
-**Câu hỏi:** Chỉ có max HTTP body 256 KiB thì đã đủ chưa?
+**Question:** Is a 256 KiB max HTTP body enough?
 
-**Đáp án:** Chưa. Cả hai đều nằm dưới byte cap nhưng B có thể gây recursion/stack/CPU pressure. Cần `maxElementDepth` hoặc streaming depth counter ở parser **trước khi xây cây DOM/JAXB**, cùng schema/business validation.
+**Answer:** No. Both fall under the byte cap, yet B can cause recursion/stack/CPU pressure. You need `maxElementDepth` or a streaming depth counter at the parser **before constructing DOM/JAXB trees**, alongside schema and business validation.
 
-### Bài 2. XML rộng có thể vượt qua depth limit
+### Exercise 2. Wide XML Bypassing Depth Limits
 
-Một request có depth 4 nhưng chứa 100.000 `<item/>`.
+A request has depth 4 yet contains 100,000 `<item/>` elements.
 
-**Đáp án:** `maxElementDepth=64` không từ chối chỉ vì số lượng sibling elements. Cần total element count, XSD `maxOccurs`, HTTP byte cap và business collection size limit.
+**Answer:** `maxElementDepth=64` does not reject high sibling counts. You need a total element counter, XSD `maxOccurs`, an HTTP byte cap, and a business collection size limit.
 
-### Bài 3. `jdk.xml.maxOccurLimit` có bắt số item runtime không?
+### Exercise 3. Does `jdk.xml.maxOccurLimit` Enforce Runtime Item Counts?
 
-Bạn đặt `-Djdk.xml.maxOccurLimit=100` rồi nhận request có 101 `item`.
+You set `-Djdk.xml.maxOccurLimit=100` and receive a request with 101 `item` elements.
 
-**Đáp án:** Không thể dựa vào property này để enforce 100 items runtime; nó liên quan độ phức tạp dựng XSD grammar. Dùng `maxOccurs=100` trong XSD với validation bật, cộng thêm total elements budget.
+**Answer:** You cannot rely on this property to enforce 100 runtime items; it governs XSD grammar compilation complexity. Use `maxOccurs=100` in XSD with validation enabled, plus a total elements budget.
 
-### Bài 4. Số attributes và độ dài attribute values
+### Exercise 4. Attribute Count vs Attribute Value Length
 
-Một element có một attribute `description` chứa 2 MB text. `elementAttributeLimit=32`.
+An element has a single `description` attribute holding 2 MB of text. `elementAttributeLimit=32`.
 
-**Đáp án:** Số attribute là 1 nên không vượt hạn mức 32. Phải đặt **max attribute value length**, total attribute data quota và transport byte cap.
+**Answer:** The attribute count is 1, so it does not exceed 32. Enforce **max attribute value length**, a total attribute data quota, and a transport byte cap.
 
-### Bài 5. `maxXMLNameLimit` có bảo vệ `description` không?
+### Exercise 5. Does `maxXMLNameLimit` Protect `description`?
 
-**Đáp án:** Property giới hạn kích thước tên XML (tên element/attribute và thành phần namespace), không phải text content. Dùng application text budget và XSD `maxLength` thích hợp.
+**Answer:** That property bounds XML name lengths (element/attribute names and namespace components), not text content. Use an application text budget and XSD `maxLength` instead.
 
-### Bài 6. XML parser chia text thành nhiều events
+### Exercise 6. XML Parser Splitting Text Across Multiple Events
 
-`description` dài 15.000 ký tự nhưng parser trả ba `CHARACTERS` events, mỗi event 5.000 ký tự. Code chỉ kiểm tra `event.getTextLength() <= 8.000`.
+`description` is 15,000 characters long, yet the parser emits three `CHARACTERS` events of 5,000 characters each. Code checks only `event.getTextLength() <= 8,000`.
 
-**Đáp án:** Code sẽ sai khi chấp nhận ba chunks. Cần cộng tổng text trên **mỗi element** xuyên suốt events và tổng text toàn message, không dựa vào kích thước event lớn nhất.
+**Answer:** The check mistakenly accepts all three chunks. Accumulate text **per element** across events and across the whole message rather than checking the largest single event.
 
-### Bài 7. Vì sao `entityExpansionLimit=0` không phải cấm entities?
+### Exercise 7. Why Doesn't `entityExpansionLimit=0` Disable Entities?
 
-**Đáp án:** Với các JDK processing limits, giá trị nhỏ hơn hoặc bằng 0 thường mang nghĩa **không giới hạn**, không phải cấm. Nếu SOAP không cần DTD, từ chối DOCTYPE và external resolution; dùng entity limits dương làm lớp phòng vệ bổ sung.
+**Answer:** In JDK processing limits, values less than or equal to 0 usually mean **unlimited**, not forbidden. If SOAP does not need DTDs, reject DOCTYPE and external resolution; use positive entity limits as defense-in-depth.
 
-### Bài 8. `FEATURE_SECURE_PROCESSING` có đủ chặn XXE không?
+### Exercise 8. Is `FEATURE_SECURE_PROCESSING` Enough Against XXE?
 
-**Đáp án:** Không thể khẳng định với mọi parser/provider. Cần explicit DTD rejection, external DTD/entity access restrictions, XInclude policy, schema/XSLT external access settings và test provider thực tế.
+**Answer:** Not across all parsers and providers. You need explicit DOCTYPE rejection, external DTD/entity access restrictions, XInclude policy, schema/XSLT external access settings, and tests against the real provider.
 
-### Bài 9. StAX đã đặt `SUPPORT_DTD=false`
+### Exercise 9. StAX With `SUPPORT_DTD=false`
 
-Một test StAX không thấy exception khi XML có DOCTYPE; parser bỏ qua DTD.
+A StAX test sees no exception on XML containing a DOCTYPE; the parser simply skips the DTD.
 
-**Đáp án:** Một số StAX providers có thể bỏ qua DOCTYPE thay vì reject. Nếu security policy yêu cầu **từ chối message có DTD**, cần dùng parser/configuration hỗ trợ fail-closed hoặc kiểm tra DTD event/behavior theo provider và test. Không coi `SUPPORT_DTD=false` đồng nghĩa chắc chắn có exception.
+**Answer:** Some StAX providers ignore DOCTYPE rather than throwing. If security policy requires **rejecting messages with DTDs**, use a fail-closed parser/configuration or detect DTD events explicitly per provider and verify with tests. Never equate `SUPPORT_DTD=false` with a guaranteed exception.
 
-### Bài 10. Dùng DOM parser riêng nhưng SAAJ vẫn bị quá tải
+### Exercise 10. Separate DOM Parser Hardened, Yet SAAJ Still Overloads
 
-Ứng dụng có `SecureDomParser` đã test pass, nhưng `SaajSoapMessageFactory` tạo SOAP message bằng provider khác và bị OOM.
+The application has a passing `SecureDomParser`, yet `SaajSoapMessageFactory` builds SOAP messages via another provider and hits OOM.
 
-**Đáp án:** Hardened parser riêng **không tự nối vào SAAJ**. Cần kiểm tra parser do SAAJ thật sự sử dụng, giới hạn ở JAXP/provider, input bytes và chạy HTTP integration test qua message factory thực.
+**Answer:** A standalone hardened parser **does not wire itself into SAAJ**. Inspect the parser SAAJ actually uses, enforce limits at the JAXP/provider and input-byte layers, and run HTTP integration tests through the real message factory.
 
-### Bài 11. XPath/Transformer tải external resource
+### Exercise 11. XPath/Transformer Fetching External Resources
 
-Input SOAP không có DTD, nhưng hệ thống cho phép một XSLT stylesheet tải resource qua `document()`.
+SOAP input has no DTD, yet the system lets an XSLT stylesheet fetch a resource via `document()`.
 
-**Đáp án:** DTD rejection ở input parser không chặn mọi external resource access trong XSLT. Cần `ACCESS_EXTERNAL_STYLESHEET=""`, trusted stylesheets, URI resolver strict và network egress restrictions.
+**Answer:** DTD rejection on the input parser does not block external resource access in XSLT. Set `ACCESS_EXTERNAL_STYLESHEET=""`, use trusted stylesheets, strict URI resolvers, and network egress restrictions.
 
-### Bài 12. Schema imports từ Internet
+### Exercise 12. Schema Imports from the Internet
 
-`SchemaFactory` có `xs:import schemaLocation="https://random-host/schema.xsd"`. Service tự tải bất kỳ URL nào.
+`SchemaFactory` sees `xs:import schemaLocation="https://random-host/schema.xsd"`. The service downloads arbitrary URLs.
 
-**Đáp án:** Đây là external schema access không được kiểm soát; có thể gây SSRF/availability risk. Dùng trusted local XSDs và `ACCESS_EXTERNAL_SCHEMA=""`; khi cần includes/imports, dùng XML catalog/strict allowlist resolver, không cấp `https` tự do.
+**Answer:** This is uncontrolled external schema access, creating SSRF and availability risks. Use trusted local XSDs and `ACCESS_EXTERNAL_SCHEMA=""`; when includes/imports are needed, use an XML catalog or strict allowlist resolver rather than open `https`.
 
-### Bài 13. Một request SOAP có SOAP Header rất lớn
+### Exercise 13. A SOAP Request with a Massive SOAP Header
 
-Body chứa đúng 1 `GetOrderRequest`, nhưng Header có 10.000 metadata blocks.
+The Body holds a single valid `GetOrderRequest`, yet the Header carries 10,000 metadata blocks.
 
-**Đáp án:** XSD validation chỉ cho Body có thể không bắt Header quá lớn. Cần toàn Envelope element/byte budgets, header cardinality/size limits và security header policy riêng.
+**Answer:** Body-only XSD validation may miss oversized Headers. Enforce whole-Envelope element/byte budgets, header cardinality/size limits, and separate security header policies.
 
-### Bài 14. Vì sao MTOM cần quota riêng?
+### Exercise 14. Why Does MTOM Need Separate Quotas?
 
-SOAP Envelope 8 KiB, nhưng MIME attachment chứa 100 MB binary.
+The SOAP Envelope is 8 KiB, yet a MIME attachment carries 100 MB of binary data.
 
-**Đáp án:** Element/text counters chỉ nhìn XML Envelope sẽ không tự giới hạn binary attachment. Cần attachment count, bytes, disk/temp storage và decompression quotas ở message factory/transport layer.
+**Answer:** Element/text counters inspecting only the XML Envelope do not bound binary attachments. Enforce attachment count, byte, temporary disk storage, and decompression quotas at the message factory/transport layer.
 
-### Bài 15. XML Encryption và payload sau giải mã
+### Exercise 15. XML Encryption and Post-Decryption Payloads
 
-Encrypted Body nhỏ nhưng XML plaintext giải mã ra 20 MB text.
+The encrypted Body is small, yet decrypted plaintext XML expands to 20 MB of text.
 
-**Đáp án:** Phải giới hạn ciphertext/transport bytes **và** output sau giải mã nếu stack có thể thực thi ở bước đó. Chỉ byte cap trên encrypted message không bảo vệ hết tài nguyên của JAXB/parser downstream.
+**Answer:** Bound ciphertext/transport bytes **and** post-decryption output where the stack allows it. Capping encrypted message bytes alone does not protect downstream JAXB/parser resources.
 
-### Bài 16. HTTP request không có Content-Length
+### Exercise 16. HTTP Request Without `Content-Length`
 
-Client gửi chunked SOAP body vượt 2 MB; filter chỉ kiểm tra `Content-Length` khi có giá trị.
+A client sends a chunked SOAP body over 2 MB; a filter checks `Content-Length` only when present.
 
-**Đáp án:** Bypass được check header. Cần đếm **bytes đọc thực tế** trên input stream, không phụ thuộc Content-Length; đồng thời áp giới hạn ở proxy/connector.
+**Answer:** The header check is bypassed. Count **actual bytes read** from the input stream regardless of `Content-Length`, and enforce limits at proxy/connector layers as well.
 
-### Bài 17. SOAP Fault hay HTTP 413?
+### Exercise 17. SOAP Fault or HTTP 413?
 
-Gateway từ chối body vượt max size trước khi Spring-WS tạo SOAP Envelope.
+The gateway rejects a body exceeding max size before Spring-WS constructs a SOAP Envelope.
 
-**Đáp án:** HTTP 413 là phản hồi phù hợp ở transport. Không có nghĩa vụ/phương tiện chắc chắn để tạo SOAP Fault hợp lệ khi request chưa vào SOAP processing. Client phải phân biệt transport error với SOAP Fault.
+**Answer:** HTTP 413 is the appropriate transport response. There is no requirement or reliable way to build a valid SOAP Fault before entering SOAP processing. Clients must distinguish transport errors from SOAP Faults.
 
-### Bài 18. SOAP Body vi phạm `maxOccurs`
+### Exercise 18. SOAP Body Violates `maxOccurs`
 
-XSD định nghĩa `item maxOccurs=100`, nhưng request có 101 items. `PayloadValidatingInterceptor` bật request validation.
+XSD defines `item maxOccurs=100`, yet a request arrives with 101 items. `PayloadValidatingInterceptor` has request validation enabled.
 
-**Đáp án:** XSD validation phải từ chối theo contract khi XML đến giai đoạn đó. Tuy nhiên còn cần parser quotas trước validation để ngăn XML rất lớn hoặc DTD/entity bomb tiêu tốn tài nguyên trước khi schema check.
+**Answer:** XSD validation should reject per contract once XML reaches that stage. Still keep pre-validation parser quotas so oversized XML or DTD/entity bombs cannot exhaust resources prior to schema checking.
 
-### Bài 19. Hạn mức bị vượt sau khi business đã chạy
+### Exercise 19. Quota Exceeded After Business Logic Committed
 
-Một interceptor response phát hiện response XML quá lớn sau khi `PayOrder` đã commit.
+A response interceptor discovers the response XML is too large after `PayOrder` already committed.
 
-**Đáp án:** Response-phase rejection **không tự rollback** transaction đã commit. Cần hạn mức input/side-effect trước endpoint, transaction policy và idempotency để xử lý kết quả không rõ. Đừng retry thanh toán mù chỉ vì client không nhận response.
+**Answer:** Response-phase rejection **does not roll back** a committed transaction. Enforce input/side-effect limits before the endpoint, along with transaction policies and idempotency for uncertain outcomes. Never blindly retry payments just because the client missed the response.
 
-### Bài 20. Tại sao phải test ngưỡng và ngưỡng + 1?
+### Exercise 20. Why Test Both Threshold and Threshold + 1?
 
-Byte cap là 10.240 bytes. Test chỉ gửi request 100 bytes và request 10 MB.
+The byte cap is 10,240 bytes. Tests only send 100-byte and 10 MB requests.
 
-**Đáp án:** Chưa chứng minh xử lý **off-by-one** và boundary behavior. Cần test input đúng 10.240 bytes và 10.241 bytes, với các trường hợp XML hợp lệ/không hợp lệ riêng. Tương tự kiểm tra depth max/max+1, element count max/max+1 và text field max/max+1.
+**Answer:** That leaves **off-by-one** and boundary handling unproven. Test inputs of exactly 10,240 bytes and 10,241 bytes with both valid and invalid XML cases. Do the same for depth `max`/`max+1`, element count `max`/`max+1`, and text field `max`/`max+1`.
 
-### Bài 21. Parser security feature unsupported
+### Exercise 21. Unsupported Parser Security Feature
 
-`setFeature("disallow-doctype-decl", true)` ném `ParserConfigurationException`, code catch rồi tiếp tục parse.
+`setFeature("disallow-doctype-decl", true)` throws `ParserConfigurationException`, and code catches it and continues parsing.
 
-**Đáp án:** Đây là **fail-open**. Nếu feature bắt buộc để bảo vệ input, phải fail startup hoặc từ chối request, chọn provider hỗ trợ và test lại. Không được im lặng bỏ qua một security guard.
+**Answer:** That is **fail-open**. When a feature is mandatory to protect inputs, fail startup or reject requests, choose a supporting provider, and re-test. Never silently ignore a security guard.
 
-### Bài 22. Có nên log toàn bộ SOAP Body bị từ chối?
+### Exercise 22. Should Rejected Full SOAP Bodies Be Logged?
 
-Request bị reject vì text 10 MB. Developer đề xuất `logger.warn("{}", rawXml)`.
+A request is rejected due to 10 MB of text. A developer suggests `logger.warn("{}", rawXml)`.
 
-**Đáp án:** Không. Logging raw XML có thể gây memory/log amplification và lộ secrets/PII. Log giới hạn bị vượt, cấu hình quota, request ID/operation và counters đã được lọc; giữ chẩn đoán sâu trong hệ thống hạn chế quyền truy cập.
+**Answer:** No. Logging raw XML causes memory/log amplification and leaks secrets/PII. Log which limit tripped, the quota configuration, request ID/operation, and filtered counters; keep deep diagnostics in restricted-access systems.
 
-### Bài 23. Dùng `XMLStreamReader` sau khi SAAJ đã parse
+### Exercise 23. Using `XMLStreamReader` After SAAJ Already Parsed
 
-Ứng dụng chuyển DOM SOAP message do SAAJ tạo thành `Source` rồi chạy StAX counter.
+The application converts a SAAJ-created DOM SOAP message into a `Source` and then runs a StAX counter.
 
-**Đáp án:** Counter có thể phát hiện vi phạm nhưng **quá muộn** để ngăn bộ nhớ đã cấp cho DOM. Cần limit ở message factory/parser/transport trước khi DOM được tạo, hoặc pipeline streaming thật sự.
+**Answer:** The counter can detect violations, yet it runs **too late** to prevent DOM memory allocation. Enforce limits at the message factory/parser/transport before DOM creation, or use a true streaming pipeline.
 
-### Bài 24. `ReplyTo` và external references
+### Exercise 24. `ReplyTo` and External References
 
-SOAP Header có URL `wsa:ReplyTo` là địa chỉ nội bộ không được phép; ứng dụng server gửi callback tới đó.
+A SOAP Header carries a `wsa:ReplyTo` URL pointing to an unauthorized internal address, and the server sends a callback there.
 
-**Đáp án:** Đây là rủi ro outbound SSRF/callback routing riêng. Giới hạn XML byte/depth không đủ; cần xác thực caller, validate/allowlist callback destinations, chặn mạng nội bộ/link-local và kiểm soát TLS/redirect. Không coi parse thành công là quyền được gọi URL bất kỳ.
+**Answer:** This is a separate outbound SSRF/callback-routing risk. XML byte/depth limits are insufficient; authenticate callers, validate/allowlist callback destinations, block internal/link-local networks, and control TLS/redirects. Never treat successful parsing as permission to call arbitrary URLs.
 
-## 19. Checklist cấu hình và kiểm thử production
+## 19. Production Configuration and Testing Checklist
 
-| Lớp | Câu hỏi nghiệm thu |
+| Layer | Acceptance Question |
 | --- | --- |
-| HTTP gateway | Có giới hạn body size, concurrent requests, rate, header count và timeout không? |
-| Chunked | Có đếm bytes đọc thực, không chỉ Content-Length không? |
-| Compressed input | Có quota sau giải nén, CPU/time và ratio nếu hỗ trợ compression không? |
-| SOAP factory | Biết đang dùng `SaajSoapMessageFactory`, AXIOM hay provider khác? XML parser nào thực sự chạy? |
-| DTD | DOCTYPE từ untrusted SOAP input bị từ chối theo policy? |
-| XXE | External general/parameter entities và external DTD loading bị chặn? |
-| XInclude | Không tự bật hoặc có policy cụ thể? |
-| JAXP FSP | Bật khi hỗ trợ, không coi là biện pháp duy nhất? |
-| Depth | Có explicit maximum và test max/max+1 trên path thực? |
-| Element count | Có toàn Envelope counter + max occurrences trong XSD? |
-| Attributes | Giới hạn count, per-value và total attribute text? |
-| Text | Giới hạn per-element và tổng text, cộng dồn qua StAX/SAX events? |
-| Entity expansion | `entityExpansionLimit`, total entity size và các limit khác được đặt/test? |
-| XML names | `maxXMLNameLimit` phù hợp workload, không nhầm với value length? |
+| HTTP gateway | Are body size, concurrent requests, rate, header count, and timeouts bounded? |
+| Chunked | Are actual bytes read counted rather than relying solely on `Content-Length`? |
+| Compressed input | Are post-decompression quotas, CPU/time, and ratios enforced if compression is enabled? |
+| SOAP factory | Do you know whether `SaajSoapMessageFactory`, AXIOM, or another provider runs, and which XML parser executes? |
+| DTD | Is DOCTYPE rejected on untrusted SOAP inputs per policy? |
+| XXE | Are external general/parameter entities and external DTD loading blocked? |
+| XInclude | Is it disabled or governed by an explicit policy? |
+| JAXP FSP | Enabled where supported, without treating it as the sole defense? |
+| Depth | Is there an explicit maximum tested at `max`/`max+1` on the real path? |
+| Element count | Is there a full-Envelope counter plus XSD `maxOccurs` constraints? |
+| Attributes | Are count, per-value length, and total attribute text bounded? |
+| Text | Are per-element and total text bounded, accumulated across StAX/SAX events? |
+| Entity expansion | Are `entityExpansionLimit`, total entity size, and related limits set and tested? |
+| XML names | Is `maxXMLNameLimit` tuned to the workload and not confused with value length? |
 | Schema | Trusted XSDs, strict imports/includes resolver, `ACCESS_EXTERNAL_SCHEMA=""`? |
-| XSLT | Trusted templates, `ACCESS_EXTERNAL_STYLESHEET=""`, không lấy URL từ input? |
-| JAXB | Unmarshaller thực sự dùng parser đã harden hoặc provider có quotas? |
-| WS-Security | Signature/reference/transforms/crypted XML có limit và trust policy phù hợp? |
-| Attachments | MTOM/MIME file count/size/temp disk/decompression quotas? |
-| Errors | Parser/HTTP reject không lộ XML, stack trace, credentials? |
-| Side effects | XML vượt quota không gọi business service/DB/partner API? |
-| Observability | Counter/metric theo reason, low-cardinality labels và log redaction? |
-| Concurrency | Heap/CPU/thread limits, rate limiting và timeout khi nhiều valid/invalid requests? |
-| Upgrade | Có regression tests khi nâng JDK/Spring-WS/JAXB/SAAJ/WSS4J/provider? |
+| XSLT | Trusted templates, `ACCESS_EXTERNAL_STYLESHEET=""`, no input-chosen URLs? |
+| JAXB | Does the unmarshaller actually use a hardened parser or quota-enforcing provider? |
+| WS-Security | Do signatures/references/transforms/encrypted XML have appropriate limits and trust policies? |
+| Attachments | Are MTOM/MIME file count, bytes, temp disk, and decompression quotas enforced? |
+| Errors | Do parser/HTTP rejections avoid leaking XML, stack traces, or credentials? |
+| Side effects | Do over-quota XML requests avoid calling business services/DB/partner APIs? |
+| Observability | Are counters/metrics emitted by reason with low-cardinality labels and log redaction? |
+| Concurrency | Do heap/CPU/thread limits, rate limits, and timeouts hold under concurrent valid/invalid traffic? |
+| Upgrades | Are regression tests re-run when upgrading JDK/Spring-WS/JAXB/SAAJ/WSS4J/providers? |
 
-### 19.1. Một mẫu thiết kế budget ban đầu
+### 19.1. Initial Budget Design Template
 
-Đây là **khung điền thông số**, không phải cấu hình dùng ngay:
+This is a **parameter worksheet**, not ready-to-use config:
 
 ```text
 Contract operation: SubmitOrder
@@ -1914,7 +1914,7 @@ Max total elements: ____
 Max attributes per element: ____
 Max attribute value characters: ____
 Max total text characters: ____
-Max entity expansions: ____ (hoặc cấm DTD hoàn toàn)
+Max entity expansions: ____ (or forbid DTD completely)
 XSD field length constraints: ____
 Max MTOM attachments / total bytes: ____
 Request read timeout / processing deadline: ____
@@ -1923,41 +1923,41 @@ Expected rejection response behavior: ____
 Integration test environment/provider: ____
 ```
 
-Đội phát triển nên điền dựa trên WSDL/XSD, request mẫu **lớn nhất nhưng hợp lệ**, nhu cầu WS-Security/attachments và capacity test; sau đó chốt thresholds với đội vận hành và bảo mật.
+The development team should fill this out based on WSDL/XSD, the **largest valid sample requests**, WS-Security/attachment requirements, and capacity tests; then finalize thresholds with operations and security teams.
 
-### 19.2. Trình tự rollout ít rủi ro
+### 19.2. Low-Risk Rollout Sequence
 
-1. **Inventory** những con đường XML vào service: HTTP SOAP, JMS nếu có, file imports, attachments, admin endpoints.
-2. **Chọn policy**: cấm DTD, cấm external access trừ trusted catalog, depth/count/bytes quotas.
-3. **Cấu hình provider thực**: JAXP/SAAJ/StAX/JAXB/XSLT/SchemaFactory settings.
-4. **Thêm constraints tại contract**: XSD maxLength/maxOccurs, SOAP Header policies.
-5. **Đặt tầng sớm nhất**: proxy/input byte limit và parser limits trước expensive processing.
-6. **Thử boundary tests**: đúng cap, cap+1, version mismatch, DTD, XML Header lớn, WS-Security hợp lệ.
-7. **Thử HTTP integration** trên Docker/JDK/Spring-WS đúng production, không chỉ unit parser.
-8. **Thử concurrency** với workloads hợp lệ và request sát quota.
-9. **Quan sát** CPU/GC/parse latency/rejection, chỉnh ngưỡng theo evidence.
-10. **Khóa regression tests** và chạy lại khi nâng dependency hoặc hợp đồng XSD/WSDL.
+1. **Inventory** all XML ingress paths into the service: HTTP SOAP, JMS if applicable, file imports, attachments, admin endpoints.
+2. **Define policy**: forbid DTDs, forbid external access except trusted catalogs, set depth/count/byte quotas.
+3. **Configure actual providers**: JAXP/SAAJ/StAX/JAXB/XSLT/SchemaFactory settings.
+4. **Add contract constraints**: XSD `maxLength`/`maxOccurs` and SOAP Header policies.
+5. **Place earliest guards**: proxy/input byte limits and parser limits ahead of expensive processing.
+6. **Run boundary tests**: at cap, cap+1, version mismatches, DTDs, huge XML Headers, and valid WS-Security.
+7. **Run HTTP integration** on production-matching Docker/JDK/Spring-WS, not just parser unit tests.
+8. **Run concurrency tests** with valid workloads alongside near-quota requests.
+9. **Observe** CPU/GC/parse latency/rejections and tune thresholds from evidence.
+10. **Lock in regression tests** and re-run on dependency or XSD/WSDL contract upgrades.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Bảo vệ XML processing không phải chỉ đặt một thuộc tính “secure”**. Với Spring-WS SOAP, XML có nhiều kích thước và chi phí khác nhau:
+**Securing XML processing is more than setting a single "secure" flag.** In Spring-WS SOAP, XML carries multiple dimensions of size and cost:
 
-- **Độ sâu**: giới hạn bằng `jdk.xml.maxElementDepth` hoặc streaming depth counter, tránh recursion/stack exhaustion.
-- **Số phần tử**: kiểm tra total elements độc lập; `jdk.xml.maxOccurLimit` **không phải** runtime element quota. Dùng thêm XSD `maxOccurs`.
-- **Thuộc tính và tên XML**: `elementAttributeLimit` giới hạn attribute count, `maxXMLNameLimit` giới hạn tên; cần quota **riêng** cho attribute value length.
-- **Độ dài text**: kiểm tra per-element và total text, cộng qua nhiều `CHARACTERS`/CDATA events; XSD `maxLength` chỉ có ý nghĩa khi validation được thực thi.
-- **Mở rộng thực thể**: ưu tiên **cấm DOCTYPE** khi không có nhu cầu DTD; sau đó dùng entity expansion/size limits làm defense-in-depth.
-- **Tài nguyên ngoài**: cấm external entities/DTD/XInclude, khóa `ACCESS_EXTERNAL_SCHEMA` và `ACCESS_EXTERNAL_STYLESHEET`, dùng trusted catalogs/strict resolvers.
-- **Bytes**: áp quota sớm ở HTTP/proxy/servlet, kể cả chunked input; xử lý compressed payload và MTOM attachments riêng.
-- **Spring-WS pipeline**: SAAJ có thể đã dựng SOAP message trước `EndpointInterceptor`; harden **message factory/parser thật**, không chỉ một bean DOM parser riêng.
-- **JAXB/WS-Security**: giới hạn trước object materialization/signature verification, kiểm soát XML sau giải mã, signed parts và attachments.
-- **Fault/HTTP response**: từ chối có kiểm soát, không hứa mọi parse error thành SOAP Fault, không log raw XML/secrets.
-- **Kiểm thử**: đặt ngưỡng dựa trên contract và năng lực hệ thống, test đúng cap/cap+1, provider thực, HTTP integration và side-effect prevention.
+- **Depth**: bound via `jdk.xml.maxElementDepth` or a streaming depth counter to prevent recursion/stack exhaustion.
+- **Element count**: enforce a total element cap independently; `jdk.xml.maxOccurLimit` is **not** a runtime element quota. Pair with XSD `maxOccurs`.
+- **Attributes and XML names**: `elementAttributeLimit` caps attribute count, `maxXMLNameLimit` caps names; enforce a **separate** quota on attribute value length.
+- **Text length**: bound per-element and total text, accumulating across `CHARACTERS`/CDATA events; XSD `maxLength` only applies when validation runs.
+- **Entity expansion**: prefer **forbidding DOCTYPE** when DTDs are unneeded; pair with entity expansion/size limits as defense-in-depth.
+- **External resources**: forbid external entities/DTDs/XInclude, lock `ACCESS_EXTERNAL_SCHEMA` and `ACCESS_EXTERNAL_STYLESHEET`, and use trusted catalogs/strict resolvers.
+- **Bytes**: enforce quotas early at HTTP/proxy/servlet, including chunked inputs; handle compressed payloads and MTOM attachments separately.
+- **Spring-WS pipeline**: SAAJ may build the SOAP message before `EndpointInterceptor`; harden the **actual message factory/parser**, not just a standalone DOM parser bean.
+- **JAXB/WS-Security**: enforce limits ahead of object materialization and signature verification; bound decrypted XML, signed parts, and attachments.
+- **Fault/HTTP responses**: reject in a controlled manner, never promise every parse error produces a SOAP Fault, and never log raw XML or secrets.
+- **Testing**: set thresholds from contracts and capacity, test `max` and `max+1` on the real provider, run HTTP integration tests, and prove zero side effects.
 
-Mô hình để ghi nhớ:
+Model to remember:
 
 ```text
-SOAP bytes từ đối tác
+SOAP bytes from partner
     -> Gateway byte/time/concurrency limits
     -> Servlet streaming byte limits
     -> Hardened SOAP XML parser
@@ -1971,13 +1971,13 @@ SOAP bytes từ đối tác
     -> XSD validation
          maxOccurs/maxLength/pattern/types
     -> JAXB / WS-Security / business checks
-    -> SOAP response hoặc controlled rejection
-    -> Logs/metrics không chứa dữ liệu nhạy cảm
+    -> SOAP response or controlled rejection
+    -> Logs/metrics free of sensitive data
 ```
 
-**Thông điệp cuối cùng:** một request XML có kích thước nhỏ vẫn có thể rất tốn tài nguyên; một request hợp cú pháp chưa chắc hợp contract; một hệ thống có TLS/WS-Security chưa chắc an toàn trước XML resource exhaustion. Hãy áp giới hạn **đúng loại, đúng thời điểm và đúng parser**, rồi chứng minh bằng kiểm thử có thể lặp lại.
+**Final takeaway:** a small XML request can still be hugely expensive; a syntactically valid request is not necessarily contract-valid; and a system with TLS/WS-Security is not automatically safe from XML resource exhaustion. Apply limits of **the right kind, at the right time, on the right parser**, and prove them with repeatable tests.
 
-### Tài liệu tham khảo
+### References
 
 - [Oracle — Java API for XML Processing (JAXP) Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html).
 - [Oracle — JAXP Processing Limit Definitions](https://docs.oracle.com/javase/tutorial/jaxp/limits/limits.html).

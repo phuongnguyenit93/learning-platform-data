@@ -1,120 +1,120 @@
-# Cho phép hoặc chặn loại tài nguyên cấp namespace và cấp cluster
+# Allowing or Blocking Namespaced and Cluster-Scoped Resource Types
 
-AppProject cho phép Argo CD giới hạn loại đối tượng mà các Application trong project được quản lý. Quy tắc này giúp tách quyền triển khai workload thông thường khỏi quyền tạo tài nguyên có phạm vi rộng như Namespace, ClusterRole hoặc CustomResourceDefinition.
+AppProject allows Argo CD to restrict the object types that Applications in the project can manage. This rule helps separate normal workload deployment permissions from permissions to create broad-scoped resources such as Namespace, ClusterRole, or CustomResourceDefinition.
 
-Muốn viết policy đúng, cần trả lời ba câu hỏi theo thứ tự: tài nguyên thuộc API group nào, Kind nào và scope nào? Sau đó chọn đúng danh sách cho phép hoặc chặn của AppProject. Một rule đúng tên nhưng đặt vào danh sách sai scope không tạo ra giới hạn như mong muốn.
+To write a proper policy, answer three questions in order: which API group does the resource belong to, which Kind, and which scope? Then select the appropriate allow or deny list on the AppProject. A rule with the right name placed into the wrong scope's list does not create the intended restriction.
 
-Bài này giải thích bốn field policy, cách đọc kết quả khi allow và deny cùng khớp, ranh giới với Kubernetes RBAC, rồi thực hành các ca được phép và bị từ chối trong project riêng.
+This lesson explains the four policy fields, how to read outcomes when both allow and deny match, boundaries with Kubernetes RBAC, and then practices allowed and denied cases in a dedicated project.
 
-## 1. Scope do loại API quyết định
+## 1. Scope is determined by the API type
 
-Kubernetes có tài nguyên namespaced và cluster-scoped. Namespace tổ chức các đối tượng có scope namespaced; các loại như Node hoặc Namespace không nằm bên trong một namespace. [Kubernetes: Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
+Kubernetes has namespaced and cluster-scoped resources. Namespaces organize objects with namespaced scope; types like Node or Namespace do not sit inside a namespace. [Kubernetes: Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
 
-| Tài nguyên | API group | Scope | Điểm dễ nhầm |
+| Resource | API group | Scope | Common pitfall |
 |---|---|---|---|
-| ConfigMap | `""` | Namespaced | Core API group là chuỗi rỗng |
-| Service | `""` | Namespaced | Không dùng group `v1` |
-| Deployment | `apps` | Namespaced | Kind là `Deployment`, không phải `deployments` |
-| NetworkPolicy | `networking.k8s.io` | Namespaced | Không thuộc core API group |
-| Role, RoleBinding | `rbac.authorization.k8s.io` | Namespaced | Có chữ RBAC nhưng vẫn có scope namespace |
-| ClusterRole, ClusterRoleBinding | `rbac.authorization.k8s.io` | Cluster | Khác Role và RoleBinding |
-| Namespace | `""` | Cluster | Bản thân đối tượng Namespace là cluster-scoped |
-| CustomResourceDefinition | `apiextensions.k8s.io` | Cluster | Định nghĩa API, không phải mọi instance của API đó |
-| StorageClass | `storage.k8s.io` | Cluster | Destination namespace không giới hạn đối tượng này |
+| ConfigMap | `""` | Namespaced | Core API group is an empty string |
+| Service | `""` | Namespaced | Do not use group `v1` |
+| Deployment | `apps` | Namespaced | Kind is `Deployment`, not `deployments` |
+| NetworkPolicy | `networking.k8s.io` | Namespaced | Does not belong to the core API group |
+| Role, RoleBinding | `rbac.authorization.k8s.io` | Namespaced | Contains RBAC in the name yet is namespaced |
+| ClusterRole, ClusterRoleBinding | `rbac.authorization.k8s.io` | Cluster | Distinct from Role and RoleBinding |
+| Namespace | `""` | Cluster | The Namespace object itself is cluster-scoped |
+| CustomResourceDefinition | `apiextensions.k8s.io` | Cluster | API definition, not every instance of that API |
+| StorageClass | `storage.k8s.io` | Cluster | Destination namespace does not restrict this object |
 
-Không xác định scope bằng việc file có dòng `metadata.namespace` hay không. Một Deployment không ghi namespace vẫn là loại namespaced; namespace có thể được bổ sung từ ngữ cảnh triển khai. Thêm `metadata.namespace` vào manifest Namespace không biến nó thành tài nguyên namespaced.
+Do not determine scope by whether a file contains a `metadata.namespace` line. A Deployment that omits `namespace` is still namespaced; the namespace may be supplied from the deployment context. Adding `metadata.namespace` to a Namespace manifest does not turn it into a namespaced resource.
 
-Đọc API discovery của cluster đích:
+Inspect API discovery on the target cluster:
 
 ```bash
 kubectl --context training-target api-resources --namespaced=true -o wide
 kubectl --context training-target api-resources --namespaced=false -o wide
 ```
 
-Xem cột API version, namespaced và kind. Nếu không có quyền discovery hoặc API chưa được cài, ghi rõ giới hạn đó, không đoán scope từ tên thư mục chứa manifest.
+Check the API version, namespaced, and kind columns. If discovery permissions are missing or the API is not installed yet, note that limitation rather than guessing scope from the directory name containing the manifest.
 
-### CRD và custom resource là hai loại cần cấp quyền riêng
+### CRD and custom resource are two types requiring separate permissions
 
-Ví dụ CRD định nghĩa `Widget` trong group `training.example.com`. Chính CRD là `apiextensions.k8s.io/CustomResourceDefinition`, scope cluster. Những Widget được tạo theo API đó có scope namespaced hoặc cluster theo cấu hình CRD.
+For example, a CRD defines `Widget` in the `training.example.com` group. The CRD itself is `apiextensions.k8s.io/CustomResourceDefinition`, cluster-scoped. `Widget` objects created under that API are namespaced or cluster-scoped according to the CRD configuration.
 
-Cho phép `Widget` không có nghĩa cho phép cài CRD. Cho phép cài CRD cũng không tự động cho phép mọi Widget. Hãy kiểm tra scope của API đã đăng ký và viết rule cho từng loại cần quản lý. [Kubernetes: Custom Resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/).
+Allowing `Widget` does not mean allowing CRD installation. Allowing CRD installation does not automatically allow every `Widget` either. Check the registered API's scope and write rules for each type to be managed. [Kubernetes: Custom Resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/).
 
-## 2. Viết `group` và `kind` đúng
+## 2. Writing `group` and `kind` correctly
 
-Một rule loại tài nguyên sử dụng API group và Kind, không sử dụng toàn bộ `apiVersion`:
+A resource type rule uses the API group and Kind, not the entire `apiVersion`:
 
 ```yaml
-# Manifest workload
+# Workload manifest
 apiVersion: apps/v1
 kind: Deployment
 ```
 
 ```yaml
-# Rule trong AppProject
+# Rule in AppProject
 group: apps
 kind: Deployment
 ```
 
-Với core API:
+For the core API:
 
 ```yaml
-# Manifest workload
+# Workload manifest
 apiVersion: v1
 kind: ConfigMap
 ```
 
 ```yaml
-# Rule trong AppProject
+# Rule in AppProject
 group: ""
 kind: ConfigMap
 ```
 
-Các lỗi thường gặp:
+Common mistakes:
 
-| Rule sai | Lý do |
+| Wrong rule | Reason |
 |---|---|
-| `group: apps/v1` | Đã đưa version vào group |
-| `group: v1` cho ConfigMap | Core group phải rỗng |
-| `kind: deployments` | Dùng tên resource số nhiều thay cho Kind |
-| `kind: deployment` | Không khớp cách viết Kind `Deployment` |
-| Chặn Namespace trong `namespaceResourceBlacklist` | Đặt sai scope |
-| Chặn NetworkPolicy với `group: ""` | Sai group của API hiện hành |
+| `group: apps/v1` | Included the version in `group` |
+| `group: v1` for ConfigMap | Core group must be empty |
+| `kind: deployments` | Used plural resource name instead of Kind |
+| `kind: deployment` | Does not match the `Deployment` Kind casing |
+| Blocking Namespace in `namespaceResourceBlacklist` | Placed in the wrong scope |
+| Blocking NetworkPolicy with `group: ""` | Wrong group for the current API |
 
-Wildcard phải được ghi như chuỗi YAML:
+Wildcards must be written as YAML strings:
 
 ```yaml
 group: "*"
 kind: "*"
 ```
 
-Hai wildcard ở đây nghĩa là khớp mọi group và kind trong danh sách có scope tương ứng. Nó không tự đổi scope và không cấp quyền Kubernetes API.
+The two wildcards here match any group and kind within the list of the corresponding scope. They do not change scope or grant Kubernetes API permissions.
 
-## 3. Bốn field policy của AppProject
+## 3. The four AppProject policy fields
 
-Tên field của API vẫn dùng `Whitelist` và `Blacklist`. Trong diễn giải, ta gọi chúng là danh sách cho phép và danh sách chặn.
+The API field names still use `Whitelist` and `Blacklist`. In explanations, we refer to them as allowlists and denylists.
 
-| Field | Đối tượng được xét | Vai trò |
+| Field | Objects evaluated | Role |
 |---|---|---|
-| `namespaceResourceWhitelist` | Loại namespaced | Giới hạn tập loại được phép khi dùng allowlist tường minh |
-| `namespaceResourceBlacklist` | Loại namespaced | Loại bỏ các loại không được quản lý |
-| `clusterResourceWhitelist` | Loại cluster-scoped | Xác định tập loại được phép |
-| `clusterResourceBlacklist` | Loại cluster-scoped | Chặn các loại khớp, kể cả khi allowlist cũng cho phép |
+| `namespaceResourceWhitelist` | Namespaced types | Restricts the allowed set when using an explicit allowlist |
+| `namespaceResourceBlacklist` | Namespaced types | Excludes unmanaged types |
+| `clusterResourceWhitelist` | Cluster-scoped types | Defines the allowed set |
+| `clusterResourceBlacklist` | Cluster-scoped types | Blocks matching types, even when also permitted by allowlist |
 
-Các field được mô tả trong ví dụ AppProject và kiểu API chính thức. Một số phiên bản còn hỗ trợ hạn chế theo tên đối tượng cluster-scoped; bài này tập trung group/kind, không yêu cầu phần mở rộng theo tên. Kiểm tra CRD và server của môi trường trước khi dùng field phụ thuộc phiên bản. [Argo CD: Project specification](https://argo-cd.readthedocs.io/en/stable/operator-manual/project-specification/), [manifest project mẫu chính thức](https://github.com/argoproj/argo-cd/blob/stable/docs/operator-manual/project.yaml).
+These fields are described in the AppProject examples and official API types. Some versions also support restricting cluster-scoped objects by name; this lesson focuses on group/kind and does not require name-based extensions. Check your environment's CRD and server before using version-dependent fields. [Argo CD: Project specification](https://argo-cd.readthedocs.io/en/stable/operator-manual/project-specification/), [official sample project manifest](https://github.com/argoproj/argo-cd/blob/stable/docs/operator-manual/project.yaml).
 
-### Tài nguyên cấp cluster: cần được cho phép và không bị chặn
+### Cluster-scoped resources: must be allowed and not blocked
 
-Mô hình quyết định:
+Decision model:
 
 ```text
-Được phép theo loại
-    = có rule cluster allowlist khớp
-      VÀ không có rule cluster denylist khớp
+Permitted by type
+    = matching cluster allowlist rule
+      AND no matching cluster denylist rule
 ```
 
-Nếu cluster allowlist không có rule nào, không có loại cluster-scoped nào được cho phép theo danh sách đó. Chỉ thêm một deny rule không tạo ra quyền cho các loại cluster khác.
+If the cluster allowlist has no rules, no cluster-scoped types are allowed by that list. Adding only a deny rule does not grant permissions for other cluster types.
 
-Ví dụ chỉ cho phép Namespace ở tầng loại tài nguyên:
+Example allowing only Namespace at the resource type layer:
 
 ```yaml
 spec:
@@ -123,15 +123,15 @@ spec:
       kind: Namespace
 ```
 
-Điều này không cho phép ClusterRole hoặc CRD. Nó cũng không giới hạn tên Namespace chỉ bằng destination namespace của Application; Namespace là đối tượng cluster-scoped. Nếu cần hạn chế chi tiết hơn, dùng cơ chế hỗ trợ đúng phiên bản cùng Kubernetes RBAC/admission phù hợp.
+This does not allow ClusterRole or CRD. Nor does it restrict Namespace names solely to the Application's destination namespace; Namespace is a cluster-scoped object. If finer restrictions are needed, use version-appropriate mechanisms together with suitable Kubernetes RBAC/admission policies.
 
-### Tài nguyên namespaced: chú ý allowlist không khai báo và danh sách rỗng
+### Namespaced resources: watch out for omitted allowlist vs empty list
 
-Khi không khai báo namespace allowlist, mô hình truyền thống là cho phép các loại namespaced trừ các loại bị blacklist chặn. Khi khai báo allowlist tường minh, loại tài nguyên phải nằm trong tập cho phép và không bị denylist chặn.
+When the namespace allowlist is omitted, the traditional model allows namespaced types except those blocked by the blacklist. When an explicit allowlist is declared, the resource type must be in the allowed set and not blocked by the denylist.
 
-Không gộp “không khai báo field” với “khai báo danh sách rỗng” thành một quy tắc chung. Trong mã nguồn hiện hành, allowlist namespaced `nil` và danh sách rỗng tường minh được phân biệt; danh sách rỗng không tạo ra loại được cho phép. Kiểm tra cấu hình live sau khi đi qua công cụ tạo YAML/API thay vì suy từ template đầu vào. [Mã nguồn AppProject: IsGroupKindNamePermitted](https://github.com/argoproj/argo-cd/blob/stable/pkg/apis/application/v1alpha1/app_project_types.go).
+Do not lump "omitted field" and "explicit empty list" into one rule. In the current source code, a `nil` namespaced allowlist and an explicit empty list are distinguished; an empty list yields no allowed types. Inspect the live configuration after passing through YAML/API tooling rather than assuming from an input template. [AppProject source code: IsGroupKindNamePermitted](https://github.com/argoproj/argo-cd/blob/stable/pkg/apis/application/v1alpha1/app_project_types.go).
 
-Nếu muốn biểu đạt rõ “chặn mọi loại namespaced”, một rule deny wildcard là minh họa dễ đọc:
+If you want to clearly express "block all namespaced types", a wildcard deny rule is an easy-to-read illustration:
 
 ```yaml
 spec:
@@ -140,11 +140,11 @@ spec:
       kind: "*"
 ```
 
-Không dùng đoạn rút gọn này để thay toàn bộ project đang chạy. Khi sửa project, phải giữ các field và phạm vi quản lý đã được xem xét.
+Do not use this snippet to replace an entire running project. When editing a project, preserve the reviewed fields and management scope.
 
-## 4. Allow và deny cùng khớp: deny chặn
+## 4. Allow and deny both match: deny blocks
 
-Giả sử:
+Suppose:
 
 ```yaml
 spec:
@@ -158,18 +158,18 @@ spec:
       kind: Service
 ```
 
-Kết quả ở tầng loại tài nguyên:
+Result at the resource type layer:
 
-| Loại | Khớp allowlist? | Khớp denylist? | Kết quả |
+| Type | Matches allowlist? | Matches denylist? | Result |
 |---|---|---|---|
-| ConfigMap | Có | Không | Cho phép |
-| Service | Có | Có | Chặn |
-| Secret | Không | Không | Chặn do không nằm trong allowlist tường minh |
-| Deployment | Không | Không | Chặn do không nằm trong allowlist tường minh |
+| ConfigMap | Yes | No | Allowed |
+| Service | Yes | Yes | Blocked |
+| Secret | No | No | Blocked because not in the explicit allowlist |
+| Deployment | No | No | Blocked because not in the explicit allowlist |
 
-Thứ tự các hàng YAML không làm rule cho phép thắng rule chặn. Không dùng một wildcard deny rồi thêm allow cụ thể với kỳ vọng allow đó là ngoại lệ ưu tiên cao hơn.
+YAML entry order does not make an allow rule beat a deny rule. Do not put a wildcard deny and then add an explicit allow expecting that allow to act as a higher-priority exception.
 
-Ví dụ cluster:
+Cluster example:
 
 ```yaml
 spec:
@@ -181,49 +181,49 @@ spec:
       kind: "*"
 ```
 
-ClusterRole và ClusterRoleBinding bị chặn theo group, nhưng wildcard allow vẫn mở rất nhiều loại khác. Ví dụ này minh họa logic, không phải cấu hình khuyến nghị cho project ứng dụng thông thường. Một allowlist hẹp thường giúp nhìn rõ các khả năng mà project được cấp hơn.
+ClusterRole and ClusterRoleBinding are blocked by group, yet the wildcard allow still opens many other types. This example illustrates the logic, not a recommended configuration for a normal application project. A narrow allowlist usually makes it easier to see what capabilities a project has been granted.
 
-## 5. AppProject là một lớp kiểm soát, không thay Kubernetes RBAC
+## 5. AppProject is one control layer, not a replacement for Kubernetes RBAC
 
-Để một thao tác triển khai thực hiện được, cần xét nhiều lớp:
+For a deployment operation to execute, multiple layers must be considered:
 
 ```mermaid
 flowchart LR
-    U[Người dùng hoặc pipeline] --> R[Quyền thao tác Application trong Argo CD]
-    R --> P[AppProject: nguồn, đích, loại tài nguyên]
-    P --> K[Kubernetes API: credentials và RBAC]
-    K --> A[Admission và kiểm tra API]
-    A --> O[Đối tượng live]
+    U[User or pipeline] --> R[Application operation permissions in Argo CD]
+    R --> P[AppProject: sources, destinations, resource types]
+    P --> K[Kubernetes API: credentials and RBAC]
+    K --> A[Admission and API validation]
+    A --> O[Live objects]
 ```
 
-Bảng phân biệt:
+Comparison table:
 
-| Cơ chế | Câu hỏi |
+| Mechanism | Question |
 |---|---|
-| Argo CD RBAC | Người dùng này có được sync hoặc sửa Application/project không? |
-| AppProject resource rules | Application thuộc project có được quản lý loại này không? |
-| Kubernetes RBAC | Credentials dùng ở cluster đích có được thực hiện verb trên resource không? |
-| Admission/API validation | Nội dung đối tượng có được chấp nhận theo các policy và quy tắc API không? |
+| Argo CD RBAC | Can this user sync or modify the Application/project? |
+| AppProject resource rules | Are Applications in the project allowed to manage this type? |
+| Kubernetes RBAC | Can the credentials used on the target cluster perform the verb on the resource? |
+| Admission/API validation | Is the object content accepted under policies and API rules? |
 
-Cho phép ConfigMap trong project không cấp cho service account của Argo CD quyền `create` hoặc `patch` ConfigMap. Ngược lại, credentials có quyền Kubernetes rộng không làm một loại tài nguyên bị AppProject chặn trở thành hợp lệ cho Application đó. Kubernetes RBAC quyết định quyền dựa trên principal và policy API tương ứng. [Kubernetes: Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Allowing ConfigMap in a project does not grant Argo CD's service account `create` or `patch` permissions on ConfigMaps. Conversely, credentials with broad Kubernetes permissions do not make a resource type blocked by AppProject valid for that Application. Kubernetes RBAC determines permissions based on principals and corresponding API policies. [Kubernetes: Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-AppProject cũng không phải một admission controller cho mọi yêu cầu trực tiếp vào cluster. Người dùng có quyền Kubernetes độc lập có thể gọi API ngoài Argo CD theo quyền của họ. Muốn thực thi giới hạn cho mọi đường ghi cần thiết kế các lớp quyền và admission tương ứng.
+AppProject is also not an admission controller for direct requests to the cluster. Users with independent Kubernetes permissions can call the API outside Argo CD according to their permissions. Enforcing restrictions across all write paths requires designing appropriate permission and admission layers.
 
-### Giới hạn theo Kind không kiểm tra mọi nội dung Pod spec
+### Restricting by Kind does not inspect all Pod spec contents
 
-Cho phép Deployment tức là cho phép một manifest có Pod template. Chặn loại Pod trong project không ngăn Deployment controller tạo Pod phụ thuộc của Deployment hợp lệ. Tương tự, chặn Role không tự đánh giá mọi quyền của service account mà một workload sử dụng.
+Allowing Deployment means allowing a manifest with a Pod template. Blocking the Pod type in the project does not stop the Deployment controller from creating Pods owned by a valid Deployment. Similarly, blocking Role does not evaluate all permissions of a service account used by a workload.
 
-Những yêu cầu như cấm container đặc quyền, cấm hostPath hoặc giới hạn service account cần policy nội dung phù hợp ở lớp Kubernetes. Danh sách loại tài nguyên không thay thế việc đó.
+Requirements such as forbidding privileged containers, forbidding `hostPath`, or restricting service accounts need suitable content policies at the Kubernetes layer. Resource type lists do not replace that.
 
-### Ai được sửa project cũng là một phần mô hình quyền
+### Who can edit the project is also part of the permission model
 
-Nếu một đội có thể tự mở rộng allowlist hoặc chuyển Application sang project rộng hơn, các giới hạn ban đầu có thể bị thay đổi theo quyền họ đang có. Phân quyền sửa AppProject và nguồn Git quản lý nó cần phù hợp mục tiêu vận hành. Không cho Application thông thường tự quản lý AppProject của mình chỉ vì cả hai đều là tài nguyên namespaced.
+If a team can expand the allowlist themselves or switch an Application to a broader project, initial restrictions can be changed using the permissions they hold. Permissions to edit an AppProject and the Git source managing it must align with operational goals. Do not let normal Applications manage their own AppProject just because both are namespaced resources.
 
-## 6. Chọn policy cho một project ứng dụng
+## 6. Choosing a policy for an application project
 
-Một hướng thiết kế là bắt đầu với các loại workload cần dùng, không cấp cluster resources nếu chưa có nhu cầu rõ ràng, rồi bổ sung có xem xét.
+One design approach is to start with the workload types actually needed, grant no cluster resources without a clear need, and add types deliberately.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```yaml
 spec:
@@ -246,27 +246,27 @@ spec:
   clusterResourceWhitelist: []
 ```
 
-Danh sách trên chỉ là một ví dụ, không đủ cho mọi chart. Một chart có thể render ServiceAccount, Ingress, HPA hoặc Job; cần đọc output thực tế, không mở wildcard chỉ vì sync đầu báo thiếu một loại.
+The list above is only an example, not sufficient for every chart. A chart might render ServiceAccount, Ingress, HPA, or Job; inspect actual outputs rather than opening a wildcard just because the first sync reports a missing type.
 
-Việc liệt kê ReplicaSet/Pod còn liên quan đến quan sát cây tài nguyên. Tài liệu hiện hành cho biết allowlist namespaced có thể lọc các child resource hiển thị trong cây UI; Deployment có thể được thấy nhưng các node con bị ẩn nếu loại của chúng không được phép. Tài nguyên vẫn có thể tồn tại trong cluster. [Argo CD: Projects, resource permissions](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+Listing ReplicaSet/Pod also relates to resource tree observability. Current documentation notes that the namespaced allowlist can filter child resources displayed in the UI tree; a Deployment may be visible while child nodes are hidden if their types are not allowed. The resources may still exist in the cluster. [Argo CD: Projects, resource permissions](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Không kết luận Pod bị xóa chỉ vì không thấy trong cây. Đồng thời, thêm Pod vào allowlist mở quyền quản lý trực tiếp loại Pod cho Application, không chỉ thay đổi hình thức hiển thị. Cần cân nhắc cả observability lẫn tập loại được phép.
+Do not conclude Pods were deleted simply because they do not appear in the tree. At the same time, adding Pod to the allowlist opens direct management of the Pod type to the Application, not merely changing display appearance. Weigh both observability and the permitted type set.
 
-## 7. Thực hành ba Application trong project riêng
+## 7. Lab: three Applications in a dedicated project
 
-Lab tách ba Application để mỗi kết quả dễ giải thích:
+The lab separates three Applications so each result is easy to explain:
 
-1. ConfigMap được phép.
-2. Service nằm trong allowlist nhưng bị denylist chặn.
-3. Namespace nằm trong allowlist cluster nhưng bị denylist cluster chặn; sau đó được cho phép bằng một thay đổi project đã kiểm soát.
+1. ConfigMap is allowed.
+2. Service is in the allowlist but blocked by the denylist.
+3. Namespace is in the cluster allowlist but blocked by the cluster denylist; afterward permitted by a controlled project change.
 
-Không có workload thật hoặc Secret. Namespace `project-types-lab` đã được chuẩn bị; Namespace `project-types-extra` chưa tồn tại và chỉ được tạo trong giai đoạn cho phép. Không sử dụng hoặc sửa project `default` hay project dùng chung.
+There are no real workloads or Secrets. Namespace `project-types-lab` is pre-provisioned; Namespace `project-types-extra` does not yet exist and is created only during the allowed phase. Do not use or modify the `default` project or shared projects.
 
-### 7.1. Chuẩn bị context và repository
+### 7.1. Prepare contexts and repository
 
-Lab dùng cluster chứa Argo CD làm cluster đích để URL `https://kubernetes.default.svc` có ý nghĩa rõ ràng. Nếu dùng cluster từ xa, phải thay bằng server URL đăng ký tương ứng và kiểm tra credentials riêng.
+The lab uses the cluster hosting Argo CD as the target cluster so the URL `https://kubernetes.default.svc` has a clear meaning. If using a remote cluster, replace with the corresponding registered server URL and verify credentials separately.
 
-Các lệnh dùng Bash:
+Commands use Bash:
 
 ```bash
 CONTROL_CONTEXT=training-control
@@ -281,9 +281,9 @@ kubectl --context "$TARGET_CONTEXT" get namespace "$TARGET_NAMESPACE"
 kubectl --context "$TARGET_CONTEXT" get namespace project-types-extra
 ```
 
-Lệnh cuối phải cho biết Namespace extra chưa tồn tại. Nếu đã tồn tại, không nhận nó vào lab; chọn tên riêng và sửa nhất quán các ví dụ. Người thực hành cần quyền quản lý project lab và Applications tương ứng. Credentials Argo CD ở cluster đích cần được chuẩn bị để phân biệt lỗi project với lỗi Kubernetes RBAC; không cấp cluster-admin chỉ để làm bài.
+The last command must show that Namespace `project-types-extra` does not exist yet. If it already exists, do not adopt it into the lab; pick a dedicated name and update the examples consistently. Practitioners need permissions to manage the lab project and corresponding Applications. Argo CD's credentials on the target cluster must be prepared to distinguish project errors from Kubernetes RBAC errors; do not grant `cluster-admin` just to complete the exercise.
 
-Cấu trúc repository gợi ý:
+Suggested repository layout:
 
 ```text
 bootstrap/
@@ -298,9 +298,9 @@ lab/
     namespace.yaml
 ```
 
-Manifest bootstrap nằm ngoài các path workload. Các Application không automated sync, không ApplicationSet hoặc Application cha tự thay đổi cấu hình trong lúc thực hành.
+Bootstrap manifests sit outside the workload paths. Applications have no automated sync, no ApplicationSet, and no parent Application altering configurations during practice.
 
-### 7.2. Project ban đầu
+### 7.2. Initial project
 
 `bootstrap/resource-types-project.yaml`:
 
@@ -333,9 +333,9 @@ spec:
       kind: Namespace
 ```
 
-Cố ý để Namespace vừa được allow vừa bị deny để quan sát precedence. Đây là cấu hình minh họa cho project lab, không phải một mẫu cần sao chép cho mọi đội.
+Namespace is intentionally placed in both allow and deny to observe precedence. This is an illustrative configuration for the lab project, not a template to copy for every team.
 
-Thay URL bằng repository thực tế và giữ nó khớp chính xác với Applications. Đưa manifest qua quy trình Git của lab rồi tạo/update project bằng đường quản lý đã thống nhất. Nếu dùng Kubernetes CLI trong lab:
+Replace the URL with the actual repository and keep it matching the Applications exactly. Pass the manifest through the lab's Git workflow, then create/update the project via the agreed management path. If using the Kubernetes CLI in the lab:
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
@@ -345,9 +345,9 @@ kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
   get appproject "$PROJECT" -o yaml
 ```
 
-Đọc lại cấu hình live. Nếu CRD/server không nhận field đang dùng, kiểm tra phiên bản và schema trước; không bỏ rule deny chỉ để lệnh apply hết lỗi.
+Read back the live configuration. If the CRD/server rejects a field being used, check the version and schema first; do not drop deny rules just to make the apply command succeed.
 
-### 7.3. Ba manifest workload
+### 7.3. Three workload manifests
 
 `lab/project-types-allowed/configmap.yaml`:
 
@@ -383,7 +383,7 @@ spec:
       targetPort: 8080
 ```
 
-Service chỉ là đối tượng thử policy; không có workload phía sau và không yêu cầu LoadBalancer.
+The Service is only a policy test object; there is no backing workload and no LoadBalancer required.
 
 `lab/project-types-cluster/namespace.yaml`:
 
@@ -396,13 +396,13 @@ metadata:
     training.example.com/lab: project-resource-types
 ```
 
-Namespace không có `metadata.namespace`. Application destination namespace vẫn là `project-types-lab`; đối tượng Namespace cần tạo tên `project-types-extra` là cluster-scoped. Điều này làm rõ rằng destination namespace và quyền quản lý Kind Namespace không phải cùng một giới hạn.
+Namespace has no `metadata.namespace`. The Application destination namespace is still `project-types-lab`; the Namespace object to create named `project-types-extra` is cluster-scoped. This makes clear that destination namespace and permission to manage Kind Namespace are not the same restriction.
 
-Commit/push các file workload trước khi sync. Ghi revision dùng trong từng lần quan sát.
+Commit/push the workload files before syncing. Record the revision used in each observation.
 
-### 7.4. Application mẫu và hai bản tương ứng
+### 7.4. Sample Application and its two counterparts
 
-Ví dụ Application ConfigMap:
+ConfigMap Application example:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -424,17 +424,17 @@ spec:
   syncPolicy: {}
 ```
 
-Tạo thêm hai Application theo cùng cấu trúc, chỉ đổi tên/path như bảng:
+Create two additional Applications with the same structure, changing only name/path as in the table:
 
-| Tên Application | Path |
+| Application name | Path |
 |---|---|
 | `project-types-allowed` | `lab/project-types-allowed` |
 | `project-types-service-denied` | `lab/project-types-service-denied` |
 | `project-types-cluster` | `lab/project-types-cluster` |
 
-Cả ba dùng đúng project, repository và destination ở ví dụ. Không bật `CreateNamespace=true`; namespace đích đã được chuẩn bị. Việc tự tạo Namespace là một thao tác loại tài nguyên riêng cần được xét policy, không phải cách vượt qua giới hạn cluster resources.
+All three use the exact project, repository, and destination from the example. Do not enable `CreateNamespace=true`; the target namespace is already provisioned. Auto-creating a Namespace is a separate resource-type operation subject to policy evaluation, not a way to bypass cluster resource restrictions.
 
-### 7.5. Ca ConfigMap được phép
+### 7.5. Allowed ConfigMap case
 
 ```bash
 argocd app get project-types-allowed --refresh \
@@ -450,11 +450,11 @@ kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   get configmap project-types-allowed -o yaml
 ```
 
-Kỳ vọng ConfigMap tồn tại và có dữ liệu đúng revision. Nếu có lỗi `Forbidden`, kiểm tra credentials/RBAC ở cluster đích; allowlist của project không cấp quyền API thiếu đó.
+Expect the ConfigMap to exist with data matching the revision. If a `Forbidden` error occurs, check credentials/RBAC on the target cluster; the project allowlist does not grant missing API permissions.
 
-`app diff` có thể trả exit code biểu thị có khác biệt; đọc output để phân biệt diff dự kiến với lỗi render. Không cần bật prune, force hoặc replace trong lab.
+`app diff` may return an exit code indicating differences exist; read the output to distinguish expected diff from rendering errors. There is no need to enable prune, force, or replace in the lab.
 
-### 7.6. Ca Service bị chặn dù có allow
+### 7.6. Service blocked despite being in allowlist
 
 ```bash
 argocd app sync project-types-service-denied \
@@ -467,11 +467,11 @@ kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   get service project-types-denied
 ```
 
-Kỳ vọng Argo CD báo loại tài nguyên không được project cho phép và Service chưa tồn tại. Thông điệp/condition cụ thể có thể khác theo phiên bản; cần ghi nguyên nhân có nhắc đúng resource/project, không chỉ ghi chung “sync lỗi”.
+Expect Argo CD to report that the resource type is not permitted by the project and the Service does not exist. Exact messages/conditions may vary by version; record the reason mentioning the relevant resource/project rather than simply writing "sync failed".
 
-Nếu Service đã tồn tại trước hoặc xuất hiện qua một nguồn khác, không kết luận policy đã cho phép nó. Đối chiếu thời điểm, UID và nguồn tạo. Lab phải bắt đầu với danh tính tài nguyên chưa được dùng.
+If the Service already existed beforehand or appeared via another source, do not conclude the policy permitted it. Cross-check timestamps, UID, and creation source. The lab must start with an unused resource identity.
 
-### 7.7. Ca Namespace bị deny chặn
+### 7.7. Namespace blocked by deny
 
 ```bash
 argocd app sync project-types-cluster \
@@ -483,13 +483,13 @@ argocd app get project-types-cluster --refresh \
 kubectl --context "$TARGET_CONTEXT" get namespace project-types-extra
 ```
 
-Kỳ vọng Namespace extra chưa tồn tại. Nó khớp cluster allowlist nhưng cũng khớp cluster denylist. Destination namespace hợp lệ không làm deny rule mất hiệu lực.
+Expect the extra Namespace not to exist yet. It matches the cluster allowlist, yet also matches the cluster denylist. A valid destination namespace does not invalidate the deny rule.
 
-Không sửa `metadata.namespace` của manifest Namespace, không thêm `SkipDryRunOnMissingResource` và không tắt validation để cố vượt lỗi. Đây là quyết định policy, không phải lỗi thiếu API hoặc format manifest.
+Do not add `metadata.namespace` to the Namespace manifest, do not add `SkipDryRunOnMissingResource`, and do not disable validation to force past the error. This is a policy decision, not a missing API or manifest format error.
 
-### 7.8. Cho phép Namespace bằng thay đổi hẹp của project lab
+### 7.8. Allow Namespace with a narrow edit to the lab project
 
-Trong project lab, bỏ đúng rule Namespace khỏi `clusterResourceBlacklist`. Ví dụ cấu hình sau thay đổi có:
+In the lab project, remove only the Namespace rule from `clusterResourceBlacklist`. Example configuration after the edit:
 
 ```yaml
 spec:
@@ -499,9 +499,9 @@ spec:
   clusterResourceBlacklist: []
 ```
 
-Giữ nguyên repository, destinations, namespace allowlist và deny rule Service. Đưa thay đổi qua nguồn Git/quy trình của lab, apply lại đúng AppProject và đọc cấu hình live.
+Keep the repository, destinations, namespace allowlist, and Service deny rule intact. Push the change through the lab's Git/workflow, re-apply the AppProject, and inspect the live configuration.
 
-Sau đó refresh và sync riêng Application cluster:
+Then refresh and sync only the cluster Application:
 
 ```bash
 argocd app get project-types-cluster --refresh \
@@ -516,53 +516,53 @@ argocd app sync project-types-cluster \
 kubectl --context "$TARGET_CONTEXT" get namespace project-types-extra -o yaml
 ```
 
-Kỳ vọng Namespace được tạo nếu Kubernetes RBAC và admission cũng cho phép. Việc Service vẫn bị deny không thay đổi. Nếu Namespace chưa tạo được, phân biệt lỗi project còn hiệu lực, lỗi quyền Kubernetes và lỗi admission trước khi sửa thêm policy.
+Expect the Namespace to be created if Kubernetes RBAC and admission also allow it. Service remaining denied does not change. If the Namespace still cannot be created, distinguish an effective project error, a Kubernetes permission error, and an admission error before editing the policy further.
 
-### 7.9. Dọn đúng thứ tự
+### 7.9. Clean up in the right order
 
-Namespace extra chỉ phục vụ bài và không được nhận workload khác. Trước khi dọn, xác nhận không có workload/dữ liệu của người khác trong đó; các đối tượng mặc định do Kubernetes tạo không phải lý do để tự nhận tài nguyên khác vào lab.
+The extra Namespace serves only this exercise and must not receive other workloads. Before cleaning up, confirm no one else's workloads/data are inside it; default objects created by Kubernetes are not a reason to absorb unrelated resources into the lab.
 
-Dọn Application cluster trong khi project vẫn cho phép nó quản lý Namespace:
+Delete the cluster Application while the project still allows it to manage Namespace:
 
 ```bash
 argocd app delete project-types-cluster --cascade=true --wait \
   --app-namespace "$ARGO_NAMESPACE" --argocd-context "$ARGO_CONTEXT"
 ```
 
-Kiểm tra Namespace extra đã mất. Sau đó dọn Application ConfigMap có cascade; Application Service bị chặn chưa tạo tài nguyên thì kết thúc theo phạm vi đã xác nhận. Không xóa Namespace đích `project-types-lab` nếu nó do quy trình khác chuẩn bị.
+Verify the extra Namespace is gone. Then cascade-delete the ConfigMap Application; the blocked Service Application created no resources so finish it according to the confirmed scope. Do not delete the target Namespace `project-types-lab` if it was prepared by another process.
 
-Chỉ thu hẹp/xóa project lab sau khi các Application tham chiếu đã được xử lý. Thu hồi loại tài nguyên trước khi hoàn tất dọn có thể khiến tài nguyên hiện có nằm ngoài phạm vi quản lý được phép và làm kết quả dọn khó giải thích hơn.
+Narrow/delete the lab project only after referencing Applications have been handled. Revoking the resource type before cleanup completes can leave existing resources outside the permitted management scope and make cleanup results harder to explain.
 
-Báo cáo lab cần có phiên bản server/CRD, cấu hình project trước/sau, revision workload, kết quả từng ca và bằng chứng ở cluster đích. Không chỉ chụp một dấu `Synced` hoặc một dòng lỗi.
+The lab report should include server/CRD versions, before/after project configs, workload revisions, per-case results, and target cluster evidence. Do not just screenshot a `Synced` badge or a single error line.
 
-## 8. Thay đổi policy không phải thao tác dọn tài nguyên
+## 8. Changing policy is not a resource cleanup operation
 
-Nếu một Service đã tồn tại và sau đó project chặn Service, đừng giả định Service sẽ tự biến mất. Resource permission là chính sách điều khiển việc Argo CD quản lý tài nguyên; việc thu hồi quyền không tự tương đương một yêu cầu xóa Kubernetes object.
+If a Service already exists and the project later blocks Service, do not assume the Service will vanish on its own. Resource permissions are a policy controlling Argo CD resource management; revoking a permission is not equivalent to a Kubernetes object deletion request.
 
-Cần xem tác động lên reconcile, cây tài nguyên, sync và dọn tài nguyên theo phiên bản. Một thay đổi hẹp trong AppProject có thể ảnh hưởng nhiều Application cùng sử dụng project đó. Vì thế:
+Consider effects on reconciliation, the resource tree, syncing, and resource cleanup for your version. A narrow edit in an AppProject can affect many Applications using that project. Therefore:
 
-- Liệt kê Application liên quan trước khi siết policy.
-- Render các nguồn để biết loại đang dùng, kể cả hook và custom resource.
-- Xác định tài nguyên nào cần giữ, chuyển quản lý hoặc dọn trước.
-- Thử ở project/môi trường cô lập rồi mở rộng theo phạm vi đã xem xét.
-- Sau thay đổi, đọc cả Application status lẫn inventory live.
+- List affected Applications before tightening policy.
+- Render sources to know which types are in use, including hooks and custom resources.
+- Decide which resources must be kept, transferred in management, or cleaned up first.
+- Test in an isolated project/environment, then roll out within the reviewed scope.
+- After changes, inspect both Application status and live inventory.
 
-Không thêm wildcard vào `default` để chữa nhanh một lỗi của một Application. Một yêu cầu mới cần được đánh giá theo loại API, mục đích sử dụng và các lớp quyền liên quan.
+Do not add wildcards to `default` to quickly fix one Application's error. A new requirement should be evaluated by API type, intended purpose, and related permission layers.
 
-## 9. Chẩn đoán từ lỗi đến lớp kiểm soát
+## 9. Diagnose from error to control layer
 
-| Triệu chứng | Kiểm tra đầu tiên |
+| Symptom | First check |
 |---|---|
-| `resource ... is not permitted in project` hoặc thông điệp tương tự | AppProject đúng tên, group/kind/scope, rule allow/deny hiệu lực |
-| `Forbidden` từ Kubernetes API | Principal/credentials, verb, resource và namespace ở cluster đích |
-| Không tìm thấy kind/API | API discovery, CRD đã cài, version được phục vụ |
-| Tạo được Deployment nhưng không thấy Pod trong UI | Project lọc child resource hay Pod thực sự chưa chạy? Đọc trực tiếp cluster |
-| Cho phép Namespace nhưng không tạo được namespace đích tự động | Quyền Namespace, project policy và cấu hình tạo namespace thực tế |
-| Rule mới lưu nhưng hành vi chưa như dự kiến | Cấu hình live, nguồn Git có ghi đè, project kế thừa nếu dùng, refresh Application |
-| Chart nâng cấp đột nhiên bị chặn | So sánh manifest render trước/sau xem có thêm loại/group mới không |
-| Cấm Role nhưng workload vẫn có quyền cao | Service account đang dùng, bindings hiện có và Pod spec/admission |
+| `resource ... is not permitted in project` or similar message | Right AppProject name, group/kind/scope, effective allow/deny rules |
+| `Forbidden` from Kubernetes API | Principal/credentials, verb, resource, and namespace on the target cluster |
+| Kind/API not found | API discovery, installed CRDs, served versions |
+| Deployment created yet Pod missing in UI | Is the project filtering child resources, or is the Pod actually not running? Query the cluster directly |
+| Namespace allowed yet target namespace not auto-created | Namespace permissions, project policy, and actual namespace creation settings |
+| New rule saved yet behavior unchanged | Live configuration, Git source overwriting, inherited project if used, Application refresh |
+| Chart upgrade suddenly blocked | Compare rendered manifests before/after to see if new kinds/groups appeared |
+| Role forbidden yet workload still holds high privileges | Service account in use, existing bindings, and Pod spec/admission |
 
-Các lệnh đọc hữu ích:
+Useful read commands:
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
@@ -574,32 +574,32 @@ kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
 kubectl --context "$TARGET_CONTEXT" api-resources -o wide
 ```
 
-Khi xem Kubernetes quyền bằng `kubectl auth can-i`, nhớ rằng mặc định đó là quyền của credentials kubectl hiện tại. Nó không tự là quyền của Argo CD controller hoặc credentials remote cluster. Chỉ dùng impersonation khi có quyền và biết chính xác principal cần kiểm tra; không suy rộng từ việc tài khoản cá nhân của bạn tạo được đối tượng.
+When checking Kubernetes permissions with `kubectl auth can-i`, remember that by default it checks the current `kubectl` credentials. It is not automatically the permission of the Argo CD controller or remote cluster credentials. Use impersonation only when authorized and when you know the exact principal to check; do not extrapolate from your personal account being able to create an object.
 
-## 10. Tự kiểm tra hiểu biết
+## 10. Check your understanding
 
-**1. Muốn chặn mọi ClusterRole thì có đặt rule vào `namespaceResourceBlacklist` được không?**
+**1. To block all ClusterRoles, can you put the rule in `namespaceResourceBlacklist`?**
 
-Không. ClusterRole là cluster-scoped. Cần xét cluster resource policy, đồng thời kiểm tra Kubernetes RBAC liên quan.
+No. ClusterRole is cluster-scoped. You must check cluster resource policy, and also inspect relevant Kubernetes RBAC.
 
-**2. `namespaceResourceWhitelist` có Service, blacklist cũng có Service. Đổi thứ tự YAML có cho Service đi qua không?**
+**2. `namespaceResourceWhitelist` includes Service, and the blacklist also includes Service. Does changing YAML order let Service through?**
 
-Không. Điều kiện cho phép cần không khớp deny rule; thứ tự không biến allow thành ngoại lệ thắng deny.
+No. Being allowed requires not matching a deny rule; order does not turn an allow into an exception that overrides deny.
 
-**3. Project cho phép `group: apps, kind: Deployment`, có được hiểu là chỉ Deployment `apps/v1` không?**
+**3. A project allows `group: apps, kind: Deployment`. Does that mean only `apps/v1` Deployments?**
 
-Rule này định danh group/kind, không chứa version. Nếu cần kiểm soát version/nội dung API theo yêu cầu cụ thể, phải dùng cơ chế phù hợp khác.
+This rule identifies group/kind and contains no version. If version/API content controls are needed for specific requirements, another appropriate mechanism must be used.
 
-**4. Destination namespace là `team-a`, vậy có tự giới hạn một Namespace manifest chỉ được tạo tên `team-a` không?**
+**4. The destination namespace is `team-a`. Does that automatically restrict a Namespace manifest to creating only the name `team-a`?**
 
-Không. Namespace object là cluster-scoped. Quyền loại Namespace và giới hạn destination là các phần khác nhau.
+No. The Namespace object is cluster-scoped. Namespace kind permission and destination restrictions are separate parts.
 
-**5. Allowlist không khai báo và allowlist rỗng tường minh có nên được coi luôn giống nhau không?**
+**5. Should an omitted allowlist and an explicitly empty allowlist always be treated as identical?**
 
-Không. Cần đọc semantics đúng field, phiên bản và cấu hình live. Với namespaced allowlist, mã nguồn hiện hành có phân biệt các trạng thái này.
+No. Read the exact field semantics, version, and live configuration. For the namespaced allowlist, current source code distinguishes these states.
 
-**6. Project chặn Pod thì Deployment controller có bị chặn tạo Pod bằng chính AppProject đó không?**
+**6. If a project blocks Pod, is the Deployment controller blocked from creating Pods by that same AppProject?**
 
-Không theo cách một admission policy áp dụng cho toàn cluster. AppProject điều khiển Application Argo CD; cần các lớp Kubernetes policy để kiểm soát nội dung và hành vi tạo workload.
+Not in the way a cluster-wide admission policy works. AppProject governs the Argo CD Application; Kubernetes policy layers are needed to control workload content and creation behavior.
 
-Chính sách loại tài nguyên rõ ràng cần đúng group, đúng Kind và đúng scope, cùng một tập allow/deny có thể giải thích. Khi kiểm chứng, luôn ghép quyết định của AppProject với quyền Kubernetes thực tế và tài nguyên live để biết lớp nào cho phép hoặc từ chối thao tác.
+A clear resource type policy requires the right group, the right Kind, and the right scope, along with an explainable set of allow/deny rules. When verifying, always pair the AppProject decision with actual Kubernetes permissions and live resources to see which layer permitted or denied the operation.

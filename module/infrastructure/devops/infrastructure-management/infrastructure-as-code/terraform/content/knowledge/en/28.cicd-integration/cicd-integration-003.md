@@ -1,117 +1,117 @@
-# Tạo plan cho đúng commit, biến đầu vào, backend và môi trường
+# Generating Plans for the Exact Commit, Input Variables, Backend, and Environment
 
-Terraform plan là bản mô tả những thay đổi Terraform dự kiến thực hiện đối với một state cụ thể. Trong CI/CD, plan chỉ có giá trị review khi được tạo từ đúng mã nguồn, đúng bộ biến đầu vào, đúng backend/state và đúng môi trường triển khai. Nếu một trong các yếu tố này bị lệch, reviewer có thể phê duyệt một thay đổi khác với thay đổi mà pipeline cuối cùng áp dụng.
+A Terraform plan describes the changes Terraform intends to make against a specific state. In CI/CD, a plan is only valid for review when generated from the exact source code, exact input variable set, exact backend/state, and exact target environment. If any of these factors diverge, reviewers may approve a different change than the one the pipeline ultimately applies.
 
-Một quy trình an toàn cần liên kết bốn thông tin: **commit SHA**, **input values**, **backend/workspace**, và **environment/root module**. Pipeline phải checkout commit bất biến, chọn cấu hình biến phù hợp, khởi tạo đúng backend, tạo saved plan và lưu artifact có kiểm soát. Khi được phê duyệt, apply job phải sử dụng chính saved plan đó, cùng phiên bản Terraform và cùng state context.
+A safe workflow must bind four pieces of information: **commit SHA**, **input values**, **backend/workspace**, and **environment/root module**. The pipeline must check out an immutable commit, select the matching variable configuration, initialize the right backend, generate a saved plan, and store the artifact under access control. Once approved, the apply job must use that exact saved plan, with the same Terraform version and the same state context.
 
-Bài học này trình bày cách thiết kế quy trình plan/apply có thể truy vết, cách đồng bộ input và backend giữa các job, cách xử lý plan cũ khi state thay đổi, và cách bảo vệ plan artifact trong CI/CD.
+This lesson covers designing a traceable plan/apply workflow, keeping inputs and backends consistent across jobs, handling stale plans when state changes, and protecting plan artifacts in CI/CD.
 
-## 1. Vì sao plan phải gắn với đúng bối cảnh triển khai?
+## 1. Why Must a Plan Be Tied to the Exact Deployment Context?
 
-Terraform plan không phải một bản preview chung cho mọi môi trường. Kết quả phụ thuộc vào nhiều yếu tố:
+A Terraform plan is not a generic preview for every environment. Its output depends on multiple factors:
 
-- **Mã nguồn:** resource, module, expression và cấu trúc HCL tại commit được checkout.
-- **Input variables:** giá trị từ tfvars, environment variables hoặc nguồn cấp biến khác.
-- **Provider selection:** phiên bản provider được chọn và ghi trong lock file.
-- **Backend/state:** state mà Terraform đọc và dùng để tính toán thay đổi.
-- **Workspace:** workspace đang được chọn nếu root module dùng workspace.
-- **Environment:** dev, staging, production hoặc môi trường khác.
-- **Toolchain:** phiên bản Terraform CLI và các dependency cần thiết.
-- **Quyền truy cập:** credential và quyền đọc dữ liệu từ cloud/provider.
+- **Source code:** resources, modules, expressions, and HCL structure at the checked-out commit.
+- **Input variables:** values from tfvars, environment variables, or other variable sources.
+- **Provider selection:** provider versions selected and recorded in the lock file.
+- **Backend/state:** the state Terraform reads and uses to compute changes.
+- **Workspace:** the selected workspace if the root module uses workspaces.
+- **Environment:** dev, staging, production, or another environment.
+- **Toolchain:** Terraform CLI version and required dependencies.
+- **Access permissions:** credentials and read permissions for the cloud/provider.
 
-Cùng một commit có thể tạo plan khác nhau nếu input, state hoặc provider version khác. Vì vậy, chỉ lưu commit SHA là chưa đủ; pipeline cần ghi nhận toàn bộ bối cảnh quan trọng của plan.
+The same commit can yield different plans if inputs, state, or provider versions differ. Therefore, storing only the commit SHA is insufficient; the pipeline must record the entire critical context of the plan.
 
-### 1.1. Bốn câu hỏi trước khi tạo plan
+### 1.1. Four Questions Before Generating a Plan
 
-Trước khi chạy plan, cần trả lời:
+Before running plan, answer:
 
-1. Pipeline đang checkout chính xác commit nào?
-2. Terraform nhận những giá trị input nào?
-3. Backend, state key và workspace nào đang được chọn?
-4. Root module này đại diện cho môi trường nào?
+1. Which exact commit is the pipeline checking out?
+2. Which input values is Terraform receiving?
+3. Which backend, state key, and workspace are selected?
+4. Which environment does this root module represent?
 
-Nếu không thể xác định rõ một trong các câu trả lời, chưa nên tạo plan để approval.
+If any of these answers cannot be clearly established, do not generate a plan for approval yet.
 
-### 1.2. Plan và apply phải thuộc cùng một lần triển khai
+### 1.2. Plan and Apply Must Belong to the Same Deployment Run
 
 ~~~mermaid
 flowchart TD
-    A["Chọn commit SHA"] --> B["Checkout đúng commit"]
-    B --> C["Chọn root module và environment"]
-    C --> D["Khởi tạo đúng backend/workspace"]
-    D --> E["Nạp đúng input và provider lock"]
-    E --> F["Tạo saved plan"]
-    F --> G["Lưu plan artifact + metadata"]
-    G --> H["Review và approval"]
-    H --> I["Apply chính saved plan"]
-    I --> J["Ghi nhận kết quả và commit"]
+    A["Select commit SHA"] --> B["Checkout exact commit"]
+    B --> C["Select root module and environment"]
+    C --> D["Initialize exact backend/workspace"]
+    D --> E["Load exact inputs and provider lock"]
+    E --> F["Generate saved plan"]
+    F --> G["Save plan artifact + metadata"]
+    G --> H["Review and approval"]
+    H --> I["Apply exact saved plan"]
+    I --> J["Record result and commit"]
 ~~~
 
-Nếu sau approval, pipeline tạo một plan mới từ branch head hoặc input mới, nội dung được apply có thể khác nội dung reviewer đã xem. Khi cần thay đổi commit hoặc input, tạo plan mới và yêu cầu review lại.
+If after approval, the pipeline generates a new plan from a branch head or new inputs, the applied content may differ from what reviewers inspected. Whenever commits or inputs must change, generate a new plan and require re-review.
 
-## 2. Checkout đúng commit
+## 2. Checking Out the Exact Commit
 
-Commit SHA xác định chính xác phiên bản source code. Pipeline nên checkout một SHA bất biến thay vì dựa vào tên branch có thể thay đổi trong lúc job chạy.
+A commit SHA pinpoints the exact version of source code. The pipeline should check out an immutable SHA rather than relying on a branch name that could move while jobs are running.
 
-### 2.1. Ghi nhận commit đang được kiểm tra
+### 2.1. Recording the Commit Under Inspection
 
-Trong job plan, có thể ghi nhận:
+In the plan job, record:
 
 ~~~bash
 git rev-parse HEAD
 git status --short
 ~~~
 
-Kết quả đầu tiên là commit SHA hiện tại. Kết quả thứ hai giúp xác nhận working tree không có thay đổi ngoài source đã checkout.
+The first output gives the current commit SHA. The second helps confirm the working tree has no untracked or modified changes outside the checked-out source.
 
-Pipeline nên lưu SHA này cùng plan artifact hoặc metadata của lần triển khai. Nếu repository có submodule hoặc dependency Git riêng, cần ghi nhận revision của chúng theo quy trình dependency của dự án.
+The pipeline should store this SHA alongside the plan artifact or deployment metadata. If the repository uses submodules or separate Git dependencies, record their revisions according to the project's dependency policy.
 
-### 2.2. Không checkout lại branch mới nhất ở apply job
+### 2.2. Do Not Re-Checkout the Latest Branch in the Apply Job
 
-Một branch như `main` có thể nhận commit mới sau khi plan đã được tạo. Nếu apply job checkout `main` lần nữa, mã nguồn tại thời điểm apply có thể khác mã nguồn đã tạo plan.
+A branch like `main` can receive new commits after a plan is generated. If the apply job checks out `main` again, the source code at apply time may differ from the code that produced the plan.
 
-Thay vào đó:
+Instead:
 
-- Plan job checkout commit SHA đã được chọn.
-- Apply job checkout lại đúng SHA đó.
-- Artifact plan được tạo từ lần checkout tương ứng.
-- Pipeline xác minh SHA của apply job trùng metadata plan.
-- Nếu SHA khác, dừng và tạo plan mới.
+- The plan job checks out the chosen commit SHA.
+- The apply job checks out that same SHA.
+- The plan artifact is produced from the matching checkout.
+- The pipeline verifies the apply job's SHA matches the plan metadata.
+- If the SHA differs, halt and generate a new plan.
 
-Không sử dụng một tên branch thay cho commit identity trong bước xác minh cuối.
+Never use a branch name instead of commit identity in the final verification step.
 
-### 2.3. Pull request commit và merge commit
+### 2.3. Pull Request Commits and Merge Commits
 
-Plan trên pull request có thể được tạo từ head commit của nhánh đề xuất hoặc từ merge commit mô phỏng việc hợp nhất với nhánh đích. Hai lựa chọn này có ý nghĩa khác nhau.
+A plan on a pull request may be generated from the proposal branch's head commit or from a merge commit simulating integration with the target branch. These two options have different meanings.
 
-Nếu pipeline chỉ plan head commit, sau khi merge vào main có thể phát sinh commit mới hoặc thay đổi nội dung do merge. Plan cũ không còn đại diện cho source được triển khai.
+If the pipeline only plans the head commit, merging into main can introduce new commits or merge changes. The old plan no longer represents the deployed source.
 
-Một quy trình có thể:
+A workflow can:
 
-1. Tạo plan sơ bộ cho pull request để reviewer thấy tác động.
-2. Sau khi merge, checkout commit thực tế trên nhánh được bảo vệ.
-3. Tạo plan triển khai mới từ commit đó.
-4. Review và approval theo môi trường.
-5. Apply đúng plan vừa được duyệt.
+1. Generate a speculative plan on the pull request so reviewers see the impact.
+2. After merging, check out the actual commit on the protected branch.
+3. Generate a new deployment plan from that commit.
+4. Review and approve per environment policy.
+5. Apply the newly approved plan.
 
-Với môi trường production, plan triển khai sau merge thường là căn cứ rõ ràng hơn cho commit sẽ được đưa vào vận hành.
+For production environments, a post-merge deployment plan is usually a clearer basis for the commit entering operations.
 
-### 2.4. Không sửa source sau khi tạo plan
+### 2.4. Do Not Modify Source After Generating a Plan
 
-Nếu pipeline chạy formatter, generate file hoặc thay đổi HCL sau khi plan, source tree không còn giống trạng thái ban đầu. Nên hoàn thành mọi bước chuẩn hóa trước khi tạo plan.
+If the pipeline runs formatters, file generators, or HCL modifications after planning, the source tree no longer matches the initial state. Complete all normalization steps before generating the plan.
 
-Nếu có thay đổi source sau khi plan:
+If source changes after planning:
 
-- Hủy plan artifact cũ.
-- Tạo lại plan từ commit/source mới.
-- Review lại diff.
-- Không dùng approval cũ cho plan mới.
+- Discard the old plan artifact.
+- Regenerate the plan from the new commit/source.
+- Re-review the diff.
+- Do not reuse old approvals for the new plan.
 
-## 3. Chọn đúng root module và environment
+## 3. Selecting the Exact Root Module and Environment
 
-Một repository có thể chứa nhiều root module. Mỗi root module là một đơn vị cấu hình được chạy Terraform riêng và thường có backend/state riêng.
+A repository can hold multiple root modules. Each root module is an independent configuration unit where Terraform is run and typically has its own backend/state.
 
-Ví dụ:
+Example:
 
 ~~~text
 terraform/
@@ -125,24 +125,24 @@ terraform/
     └── database/
 ~~~
 
-Các thư mục trong `environments` có thể là root module. Thư mục `modules` chứa child module được root module gọi.
+Directories under `environments` can act as root modules. The `modules` directory contains child modules invoked by root modules.
 
-### 3.1. Working directory phải rõ ràng
+### 3.1. Working Directory Must Be Explicit
 
-Terraform đọc các file .tf trong working directory hiện tại. Nếu pipeline chạy từ repository root trong khi root module nằm ở `environments/production`, Terraform có thể không xử lý cấu hình mà nhóm dự định.
+Terraform reads `.tf` files in the current working directory. If the pipeline runs from the repository root while the root module sits at `environments/production`, Terraform may not process the intended configuration.
 
-Trước các lệnh Terraform:
+Before running Terraform commands:
 
-- Chuyển vào đúng root module.
-- Ghi lại đường dẫn working directory.
-- Xác nhận backend config thuộc môi trường đó.
-- Xác nhận tfvars và các file input nằm đúng vị trí.
+- Change into the exact root module directory.
+- Log the working directory path.
+- Confirm the backend config belongs to that environment.
+- Confirm tfvars and input files are in the expected location.
 
-Không dựa vào tên job như `plan-production` để suy ra working directory; pipeline phải chọn path cụ thể.
+Do not rely on job names like `plan-production` to infer the working directory; the pipeline must select an explicit path.
 
-### 3.2. Tách root module theo môi trường
+### 3.2. Separating Root Modules by Environment
 
-Một cấu trúc phổ biến:
+A common layout:
 
 ~~~text
 environments/
@@ -166,13 +166,13 @@ environments/
     └── production.tfvars
 ~~~
 
-Cách tổ chức này giúp mỗi môi trường có cấu hình, state và quy trình phê duyệt riêng. Root module có thể tái sử dụng cùng child module nhưng truyền input khác nhau.
+This structure gives each environment its own configuration, state, and approval workflow. Root modules can reuse the same child modules while passing different inputs.
 
-### 3.3. Dùng workspace khi phù hợp
+### 3.3. Using Workspaces When Appropriate
 
-Nếu các môi trường có cùng cấu trúc root module và cùng mô hình quyền/backend, Terraform workspace có thể tách state theo workspace.
+If environments share the exact same root module structure and permission/backend model, Terraform workspaces can isolate state by workspace.
 
-Pipeline cần chọn workspace tường minh:
+The pipeline must select the workspace explicitly:
 
 ~~~bash
 terraform workspace show
@@ -180,19 +180,19 @@ terraform workspace select production
 terraform workspace show
 ~~~
 
-Kết quả cuối cần xác nhận workspace là `production`. Không để pipeline phụ thuộc vào workspace còn sót lại từ runner hoặc job trước.
+The final output must confirm the workspace is `production`. Do not let the pipeline depend on a leftover workspace from a previous runner or job.
 
-Với môi trường có quyền cloud, approval hoặc vòng đời khác nhau, root module và backend riêng thường giúp ranh giới rõ hơn. Workspace tự nó không tạo ranh giới bảo mật hoặc credential.
+For environments with distinct cloud permissions, approvals, or lifecycles, separate root modules and backends usually provide clearer boundaries. Workspaces by themselves do not enforce security or credential boundaries.
 
-## 4. Chọn backend và state đúng môi trường
+## 4. Selecting the Environment-Specific Backend and State
 
-Backend xác định nơi Terraform lưu state và cách truy cập state đó. Plan cho production phải đọc đúng production state; plan cho dev phải đọc đúng dev state.
+The backend determines where Terraform stores state and how that state is accessed. A production plan must read production state; a dev plan must read dev state.
 
-### 4.1. Backend configuration là dữ liệu khởi tạo riêng
+### 4.1. Backend Configuration Is Separate Initialization Data
 
-Backend được khởi tạo bằng `terraform init`. Backend configuration không thể dùng input variable hoặc local value như resource configuration vì backend được thiết lập trước khi Terraform đánh giá các biểu thức trong module.
+The backend is initialized via `terraform init`. Backend configuration cannot use input variables or local values like resource configuration because the backend is set up before Terraform evaluates module expressions.
 
-Một root module có thể khai báo backend với partial configuration:
+A root module can declare a backend with partial configuration:
 
 ~~~hcl
 terraform {
@@ -202,7 +202,7 @@ terraform {
 }
 ~~~
 
-Ví dụ file `backend.hcl` cho production:
+Example `backend.hcl` file for production:
 
 ~~~hcl
 bucket       = "org-terraform-state"
@@ -212,40 +212,40 @@ encrypt      = true
 use_lockfile = true
 ~~~
 
-`use_lockfile` là cơ chế native state locking của S3 backend và cần Terraform 1.10.0 trở lên. Nếu dùng backend khác hoặc phiên bản khác, cấu hình locking theo cơ chế backend hỗ trợ.
+`use_lockfile` is the S3 backend's native state locking mechanism and requires Terraform 1.10.0 or higher. When using a different backend or version, configure locking according to what the backend supports.
 
-File backend chỉ nên chứa thông tin cấu hình cần thiết. Không đưa access key, secret key hoặc credential dài hạn vào file này.
+The backend file should contain only required configuration fields. Never put access keys, secret keys, or long-lived credentials in this file.
 
-### 4.2. Khởi tạo đúng backend trong plan job
+### 4.2. Initializing the Exact Backend in the Plan Job
 
 ~~~bash
 terraform init -input=false -lockfile=readonly -backend-config=backend.hcl
 ~~~
 
-Lệnh trên:
+This command:
 
-- Khởi tạo backend được chỉ định.
-- Dùng provider selection trong lock file.
-- Không yêu cầu input tương tác.
-- Sử dụng partial backend configuration đã chọn.
+- Initializes the specified backend.
+- Uses provider selections from the lock file.
+- Requires no interactive input.
+- Uses the chosen partial backend configuration.
 
-Nếu plan job dùng một backend config khác với apply job, hai job có thể thao tác lên hai state khác nhau. Pipeline cần dùng cùng file/cùng nội dung backend config cho cả hai giai đoạn.
+If the plan job uses a different backend config than the apply job, the two jobs may operate on two different states. The pipeline must use the exact same backend config file/contents across both phases.
 
-### 4.3. Phân biệt backend config với provider credentials
+### 4.3. Distinguishing Backend Config from Provider Credentials
 
-Backend credentials dùng để truy cập nơi lưu state. Provider credentials dùng để đọc hoặc thay đổi tài nguyên cloud.
+Backend credentials grant access to where state is stored. Provider credentials are used to read or modify cloud resources.
 
-Hai loại quyền có thể khác nhau:
+The two permission sets can differ:
 
-- Backend access cho phép đọc state và lấy/giữ lock theo backend.
-- Provider access cho phép truy vấn tài nguyên trong plan.
-- Apply access cho phép thay đổi resource theo kế hoạch.
+- Backend access allows reading state and acquiring/holding locks per backend.
+- Provider access allows querying resources during plan.
+- Apply access allows modifying resources according to the plan.
 
-Không đặt credential trong backend.hcl hoặc provider block. Dùng role, workload identity, OIDC hoặc credential chain được tổ chức phê duyệt.
+Do not place credentials inside `backend.hcl` or provider blocks. Use roles, workload identity, OIDC, or an organization-approved credential chain.
 
-### 4.4. State key phải phân biệt môi trường và root module
+### 4.4. State Keys Must Distinguish Environments and Root Modules
 
-Ví dụ:
+Example:
 
 | Root module | State key |
 |---|---|
@@ -254,47 +254,47 @@ Ví dụ:
 | application/dev | application/dev/terraform.tfstate |
 | application/production | application/production/terraform.tfstate |
 
-Một state key bị dùng nhầm có thể khiến plan đọc hoặc thay đổi tài nguyên của môi trường khác. Ghi backend identity trong metadata plan để reviewer xác nhận trước approval.
+Using the wrong state key can cause a plan to read or modify resources of another environment. Record the backend identity in plan metadata so reviewers can verify it before approval.
 
-### 4.5. Không đổi backend ngầm giữa plan và apply
+### 4.5. Do Not Silently Switch Backends Between Plan and Apply
 
-Nếu backend config thay đổi sau plan, cần đánh giá lại state context. Không apply một plan đã được tạo từ state khác với backend mà apply job đang khởi tạo.
+If backend config changes after planning, re-evaluate the state context. Do not apply a plan generated from a different state than the backend initialized by the apply job.
 
-Khi chuyển backend, dùng quy trình migration riêng, backup state và xác nhận state đích. Không gộp chuyển backend với thay đổi hạ tầng thông thường nếu chưa có kế hoạch riêng.
+When migrating backends, use a dedicated migration procedure, back up state, and verify the target state. Do not combine backend migration with routine infrastructure changes without a separate plan.
 
-## 5. Quản lý input variables theo môi trường
+## 5. Managing Input Variables by Environment
 
-Input variables ảnh hưởng trực tiếp đến resource values và plan. Cần xác định nguồn của từng biến và giữ cùng giá trị giữa plan và approval.
+Input variables directly affect resource values and plans. Identify the source of every variable and keep values identical between plan and approval.
 
-### 5.1. Khai báo input rõ ràng
+### 5.1. Explicit Input Declarations
 
 ~~~hcl
 variable "environment" {
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
   type        = string
 
   validation {
     condition     = contains(["dev", "staging", "production"], var.environment)
-    error_message = "environment phải là dev, staging hoặc production."
+    error_message = "environment must be dev, staging, or production."
   }
 }
 
 variable "instance_type" {
-  description = "Loại EC2 instance"
+  description = "EC2 instance type"
   type        = string
 }
 
 variable "desired_capacity" {
-  description = "Số instance mong muốn"
+  description = "Desired instance count"
   type        = number
 }
 ~~~
 
-Input nên có type, description và validation cần thiết. Giá trị môi trường cần được quản lý rõ ràng, tránh để default production vô tình được dùng ở dev hoặc ngược lại.
+Inputs should have types, descriptions, and needed validations. Environment values must be explicitly managed to avoid accidentally using production defaults in dev or vice versa.
 
-### 5.2. Dùng tfvars cho cấu hình không bí mật
+### 5.2. Using tfvars for Non-Secret Configuration
 
-Ví dụ `production.tfvars`:
+Example `production.tfvars`:
 
 ~~~hcl
 environment      = "production"
@@ -302,266 +302,266 @@ instance_type    = "m7i.large"
 desired_capacity = 3
 ~~~
 
-Tạo plan với file input rõ ràng:
+Generate a plan with an explicit input file:
 
 ~~~bash
 terraform plan -input=false -var-file=production.tfvars -out=tfplan
 ~~~
 
-Nếu dùng nhiều file biến, ghi rõ thứ tự nạp vì giá trị ở nguồn có độ ưu tiên cao hơn có thể ghi đè nguồn trước. Tránh để pipeline tự động chọn mọi file .tfvars trong thư mục nếu có thể dẫn tới nạp nhầm môi trường.
+If using multiple variable files, document the load order since higher-precedence sources override earlier ones. Avoid having the pipeline auto-load every `.tfvars` file in a directory if that could accidentally load the wrong environment.
 
-### 5.3. Không đưa secret vào tfvars được commit
+### 5.3. Do Not Put Secrets in Committed tfvars
 
-Với biến nhạy cảm:
+For sensitive variables:
 
 ~~~hcl
 variable "database_password" {
-  description = "Mật khẩu database"
+  description = "Database password"
   type        = string
   sensitive   = true
 }
 ~~~
 
-Có thể cấp giá trị qua secret store của CI dưới dạng environment variable theo quy ước `TF_VAR_database_password`.
+Values can be supplied via the CI secret store as environment variables following the `TF_VAR_database_password` convention.
 
-Ví dụ shell minh họa:
+Illustrative shell example:
 
 ~~~bash
 export TF_VAR_database_password="$DATABASE_PASSWORD"
 terraform plan -input=false -var-file=production.tfvars -out=tfplan
 ~~~
 
-`DATABASE_PASSWORD` cần được CI inject từ secret manager. Không in giá trị ra log, không đưa vào command line argument dễ bị ghi lại và không lưu trong file tfvars được commit.
+`DATABASE_PASSWORD` must be injected by CI from a secret manager. Do not print values to logs, pass them in easily logged command-line arguments, or store them in committed tfvars files.
 
-### 5.4. Sensitive không có nghĩa là không còn trong plan/state
+### 5.4. Sensitive Does Not Mean Absent from Plan/State
 
-Terraform có thể che giá trị sensitive trong một số output, nhưng dữ liệu vẫn có thể được lưu trong state hoặc saved plan. Bảo vệ backend, plan artifact, JSON output, log và quyền download.
+Terraform masks sensitive values in certain outputs, but the data can still be stored inside state or saved plans. Protect backends, plan artifacts, JSON outputs, logs, and download permissions.
 
-Không gửi plan binary hoặc plan JSON vào comment pull request công khai nếu chúng có thể chứa dữ liệu nhạy cảm.
+Do not post binary plans or plan JSON to public pull request comments if they might contain sensitive data.
 
-### 5.5. Phân biệt input variables với provider credentials
+### 5.5. Distinguishing Input Variables from Provider Credentials
 
-`TF_VAR_*` dùng để truyền input variable của Terraform. Credential xác thực provider hoặc backend thường được cấp bằng cơ chế riêng của provider/SDK/backend.
+`TF_VAR_*` passes Terraform input variables. Credentials authenticating providers or backends are usually supplied via provider/SDK/backend-specific mechanisms.
 
-Không dùng một biến input như aws_access_key trong tfvars để thay thế credential chain được quản lý. Ưu tiên role ngắn hạn và identity federation theo chính sách tổ chức.
+Do not use an input variable such as `aws_access_key` in tfvars to replace a managed credential chain. Prefer short-lived roles and identity federation per organizational policy.
 
-## 6. Giữ input nhất quán giữa plan và apply
+## 6. Keeping Inputs Consistent Between Plan and Apply
 
-Saved plan lưu lại kế hoạch đã tính toán cùng các giá trị input cần cho kế hoạch đó. Khi apply saved plan, Terraform sử dụng chính kế hoạch đã tạo thay vì tính toán lại từ các biến mới.
+A saved plan stores the computed plan along with the input values used for it. When applying a saved plan, Terraform uses the precomputed plan rather than recalculating from new variables.
 
-Vì vậy, pipeline cần bảo đảm:
+Therefore, the pipeline must ensure:
 
-- Plan được tạo từ đúng tfvars.
-- Secret inputs được cấp đúng tại thời điểm plan.
-- Apply nhận đúng saved plan artifact.
-- Apply không tự tạo plan mới.
-- Nếu input thay đổi, phải tạo plan mới và review lại.
+- The plan is generated from the exact tfvars.
+- Secret inputs are supplied accurately at plan time.
+- Apply receives the exact saved plan artifact.
+- Apply does not generate a new plan on its own.
+- If inputs change, a new plan must be generated and re-reviewed.
 
-### 6.1. Không truyền bộ biến mới vào apply saved plan
+### 6.1. Do Not Pass a New Set of Variables When Applying a Saved Plan
 
-Quy trình đúng:
+Proper workflow:
 
 ~~~bash
 terraform plan -input=false -var-file=production.tfvars -out=tfplan
 terraform apply -input=false tfplan
 ~~~
 
-Lệnh apply sử dụng file `tfplan`. Không thêm `-var` hoặc `-var-file` để cố thay input sau khi plan đã được tạo; khi dùng saved plan, các tùy chọn planning không được dùng để tạo lại nội dung kế hoạch.
+The apply command uses the `tfplan` file. Do not add `-var` or `-var-file` to try changing inputs after the plan is generated; when using a saved plan, planning options are not used to regenerate plan contents.
 
-### 6.2. Provider credentials vẫn cần ở apply
+### 6.2. Provider Credentials Are Still Needed at Apply Time
 
-Mặc dù input values đã được lưu trong plan, apply vẫn cần xác thực để truy cập backend và provider. Apply job cần được cấp credential đúng môi trường và quyền cần thiết.
+Although input values are saved inside the plan, apply still requires authentication to access the backend and provider. The apply job must receive credentials for the right environment with required permissions.
 
-Điều này khác với việc thay đổi input variables. Credential là danh tính thực thi, còn biến là dữ liệu cấu hình đã được dùng để tạo plan.
+This differs from changing input variables. Credentials represent the executing identity, whereas variables are configuration data already evaluated during planning.
 
-### 6.3. Nếu secret thay đổi sau khi plan
+### 6.3. If a Secret Rotates After Planning
 
-Nếu secret input được rotate sau khi plan, saved plan vẫn chứa giá trị đã được dùng khi tạo kế hoạch. Không áp dụng plan cũ nếu secret đó không còn hợp lệ hoặc policy yêu cầu sử dụng giá trị mới.
+If a secret input is rotated after planning, the saved plan still holds the value used when the plan was created. Do not apply an old plan if that secret is no longer valid or policy requires using the latest value.
 
-Tạo plan mới với secret hiện hành, bảo vệ artifact và yêu cầu review lại nếu thay đổi ảnh hưởng tới cấu hình.
+Generate a new plan with the current secret, protect the artifact, and require re-review if the change affects configuration.
 
-## 7. Tạo saved plan và lưu artifact
+## 7. Creating a Saved Plan and Storing Artifacts
 
-Lệnh plan nên tạo file kế hoạch có thể chuyển từ job plan sang job apply:
+The plan command should produce a plan file transferable from the plan job to the apply job:
 
 ~~~bash
 terraform plan -input=false -lock-timeout=5m -var-file=production.tfvars -out=tfplan
 ~~~
 
-`-out=tfplan` lưu kế hoạch. Reviewer có thể xem nội dung bằng:
+`-out=tfplan` saves the plan. Reviewers can inspect the contents using:
 
 ~~~bash
 terraform show tfplan
 ~~~
 
-Có thể tạo JSON để scanner hoặc policy engine phân tích:
+JSON can be generated for scanners or policy engines:
 
 ~~~bash
 terraform show -json tfplan > tfplan.json
 ~~~
 
-Plan binary và JSON đều cần được xem là artifact nhạy cảm.
+Both binary plans and JSON must be treated as sensitive artifacts.
 
-### 7.1. Lưu metadata cùng plan
+### 7.1. Storing Metadata Alongside the Plan
 
-Một manifest hoặc metadata của CI nên ghi:
+A CI manifest or metadata record should log:
 
-| Trường | Giá trị cần ghi |
+| Field | Value to Record |
 |---|---|
-| Commit SHA | Commit chính xác đã checkout |
-| Repository | Repository và revision |
+| Commit SHA | Exact checked-out commit |
+| Repository | Repository and revision |
 | Root module | Working directory |
 | Environment | dev/staging/production |
-| Backend identity | Backend, bucket/container, state key hoặc workspace |
-| Terraform CLI | Phiên bản CLI |
-| Provider lock | Hash/revision của .terraform.lock.hcl |
-| Input set | Tên file tfvars và version/identifier của secret bundle |
-| Plan artifact | Tên artifact và checksum nếu nền tảng hỗ trợ |
-| Created at | Thời điểm tạo plan |
-| Approval | Người và thời điểm phê duyệt |
+| Backend identity | Backend, bucket/container, state key, or workspace |
+| Terraform CLI | CLI version |
+| Provider lock | Hash/revision of `.terraform.lock.hcl` |
+| Input set | tfvars filename and secret bundle version/identifier |
+| Plan artifact | Artifact name and checksum if supported by platform |
+| Created at | Plan creation timestamp |
+| Approval | Approver and approval timestamp |
 
-Không đưa secret values vào manifest. Chỉ ghi identifier hoặc version của secret bundle nếu cần truy vết.
+Do not include secret values in the manifest. Only record identifiers or versions of secret bundles if traceability is needed.
 
-### 7.2. Artifact phải gắn với pipeline run
+### 7.2. Artifacts Must Be Tied to a Pipeline Run
 
-Không dùng plan artifact từ một run khác chỉ vì tên file giống nhau. Gắn artifact với run ID, commit SHA, environment và state identity.
+Do not reuse a plan artifact from another run just because the filename matches. Tie artifacts to run ID, commit SHA, environment, and state identity.
 
-Apply job chỉ tải artifact từ pipeline run đã được approval. Nếu không thể chứng minh artifact thuộc đúng run, dừng apply.
+The apply job should only download artifacts from an approved pipeline run. If you cannot prove an artifact belongs to the right run, halt apply.
 
-### 7.3. Thời hạn và quyền truy cập artifact
+### 7.3. Retention and Artifact Access Control
 
-Plan artifact cần:
+Plan artifacts need:
 
-- Quyền đọc giới hạn cho reviewer và apply job.
-- Encryption at rest theo nền tảng CI.
-- Retention ngắn phù hợp thời gian approval.
-- Không được public.
-- Không được chia sẻ qua kênh chat không kiểm soát.
-- Có checksum hoặc cơ chế integrity nếu nền tảng hỗ trợ.
-- Được xóa khi hết hạn hoặc khi plan bị thay thế.
+- Read permissions restricted to reviewers and the apply job.
+- Encryption at rest per the CI platform.
+- Short retention matching the approval window.
+- No public visibility.
+- No sharing over uncontrolled chat channels.
+- Checksums or integrity verification if supported by the platform.
+- Deletion upon expiration or when superseded.
 
-## 8. Apply đúng saved plan đã được duyệt
+## 8. Applying the Exact Approved Saved Plan
 
-Sau approval, apply job cần khôi phục đúng commit, đúng root module, đúng backend/workspace và tải đúng artifact plan.
+After approval, the apply job must restore the exact commit, root module, backend/workspace, and download the exact plan artifact.
 
 ~~~bash
 terraform init -input=false -lockfile=readonly -backend-config=backend.hcl
 terraform apply -input=false -lock-timeout=5m tfplan
 ~~~
 
-Đây là ví dụ khi apply job chạy trong một workspace sạch và cần khởi tạo backend lại. File backend config phải trỏ tới đúng state đã dùng khi plan.
+This applies when the apply job runs in a clean workspace and must reinitialize the backend. The backend config file must point to the exact state used during planning.
 
-### 8.1. Không tạo plan mới trong apply job
+### 8.1. Do Not Generate a New Plan in the Apply Job
 
-Nếu apply job chạy:
+If the apply job runs:
 
 ~~~bash
 terraform apply -auto-approve
 ~~~
 
-Terraform sẽ tự tạo một plan mới rồi apply. Đây không còn là saved plan mà reviewer đã xem trước đó.
+Terraform generates a new plan and applies it. This is no longer the saved plan reviewers previously inspected.
 
-Với quy trình có approval trên plan artifact, hãy truyền đường dẫn saved plan cho `terraform apply`. Nếu plan không còn hợp lệ, tạo plan mới và review lại.
+For workflows with approval tied to a plan artifact, pass the saved plan path to `terraform apply`. If the plan is no longer valid, create a new plan and re-review.
 
-### 8.2. Apply phải dùng cùng toolchain
+### 8.2. Apply Must Use the Same Toolchain
 
-Sử dụng cùng phiên bản Terraform CLI và provider selection đã dùng khi tạo plan. `required_version` và `.terraform.lock.hcl` giúp ràng buộc toolchain và provider.
+Use the exact same Terraform CLI version and provider selection used when creating the plan. `required_version` and `.terraform.lock.hcl` help constrain the toolchain and providers.
 
-Nếu apply job dùng CLI hoặc provider khác, saved plan có thể không được chấp nhận hoặc hành vi không còn tương ứng với môi trường đã review.
+If the apply job uses a different CLI or provider, the saved plan may be rejected or behavior may no longer match the reviewed environment.
 
-### 8.3. Xác minh trước khi apply
+### 8.3. Pre-Apply Verification
 
-Apply job nên kiểm tra:
+The apply job should verify:
 
-- Commit SHA trùng metadata plan.
-- Environment và root module đúng.
-- Backend identity và workspace đúng.
-- Plan artifact thuộc đúng pipeline run.
-- Terraform CLI version đúng.
-- Provider lock file không thay đổi.
-- Approval còn hiệu lực.
-- Không có điều kiện dừng hoặc incident mới.
+- Commit SHA matches the plan metadata.
+- Environment and root module are correct.
+- Backend identity and workspace are correct.
+- Plan artifact belongs to the right pipeline run.
+- Terraform CLI version matches.
+- Provider lock file has not changed.
+- Approval is still valid.
+- No halt conditions or new incidents exist.
 
-Nếu một điều kiện không khớp, dừng và yêu cầu tạo plan mới.
+If any condition mismatches, halt and require generating a new plan.
 
-## 9. Plan có thể trở nên stale
+## 9. Plans Can Become Stale
 
-Saved plan phản ánh state mà Terraform đã đọc khi tạo kế hoạch. Nếu state thay đổi trước apply, plan có thể không còn hợp lệ.
+A saved plan reflects the state Terraform read when computing the plan. If state changes before apply, the plan may no longer be valid.
 
-Ví dụ:
+Example:
 
-1. Pipeline A tạo plan cho production.
-2. Một pipeline B apply thay đổi khác vào cùng state.
-3. Pipeline A nhận approval sau đó.
-4. Pipeline A cố apply saved plan cũ.
+1. Pipeline A generates a plan for production.
+2. Pipeline B applies another change to the same state.
+3. Pipeline A later receives approval.
+4. Pipeline A attempts to apply the old saved plan.
 
-Terraform có thể từ chối vì state đã thay đổi kể từ khi plan được tạo. Đây là cơ chế bảo vệ để tránh áp dụng kế hoạch dựa trên snapshot cũ.
+Terraform may reject it because state changed since the plan was created. This is a safeguard to prevent applying a plan based on an outdated snapshot.
 
-### 9.1. Khi plan stale
+### 9.1. When a Plan Is Stale
 
-Quy trình xử lý:
+Handling procedure:
 
-1. Không cố ép apply plan cũ.
-2. Xác định thay đổi nào đã cập nhật state.
-3. Checkout lại commit cần triển khai.
-4. Xác nhận input và backend vẫn đúng.
-5. Tạo plan mới.
-6. Review lại diff.
-7. Yêu cầu approval mới theo policy.
+1. Do not force-apply the old plan.
+2. Identify what changed the state.
+3. Check out the target commit again.
+4. Confirm inputs and backend are still accurate.
+5. Generate a new plan.
+6. Re-review the diff.
+7. Request new approval per policy.
 
-Không dùng force unlock hoặc chỉnh state để làm cho plan cũ được chấp nhận. State locking và plan freshness bảo vệ tính nhất quán của quá trình triển khai.
+Do not use force-unlock or edit state to make an old plan acceptable. State locking and plan freshness protect deployment consistency.
 
-### 9.2. Locking không giữ state bất biến trong suốt thời gian approval
+### 9.2. Locking Does Not Keep State Immutable Across Approval Wait Times
 
-Backend locking bảo vệ các thao tác Terraform trong lúc lock được giữ. Khi plan kết thúc, lock thường được giải phóng; state có thể thay đổi trong khoảng thời gian chờ approval.
+Backend locking protects Terraform operations while the lock is held. Once plan completes, the lock is normally released; state can change while waiting for approval.
 
-Vì vậy, locking không bảo đảm saved plan vẫn hợp lệ vô thời hạn. Apply cần kiểm tra freshness và phải chấp nhận việc plan cũ bị từ chối.
+Therefore, locking does not guarantee a saved plan remains valid indefinitely. Apply must verify freshness and accept that outdated plans get rejected.
 
-### 9.3. Giới hạn concurrency theo state
+### 9.3. Limiting Concurrency per State
 
-Pipeline nên có concurrency group theo state identity hoặc root module để tránh nhiều lần apply đồng thời cùng state.
+Pipelines should have a concurrency group keyed by state identity or root module to prevent multiple concurrent applies on the same state.
 
-Ví dụ nguyên tắc:
+Example rules:
 
-- Chỉ một apply job được phép ghi vào một state tại một thời điểm.
-- Các pipeline cũ có thể bị hủy hoặc yêu cầu re-plan khi commit mới xuất hiện.
-- Không cho hai environment dùng chung state key.
-- Plan artifact cũ phải bị đánh dấu hết hiệu lực khi có thay đổi state mới.
+- Only one apply job may write to a given state at a time.
+- Older pipelines can be canceled or forced to re-plan when a new commit arrives.
+- Never let two environments share a state key.
+- Outdated plan artifacts must be marked invalid when state changes.
 
-Backend lock vẫn cần được bật; concurrency control của CI là lớp bổ sung ở cấp workflow.
+Backend locking must still remain enabled; CI concurrency control is an added workflow-level layer.
 
-## 10. Tổ chức plan theo môi trường
+## 10. Organizing Plans by Environment
 
-Mỗi môi trường có thể khác nhau về input, backend, provider role và approval.
+Each environment may differ in inputs, backends, provider roles, and approvals.
 
-| Yếu tố | Dev | Staging | Production |
+| Factor | Dev | Staging | Production |
 |---|---|---|---|
-| Commit | Commit được chọn cho dev | Commit đã qua dev | Commit đã được xác nhận release |
-| Input file | dev.tfvars | staging.tfvars | production.tfvars |
-| Backend state | State dev riêng | State staging riêng | State production riêng |
-| Provider identity | Role dev | Role staging | Role production |
-| Approval | Theo policy | Reviewer/owner | Approval chặt hơn |
-| Apply | Pipeline dev | Pipeline staging | Protected deployment |
+| Commit | Commit selected for dev | Commit verified in dev | Release-verified commit |
+| Input file | `dev.tfvars` | `staging.tfvars` | `production.tfvars` |
+| Backend state | Dedicated dev state | Dedicated staging state | Dedicated production state |
+| Provider identity | Dev role | Staging role | Production role |
+| Approval | Per policy | Reviewer/owner | Stricter approval |
+| Apply | Dev pipeline | Staging pipeline | Protected deployment |
 
-Không nên dùng cùng một file tfvars hoặc state key cho mọi môi trường chỉ để giảm cấu hình. Khác biệt phải được thể hiện tường minh.
+Do not share the same tfvars file or state key across all environments just to reduce configuration. Differences must be represented explicitly.
 
-### 10.1. Promotion giữa môi trường
+### 10.1. Promotion Across Environments
 
-Một commit có thể được promote từ dev sang staging rồi production. Tuy nhiên, plan cần được tạo riêng cho mỗi môi trường vì input, state và quyền có thể khác nhau.
+A commit can be promoted from dev to staging and then production. However, a separate plan must be generated for each environment because inputs, state, and permissions may differ.
 
-Không copy plan của dev để apply production. Saved plan được tạo từ state và input của môi trường cụ thể.
+Do not copy a dev plan to apply in production. A saved plan is generated from a specific environment's state and inputs.
 
-### 10.2. Production cần xác minh commit release
+### 10.2. Production Needs Release Commit Verification
 
-Production pipeline nên xác định commit được phê duyệt phát hành. Nếu có release tag, cần xác minh tag trỏ đúng commit SHA và tag không thể bị thay đổi theo policy repository.
+Production pipelines should verify the release-approved commit. If release tags are used, verify the tag points to the exact commit SHA and tags are immutable per repository policy.
 
-Không lấy latest main tại thời điểm apply làm nguồn commit nếu plan đã được tạo từ một SHA khác.
+Do not fetch latest `main` at apply time as the commit source if the plan was generated from a different SHA.
 
-## 11. Ví dụ chuỗi lệnh cho một root module production
+## 11. Example Command Sequence for a Production Root Module
 
-Giả sử working directory là `environments/production`, file backend config là `backend.hcl`, file input không bí mật là `production.tfvars`.
+Assume the working directory is `environments/production`, backend config file is `backend.hcl`, and non-secret input file is `production.tfvars`.
 
-### 11.1. Plan job
+### 11.1. Plan Job
 
 ~~~bash
 git rev-parse HEAD
@@ -572,23 +572,23 @@ terraform plan -input=false -lock-timeout=5m -var-file=production.tfvars -out=tf
 terraform show tfplan
 ~~~
 
-Trước khi plan, CI cần checkout commit SHA đã chọn và inject các secret inputs cần thiết. Nếu root module không dùng workspace, bước workspace show có thể được thay bằng xác minh backend/state identity phù hợp.
+Before planning, CI must check out the selected commit SHA and inject required secret inputs. If the root module does not use workspaces, the workspace show step can be replaced with appropriate backend/state identity verification.
 
 ### 11.2. Approval
 
-Reviewer kiểm tra:
+Reviewers inspect:
 
-- Commit SHA và release identity.
+- Commit SHA and release identity.
 - Root module/environment.
-- Backend và workspace/state key.
-- Input file và secret bundle version.
-- Resource create/update/replace/destroy.
-- Policy scan và lint/security findings.
-- Plan artifact thuộc đúng pipeline run.
+- Backend and workspace/state key.
+- Input file and secret bundle version.
+- Resource create/update/replace/destroy actions.
+- Policy scans and lint/security findings.
+- Plan artifact belonging to the right pipeline run.
 
-Approval cần gắn với plan artifact cụ thể. Nếu artifact được tạo lại, approval cũ không tự động áp dụng cho nội dung mới.
+Approval must be tied to the specific plan artifact. If the artifact is regenerated, old approvals do not automatically carry over to the new content.
 
-### 11.3. Apply job
+### 11.3. Apply Job
 
 ~~~bash
 git rev-parse HEAD
@@ -598,11 +598,11 @@ terraform workspace show
 terraform apply -input=false -lock-timeout=5m tfplan
 ~~~
 
-Apply job cần tải `tfplan` từ đúng run đã được duyệt. So sánh SHA, environment, backend và version với metadata plan trước khi gọi apply.
+The apply job must download `tfplan` from the exact approved run. Compare SHA, environment, backend, and version against the plan metadata before invoking apply.
 
-## 12. Ví dụ pipeline hai job
+## 12. Example Two-Job Pipeline
 
-Ví dụ dưới đây mô tả logic chung, không phụ thuộc một nền tảng CI cụ thể:
+The example below illustrates general logic, independent of any specific CI platform:
 
 ~~~yaml
 plan_production:
@@ -639,216 +639,216 @@ apply_production:
     - terraform apply -input=false -lock-timeout=5m tfplan
 ~~~
 
-Tên command như `checkout_exact_commit`, `verify_commit_sha`, `write_plan_metadata` và `verify_commit_and_plan_metadata` là placeholder để mô tả logic. Thay chúng bằng cơ chế checkout, kiểm tra và artifact của nền tảng CI thực tế; không chạy nguyên văn các placeholder này.
+Command names like `checkout_exact_commit`, `verify_commit_sha`, `write_plan_metadata`, and `verify_commit_and_plan_metadata` are placeholders illustrating logic. Replace them with actual checkout, verification, and artifact mechanisms from your CI platform; do not run these placeholders literally.
 
-Trong triển khai thật, cần bảo đảm:
+In real deployments, ensure:
 
-- Plan job và apply job dùng cùng commit SHA.
-- Artifact `tfplan` được chuyển từ đúng run.
-- Cả hai job dùng cùng root module, backend config và workspace.
-- Apply job nhận credential có quyền phù hợp.
-- Artifact có ACL và retention an toàn.
-- Approval gắn với chính plan được tạo.
-- Nếu state thay đổi, pipeline yêu cầu plan mới.
+- Plan and apply jobs use the exact same commit SHA.
+- The `tfplan` artifact is transferred from the exact run.
+- Both jobs use the same root module, backend config, and workspace.
+- The apply job receives credentials with appropriate permissions.
+- Artifacts have secure ACLs and retention.
+- Approval is bound to the exact generated plan.
+- If state changes, the pipeline requires a new plan.
 
-## 13. Xử lý nhiều input sources có độ ưu tiên khác nhau
+## 13. Handling Multiple Input Sources with Different Precedence
 
-Terraform có nhiều cách cung cấp input variable: default, environment variables, variable files và command-line options. Khi cùng một biến xuất hiện ở nhiều nguồn, độ ưu tiên có thể làm giá trị cuối khác với điều người viết pipeline dự kiến.
+Terraform supports multiple ways to provide input variables: defaults, environment variables, variable files, and command-line options. When the same variable appears across multiple sources, precedence rules may yield a final value different from what the pipeline author expected.
 
-### 13.1. Chọn một nguồn chính cho mỗi nhóm input
+### 13.1. Choosing One Primary Source per Input Group
 
-Một quy ước dễ review:
+An easy-to-review convention:
 
-- Non-secret environment values: tfvars theo môi trường.
-- Secret inputs: CI secret store được inject vào `TF_VAR_*`.
-- Provider credentials: workload identity/role hoặc credential chain.
-- Backend config: backend file hoặc tham số init không chứa secret.
-- CLI flags: chỉ dùng cho override có chủ đích và được ghi nhận.
+- Non-secret environment values: environment-specific tfvars.
+- Secret inputs: CI secret store injected into `TF_VAR_*`.
+- Provider credentials: workload identity/role or credential chain.
+- Backend config: backend file or init flags containing no secrets.
+- CLI flags: used only for intentional, documented overrides.
 
-Không truyền cùng một biến từ nhiều nguồn nếu không có lý do rõ ràng.
+Do not pass the same variable from multiple sources without a clear reason.
 
-### 13.2. Ghi nhận input identity
+### 13.2. Recording Input Identity
 
-Không ghi secret value vào metadata. Có thể ghi:
+Do not record secret values in metadata. You can record:
 
-- Tên tfvars file.
-- Commit SHA của tfvars.
+- tfvars filename.
+- Commit SHA of tfvars.
 - Secret bundle/version identifier.
-- Tên biến nhạy cảm được cấp.
-- Environment được chọn.
+- Names of sensitive variables supplied.
+- Selected environment.
 - Pipeline run ID.
 
-Nhờ đó reviewer biết plan dùng bộ input nào mà không nhìn thấy dữ liệu bí mật.
+This lets reviewers know which input set the plan used without exposing secret data.
 
-### 13.3. Tránh input không xác định
+### 13.3. Avoiding Undefined Inputs
 
-Nếu pipeline để biến bắt buộc chưa được cấp, Terraform có thể yêu cầu nhập tương tác hoặc báo lỗi. Dùng `-input=false` để CI không chờ prompt và cấp đầy đủ biến theo contract.
+If the pipeline leaves a required variable unset, Terraform may prompt interactively or error out. Use `-input=false` so CI never hangs on prompts and supply all variables per contract.
 
-Không đặt default giả cho biến production quan trọng chỉ để plan chạy qua. Một input thiếu nên làm pipeline dừng với lỗi rõ ràng.
+Do not set fake defaults for critical production variables just to let a plan pass. A missing input should fail the pipeline with a clear error.
 
-## 14. Phân biệt saved plan với plan text
+## 14. Distinguishing Saved Plans from Plan Text
 
-Lệnh:
+The command:
 
 ~~~bash
 terraform plan
 ~~~
 
-hiển thị plan trong terminal nhưng không tạo artifact có thể apply chính xác sau đó.
+displays the plan in the terminal without creating an artifact that can be applied faithfully later.
 
-Lệnh:
+The command:
 
 ~~~bash
 terraform plan -out=tfplan
 ~~~
 
-lưu saved plan. Đây là file cần chuyển sang apply job nếu muốn apply đúng nội dung đã review.
+saves a saved plan. This is the file that must be passed to the apply job if you want to apply the exact reviewed contents.
 
-### 14.1. Không dùng text output làm đầu vào apply
+### 14.1. Do Not Use Text Output as Apply Input
 
-Không thể đưa bản text từ terminal cho `terraform apply` để bảo đảm cùng một kế hoạch. Cần giữ saved plan binary và bảo vệ nó như artifact nhạy cảm.
+Terminal text output cannot be fed into `terraform apply` to guarantee the same plan. Keep the saved plan binary and protect it as a sensitive artifact.
 
-### 14.2. Không sửa plan artifact
+### 14.2. Do Not Modify Plan Artifacts
 
-Không chỉnh sửa hoặc tái đóng gói nội dung saved plan bằng công cụ ngoài Terraform. Nếu cần thay đổi input hoặc cấu hình, tạo plan mới.
+Do not edit or repackage saved plan contents with external tools. If inputs or configuration must change, create a new plan.
 
-### 14.3. Plan JSON dùng cho phân tích, không thay thế saved plan
+### 14.3. Plan JSON Is for Analysis, Not a Saved Plan Replacement
 
-`terraform show -json tfplan` tạo biểu diễn JSON để policy engine hoặc scanner đọc. JSON này không phải file thay thế cho saved plan binary trong bước apply.
+`terraform show -json tfplan` generates a JSON representation for policy engines or scanners to read. This JSON is not a replacement for the saved plan binary at the apply step.
 
-Giữ cả hai nếu workflow cần: binary cho apply, JSON cho policy analysis. Bảo vệ cả hai vì chúng có thể chứa thông tin nhạy cảm.
+Keep both if the workflow needs them: binary for apply, JSON for policy analysis. Protect both because they can contain sensitive information.
 
-## 15. Các mã thoát và kết quả plan trong CI
+## 15. Exit Codes and Plan Outcomes in CI
 
-Có thể dùng `-detailed-exitcode` để phân biệt trạng thái plan:
+You can use `-detailed-exitcode` to distinguish plan states:
 
 ~~~bash
 terraform plan -detailed-exitcode -out=tfplan
 ~~~
 
-Theo chế độ này:
+In this mode:
 
-| Exit code | Ý nghĩa |
+| Exit code | Meaning |
 |---|---|
-| 0 | Plan thành công và không có thay đổi |
-| 1 | Lỗi |
-| 2 | Plan thành công và có thay đổi |
+| 0 | Plan succeeded with no changes |
+| 1 | Error |
+| 2 | Plan succeeded and has changes |
 
-CI phải xử lý exit code 2 như một plan hợp lệ có thay đổi, không được coi nó là lỗi chung. Nếu hệ thống CI mặc định đánh dấu mọi mã khác 0 là failed, cần cấu hình bước xử lý rõ ràng.
+CI must handle exit code 2 as a valid plan with changes, not as a generic error. If the CI system treats any non-zero exit code as failed by default, configure explicit handling steps.
 
-Dù không có thay đổi, pipeline vẫn nên lưu metadata và ghi nhận commit/environment đã được kiểm tra nếu đó là yêu cầu audit.
+Even when there are no changes, the pipeline should still store metadata and log that the commit/environment was checked if required for auditing.
 
-## 16. Bảo mật trong quy trình plan/apply
+## 16. Security in the Plan/Apply Workflow
 
-Saved plan và state có thể chứa thông tin nhạy cảm. Bảo vệ chúng trong toàn bộ vòng đời CI.
+Saved plans and state can contain sensitive information. Protect them throughout the entire CI lifecycle.
 
-### 16.1. Quyền của plan job
+### 16.1. Plan Job Permissions
 
-Plan job thường cần:
+A plan job typically needs:
 
-- Đọc source repository.
-- Tải provider/module.
-- Đọc backend state và lấy lock theo backend.
-- Đọc thông tin cloud cần thiết cho refresh/data source.
-- Đọc secret inputs cần thiết.
+- Read access to the source repository.
+- Ability to download providers/modules.
+- Read access to backend state and lock acquisition per backend.
+- Read access to cloud info needed for refresh/data sources.
+- Read access to required secret inputs.
 
-Cấp quyền tối thiểu phù hợp với cấu hình. Không mặc định rằng plan job hoàn toàn không cần quyền backend ghi, vì một số backend cần quyền để tạo/giữ lock.
+Grant least privilege fitting the configuration. Do not assume a plan job needs zero backend write permissions, since some backends require write rights to create/hold locks.
 
-### 16.2. Quyền của apply job
+### 16.2. Apply Job Permissions
 
-Apply job có quyền thay đổi resource, do đó cần:
+The apply job has permission to modify resources, so it requires:
 
-- Role/service identity riêng cho môi trường.
-- Quyền giới hạn theo account/project và resource scope.
-- Approval gate cho môi trường quan trọng.
-- Credential ngắn hạn khi có thể.
-- Audit log cho người phê duyệt và người thực thi.
+- Environment-specific role/service identity.
+- Permissions scoped to account/project and resource scope.
+- An approval gate for critical environments.
+- Short-lived credentials whenever possible.
+- Audit logs for approver and executor.
 
-Không cấp quyền apply cho job lint hoặc source scanner.
+Do not grant apply permissions to lint or source scanner jobs.
 
-### 16.3. Bảo vệ artifact và log
+### 16.3. Protecting Artifacts and Logs
 
-- Không ghi plan binary hoặc JSON vào public artifact.
-- Không in secret variables.
-- Không commit state hoặc plan vào Git.
-- Giới hạn người có quyền tải artifact.
-- Dùng retention ngắn.
-- Xóa artifact khi plan hết hiệu lực.
-- Kiểm soát debug logging.
-- Không gửi plan tới dịch vụ bên ngoài nếu chưa được phê duyệt.
+- Do not write plan binaries or JSON to public artifacts.
+- Do not print secret variables.
+- Do not commit state or plans to Git.
+- Restrict who can download artifacts.
+- Use short retention.
+- Delete artifacts when plans expire.
+- Control debug logging.
+- Do not send plans to unapproved external services.
 
-### 16.4. Approval không thay thế identity validation
+### 16.4. Approval Does Not Replace Identity Validation
 
-Người review có thể phê duyệt đúng nội dung plan nhưng pipeline vẫn có thể trỏ nhầm account hoặc backend. Trước apply, xác minh cả approval lẫn identity của môi trường thực thi.
+Reviewers may approve the right plan contents while the pipeline still points to the wrong account or backend. Before apply, verify both the approval and the execution environment's identity.
 
-## 17. Các lỗi thường gặp
+## 17. Common Pitfalls
 
-### Checkout branch thay vì commit SHA
+### Checking Out a Branch Instead of Commit SHA
 
-Branch có thể thay đổi giữa plan và apply. Dùng SHA bất biến và xác minh ở cả hai job.
+Branches can move between plan and apply. Use an immutable SHA and verify it in both jobs.
 
-### Plan dev nhưng apply production
+### Planning Dev but Applying Production
 
-Saved plan gắn với state và input cụ thể. Tạo plan riêng cho từng môi trường; không promote plan binary giữa state khác nhau.
+Saved plans are bound to specific state and inputs. Generate separate plans for each environment; never promote plan binaries across different states.
 
-### Backend config khác nhau giữa hai job
+### Different Backend Config Between Two Jobs
 
-Plan và apply có thể nhìn hai state khác nhau. Dùng cùng backend identity và xác minh state key/workspace.
+Plan and apply could view two separate states. Use the same backend identity and verify the state key/workspace.
 
-### Apply tạo plan mới
+### Apply Generating a New Plan
 
-`terraform apply -auto-approve` không dùng saved plan đã review. Truyền file saved plan vào apply.
+`terraform apply -auto-approve` does not use the reviewed saved plan. Pass the saved plan file to apply.
 
-### Input thay đổi sau approval
+### Inputs Changing After Approval
 
-Nếu input hoặc secret thay đổi, plan có thể không còn đại diện cho cấu hình được phê duyệt. Tạo plan mới và review lại.
+If inputs or secrets change, the plan may no longer represent the approved configuration. Create a new plan and re-review.
 
-### Provider lock file thay đổi
+### Provider Lock File Changing
 
-Provider selection khác có thể ảnh hưởng schema và plan. Dùng lock file đã commit và `-lockfile=readonly` trong job kiểm tra/triển khai khi phù hợp.
+Different provider selections can affect schemas and plans. Use the committed lock file and `-lockfile=readonly` in verification/deployment jobs when appropriate.
 
-### Plan stale sau một apply khác
+### Plan Becoming Stale After Another Apply
 
-State đã thay đổi kể từ lúc tạo plan. Không force; tạo plan mới.
+State changed since the plan was created. Do not force; create a new plan.
 
-### Workspace còn sót từ runner trước
+### Leftover Workspace from Previous Runner
 
-Pipeline có thể thao tác nhầm state. Chọn workspace tường minh và xác minh trước plan/apply.
+The pipeline may operate on the wrong state. Explicitly select and verify the workspace before plan/apply.
 
-### Artifact lấy từ pipeline run khác
+### Fetching an Artifact from Another Pipeline Run
 
-Tên file giống nhau không bảo đảm cùng commit hoặc môi trường. Ràng buộc artifact với run ID và metadata.
+Matching filenames do not guarantee the same commit or environment. Tie artifacts to run ID and metadata.
 
-### Lưu plan công khai
+### Storing Plans Publicly
 
-Plan có thể chứa secret và dữ liệu hạ tầng. Giới hạn ACL, encryption và retention.
+Plans can contain secrets and infrastructure data. Enforce ACLs, encryption, and retention.
 
-## 18. Checklist review plan trước apply
+## 18. Pre-Apply Plan Review Checklist
 
-Trước khi phê duyệt một plan, kiểm tra:
+Before approving a plan, verify:
 
-- [ ] Commit SHA được checkout là commit dự kiến.
-- [ ] Pull request đã merge hoặc plan được tạo từ đúng merge/release commit.
-- [ ] Working directory là root module cần triển khai.
-- [ ] Environment được xác định rõ.
-- [ ] Backend identity và state key đúng môi trường.
-- [ ] Workspace được chọn và xác minh nếu có dùng.
-- [ ] Terraform CLI version đáp ứng required_version.
-- [ ] Provider lock file không bị thay đổi ngoài dự kiến.
-- [ ] File tfvars đúng môi trường.
-- [ ] Secret inputs đến từ secret store và không lộ trong log.
-- [ ] Saved plan được lưu dưới đúng pipeline run.
-- [ ] Plan artifact được bảo vệ và chưa hết hạn.
-- [ ] Resource create/update/replace/destroy đã được review.
-- [ ] Không có thay đổi state khác làm plan stale.
-- [ ] Apply job sẽ dùng chính saved plan đã được duyệt.
-- [ ] Apply identity có quyền đúng môi trường.
-- [ ] Approval gắn với commit và plan artifact cụ thể.
+- [ ] The checked-out commit SHA is the intended commit.
+- [ ] Pull request is merged or plan was generated from the exact merge/release commit.
+- [ ] Working directory is the target root module to deploy.
+- [ ] Environment is clearly identified.
+- [ ] Backend identity and state key match the environment.
+- [ ] Workspace is selected and verified if used.
+- [ ] Terraform CLI version satisfies `required_version`.
+- [ ] Provider lock file was not unexpectedly modified.
+- [ ] tfvars file matches the environment.
+- [ ] Secret inputs come from a secret store and are not exposed in logs.
+- [ ] Saved plan is stored under the right pipeline run.
+- [ ] Plan artifact is protected and not expired.
+- [ ] Resource create/update/replace/destroy actions have been reviewed.
+- [ ] No other state changes have made the plan stale.
+- [ ] Apply job will use the exact approved saved plan.
+- [ ] Apply identity has permissions for the exact environment.
+- [ ] Approval is tied to the specific commit and plan artifact.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-Một Terraform plan đáng tin cậy phải được tạo từ đúng commit, input, provider selection, backend/state, workspace và root module. Checkout commit SHA bất biến, chọn tfvars rõ ràng, cấp secret qua secret store, khởi tạo đúng backend và ghi metadata của lần plan.
+A trustworthy Terraform plan must be generated from the exact commit, inputs, provider selection, backend/state, workspace, and root module. Check out an immutable commit SHA, choose tfvars explicitly, supply secrets via a secret store, initialize the exact backend, and record plan metadata.
 
-Dùng `terraform plan -out=tfplan` để lưu kế hoạch đã review. Chuyển artifact đó an toàn sang apply job, checkout cùng commit, khởi tạo cùng backend/workspace và chạy `terraform apply tfplan`. Không tạo plan mới sau approval rồi coi đó là cùng kế hoạch.
+Use `terraform plan -out=tfplan` to save the reviewed plan. Transfer that artifact securely to the apply job, check out the same commit, initialize the same backend/workspace, and run `terraform apply tfplan`. Never generate a new plan after approval and treat it as the same plan.
 
-Saved plan có thể stale khi state thay đổi; backend locking chỉ bảo vệ thao tác trong thời gian lock được giữ. Khi plan không còn hợp lệ, tạo lại và review lại. Tách quyền plan/apply, bảo vệ state và plan artifact, và xác minh environment identity ngay trước apply để tránh triển khai nhầm môi trường.
+Saved plans can become stale when state changes; backend locking only protects operations while the lock is held. When a plan becomes invalid, regenerate and re-review it. Separate plan/apply permissions, protect state and plan artifacts, and verify environment identity right before apply to avoid deploying to the wrong environment.

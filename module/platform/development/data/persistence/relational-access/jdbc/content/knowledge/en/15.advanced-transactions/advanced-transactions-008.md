@@ -1,127 +1,127 @@
-# Đánh giá ảnh hưởng của DDL và thao tác đặc thù tới ranh giới giao dịch
+# Evaluating the Impact of DDL and Special Operations on Transaction Boundaries
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi làm việc với **JDBC**, ứng dụng Java thường dùng `DataSource` để lấy `Connection`, tắt `autoCommit` và gọi `commit()` hoặc `rollback()` để điều khiển một nhóm câu lệnh SQL. Cách này phù hợp cho các thay đổi dữ liệu thông thường trên những bảng và storage engine hỗ trợ transaction. Tuy nhiên, **không phải mọi câu lệnh được gửi qua cùng một `Connection` đều luôn có thể rollback như nhau**.
+When working with **JDBC**, Java applications commonly use a `DataSource` to acquire a `Connection`, disable `autoCommit`, and call `commit()` or `rollback()` to control a group of SQL statements. This works well for ordinary data modifications on tables and storage engines that support transactions. However, **not every statement sent over the same `Connection` can always be rolled back in the same way**.
 
-Các lệnh thay đổi cấu trúc cơ sở dữ liệu (**DDL**), dọn dữ liệu kiểu `TRUNCATE`, quản lý khóa, thay đổi thuộc tính session, thủ tục lưu trữ, câu lệnh điều khiển transaction và thao tác trên đối tượng không hỗ trợ giao dịch có thể làm thay đổi hoặc vượt ra ngoài ranh giới transaction mà ứng dụng nghĩ mình đã thiết lập. Hành vi cụ thể phụ thuộc **DBMS, phiên bản, storage engine, loại câu lệnh và đôi khi cả driver JDBC**.
+Statements that modify database structure (**DDL**), bulk cleanup like `TRUNCATE`, lock management, session attribute changes, stored procedures, transaction control statements, and operations on non-transactional objects can alter or break out of the transaction boundary the application thinks it established. Exact behavior depends on the **DBMS, version, storage engine, statement type, and sometimes even the JDBC driver**.
 
-Sau bài học thuộc chương **Giao dịch nâng cao**, bạn có thể:
+After this lesson in the **Advanced Transactions** chapter, you will be able to:
 
-- Phân biệt **transaction do JDBC quản lý** với khả năng giao dịch thực tế của từng câu lệnh SQL.
-- Giải thích **implicit commit**, lệnh bị cấm trong transaction và tác động không thể rollback.
-- Đánh giá ảnh hưởng của `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, lệnh khóa, cấu hình session, thủ tục và batch có trộn DDL.
-- Viết phép thử an toàn để kiểm tra giả định về `rollback()` bằng `PreparedStatement` và `ResultSet`.
-- Thiết kế ranh giới giữa **schema migration** và **giao dịch nghiệp vụ**, giảm rủi ro dữ liệu được lưu một phần.
+- Distinguish **JDBC-managed transactions** from the actual transactional capability of individual SQL statements.
+- Explain **implicit commits**, commands prohibited inside transactions, and unrollbackable effects.
+- Assess the impact of `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, locking statements, session settings, stored procedures, and batches mixing DDL.
+- Write safe tests to verify assumptions about `rollback()` using `PreparedStatement` and `ResultSet`.
+- Design clear boundaries between **schema migrations** and **business transactions**, reducing the risk of partially persisted data.
 
-## 1. Ranh giới mà ứng dụng mong muốn và ranh giới thực tế
+## 1. The Boundary the Application Wants vs. the Actual Boundary
 
-Giả sử một service xử lý việc đặt hàng:
+Suppose a service handles order placement:
 
-1. Giảm tồn kho.
-2. Ghi bản ghi đặt hàng.
-3. Gọi `commit()` nếu cả hai bước thành công; ngược lại gọi `rollback()`.
+1. Deduct inventory.
+2. Insert the order record.
+3. Call `commit()` if both steps succeed; otherwise call `rollback()`.
 
-Với các bảng có hỗ trợ transaction, cả hai câu DML nằm trên **cùng connection**, phương pháp này tạo một đơn vị nghiệp vụ có thể commit hoặc rollback cùng nhau. Nhưng nếu chèn một câu **DDL** giữa hai bước, một số DBMS có thể **tự commit các thay đổi đã thực hiện trước DDL**, ngay khi `connection.getAutoCommit()` vẫn trả về `false`.
+With transaction-supporting tables, both DML statements run on **the same connection**, creating a business unit that commits or rolls back together. However, if a **DDL** statement is inserted between the two steps, some DBMSs **automatically commit the changes performed prior to the DDL**, even while `connection.getAutoCommit()` still returns `false`.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng JDBC
-    participant DB as Cơ sở dữ liệu
+    participant App as JDBC Application
+    participant DB as Database
     App->>DB: setAutoCommit(false)
-    App->>DB: UPDATE tồn kho
+    App->>DB: UPDATE inventory
     App->>DB: ALTER TABLE ...
-    Note over DB: DBMS có thể implicit COMMIT trước/sau DDL
-    App->>DB: INSERT đơn hàng (lỗi)
+    Note over DB: DBMS may implicitly COMMIT before/after DDL
+    App->>DB: INSERT order (error)
     App->>DB: ROLLBACK
-    Note over App,DB: Tùy DBMS, UPDATE trước DDL có thể đã commit
+    Note over App,DB: Depending on DBMS, UPDATE before DDL may already be committed
 ```
 
-**Điểm cốt lõi:** mã Java có thể thể hiện một phạm vi `try` duy nhất, nhưng ranh giới commit thật sự được quyết định bởi **ngữ nghĩa SQL và DBMS**. `setAutoCommit(false)` không phải lời hứa rằng bất kỳ thao tác nào trên kết nối đó cũng đều nằm trong một transaction có thể đảo ngược.
+**Core point:** Java code may show a single `try` scope, yet the actual commit boundary is determined by **SQL and DBMS semantics**. `setAutoCommit(false)` is not a promise that every operation on that connection lies inside a reversible transaction.
 
-## 2. Các thuật ngữ cần phân biệt
+## 2. Terms to Distinguish
 
-| Khái niệm | Ý nghĩa | Vì sao quan trọng? |
+| Concept | Meaning | Why does it matter? |
 | --- | --- | --- |
-| **DML** (*Data Manipulation Language*) | Các lệnh tác động dữ liệu như `INSERT`, `UPDATE`, `DELETE` | Thường có thể rollback khi bảng/engine hỗ trợ transaction |
-| **DDL** (*Data Definition Language*) | Các lệnh tạo, thay đổi, xóa cấu trúc như `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE` | Có thể implicit commit, tham gia transaction hoặc bị hạn chế tùy DBMS |
-| **TCL** (*Transaction Control Language*) | `COMMIT`, `ROLLBACK`, `SAVEPOINT` và các lệnh liên quan | Trực tiếp đổi ranh giới hoặc trạng thái transaction |
-| **Implicit commit** | DBMS tự kết thúc giao dịch bằng commit vì một thao tác nhất định | Các thay đổi **trước** thao tác đó có thể đã bền vững, dù Java chưa gọi `commit()` |
-| **Transactional DDL** | DDL có thể được thực thi và rollback trong transaction theo phạm vi DBMS hỗ trợ | `ROLLBACK` có thể khôi phục cả thay đổi schema lẫn dữ liệu, nhưng không mặc nhiên cho mọi DDL |
-| **Nontransactional side effect** | Hiệu ứng không thuộc transaction đang điều khiển | `rollback()` không thể đảo ngược toàn bộ hiệu ứng như đã kỳ vọng |
-| **Session state** | Thuộc tính gắn với một connection/session, ví dụ schema đang dùng hoặc cấu hình đặc thù | Có thể tồn tại qua nhiều transaction và ảnh hưởng lượt mượn connection kế tiếp |
+| **DML** (*Data Manipulation Language*) | Data-modifying statements like `INSERT`, `UPDATE`, `DELETE` | Usually rollbackable when table/engine supports transactions |
+| **DDL** (*Data Definition Language*) | Structure-creating, altering, dropping statements like `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE` | May implicitly commit, join the transaction, or be restricted depending on DBMS |
+| **TCL** (*Transaction Control Language*) | `COMMIT`, `ROLLBACK`, `SAVEPOINT`, and related statements | Directly changes transaction boundaries or state |
+| **Implicit commit** | DBMS automatically ends a transaction with a commit due to a specific operation | Changes **before** that operation may already be durable even though Java never called `commit()` |
+| **Transactional DDL** | DDL that can execute and roll back inside a transaction within DBMS-supported scope | `ROLLBACK` can revert both schema and data changes, though not automatically for every DDL |
+| **Nontransactional side effect** | Effect outside the controlled transaction | `rollback()` cannot reverse all expected effects |
+| **Session state** | Attributes tied to a connection/session, such as active schema or specific settings | May persist across transactions and affect the next connection borrow |
 
-Không nên suy ra khả năng rollback chỉ từ nhóm tên lệnh. Chẳng hạn, `TRUNCATE` có thể có hành vi giao dịch khác nhau giữa các DBMS; trong một hệ thống nó được xử lý như DDL có implicit commit, trong hệ thống khác nó có thể rollback khi ở trong transaction.
+Do not deduce rollback capability solely from command category names. For instance, `TRUNCATE` has different transactional behavior across DBMSs; in one system it is handled as DDL with an implicit commit, while in another it can roll back inside a transaction.
 
-### Ba kiểu tác động cần kiểm tra
+### Three Types of Impact to Check
 
-1. **Tự commit:** câu lệnh kết thúc transaction đang hoạt động, thường trước hoặc sau khi thao tác được thực thi. Những thay đổi đã commit không thể được rollback bởi lệnh rollback sau đó.
-2. **Bị từ chối trong transaction:** DBMS báo lỗi vì câu lệnh không cho chạy bên trong transaction block hoặc trong một chế độ nhất định. Việc transaction trước đó có tiếp tục sử dụng được hay không cũng phụ thuộc DBMS.
-3. **Hiệu ứng không thuộc phạm vi rollback:** lệnh có thể chạy được, nhưng một hoặc nhiều hiệu ứng của nó không được rollback, kể cả khi `ROLLBACK` được xác nhận.
+1. **Auto-commit (implicit):** the statement ends the active transaction, usually before or after executing the operation. Committed changes cannot be undone by a later rollback.
+2. **Rejected inside transaction:** the DBMS returns an error because the statement is disallowed inside a transaction block or a particular mode. Whether the prior transaction can keep being used also depends on the DBMS.
+3. **Effects outside rollback scope:** the statement runs, but one or more of its effects are not rolled back even when `ROLLBACK` is confirmed.
 
-Tình huống thứ hai **không đồng nghĩa** với implicit commit. Một lệnh bị từ chối có thể giữ nguyên transaction, làm transaction chuyển sang trạng thái lỗi buộc phải rollback hoặc có hành vi khác. Phải kiểm tra cụ thể, không gộp mọi lỗi DDL thành “đã commit”.
+The second case is **not synonymous** with an implicit commit. A rejected command may leave the transaction intact, put the transaction into an error state forcing rollback, or behave otherwise. Check specifically; never lump every DDL error together as "already committed."
 
-## 3. Đánh giá DDL phổ biến
+## 3. Evaluating Common DDL Statements
 
-Các ví dụ sau mô tả những hành vi **điển hình**, không phải hợp đồng thống nhất cho mọi phiên bản DBMS.
+The following examples describe **typical** behaviors, not a uniform contract across all DBMS versions.
 
-| Lệnh hoặc loại thao tác | Rủi ro cần đặt câu hỏi | Điều cần xác minh |
+| Command or operation type | Risk to question | What to verify |
 | --- | --- | --- |
-| `CREATE TABLE` | Có implicit commit không? Có thể rollback bảng đã tạo không? | Tài liệu DDL transaction của DBMS và kiểu bảng |
-| `ALTER TABLE` | Có commit transaction hiện tại, khóa schema kéo dài hoặc yêu cầu cơ chế DDL riêng? | Loại ALTER, thuật toán online/offline, phiên bản DBMS |
-| `DROP TABLE` | Mất cấu trúc và dữ liệu; có rollback được không? | DBMS và khả năng transactional DDL |
-| `CREATE INDEX` / `DROP INDEX` | Có bị giới hạn trong transaction, đặc biệt chế độ concurrent/online? | Cú pháp cụ thể, phiên bản và trạng thái transaction |
-| `TRUNCATE TABLE` | Có implicit commit hay rollback được? Có reset identity/sequence? | Ngữ nghĩa TRUNCATE của DBMS |
-| `CREATE DATABASE` / thao tác quản trị database | Có yêu cầu chạy ngoài transaction block? | Tài liệu câu lệnh quản trị |
-| DDL trên temporary table | Tạo/xóa bảng tạm có rollback được không? Phạm vi sống theo session hay transaction? | Loại bảng tạm và DBMS |
+| `CREATE TABLE` | Does it implicitly commit? Can the created table be rolled back? | DBMS DDL transaction docs and table type |
+| `ALTER TABLE` | Does it commit the current transaction, hold long schema locks, or require a special DDL mechanism? | ALTER type, online/offline algorithm, DBMS version |
+| `DROP TABLE` | Loses structure and data; can it roll back? | DBMS and transactional DDL capability |
+| `CREATE INDEX` / `DROP INDEX` | Is it restricted inside transactions, especially concurrent/online modes? | Exact syntax, version, and transaction state |
+| `TRUNCATE TABLE` | Implicit commit or rollbackable? Does it reset identity/sequence? | DBMS `TRUNCATE` semantics |
+| `CREATE DATABASE` / database admin ops | Does it require running outside a transaction block? | Admin command documentation |
+| DDL on temporary tables | Can creating/dropping temp tables roll back? Session or transaction lifetime? | Temporary table kind and DBMS |
 
-### 3.1. Ví dụ khác biệt giữa các DBMS
+### 3.1. Examples of Differences Across DBMSs
 
-- **MySQL với các bảng hỗ trợ transaction như InnoDB:** nhiều lệnh DDL phổ biến, chẳng hạn `CREATE TABLE`, `ALTER TABLE` hoặc `DROP TABLE`, gây **implicit commit**. Một số biến thể như `CREATE TEMPORARY TABLE` có ngoại lệ về implicit commit nhưng việc tạo bảng tạm không vì thế mà luôn rollback được. Cần đọc tài liệu theo đúng lệnh và phiên bản.
-- **Oracle Database:** DDL thông thường thực hiện implicit commit quanh thao tác. Đặc biệt, một commit **trước khi thực hiện DDL** có thể làm thay đổi DML trước đó được xác nhận ngay cả khi DDL sau đó gặp lỗi. Không dùng `ROLLBACK` sau lỗi DDL để suy ra tất cả DML trước đó đã bị hủy.
-- **PostgreSQL:** phần lớn DDL thông thường có thể tham gia một transaction và rollback cùng dữ liệu. Tuy vậy, có lệnh bị cấm trong transaction block, chẳng hạn `CREATE DATABASE`; `CREATE INDEX CONCURRENTLY` cũng không được chạy bên trong transaction block thông thường. Không áp dụng kết luận “mọi DDL đều rollback được” cho toàn bộ hệ thống.
-- **Các DBMS khác như SQL Server:** nhiều thay đổi schema có thể tham gia transaction, nhưng vẫn có câu lệnh quản trị hoặc biến thể đặc biệt bị hạn chế. Phải xác minh từng lệnh thay vì suy luận từ nhãn “DDL”.
+- **MySQL with transaction-supporting tables like InnoDB:** many common DDL statements such as `CREATE TABLE`, `ALTER TABLE`, or `DROP TABLE` cause an **implicit commit**. Some variants like `CREATE TEMPORARY TABLE` have exceptions regarding implicit commits, yet creating temporary tables is not automatically rollbackable because of that. Consult documentation for the exact command and version.
+- **Oracle Database:** ordinary DDL performs implicit commits around the operation. Notably, a commit **before executing the DDL** can confirm prior DML changes even if the DDL itself subsequently fails. Do not assume after a DDL error and `ROLLBACK` that all earlier DML was canceled.
+- **PostgreSQL:** most ordinary DDL can participate in a transaction and roll back along with data. However, some commands are prohibited inside a transaction block, such as `CREATE DATABASE`; `CREATE INDEX CONCURRENTLY` likewise cannot run inside a normal transaction block. Do not apply the conclusion "all DDL rolls back" across the whole system.
+- **Other DBMSs such as SQL Server:** many schema changes can participate in transactions, yet administrative commands or special variants still have restrictions. Verify each command rather than inferring from the "DDL" label.
 
-**Đánh giá kỹ thuật phải gắn với cấu hình thật.** Ngay cả trong cùng một họ DBMS, tính năng online schema change, storage engine, loại đối tượng, extension và phiên bản có thể thay đổi cách câu lệnh được phép chạy hoặc cách rollback.
+**Technical evaluation must match the actual configuration.** Even within the same DBMS family, online schema change features, storage engines, object types, extensions, and versions can change how commands are allowed to execute or roll back.
 
-### 3.2. DDL thất bại không chứng minh transaction còn nguyên
+### 3.2. Failed DDL Does Not Prove the Transaction Remained Intact
 
-Xét tình huống:
+Consider this scenario:
 
 ```sql
 UPDATE accounts
 SET balance = balance - 100
 WHERE id = 1;
 
--- Một DDL được gọi tiếp theo trên cùng session:
+-- A DDL command runs next on the same session:
 ALTER TABLE accounts ADD COLUMN note VARCHAR(50);
 
--- Sau đó ứng dụng gặp lỗi và gửi:
+-- Then the application encounters an error and sends:
 ROLLBACK;
 ```
 
-Nếu DBMS **implicit commit trước DDL**, thay đổi số dư có thể đã được xác nhận trước khi câu `ALTER` bắt đầu. Ngay cả khi `ALTER` ném lỗi do xung đột tên cột hoặc hạn chế schema, điều đó **không tự động phục hồi** thay đổi trước nó.
+If the DBMS **implicitly commits before DDL**, the balance update may already be confirmed before the `ALTER` even starts. Even if `ALTER` throws an error due to a column name conflict or schema restriction, that **does not automatically revert** the earlier change.
 
-Với DBMS hỗ trợ **transactional DDL** cho chính câu `ALTER` này, `ROLLBACK` có thể hủy cả `UPDATE` và `ALTER`. Hai kết quả đều hợp lý trong các môi trường khác nhau; bạn phải biết hệ thống của mình chọn kết quả nào.
+With a DBMS supporting **transactional DDL** for this specific `ALTER`, `ROLLBACK` can cancel both `UPDATE` and `ALTER`. Both outcomes are valid in different environments; you must know which outcome your system produces.
 
-## 4. Những thao tác đặc thù dễ làm sai giả định
+## 4. Special Operations That Easily Break Assumptions
 
-### 4.1. `TRUNCATE` không phải lúc nào cũng tương đương `DELETE`
+### 4.1. `TRUNCATE` Is Not Always Equivalent to `DELETE`
 
-`DELETE FROM audit_log` và `TRUNCATE TABLE audit_log` có thể đều làm bảng trống, nhưng khác ngữ nghĩa về transaction, trigger, identity/sequence, quyền và khóa tùy DBMS.
+`DELETE FROM audit_log` and `TRUNCATE TABLE audit_log` may both empty a table, but they differ in transaction semantics, triggers, identity/sequence reset, permissions, and locks depending on the DBMS.
 
-- Một số hệ thống xử lý `TRUNCATE` như thao tác DDL có implicit commit.
-- Một số hệ thống cho phép rollback `TRUNCATE` trong transaction.
-- Tác động đến identity hoặc sequence và tính năng liên quan phải xem riêng theo DBMS.
+- Some systems treat `TRUNCATE` as a DDL operation with an implicit commit.
+- Some systems allow rolling back `TRUNCATE` inside a transaction.
+- Effects on identity/sequences and related features must be checked per DBMS.
 
-Vì vậy, **không thay `DELETE` bằng `TRUNCATE` chỉ vì hiệu năng** bên trong một nghiệp vụ cần rollback. Cần kiểm chứng chức năng và ranh giới transaction trước.
+Therefore, **do not replace `DELETE` with `TRUNCATE` purely for performance** inside a business operation requiring rollback. Verify functionality and transaction boundaries first.
 
-### 4.2. Khóa dữ liệu và khóa bảng
+### 4.2. Row Locks and Table Locks
 
-`SELECT ... FOR UPDATE` có thể đặt khóa trên hàng (trong DBMS có hỗ trợ cú pháp này). Nếu dùng connection ở chế độ tự commit, transaction có thể hoàn tất ngay khi câu lệnh kết thúc, nên khóa không còn được giữ suốt các thao tác tiếp theo.
+`SELECT ... FOR UPDATE` can place row locks (on DBMSs supporting this syntax). If using a connection in auto-commit mode, the transaction may finish as soon as the statement completes, so the lock is no longer held across subsequent operations.
 
 ```sql
--- Ví dụ tư duy: dùng transaction thủ công khi cần giữ khóa
+-- Conceptual example: use manual transaction when locks must be held
 SELECT balance
 FROM accounts
 WHERE id = ?
@@ -132,85 +132,85 @@ SET balance = ?
 WHERE id = ?;
 ```
 
-Muốn dựa vào khóa trong suốt nghiệp vụ, phải dùng đúng **cùng connection**, ranh giới transaction phù hợp và kiểm tra isolation cũng như đặc tính lock của DBMS.
+To rely on locks throughout a business flow, you must use **the same connection**, appropriate transaction boundaries, and check DBMS isolation and locking traits.
 
-Lệnh **khóa bảng tường minh** như `LOCK TABLES` (ở những DBMS có hỗ trợ) có ngữ nghĩa khác với `SELECT ... FOR UPDATE`. Ví dụ trong MySQL, `LOCK TABLES` có thể gây implicit commit transaction hiện tại. Không hoán đổi tùy tiện các loại khóa để “tăng an toàn”.
+**Explicit table-locking** commands like `LOCK TABLES` (on DBMSs supporting them) have different semantics from `SELECT ... FOR UPDATE`. For example, in MySQL, `LOCK TABLES` can implicitly commit the current transaction. Do not swap lock types arbitrarily to "increase safety."
 
-### 4.3. Thay đổi chế độ giao dịch bằng SQL hoặc API JDBC
+### 4.3. Changing Transaction Mode via SQL or JDBC API
 
-`Connection.setAutoCommit(false)` là API JDBC để chuyển sang chế độ điều khiển transaction thủ công. Đặc biệt:
+`Connection.setAutoCommit(false)` is the JDBC API to switch to manual transaction control. Specifically:
 
-- `commit()` và `rollback()` kết thúc transaction theo ngữ nghĩa DBMS, nhưng **không tự bật lại** `autoCommit=true`.
-- Chuyển `setAutoCommit(true)` từ `false` trong khi đang có transaction có thể **commit transaction đang hoạt động**. Phải kết thúc transaction an toàn trước khi đổi chế độ.
-- Gửi SQL như `SET autocommit = 1`, `BEGIN`, `START TRANSACTION` hoặc `COMMIT` trực tiếp có hành vi phụ thuộc DBMS và có thể làm trạng thái thực tế lệch khỏi giả định của lớp quản lý transaction.
-- Gọi `Connection.setTransactionIsolation(...)` trong khi transaction đã hoạt động có kết quả **phụ thuộc triển khai** theo JDBC. Nên cấu hình isolation trước khi thực hiện SQL của transaction và theo tài liệu driver.
-- `SAVEPOINT` chỉ là mốc rollback **bên trong một transaction còn sống**; nếu một lệnh trước đó đã implicit commit, savepoint không còn là cơ chế khôi phục các bước trước đó.
+- `commit()` and `rollback()` end the transaction per DBMS semantics, but **do not automatically re-enable** `autoCommit=true`.
+- Switching `setAutoCommit(true)` from `false` while a transaction is active can **commit the active transaction**. End the transaction safely before changing modes.
+- Sending raw SQL like `SET autocommit = 1`, `BEGIN`, `START TRANSACTION`, or `COMMIT` directly has DBMS-dependent behavior and can desynchronize actual state from the transaction management layer's assumptions.
+- Calling `Connection.setTransactionIsolation(...)` while a transaction is active has **implementation-dependent** results under JDBC. Configure isolation before running transaction SQL and per driver docs.
+- `SAVEPOINT` is only a rollback marker **inside a living transaction**; if an earlier command caused an implicit commit, savepoints can no longer recover earlier steps.
 
-Hãy để **một tầng duy nhất sở hữu ranh giới transaction**. Không cho repository tầng dưới tùy ý gọi `commit()`, `rollback()`, đổi `autoCommit` hay tự phát hành lệnh điều khiển transaction khi tầng dịch vụ đang điều phối.
+Let **a single layer own transaction boundaries**. Never allow lower-level repositories to arbitrarily call `commit()`, `rollback()`, alter `autoCommit`, or issue transaction-control SQL while the service layer is orchestrating.
 
-### 4.4. Thay đổi session, schema và thuộc tính kết nối
+### 4.4. Session, Schema, and Connection Attribute Changes
 
-Một số lệnh không sửa dữ liệu nghiệp vụ nhưng thay đổi **trạng thái session**, ví dụ schema hiện hành, múi giờ, chế độ SQL hoặc biến cấu hình đặc thù. Trạng thái này có thể **không cùng vòng đời** với dữ liệu được rollback.
+Some commands do not alter business data but change **session state**, such as the current schema, time zone, SQL mode, or vendor-specific variables. This state may **not share the same lifecycle** as rolled-back data.
 
-Ví dụ:
+Examples:
 
-- Chuyển schema/catalog mặc định bằng API `Connection.setSchema(...)`, `setCatalog(...)` hoặc cú pháp riêng của DBMS.
-- Thay đổi biến hoặc thiết lập cấp session qua `SET ...`.
-- Bật/tắt kiểm tra, trigger hoặc ràng buộc theo cách riêng của hệ quản trị.
+- Switching the default schema/catalog via `Connection.setSchema(...)`, `setCatalog(...)`, or DBMS-specific syntax.
+- Changing session-level variables or settings via `SET ...`.
+- Enabling/disabling checks, triggers, or constraints in DBMS-specific ways.
 
-Những tác động đó có thể tồn tại sau `rollback()` hoặc làm thay đổi ngữ nghĩa lệnh tiếp theo. Với connection pool, connection logic được trả lại có thể tái sử dụng session vật lý. Vì vậy cần xác định **pool reset thuộc tính nào**, thuộc tính nào phải tự khôi phục và khi nào phải bỏ connection không còn đáng tin cậy.
+Such effects can survive `rollback()` or alter the semantics of subsequent statements. With a connection pool, a returned logical connection may reuse the physical session. Thus you must verify **which attributes the pool resets**, which you must restore manually, and when an untrustworthy connection must be discarded.
 
-Không giả định một lệnh session luôn gây implicit commit, cũng không giả định nó luôn rollback. **Đánh giá từng thuộc tính và cú pháp cụ thể.**
+Do not assume a session command always triggers an implicit commit, nor assume it always rolls back. **Evaluate each specific attribute and syntax.**
 
-### 4.5. Thủ tục lưu trữ và thao tác trong database
+### 4.5. Stored Procedures and In-Database Operations
 
-Một câu `CALL stored_procedure(...)` nhìn từ JDBC chỉ là một lệnh, nhưng thủ tục có thể thực hiện **nhiều SQL**, DDL, thao tác khác hoặc thay đổi trạng thái transaction nếu DBMS và ngữ cảnh cho phép.
+A `CALL stored_procedure(...)` statement looks like a single command from JDBC, yet the procedure may execute **multiple SQL statements**, DDL, other operations, or alter transaction state if the DBMS and context allow it.
 
-Khi service gọi thủ tục:
+When a service invokes a procedure:
 
-1. Xác định thủ tục có `COMMIT`/`ROLLBACK` nội bộ không và lệnh này có hợp lệ ở ngữ cảnh gọi không.
-2. Kiểm tra thủ tục có DDL hoặc lệnh implicit commit không.
-3. Kiểm tra trigger, hàm phụ và đối tượng không hỗ trợ transaction mà thủ tục có thể tác động.
-4. Ghi rõ contract: **ai sở hữu commit cuối cùng**, phía gọi hay thủ tục.
+1. Determine whether the procedure contains internal `COMMIT`/`ROLLBACK` and whether those commands are valid in the calling context.
+2. Check whether the procedure executes DDL or implicit-commit statements.
+3. Check triggers, helper functions, and non-transactional objects the procedure might affect.
+4. Document the contract: **who owns the final commit**, caller or procedure.
 
-Không được suy ra “JDBC gọi một lần nên chỉ có một transaction” hay “thủ tục ném lỗi thì mọi thay đổi bên trong tự bị hủy”.
+Do not deduce "JDBC made one call so there is only one transaction" or "if the procedure throws an error, all internal changes are automatically canceled."
 
-### 4.6. Bảng hoặc engine không hỗ trợ transaction
+### 4.6. Non-Transactional Tables or Storage Engines
 
-Với hệ thống có nhiều loại bảng/storage engine, một lệnh `UPDATE` trên bảng **không hỗ trợ rollback** có thể để lại thay đổi dù code đang ở `autoCommit=false` và sau đó gọi `rollback()`.
+In systems supporting multiple table types/storage engines, an `UPDATE` on a table **that does not support rollback** can leave changes behind even when code uses `autoCommit=false` and subsequently calls `rollback()`.
 
-Trong hệ sinh thái hỗ trợ nhiều engine, hãy kiểm tra loại bảng thật, không chỉ nhìn tên DBMS hoặc cú pháp SQL. Tránh đưa các bảng nontransactional vào cùng một nghiệp vụ cần tính nguyên tử mà không có thiết kế bù trừ.
+In multi-engine ecosystems, inspect the actual table type rather than looking only at the DBMS name or SQL syntax. Avoid placing non-transactional tables inside an operation requiring atomicity without a compensating design.
 
-### 4.7. Tác động ngoài cơ sở dữ liệu
+### 4.7. Effects Outside the Database
 
-Gửi email, phát sự kiện tới message broker, gọi dịch vụ thanh toán hoặc ghi tệp **không mặc nhiên** thuộc transaction JDBC. Một lần `rollback()` có thể hủy DML trong database nhưng không thể “thu hồi” email đã gửi.
+Sending emails, publishing events to a message broker, calling payment services, or writing files **do not inherently** belong to a JDBC transaction. A `rollback()` can undo database DML, but cannot "recall" a sent email.
 
-Nếu nghiệp vụ cần phối hợp dữ liệu với sự kiện ra ngoài, có thể dùng mẫu **transactional outbox**, cơ chế idempotency hoặc quy trình bù trừ phù hợp. Đừng nhầm tính nguyên tử của transaction local với tính nguyên tử trên toàn hệ thống.
+If business logic must coordinate data with external events, consider the **transactional outbox** pattern, idempotency mechanisms, or suitable compensating workflows. Do not confuse local transaction atomicity with system-wide atomicity.
 
-## 5. Bảng đánh giá nhanh trước khi đưa lệnh vào transaction
+## 5. Quick Evaluation Table Before Including a Command in a Transaction
 
-| Hoạt động | Có nên mặc định thuộc transaction JDBC hiện tại? | Hành động trước khi triển khai |
+| Activity | Should it be assumed part of the current JDBC transaction? | Action before implementation |
 | --- | --- | --- |
-| `INSERT/UPDATE/DELETE` trên bảng hỗ trợ transaction | Thường có, nếu dùng cùng connection | Kiểm tra khóa, ràng buộc và isolation |
-| `CREATE/ALTER/DROP TABLE` | **Không** | Xác minh implicit commit / transactional DDL |
-| `TRUNCATE` | **Không** | Xác minh rollback, identity, trigger, quyền |
-| `CREATE INDEX`, nhất là dạng concurrent/online | **Không** | Kiểm tra hạn chế của kiểu lệnh cụ thể |
-| `LOCK TABLES`, `SELECT ... FOR UPDATE` | Tùy loại khóa và DBMS | Kiểm tra thời điểm giữ/nhả khóa và implicit commit |
-| `SET`, thay schema/isolation/session | **Không** | Xác minh phạm vi session, transaction và pool reset |
-| `CALL` thủ tục | **Không** nếu chưa biết nội dung | Kiểm tra DDL, TCL và side effect bên trong |
-| `COMMIT/ROLLBACK` dưới dạng SQL | Có tác động trực tiếp, có thể xung đột transaction manager | Tập trung điều phối ở một nơi; ưu tiên API phù hợp |
-| DML trên bảng không hỗ trợ transaction | **Không** | Đổi engine/thiết kế hoặc có kế hoạch bù trừ |
-| Gửi API ngoài database | **Không** | Outbox, idempotency, saga hoặc cơ chế đảm bảo khác |
+| `INSERT/UPDATE/DELETE` on transactional tables | Usually yes, if using the same connection | Check locks, constraints, and isolation |
+| `CREATE/ALTER/DROP TABLE` | **No** | Verify implicit commit / transactional DDL |
+| `TRUNCATE` | **No** | Verify rollback, identity, triggers, permissions |
+| `CREATE INDEX`, especially concurrent/online | **No** | Check restrictions of the specific command form |
+| `LOCK TABLES`, `SELECT ... FOR UPDATE` | Depends on lock type and DBMS | Check lock hold/release timing and implicit commits |
+| `SET`, schema/isolation/session changes | **No** | Verify session, transaction, and pool-reset scope |
+| `CALL` stored procedure | **No** if contents are unknown | Check internal DDL, TCL, and side effects |
+| SQL `COMMIT/ROLLBACK` | Direct impact, can conflict with transaction manager | Centralize orchestration in one place; prefer proper APIs |
+| DML on non-transactional tables | **No** | Change engine/design or plan compensation |
+| External API calls outside DB | **No** | Outbox, idempotency, saga, or other guarantees |
 
-Từ “Không” trong bảng nghĩa là **không được giả định** an toàn hay có khả năng rollback, chứ không có nghĩa thao tác luôn gây implicit commit. Mục tiêu là thúc đẩy kiểm tra có bằng chứng.
+"No" in the table means **you must not assume** it is safe or rollbackable, not that the operation always causes an implicit commit. The goal is to require evidence-based verification.
 
-## 6. Thử nghiệm khả năng rollback một lệnh DDL trong môi trường cách ly
+## 6. Probing DDL Rollback Capability in an Isolated Environment
 
-Tài liệu DBMS là nguồn quyết định, nhưng thử nghiệm trên **đúng phiên bản, driver và cấu hình** giúp kiểm tra hành vi đang triển khai. Tuyệt đối không chạy bài thử DDL phá cấu trúc trên database production.
+DBMS documentation is the authoritative source, yet testing on your **exact version, driver, and configuration** verifies the deployed behavior. Never run destructive DDL probes on a production database.
 
-### 6.1. Chuẩn bị
+### 6.1. Preparation
 
-Trên một database/schema thử nghiệm độc lập:
+On an isolated test database/schema:
 
 ```sql
 CREATE TABLE jdbc_tx_probe (
@@ -221,11 +221,11 @@ CREATE TABLE jdbc_tx_probe (
 INSERT INTO jdbc_tx_probe (id, marker) VALUES (1, 0);
 ```
 
-Hoàn thành và xác nhận phần chuẩn bị **trước khi bắt đầu thí nghiệm**. Chọn tên bảng DDL mới chưa tồn tại, chẳng hạn `jdbc_tx_probe_created_01`. Việc chuẩn bị chính nó có thể chứa implicit commit; không dùng chung transaction của phần thí nghiệm.
+Complete and confirm preparation **before starting the experiment**. Pick a new DDL table name that does not exist yet, such as `jdbc_tx_probe_created_01`. Preparation itself may involve implicit commits; do not share the experiment's transaction.
 
-### 6.2. Chạy thử với một connection
+### 6.2. Running the Probe on One Connection
 
-Ví dụ Java 17+, dùng `DataSource`, `Connection` và `PreparedStatement`. Phép thử cố ý đặt một câu DDL giữa câu DML và `rollback()` để **quan sát** kết quả thực tế.
+Java 17+ example using `DataSource`, `Connection`, and `PreparedStatement`. The probe intentionally places a DDL statement between DML and `rollback()` to **observe** actual behavior.
 
 ```java
 import java.sql.Connection;
@@ -240,23 +240,23 @@ public final class DdlBoundaryProbe {
             connection.setAutoCommit(false);
 
             try {
-                // DML trong transaction được mong đợi.
+                // Expected transactional DML.
                 try (PreparedStatement ps = connection.prepareStatement(
                         "UPDATE jdbc_tx_probe SET marker = marker + 1 WHERE id = ?")) {
                     ps.setInt(1, 1);
                     if (ps.executeUpdate() != 1) {
-                        throw new SQLException("Thiếu hàng probe id=1");
+                        throw new SQLException("Missing probe row id=1");
                     }
                 }
 
-                // CỐ Ý thử DDL: không làm thế trong code nghiệp vụ.
+                // INTENTIONAL DDL test: do not do this in business code.
                 try (Statement ddl = connection.createStatement()) {
                     ddl.executeUpdate(
                         "CREATE TABLE jdbc_tx_probe_created_01 (id INTEGER)"
                     );
                 }
             } finally {
-                // Rollback sau DML/DDL; có thể KHÔNG hủy DML đã implicit commit.
+                // Rollback after DML/DDL; may NOT undo implicitly committed DML.
                 connection.rollback();
             }
         }
@@ -264,13 +264,13 @@ public final class DdlBoundaryProbe {
 }
 ```
 
-**Giới hạn của mã minh họa:** Đây là phép thử có chủ đích trong môi trường cách ly, **không phải template xử lý giao dịch cho production**. Lệnh `rollback()` trong `finally` được gọi cả khi DML hoặc DDL ném lỗi, nhưng không đảo ngược những thay đổi đã implicit commit. Nếu chính `rollback()` cũng lỗi, ngoại lệ rollback có thể che ngoại lệ ban đầu; hệ thống thực tế phải giữ cả hai lỗi và xác minh trạng thái transaction riêng.
+**Limitations of the illustrative code:** This is an intentional probe in an isolated environment, **not a production transaction-handling template**. Calling `rollback()` in `finally` runs whether DML or DDL throws, yet it cannot reverse changes already implicitly committed. If `rollback()` itself throws, the rollback exception can mask the original exception; production systems must preserve both errors and verify transaction state separately.
 
-Với DBMS có implicit commit do `CREATE TABLE`, lần `rollback()` cuối có thể không hủy thay đổi `marker`. Với DBMS hỗ trợ transactional DDL cho câu đó, cả DML và bảng vừa tạo có thể được rollback. Ngoài ra, lệnh DDL có thể bị từ chối trong transaction.
+With a DBMS where `CREATE TABLE` causes an implicit commit, the final `rollback()` may fail to undo the `marker` update. With a DBMS supporting transactional DDL for that statement, both the DML and the newly created table may roll back. Alternatively, the DDL command might be rejected inside the transaction.
 
-### 6.3. Quan sát bằng một connection mới
+### 6.3. Observing with a Fresh Connection
 
-Sau khi `run(...)` hoàn tất (hoặc xử lý lỗi), lấy **connection mới** rồi kiểm tra giá trị:
+After `run(...)` finishes (or throws), acquire a **new connection** and check the value:
 
 ```java
 String verifySql = "SELECT marker FROM jdbc_tx_probe WHERE id = ?";
@@ -282,54 +282,54 @@ try (Connection verify = dataSource.getConnection();
     try (java.sql.ResultSet rs = ps.executeQuery()) {
         if (rs.next()) {
             int marker = rs.getInt("marker");
-            System.out.println("marker sau rollback = " + marker);
+            System.out.println("marker after rollback = " + marker);
         }
     }
 }
 ```
 
-Nếu `marker` còn **0**, DML chưa được commit trong phạm vi thí nghiệm (theo điều kiện không có tác nhân khác sửa hàng). Nếu `marker` bằng **1**, có thay đổi đã bền vững sau `rollback()`; cần điều tra implicit commit hoặc nguyên nhân khác trong môi trường thí nghiệm. Kiểm tra **bảng DDL mới có tồn tại hay không** bằng metadata/truy vấn system catalog theo DBMS để kết luận về khả năng rollback cấu trúc.
+If `marker` is still **0**, the DML was not committed during the experiment (assuming no other actor modified the row). If `marker` is **1**, a change survived `rollback()`; investigate implicit commits or other causes in the test environment. Check **whether the new DDL table exists** via metadata/system catalog queries for your DBMS to determine structural rollback capability.
 
-| Kết quả quan sát trong môi trường thử độc lập | Diễn giải ban đầu |
+| Observed result in isolated test environment | Initial interpretation |
 | --- | --- |
-| `marker = 0` và bảng mới không tồn tại | DML và DDL đã được rollback theo phạm vi thử |
-| `marker = 1` và bảng mới tồn tại | Có dấu hiệu DML đã được commit và DDL vẫn tồn tại |
-| `marker = 1` nhưng DDL báo lỗi | Có thể tồn tại implicit commit **trước** DDL; cần kiểm tra bằng chứng |
-| DDL bị từ chối, `marker = 0` | Có thể lệnh không hợp lệ trong transaction; điều đó khác implicit commit |
-| Bảng tồn tại nhưng `marker = 0` | Cần kiểm tra từng loại hiệu ứng: rollback dữ liệu và rollback schema có thể khác nhau |
+| `marker = 0` and new table does not exist | Both DML and DDL rolled back in test scope |
+| `marker = 1` and new table exists | Indicates DML was committed and DDL persisted |
+| `marker = 1` yet DDL reported an error | An implicit commit may have occurred **before** DDL; check evidence |
+| DDL rejected, `marker = 0` | Statement may be disallowed in a transaction; that differs from implicit commit |
+| Table exists yet `marker = 0` | Check each effect separately: data rollback and schema rollback can differ |
 
-Để quan sát đáng tin cậy, phải bắt đầu với dữ liệu sạch, dùng tên bảng DDL mới cho **mỗi lượt thử**, không chạy song song các tác nhân khác và bảo đảm câu truy vấn đối soát thực sự đọc từ nguồn có thẩm quyền (tránh nhầm độ trễ replica).
+For reliable observations, start with clean data, use a fresh DDL table name for **each run**, avoid concurrent actors, and ensure the verification query reads from an authoritative source (avoiding replica lag confusion).
 
-### 6.4. Bổ sung một ca DDL thất bại
+### 6.4. Adding a Failing DDL Case
 
-Một phép thử quan trọng là **DDL cố ý thất bại**, chẳng hạn tạo bảng có tên đã tồn tại. Ở một số DBMS, việc chuẩn bị chạy DDL có thể đã commit DML trước đó ngay cả khi DDL lỗi.
+An important test is **intentionally failing DDL**, such as creating a table whose name already exists. On some DBMSs, preparing to run DDL may have already committed prior DML even when the DDL fails.
 
-Nhánh kiểm tra nên ghi nhận ba điều độc lập:
+The test branch should record three independent facts:
 
-1. `SQLException`, `SQLState` và mã lỗi vendor của DDL.
-2. Giá trị DML từ connection kiểm tra mới.
-3. Khả năng tiếp tục dùng transaction hiện tại theo DBMS hoặc cần rollback/bỏ kết nối.
+1. The DDL's `SQLException`, `SQLState`, and vendor error code.
+2. The DML value observed from a fresh verification connection.
+3. Whether the current transaction remains usable per the DBMS or must be rolled back/discarded.
 
-**Không dùng riêng `SQLException` làm bằng chứng rằng transaction đã được rollback.**
+**Do not use `SQLException` alone as proof that the transaction rolled back.**
 
-## 7. Cách viết ứng dụng JDBC tránh trộn schema change với giao dịch nghiệp vụ
+## 7. Writing JDBC Applications That Keep Schema Changes Separate from Business Transactions
 
-Trong ứng dụng Java truy cập cơ sở dữ liệu quan hệ, việc cập nhật schema thường thuộc **quy trình migration** (có thể dùng công cụ quản lý phiên bản schema), còn việc ghi dữ liệu thuộc transaction nghiệp vụ. Hai trách nhiệm này nên có ranh giới rõ.
+In Java applications accessing relational databases, schema updates normally belong to a **migration workflow** (often using a schema versioning tool), whereas writing data belongs to business transactions. These two responsibilities should have a clean boundary.
 
-### 7.1. Tách migration ra khỏi thao tác đặt hàng
+### 7.1. Separating Migrations from Order Processing
 
-Quy trình hợp lý:
+A sound workflow:
 
-1. Chạy migration theo khả năng transactional DDL của DBMS **trước khi** phục vụ phiên bản ứng dụng mới, hoặc theo chiến lược triển khai có kiểm soát.
-2. Kiểm tra migration thành công thực sự, khả năng tương thích schema và trạng thái version.
-3. Khi xử lý request, chỉ chạy DML cần thiết trong transaction nghiệp vụ bằng một connection.
-4. Nếu migration thất bại giữa chừng, dựa vào kế hoạch khôi phục/tiến tiếp của migration; **không giả định** cứ gọi `rollback()` là schema trở về như cũ.
+1. Run migrations according to the DBMS's transactional DDL capabilities **before** serving the new application version, or under a controlled deployment strategy.
+2. Verify that the migration genuinely succeeded, schema compatibility holds, and version state matches.
+3. When handling requests, execute only necessary DML inside a business transaction on one connection.
+4. If a migration fails mid-way, rely on the migration's recovery/roll-forward plan; **do not assume** calling `rollback()` restores the prior schema.
 
-Nếu hệ thống cần thay đổi schema khi đang hoạt động, nên đánh giá migration nhiều giai đoạn (ví dụ thêm cột tương thích trước, triển khai code, chuyển dữ liệu, sau đó mới bỏ cột cũ), thời gian giữ khóa và khả năng phục hồi khi triển khai một phần.
+If a system must modify schemas while live, evaluate multi-phase migrations (e.g., adding compatible columns first, deploying code, backfilling data, then dropping old columns), lock hold durations, and recovery under partial rollout.
 
-### 7.2. Ví dụ: một transaction chỉ chứa DML cần thiết
+### 7.2. Example: A Transaction Containing Only Required DML
 
-Ví dụ tồn kho đơn giản dưới đây dùng đúng một `Connection`. SQL được tham số hóa; không có `CREATE`, `ALTER` hoặc `TRUNCATE` trong phạm vi đặt hàng.
+The simple inventory example below uses a single `Connection`. SQL is parameterized; there are no `CREATE`, `ALTER`, or `TRUNCATE` commands inside the reservation scope.
 
 ```java
 import java.sql.Connection;
@@ -347,11 +347,11 @@ public final class ReservationService {
     public void reserve(long requestId, long productId, int quantity)
             throws SQLException {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("quantity phải dương");
+            throw new IllegalArgumentException("quantity must be positive");
         }
 
         try (Connection connection = dataSource.getConnection()) {
-            // Thiết lập ranh giới TRƯỚC lệnh DML đầu tiên.
+            // Establish boundary BEFORE the first DML statement.
             connection.setAutoCommit(false);
 
             try {
@@ -368,7 +368,7 @@ public final class ReservationService {
 
                     if (ps.executeUpdate() != 1) {
                         throw new SQLException(
-                            "Sản phẩm không tồn tại hoặc hết tồn kho"
+                            "Product missing or out of stock"
                         );
                     }
                 }
@@ -385,7 +385,7 @@ public final class ReservationService {
                     ps.executeUpdate();
                 }
             } catch (SQLException | RuntimeException error) {
-                // Chỉ xử lý lỗi TRƯỚC khi bắt đầu gọi commit.
+                // Only handle errors BEFORE starting the commit call.
                 try {
                     connection.rollback();
                 } catch (SQLException rollbackError) {
@@ -394,92 +394,92 @@ public final class ReservationService {
                 throw error;
             }
 
-            // Một lần commit cho cả hai thay đổi.
+            // Single commit for both changes.
             connection.commit();
         }
     }
 }
 ```
 
-Mã giả định `inventory` và `reservations` đều hỗ trợ transaction, `reservations.request_id` là khóa duy nhất và mức cô lập/ràng buộc phù hợp. Bản hoàn thiện cho production cần xử lý yêu cầu lặp theo `request_id` và đối soát nếu `commit()` ném lỗi hoặc mất phản hồi. **Lỗi ngay trong `commit()` có thể là kết quả chưa xác định**, không được mặc nhiên coi toàn bộ thao tác đã rollback.
+The code assumes `inventory` and `reservations` support transactions, `reservations.request_id` is a unique key, and isolation/constraints are appropriate. A production-ready version needs duplicate-request handling via `request_id` and reconciliation if `commit()` throws or drops the response. **An error right inside `commit()` can be an unknown outcome**; do not automatically assume everything rolled back.
 
-### 7.3. Kiểm tra transaction khi dùng connection pool
+### 7.3. Checking Transactions When Using a Connection Pool
 
-Một số pool reset `autoCommit` hoặc rollback transaction chưa hoàn tất khi trả connection, nhưng **không được mặc định** hành vi đó cho mọi pool/driver. Sau implicit commit do SQL, `getAutoCommit()` còn là `false` cũng không chứng minh những DML trước đó vẫn nằm trong một transaction chưa commit.
+Some pools reset `autoCommit` or roll back unfinished transactions upon connection return, yet **you must not assume** that behavior for every pool/driver. After an SQL-triggered implicit commit, `getAutoCommit()` still returning `false` does not prove earlier DML remains inside an uncommitted transaction.
 
-Khi một DDL hay thao tác đặc thù làm trạng thái transaction/session không đáng tin cậy, tránh tái sử dụng connection như thể chưa có gì xảy ra. Phải kiểm tra khả năng làm sạch kết nối và cách pool loại bỏ connection lỗi. Trong luồng nghiệp vụ, đừng tự gọi `setAutoCommit(true)` trong `finally` khi transaction chưa được kết thúc an toàn: việc chuyển chế độ có thể **commit** phần thay đổi còn treo.
+When a DDL or special operation renders transaction/session state untrustworthy, avoid reusing the connection as if nothing happened. Check the pool's connection-scrubbing capabilities and how it evicts broken connections. In business flows, never manually call `setAutoCommit(true)` in `finally` when the transaction has not safely ended: toggling that mode can **commit** dangling changes.
 
-## 8. Batch, savepoint và transaction lồng nhau: giới hạn cần nhớ
+## 8. Batches, Savepoints, and Nested Transactions: Limits to Remember
 
-### 8.1. Trộn DDL và DML trong batch
+### 8.1. Mixing DDL and DML in a Batch
 
-Một batch JDBC có thể phát nhiều lệnh. Nếu batch **trộn DDL và DML**, lỗi giữa batch không đảm bảo mọi lệnh trước đó còn có thể rollback; một DDL gây implicit commit có thể phá vỡ giả định “batch là một đơn vị nguyên tử”.
+A JDBC batch can issue multiple commands. If a batch **mixes DDL and DML**, a mid-batch failure does not guarantee earlier commands can still roll back; an implicit-commit DDL command can break the assumption that "a batch is an atomic unit."
 
-Ngay cả với chỉ DML, `BatchUpdateException` cần được phân tích bằng update counts và hành vi của driver; khi cần tính nguyên tử toàn batch, ứng dụng phải dùng transaction thích hợp và kiểm tra bảng có hỗ trợ rollback. **Số lệnh thực hiện thành công không đồng nghĩa mọi thay đổi đã commit**.
+Even with DML alone, `BatchUpdateException` must be analyzed using update counts and driver behavior; when batch-wide atomicity is required, the application must use an appropriate transaction and verify tables support rollback. **A count of succeeded statements does not mean all changes committed.**
 
-### 8.2. Savepoint không vượt qua ranh giới commit
+### 8.2. Savepoints Do Not Cross Commit Boundaries
 
-`Connection.setSavepoint()` tạo một điểm có thể rollback **bên trong transaction** đang hoạt động (nếu DBMS/driver hỗ trợ). Nó không thay thế `commit()` và không thể đưa transaction đã được implicit commit quay về trạng thái trước đó.
+`Connection.setSavepoint()` creates a rollbackable marker **inside an active transaction** (if supported by DBMS/driver). It does not replace `commit()` and cannot bring an implicitly committed transaction back to an earlier state.
 
 ```java
 connection.setAutoCommit(false);
 java.sql.Savepoint point = connection.setSavepoint("before_details");
 
-// Nếu DDL thực hiện sau đây tự commit transaction,
-// savepoint có thể không còn hợp lệ.
+// If a DDL statement executed here auto-commits the transaction,
+// the savepoint may no longer be valid.
 // connection.createStatement().execute("ALTER TABLE ...");
 
-// Không được mặc định lệnh sau luôn phục hồi được trạng thái:
+// Do not assume the following statement can always restore state:
 // connection.rollback(point);
 ```
 
-Việc `rollback(savepoint)` ném lỗi không giúp suy ra ngay dữ liệu trước DDL đã commit hay chưa; vẫn cần kiểm chứng trạng thái thực tế.
+Throwing an error from `rollback(savepoint)` does not immediately tell you whether pre-DDL data committed or not; actual state verification is still needed.
 
-### 8.3. Nested transaction và transaction manager
+### 8.3. Nested Transactions and Transaction Managers
 
-JDBC local transaction không tự cung cấp một transaction lồng nhau độc lập theo mỗi hàm repository. Khi có nhiều tầng gọi hoặc framework transaction manager, cần thống nhất chủ sở hữu và cơ chế propagation; các thao tác DDL/TCL thủ công bên trong có thể phá vỡ mô hình mà framework dựa vào.
+Local JDBC transactions do not automatically provide independent nested transactions per repository call. When there are multiple call layers or a transaction manager framework, align on ownership and propagation; manual DDL/TCL operations inside can break the model the framework relies on.
 
-## 9. Tình huống thực hành: quyết định ranh giới phù hợp
+## 9. Practice Scenarios: Choosing Appropriate Boundaries
 
-### Tình huống A — Thêm cột trong lúc ghi đơn hàng
+### Scenario A — Adding a Column While Recording an Order
 
-Một service gọi `setAutoCommit(false)`, ghi đơn hàng, chạy `ALTER TABLE` để “nếu thiếu thì thêm cột”, rồi ghi chi tiết đơn hàng. Bước cuối lỗi và service gọi `rollback()`.
+A service calls `setAutoCommit(false)`, inserts an order, runs `ALTER TABLE` to "add a column if missing," and then inserts order details. The final step fails and the service calls `rollback()`.
 
-**Đánh giá:** đây là thiết kế rủi ro cao. Với DBMS implicit commit cho `ALTER TABLE`, phần ghi đơn hàng có thể đã được xác nhận; rollback cuối không hủy được. **Cách sửa:** quản lý thay đổi schema bằng migration độc lập, rồi chạy các DML nghiệp vụ trên schema đã được chuẩn bị.
+**Assessment:** this is a high-risk design. On DBMSs with implicit commit for `ALTER TABLE`, the order insert may already be confirmed; the final rollback cannot undo it. **Fix:** manage schema changes via independent migrations, then run business DML against the prepared schema.
 
-### Tình huống B — Dùng `TRUNCATE` xóa bảng tạm trước báo cáo
+### Scenario B — Using `TRUNCATE` to Clear a Temp Table Before Reporting
 
-Một tiến trình thống kê có `DELETE`, `INSERT` và `TRUNCATE` giữa các bước, với giả định có thể rollback nếu báo cáo lỗi.
+A statistics job runs `DELETE`, `INSERT`, and `TRUNCATE` between steps, assuming it can roll back if the report fails.
 
-**Đánh giá:** cần tra cứu ngữ nghĩa `TRUNCATE` và loại bảng tạm trong DBMS. Nếu có implicit commit hoặc hiệu ứng session không rollback được, thay đổi cách làm: sử dụng bảng staging riêng cho từng job, thao tác `DELETE` có điều kiện hoặc workflow dọn dẹp phù hợp mà không phá ranh giới nghiệp vụ.
+**Assessment:** look up the semantics of `TRUNCATE` and temporary table types in the DBMS. If implicit commits or unrollbackable session effects occur, change the approach: use per-job staging tables, conditional `DELETE` operations, or a suitable cleanup workflow without breaking business boundaries.
 
-### Tình huống C — Thủ tục có `COMMIT` nội bộ
+### Scenario C — Stored Procedure with Internal `COMMIT`
 
-Service gọi thủ tục cập nhật dữ liệu rồi thực hiện thêm `UPDATE`, mong muốn hai bước là một transaction.
+A service calls a stored procedure to update data and then runs another `UPDATE`, expecting both steps to form one transaction.
 
-**Đánh giá:** nếu thủ tục được phép commit nội bộ, ranh giới của service có thể bị phá vỡ. Phải thống nhất contract: hoặc thủ tục tham gia transaction do service sở hữu, hoặc tách thành nghiệp vụ khác có cơ chế đồng bộ/đối soát.
+**Assessment:** if the procedure is allowed to commit internally, the service's boundary can be broken. Agree on a contract: either the procedure joins the service-owned transaction, or split into separate operations with synchronization/reconciliation.
 
-### Tình huống D — Tạo chỉ mục đồng thời trong migration
+### Scenario D — Creating a Concurrent Index in a Migration
 
-Một công cụ migration muốn bọc mọi câu lệnh trong một transaction nhưng sử dụng biến thể tạo chỉ mục concurrent/online mà DBMS cấm ở transaction block.
+A migration tool wants to wrap all statements in a single transaction, yet uses a concurrent/online index creation variant prohibited by the DBMS inside transaction blocks.
 
-**Đánh giá:** lỗi không tự chứng minh rằng DDL bị rollback hoặc đã implicit commit; khả năng thực thi của câu lệnh cần quy trình migration riêng. Xác định rõ những migration có thể bọc transaction và những migration phải chạy riêng theo DBMS.
+**Assessment:** the error does not prove the DDL rolled back or implicitly committed; statement executability needs a dedicated migration workflow. Clearly distinguish migrations that can be wrapped in a transaction from migrations that must run separately per DBMS rules.
 
-## 10. Bộ câu hỏi trước khi chấp nhận một thao tác SQL vào transaction
+## 10. Checklist Before Allowing an SQL Operation into a Transaction
 
-Để quyết định đúng, trả lời các câu sau cho **chính câu lệnh trên DBMS/driver đang sử dụng**:
+To decide properly, answer these questions for **the exact statement on the DBMS/driver in use**:
 
-1. Câu lệnh có được phép chạy trong transaction thủ công không?
-2. Nó có implicit commit **trước** hoặc **sau** khi chạy không, kể cả khi lệnh lỗi?
-3. Nếu `rollback()` thành công, **tác động dữ liệu** có được đảo ngược không?
-4. Nếu `rollback()` thành công, **tác động schema, identity, session hoặc khóa** có được đảo ngược không?
-5. Câu lệnh có gọi thủ tục/trigger/đối tượng khác có khả năng thực hiện DDL, TCL hoặc hiệu ứng ngoài transaction không?
-6. `Connection.getAutoCommit()` có phản ánh đủ trạng thái mong muốn không, hay cần đối soát với nguồn dữ liệu khác?
-7. Kết nối có được trả về pool sau thao tác không, và trạng thái session đã được reset đầy đủ chưa?
-8. Nếu lời gọi `commit()` hoặc một câu lệnh đặc thù ném `SQLException`, kế hoạch xác minh kết quả và retry an toàn là gì?
+1. Is the statement permitted to run inside a manual transaction?
+2. Does it implicitly commit **before** or **after** running, even when it errors?
+3. If `rollback()` succeeds, are **data effects** reversed?
+4. If `rollback()` succeeds, are **schema, identity, session, or lock effects** reversed?
+5. Does the statement invoke procedures/triggers/other objects capable of executing DDL, TCL, or out-of-transaction effects?
+6. Does `Connection.getAutoCommit()` sufficiently reflect the desired state, or do you need to cross-check with another data source?
+7. Is the connection returned to a pool afterward, and is session state thoroughly reset?
+8. If `commit()` or a special statement throws `SQLException`, what is the verification and safe-retry plan?
 
-**Không nên quyết định chỉ dựa vào** `executeUpdate()` trả về số hàng cập nhật, lệnh SQL có/không ném lỗi, hay giá trị `autoCommit=false`. Những tín hiệu đó không xác nhận được mọi ranh giới commit và hiệu ứng ngoài transaction.
+**Do not decide based solely on** `executeUpdate()` returning an updated row count, whether the SQL threw an error or not, or the value `autoCommit=false`. Those signals cannot verify all commit boundaries and out-of-transaction effects.
 
-## Kết luận
+## Conclusion
 
-**JDBC kiểm soát ranh giới transaction qua `Connection`, nhưng DBMS quyết định ngữ nghĩa giao dịch của từng câu lệnh.** Với DDL và thao tác đặc thù, điều quan trọng là phát hiện implicit commit, lệnh không được chạy trong transaction và hiệu ứng không rollback được. Hãy tách schema migration khỏi giao dịch nghiệp vụ, dùng `PreparedStatement` và cùng một `Connection` cho nhóm DML cần nguyên tử, kiểm tra transaction theo đúng DBMS/driver và có phương án đối soát khi kết quả chưa rõ. Những bước đó giúp tránh lỗi nguy hiểm nhất: ứng dụng tin rằng `rollback()` đã hủy toàn bộ nghiệp vụ trong khi một phần thay đổi thực tế đã được commit.
+**JDBC controls transaction boundaries via `Connection`, yet the DBMS decides the transactional semantics of each SQL statement.** For DDL and special operations, the priority is spotting implicit commits, commands prohibited in transactions, and unrollbackable effects. Keep schema migrations separate from business transactions, use `PreparedStatement` and a single `Connection` for DML groups needing atomicity, test transactions against your exact DBMS/driver, and plan reconciliation when outcomes are uncertain. These steps prevent the most dangerous bug: the application believing `rollback()` canceled the entire business operation while part of the changes actually committed.

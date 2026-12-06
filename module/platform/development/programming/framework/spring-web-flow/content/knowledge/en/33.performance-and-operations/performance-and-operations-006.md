@@ -1,40 +1,40 @@
-# Kiểm soát khóa khi nhiều yêu cầu dùng cùng execution
+# Controlling Locks When Multiple Requests Share an Execution
 
-> **Chương:** Hiệu năng và vận hành  
+> **Chapter:** Performance and Operations  
 > **Module:** SPRING_WEB_FLOW  
-> **Mục tiêu:** Hiểu vì sao một FlowExecution cần được bảo vệ khi nhiều HTTP request cùng truy cập; nắm vai trò của FlowExecutionLock và repository; xử lý double-click, AJAX, nhiều tab, request lặp và snapshot cũ; phân biệt khóa execution với transaction, khóa database và idempotency; đo lường contention và kiểm thử concurrency.
+> **Goal:** Understand why a `FlowExecution` must be protected when multiple HTTP requests access it simultaneously; master the roles of `FlowExecutionLock` and the repository; handle double-clicks, AJAX, multiple tabs, duplicate requests, and stale snapshots; distinguish execution locks from transactions, database locks, and idempotency; measure contention and test concurrency.
 
-## 1. Tình huống: hai request cùng tiếp tục một flow
+## 1. Scenario: Two Requests Resuming the Same Flow Simultaneously
 
-Một người dùng đang ở bước xác nhận lịch hẹn:
+A user is at the appointment confirmation step:
 
 ~~~text
 chooseSlot → contact → review → reserve → completed
 ~~~
 
-Trình duyệt gửi request tiếp tục flow với cùng execution context. Điều này có thể xảy ra khi:
+The browser sends requests resuming the flow with the same execution context. This can happen when:
 
-- Người dùng nhấn nút **Xác nhận** hai lần rất nhanh.
-- JavaScript gửi AJAX trong khi form cũng submit.
-- Người dùng mở cùng một URL flow ở hai tab.
-- Một request bị chậm, người dùng nhấn lại vì nghĩ lần đầu không có tác dụng.
-- Proxy/client retry request sau timeout.
-- Một thao tác polling hoặc autosave vô tình dùng cùng execution.
+- The user clicks the **Confirm** button twice very quickly.
+- JavaScript fires an AJAX request while the form also submits.
+- The user opens the same flow URL in two tabs.
+- A request is slow, so the user clicks again thinking the first click had no effect.
+- A proxy/client retries the request after a timeout.
+- A polling or autosave operation accidentally targets the same execution.
 
-Nếu hai thread cùng đọc và thay đổi một FlowExecution mà không có cơ chế đồng bộ, có thể xảy ra:
+If two threads read and mutate a `FlowExecution` concurrently without synchronization, the following can happen:
 
-- Cả hai cùng thấy current state là review.
-- Cả hai cùng chạy action reserve.
-- Một request chuyển state trong khi request kia vẫn đang đọc dữ liệu cũ.
-- Snapshot bị ghi đè hoặc execution được lưu ở trạng thái không nhất quán.
-- Action ghi nghiệp vụ được gọi nhiều lần.
-- Event đến sai state hoặc request thứ hai dùng dữ liệu đã lỗi thời.
+- Both see the current state as `review`.
+- Both execute the `reserve` action.
+- One request transitions state while the other is still reading stale data.
+- Snapshots get overwritten or the execution is saved in an inconsistent state.
+- A business write action is invoked multiple times.
+- An event arrives at the wrong state, or the second request uses outdated data.
 
-FlowExecution chứa trạng thái có thể thay đổi trong lúc xử lý request. Vì vậy, **việc truy cập đồng thời vào cùng execution phải được kiểm soát**.
+A `FlowExecution` holds mutable state during request processing. Therefore, **concurrent access to the same execution must be controlled**.
 
-## 2. FlowExecution không phải đối tượng dùng chung an toàn cho nhiều thread
+## 2. `FlowExecution` Is Not a Thread-Safe Shared Object
 
-Một FlowDefinition thường được dùng chung để tạo nhiều execution. Mỗi FlowExecution là một lần chạy có state, scope và dữ liệu riêng.
+A single `FlowDefinition` is typically shared to create many executions. Each `FlowExecution` is a run with its own state, scopes, and data.
 
 ~~~text
 FlowDefinition: booking
@@ -43,29 +43,29 @@ FlowDefinition: booking
   └─ Execution C: contact
 ~~~
 
-Các execution A, B và C độc lập về mặt vòng đời. Nhưng nếu hai request cùng tiếp tục execution A, chúng có thể cùng tác động đến một state machine và dữ liệu flow.
+Executions A, B, and C are lifecycle-independent. However, if two requests both resume execution A, they can operate on the same state machine and flow data simultaneously.
 
-### 2.1. Hai request khác nhau không nhất thiết là hai execution khác nhau
+### 2.1. Two Distinct Requests Are Not Necessarily Two Distinct Executions
 
-Ví dụ:
-
-~~~http
-POST /booking?execution=e1s4
-_eventId=confirm
-~~~
+Example:
 
 ~~~http
 POST /booking?execution=e1s4
 _eventId=confirm
 ~~~
 
-Hai request có thể được gửi từ hai click hoặc hai tab. Chúng cùng mang execution key minh họa e1s4, vì vậy có thể nhắm tới cùng ngữ cảnh execution/snapshot theo repository.
+~~~http
+POST /booking?execution=e1s4
+_eventId=confirm
+~~~
 
-Ngược lại, hai request tới cùng Flow ID booking nhưng có execution key khác có thể thuộc hai lần chạy khác nhau. Không dùng Flow ID để suy ra chúng cần cùng một khóa.
+Two requests may originate from two clicks or two tabs. They share the illustrative execution key `e1s4`, so they can target the same execution/snapshot context according to the repository.
 
-### 2.2. Phạm vi đồng bộ cần đủ hẹp
+Conversely, two requests targeting the same Flow ID `booking` with different execution keys may belong to two separate runs. Never use Flow ID alone to assume they share a lock.
 
-Mục tiêu là bảo vệ cùng execution khi cần, trong khi những execution độc lập vẫn có thể chạy song song.
+### 2.2. Synchronization Scope Must Be Narrow Enough
+
+The goal is to protect the same execution when needed, while allowing independent executions to run concurrently.
 
 ~~~mermaid
 flowchart TD
@@ -73,26 +73,26 @@ flowchart TD
     B -->|"Execution A"| C["Lock A"]
     B -->|"Execution B"| D["Lock B"]
     C --> E["Request A1"]
-    C --> F["Request A2 chờ"]
-    D --> G["Request B1 chạy song song"]
-    E --> H["Lưu execution A"]
+    C --> F["Request A2 waits"]
+    D --> G["Request B1 runs in parallel"]
+    E --> H["Save execution A"]
     H --> F
-    F --> I["Xử lý sau khi lấy được lock"]
+    F --> I["Process after acquiring lock"]
 ~~~
 
-Đây là mô hình khái niệm: các request cùng một execution cần được tuần tự hóa theo cơ chế repository/lock; request của execution khác không nên bị chặn bởi một khóa toàn cục không cần thiết.
+This is a conceptual model: requests for the same execution must be serialized according to the repository/lock mechanism; requests for other executions should not be blocked by an unnecessary global lock.
 
-## 3. FlowExecutionLock là gì?
+## 3. What Is `FlowExecutionLock`?
 
-Spring Web Flow có abstraction **FlowExecutionLock** để điều phối quyền truy cập đồng thời vào một flow execution. Lock được gắn với việc truy cập execution qua repository; nó giúp tránh nhiều thread cùng thao tác lên trạng thái mutable của cùng execution.
+Spring Web Flow provides the **FlowExecutionLock** abstraction to coordinate concurrent access to a flow execution. The lock is tied to execution access via the repository; it prevents multiple threads from mutating the state of the same execution simultaneously.
 
-Trong API Web Flow, abstraction này thuộc package:
+In the Web Flow API, this abstraction belongs to the package:
 
 ~~~java
 org.springframework.webflow.execution.repository.FlowExecutionLock
 ~~~
 
-Các thao tác cốt lõi của lock là:
+Core lock operations are:
 
 ~~~java
 public interface FlowExecutionLock {
@@ -101,23 +101,23 @@ public interface FlowExecutionLock {
 }
 ~~~
 
-Đoạn trên minh họa hợp đồng khái niệm; khi viết code phụ thuộc trực tiếp vào API, hãy đối chiếu đúng chữ ký của phiên bản Spring Web Flow trong dự án.
+The snippet above illustrates the conceptual contract; when writing code that directly depends on the API, verify exact signatures in your project's Spring Web Flow version.
 
-### 3.1. Lock bảo vệ execution, không bảo vệ mọi dữ liệu của ứng dụng
+### 3.1. The Lock Protects the Execution, Not All Application Data
 
-FlowExecutionLock giúp điều phối truy cập execution. Nó không tự động khóa:
+`FlowExecutionLock` coordinates execution access. It does not automatically lock:
 
-- Một booking được nhiều flow khác nhau cùng sửa.
-- Một hàng tồn kho trong database.
-- Một bean singleton dùng chung.
-- Một file hoặc tài nguyên bên ngoài.
-- Một service chạy trên node khác nếu lock chỉ có phạm vi JVM.
+- A booking edited concurrently by different flows.
+- An inventory row in the database.
+- A shared singleton bean.
+- A file or external resource.
+- A service running on another node if the lock is JVM-scoped only.
 
-Các tài nguyên đó cần cơ chế đồng bộ phù hợp ở tầng sở hữu chúng, thường là transaction, constraint, lock database hoặc distributed coordination.
+Those resources require synchronization mechanisms at the layer that owns them—typically transactions, constraints, database locks, or distributed coordination.
 
-### 3.2. FlowExecutionRepository có vai trò gì?
+### 3.2. What Role Does `FlowExecutionRepository` Play?
 
-FlowExecutionRepository chịu trách nhiệm tìm/lưu/khôi phục execution theo key và snapshot strategy. Cơ chế khóa gắn với repository để kiểm soát truy cập execution trong quá trình tiếp tục.
+`FlowExecutionRepository` is responsible for locating/saving/restoring executions by key and snapshot strategy. Locking is attached to the repository to control execution access during resumption.
 
 ~~~text
 HTTP request + execution key
@@ -128,22 +128,22 @@ FlowExecutor
         v
 FlowExecutionRepository
         |
-        +--> lấy lock phù hợp
+        +--> acquire appropriate lock
         |
-        +--> khôi phục execution
+        +--> restore execution
         |
-        +--> xử lý event/action/transition
+        +--> process event/action/transition
         |
-        +--> lưu snapshot hoặc cập nhật execution
+        +--> save snapshot or update execution
         |
-        +--> nhả lock
+        +--> release lock
 ~~~
 
-Chi tiết triển khai và thứ tự nội bộ phụ thuộc repository/phiên bản. Điểm cần giữ là execution phải được bảo vệ trong lúc framework thực hiện một thao tác tiếp tục có khả năng đọc/ghi state.
+Implementation details and internal ordering depend on the repository/version. The key point is that the execution must be protected while the framework performs a resume operation that may read or write state.
 
-## 4. Vòng đời lock trong một request
+## 4. Lock Lifecycle Within a Request
 
-Một request tiếp tục flow thường cần một vùng xử lý được đồng bộ:
+A request resuming a flow typically requires a synchronized critical section:
 
 ~~~mermaid
 sequenceDiagram
@@ -154,29 +154,29 @@ sequenceDiagram
     participant E as FlowExecution
     R1->>L: acquire
     L-->>R1: granted
-    R2->>L: acquire cùng execution
-    Note over R2,L: Request 2 chờ hoặc xử lý theo chính sách lock
+    R2->>L: acquire same execution
+    Note over R2,L: Request 2 waits or follows lock policy
     R1->>Repo: restore/read execution
     Repo->>E: load state
     R1->>E: process event + transition
     R1->>Repo: save updated execution/snapshot
     R1->>L: release
     L-->>R2: granted
-    R2->>Repo: tiếp tục theo trạng thái repository hiện tại
-    R2->>L: release khi hoàn tất
+    R2->>Repo: continue from current repository state
+    R2->>L: release when complete
 ~~~
 
-Trong mô hình này, request thứ hai không được tự ý sửa execution khi request thứ nhất đang ở trong vùng tới hạn.
+In this model, the second request cannot arbitrarily modify the execution while the first request is inside the critical section.
 
-### 4.1. Không giữ lock trong thời gian người dùng suy nghĩ
+### 4.1. Never Hold the Lock During User Think Time
 
-Người dùng có thể mất vài phút để điền form. Flow execution được lưu/tạm dừng giữa các request; execution lock không nên bị giữ trong toàn bộ thời gian người dùng đang đọc trang hoặc suy nghĩ.
+A user might spend several minutes filling out a form. The flow execution is saved/paused between requests; the execution lock must not be held for the entire time the user reads the page or thinks.
 
-Lock chỉ cần được giữ trong giai đoạn server xử lý request có liên quan đến execution. Không tạo một khóa dài hạn từ lúc render view cho đến lần submit tiếp theo.
+The lock only needs to be held while the server processes a request involving that execution. Never create a long-lived lock spanning from view rendering until the next form submission.
 
-### 4.2. Lock phải được nhả khi có exception
+### 4.2. Locks Must Be Released on Exceptions
 
-Nếu tự triển khai một lock wrapper, luôn bảo đảm release trong finally:
+If implementing a lock wrapper yourself, always ensure release in `finally`:
 
 ~~~java
 FlowExecutionLock lock = repository.getLock(executionKey);
@@ -188,34 +188,34 @@ try {
 }
 ~~~
 
-Đây là **pseudocode minh họa**, không phải lời khuyên tự gọi repository lock bên ngoài FlowExecutor. Trong ứng dụng bình thường, framework/repository đảm nhiệm việc lấy và nhả lock. Chỉ khi viết custom repository hoặc tích hợp đặc biệt mới cần triển khai contract này.
+This is **illustrative pseudocode**, not advice to manually call repository locks outside `FlowExecutor`. In normal applications, the framework/repository handles acquiring and releasing locks. Only when building a custom repository or special integration do you implement this contract directly.
 
-Nếu lock không được nhả khi exception xảy ra, request sau có thể chờ mãi hoặc bị từ chối vì contention.
+If a lock is not released when an exception occurs, subsequent requests may hang indefinitely or be rejected due to contention.
 
-### 4.3. Không tự khóa hai lần
+### 4.3. Never Double-Lock
 
-Không tự gọi acquire trong action trong khi FlowExecutor đã lấy lock cho execution, trừ khi API/thiết kế custom lock yêu cầu rõ ràng. Khóa không reentrant có thể khiến cùng thread tự chờ chính nó.
+Do not call `acquire` inside an action while `FlowExecutor` already holds the lock for that execution, unless a custom lock API/design explicitly requires it. Non-reentrant locks can cause the same thread to deadlock against itself.
 
-Không gọi release nhiều lần hoặc nhả lock từ thread khác nếu implementation không cho phép.
+Never call `release` multiple times or release a lock from a different thread if the implementation forbids it.
 
-## 5. Điều gì xảy ra khi double-click?
+## 5. What Happens on a Double-Click?
 
-Giả sử người dùng đang ở state review:
+Suppose the user is in the `review` state:
 
 ~~~text
 review --confirm--> reserve --booked--> completed
 ~~~
 
-Hai request confirm đến gần như đồng thời:
+Two `confirm` requests arrive nearly simultaneously:
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant B as Browser
     participant F as FlowExecutor
     participant L as Lock
     participant S as BookingService
-    U->>B: Nhấn Confirm hai lần
+    U->>B: Click Confirm twice
     B->>F: POST confirm #1
     B->>F: POST confirm #2
     F->>L: Request #1 acquire
@@ -225,39 +225,39 @@ sequenceDiagram
     F->>L: release
     F->>L: Request #2 acquire
     L-->>F: granted
-    Note over F: Request #2 có thể gặp state/snapshot đã đổi
-    F->>F: xử lý event theo repository hiện tại
+    Note over F: Request #2 may see changed state/snapshot
+    F->>F: process event against current repository state
 ~~~
 
-Lock giúp hai request không cùng sửa execution tại một thời điểm. Nhưng **lock không đồng nghĩa request thứ hai tự động bị loại bỏ**.
+The lock prevents two requests from mutating the execution at the same instant. However, **a lock does not automatically discard the second request**.
 
-Tùy snapshot strategy và repository, request thứ hai có thể:
+Depending on snapshot strategy and repository, the second request may:
 
-- Thấy execution đã kết thúc.
-- Không còn tìm thấy snapshot/key tương ứng.
-- Khôi phục một continuation snapshot cũ.
-- Gặp event không hợp lệ ở state hiện tại.
-- Được xử lý theo chính sách continuation của ứng dụng.
+- See that the execution has already ended.
+- No longer find the corresponding snapshot/key.
+- Restore an older continuation snapshot.
+- Encounter an invalid event for the current state.
+- Be handled according to the application's continuation policy.
 
-Không nên dựa vào một kết quả cụ thể nếu chưa xác minh repository/version. Điều cần bảo đảm là service không tạo booking thứ hai khi cùng một ý định nghiệp vụ được gửi lại.
+Do not rely on one specific outcome without verifying your repository/version. What you must guarantee is that the service does not create a second booking when the same business intent is submitted again.
 
-## 6. Khóa execution không thay thế idempotency
+## 6. Execution Locks Do Not Replace Idempotency
 
-Đây là phân biệt quan trọng nhất:
+This is the most critical distinction:
 
-| Cơ chế | Bảo vệ điều gì? | Phạm vi |
+| Mechanism | What Does It Protect? | Scope |
 | --- | --- | --- |
-| FlowExecutionLock | Truy cập đồng thời vào một FlowExecution | Một execution theo repository |
-| Database transaction | Tính nguyên tử và nhất quán của thao tác dữ liệu | Các thay đổi trong transaction |
-| Database row/unique lock | Cạnh tranh trên dữ liệu được bảo vệ | Bản ghi/constraint/tài nguyên |
-| Idempotency key | Một ý định nghiệp vụ không tạo side effect lặp | Thao tác nghiệp vụ qua nhiều request/retry |
-| Distributed lock | Đồng bộ tài nguyên dùng chung giữa nhiều process/node | Phạm vi cluster theo implementation |
+| `FlowExecutionLock` | Concurrent access to one `FlowExecution` | One execution per repository |
+| Database transaction | Atomicity and consistency of data operations | Changes inside the transaction |
+| Database row/unique lock | Contention on protected data | Records/constraints/resources |
+| Idempotency key | Ensures one business intent produces no duplicate side effects | Business operation across requests/retries |
+| Distributed lock | Synchronizes shared resources across processes/nodes | Cluster scope per implementation |
 
-Ví dụ: request đầu tiên commit booking nhưng response bị mất. Request thứ hai đến sau khi lock đã được nhả. Dù hai request không chạy đồng thời, thao tác đặt lịch vẫn có thể được gọi hai lần nếu service không nhận diện request ID.
+For example: the first request commits the booking, but the response is lost. The second request arrives after the lock has been released. Even though the two requests do not run concurrently, the booking operation can still execute twice if the service does not recognize the request ID.
 
-### 6.1. Idempotency ở tầng service
+### 6.1. Idempotency at the Service Layer
 
-Một service có thể nhận request ID ổn định:
+A service can accept a stable request ID:
 
 ~~~java
 @Transactional
@@ -272,33 +272,33 @@ public ReservationResult reserveOnce(
 }
 ~~~
 
-Đây là pseudocode. Mẫu đọc rồi ghi không tự chống được hai transaction đồng thời. Cần unique constraint trên request ID hoặc một cơ chế claim/idempotency record nguyên tử. Khi gặp duplicate key, service cần đọc lại kết quả đã tạo và trả cùng reservation.
+This is pseudocode. A read-then-write pattern alone does not protect against two concurrent transactions. You need a unique constraint on `requestId` or an atomic claim/idempotency record mechanism. On a duplicate key violation, the service must re-read the created record and return the same reservation.
 
-### 6.2. Execution key không phải idempotency key
+### 6.2. Execution Keys Are Not Idempotency Keys
 
-Execution key định vị flow execution/snapshot. Idempotency key định danh ý định nghiệp vụ. Một flow mới có execution key khác vẫn có thể tiếp tục cùng một thao tác nghiệp vụ nếu draft/request ID được giữ đúng.
+An execution key locates a flow execution/snapshot. An idempotency key identifies a business intent. A new flow with a different execution key may still resume the same business operation if the draft/request ID is preserved properly.
 
-Không dùng execution key làm khóa duy nhất của booking; cũng không dùng booking ID để khôi phục flow execution.
+Never use the execution key as the unique key of a booking; likewise, never use a booking ID to restore a flow execution.
 
-## 7. Snapshot và request cũ
+## 7. Snapshots and Stale Requests
 
-Spring Web Flow có thể quản lý các continuation/snapshot của execution để hỗ trợ quay lại state trước đó theo repository strategy. Vì vậy, hai request có thể mang các key khác nhau nhưng liên quan đến cùng một flow execution, hoặc hai request cùng key có thể cạnh tranh trên một continuation cụ thể.
+Spring Web Flow can manage continuations/snapshots of an execution to support returning to prior states per repository strategy. Consequently, two requests can carry different keys yet relate to the same flow execution, or two requests with the same key can contend on a specific continuation.
 
-### 7.1. Phân biệt execution identity và snapshot identity
+### 7.1. Distinguishing Execution Identity from Snapshot Identity
 
-Ở mức khái niệm:
+Conceptually:
 
-- **Execution identity:** xác định lần chạy flow.
-- **Snapshot/continuation identity:** xác định một trạng thái có thể tiếp tục của execution.
-- **Current state:** state hiện tại của execution đang được xử lý.
+- **Execution identity:** identifies the flow run.
+- **Snapshot/continuation identity:** identifies a resumable state point of that execution.
+- **Current state:** the current state of the execution being processed.
 
-Định dạng key và cách repository quản lý continuation phụ thuộc implementation. Không tự parse chuỗi execution key để suy ra state hoặc thứ tự request.
+Key formats and continuation management depend on the implementation. Never parse execution key strings yourself to infer state or request ordering.
 
-### 7.2. Back không phải khóa ngược thời gian
+### 7.2. Back Is Not a Time-Reversal Key
 
-Browser Back có thể gửi request dùng continuation snapshot cũ. Repository có thể cho phép tiếp tục snapshot đó hoặc từ chối tùy strategy, nhưng việc quay lại state cũ không tự rollback side effect đã commit.
+Browser Back can submit a request using an old continuation snapshot. The repository might allow resuming that snapshot or reject it depending on strategy, yet returning to an old state does not roll back already committed side effects.
 
-Ví dụ:
+Example:
 
 ~~~text
 Snapshot S1: review
@@ -308,78 +308,78 @@ Snapshot S1: review
 Snapshot S2: completed
 ~~~
 
-Nếu người dùng mở lại S1, database vẫn có thể chứa booking được tạo ở lần confirm trước. Flow cần đối soát trạng thái nghiệp vụ trước khi cho phép một thao tác ghi mới.
+If the user reopens S1, the database may still contain the booking created by the earlier confirmation. The flow must reconcile business state before allowing a new write operation.
 
-## 8. Khi nào lock contention xảy ra?
+## 8. When Does Lock Contention Occur?
 
-Lock contention xuất hiện khi một request muốn truy cập execution đang được request khác giữ lock.
+Lock contention occurs when a request wants to access an execution whose lock is currently held by another request.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Action gọi remote service chậm.
-- Query database lâu.
-- Code trong transition làm xử lý nặng.
-- Một request giữ transaction lâu.
-- Client gửi nhiều request song song từ cùng execution.
-- Thread bị pause hoặc bị block trong I/O.
-- Lock implementation có granularity quá rộng.
+- An action calls a slow remote service.
+- A database query takes too long.
+- Transition code performs heavy processing.
+- A request holds a transaction open for too long.
+- The client sends multiple parallel requests from the same execution.
+- A thread pauses or blocks on I/O.
+- The lock implementation has overly coarse granularity.
 
-### 8.1. Không giữ lock trong công việc không cần thiết
+### 8.1. Do Not Hold the Lock During Unnecessary Work
 
-Nếu action thực hiện:
+If an action does:
 
 ~~~text
 acquire execution lock
-  -> gọi API bên ngoài mất 30 giây
-  -> xử lý JSON lớn
-  -> truy vấn nhiều bảng
+  -> call external API taking 30 seconds
+  -> process huge JSON
+  -> query multiple tables
   -> save execution
 release lock
 ~~~
 
-thì mọi request khác cần cùng execution có thể phải chờ trong thời gian dài.
+then every other request needing the same execution may wait for a long time.
 
-Hãy:
+Instead:
 
-- Giữ action ngắn.
-- Tối ưu truy vấn.
-- Đặt timeout cho remote call.
-- Không làm tác vụ CPU nặng trong request nếu có thể xử lý nền.
-- Tách công việc dài thành trạng thái pending và background job.
+- Keep actions short.
+- Optimize queries.
+- Set timeouts on remote calls.
+- Avoid heavy CPU work inside requests if it can run in the background.
+- Split long-running work into a pending state plus a background job.
 
-### 8.2. Không giữ transaction database qua thời gian người dùng nhập form
+### 8.2. Never Hold a Database Transaction Across User Form Input Time
 
-Flow execution tồn tại qua nhiều request, nhưng transaction nghiệp vụ nên ngắn và gắn với một thao tác server cụ thể. Không mở transaction khi render form rồi giữ cho đến khi người dùng nhấn Next sau vài phút.
+A flow execution spans multiple requests, whereas business transactions must be short and scoped to a single server operation. Never open a transaction when rendering a form and keep it open until the user clicks Next minutes later.
 
-Giữ transaction lâu làm tăng lock contention ở database, giữ connection và có thể gây timeout.
+Long-lived transactions increase database lock contention, pin connections, and risk timeouts.
 
-## 9. Thiết kế tác vụ dài bằng trạng thái pending
+## 9. Designing Long-Running Tasks with a Pending State
 
-Nếu thao tác xác nhận cần gọi hệ thống đối tác lâu, không nên giữ request và execution lock trong thời gian không giới hạn.
+If confirmation must invoke a slow partner system, do not hold the HTTP request and execution lock indefinitely.
 
 ~~~mermaid
 flowchart TD
     A["review"] -->|"confirm"| B["submit action"]
-    B --> C["Tạo requestId + ghi trạng thái PENDING"]
-    C --> D["Phát job nền"]
+    B --> C["Create requestId + persist PENDING status"]
+    C --> D["Dispatch background job"]
     D --> E["pending view-state"]
-    E -->|"refresh/check"| F["Tra cứu trạng thái"]
+    E -->|"refresh/check"| F["Check status"]
     F -->|"confirmed"| G["completed"]
     F -->|"rejected"| H["review/problem"]
     F -->|"pending"| E
 ~~~
 
-Request xác nhận chỉ ghi nhận yêu cầu và chuyển flow sang pending. Worker xử lý nền; request sau tra cứu trạng thái. Việc cập nhật database và phát job cần cơ chế nhất quán phù hợp như outbox nếu yêu cầu không được mất sự kiện.
+The confirmation request only records the intent and transitions the flow to `pending`. A worker processes in the background; subsequent requests poll status. Persisting to the database and dispatching the job need an appropriate consistency mechanism such as an outbox if events must never be lost.
 
-### 9.1. Background worker không tự sửa FlowExecution đang được browser dùng
+### 9.1. Background Workers Must Not Mutate an Active Browser `FlowExecution`
 
-Worker nền nên cập nhật trạng thái nghiệp vụ trong database. Request tiếp theo của browser đọc kết quả và phát event để flow chuyển state.
+Background workers should update business state in the database. The browser's next request reads the result and fires an event so the flow transitions state.
 
-Nếu cần resume flow từ hệ thống nền, phải dùng cơ chế resume/notification được thiết kế rõ, có phối hợp lock/repository và xác thực context. Không giữ một tham chiếu FlowExecution mutable trong thread nền rồi sửa trực tiếp.
+If a background system truly needs to resume a flow, use a properly designed resume/notification mechanism that coordinates locking/repository access and validates context. Never hold a mutable `FlowExecution` reference in a background thread and mutate it directly.
 
-## 10. Lock trong môi trường nhiều node
+## 10. Locking in a Multi-Node Environment
 
-Một ứng dụng có thể chạy trên nhiều instance:
+An application may run across multiple instances:
 
 ~~~text
              Load balancer
@@ -391,52 +391,52 @@ Một ứng dụng có thể chạy trên nhiều instance:
                 Database
 ~~~
 
-Nếu lock chỉ tồn tại trong bộ nhớ của Node A, Node B không tự biết Node A đang giữ khóa. Khi hai request cùng execution được route tới hai node, hai local lock riêng có thể cùng cho phép truy cập.
+If locks exist only in Node A's memory, Node B does not automatically know Node A holds a lock. When two requests for the same execution are routed to two nodes, two separate local locks can both grant access simultaneously.
 
-### 10.1. In-memory lock không tự trở thành distributed lock
+### 10.1. In-Memory Locks Do Not Automatically Become Distributed Locks
 
-Một `synchronized` block hoặc ReentrantLock trong JVM chỉ điều phối thread trong process đó. Nó không khóa thread ở node khác.
+A `synchronized` block or `ReentrantLock` inside a JVM coordinates threads only within that process. It does not lock threads on other nodes.
 
-Với deployment nhiều node, cần bảo đảm repository và lock coordination có phạm vi phù hợp với cách execution được lưu/khôi phục. Tùy kiến trúc, có thể cần:
+For multi-node deployments, ensure repository and lock coordination match the scope of how executions are stored/restored. Depending on architecture, you may need:
 
-- Repository hỗ trợ lưu execution dùng chung.
-- Cơ chế lock phân tán/cluster-aware.
-- Khóa hoặc optimistic concurrency ở tầng storage.
-- Session affinity kết hợp repository và bảo vệ nhất quán phù hợp.
+- A repository supporting shared execution storage.
+- A distributed/cluster-aware locking mechanism.
+- Storage-layer locking or optimistic concurrency checks.
+- Session affinity combined with an appropriate repository and consistency safeguards.
 
-**Sticky session một mình không phải bảo đảm correctness.** Request retry, failover, deploy hoặc route thay đổi vẫn có thể đưa cùng execution đến node khác.
+**Sticky sessions alone do not guarantee correctness.** Request retries, failover, deployments, or routing changes can still send the same execution to a different node.
 
-### 10.2. Kiểm tra semantics của repository
+### 10.2. Verify Repository Semantics
 
-Khi chọn repository, hãy xác minh:
+When selecting a repository, verify:
 
-1. Execution được lưu ở đâu: memory, HTTP session, database hay store khác?
-2. Execution key có dùng chung được giữa node không?
-3. Lock được chia sẻ trong phạm vi nào?
-4. Khi node chết trong lúc giữ lock, lock có được giải phóng/lease hết hạn không?
-5. Snapshot có versioning/expiration như thế nào?
-6. Concurrent update được xử lý bằng lock, version check hay cơ chế khác?
-7. Có thể quan sát lock timeout và repository failure không?
+1. Where are executions stored: memory, HTTP session, database, or another store?
+2. Are execution keys portable across nodes?
+3. What is the scope of lock sharing?
+4. If a node dies while holding a lock, is the lock released/does its lease expire?
+5. How are snapshots versioned/expired?
+6. Are concurrent updates handled via locks, version checks, or another mechanism?
+7. Are lock timeouts and repository failures observable?
 
-Không giả định một repository lưu execution phân tán cũng tự cung cấp distributed lock nếu tài liệu implementation không xác nhận.
+Never assume a distributed execution repository automatically provides distributed locking unless its implementation documentation explicitly confirms it.
 
-## 11. Lock granularity và ảnh hưởng hiệu năng
+## 11. Lock Granularity and Performance Impact
 
-Khóa quá rộng làm giảm throughput; khóa quá hẹp có thể không bảo vệ đủ trạng thái.
+Coarse locks reduce throughput; overly narrow locks may fail to protect state adequately.
 
-| Granularity | Hành vi | Rủi ro |
+| Granularity | Behavior | Risks |
 | --- | --- | --- |
-| Toàn ứng dụng | Mọi execution phải chờ cùng lock | Throughput thấp, một request chậm ảnh hưởng toàn hệ thống |
-| Theo flow ID | Các user cùng flow bị chặn lẫn nhau | Không cần thiết nếu execution độc lập |
-| Theo execution | Chỉ request cùng execution cạnh tranh | Thường là phạm vi hợp lý cho state mutable |
-| Theo snapshot | Có thể cho phép một số continuation khác nhau | Cần hiểu rõ semantics và side effect |
-| Theo tài nguyên nghiệp vụ | Bảo vệ booking/inventory cụ thể | Cần ở service/database, độc lập flow lock |
+| Application-wide | Every execution waits on the same lock | Low throughput; one slow request stalls the whole system |
+| Per flow ID | Users in the same flow block one another | Unnecessary when executions are independent |
+| Per execution | Only requests for the same execution contend | Usually the right scope for mutable state |
+| Per snapshot | May allow certain different continuations | Requires clear understanding of semantics and side effects |
+| Per business resource | Protects specific bookings/inventory | Belongs in service/database, independent of flow locks |
 
-FlowExecutionLock thường hướng tới bảo vệ execution. Những lock nghiệp vụ phải được thiết kế ở service/repository dữ liệu.
+`FlowExecutionLock` is designed to protect executions. Business locks belong in the data service/repository.
 
-### 11.1. Tránh một global synchronized cho mọi request
+### 11.1. Avoid a Global `synchronized` Across All Requests
 
-Ví dụ không phù hợp:
+Inappropriate example:
 
 ~~~java
 public synchronized Event handle(RequestContext context) {
@@ -444,67 +444,67 @@ public synchronized Event handle(RequestContext context) {
 }
 ~~~
 
-Phương thức synchronized trên singleton bean có thể serialize mọi request đi qua bean đó, kể cả những execution độc lập. Nó làm giảm khả năng xử lý song song và không bảo vệ dữ liệu trên node khác.
+A `synchronized` method on a singleton bean serializes every request passing through that bean, even for completely independent executions. It kills parallelism and provides zero protection across other nodes.
 
-Đừng thêm synchronized như một cách thay thế FlowExecutionLock hoặc transaction. Nếu bean giữ state mutable dùng chung, hãy thiết kế lại phạm vi state và concurrency của bean.
+Never add `synchronized` as a substitute for `FlowExecutionLock` or transactions. If a bean holds shared mutable state, redesign the bean's state scope and concurrency model.
 
-## 12. Deadlock và thứ tự lấy khóa
+## 12. Deadlocks and Lock Acquisition Order
 
-Một request có thể nắm execution lock rồi gọi service lấy database row lock. Một luồng khác có thể nắm database lock rồi gọi ngược vào cùng flow execution. Nếu thứ tự khóa không thống nhất, có nguy cơ deadlock.
+One request might acquire the execution lock and then call a service that acquires a database row lock. Another thread might hold a database lock and call back into the same flow execution. If lock ordering is inconsistent, deadlock becomes possible.
 
 ~~~mermaid
 flowchart TD
-    A["Thread 1"] --> B["Giữ execution lock"]
-    B --> C["Chờ database lock"]
-    D["Thread 2"] --> E["Giữ database lock"]
-    E --> F["Chờ execution lock"]
+    A["Thread 1"] --> B["Holds execution lock"]
+    B --> C["Waits for database lock"]
+    D["Thread 2"] --> E["Holds database lock"]
+    E --> F["Waits for execution lock"]
     C -.-> G["Deadlock cycle"]
     F -.-> G
 ~~~
 
-Đây là tình huống minh họa về thứ tự khóa giữa hai tầng. Tránh:
+This illustrates lock ordering across two layers. Avoid:
 
-- Gọi ngược vào flow từ callback trong khi transaction/DB lock đang giữ.
-- Giữ database transaction mở trong lúc chờ remote service.
-- Lấy các lock theo thứ tự khác nhau giữa các code path.
-- Dùng synchronized ở service rồi gọi lại flow executor.
+- Calling back into a flow from callbacks while holding a transaction/DB lock.
+- Keeping a database transaction open while waiting on a remote service.
+- Acquiring locks in different orders across different code paths.
+- Using `synchronized` in a service and then calling back into the flow executor.
 
-### 12.1. Quy tắc giảm deadlock
+### 12.1. Rules to Reduce Deadlocks
 
-1. Xác định thứ tự lock thống nhất giữa execution, application và database.
-2. Giữ transaction ngắn.
-3. Không thực hiện network I/O lâu khi đang giữ DB lock.
-4. Không gọi lại flow executor từ bên trong critical section nếu không cần.
-5. Có timeout và logging cho lock/database wait.
-6. Khi gặp deadlock, retry transaction có giới hạn nếu thao tác idempotent.
+1. Define a consistent lock ordering across execution, application, and database layers.
+2. Keep transactions short.
+3. Never perform long network I/O while holding a DB lock.
+4. Never call back into the flow executor from inside a critical section unnecessarily.
+5. Configure timeouts and logging for lock/database waits.
+6. When deadlocks occur, retry transactions with bounded retries if the operation is idempotent.
 
-Database có thể tự phát hiện deadlock và rollback một transaction. Điều đó không có nghĩa FlowExecutionLock tự khôi phục trạng thái nghiệp vụ; action cần xử lý lỗi và service phải bảo đảm retry an toàn.
+A database may detect deadlocks automatically and roll back one transaction. That does not mean `FlowExecutionLock` automatically restores business state; actions must handle errors and services must ensure safe retries.
 
-## 13. Lock timeout và phản hồi khi contention cao
+## 13. Lock Timeouts and Responses Under High Contention
 
-Nếu nhiều request cùng một execution, request chờ lock có thể tăng latency. Nếu lock có timeout, request có thể không lấy được lock trong thời gian cho phép.
+If multiple requests target one execution, waiting requests experience higher latency. If locks have timeouts, requests may fail to acquire the lock in time.
 
-Không nên:
+Do not:
 
-- Hiển thị stack trace cho người dùng.
-- Tự động tạo execution mới cho cùng thao tác.
-- Retry vô hạn ngay lập tức.
-- Bỏ qua lock và sửa execution trực tiếp.
+- Expose stack traces to users.
+- Automatically create a new execution for the same operation.
+- Retry infinitely or immediately without delay.
+- Bypass the lock and mutate the execution directly.
 
-Nên:
+Do:
 
-- Ghi nhận contention/wait duration.
-- Trả phản hồi retryable phù hợp với web integration.
-- Dùng backoff có jitter cho client nếu retry được phép.
-- Bảo đảm retry giữ nguyên idempotency key.
-- Giới hạn số lần retry.
-- Kiểm tra request đầu tiên đã hoàn tất nghiệp vụ chưa trước khi cho gửi lại.
+- Record contention/wait durations.
+- Return a retryable response appropriate to the web integration.
+- Use backoff with jitter on the client when retries are allowed.
+- Ensure retries preserve the original idempotency key.
+- Cap the maximum number of retries.
+- Check whether the first request already completed the business operation before allowing resubmission.
 
-### 13.1. Không nhầm lock timeout với kết quả nghiệp vụ
+### 13.1. Do Not Confuse Lock Timeouts with Business Outcomes
 
-Lock timeout nói rằng request không lấy được quyền truy cập execution trong thời gian quy định. Nó không nói rằng booking đã hết chỗ, thanh toán thất bại hay người dùng thiếu quyền.
+A lock timeout means the request failed to acquire execution access within the configured time. It does not mean the booking sold out, payment failed, or the user lacks permissions.
 
-Giữ các loại lỗi riêng:
+Keep error categories distinct:
 
 - Execution lock contention/timeout.
 - Repository unavailable.
@@ -512,24 +512,24 @@ Giữ các loại lỗi riêng:
 - Database transaction timeout.
 - Remote service timeout.
 
-Mỗi loại có cách retry và phản hồi khác nhau.
+Each category requires different retry and user-response handling.
 
-## 14. Quy tắc khi triển khai custom repository hoặc custom lock
+## 14. Rules for Implementing Custom Repositories or Custom Locks
 
-Phần lớn ứng dụng nên dùng repository/lock implementation được Web Flow hỗ trợ. Nếu có yêu cầu custom, cần thực hiện đúng contract.
+Most applications should use Web Flow's built-in repository/lock implementations. When customization is required, adhere strictly to the contract.
 
-Một custom lock phải cân nhắc:
+A custom lock must ensure:
 
-- Hai request cùng execution nhận cùng một cơ chế phối hợp.
-- Các execution độc lập không vô tình dùng chung lock.
-- acquire có semantics rõ khi contention.
-- release luôn được gọi sau khi xử lý.
-- Exception không để lock bị kẹt vĩnh viễn.
-- Có xử lý thread interruption/timeout nếu API hỗ trợ.
-- Nhiều node dùng cơ chế coordination chung nếu repository shared.
-- Không dùng object lock chỉ được tạo mới cho mỗi request, vì hai request sẽ không chia sẻ cùng monitor.
+- Two requests for the same execution receive the exact same coordination primitive.
+- Independent executions never accidentally share a lock.
+- `acquire` has clear semantics under contention.
+- `release` is always called after processing.
+- Exceptions never leave the lock permanently stuck.
+- Thread interruption/timeouts are handled if supported by the API.
+- Multiple nodes share a coordination mechanism when the repository is shared.
+- Never use a newly instantiated object lock per request, as two requests will not share the same monitor.
 
-### 14.1. Anti-pattern: tạo lock mới trong mỗi lần gọi
+### 14.1. Anti-Pattern: Creating a New Lock per Call
 
 ~~~java
 public void handle(String executionId) {
@@ -540,32 +540,32 @@ public void handle(String executionId) {
 }
 ~~~
 
-Mỗi request tạo một object khác nhau, nên hai thread không đồng bộ với nhau. Đây chỉ là khóa cục bộ vô nghĩa đối với request khác.
+Each request creates a distinct object, so threads never synchronize with one another. This is a meaningless local lock with respect to other requests.
 
-### 14.2. Anti-pattern: map lock không dọn dẹp
+### 14.2. Anti-Pattern: Lock Map Without Cleanup
 
-Một ConcurrentHashMap<ExecutionId, Lock> tự quản lý có thể tăng mãi nếu không có chiến lược lifecycle/cleanup. Việc xóa lock khi vẫn có thread đang chờ cũng có thể tạo hai lock khác nhau cho cùng execution.
+A self-managed `ConcurrentHashMap<ExecutionId, Lock>` can grow unboundedly without a lifecycle/cleanup strategy. Deleting a lock entry while another thread is still waiting can also produce two distinct locks for the same execution.
 
-Không tự xây lock registry nếu repository framework đã cung cấp cơ chế. Nếu buộc phải làm, cần thiết kế atomic lifecycle, reference counting/lease và test cạnh tranh kỹ lưỡng.
+Do not build your own lock registry when the repository framework already provides one. If you must build one, design atomic lifecycles, reference counting/leases, and test thoroughly under contention.
 
-## 15. Observability: đo contention và tác động
+## 15. Observability: Measuring Contention and Impact
 
-Chỉ nhìn số request/giây chưa đủ để biết execution lock có gây nghẽn không. Theo dõi các tín hiệu:
+Looking only at requests per second cannot tell whether execution locks are causing bottlenecks. Monitor these signals:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Lock wait duration | Thời gian chờ lấy lock |
-| Lock hold duration | Thời gian giữ lock |
-| Lock acquisition timeout count | Số lần không lấy được lock |
-| Concurrent request count per execution | Số request đồng thời nhắm cùng execution |
-| Flow request latency | Latency tổng của request Web Flow |
-| Repository read/write latency | Thời gian restore/save snapshot |
-| Action duration | Thời gian xử lý action trong critical section |
-| Duplicate business request count | Số lần idempotency key được dùng lại |
+| Lock wait duration | Time spent waiting to acquire the lock |
+| Lock hold duration | Time the lock was held |
+| Lock acquisition timeout count | Number of failed lock acquisitions |
+| Concurrent request count per execution | Concurrent requests targeting the same execution |
+| Flow request latency | Overall Web Flow request latency |
+| Repository read/write latency | Time to restore/save snapshots |
+| Action duration | Action processing time inside the critical section |
+| Duplicate business request count | Times an idempotency key was replayed |
 
-### 15.1. Log theo execution nhưng tránh lộ key
+### 15.1. Log by Execution Without Exposing Keys
 
-Log có thể ghi:
+Logs can record:
 
 ~~~text
 flowId=booking
@@ -577,25 +577,25 @@ correlationId=...
 requestOutcome=booked
 ~~~
 
-Đây là định dạng minh họa. Tránh ghi raw execution key hoặc dữ liệu cá nhân vào metrics labels. Có thể dùng hash/ID quan sát được đã được kiểm soát nếu cần nối log.
+This is an illustrative format. Never put raw execution keys or personal data into metric labels. Use a controlled observable hash/ID when log correlation is needed.
 
-### 15.2. Đo p95/p99
+### 15.2. Measure p95/p99
 
-Lock contention thường xuất hiện ở tail latency trước khi ảnh hưởng rõ đến latency trung bình. Theo dõi p95/p99 của:
+Lock contention typically appears in tail latency before visibly impacting average latency. Track p95/p99 for:
 
 - Lock wait.
 - Lock hold.
-- Flow request.
-- Action/service.
-- Repository snapshot.
+- Flow requests.
+- Actions/services.
+- Repository snapshots.
 
-Nếu lock wait tăng cùng lúc action duration tăng, cần tìm action đang giữ execution lock quá lâu. Nếu lock wait cao nhưng action ngắn, có thể client đang gửi request trùng hoặc lock granularity quá rộng.
+If lock wait rises alongside action duration, find the action holding the execution lock too long. If lock wait is high while actions are short, clients may be firing duplicate requests or lock granularity may be too broad.
 
-## 16. Kiểm thử concurrency
+## 16. Testing Concurrency
 
-Một test concurrency nên xác minh cả tính nhất quán của execution và tính duy nhất của nghiệp vụ.
+A concurrency test should verify both execution consistency and business uniqueness.
 
-### 16.1. Kiểm thử hai request cùng execution
+### 16.1. Testing Two Requests on the Same Execution
 
 Pseudocode:
 
@@ -621,122 +621,122 @@ assert no unhandled concurrent mutation
 assert reservation count for requestId == 1
 ~~~
 
-Đây là pseudocode, không phải test Java chạy nguyên văn. Test thực tế cần dùng servlet/Web Flow integration và repository thật hoặc implementation test tương ứng.
+This is pseudocode, not runnable Java test code verbatim. Real tests should use servlet/Web Flow integration with a real repository or corresponding test implementation.
 
-### 16.2. Kiểm thử execution độc lập
+### 16.2. Testing Independent Executions
 
-Khởi tạo hai execution A và B:
+Initialize two executions A and B:
 
 ~~~text
 request A1 -> execution A
 request B1 -> execution B
 ~~~
 
-Xác minh request B không phải chờ một global lock do request A giữ, trừ khi kiến trúc có tài nguyên dùng chung cần serialize riêng.
+Verify that request B does not wait on a global lock held by request A, unless the architecture has a shared resource that explicitly requires serialization.
 
-### 16.3. Kiểm thử exception trong vùng lock
+### 16.3. Testing Exceptions Inside the Lock Region
 
-Cho action ném exception trong khi request đang xử lý:
+Force an action to throw an exception while processing a request:
 
-- Request kết thúc theo exception policy.
-- Lock được release.
-- Request kế tiếp có thể tiếp tục/nhận lỗi theo repository policy.
-- Execution không bị giữ khóa vô hạn.
-- Cause chain vẫn được ghi nhận.
+- The request ends according to the exception policy.
+- The lock is released.
+- Subsequent requests can resume or receive an error per repository policy.
+- The execution is not left permanently locked.
+- The cause chain is still recorded.
 
-### 16.4. Kiểm thử nhiều node
+### 16.4. Multi-Node Testing
 
-Trong deployment nhiều instance:
+In a multi-instance deployment:
 
-1. Route request đầu tiên của execution tới Node A.
-2. Gửi request đồng thời/tiếp theo tới Node B.
-3. Xác minh repository và lock coordination không cho hai node sửa execution trái phép.
-4. Mô phỏng Node A restart trong khi request đang xử lý.
-5. Xác minh lock lease/recovery và kết quả nghiệp vụ.
+1. Route the first request of an execution to Node A.
+2. Send a concurrent/subsequent request to Node B.
+3. Verify the repository and lock coordination prevent two nodes from illegally mutating the execution.
+4. Simulate Node A restarting mid-request.
+5. Verify lock lease/recovery and business outcome.
 
-Test này cần môi trường tương tự production; test đơn JVM không chứng minh distributed locking.
+This test requires a production-like environment; single-JVM tests do not prove distributed locking.
 
-## 17. Chẩn đoán lỗi khi nhiều request dùng cùng execution
+## 17. Diagnosing Errors When Multiple Requests Share an Execution
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Path |
 | --- | --- | --- |
-| Request thứ hai chờ lâu | Request đầu giữ lock lâu | Đo lock wait/hold, action duration |
-| Event không hợp lệ sau double-click | Request đầu đã chuyển state | Kiểm tra snapshot/current state và event |
-| Booking bị tạo hai lần | Service thiếu idempotency | Kiểm tra request ID, unique constraint |
-| State/snapshot không nhất quán | Custom repository/lock sai | Kiểm tra lock identity và save semantics |
-| Chỉ lỗi khi chạy nhiều node | Lock chỉ có phạm vi JVM | Kiểm tra repository và distributed coordination |
-| Lock không được nhả sau exception | Custom code thiếu finally/cleanup | Kiểm tra lifecycle và exception path |
-| Mọi flow đều chậm khi một action chậm | Global lock hoặc singleton synchronized | Kiểm tra granularity |
-| Database deadlock | Thứ tự lấy lock/transaction không nhất quán | Đọc DB deadlock graph và transaction trace |
-| Retry tạo side effect mới | Execution lock bị nhầm với idempotency | Bảo vệ service theo business request ID |
+| Second request waits a long time | First request holds lock too long | Measure lock wait/hold and action duration |
+| Invalid event after double-click | First request already transitioned state | Check snapshot/current state and event |
+| Booking created twice | Service lacks idempotency | Check request ID and unique constraints |
+| Inconsistent state/snapshot | Broken custom repository/lock | Check lock identity and save semantics |
+| Fails only across multiple nodes | Lock is JVM-scoped only | Check repository and distributed coordination |
+| Lock not released after exception | Custom code missing `finally`/cleanup | Inspect lifecycle and exception paths |
+| All flows slow down when one action slows | Global lock or synchronized singleton | Check lock granularity |
+| Database deadlock | Inconsistent lock/transaction ordering | Inspect DB deadlock graph and transaction traces |
+| Retry creates new side effect | Execution lock confused with idempotency | Guard service using business request ID |
 
-### 17.1. Trình tự điều tra
+### 17.1. Investigation Order
 
-1. Xác định flow ID và execution identity từ log an toàn.
-2. Xác định repository implementation và snapshot strategy.
-3. Xem hai request có cùng execution hay chỉ cùng Flow ID.
-4. Đo thời gian lock wait/hold và thời gian action.
-5. Xem event và state trước/sau từng request.
-6. Kiểm tra transaction, request ID và side effect.
-7. Nếu nhiều node, xác minh lock có được chia sẻ giữa node.
-8. Kiểm tra exception path có release lock.
-9. Viết test tái hiện bằng hai request đồng thời.
+1. Identify flow ID and execution identity from safe logs.
+2. Identify repository implementation and snapshot strategy.
+3. Determine whether both requests targeted the same execution or merely the same Flow ID.
+4. Measure lock wait/hold durations and action duration.
+5. Inspect events and states before/after each request.
+6. Check transactions, request IDs, and side effects.
+7. If multi-node, verify whether locks are shared across nodes.
+8. Verify exception paths release locks.
+9. Write a reproducer test firing two concurrent requests.
 
-Không log toàn bộ execution object hoặc flowScope để điều tra; dữ liệu có thể chứa thông tin cá nhân và token.
+Never log the entire execution object or `flowScope` for debugging; it may contain personal information and tokens.
 
-## 18. Bài thực hành: hai tab cùng xác nhận một booking
+## 18. Hands-On Exercise: Two Tabs Confirming the Same Booking
 
-Một flow đặt lịch có state:
+A booking flow has states:
 
 ~~~text
 chooseSlot → contact → review → reserve → completed
 ~~~
 
-Người dùng mở review ở hai tab. Hai tab cùng gửi event confirm gần như đồng thời. Ứng dụng đôi khi tạo hai booking.
+The user opens `review` in two tabs. Both tabs send the `confirm` event almost simultaneously. The application occasionally creates two bookings.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Vẽ luồng hai request cùng tiếp tục một execution.
-2. Giải thích vai trò của FlowExecutionLock và repository trong việc bảo vệ state mutable.
-3. Xác định phạm vi lock: execution, snapshot hay phạm vi khác theo repository thực tế.
-4. Phân tích điều gì xảy ra khi request thứ hai được xử lý sau request thứ nhất.
-5. Thiết kế request ID/idempotency key ổn định cho một ý định booking.
-6. Thêm unique constraint hoặc idempotency record để chống ghi trùng.
-7. Kiểm thử hai request đồng thời bằng barrier/latch.
-8. Kiểm thử exception trong lúc giữ lock và xác minh lock được nhả.
-9. Đo lock wait, hold duration và action duration.
-10. Nếu chạy nhiều node, mô tả repository/lock coordination cần thiết.
-11. Kiểm tra browser Back dùng snapshot cũ không làm booking bị tạo lại.
-12. Viết phản hồi phù hợp khi lock contention hoặc kết quả ghi chưa xác định.
+1. Diagram the flow of two requests resuming one execution simultaneously.
+2. Explain the role of `FlowExecutionLock` and the repository in protecting mutable state.
+3. Identify the lock scope: execution, snapshot, or another scope per the actual repository.
+4. Analyze what happens when the second request runs after the first request.
+5. Design a stable request ID/idempotency key for a booking intent.
+6. Add a unique constraint or idempotency record to prevent duplicate writes.
+7. Test two concurrent requests using a barrier/latch.
+8. Test an exception thrown while holding the lock and verify lock release.
+9. Measure lock wait, hold duration, and action duration.
+10. If running across multiple nodes, describe the required repository/lock coordination.
+11. Verify browser Back using an old snapshot does not recreate the booking.
+12. Write an appropriate response for lock contention or indeterminate write results.
 
-**Bảng kết quả mong đợi:**
+**Expected Results Table:**
 
-| Kịch bản | Kết quả |
+| Scenario | Outcome |
 | --- | --- |
-| Hai request cùng execution đến đồng thời | State được bảo vệ khỏi cập nhật đồng thời |
-| Hai request cùng request ID nghiệp vụ | Chỉ một booking được tạo |
-| Hai execution độc lập | Có thể xử lý song song |
-| Action ném exception | Lock được giải phóng theo contract |
-| Request đến node khác | Repository/lock phối hợp đúng trong cluster |
-| Timeout sau commit | Đối soát và trả booking đã tạo |
+| Two requests for the same execution arrive concurrently | State is protected from concurrent mutation |
+| Two requests share the same business request ID | Only one booking is created |
+| Two independent executions | Can execute in parallel |
+| Action throws an exception | Lock is released per contract |
+| Request hits another node | Repository/locks coordinate properly across the cluster |
+| Timeout after commit | Reconciles and returns the already created booking |
 
-**Tiêu chí đạt:** execution không bị hai thread sửa cùng lúc; các execution độc lập không bị serialize không cần thiết; booking không trùng; lock được release cả khi exception; deployment nhiều node có cơ chế phối hợp thực sự.
+**Acceptance criteria:** an execution is never mutated by two threads simultaneously; independent executions are not needlessly serialized; no duplicate bookings occur; locks release even on exceptions; multi-node deployments have genuine coordination.
 
-## 19. Tổng kết và câu hỏi tự kiểm tra
+## 19. Summary and Self-Check Questions
 
-Spring Web Flow cần kiểm soát truy cập đồng thời vào cùng FlowExecution vì execution chứa state và scope có thể thay đổi. **FlowExecutionLock** và repository phối hợp để bảo vệ quá trình tiếp tục execution. Lock chỉ giải quyết đồng bộ truy cập execution trong phạm vi implementation; nó không thay thế transaction, database constraint, idempotency hoặc distributed lock cho tài nguyên dùng chung.
+Spring Web Flow must control concurrent access to the same `FlowExecution` because an execution holds mutable state and scopes. **FlowExecutionLock** and the repository collaborate to guard execution resumption. The lock only solves execution-access synchronization within the implementation's scope; it does not replace transactions, database constraints, idempotency, or distributed locks for shared resources.
 
-Khi double-click, AJAX hoặc nhiều tab gửi request cùng execution, framework cần tuần tự hóa thao tác trên execution. Request thứ hai vẫn có thể được xử lý sau đó theo repository/snapshot strategy; vì vậy service phải chống side effect lặp bằng request ID/idempotency. Giữ critical section ngắn, tránh gọi tác vụ chậm, bảo đảm release khi exception, và kiểm tra coordination trong môi trường nhiều node.
+When double-clicks, AJAX, or multiple tabs send requests to the same execution, the framework must serialize operations on that execution. The second request may still be processed afterward depending on the repository/snapshot strategy; therefore services must prevent duplicate side effects using request IDs/idempotency. Keep critical sections short, avoid slow calls inside them, ensure release on exceptions, and verify coordination in multi-node environments.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao hai request cùng Flow ID chưa chắc cùng FlowExecution?
-2. FlowExecutionLock bảo vệ đối tượng/trạng thái nào?
-3. Vì sao lock phải được lấy trong lúc xử lý request nhưng không giữ suốt thời gian người dùng nhập form?
-4. Vì sao double-click vẫn có thể tạo side effect lặp dù execution lock đã tuần tự hóa request?
-5. Execution key khác idempotency key ở điểm nào?
-6. Vì sao synchronized trên singleton service có thể làm nghẽn các execution độc lập?
-7. In-memory lock có bảo vệ execution khi request đi tới hai node khác nhau không?
-8. Cần làm gì để tránh lock bị giữ sau exception?
-9. Lock contention khác database deadlock và domain rejection như thế nào?
-10. Những test nào chứng minh execution lock, idempotency và distributed coordination hoạt động đúng?
+1. Why do two requests with the same Flow ID not necessarily target the same `FlowExecution`?
+2. What objects/state does `FlowExecutionLock` protect?
+3. Why must the lock be acquired during request processing rather than held throughout user form input time?
+4. Why can a double-click still create duplicate side effects even when the execution lock serializes requests?
+5. How does an execution key differ from an idempotency key?
+6. Why can `synchronized` on a singleton service bottleneck independent executions?
+7. Does an in-memory lock protect an execution when requests hit two different nodes?
+8. What must be done to prevent locks from staying held after an exception?
+9. How does lock contention differ from database deadlocks and domain rejections?
+10. Which tests prove that execution locking, idempotency, and distributed coordination work properly?

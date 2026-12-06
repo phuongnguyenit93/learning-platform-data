@@ -1,139 +1,139 @@
-# Vai trò của seccomp, AppArmor và SELinux
+# Role of seccomp, AppArmor, and SELinux
 
-Container chia sẻ **kernel Linux** với Docker host. Namespaces giúp tách biệt tầm nhìn về tiến trình, mạng, mount và một số tài nguyên; cgroups kiểm soát mức sử dụng CPU, memory và các tài nguyên khác. Tuy nhiên, **tách namespace và đặt resource limits chưa đủ để quyết định mọi hành vi mà một tiến trình trong container được phép làm**.
+Containers share the **Linux kernel** with the Docker host. Namespaces separate visibility of processes, networks, mounts, and certain resources; cgroups regulate CPU, memory, and other resource usage. However, **isolating namespaces and setting resource limits are not enough to govern every action a process inside a container is allowed to perform**.
 
-Ví dụ, một ứng dụng web bị khai thác có thể cố:
+For example, an exploited web application might attempt to:
 
-- Gọi một system call có khả năng tác động lớn đến kernel.
-- Đọc hoặc ghi một đường dẫn không thuộc chức năng nghiệp vụ.
-- Truy cập dữ liệu bind mount trên host dù tài khoản tiến trình có quyền Unix thông thường.
-- Sử dụng một binary hợp lệ theo cách vượt quá phạm vi ứng dụng.
-- Tận dụng capabilities hoặc cấu hình container quá rộng để mở rộng ảnh hưởng.
+- Invoke a system call with broad kernel impact.
+- Read or write a path outside its business scope.
+- Access host bind-mount data despite normal Unix permissions on its account.
+- Misuse a legitimate binary beyond the application's intended scope.
+- Leverage capabilities or overly permissive container configs to expand blast radius.
 
-Ba cơ chế Linux thường được dùng cùng Docker để giảm bề mặt tấn công là:
+Three Linux mechanisms commonly paired with Docker to reduce attack surface are:
 
-1. **seccomp:** giới hạn **những system calls và dạng tham số của system calls** mà tiến trình có thể thực hiện.
-2. **AppArmor:** Linux Security Module (LSM) áp các **profile kiểm soát hành vi**, đặc biệt truy cập theo đường dẫn file, capabilities và một số thao tác khác.
-3. **SELinux:** Linux Security Module áp **Mandatory Access Control (MAC) theo nhãn bảo mật** của tiến trình và đối tượng như file, thư mục, socket.
+1. **seccomp:** restricts **which system calls and syscall argument patterns** a process may invoke.
+2. **AppArmor:** a Linux Security Module (LSM) applying **behavioral confinement profiles**, notably governing file-path access, capabilities, and related actions.
+3. **SELinux:** a Linux Security Module enforcing **Mandatory Access Control (MAC) based on security labels** of processes and objects such as files, directories, and sockets.
 
-**Không có cơ chế nào đơn lẻ là “container sandbox tuyệt đối”.** Chúng bổ sung cho user/group permissions, Linux capabilities, user namespaces, rootless Docker, filesystem read-only, network isolation, secrets management, image verification và việc vá kernel.
+**No single mechanism is an “absolute container sandbox.”** They complement user/group permissions, Linux capabilities, user namespaces, rootless Docker, read-only filesystems, network isolation, secrets management, image verification, and kernel patching.
 
-Bài thuộc chương **Bảo mật container**, module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Nội dung giúp người học phân biệt ba lớp kiểm soát, đọc được cấu hình thực tế của Docker Engine, xác định nguyên nhân `Permission denied`, thiết kế runtime privilege tối thiểu và tránh “chữa lỗi” bằng cách tắt toàn bộ lớp bảo vệ.
+This lesson belongs to the **Container Security** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. It helps learners distinguish the three control layers, inspect actual Docker Engine configurations, diagnose `Permission denied` errors, design least-privilege runtimes, and avoid “fixing” errors by disabling entire protection layers.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao container cùng chia sẻ kernel vẫn cần những chính sách MAC và syscall filtering.
-- Trả lời đúng câu hỏi **seccomp hạn chế cái gì**, **AppArmor kiểm soát cái gì**, **SELinux dựa vào cái gì**.
-- Phân biệt cơ chế ở kernel với các tùy chọn Docker CLI như `--security-opt`.
-- Quan sát `docker info`, `docker inspect` và `/proc/self/status` để kiểm chứng bảo vệ.
-- Hiểu mặc định Docker thường áp seccomp và `docker-default` AppArmor **khi host hỗ trợ**, thay vì suy rằng mọi host đều giống nhau.
-- Phân tích SELinux process/file labels, MCS và bind mount relabel `:z`/`:Z`.
-- Chẩn đoán seccomp denial, AppArmor denial và SELinux AVC denial mà **không vội tắt policy**.
-- Đưa các biện pháp least privilege vào Dockerfile/Compose và kiểm thử theo ứng dụng.
-- Nêu được giới hạn của từng cơ chế cũng như trách nhiệm của người vận hành host.
+- Explain why shared-kernel containers still need MAC policies and syscall filtering.
+- Answer accurately **what seccomp restricts**, **what AppArmor controls**, and **what SELinux evaluates**.
+- Distinguish kernel-level mechanisms from Docker CLI options like `--security-opt`.
+- Inspect `docker info`, `docker inspect`, and `/proc/self/status` to verify protections.
+- Understand that Docker defaults typically apply seccomp and `docker-default` AppArmor **when supported by the host**, rather than assuming every host is identical.
+- Analyze SELinux process/file labels, MCS, and bind-mount relabeling `:z`/`:Z`.
+- Diagnose seccomp denials, AppArmor denials, and SELinux AVC denials **without hastily disabling policy**.
+- Integrate least-privilege controls into Dockerfiles/Compose and test per application.
+- State the limitations of each mechanism as well as host operator responsibilities.
 
-**Phạm vi:** Linux containers trên Docker Engine. Docker Desktop chạy Linux containers trong một VM; native Windows containers sử dụng cơ chế an ninh hệ điều hành khác. Những bước đòi hỏi kernel audit, SELinux enforcing hoặc AppArmor active chỉ có ý nghĩa trên host tương thích.
+**Scope:** Linux containers on Docker Engine. Docker Desktop runs Linux containers inside a VM; native Windows containers use different OS security mechanisms. Steps requiring kernel auditing, SELinux enforcing, or active AppArmor apply only on compatible hosts.
 
-## 2. Sơ đồ các lớp bảo vệ của container
+## 2. Diagram of Container Defense Layers
 
 ~~~mermaid
 flowchart TB
-    APP["Ứng dụng / tiến trình trong container"] --> CALL["System calls và truy cập tài nguyên"]
-    CALL --> SYSCALL["seccomp<br/>lọc syscall + tham số"]
-    CALL --> LSM["LSM authorization<br/>AppArmor hoặc SELinux theo host"]
+    APP["Application / process in container"] --> CALL["System calls and resource access"]
+    CALL --> SYSCALL["seccomp<br/>filters syscalls + arguments"]
+    CALL --> LSM["LSM authorization<br/>AppArmor or SELinux per host"]
     SYSCALL --> KERNEL["Linux kernel"]
     LSM --> KERNEL
     UID["UID/GID, DAC, Linux capabilities"] --> KERNEL
     NS["Namespaces<br/>PID, mount, net, user..."] --> KERNEL
     CG["cgroups<br/>CPU, memory, PIDs, I/O..."] --> KERNEL
-    KERNEL --> HOST["File, device, network, host resources"]
+    KERNEL --> HOST["Files, devices, network, host resources"]
 ~~~
 
-Sơ đồ cho thấy các cơ chế cùng góp phần bảo vệ; **không phải bản mô tả chính xác thứ tự tất cả kernel hooks**. Một thao tác có thể bị chặn bởi nhiều lớp. Ví dụ `mount()` có thể bị seccomp chặn, thiếu `CAP_SYS_ADMIN`, hoặc bị chính sách LSM từ chối.
+This diagram shows how mechanisms contribute together; **it is not an exact map of kernel hook execution order**. A single operation can be blocked by multiple layers—for example, `mount()` may be blocked by seccomp, lack `CAP_SYS_ADMIN`, or be denied by LSM policy.
 
-### 2.1. Hai câu hỏi khác nhau: có nhìn thấy hay có được làm?
+### 2.1. Two Different Questions: Visible or Permitted?
 
-**Namespace** quyết định tiến trình nhìn thấy phạm vi tài nguyên nào. **Security policy** quyết định trong phạm vi đó tiến trình được thực hiện những thao tác nào. Một bind mount có thể làm host directory **xuất hiện** tại `/data` trong container, nhưng SELinux/AppArmor vẫn có thể chặn truy cập; ngược lại, nếu gắn một thư mục nhạy cảm và cấp đủ quyền, container có thể đọc nó theo chính sách hiệu lực.
+**Namespaces** govern which resources a process can see. **Security policies** govern what operations the process may execute within that view. A bind mount can make a host directory **appear** at `/data` inside a container, yet SELinux/AppArmor can still deny access; conversely, mounting a sensitive directory with wide permissions lets the container read it under effective policy.
 
-Một container không có network kết nối ra ngoài vẫn có thể thực hiện syscalls cục bộ. Một container có CPU quota không vì thế bị hạn chế quyền xem hoặc sửa filesystem. Không được thay thế security controls bằng resource constraints.
+A container without outbound networking can still make local syscalls. A container with a CPU quota is not thereby prevented from viewing or editing the filesystem. Never substitute resource constraints for security controls.
 
-### 2.2. DAC, capabilities và MAC
+### 2.2. DAC, Capabilities, and MAC
 
-| Cơ chế | Quyết định chủ yếu | Ví dụ |
+| Mechanism | Primary Decision Basis | Example |
 | --- | --- | --- |
-| **DAC (Discretionary Access Control)** | UID/GID, mode bits và ACL của file | UID 10001 không đọc được file mode `0600` thuộc UID khác |
-| **Linux capabilities** | Các đặc quyền kernel được phân nhỏ so với root truyền thống | Thiếu `CAP_SYS_ADMIN` làm nhiều thao tác mount bị cấm |
-| **seccomp** | Có được gọi syscall/biến thể tham số hay không | Chặn một số syscalls nhạy cảm |
-| **AppArmor MAC** | Hành vi được profile của chương trình cho phép hay từ chối | Chặn đọc/ghi đường dẫn hoặc capability theo policy |
-| **SELinux MAC** | Nhãn tiến trình và nhãn đối tượng có quan hệ cho phép không | Chặn container domain đọc object sai type/MCS |
-| **Namespaces** | Ranh giới nhìn thấy tài nguyên | Container có network namespace riêng |
-| **cgroups** | Ngân sách tài nguyên | `--cpus=0.5`, `--memory=256m` |
+| **DAC (Discretionary Access Control)** | File UID/GID, mode bits, and ACLs | UID 10001 cannot read a `0600` file owned by another UID |
+| **Linux capabilities** | Granular kernel privileges separated from traditional root | Missing `CAP_SYS_ADMIN` blocks many mount operations |
+| **seccomp** | Whether a syscall/argument variant may be called | Blocks certain sensitive syscalls |
+| **AppArmor MAC** | Whether the program's profile allows or denies the action | Blocks file path reads/writes or capabilities per policy |
+| **SELinux MAC** | Whether process label and object label have an allowed relation | Blocks container domain from reading wrong type/MCS object |
+| **Namespaces** | Resource visibility boundary | Container has an isolated network namespace |
+| **cgroups** | Resource budgets | `--cpus=0.5`, `--memory=256m` |
 
-**MAC không phải file chmod mới**, và `chmod 777` không tự giải quyết denial từ SELinux/AppArmor. Ngược lại, sửa SELinux label không bảo đảm file DAC permissions đã cho phép.
+**MAC is not a new file `chmod`**, and `chmod 777` does not clear SELinux/AppArmor denials. Conversely, fixing an SELinux label does not guarantee DAC permissions permit access.
 
-## 3. Bảng so sánh nhanh ba cơ chế
+## 3. Quick Comparison Table of the Three Mechanisms
 
-| Tiêu chí | seccomp | AppArmor | SELinux |
+| Criterion | seccomp | AppArmor | SELinux |
 | --- | --- | --- | --- |
-| Phân loại | Bộ lọc system calls của Linux | Linux Security Module | Linux Security Module |
-| Đơn vị chính | Syscall number, argument values, action | Profile liên kết chương trình/process, path và quyền hoạt động | Security context của process/object, policy type enforcement |
-| Câu hỏi | “Process có được gọi syscall này theo điều kiện này?” | “Profile này cho phép truy cập/chức năng đó không?” | “Source label có được thao tác trên target label không?” |
-| File access | Không có khả năng MAC theo pathname đầy đủ | Có thể đặt quy tắc dựa trên pathname | Có thể dựa trên nhãn type và MCS |
-| System call access | Trực tiếp | Giới hạn một số thao tác qua LSM hooks | Giới hạn qua LSM policy hooks |
-| Ví dụ log chẩn đoán | Audit `SECCOMP` hoặc lỗi syscall (tùy thiết lập) | Kernel/audit `apparmor="DENIED"` | SELinux AVC `avc: denied` |
-| Cấu hình Docker | `--security-opt seccomp=...` | `--security-opt apparmor=...` | `--security-opt label=...`, daemon/policy, bind labels |
-| Mặc định phổ biến | Docker default seccomp profile nếu bật/hỗ trợ | `docker-default` trên host có AppArmor | Container policy/labels trên host Docker bật SELinux |
-| Có thể thay thế cho nhau? | **Không** | **Không** | **Không** |
+| Category | Linux system-call filter | Linux Security Module | Linux Security Module |
+| Core unit | Syscall number, argument values, action | Profile bound to program/process, paths, and capabilities | Process/object security context, type-enforcement policy |
+| Question | “May the process invoke this syscall with these args?” | “Does this profile permit that access/action?” | “May source label act upon target label?” |
+| File access | No full pathname-based MAC | Can enforce pathname-based rules | Enforces via type labels and MCS |
+| System call access | Direct | Restricts certain ops via LSM hooks | Restricts via LSM policy hooks |
+| Diagnostic log example | `SECCOMP` audit or syscall error (setup-dependent) | Kernel/audit `apparmor="DENIED"` | SELinux AVC `avc: denied` |
+| Docker config | `--security-opt seccomp=...` | `--security-opt apparmor=...` | `--security-opt label=...`, daemon/policy, bind labels |
+| Common default | Docker default seccomp profile when enabled/supported | `docker-default` on AppArmor-enabled hosts | Container policy/labels on SELinux-enabled Docker hosts |
+| Interchangeable? | **No** | **No** | **No** |
 
-AppArmor và SELinux là hai LSM với **cách mô tả policy khác nhau**; tùy kernel/configuration, host có thể chọn một LSM chính hoặc hỗ trợ những mô hình stacking nhất định. **Không giả định cả AppArmor và SELinux đều đang áp chính sách trên mọi Docker host**.
+AppArmor and SELinux are two LSMs with **different policy models**; depending on kernel/config, a host typically runs one primary LSM or supported stacking models. **Never assume both AppArmor and SELinux are enforcing on every Docker host.**
 
-## 4. seccomp: giảm diện tích system-call attack surface
+## 4. seccomp: Reducing the System-Call Attack Surface
 
-**seccomp** (secure computing mode) dùng kernel để lọc các system calls của tiến trình. Docker hỗ trợ seccomp khi Engine được build với tính năng tương ứng và kernel cho phép.
+**seccomp** (secure computing mode) uses the kernel to filter a process's system calls. Docker supports seccomp when the Engine is built with seccomp support and the kernel allows it.
 
-Một process có thể thực hiện hàng loạt syscalls như mở file, tạo tiến trình, map memory, tạo socket hoặc yêu cầu thao tác privileged. Seccomp giúp nói: **“Những loại syscall nào được gọi, và với điều kiện tham số nào?”**.
+A process invokes numerous syscalls to open files, spawn processes, map memory, open sockets, or request privileged actions. Seccomp asks: **“Which syscalls may be invoked, and under what argument conditions?”**
 
-### 4.1. Seccomp không biết dữ liệu nghiệp vụ của bạn
+### 4.1. Seccomp Does Not Understand Business Data
 
-Một seccomp filter thường dựa trên syscall number, architecture, argument values và action. Nó **không phải** một chương trình phân tích sâu nội dung file, path string hoặc JSON request:
+A seccomp filter generally inspects syscall number, architecture, argument values, and return action. It is **not** a deep inspector of file contents, path strings, or JSON payloads:
 
-- Có thể quy định cho phép/từ chối `bpf`, `keyctl`, `mount` hoặc một dạng syscall liên quan theo policy.
-- Không trực tiếp diễn đạt quy tắc “được đọc `/app/config.json` nhưng không được đọc `/etc/shadow`” theo pathname an toàn như một LSM.
-- Không trực tiếp bảo đảm HTTP endpoint có authorization hay SQL query được kiểm soát.
+- It can allow/deny `bpf`, `keyctl`, `mount`, or related syscall variants per policy.
+- It cannot safely enforce pathname rules like “allow reading `/app/config.json` but forbid `/etc/shadow`” the way an LSM does.
+- It does not enforce HTTP endpoint authorization or SQL query validation.
 
-**Seccomp lọc cửa vào kernel**, không thay thế app permissions, MAC policy hoặc network filtering.
+**Seccomp filters the doorway into the kernel**; it does not replace app permissions, MAC policies, or network filtering.
 
-### 4.2. Docker default seccomp profile
+### 4.2. Docker Default Seccomp Profile
 
-Docker thường cung cấp default seccomp profile với chính sách tương đối bảo vệ nhưng vẫn cho phép phần lớn workload thông dụng chạy được. Các phiên bản Docker có thể thay đổi danh sách syscall hoặc quy tắc theo kernel, architecture và bản vá bảo mật.
+Docker typically ships a default seccomp profile providing solid protection while keeping most common workloads compatible. Docker versions may update the syscall list or rules across kernels, architectures, and security patches.
 
-Tài liệu Docker mô tả profile mặc định theo hướng **allowlist**, với `defaultAction` là `SCMP_ACT_ERRNO`, các syscalls được phép có `SCMP_ACT_ALLOW` và một số quy tắc xét arguments.
+Docker documentation describes the default profile as an **allowlist** (`defaultAction` set to `SCMP_ACT_ERRNO`, permitted syscalls given `SCMP_ACT_ALLOW`, plus specific argument rules).
 
-**Không tự copy một danh sách syscall “blocked mặc định” vào runbook bất biến.** Docker Engine/security profile thay đổi theo thời gian và kiến trúc. Hãy kiểm chứng đúng profile/Engine version triển khai.
+**Do not copy a static “blocked by default” syscall list into permanent runbooks.** Profiles evolve across Docker Engine releases and CPU architectures. Always check the actual profile/Engine version deployed.
 
-### 4.3. Các hành động seccomp phổ biến
+### 4.3. Common Seccomp Actions
 
-| Hành động | Ý nghĩa ở mức khái niệm | Cần lưu ý |
+| Action | Conceptual Meaning | Note |
 | --- | --- | --- |
-| `SCMP_ACT_ALLOW` | Cho syscall đi tiếp qua bộ lọc | Có thể vẫn bị LSM/capabilities/DAC chặn |
-| `SCMP_ACT_ERRNO` | Từ chối syscall và trả lỗi được cấu hình | `EPERM` không tự chứng minh lỗi do seccomp |
-| `SCMP_ACT_KILL_PROCESS` / các hành động kill | Dừng tiến trình/thread theo semantics action | Chỉ dùng theo policy đã được đánh giá |
-| `SCMP_ACT_LOG` | Ghi nhận syscall theo cơ chế kernel hỗ trợ rồi cho phép | Không bảo đảm có log trên mọi host |
-| `SCMP_ACT_TRACE`, `SCMP_ACT_NOTIFY` | Cơ chế phức tạp cho tracer/supervisor ở môi trường hỗ trợ | Không phải mặc định Docker và cần hỗ trợ kernel/runtime |
+| `SCMP_ACT_ALLOW` | Lets the syscall pass the filter | May still be blocked by LSM/capabilities/DAC |
+| `SCMP_ACT_ERRNO` | Denies the syscall and returns configured error | `EPERM` alone does not prove seccomp caused it |
+| `SCMP_ACT_KILL_PROCESS` / kill actions | Terminates the process/thread per action semantics | Use only under evaluated policy |
+| `SCMP_ACT_LOG` | Logs the syscall via kernel support then allows it | Logs are not guaranteed on every host |
+| `SCMP_ACT_TRACE`, `SCMP_ACT_NOTIFY` | Advanced mechanisms for tracers/supervisors where supported | Not Docker default; requires kernel/runtime support |
 
-Không nên viết “seccomp bị chặn thì Docker container sẽ unhealthy”. Một syscall bị từ chối có thể làm riêng một thao tác thất bại, khiến app báo lỗi, hoặc làm tiến trình kết thúc tùy cách ứng dụng xử lý.
+Do not write “if seccomp blocks, the Docker container becomes unhealthy.” A denied syscall may fail one operation, make the app log an error, or terminate the process depending on error handling.
 
-### 4.4. Cách chỉ định profile qua Docker
+### 4.4. Specifying Profiles via Docker
 
-**Sử dụng mặc định** là lựa chọn thường phù hợp nhất khi chưa có yêu cầu đặc biệt:
+**Using the default** is usually the best option absent special requirements:
 
 ~~~bash
 docker run --rm alpine:3.21 true
 ~~~
 
-Khi tổ chức đã xây dựng và duyệt profile tùy chỉnh:
+When your organization has authored and approved a custom profile:
 
 ~~~bash
 docker run --rm \
@@ -141,86 +141,86 @@ docker run --rm \
   alpine:3.21 true
 ~~~
 
-`/path/to/reviewed-seccomp.json` là placeholder cho **file JSON seccomp thực**, đã được kiểm thử. Docker CLI đọc profile và gửi cho daemon; khi daemon ở xa, cần xem profile path được xử lý trên máy chạy CLI theo tài liệu phiên bản đang sử dụng.
+`/path/to/reviewed-seccomp.json` is a placeholder for a **real, tested seccomp JSON file**. The Docker CLI reads the profile and passes it to the daemon; with a remote daemon, verify how profile paths are handled by your CLI version.
 
-**Cảnh báo:** không viết một JSON allowlist chỉ gồm vài syscalls rồi giả định nó chạy được app. Dynamic loader, threads, I/O, DNS và runtime ngôn ngữ thường cần nhiều syscalls hơn dự đoán. Bắt đầu từ profile mặc định đã được duyệt, đo workload thực và chỉ tinh chỉnh có kiểm soát.
+**Warning:** never write a tiny JSON allowlist of a few syscalls and expect an app to run. Dynamic loaders, threading, I/O, DNS, and language runtimes need far more syscalls than expected. Start from an approved default profile, measure the real workload, and refine carefully.
 
-### 4.5. Không nên tắt seccomp để chữa lỗi chung chung
+### 4.5. Avoid Disabling Seccomp as a Generic Fix
 
-Docker có tùy chọn `seccomp=unconfined`, nhưng đó là **bỏ một lớp kiểm soát bảo mật**. Không dùng nó như bước đầu để “fix permission denied” hoặc làm một ứng dụng chạy được trong production.
+Docker provides `seccomp=unconfined`, which **removes an entire security control layer**. Never use it as a first step to “fix permission denied” or get an app running in production.
 
-Nếu chương trình mới bị lỗi sau nâng cấp Docker Engine:
+If a program breaks after upgrading Docker Engine:
 
-1. Xác định syscall và log/errno.
-2. So Docker Engine version, kernel, architecture và image version.
-3. Đối chiếu default profile, capabilities và LSM denials.
-4. Kiểm tra lỗi có thể được giải quyết bằng cập nhật app/library hoặc configuration đúng cách không.
-5. Nếu cần ngoại lệ, giới hạn trong một custom profile được review, test và theo dõi; không mặc định mở toàn bộ seccomp.
+1. Identify the syscall and log/errno.
+2. Compare Docker Engine version, kernel, architecture, and image version.
+3. Check the default profile, capabilities, and LSM denials.
+4. Check if updating the app/library or configuring it cleanly avoids the call.
+5. If an exception is strictly needed, scope it to a reviewed, tested, monitored custom profile rather than turning off seccomp entirely.
 
-### 4.6. Một lỗi bị chặn có thể xảy ra ở nhiều lớp
+### 4.6. A Denied Operation Can Happen at Multiple Layers
 
-Ví dụ một lệnh `mount` không chạy được:
-
-~~~text
-Ứng dụng gọi mount()
-   |
-   +-- seccomp policy có thể chặn syscall
-   +-- Linux capabilities có thể thiếu CAP_SYS_ADMIN
-   +-- LSM/AppArmor/SELinux có thể từ chối thao tác
-   +-- Kernel/filesystem có thể áp điều kiện khác
-~~~
-
-**`Operation not permitted` một mình không chỉ ra nguyên nhân.** Bắt buộc kiểm tra cấu hình, thời điểm lỗi và các bản ghi audit có sẵn.
-
-## 5. AppArmor: profile gắn với chương trình
-
-**AppArmor** là một Linux Security Module dùng profiles để giới hạn hành vi được phép của tiến trình. Một profile có thể biểu diễn quy tắc truy cập file theo path, quyền thao tác trên file, capabilities, network và nhiều hành động khác mà LSM hỗ trợ.
-
-Nói ngắn gọn: **AppArmor mô tả những việc một chương trình/process dưới profile đó được phép làm**.
-
-### 5.1. Docker và docker-default
-
-Trên Linux host có AppArmor được cấu hình phù hợp, Docker thường tự tạo và nạp profile `docker-default`, sau đó áp cho các **container processes** nếu không có override.
-
-Điểm quan trọng từ Docker Docs:
-
-- `docker-default` là profile cho **container**, không phải profile cho chính Docker daemon.
-- Docker có thể tạo profile mặc định trong vùng tạm và nạp vào kernel, nên **không nhất thiết có một file `/etc/apparmor.d/docker-default` trên disk**.
-- Nếu host không hỗ trợ hoặc chưa bật AppArmor, không thể khẳng định Docker vẫn được AppArmor bảo vệ chỉ vì command giống nhau.
-- Các profile tùy chỉnh cần được quản trị và nạp đúng vào host theo cơ chế AppArmor trước khi Docker gắn nó vào container.
-
-### 5.2. Hình dung quy tắc path-based
-
-Giả sử một ứng dụng chỉ cần đọc config và ghi vào data dir:
+For example, a failing `mount` call:
 
 ~~~text
-Process trong AppArmor profile app-policy
+App invokes mount()
    |
-   +-- đọc /app/config/**  → có thể được cho phép
-   +-- ghi /data/**       → có thể được cho phép
-   +-- ghi /etc/**        → có thể bị từ chối
-   +-- sử dụng capability → theo policy tương ứng
+   +-- seccomp policy may block the syscall
+   +-- Linux capabilities may lack CAP_SYS_ADMIN
+   +-- LSM/AppArmor/SELinux may deny the operation
+   +-- Kernel/filesystem may enforce other conditions
 ~~~
 
-Đây là **mô hình tư duy**, không phải AppArmor policy hoàn chỉnh. Cú pháp policy thật phải xét path, quyền truy cập, mount namespace, profile transitions, includes, capabilities và environment.
+**`Operation not permitted` alone does not pinpoint the layer.** Always verify configs, error timing, and available audit records.
 
-AppArmor không phải “chỉ là allowlist filenames”: nó có rules cho những hành vi khác được kernel/LSM hỗ trợ. Nhưng đặc trưng path-based giúp phân biệt với SELinux, vốn tập trung mạnh vào labels và type enforcement.
+## 5. AppArmor: Program-Bound Confinement Profiles
 
-### 5.3. AppArmor enforce, complain và unconfined
+**AppArmor** is a Linux Security Module using profiles to restrict allowed process behavior. A profile can express path-based file access rules, file operation rights, capabilities, networking, and other LSM-supported actions.
 
-Các trạng thái/chế độ thường gặp:
+In short: **AppArmor describes what a program/process running under that profile is permitted to do**.
 
-| Chế độ | Ý nghĩa | Sử dụng |
+### 5.1. Docker and `docker-default`
+
+On Linux hosts with properly configured AppArmor, Docker typically generates and loads the `docker-default` profile and applies it to **container processes** unless overridden.
+
+Key points from Docker Docs:
+
+- `docker-default` applies to **containers**, not to the Docker daemon itself.
+- Docker may generate the default profile in a temporary location and load it into the kernel, so **`/etc/apparmor.d/docker-default` may not exist on disk**.
+- If the host lacks or has not enabled AppArmor, running identical commands does not mean AppArmor protects the container.
+- Custom profiles must be administered and loaded onto the host via AppArmor tools before Docker can attach them to containers.
+
+### 5.2. Visualizing Path-Based Rules
+
+Suppose an app only needs to read configs and write to a data dir:
+
+~~~text
+Process under AppArmor profile app-policy
+   |
+   +-- read /app/config/**  → may be permitted
+   +-- write /data/**       → may be permitted
+   +-- write /etc/**        → may be denied
+   +-- use capability       → per policy rules
+~~~
+
+This is a **mental model**, not a complete AppArmor policy. Real policy syntax involves paths, access modes, mount namespaces, profile transitions, includes, capabilities, and environment rules.
+
+AppArmor is not “just a filename allowlist”: it governs other behaviors supported by kernel/LSM. Still, its path-based orientation distinguishes it from SELinux, which centers on labels and type enforcement.
+
+### 5.3. AppArmor Enforce, Complain, and Unconfined
+
+Common states/modes:
+
+| Mode | Meaning | Usage |
 | --- | --- | --- |
-| **Enforce** | Chính sách có thể từ chối thao tác vi phạm | Mục tiêu bảo vệ runtime |
-| **Complain** | Có thể ghi nhận thay vì chặn một số vi phạm theo cơ chế AppArmor | Phân tích/training policy có kiểm soát |
-| **Unconfined** | Không bị profile AppArmor tương ứng giới hạn | Không dùng như mặc định để chữa lỗi production |
+| **Enforce** | Policy actively blocks violating operations | Production runtime protection goal |
+| **Complain** | Logs violations instead of blocking per AppArmor mechanics | Controlled policy analysis/training |
+| **Unconfined** | Not constrained by that AppArmor profile | Never use as a default production workaround |
 
-Complain mode có ích khi xây profile, nhưng cũng làm giảm hiệu quả bảo vệ đối với những hành vi đáng lẽ phải bị chặn. Thay đổi chế độ AppArmor trên host ảnh hưởng hệ thống, cần quản trị viên và chính sách phù hợp.
+Complain mode aids profile development yet weakens protection against behaviors that should be blocked. Changing host AppArmor modes affects system-wide posture and requires admin authorization.
 
-### 5.4. Chọn profile bằng Docker CLI
+### 5.4. Selecting a Profile via Docker CLI
 
-Khi profile `docker-default` có sẵn:
+When `docker-default` is available:
 
 ~~~bash
 docker run --rm \
@@ -228,7 +228,7 @@ docker run --rm \
   alpine:3.21 true
 ~~~
 
-Một profile tùy chỉnh đã được quản trị viên nạp lên host:
+A custom profile already loaded on the host by an administrator:
 
 ~~~bash
 docker run --rm \
@@ -236,46 +236,46 @@ docker run --rm \
   alpine:3.21 true
 ~~~
 
-`reviewed-web-profile` là **tên minh họa**, lệnh sẽ thất bại nếu profile không tồn tại hoặc không được runtime hỗ trợ. **Không tự tạo hay nạp policy vào kernel trên host dùng chung** chỉ để chạy một ví dụ trong bài.
+`reviewed-web-profile` is an **illustrative name**; the command fails if the profile does not exist or is unsupported by the runtime. **Never create or load kernel policies on shared hosts** just to run a lesson example.
 
-### 5.5. Thường gặp AppArmor denial như thế nào?
+### 5.5. How Do AppArmor Denials Typically Appear?
 
-Nếu policy từ chối truy cập, ứng dụng có thể thấy `Permission denied`. Audit/kernel log trên host có AppArmor có thể có dòng tương tự:
+When policy denies access, the application sees `Permission denied`. Host audit/kernel logs on AppArmor systems may show lines like:
 
 ~~~text
 apparmor="DENIED" operation="open" profile="docker-default" name="/some/path" requested_mask="w"
 ~~~
 
-Đây là **dòng log mô phỏng**, không phải bằng chứng của một cuộc tấn công hay output bảo đảm có trên mọi distro. Cần đối chiếu tên profile, command, đường dẫn, UID/GID, mount và policy cụ thể.
+This is a **simulated log line**, not evidence of an attack or guaranteed output format across distros. Check profile name, command, path, UID/GID, mounts, and exact policy.
 
-**Không xử lý bằng `chmod 777` theo phản xạ**: file mode có thể cho phép nhưng MAC policy vẫn chặn.
+**Never respond reflexively with `chmod 777`**: file mode bits may already allow access while the MAC policy blocks it.
 
-## 6. SELinux: quyết định truy cập dựa trên security labels
+## 6. SELinux: Access Decisions Based on Security Labels
 
-**SELinux** là LSM sử dụng cơ chế Mandatory Access Control theo policy, đặc biệt **type enforcement** và các thành phần security context.
+**SELinux** is an LSM enforcing Mandatory Access Control by policy—notably **type enforcement** and security context components.
 
-Một process có security context; một file/thư mục/socket cũng có thể có security context. SELinux kiểm tra **source label**, **target label**, **object class**, **permission** và policy trước khi cho truy cập.
+Processes have security contexts; files/directories/sockets also have security contexts. SELinux checks **source label**, **target label**, **object class**, **permission**, and policy before allowing access.
 
-### 6.1. Một SELinux context gồm những gì?
+### 6.1. What Is in an SELinux Context?
 
-Dạng khái niệm:
+Conceptual format:
 
 ~~~text
 SELinux_user : role : type : level/categories
 ~~~
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 system_u:system_r:container_t:s0:c101,c202
 system_u:object_r:container_file_t:s0:c101,c202
 ~~~
 
-Các tên `container_t`, `container_file_t` và cặp MCS categories là **ví dụ theo một số chính sách container SELinux**, không phải giá trị bắt buộc cho mọi distro/runtime. Labels cụ thể phụ thuộc `container-selinux`, policy version, runtime và cấu hình host.
+Names like `container_t`, `container_file_t`, and MCS category pairs are **examples from common container SELinux policies**, not mandatory across every distro/runtime. Exact labels depend on `container-selinux`, policy version, runtime, and host config.
 
-### 6.2. Type enforcement và MCS
+### 6.2. Type Enforcement and MCS
 
-Hai container có thể chạy process với cùng type `container_t` nhưng được cấp **MCS level/categories khác nhau**. Policy có thể dùng những categories này để ngăn container A đọc dữ liệu private của container B dù cả hai thuộc cùng nhóm container processes.
+Two containers can run processes with the same type `container_t` yet receive **different MCS levels/categories**. Policy uses these categories to stop Container A from reading Container B's private data even though both are container processes.
 
 ~~~mermaid
 flowchart LR
@@ -283,104 +283,104 @@ flowchart LR
     B["Container B<br/>process: container_t<br/>MCS c303,c404"] --> PB["SELinux policy"]
     F1["File label<br/>container_file_t + c101,c202"] --> PA
     F2["File label<br/>container_file_t + c303,c404"] --> PB
-    PA -->|"Theo policy và DAC"| OKA["A truy cập file A"]
-    PA -.->|"MCS/TE có thể từ chối"| F2
-    PB -->|"Theo policy và DAC"| OKB["B truy cập file B"]
-    PB -.->|"MCS/TE có thể từ chối"| F1
+    PA -->|"Per policy and DAC"| OKA["A accesses file A"]
+    PA -.->|"MCS/TE may deny"| F2
+    PB -->|"Per policy and DAC"| OKB["B accesses file B"]
+    PB -.->|"MCS/TE may deny"| F1
 ~~~
 
-Sơ đồ không khẳng định **mọi SELinux type** đều mặc nhiên bị cô lập theo cùng quy tắc. Cần xem effective policy và labels thực tế.
+This diagram does not claim **every SELinux type** is isolated by identical rules. Always inspect the effective policy and live labels.
 
-### 6.3. SELinux enforcing, permissive và disabled
+### 6.3. SELinux Enforcing, Permissive, and Disabled
 
-| Trạng thái | Ý nghĩa | Lưu ý |
+| State | Meaning | Note |
 | --- | --- | --- |
-| **Enforcing** | SELinux policy có thể chặn thao tác vi phạm | Hướng đích production khi được hỗ trợ |
-| **Permissive** | Ghi nhận nhiều denial nhưng không cưỡng chế tương ứng | Dùng khi điều tra/chuyển đổi có kiểm soát |
-| **Disabled** | SELinux không cưỡng chế trên host | Không có lớp MAC này dù tài liệu Compose có `:Z` |
+| **Enforcing** | SELinux policy blocks violating actions | Production target where supported |
+| **Permissive** | Logs denials without enforcing blocks | Used for controlled troubleshooting/transitions |
+| **Disabled** | SELinux does not enforce on the host | No MAC layer even if Compose files include `:Z` |
 
-Việc đổi SELinux từ enforcing sang permissive/disabled là thay đổi **security posture của host**, không phải sửa một lỗi ứng dụng cục bộ. Không thực hiện tùy tiện trên host đang vận hành.
+Switching SELinux from enforcing to permissive/disabled alters **host security posture**, not a local app fix. Never perform this casually on operational hosts.
 
-### 6.4. Docker dùng SELinux khi nào?
+### 6.4. When Does Docker Use SELinux?
 
-Để dùng container labeling theo SELinux, host phải có SELinux phù hợp, policy hỗ trợ container và Docker daemon/runtime được cấu hình sử dụng SELinux. Trên distro dùng AppArmor nhưng không bật SELinux, việc thêm `:Z` hoặc `label=...` không giúp tự nhiên “bật SELinux”.
+To use SELinux container labeling, the host must run compatible SELinux with container policies enabled and Docker daemon/runtime configured for SELinux. On distros using AppArmor without SELinux, adding `:Z` or `label=...` does not magically “turn on SELinux.”
 
-**Không mặc định Docker Desktop, rootless Docker, CI VM hoặc Linux distro bất kỳ đều có SELinux enforcement**. Luôn đo trạng thái host và `docker info` trước khi suy luận.
+**Never assume Docker Desktop, rootless Docker, CI VMs, or arbitrary Linux distros enforce SELinux.** Always measure host status and `docker info` first.
 
-## 7. SELinux bind mounts: :z và :Z
+## 7. SELinux Bind Mounts: `:z` and `:Z`
 
-Một trong những lỗi phổ biến khi chạy container trên host SELinux enforcing là:
+A classic failure when running containers on an SELinux enforcing host:
 
 ~~~text
-Ứng dụng chạy với UID đúng.
-File host chmod/owner trông hợp lệ.
-Container vẫn bị Permission denied khi đọc /data/config.
+App runs with the right UID.
+Host file chmod/owner look valid.
+Container still gets Permission denied reading /data/config.
 ~~~
 
-Nguyên nhân có thể do **SELinux label của host path không phù hợp với container process label**. Docker hỗ trợ hai suffix trong **`-v/--volume` bind mount** để yêu cầu relabel:
+The cause can be **an SELinux label on the host path incompatible with the container process label**. Docker supports two suffixes in **`-v`/`--volume` bind mounts** to request relabeling:
 
-| Mount option | Ý nghĩa dự kiến | Cảnh giác |
+| Mount Option | Intended Meaning | Caution |
 | --- | --- | --- |
-| `:z` | Nhãn được điều chỉnh để nội dung có thể **chia sẻ giữa nhiều containers** theo policy | Không tự giới hạn chỉ một service; phù hợp khi chủ đích chia sẻ |
-| `:Z` | Nhãn **private/unshared**, thường dành cho một container cụ thể | Containers khác có MCS khác có thể không đọc được |
-| `:ro,z` | Mount read-only và dùng kiểu shared label | Vẫn có thể thay **host SELinux label** |
-| `:ro,Z` | Mount read-only và dùng kiểu private label | **Readonly không có nghĩa không relabel host source** |
+| `:z` | Label adjusted so contents can be **shared across multiple containers** per policy | Not restricted to a single service; suited when sharing is intentional |
+| `:Z` | **Private/unshared** label, typically dedicated to one specific container | Other containers with different MCS may lose read access |
+| `:ro,z` | Mount read-only with shared label semantics | Can still alter the **host SELinux label** |
+| `:ro,Z` | Mount read-only with private label semantics | **Read-only does not skip relabeling the host source** |
 
-### 7.1. Ví dụ cấu hình tương đối
+### 7.1. Relative Syntax Example
 
 ~~~bash
-# Ví dụ có source path phải được chọn đúng; chỉ dùng trên host SELinux được cấp quyền.
+# Example requiring a carefully chosen source path; run only on authorized SELinux hosts.
 docker run --rm \
   -v "$PWD/demo-container-data:/data:ro,Z" \
   alpine:3.21 cat /data/example.txt
 ~~~
 
-Đây là mẫu cú pháp, **không chạy nếu chưa tạo thư mục lab và hiểu ảnh hưởng SELinux relabel**. Lệnh sẽ yêu cầu Docker thay SELinux labels của host source cho phù hợp private container context. Nếu không có SELinux hoặc backend không hỗ trợ, hành vi/hiệu lực khác.
+This is a syntax sample—**do not run without creating a dedicated lab folder and understanding SELinux relabeling effects**. It asks Docker to change host source SELinux labels to match the private container context. Without SELinux or backend support, behavior differs.
 
-**Cảnh báo đặc biệt:** `:z` và `:Z` **thay nhãn của file/thư mục trên chính host**. Điều đó có thể ảnh hưởng quyền truy cập của ứng dụng host và những containers khác **kể cả khi container thí nghiệm đã bị xóa**. Không giả định `docker rm` tự khôi phục nhãn ban đầu.
+**Special warning:** `:z` and `:Z` **modify labels on the host's actual files/directories**. That can impact access by host applications and other containers **even after the test container is deleted**. Never assume `docker rm` restores original labels.
 
-### 7.2. Không bao giờ relabel tùy tiện thư mục hệ thống
+### 7.2. Never Arbitrarily Relabel System Directories
 
-**Tuyệt đối không dùng `:Z` với các mount rộng như `/home`, `/usr`, `/etc` hoặc một thư mục chứa dữ liệu/shared assets đang được ứng dụng khác sử dụng** chỉ để thử nghiệm. Docker Docs cảnh báo relabel system directories bằng `:Z` có thể khiến host không hoạt động đúng và phải sửa nhãn thủ công.
+**Never use `:Z` on broad mounts like `/home`, `/usr`, `/etc`, or directories shared by other active apps** just to test. Docker Docs warn that relabeling system directories with `:Z` can break the host and require manual label restoration.
 
-Nếu lab cần thực nghiệm `:Z`, chỉ chọn **thư mục nhỏ, riêng biệt, không có dữ liệu quan trọng**, dưới quản lý của bạn, và hiểu cách phục hồi SELinux context theo policy host. Đừng dùng bind mount từ source code production hoặc secret path thật.
+If experimenting with `:Z` in a lab, use **a small, isolated directory holding no critical data** owned by you, and know how to restore SELinux contexts per host policy. Never bind-mount production source code or real secret paths for relabel experiments.
 
-### 7.3. :Z private khác :z shared khi có nhiều container
+### 7.3. Private `:Z` vs. Shared `:z` with Multiple Containers
 
-Nếu hai containers cùng bind mount **cùng host directory** và cả hai dùng `:Z`, lần relabel cho container sau có thể làm container trước **mất quyền MAC** vì private MCS label bị đổi.
+If two containers bind-mount **the same host directory** and both specify `:Z`, relabeling for the second container can **strip MAC access** from the first because the private MCS label changes.
 
-Nếu thực sự cần chia sẻ, `:z` có thể phù hợp hơn **khi policy cho phép**, nhưng phải xét thêm DAC, ACL, mount mode read-only, ownership và khả năng ghi đồng thời an toàn.
+When sharing is truly needed, `:z` may fit better **where policy allows**, though you must still evaluate DAC, ACLs, read-only mount modes, ownership, and safe concurrent writes.
 
-Dùng `:z` không phải giải pháp để tránh thiết kế authorization; nó chỉ đổi cách SELinux gắn nhãn cho một loại bind mount.
+Using `:z` does not replace authorization design; it only adjusts SELinux labeling for that bind mount.
 
-### 7.4. Những giới hạn của :z/:Z
+### 7.4. Limitations of `:z`/`:Z`
 
-- Đây là **SELinux relabel options**, không phải AppArmor hay seccomp flags.
-- **`-v`/short syntax** hỗ trợ `:z`/`:Z`; Docker Engine `--mount` không có tùy chọn relabel tương đương trong tài liệu bind mounts.
-- Trên platform không có SELinux, các options có thể **bị bỏ qua**.
-- Docker Docs ghi nhận **một số đường triển khai service** có thể bỏ qua SELinux relabel options và cả `:ro`; không suy trực tiếp từ hành vi của `docker run` sang mọi orchestrator/backend.
-- Không dùng `:Z` trên volume/source được chia sẻ với container có nhãn khác mà chưa hiểu consequences.
-- SELinux relabel không thay Linux file permissions. **Cả label và DAC đều phải cho phép truy cập**.
+- These are **SELinux relabel options**, not AppArmor or seccomp flags.
+- **`-v`/short syntax** supports `:z`/`:Z`; Docker Engine `--mount` documentation has no equivalent relabel flag for bind mounts.
+- On platforms lacking SELinux, these options may be **ignored**.
+- Docker Docs note that **some service deployment paths** may ignore SELinux relabel options and even `:ro`; never assume `docker run` behavior translates identically to every orchestrator/backend.
+- Never apply `:Z` to a volume/source shared with differently labeled containers without understanding the consequences.
+- SELinux relabeling does not replace Linux file permissions. **Both label and DAC must allow access.**
 
-### 7.5. Named volume không đồng nghĩa tùy ý sửa host labels
+### 7.5. Named Volumes Do Not Mean Arbitrary Host Label Edits
 
-Named volumes có lifecycle do Docker quản lý và thường tránh phải gắn chặt source host path vào manifest. Nhưng nếu container bị `Permission denied` trên named volume, vẫn phải xem ownership, user IDs, SELinux labels, volume driver và runtime policy.
+Named volumes have Docker-managed lifecycles and avoid hardcoding host paths in manifests. Still, if a container hits `Permission denied` on a named volume, inspect ownership, user IDs, SELinux labels, volume driver, and runtime policy.
 
-Đừng tự thêm `:Z` vào mọi volume mapping để chữa mọi lỗi; cách cấp nhãn đúng tùy loại mount, driver và host.
+Do not blindly append `:Z` to every volume mapping as a cure-all; proper labeling depends on mount type, driver, and host.
 
-## 8. Docker CLI: những thuộc tính nào liên quan đến security profiles?
+## 8. Docker CLI: Which Options Relate to Security Profiles?
 
-Những nhóm tùy chọn Docker thường gặp:
+Common Docker option groups:
 
 ~~~bash
-# Hạn chế capability và cấm tăng đặc quyền qua exec
+# Restrict capabilities and forbid privilege gain on exec
 docker run --rm \
   --cap-drop=ALL \
   --security-opt no-new-privileges:true \
   alpine:3.21 true
 ~~~
 
-Một số tùy chọn nâng cao cần chính sách đã được duyệt:
+Advanced options requiring approved host policies:
 
 ~~~text
 --security-opt seccomp=/path/to/profile.json
@@ -388,39 +388,39 @@ Một số tùy chọn nâng cao cần chính sách đã được duyệt:
 --security-opt label=level:s0:c100,c200
 ~~~
 
-Chúng **không tự thay thế lẫn nhau**:
+They **do not replace each other**:
 
-- `seccomp=...` điều khiển syscall filtering cho container.
-- `apparmor=...` chọn AppArmor profile khi host hỗ trợ.
-- `label=...` điều chỉnh SELinux labeling khi enabled và policy phù hợp.
-- `--cap-drop` giảm Linux capabilities; đó là cơ chế **khác seccomp và MAC**.
-- `no-new-privileges` ngăn nâng đặc quyền qua những con đường exec phù hợp, không phải bộ lọc syscalls hay nhãn file.
+- `seccomp=...` configures container syscall filtering.
+- `apparmor=...` selects an AppArmor profile when supported by the host.
+- `label=...` adjusts SELinux labeling when enabled and supported by policy.
+- `--cap-drop` reduces Linux capabilities—a **separate mechanism from seccomp and MAC**.
+- `no-new-privileges` blocks exec-time privilege elevation where supported; it is not a syscall filter or file label.
 
-### 8.1. Cần tránh các cấu hình vô tình gỡ bỏ phòng thủ
+### 8.1. Avoid Configs That Accidentally Strip Defenses
 
-Các cấu hình như `--privileged`, `--security-opt seccomp=unconfined`, `--security-opt apparmor=unconfined` hoặc `--security-opt label=disable` có thể làm giảm đáng kể ranh giới bảo mật.
+Options like `--privileged`, `--security-opt seccomp=unconfined`, `--security-opt apparmor=unconfined`, or `--security-opt label=disable` significantly weaken security boundaries.
 
-**Chỉ xem chúng như các trường hợp phải đánh giá rủi ro; không chạy chúng trong lab của bài.** `--privileged` còn có tác động rộng hơn đối với capabilities, device access và confinement, nên càng không nên dùng như mẹo chẩn đoán thường quy.
+**Treat them strictly as risk-evaluation cases; never run them in this lesson's labs.** `--privileged` has even wider effects across capabilities, devices, and confinement, so never treat it as a routine diagnostic trick.
 
-### 8.2. Default protections không giống nhau ở mọi host
+### 8.2. Default Protections Differ Across Hosts
 
-Docker Engine có thể chạy trên Linux native, Docker Desktop VM, rootless setup và các distro có kernel, LSM, default profiles khác nhau. Vì vậy `docker run alpine true` thành công **không chứng minh** seccomp, AppArmor và SELinux đều đã được áp dụng.
+Docker Engine may run on native Linux, a Docker Desktop VM, rootless setups, and distros with different kernels, LSMs, and default profiles. Thus `docker run alpine true` succeeding **does not prove** seccomp, AppArmor, and SELinux are all active.
 
-Phải đối chiếu **Docker Security Options**, kernel/LSM status, container inspect và audit logs.
+Always verify **Docker Security Options**, kernel/LSM state, container inspect data, and audit logs.
 
-## 9. Thực hành an toàn: quan sát bảo vệ hiện có
+## 9. Safe Hands-On Practice: Observing Existing Protections
 
-Mục tiêu lab là **quan sát và so sánh bằng chứng**, không tắt seccomp/LSM, không nạp host policy, không chạy container privileged, không sửa file hệ thống.
+Lab goal: **observe and compare evidence** without disabling seccomp/LSMs, loading host policies, running privileged containers, or editing system files.
 
-**Điều kiện:**
+**Prerequisites:**
 
-- Linux Docker Engine hoặc Docker Desktop/VM tương ứng.
-- Quyền dùng Docker CLI, có thể pull `alpine:3.21`.
-- Không dùng host/shared production nếu không được phép.
-- Chọn tên lab `security-lab-006`; nếu trùng container có sẵn, đổi tên nhất quán.
-- Lệnh Bash/Linux/macOS/WSL; nếu ở PowerShell, chỉnh quote theo shell.
+- Linux Docker Engine or corresponding Docker Desktop/VM.
+- Permission to use Docker CLI and pull `alpine:3.21`.
+- Never use shared/production hosts without permission.
+- Use lab name `security-lab-006`; if colliding with an existing container, rename consistently.
+- Bash/Linux/macOS/WSL commands; in PowerShell, adjust quoting accordingly.
 
-### 9.1. Kiểm tra Docker context và security options
+### 9.1. Inspect Docker Context and Security Options
 
 ~~~bash
 docker context show
@@ -430,11 +430,11 @@ docker info --format '{{json .SecurityOptions}}'
 docker ps -a --filter name=security-lab-006
 ~~~
 
-Trường `.SecurityOptions` có thể cho biết những cơ chế Engine báo đang sử dụng, ví dụ seccomp, AppArmor, SELinux, rootless hoặc user namespaces tùy backend.
+`.SecurityOptions` lists mechanisms the Engine reports using—such as seccomp, AppArmor, SELinux, rootless, or user namespaces depending on backend.
 
-**Không suy “không thấy tên trong một output” là cơ chế hoàn toàn không có trong kernel**. Hãy kiểm tra `docker info` toàn bộ, daemon version, cấu hình host và các công cụ LSM tương ứng.
+**Do not conclude “not listed in one output means completely absent in kernel.”** Inspect full `docker info`, daemon version, host configuration, and respective LSM tools.
 
-### 9.2. Chạy một container với least-privilege flags
+### 9.2. Run a Container with Least-Privilege Flags
 
 ~~~bash
 docker run -d \
@@ -449,37 +449,37 @@ docker run -d \
   sleep 3600
 ~~~
 
-Giải thích:
+Explanation:
 
-- `--user 10001:10001`: tiến trình chạy với UID/GID không phải root.
-- `--cap-drop=ALL`: bỏ Linux capabilities được cấp ở runtime.
-- `no-new-privileges`: tránh khả năng nâng quyền qua những cách exec tương ứng.
-- `--read-only`: root filesystem read-only; không thể ghi tùy ý vào root layer.
-- `--tmpfs /tmp:...`: cấp chỗ ghi tạm có giới hạn và không yêu cầu ghi root filesystem.
-- `--pids-limit=64`: giới hạn số process/task theo cgroup hỗ trợ, giảm ảnh hưởng fork bomb.
-- `sleep 3600`: không sinh CPU load; giữ container tồn tại để inspect.
+- `--user 10001:10001`: process runs with a non-root UID/GID.
+- `--cap-drop=ALL`: drops runtime Linux capabilities.
+- `no-new-privileges`: blocks privilege gain via eligible exec paths.
+- `--read-only`: read-only root filesystem; prevents arbitrary writes to the root layer.
+- `--tmpfs /tmp:...`: bounded scratch space without writing to the root filesystem.
+- `--pids-limit=64`: limits process/task count via cgroups where supported, reducing fork-bomb impact.
+- `sleep 3600`: generates zero CPU load; keeps the container alive for inspection.
 
-Đây là **thí nghiệm least privilege**, không chứng minh app bất kỳ cũng chạy được dưới toàn bộ các giới hạn. Ví dụ một server cần ghi cache, bind privileged port, debug tracer hoặc tạo nhiều threads có thể cần điều chỉnh có căn cứ.
+This is a **least-privilege experiment**, not proof every app runs under all these limits. A server writing caches, binding privileged ports, running debug tracers, or spawning many threads may require justified adjustments.
 
-### 9.3. Kiểm tra PID 1 và kernel Seccomp mode
+### 9.3. Inspect PID 1 and Kernel Seccomp Mode
 
 ~~~bash
 docker exec security-lab-006 \
   sh -c 'id; grep "^Seccomp:" /proc/self/status; grep "^NoNewPrivs:" /proc/self/status'
 ~~~
 
-Trên Linux host có seccomp filter, dòng `Seccomp:` có thể là:
+On a Linux host with a seccomp filter, the `Seccomp:` line may show:
 
 ~~~text
 Seccomp: 2
 NoNewPrivs: 1
 ~~~
 
-Trong `/proc/self/status`, `Seccomp: 2` thường nghĩa là tiến trình hiện đang trong **filter mode**; nó **không tiết lộ profile JSON nào đang được áp** hoặc những syscalls cụ thể được phép. `NoNewPrivs: 1` phản ánh cờ tương ứng trên tiến trình.
+In `/proc/self/status`, `Seccomp: 2` typically means the process is in **filter mode**; it **does not reveal which JSON profile is loaded** or which exact syscalls are permitted. `NoNewPrivs: 1` reflects the corresponding flag on the process.
 
-Khi hệ thống có AppArmor/SELinux hoặc LSM stacking, `/proc/self/attr/current` có thể cho thông tin context/profile theo LSM và cách kernel cấu hình, nhưng **không nên coi một file này là bằng chứng đầy đủ cho tất cả LSM**.
+When the host has AppArmor/SELinux or LSM stacking, `/proc/self/attr/current` may show the context/profile depending on LSM and kernel config, yet **never treat this single file as full proof for all LSMs**.
 
-### 9.4. Kiểm tra Docker inspect
+### 9.4. Check Docker Inspect
 
 ~~~bash
 docker inspect security-lab-006 \
@@ -495,16 +495,16 @@ docker inspect security-lab-006 \
   --format 'User={{.Config.User}} CapDrop={{json .HostConfig.CapDrop}} ReadonlyRootfs={{.HostConfig.ReadonlyRootfs}}'
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- `.AppArmorProfile` có thể là `docker-default` trên host có AppArmor hỗ trợ, hoặc rỗng/trạng thái khác.
-- `.ProcessLabel`/`.MountLabel` có thể chứa SELinux contexts khi daemon đã bật SELinux labeling, hoặc rỗng.
-- `.HostConfig.SecurityOpt` cho biết một số tùy chọn được yêu cầu khi tạo container; **không phải mọi bảo vệ mặc định đều nhất thiết hiện ở đó**.
-- `.Config.User`, `.HostConfig.CapDrop`, `.HostConfig.ReadonlyRootfs` là các cấu hình bổ sung.
+- `.AppArmorProfile` may show `docker-default` on AppArmor-enabled hosts, or empty/other status.
+- `.ProcessLabel`/`.MountLabel` may show SELinux contexts when daemon SELinux labeling is enabled, or empty.
+- `.HostConfig.SecurityOpt` shows explicit options requested at creation; **not every default protection appears there**.
+- `.Config.User`, `.HostConfig.CapDrop`, `.HostConfig.ReadonlyRootfs` show complementary settings.
 
-**Không kết luận default seccomp đang bị tắt chỉ vì `SecurityOpt` không hiển thị một path JSON**. Kết hợp `/proc`, `docker info` và hồ sơ runtime.
+**Do not conclude default seccomp is disabled simply because `SecurityOpt` lacks a JSON path.** Correlate `/proc`, `docker info`, and runtime profiles.
 
-### 9.5. Kiểm tra tmpfs ghi được và root filesystem không ghi được
+### 9.5. Test Writable Tmpfs vs. Non-Writable Root Filesystem
 
 ~~~bash
 docker exec security-lab-006 \
@@ -514,99 +514,99 @@ docker exec security-lab-006 \
   sh -c 'touch /etc/probe'
 ~~~
 
-Lệnh thứ hai **dự kiến thất bại** do root filesystem read-only và quyền tiến trình, không nhất thiết do AppArmor hay SELinux. Đây là bài học: một kết quả `Permission denied` hoặc `Read-only file system` cần được phân loại trước khi gán nguyên nhân cho LSM.
+The second command **is expected to fail** due to the read-only root filesystem and process permissions, not necessarily AppArmor or SELinux. Lesson: classify `Permission denied` or `Read-only file system` errors before attributing them to an LSM.
 
-### 9.6. Dọn đúng container của lab
+### 9.6. Clean Up Only the Lab Container
 
 ~~~bash
 docker rm -f security-lab-006
 ~~~
 
-Chỉ xóa container đã tạo trong phần này. Không dùng `docker system prune`, không sửa kernel sysctl, không bật `--privileged` và không tắt AppArmor/SELinux trên host.
+Delete only the container created in this section. Never run `docker system prune`, alter kernel sysctls, enable `--privileged`, or disable AppArmor/SELinux on the host.
 
-## 10. Quan sát AppArmor và SELinux trên host khi có quyền
+## 10. Observing AppArmor and SELinux on the Host When Authorized
 
-Các công cụ dưới đây **không được đảm bảo tồn tại trên mọi host**. Chỉ dùng khi bạn được quyền truy cập Linux host/VM thật, biết rõ distro và bộ công cụ bảo mật.
+The tools below **are not guaranteed to exist on every host**. Use them only with authorized access to a real Linux host/VM where you understand the distro and security stack.
 
-### 10.1. AppArmor: trạng thái profile
+### 10.1. AppArmor: Profile Status
 
 ~~~bash
-# Chạy trên Linux host hỗ trợ AppArmor
+# Run on a Linux host supporting AppArmor
 aa-status
 ~~~
 
-Nếu cần đọc log kernel/audit và có quyền:
+If authorized to read kernel/audit logs:
 
 ~~~bash
 journalctl -k --since "10 minutes ago"
 ~~~
 
-Tìm những dòng liên quan `apparmor="DENIED"`, tên profile và operation. Không phải mọi distro đưa log vào journald theo cùng cách; có host cần `dmesg` hoặc audit subsystem.
+Look for lines containing `apparmor="DENIED"`, profile name, and operation. Not every distro sends logs to journald identically; some hosts require `dmesg` or the audit subsystem.
 
-**Không chạy thao tác tải/gỡ AppArmor profile hoặc chuyển complain/enforce ở cấp host khi chưa có quyền**. Điều đó có thể làm thay đổi bảo vệ của nhiều workloads, không riêng container đang học.
+**Never load/unload AppArmor profiles or switch complain/enforce modes host-wide without authorization.** That affects protection across many workloads, not just your learning container.
 
-### 10.2. SELinux: enforcement và labels
+### 10.2. SELinux: Enforcement and Labels
 
 ~~~bash
-# Linux host có SELinux tools
+# Linux host with SELinux tools
 getenforce
 sestatus
 ~~~
 
-Khi có quyền và các công cụ hỗ trợ:
+When authorized and tools are available:
 
 ~~~bash
 ls -Zd /path/to/lab-directory
 ps -eZ
 ~~~
 
-`/path/to/lab-directory` là placeholder cho **một thư mục lab đã biết**, không phải chỉ thị đọc toàn bộ file host. `ls -Z` và `ps -Z` giúp thấy SELinux labels khi hệ thống hỗ trợ.
+`/path/to/lab-directory` is a placeholder for **a known lab directory**, not an instruction to scan all host files. `ls -Z` and `ps -Z` display SELinux labels where supported.
 
-Để điều tra AVC trên host:
+To inspect host AVC denials:
 
 ~~~bash
 ausearch -m AVC,USER_AVC -ts recent
 ~~~
 
-`ausearch` đòi audit tooling và quyền phù hợp. Nếu không có, có thể kiểm tra các kernel/audit logs được chính sách host cho phép. Đừng khẳng định không có SELinux denial chỉ vì một command không tìm thấy log: audit rules, rate limiting, logging backend và access permissions có thể khác nhau.
+`ausearch` requires audit tooling and appropriate privileges. If unavailable, inspect kernel/audit logs permitted by host policy. Never claim zero SELinux denials just because one command finds no entries: audit rules, rate limiting, logging backends, and permissions vary.
 
-### 10.3. Cần so nhiều dữ liệu cùng một thời điểm
+### 10.3. Correlating Multiple Signals Together
 
-| Cần kiểm tra | Dữ liệu gợi ý | Vì sao |
+| Question | Suggested Data | Why |
 | --- | --- | --- |
-| Host có AppArmor không? | `aa-status`, `docker info` | Biết profile có cơ hội được áp không |
-| AppArmor profile container là gì? | `docker inspect .AppArmorProfile` | Không nhầm daemon profile với container profile |
-| Host có SELinux enforcing không? | `getenforce`, `sestatus` | Biết policy có thật sự chặn không |
-| SELinux process label là gì? | `docker inspect .ProcessLabel`, `ps -Z` khi phù hợp | Nhận diện domain/MCS |
-| Host source label là gì? | `ls -Z` trên **đúng source path** | Tìm sai nhãn bind mount |
-| Seccomp filter bật không? | `/proc/.../status`, `docker info` | Quan sát filter mode |
-| Một syscall hoặc path bị chặn? | Exit code/errno, audit/kernel logs | Xác định cơ chế thay vì đoán |
+| Does the host have AppArmor? | `aa-status`, `docker info` | Shows whether profiles can even be applied |
+| What is the container's AppArmor profile? | `docker inspect .AppArmorProfile` | Avoid confusing daemon profile with container profile |
+| Is the host SELinux enforcing? | `getenforce`, `sestatus` | Shows whether policy actively blocks violations |
+| What is the SELinux process label? | `docker inspect .ProcessLabel`, `ps -Z` where applicable | Identifies domain/MCS |
+| What is the host source label? | `ls -Z` on the **exact source path** | Detects bind-mount label mismatches |
+| Is the seccomp filter active? | `/proc/.../status`, `docker info` | Observes filter mode |
+| Which syscall or path was blocked? | Exit code/errno, audit/kernel logs | Identifies the layer instead of guessing |
 
-## 11. Thực hành SELinux bind mount có điều kiện
+## 11. Conditional SELinux Bind Mount Exercise
 
-**Không thực hiện mục này trên host không có SELinux hoặc chưa được chủ host cho phép thay labels.** Các lệnh minh họa có thể thay security context của host file. Nếu học trên Docker Desktop hoặc distro mặc định không bật SELinux, chỉ đọc để hiểu cú pháp và hậu quả.
+**Do not perform this section on hosts without SELinux or without host-owner permission to alter labels.** These commands can change security contexts of host files. If learning on Docker Desktop or a distro without SELinux enabled, read only to understand the syntax and consequences.
 
-### 11.1. Chọn thư mục dữ liệu giả riêng
+### 11.1. Choose a Dedicated Dummy Data Directory
 
-Trên một host Linux SELinux enforcing dành cho lab, trong **thư mục an toàn do người học sở hữu**, có thể tạo dữ liệu giả:
+On an SELinux-enforcing Linux lab host, inside a **safe directory owned by you**, create dummy data:
 
 ~~~bash
 mkdir -p ./selinux-lab-data
 printf 'hello-from-private-lab\n' > ./selinux-lab-data/hello.txt
 ~~~
 
-**Dừng nếu directory này đã tồn tại và chứa dữ liệu khác.** Không tái sử dụng `/home`, `/usr`, `/etc`, secret/config nguồn của production, hoặc thư mục chia sẻ cho nhiều services.
+**Stop if this directory already exists and contains other data.** Never reuse `/home`, `/usr`, `/etc`, production secret/config sources, or folders shared across services.
 
-### 11.2. Đọc label trước khi mount
+### 11.2. Read the Label Before Mounting
 
 ~~~bash
 ls -Zd ./selinux-lab-data
 ls -Z ./selinux-lab-data/hello.txt
 ~~~
 
-Ghi lại context gốc trong sổ thực hành; không tự sửa label bằng `chcon` hoặc `restorecon` khi chưa hiểu policy/đường dẫn. Nếu không có `ls -Z` hoặc SELinux disabled, lab relabel không chứng minh hành vi SELinux.
+Record the original context in your lab notes; never run `chcon` or `restorecon` blindly without understanding policy/paths. If `ls -Z` is missing or SELinux is disabled, relabeling labs do not demonstrate SELinux behavior.
 
-### 11.3. Mẫu mount private và read-only
+### 11.3. Private Read-Only Mount Sample
 
 ~~~bash
 docker run --rm \
@@ -615,30 +615,30 @@ docker run --rm \
   cat /data/hello.txt
 ~~~
 
-Kết quả mong đợi khi host hỗ trợ SELinux labeling và source được chuẩn bị đúng:
+Expected output when the host supports SELinux labeling and the source is properly prepared:
 
 ~~~text
 hello-from-private-lab
 ~~~
 
-Nhưng **chỉ có đọc thành công không đủ chứng minh SELinux đang enforcing**. Cần kiểm tra `getenforce`, `docker info`, process labels và file labels.
+However, **reading successfully alone does not prove SELinux is enforcing**. Verify `getenforce`, `docker info`, process labels, and file labels.
 
-### 11.4. Đọc nhãn sau khi container đã thoát
+### 11.4. Read Labels After the Container Exits
 
 ~~~bash
 ls -Zd ./selinux-lab-data
 ls -Z ./selinux-lab-data/hello.txt
 ~~~
 
-Nhãn có thể thay đổi so với ban đầu. **Container đã thoát không làm nhãn host tự trở về mặc định.** Phương án phục hồi context phải theo chính sách SELinux và owner của host; không chạy một lệnh recursive relabel vô điều kiện trên thư mục tùy ý.
+Labels may differ from before. **The container exiting does not revert host labels to their defaults.** Restoring contexts must follow host SELinux policy and ownership; never run unconditional recursive relabeling on arbitrary directories.
 
-### 11.5. Vì sao không thử :Z trên cùng thư mục với hai container?
+### 11.5. Why Not Test `:Z` on the Same Folder with Two Containers?
 
-Private relabel có thể đổi MCS label cho container sau, làm container trước không truy cập được. Thực nghiệm này không cần thiết để chứng minh khác biệt và có thể ảnh hưởng services đang dùng source path. Bài chỉ giải thích cơ chế bằng mô hình, không khuyến khích dựng xung đột label trên host dùng chung.
+Private relabeling can change the MCS label for the second container, cutting off access for the first container. This experiment is unnecessary to prove the mechanism and can disrupt services sharing a source path. This lesson explains the behavior conceptually rather than creating label conflicts on shared hosts.
 
-## 12. Compose: áp giới hạn bổ sung mà không tắt LSM
+## 12. Compose: Applying Extra Restrictions Without Disabling LSMs
 
-Có thể bắt đầu từ Compose service nhỏ để quan sát chính sách least privilege **kết hợp với** default seccomp/LSM của host:
+Start with a small Compose service combining least privilege **with** the host's default seccomp/LSM:
 
 ~~~yaml
 services:
@@ -656,23 +656,23 @@ services:
     pids_limit: 64
 ~~~
 
-Cấu hình này **không chỉ định custom seccomp/AppArmor/SELinux profile**. Nó để host/Engine sử dụng những mặc định đang có và bổ sung:
+This configuration **does not specify custom seccomp/AppArmor/SELinux profiles**. It keeps the host/Engine defaults and adds:
 
-- `user` non-root.
-- `cap_drop` tối thiểu.
+- Non-root `user`.
+- Minimal `cap_drop`.
 - `no-new-privileges`.
-- Root filesystem read-only.
-- Tmpfs tạm cho việc ghi.
-- PIDs limit để hạn chế tạo nhiều tasks.
+- Read-only root filesystem.
+- Ephemeral tmpfs for writes.
+- PIDs limit to cap task creation.
 
-### 12.1. Kiểm tra cấu hình Compose trước khi chạy
+### 12.1. Validate Compose Configuration Before Running
 
 ~~~bash
 docker compose config --quiet
 docker compose config
 ~~~
 
-Lệnh `config` chỉ kiểm tra mô hình đã giải quyết, không chứng minh AppArmor hay SELinux đang enforcing. Nếu cần chạy lab:
+`config` validates only the resolved model—it does not prove AppArmor or SELinux is enforcing. To run the lab:
 
 ~~~bash
 docker compose up -d security-demo
@@ -683,17 +683,17 @@ docker inspect "$(docker compose ps -q security-demo)" \
   --format 'AppArmor={{.AppArmorProfile}} ProcessLabel={{.ProcessLabel}} SecurityOpt={{json .HostConfig.SecurityOpt}}'
 ~~~
 
-Lệnh dùng Bash `$(...)`; trên PowerShell có thể lấy container ID bằng biến trước. Khi dọn:
+The command uses Bash `$(...)`; on PowerShell store the container ID in a variable first. To clean up:
 
 ~~~bash
 docker compose down
 ~~~
 
-Chỉ dùng trong project thử nghiệm, không thêm `--volumes` nếu có dữ liệu cần giữ.
+Run only inside the test project; omit `--volumes` if data must be preserved.
 
-### 12.2. Khi cần custom security_opt
+### 12.2. When Custom `security_opt` Is Needed
 
-Một file Compose có thể có:
+A Compose file might include:
 
 ~~~yaml
 services:
@@ -704,13 +704,13 @@ services:
       - "apparmor=reviewed-web-profile"
 ~~~
 
-Đây là **mẫu dành cho một host có đúng hỗ trợ và policy đã triển khai**, không phải Compose stack runnable độc lập. Trên host SELinux thường không có AppArmor profile cùng tên. Không copy nguyên ví dụ sang Docker Desktop, Windows-native containers hoặc CI runner mà chưa kiểm tra môi trường.
+This is a **template for a host with matching support and deployed policies**, not a standalone runnable Compose stack. SELinux hosts generally lack an AppArmor profile of that name. Never copy examples verbatim onto Docker Desktop, native Windows containers, or CI runners without checking the environment.
 
-Trong production, nên quản trị security profiles dưới dạng artifact có version, review, kiểm thử compatibility, rollout và rollback; thay đổi profile cũng là **một thay đổi quyền của ứng dụng**.
+In production, manage security profiles as versioned artifacts with review, compatibility testing, rollout, and rollback; changing a profile is **a change to application privileges**.
 
-### 12.3. SELinux labeling và Compose volumes
+### 12.3. SELinux Labeling and Compose Volumes
 
-Với một bind mount trên host SELinux, Compose có thể khai báo short syntax chứa suffix:
+For a bind mount on an SELinux host, Compose supports short syntax with suffixes:
 
 ~~~yaml
 services:
@@ -721,105 +721,105 @@ services:
       - "./selinux-lab-data:/data:ro,Z"
 ~~~
 
-Tuy nhiên, **đừng coi cùng một YAML được áp dụng y hệt trên mọi Compose backend hoặc Docker services**. Phải kiểm tra SELinux support, Compose/runtime version, source path, labels thực tế và cảnh báo về relabel host path. Không dùng suffix này trên directories lớn hoặc có dữ liệu thật.
+However, **do not assume the exact same YAML applies identically across every Compose backend or Docker service**. Check SELinux support, Compose/runtime version, source path, actual labels, and host relabeling warnings. Never apply this suffix to large directories or real production data.
 
-## 13. Những giới hạn và điểm giao thoa quan trọng
+## 13. Crucial Limits and Intersections
 
-### 13.1. Seccomp không thay AppArmor/SELinux
+### 13.1. Seccomp Does Not Replace AppArmor/SELinux
 
-Nếu một process được phép gọi `openat`, seccomp không tự quyết định nó được đọc mọi file. AppArmor hoặc SELinux cùng DAC có thể chặn việc mở một path/object cụ thể.
+If a process is allowed to call `openat`, seccomp does not decide whether it can read every file. AppArmor or SELinux alongside DAC can still block opening a specific path/object.
 
-Ngược lại, một AppArmor profile cho phép đọc `/app/config` không có nghĩa process được thực hiện mọi syscall đặc biệt. Seccomp và Linux capabilities vẫn có thể hạn chế.
+Conversely, an AppArmor profile permitting reads of `/app/config` does not grant the process every special syscall. Seccomp and Linux capabilities can still restrict it.
 
-### 13.2. AppArmor và SELinux không tự thay quyền file
+### 13.2. AppArmor and SELinux Do Not Override File Permissions
 
-Khi `ls -l` cho thấy file mode `0600` owner root, process chạy UID 10001 chưa chắc có quyền đọc dù SELinux label “đúng”. Khi file mode cho phép nhưng SELinux label sai, nó vẫn có thể bị chặn.
+When `ls -l` shows mode `0600` owned by root, a UID 10001 process cannot read it even if the SELinux label looks “right.” When file mode allows access yet the SELinux label mismatches, access can still be denied.
 
-**Permission = kết quả tổng hợp các ràng buộc**, không phải một bit quyền.
+**Effective permission = intersection of all constraints**, never a single permission bit.
 
-### 13.3. Linux root trong container không mặc nhiên toàn quyền host
+### 13.3. Linux Root in a Container Does Not Equal Full Host Root
 
-Docker có thể chạy process UID 0 trong container, nhưng namespaces, capability bounding set, seccomp, LSM và mounts vẫn giới hạn hành vi. Tuy vậy, chạy UID 0 không cần thiết vẫn tăng rủi ro khi ứng dụng bị khai thác.
+Docker can run a UID 0 process inside a container while namespaces, capability bounding set, seccomp, LSMs, and mounts still constrain behavior. Still, running UID 0 unnecessarily increases risk if the app is exploited.
 
-Ưu tiên **USER không phải root**, giảm capabilities và bảo vệ host socket/paths. Cũng không được coi UID 10001 tự bảo đảm an toàn nếu container được cấp bind mounts, devices hay network access quá rộng.
+Prefer a **non-root USER**, drop capabilities, and protect host sockets/paths. Conversely, do not treat UID 10001 as safe if the container receives broad bind mounts, devices, or network access.
 
-### 13.4. Privileged có thể phá nhiều lớp bảo vệ cùng lúc
+### 13.4. Privileged Can Break Multiple Defense Layers at Once
 
-`--privileged` có tác động rộng, có thể mở rộng capabilities, devices và làm giảm confinement tùy Engine/runtime. Không dùng nó chỉ để sửa:
+`--privileged` has wide impact, expanding capabilities, devices, and relaxing confinement depending on Engine/runtime. Never use it merely to fix:
 
-- Permission denied khi ghi vào bind mount.
-- App không bind được cổng hoặc sai network.
-- Một syscall không được phép.
-- SELinux AVC denial.
-- Tool debug thiếu quyền.
+- Permission denied writing to a bind mount.
+- App failing to bind a port or misconfigured network.
+- A disallowed syscall.
+- An SELinux AVC denial.
+- A debugging tool lacking rights.
 
-Thay vào đó, xác định **quyền tối thiểu cần thiết** rồi điều chỉnh một cơ chế theo policy được duyệt.
+Instead, identify the **minimal required privilege** and adjust one mechanism under approved policy.
 
-### 13.5. Kernel, distro và Docker versions đều quan trọng
+### 13.5. Kernel, Distro, and Docker Versions All Matter
 
-Một container image `alpine:3.21` không quyết định kernel security policy. Kernel và LSM chủ yếu thuộc host/VM. Cùng image chạy trên hai hosts có thể khác nhau vì:
+A container image like `alpine:3.21` does not dictate kernel security policy. Kernel and LSM belong primarily to the host/VM. Running the exact same image on two hosts can differ because of:
 
-- AppArmor enabled vs SELinux enforcing vs không có LSM tương ứng.
+- AppArmor enabled vs. SELinux enforcing vs. no active LSM.
 - Docker daemon/runtime/rootless settings.
 - Kernel version, syscall availability, seccomp profile version.
-- Host bind mounts và SELinux labels.
-- User namespaces và capabilities.
-- Chính sách tổ chức, audit và security agent.
+- Host bind mounts and SELinux labels.
+- User namespaces and capabilities.
+- Organizational policies, auditing, and security agents.
 
-Vì thế, **“works on my laptop” không chứng minh policy production là đúng hoặc quá chặt**. Cần kiểm thử trên môi trường giống production về kernel/LSM và cấu hình.
+Thus **“works on my laptop” does not prove production policy is right or overly strict**. Test on environments matching production kernel/LSM and configuration.
 
-## 14. Chẩn đoán một Permission denied đúng cách
+## 14. Diagnosing a `Permission denied` Error Properly
 
-Không có một thông báo `Permission denied` đủ để khẳng định nguyên nhân là seccomp, AppArmor hay SELinux.
+No single `Permission denied` message proves whether the blocker is seccomp, AppArmor, or SELinux.
 
 ~~~mermaid
 flowchart TD
-    START["Ứng dụng bị EPERM / EACCES"] --> OP{"Thao tác nào thất bại?"}
-    OP -->|"Syscall nhạy cảm"| SC["Kiểm tra seccomp filter,<br/>capabilities, kernel audit"]
-    OP -->|"File / socket / mount"| FS["Kiểm tra DAC, mount RO/RW,<br/>AppArmor/SELinux labels"]
+    START["App hits EPERM / EACCES"] --> OP{"Which operation failed?"}
+    OP -->|"Sensitive syscall"| SC["Check seccomp filter,<br/>capabilities, kernel audit"]
+    OP -->|"File / socket / mount"| FS["Check DAC, RO/RW mount,<br/>AppArmor/SELinux labels"]
     SC --> LOG["Audit logs + runtime config"]
     FS --> LOG
     LOG --> AA{"AppArmor DENIED?"}
-    AA -->|Có| AP["Đọc profile + path + permission"]
-    AA -->|Không| SE{"SELinux AVC denied?"}
-    SE -->|Có| SEL["Đọc source/target labels,<br/>class, permission, policy"]
-    SE -->|Không| C{"Seccomp event / errno,<br/>capabilities hoặc DAC?"}
-    C -->|Có| FIX["Chỉnh quyền/profile nhỏ nhất cần thiết"]
-    C -->|Chưa rõ| MORE["Thu thêm trace/log với quyền phù hợp"]
+    AA -->|Yes| AP["Inspect profile + path + permission"]
+    AA -->|No| SE{"SELinux AVC denied?"}
+    SE -->|Yes| SEL["Inspect source/target labels,<br/>class, permission, policy"]
+    SE -->|No| C{"Seccomp event / errno,<br/>capabilities, or DAC?"}
+    C -->|Yes| FIX["Adjust smallest needed permission/profile"]
+    C -->|Unclear| MORE["Collect more traces/logs with proper rights"]
     AP --> FIX
     SEL --> FIX
-    FIX --> TEST["Test chức năng + kiểm tra<br/>security posture còn nguyên"]
+    FIX --> TEST["Test functionality + verify<br/>security posture intact"]
 ~~~
 
-Sơ đồ là **quy trình phân loại ban đầu**, không phải thuật toán kết luận chắc chắn. Audit có thể bị giới hạn quyền, tắt, rate-limited hoặc không được thu thập đầy đủ.
+This flowchart is an **initial triage workflow**, not a deterministic algorithm. Auditing may be restricted, disabled, rate-limited, or incomplete.
 
-### 14.1. Triệu chứng và hướng điều tra
+### 14.1. Symptoms and Investigation Directions
 
-| Triệu chứng | Cơ chế có thể liên quan | Cách xác minh |
+| Symptom | Potentially Involved Mechanism | How to Verify |
 | --- | --- | --- |
-| `Operation not permitted` khi gọi syscall lạ | seccomp, capabilities, kernel policy | Xem syscall, `Seccomp` mode, audit, capability set |
-| AppArmor log `apparmor="DENIED"` | AppArmor profile | Xem profile, path, operation và requested_mask |
-| SELinux log `avc: denied` | SELinux TE/MCS | Xem scontext/tcontext/tclass/perms và label thực |
-| File mode cho phép nhưng container không đọc được bind mount | SELinux/AppArmor, mount RO, namespace | Inspect mounts, labels, policy, UID/GID |
-| File dùng `:Z` container thứ hai không đọc được | SELinux private relabel/MCS | Xem ai relabel source cuối, contexts |
-| `chmod 777` vẫn lỗi | MAC policy hoặc mount read-only | Đừng mở DAC rộng; xem audit/mount |
-| `Seccomp: 2` nhưng process vẫn gọi một syscall thành công | Profile cho phép syscall đó | Xem profile/rules và hành vi thực |
-| `Seccomp: 2`, app lỗi một syscall | Không chứng minh seccomp là nguyên nhân | Xem capabilities, LSM, errno/audit |
-| AppArmor profile rỗng ở Docker inspect | Host/runtime không áp hoặc không hỗ trợ AppArmor theo cấu hình | `docker info`, `aa-status` |
-| ProcessLabel rỗng | SELinux container labeling chưa áp hoặc không hỗ trợ | `getenforce`, daemon options, policy |
-| `:z`/`:Z` không có tác dụng | Không có SELinux, backend/driver không hỗ trợ | Kiểm tra host/runtime và cách mount |
-| App được chạy khi dùng privileged nhưng không bình thường | Một/nhiều lớp hạn chế bị nới | Thu bằng chứng và thu hẹp quyền, **không giữ privileged** |
-| Container có non-root nhưng đọc được dữ liệu nhạy cảm | Bind mount/file permissions hoặc policy cấp quá rộng | Rà lại mounts, UID/GID, secrets và access |
-| CI chạy được nhưng production bị deny | Kernel/LSM/default profile khác nhau | So `docker info`, kernel, distro, profiles |
+| `Operation not permitted` on an unusual syscall | seccomp, capabilities, kernel policy | Check syscall, `Seccomp` mode, audit, capability set |
+| AppArmor log `apparmor="DENIED"` | AppArmor profile | Inspect profile, path, operation, and `requested_mask` |
+| SELinux log `avc: denied` | SELinux TE/MCS | Inspect scontext/tcontext/tclass/perms and actual labels |
+| File mode allows access yet container cannot read bind mount | SELinux/AppArmor, RO mount, namespace | Inspect mounts, labels, policy, UID/GID |
+| Second container cannot read file mounted with `:Z` | SELinux private relabel/MCS | Check which container relabeled source last, contexts |
+| `chmod 777` still fails | MAC policy or read-only mount | Stop widening DAC; inspect audit/mounts |
+| `Seccomp: 2` yet process calls a syscall successfully | Profile allows that syscall | Inspect profile/rules and live behavior |
+| `Seccomp: 2`, app fails a syscall | Does not prove seccomp caused it | Inspect capabilities, LSM, errno/audit |
+| AppArmor profile empty in `docker inspect` | Host/runtime not applying or supporting AppArmor per config | `docker info`, `aa-status` |
+| `ProcessLabel` empty | SELinux container labeling unenabled or unsupported | `getenforce`, daemon options, policy |
+| `:z`/`:Z` has no effect | No SELinux, unsupported backend/driver | Check host/runtime and mount syntax |
+| App runs when privileged yet fails normally | One or more confinement layers relaxed | Gather evidence and narrow rights; **never keep privileged** |
+| Non-root container reads sensitive data | Broad bind mount/file permissions or policy | Re-audit mounts, UID/GID, secrets, and access |
+| Passes in CI yet denied in production | Different kernel/LSM/default profiles | Compare `docker info`, kernel, distro, profiles |
 
-### 14.2. Checklist lệnh read-only
+### 14.2. Read-Only Command Checklist
 
 ~~~bash
-# 1. Chắc chắn đang nhắm đúng Docker daemon
+# 1. Confirm targeting the right Docker daemon
 docker context show
 docker info --format '{{json .SecurityOptions}}'
 
-# 2. Kiểm tra container security settings
+# 2. Check container security settings
 docker inspect TEN_CONTAINER \
   --format 'AppArmor={{.AppArmorProfile}} ProcessLabel={{.ProcessLabel}} MountLabel={{.MountLabel}}'
 
@@ -832,175 +832,175 @@ docker inspect TEN_CONTAINER \
 docker inspect TEN_CONTAINER \
   --format 'Mounts={{json .Mounts}}'
 
-# 3. Kiểm tra tiến trình/container logs
+# 3. Check process/container logs
 docker logs --tail 100 TEN_CONTAINER
 ~~~
 
-Thay `TEN_CONTAINER` bằng tên/ID thực. `docker inspect .Mounts` có thể hiển thị **source host paths**, cần bảo vệ output nếu môi trường có dữ liệu nhạy cảm.
+Replace `TEN_CONTAINER` with a real name/ID. `docker inspect .Mounts` can expose **host source paths**; protect output in sensitive environments.
 
-Trong container có shell và procfs phù hợp:
+In containers with a compatible shell and procfs:
 
 ~~~bash
 docker exec TEN_CONTAINER \
   sh -c 'grep "^Seccomp:" /proc/self/status; grep "^NoNewPrivs:" /proc/self/status'
 ~~~
 
-Với image `scratch`/distroless không có shell, không dùng `docker exec sh` rồi kết luận bảo mật không hoạt động. Dùng app-provided diagnostics, `docker inspect`, host audit hoặc công cụ debug được cấp quyền.
+For `scratch`/distroless images lacking a shell, never run `docker exec sh` and assume security is broken. Use app-provided diagnostics, `docker inspect`, host audits, or authorized debug tools.
 
-### 14.3. Sửa sau khi xác định root cause
+### 14.3. Fix After Identifying Root Cause
 
-- **Thiếu file permissions (DAC):** đặt UID/GID, ACL hoặc ownership cho đúng source và service; không mặc định `chmod 777`.
-- **Mount read-only:** xác định ứng dụng có cần ghi hay đang ghi nhầm path; tạo riêng writable volume/tmpfs theo least privilege.
-- **AppArmor denial:** xem profile/path, điều chỉnh rule hẹp và nạp policy theo quy trình quản trị.
-- **SELinux denial:** xác nhận source/target labels và policy; với bind mount nhỏ có thể xem cách relabel hợp lệ, không relabel hệ thống.
-- **Seccomp denial:** kiểm tra syscall/version và cập nhật app hoặc profile **được duyệt**.
-- **Thiếu Linux capability:** chỉ cấp thêm capability tối thiểu khi thật sự cần và đã review.
-- **Host/platform khác:** giải quyết tương thích kernel/runtime, đừng tắt controls để “giống máy dev”.
+- **Missing file permissions (DAC):** set UID/GID, ACLs, or ownership cleanly for source and service; avoid default `chmod 777`.
+- **Read-only mount:** verify whether the app truly needs writes or is writing to the wrong path; add a dedicated writable volume/tmpfs per least privilege.
+- **AppArmor denial:** inspect profile/path, adjust a narrow rule, and load policy via admin workflow.
+- **SELinux denial:** verify source/target labels and policy; for small bind mounts use valid relabeling, never relabel system directories.
+- **Seccomp denial:** check syscall/version and update the app or an **approved** profile.
+- **Missing Linux capability:** add only the minimal required capability after review.
+- **Host/platform differences:** resolve kernel/runtime compatibility rather than disabling controls to “match dev.”
 
-Sau mỗi thay đổi, chạy lại **test chức năng** và **test security regression** để chắc chắn không mở rộng đặc quyền ngoài mục tiêu.
+After every change, re-run **functional tests** and **security regression tests** to verify privileges were not unintentionally widened.
 
-## 15. Thiết kế security baseline cho ứng dụng web container
+## 15. Designing a Security Baseline for Containerized Web Apps
 
-Một runtime baseline tốt thường kết hợp nhiều lớp:
+A strong runtime baseline typically layers multiple controls:
 
 ~~~text
-Image đã được kiểm chứng
+Verified image
        |
        v
-User không phải root + quyền file tối thiểu
+Non-root user + minimal file permissions
        |
        v
-Không privileged, drop capabilities không cần
+Not privileged, drop unneeded capabilities
        |
        v
-Default seccomp + LSM enforcement theo host
+Default seccomp + host LSM enforcement
        |
        v
-Read-only root filesystem + writable mounts hạn chế
+Read-only root filesystem + scoped writable mounts
        |
        v
-Network segmentation + chỉ publish port cần thiết
+Network segmentation + publish only needed ports
        |
        v
 Runtime secrets + TLS/auth + logging/monitoring
 ~~~
 
-### 15.1. Bắt đầu từ nhu cầu thực tế của ứng dụng
+### 15.1. Start from Actual Application Requirements
 
-Ví dụ một HTTP API chỉ cần bind TCP port `8080`, đọc config và ghi cache tạm:
+For example, an HTTP API only binding TCP port `8080`, reading configs, and writing temp caches:
 
-- Dùng UID không phải root và port không đặc quyền.
-- Không cần `CAP_SYS_ADMIN`, `CAP_NET_ADMIN` hay `--privileged`.
-- Root filesystem có thể read-only; cấp `/tmp` bằng tmpfs nếu app cần.
-- Volume/config file mount read-only khi không cần ghi.
-- Giữ default seccomp và LSM profile trên host phù hợp.
-- Chỉ publish ingress cần thiết; backend dùng DNS/network nội bộ.
-- Secrets không được `COPY` vào image hoặc in vào logs.
+- Use a non-root UID and an unprivileged port.
+- No `CAP_SYS_ADMIN`, `CAP_NET_ADMIN`, or `--privileged`.
+- Read-only root filesystem; provide `/tmp` via tmpfs if needed.
+- Mount volumes/config files read-only when writes are unnecessary.
+- Keep default seccomp and host LSM profiles where supported.
+- Publish only required ingress; backends communicate via internal DNS/networks.
+- Never `COPY` secrets into images or print them to logs.
 
-**Đây là hướng thiết kế, không phải lời cam kết mọi framework chạy được với `--cap-drop=ALL`.** Một ứng dụng có JIT, tracing, native extension, sandbox riêng hoặc filesystem needs đặc biệt có thể cần quy tắc hẹp khác. Đo thực tế trên môi trường tương đương production.
+**This is a design direction, not a promise every framework runs under `--cap-drop=ALL`.** Apps using JITs, tracing, native extensions, internal sandboxes, or special filesystem layouts may need narrower custom rules. Measure on production-equivalent environments.
 
-### 15.2. Không đồng nhất container security với image supply-chain security
+### 15.2. Do Not Equate Runtime Security with Image Supply-Chain Security
 
-Seccomp/AppArmor/SELinux kiểm soát **hành vi khi chạy**; chúng không chứng minh image không chứa mã độc, image dependency không lỗi, secret chưa lộ hoặc registry artifact đáng tin.
+Seccomp/AppArmor/SELinux govern **runtime behavior**; they do not prove an image contains no malware, dependency bugs, leaked secrets, or untrusted registry artifacts.
 
-Trong pipeline cần thêm:
+Pipelines also require:
 
-- Dockerfile/BuildKit build secrets đúng cách.
-- Image digest pinning khi cần tái lập.
-- Scan lỗ hổng, SBOM và provenance/signature theo chính sách.
-- Kiểm soát quyền push/pull của registry.
-- Không build bằng root/privileged nếu không cần.
-- Cập nhật kernel, container runtime và policy mặc định.
-- Runtime logging/audit, alerting và incident response.
+- Proper Dockerfile/BuildKit build secrets.
+- Image digest pinning for reproducibility.
+- Vulnerability scanning, SBOMs, and provenance/signatures per policy.
+- Registry push/pull access controls.
+- Avoiding root/privileged builds unless required.
+- Patching kernels, container runtimes, and default policies.
+- Runtime logging/auditing, alerting, and incident response.
 
-### 15.3. Tài nguyên, healthcheck và bảo mật liên quan với nhau
+### 15.3. Resources, Healthchecks, and Security Interconnect
 
-Một app bị CPU throttling hoặc OOM có thể timeout và bị đánh dấu unhealthy dù không có security denial. Ngược lại, app có `Permission denied` do SELinux cũng có thể fail healthcheck.
+An app experiencing CPU throttling or OOM can time out and turn unhealthy without any security denial. Conversely, `Permission denied` from SELinux can also fail healthchecks.
 
-**Không gán mọi unhealthy cho resource limit, cũng không gán mọi syscall error cho seccomp.** Thu thập logs, health, resource metrics và audit events cùng thời điểm.
+**Never attribute every unhealthy state to resource limits, nor every syscall error to seccomp.** Collect logs, health state, resource metrics, and audit events from the same timeframe.
 
-## 16. Những tình huống ra quyết định
+## 16. Decision-Making Scenarios
 
-### 16.1. Web app không ghi được file vào bind mount
+### 16.1. Web App Cannot Write to a Bind Mount
 
-**Không nên làm ngay:** tắt SELinux hoặc dùng `:Z` trên toàn bộ `/home`.
+**Avoid immediately:** disabling SELinux or running `:Z` across all of `/home`.
 
-**Cách tiếp cận:** kiểm tra `.Mounts`, read-only flag, UID/GID và mode của source. Nếu host SELinux enforcing, xem `ls -Z`, process context, AVC logs. Chỉ khi xác nhận label là nguyên nhân mới dùng cơ chế relabel/volume policy phù hợp cho **thư mục nhỏ đã được kiểm soát**, có kế hoạch phục hồi labels.
+**Approach:** check `.Mounts`, read-only flags, source UID/GID, and modes. If host SELinux is enforcing, inspect `ls -Z`, process context, and AVC logs. Only after confirming labels are the cause, apply proper relabeling/volume policy on **a small controlled directory** with a label-restoration plan.
 
-### 16.2. Một thư viện mới cần syscall bị từ chối
+### 16.2. A New Library Needs a Denied Syscall
 
-**Không nên làm ngay:** `seccomp=unconfined` cho production.
+**Avoid immediately:** deploying `seccomp=unconfined` in production.
 
-**Cách tiếp cận:** xác định syscall, platform architecture và Engine version; xem default seccomp profile, kernel change, capabilities và LSM. Ưu tiên cập nhật application/library theo phiên bản được hỗ trợ; nếu cần custom profile, mở đúng syscall/argument có chứng cứ, review và test regressions.
+**Approach:** identify the syscall, platform architecture, and Engine version; inspect default seccomp profiles, kernel changes, capabilities, and LSMs. Prefer updating the app/library to a supported version; if a custom profile is needed, allow only the proven syscall/arguments, review, and regression-test.
 
-### 16.3. AppArmor chặn đọc một file
+### 16.3. AppArmor Blocks Reading a File
 
-**Không nên làm ngay:** chạy container privileged hoặc đặt toàn bộ AppArmor ở complain mode trên host.
+**Avoid immediately:** running the container privileged or switching host AppArmor entirely to complain mode.
 
-**Cách tiếp cận:** đọc profile name, operation/path/mask trong audit logs; xác định ứng dụng có thật sự cần file không. Nếu không cần thì sửa app/path/mount. Nếu cần, chỉnh **quy tắc nhỏ nhất** của profile tùy chỉnh, không gỡ toàn bộ default confinement.
+**Approach:** check profile name, operation/path/mask in audit logs; verify whether the app truly needs the file. If not, fix the app/path/mount. If needed, add the **minimal rule** to a custom profile rather than dropping default confinement.
 
-### 16.4. Hai containers cần chia sẻ dữ liệu trên host SELinux
+### 16.4. Two Containers Need to Share Data on an SELinux Host
 
-**Không nên làm ngay:** gắn cùng thư mục qua `:Z` ở cả hai container.
+**Avoid immediately:** mounting the same directory with `:Z` in both containers.
 
-**Cách tiếp cận:** xem requirement chia sẻ/read-write, DAC, locking và SELinux labeling. Với host bind mounts, `:z` có thể phù hợp hơn private `:Z` trong một số trường hợp, nhưng vẫn **relabel host path** và phải phù hợp chính sách. Named volume hoặc storage backend chuyên dụng đôi khi là kiến trúc dễ quản lý hơn.
+**Approach:** evaluate sharing/read-write needs, DAC, locking, and SELinux labeling. For host bind mounts, `:z` may fit better than private `:Z` in some cases, yet still **relabels the host path** and must match policy. Named volumes or dedicated storage backends are often cleaner architectures.
 
-### 16.5. Lệnh debug bị từ chối nhưng app chính vẫn ổn
+### 16.5. Debugging Command Denied While Main App Works
 
-**Không nên làm ngay:** tăng quyền toàn bộ container lâu dài chỉ để chạy `strace`/mount/debugger.
+**Avoid immediately:** permanently elevating the entire container just to run `strace`/mount/debuggers.
 
-**Cách tiếp cận:** dùng cơ chế debug chuyên dụng đã được tổ chức cho phép, theo nguyên tắc least privilege, có nhật ký/audit. Quyền `CAP_SYS_PTRACE`, `SYS_ADMIN`, seccomp và LSM đều có thể ảnh hưởng đến debug; không biến ngoại lệ debug thành runtime default của app.
+**Approach:** use organization-approved dedicated debugging mechanisms following least privilege with auditing/logging. `CAP_SYS_PTRACE`, `SYS_ADMIN`, seccomp, and LSMs all affect debugging; never turn debugging exceptions into the app's runtime default.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. **seccomp giới hạn gì?** Những system calls và dạng tham số mà process có thể thực hiện.
-2. **AppArmor thuộc loại cơ chế nào?** LSM áp profile MAC đối với hành vi process, thường bao gồm path-based file access.
-3. **SELinux quyết định quyền dựa trên gì?** Security contexts/labels, object classes, permissions và policy, đặc biệt type enforcement.
-4. **Cả ba có thay thế namespace isolation không?** Không; chúng bổ sung.
-5. **`Seccomp: 2` trong `/proc/self/status` nghĩa gì?** Process đang dùng seccomp filter mode, không nói chính xác profile JSON.
-6. **`EPERM` có chứng minh seccomp chặn không?** Không; cũng có thể do capabilities, DAC, LSM hoặc kernel.
-7. **`SCMP_ACT_ERRNO` có ý nghĩa gì?** Syscall được bộ lọc từ chối và trả lỗi theo action.
-8. **Seccomp có lọc theo path string chính xác như SELinux/AppArmor không?** Không theo kiểu MAC path/label; phạm vi chủ yếu là syscall và arguments.
-9. **`docker-default` là profile AppArmor của daemon hay container?** Profile của container processes.
-10. **Docker host không hỗ trợ AppArmor thì có thể giả định `docker-default` vẫn bảo vệ?** Không.
-11. **AppArmor enforce khác complain ở đâu?** Enforce có thể chặn; complain phục vụ ghi nhận/theo dõi theo semantics policy.
-12. **AppArmor log `apparmor="DENIED"` là gì?** Bằng chứng khả dĩ của một AppArmor policy denial.
-13. **SELinux context có những phần nào?** User, role, type và level/categories.
-14. **MCS categories có thể dùng vào việc gì?** Phân biệt cô lập dữ liệu giữa container instances theo policy.
-15. **`getenforce` trả Disabled có nghĩa `:Z` tự kích hoạt SELinux không?** Không.
-16. **`:z` khác `:Z` ở đâu?** Shared vs private relabel semantics cho bind mount.
-17. **`:Z` có ảnh hưởng SELinux label trên host source không?** Có thể; nó chủ đích yêu cầu relabel file host.
-18. **Dùng `:Z` với `/home` có an toàn không?** Không; có nguy cơ làm hỏng quyền host nghiêm trọng.
-19. **Hai containers cùng dùng `:Z` trên một host path có thể gặp gì?** Container sau relabel khiến container trước không còn quyền MCS phù hợp.
-20. **`chmod 777` có đảm bảo vượt SELinux/AppArmor không?** Không.
-21. **`--read-only` có thay seccomp không?** Không; nó tác động root filesystem mount write semantics.
-22. **`--cap-drop=ALL` có tắt LSM không?** Không; giảm Linux capabilities.
-23. **`no-new-privileges` có phải seccomp profile không?** Không; đây là một bảo vệ bổ sung.
-24. **`--privileged` có nên dùng để chữa Permission denied chung chung không?** Không; nới nhiều quyền và ranh giới bảo mật.
-25. **Một container chạy UID 10001 có miễn nhiễm container escape không?** Không; còn kernel, image và nhiều quyền khác.
-26. **Một image giống nhau chạy trên hai hosts có thể bị deny khác nhau không?** Có; vì kernel, LSM, labels và policy khác.
-27. **`docker inspect .HostConfig.SecurityOpt` có luôn liệt kê profile mặc định không?** Không nhất thiết.
-28. **Nếu không có `aa-status` trên host, điều đó có chắc AppArmor không tồn tại không?** Không; cần xem kernel/daemon/policy.
-29. **Khi thấy AVC denial, phải kiểm tra những gì?** Source/target labels, class, permission, effective policy và quyền DAC.
-30. **Khi thấy seccomp syscall denial, điều chỉnh theo cách nào?** Định danh syscall, kiểm tra phiên bản/runtime và mở quy tắc hẹp đã review nếu thật sự cần.
-31. **Compose `security_opt` có tự tạo AppArmor profile tùy chỉnh không?** Không; profile phải tồn tại trên host/runtime.
-32. **Seccomp có thay thế kiểm soát secrets trong image không?** Không.
-33. **Một container healthy có nghĩa profile bảo mật đã đúng không?** Không; healthcheck thường chỉ đo một phần chức năng.
-34. **Tại sao audit logs và Docker inspect phải được đọc cùng nhau?** Inspect cho cấu hình, audit giúp thấy thao tác nào bị policy từ chối.
-35. **Nguyên tắc khi xử lý denial là gì?** Giữ default protections, xác định đúng lớp chặn và chỉ cấp quyền tối thiểu có kiểm chứng.
+1. **What does seccomp restrict?** Which system calls and argument patterns a process can invoke.
+2. **What type of mechanism is AppArmor?** An LSM enforcing MAC profiles on process behavior, commonly including path-based file access.
+3. **What does SELinux base access decisions on?** Security contexts/labels, object classes, permissions, and policies—especially type enforcement.
+4. **Do the three replace namespace isolation?** No; they complement it.
+5. **What does `Seccomp: 2` in `/proc/self/status` mean?** The process is in seccomp filter mode, without naming the exact JSON profile.
+6. **Does `EPERM` prove seccomp blocked it?** No; it can also stem from capabilities, DAC, LSMs, or the kernel.
+7. **What does `SCMP_ACT_ERRNO` mean?** The syscall is denied by the filter and returns a configured error.
+8. **Does seccomp filter exact file path strings like SELinux/AppArmor?** Not as path/label MAC; its scope is mainly syscalls and arguments.
+9. **Is `docker-default` an AppArmor profile for the daemon or containers?** For container processes.
+10. **If a Docker host lacks AppArmor support, can you assume `docker-default` still protects it?** No.
+11. **How does AppArmor enforce differ from complain?** Enforce blocks violations; complain logs/observes per policy semantics.
+12. **What is AppArmor log `apparmor="DENIED"`?** Probable evidence of an AppArmor policy denial.
+13. **What components make up an SELinux context?** User, role, type, and level/categories.
+14. **What are MCS categories used for?** Separating data isolation between container instances per policy.
+15. **If `getenforce` returns Disabled, does `:Z` activate SELinux?** No.
+16. **How does `:z` differ from `:Z`?** Shared vs. private relabeling semantics on bind mounts.
+17. **Does `:Z` affect SELinux labels on the host source?** Yes; it explicitly requests relabeling host files.
+18. **Is using `:Z` on `/home` safe?** No; it risks severely breaking host permissions.
+19. **What happens if two containers both use `:Z` on the same host path?** The second container's relabel can strip MCS access from the first.
+20. **Does `chmod 777` bypass SELinux/AppArmor?** No.
+21. **Does `--read-only` replace seccomp?** No; it governs root filesystem mount write semantics.
+22. **Does `--cap-drop=ALL` disable LSMs?** No; it drops Linux capabilities.
+23. **Is `no-new-privileges` a seccomp profile?** No; it is a separate complementary protection.
+24. **Should `--privileged` be used as a generic Permission denied fix?** No; it relaxes many privileges and boundaries.
+25. **Is a container running UID 10001 immune to container escapes?** No; kernel, image, and other privileges still matter.
+26. **Can the same image get denied differently on two hosts?** Yes; kernels, LSMs, labels, and policies differ.
+27. **Does `docker inspect .HostConfig.SecurityOpt` always list default profiles?** Not necessarily.
+28. **If `aa-status` is missing on a host, does that guarantee AppArmor doesn't exist?** No; check kernel/daemon/policies.
+29. **When seeing an AVC denial, what must you inspect?** Source/target labels, class, permission, effective policy, and DAC rights.
+30. **When seeing a seccomp syscall denial, how should you adjust?** Identify the syscall, check versions/runtime, and open a reviewed narrow rule only if truly needed.
+31. **Does Compose `security_opt` automatically create a custom AppArmor profile?** No; the profile must already exist on the host/runtime.
+32. **Does seccomp replace protecting secrets inside images?** No.
+33. **Does a healthy container mean its security profile is right?** No; healthchecks usually test only partial functionality.
+34. **Why must audit logs and Docker inspect be read together?** Inspect shows config; audit reveals which action policy denied.
+35. **What is the guiding principle when handling denials?** Keep default protections, pinpoint the blocking layer, and grant only minimal verified privileges.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
 - [Docker Docs – Seccomp security profiles](https://docs.docker.com/engine/security/seccomp/): default profile, syscall filtering, custom seccomp.
-- [Docker Docs – AppArmor security profiles](https://docs.docker.com/engine/security/apparmor/): `docker-default`, tùy chỉnh profile và kiểm tra AppArmor.
-- [Docker Docs – SELinux security for Docker](https://docs.docker.com/engine/security/selinux/): SELinux container security và daemon/policy.
-- [Docker Docs – Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): SELinux relabel `:z`/`:Z`, cảnh báo thay host labels.
-- [Docker Docs – docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `--security-opt`, capabilities, user, readonly rootfs và tmpfs.
-- [Docker Docs – Docker Engine security](https://docs.docker.com/engine/security/): capabilities, namespaces, least privilege và ranh giới bảo vệ.
-- [Docker Docs – Compose security_opt](https://docs.docker.com/reference/compose-file/services/#security_opt): giới hạn quyền tại service.
-- [Docker Docs – Compose container specification](https://docs.docker.com/reference/compose-file/container-spec/): bind options và platform limitations.
+- [Docker Docs – AppArmor security profiles](https://docs.docker.com/engine/security/apparmor/): `docker-default`, customizing profiles, and checking AppArmor.
+- [Docker Docs – SELinux security for Docker](https://docs.docker.com/engine/security/selinux/): SELinux container security and daemon/policy.
+- [Docker Docs – Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): SELinux relabel `:z`/`:Z`, warnings on changing host labels.
+- [Docker Docs – docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `--security-opt`, capabilities, user, read-only rootfs, and tmpfs.
+- [Docker Docs – Docker Engine security](https://docs.docker.com/engine/security/): capabilities, namespaces, least privilege, and protection boundaries.
+- [Docker Docs – Compose security_opt](https://docs.docker.com/reference/compose-file/services/#security_opt): service-level privilege limits.
+- [Docker Docs – Compose container specification](https://docs.docker.com/reference/compose-file/container-spec/): bind options and platform limitations.
 - [Linux kernel – Seccomp BPF](https://www.kernel.org/doc/html/latest/userspace-api/seccomp_filter.html): seccomp filter semantics.
-- [Linux kernel – AppArmor](https://docs.kernel.org/admin-guide/LSM/apparmor.html): Linux Security Module và AppArmor.
-- [SELinux Project](https://selinuxproject.org/): security contexts, policy và type enforcement.
+- [Linux kernel – AppArmor](https://docs.kernel.org/admin-guide/LSM/apparmor.html): Linux Security Module and AppArmor.
+- [SELinux Project](https://selinuxproject.org/): security contexts, policies, and type enforcement.
 
-**Mô hình ghi nhớ:** **seccomp lọc cửa vào kernel theo syscall**, **AppArmor giới hạn hành vi process theo profile, nổi bật là quy tắc path-based**, còn **SELinux dùng nhãn process/object và policy MAC** để quyết định quyền. Docker có thể cung cấp default seccomp và `docker-default` AppArmor trên host phù hợp, hoặc SELinux labeling khi daemon/host được cấu hình. **`Permission denied` không cho biết ngay lớp nào đã chặn**: hãy xác minh `docker info`, `docker inspect`, `/proc`, labels và audit logs. Không tắt seccomp/LSM, không dùng `--privileged`, không relabel `:Z` bừa bãi; chỉ sửa quy tắc nhỏ nhất và kiểm tra cả chức năng lẫn security posture.
+**Mental Model to Remember:** **seccomp filters the kernel doorway by syscall**, **AppArmor constrains process behavior by profile—notably path-based rules**, and **SELinux uses process/object labels and MAC policies** for access decisions. Docker can supply default seccomp and `docker-default` AppArmor on supported hosts, or SELinux labeling when daemon/host are configured. **`Permission denied` never immediately names the blocking layer**: verify `docker info`, `docker inspect`, `/proc`, labels, and audit logs. Do not disable seccomp/LSMs, avoid `--privileged`, avoid careless `:Z` relabeling; adjust only the smallest rule and test both functionality and security posture.

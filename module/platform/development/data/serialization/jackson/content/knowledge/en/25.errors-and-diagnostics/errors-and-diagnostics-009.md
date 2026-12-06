@@ -1,41 +1,41 @@
-# Phân biệt cấu hình sai và dữ liệu đầu vào sai
+# Distinguishing Misconfiguration from Invalid Input Data
 
-Khi Jackson không đọc được JSON thành object Java, lỗi có thể đến từ hai phía rất khác nhau: payload không đáp ứng hợp đồng dữ liệu, hoặc ứng dụng cấu hình Jackson không đúng với kiểu Java và định dạng wire đang sử dụng. Nếu phân loại nhầm, hệ thống có thể trả lỗi 400 cho một lỗi triển khai phía server, hoặc báo lỗi cấu hình trong khi client thực sự gửi dữ liệu sai.
+When Jackson cannot read JSON into a Java object, the failure can originate from two very different sides: either the payload fails to meet the data contract, or the application configured Jackson improperly for the Java types and wire format in use. Misclassifying these can lead a system to return a 400 error for a server deployment issue, or report a configuration bug when the client genuinely sent invalid data.
 
-Ví dụ, JSON thiếu dấu ngoặc là lỗi cú pháp của dữ liệu. JSON hợp lệ nhưng gửi một object vào nơi DTO yêu cầu array là lỗi không khớp hình dạng đầu vào. Ngược lại, nếu DTO dùng LocalDate nhưng ObjectMapper chưa đăng ký module hỗ trợ Java Time, payload có thể hoàn toàn hợp lệ mà ứng dụng vẫn không deserialize được. Nếu class không có creator phù hợp hoặc mapper đăng ký serializer sai, đó thường là vấn đề cấu hình hoặc mô hình Java.
+For instance, JSON missing a closing brace is a data syntax error. Valid JSON sending an object where the DTO expects an array is an input shape mismatch. Conversely, if the DTO uses `LocalDate` but `ObjectMapper` has not registered the Java Time support module, the payload may be completely valid yet the application still fails to deserialize it. If a class lacks a suitable creator or the mapper registered the wrong serializer, that is usually a configuration or Java model issue.
 
-Cách chẩn đoán đáng tin cậy là xem lỗi xuất hiện ở giai đoạn nào, exception cụ thể là gì, đường dẫn property nào bị lỗi, mapper thực tế được cấu hình ra sao và cùng payload đó có parse được thành JsonNode hay không. Không nên kết luận chỉ từ một thông báo lỗi hoặc tên exception chung.
+A reliable way to diagnose is inspecting which stage failed, the specific exception type, the failing property path, how the actual mapper is configured, and whether the same payload parses into a `JsonNode`. Do not jump to conclusions from a single error message or a generic exception name.
 
-## 1. Hai nhóm nguyên nhân cần phân biệt
+## 1. Two root-cause groups to distinguish
 
-Có thể chia nguyên nhân thành hai nhóm chính:
+Causes can be split into two main groups:
 
-**Dữ liệu đầu vào sai hoặc không phù hợp hợp đồng**
+**Invalid input data or contract violations**
 
-- JSON sai cú pháp: thiếu dấu phẩy, dấu nháy, dấu ngoặc hoặc token không hợp lệ.
-- JSON bị cắt dở khi truyền hoặc đọc file.
-- Root có hình dạng không đúng: gửi array trong khi endpoint mong object.
-- Property có kiểu không đúng: chuỗi thay vì số, object thay vì array.
-- Giá trị không thể chuyển đổi: enum không tồn tại, ngày sai định dạng, số vượt phạm vi.
-- Thiếu field bắt buộc, gửi explicit null hoặc gửi field lạ trong hợp đồng strict.
-- Dữ liệu parse được nhưng vi phạm ràng buộc nghiệp vụ.
+- Syntactically invalid JSON: missing commas, quotes, braces, or invalid tokens.
+- Truncated JSON during transmission or file reading.
+- Wrong root shape: sending an array when the endpoint expects an object.
+- Wrong property type: string instead of number, object instead of array.
+- Unconvertible value: non-existent enum, wrongly formatted date, out-of-range number.
+- Missing required fields, explicit `null`, or unrecognized fields under a strict contract.
+- Parseable data that violates business constraints.
 
-**Cấu hình Jackson hoặc mô hình Java sai**
+**Misconfigured Jackson or invalid Java model**
 
-- Thiếu module cần thiết, ví dụ module hỗ trợ kiểu ngày giờ Java.
-- DTO không có constructor, creator hoặc property visibility phù hợp.
-- Đăng ký nhầm serializer/deserializer hoặc đăng ký vào ObjectMapper không được endpoint sử dụng.
-- Naming strategy, mix-in hoặc annotation khiến tên wire không khớp dự kiến.
-- Cấu hình coercion, null, unknown property hoặc polymorphic type không phù hợp hợp đồng.
-- Phiên bản các artifact Jackson không tương thích.
-- Custom serializer/deserializer có lỗi triển khai.
-- Kiểu Java trừu tượng không có mapping hoặc subtype information phù hợp.
+- Missing required module, such as the Java Time module.
+- DTO lacking a suitable constructor, creator, or property visibility.
+- Wrong serializer/deserializer registered, or registered on an `ObjectMapper` not actually used by the endpoint.
+- Naming strategy, mix-ins, or annotations causing wire names to differ from expectations.
+- Coercion, null, unknown-property, or polymorphic-type settings mismatched with the contract.
+- Incompatible versions across Jackson artifacts.
+- Buggy custom serializer/deserializer implementation.
+- Abstract Java type or interface lacking mapping or subtype information.
 
-Ranh giới giữa hai nhóm đôi khi phụ thuộc hợp đồng. Ví dụ, field status nhận chuỗi "archived" nhưng enum Java chỉ có ACTIVE và INACTIVE: có thể client gửi giá trị không được hỗ trợ, hoặc server đang chạy DTO cũ hơn phiên bản API. Exception cho biết điểm thất bại; phiên bản schema và cấu hình mới giúp xác định bên nào cần sửa.
+The boundary between the two groups sometimes depends on the contract. For example, a `status` field receives `"archived"`, while the Java enum has only `ACTIVE` and `INACTIVE`: either the client sent an unsupported value, or the server is running an older DTO than the API version. The exception shows where failure occurred; the schema version and configuration determine which side needs fixing.
 
-## 2. Hiểu các giai đoạn xử lý JSON
+## 2. Understanding JSON processing stages
 
-Một request thường đi qua các bước:
+A request typically flows through these steps:
 
 ~~~text
 Byte / String / InputStream
@@ -59,25 +59,25 @@ Bean Validation
 Business logic
 ~~~
 
-Mỗi giai đoạn có một loại lỗi điển hình:
+Each stage has characteristic failures:
 
-| Giai đoạn | Ví dụ lỗi | Hướng điều tra |
+| Stage | Error examples | Where to investigate |
 |---|---|---|
-| Đọc nguồn | IOException, timeout, connection reset | File, socket, HTTP framing, transport |
-| Parse JSON | JsonParseException, JsonEOFException | Cú pháp, encoding, payload bị cắt |
-| Mapping | MismatchedInputException, InvalidFormatException | Kiểu token, shape, giá trị và kiểu đích |
-| Định nghĩa mapping | InvalidDefinitionException | DTO, creator, serializer, module, cấu hình |
-| Tạo object | ValueInstantiationException | Constructor/factory, exception bên trong, dữ liệu truyền vào |
-| Validation | ConstraintViolationException hoặc lỗi validation ứng dụng | Ràng buộc nghiệp vụ sau khi binding |
-| Nghiệp vụ | Exception của domain/service | Quy tắc xử lý sau khi có object |
+| Source reading | `IOException`, timeout, connection reset | Files, sockets, HTTP framing, transport |
+| JSON parsing | `JsonParseException`, `JsonEOFException` | Syntax, encoding, truncated payload |
+| Mapping | `MismatchedInputException`, `InvalidFormatException` | Token type, shape, value, and target type |
+| Mapping definition | `InvalidDefinitionException` | DTO, creator, serializer, module, configuration |
+| Object instantiation | `ValueInstantiationException` | Constructor/factory, inner exception, passed-in data |
+| Validation | `ConstraintViolationException` or application validation error | Business constraints after binding |
+| Business logic | Domain/service exceptions | Processing rules after object creation |
 
-Đây là bản đồ chẩn đoán, không phải quy tắc phân loại tuyệt đối. Một số exception có thể xuất hiện trong nhiều tình huống. Cần xem nguyên nhân gốc, vị trí lỗi và cấu hình thực tế.
+This is a diagnostic map, not an absolute classification rule. Some exceptions can occur in multiple scenarios. Inspect the root cause, error location, and actual configuration.
 
-## 3. JsonParseException: lỗi cú pháp ở tầng parser
+## 3. JsonParseException: syntax errors at the parser layer
 
-JsonParseException thuộc Jackson Core và thường cho biết parser không thể diễn giải input theo cú pháp JSON.
+`JsonParseException` belongs to Jackson Core and typically indicates the parser cannot interpret the input according to JSON syntax.
 
-Ví dụ thiếu dấu phẩy:
+Missing comma example:
 
 ~~~json
 {
@@ -86,7 +86,7 @@ Ví dụ thiếu dấu phẩy:
 }
 ~~~
 
-Ví dụ chuỗi chưa đóng:
+Unterminated string example:
 
 ~~~json
 {
@@ -94,34 +94,34 @@ Ví dụ chuỗi chưa đóng:
 }
 ~~~
 
-Ví dụ token không hợp lệ:
+Invalid token example:
 
 ~~~text
 {"active": truX}
 ~~~
 
-Những lỗi này xảy ra trước khi Jackson cần biết DTO đích là class nào. Nếu cùng một payload được parse bằng readTree() cũng thất bại, khả năng cao vấn đề nằm ở cú pháp hoặc byte nguồn.
+These errors happen before Jackson even needs to know the target DTO class. If parsing the same payload with `readTree()` also fails, the issue is very likely syntax or corrupted source bytes.
 
-Có thể bắt lỗi parse:
+Catching parse errors:
 
 ~~~java
 try {
     JsonNode root = mapper.readTree(input);
 } catch (JsonParseException exception) {
-    // JSON không hợp lệ theo cú pháp parser.
+    // JSON is invalid per parser syntax.
     log.warn("Malformed JSON", exception);
 }
 ~~~
 
-JsonEOFException là một dạng JsonParseException dành cho trường hợp nguồn kết thúc khi parser vẫn cần thêm dữ liệu để hoàn tất token hoặc cấu trúc. Nó thường gợi ý payload bị cắt, stream bị kết thúc sớm hoặc producer chưa ghi xong.
+`JsonEOFException` is a kind of `JsonParseException` for cases where the source ends while the parser still needs more data to complete a token or structure. It usually suggests a truncated payload, prematurely closed stream, or a producer that did not finish writing.
 
-Không nên biến mọi JsonParseException thành "client gửi JSON sai" mà chưa kiểm tra transport. Ví dụ, file upload có thể bị truncate do lỗi lưu trữ; HTTP connection có thể bị đóng giữa chừng. Khi đó, cần điều tra cả tầng nhận dữ liệu.
+Do not turn every `JsonParseException` into "client sent bad JSON" without checking transport. For instance, an uploaded file might be truncated by storage failure, or an HTTP connection might drop mid-transfer. In those cases, investigate the ingestion layer too.
 
-## 4. JsonMappingException: JSON parse được nhưng mapping gặp vấn đề
+## 4. JsonMappingException: JSON parses, but mapping fails
 
-Sau khi parser hiểu được cú pháp JSON, Databind phải ánh xạ token vào kiểu Java. Các lỗi trong giai đoạn này thường nằm dưới JsonMappingException.
+Once the parser understands the JSON syntax, Databind must map tokens to Java types. Errors in this stage generally fall under `JsonMappingException`.
 
-Ví dụ DTO yêu cầu quantity là int:
+For example, a DTO expects `quantity` to be an `int`:
 
 ~~~java
 public record OrderRequest(int quantity) {}
@@ -137,9 +137,9 @@ Input:
 }
 ~~~
 
-JSON hợp lệ, nhưng object không thể ánh xạ thành int. Jackson có thể ném MismatchedInputException, một nhánh của JsonMappingException.
+The JSON is valid, yet an object cannot map to `int`. Jackson may throw `MismatchedInputException`, a subclass of `JsonMappingException`.
 
-Một ví dụ khác:
+Another example:
 
 ~~~json
 {
@@ -147,50 +147,50 @@ Một ví dụ khác:
 }
 ~~~
 
-JSON vẫn hợp lệ về cú pháp, nhưng chuỗi "two" không thể chuyển thành int theo quy tắc mapping hiện tại. Đây là lỗi dữ liệu so với kiểu đích hoặc coercion policy.
+The JSON is still syntactically valid, but the string `"two"` cannot convert to `int` under current mapping rules. This is a data mismatch against the target type or coercion policy.
 
-Tuy nhiên, nếu endpoint đáng lẽ nhận một DTO khác có quantity là object, lỗi có thể do server chọn sai target type. Vì vậy, khi gặp JsonMappingException, hãy kiểm tra cả payload lẫn kiểu đích mà endpoint thực sự dùng.
+However, if the endpoint was supposed to receive a different DTO where `quantity` is an object, the fault may be the server picking the wrong target type. Therefore, when encountering `JsonMappingException`, verify both the payload and the target type actually used by the endpoint.
 
-## 5. Những exception thường gặp và cách diễn giải
+## 5. Common exceptions and how to interpret them
 
-| Exception | Thường chỉ ra | Cần kiểm tra |
+| Exception | Usually indicates | What to check |
 |---|---|---|
-| JsonParseException | Cú pháp JSON không hợp lệ | Token, dấu ngoặc, dấu nháy, encoding, EOF |
-| JsonEOFException | Nguồn kết thúc quá sớm trong cú pháp | Truncation, stream, file/message framing |
-| MismatchedInputException | Input shape/type không phù hợp kiểu đích | JSON token, DTO/reader target, coercion |
-| InvalidFormatException | Giá trị không chuyển được sang kiểu đích | Enum, date, number, format, range |
-| UnrecognizedPropertyException | Có field không được DTO nhận diện khi strict | Tên field, version DTO, naming strategy, unknown-field policy |
-| InvalidDefinitionException | Jackson không có định nghĩa mapping dùng được | Creator, serializer, abstract type, module, annotation |
-| ValueInstantiationException | Constructor/factory/creator thất bại | Cause bên trong, validation trong constructor, dữ liệu |
-| IOException | Đọc hoặc ghi nguồn gặp lỗi | File, network, permission, stream lifecycle |
+| JsonParseException | Invalid JSON syntax | Tokens, braces, quotes, encoding, EOF |
+| JsonEOFException | Source ended too early inside syntax | Truncation, stream, file/message framing |
+| MismatchedInputException | Input shape/type incompatible with target type | JSON tokens, DTO/reader target, coercion |
+| InvalidFormatException | Value cannot convert to target type | Enum, date, number, format, range |
+| UnrecognizedPropertyException | Field not recognized by DTO under strict mode | Field name, DTO version, naming strategy, unknown-field policy |
+| InvalidDefinitionException | Jackson has no usable mapping definition | Creator, serializer, abstract type, module, annotations |
+| ValueInstantiationException | Constructor/factory/creator failed | Inner cause, constructor validation, input data |
+| IOException | Error reading or writing source | Files, network, permissions, stream lifecycle |
 
-Các exception cụ thể và thông báo có thể thay đổi theo phiên bản Jackson. Đừng viết logic nghiệp vụ phụ thuộc vào một câu message cố định; hãy ưu tiên exception type, path, location và cause.
+Specific exceptions and messages can vary by Jackson version. Do not write business logic depending on a fixed message sentence; prefer exception types, paths, locations, and causes.
 
-## 6. MismatchedInputException: kiểm tra cả dữ liệu và target type
+## 6. MismatchedInputException: check both data and target type
 
-MismatchedInputException thường xuất hiện khi token hoặc cấu trúc input không phù hợp kiểu Java đích.
+`MismatchedInputException` usually appears when the input token or structure does not fit the target Java type.
 
-Ví dụ mong object:
+Example expecting an object:
 
 ~~~java
 public record CustomerRequest(String name) {}
 ~~~
 
-Nhưng client gửi:
+Yet the client sends:
 
 ~~~json
 ["Linh", "Minh"]
 ~~~
 
-Parser đọc được một array hợp lệ. Databind không thể ánh xạ array thành CustomerRequest theo cấu hình thông thường.
+The parser reads a valid array. Databind cannot map an array into `CustomerRequest` under standard configuration.
 
-Cần đặt ba câu hỏi:
+Ask three questions:
 
-1. API contract có yêu cầu object hay array?
-2. Client có gửi đúng endpoint và đúng phiên bản payload không?
-3. Endpoint có đang dùng đúng DTO hoặc generic type không?
+1. Does the API contract expect an object or an array?
+2. Did the client call the right endpoint with the right payload version?
+3. Is the endpoint using the right DTO or generic type?
 
-Ví dụ lỗi target type do generic bị mất:
+Example target type bug due to lost generics:
 
 ~~~java
 List<UserResponse> users = mapper.readValue(
@@ -199,15 +199,15 @@ List<UserResponse> users = mapper.readValue(
 );
 ~~~
 
-Nếu code thay bằng List.class, Jackson không còn thông tin kiểu UserResponse cho phần tử. Kết quả có thể là các Map hoặc kiểu dữ liệu tổng quát, rồi lỗi xuất hiện ở bước cast sau đó. Đây là lỗi khai báo kiểu đích, không phải JSON sai cú pháp.
+If code replaces this with `List.class`, Jackson loses the `UserResponse` element type information. The result can be `Map`s or generic types, causing errors later during casting. This is a target type declaration bug, not invalid JSON syntax.
 
-Một số MismatchedInputException là lỗi input rõ ràng; một số khác lộ ra cấu hình hoặc lựa chọn target type sai. Hãy xác minh contract trước khi kết luận.
+Some `MismatchedInputException` errors are clear input mistakes; others expose wrong configuration or target type selection. Verify the contract before concluding.
 
-## 7. InvalidFormatException: token đúng loại nhưng giá trị không hợp lệ
+## 7. InvalidFormatException: right token type, invalid value
 
-InvalidFormatException thường dùng khi Jackson đã đọc được một scalar nhưng không thể chuyển giá trị sang kiểu đích.
+`InvalidFormatException` is commonly used when Jackson has read a scalar but cannot convert the value to the target type.
 
-Ví dụ enum:
+Enum example:
 
 ~~~java
 public enum OrderStatus {
@@ -227,9 +227,9 @@ Input:
 }
 ~~~
 
-JSON hợp lệ và status là chuỗi, nhưng enum không có hằng ARCHIVED. Nguyên nhân có thể là client gửi giá trị ngoài contract hoặc server đang dùng enum chưa cập nhật.
+The JSON is valid and `status` is a string, but the enum has no `ARCHIVED` constant. Either the client sent a value outside the contract, or the server is running an outdated enum.
 
-Ví dụ ngày:
+Date example:
 
 ~~~java
 public record EventRequest(LocalDate eventDate) {}
@@ -243,9 +243,9 @@ Input:
 }
 ~~~
 
-Nếu format được mong đợi là ISO yyyy-MM-dd, giá trị trên không phù hợp. Nhưng nếu contract thật sự yêu cầu dd/MM/yyyy, cần cấu hình @JsonFormat hoặc JavaTime module/formatter phù hợp. Khi đó lỗi nằm ở sự không thống nhất giữa wire contract và cấu hình.
+If the expected format is ISO `yyyy-MM-dd`, this value is invalid. However, if the contract genuinely requires `dd/MM/yyyy`, configure `@JsonFormat` or an appropriate `JavaTimeModule`/formatter. In that case, the fault lies in a mismatch between the wire contract and the configuration.
 
-Ví dụ số vượt phạm vi:
+Out-of-range number example:
 
 ~~~json
 {
@@ -253,13 +253,13 @@ Ví dụ số vượt phạm vi:
 }
 ~~~
 
-Nếu kiểu đích là int, giá trị có thể vượt phạm vi. Cần xác nhận miền dữ liệu và kiểu Java trước khi điều chỉnh coercion.
+If the target type is `int`, the value overflows. Confirm the data domain and Java type before adjusting coercion.
 
-Không nên bắt InvalidFormatException rồi mặc định giá trị 0, enum mặc định hoặc ngày hiện tại. Cách đó che mất dữ liệu sai và có thể làm sai nghiệp vụ.
+Do not catch `InvalidFormatException` and default to `0`, a default enum, or today's date. That hides invalid data and can corrupt business logic.
 
-## 8. UnrecognizedPropertyException: field lạ không luôn có nghĩa client sai
+## 8. UnrecognizedPropertyException: unknown fields do not always mean the client is wrong
 
-Ví dụ DTO chỉ có id và name:
+Example DTO with only `id` and `name`:
 
 ~~~java
 public record UserRequest(long id, String name) {}
@@ -275,17 +275,17 @@ Input:
 }
 ~~~
 
-Nếu FAIL_ON_UNKNOWN_PROPERTIES đang bật, Jackson có thể ném UnrecognizedPropertyException cho nickname.
+If `FAIL_ON_UNKNOWN_PROPERTIES` is enabled, Jackson may throw `UnrecognizedPropertyException` for `nickname`.
 
-Có ít nhất ba khả năng:
+There are at least three possibilities:
 
-- Client gửi field ngoài hợp đồng.
-- Client và server đang dùng hai phiên bản schema khác nhau.
-- Server dùng DTO hoặc naming strategy không đúng với endpoint.
+- The client sent an out-of-contract field.
+- Client and server are on two different schema versions.
+- The server is using the wrong DTO or naming strategy for the endpoint.
 
-Nếu API có chủ đích cho phép producer thêm field mới, có thể bỏ qua unknown fields hoặc giữ chúng dưới dạng JsonNode/Map. Nếu hợp đồng cần strict validation, từ chối field lạ là hợp lý.
+If the API intentionally allows producers to add new fields, unknown fields can be ignored or captured as `JsonNode`/`Map`. If the contract requires strict validation, rejecting unknown fields makes sense.
 
-Cấu hình:
+Configuration:
 
 ~~~java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -293,38 +293,38 @@ ObjectMapper strictMapper = JsonMapper.builder()
     .build();
 ~~~
 
-Hoặc bỏ qua field không biết cho một kiểu:
+Or ignore unknown fields for one type:
 
 ~~~java
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record UserRequest(long id, String name) {}
 ~~~
 
-Đây là quyết định tương thích schema. Đừng tắt strict mode toàn cục chỉ để che một lỗi mismatch cụ thể mà chưa xác định chính sách API.
+This is a schema compatibility decision. Do not disable strict mode globally just to hide one specific mismatch without defining the API policy.
 
-## 9. InvalidDefinitionException: dấu hiệu mạnh của lỗi định nghĩa hoặc cấu hình
+## 9. InvalidDefinitionException: strong signal of a definition or configuration error
 
-InvalidDefinitionException thường xuất hiện khi Jackson không thể xây dựng một serializer/deserializer phù hợp cho kiểu được yêu cầu.
+`InvalidDefinitionException` usually appears when Jackson cannot build a suitable serializer/deserializer for the requested type.
 
-Một số nguyên nhân thường gặp:
+Common causes:
 
-- Kiểu Java không có cách tạo instance mà Jackson hiểu.
-- Kiểu trừu tượng hoặc interface không có subtype/default implementation phù hợp.
-- Thiếu serializer cho kiểu đặc biệt.
-- Module cần thiết chưa được đăng ký.
-- Annotation hoặc property definition mâu thuẫn.
-- Custom serializer/deserializer không được cấu hình đúng.
-- Class/module không tương thích với phiên bản Jackson đang chạy.
+- The Java type has no instantiation mechanism understood by Jackson.
+- An abstract type or interface lacks suitable subtypes or a default implementation.
+- Missing serializer for a specialized type.
+- Required module not registered.
+- Conflicting annotations or property definitions.
+- Misconfigured custom serializer/deserializer.
+- Class/module incompatible with the running Jackson version.
 
-Ví dụ kiểu Java thời gian:
+Java time type example:
 
 ~~~java
 public record EventResponse(LocalDate eventDate) {}
 ~~~
 
-Nếu ứng dụng chưa có module hỗ trợ Java Time phù hợp, serialize/deserialize LocalDate có thể thất bại với thông báo yêu cầu thêm jackson-datatype-jsr310.
+If the application lacks Java Time support, serializing/deserializing `LocalDate` may fail with a message requesting `jackson-datatype-jsr310`.
 
-Cấu hình điển hình:
+Typical configuration:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -332,15 +332,15 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Trong nhiều cấu hình framework, module có thể được tự động đăng ký nếu dependency và auto-configuration phù hợp. Hãy kiểm tra mapper thực tế thay vì tạo một mapper thử nghiệm hoàn toàn khác.
+In many framework setups, modules may be auto-registered if dependencies and auto-configuration match. Inspect the actual mapper rather than testing with a completely different test mapper.
 
-Nếu lỗi xuất hiện ngay cả khi serialize một object Java được tạo từ code với dữ liệu cố định, khả năng cao vấn đề nằm ở kiểu Java hoặc cấu hình serializer hơn là payload đầu vào.
+If the error happens even when serializing a Java object constructed in code with fixed data, the problem is very likely the Java type or serializer configuration rather than the input payload.
 
-## 10. Thiếu constructor, creator hoặc property mapping
+## 10. Missing constructors, creators, or property mappings
 
-Jackson cần một cách tạo object đích. Với POJO mutable, cách phổ biến là constructor không tham số rồi gán setter/field. Với immutable class hoặc record, Jackson cần creator phù hợp.
+Jackson needs a way to instantiate the target object. For mutable POJOs, the common way is a no-argument constructor followed by setter/field assignment. For immutable classes or records, Jackson needs a suitable creator.
 
-Ví dụ class không có creator mà Jackson có thể sử dụng:
+Example of a class without a creator Jackson can use:
 
 ~~~java
 public class ApiKey {
@@ -356,9 +356,9 @@ public class ApiKey {
 }
 ~~~
 
-Tùy phiên bản, metadata parameter name và cấu hình, Jackson có thể không biết phải bind JSON property nào vào constructor parameter.
+Depending on the version, parameter name metadata, and settings, Jackson may not know which JSON property binds to the constructor parameter.
 
-Có thể khai báo creator rõ:
+You can declare the creator explicitly:
 
 ~~~java
 public class ApiKey {
@@ -375,19 +375,19 @@ public class ApiKey {
 }
 ~~~
 
-Nếu lỗi xảy ra với mọi payload hợp lệ của kiểu này, hãy xem xét creator/property definition. Nếu chỉ một payload có field thiếu hoặc null gây lỗi, có thể đó là dữ liệu không đáp ứng yêu cầu của creator.
+If the error occurs for every valid payload of this type, inspect the creator/property definition. If only one payload with a missing or null field fails, it may be input data failing creator requirements.
 
-Các feature sau có thể làm chính sách creator strict hơn:
+These features make creator policies stricter:
 
-- FAIL_ON_MISSING_CREATOR_PROPERTIES: từ chối creator property bị thiếu.
-- FAIL_ON_NULL_CREATOR_PROPERTIES: từ chối creator property nhận null.
-- FAIL_ON_NULL_FOR_PRIMITIVES: từ chối null cho primitive.
+- `FAIL_ON_MISSING_CREATOR_PROPERTIES`: rejects missing creator properties.
+- `FAIL_ON_NULL_CREATOR_PROPERTIES`: rejects `null` for creator properties.
+- `FAIL_ON_NULL_FOR_PRIMITIVES`: rejects `null` for primitives.
 
-Bật các feature này có thể khiến payload cũ bắt đầu thất bại. Đó có thể là thay đổi chính sách có chủ đích, nhưng cần kiểm tra compatibility trước khi triển khai.
+Enabling these features can cause older payloads to start failing. That may be an intentional policy change, yet compatibility should be checked before rollout.
 
-## 11. Naming strategy và annotation có thể làm sai tên property
+## 11. Naming strategies and annotations can mismatch property names
 
-Giả sử JSON gửi:
+Suppose JSON sends:
 
 ~~~json
 {
@@ -401,9 +401,9 @@ DTO:
 public record UserRequest(long userId) {}
 ~~~
 
-Nếu mapper không dùng SNAKE_CASE và DTO không có @JsonProperty, Jackson có thể tìm property userId thay vì user_id. Khi strict unknown property được bật, lỗi có thể xuất hiện như field không nhận diện; khi không strict, giá trị có thể bị bỏ qua và userId nhận giá trị mặc định.
+If the mapper does not use `SNAKE_CASE` and the DTO has no `@JsonProperty`, Jackson may look for `userId` instead of `user_id`. When strict unknown-property checking is enabled, this appears as an unrecognized field; when non-strict, the value may be skipped and `userId` left at its default.
 
-Có thể cấu hình naming strategy:
+Configure the naming strategy:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -411,7 +411,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Hoặc khai báo wire name trực tiếp:
+Or declare the wire name directly:
 
 ~~~java
 public record UserRequest(
@@ -419,13 +419,13 @@ public record UserRequest(
 ) {}
 ~~~
 
-Nếu JSON contract đúng theo tài liệu nhưng mọi request đều báo unknown property, hãy kiểm tra mapper có đang dùng đúng naming strategy và mix-in không. Đừng yêu cầu client đổi tên field chỉ vì một mapper riêng trong test đang dùng cấu hình khác production.
+If the JSON matches documented contracts yet every request reports unknown properties, check whether the mapper uses the right naming strategy and mix-ins. Do not ask the client to rename fields just because a separate mapper in a test uses a different config from production.
 
-## 12. Coercion policy: lỗi có thể do quy tắc chuyển đổi của mapper
+## 12. Coercion policy: failures caused by mapper conversion rules
 
-Jackson có các feature quyết định có cho phép một số kiểu chuyển đổi hay không.
+Jackson has features determining whether certain conversions are permitted.
 
-Ví dụ ACCEPT_FLOAT_AS_INT điều khiển việc chuyển token floating-point sang kiểu nguyên. Nếu bật, một số giá trị có thể bị cắt phần lẻ; nếu tắt, token float có thể bị từ chối.
+For example, `ACCEPT_FLOAT_AS_INT` controls converting floating-point tokens into integer types. When enabled, some values may have fractional parts truncated; when disabled, float tokens may be rejected.
 
 ~~~java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -441,30 +441,30 @@ Input:
 }
 ~~~
 
-Nếu quantity là int, lỗi mapping trong trường hợp strict mode có thể phản ánh chính sách coercion. JSON vẫn hợp lệ về cú pháp.
+If `quantity` is an `int`, a mapping error under strict mode reflects the coercion policy. The JSON remains syntactically valid.
 
-Các policy khác có thể liên quan đến:
+Other policies may govern:
 
-- Chuỗi rỗng chuyển thành null hoặc empty value.
-- Chuỗi số được phép chuyển thành number hay không.
-- Null vào primitive.
-- Boolean hoặc number bị ép sang kiểu khác.
-- Enum nhận giá trị không khớp.
+- Empty strings converting to `null` or empty values.
+- Numeric strings converting to numbers.
+- `null` into primitives.
+- Booleans or numbers coerced into other types.
+- Enums receiving non-matching values.
 
-Khi payload trước đây chạy được nhưng bắt đầu thất bại sau khi đổi ObjectMapper feature, hãy so sánh cấu hình cũ và mới. Đó có thể là một thay đổi tương thích của mapper chứ không phải producer đột nhiên gửi JSON sai.
+When payloads that previously worked start failing after changing `ObjectMapper` features, compare the old and new configurations. It may be a mapper compatibility change rather than the producer suddenly sending malformed JSON.
 
-## 13. Module thiếu hoặc sai phiên bản
+## 13. Missing or mismatched modules
 
-Một kiểu Java có thể cần module riêng. Ví dụ phổ biến:
+A Java type may require a dedicated module. Common examples:
 
-- JavaTimeModule cho java.time.
-- ParameterNamesModule trong một số trường hợp cần suy luận tên constructor parameter.
-- Jdk8Module cho một số kiểu thuộc Java 8 như Optional.
-- Module của thư viện bên thứ ba hoặc custom module nội bộ.
+- `JavaTimeModule` for `java.time`.
+- `ParameterNamesModule` in cases needing constructor parameter name inference.
+- `Jdk8Module` for certain Java 8 types like `Optional`.
+- Third-party library modules or internal custom modules.
 
-Nếu module chưa được đăng ký, Jackson có thể không biết cách serialize/deserialize kiểu đó hoặc dùng một cách xử lý không đúng mong muốn.
+If a module is unregistered, Jackson may not know how to serialize/deserialize the type, or may fall back to unwanted handling.
 
-Cấu hình thủ công:
+Manual configuration:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -472,26 +472,26 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Hoặc đăng ký module:
+Or registering a module:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(new JavaTimeModule());
 ~~~
 
-Trong dự án có dependency management, nên giữ jackson-core, jackson-annotations, jackson-databind và các jackson-datatype module ở phiên bản tương thích. Không trộn tùy tiện nhiều version khác nhau.
+In projects with dependency management, keep `jackson-core`, `jackson-annotations`, `jackson-databind`, and `jackson-datatype` modules on compatible versions. Do not arbitrarily mix different versions.
 
-Nếu lỗi chỉ xuất hiện ở một môi trường, kiểm tra dependency tree, classpath thực tế và cách framework tạo mapper. Một unit test dùng classpath đầy đủ có thể thành công trong khi ứng dụng đóng gói thiếu module lúc chạy.
+If a failure occurs in only one environment, inspect the dependency tree, runtime classpath, and how the framework constructs the mapper. A unit test with a full classpath may pass while a packaged application lacks the module at runtime.
 
-## 14. Serialization failure thường không phải lỗi JSON đầu vào
+## 14. Serialization failures are rarely input JSON errors
 
-Cần phân biệt chiều đọc và chiều ghi.
+Distinguish the read direction from the write direction.
 
-**Deserialize** nhận JSON rồi tạo object Java. Lỗi có thể do cú pháp, dữ liệu, kiểu đích hoặc cấu hình deserializer.
+**Deserialization** takes JSON and constructs Java objects. Errors can stem from syntax, data, target type, or deserializer config.
 
-**Serialize** nhận object Java rồi ghi JSON. Không có JSON input để đổ lỗi. Lỗi thường liên quan đến kiểu Java, getter, custom serializer, module hoặc trạng thái object.
+**Serialization** takes Java objects and writes JSON. There is no JSON input to blame. Errors usually relate to Java types, getters, custom serializers, modules, or object state.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -499,24 +499,24 @@ ObjectMapper mapper = new ObjectMapper();
 String json = mapper.writeValueAsString(value);
 ~~~
 
-Nếu value chứa kiểu không có serializer phù hợp, lỗi có thể là InvalidDefinitionException. Nếu custom getter ném exception, Jackson có thể bọc lỗi mapping với cause bên trong.
+If `value` contains a type without a suitable serializer, the error may be `InvalidDefinitionException`. If a custom getter throws an exception, Jackson may wrap the mapping error with the internal cause.
 
-Với lỗi serialize, hãy kiểm tra:
+For serialization errors, inspect:
 
-- Kiểu runtime thực tế của object và nested properties.
-- Serializer được chọn cho từng kiểu.
-- Module và mix-in đã đăng ký.
-- Getter hoặc custom serializer có ném lỗi không.
-- Object graph có vòng tham chiếu không.
-- Lazy property có kích hoạt truy vấn hoặc lỗi session không.
+- Actual runtime types of the object and nested properties.
+- Serializer selected for each type.
+- Registered modules and mix-ins.
+- Whether getters or custom serializers throw exceptions.
+- Circular references in the object graph.
+- Whether lazy properties trigger queries or session errors.
 
-Không nên trả lỗi "invalid JSON request" cho một lỗi serialize phía server. Đây thường là lỗi server hoặc model/configuration cần được điều tra nội bộ.
+Do not return an "invalid JSON request" error for a server-side serialization failure. That is usually a server or model/configuration bug requiring internal investigation.
 
-## 15. ValueInstantiationException: xem cause trước khi kết luận
+## 15. ValueInstantiationException: inspect the cause before concluding
 
-ValueInstantiationException cho biết Jackson đã cố tạo giá trị nhưng constructor, factory method hoặc creator thất bại.
+`ValueInstantiationException` indicates Jackson attempted to create a value, but the constructor, factory method, or creator failed.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record Age(int value) {
@@ -536,23 +536,23 @@ Input:
 }
 ~~~
 
-Jackson có thể parse và chuyển -2 thành int, nhưng constructor từ chối vì quy tắc domain. Đây là dữ liệu không hợp lệ theo invariant của Age.
+Jackson can parse and convert `-2` into `int`, but the constructor rejects it per `Age`'s domain invariant. This is invalid data according to `Age`'s invariant.
 
-Tuy nhiên, nếu constructor luôn ném exception do một lỗi triển khai hoặc thiếu dependency, nguyên nhân lại thuộc server.
+However, if the constructor always throws due to an implementation bug or missing dependency, the fault lies on the server.
 
-Khi gặp ValueInstantiationException:
+When encountering `ValueInstantiationException`:
 
-1. Đọc original message.
-2. Xem getCause() hoặc exception chain.
-3. Xác định constructor/factory nào thất bại.
-4. Kiểm tra giá trị truyền vào có vi phạm invariant hay không.
-5. Kiểm tra lỗi có lặp lại với payload hợp lệ đã biết hay không.
+1. Read the original message.
+2. Inspect `getCause()` or the exception chain.
+3. Identify which constructor/factory failed.
+4. Check whether the passed-in value violated an invariant.
+5. Check whether the error reproduces with a known-good payload.
 
-Không nên chỉ nhìn ValueInstantiationException rồi tự động trả 400. Cause mới cho biết lỗi do dữ liệu hay code tạo object.
+Do not look solely at `ValueInstantiationException` and automatically return 400. The cause reveals whether data or object-construction code is at fault.
 
-## 16. Dùng JsonLocation và path để tìm chính xác field lỗi
+## 16. Using JsonLocation and path to pinpoint the failing field
 
-Jackson thường cung cấp vị trí parse và đường dẫn property liên quan đến lỗi mapping.
+Jackson typically provides the parse location and property path associated with mapping errors.
 
 ~~~java
 try {
@@ -574,69 +574,69 @@ try {
 }
 ~~~
 
-Path có thể chỉ ra lỗi ở:
+The path can pinpoint the error at:
 
 ~~~text
 OrderRequest["items"]->java.util.ArrayList[2]->ItemRequest["quantity"]
 ~~~
 
-Nhờ đó, có thể biết lỗi nằm ở phần tử thứ ba trong items, field quantity.
+This tells you the failure is at the third element of `items`, in the `quantity` field.
 
-Một số API hữu ích:
+Useful APIs:
 
-- JsonProcessingException.getLocation() lấy vị trí parser nếu có.
-- JsonMappingException.getPath() lấy các path reference.
-- JsonMappingException.getPathReference() tạo chuỗi mô tả đường dẫn.
-- JsonMappingException.getOriginalMessage() lấy thông báo gốc chưa thêm path.
-- Throwable.getCause() tìm exception gốc.
+- `JsonProcessingException.getLocation()` gets parser location if available.
+- `JsonMappingException.getPath()` gets path references.
+- `JsonMappingException.getPathReference()` creates a path description string.
+- `JsonMappingException.getOriginalMessage()` gets the original message without the appended path.
+- `Throwable.getCause()` finds the underlying exception.
 
-Với input từ Reader hoặc parser không giữ byte offset, byte offset có thể không hữu ích. Line/column hoặc path vẫn giúp điều tra.
+For inputs from `Reader` or parsers without byte offset tracking, byte offset may not be meaningful. Line/column or path still assists diagnosis.
 
-Không phải mọi lỗi cấu hình đều có path. InvalidDefinitionException có thể chỉ ra kiểu class hoặc property definition bị lỗi thay vì vị trí trong JSON.
+Not every configuration error has a path. `InvalidDefinitionException` may point to a broken class or property definition rather than a position in JSON.
 
-## 17. Một quy trình chẩn đoán có hệ thống
+## 17. A systematic diagnostic workflow
 
-Khi production gặp lỗi Jackson, hãy đi theo thứ tự:
+When production hits a Jackson failure, proceed in order:
 
-**Bước 1: Xác định chiều xử lý.**
+**Step 1: Determine the processing direction.**
 
-Lỗi xảy ra khi đọc JSON (readValue/treeToValue) hay ghi object (writeValueAsString/writeValue)? Nếu là serialize, loại trừ giả thuyết JSON request sai.
+Did the error happen when reading JSON (`readValue`/`treeToValue`) or writing an object (`writeValueAsString`/`writeValue`)? If serializing, rule out invalid request JSON.
 
-**Bước 2: Xác định giai đoạn.**
+**Step 2: Determine the stage.**
 
-Có parse được JSON thành JsonNode không? Nếu readTree() thất bại, xem cú pháp, encoding và transport. Nếu readTree() thành công nhưng binding thất bại, chuyển sang kiểm tra DTO và Databind.
+Can the JSON parse into a `JsonNode`? If `readTree()` fails, examine syntax, encoding, and transport. If `readTree()` succeeds yet binding fails, inspect DTOs and Databind.
 
-**Bước 3: Ghi nhận exception cụ thể.**
+**Step 3: Note the exact exception.**
 
-Phân biệt JsonParseException, JsonEOFException, MismatchedInputException, InvalidFormatException, UnrecognizedPropertyException, InvalidDefinitionException và ValueInstantiationException. Giữ nguyên cause.
+Distinguish `JsonParseException`, `JsonEOFException`, `MismatchedInputException`, `InvalidFormatException`, `UnrecognizedPropertyException`, `InvalidDefinitionException`, and `ValueInstantiationException`. Preserve the cause.
 
-**Bước 4: Đọc path và location.**
+**Step 4: Read path and location.**
 
-Xác định field, index hoặc kiểu đích tại vị trí lỗi. Đừng chỉ đọc dòng đầu của stack trace.
+Identify the field, index, or target type at the failure point. Do not read only the first line of the stack trace.
 
-**Bước 5: Xác nhận target type.**
+**Step 5: Confirm the target type.**
 
-Kiểm tra endpoint thực sự dùng DTO nào, JavaType nào, generic type có bị mất không và mapper có đọc đúng root shape không.
+Verify which DTO or `JavaType` the endpoint actually uses, whether generics were erased, and whether the mapper expects the right root shape.
 
-**Bước 6: Kiểm tra cấu hình mapper thực tế.**
+**Step 6: Inspect the actual mapper configuration.**
 
-Xem naming strategy, modules, mix-ins, annotations, visibility, creator, coercion, null policy, unknown property policy và custom handlers.
+Check naming strategies, modules, mix-ins, annotations, visibility, creators, coercion, null policies, unknown-property policies, and custom handlers.
 
-**Bước 7: Thử payload chuẩn đã biết.**
+**Step 7: Test a known-good canonical payload.**
 
-Dùng một JSON mẫu hợp lệ đã được version hóa. Nếu payload chuẩn cũng thất bại với mapper production, nghiêng về cấu hình hoặc model. Nếu payload chuẩn thành công nhưng payload lỗi thất bại, so sánh dữ liệu theo contract.
+Use a valid, versioned sample JSON. If the canonical payload also fails on the production mapper, lean toward configuration or model issues. If the canonical payload passes while the failing payload fails, compare data against the contract.
 
-**Bước 8: Phân loại lỗi cho đúng tầng.**
+**Step 8: Classify the error at the right layer.**
 
-Lỗi client có thể trả 400/422 theo API contract. Lỗi mapper/model/config phía server cần được ghi nhận như lỗi server, thường là 500, và có cảnh báo vận hành phù hợp.
+Client errors may return 400/422 per the API contract. Server-side mapper/model/config failures must be recorded as server errors, typically 500, with appropriate operational alerts.
 
-Không có một exception đơn lẻ nào thay thế toàn bộ quy trình này.
+No single exception alone replaces this workflow.
 
-## 18. So sánh cùng payload trên hai mapper
+## 18. Comparing the same payload across two mappers
 
-Một cách hữu ích để khoanh vùng là thử payload trên mapper production và một mapper tối giản đã biết rõ cấu hình. Tuy nhiên, kết quả chỉ có ý nghĩa nếu target type và dependency tương đương.
+A helpful isolation technique is testing the payload against both the production mapper and a minimal baseline mapper with known configuration. However, results are meaningful only if target types and dependencies are comparable.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectMapper productionMapper = configuredMapper;
@@ -652,19 +652,19 @@ JsonNode parsedByBaseline =
     baselineMapper.readTree(payload);
 ~~~
 
-Nếu cả hai mapper không parse được, khả năng payload sai cú pháp hoặc byte nguồn hỏng.
+If neither mapper can parse it, the payload likely has invalid syntax or corrupted source bytes.
 
-Nếu cả hai parse được nhưng chỉ mapper production binding thất bại, so sánh cấu hình custom của production: naming strategy, modules, mix-ins, coercion và strictness.
+If both parse it yet only the production mapper fails during binding, compare production's custom settings: naming strategy, modules, mix-ins, coercion, and strictness.
 
-Nếu cả hai đều thất bại ở cùng field, kiểm tra kiểu dữ liệu thực tế và contract. Tuy nhiên, baseline không phải nguồn chân lý nếu nó thiếu module hoặc policy bắt buộc. Không sửa production chỉ để làm cho payload vượt qua một mapper thử nghiệm dễ dãi hơn.
+If both fail on the same field, inspect the actual data type and contract. Still, the baseline is not the source of truth if it lacks required modules or policies. Do not weaken production solely to make a payload pass a more permissive test mapper.
 
-Một test tốt hơn là dựng mapper từ đúng factory/configuration của ứng dụng và dùng fixture JSON đã được contract xác nhận.
+A better test builds the mapper from the application's actual factory/configuration and uses contract-verified JSON fixtures.
 
-## 19. Kiểm thử cấu hình bằng payload chuẩn
+## 19. Testing configuration with canonical payloads
 
-Nên có smoke test để xác nhận mapper được cấu hình đúng trước khi xử lý request thật.
+Maintain smoke tests to verify the mapper is configured properly before handling real requests.
 
-Ví dụ:
+Example:
 
 ~~~java
 class JacksonConfigurationTest {
@@ -707,69 +707,69 @@ class JacksonConfigurationTest {
 }
 ~~~
 
-applicationObjectMapper() đại diện cho factory hoặc bean cấu hình thực tế của ứng dụng. Không nên thay bằng new ObjectMapper() nếu production có module hoặc feature riêng.
+`applicationObjectMapper()` represents the application's actual configuration factory or bean. Do not substitute `new ObjectMapper()` if production registers custom modules or features.
 
-Ngoài fixture hợp lệ, cần test payload sai theo contract:
+Alongside valid fixtures, test invalid payloads per the contract:
 
-- Sai root shape.
-- Sai token type.
-- Enum không được hỗ trợ.
-- Ngày sai format.
-- Field thiếu/null.
-- Unknown field theo chính sách.
-- Duplicate key nếu yêu cầu strict.
-- Number vượt phạm vi.
-- JSON bị cắt dở.
+- Wrong root shape.
+- Wrong token type.
+- Unsupported enum.
+- Wrong date format.
+- Missing/null fields.
+- Unknown fields per policy.
+- Duplicate keys if strictness is required.
+- Out-of-range numbers.
+- Truncated JSON.
 
-Hai nhóm test trả lời hai câu hỏi khác nhau: mapper có hoạt động đúng với dữ liệu chuẩn không, và mapper có từ chối dữ liệu không hợp lệ theo đúng policy không.
+These two test suites answer two distinct questions: does the mapper handle standard data properly, and does it reject invalid data per the chosen policy?
 
-## 20. Đừng biến lỗi cấu hình thành lỗi client
+## 20. Do not turn configuration errors into client errors
 
-Trong API server, phân loại exception ảnh hưởng trực tiếp status code và khả năng retry.
+In an API server, exception classification directly determines status codes and retry behavior.
 
-Một hướng xử lý thường gặp:
+A typical handling matrix:
 
-| Loại lỗi | Phản hồi thường cân nhắc | Hành động vận hành |
+| Error type | Response often considered | Operational action |
 |---|---|---|
-| JSON syntax sai từ client | 400 Bad Request | Ghi nhận request invalid, không retry cùng payload |
-| Field/shape/value sai contract | 400 hoặc 422 | Trả lỗi field rõ ràng |
-| JSON bị cắt do client disconnect | Có thể không gửi được response | Ghi log transport, correlation id |
-| InvalidDefinitionException do server | 500 Internal Server Error | Cảnh báo và sửa cấu hình/model |
-| Serializer/deserializer custom bị lỗi | Thường là 500 nếu lỗi code/config | Điều tra code, module và regression |
-| Lỗi I/O từ upstream | Tùy gateway/service contract | Retry có giới hạn nếu lỗi tạm thời |
-| Bean Validation thất bại | 400 hoặc 422 theo API | Trả violations đã chuẩn hóa |
+| Invalid JSON syntax from client | 400 Bad Request | Record invalid request, do not retry same payload |
+| Field/shape/value violates contract | 400 or 422 | Return clear field error |
+| Truncated JSON from client disconnect | May not be able to send response | Log transport, correlation id |
+| `InvalidDefinitionException` from server | 500 Internal Server Error | Alert and fix config/model |
+| Custom serializer/deserializer bug | Usually 500 if code/config bug | Investigate code, modules, and regressions |
+| Upstream I/O error | Depends on gateway/service contract | Bounded retry if transient |
+| Bean Validation failure | 400 or 422 per API | Return normalized violations |
 
-Không nên trả stack trace, tên class nội bộ hoặc cấu hình mapper cho client. Phản hồi công khai nên có error code, field/path và thông điệp an toàn. Log nội bộ có thể giữ exception đầy đủ cùng correlation id.
+Do not return stack traces, internal class names, or mapper configurations to clients. Public responses should include an error code, field/path, and safe message. Internal logs can keep the full exception along with the correlation id.
 
-Một số lỗi như unknown property có thể là 400 theo policy strict, nhưng nếu producer và consumer lệch version do rollout không tương thích, cần điều tra quy trình phát hành schema thay vì chỉ yêu cầu client sửa payload.
+Some errors like unknown properties may warrant 400 under strict policy, yet if producer and consumer versions drifted due to an incompatible rollout, investigate the schema release process rather than merely telling the client to change its payload.
 
-## 21. Logging an toàn khi chẩn đoán
+## 21. Safe logging during diagnostics
 
-Payload JSON có thể chứa access token, email, số điện thoại, dữ liệu tài chính hoặc thông tin cá nhân. Không nên ghi toàn bộ raw payload vào log chỉ để tìm lỗi Jackson.
+JSON payloads may hold access tokens, emails, phone numbers, financial records, or personal data. Do not dump full raw payloads into logs just to hunt down Jackson errors.
 
-Nên ghi:
+Log:
 
 - Correlation/request id.
 - Exception class.
-- JsonLocation nếu có.
-- Mapping path nếu có.
-- Kiểu đích hoặc endpoint contract.
-- Phiên bản ứng dụng và phiên bản Jackson.
-- Tên mapper/configuration profile nếu có.
-- Kích thước payload hoặc content type khi hữu ích.
+- `JsonLocation` if available.
+- Mapping path if available.
+- Target type or endpoint contract.
+- Application version and Jackson version.
+- Mapper/configuration profile name if applicable.
+- Payload size or content type when helpful.
 
-Tránh ghi:
+Avoid logging:
 
-- Toàn bộ raw request body.
-- Secret, token, password hoặc dữ liệu định danh nhạy cảm.
-- Exception message có chứa giá trị input nếu chưa được kiểm tra.
-- Stack trace vào response công khai.
+- Entire raw request bodies.
+- Secrets, tokens, passwords, or sensitive identifiers.
+- Exception messages containing input values unless vetted.
+- Stack traces in public responses.
 
-Nếu cần giữ mẫu payload để tái hiện, hãy dùng fixture đã ẩn danh hoặc dữ liệu synthetic. Nếu log giá trị cụ thể là cần thiết, chỉ ghi field không nhạy cảm và theo chính sách lưu trữ của hệ thống.
+If sample payloads must be retained for reproduction, use anonymized fixtures or synthetic data. If logging specific values is necessary, log only non-sensitive fields in compliance with data retention policies.
 
-## 22. Một ví dụ phân loại lỗi hoàn chỉnh
+## 22. A complete error classification example
 
-Giả sử endpoint nhận:
+Suppose an endpoint receives:
 
 ~~~java
 public record CreateOrderRequest(
@@ -779,7 +779,7 @@ public record CreateOrderRequest(
 ) {}
 ~~~
 
-Mapper cần hỗ trợ Java Time:
+The mapper requires Java Time support:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -789,39 +789,38 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Xét các payload:
+Examine these payloads:
 
-| Payload | Nhóm lỗi/kết quả | Diễn giải |
+| Payload | Error/result category | Interpretation |
 |---|---|---|
-| {"orderId":"O-1","quantity":2,"deliveryDate":"2026-11-12"} | Hợp lệ | Token và format phù hợp. |
-| {"orderId":"O-1","quantity":2.5,"deliveryDate":"2026-11-12"} | Mapping error | Float không được chấp nhận cho int theo policy. |
-| {"orderId":"O-1","quantity":"two","deliveryDate":"2026-11-12"} | Mapping/format error | Chuỗi không chuyển được thành int. |
-| {"orderId":"O-1","quantity":2,"deliveryDate":"12/11/2026"} | Format error | Ngày không theo format được mapper chấp nhận. |
-| {"orderId":"O-1","quantity":2,"deliveryDate":"2026-11-12","debug":true} | Unknown property error | Strict policy từ chối field debug. |
-| {"orderId":"O-1","quantity":2,"deliveryDate":"2026-11-12" | Parse/EOF error | Object chưa được đóng. |
+| `{"orderId":"O-1","quantity":2,"deliveryDate":"2026-11-12"}` | Valid | Tokens and formats match. |
+| `{"orderId":"O-1","quantity":2.5,"deliveryDate":"2026-11-12"}` | Mapping error | Float is rejected for `int` per policy. |
+| `{"orderId":"O-1","quantity":"two","deliveryDate":"2026-11-12"}` | Mapping/format error | String cannot convert to `int`. |
+| `{"orderId":"O-1","quantity":2,"deliveryDate":"12/11/2026"}` | Format error | Date does not match the format accepted by the mapper. |
+| `{"orderId":"O-1","quantity":2,"deliveryDate":"2026-11-12","debug":true}` | Unknown property error | Strict policy rejects the `debug` field. |
+| `{"orderId":"O-1","quantity":2,"deliveryDate":"2026-11-12"` | Parse/EOF error | Object is unclosed. |
 
-Nếu mọi payload đều thất bại ở deliveryDate với thông báo không hỗ trợ LocalDate, hãy kiểm tra JavaTimeModule. Nếu chỉ payload dùng format ngày khác thất bại, hãy xác định contract và cấu hình @JsonFormat/formatter. Hai tình huống có biểu hiện gần nhau nhưng cách sửa khác nhau.
+If every payload fails on `deliveryDate` with a message stating `LocalDate` is unsupported, inspect `JavaTimeModule`. If only payloads using another date format fail, verify the contract and configure `@JsonFormat`/formatter. Both situations look similar superficially yet require different fixes.
 
-## 23. Checklist điều tra nhanh
+## 23. Quick investigation checklist
 
-Khi gặp lỗi, hãy ghi nhận các câu trả lời sau:
+When facing an error, record answers to these questions:
 
-| Câu hỏi | Dấu hiệu nghiêng về dữ liệu | Dấu hiệu nghiêng về cấu hình |
+| Question | Points toward bad data | Points toward misconfiguration |
 |---|---|---|
-| readTree() có parse được không? | Không: cú pháp/transport | Có nhưng binding thất bại |
-| Payload chuẩn có chạy không? | Payload lỗi riêng lẻ thất bại | Payload chuẩn cũng thất bại |
-| Chỉ một giá trị cụ thể lỗi? | Enum, date, range, token | Có thể policy/config mismatch |
-| Mọi request của một kiểu đều lỗi? | Ít khả năng là từng payload riêng | DTO, creator, module, serializer |
-| Chỉ một môi trường lỗi? | Có thể dữ liệu môi trường khác | Dependency/classpath/config khác |
-| Lỗi xảy ra khi serialize object Java? | Không có JSON input | Model, serializer, module, object graph |
-| Path trỏ vào field nào? | Field/value cụ thể sai | Có thể tên property hoặc target mapping sai |
-| Cause là gì? | Giá trị vi phạm invariant | Constructor/custom handler có lỗi code |
+| Does `readTree()` parse it? | No: syntax/transport | Yes, but binding fails |
+| Does a canonical payload work? | Only individual bad payloads fail | Canonical payloads fail too |
+| Does only one specific value fail? | Enum, date, range, token | Possible policy/config mismatch |
+| Do all requests of one type fail? | Unlikely to be individual payloads | DTO, creator, module, serializer |
+| Does it fail in only one environment? | Environment data might differ | Dependencies/classpath/config differ |
+| Did failure happen while serializing a Java object? | No JSON input involved | Model, serializer, module, object graph |
+| Which field does the path point to? | Specific field/value is wrong | Possible wrong property name or target mapping |
+| What is the cause? | Value violated invariant | Constructor/custom handler code bug |
 
-Bảng này hỗ trợ khoanh vùng, không thay thế việc xác nhận contract. Một thay đổi mapper có thể khiến cùng payload chuyển từ hợp lệ sang không hợp lệ; một payload mới cũng có thể phơi bày một cấu hình vốn chưa được kiểm thử.
+This table helps narrow the scope, not replace verifying the contract. A mapper change can turn the same payload from valid to invalid; a new payload can also expose a previously untested configuration.
 
-## Kết luận
+## Conclusion
 
-Muốn phân biệt cấu hình Jackson sai với dữ liệu đầu vào sai, hãy xác định lỗi xảy ra ở tầng đọc nguồn, parse, databinding, tạo object hay validation. JsonParseException thường chỉ ra cú pháp; MismatchedInputException và InvalidFormatException chỉ ra vấn đề khi ánh xạ token/giá trị vào kiểu đích; InvalidDefinitionException thường hướng đến DTO, module hoặc serializer; ValueInstantiationException cần xem cause của constructor/factory. Nhưng exception type không phải bằng chứng duy nhất.
+To distinguish Jackson misconfiguration from invalid input data, determine whether the failure occurred during source reading, parsing, databinding, object creation, or validation. `JsonParseException` typically points to syntax; `MismatchedInputException` and `InvalidFormatException` point to issues mapping tokens/values to target types; `InvalidDefinitionException` typically points to DTOs, modules, or serializers; `ValueInstantiationException` requires checking the constructor/factory cause. Yet exception type is not the only piece of evidence.
 
-Hãy parse thử thành JsonNode, kiểm tra target type, path/location, cause và mapper production thực tế. Dùng payload chuẩn để smoke test cấu hình, test payload sai theo contract và giữ logging an toàn. Khi phân loại đúng, lỗi dữ liệu có thể được trả về client với thông tin field hữu ích, còn lỗi cấu hình/model phía server được chuyển đến đúng nhóm chịu trách nhiệm sửa.
-
+Try parsing to `JsonNode`, inspect the target type, path/location, cause, and actual production mapper. Use canonical payloads to smoke test configuration, test invalid payloads against the contract, and keep logging safe. With accurate classification, data errors can be returned to clients with helpful field details, while server configuration/model bugs are routed to the right team to fix.

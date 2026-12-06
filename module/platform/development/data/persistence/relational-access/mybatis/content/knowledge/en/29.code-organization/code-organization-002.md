@@ -1,25 +1,25 @@
-# Tách mô hình lưu trữ khỏi DTO giao tiếp bên ngoài
+# Separating Persistence Models from External DTOs
 
-MyBatis ánh xạ SQL về đối tượng Java, nhưng đối tượng thuận tiện để đọc một bảng chưa chắc là đối tượng phù hợp để gửi qua HTTP, message hoặc tích hợp với hệ thống khác. Nếu dùng cùng một lớp cho cả hai mục đích, thay đổi ở cơ sở dữ liệu có thể vô tình trở thành thay đổi giao diện bên ngoài; một trường nội bộ mới cũng có thể bị serializer đưa ra ngoài mà không có quyết định thiết kế rõ ràng.
+MyBatis maps SQL to Java objects, but an object that is convenient for reading a table is not necessarily suitable for sending over HTTP, messages, or integrations with other systems. If you use the same class for both purposes, a database change can inadvertently become an external interface change; a new internal field can also be exposed by a serializer without an explicit design decision.
 
-Tách mô hình lưu trữ khỏi DTO giúp mỗi phía có một hợp đồng riêng: mapper hiểu cách lưu và đọc dữ liệu, còn DTO thể hiện những gì bên ngoài được phép gửi hoặc nhận. Việc tách này không bắt buộc tạo thêm nhiều tầng cho mọi thao tác. Điều quan trọng là giữ rõ quyền sở hữu trường dữ liệu, hướng chuyển đổi và nơi áp dụng quy tắc nghiệp vụ.
+Separating persistence models from DTOs gives each side its own contract: the mapper understands how to store and read data, while DTOs represent what external callers are allowed to send or receive. This separation does not require adding multiple layers for every operation. What matters is keeping field ownership, conversion direction, and the place where business rules are applied clear.
 
-## 1. Bốn loại đối tượng dễ bị trộn lẫn
+## 1. Four kinds of objects that are easily mixed up
 
-| Loại | Trả lời câu hỏi | Ví dụ |
+| Kind | Question answered | Example |
 |---|---|---|
-| Mô hình lưu trữ | Dữ liệu của truy vấn hoặc cơ chế lưu trữ được biểu diễn thế nào trong Java? | `UserProfileRow`, `UserCredentialsRow` |
-| Mô hình nghiệp vụ | Đối tượng có trạng thái và quy tắc nghiệp vụ gì? | `UserAccount` với quy tắc khóa tài khoản |
-| DTO đầu vào | Bên ngoài được phép yêu cầu hoặc cung cấp gì? | `UpdateUserProfileRequest` |
-| DTO đầu ra | Bên ngoài được phép nhìn thấy gì? | `UserProfileResponse` |
+| Persistence model | How is the query or storage data represented in Java? | `UserProfileRow`, `UserCredentialsRow` |
+| Domain model | What state and business rules does the object hold? | `UserAccount` with account-locking rules |
+| Input DTO | What is the outside allowed to request or supply? | `UpdateUserProfileRequest` |
+| Output DTO | What is the outside allowed to see? | `UserProfileResponse` |
 
-Một ứng dụng CRUD đơn giản có thể không cần một mô hình nghiệp vụ riêng cho mọi màn hình. Tuy vậy, DTO đầu vào và đầu ra vẫn không nên mặc nhiên trở thành bản sao toàn bộ cấu trúc lưu trữ.
+A simple CRUD application may not need a separate domain model for every screen. Even so, input and output DTOs should not default to mirroring the entire persistence structure.
 
-Trong MyBatis, đối tượng kết quả cũng không bắt buộc tương ứng một-một với bảng. Một truy vấn join hoặc tổng hợp có thể trả về projection nội bộ chỉ chứa các cột cần thiết. Tên `Row` trong bài biểu thị vai trò ở ranh giới lưu trữ, không khẳng định đối tượng luôn là nguyên một hàng của một bảng.
+In MyBatis, a result object does not have to correspond one-to-one with a table either. A join or aggregation query can return an internal projection containing only the required columns. The `Row` name in this guide denotes a role at the persistence boundary, not a claim that the object always represents an entire row of a single table.
 
-## 2. Vấn đề khi một lớp làm mọi việc
+## 2. Problems when one class does everything
 
-Giả sử một lớp ban đầu có ba trường:
+Suppose a class initially has three fields:
 
 ```java
 public class User {
@@ -27,11 +27,11 @@ public class User {
     private String displayName;
     private String email;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ```
 
-Mapper trả `User`, controller cũng trả `User`, còn endpoint cập nhật nhận `User`. Sau đó hệ thống thêm:
+The mapper returns `User`, the controller also returns `User`, and the update endpoint accepts `User`. Later, the system adds:
 
 ```text
 passwordHash
@@ -40,52 +40,52 @@ statusCode
 version
 ```
 
-Các rủi ro xuất hiện ở cả hai hướng:
+Risks emerge in both directions:
 
-- **Đầu ra**: serializer có thể xuất trường mới khi có getter, dù API không định công bố nó.
-- **Đầu vào**: cơ chế binding có thể nhận trường nội bộ do client gửi nếu lớp cho phép, và mã cập nhật có thể dùng nhầm giá trị đó.
-- **Tương thích**: đổi tên cột hoặc tên property phục vụ mapper có thể đổi tên trường JSON.
-- **Ngữ nghĩa**: mã trạng thái `A` trong database bị đưa thành một hợp đồng khó hiểu cho hệ thống khác.
-- **Bảo trì**: annotation cho SQL, validation và serialization cùng dồn vào một lớp với mục tiêu khác nhau.
+- **Output**: a serializer may emit new fields when getters exist, even if the API never intended to expose them.
+- **Input**: data binding may accept internal fields sent by a client if the class permits them, and update code may mistakenly use those values.
+- **Compatibility**: renaming a column or property to suit the mapper can rename JSON fields.
+- **Semantics**: a database status code `A` becomes an obscure contract for external systems.
+- **Maintenance**: annotations for SQL, validation, and serialization accumulate on a single class with conflicting goals.
 
-Việc binder nhận một property chưa có nghĩa cơ sở dữ liệu chắc chắn bị thay đổi; còn phụ thuộc câu SQL và mã gọi mapper. Tuy nhiên, dùng DTO có danh sách trường rõ cùng SQL cập nhật tường minh làm ranh giới dễ kiểm tra hơn nhiều.
+The fact that a binder accepts a property does not guarantee the database will be modified; that still depends on the SQL statement and mapper-calling code. However, using DTOs with explicit field lists alongside explicit update SQL makes the boundary much easier to verify.
 
-## 3. Luồng dữ liệu được tách rõ
+## 3. Clearly separated data flow
 
 ```text
-Bên ngoài
+External caller
    |
    | UpdateUserProfileRequest
    v
-Controller hoặc consumer
+Controller or consumer
    |
    v
-Service: kiểm tra quyền, validation, quy tắc nghiệp vụ
+Service: authorization checks, validation, business rules
    |
-   | Tham số cập nhật được chọn rõ
+   | Explicitly selected update parameters
    v
 MyBatis mapper
    |
    v
-SQL và database
+SQL and database
    |
-   | Các cột được chọn
+   | Selected columns
    v
 UserProfileRow
    |
-   | Chuyển đổi có chủ đích
+   | Intentional conversion
    v
 UserProfileResponse
    |
    v
-Bên ngoài
+External caller
 ```
 
-DTO đầu vào không cần có cùng trường với DTO đầu ra. Mô hình lưu trữ cũng không cần chứa mọi cột của bảng. Tách kiểu dữ liệu giúp diễn đạt đúng sự bất đối xứng này.
+Input DTOs do not need the same fields as output DTOs. Persistence models do not need to include every column in a table. Separating data types accurately expresses this asymmetry.
 
-## 4. Ví dụ: thông tin hồ sơ người dùng
+## 4. Example: user profile information
 
-Giả sử bảng có các cột:
+Suppose a table has these columns:
 
 ```text
 app_user
@@ -99,7 +99,7 @@ app_user
     version
 ```
 
-API hồ sơ cần trả:
+The profile API needs to return:
 
 ```json
 {
@@ -112,18 +112,18 @@ API hồ sơ cần trả:
 }
 ```
 
-Đây là hợp đồng minh họa; định dạng thời gian và enum thực tế phải được cấu hình, kiểm thử theo serializer của ứng dụng.
+This is an illustrative contract; actual timestamp and enum formats must be configured and tested according to the application's serializer.
 
-Hai quyết định được thể hiện rõ:
+Two decisions are made explicit:
 
-- `password_hash` và `internal_note` không thuộc dữ liệu hồ sơ được truy vấn hoặc công bố.
-- `status_code`, `created_at` và `version` được chuyển thành các khái niệm giao tiếp `state`, `registeredAt` và `revision` theo một quyết định riêng.
+- `password_hash` and `internal_note` are not part of the queried or exposed profile data.
+- `status_code`, `created_at`, and `version` are translated into the external concepts `state`, `registeredAt`, and `revision` by an explicit decision.
 
-Việc trả `revision` là có chủ đích để hỗ trợ kiểm soát cập nhật đồng thời. Tách DTO không có nghĩa mọi chi tiết có nguồn gốc từ lưu trữ đều bị cấm xuất; mỗi trường cần có lý do và hợp đồng rõ ràng.
+Returning `revision` is intentional to support optimistic concurrency control. Separating DTOs does not mean every storage-derived detail is forbidden from being exposed; each field needs a clear reason and contract.
 
-## 5. Mô hình lưu trữ chỉ phục vụ truy vấn cần thiết
+## 5. Persistence model serves only the needed query
 
-Ví dụ dùng một JavaBean thông thường để mapper ánh xạ:
+Example using a standard JavaBean for MyBatis mapping:
 
 ```java
 package com.example.user.persistence;
@@ -188,11 +188,11 @@ public class UserProfileRow {
 }
 ```
 
-Ví dụ giả định schema, driver và `TypeHandler` của dự án đã xác định cách ánh xạ cột thời gian sang `Instant`. Nếu cột là thời gian không kèm múi giờ, cần có quy ước chuyển đổi rõ; đổi tên thành `registeredAt` ở DTO không tự giải quyết ngữ nghĩa thời gian.
+The example assumes the project's schema, driver, and `TypeHandler` setup already define how the timestamp column maps to `Instant`. If the column is a timestamp without a time zone, a clear conversion convention is needed; renaming the field to `registeredAt` in the DTO does not solve time semantics by itself.
 
-`UserProfileRow` không có `passwordHash` vì truy vấn hồ sơ không cần giá trị đó. Nếu luồng xác thực cần đọc thông tin xác thực, hãy dùng truy vấn và kiểu kết quả có phạm vi riêng, thay vì mở rộng mọi đối tượng đọc người dùng.
+`UserProfileRow` has no `passwordHash` because the profile query does not need that value. If an authentication flow needs to read credentials, use a query and result type scoped specifically for that purpose rather than expanding every user-reading object.
 
-## 6. Mapper ánh xạ vào kiểu lưu trữ
+## 6. Mapper maps to the persistence type
 
 Interface:
 
@@ -252,13 +252,13 @@ XML:
 </mapper>
 ```
 
-Không dùng `SELECT *` giúp tránh đọc thêm cột chỉ vì schema thay đổi. Câu `UPDATE` cũng ghi rõ danh sách cột cho phép. Dù DTO hoặc một lớp Java khác có thêm `statusCode`, mapper này không tự cập nhật trạng thái.
+Avoiding `SELECT *` prevents reading extra columns merely because the schema changes. The `UPDATE` statement also lists the allowed columns explicitly. Even if a DTO or another Java class gains `statusCode`, this mapper will not automatically update status.
 
-`resultMap` giải quyết ánh xạ cột sang property Java. Nó không phải nơi nên quyết định trường nào của JSON được công bố hoặc client có quyền thay đổi trạng thái tài khoản hay không.
+`resultMap` handles mapping columns to Java properties. It is not the place to decide which JSON fields are published or whether a client is allowed to change account status.
 
-## 7. DTO đầu ra mô tả hợp đồng giao tiếp
+## 7. Output DTO describes the communication contract
 
-Ví dụ dưới đây dùng Java 17:
+The example below uses Java 17:
 
 ```java
 package com.example.user.api;
@@ -285,11 +285,11 @@ public record UserProfileResponse(
 }
 ```
 
-DTO này không có setter và chỉ nhận dữ liệu được truyền vào constructor. `record` thuận tiện cho đối tượng dữ liệu bất biến theo các component của nó; nếu một component là collection hoặc đối tượng mutable, vẫn phải xem xét việc sao chép và thay đổi nội dung bên trong.
+This DTO has no setters and accepts only data passed into its constructor. A `record` is convenient for data objects that are immutable across their components; if a component is a collection or mutable object, you must still consider copying and mutating its contents.
 
-Nếu ứng dụng đang dùng Java cũ hơn, có thể dùng lớp thông thường với các field `final`, constructor và getter. Mục tiêu tách hợp đồng không phụ thuộc riêng vào cú pháp `record`.
+If the application uses an older Java version, you can use a regular class with `final` fields, a constructor, and getters. The goal of separating contracts does not depend on `record` syntax specifically.
 
-## 8. Chuyển đổi tường minh giữa hai mô hình
+## 8. Explicit conversion between the two models
 
 ```java
 package com.example.user.application;
@@ -326,18 +326,18 @@ public final class UserProfileAssembler {
 }
 ```
 
-Nơi chuyển đổi thể hiện những quyết định mà phép sao chép property theo tên không tự hiểu:
+The conversion step captures decisions that name-based property copying cannot figure out on its own:
 
-- `statusCode` phải được giải nghĩa thành trạng thái công khai.
-- `createdAt` được công bố dưới tên `registeredAt`.
-- `version` được đưa ra như `revision` theo hợp đồng cập nhật đồng thời.
-- Các trường không xuất hiện trong constructor không có đường tự động đi vào DTO.
+- `statusCode` must be interpreted into a public state.
+- `createdAt` is exposed under the name `registeredAt`.
+- `version` is exposed as `revision` according to the concurrency control contract.
+- Fields absent from the constructor have no automatic path into the DTO.
 
-Ví dụ từ chối một mã trạng thái chưa được biết. Một hệ thống khác có thể có trạng thái công khai `UNKNOWN`, nhưng cần định nghĩa rõ thay vì tự biến dữ liệu bất thường thành `ACTIVE`.
+The example rejects an unknown status code. Another system might define a public `UNKNOWN` state, but it must be defined explicitly rather than silently turning anomalous data into `ACTIVE`.
 
-Có thể dùng công cụ sinh mapping khi số lượng kiểu lớn. Tuy nhiên, cấu hình vẫn cần chỉ rõ field đổi tên, giá trị dẫn xuất và cách xử lý field chưa được ánh xạ. Công cụ không thay thế quyết định về quyền công bố dữ liệu.
+Mapping-generation tools can be used when the number of types is large. Even then, configuration must still specify renamed fields, derived values, and how unmapped fields are handled. Tools do not replace decisions about what data may be exposed.
 
-## 9. DTO đầu vào là danh sách thay đổi được cho phép
+## 9. Input DTO is the allowlist of permitted changes
 
 ```java
 package com.example.user.api;
@@ -350,7 +350,7 @@ public record UpdateUserProfileRequest(
 }
 ```
 
-Không có các trường sau:
+The following fields are absent:
 
 ```text
 id
@@ -360,15 +360,15 @@ statusCode
 createdAt
 ```
 
-ID đích có thể lấy từ path hoặc ngữ cảnh người dùng đã xác thực, tùy thiết kế API. Không có `id` trong body không tự bảo đảm quyền truy cập; service vẫn phải xác nhận người gọi được sửa hồ sơ nào.
+The target ID can come from the path or authenticated user context, depending on API design. Omitting `id` from the body does not automatically enforce access control; the service must still verify which profile the caller is allowed to edit.
 
-`expectedRevision` là điều kiện kiểm soát đồng thời do API chủ động hỗ trợ. Nó không trao quyền cho client ghi một giá trị version tùy ý vào database. Mapper so sánh nó với version hiện có rồi tự tăng version khi cập nhật thành công.
+`expectedRevision` is a concurrency-control condition actively supported by the API. It does not grant the client authority to write an arbitrary version number into the database. The mapper compares it with the existing version and increments the version itself when the update succeeds.
 
-Nếu người dùng cần thay đổi trạng thái tài khoản, hãy thiết kế một lệnh riêng với quyền và quy tắc riêng. Không thêm `statusCode` vào DTO cập nhật hồ sơ chỉ để dùng lại một lớp Java.
+If users need to change account status, design a separate command with its own permissions and rules. Do not add `statusCode` to the profile-update DTO just to reuse a Java class.
 
-## 10. Service giữ validation, quyền và ranh giới giao dịch
+## 10. Service owns validation, authorization, and transaction boundaries
 
-Một luồng cập nhật có thể gồm:
+An update flow might look like:
 
 ```java
 public UserProfileResponse updateProfile(
@@ -398,42 +398,42 @@ public UserProfileResponse updateProfile(
 }
 ```
 
-Đây là phần thân luồng ứng dụng; `accessPolicy`, validation và các exception là thành phần do dự án định nghĩa. Trong Spring Boot, có thể đặt luồng vào một service với transaction phù hợp và mapper gắn với cùng cơ chế quản lý transaction.
+This is the body of the application flow; `accessPolicy`, validation, and the exceptions are project-defined components. In Spring Boot, this flow can be placed in a service with an appropriate transaction and a mapper wired to the same transaction management mechanism.
 
-Những trách nhiệm cần giữ rõ:
+Responsibilities to keep clear:
 
-- **Validation đầu vào**: độ dài tên, định dạng và độ dài email, miền giá trị của revision, cùng các ràng buộc khác của API.
-- **Phân quyền**: người gọi có được sửa hồ sơ đích không.
-- **Quy tắc nghiệp vụ**: trạng thái nào cho phép thay đổi email, có cần xác minh lại hay không.
-- **Lưu trữ**: câu SQL cập nhật và điều kiện version.
-- **Chuyển lỗi**: xử lý xung đột, không tồn tại và ràng buộc database thành lỗi ứng dụng phù hợp.
+- **Input validation**: name length, email format and length, valid range for revision, and other API constraints.
+- **Authorization**: whether the caller is allowed to edit the target profile.
+- **Business rules**: which states permit changing email, whether re-verification is needed.
+- **Persistence**: the update SQL statement and version condition.
+- **Error translation**: turning conflicts, missing records, and database constraints into appropriate application errors.
 
-`changed == 0` có thể do bản ghi không tồn tại hoặc version không khớp. Ví dụ dùng một lỗi xung đột chung; ứng dụng có thể chọn phân biệt theo yêu cầu, quyền tiết lộ thông tin và cách truy vấn bổ sung.
+`changed == 0` can occur either because the record does not exist or because the version did not match. The example uses a single conflict exception; an application may choose to distinguish them depending on requirements, information-disclosure policies, and additional queries.
 
-Không coi việc có DTO là đã hoàn thành validation hoặc phân quyền. DTO chỉ làm phạm vi dữ liệu rõ hơn.
+Having a DTO does not mean validation or authorization is complete. A DTO only makes the data scope clearer.
 
-## 11. Vì sao không dùng sao chép toàn bộ property?
+## 11. Why avoid copying all properties?
 
-Các tiện ích sao chép theo tên thường làm mã ngắn hơn:
+Name-based copy utilities often make code shorter:
 
 ```java
 copyProperties(request, persistenceObject);
 ```
 
-Nhưng ở ranh giới bên ngoài, cách này dễ tạo sự phụ thuộc ngầm:
+At an external boundary, however, this easily introduces implicit coupling:
 
-- Thêm một property cùng tên vào cả hai lớp có thể làm nó được ghi mà không có quyết định rõ.
-- Không phân biệt trường client sở hữu với trường server sở hữu.
-- Khó diễn đạt chuyển mã trạng thái, chuẩn hóa dữ liệu hoặc xử lý giá trị thiếu.
-- Có thể ghi đè bằng `null` ngoài ý muốn.
+- Adding a property with the same name to both classes can cause it to be written without an explicit decision.
+- It fails to distinguish client-owned fields from server-owned fields.
+- It makes status-code translation, data normalization, or missing-value handling harder to express.
+- It can overwrite fields with `null` unintentionally.
 
-Chuyển đổi tường minh hoặc mapping được cấu hình chặt giúp một thay đổi field trở thành thay đổi mã có thể review. Với chiều cập nhật, câu SQL có danh sách cột rõ vẫn là lớp kiểm soát cần thiết.
+Explicit conversion or strictly configured mapping turns a field change into a reviewable code change. On the update path, SQL with an explicit column list remains an essential layer of control.
 
-Tránh nhận một DTO rồi chuyển thành “đối tượng đầy đủ” có nhiều field chưa được gán, sau đó gọi một câu update ghi mọi cột. Các field thiếu có thể làm mất dữ liệu đang có trong database.
+Avoid accepting a DTO, converting it into a "full object" with many unset fields, and then calling an update statement that writes every column. Missing fields can wipe out existing data in the database.
 
-## 12. Tách kiểu không tự giải quyết cập nhật từng phần
+## 12. Separating types does not automatically solve partial updates
 
-Giả sử endpoint PATCH nhận:
+Suppose a PATCH endpoint receives:
 
 ```json
 {
@@ -441,23 +441,23 @@ Giả sử endpoint PATCH nhận:
 }
 ```
 
-Cần phân biệt ba trạng thái với một field có thể xóa:
+You need to distinguish three states for a clearable field:
 
-1. Field không xuất hiện: giữ nguyên.
-2. Field xuất hiện với giá trị: cập nhật.
-3. Field xuất hiện với `null`: xóa hoặc từ chối theo hợp đồng.
+1. Field omitted: keep existing value.
+2. Field present with a value: update.
+3. Field present with `null`: clear or reject according to the contract.
 
-Một DTO Java chỉ dùng `String email` có thể không giữ được sự khác nhau giữa “không gửi” và “gửi null”, tùy cách binding. Không tự lấy `null` làm quy tắc “bỏ qua” cho mọi endpoint.
+A Java DTO using only `String email` may not preserve the difference between "omitted" and "sent null," depending on how binding works. Do not automatically treat `null` as "ignore" for every endpoint.
 
-Có thể thiết kế DTO với cơ chế thể hiện presence, dùng định dạng patch thích hợp hoặc tách lệnh theo hành động. Sau đó mapper mới tạo SQL tương ứng. SQL động cần bảo đảm vẫn có cột cập nhật hợp lệ và không cho phép client chọn tên cột tùy ý.
+You can design DTOs with presence tracking, use a suitable patch format, or split commands by action. Only then should the mapper generate the corresponding SQL. Dynamic SQL must ensure only valid columns can be updated and never allow clients to choose arbitrary column names.
 
-Bài toán này thuộc hợp đồng cập nhật, không phải một tác dụng tự động của việc đổi tên lớp thành `Request`.
+This problem belongs to the update contract, not an automatic side effect of renaming a class to `Request`.
 
-## 13. Có thể ánh xạ SQL trực tiếp vào DTO đọc không?
+## 13. Can SQL map directly to a read DTO?
 
-Có, nhưng cần hiểu mức độ gắn kết mà bạn chấp nhận.
+Yes, as long as you understand the degree of coupling you are accepting.
 
-Ví dụ một màn hình báo cáo chỉ đọc có thể có projection:
+For instance, a read-only reporting screen might have a projection:
 
 ```text
 CustomerSalesView
@@ -467,20 +467,20 @@ CustomerSalesView
     totalAmount
 ```
 
-MyBatis có thể ánh xạ trực tiếp truy vấn tổng hợp vào một kiểu phục vụ ca sử dụng đó. Không bắt buộc tạo một đối tượng trung gian có các field giống hệt chỉ để sao chép.
+MyBatis can map an aggregation query directly into a type dedicated to that use case. You do not have to create an intermediate object with identical fields just to copy them over.
 
-Điều cần phân biệt là:
+What must be distinguished is:
 
-- **Projection đọc nội bộ**: kiểu được thiết kế theo một truy vấn hoặc ca sử dụng.
-- **DTO công khai**: kiểu có hợp đồng với client, message consumer hoặc đối tác.
+- **Internal read projection**: a type designed around a specific query or use case.
+- **Public DTO**: a type carrying a contract with clients, message consumers, or partners.
 
-Cho hai vai trò dùng cùng một kiểu là một quyết định kiến trúc, không phải điều cấm tuyệt đối. Nó dễ chấp nhận hơn với màn hình nội bộ nhỏ, phạm vi thay đổi chung và không có dữ liệu nhạy cảm. Khi có API công khai, nhiều consumer hoặc lịch thay đổi khác nhau, tách riêng thường giúp kiểm soát tốt hơn.
+Letting two roles share a single type is an architectural decision, not an absolute prohibition. It is easier to accept for small internal screens with a shared change cadence and no sensitive data. With public APIs, multiple consumers, or differing change schedules, separating them usually gives better control.
 
-Nếu ánh xạ vào constructor hoặc record, cần cấu hình constructor mapping hoặc cơ chế hỗ trợ thích hợp trong MyBatis của dự án. Đổi `resultType` sang một DTO bất biến không tự bảo đảm mọi constructor được nhận diện đúng.
+If mapping into a constructor or record, configure constructor mapping or the appropriate support mechanism in your project's MyBatis setup. Switching `resultType` to an immutable DTO does not guarantee every constructor will be resolved properly on its own.
 
-## 14. Quy tắc phụ thuộc giữa package
+## 14. Package dependency rules
 
-Một cách tổ chức theo tính năng:
+One feature-based organization:
 
 ```text
 com.example.user
@@ -497,63 +497,63 @@ com.example.user
         UserProfileRow
 ```
 
-Với cấu trúc này:
+With this structure:
 
-- `persistence` không cần import DTO HTTP chỉ để mapper hoạt động.
-- `api` không trả trực tiếp `UserProfileRow`.
-- `application` điều phối và thực hiện chuyển đổi giữa hai phía.
+- `persistence` does not need to import HTTP DTOs just for the mapper to function.
+- `api` does not directly return `UserProfileRow`.
+- `application` orchestrates and performs conversion between the two sides.
 
-Một dự án áp dụng kiến trúc khác có thể đặt interface repository ở tầng ứng dụng hoặc miền nghiệp vụ rồi để adapter MyBatis triển khai. Đó là bước tách phụ thuộc sâu hơn, không phải điều kiện bắt buộc để tách DTO khỏi kiểu lưu trữ.
+Projects using another architecture may place a repository interface in the application or domain layer and have a MyBatis adapter implement it. That is a deeper dependency-separation step, not a prerequisite for separating DTOs from persistence types.
 
-Tổ chức package chỉ giúp nhìn thấy ý định. Nếu controller vẫn trả một object lưu trữ nằm trong package khác, ranh giới chưa được giữ.
+Package layout only reveals intent. If the controller still returns a persistence object located in another package, the boundary is not being upheld.
 
-## 15. Chú ý collection, lazy loading và cache
+## 15. Watch out for collections, lazy loading, and caching
 
-Không nên để serializer tự duyệt một đồ thị đối tượng lưu trữ không giới hạn. Việc truy cập các association hoặc collection có thể:
+Do not let a serializer traverse an unbounded persistence object graph on its own. Accessing associations or collections can:
 
-- Kích hoạt thêm truy vấn nếu cấu hình lazy loading áp dụng.
-- Tạo N+1 query mà luồng service không thể hiện rõ.
-- Đụng tới vòng tham chiếu giữa các đối tượng.
-- Phụ thuộc vào session hoặc trạng thái tải dữ liệu.
-- Xuất nhiều dữ liệu hơn endpoint cần.
+- Trigger additional queries if lazy loading is configured.
+- Cause N+1 queries that are not obvious in the service flow.
+- Hit circular references between objects.
+- Depend on session state or data-loading state.
+- Expose more data than the endpoint needs.
 
-DTO nên thể hiện rõ độ sâu dữ liệu được trả. Service chủ động tải dữ liệu cần thiết rồi tạo DTO trong ranh giới thích hợp.
+DTOs should explicitly define the depth of returned data. The service actively loads the necessary data and constructs the DTO within the appropriate boundary.
 
-Cũng tránh sửa trực tiếp một object kết quả mapper để “xóa tạm” các field trước khi trả ra ngoài. Trong một số đường cache hoặc trong cùng session, object kết quả có thể được tái sử dụng. Chuyển sang một DTO riêng rõ ràng hơn việc đặt `passwordHash = null` trên object lưu trữ rồi hy vọng không có tác động khác.
+Also avoid mutating a mapper result object directly to "temporarily clear" fields before returning it. In certain caching paths or within the same session, the result object might be reused. Converting to a dedicated DTO is clearer than setting `passwordHash = null` on a persistence object and hoping there are no side effects.
 
-Nếu DTO chứa danh sách, cân nhắc sao chép để tránh thay đổi ngoài ý muốn. Danh sách bất biến bề ngoài chưa làm các phần tử mutable bên trong trở thành bất biến.
+If a DTO contains a list, consider copying it to prevent unintended mutation. An externally unmodifiable list does not automatically make mutable elements inside it immutable.
 
-## 16. Kiểm thử những ranh giới có ý nghĩa
+## 16. Testing meaningful boundaries
 
-### 16.1. Kiểm thử ánh xạ MyBatis
+### 16.1. Testing MyBatis mapping
 
-Dùng database kiểm thử để xác nhận:
+Use a test database to verify:
 
-- Alias và `resultMap` điền đúng property.
-- Kiểu thời gian và mã trạng thái được đọc đúng theo quy ước.
-- Truy vấn hồ sơ không đọc những cột bí mật không cần thiết.
-- Cập nhật chỉ thay đổi tên, email và version.
-- Version không khớp không ghi đè dữ liệu.
+- Aliases and `resultMap` populate properties accurately.
+- Timestamp types and status codes are read according to conventions.
+- The profile query does not read unnecessary secret columns.
+- Updates modify only name, email, and version.
+- Mismatched versions do not overwrite data.
 
-Cách kiểm tra cập nhật quan trọng hơn việc chỉ assert đối tượng Java có setter nào. Gửi thêm một field lạ không được phép không được dẫn tới thay đổi cột nội bộ.
+Checking how updates behave matters more than asserting which setters a Java object has. Sending an unexpected extra field must not lead to changing internal columns.
 
-### 16.2. Kiểm thử chuyển đổi
+### 16.2. Testing conversion
 
-Các trường hợp đáng kiểm tra:
+Cases worth testing:
 
-| Đầu vào lưu trữ | Kỳ vọng DTO |
+| Persistence input | Expected DTO |
 |---|---|
 | `statusCode = "A"` | `state = ACTIVE` |
 | `statusCode = "D"` | `state = DISABLED` |
-| Mã trạng thái không được hỗ trợ | Hành vi lỗi hoặc fallback đúng hợp đồng |
-| `createdAt` hợp lệ | `registeredAt` giữ đúng thời điểm |
+| Unsupported status code | Error behavior or fallback per contract |
+| Valid `createdAt` | `registeredAt` preserves exact instant |
 | `version = 7` | `revision = 7` |
 
-Không cần kiểm thử từng getter và setter đơn giản. Tập trung vào đổi tên, chuyển ngữ nghĩa, trường bị loại bỏ và lỗi dữ liệu.
+You do not need to test every simple getter and setter. Focus on renames, semantic translations, omitted fields, and data errors.
 
-### 16.3. Kiểm thử hợp đồng đầu ra
+### 16.3. Testing the output contract
 
-Nếu ứng dụng dùng Jackson, có thể serialize bằng chính `ObjectMapper` đã cấu hình cho ứng dụng rồi xác nhận tập field. Đoạn kiểm tra minh họa:
+If the application uses Jackson, you can serialize using the application's configured `ObjectMapper` and verify the exact field set. Illustrative test snippet:
 
 ```java
 String json = objectMapper.writeValueAsString(response);
@@ -575,36 +575,36 @@ assertEquals(
 );
 ```
 
-Các kiểu trong đoạn này là `JsonNode` của Jackson, `Set` và `HashSet` của `java.util`; `assertEquals` thuộc framework kiểm thử đang dùng. Dùng serializer của ứng dụng giúp kiểm tra luôn quy tắc naming, thời gian và enum thực tế.
+The types in this snippet are Jackson's `JsonNode` and `java.util`'s `Set` and `HashSet`; `assertEquals` comes from the testing framework in use. Using the application's serializer also tests actual naming, timestamp, and enum rules.
 
-Kiểm tra tập field chính xác phát hiện cả việc vô tình thêm trường mới. Với request, cần xác định chính sách field không biết là từ chối hay bỏ qua, rồi kiểm tra rằng chúng không thể làm thay đổi các cột ngoài danh sách cho phép.
+Checking the exact field set catches accidental additions of new fields. For requests, establish the policy for unknown fields (reject or ignore) and verify they cannot alter columns outside the allowed list.
 
-## 17. Chuyển đổi một hệ thống đang dùng chung lớp
+## 17. Migrating a system currently sharing classes
 
-Có thể thực hiện theo từng endpoint:
+This can be done endpoint by endpoint:
 
-1. Ghi lại hợp đồng request và response hiện tại.
-2. Tạo DTO đầu ra chỉ chứa các field đã quyết định công bố.
-3. Thêm mapping tường minh và kiểm thử serialization.
-4. Đổi controller hoặc consumer sang trả DTO mới.
-5. Tạo DTO đầu vào theo đúng các thao tác được cho phép.
-6. Thu hẹp câu SQL cập nhật và kiểm thử các cột không được thay đổi.
-7. Giữ kiểu lưu trữ ở phía mapper, rồi xử lý tiếp endpoint khác.
+1. Document the current request and response contracts.
+2. Create an output DTO containing only the fields intentionally published.
+3. Add explicit mapping and serialization tests.
+4. Switch the controller or consumer to return the new DTO.
+5. Create an input DTO matching only the permitted operations.
+6. Narrow the update SQL and test that disallowed columns remain untouched.
+7. Keep the persistence type on the mapper side, then move on to the next endpoint.
 
-Không đổi đồng thời tên field API chỉ vì đang tách lớp. Việc chuyển cấu trúc mã và việc thay đổi hợp đồng bên ngoài có thể được kiểm soát riêng. Nếu cần thay đổi hợp đồng, phải có cách chuyển tiếp phù hợp với consumer đang sử dụng.
+Do not rename API fields at the same time solely because you are splitting classes. Code-structure refactoring and external-contract changes can be managed independently. If the contract must change, provide an appropriate transition plan for existing consumers.
 
-Một đợt migration schema sau đó có thể đổi tên cột hoặc cách mã hóa trạng thái mà không làm client đổi theo, miễn mapper và phần chuyển đổi tiếp tục tạo đúng DTO đã cam kết.
+A subsequent schema migration can rename columns or change status encodings without forcing clients to change, as long as the mapper and conversion layer continue producing the committed DTOs.
 
-## 18. Những quy tắc thực hành
+## 18. Practical guidelines
 
-| Tình huống | Cách tổ chức phù hợp |
+| Situation | Appropriate organization |
 |---|---|
-| Endpoint chỉ đọc vài cột hồ sơ | Projection lưu trữ nhỏ và DTO đầu ra rõ |
-| Luồng xác thực cần mật khẩu băm | Truy vấn và kiểu kết quả riêng, không dùng lại response hồ sơ |
-| Client cập nhật vài trường | Request riêng và SQL cập nhật danh sách cột cho phép |
-| Nhiều quy tắc thay đổi trạng thái | Lệnh và mô hình nghiệp vụ phù hợp, không chỉ copy field |
-| Báo cáo nội bộ đơn giản | Có thể dùng projection trực tiếp sau khi chấp nhận mức gắn kết |
-| API công khai có nhiều consumer | Ưu tiên hợp đồng DTO riêng và kiểm thử serialization |
-| Cần che field trước khi trả | Tạo DTO riêng thay vì sửa object lưu trữ đang có |
+| Endpoint reads only a few profile columns | Small persistence projection and explicit output DTO |
+| Authentication flow needs password hash | Separate query and result type; do not reuse profile response |
+| Client updates a few fields | Dedicated request and update SQL with explicit column allowlist |
+| Rich status-transition rules | Dedicated commands and domain model, not just field copying |
+| Simple internal report | Direct projection acceptable after weighing coupling |
+| Public API with multiple consumers | Prefer dedicated DTO contracts and serialization tests |
+| Need to hide fields before returning | Create a separate DTO instead of mutating existing persistence objects |
 
-Mô hình lưu trữ phục vụ việc truy vấn và ghi dữ liệu; DTO phục vụ một hợp đồng giao tiếp. Giữ rõ hai vai trò giúp MyBatis tiếp tục ánh xạ SQL một cách trực tiếp, đồng thời cho phép ứng dụng kiểm soát chính xác dữ liệu đi qua ranh giới bên ngoài.
+The persistence model serves querying and writing data; the DTO serves a communication contract. Keeping these two roles distinct lets MyBatis continue mapping SQL directly while giving the application precise control over data crossing external boundaries.

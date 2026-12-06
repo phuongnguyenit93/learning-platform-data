@@ -1,24 +1,24 @@
-# Sử dụng count, for_each và depends_on khi gọi module
+# Using count, for_each, and depends_on When Calling Modules
 
-Terraform module có thể được gọi một lần hoặc tạo thành nhiều instance theo điều kiện và dữ liệu đầu vào. `count` tạo các instance được đánh số; `for_each` tạo instance theo khóa ổn định từ map hoặc set(string). Khi các module có quan hệ phụ thuộc mà Terraform không thể suy ra từ những tham chiếu đầu vào, `depends_on` cho phép khai báo thứ tự thực hiện rõ ràng.
+A Terraform module can be called once or instantiated multiple times based on conditions and input data. `count` creates numbered instances; `for_each` creates instances keyed by stable identifiers from a `map` or `set(string)`. When modules have dependency relationships that Terraform cannot infer from input references, `depends_on` lets you declare an explicit execution order.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, thiết kế module nâng cao cần giữ identity của từng instance ổn định và thể hiện đúng dependency graph. Bài học này trình bày cách dùng `count`, `for_each` và `depends_on` trong module block, cách truy cập output, giới hạn plan-time và cách chuyển đổi địa chỉ state khi thay đổi chiến lược tạo instance.
+In module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, advanced module design requires keeping each instance's identity stable and accurately expressing the dependency graph. This lesson covers using `count`, `for_each`, and `depends_on` in module blocks, accessing outputs, plan-time constraints, and migrating state addresses when changing instance creation strategies.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Dùng `count` để tạo số lượng module instance theo điều kiện hoặc số lượng đầu vào.
-- Dùng `for_each` để tạo module instance theo map hoặc set(string) có khóa ổn định.
-- Phân biệt địa chỉ và kiểu dữ liệu output khi module dùng `count` hoặc `for_each`.
-- Xác định điều kiện phải biết tại plan time.
-- Phân biệt dependency ngầm qua tham chiếu với dependency tường minh bằng `depends_on`.
-- Đánh giá ảnh hưởng của dependency rộng tới data source và plan.
-- Chuyển module từ `count` sang `for_each` bằng `moved` block khi identity không đổi.
+- Use `count` to create module instances conditionally or by input count.
+- Use `for_each` to create module instances from a `map` or `set(string)` with stable keys.
+- Distinguish addresses and output data types when modules use `count` vs. `for_each`.
+- Identify conditions that must be known at plan time.
+- Distinguish implicit dependencies via references from explicit dependencies via `depends_on`.
+- Evaluate the impact of broad dependencies on data sources and plans.
+- Transition a module from `count` to `for_each` using `moved` blocks when identity remains unchanged.
 
-## 1. Module instance và địa chỉ trong state
+## 1. Module instances and state addresses
 
-Một module block không có `count` hoặc `for_each` tạo một module instance. Ví dụ:
+A `module` block without `count` or `for_each` creates a single module instance. Example:
 
 ```hcl
 module "network" {
@@ -28,9 +28,9 @@ module "network" {
 }
 ```
 
-Địa chỉ module là `module.network`. Resource bên trong module có địa chỉ đầy đủ, ví dụ `module.network.aws_vpc.this`.
+The module address is `module.network`. Resources inside the module have full addresses, such as `module.network.aws_vpc.this`.
 
-Khi thêm `count` hoặc `for_each`, Terraform tạo nhiều instance độc lập. Phần chỉ số hoặc khóa được thêm vào địa chỉ:
+When `count` or `for_each` is added, Terraform creates multiple independent instances. The index or key is appended to the address:
 
 ```text
 module.network[0]
@@ -39,13 +39,13 @@ module.network["dev"]
 module.network["prod"]
 ```
 
-Địa chỉ này được lưu trong state và xác định identity của module instance. Thay đổi cách đánh số hoặc khóa có thể khiến Terraform xem instance cũ và mới là hai địa chỉ khác nhau, dẫn tới kế hoạch tạo/xóa nếu không có chỉ dẫn di chuyển state.
+This address is stored in state and defines the module instance's identity. Changing the numbering or key scheme can cause Terraform to treat old and new instances as different addresses, resulting in planned creations and deletions unless state migration instructions are provided.
 
-## 2. Dùng count khi số lượng module instance được xác định bằng số
+## 2. Using count when the number of module instances is numeric
 
-`count` nhận một số nguyên không âm và tạo một instance cho mỗi chỉ số từ `0` đến `count - 1`. Trong module block, có thể dùng `count.index` để truyền dữ liệu khác nhau cho từng instance.
+`count` accepts a non-negative integer and creates one instance for each index from `0` to `count - 1`. Inside the `module` block, `count.index` can pass distinct data to each instance.
 
-Ví dụ tạo ba môi trường sandbox:
+Example creating three sandbox environments:
 
 ```hcl
 variable "sandbox_count" {
@@ -62,7 +62,7 @@ module "sandbox" {
 }
 ```
 
-Với `sandbox_count = 3`, Terraform tạo:
+With `sandbox_count = 3`, Terraform creates:
 
 ```text
 module.sandbox[0]
@@ -70,11 +70,11 @@ module.sandbox[1]
 module.sandbox[2]
 ```
 
-`count.index` bắt đầu từ `0`. Có thể dùng `count` khi số lượng instance là yếu tố chính, chẳng hạn tạo một số worker giống nhau hoặc bật/tắt một module tùy biến boolean.
+`count.index` starts at `0`. `count` is suitable when instance quantity is the primary factor—such as creating identical workers or toggling a module via a boolean variable.
 
-### count để bật hoặc tắt một module
+### count to toggle a module on or off
 
-Một mẫu phổ biến là dùng biểu thức điều kiện để tạo không hoặc một instance:
+A common pattern uses a conditional expression to create zero or one instance:
 
 ```hcl
 variable "enable_monitoring" {
@@ -90,13 +90,13 @@ module "monitoring" {
 }
 ```
 
-Khi `enable_monitoring = true`, địa chỉ là `module.monitoring[0]`. Khi giá trị là `false`, module không có instance. Vì module có `count`, output của nó được truy cập theo dạng collection, kể cả khi chỉ có tối đa một instance.
+When `enable_monitoring = true`, the address is `module.monitoring[0]`. When `false`, the module has no instances. Because the module uses `count`, its outputs are accessed as a collection even when at most one instance exists.
 
-### Hạn chế của count với danh sách có thể thay đổi
+### Limitations of count with changeable lists
 
-`count` gắn identity với vị trí số nguyên. Nếu danh sách đầu vào thay đổi thứ tự hoặc xóa một phần tử ở giữa, các chỉ số phía sau có thể đại diện cho đối tượng khác.
+`count` ties identity to an integer position. If the input list changes order or has a middle item removed, subsequent indices shift to represent different objects.
 
-Ví dụ ban đầu:
+Initial example:
 
 ```hcl
 variable "services" {
@@ -112,7 +112,7 @@ module "service" {
 }
 ```
 
-Địa chỉ tương ứng:
+Corresponding addresses:
 
 ```text
 module.service[0]  # api
@@ -120,13 +120,13 @@ module.service[1]  # worker
 module.service[2]  # scheduler
 ```
 
-Nếu xóa `worker` khỏi list, `scheduler` chuyển từ index `2` về index `1`. Terraform có thể đề xuất cập nhật hoặc thay thế instance tại địa chỉ đó vì input gắn với địa chỉ đã thay đổi. Với các đối tượng có tên và vòng đời độc lập, `for_each` thường biểu đạt identity tốt hơn.
+If `worker` is removed from the list, `scheduler` shifts from index `2` to index `1`. Terraform may propose updating or replacing the instance at that address because the inputs tied to the address changed. For named objects with independent lifecycles, `for_each` generally expresses identity better.
 
-## 3. Dùng for_each để tạo module theo khóa ổn định
+## 3. Using for_each to create modules with stable keys
 
-`for_each` nhận map hoặc set(string). Terraform tạo một instance cho mỗi khóa map hoặc mỗi phần tử string trong set. Khóa được dùng trong địa chỉ state, giúp instance giữ identity khi thứ tự dữ liệu thay đổi.
+`for_each` accepts a `map` or `set(string)`. Terraform creates one instance per map key or string element in the set. The key is embedded in the state address, allowing instances to preserve identity when data ordering changes.
 
-Ví dụ map cấu hình từng môi trường:
+Example map configuring each environment:
 
 ```hcl
 variable "environments" {
@@ -157,53 +157,53 @@ module "network" {
 }
 ```
 
-Terraform tạo:
+Terraform creates:
 
 ```text
 module.network["dev"]
 module.network["prod"]
 ```
 
-Trong module block:
+Inside the `module` block:
 
-- `each.key` là khóa map, ví dụ `dev` hoặc `prod`.
-- `each.value` là object cấu hình tương ứng với khóa.
-- Khóa trở thành identity của instance; thay đổi CIDR hoặc region không tự đổi khóa.
+- `each.key` is the map key, such as `dev` or `prod`.
+- `each.value` is the configuration object associated with that key.
+- The key becomes the instance's identity; changing CIDR or region does not change the key.
 
-Với set(string), `each.key` và `each.value` đều là chuỗi của phần tử set. Set phù hợp khi chính chuỗi đó là định danh, còn map phù hợp khi mỗi instance có nhiều thuộc tính cấu hình.
+With `set(string)`, both `each.key` and `each.value` hold the element string. A set works well when the string itself is the identifier, while a map works well when each instance carries multiple configuration attributes.
 
-## 4. Chọn giữa count và for_each
+## 4. Choosing between count and for_each
 
-| Tiêu chí | `count` | `for_each` |
+| Criterion | `count` | `for_each` |
 | --- | --- | --- |
-| Đầu vào | Số nguyên không âm | Map hoặc set(string) |
-| Identity | Chỉ số số nguyên | Khóa map hoặc phần tử string |
-| Giá trị trong block | `count.index` | `each.key`, `each.value` |
-| Truy cập module instance | `module.example[0]` | `module.example["key"]` |
-| Output collection | List/tuple theo index | Map theo key |
-| Phù hợp | Số lượng instance đơn giản hoặc điều kiện 0/1 | Đối tượng có tên và cấu hình riêng, cần identity ổn định |
-| Rủi ro thường gặp | Thay đổi thứ tự list làm dịch chuyển index | Đổi khóa làm thay đổi địa chỉ instance |
+| Input | Non-negative integer | Map or `set(string)` |
+| Identity | Integer index | Map key or string element |
+| Values inside block | `count.index` | `each.key`, `each.value` |
+| Accessing module instance | `module.example[0]` | `module.example["key"]` |
+| Output collection | List/tuple by index | Map by key |
+| Best suited for | Simple instance counts or 0/1 toggle | Named objects with distinct configurations requiring stable identity |
+| Common risk | List reordering shifts indices | Renaming keys changes instance addresses |
 
-Chọn `count` khi số lượng là thông tin quan trọng và các instance có thể hoán đổi theo vị trí mà không gây nhầm identity. Chọn `for_each` khi mỗi module instance đại diện cho một đối tượng có tên, môi trường hoặc mã định danh ổn định.
+Choose `count` when quantity is what matters and instances are interchangeable by position without identity confusion. Choose `for_each` when each module instance represents a named object, environment, or stable identifier.
 
-Không khai báo `count` và `for_each` cùng lúc trong một module block. Hãy chọn một chiến lược identity cho mỗi block.
+Never declare both `count` and `for_each` in the same `module` block. Pick one identity strategy per block.
 
-## 5. Điều kiện phải biết tại thời điểm plan
+## 5. Conditions that must be known at plan time
 
-Terraform cần xác định số lượng và địa chỉ module instance trước khi thực hiện các thao tác tạo resource.
+Terraform must determine the count and addresses of module instances before performing resource creation operations.
 
-Với `count`, biểu thức tính số lượng phải biết được tại thời điểm plan. Ví dụ `length(var.environments)` có thể biết nếu biến đầu vào đã có giá trị; số lượng lấy từ một ID chỉ được tạo khi apply thì không thể dùng để xác định trước instance.
+With `count`, the count expression must be known at plan time. For example, `length(var.environments)` is known if the input variable already has a value; a count derived from an ID only generated during apply cannot be used to determine instances ahead of time.
 
-Với `for_each`, tập khóa phải biết tại plan time. Với map, giá trị của một số thuộc tính trong `each.value` có thể chưa biết, miễn là khóa đã biết và Terraform có thể xác định các instance. Với set(string), từng chuỗi đồng thời là khóa nên tất cả giá trị phải biết trước.
+With `for_each`, the set of keys must be known at plan time. For maps, some attribute values inside `each.value` can be unknown as long as the keys are known and Terraform can identify the instances. For `set(string)`, each string is itself a key, so all values must be known upfront.
 
-Ví dụ thiết kế phù hợp:
+Well-designed example:
 
 ```hcl
 locals {
   services = {
     api = {
       name = "orders-api"
-      # Một thuộc tính có thể tham chiếu output chưa biết từ resource khác.
+      # Another attribute could reference an unknown output from another resource.
     }
   }
 }
@@ -216,15 +216,15 @@ module "service" {
 }
 ```
 
-Khóa `api` đã biết, vì vậy Terraform xác định được địa chỉ `module.service["api"]`. Nếu một thuộc tính khác trong object tham chiếu resource đang tạo, giá trị đó có thể được hoàn thiện sau khi dependency sẵn sàng.
+The key `api` is known, so Terraform identifies the address `module.service["api"]`. If another attribute in the object references a resource being created, that value can be resolved once the dependency is ready.
 
-Không dùng secret, giá trị nhạy cảm hoặc hàm không thuần như `uuid()` hay `timestamp()` để tạo khóa `for_each`. Địa chỉ instance có thể xuất hiện trong plan, state và log, đồng thời phải ổn định giữa các lần chạy.
+Never use secrets, sensitive values, or impure functions like `uuid()` or `timestamp()` to construct `for_each` keys. Instance addresses can appear in plans, state, and logs, and must remain stable across runs.
 
-## 6. Đọc output của module dùng count
+## 6. Reading outputs from modules using count
 
-Khi module dùng `count`, Terraform biểu diễn kết quả của module như một collection theo index. Có thể truy cập một instance bằng index hoặc dùng splat để lấy output của tất cả instance.
+When a module uses `count`, Terraform represents the module's result as an indexed collection. You can access a single instance by index or use a splat expression to collect outputs across all instances.
 
-Ví dụ:
+Example:
 
 ```hcl
 module "service" {
@@ -239,9 +239,9 @@ output "service_endpoints" {
 }
 ```
 
-`module.service[*].endpoint` trả về danh sách endpoint theo thứ tự index. Có thể truy cập `module.service[0].endpoint` nếu cần một instance cụ thể và chắc chắn instance đó tồn tại.
+`module.service[*].endpoint` returns a list of endpoints in index order. You can access `module.service[0].endpoint` when needing a specific instance that is guaranteed to exist.
 
-Với module bật/tắt bằng count 0/1, dùng `one()` để lấy output hoặc trả về null khi không có instance:
+For modules toggled with `count` 0/1, use `one()` to retrieve the output or return `null` when zero instances exist:
 
 ```hcl
 output "monitoring_endpoint" {
@@ -249,11 +249,11 @@ output "monitoring_endpoint" {
 }
 ```
 
-`one()` phù hợp khi collection có không quá một phần tử. Nếu có nhiều hơn một phần tử, hàm báo lỗi thay vì tự chọn một giá trị.
+`one()` works when the collection has at most one element. If more than one element exists, the function raises an error instead of silently picking one value.
 
-## 7. Đọc output của module dùng for_each
+## 7. Reading outputs from modules using for_each
 
-Module dùng `for_each` được truy cập như một map theo khóa. Có thể lấy output của một instance theo key hoặc dùng `for` expression để tạo map output.
+Modules using `for_each` are accessed as a map keyed by instance key. You can retrieve a single instance's output by key or use a `for` expression to build an output map.
 
 ```hcl
 module "network" {
@@ -271,7 +271,7 @@ output "network_ids" {
 }
 ```
 
-Kết quả output có dạng map:
+The output returns a map:
 
 ```hcl
 {
@@ -280,13 +280,13 @@ Kết quả output có dạng map:
 }
 ```
 
-Truy cập riêng `module.network["prod"].network_id` khi cần một môi trường cụ thể. Không dùng splat như với count để kỳ vọng một list theo index; `for_each` giữ khóa để caller có thể tra cứu theo identity.
+Access `module.network["prod"].network_id` directly when you need a specific environment. Do not use splat expressions as with `count` expecting an indexed list; `for_each` preserves keys so callers can look up by identity.
 
-## 8. Dependency ngầm qua input module
+## 8. Implicit dependencies via module inputs
 
-Terraform tự suy ra dependency khi một resource hoặc module sử dụng giá trị tham chiếu tới resource/module khác. Đây là implicit dependency và thường là cách thể hiện tốt nhất vì dependency gắn với dữ liệu thực sự được sử dụng.
+Terraform infers dependencies automatically when one resource or module uses a value referencing another resource/module. This is an implicit dependency and is usually the best way to express relationships because the dependency ties directly to the data actually consumed.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -300,9 +300,9 @@ module "application" {
 }
 ```
 
-Module application nhận `vpc_id` từ `aws_vpc.main.id`. Terraform biết module cần giá trị này nên sẽ tạo dependency và bảo đảm VPC được xử lý trước khi module cần ID đó.
+The `application` module receives `vpc_id` from `aws_vpc.main.id`. Terraform knows the module needs this value, so it creates a dependency and ensures the VPC is processed before the module needing its ID.
 
-Một ví dụ khác là module con nhận subnet ID từ module mạng:
+Another example is a child module receiving a subnet ID from a network module:
 
 ```hcl
 module "network" {
@@ -315,15 +315,15 @@ module "application" {
 }
 ```
 
-Tham chiếu output tạo dependency từ module application tới module network. Trong trường hợp này, không cần thêm `depends_on = [module.network]` vì dependency đã được thể hiện qua input.
+The output reference creates a dependency from the `application` module to the `network` module. In this case, there is no need to add `depends_on = [module.network]` because the dependency is already expressed via the input.
 
-## 9. Khi nào cần depends_on?
+## 9. When is depends_on needed?
 
-`depends_on` khai báo dependency tường minh khi có quan hệ cần thứ tự nhưng không thể hiện qua một tham chiếu dữ liệu trực tiếp. Nó thường cần thiết khi một module phụ thuộc vào một thao tác hoặc cấu hình bên ngoài mà input variables không thể biểu đạt.
+`depends_on` declares an explicit dependency when an ordering requirement exists that cannot be expressed through a direct data reference. It is typically necessary when a module depends on an external operation or configuration that input variables cannot capture.
 
-Ví dụ, module application nhận role ARN, nhưng cũng cần policy attachment hoàn tất trước khi khởi tạo các resource bên trong:
+For example, the `application` module takes a role ARN, yet also requires the policy attachment to finish before initializing internal resources:
 
-Giả sử data source tạo assume-role policy và resource `aws_iam_policy.application` đã được khai báo ở phần cấu hình khác.
+Assume the data source creating the assume-role policy and the `aws_iam_policy.application` resource are declared elsewhere in the configuration.
 
 ```hcl
 resource "aws_iam_role" "application" {
@@ -347,15 +347,15 @@ module "application" {
 }
 ```
 
-Tham chiếu `role_arn` tạo dependency ngầm tới role. `depends_on` bổ sung dependency tới policy attachment, vì module cần quyền đã được gắn trước khi các thao tác bên trong bắt đầu.
+Referencing `role_arn` creates an implicit dependency on the role. `depends_on` adds a dependency on the policy attachment because the module needs permissions attached before internal operations begin.
 
-Lưu ý: `depends_on` chỉ điều phối thứ tự trong dependency graph của Terraform. Nó không bảo đảm dịch vụ IAM đã lan truyền quyền tới mọi API hoặc mọi region ngay lập tức. Nếu nền tảng có độ trễ eventual consistency, module/provider vẫn cần retry hoặc cơ chế kiểm tra readiness phù hợp.
+Note: `depends_on` only coordinates order within Terraform's dependency graph. It does not guarantee that the IAM service has immediately propagated permissions across all APIs or regions. If the platform has eventual consistency delays, modules/providers still need retries or appropriate readiness checks.
 
-## 10. Cú pháp depends_on trong module block
+## 10. depends_on syntax in module blocks
 
-`depends_on` nhận một danh sách tham chiếu tĩnh tới resource hoặc module cần hoàn thành trước khi module hiện tại được xử lý.
+`depends_on` accepts a static list of references to resources or modules that must complete before the current module is processed.
 
-Ví dụ phụ thuộc vào module khác:
+Example depending on another module:
 
 ```hcl
 module "network" {
@@ -371,7 +371,7 @@ module "application" {
 }
 ```
 
-Ví dụ phụ thuộc vào nhiều resource:
+Example depending on multiple resources:
 
 ```hcl
 module "application" {
@@ -384,23 +384,23 @@ module "application" {
 }
 ```
 
-Các tham chiếu trong `depends_on` cần xác định được trong cấu hình. Không truyền tên resource dưới dạng chuỗi và không tạo danh sách dependency bằng biểu thức runtime tùy ý. Hãy khai báo các địa chỉ cụ thể để Terraform xây dựng dependency graph trước khi thực hiện plan/apply.
+References in `depends_on` must be statically identifiable in the configuration. Do not pass resource names as strings or construct dependency lists with arbitrary runtime expressions. Declare concrete addresses so Terraform can build the dependency graph before plan/apply.
 
-## 11. Vì sao không nên lạm dụng depends_on?
+## 11. Why should you avoid overusing depends_on?
 
-Dependency tường minh ở cấp module có phạm vi rộng. Khi một module block phụ thuộc vào resource hoặc module khác, Terraform xem các đối tượng bên trong module đó phụ thuộc vào dependency được khai báo. Điều này có thể làm graph bảo thủ hơn mức cần thiết.
+Explicit module-level dependencies have a broad scope. When a `module` block depends on another resource or module, Terraform treats the objects inside that module as dependent on the declared dependency. This can make the graph overly conservative.
 
-Hệ quả có thể gồm:
+Consequences can include:
 
-- Nhiều resource bên trong module phải chờ dù chỉ một phần nhỏ thực sự cần dependency.
-- Data source bên trong module có thể bị trì hoãn đọc tới apply.
-- Một số giá trị trong plan trở thành `known after apply` vì Terraform không thể đọc sớm.
-- Ít thao tác có thể chạy song song hơn, làm thời gian triển khai tăng.
-- Dependency graph khó hiểu và khó chẩn đoán khi có nhiều module phụ thuộc vòng quanh nhau.
+- Many resources inside the module must wait even if only a small subset truly needs the dependency.
+- Data sources inside the module may have their reads deferred until apply.
+- Values in the plan may become `known after apply` because Terraform cannot read them early.
+- Fewer operations can run in parallel, increasing deployment duration.
+- The dependency graph becomes harder to understand and diagnose when multiple modules have tangled dependencies.
 
-Ưu tiên truyền output cần thiết qua input variables để Terraform tự suy ra dependency. Chỉ dùng `depends_on` cho quan hệ ẩn mà không thể thể hiện bằng tham chiếu dữ liệu.
+Prefer passing needed outputs through input variables so Terraform infers dependencies naturally. Only use `depends_on` for hidden relationships that cannot be expressed via data references.
 
-Ví dụ nên dùng tham chiếu input:
+Example preferring input references:
 
 ```hcl
 module "application" {
@@ -409,13 +409,13 @@ module "application" {
 }
 ```
 
-Thay vì thêm `depends_on` rộng khi input đã tạo dependency, hãy để tham chiếu thể hiện chính xác module cần giá trị nào từ module khác.
+Instead of adding a broad `depends_on` when an input already establishes the dependency, let the reference indicate exactly which value the module needs from the other module.
 
-## 12. Dependency graph và thứ tự thực hiện
+## 12. Dependency graph and execution order
 
-Terraform xây dựng graph từ tham chiếu giữa resource, module, data source và các dependency tường minh. Graph mô tả quan hệ trước/sau, không phải một danh sách thực thi cố định duy nhất. Những node độc lập có thể được xử lý song song trong giới hạn `-parallelism`.
+Terraform builds a graph from references between resources, modules, data sources, and explicit dependencies. The graph describes before/after relationships rather than a single fixed execution list. Independent nodes can be processed concurrently within the `-parallelism` limit.
 
-Ví dụ quan hệ:
+Example relationship:
 
 ```mermaid
 flowchart TD
@@ -425,20 +425,20 @@ flowchart TD
     C --> E[module.monitoring]
 ```
 
-Trong graph trên:
+In this graph:
 
-- Module network cần VPC.
-- Module application cần output của network và policy attachment.
-- Module monitoring cần output từ application.
-- Terraform có thể chạy các node độc lập song song nếu không có đường phụ thuộc giữa chúng.
+- The `network` module requires the VPC.
+- The `application` module requires outputs from `network` and the policy attachment.
+- The `monitoring` module requires outputs from `application`.
+- Terraform can execute independent nodes concurrently when no dependency path connects them.
 
-Khi có vòng phụ thuộc, Terraform không thể xác định thứ tự thực hiện hợp lệ và sẽ báo lỗi cycle. Hãy xem lại thiết kế interface và ranh giới module thay vì thêm `depends_on` tùy tiện.
+When a dependency cycle exists, Terraform cannot determine a valid execution order and reports a cycle error. Revisit interface design and module boundaries instead of adding `depends_on` arbitrarily.
 
-## 13. count và for_each kết hợp với depends_on
+## 13. Combining count and for_each with depends_on
 
-Một module block có thể dùng `count` hoặc `for_each` đồng thời với `depends_on`. `count` hoặc `for_each` quyết định số instance và identity; `depends_on` quyết định các dependency cần hoàn tất trước module.
+A `module` block can use `count` or `for_each` alongside `depends_on`. `count` or `for_each` determines instance count and identity; `depends_on` specifies dependencies that must finish before the module.
 
-Ví dụ:
+Example:
 
 ```hcl
 module "environment" {
@@ -454,13 +454,13 @@ module "environment" {
 }
 ```
 
-Mỗi environment có một module instance theo khóa. Tất cả các instance của module block có dependency được khai báo tới policy attachment. Nếu mỗi instance cần một dependency khác nhau, hãy xem lại cách mô hình hóa dữ liệu và module boundary; `depends_on` của block không được tính động riêng theo từng phần tử.
+Each environment has one module instance per key. All instances of the `module` block share the declared dependency on the policy attachment. If each instance needs a different dependency, revisit data modeling and module boundaries; block-level `depends_on` cannot be dynamically computed per element.
 
-Không thể đặt cả `count` và `for_each` trong cùng module block. Nếu cần tạo các nhóm module khác nhau, có thể tách thành các module block riêng với source tĩnh và chiến lược instance phù hợp.
+You cannot place both `count` and `for_each` in the same `module` block. If you need to create distinct groups of modules, split them into separate `module` blocks with static sources and appropriate instance strategies.
 
-## 14. Thay đổi count sang for_each và di chuyển state
+## 14. Transitioning from count to for_each and moving state
 
-Giả sử module trước đây dùng `count`:
+Suppose a module previously used `count`:
 
 ```hcl
 module "service" {
@@ -471,14 +471,14 @@ module "service" {
 }
 ```
 
-State có các địa chỉ:
+State contains addresses:
 
 ```text
 module.service[0]
 module.service[1]
 ```
 
-Sau đó nhóm chuyển sang map và `for_each`:
+Later, the team switches to a map and `for_each`:
 
 ```hcl
 module "service" {
@@ -489,7 +489,7 @@ module "service" {
 }
 ```
 
-Nếu instance index `0` trước đây đúng là service `api`, có thể khai báo `moved` block trên phiên bản Terraform hỗ trợ:
+If instance index `0` previously corresponded to service `api`, you can declare a `moved` block on supported Terraform versions:
 
 ```hcl
 moved {
@@ -498,85 +498,85 @@ moved {
 }
 ```
 
-Tạo một moved block tương ứng cho mỗi instance cũ. Terraform sẽ chuyển địa chỉ module instance và các resource nằm bên trong sang địa chỉ mới nếu mapping hợp lệ.
+Create a matching `moved` block for each old instance. Terraform moves the module instance address and the resources inside it to the new address if the mapping is valid.
 
-Trước khi di chuyển:
+Before moving:
 
-1. Xác định chính xác instance cũ và identity mới tương ứng.
-2. Kiểm tra state hiện tại và backup theo quy trình.
-3. Viết map mới sao cho key phản ánh identity ổn định.
-4. Thêm moved block cho từng địa chỉ cũ.
-5. Chạy plan và xác nhận Terraform báo di chuyển state thay vì destroy/create ngoài dự kiến.
-6. Kiểm tra output vì kiểu dữ liệu đã chuyển từ list sang map.
+1. Identify the exact old instances and their corresponding new identities.
+2. Inspect current state and back it up per procedure.
+3. Write the new map so keys reflect stable identities.
+4. Add `moved` blocks for each old address.
+5. Run `plan` and confirm Terraform reports state moves rather than unintended destroy/create actions.
+6. Check outputs because the data type changed from list to map.
 
-Không dùng moved block nếu đối tượng thực tế đã thay đổi identity hoặc cần được thay thế. Di chuyển state chỉ phù hợp khi resource cũ và mới là cùng một đối tượng được quản lý dưới địa chỉ khác.
+Do not use `moved` blocks if the actual object changed identity or needs replacement. State moves only fit when old and new addresses refer to the same managed object under a new address.
 
-## 15. Tránh dependency cycle khi thiết kế module
+## 15. Avoiding dependency cycles in module design
 
-Dependency cycle xuất hiện khi một module hoặc resource cần một giá trị từ đối tượng khác, trong khi đối tượng kia lại cần một giá trị phụ thuộc ngược lại.
+A dependency cycle occurs when a module or resource needs a value from another object while that object also depends back on a value from the first.
 
-Ví dụ thiết kế có vấn đề:
+Problematic design example:
 
-- Module network cần output từ module application để tạo rule.
-- Module application lại cần subnet output từ module network.
+- The `network` module needs an output from the `application` module to create a rule.
+- The `application` module also needs a subnet output from the `network` module.
 
-Khi hai module tham chiếu vòng nhau, Terraform không thể xây graph có thứ tự. Các cách xử lý:
+When two modules reference each other circularly, Terraform cannot build an ordered graph. Remediation options:
 
-- Tách phần cấu hình chung thành resource hoặc module nền tảng riêng.
-- Đưa input/output cần thiết vào một module cha chịu trách nhiệm điều phối.
-- Tách resource có vòng đời độc lập khỏi module đang tạo cycle.
-- Thiết kế interface theo một chiều: module nền tảng tạo output, module ứng dụng tiêu thụ output.
-- Tránh dùng `depends_on` để cố che giấu vòng phụ thuộc thật.
+- Extract shared configuration into a separate foundational resource or module.
+- Move required input/output coordination up into a parent module.
+- Split resources with independent lifecycles out of the module causing the cycle.
+- Design interfaces unidirectionally: foundational modules publish outputs, application modules consume them.
+- Avoid using `depends_on` to mask genuine dependency cycles.
 
-Một module tốt nên có hướng dependency rõ ràng. Hạ tầng nền tảng như network, identity và key management thường được tạo trước; workload và monitoring tiêu thụ output của chúng.
+A well-designed module has clear dependency direction. Foundational infrastructure such as networking, identity, and key management is typically created first; workloads and monitoring consume their outputs.
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common errors and troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Module output báo cần index | Module dùng `count` hoặc `for_each` nên output là collection | Dùng index cho count hoặc key cho for_each; cân nhắc splat/for expression. |
-| Module không có instance khi tham chiếu `[0]` | `count` đang bằng `0` | Dùng điều kiện phù hợp hoặc `one(module.example[*].output)`. |
-| Resource bị thay đổi sau khi xóa phần tử list | `count.index` gắn identity theo vị trí | Dùng map/set và `for_each` với khóa ổn định. |
-| Terraform không xác định được số instance | count phụ thuộc giá trị chỉ biết khi apply | Đưa số lượng vào input biết trước plan time. |
-| for_each báo key unknown | Khóa map/set phụ thuộc computed value | Dùng khóa ổn định từ input; giữ computed values trong each.value. |
-| Plan có nhiều giá trị unknown sau khi thêm depends_on | Dependency module-level quá rộng hoặc trì hoãn data source | Ưu tiên implicit dependency qua input/output. |
-| Dependency cycle | Các module/resource tham chiếu vòng nhau | Tách module, điều chỉnh interface và hướng dependency. |
-| Module chạy trước khi policy attachment hoàn tất | Quan hệ phụ thuộc ẩn chưa được khai báo | Thêm depends_on chính xác nếu không thể biểu đạt qua input. |
-| Chuyển count sang for_each gây replacement | Địa chỉ index và key khác nhau | Xác định mapping và dùng moved block khi identity không đổi. |
-| Dùng count và for_each cùng một block | Hai meta-argument loại trừ nhau | Chọn một chiến lược instance cho mỗi module block. |
+| Module output reports index required | Module uses `count` or `for_each`, making output a collection | Use an index for `count` or a key for `for_each`; consider splat/`for` expressions. |
+| No module instance when referencing `[0]` | `count` is currently `0` | Use appropriate conditionals or `one(module.example[*].output)`. |
+| Resources change after removing list element | `count.index` binds identity to position | Use a map/set and `for_each` with stable keys. |
+| Terraform cannot determine instance count | `count` depends on a value only known at apply | Move counts into inputs known at plan time. |
+| `for_each` reports unknown keys | Map/set keys depend on computed values | Use stable keys from inputs; keep computed values inside `each.value`. |
+| Plan shows many unknown values after adding `depends_on` | Module-level dependency is too broad or defers data sources | Prefer implicit dependencies via inputs/outputs. |
+| Dependency cycle | Modules/resources reference each other circularly | Split modules, adjust interfaces, and fix dependency direction. |
+| Module runs before policy attachment finishes | Hidden dependency was not declared | Add precise `depends_on` when data inputs cannot express it. |
+| Switching `count` to `for_each` causes replacement | Index and key addresses differ | Map identities and use `moved` blocks when identity is unchanged. |
+| Using `count` and `for_each` in the same block | Both meta-arguments are mutually exclusive | Choose one instance strategy per `module` block. |
 
-## 17. Quy trình review module có count, for_each và depends_on
+## 17. Review process for modules using count, for_each, and depends_on
 
-Khi review module block, thực hiện các bước:
+When reviewing a `module` block, follow these steps:
 
-1. Xác định mỗi module instance đại diện cho đối tượng nào.
-2. Chọn `count` nếu identity theo số lượng/index phù hợp; chọn `for_each` nếu cần khóa ổn định.
-3. Kiểm tra giá trị count và tập khóa for_each đã biết ở plan time.
-4. Xác nhận key không nhạy cảm, không sinh ngẫu nhiên và không đổi theo thứ tự dữ liệu.
-5. Kiểm tra output được truy cập đúng kiểu list hoặc map.
-6. Tìm các tham chiếu input/output để xác định implicit dependencies.
-7. Chỉ thêm `depends_on` cho quan hệ ẩn và dùng danh sách tham chiếu hẹp nhất có thể.
-8. Kiểm tra data source có bị trì hoãn tới apply và có làm plan kém xác định không.
-9. Kiểm tra dependency graph có cycle hoặc thứ tự không cần thiết không.
-10. Nếu đổi count/for_each, review state address và moved blocks.
-11. Chạy plan trong môi trường phù hợp và kiểm tra create/update/destroy/replacement.
+1. Identify what object each module instance represents.
+2. Choose `count` if numeric/index identity fits; choose `for_each` if stable keys are required.
+3. Verify `count` values and `for_each` key sets are known at plan time.
+4. Confirm keys are non-sensitive, non-random, and independent of data order.
+5. Check that outputs are accessed with the proper list or map type.
+6. Inspect input/output references to identify implicit dependencies.
+7. Only add `depends_on` for hidden relationships using the narrowest reference list possible.
+8. Check whether data sources are deferred to apply and making the plan less deterministic.
+9. Check the dependency graph for cycles or unnecessary ordering.
+10. When switching between `count` and `for_each`, review state addresses and `moved` blocks.
+11. Run `plan` in an appropriate environment and verify create/update/destroy/replacement actions.
 
-Các câu hỏi review quan trọng:
+Key review questions:
 
-- Nếu thêm một đối tượng ở giữa danh sách, địa chỉ các instance hiện có có đổi không?
-- Khi một key bị xóa, Terraform sẽ destroy đúng instance nào?
-- Module output đang là list hay map và caller có xử lý đúng không?
-- Dependency có thể thể hiện bằng một input reference không?
-- `depends_on` có đang làm toàn bộ module chờ một resource không cần thiết không?
-- Việc chuyển địa chỉ có giữ nguyên identity resource trong state không?
+- If an item is inserted in the middle of a list, do addresses of existing instances change?
+- When a key is deleted, will Terraform destroy the exact intended instance?
+- Is the module output a list or a map, and do callers handle it properly?
+- Can a dependency be expressed through an input reference instead?
+- Is `depends_on` forcing the entire module to wait on an unrelated resource?
+- Does address migration preserve the existing resource identity in state?
 
-## 18. Bài thực hành
+## 18. Hands-on lab
 
-Tạo hai module lab dùng `terraform_data` để so sánh count, for_each và dependency. Không cần tài khoản cloud.
+Create two lab modules using `terraform_data` to compare `count`, `for_each`, and dependencies. No cloud account is required.
 
-### Module con
+### Child module
 
-Trong `modules/service/main.tf`:
+In `modules/service/main.tf`:
 
 ```hcl
 variable "name" {
@@ -594,7 +594,7 @@ output "service_id" {
 }
 ```
 
-### Root module dùng count
+### Root module using count
 
 ```hcl
 variable "service_names" {
@@ -614,7 +614,7 @@ output "count_service_ids" {
 }
 ```
 
-### Root module dùng for_each
+### Root module using for_each
 
 ```hcl
 variable "services" {
@@ -640,30 +640,30 @@ output "each_service_ids" {
 }
 ```
 
-Thực hiện:
+Steps:
 
-1. Chạy `terraform init`, `terraform validate` và `terraform plan`.
-2. Apply trong thư mục lab rồi dùng `terraform state list` để quan sát địa chỉ module instance.
-3. Xóa phần tử `worker` khỏi list của count và quan sát thay đổi index.
-4. Xóa khóa `worker` khỏi map của for_each và so sánh địa chỉ các instance còn lại.
-5. Thay đổi thứ tự list nhưng giữ nguyên map key; ghi nhận cách identity được xác định.
-6. Thử module count 0/1 và dùng `one(module.example[*].output)` để lấy output an toàn.
-7. Thêm một resource prerequisite và khai báo `depends_on` trong module block; xem thứ tự graph và plan.
-8. So sánh explicit dependency với trường hợp truyền output resource vào input module.
-9. Mô tả cách dùng `moved` block khi chuyển module từ count sang for_each.
-10. Dùng `terraform destroy` trong thư mục lab để dọn các resource thử nghiệm.
+1. Run `terraform init`, `terraform validate`, and `terraform plan`.
+2. Apply inside the lab directory, then run `terraform state list` to observe module instance addresses.
+3. Remove `worker` from the `count` list and observe index shifts.
+4. Remove the `worker` key from the `for_each` map and compare addresses of remaining instances.
+5. Change list order while keeping map keys unchanged; record how identity is determined.
+6. Try a 0/1 `count` module and use `one(module.example[*].output)` to retrieve the output safely.
+7. Add a prerequisite resource and declare `depends_on` in the `module` block; inspect graph order and plan.
+8. Compare explicit dependency with passing the resource output into a module input.
+9. Document how to use `moved` blocks when transitioning a module from `count` to `for_each`.
+10. Run `terraform destroy` inside the lab directory to clean up test resources.
 
-Trong báo cáo, lập bảng địa chỉ module instance trước/sau khi thay đổi đầu vào, giải thích output collection và chỉ ra dependency nào là implicit, dependency nào cần khai báo tường minh.
+In your report, build a table of module instance addresses before and after input changes, explain output collection types, and identify which dependencies are implicit versus requiring explicit declaration.
 
-## Tự kiểm tra
+## Self-check
 
-- `count` và `for_each` khác nhau thế nào khi gọi module?
-- Vì sao count phù hợp với số lượng nhưng có thể không phù hợp với list identity?
-- Khóa của for_each ảnh hưởng tới địa chỉ state ra sao?
-- Output của module dùng count và for_each có kiểu collection nào?
-- Vì sao `one(module.example[*].output)` hữu ích với count 0/1?
-- Khi nào Terraform tự suy ra dependency qua input module?
-- `depends_on` cấp module có phạm vi ảnh hưởng như thế nào?
-- Vì sao dependency rộng có thể làm data source bị đọc muộn và tăng số giá trị unknown?
-- Làm thế nào để chuyển module từ count sang for_each mà giữ identity?
-- Cần làm gì khi dependency graph có cycle?
+- How do `count` and `for_each` differ when calling modules?
+- Why does `count` suit quantities yet often fall short for list identities?
+- How do `for_each` keys affect state addresses?
+- Which collection types do outputs return for `count` vs. `for_each` modules?
+- Why is `one(module.example[*].output)` useful for 0/1 `count` modules?
+- When does Terraform automatically infer dependencies through module inputs?
+- What is the scope of impact for module-level `depends_on`?
+- Why can broad dependencies delay data source reads and increase unknown values?
+- How do you migrate a module from `count` to `for_each` while preserving identity?
+- What should you do when a dependency graph has a cycle?

@@ -1,24 +1,24 @@
-# Vai trò của daemon.json và kiểm tra trước khi thay cấu hình
+# Role of daemon.json and Pre-Change Validation
 
-## 1. Vì sao một file JSON nhỏ có thể ảnh hưởng nhiều container?
+## 1. Why Can a Small JSON File Affect Many Containers?
 
-Hãy hình dung một máy chủ đang chạy API, worker, database và các dịch vụ phụ trợ bằng Docker Engine. Người vận hành nhận thấy log container dùng quá nhiều dung lượng, nên muốn thay đổi chính sách logging. Một thao tác tưởng như đơn giản là sửa `/etc/docker/daemon.json` rồi khởi động lại Docker daemon.
+Imagine a server running an API, workers, a database, and supporting services with Docker Engine. The operator notices container logs are consuming too much space and wants to change the logging policy. A seemingly simple action is editing `/etc/docker/daemon.json` and restarting the Docker daemon.
 
-Nhưng thay đổi này không tương đương sửa một biến môi trường của riêng API:
+However, this change is not equivalent to editing an environment variable for just the API:
 
-- Docker daemon (`dockerd`) chịu trách nhiệm quản lý image, container, mạng, volume và nhiều hành vi mặc định của **cả Engine**.
-- Một file `daemon.json` có thể ảnh hưởng đến cách Engine tạo **các container mới**, cách pull image hoặc vị trí lưu dữ liệu.
-- Thay đổi một số tùy chọn cần khởi động lại daemon, có thể gián đoạn quản lý container hoặc ảnh hưởng workload trên host.
-- File JSON hợp cú pháp vẫn có thể chứa tùy chọn không được daemon phiên bản hiện tại hỗ trợ, mâu thuẫn với cờ dòng lệnh hoặc gây xung đột mạng.
-- Một thay đổi sai như chuyển `data-root` mà không có kế hoạch di chuyển dữ liệu có thể khiến Engine nhìn thấy một kho dữ liệu trống, dù dữ liệu cũ chưa bị xóa.
+- The Docker daemon (`dockerd`) is responsible for managing images, containers, networks, volumes, and many default behaviors across the **entire Engine**.
+- A `daemon.json` file can affect how the Engine creates **new containers**, how images are pulled, or where data is stored.
+- Changing certain options requires restarting the daemon, which can disrupt container management or impact workloads on the host.
+- A syntactically valid JSON file can still contain options unsupported by the current daemon version, conflict with command-line flags, or cause network collisions.
+- A wrong change, such as switching `data-root` without a data migration plan, can make the Engine see an empty data directory even though the old data has not been deleted.
 
-Vì vậy, **kiểm tra trước khi thay cấu hình** là một phần của vận hành an toàn, không phải bước trang trí sau khi sửa file.
+Therefore, **pre-change validation** is part of safe operations, not a cosmetic step after editing the file.
 
 ```mermaid
 flowchart TB
     A["Operator / automation"] --> C["Docker CLI / Docker API"]
     J["daemon.json"] --> D["Docker daemon (dockerd)"]
-    F["Flags và service manager"] --> D
+    F["Flags and service manager"] --> D
     C --> D
     D --> I["Images / storage"]
     D --> N["Networks / ports"]
@@ -28,29 +28,29 @@ flowchart TB
     X["Container-specific config"] --> P
 ```
 
-**Mục tiêu bài học:** hiểu `daemon.json` cấu hình điều gì và không cấu hình điều gì; tìm đúng file theo Linux/rootless/Docker Desktop/Windows; đọc những tùy chọn quan trọng; phân biệt validate JSON với validate daemon settings; xây quy trình preflight–backup–validate–apply–verify–rollback; thực hành kiểm tra một thay đổi logging mà không tự ý làm gián đoạn Docker host.
+**Lesson objectives:** Understand what `daemon.json` configures and what it does not; locate the right file across Linux/rootless/Docker Desktop/Windows; read key options; distinguish JSON validation from daemon settings validation; build a preflight–backup–validate–apply–verify–rollback workflow; and practice validating a logging change without disrupting a real Docker host.
 
-## 2. `daemon.json` thuộc lớp nào trong kiến trúc Docker?
+## 2. Which Layer Does `daemon.json` Belong to in Docker Architecture?
 
-Docker thường có ba lớp cấu hình dễ bị nhầm:
+Docker typically has three configuration layers that are easily confused:
 
-| Lớp | Đối tượng được điều chỉnh | Ví dụ | Phạm vi ảnh hưởng |
+| Layer | What it configures | Examples | Scope of impact |
 |---|---|---|---|
-| **Docker daemon** | Hành vi mặc định/cơ sở hạ tầng của Engine | `/etc/docker/daemon.json`, cờ `dockerd` | Có thể ảnh hưởng nhiều container, image, network trên một Engine |
-| **Docker client** | Cách CLI kết nối, xác thực và hiển thị | `~/.docker/config.json`, Docker context | Người dùng/CLI gọi Engine; không trực tiếp định nghĩa mọi daemon setting |
-| **Container/application** | User, ports, memory, env, mounts, healthcheck của workload | Dockerfile, `docker run`, `compose.yaml` | Container/service được tạo với cấu hình tương ứng |
+| **Docker daemon** | Engine defaults and infrastructure behavior | `/etc/docker/daemon.json`, `dockerd` flags | Can affect many containers, images, and networks on an Engine |
+| **Docker client** | How the CLI connects, authenticates, and displays | `~/.docker/config.json`, Docker context | The user/CLI calling the Engine; does not directly define daemon settings |
+| **Container/application** | Workload user, ports, memory, env, mounts, healthcheck | Dockerfile, `docker run`, `compose.yaml` | The container/service created with that configuration |
 
-### 2.1. Cấu hình daemon khác cấu hình client
+### 2.1. Daemon Config Differs from Client Config
 
-`daemon.json` được **Docker Engine daemon** đọc; `~/.docker/config.json` được **Docker CLI** sử dụng, thường chứa thiết lập client, cấu hình credential helper hoặc tham chiếu thông tin xác thực registry.
+`daemon.json` is read by the **Docker Engine daemon**; `~/.docker/config.json` is used by the **Docker CLI**, typically holding client settings, credential helper configurations, or registry authentication references.
 
-Không sửa `~/.docker/config.json` để cấu hình `data-root` hoặc network pools của dockerd. Ngược lại, không nhét registry password vào `daemon.json` như cách thay thế an toàn cho quản lý credential client.
+Do not edit `~/.docker/config.json` to configure `data-root` or `dockerd` network pools. Conversely, do not put registry passwords into `daemon.json` as a substitute for safe client credential management.
 
-Docker context quyết định CLI đang kết nối Engine nào. Nếu terminal đang dùng một **remote context**, sửa `/etc/docker/daemon.json` của laptop có thể không ảnh hưởng gì đến Engine thực đang điều khiển.
+Docker context determines which Engine the CLI connects to. If a terminal uses a **remote context**, editing `/etc/docker/daemon.json` on your laptop may have no effect on the actual Engine being controlled.
 
-### 2.2. Cấu hình daemon khác `compose.yaml`
+### 2.2. Daemon Config Differs from `compose.yaml`
 
-Docker Compose mô tả các service. Chẳng hạn:
+Docker Compose describes services. For example:
 
 ```yaml
 services:
@@ -63,74 +63,74 @@ services:
     restart: unless-stopped
 ```
 
-Đây là **ví dụ cấu trúc**, không phải image có thể chạy ngay. `user`, `ports`, giới hạn memory và restart policy của service **không phải những khóa cần đưa vào `daemon.json`**. Daemon có thể cung cấp một số mặc định chung, nhưng Compose/container có cấu hình vòng đời riêng và có thể có các override được hỗ trợ.
+This is a **structural example**, not a runnable image. A service's `user`, `ports`, memory limits, and restart policy **are not keys to put in `daemon.json`**. The daemon can provide certain global defaults, while Compose/containers have their own lifecycle configurations and supported overrides.
 
-### 2.3. Docker daemon và Compose có những tác động độc lập
+### 2.3. Docker Daemon and Compose Have Independent Effects
 
-Ví dụ, sau khi thay mặc định logging của daemon:
+For example, after changing the daemon's logging defaults:
 
-- Các container **mới được tạo** có thể dùng driver/options logging mới.
-- Các container **đang tồn tại** thường giữ cấu hình logging đã lưu lúc tạo; cần xem `HostConfig.LogConfig` của từng container.
-- `docker compose restart` chỉ khởi động lại process trong container hiện có, **không đảm bảo tái tạo container** để nhận logging defaults mới.
-- `docker compose up -d` chỉ recreate khi Compose xác định cần thiết hoặc khi được yêu cầu bằng tùy chọn phù hợp; không được giả định mọi container sẽ tự động đổi logging vì daemon đã restart.
+- **Newly created** containers can receive the new logging driver/options.
+- **Existing** containers generally retain the logging config saved at creation time; check each container's `HostConfig.LogConfig`.
+- `docker compose restart` only restarts the process inside an existing container and **does not guarantee container recreation** to pick up new logging defaults.
+- `docker compose up -d` only recreates when Compose deems it necessary or when requested with appropriate flags; do not assume every container automatically changes logging just because the daemon restarted.
 
-Đây là ví dụ điển hình cho việc **“daemon đã áp dụng cấu hình” khác “tất cả workload đã sử dụng cấu hình mới”**.
+This is a classic example of why **"the daemon applied the config" differs from "all workloads are using the new config."**
 
-## 3. Tìm đúng `daemon.json` theo môi trường
+## 3. Finding the Right `daemon.json` by Environment
 
-### 3.1. Docker Engine rootful trên Linux
+### 3.1. Rootful Docker Engine on Linux
 
-Đường dẫn mặc định thường dùng:
+Common default path:
 
 ```text
 /etc/docker/daemon.json
 ```
 
-File có thể chưa tồn tại khi Docker chạy hoàn toàn theo giá trị mặc định hoặc các cờ khởi động. Không có file không nhất thiết là lỗi.
+The file may not exist yet when Docker runs entirely on defaults or startup flags. The absence of the file is not necessarily an error.
 
-Docker daemon cũng hỗ trợ tham số `--config-file` để chỉ định một đường dẫn khác. Vì vậy cần kiểm tra **cách daemon thực tế được khởi động**, không chỉ giả định file mặc định đang có hiệu lực.
+The Docker daemon also supports `--config-file` to specify another path. Thus you must check **how the daemon is actually started**, rather than just assuming the default file is in effect.
 
-### 3.2. Docker Engine chạy rootless trên Linux
+### 3.2. Rootless Docker Engine on Linux
 
-Với rootless mode, đường dẫn cấu hình thường nằm trong profile người dùng sở hữu daemon, ví dụ:
+In rootless mode, the config path typically lives in the profile of the user owning the daemon, for example:
 
 ```text
 ~/.config/docker/daemon.json
 ```
 
-Nếu có `XDG_CONFIG_HOME`, vị trí tương ứng có thể là `$XDG_CONFIG_HOME/docker/daemon.json`. Đây là file của **daemon rootless do user đó chạy**, không phải của rootful service dưới `/etc/docker`.
+If `XDG_CONFIG_HOME` is set, the location may be `$XDG_CONFIG_HOME/docker/daemon.json`. This file belongs to the **rootless daemon run by that user**, not the rootful service under `/etc/docker`.
 
-Rootless daemon thường được quản lý bằng systemd **user service** hoặc cơ chế khởi động riêng. Không dùng `sudo systemctl restart docker` theo thói quen nếu Engine đang vận hành là rootless daemon của user.
+A rootless daemon is usually managed by a systemd **user service** or a dedicated startup mechanism. Do not run `sudo systemctl restart docker` out of habit if the Engine in operation is a user's rootless daemon.
 
-### 3.3. Docker Desktop trên macOS/Windows
+### 3.3. Docker Desktop on macOS/Windows
 
-Với Docker Desktop chạy Linux containers, Docker Engine thường chạy trong môi trường Linux do Desktop quản lý. Phần cấu hình daemon được điều khiển qua **Docker Desktop → Settings → Docker Engine** (tên menu có thể thay đổi theo phiên bản), có giao diện chỉnh JSON và quy trình áp dụng/restart riêng.
+With Docker Desktop running Linux containers, Docker Engine typically runs inside a Linux environment managed by Desktop. Daemon configuration is controlled through **Docker Desktop → Settings → Docker Engine** (menu names may vary by version), which provides a JSON editor UI and its own apply/restart flow.
 
-Không mặc định việc sửa `/etc/docker/daemon.json` trên **hệ điều hành host macOS** hoặc một đường dẫn Windows bất kỳ sẽ cấu hình Engine trong VM Desktop. Docker Desktop còn có settings/policy do tổ chức quản lý; một số tùy chọn có thể bị khóa.
+Do not assume editing `/etc/docker/daemon.json` on the **macOS host OS** or an arbitrary Windows path will configure the Engine inside the Desktop VM. Docker Desktop may also have organization-managed settings/policies where certain options are locked.
 
-Nếu Windows chạy **Windows containers** với Docker Engine theo thiết lập phù hợp, đường dẫn cấu hình daemon thường được tài liệu hóa ở:
+If Windows runs **Windows containers** with a properly configured Docker Engine, the daemon configuration path is typically documented at:
 
 ```text
 C:\ProgramData\docker\config\daemon.json
 ```
 
-Không trộn semantics Linux container, Windows container và Windows host. Hãy xác minh `OSType` của Engine trước khi áp dụng các tùy chọn storage, networking hoặc logging.
+Do not mix Linux container, Windows container, and Windows host semantics. Verify the Engine's `OSType` before applying storage, networking, or logging options.
 
-### 3.4. Bảng tra cứu nhanh
+### 3.4. Quick Reference Table
 
-| Môi trường | Vị trí/cách quản lý thường gặp | Cách xác minh quan trọng |
+| Environment | Common location/management method | Key verification |
 |---|---|---|
-| Linux rootful Engine | `/etc/docker/daemon.json`, systemd hoặc service manager | `docker context show`, `dockerd` flags, `systemctl cat docker` nếu dùng systemd |
-| Linux rootless Engine | `~/.config/docker/daemon.json` hoặc đường dẫn theo `XDG_CONFIG_HOME` | Xem user sở hữu daemon, user service, context/socket |
-| Docker Desktop Linux containers | Màn hình Settings → Docker Engine và chính sách Desktop | Đọc Engine settings trong Desktop, `docker info` |
-| Windows containers / Windows Engine | `C:\ProgramData\docker\config\daemon.json` trong mô hình được hỗ trợ | Kiểm tra Docker service và Windows Engine config |
-| Remote Docker Engine | File cấu hình **trên host daemon từ xa** | `docker context show`, `docker info`, quyền vận hành remote host |
+| Linux rootful Engine | `/etc/docker/daemon.json`, systemd or service manager | `docker context show`, `dockerd` flags, `systemctl cat docker` if using systemd |
+| Linux rootless Engine | `~/.config/docker/daemon.json` or path per `XDG_CONFIG_HOME` | Check daemon-owning user, user service, context/socket |
+| Docker Desktop Linux containers | Settings → Docker Engine screen and Desktop policy | Read Engine settings in Desktop, `docker info` |
+| Windows containers / Windows Engine | `C:\ProgramData\docker\config\daemon.json` in supported setups | Check Docker service and Windows Engine config |
+| Remote Docker Engine | Configuration file **on the remote daemon host** | `docker context show`, `docker info`, remote host operational access |
 
-**Không phải file nào có tên `daemon.json` cũng đang được Engine hiện tại sử dụng.** Phải xác minh đúng host, đúng user, đúng config path và đúng service manager.
+**Not every file named `daemon.json` is actually used by the current Engine.** You must verify the right host, right user, right config path, and right service manager.
 
-## 4. Cú pháp JSON và cách daemon nhận cấu hình
+## 4. JSON Syntax and How the Daemon Reads Configuration
 
-Ví dụ file tối giản cấu hình rotation cho logging driver `json-file`:
+Minimal example configuring rotation for the `json-file` logging driver:
 
 ```json
 {
@@ -142,23 +142,23 @@ Ví dụ file tối giản cấu hình rotation cho logging driver `json-file`:
 }
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `log-driver` chọn logging driver mặc định cho **container mới** nếu không có override khác.
-- `log-opts` đặt các option cho driver; với Docker, **giá trị log options trong JSON cần viết dạng chuỗi**, kể cả những giá trị giống số hoặc boolean.
-- `"10m"` và `"3"` là **chuỗi JSON**.
+- `log-driver` selects the default logging driver for **new containers** unless overridden.
+- `log-opts` sets options for the driver; for Docker, **log option values in JSON must be written as strings**, even when values look like numbers or booleans.
+- `"10m"` and `"3"` are **JSON strings**.
 
-### 4.1. Những lỗi JSON cơ bản
+### 4.1. Basic JSON Errors
 
-JSON yêu cầu:
+JSON requires:
 
-1. Key và string nằm trong **dấu nháy kép**.
-2. Các phần tử và thuộc tính được phân tách bằng dấu phẩy đúng chỗ.
-3. **Không có dấu phẩy cuối** trong object/array.
-4. **Không có comment** kiểu `//` hoặc `#` trong file JSON chuẩn.
-5. Không khai báo trùng cùng một key rồi giả định parser sẽ báo lỗi hoặc ưu tiên bản mình muốn.
+1. Keys and strings enclosed in **double quotes**.
+2. Elements and properties separated by commas in the right places.
+3. **No trailing commas** in objects/arrays.
+4. **No comments** like `//` or `#` in standard JSON files.
+5. Never declaring duplicate keys and assuming the parser will error or prefer the version you want.
 
-Ví dụ **sai cú pháp**, chỉ để đọc:
+**Syntactically invalid** example, for reading only:
 
 ```text
 {
@@ -169,52 +169,52 @@ Ví dụ **sai cú pháp**, chỉ để đọc:
 }
 ```
 
-Dấu phẩy sau `"3"` là trailing comma nên JSON không hợp lệ. Một dạng lỗi khác là viết `"max-file": 3`: JSON **vẫn hợp cú pháp**, nhưng đối với `log-opts` của Docker, giá trị số này không đúng kiểu chuỗi được yêu cầu. Vì vậy cần kiểm tra cả **cú pháp JSON** lẫn **schema/ngữ nghĩa Docker daemon**.
+The comma after `"3"` is a trailing comma, making the JSON invalid. Another error pattern is writing `"max-file": 3`: the JSON **is syntactically valid**, but for Docker's `log-opts`, a numeric value does not match the required string type. Thus you must check both **JSON syntax** and **Docker daemon schema/semantics**.
 
-### 4.2. `daemon.json` và các cờ khởi động `dockerd` có thể mâu thuẫn
+### 4.2. `daemon.json` and `dockerd` Startup Flags Can Conflict
 
-Docker daemon nhận cấu hình từ cả file và command-line flags. Nếu cùng một directive được đặt ở **cả hai nơi**, daemon có thể từ chối khởi động vì cấu hình bị trùng, thay vì tự ưu tiên một bên.
+The Docker daemon accepts configuration from both the file and command-line flags. If the same directive is set in **both places**, the daemon may refuse to start due to duplicate configuration rather than picking one side automatically.
 
-Ví dụ có khả năng gây xung đột:
+Example likely to cause a conflict:
 
-- Linux systemd unit khởi động `dockerd -H fd://`.
-- Người vận hành thêm trường `"hosts"` vào `daemon.json` để thay socket listener.
-- Docker phát hiện `hosts` được chỉ định ở cả CLI flag `-H` và file JSON.
+- The Linux systemd unit starts `dockerd -H fd://`.
+- An operator adds `"hosts"` to `daemon.json` to change the socket listener.
+- Docker detects `hosts` specified in both the `-H` CLI flag and the JSON file.
 
-**Không tự khắc phục bằng cách bật một TCP socket không mã hóa.** Docker API thường có quyền quản trị rất mạnh trên host; mở `tcp://0.0.0.0:2375` mà không có xác thực/TLS phù hợp là rủi ro nghiêm trọng.
+**Do not "fix" this by enabling an unencrypted TCP socket.** The Docker API typically carries powerful host-level privileges; opening `tcp://0.0.0.0:2375` without proper authentication/TLS is a serious risk.
 
-Trước khi thêm khóa như `hosts`, cần xem cách Docker được start. Nếu dùng systemd, có thể quan sát:
+Before adding a key like `hosts`, check how Docker is started. If using systemd, you can inspect:
 
 ```bash
-# CHỈ ĐỌC trên Linux host có systemd.
+# READ-ONLY on a Linux host with systemd.
 sudo systemctl cat docker
 sudo systemctl show docker -p ExecStart
 ```
 
-Tương tự, các tùy chọn khác có thể được đặt bằng flags, service overrides hoặc chính sách nền tảng. **Một file JSON hợp lệ không bảo đảm daemon khởi động được khi ghép với cấu hình service manager**.
+Similarly, other options may be set by flags, service overrides, or platform policies. **A valid JSON file does not guarantee the daemon will start when combined with the service manager's configuration.**
 
-## 5. Những nhóm cấu hình thường gặp và mức độ rủi ro
+## 5. Common Configuration Groups and Risk Levels
 
-| Nhóm/khóa ví dụ | Mục đích | Điều cần kiểm tra trước khi thay |
+| Example group/key | Purpose | What to verify before changing |
 |---|---|---|
-| `log-driver`, `log-opts` | Logging mặc định cho container mới | Driver hỗ trợ option nào, log rotation, nhu cầu đọc `docker logs` |
-| `data-root` | Đường dẫn lưu trạng thái của Docker Engine | Dung lượng, filesystem, quyền, di chuyển dữ liệu, downtime, backup |
-| `storage-driver` | Driver quản lý image/container layers | Tương thích kernel/filesystem, dữ liệu hiện có, phương án migration |
-| `default-address-pools` | Dải cấp subnet mặc định cho một số network mới | Trùng subnet LAN/VPN/Kubernetes/CI, còn bao nhiêu địa chỉ |
-| `bip` và các thiết lập bridge | Điều chỉnh mạng bridge mặc định | Routing/firewall/port publishing và container connectivity |
-| `registry-mirrors` | Chọn registry mirror khi pull image được hỗ trợ | Trust, TLS, availability, cache policy, content identity |
-| `insecure-registries` | Cho phép registry có chính sách kết nối kém an toàn hơn | Nguy cơ MITM/giả mạo, ngoại lệ bảo mật có kiểm soát |
-| `hosts`, TLS options | Định nghĩa nơi Docker API lắng nghe | Xung đột cờ `-H`, xác thực, quyền truy cập mạng |
-| `live-restore` | Giảm gián đoạn container trong một số tình huống daemon không khả dụng | Điều kiện nền tảng, tính năng được hỗ trợ, không bảo đảm zero downtime |
-| `debug` hoặc cấu hình metrics | Hỗ trợ quan sát Engine | Dung lượng log, metadata nhạy cảm, endpoint metrics bị lộ |
-| `userns-remap` | Ánh xạ UID/GID container theo user namespace | Quyền bind mount/volume, compatibility, ảnh hưởng container cũ |
-| `iptables` và firewall-related options | Cách Engine quản lý một phần quy tắc mạng | Port publishing, NAT, định tuyến và chính sách tường lửa |
+| `log-driver`, `log-opts` | Default logging for new containers | Which options the driver supports, log rotation, `docker logs` readability needs |
+| `data-root` | Path storing Docker Engine state | Disk space, filesystem, permissions, data migration, downtime, backup |
+| `storage-driver` | Driver managing image/container layers | Kernel/filesystem compatibility, existing data, migration plan |
+| `default-address-pools` | Default subnet allocation pools for some new networks | Overlaps with LAN/VPN/Kubernetes/CI subnets, remaining address capacity |
+| `bip` and bridge settings | Adjust default bridge network | Routing/firewall/port publishing and container connectivity |
+| `registry-mirrors` | Select registry mirror for supported image pulls | Trust, TLS, availability, cache policy, content identity |
+| `insecure-registries` | Allow registries with weaker connection policies | MITM/spoofing risk, controlled security exception |
+| `hosts`, TLS options | Define where the Docker API listens | `-H` flag conflicts, authentication, network access control |
+| `live-restore` | Reduce container disruption during certain daemon unavailability events | Platform conditions, supported features, does not guarantee zero downtime |
+| `debug` or metrics config | Aid Engine observability | Log volume, sensitive metadata, exposed metrics endpoints |
+| `userns-remap` | Map container UID/GID via user namespaces | Bind mount/volume permissions, compatibility, impact on old containers |
+| `iptables` and firewall-related options | How the Engine manages certain network rules | Port publishing, NAT, routing, and firewall policy |
 
-Danh sách trên không phải đầy đủ mọi khóa/giá trị hợp lệ. **Khả năng hỗ trợ thay đổi theo phiên bản Docker Engine, nền tảng và mode vận hành**; cần tham chiếu tài liệu tương ứng và kiểm tra với binary `dockerd` đang dùng.
+The list above is not an exhaustive list of all valid keys/values. **Support varies by Docker Engine version, platform, and operating mode**; consult the relevant documentation and verify against the `dockerd` binary in use.
 
-### 5.1. `data-root` là lựa chọn có tác động lớn
+### 5.1. `data-root` Is a High-Impact Choice
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -222,19 +222,19 @@ Ví dụ:
 }
 ```
 
-Đây là minh họa cú pháp, **không phải yêu cầu đổi data-root để thực hành**. Thay `data-root` làm Docker Engine tra cứu dữ liệu quản lý tại đường dẫn khác. Nếu thư mục mới trống, Engine có thể hiển thị không có image/container/volume trước đó dù dữ liệu cũ vẫn nằm ở nơi cũ.
+This illustrates syntax, **not a requirement to change `data-root` for practice**. Changing `data-root` tells Docker Engine to look up managed data at a different path. If the new directory is empty, the Engine may show no previous images/containers/volumes even though the old data still sits in the old location.
 
-Không dùng một lệnh copy dữ liệu khi daemon vẫn ghi, không đổi storage driver đồng thời và không tự xóa `/var/lib/docker`. Quy trình chuyển dữ liệu phải xét daemon stop, tính nhất quán, quyền/SELinux, filesystem capabilities, ổ đĩa, rollback và cách xử lý volume.
+Do not run a plain file copy while the daemon is still writing, do not change the storage driver at the same time, and do not delete `/var/lib/docker` on your own. A data migration process must account for stopping the daemon, consistency, permissions/SELinux, filesystem capabilities, disk space, rollback, and volume handling.
 
-### 5.2. `storage-driver` không phải một tối ưu vô hại
+### 5.2. `storage-driver` Is Not a Harmless Optimization
 
-Thay đổi storage driver có thể khiến image/container layers cũ **không còn nhìn thấy dưới driver mới**, hoặc có ràng buộc filesystem/kernel riêng. Nếu workload stateful dựa vào writable layer thay vì volume đã quản lý, rủi ro càng lớn.
+Changing the storage driver can make old image/container layers **no longer visible under the new driver**, or impose distinct filesystem/kernel constraints. If stateful workloads rely on the writable layer instead of managed volumes, the risk is even higher.
 
-Đối với production, coi thay driver như **migration hạ tầng**: backup, mô hình thử nghiệm, đánh giá ảnh hưởng với container đang chạy, chuẩn bị rollback và cách khôi phục trạng thái. Không gộp thay driver với update logging trong cùng một change nhỏ.
+For production, treat changing the driver as an **infrastructure migration**: backups, test environment, impact assessment on running containers, prepared rollback, and state recovery plan. Do not bundle a driver change with a small logging update in the same change.
 
-### 5.3. `default-address-pools` tác động lên mạng mới, không tự sửa mạng cũ
+### 5.3. `default-address-pools` Affects New Networks, Not Existing Ones
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -244,52 +244,52 @@ Ví dụ:
 }
 ```
 
-Đây là **dải ví dụ**, không phải dải subnet nên dùng trên mọi công ty. Một pool `/16` chia thành các mạng `/24` có thể được Engine cấp cho các user-defined networks mới theo cấu hình thích hợp.
+This is an **example range**, not a subnet range suitable for every company. A `/16` pool subdivided into `/24` networks can be allocated by the Engine to new user-defined networks under appropriate configurations.
 
-Trước khi dùng, phải kiểm tra dải này **không chồng lên LAN, VPN, routing trong cloud, Kubernetes, WSL hoặc network hiện có**. Thay pool không tự đổi địa chỉ của mạng Docker đã tồn tại. Khi cần migrate mạng cũ, phải lập kế hoạch recreate và kiểm tra lại kết nối.
+Before using it, verify the range **does not overlap with LAN, VPN, cloud routing, Kubernetes, WSL, or existing networks**. Changing the pool does not automatically re-address existing Docker networks. When old networks need migration, plan to recreate them and re-verify connectivity.
 
-### 5.4. Registry mirrors và “insecure registry” không cùng ý nghĩa
+### 5.4. Registry Mirrors and "Insecure Registry" Do Not Mean the Same Thing
 
-`registry-mirrors` có thể giảm phụ thuộc vào một đường pull hoặc tăng hiệu năng cache cho những trường hợp được hỗ trợ. Mirror vẫn cần quyền, TLS, availability và cơ chế đảm bảo content phù hợp.
+`registry-mirrors` can reduce dependency on a single pull path or improve cache performance in supported cases. Mirrors still require proper permissions, TLS, availability, and content integrity mechanisms.
 
-`insecure-registries` lại là một ngoại lệ về cách Docker kết nối registry, có thể làm giảm đảm bảo xác thực/transport security. **Không dùng insecure registry để “chữa” chứng chỉ TLS sai trong production** nếu có thể cấu hình CA/certificate hợp lệ.
+`insecure-registries`, by contrast, is an exception to how Docker connects to registries that can weaken authentication/transport security guarantees. **Do not use `insecure-registries` to "fix" broken TLS certificates in production** when a valid CA/certificate can be configured.
 
-Kể cả khi pull thành công từ mirror, tag vẫn có thể thay đổi; muốn triển khai đúng artifact đã phê duyệt cần pin digest và kiểm chứng provenance/chữ ký bằng pipeline riêng.
+Even when pulling successfully from a mirror, tags remain mutable; to deploy the exact approved artifact, pin digests and verify provenance/signatures through a separate pipeline.
 
-## 6. Kiểm tra trước khi sửa: xác định đúng Engine và trạng thái ban đầu
+## 6. Pre-Edit Checks: Identify the Right Engine and Baseline State
 
-Không nên bắt đầu bằng `sudo nano /etc/docker/daemon.json` ngay. Trước tiên phải trả lời **“mình đang sửa daemon nào, có workload gì và trạng thái ban đầu ra sao?”**.
+You should not start directly with `sudo nano /etc/docker/daemon.json`. First answer: **"Which daemon am I editing, what workloads are running, and what is the baseline state?"**
 
-### 6.1. Kiểm tra Docker context, client và server
+### 6.1. Check Docker Context, Client, and Server
 
 ```bash
-# Các lệnh chỉ đọc, không thay cấu hình Engine.
+# Read-only commands; do not modify Engine configuration.
 docker context show
 docker context ls
 docker version
 docker info
 ```
 
-Trong `docker version`, phân biệt Client với Server. Nếu không có phần Server hoặc `docker info` báo không kết nối được, phải xử lý kết nối/context hoặc daemon hiện đang hỏng **trước khi thay config**.
+In `docker version`, distinguish Client from Server. If the Server section is missing or `docker info` reports a connection failure, resolve connectivity/context or the currently broken daemon **before editing config**.
 
-Thông tin dạng gọn:
+Compact output:
 
 ```bash
 docker info --format \
   'Engine={{.Name}} OS={{.OSType}} Driver={{.Driver}} Root={{.DockerRootDir}} Log={{.LoggingDriver}}'
 ```
 
-Kết quả giúp xác định:
+The output helps identify:
 
-- Tên Engine/host mà CLI đang truy cập.
-- Linux hay Windows container Engine.
-- Storage driver hiện tại.
-- Docker Root Dir hiện đang được daemon sử dụng.
-- Logging driver mặc định đang được báo cáo.
+- The Engine/host name the CLI is accessing.
+- Whether it is a Linux or Windows container Engine.
+- The current storage driver.
+- The Docker Root Dir currently used by the daemon.
+- The reported default logging driver.
 
-**Không dùng `DockerRootDir` để tự ý sửa file bên trong thư mục Docker data.** Nó chỉ cho biết nơi daemon quản lý dữ liệu; sửa trực tiếp metadata Docker là rủi ro gây hỏng image/container state.
+**Do not use `DockerRootDir` to manually edit files inside Docker's data directory.** It only indicates where the daemon manages data; editing Docker metadata directly risks corrupting image/container state.
 
-### 6.2. Lập inventory tác động trước khi khởi động lại
+### 6.2. Build an Impact Inventory Before Restarting
 
 ```bash
 docker ps -a
@@ -298,89 +298,89 @@ docker volume ls
 docker system df
 ```
 
-Tùy môi trường, còn cần ghi nhận:
+Depending on the environment, also record:
 
-| Nhóm | Câu hỏi preflight | Tác động cần tính |
+| Area | Preflight question | Impact to account for |
 |---|---|---|
-| Production containers | Container nào đang chạy và service nào không có replica? | Downtime có thể ảnh hưởng người dùng |
-| Stateful workloads | Database, volume, upload và dữ liệu đang ghi nằm ở đâu? | Tính nhất quán, backup và phục hồi |
-| Networking | Có bridge, overlay, VPN hoặc subnet tùy chỉnh nào? | Trùng dải mạng, mất routing và port publishing |
-| Logging | Log driver/options hiện tại là gì? | Thay đổi cách lưu log, đọc log, dung lượng |
-| CI/builders | Có builds, pulls, deployment jobs đang chạy? | Job có thể bị ngắt nếu daemon restart |
-| Registry | Có mirror/credentials/certificate riêng không? | Pull/build có thể thất bại |
-| Remote clients | Có công cụ quản lý Docker API từ xa? | Mất kết nối khi daemon restart |
+| Production containers | Which containers are running and which services lack replicas? | Downtime may affect users |
+| Stateful workloads | Where are databases, volumes, uploads, and active writes located? | Consistency, backup, and recovery |
+| Networking | Are there custom bridges, overlays, VPNs, or subnets? | Subnet overlap, lost routing and port publishing |
+| Logging | What are the current log driver/options? | Changes to log storage, reading, and disk usage |
+| CI/builders | Are builds, pulls, or deployment jobs running? | Jobs may be interrupted if the daemon restarts |
+| Registry | Are there custom mirrors/credentials/certificates? | Pulls/builds may fail |
+| Remote clients | Are external tools managing the Docker API remotely? | Connection loss during daemon restart |
 
-Một phần inventory nằm **ngoài Docker** như load balancer, alert rules, cron/CI, backup agents. Phải hỏi người quản trị hệ thống đó trước khi thay các tùy chọn có tác động toàn Engine.
+Part of the inventory lies **outside Docker**, such as load balancers, alert rules, cron/CI, and backup agents. Consult the owners of those systems before changing Engine-wide options.
 
-### 6.3. Xác định cấu hình hiện hành đến từ đâu
+### 6.3. Determine Where Current Configuration Comes From
 
-Trên Linux dùng systemd:
+On Linux with systemd:
 
 ```bash
-# CHỈ ĐỌC trên host đang thực sự chạy daemon cần thay.
+# READ-ONLY on the host actually running the daemon to be changed.
 sudo systemctl cat docker
 sudo systemctl show docker -p ExecStart
 
-# Đọc file cấu hình chỉ khi nó tồn tại và đúng path.
+# Read the config file only if it exists and is at the right path.
 sudo cat /etc/docker/daemon.json
 ```
 
-`systemctl cat docker` có thể cho thấy unit chính và drop-ins; `ExecStart` cho biết dòng chạy `dockerd`. Kiểm tra xem daemon có dùng `--config-file` riêng, `-H`, `--data-root` hay flags khác trùng với khóa định thêm vào JSON không.
+`systemctl cat docker` shows the main unit and drop-ins; `ExecStart` shows the `dockerd` launch line. Check whether the daemon uses a custom `--config-file`, `-H`, `--data-root`, or other flags that conflict with keys you plan to add to JSON.
 
-Không tự sửa unit file/drop-in của Docker chỉ để xử lý một lỗi JSON nếu chưa hiểu cơ chế kích hoạt service. Trên rootless Engine, cần xem **user service** tương ứng; Docker Desktop có cách cấu hình khác.
+Do not edit Docker's unit file/drop-in just to work around a JSON error without understanding the service activation mechanism. On a rootless Engine, inspect the corresponding **user service**; Docker Desktop has a different configuration flow.
 
-## 7. Ba mức xác minh: JSON, daemon schema và cấu hình đã có hiệu lực
+## 7. Three Verification Levels: JSON, Daemon Schema, and Effective Configuration
 
-Một quy trình chất lượng phân biệt ba mức kiểm tra:
+A solid workflow distinguishes three verification levels:
 
 ```mermaid
 flowchart LR
-    J["Tệp JSON dự kiến"] --> S{"JSON syntax hợp lệ?"}
-    S -->|"Không"| E["Sửa dấu ngoặc / dấu phẩy / kiểu dữ liệu"]
-    S -->|"Có"| V{"dockerd --validate đạt?"}
-    V -->|"Không"| F["Sửa option, kiểu dữ liệu hoặc version"]
-    V -->|"Có"| P["Đánh giá flags, compatibility, impacts"]
-    P --> A["Apply trong change window"]
-    A --> R{"Docker server và workload đúng?"}
-    R -->|"Không"| B["Rollback / recovery"]
-    R -->|"Có"| O["Ghi evidence và theo dõi"]
+    J["Candidate JSON file"] --> S{"Valid JSON syntax?"}
+    S -->|"No"| E["Fix brackets / commas / types"]
+    S -->|"Yes"| V{"dockerd --validate passes?"}
+    V -->|"No"| F["Fix option, data type, or version"]
+    V -->|"Yes"| P["Assess flags, compatibility, impacts"]
+    P --> A["Apply in change window"]
+    A --> R{"Docker server and workloads OK?"}
+    R -->|"No"| B["Rollback / recovery"]
+    R -->|"Yes"| O["Record evidence and monitor"]
 ```
 
-### 7.1. Mức 1 — JSON hợp cú pháp
+### 7.1. Level 1 — Syntactically Valid JSON
 
-Nếu có `jq`, có thể dùng:
+If `jq` is available:
 
 ```bash
-# Đây là bước parse JSON, không kiểm tra semantics của Docker.
+# This parses JSON syntax only; it does not check Docker semantics.
 jq -e . daemon.lab.json >/dev/null
 ```
 
-Lệnh cần có `jq` trong môi trường chạy. Parser JSON thường phát hiện thiếu dấu ngoặc/dấu phẩy hoặc comment không hợp lệ, **không tự biết tên khóa Docker nào được hỗ trợ**.
+This requires `jq` in the runtime environment. A JSON parser catches missing brackets/commas or invalid comments, **but does not know which Docker keys are supported**.
 
-Nếu không có `jq`, có thể dùng một JSON parser đáng tin cậy khác, nhưng không được thay kiểm tra Docker daemon schema bằng việc chỉ nhìn file bằng mắt.
+If `jq` is unavailable, another reliable JSON parser can be used, but visual inspection must never replace Docker daemon schema checks.
 
-### 7.2. Mức 2 — Validate bằng chính `dockerd`
+### 7.2. Level 2 — Validate with `dockerd` Itself
 
-Trên Linux Docker Engine có binary hỗ trợ tùy chọn này:
+On a Linux Docker Engine whose binary supports this option:
 
 ```bash
-# Ví dụ validate file lab riêng, không tác động daemon đang chạy.
+# Example validating a separate lab file without affecting the running daemon.
 dockerd --validate --config-file ./daemon.lab.json
 ```
 
-Với file trên host Engine và quyền đọc phù hợp:
+For the live file on an Engine host with appropriate read permissions:
 
 ```bash
 sudo dockerd --validate --config-file=/etc/docker/daemon.json
 ```
 
-Khi Docker daemon phiên bản hiện tại hỗ trợ `--validate`, chế độ này dùng để **kiểm tra file cấu hình mà không khởi động một daemon mới**. Dùng `dockerd --help`/tài liệu của đúng phiên bản để xác nhận tham số được hỗ trợ. Trên Docker Desktop laptop có thể **không có `dockerd` binary trực tiếp** trong terminal host; dùng cơ chế validate trong Engine settings/host phù hợp, không cố cài một daemon thứ hai chỉ để kiểm tra.
+When the installed Docker daemon version supports `--validate`, this mode **checks the config file without starting a new daemon**. Check `dockerd --help` and the documentation for your exact version to confirm flag support. On a Docker Desktop laptop, there may **not be a direct `dockerd` binary** in the host terminal; use the Desktop Engine settings validation/host mechanism instead of installing a second daemon just to test.
 
-Quan trọng: `dockerd --validate` kiểm tra tính hợp lệ của file trong phạm vi công cụ, nhưng **không mô phỏng toàn bộ trạng thái runtime, flags systemd, kết nối registry, collision với mạng thật hoặc availability của storage**. Một file vượt qua validation vẫn có thể gây lỗi khi daemon khởi động với môi trường thực.
+Important: `dockerd --validate` checks file validity within the tool's scope, but **does not simulate full runtime state, systemd flags, registry connectivity, collisions with real networks, or storage availability**. A file that passes validation can still cause startup failures in the real environment.
 
-### 7.3. Mức 3 — Quan sát Engine sau khi áp dụng
+### 7.3. Level 3 — Observe the Engine After Applying
 
-Sau khi cấu hình được áp dụng bằng quy trình có kiểm soát:
+After the configuration is applied through a controlled procedure:
 
 ```bash
 docker version
@@ -391,22 +391,22 @@ docker network ls
 docker volume ls
 ```
 
-Phải kiểm tra thêm **hành vi cụ thể của thay đổi**, ví dụ tạo container mới và xem logging config, hoặc tạo network thử trong dải dự kiến. `docker info` thành công không chứng minh mọi setting mới hợp lệ về mặt nghiệp vụ.
+You must also test the **specific behavior of the change**, such as creating a new container and checking its logging config, or creating a test network in the expected range. `docker info` succeeding does not prove every new setting is valid for business workloads.
 
-## 8. Lab không gián đoạn: chuẩn bị file mẫu và validate trước
+## 8. Non-Disruptive Lab: Prepare a Sample File and Validate First
 
-Lab này **không sửa `/etc/docker/daemon.json`**, không restart Docker daemon và không tạo/xóa container. Nó giúp người học tập trung vào JSON syntax, option types và quy trình kiểm tra ban đầu.
+This lab **does not edit `/etc/docker/daemon.json`**, does not restart the Docker daemon, and does not create or delete containers. It helps learners focus on JSON syntax, option types, and the initial validation workflow.
 
-Điều kiện: có trình chỉnh sửa text và một bản `dockerd` hỗ trợ `--validate` nếu muốn chạy bước Docker validation. Khi chỉ có Docker Desktop CLI mà không có binary dockerd, có thể kiểm tra JSON syntax trên máy và chuyển bước validation sang môi trường quản trị Engine được phép.
+Prerequisites: a text editor and a `dockerd` binary supporting `--validate` if running the Docker validation step. When only the Docker Desktop CLI is available without a local `dockerd` binary, you can check JSON syntax locally and run the validation step in an authorized Engine administration environment.
 
-### 8.1. Tạo thư mục lab riêng
+### 8.1. Create a Dedicated Lab Directory
 
 ```text
 daemon-config-lab/
 └── daemon.lab.json
 ```
 
-Nội dung `daemon.lab.json`:
+Contents of `daemon.lab.json`:
 
 ```json
 {
@@ -418,27 +418,27 @@ Nội dung `daemon.lab.json`:
 }
 ```
 
-`max-size` là ngưỡng dung lượng một file log theo tùy chọn driver; `max-file` là số file log được giữ khi rotation diễn ra theo semantics của `json-file` driver.
+`max-size` is the size threshold per log file per driver option; `max-file` is the number of log files retained when rotation occurs under `json-file` driver semantics.
 
-**Chọn `json-file` trong lab** vì dễ quan sát cơ chế mặc định trên nhiều Engine. Với hệ thống thực, Docker còn hỗ trợ `local` logging driver với cơ chế lưu/rotation khác. Không đổi driver chỉ vì nhìn thấy ví dụ này.
+**`json-file` is chosen in the lab** because its default mechanism is easy to observe on many Engines. In real systems, Docker also supports the `local` logging driver with different storage/rotation behavior. Do not switch drivers just because you saw this example.
 
-### 8.2. Validate file lab
+### 8.2. Validate the Lab File
 
-Tại thư mục `daemon-config-lab`:
+Inside `daemon-config-lab`:
 
 ```bash
-# Optional nếu jq đã cài.
+# Optional if jq is installed.
 jq -e . daemon.lab.json >/dev/null
 
-# Trên Linux host có dockerd tương thích:
+# On a Linux host with a compatible dockerd:
 dockerd --validate --config-file ./daemon.lab.json
 ```
 
-Lệnh thứ hai không restart daemon đang chạy. Nếu binary không tồn tại, **đừng kết luận JSON không hợp lệ**; đó là vấn đề môi trường kiểm tra. Nếu trả lỗi, đọc đúng nguyên nhân, phiên bản và output trước khi sửa nội dung.
+The second command does not restart the running daemon. If the binary does not exist, **do not conclude the JSON is invalid**; that is a test-environment issue. If it returns an error, read the exact cause, version, and output before editing the file.
 
-### 8.3. Thử một lỗi cú pháp
+### 8.3. Try a Syntax Error
 
-Sao chép thành một file **lab riêng** `daemon.invalid.json` với dấu phẩy cuối để học cách báo lỗi:
+Copy to a **separate lab file** `daemon.invalid.json` with a trailing comma to observe error reporting:
 
 ```text
 {
@@ -449,9 +449,9 @@ Sao chép thành một file **lab riêng** `daemon.invalid.json` với dấu ph�
 }
 ```
 
-Vì đây là **JSON sai cú pháp**, trình parser hoặc `dockerd --validate` cần báo lỗi thay vì coi đó là cấu hình có thể áp dụng. Không sao chép ví dụ lỗi này vào file daemon thực.
+Because this is **invalid JSON syntax**, the parser or `dockerd --validate` should report an error instead of treating it as an applicable configuration. Do not copy this broken example into a real daemon config file.
 
-### 8.4. Thử một lỗi kiểu dữ liệu
+### 8.4. Try a Data Type Error
 
 ```json
 {
@@ -462,96 +462,96 @@ Vì đây là **JSON sai cú pháp**, trình parser hoặc `dockerd --validate` 
 }
 ```
 
-Đây là JSON hợp cú pháp nhưng **`max-file` được viết dạng number**, không phải string. Với Docker daemon `log-opts` cần kiểu string, nên có thể bị từ chối trong bước validation. Sửa đúng thành `"max-file": "3"`; không lách kiểm tra bằng cách bỏ hẳn log rotation mà không đánh giá tác động.
+This is syntactically valid JSON, but **`max-file` is written as a number**, not a string. Since Docker daemon `log-opts` require string types, this can be rejected during validation. Fix it properly to `"max-file": "3"`; do not bypass checks by removing log rotation altogether without evaluating the impact.
 
-### 8.5. Ý nghĩa của lab
+### 8.5. What the Lab Demonstrates
 
-| Kết quả | Được phép kết luận | Chưa được phép kết luận |
+| Result | What you may conclude | What you may NOT conclude yet |
 |---|---|---|
-| JSON parser báo thành công | Cấu trúc JSON có thể parse | Daemon chấp nhận mọi option |
-| `dockerd --validate` thành công | File được binary hiện tại chấp nhận trong phạm vi validation | Restart thực sẽ không gây downtime |
-| Service manager không có flags trùng | Giảm rủi ro conflict | Network/storage và dependencies chắc chắn tương thích |
-| Sau rollout `docker info` đúng | Engine hiện tại đang báo cấu hình mới | Container cũ tự áp dụng mọi default mới |
+| JSON parser succeeds | The JSON structure is parseable | That the daemon accepts all options |
+| `dockerd --validate` succeeds | The file is accepted by the current binary within validation scope | That a real restart will cause zero downtime |
+| Service manager has no conflicting flags | Reduced conflict risk | That network/storage and dependencies are guaranteed compatible |
+| Post-rollout `docker info` matches | The current Engine reports the new configuration | That old containers automatically apply all new defaults |
 
-**Chỉ khi đủ bốn lớp kiểm tra phù hợp và có kế hoạch rollback**, mới nên triển khai thay đổi lên Engine đang phục vụ workload thật.
+**Only when all four appropriate check layers pass and a rollback plan exists** should you deploy a change to an Engine serving real workloads.
 
-## 9. Đánh giá riêng thay đổi logging defaults trước khi áp dụng
+## 9. Specifically Assessing Logging Default Changes Before Applying
 
-### 9.1. Kiểm tra log driver hiện tại
+### 9.1. Check the Current Log Driver
 
 ```bash
 docker info --format 'DefaultLoggingDriver={{.LoggingDriver}}'
 ```
 
-Ở một Engine không tùy chỉnh, default logging driver thường là `json-file`. Nhưng không nên mặc định tất cả Engine đều như vậy: Docker Desktop, hạ tầng do tổ chức quản lý và từng container có thể có cấu hình khác.
+On an uncustomized Engine, the default logging driver is often `json-file`. However, do not assume every Engine is the same: Docker Desktop, organization-managed infrastructure, and individual containers may be configured differently.
 
-Để xem một container đang chạy thực dùng driver/options gì:
+To inspect what driver/options a running container actually uses:
 
 ```bash
-# Thay CONTAINER_THUC bằng tên/ID container đã tồn tại.
-docker inspect CONTAINER_THUC \
+# Replace REAL_CONTAINER with an existing container name/ID.
+docker inspect REAL_CONTAINER \
   --format 'Driver={{.HostConfig.LogConfig.Type}} Options={{json .HostConfig.LogConfig.Config}}'
 ```
 
-Vì `LogConfig` được lưu trong container config, việc thay default của daemon **không đảm bảo** chỉnh lại những container cũ đã tồn tại.
+Because `LogConfig` is stored in container configuration, changing the daemon default **does not guarantee** retrofitting existing containers.
 
-### 9.2. Rotation giải quyết một phần bài toán disk pressure
+### 9.2. Rotation Solves Only Part of Disk Pressure
 
-Với `json-file`, nếu không cấu hình rotation, log có thể tiếp tục tăng tới giới hạn tài nguyên lưu trữ. Thêm `max-size` và `max-file` giúp giới hạn số lượng/kích thước file do driver quản lý theo policy, nhưng:
+With `json-file`, if rotation is not configured, logs can grow until storage limits are reached. Adding `max-size` and `max-file` caps the number/size of files managed by the driver per policy, but:
 
-- Log lịch sử có thể đã rất lớn, cần kế hoạch retention và kiểm tra thực tế.
-- Một container cũ có thể vẫn giữ logging settings cũ.
-- Các driver như `journald`, `fluentd`, `awslogs`, `local` có option/behavior khác nhau.
-- Không phải mọi driver đều hỗ trợ `docker logs` và rotation theo cùng cách.
-- Không nên xóa thủ công các file trong thư mục lưu trữ nội bộ Docker để giải quyết disk pressure.
+- Historical logs may already be huge, requiring a retention plan and actual inspection.
+- Existing containers may retain old logging settings.
+- Drivers like `journald`, `fluentd`, `awslogs`, and `local` have different options/behaviors.
+- Not every driver supports `docker logs` and rotation in the same way.
+- You should never manually delete files inside Docker's internal storage directories to relieve disk pressure.
 
-### 9.3. “Có log” không đồng nghĩa “đã lưu log an toàn”
+### 9.3. "Having Logs" Does Not Mean "Storing Logs Safely"
 
-Nếu log có secret, access token hoặc dữ liệu cá nhân, rotation chỉ giới hạn dung lượng, **không giải quyết yêu cầu bảo mật và tuân thủ**. Cần chính sách phân loại log, redaction, access control, retention, đồng bộ về collector và backup nếu có yêu cầu.
+If logs contain secrets, access tokens, or personal data, rotation only caps disk usage; **it does not satisfy security and compliance requirements**. You need log classification, redaction, access control, retention, forwarding to collectors, and backups if required.
 
-Trong production, nên có metric về disk usage, log throughput, drop/error và độ trễ khi đẩy log sang hệ thống quan sát. Một thay đổi từ `json-file` sang driver khác có thể tác động tới đường thu thập log hiện tại.
+In production, monitor metrics on disk usage, log throughput, drops/errors, and shipping latency to your observability backend. Switching from `json-file` to another driver can impact existing log collection pipelines.
 
-## 10. Quy trình thay `daemon.json` trên Linux Engine có systemd
+## 10. Procedure for Changing `daemon.json` on a Linux Engine with systemd
 
-Đây là **runbook có kiểm soát dành cho người quản trị**, không phải một script nên sao chép rồi chạy ngay trên production. Các lệnh ảnh hưởng tới service được phân biệt rõ; trước khi sử dụng phải xác minh chính sách vận hành, quyền được cấp và thời gian bảo trì.
+This is a **controlled runbook for administrators**, not a script to copy and run straight in production. Service-affecting commands are clearly marked; before using them, verify operational policies, granted permissions, and maintenance windows.
 
 ```mermaid
 flowchart TD
-    A["Preflight: đúng host/context và impact"] --> B["Lưu config gốc / tạo backup"]
-    B --> C["Chuẩn bị file candidate"]
-    C --> D{"Validate JSON và dockerd config?"}
-    D -->|"Không"| E["Sửa candidate, không restart"]
+    A["Preflight: right host/context and impact"] --> B["Save original config / create backup"]
+    B --> C["Prepare candidate file"]
+    C --> D{"Validate JSON and dockerd config?"}
+    D -->|"No"| E["Fix candidate, do not restart"]
     E --> C
-    D -->|"Có"| F["Kiểm tra flags + compatibility"]
+    D -->|"Yes"| F["Check flags + compatibility"]
     F --> G["Change approval / maintenance window"]
-    G --> H["Áp dụng file candidate"]
-    H --> I["Restart daemon theo runbook"]
-    I --> J{"Engine và workload ổn?"}
-    J -->|"Không"| K["Rollback config và phục hồi"]
-    J -->|"Có"| L["Ghi evidence, theo dõi và kết thúc"]
+    G --> H["Apply candidate file"]
+    H --> I["Restart daemon per runbook"]
+    I --> J{"Engine and workloads healthy?"}
+    J -->|"No"| K["Roll back config and recover"]
+    J -->|"Yes"| L["Record evidence, monitor, and close"]
 ```
 
-### 10.1. Bước 1 — Thu thập trạng thái và xác nhận quyền tác động
+### 10.1. Step 1 — Gather State and Confirm Authorization
 
 ```bash
-# Đọc; KHÔNG restart.
+# Read-only; DO NOT restart.
 docker context show
 docker version
 docker info --format \
-  'Engine={{.Name}} OS={{.OSType}} Root={{.DockerRootDir}} Log={{.LoggingDriver}}'
+  'Engine={{.Name}} OS={{.OSType}} Driver={{.Driver}} Root={{.DockerRootDir}} Log={{.LoggingDriver}}'
 docker ps -a
 docker network ls
 docker volume ls
 ```
 
-Chỉ tiếp tục nếu Docker context/host đúng, đã hiểu các workload chịu tác động, có backup cần thiết, phương án rollback và quyền restart daemon. Trong production, cần xét khả năng chuyển traffic sang node khác, dừng CI/build jobs và thông báo service owner.
+Proceed only if the Docker context/host is correct, affected workloads are understood, necessary backups and a rollback plan exist, and daemon restart is authorized. In production, consider draining traffic to another node, pausing CI/build jobs, and notifying service owners.
 
-### 10.2. Bước 2 — Backup file cấu hình hiện hành
+### 10.2. Step 2 — Back Up the Current Configuration File
 
-Trên **Linux rootful Engine dùng đúng file `/etc/docker/daemon.json`**:
+On a **Linux rootful Engine actually using `/etc/docker/daemon.json`**:
 
 ```bash
-# POSIX shell; sao lưu nếu file hiện có.
+# POSIX shell; back up if the file currently exists.
 STAMP=$(date +%Y%m%d-%H%M%S)
 if [ -f /etc/docker/daemon.json ]; then
   sudo cp -a /etc/docker/daemon.json \
@@ -560,15 +560,15 @@ fi
 printf 'Backup stamp: %s\n' "$STAMP"
 ```
 
-Ghi lại **đường dẫn backup thật** vào change record; không dựa vào biến `STAMP` từ một phiên terminal sẽ đóng. Nếu file ban đầu không tồn tại, cần ghi nhận **trạng thái “không có file”** để rollback đúng, không tạo nhầm một cấu hình khác.
+Record the **actual backup path** in the change record; do not rely on a `STAMP` variable from a terminal session that will close. If no file existed initially, record the **"no file existed" state** so rollback restores properly rather than leaving behind a stray config.
 
-Chỉ sao lưu file chưa đủ khi thay `data-root`, storage driver hoặc network topology. Các thay đổi đó cần kế hoạch riêng cho **dữ liệu, trạng thái và dependencies**.
+Backing up the file alone is insufficient when changing `data-root`, storage driver, or network topology. Those changes require dedicated plans for **data, state, and dependencies**.
 
-Không copy backup vào nơi có thể bị người dùng không đáng tin sửa, đặc biệt nếu cấu hình có endpoint hoặc thông tin nhạy cảm. Chỉ cấp quyền đọc cấu hình cho những đối tượng cần thiết.
+Do not copy backups to locations writable by untrusted users, especially if the config holds endpoints or sensitive details. Grant config read access only where needed.
 
-### 10.3. Bước 3 — Soạn candidate riêng, không sửa live file ngay
+### 10.3. Step 3 — Draft a Separate Candidate Instead of Editing the Live File Directly
 
-Ví dụ candidate chỉ điều chỉnh logging:
+Example candidate adjusting only logging:
 
 ```json
 {
@@ -580,108 +580,108 @@ Ví dụ candidate chỉ điều chỉnh logging:
 }
 ```
 
-Nếu daemon đang có **các thiết lập khác**, phải **merge một cách có kiểm soát** vào JSON hiện hành; **không thay nguyên file thành ví dụ trên** vì sẽ làm mất cấu hình registry, network, storage hoặc security đang dùng.
+If the daemon already has **other settings**, you must **merge them carefully** into the existing JSON; **do not overwrite the whole file with the example above**, as that would wipe out active registry, network, storage, or security configurations.
 
-Đề xuất tạo file candidate như `/tmp/daemon.json.next` trong vùng làm việc tin cậy rồi kiểm tra diff với file gốc. Khi staging trên máy chia sẻ, phải quản lý quyền file và quy tắc bảo mật. Nếu dùng configuration management/IaC, thay đổi nên được review tại nguồn và triển khai theo hệ thống đó thay vì sửa tay rồi bị automation ghi đè.
+Create a candidate file such as `/tmp/daemon.json.next` in a trusted workspace and review the diff against the original file. When staging on a shared machine, manage file permissions and security rules carefully. If configuration management/IaC is used, review the change at the source and deploy via that system rather than editing manually and having automation overwrite it.
 
-### 10.4. Bước 4 — Validate candidate trước khi apply
+### 10.4. Step 4 — Validate the Candidate Before Applying
 
 ```bash
-# Nếu jq có sẵn:
+# If jq is available:
 jq -e . /tmp/daemon.json.next >/dev/null
 
-# Trên Linux host có dockerd hỗ trợ validation:
+# On a Linux host with dockerd supporting validation:
 sudo dockerd --validate --config-file=/tmp/daemon.json.next
 ```
 
-Kế tiếp, kiểm tra flags thực của service manager:
+Next, inspect the actual service manager flags:
 
 ```bash
 sudo systemctl cat docker
 sudo systemctl show docker -p ExecStart
 ```
 
-Tìm các directive trùng ở file và cờ như `hosts`/`-H`. Xem cả tình trạng địa chỉ IP/VPN và storage nếu thay nhóm khóa liên quan. **Validate PASS không thay thế tác động thực tế của restart**.
+Look for directives duplicated between the file and flags like `hosts`/`-H`. Also check IP/VPN addresses and storage if modifying related key groups. **Passing validation does not replace evaluating the real impact of a restart.**
 
-### 10.5. Bước 5 — Áp dụng và restart trong change window
+### 10.5. Step 5 — Apply and Restart Inside the Change Window
 
-Chỉ sau khi được phép thay cấu hình daemon trên đúng Linux host, có thể dùng quy trình triển khai file của tổ chức. Một **minh họa** staging rồi thay file cùng filesystem:
+Only after authorization to modify the daemon config on the right Linux host, follow your organization's file deployment process. An **illustration** staging on the same filesystem then replacing:
 
 ```bash
-# THAO TÁC THAY ĐỔI ENGINE, KHÔNG CHẠY TRONG LAB ĐỌC HIỂU.
-# Đường dẫn candidate đã được validate và kiểm soát quyền.
+# ENGINE-MODIFYING OPERATION; DO NOT RUN IN A READING LAB.
+# Candidate path has been validated and permissions controlled.
 sudo install -m 0600 /tmp/daemon.json.next \
   /etc/docker/daemon.json.next
 sudo dockerd --validate \
   --config-file=/etc/docker/daemon.json.next
 sudo mv /etc/docker/daemon.json.next /etc/docker/daemon.json
 
-# CÓ THỂ GIÁN ĐOẠN WORKLOAD; chỉ thực hiện trong change window.
+# MAY DISRUPT WORKLOADS; execute only inside a change window.
 sudo systemctl restart docker
 ```
 
-Thao tác `mv` giữa hai tên trong cùng filesystem thường giúp thay file theo cách ít để lộ trạng thái ghi dở hơn so với sửa trực tiếp file live. Tuy nhiên **nó không tự bảo đảm transaction/rollback, không xử lý race với configuration management** và không thay approval.
+`mv` between two names on the same filesystem generally swaps the file without exposing half-written state compared to editing the live file in place. However, **it does not by itself guarantee transactions/rollback, prevent races with configuration management**, or replace approval.
 
-Một số tùy chọn daemon có thể được **reload** theo cơ chế `SIGHUP`/service manager mà không cần restart toàn bộ, nhưng **không phải mọi khóa của `daemon.json` đều hỗ trợ reload**. Hãy tra cứu đúng danh sách hot-reload của phiên bản Engine; khi chưa xác minh, **không giả định `systemctl reload docker` áp dụng đầy đủ mọi thay đổi**.
+Some daemon options can be **reloaded** via `SIGHUP`/the service manager without a full restart, but **not every `daemon.json` key supports reload**. Consult the hot-reload list for your exact Engine version; until verified, **do not assume `systemctl reload docker` applies all changes**.
 
-Không chạy `sudo systemctl restart docker` trong Docker Desktop host hoặc rootless user service khi đó không phải cách quản lý Engine đang dùng. Các môi trường này có quy trình riêng.
+Do not run `sudo systemctl restart docker` on a Docker Desktop host or a rootless user service when that is not how the target Engine is managed. Those environments have their own workflows.
 
-### 10.6. Bước 6 — Xác minh sau khi daemon trở lại
+### 10.6. Step 6 — Verify After the Daemon Returns
 
 ```bash
-# Trên Linux Engine có systemd:
+# On a Linux Engine with systemd:
 sudo systemctl is-active docker
 sudo systemctl status docker --no-pager
 
-# Qua cùng Docker context đã ghi nhận:
+# Via the same recorded Docker context:
 docker version
 docker info --format \
   'Engine={{.Name}} Root={{.DockerRootDir}} Log={{.LoggingDriver}}'
 docker ps -a
 ```
 
-Kiểm tra tiếp ứng dụng:
+Check applications further:
 
-- Container có trạng thái đúng với kế hoạch change không?
-- Các service cần tự khởi động lại đã quay trở lại chưa?
-- Giao tiếp mạng, DNS, port publishing và truy cập volume có còn hoạt động?
-- Docker pulls/builds có kết nối đúng registry không?
-- Log collector/alert pipeline có thấy sự kiện mới không?
-- Có thay đổi bất thường về CPU/memory/disk hoặc restart count không?
+- Are containers in the state expected by the change plan?
+- Have services configured to auto-restart come back up?
+- Are networking, DNS, port publishing, and volume access still working?
+- Do Docker pulls/builds connect to the right registries?
+- Are log collectors/alert pipelines seeing new events?
+- Are there any abnormal CPU/memory/disk spikes or restart counts?
 
-**Một daemon báo `active` nhưng nhiều API không phục vụ được vẫn là rollout thất bại.** Cần kiểm tra smoke test hoặc chỉ số nghiệp vụ phù hợp.
+**A daemon reporting `active` while multiple APIs cannot serve traffic is still a failed rollout.** Run appropriate smoke tests or business metrics checks.
 
-### 10.7. Bước 7 — Ghi chép và theo dõi
+### 10.7. Step 7 — Document and Monitor
 
-Change record nên chứa: thời gian, Engine/version/context, diff của `daemon.json` đã **ẩn thông tin nhạy cảm**, người phê duyệt, đường backup, lệnh validation và kết quả, trạng thái service trước/sau, lỗi phát sinh, kết quả smoke test và quyết định rollback hay giữ cấu hình.
+The change record should contain: timestamp, Engine/version/context, `daemon.json` diff with **sensitive details redacted**, approver, backup path, validation commands and results, before/after service status, any errors encountered, smoke test outcomes, and the decision to keep or roll back the configuration.
 
-Khi thay logging rotation, theo dõi dung lượng và log collector cả **sau** lúc tạo container mới. Khi thay network pools, thử tạo network mới trong môi trường kiểm soát và xác minh route thực tế; mạng cũ không mặc nhiên được migrate.
+When changing logging rotation, monitor disk usage and log collectors **after** creating new containers as well. When changing network pools, test creating a new network in a controlled environment and verify actual routes; existing networks are not migrated automatically.
 
-## 11. Lab sau rollout: chứng minh container mới nhận logging default
+## 11. Post-Rollout Lab: Proving New Containers Receive the Logging Default
 
-Bước này dành cho **một Engine lab đã được người vận hành áp dụng cấu hình logging thành công**. Nếu bạn chỉ hoàn thành `daemon.lab.json` ở phần 8 và chưa thay daemon thực, log driver hiện tại **không tự đổi**; kết quả sẽ phản ánh cấu hình đang thực sự chạy.
+This step applies to **a lab Engine where the operator has already successfully applied the logging configuration**. If you only completed `daemon.lab.json` in Section 8 without modifying a real daemon, the current log driver **will not change on its own**; output will reflect whatever configuration is actually running.
 
-### 11.1. So sánh daemon default với container đã có
+### 11.1. Compare Daemon Default with an Existing Container
 
 ```bash
 docker info --format 'DefaultLoggingDriver={{.LoggingDriver}}'
 docker ps -a
 
-# Nếu có container thuộc quyền quản lý của bạn, thay ID thực:
-docker inspect CONTAINER_CU \
+# If you have a container you manage, substitute its real ID:
+docker inspect OLD_CONTAINER \
   --format 'Existing={{.HostConfig.LogConfig.Type}} {{json .HostConfig.LogConfig.Config}}'
 ```
 
-Không recreate database hoặc worker production chỉ để xem logging defaults. Bạn có thể cần lên kế hoạch áp dụng thay đổi từng service theo vòng đời rollout riêng.
+Do not recreate a production database or worker just to check logging defaults. You may need to schedule applying changes per service according to individual rollout lifecycles.
 
-### 11.2. Tạo container kiểm thử hoàn toàn mới
+### 11.2. Create a Brand-New Test Container
 
-Trên Engine lab, kiểm tra tên `daemon-log-verify-lab` chưa được dùng:
+On the lab Engine, verify that the name `daemon-log-verify-lab` is not already in use:
 
 ```bash
 docker ps -a --filter name=daemon-log-verify-lab
 
-# Chỉ khi tên không trùng container của người khác.
+# Only if the name does not collide with someone else's container.
 docker create --name daemon-log-verify-lab \
   alpine:3.20 sh -c 'echo logging-check; sleep 90'
 
@@ -692,128 +692,128 @@ docker start daemon-log-verify-lab
 docker logs --tail=5 daemon-log-verify-lab
 ```
 
-Image `alpine:3.20` có thể cần được pull nếu chưa có trong local store. Kết quả inspect **container mới** mới là bằng chứng liên quan đến default logging đã được áp dụng lúc tạo container.
+The `alpine:3.20` image may need to be pulled if not in the local store. Inspecting the **new container** provides the relevant evidence that the default logging settings were applied at creation time.
 
-Nếu daemon sử dụng driver hỗ trợ `docker logs`, bạn có thể thấy `logging-check`. Một số logging drivers/đường log collection khác không hỗ trợ đọc qua `docker logs` theo cùng cách; xem đặc điểm driver thay vì kết luận container không hoạt động.
+If the daemon uses a driver supporting `docker logs`, you should see `logging-check`. Some logging drivers/collection paths do not support reading via `docker logs` the same way; check driver characteristics instead of concluding the container failed.
 
-### 11.3. Dọn riêng container lab
+### 11.3. Clean Up Only the Lab Container
 
 ```bash
-# Chỉ áp dụng với đúng tên container do bài lab vừa tạo.
+# Apply only to the exact container name created by this lab.
 docker rm -f daemon-log-verify-lab
 ```
 
-Không dùng `docker system prune`, không xóa image base hoặc container không thuộc lab. Nếu thấy `max-size`/`max-file` không giống giá trị mong muốn, kiểm tra daemon config thật, flags và thời điểm container được tạo; đừng lập tức sửa lại file khi chưa có bằng chứng.
+Do not run `docker system prune`, and do not delete the base image or containers outside the lab. If `max-size`/`max-file` do not match expected values, check the actual daemon config, flags, and container creation timestamp; do not immediately edit files again without evidence.
 
-### 11.4. Bằng chứng nào là đủ?
+### 11.4. What Evidence Is Enough?
 
-| Bằng chứng | Đánh giá |
+| Evidence | Assessment |
 |---|---|
-| `dockerd --validate` đã pass | Candidate hợp lệ ở mức kiểm tra của daemon |
-| `docker info` báo log driver mong muốn | Daemon hiện tại báo logging default tương ứng |
-| Container **mới** có `HostConfig.LogConfig` đúng | Default mới thực sự được áp dụng lúc tạo container |
-| Container **cũ** vẫn giữ driver trước đó | Có thể là hành vi đúng, không phải bug |
-| Log collector tiếp tục thu được log | Xác nhận hệ thống quan sát vẫn hoạt động |
+| `dockerd --validate` passed | Candidate is valid at the daemon check level |
+| `docker info` reports desired log driver | Current daemon reports the corresponding logging default |
+| **New** container has the right `HostConfig.LogConfig` | New default was actually applied at container creation |
+| **Old** container keeps the previous driver | Expected behavior, not a bug |
+| Log collector continues ingesting logs | Confirms the observability pipeline still works |
 
-Chỉ tập hợp đủ bằng chứng phù hợp mới nên tuyên bố thay đổi logging đã được áp dụng thành công trên các workload mục tiêu.
+**Only after gathering sufficient matching evidence** should you declare that the logging change has been successfully rolled out to target workloads.
 
-## 12. Nếu Docker daemon không khởi động: rollback có kiểm soát
+## 12. If the Docker Daemon Fails to Start: Controlled Rollback
 
-Nếu `systemctl restart docker` thất bại, **đừng xóa dữ liệu Docker**, đừng chạy `docker system prune` và đừng tự reset network/volume. Trước tiên xác định lỗi startup.
+If `systemctl restart docker` fails, **do not delete Docker data**, do not run `docker system prune`, and do not reset networks/volumes. First identify the startup error.
 
-### 12.1. Xem lỗi từ service manager
+### 12.1. View Errors from the Service Manager
 
 ```bash
-# CHỈ ĐỌC trên đúng Linux host dùng systemd.
+# READ-ONLY on the right Linux host using systemd.
 sudo systemctl status docker --no-pager
 sudo journalctl -u docker -b -n 100 --no-pager
 ```
 
-Các lỗi thường gặp:
+Common errors:
 
-- JSON syntax hoặc tên khóa/giá trị không hợp lệ.
-- Chỉ định cùng directive ở file và cờ `dockerd`.
-- Không có quyền truy cập đường dẫn `data-root` mới.
-- Storage driver không tương thích filesystem.
-- Network pool trùng địa chỉ hoặc không đủ dải subnet.
-- Không mở được socket/listener vì trùng cổng hoặc thiết lập TLS sai.
+- Invalid JSON syntax or invalid key name/value.
+- Specifying the same directive in both the file and `dockerd` flags.
+- Missing permissions to access a new `data-root` path.
+- Storage driver incompatible with the filesystem.
+- Network pool overlapping existing addresses or insufficient subnet range.
+- Failure to open socket/listener due to port conflict or bad TLS configuration.
 
-Đọc lỗi trước khi thực hiện bất kỳ thao tác xóa/di chuyển dữ liệu nào. Log có thể chứa đường dẫn, hostnames và metadata nhạy cảm; không chia sẻ nguyên log công khai nếu chưa rà soát.
+Read the error before performing any data deletion or movement. Logs may contain sensitive paths, hostnames, and metadata; do not share raw logs publicly without reviewing them.
 
-### 12.2. Khôi phục đúng file gốc
+### 12.2. Restore the Exact Original File
 
-Nếu đã sao lưu file trước thay đổi, dùng **đúng đường dẫn backup từ change record**. Ví dụ **template**, không chạy nguyên văn khi chưa thay placeholder:
+If you backed up the file before the change, use the **exact backup path from the change record**. **Template** example—do not run verbatim without replacing the placeholder:
 
 ```bash
-# Chỉ làm trong quy trình rollback được phép trên đúng host.
+# Perform only inside an authorized rollback procedure on the right host.
 BACKUP=/etc/docker/daemon.json.bak.YYYYMMDD-HHMMSS
 sudo cp -a "$BACKUP" /etc/docker/daemon.json
 sudo dockerd --validate --config-file=/etc/docker/daemon.json
 sudo systemctl restart docker
 ```
 
-**Không lấy bừa một file `.bak` bất kỳ** nếu có nhiều backup/chạy tự động song song. Nếu trước change **không có `daemon.json`**, việc rollback có thể cần khôi phục trạng thái không có file theo runbook, sau khi xác nhận không có tiến trình/hệ thống quản lý cấu hình khác đang sở hữu file.
+**Do not grab an arbitrary `.bak` file** if multiple backups or parallel automation runs exist. If **no `daemon.json` existed** before the change, rollback may require restoring the no-file state per runbook after confirming no other process/config management system owns the file.
 
-### 12.3. Rollback file không luôn rollback được dữ liệu
+### 12.3. Rolling Back the File Does Not Always Roll Back Data
 
-Nếu thay `data-root` hoặc storage driver rồi khởi động daemon và phát sinh writes, việc chỉ trả lại JSON cũ **không tự hợp nhất hai kho dữ liệu**. Nếu thay network addressing, các network mới được tạo dưới cấu hình mới có thể cần xử lý riêng.
+If you changed `data-root` or the storage driver, started the daemon, and writes occurred, simply restoring the old JSON **does not merge the two data stores**. If you changed network addressing, new networks created under the new config may require separate handling.
 
-Do đó phải phân biệt:
+Therefore distinguish:
 
-- **Rollback cấu hình**: khôi phục file/options trước đây.
-- **Rollback dịch vụ**: khôi phục daemon, containers, traffic và kết nối.
-- **Rollback dữ liệu**: khôi phục trạng thái lưu trữ bằng kế hoạch nhất quán, có backup/snapshot khi cần.
+- **Config rollback**: restoring the previous file/options.
+- **Service rollback**: restoring the daemon, containers, traffic, and connectivity.
+- **Data rollback**: restoring storage state through a consistent plan, with backups/snapshots as needed.
 
-Thay các khóa storage/network quan trọng có thể không có rollback nhanh; cần rehearsal trong staging và kế hoạch phục hồi đầy đủ trước change.
+Changes to critical storage/network keys may not have a quick rollback; rehearse in staging and prepare a full recovery plan before the change.
 
-### 12.4. Khi nào nên dừng triển khai thay vì “cứ thử restart lần nữa”?
+### 12.4. When Should You Halt Rollout Instead of "Trying Restart One More Time"?
 
-Nên dừng/escalate khi:
+Halt/escalate when:
 
-- Validation không đạt hoặc chưa rõ nguồn config thật.
-- Không có backup được xác minh cho thay đổi stateful.
-- Container production không có replica hoặc window bảo trì không phù hợp.
-- Có xung đột mạng với VPN/cloud routing mà chưa tính hết.
-- Sau rollback daemon vẫn không khởi động hoặc Docker Root Dir thay đổi bất thường.
-- Có dấu hiệu filesystem corruption, disk full hoặc mất quyền truy cập volume.
+- Validation fails or the true config source is unclear.
+- No verified backup exists for a stateful change.
+- Production containers lack replicas or the maintenance window is unsuitable.
+- There is an uncalculated network conflict with VPN/cloud routing.
+- After rollback the daemon still fails to start or Docker Root Dir changed unexpectedly.
+- There are signs of filesystem corruption, disk full, or lost volume access.
 
-Lặp lại restart khi chưa hiểu lỗi có thể kéo dài outage và làm log điều tra khó theo dõi. Ưu tiên trạng thái an toàn và runbook ứng cứu được phê duyệt.
+Retrying restarts without understanding the error can prolong the outage and muddy investigation logs. Prioritize a safe state and an approved recovery runbook.
 
-## 13. Khác biệt khi thay daemon config trên rootless, Desktop và remote hosts
+## 13. Differences When Changing Daemon Config on Rootless, Desktop, and Remote Hosts
 
-Không áp dụng máy móc runbook `sudo systemctl restart docker` trên mọi môi trường.
+Do not apply the `sudo systemctl restart docker` runbook mechanically across all environments.
 
-### 13.1. Rootless Engine trên Linux
+### 13.1. Rootless Engine on Linux
 
-Trong rootless mode, daemon có thể chạy dưới quyền một người dùng thông thường, với file và service riêng.
+In rootless mode, the daemon runs under an ordinary user with its own file and service.
 
 ```bash
-# Quan sát nếu user service được quản lý bởi systemd.
+# Observe if the user service is managed by systemd.
 systemctl --user status docker --no-pager
 systemctl --user cat docker
 
-# Đường dẫn thường gặp; chỉ đọc khi tồn tại:
+# Common path; read only if it exists:
 cat "$HOME/.config/docker/daemon.json"
 ```
 
-Khi đã xác minh đúng rootless daemon, việc restart trong change window có thể được thực hiện theo quy trình của user service, chẳng hạn `systemctl --user restart docker`. Đây là **thao tác gián đoạn**, không phải bước cần thực hiện trong lab kiểm tra JSON.
+Once the right rootless daemon is confirmed, a restart inside a change window can follow the user service workflow, such as `systemctl --user restart docker`. This is a **disruptive operation**, not a step to perform during a JSON validation lab.
 
-Không dùng `sudo` để vô tình sửa rootful `/etc/docker/daemon.json` trong khi CLI đang kết nối rootless Engine. Rootless mode cũng có các ràng buộc riêng về host networking, storage, cgroups và filesystem; không phải mọi tùy chọn rootful đều tương đương.
+Do not use `sudo` and accidentally edit rootful `/etc/docker/daemon.json` while the CLI is connected to a rootless Engine. Rootless mode also has distinct constraints around host networking, storage, cgroups, and filesystems; not all rootful options behave identically.
 
 ### 13.2. Docker Desktop
 
-Với Docker Desktop quản lý Linux Engine:
+For Docker Desktop managing a Linux Engine:
 
-1. Xác định đúng container mode và Docker context.
-2. Mở khu vực cấu hình Docker Engine trong Desktop theo giao diện phiên bản hiện tại.
-3. Sao lưu nội dung JSON hiện hành bằng cách phù hợp với chính sách của tổ chức.
-4. Sửa cấu hình, dùng chức năng kiểm tra/áp dụng của Desktop.
-5. Chỉ chọn áp dụng/restart khi đã đánh giá workload đang chạy.
-6. Sau khi Desktop hoàn tất, kiểm tra `docker version`, `docker info` và container/network.
+1. Identify the right container mode and Docker context.
+2. Open the Docker Engine config section in Desktop according to the current version's UI.
+3. Back up the current JSON contents in accordance with organizational policy.
+4. Edit the configuration and use Desktop's check/apply feature.
+5. Apply/restart only after evaluating running workloads.
+6. After Desktop finishes, verify `docker version`, `docker info`, and containers/networks.
 
-Không tự tạo một file `/etc/docker/daemon.json` trên macOS host rồi giả định nó cấu hình Linux Engine trong Desktop VM. Trên máy được doanh nghiệp quản lý, policy có thể ngăn sửa một số tùy chọn hoặc tự ghi đè chúng.
+Do not create `/etc/docker/daemon.json` on a macOS host and assume it configures the Linux Engine inside the Desktop VM. On enterprise-managed machines, policies may lock certain options or overwrite them automatically.
 
-### 13.3. Remote Engine và Docker context
+### 13.3. Remote Engine and Docker Context
 
 ```bash
 docker context show
@@ -821,92 +821,92 @@ docker context ls
 docker info --format 'RemoteEngine={{.Name}} Root={{.DockerRootDir}}'
 ```
 
-Nếu context trỏ tới remote daemon, file daemon config nằm ở **máy chạy daemon**. Lệnh `docker info` chỉ báo cấu hình của server remote, không chứng minh file `/etc/docker/daemon.json` trên laptop có liên quan.
+If the context points to a remote daemon, the daemon config file lives on the **machine running the daemon**. `docker info` reports the remote server's configuration; it does not mean `/etc/docker/daemon.json` on your laptop is involved.
 
-Không gửi lệnh restart remote host khi chưa có maintenance approval và đường quản trị độc lập để khôi phục nếu Docker API mất kết nối. **Cần có out-of-band access** phù hợp với mức độ quan trọng của host.
+Do not issue a remote host restart without maintenance approval and an independent administrative access path to recover if the Docker API drops. **Out-of-band access** appropriate to the host's criticality is required.
 
 ### 13.4. Windows Engine
 
-Docker chạy Windows containers có semantics storage, networking, service management và file path khác Linux containers. Đường dẫn config thường được dùng là `C:\ProgramData\docker\config\daemon.json` trong mô hình Windows Engine được hỗ trợ, nhưng cần xác định đúng dịch vụ Windows và phiên bản hiện hành.
+Docker running Windows containers has different storage, networking, service management, and file path semantics than Linux containers. The commonly used config path is `C:\ProgramData\docker\config\daemon.json` in supported Windows Engine setups, though you must confirm the exact Windows service and current version.
 
-Các lệnh systemd, `SIGTERM` hay `overlay2` dành cho Linux không thể sao chép nguyên xi. Nếu thay cấu hình Windows Engine, sử dụng công cụ quản lý service và validation theo tài liệu tương ứng; luôn sao lưu và có quyền quản trị/rollback trước khi restart.
+Linux systemd commands, `SIGTERM`, or `overlay2` cannot be copied verbatim. When modifying Windows Engine configuration, use Windows service management and validation per the appropriate documentation; always back up and ensure admin/rollback access before restarting.
 
-## 14. Troubleshooting: lỗi trước và sau khi sửa `daemon.json`
+## 14. Troubleshooting: Errors Before and After Editing `daemon.json`
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra và cách xử lý |
+| Symptom | Common cause | Check and remediation |
 |---|---|---|
-| `dockerd` không start sau khi thêm JSON | Dấu phẩy, dấu ngoặc hoặc comment không hợp lệ | Parse JSON, đọc lỗi daemon, khôi phục candidate đã pass |
-| JSON parse được nhưng `dockerd --validate` fail | Khóa không hỗ trợ, sai kiểu dữ liệu hoặc option không hợp lệ | Xem binary/version và schema; sửa khóa/giá trị |
-| `log-opts.max-file` không được chấp nhận | Viết number `3` thay vì string `"3"` | Đổi sang JSON string và validate |
-| Daemon báo cùng directive ở flags và config | Ví dụ `-H` trong systemd và `hosts` trong JSON | Xem `systemctl cat docker`/`ExecStart`, tránh duplicate |
-| Sửa `/etc/docker/daemon.json` nhưng `docker info` không đổi | CLI đang vào remote/rootless/Desktop Engine hoặc file không phải config path thật | `docker context show` và kiểm tra daemon service/config file |
-| Restart daemon khiến nhiều container gián đoạn | Change window/traffic drain không phù hợp | Đánh giá workloads, replicas, live-restore limitations và runbook |
-| Thay `log-driver` rồi container cũ vẫn dùng driver cũ | Default mới thường áp dụng khi tạo container mới | `docker inspect .HostConfig.LogConfig`, rollout recreation đúng service |
-| `docker logs` không đọc được sau đổi driver | Driver/collector không hỗ trợ cùng API log read | Kiểm tra driver capabilities và log pipeline |
-| Log vẫn làm đầy disk sau đổi rotation | Container cũ giữ options, log driver khác hoặc nguồn disk pressure khác | Kiểm tra từng container, `docker system df`, metrics và file retention |
-| Đổi `data-root` rồi `docker ps -a` không thấy workload | Engine đang xem data directory mới | Kiểm tra `DockerRootDir`, không xóa dữ liệu cũ, lập kế hoạch rollback |
-| Đổi storage driver rồi image/container “biến mất” | Image layers cũ không được driver mới đọc theo cách cũ | Khôi phục config theo runbook, migration có backup |
-| Network mới tạo có subnet xung đột VPN | Address pool được chọn trùng routing ngoài Docker | Kiểm tra network inspect/routing, chọn pool đã quy hoạch |
-| Các network cũ không nhận pool mới | Pool không tự rewrite network đã tạo | Migrate/recreate network có kiểm soát nếu thực sự cần |
-| Port publishing ngừng sau thay firewall/iptables option | Engine không còn quản lý NAT/rules theo kỳ vọng | Kiểm tra Engine logs, firewall và chuyển đổi network |
-| Pull image qua mirror lỗi | Mirror/TLS/auth/availability không phù hợp | Kiểm tra registry access, chứng chỉ và cơ chế fallback đúng policy |
-| Thêm insecure registry khiến hệ thống yếu hơn | Giảm kiểm soát TLS/trust thay vì sửa CA | Dùng HTTPS và CA/certificate hợp lệ khi có thể |
-| Docker API bất ngờ mở port mạng | `hosts`/TLS options bị thay sai | Ngừng mở endpoint không được bảo vệ; điều tra firewall, quyền và config |
-| `dockerd --validate` không tồn tại trong terminal | Đang dùng Docker Desktop host/CLI-only hoặc version khác | Kiểm tra `dockerd --help` trên host daemon thực, dùng workflow phù hợp |
-| `docker info` vẫn lỗi sau rollback | Có thể lỗi storage, flags, filesystem hoặc daemon state khác | `journalctl`/service manager, escalation, không tự xóa root dir |
-| Rootless config sửa đúng nhưng daemon không nhận | Sai user/XDG path hoặc user service không reload/restart đúng | Xác minh user, config path, context, user service |
-| Cấu hình vừa sửa lại bị ghi đè | IaC/config management hoặc Desktop organization settings quản lý | Sửa ở nguồn được phê duyệt, tránh drift do sửa tay |
-| Một file dùng lại ở Linux và Windows fail | Khóa/semantics không tương thích platform | Tách cấu hình theo OS/Engine version và validate riêng |
-| CI báo daemon hoạt động nhưng ứng dụng vẫn lỗi | Smoke test, network, logging hoặc dependent services chưa được xác minh | Kiểm tra readiness, logs, pulls, port, storage và business checks |
+| `dockerd` fails to start after adding JSON | Invalid comma, bracket, or comment | Parse JSON, read daemon error, restore a passing candidate |
+| JSON parses, yet `dockerd --validate` fails | Unsupported key, wrong data type, or invalid option | Check binary/version and schema; fix key/value |
+| `log-opts.max-file` rejected | Written as number `3` instead of string `"3"` | Change to a JSON string and validate |
+| Daemon reports same directive in flags and config | E.g., `-H` in systemd and `hosts` in JSON | Check `systemctl cat docker`/`ExecStart`, avoid duplicates |
+| Edited `/etc/docker/daemon.json`, yet `docker info` unchanged | CLI targets remote/rootless/Desktop Engine or file is not the real config path | `docker context show` and check daemon service/config file |
+| Daemon restart disrupts many containers | Inappropriate change window/traffic drain | Evaluate workloads, replicas, live-restore limitations, and runbook |
+| Changed `log-driver`, yet old containers keep old driver | New defaults apply when creating new containers | `docker inspect .HostConfig.LogConfig`, roll out service recreation properly |
+| `docker logs` unreadable after changing driver | Driver/collector lacks the same log-read API support | Check driver capabilities and log pipeline |
+| Logs still fill disk after enabling rotation | Old containers kept old options, different log driver, or another disk pressure source | Check individual containers, `docker system df`, metrics, and file retention |
+| Changed `data-root` and `docker ps -a` shows no workloads | Engine is looking at the new data directory | Check `DockerRootDir`, do not delete old data, plan rollback |
+| Changed storage driver and images/containers "disappeared" | Old image layers are not read the same way by the new driver | Restore config per runbook; plan migration with backups |
+| Newly created network has subnet conflict with VPN | Selected address pool overlaps routing outside Docker | Check network inspect/routing; pick a planned pool |
+| Existing networks do not adopt the new pool | Pools do not rewrite existing networks | Migrate/recreate networks with control if truly needed |
+| Port publishing stops after changing firewall/iptables option | Engine no longer manages NAT/rules as expected | Inspect Engine logs, firewall, and network transitions |
+| Image pull via mirror fails | Mirror/TLS/auth/availability issue | Check registry access, certificates, and policy-compliant fallback |
+| Adding insecure registry weakens the system | Bypassing TLS/trust checks instead of fixing CA | Use HTTPS and valid CA/certificates wherever possible |
+| Docker API unexpectedly opens a network port | `hosts`/TLS options misconfigured | Stop exposing unprotected endpoints; investigate firewall, permissions, and config |
+| `dockerd --validate` not found in terminal | Running on Docker Desktop host/CLI-only or another version | Check `dockerd --help` on the real daemon host; use appropriate workflow |
+| `docker info` still fails after rollback | Underlying storage, flags, filesystem, or other daemon state issue | `journalctl`/service manager, escalate, do not delete root dir |
+| Rootless config edited properly, yet daemon ignores it | Wrong user/XDG path or user service not reloaded/restarted properly | Verify user, config path, context, user service |
+| Just-edited config gets overwritten | Managed by IaC/config management or Desktop org settings | Edit at the approved source of truth to prevent manual drift |
+| Same file reused on Linux and Windows fails | Platform-incompatible keys/semantics | Separate configs by OS/Engine version and validate independently |
+| CI reports daemon up, yet app still fails | Smoke tests, network, logging, or dependent services unverified | Verify readiness, logs, pulls, ports, storage, and business checks |
 
-### 14.1. Phân loại lỗi theo thời điểm
+### 14.1. Categorizing Errors by Timing
 
-**Lỗi trước khi restart:** JSON/parser/schema/flags chưa qua preflight. **Hành động:** dừng thay đổi, không làm gián đoạn daemon.
+**Pre-restart errors:** JSON/parser/schema/flags fail preflight. **Action:** halt the change without disrupting the daemon.
 
-**Lỗi khi khởi động lại daemon:** systemd/Engine log cho thấy khởi động thất bại hoặc không kết nối socket. **Hành động:** dùng đường quản trị host độc lập, đọc log, rollback config đúng bản backup và chỉ can thiệp storage/network khi có bằng chứng.
+**Daemon restart errors:** systemd/Engine logs show startup failure or socket connection loss. **Action:** use an independent host admin path, read logs, roll back to the exact backup config, and touch storage/network only with evidence.
 
-**Daemon lên nhưng workload lỗi:** storage root, network rules, registry, log forwarding hoặc container lifecycle có thể khác dự kiến. **Hành động:** kiểm tra từng tầng, quyết định rollback theo impact, không nhầm `systemctl active` với ứng dụng healthy.
+**Daemon comes up, yet workloads fail:** storage root, network rules, registry, log forwarding, or container lifecycle may differ from expectations. **Action:** check each layer, decide rollback based on impact, and never confuse `systemctl active` with healthy applications.
 
-### 14.2. Sơ đồ chẩn đoán
+### 14.2. Diagnostic Flowchart
 
 ```mermaid
 flowchart TD
-    A["Sau sửa daemon.json có lỗi"] --> B{"Docker Server trả lời?"}
-    B -->|"Không"| C["Service status + journalctl"]
-    C --> D{"JSON/flag/config path lỗi?"}
-    D -->|"Có"| E["Khôi phục backup, validate, restart đúng daemon"]
-    D -->|"Chưa rõ"| F["Escalate: storage/network/system dependencies"]
-    B -->|"Có"| G{"docker info có config mong muốn?"}
-    G -->|"Không"| H["Kiểm tra context, rootless/Desktop, flags và reload"]
-    G -->|"Có"| I{"Container mới dùng setting đúng?"}
-    I -->|"Không"| J["Inspect container config và override riêng"]
-    I -->|"Có"| K{"Workload và observability ổn?"}
-    K -->|"Không"| L["Smoke tests, logs, network/storage, rollback"]
-    K -->|"Có"| M["Ghi evidence, theo dõi tiếp"]
+    A["Error after editing daemon.json"] --> B{"Docker Server responds?"}
+    B -->|"No"| C["Service status + journalctl"]
+    C --> D{"JSON/flag/config path error?"}
+    D -->|"Yes"| E["Restore backup, validate, restart right daemon"]
+    D -->|"Unclear"| F["Escalate: storage/network/system dependencies"]
+    B -->|"Yes"| G{"docker info shows expected config?"}
+    G -->|"No"| H["Check context, rootless/Desktop, flags, and reload"]
+    G -->|"Yes"| I{"New containers use right settings?"}
+    I -->|"No"| J["Inspect container config and specific overrides"]
+    I -->|"Yes"| K{"Workloads and observability OK?"}
+    K -->|"No"| L["Smoke tests, logs, network/storage, rollback"]
+    K -->|"Yes"| M["Record evidence, continue monitoring"]
 ```
 
-## 15. Khi nào thay cấu hình daemon, khi nào thay Compose?
+## 15. When to Change Daemon Config vs. When to Change Compose?
 
-Những thay đổi nhìn giống nhau có thể thuộc trách nhiệm khác nhau:
+Changes that look similar may belong to different responsibilities:
 
-| Nhu cầu | Điểm cấu hình ưu tiên | Vì sao |
+| Need | Preferred config point | Why |
 |---|---|---|
-| Đặt default logging cho **mọi container mới** của Engine | `daemon.json` `log-driver`/`log-opts` | Hành vi mặc định cấp Engine |
-| Đặt log rotation chỉ cho service API | Compose `logging` | Tác động hẹp, tránh ảnh hưởng service khác |
-| Giới hạn memory/CPU của một worker | Compose service resource settings/`docker run` | Thuộc tài nguyên của một workload |
-| Thay port host của web | Compose `ports` | Không cần sửa daemon listener |
-| Đổi user/capabilities của app | Dockerfile `USER`, Compose `user`/`cap_drop` | Least privilege của container |
-| Sửa app environment/secret | Compose/app config và secret manager | Không đưa app secrets vào daemon.json |
-| Thay default subnet cấp phát cho network mới | `daemon.json` `default-address-pools` | Quy hoạch mạng cấp Engine |
-| Đặt subnet riêng cho network cụ thể | Compose network `ipam` hoặc lệnh tạo network | Thay đổi cục bộ theo project |
-| Chuyển Docker data directory | `daemon.json` `data-root` với kế hoạch migration | Tác động storage toàn Engine |
-| Gắn volume riêng của DB | Compose `volumes` hoặc external storage provisioning | Thuộc vòng đời dữ liệu ứng dụng |
-| Chỉnh DNS cho container riêng | Compose `dns`/run options theo yêu cầu | Tránh thay DNS mọi workload nếu không cần |
-| Tùy chọn kết nối Docker API từ xa | Cấu hình daemon/service manager + TLS/identity | Thuộc mặt phẳng quản trị, rủi ro cao |
+| Set default logging for **all new containers** on the Engine | `daemon.json` `log-driver`/`log-opts` | Engine-wide default behavior |
+| Set log rotation only for the API service | Compose `logging` | Narrow blast radius, avoids affecting other services |
+| Limit memory/CPU of one worker | Compose service resource settings/`docker run` | Belongs to a single workload's resources |
+| Change web host port | Compose `ports` | No need to modify daemon listeners |
+| Change app user/capabilities | Dockerfile `USER`, Compose `user`/`cap_drop` | Container least privilege |
+| Edit app environment/secrets | Compose/app config and secret manager | Never put app secrets in `daemon.json` |
+| Change default subnet allocation for new networks | `daemon.json` `default-address-pools` | Engine-level network planning |
+| Set a specific subnet for one network | Compose network `ipam` or network create command | Local per-project change |
+| Move Docker data directory | `daemon.json` `data-root` with migration plan | Engine-wide storage impact |
+| Attach a dedicated DB volume | Compose `volumes` or external storage provisioning | Application data lifecycle |
+| Adjust DNS for a single container | Compose `dns`/run options as needed | Avoid changing DNS for all workloads unnecessarily |
+| Remote Docker API access options | Daemon/service manager config + TLS/identity | Control-plane surface, high risk |
 
-**Quy tắc:** Nếu bài toán chỉ liên quan một service, ưu tiên kiểm tra khả năng giải quyết ở **cấp service** thay vì áp dụng mặc định lên toàn Engine. Chỉ thay daemon-wide config khi có lý do vận hành chung rõ ràng.
+**Rule:** If a problem concerns only one service, first check whether it can be solved at the **service level** instead of setting Engine-wide defaults. Only change daemon-wide config when there is a clear shared operational reason.
 
-### 15.1. Ví dụ Compose logging riêng cho một service
+### 15.1. Example Service-Specific Compose Logging
 
 ```yaml
 services:
@@ -919,72 +919,72 @@ services:
         max-file: "3"
 ```
 
-Đây là snippet minh họa. Muốn áp dụng phải có image/service thật và recreate container theo quy trình Compose phù hợp; `docker compose config` giúp kiểm tra YAML, nhưng không tự thực hiện rollout hay xác minh log driver hỗ trợ.
+This is an illustrative snippet. Applying it requires a real image/service and recreating the container via the appropriate Compose workflow; `docker compose config` validates YAML, but does not perform the rollout or verify log driver support.
 
-Một thay đổi cục bộ này có thể **giảm blast radius** khi chỉ cần policy riêng của API. Tuy nhiên nếu tất cả services cần cùng rotation mặc định, daemon config vẫn có thể hữu ích.
+This localized change can **reduce blast radius** when only the API needs its own policy. However, if all services need the same default rotation, daemon config can still be useful.
 
-## 16. Checklist trước khi merge thay đổi `daemon.json`
+## 16. Checklist Before Merging a `daemon.json` Change
 
-1. Đã xác định đúng **Docker context, Engine host, OS và daemon mode** chưa?
-2. Đã xác định path `daemon.json` thực và có dùng `--config-file` khác mặc định không?
-3. Đã xem flags `dockerd`/systemd drop-ins để tránh cấu hình trùng directive chưa?
-4. Đã đọc giá trị hiện tại bằng `docker info` và lập inventory container/network/volume chưa?
-5. Thay đổi này có thể thực hiện **ở cấp Compose/container** thay vì toàn Engine không?
-6. File candidate là **JSON chuẩn**, không comment/trailing comma/duplicate keys?
-7. Các kiểu dữ liệu, nhất là `log-opts` strings, có đúng tài liệu Engine version không?
-8. Đã chạy JSON parser và `dockerd --validate` trong môi trường hỗ trợ?
-9. Đã kiểm tra network subnet, registry/TLS, disk, filesystem và driver theo nhóm khóa bị thay?
-10. Nếu đổi `data-root`/storage driver, đã có backup, migration và rehearsal riêng?
-11. Đã kiểm tra Docker API không bị mở ra endpoint không xác thực?
-12. Đã ghi đường dẫn backup và cách khôi phục trạng thái **không có file** nếu ban đầu không có?
-13. Có approval, change window, kế hoạch drain/đánh giá downtime và out-of-band host access?
-14. Có nhận thức rằng `live-restore` hoặc restart policy **không đảm bảo zero downtime**?
-15. Đã quyết định reload hay restart theo **đúng key và version** hỗ trợ?
-16. Sau thay đổi có kiểm tra service manager, `docker info` và trạng thái container thực?
-17. Với thay đổi defaults, đã tạo **container mới** để xác minh options thật, thay vì chỉ nhìn container cũ?
-18. Có smoke test service, network, volume, registry và log collector sau rollout?
-19. Có theo dõi metrics/logs và tiêu chí rollback rõ ràng nếu lỗi xuất hiện muộn?
-20. Có cập nhật source of truth/IaC/runbook và lưu evidence của lần thay đổi?
+1. Have you confirmed the right **Docker context, Engine host, OS, and daemon mode**?
+2. Have you verified the actual `daemon.json` path and whether a non-default `--config-file` is used?
+3. Have you inspected `dockerd` flags/systemd drop-ins to avoid duplicate directives?
+4. Have you read current values via `docker info` and built an inventory of containers/networks/volumes?
+5. Could this change be made at the **Compose/container level** instead of across the whole Engine?
+6. Is the candidate file **standard JSON**, free of comments, trailing commas, and duplicate keys?
+7. Do data types, especially `log-opts` strings, match the Engine version documentation?
+8. Have you run a JSON parser and `dockerd --validate` in a supported environment?
+9. Have you checked network subnets, registry/TLS, disk, filesystem, and drivers for the modified keys?
+10. If changing `data-root`/storage driver, do you have separate backups, a migration plan, and a rehearsal?
+11. Have you verified the Docker API is not exposed on an unauthenticated endpoint?
+12. Have you recorded the backup path and how to restore the **no-file** state if none existed initially?
+13. Do you have approval, a change window, a drain/downtime plan, and out-of-band host access?
+14. Do you recognize that `live-restore` or restart policies **do not guarantee zero downtime**?
+15. Have you decided between reload and restart based on the **exact supported keys and version**?
+16. After the change, do you verify the service manager, `docker info`, and actual container status?
+17. For default changes, have you created a **new container** to verify actual options rather than inspecting only old containers?
+18. Do you have smoke tests for services, networks, volumes, registry, and the log collector post-rollout?
+19. Are metrics/logs monitored with clear rollback criteria if delayed issues appear?
+20. Have you updated the source of truth/IaC/runbook and saved evidence of the change?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vai trò chính của `daemon.json` trong Docker Engine là gì?
-2. Vì sao sửa `daemon.json` có thể ảnh hưởng nhiều container dù bạn chỉ định sửa logging?
-3. `daemon.json`, `~/.docker/config.json` và `compose.yaml` khác nhau ở lớp trách nhiệm nào?
-4. Đường dẫn daemon config mặc định trên Linux rootful thường là gì?
-5. Docker rootless và Docker Desktop có thể quản lý daemon config ở đâu?
-6. Khi Docker CLI kết nối remote context, cần sửa file cấu hình ở laptop hay host daemon?
-7. Nếu `daemon.json` chưa có, Docker Engine có nhất thiết hỏng không?
-8. Tại sao `"log-opts": {"max-file": 3}` vẫn parse được JSON nhưng không phải cấu hình Docker đúng kiểu?
-9. Vì sao JSON không cho comment hoặc trailing comma?
-10. Tại sao cùng directive trong `daemon.json` và flags `dockerd` có thể làm daemon không khởi động?
-11. Trên Linux systemd, lệnh nào giúp đọc `ExecStart` và drop-ins của Docker service?
-12. `jq` hoặc JSON parser khác giúp kiểm tra điều gì? Còn thiếu bước nào?
-13. `dockerd --validate --config-file` chứng minh điều gì và không chứng minh điều gì?
-14. Vì sao cần lưu `docker info`, container list và network list trước khi restart?
-15. Nếu thay `log-driver` mặc định, tại sao container cũ có thể vẫn dùng driver cũ?
-16. Muốn xác minh logging default mới, vì sao nên inspect một container **vừa tạo**?
-17. Thay `default-address-pools` có tự đổi subnet các network đã tồn tại không?
-18. Nếu đổi `data-root` sang thư mục trống và `docker ps -a` không thấy container cũ, có chắc dữ liệu cũ bị xóa không?
-19. Vì sao thay storage driver cần quy trình migration thay vì coi là chỉnh hiệu năng đơn giản?
-20. Tại sao không nên bật insecure registry hay mở Docker TCP API không bảo vệ để chữa lỗi kết nối?
-21. `systemctl reload docker` có chắc áp dụng mọi khóa daemon config không?
-22. Nếu daemon không lên sau restart, nên đọc lỗi ở đâu trước khi xóa/move Docker data?
-23. Rollback file cấu hình có đồng nghĩa rollback dữ liệu đã phát sinh trong `data-root` mới không?
-24. Vì sao một Engine báo `active` vẫn có thể chưa đạt tiêu chí rollout thành công?
-25. Khi nào chọn Compose `logging` thay vì sửa `daemon.json`?
-26. Vì sao Docker Desktop Linux Engine không nên được cấu hình bằng cách đoán đường dẫn file trên host macOS/Windows?
-27. Nếu JSON do configuration management quản lý, vì sao sửa tay trên host có thể bị ghi đè?
-28. Một thay đổi logging defaults thành công cần có những loại bằng chứng nào?
+1. What is the primary role of `daemon.json` in Docker Engine?
+2. Why can editing `daemon.json` affect many containers even when you only intend to change logging?
+3. How do `daemon.json`, `~/.docker/config.json`, and `compose.yaml` differ in responsibility layers?
+4. What is the usual default daemon config path on rootful Linux?
+5. Where can rootless Docker and Docker Desktop manage daemon config?
+6. When the Docker CLI connects to a remote context, should you edit the config file on your laptop or on the daemon host?
+7. If `daemon.json` does not exist yet, is Docker Engine necessarily broken?
+8. Why does `"log-opts": {"max-file": 3}` parse as JSON yet fail as a properly typed Docker configuration?
+9. Why does JSON disallow comments and trailing commas?
+10. Why can having the same directive in both `daemon.json` and `dockerd` flags prevent the daemon from starting?
+11. On Linux systemd, which commands display `ExecStart` and drop-ins for the Docker service?
+12. What does `jq` or another JSON parser check? What steps are still missing?
+13. What does `dockerd --validate --config-file` prove, and what does it not prove?
+14. Why should you save `docker info`, container lists, and network lists before restarting?
+15. If you change the default `log-driver`, why can old containers still use the old driver?
+16. To verify new logging defaults, why should you inspect a **newly created** container?
+17. Does changing `default-address-pools` automatically re-subnet existing networks?
+18. If you change `data-root` to an empty directory and `docker ps -a` shows no old containers, does that mean old data was deleted?
+19. Why does changing the storage driver require a migration procedure rather than being treated as a simple performance tweak?
+20. Why should you avoid enabling an insecure registry or exposing an unprotected Docker TCP API to fix connection errors?
+21. Is `systemctl reload docker` guaranteed to apply every daemon config key?
+22. If the daemon fails to come up after a restart, where should you read errors before deleting/moving Docker data?
+23. Does rolling back the config file automatically roll back data written in a new `data-root`?
+24. Why can an Engine reporting `active` still fail rollout success criteria?
+25. When should you choose Compose `logging` instead of editing `daemon.json`?
+26. Why should Docker Desktop Linux Engine not be configured by guessing file paths on a macOS/Windows host?
+27. If JSON is managed by configuration management, why can manual edits on the host be overwritten?
+28. What types of evidence are required to confirm a successful logging defaults change?
 
-### Gợi ý đối chiếu
+### Reference Notes
 
-- **Câu 1–3:** `daemon.json` cấu hình daemon/Engine; client config điều chỉnh CLI, Compose cấu hình service/container.
-- **Câu 4–7:** Linux rootful thường dùng `/etc/docker/daemon.json`, rootless có cấu hình user, Desktop dùng giao diện Engine; remote context trỏ tới daemon từ xa. Không có file vẫn có thể chạy bằng defaults/flags.
-- **Câu 8–13:** JSON syntax khác Docker schema. `log-opts` cần chuỗi, flags trùng có thể conflict. `jq` kiểm tra cú pháp, `dockerd --validate` kiểm tra file trong phạm vi binary, không mô phỏng rollout.
-- **Câu 14–17:** Preflight tạo baseline; logging defaults thường áp dụng container mới; network pools không rewrite mạng cũ.
-- **Câu 18–20:** Đổi data-root có thể làm Engine nhìn thấy kho dữ liệu khác; storage driver cần migration. Docker API/TLS và registry trust là bề mặt bảo mật cần kiểm soát.
-- **Câu 21–24:** Không phải mọi khóa đều hot-reload. Khi restart lỗi, đọc service logs, rollback đúng backup và phân biệt config với data. Engine hoạt động chưa bảo đảm workload healthy.
-- **Câu 25–28:** Ưu tiên sửa ở phạm vi service khi có thể, đúng giao diện/nền tảng, giữ một source of truth và kiểm chứng cả daemon lẫn container mới.
+- **Questions 1–3:** `daemon.json` configures the daemon/Engine; client config adjusts the CLI; Compose configures services/containers.
+- **Questions 4–7:** Rootful Linux typically uses `/etc/docker/daemon.json`, rootless has user config, Desktop uses the Engine UI; remote contexts point to remote daemons. Without a file, Docker still runs via defaults/flags.
+- **Questions 8–13:** JSON syntax differs from the Docker schema. `log-opts` require strings, and duplicate flags can conflict. `jq` checks syntax; `dockerd --validate` checks the file within the binary's scope, without simulating a rollout.
+- **Questions 14–17:** Preflight builds a baseline; logging defaults typically apply to new containers; network pools do not rewrite old networks.
+- **Questions 18–20:** Changing `data-root` can point the Engine to another data store; storage drivers require migration. Docker API/TLS and registry trust are security boundaries to protect.
+- **Questions 21–24:** Not all keys support hot-reload. On restart failure, read service logs, roll back to the right backup, and distinguish config from data. An active Engine does not guarantee healthy workloads.
+- **Questions 25–28:** Prefer service-level changes where possible, use the right UI/platform, maintain one source of truth, and verify both the daemon and a new container.
 
-**Kết luận:** `daemon.json` là điểm cấu hình quan trọng của **Docker Engine**, không phải file để chỉnh tùy ý những tham số riêng của ứng dụng. Một thay đổi an toàn phải bắt đầu bằng việc xác định đúng Engine/config path, đọc baseline và flags khởi động, đánh giá blast radius, sao lưu, kiểm tra **JSON syntax + `dockerd --validate`**, áp dụng trong change window và kiểm chứng cả daemon lẫn workload. Những thay đổi về logging, network pools, registry, storage hay Docker API có mức độ ảnh hưởng rất khác nhau; khi có rollback được chuẩn bị và bằng chứng sau rollout, việc vận hành Docker sẽ trở nên có thể kiểm soát, truy vết và phục hồi hơn thay vì phụ thuộc vào thử–sai trên production.
+**Conclusion:** `daemon.json` is a critical configuration point for **Docker Engine**, not a file for casually tweaking application-specific parameters. A safe change must begin with identifying the right Engine/config path, reading the baseline and startup flags, assessing blast radius, backing up, validating **JSON syntax + `dockerd --validate`**, applying inside a change window, and verifying both the daemon and workloads. Changes to logging, network pools, registries, storage, or the Docker API have vastly different impact levels; with prepared rollback and post-rollout evidence, operating Docker becomes controllable, traceable, and recoverable rather than relying on trial-and-error in production.

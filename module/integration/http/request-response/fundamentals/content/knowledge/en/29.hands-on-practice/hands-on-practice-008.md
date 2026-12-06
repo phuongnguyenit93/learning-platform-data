@@ -1,58 +1,58 @@
-# Thực nghiệm ETag, 304 và cập nhật có điều kiện bằng If-Match
+# Experimenting with ETag, 304, and Conditional Updates with If-Match
 
-Hai client cùng đọc tài nguyên lúc 10:00, cùng nhận nội dung `Alpha`. Client A sửa thành `Beta`; ngay sau đó client B gửi phiên bản cũ để sửa thành `Gamma`. Nếu server nhận mọi bản ghi một cách mù quáng, thay đổi của A bị **ghi đè mất** (*lost update*). Cùng lúc, nếu một client đã có nội dung `Alpha` và server chưa thay đổi nó, việc tải lại toàn bộ body qua mạng có thể **không cần thiết**.
+Two clients read a resource at 10:00 and both receive `Alpha`. Client A updates it to `Beta`; immediately afterward, client B submits its stale version to overwrite it with `Gamma`. If the server blindly accepts every write, A's change is **silently overwritten** (*lost update*). At the same time, if a client already holds `Alpha` and the server has not modified it, re-downloading the entire body over the network may be **unnecessary**.
 
-HTTP cung cấp cơ chế **conditional requests** để giải quyết hai bài toán khác nhau:
+HTTP provides **conditional requests** to solve these two distinct problems:
 
-- **Đọc có điều kiện:** Server phát `ETag` khi trả representation. Client có bản lưu gửi `If-None-Match` để kiểm tra lại; nếu representation vẫn khớp theo điều kiện, `GET` có thể nhận **`304 Not Modified`** **không có response content**, rồi dùng bản đã lưu.
-- **Ghi có điều kiện:** Client đọc một **strong ETag**, sau đó gửi `If-Match` khi cập nhật bằng `PUT`, `PATCH` hoặc một unsafe method phù hợp. Nếu validator không còn khớp, origin thường trả **`412 Precondition Failed`**, giúp tránh ghi đè dựa trên phiên bản cũ.
+- **Conditional reads:** The server emits an `ETag` when returning a representation. A client holding a stored copy sends `If-None-Match` to revalidate; if the representation still matches the condition, `GET` can receive **`304 Not Modified`** **with no response content**, and reuse its stored copy.
+- **Conditional writes:** The client reads a **strong ETag**, then sends `If-Match` when updating via `PUT`, `PATCH`, or another appropriate unsafe method. If the validator no longer matches, the origin typically returns **`412 Precondition Failed`**, preventing overwrites based on stale versions.
 
-Bài **Thực hành tổng hợp** này nằm trong học phần **HTTP request–response fundamentals**. Bạn sẽ tự chạy một **Java HTTP server trên loopback**, quan sát `GET 200 → GET 304 → PUT 204 → GET 200 → PUT 412` bằng `curl` và Java 11+ `HttpClient`, rồi lập bảng chứng minh dữ liệu nào thực sự được gửi qua HTTP.
+This **Hands-On Practice** lesson is part of the **HTTP request–response fundamentals** module. You will run a **Java HTTP server on loopback**, observe `GET 200 → GET 304 → PUT 204 → GET 200 → PUT 412` using `curl` and Java 11+ `HttpClient`, and build a table proving what data actually crosses HTTP.
 
-> **Lưu ý:** `ETag` là **validator của selected representation**, không phải mật khẩu, số phiên bản chuẩn hóa hay bằng chứng nội dung được mã hóa. **`If-None-Match` và `If-Match` dùng hai quy tắc so sánh khác nhau**. Không dùng một weak ETag để bảo vệ cập nhật bằng `If-Match`.
+> **Note:** `ETag` is a **validator of the selected representation**, not a password, standardized version number, or proof of encrypted content. **`If-None-Match` and `If-Match` use two different comparison rules**. Never use a weak ETag to protect updates via `If-Match`.
 
-## 1. Mục tiêu và sản phẩm cần nộp
+## 1. Objectives and Deliverables
 
-Hoàn thành bài, bạn có thể:
+Completing this lesson, you will be able to:
 
-1. Đọc `ETag`, `Cache-Control`, `Content-Type`, `Content-Length` trong một HTTP response và biết header nào liên quan đến **representation**, cache và framing.
-2. Dùng `GET` để lấy **strong ETag**, gửi `If-None-Match` và giải thích khi nào server trả **200** hoặc **304**.
-3. Phân biệt **weak comparison** trong `If-None-Match` với **strong comparison** trong `If-Match`.
-4. Gửi `PUT` có `If-Match`, quan sát **204 No Content** khi cập nhật thành công và **412 Precondition Failed** khi bản cũ không còn đúng.
-5. Hiểu ý nghĩa **428 Precondition Required** khi API bắt buộc client cung cấp điều kiện ghi; phân biệt nó với `412`.
-6. Chứng minh với hai client A/B rằng kiểm tra ETag và cập nhật phải **nguyên tử hoặc được đồng bộ nhất quán** để ngăn lost update.
-7. Phân tích retry sau timeout, cache revalidation, selected representation, content negotiation và sự khác nhau giữa HTTP/1.1, HTTP/2, HTTP/3.
-8. Hoàn thành worksheet, sơ đồ tuần tự, bài tập/đáp án và rubric kiểm tra.
+1. Read `ETag`, `Cache-Control`, `Content-Type`, and `Content-Length` in an HTTP response and know which headers relate to **representation**, caching, and framing.
+2. Use `GET` to retrieve a **strong ETag**, send `If-None-Match`, and explain when the server returns **200** vs. **304**.
+3. Distinguish **weak comparison** in `If-None-Match` from **strong comparison** in `If-Match`.
+4. Send `PUT` with `If-Match`, observing **204 No Content** on successful update and **412 Precondition Failed** when the prior version is stale.
+5. Understand **428 Precondition Required** when an API requires clients to supply a write precondition, and distinguish it from `412`.
+6. Demonstrate with two clients A/B that ETag validation and state mutation must be **atomic or consistently synchronized** to prevent lost updates.
+7. Analyze retries after timeouts, cache revalidation, selected representations, content negotiation, and differences across HTTP/1.1, HTTP/2, and HTTP/3.
+8. Complete the worksheet, sequence diagrams, exercises/answers, and verification rubric.
 
-**Sản phẩm:** Bảng trace gồm ít nhất bảy requests, ghi method/target, request condition, response status, response ETag, số byte body và nội dung tài nguyên sau mỗi bước. Có ít nhất hai sơ đồ GET/304 và A/B PUT conflict; có kết luận vì sao không được ghi đè khi nhận `412`.
+**Deliverables:** A trace table of at least seven requests recording method/target, request condition, response status, response ETag, body byte count, and resource content after each step. Include at least two diagrams (GET/304 and A/B PUT conflict) and an explanation of why you must not overwrite after receiving `412`.
 
-**Môi trường:** Java 11+, `curl`, một terminal để chạy server, terminal khác để gửi request. Không cần Spring, Gradle, database hoặc Internet. Chỉ dùng `http://127.0.0.1:8098` và nội dung giả `Alpha`/`Beta`/`Gamma`.
+**Environment:** Java 11+, `curl`, one terminal for the server and another for requests. No Spring, Gradle, database, or Internet needed. Use only `http://127.0.0.1:8098` and dummy values `Alpha`/`Beta`/`Gamma`.
 
-## 2. Bảng trạng thái HTTP cần ghi nhớ
+## 2. HTTP Status Reference Table
 
-| Status | Khi nào gặp trong bài | Có response body? | Client nên làm gì? |
+| Status | When Encountered in Lesson | Response Body? | What Should the Client Do? |
 | --- | --- | --- | --- |
-| **200 OK** | GET tài nguyên và gửi representation đầy đủ | **Có** trong lab; `Alpha` hoặc `Beta` | Lưu representation cùng ETag phù hợp nếu có cơ chế cache |
-| **304 Not Modified** | Conditional GET/HEAD với validator khớp theo điều kiện | **Không** | Dùng **stored representation phù hợp** nếu đã có; cập nhật metadata cache theo quy tắc |
-| **204 No Content** | PUT có precondition hợp lệ đã cập nhật | **Không** | Không parse body; nếu muốn biết ETag mới thì GET lại |
-| **412 Precondition Failed** | `If-Match` không khớp, hoặc điều kiện khác không thỏa | Có thể có body lỗi | **Không tự ghi đè**; GET lại và xử lý xung đột |
-| **428 Precondition Required** | API yêu cầu điều kiện ghi nhưng request PUT thiếu `If-Match` | Có thể có body lỗi | Đọc tài nguyên trước, lấy validator rồi gửi request có điều kiện |
-| **404 Not Found** | URI/tài nguyên không tồn tại trong API | Có thể có body lỗi | Xác minh URI, không bịa ETag cho tài nguyên vắng mặt |
-| **400 Bad Request** | Request có vấn đề cú pháp hoặc thiếu thông tin cần thiết theo policy | Có thể có body lỗi | Sửa request, không đổi method tùy tiện |
-| **413 Content Too Large** | Request body vượt giới hạn endpoint | Có thể có body lỗi | Thu nhỏ body theo hợp đồng |
-| **415 Unsupported Media Type** | Request body có media type không được API chấp nhận | Có thể có body lỗi | Gửi `Content-Type` và body đúng loại |
+| **200 OK** | GET resource and send full representation | **Yes** in lab; `Alpha` or `Beta` | Store representation with ETag if using caching |
+| **304 Not Modified** | Conditional GET/HEAD with validator matching condition | **No** | Use **matching stored representation** if available; update cache metadata per rules |
+| **204 No Content** | PUT with valid precondition succeeded | **No** | Do not parse body; GET again if you need the new ETag |
+| **412 Precondition Failed** | `If-Match` mismatched, or another condition failed | May have error body | **Do not overwrite automatically**; re-GET and resolve conflict |
+| **428 Precondition Required** | API requires write condition but PUT omitted `If-Match` | May have error body | Read resource first, obtain validator, then send conditional request |
+| **404 Not Found** | URI/resource does not exist in API | May have error body | Verify URI; do not invent an ETag for an absent resource |
+| **400 Bad Request** | Request has syntax issue or lacks info required by policy | May have error body | Fix request; do not arbitrarily switch methods |
+| **413 Content Too Large** | Request body exceeds endpoint limit | May have error body | Shrink body per contract |
+| **415 Unsupported Media Type** | Request body media type not accepted by API | May have error body | Send matching `Content-Type` and body |
 
-**Điểm dễ nhầm:** `304` thuộc **nhóm 3xx** nhưng **không phải redirect điều hướng** kiểu `301`/`302`. Nó không hướng client đến Location mới; nó có nghĩa **không cần truyền lại representation hiện có** khi đủ điều kiện tái sử dụng.
+**Common confusion:** `304` is in the **3xx class** yet **is not a navigation redirect** like `301`/`302`. It does not point the client to a new Location; it means **no need to retransmit the existing representation** when reuse conditions hold.
 
-## 3. Khái niệm cơ bản: selected representation và validator
+## 3. Core Concepts: Selected Representation and Validator
 
-Giả sử URI:
+Suppose URI:
 
 ```text
 http://127.0.0.1:8098/notes/1
 ```
 
-chỉ có **một representation text UTF-8**. Lần GET ban đầu nhận:
+has only **one UTF-8 text representation**. An initial GET receives:
 
 ```http
 GET /notes/1 HTTP/1.1
@@ -73,40 +73,40 @@ Cache-Control: private, no-cache
 Alpha
 ```
 
-**Đọc từng trường:**
+**Reading each field:**
 
-| Thành phần | Giá trị | Ý nghĩa |
+| Component | Value | Meaning |
 | --- | --- | --- |
-| Request method | `GET` | Lấy selected representation; là safe và idempotent |
-| Request target | `/notes/1` | Path của tài nguyên |
-| `Accept` | `text/plain` | Client muốn response kiểu text |
-| Response status | `200` | GET thành công, server gửi body trong lab |
-| `Content-Type` | `text/plain; charset=utf-8` | Representation data được diễn giải là text UTF-8 |
-| `Content-Length` | `5` | Body `Alpha` dài **5 byte ASCII/UTF-8** |
-| `ETag` | `"note-1-v1"` | **Strong validator** do origin cấp cho selected representation |
-| `Cache-Control` | `private, no-cache` | Cho phép private cache lưu nếu phù hợp; **phải revalidate trước khi tái sử dụng** |
+| Request method | `GET` | Retrieve selected representation; safe and idempotent |
+| Request target | `/notes/1` | Resource path |
+| `Accept` | `text/plain` | Client prefers text response |
+| Response status | `200` | GET succeeded; lab server sends body |
+| `Content-Type` | `text/plain; charset=utf-8` | Representation data interpreted as UTF-8 text |
+| `Content-Length` | `5` | Body `Alpha` is **5 ASCII/UTF-8 bytes** |
+| `ETag` | `"note-1-v1"` | **Strong validator** issued by origin for selected representation |
+| `Cache-Control` | `private, no-cache` | Allows private caches to store if appropriate; **must revalidate before reuse** |
 
-**Lưu ý:** Strong ETag không nhất thiết là hash hoặc mã hóa của `Alpha`. Server có thể tạo một **opaque value** dựa trên version, hash hoặc cách khác, miễn thỏa semantics strong validator. Client phải giữ nguyên giá trị và **không tự tạo** `"note-1-v2"` chỉ bằng cách tăng số.
+**Note:** A strong ETag is not necessarily a hash or encryption of `Alpha`. The server can generate an **opaque value** from a version, hash, or other scheme, as long as it satisfies strong validator semantics. The client must keep the value intact and **never fabricate** `"note-1-v2"` by incrementing numbers itself.
 
-### 3.1. ETag gắn với representation chứ không phải mọi hình thức phản hồi
+### 3.1. ETag Applies to a Representation, Not Every Possible Format
 
-Một URI có thể trả **JSON**, **HTML**, **text**, hoặc nội dung được **gzip** tùy negotiation. Các selected representations có bytes khác nhau và có thể cần validators khác nhau. Strong ETag phải phù hợp với phạm vi byte của selected representation; không được tùy tiện dùng cùng strong validator cho hai representation data khác nhau mà rồi áp dụng strong comparison.
+One URI may return **JSON**, **HTML**, **text**, or **gzip-compressed** content depending on negotiation. Different selected representations have different bytes and may require different validators. A strong ETag must match the exact byte sequence of the selected representation; never reuse the same strong validator across two representations with different bytes and apply strong comparison.
 
-Lab cố ý đơn giản: **chỉ có một selected representation `text/plain`, không gzip, không Vary**. Vì vậy trong lab, strong `"note-1-v1"` tương ứng chính xác trạng thái note hiện tại.
+The lab is intentionally simple: **only one `text/plain` selected representation, no gzip, no Vary**. Thus in the lab, strong `"note-1-v1"` corresponds directly to the current note state.
 
-### 3.2. Weak và strong ETag
+### 3.2. Weak vs. Strong ETag
 
-| Trên response | Loại validator | Có dùng được cho `If-Match` strong comparison? |
+| On Response | Validator Type | Usable for `If-Match` Strong Comparison? |
 | --- | --- | --- |
-| `ETag: "note-1-v1"` | **Strong** | **Có**, nếu khớp validator hiện tại |
-| `ETag: W/"note-1-v1"` | **Weak** | **Không**; weak comparison không đủ cho If-Match |
-| `ETag: "other"` | Strong nhưng giá trị khác | Không khớp ETag hiện tại trong ví dụ |
+| `ETag: "note-1-v1"` | **Strong** | **Yes**, if matching current validator |
+| `ETag: W/"note-1-v1"` | **Weak** | **No**; weak comparison is insufficient for If-Match |
+| `ETag: "other"` | Strong, different value | Does not match current ETag in example |
 
-Một weak validator có thể phù hợp để kiểm tra **tương đương ngữ nghĩa cho cache revalidation** mà không yêu cầu hai representation giống nhau từng byte. Nhưng đối với **lost-update protection**, dùng strong ETag khi origin cung cấp.
+A weak validator can be suitable for checking **semantic equivalence for cache revalidation** without guaranteeing byte-for-byte identity. However, for **lost-update protection**, use a strong ETag when provided by the origin.
 
-## 4. Conditional GET: If-None-Match dẫn tới 304
+## 4. Conditional GET: If-None-Match Leading to 304
 
-Client đã có `Alpha` với `ETag: "note-1-v1"`. Khi muốn kiểm tra tài nguyên đã thay đổi chưa, nó gửi:
+The client already holds `Alpha` with `ETag: "note-1-v1"`. To check whether the resource changed, it sends:
 
 ```http
 GET /notes/1 HTTP/1.1
@@ -115,7 +115,7 @@ If-None-Match: "note-1-v1"
 
 ```
 
-Khi current selected representation có validator tương đương theo **weak comparison** của `If-None-Match`, server trả:
+When the current selected representation has a validator equivalent under `If-None-Match`'s **weak comparison**, the server returns:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -124,48 +124,48 @@ Cache-Control: private, no-cache
 
 ```
 
-**Không có body `Alpha` trong 304.** Client có **stored representation đúng variant** thì có thể dùng lại nội dung đã lưu theo quy tắc caching, đồng thời cập nhật metadata từ 304 theo RFC 9111. Nếu client **chưa có stored representation**, riêng response 304 **không đủ** để hiển thị nội dung — phải lấy representation đầy đủ bằng một request phù hợp.
+**There is no `Alpha` body in 304.** A client holding an **appropriate stored representation for the matching variant** can reuse its saved content per caching rules while updating metadata from 304 per RFC 9111. If the client **does not already hold a stored representation**, a `304` response alone **is not enough** to display content—it must fetch the full representation via an appropriate request.
 
-### 4.1. Weak comparison của If-None-Match
+### 4.1. Weak Comparison of If-None-Match
 
-Trong ví dụ này, response hiện có strong ETag `"note-1-v1"`:
+In this example, the current response has strong ETag `"note-1-v1"`:
 
-| Request header | So sánh với current strong ETag | Conditional GET |
+| Request Header | Compared Against Current Strong ETag | Conditional GET |
 | --- | --- | --- |
 | `If-None-Match: "note-1-v1"` | Match | **304** |
-| `If-None-Match: W/"note-1-v1"` | **Match theo weak comparison** | **304** |
-| `If-None-Match: "note-1-v0"` | Không match | **200** cùng body mới/hiện tại |
-| `If-None-Match: *` | Có current representation | **304** với GET/HEAD trong ví dụ |
+| `If-None-Match: W/"note-1-v1"` | **Matches under weak comparison** | **304** |
+| `If-None-Match: "note-1-v0"` | No match | **200** with new/current body |
+| `If-None-Match: *` | Current representation exists | **304** for GET/HEAD in example |
 
-Với một unsafe method mà `If-None-Match` **khớp**, response thích hợp thường là **412** chứ không phải 304. Ý nghĩa là ngăn thực hiện phương thức ghi khi điều kiện không thỏa.
+For an unsafe method where `If-None-Match` **matches**, the appropriate response is usually **412**, not 304. The intent is to block the write operation when the condition is unmet.
 
-### 4.2. Cache-Control: no-cache không có nghĩa “không được lưu”
+### 4.2. Cache-Control: no-cache Does Not Mean "Do Not Store"
 
-`Cache-Control: private, no-cache` có hai ý:
+`Cache-Control: private, no-cache` means two things:
 
-- **private:** Shared caches thông thường không được lưu response theo chỉ dẫn này; private cache của user agent có thể lưu khi hợp lệ.
-- **no-cache:** Stored response không được dùng để đáp ứng request khác **mà chưa được revalidate thành công** với origin hoặc cơ chế hợp lệ.
+- **private:** Shared caches must not normally store this response under this directive; a user agent's private cache may store it when valid.
+- **no-cache:** The stored response must not be used to satisfy another request **without first successfully revalidating** with the origin or an appropriate validator check.
 
-Không nhầm với `Cache-Control: no-store`, chỉ dẫn cache không lưu. `max-age` hoặc `Age` có thể tác động đến freshness trong hệ thống khác; bài lab sử dụng no-cache để **buộc nhìn thấy conditional request**.
+Do not confuse with `Cache-Control: no-store`, which forbids storing in cache. `max-age` or `Age` can influence freshness in other systems; this lab uses `no-cache` to **force conditional requests to appear**.
 
-### 4.3. Minh họa hai GET và hai trạng thái dữ liệu
+### 4.3. Illustrating Two GETs and Two Data States
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant C as Client có cache
+    participant C as Caching client
     participant O as Origin note/1
     C->>O: GET /notes/1
     O-->>C: 200 + body Alpha + ETag "note-1-v1"
-    Note over C: Lưu Alpha và ETag phù hợp
+    Note over C: Store Alpha and matching ETag
     C->>O: GET + If-None-Match "note-1-v1"
-    O-->>C: 304 Not Modified + metadata, không body
-    Note over C: Dùng lại stored Alpha
+    O-->>C: 304 Not Modified + metadata, no body
+    Note over C: Reuse stored Alpha
 ```
 
-## 5. Conditional PUT: If-Match bảo vệ thay đổi đồng thời
+## 5. Conditional PUT: If-Match Protects Concurrent Updates
 
-Khi client muốn **thay** `Alpha` bằng `Beta`, nó gửi strong validator trong `If-Match`:
+When the client wants to **replace** `Alpha` with `Beta`, it sends the strong validator in `If-Match`:
 
 ```http
 PUT /notes/1 HTTP/1.1
@@ -177,7 +177,7 @@ Content-Length: 4
 Beta
 ```
 
-Server kiểm tra **current ETag** vẫn là `"note-1-v1"` và nếu đúng thì cập nhật. Response lab:
+The server checks that the **current ETag** is still `"note-1-v1"` and updates if it matches. Lab response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -185,7 +185,7 @@ Cache-Control: no-store
 
 ```
 
-**Không có body và không có Content-Length trong response 204.** Thành công không nhất thiết trả nội dung mới. Client GET lại:
+**There is no body and no Content-Length in a 204 response.** Success does not always return new content. The client re-GETs:
 
 ```http
 HTTP/1.1 200 OK
@@ -197,25 +197,25 @@ Cache-Control: private, no-cache
 Beta
 ```
 
-**Không tự giả định** PUT response `204` phải kèm ETag mới. RFC 9110 đặt điều kiện riêng khi server gửi validator trong response thành công của PUT; server lab **không gửi ETag ở 204 sau PUT**. Muốn biết ETag hiện tại, bạn GET lại và đọc field từ response thật.
+**Do not assume** a PUT `204` response must carry the new ETag. RFC 9110 imposes specific conditions when a server returns a validator on a successful PUT response; the lab server **does not send an ETag on PUT `204`**. To learn the current ETag, re-GET and read the field from the actual response.
 
-### 5.1. Strong comparison của If-Match
+### 5.1. Strong Comparison of If-Match
 
-Current ETag sau cập nhật là `"note-1-v2"`:
+After the update, the current ETag is `"note-1-v2"`:
 
-| If-Match client gửi | Đánh giá | Kết quả PUT trong lab |
+| Client-Sent If-Match | Evaluation | PUT Result in Lab |
 | --- | --- | --- |
-| `If-Match: "note-1-v2"` | Strong match | **204** nếu body hợp lệ và thay được |
-| `If-Match: "note-1-v1"` | Stale validator | **412**, không ghi |
-| `If-Match: W/"note-1-v2"` | **Không strong match**, dù opaque tag giống | **412**, không ghi |
-| `If-Match: *` | Tài nguyên hiện tồn tại | Có thể **204**, nhưng **không kiểm soát phiên bản** |
-| Không có `If-Match` | Bị chính sách lab từ chối | **428 Precondition Required** |
+| `If-Match: "note-1-v2"` | Strong match | **204** if body valid and replaceable |
+| `If-Match: "note-1-v1"` | Stale validator | **412**, no write |
+| `If-Match: W/"note-1-v2"` | **Not a strong match**, despite identical opaque tag | **412**, no write |
+| `If-Match: *` | Resource currently exists | May return **204**, yet **no version control** |
+| No `If-Match` | Rejected by lab policy | **428 Precondition Required** |
 
-**`If-Match: *` không phải optimistic concurrency lock theo version.** Nó chỉ yêu cầu current representation **tồn tại** khi đánh giá precondition, nên vẫn có thể ghi đè một thay đổi vừa diễn ra. API muốn chống lost update cần **strong ETag cụ thể** hoặc một cơ chế nguyên tử khác.
+**`If-Match: *` is not a per-version optimistic concurrency lock.** It only requires the current representation to **exist** when evaluating the precondition, so it can still overwrite a recent update. APIs preventing lost updates need a **specific strong ETag** or another atomic mechanism.
 
-### 5.2. Vì sao stale If-Match nhận 412?
+### 5.2. Why Does a Stale If-Match Receive 412?
 
-Client B đã đọc `"note-1-v1"` trước khi A cập nhật. B gửi:
+Client B read `"note-1-v1"` before A updated. B sends:
 
 ```http
 PUT /notes/1 HTTP/1.1
@@ -227,7 +227,7 @@ Content-Length: 5
 Gamma
 ```
 
-Current ETag lúc này là `"note-1-v2"`. Origin **không thực hiện update** vì strong comparison thất bại:
+The current ETag is now `"note-1-v2"`. The origin **does not perform the update** because strong comparison fails:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -237,15 +237,15 @@ Cache-Control: no-store
 {"error":"precondition_failed"}
 ```
 
-**Body JSON lỗi chỉ là hợp đồng lab; RFC không bắt buộc mọi 412 phải dùng chính xác schema này.** Sau 412, GET lại phải thấy `Beta`, không phải `Gamma`. Client B cần đọc trạng thái mới rồi **quyết định merge/giải quyết xung đột** theo nghiệp vụ, không bỏ `If-Match` và retry một cách mù quáng.
+**The error JSON body is only the lab contract; RFC does not require every 412 to use this exact schema.** After 412, another GET will still show `Beta`, not `Gamma`. Client B must read the new state and **decide how to merge/resolve the conflict** per business rules, rather than dropping `If-Match` and retrying blindly.
 
-## 6. Lost update với hai client: bản thắng và bản bị từ chối
+## 6. Lost Update with Two Clients: One Winner, One Rejected
 
-| Thời điểm | Client A | Client B | Trạng thái server |
+| Time | Client A | Client B | Server State |
 | --- | --- | --- | --- |
 | t0 | GET → Alpha, ETag v1 | GET → Alpha, ETag v1 | Alpha / v1 |
-| t1 | PUT Beta với If-Match v1 | Chưa gửi | **Beta / v2**, A nhận 204 |
-| t2 | — | PUT Gamma với If-Match **v1** | **Không đổi**, B nhận 412 |
+| t1 | PUT Beta with If-Match v1 | Not sent yet | **Beta / v2**, A gets 204 |
+| t2 | — | PUT Gamma with If-Match **v1** | **Unchanged**, B gets 412 |
 | t3 | GET → Beta, v2 | GET → Beta, v2 | Beta / v2 |
 
 ```mermaid
@@ -260,30 +260,30 @@ sequenceDiagram
     O-->>B: 200 Alpha, ETag "note-1-v1"
     A->>O: PUT Beta, If-Match "note-1-v1"
     O-->>A: 204 No Content
-    Note over O: State Beta, ETag chuyển thành v2
+    Note over O: State Beta, ETag becomes v2
     B->>O: PUT Gamma, If-Match "note-1-v1"
     O-->>B: 412 Precondition Failed
-    Note over B,O: Gamma không ghi đè Beta
+    Note over B,O: Gamma does not overwrite Beta
     B->>O: GET /notes/1
     O-->>B: 200 Beta, ETag "note-1-v2"
 ```
 
-### 6.1. Vấn đề nguyên tử: không chỉ đọc ETag rồi so sánh
+### 6.1. Atomicity Problem: Do Not Just Read ETag and Compare
 
-Một triển khai **sai**:
+A **broken** implementation:
 
 ```text
-A đọc version v1
-B đọc version v1
-A thấy If-Match v1 đúng
-B thấy If-Match v1 đúng
-A ghi Beta
-B ghi Gamma   <- lost update
+A reads version v1
+B reads version v1
+A sees If-Match v1 matches
+B sees If-Match v1 matches
+A writes Beta
+B writes Gamma   <- lost update
 ```
 
-Ngay cả có `If-Match`, nếu server tách **read → check → write** thành các thao tác không được bảo vệ, hai request đồng thời vẫn có thể cùng qua điều kiện.
+Even with `If-Match`, if the server splits **read → check → write** into unprotected operations, two concurrent requests can still both pass the check.
 
-Với database, một mẫu **optimistic locking** nguyên tử là:
+With a database, an atomic **optimistic locking** pattern is:
 
 ```sql
 UPDATE notes
@@ -292,46 +292,46 @@ WHERE id = :note_id
   AND version = :expected_version;
 ```
 
-Nếu **0 rows affected** trong bối cảnh thích hợp, tài nguyên có thể đã đổi/mất; server phải xác định và trả status phù hợp (ví dụ 412 cho `If-Match` stale), không âm thầm trả thành công. Phải bảo đảm ETag phản ánh đúng version của representation và transaction/constraint đủ chống race trên mọi instance.
+If **0 rows affected** in the appropriate context, the resource may have changed or been deleted; the server must inspect and return the right status (e.g., 412 for stale `If-Match`), never silently returning success. Ensure the ETag accurately reflects the representation's version and that transactions/constraints protect against races across all instances.
 
-**Trong lab:** Ta dùng `synchronized (LOCK)` bao toàn bộ **check và mutation**, nên minh họa race-free trong một JVM. Đây **không phải** giải pháp distributed transactions đa node.
+**In the lab:** We wrap the entire **check and mutation** inside `synchronized (LOCK)`, demonstrating race-free execution within a single JVM. This is **not** a distributed transaction solution across multiple nodes.
 
-### 6.2. PUT idempotent vẫn cần If-Match
+### 6.2. Idempotent PUT Still Needs If-Match
 
-**PUT idempotent** theo HTTP semantics vì hiệu ứng dự định của nhiều request giống hệt nhau tương đương một lần. Nhưng nếu hai client gửi **nội dung khác nhau** để cập nhật **cùng URI**, idempotency của PUT **không ngăn lost update**. Đó là mục tiêu của strong validator và conditional request.
+**PUT is idempotent** per HTTP semantics because the intended effect of repeating identical requests equals a single request. However, if two clients send **different content** to update the **same URI**, PUT's idempotency **does not prevent lost updates**. That is the purpose of strong validators and conditional requests.
 
-## 7. Thiết kế server lab và trạng thái ban đầu
+## 7. Lab Server Design and Initial State
 
-API local:
+Local API:
 
 ```text
 Base: http://127.0.0.1:8098
 
-GET  /notes/1     -> 200 + text + ETag hoặc 304 với If-None-Match
-HEAD /notes/1     -> 200/304, không content
-PUT  /notes/1     -> 204 khi If-Match đúng, 412 khi stale, 428 khi thiếu
-Other methods     -> 405 + Allow tại /notes/1
+GET  /notes/1     -> 200 + text + ETag, or 304 with If-None-Match
+HEAD /notes/1     -> 200/304, no content
+PUT  /notes/1     -> 204 when If-Match valid, 412 when stale, 428 when missing
+Other methods     -> 405 + Allow on /notes/1
 Unknown URI       -> 404
 ```
 
-| Quy tắc lab | Chi tiết |
+| Lab Rule | Detail |
 | --- | --- |
-| Tài nguyên ban đầu | `/notes/1` có text `Alpha` |
-| ETag ban đầu | Strong `"note-1-v1"` |
-| Sau PUT Beta hợp lệ | Text `Beta`, strong ETag `"note-1-v2"` |
+| Initial resource | `/notes/1` has text `Alpha` |
+| Initial ETag | Strong `"note-1-v1"` |
+| After valid PUT Beta | Text `Beta`, strong ETag `"note-1-v2"` |
 | Representation media type | `text/plain; charset=utf-8` |
 | GET cache directive | `Cache-Control: private, no-cache` |
 | PUT response/error cache directive | `Cache-Control: no-store` |
-| PUT body | Text UTF-8, khác rỗng, tối đa 1024 byte |
-| PUT precondition | **Bắt buộc** `If-Match` theo chính sách lab |
-| So sánh ETag | Một tag hoặc `*`; lab không triển khai danh sách tags |
-| Lưu trữ | In-memory, restart sẽ về `Alpha`/v1 |
+| PUT body | Non-empty UTF-8 text, max 1024 bytes |
+| PUT precondition | **Requires** `If-Match` per lab policy |
+| ETag comparison | Single tag or `*`; lab does not implement tag lists |
+| Storage | In-memory; restart resets to `Alpha`/v1 |
 
-**Giới hạn HTTP của demo:** RFC 9110 cho phép **danh sách entity-tags** trong các conditional headers, hỗ trợ nhiều điều kiện và quy tắc precedence cụ thể. Code lab chỉ hỗ trợ **một tag hoặc `*`** để kiểm chứng sự khác nhau giữa weak/strong; không phải implementation đầy đủ để triển khai production.
+**HTTP limitations of this demo:** RFC 9110 allows **entity-tag lists** in conditional headers, multiple conditions, and detailed precedence rules. The lab code only supports **one tag or `*`** to test weak vs. strong comparison; it is not a complete implementation for production deployment.
 
-## 8. Máy chủ Java 11+ HttpServer: ETag, If-None-Match và If-Match
+## 8. Java 11+ HttpServer: ETag, If-None-Match, and If-Match
 
-Tạo file `EtagConditionalLabServer.java` **trong thư mục thực hành của bạn**. Không cần Spring hoặc database.
+Create `EtagConditionalLabServer.java` **in your practice directory**. No Spring or database needed.
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -368,7 +368,7 @@ public class EtagConditionalLabServer {
 
     static void sendNoContent(HttpExchange x, int status)
             throws IOException {
-        // Dùng -1: 204 và 304 không có body; không tự thêm CL.
+        // Use -1: 204 and 304 have no body; do not auto-add CL.
         x.sendResponseHeaders(status, -1);
     }
 
@@ -380,7 +380,7 @@ public class EtagConditionalLabServer {
         x.getResponseHeaders().set(
                 "Cache-Control", "private, no-cache");
         if (head) {
-            // HEAD có metadata, nhưng KHÔNG gửi representation content.
+            // HEAD has metadata, but sends NO representation content.
             sendNoContent(x, 200);
             return;
         }
@@ -392,14 +392,14 @@ public class EtagConditionalLabServer {
     }
 
     static boolean isSupportedCondition(String raw) {
-        // Demo chỉ hỗ trợ một tag hoặc '*', không hỗ trợ list.
+        // Demo supports only one tag or '*', not lists.
         return raw == null || !raw.contains(",");
     }
 
     static boolean strongIfMatch(String raw, String current) {
         if (raw == null) return false;
         String value = raw.trim();
-        // '*' chỉ yêu cầu representation tồn tại: lab luôn có /notes/1.
+        // '*' only requires representation existence: lab always has /notes/1.
         return value.equals("*") || value.equals(current);
     }
 
@@ -461,7 +461,7 @@ public class EtagConditionalLabServer {
         synchronized (LOCK) {
             String current = etag();
             if ("GET".equals(method) || "HEAD".equals(method)) {
-                // Thứ tự preconditions quan trọng: If-Match trước.
+                // Precondition order matters: If-Match first.
                 if (ifMatch != null && !strongIfMatch(ifMatch, current)) {
                     if ("HEAD".equals(method)) sendNoContent(x, 412);
                     else sendJson(x, 412, "precondition_failed");
@@ -478,7 +478,7 @@ public class EtagConditionalLabServer {
                 return;
             }
 
-            // PUT: policy lab đòi If-Match cụ thể hoặc '*'.
+            // PUT: lab policy demands specific If-Match or '*'.
             if (!allowedPlainText(
                     x.getRequestHeaders().getFirst("Content-Type"))) {
                 sendJson(x, 415, "unsupported_media_type");
@@ -506,21 +506,21 @@ public class EtagConditionalLabServer {
                 sendJson(x, 412, "precondition_failed");
                 return;
             }
-            // Nếu còn If-None-Match, phải xét nó cho unsafe method:
-            // match => 412 (KHÔNG phải 304).
+            // If If-None-Match is also present, evaluate it for unsafe method:
+            // match => 412 (NOT 304).
             if (weakIfNoneMatch(ifNoneMatch, current)) {
                 sendJson(x, 412, "if_none_match_failed");
                 return;
             }
 
-            // Kiểm tra version và mutation trong cùng critical section.
-            // PUT giống hệt nội dung cũ thì giữ nguyên ETag ở lab.
+            // Version check and mutation inside the same critical section.
+            // PUT with identical text preserves ETag in the lab.
             if (!note.equals(replacement)) {
                 note = replacement;
                 version++;
             }
             x.getResponseHeaders().set("Cache-Control", "no-store");
-            // Không gửi ETag mới trong response PUT; client GET lại.
+            // Do not send new ETag in PUT response; client re-GETs.
             sendNoContent(x, 204);
         }
     }
@@ -545,32 +545,32 @@ public class EtagConditionalLabServer {
 }
 ```
 
-### 8.1. Những giới hạn phải hiểu trước khi dùng
+### 8.1. Limitations to Understand Before Using
 
-- Chỉ có **một tài nguyên hiện hữu** và một selected representation text. Không có database, file upload, auth, gzip, Vary hoặc nhiều encoding variants.
-- Cú pháp `If-Match`/`If-None-Match` hỗ trợ **một tag hoặc wildcard**, không parse lists, entity-tag chứa dấu phẩy hoặc toàn bộ grammar RFC 9110. Sử dụng production cần HTTP parser/validation đúng chuẩn hơn.
-- Lab **không triển khai `If-Modified-Since`, `If-Unmodified-Since`, `If-Range`, Range responses** và các trường hợp multiple preconditions phức tạp.
-- PUT trong lab **bắt buộc `If-Match`** theo chính sách chống lost update. Trong HTTP nói chung, `If-Match` không phải header bắt buộc trên mọi PUT.
-- `synchronized (LOCK)` bảo vệ **so sánh và mutation** trong một JVM, nhưng chưa giải quyết cluster/distributed write conflicts.
-- Body giới hạn 1024 byte và cần UTF-8 hợp lệ; code cố ý chỉ demo, không đủ kiểm soát quota, DoS, credential, CSP, CSRF hoặc full method semantics.
-- Error response là JSON đơn giản để dễ nhận biết, không phải Problem Details theo RFC 9457. Các status/body của lỗi cần gắn với API contract.
+- There is only **one existing resource** and one text selected representation. No database, file upload, auth, gzip, Vary, or multiple encoding variants.
+- `If-Match`/`If-None-Match` syntax supports **one tag or wildcard**; it does not parse lists, entity-tags containing commas, or the full RFC 9110 grammar. Production use requires a compliant HTTP parser/validator.
+- The lab **does not implement `If-Modified-Since`, `If-Unmodified-Since`, `If-Range`, Range responses**, or complex multiple-precondition combinations.
+- PUT in the lab **requires `If-Match`** as a lost-update protection policy. In HTTP generally, `If-Match` is not mandatory on every PUT.
+- `synchronized (LOCK)` protects **comparison and mutation** inside a single JVM, but does not resolve clustered/distributed write conflicts.
+- Body size is limited to 1024 bytes and requires valid UTF-8; the code is purely a demo, lacking full quota, DoS, credential, CSP, CSRF, or full method-semantics controls.
+- Error responses use simple JSON for readability, not RFC 9457 Problem Details. Error statuses/bodies should follow your API contract.
 
-### 8.2. Chạy server
+### 8.2. Running the Server
 
-Trong terminal 1, tại thư mục chứa file:
+In terminal 1, inside the directory containing the file:
 
 ```bash
 javac --add-modules jdk.httpserver EtagConditionalLabServer.java
 java --add-modules jdk.httpserver EtagConditionalLabServer
 ```
 
-Mở terminal 2 để chạy `curl`. **Restart server** khi muốn bắt đầu lại từ `Alpha`, ETag `"note-1-v1"`. Nếu port 8098 đang bận, đổi thống nhất trong server và tất cả client URLs.
+Open terminal 2 to run `curl`. **Restart the server** whenever you want to reset to `Alpha`, ETag `"note-1-v1"`. If port 8098 is occupied, update it consistently across the server and all client URLs.
 
-Với Bash, các lệnh `curl` bên dưới dùng single quotes để giữ nguyên ETag quotes và UTF-8 body. Trên Windows PowerShell, gọi `curl.exe` nếu `curl` là alias của `Invoke-WebRequest`; quoting có thể cần điều chỉnh.
+In Bash, the `curl` commands below use single quotes to preserve ETag quotes and UTF-8 bodies. In Windows PowerShell, call `curl.exe` if `curl` is aliased to `Invoke-WebRequest`; quoting may need adjustment.
 
-## 9. Thí nghiệm A: GET 200 và lấy strong ETag ban đầu
+## 9. Experiment A: GET 200 and Retrieving the Initial Strong ETag
 
-**Khởi động server mới** rồi thực hiện:
+**Start a fresh server** and run:
 
 ```bash
 curl --http1.1 -i -v \
@@ -578,7 +578,7 @@ curl --http1.1 -i -v \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-Kỳ vọng thấy response gồm các fields tương tự:
+Expect a response with fields similar to:
 
 ```http
 HTTP/1.1 200 OK
@@ -590,32 +590,32 @@ Content-Length: 5
 Alpha
 ```
 
-**Bài ghi chép:** Ghi nguyên văn `ETag` **bao gồm dấu ngoặc kép**. `"note-1-v1"` là một strong entity-tag; các dấu `"` là một phần cú pháp của validator. Không được bỏ chúng rồi gửi `If-None-Match: note-1-v1`.
+**Note-taking:** Record `ETag` **verbatim including the quotation marks**. `"note-1-v1"` is a strong entity-tag; the `"` quotes are part of the validator's syntax. Do not strip them and send `If-None-Match: note-1-v1`.
 
-### 9.1. Tách request và response trong verbose output
+### 9.1. Separating Request and Response in Verbose Output
 
-Khi dùng `curl -v`:
+When using `curl -v`:
 
-- Dòng bắt đầu `>` thường mô tả thông tin **client → origin**.
-- Dòng bắt đầu `<` thường mô tả thông tin **origin → client**.
-- Ký hiệu `>`/`<` là **cách curl hiển thị trace**, không phải bytes của HTTP message.
-- Curl có thể tự thêm `User-Agent`, `Accept` hoặc fields khác; thứ tự headers có thể khác bài mẫu.
+- Lines starting with `>` typically show **client → origin**.
+- Lines starting with `<` typically show **origin → client**.
+- The `>`/`<` markers are **how curl formats traces**, not bytes of the HTTP message.
+- Curl may add `User-Agent`, `Accept`, or other fields; header order may differ from the sample.
 
-Đừng nhầm thông báo `Connected to...` của curl với HTTP status. TCP connection có thể đã thiết lập trước khi HTTP request đi qua; một request kết thúc vẫn có thể để lại connection persistent để tái sử dụng.
+Do not confuse curl's `Connected to...` notice with an HTTP status. The TCP connection may have been established before the HTTP request was sent, and a finished request may leave a persistent connection open for reuse.
 
-### 9.2. ETag không phải tự chứa content
+### 9.2. An ETag Does Not Contain the Content Itself
 
-Response chứa:
+Seeing:
 
 ```http
 ETag: "note-1-v1"
 ```
 
-không có nghĩa client tự tính được body `Alpha` từ tag. Một ETag **không phải nội dung**, và cũng không phải chữ ký mật mã bảo đảm tính xác thực của server. Nếu response không có body, riêng ETag không thể dựng lại representation.
+does not mean the client can compute `Alpha` from the tag. An ETag **is not the content**, nor is it a cryptographic signature proving server authenticity. When a response has no body, the ETag alone cannot reconstruct the representation.
 
-## 10. Thí nghiệm B: If-None-Match khớp dẫn tới 304
+## 10. Experiment B: Matching If-None-Match Leads to 304
 
-Bạn đang giữ ETag từ GET trước, gửi:
+Holding the ETag from the previous GET, send:
 
 ```bash
 curl --http1.1 -i -v \
@@ -623,7 +623,7 @@ curl --http1.1 -i -v \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-Kết quả trong server lab:
+Lab server result:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -632,11 +632,11 @@ Cache-Control: private, no-cache
 
 ```
 
-**Không có response content trong 304.** Nếu bạn nhìn bằng `curl -i` và không thấy `Alpha` thì đó là **đúng ngữ nghĩa**, không phải lỗi server cắt mất body.
+**There is no response content in 304.** If `curl -i` shows no `Alpha`, that is **semantically correct**, not a server bug truncating the body.
 
-Ở đây curl chỉ là công cụ phát request và in response; nó **không tự duy trì stored representation để tái sử dụng** khi bạn chạy mỗi lệnh độc lập. Vì vậy output `304` của curl có thể trống dù trong browser cache thật, user agent có thể hiển thị bản `Alpha` đã lưu.
+Here curl is only issuing requests and printing responses; it **does not maintain a stored representation across separate invocations**. Thus curl's `304` output looks empty even though a real browser cache would display the stored `Alpha`.
 
-### 10.1. Thử weak ETag với If-None-Match
+### 10.1. Testing a Weak ETag with If-None-Match
 
 ```bash
 curl --http1.1 -i \
@@ -644,9 +644,9 @@ curl --http1.1 -i \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-Lab trả **304** vì `If-None-Match` sử dụng **weak comparison**. Ký hiệu `W/` trong **request condition** không yêu cầu response ETag gốc là weak; quan trọng là quy tắc so sánh và opaque-tag tương ứng.
+The lab returns **304** because `If-None-Match` uses **weak comparison**. The `W/` prefix in the **request condition** does not require the original response ETag to be weak; what matters is the comparison rule and matching opaque-tag.
 
-### 10.2. Thử ETag cũ/khác
+### 10.2. Testing an Old/Different ETag
 
 ```bash
 curl --http1.1 -i \
@@ -654,13 +654,13 @@ curl --http1.1 -i \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-Không match current validator, nên server trả **200** cùng body `Alpha` và `ETag: "note-1-v1"`.
+Does not match the current validator, so the server returns **200** with body `Alpha` and `ETag: "note-1-v1"`.
 
-**Tự kiểm tra:** Hai GET có thể cùng yêu cầu URI/method nhưng có response khác nhau vì **request headers khác nhau**. Một conditional GET không phải method mới: nó vẫn là GET.
+**Self-check:** Two GETs to the exact same URI/method can receive different responses because their **request headers differ**. A conditional GET is not a new method: it is still GET.
 
-## 11. Thí nghiệm C: PUT thiếu điều kiện nhận 428
+## 11. Experiment C: PUT Missing Precondition Receives 428
 
-Server lab yêu cầu client **chứng minh đang cập nhật phiên bản nào**. Gửi PUT có body hợp lệ nhưng không có `If-Match`:
+The lab server requires the client to **prove which version it is updating**. Send a PUT with a valid body but no `If-Match`:
 
 ```bash
 curl --http1.1 -i -X PUT \
@@ -669,7 +669,7 @@ curl --http1.1 -i -X PUT \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-Kết quả:
+Result:
 
 ```http
 HTTP/1.1 428 Precondition Required
@@ -679,22 +679,22 @@ Cache-Control: no-store
 {"error":"if_match_required"}
 ```
 
-**428 không nói tag đã sai**; nó nói server yêu cầu **một conditional request phù hợp mà client chưa cung cấp**. Trong lab, chính sách cụ thể là `If-Match`. Nếu client cung cấp tag cũ hoặc tag không khớp, đó là **412**, không phải 428.
+**428 does not say the tag was wrong**; it says the server requires **an appropriate conditional request that the client omitted**. In the lab, the specific policy is `If-Match`. If the client supplies an old or mismatched tag, the result is **412**, not 428.
 
-### 11.1. Vì sao bắt buộc If-Match là lựa chọn API, không phải luật PUT?
+### 11.1. Why Is Requiring If-Match an API Choice Rather Than a PUT Law?
 
-HTTP không yêu cầu mọi request PUT trên Internet đều phải có `If-Match`. Một origin có thể nhận PUT vô điều kiện, nhưng với tài nguyên dễ bị nhiều người sửa, lựa chọn đó có nguy cơ lost update. API lab **cố tình yêu cầu** điều kiện ghi và trả `428` để bạn thấy khác biệt.
+HTTP does not mandate `If-Match` on every PUT across the Internet. An origin can accept unconditional PUTs, though on resources edited by multiple actors that risks lost updates. The lab API **deliberately requires** a write precondition and returns `428` so you see the distinction.
 
-Để sửa request:
+To fix the request:
 
-1. GET tài nguyên hiện tại và lấy **strong ETag**.
-2. Sửa representation client muốn gửi.
-3. PUT với `If-Match` mang **đúng strong ETag đã nhận**.
-4. Nếu nhận `412`, **đọc lại** và xử lý xung đột, không tự xóa điều kiện để ép ghi.
+1. GET the current resource and obtain its **strong ETag**.
+2. Edit the representation the client wants to send.
+3. PUT with `If-Match` carrying the **exact strong ETag received**.
+4. If `412` returns, **re-read** and resolve the conflict; do not drop the condition to force the write.
 
-## 12. Thí nghiệm D: PUT có If-Match đúng nhận 204
+## 12. Experiment D: PUT with Matching If-Match Receives 204
 
-Với server vừa restart hoặc vẫn ở trạng thái v1 (những GET/428 bên trên **không đổi tài nguyên**):
+With a freshly restarted server or still at v1 (the GETs/428 above **did not mutate the resource**):
 
 ```bash
 curl --http1.1 -i -X PUT \
@@ -704,7 +704,7 @@ curl --http1.1 -i -X PUT \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-Kỳ vọng:
+Expected:
 
 ```http
 HTTP/1.1 204 No Content
@@ -712,14 +712,14 @@ Cache-Control: no-store
 
 ```
 
-**Chưa biết ETag mới chỉ từ response PUT trên.** GET lại:
+**You cannot learn the new ETag from the PUT response above alone.** Re-GET:
 
 ```bash
 curl --http1.1 -i \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-Response dự kiến:
+Expected response:
 
 ```http
 HTTP/1.1 200 OK
@@ -731,11 +731,11 @@ Content-Length: 4
 Beta
 ```
 
-**Nếu chạy lại PUT Beta với `If-Match: "note-1-v1"`** sau khi tag đã chuyển thành v2, lab trả 412. Điều này **không trái idempotency của PUT**: semantic idempotency không có nghĩa một conditional request stale lần hai phải được xử lý thành công. Server cũng có một ngoại lệ hẹp cho response 2xx khi xác minh thay đổi đã được áp dụng trong RFC 9110; lab cố ý dùng 412 cho tình huống stale để dễ quan sát.
+**If you re-run PUT Beta with `If-Match: "note-1-v1"`** after the tag moved to v2, the lab returns 412. This **does not contradict PUT's idempotency**: semantic idempotency does not mean a second conditional request with a stale validator must return success. RFC 9110 also allows a narrow exception where an origin can return 2xx if it verifies the requested change was already applied; the lab intentionally returns 412 for stale conditions to make them easy to observe.
 
-### 12.1. 304 sau update dùng tag mới
+### 12.1. 304 After Update Uses the New Tag
 
-Thử tiếp:
+Try next:
 
 ```bash
 curl --http1.1 -i \
@@ -743,7 +743,7 @@ curl --http1.1 -i \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-Response **304**, không body. Ngược lại:
+Response **304**, no body. Conversely:
 
 ```bash
 curl --http1.1 -i \
@@ -751,13 +751,13 @@ curl --http1.1 -i \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-Response **200**, body `Beta` vì tag v1 đã cũ. **304 không có nghĩa “tài nguyên chưa từng thay đổi”**; nó chỉ nói điều kiện đang được đánh giá **khớp current selected representation**.
+Response **200**, body `Beta` because v1 is stale. **304 does not mean "the resource never changed"**; it only says the evaluated condition **matches the current selected representation**.
 
-## 13. Thí nghiệm E: stale If-Match và weak If-Match nhận 412
+## 13. Experiment E: Stale If-Match and Weak If-Match Receive 412
 
-Current ETag bây giờ là `"note-1-v2"`, body `Beta`.
+The current ETag is now `"note-1-v2"`, body `Beta`.
 
-### 13.1. Client B giữ tag cũ
+### 13.1. Client B Holds the Stale Tag
 
 ```bash
 curl --http1.1 -i -X PUT \
@@ -767,16 +767,16 @@ curl --http1.1 -i -X PUT \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-Origin trả **412** và không ghi `Gamma`. Kiểm tra:
+The origin returns **412** and does not write `Gamma`. Verify:
 
 ```bash
 curl --http1.1 -i \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-Phải còn `Beta` và `"note-1-v2"`.
+It must still be `Beta` and `"note-1-v2"`.
 
-### 13.2. Weak tag không phù hợp để ghi có điều kiện
+### 13.2. Weak Tags Are Unsuitable for Conditional Writes
 
 ```bash
 curl --http1.1 -i -X PUT \
@@ -786,40 +786,40 @@ curl --http1.1 -i -X PUT \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-**412**, dù phần `"note-1-v2"` bên trong giống current strong tag. `If-Match` phải dùng **strong comparison**, không được bỏ qua tiền tố `W/` để coi như bằng nhau.
+**412**, even though the inner `"note-1-v2"` matches the current strong tag. `If-Match` must use **strong comparison** and cannot ignore the `W/` prefix to treat them as equal.
 
-### 13.3. Cả If-Match và If-None-Match
+### 13.3. Both If-Match and If-None-Match
 
-Nếu gửi PUT vừa có:
+If a PUT sends both:
 
 ```http
 If-Match: "note-1-v2"
 If-None-Match: "note-1-v2"
 ```
 
-thì `If-Match` **đúng**, nhưng `If-None-Match` **thất bại** (vì representation hiện tại khớp điều kiện “none”). Với unsafe method PUT, phản hồi là **412** trong lab, **không phải 304**.
+then `If-Match` **passes**, yet `If-None-Match` **fails** (because the current representation matches the "none" condition). On the unsafe method PUT, the lab responds with **412**, **not 304**.
 
-**Điều kiện HTTP khác:** Khi đồng thời có `If-Match` và `If-Unmodified-Since`, RFC 9110 quy định ưu tiên xử lý `If-Match` và bỏ qua điều kiện ngày tương ứng; `If-None-Match` cũng có quan hệ ưu tiên với `If-Modified-Since`. Lab không triển khai các field ngày; bạn không nên tự mở rộng logic bằng cách tùy tiện lấy `Last-Modified` thay cho strong ETag.
+**Other HTTP conditions:** When both `If-Match` and `If-Unmodified-Since` are present, RFC 9110 specifies evaluating `If-Match` and ignoring the corresponding date condition; `If-None-Match` likewise has precedence rules over `If-Modified-Since`. The lab does not implement date fields; do not extend logic yourself by arbitrarily substituting `Last-Modified` for a strong ETag.
 
-## 14. Hai client A/B: chạy một cuộc đua có thể tái hiện
+## 14. Two Clients A/B: Running a Reproducible Race
 
-**Restart server** để quay về `Alpha`/v1, sau đó tưởng tượng terminal A và B là hai client độc lập.
+**Restart the server** to return to `Alpha`/v1, then imagine terminals A and B as two independent clients.
 
-**Bước 1 — A đọc:**
-
-```bash
-curl --http1.1 -i 'http://127.0.0.1:8098/notes/1'
-```
-
-**Bước 2 — B cũng đọc trước khi ai cập nhật:**
+**Step 1 — A reads:**
 
 ```bash
 curl --http1.1 -i 'http://127.0.0.1:8098/notes/1'
 ```
 
-Cả hai giữ `"note-1-v1"`.
+**Step 2 — B also reads before anyone updates:**
 
-**Bước 3 — A cập nhật Beta với v1:**
+```bash
+curl --http1.1 -i 'http://127.0.0.1:8098/notes/1'
+```
+
+Both hold `"note-1-v1"`.
+
+**Step 3 — A updates to Beta with v1:**
 
 ```bash
 curl --http1.1 -i -X PUT \
@@ -829,9 +829,9 @@ curl --http1.1 -i -X PUT \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-A nhận **204**; server chuyển thành `Beta`/v2.
+A receives **204**; server transitions to `Beta`/v2.
 
-**Bước 4 — B vẫn dùng v1 để cập nhật Gamma:**
+**Step 4 — B still uses v1 to update to Gamma:**
 
 ```bash
 curl --http1.1 -i -X PUT \
@@ -841,34 +841,34 @@ curl --http1.1 -i -X PUT \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-B nhận **412**, không ghi.
+B receives **412**, no write.
 
-**Bước 5 — Cả hai xác minh:**
+**Step 5 — Both verify:**
 
 ```bash
 curl --http1.1 -i 'http://127.0.0.1:8098/notes/1'
 ```
 
-Kết quả **Beta/v2**, không phải Gamma. Đây là **mô phỏng hai client đọc cùng một snapshot rồi gửi hai write tuần tự**; nó tái hiện xung đột stale validator mà không cần mở hai threads. Trên server thật có concurrency, điều kiện check–update vẫn phải **nguyên tử**.
+Result is **Beta/v2**, not Gamma. This **simulates two clients reading the same snapshot and submitting two writes sequentially**; it reproduces stale-validator conflicts without launching two threads. On a real concurrent server, the check-and-update step must remain **atomic**.
 
-### 14.1. Nếu B muốn sửa sau khi nhận 412 thì sao?
+### 14.1. What If B Still Wants to Edit After Receiving 412?
 
-B không nên chỉ đổi header thành `If-Match: "note-1-v2"` rồi tự động gửi lại body cũ mà không hiểu dữ liệu đã thay đổi gì. Một quy trình phù hợp:
+B should not merely change the header to `If-Match: "note-1-v2"` and blindly resend its old body without understanding what changed. A proper workflow:
 
-1. GET bản mới, đọc `Beta` và `"note-1-v2"`.
-2. So sánh sửa đổi của A với sửa đổi B dự định.
-3. Quyết định bỏ thay đổi B, merge nội dung, hoặc ghi đè **có chủ đích** theo quy tắc nghiệp vụ.
-4. Chỉ sau quyết định đó, tạo request mới với **ETag mới**.
+1. GET the latest copy, reading `Beta` and `"note-1-v2"`.
+2. Compare A's edit with B's intended edit.
+3. Decide to discard B's change, merge contents, or **intentionally** overwrite per business rules.
+4. Only after that decision, build a new request with the **new ETag**.
 
-**Không phải cứ GET lấy tag mới rồi gửi lại body Gamma là đã “giải quyết xung đột”**. Cách đó có thể lại ghi đè dữ liệu của A, chỉ là được client chấp nhận có chủ đích hay không.
+**Merely doing a GET to grab the new tag and resending `Gamma` is not "conflict resolution"**. That still overwrites A's data—the only difference is whether the client did so intentionally.
 
-## 15. Thí nghiệm bổ sung: wildcard và byte UTF-8
+## 15. Additional Experiments: Wildcards and UTF-8 Bytes
 
-**Phần này là bài nâng cao riêng**. Nếu bạn muốn giữ chuỗi trạng thái của worksheet ở v2, có thể restart server trước/sau khi thử.
+**This section is a separate advanced exercise**. If you want to keep the worksheet state sequence at v2, restart the server before/after trying these.
 
-### 15.1. If-Match: * chỉ yêu cầu tài nguyên tồn tại
+### 15.1. If-Match: * Only Requires the Resource to Exist
 
-Với `/notes/1` luôn tồn tại trong lab:
+Since `/notes/1` always exists in the lab:
 
 ```bash
 curl --http1.1 -i -X PUT \
@@ -878,31 +878,31 @@ curl --http1.1 -i -X PUT \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-Khi body hợp lệ, lab có thể trả **204**. Nhưng `*` **không so sánh phiên bản v1/v2/v3 cụ thể**, nên nó **không phải lựa chọn để chống lost update**. Trong API thực, có thể từ chối hoặc yêu cầu strong ETag cụ thể tùy hợp đồng, hoặc giới hạn `*` cho thao tác kiểm tra tồn tại.
+With a valid body, the lab returns **204**. However, `*` **does not check a specific v1/v2/v3 version**, so it is **not an option for preventing lost updates**. In real APIs, `*` may be rejected or restricted to existence checks depending on the contract.
 
-### 15.2. If-None-Match: * dành cho điều kiện “chưa tồn tại”
+### 15.2. If-None-Match: * Is for "Does Not Exist Yet" Conditions
 
-Trong GET/HEAD tới tài nguyên hiện tồn tại, `If-None-Match: *` sẽ match và có thể dẫn tới **304**. Đối với một unsafe method khi tài nguyên đã tồn tại, điều kiện này **thất bại**, thường là **412**.
+On GET/HEAD to an existing resource, `If-None-Match: *` matches and can yield **304**. For an unsafe method when the resource already exists, this condition **fails**, usually returning **412**.
 
-Trong các API hỗ trợ create-if-absent, `If-None-Match: *` thường dùng với **PUT tạo tài nguyên mới** để ngăn ghi đè item đã tồn tại. Server lab **không có endpoint tạo/xóa**, nên không giả lập nhầm rằng `If-None-Match: *` ở đây có thể tạo `/notes/2`.
+In APIs supporting create-if-absent, `If-None-Match: *` is commonly used on a **resource-creating PUT** to prevent overwriting an existing item. The lab server **has no create/delete endpoints**, so do not mistakenly try to create `/notes/2` with `If-None-Match: *` here.
 
-### 15.3. ETag và Content-Length khi chuyển Unicode
+### 15.3. ETag and Content-Length When Sending Unicode
 
-Nếu update hợp lệ bằng body:
+If updating with the valid body:
 
 ```text
 Cà phê
 ```
 
-thì body có **6 ký tự hiển thị**, nhưng **8 byte UTF-8**. Nếu dùng HTTP/1.1 framing bằng Content-Length, số đúng là `Content-Length: 8`. Java code dùng `getBytes(StandardCharsets.UTF_8)` khi gửi response, không dùng số ký tự để đặt độ dài.
+the body has **6 displayed characters**, yet **8 UTF-8 bytes**. For HTTP/1.1 framing with `Content-Length`, the correct value is `Content-Length: 8`. The Java code uses `getBytes(StandardCharsets.UTF_8)` when sending responses, not character counts.
 
-Nếu body đổi từ `Beta` sang `Cà phê`, lab tăng version và phát **strong ETag mới** ở GET kế tiếp. Nội dung Unicode không làm cú pháp ETag phải là Unicode; ETag là opaque header field do origin chọn.
+When the body changes from `Beta` to `Cà phê`, the lab increments the version and issues a **new strong ETag** on the next GET. Unicode content does not mean ETag syntax uses Unicode; ETag is an opaque header field chosen by the origin.
 
-## 16. Java 11+ HttpClient: tự lấy ETag rồi kiểm chứng 304/428/204/412
+## 16. Java 11+ HttpClient: Fetching Real ETags and Verifying 304/428/204/412
 
-Phần `curl` đã minh họa những giá trị tag cụ thể, nhưng một Java client thực tế **không nên hardcode** `"note-1-v1"`. Client cần lấy ETag từ **response thật** và dùng nguyên văn khi tạo conditional request.
+The `curl` section illustrated concrete tag values, whereas a real Java client **should not hardcode** `"note-1-v1"`. The client must extract the ETag from the **actual response** and pass it verbatim in conditional requests.
 
-Tạo file `EtagConditionalLabClient.java` trong thư mục thực hành:
+Create `EtagConditionalLabClient.java` in your practice directory:
 
 ```java
 import java.net.URI;
@@ -957,7 +957,7 @@ public class EtagConditionalLabClient {
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
 
-        // A. Lấy representation đầy đủ và validator thật.
+        // A. Fetch full representation and real validator.
         HttpResponse<byte[]> first = send(client, get(null));
         if (first.statusCode() != 200) {
             throw new IllegalStateException("Initial GET must be 200");
@@ -970,27 +970,27 @@ public class EtagConditionalLabClient {
         }
         String original = new String(
                 first.body(), StandardCharsets.UTF_8);
-        // Luôn chọn nội dung khác bản hiện tại, dù lab đã từng chạy.
+        // Always choose content differing from current, even if lab ran before.
         String replacement = original.equals("Beta") ? "Gamma" : "Beta";
 
-        // B. ETag khớp -> GET có điều kiện nhận 304, 0 byte body.
+        // B. Matching ETag -> conditional GET gets 304, 0 body bytes.
         HttpResponse<byte[]> unchanged =
                 send(client, get(firstEtag));
         if (unchanged.statusCode() != 304
                 || unchanged.body().length != 0) {
             throw new IllegalStateException("Expected bodyless 304");
         }
-        // Một cache thật sẽ giữ original từ first và tái sử dụng nó.
+        // A real cache keeps original from first and reuses it.
         System.out.println("Stored body still: " + original);
 
-        // C. PUT thiếu If-Match: policy lab trả 428.
+        // C. PUT missing If-Match: lab policy returns 428.
         HttpResponse<byte[]> missing =
                 send(client, put(replacement, null));
         if (missing.statusCode() != 428) {
             throw new IllegalStateException("Expected 428");
         }
 
-        // D. PUT có strong ETag: update thành công, response 204.
+        // D. PUT with strong ETag: update succeeds, 204 response.
         HttpResponse<byte[]> updated =
                 send(client, put(replacement, firstEtag));
         if (updated.statusCode() != 204
@@ -998,7 +998,7 @@ public class EtagConditionalLabClient {
             throw new IllegalStateException("Expected bodyless 204");
         }
 
-        // E. Dùng ETag cũ nhưng body khác: không được ghi đè.
+        // E. Stale ETag with different body: must not overwrite.
         String staleReplacement =
                 replacement.equals("Gamma") ? "Beta" : "Gamma";
         HttpResponse<byte[]> stale =
@@ -1007,7 +1007,7 @@ public class EtagConditionalLabClient {
             throw new IllegalStateException("Expected 412");
         }
 
-        // F. Đọc lại strong ETag mới do origin cấp.
+        // F. Re-read new strong ETag issued by origin.
         HttpResponse<byte[]> afterUpdate = send(client, get(null));
         if (afterUpdate.statusCode() != 200) {
             throw new IllegalStateException("Expected 200");
@@ -1021,7 +1021,7 @@ public class EtagConditionalLabClient {
             throw new IllegalStateException("Lost update or stale ETag");
         }
 
-        // G. Revalidate bản mới -> 304 với validator mới.
+        // G. Revalidate new version -> 304 with new validator.
         HttpResponse<byte[]> fresh =
                 send(client, get(currentEtag));
         if (fresh.statusCode() != 304) {
@@ -1032,16 +1032,16 @@ public class EtagConditionalLabClient {
 }
 ```
 
-### 16.1. Chạy Java client
+### 16.1. Running the Java Client
 
-Giữ server phần 8 đang chạy, mở terminal:
+Keep the server from Section 8 running, open a terminal:
 
 ```bash
 javac EtagConditionalLabClient.java
 java EtagConditionalLabClient
 ```
 
-Nếu server vừa restart, các status chính theo thứ tự sẽ là:
+On a freshly restarted server, the main statuses in sequence will be:
 
 ```text
 GET /notes/1 -> 200 (Alpha, ETag v1)
@@ -1053,45 +1053,45 @@ GET /notes/1 -> 200 (Beta, ETag v2)
 GET /notes/1, If-None-Match v2 -> 304 (0 body bytes)
 ```
 
-**Đây là bảng mô tả kết quả dự kiến, không phải nguyên văn output của code**. Code in đầy đủ URL, ETag và body bytes. Nếu chạy lại khi note đang là `Beta`, client sẽ chọn `Gamma` làm nội dung thay thế để bảo đảm có phiên bản mới.
+**This table summarizes expected outcomes, not verbatim program output**. The code prints full URLs, ETags, and body bytes. If re-run while the note is `Beta`, the client picks `Gamma` as the replacement to ensure a new version is produced.
 
-### 16.2. Vì sao dùng BodyHandlers.ofByteArray()?
+### 16.2. Why Use BodyHandlers.ofByteArray()?
 
-Một response `304`/`204` **không có content**; đo `byte[].length` giúp người học thấy thật sự là **0 byte body**, không phải chuỗi JSON `null` hoặc `{}`. Với GET `200`, body được chuyển từ UTF-8 bytes thành String để hiển thị.
+A `304`/`204` response **has no content**; checking `byte[].length` lets learners verify it is truly **0 body bytes**, not a JSON string `null` or `{}`. On GET `200`, the UTF-8 bytes are decoded into a String for display.
 
-**Java HttpClient quản lý framing HTTP**. Đừng tự chèn `Content-Length` với `String.length()` cho Unicode. Nếu cần quan sát bytes hoặc headers như `Content-Length` thực tế, dùng `curl -v`, packet inspection phù hợp hoặc response headers; Java API có thể đã xử lý transport/framing.
+**Java HttpClient manages HTTP framing**. Do not inject `Content-Length` using `String.length()` for Unicode. To observe actual bytes or headers like `Content-Length`, use `curl -v`, appropriate packet inspection, or response headers; the Java API handles transport/framing automatically.
 
-### 16.3. Vì sao code không tự động follow redirect?
+### 16.3. Why Does the Code Not Auto-Follow Redirects?
 
-Vì mục tiêu bài này là **conditional requests**. Server lab không redirect, nhưng `Redirect.NEVER` giúp kết quả không bị thay đổi nếu một reverse proxy/middleware sau này thêm redirect. Trong ứng dụng thật, khi redirect sang origin khác với unsafe request, client cần chính sách giới hạn credentials, body replay và target.
+Because this lesson focuses on **conditional requests**. The lab server does not redirect, yet `Redirect.NEVER` ensures results are not silently altered if a reverse proxy/middleware later introduces redirects. In real applications, when an unsafe request redirects to another origin, clients need strict policies on credentials, body replay, and targets.
 
-## 17. 304 và cache: stored response không nằm trong chính status 304
+## 17. 304 and Cache: The Stored Response Does Not Live Inside 304 Itself
 
-Nhìn một luồng cache:
+Look at a cache flow:
 
 ```mermaid
 flowchart TD
-    A["Client có stored response cho URI/variant?"] --> B{"Có stored ETag phù hợp?"}
-    B -->|"Không"| C["GET bình thường"]
-    B -->|"Có"| D["GET + If-None-Match"]
-    D --> E{"Origin trả status?"}
-    E -->|"304"| F["Cập nhật metadata cache và dùng stored body hợp lệ"]
-    E -->|"200"| G["Lưu/hiển thị representation mới nếu cho phép"]
-    E -->|"Lỗi khác"| H["Xử lý lỗi theo cache/API policy"]
+    A["Client has stored response for URI/variant?"] --> B{"Has matching stored ETag?"}
+    B -->|"No"| C["Normal GET"]
+    B -->|"Yes"| D["GET + If-None-Match"]
+    D --> E{"Origin returns status?"}
+    E -->|"304"| F["Update cache metadata and use valid stored body"]
+    E -->|"200"| G["Store/display new representation if permitted"]
+    E -->|"Other error"| H["Handle error per cache/API policy"]
     C --> G
 ```
 
-**Điều kiện quan trọng:** Chỉ khi **có stored representation phù hợp** và các quy tắc caching/revalidation thỏa mãn, client mới dùng lại body. Một script `curl` độc lập nhận `304` **không tự có `Alpha` trong body output**.
+**Key condition:** Only when **an appropriate stored representation exists** and caching/revalidation rules are satisfied does the client reuse the old body. A standalone `curl` command receiving `304` **does not magically have `Alpha` in its output body**.
 
-### 17.1. Metadata 304 dùng để cập nhật cached response
+### 17.1. 304 Metadata Updates the Cached Response
 
-Một response `304` có thể mang metadata như `Date`, `ETag`, `Cache-Control`, `Vary`, `Expires`, `Content-Location` khi phù hợp. Cache dùng quy tắc RFC 9111 để xác định stored response(s) được cập nhật và kết hợp metadata; **không nối body 304 vào body cũ**.
+A `304` response can carry metadata such as `Date`, `ETag`, `Cache-Control`, `Vary`, `Expires`, and `Content-Location` when applicable. Caches follow RFC 9111 rules to identify the stored response(s) being updated and merge metadata; **never append a 304 body onto an old body**.
 
-**Không biến 304 thành 200 bằng cách tự gán body mà không xét cached variant**, vì có thể dùng nhầm response khi content negotiation tạo các representations khác nhau.
+**Do not turn 304 into 200 by blindly attaching a body without checking the cached variant**, as you might serve the wrong response when content negotiation produces different representations.
 
-### 17.2. Vary và content negotiation
+### 17.2. Vary and Content Negotiation
 
-Một API thực tế có thể trả:
+A real API may return:
 
 ```http
 Vary: Accept-Language
@@ -1099,60 +1099,60 @@ ETag: "article-vi-v3"
 Content-Type: text/html; charset=utf-8
 ```
 
-cho request tiếng Việt, và một representation khác cho tiếng Anh. Lúc này cache cần chọn đúng variant theo `Vary` trước khi dùng stored response hoặc conditional metadata.
+for a Vietnamese request, and a different representation for English. Here the cache must pick the right variant per `Vary` before using a stored response or conditional metadata.
 
-Tương tự, `Content-Encoding: gzip` khiến **encoded representation bytes** có thể khác identity. Nếu hai selected representations có bytes khác nhau, **không tái sử dụng cùng strong ETag cho cả hai** như thể byte-for-byte giống nhau. Lab không có `Vary`/gzip để giữ việc so sánh đơn giản.
+Similarly, `Content-Encoding: gzip` makes the **encoded representation bytes** differ from identity. If two selected representations have different bytes, **do not reuse the exact same strong ETag for both** as if they were byte-for-byte identical. The lab omits `Vary`/gzip to keep comparisons straightforward.
 
-### 17.3. Last-Modified và If-Modified-Since
+### 17.3. Last-Modified and If-Modified-Since
 
-Ngoài ETag, HTTP còn có validators dựa trên thời gian:
+Besides ETags, HTTP has time-based validators:
 
 ```http
 Last-Modified: Sun, 29 Nov 2026 09:30:00 GMT
 If-Modified-Since: Sun, 29 Nov 2026 09:30:00 GMT
 ```
 
-Các timestamp này là **ví dụ minh họa**, không phản ánh thời gian runtime của server. Date-based validator có thể không đủ độ chính xác để chống cập nhật đồng thời xảy ra sát nhau. `If-None-Match` được ưu tiên so với `If-Modified-Since` theo các điều kiện RFC 9110 khi cả hai xuất hiện. Với ghi an toàn theo phiên bản, **strong ETag + If-Match** thường phù hợp hơn so với chỉ dựa vào thời gian.
+These timestamps are **illustrative examples**, not runtime server timestamps. Date-based validators may lack sufficient resolution to guard against concurrent updates occurring close together. `If-None-Match` takes precedence over `If-Modified-Since` per RFC 9110 conditions when both appear. For version-safe writes, **strong ETag + If-Match** is generally more suitable than relying solely on timestamps.
 
-## 18. HTTP status 412, 428, 409 và retry: khác nhau ở đâu?
+## 18. HTTP Statuses 412, 428, 409, and Retries: How Do They Differ?
 
-| Tình huống | Status thường phù hợp | Lý do |
+| Scenario | Usually Appropriate Status | Reason |
 | --- | --- | --- |
-| Client PUT không có condition, origin yêu cầu If-Match | **428** | Thiếu điều kiện theo policy |
-| PUT có If-Match nhưng validator stale | **412** | HTTP precondition không thỏa |
-| GET có If-None-Match khớp current | **304** | Không cần gửi lại selected representation |
-| GET có If-None-Match không khớp | **200** | Trả representation hiện tại |
-| PUT có If-Match đúng và cập nhật | **204** trong lab | Thành công, không response content |
-| Request hợp lệ cú pháp nhưng xung đột nghiệp vụ không phải precondition | Có thể **409** | Ví dụ unique business rule trên tài nguyên |
-| Client ghi yêu cầu sai media type | **415** trong lab | Body loại không được endpoint hỗ trợ |
-| Client yêu cầu URI không có | **404** | Không có tài nguyên đích |
+| Client PUT omits condition, origin requires If-Match | **428** | Missing policy-required precondition |
+| PUT has If-Match with stale validator | **412** | HTTP precondition failed |
+| GET has If-None-Match matching current | **304** | No need to resend selected representation |
+| GET has If-None-Match not matching | **200** | Return current representation |
+| PUT has matching If-Match and updates | **204** in lab | Success, no response content |
+| Syntactically valid request has non-precondition business conflict | May be **409** | E.g., unique business rule on resource |
+| Client write sends wrong media type | **415** in lab | Body type unsupported by endpoint |
+| Client requests nonexistent URI | **404** | Target resource does not exist |
 
-**412 không phải “lỗi server đã bị hỏng”.** Nó thường là tín hiệu mong muốn của optimistic concurrency: server **đã bảo vệ dữ liệu** bằng cách từ chối một update dựa trên bản cũ.
+**412 does not mean "the server is broken."** It is typically the desired signal of optimistic concurrency: the server **protected data** by rejecting an update based on an old copy.
 
-### 18.1. Timeout sau PUT: response bị mất không đồng nghĩa update chưa xảy ra
+### 18.1. Timeout After PUT: Losing the Response Does Not Mean the Update Failed
 
-Giả sử client gửi PUT có `If-Match: "note-1-v1"`, origin **đã ghi Beta/v2**, nhưng kết nối đứt **trước khi client nhận 204**.
+Suppose a client sends PUT with `If-Match: "note-1-v1"`, the origin **writes Beta/v2**, and the connection drops **before the client receives 204**.
 
-- Client không biết chắc request đã được áp dụng hay chưa chỉ từ timeout.
-- Nếu **retry cùng PUT/If-Match v1**, origin có thể trả **412** vì current tag đã là v2.
-- Response `412` **không chứng minh lần PUT đầu chắc chắn thất bại**; cũng có thể lần đầu đã thành công.
-- Client nên GET lại và đối soát trạng thái trước khi quyết định bước tiếp theo.
+- The client cannot know from the timeout alone whether the request was applied.
+- If it **retries the same PUT with If-Match v1**, the origin may return **412** because the current tag is now v2.
+- The `412` response **does not prove the first PUT failed**; the first attempt may have succeeded.
+- The client should re-GET and reconcile state before deciding the next step.
 
-HTTP PUT là idempotent về hiệu ứng dự định, nhưng **không có exactly-once delivery**. Với những tác vụ phức tạp hoặc method không idempotent như POST, API có thể cần idempotency key, operation ID hay transaction riêng.
+HTTP PUT is idempotent in intended effect, yet **lacks exactly-once delivery**. For complex operations or non-idempotent methods like POST, an API may need idempotency keys, operation IDs, or dedicated transactions.
 
-### 18.2. Ngoại lệ trả 2xx khi thay đổi đã được áp dụng
+### 18.2. Exception Returning 2xx When Change Was Already Applied
 
-RFC 9110 có trường hợp đặc biệt: origin **có thể** trả response thành công khi xác minh rằng state change được yêu cầu đã được áp dụng trước đó, thay vì nhất thiết trả 412 trên một điều kiện stale, với các giới hạn liên quan đến validators. **Lab không triển khai ngoại lệ này**; nó luôn trả 412 nếu `If-Match` không khớp, giúp bài tập dễ tái hiện.
+RFC 9110 notes a special case: an origin **may** return a success response when it verifies the requested state change was already applied previously, rather than strictly returning 412 on a stale condition, subject to validator constraints. **The lab does not implement this exception**; it always returns 412 when `If-Match` mismatches so the exercise stays reproducible.
 
-Không xây logic client “nhận 412 thì cứ xem như update đã thành công” — phải **GET và xác minh**.
+Do not build client logic that says "treat 412 as update succeeded"—always **GET and verify**.
 
-### 18.3. Nếu không có ETag?
+### 18.3. What If There Is No ETag?
 
-Không phải mọi tài nguyên/server đều phát strong ETag. Client cần xem API cung cấp validator thay thế nào và chính sách ghi có điều kiện ra sao. Có thể dùng version field trong representation cùng atomic compare-and-set theo hợp đồng, hoặc header điều kiện theo thời gian nếu phù hợp, nhưng **không được bịa ETag** hay giả vờ weak ETag có strong semantics.
+Not every resource or server emits strong ETags. Clients must check which alternative validators the API provides and what conditional write policy it supports. You can use a version field in the representation with atomic compare-and-set per the contract, or date-based conditional headers where suitable, yet **never invent an ETag** or pretend a weak ETag has strong semantics.
 
-## 19. Đọc HTTP/1.1 thô, Content-Length và response không body
+## 19. Reading Raw HTTP/1.1, Content-Length, and Bodyless Responses
 
-Request PUT của phần 12 khi hiển thị CRLF bằng ký hiệu:
+The PUT request from Section 12 shown with symbolic CRLF markers:
 
 ```text
 PUT /notes/1 HTTP/1.1\r\n
@@ -1164,20 +1164,20 @@ Content-Length: 4\r\n
 Beta
 ```
 
-Trên wire HTTP/1.1, mỗi `\r\n` tương ứng **2 byte** `0D 0A`; `\r\n\r\n` tách headers khỏi content. `Content-Length: 4` chỉ đếm body `Beta`, **không tính request-line, headers hoặc CRLFCRLF**.
+On the HTTP/1.1 wire, each `\r\n` corresponds to **2 bytes** `0D 0A`; `\r\n\r\n` separates headers from content. `Content-Length: 4` counts only the `Beta` body, **excluding request-line, headers, and CRLFCRLF**.
 
-**304 và 204 không có response content.** Server lab không gửi `Content-Length` ở hai status này. Lưu ý quy tắc RFC khác nhau: `204` **không được có Content-Length**, còn `304` **có thể** mang Content-Length trong trường hợp đáp ứng quy tắc về độ dài GET tương ứng, nhưng **vẫn không có response content**. Đừng nhầm việc có metadata độ dài với việc server thực sự chuyển body 304.
+**304 and 204 have no response content.** The lab server sends no `Content-Length` on either status. Note the differing RFC rules: `204` **must not contain Content-Length**, whereas `304` **may** carry Content-Length when obeying rules about the corresponding GET's length, yet **still has no response content**. Do not mistake length metadata for the server actually transmitting a 304 body.
 
-### 19.1. HEAD cũng không có response content
+### 19.1. HEAD Also Has No Response Content
 
-Thử:
+Try:
 
 ```bash
 curl --http1.1 --head \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-Lab trả status `200` và metadata như ETag, Content-Type, Cache-Control nhưng **không có body**. Với conditional HEAD:
+The lab returns status `200` and metadata like ETag, Content-Type, and Cache-Control, **with no body**. With conditional HEAD:
 
 ```bash
 curl --http1.1 --head \
@@ -1185,343 +1185,343 @@ curl --http1.1 --head \
   'http://127.0.0.1:8098/notes/1'
 ```
 
-Nếu current tag là v1, response là **304**, cũng không có content. Nếu bạn đã cập nhật v2, kết quả có thể là **200** metadata của v2. Không dùng `curl -X HEAD` như cách thay thế tùy tiện cho `--head`, vì việc ép method token không luôn đặt curl vào chế độ đọc response HEAD đúng cách.
+If the current tag is v1, the response is **304**, also with no content. If you already updated to v2, the result is **200** with v2 metadata. Do not arbitrarily substitute `curl -X HEAD` for `--head`, because forcing the method token does not always put curl into proper HEAD response-reading mode.
 
-### 19.2. Chunked và kết nối persistent
+### 19.2. Chunked and Persistent Connections
 
-Với HTTP/1.1, framing có thể dựa trên `Content-Length`, `Transfer-Encoding: chunked` hoặc các quy tắc đặc biệt theo status/method. **Sender không được gửi Content-Length trong message có Transfer-Encoding**. HTTP/1.1 parser phải phân biệt ranh giới để tránh incomplete responses và request smuggling.
+In HTTP/1.1, framing can rely on `Content-Length`, `Transfer-Encoding: chunked`, or special status/method rules. **A sender must not send Content-Length in a message containing Transfer-Encoding**. HTTP/1.1 parsers must distinguish message boundaries to prevent incomplete responses and request smuggling.
 
-Kết nối TCP có thể được **tái sử dụng** qua nhiều HTTP exchanges. Một response `304` không có body không có nghĩa client phải đóng connection; framing theo status giúp xác định message đã kết thúc.
+TCP connections can be **reused** across multiple HTTP exchanges. A bodyless `304` response does not mean the client must close the connection; status-based framing marks the end of the message.
 
-## 20. HTTP/2 và HTTP/3: không đổi ngữ nghĩa ETag/304/412
+## 20. HTTP/2 and HTTP/3: Unchanged Semantics for ETag/304/412
 
-| Thành phần | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Component | HTTP/1.1 | HTTP/2 | HTTP/3 |
 | --- | --- | --- | --- |
-| Request | `GET /notes/1 HTTP/1.1` + `Host` | `:method`, `:scheme`, `:authority`, `:path` | Pseudo-headers tương tự |
+| Request | `GET /notes/1 HTTP/1.1` + `Host` | `:method`, `:scheme`, `:authority`, `:path` | Similar pseudo-headers |
 | Response status | `HTTP/1.1 304 Not Modified` | `:status: 304` | `:status: 304` |
-| Request validators | `If-None-Match` / `If-Match` header lines | HTTP fields trong HEADERS blocks | HTTP fields trong HEADERS blocks |
+| Request validators | `If-None-Match` / `If-Match` header lines | HTTP fields in HEADERS blocks | HTTP fields in HEADERS blocks |
 | Response ETag | HTTP field line | HTTP field | HTTP field |
-| Representation body | HTTP/1.1 content framing | DATA frames/streams, HPACK cho headers | QUIC streams, QPACK cho headers |
-| Kết nối | TCP | TCP | QUIC |
-| Quy tắc strong/weak comparison | RFC 9110 | **Giữ nguyên** | **Giữ nguyên** |
-| 304 có response content? | **Không** | **Không** | **Không** |
+| Representation body | HTTP/1.1 content framing | DATA frames/streams, HPACK for headers | QUIC streams, QPACK for headers |
+| Connection | TCP | TCP | QUIC |
+| Strong/weak comparison rules | RFC 9110 | **Unchanged** | **Unchanged** |
+| Does 304 have response content? | **No** | **No** | **No** |
 
-**Đừng coi DevTools hiển thị `ETag: "..."` trong HTTP/2 là một raw HTTP/1.1 header line trên wire**. HTTP/2/3 dùng frames và compressed header blocks; ứng dụng vẫn nhìn thấy fields cùng ngữ nghĩa HTTP.
+**Do not treat DevTools showing `ETag: "..."` in HTTP/2 as a literal HTTP/1.1 header line on the wire**. HTTP/2 and HTTP/3 use frames and compressed header blocks; applications still observe the fields with the same HTTP semantics.
 
-## 21. Bảo mật và độ tin cậy của ETag
+## 21. Security and Reliability of ETags
 
-- **ETag không phải cơ chế xác thực/ủy quyền.** Client có ETag đúng chưa chắc được quyền sửa tài nguyên; production API vẫn cần authentication và authorization.
-- **ETag có thể trở thành tracking identifier** nếu server gắn giá trị ổn định riêng cho từng user và cache/chia sẻ không được thiết kế phù hợp. Đừng dùng validator làm định danh người dùng bí mật.
-- **Private responses và Vary:** Nếu representation tùy thuộc session, ngôn ngữ hoặc content encoding, validator/cache phải gắn đúng selected representation. Shared cache không được tùy tiện phục vụ nội dung cá nhân cho user khác.
-- **Không chuyển tiếp credentials bừa bãi khi redirect**. Nếu một request PUT được redirect sang origin khác, client phải xét chính sách body replay và việc giữ `Authorization`/cookie.
-- **Không cập nhật sau 412 bằng cách bỏ precondition**. Điều đó vô hiệu hóa bảo vệ chống lost update.
-- **Không giữ lock toàn bộ thời gian phản hồi trên production** như server demo. Khi dùng DB, dùng transaction/compare-and-set nguyên tử và xử lý race trong môi trường nhiều node.
-- **Không suy 304 có body** rồi parse dữ liệu rỗng thành một representation mới; dùng stored representation phù hợp.
-- **Không log token hoặc nội dung nhạy cảm cùng ETag** vào báo cáo học tập. Chỉ dùng test data và localhost.
+- **ETag is not an authentication/authorization mechanism.** Holding the right ETag does not prove permission to edit a resource; production APIs still require authentication and authorization.
+- **ETags can become tracking identifiers** if a server assigns user-specific persistent values and shared/private caches are misconfigured. Never use validators as secret user identifiers.
+- **Private responses and Vary:** If a representation varies by session, language, or content encoding, validators/caches must align with the selected representation. Shared caches must never serve one user's private content to another.
+- **Do not forward credentials indiscriminately across redirects**. If a PUT redirects to another origin, clients must enforce policies on body replay and keeping `Authorization`/cookies.
+- **Do not retry after 412 by stripping the precondition**. That defeats lost-update protection.
+- **Do not hold a global lock for the entire response duration in production** as the demo server does. With databases, use atomic transactions/compare-and-set and handle races across multiple nodes.
+- **Do not assume 304 has a body** and parse empty data as a new representation; use an appropriate stored representation.
+- **Do not log tokens or sensitive content alongside ETags** in study reports. Use only test data and localhost.
 
-## 22. Bảng worksheet: tự ghi lại chuỗi trạng thái
+## 22. Worksheet Table: Recording the State Sequence Yourself
 
-Để kết quả xác định, **restart server** và thực hiện các bước theo thứ tự sau, không gửi PUT từ client khác xen vào:
+For deterministic results, **restart the server** and execute these steps in order with no concurrent PUTs from other clients:
 
-| # | Request | Request conditional header | Status dự kiến | Body response | State và current ETag sau bước |
+| # | Request | Request Conditional Header | Expected Status | Response Body | State and Current ETag After Step |
 | --- | --- | --- | --- | --- | --- |
-| 1 | GET /notes/1 | Không có | **200** | `Alpha`, 5 byte | Alpha / v1 |
-| 2 | GET /notes/1 | `If-None-Match: "note-1-v1"` | **304** | **Không có** | Alpha / v1 |
-| 3 | GET /notes/1 | `If-None-Match: W/"note-1-v1"` | **304** | **Không có** | Alpha / v1 |
+| 1 | GET /notes/1 | None | **200** | `Alpha`, 5 bytes | Alpha / v1 |
+| 2 | GET /notes/1 | `If-None-Match: "note-1-v1"` | **304** | **None** | Alpha / v1 |
+| 3 | GET /notes/1 | `If-None-Match: W/"note-1-v1"` | **304** | **None** | Alpha / v1 |
 | 4 | GET /notes/1 | `If-None-Match: "note-1-v0"` | **200** | `Alpha` | Alpha / v1 |
-| 5 | PUT /notes/1, `Beta` | Không có If-Match | **428** | JSON lỗi | Alpha / v1 |
-| 6 | PUT /notes/1, `Beta` | `If-Match: "note-1-v1"` | **204** | **Không có** | Beta / v2 |
-| 7 | GET /notes/1 | Không có | **200** | `Beta`, 4 byte | Beta / v2 |
+| 5 | PUT /notes/1, `Beta` | No If-Match | **428** | Error JSON | Alpha / v1 |
+| 6 | PUT /notes/1, `Beta` | `If-Match: "note-1-v1"` | **204** | **None** | Beta / v2 |
+| 7 | GET /notes/1 | None | **200** | `Beta`, 4 bytes | Beta / v2 |
 | 8 | GET /notes/1 | `If-None-Match: "note-1-v1"` | **200** | `Beta` | Beta / v2 |
-| 9 | GET /notes/1 | `If-None-Match: "note-1-v2"` | **304** | **Không có** | Beta / v2 |
-| 10 | PUT /notes/1, `Gamma` | `If-Match: "note-1-v1"` | **412** | JSON lỗi | Beta / v2 |
-| 11 | PUT /notes/1, `Gamma` | `If-Match: W/"note-1-v2"` | **412** | JSON lỗi | Beta / v2 |
-| 12 | GET /notes/1 | Không có | **200** | `Beta` | Beta / v2 |
+| 9 | GET /notes/1 | `If-None-Match: "note-1-v2"` | **304** | **None** | Beta / v2 |
+| 10 | PUT /notes/1, `Gamma` | `If-Match: "note-1-v1"` | **412** | Error JSON | Beta / v2 |
+| 11 | PUT /notes/1, `Gamma` | `If-Match: W/"note-1-v2"` | **412** | Error JSON | Beta / v2 |
+| 12 | GET /notes/1 | None | **200** | `Beta` | Beta / v2 |
 
-**Lưu ý:** Bảng là **kỳ vọng của lab**, không phải số đo của bạn. Các field như `Date` hay thứ tự header tùy runtime. Ghi các giá trị quan sát, kể cả khi khác mẫu vì server đã chạy từ trước hoặc request khác xen vào.
+**Note:** This table shows **lab expectations**, not your measurements. Fields like `Date` or header ordering vary by runtime. Record observed values, even if they differ from the sample because the server was already running or another request intervened.
 
-### 22.1. Mẫu bảng trace để nộp
+### 22.1. Trace Table Template for Submission
 
-| Trường cần ghi | Giá trị thực từ curl/Java |
+| Field to Record | Actual Value from curl/Java |
 | --- | --- |
-| Request method và URI | … |
-| `If-None-Match` hoặc `If-Match` | … / không có |
-| Request `Content-Type` | … / không có |
+| Request method and URI | … |
+| `If-None-Match` or `If-Match` | … / absent |
+| Request `Content-Type` | … / absent |
 | Request body UTF-8 bytes | … |
 | Response status | … |
-| Response `ETag` | … / không có |
+| Response `ETag` | … / absent |
 | Response `Cache-Control` | … |
-| Response `Content-Length` | … / không có |
+| Response `Content-Length` | … / absent |
 | Response body bytes | … |
-| Stored representation phía client (nếu có) | … |
-| State thực của origin sau request | … |
-| Bằng chứng từ công cụ | `curl -v` / Java / logs |
-| Có xung đột đồng thời không? | … |
+| Client-side stored representation (if any) | … |
+| Actual origin state after request | … |
+| Tool evidence | `curl -v` / Java / logs |
+| Concurrency conflict? | … |
 
-### 22.2. Bốn câu hỏi bắt buộc trong báo cáo
+### 22.2. Four Mandatory Questions in the Report
 
-1. Vì sao request số 2 không nhận body `Alpha` mà request số 4 lại nhận?
-2. Vì sao request số 5 nhận 428, nhưng request số 10/11 nhận 412?
-3. Vì sao ETag v1 **không còn hợp lệ để PUT** sau khi A cập nhật thành v2?
-4. Vì sao không được dùng `If-Match: *` thay cho một strong ETag cụ thể nếu mục tiêu là chống lost update?
+1. Why did request #2 not receive the `Alpha` body while request #4 did?
+2. Why did request #5 receive 428, whereas requests #10 and #11 received 412?
+3. Why was ETag v1 **no longer valid for PUT** after A updated to v2?
+4. Why must `If-Match: *` not be used instead of a specific strong ETag when the goal is preventing lost updates?
 
-## 23. Bảng lỗi thường gặp khi thực nghiệm
+## 23. Troubleshooting Table for Experiments
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 | --- | --- | --- |
-| GET trả v2 ngay đầu bài | Server đã có PUT trước đó | Restart server nếu muốn v1/Alpha |
-| 304 nhưng không thấy text | **Đúng:** 304 không có body | Dùng stored representation, đừng parse body 304 |
-| 304 xuất hiện dù gửi `W/"..."` | **Đúng:** If-None-Match dùng weak comparison | Phân biệt với If-Match |
-| PUT với weak tag bị 412 | **Đúng:** If-Match dùng strong comparison | GET lấy strong validator |
-| PUT thiếu If-Match nhận 428 | Chính sách API đòi precondition | Gửi strong ETag cụ thể |
-| PUT stale nhận 412 | Bản client cũ, có update xen vào | GET lại, merge hoặc xử lý xung đột |
-| If-Match `*` cập nhật được dù tag đã đổi | Wildcard chỉ kiểm tra tồn tại | Dùng strong ETag để khóa phiên bản |
-| PUT cùng text Beta không đổi ETag | Lab chỉ tăng version khi content bytes thay đổi | Không suy mọi PUT phải tạo ETag mới |
-| PUT không có ETag trong 204 | Lab cố ý không cấp validator ở successful PUT response | GET lại để lấy current ETag |
-| Response 204 rỗng bị coi lỗi parse JSON | 204 không có content | Không gọi JSON parser khi body không tồn tại |
-| `Content-Length` không bằng số ký tự Việt | UTF-8 có ký tự multibyte | Đếm `getBytes(UTF_8).length` |
-| `Cache-Control: no-cache` bị hiểu là cấm lưu | Nhầm với no-store | Revalidate trước khi tái dùng stored response |
-| Curl nhận 304 nhưng không hiển thị bản cache | Curl command độc lập không giữ representation được lưu | Dùng browser cache hoặc client store riêng |
-| ETag khác giữa gzip và identity | Selected representation data khác | Kiểm tra Content-Encoding, Vary |
-| GET nhận 400 khi gửi danh sách nhiều ETags | Lab chỉ hỗ trợ một tag hoặc `*` | Dùng demo đơn tag; production phải parse chuẩn |
-| PUT trả 415 | Content-Type không là text/plain theo lab | Gửi đúng media type và content |
-| PUT trả 413 | Body vượt 1024 byte | Giảm body demo |
-| Body đã bị cập nhật dù client timeout | Response mất sau khi server đã ghi | GET lại, không retry mù quáng |
-| Connection refused | Server chưa lắng nghe/sai port | Kiểm tra listener; **không bịa HTTP 503** |
-| Proxy trả 412/428 khác origin | Conditional policy tại server/gateway khác nhau | Đọc logs, headers, ownership của response |
-| HTTP/2 DevTools không có raw HTTP/1.1 start-line | H2 truyền HEADERS/DATA frames | Đọc protocol, không suy raw bytes từ UI |
+| GET returns v2 at the very start | Server had a prior PUT | Restart server if v1/Alpha desired |
+| 304 with no text visible | **Expected:** 304 has no body | Use stored representation; do not parse 304 body |
+| 304 occurs even with `W/"..."` | **Expected:** If-None-Match uses weak comparison | Contrast with If-Match |
+| PUT with weak tag gets 412 | **Expected:** If-Match uses strong comparison | GET to obtain a strong validator |
+| PUT without If-Match gets 428 | API policy demands precondition | Send specific strong ETag |
+| Stale PUT gets 412 | Client copy outdated due to concurrent update | Re-GET, merge, or resolve conflict |
+| `If-Match: *` updates even when tag changed | Wildcard only checks existence | Use strong ETag to lock version |
+| PUT with same text `Beta` keeps same ETag | Lab increments version only when content bytes change | Do not assume every PUT generates a new ETag |
+| PUT 204 lacks ETag | Lab intentionally omits validator on successful PUT response | Re-GET to obtain current ETag |
+| Empty 204 fails JSON parsing | 204 has no content | Never invoke JSON parser when body does not exist |
+| `Content-Length` differs from Vietnamese char count | UTF-8 uses multibyte characters | Count `getBytes(UTF_8).length` |
+| `Cache-Control: no-cache` read as forbidding storage | Confused with `no-store` | Revalidate before reusing stored response |
+| Curl gets 304 without displaying cached copy | Standalone curl invocations do not keep stored representations | Use browser cache or client-side storage |
+| ETag differs between gzip and identity | Selected representation data differs | Check Content-Encoding, Vary |
+| GET gets 400 when sending a list of ETags | Lab supports only one tag or `*` | Use single-tag demo; production must parse properly |
+| PUT returns 415 | Content-Type is not `text/plain` per lab | Send matching media type and content |
+| PUT returns 413 | Body exceeds 1024 bytes | Shrink demo body |
+| Body updated despite client timeout | Response lost after server already wrote | Re-GET; do not retry blindly |
+| Connection refused | Server not listening / wrong port | Check listener; **never invent HTTP 503** |
+| Proxy returns 412/428 differently from origin | Conditional policy differs at server vs. gateway | Check logs, headers, and response ownership |
+| HTTP/2 DevTools lacks raw HTTP/1.1 start-line | H2 transmits HEADERS/DATA frames | Check protocol; do not infer raw bytes from UI |
 
-## 24. Bài tập tự luyện
+## 24. Self-Practice Exercises
 
-### Bài 1 — ETag được phát trong response nào?
+### Exercise 1 — Which Response Emits the ETag?
 
-Một GET trả `200 OK`, body `Alpha` và `ETag: "note-1-v1"`. ETag là request header hay response header? Client có được tự tính ra nội dung Alpha từ ETag không?
+A GET returns `200 OK`, body `Alpha`, and `ETag: "note-1-v1"`. Is ETag a request header or response header? Can the client compute `Alpha` from the ETag itself?
 
-### Bài 2 — Conditional GET cơ bản
+### Exercise 2 — Basic Conditional GET
 
-Client giữ body `Alpha` và ETag v1. Nó gửi `If-None-Match: "note-1-v1"` khi current tag vẫn v1. Status nào phù hợp? Response mới có body `Alpha` không?
+A client holds body `Alpha` and ETag v1. It sends `If-None-Match: "note-1-v1"` while the current tag is still v1. Which status fits? Does the new response include body `Alpha`?
 
-### Bài 3 — Không có cached body
+### Exercise 3 — No Cached Body
 
-Một client chưa từng lưu representation, nhưng tự gửi `If-None-Match` và nhận 304. Có đủ dữ liệu để hiển thị nội dung của tài nguyên chỉ từ 304 không?
+A client has never stored a representation, yet manually sends `If-None-Match` and gets 304. Does it have enough data from 304 alone to display the resource content?
 
-### Bài 4 — Strong và weak comparison
+### Exercise 4 — Strong vs. Weak Comparison
 
-Current ETag là `"note-1-v2"`. So sánh kết quả của `If-None-Match: W/"note-1-v2"` trên GET với `If-Match: W/"note-1-v2"` trên PUT.
+Current ETag is `"note-1-v2"`. Compare the outcome of `If-None-Match: W/"note-1-v2"` on GET with `If-Match: W/"note-1-v2"` on PUT.
 
-### Bài 5 — 304 sau khi tài nguyên thay đổi
+### Exercise 5 — 304 After Resource Changes
 
-Tài nguyên đã chuyển từ v1 sang v2. Conditional GET với `If-None-Match: "note-1-v1"` trả 200 hay 304? Còn với `If-None-Match: "note-1-v2"`?
+The resource moved from v1 to v2. Does conditional GET with `If-None-Match: "note-1-v1"` return 200 or 304? What about `If-None-Match: "note-1-v2"`?
 
-### Bài 6 — 428
+### Exercise 6 — 428
 
-Lab yêu cầu mọi PUT có `If-Match`. Client gửi PUT Beta với Content-Type đúng nhưng thiếu header. Status nào? Đây có phải “ETag không khớp” không?
+The lab requires every PUT to carry `If-Match`. A client sends PUT Beta with the right Content-Type but omits the header. Which status? Is this a "mismatched ETag"?
 
-### Bài 7 — 204
+### Exercise 7 — 204
 
-Client PUT Beta với strong `If-Match: "note-1-v1"` khi tag hiện tại là v1. Trong lab trả status nào? Có content hay Content-Length không?
+A client PUTs Beta with strong `If-Match: "note-1-v1"` while the current tag is v1. What status does the lab return? Does it have content or `Content-Length`?
 
-### Bài 8 — 412
+### Exercise 8 — 412
 
-Sau khi A PUT Beta thành công, client B vẫn dùng tag v1 để PUT Gamma. Server phải xử lý ra sao nếu dùng strong comparison?
+After A successfully PUTs Beta, client B still uses tag v1 to PUT Gamma. How should the server respond when using strong comparison?
 
-### Bài 9 — Lost update
+### Exercise 9 — Lost Update
 
-Nếu server kiểm tra tag trước, thả lock, rồi mới ghi trong một thao tác khác, hai client có thể cùng qua kiểm tra và gây ra vấn đề gì?
+If a server checks the tag, releases the lock, and then writes in a separate step, two clients can both pass the check and cause what problem?
 
-### Bài 10 — PUT và idempotency
+### Exercise 10 — PUT and Idempotency
 
-Vì PUT idempotent, có thể bỏ `If-Match` trong mọi ứng dụng nhiều người dùng và vẫn không có lost update không?
+Because PUT is idempotent, can we drop `If-Match` in every multi-user application and still avoid lost updates?
 
-### Bài 11 — If-Match wildcard
+### Exercise 11 — If-Match Wildcard
 
-Current representation tồn tại. `If-Match: *` có thể cho phép PUT trong lab. Điều đó có chứng minh client đã đọc đúng phiên bản hiện tại không?
+A current representation exists. `If-Match: *` allows PUT in the lab. Does that prove the client read the exact current version?
 
-### Bài 12 — If-None-Match wildcard
+### Exercise 12 — If-None-Match Wildcard
 
-Giải thích sự khác nhau giữa `GET + If-None-Match: *` khi tài nguyên tồn tại và ý định `PUT + If-None-Match: *` để tạo nếu chưa tồn tại trong một API khác.
+Explain the difference between `GET + If-None-Match: *` when the resource exists and the intent of `PUT + If-None-Match: *` to create-if-absent in another API.
 
-### Bài 13 — Unsafe method + If-None-Match
+### Exercise 13 — Unsafe Method + If-None-Match
 
-Client gửi PUT vừa có strong `If-Match` khớp, vừa có `If-None-Match` cũng khớp current ETag. Server trả 304 hay 412? Vì sao?
+A client sends a PUT with both a matching strong `If-Match` and an `If-None-Match` that also matches the current ETag. Does the server return 304 or 412? Why?
 
-### Bài 14 — Status 409 hay 412?
+### Exercise 14 — Status 409 or 412?
 
-Một request PUT có ETag stale, đồng thời business rule cũng có thể xung đột. Status nào gắn trực tiếp với việc HTTP precondition không thỏa? 409 thích hợp cho loại vấn đề nào?
+A PUT request has a stale ETag and could also conflict with a business rule. Which status directly reflects an HTTP precondition failure? What kind of problem does 409 fit?
 
-### Bài 15 — Content-Length Unicode
+### Exercise 15 — Unicode Content-Length
 
-Body PUT là `Cà phê` UTF-8, không thêm newline. Độ dài body bao nhiêu byte, vì sao không thể dùng số ký tự hiển thị?
+A PUT body is UTF-8 `Cà phê` with no trailing newline. How many bytes long is the body, and why can't you use displayed character count?
 
-### Bài 16 — HEAD
+### Exercise 16 — HEAD
 
-HEAD có `If-None-Match` khớp với current representation. Response có thể là 304 không? Có được gửi representation body không?
+HEAD carries `If-None-Match` matching the current representation. Can the response be 304? Can it send a representation body?
 
-### Bài 17 — Cache-Control: private, no-cache
+### Exercise 17 — Cache-Control: private, no-cache
 
-Một client nói: “`no-cache` cấm browser lưu body nên ETag vô dụng”. Nhận định đó đúng hay sai?
+A student claims: "`no-cache` forbids browsers from storing the body, so ETag is useless." Is that statement true or false?
 
-### Bài 18 — 304 và 204
+### Exercise 18 — 304 and 204
 
-Cả hai status đều không có response content. Chúng có cùng ngữ nghĩa không? Có được gửi `Content-Length` trong `304` hoặc `204` theo cùng một quy tắc không?
+Both statuses have no response content. Do they share the same semantics? Can `Content-Length` be sent in `304` and `204` under the exact same rule?
 
-### Bài 19 — Content negotiation
+### Exercise 19 — Content Negotiation
 
-Cùng URI có bản JSON và bản HTML hoặc bản gzip và identity với bytes khác nhau. Có được tùy tiện dùng một **strong ETag giống nhau** cho tất cả để client cache/If-Match không?
+The same URI serves JSON and HTML, or gzip and identity, with different byte sequences. Can you arbitrarily share one **identical strong ETag** across all of them for client caching/`If-Match`?
 
-### Bài 20 — Mất response
+### Exercise 20 — Lost Response
 
-Client PUT Beta với If-Match v1; kết nối đứt trước khi nhận status. Retry cùng điều kiện nhận 412. Có thể kết luận lần đầu chắc chắn không ghi thành công không? Cần làm gì?
+A client PUTs Beta with If-Match v1; the connection drops before receiving a status. Retrying with the same condition gets 412. Can you conclude the first attempt definitely failed to write? What should you do?
 
-### Bài 21 — If-Match trên DELETE
+### Exercise 21 — If-Match on DELETE
 
-Một API thực hỗ trợ DELETE có `If-Match`. Vì sao một client muốn xóa chỉ đúng phiên bản đã xem lại nên gửi strong validator? Status nào thường phản ánh stale precondition?
+A real API supports DELETE with `If-Match`. Why should a client wanting to delete only the exact version it reviewed send a strong validator? Which status typically reflects a stale precondition?
 
-### Bài 22 — Quy tắc server lab
+### Exercise 22 — Lab Server Rules
 
-Lab chỉ hỗ trợ một ETag trong mỗi conditional field và trả 400 nếu gửi danh sách. Điều đó có nghĩa danh sách ETag là bất hợp lệ theo HTTP chuẩn không?
+The lab supports only a single ETag per conditional header and returns 400 if a list is sent. Does that mean ETag lists are invalid per the HTTP standard?
 
-### Bài 23 — Không có ETag
+### Exercise 23 — No ETag
 
-Một API không phát ETag nào cho resource. Client có được tự chế `"note-1-v1"` và dùng `If-Match` không? Có lựa chọn bảo vệ ghi nào khác?
+An API emits no ETag for a resource. Can the client invent `"note-1-v1"` and send it in `If-Match`? What other write-protection options exist?
 
-### Bài 24 — HTTP/2
+### Exercise 24 — HTTP/2
 
-DevTools báo response qua `h2`, status 304 và header ETag. Bạn có thể kết luận wire chứa nguyên văn `HTTP/1.1 304 Not Modified\r\n` không? Ngữ nghĩa 304 có đổi không?
+DevTools reports a response over `h2`, status 304, and an ETag header. Can you conclude the wire contains literal `HTTP/1.1 304 Not Modified\r\n`? Does the meaning of 304 change?
 
-### Bài 25 — Case study hai client
+### Exercise 25 — Two-Client Case Study
 
-Hãy dùng hai terminal A/B cùng GET Alpha/v1; A PUT Beta/v1 nhận 204; B PUT Gamma/v1 nhận 412. Lập bảng state sau mỗi bước và giải thích vì sao Gamma không được ghi.
+Using two terminals A and B, both GET Alpha/v1; A PUTs Beta/v1 and receives 204; B PUTs Gamma/v1 and receives 412. Build a state table after each step and explain why Gamma was not written.
 
-### Bài 26 — Thực nghiệm đầy đủ
+### Exercise 26 — Full Experiment
 
-Chạy server mới và tự thu ít nhất **bảy traces**:
+Run a fresh server and collect at least **seven traces**:
 
-1. GET 200 ban đầu.
+1. Initial GET 200.
 2. GET + If-None-Match v1 → 304.
-3. PUT thiếu If-Match → 428.
+3. PUT missing If-Match → 428.
 4. PUT If-Match v1 → 204.
-5. GET 200 bản mới v2.
+5. GET 200 new version v2.
 6. PUT stale If-Match v1 → 412.
 7. GET + If-None-Match v2 → 304.
 
-Ghi method, request target, ETag condition, response status, body bytes, trạng thái origin và nguồn bằng chứng.
+Record method, request target, ETag condition, response status, body bytes, origin state, and evidence source.
 
-## 25. Đáp án và giải thích
+## 25. Answers and Explanations
 
-**Bài 1.** `ETag` là **response validator header field** trong ví dụ. Client không giải mã được `Alpha` từ `"note-1-v1"`; tag là opaque identifier cho selected representation.
+**Exercise 1.** `ETag` is a **response validator header field** in the example. The client cannot decode `Alpha` from `"note-1-v1"`; the tag is an opaque identifier for the selected representation.
 
-**Bài 2.** **304 Not Modified**, response **không mang Alpha body**. Nếu có cached representation phù hợp, client có thể dùng nó sau khi cập nhật metadata theo quy tắc.
+**Exercise 2.** **304 Not Modified**; the response **carries no Alpha body**. If an appropriate cached representation exists, the client can reuse it after updating metadata per the rules.
 
-**Bài 3.** **Không.** 304 không chứa representation body mới. Client không có stored representation thì phải GET bản đầy đủ phù hợp thay vì dựng content từ tag.
+**Exercise 3.** **No.** 304 contains no fresh representation body. A client with no stored representation must GET the appropriate full copy rather than reconstructing content from the tag.
 
-**Bài 4.** `If-None-Match: W/"note-1-v2"` trên GET **weak-match**, dẫn đến **304** trong lab. `If-Match: W/"note-1-v2"` trên PUT **không strong-match**, dẫn đến **412**.
+**Exercise 4.** `If-None-Match: W/"note-1-v2"` on GET **weak-matches**, yielding **304** in the lab. `If-Match: W/"note-1-v2"` on PUT **fails strong comparison**, yielding **412**.
 
-**Bài 5.** Với current v2, `If-None-Match v1` **không match → 200** có body mới; `If-None-Match v2` **match → 304** không body.
+**Exercise 5.** With current v2, `If-None-Match` v1 **does not match → 200** with the new body; `If-None-Match` v2 **matches → 304** with no body.
 
-**Bài 6.** **428 Precondition Required** theo policy lab. Header bị thiếu, chưa phải một validator đã gửi nhưng không khớp.
+**Exercise 6.** **428 Precondition Required** per lab policy. The header is missing, rather than a sent validator failing to match.
 
-**Bài 7.** **204 No Content**. Không có response content; response 204 **không được gửi Content-Length** theo RFC 9110.
+**Exercise 7.** **204 No Content**. No response content; a `204` response **must not send Content-Length** per RFC 9110.
 
-**Bài 8.** Với current v2, stale `If-Match v1` **không thỏa → 412**, server không ghi Gamma. B nên GET lại và quyết định xử lý xung đột.
+**Exercise 8.** With current v2, stale `If-Match` v1 **fails → 412**, and the server does not write Gamma. B should re-GET and resolve the conflict.
 
-**Bài 9.** Hai client có thể cùng đọc v1 và cùng qua bước check, sau đó lần ghi sau **ghi đè mất cập nhật trước**. Cần atomic compare-and-set/transaction hoặc đồng bộ tương đương.
+**Exercise 9.** Both clients can read v1 and pass the check, then the later write **silently overwrites the earlier update**. Atomic compare-and-set/transactions or equivalent synchronization is required.
 
-**Bài 10.** **Không.** PUT idempotent nói về hiệu ứng lặp **request giống nhau**; hai client ghi **giá trị khác nhau** vẫn có thể tạo lost update nếu không kiểm soát phiên bản.
+**Exercise 10.** **No.** PUT idempotency addresses repeating **the same request**; two clients writing **different values** can still cause lost updates without version control.
 
-**Bài 11.** **Không.** Wildcard chỉ đòi current representation **tồn tại**, không chứng minh client biết version. Dùng strong ETag cụ thể khi cần kiểm soát cập nhật đồng thời.
+**Exercise 11.** **No.** Wildcard only checks that the current representation **exists**, not that the client knows its version. Use a specific strong ETag when guarding concurrent updates.
 
-**Bài 12.** GET với `If-None-Match: *` gặp tài nguyên hiện có có thể trả **304**. Trong create-if-absent PUT ở API khác, điều kiện `If-None-Match: *` thành công khi **không có current representation**; nếu đã có thì unsafe update bị từ chối, thường **412**.
+**Exercise 12.** GET with `If-None-Match: *` on an existing resource can return **304**. In create-if-absent PUT in another API, `If-None-Match: *` succeeds when **no current representation exists**; if one exists, the unsafe update is rejected, usually with **412**.
 
-**Bài 13.** **412** vì `If-None-Match` khớp làm precondition thất bại cho unsafe method. **304** dành cho GET/HEAD khi điều kiện `If-None-Match` khớp trong ngữ cảnh thích hợp.
+**Exercise 13.** **412**, because a matching `If-None-Match` causes the precondition to fail for an unsafe method. **304** applies to GET/HEAD when `If-None-Match` matches in the appropriate context.
 
-**Bài 14.** **412 Precondition Failed** gắn với HTTP conditional precondition không thỏa. **409 Conflict** phù hợp với xung đột trạng thái/tài nguyên mang tính nghiệp vụ không nhất thiết là ETag precondition.
+**Exercise 14.** **412 Precondition Failed** directly reflects an unmet HTTP conditional precondition. **409 Conflict** fits business/resource-state conflicts not necessarily tied to an ETag precondition.
 
-**Bài 15.** `Cà phê` có **8 byte UTF-8**, không phải chỉ 6 ký tự hiển thị; `à` và `ê` mã hóa nhiều byte.
+**Exercise 15.** `Cà phê` is **8 UTF-8 bytes**, not 6 displayed characters; `à` and `ê` encode across multiple bytes.
 
-**Bài 16.** **Có**, HEAD conditional có thể nhận **304** khi điều kiện thích hợp; response HEAD **không có content** dù status là 200/304.
+**Exercise 16.** **Yes**, a conditional HEAD can receive **304** when applicable; a HEAD response **has no content** whether status is 200 or 304.
 
-**Bài 17.** **Sai.** `no-cache` không cấm lưu, mà yêu cầu **revalidate trước khi tái sử dụng**; `private` ràng buộc shared caches. Khác với `no-store`.
+**Exercise 17.** **False.** `no-cache` does not forbid storage; it requires **revalidation before reuse**; `private` restricts shared caches. It differs from `no-store`.
 
-**Bài 18.** **Khác.** 304 là kết quả conditional cache validation, 204 là thao tác thành công không response content. `204` **MUST NOT gửi Content-Length**; `304` có ngoại lệ **có thể gửi Content-Length** theo quy tắc về body tương ứng, nhưng vẫn **không có response content**.
+**Exercise 18.** **Different.** 304 is the outcome of conditional cache validation; 204 is a successful operation with no response content. `204` **MUST NOT send Content-Length**; `304` has an exception **allowing Content-Length** per rules for the corresponding body, while still having **no response content**.
 
-**Bài 19.** **Không được tùy tiện.** Strong ETag phải phản ánh selected representation với độ mạnh đúng; representation bytes khác nhau thường cần strong validators khác nhau. Kiểm tra `Vary` và `Content-Encoding` khi cache/validate.
+**Exercise 19.** **No, not arbitrarily.** A strong ETag must reflect the selected representation with strong fidelity; representations with different bytes generally require distinct strong validators. Check `Vary` and `Content-Encoding` when caching/validating.
 
-**Bài 20.** **Không thể kết luận lần đầu chưa thành công.** Có thể origin đã cập nhật Beta/v2 trước khi client mất response. GET lại, kiểm tra body/ETag và đối soát trước khi quyết định retry/merge.
+**Exercise 20.** **You cannot conclude the first attempt failed.** The origin may have updated to Beta/v2 before the client lost the response. Re-GET, inspect body/ETag, and reconcile before retrying or merging.
 
-**Bài 21.** Conditional DELETE có strong `If-Match` giúp bảo đảm chỉ xóa khi selected representation vẫn là phiên bản client đã xem. Stale precondition thường nhận **412**; nhưng DELETE cũng cần xác thực/quyền truy cập.
+**Exercise 21.** Conditional DELETE with strong `If-Match` ensures deletion happens only if the selected representation still matches the version the client saw. Stale preconditions usually return **412**; DELETE also requires authentication/authorization.
 
-**Bài 22.** **Không.** RFC 9110 cho phép danh sách ETag hợp lệ; lab **cố tình chỉ hỗ trợ single-tag** để học và không đại diện cho parser production.
+**Exercise 22.** **No.** RFC 9110 allows valid ETag lists; the lab **intentionally supports only single tags** for study and does not represent a production parser.
 
-**Bài 23.** **Không bịa ETag.** Có thể tìm strong validator từ server, dùng version field + atomic compare-and-set theo API contract, hoặc cơ chế điều kiện được origin hỗ trợ. Nếu không có bảo vệ, cần chấp nhận/giảm thiểu rủi ro lost update theo nghiệp vụ.
+**Exercise 23.** **Do not invent ETags.** Look for server-provided strong validators, use a version field + atomic compare-and-set per the API contract, or use supported date-based conditions. Without protection, accept or mitigate lost-update risk per business needs.
 
-**Bài 24.** **Không.** HTTP/2 truyền `:status: 304`/headers trong HEADERS frames, không dùng raw HTTP/1.1 status-line. Ngữ nghĩa **304 vẫn không có response content**.
+**Exercise 24.** **No.** HTTP/2 sends `:status: 304` and headers in HEADERS frames rather than a raw HTTP/1.1 status-line. Semantics of **304 still mean no response content**.
 
-**Bài 25.** A/B cùng giữ Alpha/v1; A PUT Beta với v1 → server Beta/v2 và A nhận 204; B PUT Gamma với v1 → 412, server vẫn Beta/v2. Kiểm tra strong ETag và mutation được đồng bộ để ngăn B ghi đè.
+**Exercise 25.** A and B both hold Alpha/v1; A PUTs Beta with v1 → server becomes Beta/v2 and A receives 204; B PUTs Gamma with v1 → 412, server remains Beta/v2. Synchronized strong ETag checks and mutations prevented B from overwriting.
 
-**Bài 26.** Đáp án theo trạng thái server mới: **200, 304, 428, 204, 200, 412, 304**. GET đầu/body Alpha 5 byte, sau PUT/body Beta 4 byte; response 304/204 không content, response 428/412 có JSON lỗi trong lab. Không sao chép kỳ vọng thành số đo nếu trace thực tế khác.
+**Exercise 26.** Expected statuses on a fresh server: **200, 304, 428, 204, 200, 412, 304**. Initial GET/body Alpha is 5 bytes; after PUT/body Beta is 4 bytes; 304/204 have no content; 428/412 have lab error JSON. Do not copy expectations as measurements if your actual trace differs.
 
-## 26. Rubric tự chấm (100 điểm)
+## 26. Self-Grading Rubric (100 Points)
 
-| Tiêu chí | Điểm | Minh chứng |
+| Criterion | Points | Evidence |
 | --- | ---: | --- |
-| Hiểu ETag strong/weak và selected representation | 15 | So sánh If-None-Match/If-Match đúng ngữ nghĩa |
-| GET 200 và conditional GET 304 | 20 | Có trace 200 có body/304 không body, stored representation |
-| PUT 204, stale PUT 412 và thiếu điều kiện 428 | 20 | Có request body, If-Match, status và kiểm tra trạng thái |
-| Hai client và nguyên tử update | 15 | Bảng A/B, giải thích lost update và atomic compare |
-| Đọc headers/body/framing chính xác | 10 | Content-Type, Content-Length, Cache-Control, ETag |
-| Java/curl thực hành | 10 | Nộp trace hoặc output và nêu giới hạn demo |
-| Cache, retry và bảo mật | 5 | 304 metadata, timeout, không lộ secrets |
-| Trình bày, nguồn kiểm chứng | 5 | Đáp án, sơ đồ và dữ liệu thực so với giả định |
-| **Tổng** | **100** | Không đồng nhất “chạy được” với đã qua QA production |
+| Understands strong/weak ETag and selected representation | 15 | Accurately compares If-None-Match/If-Match semantics |
+| GET 200 and conditional GET 304 | 20 | Traces for 200 with body / 304 without body, stored representation |
+| PUT 204, stale PUT 412, and missing precondition 428 | 20 | Request bodies, If-Match, statuses, and state verification |
+| Two clients and atomic updates | 15 | A/B table, explains lost update and atomic comparison |
+| Accurately reads headers/body/framing | 10 | Content-Type, Content-Length, Cache-Control, ETag |
+| Java/curl practice | 10 | Submitted traces or outputs and stated demo limits |
+| Cache, retry, and security | 5 | 304 metadata, timeouts, no secrets exposed |
+| Presentation and verification sources | 5 | Answers, diagrams, and real data vs. assumptions |
+| **Total** | **100** | Do not equate "it runs" with production QA readiness |
 
-## 27. Checklist trước khi nộp
+## 27. Pre-Submission Checklist
 
-- [ ] Đã khởi chạy Java server trên `127.0.0.1:8098` với dữ liệu giả.
-- [ ] Đã thử GET ban đầu, ghi strong ETag **bao gồm dấu ngoặc kép**.
-- [ ] Đã phân biệt `Content-Type`, `Content-Length`, `ETag` và `Cache-Control`.
-- [ ] Đã gửi `GET + If-None-Match` khớp và nhận `304` **không body**.
-- [ ] Đã thử weak tag với `If-None-Match` và giải thích weak comparison.
-- [ ] Đã thử GET với ETag khác và nhận `200` có representation.
-- [ ] Đã thử PUT thiếu `If-Match` và giải thích `428` theo policy lab.
-- [ ] Đã PUT với strong ETag đúng và nhận `204` **không body**.
-- [ ] Đã GET lại để đọc current ETag mới; không tự tăng tag từ v1 thành v2.
-- [ ] Đã thử PUT với stale strong ETag và nhận `412` **không ghi đè**.
-- [ ] Đã thử weak `If-Match` và hiểu vì sao **không match**.
-- [ ] Đã kiểm tra `If-Match: *` **không** chống lost update theo version.
-- [ ] Đã giải thích sự khác nhau giữa `412`, `428`, `409` và `304`.
-- [ ] Đã mô phỏng hai client A/B đọc cùng v1 và gửi hai bản ghi khác nhau.
-- [ ] Đã xác minh server giữ đúng nội dung sau 412; không chỉ tin status.
-- [ ] Đã nêu yêu cầu **atomic compare-and-set** để bảo vệ trong nhiều luồng/nodes.
-- [ ] Đã đếm số byte body UTF-8 và phân biệt start-line/headers/CRLFCRLF.
-- [ ] Đã biết `304` cần stored representation phù hợp mới tái sử dụng body cũ.
-- [ ] Đã biết `no-cache` khác `no-store` và strong ETag gắn selected representation.
-- [ ] Đã nêu rủi ro retry sau timeout và cách đọc lại trạng thái.
-- [ ] Không gửi dữ liệu riêng tư, token hay credentials thật vào lab.
-- [ ] Đã điền worksheet, làm bài tập và tự chấm rubric.
+- [ ] Started the Java server on `127.0.0.1:8098` with dummy data.
+- [ ] Tested initial GET and recorded the strong ETag **including quotation marks**.
+- [ ] Distinguished `Content-Type`, `Content-Length`, `ETag`, and `Cache-Control`.
+- [ ] Sent `GET + If-None-Match` matching and received **bodyless `304`**.
+- [ ] Tested a weak tag with `If-None-Match` and explained weak comparison.
+- [ ] Tested GET with a different ETag and received `200` with representation.
+- [ ] Tested PUT missing `If-Match` and explained `428` per lab policy.
+- [ ] Executed PUT with matching strong ETag and received **bodyless `204`**.
+- [ ] Re-GET to read the new current ETag; did not increment v1 to v2 manually.
+- [ ] Tested PUT with stale strong ETag and received `412` **without overwriting**.
+- [ ] Tested weak `If-Match` and understood why it **did not match**.
+- [ ] Verified `If-Match: *` **does not** prevent per-version lost updates.
+- [ ] Explained the differences among `412`, `428`, `409`, and `304`.
+- [ ] Simulated two clients A and B reading v1 and submitting conflicting writes.
+- [ ] Verified the server retained the right content after 412 instead of trusting status alone.
+- [ ] Stated the requirement for **atomic compare-and-set** across threads/nodes.
+- [ ] Counted UTF-8 body bytes and distinguished start-line/headers/CRLFCRLF.
+- [ ] Understood `304` requires a matching stored representation to reuse the old body.
+- [ ] Understood `no-cache` differs from `no-store` and strong ETags bind to selected representations.
+- [ ] Noted retry risks after timeouts and the need to re-read state.
+- [ ] Sent no private data, real tokens, or credentials into the lab.
+- [ ] Completed the worksheet, exercises, and rubric self-assessment.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`ETag` là opaque validator của selected representation.** Strong ETag có thể dùng để bảo vệ ghi; weak ETag phù hợp với những loại so sánh yếu như cache revalidation.
-- **`If-None-Match` dùng weak comparison.** Conditional GET/HEAD khớp thường nhận **`304 Not Modified` không có body**; không khớp thường nhận `200` với representation hiện tại.
-- **`If-Match` dùng strong comparison.** Unsafe update với strong tag khớp có thể được thực hiện; stale tag thường nhận **`412 Precondition Failed`**.
-- **`428 Precondition Required`** là khi API yêu cầu điều kiện ghi mà client không gửi; đây là **chính sách**, không phải yêu cầu bắt buộc của mọi PUT.
-- **`If-Match: *` chỉ yêu cầu current representation tồn tại**, không xác minh version. Muốn chống lost update, nên dùng **strong ETag cụ thể** hoặc cơ chế nguyên tử tương đương.
-- **Server phải kiểm tra validator và cập nhật nhất quán/nguyên tử**, không tách check và write thành race window.
-- **`204` và `304` không có response content.** Với 204 không được gửi Content-Length; với 304 có quy tắc riêng về metadata độ dài nhưng vẫn không có body.
-- **`Cache-Control: no-cache` không cấm lưu**, mà yêu cầu revalidate trước khi sử dụng stored response; khác `no-store`.
-- **PUT idempotent không tự ngăn hai client ghi giá trị khác nhau**; `If-Match` bảo vệ một bản cập nhật dựa trên trạng thái đã đọc.
-- Khi timeout hoặc 412, **GET lại/đối soát** trước khi retry; đừng tự bỏ điều kiện để ghi đè.
-- HTTP/1.1, HTTP/2 và HTTP/3 dùng framing khác nhau nhưng **giữ ngữ nghĩa của ETag, conditional requests và status codes**.
+- **`ETag` is an opaque validator of a selected representation.** Strong ETags can guard writes; weak ETags suit weaker comparisons like cache revalidation.
+- **`If-None-Match` uses weak comparison.** Matching conditional GET/HEAD typically gets **`304 Not Modified` with no body**; non-matching typically gets `200` with the current representation.
+- **`If-Match` uses strong comparison.** Unsafe updates with a matching strong tag can proceed; stale tags typically get **`412 Precondition Failed`**.
+- **`428 Precondition Required`** applies when an API requires a write precondition that the client omitted; this is **policy**, not mandatory on every PUT.
+- **`If-Match: *` only requires the current representation to exist**, without verifying version. To prevent lost updates, use a **specific strong ETag** or an equivalent atomic mechanism.
+- **The server must check the validator and mutate state consistently/atomically**, without leaving a race window between check and write.
+- **`204` and `304` have no response content.** `204` must not send `Content-Length`; `304` has distinct rules for length metadata while still having no body.
+- **`Cache-Control: no-cache` does not forbid storage**; it requires revalidation before reusing a stored response, unlike `no-store`.
+- **Idempotent PUT does not automatically prevent two clients from writing different values**; `If-Match` guards an update against the state that was read.
+- On timeout or 412, **re-GET/reconcile** before retrying; never drop preconditions just to force an overwrite.
+- HTTP/1.1, HTTP/2, and HTTP/3 use different framing while **preserving the semantics of ETags, conditional requests, and status codes**.
 
-### Tài liệu chuẩn và tham khảo
+### Standards and References
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): §8.8 validators (ETag/Last-Modified); §13 conditional requests, strong/weak comparison, If-Match, If-None-Match, precondition precedence; §15 status 200/204/304/412.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): stored responses, revalidation, metadata cập nhật từ 304, Cache-Control và Vary.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required` và `429 Too Many Requests`.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): CRLF, request/response framing, Content-Length và Transfer-Encoding.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers, HEADERS/DATA frames và streams.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP qua QUIC và QPACK.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): định dạng lỗi API có cấu trúc; lab dùng JSON lỗi đơn giản thay vì triển khai đầy đủ.
-- [Java SE 11 — HttpServer](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): HTTP server loopback của bài.
-- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): gửi conditional requests và đọc status/headers/body.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): §8.8 validators (ETag/Last-Modified); §13 conditional requests, strong/weak comparison, If-Match, If-None-Match, precondition precedence; §15 statuses 200/204/304/412.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): stored responses, revalidation, metadata updates from 304, Cache-Control, and Vary.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required` and `429 Too Many Requests`.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): CRLF, request/response framing, Content-Length, and Transfer-Encoding.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers, HEADERS/DATA frames, and streams.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP over QUIC and QPACK.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): structured API error format; the lab uses simple error JSON instead of full implementation.
+- [Java SE 11 — HttpServer](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): loopback HTTP server for this lesson.
+- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): sending conditional requests and reading status/headers/body.

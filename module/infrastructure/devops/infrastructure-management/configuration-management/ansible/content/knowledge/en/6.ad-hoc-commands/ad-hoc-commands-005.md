@@ -1,22 +1,22 @@
-# Quản lý gói, tệp và dịch vụ qua lệnh ad hoc trong Ansible
+# Managing Packages, Files, and Services via Ansible Ad Hoc Commands
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Sử dụng cú pháp `ansible <host-pattern> -m <module> -a '<arguments>'` để thực hiện một tác vụ trên một hoặc nhiều máy từ inventory.
-- Phân biệt quản lý **gói phần mềm**, **tệp/thư mục** và **dịch vụ** bằng các module theo trạng thái mong muốn.
-- Chọn đúng module `ansible.builtin.package`, `apt`, `dnf`, `file`, `copy`, `stat`, `service` và `systemd_service` trong tình huống phù hợp.
-- Kiểm tra phạm vi máy đích, xem trước thay đổi với `--check`/`--diff`, hiểu kết quả `ok`, `changed`, `failed` và `unreachable`.
-- Áp dụng lệnh ad hoc có kiểm soát, nhận ra khi nào cần chuyển chuỗi thao tác sang playbook, role và quy trình CI/CD.
+- Use the syntax `ansible <host-pattern> -m <module> -a '<arguments>'` to execute a task across one or more machines from an inventory.
+- Distinguish managing **software packages**, **files/directories**, and **services** using desired-state modules.
+- Choose the right module among `ansible.builtin.package`, `apt`, `dnf`, `file`, `copy`, `stat`, `service`, and `systemd_service` for the appropriate situation.
+- Verify target machine scope, preview changes with `--check`/`--diff`, and understand `ok`, `changed`, `failed`, and `unreachable` results.
+- Apply ad hoc commands in a controlled manner and recognize when to transition a sequence of operations into a playbook, role, and CI/CD workflow.
 
-## 1. Lệnh ad hoc giải quyết bài toán gì?
+## 1. What Problem Do Ad Hoc Commands Solve?
 
-Trong vận hành DevOps, đôi khi kỹ sư cần xử lý một việc ngắn trên nhiều máy: bảo đảm Nginx đã được cài, tạo một thư mục chuẩn, phân phối một tệp cấu hình hoặc khởi động một dịch vụ. SSH vào từng máy để chạy lệnh thủ công khiến thao tác lặp lại, dễ bỏ sót và khó so sánh kết quả.
+In DevOps operations, engineers sometimes need to handle a short task across multiple machines: ensuring Nginx is installed, creating a standard directory, distributing a configuration file, or starting a service. SSHing into each machine to run manual commands makes operations repetitive, error-prone, and hard to compare across hosts.
 
-**Lệnh ad hoc** cho phép gọi trực tiếp một module Ansible trên những host được chọn từ inventory mà **không phải viết playbook riêng** cho mỗi việc nhỏ. Đây là một phần của khả năng tự động hóa cấu hình hạ tầng bằng Ansible: cùng cơ chế inventory, kết nối, module và quyền nâng cao vẫn được sử dụng khi thao tác nhanh.
+**Ad hoc commands** let you invoke an Ansible module directly against hosts selected from an inventory **without writing a separate playbook** for every small task. This is part of infrastructure configuration automation with Ansible: the same inventory, connections, modules, and privilege escalation mechanisms are still used for quick operations.
 
-Ví dụ, với hai máy Ubuntu thuộc nhóm `web`, một lệnh có thể yêu cầu cả hai đạt trạng thái “gói Nginx đã được cài”:
+For example, given two Ubuntu machines in the `web` group, a single command can ask both to reach the state "Nginx package is installed":
 
 ```bash
 ansible -i inventory.ini web -b \
@@ -24,37 +24,37 @@ ansible -i inventory.ini web -b \
   -a 'name=nginx state=present'
 ```
 
-Khác với chạy `apt install nginx` qua SSH trên từng máy, module `apt` làm việc theo **trạng thái mong muốn**: nếu gói đã có, thông thường nó không cần cài lại. Dù vậy, lệnh ad hoc vẫn là **một lần thực thi được kích hoạt chủ động**, không tự giám sát và sửa lệch cấu hình liên tục.
+Unlike running `apt install nginx` over SSH on each machine, the `apt` module operates by **desired state**: if the package is already present, it normally does not need to reinstall it. Even so, an ad hoc command remains an **actively triggered one-off execution**, not continuous drift monitoring and remediation.
 
-Các tình huống phù hợp gồm kiểm tra nhanh sức khỏe kết nối, xác minh trạng thái, khắc phục thay đổi đơn giản có phạm vi rõ ràng và thử một module trước khi đưa vào playbook. Với một quy trình có nhiều bước phụ thuộc, xử lý lỗi, thông báo handler, template phức tạp và yêu cầu kiểm soát dài hạn, playbook/role phù hợp hơn.
+Suitable scenarios include quick connectivity health checks, verifying state, applying simple scoped fixes, and testing a module before putting it into a playbook. For workflows with multiple dependent steps, error handling, handler notifications, complex templates, and long-term governance, playbooks/roles are more appropriate.
 
-## 2. Cú pháp và cách Ansible chọn máy đích
+## 2. Syntax and How Ansible Selects Target Machines
 
-Cấu trúc tổng quát:
+General structure:
 
 ```text
-ansible [tùy chọn] <host-pattern> -m <module-FQCN> -a '<tham-số>'
+ansible [options] <host-pattern> -m <module-FQCN> -a '<arguments>'
 ```
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| `-i` / `--inventory` | Chọn nguồn inventory (tệp tĩnh, plugin hoặc script động) | `-i inventory.ini` |
-| `<host-pattern>` | Chọn host/nhóm từ inventory | `web`, `all` |
-| `-m` / `--module-name` | Module cần thực thi, ưu tiên tên đầy đủ FQCN | `-m ansible.builtin.file` |
-| `-a` / `--args` | Tham số truyền cho module | `-a 'path=/srv/demo state=directory'` |
-| `-u` / `--user` | Người dùng để kết nối từ control node | `-u deploy` |
-| `-b` / `--become` | Yêu cầu nâng quyền trên máy đích nếu cấu hình cho phép | `-b` |
-| `-K` / `--ask-become-pass` | Yêu cầu nhập mật khẩu nâng quyền khi cần | `-K` |
-| `--limit` | Thu hẹp tập host đã chọn | `--limit web01` |
-| `--check` | Đề nghị module mô phỏng thay đổi nếu có hỗ trợ | `--check` |
-| `--diff` | Hiển thị chênh lệch trước/sau với module hỗ trợ | `--diff` |
-| `-f` / `--forks` | Giới hạn số tiến trình chạy song song | `-f 2` |
+| `-i` / `--inventory` | Select inventory source (static file, plugin, or dynamic script) | `-i inventory.ini` |
+| `<host-pattern>` | Select hosts/groups from the inventory | `web`, `all` |
+| `-m` / `--module-name` | Module to execute; prefer FQCN | `-m ansible.builtin.file` |
+| `-a` / `--args` | Arguments passed to the module | `-a 'path=/srv/demo state=directory'` |
+| `-u` / `--user` | User for connecting from the control node | `-u deploy` |
+| `-b` / `--become` | Request privilege escalation on target if configured | `-b` |
+| `-K` / `--ask-become-pass` | Prompt for the privilege escalation password when needed | `-K` |
+| `--limit` | Narrow the already selected host set | `--limit web01` |
+| `--check` | Ask the module to simulate changes if supported | `--check` |
+| `--diff` | Display before/after differences where supported by the module | `--diff` |
+| `-f` / `--forks` | Limit the number of parallel worker processes | `-f 2` |
 
-**FQCN** (Fully Qualified Collection Name) như `ansible.builtin.apt` giúp xác định chính xác module của collection nào; cách này đặc biệt hữu ích khi dự án sử dụng nhiều collections.
+**FQCN** (Fully Qualified Collection Name) such as `ansible.builtin.apt` pinpoints which collection a module comes from; this is especially helpful when projects use multiple collections.
 
-### 2.1. Inventory mẫu để thực hành
+### 2.1. Sample Inventory for Practice
 
-Tạo tệp `inventory.ini`:
+Create `inventory.ini`:
 
 ```ini
 [web]
@@ -65,64 +65,64 @@ web02 ansible_host=192.0.2.12 ansible_user=deploy
 worker01 ansible_host=192.0.2.21 ansible_user=deploy
 ```
 
-Địa chỉ `192.0.2.0/24` trong bài là **địa chỉ dành cho tài liệu**, hãy thay bằng IP/DNS máy thử nghiệm có quyền quản lý. Các máy Linux cần kết nối SSH hoạt động và Python tương thích với những module thông thường; các task cài gói, ghi vào thư mục hệ thống hoặc quản lý dịch vụ thường cần `sudo` hoặc cơ chế nâng quyền phù hợp.
+The `192.0.2.0/24` addresses here are **documentation-only addresses**; replace them with the IP/DNS of test machines you are authorized to manage. Linux machines require working SSH connectivity and a Python version compatible with standard modules; tasks that install packages, write to system directories, or manage services generally require `sudo` or an equivalent privilege escalation mechanism.
 
-Kiểm tra inventory và kết nối:
+Verify the inventory and connectivity:
 
 ```bash
-# Xem nhóm và máy có mặt trong inventory.
+# View groups and hosts present in the inventory.
 ansible-inventory -i inventory.ini --graph
 
-# Ping kiểu Ansible: kiểm tra kết nối và khả năng chạy module.
+# Ansible-style ping: verify connectivity and module execution capability.
 ansible -i inventory.ini web -m ansible.builtin.ping
 
-# Chỉ thử đúng một host, vẫn thuộc nhóm web.
+# Test only a single host still belonging to the web group.
 ansible -i inventory.ini web --limit web01 \
   -m ansible.builtin.ping
 ```
 
-`ansible.builtin.ping` không gửi ICMP như `ping` của hệ điều hành. Với managed node Linux qua SSH, nó xác minh Ansible có thể kết nối và chạy module dựa trên Python. Nếu chưa vượt qua bước này, cần kiểm tra SSH, host key, tài khoản, Python trên máy đích và quyền trước khi chạy các lệnh thay đổi hệ thống.
+`ansible.builtin.ping` does not send ICMP packets like the OS `ping` command. For Linux managed nodes over SSH, it verifies that Ansible can connect and run Python-based modules. If this step fails, troubleshoot SSH, host keys, accounts, Python on the target, and permissions before running state-changing commands.
 
-### 2.2. Phân biệt chọn nhóm, giới hạn và quyền
+### 2.2. Distinguishing Group Selection, Limits, and Privileges
 
-`web` chọn cả `web01` và `web02`; `all` chọn mọi host trong nguồn inventory hiện tại, có thể bao gồm cả nhóm `workers`. `--limit web01` chỉ **thu hẹp** nhóm đã chọn: nó không thể thêm một host không thuộc `host-pattern` ban đầu.
+`web` selects both `web01` and `web02`; `all` selects every host in the active inventory source, which may also include the `workers` group. `--limit web01` only **narrows** the selected set: it cannot add a host outside the initial `host-pattern`.
 
-Dùng `-b` khi module phải thay đổi gói hệ thống, tệp thuộc root hoặc dịch vụ. `-b` không tự cấp quyền quản trị: tài khoản kết nối vẫn phải được cấu hình cho phép nâng quyền. Nếu cần hỏi mật khẩu nâng quyền, thêm `-K`; trong CI/CD nên dùng cơ chế cấp bí mật và danh tính có phạm vi quyền phù hợp.
+Use `-b` when a module needs to modify system packages, root-owned files, or services. `-b` does not grant administrative rights by itself: the connection account must still be authorized for privilege escalation. If a sudo password prompt is required, add `-K`; in CI/CD, use managed secrets and least-privilege identities.
 
-## 3. Quản lý gói phần mềm bằng ad hoc
+## 3. Managing Software Packages with Ad Hoc Commands
 
-Một hệ thống web có thể cần Nginx, curl hoặc công cụ kiểm tra mạng được cài đồng nhất. Module quản lý gói cho phép mô tả trạng thái như `present` hoặc `absent`, thường idempotent trong điều kiện hệ thống ổn định.
+A web tier may require Nginx, curl, or network diagnostic tools installed consistently. Package management modules declare states such as `present` or `absent` and are generally idempotent under stable system conditions.
 
 ### 3.1. Ubuntu/Debian: `ansible.builtin.apt`
 
-Trên hai máy Ubuntu thử nghiệm:
+On two Ubuntu test machines:
 
 ```bash
-# Bảo đảm Nginx được cài và làm mới APT cache khi cần.
+# Ensure Nginx is installed and refresh APT cache when needed.
 ansible -i inventory.ini web -b \
   -m ansible.builtin.apt \
   -a 'name=nginx state=present update_cache=true cache_valid_time=3600'
 
-# Chạy lại cùng lệnh để quan sát tính idempotent.
+# Re-run the same command to observe idempotence.
 ansible -i inventory.ini web -b \
   -m ansible.builtin.apt \
   -a 'name=nginx state=present update_cache=true cache_valid_time=3600'
 ```
 
-Giải thích:
+Explanation:
 
-- `name=nginx` chọn tên gói trong kho APT của hệ điều hành.
-- `state=present` yêu cầu gói tồn tại, không chủ động cập nhật lên bản mới nhất mỗi lần chạy.
-- `update_cache=true` đề nghị làm mới dữ liệu APT khi phù hợp; `cache_valid_time=3600` tránh cập nhật liên tục nếu cache còn đủ mới trong khoảng một giờ.
-- `-b` dùng cơ chế nâng quyền đã cấu hình để thực hiện thao tác quản lý gói.
+- `name=nginx` specifies the package name in the OS APT repositories.
+- `state=present` ensures the package exists without actively upgrading to the latest version on every run.
+- `update_cache=true` requests refreshing APT metadata when appropriate; `cache_valid_time=3600` avoids repeated updates if the cache is fresh within one hour.
+- `-b` uses configured privilege escalation to execute package operations.
 
-Máy chưa có Nginx thường trả về `changed` khi gói được cài; máy đã có gói phù hợp có thể trả về `ok`. Việc làm mới cache hoặc các hành động của package manager cũng có thể ảnh hưởng kết quả; không nên khẳng định mọi lần chạy tiếp theo chắc chắn `ok` trong mọi điều kiện.
+A host without Nginx typically returns `changed` when the package is installed; a host that already has an appropriate package can return `ok`. Cache refreshes or package manager actions can also affect the outcome; do not assume every subsequent run is guaranteed to return `ok` under all conditions.
 
-**Không dùng `state=latest` một cách tùy tiện trên production.** Giá trị này có thể nâng gói lên phiên bản mới khi repository thay đổi, tạo rủi ro sai khác giữa những lần chạy. Nếu cần khóa phiên bản, hãy quản lý phiên bản gói trong repo phù hợp và kiểm tra khả năng tương thích của môi trường mục tiêu.
+**Do not use `state=latest` carelessly in production.** That setting can upgrade packages to newer releases whenever repositories change, introducing drift between runs. When version pinning is needed, manage package versions in controlled repositories and test target environment compatibility.
 
 ### 3.2. RHEL/Fedora: `ansible.builtin.dnf`
 
-Với host thuộc nhóm `rhel_web` trên hệ điều hành hỗ trợ DNF:
+For hosts in a `rhel_web` group running an OS with DNF:
 
 ```bash
 ansible -i inventory.ini rhel_web -b \
@@ -130,11 +130,11 @@ ansible -i inventory.ini rhel_web -b \
   -a 'name=nginx state=present'
 ```
 
-Ví dụ giả định inventory thực tế đã có nhóm `rhel_web` và host có DNF hoạt động. Không chạy nguyên lệnh trên inventory mẫu chỉ có `web` và `workers` rồi hiểu kết quả không có host là thành công.
+This example assumes your real inventory defines a `rhel_web` group and hosts with a working DNF setup. Do not run it verbatim against the sample inventory (which only has `web` and `workers`) and mistake an empty-host match for success.
 
-### 3.3. Nhiều bản phân phối: `ansible.builtin.package`
+### 3.3. Multi-Distribution: `ansible.builtin.package`
 
-Khi muốn giao cho Ansible chọn package manager phù hợp:
+When you want Ansible to select the appropriate package manager:
 
 ```bash
 ansible -i inventory.ini web -b \
@@ -142,28 +142,28 @@ ansible -i inventory.ini web -b \
   -a 'name=nginx state=present'
 ```
 
-Module `package` là lớp giao diện chung cho nhiều package manager; khả năng hoạt động và tham số bổ sung tùy backend. Việc chọn backend có thể cần thu thập thông tin về package manager trên host. Tên gói không phải lúc nào giống nhau giữa các distro; trong dự án đa nền tảng, nên phân nhánh rõ theo facts hoặc role và kiểm thử từng hệ điều hành.
+The `package` module acts as a generic abstraction over multiple package managers; behavior and extra parameters depend on the backend. Selecting the backend may require gathering facts about the host's package manager. Package names are not always identical across distributions; in cross-platform projects, branch explicitly using facts or roles and test on each OS.
 
-### 3.4. Xóa gói là thay đổi có tác động lớn
+### 3.4. Removing Packages Is a High-Impact Change
 
-Về mặt cú pháp, một số module gói hỗ trợ `state=absent`:
+Syntactically, package modules support `state=absent`:
 
 ```bash
-# Ví dụ CÚ PHÁP: xóa gói, chỉ thực hiện trên máy thử nghiệm khi có chủ đích.
+# SYNTAX example: remove a package; only run intentionally on a test host.
 ansible -i inventory.ini web --limit web01 -b \
   -m ansible.builtin.apt \
   -a 'name=nginx state=absent' --check
 ```
 
-Ở đây `--check` chỉ yêu cầu mô phỏng trên module hỗ trợ. Trước khi xóa gói thật, cần xác định dịch vụ và package phụ thuộc có bị ảnh hưởng hay không; không xem việc xóa gói là thao tác có thể hoàn tác tự động chỉ bằng cách cài lại.
+Here `--check` only requests a simulation on a supporting module. Before actually removing a package, check which services and dependent packages will be impacted; never treat package removal as trivially reversible just by reinstalling.
 
-## 4. Quản lý tệp và thư mục
+## 4. Managing Files and Directories
 
-Ansible phân biệt **thuộc tính của đường dẫn** với **nội dung tệp**. Module `file` bảo đảm thư mục, symlink hoặc quyền file ở trạng thái cần thiết; module `copy` đưa nội dung từ control node tới máy đích; `stat` đọc metadata hiện có; `template` kết xuất tệp có biến Jinja2.
+Ansible separates **path attributes** from **file contents**. The `file` module ensures directories, symlinks, or permissions match desired state; `copy` transfers content from the control node to target hosts; `stat` reads existing metadata; `template` renders files using Jinja2 variables.
 
-### 4.1. Tạo thư mục có quyền rõ ràng với `file`
+### 4.1. Creating a Directory with Explicit Permissions Using `file`
 
-Giả sử các máy web cần thư mục `/srv/ansible-demo`:
+Suppose web servers need `/srv/ansible-demo`:
 
 ```bash
 ansible -i inventory.ini web -b \
@@ -171,14 +171,14 @@ ansible -i inventory.ini web -b \
   -a 'path=/srv/ansible-demo state=directory owner=root group=root mode=0755'
 ```
 
-- `path` là đường dẫn trên **managed node**.
-- `state=directory` bảo đảm thư mục tồn tại, có thể tạo các thư mục cha còn thiếu tùy đường dẫn và quyền.
-- `owner`/`group` xác định chủ sở hữu.
-- `mode=0755` đặt quyền đọc/thi hành cho nhóm và người khác, chỉ chủ sở hữu có quyền ghi.
+- `path` is the path on the **managed node**.
+- `state=directory` ensures the directory exists, creating missing parent directories depending on path and permissions.
+- `owner`/`group` specify ownership.
+- `mode=0755` grants read/execute to group and others while restricting write access to the owner.
 
-Với mode trong playbook YAML, nên đặt trong dấu nháy như `mode: '0755'` để tránh vấn đề kiểu số; ở ad hoc dạng `key=value`, tham số truyền vào dưới dạng văn bản. Việc thay quyền của một đường dẫn có thể ảnh hưởng ứng dụng đang dùng nó, nên cần xem mode hiện tại và phạm vi tác động.
+In YAML playbooks, quote modes like `mode: '0755'` to avoid octal/numeric parsing pitfalls; in ad hoc `key=value` syntax, arguments are passed as text. Changing permissions on an existing path can affect applications relying on it, so inspect the current mode and impact scope first.
 
-Có thể kiểm tra metadata mà không sửa tệp:
+You can inspect metadata without modifying files:
 
 ```bash
 ansible -i inventory.ini web \
@@ -186,26 +186,26 @@ ansible -i inventory.ini web \
   -a 'path=/srv/ansible-demo'
 ```
 
-Kết quả module `stat` có các trường liên quan đến việc đường dẫn có tồn tại, loại tệp và quyền nếu truy cập được. Module này phù hợp cho khâu chẩn đoán; không tạo hoặc sửa thư mục.
+`stat` output includes fields for path existence, file type, and permissions when accessible. This module is suited for diagnostics and does not create or alter directories.
 
-### 4.2. Sao chép tệp từ control node với `copy`
+### 4.2. Copying Files from the Control Node with `copy`
 
-Giả sử trên control node có tệp `files/index.html` với nội dung:
+Suppose the control node has `files/index.html` containing:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Trang thử nghiệm Ansible</title>
+  <title>Ansible Test Page</title>
 </head>
 <body>
-  <h1>Trang kiểm tra được quản lý bằng Ansible</h1>
+  <h1>Test page managed by Ansible</h1>
 </body>
 </html>
 ```
 
-Sao chép lên máy web:
+Copy it to the web servers:
 
 ```bash
 ansible -i inventory.ini web -b \
@@ -213,11 +213,11 @@ ansible -i inventory.ini web -b \
   -a 'src=files/index.html dest=/var/www/html/index.html owner=root group=root mode=0644 backup=true'
 ```
 
-`src` trong ví dụ là **tệp nằm trên control node**; `dest` là **đường dẫn trên managed node**. Khi chạy lệnh từ thư mục dự án, phải bảo đảm `files/index.html` thực sự tồn tại ở nơi Ansible tìm kiếm. `backup=true` yêu cầu Ansible lưu bản sao dự phòng của tệp đích hiện có khi module thực hiện thay đổi phù hợp; không thay thế hệ thống quản lý phiên bản hoặc quy trình rollback.
+`src` in this example is a **file on the control node**; `dest` is a **path on the managed node**. When running from your project directory, ensure `files/index.html` actually exists where Ansible resolves relative paths. `backup=true` tells Ansible to save a backup copy of an existing destination file when the module makes a change; it does not replace version control or a rollback plan.
 
-Module `copy` có thể so sánh nội dung/thuộc tính đích để tránh sao chép lại khi không cần thiết. Nếu đây là máy đang phục vụ website thật, thao tác ghi đè `/var/www/html/index.html` có thể thay đổi trang đang hoạt động. Vì vậy ví dụ chỉ dành cho máy thử nghiệm hoặc máy đã được chuẩn bị dành riêng cho nội dung này.
+The `copy` module compares target contents and attributes to avoid redundant transfers. If a machine serves a live website, overwriting `/var/www/html/index.html` alters the live page. Therefore, use this example only on test hosts or machines dedicated to this content.
 
-Kiểm tra trước khi ghi:
+Preview before writing:
 
 ```bash
 ansible -i inventory.ini web --limit web01 -b \
@@ -226,19 +226,19 @@ ansible -i inventory.ini web --limit web01 -b \
   --check --diff
 ```
 
-`--check` mô phỏng thay đổi theo mức hỗ trợ của module; `--diff` có thể hiển thị khác biệt nội dung hoặc thuộc tính. Khi tệp chứa dữ liệu bí mật, diff có thể làm lộ thông tin vào terminal hoặc log CI; cần tránh bật diff cho những tệp đó.
+`--check` simulates changes as supported by the module; `--diff` can display content or attribute differences. When a file holds secrets, diff output can expose sensitive data in the terminal or CI logs; avoid enabling diff on such files.
 
-### 4.3. Khi nào dùng `file`, `copy`, `template`, `lineinfile`?
+### 4.3. When to Use `file`, `copy`, `template`, or `lineinfile`?
 
-| Module | Thường dùng cho | Lưu ý |
+| Module | Typically Used For | Notes |
 | --- | --- | --- |
-| `ansible.builtin.file` | Tạo thư mục, đặt owner/group/mode, symlink, bảo đảm vắng mặt khi có chủ đích | Không viết nội dung file thông thường |
-| `ansible.builtin.copy` | Phân phối một tệp hoặc nội dung tương đối cố định | `src` mặc định đến từ control node; đường dẫn đích phải được phép ghi |
-| `ansible.builtin.template` | Kết xuất cấu hình theo `group_vars`/`host_vars` bằng Jinja2 | Cần file mẫu và nguồn biến; phù hợp với playbook/role khi phức tạp |
-| `ansible.builtin.lineinfile` | Bảo đảm một dòng cụ thể tồn tại hoặc khớp biểu thức | Cần chọn `regexp` ổn định; không lý tưởng cho file cấu hình lớn |
-| `ansible.builtin.stat` | Đọc trạng thái và metadata của đường dẫn | Không thay đổi trạng thái |
+| `ansible.builtin.file` | Creating directories, setting owner/group/mode, symlinks, intentional removal | Does not write regular file contents |
+| `ansible.builtin.copy` | Distributing static files or fixed content | `src` defaults to control node; destination must be writable |
+| `ansible.builtin.template` | Rendering configs from `group_vars`/`host_vars` via Jinja2 | Needs a template file and variable source; fits playbooks/roles when complex |
+| `ansible.builtin.lineinfile` | Ensuring a specific line exists or matches a regex | Needs a stable `regexp`; not ideal for managing large config files |
+| `ansible.builtin.stat` | Reading path status and metadata | Does not change state |
 
-Ví dụ dùng `lineinfile` trên **tệp demo riêng** để thực hành mà không chạm cấu hình hệ thống quan trọng:
+Example using `lineinfile` on a **dedicated demo file** to practice without touching critical system configs:
 
 ```bash
 ansible -i inventory.ini web -b \
@@ -246,9 +246,9 @@ ansible -i inventory.ini web -b \
   -a 'path=/srv/ansible-demo/settings.conf regexp=^APP_MODE= line=APP_MODE=demo create=true backup=true'
 ```
 
-Task này bảo đảm có dòng `APP_MODE=demo` trong tệp được chỉ định. `regexp` dùng để nhận diện dòng cần thay thế; nếu file chưa tồn tại, `create=true` cho phép tạo. Việc escape biểu thức có thể bị ảnh hưởng bởi shell đang dùng, nên khi tác vụ phức tạp hoặc có nhiều ký tự đặc biệt, chuyển sang playbook YAML sẽ dễ đọc và an toàn về cú pháp hơn.
+This task ensures the line `APP_MODE=demo` exists in the specified file. `regexp` identifies the line to replace; if the file does not exist yet, `create=true` allows creating it. Regex escaping can be affected by the active shell, so when tasks grow complex or involve special characters, YAML playbooks are much cleaner and safer syntactically.
 
-Ví dụ dùng `template` khi đã có file Jinja2 và các biến inventory phù hợp:
+Example using `template` when a Jinja2 template and inventory variables are already set up:
 
 ```bash
 ansible -i inventory.ini web -b \
@@ -256,13 +256,13 @@ ansible -i inventory.ini web -b \
   -a 'src=templates/site.conf.j2 dest=/etc/nginx/conf.d/ansible-demo.conf owner=root group=root mode=0644'
 ```
 
-Nội dung tệp mẫu phải hợp lệ với cấu hình Nginx của máy thử nghiệm. Nếu tệp thay đổi, lệnh ad hoc **không tự kích hoạt handler** như playbook có `notify`; cần xác minh cấu hình và thực hiện reload theo quy trình đã định.
+The rendered template must be valid for the test host's Nginx setup. If the file changes, an ad hoc command **does not automatically trigger handlers** like a playbook with `notify`; you must validate the configuration and reload according to your defined procedure.
 
-## 5. Quản lý dịch vụ bằng ad hoc
+## 5. Managing Services with Ad Hoc Commands
 
-Sau khi cài Nginx và phân phối tệp, đội ngũ thường muốn dịch vụ được bật khi khởi động và đang chạy trên mọi máy web.
+After installing Nginx and deploying files, teams generally want the service enabled at boot and running across all web servers.
 
-### 5.1. Bật và khởi chạy dịch vụ
+### 5.1. Enabling and Starting a Service
 
 ```bash
 ansible -i inventory.ini web -b \
@@ -270,24 +270,24 @@ ansible -i inventory.ini web -b \
   -a 'name=nginx state=started enabled=true'
 ```
 
-- `name=nginx` chọn tên dịch vụ.
-- `state=started` yêu cầu dịch vụ đang chạy; nếu đã chạy, module thông thường không chủ động khởi động lại.
-- `enabled=true` yêu cầu dịch vụ được bật khởi động cùng hệ thống, khi hệ thống quản lý dịch vụ hỗ trợ.
-- `service` là giao diện chung, chọn cơ chế quản lý dịch vụ phù hợp với managed node (chẳng hạn systemd).
+- `name=nginx` specifies the service name.
+- `state=started` ensures the service is running; if it is already running, the module normally does not restart it.
+- `enabled=true` ensures the service starts at boot when supported by the service manager.
+- `service` is a generic interface that selects the managed node's appropriate service manager (such as systemd).
 
-Nếu cần dừng dịch vụ để bảo trì theo kế hoạch, có thể đặt `state=stopped`; nếu muốn vô hiệu hóa khởi động cùng hệ thống, đặt `enabled=false`. Đây là các thay đổi ảnh hưởng trực tiếp tới tính sẵn sàng của ứng dụng, cần chọn đúng host và thời điểm.
+If you need to stop a service for planned maintenance, set `state=stopped`; to disable start-on-boot, set `enabled=false`. These changes directly impact application availability, so verify target hosts and timing carefully.
 
-### 5.2. Restart khác reload như thế nào?
+### 5.2. How Does Restart Differ from Reload?
 
-| Trạng thái/yêu cầu | Mục đích | Tác động cần cân nhắc |
+| State / Request | Purpose | Impact to Consider |
 | --- | --- | --- |
-| `state=started` | Đảm bảo dịch vụ chạy | Không chủ động restart khi dịch vụ đã chạy |
-| `state=stopped` | Đảm bảo dịch vụ dừng | Có thể khiến ứng dụng không phục vụ |
-| `state=restarted` | Yêu cầu khởi động lại | Có thể gây gián đoạn; thường báo `changed` mỗi lần |
-| `state=reloaded` | Yêu cầu dịch vụ nạp lại cấu hình | Cần dịch vụ hỗ trợ reload; không có nghĩa luôn không gián đoạn |
-| `enabled=true` | Bật tự khởi động khi boot | Không tương đương khẳng định dịch vụ đang chạy ngay lúc này |
+| `state=started` | Ensure service is running | Does not restart if already running |
+| `state=stopped` | Ensure service is stopped | Can take the application offline |
+| `state=restarted` | Request service restart | Can cause downtime; usually reports `changed` every run |
+| `state=reloaded` | Request configuration reload | Requires service reload support; not guaranteed zero-downtime |
+| `enabled=true` | Enable autostart at boot | Does not imply the service is currently running |
 
-Ví dụ **khi đã xác minh cấu hình Nginx hợp lệ**:
+Example **once Nginx configuration syntax has been verified**:
 
 ```bash
 ansible -i inventory.ini web -b \
@@ -295,101 +295,101 @@ ansible -i inventory.ini web -b \
   -a 'name=nginx state=reloaded'
 ```
 
-Lệnh reload qua module `service` vẫn cần được dùng có chủ đích. Chạy ad hoc theo hai lệnh riêng (`copy`, sau đó `service`) không tự mang ngữ nghĩa “reload **chỉ khi** cấu hình đổi” như `notify`/handler trong playbook.
+Reloading via `service` still requires deliberate use. Running two separate ad hoc commands (`copy`, then `service`) does not automatically carry the "reload **only when** config changes" semantics of `notify`/handlers in a playbook.
 
-### 5.3. Với hệ thống systemd
+### 5.3. On systemd Systems
 
-Khi cần tính năng cụ thể của systemd, dùng `ansible.builtin.systemd_service`:
+When systemd-specific features are needed, use `ansible.builtin.systemd_service`:
 
 ```bash
-# Tương đương đảm bảo service chạy và enabled trên máy dùng systemd.
+# Equivalent way to ensure service is running and enabled on systemd hosts.
 ansible -i inventory.ini web -b \
   -m ansible.builtin.systemd_service \
   -a 'name=nginx state=started enabled=true'
 ```
 
-Nếu quản lý tệp unit systemd tùy chỉnh và **đã sửa unit**, có thể cần `daemon_reload=true` để systemd nạp lại định nghĩa unit. Đây không phải lệnh thay thế cho việc reload cấu hình của chính ứng dụng Nginx. Khi không cần đặc tính riêng của systemd, `ansible.builtin.service` thường là giao diện phù hợp hơn cho bài toán tổng quát.
+If managing custom systemd unit files and you **modified a unit**, `daemon_reload=true` may be needed for systemd to reload unit definitions. This is not a substitute for reloading Nginx's own application config. When systemd-specific options are unnecessary, `ansible.builtin.service` is usually the more portable choice.
 
-### 5.4. Kiểm tra dịch vụ trước khi tác động
+### 5.4. Inspecting Services Before Acting
 
-Có thể lấy facts về dịch vụ:
+You can gather service facts:
 
 ```bash
 ansible -i inventory.ini web -b \
   -m ansible.builtin.service_facts
 ```
 
-`service_facts` trả dữ liệu các dịch vụ mà hệ thống có thể nhận diện. Tên khóa và giá trị có thể khác nhau theo service manager, nên không coi output của một hệ điều hành là khuôn mẫu áp dụng cho mọi máy. Với một phép kiểm tra nhanh bằng `command` như `systemctl is-active nginx`, lệnh có thể trả mã khác 0 khi dịch vụ dừng; đây là trạng thái cần diễn giải, không nhất thiết là lỗi kết nối.
+`service_facts` returns data on services recognized by the system. Key names and values vary across service managers, so do not treat one OS's output as a universal template. For a quick `command` check like `systemctl is-active nginx`, the binary can return a non-zero exit code when the service is stopped; treat that as a status to interpret, not automatically a connection failure.
 
-## 6. Kịch bản thực hành: chuẩn bị hai máy web Ubuntu
+## 6. Hands-On Scenario: Preparing Two Ubuntu Web Servers
 
-Giả sử `web01` và `web02` đều là máy Ubuntu thử nghiệm, đã có Python, SSH và quyền `sudo`; control node có `files/index.html`. Mục tiêu: cả hai máy có Nginx, thư mục demo, nội dung HTML và dịch vụ đang chạy.
+Assume `web01` and `web02` are test Ubuntu machines with Python, SSH, and `sudo` access, and the control node has `files/index.html`. Goal: both machines have Nginx installed, a demo directory, HTML content, and the service running.
 
-### 6.1. Xác minh và xem trước phạm vi
+### 6.1. Verify and Preview Scope
 
 ```bash
 ansible-inventory -i inventory.ini --graph
 ansible -i inventory.ini web -m ansible.builtin.ping
 
-# Chỉ xem trước thay đổi trên web01.
+# Preview changes on web01 only.
 ansible -i inventory.ini web --limit web01 -b \
   -m ansible.builtin.apt \
   -a 'name=nginx state=present' --check
 ```
 
-Kiểm tra nhóm và số máy đích trước khi thay đổi; tránh sử dụng `all` một cách vô thức nếu inventory còn chứa database hoặc các nhóm khác.
+Verify groups and target host counts before applying changes; avoid running against `all` unthinkingly if the inventory also contains databases or other tiers.
 
-### 6.2. Áp dụng từng bước
+### 6.2. Apply Step by Step
 
 ```bash
-# 1. Đảm bảo đã cài gói Nginx.
+# 1. Ensure Nginx package is installed.
 ansible -i inventory.ini web -b \
   -m ansible.builtin.apt \
   -a 'name=nginx state=present'
 
-# 2. Tạo thư mục demo.
+# 2. Create demo directory.
 ansible -i inventory.ini web -b \
   -m ansible.builtin.file \
   -a 'path=/srv/ansible-demo state=directory owner=root group=root mode=0755'
 
-# 3. Đưa một trang HTML mẫu lên máy đích.
+# 3. Deploy sample HTML page to target hosts.
 ansible -i inventory.ini web -b \
   -m ansible.builtin.copy \
   -a 'src=files/index.html dest=/var/www/html/index.html owner=root group=root mode=0644 backup=true'
 
-# 4. Bật và chạy dịch vụ Nginx.
+# 4. Enable and start Nginx service.
 ansible -i inventory.ini web -b \
   -m ansible.builtin.service \
   -a 'name=nginx state=started enabled=true'
 ```
 
-Trong kịch bản này, tệp HTML thay đổi không đòi hỏi reload Nginx trong cấu hình phục vụ tệp tĩnh thông thường. Nếu bạn thay đổi các file cấu hình Nginx, phải kiểm tra cú pháp và xác định việc reload/restart có cần thiết hay không.
+In this scenario, updating static HTML content does not require reloading Nginx in a standard static-file setup. If you modify Nginx configuration files, always validate syntax and determine whether a reload or restart is required.
 
-### 6.3. Kiểm chứng và chạy lại
+### 6.3. Verify and Re-Run
 
 ```bash
-# Đọc metadata của trang HTML sau khi phân phối.
+# Read metadata of the HTML page after deployment.
 ansible -i inventory.ini web \
   -m ansible.builtin.stat \
   -a 'path=/var/www/html/index.html'
 
-# Xác minh các dịch vụ mà hệ điều hành quản lý.
+# Verify OS-managed services.
 ansible -i inventory.ini web -b \
   -m ansible.builtin.service_facts
 
-# Chạy lại task quản lý thư mục để quan sát trạng thái.
+# Re-run the directory management task to observe status.
 ansible -i inventory.ini web -b \
   -m ansible.builtin.file \
   -a 'path=/srv/ansible-demo state=directory owner=root group=root mode=0755'
 ```
 
-Nếu thư mục đã tồn tại đúng mode/owner, lệnh cuối thường trả `ok`. Nếu bạn sửa quyền thư mục từ bên ngoài rồi chạy lại, module có thể đưa nó về trạng thái mong muốn và báo `changed`. Đây là một ví dụ thực tế về khắc phục **configuration drift** (lệch cấu hình).
+If the directory already exists with the right mode and owner, the final command typically returns `ok`. If someone alters the directory permissions externally and you re-run it, the module restores desired state and reports `changed`. This is a practical demonstration of remediating **configuration drift**.
 
-Tuy nhiên, kiểm tra metadata và facts vẫn chưa chứng minh website phục vụ đúng nội dung từ mạng của người dùng. Khi cần, hãy bổ sung bài kiểm tra HTTP phù hợp từ máy có đường mạng tới dịch vụ, cũng như theo dõi log Nginx và firewall.
+However, checking metadata and facts does not yet prove the website serves the expected content over the user network. When needed, add an appropriate HTTP check from a host with network reachability to the service, alongside monitoring Nginx logs and firewall rules.
 
-## 7. Đọc kết quả ad hoc và hiểu idempotence
+## 7. Reading Ad Hoc Output and Understanding Idempotence
 
-Ansible thường in kết quả **theo từng host**. Ví dụ minh họa dạng rút gọn:
+Ansible typically prints output **per host**. Abbreviated illustrative example:
 
 ```text
 web01 | SUCCESS => {
@@ -400,31 +400,31 @@ web02 | CHANGED => {
 }
 ```
 
-Đây là ví dụ **minh họa**, không phải output thu được từ các máy thật. Những trạng thái quan trọng:
+This is an **illustrative** example, not output captured from real servers. Key statuses:
 
-| Trạng thái | Ý nghĩa thực hành |
+| Status | Practical Meaning |
 | --- | --- |
-| `SUCCESS` với `changed: false` | Task thành công và module không báo thay đổi |
-| `CHANGED` với `changed: true` | Task thành công và module báo có thay đổi |
-| `FAILED` | Module đã thực thi nhưng lỗi, chẳng hạn thiếu quyền, gói không tồn tại hoặc tham số không hợp lệ |
-| `UNREACHABLE` | Không thiết lập được kết nối cần thiết tới host, ví dụ SSH sai tài khoản, firewall hoặc DNS |
-| `SKIPPED` | Có thể xuất hiện khi module/tác vụ bị bỏ qua, chẳng hạn do check mode hoặc logic module |
+| `SUCCESS` with `changed: false` | Task succeeded and the module reported no changes |
+| `CHANGED` with `changed: true` | Task succeeded and the module reported changes |
+| `FAILED` | Module ran but encountered an error, such as missing permissions, non-existent package, or invalid arguments |
+| `UNREACHABLE` | Required connection to the host could not be established, e.g., wrong SSH user, firewall, or DNS |
+| `SKIPPED` | Can appear when a module/task is skipped, e.g., due to check mode or module logic |
 
-**Idempotence** nghĩa là lặp lại thao tác trong cùng điều kiện không tiếp tục gây thay đổi không cần thiết sau khi trạng thái mục tiêu đã đạt. Các module theo trạng thái như `apt`/`file`/`copy`/`service` được thiết kế hỗ trợ mô hình này. Song không thể suy rằng mọi module, mọi tham số hoặc mọi lệnh ad hoc đều idempotent: `state=restarted` sẽ chủ động restart, `command`/`shell` có thể thực thi hành động nhiều lần và dữ liệu đầu vào bên ngoài có thể thay đổi giữa hai lần chạy.
+**Idempotence** means repeating an operation under identical conditions causes no further unnecessary changes once the target state is reached. State-based modules like `apt`/`file`/`copy`/`service` are designed to support this model. However, never assume every module, parameter, or ad hoc command is idempotent: `state=restarted` actively restarts, `command`/`shell` can repeat actions, and external inputs may change between runs.
 
-Màu sắc hoặc trạng thái tổng quát trong terminal chỉ là dấu hiệu. Để xác minh hiệu quả thật, phải kiểm tra tệp, gói, dịch vụ và chức năng ứng dụng tương ứng.
+Terminal colors or summary labels are only indicators. To verify real outcomes, inspect the actual files, packages, services, and application functionality.
 
-## 8. Kiểm soát thay đổi trước khi chạy trên nhiều máy
+## 8. Controlling Changes Before Running Across Many Machines
 
-Ad hoc nhanh, nhưng mỗi lệnh có thể chạm nhiều host. Một quy trình vận hành gọn giúp tránh thao tác sai phạm vi:
+Ad hoc commands are fast, yet a single command can touch many hosts. A concise operational workflow prevents mis-scoped execution:
 
-1. **Xác định inventory và nhóm**: dùng `ansible-inventory --graph`; xem rõ môi trường `dev`/`staging`/`production`.
-2. **Thử đúng một host**: dùng `--limit`, đặc biệt với thay đổi quyền, gói và dịch vụ.
-3. **Mô phỏng khi module hỗ trợ**: kết hợp `--check` và `--diff` cho thay đổi file/gói; xem xét khả năng lộ dữ liệu qua diff.
-4. **Triển khai theo đợt nhỏ**: giảm `-f` hoặc chọn danh sách host rõ ràng để dễ theo dõi.
-5. **Xác minh hậu điều kiện**: kiểm tra trạng thái thực tế của gói, file, service và ứng dụng; ghi lại lệnh, kết quả và phiên bản cấu hình trong quy trình làm việc.
+1. **Verify inventory and groups**: run `ansible-inventory --graph`; explicitly distinguish `dev`/`staging`/`production`.
+2. **Test on a single host**: use `--limit`, especially for permission, package, and service changes.
+3. **Simulate when supported**: combine `--check` and `--diff` for file/package changes; consider secret exposure risks in diff output.
+4. **Roll out in small batches**: lower `-f` or pick explicit host lists for easier observation.
+5. **Verify post-conditions**: inspect actual package, file, service, and application state; record commands, results, and configuration versions in your workflow.
 
-Ví dụ giới hạn số host hoạt động song song:
+Example limiting parallel host execution:
 
 ```bash
 ansible -i inventory.ini web -b -f 2 \
@@ -432,48 +432,48 @@ ansible -i inventory.ini web -b -f 2 \
   -a 'name=nginx state=started enabled=true'
 ```
 
-`-f 2` hạn chế độ song song; đây **không phải** cơ chế triển khai tuần tự có điều kiện dừng sau mỗi máy. Với yêu cầu dừng khi một host lỗi, thử nghiệm tự động giữa các đợt và phê duyệt từng giai đoạn, hãy chuyển sang playbook với `serial`, chiến lược xử lý lỗi và pipeline phù hợp.
+`-f 2` limits parallelism; it is **not** a rolling deployment mechanism that stops automatically after each host. If you need halting on failure, automated health checks between batches, and staged approvals, move to a playbook with `serial`, error-handling strategies, and an appropriate pipeline.
 
-**Giới hạn check mode:** `--check` không bảo đảm mô phỏng mọi module; một số module không thực hiện thao tác hoặc không thể dự đoán thay đổi nếu phụ thuộc vào trạng thái được tạo bởi tác vụ khác. Cần thử trên môi trường đại diện và đọc output thực tế trước khi áp dụng production.
+**Check mode limitations:** `--check` does not guarantee simulation for every module; some modules skip execution or cannot predict changes dependent on prior tasks. Test in a representative environment and inspect actual output before running in production.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | Check / Resolution |
 | --- | --- | --- |
-| `No hosts matched` | Sai inventory, pattern nhóm hoặc `--limit` loại hết host | `ansible-inventory -i ... --graph`; kiểm tra tên host/nhóm |
-| `UNREACHABLE` | SSH key, DNS, firewall, tài khoản hoặc host key | Xác minh kết nối và biến inventory trước khi xét module |
-| `sudo: a password is required` | Tài khoản cần mật khẩu become nhưng chưa được cấp | Xem cấu hình `become`, dùng `-K` trong môi trường tương tác được phép |
-| `No module named ...` / không chạy module | Sai FQCN, thiếu collection, thiếu Python hoặc dependency | Kiểm tra collection, Python managed node, khả năng chạy `ansible.builtin.ping` |
-| `apt`/`dnf` thất bại | Distro sai, kho gói hoặc mạng không sẵn sàng, thiếu quyền | Xác nhận OS, package manager, repository và lỗi chi tiết |
-| `copy` báo không tìm thấy `src` | File không có ở control node hoặc đường dẫn làm việc sai | Kiểm tra `files/index.html` trên control node |
-| `Permission denied` khi sửa tệp hệ thống | Chưa `-b` hoặc tài khoản thiếu quyền thực tế | Kiểm tra user kết nối và quyền nâng cao |
-| Thư mục/tệp có quyền không như dự kiến | Mode chưa khai báo rõ, owner/group không đúng | Dùng `file`/`stat`, khai báo mode/owner/group chính xác |
-| `service` không tìm thấy Nginx | Gói chưa cài, service name sai hoặc init system khác | Kiểm tra cài đặt và service manager của host |
-| `reloaded` thất bại | Dịch vụ không hỗ trợ reload hoặc cấu hình sai | Kiểm tra tính hợp lệ cấu hình và cách ứng dụng hỗ trợ reload |
-| Chạy lại vẫn báo `changed` | Task có bản chất tạo thay đổi, dữ liệu đầu vào thay đổi hoặc config bị drift | Kiểm tra module/state, source file, repo và biến môi trường |
-| `--check` không phát hiện lỗi runtime | Check mode không thực hiện mọi bước thật | Kiểm thử trên host thử nghiệm và xác minh sau lần chạy thực |
+| `No hosts matched` | Wrong inventory, group pattern, or `--limit` filtered out all hosts | `ansible-inventory -i ... --graph`; check host/group names |
+| `UNREACHABLE` | SSH key, DNS, firewall, user account, or host key issue | Verify connectivity and inventory variables before troubleshooting modules |
+| `sudo: a password is required` | Account needs a become password that was not provided | Check `become` config; use `-K` in authorized interactive sessions |
+| `No module named ...` / module fails to run | Wrong FQCN, missing collection, missing Python, or missing dependency | Verify collection, managed node Python, and `ansible.builtin.ping` |
+| `apt`/`dnf` fails | Wrong distro, unavailable package repo/network, or missing privileges | Confirm OS, package manager, repositories, and detailed error |
+| `copy` reports `src` not found | File missing on control node or wrong working directory | Check `files/index.html` on the control node |
+| `Permission denied` editing system files | Forgot `-b` or account lacks actual privileges | Check connection user and privilege escalation rights |
+| Directory/file has unexpected permissions | Mode not declared explicitly, wrong owner/group | Use `file`/`stat`, declare exact mode/owner/group |
+| `service` cannot find Nginx | Package not installed, wrong service name, or different init system | Check package installation and host's service manager |
+| `reloaded` fails | Service does not support reload or config is invalid | Validate configuration syntax and service reload support |
+| Re-runs still report `changed` | Inherently mutating task, changing inputs, or config drift | Inspect module/state, source files, repos, and environment vars |
+| `--check` misses runtime failures | Check mode skips actual execution steps | Test on a staging host and verify after a real run |
 
-Đặc biệt khi nhận `FAILED` và `UNREACHABLE` trên nhiều host, không nên mặc định chạy lại trên toàn bộ nhóm rồi bỏ qua lỗi. Cần xác định máy nào đã thay đổi thành công, máy nào chưa thay đổi và máy nào không thể kết nối; sau đó áp dụng lại có kiểm soát theo trạng thái thực tế.
+Especially when seeing `FAILED` and `UNREACHABLE` across multiple hosts, do not blindly re-run against the entire group and ignore failures. Identify which hosts succeeded, which remain unchanged, and which were unreachable; then remediate carefully based on actual state.
 
-## 10. Khi nào chuyển sang playbook và role?
+## 10. When to Move to Playbooks and Roles?
 
-Một lệnh ad hoc phù hợp với một thao tác rõ ràng, nhưng kịch bản “cài gói → tạo thư mục → sao chép cấu hình → kiểm tra → reload chỉ khi nội dung đổi” đã là một quy trình nhiều bước. Đưa logic vào playbook giúp mô tả thứ tự, người review, điều kiện, handlers và biến môi trường.
+An ad hoc command suits a single clear operation, whereas a workflow like "install package → create directory → copy config → validate → reload only if content changed" is already a multi-step process. Putting logic into a playbook defines ordering, enables peer review, and supports conditionals, handlers, and environment variables.
 
-Chẳng hạn, bốn lệnh riêng ở phần thực hành có thể được chuyển thành playbook tối giản:
+For instance, the four separate commands from the hands-on scenario can become a minimal playbook:
 
 ```yaml
 ---
-- name: Cấu hình máy web Ubuntu
+- name: Configure Ubuntu web servers
   hosts: web
   become: true
 
   tasks:
-    - name: Đảm bảo Nginx đã được cài
+    - name: Ensure Nginx is installed
       ansible.builtin.apt:
         name: nginx
         state: present
 
-    - name: Tạo thư mục demo
+    - name: Create demo directory
       ansible.builtin.file:
         path: /srv/ansible-demo
         state: directory
@@ -481,7 +481,7 @@ Chẳng hạn, bốn lệnh riêng ở phần thực hành có thể được ch
         group: root
         mode: "0755"
 
-    - name: Phân phối trang HTML từ control node
+    - name: Deploy HTML page from control node
       ansible.builtin.copy:
         src: files/index.html
         dest: /var/www/html/index.html
@@ -489,31 +489,31 @@ Chẳng hạn, bốn lệnh riêng ở phần thực hành có thể được ch
         group: root
         mode: "0644"
 
-    - name: Đảm bảo dịch vụ Nginx đang chạy và bật khi khởi động
+    - name: Ensure Nginx service is running and enabled at boot
       ansible.builtin.service:
         name: nginx
         state: started
         enabled: true
 ```
 
-Tệp `files/index.html` phải được đặt tại nơi playbook có thể tìm thấy, chẳng hạn thư mục `files/` bên cạnh playbook. Khi dự án có nhiều môi trường, tham số hóa thành `group_vars`/`host_vars` và template Jinja2; gom trách nhiệm cài đặt/config Nginx vào **role**, dùng collection khi cần module hoặc plugin của nhà cung cấp khác, bảo vệ bí mật bằng Vault hoặc secret manager.
+`files/index.html` must be placed where the playbook can find it, such as a `files/` directory next to the playbook. As a project spans multiple environments, parameterize with `group_vars`/`host_vars` and Jinja2 templates; encapsulate Nginx installation/configuration into a **role**, use collections when external modules or plugins are needed, and protect secrets with Vault or a secret manager.
 
-Ad hoc và playbook cùng dùng module của Ansible. Khác biệt cốt lõi là **cách mô tả và lưu giữ quy trình vận hành**: ad hoc thích hợp cho việc ngắn có kiểm soát; playbook là nguồn định nghĩa có thể review, tái sử dụng và tự động chạy trong CI/CD.
+Ad hoc commands and playbooks share the same Ansible modules. The core difference is **how operational procedures are described and preserved**: ad hoc suits short controlled tasks; playbooks are reviewable, reusable sources of truth that run automatically in CI/CD.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1 — Chọn đúng module.** Bạn cần: (a) cài gói Nginx trên Ubuntu; (b) tạo thư mục `/srv/reports`; (c) chép file từ control node lên máy; (d) bật và khởi chạy Nginx. Với mỗi bước hãy nêu module, tham số trạng thái và khi nào cần `-b`.
+**Exercise 1 — Choose the right module.** You need to: (a) install the Nginx package on Ubuntu; (b) create `/srv/reports`; (c) copy a file from the control node to target hosts; (d) enable and start Nginx. For each step, state the module, state parameter, and when `-b` is required.
 
-**Bài 2 — Tránh chọn sai host.** Inventory có nhóm `web` (10 máy) và `database` (3 máy). Bạn chỉ muốn thử cài Nginx trên `web03`. Hãy viết lệnh sử dụng `-i`, pattern `web` và `--limit`; giải thích vì sao không nên dùng `all`.
+**Exercise 2 — Avoid targeting wrong hosts.** An inventory has `web` (10 machines) and `database` (3 machines). You only want to test installing Nginx on `web03`. Write the command using `-i`, the `web` pattern, and `--limit`; explain why `all` should not be used.
 
-**Bài 3 — Phân tích kết quả.** `web01` báo `ok`, `web02` báo `changed`, `web03` báo `UNREACHABLE` khi chạy `ansible.builtin.file`. Ý nghĩa từng trạng thái là gì? Bạn cần xác minh gì trước khi chạy lại?
+**Exercise 3 — Analyze results.** `web01` reports `ok`, `web02` reports `changed`, and `web03` reports `UNREACHABLE` when running `ansible.builtin.file`. What does each status mean? What must you verify before re-running?
 
-**Bài 4 — Kiểm tra trước thay đổi.** Hãy viết lệnh `ansible.builtin.copy` cùng `--check --diff` để xem trước việc chép `files/index.html` lên `web01`; nêu một trường hợp không nên bật `--diff`.
+**Exercise 4 — Preview before changing.** Write an `ansible.builtin.copy` command with `--check --diff` to preview copying `files/index.html` to `web01`; name one scenario where `--diff` should not be enabled.
 
-**Bài 5 — Khi nào dùng playbook.** Bạn cần quản lý file cấu hình Nginx khác theo `dev` và `production`, chỉ reload Nginx khi file thay đổi và lưu bằng chứng triển khai. Giải thích vì sao chuỗi lệnh ad hoc khó bảo trì hơn playbook kết hợp vars/template/handler.
+**Exercise 5 — When to use a playbook.** You need to manage different Nginx config files for `dev` and `production`, reload Nginx only when the file changes, and keep deployment audit trails. Explain why a chain of ad hoc commands is harder to maintain than a playbook combining vars, templates, and handlers.
 
-**Gợi ý đối chiếu:** (1) tương ứng `apt`, `file`, `copy`, `service`; quyền nâng cao thường cần khi cài gói, ghi file hệ thống hoặc quản lý service. (2) dùng `web --limit web03` để chỉ chọn máy trong nhóm. (3) `ok` không báo thay đổi, `changed` có thay đổi, `UNREACHABLE` không kết nối được; cần kiểm tra SSH/inventory và trạng thái thực tế. (4) `--diff` có thể tiết lộ dữ liệu nhạy cảm trong file. (5) playbook cung cấp thứ tự, biến môi trường, khả năng dùng handler và lịch sử thay đổi dễ review hơn.
+**Reference answers:** (1) `apt`, `file`, `copy`, and `service` respectively; elevated privileges are generally required when installing packages, writing system paths, or managing services. (2) Use `web --limit web03` to target only machines within that group. (3) `ok` means no change reported, `changed` means a change occurred, `UNREACHABLE` means connection failed; inspect SSH/inventory and actual host state. (4) `--diff` can expose sensitive data inside files. (5) Playbooks provide explicit ordering, environment variables, handler support, and reviewable change history.
 
-## Tổng kết
+## Summary
 
-Lệnh ad hoc giúp Ansible thực hiện nhanh một thao tác quản lý cấu hình trên một hoặc nhiều máy được chọn từ inventory. Với **gói phần mềm**, ưu tiên module quản lý gói theo trạng thái; với **tệp**, dùng `file` cho thuộc tính đường dẫn và `copy`/`template` cho nội dung; với **dịch vụ**, dùng `service` hoặc `systemd_service` theo hệ thống đích. Cần kiểm tra host, quyền nâng cao, mô phỏng thay đổi khi được hỗ trợ và xác minh trạng thái thực tế sau khi chạy. Khi công việc phát triển thành quy trình nhiều bước, hãy chuyển những thao tác đã thử nghiệm sang playbook và role để vận hành nhất quán, kiểm soát được thay đổi và dễ tái sử dụng trong DevOps.
+Ad hoc commands allow Ansible to quickly perform a single configuration management task across one or more hosts selected from an inventory. For **software packages**, prefer desired-state package modules; for **files**, use `file` for path attributes and `copy`/`template` for contents; for **services**, use `service` or `systemd_service` depending on the target system. Always verify target hosts, privilege escalation, preview changes where supported, and confirm actual state after execution. When a task evolves into a multi-step workflow, promote the tested operations into playbooks and roles for consistent operations, change control, and reusability in DevOps.

@@ -1,13 +1,13 @@
-# Điều chỉnh số connection, session, producer và consumer
+# Tuning Connections, Sessions, Producers, and Consumers
 
-> **Chương:** Hiệu năng  
-> **Phạm vi:** Tối ưu vòng đời và số lượng đối tượng JMS trên **ActiveMQ Classic** (OpenWire) và **ActiveMQ Artemis** (CORE), với Java 17+, Jakarta Messaging và Spring Boot 3.x. Mục tiêu là đạt throughput/latency cần thiết nhưng không làm tăng connection churn, cạnh tranh session, consumer prefetch hoặc áp lực broker quá mức. Các con số bên dưới là **điểm bắt đầu thử nghiệm**, không phải cấu hình tối ưu chung.
+> **Chapter:** Performance  
+> **Scope:** Optimizing the lifecycle and count of JMS objects on **ActiveMQ Classic** (OpenWire) and **ActiveMQ Artemis** (CORE), with Java 17+, Jakarta Messaging, and Spring Boot 3.x. The goal is to achieve required throughput/latency without causing connection churn, session contention, excessive consumer prefetch, or broker overload. The numbers below are **experimental starting points**, not universal optimal configurations.
 
-## 1. Vì sao “tăng consumer” có thể làm hệ thống chậm hơn?
+## 1. Why "Adding More Consumers" Can Slow the System Down
 
-Giả sử dịch vụ xử lý đơn hàng có 3 replicas, broker Artemis, một queue `orders.work` và downstream database chỉ cho phép **16 truy vấn đồng thời**. Mỗi pod cấu hình 16 listeners, tổng cộng tới **48 consumers**. Khi backlog tăng, mọi consumer cùng lấy message nhưng phần lớn chờ DB connection. Hệ quả: latency cao, nhiều message đang *delivering*, bộ nhớ client bị chiếm bởi prefetch và consumer bị timeout/retry.
+Suppose an order-processing service has 3 replicas, an Artemis broker, a queue `orders.work`, and a downstream database allowing only **16 concurrent queries**. Each pod is configured with 16 listeners, totaling **48 consumers**. When backlog grows, every consumer pulls messages, yet most end up waiting for a DB connection. Result: high latency, many messages in *delivering* state, client memory occupied by prefetch, and consumer timeouts/retries.
 
-Vấn đề ở đây không phải broker không đủ mạnh; **số consumer vượt khả năng xử lý thực tế của downstream**.
+The issue here is not an underpowered broker; **consumer count exceeds downstream processing capacity**.
 
 ```mermaid
 flowchart LR
@@ -26,29 +26,29 @@ flowchart LR
     CoN --> D
 ```
 
-Đúng thứ tự tuning là:
+The proper tuning order is:
 
-1. **Giữ lại các JMS resources thay vì tạo/xóa liên tục.**
-2. **Tuân thủ một-thread-mỗi-session** khi dùng JMS API trực tiếp.
-3. **Tăng concurrency có kiểm soát**, dựa trên tốc độ xử lý thực của DB/API/CPU.
-4. **Điều chỉnh prefetch/window** theo thời gian xử lý và phân phối công bằng.
-5. **Đo end-to-end throughput, latency, queue age, broker CPU/disk và số message đang giao**, rồi mới tăng tiếp.
+1. **Reuse JMS resources instead of creating/destroying them repeatedly.**
+2. **Enforce one-thread-per-session** when using the JMS API directly.
+3. **Scale concurrency in a controlled manner**, based on actual DB/API/CPU throughput.
+4. **Tune prefetch/window** according to processing time and fair distribution.
+5. **Measure end-to-end throughput, latency, queue age, broker CPU/disk, and delivering counts** before scaling further.
 
-Tăng từ 4 lên 32 consumers mà không đo `p95` hoặc `DeliveringCount` có thể chỉ chuyển backlog từ **broker queue** sang **client buffers/in-flight**.
+Scaling from 4 to 32 consumers without measuring `p95` or `DeliveringCount` may simply shift backlog from the **broker queue** into **client buffers/in-flight**.
 
-## 2. Phân biệt bốn loại resource và ràng buộc threading
+## 2. Distinguishing the Four Resource Types and Threading Constraints
 
-| Resource | Tạo bởi | Có thể tái sử dụng thế nào? | Tác động khi tăng |
+| Resource | Created By | How It Can Be Reused | Impact of Scaling Up |
 | --- | --- | --- | --- |
-| `Connection` | `ConnectionFactory.createConnection()` | Có thể chứa nhiều sessions; giữ lâu hoặc pool connection | Socket, TLS/authentication, heartbeat, broker connection state |
-| `Session` | `Connection.createSession(...)` | Tái dùng **tuần tự trong một thread**; mỗi worker thường có session riêng | Transaction/ack context và broker/session resources |
-| `MessageProducer` | `Session.createProducer(...)` | Tái dùng cùng session; có thể gửi nhiều messages | Đỡ chi phí tạo producer; phụ thuộc session/thread |
-| `MessageConsumer` | `Session.createConsumer(...)` | Consumer sống lâu, gắn vào session/queue/subscription | Prefetch/credit buffer, broker dispatch, in-flight messages |
+| `Connection` | `ConnectionFactory.createConnection()` | Can host multiple sessions; long-lived or pooled | Sockets, TLS/authentication, heartbeats, broker connection state |
+| `Session` | `Connection.createSession(...)` | Reused **sequentially within one thread**; each worker usually has its own | Transaction/ack context and broker/session resources |
+| `MessageProducer` | `Session.createProducer(...)` | Reused on the same session; can send many messages | Avoids producer creation overhead; bound to session/thread |
+| `MessageConsumer` | `Session.createConsumer(...)` | Long-lived consumer bound to session/queue/subscription | Prefetch/credit buffers, broker dispatch, in-flight messages |
 
-**JMS Session là bối cảnh đơn luồng.** Không share một `Session` hoặc `JMSContext` dùng chung giữa nhiều worker threads, kể cả khi mọi thread chỉ gửi. Theo Jakarta Messaging, muốn các listener xử lý đồng thời thì tạo **nhiều sessions**, mỗi session tự tuần tự hóa listener callbacks. `close()` là ngoại lệ được quy định trong mô hình threading khi cần đóng từ thread khác.
+**A JMS Session is a single-threaded context.** Never share a single `Session` or `JMSContext` across multiple worker threads, even if every thread only sends. Per Jakarta Messaging, to process listener callbacks concurrently, create **multiple sessions**; each session serializes its own listener callbacks. `close()` is the specified threading exception when closing from another thread is needed.
 
 ```java
-// SAI: nhiều tasks cùng dùng một Session và MessageProducer.
+// WRONG: multiple tasks sharing one Session and MessageProducer.
 Session sharedSession = connection.createSession(false,
         Session.AUTO_ACKNOWLEDGE);
 MessageProducer sharedProducer =
@@ -57,87 +57,87 @@ MessageProducer sharedProducer =
 ExecutorService executor = Executors.newFixedThreadPool(8);
 for (int i = 0; i < 8; i++) {
     executor.submit(() -> {
-        // Sai: provider không bảo đảm Session concurrent use.
+        // Wrong: providers do not guarantee concurrent Session use.
         sharedProducer.send(sharedSession.createTextMessage("hello"));
     });
 }
 ```
 
-Đây là **anti-pattern minh họa, không chạy**. Cả `createTextMessage` lẫn `send` liên quan tới cùng session; khóa `synchronized` quanh toàn bộ đoạn gửi có thể ngăn race nhưng cũng **tuần tự hóa toàn bộ throughput**, không đạt mục tiêu concurrency.
+This is an **illustrative anti-pattern; do not run it**. Both `createTextMessage` and `send` touch the same session; wrapping the whole send section in `synchronized` avoids races but also **serializes all throughput**, defeating concurrency.
 
-**Mẫu đúng:** nhiều worker threads có **Session + Producer hoặc Consumer riêng**, có thể **chung một JMS Connection** nếu provider cho phép nhiều sessions/đã benchmark. Nếu dùng connection pool, trả resource về pool sau khi hoàn tất và không giữ session trong singleton do nhiều threads truy cập.
+**Correct pattern:** multiple worker threads each with their **own Session + Producer or Consumer**, potentially **sharing one JMS Connection** if the provider permits multiple sessions and has been benchmarked. When using a connection pool, return resources to the pool after use and never store a session in a singleton accessed by multiple threads.
 
 ### Connection ≠ Session ≠ Consumer
 
-Ví dụ **một** physical connection, **8** sessions, **8** consumers là hoàn toàn có thể. Một `Connection` không bắt buộc gắn đúng một socket riêng cho **mỗi** session. Ngược lại, một consumer có thể có nhiều messages **in-flight** do prefetch, không phải đã xử lý xong.
+For example, **one** physical connection with **8** sessions and **8** consumers is completely valid. A `Connection` does not necessarily map 1:1 to a dedicated socket per session. Conversely, one consumer can hold many **in-flight** messages due to prefetch without having finished processing them.
 
-**Không dùng “số pod × consumer concurrency” như công thức số TCP connections.** Cần kiểm tra wrapper `CachingConnectionFactory`, pool, listener container, provider implementation và đo **active connections thực tế trên broker**.
+**Do not treat "pods × consumer concurrency" as a formula for TCP connection count.** Inspect `CachingConnectionFactory` wrappers, pools, listener containers, and provider behavior, and measure **actual active connections on the broker**.
 
-## 3. Lập ngân sách concurrency từ tải và thời gian xử lý
+## 3. Budgeting Concurrency from Load and Processing Time
 
-Tại mức ổn định, có thể ước lượng số workers cần thiết bằng quan hệ công suất:
+In steady state, required workers can be estimated using the capacity relation:
 
 \[
 N_{\mathrm{concurrent}}\ \gtrsim\ \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- `λ`: throughput mục tiêu (messages/s).
-- `W`: thời gian xử lý trung bình **một message tại consumer** (giây), gồm DB/API và transaction.
-- `N`: concurrency tối thiểu để duy trì throughput nếu workload có thể song song hóa.
+- `λ`: target throughput (messages/s).
+- `W`: average processing time **per message at the consumer** (seconds), including DB/API and transaction.
+- `N`: minimum concurrency needed to sustain throughput if the workload is parallelizable.
 
-**Ví dụ:** mục tiêu 600 msg/s, mỗi message xử lý trung bình 20 ms, vậy `600 × 0,020 = 12` workers đang bận. Thử **12–16** consumers rồi đo, **không** mặc định 64 sẽ nhanh hơn. Nếu database pool chỉ có 10 connections và mỗi message cần 1 DB connection suốt quá trình xử lý, **10** có thể là giới hạn hữu hiệu trước khi thiết kế lại batching/DB pool.
+**Example:** target 600 msg/s with average 20 ms processing time per message gives `600 × 0.020 = 12` busy workers. Test **12–16** consumers and measure; **do not** assume 64 will automatically be faster. If the database pool has only 10 connections and each message holds 1 DB connection throughout processing, **10** may be the effective ceiling before redesigning batching or the DB pool.
 
-Đây là **ước lượng**, không phải công thức bảo đảm. Nếu service time có đuôi dài, CPU saturation, lock contention, ordering constraint, message lớn hoặc broker paging, cần đo `p95/p99` thay vì chỉ dùng trung bình.
+This is an **estimate**, not a guaranteed formula. If service times are heavy-tailed, or under CPU saturation, lock contention, ordering constraints, large messages, or broker paging, measure `p95/p99` rather than relying on averages alone.
 
-### Bảng ngân sách trước khi scale
+### Pre-Scaling Budget Table
 
-| Biến | Giá trị minh họa | Cần xác minh |
+| Variable | Illustrative Value | What to Verify |
 | --- | ---: | --- |
-| `replicas` | 3 | Có auto-scaling nhanh không? |
-| `minConsumersPerPod` | 2 | Chi phí idle và độ trễ khi burst |
-| `maxConsumersPerPod` | 6 | Tổng đỉnh lên **18** queue consumers |
-| DB pool mỗi pod | 6 | Tổng DB connections được server cho phép |
-| HTTP downstream concurrency toàn hệ thống | 16 | Có rate limit chung hay không? |
-| Physical JMS connections dự kiến | 1–3/pod | Cache/pool có tạo connection thêm khi scale? |
-| Prefetch/window | Đặt theo tốc độ xử lý | Bao nhiêu messages/bytes nằm tại client? |
+| `replicas` | 3 | Is auto-scaling fast enough? |
+| `minConsumersPerPod` | 2 | Idle cost and burst latency |
+| `maxConsumersPerPod` | 6 | Fleet peak up to **18** queue consumers |
+| DB pool per pod | 6 | Total DB connections permitted by the server |
+| System-wide downstream HTTP concurrency | 16 | Is there a shared rate limit? |
+| Expected physical JMS connections | 1–3/pod | Does cache/pool open extra connections when scaling? |
+| Prefetch/window | Set by processing speed | How many messages/bytes sit on the client? |
 
-**Trần hữu dụng** thường là min của: downstream capacity, CPU hiệu dụng, DB pool, broker dispatch, giới hạn queue max-consumers và budget kết nối. Khi nâng số workers mà ack rate **không tăng** nhưng `DeliveringCount`, GC, DB waits tăng, đã vượt “điểm gối” của đường cong throughput.
+**The effective ceiling** is usually the minimum of: downstream capacity, effective CPU, DB pool, broker dispatch, queue `max-consumers` limit, and connection budget. When increasing workers stops raising ACK rate while `DeliveringCount`, GC, and DB waits climb, you have passed the "knee" of the throughput curve.
 
-## 4. Connection: ưu tiên tái sử dụng hơn tạo kết nối cho từng message
+## 4. Connections: Prefer Reuse Over Per-Message Creation
 
-### 4.1. Vì sao connection churn đắt?
+### 4.1. Why Connection Churn Is Expensive
 
-`ConnectionFactory.createConnection` có thể cần socket connect, SSL/TLS handshake, login, phiên giao tiếp provider, failover/reconnect và broker-side resource allocation. Tạo một connection cho từng message làm tăng:
+`ConnectionFactory.createConnection` may involve socket connect, SSL/TLS handshake, login, provider session negotiation, failover/reconnect, and broker-side resource allocation. Creating a connection per message increases:
 
-- Number of open/closing sockets, TIME_WAIT, file descriptors.
-- Authentication/TLS CPU và traffic điều khiển.
-- Broker connection events, management objects, cleanup.
-- Độ trễ gửi mà không giúp parallelize công việc DB phía consumer.
+- Open/closing sockets, `TIME_WAIT` entries, and file descriptors.
+- Authentication/TLS CPU and control traffic.
+- Broker connection events, management objects, and cleanup.
+- Send latency without parallelizing consumer-side DB work.
 
-**Đừng benchmark message throughput bằng vòng lặp mở/đóng connection** nếu production dùng connection sống lâu; kết quả đó đo handshake chứ không đo JMS send.
+**Do not benchmark message throughput in an open/close connection loop** if production uses long-lived connections; that measures handshakes rather than JMS sends.
 
-### 4.2. Một connection dùng nhiều sessions: khi nào phù hợp?
+### 4.2. One Connection with Multiple Sessions: When Is It Suitable?
 
-Trong nhiều client JMS, **một connection sống lâu** là baseline hiệu quả cho một producer service. Tạo một session cho từng worker thread có thể đạt concurrency mà không cần N socket.
+In many JMS clients, **one long-lived connection** is an effective baseline for a producer service. Creating one session per worker thread achieves concurrency without opening N sockets.
 
-Nhưng một connection cũng là **shared failure/transport bottleneck**: khi đường socket tắc nghẽn, nhiều sessions chịu ảnh hưởng. Khi throughput/tốc độ serialize đã chạm trần trên một connection, thử **2–4 connections** theo pool, đo rõ trước khi tăng tiếp. Không mặc định một connection = một CPU core hoặc một consumer.
+However, a single connection is also a **shared failure/transport bottleneck**: if the socket saturates, all sessions suffer. When throughput or serialization hits a ceiling on one connection, test **2–4 connections** in a pool and measure before increasing further. Do not assume one connection equals one CPU core or one consumer.
 
-### 4.3. Connection pool khác Spring caching
+### 4.3. Connection Pools vs. Spring Caching
 
-| Cơ chế | Bản chất | Dùng khi |
+| Mechanism | Nature | When to Use |
 | --- | --- | --- |
-| **Long-lived Connection + Sessions riêng** | Bạn tự quản vòng đời resources | Java JMS thuần, cần kiểm soát chính xác |
-| `CachingConnectionFactory` | Spring cache connection/session/producers (tùy options) để giảm tạo lại | Spring `JmsTemplate` với lượng gửi tương đối ổn định |
-| `JmsPoolConnectionFactory` (`pooled-jms`) | Pool physical connections, sessions và producers với giới hạn cấp phát | Nhiều producer threads, burst, cần cap rõ ràng |
-| `DefaultMessageListenerContainer` | Listener sống lâu, mỗi invoker dùng session/consumer riêng, có caching theo lifecycle | Consumer service dùng `@JmsListener` |
+| **Long-lived Connection + Dedicated Sessions** | You manage resource lifecycles manually | Plain Java JMS needing exact control |
+| `CachingConnectionFactory` | Spring caches connection/session/producers (per options) to cut recreation | Spring `JmsTemplate` with relatively steady send traffic |
+| `JmsPoolConnectionFactory` (`pooled-jms`) | Pools physical connections, sessions, and producers with explicit caps | Many producer threads, bursts, needing strict limits |
+| `DefaultMessageListenerContainer` | Long-lived listeners, each invoker using its own session/consumer with lifecycle caching | Consumer services using `@JmsListener` |
 
-**Không bật đồng thời nhiều lớp cache/pool tùy tiện.** `CachingConnectionFactory` với `cacheConsumers=true` có thể giữ prefetched messages ở một consumer không còn được sử dụng, nhất là khi dùng `receive` ngắn hạn; hầu hết hệ thống nên **không cache consumer theo kiểu pool tự do**. `DefaultMessageListenerContainer` với `CACHE_CONSUMER` khác: consumer được **gắn với listener invoker lâu dài**, không phải trả về một pool bất kỳ sau mỗi lời gọi receive.
+**Do not stack multiple caching/pooling layers arbitrarily.** `CachingConnectionFactory` with `cacheConsumers=true` can hold prefetched messages on an idle consumer, especially with short-lived `receive` calls; most systems should **not pool consumers arbitrarily**. `DefaultMessageListenerContainer` with `CACHE_CONSUMER` differs: the consumer is **bound to a long-lived listener invoker**, not returned to an arbitrary pool after each receive call.
 
-### 4.4. Spring Boot 3.x — chỉ bật pooling khi có nhu cầu
+### 4.4. Spring Boot 3.x — Enable Pooling Only When Needed
 
-Baseline Artemis native CORE (không bật `pooled-jms`):
+Artemis native CORE baseline (without `pooled-jms`):
 
 ```yaml
 spring:
@@ -154,9 +154,9 @@ spring:
       consumers: false
 ```
 
-`session-cache-size=5` là **cache session resources** của Spring, **không** có nghĩa broker sẽ thấy 5 connections hay 5 consumers. Đo resource thực tế khi nhiều threads yêu cầu sessions.
+`session-cache-size=5` configures Spring's **session resource cache**, **not** 5 broker connections or 5 consumers. Measure actual resources when multiple threads request sessions.
 
-Nếu tải producer đồng thời cao và muốn cap physical connections, cấu hình **thay thế** sau chỉ khi đã thêm dependency `org.messaginghub:pooled-jms` (để BOM quản lý version khi có):
+Under high concurrent producer load where physical connections must be capped, use the **alternative** configuration below only after adding `org.messaginghub:pooled-jms` (let the BOM manage the version where available):
 
 ```xml
 <dependency>
@@ -183,49 +183,49 @@ spring:
       enabled: false
 ```
 
-`max-connections` là trần physical connections **của pool instance**, **không** phải quota toàn bộ application fleet và không phải số consumers. Với 4 pods có pool cap 3, riêng nhóm pool này có thể mở tới 12 connections, còn listener/admin khác có thể dùng connections riêng.
+`max-connections` caps physical connections **per pool instance**, **not** across the entire application fleet and not consumer count. With 4 pods capped at 3, this pool group alone can open up to 12 connections, while listeners/admin tools may open additional ones.
 
-**Đừng coi pool size 3 là throughput tối đa 3 message đồng thời.** Mỗi connection có thể phục vụ nhiều sessions, còn số sessions bị giới hạn bởi `max-sessions-per-connection`, provider semantics và cách pool cấp phát. Kiểm tra behavior `block-if-full-timeout` thực tế của library/version khi pool cạn.
+**Do not interpret pool size 3 as a maximum throughput of 3 concurrent messages.** Each connection can serve multiple sessions, bounded by `max-sessions-per-connection`, provider semantics, and pool allocation behavior. Verify actual `block-if-full-timeout` behavior in your library version when the pool is exhausted.
 
-Nếu dùng Classic OpenWire, thay starter và `spring.artemis.*` bằng `spring.activemq.*`; Spring Boot hỗ trợ namespace `spring.activemq.pool.*` với cùng ý tưởng. **Không kéo cả Classic và Artemis starters** vào một build chỉ để thử performance.
+For Classic OpenWire, replace the starter and `spring.artemis.*` with `spring.activemq.*`; Spring Boot supports `spring.activemq.pool.*` with the same concept. **Do not pull both Classic and Artemis starters** into one build just to test performance.
 
-## 5. Session: đơn vị concurrency thực tế của JMS
+## 5. Session: The Actual Unit of JMS Concurrency
 
-### 5.1. Một session có thể chứa nhiều producers/consumers nhưng vẫn tuần tự
+### 5.1. A Session Can Host Multiple Producers/Consumers Yet Remains Serialized
 
-`Session` là phạm vi:
+A `Session` scopes:
 
-- Factory tạo `Message`, `Producer`, `Consumer`.
-- Chuỗi xử lý tuần tự trên session và giao dịch local JMS.
-- Nhận và ACK/commit theo session.
-- Callback `MessageListener` được tuần tự hóa theo session.
+- Factory for creating `Message`, `Producer`, and `Consumer`.
+- Sequential processing chain on the session and local JMS transactions.
+- Receive and ACK/commit per session.
+- `MessageListener` callbacks serialized per session.
 
-Nếu một session có **3 consumers** nhận qua callbacks, chúng không tự tạo 3 threads xử lý song song. Tăng số consumers nhưng để tất cả trên cùng session có thể **không tăng throughput handler**; muốn parallel delivery tạo nhiều sessions.
+If one session has **3 consumers** receiving via callbacks, they do not automatically spawn 3 parallel processing threads. Adding consumers on the same session may **not increase handler throughput**; to achieve parallel delivery, create multiple sessions.
 
-### 5.2. Transaction batch size cũng tác động throughput
+### 5.2. Transaction Batch Size Also Affects Throughput
 
-Ví dụ mỗi worker session gửi 1.000 persistent messages:
+Suppose each worker session sends 1,000 persistent messages:
 
-- Commit **mỗi 1 message** có thể chịu nhiều network/storage round trips.
-- Commit **mỗi 50 messages** có thể tăng throughput do giảm overhead.
-- Commit **mỗi 1.000** tăng số message cùng một transaction, lượng state cần recover và rủi ro redelivery cả batch khi lỗi.
+- Committing **every 1 message** incurs many network/storage round trips.
+- Committing **every 50 messages** can boost throughput by amortizing overhead.
+- Committing **every 1,000 messages** increases the number of messages per transaction, recovery state, and batch-wide redelivery risk on error.
 
-Mục tiêu là tìm batch size đủ lớn để tránh overhead nhưng đủ nhỏ để hạn chế latency, lock duration và duplicate surface. Đo `commit latency p95` và số rollback/replay, không chọn theo một bảng mặc định.
+The goal is a batch size large enough to amortize overhead yet small enough to bound latency, lock duration, and duplicate surface. Measure `commit latency p95` and rollback/replay counts rather than picking from a generic table.
 
-**Ranh giới mất mát:** tăng throughput bằng cách tắt durability, bỏ ACK hoặc dùng async send **thay đổi bảo đảm giao hàng**; không được coi các thử nghiệm đó cùng nhóm benchmark với persistent + transacted configuration.
+**Loss boundary:** increasing throughput by disabling durability, skipping ACKs, or using async sends **changes delivery guarantees**; never group those tests alongside a persistent + transacted benchmark.
 
-## 6. Producer: tái dùng theo session, không tạo cho mỗi send
+## 6. Producer: Reuse per Session, Do Not Create per Send
 
-Trong Java JMS trực tiếp, một `MessageProducer` có thể được tạo một lần trên session và gửi nhiều message. Có hai lựa chọn:
+In plain Java JMS, a `MessageProducer` can be created once on a session and send many messages. Two choices:
 
-- **Producer gắn destination:** `session.createProducer(queue)` rồi `producer.send(message)` — rõ destination, tốt cho luồng cố định.
-- **Anonymous producer:** `session.createProducer(null)` rồi `producer.send(queue, message)` — tái dùng cho nhiều destinations nếu producer/session phù hợp.
+- **Destination-bound producer:** `session.createProducer(queue)` then `producer.send(message)` — explicit destination, good for fixed flows.
+- **Anonymous producer:** `session.createProducer(null)` then `producer.send(queue, message)` — reusable across destinations when appropriate for the producer/session.
 
-Producer **kế thừa ràng buộc threading của session**. Không phải vì object producer có thể tồn tại lâu mà đưa nó vào singleton shared giữa 20 threads trên cùng session.
+A producer **inherits the session's threading constraints**. Just because a producer object can be long-lived does not mean it can be placed in a singleton shared by 20 threads on the same session.
 
-### 6.1. Ví dụ Java 17 Artemis: 1 connection, 4 sessions, 4 producers
+### 6.1. Java 17 Artemis Example: 1 Connection, 4 Sessions, 4 Producers
 
-**Điều kiện:** Broker Artemis CORE test có queue anycast `perf.orders`. Maven:
+**Prerequisites:** Test Artemis CORE broker with anycast queue `perf.orders`. Maven:
 
 ```xml
 <dependency>
@@ -235,7 +235,7 @@ Producer **kế thừa ràng buộc threading của session**. Không phải vì
 </dependency>
 ```
 
-> Từ Artemis **2.50.0**, Maven groupId chính thức là `org.apache.artemis`; mã dùng bản **2.57.0** làm ví dụ. Chọn phiên bản tương thích với broker và BOM dự án; không phối hợp nhiều dòng client khác phiên bản trên cùng classpath.
+> Starting with Artemis **2.50.0**, the official Maven groupId is `org.apache.artemis`; the code uses **2.57.0** as an example. Choose a version compatible with your broker and project BOM; never mix different client versions on the same classpath.
 
 File `ProducerConcurrencyProbe.java` (Java 17):
 
@@ -270,7 +270,7 @@ public final class ProducerConcurrencyProbe {
 
         try (Connection connection = factory.createConnection(
                 required("ARTEMIS_USER"), required("ARTEMIS_PASSWORD"))) {
-            // Producer-only: không cần connection.start().
+            // Producer-only: connection.start() is not required.
             long begin = System.nanoTime();
 
             List<Future<Integer>> futures = new ArrayList<>();
@@ -282,7 +282,7 @@ public final class ProducerConcurrencyProbe {
 
             int sent = 0;
             for (Future<Integer> future : futures) {
-                sent += future.get(); // Ném lỗi khi một worker thất bại.
+                sent += future.get(); // Propagates error if a worker fails.
             }
 
             double seconds =
@@ -298,7 +298,7 @@ public final class ProducerConcurrencyProbe {
 
     private static int publishWorker(Connection connection, int id)
             throws JMSException {
-        // Session + producer thuộc duy nhất worker thread hiện tại.
+        // Session + producer belong exclusively to the current worker thread.
         try (Session session = connection.createSession(
                      true, Session.SESSION_TRANSACTED);
              MessageProducer producer = session.createProducer(
@@ -345,99 +345,99 @@ public final class ProducerConcurrencyProbe {
 }
 ```
 
-**Chính xác về cấu trúc:**
+**Structural correctness:**
 
-1. `ExecutorService` có **4 threads**, mỗi thread tạo **một Session** và **một Producer** riêng.
-2. Tất cả sessions cùng dùng một `Connection`; phần nào thực sự chạy song song phụ thuộc client transport, broker, journal và CPU.
-3. `Session.SESSION_TRANSACTED` + `session.commit()` làm message persistent được gửi theo từng batch 50.
-4. `Future.get()` buộc caller quan sát exception; nếu một worker lỗi thì tổng số message **không được báo thành công**. Khi commit outcome không chắc chắn sau mất connection, phải đối chiếu eventId thay vì mặc định toàn bộ batch rollback.
-5. Đây là **producer throughput probe**, không chứng minh consumer drain tốc độ tương đương. Khi chạy không có consumer, backlog sẽ tích ở broker; giới hạn số message/backup và dọn theo runbook lab.
+1. `ExecutorService` has **4 threads**, each creating **one Session** and **one Producer**.
+2. All sessions share one `Connection`; actual parallelism depends on client transport, broker, journal, and CPU.
+3. `Session.SESSION_TRANSACTED` + `session.commit()` sends persistent messages in batches of 50.
+4. `Future.get()` forces the caller to observe exceptions; if one worker fails, total message count **must not be reported as successful**. When commit outcome is uncertain after connection loss, reconcile by `eventId` instead of assuming the whole batch rolled back.
+5. This is a **producer throughput probe**; it does not prove consumers can drain at the same rate. Running without a consumer builds backlog on the broker; bound message/backup counts and clean up per lab runbook.
 
-**Lưu ý Maven:** groupId `org.apache.activemq` của Artemis trước 2.50.0 đã được chuyển sang `org.apache.artemis`. Dùng tọa độ chính thức và kiểm tra BOM/phiên bản client–broker tương thích, không ghép nhiều client versions chỉ vì tên thư viện tương tự.
+**Maven note:** Artemis's pre-2.50.0 groupId `org.apache.activemq` moved to `org.apache.artemis`. Use official coordinates and verify BOM/client–broker compatibility rather than mixing client versions just because artifact names look similar.
 
-### 6.2. Thử các cấu hình đúng một biến mỗi lần
+### 6.2. Testing One Variable at a Time
 
-| Thử nghiệm | Giữ nguyên | Thay đổi |
+| Test | Held Constant | Varied |
 | --- | --- | --- |
-| A | Một connection, payload/commit mode | `WORKERS` 1, 2, 4, 8 |
-| B | `WORKERS=4`, payload | Connections 1, 2, 4 bằng pool/partition workers |
+| A | Single connection, payload/commit mode | `WORKERS` 1, 2, 4, 8 |
+| B | `WORKERS=4`, payload | Connections 1, 2, 4 via pool/partitioned workers |
 | C | `WORKERS=4`, 1 connection | `COMMIT_EVERY` 1, 10, 50, 100 |
 | D | `WORKERS=4`, batch 50 | Payload 1 KiB, 32 KiB, 256 KiB |
-| E | Broker/client không đổi | Consumer chạy đồng thời và queue depth ổn định |
+| E | Same broker/client | Concurrent consumer running and steady queue depth |
 
-Ghi **broker CPU/disk IOPS, journal fsync, producer latency, queue growth, GC** cho từng case. Nếu tăng worker mà throughput không tăng, vấn đề có thể là broker journal hoặc flow control; mở thêm 100 connections không giải quyết được.
+Record **broker CPU/disk IOPS, journal fsync, producer latency, queue growth, and GC** for each case. If adding workers stops increasing throughput, the bottleneck may be the broker journal or flow control; opening 100 more connections will not fix it.
 
-## 7. Consumer: tăng song song nhưng kiểm soát prefetch/window và thứ tự
+## 7. Consumer: Scale Parallelism While Controlling Prefetch/Window and Ordering
 
-### 7.1. Queue khác Topic
+### 7.1. Queues vs. Topics
 
-- Với **queue**, nhiều consumers là **competing consumers**, mỗi message thông thường đến một consumer. Tăng consumer giúp song song hóa khi công việc độc lập.
-- Với **topic**, thêm một non-shared subscription thường tạo **bản sao message cho subscription khác**, không phải chia chung một luồng. Không dùng công thức `concurrency=8` của queue cho topic nếu không có thiết kế **shared subscription** và provider support.
-- Nếu cần ordering theo key/aggregate, tăng consumer có thể phá thứ tự tổng thể. Xem `JMSXGroupID` và affinity theo group nếu broker hỗ trợ, nhưng vẫn cần đo hot key.
+- On a **queue**, multiple consumers are **competing consumers**, each message normally going to one consumer. Adding consumers parallelizes independent work.
+- On a **topic**, adding another non-shared subscription usually creates a **duplicate stream of messages for another subscriber**, not shared work distribution. Never apply a queue's `concurrency=8` setting to a topic without a **shared subscription** design and provider support.
+- If ordering per key/aggregate is needed, adding consumers can break global ordering. Consider `JMSXGroupID` and group affinity if supported by the broker, while still measuring hot keys.
 
-### 7.2. ActiveMQ Classic: prefetch tính bằng số **message**
+### 7.2. ActiveMQ Classic: Prefetch Measured in **Messages**
 
-Classic OpenWire client thường dùng queue prefetch mặc định **1000 messages**. Một consumer chậm có thể nhận trước rất nhiều messages, khiến consumer nhanh mới khởi động **không có việc** dù queue có backlog đã dispatch.
+The Classic OpenWire client defaults to a queue prefetch of **1000 messages**. A slow consumer can pre-receive many messages, leaving a newly started fast consumer **with no work** even though backlog has been dispatched.
 
-Ví dụ cấu hình client Classic dành cho công việc xử lý chậm, dùng query parameter riêng của **OpenWire**:
+Example Classic client configuration for slow handlers using the **OpenWire**-specific query parameter:
 
 ```text
 tcp://localhost:61616?jms.prefetchPolicy.queuePrefetch=10
 ```
 
-Đặt bằng Java Classic client cũng có thể:
+Setting via Java Classic client is also supported:
 
 ```java
-// ActiveMQ Classic client, phiên bản tương thích với JMS API của app.
+// ActiveMQ Classic client, version compatible with the app's JMS API.
 ActiveMQConnectionFactory factory =
         new ActiveMQConnectionFactory("tcp://localhost:61616");
 factory.getPrefetchPolicy().setQueuePrefetch(10);
 ```
 
-Ở đây `ActiveMQConnectionFactory` là `org.apache.activemq.ActiveMQConnectionFactory`, không phải factory Artemis.
+Here `ActiveMQConnectionFactory` is `org.apache.activemq.ActiveMQConnectionFactory`, not the Artemis factory.
 
-| `queuePrefetch` | Phù hợp | Rủi ro |
+| `queuePrefetch` | Best For | Risks |
 | --- | --- | --- |
-| `1` | Handler chậm, cần phân phối công bằng giữa consumers | Nhiều lần round-trip, throughput có thể giảm |
-| `10–50` | Handler trung bình, cần cân bằng throughput/fairness | Cần benchmark theo payload và latency |
-| `1000` | Handler rất nhanh/batch, chấp nhận nhiều buffer | Consumer chậm có thể giữ hàng trăm/1.000 messages |
-| `0` | Pull/poll từng message trong Classic | Có thể giảm hiệu quả push/độ trễ khi throughput cao |
+| `1` | Slow handlers needing fair distribution across consumers | More round trips, throughput may drop |
+| `10–50` | Medium handlers balancing throughput/fairness | Must benchmark against payload and latency |
+| `1000` | Very fast/batched handlers where large buffers are acceptable | Slow consumer can hoard hundreds/1,000 messages |
+| `0` | Pull/poll one message at a time in Classic | May hurt push efficiency/latency at high throughput |
 
-**Không mặc định 1000 luôn sai**: với tiny messages và consumer xử lý rất nhanh, prefetch lớn giảm overhead. Nhưng trong hệ thống xử lý DB mất 200 ms/message, nó có thể khiến hàng chục nghìn message nằm rải rác trong client buffers của nhiều consumers.
+**Do not assume 1000 is always wrong**: for tiny messages and ultra-fast consumers, large prefetch lowers overhead. But in a system taking 200 ms/message on DB calls, it can scatter tens of thousands of messages across client buffers.
 
-### 7.3. Artemis CORE: consumer window tính bằng **byte**
+### 7.3. Artemis CORE: Consumer Window Measured in **Bytes**
 
-Artemis client dùng `consumerWindowSize`, không phải `queuePrefetch`. Tài liệu Core nêu mặc định **1 MiB buffer cho mỗi consumer** trừ khi override.
+The Artemis client uses `consumerWindowSize`, not `queuePrefetch`. Core documentation specifies a default **1 MiB buffer per consumer** unless overridden.
 
-Ví dụ URI Artemis:
+Artemis URI example:
 
 ```text
 tcp://localhost:61616?consumerWindowSize=65536
 ```
 
-Giá trị `65536` là **64 KiB**. Với message 8 KiB, về mặt kích thước tương đương khoảng tám message trong window nhưng **không có bảo đảm đúng tám** vì framing, credits và định dạng nội bộ.
+`65536` is **64 KiB**. For 8 KiB messages, this roughly corresponds to about eight messages in the window by size, though **there is no guarantee of exactly eight** due to framing, credits, and internal encoding.
 
-| `consumerWindowSize` | Ý nghĩa | Tình huống |
+| `consumerWindowSize` | Meaning | Scenario |
 | --- | --- | --- |
-| `0` | Không buffer message trước ở client | Handler chậm, muốn công bằng hơn |
-| `65536` | Window khoảng 64 KiB | Cân bằng nhỏ cho message vừa |
-| `1048576` | Khoảng 1 MiB (thường là mặc định) | Throughput phổ thông |
-| `-1` | Không giới hạn buffering phía client | Chỉ benchmark khi consumer rất nhanh; nguy cơ memory cao |
+| `0` | No client-side pre-buffering | Slow handlers, prioritizing fairness |
+| `65536` | ~64 KiB window | Small balance for medium messages |
+| `1048576` | ~1 MiB (typically default) | General throughput |
+| `-1` | Unbounded client-side buffering | Benchmarks with very fast consumers only; high memory risk |
 
-**Không dùng `queuePrefetch=10` của Classic cho URI Artemis CORE**. Hai tham số thuộc hai client protocols khác nhau và đơn vị cũng khác nhau.
+**Do not use Classic's `queuePrefetch=10` on an Artemis CORE URI.** Those parameters belong to two different client protocols and use different units.
 
-### 7.4. Ước lượng buffer ở client
+### 7.4. Estimating Client-Side Buffering
 
-Nếu có 24 consumers:
+With 24 consumers:
 
-- Classic prefetch `1000`, message trung bình 20 KiB: upper-bound thô `24 × 1000 × 20 KiB ≈ 469 MiB` dữ liệu có thể được dispatch/preload, **không tính object overhead**.
-- Artemis window `64 KiB`/consumer: budget thô `24 × 64 KiB = 1,5 MiB`, nhưng một large message, protocol overhead và provider buffering có thể vượt ước lượng đơn giản.
+- Classic prefetch `1000`, 20 KiB average message: rough upper bound `24 × 1000 × 20 KiB ≈ 469 MiB` of dispatched/preloaded data, **excluding object overhead**.
+- Artemis window `64 KiB`/consumer: rough budget `24 × 64 KiB = 1.5 MiB`, though a large message, protocol overhead, and provider buffering can exceed a naive estimate.
 
-**Đây không phải hard heap cap.** Số messages delivered/unacked và flow-control credits mới là bằng chứng; không suy chỉ từ Java heap profiler một lần chạy.
+**These are not hard heap caps.** Delivered/unacked message counts and flow-control credits are the real evidence; do not infer from a single Java heap profiler snapshot.
 
-## 8. Consumer Java: nhiều sessions riêng, một connection chung
+## 8. Java Consumer: Dedicated Sessions Sharing One Connection
 
-Ví dụ `ConsumerConcurrencyProbe.java`, dùng cùng Maven Artemis Jakarta JMS dependency với phần producer. Chạy trên queue `perf.orders` của **broker test**, sau khi đã tạo backlog hữu hạn.
+Example `ConsumerConcurrencyProbe.java`, using the same Maven Artemis Jakarta JMS dependency as the producer. Run on a **test broker** queue `perf.orders` after seeding a bounded backlog.
 
 ```java
 import java.util.ArrayList;
@@ -468,7 +468,7 @@ public final class ConsumerConcurrencyProbe {
 
         try (Connection connection = factory.createConnection(
                 required("ARTEMIS_USER"), required("ARTEMIS_PASSWORD"))) {
-            connection.start(); // Receive cần started connection.
+            connection.start(); // Receive requires a started connection.
 
             long start = System.nanoTime();
             long deadline = start +
@@ -512,15 +512,15 @@ public final class ConsumerConcurrencyProbe {
                     }
 
                     try {
-                        // Chỉ lab: production cần validate + ghi DB
-                        // trước khi session.commit().
+                        // Lab only: production needs validation + DB write
+                        // before session.commit().
                         String eventId =
                                 message.getStringProperty("eventId");
                         if (eventId == null) {
                             throw new JMSException("Missing eventId");
                         }
 
-                        session.commit(); // ACK cho message này.
+                        session.commit(); // ACK for this message.
                         count++;
                     } catch (JMSException | RuntimeException failure) {
                         try {
@@ -536,32 +536,32 @@ public final class ConsumerConcurrencyProbe {
         }
     }
 
-    private static String required(String name) {
-        String value = System.getenv(name);
+    private static String required(String key) {
+        String value = System.getenv(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Missing " + name);
+            throw new IllegalStateException("Missing " + key);
         }
         return value;
     }
 }
 ```
 
-**Tính chất của probe:**
+**Probe properties:**
 
-- Một connection nhận và **4 sessions/consumers** đang hoạt động song song; mỗi session chỉ được dùng bởi thread của nó.
-- Mỗi message được commit riêng để đo số message ACK tương đối dễ; production có thể chọn batch khác sau khi kiểm thử reliability.
-- `consumer.receive(250L)` là thời hạn chờ nhận, **không** phải prefetch/window size.
-- Probe không làm side effect ngoài broker, nên nó có thể xử lý nhanh hơn **rất nhiều** so với handler DB thật. Đừng dùng kết quả probe này để dự đoán production throughput một cách trực tiếp.
-- Nếu `Future.get()` ném lỗi, **không** kết luận mọi message đã rollback; kiểm tra queue/transactions trên broker.
-- Chạy trên queue test vì `receive` + `commit` **tiêu thụ và xóa message khỏi queue**, không phải xem thử như QueueBrowser.
+- One connection receiving with **4 active sessions/consumers** in parallel; each session is used solely by its own thread.
+- Each message is committed individually to make ACK counting straightforward; production may choose another batch size after testing reliability.
+- `consumer.receive(250L)` is a receive wait timeout, **not** a prefetch/window size.
+- The probe performs no external side effects, so it can run **much** faster than a real DB handler. Never use this probe's output to directly forecast production throughput.
+- If `Future.get()` throws an exception, **do not** assume every message rolled back; inspect queue/transactions on the broker.
+- Run on a test queue because `receive` + `commit` **consumes and removes messages from the queue**, unlike inspecting with a `QueueBrowser`.
 
-Để đánh giá số consumer, chạy lần lượt `WORKERS=1,2,4,8` với **tập dữ liệu mới** và một mức backlog có kiểm soát, không so sánh 8 workers đã nhận gần hết queue với 1 worker nhận lúc backlog đầy.
+To evaluate consumer count, run `WORKERS=1,2,4,8` sequentially against **fresh datasets** and a controlled backlog, rather than comparing 8 workers draining a nearly empty queue against 1 worker draining a full queue.
 
-## 9. Spring JMS: điều chỉnh listener concurrency đúng phạm vi
+## 9. Spring JMS: Tuning Listener Concurrency Within the Right Scope
 
-Trong Spring Boot, `@JmsListener` thường dựa trên `DefaultMessageListenerContainer`, cho phép nhiều consumer invokers hoạt động theo khoảng concurrency.
+In Spring Boot, `@JmsListener` typically relies on `DefaultMessageListenerContainer`, allowing multiple consumer invokers to operate within a concurrency range.
 
-### 9.1. Cấu hình toàn app bằng properties
+### 9.1. App-Wide Configuration via Properties
 
 ```yaml
 spring:
@@ -575,16 +575,16 @@ spring:
       consumers: false
 ```
 
-Các thuộc tính này đặt concurrency **cho default listener container factory**, không phải giới hạn tổng consumers của toàn fleet.
+These properties configure concurrency **for the default listener container factory**, not a fleet-wide consumer cap.
 
-- `min-concurrency=2`: mỗi listener container giữ tối thiểu 2 consumers.
-- `max-concurrency=6`: container có thể tăng theo tải đến 6 consumers, không nhất thiết luôn chạy 6.
-- `session.transacted=true` dùng local JMS session transaction để ACK sau handler thành công; không đồng nghĩa database transaction được gộp atomically với JMS.
-- `cache.consumers=false` ở Spring caching factory giúp tránh giữ consumer không còn sử dụng. Listener container có cơ chế reuse consumer **riêng** và không bị hiểu nhầm với một generic consumer pool.
+- `min-concurrency=2`: each listener container keeps at least 2 consumers.
+- `max-concurrency=6`: the container can scale up to 6 consumers under load, not necessarily running 6 at all times.
+- `session.transacted=true` uses a local JMS session transaction to ACK after the handler succeeds; it does not atomically enlist a database transaction with JMS.
+- `cache.consumers=false` on Spring's caching factory avoids holding idle consumers. The listener container has its **own** consumer reuse mechanism and should not be confused with a generic consumer pool.
 
-Nếu có **2 `@JmsListener` endpoints** trên **3 pods**, mỗi endpoint có max 6, tổng lý thuyết có thể lên tới **2 × 3 × 6 = 36 consumers**. Đừng nhìn mỗi property 6 rồi coi cả hệ thống có tối đa 6.
+If there are **2 `@JmsListener` endpoints** across **3 pods**, each with max 6, the theoretical total reaches **2 × 3 × 6 = 36 consumers**. Do not read `6` in properties and assume the entire system has at most 6 consumers.
 
-### 9.2. Tùy chỉnh một listener cụ thể
+### 9.2. Customizing a Specific Listener
 
 ```java
 import org.springframework.jms.annotation.JmsListener;
@@ -596,55 +596,55 @@ public class OrderListener {
         destination = "orders.work",
         concurrency = "2-6")
     public void handle(String payload) {
-        // Phải validate, xử lý DB/API và chống duplicate tại đây.
-        // Không spawn task async rồi return trước khi task hoàn tất
-        // nếu JMS ACK/commit đi theo lúc method kết thúc.
+        // Must validate, execute DB/API work, and deduplicate here.
+        // Do not spawn an async task and return before it finishes
+        // if JMS ACK/commit happens when the method returns.
     }
 }
 ```
 
-`concurrency="2-6"` trên annotation là thiết lập riêng endpoint, có thể override cấu hình default container. Đối với topic subscription **không shared**, đừng tăng concurrency theo cách này nếu muốn mỗi publication chỉ được xử lý một lần; với queue mới là mô hình competing consumers thông thường.
+`concurrency="2-6"` on the annotation sets endpoint-specific concurrency and overrides the default container setting. For **non-shared** topic subscriptions, do not raise concurrency this way if each publication must be processed once; queues are the standard competing-consumers model.
 
-### 9.3. CachingConnectionFactory và listener container
+### 9.3. `CachingConnectionFactory` and Listener Containers
 
-Có hai lớp dễ gây hiểu nhầm:
+Two layers are frequently confused:
 
-- Spring Boot thường cache resources của `JmsTemplate` qua `CachingConnectionFactory`.
-- `DefaultMessageListenerContainer` có **cache levels** riêng (`CACHE_CONNECTION`, `CACHE_SESSION`, `CACHE_CONSUMER`); consumer được giữ cho vòng đời của listener invoker.
+- Spring Boot typically caches `JmsTemplate` resources via `CachingConnectionFactory`.
+- `DefaultMessageListenerContainer` has its own **cache levels** (`CACHE_CONNECTION`, `CACHE_SESSION`, `CACHE_CONSUMER`); the consumer is retained for the lifecycle of the listener invoker.
 
-Không bật `spring.jms.cache.consumers=true` rồi dùng các lời gọi `receiveAndConvert` trong hàng chục HTTP threads mà nghĩ rằng bạn đang có một *consumer pool* an toàn. Consumer có buffer prefetch riêng; một consumer trả về cache có thể tiếp tục giữ message chưa xử lý.
+Do not set `spring.jms.cache.consumers=true` and invoke `receiveAndConvert` from dozens of HTTP threads assuming you have a safe *consumer pool*. Consumers maintain their own prefetch buffers; a consumer returned to a cache can retain unprocessed messages.
 
-Nếu dùng XA/JTA, việc giữ sessions/consumers trong cache có thể ảnh hưởng enlistment và recovery; hãy thiết kế theo transaction manager thay vì áp `CACHE_CONSUMER` mặc định cho mọi môi trường.
+If using XA/JTA, caching sessions/consumers can affect enlistment and recovery; design according to your transaction manager instead of blindly applying `CACHE_CONSUMER` everywhere.
 
-## 10. Producer vs consumer: bảng tuning theo nút nghẽn
+## 10. Producer vs. Consumer: Bottleneck-Based Tuning Table
 
-| Quan sát | Tăng gì trước? | Đừng làm gì |
+| Observation | What to Increase First? | What Not to Do |
 | --- | --- | --- |
-| Producer latency cao do mở connection liên tục | Reuse connection, session/producers; cache/pool có cap | Tạo `Connection` mới cho mỗi message |
-| Producer throughput tăng khi thêm workers rồi dừng | Đo journal, credits, broker CPU, locks | Tăng tiếp tới hàng trăm sessions mà không đo |
-| Queue backlog tăng, consumer CPU nhàn, DB còn headroom | Tăng consumers/sessions có kiểm soát | Tăng connection count trước khi biết bottleneck |
-| Consumer CPU/DB đã bão hòa | Batch/optimize handler, tăng downstream capacity | Mở thêm consumers chỉ để tăng `DeliveringCount` |
-| Một consumer chiếm hết prefetched messages | Giảm Classic `queuePrefetch` hoặc Artemis `consumerWindowSize` | Đổi `receiveTimeout` rồi tưởng đã sửa fairness |
-| Consumer thread chờ external API lâu | Timeout/circuit breaker, bound concurrency | Tạo thread không giới hạn |
-| Topic nhận mỗi event nhiều lần sau tăng concurrency | Xem semantics shared/non-shared subscription | Dùng queue tuning cho topic |
-| Ordering theo orderId bị đảo | Consumer group/partition/`JMSXGroupID` theo provider | Tăng consumer rồi hứa thứ tự toàn queue |
-| Broker chạm connection cap | Đếm physical sockets, reuse/pool đúng cách | Tăng `maximumConnections`/`connectionsAllowed` vô hạn |
-| Pool chờ session lâu | Đo pool saturation, worker count và session lifetime | Bật hai lớp pool và cache rồi tăng số tối đa |
-| Throughput cao nhưng p99 latency xấu | Hạ batch/prefetch, giảm saturation; đo queue age | Chỉ tối đa hóa msg/s mà bỏ SLO |
+| High producer latency from opening connections repeatedly | Reuse connections, sessions/producers; bounded cache/pool | Open a new `Connection` per message |
+| Producer throughput scales with workers then stops | Measure journal, credits, broker CPU, locks | Keep scaling to hundreds of sessions without measuring |
+| Queue backlog grows, consumer CPU idle, DB has headroom | Increase consumers/sessions gradually | Increase connection count before finding the bottleneck |
+| Consumer CPU/DB saturated | Batch/optimize handler, increase downstream capacity | Add more consumers just to inflate `DeliveringCount` |
+| One consumer hoards prefetched messages | Lower Classic `queuePrefetch` or Artemis `consumerWindowSize` | Change `receiveTimeout` thinking it fixes fairness |
+| Consumer threads block on slow external API | Timeouts/circuit breakers, bounded concurrency | Spawn unbounded threads |
+| Topic delivers each event multiple times after scaling | Check shared vs non-shared subscription semantics | Apply queue tuning to topics |
+| Per-orderId ordering breaks | Consumer groups/partitions/`JMSXGroupID` per provider | Add consumers and promise queue-wide order |
+| Broker hits connection cap | Count physical sockets, reuse/pool properly | Raise `maximumConnections`/`connectionsAllowed` indefinitely |
+| Pool waits long for sessions | Measure pool saturation, worker count, and session lifetime | Enable two layers of pool + cache and raise max limits |
+| High throughput but bad p99 latency | Lower batch/prefetch, reduce saturation; measure queue age | Maximize msg/s while ignoring SLOs |
 
-**Với ActiveMQ Classic:** xem dispatch prefetch/cursor, broker memory/store usage và queue consumers. **Với Artemis:** xem consumer credits/window, delivering count, address size, paging và journal I/O. Tên metric khác nhau, nhưng câu hỏi năng lực tương đương.
+**On ActiveMQ Classic:** monitor dispatch prefetch/cursors, broker memory/store usage, and queue consumers. **On Artemis:** monitor consumer credits/window, delivering count, address size, paging, and journal I/O. Metric names differ, but the capacity questions are equivalent.
 
-## 11. Thiết kế benchmark để không tự đánh lừa mình
+## 11. Designing Benchmarks Without Fooling Yourself
 
-### 11.1. Biến độc lập và điều kiện giữ cố định
+### 11.1. Independent Variables and Fixed Conditions
 
-Chọn workload đại diện, ví dụ:
+Pick a representative workload, for example:
 
 ```text
-Broker:            Artemis CORE, journal persistent bật
-Queue:             perf.orders (được tạo trước)
+Broker:            Artemis CORE, persistent journal enabled
+Queue:             perf.orders (pre-created)
 Producer:          persistent TextMessage, 1 KiB payload
-Consumer:          transacted, mô phỏng DB xử lý 10 ms/message
+Consumer:          transacted, simulating 10 ms/message DB work
 Warm-up:           60 s
 Measurement:       180 s
 Replicas:          3
@@ -652,123 +652,123 @@ Concurrency sweep: 1, 2, 4, 8 consumers/pod
 Window sweep:      0, 64 KiB, 1 MiB
 ```
 
-Không so sánh một lần chạy `NON_PERSISTENT + AUTO_ACK` với `PERSISTENT + TRANSACTED` rồi kết luận số producer tối ưu; **đó là hai hợp đồng durability khác nhau**. Giữ message size, routing, connection factory config, machine load, CPU quota, disk persistence và số producer message/s ổn định.
+Do not compare a `NON_PERSISTENT + AUTO_ACK` run against `PERSISTENT + TRANSACTED` to determine the optimal producer count; **those are two different durability contracts**. Keep message size, routing, connection factory config, machine load, CPU quota, disk persistence, and producer msg/s constant.
 
-Cần ít nhất hai chế độ:
+Run at least two modes:
 
-1. **Open-loop controlled ingress:** producer phát ở rate cố định, đo liệu consumer giữ backlog ổn định hay tăng. Tốt để kiểm tra capacity dưới peak.
-2. **Saturated throughput:** producer đẩy đến khi một thành phần bão hòa, đo throughput tối đa và mức độ ảnh hưởng latency. Không dùng nó làm thước đo duy nhất cho SLO.
+1. **Open-loop controlled ingress:** producer emits at a fixed rate; measure whether consumers keep backlog stable or if it grows. Good for testing peak capacity.
+2. **Saturated throughput:** producer pushes until a component saturates; measure peak throughput and latency impact. Never use this alone for SLOs.
 
-### 11.2. Bộ metric bắt buộc
+### 11.2. Mandatory Metric Set
 
-| Metric | Cách hiểu |
+| Metric | Interpretation |
 | --- | --- |
-| `enqueue/s` và `ack/s` | Ingress và hoàn thành xử lý theo JMS |
-| End-to-end `p50/p95/p99 latency` | Thời gian từ tạo event đến business commit; nhớ đồng bộ clock hoặc đo cùng timebase |
-| Queue depth và **oldest message age** | Backlog có được drain không? |
-| `ConsumerCount`, `DeliveringCount` | Có bao nhiêu consumer, bao nhiêu message bị giao nhưng chưa ACK |
-| Active broker connections/sessions | Pool/caching có tạo connection leak? |
-| Client JVM heap/GC and threads | Buffer/prefetch và session object gây overhead thế nào? |
-| Broker CPU, disk IOPS, journal fsync | Bottleneck có thật ở message store? |
-| DB/API pool wait, error/timeout rate | Downstream đang giới hạn throughput? |
-| Redelivery/rollback/DLQ | Throughput tăng nhưng lỗi tăng có thể là regression |
+| `enqueue/s` and `ack/s` | Ingress and JMS processing completion |
+| End-to-end `p50/p95/p99 latency` | Time from event creation to business commit; synchronize clocks or use one timebase |
+| Queue depth and **oldest message age** | Is backlog actually draining? |
+| `ConsumerCount`, `DeliveringCount` | How many consumers exist, how many messages are delivered but unacked |
+| Active broker connections/sessions | Are pools/caches leaking connections? |
+| Client JVM heap/GC and threads | How much overhead do buffers/prefetch and session objects cause? |
+| Broker CPU, disk IOPS, journal fsync | Is the bottleneck truly in the message store? |
+| DB/API pool wait, error/timeout rate | Is downstream limiting throughput? |
+| Redelivery/rollback/DLQ | Higher throughput with rising errors may be a regression |
 
-### 11.3. Ví dụ bảng kết quả **giả lập**, không phải benchmark đã chạy
+### 11.3. Example **Simulated** Results Table (Not an Executed Benchmark)
 
-| Consumers/pod × 3 pods | ACK/s | p99 latency | DB pool wait p95 | Nhận định |
+| Consumers/pod × 3 pods | ACK/s | p99 latency | DB pool wait p95 | Assessment |
 | ---: | ---: | ---: | ---: | --- |
-| 1 × 3 = 3 | 210 | 1.100 ms | 0 ms | Thiếu concurrency |
-| 2 × 3 = 6 | 405 | 620 ms | 3 ms | Còn headroom |
-| 4 × 3 = 12 | 598 | 410 ms | 12 ms | Gần điểm tốt |
-| 8 × 3 = 24 | 601 | 1.450 ms | 310 ms | DB đã bão hòa, nhiều queueing |
+| 1 × 3 = 3 | 210 | 1,100 ms | 0 ms | Under-provisioned concurrency |
+| 2 × 3 = 6 | 405 | 620 ms | 3 ms | Headroom remaining |
+| 4 × 3 = 12 | 598 | 410 ms | 12 ms | Near sweet spot |
+| 8 × 3 = 24 | 601 | 1,450 ms | 310 ms | DB saturated, heavy queueing |
 
-**Không chọn 24** chỉ vì ACK/s là 601 so với 598: mức tăng không đáng kể nhưng p99 tệ hơn nhiều. Với dữ liệu giả lập này, 12 consumers toàn fleet là ứng viên tốt hơn, sau đó kiểm tra độ ổn định qua thời gian, error rate và thời điểm burst.
+**Do not choose 24** just because ACK/s is 601 vs 598: the throughput gain is negligible while p99 degrades severely. With this simulated data, 12 fleet-wide consumers is the better candidate, followed by stability testing over time, error rate checks, and burst tests.
 
-### 11.4. Phương pháp thay đổi an toàn
+### 11.4. Safe Change Methodology
 
-1. Ghi baseline ít nhất một chu kỳ tải đại diện.
-2. Thay **một biến**: consumers, sessions, connections, producer reuse, prefetch hoặc batch commit.
-3. Đợi warm-up và sự ổn định của connection/consumer count trước khi đo.
-4. Đo đủ throughput, p95/p99, queue age, broker/DB resources và errors.
-5. Lặp lại nhiều lần (ít nhất 3 trên môi trường lab) và chọn mức có độ lệch nhỏ.
-6. Canary production với giới hạn backlog và rollback plan; đừng scale toàn bộ pod cùng lúc.
-7. Lưu lại giá trị chọn cùng điều kiện đo để lần nâng cấp broker/client có baseline so sánh.
+1. Capture a baseline over at least one representative load cycle.
+2. Change **one variable**: consumers, sessions, connections, producer reuse, prefetch, or batch commit.
+3. Wait for warm-up and stable connection/consumer counts before measuring.
+4. Capture full throughput, p95/p99, queue age, broker/DB resources, and errors.
+5. Repeat multiple times (at least 3 in lab) and pick levels with low variance.
+6. Canary in production with backlog caps and a rollback plan; never scale all pods simultaneously.
+7. Save chosen settings alongside measurement conditions as a baseline for future broker/client upgrades.
 
-## 12. Thực hành chẩn đoán các anti-pattern phổ biến
+## 12. Hands-On Diagnosis of Common Anti-Patterns
 
-### Lab A — Một session bị chia sẻ giữa nhiều threads
+### Lab A — One Session Shared Across Threads
 
-1. Đọc đoạn **SAI** ở mục 2, xác định thread nào có thể đồng thời gọi `createTextMessage`/`send` cùng session.
-2. Sửa thành một session + producer **mỗi worker**, hoặc dùng `JmsTemplate` với ConnectionFactory caching/pooling được cấu hình.
-3. Đảm bảo producer/session đóng trong `finally` hoặc try-with-resources, tránh close connection trước khi workers hoàn thành.
+1. Inspect the **WRONG** snippet in Section 2 and identify which threads can concurrently call `createTextMessage`/`send` on the same session.
+2. Refactor to one session + producer **per worker**, or use `JmsTemplate` with properly configured ConnectionFactory caching/pooling.
+3. Ensure producers/sessions close in `finally` or try-with-resources, and avoid closing the connection before workers finish.
 
-**PASS:** không còn đường chạy đồng thời dùng cùng session; có giới hạn số workers rõ ràng.
+**PASS:** no concurrent execution path shares a session; worker count has an explicit bound.
 
-### Lab B — Tăng producer workers
+### Lab B — Scaling Producer Workers
 
-1. Với `ProducerConcurrencyProbe`, chạy `WORKERS=1,2,4,8`; giữ batch=50, payload cố định.
-2. Ghi elapsed time, messages committed, connections/sessions/producers theo broker metrics.
-3. Kiểm chứng với 1 physical connection số sessions tăng nhưng số connections không tăng tương ứng.
-4. Nếu throughput đứng yên mà broker journal/CPU cao, không tăng workers vô hạn.
+1. With `ProducerConcurrencyProbe`, run `WORKERS=1,2,4,8`; keep batch=50 and payload fixed.
+2. Record elapsed time, committed messages, and broker metrics for connections/sessions/producers.
+3. Verify that with 1 physical connection, session count rises while connection count does not rise proportionally.
+4. If throughput flattens while broker journal/CPU are high, stop adding workers blindly.
 
-**PASS:** có đường cong throughput và bằng chứng physical connection vs session count.
+**PASS:** throughput curve plotted alongside evidence of physical connections vs session count.
 
-### Lab C — Consumer fairness khi prefetch quá lớn
+### Lab C — Consumer Fairness When Prefetch Is Too Large
 
-1. Classic test: khởi động consumer A với queue prefetch=1000, gửi 100 messages rồi mới mở consumer B; quan sát B có thể không nhận message do A đã prefetch.
-2. Đặt queuePrefetch=1 hoặc 10, restart consumers và lặp lại workload; so sánh phân phối và throughput.
-3. Artemis test: so sánh `consumerWindowSize=1048576` với `0`/`65536` khi hai consumers có tốc độ xử lý khác nhau.
-4. Ghi `DeliveringCount`, queue age và số message xử lý trên từng consumer, không chỉ tổng ACK/s.
+1. Classic test: start consumer A with queue prefetch=1000, send 100 messages, then start consumer B; observe B may get no messages because A already prefetched them.
+2. Set `queuePrefetch=1` or `10`, restart consumers, and repeat the workload; compare distribution and throughput.
+3. Artemis test: compare `consumerWindowSize=1048576` against `0`/`65536` when two consumers process at different speeds.
+4. Record `DeliveringCount`, queue age, and processed messages per consumer, not just total ACK/s.
 
-**PASS:** chứng minh buffering có thể giữ message ở client chậm; phân biệt đơn vị message (Classic) và byte (Artemis).
+**PASS:** demonstrated that buffering can trap messages on a slow client; distinguished message units (Classic) from byte units (Artemis).
 
-### Lab D — Spring listener concurrency
+### Lab D — Spring Listener Concurrency
 
-1. Với `@JmsListener(concurrency="2-6")` trên 3 pods, kiểm tra số consumers thực qua Artemis Console/JMX.
-2. Thử tăng trên cùng queue; đảm bảo queue `max-consumers` (nếu có) và DB pool đủ headroom.
-3. So sánh p95/p99 business latency và DB wait khi dùng 2,4,6 max consumers/pod.
-4. Thêm `@JmsListener` thứ hai cho queue khác và tính lại tổng số consumers toàn pod.
-5. Kiểm thử topic riêng: chỉ tăng concurrency khi đã xác minh shared subscription semantics.
+1. With `@JmsListener(concurrency="2-6")` across 3 pods, verify actual consumer count via Artemis Console/JMX.
+2. Test increasing concurrency on the same queue; ensure queue `max-consumers` (if set) and DB pool have headroom.
+3. Compare business p95/p99 latency and DB wait at 2, 4, and 6 max consumers/pod.
+4. Add a second `@JmsListener` for another queue and recalculate total consumers per pod.
+5. Test topics separately: raise concurrency only after verifying shared subscription semantics.
 
-**PASS:** tính đúng tổng consumers theo endpoints × pods và tìm điểm throughput không còn tăng.
+**PASS:** accurately calculated total consumers as endpoints × pods and located the saturation point where throughput stops rising.
 
-### Lab E — Caching/pooling
+### Lab E — Caching/Pooling
 
-1. Đo baseline Spring Boot `CachingConnectionFactory` với `session-cache-size=5`.
-2. Sang cấu hình `pooled-jms` **thay thế**, thử `max-connections=3`, `max-sessions-per-connection=16` và không bật lớp cache ngoài.
-3. Dùng burst producer threads vượt khả năng pool; quan sát thời gian chờ, timeout, lỗi pool exhausted và số physical connections thực.
-4. Đảm bảo không có connection/session leak sau hàng nghìn lượt gửi.
-5. Phân biệt `JmsTemplate` send với `@JmsListener` receive; không cố gắng “pool” JMS consumer tùy tiện.
+1. Measure a Spring Boot `CachingConnectionFactory` baseline with `session-cache-size=5`.
+2. Switch to the **alternative** `pooled-jms` configuration with `max-connections=3`, `max-sessions-per-connection=16`, and no external caching layer enabled.
+3. Burst producer threads past pool capacity; observe wait times, timeouts, pool-exhausted errors, and actual physical connections.
+4. Verify zero connection/session leaks after thousands of sends.
+5. Distinguish `JmsTemplate` sends from `@JmsListener` receives; do not attempt to "pool" JMS consumers arbitrarily.
 
-**PASS:** resource counts không tăng vô hạn; throughput/latency so với baseline được đo cùng workload.
+**PASS:** resource counts stay bounded; throughput/latency compared against baseline under identical workload.
 
-## 13. Checklist chọn thông số trước production
+## 13. Pre-Production Parameter Selection Checklist
 
-- [ ] Có SLO throughput và **p95/p99 end-to-end latency**; đo cả lỗi/duplicate.
-- [ ] Phân biệt connection, session, producer và consumer; **Session/JMSContext là single-threaded**.
-- [ ] Không tạo/đóng connection/session/producer cho từng message trong đường hot path.
-- [ ] Chọn số producer workers theo CPU, journal, broker flow control và service demands.
-- [ ] Chỉ tăng physical connections khi đã đo một connection thật sự trở thành bottleneck.
-- [ ] Dùng session + producer riêng cho mỗi worker, không chia sẻ mutable JMS resources sai threading.
-- [ ] Tính consumer concurrency theo throughput mục tiêu, thời gian xử lý và **downstream pool limit**.
-- [ ] Nhân concurrency theo **số pods và listener endpoints**, không chỉ một annotation.
-- [ ] Queue competition và topic subscriptions được thiết kế riêng; kiểm soát ordering/message groups.
-- [ ] Classic điều chỉnh `queuePrefetch` theo **số message**; Artemis `consumerWindowSize` theo **byte**.
-- [ ] Không để prefetch/window đẩy phần lớn backlog sang client memory rồi tưởng queue đã hết nghẽn.
-- [ ] Phân biệt caching với pooling; không bật nested cache/pool không đo.
-- [ ] Không hy sinh persistence, ACK hoặc transaction chỉ để có benchmark msg/s đẹp.
-- [ ] Theo dõi broker/client connections, sessions, consumers, inflight/delivering, heap/GC, disk/DB latency.
-- [ ] Có bảng sweep 1/2/4/8 consumers hoặc producers, baseline và rollback plan.
-- [ ] Tải lớn được kiểm chứng trên broker test, không áp dụng thông số ví dụ nguyên xi vào production.
+- [ ] Defined throughput and **p95/p99 end-to-end latency** SLOs; measured errors/duplicates too.
+- [ ] Distinguished connections, sessions, producers, and consumers; **Session/JMSContext is single-threaded**.
+- [ ] No connection/session/producer creation and teardown per message on the hot path.
+- [ ] Chosen producer worker count based on CPU, journal, broker flow control, and service demand.
+- [ ] Scaled physical connections only after proving one connection is an actual bottleneck.
+- [ ] Dedicated session + producer per worker; no unsafe concurrent sharing of mutable JMS resources.
+- [ ] Sized consumer concurrency from target throughput, processing time, and **downstream pool limits**.
+- [ ] Multiplied concurrency by **pods and listener endpoints**, not just a single annotation.
+- [ ] Designed queue competition and topic subscriptions separately; accounted for ordering/message groups.
+- [ ] Tuned Classic `queuePrefetch` in **messages** and Artemis `consumerWindowSize` in **bytes**.
+- [ ] Verified prefetch/window is not hiding most of the backlog in client memory while the queue looks empty.
+- [ ] Distinguished caching from pooling; no unmeasured nested caching/pooling.
+- [ ] Did not sacrifice persistence, ACKs, or transactions just for prettier msg/s numbers.
+- [ ] Monitored broker/client connections, sessions, consumers, inflight/delivering, heap/GC, and disk/DB latency.
+- [ ] Recorded 1/2/4/8 consumer or producer sweep tables, baseline, and rollback plan.
+- [ ] Validated heavy loads on a test broker rather than copying example numbers straight to production.
 
-## Tài liệu tham khảo
+## References
 
-1. [Jakarta Messaging 3.1 — Session](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/session): single-threaded context, producer/consumer và threading.
-2. [Jakarta Messaging 3.1 — Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): restrictions của `Session`/`JMSContext` và callback concurrency.
-3. [ActiveMQ Classic — Performance Tuning](https://activemq.apache.org/components/classic/documentation/performance-tuning): prefetch và tối ưu producer/consumer.
-4. [ActiveMQ Classic — What is the Prefetch Limit For?](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): queue prefetch, fairness và lưu ý pooling consumer.
-5. [ActiveMQ Artemis — Performance Tuning](https://artemis.apache.org/components/artemis/documentation/latest/perf-tuning.html): tái dùng Connection/Session/Producer/Consumer và throughput trade-offs.
-6. [ActiveMQ Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): `consumerWindowSize`, `producerWindowSize` và client-side buffering.
-7. [Spring Boot — JMS Messaging](https://docs.spring.io/spring-boot/reference/messaging/jms.html): `CachingConnectionFactory` và `pooled-jms` cho Classic/Artemis.
-8. [Spring Boot — Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.jms.listener.*`, `spring.jms.cache.*` và `spring.artemis.pool.*`.
-9. [Spring Framework — Using Spring JMS](https://docs.spring.io/spring-framework/reference/6.2/integration/jms/using.html): listener containers, caching và transactions.
+1. [Jakarta Messaging 3.1 — Session](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/session): single-threaded context, producers/consumers, and threading.
+2. [Jakarta Messaging 3.1 — Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): `Session`/`JMSContext` restrictions and callback concurrency.
+3. [ActiveMQ Classic — Performance Tuning](https://activemq.apache.org/components/classic/documentation/performance-tuning): prefetch and producer/consumer optimization.
+4. [ActiveMQ Classic — What is the Prefetch Limit For?](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): queue prefetch, fairness, and consumer pooling caveats.
+5. [ActiveMQ Artemis — Performance Tuning](https://artemis.apache.org/components/artemis/documentation/latest/perf-tuning.html): reusing Connection/Session/Producer/Consumer and throughput trade-offs.
+6. [ActiveMQ Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): `consumerWindowSize`, `producerWindowSize`, and client-side buffering.
+7. [Spring Boot — JMS Messaging](https://docs.spring.io/spring-boot/reference/messaging/jms.html): `CachingConnectionFactory` and `pooled-jms` for Classic/Artemis.
+8. [Spring Boot — Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.jms.listener.*`, `spring.jms.cache.*`, and `spring.artemis.pool.*`.
+9. [Spring Framework — Using Spring JMS](https://docs.spring.io/spring-framework/reference/6.2/integration/jms/using.html): listener containers, caching, and transactions.

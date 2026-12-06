@@ -1,363 +1,362 @@
-# Phân biệt khả năng tích hợp chính thức với plugin cộng đồng
+# Distinguishing Official Integrations from Community Plugins
 
-## 1. Vì sao cần phân biệt mức hỗ trợ?
+## 1. Why Must You Distinguish Support Levels?
 
-Sonatype Nexus Repository là nền tảng quản lý artifact phục vụ build và phát hành. Tổ chức có thể dùng các repository format được sản phẩm cung cấp, API, webhook hoặc tích hợp với công cụ CI/CD; trong một số trường hợp còn cân nhắc plugin hoặc extension do bên thứ ba phát triển.
+Sonatype Nexus Repository is an artifact management platform serving builds and releases. Organizations can use product-provided repository formats, APIs, webhooks, or CI/CD integrations; in some cases they also consider third-party plugins or extensions.
 
-Tuy nhiên, **cài được một plugin không đồng nghĩa plugin được Sonatype hỗ trợ chính thức**. Hai cách triển khai có thể cho cùng kết quả trước mắt nhưng khác nhau về nguồn phát hành, cam kết tương thích, chu kỳ vá lỗi, trách nhiệm hỗ trợ, khả năng nâng cấp và rủi ro bảo mật.
+However, **being able to install a plugin does not mean the plugin is officially supported by Sonatype**. Two implementations may yield the same immediate result while differing in release origin, compatibility guarantees, patch cycles, support accountability, upgradeability, and security risks.
 
-Bài học trong chương **Định dạng mở rộng** giúp bạn:
-1. Phân biệt tính năng tích hợp sẵn, định dạng/tích hợp được nhà cung cấp hỗ trợ và plugin cộng đồng.
-2. Đọc đúng tuyên bố hỗ trợ theo sản phẩm, phiên bản, edition và nền tảng.
-3. Đánh giá nguồn gốc, quyền hạn, dependency, bảo mật và bảo trì của plugin.
-4. Thiết kế quy trình kiểm chứng plugin trong môi trường staging trước production.
-5. Quản lý cài đặt, nâng cấp, rollback và vòng đời plugin.
-6. Chọn cách tích hợp phù hợp với yêu cầu vận hành Nexus Repository.
+This lesson in the **Extensible Formats** chapter helps you:
+1. Distinguish built-in features, vendor-supported formats/integrations, and community plugins.
+2. Read support statements accurately by product, version, edition, and platform.
+3. Evaluate a plugin's provenance, permissions, dependencies, security, and maintenance.
+4. Design a plugin validation workflow in staging before production.
+5. Manage plugin installation, upgrades, rollback, and lifecycles.
+6. Select integration approaches aligned with Nexus Repository operational requirements.
 
-**Phạm vi:** Nội dung áp dụng cho việc mở rộng/tích hợp quanh Sonatype Nexus Repository. Khả năng plugin, API, repository format và chính sách hỗ trợ thay đổi theo phiên bản/edition. Ví dụ tên plugin và hệ thống bên dưới mang tính minh họa; cần kiểm tra tài liệu và danh sách tương thích chính thức của đúng phiên bản trước khi triển khai.
+**Scope:** Content applies to extending/integrating around Sonatype Nexus Repository. Plugin capabilities, APIs, repository formats, and support policies vary by version/edition. Plugin and system names below are illustrative; always verify official documentation and compatibility lists for your exact version before deploying.
 
-## 2. Ba nhóm cần phân biệt
+## 2. Three Categories to Distinguish
 
-Không nên gom mọi khả năng mở rộng vào một nhóm “plugin”. Trong thực tế có ba nhóm chính:
+Do not lump all extensibility mechanisms into a single "plugin" bucket. In practice there are three distinct categories:
 
-| Nhóm | Bản chất | Ai chịu trách nhiệm chính? | Cách đánh giá |
+| Category | Nature | Who Holds Primary Responsibility? | How to Evaluate |
 | --- | --- | --- | --- |
-| **Tính năng tích hợp sẵn** | Có trong bản Nexus/edition đang dùng, được cấu hình qua UI, REST API hoặc cơ chế sản phẩm công bố | Sonatype theo phạm vi sản phẩm và hợp đồng | Product documentation, edition, version, release notes |
-| **Tích hợp/extension được nhà cung cấp hỗ trợ** | Cơ chế hoặc thành phần được Sonatype công bố hỗ trợ, có điều kiện và giới hạn cụ thể | Sonatype trong phạm vi tuyên bố hỗ trợ | Support matrix, compatibility, support policy |
-| **Plugin cộng đồng/third-party** | Mã hoặc gói do cá nhân, tổ chức khác phát hành; không mặc nhiên thuộc support contract của Nexus | Publisher, maintainer hoặc đội nội bộ nhận vận hành | Source, release history, security, compatibility và ownership |
+| **Built-in features** | Included in the Nexus version/edition in use, configured via UI, REST API, or documented product mechanisms | Sonatype per product scope and contract | Product documentation, edition, version, release notes |
+| **Vendor-supported integrations/extensions** | Mechanisms or components explicitly declared supported by Sonatype, with specific conditions and limits | Sonatype within the support statement | Support matrix, compatibility, support policy |
+| **Community/third-party plugins** | Code or packages released by individuals or external organizations; not implicitly covered by the Nexus support contract | Publisher, maintainer, or internal team taking operational ownership | Source, release history, security, compatibility, and ownership |
 
-Cách phân loại phải dựa trên **tuyên bố hỗ trợ có thể kiểm chứng**, không dựa vào việc plugin xuất hiện trên GitHub, được chia sẻ trong diễn đàn hay hoạt động trên một máy thử nghiệm.
+Classification must be grounded in **verifiable support statements**, not whether a plugin appears on GitHub, was shared on a forum, or ran on a test machine.
 
-Một tính năng có thể được hỗ trợ chính thức trong phiên bản/edition này nhưng không có ở edition khác. Một plugin bên thứ ba có thể được một vendor khác hỗ trợ theo hợp đồng riêng, nhưng điều đó không tự biến nó thành plugin được Sonatype hỗ trợ.
+A feature may be officially supported in one version/edition and unavailable in another. A third-party plugin may be supported by another vendor under a separate contract, which does not automatically make it a Sonatype-supported plugin.
 
-## 3. “Chính thức” có nghĩa là gì?
+## 3. What Does "Official" Mean?
 
-Một khả năng được xem là chính thức trong phạm vi vận hành khi nhà cung cấp có tài liệu công bố rõ:
-- Sản phẩm và edition áp dụng.
-- Phiên bản tối thiểu/tối đa hoặc ma trận tương thích.
-- Cách cấu hình, cài đặt, vận hành và nâng cấp.
-- Các giới hạn, điều kiện và tính năng không được hỗ trợ.
-- Kênh báo lỗi và phạm vi hỗ trợ thương mại/kỹ thuật.
-- Trách nhiệm khi có lỗi hoặc cần hotfix.
+A capability is considered official in operational terms when the vendor publishes clear documentation specifying:
+- Applicable product and edition.
+- Minimum/maximum versions or compatibility matrix.
+- How to configure, install, operate, and upgrade.
+- Limitations, conditions, and unsupported features.
+- Bug reporting channels and commercial/technical support scope.
+- Responsibility when defects or urgent hotfixes arise.
 
-Cần phân biệt thêm:
+Further distinctions to make:
 
-- **Có trong sản phẩm:** tính năng được đóng gói sẵn, không yêu cầu nạp plugin bên ngoài.
-- **Được hỗ trợ:** nhà cung cấp chấp nhận xử lý theo phạm vi chính sách/hợp đồng.
-- **Được khuyến nghị:** nhà cung cấp hướng người dùng tới một cách thiết kế, nhưng vẫn cần xem chính xác điều kiện.
-- **Được chứng nhận/tương thích:** một thành phần hoặc phiên bản đã qua kiểm tra theo chương trình cụ thể; không nhất thiết mọi cấu hình tùy biến đều được hỗ trợ.
-- **Có thể chạy:** quan sát thực tế trên một môi trường, không phải cam kết hỗ trợ.
+- **Included in the product:** features packaged out of the box without loading external plugins.
+- **Supported:** the vendor accepts handling within policy/contract boundaries.
+- **Recommended:** the vendor steers users toward a design pattern, though exact conditions still apply.
+- **Certified/compatible:** a component or version tested under a specific program; not every custom configuration is automatically supported.
+- **Runs in practice:** an observation in one environment, not a support commitment.
 
-Không suy rộng câu “plugin compatible with Nexus” thành “Sonatype sẽ xử lý mọi lỗi của plugin”.
+Do not overgeneralize "plugin compatible with Nexus" into "Sonatype will resolve every bug caused by the plugin."
 
-## 4. Plugin cộng đồng là gì và trách nhiệm thuộc về ai?
+## 4. What Is a Community Plugin and Who Owns Responsibility?
 
-Plugin cộng đồng/third-party thường được phát triển độc lập để bổ sung format, thay đổi workflow, kết nối hệ thống hoặc thêm hành vi quản trị. Nguồn có thể là repository công khai, tổ chức vendor, dự án nội bộ hoặc cá nhân maintainer.
+Community/third-party plugins are typically developed independently to add formats, modify workflows, integrate external systems, or add administrative behavior. Sources may include public repositories, vendor organizations, internal projects, or individual maintainers.
 
-Một plugin có thể hữu ích, nhưng tổ chức cần tự trả lời:
-- Ai phát hành binary và source?
-- Ai review code, dependency và bản dựng?
-- Ai theo dõi CVE, issue và release?
-- Ai xác minh plugin tương thích sau khi nâng cấp Nexus?
-- Ai chịu trách nhiệm khi plugin làm Nexus không khởi động hoặc gây lỗi dữ liệu?
-- Ai có quyền phát hành bản vá khẩn cấp?
-- Nếu maintainer ngừng hoạt động, tổ chức có thể fork/duy trì không?
+A plugin can be useful, yet the organization must answer for itself:
+- Who publishes the binaries and source code?
+- Who reviews the code, dependencies, and builds?
+- Who tracks CVEs, issues, and releases?
+- Who verifies plugin compatibility after Nexus upgrades?
+- Who is accountable if the plugin prevents Nexus from starting or corrupts data?
+- Who has authority to release emergency patches?
+- If the maintainer becomes inactive, can the organization fork/maintain it?
 
-Nếu không có support contract với publisher, đội vận hành sử dụng plugin thường phải nhận phần lớn trách nhiệm tích hợp, kiểm thử và khắc phục. Không nên để một plugin quan trọng vận hành production mà không có owner và kế hoạch bảo trì.
+Without a support contract with the publisher, the operations team adopting the plugin typically assumes most of the integration, testing, and remediation burden. Never run a critical plugin in production without an owner and a maintenance plan.
 
-## 5. Ma trận so sánh khi ra quyết định
+## 5. Comparison Matrix for Decision Making
 
-| Tiêu chí | Tích hợp sẵn / chính thức | Plugin cộng đồng |
+| Criterion | Built-in / Official | Community Plugin |
 | --- | --- | --- |
-| Tương thích Nexus | Theo version/edition được công bố | Phải xác minh từ publisher và kiểm thử nội bộ |
-| Tài liệu | Theo product documentation/support | Có thể đầy đủ hoặc chỉ có README |
-| Security advisory | Theo quy trình nhà cung cấp | Phụ thuộc maintainer và chính sách dự án |
-| Release cadence | Theo vòng đời sản phẩm | Tùy publisher |
-| Nâng cấp Nexus | Có hướng dẫn/ma trận trong phạm vi hỗ trợ | Có thể phải chờ plugin release hoặc tự sửa |
-| Hỗ trợ sự cố | Theo hợp đồng và phạm vi sản phẩm | Publisher/community hoặc đội nội bộ |
-| Source/binary provenance | Theo quy trình phát hành sản phẩm | Phải kiểm chứng riêng |
-| Khả năng tùy biến | Theo API/configuration được công bố | Có thể linh hoạt nhưng tăng chi phí duy trì |
-| Rollback | Theo hướng dẫn sản phẩm | Phải thiết kế và thử riêng |
-| Tổng chi phí | Có thể gắn với subscription/edition | Có thể không mất license nhưng phát sinh engineering và vận hành |
+| Nexus compatibility | Per published version/edition | Must verify from publisher and test internally |
+| Documentation | Per product documentation/support | May be thorough or just a README |
+| Security advisories | Per vendor process | Depends on maintainer and project policy |
+| Release cadence | Follows product lifecycle | Varies by publisher |
+| Nexus upgrades | Documented guides/matrices within support scope | May have to wait for plugin releases or patch yourself |
+| Incident support | Per contract and product scope | Publisher/community or internal team |
+| Source/binary provenance | Per product release process | Must verify independently |
+| Customizability | Per published APIs/configuration | Flexible but raises maintenance cost |
+| Rollback | Per product guides | Must design and test separately |
+| Total cost | May tie to subscription/edition | May lack license fees but incurs engineering and operational overhead |
 
-Không có lựa chọn mặc định tốt cho mọi tổ chức. Plugin cộng đồng có thể phù hợp với nhu cầu thử nghiệm hoặc trường hợp có owner kỹ thuật mạnh. Với thành phần nằm trên đường phát hành quan trọng, yêu cầu audit/compliance hoặc xử lý dữ liệu nhạy cảm, tiêu chuẩn bằng chứng và kế hoạch hỗ trợ phải cao hơn.
+No default choice fits every organization. Community plugins may fit experimentation or cases with strong internal engineering ownership. For components on critical release paths, subject to audit/compliance, or handling sensitive data, the bar for evidence and support plans must be higher.
 
-## 6. Xác minh tuyên bố tương thích với đúng Nexus version
+## 6. Verifying Compatibility Claims Against the Exact Nexus Version
 
-### 6.1. Lập ma trận phiên bản
+### 6.1. Building a Version Matrix
 
-Trước khi tải plugin, ghi rõ nền tảng mục tiêu:
+Before downloading a plugin, record the target platform:
 
 ```text
 Nexus product:       Nexus Repository
-Nexus edition:       Edition đang sử dụng
+Nexus edition:       Edition in use
 Nexus version:       X.Y.Z
-Java/runtime:        Theo yêu cầu của version Nexus
-OS/container image:  Nền tảng triển khai
-Database/storage:    Theo kiến trúc instance
+Java/runtime:        Per Nexus version requirements
+OS/container image:  Deployment platform
+Database/storage:    Per instance architecture
 Plugin version:      A.B.C
-Plugin API target:   Theo tài liệu publisher
+Plugin API target:   Per publisher documentation
 ```
 
-Không chỉ so sánh major version. Plugin có thể phụ thuộc API nội bộ hoặc runtime thay đổi ở patch/minor release. Cần xác minh:
-- Plugin tuyên bố hỗ trợ đúng Nexus version.
-- Runtime/Java dependency tương thích.
-- Plugin có được build cho đúng plugin API/SPI không.
-- Các thư viện phụ thuộc không xung đột với thư viện Nexus.
-- Edition/license có cho phép tính năng được dùng không.
-- Có giới hạn về cluster, HA, blob store hoặc repository format không.
+Do not compare only major versions. Plugins may depend on internal APIs or runtimes that change across patch/minor releases. Verify:
+- The plugin explicitly declares support for the exact Nexus version.
+- Runtime/Java dependencies are compatible.
+- The plugin was built against the right plugin API/SPI.
+- Dependent libraries do not conflict with Nexus libraries.
+- Edition/license permits the features used.
+- Whether limitations exist for clustering, HA, blob stores, or repository formats.
 
-Một thử nghiệm trên Nexus version cũ không xác nhận plugin chạy an toàn trên bản mới.
+A successful test on an older Nexus version does not confirm the plugin runs safely on a newer release.
 
-### 6.2. Đọc release notes và support matrix
+### 6.2. Reading Release Notes and Support Matrices
 
-Ưu tiên nguồn chính thức của sản phẩm để xác định tính năng có sẵn, API được công bố, repository format và thay đổi tương thích. Với plugin bên ngoài, đọc release notes của plugin và xem liệu maintainer có công bố phiên bản Nexus được kiểm tra.
+Prioritize official product sources to determine available features, published APIs, repository formats, and compatibility changes. For external plugins, read plugin release notes to see if maintainers publish tested Nexus versions.
 
-Nếu không có support matrix:
-- Hỏi publisher về version Nexus đã test.
-- Xem CI/test workflow của dự án nếu công khai.
-- Kiểm tra ngày release gần nhất và issue tương thích còn mở.
-- Tự chạy test matrix trong staging.
-- Ghi rõ mức bằng chứng còn thiếu trước khi quyết định production.
+If no support matrix exists:
+- Ask the publisher which Nexus versions were tested.
+- Inspect the project's CI/test workflows if public.
+- Check the latest release date and open compatibility issues.
+- Run your own test matrix in staging.
+- Document missing evidence explicitly before deciding on production.
 
-Không tự tạo kết luận “supported” khi chỉ có một issue comment hoặc người dùng báo chạy thành công.
+Never conclude "supported" solely from a single issue comment or a user reporting it worked.
 
-## 7. Đánh giá nguồn gốc và chuỗi cung ứng của plugin
+## 7. Evaluating Plugin Provenance and Supply Chain
 
-Plugin chạy trong hoặc gần Nexus có thể có quyền truy cập rộng tới filesystem, network, repository metadata, credentials hoặc process runtime tùy API và cách đóng gói. Vì vậy cần xem plugin như một phần mềm production có bề mặt tấn công.
+Plugins running inside or alongside Nexus can gain broad access to filesystems, networks, repository metadata, credentials, or the process runtime depending on APIs and packaging. Treat plugins as production software with an attack surface.
 
-Checklist nguồn gốc:
+Provenance checklist:
 
-1. **Publisher:** xác minh tổ chức/tài khoản phát hành, lịch sử duy trì và kênh liên lạc.
-2. **Source repository:** có source tương ứng binary không; license rõ không; ai review thay đổi?
-3. **Release artifact:** tải từ kênh chính thức của publisher; kiểm checksum/signature nếu có.
-4. **Build provenance:** binary được build từ commit/tag nào, CI nào, dependency nào?
-5. **Dependencies:** kiểm tra SBOM, thư viện transitive, version pin và license.
-6. **Security:** xem CVE/advisory, issue bảo mật, quy trình disclosure và lịch vá.
-7. **Permissions:** plugin cần quyền gì; có kết nối ra ngoài hoặc đọc secret không?
-8. **Maintenance:** ngày release cuối, tốc độ phản hồi issue và kế hoạch tương thích Nexus tiếp theo.
+1. **Publisher:** verify the publishing organization/account, maintenance history, and contact channels.
+2. **Source repository:** does source exist matching the binary; is the license clear; who reviews changes?
+3. **Release artifact:** download from the publisher's official channel; verify checksums/signatures if available.
+4. **Build provenance:** from which commit/tag, CI system, and dependencies was the binary built?
+5. **Dependencies:** inspect SBOM, transitive libraries, version pinning, and licenses.
+6. **Security:** check CVEs/advisories, security issues, disclosure process, and patch cadence.
+7. **Permissions:** what privileges does the plugin require; does it make outbound connections or read secrets?
+8. **Maintenance:** last release date, issue responsiveness, and roadmap for upcoming Nexus compatibility.
 
-Không dùng binary được chia sẻ qua chat, file hosting không xác minh hoặc mirror không có nguồn phát hành đáng tin. Không tắt antivirus, signature check hay policy của hệ thống chỉ để cài một plugin.
+Never use binaries shared over chat, unverified file hosts, or untrusted mirrors. Never disable antivirus, signature checks, or system policies just to install a plugin.
 
-### 7.1. License và quyền sử dụng
+### 7.1. Licensing and Usage Rights
 
-Kiểm tra license của plugin và dependency trước khi đưa vào doanh nghiệp. “Open source” không có nghĩa được phép dùng tùy ý trong mọi sản phẩm; cần xem điều khoản phân phối, sửa đổi, attribution, copyleft và nghĩa vụ cung cấp source nếu áp dụng. Nếu plugin chứa dependency có license không tương thích với policy nội bộ, chuyển sang legal/security review trước khi triển khai.
+Check plugin and dependency licenses before adopting in an enterprise. "Open source" does not mean unrestricted use in every product; review distribution, modification, attribution, copyleft terms, and source disclosure obligations if applicable. If a plugin contains dependencies incompatible with internal policy, escalate to legal/security review before deploying.
 
-## 8. Chọn cơ chế tích hợp phù hợp trước khi chọn plugin
+## 8. Choosing the Right Integration Mechanism Before Choosing a Plugin
 
-Không phải mọi yêu cầu tích hợp đều cần plugin. Đánh giá lần lượt:
+Not every integration requirement calls for a plugin. Evaluate in order:
 
-| Nhu cầu | Cơ chế nên xem xét trước |
+| Requirement | Mechanism to Consider First |
 | --- | --- |
-| Tạo/quản lý repository | UI và REST API được Nexus công bố |
-| Tự động publish/consume artifact | Client chuẩn của format và endpoint repository |
-| CI/CD pipeline | Plugin/step của hệ thống CI hoặc gọi CLI/API |
-| Nhận sự kiện/notification | Webhook hoặc event mechanism nếu version hỗ trợ |
-| Đồng bộ identity | LDAP/SAML/OIDC/realm hoặc integration được công bố theo edition |
-| Báo cáo/quan sát | API, logs, metrics và monitoring được hỗ trợ |
-| Format chưa được hỗ trợ sẵn | Kiểm tra format chính thức, roadmap hoặc giải pháp repository chuyên biệt; sau đó mới đánh giá plugin |
+| Create/manage repositories | Nexus UI and published REST API |
+| Automate artifact publish/consume | Format's standard client and repository endpoints |
+| CI/CD pipelines | CI system plugins/steps or CLI/API calls |
+| Receive events/notifications | Webhooks or event mechanisms if supported by version |
+| Identity sync | LDAP/SAML/OIDC/realms or published edition integrations |
+| Reporting/observability | Supported APIs, logs, metrics, and monitoring |
+| Format not natively available | Check official formats, roadmap, or dedicated repository solutions before evaluating plugins |
 
-Dùng API/CLI được công bố thường giảm sự phụ thuộc vào plugin nạp trong process Nexus. Tuy nhiên API cũng có versioning, authentication và compatibility requirements; phải dùng endpoint/documentation đúng phiên bản, không coi API nội bộ chưa công bố là hợp đồng ổn định.
+Using published APIs/CLIs generally reduces reliance on code loaded inside the Nexus process. However, APIs also carry versioning, authentication, and compatibility constraints; use version-matched endpoints/documentation and never treat unpublished internal APIs as stable contracts.
 
-Nếu cần một format mới, hãy xác định liệu Nexus đã hỗ trợ format đó ở edition/version khác hay không, hoặc có một repository manager chuyên dụng phù hợp hơn. Plugin cộng đồng chỉ là một phương án sau khi đánh giá support và lifecycle.
+When a new format is needed, check whether Nexus supports it in another edition/version or whether a dedicated repository manager is a better fit. Community plugins are an option only after evaluating support and lifecycle.
 
-## 9. Quy trình đánh giá plugin trong sandbox
+## 9. Sandbox Plugin Evaluation Process
 
-Không thử plugin mới trực tiếp trên production. Quy trình tham khảo:
+Never test new plugins directly in production. Reference workflow:
 
 ```mermaid
 flowchart TD
-    R["Yêu cầu tích hợp"] --> A["Kiểm tra tính năng/API chính thức"]
-    A --> B{"Có đáp ứng?"}
-    B -- Có --> C["Dùng cơ chế chính thức"]
-    B -- Không --> D["Đánh giá plugin bên ngoài"]
+    R["Integration requirement"] --> A["Check official features/APIs"]
+    A --> B{"Does it meet needs?"}
+    B -- Yes --> C["Use official mechanism"]
+    B -- No --> D["Evaluate external plugin"]
     D --> E["Source, publisher, license, security"]
-    E --> F{"Bằng chứng đạt?"}
-    F -- Không --> X["Từ chối hoặc yêu cầu thêm bằng chứng"]
-    F -- Có --> G["Staging đúng Nexus version/edition"]
+    E --> F{"Evidence passes?"}
+    F -- No --> X["Reject or request more evidence"]
+    F -- Yes --> G["Staging with matching Nexus version/edition"]
     G --> H["Functional + security + upgrade tests"]
-    H --> I{"Đạt acceptance?"}
-    I -- Không --> Y["Gỡ/rollback sandbox, ghi blocker"]
-    I -- Có --> J["Phê duyệt owner, support và rollback"]
-    J --> K["Triển khai có change control"]
-    K --> L["Monitor và review định kỳ"]
+    H --> I{"Meets acceptance?"}
+    I -- No --> Y["Remove/rollback sandbox, log blockers"]
+    I -- Yes --> J["Approve owner, support, and rollback"]
+    J --> K["Deploy under change control"]
+    K --> L["Monitor and review periodically"]
 ```
 
-### 9.1. Chuẩn bị staging
+### 9.1. Preparing Staging
 
-Staging nên tương đồng production ở các yếu tố quan trọng:
-- Cùng Nexus version/edition và Java/runtime.
-- Cùng kiểu triển khai (standalone/cluster) nếu liên quan.
-- Cùng loại repository format cần tích hợp.
-- Blob store và database tương đương về loại, nhưng dùng dữ liệu thử.
-- Network egress, TLS, identity và authentication gần giống production.
-- Backup/snapshot trước khi cài.
-- Tạo test repository và package không nhạy cảm.
+Staging should mirror production across critical factors:
+- Same Nexus version/edition and Java/runtime.
+- Same deployment topology (standalone/cluster) where relevant.
+- Same repository formats to integrate.
+- Equivalent types of blob store and database, using test data.
+- Similar network egress, TLS, identity, and authentication to production.
+- Pre-installation backup/snapshot.
+- Test repositories and non-sensitive packages.
 
-Không clone nguyên production credentials hoặc dữ liệu nhạy cảm sang staging nếu chưa có biện pháp bảo vệ phù hợp.
+Never clone raw production credentials or sensitive data into staging without appropriate safeguards.
 
-### 9.2. Kiểm thử chức năng và lỗi
+### 9.2. Functional and Failure Testing
 
-Tạo bộ test theo yêu cầu plugin:
-- Cài đặt/khởi động và trạng thái plugin.
-- Hành vi với repository format cần dùng.
-- Upload/download/list/search theo use case.
-- Quyền read/write và anonymous access.
-- Xử lý lỗi network, timeout, upstream unavailable.
-- Hiệu năng khi nhiều request đồng thời.
-- Log, metrics và thông tin audit.
-- Hành vi khi Nexus restart hoặc node failover nếu kiến trúc có HA.
-- Data integrity và khả năng khôi phục.
-- Không làm hỏng repository khác hoặc REST API hiện hữu.
+Create a test suite covering plugin requirements:
+- Installation/startup and plugin state.
+- Behavior with target repository formats.
+- Upload/download/list/search per use cases.
+- Read/write permissions and anonymous access.
+- Network error, timeout, and upstream unavailability handling.
+- Performance under concurrent requests.
+- Logs, metrics, and audit information.
+- Behavior across Nexus restarts or node failovers if HA is used.
+- Data integrity and recoverability.
+- No breakage to existing repositories or REST APIs.
 
-Kiểm thử âm tính cũng quan trọng: user không có quyền phải bị từ chối; request sai format/path phải thất bại an toàn; lỗi upstream không được trả artifact không rõ nguồn.
+Negative testing matters equally: unauthorized users must be rejected; malformed format/path requests must fail safely; upstream errors must never return unverified artifacts.
 
-## 10. Cài đặt và quản lý plugin có kiểm soát
+## 10. Controlled Plugin Installation and Management
 
-Cơ chế cài plugin có thể khác giữa plugin framework, edition và Nexus version. Chỉ làm theo hướng dẫn được publisher/Nexus công bố cho đúng bản. Không suy ra đường dẫn plugin directory, lệnh cài hoặc tham số JVM từ một bài blog cũ.
+Plugin installation mechanics vary by plugin framework, edition, and Nexus version. Follow only instructions published by the publisher/Nexus for that exact release. Do not infer plugin directories, install commands, or JVM flags from outdated blog posts.
 
-Trước khi cài:
-- Đã xác minh publisher, binary, checksum/signature và license.
-- Đã xác nhận compatibility matrix.
-- Đã lưu bản cấu hình và backup theo quy trình Nexus.
-- Có cửa sổ thay đổi và người có quyền admin.
-- Đã thống nhất cách theo dõi log và điều kiện dừng.
-- Có kế hoạch gỡ/rollback được thử trên staging.
+Before installing:
+- Verified publisher, binary, checksum/signature, and license.
+- Confirmed compatibility matrix.
+- Saved configuration and backups per Nexus procedures.
+- Approved change window and an admin-privileged operator.
+- Agreed log monitoring and stop conditions.
+- Tested removal/rollback plan in staging.
 
-Trong quá trình cài:
-1. Dùng tài khoản admin được phân công.
-2. Lấy artifact từ nguồn phát hành đã xác minh.
-3. Thực hiện đúng bước cài đặt cho version.
-4. Restart/reload chỉ khi tài liệu yêu cầu; đánh giá ảnh hưởng availability.
-5. Xem startup log, plugin state và error/warning.
-6. Thử use case tối thiểu trên repository sandbox.
-7. Lưu version, checksum, thời gian, người thực hiện và kết quả.
+During installation:
+1. Use an assigned admin account.
+2. Retrieve the artifact from the verified release channel.
+3. Follow the exact installation steps for that version.
+4. Restart/reload only when required by documentation; assess availability impact.
+5. Inspect startup logs, plugin status, and errors/warnings.
+6. Test minimal use cases on a sandbox repository.
+7. Record version, checksum, timestamp, operator, and outcome.
 
-Không chép jar/plugin vào thư mục tùy ý hoặc thay đổi classpath nội bộ nếu tài liệu không yêu cầu. Việc sửa trực tiếp thư viện Nexus có thể làm mất khả năng hỗ trợ và khiến nâng cấp khó dự đoán.
+Do not copy JARs/plugins into arbitrary directories or alter the internal classpath unless documented. Directly modifying Nexus libraries can void support and make upgrades unpredictable.
 
-## 11. Nâng cấp Nexus và plugin
+## 11. Upgrading Nexus and Plugins
 
-Hai vòng đời phải được phối hợp:
-- Nexus Repository có version/edition release riêng.
-- Plugin có release riêng và compatibility riêng.
+Two lifecycles must be coordinated:
+- Nexus Repository has its own version/edition releases.
+- Plugins have separate releases and compatibility matrices.
 
-Không nâng Nexus production rồi mới hy vọng plugin hiện tại tương thích. Trước mỗi lần nâng cấp:
-1. Kiểm tra ma trận Nexus version mới với plugin version hiện tại.
-2. Kiểm tra plugin release mới có yêu cầu runtime/API khác không.
-3. Đọc release notes, deprecated API và migration note.
-4. Chạy upgrade rehearsal trên staging với bản sao dữ liệu thích hợp.
-5. Kiểm repository, upload/download, permission, performance và recovery.
-6. Quyết định nâng plugin trước, nâng Nexus trước hay gỡ plugin dựa trên hướng dẫn tương thích.
-7. Ghi kết quả, owner và điều kiện rollback.
+Never upgrade production Nexus first and hope existing plugins remain compatible. Before each upgrade:
+1. Check the new Nexus version matrix against current plugin versions.
+2. Check whether newer plugin releases require different runtimes/APIs.
+3. Read release notes, deprecated APIs, and migration notes.
+4. Run an upgrade rehearsal in staging with an appropriate data copy.
+5. Verify repositories, uploads/downloads, permissions, performance, and recovery.
+6. Decide whether to upgrade the plugin first, upgrade Nexus first, or remove the plugin based on compatibility guidance.
+7. Record results, owner, and rollback triggers.
 
-Nếu publisher chưa xác nhận phiên bản Nexus sắp dùng, xem đây là **rủi ro chưa giải quyết**. Có thể trì hoãn nâng cấp, thay plugin, tự duy trì fork hoặc loại bỏ tính năng tùy mức độ quan trọng; cần có quyết định được phê duyệt.
+If the publisher has not confirmed the upcoming Nexus version, treat it as an **unresolved risk**. You can delay upgrading, replace the plugin, maintain an internal fork, or retire the feature depending on criticality; an approved decision is required.
 
-## 12. Rollback và khôi phục khi plugin gây lỗi
+## 12. Rollback and Recovery When a Plugin Causes Failures
 
-Rollback không chỉ là xóa file plugin. Plugin có thể đã:
-- Thay đổi cấu hình hoặc repository metadata.
-- Tạo database schema/data.
-- Ghi artifact hoặc metadata theo format riêng.
-- Thêm scheduled task, listener hoặc background job.
-- Tạo side effect trên upstream hoặc hệ thống ngoài.
+Rollback is more than deleting a plugin file. A plugin may have:
+- Changed configuration or repository metadata.
+- Created database schemas/data.
+- Written artifacts or metadata in custom formats.
+- Added scheduled tasks, listeners, or background jobs.
+- Triggered side effects on upstreams or external systems.
 
-Vì vậy, trước khi triển khai phải hiểu plugin có migration/data side effect hay không và xác định cách quay lui được publisher hỗ trợ.
+Before deploying, understand whether the plugin introduces migrations/data side effects and define a publisher-supported rollback path.
 
-Một kế hoạch rollback gồm:
-- Phiên bản Nexus/plugin trước thay đổi.
-- Backup nhất quán database, blob store và cấu hình theo phương pháp hỗ trợ.
-- Snapshot/staging evidence và test restore.
-- Cách disable/uninstall plugin được tài liệu chỉ định.
-- Xử lý dữ liệu do plugin tạo ra.
-- Kiểm tra repository sau rollback.
-- Người quyết định dừng và người thực hiện khôi phục.
+A rollback plan includes:
+- Pre-change Nexus/plugin versions.
+- Consistent backups of database, blob stores, and configuration using supported methods.
+- Snapshot/staging evidence and restore testing.
+- Documented procedure to disable/uninstall the plugin.
+- Handling of data generated by the plugin.
+- Post-rollback repository verification.
+- Designated stop-decision authority and recovery operator.
 
-Không restore riêng database hoặc blob store theo cách phá vỡ tính nhất quán. Không xóa plugin binary rồi giả định mọi side effect đã biến mất. Nếu plugin làm Nexus không khởi động, dùng recovery procedure đã thử và hỗ trợ bởi tài liệu; nếu chưa có, escalte theo support/incident plan của tổ chức.
+Never restore only the database or only blob stores in a way that breaks consistency. Never delete a plugin binary and assume all side effects vanish. If a plugin prevents Nexus from starting, follow tested recovery procedures from documentation; if none exist, escalate per the organization's support/incident plan.
 
-## 13. Vận hành, quan sát và quản lý vòng đời
+## 13. Operations, Observability, and Lifecycle Management
 
-Plugin production cần owner và quy trình tương tự một dịch vụ phụ thuộc quan trọng.
+Production plugins require owners and governance like any critical dependency service.
 
-| Nội dung | Việc cần quản lý |
+| Area | What to Manage |
 | --- | --- |
-| Ownership | Đội phụ trách, contact và người duyệt nâng cấp |
+| Ownership | Responsible team, contacts, and upgrade approver |
 | Version inventory | Nexus version, plugin version, checksum, source |
-| Compatibility | Ma trận version và ngày kiểm tra gần nhất |
-| Security | CVE/advisory, dependency, patch SLA |
+| Compatibility | Version matrix and last verified date |
+| Security | CVEs/advisories, dependencies, patch SLA |
 | Health | Startup status, error logs, latency, thread/resource usage |
-| Change | Cài, cấu hình, nâng cấp, gỡ và audit |
-| Backup/recovery | Side effect, dữ liệu, restore test |
-| Support | Publisher, hợp đồng, escalation path |
-| End of life | Maintainer bỏ dự án, thay thế hoặc retire plugin |
+| Change | Installation, config, upgrades, removal, and audits |
+| Backup/recovery | Side effects, data, restore tests |
+| Support | Publisher, contracts, escalation paths |
+| End of life | Abandoned project, replacement, or plugin retirement |
 
-Theo dõi Nexus log để phát hiện class-loading errors, plugin startup failures, API exceptions, thread leak, tăng CPU/heap và request latency. Không nên chỉ giám sát endpoint HTTP của Nexus; plugin có thể gây lỗi một tính năng trong khi health endpoint chung vẫn trả OK.
+Monitor Nexus logs for class-loading errors, plugin startup failures, API exceptions, thread leaks, rising CPU/heap usage, and request latency. Do not monitor only Nexus's general HTTP health endpoint; a plugin can break specific features while the general health check still returns OK.
 
-Định kỳ rà soát:
-- Plugin còn cần thiết không?
-- Publisher còn phát hành và xử lý security issue không?
-- Nexus version sắp nâng có được hỗ trợ không?
-- Có cơ chế tích hợp chính thức thay thế không?
-- Dependency có CVE hoặc license thay đổi không?
-- Có thể gỡ plugin mà không mất dữ liệu/workflow quan trọng không?
+Periodically review:
+- Is the plugin still needed?
+- Does the publisher still release updates and address security issues?
+- Is the next planned Nexus version supported?
+- Has an official integration mechanism emerged as a replacement?
+- Have dependency CVEs or licenses changed?
+- Can the plugin be removed without losing critical data/workflows?
 
-## 14. Ví dụ ra quyết định
+## 14. Decision-Making Examples
 
-### Tình huống A: Có REST API chính thức
+### Scenario A: An Official REST API Exists
 
-Đội muốn tự động tạo repository và cập nhật quyền bằng một plugin tùy biến.
+A team wants to automate creating repositories and updating permissions via a custom plugin.
 
-**Cách xử lý:** Trước tiên kiểm tra REST API/UI được Nexus công bố cho version/edition. Nếu đáp ứng yêu cầu, dùng API và authentication được hỗ trợ thay vì nạp code vào process Nexus. Plugin chỉ đáng xem xét khi có nhu cầu không thể đáp ứng bằng API và có owner vận hành.
+**Handling:** First check the UI/REST API published by Nexus for your version/edition. If it meets requirements, use the supported API and authentication instead of loading code into the Nexus process. A plugin is only worth considering when APIs cannot satisfy the requirement and an operational owner exists.
 
-### Tình huống B: Plugin community chỉ hỗ trợ Nexus cũ
+### Scenario B: Community Plugin Only Supports Older Nexus
 
-Plugin format mới hoạt động trên Nexus staging cũ, nhưng tổ chức đang chuẩn bị nâng Nexus.
+A new format plugin works on older staging Nexus, while the organization prepares to upgrade Nexus.
 
-**Cách xử lý:** Không suy ra tương thích ở version mới. Yêu cầu publisher xác nhận matrix; nếu không có, thử staging đúng version đích, kiểm API/runtime và có phương án thay thế. Không đưa plugin vào production upgrade khi chưa có bằng chứng.
+**Handling:** Do not assume compatibility on the new version. Ask the publisher to confirm their matrix; if unavailable, test in staging on the exact target version, verify API/runtime compatibility, and prepare alternatives. Do not include the plugin in a production upgrade without evidence.
 
-### Tình huống C: Binary có trên kho chia sẻ nhưng thiếu source/checksum
+### Scenario C: Binary on a Shared Drive Without Source/Checksum
 
-Một nhóm gửi file plugin jar qua chat và nói đã dùng ổn.
+A team shares a plugin JAR via chat saying it works fine.
 
-**Cách xử lý:** Không cài vào Nexus. Yêu cầu source/release từ publisher, provenance và checksum/signature đáng tin cậy. Nếu không xác minh được nguồn gốc, từ chối sử dụng hoặc tổ chức phải thực hiện review/build nội bộ theo quy trình supply-chain.
+**Handling:** Do not install into Nexus. Require source/releases from the publisher, provenance, and trusted checksums/signatures. If origin cannot be verified, reject it or have the organization perform an internal review/build under supply-chain governance.
 
-### Tình huống D: Plugin không có maintainer hoạt động
+### Scenario D: Plugin Has No Active Maintainer
 
-Plugin cộng đồng đáp ứng chức năng nhưng release cuối đã lâu và issue bảo mật không được phản hồi.
+A community plugin meets functional needs, but its last release is old and security issues go unanswered.
 
-**Cách xử lý:** Đánh giá rủi ro maintenance và khả năng tự fork. Nếu plugin nằm trên đường phát hành quan trọng, không tiếp tục phụ thuộc mà không có owner nội bộ, kế hoạch vá và kiểm thử tương thích. Xem API/tính năng chính thức hoặc giải pháp khác.
+**Handling:** Assess maintenance risk and ability to fork internally. If the plugin sits on a critical release path, do not continue relying on it without an internal owner, patching plan, and compatibility testing. Evaluate official APIs/features or alternative solutions.
 
-### Tình huống E: Plugin cần quyền quá rộng
+### Scenario E: Plugin Requests Overly Broad Permissions
 
-Plugin yêu cầu truy cập toàn bộ filesystem, credentials và network nhưng chỉ cần đọc metadata một repository.
+A plugin asks for full filesystem, credential, and network access just to read metadata of one repository.
 
-**Cách xử lý:** Yêu cầu publisher giải thích quyền và luồng dữ liệu. Nếu không thể thu hẹp hoặc cô lập quyền theo cách được hỗ trợ, đánh giá là rủi ro cao; không cấp quyền rộng trên production chỉ để tiện triển khai.
+**Handling:** Require the publisher to explain permissions and data flows. If privileges cannot be scoped down or isolated in a supported manner, classify it as high risk; never grant broad production permissions just for deployment convenience.
 
-### Tình huống F: Plugin cài được nhưng Nexus restart lỗi
+### Scenario F: Plugin Installs but Nexus Fails to Restart
 
-Sau khi cài, Nexus không khởi động hoặc log có class-loading/API errors.
+After installation, Nexus fails to start or logs show class-loading/API errors.
 
-**Cách xử lý:** Dừng rollout, theo recovery/rollback plan đã thử, thu thập log và version inventory. Không tiếp tục cài thêm plugin hoặc sửa classpath bằng phỏng đoán. Nếu không phục hồi được theo runbook, escalte tới publisher hoặc support channel phù hợp.
+**Handling:** Halt the rollout, follow the tested recovery/rollback plan, and capture logs and version inventory. Do not install additional plugins or guess classpath edits. If unrecoverable via runbook, escalate to the publisher or appropriate support channel.
 
-## 15. Checklist trước khi chấp thuận plugin cộng đồng
+## 15. Pre-Approval Checklist for Community Plugins
 
-- [ ] Đã kiểm tra tính năng tích hợp sẵn và API chính thức trước.
-- [ ] Publisher và source repository được xác minh.
-- [ ] Binary lấy từ kênh phát hành tin cậy; checksum/signature/provenance được kiểm tra khi có.
-- [ ] License của plugin và dependency được phê duyệt.
-- [ ] Nexus edition/version, runtime và plugin API nằm trong matrix đã kiểm chứng.
-- [ ] Có lịch sử release, maintainer và quy trình security response.
-- [ ] Dependency/SBOM và CVE đã được rà soát.
-- [ ] Quyền plugin cần là tối thiểu và phù hợp.
-- [ ] Functional, negative, performance, HA/restart và data integrity tests đạt trên staging.
-- [ ] Đã thử cài/nâng/gỡ trên môi trường đại diện.
-- [ ] Backup/restore và rollback đã được diễn tập.
-- [ ] Có owner nội bộ, support/escalation path và patch plan.
-- [ ] Có inventory, monitoring và lịch review vòng đời.
-- [ ] Thay đổi production được duyệt và có cửa sổ triển khai.
+- [ ] Checked built-in features and official APIs first.
+- [ ] Verified publisher and source repository.
+- [ ] Binary obtained from trusted release channel; checksum/signature/provenance verified when available.
+- [ ] Plugin and dependency licenses approved.
+- [ ] Nexus edition/version, runtime, and plugin API lie within a verified matrix.
+- [ ] Active release history, maintainer, and security response process exist.
+- [ ] Dependencies/SBOM and CVEs reviewed.
+- [ ] Required plugin permissions are minimal and appropriate.
+- [ ] Functional, negative, performance, HA/restart, and data integrity tests passed in staging.
+- [ ] Tested install/upgrade/uninstall in a representative environment.
+- [ ] Backup/restore and rollback rehearsed.
+- [ ] Internal owner, support/escalation path, and patch plan assigned.
+- [ ] Inventory, monitoring, and lifecycle review schedule established.
+- [ ] Production change approved with a change window.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Tích hợp sẵn hoặc được Sonatype hỗ trợ chính thức đem lại tài liệu, điều kiện tương thích và phạm vi hỗ trợ có thể xác minh theo version/edition và hợp đồng. Plugin cộng đồng có thể mở rộng khả năng của Nexus, nhưng tổ chức cần tự đánh giá nguồn gốc, license, bảo mật, dependency, compatibility, maintenance và trách nhiệm xử lý sự cố.
+Built-in or Sonatype officially supported integrations bring verifiable documentation, compatibility terms, and support scope by version/edition and contract. Community plugins can extend Nexus capabilities, but the organization must independently evaluate provenance, licensing, security, dependencies, compatibility, maintenance, and incident ownership.
 
-Hãy kiểm tra cơ chế UI/API/tích hợp chính thức trước; chỉ chọn plugin bên ngoài khi có lý do rõ ràng, publisher tin cậy, ma trận tương thích, staging test, owner và rollback plan. Với thành phần ảnh hưởng tới lưu trữ hoặc phân phối artifact, **“cài được” chỉ là bước đầu; khả năng duy trì, nâng cấp và phục hồi mới quyết định plugin có phù hợp production hay không**.
-
+Check official UI/API/integration mechanisms first; adopt external plugins only with clear justification, trusted publishers, compatibility matrices, staging tests, owners, and rollback plans. For components affecting artifact storage or distribution, **"able to install" is only step one; maintainability, upgradeability, and recoverability determine whether a plugin is fit for production**.

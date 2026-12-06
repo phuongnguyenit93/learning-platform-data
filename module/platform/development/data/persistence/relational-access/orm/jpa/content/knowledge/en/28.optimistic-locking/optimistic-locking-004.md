@@ -1,68 +1,68 @@
-# Kiểm tra phiên bản khi cập nhật và xóa entity
+# Version Checking When Updating and Deleting Entities
 
-Trong một ứng dụng nhiều người dùng, hai transaction có thể **đọc cùng một bản ghi tại hai thời điểm gần nhau**, sau đó cùng cố cập nhật hoặc xóa bản ghi ấy. Nếu hệ thống chỉ dùng khóa chính để xác định hàng cần ghi, thao tác sau có thể **ghi đè thay đổi của thao tác trước** hoặc xóa một entity mà trạng thái đã thay đổi kể từ khi người dùng xem nó. Đây là nhóm vấn đề *lost update*, *stale write* và *stale delete*.
+In a multi-user application, two transactions can **read the same record at close points in time**, then both attempt to update or delete that record. If the system uses only the primary key to identify the row to write, the later operation can **overwrite the earlier operation's change** or delete an entity whose state changed since the user viewed it. This is the family of *lost update*, *stale write*, and *stale delete* problems.
 
-**Khóa lạc quan** (*optimistic locking*) của JPA sử dụng thuộc tính `@Version` để phát hiện xung đột khi một entity đã được thay đổi bởi giao dịch khác kể từ phiên bản mà transaction hiện tại dựa vào. Cơ chế này đặc biệt phù hợp với ứng dụng có nhiều lượt đọc, thời gian người dùng suy nghĩ/chỉnh sửa dài và tỷ lệ cập nhật đồng thời trên cùng bản ghi không quá cao.
+JPA's **optimistic locking** uses a `@Version` attribute to detect conflicts when an entity has been modified by another transaction since the version the current transaction relied upon. This mechanism is especially well suited to applications with many reads, long user think/edit times, and moderate rates of concurrent updates on the same record.
 
-Ví dụ, hai nhân viên cùng mở đơn hàng `#101`:
+For example, two staff members open order `#101` at the same time:
 
 ```text
-Thời điểm      Nhân viên A                     Nhân viên B
+Time           Staff Member A                  Staff Member B
 ------------------------------------------------------------------
-10:00          Đọc Order#101, version = 7
-10:01                                          Đọc version = 7
-10:02          Đổi trạng thái, commit
+10:00          Read Order#101, version = 7
+10:01                                          Read version = 7
+10:02          Change status, commit
                Database version = 8
-10:03                                          Cố sửa theo version 7
+10:03                                          Attempt edit at version 7
                                                -> Conflict / rollback
 ```
 
-Nếu A cập nhật thành công, B **không được âm thầm ghi đè** dữ liệu dựa trên phiên bản 7. Khi xóa, vấn đề tương tự: nếu A đã chỉnh sửa order từ version 7 lên 8, B không nên xóa bản ghi chỉ vì B vẫn thấy nút “Xóa” trên trang đã mở từ trước.
+If A updates successfully, B **must not silently overwrite** data based on version 7. The same holds for deletion: if A edited the order from version 7 to 8, B should not delete the record merely because B still sees a “Delete” button on an older open page.
 
-Bài học này tập trung đúng vào **kiểm tra phiên bản khi cập nhật và xóa entity** trong chương **Khóa lạc quan** của module **Data Persistence Relational Access ORM JPA**. Chúng ta sẽ đi từ `@Version`, SQL có điều kiện version, lifecycle của managed/detached entity, `merge`/`remove`, cách áp dụng `expectedVersion` trong REST API, thời điểm báo lỗi transaction, xung đột với bulk UPDATE/DELETE, soft delete, tác động quan hệ và kiểm thử đồng thời.
+This lesson focuses directly on **version checking when updating and deleting entities** in the **Optimistic Locking** chapter of the **Data Persistence Relational Access ORM JPA** module. We move from `@Version`, version-conditioned SQL, the lifecycle of managed/detached entities, `merge`/`remove`, applying `expectedVersion` in REST APIs, transaction failure timing, conflicts with bulk UPDATE/DELETE, soft deletes, relationship impacts, and concurrency testing.
 
-## 1. Vì sao khóa chính không đủ để phát hiện stale update?
+## 1. Why is the primary key insufficient to detect stale updates?
 
-Giả sử database chứa:
+Suppose the database contains:
 
 | id | status | shipping_address | version |
 |---:|---|---|---:|
 | 101 | PAID | 12 Main Street | 7 |
 
-Hai transaction lần lượt:
+Two transactions execute in turn:
 
 ```sql
--- T1 đọc:
+-- T1 reads:
 SELECT id, status, shipping_address, version
 FROM sales_orders
 WHERE id = 101;
 
--- T2 cũng đọc:
+-- T2 also reads:
 SELECT id, status, shipping_address, version
 FROM sales_orders
 WHERE id = 101;
 ```
 
-Không có kiểm tra version, một ứng dụng có thể thực thi:
+Without version checks, an application might execute:
 
 ```sql
--- T1 cập nhật địa chỉ:
+-- T1 updates address:
 UPDATE sales_orders
 SET shipping_address = '45 New Street'
 WHERE id = 101;
 
--- T2 dùng màn hình cũ và cập nhật lại một phần dữ liệu:
+-- T2 uses the old screen and partially re-updates data:
 UPDATE sales_orders
 SET shipping_address = '12 Main Street',
     status = 'SHIPPED'
 WHERE id = 101;
 ```
 
-Địa chỉ mới của T1 đã bị ghi đè dù T2 chưa từng biết về nó. `WHERE id=101` chỉ kiểm tra **đúng hàng nào**, không kiểm tra **hàng ấy còn đúng trạng thái mà người sửa đã đọc hay không**.
+T1's new address was overwritten even though T2 never knew about it. `WHERE id=101` only checks **which row**, not **whether the row still matches the state the editor read**.
 
-### 1.1. Điều kiện cập nhật an toàn hơn
+### 1.1. A safer update condition
 
-Thêm version:
+Add version:
 
 ```sql
 UPDATE sales_orders
@@ -72,7 +72,7 @@ WHERE id = 101
   AND version = 7;
 ```
 
-Nếu T1 thành công, version thành 8. Khi T2 thử:
+If T1 succeeds, version becomes 8. When T2 tries:
 
 ```sql
 UPDATE sales_orders
@@ -82,52 +82,52 @@ WHERE id = 101
   AND version = 7;
 ```
 
-database không còn row có đồng thời `id=101 AND version=7`, nên điều kiện không khớp. Với cơ chế kiểm tra số hàng bị ảnh hưởng, JPA provider có thể nhận ra **xung đột optimistic locking** và báo lỗi thay vì coi việc ghi đè là thành công.
+the database no longer has a row matching both `id=101 AND version=7`, so the predicate does not match. By inspecting the affected-row count, the JPA provider can recognize an **optimistic locking conflict** and raise an error rather than treating the overwrite as successful.
 
-**Các câu SQL là mô hình khái niệm.** SQL chính xác do provider sinh ra có thể khác theo dialect, mapping, inheritance, batching và chiến lược update; điểm cốt lõi là **điều kiện phiên bản và phát hiện stale write**, không phải provider luôn sinh đúng cú pháp trên.
+**These SQL statements are conceptual models.** The exact SQL generated by a provider can vary by dialect, mapping, inheritance, batching, and update strategy; the core point is **the version condition and stale-write detection**, not that the provider always emits this exact syntax.
 
-### 1.2. Bản chất optimistic locking
+### 1.2. Essence of optimistic locking
 
-Khóa lạc quan:
+Optimistic locking:
 
-- Không cần giữ row lock xuyên suốt thời gian người dùng đọc và chỉnh sửa form.
-- Ghi nhớ version đại diện cho trạng thái đã đọc.
-- Khi ghi, kiểm tra version hiện hành có còn đúng không.
-- Nếu không khớp, báo xung đột để caller xử lý.
-- Chỉ một transaction đang cạnh tranh trên cùng version có thể hoàn thành ghi theo semantics cơ chế version phù hợp.
+- Does not need to hold a row lock throughout the time a user reads and edits a form.
+- Records the version representing the read state.
+- On write, verifies that the current version still matches.
+- On mismatch, reports a conflict for the caller to handle.
+- Only one competing transaction on the same version can complete its write under the version mechanism's semantics.
 
-Nó **không** có nghĩa database không dùng bất kỳ row lock nào. Câu SQL UPDATE/DELETE vẫn sử dụng locking/concurrency control của database để thực hiện an toàn. “Lạc quan” nói về **không giữ khóa độc quyền trong toàn bộ khoảng đọc–sửa** và dùng version để phát hiện cạnh tranh, chứ không loại bỏ mọi database lock.
+It does **not** mean the database uses no row locks whatsoever. SQL UPDATE/DELETE statements still use database locking/concurrency control to execute safely. “Optimistic” refers to **not holding an exclusive lock across the entire read–edit interval** and using versions to detect contention, rather than eliminating all database locks.
 
-## 2. Những tình huống cần kiểm tra version
+## 2. Situations requiring version checking
 
-| Tình huống | Rủi ro nếu thiếu kiểm tra |
+| Situation | Risk without checking |
 |---|---|
-| Hai nhân viên đổi trạng thái cùng đơn | Ghi đè trạng thái của người trước |
-| Người dùng mở form lâu rồi lưu | Ghi dữ liệu dựa trên snapshot cũ |
-| Admin xóa entity sau khi người khác sửa | Xóa bản ghi đã đổi mà admin chưa review |
-| Worker và HTTP request cùng cập nhật | Background job ghi đè người dùng hoặc ngược lại |
-| Hai tác vụ cùng phân bổ inventory | Mất một cập nhật nếu cùng sửa một số lượng |
-| REST PATCH có read-modify-write | Request cũ áp thay đổi lên bản mới |
-| `merge` một detached entity đã lâu | Copy stale state vào managed entity |
-| Soft delete cạnh tranh với update | Entity bị đánh dấu xóa khi trạng thái đã thay đổi |
+| Two staff change status of the same order | Overwriting the earlier person's status |
+| User leaves form open a long time then saves | Writing data based on an old snapshot |
+| Admin deletes an entity after someone else edited it | Deleting a changed record the admin did not review |
+| Worker and HTTP request update concurrently | Background job overwrites user or vice versa |
+| Two tasks allocate inventory concurrently | Losing one update when editing the same quantity |
+| REST PATCH with read-modify-write | Stale request applies changes over a newer version |
+| `merge` of an old detached entity | Copying stale state into a managed entity |
+| Soft delete racing with update | Entity marked deleted after state changed |
 
-Khóa lạc quan có ích khi tính đúng đắn yêu cầu: **nếu dữ liệu thay đổi kể từ lúc đọc, hãy báo conflict thay vì lặng lẽ áp thao tác cũ**.
+Optimistic locking is valuable whenever correctness requires: **if data changed since it was read, report a conflict rather than silently applying a stale operation**.
 
-Nhưng nó không thay thế:
+However, it does not replace:
 
-- **Authorization**: user có quyền sửa/xóa entity không?
-- **Business validation**: trạng thái PAID có được chuyển về DRAFT không?
-- **Uniqueness/foreign keys**: dữ liệu có vi phạm ràng buộc database không?
-- **Transaction boundary**: nhiều thao tác có atomicity không?
-- **Idempotency**: request bị retry có tạo tác dụng lặp không?
+- **Authorization**: is the user allowed to modify/delete the entity?
+- **Business validation**: can status `PAID` transition back to `DRAFT`?
+- **Uniqueness/foreign keys**: does the data violate database constraints?
+- **Transaction boundaries**: do multiple operations share atomicity?
+- **Idempotency**: does a retried request produce duplicate effects?
 
-Một hệ thống đúng cần phối hợp các cơ chế ấy.
+A sound system coordinates all of these mechanisms.
 
-## 3. Khai báo `@Version` trong entity
+## 3. Declaring `@Version` on an entity
 
-JPA hỗ trợ **version attribute** được đánh dấu bằng `@Version`. Với trường số, provider quản lý giá trị version theo lifecycle của entity.
+JPA supports a **version attribute** marked with `@Version`. For numeric fields, the provider manages the version value across the entity lifecycle.
 
-### 3.1. Entity mẫu
+### 3.1. Sample entity
 
 ```java
 package example.order.domain;
@@ -203,17 +203,17 @@ public enum OrderStatus {
 }
 ```
 
-Ứng dụng không cần tự đặt:
+The application does not need to write:
 
 ```java
 order.version = order.version + 1;
 ```
 
-cho một managed entity update bình thường. **Provider phải là nơi quản lý version** trong lifecycle theo contract của JPA. Việc ứng dụng tự sửa version ở entity không phải cách portable và dễ phá optimistic-lock semantics.
+for a normal managed entity update. **The provider must manage the version** in the lifecycle per the JPA contract. Modifying entity versions manually in application code is non-portable and easily breaks optimistic-lock semantics.
 
-### 3.2. Cột database
+### 3.2. Database column
 
-DDL khái niệm:
+Conceptual DDL:
 
 ```sql
 CREATE TABLE sales_orders (
@@ -226,20 +226,20 @@ CREATE TABLE sales_orders (
 );
 ```
 
-DDL thực tế phải điều chỉnh theo database dialect, ID generation, nullable/default và migration policy. Với dữ liệu legacy, bổ sung `NOT NULL version` thường cần **backfill** trước khi áp constraint; không thêm cột với NULL cho rows cũ rồi mong JPA hiểu chúng là entities versioned hợp lệ.
+Actual DDL must be adjusted for database dialect, ID generation, nullability/defaults, and migration policy. For legacy data, adding `NOT NULL version` usually requires **backfilling** before applying the constraint; do not add a column with NULLs on old rows and expect JPA to treat them as valid versioned entities.
 
-### 3.3. Quy tắc đối với field `@Version`
+### 3.3. Rules for the `@Version` field
 
-- Mỗi entity sử dụng một **version attribute** phù hợp, không khai báo nhiều trường `@Version` tùy tiện.
-- JPA chuẩn định nghĩa các kiểu version như `int`/`Integer`, `short`/`Short`, `long`/`Long` và `java.sql.Timestamp`; provider/version có thể hỗ trợ thêm kiểu khác, cần xác minh trước khi dựa vào.
-- Version là thuộc tính persistent được provider quản lý; không dùng setter public để client thay đổi trực tiếp.
-- Với entity có nhiều bảng secondary/inheritance, phải tuân thủ giới hạn mapping của version attribute theo Jakarta Persistence.
-- Kiểu số như `Long` thường dễ giải thích hơn timestamp vì không phụ thuộc độ chính xác thời gian của DB/JDBC.
-- Khi entity chưa persist, version có thể chưa được khởi tạo như entity đang tồn tại; không tự tạo quy tắc “version luôn bằng 1” cho mọi provider.
+- Each entity uses one suitable **version attribute**; do not arbitrarily declare multiple `@Version` fields.
+- Standard JPA defines version types such as `int`/`Integer`, `short`/`Short`, `long`/`Long`, and `java.sql.Timestamp`; specific providers/specs may support additional types—verify before relying on them.
+- Version is a persistent attribute managed by the provider; do not expose public setters for clients to alter it directly.
+- For entities using secondary tables or inheritance, follow Jakarta Persistence's mapping restrictions for version attributes.
+- Numeric types like `Long` are usually easier to reason about than timestamps because they do not depend on DB/JDBC temporal precision.
+- Before an entity is persisted, its version may not yet be initialized like an existing entity; do not invent a rule that “version always equals 1” across all providers.
 
-### 3.4. Một thay đổi trên database không nhất thiết tăng version
+### 3.4. A database change does not necessarily increment version
 
-Nếu SQL khác JPA trực tiếp sửa:
+If non-JPA SQL directly modifies:
 
 ```sql
 UPDATE sales_orders
@@ -247,40 +247,40 @@ SET status = 'SHIPPED'
 WHERE id = 101;
 ```
 
-mà **không cập nhật version**, một JPA transaction cũ có thể không phát hiện thay đổi qua version check. Vì vậy, mọi write path (JPA managed updates, bulk JPQL, native SQL, scheduled jobs, triggers) phải được review để bảo đảm cơ chế version không bị bỏ qua ở chỗ quan trọng.
+**without updating version**, an older JPA transaction may miss the change during its version check. Hence every write path (managed JPA updates, bulk JPQL, native SQL, scheduled jobs, triggers) must be reviewed to ensure versioning is not bypassed in critical places.
 
-## 4. Chu trình cập nhật managed entity
+## 4. Lifecycle of updating a managed entity
 
-Một thao tác thông thường:
+A typical operation:
 
 ```java
 SalesOrder order = em.find(SalesOrder.class, 101L);
 order.changeShippingAddress(
     "45 New Street", Instant.now());
-// flush hoặc commit sẽ đồng bộ thay đổi.
+// flush or commit synchronizes changes.
 ```
 
-Quy trình khái niệm:
+Conceptual flow:
 
 ```mermaid
 flowchart TD
     A["EntityManager.find(id)"]
     B["Managed entity\nid=101, version=7"]
-    C["Domain method đổi state"]
+    C["Domain method mutates state"]
     D["Flush / transaction commit"]
     E["SQL UPDATE\nWHERE id=101 AND version=7"]
-    F{"Row/version còn hợp lệ?"}
-    G["UPDATE thành công\nversion tiến lên"]
-    H["Optimistic locking conflict\ntransaction cần rollback"]
+    F{"Row/version still valid?"}
+    G["UPDATE succeeds\nversion advances"]
+    H["Optimistic locking conflict\ntransaction must roll back"]
 
     A --> B --> C --> D --> E --> F
-    F -->|"Có"| G
-    F -->|"Không"| H
+    F -->|"Yes"| G
+    F -->|"No"| H
 ```
 
-Provider lưu version ban đầu trong trạng thái được quản lý. Khi dirty checking thấy entity thay đổi và thực hiện UPDATE, provider sử dụng version để kiểm tra cạnh tranh.
+The provider stores the initial version in managed state. When dirty checking finds the entity changed and executes UPDATE, the provider uses the version to check concurrency.
 
-### 4.1. SQL có điều kiện version là hình thức thường gặp
+### 4.1. Version-conditioned SQL is the typical form
 
 ```sql
 UPDATE sales_orders
@@ -291,28 +291,28 @@ WHERE id = 101
   AND version = 7;
 ```
 
-Khi trả **0 hàng phù hợp** do version khác hoặc row đã bị xóa, provider phải nhận diện conflict theo contract tương ứng.
+When **0 matching rows** are returned because the version changed or the row was deleted, the provider must recognize a conflict under the corresponding contract.
 
-Số hàng thực tế có thể phụ thuộc batch/update count semantics và JDBC driver. Application không nên cố suy ra version mới bằng cách đếm mọi SQL statement của provider; sử dụng managed entity/version API và transaction outcome.
+Actual row counts can depend on batching/update-count semantics and the JDBC driver. Applications should not infer new versions by counting provider SQL statements; use the managed entity/version API and transaction outcome.
 
-### 4.2. Khi nào version tăng?
+### 4.2. When does version increment?
 
-Với numeric version, provider thường tăng giá trị khi entity được cập nhật thành công theo semantics khóa lạc quan. Nhưng không phải mọi lời gọi setter đều tương ứng một SQL UPDATE:
+With numeric versions, providers usually increment the value when an entity is updated successfully under optimistic locking semantics. Yet not every setter call corresponds to an SQL UPDATE:
 
-- Gán lại đúng giá trị cũ có thể không tạo dirty change.
-- Transaction có thể flush nhiều lần.
-- Thay đổi trên related child entity không nhất thiết bump version của parent.
-- Có thể force increment bằng lock mode phù hợp.
+- Reassigning the same existing value may not create a dirty change.
+- A transaction can flush multiple times.
+- Changes to a related child entity do not necessarily bump the parent's version.
+- Increments can be forced with an appropriate lock mode.
 
-Không thiết kế API dựa trên giả định “mỗi request luôn version +1” nếu operation không thực sự sửa state được versioned của entity.
+Do not design APIs around the assumption “every request always does version + 1” if an operation does not actually modify versioned entity state.
 
-### 4.3. Version không phải timestamp nghiệp vụ
+### 4.3. Version is not a business timestamp
 
-`updatedAt` trả lời “được cập nhật khi nào” theo clock/business policy; `version` trả lời “đây là thế hệ state thứ mấy theo quản lý ORM”. Hai thuộc tính có vai trò khác nhau. Dùng `updatedAt` làm optimistic token có thể có vấn đề về độ chính xác, đồng hồ và cập nhật ngoài đường chuẩn.
+`updatedAt` answers “when was it updated” per clock/business policy; `version` answers “which ORM-managed state generation is this.” The two attributes serve different roles. Using `updatedAt` as an optimistic token risks precision issues, clock issues, and out-of-band writes.
 
-## 5. Timeline: hai transaction cùng UPDATE
+## 5. Timeline: two transactions updating concurrently
 
-Giả sử version ban đầu là 7.
+Assume initial version is 7.
 
 ```text
 T1                                      T2
@@ -321,45 +321,45 @@ BEGIN                                   BEGIN
 SELECT order 101 -> v7                  SELECT order 101 -> v7
 changeShippingAddress("45...")          markShipped()
 FLUSH: UPDATE ... WHERE version=7
-affected=1, version tiến lên 8
+affected=1, version advances to 8
 COMMIT
                                         FLUSH: UPDATE ... WHERE version=7
-                                        không khớp vì version hiện tại 8
+                                        mismatch because current version is 8
                                         OptimisticLockException
                                         ROLLBACK
 ```
 
-Kết quả đúng là T2 **không tự thắng**. Người dùng/worker của T2 cần quyết định đọc lại hay huỷ thao tác.
+The right result is that T2 **does not win silently**. T2's user or worker must decide whether to re-read or cancel the operation.
 
-### 5.1. Nếu T2 flush trước T1 thì sao?
+### 5.1. What if T2 flushes before T1?
 
-Transaction thắng có thể đảo ngược. Optimistic locking không ưu tiên “người mở màn hình trước” hay “người có role cao hơn”. Nó bảo đảm thao tác dựa trên stale version **không được silently accepted** khi có cạnh tranh được cơ chế version phát hiện.
+Which transaction wins can reverse. Optimistic locking does not favor “whoever opened the screen first” or “whoever has the higher role.” It guarantees that an operation based on a stale version **is not silently accepted** when contention is detected by the version mechanism.
 
-### 5.2. Nếu T2 chưa đọc entity cho đến sau khi T1 commit?
+### 5.2. What if T2 did not read the entity until after T1 committed?
 
-Khi T2 mới tải version 8 rồi cập nhật, JPA không xem đó là stale write; T2 dựa vào trạng thái mới. Nếu nghiệp vụ vẫn muốn ngăn hành động của một **HTTP client đã đọc version 7 trước đó**, service phải nhận và kiểm tra **expectedVersion từ client** — không thể chỉ trông chờ vào `@Version` của entity vừa tải.
+When T2 loads version 8 fresh and updates, JPA does not view that as a stale write; T2 acted on the new state. If the business still needs to block an action from an **HTTP client that read version 7 earlier**, the service must accept and verify **`expectedVersion` from the client**—it cannot rely solely on `@Version` of the newly loaded entity.
 
-Điểm này đặc biệt quan trọng với REST:
+This point is especially crucial in REST:
 
-> **JPA kiểm tra version của entity trong transaction hiện tại; HTTP API còn phải kiểm tra version mà người dùng đã nhìn thấy ở request trước đó.**
+> **JPA checks the entity's version within the current transaction; the HTTP API must also verify the version the user saw in the earlier request.**
 
-## 6. Timeline: một transaction UPDATE, transaction kia DELETE
+## 6. Timeline: one transaction UPDATEs, the other DELETEs
 
-Xét tình huống nhân viên A sửa địa chỉ, nhân viên B muốn xóa:
+Consider staff member A editing the address while staff member B wants to delete:
 
 ```text
 Time        A                                   B
 --------------------------------------------------------------------
-10:00       Đọc Order#101 version 7
-10:01                                           Đọc version 7
+10:00       Read Order#101 version 7
+10:01                                           Read version 7
 10:02       UPDATE order, version -> 8
-10:03                                           DELETE dựa vào v7
+10:03                                           DELETE based on v7
                                                 -> Conflict
 ```
 
-Về mặt nghiệp vụ, điều quan trọng là B không xóa order mà B chưa từng thấy phiên bản mới. Khi xóa managed entity được versioned, provider thực hiện kiểm tra optimistic locking theo semantics JPA.
+From a business standpoint, it matters that B does not delete an order whose newer version B never saw. When deleting a managed versioned entity, the provider performs optimistic lock checking per JPA semantics.
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 DELETE FROM sales_orders
@@ -367,48 +367,48 @@ WHERE id = 101
   AND version = 7;
 ```
 
-Nếu version đã là 8, điều kiện không khớp. Provider có thể phát hiện và báo `OptimisticLockException` khi flush/commit.
+If version is already 8, the condition fails to match. The provider can detect this and throw `OptimisticLockException` at flush/commit.
 
-### 6.1. Nếu A xóa, B cập nhật?
+### 6.1. What if A deletes, and B updates?
 
 ```text
-A DELETE Order#101 thành công, commit.
-B cố UPDATE Order#101 với version đã đọc trước đó.
+A DELETEs Order#101 successfully, commits.
+B attempts to UPDATE Order#101 with the earlier read version.
 ```
 
-B không tìm thấy hàng `id=101 AND version=7` để cập nhật, nên phải được coi là stale state/concurrency failure theo transaction semantics phù hợp, không được tự tạo lại order như một “update thành công”.
+B finds no row `id=101 AND version=7` to update, so it must be treated as a stale state/concurrency failure under appropriate transaction semantics rather than recreating the order as a “successful update.”
 
-### 6.2. Nếu hai transaction cùng DELETE?
+### 6.2. What if two transactions DELETE concurrently?
 
-Transaction thực hiện xóa sau trên một instance đã trở nên stale có thể gặp optimistic locking failure hoặc kết quả không còn entity tùy API/provider/đường thực thi. Cần định nghĩa API:
+The transaction deleting second on a now-stale instance may encounter an optimistic locking failure or a missing-entity outcome depending on API/provider/execution path. Define the API explicitly:
 
-- Delete với **expected version**: chỉ thành công khi đúng phiên bản đã được người dùng xem.
-- Delete idempotent không đòi token: một số API có thể coi “đã không tồn tại” là kết quả chấp nhận, nhưng phải xử lý quyền, thông tin tồn tại và race có chủ đích.
+- Delete with **expected version**: succeeds only on the exact version the user reviewed.
+- Idempotent delete without token: some APIs treat “already absent” as acceptable, though authorization, existence disclosure, and intentional races must still be addressed.
 
-Không tự áp quy tắc “DELETE lần hai luôn thành công” nếu requirement thực sự là **xóa đúng snapshot đã được phê duyệt**.
+Do not blindly apply “a second DELETE always succeeds” when the requirement is actually **deleting only the exact approved snapshot**.
 
-## 7. Phân biệt ba phiên bản quan trọng
+## 7. Distinguishing three important versions
 
-Trong một API update/delete có ít nhất ba khái niệm:
+In an update/delete API there are at least three concepts:
 
-1. **Version người dùng đã nhận** từ lần GET trước: `expectedVersion`.
-2. **Version của managed entity khi service tải**: `loadedVersion`.
-3. **Version trong database tại lúc SQL ghi thực thi**: `currentDbVersion`.
+1. **Version the user received** from the earlier GET: `expectedVersion`.
+2. **Version of the managed entity when loaded by the service**: `loadedVersion`.
+3. **Version in the database when the write SQL executes**: `currentDbVersion`.
 
-Ví dụ:
+Example:
 
 ```text
 GET /orders/101             -> version = 7
-Người khác cập nhật         -> version = 8
-PATCH /orders/101            -> request expectedVersion = 7
-Service em.find(101)         -> loadedVersion = 8
+Someone else updates        -> version = 8
+PATCH /orders/101           -> request expectedVersion = 7
+Service em.find(101)        -> loadedVersion = 8
 ```
 
-Nếu service chỉ sửa managed entity mà không so sánh `7` với `8`, provider có thể update theo v8 thành công vì nó **vừa đọc version mới**. Vậy ứng dụng không bảo vệ intent của HTTP client đã sử dụng state v7.
+If the service edits the managed entity without comparing `7` against `8`, the provider can update version 8 successfully because it **just loaded the fresh version**. Thus the application failed to protect the intent of the HTTP client acting on state v7.
 
-### 7.1. Hai tầng kiểm tra cần phối hợp
+### 7.1. Two checking layers must work together
 
-**Tầng API/application**:
+**API/application layer:**
 
 ```java
 if (!Objects.equals(
@@ -417,19 +417,19 @@ if (!Objects.equals(
 }
 ```
 
-Chặn request stale ngay khi server đã nhìn thấy DB version mới.
+Rejects stale requests immediately when the server already sees a newer DB version.
 
-**Tầng JPA/database**:
+**JPA/database layer:**
 
 ```text
-flush/commit UPDATE hoặc DELETE với version điều kiện.
+flush/commit UPDATE or DELETE with version condition.
 ```
 
-Bảo vệ khoảng race còn lại khi một transaction khác sửa row **sau khi service so sánh expectedVersion nhưng trước khi SQL ghi hoàn thành**.
+Guards the remaining race window where another transaction modifies the row **after the service compared `expectedVersion` but before the write SQL finishes**.
 
-### 7.2. So sánh Java không thay khóa lạc quan ở DB
+### 7.2. Java comparison does not replace DB optimistic locking
 
-Sai khi chỉ:
+Wrong when only doing:
 
 ```java
 if (order.getVersion().equals(expectedVersion)) {
@@ -437,11 +437,11 @@ if (order.getVersion().equals(expectedVersion)) {
 }
 ```
 
-mà không có `@Version`/SQL guard. Transaction khác có thể sửa row ngay sau kiểm tra. Khi entity đã có `@Version`, cơ chế provider tiếp tục bảo vệ ở bước flush/commit.
+without `@Version`/SQL guard. Another transaction can modify the row right after the check. When the entity has `@Version`, the provider's mechanism continues guarding through flush/commit.
 
-### 7.3. `expectedVersion` không phải quyền truy cập
+### 7.3. `expectedVersion` is not an access permission
 
-Biết version 7 không cho phép một user xóa hoặc sửa Order#101 nếu họ không có quyền. Service phải bảo đảm:
+Knowing version 7 does not entitle a user to delete or edit Order#101 without authorization. The service must enforce:
 
 ```text
 authorize actor + tenant + resource + operation
@@ -449,11 +449,11 @@ AND expected version still current
 AND business transition allowed
 ```
 
-Token version là điều kiện cạnh tranh, không phải security capability.
+A version token is a concurrency condition, not a security capability.
 
-## 8. Thiết kế DTO cho thao tác cập nhật
+## 8. Designing DTOs for update operations
 
-Không nhận nguyên `@Entity` từ request để `merge()`. Dùng một command DTO chỉ chứa các trường client được phép sửa:
+Do not accept an `@Entity` directly from a request to call `merge()`. Use a command DTO containing only fields the client is allowed to edit:
 
 ```java
 package example.order.api;
@@ -476,19 +476,19 @@ Body:
 }
 ```
 
-Service vẫn phải:
+The service must still:
 
-- Xác định tenant từ authenticated context.
-- Kiểm tra quyền sửa order cụ thể.
-- Kiểm tra business rule (ví dụ đơn đã giao có còn được đổi địa chỉ không).
-- Đọc managed entity ở đúng scope.
-- So sánh expected version với loaded version.
-- Gọi domain method cập nhật trường được phép.
-- Để `@Version` bảo vệ race khi flush/commit.
+- Resolve tenant from the authenticated context.
+- Verify permission to edit that specific order.
+- Enforce business rules (e.g., whether a shipped order can still change shipping address).
+- Load the managed entity in the proper scope.
+- Compare expected version against loaded version.
+- Invoke domain methods updating allowed fields.
+- Let `@Version` guard races at flush/commit.
 
-### 8.1. Response phải công bố version để client dùng lần sau
+### 8.1. Responses must publish version for the client's next step
 
-Ví dụ GET:
+GET example:
 
 ```java
 package example.order.api;
@@ -517,11 +517,11 @@ JSON:
 }
 ```
 
-`version` giúp client tạo request có điều kiện. Response có thể dùng một **opaque token/ETag** thay cho số nguyên nếu muốn tách public contract khỏi numeric database version. Nhưng server vẫn phải xác định token đại diện cho đúng resource representation/version nào.
+`version` enables the client to issue conditional requests. Responses can use an **opaque token/ETag** instead of a raw integer to decouple the public contract from numeric database versions. Even so, the server must still know exactly which resource representation/version the token represents.
 
-## 9. Service UPDATE có kiểm tra expected version
+## 9. Service UPDATE checking expected version
 
-Ví dụ với Spring-managed transaction:
+Example with a Spring-managed transaction:
 
 ```java
 package example.order.application;
@@ -569,40 +569,40 @@ public class OrderCommandService {
         order.changeShippingAddress(
             request.shippingAddress(), Instant.now());
 
-        // Không cần em.merge(order):
-        // order đang managed, dirty checking sẽ flush.
-        // @Version bảo vệ race đến thời điểm SQL UPDATE.
+        // No need for em.merge(order):
+        // order is managed, dirty checking will flush.
+        // @Version guards races up to SQL UPDATE time.
     }
 }
 ```
 
-`OrderNotFoundException`/`StaleOrderException` là application exceptions được định nghĩa riêng; framework có thể chuyển chúng thành HTTP 404/409/412 theo hợp đồng API.
+`OrderNotFoundException`/`StaleOrderException` are custom application exceptions; the framework can map them to HTTP 404/409/412 per API contract.
 
-### 9.1. Vì sao không `em.merge(order)`?
+### 9.1. Why not `em.merge(order)`?
 
-`order` đã được trả về từ query trong persistence context hiện tại, nên đang managed. JPA dirty checking xử lý khi flush/commit. `merge` không cần cho managed entity và không phải một “nút bật optimistic locking”.
+`order` was returned by a query in the current persistence context, so it is already managed. JPA dirty checking handles it on flush/commit. `merge` is unnecessary for managed entities and is not an “optimistic locking switch.”
 
-### 9.2. Vì sao tenant nằm trong query?
+### 9.2. Why is tenant included in the query?
 
-Ngay cả khi URL cung cấp orderId hợp lệ, user không được sửa order của tenant khác. Truy vấn `where o.id=:id AND o.tenantId=:tenantId` giới hạn resource được phép truy cập, nhưng nếu ứng dụng có role/ownership phức tạp, còn cần authorization rule thích hợp.
+Even if the URL supplies a valid `orderId`, a user must not edit another tenant's order. Querying `where o.id=:id AND o.tenantId=:tenantId` scopes accessible resources, though applications with finer-grained roles/ownership still need corresponding authorization rules.
 
-### 9.3. Trường hợp entity không tồn tại
+### 9.3. Missing entity case
 
-Không trả nguyên nhân kỹ thuật để lộ rằng một ID tồn tại ở tenant khác. Một số hệ thống chọn cùng response 404 cho “không tồn tại” và “không có quyền xem”. Chính sách phải nhất quán với security model.
+Do not return a technical reason revealing that an ID exists under another tenant. Some systems return the same 404 response for “does not exist” and “not authorized to view.” Policy must align with the security model.
 
-### 9.4. Không dùng version do client cung cấp để ghi trực tiếp vào entity
+### 9.4. Never write the client-supplied version directly into the entity
 
-Sai:
+Incorrect:
 
 ```java
 order.setVersion(request.expectedVersion());
 ```
 
-Version là managed optimistic token của provider, không phải thuộc tính nghiệp vụ được chỉnh từ HTTP body.
+Version is a provider-managed optimistic token, not a business attribute edited from the HTTP body.
 
-## 10. Service DELETE có kiểm tra expected version
+## 10. Service DELETE checking expected version
 
-Xóa entity càng cần kiểm tra stale state, vì hậu quả có thể không dễ hoàn nguyên.
+Entity deletion needs stale-state checks even more, as consequences may be hard to undo.
 
 Request DTO:
 
@@ -645,44 +645,44 @@ public void deleteOrder(
     }
 
     em.remove(order);
-    // DELETE và version check xảy ra theo lifecycle
-    // khi provider flush/commit transaction.
+    // DELETE and version check happen per lifecycle
+    // when the provider flushes/commits the transaction.
 }
 ```
 
-Hai điểm kiểm soát:
+Two checkpoints:
 
-1. **Đầu vào request**: chỉ được xóa version mà caller đã review.
-2. **Thực thi transaction**: `@Version` bảo vệ race sau khi service tải entity.
+1. **Request input**: delete only the version the caller reviewed.
+2. **Transaction execution**: `@Version` guards races after the service loads the entity.
 
-### 10.1. Không gọi `remove` với entity detached từ HTTP request
+### 10.1. Do not call `remove` with a detached entity from the HTTP request
 
-JPA `EntityManager.remove` hoạt động trên managed entity; truyền một detached object có thể bị từ chối. Đừng deserialize JSON thành entity rồi:
+JPA `EntityManager.remove` operates on managed entities; passing a detached object may be rejected. Never deserialize JSON directly into an entity and call:
 
 ```java
 em.remove(requestEntity);
 ```
 
-để tránh truy vấn/authorization. Hãy tải managed entity với đúng tenant/ownership và kiểm tra version như ví dụ.
+to skip querying/authorization. Load the managed entity with proper tenant/ownership checks and verify version as shown.
 
-### 10.2. Xóa entity có quan hệ và FK
+### 10.2. Deleting entities with relationships and FKs
 
-Trước khi `remove` cần xét:
+Before calling `remove`, consider:
 
-- `CascadeType.REMOVE`, `orphanRemoval` và child entity lifecycle.
-- FK `ON DELETE CASCADE`/`RESTRICT` của database.
-- Dữ liệu hóa đơn, thanh toán, audit và retention.
-- Những resource ngoài database có cần cleanup không.
+- `CascadeType.REMOVE`, `orphanRemoval`, and child entity lifecycles.
+- Database FK `ON DELETE CASCADE`/`RESTRICT`.
+- Invoicing, payment, audit, and retention data.
+- Whether external resources outside the database require cleanup.
 
-`@Version` của order chỉ bảo vệ **stale state của chính order** theo optimistic locking. Nó không tự bảo đảm mọi child row đều không bị sửa, không tự làm cho xóa hợp lệ về mặt nghiệp vụ, và không thay thế FK constraints.
+Order's `@Version` only protects **stale state of the order itself** under optimistic locking. It does not guarantee no child row was modified, does not make deletion business-valid, and does not replace FK constraints.
 
-### 10.3. Nếu row đã bị xóa bởi transaction khác
+### 10.3. If the row was already deleted by another transaction
 
-Khi một managed versioned order đã stale và provider cố DELETE, việc row không còn ở DB có thể là optimistic locking failure. Nhưng nếu service **mới tìm theo ID sau khi row đã bị xóa**, query đơn giản chỉ thấy không tồn tại. Hai tình huống thuộc các thời điểm khác nhau và có thể được API ánh xạ theo chính sách 404/conflict phù hợp.
+When a managed versioned order is stale and the provider tries to DELETE, the row being gone from the DB can trigger an optimistic locking failure. Yet if the service **searches by ID only after the row was deleted**, a simple query simply sees no row. These two situations occur at different points in time and can be mapped to 404 or conflict per API policy.
 
-## 11. REST và HTTP conditional requests
+## 11. REST and HTTP conditional requests
 
-Việc đưa `expectedVersion` vào JSON body là một cách thiết kế. HTTP còn có chuẩn **conditional requests**, đặc biệt `ETag` và `If-Match`.
+Putting `expectedVersion` in the JSON body is one design option. HTTP also standardizes **conditional requests**, notably `ETag` and `If-Match`.
 
 GET:
 
@@ -691,7 +691,7 @@ GET /api/orders/101 HTTP/1.1
 Accept: application/json
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -701,7 +701,7 @@ Content-Type: application/json
 {"id":101,"status":"PAID","version":7}
 ```
 
-Client sửa:
+Client edits:
 
 ```http
 PATCH /api/orders/101 HTTP/1.1
@@ -711,57 +711,57 @@ Content-Type: application/json
 {"shippingAddress":"45 New Street"}
 ```
 
-Server kiểm tra token có còn phù hợp với representation/version hiện hành không. Nếu version đã thay đổi, một response phù hợp với HTTP precondition có thể là:
+The server checks whether the token still matches the current representation/version. If the version changed, an HTTP-precondition-compliant response can be:
 
 ```http
 HTTP/1.1 412 Precondition Failed
 ```
 
-### 11.1. 409 hay 412?
+### 11.1. 409 or 412?
 
-| Trường hợp | HTTP status thường phù hợp |
+| Case | Typically appropriate HTTP status |
 |---|---|
-| Resource không tồn tại hoặc cố ý che sự tồn tại | `404 Not Found` theo API security policy |
-| Client dùng `If-Match` nhưng token không khớp | `412 Precondition Failed` |
-| API yêu cầu precondition mà client không cung cấp | `428 Precondition Required` |
-| Xung đột trạng thái nghiệp vụ hoặc optimistic lock theo command contract | `409 Conflict`, hoặc `412` nếu gắn với HTTP precondition |
-| Validation sai | `400 Bad Request` hoặc `422 Unprocessable Content` tùy contract |
-| DB/FK/authorization failure khác | Ánh xạ riêng, không quy hết thành 409 |
+| Resource does not exist or existence intentionally hidden | `404 Not Found` per API security policy |
+| Client sends `If-Match` and token mismatches | `412 Precondition Failed` |
+| API requires a precondition and client omits it | `428 Precondition Required` |
+| Business state conflict or command-contract optimistic lock | `409 Conflict`, or `412` if tied to HTTP precondition |
+| Invalid validation | `400 Bad Request` or `422 Unprocessable Content` per contract |
+| Other DB/FK/authorization failure | Map separately; do not collapse everything into 409 |
 
-Không phải mỗi `OptimisticLockException` mặc nhiên phải thành 412. Response phụ thuộc API có sử dụng HTTP conditional semantics hay command-level expectedVersion.
+Not every `OptimisticLockException` defaults to `412`. The response depends on whether the API uses HTTP conditional semantics or command-level `expectedVersion`.
 
-### 11.2. ETag có thể là opaque token
+### 11.2. ETag can be an opaque token
 
-`ETag` không bắt buộc lộ JPA `@Version` hoặc số revision dạng thô. Nó là **validator** của selected representation theo HTTP semantics. Một hệ thống có thể mã hóa resource ID, version, representation variant và schema version thành token được server kiểm chứng.
+`ETag` does not have to expose JPA `@Version` or a raw revision number. It is a **validator** of the selected representation per HTTP semantics. A system can encode resource ID, version, representation variant, and schema version into a server-verified token.
 
-### 11.3. Không bỏ qua cú pháp/semantics của `If-Match`
+### 11.3. Do not ignore `If-Match` syntax/semantics
 
-HTTP `If-Match` có thể chứa nhiều entity tags; so sánh dùng **strong comparison** theo HTTP semantics. Không tự viết:
+HTTP `If-Match` can carry multiple entity tags; comparison uses **strong comparison** per HTTP semantics. Never write:
 
 ```java
 if (header.contains(String.valueOf(version))) { ... }
 ```
 
-vì dễ chấp nhận tag không khớp (ví dụ version 7 nằm trong version 17), không xử lý chuẩn weak tags/multiple values và có thể bỏ qua representation identity.
+as that easily accepts mismatched tags (e.g., version 7 matching inside version 17), mishandles weak tags/multiple values, and ignores representation identity.
 
-### 11.4. Precondition không thay transaction check
+### 11.4. Preconditions do not replace transaction checks
 
-Server có thể kiểm tra ETag trước, nhưng một transaction khác vẫn có thể cập nhật order ngay sau đó. SQL ghi phải tiếp tục được bảo vệ bằng version/atomic conditional update.
+The server may verify the ETag first, yet another transaction can update the order right afterward. Write SQL must continue to be guarded by version/atomic conditional updates.
 
-### 11.5. ETag khi thay đổi chỉ trên child?
+### 11.5. ETag when changes happen only on a child?
 
-Nếu ETag đại diện toàn bộ response có nested items, thay đổi một item có thể làm representation khác dù `SalesOrder.version` không tăng (nếu chỉ version parent). Thiết kế ETag phải quyết định **phạm vi representation được bảo vệ**, và có thể cần aggregate-level version propagation hoặc validator riêng.
+If an ETag represents a full response containing nested items, changing an item alters the representation even if `SalesOrder.version` did not increment (when only the parent is versioned). ETag design must decide **the scope of the protected representation**, potentially requiring aggregate-level version propagation or a dedicated validator.
 
-## 12. Khi nào optimistic lock exception được phát hiện?
+## 12. When is an optimistic lock exception detected?
 
-Một hiểu lầm là:
+A common misconception is:
 
 ```java
 order.changeShippingAddress(...);
-// Nếu không ném exception ngay tại đây thì đã cập nhật thành công.
+// If no exception is thrown right here, the update succeeded.
 ```
 
-Không đúng. Khi entity đang managed, setter/domain method thường chỉ đổi Java state. SQL UPDATE có thể được phát **khi flush hoặc commit**.
+Incorrect. When an entity is managed, setters/domain methods normally mutate Java state only. SQL UPDATEs may be emitted **at flush or commit**.
 
 ```text
 load managed entity
@@ -774,23 +774,23 @@ flush / commit
     |
     +-- SQL UPDATE ... WHERE version=...
     |       |
-    |       +-- match   -> tiếp tục
+    |       +-- match    -> continue
     |       +-- mismatch -> optimistic locking conflict
     |
     v
 transaction completion
 ```
 
-Trong JPA, `OptimisticLockException` có thể phát sinh tại các thời điểm khác nhau tùy operation/provider:
+In JPA, `OptimisticLockException` can occur at different times depending on the operation/provider:
 
-- Khi `merge` một detached entity stale.
-- Khi explicit `lock(..., OPTIMISTIC)` được kiểm tra.
-- Khi `flush` update/remove.
-- Khi `commit` đồng bộ pending changes.
+- When `merge` receives a stale detached entity.
+- When explicit `lock(..., OPTIMISTIC)` is checked.
+- When `flush` updates/removes.
+- When `commit` synchronizes pending changes.
 
-Không dựa vào giả định “exception luôn xuất hiện tại lệnh `remove()`” hoặc “luôn tại setter”.
+Never rely on assuming “exceptions always throw at `remove()`” or “always at the setter.”
 
-### 12.1. Có thể chủ động `flush()` trước khi trả về
+### 12.1. Explicitly calling `flush()` before returning
 
 ```java
 @Transactional
@@ -798,142 +798,142 @@ public void updateAddress(...) {
     SalesOrder order = loadAndCheck(...);
     order.changeShippingAddress(...);
 
-    em.flush(); // Buộc đồng bộ pending changes trong transaction.
+    em.flush(); // Forces syncing pending changes within transaction.
 }
 ```
 
-Lợi ích: trong những trường hợp provider thực hiện versioned UPDATE ở flush, conflict có thể được phát hiện **trước khi method service trả về**.
+Benefit: where the provider runs the versioned UPDATE at flush, conflicts can be surfaced **before the service method returns**.
 
-Nhưng:
+However:
 
-- `flush()` **không phải commit**.
-- Transaction vẫn có thể thất bại ở commit vì lỗi/concurrency/constraint khác.
-- `flush()` có thể đồng bộ **nhiều managed changes khác đang chờ**, không chỉ entity hiện tại.
-- Application vẫn cần xử lý exception ở transaction boundary thực tế.
+- `flush()` **is not commit**.
+- The transaction can still fail at commit due to other errors/concurrency/constraints.
+- `flush()` can synchronize **other pending managed changes**, not just the current entity.
+- The application still needs exception handling at the real transaction boundary.
 
-### 12.2. Không bắt exception rồi tiếp tục cùng transaction
+### 12.2. Do not catch the exception and continue the same transaction
 
-Khi `OptimisticLockException` xảy ra, transaction thường bị đánh dấu rollback-only theo JPA semantics. Không nên:
+When `OptimisticLockException` occurs, the transaction is typically marked rollback-only under JPA semantics. Avoid:
 
 ```java
 try {
     em.flush();
 } catch (OptimisticLockException e) {
-    // Sai: sửa object rồi cố commit cùng transaction.
+    // Wrong: mutate object and try to commit same transaction.
 }
 ```
 
-Hướng đúng: rollback transaction bị conflict, tạo một unit of work mới để đọc lại/retry nếu nghiệp vụ cho phép.
+Correct approach: roll back the conflicted transaction, start a new unit of work to reload/retry if business rules permit.
 
 ### 12.3. Exception wrapping
 
-Ở tầng JPA có thể gặp `jakarta.persistence.OptimisticLockException`. Spring Data/Spring ORM có thể chuyển thành họ exception như `ObjectOptimisticLockingFailureException` hoặc `OptimisticLockingFailureException` tùy ngữ cảnh. Với EJB/JTA, lỗi có thể xuất hiện khi transaction commit và được bao trong exception khác.
+At the JPA layer you may see `jakarta.persistence.OptimisticLockException`. Spring Data/Spring ORM may translate it into exceptions like `ObjectOptimisticLockingFailureException` or `OptimisticLockingFailureException` depending on context. With EJB/JTA, errors can surface at transaction commit wrapped inside another exception.
 
-Hãy chuẩn hóa error mapping **ở một lớp xử lý ngoại lệ của ứng dụng** thay vì chỉ catch một class cụ thể trong mỗi repository.
+Standardize error mapping **in an application exception-handling layer** rather than catching a single concrete class in every repository.
 
-## 13. Transaction rollback và response không công bố thành công quá sớm
+## 13. Transaction rollback and not announcing success too early
 
-Một endpoint cập nhật cần:
+An update endpoint needs:
 
 ```text
 HTTP PATCH
   -> validate & authorize
   -> managed update
-  -> flush/commit thành công
+  -> flush/commit succeeds
   -> HTTP success
 ```
 
-Nếu transaction commit thất bại do optimistic conflict, HTTP không nên trả “200 OK cập nhật thành công” chỉ vì method nội bộ vừa thực thi setter.
+If transaction commit fails due to an optimistic conflict, HTTP must not return “200 OK updated successfully” merely because an internal method just executed a setter.
 
-Trong mô hình Spring `@Transactional` tại service, transaction interceptor thường commit trước khi controller tiếp tục xây response sau lời gọi service. Nhưng nếu transaction boundary được kéo ra ngoài service hoặc có asynchronous side effects, phải xem chính xác thứ tự.
+In Spring's `@Transactional` service pattern, the transaction interceptor typically commits before the controller builds the response after the service call. Yet if the transaction boundary extends outside the service or asynchronous side effects exist, check the exact ordering.
 
-### 13.1. Không gửi event/email trước khi commit
+### 13.1. Do not emit events or emails before commit
 
-Sai:
+Incorrect:
 
 ```java
 order.markShipped(now);
 emailSender.sendShippedEmail(order.getId());
-em.flush(); // Có thể conflict sau khi email đã gửi!
+em.flush(); // Can conflict after email was already sent!
 ```
 
-Nếu flush/commit rollback, email đã gửi không tự biến mất.
+If flush/commit rolls back, an already-sent email will not disappear.
 
-Giải pháp có thể là **transactional outbox**:
+A solution can be a **transactional outbox**:
 
-1. Thay đổi entity trong transaction.
-2. Ghi outbox event record cùng transaction.
-3. Commit thành công.
-4. Worker phát event/email sau commit.
+1. Modify the entity within the transaction.
+2. Write an outbox event record in the same transaction.
+3. Commit successfully.
+4. Worker dispatches the event/email after commit.
 
-Ngay cả khi dùng after-commit listener, cần xét reliability, crash/retry/idempotency cho delivery; đừng coi callback là transaction của hệ thống email.
+Even with after-commit listeners, consider reliability, crash/retry/idempotency for delivery; do not treat callbacks as a distributed email transaction.
 
-### 13.2. Không “cứu” conflict bằng cách xóa version check
+### 13.2. Do not “rescue” conflicts by removing version checks
 
-Khi conflict xảy ra, không nên xóa `@Version` hoặc đổi lệnh thành:
+When conflicts happen, never drop `@Version` or rewrite SQL to:
 
 ```sql
 UPDATE sales_orders SET ... WHERE id = :id;
 ```
 
-chỉ để endpoint “luôn thành công”. Làm vậy biến một thông báo xung đột có kiểm soát thành silent lost update.
+just so the endpoint “always succeeds.” Doing so turns a controlled conflict notice into a silent lost update.
 
-## 14. Khi nào đọc lại và retry?
+## 14. When to reload and retry?
 
-Đối với request từ người dùng:
+For user-driven requests:
 
 ```text
-User A chỉnh địa chỉ từ bản v7.
-User B đã thay đổi cùng order lên v8.
-User A gửi PATCH v7 -> conflict.
+User A edits address from v7.
+User B already changed the same order to v8.
+User A sends PATCH v7 -> conflict.
 ```
 
-Không nên tự đọc v8 và áp lại nội dung v7 một cách mù quáng, vì user A có thể **không chấp nhận** thay đổi của B. Một UI phù hợp:
+Do not blindly read v8 and re-apply v7's content, because User A might **disagree with** B's change. An appropriate UI:
 
-- Thông báo “Đơn hàng đã thay đổi”.
-- Tải phiên bản hiện tại.
-- Hiển thị sự khác nhau giữa bản user đang chỉnh và bản mới.
-- Để user quyết định giữ, sửa lại hoặc hủy thao tác.
-- Gửi một request mới với expectedVersion mới nếu được xác nhận.
+- Notifies “Order has changed.”
+- Loads the current version.
+- Displays differences between the user's draft and the new version.
+- Lets the user choose to keep, edit, or cancel.
+- Sends a new request with the new `expectedVersion` if confirmed.
 
-### 14.1. Retry tự động phù hợp khi nào?
+### 14.1. When is automatic retry appropriate?
 
-Một operation có thể được retry nếu:
+An operation can be retried if:
 
-- Nó **idempotent** hoặc có idempotency key/side-effect controls.
-- Luôn **đọc lại state trong transaction mới**.
-- Tính toán lại nghiệp vụ dựa trên state mới.
-- Có giới hạn số lần retry/backoff hợp lý.
-- Bảo đảm không ghi đè intent của người dùng.
+- It is **idempotent** or has idempotency keys/side-effect controls.
+- It always **reloads state in a new transaction**.
+- It recomputes business logic based on the fresh state.
+- It enforces reasonable retry limits/backoff.
+- It guarantees not overwriting human intent.
 
-Ví dụ worker muốn tăng một bộ đếm business theo invariant có thể retry bằng cách đọc lại và tính lại, nhưng chỉ khi domain cho phép. Đừng áp retry vô điều kiện cho việc “đổi địa chỉ thành giá trị user đã nhập dựa trên form cũ”.
+For example, a worker incrementing a business counter under an invariant can retry by reloading and recomputing, only when domain rules permit. Never unconditionally retry “set address to what the user typed on an old form.”
 
-### 14.2. Retry khác với đổi version thủ công
+### 14.2. Retrying differs from manually changing version
 
-Sai:
+Incorrect:
 
 ```java
 request.expectedVersion = currentVersion;
 repository.save(staleEntity);
 ```
 
-Điều này có thể biến dữ liệu stale thành write hợp lệ mà không xem xét thay đổi vừa xảy ra. Retry đúng phải **rebase command** trên state mới theo business semantics, không chỉ đổi token.
+This can turn stale data into a valid write without inspecting recent changes. Proper retries must **rebase the command** onto the new state under business semantics, not just swap the token.
 
-### 14.3. Conflict storm
+### 14.3. Conflict storms
 
-Nếu cùng một row bị cập nhật với tần suất cao, optimistic locking có thể tạo nhiều retries/rollbacks. Lúc đó cân nhắc:
+If the same row is updated at high frequency, optimistic locking can trigger many retries/rollbacks. Consider:
 
-- Thiết kế lại contention hotspot.
-- Atomic SQL update cho operation có semantics phù hợp.
-- Pessimistic locking khi cần serial execution.
-- Queue/serialize commands theo aggregate.
-- Chia partition/shard counter hoặc mô hình event.
+- Redesigning contention hotspots.
+- Atomic SQL updates for operations with fitting semantics.
+- Pessimistic locking when serial execution is needed.
+- Queuing/serializing commands per aggregate.
+- Partitioning/sharding counters or event-based models.
 
-Không phải cứ có `@Version` là tốt nhất cho workload write contention rất cao.
+`@Version` is not automatically optimal for very high write-contention workloads.
 
-## 15. Detached entity và `merge()`: phiên bản cũ nguy hiểm ở đâu?
+## 15. Detached entities and `merge()`: where are old versions dangerous?
 
-Một entity có thể đi qua:
+An entity can transition through:
 
 ```text
 NEW -> MANAGED -> DETACHED
@@ -941,9 +941,9 @@ NEW -> MANAGED -> DETACHED
           +-> REMOVED
 ```
 
-**Managed entity** đang thuộc persistence context nên provider theo dõi thay đổi. **Detached entity** vẫn là Java object chứa ID/fields/version nhưng không còn được một persistence context theo dõi.
+A **managed entity** belongs to a persistence context so the provider tracks changes. A **detached entity** remains a Java object holding ID/fields/version, no longer tracked by a persistence context.
 
-Ví dụ:
+Example:
 
 ```java
 SalesOrder detached;
@@ -952,64 +952,64 @@ SalesOrder detached;
 detached = em.find(SalesOrder.class, 101L); // v7
 em.detach(detached);
 
-// Transaction 2 ở nơi khác:
-// Update order #101 -> version 8.
+// Transaction 2 elsewhere:
+// Updates order #101 -> version 8.
 
 // Transaction 3:
 SalesOrder managed = em.merge(detached);
 ```
 
-Nếu detached object mang version 7 nhưng database là v8, việc `merge` có thể phát hiện stale version và báo optimistic locking conflict. **Thời điểm phát hiện** có thể là ngay khi merge, khi flush hoặc commit, tùy provider và tình huống.
+If the detached object carries version 7 while the database is at v8, `merge` can detect the stale version and report an optimistic locking conflict. **Detection timing** may be at merge, flush, or commit, depending on the provider and scenario.
 
-### 15.1. `merge()` không reattach chính object đầu vào
+### 15.1. `merge()` does not reattach the input object itself
 
-`em.merge(detached)` trả về **managed instance** chứa state được hợp nhất; đối tượng `detached` truyền vào **vẫn detached**. Sau đó sửa tiếp `detached` rồi tưởng provider sẽ tự ghi là sai.
+`em.merge(detached)` returns a **managed instance** containing the merged state; the `detached` argument **remains detached**. Mutating `detached` afterward expecting the provider to persist it is wrong.
 
 ```java
 SalesOrder managed = em.merge(detached);
-// managed mới là reference cần dùng trong context.
+// managed is the reference to use in context.
 ```
 
-Nhưng với HTTP API, việc merge một entity do client gửi **không phải kiến trúc được khuyến nghị**, vì có nguy cơ:
+Yet for HTTP APIs, merging a client-sent entity **is not a recommended architecture**, as it risks:
 
-- Copy fields ngoài phạm vi được phép.
-- Ghi đè dữ liệu mà client không gửi trong partial update.
-- Gán lại collections/relationships không chủ đích.
-- Đưa version/ID từ dữ liệu chưa tin cậy vào logic.
-- Bỏ qua domain validation và authorization.
+- Copying fields outside the allowed scope.
+- Overwriting omitted fields in partial updates.
+- Accidentally resetting collections/relationships.
+- Feeding untrusted version/ID values into logic.
+- Bypassing domain validation and authorization.
 
-Tốt hơn: nhận **request DTO** với expectedVersion, tải managed entity theo tenant/id, kiểm tra và gọi domain method.
+Better: accept a **request DTO** with `expectedVersion`, load the managed entity by tenant/id, validate, and call a domain method.
 
-### 15.2. Stale version trong detached graph
+### 15.2. Stale versions inside a detached graph
 
-Giả sử detached `SalesOrder` có danh sách `OrderItem` cũng versioned. Merge một graph lớn có thể dẫn đến nhiều trạng thái lồng nhau, cascade và kiểm tra version ở những entities liên quan. Không nên sử dụng “merge cả graph” như một cơ chế cập nhật REST payload tùy ý; nó làm khó kiểm soát **entity nào thực sự bị sửa và khóa phiên bản nào được kiểm tra**.
+Suppose a detached `SalesOrder` contains a list of `OrderItem`s that are also versioned. Merging a large graph involves nested states, cascades, and version checks across related entities. Avoid using “merge whole graph” as a generic REST payload update mechanism; it obscures **which entity actually changed and which version locks are checked**.
 
-### 15.3. Detached object không phải một snapshot đáng tin về quyền
+### 15.3. Detached objects are not trusted snapshots of permissions
 
-Ngay cả khi version khớp, detached entity có thể mang tenant ID/customer fields giả mạo. Version check chỉ phát hiện cập nhật đồng thời, không xác thực quyền và không bảo đảm payload hợp lệ.
+Even when versions match, a detached entity could carry forged tenant IDs or customer fields. Version checks only detect concurrent updates; they do not authenticate permissions or validate payloads.
 
-## 16. `remove()`, `deleteById()` và xóa theo điều kiện phiên bản
+## 16. `remove()`, `deleteById()`, and version-conditioned deletion
 
-Ba thao tác sau không đồng nghĩa:
+These three operations are not equivalent:
 
-**A. Xóa một managed versioned entity**
+**A. Removing a managed versioned entity**
 
 ```java
 SalesOrder order = em.find(SalesOrder.class, id);
 em.remove(order);
 ```
 
-JPA có thể kiểm tra optimistic version của managed entity khi delete.
+JPA can check the managed entity's optimistic version on delete.
 
-**B. Xóa theo ID không nhận version từ HTTP client**
+**B. Deleting by ID without receiving the HTTP client's version**
 
 ```java
 repository.deleteById(id);
 ```
 
-Với Spring Data JPA, hành vi có thể bao gồm tìm entity và xóa qua repository, nhưng **API này không nhận version user đã thấy**. Nếu repository tải state hiện tại mới nhất, nó có thể xóa entity đang v8 dù client đang cầm dữ liệu v7.
+With Spring Data JPA, behavior may involve finding the entity and deleting through the repository, yet **this API does not accept the version the user saw**. If the repository loads the latest current state, it can delete an entity at v8 even though the client held v7 data.
 
-**C. Xóa có điều kiện expectedVersion**
+**C. Conditional delete with `expectedVersion`**
 
 ```java
 SalesOrder order = findAuthorizedOrder(id, tenantId);
@@ -1017,15 +1017,15 @@ assertVersion(order.getVersion(), expectedVersion);
 em.remove(order);
 ```
 
-Cách C vừa bảo vệ **stale HTTP intent** vừa để JPA bảo vệ race tới lúc DELETE.
+Approach C guards **stale HTTP intent** while letting JPA guard races up to DELETE time.
 
-### 16.1. Không mặc định `deleteById` là “conditional delete”
+### 16.1. Do not assume `deleteById` is a “conditional delete”
 
-`deleteById(id)` theo repository contract nói về identity; nó không tự biết version trong browser của người dùng. Nếu API yêu cầu “chỉ xóa khi chưa có ai sửa kể từ lần GET”, phải thiết kế precondition rõ ràng.
+`deleteById(id)` in the repository contract is identity-based; it knows nothing about the version in the user's browser. If the API requires “delete only if nobody modified it since GET,” design an explicit precondition.
 
-### 16.2. Xóa nhiều entities không có cùng semantics
+### 16.2. Deleting multiple entities does not share identical semantics
 
-Một vòng lặp:
+A loop:
 
 ```java
 for (SalesOrder order : selected) {
@@ -1033,9 +1033,9 @@ for (SalesOrder order : selected) {
 }
 ```
 
-có thể đi qua managed entity lifecycle, JPA cascades và version checks của từng entity theo mapping.
+passes through the managed entity lifecycle, JPA cascades, and per-entity version checks per mapping.
 
-Ngược lại:
+Conversely:
 
 ```java
 em.createQuery(
@@ -1045,19 +1045,19 @@ em.createQuery(
   .executeUpdate();
 ```
 
-là JPQL **bulk DELETE**, không duyệt từng managed entity để áp per-entity optimistic locking/callback/cascade semantics. Phải review riêng ở mục bulk mutation.
+is a JPQL **bulk DELETE**, which does not iterate managed entities to apply per-entity optimistic locking, callbacks, or cascades. Review this separately under bulk mutations.
 
-## 17. `LockModeType.OPTIMISTIC` khi chỉ đọc entity
+## 17. `LockModeType.OPTIMISTIC` when only reading an entity
 
-Khai báo `@Version` thường đủ cho managed updates/removes. Nhưng có trường hợp transaction **chỉ đọc entity** và muốn bảo đảm entity được bảo vệ bởi optimistic check trong phạm vi transaction.
+Declaring `@Version` usually suffices for managed updates/removes. Yet sometimes a transaction **only reads an entity** and needs to ensure it is protected by an optimistic check within the transaction scope.
 
-JPA cung cấp:
+JPA provides:
 
 ```java
 LockModeType.OPTIMISTIC
 ```
 
-Ví dụ:
+Example:
 
 ```java
 SalesOrder order = em.find(
@@ -1065,54 +1065,54 @@ SalesOrder order = em.find(
     101L,
     LockModeType.OPTIMISTIC);
 
-// Thực hiện các phép kiểm tra và đọc các dữ liệu liên quan.
-// Provider kiểm tra optimistic version theo semantics
-// của lock mode tại các điểm thích hợp.
+// Perform checks and read related data.
+// Provider verifies optimistic version per lock mode semantics
+// at appropriate points.
 ```
 
-Hoặc trên một managed entity:
+Or on an already-managed entity:
 
 ```java
 em.lock(order, LockModeType.OPTIMISTIC);
 ```
 
-### 17.1. `OPTIMISTIC` làm gì?
+### 17.1. What does `OPTIMISTIC` do?
 
-Nó yêu cầu optimistic locking/check phù hợp với versioned entity; về mặt ý tưởng, transaction có thể yêu cầu entity không bị thay đổi ngoài ý muốn trong khoảng công việc.
+It requests optimistic locking/verification appropriate for a versioned entity; conceptually, the transaction asks that the entity not be modified unexpectedly during its work.
 
-Nhưng:
+However:
 
-- Nó không phải row-level exclusive lock kéo dài như `PESSIMISTIC_WRITE`.
-- Nó không tự khóa mọi collection/child entity.
-- Nó không tự bảo vệ các bảng/query khác không có cùng version.
-- Việc check có thể diễn ra ở flush/commit; không được giả định chính xác một thời điểm cho mọi provider.
-- Cần transaction hợp lệ cho `lock`/lock modes theo contract JPA.
+- It is not a long-lived row-level exclusive lock like `PESSIMISTIC_WRITE`.
+- It does not automatically lock all collections/child entities.
+- It does not automatically guard other unversioned tables/queries.
+- Checking may occur at flush/commit; do not assume one fixed point across all providers.
+- A valid transaction is required for `lock`/lock modes per the JPA contract.
 
-### 17.2. Đọc version có nghĩa đã khóa optimistic chưa?
+### 17.2. Does reading a version mean it is optimistically locked?
 
-`em.find(SalesOrder.class,id)` tải version cho managed entity, và provider dùng version khi entity được cập nhật/xóa. Nhưng nếu transaction **chỉ đọc** rồi kết thúc mà không update, việc có thực hiện version check ở cuối chỉ vì find hay không không nên được giả định giống nhau cho mọi use case. Nếu nghiệp vụ cần read-only optimistic check, yêu cầu `OPTIMISTIC` tường minh.
+`em.find(SalesOrder.class, id)` loads the version onto the managed entity, and the provider uses it if the entity is updated/deleted. Yet if the transaction **only reads** and finishes without updating, do not assume every use case performs a version check at the end simply from `find`. If business logic requires a read-only optimistic check, explicitly request `OPTIMISTIC`.
 
-### 17.3. Khi nào cần?
+### 17.3. When is it needed?
 
-Một workflow:
+A workflow:
 
-1. Đọc SalesOrder và kiểm tra status.
-2. Đọc những dữ liệu khác.
-3. Tạo một kết quả hoặc thao tác phụ thuộc vào việc SalesOrder không bị sửa.
+1. Read `SalesOrder` and verify status.
+2. Read other data.
+3. Produce an output or action depending on `SalesOrder` remaining unmodified.
 
-Nếu SalesOrder state không được chính transaction cập nhật, dùng `OPTIMISTIC` có thể giúp phát hiện thay đổi concurrent của entity này. Nhưng tính đúng đắn của nhiều entities/aggregate vẫn cần xem riêng, không được suy ra một parent lock bảo vệ toàn database.
+If `SalesOrder` state is not updated by this transaction itself, `OPTIMISTIC` can help detect concurrent changes to that entity. Still, correctness across multiple entities/aggregates must be evaluated separately; never assume one parent lock protects the whole database.
 
 ## 18. `LockModeType.OPTIMISTIC_FORCE_INCREMENT`
 
-JPA cung cấp:
+JPA provides:
 
 ```java
 LockModeType.OPTIMISTIC_FORCE_INCREMENT
 ```
 
-để yêu cầu optimistic locking và **tăng version** của entity phù hợp ngay cả khi không có thay đổi đơn giản trên mapped scalar fields của entity đó.
+to request optimistic locking and **increment the version** of the appropriate entity even when no simple mapped scalar fields on that entity changed.
 
-Ví dụ:
+Example:
 
 ```java
 SalesOrder order = em.find(
@@ -1122,9 +1122,9 @@ em.lock(
     order, LockModeType.OPTIMISTIC_FORCE_INCREMENT);
 ```
 
-Trường hợp hữu ích: application coi `SalesOrder` là **aggregate root**, muốn thay đổi ở collection child cũng làm version của order thay đổi để request cũ bị phát hiện.
+Useful case: the application treats `SalesOrder` as an **aggregate root** and wants changes to a child collection to advance the order's version so older requests are detected.
 
-### 18.1. Vì sao cần force increment với child?
+### 18.1. Why force-increment with children?
 
 Mapping:
 
@@ -1133,54 +1133,54 @@ Mapping:
 private List<OrderItem> items;
 ```
 
-Nếu một transaction thêm `OrderItem` qua child FK và parent scalar state không thay đổi, không được mặc định rằng `SalesOrder.version` sẽ tự tăng. Vì collection ở inverse side và provider mapping/ownership ảnh hưởng dirty state; version propagation không phải điều có thể suy ra chỉ từ việc “một child mới đã được tạo”.
+If a transaction adds an `OrderItem` via the child FK while parent scalar state stays unchanged, do not assume `SalesOrder.version` increments automatically. Because the collection is on the inverse side and provider mapping/ownership affect dirty state, version propagation cannot be assumed solely from “a new child was created.”
 
-Khi API contract coi version của order là validator cho cả tập items, application cần có chiến lược:
+When the API contract treats order's version as the validator for the whole item set, the application needs a strategy:
 
-- Force increment parent khi cập nhật child có liên quan.
-- Thiết kế domain aggregate version riêng.
-- Dùng validator dựa trên representation/snapshot ở tầng API.
-- Hoặc tách version token của child resources và parent theo semantics phù hợp.
+- Force-increment the parent when relevant children change.
+- Design a dedicated domain aggregate version.
+- Use representation/snapshot-based validators at the API layer.
+- Or separate child resource version tokens from parent per appropriate semantics.
 
-### 18.2. Không tự gọi force increment cho mọi read
+### 18.2. Do not call force increment on every read
 
-Nếu GET/order list vô tình dùng `OPTIMISTIC_FORCE_INCREMENT`, mỗi lượt đọc có thể làm version tăng và tạo thêm writes/conflicts. Chỉ dùng khi thực sự muốn **đánh dấu aggregate đã thay đổi** theo transaction semantics, thường trong command path.
+If a GET/order list accidentally uses `OPTIMISTIC_FORCE_INCREMENT`, every read increments version and creates extra writes/conflicts. Use it only when genuinely intending to **mark the aggregate changed** under transaction semantics, typically on command paths.
 
-### 18.3. Tăng version xảy ra lúc nào?
+### 18.3. When does version increment happen?
 
-Không viết code dựa trên giả định `order.getVersion()` đổi ngay sau `em.lock(...OPTIMISTIC_FORCE_INCREMENT)` ở mọi provider. Version synchronization/check có thể diễn ra khi flush/commit. Nếu response cần version mới, cần biết transaction outcome, provider timing và cách đọc lại token phù hợp.
+Do not write code assuming `order.getVersion()` changes immediately after `em.lock(...OPTIMISTIC_FORCE_INCREMENT)` across all providers. Version synchronization/checking can happen at flush/commit. If responses need the new version, account for transaction outcomes, provider timing, and how tokens are re-read.
 
-## 19. So sánh các lock modes thường gặp
+## 19. Comparing common lock modes
 
-| Mode | Mục tiêu | Dùng khi nào |
+| Mode | Goal | When to use |
 |---|---|---|
-| `NONE` | Không yêu cầu explicit lock mode | Các reads bình thường |
-| `OPTIMISTIC` | Yêu cầu optimistic version check | Cần đảm bảo read-only dependency không bị stale trong transaction |
-| `OPTIMISTIC_FORCE_INCREMENT` | Optimistic check và bump version | Thay đổi liên quan tới aggregate root cần cập nhật version |
-| `PESSIMISTIC_READ` | Yêu cầu read lock theo DB/provider | Tải có contention cao, cần database lock semantics |
-| `PESSIMISTIC_WRITE` | Yêu cầu write lock theo DB/provider | Cần serialize updates theo row locking |
-| `PESSIMISTIC_FORCE_INCREMENT` | Pessimistic write-style lock và force version increment | Trường hợp đặc thù cần cả lock DB và bump version |
+| `NONE` | No explicit lock mode requested | Ordinary reads |
+| `OPTIMISTIC` | Request optimistic version check | Must ensure a read-only dependency is not stale within the tx |
+| `OPTIMISTIC_FORCE_INCREMENT` | Optimistic check and bump version | Changes tied to an aggregate root needing a version bump |
+| `PESSIMISTIC_READ` | Request read lock per DB/provider | High-contention workloads needing database lock semantics |
+| `PESSIMISTIC_WRITE` | Request write lock per DB/provider | Must serialize updates via row locking |
+| `PESSIMISTIC_FORCE_INCREMENT` | Pessimistic write-style lock and force version increment | Special cases needing both DB lock and version bump |
 
-Các aliases lịch sử `READ`/`WRITE` trong JPA tương ứng những optimistic lock modes theo API, nhưng nên dùng tên rõ `OPTIMISTIC`/`OPTIMISTIC_FORCE_INCREMENT` khi làm tài liệu/thiết kế mới.
+Historical aliases `READ`/`WRITE` in JPA correspond to these optimistic lock modes in the API, yet new designs/docs should use explicit `OPTIMISTIC`/`OPTIMISTIC_FORCE_INCREMENT`.
 
-### 19.1. Khi nào pessimistic có thể phù hợp hơn?
+### 19.1. When is pessimistic locking more suitable?
 
-Nếu hàng liên tục bị sửa:
+If a row is continually mutated:
 
 ```text
-Thread A, B, C, D ... cùng cố đổi cùng một counter/order.
-Rất nhiều optimistic conflicts, retries, latency.
+Threads A, B, C, D ... all try to edit the same counter/order.
+Many optimistic conflicts, retries, high latency.
 ```
 
-có thể cân nhắc `PESSIMISTIC_WRITE` hoặc atomic SQL operation để giảm vòng retry. Đổi sang pessimistic không miễn phí: lock wait, deadlock, throughput và transaction duration vẫn cần được quản lý.
+consider `PESSIMISTIC_WRITE` or atomic SQL operations to reduce retry loops. Switching to pessimistic is not free: lock waits, deadlocks, throughput, and transaction duration still must be managed.
 
-### 19.2. Không khóa parent rồi suy ra mọi child đều bất biến
+### 19.2. Do not lock the parent and assume all children are immutable
 
-Một `PESSIMISTIC_WRITE` trên order parent chưa chắc ngăn transactions khác sửa bảng `order_items` theo cơ chế DB nếu chúng không tương tác với cùng khóa/ràng buộc. Với business invariant đi qua nhiều bảng, cần thiết kế locking rule cho tất cả paths thay đổi.
+A `PESSIMISTIC_WRITE` on the parent order may not stop other transactions from modifying `order_items` in the DB if they do not contend on the same lock/constraint. For business invariants spanning multiple tables, design locking rules across all mutating paths.
 
-## 20. Bulk JPQL UPDATE không tự thực hiện optimistic locking từng entity
+## 20. Bulk JPQL UPDATE does not perform per-entity optimistic locking
 
-Một bẫy cực kỳ quan trọng:
+A crucial trap:
 
 ```java
 int affected = em.createQuery(
@@ -1192,19 +1192,19 @@ int affected = em.createQuery(
     .executeUpdate();
 ```
 
-Đây là **bulk JPQL UPDATE**. Theo semantics chuẩn, nó không duyệt từng managed SalesOrder để thực hiện per-entity version check/auto version increment như dirty checking thông thường.
+This is a **bulk JPQL UPDATE**. Under standard semantics, it does not iterate each managed `SalesOrder` to run per-entity version checks/auto version increments like regular dirty checking.
 
-Hệ quả:
+Consequences:
 
-- `@Version` của entity **không tự bảo vệ** từng row trong batch như managed update.
-- `@PreUpdate` và domain methods không chạy cho từng row.
-- Persistence context có thể chứa entity stale.
-- Query có thể sửa row vừa được transaction khác cập nhật nếu predicate của nó vẫn matching.
-- Có thể làm version **không tăng**, phá cơ chế phát hiện stale state ở các command paths khác.
+- The entity's `@Version` **does not automatically protect** each row in the batch like a managed update.
+- `@PreUpdate` and domain methods do not run per row.
+- The persistence context may hold stale entities.
+- The query can overwrite a row just updated by another transaction if its predicate still matches.
+- It can leave version **unincremented**, breaking stale-state detection on other command paths.
 
-### 20.1. Version strategy cho bulk phải explicit
+### 20.1. Version strategy for bulk must be explicit
 
-Với numeric `Long` version, một JPQL bulk UPDATE có thể chủ động tăng version:
+With a numeric `Long` version, a bulk JPQL UPDATE can explicitly increment version:
 
 ```java
 int affected = em.createQuery(
@@ -1219,13 +1219,13 @@ int affected = em.createQuery(
     .executeUpdate();
 ```
 
-**Đây là code thay đổi version một cách tường minh ở bulk mutation**, không phải dirty checking-managed entity. Cần xác minh JPQL provider hỗ trợ phép toán với kiểu version đang dùng và kiểm thử SQL/result. Với timestamp version hoặc mapping đặc biệt, chiến lược `+1` không phù hợp.
+**This explicitly modifies version in a bulk mutation**, not dirty-checked managed entity handling. Verify your JPQL provider supports arithmetic on your version type and test the resulting SQL. For timestamp versions or special mappings, `+ 1` is unsuitable.
 
-### 20.2. Tăng version không đồng nghĩa kiểm tra stale input
+### 20.2. Incrementing version is not the same as checking stale input
 
-Query trên tăng version của mọi matching rows nhưng **không kiểm tra expected version của từng row do caller cung cấp**. Nó có thể có ích để làm các transactions đang giữ version cũ phát hiện stale state sau batch, nhưng không đảm bảo batch không ghi đè business changes không mong muốn nếu WHERE quá rộng.
+The query above increments versions of all matching rows yet **does not check a caller-supplied expected version per row**. It helps transactions holding older versions detect stale state after the batch, though it does not prevent the batch from overwriting unwanted business changes if the WHERE clause is too broad.
 
-Muốn atomic conditional update cho một row:
+For an atomic conditional update on a single row:
 
 ```java
 int affected = em.createQuery(
@@ -1249,48 +1249,48 @@ if (affected != 1) {
 }
 ```
 
-Trong câu này:
+In this statement:
 
-- `id` xác định entity.
-- `tenantId` bảo vệ phạm vi.
-- `expectedVersion` bảo vệ stale write.
-- `expectedStatus` bảo vệ state transition.
-- `version = version + 1` giữ token tiến lên khi row thay đổi.
-- `affected != 1` cho biết **điều kiện không đáp ứng**, nhưng không tự chỉ rõ nguyên nhân là missing ID, sai tenant, sai status hay stale version.
+- `id` identifies the entity.
+- `tenantId` enforces scope.
+- `expectedVersion` guards against stale writes.
+- `expectedStatus` guards state transitions.
+- `version = version + 1` advances the token when the row changes.
+- `affected != 1` indicates **conditions were not met**, without distinguishing missing ID, wrong tenant, wrong status, or stale version.
 
-### 20.3. Bulk update không đồng bộ managed instances
+### 20.3. Bulk updates do not synchronize managed instances
 
 ```java
 SalesOrder order = em.find(SalesOrder.class, orderId);
 
 int n = conditionalBulkUpdate(...);
 
-// order trong context có thể vẫn giữ version/status cũ.
+// order in context may still hold old version/status.
 ```
 
-Nếu transaction tiếp tục dùng entity cũ, cần thiết kế `flush`/`clear`/`refresh`/context mới có chủ đích. Việc `clear()` detach toàn persistence context, không tự commit, cũng không xóa mọi second-level cache.
+If the transaction continues using the old entity, intentionally plan `flush`/`clear`/`refresh`/a new context. `clear()` detaches the entire persistence context, does not commit, and does not clear all second-level caches.
 
-### 20.4. Bulk là một lựa chọn trade-off
+### 20.4. Bulk is a trade-off choice
 
-Dùng managed entity update nếu:
+Use managed entity updates when needing:
 
-- Cần entity callbacks/validation.
-- Cần JPA cascades.
-- Cần per-entity version/lifecycle semantics.
-- Số rows nhỏ hoặc một aggregate.
+- Entity callbacks/validation.
+- JPA cascades.
+- Per-entity version/lifecycle semantics.
+- Small row counts or a single aggregate.
 
-Dùng bulk khi:
+Use bulk when:
 
-- Tập rows lớn.
-- Business predicate có thể biểu diễn rõ trong SQL.
-- Đã tự thiết kế version increment/guards/audit/cache consistency.
-- Chấp nhận bulk bỏ qua lifecycle callbacks.
+- Row sets are large.
+- Business predicates express cleanly in SQL.
+- Version increments/guards/audits/cache consistency are explicitly handled.
+- Bypassing lifecycle callbacks is acceptable.
 
-Không chọn bulk chỉ vì ngắn code mà bỏ qua concurrency rules.
+Do not pick bulk solely for shorter code while ignoring concurrency rules.
 
-## 21. Bulk JPQL DELETE cũng bỏ qua version check mặc định
+## 21. Bulk JPQL DELETE also skips default version checks
 
-Ví dụ:
+Example:
 
 ```java
 int removed = em.createQuery(
@@ -1300,9 +1300,9 @@ int removed = em.createQuery(
     .executeUpdate();
 ```
 
-Tuy đúng là xóa theo ID, query này là bulk DELETE và **không mặc nhiên lấy managed versioned entity để kiểm tra optimistic version**.
+Although deleting by ID, this is a bulk DELETE and **does not automatically fetch a managed versioned entity to check optimistic versions**.
 
-Nếu dùng bulk DELETE một row có điều kiện, viết:
+For a conditional single-row bulk DELETE, write:
 
 ```java
 int removed = em.createQuery(
@@ -1323,44 +1323,44 @@ if (removed != 1) {
 }
 ```
 
-**Câu DELETE có điều kiện là atomic ở database statement level theo transaction semantics**, giúp ngăn xóa row khi version đã đổi. Tuy nhiên, nó vẫn không chạy `@PreRemove` và `CascadeType.REMOVE` trên từng managed entity như đường `em.remove`.
+**A conditional DELETE is atomic at the database statement level under transaction semantics**, preventing deletion if the version changed. Still, it does not fire `@PreRemove` and `CascadeType.REMOVE` on each managed entity like `em.remove`.
 
-### 21.1. Không dùng bulk DELETE bừa bãi khi có child associations
+### 21.1. Do not use bulk DELETE carelessly with child associations
 
-Nếu `OrderItem` tham chiếu `SalesOrder`:
+If `OrderItem` references `SalesOrder`:
 
-- Không có FK cascade, bulk DELETE có thể bị chặn bởi referential integrity.
-- Có `ON DELETE CASCADE`, database có thể xóa child rows mà JPA callbacks/version checks của children không chạy.
-- Có nhiều bảng audit/invoice/retention, xóa có thể vi phạm requirement dù version khớp.
+- Without FK cascades, bulk DELETE may be blocked by referential integrity.
+- With `ON DELETE CASCADE`, the database may delete child rows without running JPA child callbacks/version checks.
+- With audit/invoice/retention tables, deletion may violate requirements even when versions match.
 
-Khi xóa một entity nghiệp vụ có lifecycle phức tạp, **load + check + `em.remove`** thường rõ ràng hơn. Bulk conditional delete thích hợp khi đã review đầy đủ database-side effects và không cần per-entity lifecycle.
+When deleting a business entity with a complex lifecycle, **load + check + `em.remove`** is usually clearer. Conditional bulk deletes suit SQL-oriented operations after reviewing DB-side effects where per-entity lifecycle is unnecessary.
 
-### 21.2. So sánh hai cách DELETE
+### 21.2. Comparing the two DELETE approaches
 
-| Tiêu chí | Managed `em.remove(order)` | Bulk `DELETE ... WHERE version=:v` |
+| Criterion | Managed `em.remove(order)` | Bulk `DELETE ... WHERE version=:v` |
 |---|---|---|
-| Kiểm tra version | Provider quản lý theo `@Version` | Developer tự đặt predicate |
-| `@PreRemove` | Theo entity lifecycle | Không chạy từng entity |
-| JPA cascade REMOVE | Có theo mapping | Không tự chạy |
-| FK ON DELETE CASCADE | DB xử lý nếu parent row bị xóa | DB xử lý nếu parent row bị xóa |
-| Persistence context | Provider biết entity bị remove | Các managed entities khác có thể stale |
-| Kiểm soát row count | Provider xử lý stale state | Developer kiểm tra `executeUpdate()` |
-| Thích hợp | Aggregate/entity có lifecycle | SQL-oriented operation đã có guards |
+| Version check | Provider-managed via `@Version` | Developer writes predicate manually |
+| `@PreRemove` | Per entity lifecycle | Does not run per entity |
+| JPA cascade REMOVE | Yes, per mapping | Does not run automatically |
+| FK ON DELETE CASCADE | DB handles if parent row deleted | DB handles if parent row deleted |
+| Persistence context | Provider knows entity is removed | Other managed entities may become stale |
+| Row-count control | Provider handles stale state | Developer checks `executeUpdate()` |
+| Suited for | Aggregates/entities with lifecycle | SQL-oriented operations with explicit guards |
 
-### 21.3. SQL rows affected bằng 0 nói lên điều gì?
+### 21.3. What does 0 SQL rows affected tell you?
 
-Với `DELETE WHERE id=? AND version=?`, `0` có thể do:
+With `DELETE WHERE id=? AND version=?`, `0` may mean:
 
-- ID không tồn tại.
+- ID does not exist.
 - Tenant mismatch.
 - Version mismatch.
 - Business status/precondition mismatch.
 
-Không mặc định phản hồi “version conflict” khi thực chất là sai quyền, và cũng không tiết lộ tenant data bằng cách trả “order tồn tại nhưng bạn không có quyền”. API cần error mapping theo security policy.
+Do not assume “version conflict” when it is actually a permission failure, and do not leak tenant data by returning “order exists but you lack access.” Map errors according to security policy.
 
-## 22. Spring Data JPA `@Modifying` và version guards
+## 22. Spring Data JPA `@Modifying` and version guards
 
-Repository có thể khai báo bulk JPQL:
+A repository can declare bulk JPQL:
 
 ```java
 package example.order.persistence;
@@ -1395,7 +1395,7 @@ public interface SalesOrderRepository
 }
 ```
 
-Service nên gọi trong transaction:
+The service should call it inside a transaction:
 
 ```java
 @Transactional
@@ -1417,27 +1417,27 @@ public void markShipped(
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `@Modifying` là annotation của **Spring Data JPA**, không phải Jakarta Persistence.
-- `@Transactional` phải có transaction thực sự; đặt ở service boundary thường dễ kiểm soát.
-- Phép tăng numeric `o.version + 1` là chủ ý của query, không phải tự động do entity lifecycle.
-- `@Modifying(clearAutomatically = true)` có thể làm context clear sau query trong Spring Data, nhưng phải hiểu tác động tới managed entities/pending changes; nó không giải quyết mọi cache level.
-- Nếu query có DML outside persistence context, cần bảo đảm consistency khi đọc lại.
-- Không giả định @Modifying bypass business guards là hợp lệ chỉ vì SQL returns 1 row.
+- `@Modifying` is a **Spring Data JPA** annotation, not Jakarta Persistence.
+- `@Transactional` must provide an active transaction; placing it at the service boundary is easier to control.
+- The numeric increment `o.version + 1` is explicit in the query, not automatic via entity lifecycle.
+- `@Modifying(clearAutomatically = true)` can clear the context after the query in Spring Data, yet you must understand its impact on managed entities/pending changes; it does not solve all cache levels.
+- If DML runs outside the persistence context, ensure consistency when re-reading.
+- Do not assume bypassing business guards in `@Modifying` is valid just because SQL returns 1 row.
 
-## 23. Soft delete và `@Version`
+## 23. Soft delete and `@Version`
 
-Không phải mọi lần “xóa” đều là physical SQL DELETE. Nhiều hệ thống dùng **soft delete**:
+Not every “delete” is a physical SQL DELETE. Many systems use **soft delete**:
 
 ```java
 @Column(name = "deleted_at")
 private Instant deletedAt;
 ```
 
-### 23.1. Soft delete qua managed entity
+### 23.1. Soft delete via managed entity
 
-Nếu domain method `markDeleted(now)` cập nhật `deletedAt` của managed entity:
+If a domain method `markDeleted(now)` updates `deletedAt` on a managed entity:
 
 ```java
 SalesOrder order = loadAuthorizedOrder(id, tenantId);
@@ -1445,9 +1445,9 @@ assertVersion(order.getVersion(), expectedVersion);
 order.markDeleted(now);
 ```
 
-JPA coi đây là **UPDATE**, nên `@Version` có thể bảo vệ theo đường dirty checking thông thường và version tăng khi UPDATE thành công.
+JPA treats this as an **UPDATE**, so `@Version` protects it via standard dirty checking and increments version on successful UPDATE.
 
-### 23.2. Soft delete bằng bulk query
+### 23.2. Soft delete via bulk query
 
 ```java
 int affected = em.createQuery(
@@ -1465,22 +1465,22 @@ int affected = em.createQuery(
     .executeUpdate();
 ```
 
-Ví dụ **chỉ hợp lệ khi entity thật sự có mapping `deletedAt`**; cần bổ sung field/method đó vào entity mẫu trước khi chạy. Trong query bulk, ta tự tăng version và kiểm tra affected.
+This example **is only valid when the entity actually maps `deletedAt`**; add that field/method to the sample entity before running. In the bulk query, we manually increment version and check `affected`.
 
-### 23.3. Soft delete không kích hoạt JPA remove lifecycle
+### 23.3. Soft delete does not trigger the JPA remove lifecycle
 
-Một soft delete là UPDATE:
+A soft delete is an UPDATE:
 
-- Không tự gọi `@PreRemove`/`@PostRemove` như hard delete.
-- Không tự kích hoạt FK `ON DELETE CASCADE`, vì parent row không bị DELETE.
-- Không mặc định soft-delete children.
-- Không tự bảo đảm mọi query sau đó loại bỏ soft-deleted rows.
+- Does not automatically fire `@PreRemove`/`@PostRemove` like a hard delete.
+- Does not trigger FK `ON DELETE CASCADE`, because the parent row is not deleted.
+- Does not automatically soft-delete children.
+- Does not automatically guarantee subsequent queries filter out soft-deleted rows.
 
-Khi triển khai soft delete bằng provider-specific annotations (ví dụ Hibernate `@SQLDelete`, `@SoftDelete` tùy version), phải kiểm chứng SQL thực tế có bảo vệ optimistic version đúng không. Không coi tên annotation là bằng chứng rằng stale HTTP deletes được phát hiện.
+When implementing soft deletes with provider-specific annotations (e.g., Hibernate `@SQLDelete`, `@SoftDelete` depending on version), verify whether the actual SQL checks optimistic versions properly. Never take an annotation's name as proof that stale HTTP deletes are detected.
 
-## 24. Quan hệ cha–con và version của aggregate root
+## 24. Parent–child relationships and aggregate root version
 
-Giả sử:
+Suppose:
 
 ```java
 @Entity
@@ -1496,7 +1496,7 @@ public class SalesOrder {
 }
 ```
 
-Và:
+And:
 
 ```java
 @Entity
@@ -1513,69 +1513,69 @@ public class OrderItem {
 }
 ```
 
-Đây là mẫu rút gọn để bàn về version. Khi áp dụng thật cần constructor, constraints và các mapped fields theo schema.
+This is a stripped-down snippet to discuss versioning. Real usage requires constructors, constraints, and mapped fields matching the schema.
 
-### 24.1. Version của parent không bằng version của child
+### 24.1. Parent's version does not equal child's version
 
-Nếu T1 update `OrderItem#1` và T2 update `SalesOrder#101`, mỗi entity có version riêng. Không được mặc định xung đột của child sẽ khiến parent version đổi hoặc T2 thất bại.
+If T1 updates `OrderItem#1` and T2 updates `SalesOrder#101`, each entity has its own version. Do not assume a child conflict causes the parent's version to change or T2 to fail.
 
-### 24.2. Đọc tổng tiền từ items cần một policy concurrency
+### 24.2. Reading totals from items requires a concurrency policy
 
-Giả sử service:
+Suppose a service:
 
-1. Đọc SalesOrder và tất cả OrderItems.
-2. Tính order total.
-3. Ghi Order.total.
+1. Reads `SalesOrder` and all `OrderItem`s.
+2. Computes the order total.
+3. Writes `Order.total`.
 
-Trong khi đó transaction khác sửa một OrderItem. `SalesOrder.version` có thể chưa bị bump vì chỉ child đổi. Nếu nghiệp vụ cần “tổng và items nhất quán”, cần cơ chế bảo vệ **đúng aggregate invariant**:
+Meanwhile another transaction edits an `OrderItem`. `SalesOrder.version` might not have bumped since only a child changed. If business rules require “total and items remain consistent,” protect the **actual aggregate invariant**:
 
-- Force increment root khi sửa child.
-- Version/check tất cả child liên quan khi cần.
-- Dùng locks/isolation phù hợp.
-- Tính tổng tại database trong một transaction được thiết kế rõ.
-- Dùng domain command sở hữu toàn aggregate để serialize/coordinate updates.
+- Force-increment the root when editing children.
+- Version/check all involved children when needed.
+- Use appropriate locks/isolation.
+- Compute totals in the database within a well-designed transaction.
+- Route updates through a domain command owning the entire aggregate to serialize/coordinate changes.
 
-### 24.3. `@Version` không thay việc đồng bộ hai chiều
+### 24.3. `@Version` does not replace bidirectional synchronization
 
-Nếu có `@OneToMany(mappedBy=...)` và `@ManyToOne`, application vẫn phải quản lý owning side/FK và hai chiều collection đúng. Locking không sửa được một object graph có relations sai.
+With `@OneToMany(mappedBy=...)` and `@ManyToOne`, the application must still maintain the owning side/FK and both sides of the collection properly. Locking cannot fix an object graph with broken relationships.
 
-### 24.4. Child DELETE và parent ETag
+### 24.4. Child DELETE and parent ETag
 
-Nếu một user xem OrderDetail với 5 items, rồi user khác xóa một item, liệu ETag của order detail có phải đổi? Tùy contract: nếu ETag được coi là version cho toàn bộ representation, cần bảo đảm thay đổi child làm validator đổi. `@Version` trên parent không tự hứa điều này cho mọi mapping/operation.
+If a user views OrderDetail with 5 items and another user deletes one item, should the order detail's ETag change? Depends on contract: if ETag versions the entire representation, ensure child edits alter the validator. `@Version` on the parent does not automatically guarantee this across every mapping/operation.
 
-## 25. JPA cascade và database `ON DELETE CASCADE`
+## 25. JPA cascades and database `ON DELETE CASCADE`
 
-Hai cơ chế cần tách biệt:
+Keep two mechanisms distinct:
 
-| Cơ chế | Ai thực hiện? | Liên quan version ra sao? |
+| Mechanism | Who executes it? | How does it relate to version? |
 |---|---|---|
-| `CascadeType.REMOVE` | JPA provider qua entity lifecycle | Có thể áp per-entity remove/version semantics cho entities được xử lý |
-| `orphanRemoval=true` | JPA xử lý orphan lifecycle | Có thể xóa child khi bị gỡ khỏi quan hệ; version của parent/child tùy mapping |
-| FK `ON DELETE CASCADE` | Database khi xóa parent row | Không tự gọi callbacks/kiểm tra `@Version` của mỗi child theo JPA |
-| JPQL bulk DELETE | Database qua bulk statement do provider sinh | Không tự duyệt graph/kiểm tra version từng entity |
+| `CascadeType.REMOVE` | JPA provider via entity lifecycle | Can apply per-entity remove/version semantics to processed entities |
+| `orphanRemoval=true` | JPA handles orphan lifecycle | Can delete children removed from relation; parent/child version depends on mapping |
+| FK `ON DELETE CASCADE` | Database when deleting parent row | Does not invoke JPA callbacks or `@Version` checks per child |
+| JPQL bulk DELETE | Database via provider-generated bulk statement | Does not traverse graph or check per-entity versions |
 
-### 25.1. Rủi ro khi xóa order có child đang được sửa
+### 25.1. Risk when deleting an order whose child is being edited
 
-Giả sử:
+Suppose:
 
 ```text
-T1 đọc SalesOrder#101 v7
-T2 cập nhật OrderItem#900 v3 -> v4
-T1 xóa SalesOrder#101 v7
-Database FK ON DELETE CASCADE xóa OrderItem#900
+T1 reads SalesOrder#101 v7
+T2 updates OrderItem#900 v3 -> v4
+T1 deletes SalesOrder#101 v7
+Database FK ON DELETE CASCADE deletes OrderItem#900
 ```
 
-Nếu T2 chỉ sửa child và parent version vẫn 7, **version check của parent có thể không phát hiện thay đổi ở child**. FK cascade có thể xóa child mà không dùng JPA optimistic locking của child, tùy transaction ordering và database conflict control.
+If T2 only edited the child and parent version stayed 7, **the parent's version check may fail to detect the child change**. FK cascade can wipe out the child without JPA child optimistic locking, depending on transaction ordering and DB conflict control.
 
-Đây không đơn thuần là bug của `@Version`; nó là câu hỏi thiết kế **aggregate boundary, FK cascade và concurrency policy**. Nếu không được phép xóa order khi bất kỳ item nào đã đổi, cần một cơ chế version/locking/invariant cho toàn aggregate.
+This is not merely a `@Version` bug; it is a design question of **aggregate boundaries, FK cascades, and concurrency policy**. If deleting an order must be forbidden whenever any item changed, implement an aggregate-wide version/locking/invariant mechanism.
 
-### 25.2. Phiên bản của root không tự chặn mọi trigger
+### 25.2. Root version does not automatically stop all triggers
 
-Database trigger có thể thay đổi dữ liệu ngoài JPA. Nếu trigger update root mà không tăng version hoặc sửa child không bump root version, token có thể không phản ánh toàn bộ domain change. Với hệ thống đa write paths, cần thống nhất versioning contract giữa ứng dụng và database.
+Database triggers can modify data outside JPA. If a trigger updates the root without incrementing version or alters children without bumping root version, the token may not reflect all domain changes. In multi-writer systems, align the versioning contract between the application and the database.
 
-## 26. Persistence context stale sau bulk/native writes
+## 26. Stale persistence context after bulk/native writes
 
-Ví dụ:
+Example:
 
 ```java
 SalesOrder order =
@@ -1590,32 +1590,32 @@ em.createQuery(
     .setParameter("id", 101L)
     .executeUpdate();
 
-// order có thể vẫn là v7/PAID trong persistence context!
+// order may still appear as v7/PAID in the persistence context!
 ```
 
-JPA bulk mutation thay dữ liệu ở database, **không cập nhật field của managed object hiện có** trong context theo cơ chế dirty checking.
+JPA bulk mutations modify database state **without updating existing managed object fields** in the context via dirty checking.
 
-### 26.1. Chiến lược xử lý
+### 26.1. Handling strategy
 
-Một workflow có thể:
+A workflow can:
 
 ```java
-em.flush(); // Đồng bộ pending managed changes nếu cần.
+em.flush(); // Synchronize pending managed changes if needed.
 int affected = bulkQuery.executeUpdate();
-em.clear(); // Detach toàn bộ managed entities.
+em.clear(); // Detach all managed entities.
 ```
 
-Nhưng:
+However:
 
-- `clear()` không tự commit.
-- `clear()` detach **toàn bộ**, không riêng order.
-- Nếu còn unflushed changes thì có nguy cơ mất những changes khỏi context.
-- `clear()` không xóa mọi second-level/external cache.
-- `refresh` của một entity có thể thay state trong RAM theo DB, nhưng **không nên dùng để âm thầm giải quyết conflict và mất thay đổi của user**.
+- `clear()` does not commit.
+- `clear()` detaches **everything**, not just `order`.
+- If unflushed changes remain, they risk being discarded from the context.
+- `clear()` does not clear all second-level/external caches.
+- `refresh` on an entity replaces in-memory state from the DB, yet **must not be used to silently resolve conflicts and discard user edits**.
 
-### 26.2. Native SQL bên ngoài JPA
+### 26.2. Native SQL outside JPA
 
-Nếu job JDBC chạy:
+If a JDBC job runs:
 
 ```sql
 UPDATE sales_orders
@@ -1623,76 +1623,76 @@ SET status = 'ARCHIVED'
 WHERE id = 101;
 ```
 
-và không tăng `version`, một managed entity từ transaction khác có thể không nhận biết thay đổi theo optimistic version. Cần:
+and fails to increment `version`, a managed entity in another transaction may miss the change under optimistic versioning. You need to:
 
-- Thống nhất update version khi writer ngoài JPA sửa state được versioned.
-- Dùng SQL guards cho shared invariants.
-- Quản lý persistence context/cache invalidation.
-- Kiểm tra transaction/locking với JDBC writer đó.
+- Align version updates whenever non-JPA writers alter versioned state.
+- Use SQL guards for shared invariants.
+- Manage persistence context/cache invalidation.
+- Coordinate transactions/locking with that JDBC writer.
 
-### 26.3. Spring `saveAndFlush` có “sửa” dữ liệu stale không?
+### 26.3. Does Spring `saveAndFlush` “fix” stale data?
 
-`saveAndFlush` có thể buộc flush sớm nhưng không tự đổi expectedVersion của client, không thay authorization và không làm stale detached entity trở nên hợp lệ. Nếu version conflict tồn tại, flush có thể làm lỗi xuất hiện sớm hơn — đó là hành vi đúng, không phải lỗi cần bỏ qua.
+`saveAndFlush` forces an early flush, yet it does not alter the client's `expectedVersion`, replace authorization, or make a stale detached entity valid. If a version conflict exists, flushing simply surfaces the error earlier—that is proper behavior, not an error to ignore.
 
-## 27. Isolation level, row locks và optimistic version
+## 27. Isolation levels, row locks, and optimistic versions
 
-Khóa lạc quan không tồn tại ngoài transaction isolation và database concurrency.
+Optimistic locking does not exist in isolation from transaction isolation and database concurrency.
 
-### 27.1. MVCC không tự thay optimistic locking
+### 27.1. MVCC does not automatically replace optimistic locking
 
-Các DB sử dụng **MVCC** có thể cho nhiều transaction đọc snapshot riêng mà không chặn nhau. Nhưng nếu application đọc rồi ghi dựa trên stale state, vẫn cần cơ chế kiểm soát lost update hoặc DB isolation mạnh phù hợp. JPA `@Version` là một giải pháp tường minh ở entity layer.
+Databases using **MVCC** let multiple transactions read separate snapshots without blocking each other. Yet if the application reads and then writes based on stale state, you still need a lost-update control mechanism or appropriately strong DB isolation. JPA `@Version` is an explicit solution at the entity layer.
 
-### 27.2. Read Committed vẫn có thể dùng `@Version`
+### 27.2. Read Committed can still use `@Version`
 
-Ở `READ COMMITTED`, hai transactions có thể đọc version 7 và cùng cố ghi; version predicate giúp ngăn silent overwrite. Isolation level không nhất thiết phải là SERIALIZABLE để sử dụng optimistic locking cho một row versioned.
+Under `READ COMMITTED`, two transactions can read version 7 and both attempt writes; the version predicate prevents silent overwrites. The isolation level does not have to be `SERIALIZABLE` to use optimistic locking on a versioned row.
 
-### 27.3. Version không bảo vệ mọi predicate/phantom
+### 27.3. Version does not protect all predicates/phantoms
 
-Giả sử:
+Suppose:
 
 ```text
-Rule: chỉ tạo thêm coupon nếu tổng coupon active < 5.
+Rule: create a new coupon only if total active coupons < 5.
 T1 COUNT active = 4
 T2 COUNT active = 4
 T1 INSERT coupon
 T2 INSERT coupon
 ```
 
-Nếu hai transactions **không cùng sửa một versioned row** hoặc không dùng một invariant guard đủ mạnh, `@Version` của từng coupon mới không ngăn tổng active trở thành 6. Đây là một dạng **write skew/cross-row invariant**.
+If two transactions **do not modify the same versioned row** or use a strong enough invariant guard, `@Version` on each new coupon will not prevent the active count from reaching 6. This is a form of **write skew / cross-row invariant**.
 
-Giải pháp cần nhìn ở mức invariant:
+Solutions must address the invariant level:
 
-- Lock/force increment một aggregate root chung.
-- Database unique/check constraints hoặc atomic conditional update.
-- Serializable isolation với retry theo DB.
-- Redesign dữ liệu/counter để một row versioned bảo vệ invariant.
+- Lock or force-increment a shared aggregate root.
+- Database unique/check constraints or atomic conditional updates.
+- `SERIALIZABLE` isolation with DB-driven retries.
+- Redesign data/counters so a single versioned row guards the invariant.
 
-### 27.4. Version check không thay row visibility/permissions
+### 27.4. Version checks do not replace row visibility/permissions
 
-Nếu query đọc order không scope tenant, một user có thể thấy version token của tenant khác. Optimistic lock không phải data access control.
+If an order read query omits tenant scoping, a user might see another tenant's version token. Optimistic locks are not data access control.
 
-### 27.5. Dùng `PESSIMISTIC_WRITE` khi nào?
+### 27.5. When to use `PESSIMISTIC_WRITE`?
 
-Với thao tác có contention lớn hoặc cần giữ quyền cập nhật độc quyền trong một transaction ngắn, pessimistic locking có thể hợp lý. Nhưng nó gây lock wait/deadlock và không phù hợp giữ lock trong thời gian user mở form trên browser.
+For operations with high contention or needing exclusive update rights within a brief transaction, pessimistic locking can make sense. However, it causes lock waits/deadlocks and is unsuitable for holding locks while a user keeps a browser form open.
 
-## 28. Chọn chiến lược cập nhật theo yêu cầu
+## 28. Choosing an update strategy by requirement
 
-| Nhu cầu | Cách tiếp cận |
+| Requirement | Approach |
 |---|---|
-| Sửa một entity, cần callback/validation | Managed entity + `@Version` |
-| Chặn request HTTP cũ | `expectedVersion`/`If-Match` + managed version check |
-| Xóa một aggregate có lifecycle | Load authorized managed entity, compare version, `em.remove` |
-| Cập nhật một row atomic theo điều kiện | Bulk JPQL/native UPDATE có `WHERE id/version/expected state`, explicit version increment |
-| Xóa một row bằng SQL conditional | Bulk DELETE có `WHERE id/version/tenant` và affected check |
-| Thay đổi hàng nghìn rows | Bulk operation có scopes/version/transaction guards; chấp nhận bỏ qua callbacks |
-| Child changes phải invalidate parent token | Force increment/version propagation của root |
-| Read-only work phải phát hiện root đổi | `LockModeType.OPTIMISTIC` khi phù hợp |
-| Contention cực cao | Cân nhắc pessimistic/serialized commands/atomic SQL |
-| Invariant qua nhiều rows | Database constraints, aggregate lock hoặc isolation/workflow mạnh hơn |
+| Edit one entity, needing callbacks/validation | Managed entity + `@Version` |
+| Block stale HTTP requests | `expectedVersion`/`If-Match` + managed version check |
+| Delete an aggregate with lifecycle | Load authorized managed entity, compare version, `em.remove` |
+| Atomic conditional single-row update | Bulk JPQL/native UPDATE with `WHERE id/version/expected state`, explicit version increment |
+| Conditional SQL single-row delete | Bulk DELETE with `WHERE id/version/tenant` and affected check |
+| Modify thousands of rows | Bulk operation with scope/version/transaction guards; accept skipped callbacks |
+| Child changes must invalidate parent token | Root force-increment / version propagation |
+| Read-only work must detect root changes | `LockModeType.OPTIMISTIC` where suitable |
+| Extremely high contention | Consider pessimistic / serialized commands / atomic SQL |
+| Cross-row invariants | Database constraints, aggregate locks, or stronger isolation/workflows |
 
-### 28.1. “Một SQL atomic” không tự là “đúng nghiệp vụ”
+### 28.1. “One atomic SQL” does not automatically mean “business-correct”
 
-Câu:
+The statement:
 
 ```sql
 UPDATE sales_orders
@@ -1700,17 +1700,17 @@ SET status='SHIPPED'
 WHERE id=101 AND version=7;
 ```
 
-có thể an toàn khỏi stale write nhưng vẫn vi phạm business rule nếu trạng thái hiện tại là CANCELLED và version 7. Hãy thêm `AND status='PAID'` hoặc kiểm tra transition theo domain khi dùng managed entity.
+may be safe from stale writes yet violate business rules if the current status is `CANCELLED` at version 7. Add `AND status='PAID'` or validate transitions in the domain when using managed entities.
 
-### 28.2. Tính chi phí khi quyết định
+### 28.2. Weigh costs when deciding
 
-Managed entity approach có ưu điểm diễn đạt domain/lifecycle và tận dụng JPA optimistic semantics; SQL conditional approach có thể dùng ít round-trips nhưng cần tự duy trì version/callback/cache/audit. Chọn theo correctness trước, sau đó đo hiệu năng.
+The managed-entity approach cleanly expresses domain/lifecycle rules and uses JPA optimistic semantics; conditional SQL can save round-trips but requires maintaining version/callbacks/cache/auditing manually. Choose for correctness first, then measure performance.
 
-## 29. Một quy trình end-to-end cho GET → PATCH
+## 29. An end-to-end GET → PATCH workflow
 
-Trong ứng dụng web, thời gian từ lúc người dùng mở form đến khi họ nhấn Save có thể kéo dài vài giây hoặc vài giờ. Database transaction **không nên được giữ mở xuyên suốt khoảng đó**.
+In web applications, the interval between opening a form and clicking Save can span seconds or hours. Database transactions **must not remain open across that interval**.
 
-Quy trình đúng hơn:
+A cleaner workflow:
 
 ```mermaid
 sequenceDiagram
@@ -1737,7 +1737,7 @@ sequenceDiagram
     API-->>U: New representation
 ```
 
-### 29.1. GET trả token ổn định
+### 29.1. GET returns a stable token
 
 ```json
 {
@@ -1748,7 +1748,7 @@ sequenceDiagram
 }
 ```
 
-### 29.2. PATCH chỉ gửi trường được phép và expected version
+### 29.2. PATCH sends only allowed fields and expected version
 
 ```json
 {
@@ -1757,9 +1757,9 @@ sequenceDiagram
 }
 ```
 
-Không nhận toàn bộ entity graph hoặc tin `tenantId` do client gửi.
+Never accept the whole entity graph or trust a client-supplied `tenantId`.
 
-### 29.3. Service kiểm tra version từ client
+### 29.3. Service verifies client version
 
 ```java
 if (!Objects.equals(
@@ -1768,44 +1768,44 @@ if (!Objects.equals(
 }
 ```
 
-### 29.4. Provider kiểm tra khi ghi
+### 29.4. Provider checks on write
 
 ```text
 UPDATE ... WHERE id=:id AND version=:loadedVersion
 ```
 
-Nếu transaction khác cập nhật sau bước 29.3, optimistic check vẫn có thể phát hiện và rollback.
+If another transaction updated after step 29.3, the optimistic check still catches it and rolls back.
 
-### 29.5. Response version mới
+### 29.5. Returning the new version
 
-Sau commit, client cần có token/version tương ứng với dữ liệu mới. Một API có thể:
+After commit, the client needs the token/version matching the new data. An API can:
 
-- Trả HTTP 204, rồi client GET lại để lấy representation hiện hành.
-- Trả DTO mới và token sau khi transaction thực sự thành công, với quy trình đọc/flush phù hợp.
-- Trả ETag của representation mới theo HTTP contract.
+- Return HTTP 204, and the client re-GETs the current representation.
+- Return the updated DTO and token after the transaction truly succeeds, using appropriate read/flush steps.
+- Return the new representation's ETag per HTTP contract.
 
-Không phát “version 8” bằng phép `expectedVersion + 1` rồi coi đó là version đã commit trên mọi provider/mapping. Nếu giao dịch thất bại, token giả định đó không tương ứng với state đã lưu.
+Never fabricate “version 8” via `expectedVersion + 1` and treat it as the committed version across all providers/mappings. If the transaction fails, that assumed token does not match stored state.
 
-## 30. Một quy trình end-to-end cho GET → DELETE
+## 30. An end-to-end GET → DELETE workflow
 
-Một luồng xóa có xác nhận:
+A confirmed deletion flow:
 
 ```text
-1. Browser GET Order#101, version=7.
-2. Người dùng chọn Delete.
-3. UI hiển thị trạng thái, số items, cảnh báo retention.
-4. Client gửi DELETE với expectedVersion=7 hoặc If-Match.
-5. Service xác thực người dùng và tenant.
-6. Service đọc entity, kiểm tra expectedVersion.
-7. Business rule quyết định order có thể xóa.
+1. Browser GETs Order#101, version=7.
+2. User selects Delete.
+3. UI displays status, item count, retention warning.
+4. Client sends DELETE with expectedVersion=7 or If-Match.
+5. Service authenticates user and tenant.
+6. Service loads entity, verifies expectedVersion.
+7. Business rules confirm the order is deletable.
 8. em.remove(managedOrder).
-9. Flush/commit kiểm tra version và FK/cascade.
-10. Khi commit thành công, API mới báo xóa thành công.
+9. Flush/commit checks version and FK/cascades.
+10. Only once commit succeeds does the API report deletion success.
 ```
 
-### 30.1. Ví dụ endpoint nhận body delete
+### 30.1. Example endpoint accepting a delete body
 
-Nếu API contract cho phép body:
+If the API contract permits a body:
 
 ```java
 @DeleteMapping("/{id}")
@@ -1819,28 +1819,28 @@ public ResponseEntity<Void> delete(
 }
 ```
 
-Một số client/proxy có hạn chế thực tiễn về DELETE body; giải pháp dùng `If-Match` header thường rõ HTTP conditional semantics hơn. Bất kể chọn cách nào, expected version phải được xác nhận ở server.
+Some clients/proxies have practical restrictions on DELETE bodies; using an `If-Match` header usually expresses HTTP conditional semantics more cleanly. Either way, `expectedVersion` must be verified server-side.
 
-### 30.2. Xóa nhầm là lỗi nghiệp vụ, không chỉ concurrency
+### 30.2. Accidental deletion is a business error, not just concurrency
 
-Ngay cả khi version khớp, có thể phải từ chối xóa vì:
+Even if the version matches, deletion may need to be rejected because:
 
-- Order đã có invoice.
-- Payment đã capture.
-- Đang có refund/dispute.
-- Có legal hold hoặc retention.
-- Status không cho xóa.
-- Child rows phải được giữ.
+- The order already has an invoice.
+- Payment has been captured.
+- A refund/dispute is in progress.
+- A legal hold or retention rule applies.
+- The status disallows deletion.
+- Child rows must be preserved.
 
-Kiểm tra version chỉ chứng minh state hiện hành không stale theo phạm vi version. Nó **không thay thế business delete policy**.
+Version checking only proves current state is not stale within version scope. It **does not replace business deletion policies**.
 
-### 30.3. Delete confirmation nên phản ánh snapshot nào?
+### 30.3. Which snapshot should delete confirmation reflect?
 
-Nếu UI hiển thị “xóa đơn có 5 items” mà trong lúc user xác nhận số items thành 6, việc order version có tăng hay không phụ thuộc aggregate version policy. Nếu xóa order phải được duyệt theo **toàn bộ graph**, cần token/manifest hoặc aggregate version được cập nhật khi children thay đổi.
+If the UI shows “delete order with 5 items” while during confirmation the item count becomes 6, whether the order's version increments depends on aggregate version policy. If deleting an order requires approval against **the whole graph**, use a manifest/token or an aggregate version updated whenever children change.
 
-## 31. Xử lý conflict trong REST API
+## 31. Handling conflicts in a REST API
 
-Một exception handler ở Spring có thể đưa lỗi nghiệp vụ ra response rõ ràng:
+A Spring exception handler can translate domain errors into clear responses:
 
 ```java
 public record ApiError(
@@ -1863,11 +1863,11 @@ public class ApiErrorHandler {
 }
 ```
 
-Snippet là mẫu minh họa: cần các imports Spring Web và `StaleOrderException` do ứng dụng định nghĩa. Họ exception do ORM/framework ném khi flush/commit cũng cần được ánh xạ thống nhất, có thể ở handler hoặc lớp dịch lỗi.
+The snippet is an illustrative template: it requires Spring Web imports and an application-defined `StaleOrderException`. ORM/framework exceptions thrown at flush/commit must also be mapped consistently, either in the handler or a translation layer.
 
-### 31.1. Không phơi raw SQL/stack trace
+### 31.1. Never expose raw SQL or stack traces
 
-Không trả:
+Do not return:
 
 ```json
 {
@@ -1876,20 +1876,20 @@ Không trả:
 }
 ```
 
-cho client cuối. Error response nên:
+to end clients. Error responses should:
 
-- Có mã ổn định (`ORDER_VERSION_CONFLICT`).
-- Có thông điệp hành động (`reload before retrying`).
-- Không tiết lộ SQL, database schema, tenant khác.
-- Có correlation/request ID phục vụ logs khi thích hợp.
+- Include a stable error code (`ORDER_VERSION_CONFLICT`).
+- Provide an actionable message (`reload before retrying`).
+- Avoid exposing SQL, database schemas, or other tenants.
+- Include a correlation/request ID for logging where appropriate.
 
-### 31.2. Phân biệt missing resource và stale version
+### 31.2. Distinguish missing resources from stale versions
 
-Nếu service không tìm thấy order đúng tenant, nó có thể trả 404. Nếu tìm thấy order nhưng version không khớp, 409/412 là hợp lý. Nhưng dưới cạnh tranh, một entity có thể bị xóa sau khi service find mà trước khi update; provider exception cũng cần được xử lý, không trả 500 mặc định nếu đó là conflict dự kiến.
+If the service cannot find the order for that tenant, it can return 404. If found with a version mismatch, 409/412 makes sense. Under concurrency, however, an entity may be deleted after `find` and before update; provider exceptions must also be handled cleanly rather than returning a default 500 for an expected conflict.
 
-### 31.3. Conflict không phải dữ liệu mới nhất
+### 31.3. A conflict response does not have to return the latest data
 
-Response conflict có thể chỉ chứa:
+A conflict response can contain just:
 
 ```json
 {
@@ -1898,30 +1898,30 @@ Response conflict có thể chỉ chứa:
 }
 ```
 
-Không nhất thiết trả toàn bộ entity hiện hành trong error response, đặc biệt nếu quyền truy cập/field permissions có thể thay đổi. Có thể yêu cầu client GET lại qua endpoint có authorization.
+It is not necessary to embed the entire current entity inside the error response, especially when access/field permissions may change. Clients can call GET again through an authorized endpoint.
 
-## 32. Phân biệt “stale request” với “concurrent transaction conflict”
+## 32. Distinguishing “stale requests” from “concurrent transaction conflicts”
 
-Hai cơ chế phát hiện xảy ra ở hai thời điểm khác nhau:
+The two checks fire at different times:
 
-| Tình huống | Cách phát hiện | Ví dụ |
+| Situation | How it is detected | Example |
 |---|---|---|
-| Client xem v7, service tải v8 | Compare expectedVersion trong service | Conflict trước khi sửa |
-| Service tải v7, transaction khác commit v8, service flush | JPA optimistic check khi ghi | Conflict khi flush/commit |
-| Bulk update có `WHERE version=:v` trả 0 | Affected count trong service | Conditional write thất bại |
-| Entity đã bị xóa trước khi GET | Query không tìm thấy | 404/hidden resource theo policy |
-| Version đúng nhưng status không cho phép | Business state validation | Domain conflict |
-| Tenant không có quyền | Authorization/query scope | 403/404 theo policy |
+| Client saw v7; service loads v8 | Compare `expectedVersion` in service | Conflict before modifying |
+| Service loads v7; another tx commits v8; service flushes | JPA optimistic check on write | Conflict at flush/commit |
+| Bulk update with `WHERE version=:v` returns 0 | Affected count in service | Conditional write failed |
+| Entity already deleted before GET | Query finds nothing | 404 / hidden resource per policy |
+| Version matches, but status disallows | Business state validation | Domain conflict |
+| Tenant lacks permission | Authorization/query scope | 403/404 per policy |
 
-Một thiết kế tốt không đổ mọi lỗi thành `OptimisticLockException`; không phải mọi unsuccessful write đều do stale version.
+Good designs do not lump every error into `OptimisticLockException`; not every unsuccessful write is caused by a stale version.
 
-### 32.1. Vẫn kiểm tra business precondition lúc ghi
+### 32.1. Still verify business preconditions on write
 
-Giả sử request “markShipped” cần order status=PAID. Nếu service tải version mới nhưng status vẫn PAID thì có thể tiếp tục; nếu status chuyển sang CANCELLED, phải từ chối dù token có vẻ đúng do một write path không bump version. Điều kiện trạng thái độc lập với token optimistic locking.
+Suppose `markShipped` requires `status=PAID`. If the service loads a newer version and status is still `PAID`, it may proceed; if status changed to `CANCELLED`, reject even if a token appeared valid due to a non-bumping write path. State preconditions are independent of optimistic locking tokens.
 
-## 33. Bảo vệ transaction khi cập nhật nhiều entities
+## 33. Protecting transactions updating multiple entities
 
-Một operation có thể sửa Order và Payment:
+An operation may mutate both `Order` and `Payment`:
 
 ```java
 @Transactional
@@ -1930,35 +1930,35 @@ public void finalizeOrder(Long orderId, Long expectedVersion) {
     assertVersion(order.getVersion(), expectedVersion);
 
     Payment payment = loadPayment(...);
-    // Kiểm tra payment state/version/authorization.
+    // Verify payment state/version/authorization.
 
     order.markShipped(now);
     payment.markCaptured(now);
 }
 ```
 
-Nếu một trong hai optimistic checks thất bại trong một transaction và transaction rollback, các cập nhật transactional của cả hai không được commit. Tuy nhiên:
+If either optimistic check fails inside one transaction and the transaction rolls back, neither's transactional DB updates commit. However:
 
-- Không phát external side effects trước commit.
-- Nếu payment service ngoài DB đã capture tiền qua network, rollback database **không tự hoàn tác** payment.
-- Các entities có version riêng; chỉ check order không bảo vệ payment nếu payment bị sửa đồng thời.
-- Thứ tự SQL flush có thể ảnh hưởng lock contention/deadlocks, nên integration test với workload thực.
+- Do not trigger external side effects before commit.
+- If an external payment service already captured funds over the network, rolling back the database **does not undo** the payment.
+- Entities have independent versions; checking only `order` does not protect `payment` if `payment` is edited concurrently.
+- SQL flush ordering can affect lock contention/deadlocks, so integration-test under realistic workloads.
 
-### 33.1. Sắp xếp thao tác và contention
+### 33.1. Operation ordering and contention
 
-Khi nhiều transactions sửa nhiều entities, cùng một thứ tự xử lý có thể giảm rủi ro deadlock. JPA provider có thể reorder/batch SQL, vì vậy không nên tự khẳng định thứ tự gọi setters luôn là thứ tự statements tại DB.
+When multiple transactions update multiple entities, processing in a consistent order reduces deadlock risk. JPA providers may reorder/batch SQL, so do not assume the order of setter calls always equals the SQL statement order at the DB.
 
-### 33.2. Cần xử lý partial business workflow ngoài transaction
+### 33.2. Handling partial business workflows outside the transaction
 
-Nếu operation trải qua database và external services, dùng saga/outbox/compensation phù hợp. `@Version` chỉ giải quyết xung đột entity trong persistence scope, không tạo distributed transaction.
+If an operation spans the database and external services, use appropriate saga/outbox/compensation patterns. `@Version` only resolves entity conflicts within persistence scope; it does not create distributed transactions.
 
-## 34. Kiểm thử hai transaction thực sự
+## 34. Testing with two real transactions
 
-Một unit test chỉ mock `EntityManager` không kiểm chứng được optimistic version checks ở database. Cần **integration test** với JPA provider, JDBC driver và RDBMS mục tiêu hoặc một cấu hình tương đương đủ gần.
+A unit test mocking `EntityManager` cannot verify optimistic version checks at the database. You need **integration tests** with the target JPA provider, JDBC driver, and RDBMS (or a close equivalent).
 
-### 34.1. Test concurrent UPDATE trên cùng entity
+### 34.1. Testing concurrent UPDATE on the same entity
 
-Skeleton resource-local JPA:
+Resource-local JPA skeleton:
 
 ```java
 @Test
@@ -2002,71 +2002,71 @@ void staleUpdateMustFail() {
 }
 ```
 
-**Đây là skeleton, không phải test chung có thể chạy trên mọi DB mà không sửa**:
+**This is a skeleton, not a generic test runnable on every DB unchanged**:
 
-- Cần chuẩn bị fixture Order#101 đã persisted và version hợp lệ.
-- Hai `EntityManager` dùng hai persistence contexts riêng; transaction setup có thể là resource-local, còn trong Spring/JTA dùng transaction templates/connections khác.
-- Một số DB/isolation level giữ snapshot/locks khác nhau; em2 có thể chờ, deadlock hoặc gặp serialization failure thay cho một `OptimisticLockException` trực tiếp.
-- `assertThrows(RuntimeException.class, ...)` chỉ cho thấy một lỗi. Test thật nên xác minh **loại lỗi được hệ thống coi là concurrency failure**, unwrap cause nếu framework wrap, và xác minh final DB state không bị ghi đè.
-- Nếu em2 không thấy snapshot v7 vì isolation setup, phải điều khiển thứ tự reads/commits bằng synchronization thích hợp.
+- Prepare a persisted `Order#101` fixture with a valid version.
+- Both `EntityManager`s use separate persistence contexts; transaction setup can be resource-local, while Spring/JTA uses separate transaction templates/connections.
+- Different DBs/isolation levels hold snapshots/locks differently; `em2` may wait, deadlock, or hit serialization failure instead of a direct `OptimisticLockException`.
+- `assertThrows(RuntimeException.class, ...)` only shows some error occurred. Real tests should verify **the error class the system considers a concurrency failure**, unwrap causes if framework-wrapped, and verify final DB state was not overwritten.
+- If `em2` fails to see the v7 snapshot due to isolation setup, coordinate read/commit ordering with explicit synchronization.
 
-### 34.2. Test DELETE với stale entity
+### 34.2. Testing DELETE with a stale entity
 
-Kịch bản:
+Scenario:
 
 ```text
-em1 đọc Order#101 version 7
-em2 đọc Order#101 version 7
-em1 sửa và commit -> version 8
+em1 reads Order#101 version 7
+em2 reads Order#101 version 7
+em1 edits and commits -> version 8
 em2.remove(orderVersion7)
 em2.flush()/commit()
-=> không được xóa Order#101 đã thay đổi
+=> must NOT delete the modified Order#101
 ```
 
-Test xác minh:
+Test verifies:
 
-1. em2 gặp optimistic conflict hoặc transaction concurrency failure theo provider/DB.
-2. Order#101 **vẫn tồn tại** sau khi em1 đã sửa.
-3. Những child rows/side effects transactional của em2 không được commit.
-4. Exception được API dịch ra conflict phù hợp.
+1. `em2` fails with an optimistic conflict or concurrency failure per provider/DB.
+2. `Order#101` **still exists** with `em1`'s modification.
+3. No child rows/transactional side effects of `em2` committed.
+4. The API translates the exception to the appropriate conflict response.
 
-### 34.3. Test stale HTTP request dù transaction server mới tải version
+### 34.3. Testing stale HTTP requests even when the server tx loads a fresh version
 
-Kịch bản riêng, không phụ thuộc hai EntityManagers cùng đọc một phiên bản:
+Separate scenario not relying on two EntityManagers reading the same version simultaneously:
 
 ```text
 Client GET -> version 7
-Backend transaction khác UPDATE -> version 8
+Another backend transaction UPDATEs -> version 8
 Client PATCH expectedVersion 7
 Service em.find -> version 8
-So sánh expectedVersion 7 != 8 -> conflict
+Compare expectedVersion 7 != 8 -> conflict
 ```
 
-Nếu test này không có compare expectedVersion ở application, operation có thể thành công theo @Version vì service đã tải v8. Đây là lỗi ứng dụng rất dễ bỏ sót.
+Without `expectedVersion` comparison in the application, this test would pass under `@Version` because the service loaded v8. This is an easily overlooked application bug.
 
-### 34.4. Test nhiều child entities
+### 34.4. Testing multiple child entities
 
-Nếu API contract dùng order version như aggregate ETag:
+If the API contract uses order version as an aggregate ETag:
 
-- Tạo Order#101 v7 và một Item#1.
-- Transaction T1 sửa Item#1.
-- Kiểm tra version/ETag của Order có thay đổi theo thiết kế hay không.
-- Nếu dùng `OPTIMISTIC_FORCE_INCREMENT` trên root, test conflict với request cũ.
-- Test delete Order không xóa child mới bị sửa ngoài ý định.
+- Create Order#101 v7 and Item#1.
+- Transaction T1 edits Item#1.
+- Verify whether Order's version/ETag changed per design.
+- If using `OPTIMISTIC_FORCE_INCREMENT` on the root, test conflicts with stale requests.
+- Test that deleting Order does not unintentionally delete a newly modified child.
 
-## 35. Test với Spring Data JPA
+## 35. Testing with Spring Data JPA
 
-Một service được đánh dấu `@Transactional` có thể chạy trong transaction proxy của Spring. Khi viết concurrency integration tests:
+A service annotated with `@Transactional` runs inside Spring's transaction proxy. When writing concurrency integration tests:
 
-- Không tự gọi method `@Transactional` nội bộ cùng bean rồi giả định proxy đã chạy.
-- Dùng hai transaction độc lập; tránh cả test chạy trong một test-level transaction bao quanh mọi thao tác.
-- Nếu muốn test `OptimisticLockException` tại commit, cần điều khiển transaction boundaries, không chỉ assert setter không lỗi.
-- Sau conflict, mở **EntityManager/transaction mới** để đọc final state; persistence context cũ có thể stale hoặc transaction rollback-only.
-- Nếu dùng H2/in-memory, đừng coi behavior của nó là bằng chứng đầy đủ cho PostgreSQL/Oracle/MySQL production; lock scheduling/isolation có thể khác.
+- Do not self-invoke `@Transactional` methods on the same bean assuming the proxy ran.
+- Use two independent transactions; avoid wrapping the whole test in a single test-level transaction.
+- To test `OptimisticLockException` at commit, control transaction boundaries rather than merely asserting setters throw nothing.
+- After a conflict, open a **new `EntityManager`/transaction** to read final state; the old persistence context may be stale or rollback-only.
+- If using H2/in-memory DBs, do not treat their behavior as sufficient proof for production PostgreSQL/Oracle/MySQL; lock scheduling and isolation can differ.
 
-### 35.1. Dùng `TransactionTemplate` để tách transaction
+### 35.1. Using `TransactionTemplate` to separate transactions
 
-Ý tưởng:
+Idea:
 
 ```java
 TransactionTemplate tx = new TransactionTemplate(
@@ -2077,7 +2077,7 @@ Long version = tx.execute(status -> {
     return o.getVersion();
 });
 
-// Một transaction khác thực hiện update và commit.
+// Another transaction updates and commits.
 
 assertThrows(StaleOrderException.class, () ->
     tx.execute(status -> {
@@ -2090,11 +2090,11 @@ assertThrows(StaleOrderException.class, () ->
     }));
 ```
 
-Đoạn code minh họa test stale request khi command service có compare expectedVersion. Nếu muốn kiểm thử **race sau khi service đã load**, cần hai transaction thực sự chạy chồng lấp bằng thread/connection synchronization; hai `TransactionTemplate.execute` chạy nối tiếp không tạo race kiểu đó.
+This snippet illustrates testing stale requests when the command service compares `expectedVersion`. To test **races after the service loads the entity**, run two truly overlapping transactions synchronized via threads/connections; two sequential `TransactionTemplate.execute` calls do not create that race.
 
-### 35.2. Test API status và không lộ dữ liệu
+### 35.2. Testing API status codes and zero data leakage
 
-Khi request có version cũ:
+When a request sends an old version:
 
 ```http
 PATCH /api/orders/101
@@ -2103,21 +2103,21 @@ Content-Type: application/json
 {"shippingAddress":"45 New Street","expectedVersion":7}
 ```
 
-nên trả một conflict response theo contract (ví dụ 409) mà không trả database stack trace.
+it should return a contract-compliant conflict response (e.g., 409) without returning database stack traces.
 
-Khi client không thuộc tenant chứa Order#101, API không được cho phép thao tác ngay cả khi expectedVersion đúng.
+When a client does not belong to Order#101's tenant, the API must reject the operation even if `expectedVersion` matches.
 
-### 35.3. Test missing token
+### 35.3. Testing missing tokens
 
-Nếu update/delete phải có precondition, xác minh request thiếu `expectedVersion` hoặc `If-Match` bị từ chối. Một controller bỏ qua validation và mặc định version `0` có thể gây hành vi khó đoán; dùng nullable `Long` + `@NotNull` cho input được yêu cầu là một lựa chọn rõ ràng.
+If updates/deletes require a precondition, verify requests missing `expectedVersion` or `If-Match` are rejected. A controller skipping validation and defaulting version to `0` causes unpredictable behavior; nullable `Long` + `@NotNull` for required inputs is a clear choice.
 
-## 36. Những anti-pattern cần tránh
+## 36. Anti-patterns to avoid
 
-### 36.1. Bỏ `@Version` vì lỗi conflict “phiền”
+### 36.1. Removing `@Version` because conflict errors are “annoying”
 
-`OptimisticLockException` báo một điều quan trọng: user/worker đã thao tác trên trạng thái không còn mới. Bỏ version thường khiến lost update không còn nhìn thấy chứ không loại bỏ race.
+`OptimisticLockException` signals something important: a user or worker acted on state that is no longer current. Dropping versioning hides lost updates rather than eliminating races.
 
-### 36.2. Nhận request entity rồi `save/merge` toàn bộ
+### 36.2. Accepting an entity from the request and calling `save/merge` on all of it
 
 ```java
 @PutMapping("/{id}")
@@ -2127,160 +2127,160 @@ public SalesOrder update(
 }
 ```
 
-Đây không phải một contract update an toàn. Dùng request DTO/expectedVersion, load entity có quyền, chỉ thay fields được phép.
+This is not a safe update contract. Use a request DTO/`expectedVersion`, load the authorized entity, and change only permitted fields.
 
-### 36.3. Chỉ check version hiện tại trong một transaction mới
+### 36.3. Checking only the current version inside a fresh transaction
 
-`em.find(id)` trả version mới nhất mà transaction nhìn thấy. Nếu không có expectedVersion từ client, optimistic check của provider không biết user đã dựa vào snapshot cũ.
+`em.find(id)` returns the latest version visible to the transaction. Without `expectedVersion` from the client, the provider's optimistic check has no idea the user relied on an older snapshot.
 
-### 36.4. Tự gán version từ HTTP body
+### 36.4. Manually assigning version from the HTTP body
 
-`order.version = request.version` không phải cách tăng/so sánh version hợp lệ cho managed entity lifecycle.
+`order.version = request.version` is not a valid way to increment or compare versions for the managed entity lifecycle.
 
-### 36.5. Bắt conflict rồi commit tiếp
+### 36.5. Catching a conflict and trying to commit anyway
 
-Sau optimistic locking failure, transaction có thể rollback-only. Không cố sửa state trong chính context thất bại rồi commit; tạo transaction mới nếu retry được phép.
+After an optimistic locking failure, the transaction may be rollback-only. Never try to patch state in that same failed context and commit; create a new transaction if retrying is allowed.
 
-### 36.6. Tự động retry mọi stale PATCH
+### 36.6. Automatically retrying every stale PATCH
 
-Đọc lại version hiện tại và áp input cũ mà không xem conflict có thể khiến dữ liệu của người khác bị ghi đè theo ý định cũ.
+Reloading the current version and applying stale input without reviewing the conflict can overwrite someone else's data with outdated intent.
 
-### 36.7. Dùng bulk `UPDATE WHERE id=:id` mà quên version
+### 36.7. Using bulk `UPDATE WHERE id=:id` while forgetting version
 
-Bulk query không tự dùng `@Version` giống managed updates. Cần `WHERE version=:expectedVersion` và chiến lược version increment tường minh nếu operation phải dùng bulk.
+Bulk queries do not apply `@Version` automatically like managed updates. Include `WHERE version=:expectedVersion` and an explicit version increment strategy if the operation must use bulk SQL.
 
-### 36.8. Dùng bulk `DELETE WHERE id=:id` rồi nghĩ đã khóa optimistic
+### 36.8. Using bulk `DELETE WHERE id=:id` and assuming it is optimistically locked
 
-Cùng nguyên lý: bulk DELETE không tự check per-entity version theo JPA. Phải thêm version predicate hoặc dùng managed `remove`.
+Same principle: bulk DELETE does not check per-entity versions under JPA. Add a version predicate or use managed `remove`.
 
-### 36.9. Chỉ dựa vào version parent để bảo vệ toàn bộ children
+### 36.9. Relying solely on parent version to protect all children
 
-Child có thể thay đổi mà parent version không tăng. Nếu business invariant thuộc aggregate graph, cần version propagation/locking được thiết kế.
+Children can change without incrementing the parent's version. If business invariants span the aggregate graph, design version propagation/locking explicitly.
 
-### 36.10. Tưởng `flush()` = commit
+### 36.10. Thinking `flush()` = commit
 
-`flush()` đồng bộ SQL trong transaction, không đảm bảo transaction đã commit. Vẫn có thể rollback sau flush.
+`flush()` synchronizes SQL inside the transaction, without guaranteeing commit. Rollbacks can still occur after flush.
 
-### 36.11. Tưởng transaction rollback sẽ thu hồi email đã gửi
+### 36.11. Thinking transaction rollback recalls an already-sent email
 
-External side effects cần outbox/after-commit và retry/idempotency, không phải JPA version check.
+External side effects require outbox/after-commit and retry/idempotency, not JPA version checks.
 
-### 36.12. Dùng timestamp do client gửi như khóa phiên bản khi không có hợp đồng
+### 36.12. Using client-sent timestamps as version locks without a contract
 
-Timestamp có thể bị làm tròn, thay đổi timezone, trễ đồng hồ và không phản ánh updates khác. Nếu dùng time-based validator phải có semantics/versioning rõ; numeric `@Version` thường dễ quản lý.
+Timestamps suffer from rounding, timezone shifts, clock skew, and missing coverage of other updates. Time-based validators need explicit semantics/versioning; numeric `@Version` is usually easier to manage.
 
-### 36.13. Chỉ kiểm tra `affected==1` mà bỏ tenant/status
+### 36.13. Checking only `affected==1` while omitting tenant/status
 
-Một query bulk có thể sửa đúng một row nhưng là row sai quyền hoặc state transition không hợp lệ. Conditional update cần **identity + authorization scope + version + business preconditions**.
+A bulk query can modify exactly one row yet hit the wrong tenant or an invalid state transition. Conditional updates need **identity + authorization scope + version + business preconditions**.
 
-### 36.14. Xóa parent và giả định child version đã được kiểm tra
+### 36.14. Deleting parent and assuming child versions were checked
 
-FK ON DELETE CASCADE ở DB không gọi JPA optimistic checks cho từng child; nếu child edits phải ngăn xóa parent, cần cơ chế aggregate-level phù hợp.
+Database FK `ON DELETE CASCADE` does not invoke JPA optimistic checks per child; if child edits must prevent parent deletion, implement an appropriate aggregate-level mechanism.
 
-## 37. Bảng chẩn đoán lỗi
+## 37. Error diagnostic table
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely cause | Resolution |
 |---|---|---|
-| `OptimisticLockException` khi flush | Row đã bị sửa/xóa hoặc version mismatch | Rollback; đọc lại trong transaction mới |
-| Lỗi chỉ xuất hiện khi commit | SQL/check được trì hoãn đến flush/commit | Xử lý ở transaction boundary, không chỉ setter |
-| User cũ vẫn ghi thành công | Service tải version mới và không so sánh request version | Bổ sung expectedVersion/If-Match |
-| Bulk UPDATE không tăng version | Bulk bỏ qua auto version increment | Tăng version tường minh và kiểm tra predicate |
-| Bulk DELETE xóa dù version client cũ | Không có version predicate | Conditional delete hoặc managed remove |
-| Merge detached object thất bại | Detached version cũ | Không merge state cũ mù quáng; reload/reconcile |
-| `remove(detached)` lỗi | Entity không managed | Load managed entity theo quyền rồi remove |
-| UI chỉ gặp conflict trên một field khác | Entity-level @Version bảo vệ cả row | Thiết kế conflict resolution/domain workflow; không bỏ khóa |
-| Version parent không đổi khi child sửa | Root không được bump theo mapping | Aggregate version propagation/force increment |
-| Sau bulk, Java object vẫn status cũ | Persistence context stale | Clear/refresh/context mới có chủ đích |
-| Lỗi FK khi DELETE | Child rows bị RESTRICT | Review lifecycle/retention/FK, không bỏ constraints |
-| Child row bị xóa ngoài dự kiến | FK `ON DELETE CASCADE` | Review dependency graph; không chỉ parent version |
-| Test không tái hiện conflict | Dùng cùng EntityManager/transaction hoặc không sắp xếp reads | Dùng contexts/transactions độc lập và test concurrency |
-| Transaction báo rollback-only | Đã xảy ra optimistic/error trước đó | Rollback, mở transaction mới |
-| Retry bị phát email hai lần | Side effect không idempotent | Outbox/idempotency workflow |
-| Response sai HTTP status | Chưa phân biệt stale token, missing, forbidden, business conflict | Thiết kế error mapping |
-| Một row update đúng nhưng nghiệp vụ sai | Version guard có nhưng thiếu expected status | Domain validation/SQL business predicate |
-| SQL ngoài ORM phá optimistic lock | Writer khác không bump version | Chuẩn hóa write paths, DB/version contract |
-| Timestamp version bất ổn | Precision/type mapping không đồng nhất | Kiểm thử driver; cân nhắc numeric version |
-| Version không tăng khi “đọc” | Read không phải update | Không tăng trừ khi force increment theo yêu cầu |
+| `OptimisticLockException` on flush | Row modified/deleted or version mismatch | Roll back; reload in a new transaction |
+| Error appears only at commit | SQL/check deferred until flush/commit | Handle at transaction boundary, not just setter |
+| Stale user still writes successfully | Service loads fresh version without comparing request version | Add `expectedVersion`/`If-Match` |
+| Bulk UPDATE fails to increment version | Bulk bypasses auto version increment | Explicitly increment version and check predicate |
+| Bulk DELETE deletes despite stale client version | Missing version predicate | Conditional delete or managed remove |
+| Merging detached object fails | Stale detached version | Do not blindly merge stale state; reload/reconcile |
+| `remove(detached)` fails | Entity is not managed | Load authorized managed entity then remove |
+| UI hits conflicts even on a different field | Entity-level `@Version` guards the entire row | Design conflict resolution/domain workflow; do not drop locks |
+| Parent version stays unchanged when child edited | Root not bumped by mapping | Aggregate version propagation / force increment |
+| Java object keeps old status after bulk | Stale persistence context | Intentional `clear`/`refresh`/new context |
+| FK error on DELETE | Child rows have `RESTRICT` | Review lifecycle/retention/FKs; do not drop constraints |
+| Child row deleted unexpectedly | FK `ON DELETE CASCADE` | Review dependency graph; do not rely solely on parent version |
+| Test fails to reproduce conflict | Shared `EntityManager`/tx or uncoordinated read ordering | Use independent contexts/transactions and concurrency tests |
+| Transaction reports rollback-only | Earlier optimistic/other failure occurred | Roll back and open a new transaction |
+| Retry sends duplicate emails | Non-idempotent side effect | Outbox/idempotency workflow |
+| Wrong HTTP status in response | Failure to distinguish stale token, missing, forbidden, business conflict | Design explicit error mapping |
+| One row updated cleanly, yet business-invalid | Version guard present, expected status missing | Domain validation / SQL business predicate |
+| Non-ORM SQL breaks optimistic locks | External writer does not bump version | Standardize write paths, DB/version contract |
+| Unstable timestamp version | Inconsistent precision/type mapping | Test driver; consider numeric version |
+| Version does not increment on “read” | Reads are not updates | Do not increment unless force-increment is required |
 
-## 38. Quy trình điều tra optimistic locking failure
+## 38. Procedure for investigating optimistic locking failures
 
-Khi production ghi nhận conflict, nên thu thập thông tin **đủ để chẩn đoán nhưng không làm lộ dữ liệu**:
+When production logs a conflict, gather **enough information to diagnose without leaking data**:
 
-1. Operation: update address, mark shipped, delete, soft delete hay bulk job?
-2. Resource type/ID đã được phép logging theo policy, tenant và correlation ID.
-3. Expected version từ request/ETag.
-4. Loaded version tại lúc service đọc.
-5. Sự kiện concurrent update từ transaction/job nào (nếu logs/trace cho phép xác định).
-6. Lỗi xuất hiện tại compare, merge, flush hay commit?
-7. Các write paths khác có update version hay không?
-8. Entity có child relations/bulk DML/DB trigger có thể bỏ qua version không?
-9. Persistence context có stale sau native/bulk mutation không?
-10. Tần suất conflict có quá cao để cần đổi chiến lược locking không?
+1. Operation: address update, mark shipped, delete, soft delete, or bulk job?
+2. Resource type/ID permitted for logging per policy, tenant, and correlation ID.
+3. Expected version from request/ETag.
+4. Loaded version when read by the service.
+5. Which concurrent transaction/job performed the competing update (if logs/traces identify it).
+6. Did the error happen at compare, merge, flush, or commit?
+7. Do other write paths update version consistently?
+8. Does the entity have child relations, bulk DML, or DB triggers that could bypass version?
+9. Was the persistence context stale after native/bulk mutations?
+10. Is conflict frequency high enough to warrant a different locking strategy?
 
-Không log toàn bộ order/customer/payment payload chỉ để điều tra version. Có thể log operation, masked identifiers, token và trace ID theo data retention/security policy.
+Never log full order/customer/payment payloads just to investigate a version issue. Log operations, masked identifiers, tokens, and trace IDs per data retention/security policies.
 
-### 38.1. Conflict là tín hiệu, không phải mặc định là bug
+### 38.1. Conflicts are a signal, not automatically a bug
 
-Nếu hai user thực sự sửa cùng order, conflict là cơ chế ngăn lost update. Nếu nhiều conflicts do một background job bỏ qua version, đó là dấu hiệu cần xem lại write paths. Nếu conflict quá thường xuyên trong một workflow hợp lệ, cần đánh giá contention và UX.
+If two users genuinely edit the same order, the conflict prevents a lost update. If many conflicts stem from a background job bypassing version, review write paths. If conflicts occur too often in valid workflows, evaluate contention and UX.
 
-### 38.2. Phân biệt conflict do entity và conflict do database isolation
+### 38.2. Distinguish entity conflicts from database isolation conflicts
 
-Database có thể báo deadlock/serialization failure ngay cả khi không có `OptimisticLockException`. Hệ thống nên phân biệt lỗi có thể retry kỹ thuật với stale user intent cần được review.
+The database may raise deadlocks or serialization failures even without `OptimisticLockException`. Systems should separate technically retryable errors from stale user intent requiring review.
 
-## 39. Bài tập thực hành
+## 39. Practice exercises
 
-### Bài 1 — Khai báo entity có `@Version`
+### Exercise 1 — Declaring an entity with `@Version`
 
-Tạo `InventoryItem(id, sku, quantity, version)` với `@Entity`, `@Id` và `@Version Long version`.
+Create `InventoryItem(id, sku, quantity, version)` with `@Entity`, `@Id`, and `@Version Long version`.
 
-**Yêu cầu:**
+**Tasks:**
 
-- Giải thích vì sao provider quản lý version.
-- Viết SQL UPDATE khái niệm với `WHERE id=:id AND version=:oldVersion`.
-- Dự đoán điều gì xảy ra khi hai transactions đọc cùng version rồi cùng update quantity.
+- Explain why the provider manages the version.
+- Write conceptual SQL UPDATE with `WHERE id=:id AND version=:oldVersion`.
+- Predict what happens when two transactions read the same version and both update `quantity`.
 
-### Bài 2 — Lost update không có version
+### Exercise 2 — Lost update without version
 
-Ban đầu:
+Initially:
 
 ```text
 Order#101 status=PAID, address=A, version=7
-T1 đọc, muốn address=B
-T2 đọc, muốn status=SHIPPED
+T1 reads, wants address=B
+T2 reads, wants status=SHIPPED
 ```
 
-**Yêu cầu:** mô phỏng hai SQL UPDATE chỉ `WHERE id` rồi phân tích nguy cơ lost update; sửa thành version guards.
+**Task:** Simulate two SQL UPDATEs with only `WHERE id` and analyze the lost-update risk; rewrite them with version guards.
 
-### Bài 3 — Stale HTTP PATCH
+### Exercise 3 — Stale HTTP PATCH
 
-Client GET order v7. Một client khác cập nhật lên v8. Client cũ gửi PATCH khi service vừa đọc v8.
+Client GETs order v7. Another client updates to v8. The first client sends PATCH when the service loads fresh v8.
 
-**Câu hỏi:** tại sao JPA `@Version` một mình không chặn stale intent nếu service không nhận expectedVersion? Viết DTO và đoạn compare.
+**Question:** Why does JPA `@Version` alone fail to block stale intent if the service does not accept `expectedVersion`? Write the DTO and comparison logic.
 
-### Bài 4 — DELETE có version
+### Exercise 4 — Versioned DELETE
 
-Thiết kế endpoint:
+Design endpoint:
 
 ```text
 DELETE /api/orders/101
 If-Match: "order-101-v7"
 ```
 
-**Yêu cầu:** nêu các bước parse/verify HTTP precondition, authorization tenant, load managed entity, business delete policy, `em.remove` và cách xử lý commit failure. Phân biệt 404, 409 và 412.
+**Task:** Outline steps to parse/verify the HTTP precondition, authorize tenant, load managed entity, check business delete policy, call `em.remove`, and handle commit failures. Distinguish 404, 409, and 412.
 
-### Bài 5 — Xóa stale entity
+### Exercise 5 — Deleting a stale entity
 
-Hai transactions đọc Order#101 v7; T1 thay address và commit v8; T2 cố remove entity v7.
+Two transactions read Order#101 v7; T1 changes address and commits v8; T2 tries to remove entity v7.
 
-**Yêu cầu:** vẽ timeline, viết SQL DELETE minh họa có version predicate, nêu vì sao T2 phải rollback.
+**Task:** Draw the timeline, write illustrative SQL DELETE with a version predicate, and explain why T2 must roll back.
 
-### Bài 6 — `merge` detached
+### Exercise 6 — `merge` detached
 
-Một `SalesOrder` detached giữ version 4, database đã lên version 5. Phân tích `merge` có thể thất bại tại những điểm nào và vì sao trả về managed copy không làm object đầu vào trở thành managed.
+A detached `SalesOrder` holds version 4 while the database reached version 5. Analyze at which points `merge` can fail and why returning the managed copy does not make the input object managed.
 
-### Bài 7 — Bulk update có version
+### Exercise 7 — Versioned bulk update
 
-Viết JPQL:
+Write JPQL:
 
 ```text
 UPDATE SalesOrder
@@ -2289,290 +2289,290 @@ WHERE id=:id, tenantId=:tenantId,
       version=:expectedVersion, status=PAID
 ```
 
-**Yêu cầu:** kiểm tra `affected==1` và giải thích vì sao một bulk query không tự dùng `@Version` như managed update.
+**Task:** Verify `affected==1` and explain why a bulk query does not automatically apply `@Version` like a managed update.
 
-### Bài 8 — Bulk delete
+### Exercise 8 — Bulk delete
 
-Viết `DELETE` bulk theo `id`, `tenantId` và `expectedVersion`. Nêu khác biệt với `em.remove` về callbacks, cascades, persistence context và FK ON DELETE CASCADE.
+Write bulk `DELETE` by `id`, `tenantId`, and `expectedVersion`. State how it differs from `em.remove` regarding callbacks, cascades, persistence context, and FK `ON DELETE CASCADE`.
 
-### Bài 9 — Soft delete
+### Exercise 9 — Soft delete
 
-Thêm `deletedAt` vào entity. Viết:
+Add `deletedAt` to the entity. Write:
 
 1. Managed entity `markDeleted(now)`.
-2. Bulk conditional update với `version=version+1`.
+2. Conditional bulk update with `version=version+1`.
 
-Nêu vì sao đây là UPDATE chứ không phải JPA `remove`.
+Explain why this is an UPDATE rather than JPA `remove`.
 
-### Bài 10 — Force increment
+### Exercise 10 — Force increment
 
-Một order có version 7 và item list. T1 thêm item mới; T2 mở order detail cũ và muốn xóa order.
+An order has version 7 and an item list. T1 adds a new item; T2 opens the old order detail and wants to delete the order.
 
-**Yêu cầu:** thiết kế policy sao cho item change bump order aggregate version (ví dụ `OPTIMISTIC_FORCE_INCREMENT`), rồi phân tích rủi ro nếu chỉ tăng version của item.
+**Task:** Design a policy so item changes bump the order aggregate version (e.g., `OPTIMISTIC_FORCE_INCREMENT`), then analyze the risk if only the item's version increments.
 
-### Bài 11 — Read-only optimistic check
+### Exercise 11 — Read-only optimistic check
 
-Một service đọc order để quyết định phát hành chứng từ nhưng không sửa order. Khi nào cần `LockModeType.OPTIMISTIC` và nó không bảo vệ những dữ liệu nào?
+A service reads an order to decide whether to issue a document without modifying the order. When is `LockModeType.OPTIMISTIC` needed, and what data does it not protect?
 
-### Bài 12 — Exception tại commit
+### Exercise 12 — Exception at commit
 
-`order.changeStatus()` thành công trong RAM nhưng transaction commit ném optimistic lock exception.
+`order.changeStatus()` succeeds in memory, yet transaction commit throws an optimistic lock exception.
 
-**Yêu cầu:** giải thích vì sao không trả success, vì sao không gửi email trước commit, thiết kế outbox phù hợp.
+**Task:** Explain why success must not be returned, why emails must not be sent before commit, and design an appropriate outbox.
 
-### Bài 13 — Retry đúng và sai
+### Exercise 13 — Right and wrong retries
 
-So sánh:
+Compare:
 
-- Retry mù quáng khi nhận conflict bằng cách gán version mới.
-- Rollback, đọc state mới, tính lại command, chỉ retry nếu idempotent/business cho phép.
+- Blindly retrying on conflict by substituting the new version.
+- Rolling back, reading fresh state, recomputing the command, and retrying only if idempotent/business-permitted.
 
-Nêu ví dụ một operation có thể retry và một operation cần user review.
+Give an example of one retryable operation and one operation requiring user review.
 
-### Bài 14 — Tạo integration test hai EntityManagers
+### Exercise 14 — Writing a two-EntityManager integration test
 
-Viết test có em1/em2 đọc same entity version, em1 commit UPDATE rồi em2 UPDATE/DELETE. Verify conflict và final database state. Không dùng cùng persistence context cho cả hai.
+Write a test where `em1`/`em2` read the same entity version, `em1` commits an UPDATE, and `em2` runs UPDATE/DELETE. Verify conflict and final database state. Do not use the same persistence context for both.
 
-### Bài 15 — Multi-tenant
+### Exercise 15 — Multi-tenancy
 
-Caller TENANT_A biết Order#202 thuộc TENANT_B và version 3. Vì sao expectedVersion đúng vẫn không cho phép DELETE? Viết query theo id+tenant và nêu HTTP status policy.
+Caller `TENANT_A` knows `Order#202` belongs to `TENANT_B` and has version 3. Why does a matching `expectedVersion` still disallow DELETE? Write the query scoped by `id`+`tenant` and define the HTTP status policy.
 
-### Bài 16 — Cross-row invariant
+### Exercise 16 — Cross-row invariant
 
-Hai transactions cùng đọc “còn 1 suất đăng ký” rồi mỗi bên INSERT một row khác nhau. Vì sao `@Version` trên từng registration entity không đủ? Đề xuất aggregate version/atomic capacity update hoặc database locking.
+Two transactions both read “1 registration slot left” and each INSERTs a different row. Why is `@Version` on each registration entity insufficient? Propose an aggregate version/atomic capacity update or database locking.
 
-### Bài 17 — DB trigger
+### Exercise 17 — DB trigger
 
-Một trigger cập nhật `SalesOrder.status` khi thanh toán thành công nhưng không tăng version.
+A trigger updates `SalesOrder.status` on payment success without incrementing version.
 
-**Yêu cầu:** phân tích lost update risk và đề xuất quy ước version với DBA/provider, cùng integration test SQL write ngoài ORM.
+**Task:** Analyze the lost-update risk and propose a version convention with the DBA/provider, plus an integration test for non-ORM SQL writes.
 
-### Bài 18 — Version và ETag
+### Exercise 18 — Version and ETag
 
-Thiết kế GET trả `ETag: "order-101-v7"`. PATCH gửi `If-Match` token cũ sau khi order lên v8. Phân biệt `412 Precondition Failed` với `409 Conflict` trong API.
+Design GET returning `ETag: "order-101-v7"`. PATCH sends `If-Match` with the old token after the order reaches v8. Distinguish `412 Precondition Failed` from `409 Conflict` in the API.
 
-### Bài 19 — Timestamp version
+### Exercise 19 — Timestamp versions
 
-Nêu những rủi ro của timestamp làm version: precision, timezone/driver mapping, database triggers và phát hiện update quá gần nhau. So sánh với numeric `Long` version.
+List risks of timestamps as versions: precision, timezone/driver mapping, database triggers, and distinguishing rapid updates. Compare with numeric `Long` versions.
 
-### Bài 20 — Kiểm tra đầy đủ transaction
+### Exercise 20 — Full transaction walkthrough
 
-Vẽ luồng xử lý xóa versioned entity gồm authorization, compare, domain rule, remove, flush/commit, side effect sau commit, HTTP response và rollback. Chỉ rõ nơi nào có thể phát hiện conflict.
+Diagram the full flow for deleting a versioned entity covering authorization, comparison, domain rules, remove, flush/commit, post-commit side effects, HTTP response, and rollback. Mark where conflicts can be detected.
 
-## 40. Câu hỏi tự kiểm tra
+## 40. Self-check questions
 
-**1. `@Version` giải quyết vấn đề gì?**
+**1. What problem does `@Version` solve?**
 
-Nó hỗ trợ phát hiện thay đổi cạnh tranh trên entity đã được versioned, ngăn stale update/delete âm thầm ghi đè state theo optimistic-lock semantics.
+It helps detect concurrent modifications on versioned entities, preventing stale updates/deletes from silently overwriting state under optimistic-lock semantics.
 
-**2. Vì sao `WHERE id=:id` chưa đủ?**
+**2. Why is `WHERE id=:id` insufficient?**
 
-Nó xác định hàng nhưng không xác nhận hàng vẫn ở version mà caller đã đọc.
+It identifies the row, yet fails to verify that the row is still at the version the caller read.
 
-**3. SQL UPDATE optimistic thường có điều kiện nào?**
+**3. What predicate does optimistic SQL UPDATE typically use?**
 
-`WHERE id=:id AND version=:oldVersion` và thay version khi cập nhật thành công.
+`WHERE id=:id AND version=:oldVersion` and updating the version on successful update.
 
-**4. Có phải Java tự tăng `version++` trong entity setter không?**
+**4. Should Java code manually increment `version++` in an entity setter?**
 
-Không. Provider quản lý version trong lifecycle của managed entity; application không tự đặt version để giả lập khóa lạc quan.
+No. The provider manages version in the managed entity lifecycle; applications must not set version manually to simulate optimistic locking.
 
-**5. Loại Java thường dùng cho version số là gì?**
+**5. Which Java types are commonly used for numeric versions?**
 
-`Long`/`long`, `Integer`/`int` hoặc các numeric types được chuẩn/provider hỗ trợ.
+`Long`/`long`, `Integer`/`int`, or numeric types supported by the spec/provider.
 
-**6. Có thể dùng timestamp version không?**
+**6. Can timestamp versions be used?**
 
-Có trong phạm vi kiểu hỗ trợ của JPA/provider, nhưng cần kiểm soát precision/mapping; numeric version thường dễ hiểu hơn.
+Yes, within the types supported by JPA/the provider, though precision/mapping must be controlled; numeric versions are usually easier to reason about.
 
-**7. `@Version` có bảo đảm không dùng row lock trong database không?**
+**7. Does `@Version` guarantee no database row locks are used?**
 
-Không. SQL UPDATE/DELETE vẫn dùng cơ chế khóa/isolation của DB; optimistic không giữ exclusive lock dài xuyên thời gian user chỉnh form.
+No. SQL UPDATE/DELETE still use DB locking/isolation; optimistic locking avoids holding long exclusive locks across user form editing.
 
-**8. Optimistic conflict xảy ra ở setter không?**
+**8. Do optimistic conflicts occur in setters?**
 
-Thường không; có thể khi merge/lock/flush/commit tùy operation/provider.
+Usually not; they can surface at merge, lock, flush, or commit depending on operation/provider.
 
-**9. `flush()` có commit transaction không?**
+**9. Does `flush()` commit the transaction?**
 
-Không. Nó đồng bộ pending changes nhưng transaction vẫn có thể rollback.
+No. It synchronizes pending changes, yet the transaction can still roll back.
 
-**10. Sau `OptimisticLockException` có nên tiếp tục commit cùng transaction?**
+**10. After `OptimisticLockException`, should you continue committing the same transaction?**
 
-Không. Rollback transaction và làm lại trong unit of work mới nếu được phép.
+No. Roll back the transaction and retry in a new unit of work if permitted.
 
-**11. Hai transaction cùng đọc version 7, transaction nào thắng?**
+**11. Two transactions read version 7; which one wins?**
 
-Phụ thuộc concurrency scheduling; transaction ghi hợp lệ trước có thể thắng, transaction stale bị báo conflict. Không có ưu tiên người đọc trước.
+Depends on concurrency scheduling; whichever writes validly first can win, while the stale one receives a conflict. There is no preference for whoever read first.
 
-**12. `@Version` có tự phát hiện HTTP client giữ form v7 nếu service mới tải entity v8?**
+**12. Does `@Version` automatically detect an HTTP client holding a v7 form if the service loads entity v8 fresh?**
 
-Không. Service cần compare expectedVersion/If-Match với loaded/current version để bảo vệ stale client intent.
+No. The service must compare `expectedVersion`/`If-Match` with the loaded/current version to guard against stale client intent.
 
-**13. Có thể tin `expectedVersion` thay authorization không?**
+**13. Can `expectedVersion` be trusted instead of authorization?**
 
-Không. Tenant, ownership và quyền thao tác phải được kiểm tra riêng.
+No. Tenant, ownership, and operation permissions must be verified independently.
 
-**14. Xóa managed versioned entity bằng API nào?**
+**14. Which API deletes a managed versioned entity?**
 
 `EntityManager.remove(managedEntity)`.
 
-**15. Có nên truyền entity detached do client gửi thẳng vào `remove()`?**
+**15. Should a client-sent detached entity be passed directly into `remove()`?**
 
-Không. Load managed entity theo ID và scope đã xác minh, rồi check version và remove.
+No. Load the managed entity by verified ID and scope, check version, then remove.
 
-**16. `deleteById(id)` có tự biết client từng xem version mấy không?**
+**16. Does `deleteById(id)` automatically know which version the client viewed?**
 
-Không. API chỉ nhận ID, nên cần conditional delete contract nếu muốn ngăn stale user intent.
+No. The API accepts only ID, so a conditional delete contract is required to block stale user intent.
 
-**17. `merge(detached)` có thể phát hiện stale version không?**
+**17. Can `merge(detached)` detect stale versions?**
 
-Có. Provider có thể kiểm tra tại merge, flush hoặc commit tùy trường hợp.
+Yes. The provider may check at merge, flush, or commit depending on the case.
 
-**18. Object truyền vào `merge` có trở thành managed không?**
+**18. Does the object passed into `merge` become managed?**
 
-Không; `merge` trả về managed instance tương ứng.
+No; `merge` returns the corresponding managed instance.
 
-**19. `OPTIMISTIC` dùng khi nào?**
+**19. When is `OPTIMISTIC` used?**
 
-Khi transaction yêu cầu optimistic check trên một versioned entity, kể cả khi chủ yếu đọc.
+When a transaction requires an optimistic check on a versioned entity, even when mainly reading.
 
-**20. `OPTIMISTIC_FORCE_INCREMENT` làm gì?**
+**20. What does `OPTIMISTIC_FORCE_INCREMENT` do?**
 
-Yêu cầu optimistic locking và tăng version của entity phù hợp, hữu ích khi muốn invalidate aggregate root token.
+Requests optimistic locking and increments the version of the target entity, useful for invalidating an aggregate root token.
 
-**21. `OPTIMISTIC_FORCE_INCREMENT` có nên dùng trên mọi GET không?**
+**21. Should `OPTIMISTIC_FORCE_INCREMENT` be used on every GET?**
 
-Không. Nó có thể tạo writes/version changes không cần thiết.
+No. It can generate unnecessary writes/version changes.
 
-**22. Bulk JPQL UPDATE có tự kiểm tra/tăng `@Version` cho từng entity không?**
+**22. Does bulk JPQL UPDATE check/increment `@Version` per entity automatically?**
 
-Không theo semantics bulk update mặc định.
+No, under default bulk update semantics.
 
-**23. Làm sao conditional bulk update một row?**
+**23. How do you conditionally bulk-update a single row?**
 
-Thêm ID, tenant, expected version và business status vào WHERE; tăng numeric version tường minh; kiểm tra affected rows.
+Include ID, tenant, expected version, and business status in `WHERE`; explicitly increment numeric version; verify affected row count.
 
-**24. Bulk JPQL DELETE có tự gọi `@PreRemove`/JPA cascades không?**
+**24. Does bulk JPQL DELETE automatically call `@PreRemove`/JPA cascades?**
 
-Không theo per-entity lifecycle.
+No, not per entity lifecycle.
 
-**25. Bulk DELETE có thể dùng `WHERE version=:v` không?**
+**25. Can bulk DELETE use `WHERE version=:v`?**
 
-Có, để tạo một conditional delete ở SQL level, rồi kiểm tra `executeUpdate()`.
+Yes, to form an SQL-level conditional delete, followed by checking `executeUpdate()`.
 
-**26. `executeUpdate() == 0` có chứng minh duy nhất version mismatch không?**
+**26. Does `executeUpdate() == 0` prove solely a version mismatch?**
 
-Không. Row có thể missing, sai tenant hoặc sai business predicate.
+No. The row may be missing, belong to another tenant, or fail a business predicate.
 
-**27. Vì sao persistence context có thể stale sau bulk?**
+**27. Why can the persistence context become stale after bulk operations?**
 
-Bulk DML thao tác DB trực tiếp, không cập nhật managed instances theo dirty checking.
+Bulk DML operates directly on the DB without updating managed instances via dirty checking.
 
-**28. `em.clear()` có xóa mọi cache không?**
+**28. Does `em.clear()` clear all caches?**
 
-Không. Nó detach first-level persistence context; các cache khác cần xử lý riêng.
+No. It detaches the first-level persistence context; other caches must be handled separately.
 
-**29. Parent version có tự tăng khi một child được INSERT không?**
+**29. Does parent version auto-increment when a child is INSERTed?**
 
-Không được giả định; phụ thuộc ownership/mapping/provider và chiến lược aggregate version.
+Do not assume so; it depends on ownership/mapping/provider and aggregate version strategy.
 
-**30. FK `ON DELETE CASCADE` có tự kiểm tra version của mỗi child entity theo JPA không?**
+**30. Does FK `ON DELETE CASCADE` automatically check each child entity's JPA version?**
 
-Không. DB thực hiện FK action, không chạy JPA child lifecycle.
+No. The DB executes the FK action without running JPA child lifecycles.
 
-**31. Soft delete qua managed entity là SQL DELETE hay UPDATE?**
+**31. Is soft delete via a managed entity an SQL DELETE or UPDATE?**
 
-UPDATE trường đánh dấu; `@Version` có thể bảo vệ theo managed update.
+An UPDATE to a marker field; `@Version` can protect it via managed updates.
 
-**32. Soft delete có tự kích hoạt `@PreRemove` không?**
+**32. Does soft delete automatically fire `@PreRemove`?**
 
-Không nếu được thực hiện như một UPDATE thông thường.
+No, if implemented as an ordinary UPDATE.
 
-**33. Có nên tự động retry stale PATCH với version mới không?**
+**33. Should stale PATCH requests automatically retry with the new version?**
 
-Không, trừ khi business semantics/idempotency cho phép và đã tính lại command trên state mới.
+No, unless business semantics/idempotency permit it and the command is recomputed on the fresh state.
 
-**34. Version check có bảo vệ invariant COUNT nhiều rows không?**
+**34. Do version checks protect multi-row COUNT invariants?**
 
-Không mặc định. Cross-row invariants cần locking/constraints/isolation hoặc aggregate version thích hợp.
+Not by default. Cross-row invariants require locking/constraints/isolation or a suitable aggregate version.
 
-**35. HTTP `If-Match` mismatch thường trả gì?**
+**35. What does an HTTP `If-Match` mismatch typically return?**
 
-`412 Precondition Failed` theo conditional request semantics.
+`412 Precondition Failed` per conditional request semantics.
 
-**36. Khi không dùng `If-Match`, command stale có thể trả gì?**
+**36. Without `If-Match`, what can a stale command return?**
 
-`409 Conflict` theo API contract.
+`409 Conflict` per API contract.
 
-**37. `428 Precondition Required` dùng khi nào?**
+**37. When is `428 Precondition Required` used?**
 
-Khi server yêu cầu request phải có precondition mà client không gửi.
+When the server requires requests to include a precondition and the client omits it.
 
-**38. ETag có bắt buộc là số `@Version` thô không?**
+**38. Must an ETag be a raw `@Version` number?**
 
-Không. Nó có thể là opaque representation validator.
+No. It can be an opaque representation validator.
 
-**39. Có thể gửi email trước commit rồi rollback DB nếu conflict không?**
+**39. Can you send an email before commit and roll back the DB on conflict?**
 
-Không thể rollback email bằng database transaction; nên dùng outbox/after-commit workflow.
+A database transaction cannot roll back an email; use an outbox/after-commit workflow.
 
-**40. Kiểm thử optimistic lock bằng hai mock objects có đủ không?**
+**40. Is testing optimistic locking with two mock objects sufficient?**
 
-Không. Cần integration tests có hai persistence contexts/transactions và RDBMS/provider phù hợp.
+No. Integration tests with two persistence contexts/transactions and an appropriate RDBMS/provider are required.
 
-## 41. Checklist triển khai version checks cho UPDATE và DELETE
+## 41. Implementation checklist for version checks on UPDATE and DELETE
 
-Khi review một operation versioned, hãy xác nhận:
+When reviewing a versioned operation, confirm:
 
-1. **Entity có `@Version` không?** Kiểu/mapping/cột version có hợp lệ và non-null ở dữ liệu đã persist không?
-2. **Version được provider quản lý?** Không có setter/request path tự ý sửa version?
-3. **Response công bố token?** Client có nhận được expectedVersion/ETag từ representation đã đọc?
-4. **Request có precondition?** Update/delete yêu cầu version hiện có theo contract?
-5. **Scope authorization rõ?** Entity được tìm theo ID và authenticated tenant/ownership/role?
-6. **Application compare token?** Chặn stale HTTP intent trước khi sửa?
-7. **SQL write có optimistic protection?** Managed update/remove hoặc conditional DML WHERE version?
-8. **Business status rule được kiểm tra?** Version khớp nhưng transition sai vẫn phải bị từ chối?
-9. **Transaction boundary hợp lệ?** Conflict ở flush/commit được bắt và rollback đúng?
-10. **Error mapping rõ?** 404/403/409/412/428 phân biệt theo policy?
-11. **Không nuốt exception?** Không commit tiếp transaction đã rollback-only?
-12. **Không retry mù quáng?** User-conflict cần review, technical retry cần idempotency?
-13. **Bulk DML đã được audit?** Version predicate/increment và stale context/cache đã có chiến lược?
-14. **Write paths khác JPA có bump version?** Native SQL, jobs, procedures và triggers?
-15. **Parent-child version semantics phù hợp?** Thay đổi child có cần invalidate root token?
-16. **Xóa có tính tác động phụ?** FK cascades, retention, audit, external resources?
-17. **Side effects sau commit?** Không gửi email/broker events trước khi transaction chắc chắn thành công?
-18. **Test concurrency thực?** Hai contexts/transactions, update–update, update–delete, delete–update và stale HTTP requests?
-19. **Có kiểm thử schema/version migration?** Rows cũ có version hợp lệ, driver/provider tương thích?
-20. **Đã quan sát conflict rate?** Nếu contention tăng, có chiến lược locking/workflow khác phù hợp?
+1. **Does the entity have `@Version`?** Are the type/mapping/column valid and non-null in persisted rows?
+2. **Is the version managed by the provider?** Are there no setters/request paths mutating version arbitrarily?
+3. **Do responses expose the token?** Does the client receive `expectedVersion`/ETag from the read representation?
+4. **Do requests carry a precondition?** Do updates/deletes require the observed version per contract?
+5. **Is authorization scope clear?** Are entities queried by ID and authenticated tenant/ownership/role?
+6. **Does the application compare the token?** Are stale HTTP intents blocked before mutation?
+7. **Do SQL writes have optimistic protection?** Managed update/remove or conditional DML `WHERE version`?
+8. **Are business status rules verified?** Are invalid transitions still rejected even when version matches?
+9. **Are transaction boundaries sound?** Are flush/commit conflicts caught and rolled back properly?
+10. **Is error mapping clear?** Are 404/403/409/412/428 distinguished by policy?
+11. **Are exceptions never swallowed?** Are rollback-only transactions never committed further?
+12. **Are blind retries avoided?** Do user conflicts prompt review and technical retries use idempotency?
+13. **Has bulk DML been audited?** Are version predicates/increments and stale context/cache handling planned?
+14. **Do non-JPA write paths bump version?** Native SQL, jobs, procedures, and triggers?
+15. **Are parent–child version semantics aligned?** Must child edits invalidate the root token?
+16. **Are deletion side effects accounted for?** FK cascades, retention, auditing, external resources?
+17. **Are side effects deferred until after commit?** No emails/broker events emitted before the transaction truly succeeds?
+18. **Are real concurrency tests present?** Two contexts/transactions covering update–update, update–delete, delete–update, and stale HTTP requests?
+19. **Are schema/version migrations tested?** Do legacy rows have valid versions and compatible drivers/providers?
+20. **Is conflict rate monitored?** If contention rises, are alternative locking/workflow strategies ready?
 
-## 42. Tổng kết
+## 42. Summary
 
-**Kiểm tra phiên bản khi cập nhật và xóa entity** không đơn thuần là thêm `@Version` vào class. Một hệ thống nhiều người dùng cần phối hợp **versioned managed entity lifecycle**, **expected version từ request**, **business/authorization guards** và **transaction conflict handling**.
+**Version checking when updating and deleting entities** is not merely adding `@Version` to a class. A multi-user system must coordinate **versioned managed entity lifecycles**, **request expected versions**, **business/authorization guards**, and **transaction conflict handling**.
 
-Các nguyên tắc quan trọng nhất:
+Most important principles:
 
-1. **`@Version` giúp phát hiện stale writes** bằng việc kiểm tra version được entity quản lý khi UPDATE/DELETE. SQL khái niệm có `WHERE id=:id AND version=:oldVersion`.
-2. **Client-side stale intent cần precondition riêng**: nếu HTTP client mở form ở v7 và service mới tải entity v8, phải so sánh expectedVersion/ETag; JPA chỉ nhìn thấy phiên bản mà transaction hiện tại dựa vào.
-3. **Managed update/remove khác bulk DML**: dirty checking và `em.remove` có optimistic lifecycle theo JPA; bulk JPQL UPDATE/DELETE không tự check/bump per-entity version.
-4. **Conditional bulk SQL phải có version predicate** và explicit version increment phù hợp cho numeric version khi UPDATE; đồng thời kiểm tra affected count và các business preconditions.
-5. **DELETE càng cần kiểm tra stale state** vì hậu quả có thể khó đảo ngược. Version khớp vẫn không thay retention/FK/business delete policy.
-6. **`OptimisticLockException` có thể xuất hiện tại merge, lock, flush hoặc commit.** Khi có conflict, rollback transaction, không cố commit cùng persistence context đã thất bại.
-7. **`OPTIMISTIC` và `OPTIMISTIC_FORCE_INCREMENT`** phục vụ những mục đích đọc/aggregate version cụ thể; không thay row-level authorization hoặc mọi cross-row invariant.
-8. **Version của parent không tự bảo vệ mọi child.** Nếu child changes phải làm stale order detail/delete request, cần aggregate-level version propagation/locking phù hợp.
-9. **DTO + ETag/expectedVersion** giúp tách HTTP contract khỏi entity graph và cho caller biết lúc nào phải reload/review. Không sửa trực tiếp version từ JSON.
-10. **Kiểm thử đồng thời thực sự** bằng nhiều transactions/persistence contexts, xác minh final DB state và HTTP conflict mapping. Đừng dựa chỉ vào mocks hoặc setters.
+1. **`@Version` helps detect stale writes** by checking the entity-managed version during UPDATE/DELETE. Conceptual SQL includes `WHERE id=:id AND version=:oldVersion`.
+2. **Client-side stale intent needs its own precondition**: if an HTTP client opened a form at v7 and the service loads v8 fresh, compare `expectedVersion`/ETag; JPA only sees the version the current transaction loaded.
+3. **Managed updates/removes differ from bulk DML**: dirty checking and `em.remove` follow JPA's optimistic lifecycle; bulk JPQL UPDATE/DELETE do not automatically check/bump per-entity versions.
+4. **Conditional bulk SQL must carry a version predicate** and explicit version increment suitable for numeric versions on UPDATE, while also checking affected counts and business preconditions.
+5. **DELETE needs stale-state checks even more** since consequences can be irreversible. Matching version still does not replace retention/FK/business delete policies.
+6. **`OptimisticLockException` can occur at merge, lock, flush, or commit.** On conflict, roll back the transaction and never attempt to commit the same failed persistence context.
+7. **`OPTIMISTIC` and `OPTIMISTIC_FORCE_INCREMENT`** serve specific read/aggregate-version purposes; they do not replace row-level authorization or all cross-row invariants.
+8. **Parent version does not automatically guard all children.** If child edits must invalidate order detail/delete requests, design appropriate aggregate-level version propagation/locking.
+9. **DTOs + ETag/`expectedVersion`** decouple HTTP contracts from entity graphs and tell callers when to reload/review. Never overwrite version directly from JSON.
+10. **Test true concurrency** with multiple transactions/persistence contexts, verifying final DB state and HTTP conflict mapping. Do not rely solely on mocks or setters.
 
-Một quy tắc thực hành ngắn gọn:
+A concise practical rule:
 
-> **Chỉ chấp nhận UPDATE/DELETE khi đúng đối tượng, đúng quyền, đúng trạng thái nghiệp vụ và đúng phiên bản; nếu phiên bản đã đổi, hãy từ chối hoặc xử lý lại có chủ đích, tuyệt đối không ghi đè/xóa âm thầm.**
+> **Accept an UPDATE/DELETE only for the right entity, right permission, right business state, and right version; if the version changed, reject or handle deliberately—never overwrite or delete silently.**
 
-Khi thực hiện nhất quán quy tắc này từ giao diện người dùng, service, JPA provider tới database write paths, khóa lạc quan trở thành một cơ chế thực dụng để bảo vệ dữ liệu khỏi các thao tác cạnh tranh mà không phải giữ khóa database trong suốt thời gian người dùng chỉnh sửa.
-# Kiểm tra phiên bản khi cập nhật và xóa entity trong JPA
+Applied consistently from UI, services, and JPA providers down to database write paths, optimistic locking becomes a practical mechanism to protect data from concurrent operations without holding database locks while users edit.
+# Version Checking When Updating and Deleting Entities in JPA
 
-**Khóa lạc quan (optimistic locking)** trong Jakarta Persistence (JPA) giúp phát hiện khi một entity đã được transaction khác sửa đổi kể từ thời điểm transaction hiện tại đọc nó. Thay vì giữ khóa database dài hạn, ứng dụng đọc một **phiên bản (version)** của entity, thực hiện nghiệp vụ, rồi **đối chiếu version tại thời điểm ghi**.
+**Optimistic locking** in Jakarta Persistence (JPA) helps detect when an entity has been modified by another transaction since the current transaction read it. Instead of holding long-lived database locks, the application reads an entity's **version**, performs business logic, and **verifies the version at write time**.
 
-Trong JPA, cách thông dụng và portable là đặt `@Version` trên entity:
+In JPA, the common and portable approach is placing `@Version` on the entity:
 
 ```java
 @Version
@@ -2580,7 +2580,7 @@ Trong JPA, cách thông dụng và portable là đặt `@Version` trên entity:
 private Long version;
 ```
 
-Khi một managed entity được cập nhật, JPA provider có thể phát SQL tương tự:
+When a managed entity is updated, the JPA provider can emit SQL similar to:
 
 ```sql
 UPDATE purchase_orders
@@ -2588,31 +2588,31 @@ SET status = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-Khi entity bị xóa qua `EntityManager.remove`, câu SQL có thể có dạng:
+When an entity is deleted via `EntityManager.remove`, the SQL statement may take the form:
 
 ```sql
 DELETE FROM purchase_orders
 WHERE id = ? AND version = ?;
 ```
 
-Hai câu trên là **SQL minh họa**. Provider, phiên bản Hibernate/EclipseLink và database dialect có thể render khác nhau. Điều quan trọng là **cả UPDATE và DELETE đều phải tôn trọng phiên bản mà transaction đang sử dụng** theo optimistic-locking semantics của JPA.
+Both statements are **illustrative SQL**. Providers, Hibernate/EclipseLink versions, and database dialects may render them differently. What matters is that **both UPDATE and DELETE must respect the version the transaction is working against** under JPA's optimistic-locking semantics.
 
-Bài học thuộc chương **Khóa lạc quan**, chủ đề **Data Persistence Relational Access ORM JPA**, tập trung vào:
+This lesson belongs to the **Optimistic Locking** chapter, topic **Data Persistence Relational Access ORM JPA**, focusing on:
 
-1. Vì sao cần kiểm tra version khi **cập nhật lẫn xóa**.
-2. `@Version` hoạt động cùng managed entity, persistence context và dirty checking.
-3. Khi nào xung đột xuất hiện: `merge`, `flush`, `commit` hoặc những thời điểm provider thích hợp.
-4. Xử lý `OptimisticLockException`, rollback, retry và HTTP preconditions.
-5. Phân biệt entity lifecycle operations với bulk JPQL/Criteria, native SQL và stored procedures.
-6. Kiểm thử hai transaction có snapshot cũ và xác nhận dữ liệu cuối cùng.
+1. Why version checking is required for **both updates and deletes**.
+2. How `@Version` works with managed entities, the persistence context, and dirty checking.
+3. When conflicts surface: `merge`, `flush`, `commit`, or other provider-appropriate points.
+4. Handling `OptimisticLockException`, rollbacks, retries, and HTTP preconditions.
+5. Distinguishing entity lifecycle operations from bulk JPQL/Criteria, native SQL, and stored procedures.
+6. Testing two transactions with stale snapshots and verifying final data.
 
-**Nguyên tắc trung tâm:** một thao tác ghi phải bị từ chối nếu entity không còn ở phiên bản mà quyết định ghi dựa trên đó.
+**Central principle:** a write operation must be rejected if the entity is no longer at the version on which the write decision was based.
 
 ---
 
-## 1. Vấn đề lost update
+## 1. The lost update problem
 
-Giả sử database có:
+Suppose the database contains:
 
 ```text
 purchase_orders
@@ -2621,22 +2621,22 @@ purchase_orders
   version = 4
 ```
 
-Hai transaction A và B cùng đọc:
+Two transactions A and B both read:
 
 ```text
-Thời điểm       Transaction A                 Transaction B
+Time            Transaction A                 Transaction B
 -------------------------------------------------------------------
-T0              Đọc DRAFT, version=4          Đọc DRAFT, version=4
-T1              Chuyển thành CONFIRMED        Chuyển thành CANCELLED
-T2              UPDATE và commit, version=5   Chưa ghi
-T3              Hoàn tất                      UPDATE với expected v=4
-T4                                             Phát hiện version cũ
-T5                                             Rollback
+T0              Read DRAFT, version=4         Read DRAFT, version=4
+T1              Transition to CONFIRMED       Transition to CANCELLED
+T2              UPDATE and commit, version=5  Not yet written
+T3              Completed                     UPDATE with expected v=4
+T4                                            Stale version detected
+T5                                            Rollback
 ```
 
-Nếu không có optimistic locking, B có thể ghi đè quyết định của A mà không biết A đã thay đổi trạng thái.
+Without optimistic locking, B could overwrite A's decision without knowing A changed the status.
 
-Khi kiểm tra version, SQL của A có thể là:
+With version checking, A's SQL may be:
 
 ```sql
 UPDATE purchase_orders
@@ -2646,7 +2646,7 @@ WHERE id = 101
   AND version = 4;
 ```
 
-A cập nhật thành công. Sau đó B cố:
+A updates successfully. Afterward, B tries:
 
 ```sql
 UPDATE purchase_orders
@@ -2656,35 +2656,35 @@ WHERE id = 101
   AND version = 4;
 ```
 
-Database không còn hàng có `id = 101` và `version = 4`. JPA provider phát hiện snapshot mà B dùng đã lỗi thời, từ chối thao tác.
+The database no longer has a row with `id = 101` and `version = 4`. The JPA provider detects that B's snapshot is stale and rejects the operation.
 
-### 1.1. Vì sao gọi là “lạc quan”?
+### 1.1. Why is it called “optimistic”?
 
-Cơ chế lạc quan giả định phần lớn giao dịch không cùng sửa một entity vào đúng thời điểm, nên tránh dành trước một khóa database trong suốt quãng thời gian người dùng đọc rồi suy nghĩ.
+The optimistic mechanism assumes most transactions do not edit the exact same entity at the exact same moment, thereby avoiding reserving a database lock for the entire time a user reads and thinks.
 
-Đến lúc ghi, ứng dụng kiểm tra: **“Phiên bản tôi đã đọc có còn hợp lệ không?”**
+At write time, the application checks: **“Is the version I read still valid?”**
 
-- Nếu có: ghi theo semantics transaction.
-- Nếu không: báo xung đột để người dùng/service quyết định lại.
+- If yes: write according to transaction semantics.
+- If no: report a conflict so the user/service can re-decide.
 
-Không có nghĩa database không dùng khóa khi thực hiện câu SQL UPDATE/DELETE; database vẫn có cơ chế row locking và transaction isolation. Điểm khác là **không khóa độc quyền từ thời điểm đọc để chờ lần ghi trong tương lai**.
+This does not mean the database uses no locks when executing SQL UPDATE/DELETE; the database still applies row locking and transaction isolation. The difference is **not holding an exclusive lock from read time waiting for a future write**.
 
-### 1.2. Đối chiếu optimistic và pessimistic
+### 1.2. Comparing optimistic and pessimistic
 
-| Tiêu chí | Optimistic locking | Pessimistic locking |
+| Criterion | Optimistic locking | Pessimistic locking |
 | --- | --- | --- |
-| Hướng xử lý | Kiểm tra version khi ghi | Yêu cầu khóa DB |
-| API JPA | `@Version`, `OPTIMISTIC` | `PESSIMISTIC_READ`, `PESSIMISTIC_WRITE` |
-| Tranh chấp | Thường báo conflict/rollback | Có thể chờ, timeout, deadlock |
-| Khóa dài từ khi đọc | Thường không cần | Có thể có |
-| Phù hợp | Đọc nhiều, xung đột ghi ít | Tranh chấp cao/cần tuần tự hóa |
-| Chi phí | Xử lý conflict/retry | Khóa, chờ, giảm concurrency |
+| Approach | Check version on write | Request DB locks |
+| JPA API | `@Version`, `OPTIMISTIC` | `PESSIMISTIC_READ`, `PESSIMISTIC_WRITE` |
+| Contention | Typically reports conflict/rollback | May wait, time out, deadlock |
+| Long lock from read time | Usually unnecessary | Possible |
+| Best suited for | Read-heavy, low write conflicts | High contention / serialization needed |
+| Cost | Conflict handling / retries | Locking, waiting, lower concurrency |
 
 ---
 
-## 2. Quy tắc của @Version
+## 2. Rules for `@Version`
 
-Một entity có thuộc tính version:
+An entity with a version attribute:
 
 ```java
 @Version
@@ -2692,26 +2692,26 @@ Một entity có thuộc tính version:
 private Long version;
 ```
 
-Theo mô hình sử dụng portable:
+Under the portable usage model:
 
-- Mỗi entity có tối đa **một** thuộc tính `@Version`.
-- Version có thể được khai báo trong entity hoặc kế thừa từ `@MappedSuperclass`.
-- Các kiểu được hỗ trợ phổ biến gồm `int`/`Integer`, `short`/`Short`, `long`/`Long` và `java.sql.Timestamp`. Khả năng dùng kiểu khác cần xem phiên bản JPA/provider.
-- Với entity mapping nhiều bảng, cách portable là đặt version trong **bảng chính của entity**.
-- Provider quản lý version của managed entity, thông thường bao gồm khởi tạo và thay đổi version khi ghi.
-- **Application code không nên tự sửa trường version của managed entity.**
+- Each entity has at most **one** `@Version` attribute.
+- Version can be declared on the entity or inherited from a `@MappedSuperclass`.
+- Commonly supported types include `int`/`Integer`, `short`/`Short`, `long`/`Long`, and `java.sql.Timestamp`. Support for other types depends on the JPA/provider version.
+- For multi-table entity mappings, the portable rule is placing version in **the entity's primary table**.
+- The provider manages the managed entity's version, normally including initialization and updating on write.
+- **Application code must not manually modify a managed entity's version field.**
 
-Không đưa setter `setVersion` vào API nghiệp vụ chỉ để client được gán một giá trị tùy ý.
+Do not expose `setVersion` in business APIs allowing clients to assign arbitrary values.
 
-### 2.1. Không giả định version luôn bắt đầu bằng 0
+### 2.1. Do not assume version always starts at 0
 
-Cách khởi tạo version và thời điểm phiên bản mới có thể quan sát được phụ thuộc vào lifecycle, kiểu dữ liệu và provider. Đừng viết logic nghiệp vụ dựa trên giả định version mới của entity luôn bằng 0 hoặc 1.
+How versions are initialized and when new values become observable depend on lifecycle, data type, and provider. Do not write business logic assuming a newly created entity's version is always 0 or 1.
 
-Điều quan trọng là: một snapshot cũ **không còn được ghi vô điều kiện** sau khi một transaction khác đã cập nhật entity thành công.
+What matters is: a stale snapshot **can no longer be written unconditionally** after another transaction has successfully updated the entity.
 
-### 2.2. Version không phải updatedAt
+### 2.2. Version is not `updatedAt`
 
-Entity có thể có cả:
+An entity can have both:
 
 ```java
 @Version
@@ -2721,11 +2721,11 @@ private Long version;
 private java.time.Instant updatedAt;
 ```
 
-`updatedAt` dùng hiển thị/audit; `version` là token phục vụ optimistic concurrency. Thời gian sửa đổi không tự thay thế cơ chế versioning của JPA, đặc biệt khi có vấn đề độ phân giải timestamp hoặc đồng hồ khác nhau.
+`updatedAt` is for display/auditing; `version` is the optimistic concurrency token. Modification timestamps do not automatically replace JPA versioning, especially given timestamp resolution or clock skew issues.
 
 ---
 
-## 3. Ví dụ entity PurchaseOrder
+## 3. `PurchaseOrder` entity example
 
 ```java
 package com.example.shop.domain;
@@ -2825,16 +2825,16 @@ public class PurchaseOrder {
 }
 ```
 
-Có hai loại quy tắc:
+There are two kinds of rules:
 
-1. **Business invariants:** chỉ DRAFT có thể xác nhận hoặc hủy theo flow mẫu.
-2. **Optimistic concurrency:** chỉ snapshot version còn hợp lệ mới được cập nhật/xóa theo JPA lifecycle.
+1. **Business invariants:** only DRAFT orders can be confirmed or cancelled in this sample flow.
+2. **Optimistic concurrency:** only a valid snapshot version may be updated/deleted via the JPA lifecycle.
 
-`@Version` không sửa hộ domain rule; ngược lại `confirm()` kiểm tra DRAFT cũng không giải quyết lost update nếu không có version hoặc cơ chế khóa khác.
+`@Version` does not fix domain rules for you; conversely, checking DRAFT in `confirm()` does not prevent lost updates without versioning or another locking mechanism.
 
-### 3.1. Schema SQL
+### 3.1. SQL schema
 
-Một schema minh họa với hệ quản trị hỗ trợ identity columns:
+An illustrative schema on a DBMS supporting identity columns:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -2846,7 +2846,7 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Nếu tạo fixture trực tiếp bằng SQL, cần gán version theo quy tắc đang kiểm thử:
+When seeding fixtures directly via SQL, set version per the rules under test:
 
 ```sql
 INSERT INTO purchase_orders (
@@ -2856,19 +2856,19 @@ INSERT INTO purchase_orders (
 );
 ```
 
-DDL thực tế phụ thuộc database và migration. Trong ứng dụng JPA thông thường, provider chịu trách nhiệm giá trị version của entity mới.
+Actual DDL depends on the database and migrations. In ordinary JPA applications, the provider handles version values for new entities.
 
-### 3.2. Vì sao version phải lưu trên DB?
+### 3.2. Why must version be stored in the DB?
 
-Nếu version chỉ là biến Java nằm trong một JVM, một node khác không thể dựa vào nó để biết hàng đã được cập nhật.
+If version were only a Java variable inside one JVM, another node could not rely on it to know whether the row was updated.
 
-Cột version trong database cung cấp **một điểm kiểm tra chung** giữa các transaction, threads và application instances.
+The version column in the database provides **a shared checkpoint** across transactions, threads, and application instances.
 
 ---
 
-## 4. Kiểm tra version khi UPDATE managed entity
+## 4. Version checking on managed entity UPDATE
 
-Ví dụ resource-local transaction:
+Resource-local transaction example:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -2900,22 +2900,22 @@ try {
 }
 ```
 
-Các bước:
+Steps:
 
-1. `find` đọc entity cùng version và đặt nó trong persistence context.
-2. Entity trở thành managed trong context đó.
-3. `confirm()` đổi trạng thái Java.
-4. Dirty checking xác định entity thay đổi.
-5. Provider chuẩn bị SQL UPDATE khi flush.
-6. Câu SQL kiểm tra version đã đọc.
-7. Nếu ghi thành công, provider cập nhật version theo lifecycle.
-8. Nếu không còn version khớp, phát hiện optimistic conflict.
+1. `find` reads the entity along with its version and places it in the persistence context.
+2. The entity becomes managed in that context.
+3. `confirm()` mutates Java state.
+4. Dirty checking identifies that the entity changed.
+5. The provider prepares an SQL UPDATE on flush.
+6. The SQL checks the read version.
+7. If the write succeeds, the provider updates the version per lifecycle.
+8. If the version no longer matches, an optimistic conflict is detected.
 
-Khi entity đã managed, thường **không cần gọi `persist()` hoặc `merge()`** để lưu thay đổi. `persist` dành cho entity mới, còn `merge` dùng sao chép trạng thái detached vào managed instance theo semantics JPA.
+When an entity is already managed, you normally **do not need to call `persist()` or `merge()`** to save changes. `persist` is for new entities, and `merge` copies detached state into a managed instance per JPA semantics.
 
-### 4.1. Vì sao cần cả ID và version trong WHERE?
+### 4.1. Why require both ID and version in WHERE?
 
-Chỉ có:
+With only:
 
 ```sql
 UPDATE purchase_orders
@@ -2923,19 +2923,19 @@ SET status = ?
 WHERE id = ?;
 ```
 
-thì transaction khác có thể ghi đè dữ liệu mới mà không biết nó đã thay đổi.
+another transaction can overwrite newer data unaware it changed.
 
-Có thêm:
+Adding:
 
 ```sql
 AND version = ?
 ```
 
-buộc UPDATE phải phù hợp với snapshot được đọc, thay vì chỉ phù hợp identity của hàng.
+forces the UPDATE to match the snapshot that was read, rather than merely matching the row's identity.
 
-### 4.2. Cách đọc bind SQL
+### 4.2. Reading SQL bind parameters
 
-Với snapshot version 4, log có thể cho thấy:
+With snapshot version 4, logs may show:
 
 ```text
 new status       = CONFIRMED
@@ -2944,49 +2944,49 @@ order id         = 101
 expected version = 4
 ```
 
-Thứ tự tham số, alias và danh sách cột được cập nhật có thể khác theo provider. Không dựa vào ảnh chụp SQL của một tutorial khác để kết luận provider đang chạy có cùng thứ tự.
+Parameter ordering, aliases, and updated column lists vary across providers. Never rely on SQL screenshots from another tutorial to conclude your running provider uses the exact same order.
 
-### 4.3. Không tăng version bằng tay
+### 4.3. Do not increment version by hand
 
-Không làm:
+Avoid:
 
 ```java
 order.setVersion(order.getVersion() + 1);
 ```
 
-Provider quản lý version của entity. Nếu nghiệp vụ muốn bắt buộc tăng version ngay cả khi root không thay đổi field scalar, có `OPTIMISTIC_FORCE_INCREMENT` cho trường hợp phù hợp.
+The provider manages the entity's version. If business logic requires forcing a version bump even when no scalar field on the root changed, `OPTIMISTIC_FORCE_INCREMENT` serves that case.
 
-### 4.4. Không phải mọi setter đều tạo UPDATE
+### 4.4. Not every setter generates an UPDATE
 
-Nếu ứng dụng gán lại một giá trị đã có, provider có thể không phát hiện dirty state theo cùng cách với việc giá trị thực sự thay đổi.
+If the application reassigns the exact same existing value, the provider may not detect dirty state the same way as an actual value change.
 
-Không mặc định `getVersion()` đổi ngay sau setter và trước flush. Việc nhìn thấy giá trị version mới trong Java cũng **không chứng minh transaction đã commit**.
+Do not assume `getVersion()` changes immediately after a setter and before flush. Seeing a new version value in Java also **does not prove the transaction committed**.
 
 ---
 
-## 5. Kiểm tra version khi DELETE entity
+## 5. Version checking on entity DELETE
 
-Xóa entity theo snapshot cũ có thể làm mất toàn bộ dữ liệu mà transaction khác vừa cập nhật. Vì vậy **DELETE cũng phải bảo vệ bằng optimistic locking** khi xóa một versioned managed entity.
+Deleting an entity using a stale snapshot can wipe out data another transaction just updated. Therefore **DELETE must also be guarded by optimistic locking** when removing a versioned managed entity.
 
-Ví dụ:
+Example:
 
 ```text
-T0: A đọc Order#101, version=7
-T1: B đọc Order#101, version=7
-T2: A đổi totalAmount rồi commit, DB version=8
-T3: B cố xóa entity đã đọc với version=7
+T0: A reads Order#101, version=7
+T1: B reads Order#101, version=7
+T2: A changes totalAmount and commits, DB version=8
+T3: B attempts to delete the entity read at version=7
 ```
 
-Nếu chỉ xóa theo ID:
+Deleting by ID alone:
 
 ```sql
 DELETE FROM purchase_orders
 WHERE id = 101;
 ```
 
-thì thay đổi của A có thể bị xóa mà B không hề biết.
+would erase A's change without B ever knowing.
 
-Xóa qua managed entity có `@Version` mang optimistic semantics, có thể sinh:
+Deleting via a managed entity with `@Version` carries optimistic semantics and can emit:
 
 ```sql
 DELETE FROM purchase_orders
@@ -2994,9 +2994,9 @@ WHERE id = 101
   AND version = 7;
 ```
 
-Database hiện có version 8; thao tác theo snapshot v7 không thể được coi như xóa thành công.
+The database is now at version 8; the operation from snapshot v7 cannot be treated as a successful delete.
 
-### 5.1. Ví dụ remove managed entity
+### 5.1. Managed entity remove example
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -3032,9 +3032,9 @@ try {
 }
 ```
 
-`em.remove(order)` đánh dấu entity để xóa. SQL có thể chỉ được gửi khi flush/commit. Nếu version đã cũ thì provider phải xử lý optimistic conflict theo semantics của entity.
+`em.remove(order)` marks the entity for removal. SQL may only be sent at flush/commit. If the version is stale, the provider must handle the optimistic conflict per entity semantics.
 
-### 5.2. UPDATE rồi DELETE stale
+### 5.2. UPDATE then stale DELETE
 
 ```text
 A: find Order#101 version=7
@@ -3042,41 +3042,41 @@ B: find Order#101 version=7
 
 A: confirm -> UPDATE, version=8 -> COMMIT
 B: remove -> DELETE WHERE version=7
-B: không còn hàng khớp -> optimistic conflict
+B: no matching row -> optimistic conflict
 ```
 
-Kết quả mong muốn: **Order#101 vẫn tồn tại với thay đổi của A**, không bị B xóa từ màn hình cũ.
+Desired outcome: **Order#101 still exists with A's change**, not deleted by B from a stale screen.
 
-### 5.3. DELETE rồi UPDATE stale
+### 5.3. DELETE then stale UPDATE
 
 ```text
 A: find version=7
 B: find version=7
 
-A: remove -> COMMIT, row biến mất
+A: remove -> COMMIT, row disappears
 B: confirm -> UPDATE WHERE version=7
-B: không còn hàng -> conflict
+B: no matching row -> conflict
 ```
 
-Version check giúp ngăn transaction B coi UPDATE lên hàng đã biến mất là thành công.
+Version checking stops transaction B from treating an UPDATE on a deleted row as successful.
 
-### 5.4. DELETE đồng thời với DELETE
+### 5.4. Concurrent DELETE with DELETE
 
-A và B cùng load version 7. A xóa thành công. Khi B xóa entity stale, thao tác không còn hàng đáp ứng snapshot cũ.
+A and B both load version 7. A deletes successfully. When B deletes the stale entity, no row satisfies the stale snapshot anymore.
 
-Không mặc định đây là trường hợp “xóa đã xong nên luôn thành công”. API có thể có chính sách DELETE idempotent, nhưng **cần phân biệt yêu cầu xóa ID vốn đã không tồn tại với việc xóa từ snapshot stale** theo contract.
+Do not automatically assume “it's already deleted so always succeed.” An API may define an idempotent DELETE policy, yet **must distinguish deleting an already-absent ID from deleting from a stale snapshot** per contract.
 
-### 5.5. Cascade và FK constraints
+### 5.5. Cascades and FK constraints
 
-Trên entity có association, provider có thể phát nhiều SQL để xử lý cascade, orphan removal hoặc bảng join, chứ không nhất thiết chỉ một DELETE. FK constraint có thể chặn việc xóa ngay cả khi version đúng.
+On entities with associations, the provider may issue multiple SQL statements for cascades, orphan removal, or join tables rather than a single DELETE. An FK constraint can block deletion even when the version matches.
 
-**Lỗi foreign key không tự đồng nghĩa optimistic conflict.** Đây là hai vấn đề độc lập: tính nhất quán phiên bản và toàn vẹn tham chiếu.
+**A foreign key error does not equate to an optimistic conflict.** They are two independent concerns: version consistency and referential integrity.
 
 ---
 
-## 6. Thời điểm kiểm tra: flush và commit
+## 6. Check timing: flush and commit
 
-Thay đổi managed entity trong Java thường **chưa lập tức** chạy SQL:
+Mutating a managed entity in Java normally **does not immediately** run SQL:
 
 ```java
 PurchaseOrder order =
@@ -3085,24 +3085,24 @@ PurchaseOrder order =
 order.confirm();
 ```
 
-Tương tự:
+Similarly:
 
 ```java
 em.remove(order);
 ```
 
-có thể chưa phát DELETE ngay.
+may not emit DELETE immediately.
 
-Provider kiểm tra version khi đồng bộ thao tác với database. Việc này có thể xảy ra ở:
+The provider checks versions when synchronizing operations with the database. This can occur at:
 
 - `em.flush()`.
-- Flush tự động trước truy vấn cần nhìn thấy thay đổi pending.
-- Flush trong quá trình `transaction.commit()`.
-- Một thời điểm phù hợp khác theo provider/flush mode.
+- Automatic flush before a query needing to observe pending changes.
+- Flush during `transaction.commit()`.
+- Another provider/flush-mode-appropriate point.
 
-**Không thấy exception tại setter hoặc `remove()` không chứng minh thao tác sẽ commit được.**
+**Seeing no exception at the setter or `remove()` does not prove the operation will commit.**
 
-### 6.1. Flush tường minh để phát hiện sớm
+### 6.1. Explicit flush for early detection
 
 ```java
 em.getTransaction().begin();
@@ -3115,7 +3115,7 @@ try {
 
     order.confirm();
 
-    em.flush(); // Có thể phát hiện optimistic conflict ở đây.
+    em.flush(); // Optimistic conflict may surface here.
 
     em.getTransaction().commit();
 } catch (RuntimeException ex) {
@@ -3126,38 +3126,38 @@ try {
 }
 ```
 
-`flush()` đồng bộ những thay đổi đang chờ **trong transaction**, không phải commit.
+`flush()` synchronizes pending changes **within the transaction**, not commit.
 
-Một transaction đã flush vẫn có thể rollback vì lỗi sau đó. Đồng thời, `flush()` có thể đẩy SQL của **nhiều managed entities đang dirty**, không chỉ entity vừa sửa.
+A flushed transaction can still roll back on a subsequent error. Moreover, `flush()` may push SQL for **multiple dirty managed entities**, not just the one just edited.
 
-### 6.2. Xóa cũng vậy
+### 6.2. Same applies to deletion
 
 ```java
 em.remove(order);
 em.flush();
 ```
 
-Có thể phát hiện stale delete sớm hơn, nhưng không có yêu cầu chung rằng business code phải gọi flush cho mọi lần xóa. Flush tự động trước commit vẫn thuộc cơ chế của JPA.
+Can detect a stale delete earlier, though there is no universal rule requiring business code to call `flush` on every delete. Automatic flush before commit remains part of JPA.
 
-### 6.3. Không dùng version mới để đoán commit thành công
+### 6.3. Do not use the new version to guess commit success
 
-Nếu `getVersion()` đã phản ánh giá trị mới sau flush, database vẫn có thể rollback toàn bộ transaction. Chỉ khi transaction hoàn tất thành công mới có thể coi thay đổi đã được commit.
+Even if `getVersion()` reflects a new value after flush, the database can still roll back the entire transaction. Only when the transaction finishes successfully are changes committed.
 
 ---
 
-## 7. OptimisticLockException và rollback
+## 7. `OptimisticLockException` and rollback
 
-JPA có exception:
+JPA defines:
 
 ```java
 jakarta.persistence.OptimisticLockException
 ```
 
-Khi phát hiện xung đột, provider có thể ném exception này và đánh dấu transaction cần rollback.
+On detecting a conflict, the provider can throw this exception and mark the transaction for rollback.
 
-Tuy nhiên lỗi từ `commit()` cũng có thể được bọc trong `RollbackException` hoặc exception thuộc framework/provider. Không nên phụ thuộc vào giả định **mọi conflict đều có cùng class exception ngoài cùng**.
+However, errors from `commit()` can also be wrapped inside `RollbackException` or framework/provider exceptions. Do not assume **every conflict has the exact same outermost exception class**.
 
-### 7.1. Mẫu resource-local an toàn
+### 7.1. Safe resource-local pattern
 
 ```java
 public void confirm(
@@ -3191,11 +3191,11 @@ public void confirm(
 }
 ```
 
-Tầng service/API có thể nhận diện exception optimistic trực tiếp hoặc từ cause chain theo runtime cụ thể, để chuyển thành lỗi concurrency có ý nghĩa.
+Service/API layers can recognize optimistic exceptions directly or via cause chains per runtime, translating them into meaningful concurrency errors.
 
-### 7.2. Không tiếp tục transaction/context cũ sau conflict
+### 7.2. Do not continue the old transaction/context after a conflict
 
-Sai:
+Incorrect:
 
 ```java
 try {
@@ -3206,20 +3206,20 @@ try {
 }
 ```
 
-Sau optimistic failure:
+After an optimistic failure:
 
-- Transaction có thể đã rollback-only.
-- Entity state có thể stale.
-- Persistence context có thể không đáng tin cậy để tiếp tục ghi.
-- Một lần flush nữa không tự giải quyết được version mismatch.
+- The transaction may be rollback-only.
+- Entity state may be stale.
+- The persistence context cannot be trusted for further writes.
+- Another `flush()` cannot resolve a version mismatch on its own.
 
-Cách đúng hướng là **rollback, bỏ unit of work cũ, tạo transaction và context mới, đọc state mới rồi quyết định lại**.
+The proper path is **roll back, discard the old unit of work, create a new transaction and context, read fresh state, and re-decide**.
 
 ---
 
-## 8. Mô phỏng xung đột bằng hai EntityManager
+## 8. Simulating a conflict with two EntityManagers
 
-Muốn tạo hai snapshots thực sự độc lập, cần hai persistence contexts.
+To create two truly independent snapshots, two persistence contexts are required.
 
 ```java
 EntityManager emA = emf.createEntityManager();
@@ -3241,7 +3241,7 @@ try {
     System.out.println(vA);
     System.out.println(vB);
 
-    // Cả hai đọc trạng thái DRAFT ban đầu.
+    // Both read the initial DRAFT state.
     a.confirm();
     b.cancelDraft();
 
@@ -3253,7 +3253,7 @@ try {
         if (emB.getTransaction().isActive()) {
             emB.getTransaction().rollback();
         }
-        // Kiểm tra nguyên nhân là optimistic conflict.
+        // Verify cause is an optimistic conflict.
     }
 
 } finally {
@@ -3268,44 +3268,44 @@ try {
 }
 ```
 
-Đây là **kịch bản minh họa**, chưa phải test hoàn chỉnh: còn cần assertion cụ thể, fixture và kiểm tra state cuối. Khi A commit thành công, B đang giữ version cũ và có thể bị optimistic conflict tại commit.
+This is an **illustrative scenario**, not a complete test yet: it still needs concrete assertions, fixtures, and final state verification. When A commits successfully, B holds the stale version and can hit an optimistic conflict at commit.
 
-### 8.1. Vì sao không dùng cùng một EntityManager?
+### 8.1. Why not use the same EntityManager?
 
 ```java
 PurchaseOrder a = em.find(PurchaseOrder.class, orderId);
 PurchaseOrder b = em.find(PurchaseOrder.class, orderId);
 ```
 
-JPA có identity semantics trong persistence context; hai lần `find` cùng entity ID thường trả **cùng managed instance**. Do đó không tạo được hai snapshots cạnh tranh.
+JPA enforces identity semantics within a persistence context; two `find` calls for the same entity ID usually return the **same managed instance**, failing to create two competing snapshots.
 
-### 8.2. Kiểm tra dữ liệu cuối bằng context mới
+### 8.2. Verify final data with a fresh context
 
-Sau khi B thất bại, cần dùng EntityManager mới xác nhận:
+After B fails, verify using a new EntityManager:
 
 ```text
 Order#101
   status = CONFIRMED
-  version = version mới sau A commit
+  version = new version after A committed
 ```
 
-Không lấy object `b` stale để làm bằng chứng dữ liệu database cuối cùng.
+Do not inspect the stale object `b` as proof of final database state.
 
-### 8.3. Isolation ảnh hưởng lịch thực thi
+### 8.3. Isolation affects execution schedules
 
-Ở những lịch concurrency khác, database có thể báo deadlock, serialization failure hoặc lock timeout. Muốn kiểm chứng đúng `@Version`, nên sắp lịch:
+Under other concurrency schedules, the database may report deadlocks, serialization failures, or lock timeouts. To test `@Version` cleanly, schedule:
 
-1. A/B đều đọc version V.
-2. A commit.
-3. B cố ghi từ V.
+1. Both A and B read version V.
+2. A commits.
+3. B attempts to write from V.
 
-Hạn chế tình huống hai transaction đang chờ khóa nhau nếu mục đích chỉ là stale version test.
+Avoid scenarios where two transactions block on each other's locks when the goal is purely a stale-version test.
 
 ---
 
-## 9. Detached entity và merge
+## 9. Detached entities and merge
 
-Entity được đọc ở request trước có thể trở thành detached. Nếu sử dụng:
+An entity read in an earlier request can become detached. If using:
 
 ```java
 PurchaseOrder detached = ...;
@@ -3315,38 +3315,38 @@ PurchaseOrder managed = em.merge(detached);
 em.getTransaction().commit();
 ```
 
-cần nhớ:
+remember:
 
-- `detached` vẫn là detached.
-- Giá trị trả về `managed` mới là managed instance.
-- JPA xử lý version consistency theo merge semantics.
-- Xung đột có thể xuất hiện tại merge, flush hoặc commit.
-- `merge` **không phải lệnh ghi đè vô điều kiện một entity mới hơn**.
+- `detached` remains detached.
+- The returned `managed` reference is the managed instance.
+- JPA handles version consistency per merge semantics.
+- Conflicts can surface at merge, flush, or commit.
+- `merge` **is not an unconditional overwrite of a newer entity**.
 
-### 9.1. Không tạo entity nửa vời từ DTO rồi merge bừa
+### 9.1. Do not construct half-baked entities from DTOs and blindly merge
 
-Nếu client chỉ gửi ID và status, việc tạo entity với nhiều field còn null rồi gọi merge có thể không phù hợp:
+If a client sends only ID and status, building an entity with many null fields and calling `merge` is unsuitable:
 
-- Thiếu dữ liệu cho domain invariants.
-- Có thể copy các field không mong muốn.
-- Version gửi từ client có thể không được quản lý đúng.
-- Cascade/association có thể bị ảnh hưởng.
-- Authorization/tenant ownership có thể bị bỏ qua.
+- Missing data for domain invariants.
+- May overwrite unintended fields.
+- Client-supplied version may be mishandled.
+- Cascades/associations may be affected.
+- Authorization/tenant ownership may be bypassed.
 
-Một command update thường rõ ràng hơn khi **tải managed entity hiện hành, so sánh expected client version, rồi gọi domain method**.
+An update command is usually clearer when **loading the current managed entity, comparing expected client version, and invoking a domain method**.
 
-## 10. Xóa detached entity
+## 10. Deleting detached entities
 
-`EntityManager.remove` được thiết kế cho managed entity. Truyền detached instance có thể gây `IllegalArgumentException`.
+`EntityManager.remove` is designed for managed entities. Passing a detached instance can throw `IllegalArgumentException`.
 
-Không làm:
+Avoid:
 
 ```java
 PurchaseOrder detached = fromPreviousRequest();
 em.remove(detached);
 ```
 
-Một cách phù hợp:
+A suitable approach:
 
 ```java
 PurchaseOrder managed =
@@ -3357,34 +3357,34 @@ if (managed != null) {
 }
 ```
 
-Tuy nhiên việc tải entity mới nhất **chưa bảo vệ quyết định của client trên dữ liệu cũ**. Nếu người dùng đã xem version V cách đây 30 phút, cần so sánh `expectedVersion` gửi từ request trước khi xóa.
+However, loading the latest entity **does not yet protect the client's decision on stale data**. If the user viewed version V 30 minutes ago, compare `expectedVersion` sent from the request before removing.
 
-### 10.1. Merge rồi remove?
+### 10.1. Merge then remove?
 
-Có thể gặp:
+You may encounter:
 
 ```java
 PurchaseOrder managed = em.merge(detached);
 em.remove(managed);
 ```
 
-Nhưng cách này có thể copy detached state không cần thiết, đi qua cascade merge và làm mờ ranh giới quyền/invariant. Với lệnh DELETE theo ID/version, thường đơn giản hơn khi tải managed entity, xác nhận các điều kiện rồi remove.
+Yet this can copy detached state unnecessarily, trigger merge cascades, and blur permission/invariant boundaries. For a DELETE command by ID/version, loading the managed entity, verifying conditions, and removing is usually simpler.
 
 ---
 
-## 11. Bảo vệ cả thời gian người dùng suy nghĩ (client think-time)
+## 11. Protecting client think-time as well
 
-JPA bảo vệ khoảng thời gian transaction đang giữ snapshot rồi thực hiện ghi. Nhưng một người dùng có thể:
+JPA guards the window while a transaction holds a snapshot and performs a write. Yet a user can:
 
 ```text
 09:00 GET /orders/101 -> version=7, status=DRAFT
-09:15 Một người khác sửa -> version=8
-09:30 Client gửi CONFIRM dựa trên màn hình version=7
+09:15 Someone else edits -> version=8
+09:30 Client sends CONFIRM based on the version=7 screen
 ```
 
-Nếu service lúc 09:30 thực hiện `find`, nó có thể đọc version 8 và tiếp tục update thành công. Optimistic locking ở transaction service **không tự biết client từng đọc version 7**.
+If the service at 09:30 runs `find`, it reads version 8 and updates successfully. Transaction-level optimistic locking **does not know the client previously read version 7**.
 
-Vì vậy API cần **expectedVersion** nếu muốn chặn stale user actions.
+Therefore the API needs **`expectedVersion`** to block stale user actions.
 
 GET response:
 
@@ -3406,7 +3406,7 @@ Command:
 }
 ```
 
-### 11.1. Command update
+### 11.1. Update command
 
 ```java
 public record ConfirmOrderCommand(
@@ -3438,15 +3438,15 @@ public void confirm(ConfirmOrderCommand cmd) {
 
     order.confirm();
 
-    // @Version còn bảo vệ race từ find tới flush/commit.
+    // @Version still guards races between find and flush/commit.
 }
 ```
 
-`StaleOrderVersionException` là **exception tự định nghĩa trong ứng dụng**, không phải class JPA chuẩn.
+`StaleOrderVersionException` is an **application-defined custom exception**, not a standard JPA class.
 
-Điểm đặc biệt: check version bằng Java **không thay thế** check version khi SQL ghi. Giữa Java check và flush, một transaction khác vẫn có thể update. `@Version` giúp chặn race đó.
+Crucially, checking version in Java **does not replace** version checking on SQL write. Between the Java check and flush, another transaction can still update. `@Version` blocks that race.
 
-### 11.2. Command xóa theo expectedVersion
+### 11.2. Delete command with `expectedVersion`
 
 ```java
 public record DeleteOrderCommand(
@@ -3486,44 +3486,44 @@ public void delete(DeleteOrderCommand cmd) {
 }
 ```
 
-Cơ chế gồm hai lớp:
+This is a two-layer mechanism:
 
-1. **Expected version từ client:** bảo vệ khoảng GET → request.
-2. **JPA optimistic version:** bảo vệ khoảng transaction read → SQL UPDATE/DELETE.
+1. **Expected version from client:** protects the GET → request gap.
+2. **JPA optimistic version:** protects the transaction read → SQL UPDATE/DELETE gap.
 
-### 11.3. HTTP ETag và If-Match
+### 11.3. HTTP ETag and `If-Match`
 
-Một API REST có thể biểu diễn version bằng ETag:
+A REST API can represent versions via ETag:
 
 ```http
 GET /orders/101
 ETag: "order-101-v7"
 ```
 
-Client gửi:
+Client sends:
 
 ```http
 DELETE /orders/101
 If-Match: "order-101-v7"
 ```
 
-Server cần xác minh precondition và thực hiện optimistic check ở DB; header không tự làm SQL thêm version.
+The server must verify the precondition and enforce optimistic checking at the DB; the header does not automatically inject versioning into SQL.
 
-Có thể dùng:
+You can use:
 
-- **409 Conflict** cho xung đột trạng thái chung.
-- **412 Precondition Failed** khi yêu cầu `If-Match` không thỏa.
-- **404 Not Found** khi entity không tồn tại, tùy chính sách bảo mật/API.
+- **409 Conflict** for general state conflicts.
+- **412 Precondition Failed** when a required `If-Match` fails.
+- **404 Not Found** when the entity does not exist, per security/API policy.
 
-Đó là hợp đồng HTTP, không phải JPA tự sinh status code.
+This is an HTTP contract; JPA does not generate status codes itself.
 
 ---
 
-## 12. Bulk JPQL UPDATE không tự dùng version như entity lifecycle
+## 12. Bulk JPQL UPDATE does not use versioning like entity lifecycle
 
-Không phải mọi SQL do JPA tạo đều có cùng optimistic semantics.
+Not all JPA-executed SQL shares identical optimistic semantics.
 
-Ví dụ:
+Example:
 
 ```java
 int changed = em.createQuery(
@@ -3538,9 +3538,9 @@ int changed = em.createQuery(
 .executeUpdate();
 ```
 
-Đây là **bulk JPQL UPDATE**. Nó thực thi DML trực tiếp ở database và không thực hiện dirty checking từng managed entity.
+This is a **bulk JPQL UPDATE**. It runs DML directly against the database without dirty-checking each managed entity.
 
-Do đó nó **không tự kiểm tra/tăng version như cập nhật managed entity**.
+Consequently, it **does not automatically check/increment versions like managed entity updates**.
 
 Bulk DELETE:
 
@@ -3555,27 +3555,27 @@ int removed = em.createQuery(
 .executeUpdate();
 ```
 
-không tương đương `em.remove` trên từng entity.
+is not equivalent to calling `em.remove` on each entity.
 
-### 12.1. Bảng so sánh đường ghi
+### 12.1. Write path comparison table
 
-| Thao tác | Version check tự động theo entity lifecycle? |
+| Operation | Automatic entity-lifecycle version check? |
 | --- | --- |
-| Sửa managed entity + flush | Có |
-| `em.remove(managed)` | Có |
-| `em.merge(detached)` | Kiểm tra theo merge semantics |
-| JPQL bulk UPDATE | Không mặc định |
-| JPQL bulk DELETE | Không mặc định |
-| CriteriaUpdate/CriteriaDelete | Không mặc định |
-| Native SQL UPDATE/DELETE | Không mặc định |
-| Stored procedure DML | Không mặc định |
-| JDBC job ngoài JPA | Không thuộc JPA |
+| Mutate managed entity + flush | Yes |
+| `em.remove(managed)` | Yes |
+| `em.merge(detached)` | Checked per merge semantics |
+| JPQL bulk UPDATE | Not by default |
+| JPQL bulk DELETE | Not by default |
+| CriteriaUpdate / CriteriaDelete | Not by default |
+| Native SQL UPDATE/DELETE | Not by default |
+| Stored procedure DML | Not by default |
+| Non-JPA JDBC job | Outside JPA |
 
-`@Version` trên class entity **không tự bảo vệ tất cả code paths đang sửa bảng**.
+`@Version` on an entity class **does not automatically guard every code path modifying its table**.
 
-## 13. Conditional bulk UPDATE có version
+## 13. Versioned conditional bulk UPDATE
 
-Nếu muốn bulk update một row theo expected version, dùng điều kiện tường minh:
+To bulk-update a row by expected version, use explicit conditions:
 
 ```java
 int affected = em.createQuery(
@@ -3595,40 +3595,40 @@ int affected = em.createQuery(
 .executeUpdate();
 ```
 
-Với **numeric version**, cần đồng thời:
+With **numeric versions**, do both simultaneously:
 
 1. **Check:** `o.version = :expectedVersion`.
-2. **Increment:** `o.version = o.version + 1` khi update thành công.
+2. **Increment:** `o.version = o.version + 1` when the update succeeds.
 
-Nếu chỉ check nhưng không increment, transaction khác giữ cùng version vẫn có thể cập nhật sau đó. Nếu chỉ increment nhưng không check, stale writer vẫn có thể ghi.
+Checking without incrementing allows another transaction holding the same version to update afterward. Incrementing without checking allows a stale writer to overwrite.
 
-### 13.1. `affected == 0` không luôn chỉ version mismatch
+### 13.1. `affected == 0` does not always mean version mismatch
 
-Query còn điều kiện ID và status. Một kết quả 0 có thể vì:
+The query also checks ID and status. A result of 0 may mean:
 
-- ID không tồn tại.
-- Version không khớp.
-- Status không còn DRAFT.
-- Predicate khác bị sai.
+- ID does not exist.
+- Version does not match.
+- Status is no longer DRAFT.
+- Another predicate failed.
 
-Tầng ứng dụng cần phân biệt khi hợp đồng API yêu cầu.
+The application layer should distinguish these when required by the API contract.
 
-### 13.2. Bulk làm persistence context stale
+### 13.2. Bulk operations leave the persistence context stale
 
-Giả sử một entity đang managed với version 7. Bulk update làm database version 8, object Java có thể vẫn giữ version 7.
+Suppose an entity is managed at version 7. A bulk update moves the database version to 8, while the Java object still holds version 7.
 
-Cần xem xét:
+Consider:
 
-- `em.flush()` trước bulk nếu có pending changes cần xử lý.
-- `em.clear()` hoặc `em.refresh(...)` sau bulk theo tình huống.
-- Không dùng managed object stale làm dữ liệu hiện hành.
-- `clear()` **không tự flush** và có thể làm mất pending changes chưa đồng bộ.
+- `em.flush()` before bulk if pending changes must be flushed.
+- `em.clear()` or `em.refresh(...)` after bulk depending on the scenario.
+- Avoid using stale managed objects as current data.
+- `clear()` **does not flush** and can discard unsynchronized pending changes.
 
-Bulk SQL có manual version check vẫn **không tự gọi JPA lifecycle callbacks/cascade như entity update**.
+Manual version-checked bulk SQL still **does not automatically invoke JPA lifecycle callbacks/cascades like entity updates**.
 
-## 14. CriteriaUpdate cũng là bulk DML
+## 14. CriteriaUpdate is also bulk DML
 
-Ví dụ dùng Criteria API:
+Example using Criteria API:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -3662,11 +3662,11 @@ update.where(
 int affected = em.createQuery(update).executeUpdate();
 ```
 
-Đây vẫn là bulk DML. Phải quản lý row count, transaction, context và domain invariants. Cách `version + 1` này minh họa cho **numeric version**, không áp dụng máy móc cho timestamp version.
+This remains bulk DML. Manage row counts, transactions, context, and domain invariants. This `version + 1` pattern illustrates **numeric versions**; do not apply it blindly to timestamp versions.
 
-## 15. Conditional bulk DELETE có version
+## 15. Versioned conditional bulk DELETE
 
-Có thể dùng:
+You can use:
 
 ```java
 int removed = em.createQuery(
@@ -3683,33 +3683,33 @@ int removed = em.createQuery(
 .executeUpdate();
 ```
 
-Nếu kết quả là 1, DB đã xóa một hàng khớp trong transaction; **chưa có nghĩa transaction đã commit**.
+If the result is 1, the DB deleted one matching row within the transaction; **it does not yet mean the transaction committed**.
 
-Nếu kết quả là 0, không được tự suy luận mọi trường hợp đều là version conflict.
+If the result is 0, do not automatically infer every case is a version conflict.
 
-### 15.1. Chọn bulk hay managed remove?
+### 15.1. Choosing bulk or managed remove?
 
-Dùng `em.remove(managed)` khi cần:
+Use `em.remove(managed)` when needing:
 
 - Domain methods/invariants.
-- Entity lifecycle, callback/cascade phù hợp.
-- Optimistic version check theo entity.
-- Xóa cụ thể một entity đang được quản lý.
+- Appropriate entity lifecycle, callbacks, and cascades.
+- Per-entity optimistic version checking.
+- Deleting a specific managed entity.
 
-Dùng bulk DELETE khi:
+Use bulk DELETE when:
 
-- Cần xóa tập lớn theo điều kiện rõ.
-- Chấp nhận việc bỏ qua entity lifecycle thông thường.
-- Có kế hoạch xử lý FK, context, concurrency và row count.
-- Query được kiểm thử trên database đích.
+- Deleting large sets by explicit predicates.
+- Accepting that normal entity lifecycle is bypassed.
+- Having a plan for FKs, context, concurrency, and row counts.
+- Testing the query on the target database.
 
-Không chọn bulk chỉ để giảm số SQL nếu điều đó phá version/invariant của nghiệp vụ.
+Do not pick bulk just to save SQL statements if doing so breaks versioning or business invariants.
 
 ---
 
-## 16. Native SQL và stored procedure phải tự tuân thủ version policy
+## 16. Native SQL and stored procedures must enforce the version policy explicitly
 
-Native UPDATE không có version:
+A native UPDATE without version:
 
 ```sql
 UPDATE purchase_orders
@@ -3717,9 +3717,9 @@ SET status = 'CONFIRMED'
 WHERE id = ?;
 ```
 
-không tự trở thành optimistic update chỉ vì entity có `@Version`.
+does not become an optimistic update merely because the entity has `@Version`.
 
-Nếu muốn kiểm soát đồng thời:
+To control concurrency:
 
 ```sql
 UPDATE purchase_orders
@@ -3737,32 +3737,32 @@ WHERE id = ?
   AND version = ?;
 ```
 
-Tương tự, stored procedure có thể nhận `p_expected_version`, thực hiện SQL có điều kiện, rồi trả affected rows/OUT status.
+Likewise, a stored procedure can accept `p_expected_version`, run conditional SQL, and return affected rows or an OUT status.
 
-### 16.1. Ngoại hệ JPA
+### 16.1. Outside JPA
 
-Nếu một job JDBC hoặc microservice khác sửa status nhưng **không tăng version**, JPA transaction đang giữ version cũ có thể không nhận biết thay đổi đó qua optimistic token.
+If a JDBC job or another microservice modifies status **without incrementing version**, a JPA transaction holding the old version may not notice the change via the optimistic token.
 
-Mọi đường ghi cùng bảng versioned cần theo **quy ước version chung**, gồm ORM, bulk queries, native SQL, procedures và công cụ batch.
+All write paths touching the same versioned table must follow a **shared version convention**, including ORM, bulk queries, native SQL, procedures, and batch tools.
 
-### 16.2. Tránh double version increment
+### 16.2. Avoid double version increments
 
-Có thể dùng database trigger để duy trì version, nhưng không bật trigger tăng version tùy ý trong khi provider JPA cũng tăng version. Nếu hai bên không phối hợp, sẽ có nguy cơ version không khớp, invalidation sai hoặc conflict giả.
+Database triggers can maintain versions, yet do not enable a trigger incrementing version arbitrarily while the JPA provider also increments it. Without coordination, you risk version mismatches, broken invalidation, or false conflicts.
 
-Phải quyết định ai sở hữu version policy và kiểm thử với DB/provider thực.
+Decide who owns the version policy and test with the real DB/provider.
 
-## 17. Soft delete cũng cần version check
+## 17. Soft deletes also need version checks
 
-Nếu entity có:
+If an entity has:
 
 ```java
 @Column(name = "deleted", nullable = false)
 private boolean deleted;
 ```
 
-và managed code đổi `deleted`, optimistic versioning áp dụng như update entity thông thường khi state dirty.
+and managed code sets `deleted`, optimistic versioning applies just like any normal dirty entity update.
 
-Nhưng native soft delete:
+However, a native soft delete:
 
 ```sql
 UPDATE purchase_orders
@@ -3770,7 +3770,7 @@ SET deleted = TRUE
 WHERE id = ?;
 ```
 
-không tự bảo vệ snapshot.
+does not protect snapshots.
 
 Conditional soft delete:
 
@@ -3783,15 +3783,15 @@ WHERE id = ?
   AND deleted = FALSE;
 ```
 
-Cần xử lý row count và transaction.
+Requires checking row counts and transactions.
 
-Nếu dùng Hibernate-specific custom delete SQL, cần xác minh câu SQL do provider dùng có version condition và báo kết quả đúng. `@Version` không tự sửa một custom SQL thiếu điều kiện.
+When using Hibernate-specific custom delete SQL, verify the provider-generated SQL includes a version condition and reports outcomes properly. `@Version` does not automatically patch custom SQL lacking the condition.
 
 ---
 
-## 18. OPTIMISTIC và OPTIMISTIC_FORCE_INCREMENT
+## 18. `OPTIMISTIC` and `OPTIMISTIC_FORCE_INCREMENT`
 
-JPA cung cấp lock modes:
+JPA provides lock modes:
 
 ```java
 em.lock(
@@ -3807,47 +3807,47 @@ em.lock(
 );
 ```
 
-### 18.1. OPTIMISTIC
+### 18.1. `OPTIMISTIC`
 
-Có thể yêu cầu optimistic version check với entity versioned ngay cả khi không có scalar update trực tiếp. Check có thể thực hiện tại thời điểm thích hợp theo semantics/provider.
+Can request an optimistic version check on a versioned entity even without a direct scalar update. Checking may occur at an appropriate point per semantics/provider.
 
-Không đồng nhất `OPTIMISTIC` với việc xin khóa DB độc quyền dài hạn.
+Do not equate `OPTIMISTIC` with acquiring a long-lived exclusive DB lock.
 
-### 18.2. OPTIMISTIC_FORCE_INCREMENT
+### 18.2. `OPTIMISTIC_FORCE_INCREMENT`
 
-Yêu cầu tăng version của versioned entity theo lock mode semantics, hữu ích khi root entity cần phản ánh một thay đổi aggregate mà không có scalar dirty trực tiếp.
+Requests incrementing a versioned entity's version per lock-mode semantics, useful when a root entity must reflect an aggregate change without direct scalar dirtiness.
 
 ```java
 PurchaseOrder parent =
     em.find(PurchaseOrder.class, orderId);
 
-// Các thay đổi liên quan tới aggregate root.
+// Changes related to the aggregate root.
 em.lock(
     parent,
     jakarta.persistence.LockModeType.OPTIMISTIC_FORCE_INCREMENT
 );
 ```
 
-Không dùng force increment cho mọi lần đọc vì nó gây thêm write traffic và làm tăng contention.
+Do not use force increment on every read, as it generates extra write traffic and increases contention.
 
-### 18.3. Child update có tự tăng parent version?
+### 18.3. Does a child update automatically increment the parent version?
 
-Không nên mặc định. Tùy mapping/provider, một thay đổi trực tiếp trên `OrderLine` có thể không tăng `PurchaseOrder.version`.
+Do not assume so. Depending on mapping/provider, modifying an `OrderLine` directly may not increment `PurchaseOrder.version`.
 
-Nếu version parent đại diện cho **toàn bộ aggregate**, cần thiết kế rõ:
+If the parent version represents **the entire aggregate**, design explicitly:
 
-- Thay đổi child qua aggregate service.
-- Force increment root khi phù hợp.
-- Hoặc concurrency contract riêng cho child/invariants.
-- Test trên mapping/provider đích.
+- Modify children through the aggregate service.
+- Force-increment the root when appropriate.
+- Or define separate concurrency contracts for children/invariants.
+- Test against your target mapping/provider.
 
-`@Version` trên parent không tự bảo vệ mọi thay đổi ở tất cả bảng con theo mọi cách truy cập.
+`@Version` on the parent does not automatically protect changes across all child tables under all access patterns.
 
 ---
 
-## 19. Spring Data JPA: save, delete và bulk operations
+## 19. Spring Data JPA: `save`, `delete`, and bulk operations
 
-Một Spring Data repository:
+A Spring Data repository:
 
 ```java
 public interface PurchaseOrderRepository
@@ -3855,7 +3855,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Service cập nhật:
+Update service:
 
 ```java
 @Transactional
@@ -3864,13 +3864,13 @@ public void confirm(Long id) {
         .orElseThrow();
 
     order.confirm();
-    // Dirty checking khi flush.
+    // Dirty checking on flush.
 }
 ```
 
-Với managed entity, không cần gọi `save(order)` chỉ để kích hoạt dirty checking.
+With managed entities, calling `save(order)` is unnecessary just to trigger dirty checking.
 
-Xóa:
+Deletion:
 
 ```java
 @Transactional
@@ -3886,9 +3886,9 @@ public void delete(Long id) {
 }
 ```
 
-Nếu implementation xóa managed entity theo JPA, nó có optimistic-check semantics tương ứng. Nhưng không nên suy luận mọi method chứa từ “delete” đều cùng một cơ chế.
+If the implementation deletes the managed entity via JPA, it carries the corresponding optimistic-check semantics. Still, do not assume every method containing “delete” uses the same mechanism.
 
-### 19.1. Spring bulk @Modifying
+### 19.1. Spring bulk `@Modifying`
 
 ```java
 @Modifying
@@ -3903,27 +3903,27 @@ int deleteByStatusBulk(
 );
 ```
 
-Đây là bulk query, không tự kiểm tra version từng entity như `remove`.
+This is a bulk query and does not check per-entity versions like `remove`.
 
-Các option `flushAutomatically` và `clearAutomatically` của `@Modifying` không tự thêm `WHERE version = ?`.
+The `flushAutomatically` and `clearAutomatically` options on `@Modifying` do not add `WHERE version = ?`.
 
 ### 19.2. Spring exception translation
 
-Trong Spring, optimistic failure có thể được dịch thành họ:
+In Spring, optimistic failures may be translated into:
 
 ```java
 org.springframework.dao.OptimisticLockingFailureException
 ```
 
-hoặc subclass tùy provider/đường gọi. JPA thuần có `OptimisticLockException`, nhưng lỗi tại commit có thể được bọc.
+or subclasses depending on provider/call path. Plain JPA uses `OptimisticLockException`, though commit-time errors may be wrapped.
 
-Tầng API nên nhận diện **loại concurrency failure** đúng theo framework và cause chain, không dựa trên giả định stack trace duy nhất.
+The API layer should identify **concurrency failure types** per framework and cause chain rather than assuming one rigid stack trace.
 
 ---
 
-## 20. Retry phải dùng transaction mới và kiểm tra nghiệp vụ lại
+## 20. Retries must use a new transaction and re-verify business rules
 
-Một retry hợp lệ về mặt kỹ thuật cần:
+A technically sound retry requires:
 
 ```text
 Attempt 1:
@@ -3941,98 +3941,98 @@ Attempt 2:
   commit
 ```
 
-Không chỉ gọi lại `flush()` trong context stale.
+Do not simply call `flush()` again inside a stale context.
 
-### 20.1. Không retry vô hạn
+### 20.1. Do not retry indefinitely
 
-Đặt giới hạn số attempts, backoff hợp lý và giám sát tỷ lệ conflict. Retry vô hạn trên một hot row có thể làm tăng áp lực lên DB.
+Set bounded attempts, reasonable backoff, and monitor conflict rates. Unbounded retries on a hot row amplify DB load.
 
-### 20.2. Side effects phải idempotent
+### 20.2. Side effects must be idempotent
 
-Ví dụ:
+Example:
 
 ```java
 order.confirm();
 paymentGateway.charge(customerId, amount);
 ```
 
-Nếu charge thành công nhưng DB commit bị version conflict, retry cả method có thể **thu tiền hai lần**.
+If the charge succeeds yet DB commit fails with a version conflict, retrying the entire method could **double-charge the customer**.
 
-Giải pháp có thể gồm idempotency key, transactional outbox, after-commit event hoặc một workflow đã định nghĩa rõ side effects.
+Solutions include idempotency keys, transactional outboxes, after-commit events, or workflows with explicitly bounded side effects.
 
-Optimistic locking chỉ bảo vệ transaction dữ liệu liên quan, không rollback HTTP request, email hoặc thanh toán bên ngoài.
+Optimistic locking only protects transactional database data; it does not roll back HTTP calls, emails, or external payments.
 
-### 20.3. Business action có thể đã lỗi thời
+### 20.3. The business action may already be obsolete
 
-A đã CONFIRM đơn DRAFT. B định CANCEL từ DRAFT và gặp conflict. Khi B đọc lại thấy CONFIRMED, nghiệp vụ có thể cấm CANCEL.
+A already CONFIRMed a DRAFT order. B tries to CANCEL from DRAFT and hits a conflict. When B reloads and sees CONFIRMED, business rules may forbid CANCEL.
 
-Không tự động retry chỉ vì kỹ thuật cho phép. Có thể cần yêu cầu người dùng xác nhận quyết định mới.
-
----
-
-## 21. Giới hạn của optimistic locking
-
-### 21.1. Không tự giải quyết invariant nhiều hàng
-
-`@Version` bảo vệ những entity versioned được kiểm tra. Hai transaction sửa **hai rows khác nhau** vẫn có thể tạo một kết quả vi phạm invariant đa hàng mà không có conflict trên cùng entity.
-
-Đây có thể là write skew; cần constraints, transaction isolation, locking một tài nguyên chung hoặc chiến lược domain phù hợp.
-
-### 21.2. Không thay foreign key và unique constraints
-
-Một entity có version đúng vẫn có thể bị DB từ chối vì FK, UNIQUE hoặc CHECK constraint.
-
-### 21.3. Không loại bỏ deadlock/timeout
-
-Lệnh UPDATE/DELETE với version condition vẫn tham gia DB locking. Tùy lịch thực thi và isolation, một transaction có thể bị timeout, deadlock hoặc serialization failure.
-
-### 21.4. Không thay authorization
-
-Client biết ID và version mới nhất của order không có nghĩa được phép sửa/xóa. Service cần kiểm tra quyền user/tenant theo security context.
-
-### 21.5. Không phải audit log
-
-Version chỉ là token kiểm soát đồng thời, không lưu ai đổi field nào vào lúc nào. Nếu cần audit lịch sử, thiết kế audit riêng.
+Do not auto-retry solely because it is technically possible. You may need the user to confirm a new decision.
 
 ---
 
-## 22. Quan sát SQL và tham số khi debug
+## 21. Limitations of optimistic locking
 
-Với Hibernate 6 ở development/test:
+### 21.1. Does not automatically solve multi-row invariants
+
+`@Version` protects checked versioned entities. Two transactions editing **two different rows** can still violate a multi-row invariant without conflicting on either entity.
+
+This can be write skew, requiring constraints, transaction isolation, locking a shared resource, or an appropriate domain strategy.
+
+### 21.2. Does not replace foreign key and unique constraints
+
+An entity with a valid version can still be rejected by the DB for FK, UNIQUE, or CHECK constraint violations.
+
+### 21.3. Does not eliminate deadlocks or timeouts
+
+Version-conditioned UPDATE/DELETE statements still participate in DB locking. Depending on schedule and isolation, a transaction may still hit timeouts, deadlocks, or serialization failures.
+
+### 21.4. Does not replace authorization
+
+A client knowing an order's ID and latest version is not automatically permitted to modify or delete it. The service must check user/tenant permissions via security context.
+
+### 21.5. Not an audit log
+
+Version is only a concurrency control token; it does not record who changed which field and when. Design auditing separately if history is needed.
+
+---
+
+## 22. Observing SQL and parameters when debugging
+
+With Hibernate 6 in development/test:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Hibernate 5 dùng namespace logger bind khác, thường là:
+Hibernate 5 uses a different bind logger namespace, typically:
 
 ```properties
 logging.level.org.hibernate.type.descriptor.sql.BasicBinder=TRACE
 ```
 
-Khi update/delete entity versioned, quan sát:
+When updating/deleting versioned entities, observe:
 
-- SQL có `WHERE id = ? AND version = ?` hoặc cơ chế tương đương?
-- Bind value của expected version là gì?
-- Provider cập nhật version mới khi update thành công?
-- Có SQL bulk/native khác không có version predicate?
-- SQL phát ở flush hay commit?
-- Có SQL cascade/other dirty entities xen vào?
-- Exception xuất hiện ở đâu?
-- Transaction rollback và state DB cuối cùng đúng không?
+- Does SQL contain `WHERE id = ? AND version = ?` or an equivalent mechanism?
+- What is the bound value of expected version?
+- Does the provider update the new version on successful update?
+- Is there any bulk/native SQL lacking a version predicate?
+- Is SQL emitted at flush or commit?
+- Do cascaded/other dirty entities intervene?
+- Where does the exception surface?
+- Do transaction rollback and final DB state behave properly?
 
-Không viết test so khớp nguyên một SQL string gồm aliases, whitespace và thứ tự parameter nội bộ; những chi tiết đó có thể đổi theo provider/dialect.
+Do not write tests asserting exact SQL strings including aliases, whitespace, and internal parameter ordering; those details vary across providers and dialects.
 
-### 22.1. Rủi ro dữ liệu nhạy cảm trong bind log
+### 22.1. Sensitive data risks in bind logs
 
-Bind logging có thể ghi ID, email, số tiền, token hoặc dữ liệu cá nhân. Chỉ bật TRACE trong môi trường kiểm soát, dùng fixture giả lập và chính sách redaction/retention phù hợp.
+Bind logging can record IDs, emails, amounts, tokens, or personal data. Enable `TRACE` only in controlled environments, using synthetic fixtures and appropriate redaction/retention policies.
 
 ---
 
-## 23. Kế hoạch integration tests
+## 23. Integration test plan
 
-Dùng database thật mà ứng dụng hỗ trợ khi cần kiểm chứng semantics của provider/driver. Fixture:
+Use a real database supported by the application when verifying provider/driver semantics. Fixture:
 
 ```text
 Order#101
@@ -4040,19 +4040,19 @@ Order#101
   version = V
 ```
 
-Bảng tình huống:
+Scenario table:
 
-| Kịch bản | Transaction A | Transaction B | Kỳ vọng |
+| Scenario | Transaction A | Transaction B | Expectation |
 | --- | --- | --- | --- |
-| UPDATE/UPDATE | Update rồi commit | Update từ version V | B conflict |
-| UPDATE/DELETE | Update rồi commit | Remove từ version V | B conflict, row vẫn còn |
-| DELETE/UPDATE | Remove rồi commit | Update từ version V | B conflict |
-| DELETE/DELETE | Remove rồi commit | Remove từ version V | B không được coi stale delete là thành công |
-| Không tranh chấp | Không ai thay đổi | Update/remove hợp lệ | Thành công nếu domain/constraints cho phép |
+| UPDATE/UPDATE | Update and commit | Update from version V | B conflicts |
+| UPDATE/DELETE | Update and commit | Remove from version V | B conflicts, row remains |
+| DELETE/UPDATE | Remove and commit | Update from version V | B conflicts |
+| DELETE/DELETE | Remove and commit | Remove from version V | B must not treat stale delete as success |
+| Uncontended | No competing change | Valid update/remove | Succeeds if domain/constraints allow |
 
-### 23.1. Test stale DELETE
+### 23.1. Stale DELETE test
 
-Một skeleton:
+Skeleton:
 
 ```java
 @Test
@@ -4100,243 +4100,243 @@ void staleDeleteDoesNotRemoveNewerOrder() {
 }
 ```
 
-Đây là **skeleton minh họa**, chưa phải test production hoàn chỉnh. `RuntimeException.class` quá rộng: test thật cần kiểm tra exception/cause là optimistic-related, chứ không phải kết nối lỗi, sai table hay FK violation. Đồng thời cần có fixture, JUnit imports, `emf`, `orderId` và assertion dữ liệu cuối cùng.
+This is an **illustrative skeleton**, not a complete production test. `RuntimeException.class` is too broad: real tests must check that the exception/cause is optimistic-related rather than a connection error, missing table, or FK violation. You also need fixtures, JUnit imports, `emf`, `orderId`, and final data assertions.
 
-### 23.2. Test dùng context sạch
+### 23.2. Test with clean contexts
 
-Nếu fixture vừa được persist trong cùng EntityManager, first-level cache có thể che giấu SQL/state thật. Nên chuẩn bị fixture trong transaction riêng và mở contexts mới cho hai actors.
+If the fixture was persisted in the same `EntityManager`, the first-level cache can mask real SQL/state. Prepare the fixture in its own transaction and open fresh contexts for both actors.
 
-Sau conflict, verify bằng **EntityManager mới**.
+After conflict, verify via a **new `EntityManager`**.
 
-### 23.3. Test client think-time
+### 23.3. Client think-time test
 
-Ngoài hai transaction race:
+Beyond two-transaction races:
 
-1. GET DTO với `version = V`.
-2. Thực hiện một update khác và commit để DB thành version mới.
-3. Gửi command `expectedVersion = V`.
-4. Service từ chối ngay trước khi áp domain change.
-5. Xác nhận không ghi đè dữ liệu mới.
+1. GET DTO with `version = V`.
+2. Perform another update and commit so the DB reaches a new version.
+3. Send command with `expectedVersion = V`.
+4. Service rejects before applying domain changes.
+5. Verify new data was not overwritten.
 
-Bài test này khác test JPA flush conflict: nó bảo vệ **giao diện người dùng đã cũ**.
+This test differs from JPA flush-conflict tests: it guards **stale user interfaces**.
 
 ---
 
-## 24. Các lỗi phổ biến
+## 24. Common mistakes
 
-| Triệu chứng / nhận định | Giải thích |
+| Symptom / claim | Explanation |
 | --- | --- |
-| “UPDATE mới cần version, DELETE không cần.” | DELETE cũng có thể làm mất cập nhật người khác |
-| “@Version giúp mọi SQL được bảo vệ.” | Bulk/native/procedure không tự có version lifecycle |
-| “Setter không lỗi nghĩa update thành công.” | SQL có thể chưa flush |
-| “remove không lỗi nghĩa delete thành công.” | DELETE có thể chưa chạy |
-| “flush thành công nghĩa commit thành công.” | Transaction vẫn có thể rollback |
-| “Cứ retry cùng EntityManager sau conflict.” | Context và transaction có thể stale/rollback-only |
-| “Retry luôn đúng nghiệp vụ.” | Domain precondition có thể thay đổi |
-| “Chỉ check expectedVersion bằng Java là đủ.” | Vẫn có race từ Java check tới flush |
-| “Chỉ có @Version là bảo vệ GET→UPDATE sau 30 phút.” | Phải nhận expectedVersion từ client nếu cần |
-| “merge luôn ghi đè entity mới.” | Merge chịu optimistic version semantics |
-| “remove(detached) portable.” | remove cần managed entity |
-| “Bulk DELETE tự kiểm tra version từng entity.” | Không theo per-entity lifecycle |
-| “Câu UPDATE có WHERE version thì khỏi tăng version.” | Snapshot cũ vẫn có thể tiếp tục ghi |
-| “Cứ tăng version là bảo vệ.” | Phải check expected version nữa |
-| “Row count 0 chắc chắn stale version.” | Có thể ID không tồn tại/status không khớp |
-| “@Version tự tăng khi bất cứ child nào đổi.” | Cần thiết kế aggregate version policy |
-| “Soft delete bằng SQL custom được @Version lo hết.” | Cần check/increment theo custom SQL |
-| “FK violation là OptimisticLockException.” | Hai loại lỗi khác |
-| “Biết version nghĩa được quyền sửa.” | Authorization độc lập |
-| “Test RuntimeException bất kỳ chứng minh conflict.” | Cần xem cause và state cuối |
+| “Only UPDATE needs version; DELETE does not.” | DELETE can also wipe out another user's updates |
+| “`@Version` protects all SQL automatically.” | Bulk/native/procedures lack automatic version lifecycles |
+| “Setter threw nothing means update succeeded.” | SQL may not have flushed yet |
+| “`remove` threw nothing means delete succeeded.” | DELETE may not have executed yet |
+| “`flush` succeeded means commit succeeded.” | Transaction can still roll back |
+| “Just retry with the same EntityManager after conflict.” | Context and transaction may be stale/rollback-only |
+| “Retries are always business-valid.” | Domain preconditions may have changed |
+| “Checking `expectedVersion` in Java alone is enough.” | A race window remains between Java check and flush |
+| “`@Version` alone guards GET→UPDATE 30 minutes later.” | Must receive `expectedVersion` from the client when needed |
+| “`merge` always overwrites newer entities.” | `merge` enforces optimistic version semantics |
+| “`remove(detached)` is portable.” | `remove` requires a managed entity |
+| “Bulk DELETE checks each entity's version automatically.” | Does not follow per-entity lifecycle |
+| “An UPDATE with `WHERE version` needs no version increment.” | Stale snapshots could keep writing |
+| “Incrementing version alone protects.” | Must check expected version as well |
+| “Row count 0 definitely means stale version.” | ID may not exist or status mismatched |
+| “`@Version` increments whenever any child changes.” | Requires explicit aggregate version policy |
+| “Custom SQL soft delete is handled completely by `@Version`.” | Custom SQL needs explicit check/increment |
+| “FK violation is an `OptimisticLockException`.” | Two distinct error categories |
+| “Knowing version grants permission to edit.” | Authorization is independent |
+| “Asserting any `RuntimeException` proves conflict.” | Check cause and final state |
 
 ---
 
-## 25. Bài tập có lời giải
+## 25. Exercises with solutions
 
-### Bài 1. Hai transaction cập nhật
+### Exercise 1. Two transactions updating
 
-A/B cùng đọc version 5. A commit update thành version mới, B cố ghi từ v5.
+A and B both read version 5. A commits an update to a new version, and B tries to write from v5.
 
-**Đáp án:** B phải bị phát hiện conflict theo optimistic semantics của entity versioned ở flush/commit; không được ghi đè kết quả của A.
+**Answer:** B must hit a conflict under versioned-entity optimistic semantics at flush/commit; it must not overwrite A's result.
 
-### Bài 2. UPDATE và DELETE
+### Exercise 2. UPDATE and DELETE
 
-A đọc v8, B cũng đọc v8. B update rồi commit thành v9. A remove entity v8.
+A reads v8, B also reads v8. B updates and commits to v9. A removes the v8 entity.
 
-**Đáp án:** A phải bị chặn stale delete. Nếu vẫn muốn xóa bản ghi v9, cần quyết định lại theo state mới.
+**Answer:** A's stale delete must be blocked. If A still intends to delete the v9 record, a fresh decision on the new state is required.
 
-### Bài 3. Chưa có exception sau setter
+### Exercise 3. No exception after setter
 
-`order.confirm()` không ném lỗi nhưng `em.flush()` ném optimistic exception.
+`order.confirm()` throws no error, yet `em.flush()` throws an optimistic exception.
 
-**Đáp án:** Provider có thể trì hoãn SQL UPDATE tới flush. Transaction cần rollback.
+**Answer:** The provider can defer SQL UPDATE until flush. The transaction must roll back.
 
-### Bài 4. Flush là commit?
+### Exercise 4. Is flush commit?
 
-**Đáp án:** Không. Flush đồng bộ SQL trong transaction; commit mới hoàn tất giao dịch. Flush xong vẫn có thể rollback.
+**Answer:** No. Flush synchronizes SQL inside the transaction; commit completes the transaction. Rollbacks can still happen after flush.
 
-### Bài 5. Tự tăng version
+### Exercise 5. Manually incrementing version
 
-Developer tăng `order.version++` trong domain method.
+A developer increments `order.version++` in a domain method.
 
-**Đáp án:** Không nên sửa field `@Version` của managed entity; provider sở hữu version semantics.
+**Answer:** Do not modify a managed entity's `@Version` field; the provider owns version semantics.
 
-### Bài 6. Native UPDATE bỏ qua version
+### Exercise 6. Native UPDATE skipping version
 
-Batch job chạy `UPDATE purchase_orders SET status='CANCELLED' WHERE id=101`.
+A batch job runs `UPDATE purchase_orders SET status='CANCELLED' WHERE id=101`.
 
-**Đáp án:** SQL này không check/increment JPA version, có thể khiến transaction JPA khác không phát hiện thay đổi. Cần version policy chung.
+**Answer:** This SQL neither checks nor increments JPA version, potentially causing another JPA transaction to miss the change. A shared version policy is required.
 
-### Bài 7. Check nhưng không increment
+### Exercise 7. Check without increment
 
-`UPDATE ... WHERE id=? AND version=?` không tăng version sau thành công.
+`UPDATE ... WHERE id=? AND version=?` does not increment version after success.
 
-**Đáp án:** Một writer khác có cùng expected version vẫn có thể ghi tiếp. Cần tăng version atomic khi update.
+**Answer:** Another writer with the same expected version could still overwrite. Atomically increment version on update.
 
-### Bài 8. Increment nhưng không check
+### Exercise 8. Increment without check
 
 `UPDATE ... SET version=version+1 WHERE id=?`.
 
-**Đáp án:** Không ngăn caller stale ghi đè; phải thêm expected version predicate.
+**Answer:** Fails to stop stale callers from overwriting; add the expected-version predicate.
 
-### Bài 9. Bulk DELETE
+### Exercise 9. Bulk DELETE
 
 `DELETE FROM PurchaseOrder o WHERE o.id=:id`.
 
-**Đáp án:** Bulk DML không tự kiểm tra per-entity version như `em.remove`. Nếu cần, dùng `o.version=:expectedVersion` hoặc managed removal.
+**Answer:** Bulk DML does not check per-entity versions like `em.remove`. Use `o.version=:expectedVersion` or managed removal when needed.
 
-### Bài 10. Client GET lâu trước đó
+### Exercise 10. Client GET from long ago
 
-Client đọc v3; DB đã lên v4; service `find` mới v4 rồi update.
+Client read v3; DB moved to v4; service `find` loads v4 fresh and updates.
 
-**Đáp án:** JPA có thể cho update vì transaction này dùng v4. Muốn chặn decision trên UI v3, API nhận và so expectedVersion v3.
+**Answer:** JPA may allow the update because this transaction uses v4. To reject decisions made on the v3 UI, the API must accept and compare `expectedVersion` v3.
 
-### Bài 11. Detached remove
+### Exercise 11. Detached remove
 
-**Đáp án:** Load managed entity, check quyền/version/invariant rồi remove; đừng truyền detached instance cho `em.remove` một cách portable.
+**Answer:** Load the managed entity, check permissions/version/invariants, then remove; do not pass detached instances to `em.remove` expecting portable behavior.
 
-### Bài 12. Retry trong cùng transaction
+### Exercise 12. Retrying inside the same transaction
 
-**Đáp án:** Không. Rollback, tạo transaction/context mới, đọc version hiện hành rồi đánh giá nghiệp vụ lại.
+**Answer:** No. Roll back, create a new transaction/context, read the current version, and re-evaluate business rules.
 
-### Bài 13. Soft delete
+### Exercise 13. Soft delete
 
-Native SQL chỉ đặt `deleted=TRUE`.
+Native SQL only sets `deleted=TRUE`.
 
-**Đáp án:** Để optimistic-safe, cần WHERE expected version, tăng version và kiểm tra row count.
+**Answer:** To be optimistic-safe, include `WHERE` expected version, increment version, and verify row count.
 
-### Bài 14. Parent có version, child đổi
+### Exercise 14. Parent has version, child changes
 
-**Đáp án:** Không mặc định parent version tăng do mọi child changes. Nếu cần version root đại diện aggregate, thiết kế force-increment/concurrency contract phù hợp.
+**Answer:** Do not assume parent version increments on every child change. If the root version must represent the aggregate, design force-increment or an appropriate concurrency contract.
 
-### Bài 15. Row count 0
+### Exercise 15. Row count 0
 
-Manual DELETE có `WHERE id, version, status` và xóa 0 hàng.
+A manual DELETE with `WHERE id, version, status` deletes 0 rows.
 
-**Đáp án:** Có thể do bất kỳ điều kiện nào không khớp. Không tự gọi luôn là stale version nếu chưa phân biệt.
+**Answer:** Any unmatched predicate can cause 0. Do not label it stale version without distinguishing causes.
 
-### Bài 16. FK constraint
+### Exercise 16. FK constraint
 
-Remove entity bị từ chối do vẫn có child records.
+Removing an entity fails because child records still exist.
 
-**Đáp án:** Đây là vấn đề toàn vẹn tham chiếu, không mặc nhiên optimistic version conflict.
+**Answer:** This is referential integrity, not automatically an optimistic version conflict.
 
-### Bài 17. Hai lần find cùng EntityManager
+### Exercise 17. Two `find` calls in the same EntityManager
 
-**Đáp án:** Có thể trả cùng managed instance. Cần hai EntityManagers/transactions độc lập để test conflict.
+**Answer:** Can return the same managed instance. Use two independent EntityManagers/transactions to test conflicts.
 
-### Bài 18. Tự động retry thanh toán
+### Exercise 18. Auto-retrying payments
 
-DB commit conflict sau khi gateway đã charge.
+DB commit conflicts after the payment gateway already charged.
 
-**Đáp án:** Retry không kiểm soát có thể thu tiền hai lần. Cần idempotency và thiết kế side effects theo transaction outcome.
+**Answer:** Uncontrolled retries can double-charge. Use idempotency and design side effects around transaction outcomes.
 
-### Bài 19. 409 vs 412
+### Exercise 19. 409 vs 412
 
-**Đáp án:** 409 dành cho conflict chung, 412 cho HTTP precondition như `If-Match` không thỏa. Đó là API contract.
+**Answer:** 409 for general conflicts, 412 for failed HTTP preconditions such as `If-Match`. That is an API contract choice.
 
-### Bài 20. Test chỉ assert RuntimeException
+### Exercise 20. Test asserting only `RuntimeException`
 
-**Đáp án:** Không đủ. Cần xác nhận nguyên nhân optimistic locking và final DB state đúng.
+**Answer:** Insufficient. Verify the optimistic locking cause and that final DB state is intact.
 
 ---
 
-## 26. Checklist vận hành
+## 26. Operational checklist
 
-Trước khi coi optimistic locking đã được áp dụng đúng, hãy hỏi:
+Before considering optimistic locking properly applied, ask:
 
-1. Entity có duy nhất một `@Version` và cột tương ứng không?
-2. Version là kiểu phù hợp và được provider quản lý không?
-3. Managed UPDATE có check expected version không?
-4. Managed DELETE có check expected version không?
-5. Có hiểu lỗi có thể xuất hiện tại flush/commit không?
-6. Service có rollback và bỏ stale context sau conflict không?
-7. API có cần expectedVersion/ETag cho client think-time không?
-8. Có vừa check client expectedVersion vừa giữ SQL optimistic guard không?
-9. Có merge detached entity không? Có kiểm tra contract không?
-10. Có remove detached trực tiếp không?
-11. Có JPQL/Criteria bulk DML không?
-12. Có native SQL/procedure/external job sửa bảng không?
-13. Manual UPDATE có check và increment version không?
-14. Manual DELETE có check expected version không?
-15. Có kiểm tra affected rows và phân biệt nguyên nhân 0 không?
-16. Có soft delete/custom SQL không?
-17. Các thay đổi child có cần làm parent version tăng không?
-18. Retry có giới hạn và được thực hiện ở transaction mới không?
-19. Side effects có idempotency/after-commit strategy không?
-20. Có integration test hai contexts với UPDATE/UPDATE, UPDATE/DELETE, DELETE/UPDATE không?
-21. Có verify state cuối qua EntityManager mới không?
-22. Có phân biệt optimistic conflict, FK, validation, authorization không?
-23. HTTP error contract đã rõ chưa?
-24. Logging SQL/binds có tránh lộ dữ liệu nhạy cảm không?
+1. Does the entity have exactly one `@Version` and matching column?
+2. Is version an appropriate type and managed by the provider?
+3. Do managed UPDATEs verify expected version?
+4. Do managed DELETEs verify expected version?
+5. Is it clear that errors can surface at flush or commit?
+6. Does the service roll back and discard stale contexts after conflicts?
+7. Does the API need `expectedVersion`/ETag for client think-time?
+8. Are both client `expectedVersion` checks and SQL optimistic guards enforced?
+9. Are detached entities merged? Is the contract verified?
+10. Are detached entities ever passed directly to `remove`?
+11. Are there JPQL/Criteria bulk DML statements?
+12. Do native SQL/procedures/external jobs modify the table?
+13. Do manual UPDATEs check and increment version?
+14. Do manual DELETEs check expected version?
+15. Are affected rows verified and causes of 0 distinguished?
+16. Are there soft deletes or custom SQL?
+17. Must child changes advance the parent's version?
+18. Are retries bounded and executed in new transactions?
+19. Do side effects have idempotency/after-commit strategies?
+20. Are there two-context integration tests for UPDATE/UPDATE, UPDATE/DELETE, and DELETE/UPDATE?
+21. Is final state verified via a fresh `EntityManager`?
+22. Are optimistic conflicts, FKs, validation, and authorization distinguished?
+23. Is the HTTP error contract clear?
+24. Do SQL/bind logs avoid leaking sensitive data?
 
-## 27. Tổng kết
+## 27. Summary
 
-Khóa lạc quan trong JPA bảo vệ cả hai thao tác cơ bản:
+Optimistic locking in JPA protects both fundamental operations:
 
 ```sql
--- Ý tưởng UPDATE managed entity:
+-- Conceptual managed entity UPDATE:
 UPDATE purchase_orders
 SET status = ?, version = ?
 WHERE id = ? AND version = ?;
 
--- Ý tưởng DELETE managed entity:
+-- Conceptual managed entity DELETE:
 DELETE FROM purchase_orders
 WHERE id = ? AND version = ?;
 ```
 
-Luồng:
+Flow:
 
 ```text
-Đọc entity + version V
+Read entity + version V
           |
           v
-Thực hiện domain UPDATE hoặc remove
+Execute domain UPDATE or remove
           |
           v
-Flush SQL có điều kiện expected version V
+Flush SQL conditioned on expected version V
           |
      +----+--------------------------+
      |                               |
      v                               v
-DB vẫn có version V          Version khác / row đã mất
+DB still has version V        Version changed / row gone
      |                               |
      v                               v
-Ghi / xóa phù hợp            Optimistic conflict
+Write / delete properly       Optimistic conflict
      |                               |
      v                               v
-Commit                        Rollback
+Commit                         Rollback
                                      |
                                      v
-                             Đọc lại / quyết định mới
+                            Reload / new decision
 ```
 
-Những nguyên tắc cần nhớ:
+Principles to remember:
 
-- `@Version` giúp ngăn **lost update** và **stale delete** khi dùng các thao tác managed entity theo JPA.
-- Xung đột có thể phát hiện muộn ở **flush hoặc commit**.
-- Sau conflict, **rollback và dùng transaction mới**, không cố ghi tiếp với context stale.
-- Nếu client có thể để màn hình mở lâu, sử dụng **expectedVersion hoặc HTTP ETag/If-Match** để bảo vệ quyết định dựa trên dữ liệu cũ.
-- **Bulk JPQL/Criteria, native SQL và stored procedures không tự có per-entity version check như JPA lifecycle**; cần cơ chế check/increment thích hợp nếu muốn optimistic-safe.
-- Version không thay thế domain invariants, quyền truy cập, DB constraints, transaction isolation hoặc idempotency.
-- Cần integration tests với **hai persistence contexts độc lập** và kiểm tra state cuối cùng.
+- `@Version` helps prevent **lost updates** and **stale deletes** when using JPA managed entity operations.
+- Conflicts may be detected late at **flush or commit**.
+- After a conflict, **roll back and use a new transaction**, never continuing writes in a stale context.
+- When clients can leave screens open, use **`expectedVersion` or HTTP `ETag`/`If-Match`** to guard decisions made on stale data.
+- **Bulk JPQL/Criteria, native SQL, and stored procedures do not automatically provide per-entity version checks like the JPA lifecycle**; add appropriate check/increment mechanics to keep them optimistic-safe.
+- Version does not replace domain invariants, access permissions, DB constraints, transaction isolation, or idempotency.
+- Integration tests require **two independent persistence contexts** and verification of final state.
 
-**Một lần cập nhật hoặc xóa chỉ nên được chấp nhận khi phiên bản mà quyết định dựa trên đó vẫn hợp lệ tại thời điểm database ghi.** Đó là ý nghĩa thực tế của kiểm tra phiên bản khi cập nhật và xóa entity trong JPA.
+**An update or delete should only be accepted when the version on which the decision rested remains valid at the moment the database writes.** That is the practical meaning of version checking when updating and deleting entities in JPA.

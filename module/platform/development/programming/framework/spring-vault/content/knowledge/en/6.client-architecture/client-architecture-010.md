@@ -1,33 +1,33 @@
-# PropertySource và repository xây trên các API cốt lõi
+# PropertySource and Repositories Built on Core APIs
 
-Trong **Spring Vault**, cùng một secret lưu tại **HashiCorp Vault** có thể được sử dụng theo hai hướng rất khác nhau. Thứ nhất, ứng dụng có thể đưa các giá trị cấu hình vào Spring `Environment` để đọc bằng `@Value`, `Environment.getProperty(...)` hoặc cơ chế binding. Thứ hai, ứng dụng có thể truy cập Vault như một kho key/value thông qua repository có hợp đồng đọc, ghi, xóa rõ ràng. Hai hướng tương ứng với **`VaultPropertySource`** và **repository xây trên `VaultOperations`/Spring Data Vault**.
+In **Spring Vault**, the same secret stored in **HashiCorp Vault** can be consumed in two very different ways. First, an application can load configuration values into Spring's `Environment` to read via `@Value`, `Environment.getProperty(...)`, or property binding. Second, it can access Vault as a key/value store through a repository with explicit read, write, and delete contracts. These two directions correspond to **`VaultPropertySource`** and **repositories built on `VaultOperations`/Spring Data Vault**.
 
-Bài này thuộc chương **Kiến trúc client** của module **SPRING_VAULT**: ứng dụng Java truy cập Vault thông qua `VaultTemplate`, xác thực theo workload, giới hạn quyền bằng policy và vận hành KV secrets, token/lease, Transit, PKI cùng giám sát và kiểm thử. Nội dung tập trung vào cách **lắp ghép các API cốt lõi thành tầng cấu hình hoặc tầng dữ liệu**, tránh nhầm lẫn giữa đọc secret tại thời điểm startup với đọc dữ liệu trong thời gian chạy.
+This lesson belongs to the **Client Architecture** chapter of the **SPRING_VAULT** module: Java applications accessing Vault via `VaultTemplate`, authenticating by workload, scoping access with policies, and operating KV secrets, tokens/leases, Transit, PKI, monitoring, and testing. The focus is on **composing core APIs into a configuration layer or data access layer**, avoiding confusion between startup secret loading and runtime data reads.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt `PropertySource`, adapter repository tự viết và **Spring Data Vault Repository**.
-- Dùng `@VaultPropertySource` hoặc đăng ký `VaultPropertySource` trực tiếp vào `Environment`.
-- Hiểu thứ tự ưu tiên property, thời điểm khởi tạo, flatten JSON và đường dẫn KV v2.
-- Nhận diện `LeaseAwareVaultPropertySource`, `SecretLeaseContainer`, các chế độ renew/rotate và giới hạn của việc cập nhật property động.
-- Xây repository có kiểu dữ liệu rõ ràng trên `VaultKeyValueOperations` và xử lý lỗi thiếu secret, quyền hoặc mạng.
-- Dùng `@Secret`, `@Id`, `@Version`, `CrudRepository` và `@EnableVaultRepositories` khi cần repository theo Spring Data.
-- Chọn chính sách quyền, giám sát, kiểm thử tích hợp và chiến lược lifecycle cho từng cách tiếp cận.
+- Distinguish `PropertySource`, custom repository adapters, and **Spring Data Vault Repositories**.
+- Use `@VaultPropertySource` or register `VaultPropertySource` directly in `Environment`.
+- Understand property precedence, initialization timing, JSON flattening, and KV v2 paths.
+- Recognize `LeaseAwareVaultPropertySource`, `SecretLeaseContainer`, renew/rotate modes, and the limits of dynamic property updates.
+- Build a strongly typed repository on `VaultKeyValueOperations` and handle missing-secret, authorization, and network errors.
+- Use `@Secret`, `@Id`, `@Version`, `CrudRepository`, and `@EnableVaultRepositories` when a Spring Data repository fits.
+- Choose policies, observability, integration tests, and lifecycle strategies for each approach.
 
-> Các ví dụ sử dụng API Spring Vault **4.1.x** và Spring Data tương thích. Một số kiểu/hợp đồng có mặt từ các phiên bản trước nhưng cấu hình auto-configuration thay đổi theo Spring Boot/Spring Cloud. Hãy đối chiếu dependency/BOM của dự án trước khi sao chép mã.
+> Examples target **Spring Vault 4.1.x** and compatible Spring Data versions. Many types and contracts existed in earlier versions, yet auto-configuration changes across Spring Boot/Spring Cloud releases. Verify your project's dependencies/BOM before copying code.
 
-## 1. Một lõi Vault, ba cách tổ chức truy cập
+## 1. One Vault core, three access patterns
 
-`VaultOperations` là hợp đồng thao tác Vault đồng bộ; `VaultTemplate` là hiện thực phổ biến. Tầng phía trên có thể chọn nhiều cách tiêu thụ dữ liệu tùy mục đích:
+`VaultOperations` is the synchronous Vault operations contract; `VaultTemplate` is the standard implementation. Layers above can consume data differently depending on purpose:
 
 ```mermaid
 flowchart TB
-    APP["Ứng dụng Java / Spring"]
-    APP --> CONFIG["Cấu hình ứng dụng"]
-    APP --> BIZ["Service nghiệp vụ"]
+    APP["Java / Spring application"]
+    APP --> CONFIG["Application configuration"]
+    APP --> BIZ["Business services"]
     CONFIG --> PROPS["VaultPropertySource / @VaultPropertySource"]
     CONFIG --> LEASE["LeaseAwareVaultPropertySource"]
-    BIZ --> CUSTOM["Repository adapter tự viết"]
+    BIZ --> CUSTOM["Custom repository adapter"]
     BIZ --> DATA["Spring Data Vault Repository"]
     PROPS --> CORE["VaultOperations / VaultTemplate"]
     LEASE --> SLC["SecretLeaseContainer"]
@@ -41,20 +41,20 @@ flowchart TB
     HTTP --> VAULT["HashiCorp Vault"]
 ```
 
-| Lựa chọn | Đối tượng nhận kết quả | Khi nào thích hợp | Điểm phải kiểm soát |
+| Option | Target consumer | Best suited for | What must be controlled |
 |---|---|---|---|
-| `VaultPropertySource` | Spring `Environment` | Cấu hình cần có lúc khởi động | Bootstrap, thứ tự ưu tiên, thiếu secret |
-| `LeaseAwareVaultPropertySource` | `Environment` với map có thể thay đổi | Properties lấy từ secret có vòng đời/lease | Renew/rotate, cập nhật consumer, sự kiện hết hạn |
-| Repository adapter tự viết | DTO/`Optional`/kiểu miền nghiệp vụ | Secret có hợp đồng và xử lý lỗi riêng | KV v1/v2, quyền, TTL/cache, schema |
-| Spring Data Vault Repository | Entity và API `CrudRepository` | CRUD đối tượng KV theo ID, mapping tự động | Giới hạn query, list/performance, version/CAS |
+| `VaultPropertySource` | Spring `Environment` | Configuration needed at startup | Bootstrap order, precedence, missing secrets |
+| `LeaseAwareVaultPropertySource` | `Environment` with mutable map | Properties backed by leased secrets | Renew/rotate, consumer updates, expiration events |
+| Custom repository adapter | DTO/`Optional`/domain types | Secrets with custom contracts and error handling | KV v1/v2, permissions, TTL/caching, schema |
+| Spring Data Vault Repository | Entities and `CrudRepository` API | CRUD on KV objects by ID with automatic mapping | Query limits, list performance, version/CAS |
 
-Một đối tượng `VaultTemplate` có thể dùng chung cho các adapter thuộc **cùng danh tính workload và ranh giới quyền truy cập**. Nhưng khả năng gọi nhiều nhóm API từ Java không có nghĩa token được quyền làm tất cả: Vault kiểm tra **policy trên path thật** của từng request.
+One `VaultTemplate` instance can be shared across adapters within **the same workload identity and access boundary**. However, being able to invoke multiple API groups in Java does not mean the token is authorized for all of them: Vault evaluates **policies on the actual path** of every request.
 
-## 2. VaultPropertySource đưa secret vào Spring Environment
+## 2. VaultPropertySource brings secrets into Spring Environment
 
-Spring Framework phân giải cấu hình qua các đối tượng `PropertySource` được lưu trong `MutablePropertySources` của `ConfigurableEnvironment`. `org.springframework.vault.core.env.VaultPropertySource` là một `EnumerablePropertySource<VaultOperations>`: nó **đọc map properties từ Vault khi được khởi tạo** và cung cấp các key cho `Environment`.
+Spring Framework resolves configuration from `PropertySource` objects stored in `ConfigurableEnvironment`'s `MutablePropertySources`. `org.springframework.vault.core.env.VaultPropertySource` is an `EnumerablePropertySource<VaultOperations>`: it **reads a property map from Vault upon initialization** and exposes keys to `Environment`.
 
-Giả sử KV v2 mount tại `secret`, secret logic tại `payments/application` có nội dung:
+Suppose KV v2 is mounted at `secret`, and the logical secret at `payments/application` contains:
 
 ```json
 {
@@ -69,11 +69,11 @@ Giả sử KV v2 mount tại `secret`, secret logic tại `payments/application`
 }
 ```
 
-Khi được expose thành property, map lồng nhau có thể được **flatten** thành các key như `jdbc.url`, `jdbc.username`, `jdbc.password` và `feature.reconciliation`. Đây là giá trị logic của secret, không phải nguyên JSON envelope chứa `data.data` và metadata phiên bản của KV v2.
+When exposed as properties, nested maps can be **flattened** into keys like `jdbc.url`, `jdbc.username`, `jdbc.password`, and `feature.reconciliation`. These are the logical secret values, not the raw KV v2 JSON envelope containing `data.data` and version metadata.
 
-### 2.1. Đăng ký trực tiếp bằng Java
+### 2.1. Registering directly in Java
 
-Với một `VaultOperations` đã được cấu hình, có thể đăng ký nguồn cấu hình vào `Environment`:
+With a configured `VaultOperations`, you can register the property source into `Environment`:
 
 ```java
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -92,15 +92,15 @@ public final class PaymentVaultEnvironment {
             "secret/payments/application"
         );
 
-        // Đặt trước các nguồn khác nếu chủ đích ưu tiên Vault.
+        // Place ahead of other sources when Vault should take precedence.
         environment.getPropertySources().addFirst(source);
     }
 }
 ```
 
-Đoạn mã trên là **hàm đăng ký**; phải gọi vào giai đoạn bootstrap **trước khi tạo các bean cần property**. Constructor `VaultPropertySource` đã thực hiện nạp properties, nên `vaultOperations` và cơ chế lấy token/TLS phải hoạt động được tại thời điểm này. Không nên chạy hàm sau khi các singleton đã được bind rồi kỳ vọng `@Value` hoặc `@ConfigurationProperties` trên chúng lập tức đổi theo.
+This is a **registration helper**; call it during bootstrap **before beans depending on those properties are created**. The `VaultPropertySource` constructor loads properties immediately, so `vaultOperations`, token acquisition, and TLS must already work at that point. Do not run it after singletons are bound and expect `@Value` or `@ConfigurationProperties` on them to update automatically.
 
-Lúc đọc:
+Reading values:
 
 ```java
 String jdbcUrl =
@@ -110,28 +110,28 @@ Boolean enabled =
     environment.getProperty("feature.reconciliation", Boolean.class);
 ```
 
-Hai biến `environment` và các bean dùng nó là thành phần được Spring cung cấp; ví dụ không đưa password vào stdout, log hoặc HTTP response.
+`environment` and beans reading it are Spring-managed components; examples never print passwords to stdout, logs, or HTTP responses.
 
-### 2.2. Thứ tự ưu tiên nguồn cấu hình
+### 2.2. Property source precedence
 
-Với `MutablePropertySources`, `addFirst(...)` làm `VaultPropertySource` được tìm **trước** các nguồn có độ ưu tiên thấp hơn; `addLast(...)` đưa nó xuống sau. Nếu key `jdbc.url` đồng thời tồn tại trong Vault và một nguồn khác, **thứ tự này quyết định giá trị được trả về**.
+With `MutablePropertySources`, `addFirst(...)` places `VaultPropertySource` **ahead** of lower-priority sources; `addLast(...)` places it after them. If `jdbc.url` exists in both Vault and another source, **this ordering determines which value wins**.
 
 ```text
 Spring Environment
-  1. payments-vault           (được addFirst)
-  2. nguồn cấu hình khác
-  3. cấu hình mặc định
+  1. payments-vault           (added via addFirst)
+  2. other configuration source
+  3. default configuration
        |
        +-- getProperty("jdbc.url")
                 |
-             giá trị đầu tiên tìm thấy
+             first matching value
 ```
 
-Thay đổi precedence cần có chủ đích. Đẩy Vault lên cao nhất có thể ghi đè giá trị local cần cho bài test; đặt thấp nhất có thể khiến cấu hình không an toàn từ nguồn khác thắng secret được quản trị trong Vault. Nếu quy trình deploy phụ thuộc chặt vào precedence, nên chọn cơ chế cấu hình tập trung và kiểm thử thứ tự thực tế, không dựa vào thứ tự quét `@Configuration` vốn khó đoán.
+Change precedence deliberately. Putting Vault at the top can override local values needed in tests; putting it at the bottom can let an insecure setting from another source beat a Vault-managed secret. When deployment relies strictly on precedence, choose centralized configuration and test actual ordering rather than depending on unpredictable `@Configuration` scanning order.
 
-## 3. @VaultPropertySource: đăng ký khai báo
+## 3. @VaultPropertySource: declarative registration
 
-Annotation `org.springframework.vault.annotation.VaultPropertySource` kết nối Vault với `Environment` trên một lớp `@Configuration`. Đây là **annotation khác** với class `org.springframework.vault.core.env.VaultPropertySource` ở phần trước, dù chúng cùng tên đơn giản.
+The `org.springframework.vault.annotation.VaultPropertySource` annotation connects Vault to `Environment` on a `@Configuration` class. It is a **different annotation** from the `org.springframework.vault.core.env.VaultPropertySource` class above, despite sharing the same simple name.
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -147,7 +147,7 @@ public class PaymentVaultPropertyConfiguration {
 }
 ```
 
-Với prefix này, các key được expose thành:
+With this prefix, keys are exposed as:
 
 ```text
 payments.jdbc.url
@@ -156,7 +156,7 @@ payments.jdbc.password
 payments.feature.reconciliation
 ```
 
-Bean có thể dùng `Environment` để truy xuất:
+Beans can query `Environment`:
 
 ```java
 import org.springframework.core.env.Environment;
@@ -176,21 +176,21 @@ public final class PaymentConnectionSettings {
 }
 ```
 
-Ở đây `getRequiredProperty(...)` gây lỗi rõ khi thiếu key bắt buộc; không cần đọc/công bố `payments.jdbc.password` chỉ để kiểm tra kết nối. Trong ứng dụng production, nên kiểm tra schema và hạn chế nơi được phép lấy password. Nếu dữ liệu có vòng đời động, thiết kế consumer cập nhật trực tiếp thay vì dựa vào một singleton chỉ bind một lần.
+Here `getRequiredProperty(...)` fails explicitly if a required key is absent; never read or expose `payments.jdbc.password` just to verify connectivity. In production, validate schemas and restrict which components may access passwords. For dynamically changing data, design direct consumer updates rather than relying on a singleton bound once.
 
-### 3.1. Các thuộc tính quan trọng của annotation
+### 3.1. Important annotation attributes
 
-| Thuộc tính | Ý nghĩa | Mặc định |
+| Attribute | Meaning | Default |
 |---|---|---|
-| `value` | Một hoặc nhiều Vault path để nạp | Bắt buộc |
-| `propertyNamePrefix` | Tiền tố thêm trước mọi property key | Chuỗi rỗng |
-| `ignoreSecretNotFound` | Bỏ qua lỗi thiếu secret nếu nguồn thực sự tùy chọn | `true` |
-| `vaultTemplateRef` | Tên bean `VaultTemplate` dùng để truy cập Vault | `"vaultTemplate"` |
-| `renewal` | Chính sách gia hạn/rotation cho secret có lease | `Renewal.OFF` |
+| `value` | One or more Vault paths to load | Required |
+| `propertyNamePrefix` | Prefix prepended to every property key | Empty string |
+| `ignoreSecretNotFound` | Ignore missing-secret errors when the source is truly optional | `true` |
+| `vaultTemplateRef` | Bean name of `VaultTemplate` used to access Vault | `"vaultTemplate"` |
+| `renewal` | Renewal/rotation policy for leased secrets | `Renewal.OFF` |
 
-**Cảnh báo mặc định:** `ignoreSecretNotFound = true` phù hợp với nguồn tùy chọn, nhưng secret cấu hình database bắt buộc thường nên đặt `false` hoặc kiểm tra fail-fast. Đừng biến lỗi TLS, `403` hoặc path sai thành “giá trị mặc định” không an toàn.
+**Default warning:** `ignoreSecretNotFound = true` fits optional sources, whereas mandatory database credentials should usually set `false` or enforce fail-fast validation. Never turn TLS errors, `403`, or wrong paths into unsafe “default values”.
 
-Annotation nhận nhiều path, tạo nguồn tương ứng theo thứ tự đã khai báo. Có thể dùng placeholder trong path được phân giải từ **những property source đã có sẵn**:
+The annotation accepts multiple paths, creating sources in declaration order. Placeholders in paths are resolved from **already-registered property sources**:
 
 ```java
 @VaultPropertySource(
@@ -201,35 +201,35 @@ class ProfileVaultConfiguration {
 }
 ```
 
-Giá trị `spring.profiles.active` trong ví dụ phải có sẵn khi annotation được xử lý; vòng phụ thuộc “phải đọc Vault mới biết endpoint/token để đọc Vault” sẽ không tự giải quyết.
+`spring.profiles.active` in this example must already be resolved when the annotation is processed; circular dependencies like “must read Vault to discover the endpoint/token needed to read Vault” will not resolve themselves.
 
-### 3.2. KV v2: không tự thêm data/
+### 3.2. KV v2: do not add data/ manually
 
-Khi KV v2 được mount tại `secret`, annotation thường nhận:
+When KV v2 is mounted at `secret`, the annotation normally receives:
 
 ```text
 @VaultPropertySource("secret/payments/application")
                               ↑
-               mount + đường dẫn logic
+               mount + logical path
 ```
 
-**Không dùng `secret/data/payments/application` trong annotation chỉ vì HTTP API KV v2 có đoạn `data/`.** Spring Vault xác định phiên bản KV mount và áp quy tắc endpoint tương ứng cho abstraction này. Ngược lại, nếu dùng `VaultOperations.read(...)` mức thấp, path `secret/data/payments/application` mới là API path KV v2 cần ghi rõ.
+**Do not put `secret/data/payments/application` in the annotation simply because the KV v2 HTTP API uses `data/`.** Spring Vault detects the KV mount version and applies the corresponding endpoint rules for this abstraction. Conversely, when using low-level `VaultOperations.read(...)`, `secret/data/payments/application` is the exact KV v2 API path you must write.
 
-Điểm liên quan đến **quyền**: Spring Vault có thể cần truy cập `sys/internal/ui/mounts/...` để xác định mount và KV version; policy phải cho phép cơ chế khám phá mount này trong cấu hình thực tế, bên cạnh capability `read` ở `secret/data/...`. Không mặc định chỉ có `read` trên data path là đủ để mọi abstraction hoạt động.
+**Authorization note:** Spring Vault may query `sys/internal/ui/mounts/...` to detect mounts and KV versions; policies must permit mount discovery in real deployments alongside `read` capability on `secret/data/...`. Do not assume `read` on the data path alone suffices for every abstraction.
 
-## 4. PropertySource có tự cập nhật khi secret đổi không?
+## 4. Does PropertySource auto-update when secrets change?
 
-`VaultPropertySource` thông thường **nạp dữ liệu khi khởi tạo**, không phải một kết nối streaming tới Vault. Sau khi quản trị viên ghi phiên bản KV v2 mới, không thể mặc định các object `VaultPropertySource` và bean đã tạo sẽ thấy giá trị mới ngay tức khắc.
+A standard `VaultPropertySource` **loads data at initialization**, not over a live streaming connection to Vault. Once an administrator writes a new KV v2 version, existing `VaultPropertySource` instances and already-initialized beans will not see the new value immediately.
 
-Ba khái niệm cần tách:
+Separate three concepts:
 
-1. **Đọc/refresh giá trị ở nguồn:** truy vấn Vault để lấy phiên bản secret mới.
-2. **Cập nhật `Environment`:** map của `PropertySource` có thực sự đổi hay không.
-3. **Cập nhật consumer:** bean `DataSource`, client HTTP hoặc đối tượng đã nhận `@Value` có tự thay cấu hình và kết nối đang hoạt động hay không.
+1. **Fetching/refreshing at the source:** querying Vault for the new secret version.
+2. **Updating `Environment`:** whether the `PropertySource` backing map actually updates.
+3. **Updating consumers:** whether `DataSource` beans, HTTP clients, or objects injected with `@Value` reconfigure themselves and active connections.
 
-Ngay cả khi một `PropertySource` có dữ liệu mới, các bean đã bind thường **không tự rebind**. Ví dụ thay password trong property source không tự làm connection pool đóng toàn bộ connection cũ hoặc đăng nhập lại bằng credentials mới. Việc refresh/configuration change phải có một pipeline riêng.
+Even when a `PropertySource` receives fresh data, already-bound beans generally **do not rebind automatically**. Changing a password in a property source does not close existing pool connections or re-authenticate them. Configuration refresh requires a dedicated pipeline.
 
-Khi dùng Spring Cloud Vault cho **cấu hình khởi động**, có thể tích hợp qua cơ chế Spring Boot Config Data:
+When using Spring Cloud Vault for **startup configuration**, you can integrate via Spring Boot Config Data:
 
 ```yaml
 spring:
@@ -243,13 +243,13 @@ spring:
         role: payments-api
 ```
 
-Đây là một hướng **Spring Cloud Vault** khác với annotation Spring Vault thuần. Nó cần dependency, auth method, bootstrap và các properties phù hợp phiên bản Spring Cloud/Boot. `spring.config.import` không phải cam kết tất cả bean sẽ hot-reload khi secret đổi.
+This is a **Spring Cloud Vault** approach, distinct from pure Spring Vault annotations. It requires dependencies, auth methods, bootstrap settings, and properties matching your Spring Cloud/Boot version. `spring.config.import` does not guarantee all beans hot-reload when secrets change.
 
-## 5. LeaseAwareVaultPropertySource và secret có lease
+## 5. LeaseAwareVaultPropertySource and leased secrets
 
-Đối với dynamic secrets như `database/creds/reporting`, Vault có thể trả `lease_id`, `lease_duration` và `renewable`. Spring Vault cung cấp `org.springframework.vault.core.env.LeaseAwareVaultPropertySource` để lấy secret thông qua `SecretLeaseContainer`, đồng thời cập nhật properties theo **sự kiện renew/rotate**.
+For dynamic secrets like `database/creds/reporting`, Vault can return `lease_id`, `lease_duration`, and `renewable`. Spring Vault provides `org.springframework.vault.core.env.LeaseAwareVaultPropertySource` to obtain secrets via `SecretLeaseContainer` and update properties on **renew/rotate events**.
 
-Ví dụ tạo nguồn theo dõi rotating secret, giả định `SecretLeaseContainer` do Spring quản lý:
+Example creating a source tracking a rotating secret, assuming a Spring-managed `SecretLeaseContainer`:
 
 ```java
 import org.springframework.vault.core.env.LeaseAwareVaultPropertySource;
@@ -267,9 +267,9 @@ LeaseAwareVaultPropertySource source =
     );
 ```
 
-`secretLeaseContainer` là bean có lifecycle/scheduler đã thiết lập; đoạn mã chỉ mô tả cách ghép nguồn cấu hình, không phải một ứng dụng đầy đủ. `LeaseAwareVaultPropertySource` nhận giá trị qua sự kiện từ container, lưu trong map có thể thay đổi từ background threads; khi lease hết hạn hoặc bị revoke, properties liên quan có thể bị **loại khỏi map**.
+`secretLeaseContainer` is a bean with an established lifecycle/scheduler; this snippet only shows wiring the source, not a complete application. `LeaseAwareVaultPropertySource` receives updates via container events into a map updated from background threads; when a lease expires or is revoked, associated properties may be **removed from the map**.
 
-Ở cấp annotation, có thể yêu cầu rotate:
+At the annotation level, rotation can be requested with:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -286,7 +286,7 @@ class ReportingDbCredentialsProperties {
 }
 ```
 
-Chế độ renewal mặc định của `@VaultPropertySource` là `OFF`. Với `RENEW`, hệ thống tìm cách kéo dài lease hiện có; với `ROTATE`, nó có thể cấp secret mới khi lease hiện tại không còn sử dụng được, tùy điều kiện Vault và chiến lược quản lý. Không diễn giải `ROTATE` thành “mỗi lượt đọc property tạo một tài khoản mới”.
+`@VaultPropertySource`'s default renewal mode is `OFF`. With `RENEW`, the system tries to extend the current lease; with `ROTATE`, it can acquire a new secret when the current lease is no longer usable, subject to Vault rules and lease strategy. Do not interpret `ROTATE` as “create a new account on every property read”.
 
 ```mermaid
 sequenceDiagram
@@ -295,30 +295,30 @@ sequenceDiagram
     participant Lease as SecretLeaseContainer
     participant Source as LeaseAwareVaultPropertySource
     participant Consumer as DataSource / connection pool
-    Lease->>Vault: Đọc database/creds/reporting
+    Lease->>Vault: Read database/creds/reporting
     Vault-->>Lease: username/password + lease_id/TTL
     Lease->>Source: SecretLeaseCreatedEvent
-    Note over Source: Cập nhật map properties
-    Lease->>Vault: Renew khi được phép
-    Vault-->>Lease: TTL mới hoặc lỗi
-    alt Không thể renew / cần rotation
-        Lease->>Vault: Xin credentials mới
-        Vault-->>Lease: username/password + lease mới
+    Note over Source: Updates property map
+    Lease->>Vault: Renew when permitted
+    Vault-->>Lease: New TTL or error
+    alt Cannot renew / rotation needed
+        Lease->>Vault: Request new credentials
+        Vault-->>Lease: username/password + new lease
         Lease->>Source: SecretLeaseRotatedEvent
     end
-    Note over Source,Consumer: Không tự cập nhật connection pool
-    Source-->>Consumer: Ứng dụng phải có cơ chế áp credentials mới
+    Note over Source,Consumer: Does not update connection pool automatically
+    Source-->>Consumer: App must apply new credentials explicitly
 ```
 
-**Điểm then chốt:** property map có thể đã được đổi, trong khi `DataSource` vẫn giữ username/password từ lần khởi tạo trước. Với dynamic database credentials, nên dùng callback/sự kiện lease hoặc adapter quản lý credentials, kiểm tra connection mới rồi thay pool và drain connection cũ có kiểm soát.
+**Key takeaway:** the property map may update while `DataSource` still holds the username/password from initial startup. For dynamic database credentials, use lease callbacks/events or a credential-managing adapter to validate new connections, swap pools, and drain old connections cleanly.
 
-TTL của **Vault token** (do `SessionManager` quản lý) và TTL của **dynamic secret** (do `SecretLeaseContainer` quản lý) là hai vòng đời khác nhau. Renew token không tự renew database lease; renew lease không thay token phiên; chứng chỉ PKI còn có ngày hết hạn riêng.
+The **Vault token** TTL (managed by `SessionManager`) and **dynamic secret** TTL (managed by `SecretLeaseContainer`) are two separate lifecycles. Renewing a token does not renew a database lease; renewing a lease does not replace a session token; PKI certificates carry their own expiration timestamps.
 
-## 6. Repository adapter tự viết trên VaultOperations
+## 6. Custom repository adapters on VaultOperations
 
-Khi secret cần đọc **trong thời gian chạy** với hợp đồng kiểu dữ liệu rõ, repository adapter tự viết thường dễ kiểm soát hơn `PropertySource`. Repository này không nhất thiết dùng Spring Data; nó chỉ là một lớp Java phụ thuộc vào interface `VaultOperations`.
+When secrets must be read **at runtime** with explicit typed contracts, a custom repository adapter is often easier to control than `PropertySource`. Such a repository does not need Spring Data; it is simply a Java class depending on the `VaultOperations` interface.
 
-Ví dụ KV v2 mount tại `secret`, logical path `payments/db`. DTO có constructor rỗng/getter/setter để Jackson ánh xạ dữ liệu:
+Example with KV v2 mounted at `secret` and logical path `payments/db`. DTO with a no-arg constructor and getters/setters for Jackson mapping:
 
 ```java
 public final class PaymentDatabaseSecret {
@@ -337,7 +337,7 @@ public final class PaymentDatabaseSecret {
     public String getPassword() { return password; }
     public void setPassword(String password) { this.password = password; }
 
-    // Không tự tạo toString() có thể in password.
+    // Do not auto-generate toString() that could print password.
 }
 ```
 
@@ -373,7 +373,7 @@ public class PaymentSecretsRepository {
         if (secret.getJdbcUrl() == null || secret.getUsername() == null
                 || secret.getPassword() == null) {
             throw new IllegalStateException(
-                "Vault secret payments/db thiếu trường bắt buộc");
+                "Vault secret payments/db is missing required fields");
         }
 
         return Optional.of(secret);
@@ -381,18 +381,18 @@ public class PaymentSecretsRepository {
 }
 ```
 
-Ưu điểm:
+Advantages:
 
-- `PaymentSecretsRepository` không cần dựng HTTP URL `/v1/secret/data/...`. `opsForKeyValue("secret", KV_2)` đã hiểu mount và API KV v2.
-- Service nghiệp vụ nhận `Optional<PaymentDatabaseSecret>` và không cần biết `VaultResponse` có metadata gì.
-- Lỗi `403`, timeout hoặc TLS vẫn phát sinh như lỗi truy cập; chỉ secret không tồn tại mới được diễn giải thành `Optional.empty()` theo hợp đồng adapter.
-- Có thể thêm validation, metric, cache TTL giới hạn và kiểm soát lỗi ở một vị trí.
+- `PaymentSecretsRepository` does not build `/v1/secret/data/...` URLs. `opsForKeyValue("secret", KV_2)` knows the mount and KV v2 API.
+- Business services receive `Optional<PaymentDatabaseSecret>` without knowing `VaultResponse` metadata details.
+- `403`, timeout, and TLS errors still surface as access failures; only missing secrets map to `Optional.empty()` per the adapter contract.
+- Validation, metrics, bounded TTL caching, and error control sit in one place.
 
-**Tránh dùng `Optional.empty()` cho mọi exception.** Một secret cấu hình bắt buộc bị từ chối đọc phải làm hệ thống nhận diện lỗi policy/cấu hình, không giả thành “không tìm thấy”.
+**Avoid returning `Optional.empty()` for every exception.** A mandatory configuration secret rejected by policy must surface as an authorization/config error rather than pretending to be “not found”.
 
-### 6.1. Đọc phiên bản cụ thể và CAS
+### 6.1. Reading specific versions and CAS
 
-Khi workload có quyền ghi KV v2 hoặc nhiều instance cập nhật cùng secret, cần cân nhắc `VaultVersionedKeyValueOperations`:
+When workloads have KV v2 write permissions or multiple instances update the same secret, consider `VaultVersionedKeyValueOperations`:
 
 ```java
 import java.util.Map;
@@ -407,16 +407,16 @@ Versioned<Map<String, Object>> current =
     versioned.get("payments/db");
 
 if (current != null) {
-    // Kiểm tra version và sử dụng API ghi có CAS
-    // nếu cần tránh mất cập nhật cạnh tranh.
+    // Inspect version and use the CAS-enabled write API
+    // when concurrent lost updates must be prevented.
 }
 ```
 
-Biến `vaultOperations` biểu thị bean đã inject. Lệnh `get → put` thông thường không phải transaction; hai instance có thể đọc cùng phiên bản rồi ghi đè lên nhau. KV v2 cho phép CAS, nên repository cần dùng đúng API/expected version khi hợp đồng yêu cầu cập nhật an toàn.
+`vaultOperations` represents an injected bean. A plain `get → put` sequence is not a transaction; two instances can read the same version and overwrite each other. KV v2 supports CAS, so the repository must use the proper CAS API and expected version when safe concurrent updates are required.
 
-## 7. Spring Data Vault Repository: từ @Secret đến CrudRepository
+## 7. Spring Data Vault Repository: from @Secret to CrudRepository
 
-Spring Vault còn hỗ trợ **Spring Data repositories** cho KV secrets engine, qua các thành phần `VaultKeyValueTemplate`, `VaultKeyValueAdapter`, `VaultConverter` và repository proxy. Đây là **một abstraction khác** với adapter tự viết ở phần trước, dù cả hai đều dùng `VaultOperations` bên dưới.
+Spring Vault also supports **Spring Data repositories** for KV secrets engines via `VaultKeyValueTemplate`, `VaultKeyValueAdapter`, `VaultConverter`, and repository proxies. This is a **different abstraction** from the custom adapter above, even though both sit on `VaultOperations`.
 
 ```mermaid
 flowchart TB
@@ -425,14 +425,14 @@ flowchart TB
     PROXY --> KVT["VaultKeyValueTemplate"]
     KVT --> ADAPTER["VaultKeyValueAdapter + VaultConverter"]
     ADAPTER --> VT["VaultOperations / VaultTemplate"]
-    VT --> KV["Vault KV engine (v1 hoặc v2)"]
+    VT --> KV["Vault KV engine (v1 or v2)"]
 ```
 
-Spring Data Vault repositories yêu cầu các thành phần Spring Data như `spring-data-commons` và `spring-data-keyvalue` trên classpath, tương thích với BOM của Spring Vault/Spring Data. Chúng **không** là JPA repository và không có SQL query engine phía Vault.
+Spring Data Vault repositories require Spring Data modules such as `spring-data-commons` and `spring-data-keyvalue` on the classpath, aligned with the Spring Vault/Spring Data BOM. They are **not** JPA repositories and have no server-side SQL query engine inside Vault.
 
-### 7.1. Entity với @Secret và @Id
+### 7.1. Entities with @Secret and @Id
 
-Ví dụ entity lưu cấu hình dưới mount `secret`, keyspace `payment-settings`:
+Example entity stored under mount `secret`, keyspace `payment-settings`:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -463,14 +463,14 @@ public class PaymentSetting {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@Secret` đánh dấu aggregate root lưu trong Vault. `value` là keyspace; `backend` là mount path (mặc định thường `secret`).
-- `@Id` là ID dùng trong path dạng `keyspace/id`; Vault repositories yêu cầu định danh kiểu `String`.
-- `@Version` là thuộc tính số, hỗ trợ optimistic locking với KV v2 thông qua CAS.
-- Các field được chuyển thành JSON bởi `VaultConverter`. Đừng nhầm `_class` metadata của mapping với secret nghiệp vụ; cân nhắc phạm vi type mapping và cấu trúc dữ liệu khi chia sẻ KV với ứng dụng không dùng Spring Data Vault.
+- `@Secret` marks an aggregate root persisted in Vault. `value` is the keyspace; `backend` is the mount path (typically defaulting to `secret`).
+- `@Id` forms the path `keyspace/id`; Vault repositories require `String` identifiers.
+- `@Version` is a numeric field enabling optimistic locking with KV v2 via CAS.
+- Fields are serialized to JSON by `VaultConverter`. Do not confuse mapping metadata like `_class` with business secrets; evaluate type-mapping footprint and schema structure when sharing KV entries with non–Spring Data Vault applications.
 
-### 7.2. Repository interface và khai báo quét
+### 7.2. Repository interface and repository scanning
 
 ```java
 import java.util.List;
@@ -492,12 +492,12 @@ import org.springframework.vault.repository.configuration.EnableVaultRepositorie
     basePackageClasses = PaymentSettingsRepository.class
 )
 public class VaultRepositoryConfiguration {
-    // Cần có bean VaultOperations/VaultTemplate đã cấu hình
-    // cùng các dependency Spring Data tương thích.
+    // Requires a configured VaultOperations/VaultTemplate bean
+    // along with compatible Spring Data dependencies.
 }
 ```
 
-Khi repository được khởi tạo đúng, service có thể:
+Once configured, services can call:
 
 ```java
 PaymentSetting setting = new PaymentSetting();
@@ -511,35 +511,35 @@ PaymentSetting loaded = repository.findById("payments-gateway")
 repository.deleteById("payments-gateway");
 ```
 
-Với KV mount `secret`, keyspace `payment-settings` và ID `payments-gateway`, bản ghi tương ứng path logic `payment-settings/payments-gateway`. Spring Vault dùng cơ chế khám phá mount để xác định KV v1/v2 và ánh xạ đường dẫn API phù hợp.
+With KV mount `secret`, keyspace `payment-settings`, and ID `payments-gateway`, the entry corresponds to logical path `payment-settings/payments-gateway`. Spring Vault uses mount discovery to detect KV v1/v2 and map API paths accordingly.
 
-**Lưu ý về quyền:** repository cần policy phù hợp cả việc đọc/ghi/xóa và **list metadata** nếu dùng query/list/count. Nó cũng có thể truy vấn `sys/internal/ui/mounts/...` để phát hiện mount. Một token chỉ có `read` ở một secret đơn lẻ thường không đủ cho `findAll()`, query theo ID prefix hoặc `count()`.
+**Permission note:** repositories require policies covering read/write/delete as well as **metadata listing** if queries, `findAll`, or `count` are used. They may also query `sys/internal/ui/mounts/...` for mount discovery. A token with only `read` on a single secret is usually insufficient for `findAll()`, ID-prefix queries, or `count()`.
 
-## 8. Giới hạn query và optimistic locking của repository
+## 8. Query limits and optimistic locking in repositories
 
-Vault KV **không phải cơ sở dữ liệu truy vấn tùy ý**. Spring Data Vault dịch các query method thành thao tác **liệt kê ID dưới keyspace**, lọc ID và có thể tải các secret về để sắp xếp/phân trang. Predicate được hỗ trợ tập trung vào thuộc tính `@Id`; không nên suy luận rằng các tên method tương tự JPA sẽ tạo index/filter ở server.
+Vault KV is **not an arbitrary query database**. Spring Data Vault translates query methods into **listing IDs under the keyspace**, filtering IDs, and potentially fetching secrets client-side for sorting or pagination. Supported predicates center on the `@Id` property; do not assume JPA-like method names create server-side indexes or filters.
 
-Ví dụ hợp lý:
+Reasonable example:
 
 ```java
 List<PaymentSetting> matching =
     repository.findByIdStartsWith("payments-");
 ```
 
-Đây không phải truy vấn SQL `WHERE id LIKE 'payments-%'` chạy ở Vault. Với keyspace lớn, chi phí list và đọc có thể cao, đặc biệt khi phân trang/sort yêu cầu nạp nhiều bản ghi rồi xử lý trong bộ nhớ.
+This is not an SQL `WHERE id LIKE 'payments-%'` query executed on Vault. On large keyspaces, listing and reading costs can be substantial, especially when sorting or pagination pulls many entries into client memory.
 
-| Nhu cầu | Repository có phù hợp? | Lưu ý |
+| Need | Is a repository suitable? | Notes |
 |---|---|---|
-| Đọc theo ID đã biết | Có | Dùng `findById` hoặc adapter KV |
-| CRUD các đối tượng cấu hình nhỏ | Có | Kiểm tra policy, KV version và mapping |
-| Lọc theo tiền tố ID | Có giới hạn | Có thể cần list keyspace; không phải server-side index |
-| Tìm theo password/status bất kỳ | Không phải trường hợp tối ưu | Vault không có general query engine |
-| Phân trang rất lớn và sort nhiều field | Cần đánh giá kỹ | Có thể phải lấy nhiều ID/secret về client |
-| Transaction nhiều aggregate | Không | Dùng cơ sở dữ liệu thích hợp nếu cần ACID |
+| Lookup by known ID | Yes | Use `findById` or a KV adapter |
+| CRUD on small configuration objects | Yes | Verify policies, KV version, and mapping |
+| Filtering by ID prefix | With limits | May require listing the keyspace; not a server-side index |
+| Searching by arbitrary password/status fields | Not optimal | Vault has no general query engine |
+| Large pagination and multi-field sorting | Evaluate carefully | May fetch many IDs/secrets to the client |
+| Multi-aggregate transactions | No | Use an appropriate database when ACID is required |
 
-### 8.1. @Version và CAS trong KV v2
+### 8.1. @Version and CAS in KV v2
 
-Trong KV v2, entity có `@Version` cho phép Spring Data Vault gửi CAS khi ghi và từ chối update nếu version đang lưu khác expected version.
+In KV v2, entities with `@Version` let Spring Data Vault send CAS on writes and reject updates if the stored version differs from the expected version.
 
 ```java
 PaymentSetting first = repository.findById("payments-gateway")
@@ -551,52 +551,52 @@ first.setEndpoint("https://gateway-v2.internal");
 repository.save(first);
 
 stale.setEndpoint("https://gateway-stale.internal");
-// Có thể ném OptimisticLockingFailureException
-// vì stale chứa version cũ:
+// May throw OptimisticLockingFailureException
+// because stale holds an outdated version:
 repository.save(stale);
 ```
 
-Giải pháp là đọc lại phiên bản mới, đối chiếu thay đổi và quyết định merge/retry có giới hạn theo nghiệp vụ. Không nuốt lỗi optimistic locking rồi ghi đè dữ liệu bằng một lệnh không có CAS.
+The resolution is to re-read the latest version, reconcile changes, and apply bounded merge/retry per business rules. Never swallow optimistic locking failures and overwrite data with an unversioned write.
 
-### 8.2. Delete của KV v2 không đồng nghĩa hủy mọi phiên bản
+### 8.2. KV v2 delete does not mean destroying all versions
 
-Trong KV v2, lệnh delete của Spring Data Vault dùng semantics `DELETE` của secrets engine, thường **soft-delete phiên bản** chứ không tự xóa vĩnh viễn toàn bộ lịch sử. Nếu muốn destroy metadata/versions, cần API Vault riêng và quyền quản trị tương ứng; không nên phát hành lệnh destroy trong repository CRUD thông thường.
+In KV v2, Spring Data Vault's delete uses the secrets engine's `DELETE` semantics, typically **soft-deleting the current version** rather than permanently erasing full version history. Destroying metadata or versions requires separate Vault APIs and elevated privileges; do not issue destroy operations inside ordinary CRUD repositories.
 
-Khi ánh xạ một entity rồi `save(...)`, Spring Data Vault có thể **ghi lại toàn bộ entry**. Các field do công cụ khác thêm nhưng không được mapping có nguy cơ mất khi lưu bản mới. Với secret cùng được quản lý bởi nhiều hệ thống, phải có hợp đồng schema/versioning rõ và tránh cập nhật mất dữ liệu.
+When mapping an entity and calling `save(...)`, Spring Data Vault may **rewrite the entire entry**. Unmapped fields added by external tools risk being lost on save. When secrets are shared across multiple systems, define explicit schema/versioning contracts to prevent data loss.
 
-## 9. So sánh PropertySource và Repository khi đưa vào sản phẩm
+## 9. Comparing PropertySource and Repository in production
 
-Sự khác biệt lớn nhất là **thời điểm dữ liệu được tiêu thụ**:
+The primary difference is **when data is consumed**:
 
-| Câu hỏi | PropertySource | Repository |
+| Question | PropertySource | Repository |
 |---|---|---|
-| Khi nào gọi Vault? | Thường lúc bootstrap/khởi tạo nguồn | Khi service gọi method repository |
-| Kết quả ở đâu? | `Environment` và có thể bind vào bean | DTO/entity/`Optional` theo method |
-| Có cần cấu hình trước Spring beans? | Thường có | Không nhất thiết |
-| Xử lý version/CAS | Không phải API write | Có thể dùng versioned KV hoặc `@Version` |
-| Query theo ID | Không phải mục đích chính | Có, với giới hạn của Vault KV |
-| Lease/rotate | Dùng `LeaseAwareVaultPropertySource` và container | Tự tích hợp lifecycle/lease nếu dữ liệu động |
-| Rủi ro phổ biến | Bean đã bind không tự refresh khi source thay đổi | Ghi đè entity, query scan và quyền list quá rộng |
-| Nên dùng | Secret/config bootstrap, ít thay đổi | Truy cập dữ liệu có hợp đồng nghiệp vụ rõ |
+| When is Vault called? | Typically at bootstrap/source initialization | When services invoke repository methods |
+| Where do results live? | `Environment` and optionally bound into beans | DTOs/entities/`Optional` per method |
+| Must it be configured before Spring beans? | Usually yes | Not necessarily |
+| Version/CAS handling | Not a write API | Supports versioned KV or `@Version` |
+| Query by ID | Not its primary purpose | Yes, within Vault KV limits |
+| Lease/rotate | Uses `LeaseAwareVaultPropertySource` and container | Integrate lease lifecycle explicitly for dynamic data |
+| Common pitfall | Bound beans do not auto-refresh when source changes | Entity overwrites, costly scans, overly broad list permissions |
+| Best used for | Bootstrap secrets/config that change infrequently | Runtime data access with clear business contracts |
 
-Một thiết kế thường hiệu quả là **kết hợp có chọn lọc**: Spring Cloud Vault/PropertySource nạp cấu hình bootstrap tối thiểu; repository adapter đọc secret ứng dụng theo yêu cầu; lease container/consumer riêng quản lý dynamic credentials. Không bắt mọi loại secret đi qua cùng một abstraction.
+An effective design **combines them selectively**: Spring Cloud Vault/PropertySource loads minimal bootstrap config; repository adapters fetch runtime app secrets on demand; dedicated lease containers/consumers manage dynamic credentials. Never force every secret category through a single abstraction.
 
-### Cẩn thận với chu trình bootstrap
+### Beware of bootstrap circular dependencies
 
-Nếu `VaultPropertySource` dùng TLS truststore, endpoint hoặc credential đăng nhập **chỉ có trong chính secret mà nó đang cố đọc**, ứng dụng bị mắc vòng phụ thuộc:
+If `VaultPropertySource` needs a TLS truststore, endpoint, or login credential **that lives inside the very secret it is trying to read**, the application hits a dependency cycle:
 
 ```mermaid
 flowchart LR
-    INIT["Tạo Vault client"] --> NEED["Cần endpoint, CA, workload identity"]
-    NEED --> SECRET["Muốn đọc từ Vault PropertySource"]
+    INIT["Create Vault client"] --> NEED["Needs endpoint, CA, workload identity"]
+    NEED --> SECRET["Tries to read from Vault PropertySource"]
     SECRET --> INIT
 ```
 
-Endpoint, CA bundle, danh tính workload và bí mật bootstrap phải được cung cấp bằng cơ chế **đủ tin cậy trước khi kết nối Vault** (ví dụ cấu hình hạ tầng, service account, keystore được mount an toàn). Sau đó Vault mới có thể cấp các secret ứng dụng.
+Endpoints, CA bundles, workload identities, and bootstrap secrets must be supplied via a **trusted mechanism available before connecting to Vault** (e.g., infrastructure configuration, service accounts, securely mounted keystores). Only then can Vault supply application secrets.
 
-## 10. Phân quyền tối thiểu và cách phân loại lỗi
+## 10. Least privilege and error classification
 
-Một token dùng đọc KV v2 cấu hình `secret/payments/application` cần capability phù hợp trên **path API thật**:
+A token reading KV v2 configuration `secret/payments/application` needs the capability on the **actual API path**:
 
 ```hcl
 path "secret/data/payments/application" {
@@ -604,103 +604,103 @@ path "secret/data/payments/application" {
 }
 ```
 
-Với repository CRUD trên `payment-settings/*`, policy phải được thiết kế riêng theo những method thực sự sử dụng: `read`, `create`/`update`/`delete` hoặc `list` trên metadata KV v2 khi cần. Không cấp quyền ghi cho ứng dụng chỉ cần đọc cấu hình, không dùng root token để “thử cho chạy”.
+For CRUD repositories over `payment-settings/*`, tailor policies specifically to used operations: `read`, `create`/`update`/`delete`, or `list` on KV v2 metadata when needed. Never grant write permissions to read-only config consumers, and never use a root token “just to get it working”.
 
-Lớp PropertySource/repository có thể cần truy vấn mount qua `sys/internal/ui/mounts/...`. Hãy kiểm tra Vault audit và policy của phiên bản Vault cụ thể, chỉ cho phép discovery ở phạm vi mount cần dùng; tránh mở toàn bộ `sys/*`.
+PropertySource/repository layers may query mounts via `sys/internal/ui/mounts/...`. Inspect Vault audit logs and version-specific policy requirements, granting discovery only for needed mounts; avoid opening all of `sys/*`.
 
-| Tình huống | Tầng nhận diện | Hướng xử lý |
+| Situation | Detection layer | Recommended action |
 |---|---|---|
-| Secret không tồn tại | `VaultPropertySource` hoặc KV read | Nếu bắt buộc: fail startup/throw; nếu tùy chọn: giá trị thiếu có chủ đích |
-| `403` vì policy hoặc token | Vault auth/authorization | Kiểm tra workload identity, token TTL, path, namespace, capability |
-| `404` do sai KV v1/v2 mount | HTTP/Vault operations | Kiểm tra logical path, mount và discovery; không chỉ retry |
-| TLS handshake hoặc hostname sai | HTTP transport | Sửa truststore/certificate, không tắt TLS verification |
-| Timeout/`5xx` | Network/Vault | Retry đọc có giới hạn; đo độ trễ và tổng deadline |
-| Ghi KV v2 bị CAS conflict | Repository/versioned KV | Đọc lại, xử lý cạnh tranh, không ghi đè mù |
-| Lease hết hạn/rotated | Lease-aware property source/container | Cập nhật consumer; readiness và pool thay credentials |
+| Secret does not exist | `VaultPropertySource` or KV read | If mandatory: fail startup/throw; if optional: handle intentional absence |
+| `403` due to policy or token | Vault auth/authorization | Inspect workload identity, token TTL, path, namespace, capability |
+| `404` due to wrong KV v1/v2 mount | HTTP/Vault operations | Check logical path, mount, and discovery; do not merely retry |
+| TLS handshake or hostname error | HTTP transport | Fix truststore/certificate; never disable TLS verification |
+| Timeout/`5xx` | Network/Vault | Bounded read retries; track latency and total deadline |
+| KV v2 write CAS conflict | Repository/versioned KV | Re-read and handle contention; never overwrite blindly |
+| Lease expired/rotated | Lease-aware property source/container | Update consumers; transition readiness and pools |
 
-**Đừng ghi giá trị secret vào log**, kể cả khi debug `PropertySource` hoặc `VaultResponse`. Các phần nhạy cảm gồm password KV, JWT Kubernetes, AppRole secret ID, `X-Vault-Token`, lease ID và private key PKI. Dùng metrics theo nhóm operation, status, latency và số lần retry/renew; tránh gắn secret path chứa định danh riêng thành label.
+**Never log secret values**, even when debugging `PropertySource` or `VaultResponse`. Sensitive items include KV passwords, Kubernetes JWTs, AppRole secret IDs, `X-Vault-Token`, lease IDs, and PKI private keys. Emit metrics by operation group, status, latency, and retry/renew counts; avoid high-cardinality tags containing sensitive secret paths.
 
-### Retry và consistency
+### Retries and consistency
 
-Một lần `findById` thường là thao tác đọc, có thể retry ngắn khi Vault tạm lỗi. Nhưng `save`/`delete` hay lệnh cấp dynamic credentials có side effect: timeout sau khi gửi body **không chứng minh server chưa thực thi**. Thiết kế retry cần xét CAS, idempotency và kết quả chưa xác định.
+A `findById` call is a read and can usually retry briefly on transient Vault failures. By contrast, `save`/`delete` or dynamic credential issuance have side effects: a timeout after sending the body **does not prove the server did not execute it**. Retry designs must account for CAS, idempotency, and indeterminate outcomes.
 
-Trong môi trường nhiều instance, một property source nạp tại startup có thể giữ phiên bản khác với instance vừa khởi động sau đó. Nếu bắt buộc cùng phiên bản cấu hình khi rollout, hãy dùng cơ chế version pinning/rollout có điều phối thay vì giả định tất cả instance sẽ tự cập nhật đồng thời.
+In multi-instance deployments, a property source loaded at startup on one instance may hold a different version than an instance started later. When uniform configuration versions are mandatory during rollouts, use version pinning or coordinated rollouts rather than assuming all instances update simultaneously.
 
-## 11. Kiểm thử đơn vị và tích hợp
+## 11. Unit and integration testing
 
-### 11.1. Unit test cho adapter tự viết
+### 11.1. Unit testing custom adapters
 
-Mock `VaultOperations` và `VaultKeyValueOperations` để kiểm tra repository chọn đúng mount `secret`, backend `KV_2` và logical path `payments/db`. Các tình huống:
+Mock `VaultOperations` and `VaultKeyValueOperations` to verify the repository selects mount `secret`, backend `KV_2`, and logical path `payments/db`. Cases:
 
-1. `get` trả DTO hợp lệ → `Optional` có dữ liệu.
-2. `get` trả `null` → `Optional.empty()`.
-3. DTO thiếu `jdbcUrl`/`username`/`password` → lỗi schema rõ ràng.
-4. Vault từ chối quyền hoặc timeout → giữ nguyên lỗi, không đổi thành `Optional.empty()`.
+1. `get` returns valid DTO → `Optional` contains data.
+2. `get` returns `null` → `Optional.empty()`.
+3. DTO missing `jdbcUrl`/`username`/`password` → explicit schema error.
+4. Vault denies access or times out → propagates error without converting to `Optional.empty()`.
 
-Unit test này **không** chứng minh Vault mount là KV v2 hoặc token có policy thật; cần integration test cho các hợp đồng đó.
+These unit tests **do not** prove Vault's mount is KV v2 or that the token has real policies; integration tests verify those contracts.
 
-### 11.2. Test precedence của PropertySource
+### 11.2. Testing PropertySource precedence
 
-Với `MockEnvironment`/`ConfigurableEnvironment`, đăng ký hai property sources có cùng key ở vị trí khác nhau, xác nhận `getProperty(...)` trả giá trị có precedence cao hơn. Đừng đưa password thật vào fixture/test assertion.
+Using `MockEnvironment`/`ConfigurableEnvironment`, register two property sources containing the same key at different positions and verify `getProperty(...)` returns the higher-precedence value. Never place real passwords in test fixtures or assertions.
 
-Test khởi động nên còn bao phủ:
+Startup tests should also cover:
 
-- Secret bắt buộc không tồn tại với `ignoreSecretNotFound=false`.
-- Annotation có `propertyNamePrefix` đúng, nested JSON flatten thành key đúng.
-- Key source bị trùng và thứ tự ưu tiên đúng theo yêu cầu.
-- Bootstrap Vault không phụ thuộc vào secret chỉ có thể lấy sau khi login.
+- Missing mandatory secret with `ignoreSecretNotFound=false`.
+- Annotation with `propertyNamePrefix` flattening nested JSON to expected keys.
+- Duplicate keys across sources respecting required precedence.
+- Vault bootstrap not depending on secrets obtainable only after login.
 
-### 11.3. Integration test với Vault dev/test
+### 11.3. Integration testing with dev/test Vault
 
-Chuẩn bị Vault test độc lập, KV v2 mount `secret`, dữ liệu giả và token chỉ có quyền cần thiết:
+Provision an isolated test Vault with KV v2 mounted at `secret`, dummy data, and least-privilege tokens:
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| `@VaultPropertySource("secret/payments/application")` | Nạp đúng properties, không thêm `data/` |
-| KV2 nested JSON | Flatten key `jdbc.url` hoặc `payments.jdbc.url` theo prefix |
-| Mount discovery không đủ quyền | Lỗi rõ, kiểm tra `sys/internal/ui/mounts/...`, không bỏ qua bằng root token |
-| Repository `save/findById` | Mapping `@Secret`/`@Id` đúng logical path |
-| `findByIdStartsWith` | Danh sách trả theo ID, đo số request list/read |
-| Hai update cạnh tranh có `@Version` | Phát sinh optimistic locking conflict |
-| `deleteById` trên KV v2 | Xác minh soft delete, không hiểu là destroy mọi version |
-| KV2 path sai và policy `403` | Hai nhóm lỗi được phân loại riêng |
-| Dynamic `LeaseAwareVaultPropertySource` | Có cập nhật property map khi lease rotate; consumer thay credentials riêng |
-| Mạng lỗi/TLS/timeout | Không log token/secret, không treo request vô hạn |
+| `@VaultPropertySource("secret/payments/application")` | Loads properties cleanly without adding `data/` |
+| KV2 nested JSON | Flattens into `jdbc.url` or `payments.jdbc.url` per prefix |
+| Insufficient mount discovery permissions | Clear error inspecting `sys/internal/ui/mounts/...`; never bypass with root token |
+| Repository `save/findById` | Maps `@Secret`/`@Id` to the right logical path |
+| `findByIdStartsWith` | Returns matching IDs; measure list/read request counts |
+| Concurrent updates with `@Version` | Raises optimistic locking conflict |
+| `deleteById` on KV v2 | Verifies soft delete rather than assuming all versions are destroyed |
+| Wrong KV2 path vs. `403` policy | Both error categories distinguished cleanly |
+| Dynamic `LeaseAwareVaultPropertySource` | Updates property map on lease rotation; consumer swaps credentials separately |
+| Network/TLS/timeout failures | Logs no tokens/secrets; requests fail within bounded time |
 
-Không dùng database production hoặc root token làm danh tính workload cho test. Với lease động, dùng TTL ngắn ở Vault test và chờ theo **điều kiện có timeout** thay vì dựa vào `Thread.sleep` tùy tiện. Dọn secret, token và lease test khi kết thúc.
+Never use production databases or root tokens as workload identities in tests. For dynamic leases, use short TTLs in test Vault and wait on **bounded conditions** rather than arbitrary `Thread.sleep` calls. Clean up test secrets, tokens, and leases afterward.
 
-## 12. Bài thực hành: cấu hình và repository cho payments-api
+## 12. Practice exercise: configuration and repositories for payments-api
 
-**Bối cảnh:** `payments-api` chạy trên Kubernetes. Vault được cung cấp qua HTTPS, KV v2 mount `secret`. Hai nhóm dữ liệu:
+**Scenario:** `payments-api` runs on Kubernetes. Vault is served over HTTPS with KV v2 mounted at `secret`. Two data groups exist:
 
-- **Cấu hình bootstrap:** `secret/payments/application` chứa `jdbc.url`, tên dịch vụ và feature flags; được nạp qua PropertySource.
-- **Secret nghiệp vụ:** `secret/payments/db` chứa cấu hình database nhạy cảm; service truy cập qua adapter `VaultKeyValueOperations`. Một nhóm metadata cấu hình khác có thể được quản lý bằng Spring Data Vault repository `PaymentSettingsRepository`.
+- **Bootstrap configuration:** `secret/payments/application` holds `jdbc.url`, service name, and feature flags, loaded via PropertySource.
+- **Business secrets:** `secret/payments/db` holds sensitive database credentials accessed through a `VaultKeyValueOperations` adapter. Another metadata config group is managed via a Spring Data Vault repository `PaymentSettingsRepository`.
 
-### Các bước thực hiện
+### Implementation steps
 
-1. Cấu hình workload authentication bằng Kubernetes service account hoặc phương thức thích hợp; TLS CA và Vault endpoint phải sẵn sàng trước khi nạp PropertySource.
-2. Thêm `@VaultPropertySource(value="secret/payments/application", propertyNamePrefix="payments.", ignoreSecretNotFound=false)`; kiểm tra `Environment.getRequiredProperty("payments.jdbc.url")`.
-3. Xây `PaymentSecretsRepository` trả `Optional<PaymentDatabaseSecret>`; phân biệt thiếu dữ liệu với lỗi policy/TLS.
-4. Khai báo `@Secret` entity và `CrudRepository` cho keyspace `payment-settings`, bật `@EnableVaultRepositories` với dependency Spring Data tương thích. Kiểm thử `findById` và `findByIdStartsWith`.
-5. Thử hai lần cập nhật cùng ID ở KV v2 với `@Version` để thấy optimistic locking.
-6. Thử `deleteById` rồi kiểm tra version history/metadata trên Vault test; giải thích vì sao delete không phải destroy.
-7. Nếu chuyển sang dynamic database credentials, dùng `LeaseAwareVaultPropertySource`/`SecretLeaseContainer`; thiết kế callback cập nhật pool an toàn, không tin rằng `@Value` sẽ tự refresh.
-8. Kiểm tra policy cho cả data path, metadata/list và mount discovery; giám sát số request/latency, không log nội dung secret.
+1. Configure workload authentication using a Kubernetes service account or equivalent; ensure TLS CA and Vault endpoint are ready before loading PropertySource.
+2. Add `@VaultPropertySource(value="secret/payments/application", propertyNamePrefix="payments.", ignoreSecretNotFound=false)`; verify `Environment.getRequiredProperty("payments.jdbc.url")`.
+3. Implement `PaymentSecretsRepository` returning `Optional<PaymentDatabaseSecret>`; distinguish missing data from policy/TLS errors.
+4. Declare a `@Secret` entity and `CrudRepository` for keyspace `payment-settings`, enabling `@EnableVaultRepositories` with compatible Spring Data dependencies. Test `findById` and `findByIdStartsWith`.
+5. Perform two concurrent updates on the same KV v2 ID with `@Version` to observe optimistic locking.
+6. Call `deleteById` and inspect version history/metadata on test Vault; explain why delete is not destroy.
+7. If switching to dynamic database credentials, use `LeaseAwareVaultPropertySource`/`SecretLeaseContainer`; design a safe pool-update callback rather than assuming `@Value` auto-refreshes.
+8. Verify policies for data paths, metadata/list, and mount discovery; monitor request counts/latency without logging secret contents.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao `VaultPropertySource` cần khởi tạo trước các bean phụ thuộc cấu hình, còn repository có thể gọi Vault trong runtime?
-2. Khi dùng KV v2, vì sao `@VaultPropertySource("secret/payments/application")` không chứa đoạn `data/`?
-3. `ignoreSecretNotFound=true` có phù hợp với mật khẩu database bắt buộc không?
-4. Khi `LeaseAwareVaultPropertySource` cập nhật password mới, vì sao `DataSource` đã khởi tạo có thể vẫn dùng password cũ?
-5. `findByIdStartsWith(...)` có thực sự được Vault thực hiện như một truy vấn có index không?
-6. Vì sao `@Version` giúp chống cập nhật cạnh tranh trên KV v2, còn `CrudRepository.deleteById(...)` không xóa vĩnh viễn mọi version?
-7. Những API nào cần policy ngoài `secret/data/...` khi Spring Vault khám phá mount hoặc liệt kê danh sách repository?
-8. Khi nào nên chọn adapter repository tự viết thay vì Spring Data Vault repository?
+1. Why must `VaultPropertySource` initialize before configuration-dependent beans, whereas a repository can call Vault at runtime?
+2. With KV v2, why does `@VaultPropertySource("secret/payments/application")` omit `data/`?
+3. Is `ignoreSecretNotFound=true` appropriate for a mandatory database password?
+4. When `LeaseAwareVaultPropertySource` updates a password, why might an already-initialized `DataSource` keep using the old password?
+5. Does Vault execute `findByIdStartsWith(...)` as an indexed query?
+6. Why does `@Version` prevent concurrent overwrites in KV v2, while `CrudRepository.deleteById(...)` does not permanently destroy all versions?
+7. Which APIs require policies beyond `secret/data/...` when Spring Vault performs mount discovery or repository listing?
+8. When should you choose a custom repository adapter over a Spring Data Vault repository?
 
-**Ghi nhớ:** `PropertySource` là cách đưa secret vào **cấu hình Spring**, còn repository là cách biểu diễn **hợp đồng truy cập dữ liệu** trên `VaultOperations`. `VaultPropertySource` phù hợp với bootstrap; `LeaseAwareVaultPropertySource` kết hợp lease lifecycle nhưng không tự thay bean/connection pool; adapter KV và Spring Data Vault phù hợp với nghiệp vụ cần đọc/ghi theo ID. Chọn abstraction theo thời điểm sử dụng, quyền truy cập, semantics KV v1/v2 và nhu cầu cập nhật thực tế.
+**Key takeaway:** `PropertySource` brings secrets into **Spring configuration**, whereas repositories express **data access contracts** over `VaultOperations`. `VaultPropertySource` fits bootstrap config; `LeaseAwareVaultPropertySource` integrates lease lifecycles without auto-updating beans or pools; KV adapters and Spring Data Vault fit runtime ID-based reads/writes. Pick the abstraction based on consumption timing, permissions, KV v1/v2 semantics, and update requirements.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Vault — Property Sources](https://docs.spring.io/spring-vault/reference/vault/propertysource.html).
 - [Spring Vault — Vault Repositories](https://docs.spring.io/spring-vault/reference/vault/vault-repositories.html).

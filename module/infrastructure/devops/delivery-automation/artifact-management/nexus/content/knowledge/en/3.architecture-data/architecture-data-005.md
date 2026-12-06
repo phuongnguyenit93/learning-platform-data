@@ -1,67 +1,67 @@
-# Đọc luồng tải xuống qua proxy và luồng xuất bản vào hosted
+# Reading Proxy Download Flows and Hosted Publish Flows
 
-## 1. Mục tiêu và bối cảnh kiến trúc
+## 1. Objectives and Architectural Context
 
-Trong chuỗi build và phát hành, Nexus Repository thường đảm nhận hai luồng dữ liệu có chiều ngược nhau:
+In build and release pipelines, Nexus Repository typically handles two data flows moving in opposite directions:
 
-- **Luồng tiêu thụ (download/resolve):** developer hoặc CI yêu cầu dependency; Nexus **proxy** tìm trong cache và khi cần sẽ truy vấn **upstream** như Maven Central, npm registry hoặc container registry.
-- **Luồng sản xuất (publish/deploy/push):** pipeline tạo artifact rồi **ghi vào hosted repository** để các nhóm hoặc môi trường khác sử dụng.
+- **Consumption flow (download/resolve):** developers or CI request dependencies; a Nexus **proxy** checks its cache and, when needed, queries an **upstream** such as Maven Central, the npm registry, or a container registry.
+- **Production flow (publish/deploy/push):** pipelines produce artifacts and **write to a hosted repository** so other teams or environments can consume them.
 
-Hai luồng có thể dùng cùng hệ thống Nexus, nhưng khác **đích truy cập, quyền, thao tác dữ liệu, điểm lỗi và cách kiểm chứng**. Hiểu được chúng giúp vận hành hosted/proxy/group repository, Maven, npm và Docker registry; thiết kế CI/CD, retention, kiểm soát truy cập, sao lưu và xử lý sự cố.
+Both flows can use the same Nexus instance, yet they differ in **target endpoint, permissions, data operations, failure points, and verification**. Understanding them helps operate hosted/proxy/group repositories, Maven, npm, and Docker registries; design CI/CD, retention, access control, backups, and troubleshooting.
 
-Sau bài này, bạn có thể đọc một sơ đồ hoặc log request để trả lời: request đến repository nào, có đi ra upstream không, bytes và metadata được lưu ở đâu, khi nào client nhận kết quả, điều kiện nào khiến publish bị từ chối, và cần kiểm tra gì khi build lỗi.
+After this lesson, you will be able to read a diagram or request log to answer: which repository received the request, whether it went upstream, where bytes and metadata are stored, when the client receives the result, what conditions cause a publish rejection, and what to check when builds fail.
 
-### 1.1. Bản đồ các thành phần
+### 1.1. Component Map
 
-| Thành phần | Vai trò khi đọc dữ liệu | Vai trò khi ghi dữ liệu |
+| Component | Role when reading data | Role when writing data |
 |---|---|---|
-| **Client** | Maven, npm, Docker CLI hoặc CI agent yêu cầu package/image | Pipeline hoặc tài khoản publisher gửi artifact mới |
-| **Group repository** | Cấp một endpoint đọc chung; tìm artifact qua danh sách member theo thứ tự/cơ chế hỗ trợ của format | Không phải đích publish trực tiếp |
-| **Proxy repository** | Đại diện một upstream; trả asset đã cache hoặc lấy asset từ remote rồi lưu cache | Không phải nơi pipeline publish bản build nội bộ |
-| **Hosted repository** | Phục vụ artifact mà tổ chức đã lưu hoặc phát hành | Nhận upload/publish/push khi quyền và quy tắc repository cho phép |
-| **Metadata và blob storage** | Tra cứu thành phần/asset và đọc nội dung file | Ghi metadata, nội dung và liên kết cần thiết để phục vụ tải sau đó |
-| **AuthN/AuthZ, policy** | Kiểm tra quyền đọc; các tích hợp bảo mật có thể đánh giá request tới proxy | Kiểm tra quyền ghi và ràng buộc định dạng, version, redeploy |
+| **Client** | Maven, npm, Docker CLI, or CI agent requesting packages/images | Pipeline or publisher account sending new artifacts |
+| **Group repository** | Provides a shared read endpoint; searches artifacts across member list per format’s ordering/supported mechanism | Not a direct publish target |
+| **Proxy repository** | Represents an upstream; returns cached assets or fetches assets from remote and caches them | Not where pipelines publish internal builds |
+| **Hosted repository** | Serves artifacts stored or released by the organization | Receives upload/publish/push when permissions and repository rules allow |
+| **Metadata and blob storage** | Looks up components/assets and reads file contents | Writes metadata, content, and links needed for subsequent downloads |
+| **AuthN/AuthZ, policy** | Checks read permissions; security integrations may evaluate requests going to proxy | Checks write permissions and format, version, and redeploy constraints |
 
-Trong Nexus, một **component** đại diện cho một đơn vị phần mềm theo package format (ví dụ package Maven với group/artifact/version), còn **asset** là một file hoặc đối tượng được repository quản lý (chẳng hạn `.pom`, `.jar`, file metadata hoặc npm tarball). Nhiều asset có thể thuộc cùng một component. Thông thường, Nexus quản lý **metadata/index trong cơ sở dữ liệu** và **nội dung nhị phân trong blob store**; chi tiết cách triển khai và bố trí dữ liệu phụ thuộc phiên bản/định dạng.
+In Nexus, a **component** represents a software unit per package format (such as a Maven package with group/artifact/version), while an **asset** is a file or object managed by a repository (such as `.pom`, `.jar`, a metadata file, or an npm tarball). Multiple assets can belong to the same component. Typically, Nexus manages **metadata/indexes in a database** and **binary content in a blob store**; exact implementation and data layout depend on version and format.
 
-Ví dụ sơ đồ logic:
+Example logical diagram:
 
 ~~~mermaid
 flowchart LR
-    subgraph Consumer["Luồng đọc"]
-      C["Developer / CI"] --> G["Group (tuỳ chọn)"]
+    subgraph Consumer["Read flow"]
+      C["Developer / CI"] --> G["Group (optional)"]
       G --> P["Proxy"]
       G --> H["Hosted"]
-      P <--> U["Upstream công cộng"]
+      P <--> U["Public upstream"]
     end
-    subgraph Publisher["Luồng ghi"]
+    subgraph Publisher["Write flow"]
       B["Build / CI publisher"] --> H
     end
-    P <--> S["Metadata và blob store"]
+    P <--> S["Metadata and blob store"]
     H <--> S
 ~~~
 
-> **Điểm mấu chốt:** Một request tải thư viện qua **group** có thể được phục vụ bởi **hosted** hoặc **proxy** tùy thành viên và thứ tự cấu hình. Ngược lại, một lệnh **publish** phải nhắm đến **hosted** phù hợp; không nên trỏ lệnh publish vào endpoint group hoặc proxy.
+> **Key takeaway:** A library download request through a **group** may be served by **hosted** or **proxy** depending on configured members and order. Conversely, a **publish** command must target the appropriate **hosted** repository; do not point publish commands at a group or proxy endpoint.
 
-## 2. Luồng tải xuống qua proxy: đọc từng bước
+## 2. Proxy Download Flow: Step-by-Step
 
-Giả sử Maven cần tải dependency `org.slf4j:slf4j-api:2.0.13`. Cấu hình của tổ chức:
+Suppose Maven needs to download the dependency `org.slf4j:slf4j-api:2.0.13`. Organization setup:
 
-- `maven-public`: group dành cho client.
-- `maven-releases`: hosted chứa thư viện do tổ chức phát hành.
-- `maven-central-proxy`: proxy trỏ tới Maven Central.
-- Group `maven-public` có các member hosted và proxy theo thứ tự được quản trị viên xác định.
+- `maven-public`: group for clients.
+- `maven-releases`: hosted containing libraries released by the organization.
+- `maven-central-proxy`: proxy pointing to Maven Central.
+- Group `maven-public` includes hosted and proxy members in administrator-defined order.
 
-Client yêu cầu một đường dẫn asset kiểu Maven:
+The client requests a Maven-style asset path:
 
 ~~~http
 GET /repository/maven-public/org/slf4j/slf4j-api/2.0.13/slf4j-api-2.0.13.pom HTTP/1.1
 Host: nexus.example.org
 ~~~
 
-Đây là **URL minh họa**. Một lệnh Maven có thể tạo thêm nhiều request khác như `.jar`, checksum, metadata hoặc plugin.
+This is an **illustrative URL**. A single Maven command may issue many additional requests such as `.jar`, checksums, metadata, or plugins.
 
-### 2.1. Sơ đồ tuần tự: cache hit và cache miss
+### 2.1. Sequence Diagram: Cache Hit and Cache Miss
 
 ~~~mermaid
 sequenceDiagram
@@ -73,64 +73,64 @@ sequenceDiagram
     participant U as Maven Central (upstream)
 
     C->>G: GET artifact / metadata
-    G->>P: Resolve qua member phù hợp
-    P->>M: Tra metadata và cache
-    alt Cache hit, bản lưu có thể phục vụ
-        M-->>P: Dữ liệu asset
-        P-->>G: Nội dung trong cache
-        G-->>C: 200 + nội dung
-    else Cache miss hoặc cần kiểm tra upstream
-        P->>U: Yêu cầu asset / kiểm tra metadata
-        alt Upstream có nội dung
-            U-->>P: Asset + thông tin phản hồi
-            P->>M: Ghi cache / cập nhật metadata
-            P-->>G: Dữ liệu asset
-            G-->>C: 200 + nội dung
-        else Upstream không có hoặc gặp lỗi
-            U-->>P: 404 / lỗi upstream
-            P-->>G: Kết quả lỗi phù hợp
-            G-->>C: Không lấy được asset
+    G->>P: Resolve via matching member
+    P->>M: Look up metadata and cache
+    alt Cache hit, stored copy is servable
+        M-->>P: Asset data
+        P-->>G: Cached content
+        G-->>C: 200 + content
+    else Cache miss or upstream check required
+        P->>U: Request asset / check metadata
+        alt Upstream has content
+            U-->>P: Asset + response info
+            P->>M: Write cache / update metadata
+            P-->>G: Asset data
+            G-->>C: 200 + content
+        else Upstream lacks content or errors
+            U-->>P: 404 / upstream error
+            P-->>G: Appropriate error result
+            G-->>C: Unable to retrieve asset
         end
     end
 ~~~
 
-Sơ đồ thể hiện luồng **logic**. Hệ thống có thể tải theo luồng (streaming) và xử lý cache/metadata theo nhiều bước nội bộ; không nên hiểu rằng Nexus bắt buộc phải tải xong toàn bộ file mới bắt đầu gửi byte đầu tiên cho client.
+The diagram illustrates the **logical** flow. The system may stream downloads and process cache/metadata in multiple internal steps; do not assume Nexus must finish downloading the entire file before sending the first byte to the client.
 
-### 2.2. Đọc từng giai đoạn của request
+### 2.2. Reading Each Stage of a Request
 
-**Bước 1 — Client truy cập Nexus.** Maven xác định registry/repository từ `settings.xml`, `pom.xml` hoặc cấu hình build. Từ góc nhìn Maven, URL `maven-public` là nơi cung cấp dependency; client không cần biết Nexus đang truy vấn hosted hay upstream.
+**Step 1 — Client reaches Nexus.** Maven determines the registry/repository from `settings.xml`, `pom.xml`, or build config. From Maven’s perspective, the `maven-public` URL is the dependency source; the client does not need to know whether Nexus queries hosted or upstream.
 
-**Bước 2 — Xác thực và định tuyến.** Nếu endpoint yêu cầu đăng nhập, Nexus xác thực tài khoản/token, kiểm tra quyền đọc và định tuyến request tới group. Group kiểm tra member phù hợp với định dạng/cấu hình. Nếu hosted đã cung cấp asset và được ưu tiên, request có thể kết thúc tại hosted mà **không đi qua proxy**.
+**Step 2 — Authentication and routing.** If the endpoint requires login, Nexus authenticates the account/token, checks read permission, and routes the request to the group. The group checks members matching the format/configuration. If a hosted member already provides the asset and takes priority, the request can finish at hosted **without touching the proxy**.
 
-**Bước 3 — Proxy kiểm tra cache.** Nếu request đến proxy, Nexus tra cứu xem đã có asset phù hợp chưa và trạng thái cache/metadata có cho phép trả ngay không. **Cache hit** tiết kiệm truy cập upstream; **cache miss** có thể phát sinh truy vấn mạng.
+**Step 3 — Proxy checks cache.** If the request reaches the proxy, Nexus checks whether a matching asset exists and whether cache/metadata state allows serving it immediately. A **cache hit** saves an upstream call; a **cache miss** can trigger a network query.
 
-**Bước 4 — Proxy trao đổi với upstream.** Nexus truy cập upstream đã cấu hình, có thể dùng credential riêng cho upstream. Credential dùng bởi **client → Nexus** và **Nexus → upstream** là hai quan hệ độc lập. Nhiều loại metadata có thời gian kiểm tra lại; không phải mọi lần client gọi Nexus đều tạo request HTTP đến upstream.
+**Step 4 — Proxy communicates with upstream.** Nexus connects to the configured upstream, potentially using separate upstream credentials. Credentials for **client → Nexus** and **Nexus → upstream** are two independent relationships. Many metadata types have revalidation intervals; not every client call to Nexus generates an HTTP request to upstream.
 
-**Bước 5 — Nhận, lưu, phản hồi.** Với nội dung hợp lệ, proxy cập nhật metadata và cache, rồi trả dữ liệu cho client. Request khác về cùng asset có thể dùng bản cache. Chính sách kiểm soát đầu vào (nếu tích hợp Repository Firewall) có thể can thiệp vào các thành phần mới được tải qua proxy.
+**Step 5 — Receive, store, respond.** For valid content, the proxy updates metadata and cache, then returns data to the client. Subsequent requests for the same asset can use the cached copy. Inbound control policies (if Repository Firewall is integrated) may evaluate newly proxied components.
 
-**Bước 6 — Client tiếp tục build.** Maven có cache riêng tại `~/.m2/repository`; npm cũng có cache client. Vì vậy việc chạy lại build mà không thấy request mới trên Nexus **không chứng minh** cache Nexus đã hoạt động hay chưa: có thể client đã dùng cache cục bộ.
+**Step 6 — Client continues the build.** Maven keeps its own local cache at `~/.m2/repository`; npm also has a client cache. Therefore, rerunning a build without seeing new requests on Nexus **does not prove** whether Nexus caching worked: the client may have used its local cache.
 
-### 2.3. Phân biệt bốn trạng thái dữ liệu
+### 2.3. Distinguishing Four Data States
 
-| Trạng thái | Client nhận gì? | Có truy cập upstream? | Ý nghĩa vận hành |
+| State | What does the client receive? | Upstream contacted? | Operational meaning |
 |---|---|---|---|
-| Asset tồn tại trong **hosted member** và được group chọn | Artifact nội bộ | Không | Thành phần được phục vụ từ hosted |
-| Proxy có **positive cache** còn dùng được | Asset đã cache | Thường không cần tải lại nội dung; metadata có thể được kiểm tra theo chính sách | Tốc độ nhanh, giảm phụ thuộc mạng bên ngoài |
-| Proxy **cache miss** | Thành công sau khi fetch hoặc lỗi từ upstream | Có thể có | Phụ thuộc upstream, DNS, TLS, rate limit và firewall mạng |
-| Proxy có **negative cache** cho kết quả không tồn tại | Có thể trả “không tìm thấy” trước khi thử upstream lại | Thường không trong thời hạn cache âm | Package mới xuất hiện upstream nhưng client còn gặp 404 cho đến khi cache âm hết hạn/được xử lý |
+| Asset exists in **hosted member** and selected by group | Internal artifact | No | Component is served from hosted |
+| Proxy has valid **positive cache** | Cached asset | Usually no need to redownload content; metadata may be checked per policy | Fast response, reduced external network dependency |
+| Proxy **cache miss** | Success after fetch or upstream error | Potentially yes | Depends on upstream, DNS, TLS, rate limits, and network firewall |
+| Proxy has **negative cache** for not-found result | May return “not found” before retrying upstream | Usually not during negative cache TTL | Package just appeared upstream, yet client still gets 404 until negative cache expires/clears |
 
-**Positive cache** là nội dung/metadata đã lấy được; **negative cache** lưu kết quả truy vấn không tồn tại trong khoảng thời gian cấu hình, tránh hỏi upstream lặp lại. Các tùy chọn như *maximum component age*, *maximum metadata age* và *negative cache TTL* có ngữ nghĩa khác nhau tùy định dạng/phiên bản. Không suy rằng “cache TTL hết” đồng nghĩa Nexus sẽ tự xóa ngay artifact đã tải xuống.
+**Positive cache** is successfully retrieved content/metadata; **negative cache** records non-existent lookup results for a configured duration to avoid repeatedly querying upstream. Options such as *maximum component age*, *maximum metadata age*, and *negative cache TTL* carry different semantics by format/version. Do not assume “cache TTL expired” means Nexus immediately deletes the downloaded artifact.
 
-**Lưu ý với lỗi mạng:** khi upstream chậm hoặc mất kết nối, một số nội dung đã cache vẫn có thể phục vụ được. Hành vi cụ thể tùy dạng request, trạng thái metadata/cache và phiên bản Nexus; không thể kết luận mọi cache hit đều thành công nếu upstream offline.
+**Note on network errors:** when upstream is slow or unreachable, some cached content can still be served. Exact behavior depends on request type, metadata/cache state, and Nexus version; you cannot assume every cache hit succeeds while upstream is offline.
 
-## 3. Luồng publish vào hosted: ghi từng bước
+## 3. Hosted Publish Flow: Step-by-Step
 
-Ngược chiều với tải thư viện, luồng này bắt đầu từ **artifact do pipeline đã tạo**: JAR, package npm hoặc image Docker. Tổ chức cần ghi vào hosted để phát hành theo version và dùng lại khi triển khai.
+Moving in the opposite direction from downloading libraries, this flow starts with **artifacts produced by the pipeline**: JARs, npm packages, or Docker images. The organization needs to write them to hosted to release by version and reuse during deployment.
 
-Ví dụ Maven:
+Maven example:
 
 ~~~text
-Mã nguồn -> compile -> test -> package -> artifact
+Source code -> compile -> test -> package -> artifact
                                      |
                                      v
                              Maven deploy
@@ -139,10 +139,10 @@ Mã nguồn -> compile -> test -> package -> artifact
                    Nexus hosted: maven-releases
                                      |
                                      v
-                   Client/CD tải lại cùng version
+                   Client/CD downloads same version
 ~~~
 
-### 3.1. Sơ đồ tuần tự của publish
+### 3.1. Publish Sequence Diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -153,69 +153,69 @@ sequenceDiagram
     participant S as Metadata / blob store
     participant CD as Client / CD
 
-    CI->>CI: Build, test và đóng gói
-    CI->>N: Gửi artifact + metadata + credentials
-    N->>A: Xác thực và kiểm tra quyền ghi
-    alt Không có quyền hoặc không hợp lệ
-        A-->>N: Từ chối
-        N-->>CI: 401 / 403 / lỗi validation
-    else Hợp lệ
-        A-->>N: Cho phép
-        N->>N: Kiểm tra định dạng, version, redeploy policy
-        alt Trùng version bị cấm ghi đè
-            N-->>CI: Lỗi conflict / invalid deploy
-        else Được phép publish
-            N->>S: Lưu nội dung và metadata
-            S-->>N: Xác nhận ghi
-            N-->>CI: Kết quả thành công
-            CD->>N: GET artifact theo version
-            N->>S: Đọc file đã xuất bản
-            S-->>N: Nội dung
+    CI->>CI: Build, test, and package
+    CI->>N: Send artifact + metadata + credentials
+    N->>A: Authenticate and check write permission
+    alt Unauthorized or invalid
+        A-->>N: Deny
+        N-->>CI: 401 / 403 / validation error
+    else Authorized
+        A-->>N: Allow
+        N->>N: Validate format, version, redeploy policy
+        alt Duplicate version disallowed from overwrite
+            N-->>CI: Conflict / invalid deploy error
+        else Publish allowed
+            N->>S: Store content and metadata
+            S-->>N: Confirm write
+            N-->>CI: Success result
+            CD->>N: GET artifact by version
+            N->>S: Read published file
+            S-->>N: Content
             N-->>CD: Artifact
         end
     end
 ~~~
 
-Điểm kiểm soát đáng chú ý:
+Key checkpoints:
 
-1. **Xác thực:** publisher cung cấp credential/token qua secret của CI, không ghi trực tiếp vào source.
-2. **Quyền ghi:** repository hosted đích phải cấp quyền upload phù hợp; quyền `read` trên group không cho phép `deploy`.
-3. **Kiểm tra định dạng:** package phải hợp lệ với format của repository (Maven/npm/Docker); không được gửi một JAR tùy ý bằng phương thức không được format hỗ trợ rồi kỳ vọng metadata tự khớp.
-4. **Quy tắc phiên bản và ghi đè:** nhiều tổ chức đặt release immutable, nghĩa là đã có phiên bản thì không được ghi đè. Cấu hình *deployment policy* trên hosted có thể từ chối redeploy.
-5. **Lưu metadata và nội dung:** publish chỉ được xem là thành công khi Nexus trả kết quả thành công của giao thức tương ứng. Với Maven, một lần deploy có thể gửi **nhiều file** (POM, JAR, checksums và metadata); lỗi ở giữa chuỗi cần kiểm tra để xác nhận trạng thái từng asset.
-6. **Xác minh tiêu thụ:** sau publish, nên thử resolve/pull lại đúng coordinate hoặc digest dự kiến qua endpoint đọc dành cho consumer.
+1. **Authentication:** the publisher provides credentials/tokens via CI secrets, never hardcoded in source.
+2. **Write permission:** the target hosted repository must grant appropriate upload permissions; `read` permission on a group does not permit `deploy`.
+3. **Format validation:** the package must conform to the repository’s format (Maven/npm/Docker); you cannot send an arbitrary JAR via an unsupported method and expect metadata to match automatically.
+4. **Versioning and overwrite rules:** many organizations make releases immutable, meaning an existing version cannot be overwritten. The *deployment policy* on hosted can reject redeploys.
+5. **Persisting metadata and content:** a publish is only considered successful when Nexus returns success for that protocol. In Maven, a single deploy may upload **multiple files** (POM, JAR, checksums, and metadata); mid-sequence errors require checking each asset’s state.
+6. **Consumption verification:** after publishing, try resolving/pulling back the exact expected coordinates or digest via the consumer read endpoint.
 
-### 3.2. Tại sao không publish qua group hay proxy?
+### 3.2. Why Not Publish Through Group or Proxy?
 
-**Group** là điểm hợp nhất đường đọc. Nếu cho client ghi vào group, Nexus không có hợp đồng rõ ràng để xác định phải ghi vào hosted member nào và xử lý xung đột phiên bản ra sao. **Proxy** phản ánh nội dung của upstream; nếu pipeline “đẩy release” vào proxy, nội dung tự tạo có thể phá ý nghĩa nguồn gốc của cache. Vì vậy luồng đúng là:
+A **group** is a consolidation point for reads. If clients wrote to a group, Nexus would lack a clear contract for deciding which hosted member to write to and how to handle version conflicts. A **proxy** mirrors upstream content; if pipelines “pushed releases” into a proxy, locally built content would break cache provenance. Thus the right flow is:
 
 ~~~text
 READ / DOWNLOAD:  developer, CI, CD -> group / proxy / hosted
-WRITE / PUBLISH:  CI publisher -> hosted cụ thể
+WRITE / PUBLISH:  CI publisher -> specific hosted
 ~~~
 
-Phân chia này cũng là ranh giới phân quyền: tài khoản build tiêu thụ thường chỉ cần read/browse; tài khoản publisher cần quyền ghi vào một hosted nhất định; tài khoản vận hành mới có quyền thay đổi cấu hình repository.
+This split also defines the permission boundary: consuming build accounts typically only need read/browse; publisher accounts need write access to a specific hosted repo; only operator accounts have permission to modify repository configurations.
 
-## 4. Đọc hai luồng theo Maven, npm và Docker
+## 4. Reading Both Flows Across Maven, npm, and Docker
 
-Cùng một kiến trúc logic nhưng mỗi định dạng có giao thức, cấu trúc metadata và ngữ nghĩa version riêng. Một thành công khi tải `.jar` chưa đủ chứng minh `.pom` hay checksum cũng có sẵn; một thành công khi push một Docker layer chưa đủ chứng minh manifest cuối cùng đã được công bố.
+They share the same logical architecture, yet each format has its own protocol, metadata structure, and version semantics. Succeeding at downloading a `.jar` does not prove `.pom` or checksums are available; pushing a Docker layer does not prove the final manifest has been published.
 
-### 4.1. Maven: coordinate, POM, JAR, snapshot và release
+### 4.1. Maven: Coordinates, POM, JAR, Snapshot, and Release
 
-Maven định danh một dependency theo tọa độ `groupId:artifactId:version`, kèm packaging/classifier nếu có. Ví dụ:
+Maven identifies a dependency by `groupId:artifactId:version`, with optional packaging/classifier. Example:
 
 ~~~text
 org.example:billing-api:1.4.0
 
-Hosted path (minh họa):
+Hosted path (illustrative):
 /repository/maven-releases/org/example/billing-api/1.4.0/
   billing-api-1.4.0.pom
   billing-api-1.4.0.jar
 ~~~
 
-Một Maven proxy có thể phải giải quyết đồng thời dependency metadata, parent POM, transitive dependencies, plugin và checksum. Group có thể chứa hosted cho thư viện nội bộ và proxy tới Maven Central cho thư viện công cộng.
+A Maven proxy may have to resolve dependency metadata, parent POMs, transitive dependencies, plugins, and checksums concurrently. A group can include hosted repos for internal libraries and a proxy to Maven Central for public libraries.
 
-Cấu hình download qua group trong `settings.xml`:
+Download configuration via group in `settings.xml`:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -229,7 +229,7 @@ Cấu hình download qua group trong `settings.xml`:
 </settings>
 ~~~
 
-Cấu hình publish vào hosted trong `pom.xml`:
+Publish configuration to hosted in `pom.xml`:
 
 ~~~xml
 <distributionManagement>
@@ -244,128 +244,128 @@ Cấu hình publish vào hosted trong `pom.xml`:
 </distributionManagement>
 ~~~
 
-Trong `settings.xml`, cấu hình `<server><id>nexus-releases</id>...</server>` và `nexus-snapshots` phải khớp các ID dùng khi deploy; dùng biến môi trường/secret injection trong CI để cấp credential. Chạy `mvn -B deploy` sẽ thực thi các phase build/test trước deploy theo Maven lifecycle, với điều kiện dự án và cấu hình build phù hợp.
+In `settings.xml`, `<server><id>nexus-releases</id>...</server>` and `nexus-snapshots` must match the IDs used during deploy; use environment variables / secret injection in CI to supply credentials. Running `mvn -B deploy` executes build/test phases prior to deploy per the Maven lifecycle, assuming appropriate project and build configuration.
 
-**Release** thường dùng version cố định (như `1.4.0`) và cấm ghi đè để đảm bảo khả năng tái lập. **Snapshot** dùng phiên bản `-SNAPSHOT`, có metadata theo thời điểm build; hệ thống có thể triển khai các snapshot có timestamp/build number và chính sách giữ lại riêng. Không nên áp dụng một quy tắc redeploy cho cả hai mà không cân nhắc yêu cầu audit và vận hành.
+**Releases** typically use fixed versions (like `1.4.0`) and forbid overwrites to ensure reproducibility. **Snapshots** use `-SNAPSHOT` versions with build-time metadata; the system can store timestamped/build-numbered snapshots with separate retention policies. Do not apply a single redeploy rule to both without considering audit and operational needs.
 
-### 4.2. npm: metadata package, tarball và dist-tag
+### 4.2. npm: Package Metadata, Tarball, and Dist-Tag
 
-Một yêu cầu `npm install`/`npm ci` thường liên quan đến:
+An `npm install`/`npm ci` request typically involves:
 
-- **Metadata** của package: danh sách version, dependency, `dist-tags` và URL tarball.
-- **Tarball** `.tgz`: nội dung package thực tế.
-- **Lockfile** `package-lock.json`: định danh phiên bản và `integrity`; có thể chứa URL registry/tarball đã được ghi trước đó.
+- Package **metadata**: list of versions, dependencies, `dist-tags`, and tarball URLs.
+- **Tarball** `.tgz`: actual package content.
+- **Lockfile** `package-lock.json`: records pinned versions and `integrity`; may contain previously recorded registry/tarball URLs.
 
-Ví dụ `.npmrc` cho luồng download:
+Example `.npmrc` for download flow:
 
 ~~~ini
 registry=https://nexus.example.org/repository/npm-all/
 ~~~
 
-Với package đã có lockfile, CI thường dùng:
+For packages with a lockfile, CI commonly runs:
 
 ~~~bash
 npm ci
 ~~~
 
-Ví dụ publish vào hosted bằng endpoint riêng:
+Example publishing to hosted using a dedicated endpoint:
 
 ~~~bash
 npm publish --registry=https://nexus.example.org/repository/npm-hosted/
 ~~~
 
-Token npm phải được CI cung cấp dưới dạng secret, gắn phạm vi với registry hosted. Với package có scope, có thể định tuyến `@team` tới hosted hoặc group tùy quy trình tiêu thụ/phát hành; cần kiểm tra kỹ cấu hình scoped registry.
+npm tokens must be provided by CI as secrets, scoped to the hosted registry. For scoped packages, `@team` can be routed to hosted or group depending on consumption/release workflows; verify scoped registry settings carefully.
 
-**Dấu hiệu dễ nhầm:** `npm view` xem được metadata từ group chưa chắc có nghĩa tarball đã tải/cached. Ngược lại, lockfile có thể trỏ sang một URL registry cũ: khi đổi sang Nexus, kiểm tra cả registry mặc định, registry theo scope và URL được client thực sự gọi. `dist-tag` như `latest` là nhãn có thể thay đổi; sử dụng version cố định và lockfile giúp build dễ tái lập hơn.
+**Common pitfall:** being able to inspect metadata via `npm view` on a group does not prove the tarball is downloaded/cached. Conversely, a lockfile may point to an old registry URL: when migrating to Nexus, check the default registry, scoped registries, and the URLs actually called by the client. A `dist-tag` like `latest` is a mutable label; using pinned versions and lockfiles makes builds more reproducible.
 
-### 4.3. Docker/OCI: manifest và layer blob
+### 4.3. Docker/OCI: Manifests and Layer Blobs
 
-Docker registry khác Maven/npm ở chỗ client làm việc với API Registry V2/OCI, thường theo trình tự:
+Docker registries differ from Maven/npm in that clients interact with the Registry V2/OCI API, typically following this sequence:
 
-**Pull từ proxy:**
+**Pull from proxy:**
 
-1. Docker client kết nối registry endpoint của Nexus (host/port/TLS phù hợp).
-2. Client yêu cầu manifest theo image name và tag hoặc digest.
-3. Registry trả manifest; client yêu cầu các config/layer blob theo digest chưa có trong cache cục bộ.
-4. Nexus proxy kiểm tra dữ liệu đã cache và khi cần thì lấy các manifest/blob còn thiếu từ upstream.
+1. The Docker client connects to Nexus’s registry endpoint (appropriate host/port/TLS).
+2. The client requests the manifest by image name and tag or digest.
+3. The registry returns the manifest; the client requests config/layer blobs by digest not yet in its local cache.
+4. The Nexus proxy checks cached data and fetches any missing manifests/blobs from upstream when needed.
 
-**Push vào hosted:**
+**Push to hosted:**
 
-1. CI build image và gắn tag đích như `registry.example.org:5001/team/billing:1.4.0`.
-2. Client `docker login` tới registry endpoint dành cho publish.
-3. Docker client kiểm tra blob có tồn tại chưa; upload các blob cần thiết theo giao thức registry.
-4. Client gửi manifest; khi manifest được chấp nhận, image/tag có thể được consumer pull.
-5. CD nên ưu tiên tham chiếu **digest** khi cần định danh nội dung bất biến; tag là tên có thể đổi đích tùy cấu hình/quy trình.
+1. CI builds the image and applies the target tag such as `registry.example.org:5001/team/billing:1.4.0`.
+2. The client runs `docker login` against the registry endpoint designated for publishing.
+3. The Docker client checks whether blobs already exist; uploads required blobs per the registry protocol.
+4. The client pushes the manifest; once accepted, the image/tag can be pulled by consumers.
+5. CD should prefer **digest** references when immutable content identification is needed; tags can change targets depending on configuration/workflow.
 
-Ví dụ minh họa, giả sử Nexus đã cấu hình Docker hosted connector tại `registry.example.org:5001` và proxy connector tại `registry.example.org:5002`:
+Illustrative example, assuming Nexus has a Docker hosted connector configured at `registry.example.org:5001` and a proxy connector at `registry.example.org:5002`:
 
 ~~~bash
-# Đọc image bên ngoài qua Docker proxy (nếu namespace/định tuyến đã cấu hình đúng)
+# Read an external image via Docker proxy (if namespace/routing is configured properly)
 docker pull registry.example.org:5002/library/alpine:3.20
 
-# Publish image do nhóm xây dựng vào Docker hosted
+# Publish a team-built image to Docker hosted
 docker build -t billing:1.4.0 .
 docker tag billing:1.4.0 registry.example.org:5001/team/billing:1.4.0
 docker login registry.example.org:5001
 docker push registry.example.org:5001/team/billing:1.4.0
 
-# Xác minh kéo lại image từ hosted
+# Verify pulling the image back from hosted
 docker pull registry.example.org:5001/team/billing:1.4.0
 ~~~
 
-Đây là **địa chỉ và hình thức triển khai minh họa**, không phải cấu hình mặc định. Endpoint Docker phụ thuộc vào connector, reverse proxy, context path, SSL/TLS và cách Nexus ánh xạ repository. Đừng tự thêm `/repository/docker-hosted/` vào Docker CLI theo suy đoán từ URL Maven/npm; nhiều triển khai dùng host hoặc port riêng cho registry Docker. Hỗ trợ group/proxy, path hay namespace cũng phải xác minh theo phiên bản và cách triển khai.
+These are **illustrative addresses and deployment forms**, not default settings. Docker endpoints depend on connectors, reverse proxies, context paths, SSL/TLS, and how Nexus maps repositories. Do not append `/repository/docker-hosted/` to Docker CLI commands by guessing from Maven/npm URLs; many deployments use a dedicated host or port for the Docker registry. Group/proxy support, path routing, or namespaces must also be verified against the running version and deployment.
 
-## 5. Theo dõi dữ liệu: cache, metadata, blob và chính sách lưu giữ
+## 5. Tracking Data: Cache, Metadata, Blobs, and Retention Policies
 
-Để phân tích lỗi hoặc dung lượng, cần phân biệt **artifact được client nhìn thấy** và **dữ liệu mà Nexus lưu giữ**.
+To analyze failures or storage usage, distinguish **artifacts visible to clients** from **data stored by Nexus**.
 
-| Loại dữ liệu | Xuất hiện trong luồng nào? | Cần quan sát điều gì? |
+| Data type | Which flow does it appear in? | What to observe? |
 |---|---|---|
-| **Component metadata** | Resolve và publish | Tên, version, format, repository, quan hệ với các asset |
-| **Asset metadata** | Cả hai | Path, checksum/digest, kích thước, thời điểm tạo/tra cứu, thuộc tính theo format |
-| **Blob nội dung** | Fetch qua proxy hoặc upload vào hosted | Dung lượng, checksum, độ sẵn sàng và khả năng đọc lại |
-| **Cache proxy** | Resolve qua proxy | Cache hit/miss, metadata refresh, negative cache và upstream |
-| **Maven/npm metadata** | Resolve/publish theo format | Version, timestamp, dist-tag, nội dung phụ trợ và tính nhất quán |
-| **Audit/request log** | Cả hai | Thời gian, repo, phương thức, path, mã phản hồi, chủ thể, upstream (nếu có) |
+| **Component metadata** | Resolve and publish | Name, version, format, repository, relationship with assets |
+| **Asset metadata** | Both | Path, checksum/digest, size, creation/lookup timestamps, format-specific attributes |
+| **Content blobs** | Fetched via proxy or uploaded to hosted | Size, checksum, availability, and readability |
+| **Proxy cache** | Resolve via proxy | Cache hit/miss, metadata refresh, negative cache, and upstream |
+| **Maven/npm metadata** | Format-specific resolve/publish | Version, timestamp, dist-tag, auxiliary files, and consistency |
+| **Audit/request logs** | Both | Timestamp, repo, method, path, response code, principal, upstream (if any) |
 
-Không phải mọi thứ có tên “metadata” đều chỉ nằm trong database. Một số metadata của định dạng (ví dụ `maven-metadata.xml`) đồng thời là **asset** có nội dung được phục vụ qua HTTP. Tương tự, các blob Docker được định danh bằng digest, còn manifest liên kết những digest ấy để tạo image.
+Not everything named “metadata” lives only in the database. Certain format metadata (such as `maven-metadata.xml`) is simultaneously an **asset** served over HTTP. Likewise, Docker blobs are identified by digest, while the manifest links those digests to form an image.
 
-### 5.1. Hosted và proxy có chu kỳ sống khác nhau
+### 5.1. Hosted and Proxy Have Different Lifecycles
 
-- **Hosted:** tổ chức quyết định khi nào phát hành và khi nào dọn artifact cũ. Với release quan trọng, cân nhắc bảo lưu immutable, backup và retention đủ lâu cho rollback; tránh xóa artifact vẫn được CD triển khai.
-- **Proxy:** nội dung gốc nằm tại upstream; bản cache của Nexus giúp giảm phụ thuộc và tăng hiệu năng. Cleanup proxy cần cân bằng dung lượng với khả năng build khi upstream mất kết nối. Xóa cache rồi fetch lại có thể lấy metadata hoặc nội dung đã thay đổi, tùy hệ sinh thái.
-- **Group:** là lớp tổng hợp đường đọc; chính sách cleanup/storage thực tế gắn với các repository thành viên và blob store liên quan, không phải một bản sao độc lập của mọi artifact trong group.
-- **Storage reclamation:** xóa logic asset/component hoặc chạy cleanup policy chưa chắc giải phóng dung lượng blob ngay lập tức. Có thể cần các công việc quản trị lưu trữ theo hướng dẫn đúng phiên bản; luôn kiểm tra dữ liệu được bảo lưu và phương án khôi phục trước khi dọn.
+- **Hosted:** the organization decides when to release and when to clean up old artifacts. For critical releases, consider immutable retention, backups, and retention long enough for rollback; avoid deleting artifacts still deployed by CD.
+- **Proxy:** authoritative content lives upstream; Nexus’s cached copy reduces external dependency and improves performance. Proxy cleanup must balance disk space against the ability to build when upstream is offline. Purging cache and re-fetching may pull altered metadata or content depending on the ecosystem.
+- **Group:** is an aggregation layer for reads; actual cleanup/storage policies attach to member repositories and their associated blob stores, not an independent copy of every artifact in the group.
+- **Storage reclamation:** logically deleting assets/components or running a cleanup policy may not immediately free blob disk space. Version-appropriate storage maintenance tasks may be required; always verify retained data and recovery plans before cleaning up.
 
-### 5.2. Backup và restore không chỉ là sao chép một thư mục
+### 5.2. Backup and Restore Are More Than Copying One Directory
 
-Muốn khôi phục được kho artifact, cần tính tới **tính nhất quán giữa database và blob store**, cấu hình repository, thông tin kết nối/auth và các tài nguyên phụ thuộc. Phương pháp backup khác nhau theo edition/phiên bản/kiểu lưu trữ; ví dụ snapshot đồng bộ hoặc workflow backup được Sonatype hỗ trợ. Không giả định sao chép nóng riêng blob store là đủ để restore thành công. Tập dượt khôi phục vào môi trường kiểm thử rồi xác minh resolve từ proxy cache và pull/deploy từ hosted theo quyền thích hợp.
+To reliably recover an artifact repository, account for **consistency between the database and blob stores**, repository configs, connection/auth settings, and dependent resources. Backup methods vary by edition/version/storage type—for instance, coordinated snapshots or Sonatype-supported backup workflows. Never assume hot-copying blob stores alone suffices for a successful restore. Rehearse restores in a test environment and verify resolving from proxy cache and pulling/deploying from hosted under proper permissions.
 
-## 6. Phân quyền và an toàn trên mỗi tuyến
+## 6. Permissions and Safety Across Each Path
 
-Hai tuyến truy cập cần ranh giới quyền khác nhau:
+The two access paths require distinct permission boundaries:
 
-| Đối tượng | Quyền mục tiêu | Ví dụ |
+| Actor | Target permissions | Example |
 |---|---|---|
-| Developer/CI resolve | Quyền đọc repository/group cần thiết | `maven-public`, `npm-all`, Docker proxy/group |
-| CI publisher | Quyền thêm hoặc ghi vào **hosted đích**; có thể cần quyền đọc để xác minh | `maven-releases`, `npm-hosted`, `docker-hosted` |
-| CI/CD deployer hoặc runtime | Quyền kéo artifact/image đã được phát hành | Hosted/group/registry phục vụ triển khai |
-| Repository admin | Quản trị cấu hình upstream, group member, quyền, blob store, cleanup | Tài khoản riêng, ghi nhận audit |
+| Developer/CI resolver | Read permission on required repositories/groups | `maven-public`, `npm-all`, Docker proxy/group |
+| CI publisher | Add or write permission on the **target hosted repo**; may need read permission to verify | `maven-releases`, `npm-hosted`, `docker-hosted` |
+| CI/CD deployer or runtime | Permission to pull released artifacts/images | Hosted/group/registry serving deployments |
+| Repository admin | Administer upstream config, group members, permissions, blob stores, cleanup | Dedicated account, audit logged |
 
-Trong Nexus, quyền thường gắn với **privileges/roles** theo repository và thao tác như browse/read/add/edit/delete; chi tiết tên privilege tùy hệ sinh thái và phiên bản. Đừng cấp quyền `delete` hoặc `edit` cho publisher nếu chỉ cần phát hành phiên bản mới. Nếu cần chặn redeploy, cấu hình chính sách trên hosted và kiểm tra hiệu lực bằng tình huống thử nghiệm có kiểm soát.
+In Nexus, permissions typically attach to **privileges/roles** scoped by repository and actions such as browse/read/add/edit/delete; exact privilege names vary by ecosystem and version. Never grant `delete` or `edit` to a publisher if it only needs to publish new versions. To block redeploys, configure the policy on hosted and verify it via controlled testing.
 
-Về bảo mật dependency, **Repository Firewall** (nếu được cấp phép và tích hợp) có thể đánh giá và cách ly component **mới** khi đi vào proxy. Nó không thay thế quyền đọc/ghi Nexus, cũng không tự bảo đảm mọi artifact đã có trong cache là an toàn. **Sonatype Lifecycle** tập trung đánh giá dependency trong ngữ cảnh ứng dụng và policy ở các giai đoạn CI/CD; bước kiểm tra ấy thường nằm trong pipeline trước khi publish. Vì thế một pipeline có thể nhận được package từ proxy nhưng vẫn bị Lifecycle chặn ở cổng phát hành.
+Regarding dependency security, **Repository Firewall** (if licensed and integrated) can evaluate and quarantine **new** components entering through a proxy. It does not replace Nexus read/write permissions, nor does it automatically guarantee all previously cached artifacts are safe. **Sonatype Lifecycle** focuses on evaluating dependencies in application context and policies across CI/CD stages; those checks often run in the pipeline before publish. Thus a pipeline might receive a package from a proxy yet still be blocked by Lifecycle at the release gate.
 
-## 7. Đọc một request log: tìm đúng tuyến và đúng điểm lỗi
+## 7. Reading a Request Log: Finding the Right Path and Failure Point
 
-Khi xử lý sự cố, nên hình dung request thành một bản ghi gồm:
+When troubleshooting, picture a request log entry as containing:
 
 ~~~text
 timestamp | client / service account | method | repository | path
-          | status | bytes | duration | correlation/request id (nếu có)
+          | status | bytes | duration | correlation/request id (if available)
 ~~~
 
-Log thực tế và tên trường tùy phiên bản, format, cấu hình log và reverse proxy. Ví dụ ba dòng **minh họa**, không phải format log mặc định:
+Actual log entries and field names depend on version, format, logging configuration, and reverse proxy. Three **illustrative** lines (not a default log format):
 
 ~~~text
 10:12:03 GET  maven-public   .../slf4j-api-2.0.13.jar   200  68KB
@@ -373,95 +373,95 @@ Log thực tế và tên trường tùy phiên bản, format, cấu hình log v�
 10:13:22 PUT  maven-releases .../billing-api-1.4.0.jar  403  -
 ~~~
 
-Cách đọc:
+How to read them:
 
-- Dòng 1: client đã lấy được JAR qua group. Muốn biết served from hosted hay proxy, cần quan sát repository member, request trace, cache hoặc thông tin quản trị liên quan; mã `200` **không tự nói đó là cache hit**.
-- Dòng 2: `404` có thể do package/version sai, upstream không tồn tại hoặc negative cache; nếu client dùng URL/registry khác với dự kiến thì log có thể không xuất hiện trên Nexus.
-- Dòng 3: publisher bị từ chối khi ghi hosted; kiểm tra principal, privilege và deployment policy. `403` thường liên quan quyền hoặc kiểm soát truy cập, nhưng không thể kết luận nguyên nhân duy nhất mà chưa xem chi tiết response/log.
+- Line 1: the client retrieved the JAR via the group. To tell whether it was served from hosted or proxy, examine member repositories, request traces, cache state, or related admin info; a `200` status **does not by itself prove a cache hit**.
+- Line 2: `404` may be caused by a wrong package/version, missing upstream entry, or negative cache; if the client called a different URL/registry than expected, the request might not appear in Nexus logs at all.
+- Line 3: the publisher was rejected when writing to hosted; inspect principal, privileges, and deployment policy. `403` usually relates to permissions or access controls, though you cannot conclude the exact single cause without inspecting full response/log details.
 
-### 7.1. Bảng chẩn đoán theo triệu chứng
+### 7.1. Symptom-Based Diagnostic Table
 
-| Triệu chứng | Điểm kiểm tra ưu tiên | Điều cần làm rõ |
+| Symptom | Priority checkpoints | What to clarify |
 |---|---|---|
-| Build không hề xuất hiện request trên Nexus | Cache client, `settings.xml`, `.npmrc`, Docker image cache, URL thực tế | Client đã dùng cache cục bộ hay đang đi registry khác? |
-| Chỉ tải lần đầu rất chậm | Upstream, DNS, TLS, timeout, băng thông, cache miss | Có request đi ra upstream và phải fetch nhiều asset không? |
-| Package vừa có trên upstream nhưng Nexus trả `404` | Proxy URL, negative cache TTL, metadata cache, repo group member | Có kết quả không tồn tại đã cache không? |
-| Group lấy nhầm version/nguồn | Thứ tự members, cùng coordinate ở nhiều member, upstream/proxy | Thành viên nào đã phục vụ asset? |
-| Client thấy `401`/`403` | AuthN/AuthZ, token, quyền read/add, reverse proxy, quarantine tích hợp | Lỗi xác thực/quyền hay kiểm soát chính sách? |
-| Proxy `5xx` hoặc timeout | Kết nối upstream, rate limit, chứng chỉ, health của Nexus | Hỏng ở client → Nexus hay Nexus → upstream? |
-| `mvn deploy` lỗi khi release đã tồn tại | Hosted đích, deployment policy, version, quyền edit | Có cấm redeploy một version bất biến không? |
-| `npm publish` tới sai kho | `--registry`, `publishConfig.registry`, scope, token | Client đang gửi vào hosted hay group? |
-| `docker push` upload layer xong nhưng image không pull được | Bước push manifest, registry connector/TLS, tag/digest, quyền | Manifest đã được chấp nhận và tag có tồn tại không? |
-| Dung lượng tăng sau nhiều build | Blob store, số version/snapshot, cleanup, cache proxy | Dữ liệu hosted và proxy chiếm bao nhiêu; cleanup đã reclaim chưa? |
+| Build generates no requests on Nexus at all | Client cache, `settings.xml`, `.npmrc`, Docker image cache, actual URL | Did the client hit local cache or call a different registry? |
+| Only the first download is very slow | Upstream, DNS, TLS, timeout, bandwidth, cache miss | Are requests going upstream and fetching many assets? |
+| Package just appeared upstream yet Nexus returns `404` | Proxy URL, negative cache TTL, metadata cache, repo group members | Is a not-found result currently cached? |
+| Group pulls wrong version/source | Member order, same coordinates across multiple members, upstream/proxy | Which member actually served the asset? |
+| Client receives `401`/`403` | AuthN/AuthZ, token, read/add privileges, reverse proxy, quarantine integration | Is it an auth/permission error or a policy gate? |
+| Proxy `5xx` or timeout | Upstream connectivity, rate limits, certificates, Nexus health | Did it fail at client → Nexus or Nexus → upstream? |
+| `mvn deploy` fails when release already exists | Target hosted repo, deployment policy, version, edit privilege | Are redeploys of an immutable version blocked? |
+| `npm publish` goes to the wrong repo | `--registry`, `publishConfig.registry`, scope, token | Is the client targeting hosted or a group? |
+| `docker push` uploads layers but image cannot be pulled | Manifest push step, registry connector/TLS, tag/digest, permissions | Was the manifest accepted and does the tag exist? |
+| Storage grows rapidly across builds | Blob store, version/snapshot counts, cleanup, proxy cache | How much is hosted vs. proxy, and has cleanup reclaimed space? |
 
-### 7.2. Trình tự điều tra gọn nhưng đủ bằng chứng
+### 7.2. Concise Yet Evidence-Backed Investigation Sequence
 
-1. **Xác nhận client và hành động:** Maven `dependency:get` hay `deploy`? npm `ci` hay `publish`? Docker `pull` hay `push`?
-2. **Xác nhận endpoint thực tế:** hostname, scheme, port, repository, group/hosted/proxy, cấu hình override, proxy HTTP và registry theo scope.
-3. **Kiểm tra danh tính:** ai gửi request, quyền read/add/edit tương ứng, token còn hiệu lực không; với proxy còn có quyền truy cập upstream độc lập.
-4. **Theo dõi asset cụ thể:** coordinate/path/digest, response status, thời điểm, log Nexus/reverse proxy, cache client và cache server.
-5. **Phân biệt thành công từng phần:** Maven deploy có thể đã gửi POM nhưng JAR lỗi; npm có thể xem metadata nhưng không lấy được tarball; Docker có thể upload blob nhưng manifest chưa được push.
-6. **Chọn biện pháp ít gây tác động:** sửa sai URL/quyền, kiểm tra cache TTL và kết nối trước khi xóa cache hoặc thay chính sách redeploy. Nếu phải invalidate cache, hiểu rõ phạm vi ảnh hưởng tới upstream và build.
-7. **Thử lại có thể tái lập:** dùng đúng version/digest, kiểm tra kết quả từ một client/runner sạch và ghi lại nguyên nhân, không chỉ kết luận “lần thử sau chạy được”.
+1. **Confirm the client and action:** Maven `dependency:get` or `deploy`? npm `ci` or `publish`? Docker `pull` or `push`?
+2. **Confirm the actual endpoint:** hostname, scheme, port, repository, group/hosted/proxy, overrides, HTTP proxy, and scoped registries.
+3. **Verify identity:** who sent the request, corresponding read/add/edit permissions, token validity; for proxies, also independent upstream access credentials.
+4. **Trace the specific asset:** coordinates/path/digest, response status, timestamp, Nexus/reverse proxy logs, client cache, and server cache.
+5. **Distinguish partial success:** Maven deploy may have uploaded the POM while the JAR failed; npm may read metadata yet fail fetching the tarball; Docker may upload blobs while the manifest was never pushed.
+6. **Choose the least disruptive action:** fix bad URLs/permissions, inspect cache TTL and connectivity before purging cache or altering redeploy policies. If cache invalidation is required, understand its impact on upstream and builds.
+7. **Reproducible retry:** test with the exact version/digest from a clean client/runner and document the root cause rather than stopping at “the retry worked.”
 
-## 8. Bài thực hành đọc hai luồng
+## 8. Hands-On Exercise Reading Both Flows
 
-Bài thực hành sử dụng các repository mẫu `maven-public`, `maven-central-proxy` và `maven-releases`, cùng Maven client có quyền phù hợp. Không cần quyền admin để quan sát những request mà client tạo, nhưng để kết luận hit/miss cần quyền xem thông tin vận hành hoặc log phía Nexus.
+This exercise uses sample repositories `maven-public`, `maven-central-proxy`, and `maven-releases`, along with a Maven client holding appropriate permissions. Admin privileges are not required to observe client-generated requests, though confirming hit/miss requires permission to view Nexus operational metrics or logs.
 
-### Bài A — Tải qua proxy và xác định đường đi
+### Part A — Download Through Proxy and Trace the Path
 
-**Chuẩn bị:** Maven `settings.xml` trỏ `maven-public`; group có thành viên `maven-central-proxy`; dependency thử chưa được cache tại client hoặc Nexus theo giả định bài lab.
+**Setup:** Maven `settings.xml` points to `maven-public`; the group includes member `maven-central-proxy`; the test dependency is not yet cached on either client or Nexus per lab assumptions.
 
 ~~~bash
 mvn -s settings.xml -B dependency:get -Dartifact=org.slf4j:slf4j-api:2.0.13
 ~~~
 
-Quan sát đường dẫn Maven yêu cầu (POM, JAR và các metadata liên quan). Ghi nhận lần đầu và lần chạy lại:
+Observe the paths Maven requests (POM, JAR, and related metadata). Record the first run and subsequent runs:
 
-| Lần chạy | Client có cache? | Nexus proxy có cache? | Dự kiến |
+| Run | Client cached? | Nexus proxy cached? | Expected behavior |
 |---|---|---|---|
-| 1 | Chưa | Chưa | Có thể fetch từ upstream và lưu cache |
-| 2 | Có | Có | Có thể không gọi Nexus vì Maven dùng `~/.m2` |
-| 3 | Không (client khác) | Có | Có thể lấy từ cache Nexus, không cần tải lại asset |
-| 4 | Không | Cache/metadata hết hạn hoặc negative cache đang hiệu lực | Có thể kiểm tra upstream hoặc trả kết quả cache âm tùy cấu hình |
+| 1 | No | No | Likely fetches from upstream and populates cache |
+| 2 | Yes | Yes | May not call Nexus because Maven uses `~/.m2` |
+| 3 | No (different client) | Yes | Likely served from Nexus cache without redownloading asset |
+| 4 | No | Cache/metadata expired or negative cache active | May revalidate upstream or return cached negative result per config |
 
-**Kết quả cần đọc được:** chỉ nói “proxy cache hit” khi có quan sát hỗ trợ từ phía Nexus, không suy từ tốc độ chạy. Trong môi trường sản xuất, đừng tùy tiện xóa cache chung chỉ để tạo lại case cache miss.
+**Expected takeaway:** only claim a “proxy cache hit” with supporting observations from the Nexus side, never infer it solely from execution speed. In production, do not arbitrarily clear shared caches just to reproduce a cache miss case.
 
-### Bài B — Publish vào hosted và xác minh tiêu thụ
+### Part B — Publish to Hosted and Verify Consumption
 
-**Chuẩn bị:** một dự án Maven demo có `distributionManagement` trỏ `maven-releases`, version release chưa tồn tại, credential publisher có quyền ghi, pipeline build/test thành công.
+**Setup:** a demo Maven project whose `distributionManagement` points to `maven-releases`, using a release version that does not yet exist, publisher credentials with write permission, and a passing build/test pipeline.
 
 ~~~bash
 mvn -s settings.xml -B deploy
 ~~~
 
-Kiểm tra:
+Verify:
 
-1. Maven báo thành công tại bước deploy và hiển thị repo đích đúng là hosted.
-2. Nexus Browser/REST API (nếu được phép) cho thấy các asset kỳ vọng như POM, JAR và metadata/checksum.
-3. Một client chỉ có **quyền đọc** resolve được đúng coordinate/version qua group hoặc hosted.
-4. Nếu cố publish **lại cùng version**, dự đoán trạng thái dựa trên deployment policy của hosted và kiểm chứng trên môi trường thử nghiệm, tránh tác động tới release đang được sử dụng.
+1. Maven reports success at the deploy step and shows the target repository is hosted.
+2. Nexus Browser/REST API (if permitted) shows expected assets such as POM, JAR, and metadata/checksums.
+3. A **read-only** client resolves the exact coordinates/version via group or hosted.
+4. Attempting to publish **the same version again** matches the behavior predicted by hosted’s deployment policy (test in a non-production environment to avoid affecting active releases).
 
-**Kết quả cần đọc được:** một lệnh deploy gồm nhiều giao dịch HTTP; không đánh đồng “đã upload một file” với “release hoàn chỉnh, tiêu thụ được”.
+**Expected takeaway:** a single deploy command issues multiple HTTP transactions; do not equate “one file uploaded” with “a complete, consumable release.”
 
-### Bài C — So sánh Docker pull và push
+### Part C — Compare Docker Pull and Push
 
-Nếu hệ thống đã cấu hình Docker proxy và hosted connector, theo dõi request manifest và blob cho một `docker pull` qua proxy; sau đó build/push image demo với một tag riêng vào hosted. Ghi nhận HTTP operations ở mức registry và kiểm tra pull lại bằng **digest** nếu cần xác minh tính bất biến. Đối chiếu kết quả với các điểm kiểm soát: đăng nhập, TLS/port, dung lượng blob store và quy tắc ghi đè tag.
+If the system already has Docker proxy and hosted connectors configured, trace manifest and blob requests during a `docker pull` via proxy; then build/push a demo image with a dedicated tag to hosted. Record HTTP operations at the registry level and verify pulling back by **digest** when immutability must be confirmed. Cross-check results against checkpoints: login, TLS/port, blob store capacity, and tag overwrite rules.
 
-## 9. Kết luận qua hai câu hỏi vận hành
+## 9. Conclusion Through Two Operational Questions
 
-**“Khi client tải dependency, bytes đến từ đâu?”** Hãy tìm **endpoint đọc → group/member → proxy cache hoặc hosted → upstream nếu cần → client**. Truy vết cả cache tại client, metadata và negative cache trước khi kết luận nguyên nhân.
+**“When a client downloads a dependency, where do the bytes come from?”** Trace **read endpoint → group/members → proxy cache or hosted → upstream if needed → client**. Check client caches, metadata, and negative caches before concluding a root cause.
 
-**“Khi pipeline publish, artifact đã đi đâu và có thể tải lại không?”** Hãy tìm **pipeline → endpoint hosted → xác thực/quyền → validation/deployment policy → metadata và blob store → consumer resolve/pull lại đúng version hoặc digest**. Một bản build thực sự sẵn sàng phát hành khi vừa được publish đúng nơi vừa có thể được tiêu thụ theo cách dự kiến.
+**“When a pipeline publishes, where did the artifact go and can it be downloaded back?”** Trace **pipeline → hosted endpoint → auth/permissions → validation/deployment policy → metadata and blob store → consumer resolving/pulling the exact version or digest**. A build is truly release-ready only when it is both published to the right place and consumable as expected.
 
-## Tài liệu tham khảo
+## References
 
-- [Sonatype Nexus Repository Documentation](https://help.sonatype.com/en/nexus-repository.html) — kiến trúc repository manager, định dạng, quản trị và vận hành.
-- [Repository Types](https://help.sonatype.com/en/repository-types.html) — hosted, proxy và group.
-- [Sonatype Nexus Repository: Maven Repositories](https://help.sonatype.com/en/maven-repositories.html) — nguyên tắc kho Maven.
-- [Sonatype Nexus Repository: npm Repositories](https://help.sonatype.com/en/npm-repositories.html) — registry npm qua Nexus.
-- [Sonatype Nexus Repository: Docker Repositories](https://help.sonatype.com/en/docker-repositories.html) — registry Docker, connector và registry workflow.
-- [Apache Maven: Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html) và [Maven Settings Reference](https://maven.apache.org/settings.html).
-- [npm CLI: Configuring npm](https://docs.npmjs.com/cli/v11/configuring-npm/) và [Docker Distribution HTTP API V2](https://distribution.github.io/distribution/spec/api/).
+- [Sonatype Nexus Repository Documentation](https://help.sonatype.com/en/nexus-repository.html) — repository manager architecture, formats, administration, and operations.
+- [Repository Types](https://help.sonatype.com/en/repository-types.html) — hosted, proxy, and group.
+- [Sonatype Nexus Repository: Maven Repositories](https://help.sonatype.com/en/maven-repositories.html) — Maven repository principles.
+- [Sonatype Nexus Repository: npm Repositories](https://help.sonatype.com/en/npm-repositories.html) — npm registries via Nexus.
+- [Sonatype Nexus Repository: Docker Repositories](https://help.sonatype.com/en/docker-repositories.html) — Docker registries, connectors, and registry workflows.
+- [Apache Maven: Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html) and [Maven Settings Reference](https://maven.apache.org/settings.html).
+- [npm CLI: Configuring npm](https://docs.npmjs.com/cli/v11/configuring-npm/) and [Docker Distribution HTTP API V2](https://distribution.github.io/distribution/spec/api/).
 
-*Các tên repository, host, port, phiên bản, quyền và thao tác CLI trong ví dụ là minh họa. Hành vi cache, kiểm soát truy cập, hỗ trợ định dạng và đường dẫn API cụ thể phải đối chiếu với edition và phiên bản Nexus Repository đang triển khai.*
+*Repository names, hosts, ports, versions, permissions, and CLI commands in examples are illustrative. Exact cache behavior, access controls, format support, and API paths must be verified against the deployed edition and version of Nexus Repository.*

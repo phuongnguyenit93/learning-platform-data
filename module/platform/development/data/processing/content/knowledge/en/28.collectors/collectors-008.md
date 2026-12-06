@@ -1,65 +1,65 @@
-# Nối chuỗi bằng joining với định dạng rõ ràng
+# Joining Strings with Explicit Formatting
 
-> **Chương:** Collector  
-> **Module:** `DATA_PROCESSING` — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Collector  
+> **Module:** `DATA_PROCESSING` — Design data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while handling state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích ba overload `Collectors.joining()`, `joining(delimiter)` và `joining(delimiter, prefix, suffix)`, bao gồm kết quả khi nguồn rỗng, có một phần tử hoặc nhiều phần tử.
-2. Phân biệt **chuyển đối tượng sang chuỗi**, **nối các chuỗi** và **mã hóa/escape theo định dạng đầu ra**; không coi `joining(",")` là bộ ghi CSV/JSON/SQL hoàn chỉnh.
-3. Chọn đúng delimiter, prefix, suffix, newline, charset, locale, timezone, định dạng tiền và thứ tự phần tử theo một **hợp đồng đầu ra** có thể kiểm thử.
-4. Kết hợp `map`, `Collectors.mapping`, `groupingBy` và `Collectors.joining` để xuất danh sách ID hoặc tóm tắt theo nhóm mà không làm mất danh tính bản ghi.
-5. Dùng `String.join` và `StringJoiner` khi nhu cầu đơn giản hoặc cần xây chuỗi theo thủ tục, và nêu khác biệt với terminal collector.
-6. Viết ví dụ Java 17 xuất báo cáo thanh toán theo `customerId` và CSV đúng quy tắc quote cơ bản; kiểm chứng danh sách, thứ tự, `SUM/COUNT` với đáp án độc lập.
-7. Phân tích giới hạn của việc ghép chuỗi khi dữ liệu lớn, chạy `parallelStream`, xử lý batch/streaming/phân tán, retry và công bố kết quả.
-8. Thiết kế kiểm thử các trường hợp rỗng, `null`, ký tự delimiter, dấu nháy kép, CR/LF, Unicode, dữ liệu trùng, thứ tự không xác định và output bị cắt giữa chừng.
+1. Explain the three overloads `Collectors.joining()`, `joining(delimiter)`, and `joining(delimiter, prefix, suffix)`, including their behavior on empty, single-element, and multi-element sources.
+2. Distinguish **converting objects to strings**, **joining strings**, and **output format encoding/escaping**; never treat `joining(",")` as a complete CSV/JSON/SQL writer.
+3. Choose the right delimiter, prefix, suffix, newline, charset, locale, timezone, currency format, and element ordering according to a testable **output contract**.
+4. Combine `map`, `Collectors.mapping`, `groupingBy`, and `Collectors.joining` to export ID lists or per-group summaries without losing record identity.
+5. Use `String.join` and `StringJoiner` when needs are simple or procedural string building is required, and state how they differ from terminal collectors.
+6. Write a Java 17 example exporting payment reports by `customerId` and CSV obeying basic quoting rules; reconcile lists, order, and `SUM/COUNT` against an independent oracle.
+7. Analyze the limits of string joining on large data, `parallelStream`, batch/streaming/distributed processing, retries, and publication.
+8. Design tests covering empty inputs, `null`, delimiter characters inside values, double quotes, CR/LF, Unicode, duplicates, non-deterministic order, and truncated outputs.
 
-## 2. Bối cảnh: một pipeline có nhiều cách biểu diễn cùng dữ liệu
+## 2. Context: One Pipeline With Multiple String Representations of the Same Data
 
-Giả sử hệ thống nhận các sự kiện thanh toán, chỉ tính `PAID` rồi nhóm theo khách hàng:
+Suppose a system receives payment events, keeps only `PAID`, and groups by customer:
 
 ```text
 Source events
   → parse/validate
   → filter(status == PAID)
-  → sort theo khóa công bố
+  → sort by publication key
   → groupBy(customerId)
   → SUM(amountUsd), COUNT(eventId)
-  → xuất báo cáo đọc được + file CSV cho downstream
+  → emit human-readable report + CSV file for downstream
 ```
 
-Các dạng đầu ra có mục tiêu khác nhau:
+Different outputs serve different goals:
 
-- **Thông báo tóm tắt:** `PAID: e-01, e-02, e-03`.
-- **Nhãn trong dashboard:** `[e-01 | e-02]`.
-- **Bản ghi tổng hợp cho từng khách:** `c-01(sum=120.50,count=2,ids=[e-01, e-02])`.
-- **CSV chuẩn hóa:** một hàng gồm `event_id,customer_id,amount_usd,event_time`, mỗi giá trị cần escape đúng quy tắc.
-- **Manifest phiên bản báo cáo:** một chuỗi hoặc tài liệu có thể kiểm chứng checksum và truy nguyên source/rule version.
+- **Summary notification:** `PAID: e-01, e-02, e-03`.
+- **Dashboard label:** `[e-01 | e-02]`.
+- **Per-customer summary line:** `c-01(sum=120.50,count=2,ids=[e-01, e-02])`.
+- **Normalized CSV:** rows with `event_id,customer_id,amount_usd,event_time`, each value escaped per rules.
+- **Report version manifest:** a string or document supporting checksum verification and source/rule version lineage.
 
-Tất cả có thể cần nối chuỗi, nhưng **không có một delimiter mặc định phù hợp cho mọi trường hợp**. Đặt dấu phẩy để hiển thị ID là chuyện khác với tạo CSV có dấu phẩy, dấu nháy kép, CR/LF trong trường dữ liệu.
+All may involve joining strings, yet **no single delimiter fits every case**. Inserting commas to display IDs is completely different from generating CSV where fields themselves can contain commas, double quotes, or CR/LF.
 
-### Tách ba lớp trách nhiệm
+### Separating Three Layers of Responsibility
 
 ```mermaid
 flowchart LR
-    A["Dữ liệu có kiểu: Payment / Stats"] --> B["Chuẩn hóa & chọn thứ tự"]
-    B --> C["Định dạng từng field theo schema"]
-    C --> D["Escape/quote theo định dạng đích"]
+    A["Typed data: Payment / Stats"] --> B["Normalize & pick order"]
+    B --> C["Format each field per schema"]
+    C --> D["Escape/quote per target format"]
     D --> E["Collectors.joining(...)"]
-    E --> F["Chuỗi đầu ra"]
-    F --> G["Kiểm chứng & công bố đúng version"]
+    E --> F["Output string"]
+    F --> G["Verify & publish exact version"]
 ```
 
-`joining` là công cụ **ghép các phần tử `CharSequence` thành một `String`**, không thay thế bước chuẩn hóa, định danh, escaping, validation hay commit của pipeline.
+`joining` **concatenates `CharSequence` elements into one `String`**; it does not replace normalization, identity checks, escaping, validation, or pipeline commits.
 
-## 3. Ba overload của Collectors.joining
+## 3. Three Overloads of Collectors.joining
 
-Trong `java.util.stream.Collectors` có ba phiên bản thông dụng:
+`java.util.stream.Collectors` provides three overloads:
 
 ```java
-// Chữ ký giản lược theo mục đích sư phạm:
+// Simplified signatures for pedagogical clarity:
 Collector<CharSequence, ?, String> joining()
 
 Collector<CharSequence, ?, String> joining(
@@ -71,7 +71,7 @@ Collector<CharSequence, ?, String> joining(
     CharSequence suffix)
 ```
 
-Chúng dùng như **terminal collection**:
+Used as **terminal collection**:
 
 ```java
 List<String> ids = List.of("e-01", "e-02", "e-03");
@@ -89,28 +89,28 @@ String wrapped = ids.stream()
 // "[e-01, e-02, e-03]"
 ```
 
-Cần import `java.util.List` và `java.util.stream.Collectors`. `CharSequence` gồm `String` và các kiểu tương ứng, nhưng trong code báo cáo nên cố định giá trị đầu vào thành chuỗi có định dạng nhất quán.
+Import `java.util.List` and `java.util.stream.Collectors`. `CharSequence` includes `String` and related types, though in reporting code you should normalize inputs into consistently formatted strings.
 
-### Từng thành phần có nghĩa gì?
+### What Each Parameter Means
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| `delimiter` | Chèn **giữa** hai phần tử liên tiếp | `", "`, `" | "`, `"\r\n"` |
-| `prefix` | Đặt đúng **một lần ở đầu toàn kết quả** | `"["`, `"PAID{"` |
-| `suffix` | Đặt đúng **một lần ở cuối toàn kết quả** | `"]"`, `"}"` |
-| Mỗi phần tử | Đã là `CharSequence` hoặc được `map` sang chuỗi | `"e-01"`, `"100.00"` |
+| `delimiter` | Inserted **between** consecutive elements | `", "`, `" | "`, `"\r\n"` |
+| `prefix` | Placed **once at the very start** of the output | `"["`, `"PAID{"` |
+| `suffix` | Placed **once at the very end** of the output | `"]"`, `"}"` |
+| Each element | Already a `CharSequence` or mapped to string | `"e-01"`, `"100.00"` |
 
-Delimiter **không** được tự chèn vào trước phần tử đầu hoặc sau phần tử cuối. Prefix/suffix là bao ngoài **toàn bộ kết quả**, không phải bao mỗi phần tử.
+The delimiter is **never** inserted before the first element or after the last element. Prefix/suffix wrap the **entire result**, not each individual element.
 
-### Một ví dụ tránh nhầm
+### Example Avoiding Common Confusion
 
 ```java
 String result = Stream.of("a", "b")
     .collect(Collectors.joining("|", "BEGIN:", ":END"));
-// "BEGIN:a|b:END", không phải "BEGIN:a:END|BEGIN:b:END".
+// "BEGIN:a|b:END", NOT "BEGIN:a:END|BEGIN:b:END".
 ```
 
-Nếu cần bao từng phần tử trước khi nối:
+To wrap each element individually before joining:
 
 ```java
 String result = Stream.of("a", "b")
@@ -119,17 +119,17 @@ String result = Stream.of("a", "b")
 // "[a], [b]"
 ```
 
-## 4. Nguồn rỗng, một phần tử và kết quả có prefix/suffix
+## 4. Empty Input, Single Element, and Results with Prefix/Suffix
 
-Một điểm bắt buộc biết để không sinh file/báo cáo sai hình dạng là **collector vẫn tạo prefix + suffix khi không có phần tử**, với overload ba tham số.
+A mandatory behavior to know so you never produce malformed files/reports is that **the three-argument overload still emits `prefix + suffix` when there are zero elements**.
 
-| Các phần tử | `joining()` | `joining(", ")` | `joining(", ", "[", "]")` |
+| Elements | `joining()` | `joining(", ")` | `joining(", ", "[", "]")` |
 |---|---|---|---|
-| Rỗng | `""` | `""` | `"[]"` |
-| Một `"a"` | `"a"` | `"a"` | `"[a]"` |
+| Empty | `""` | `""` | `"[]"` |
+| Single `"a"` | `"a"` | `"a"` | `"[a]"` |
 | `"a","b"` | `"ab"` | `"a, b"` | `"[a, b]"` |
 
-Ví dụ Java 17:
+Java 17 example:
 
 ```java
 String emptyPlain = Stream.<String>empty()
@@ -141,24 +141,24 @@ System.out.println(emptyPlain.equals(""));   // true
 System.out.println(emptyWrapped.equals("[]")); // true
 ```
 
-**Quan trọng:** `"[]"` có thể là kết quả hợp lệ cho danh sách rỗng, nhưng không nên được hiểu như “đã xử lý đủ mọi bản ghi” nếu pipeline lỗi trước đó. Rỗng do **không có dữ liệu hợp lệ** khác với rỗng do **đọc nguồn thất bại**.
+**Important:** `"[]"` may be a valid result for an empty list, yet must never be misinterpreted as "all records processed" if the pipeline failed earlier. Empty because **zero valid records exist** differs from empty because **reading the source failed**.
 
-### Delimiter có xuống dòng
+### Delimiters Containing Newlines
 
 ```java
 String lines = Stream.of("header", "row-1", "row-2")
     .collect(Collectors.joining("\n", "", "\n"));
 ```
 
-Chuỗi tạo ra có **newline cuối cùng** theo quyết định ở suffix. Nếu không muốn newline cuối, dùng `joining("\n")`. Nếu hợp đồng CSV yêu cầu CRLF, dùng `"\r\n"` rõ ràng; không mặc định `System.lineSeparator()` phù hợp với mọi consumer hoặc checksum.
+The resulting string includes a **trailing newline** specified by `suffix`. Without a trailing newline, use `joining("\n")`. If a CSV contract specifies CRLF, use `"\r\n"` explicitly; never assume `System.lineSeparator()` fits every consumer or checksum.
 
-### Không nhầm output rỗng với lỗi format
+### Do Not Mistake Empty Output for a Format Bug
 
-Với `joining("\n", "START\n", "\nEND")` trên Stream rỗng, kết quả là `"START\n\nEND"` (có hai newline liền nhau do prefix và suffix). Đây là phép nối đúng hợp đồng; nếu muốn khác, phải chọn prefix/suffix hoặc xử lý trường hợp rỗng có chủ đích.
+With `joining("\n", "START\n", "\nEND")` on an empty Stream, the output is `"START\n\nEND"` (two consecutive newlines from prefix and suffix). That follows the joining contract; if you want different output on empty streams, pick prefix/suffix accordingly or handle empty explicitly.
 
-## 5. Dữ liệu đầu vào phải là CharSequence: dùng map/mapping
+## 5. Inputs Must Be CharSequence: Use map or mapping
 
-`Collectors.joining` không tự biết cách định dạng một `Payment`, `BigDecimal` hoặc `Instant`. Với Stream các đối tượng nghiệp vụ, trước tiên phải map sang chuỗi có schema rõ:
+`Collectors.joining` does not automatically know how to format a `Payment`, `BigDecimal`, or `Instant`. For Streams of domain objects, map them to schema-compliant strings first:
 
 ```java
 record Item(String id, int quantity) {}
@@ -172,19 +172,19 @@ String ids = Stream.of(
 // "[l-01, l-02]"
 ```
 
-Nếu viết:
+If you write:
 
 ```java
-// Sai mục đích: nối toString() tùy implementation,
-// có thể không đúng schema đầu ra.
+// Wrong purpose: joins implementation-dependent toString(),
+// which may violate the output schema.
 items.stream()
     .map(Object::toString)
     .collect(Collectors.joining(","));
 ```
 
-thì định dạng bị phụ thuộc vào `toString()` của object: có thể thay đổi khi refactor class, thêm field hoặc nâng phiên bản Java. Đối với export có consumer, cần **hàm format tường minh** theo hợp đồng.
+the format depends on the object's `toString()`, which can shift during class refactors, field additions, or Java upgrades. Exports meant for consumers require an **explicit formatting function** per contract.
 
-### Map và joining là hai lớp
+### Mapping and Joining Are Two Separate Layers
 
 ```java
 List<BigDecimal> amounts = List.of(
@@ -198,26 +198,26 @@ String amountText = amounts.stream()
 // "100.00, 20.50"
 ```
 
-`BigDecimal::toPlainString` cho cách biểu diễn thập phân không dùng ký pháp mũ; nó không tự chốt currency, scale, rounding hay chính sách xuất `null`. Các điều kiện đó phải được kiểm tra/chuẩn hóa ở stage trước.
+`BigDecimal::toPlainString` produces plain decimal notation without scientific exponents; it does not enforce currency, scale, rounding, or `null` output policy. Validate and normalize those in an earlier stage.
 
-### Tránh ghép từ nhiều kiểu mà không có schema
+### Avoid Joining Debug Forms Without a Schema
 
 ```text
 "[Payment[eventId=e-01, amount=100.00], Payment[...]]"
 ```
 
-Đây là dạng `toString()` dành cho debug của record hoặc List, **không phải schema ổn định để đọc lại**. Nếu downstream cần parse, dùng CSV với escaping đúng, JSON serializer, Protocol Buffers, Avro hoặc hợp đồng định dạng phù hợp.
+That is debug `toString()` output for records/Lists, **not a stable schema for re-parsing**. When downstream must parse outputs, use properly escaped CSV, a JSON serializer, Protocol Buffers, Avro, or a formal serialization contract.
 
-## 6. String.join, StringJoiner và Collectors.joining: chọn đúng công cụ
+## 6. String.join, StringJoiner, and Collectors.joining: Choosing the Right Tool
 
-| Công cụ | Dữ liệu đầu vào | Phù hợp | Chú ý |
+| Tool | Input | Best For | Caveats |
 |---|---|---|---|
-| `String.join(delimiter, elements...)` | Mảng varargs `CharSequence` hoặc `Iterable<? extends CharSequence>` | Ghép một tập chuỗi có sẵn | Không có overload prefix/suffix; null handling cần kiểm soát |
-| `new StringJoiner(delimiter,prefix,suffix)` | Thêm từng giá trị bằng `add` | Tạo chuỗi theo thủ tục, xử lý rỗng/ghép từng phần | `merge` có hợp đồng riêng; không phải stream collector |
-| `Collectors.joining(...)` | Stream `CharSequence` | Terminal collector, kết hợp `map/filter/sorted/groupingBy` | Giữ output trong RAM đến khi hoàn tất |
-| `StringBuilder` | Ghép từng phần có điều kiện rất linh hoạt | Tối ưu quy trình thủ tục, điều khiển output | Tự quản lý delimiter, escape, và trạng thái rỗng |
+| `String.join(delimiter, elements...)` | Varargs `CharSequence` or `Iterable<? extends CharSequence>` | Joining an existing collection/array of strings | No prefix/suffix overload; null handling must be guarded |
+| `new StringJoiner(delimiter,prefix,suffix)` | Imperative `add` calls | Procedural string assembly, empty-value control, partial merging | `merge` has specific semantics; not a stream collector |
+| `Collectors.joining(...)` | `Stream<CharSequence>` | Terminal collector paired with `map/filter/sorted/groupingBy` | Buffers full output in RAM until completion |
+| `StringBuilder` | Fine-grained conditional appends | Procedural optimization, tight output control | Manual delimiter, escaping, and empty-state management |
 
-Ví dụ:
+Example:
 
 ```java
 List<String> ids = List.of("e-01", "e-02");
@@ -235,52 +235,52 @@ String c = joiner.toString();
 // c == "[e-01 | e-02]"
 ```
 
-`StringJoiner` thuộc `java.util`. Nếu dùng thủ tục, vẫn phải tự format/escape từng phần tử trước khi gọi `add`.
+`StringJoiner` resides in `java.util`. Even when building procedurally, you must still format and escape each element before calling `add`.
 
 ### StringJoiner.setEmptyValue
 
 ```java
 StringJoiner j = new StringJoiner(", ", "[", "]");
 System.out.println(j); // []
-j.setEmptyValue("(không có)");
-System.out.println(j); // (không có)
+j.setEmptyValue("(none)");
+System.out.println(j); // (none)
 j.add("e-01");
 System.out.println(j); // [e-01]
 ```
 
-`setEmptyValue` chỉ ảnh hưởng **trạng thái chưa có phần tử**. Khi đã `add` phần tử, StringJoiner dùng delimiter/prefix/suffix như thông thường. `Collectors.joining` không có tham số `emptyValue`; nếu cần một chuỗi đặc biệt khi rỗng, hãy xử lý sau terminal hoặc dùng collector/formatter riêng có kiểm thử.
+`setEmptyValue` affects only the **zero-element state**. Once any element is `add`ed, `StringJoiner` uses its delimiter, prefix, and suffix normally. `Collectors.joining` has no `emptyValue` parameter; if you need a special string on empty inputs, handle it after the terminal op or write a tested custom collector/formatter.
 
-### Null có thể thành văn bản "null"
+### Null Can Become Literal Text `"null"`
 
-`StringJoiner.add(null)` thêm biểu diễn chuỗi `"null"` theo contract. Với `String.join`, phần tử `null` cũng có thể trở thành chữ `"null"`; `Collectors.joining` dùng cơ chế ghép `CharSequence` tương ứng. **Không dùng hành vi đó làm chính sách chuyển lỗi sang dữ liệu hợp lệ**. Cần quyết định trước: reject, hiển thị `"(missing)"` có chủ đích hoặc output typed null ở serializer phù hợp.
+`StringJoiner.add(null)` appends the text `"null"` per contract. With `String.join`, `null` elements can also turn into `"null"`; `Collectors.joining` behaves identically via its underlying `CharSequence` joining. **Never use that behavior to silently turn errors into valid-looking text.** Decide upfront: reject, render an intentional `"(missing)"`, or emit typed nulls via an appropriate serializer.
 
-## 7. Đặt hợp đồng định dạng trước khi viết code
+## 7. Define the Output Format Contract Before Coding
 
-Một file report có thể là giao diện giữa nhiều hệ thống. Hợp đồng đầu ra phải trả lời:
+An exported report file is an interface between systems. The output contract must specify:
 
-| Quyết định | Ví dụ rõ ràng | Hậu quả nếu bỏ qua |
+| Decision | Explicit Example | Consequence If Omitted |
 |---|---|---|
-| Tập bản ghi | Chỉ `status=PAID`, sau validation | Lẫn PENDING, lọt dữ liệu lỗi |
-| Khóa sort | `customerId ASC, eventId ASC` | Output/checksum thay đổi giữa lần chạy |
-| Field order | `event_id,customer_id,amount_usd,event_time` | Consumer đọc sai cột |
-| Dấu phân cách | CSV dùng dấu phẩy, report ID dùng `", "` | Ambiguity khi nội dung có dấu phân cách |
-| Escape/quote | CSV quote theo dấu phẩy/quote/CR/LF | Không parse lại được |
-| Charset | UTF-8 | Lỗi đọc Unicode |
-| Newline | CRLF `"\r\n"` cho CSV | Checksum khác giữa OS |
-| Số tiền | Decimal USD scale 2, `toPlainString()` | Sai cent/locale/dấu thập phân |
-| Thời gian | UTC ISO-8601 `Instant.toString()` | Dịch giờ, format không ổn định |
-| Null/missing | Reject hoặc sentinel có quy ước | Nhầm thiếu dữ liệu với chữ `"null"` |
-| Dữ liệu trùng | Theo `eventId`/revision và policy | SUM/COUNT sai sau replay |
-| Phiên bản | `sourceSnapshotId`, `ruleVersion`, `reportVersion` | Không tái hiện được report |
-| Ranh giới công bố | Ghi staging rồi atomic manifest | Reader thấy file dở dang |
+| Record scope | `status=PAID` only, post-validation | Mixes `PENDING` or leaks invalid records |
+| Sort key | `customerId ASC, eventId ASC` | Output/checksum changes across runs |
+| Field order | `event_id,customer_id,amount_usd,event_time` | Consumers misread columns |
+| Delimiter | Comma for CSV, `", "` for display IDs | Ambiguity when values contain delimiters |
+| Escaping/quoting | CSV quoting for comma, quote, CR, LF | Fails to re-parse |
+| Charset | UTF-8 | Corrupts Unicode text |
+| Newline | CRLF `"\r\n"` for CSV | Checksum differs across OSes |
+| Money format | USD decimal scale 2, `toPlainString()` | Wrong cents, locale formatting, decimal marks |
+| Timestamps | UTC ISO-8601 `Instant.toString()` | Timezone drift, inconsistent format |
+| Null/missing | Reject or agreed sentinel | Confuses missing data with literal `"null"` |
+| Duplicates | By `eventId`/revision and policy | Wrong `SUM/COUNT` after replay |
+| Versioning | `sourceSnapshotId`, `ruleVersion`, `reportVersion` | Report cannot be reproduced |
+| Publication boundary | Write staging then atomic manifest | Readers observe half-written files |
 
-**Không dùng `Locale.getDefault()` khi xuất định dạng máy đọc ổn định** trừ khi locale là một phần hợp đồng. Ví dụ Java `String.format("%,.2f", value)` có thể cho dấu ngăn cách số khác theo locale, không nên dùng thay `BigDecimal.toPlainString` nếu CSV yêu cầu dấu chấm thập phân.
+**Never use `Locale.getDefault()` for stable machine-readable exports** unless locale is explicitly part of the contract. For instance, `String.format("%,.2f", value)` varies decimal separators by locale and must not replace `BigDecimal.toPlainString` when CSV requires a dot decimal point.
 
-## 8. Dữ liệu mẫu: nguồn không theo thứ tự công bố
+## 8. Sample Dataset: Source Order Differs from Publication Order
 
-Một job đọc bảy payment, trong đó sáu PAID và một PENDING. Thứ tự đọc cố ý **không** trùng thứ tự cần xuất:
+A job reads seven payments: six `PAID` and one `PENDING`. Read order intentionally **does not** match publication order:
 
-| Thứ tự nguồn | eventId | customerId | status | amountUsd | eventTime (UTC) |
+| Source Order | eventId | customerId | status | amountUsd | eventTime (UTC) |
 |---:|---|---|---|---:|---|
 | 1 | e-04 | c-02 | PAID | 5.00 | 2026-11-29T10:04:00Z |
 | 2 | e-01 | c-01 | PAID | 100.00 | 2026-11-29T10:01:00Z |
@@ -290,36 +290,36 @@ Một job đọc bảy payment, trong đó sáu PAID và một PENDING. Thứ t�
 | 6 | e-02 | c-01 | PAID | 20.50 | 2026-11-29T10:02:00Z |
 | 7 | e-06 | c-03 | PAID | 12.50 | 2026-11-29T10:06:00Z |
 
-Sau validate, filter và sort `(customerId,eventId)`, sáu PAID theo thứ tự:
+After validation, filtering, and sorting by `(customerId,eventId)`, the six PAID events are ordered:
 
 ```text
 e-01, e-02, e-03, e-04, e-06, e-07
 ```
 
-Tổng hợp đúng:
+Expected aggregation:
 
-| customerId | eventIds theo thứ tự | SUM(amountUsd) | COUNT |
+| customerId | Ordered eventIds | SUM(amountUsd) | COUNT |
 |---|---|---:|---:|
 | c-01 | e-01, e-02 | 120.50 | 2 |
 | c-02 | e-03, e-04 | 45.00 | 2 |
 | c-03 | e-06, e-07 | 20.00 | 2 |
-| **Tổng** | **6 PAID** | **185.50** | **6** |
+| **Total** | **6 PAID** | **185.50** | **6** |
 
-**Lưu ý:** payment `PENDING` có amount 999.00 hợp lệ về schema nhưng **không đóng góp** doanh thu. Việc nó bị lọc không phải lỗi parse, không phải bản ghi mất và không làm tăng `COUNT(PAID)`.
+**Note:** the `PENDING` payment of 999.00 is schema-valid yet **contributes no revenue**. Filtering it out is neither a parse error nor a lost record, and must not increment `COUNT(PAID)`.
 
-## 9. Java 17 hoàn chỉnh: joining báo cáo và CSV với format kiểm chứng
+## 9. Complete Java 17 Example: Joining Reports and Formatted CSV with Verification
 
-Chương trình chỉ dùng thư viện Java 17 tiêu chuẩn. Nó:
+This program uses only standard Java 17 libraries. It:
 
-1. Validate bảy payment, kiểm tra event ID không trùng trong source snapshot.
-2. Filter PAID và sort theo `(customerId,eventId)`.
-3. Dùng `groupingBy(..., mapping(..., joining(...)))` để ghép danh sách ID theo khách.
-4. Dùng `Map.merge` với `BigDecimal` để tính `SUM/COUNT` độc lập việc nối chuỗi.
-5. Dùng `Collectors.joining(" | ", "REPORT{", "}")` để tạo thông báo cố định.
-6. Tạo CSV với header, cột cố định, quote dấu phẩy/dấu nháy kép/CR/LF và newline CRLF.
-7. So với oracle tính tay, expected report string và expected CSV string trước khi in thành công.
+1. Validates seven payments and verifies event IDs are unique in the source snapshot.
+2. Filters `PAID` and sorts by `(customerId,eventId)`.
+3. Uses `groupingBy(..., mapping(..., joining(...)))` to format per-customer ID lists.
+4. Uses `Map.merge` with `BigDecimal` to compute `SUM/COUNT` independently of string joining.
+5. Uses `Collectors.joining(" | ", "REPORT{", "}")` to build the canonical summary message.
+6. Builds CSV with header, fixed column order, quoting for commas/quotes/CR/LF, and CRLF newlines.
+7. Asserts against a hand-computed oracle, expected report string, and expected CSV string before printing success.
 
-Lưu thành `JoiningReportExample.java`:
+Save as `JoiningReportExample.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -379,9 +379,9 @@ public class JoiningReportExample {
         return p;
     }
 
-    // Escaping CSV cú pháp cơ bản: dấu nháy kép bên trong được
-    // nhân đôi; các trường có comma, quote, CR/LF được bao quote.
-    // Đây KHÔNG phải chính sách ngăn formula injection khi mở Excel.
+    // Basic syntactic CSV escaping: embedded quotes are doubled;
+    // fields with comma, quote, CR/LF are wrapped in quotes.
+    // This is NOT a formula-injection defense when opened in Excel.
     static String csvCell(String text) {
         Objects.requireNonNull(text, "CSV_NULL_FIELD");
         boolean quote = text.indexOf(',') >= 0
@@ -419,7 +419,7 @@ public class JoiningReportExample {
                 "12.50", "2026-11-29T10:06:00Z")
         );
 
-        // Không làm mất provenance vì lỗi validation hoặc duplicate.
+        // Do not lose provenance on validation or duplicate errors.
         Set<String> seenEventIds = new HashSet<>();
         for (Payment p : source) {
             validate(p);
@@ -470,7 +470,7 @@ public class JoiningReportExample {
             )
             .collect(Collectors.joining("\r\n", "", "\r\n"));
 
-        // Đáp án độc lập theo hợp đồng đã chốt.
+        // Independent oracle matching the locked contract.
         Map<String, Stats> expectedStats = Map.of(
             "c-01", new Stats(new BigDecimal("120.50"), 2),
             "c-02", new Stats(new BigDecimal("45.00"), 2),
@@ -526,7 +526,7 @@ public class JoiningReportExample {
 }
 ```
 
-### Đầu ra dự kiến
+### Expected Output
 
 ```text
 Read=7 Paid=6 Filtered=1
@@ -536,44 +536,45 @@ Total amount=185.50 count=6
 Reconciled=true
 ```
 
-Chương trình **kiểm tra chính xác cả CSV dự kiến** nhưng không in toàn bộ CSV, giúp output terminal gọn và tránh nhầm newline `CRLF` với newline do terminal tự thêm.
+The program **verifies the exact expected CSV string** without printing the entire CSV, keeping terminal output concise and avoiding confusion between `CRLF` newlines and terminal line endings.
 
-Ví dụ chỉ xử lý snapshot nhỏ bất biến trong một JVM. Nó không ghi ra disk, không thực hiện transaction, checkpoint hoặc Content QA, và không chứng minh CSV an toàn trước formula injection trong phần mềm bảng tính.
-## 10. Phân tích ví dụ Java: nguyên nhân từng lựa chọn
+The example processes only a small immutable snapshot inside a single JVM. It does not write to disk, run transactions, checkpoint, perform Content QA, or prove CSV safety against formula injection in spreadsheet software.
 
-### Vì sao validate trước khi filter?
+## 10. Analyzing the Java Example: Why Each Choice Was Made
 
-Chương trình duyệt `source` và gọi `validate` trước khi tạo Stream PAID. Nếu một payment PENDING có `amountUsd=null` hoặc thời gian không xác định, nó vẫn vi phạm schema của bộ dữ liệu, dù không được tính doanh thu. Đưa `filter(status==PAID)` lên trước validation có thể khiến lỗi dữ liệu không được phát hiện; chỉ làm vậy nếu **hợp đồng nghiệp vụ** cho phép bỏ qua hoàn toàn payload PENDING.
+### Why Validate Before Filtering?
 
-### Vì sao sort trước joining?
+The program loops over `source` calling `validate` before constructing the `PAID` Stream. If a `PENDING` payment has `amountUsd=null` or an unknown timestamp, it still violates dataset schema even though it contributes no revenue. Putting `filter(status==PAID)` before validation could leave bad data undetected; do that only if the **business contract** allows ignoring `PENDING` payloads completely.
 
-Nguồn được cố tình sắp lộn xộn. `sorted(comparing(customerId).thenComparing(eventId))` chốt thứ tự công bố. `Collectors.joining` ghép theo thứ tự các phần tử **được stream cung cấp**, không tự sort. Nếu bỏ `sorted`, ID trong report theo khách sẽ phụ thuộc thứ tự đọc; cùng tập payment có thể cho chuỗi khác nhau.
+### Why Sort Before Joining?
 
-### Vì sao dùng TreeMap ở hai chỗ?
+The source is intentionally unordered. `sorted(comparing(customerId).thenComparing(eventId))` locks down publication order. `Collectors.joining` joins elements **in the order supplied by the stream**; it never sorts on its own. Removing `sorted` would make each customer's ID list depend on read order—producing different strings for the same payment set.
 
-- `groupingBy(Payment::customerId, TreeMap::new, ...)` giữ danh sách chuỗi ID theo khóa khách hàng đã sắp.
-- `Map<String,Stats> totals = new TreeMap<>()` giữ các dòng summary theo thứ tự khóa cho `entrySet().stream()`.
+### Why Use TreeMap in Two Places?
 
-Dùng `HashMap` thay vì `TreeMap` không làm sai phép SUM/COUNT nếu xử lý đúng, nhưng **không thể cam kết** thứ tự trong chuỗi báo cáo.
+- `groupingBy(Payment::customerId, TreeMap::new, ...)` orders ID string lists by sorted customer key.
+- `Map<String,Stats> totals = new TreeMap<>()` orders summary rows by customer key for `entrySet().stream()`.
 
-### Vì sao ghép ID trong downstream Collector?
+Using `HashMap` instead of `TreeMap` would not alter `SUM/COUNT`, yet **would make the report string order unguaranteed**.
 
-`Collectors.mapping(Payment::eventId, Collectors.joining(", ", "[", "]"))` cho phép nhóm payment theo khách và xuất danh sách ID trong cùng một bước collect. Đây là việc **định dạng nhãn cho nhóm**, không phải thay thế map `Stats` hay một ledger chống trùng theo `eventId`.
+### Why Join IDs Inside the Downstream Collector?
 
-### Vì sao CSV cần hai lớp join?
+`Collectors.mapping(Payment::eventId, Collectors.joining(", ", "[", "]"))` groups payments by customer and formats the ID list in one collect pass. This **formats a group label**; it does not replace the `Stats` map or an `eventId` deduplication ledger.
 
-- `String.join(",", encodedFields...)` ghép **các cột trong một hàng** sau khi mỗi cột đã `csvCell` escape.
-- `Collectors.joining("\r\n", "", "\r\n")` ghép **các hàng**, có header và dấu CRLF cuối.
+### Why Does CSV Need Two Join Layers?
 
-Nếu dùng một dấu phẩy xuyên cả hai cấp, output sẽ mất ranh giới hàng/cột và không parse lại được.
+- `String.join(",", encodedFields...)` joins **columns within one row** after each field passes through `csvCell`.
+- `Collectors.joining("\r\n", "", "\r\n")` joins **rows**, including header and trailing CRLF.
 
-### Vì sao có expected report string và expected CSV string?
+Using a comma across both levels would erase row/column boundaries and break parsing.
 
-Hai cách xây chuỗi dùng quy tắc giống nhau có thể **cùng mắc một lỗi**. Đáp án chữ cố định với source snapshot nhỏ cho phép phát hiện thay đổi separator, thứ tự, field order, precision hoặc newline. Chương trình còn kiểm tra `SUM/COUNT` bằng `BigDecimal`, vì output chuỗi đẹp chưa chắc có số liệu đúng.
+### Why Assert Exact Expected Report and CSV Strings?
 
-## 11. Kết hợp groupingBy, mapping và joining
+Two code paths building strings under the same buggy helper can **share the same bug**. Hardcoded expected strings for a small snapshot catch changes in separators, ordering, field layout, decimal precision, or newlines. The program also reconciles `SUM/COUNT` via `BigDecimal`, since pretty strings alone do not guarantee right numbers.
 
-Với `Stream<Payment>` đã được validate và sort phù hợp, ta có thể lấy **chuỗi event IDs theo khách**:
+## 11. Combining groupingBy, mapping, and joining
+
+Given a validated and appropriately sorted `Stream<Payment>`, you can produce **per-customer event ID strings**:
 
 ```java
 Map<String, String> idsByCustomer = paid.stream()
@@ -587,7 +588,7 @@ Map<String, String> idsByCustomer = paid.stream()
     ));
 ```
 
-Ví dụ:
+Example:
 
 ```text
 c-01 → {e-01; e-02}
@@ -595,14 +596,14 @@ c-02 → {e-03; e-04}
 c-03 → {e-06; e-07}
 ```
 
-`groupingBy` chỉ chọn nhóm, `mapping` đổi `Payment` sang `String eventId`, `joining` ghép chuỗi cho từng nhóm. Một nhóm có nhiều payment tạo một chuỗi, nhưng **không có nghĩa nó có một business event**.
+`groupingBy` picks the group, `mapping` converts `Payment` to `String eventId`, and `joining` builds each group's string. One group of multiple payments yields one string, which **does not mean it represents a single business event**.
 
-### Filtering trước và sau grouping khác nhau
+### Filtering Before vs. After Grouping Differs
 
-Hai pipeline có thể tạo tập **khóa nhóm** khác nhau:
+Two pipelines can produce different **group key sets**:
 
 ```java
-// A: chỉ nhóm những khách có payment PAID.
+// A: group only customers having PAID payments.
 Map<String, String> paidOnly = source.stream()
     .filter(p -> p.status() == Status.PAID)
     .collect(Collectors.groupingBy(
@@ -612,7 +613,7 @@ Map<String, String> paidOnly = source.stream()
             Collectors.joining(", ", "[", "]"))
     ));
 
-// B: tạo nhóm cho mọi khách, kể cả khách chỉ có PENDING.
+// B: create groups for all customers, even those with only PENDING.
 Map<String, String> allCustomers = source.stream()
     .collect(Collectors.groupingBy(
         Payment::customerId,
@@ -625,15 +626,15 @@ Map<String, String> allCustomers = source.stream()
     ));
 ```
 
-Ở B, một khách chỉ có PENDING vẫn có thể xuất hiện với `"[]"`; ở A, khách đó **không có key**. Đây là khác biệt nghiệp vụ quan trọng nếu dashboard cần phân biệt “không có doanh thu” và “không có khách trong báo cáo”. `Collectors.filtering` có từ Java 9 và dùng được trong Java 17.
+In B, a customer with only `PENDING` still appears with `"[]"`; in A, that customer **has no key**. This is an important business distinction when dashboards differentiate "zero revenue" from "customer absent from report." `Collectors.filtering` was added in Java 9 and works in Java 17.
 
-### Khi dữ liệu con là List: flatMapping + joining
+### When Nested Data Is a List: flatMapping + joining
 
-Nếu một `Order` chứa nhiều mã dòng hàng:
+If an `Order` holds multiple line IDs:
 
 ```java
-// Mẫu minh họa: Order có customerId() và lines(),
-// Line có id(); các kiểu không thuộc demo Payment ở mục 9.
+// Illustrative snippet: Order has customerId() and lines(),
+// Line has id(); types do not belong to Section 9's Payment demo.
 Map<String, String> lineIds = orders.stream()
     .collect(Collectors.groupingBy(
         Order::customerId,
@@ -645,69 +646,69 @@ Map<String, String> lineIds = orders.stream()
     ));
 ```
 
-`flatMapping` là downstream collector (Java 9+), làm phẳng danh sách con bên trong nhóm. Phép này vẫn cần kiểm soát null, danh tính line và thứ tự. Một đơn rỗng không tạo ID, nhưng vẫn có thể làm xuất hiện nhóm với `"[]"` nếu upstream grouping giữ khách.
+`flatMapping` is a downstream collector (Java 9+) that flattens child lists inside each group. You must still enforce null checks, line identities, and ordering. An empty order adds no IDs, yet still keeps the customer group with `"[]"` if the outer grouping sees that customer.
 
-## 12. CSV: delimiter không thể thay thế escaping
+## 12. CSV: Delimiters Cannot Replace Escaping
 
-CSV dùng dấu phẩy làm dấu phân cách trường, nhưng một field hợp lệ cũng có thể chứa **dấu phẩy, dấu nháy kép hoặc xuống dòng**.
+CSV uses commas as field delimiters, yet valid field values can contain **commas, double quotes, or newlines**.
 
-Ví dụ:
+Example:
 
 ```text
 customerName = Nguyen, An
 note         = He said "OK"
-description  = Dong 1\nDong 2
+description  = Line 1\nLine 2
 ```
 
-Nếu nối trực tiếp:
+Joining directly:
 
 ```java
 String row = String.join(",",
     customerName, note, description);
 ```
 
-thì CSV parser có thể hiểu `Nguyen` và `An` thành hai cột khác nhau, dấu nháy phá cấu trúc hoặc newline cắt một record thành hai.
+causes CSV parsers to split `Nguyen` and `An` into two columns, break on quotes, or split one record into two across the newline.
 
-### Quy tắc quote CSV thông dụng
+### Common CSV Quoting Rules
 
-Với CSV theo cú pháp RFC 4180 cơ bản:
+For basic RFC 4180 CSV syntax:
 
-1. Các trường chứa dấu phẩy, dấu nháy kép, CR hoặc LF phải được **bao quanh bằng dấu nháy kép**.
-2. Dấu nháy kép bên trong field được **lặp đôi**.
-3. Nếu không có các ký tự đặc biệt đó, có thể giữ unquoted field theo hợp đồng.
-4. Dấu phân cách các hàng thường là `CRLF`; cần chốt với consumer cụ thể.
-5. Header và thứ tự cột phải được xác định rõ.
+1. Fields containing commas, double quotes, CR, or LF must be **wrapped in double quotes**.
+2. Double quotes inside a field must be **doubled**.
+3. Fields without special characters may remain unquoted per contract.
+4. Row delimiters are normally `CRLF`; confirm with the specific consumer.
+5. Header names and column order must be defined explicitly.
 
-Hàm `csvCell` ở mục 9 thực hiện các quy tắc cần thiết cho ví dụ.
+The `csvCell` helper in Section 9 implements the necessary syntax rules for the example.
 
-| Giá trị nguồn | Sau `csvCell` |
+| Source Value | After `csvCell` |
 |---|---|
 | `abc` | `abc` |
 | `a,b` | `"a,b"` |
 | `a"b` | `"a""b"` |
 | `a` + newline + `b` | `"a` + newline + `b"` |
-| Rỗng `""` | Field rỗng, không phải literal `null` |
+| Empty `""` | Empty field, not literal `null` |
 
-### Tại sao split(",") không thể đọc lại CSV tổng quát?
+### Why `split(",")` Cannot Parse General CSV
 
 ```csv
 event_id,customer_name,description
 e-01,"Nguyen, An","He said ""OK"""
 ```
 
-`String.split(",")` sẽ tách cả dấu phẩy **trong** quoted field. Nếu CSV có newline trong quoted field, `BufferedReader.readLine()` đơn thuần cũng không trả đúng một CSV record. Để đọc file thật, dùng CSV parser được kiểm chứng và giữ source locator/record ordinal.
+`String.split(",")` splits commas **inside** quoted fields. With embedded newlines inside quoted fields, `BufferedReader.readLine()` alone also fails to read one complete CSV record. To parse real files, use a vetted CSV parser and retain source locators/record ordinals.
 
-### Quoting tất cả field cũng là lựa chọn
+### Quoting All Fields Is Also an Option
 
-Một số hệ quy định **mọi field đều được bao quote**, kể cả không có ký tự đặc biệt. Điều đó hợp lệ nếu consumer hỗ trợ; hãy chọn quy tắc nhất quán và kiểm thử. Hàm `csvCell` trong ví dụ chỉ quote khi cần, nên output ngắn hơn nhưng vẫn đúng cú pháp cơ bản.
+Some systems require **quoting every field**, even when no special characters appear. That is valid if consumers support it; pick a consistent rule and test it. `csvCell` in the example quotes only when necessary, keeping outputs shorter while remaining syntactically compliant.
 
-### Không trộn CSV với dấu phẩy thập phân theo locale
+### Never Mix CSV with Locale Decimal Commas
 
-Nếu `amount=1.234,50` được format theo một locale dùng dấu phẩy thập phân, dữ liệu không còn khớp schema `amount_usd` dùng `"."` làm dấu thập phân. Có thể quote chuỗi, nhưng consumer còn phải biết nó là tiền hay văn bản theo locale. Với schema đã chốt USD decimal, `BigDecimal.toPlainString()` sau validation scale 2 là cách rõ hơn.
+If `amount=1.234,50` is formatted under a locale using comma decimals, it violates an `amount_usd` schema specifying dot decimals `"."`. Quoting it still leaves consumers guessing whether it is money or locale-formatted text. For a USD decimal schema, `BigDecimal.toPlainString()` after scale-2 validation is far clearer.
 
-## 13. CSV hợp lệ vẫn có thể không an toàn khi mở bằng phần mềm bảng tính
+## 13. Valid CSV Can Still Be Unsafe in Spreadsheet Software
 
-**CSV quoting chống lỗi cấu trúc, không tự ngăn formula injection.** Một giá trị do người dùng nhập có thể bắt đầu bằng các ký tự mà Excel hoặc phần mềm bảng tính diễn giải là công thức, ví dụ:
+**CSV quoting prevents syntax corruption; it does not prevent formula injection.** User-supplied text can begin with characters interpreted by Excel or spreadsheet tools as formulas, such as:
 
 ```text
 =1+1
@@ -716,66 +717,66 @@ Nếu `amount=1.234,50` được format theo một locale dùng dấu phẩy th�
 @SUM(1,2)
 ```
 
-Việc bao giá trị trong dấu nháy kép CSV **không đủ** đảm bảo các phần mềm bảng tính luôn hiển thị nó như plain text sau khi import. Các ký tự điều khiển/whitespace đầu chuỗi cũng có thể ảnh hưởng cơ chế nhận diện.
+Wrapping values in CSV double quotes **does not guarantee** spreadsheet software renders them as plain text upon import. Leading control characters or whitespace can also affect formula detection.
 
-### Hướng xử lý tùy consumer
+### Handling Based on Consumer
 
-- Nếu xuất file để **máy đọc** và cần bảo toàn nguyên giá trị: dùng CSV quoting đúng, schema rõ, không tự thêm dấu nháy đơn nếu điều đó làm thay đổi dữ liệu; yêu cầu consumer kiểm soát việc interpret value.
-- Nếu xuất để **người dùng mở bằng phần mềm bảng tính**: áp chính sách trung hòa công thức phù hợp với phần mềm đích, có kiểm thử cho ký tự `=,+,-,@` và trường bắt đầu bằng whitespace/tab/control; cân nhắc tạo XLSX với loại cell **text** được chỉ định.
-- Nếu dữ liệu chứa email, token, tên khách hoặc thông tin thanh toán: kiểm soát truy cập, retention, escape và log redaction; không phải mọi field đều nên xuất.
+- For **machine-readable** exports where exact values must round-trip: use proper CSV quoting and explicit schemas without altering values with prefix characters; require consumers to avoid formula evaluation.
+- For exports meant to be **opened by humans in spreadsheets**: apply a formula-neutralization policy tailored to target tools, tested against `=,+,-,@` and leading whitespace/tabs/control chars; consider generating XLSX with explicit **text** cell types.
+- When data includes emails, tokens, customer names, or payment details: enforce access control, retention, escaping, and log redaction; not every field should be exported.
 
-Đặc biệt, một cách trung hòa bằng prefix ký tự có thể thay đổi dữ liệu được round-trip. Vì vậy **không có một cách escaping “cho mọi định dạng”**: phải chọn chính sách riêng cho CSV máy đọc, CSV dùng trong spreadsheet và snapshot canonical.
+In particular, prefix-based neutralization alters round-tripped data values. Hence **there is no single universal escaping rule**: choose distinct policies for machine CSV, spreadsheet CSV, and canonical snapshots.
 
-### CSV injection khác SQL injection
+### CSV Injection Differs from SQL Injection
 
-Không xây câu SQL bằng:
+Never build SQL strings like:
 
 ```java
-// KHÔNG AN TOÀN: joining không tạo query parameter.
+// UNSAFE: joining does not create query parameters.
 String query = "SELECT * FROM payments WHERE id IN ("
     + ids.stream().collect(Collectors.joining("','", "'", "'"))
     + ")";
 ```
 
-Đây là xây SQL từ text không đáng tin. Dùng **prepared statements/bound parameters** hoặc cơ chế bulk/array parameter của database. `Collectors.joining` không có chức năng escape SQL, và quote kiểu CSV không thể thay thế prepared statements.
+That builds SQL from untrusted text. Use **prepared statements/bound parameters** or database bulk/array parameters. `Collectors.joining` does not escape SQL, and CSV quoting never substitutes for prepared statements.
 
-## 14. Với JSON, XML, URL: phải dùng serializer/encoder phù hợp
+## 14. For JSON, XML, and URLs: Use Dedicated Serializers/Encoders
 
-Một sai lầm thường gặp là tạo JSON bằng:
+A common mistake is building JSON via:
 
 ```java
-// KHÔNG NÊN: dấu nháy, backslash, newline chưa escape.
+// AVOID: quotes, backslashes, and newlines go unescaped.
 String json = ids.stream()
     .collect(Collectors.joining("\",\"", "[\"", "\"]"));
 ```
 
-Với `ids=["a","b"]`, kết quả có vẻ đúng: `["a","b"]`. Nhưng nếu một ID chứa `"`, backslash hoặc ký tự điều khiển, JSON không còn hợp lệ hoặc bị hiểu khác.
+For `ids=["a","b"]`, output looks right: `["a","b"]`. Yet if an ID contains `"`, a backslash, or control characters, the JSON becomes invalid or misparsed.
 
-**Giải pháp:** dùng JSON serializer chuẩn để xử lý escaping, Unicode, schema và numeric types. Nếu payload là XML, dùng XML serializer; nếu là URL query parameter, dùng URL encoder cho từng thành phần; nếu là shell command, dùng API tiến trình với **danh sách argument** thay vì ghép command string.
+**Solution:** use a standard JSON serializer for escaping, Unicode, schema, and numeric types. For XML, use an XML serializer; for URL query parameters, URL-encode each component; for shell commands, use process APIs accepting an **argument list** rather than concatenating command strings.
 
-### Nối danh sách ID cho log không phải serialization API
+### Joining IDs for Logs Is Not a Serialization API
 
-`Collectors.joining(", ")` phù hợp để tạo đoạn log ngắn **sau khi đã khử dữ liệu nhạy cảm**, nhưng không phải một định dạng truyền dữ liệu giữa service khi ID có thể chứa ký tự phân cách. Nếu log phải đọc lại tự động, ưu tiên structured logging (JSON serializer), không tạo parser mới dựa trên dấu phẩy.
+`Collectors.joining(", ")` works well for short log summaries **after redacting sensitive data**, yet is not an inter-service data format when IDs can contain delimiters. If logs must be parsed automatically, prefer structured logging (a JSON serializer) instead of inventing a comma-based parser.
 
-### Delimiter tự thân gây nhập nhằng
+### Delimiters Alone Create Ambiguity
 
-Hai danh sách:
+Two lists:
 
 ```text
 ["a,b", "c"]
 ["a", "b,c"]
 ```
 
-đều trở thành `"a,b,c"` nếu nối bằng `joining(",")` mà không escaping/length framing. Khi cần **khôi phục từng phần tử**, phải dùng định dạng có cơ chế phân định rõ (CSV/JSON/binary serializer) hoặc length-prefix encoding được thiết kế và kiểm thử.
+both produce `"a,b,c"` when joined with `joining(",")` without escaping or framing. When **individual elements must be recovered**, use a format with unambiguous boundaries (CSV/JSON/binary serializer) or a designed and tested length-prefix encoding.
 
-## 15. Thứ tự: joining không sắp xếp thay cho người lập trình
+## 15. Ordering: joining Does Not Sort for You
 
-`Collectors.joining` nối theo encounter order mà Stream cung cấp. Điều này dẫn đến hai trường hợp:
+`Collectors.joining` concatenates in the Stream's encounter order:
 
-- Với `ArrayList/List.stream()` có thứ tự, `joining` giữ thứ tự đó.
-- Với `HashSet.stream()` hoặc `HashMap.entrySet().stream()`, không có cam kết thứ tự business ổn định.
+- On ordered `ArrayList/List.stream()`, `joining` preserves that order.
+- On `HashSet.stream()` or `HashMap.entrySet().stream()`, there is no guaranteed stable business order.
 
-Ví dụ:
+Example:
 
 ```java
 List<String> fromList = List.of("e-03", "e-01", "e-02");
@@ -790,7 +791,7 @@ String sorted = fromList.stream()
 // "e-01, e-02, e-03"
 ```
 
-Khi thứ tự là một phần của hợp đồng, hãy chọn comparator ổn định:
+When order is part of the contract, supply a stable comparator:
 
 ```java
 Comparator<Payment> byBusinessKey =
@@ -798,21 +799,21 @@ Comparator<Payment> byBusinessKey =
         .thenComparing(Payment::eventId);
 ```
 
-**Không tùy tiện dùng sort khi source order là ngữ nghĩa nghiệp vụ.** Ví dụ latest revision, event sequence hoặc event time có thể cần giữ nguyên ordering xác định theo source log hoặc sort bằng `(eventTime,eventId)`. Sort theo `eventId` có thể ổn định nhưng không đại diện cho chronology.
+**Never blindly sort when source order carries business meaning.** For instance, latest revisions, event sequences, or event chronology may require preserving source log order or sorting by `(eventTime,eventId)`. Sorting by `eventId` is deterministic yet does not represent chronology.
 
-### Cần phân biệt ba loại thứ tự
+### Distinguish Three Kinds of Order
 
 1. **Source order:** file ordinal, broker partition/offset, sequence.
-2. **Business order:** eventTime + tie-break, payment revision, priority.
-3. **Output order:** thứ tự canonical cho đọc, kiểm thử hoặc checksum.
+2. **Business order:** `eventTime` + tie-breaker, payment revision, priority.
+3. **Output order:** canonical ordering for reading, testing, or checksums.
 
-Ba loại này có thể trùng trong một dataset nhỏ nhưng không được mặc định giống nhau.
+These three may coincide on a tiny dataset, yet must never be assumed identical.
 
-## 16. Unicode, chuẩn hóa và encoding của chuỗi đã ghép
+## 16. Unicode, Normalization, and Encoding of Joined Strings
 
-Java `String` dùng các đơn vị UTF-16; ký tự tiếng Việt, emoji hoặc chữ có dấu có thể biểu diễn theo nhiều cách trong Unicode. Hai chuỗi nhìn giống nhau **có thể có chuỗi code point khác nhau** nếu dùng các dạng kết hợp dấu khác nhau.
+Java `String` uses UTF-16 code units; accented characters (such as Vietnamese) or emojis can be encoded multiple ways in Unicode. Two visually identical strings **can have different code-point sequences** if they use different combining marks.
 
-Nếu nghiệp vụ định nghĩa uniqueness/canonical label cần normalization, hãy chốt quy tắc, ví dụ `Normalizer.Form.NFC`:
+If business uniqueness or canonical labels require normalization, pin a rule such as `Normalizer.Form.NFC`:
 
 ```java
 import java.text.Normalizer;
@@ -821,11 +822,11 @@ String normalized = Normalizer.normalize(
     rawValue, Normalizer.Form.NFC);
 ```
 
-Đây là **một quyết định schema**, không phải bước luôn nên tự áp: ID kỹ thuật có thể yêu cầu giữ byte gốc, chữ ký số và checksum có thể phụ thuộc biểu diễn chính xác. Không normalization rồi bỏ mất source value nếu cần audit.
+This is a **schema decision**, not something to apply blindly everywhere: technical IDs may require preserving exact original bytes, and digital signatures/checksums depend on exact byte representations. Never normalize away the original source value if needed for auditing.
 
-### UTF-8 và số byte
+### UTF-8 and Byte Length
 
-`String.length()` đếm UTF-16 code units, **không phải số byte UTF-8**. Nếu output phải giới hạn theo byte, tính kích thước khi encode:
+`String.length()` counts UTF-16 code units, **not UTF-8 bytes**. When output is byte-bounded, measure encoded bytes:
 
 ```java
 byte[] utf8 = report.getBytes(
@@ -833,50 +834,50 @@ byte[] utf8 = report.getBytes(
 int bytes = utf8.length;
 ```
 
-Giới hạn theo số ký tự hoặc `String.length()` không tương đương giới hạn theo byte. Nếu cắt chuỗi theo chỉ số bất kỳ, còn có nguy cơ cắt giữa cặp surrogate của một Unicode character; dùng phương pháp truncate được kiểm thử theo code point/grapheme khi cần hiển thị.
+Character counts or `String.length()` are not equivalent to byte counts. Slicing strings at arbitrary indices can also split surrogate pairs of a Unicode character; use code-point/grapheme-aware truncation when truncating display text.
 
-### Charset và newline là một phần của checksum
+### Charset and Newlines Are Part of Checksums
 
-Hai máy có thể xuất cùng field nhưng khác:
-- UTF-8 với/không BOM.
-- LF và CRLF.
-- Unicode normalization.
-- Thứ tự duyệt.
-- Whitespace và số chữ số thập phân.
+Two machines emitting identical fields can still differ in:
+- UTF-8 with vs. without BOM.
+- LF vs. CRLF.
+- Unicode normalization form.
+- Traversal order.
+- Whitespace and decimal trailing zeros.
 
-Do đó `SHA-256` của file khác nhau. Khi cần deterministic artifact, phiên bản định dạng phải chốt **charset, newline, order, escaping, normalization và schema**.
+Consequently, file `SHA-256` hashes will differ. For deterministic artifacts, the format version must lock down **charset, newline, order, escaping, normalization, and schema**.
 
-## 17. Định dạng số tiền và thời gian: tránh kết quả “đọc được nhưng sai”
+## 17. Formatting Money and Time: Avoiding "Readable Yet Wrong" Outputs
 
-Trong ví dụ, tiền tệ được biểu diễn bằng `BigDecimal` với scale 2 và `toPlainString()`:
+In our example, money uses `BigDecimal` at scale 2 with `toPlainString()`:
 
 ```java
 new BigDecimal("120.50").toPlainString(); // "120.50"
 ```
 
-Điều này tránh ký pháp mũ và lệ thuộc locale. Nhưng chỉ `toPlainString` không tự kiểm tra `currency`: cộng `100.00 USD` với `100.00 VND` thành `200.00` vẫn là lỗi nghiệp vụ. Cần chuẩn hóa currency và rounding trước aggregate/format.
+This avoids scientific notation and locale dependence. Still, `toPlainString` alone does not verify `currency`: adding `100.00 USD` and `100.00 VND` into `200.00` remains a business bug. Validate currency and rounding before aggregating and formatting.
 
-### Format tiền hiển thị khác format máy đọc
+### Display Money Format vs. Machine-Readable Format
 
-Ví dụ một UI tiếng Việt có thể hiển thị `"120,50 USD"` theo locale. Nhưng trường CSV machine-readable có schema decimal dot có thể yêu cầu `"120.50"`. Đừng dùng cùng một hàm định dạng số cho cả UI và data export nếu hợp đồng khác nhau.
+A Vietnamese UI might display `"120,50 USD"` for locale formatting, while a machine-readable CSV schema expects `"120.50"` with a dot decimal. Never share the same formatting helper between UI display and machine exports when contracts differ.
 
-### Instant, OffsetDateTime và timezone
+### Instant, OffsetDateTime, and Timezones
 
-`Instant.toString()` xuất thời điểm UTC dạng ISO-8601, giúp đối chiếu trong ví dụ. Khi dữ liệu nguồn là local business date, phải chốt:
-- Timezone nghiệp vụ (`Asia/Ho_Chi_Minh` hoặc vùng phù hợp).
-- Cách chuyển từ `LocalDateTime` qua zone và xử lý ambiguity khi đổi DST.
-- Quy tắc cắt ngày/week/window.
-- Mẫu ISO-8601 và precision cần xuất.
+`Instant.toString()` emits ISO-8601 UTC timestamps, simplifying verification in the demo. When source data involves local business dates, specify:
+- Business timezone (`Asia/Ho_Chi_Minh` or applicable zone).
+- Conversion from `LocalDateTime` to zoned time and DST ambiguity handling.
+- Day/week/window cutoff rules.
+- ISO-8601 pattern and timestamp precision.
 
-Không dùng `LocalDateTime.now()` để thay thế event time trong khi retry hoặc backfill; cùng sự kiện sẽ được ghi sang ngày/cửa sổ khác nhau tùy thời điểm chạy.
+Never substitute `LocalDateTime.now()` for event time during retries or backfills; the same event would land in different days or windows depending on execution time.
 
-### Dấu phân cách trong thời gian
+### Delimiters Inside Timestamps
 
-Một chuỗi ISO timestamp có dấu `:`, `-` và có thể `+` trong offset. Nếu tạo định dạng tùy biến phân cách bằng một ký tự cũng nằm trong value, phải escape hoặc chọn serializer phù hợp. CSV có dấu phẩy làm delimiter thì timestamp ISO thông thường không cần quote theo cú pháp, nhưng vẫn cần schema rõ.
+An ISO timestamp contains `:`, `-`, and possibly `+` in offsets. If building a custom format whose delimiter also appears in values, escape or switch to a proper serializer. CSV with comma delimiters does not syntactically require quoting standard ISO timestamps, though the schema must still be explicit.
 
-## 18. Dữ liệu trùng, null và quyết định lọc trước joining
+## 18. Duplicates, Nulls, and Filtering Decisions Before Joining
 
-`joining` không thực hiện `distinct` hoặc dedup. Nếu source có `e-01` hai lần, kết quả vẫn ghi `e-01, e-01` trừ khi upstream xử lý.
+`joining` performs neither `distinct` nor deduplication. If `e-01` appears twice in the source, the output writes `e-01, e-01` unless handled upstream.
 
 ```java
 String allIds = Stream.of("e-01", "e-02", "e-01")
@@ -886,53 +887,53 @@ String allIds = Stream.of("e-01", "e-02", "e-01")
 String distinctIds = Stream.of("e-01", "e-02", "e-01")
     .distinct()
     .collect(Collectors.joining(", "));
-// "e-01, e-02" với Stream ordered.
+// "e-01, e-02" on an ordered Stream.
 ```
 
-Nhưng `distinct()` dựa trên `equals/hashCode` của phần tử. Với một `Payment` có nhiều trường, duplicate theo `eventId` có thể cần Map/ledger kiểm tra conflict và phiên bản trước khi map thành ID.
+Still, `distinct()` relies on element `equals/hashCode`. On multi-field `Payment` records, deduplicating by `eventId` may require a Map/ledger checking conflicts and versions before mapping to IDs.
 
-### Null và missing
+### Nulls and Missing Values
 
-Giả sử `customerId=null`. Đặt `.map(Payment::customerId).collect(joining(...))` có thể tạo văn bản `"null"` thay vì báo lỗi schema; về sau người đọc hiểu `"null"` như tên khách thực. Cần phân loại:
+Suppose `customerId=null`. Writing `.map(Payment::customerId).collect(joining(...))` can emit literal `"null"` instead of catching a schema violation, misleading readers into treating `"null"` as a customer name. Classify upfront:
 
-- Null vi phạm schema → reject/quarantine với source locator, rule version.
-- Null hợp lệ → sentinel rõ hoặc typed null theo serializer/schema.
-- Lookup missing → `Optional.empty()` hoặc outcome có mã `REFERENCE_NOT_FOUND`, không mặc định chuỗi rỗng.
-- Filter hợp lệ → ghi nhận số bản ghi bị lọc để đối soát.
+- Schema-violating null → reject/quarantine with source locator and rule version.
+- Valid optional null → explicit sentinel or typed null per serializer/schema.
+- Missing lookup → `Optional.empty()` or outcome code `REFERENCE_NOT_FOUND`, never an empty string by default.
+- Valid filtering → track filtered record counts for reconciliation.
 
-**Không dùng `Objects.toString(value, "")` trên mọi field** nếu doanh nghiệp phân biệt “rỗng thực” với “không có giá trị”.
+**Do not blindly use `Objects.toString(value, "")` on every field** when business rules distinguish "truly empty" from "missing."
 
-### Duplicate payment vs correction
+### Duplicate Payment vs. Correction
 
-Hai event cùng `paymentId` nhưng revision khác có thể là cập nhật hợp lệ. Nếu mục tiêu là báo cáo trạng thái hiện hành, phải xử lý CDC **retract/add** theo revision và key, sau đó mới định dạng kết quả. Nối các ID đẹp mắt không chứng minh aggregate đã xử lý correction đúng.
+Two events sharing `paymentId` with different revisions may be valid updates. If the report reflects current state, resolve CDC **retract/add** by revision and key before formatting. Nicely joined IDs do not prove aggregates handled corrections properly.
 
-## 19. Hiệu năng và bộ nhớ: joining tạo một chuỗi kết quả trong RAM
+## 19. Performance and Memory: joining Builds a Single String in RAM
 
-Giả sử có `N` phần tử đã format, tổng chiều dài các phần tử là `L` (đơn vị ký tự theo cách biểu diễn nội bộ), độ dài delimiter là `D`, prefix là `P` và suffix là `S`. Độ dài kết quả xấp xỉ:
+Given `N` formatted elements with total element length `L` (in internal character units), delimiter length `D`, prefix `P`, and suffix `S`, the output length is approximately:
 
 \[
 L_{\mathrm{out}}=L+\max(N-1,0)\times D+P+S.
 \]
 
-Với một thuật toán ghép bằng cấu trúc builder, chi phí xử lý thường tăng theo **kích thước output**, không chỉ theo số phần tử. `Collectors.joining` tạo **một String kết quả**; nếu output có hàng trăm MB hoặc GB, việc collect vào RAM có thể gây áp lực heap/GC hay `OutOfMemoryError`.
+Using builder-based joining, cost scales with **output size**, not just element count. `Collectors.joining` constructs **a single result `String`**; if output reaches hundreds of MB or GB, buffering in RAM causes severe heap/GC pressure or `OutOfMemoryError`.
 
-### Tình huống dễ hiểu sai
+### Easy-to-Misjudge Scenario
 
-Một triệu payment, mỗi dòng CSV dài trung bình 150 byte:
+One million payments, each CSV row averaging 150 bytes:
 
 \[
-1.000.000 \times 150 \approx 150\ \mathrm{MB}
+1,000,000 \times 150 \approx 150\ \mathrm{MB}
 \]
 
-chưa kể header, newline, object trung gian, bộ đệm, encode thành UTF-8 và overhead trong JVM. Để kiểm toán byte chính xác, phải đo sau encoding; 150 byte chỉ là giả định minh họa.
+before counting headers, newlines, intermediate objects, builder buffers, UTF-8 encoding, and JVM overhead. To audit exact byte sizes, measure after encoding; 150 bytes is purely illustrative.
 
-### Tạo file lớn: viết theo luồng thay vì giữ cả String
+### Large Files: Stream Out Instead of Holding One Giant String
 
-Với batch lớn, có thể ghi header và từng hàng qua `BufferedWriter`:
+For large batches, stream the header and rows via `BufferedWriter`:
 
 ```java
-// Pseudocode Java 17: path và rows đã xác định,
-// dữ liệu đã validate/sort hoặc có thứ tự output rõ.
+// Java 17 pseudocode: path and rows are defined,
+// data is validated and sorted or explicitly ordered.
 try (var writer = java.nio.file.Files.newBufferedWriter(
         path, java.nio.charset.StandardCharsets.UTF_8)) {
     writer.write(CSV_HEADER);
@@ -944,36 +945,36 @@ try (var writer = java.nio.file.Files.newBufferedWriter(
 }
 ```
 
-Code này giả định `CSV_HEADER` và `csvRow` của ví dụ đã có trong cùng class, `rows` chỉ chứa payment được phép xuất, và phương thức bao quanh xử lý `IOException`. Nó giúp tránh **một String chứa toàn bộ file**, nhưng **không tự** bảo đảm file hoàn chỉnh, atomic visibility hay fsync/durability trên mọi filesystem.
+This assumes `CSV_HEADER` and `csvRow` exist in the enclosing class, `rows` holds only exportable payments, and the caller handles `IOException`. It avoids building **one String holding the entire file**, yet **does not by itself** guarantee file completeness, atomic visibility, or fsync durability across filesystems.
 
-Trong production:
-1. Ghi ra **staging path** theo job/report version.
-2. Flush/close và xác minh byte count/checksum, row count.
-3. Khi đủ partial và đối soát PASS, công bố qua một **manifest/con trỏ phiên bản** theo giao thức lưu trữ.
-4. Không để reader đọc file staging dở dang.
-5. Khi worker crash, dọn hoặc retry staging theo attempt ID; không append vào file đã published vô điều kiện.
+In production:
+1. Write to a **staging path** scoped by job/report version.
+2. Flush/close and verify byte counts, checksums, and row counts.
+3. Once all partials finish and reconcile PASS, publish via a **versioned manifest/pointer** per storage protocol.
+4. Never allow readers to consume incomplete staging files.
+5. On worker crash, clean up or retry staging by attempt ID; never unconditionally append to an already-published file.
 
-### Không dùng joining trên Stream vô hạn
+### Never Use joining on an Unbounded Stream
 
-`Stream.generate(...)` hoặc một nguồn không kết thúc sẽ khiến terminal `collect(joining(...))` chờ vô hạn hoặc tăng memory không giới hạn. Chỉ join khi tập output **hữu hạn/bounded**, ví dụ một trang, một window hoàn chỉnh, một micro-batch hoặc một snapshot.
+`Stream.generate(...)` or an unending source makes `collect(joining(...))` wait forever or exhaust memory. Join only when output is **finite/bounded**, such as one page, one completed window, one micro-batch, or one snapshot.
 
-## 20. Parallel Stream, encounter order và bộ ghép StringJoiner
+## 20. Parallel Streams, Encounter Order, and StringJoiner Merging
 
-`Collectors.joining` không bắt buộc người lập trình tự tạo `StringBuilder` shared. Trên parallel stream, cơ chế Collector có thể tích lũy từng phần trong container riêng rồi **merge** theo giao thức để tạo kết quả. Điều này khác với việc nhiều thread cùng `append` vào một builder mutable không đồng bộ.
+`Collectors.joining` does not require sharing a single mutable `StringBuilder`. On a parallel stream, the Collector accumulates partials in independent containers and **merges** them per protocol. This differs fundamentally from multiple threads appending unsynchronized to a shared builder.
 
-### Với nguồn ordered, thứ tự kết quả vẫn là một phần contract
+### On Ordered Sources, Result Order Remains Part of the Contract
 
 ```java
 List<String> ids = List.of("e-03", "e-01", "e-02");
 
 String parallelResult = ids.parallelStream()
     .collect(Collectors.joining(", "));
-// Theo encounter order: "e-03, e-01, e-02".
+// Encounter order: "e-03, e-01, e-02".
 ```
 
-Không suy ra callback `map` hoặc side effect được chạy theo thứ tự e-03, e-01, e-02 trong parallel pipeline. Việc kết quả cuối giữ encounter order không đồng nghĩa thứ tự **thực thi** của từng task được bảo đảm.
+Do not infer that `map` callbacks or side effects execute in `e-03, e-01, e-02` order in a parallel pipeline. Encounter order of the final string does not guarantee task **execution** order.
 
-### Với unordered source, không có thứ tự cần bảo vệ
+### On Unordered Sources, There Is No Order to Preserve
 
 ```java
 String result = Set.of("e-03", "e-01", "e-02")
@@ -981,11 +982,11 @@ String result = Set.of("e-03", "e-01", "e-02")
     .collect(Collectors.joining(", "));
 ```
 
-Không assert một thứ tự cố định. Nếu cần canonical output, đưa dữ liệu về sequence với sort comparator đã chốt trước khi join.
+Never assert a fixed order here. For canonical output, convert data to a sequence with an explicit sort comparator before joining.
 
-### StringJoiner.merge và tiền tố/hậu tố
+### StringJoiner.merge and Prefix/Suffix Handling
 
-`StringJoiner` hỗ trợ `merge`; nó hợp nhất nội dung của joiner khác **mà không lặp prefix/suffix của joiner kia**. Ví dụ:
+`StringJoiner` supports `merge`, combining another joiner's contents **without duplicating its prefix/suffix**. Example:
 
 ```java
 StringJoiner left = new StringJoiner(", ", "[", "]");
@@ -998,20 +999,20 @@ left.merge(right);
 System.out.println(left); // [a, b, c]
 ```
 
-Đây là minh họa về **ghép hai phần đầu ra có thứ tự đã biết**. Trong xử lý phân tán, việc join phần A rồi phần B chỉ tạo đúng chuỗi toàn cục nếu coordinator biết **A đứng trước B** và không có gap/overlap. Cú pháp `merge` không giải quyết tính đúng của phân vùng.
+This illustrates **merging two ordered output fragments**. In distributed processing, joining A then B forms the right global string only if the coordinator knows **A precedes B** with no gaps or overlaps. `merge` syntax does not guarantee partition correctness.
 
-### Không dùng parallel chỉ để nối vài chục ID
+### Do Not Parallelize Just to Join a Handful of IDs
 
-Song song hóa có overhead phân đoạn, scheduler, merge và memory. Với vài chục ID và format đơn giản, pipeline tuần tự thường dễ lý giải và đủ nhanh. Benchmark có giá trị phải dùng đúng JDK, dữ liệu, số phần tử, chiều dài chuỗi, heap/GC và mức parallelism; không tuyên bố `parallelStream` luôn nhanh hơn.
+Parallelism adds splitting, scheduling, merging, and memory overhead. For dozens of IDs and simple formatting, sequential pipelines are easier to reason about and plenty fast. Meaningful benchmarks must measure realistic JDKs, data sizes, string lengths, heap/GC, and parallelism rather than claiming `parallelStream` is always faster.
 
-## 21. Batch publication: chuỗi định dạng là artifact có phiên bản
+## 21. Batch Publication: Formatted Strings Are Versioned Artifacts
 
-Trong batch, cùng dữ liệu nguồn có thể được xử lý lại sau thay đổi rule, schema hoặc phiên bản reference. Hai file report giống hình thức chưa chắc có cùng ý nghĩa nghiệp vụ.
+In batch jobs, the same source may be reprocessed after rule, schema, or reference updates. Two files looking identical in layout need not carry the same business meaning.
 
 ```mermaid
 flowchart LR
     S[(Source snapshot)] --> V["Parse + validate + filter"]
-    V --> O["Sort/aggregate theo rule version"]
+    V --> O["Sort/aggregate per rule version"]
     O --> F["Format row/cell + escape"]
     F --> P["Write staging parts"]
     P --> R["Reconcile COUNT/SUM + checksum"]
@@ -1019,13 +1020,13 @@ flowchart LR
     M --> PUB["Publish CURRENT version"]
 ```
 
-Manifest có thể ghi:
+A manifest can record:
 
 ```text
 reportVersion
 sourceSnapshotId / sourceObjectVersions
 schemaVersion / ruleVersion / configDigest
-referenceSnapshotId (nếu có enrichment)
+referenceSnapshotId (if enriched)
 sortKey/locale/timezone/newline/charset/escapingPolicyVersion
 recordsRead/valid/rejected/filtered
 recordsPaid / outputRows
@@ -1034,13 +1035,13 @@ fileNames / fileChecksums / fileBytes
 publicationStatus / publishedAt
 ```
 
-### Không trộn partial report từ hai phiên bản
+### Never Mix Partial Reports Across Different Versions
 
-Nếu worker A dùng rule `3.1` và worker B dùng `3.2`, việc nối file theo `joining` có thể tạo output cú pháp hoàn chỉnh nhưng chứa ngữ nghĩa pha trộn. Coordinator phải xác nhận các partial cùng bộ version hoặc có hợp đồng migration rõ.
+If Worker A uses rule `3.1` and Worker B uses `3.2`, concatenating parts via `joining` yields syntactically valid output with mixed semantics. The coordinator must verify all partials share compatible versions or follow an explicit migration contract.
 
-### Đối soát trước khi công bố
+### Pre-Publication Reconciliation
 
-Ví dụ nguồn mục 8:
+For Section 8's source:
 
 \[
 \mathrm{recordsRead}=7,\quad
@@ -1057,17 +1058,17 @@ Ví dụ nguồn mục 8:
 =120.50+45.00+20.00=185.50.
 \]
 
-Phần CSV phải có `6` hàng dữ liệu cộng `1` hàng header. Nhưng chỉ đếm newline **không an toàn** nếu field CSV có quoted newline; phải đếm **CSV records** theo parser/giao thức hoặc số row thực tế trong lúc ghi, không đếm CRLF thô trong byte file.
+The CSV must contain `6` data rows plus `1` header row. Counting raw newlines is **unsafe** when CSV fields contain quoted newlines; count **CSV records** using the parser/writer protocol rather than raw CRLF bytes in the file.
 
-### Chuỗi giống nhau chưa chứng minh effect một lần
+### Identical Strings Do Not Prove One-Time Effects
 
-Nếu một chunk được retry và tạo hai file nội dung giống hệt, nối cả hai sẽ nhân đôi doanh thu. Cần `chunkId`, `attemptId`, chọn một winner và manifest đầy đủ; không dùng việc hai chuỗi `equals` hoặc hash giống nhau làm dấu hiệu “đây là cùng chunk” khi hai chunk khác nhau có thể có nội dung tình cờ giống nhau.
+If a chunk retries and generates two files with identical content, concatenating both doubles revenue. Track `chunkId` and `attemptId`, select one winning attempt, and maintain a complete manifest; never treat `equals` or identical hashes as "same chunk" when two distinct chunks happen to have identical content.
 
-## 22. Streaming: joining nên nằm trong window hoặc micro-batch hữu hạn
+## 22. Streaming: joining Belongs Inside Bounded Windows or Micro-Batches
 
-Một pipeline streaming có thể dùng Java Stream để format **một nhóm nhỏ đã hoàn tất**, nhưng API `Collectors.joining` không tự có watermark, checkpoint, retention hoặc sink commit.
+A streaming pipeline can use Java Streams to format **one small completed group**, yet `Collectors.joining` provides no watermarks, checkpoints, retention, or sink commits.
 
-Ví dụ: mỗi cửa sổ năm phút cần chuỗi danh sách sự kiện PAID cho một khách:
+For instance, each five-minute window needs a string list of PAID events for a customer:
 
 ```text
 Window [10:00,10:05), customer=c-01:
@@ -1075,65 +1076,65 @@ Window [10:00,10:05), customer=c-01:
   display = "[e-01, e-02]"
 ```
 
-Nếu một event đến muộn làm cập nhật cửa sổ thành `[e-01, e-02, e-08]`, hệ cần quyết định:
-- Chỉ xuất bản kết quả **cuối cùng** sau allowed lateness?
-- Hay xuất **nhiều version** của cùng window và dùng upsert?
-- Nếu dùng changelog, mỗi lần phát là **absolute snapshot** hay **delta**?
-- Khi source replay e-02, có idempotency key để không đưa e-02 vào danh sách lần nữa không?
-- Khi state window hết TTL, event cũ có thể được phát lại trong replay horizon không?
+If a late event updates the window to `[e-01, e-02, e-08]`, the system must decide:
+- Emit only the **final** result after allowed lateness?
+- Emit **multiple versions** of the window using upserts?
+- For changelogs, is each emission an **absolute snapshot** or a **delta**?
+- If the source replays `e-02`, does an idempotency key stop `e-02` from being appended again?
+- If window state expires past TTL, could old events still replay within the replay horizon?
 
-### Chuỗi report không phải khóa effect
+### The Joined String Is Not the Effect Key
 
 ```text
 key = (customerId, windowStart, reportVersion)
 value = "[e-01, e-02, e-08]"
 ```
 
-Ghi `value` theo key/version có thể là một **absolute upsert**. Nếu sink chỉ nối thêm text bằng `append` trong mỗi retry, danh sách có thể thành `[e-01, e-02][e-01, e-02]` hoặc chứa ID trùng. Phải chốt giao thức effect.
+Writing `value` by key/version can be an **absolute upsert**. If the sink blindly `append`s text on every retry, the list becomes `[e-01, e-02][e-01, e-02]` or contains duplicate IDs. Lock down the sink effect protocol.
 
-### Checkpoint khác việc gọi collect
+### Checkpointing Differs from Calling collect
 
-Java Stream terminal operation hoàn thành không có nghĩa broker đã ACK hoặc sink đã commit. Khi worker crash sau sink commit nhưng trước ACK, source có thể phát lại. Collector sẽ tính lại đúng một String trong RAM, nhưng để tránh nhân đôi ở sink cần idempotent write/transaction theo business key.
+Completing a Java Stream terminal op does not mean the broker ACKed or the sink committed. If a worker crashes after sink commit but before ACK, the source replays. The collector rebuilds the same `String` in RAM, yet avoiding sink duplication requires idempotent writes/transactions keyed by business identity.
 
-### Window/event time khác execution time
+### Window/Event Time Differs from Execution Time
 
-Một event có `eventTime=10:04` hoàn tất enrichment lúc 10:08 vẫn thuộc cửa sổ `[10:00,10:05)` theo event-time tumbling 5 phút. Đừng đưa nó vào cửa sổ 10:05–10:10 chỉ vì thời điểm format `Instant.now()` là 10:08.
+An event with `eventTime=10:04` finishing enrichment at `10:08` still belongs to the `[10:00,10:05)` 5-minute event-time tumbling window. Never place it into `10:05–10:10` merely because formatting ran at `Instant.now() == 10:08`.
 
-## 23. Phân tán: nối partial theo thứ tự toàn cục
+## 23. Distributed Processing: Joining Partials in Global Order
 
-Khi dữ liệu được partition trên nhiều worker, kết quả được ghép đúng cần biết **thứ tự toàn cục** hoặc chấp nhận rằng thứ tự không quan trọng.
+When data is partitioned across workers, assembling an ordered result requires **global order** or explicitly acknowledging order does not matter.
 
-Ví dụ output định sắp theo `eventId`:
+Suppose output must be sorted by `eventId`:
 
 ```text
 Worker A: e-01, e-04
 Worker B: e-02, e-03
 
-Nối "A rồi B" → e-01,e-04,e-02,e-03 (SAI thứ tự sort).
-Sort toàn cục → e-01,e-02,e-03,e-04 (ĐÚNG).
+Join "A then B" → e-01,e-04,e-02,e-03 (WRONG sort order).
+Global sort     → e-01,e-02,e-03,e-04 (RIGHT).
 ```
 
-**Không** chỉ đưa mỗi partition qua `Collectors.joining(",")` rồi nối các string theo thứ tự worker hoàn tất. Completion order không phải key order.
+**Never** run `Collectors.joining(",")` per partition and concatenate strings in worker-completion order. Completion order is not key order.
 
-### Có ba chiến lược cơ bản
+### Three Basic Strategies
 
-1. **Global sort + single writer** cho output nhỏ/vừa, muốn canonical order tuyệt đối.
-2. **Range partition theo key + local sort**, rồi nối các partition theo range metadata và xác nhận không overlap/gap.
-3. **Partitioned output files + manifest** giữ nhiều file theo thứ tự key/range, để reader đọc nhất quán mà không cần tạo một String khổng lồ.
+1. **Global sort + single writer** for small/medium outputs demanding strict canonical order.
+2. **Range partitioning by key + local sort**, concatenating partitions in range-metadata order after verifying zero overlaps/gaps.
+3. **Partitioned output files + manifest** keeping multiple files ordered by key/range so readers consume consistently without materializing one huge String.
 
-Phương án phù hợp phụ thuộc volume, latency và consumer. Với output lớn, chọn manifest/chunks có checksum thường an toàn hơn collect một chuỗi duy nhất.
+Choose based on volume, latency, and consumer capabilities. For large outputs, chunked manifests with checksums are far safer than collecting one giant string.
 
-### Cùng sự kiện ở hai partition
+### Same Event Across Two Partitions
 
-Nếu một eventId xuất hiện ở hai partition do rerouting/replay, cả hai String ID có thể chứa `e-01`. `joining` không loại trùng. Thậm chí `distinct()` chạy **riêng trên từng partition** cũng không giải quyết duplicate xuyên partition. Cần dedup theo global business key hoặc sink idempotency.
+If an `eventId` appears on two partitions due to rerouting or replay, both ID strings can include `e-01`. `joining` does not deduplicate. Even running `distinct()` **per partition** fails to stop cross-partition duplicates. You need global business-key deduplication or sink idempotency.
 
-### Ordering theo business revision
+### Ordering by Business Revision
 
-Với CDC, một payment có revision 1, 2 và 3. Nếu report là lịch sử thay đổi, string có thể cần thứ tự revision; nếu report là trạng thái hiện hành, cần chọn revision hợp lệ cuối và áp retract/add. Không được lấy thứ tự các task hoàn thành để suy revision mới nhất.
+With CDC, a payment has revisions 1, 2, and 3. For a change-history report, the string may follow revision order; for current state, select the final valid revision and apply retract/add. Never infer newest revision from task completion order.
 
-## 24. Bảo mật, observability và giới hạn độ dài log
+## 24. Security, Observability, and Log Length Limits
 
-Một chuỗi ghép ID có thể hữu ích trong log:
+A joined ID summary can aid logging:
 
 ```java
 String sampleIds = source.stream()
@@ -1143,50 +1144,50 @@ String sampleIds = source.stream()
     .collect(Collectors.joining(", ", "ids=[", "]"));
 ```
 
-Nhưng các vấn đề cần xử lý:
+Watch out for these issues:
 
-- **PII/secrets:** không nối email, phone, access token, thẻ thanh toán hoặc raw HTTP body vào log thường. Chỉ dùng ID đã được phép xuất và có phân quyền.
-- **Độ dài:** `joining` có thể tạo log hàng MB làm nghẽn pipeline hoặc tăng chi phí lưu trữ. Giới hạn số mục, số byte và tần suất.
-- **Dấu phân cách trong dữ liệu:** nếu ID do người dùng kiểm soát có newline/quote, cần escape theo structured logging; không cho một ID chèn thêm dòng log giả.
-- **Thứ tự:** `sorted().limit(10)` có nghĩa “10 ID nhỏ nhất theo comparator”, không phải “10 payment mới nhất”. Dùng sort đúng mục đích.
-- **Cắt ngắn:** nếu chỉ hiển thị 10 trong 10.000 bản ghi, ghi rõ `sampled=10,total=10000,truncated=true`; không giả làm danh sách đầy đủ.
-- **Metric labels:** không gắn toàn bộ chuỗi joined IDs làm label time-series; cardinality bùng nổ. Metric nên dùng stage, error code, version và trạng thái có số biến thể thấp.
+- **PII/secrets:** never join emails, phone numbers, access tokens, payment cards, or raw HTTP bodies into general logs. Log only permitted, authorized IDs.
+- **Length:** `joining` can build megabyte-sized log lines that choke pipelines and bloat storage. Cap item counts, byte sizes, and emission rates.
+- **Delimiters in data:** if user-controlled IDs can contain newlines or quotes, escape via structured logging so an ID cannot forge extra log lines.
+- **Order:** `sorted().limit(10)` means "10 smallest IDs per comparator," not "10 most recent payments." Sort appropriately for intent.
+- **Truncation:** when displaying 10 out of 10,000 records, explicitly log `sampled=10,total=10000,truncated=true` instead of pretending the list is complete.
+- **Metric labels:** never attach joined ID strings as time-series metric labels; cardinality will explode. Metrics should use low-cardinality labels like stage, error code, version, and status.
 
-### Log hiện thị không thay audit trail
+### Display Logs Do Not Replace Audit Trails
 
-Chuỗi `"e-01, e-02, e-03"` hữu ích để quan sát nhưng không thay thế provenance gồm `sourceVersion`, `partition/offset`, `ruleVersion`, `jobId` và bản ghi lỗi có thể truy vết. Khi cần tái hiện chính xác, lưu metadata cấu trúc và dữ liệu nguồn bất biến.
+A log string `"e-01, e-02, e-03"` helps debugging yet cannot replace provenance containing `sourceVersion`, `partition/offset`, `ruleVersion`, `jobId`, and traceable error records. For exact reproducibility, store structured metadata and immutable source records.
 
-## 25. Lỗi và các ranh giới cần khôi phục
+## 25. Failures and Recovery Boundaries
 
-Một chuỗi output có thể hỏng do:
-- Thất bại parse/validation trước khi nối.
-- Mapper ném exception khi format tiền/thời gian.
-- Source Iterator/File Stream ném I/O giữa lượt duyệt.
-- Thứ tự không cố định hoặc thay đổi reference data.
-- Ghi file chỉ được một phần thì worker chết.
-- Sink nhận file xong nhưng response timeout nên client không biết commit thành công.
-- Một attempt khác đã publish cùng reportVersion.
+String output can fail or corrupt when:
+- Parse/validation fails prior to joining.
+- A mapper throws while formatting money or timestamps.
+- A source Iterator or File Stream hits an I/O error mid-traversal.
+- Ordering is non-deterministic or reference data mutates mid-run.
+- A worker crashes midway through writing a file.
+- A sink commits a file, yet the response times out so the client does not know commit status.
+- Another attempt already published the same `reportVersion`.
 
-### Chọn phản ứng theo loại lỗi
+### Choosing the Response by Failure Kind
 
-| Tình huống | Hướng xử lý |
+| Situation | Handling |
 |---|---|
-| Amount không parse được | Error record + quarantine/fail theo quality policy |
-| CustomerId rỗng | Reject; không ghi literal `"null"` như một customer |
-| Field chứa dấu phẩy/quote | Escape theo định dạng; **không** xem là lỗi dữ liệu |
-| CSV chứa newline hợp lệ | Quote đúng, parser phải hỗ trợ record nhiều dòng vật lý |
-| JSON chứa quote/backslash | Dùng JSON serializer chuẩn |
-| API lookup timeout | Retry có budget/backoff; không âm thầm tạo field rỗng |
-| OutOfMemory khi joining khổng lồ | Đổi sang streaming writer/chunks/bounded state, điều tra size |
-| File staging ghi dở | Đánh dấu attempt thất bại, không publish |
-| Sink commit response mất | Kiểm tra trạng thái hoặc retry cùng idempotency key |
-| Quy tắc format version đổi | Tạo report version mới, giữ lịch sử đối chiếu |
-| Duplicate input event | Dedup/conflict policy theo business ID trước tính toán |
+| Unparseable amount | Error record + quarantine/fail per quality policy |
+| Blank `customerId` | Reject; never emit literal `"null"` as a customer |
+| Field contains comma/quote | Escape per format; **do not** treat as bad data |
+| CSV contains valid newline | Quote properly; parser must support multi-line physical records |
+| JSON contains quote/backslash | Use a standard JSON serializer |
+| Lookup API timeout | Retry with budget/backoff; never silently emit empty strings |
+| OutOfMemory on giant `joining` | Switch to streaming writer/chunks/bounded state, investigate size |
+| Partially written staging file | Mark attempt failed, do not publish |
+| Lost sink commit response | Poll status or retry with same idempotency key |
+| Formatting rule version changes | Emit new `reportVersion`, keep history for reconciliation |
+| Duplicate input event | Apply business-ID dedup/conflict policy before calculations |
 
-### Đừng bắt Exception rồi coi như chuỗi rỗng
+### Never Catch Exceptions and Return an Empty String
 
 ```java
-// KHÔNG ĐÚNG trong báo cáo cần đầy đủ:
+// WRONG for reports requiring completeness:
 try {
     return rows.stream().map(this::format).collect(
         Collectors.joining(","));
@@ -1195,117 +1196,118 @@ try {
 }
 ```
 
-Đây là pseudocode: `rows`, `format` cần khai báo trong class tương ứng. Nếu một payment lỗi làm toàn Stream thất bại, trả `""` khiến downstream tưởng “không có payment”, che sự cố chất lượng dữ liệu. Hãy phân loại lỗi và công bố status `FAILED/PARTIAL` minh bạch, không trộn empty data với processing failure.
+This pseudocode assumes `rows` and `format` are declared in the enclosing class. If a bad payment aborts the Stream, returning `""` misleads downstream into seeing "zero payments," hiding data-quality failures. Classify errors and emit explicit `FAILED/PARTIAL` statuses instead of conflating empty data with processing failures.
 
-## 26. Ma trận kiểm thử Collectors.joining và định dạng
+## 26. Test Matrix for Collectors.joining and Formatting
 
-| Ca | Input/điều kiện | Kỳ vọng |
+| Case | Input / Condition | Expected Result |
 |---|---|---|
-| Rỗng không wrapper | `Stream.empty()` | `joining()` và `joining(",")` trả `""` |
-| Rỗng có wrapper | `joining(", ","[","]")` | `"[]"` |
-| Một phần tử | `["a"]` | `"[a]"`, không thêm delimiter thừa |
-| Hai phần tử | `["a","b"]` | `"[a,b]"` khi delimiter là `","` |
-| Prefix/suffix phức tạp | `(" | ","BEGIN:"," END")` | Chỉ bao toàn bộ chuỗi một lần |
-| String.join tương đương | `["e-01","e-02"]` | Giống `joining(delimiter)` với cùng input |
-| StringJoiner.setEmptyValue | Không add rồi add một item | Empty sentinel chỉ dùng khi rỗng |
-| Null element | Stream có `null` | Áp null policy trước; không coi literal `"null"` là ID |
-| Ký tự delimiter trong value | `"a,b"` | Nếu dùng CSV phải quote, không tách giả |
-| Dấu nháy kép | `a"b` | CSV thành `"a""b"` |
-| CR/LF trong field | Multiline value | CSV quote đúng, parser nhận một record |
-| Header cố định | Thứ tự 4 cột | Đúng `event_id,customer_id,amount_usd,event_time` |
-| Newline cuối | CSV with `"\r\n"` suffix | Có đúng một CRLF cuối |
-| Locale | JVM locale khác nhau | Machine export vẫn dùng decimal dot/UTC |
-| Unicode NFC/NFD | Hai biểu diễn cùng chữ | Chính sách normalization rõ, checksum theo byte canonical |
-| HashMap unordered | Nhiều keys | Không assert thứ tự ngẫu nhiên |
-| TreeMap ordered | Các customer c-01,c-02,c-03 | Output thứ tự tăng theo comparator |
-| Input đảo thứ tự | Cùng payment snapshot | Sort canonical cho cùng report string |
-| Duplicate e-01 | Same eventId delivered twice | Không coi `joining` là dedup; xử lý trước |
-| Same eventId khác payload | Conflict | Fail/kiểm chứng revision, không lấy bừa |
-| PENDING | Amount lớn 999.00 | Không góp vào `SUM/COUNT` PAID |
-| Java mẫu | 7 input, 6 PAID | Tổng 185.50, per-key 120.50/45/20 |
-| CSV formula-like value | `=1+1` | Consumer-specific policy; quoting không đủ |
-| JSON special characters | Backslash/quote | Dùng serializer, không nối literal bằng tay |
-| SQL values | ID chứa quote | Prepared statement, không nối SQL |
-| Stream có I/O | Lỗi file giữa terminal | Không publish staging dở dang |
-| Toàn output lớn | Hàng triệu rows | Có giới hạn bộ nhớ hoặc writer theo stream |
-| Parallel ordered source | List có encounter order | Kết quả final theo order, không suy callback order |
-| Distributed ranges | Local sorted nhưng overlap | Không publish nếu coverage/range sai |
-| Crash sau sink commit trước ACK | Source replay | Idempotent effect; không nhân đôi file/report |
-| Report chưa đủ chunk | Một worker fail | Không chuyển `CURRENT` sang version thiếu |
-| Truncated log | Chỉ 10/10000 IDs | Có flag truncated và total count |
-| Event-time window late | Window đã published | Versioned correction hoặc policy late event |
+| Empty without wrapper | `Stream.empty()` | `joining()` and `joining(",")` return `""` |
+| Empty with wrapper | `joining(", ","[","]")` | `"[]"` |
+| Single element | `["a"]` | `"[a]"`, no extra delimiter |
+| Two elements | `["a","b"]` | `"[a,b]"` with delimiter `","` |
+| Complex prefix/suffix | `(" | ","BEGIN:"," END")` | Wraps the whole string only once |
+| `String.join` equivalence | `["e-01","e-02"]` | Matches `joining(delimiter)` on identical input |
+| `StringJoiner.setEmptyValue` | No adds then one add | Empty sentinel used only when empty |
+| Null element | Stream contains `null` | Apply null policy first; never treat literal `"null"` as an ID |
+| Delimiter character in value | `"a,b"` | CSV must quote it rather than splitting falsely |
+| Double quote | `a"b` | CSV emits `"a""b"` |
+| CR/LF inside field | Multiline value | CSV quotes properly; parser reads one record |
+| Fixed header | 4-column order | Exact `event_id,customer_id,amount_usd,event_time` |
+| Trailing newline | CSV with `"\r\n"` suffix | Exactly one trailing CRLF |
+| Locale | Different JVM locales | Machine exports still use dot decimal and UTC |
+| Unicode NFC/NFD | Two encodings of same letter | Explicit normalization policy, checksum over canonical bytes |
+| Unordered `HashMap` | Multiple keys | Never assert random order |
+| Ordered `TreeMap` | Customers `c-01,c-02,c-03` | Output sorted ascending per comparator |
+| Reversed input order | Same payment snapshot | Canonical sort yields identical report string |
+| Duplicate `e-01` | Same `eventId` delivered twice | `joining` does not dedup; handled upstream |
+| Same `eventId`, differing payload | Conflict | Fail/check revision, never pick arbitrarily |
+| `PENDING` | Large amount `999.00` | Excluded from `SUM/COUNT` PAID |
+| Java demo | 7 inputs, 6 PAID | Total `185.50`, per-key `120.50/45/20` |
+| CSV formula-like value | `=1+1` | Consumer-specific policy; quoting alone is insufficient |
+| JSON special characters | Backslash/quote | Use serializer, never manual literal joining |
+| SQL values | ID containing quote | Prepared statement, never SQL string joining |
+| I/O-backed Stream | File error mid-terminal | Incomplete staging never published |
+| Large full output | Millions of rows | Memory bounded or streaming writer used |
+| Parallel ordered source | List with encounter order | Final result preserves order without assuming callback order |
+| Distributed ranges | Locally sorted yet overlapping | Block publication on bad coverage/ranges |
+| Crash after sink commit before ACK | Source replay | Idempotent effect; never duplicates files/reports |
+| Missing chunks | One worker failed | Do not move `CURRENT` to incomplete version |
+| Truncated log | Only 10/10000 IDs | Includes `truncated` flag and total count |
+| Late event-time window | Window already published | Versioned correction or late-event policy |
 
-### Ba lớp kiểm thử
+### Three Testing Layers
 
-**Unit test:** kiểm đúng ký tự delimiter/prefix/suffix, empty, null, escaping, encoding, CRLF, thứ tự, định dạng tiền và thời gian.
+**Unit tests:** verify exact delimiter/prefix/suffix characters, empty, null, escaping, encoding, CRLF, ordering, money formatting, and timestamps.
 
-**Property/metamorphic test:** sinh các chuỗi bất kỳ có comma/quote/CRLF rồi encode thành CSV cell, parse lại bằng parser tuân thủ hợp đồng và chứng minh round-trip; đổi thứ tự input trước sort phải cho cùng output canonical nếu ID unique.
+**Property/metamorphic tests:** generate arbitrary strings containing commas/quotes/CRLF, encode as CSV cells, re-parse with a compliant parser to prove round-tripping; reorder inputs prior to sorting and confirm identical canonical output when IDs are unique.
 
-**Integration test:** ghi staging, crash/fail/retry, verify checksum/manifest/source coverage, chỉ publish bản đầy đủ; đối chiếu `SUM/COUNT` theo group với ledger/source oracle.
+**Integration tests:** write staging, inject crashes/failures/retries, verify checksums/manifests/source coverage, publish only complete versions, and reconcile per-group `SUM/COUNT` against a ledger/source oracle.
 
-## 27. Quy trình lựa chọn định dạng và joining
+## 27. Workflow for Choosing Formatting and Joining
 
-1. **Xác định người đọc:** con người, CSV parser, dashboard, JSON API hay file báo cáo.
-2. **Chốt schema field:** tên và thứ tự cột, kiểu, null/empty, version.
-3. **Chốt miền dữ liệu:** một danh sách ID, một record, một group, một batch hay một cửa sổ thời gian.
-4. **Validate nguồn:** parse, normalize, uniqueness/version, rule quality trước format.
-5. **Chọn thứ tự:** source order, eventTime order hay canonical key order.
-6. **Format từng field:** `BigDecimal`, UTC timestamp, enum, Unicode theo contract.
-7. **Escape theo đích:** CSV/JSON/XML/URL/SQL đều có quy tắc khác; SQL dùng bound parameters.
-8. **Nối đúng tầng:** `joining(delimiter)` cho một danh sách, `joining(delimiter,prefix,suffix)` khi có wrapper; group dùng `mapping(...,joining)`.
-9. **Xử lý rỗng/minh bạch:** empty output không tự chứng minh toàn bộ input đã đọc.
-10. **Kiểm soát memory:** giới hạn size output; dùng writer/chunk nếu quá lớn.
-11. **Đối soát:** số bản ghi PAID, group count, SUM, số hàng output, checksum và source coverage.
-12. **Công bố an toàn:** staging/manifest/checkpoint/idempotent commit; không append trùng khi retry.
-13. **Bảo vệ dữ liệu:** không log PII/secret, chống CSV formula injection theo consumer, hạn chế length.
-14. **Kiểm thử thực tế:** Unicode, CRLF, quote, null, order, retry, partial write, parallel và distributed skew.
+1. **Identify the consumer:** human, CSV parser, dashboard, JSON API, or report file.
+2. **Lock down field schema:** column names and order, types, null/empty rules, version.
+3. **Define data scope:** an ID list, one record, one group, a batch, or a time window.
+4. **Validate source:** parse, normalize, verify uniqueness/versions, and apply quality rules before formatting.
+5. **Choose ordering:** source order, `eventTime` order, or canonical key order.
+6. **Format every field:** `BigDecimal`, UTC timestamp, enum, and Unicode per contract.
+7. **Escape for target format:** CSV/JSON/XML/URL/SQL all differ; SQL uses bound parameters.
+8. **Join at the right layer:** `joining(delimiter)` for a flat list, `joining(delimiter,prefix,suffix)` for wrappers; per-group via `mapping(...,joining)`.
+9. **Handle emptiness transparently:** empty output does not prove all input was read.
+10. **Bound memory:** limit output size; use streaming writers/chunks when large.
+11. **Reconcile:** PAID count, group count, `SUM`, output row count, checksum, and source coverage.
+12. **Publish safely:** staging/manifest/checkpoint/idempotent commit; never duplicate appends on retry.
+13. **Protect data:** omit PII/secrets from logs, guard spreadsheets against CSV formula injection, cap lengths.
+14. **Test realistically:** Unicode, CRLF, quotes, nulls, ordering, retries, partial writes, parallelism, and distributed skew.
 
-### Checklist trước khi gọi `collect(joining)`
+### Checklist Before Calling `collect(joining)`
 
-| Câu hỏi | Câu trả lời phải rõ |
+| Question | Required Clear Answer |
 |---|---|
-| Tập dữ liệu đã hữu hạn chưa? | Có ranh giới batch/window hoặc giới hạn output |
-| Thứ tự có xác định không? | Comparator hoặc encounter order đã được cam kết |
-| Giá trị đã là text có schema chưa? | Có formatter riêng, không lệ thuộc `toString()` tùy tiện |
-| Delimiter có thể xuất hiện trong value không? | Có escaping/serializer đúng |
-| Null có hợp lệ không? | Chính sách reject/sentinel rõ |
-| Prefix/suffix có đúng khi rỗng không? | Có kiểm thử `Stream.empty()` |
-| CSV có công thức hoặc dữ liệu nhạy cảm không? | Có chính sách import spreadsheet và bảo mật |
-| Có cần giữ mọi duplicate không? | Có business identity/revision policy |
-| Có cần output lớn trong RAM không? | Nếu không, dùng writer/chunk |
-| Có thể retry sau crash không? | Sink idempotent hoặc report version/manifest |
-| Có bằng chứng completeness không? | Source coverage, `SUM/COUNT` và checksum |
-## 28. Bài tập vận dụng
+| Is the dataset bounded? | Batch/window boundary or output limit defined |
+| Is the ordering deterministic? | Comparator or guaranteed encounter order |
+| Are values schema-formatted text? | Explicit formatter, no arbitrary `toString()` reliance |
+| Can delimiters appear in values? | Proper escaping/serializer in place |
+| Are nulls valid? | Explicit reject/sentinel policy |
+| Are prefix/suffix right when empty? | Tested with `Stream.empty()` |
+| Could CSV hold formulas or sensitive data? | Spreadsheet import and security policies defined |
+| Should duplicates be preserved? | Business identity/revision policy defined |
+| Must huge output live in RAM? | If not, use a streaming writer/chunks |
+| Can crashes cause retries? | Idempotent sink or versioned report/manifest |
+| Is there completeness proof? | Source coverage, `SUM/COUNT`, and checksums |
 
-**Bài 1 — Ba overload.** Cho `List.of("a", "b", "c")`. Viết `joining()`, `joining(" | ")` và `joining(" | ", "(", ")")`, xác định chính xác từng chuỗi. Lặp lại với danh sách rỗng và danh sách một phần tử. Giải thích vì sao delimiter không xuất hiện khi chỉ có một phần tử.
+## 28. Practice Exercises
 
-**Bài 2 — Prefix/suffix chứa newline.** Với `Stream.empty()`, thử `joining("\n", "BEGIN\n", "\nEND")`. Đếm số ký tự newline và giải thích vì sao kết quả rỗng vẫn chứa wrapper. Thiết kế một policy để output rỗng chỉ có dòng `NO_DATA`, nhưng báo lỗi nếu nguồn thất bại thay vì coi đó là empty data.
+**Exercise 1 — Three overloads.** Given `List.of("a", "b", "c")`, write `joining()`, `joining(" | ")`, and `joining(" | ", "(", ")")`, predicting each exact string. Repeat for an empty list and a single-element list. Explain why no delimiter appears when there is only one element.
 
-**Bài 3 — Định dạng kiểu dữ liệu trước joining.** Cho `List<BigDecimal>` gồm `100.00`, `20.50` và `0.00`. Viết formatter kiểm scale 2, `toPlainString()`, nối bằng `"; "` rồi thử `String.format` với hai locale khác nhau. Đâu là format ổn định cho máy đọc và vì sao?
+**Exercise 2 — Prefix/suffix with newlines.** With `Stream.empty()`, test `joining("\n", "BEGIN\n", "\nEND")`. Count newline characters and explain why an empty result still includes the wrapper. Design a policy emitting `NO_DATA` for legitimate empty data while failing when reading the source failed.
 
-**Bài 4 — groupingBy với downstream joining.** Chạy `JoiningReportExample`, thêm khách c-04 chỉ có event PENDING. So sánh hai collector: upstream `filter(PAID) → groupingBy(mapping(joining))` và `groupingBy(filtering(PAID,mapping(joining)))`. Kết quả nào chứa c-04 với `"[]"` và kết quả nào không có key c-04?
+**Exercise 3 — Formatting data types before joining.** Given `List<BigDecimal>` holding `100.00`, `20.50`, and `0.00`, write a formatter enforcing scale 2 and `toPlainString()`, join with `"; "`, then compare `String.format` across two locales. Which format is machine-stable and why?
 
-**Bài 5 — Thay đổi thứ tự nguồn.** Đảo thứ tự bảy Payment ở mục 9 mà không đổi giá trị. Giải thích vì sao chuỗi `REPORT{...}` vẫn giữ nguyên nhờ comparator, nhưng nếu bỏ `sorted` thì danh sách ID của từng khách có thể đổi. Đừng chỉ so tổng tiền; so toàn chuỗi và `SUM/COUNT` theo key.
+**Exercise 4 — `groupingBy` with downstream `joining`.** Run `JoiningReportExample` and add customer `c-04` having only a `PENDING` event. Compare upstream `filter(PAID) → groupingBy(mapping(joining))` against `groupingBy(filtering(PAID,mapping(joining)))`. Which includes `c-04` with `"[]"` and which omits `c-04`?
 
-**Bài 6 — CSV escape.** Xây bảng gồm ba field `"Nguyen, An"`, `"He said \"OK\""` và một mô tả có newline. Dùng `csvCell` rồi `String.join(",", ...)`. Ghi chính xác output và kiểm bằng CSV parser chuẩn có thể parse lại giá trị nguồn. Tại sao `split(",")` không đủ?
+**Exercise 5 — Changing source order.** Reverse the order of the seven Payments in Section 9 without changing their values. Explain why `REPORT{...}` stays identical thanks to the comparator, yet removing `sorted` lets each customer's ID list change. Compare full strings and per-key `SUM/COUNT`, not just total amount.
 
-**Bài 7 — Formula injection.** Một trường có giá trị `"=1+1"`. CSV quoting cơ bản có thể cho output syntactically valid; tại sao điều đó chưa đảm bảo an toàn khi mở bằng Excel/Sheets? Đề xuất chính sách riêng cho “CSV máy đọc” và “file phục vụ người dùng bảng tính”, nêu rủi ro thay đổi dữ liệu khi thêm prefix trung hòa.
+**Exercise 6 — CSV escaping.** Build a table with three fields `"Nguyen, An"`, `"He said \"OK\""`, and a description containing a newline. Run `csvCell` then `String.join(",", ...)`. Write the exact output and verify with a compliant CSV parser that round-trips the original values. Why is `split(",")` insufficient?
 
-**Bài 8 — JSON/SQL không phải joining.** Giả sử ID có quote, backslash và dấu phẩy. Hãy chỉ ra lỗi khi tạo JSON array bằng `joining("\",\"", "[\"", "\"]")` hoặc tạo `WHERE IN (...)` bằng nối chuỗi. Chọn serializer và prepared statements phù hợp thay thế.
+**Exercise 7 — Formula injection.** A field has value `"=1+1"`. Basic CSV quoting makes it syntactically valid CSV; why is it still unsafe in Excel/Sheets? Propose separate policies for "machine CSV" vs. "spreadsheet-facing CSV," noting the risk of altering data when adding neutralization prefixes.
 
-**Bài 9 — Null và source quality.** Thêm Payment có `customerId=null`. So trường hợp validate fail với trường hợp `Objects.toString(null, "")` rồi join. Tại sao việc tạo customer name rỗng có thể làm mất bằng chứng lỗi schema? Viết mã lỗi và source locator cần ghi vào quarantine.
+**Exercise 8 — JSON/SQL are not `joining`.** Suppose IDs contain quotes, backslashes, and commas. Show how building a JSON array with `joining("\",\"", "[\"", "\"]")` or a `WHERE IN (...)` clause via string joining breaks. Choose an appropriate serializer and prepared statement instead.
 
-**Bài 10 — Dữ liệu trùng và correction.** Một nguồn phát hai lần `e-01` với cùng payload; một bản khác giữ `eventId=e-01` nhưng amount đổi 100.00 thành 900.00. Dùng `distinct` trên full record, `Map<eventId,Payment>` có conflict check và ledger idempotent; phân tích cách nào nhận ra xung đột và vì sao `joining` tự nó không dedup.
+**Exercise 9 — Nulls and source quality.** Add a Payment with `customerId=null`. Contrast failing validation against `Objects.toString(null, "")` before joining. Why does producing an empty customer name erase schema-error evidence? List the error code and source locator to record in quarantine.
 
-**Bài 11 — Batch lớn.** Một báo cáo có 2 triệu CSV rows. So `collect(joining("\r\n"))` tạo một String lớn với cách ghi từng dòng qua `BufferedWriter` tới staging. Thiết kế checksum, row count, manifest, quyền publish và cách khôi phục nếu worker chết sau 1,5 triệu hàng.
+**Exercise 10 — Duplicates and corrections.** A source emits `e-01` twice with identical payloads; another dataset has `eventId=e-01` with amount changing from `100.00` to `900.00`. Compare `distinct` on full records, `Map<eventId,Payment>` with conflict detection, and an idempotent ledger; analyze which detects the conflict and why `joining` itself never deduplicates.
 
-**Bài 12 — Ghép partial phân tán.** Worker A trả `e-01,e-04`, worker B trả `e-02,e-03`; cả hai đã sort cục bộ. Tại sao nối `A+","+B` không bảo đảm global sort? Thiết kế range partition hoặc merge theo key; xác minh coverage/gap/overlap và duplicate khi attempt retry.
+**Exercise 11 — Large batch.** A report has 2 million CSV rows. Compare `collect(joining("\r\n"))` building one huge String against streaming lines via `BufferedWriter` to staging. Design checksums, row counts, manifests, publication gates, and recovery if a worker dies after 1.5 million rows.
 
-**Bài 13 — Streaming window.** Một tumbling window theo event time đã xuất `[e-01, e-02]`; sau đó event muộn e-08 tới hợp lệ theo allowed lateness. Thiết kế output tuyệt đối version 2 `[e-01, e-02, e-08]` và idempotent sink theo `(customerId,windowStart,reportVersion)`. Phân biệt thay thế cả chuỗi với append một delta text và tác động của replay.
+**Exercise 12 — Distributed partial concatenation.** Worker A outputs `e-01,e-04` and Worker B outputs `e-02,e-03`, both locally sorted. Why does `A+","+B` fail global sorting? Design range partitioning or key-based merging; verify coverage/gaps/overlaps and duplicates across attempt retries.
 
-**Bài 14 — Kiểm chứng xuyên suốt.** Mở rộng demo Java 17 thành pipeline:
-`read → validate → dedup → filter → groupBy → format → CSV writer → publish`. Định nghĩa source snapshot/version, ruleVersion, schema CSV, comparator, ký tự escape, null policy, số liệu `SUM/COUNT`, checksum và kết quả khi lỗi xảy ra ở: trước write, giữa write staging, sau sink commit trước ACK. Dựng ma trận test để không bao giờ phát hành bản báo cáo nửa vời.
+**Exercise 13 — Streaming window.** An event-time tumbling window emitted `[e-01, e-02]`; a late event `e-08` arrives within allowed lateness. Design absolute output version 2 `[e-01, e-02, e-08]` and an idempotent sink keyed by `(customerId,windowStart,reportVersion)`. Contrast replacing the full string vs. appending text deltas on replay.
 
-### Ghi nhớ
+**Exercise 14 — End-to-end verification.** Extend the Java 17 demo into the pipeline:
+`read → validate → dedup → filter → groupBy → format → CSV writer → publish`. Define source snapshot/version, `ruleVersion`, CSV schema, comparator, escaping, null policy, `SUM/COUNT` metrics, checksums, and behavior when failures hit before writing, mid-staging write, and after sink commit before ACK. Build a test matrix ensuring half-written reports are never published.
 
-**`Collectors.joining` là công cụ nối các giá trị `CharSequence` theo một định dạng có delimiter, prefix và suffix rõ ràng; nó không tự format kiểu dữ liệu, escape CSV/JSON, sort, dedup hoặc bảo đảm output đã được commit an toàn.** Trước khi join, hãy chốt nguồn/khóa/thứ tự/kiểu tiền-thời gian, kiểm tra null và business identity; nếu dữ liệu xuất là CSV, encode từng field trước khi nối cột và hàng. Với `DATA_PROCESSING`, một chuỗi đẹp chỉ là **biểu diễn** của dữ liệu đã xử lý: tính đúng còn phải được chứng minh bằng coverage, `SUM/COUNT` theo khóa, version/manifest, kiểm soát bộ nhớ và giao thức replay/ACK/publish để không mất hoặc nhân đôi hiệu lực khi batch, streaming hay xử lý phân tán.
+### Key Takeaways
+
+**`Collectors.joining` joins `CharSequence` values with an explicit delimiter, prefix, and suffix; it does not format domain types, escape CSV/JSON, sort, deduplicate, or commit output safely.** Before joining, lock down source scope, keys, order, monetary/timestamp formatting, nulls, and business identity; for CSV exports, encode every field before joining columns and rows. In **`DATA_PROCESSING`**, a well-formatted string is merely a **representation** of processed data: correctness still rests on coverage, per-key `SUM/COUNT`, versions/manifests, memory limits, and replay/ACK/publish protocols so batch, streaming, and distributed pipelines never lose or double-apply effects.

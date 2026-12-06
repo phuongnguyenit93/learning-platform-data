@@ -1,25 +1,25 @@
-# Quản lý producer dùng chung và đặc tính an toàn đa luồng
+# Managing Shared Producers and Thread Safety
 
-Trong ứng dụng Java, một Kafka producer thường được tạo một lần và dùng chung cho nhiều luồng xử lý. Đây là cách sử dụng phù hợp vì **KafkaProducer được thiết kế thread-safe**: nhiều thread có thể đồng thời gọi send trên cùng một instance. Producer quản lý buffer, batch và một luồng I/O nền để gửi dữ liệu đến broker.
+In Java applications, a Kafka producer is typically created once and shared across multiple processing threads. This is the intended usage pattern because **`KafkaProducer` is designed to be thread-safe**: multiple threads can call `send` concurrently on the same instance. The producer manages buffers, batches, and a background I/O thread to deliver data to brokers.
 
-Tạo một producer mới cho từng request hoặc từng message thường gây lãng phí kết nối, buffer, thread và tài nguyên broker. Với Spring Kafka, KafkaTemplate cũng được thiết kế để dùng chung trong ứng dụng; template sử dụng ProducerFactory để quản lý producer phía dưới.
+Creating a new producer per request or per message usually wastes connections, buffers, threads, and broker resources. In Spring Kafka, `KafkaTemplate` is also designed to be shared across the application; the template uses a `ProducerFactory` to manage underlying producers.
 
-Dùng chung instance không có nghĩa mọi đối tượng liên quan đều tự động an toàn đa luồng. State trong service, custom serializer, partitioner, interceptor và callback vẫn cần được thiết kế cẩn thận. Đặc biệt, transaction có trạng thái riêng và không cho phép nhiều transaction đồng thời trên cùng một producer.
+Sharing an instance does not mean every related object is automatically thread-safe. Service state, custom serializers, partitioners, interceptors, and callbacks still require careful design. In particular, transactions carry state and do not allow multiple concurrent transactions on the same producer.
 
-## 1. Vì sao nên dùng chung KafkaProducer?
+## 1. Why share a KafkaProducer?
 
-Một KafkaProducer không chỉ là một đối tượng giữ cấu hình. Khi khởi tạo, nó thiết lập và quản lý nhiều thành phần phục vụ gửi dữ liệu:
+A `KafkaProducer` is not just a configuration holder. Upon initialization, it sets up and manages numerous components for sending data:
 
-- Kết nối đến broker và quá trình lấy metadata topic/partition.
-- RecordAccumulator để gom record thành batch theo partition.
-- Buffer để giữ dữ liệu đang chờ gửi.
-- Sender thread nền để gửi request và nhận phản hồi từ broker.
-- Serializer, partitioner và interceptor theo cấu hình.
-- Metrics và trạng thái retry, idempotence hoặc transaction nếu được bật.
+- Connections to brokers and topic/partition metadata retrieval.
+- `RecordAccumulator` to group records into batches by partition.
+- Buffers to hold data waiting to be sent.
+- A background `Sender` thread to dispatch requests and process broker responses.
+- Configured serializers, partitioners, and interceptors.
+- Metrics and state for retries, idempotence, or transactions when enabled.
 
-Nếu tạo producer cho từng request, ứng dụng có thể tạo ra rất nhiều kết nối, thread và buffer. Việc khởi tạo và đóng producer liên tục cũng làm mất lợi ích batching, tăng overhead và gây áp lực lên broker.
+Creating a producer per request can spawn excessive connections, threads, and buffers. Repeatedly creating and closing producers also forfeits batching benefits, adds overhead, and puts pressure on brokers.
 
-Mô hình thường phù hợp:
+The standard pattern:
 
 ~~~text
 Application
@@ -37,20 +37,20 @@ Application
                                       Kafka brokers
 ~~~
 
-Nhiều thread gọi send trên cùng producer. Producer gom record theo partition và gửi batch qua luồng I/O nền. Ứng dụng không cần tự tạo một sender thread cho mỗi request.
+Multiple threads call `send` on the same producer. The producer batches records by partition and sends batches via the background I/O thread. The application does not need to spawn a sender thread for each request.
 
-## 2. KafkaProducer thread-safe có nghĩa gì?
+## 2. What does KafkaProducer thread-safety mean?
 
-KafkaProducer cho phép nhiều thread cùng gọi các API của producer trên một instance. Ví dụ, nhiều request có thể đồng thời gọi:
+`KafkaProducer` allows multiple threads to call producer APIs concurrently on a single instance. For instance, multiple requests can simultaneously invoke:
 
-- send(record)
-- partitionsFor(topic)
-- metrics()
-- flush()
+- `send(record)`
+- `partitionsFor(topic)`
+- `metrics()`
+- `flush()`
 
-Producer phối hợp trạng thái nội bộ để các thao tác gửi có thể diễn ra đồng thời an toàn.
+The producer coordinates internal state so concurrent send operations execute safely.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 ProducerRecord<String, String> record =
@@ -59,30 +59,30 @@ ProducerRecord<String, String> record =
 producer.send(record);
 ~~~
 
-Nếu producer là một instance dùng chung, nhiều thread có thể gọi send đồng thời mà không cần tự đồng bộ toàn bộ lời gọi bằng synchronized.
+When `producer` is a shared instance, multiple threads can call `send` concurrently without manually wrapping every call in `synchronized`.
 
-Tuy nhiên, thread-safe của KafkaProducer không làm cho dữ liệu ứng dụng hoặc những component tùy biến trở nên thread-safe. Cần phân biệt:
+However, `KafkaProducer` thread-safety does not make application data or custom plugins thread-safe. Distinguish the following:
 
-| Thành phần | Có thể dùng chung? | Điều cần chú ý |
+| Component | Shareable? | What to Watch Out For |
 |---|---|---|
-| KafkaProducer | Có | Được thiết kế thread-safe; quản lý lifecycle đúng cách |
-| KafkaTemplate | Có | Thread-safe khi dùng với ProducerFactory phù hợp |
-| ProducerFactory | Có | Dùng cấu hình và chiến lược quản lý producer nhất quán |
-| Service publisher | Có | Tránh giữ state mutable theo từng request trong field |
-| Custom Serializer | Có thể được gọi đồng thời | Nên stateless hoặc tự bảo vệ state mutable |
-| Custom Partitioner | Có thể được gọi đồng thời | Không dùng dữ liệu mutable không được đồng bộ |
-| ProducerInterceptor | Có thể nhận callback ở nhiều luồng | Xử lý đồng thời giữa onSend và onAcknowledgement |
-| Callback | Có thể chạy trên luồng I/O | Không block lâu hoặc thực hiện công việc nặng |
+| `KafkaProducer` | Yes | Designed to be thread-safe; manage lifecycle properly |
+| `KafkaTemplate` | Yes | Thread-safe when paired with an appropriate `ProducerFactory` |
+| `ProducerFactory` | Yes | Uses consistent configuration and producer management strategy |
+| Publisher service | Yes | Avoid holding per-request mutable state in fields |
+| Custom `Serializer` | May be called concurrently | Keep stateless or guard mutable state |
+| Custom `Partitioner` | May be called concurrently | Do not use unsynchronized mutable data |
+| `ProducerInterceptor` | May receive callbacks across threads | Handle concurrency between `onSend` and `onAcknowledgement` |
+| Callback | May run on I/O thread | Do not block for long or perform heavy work |
 
-Một nguyên tắc dễ áp dụng là giữ producer và cấu hình dùng chung, còn dữ liệu của từng lần gửi nên nằm trong biến cục bộ hoặc object bất biến.
+A practical rule is to keep the producer and configuration shared, while placing per-send data in local variables or immutable objects.
 
-## 3. Quản lý lifecycle của producer
+## 3. Managing the producer lifecycle
 
-Producer cần được khởi tạo, sử dụng và đóng theo vòng đời của ứng dụng.
+The producer should be initialized, used, and closed in line with the application lifecycle.
 
-### 3.1. Tạo producer một lần
+### 3.1. Creating the producer once
 
-Với Java thuần, có thể tạo producer ở tầng quản lý ứng dụng rồi truyền nó cho các service cần gửi sự kiện:
+In plain Java, you can create the producer at the application management layer and pass it to services that publish events:
 
 ~~~java
 import java.util.Properties;
@@ -120,19 +120,19 @@ public final class KafkaProducerProvider {
 }
 ~~~
 
-Đối tượng provider cần được quản lý ở cấp ứng dụng. Các service nhận cùng instance producer thông qua dependency injection hoặc constructor injection.
+The provider object should be managed at the application level. Services receive the same producer instance via dependency injection or constructor injection.
 
-Không nên để mỗi controller hoặc mỗi lần xử lý message tự tạo một KafkaProducer mới.
+Avoid letting individual controllers or message handlers construct a new `KafkaProducer`.
 
-### 3.2. Đóng producer khi ứng dụng dừng
+### 3.2. Closing the producer when the application stops
 
-close() giải phóng kết nối, buffer và thread nền. Khi đóng producer, Kafka cố gắng hoàn tất các request đang chờ theo hành vi close và timeout được cấu hình.
+`close()` releases connections, buffers, and background threads. When closing, Kafka attempts to finish pending requests according to close behavior and configured timeouts.
 
-Với Java thuần, try-with-resources là một cách quản lý rõ ràng khi producer có phạm vi sống xác định:
+In plain Java, try-with-resources is a clean way to manage producers with a well-defined scope:
 
 ~~~java
 Properties properties = new Properties();
-// Cấu hình bootstrap server, serializer và các thuộc tính khác.
+// Configure bootstrap servers, serializers, and other properties.
 
 try (KafkaProducer<String, String> producer =
          new KafkaProducer<>(properties)) {
@@ -143,27 +143,27 @@ try (KafkaProducer<String, String> producer =
 }
 ~~~
 
-Trong service chạy lâu dài, producer thường sống cùng application context. Chỉ đóng nó khi ứng dụng shutdown hoặc thành phần sở hữu nó kết thúc.
+In a long-running service, the producer normally lives alongside the application context. Close it only when the application shuts down or its owning component terminates.
 
-Không gọi close() sau mỗi lần send(). Sau khi producer đóng, các thread khác không thể tiếp tục sử dụng instance đó.
+Do not call `close()` after each `send()`. Once a producer is closed, other threads can no longer use that instance.
 
-### 3.3. Không đóng producer trong khi thread khác còn gửi
+### 3.3. Do not close the producer while other threads are still sending
 
-Một lỗi thường gặp là một request gọi close trong khi các request khác vẫn đang dùng producer. Khi đó, các thao tác gửi có thể thất bại hoặc không hoàn thành như mong muốn.
+A common bug is one request calling `close()` while other requests are still using the producer. In that situation, subsequent sends fail or do not complete as intended.
 
-Quy trình shutdown nên có thứ tự:
+Shutdown should follow an ordered sequence:
 
-1. Ngừng nhận công việc mới cần gửi Kafka.
-2. Chờ các tác vụ đang gửi hoàn tất việc gọi send.
-3. Flush hoặc chờ các future gửi hoàn tất theo chính sách ứng dụng.
-4. Đóng producer.
-5. Hoàn tất shutdown của application.
+1. Stop accepting new work that requires publishing to Kafka.
+2. Wait for active sender tasks to finish calling `send`.
+3. Flush or wait for send futures to complete per application policy.
+4. Close the producer.
+5. Complete application shutdown.
 
-Trong Spring Boot, nên để container quản lý lifecycle của bean và producer factory thay vì tự đóng producer bên trong từng service method.
+In Spring Boot, let the container manage the lifecycle of beans and the producer factory instead of closing the producer manually inside individual service methods.
 
-## 4. Gửi đồng thời từ nhiều thread
+## 4. Sending concurrently from multiple threads
 
-Ví dụ dưới đây dùng một producer duy nhất cho nhiều worker thread:
+The example below shares a single producer across multiple worker threads:
 
 ~~~java
 import java.util.ArrayList;
@@ -224,7 +224,7 @@ public class ConcurrentProducerExample {
                     task.get();
                 }
 
-                // Chờ các record đã gửi hoàn tất trước khi thoát.
+                // Wait for sent records to finish before exiting.
                 producer.flush();
             } finally {
                 workers.shutdown();
@@ -237,35 +237,35 @@ public class ConcurrentProducerExample {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Chỉ có một KafkaProducer được tạo.
-- Bốn worker thread cùng gọi send.
-- Mỗi lần gửi có key và value riêng.
-- flush() được gọi sau khi các worker đã hoàn tất việc gọi send.
-- Producer được đóng khi thoát khỏi try-with-resources.
+- Only one `KafkaProducer` is created.
+- Four worker threads call `send` concurrently.
+- Each send uses its own key and value.
+- `flush()` is called after all workers finish calling `send`.
+- The producer is closed upon exiting try-with-resources.
 
-send() là bất đồng bộ, vì vậy việc lời gọi send trả về không đồng nghĩa broker đã xác nhận record. flush() ở cuối ví dụ chờ các record đã được gửi hoàn tất trước khi đóng producer.
+`send()` is asynchronous, so returning from `send` does not mean the broker has acknowledged the record. `flush()` at the end waits for previously sent records to complete before closing the producer.
 
-Trong ứng dụng production, cần xử lý exception của từng tác vụ, kiểm soát thời gian shutdown và quan sát kết quả gửi. Không nên dùng một vòng lặp vô hạn tạo thêm task nếu producer buffer hoặc broker không theo kịp tốc độ đầu vào.
+In production applications, handle exceptions from individual tasks, bound shutdown time, and observe send outcomes. Avoid an unbounded loop generating tasks if producer buffers or brokers cannot keep up with ingestion speed.
 
-## 5. send() bất đồng bộ và luồng callback
+## 5. Asynchronous `send()` and callback execution
 
-KafkaProducer.send() thông thường trả về ngay sau khi record được thêm vào buffer nội bộ, thay vì chờ broker ghi xong. Sender thread nền gom batch và gửi request đến broker.
+`KafkaProducer.send()` normally returns immediately after adding the record to internal buffers rather than waiting for the broker write to finish. The background `Sender` thread batches records and dispatches requests to brokers.
 
-Có hai nơi lỗi có thể xuất hiện:
+Errors can occur in two places:
 
-- **Lỗi đồng bộ trong lúc gọi send:** ví dụ serializer lỗi, record không hợp lệ hoặc không thể lấy buffer/metadata trong giới hạn chờ.
-- **Lỗi bất đồng bộ:** broker từ chối request, request timeout hoặc lỗi xảy ra trong quá trình gửi; ứng dụng nhận lỗi qua Future hoặc callback.
+- **Synchronous errors during `send`:** for example, serializer errors, invalid records, or inability to obtain buffer/metadata within the wait timeout.
+- **Asynchronous errors:** broker rejects the request, request timeout, or errors during transmission; the application receives these via `Future` or callback.
 
-Ví dụ dùng callback:
+Example using a callback:
 
 ~~~java
 producer.send(
     new ProducerRecord<>("orders", "order-42", "created"),
     (metadata, exception) -> {
         if (exception != null) {
-            // Ghi nhận lỗi gửi và chuyển vào chính sách xử lý phù hợp.
+            // Record send failure and route to appropriate error policy.
             return;
         }
 
@@ -279,45 +279,45 @@ producer.send(
 );
 ~~~
 
-Callback của KafkaProducer thường được thực thi trên luồng I/O của producer. Vì vậy:
+`KafkaProducer` callbacks typically execute on the producer's I/O thread. Therefore:
 
-- Không thực hiện truy vấn database chậm trong callback.
-- Không gọi dịch vụ HTTP đồng bộ trong callback.
-- Không chờ một future khác có thể phụ thuộc vào chính producer.
-- Không thực hiện phép tính nặng làm chặn sender thread.
-- Nếu cần công việc tiếp theo, chuyển nó sang executor riêng có giới hạn tài nguyên.
+- Do not run slow database queries inside the callback.
+- Do not make synchronous HTTP calls inside the callback.
+- Do not wait on another future that might depend on the producer itself.
+- Do not run heavy computations that block the sender thread.
+- If follow-up work is needed, offload it to a separate resource-bounded executor.
 
-Callback có thể được gọi trong quá trình xử lý phản hồi của producer. Nếu callback làm chậm luồng I/O, những request khác cũng có thể bị chậm theo.
+Callbacks may be invoked while the producer is processing responses. If a callback stalls the I/O thread, other requests can be delayed as well.
 
-### 5.1. Future và chờ kết quả
+### 5.1. Futures and waiting for outcomes
 
-Có thể chờ kết quả gửi bằng Future.get(), nhưng không nên gọi get ngay sau mọi send trong đường xử lý cần throughput cao:
+You can await send outcomes via `Future.get()`, but avoid calling `get` immediately after every `send` in high-throughput paths:
 
 ~~~java
 Future<RecordMetadata> future = producer.send(record);
 RecordMetadata metadata = future.get();
 ~~~
 
-Cách này biến thao tác bất đồng bộ thành đồng bộ tại thread gọi. Nếu nhiều request cùng chờ broker, số thread bị giữ có thể tăng nhanh.
+This turns an asynchronous operation into a synchronous wait on the calling thread. If many requests wait on the broker concurrently, the number of blocked threads can grow rapidly.
 
-Nên chọn cách phù hợp:
+Choose an appropriate pattern:
 
-- Callback hoặc CompletableFuture cho xử lý tiếp theo bất đồng bộ.
-- Chờ future khi cần kết quả đồng bộ ở ranh giới nghiệp vụ cụ thể.
-- Gom nhiều future và chờ theo batch khi cần đồng bộ có kiểm soát.
-- Thiết lập timeout và xử lý lỗi rõ ràng nếu phải chờ.
+- Callbacks or `CompletableFuture` for asynchronous follow-up processing.
+- Await the future when a synchronous result is required at a specific business boundary.
+- Collect multiple futures and await them in batches when controlled synchronization is needed.
+- Always configure timeouts and explicit error handling when waiting.
 
-### 5.2. send() không hoàn toàn không block
+### 5.2. `send()` is not completely non-blocking
 
-Mặc dù gửi bất đồng bộ, send() vẫn có thể chờ trong một số trường hợp, chẳng hạn chờ metadata hoặc chờ buffer khả dụng. Thời gian chờ liên quan đến các cấu hình như max.block.ms và trạng thái của producer.
+Although sending is asynchronous, `send()` can still wait in some situations, such as waiting for metadata or waiting for buffer availability. Wait limits are governed by settings like `max.block.ms` and the producer's state.
 
-Nếu producer liên tục nhận dữ liệu nhanh hơn khả năng gửi, buffer có thể đầy. Khi đó ứng dụng cần backpressure hoặc giới hạn lượng công việc đang chờ, thay vì tạo thêm thread và task không giới hạn.
+If the producer continuously receives data faster than it can send, buffers can fill up. The application then needs backpressure or a cap on pending work rather than creating unbounded threads and tasks.
 
-## 6. Dùng producer dùng chung trong Spring Kafka
+## 6. Using a shared producer in Spring Kafka
 
-Trong Spring Boot, KafkaTemplate là abstraction phổ biến để gửi record. Có thể khai báo ProducerFactory và KafkaTemplate thành bean dùng chung.
+In Spring Boot, `KafkaTemplate` is the standard abstraction for sending records. You can declare `ProducerFactory` and `KafkaTemplate` as shared beans.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~java
 @Configuration
@@ -359,13 +359,13 @@ public class KafkaProducerConfig {
 }
 ~~~
 
-Ví dụ minh họa các bean cần thiết; ứng dụng cần khai báo import và dependency Spring Kafka tương ứng. Trong môi trường thực tế, bootstrap server, serializer, security và các thuộc tính khác nên được đưa vào external configuration.
+This example illustrates the required beans; the application needs the corresponding imports and Spring Kafka dependencies. In production environments, bootstrap servers, serializers, security, and other properties should live in external configuration.
 
-KafkaTemplate được thiết kế thread-safe và có thể được inject vào nhiều singleton service. ProducerFactory quản lý việc tạo, tái sử dụng hoặc cache producer tùy cấu hình. Vì vậy, không cần tạo một KafkaTemplate mới cho mỗi request.
+`KafkaTemplate` is designed to be thread-safe and can be injected into multiple singleton services. `ProducerFactory` manages creating, reusing, or caching producers depending on configuration. Therefore, there is no need to instantiate a new `KafkaTemplate` per request.
 
-### 6.1. Service publisher dạng singleton
+### 6.1. Singleton publisher service
 
-Spring service mặc định thường là singleton. Có thể dùng chung KafkaTemplate như sau:
+Spring services are singletons by default. A shared `KafkaTemplate` can be used as follows:
 
 ~~~java
 @Service
@@ -389,34 +389,34 @@ public class OrderEventPublisher {
 }
 ~~~
 
-Service không giữ biến mutable đại diện cho request hiện tại. Mỗi lần gọi nhận event qua tham số và gửi bằng KafkaTemplate dùng chung.
+The service holds no mutable state representing the current request. Each call receives the event via parameter and publishes through the shared `KafkaTemplate`.
 
-Nếu cần log kết quả:
+If logging the outcome is needed:
 
 ~~~java
 publisher.publish(event)
     .whenComplete((result, exception) -> {
         if (exception != null) {
-            // Ghi event ID và nguyên nhân lỗi.
+            // Log event ID and failure cause.
             return;
         }
 
         RecordMetadata metadata = result.getRecordMetadata();
-        // Ghi topic, partition và offset.
+        // Record topic, partition, and offset.
     });
 ~~~
 
-Không nên gọi get() hoặc join() trong mọi request chỉ để chờ kết quả nếu ứng dụng có thể xử lý bất đồng bộ. Cũng không nên dùng callback để thực hiện công việc downstream nặng.
+Avoid calling `get()` or `join()` on every request solely to wait for the outcome if the application can process asynchronously. Likewise, avoid performing heavy downstream work inside callbacks.
 
-## 7. Những đối tượng tùy biến cần chú ý khi dùng chung
+## 7. Custom components requiring care when shared
 
-KafkaProducer thread-safe, nhưng các thành phần do ứng dụng cung cấp có thể được gọi từ nhiều thread.
+`KafkaProducer` is thread-safe, but application-supplied components can be invoked across multiple threads.
 
 ### 7.1. Custom Serializer
 
-Serializer có thể được gọi đồng thời khi nhiều thread gửi record. Nếu serializer giữ bộ đếm, buffer tái sử dụng hoặc cache mutable, cần đảm bảo truy cập an toàn.
+Serializers can be invoked concurrently when multiple threads send records. If a serializer maintains counters, reusable buffers, or mutable caches, thread-safe access must be ensured.
 
-Ví dụ serializer không nên dùng một StringBuilder mutable dùng chung mà không đồng bộ:
+For example, a serializer should not share an unsynchronized mutable `StringBuilder`:
 
 ~~~java
 public class UnsafeSerializer implements Serializer<MyEvent> {
@@ -433,9 +433,9 @@ public class UnsafeSerializer implements Serializer<MyEvent> {
 }
 ~~~
 
-Trong ví dụ này, hai thread có thể đồng thời sửa cùng StringBuilder, khiến kết quả serialize bị trộn lẫn.
+In this example, two threads can mutate the same `StringBuilder` concurrently, scrambling serialized output.
 
-Cách an toàn hơn là dùng biến cục bộ:
+A safer approach uses local variables:
 
 ~~~java
 public class SafeSerializer implements Serializer<MyEvent> {
@@ -452,73 +452,73 @@ public class SafeSerializer implements Serializer<MyEvent> {
 }
 ~~~
 
-Nếu serializer dùng thư viện có object mutable hoặc buffer dùng lại, cần đọc tài liệu thư viện và bảo vệ state tương ứng.
+If a serializer uses a library with mutable objects or pooled buffers, check that library's documentation and protect state accordingly.
 
 ### 7.2. Custom Partitioner
 
-Partitioner có thể được gọi khi nhiều thread gửi record. Không nên lưu state mutable dùng chung trong partitioner nếu không có cơ chế đồng bộ phù hợp.
+Partitioners can be invoked concurrently as multiple threads send records. Avoid storing shared mutable state in a partitioner without proper synchronization.
 
-Nếu logic phân vùng cần cache hoặc bảng định tuyến, hãy dùng cấu trúc chỉ đọc sau khi khởi tạo, hoặc cơ chế concurrent phù hợp. Quy tắc partitioning cũng cần nhất quán giữa các producer nếu ứng dụng yêu cầu các event cùng key luôn đi về cùng partition.
+If partitioning logic needs caches or routing tables, use structures that are read-only after initialization or appropriate concurrent collections. Partitioning rules must also be consistent across producers if events with the same key must always map to the same partition.
 
 ### 7.3. ProducerInterceptor
 
-ProducerInterceptor có hai điểm cần lưu ý:
+`ProducerInterceptor` has two points to watch:
 
-- onSend() được gọi trong luồng gọi send.
-- onAcknowledgement() được gọi khi producer xử lý kết quả gửi, thường trên luồng I/O.
+- `onSend()` runs on the thread calling `send`.
+- `onAcknowledgement()` runs when the producer processes send outcomes, typically on the I/O thread.
 
-Do đó, cùng một interceptor có thể được truy cập từ nhiều luồng và các phương thức có thể chạy đồng thời. Tránh dùng một biến mutable không được bảo vệ để lưu trạng thái của từng record. Nếu cần correlation ID, hãy gắn nó vào record header hoặc một object theo từng lần gửi.
+Thus, a single interceptor instance can be accessed by multiple threads and its methods can run concurrently. Avoid using unprotected mutable fields to store per-record state. If a correlation ID is needed, attach it to a record header or a per-send object.
 
-### 7.4. Callback và state của service
+### 7.4. Callbacks and service state
 
-Một callback có thể chạy sau khi method publish đã trả về. Không nên giữ tham chiếu đến request object có thể bị thay đổi hoặc giải phóng bởi thread khác.
+A callback may execute after the `publish` method has returned. Do not retain references to request objects that could be mutated or freed by another thread.
 
-Nên:
+Best practices:
 
-- Dùng event immutable.
-- Sao chép dữ liệu cần thiết vào biến cục bộ.
-- Không cập nhật collection mutable dùng chung nếu không có đồng bộ.
-- Chuyển công việc nặng sang executor có giới hạn.
-- Đưa correlation ID vào log để nối kết producer request với callback.
+- Use immutable events.
+- Copy needed data into local variables.
+- Do not update shared mutable collections without synchronization.
+- Offload heavy work to a bounded executor.
+- Include a correlation ID in logs to link producer requests with callbacks.
 
-## 8. Dùng chung producer và ordering
+## 8. Sharing a producer and ordering
 
-Nhiều thread có thể gọi send trên cùng producer, nhưng điều đó không tự bảo đảm thứ tự theo thứ tự request bắt đầu ở các thread.
+Multiple threads can call `send` on the same producer, but doing so does not automatically guarantee ordering matching the order requests began on those threads.
 
-Nếu hai thread đồng thời gửi event cho cùng một key, thứ tự record được xác định theo thứ tự producer thực tế chấp nhận và append record vào partition, không nhất thiết theo thời điểm nghiệp vụ mà hai thread được tạo hoặc bắt đầu chạy.
+If two threads concurrently send events for the same key, record order is determined by the order in which the producer actually accepts and appends records to the partition, not necessarily the business timestamp when the two threads were created or started.
 
-Ví dụ:
+Example:
 
 ~~~text
-Thread A: bắt đầu gửi OrderCreated
-Thread B: bắt đầu gửi PaymentAuthorized
+Thread A: starts sending OrderCreated
+Thread B: starts sending PaymentAuthorized
 
-Do scheduling:
-  Thread B gọi send trước
-  Thread A gọi send sau
+Due to scheduling:
+  Thread B calls send first
+  Thread A calls send second
 
-Partition có thể nhận:
+Partition may receive:
   PaymentAuthorized
   OrderCreated
 ~~~
 
-Nếu nghiệp vụ cần thứ tự, cần kiểm soát thứ tự phát sự kiện ở tầng ứng dụng:
+If business logic requires ordering, enforce publish ordering at the application layer:
 
-- Tuần tự hóa thao tác phát event theo từng aggregate hoặc key.
-- Dùng sequence number hoặc version cho mỗi thực thể.
-- Chỉ phát event tiếp theo sau khi bước trước đã được xác nhận theo yêu cầu nghiệp vụ.
-- Dùng cùng key để các record đi về cùng partition.
-- Ở consumer, kiểm tra version và xử lý duplicate hoặc event đến sai thứ tự.
+- Serialize event publishing per aggregate or key.
+- Include a sequence number or version per entity.
+- Publish the next event only after the previous step is confirmed per business requirements.
+- Use the same key so records route to the same partition.
+- On the consumer, check versions and handle duplicates or out-of-order events.
 
-Kafka đảm bảo thứ tự trong một partition. Producer dùng chung chỉ đảm bảo an toàn truy cập API; nó không thay thế cơ chế sắp xếp nghiệp vụ giữa các thread.
+Kafka guarantees ordering within a single partition. A shared producer guarantees thread-safe API access; it does not replace business-level ordering coordination across threads.
 
-## 9. Transaction và giới hạn khi chia sẻ producer
+## 9. Transactions and sharing limits on a producer
 
-KafkaProducer hỗ trợ transaction, nhưng transaction có trạng thái: bắt đầu, gửi record, commit hoặc abort. Một producer transactional chỉ có thể có một transaction đang mở tại một thời điểm.
+`KafkaProducer` supports transactions, but transactions are stateful: begin, send records, commit, or abort. A transactional producer can have only one open transaction at a time.
 
-Không nên để nhiều thread cùng thao tác beginTransaction(), commitTransaction() hoặc abortTransaction() trên một producer mà không có cơ chế phối hợp. Nếu hai luồng đan xen thao tác transaction, ranh giới dữ liệu của mỗi nghiệp vụ có thể bị trộn hoặc một luồng kết thúc transaction của luồng khác.
+Do not let multiple threads call `beginTransaction()`, `commitTransaction()`, or `abortTransaction()` concurrently on the same producer without coordination. If two flows interleave transaction calls, data boundaries can mix or one thread can terminate another thread's transaction.
 
-Với Java producer thuần:
+With a plain Java producer:
 
 ~~~java
 producer.beginTransaction();
@@ -532,15 +532,15 @@ try {
 }
 ~~~
 
-Đoạn mã trên minh họa một transaction được điều khiển tuần tự bởi một luồng logic. Không dùng cùng producer để mở nhiều transaction đồng thời từ nhiều thread.
+This snippet illustrates a transaction driven sequentially by a single logical flow. Never use the same producer to open multiple concurrent transactions from different threads.
 
-### 9.1. Spring Kafka và transaction theo thread
+### 9.1. Spring Kafka and thread-bound transactions
 
-Spring Kafka hỗ trợ quản lý producer transactional thông qua ProducerFactory, KafkaTransactionManager và transaction support của KafkaTemplate.
+Spring Kafka supports transactional producers via `ProducerFactory`, `KafkaTransactionManager`, and `KafkaTemplate` transaction support.
 
-Trong mô hình Spring, transaction thường được gắn với thread thực thi. ProducerFactory cung cấp transactional producer phù hợp và quản lý cache/lifecycle. Điều này cho phép KafkaTemplate được inject và dùng chung trong ứng dụng, trong khi transaction resource được quản lý theo ngữ cảnh thread.
+In the Spring model, transactions are typically bound to the executing thread. `ProducerFactory` supplies an appropriate transactional producer and manages caching/lifecycle. This lets `KafkaTemplate` be injected and shared across the application while transactional resources are managed per thread context.
 
-Ví dụ khái quát:
+Conceptual example:
 
 ~~~java
 @Configuration
@@ -582,72 +582,72 @@ public class KafkaTransactionConfig {
 }
 ~~~
 
-Trong ứng dụng thật, transaction ID prefix phải được cấu hình duy nhất cho từng application instance đang chạy đồng thời và ProducerFactory cần có khả năng cấp transactional producer phù hợp với concurrency. Không để hai producer đang hoạt động đồng thời dùng cùng transactional ID vì producer mới có thể fence producer cũ.
+In real applications, the transaction ID prefix must be configured uniquely per concurrently running application instance, and `ProducerFactory` must be able to provision transactional producers matching concurrency needs. Never let two active producers share the same `transactional.id`, as the newer producer can fence the older one.
 
-Cấu hình transaction của Spring Kafka phụ thuộc phiên bản Spring Kafka và cách tích hợp transaction manager. Hãy đồng bộ cấu hình listener, KafkaTemplate và transaction manager theo cùng ProducerFactory khi muốn tham gia cùng transaction.
+Spring Kafka transaction configuration depends on the Spring Kafka version and how the transaction manager integrates. Align the listener, `KafkaTemplate`, and transaction manager on the same `ProducerFactory` when they should participate in the same transaction.
 
-### 9.2. Kafka transaction không bao phủ mọi hệ thống bên ngoài
+### 9.2. Kafka transactions do not span external systems
 
-Kafka transaction có thể bảo đảm tính nguyên tử cho các thao tác Kafka được đưa vào transaction, chẳng hạn ghi nhiều topic/partition và phối hợp offset consumer trong mô hình consume-transform-produce phù hợp.
+Kafka transactions provide atomicity for Kafka operations included in the transaction, such as writing across multiple topics/partitions and coordinating consumer offsets in a consume-transform-produce pattern.
 
-Nó không tự động tạo một transaction phân tán bao trùm database hoặc REST service. Nếu service vừa cập nhật database vừa gửi Kafka, cần thiết kế outbox hoặc cơ chế phối hợp khác để xử lý lỗi giữa hai hệ thống.
+They do not automatically create a distributed transaction spanning databases or REST services. If a service updates a database and publishes to Kafka, design an outbox or other coordination mechanism to handle failures between the two systems.
 
-## 10. Cấu hình producer hỗ trợ vận hành ổn định
+## 10. Producer configuration supporting stable operation
 
-Dùng chung producer cần đi cùng cấu hình phù hợp. Một số thuộc tính quan trọng:
+Sharing a producer must go hand-in-hand with proper configuration. Key properties include:
 
-| Cấu hình | Vai trò |
+| Config | Role |
 |---|---|
-| bootstrap.servers | Danh sách broker dùng lấy metadata ban đầu |
-| acks | Mức xác nhận khi ghi |
-| enable.idempotence | Giảm duplicate do retry ở producer |
-| retries | Số lần thử lại request lỗi có thể retry |
-| delivery.timeout.ms | Thời gian tối đa để hoàn tất một lần gửi |
-| request.timeout.ms | Thời gian chờ phản hồi request |
-| max.block.ms | Giới hạn thời gian một số API đồng bộ chờ metadata hoặc buffer |
-| buffer.memory | Dung lượng buffer giữ record chờ gửi |
-| batch.size | Kích thước batch mục tiêu theo partition |
-| linger.ms | Thời gian chờ thêm record để gom batch |
-| compression.type | Cơ chế nén batch |
+| `bootstrap.servers` | List of brokers used for initial metadata discovery |
+| `acks` | Acknowledgement level on write |
+| `enable.idempotence` | Reduces duplicates from producer retries |
+| `retries` | Number of retries for retriable failed requests |
+| `delivery.timeout.ms` | Maximum total time to complete a send |
+| `request.timeout.ms` | Wait time for a request response |
+| `max.block.ms` | Wait limit for synchronous APIs waiting on metadata or buffers |
+| `buffer.memory` | Buffer capacity holding records waiting to be sent |
+| `batch.size` | Target batch size per partition |
+| `linger.ms` | Wait time for additional records to form a batch |
+| `compression.type` | Batch compression mechanism |
 
-Không nên tăng buffer.memory hoặc số thread vô hạn khi broker không theo kịp. Cần giới hạn lượng request đang chờ, theo dõi send latency, buffer availability và lỗi timeout.
+Do not increase `buffer.memory` or thread counts indefinitely when brokers fall behind. Cap pending requests and monitor send latency, buffer availability, and timeout errors.
 
-Với producer cần durability, có thể cân nhắc acks=all và idempotence. Cấu hình idempotence cần tương thích với các thuộc tính retries, acks và số request in-flight theo yêu cầu của phiên bản Kafka client. Các client hiện đại tự áp dụng một số giá trị tương thích khi idempotence được bật, nhưng vẫn cần kiểm tra cấu hình hiệu lực.
+For producers requiring durability, consider `acks=all` and idempotence. Idempotence settings must align with `retries`, `acks`, and in-flight requests per connection as required by your Kafka client version. Modern clients automatically enforce some compatible defaults when idempotence is enabled, but always verify the effective configuration.
 
-## 11. Những lỗi thường gặp khi quản lý producer dùng chung
+## 11. Common pitfalls when managing a shared producer
 
-- **Tạo producer cho mỗi request:** tăng kết nối, thread, buffer và chi phí khởi tạo.
-- **Đóng producer sau mỗi lần gửi:** làm các request khác dùng instance đã đóng và phá vỡ lifecycle.
-- **Cho rằng mọi object được gọi bởi producer đều thread-safe:** custom serializer, partitioner, interceptor và state của service cần được kiểm tra riêng.
-- **Block callback:** làm chậm sender I/O thread và ảnh hưởng các request khác.
-- **Gọi future.get() ngay sau mỗi send:** biến luồng gửi bất đồng bộ thành đồng bộ, làm giảm khả năng xử lý đồng thời.
-- **Không giới hạn đầu vào:** producer buffer đầy khi tốc độ nhận lớn hơn tốc độ gửi, khiến send có thể chờ đến max.block.ms.
-- **Dùng một producer cho nhiều transaction đồng thời:** transaction state bị xung đột; cần quản lý transaction theo thread hoặc producer riêng do framework cấp.
-- **Dùng chung transactional ID giữa nhiều instance:** có thể khiến producer bị fencing.
-- **Dựa vào thứ tự thread bắt đầu để suy ra thứ tự record:** scheduling có thể khiến send được gọi theo thứ tự khác.
-- **Không chờ gửi hoàn tất khi shutdown:** các record đang buffer có thể không được hoàn thành theo mong đợi.
+- **Creating a producer per request:** increases connections, threads, buffers, and startup overhead.
+- **Closing the producer after each send:** breaks other requests using the shared instance and violates lifecycle management.
+- **Assuming every object invoked by the producer is thread-safe:** custom serializers, partitioners, interceptors, and service state must be verified separately.
+- **Blocking in callbacks:** stalls the sender I/O thread and degrades other requests.
+- **Calling `future.get()` right after every `send`:** serializes an asynchronous pipeline and reduces concurrency.
+- **Not bounding input rate:** producer buffers fill when ingestion outpaces sending, causing `send` to block up to `max.block.ms`.
+- **Using one producer for concurrent transactions:** corrupts transaction state; manage transactions per thread or use framework-provided producers.
+- **Sharing transactional IDs across instances:** causes producer fencing.
+- **Relying on thread start order to infer record order:** thread scheduling can invoke `send` in a different order.
+- **Not waiting for pending sends during shutdown:** buffered records may not finish as expected.
 
-## 12. Checklist thiết kế producer dùng chung
+## 12. Checklist for shared producer design
 
-Trước khi triển khai, hãy xác nhận:
+Before deploying, verify:
 
-| Câu hỏi | Hướng xử lý |
+| Question | Approach |
 |---|---|
-| Producer được tạo ở đâu? | Tạo một lần trong application lifecycle hoặc do ProducerFactory quản lý |
-| Có dùng chung instance giữa các thread không? | Có thể dùng chung KafkaProducer/KafkaTemplate |
-| Service có state mutable theo request không? | Đưa state về biến cục bộ hoặc dùng cơ chế concurrent phù hợp |
-| Serializer/partitioner/interceptor có thread-safe không? | Dùng implementation stateless hoặc bảo vệ state |
-| Callback có làm việc nặng không? | Chuyển sang executor riêng và giới hạn queue |
-| Có kiểm soát tốc độ gửi không? | Dùng backpressure, giới hạn task và theo dõi buffer |
-| Shutdown có đúng thứ tự không? | Ngừng nhận việc, chờ gửi hoàn tất, rồi đóng producer |
-| Có dùng transaction không? | Một transaction đang mở trên mỗi transactional producer; quản lý producer theo thread |
-| Nhiều instance có transactional ID riêng không? | Cấu hình prefix/ID không trùng giữa các instance đồng thời |
-| Có yêu cầu ordering theo key không? | Kiểm soát phát event và dùng key ổn định |
+| Where is the producer created? | Created once in the application lifecycle or managed by `ProducerFactory` |
+| Is the instance shared across threads? | `KafkaProducer`/`KafkaTemplate` can be shared |
+| Does the publisher service hold per-request mutable state? | Move state to local variables or use appropriate concurrent structures |
+| Are serializers/partitioners/interceptors thread-safe? | Use stateless implementations or protect mutable state |
+| Do callbacks perform heavy work? | Offload to a separate executor with bounded queues |
+| Is send rate controlled? | Apply backpressure, cap tasks, and monitor buffers |
+| Is shutdown ordered properly? | Stop accepting new work, wait for sends to complete, then close the producer |
+| Are transactions used? | One open transaction per transactional producer; manage producers per thread |
+| Do multiple instances have unique transactional IDs? | Configure non-overlapping prefixes/IDs across concurrent instances |
+| Is key-based ordering required? | Coordinate event publishing order and use stable keys |
 
-## 13. Kết luận
+## 13. Conclusion
 
-KafkaProducer được thiết kế thread-safe và thường nên được tạo một lần để nhiều thread dùng chung. Producer quản lý buffer, batch và sender thread nền, vì vậy chia sẻ một instance giúp giảm overhead kết nối và tận dụng batching tốt hơn. Trong Spring Kafka, KafkaTemplate cũng có thể được inject vào nhiều singleton service và dùng đồng thời.
+`KafkaProducer` is designed to be thread-safe and should generally be created once and shared across multiple threads. The producer manages buffers, batches, and a background sender thread, so sharing one instance lowers connection overhead and improves batching. In Spring Kafka, `KafkaTemplate` can likewise be injected into singleton services and used concurrently.
 
-Điều cần quản lý là lifecycle, callback và các thành phần tùy biến. Không đóng producer khi còn request đang sử dụng, không block sender thread trong callback và không giả định serializer, partitioner hoặc state của service tự động an toàn đa luồng. Với transaction, mỗi transactional producer chỉ nên có một transaction đang mở tại một thời điểm; Spring Kafka quản lý producer transactional theo ngữ cảnh thread thông qua ProducerFactory và transaction manager.
+What requires active management are the lifecycle, callbacks, and custom components. Never close the producer while requests are still using it, never block the sender thread inside callbacks, and never assume custom serializers, partitioners, or service state are automatically thread-safe. For transactions, each transactional producer may hold only one active transaction at a time; Spring Kafka manages transactional producers per thread context through `ProducerFactory` and the transaction manager.
 
-Thiết kế producer dùng chung tốt kết hợp instance sống theo application lifecycle, gửi bất đồng bộ có kiểm soát, idempotence phù hợp, backpressure và quy trình shutdown rõ ràng. Nhờ đó, ứng dụng có thể gửi sự kiện đồng thời từ nhiều thread mà vẫn giữ được khả năng quan sát lỗi và tính nhất quán nghiệp vụ.
+Good shared producer design combines an application-scoped instance, controlled asynchronous sending, appropriate idempotence, backpressure, and a clear shutdown procedure. With these in place, applications can publish events concurrently from multiple threads while maintaining error visibility and business consistency.

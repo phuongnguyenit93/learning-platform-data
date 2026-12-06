@@ -1,68 +1,68 @@
-# Vòng đời JSF và ranh giới với vòng đời flow
+# The JSF Lifecycle and Its Boundary with the Flow Lifecycle
 
-Trong chương **Tích hợp JSF**, cần hiểu rằng một màn hình JSF và một flow Spring Web Flow có hai vòng đời liên quan nhưng không đồng nhất. JSF xử lý component tree, chuyển đổi dữ liệu, validation, cập nhật model và render giao diện trong từng HTTP request. Spring Web Flow quản lý hành trình nghiệp vụ qua state, event và transition; flow execution có thể tồn tại qua nhiều request cho đến khi đi đến end state.
+In the **JSF Integration** chapter, it is essential to understand that a JSF screen and a Spring Web Flow flow have two related yet distinct lifecycles. JSF processes the component tree, data conversion, validation, model updates, and UI rendering within each HTTP request. Spring Web Flow manages the business journey through states, events, and transitions; a flow execution can span many requests until it reaches an end state.
 
-Với **SPRING_WEB_FLOW**, việc phối hợp hai vòng đời giúp form nhiều bước hoạt động đúng: JSF chịu trách nhiệm xử lý form, còn Web Flow quyết định khi nào người dùng chuyển sang bước tiếp theo. Bài học dùng màn hình nhập thông tin đặt chỗ để theo dõi một lần render, một lần postback, lỗi validation và một transition thực sự.
+In **SPRING_WEB_FLOW**, coordinating both lifecycles enables multi-step forms to work properly: JSF handles form processing, while Web Flow decides when the user moves to the next step. This lesson uses a reservation details screen to trace a render, a postback, a validation error, and an actual transition.
 
-## 1. Hai vòng đời phục vụ hai mục đích
+## 1. Two lifecycles serving two purposes
 
-JSF là framework giao diện component-based. Mỗi request JSF đi qua một số phase để khôi phục cây component, đọc tham số, chuyển đổi và kiểm tra dữ liệu, cập nhật model rồi gọi action. Sau đó JSF render toàn bộ hoặc một phần view.
+JSF is a component-based UI framework. Each JSF request passes through several phases to restore the component tree, read parameters, convert and validate data, update the model, and invoke actions. JSF then renders the full or partial view.
 
-Spring Web Flow là bộ điều phối quy trình. Flow definition mô tả các state; một `view-state` hiển thị màn hình, event từ người dùng có thể kích hoạt transition, và `end-state` kết thúc flow. Flow executor nhận request, resume flow execution và lưu trạng thái để lần request sau có thể tiếp tục.
+Spring Web Flow is a process orchestrator. A flow definition describes states; a `view-state` displays a screen, events from the user can trigger transitions, and an `end-state` ends the flow. The flow executor receives requests, resumes the flow execution, and persists state so subsequent requests can continue.
 
-| Nội dung | Vòng đời JSF | Vòng đời Spring Web Flow |
+| Aspect | JSF Lifecycle | Spring Web Flow Lifecycle |
 |---|---|---|
-| Đơn vị quản lý | Một lần xử lý request/view JSF. | Một flow execution kéo dài qua nhiều request. |
-| Trạng thái chính | `FacesContext`, `UIViewRoot`, component tree, view state và dữ liệu của backing bean. | Flow execution, current state, flow variables và scopes của flow. |
-| Xử lý dữ liệu | Convert, validate, update model từ component input. | Binding model của view-state và điều phối action/transition theo event. |
-| Điều hướng | JSF action outcome và navigation handler. | Event được so khớp với transition của state hiện tại. |
-| Kết thúc | Request kết thúc sau khi render response. | Flow kết thúc khi đi đến end state hoặc bị kết thúc theo cơ chế quản lý execution. |
+| Unit of management | A single JSF request/view processing cycle. | A flow execution spanning multiple requests. |
+| Primary state | `FacesContext`, `UIViewRoot`, component tree, view state, and backing bean data. | Flow execution, current state, flow variables, and flow scopes. |
+| Data processing | Convert, validate, and update models from component inputs. | Bind `view-state` models and coordinate actions/transitions per events. |
+| Navigation | JSF action outcomes and navigation handler. | Events matched against transitions of the current state. |
+| Termination | Request ends once response is rendered. | Flow ends when reaching an end state or terminated by execution management. |
 
-Một postback JSF không đồng nghĩa flow đã chuyển state. Nó chỉ là request gửi lại một view. Flow chỉ chuyển state khi một event được phát và transition tương ứng được chọn.
+A JSF postback does not mean the flow changed state. It is merely a request submitting a view again. The flow changes state only when an event is fired and a matching transition is selected.
 
-## 2. Các phase của JSF trong một request
+## 2. JSF phases within a single request
 
-Một request JSF đầy đủ thường đi qua sáu phase theo thứ tự:
+A full JSF request normally runs through six phases in order:
 
-1. **Restore View:** khôi phục cây component của view trước đó hoặc tạo view mới cho request đầu tiên.
-2. **Apply Request Values:** đọc các giá trị gửi từ trình duyệt vào component và ghi nhận sự kiện component.
-3. **Process Validations:** chuyển đổi kiểu dữ liệu và chạy validation của component.
-4. **Update Model Values:** ghi các giá trị hợp lệ từ component vào model hoặc backing bean.
-5. **Invoke Application:** gọi action method và xử lý các sự kiện ứng dụng.
-6. **Render Response:** tạo response HTML hoặc response một phần cho AJAX.
+1. **Restore View:** restores the prior view's component tree or builds a new view on the initial request.
+2. **Apply Request Values:** reads browser-submitted values into components and queues component events.
+3. **Process Validations:** converts data types and runs component validators.
+4. **Update Model Values:** writes valid values from components into models or backing beans.
+5. **Invoke Application:** invokes action methods and processes application events.
+6. **Render Response:** generates the HTML response or partial response for AJAX.
 
-Nếu conversion hoặc validation thất bại, JSF đánh dấu lỗi, bỏ qua các phase cập nhật model và gọi action thông thường, rồi chuyển đến Render Response để hiển thị lại view cùng thông báo lỗi. Vì action chưa được gọi nên event điều hướng của flow thường cũng chưa được phát. Đây là lý do một form sai dữ liệu vẫn ở màn hình hiện tại.
+If conversion or validation fails, JSF flags errors, skips the normal model-update and action-invocation phases, and jumps to Render Response to re-display the view with error messages. Because the action was not invoked, the flow navigation event usually has not fired either. That is why an invalid form stays on the current screen.
 
 ```mermaid
 flowchart TD
     A[Restore View] --> B[Apply Request Values]
     B --> C[Process Validations]
-    C --> D{Có lỗi conversion hoặc validation?}
-    D -->|Có| R[Render Response với lỗi]
-    D -->|Không| E[Update Model Values]
+    C --> D{Conversion or validation error?}
+    D -->|Yes| R[Render Response with errors]
+    D -->|No| E[Update Model Values]
     E --> F[Invoke Application]
-    F --> G{Action outcome khớp transition?}
-    G -->|Có| H[Web Flow xử lý event và chuyển state]
-    G -->|Không| I[Giữ view hoặc xử lý navigation JSF]
-    H --> J[Render view của state hiện tại]
+    F --> G{Action outcome matches transition?}
+    G -->|Yes| H[Web Flow processes event and changes state]
+    G -->|No| I[Keep view or handle JSF navigation]
+    H --> J[Render view of current state]
     I --> J
 ```
 
-Sơ đồ mô tả đường đi thường gặp khi dùng JSF với Web Flow. Việc tích hợp cụ thể dùng navigation handler và view factory của Web Flow để đưa outcome của JSF về event của flow.
+The diagram shows the typical path when using JSF with Web Flow. The concrete integration uses Web Flow's navigation handler and view factory to translate JSF outcomes into flow events.
 
-## 3. Vòng đời của flow execution
+## 3. Lifecycle of a flow execution
 
-Flow có vòng đời riêng, không bị tạo lại chỉ vì JSF render lại view. Một hành trình đơn giản có thể diễn ra như sau:
+A flow has its own lifecycle and is not recreated just because JSF re-renders a view. A simple journey can proceed as follows:
 
-1. Trình duyệt mở flow URL; flow executor tạo flow execution mới.
-2. Flow đi đến state đầu tiên, thường là một `view-state`.
-3. View factory tích hợp JSF render trang của state đó.
-4. Người dùng gửi form; JSF khôi phục view và xử lý các phase của request.
-5. Nếu form hợp lệ, action outcome được chuyển thành flow event. Web Flow tìm transition có `on` khớp event và chuyển sang state đích.
-6. Flow executor lưu trạng thái execution để có thể resume ở request kế tiếp.
-7. Khi flow đến `end-state`, execution kết thúc và không còn nhận event như một flow đang hoạt động.
+1. The browser opens the flow URL; the flow executor creates a new flow execution.
+2. The flow enters its initial state, typically a `view-state`.
+3. The JSF-integrated view factory renders that state's page.
+4. The user submits the form; JSF restores the view and runs request phases.
+5. If the form is valid, the action outcome becomes a flow event. Web Flow finds a transition whose `on` matches the event and moves to the target state.
+6. The flow executor saves execution state so the next request can resume.
+7. When the flow reaches an `end-state`, the execution ends and no longer accepts events as an active flow.
 
-Ví dụ flow đặt chỗ:
+Reservation flow example:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -83,34 +83,34 @@ Ví dụ flow đặt chỗ:
 </flow>
 ```
 
-`enterDetails` và `reviewBooking` là state của flow. `bookingDetails.xhtml` và `bookingReview.xhtml` là các view JSF được render trong những state tương ứng. Transition `continue` chỉ được chọn khi JSF action phát outcome cùng tên và request vượt qua validation.
+`enterDetails` and `reviewBooking` are flow states. `bookingDetails.xhtml` and `bookingReview.xhtml` are the JSF views rendered in those respective states. The `continue` transition is chosen only when the JSF action emits an outcome of the same name and the request passes validation.
 
-## 4. Từ JSF action outcome đến flow event
+## 4. From JSF action outcome to flow event
 
-Trong tích hợp JSF của Spring Web Flow, action outcome của component có thể được dùng làm event ID. Ví dụ, action method trả về chuỗi `continue`; navigation handler của Web Flow nhận outcome đó và so khớp với transition `on="continue"` trong view state hiện tại.
+In Spring Web Flow's JSF integration, a component's action outcome can serve as the event ID. For example, an action method returns `"continue"`; Web Flow's navigation handler receives that outcome and matches it with `transition on="continue"` in the active view state.
 
 ```xhtml
 <html xmlns="http://www.w3.org/1999/xhtml"
       xmlns:h="http://xmlns.jcp.org/jsf/html">
 <h:head>
-    <title>Thông tin đặt chỗ</title>
+    <title>Reservation Details</title>
 </h:head>
 <h:body>
     <h:form id="bookingForm">
         <h:panelGrid columns="3">
-            <h:outputLabel for="customerName" value="Họ và tên" />
+            <h:outputLabel for="customerName" value="Full name" />
             <h:inputText id="customerName"
                          value="#{flowScope.booking.customerName}"
                          required="true"
-                         requiredMessage="Vui lòng nhập họ và tên." />
+                         requiredMessage="Please enter your full name." />
             <h:message for="customerName" />
         </h:panelGrid>
 
         <h:commandButton id="continue"
-                         value="Tiếp tục"
+                         value="Continue"
                          action="continue" />
         <h:commandButton id="cancel"
-                         value="Hủy"
+                         value="Cancel"
                          action="cancel"
                          immediate="true" />
 
@@ -120,9 +120,9 @@ Trong tích hợp JSF của Spring Web Flow, action outcome của component có 
 </html>
 ```
 
-Trong ví dụ, `flowScope.booking.customerName` là thuộc tính model được giữ trong flow scope. JSF đọc giá trị vào component, validate rồi cập nhật property khi request hợp lệ. Action outcome `continue` kích hoạt transition tương ứng. Cú pháp namespace JSF và cách khai báo view phụ thuộc phiên bản JSF đang dùng; cần đồng bộ namespace `javax.*` hoặc `jakarta.*` với phiên bản runtime và thư viện tích hợp.
+In this example, `flowScope.booking.customerName` is a model property held in flow scope. JSF reads the value into the component, validates it, and updates the property when the request is valid. Action outcome `continue` triggers the matching transition. JSF namespace syntax and view declarations depend on the JSF version in use; align `javax.*` or `jakarta.*` namespaces with your runtime version and integration library.
 
-Nếu ứng dụng dùng action method thay vì outcome tĩnh, phương thức có thể trả về chuỗi event:
+If the application uses an action method instead of a static outcome, the method can return an event string:
 
 ```java
 @Named
@@ -140,39 +140,39 @@ public class BookingActions {
 ```
 
 ```xhtml
-<h:commandButton value="Tiếp tục"
+<h:commandButton value="Continue"
                  action="#{bookingActions.continueBooking}" />
 ```
 
-Action method chỉ nên quyết định outcome điều hướng hoặc gọi một thao tác phù hợp với vai trò của nó. Các thay đổi nghiệp vụ quan trọng nên nằm trong service được Spring quản lý, với transaction ở ranh giới nghiệp vụ. Flow vẫn chịu trách nhiệm chọn state tiếp theo.
+Action methods should only decide navigation outcomes or invoke operations appropriate to their role. Critical business changes should live in Spring-managed services with transactions at business boundaries. The flow remains responsible for selecting the next state.
 
-## 5. Validation JSF và validation của flow
+## 5. JSF validation vs. flow validation
 
-JSF có thể kiểm tra dữ liệu ngay trong component bằng `required`, converter và validator. Ví dụ `required="true"` chặn action nếu trường chưa được nhập. Lỗi được lưu trong context của request JSF và hiển thị bằng `<h:message>` hoặc `<h:messages>`.
+JSF can validate data directly on components via `required`, converters, and validators. For instance, `required="true"` blocks the action if the field is left empty. Errors are stored in the JSF request context and displayed using `<h:message>` or `<h:messages>`.
 
-Spring Web Flow cũng có thể bind model của `view-state` và chạy validation theo cấu hình của flow hoặc model. Hai lớp kiểm tra có thể cùng tồn tại, nhưng nên phân chia trách nhiệm:
+Spring Web Flow can also bind the `view-state` model and run validation per flow or model configuration. Both validation layers can coexist, but responsibilities should be separated:
 
-- JSF validation phù hợp với kiểm tra input ở tầng giao diện, chuyển đổi kiểu và thông báo gắn với component.
-- Validation nghiệp vụ phía máy chủ cần được bảo đảm trong flow/service, kể cả khi request không đến từ đúng giao diện JSF.
-- Service vẫn phải kiểm tra các bất biến quan trọng ngay trước khi ghi dữ liệu, vì dữ liệu có thể thay đổi giữa lúc hiển thị form và lúc người dùng xác nhận.
+- JSF validation suits UI-layer input checks, type conversion, and component-bound messages.
+- Server-side business validation must be enforced in the flow/service, even when requests do not arrive from the normal JSF UI.
+- Services must still verify critical invariants right before persisting data, because data can change between rendering the form and user confirmation.
 
-Khi JSF validation thất bại, action outcome không được phát và flow giữ nguyên view state. Khi JSF validation thành công nhưng validation nghiệp vụ của flow thất bại, Web Flow cũng có thể giữ người dùng ở view state hiện tại và hiển thị message tương ứng. Không nên chỉ dựa vào validation phía client hoặc component JSF để bảo vệ dữ liệu.
+When JSF validation fails, the action outcome is not emitted and the flow stays on the view state. When JSF validation passes yet flow business validation fails, Web Flow can also keep the user on the current view state and show matching messages. Never rely solely on client-side or JSF component validation to protect data integrity.
 
-## 6. Vì sao nút Hủy thường dùng `immediate="true"`?
+## 6. Why does the Cancel button often use `immediate="true"`?
 
-Một form có trường bắt buộc có thể khiến người dùng không hủy được khi chưa nhập dữ liệu. Với nút Hủy, ta thường muốn bỏ qua validation và cập nhật model, rồi phát event `cancel`:
+A form with required fields can prevent users from cancelling before filling in inputs. On a Cancel button, we usually want to skip validation and model updates and immediately fire the `cancel` event:
 
 ```xhtml
-<h:commandButton value="Hủy"
+<h:commandButton value="Cancel"
                  action="cancel"
                  immediate="true" />
 ```
 
-`immediate="true"` khiến sự kiện action được xử lý sớm hơn trong vòng đời JSF, thường ở Apply Request Values. Vì vậy, JSF không chờ Process Validations và Update Model Values như một lần submit thông thường. Điều này phù hợp khi hủy không cần các giá trị người dùng vừa nhập.
+`immediate="true"` causes the action event to be processed earlier in the JSF lifecycle, typically during Apply Request Values. Thus JSF does not wait for Process Validations and Update Model Values like a normal submit. This is ideal when cancelling does not need the newly typed input values.
 
-Không đặt `immediate="true"` cho nút Lưu hoặc Tiếp tục nếu các giá trị mới trong form cần được validate và cập nhật vào model trước khi action chạy. Nếu action chạy quá sớm, flow có thể chuyển state với dữ liệu cũ trong model.
+Do not put `immediate="true"` on a Save or Continue button if new form values must be validated and applied to the model before the action runs. If the action runs too early, the flow could transition with stale model values.
 
-Ở flow definition, có thể bỏ qua validation của flow cho transition hủy nếu hành vi nghiệp vụ yêu cầu:
+In the flow definition, you can skip flow validation on a cancel transition if business behavior requires it:
 
 ```xml
 <view-state id="enterDetails" view="bookingDetails.xhtml">
@@ -181,25 +181,25 @@ Không đặt `immediate="true"` cho nút Lưu hoặc Tiếp tục nếu các gi
 </view-state>
 ```
 
-`immediate="true"` là điều khiển phase của JSF; `validate="false"` là điều khiển validation của transition Web Flow. Chúng tác động ở hai lớp khác nhau. Chỉ dùng một trong hai không có nghĩa đã tắt toàn bộ mọi kiểm tra ở các tầng khác.
+`immediate="true"` controls JSF phases; `validate="false"` controls Web Flow transition validation. They operate at two different layers. Using only one of them does not disable checks at the other layer.
 
-## 7. Phân biệt JSF view scope và Web Flow view scope
+## 7. Distinguishing JSF view scope from Web Flow view scope
 
-Tên scope ở hai framework có thể gây nhầm lẫn. JSF quản lý backing bean và view state theo vòng đời của view JSF. Spring Web Flow quản lý dữ liệu theo vòng đời của flow state và flow execution.
+Scope names across the two frameworks can be confusing. JSF manages backing beans and view state over the lifetime of a JSF view. Spring Web Flow manages data over the lifetimes of flow states and flow executions.
 
-| Phạm vi | Vòng đời | Dùng khi |
+| Scope | Lifecycle | When to use |
 |---|---|---|
-| JSF `@ViewScoped` | Bean gắn với một JSF view và có thể tồn tại qua các postback của view đó; kết thúc theo vòng đời view JSF. | Giữ trạng thái UI hoặc dữ liệu phục vụ các lần postback của cùng một trang. |
-| Web Flow `viewScope` | Dữ liệu gắn với view state hiện tại của flow; kết thúc khi flow rời state đó. | Giữ dữ liệu chỉ cần trong một bước của hành trình flow. |
-| Web Flow `flowScope` | Tồn tại suốt flow execution, qua nhiều view state. | Giữ bản nháp hoặc model nghiệp vụ cần dùng qua nhiều bước. |
-| Web Flow `conversationScope` | Chia sẻ trong conversation từ top-level flow và các subflow; kết thúc khi conversation kết thúc. | Dữ liệu thật sự cần chia sẻ qua nhiều flow execution liên quan. |
-| JSF `FacesContext` và request scope | Chỉ tồn tại trong request hiện tại. | Truy cập thông tin request, message và component tree trong lần xử lý hiện tại. |
+| JSF `@ViewScoped` | Bean tied to a JSF view and can survive postbacks of that view; ends with the JSF view lifecycle. | Keeping UI state or data supporting postbacks on the same page. |
+| Web Flow `viewScope` | Data tied to the flow's active view state; ends when the flow leaves that state. | Holding data needed only within one step of a flow journey. |
+| Web Flow `flowScope` | Persists across the flow execution, spanning multiple view states. | Holding drafts or business models needed across multiple steps. |
+| Web Flow `conversationScope` | Shared across a conversation covering a top-level flow and its subflows; ends when the conversation ends. | Data genuinely needing to be shared across related flow executions. |
+| JSF `FacesContext` and request scope | Exists only within the current request. | Accessing request info, messages, and component tree during current processing. |
 
-Một lần postback JSF có thể vẫn thuộc cùng flow view state. Ngược lại, khi flow transition sang state khác, view state của flow thay đổi dù ứng dụng vẫn dùng cùng công nghệ JSF để render. Không nên xem JSF `@ViewScoped` và Web Flow `viewScope` là cùng một vùng lưu trữ; hãy chọn scope dựa trên framework sở hữu dữ liệu và vòng đời cần thiết.
+A JSF postback can remain inside the same flow view state. Conversely, when the flow transitions to another state, the flow's view state changes even though the application still uses JSF to render. Do not treat JSF `@ViewScoped` and Web Flow `viewScope` as the same store; pick the scope based on which framework owns the data and its required lifetime.
 
-## 8. AJAX và partial lifecycle
+## 8. AJAX and partial lifecycle
 
-JSF AJAX cho phép gửi một phần form và render một phần component thay vì tải lại toàn bộ trang. Thuộc tính `execute` xác định component nào tham gia xử lý request; `render` xác định component nào được cập nhật trong response.
+JSF AJAX allows submitting part of a form and re-rendering selected components rather than reloading the entire page. The `execute` attribute specifies which components participate in request processing; `render` specifies which components update in the response.
 
 ```xhtml
 <html xmlns="http://www.w3.org/1999/xhtml"
@@ -210,65 +210,65 @@ JSF AJAX cho phép gửi một phần form và render một phần component tha
     <h:message id="emailMessage" for="email" />
     <h:messages id="messages" />
 
-    <h:commandButton value="Kiểm tra email" action="checkEmail">
+    <h:commandButton value="Check Email" action="checkEmail">
         <f:ajax execute="@form" render="email emailMessage messages" />
     </h:commandButton>
 </h:form>
 </html>
 ```
 
-Event `checkEmail` chỉ được gửi khi action được gọi và outcome được Web Flow xử lý. Một request AJAX chỉ cập nhật component không tự động có nghĩa flow đã sang state mới.
+The `checkEmail` event is sent only when the action is invoked and its outcome is handled by Web Flow. An AJAX request that merely updates components does not automatically mean the flow changed state.
 
-Khi một action AJAX kích hoạt transition sang state khác, Web Flow phải render view mới hoặc response phù hợp với cách tích hợp JSF đang cấu hình. Không nên giả định mọi component có thể được cập nhật một phần sau khi flow đã rời view state cũ; vùng render cần tồn tại trong view mới và phải phù hợp với partial response.
+When an AJAX action triggers a transition to another state, Web Flow must render the new view or response suited to the configured JSF integration. Do not assume any component can still be partially updated after the flow has left the old view state; the rendered target must exist in the new view and fit a partial response.
 
-## 9. Khi flow kết thúc hoặc request bị gián đoạn
+## 9. When a flow ends or a request is interrupted
 
-JSF kết thúc vòng đời xử lý khi response hiện tại được tạo xong. Flow execution có thể tiếp tục tồn tại sau đó để chờ request kế tiếp. Khi flow đến end state, Web Flow kết thúc execution; request JSF đang render trang cuối vẫn cần hoàn thành bình thường.
+JSF ends its request-processing lifecycle once the current response is built. A flow execution can remain alive afterward waiting for the next request. When the flow reaches an end state, Web Flow terminates the execution; the JSF request rendering the final page still completes normally.
 
-Nếu người dùng đóng tab hoặc HTTP session hết hạn, flow có thể không nhận thêm event để đi đến end state. Không nên dựa vào JSF `@PreDestroy` hoặc callback hủy view để thực hiện mọi cleanup nghiệp vụ của flow. Hãy dùng cơ chế kết thúc flow bình thường cho tài nguyên gắn với end state, và TTL/tác vụ cleanup độc lập cho tài nguyên bên ngoài có thể còn lại khi session mất.
+If the user closes the tab or the HTTP session expires, the flow may never receive another event to reach an end state. Do not rely on JSF `@PreDestroy` or view-destruction callbacks to perform all flow business cleanup. Use normal flow termination logic for resources tied to an end state, and TTLs or independent cleanup jobs for external resources that might remain if a session is lost.
 
-Sau khi flow kết thúc, một postback từ trang cũ không thể tiếp tục flow execution đã kết thúc. Ứng dụng cần xử lý trường hợp execution không còn hợp lệ bằng cách hiển thị thông báo phù hợp hoặc cho người dùng bắt đầu hành trình mới. Không nên cố gửi event vào flow đã kết thúc.
+After a flow ends, a postback from an old page cannot resume the finished flow execution. The application must handle invalid executions cleanly by showing an informative message or letting the user start a new journey. Never try to dispatch events into an already terminated flow.
 
-## 10. Kiểm thử ranh giới giữa JSF và flow
+## 10. Testing the boundary between JSF and the flow
 
-Kiểm thử nên xác nhận cả hành vi JSF và kết quả điều phối của Web Flow:
+Tests should verify both JSF behavior and Web Flow orchestration results:
 
-| Kịch bản | Kiểm tra ở JSF | Kiểm tra ở Web Flow |
+| Scenario | Check on JSF side | Check on Web Flow side |
 |---|---|---|
-| Mở màn hình đầu | View và component tree được render. | Execution vào đúng `view-state`. |
-| Submit hợp lệ | Convert/validate thành công, model được cập nhật, action chạy. | Outcome trở thành event và transition đi đúng state. |
-| Trường bắt buộc bị bỏ trống | JSF message được tạo, action không chạy. | Flow giữ nguyên state hiện tại. |
-| Giá trị không chuyển đổi được | Converter báo lỗi và view render lại. | Không phát event điều hướng thông thường. |
-| Nhấn Hủy với form chưa hoàn chỉnh | `immediate` cho phép action hủy chạy theo phase sớm. | Event `cancel` đi đến nhánh hủy; transition có thể bỏ qua validation flow. |
-| AJAX kiểm tra một trường | Chỉ component được execute/render được xử lý và cập nhật. | Chỉ transition nếu action outcome thực sự phát flow event. |
-| Flow kết thúc | JSF render trang kết quả cuối. | Execution đi đến end state và không còn tiếp tục nhận event. |
+| Open first screen | View and component tree render. | Execution enters the expected `view-state`. |
+| Valid submit | Convert/validate succeed, model updates, action runs. | Outcome becomes an event and transition moves to the right state. |
+| Required field left empty | JSF message created, action does not run. | Flow stays in current state. |
+| Unconvertible value | Converter reports error and view re-renders. | Normal navigation event does not fire. |
+| Click Cancel on incomplete form | `immediate` allows cancel action to run in early phase. | `cancel` event routes to cancel branch; transition can skip flow validation. |
+| AJAX validating a field | Only executed/rendered components process and update. | Transitions only if action outcome emits a flow event. |
+| Flow ends | JSF renders final result page. | Execution reaches end state and accepts no further events. |
 
-Có thể kiểm thử flow bằng Spring Web Flow test support và `MockExternalContext` để xác nhận state/event mà không cần trình duyệt. Với JSF component tree, converter, validator và AJAX rendering, cần thêm kiểm thử ở lớp JSF phù hợp với phiên bản ứng dụng. Hai nhóm test bổ sung cho nhau: test flow bảo vệ state graph, test JSF bảo vệ cách form thực sự xử lý dữ liệu.
+You can test flows using Spring Web Flow test support and `MockExternalContext` to verify states/events without a browser. For the JSF component tree, converters, validators, and AJAX rendering, add JSF-layer tests matching your application version. The two test groups complement each other: flow tests protect the state graph, while JSF tests protect how forms actually process data.
 
-## 11. Những lỗi thường gặp
+## 11. Common errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to check |
 |---|---|
-| Nhấn Tiếp tục nhưng flow không chuyển state | JSF validation thất bại, action không được gọi, outcome không khớp `transition on`, hoặc navigation handler chưa được tích hợp đúng. |
-| Model vẫn chứa giá trị cũ | Request không đến Update Model Values, component không được execute, hoặc binding expression sai. |
-| Không hủy được khi trường bắt buộc còn trống | Nút Hủy không dùng `immediate="true"`, hoặc transition hủy vẫn chạy validation không phù hợp. |
-| Hủy nhưng dữ liệu form mới vẫn được lưu | Action hủy chạy sớm nhưng code lại phụ thuộc vào model đã cập nhật; không đọc dữ liệu form mới trong nhánh hủy. |
-| JSF view scope mất dữ liệu khi flow chuyển bước | Bean JSF chỉ sống theo view; dữ liệu cần qua nhiều flow state nên đặt trong flow scope hoặc lưu bền vững. |
-| AJAX cập nhật component nhưng không chuyển flow | Request chỉ thực hiện partial lifecycle, chưa phát action outcome khớp transition. |
-| Postback từ trang cũ không hoạt động sau khi hoàn tất | Flow execution đã kết thúc hoặc session đã hết hạn; cần khởi tạo flow mới. |
+| Clicking Continue leaves flow on same state | JSF validation failed, action not invoked, outcome mismatches `transition on`, or navigation handler not wired properly. |
+| Model still holds old values | Request never reached Update Model Values, component excluded from `execute`, or wrong binding expression. |
+| Cannot cancel when required field is blank | Cancel button missing `immediate="true"`, or cancel transition still runs unwanted validation. |
+| Cancel still saves new form data | Cancel action ran early yet code depended on updated model; avoid reading new form data in cancel branch. |
+| JSF view scope loses data across flow steps | JSF bean lives only for the view; data spanning multiple flow states belongs in flow scope or persistent storage. |
+| AJAX updates components but does not advance flow | Request only ran partial lifecycle without emitting an action outcome matching a transition. |
+| Postback from old page fails after completion | Flow execution has ended or session expired; a new flow must be started. |
 
-Khi debug, hãy xác định request đã dừng ở phase JSF nào, action method có chạy không, outcome trả về là gì và flow đang ở state nào. Không nên bắt đầu bằng việc sửa transition nếu nguyên nhân là JSF validation đã chặn action trước đó.
+When debugging, identify which JSF phase stopped the request, whether the action method ran, what outcome was returned, and which state the flow is in. Do not start by editing transitions if JSF validation blocked the action earlier.
 
-## 12. Thực hành
+## 12. Practice
 
-Tạo flow đặt chỗ gồm màn hình nhập thông tin, màn hình xem lại và kết quả cuối bằng JSF.
+Build a reservation flow with an entry screen, a review screen, and a final result page using JSF.
 
-1. Khai báo `view-state` `enterDetails` với model trong `flowScope` và view `bookingDetails.xhtml`.
-2. Tạo JSF form có trường bắt buộc, component message và action outcome `continue`.
-3. Gửi form hợp lệ; xác nhận JSF cập nhật model trước khi Web Flow chuyển sang `reviewBooking`.
-4. Gửi form thiếu họ tên; xác nhận JSF hiển thị lỗi, action không chạy và flow vẫn ở `enterDetails`.
-5. Thêm nút Hủy với `immediate="true"` và transition `cancel` có `validate="false"`; thử hủy khi form còn trống.
-6. Thêm một thao tác AJAX kiểm tra email; xác nhận partial render không tự thay đổi state nếu không phát event.
-7. Hoàn tất flow và thử gửi lại postback từ trang cũ; xác nhận ứng dụng xử lý execution đã kết thúc phù hợp.
+1. Declare `view-state` `enterDetails` with a model in `flowScope` and view `bookingDetails.xhtml`.
+2. Create a JSF form with a required field, a message component, and action outcome `continue`.
+3. Submit valid input; confirm JSF updates the model before Web Flow moves to `reviewBooking`.
+4. Submit without a full name; confirm JSF displays an error, the action does not run, and the flow remains on `enterDetails`.
+5. Add a Cancel button with `immediate="true"` and a `cancel` transition with `validate="false"`; test cancelling while the form is empty.
+6. Add an AJAX action to validate email; confirm partial rendering does not change state unless an event fires.
+7. Complete the flow and try submitting a postback from the old page; confirm the application handles the finished execution safely.
 
-Bạn hoàn thành bài khi phân biệt được sáu phase JSF với các state/transition của Web Flow, giải thích vì sao validation có thể chặn event, và chọn đúng scope cho dữ liệu UI so với dữ liệu cần tồn tại suốt hành trình.
+You have completed this lesson when you can distinguish the six JSF phases from Web Flow states/transitions, explain why validation can block events, and choose the right scope for UI state versus data that must span the entire journey.

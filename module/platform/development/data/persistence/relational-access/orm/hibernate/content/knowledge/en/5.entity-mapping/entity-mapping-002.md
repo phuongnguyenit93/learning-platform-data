@@ -1,20 +1,20 @@
-# `@Entity`, `@Table` và sự khác nhau giữa tên thực thể với tên bảng
+# `@Entity`, `@Table`, and the Difference Between Entity Name and Table Name
 
-Trong Hibernate/Jakarta Persistence, một lớp Java biểu diễn dữ liệu quan hệ có thể mang **ba tên khác nhau**: tên lớp trong Java, tên thực thể trong mô hình JPA và tên bảng trong cơ sở dữ liệu. Hiểu được ba lớp tên này là điều kiện cần để đọc entity mapping, viết đúng JPQL/HQL và native SQL, cũng như tránh những lỗi chỉ xuất hiện khi chuyển môi trường hoặc đổi cấu trúc database.
+In Hibernate/Jakarta Persistence, a Java class representing relational data can carry **three different names**: the class name in Java, the entity name in the JPA model, and the table name in the database. Understanding these three naming layers is essential for reading entity mappings, writing correct JPQL/HQL and native SQL, and avoiding bugs that only appear when switching environments or changing database structure.
 
-**Ý chính của bài học:**
+**Key takeaways:**
 
-- `@Entity` đánh dấu lớp Java là **entity** do JPA/Hibernate quản lý; thuộc tính `name` của nó quy định **tên thực thể logic** sử dụng trong JPQL/HQL.
-- `@Table` khai báo **bảng chính** mà entity được ánh xạ tới; thuộc tính `name` xác định tên bảng SQL được khai báo.
-- **Tên lớp Java** xuất hiện trong kiểu dữ liệu và các API như `entityManager.find(Product.class, 1L)`.
-- **Tên entity** xuất hiện trong JPQL/HQL, ví dụ `select p from CatalogItem p`.
-- **Tên bảng** xuất hiện trong SQL, ví dụ `select * from catalog_items`.
+- `@Entity` marks a Java class as an **entity** managed by JPA/Hibernate; its `name` attribute specifies the **logical entity name** used in JPQL/HQL.
+- `@Table` declares the **primary table** to which the entity maps; its `name` attribute specifies the declared SQL table name.
+- **The Java class name** appears in types and APIs such as `entityManager.find(Product.class, 1L)`.
+- **The entity name** appears in JPQL/HQL, for example `select p from CatalogItem p`.
+- **The table name** appears in SQL, for example `select * from catalog_items`.
 
-Tên lớp, tên entity và tên bảng có thể giống nhau, nhưng không bắt buộc. Trong một dự án có naming strategy, tên bảng vật lý cuối cùng có thể còn khác chuỗi khai báo trong annotation.
+The class name, entity name, and table name may be identical, but they do not have to be. In a project with a naming strategy, the final physical table name can even differ from the string declared in the annotation.
 
-## 1. Ví dụ xuyên suốt: ba tên của một entity
+## 1. Running Example: Three Names of One Entity
 
-Giả sử ứng dụng quản lý danh mục có class Java `Product`. Trong tầng ORM, nhóm phát triển muốn gọi thực thể này là `CatalogItem`, còn database đã có bảng `catalog_items`.
+Suppose a catalog management application has a Java class `Product`. In the ORM layer, the team wants to call this entity `CatalogItem`, while the database already has a table `catalog_items`.
 
 ```java
 import jakarta.persistence.Column;
@@ -36,7 +36,7 @@ public class Product {
     private String name;
 
     protected Product() {
-        // JPA cần constructor không tham số.
+        // JPA requires a no-argument constructor.
     }
 
     public Product(String name) {
@@ -57,17 +57,17 @@ public class Product {
 }
 ```
 
-Bây giờ có bốn cặp tên cần nhận diện:
+There are now five name concepts to identify (grouped across four pairs plus the class):
 
-| Khái niệm | Tên ví dụ | Dùng ở đâu? |
+| Concept | Example name | Where is it used? |
 | --- | --- | --- |
-| Java class | `Product` | `Product.class`, biến Java, kiểu trả về |
+| Java class | `Product` | `Product.class`, Java variables, return types |
 | JPA entity name | `CatalogItem` | JPQL/HQL `FROM CatalogItem` |
 | SQL table name | `catalog_items` | SQL `FROM catalog_items` |
 | Java property | `name` | JPQL `p.name` |
 | SQL column | `display_name` | SQL `display_name` |
 
-Truy vấn JPQL tương ứng:
+Corresponding JPQL query:
 
 ```java
 List<Product> products = entityManager
@@ -78,7 +78,7 @@ List<Product> products = entityManager
     .getResultList();
 ```
 
-SQL Hibernate có thể tạo, giản lược để dễ đọc:
+SQL that Hibernate may generate, simplified for readability:
 
 ```sql
 SELECT id, display_name
@@ -86,7 +86,7 @@ FROM catalog_items
 WHERE display_name = ?;
 ```
 
-Ở đây **`CatalogItem` là thực thể logic, `catalog_items` là bảng vật lý**. Tương tự, `p.name` là thuộc tính entity còn `display_name` là cột database.
+Here **`CatalogItem` is the logical entity, and `catalog_items` is the physical table**. Similarly, `p.name` is the entity attribute while `display_name` is the database column.
 
 ```mermaid
 flowchart LR
@@ -97,9 +97,9 @@ flowchart LR
     H --> S["SQL: from catalog_items"]
 ```
 
-## 2. `@Entity`: đánh dấu lớp được ORM quản lý
+## 2. `@Entity`: Marking a Class Managed by the ORM
 
-`jakarta.persistence.Entity` là annotation đặt trên lớp Java. Nó cho biết lớp có thể tham gia mô hình persistence, được tải và quản lý trong Persistence Context, đồng bộ thay đổi với database qua Hibernate.
+`jakarta.persistence.Entity` is an annotation placed on a Java class. It indicates that the class can participate in the persistence model, be loaded and managed in a Persistence Context, and synchronize changes with the database through Hibernate.
 
 ```java
 import jakarta.persistence.Entity;
@@ -118,25 +118,25 @@ public class Customer {
 }
 ```
 
-Khi lớp `Customer` được đăng ký vào persistence unit, Hibernate biết rằng:
+Once `Customer` is registered in the persistence unit, Hibernate knows that:
 
-1. `Customer` là một entity type trong metamodel.
-2. Entity có thuộc tính định danh `id`.
-3. Các đối tượng được tải có thể ở trạng thái managed trong Persistence Context.
-4. Truy vấn JPQL có thể tham chiếu entity bằng tên logic của nó.
-5. Hibernate ánh xạ các property sang cột theo annotation và quy tắc naming đang dùng.
+1. `Customer` is an entity type in the metamodel.
+2. The entity has an identifier attribute `id`.
+3. Loaded objects can be in the managed state within a Persistence Context.
+4. JPQL queries can reference the entity by its logical name.
+5. Hibernate maps properties to columns according to annotations and active naming rules.
 
-`@Entity` **không tự nó quyết định phải có một bảng tên chính xác là `Customer`**. Tên bảng được điều khiển bởi `@Table` hoặc chiến lược đặt tên mặc định.
+`@Entity` **does not by itself dictate that there must be a table named exactly `Customer`**. The table name is controlled by `@Table` or the default naming strategy.
 
-### Điều kiện cơ bản của một entity
+### Basic Requirements of an Entity
 
-Một lớp có `@Entity` cần phù hợp các yêu cầu mapping JPA: thường có khóa chính `@Id` hoặc `@EmbeddedId`, constructor không tham số với phạm vi phù hợp, và được đăng ký/quét vào persistence unit. Annotation đơn lẻ chưa bảo đảm một entity hợp lệ hoặc bảng đã có sẵn.
+A class with `@Entity` must satisfy JPA mapping requirements: typically having an `@Id` or `@EmbeddedId` primary key, a no-argument constructor with appropriate visibility, and being registered/scanned into the persistence unit. The annotation alone does not guarantee a valid entity or that the table already exists.
 
-Trong ví dụ, import dùng `jakarta.persistence.*`. Ứng dụng Java EE/JPA cũ có thể dùng namespace `javax.persistence.*`; chọn namespace tương thích với framework, không trộn hai thế hệ annotation.
+In the examples, imports use `jakarta.persistence.*`. Legacy Java EE/JPA applications may use the `javax.persistence.*` namespace; choose the namespace compatible with your framework and do not mix the two generations of annotations.
 
-## 3. Thuộc tính `name` của `@Entity` là tên thực thể
+## 3. The `name` Attribute of `@Entity` Is the Entity Name
 
-Cú pháp:
+Syntax:
 
 ```java
 @Entity(name = "CustomerAccount")
@@ -149,7 +149,7 @@ public class Customer {
 }
 ```
 
-Tên entity của lớp lúc này là **`CustomerAccount`**. Trong JPQL:
+The entity name of the class is now **`CustomerAccount`**. In JPQL:
 
 ```java
 List<Customer> customers = entityManager.createQuery(
@@ -158,9 +158,9 @@ List<Customer> customers = entityManager.createQuery(
 ).getResultList();
 ```
 
-**Tên `CustomerAccount` không phải tên bảng SQL**, cũng không nhất thiết phải giống tên class `Customer`.
+**The name `CustomerAccount` is not the SQL table name**, nor does it have to match the class name `Customer`.
 
-Nếu bỏ tham số `name`:
+If the `name` parameter is omitted:
 
 ```java
 @Entity
@@ -170,30 +170,30 @@ public class Customer {
 }
 ```
 
-tên entity mặc định theo JPA là **tên lớp không kèm package**, ở đây là `Customer`. Hai đoạn code trên minh họa hai cách khai báo khác nhau, không phải hai lớp `Customer` đồng thời trong một project.
+the default entity name in JPA is **the unqualified class name**, which is `Customer` here. The two snippets above illustrate two different declaration styles, not two simultaneous `Customer` classes in one project.
 
-### Tên entity được sử dụng ở đâu?
+### Where Is the Entity Name Used?
 
-- Trong `FROM` của JPQL: `from CustomerAccount c`.
-- Trong `JOIN` giữa các entity theo cú pháp thích hợp và các truy vấn HQL tương ứng.
-- Trong `@NamedQuery` dùng JPQL.
-- Trong `@Query` mặc định của Spring Data JPA.
-- Trong các API tạo truy vấn dựa vào entity name.
+- In the `FROM` clause of JPQL: `from CustomerAccount c`.
+- In `JOIN`s between entities using appropriate syntax and corresponding HQL queries.
+- In `@NamedQuery` using JPQL.
+- In Spring Data JPA's default `@Query`.
+- In APIs that construct queries based on entity name.
 
-Trong JPQL portable, không tự thay tên entity bằng tên Java class nếu đã đặt `@Entity(name)` khác. Hibernate HQL có thể hỗ trợ một số cách phân giải tên lớp đầy đủ, nhưng không nên phụ thuộc phần mở rộng ấy khi đang học cú pháp chuẩn.
+In portable JPQL, do not replace the entity name with the Java class name if a different `@Entity(name)` has been set. Hibernate HQL may support resolving fully qualified class names in certain ways, but you should not rely on that extension while learning standard syntax.
 
-### Trùng tên entity giữa các package
+### Entity Name Collisions Across Packages
 
-Giả sử ứng dụng có:
+Suppose an application has:
 
 ```text
 com.example.sales.Order
 com.example.shipping.Order
 ```
 
-Nếu cả hai lớp đều gắn `@Entity` và cùng nằm trong một persistence unit, hai entity cùng có tên mặc định `Order`, có thể gây xung đột.
+If both classes are annotated with `@Entity` and belong to the same persistence unit, both entities share the default entity name `Order`, which can cause a conflict.
 
-Có thể đặt tên tách biệt:
+Distinct names can be assigned:
 
 ```java
 // com.example.sales.Order
@@ -207,25 +207,25 @@ public class Order { /* ... */ }
 public class Order { /* ... */ }
 ```
 
-Khi đó truy vấn phân biệt rõ:
+Queries then distinguish them clearly:
 
 ```sql
 select s from SalesOrder s
 ```
 
-và:
+and:
 
 ```sql
 select s from ShippingOrder s
 ```
 
-Hai câu trên là **JPQL**; từ khóa `FROM` đang tham chiếu entity type, không phải bảng SQL.
+Both statements above are **JPQL**; the `FROM` keyword references an entity type, not a SQL table.
 
-Tên entity nên có ý nghĩa nghiệp vụ, dễ đọc, khác nhau trong cùng persistence unit và tránh từ khóa dành riêng của JPQL/HQL.
+Entity names should carry business meaning, be readable, remain distinct within the same persistence unit, and avoid JPQL/HQL reserved keywords.
 
-## 4. `@Table`: ánh xạ tới bảng chính trong database
+## 4. `@Table`: Mapping to the Primary Table in the Database
 
-`jakarta.persistence.Table` cho phép chỉ định bảng chính tương ứng với entity.
+`jakarta.persistence.Table` lets you specify the primary table corresponding to the entity.
 
 ```java
 @Entity
@@ -237,13 +237,13 @@ public class Customer {
 }
 ```
 
-Từ mapping trên:
+From the mapping above:
 
-- Class Java: `Customer`.
-- Tên entity mặc định: `Customer`.
-- Tên bảng được khai báo: `customer_accounts`.
+- Java class: `Customer`.
+- Default entity name: `Customer`.
+- Declared table name: `customer_accounts`.
 
-Truy vấn JPQL:
+JPQL query:
 
 ```java
 List<Customer> result = entityManager.createQuery(
@@ -252,18 +252,18 @@ List<Customer> result = entityManager.createQuery(
     .getResultList();
 ```
 
-Truy vấn native SQL:
+Native SQL query:
 
 ```sql
 SELECT *
 FROM customer_accounts;
 ```
 
-`@Table` không làm tên `customer_accounts` trở thành tên entity trong JPQL. Mỗi annotation điều khiển một tầng riêng biệt.
+`@Table` does not turn `customer_accounts` into the entity name in JPQL. Each annotation governs a separate layer.
 
-### Có bắt buộc khai báo `@Table` không?
+### Is Declaring `@Table` Mandatory?
 
-**Không.** Ví dụ sau vẫn là một entity hợp lệ về ý tưởng mapping:
+**No.** The following example is still a valid entity in terms of mapping intent:
 
 ```java
 @Entity
@@ -273,21 +273,21 @@ public class Invoice {
 }
 ```
 
-Khi không có `@Table`, JPA/Hibernate suy ra tên bảng theo quy tắc mặc định. Theo JPA, tên bảng mặc định gắn với tên entity; Hibernate có thể áp dụng implicit/physical naming strategy để tạo tên SQL thực tế.
+When `@Table` is absent, JPA/Hibernate derives the table name according to default rules. Under JPA, the default table name is tied to the entity name; Hibernate may apply implicit/physical naming strategies to produce the actual SQL name.
 
-Vì vậy, đừng kết luận máy móc rằng lớp `InvoiceLine` chắc chắn truy cập bảng `invoice_line` hay `INVOICE_LINE` trong mọi ứng dụng. Kết quả còn tùy cấu hình Hibernate, framework tích hợp và cách database xử lý định danh.
+Therefore, do not mechanically conclude that class `InvoiceLine` will definitely access table `invoice_line` or `INVOICE_LINE` in every application. The outcome also depends on Hibernate configuration, framework integration, and how the database handles identifiers.
 
-### Thuộc tính quan trọng của `@Table`
+### Important Attributes of `@Table`
 
-| Thuộc tính | Mục đích | Ví dụ |
+| Attribute | Purpose | Example |
 | --- | --- | --- |
-| `name` | Đặt tên bảng chính | `name = "customers"` |
-| `schema` | Chỉ định schema chứa bảng | `schema = "crm"` |
-| `catalog` | Chỉ định catalog nếu DB hỗ trợ | `catalog = "appdb"` |
-| `uniqueConstraints` | Khai báo unique constraint để hỗ trợ sinh schema | `@UniqueConstraint(...)` |
-| `indexes` | Khai báo index để hỗ trợ sinh schema | `@Index(...)` |
+| `name` | Sets the primary table name | `name = "customers"` |
+| `schema` | Specifies the schema containing the table | `schema = "crm"` |
+| `catalog` | Specifies the catalog if supported by the DB | `catalog = "appdb"` |
+| `uniqueConstraints` | Declares unique constraints to support schema generation | `@UniqueConstraint(...)` |
+| `indexes` | Declares indexes to support schema generation | `@Index(...)` |
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.Column;
@@ -328,27 +328,27 @@ public class Customer {
 }
 ```
 
-SQL có thể truy cập bảng bằng tên được schema phân giải:
+SQL can access the table using the schema-qualified name:
 
 ```sql
 SELECT id, email_address, display_name
 FROM crm.customers;
 ```
 
-Lưu ý: annotation `uniqueConstraints` và `indexes` mô tả metadata dùng trong schema generation; chúng **không tự sửa cơ sở dữ liệu đang chạy** nếu ứng dụng không thực hiện tạo/cập nhật schema. Trong hệ thống thực tế, migration thường được quản lý bằng Flyway hoặc Liquibase.
+Note: `uniqueConstraints` and `indexes` describe metadata used during schema generation; they **do not automatically modify a running database** if the application does not perform schema creation/updating. In real systems, migrations are typically managed with Flyway or Liquibase.
 
-## 5. Bảng so sánh bốn cách khai báo phổ biến
+## 5. Comparison Table of Four Common Declarations
 
-Xét class `OrderLine`, với trường khóa chính `id`. Bốn cấu hình sau là bốn biến thể **thay thế nhau**.
+Consider class `OrderLine`, with primary key field `id`. The following four configurations are **mutually alternative** variants.
 
-| Khai báo | Entity name trong JPQL | Tên bảng chính |
+| Declaration | Entity name in JPQL | Primary table name |
 | --- | --- | --- |
-| Chỉ `@Entity` | `OrderLine` | Suy ra theo quy tắc tên mặc định |
-| `@Entity(name = "PurchaseLine")` | `PurchaseLine` | Suy ra theo quy tắc tên mặc định |
-| `@Entity` + `@Table(name = "order_line_items")` | `OrderLine` | Khai báo `order_line_items` |
-| `@Entity(name = "PurchaseLine")` + `@Table(name = "order_line_items")` | `PurchaseLine` | Khai báo `order_line_items` |
+| `@Entity` only | `OrderLine` | Derived via default naming rules |
+| `@Entity(name = "PurchaseLine")` | `PurchaseLine` | Derived via default naming rules |
+| `@Entity` + `@Table(name = "order_line_items")` | `OrderLine` | Declared as `order_line_items` |
+| `@Entity(name = "PurchaseLine")` + `@Table(name = "order_line_items")` | `PurchaseLine` | Declared as `order_line_items` |
 
-### Chỉ có `@Entity`
+### `@Entity` Only
 
 ```java
 @Entity
@@ -364,9 +364,9 @@ JPQL:
 "select o from OrderLine o"
 ```
 
-Bảng vật lý được suy ra từ cấu hình đặt tên.
+The physical table is derived from naming configuration.
 
-### Chỉ đặt tên entity
+### Setting Entity Name Only
 
 ```java
 @Entity(name = "PurchaseLine")
@@ -382,9 +382,9 @@ JPQL:
 "select o from PurchaseLine o"
 ```
 
-Tên bảng vẫn mặc định. Nếu cần **đổi tên JPQL nhưng giữ bảng cũ**, hãy đặt `@Table` rõ ràng.
+The table name remains the default. If you need to **change the JPQL name while keeping the existing table**, set `@Table` explicitly.
 
-### Chỉ đặt tên bảng
+### Setting Table Name Only
 
 ```java
 @Entity
@@ -395,9 +395,9 @@ public class OrderLine {
 }
 ```
 
-JPQL dùng `OrderLine`, còn SQL dùng bảng `order_line_items` theo mapping.
+JPQL uses `OrderLine`, while SQL uses table `order_line_items` according to the mapping.
 
-### Đặt cả hai tên
+### Setting Both Names
 
 ```java
 @Entity(name = "PurchaseLine")
@@ -421,13 +421,13 @@ SELECT *
 FROM order_line_items;
 ```
 
-Đặt tên bảng cụ thể giúp giảm phụ thuộc vào cách Hibernate suy ra tên khi tên class hoặc tên entity thay đổi. Tuy nhiên, physical naming strategy vẫn có thể biến đổi tên đã khai báo: đây là một đặc tính quan trọng của Hibernate.
+Specifying an explicit table name reduces reliance on how Hibernate derives names when the class name or entity name changes. However, a physical naming strategy can still transform the declared name: this is an important Hibernate characteristic.
 
-## 6. Sự khác nhau giữa JPQL/HQL và native SQL
+## 6. Differences Between JPQL/HQL and Native SQL
 
-**JPQL** là ngôn ngữ truy vấn của JPA theo mô hình đối tượng. **HQL** là ngôn ngữ truy vấn hướng đối tượng của Hibernate và hỗ trợ các tính năng mở rộng. **Native SQL** gửi câu truy vấn ở tầng bảng/cột của DB.
+**JPQL** is JPA's query language based on the object model. **HQL** is Hibernate's object-oriented query language and supports extended features. **Native SQL** sends queries at the database table/column level.
 
-Với mapping:
+Given the mapping:
 
 ```java
 @Entity(name = "CatalogItem")
@@ -442,7 +442,7 @@ public class Product {
 }
 ```
 
-JPQL đúng:
+Correct JPQL:
 
 ```java
 List<Product> products = entityManager.createQuery(
@@ -452,7 +452,7 @@ List<Product> products = entityManager.createQuery(
     .getResultList();
 ```
 
-Native SQL tương ứng:
+Corresponding native SQL:
 
 ```java
 List<?> products = entityManager.createNativeQuery(
@@ -463,26 +463,26 @@ List<?> products = entityManager.createNativeQuery(
     .getResultList();
 ```
 
-| Khía cạnh | JPQL/HQL | Native SQL |
+| Aspect | JPQL/HQL | Native SQL |
 | --- | --- | --- |
-| API điển hình | `createQuery(...)` | `createNativeQuery(...)` |
+| Typical API | `createQuery(...)` | `createNativeQuery(...)` |
 | `FROM` | Entity name | Table name |
-| `WHERE` | Tên thuộc tính entity | Tên cột vật lý |
-| Kết quả | Entity, DTO/projection hoặc scalar | Result set, scalar hoặc mapping entity |
-| Quan hệ | Dùng đường dẫn entity, ví dụ `p.category` | Dùng khóa ngoại và `JOIN` SQL |
-| Tính di động | JPQL chuẩn có thể portable giữa JPA providers | Phụ thuộc DB và dialect |
+| `WHERE` | Entity attribute name | Physical column name |
+| Result | Entity, DTO/projection, or scalar | Result set, scalar, or entity mapping |
+| Associations | Uses entity paths, e.g., `p.category` | Uses foreign keys and SQL `JOIN` |
+| Portability | Standard JPQL can be portable across JPA providers | Depends on DB and dialect |
 
-Lỗi quen thuộc là viết:
+A common mistake is writing:
 
 ```java
-// SAI về ngữ nghĩa nếu entity không mang tên "catalog_items".
+// Semantically WRONG if the entity is not named "catalog_items".
 entityManager.createQuery(
     "select p from catalog_items p",
     Product.class
 );
 ```
 
-Hibernate phân giải `catalog_items` thành tên entity nhưng không tìm thấy entity ấy. Sửa thành:
+Hibernate resolves `catalog_items` as an entity name and fails to find it. Fix it to:
 
 ```java
 entityManager.createQuery(
@@ -491,22 +491,22 @@ entityManager.createQuery(
 );
 ```
 
-Nếu muốn truy cập trực tiếp bảng, chuyển sang `createNativeQuery` và dùng SQL tương ứng.
+If you want to access the table directly, switch to `createNativeQuery` and use the corresponding SQL.
 
-### JPQL dùng tên thuộc tính, không dùng tên cột
+### JPQL Uses Property Names, Not Column Names
 
-Với `@Column(name = "display_name") private String name;`:
+With `@Column(name = "display_name") private String name;`:
 
-- Đúng: `where p.name = :value`.
-- Sai: `where p.display_name = :value`, trừ khi entity thực sự có thuộc tính tên `display_name`.
+- Correct: `where p.name = :value`.
+- Incorrect: `where p.display_name = :value`, unless the entity actually has an attribute named `display_name`.
 
-Đây là quy tắc giống với `FROM`: JPQL hiểu **mô hình entity**, SQL hiểu **cấu trúc database**.
+This follows the same rule as `FROM`: JPQL understands the **entity model**, while SQL understands the **database structure**.
 
-## 7. Phân biệt `@Column`, `@JoinColumn` và `@Table`
+## 7. Distinguishing `@Column`, `@JoinColumn`, and `@Table`
 
-`@Table` quy định bảng chính. `@Column` quy định mapping của cột cơ bản. `@JoinColumn` thường quy định cột khóa ngoại trong một quan hệ.
+`@Table` specifies the primary table. `@Column` specifies the mapping of a basic column. `@JoinColumn` typically specifies the foreign key column in an association.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity(name = "EmployeeRecord")
@@ -528,14 +528,14 @@ public class Employee {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Trong entity model | Trong database |
+| In the entity model | In the database |
 | --- | --- |
-| Entity name `EmployeeRecord` | Bảng `employees` |
-| Property `id` | Cột `employee_id` |
-| Property `fullName` | Cột `full_name` |
-| Quan hệ `department` | Khóa ngoại `department_id` |
+| Entity name `EmployeeRecord` | Table `employees` |
+| Property `id` | Column `employee_id` |
+| Property `fullName` | Column `full_name` |
+| Association `department` | Foreign key `department_id` |
 
 JPQL:
 
@@ -548,21 +548,21 @@ List<Employee> result = entityManager.createQuery(
  .getResultList();
 ```
 
-JPQL join theo `e.department`, không tự viết tên bảng quan hệ. Hibernate chuyển quan hệ đã mapping thành SQL JOIN dựa trên metadata của entity, `@JoinColumn` và kiểu quan hệ.
+JPQL joins via `e.department` rather than manually writing the related table name. Hibernate translates the mapped association into a SQL JOIN based on entity metadata, `@JoinColumn`, and association type.
 
-### Access type và tên property
+### Access Type and Property Names
 
-JPA có **field access** hoặc **property access**. Khi đặt `@Id` trên field như các ví dụ trên, Hibernate thường dùng field access. Nếu đặt mapping trên getter, ứng dụng có thể dùng property access. Sự lựa chọn này ảnh hưởng nơi đặt annotation nhưng **không thay đổi nguyên tắc JPQL dùng thuộc tính đã ánh xạ, không dùng cột vật lý**.
+JPA has **field access** or **property access**. Placing `@Id` on a field as in the examples above generally instructs Hibernate to use field access. If mapping annotations are placed on getters, the application may use property access. This choice affects where annotations are placed, but **does not change the principle that JPQL uses mapped attributes rather than physical columns**.
 
-## 8. Naming strategy: vì sao tên bảng cuối cùng có thể thay đổi?
+## 8. Naming Strategy: Why Can the Final Table Name Change?
 
-Hibernate phân biệt **implicit naming strategy** và **physical naming strategy**.
+Hibernate distinguishes **implicit naming strategy** and **physical naming strategy**.
 
-### Implicit naming strategy
+### Implicit Naming Strategy
 
-Khi không ghi `@Table(name = "...")`, Hibernate phải suy ra một tên logic từ tên entity hoặc metadata mapping. Khi không ghi `@Column(name = "...")`, nó cũng phải suy ra tên cột từ property.
+When `@Table(name = "...")` is omitted, Hibernate must derive a logical name from the entity name or mapping metadata. When `@Column(name = "...")` is omitted, it likewise must derive a column name from the property.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -574,50 +574,50 @@ public class PurchaseOrder {
 }
 ```
 
-Tên bảng và cột sẽ được suy ra theo quy tắc tên mặc định. Không nên mặc định rằng kết quả vật lý chính xác là `PurchaseOrder` và `deliveryAddress` trong mọi dự án.
+The table and column names will be derived according to default naming rules. Do not assume the exact physical result is `PurchaseOrder` and `deliveryAddress` in every project.
 
-### Physical naming strategy
+### Physical Naming Strategy
 
-Sau khi có tên logic, Hibernate có thể chuyển nó thành định danh SQL cuối cùng. Một chiến lược chuyển camel case sang snake case có thể tạo:
+Once a logical name is determined, Hibernate can transform it into the final SQL identifier. A strategy converting camelCase to snake_case might produce:
 
-| Tên ban đầu | Tên SQL minh họa |
+| Initial name | Illustrative SQL name |
 | --- | --- |
 | `PurchaseOrder` | `purchase_order` |
 | `deliveryAddress` | `delivery_address` |
 | `CustomerAccount` | `customer_account` |
 
-Điểm quan trọng: **physical naming strategy có thể áp dụng cả với tên khai báo tường minh**, ví dụ `@Table(name = "CustomerAccount")`. Do đó, chuỗi `name` trong annotation chưa hẳn là toàn bộ câu chuyện về tên xuất hiện trong SQL runtime.
+Important point: **a physical naming strategy can also apply to explicitly declared names**, such as `@Table(name = "CustomerAccount")`. Therefore, the `name` string inside an annotation may not be the entire story regarding the name appearing in runtime SQL.
 
-Trong một ứng dụng Spring Boot sử dụng Hibernate, có thể cấu hình chiến lược đặt tên bằng những thuộc tính như:
+In a Spring Boot application using Hibernate, naming strategies can be configured with properties such as:
 
 ```properties
 spring.jpa.hibernate.naming.implicit-strategy=org.hibernate.boot.model.naming.ImplicitNamingStrategyJpaCompliantImpl
 spring.jpa.hibernate.naming.physical-strategy=org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy
 ```
 
-Đây là **ví dụ cấu hình**, không phải khẳng định mọi phiên bản Spring Boot đều có đúng hai giá trị mặc định này. Nếu yêu cầu giữ nguyên tên logic dưới physical strategy tiêu chuẩn, có thể chọn:
+These are **configuration examples**, not a claim that every Spring Boot version uses these exact two defaults. If you need to preserve logical names verbatim under the standard physical strategy, you can choose:
 
 ```properties
 spring.jpa.hibernate.naming.physical-strategy=org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl
 ```
 
-Tuy vậy, tên vật lý còn chịu quy tắc chữ hoa/chữ thường, quoting và schema của database.
+Even so, physical names are still subject to database casing, quoting, and schema rules.
 
-### Khi nào cần chỉ định `@Table(name)`?
+### When Should `@Table(name)` Be Specified?
 
-Nên cân nhắc đặt tên tường minh khi:
+Consider specifying an explicit name when:
 
-- Database đã tồn tại với quy ước riêng, khác tên class Java.
-- Team dùng migration có tên bảng ổn định.
-- Đổi tên Java class không được phép thay tên bảng.
-- Có naming strategy thay đổi theo môi trường.
-- Cần phân biệt tên entity phục vụ domain với tên bảng do bên thứ ba cung cấp.
+- The database already exists with its own conventions differing from Java class names.
+- The team uses migrations with stable table names.
+- Renaming a Java class must not rename the table.
+- Naming strategies vary across environments.
+- You need to distinguish a domain-oriented entity name from a third-party table name.
 
-Dù khai báo rõ tên bảng, vẫn cần giữ **physical naming strategy nhất quán** giữa các môi trường.
+Even when explicitly declaring table names, keep the **physical naming strategy consistent** across environments.
 
-## 9. `schema`, `catalog` và tên bảng có namespace
+## 9. `schema`, `catalog`, and Namespaced Table Names
 
-Một entity có thể ánh xạ tới bảng trong schema cụ thể.
+An entity can map to a table in a specific schema.
 
 ```java
 @Entity(name = "AuditEvent")
@@ -642,44 +642,44 @@ entityManager.createQuery(
 ).getResultList();
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 SELECT id, message
 FROM audit.event_log;
 ```
 
-Các thành phần:
+Components:
 
 - `AuditEvent`: entity name.
-- `audit`: schema database.
+- `audit`: database schema.
 - `event_log`: table name.
 - `AuditLogEntry`: Java class.
 
-`@Table(catalog = "...")` có thể chỉ định catalog trong hệ quản trị hỗ trợ. Khái niệm catalog và schema không đồng nhất trên mọi DBMS; cách SQL được sinh phụ thuộc dialect.
+`@Table(catalog = "...")` can specify a catalog in DBMSs that support it. The concepts of catalog and schema are not uniform across all DBMSs; how SQL is generated depends on the dialect.
 
-Khi cần schema tách biệt, ưu tiên viết `@Table(name = "event_log", schema = "audit")` thay vì gộp `audit.event_log` vào thuộc tính `name` rồi mặc định mọi dialect đều hiểu giống nhau.
+When a separate schema is needed, prefer writing `@Table(name = "event_log", schema = "audit")` rather than combining `audit.event_log` into the `name` attribute and assuming all dialects interpret it identically.
 
-## 10. Chữ hoa/thường, reserved word và quoted identifiers
+## 10. Case Sensitivity, Reserved Words, and Quoted Identifiers
 
-Trong JPQL, tên entity là **định danh logic** trong ngôn ngữ truy vấn. Trong database, tên bảng là **SQL identifier** và có thể chịu quy tắc viết hoa/thường, từ khóa dành riêng hoặc dấu trích dẫn.
+In JPQL, the entity name is a **logical identifier** in the query language. In the database, the table name is a **SQL identifier** and may be subject to case-sensitivity rules, reserved keywords, or quotation marks.
 
-Ví dụ, chọn bảng tên `order` có thể gặp vấn đề vì `ORDER` là từ khóa SQL. Hibernate hỗ trợ cơ chế quoted identifier theo dialect; với Hibernate, có thể diễn đạt một tên cần quote bằng cú pháp riêng của provider hoặc cấu hình quoting toàn cục. Tuy nhiên, cách trích dẫn chính xác không nên suy từ riêng quy tắc Java.
+For instance, choosing a table named `order` can cause issues because `ORDER` is a SQL keyword. Hibernate supports quoted identifiers according to the dialect; with Hibernate, a name requiring quoting can be expressed using provider-specific syntax or global quoting configuration. However, exact quoting behavior should not be inferred solely from Java rules.
 
-Với schema mới, các tên như `purchase_orders` hoặc `customer_accounts` thường tránh được nhiều va chạm hơn `order` hay `user`.
+For new schemas, names like `purchase_orders` or `customer_accounts` typically avoid far more collisions than `order` or `user`.
 
-Một số hệ quản trị chuẩn hóa tên không trích dẫn; tên đã quote có thể phân biệt hoa/thường. Vì vậy, `Customer`, `customer` và một định danh quote `"Customer"` không nhất thiết là cùng một bảng trong mọi database.
+Some DBMSs normalize unquoted names, whereas quoted names may be case-sensitive. Thus, `Customer`, `customer`, and a quoted identifier `"Customer"` are not necessarily the same table in every database.
 
-Để tránh lệch môi trường:
+To avoid environment drift:
 
-1. Chọn một quy ước tên SQL đơn giản, ví dụ chữ thường và dấu gạch dưới.
-2. Sử dụng annotation và migration nhất quán.
-3. Kiểm tra chiến lược quoting và naming của Hibernate.
-4. Xem SQL được phát ra khi chẩn đoán lỗi tên bảng.
+1. Choose a simple SQL naming convention, such as lowercase with underscores.
+2. Keep annotations and migrations consistent.
+3. Verify Hibernate's quoting and naming strategies.
+4. Inspect generated SQL when diagnosing table name errors.
 
-## 11. Tên entity trong Spring Data JPA
+## 11. Entity Names in Spring Data JPA
 
-Spring Data JPA khai báo repository theo **kiểu Java của entity**:
+Spring Data JPA declares repositories using the **Java type of the entity**:
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -691,9 +691,9 @@ public interface ProductRepository
 }
 ```
 
-`Product` ở đây là Java class; `findByName` dựa trên property `name`. Không cần đặt tên repository theo bảng.
+`Product` here is the Java class; `findByName` is based on the `name` property. Repositories do not need to be named after the table.
 
-Nếu viết JPQL bằng `@Query`:
+When writing JPQL with `@Query`:
 
 ```java
 import org.springframework.data.jpa.repository.Query;
@@ -707,7 +707,7 @@ public interface ProductRepository
 }
 ```
 
-Khi ghi `nativeQuery = true`:
+When setting `nativeQuery = true`:
 
 ```java
 @Query(
@@ -717,29 +717,29 @@ Khi ghi `nativeQuery = true`:
 List<Product> searchNative(@Param("name") String name);
 ```
 
-Phân biệt:
+Distinction:
 
-| Nơi khai báo | Ngôn ngữ được hiểu |
+| Declaration site | Language interpreted |
 | --- | --- |
-| `JpaRepository<Product, Long>` | Kiểu Java `Product` |
+| `JpaRepository<Product, Long>` | Java type `Product` |
 | `findByName(...)` | Property `name` |
-| `@Query("from CatalogItem ...")` | JPQL theo entity name |
-| `@Query(..., nativeQuery = true)` | SQL theo bảng/cột thực tế |
+| `@Query("from CatalogItem ...")` | JPQL using entity name |
+| `@Query(..., nativeQuery = true)` | SQL using actual tables/columns |
 
-Spring Data JPA còn hỗ trợ biểu thức `#{#entityName}` trong một số truy vấn `@Query`:
+Spring Data JPA also supports the `#{#entityName}` expression in certain `@Query` queries:
 
 ```java
 @Query("select p from #{#entityName} p where p.name = :name")
 List<Product> search(@Param("name") String name);
 ```
 
-Biểu thức này được Spring Data xử lý thành tên entity phù hợp với repository. Đây là tính năng **Spring Data JPA**, không phải cú pháp JPQL thuần có thể đưa nguyên văn vào `EntityManager.createQuery()` ở mọi provider.
+This expression is processed by Spring Data into the entity name corresponding to the repository. This is a **Spring Data JPA** feature, not standard JPQL syntax that can be passed verbatim to `EntityManager.createQuery()` across providers.
 
-## 12. Một entity có luôn ánh xạ đúng một bảng?
+## 12. Does One Entity Always Map to Exactly One Table?
 
-`@Table` xác định **bảng chính** của entity; điều đó không có nghĩa mỗi entity chỉ liên quan đúng một bảng trong mọi trường hợp.
+`@Table` specifies the **primary table** of an entity; this does not mean every entity involves exactly one table in all cases.
 
-### Bảng phụ bằng `@SecondaryTable`
+### Secondary Tables with `@SecondaryTable`
 
 ```java
 import jakarta.persistence.Column;
@@ -765,18 +765,18 @@ public class Employee {
 }
 ```
 
-Ở đây:
+Here:
 
 - Entity name: `EmployeeProfile`.
-- Bảng chính: `employees`.
-- Bảng phụ: `employee_details`.
-- JPQL vẫn viết `select e from EmployeeProfile e`.
+- Primary table: `employees`.
+- Secondary table: `employee_details`.
+- JPQL is still written as `select e from EmployeeProfile e`.
 
-Hibernate có thể cần JOIN nhiều bảng để nạp đầy đủ entity tùy mapping và truy vấn.
+Hibernate may need to JOIN multiple tables to fully load the entity depending on the mapping and query.
 
-### Bảng quan hệ bằng `@JoinTable`
+### Join Tables with `@JoinTable`
 
-Với quan hệ nhiều-nhiều:
+For many-to-many relationships:
 
 ```java
 @ManyToMany
@@ -788,17 +788,17 @@ Với quan hệ nhiều-nhiều:
 private Set<Category> categories;
 ```
 
-Bảng `product_categories` là bảng lưu **quan hệ giữa entity**, không phải tên entity trong JPQL. JPQL có thể dùng `join p.categories c` dựa trên property, còn Hibernate tạo JOIN SQL phù hợp với mapping.
+The `product_categories` table stores the **association between entities**, not an entity name in JPQL. JPQL can use `join p.categories c` based on the property, and Hibernate generates the SQL JOIN matching the mapping.
 
-### `@MappedSuperclass` và `@Embeddable`
+### `@MappedSuperclass` and `@Embeddable`
 
-`@MappedSuperclass` cho phép kế thừa mapping nhưng lớp đó **không tự trở thành entity root trong JPQL**. `@Embeddable` biểu diễn một value object được nhúng, không tự có tên entity và bảng chính như `@Entity`. Phải phân biệt các annotation mapping khác nhau để không kỳ vọng mọi lớp persistence đều có thể xuất hiện sau `FROM` của JPQL.
+`@MappedSuperclass` enables mapping inheritance, yet that class **does not itself become a root entity in JPQL**. `@Embeddable` represents an embedded value object and does not have an entity name and primary table of its own like `@Entity`. Different mapping annotations must be distinguished so you do not expect every persistence class to be valid after `FROM` in JPQL.
 
-## 13. Đổi tên class, entity hoặc bảng khi bảo trì
+## 13. Renaming Classes, Entities, or Tables During Maintenance
 
-### Đổi tên Java class
+### Renaming the Java Class
 
-Ban đầu:
+Initially:
 
 ```java
 @Entity
@@ -806,9 +806,9 @@ Ban đầu:
 public class UserAccount { /* ... */ }
 ```
 
-Nếu đổi class thành `CustomerAccount` và vẫn để `@Entity` không có `name`, entity name mặc định cũng đổi theo. Các query cũ viết `from UserAccount` có thể hỏng.
+If the class is renamed to `CustomerAccount` while leaving `@Entity` without `name`, the default entity name changes accordingly. Existing queries written as `from UserAccount` may break.
 
-Muốn giữ tên JPQL cũ trong giai đoạn chuyển tiếp:
+To keep the old JPQL name during a transition phase:
 
 ```java
 @Entity(name = "UserAccount")
@@ -816,9 +816,9 @@ Muốn giữ tên JPQL cũ trong giai đoạn chuyển tiếp:
 public class CustomerAccount { /* ... */ }
 ```
 
-Class Java mới là `CustomerAccount`; JPQL vẫn dùng `UserAccount`; bảng giữ `accounts`.
+The new Java class is `CustomerAccount`; JPQL still uses `UserAccount`; the table stays `accounts`.
 
-### Đổi tên entity, giữ bảng
+### Renaming the Entity, Keeping the Table
 
 ```java
 @Entity(name = "CustomerAccount")
@@ -826,9 +826,9 @@ Class Java mới là `CustomerAccount`; JPQL vẫn dùng `UserAccount`; bảng g
 public class UserAccount { /* ... */ }
 ```
 
-Các câu JPQL dùng tên cũ cần được cập nhật thành `from CustomerAccount`. Database vẫn dùng bảng `accounts`.
+JPQL queries using the old name must be updated to `from CustomerAccount`. The database continues using the `accounts` table.
 
-### Đổi tên bảng, giữ entity
+### Renaming the Table, Keeping the Entity
 
 ```java
 @Entity(name = "CustomerAccount")
@@ -836,15 +836,15 @@ Các câu JPQL dùng tên cũ cần được cập nhật thành `from CustomerA
 public class UserAccount { /* ... */ }
 ```
 
-JPQL giữ `from CustomerAccount`. SQL của Hibernate hướng tới bảng mới theo mapping. **Đổi `@Table(name)` không tự chuyển dữ liệu** từ `accounts` sang `customer_accounts`: cần migration phù hợp.
+JPQL keeps `from CustomerAccount`. Hibernate's SQL targets the new table according to the mapping. **Changing `@Table(name)` does not automatically migrate data** from `accounts` to `customer_accounts`: an appropriate migration is required.
 
-### Đổi naming strategy
+### Changing the Naming Strategy
 
-Nếu trước đó các entity dựa vào tên mặc định, đổi physical naming strategy có thể khiến Hibernate phát SQL với hàng loạt tên bảng/cột khác. Những câu JPQL theo entity và property có thể không đổi nhưng vẫn lỗi tại database. Vì vậy, xem đổi naming strategy như thay đổi mapping cần phối hợp với migration.
+If entities previously relied on default names, changing the physical naming strategy can cause Hibernate to emit SQL with many different table/column names. JPQL queries using entity and property names may remain unchanged yet still fail against the database. Therefore, treat a naming strategy change as a mapping change that must be coordinated with migrations.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-### Lỗi 1: dùng tên bảng trong JPQL
+### Mistake 1: Using the Table Name in JPQL
 
 Mapping:
 
@@ -854,7 +854,7 @@ Mapping:
 public class Product { /* ... */ }
 ```
 
-Sai:
+Incorrect:
 
 ```java
 entityManager.createQuery(
@@ -863,51 +863,51 @@ entityManager.createQuery(
 );
 ```
 
-Nguyên nhân: `catalog_items` là table name, Hibernate tìm entity cùng tên nhưng không thấy. Sửa thành `from CatalogItem` hoặc dùng native SQL nếu mục tiêu là truy vấn bảng.
+Cause: `catalog_items` is the table name; Hibernate looks for an entity with that name and fails to find it. Fix by changing to `from CatalogItem` or using native SQL if the goal is to query the table directly.
 
-### Lỗi 2: dùng tên cột trong JPQL
+### Mistake 2: Using the Column Name in JPQL
 
-Giả sử `@Column(name = "display_name") private String name;`.
+Suppose `@Column(name = "display_name") private String name;`.
 
-Sai:
+Incorrect:
 
 ```java
 "select p from CatalogItem p where p.display_name = :value"
 ```
 
-Đúng:
+Correct:
 
 ```java
 "select p from CatalogItem p where p.name = :value"
 ```
 
-JPQL dùng **property name** trong object model.
+JPQL uses the **property name** in the object model.
 
-### Lỗi 3: database báo bảng không tồn tại
+### Mistake 3: Database Reports Table Does Not Exist
 
-Mapping có `@Table(name = "customers")` nhưng database đang chứa bảng `customer_account`. Truy vấn JPQL vẫn phân tích đúng entity; Hibernate chỉ lỗi khi phát SQL vào bảng không tồn tại.
+The mapping specifies `@Table(name = "customers")`, but the database contains a table named `customer_account`. The JPQL query still resolves the entity properly; Hibernate only fails when issuing SQL against the nonexistent table.
 
-Cần kiểm tra bảng đã migrate, schema/catalog, database đang kết nối, physical naming strategy và cơ chế quoting. Đổi `@Entity(name)` thường không giải quyết loại lỗi này.
+Check whether the table has been migrated, schema/catalog settings, the connected database, the physical naming strategy, and quoting configuration. Changing `@Entity(name)` usually does not fix this class of error.
 
-### Lỗi 4: hai entity trùng tên logic
+### Mistake 4: Two Entities Share the Same Logical Name
 
-Hai class `Order` ở hai package đăng ký trong cùng persistence unit có thể trùng entity name mặc định `Order`. Đặt `@Entity(name)` khác nhau hoặc điều chỉnh cấu hình persistence unit.
+Two `Order` classes in different packages registered in the same persistence unit can collide on the default entity name `Order`. Set distinct `@Entity(name)` values or adjust the persistence unit configuration.
 
-### Lỗi 5: đổi tên entity gây lỗi `@NamedQuery`/`@Query`
+### Mistake 5: Renaming an Entity Breaks `@NamedQuery`/`@Query`
 
-Refactor Java class hoặc thay `@Entity(name)` không tự động cập nhật mọi chuỗi truy vấn. Rà soát những chuỗi JPQL/HQL, kể cả query trong repository và annotation tên truy vấn.
+Refactoring a Java class or changing `@Entity(name)` does not automatically update every query string. Audit all JPQL/HQL strings, including queries in repositories and named query annotations.
 
-### Lỗi 6: table naming phụ thuộc môi trường
+### Mistake 6: Environment-Dependent Table Naming
 
-Ứng dụng chạy với naming strategy chuyển camel case sang snake case ở development nhưng dùng strategy khác tại production. Với cùng class `PurchaseOrder`, Hibernate có thể sinh hai tên bảng khác nhau. Cần giữ cấu hình nhất quán và ghi rõ mapping khi thích hợp.
+The application runs with a camelCase-to-snake_case naming strategy in development but uses a different strategy in production. With the same `PurchaseOrder` class, Hibernate may generate two different table names. Keep configuration consistent and declare mappings explicitly where appropriate.
 
-### Lỗi 7: tưởng `@Table` tự tạo hoặc đổi cấu trúc database
+### Mistake 7: Assuming `@Table` Automatically Creates or Alters Database Structure
 
-Annotation chỉ mô tả mapping. Tạo bảng và đồng bộ DDL phụ thuộc cấu hình schema generation và công cụ migration. Trong production, không nên dựa vào việc Hibernate tự động đổi tên bảng khi đổi annotation.
+Annotations only describe mappings. Creating tables and synchronizing DDL depend on schema generation settings and migration tools. In production, do not rely on Hibernate automatically renaming tables when annotations change.
 
-## 15. Thực hành với một schema có sẵn
+## 15. Practice with an Existing Schema
 
-Giả sử bảng SQL:
+Suppose we have a SQL table:
 
 ```sql
 CREATE TABLE catalog_items (
@@ -917,7 +917,7 @@ CREATE TABLE catalog_items (
 );
 ```
 
-Viết entity:
+Write the entity:
 
 ```java
 import java.math.BigDecimal;
@@ -954,15 +954,15 @@ public class Product {
 }
 ```
 
-### Cách A: tra cứu bằng Java class
+### Approach A: Lookup by Java Class
 
 ```java
 Product product = entityManager.find(Product.class, 10L);
 ```
 
-`find` cần biết **kiểu entity Java** và khóa chính. Hibernate dựa vào metadata đã đăng ký để xác định bảng cần truy cập.
+`find` requires the **Java entity type** and the primary key. Hibernate uses registered metadata to determine which table to query.
 
-### Cách B: truy vấn bằng JPQL
+### Approach B: Querying with JPQL
 
 ```java
 List<Product> products = entityManager.createQuery(
@@ -972,9 +972,9 @@ List<Product> products = entityManager.createQuery(
     .getResultList();
 ```
 
-JPQL sử dụng entity `CatalogItem` và property `price`. Hibernate biên dịch thành SQL theo bảng `catalog_items` và cột `unit_price`.
+JPQL uses entity `CatalogItem` and property `price`. Hibernate compiles it into SQL targeting table `catalog_items` and column `unit_price`.
 
-### Cách C: truy vấn bằng native SQL
+### Approach C: Querying with Native SQL
 
 ```java
 List<?> products = entityManager.createNativeQuery(
@@ -985,13 +985,13 @@ List<?> products = entityManager.createNativeQuery(
     .getResultList();
 ```
 
-Native SQL sử dụng trực tiếp tên bảng và tên cột. Tham số `Product.class` chỉ kiểu entity dùng để ánh xạ kết quả.
+Native SQL directly uses table and column names. The `Product.class` argument only specifies the entity type used to map the results.
 
-**Kết nối ba cách làm:** `Product.class` là class Java, `CatalogItem` là entity name, `catalog_items` là SQL table. ORM cung cấp metadata để dịch đúng giữa ba tầng ấy.
+**Connecting the three approaches:** `Product.class` is the Java class, `CatalogItem` is the entity name, and `catalog_items` is the SQL table. The ORM provides the metadata to translate accurately between those three layers.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Với class:
+**Question 1.** Given the class:
 
 ```java
 @Entity(name = "Member")
@@ -1002,42 +1002,42 @@ public class User {
 }
 ```
 
-Câu JPQL nào nên dùng?
+Which JPQL query should be used?
 
 - A. `select u from User u`
 - B. `select u from app_users u`
 - C. `select u from Member u`
 
-**Đáp án: C.** `Member` là entity name. `app_users` là bảng; `User` là Java class.
+**Answer: C.** `Member` is the entity name. `app_users` is the table; `User` is the Java class.
 
-**Câu 2.** Bỏ `@Table`, giữ `@Entity` thì class có còn là entity không?
+**Question 2.** If `@Table` is removed and `@Entity` is kept, is the class still an entity?
 
-Có, nếu mapping còn hợp lệ và class được đăng ký. Hibernate sẽ suy ra tên bảng theo naming strategy.
+Yes, provided the rest of the mapping is valid and the class is registered. Hibernate will derive the table name according to its naming strategy.
 
-**Câu 3.** Đổi `@Table(name = "orders")` thành `@Table(name = "purchase_orders")` có đổi tên JPQL không?
+**Question 3.** Does changing `@Table(name = "orders")` to `@Table(name = "purchase_orders")` change the JPQL entity name?
 
-Không. Đó là thay đổi bảng vật lý. Cần migration khi database chưa có bảng mới.
+No. That is a physical table change. A migration is required if the database does not yet have the new table.
 
-**Câu 4.** Đổi `@Entity(name = "Order")` thành `@Entity(name = "PurchaseOrder")` có nhất thiết đổi bảng không?
+**Question 4.** Does changing `@Entity(name = "Order")` to `@Entity(name = "PurchaseOrder")` necessarily change the table?
 
-Không. Nếu đã khai báo `@Table(name)` ổn định thì bảng có thể giữ nguyên; khi dựa vào tên mặc định, việc đổi entity name có thể tác động đến tên được suy ra.
+No. If a stable `@Table(name)` is already declared, the table can stay unchanged; when relying on default names, changing the entity name can affect the derived table name.
 
-**Câu 5.** Vì sao `@Table(name = "CustomerAccount")` có thể dẫn tới SQL truy cập `customer_account`?
+**Question 5.** Why might `@Table(name = "CustomerAccount")` result in SQL accessing `customer_account`?
 
-Vì Hibernate physical naming strategy có thể biến đổi identifier sau bước khai báo hoặc suy ra tên.
+Because Hibernate's physical naming strategy can transform the identifier after it is declared or derived.
 
-**Câu 6.** Khi JPQL viết `where p.name = :x`, `name` là tên cột hay property?
+**Question 6.** When JPQL writes `where p.name = :x`, is `name` a column name or a property?
 
-Đó là tên thuộc tính entity. `@Column(name = "display_name")` quy định cách property ấy ánh xạ vào cột database.
+It is an entity attribute name. `@Column(name = "display_name")` specifies how that property maps to the database column.
 
-## 17. Nguyên tắc cần ghi nhớ
+## 17. Key Principles to Remember
 
-1. **`@Entity` xác định entity**, và `@Entity(name)` xác định tên logic trong JPQL/HQL.
-2. **`@Table` xác định bảng chính**, cùng các thông tin schema/catalog và metadata DDL khi cần.
-3. **Java API và repository dùng class Java**; JPQL/HQL dùng entity name và property name; native SQL dùng table name và column name.
-4. **Naming strategy của Hibernate** có thể ảnh hưởng tên vật lý, kể cả những tên đã đặt rõ trong annotation.
-5. **Đổi tên entity ảnh hưởng truy vấn ORM**; đổi tên bảng ảnh hưởng mapping SQL và thường cần migration database.
-6. **Không nhầm `@Table` với `@SecondaryTable` và `@JoinTable`** khi một entity liên quan nhiều bảng.
-7. **Dùng naming convention nhất quán** để giảm lỗi reserved words, quoted identifiers và khác biệt môi trường.
+1. **`@Entity` identifies an entity**, and `@Entity(name)` defines its logical name in JPQL/HQL.
+2. **`@Table` defines the primary table**, along with schema/catalog details and DDL metadata where needed.
+3. **Java APIs and repositories use the Java class**; JPQL/HQL uses the entity name and property names; native SQL uses table names and column names.
+4. **Hibernate's naming strategies** can affect physical names, including names explicitly declared in annotations.
+5. **Renaming an entity affects ORM queries**; renaming a table affects SQL mappings and usually requires a database migration.
+6. **Do not confuse `@Table` with `@SecondaryTable` and `@JoinTable`** when an entity spans multiple tables.
+7. **Use a consistent naming convention** to reduce reserved-word errors, quoted-identifier issues, and environment discrepancies.
 
-Khi đọc một lớp Hibernate, hãy lần lượt tìm **tên Java class**, **`@Entity(name)`** và **`@Table(name)`**. Ba thông tin này giải thích vì sao code Java dùng `Product`, JPQL truy vấn `CatalogItem` và SQL truy cập `catalog_items` mà tất cả vẫn đại diện cho cùng một mô hình dữ liệu.
+When reading a Hibernate class, identify the **Java class name**, **`@Entity(name)`**, and **`@Table(name)`** in order. These three pieces of information explain why Java code uses `Product`, JPQL queries `CatalogItem`, and SQL accesses `catalog_items`, all representing the same data model.

@@ -1,95 +1,95 @@
-# Ngân sách thời gian của toàn bộ một yêu cầu
+# Time Budget of an Entire Request
 
-Một client gọi `GET /orders/42` và đặt **timeout 3 giây**. Sau 3 giây, client có thể chưa nhận được gì, dù server chỉ cần 400 ms để truy vấn cơ sở dữ liệu. Phần thời gian còn lại đã bị tiêu hao khi chờ connection pool, phân giải DNS, thiết lập TCP/TLS, gửi request, qua các proxy, xếp hàng ở server hoặc tải response body. Nếu client tự retry mà không tính thời gian đã trôi qua, một thao tác tưởng chừng có timeout 3 giây có thể kéo dài 10–15 giây.
+A client calls `GET /orders/42` and sets a **3-second timeout**. After 3 seconds, the client may still have received nothing, even though the server only needed 400 ms to query the database. The remaining time was consumed waiting on the connection pool, resolving DNS, establishing TCP/TLS, sending the request, passing through proxies, queuing on the server, or downloading the response body. If the client automatically retries without accounting for elapsed time, an operation that supposedly has a 3-second timeout can stretch to 10–15 seconds.
 
-Bài này thuộc chương **Thời gian và lỗi** trong module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Mục tiêu là xây dựng **ngân sách thời gian (time budget)** cho *toàn bộ một yêu cầu* HTTP request–response: từ lúc ứng dụng bắt đầu thao tác cho tới khi hoàn tất nhận và xử lý kết quả cần thiết. Ta sẽ phân biệt deadline và từng loại timeout, phân bổ ngân sách qua DNS, kết nối, TLS, upload, chờ server, download, redirect và retry; đọc mã lỗi, truyền deadline qua nhiều dịch vụ và thực hành với Java, JavaScript và `curl`.
+This lesson belongs to the **Timeouts and Errors** chapter in the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The goal is to build a **time budget** for *an entire HTTP request–response operation*: from the moment the application starts the operation until it finishes receiving and processing the required result. We will distinguish deadlines from individual timeouts, allocate a budget across DNS, connect, TLS, upload, server wait, download, redirects, and retries; interpret error codes, propagate deadlines across multiple services, and practice with Java, JavaScript, and `curl`.
 
-## 1. Ngân sách thời gian là gì?
+## 1. What Is a Time Budget?
 
-**Ngân sách thời gian của một yêu cầu** là khoảng thời gian tối đa mà hệ thống cho phép một **thao tác logic** tiêu thụ trước khi kết luận không thể tiếp tục chờ theo chính sách.
+**The time budget of a request** is the maximum amount of time the system allows a **logical operation** to consume before concluding it can no longer wait according to policy.
 
-Ví dụ ứng dụng đặt mục tiêu: từ khi người dùng bấm **Xem đơn hàng**, việc gọi API và nhận đủ dữ liệu để hiển thị không được vượt quá **3.000 ms**. Khi bắt đầu, ứng dụng có 3.000 ms; sau 1.200 ms, nó chỉ còn 1.800 ms — **không có một khoản 3.000 ms mới** dành cho từng bước tiếp theo.
+For example, suppose the application sets a goal: from the moment the user clicks **View Order**, calling the API and receiving enough data to display must not exceed **3,000 ms**. At the start, the application has 3,000 ms; after 1,200 ms, it only has 1,800 ms left — **there is no fresh 3,000 ms** granted for each subsequent step.
 
-Nên phân biệt ba phạm vi:
+Three scopes should be distinguished:
 
-| Phạm vi | Ví dụ | Điều được đo |
+| Scope | Example | What is measured |
 |---|---|---|
-| **Thao tác logic** | “Lấy đơn hàng và dữ liệu để hiển thị” | Bao gồm nhiều HTTP call/retry nếu ứng dụng quy định |
-| **Một HTTP exchange/attempt** | Một lần gửi `GET /orders/42` | Bao gồm các bước của lần gọi đó theo chính sách client |
-| **Một hop** | Gateway gọi service Orders | Chỉ phần việc ở hop này, không đồng nghĩa thời gian toàn thao tác |
+| **Logical operation** | "Fetch the order and data for display" | Includes multiple HTTP calls/retries if defined by the application |
+| **Single HTTP exchange/attempt** | One invocation of `GET /orders/42` | Includes the steps of that single call according to client policy |
+| **Single hop** | Gateway calling the Orders service | Only the work on this hop, not equivalent to total operation duration |
 
-Một request có thể đi qua nhiều hop. Cộng timeout 2 giây cho mỗi hop **không tạo** timeout 2 giây cho người dùng.
+A request may traverse multiple hops. Adding a 2-second timeout at each hop **does not produce** a 2-second timeout for the user.
 
-### Điểm bắt đầu và điểm kết thúc phải được định nghĩa
+### Start and End Points Must Be Defined
 
-“Request đã xong” có thể có nhiều nghĩa:
+"Request finished" can mean several things:
 
-- Đã gửi hết request body.
-- Đã nhận **response headers** và status code.
-- Đã nhận **byte đầu tiên** của response (*time to first byte*, TTFB).
-- Đã nhận **toàn bộ response body**.
-- Đã parse JSON, validate và cập nhật trạng thái ứng dụng.
+- The request body has been fully sent.
+- **Response headers** and status code have been received.
+- The **first byte** of the response has been received (*time to first byte*, TTFB).
+- The **entire response body** has been received.
+- JSON has been parsed, validated, and application state updated.
 
-Nếu giao diện cần JSON đầy đủ để sử dụng, việc nhận status `200 OK` chưa đủ: **body vẫn có thể đang truyền** hoặc bị cắt giữa chừng. Ngân sách **end-to-end** cần bao trùm tới điểm kết thúc mà nghiệp vụ thực sự quan tâm.
+If the UI needs full JSON to render, receiving `200 OK` is not enough: **the body may still be in transit** or get truncated mid-stream. An **end-to-end** budget must cover through the end point that the business logic actually cares about.
 
-Với streaming không có điểm kết thúc cố định (SSE, stream sự kiện, tải liên tục), phải tách **ngân sách thiết lập/nhận dữ liệu đầu tiên** với chính sách **idle timeout, heartbeat và tuổi thọ stream**. Không áp dụng máy móc một deadline “đọc hết body” cho luồng được thiết kế không bao giờ kết thúc.
+For streaming without a fixed end point (SSE, event streams, continuous downloads), separate the **budget for setup/receiving first data** from policies for **idle timeout, heartbeat, and stream lifetime**. Do not mechanically apply a "read entire body" deadline to a stream designed never to end.
 
-## 2. Thời gian đi đâu trong hành trình HTTP?
+## 2. Where Does Time Go in an HTTP Journey?
 
-Một request đến server và trở về có thể trải qua các công đoạn:
+A request traveling to the server and back can go through these stages:
 
 ```mermaid
 flowchart TD
-    A["Client bắt đầu thao tác"] --> B["Chờ slot/connection pool"]
-    B --> C["DNS lookup nếu cần"]
-    C --> D["Thiết lập TCP hoặc QUIC"]
-    D --> E["TLS handshake khi dùng HTTPS"]
-    E --> F["Gửi request headers và body"]
-    F --> G["Proxy/gateway, hàng đợi và routing"]
-    G --> H["Server xử lý, gọi DB/dịch vụ khác"]
+    A["Client starts operation"] --> B["Wait for slot/connection pool"]
+    B --> C["DNS lookup if needed"]
+    C --> D["Establish TCP or QUIC"]
+    D --> E["TLS handshake when using HTTPS"]
+    E --> F["Send request headers and body"]
+    F --> G["Proxy/gateway, queues, and routing"]
+    G --> H["Server processing, DB/other service calls"]
     H --> I["Response headers/first byte"]
-    I --> J["Tải toàn bộ response body"]
+    I --> J["Download full response body"]
     J --> K["Decode/decompress/parse/validate"]
-    K --> L["Ứng dụng nhận kết quả"]
+    K --> L["Application receives result"]
 ```
 
-Sơ đồ là một **mô hình logic** để kiểm tra các nguồn trễ, **không** khẳng định tất cả giai đoạn luôn nối tiếp hoàn toàn: HTTP/2 multiplexing, kết nối tái sử dụng, upload streaming và xử lý song song có thể làm các khoảng thời gian chồng nhau.
+The diagram is a **logical model** for inspecting sources of latency; it does **not** claim all stages are always strictly sequential: HTTP/2 multiplexing, connection reuse, streaming uploads, and parallel processing can cause intervals to overlap.
 
-| Giai đoạn | Khi nào xuất hiện? | Vì sao có thể chậm? |
+| Stage | When does it occur? | Why can it be slow? |
 |---|---|---|
-| Chờ pool | Dùng HTTP client có giới hạn kết nối/stream | Hết slot, request khác chiếm kết nối |
-| DNS | Cần phân giải hostname | Cache miss, resolver chậm hoặc lỗi |
-| Kết nối TCP/QUIC | Cần kết nối mới | Packet loss, route/RTT, server không phản hồi |
-| TLS | HTTPS/kết nối bảo mật mới | Handshake, xác minh chứng chỉ, mạng chậm |
-| Gửi request | Nhất là POST/upload lớn | Băng thông thấp, server đọc chậm, backpressure |
-| Proxy/gateway | Hệ thống qua nhiều tầng | Queue, cân bằng tải, policy, retry ở proxy |
-| Xử lý server | API, DB hoặc downstream | Lock, truy vấn, saturation, fan-out |
-| Chờ first byte | Sau khi gửi xong hoặc trong lúc gửi | Server/transport chưa tạo phản hồi |
-| Tải response | File/JSON lớn hoặc mạng kém | Byte truyền chậm, stream ngắt |
-| Parse/validate | Sau hoặc đồng thời với download | JSON/XML lớn, giải nén và kiểm tra lược đồ |
+| Pool wait | Using an HTTP client with connection/stream limits | Exhausted slots, other requests occupying connections |
+| DNS | Hostname needs resolution | Cache miss, slow or failing resolver |
+| TCP/QUIC connect | New connection needed | Packet loss, route/RTT, unresponsive server |
+| TLS | HTTPS/new secure connection | Handshake, certificate verification, slow network |
+| Request send | Especially large POST/uploads | Low bandwidth, slow server reads, backpressure |
+| Proxy/gateway | Multi-tier systems | Queues, load balancing, policies, proxy retries |
+| Server processing | API, DB, or downstream | Locks, queries, saturation, fan-out |
+| Wait for first byte | After or during sending | Server/transport has not produced response yet |
+| Response download | Large file/JSON or poor network | Slow byte transfer, interrupted stream |
+| Parse/validate | After or concurrent with download | Large JSON/XML, decompression, and schema validation |
 
-**Không nên suy từ “server xử lý 400 ms” rằng client chỉ cần timeout 400 ms.** Metric ứng dụng server thường không bao gồm DNS, thời gian chờ pool hoặc thời gian tải response phía client.
+**Do not infer from "server processing took 400 ms" that the client only needs a 400 ms timeout.** Server application metrics usually exclude DNS, pool wait time, or client-side response download time.
 
-## 3. Ví dụ tính ngân sách 3.000 ms
+## 3. Example of a 3,000 ms Budget Calculation
 
-Giả sử một request không có retry và các giai đoạn trong ví dụ được đo tuần tự:
+Suppose a request has no retries and the stages in the example are measured sequentially:
 
-| Công đoạn | Thời gian đã dùng | Ngân sách còn |
+| Stage | Time used | Remaining budget |
 |---|---:|---:|
-| Bắt đầu | 0 ms | 3.000 ms |
-| Chờ pool | 120 ms | 2.880 ms |
-| DNS | 80 ms | 2.800 ms |
-| TCP + TLS | 200 ms | 2.600 ms |
-| Gửi request | 50 ms | 2.550 ms |
-| Gateway và chờ server | 250 ms | 2.300 ms |
-| Xử lý ứng dụng/DB | 1.200 ms | 1.100 ms |
-| Chờ và nhận response headers | 100 ms | 1.000 ms |
-| Đọc response body | 300 ms | 700 ms |
-| Giải mã/parse/validation | 100 ms | **600 ms** |
+| Start | 0 ms | 3,000 ms |
+| Pool wait | 120 ms | 2,880 ms |
+| DNS | 80 ms | 2,800 ms |
+| TCP + TLS | 200 ms | 2,600 ms |
+| Send request | 50 ms | 2,550 ms |
+| Gateway and server wait | 250 ms | 2,300 ms |
+| App/DB processing | 1,200 ms | 1,100 ms |
+| Wait for and receive response headers | 100 ms | 1,000 ms |
+| Read response body | 300 ms | 700 ms |
+| Decode/parse/validation | 100 ms | **600 ms** |
 
-Tổng ví dụ = **2.400 ms**, còn **600 ms**. Bảng minh họa ý tưởng “ngân sách giảm dần”, không phải công thức cộng trực tiếp mọi metric thực tế: nhiều metric đo **khoảng bao nhau**. Ví dụ TTFB đã có thể bao gồm phần lớn thời gian server xử lý, nên nếu lấy TTFB cộng với server processing sẽ **đếm hai lần**.
+Example total = **2,400 ms**, leaving **600 ms**. The table illustrates the idea of a "decreasing budget", not a formula for directly summing every real-world metric: many metrics measure **overlapping intervals**. For example, TTFB may already include most of the server processing time, so adding TTFB to server processing would **double count**.
 
-Công thức đúng cho một deadline đơn giản:
+The proper formula for a simple deadline:
 
 ```text
 totalBudget = 3_000 ms
@@ -97,56 +97,56 @@ elapsed = currentMonotonicTime - operationStart
 remaining = totalBudget - elapsed
 
 if remaining <= 0:
-    dừng chờ/bắt đầu thao tác tiếp theo
+    stop waiting/starting the next operation
 else:
-    chỉ cấp timeout cho công việc kế tiếp <= remaining
+    grant timeout for next work <= remaining
 ```
 
-Ở một timeline không chồng lắp, các đoạn thời gian có thể cộng lại để kiểm tra tổng. Ở hệ thống thật, đo **thời gian trôi qua từ đầu đến cuối** làm nguồn sự thật, rồi dùng metric từng giai đoạn để phân tích nguyên nhân.
+In a non-overlapping timeline, segments can be summed to verify the total. In a real system, measure **end-to-end elapsed time** as the source of truth, then use per-stage metrics to diagnose causes.
 
-### Dành chỗ cho xử lý cuối
+### Reserving Room for Final Processing
 
-Nếu phần còn lại là 150 ms mà còn phải tải body và parse JSON, **không nên** khởi động thêm retry với timeout 150 ms rồi không còn thời gian trả kết quả cho người dùng. Có thể dự trữ một khoản *safety margin* (ví dụ 100–200 ms tùy yêu cầu) cho mã hóa response, network, parse và cleanup; đây là **chính sách hệ thống**, không phải hằng số của HTTP.
+If 150 ms remains and the body still needs to be downloaded and parsed as JSON, **do not** start another retry with a 150 ms timeout and leave no time to return the result to the user. You can reserve a *safety margin* (e.g., 100–200 ms depending on requirements) for response encoding, network, parsing, and cleanup; this is a **system policy**, not an HTTP constant.
 
-## 4. Timeout theo giai đoạn không đồng nghĩa deadline toàn yêu cầu
+## 4. Per-Stage Timeouts Do Not Equal an Overall Request Deadline
 
-Các HTTP client, web server và proxy thường có nhiều timeout:
+HTTP clients, web servers, and proxies typically have multiple timeouts:
 
-| Cấu hình/khái niệm | Phạm vi điển hình | Không nên hiểu nhầm thành |
+| Config/concept | Typical scope | Should not be mistaken for |
 |---|---|---|
-| **Pool acquisition timeout** | Chờ lấy kết nối/slot từ pool | Độ dài toàn HTTP request |
-| **DNS lookup timeout** | Giới hạn thao tác DNS theo resolver/client | Thời gian hoàn tất request |
-| **Connect timeout** | Thiết lập kết nối mới | Timeout đọc body hoặc xử lý server |
-| **TLS handshake timeout** | Thực hiện bắt tay TLS | Thời gian đọc JSON sau đó |
-| **Write/upload timeout** | Gửi request body | Thời gian server tạo kết quả |
-| **Response/header timeout** | Chờ response/headers/first byte theo API | Thời gian tải toàn bộ body |
-| **Read/idle timeout** | Giới hạn khoảng chờ dữ liệu trên stream | Tổng thời gian stream |
-| **Per-attempt request timeout** | Một lần gọi HTTP theo semantics thư viện | Deadline chung qua nhiều retry |
-| **Operation deadline** | Từ bắt đầu tới hết toàn thao tác logic | Một timeout riêng lẻ của kết nối |
+| **Pool acquisition timeout** | Waiting for a connection/slot from pool | Length of the entire HTTP request |
+| **DNS lookup timeout** | Limits DNS lookup per resolver/client | Request completion time |
+| **Connect timeout** | Establishing a new connection | Body read timeout or server processing |
+| **TLS handshake timeout** | Performing TLS handshake | Subsequent JSON read time |
+| **Write/upload timeout** | Sending request body | Server response generation time |
+| **Response/header timeout** | Waiting for response/headers/first byte per API | Full body download time |
+| **Read/idle timeout** | Limits gap waiting for data on stream | Total stream duration |
+| **Per-attempt request timeout** | One HTTP call per library semantics | Overall deadline across retries |
+| **Operation deadline** | From start to end of full logical operation | A single per-connection timeout |
 
-Tên và semantics **thay đổi theo thư viện**, nhất là “read timeout” và “request timeout”. Có client đo thời gian chờ giữa hai lần đọc byte; có client đo tới khi nhận response headers; có client bao gồm quá trình nhận body khi handler đọc hết. **Đọc tài liệu API của thư viện đang dùng**, không suy từ tên setting.
+Names and semantics **vary by library**, especially "read timeout" and "request timeout". Some clients measure time waiting between two byte reads; some measure until response headers arrive; some include receiving the body when the handler reads it fully. **Read the API documentation for the library in use** rather than guessing from setting names.
 
-### Ví dụ về timeout trông có vẻ hợp lý nhưng sai
+### Example of Timeouts That Look Reasonable but Are Wrong
 
 ```text
 connect timeout       = 2 s
-read timeout          = 3 s (được reset sau mỗi lần đọc)
-retry tối đa          = 3 lần
+read timeout          = 3 s (reset after each read)
+max retries           = 3 times
 backoff               = 0.5 s, 1 s
-deadline toàn thao tác= KHÔNG CÓ
+overall op deadline   = NONE
 ```
 
-Nếu mỗi lần thử kéo dài gần 3 giây và client retry ba lần, thời gian có thể lớn hơn nhiều **3 giây**; nếu server liên tục gửi một ít dữ liệu trước mỗi idle timeout, một stream còn có thể kéo dài rất lâu mà không vi phạm “read idle timeout”.
+If each attempt takes nearly 3 seconds and the client retries three times, total time can far exceed **3 seconds**; if the server keeps trickling a little data before each idle timeout, a stream can also run very long without violating the "read idle timeout".
 
-**Giải pháp:** thiết lập **deadline chung** rồi coi timeout theo giai đoạn là các **hạn mức cục bộ** nằm bên trong deadline ấy.
+**Solution:** establish an **overall deadline** and treat per-stage timeouts as **local caps** inside that deadline.
 
-## 5. Deadline khác timeout như thế nào?
+## 5. How Does a Deadline Differ from a Timeout?
 
-**Timeout** thường mô tả một **khoảng thời gian tối đa**, ví dụ “chờ connect không quá 500 ms”.
+A **timeout** typically describes a **maximum duration**, e.g., "wait for connect no more than 500 ms."
 
-**Deadline** là một **mốc kết thúc** cho thao tác, ví dụ “toàn tác vụ phải xong trước mốc được xác định từ lúc bắt đầu + 3 giây”.
+A **deadline** is a **completion cutoff point** for the operation, e.g., "the entire task must finish before a cutoff determined as start time + 3 seconds."
 
-Tại mốc bắt đầu:
+At the start:
 
 ```text
 start     = t0
@@ -154,11 +154,11 @@ budget    = 3_000 ms
 deadline  = t0 + 3_000 ms
 ```
 
-Sau khi chờ pool 400 ms và gọi downstream 900 ms, ngân sách còn khoảng 1.700 ms. Nếu ta lại đặt timeout 3.000 ms cho lần gọi tiếp theo, tổng thời gian **có thể vượt deadline**.
+After waiting 400 ms on the pool and calling downstream for 900 ms, roughly 1,700 ms remains. If we again set a 3,000 ms timeout for the next call, total time **can exceed the deadline**.
 
-### Đo thời gian bằng đồng hồ đơn điệu
+### Measuring Time with a Monotonic Clock
 
-Trong **một tiến trình**, đo khoảng thời gian trôi qua bằng clock **monotonic** như `System.nanoTime()` (Java) hoặc `performance.now()` (JavaScript), thay vì lấy `System.currentTimeMillis()` rồi giả định đồng hồ hệ thống không bao giờ điều chỉnh.
+Within **a single process**, measure elapsed time using a **monotonic** clock such as `System.nanoTime()` (Java) or `performance.now()` (JavaScript), rather than taking `System.currentTimeMillis()` and assuming the system clock is never adjusted.
 
 ```java
 long startedNanos = System.nanoTime();
@@ -167,13 +167,13 @@ long remainingNanos =
     java.time.Duration.ofSeconds(3).toNanos() - elapsedNanos;
 ```
 
-`System.nanoTime()` thích hợp để tính **elapsed time trong cùng tiến trình**, không phải timestamp UTC để gửi cho server khác. Các counter monotonic giữa máy khác nhau **không có chung mốc**.
+`System.nanoTime()` is suited for calculating **elapsed time within the same process**, not as a UTC timestamp to send to another server. Monotonic counters across different machines **do not share a common origin**.
 
-Khi cần chia sẻ deadline giữa các service, thường phải chọn một hợp đồng rõ ràng: gửi **remaining timeout** tương đối hoặc gửi **absolute timestamp có timezone/clock-skew policy**. Cả hai đều có đánh đổi; xem phần truyền deadline giữa các service.
+When sharing deadlines across services, an explicit contract is usually needed: send a relative **remaining timeout** or send an **absolute timestamp with a timezone/clock-skew policy**. Both have trade-offs; see the section on propagating deadlines across services.
 
-## 6. Định nghĩa ngân sách theo thao tác, không chỉ theo URL
+## 6. Define Budgets per Operation, Not Only per URL
 
-Một màn hình “Chi tiết đơn hàng” có thể cần:
+An "Order Details" screen may require:
 
 ```text
 loadOrderPage()
@@ -182,9 +182,9 @@ loadOrderPage()
   └── GET /shipping/O-42
 ```
 
-Nếu ba request được gọi **tuần tự**, đặt 3 giây cho **mỗi request** có thể làm trang mất gần 9 giây (chưa kể parse/render). Nếu chúng chạy **song song**, thời gian tổng có thể phụ thuộc request chậm nhất, nhưng vẫn phải tính chi phí tổng và giới hạn tài nguyên.
+If the three requests run **sequentially**, setting 3 seconds **per request** can make the page take nearly 9 seconds (excluding parse/render). If they run in **parallel**, total time may depend on the slowest request, though total cost and resource limits still matter.
 
-Thiết kế phù hợp:
+Appropriate design:
 
 ```text
 loadOrderPage budget = 3 s
@@ -194,80 +194,80 @@ loadOrderPage budget = 3 s
 all calls share one operation deadline
 ```
 
-**Parallel requests không có nghĩa mỗi request được phép dùng toàn 3 giây rồi sau đó còn thêm thời gian parse và render.** Deadline toàn thao tác vẫn áp dụng cho điểm hoàn thành nghiệp vụ đã định nghĩa.
+**Parallel requests do not mean each request gets the full 3 seconds with extra time left over for parse and render.** The overall operation deadline still applies to the defined business completion point.
 
-### Ngân sách theo SLO hay cấu hình tùy hứng?
+### Budget by SLO or Arbitrary Config?
 
-Nên lấy kỳ vọng từ nhu cầu người dùng và SLO của dịch vụ:
+Expectations should come from user needs and service SLOs:
 
-- UI cần phản hồi nhanh để tránh treo thao tác.
-- Payment không nên timeout ngắn tới mức luôn bỏ lỡ response hợp lệ, nhưng cũng không được chờ vô hạn.
-- Report xuất file lớn có thể chọn mô hình job bất đồng bộ và polling thay vì giữ một HTTP request rất dài.
+- UI needs fast responses to avoid stalling interactions.
+- Payments should not use timeouts so short they routinely miss valid responses, nor wait indefinitely.
+- Large file-export reports may choose an asynchronous job and polling model rather than holding one very long HTTP request.
 
-Một **latency SLO** như “99% request thành công dưới 1 giây” là mục tiêu đo lường, **không tự động là timeout 1 giây**. Timeout là quyết định cắt chờ; đặt quá thấp có thể gây timeout hàng loạt dù server đang hoạt động bình thường. Đặt quá cao có thể làm cạn tài nguyên và xấu trải nghiệm.
+A **latency SLO** like "99% of requests succeed under 1 second" is a measurement target, **not automatically a 1-second timeout**. A timeout is a decision to stop waiting; setting it too low can trigger mass timeouts even when the server is operating normally. Setting it too high can exhaust resources and degrade UX.
 
-## 7. Ngân sách ở từng hop: client, gateway, backend, database
+## 7. Budgets at Each Hop: Client, Gateway, Backend, Database
 
-Giả sử:
+Suppose:
 
 ```text
 Browser ──> API Gateway ──> Orders service ──> Inventory service
        3 s           ?                  ?
 ```
 
-Nếu browser chỉ chờ 3 giây mà gateway lại sẵn sàng đợi Orders 10 giây, hệ thống có thể tiếp tục tiêu thụ tài nguyên lâu sau khi người dùng đã ngừng chờ.
+If the browser only waits 3 seconds while the gateway is willing to wait 10 seconds for Orders, the system may keep consuming resources long after the user has stopped waiting.
 
-Ngược lại, nếu Orders gọi Inventory với timeout 3 giây **dù chỉ còn 500 ms** trong deadline chung, request không có cơ hội hoàn thành kịp.
+Conversely, if Orders calls Inventory with a 3-second timeout **even though only 500 ms remains** in the overall deadline, the request has no chance to finish in time.
 
-Một cách phân bổ:
+One allocation approach:
 
 ```text
-Ngân sách phía client ban đầu:       3_000 ms
-Đã dùng trước khi vào gateway:         400 ms
-Thời gian còn tại gateway:           2_600 ms
-Gateway dành margin để ghi response:   200 ms
-Hạn mức gọi Orders:                  2_400 ms
-Orders đã dùng queue/validation:       500 ms
-Hạn mức Inventory (còn margin):      <= 1_900 ms, trừ phần dự phòng khác
+Initial client-side budget:          3_000 ms
+Consumed before reaching gateway:      400 ms
+Time remaining at gateway:           2_600 ms
+Gateway reserves margin to write:      200 ms
+Budget for calling Orders:           2_400 ms
+Orders spent on queue/validation:      500 ms
+Budget for Inventory (with margin):  <= 1_900 ms, minus other reserves
 ```
 
-Các số chỉ để minh họa; **ngân sách downstream phải được thu hẹp theo thời gian còn lại**, không tự đặt lại timeout lớn ở mỗi hop. Thời gian vận chuyển giữa hai service cũng tiêu hao ngân sách.
+Numbers are illustrative only; **downstream budgets must shrink according to remaining time**, rather than resetting large timeouts at every hop. Transit time between two services also consumes budget.
 
-### Truyền deadline qua header
+### Propagating Deadlines via Headers
 
-HTTP chung không có một header deadline **bắt buộc, phổ quát** mà mọi server tự áp dụng. Nội bộ có thể tự quy định, ví dụ:
+Standard HTTP has no **mandatory, universal** deadline header that every server automatically enforces. Internally, a convention can be defined, such as:
 
 ```http
 X-Request-Timeout-Ms: 1700
 ```
 
-Đây là **header tùy biến chỉ minh họa**: nó báo số mili giây còn lại theo hợp đồng nội bộ. Không được giả định thư viện hoặc proxy sẽ tự thực thi header ấy.
+This is an **illustrative custom header**: it reports remaining milliseconds per an internal contract. Do not assume libraries or proxies will enforce that header automatically.
 
-Quy tắc có thể áp dụng ở từng service:
+A rule each service can apply:
 
 ```text
-incomingRemaining = timeout còn lại do caller đáng tin báo
-localMax          = giới hạn của service cho thao tác này
+incomingRemaining = remaining timeout reported by a trusted caller
+localMax          = service limit for this operation
 effectiveBudget   = min(incomingRemaining, localMax)
 
-elapsedHere       = thời gian đã tiêu hao ở service
+elapsedHere       = time consumed in this service
 downstreamBudget  = effectiveBudget - elapsedHere - safetyMargin
 ```
 
-Nếu `downstreamBudget <= 0`, không nên khởi động một công việc downstream mới chỉ để chờ thất bại.
+If `downstreamBudget <= 0`, do not start new downstream work just to watch it fail.
 
-**Bảo mật:** không tin vô điều kiện header deadline do người dùng Internet tự khai báo. Gateway cần xác thực/giới hạn hoặc tự gán ngân sách; service nội bộ phải áp dụng **localMax** và giới hạn tài nguyên bất kể giá trị client gửi.
+**Security:** do not unconditionally trust deadline headers declared by Internet users. The gateway must validate/cap or assign the budget itself; internal services must apply **localMax** and resource limits regardless of values sent by the client.
 
-### Relative timeout và absolute deadline
+### Relative Timeout vs. Absolute Deadline
 
-- **Remaining timeout tương đối** (ví dụ 1.700 ms) không phụ thuộc đồng hồ UTC giữa máy, nhưng **thời gian truyền và xếp hàng** trên hop kế tiếp cũng tiêu hao budget. Bên nhận cần tính lại dựa trên thời điểm nhận và chính sách phù hợp.
-- **Deadline tuyệt đối** (ví dụ một timestamp RFC 3339) có thể giúp nhiều hop cùng xem mốc hết hạn, nhưng phụ thuộc **độ lệch đồng hồ** và format được thống nhất. Mỗi hop vẫn cần dùng đồng hồ monotonic để đo khoảng thời gian cục bộ.
+- **Relative remaining timeout** (e.g., 1,700 ms) does not depend on UTC clocks across machines, but **transit and queuing time** on the next hop also consume budget. The receiver must recalculate based on arrival time and an appropriate policy.
+- **Absolute deadline** (e.g., an RFC 3339 timestamp) lets multiple hops see the same expiration point, but depends on **clock skew** and an agreed format. Each hop still needs a monotonic clock to measure local elapsed intervals.
 
-Các công nghệ RPC như gRPC có cơ chế deadline/timeout riêng; không tự coi những quy tắc đó là header tiêu chuẩn cho mọi HTTP REST API.
+RPC technologies like gRPC have their own deadline/timeout mechanisms; do not assume those conventions are standard headers for every HTTP REST API.
 
-## 8. Timeout và cancellation không bảo đảm server dừng làm việc
+## 8. Timeout and Cancellation Do Not Guarantee the Server Stops Working
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```http
 POST /orders HTTP/1.1
@@ -277,88 +277,88 @@ Content-Type: application/json
 {"sku":"P-42","quantity":2}
 ```
 
-Server tạo đơn thành công, **sau đó** kết nối đứt trước khi response tới client. Client thấy timeout, nhưng đơn đã được tạo.
+The server creates the order successfully, **then** the connection breaks before the response reaches the client. The client sees a timeout, yet the order was created.
 
-Đây là **trạng thái không chắc chắn** (*ambiguous outcome*): timeout chỉ cho biết **client không nhận được kết quả đúng hạn**, không chứng minh thao tác ở server thất bại.
+This is an **uncertain state** (*ambiguous outcome*): a timeout only indicates **the client did not receive a result in time**; it does not prove the server operation failed.
 
-Tương tự, khi client hủy request:
+Similarly, when a client cancels a request:
 
-- HTTP client có thể đóng kết nối hoặc hủy một stream.
-- Gateway/backend có thể nhận tín hiệu ngắt, nhưng không phải mọi thư viện và tác vụ đều dừng tức thì.
-- Giao dịch DB hoặc công việc bất đồng bộ có thể đã hoàn tất.
-- Tác dụng phụ đã commit **không bị rollback tự động** chỉ vì client ngừng chờ.
+- The HTTP client may close the connection or cancel a stream.
+- The gateway/backend may receive an interrupt signal, but not every library or task stops immediately.
+- A DB transaction or asynchronous job may already have completed.
+- Committed side effects **are not automatically rolled back** just because the client stopped waiting.
 
-Vì vậy cancellation phải được truyền **best effort** tới các việc còn có thể dừng, và logic nghiệp vụ phải chuẩn bị cho khả năng công việc đã xảy ra.
+Therefore, cancellation must be propagated **best effort** to work that can still be stopped, and business logic must prepare for the possibility that the work already happened.
 
-### Retry POST có thể tạo kết quả trùng
+### Retrying POST Can Create Duplicate Results
 
-Sau timeout, gửi lại `POST /orders` cùng body có thể tạo **hai đơn** nếu API không có bảo vệ chống trùng. Với thao tác cần “thực hiện một lần”, API có thể hỗ trợ **idempotency key** hoặc mô hình đặt tài nguyên bằng `PUT` với identifier ổn định, cùng quy tắc server kiểm tra trùng.
+After a timeout, resending `POST /orders` with the same body can create **two orders** if the API has no deduplication protection. For operations that must "execute once", the API may support an **idempotency key** or a resource-creation model using `PUT` with a stable identifier, along with server-side duplicate checks.
 
-Một idempotency key **không phải thành phần bắt buộc của mọi API**: phải được endpoint công bố và thực thi đúng, đặc biệt trước các trường hợp request đầu đã commit nhưng response mất. Không tự thêm header tùy ý rồi cho rằng server sẽ chống lặp.
+An idempotency key **is not a mandatory feature of every API**: it must be published and properly enforced by the endpoint, especially when the first request committed but the response was lost. Do not add an arbitrary header and assume the server will deduplicate.
 
-## 9. Retry, exponential backoff và ngân sách chung
+## 9. Retry, Exponential Backoff, and the Shared Budget
 
-Retry có ích với lỗi tạm thời, nhưng **mỗi lần retry cũng tiêu hao thời gian**. Cần phân biệt:
+Retries help with transient errors, but **each retry also consumes time**. Distinguish:
 
-- **Retry policy:** khi nào được retry, tối đa mấy lần, điều kiện nào hợp lệ.
-- **Per-attempt timeout:** tối đa bao lâu cho một lần thử.
-- **Backoff/jitter:** chờ bao lâu giữa các lần thử để tránh cùng lúc dồn tải.
-- **Overall deadline:** khi nào toàn thao tác phải kết thúc.
+- **Retry policy:** when retries are allowed, max attempts, and valid conditions.
+- **Per-attempt timeout:** maximum duration for one attempt.
+- **Backoff/jitter:** how long to wait between attempts to avoid simultaneous load spikes.
+- **Overall deadline:** when the entire operation must end.
 
-Ví dụ một ngân sách **3.000 ms**, minh họa hai attempt:
+Example of a **3,000 ms** budget illustrating two attempts:
 
 ```text
-t =    0 ms: bắt đầu GET /orders/42
-t =  900 ms: attempt 1 kết thúc do lỗi tạm
-t = 1100 ms: đã backoff 200 ms
-t = 1100 ms: bắt đầu attempt 2, remaining 1900 ms
-t = 2400 ms: attempt 2 thành công, tải và parse xong
-t = 3000 ms: deadline, không được vượt
+t =    0 ms: start GET /orders/42
+t =  900 ms: attempt 1 ends due to transient error
+t = 1100 ms: 200 ms backoff completed
+t = 1100 ms: start attempt 2, remaining 1900 ms
+t = 2400 ms: attempt 2 succeeds, download and parse finished
+t = 3000 ms: deadline, must not be exceeded
 ```
 
-Nếu attempt 1 tiêu hết 2.900 ms, còn 100 ms thì **không nhất thiết nên retry**. Có thể đã không đủ thời gian cho connect, xử lý và đọc body; lúc đó nên trả kết quả lỗi rõ ràng.
+If attempt 1 consumed 2,900 ms, leaving 100 ms, **retrying is not necessarily wise**. There may not be enough time for connect, processing, and body read; in that case return a clear error result.
 
-### Quy tắc kiểm tra trước mỗi retry
+### Check Rule Before Each Retry
 
 ```text
 remaining = budget - elapsed
 if remaining <= reserveForCompletion:
-    không retry
+    do not retry
 
 attemptTimeout = min(perAttemptCap, remaining - reserveForCompletion)
 
 if backoffRequired:
     if backoff >= remaining - reserveForCompletion:
-        không retry
+        do not retry
     else:
-        chờ backoff với jitter trong ngân sách
+        wait backoff with jitter within budget
 ```
 
-Không đặt **mỗi** attempt timeout 3 giây khi toàn thao tác chỉ có 3 giây. Backoff cũng phải nằm trong deadline, không được cộng thêm ngoài ngân sách.
+Do not give **each** attempt a 3-second timeout when the entire operation only has 3 seconds. Backoff must also fit within the deadline, never added outside the budget.
 
-### Khi nào retry?
+### When to Retry?
 
-| Tình huống | Có thể retry? | Cảnh báo |
+| Situation | Can retry? | Warning |
 |---|---|---|
-| `GET` idempotent gặp lỗi mạng tạm | Có thể theo chính sách | Còn budget? Còn retry quota? |
-| `503 Service Unavailable` | Có thể khi điều kiện phù hợp | Không gây thêm tải lên dịch vụ đang quá tải |
-| `429 Too Many Requests` | Chỉ khi chính sách/rate limit cho phép | Đọc `Retry-After`, không retry tức thì theo mặc định |
-| `504 Gateway Timeout` | Có thể trong một số GET/read | Downstream có thể vẫn đang xử lý |
-| `400` sai cú pháp | Thường không | Gửi lại cùng body không khắc phục được |
-| `401`/`403` | Không tự retry vô hạn | Cần xử lý xác thực/quyền |
-| `POST` tạo tài nguyên | Không tự động retry mù | Ambiguous outcome, cần idempotency semantics |
+| Idempotent `GET` hits transient network error | Possible per policy | Budget left? Retry quota left? |
+| `503 Service Unavailable` | Possible under right conditions | Avoid adding load to an overloaded service |
+| `429 Too Many Requests` | Only if policy/rate limit permits | Read `Retry-After`, do not retry immediately by default |
+| `504 Gateway Timeout` | Possible for some GETs/reads | Downstream may still be processing |
+| `400` malformed syntax | Usually no | Resending the same body will not fix it |
+| `401`/`403` | Do not auto-retry indefinitely | Must handle authentication/permissions |
+| `POST` creating resources | Do not auto-retry blindly | Ambiguous outcome, requires idempotency semantics |
 
-`Retry-After` có thể xuất hiện với một số status như `429` hoặc `503` và có thể là số giây hoặc HTTP-date. Nếu thời gian đề nghị **lớn hơn budget còn lại**, không chờ vượt deadline; trả thông tin để lớp gọi quyết định khi nào khởi động **một thao tác mới**.
+`Retry-After` may appear with certain statuses like `429` or `503` and can be a number of seconds or an HTTP-date. If the suggested wait **exceeds remaining budget**, do not wait past the deadline; return the info so the calling layer can decide when to start **a new operation**.
 
-### Jitter và retry storm
+### Jitter and Retry Storms
 
-Nếu 1.000 client cùng bị timeout và cùng retry đúng sau 100 ms, server có thể bị dồn tải lần hai. **Exponential backoff có jitter** giúp phân tán thời điểm retry, nhưng không thay thế rate limiting, retry quota, circuit breaker và ngân sách chung.
+If 1,000 clients time out together and all retry at exactly 100 ms, the server can suffer a second load surge. **Exponential backoff with jitter** helps spread out retry timings, but does not replace rate limiting, retry quotas, circuit breakers, and an overall budget.
 
-## 10. Redirect cũng tiêu hao thời gian
+## 10. Redirects Also Consume Time
 
-HTTP client có thể theo `Location` khi server trả các mã chuyển hướng như `301`, `302`, `303`, `307` hoặc `308`.
+An HTTP client may follow `Location` when the server returns redirect codes such as `301`, `302`, `303`, `307`, or `308`.
 
-Ví dụ:
+Example:
 
 ```http
 GET /reports/42 HTTP/1.1
@@ -366,35 +366,35 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Server trả:
+Server returns:
 
 ```http
 HTTP/1.1 302 Found
 Location: https://files.example.test/report/42
 ```
 
-Client phải gọi thêm host `files.example.test`. Có thể phát sinh **DNS mới, kết nối mới, TLS mới và tải body mới**. Nếu reset timeout 3 giây cho mỗi redirect, một chuỗi 5 redirect có thể vượt thời gian tổng mà người dùng mong đợi.
+The client must call another host, `files.example.test`. This can incur **new DNS, new connection, new TLS, and a new body download**. If a 3-second timeout resets on every redirect, a chain of 5 redirects can exceed the user's expected total time.
 
-Cách xử lý:
+How to handle:
 
-- Tính redirect vào **cùng một deadline** của thao tác.
-- Giới hạn số lần redirect để tránh loop.
-- Kiểm soát việc chuyển host, chuyển từ HTTPS sang HTTP, cookie và credential.
-- Tôn trọng thay đổi method theo từng status; đặc biệt `307`/`308` giữ method khi client tự động redirect.
-- Không tự retry request upload khi body không thể phát lại hoặc thao tác có tác dụng phụ chưa rõ kết quả.
+- Count redirects within the **same operation deadline**.
+- Limit the maximum number of redirects to avoid loops.
+- Control host switches, HTTPS-to-HTTP downgrades, cookies, and credentials.
+- Respect method changes per status; notably `307`/`308` preserve the method when clients auto-redirect.
+- Do not automatically retry upload requests when the body cannot be replayed or the operation has uncertain side effects.
 
-**Redirect thành công về mặt HTTP không bảo đảm response cuối có media type mong muốn.** Một API có thể redirect sang trang đăng nhập HTML; client cần xem status cuối, URL cuối, `Content-Type` và body thực tế trước khi deserialize JSON.
+**An HTTP-level successful redirect does not guarantee the final response has the expected media type.** An API might redirect to an HTML login page; the client must check the final status, final URL, `Content-Type`, and actual body before deserializing JSON.
 
-## 11. Java 11+: chia sẻ một deadline giữa các lần gọi HTTP
+## 11. Java 11+: Sharing One Deadline Across HTTP Calls
 
-Java `HttpClient` cung cấp một số khả năng hữu ích:
+Java's `HttpClient` provides several useful capabilities:
 
-- `HttpClient.Builder.connectTimeout(Duration)` giới hạn giai đoạn **thiết lập kết nối mới** theo semantics JDK; nó không phải total timeout của mọi request. Với kết nối đã tái sử dụng, thường không có một lần connect mới để giới hạn.
-- `HttpRequest.Builder.timeout(Duration)` thiết lập timeout của **request hiện tại** theo semantics Java HTTP Client. Nó **không tự biết** rằng ứng dụng đã dùng bao nhiêu thời gian ở những attempt trước, trong backoff hoặc trong bước xử lý business.
-- `HttpTimeoutException` báo timeout theo hành vi Java HTTP Client. `HttpConnectTimeoutException` là một loại cụ thể hơn của `HttpTimeoutException` cho lỗi connect timeout.
-- `HttpClient.Redirect.NEVER` giúp ví dụ kiểm soát được redirect; nếu ứng dụng bật theo redirect, cần tính cả chuỗi chuyển hướng vào ngân sách.
+- `HttpClient.Builder.connectTimeout(Duration)` bounds the **new connection establishment** phase per JDK semantics; it is not a total timeout for every request. With a reused connection, there is typically no new connect to bound.
+- `HttpRequest.Builder.timeout(Duration)` sets the timeout of the **current request** per Java HTTP Client semantics. It **does not automatically know** how much time the application already spent in previous attempts, backoff, or business logic.
+- `HttpTimeoutException` signals a timeout per Java HTTP Client behavior. `HttpConnectTimeoutException` is a more specific subtype of `HttpTimeoutException` for connect timeouts.
+- `HttpClient.Redirect.NEVER` helps the example control redirects; if the application enables following redirects, the redirect chain must be included in the budget.
 
-Ví dụ tự chứa Java 11+ dưới đây giới hạn **toàn thao tác GET** vào khoảng 3 giây, cho phép tối đa hai attempt và một backoff ngắn. Các số là cấu hình minh họa, không phải khuyến nghị chung cho mọi API:
+The self-contained Java 11+ example below bounds the **entire GET operation** to around 3 seconds, allowing up to two attempts and a short backoff. The numbers are illustrative configuration, not a general recommendation for all APIs:
 
 ```java
 import java.io.IOException;
@@ -426,7 +426,7 @@ public class OverallRequestDeadline {
 
     static void shortBackoff(long startedNanos)
             throws Exception {
-        // Không bắt đầu retry nếu thời gian còn quá ít.
+        // Do not start a retry if too little time remains.
         if (timeLeft(startedNanos).compareTo(
                 Duration.ofMillis(150)) <= 0) {
             throw new HttpTimeoutException(
@@ -448,7 +448,7 @@ public class OverallRequestDeadline {
             "https://api.example.test/orders/42"
         );
 
-        // Chỉ minh họa retry có giới hạn cho GET.
+        // Illustrates bounded retry for GET only.
         for (int attempt = 1; attempt <= 2; attempt++) {
             Duration attemptBudget = timeLeft(started);
 
@@ -461,7 +461,7 @@ public class OverallRequestDeadline {
 
             HttpResponse<byte[]> response;
             try {
-                // ofByteArray nhận body vào bộ nhớ: chỉ dùng khi nhỏ.
+                // ofByteArray buffers body in memory: use only for small payloads.
                 response = client.send(
                     request,
                     HttpResponse.BodyHandlers.ofByteArray()
@@ -503,35 +503,35 @@ public class OverallRequestDeadline {
 }
 ```
 
-**Điểm chính:** trước **mỗi attempt**, code tính lại `timeLeft(started)` từ **một mốc bắt đầu duy nhất**, nên attempt sau không được tự cấp lại 3 giây. Backoff nằm trong ngân sách; code dành 200 ms dự phòng cho công việc còn lại.
+**Key takeaway:** before **each attempt**, the code recalculates `timeLeft(started)` from a **single start timestamp**, so the second attempt does not get another 3 seconds. Backoff sits inside the budget; the code reserves 200 ms for remaining work.
 
-Các giới hạn của ví dụ:
+Limitations of the example:
 
-1. `api.example.test` là tên giả định, không phải dịch vụ thật. Cần thay bằng endpoint mà bạn có quyền truy cập khi chạy.
-2. **Chỉ retry GET** trong một tình huống minh họa. Retry HTTP status `503` hay timeout thật phải xét thêm chính sách endpoint, `Retry-After`, quota và tác động lên tải hệ thống.
-3. `BodyHandlers.ofByteArray()` có thể nạp toàn bộ response vào RAM. API production cần giới hạn kích thước hoặc streaming nếu body lớn.
-4. Java `HttpRequest.timeout` **không tự giới hạn** thời gian parse JSON, hiển thị, gọi DB hay retry ở tầng nghiệp vụ. Code mới đo tới khi nhận `byte[]` và kiểm tra elapsed; nếu cần timeout nghiêm ngặt cả việc parse, phải triển khai cơ chế kiểm soát/cancel phù hợp cho từng bước.
-5. Hành vi timeout khi body được đọc bằng `BodyHandlers.ofInputStream()` khác với khi body được nhận hết trước khi `send()` trả về: **không mặc định** timeout của request sẽ thay thế deadline cho phần đọc stream mà ứng dụng thực hiện sau đó.
-6. `Thread.sleep` và scheduler không cung cấp đảm bảo thời gian thực tuyệt đối. Deadline là chính sách **best effort trong hệ điều hành và runtime thông thường**, không phải bảo đảm real-time.
-7. Nếu thread bị ngắt, `HttpClient.send` có thể ném `InterruptedException`; code không nuốt interrupt rồi tự retry vô hạn.
+1. `api.example.test` is an illustrative name, not a real service. Replace it with an endpoint you are authorized to access when running.
+2. **Only GET is retried** in an illustrative scenario. Real retries on HTTP status `503` or timeouts must also consider endpoint policy, `Retry-After`, quotas, and system load impact.
+3. `BodyHandlers.ofByteArray()` can load the entire response into RAM. Production APIs need size limits or streaming for large bodies.
+4. Java `HttpRequest.timeout` **does not automatically bound** JSON parsing, rendering, DB calls, or business-layer retries. The code only measures up to receiving `byte[]` and checks elapsed; if strict timeouts are needed for parsing too, appropriate per-step control/cancellation must be implemented.
+5. Timeout behavior when the body is read with `BodyHandlers.ofInputStream()` differs from when the body is fully received before `send()` returns: **by default**, the request timeout does not serve as a deadline for the subsequent stream reading performed by the application.
+6. `Thread.sleep` and the scheduler provide no hard real-time guarantees. A deadline is a **best-effort policy in normal OSes and runtimes**, not a real-time guarantee.
+7. If the thread is interrupted, `HttpClient.send` may throw `InterruptedException`; the code does not swallow the interrupt and blindly retry forever.
 
-### Nếu timeout xảy ra sau khi gửi POST?
+### What If a Timeout Occurs After Sending a POST?
 
-Không dùng lại logic retry GET để tự retry `POST /payments` hay `POST /orders`. Client có thể không nhận response nhưng server đã commit. Cần endpoint công bố **idempotency semantics**, cơ chế tra cứu trạng thái giao dịch hoặc quy trình đối soát trước khi gửi thêm tác dụng phụ.
+Do not reuse the GET retry logic to automatically retry `POST /payments` or `POST /orders`. The client may not have received the response even though the server committed. You need endpoints that declare **idempotency semantics**, transaction status lookup mechanisms, or reconciliation workflows before sending another side-effecting request.
 
-## 12. JavaScript: ngân sách gồm cả tải body
+## 12. JavaScript: The Budget Includes Body Download
 
-Trong trình duyệt, `fetch()` trả về `Response` khi nhận được response theo semantics Fetch, trong khi **body có thể chưa được đọc hết**. Bởi vậy:
+In browsers, `fetch()` returns a `Response` once the response is received per Fetch semantics, while **the body may not be fully read yet**. Therefore:
 
 ```javascript
 const response = await fetch("/api/orders/42");
-// Chưa chắc đã tải, giải mã và parse xong toàn bộ JSON.
+// Not guaranteed that the entire JSON has finished downloading, decoding, and parsing.
 const data = await response.json();
 ```
 
-Nếu chỉ đo đến khi `fetch()` resolve, metric sẽ bỏ lỡ thời gian tải body và parse JSON.
+If you only measure until `fetch()` resolves, the metric misses body download and JSON parsing time.
 
-Với môi trường hỗ trợ `AbortSignal.timeout()`, có thể dùng **một signal** cho request và quá trình đọc body:
+In environments supporting `AbortSignal.timeout()`, you can use **a single signal** for both the request and body reading:
 
 ```javascript
 async function getOrder(timeoutMs = 3000) {
@@ -553,16 +553,16 @@ async function getOrder(timeoutMs = 3000) {
     throw new Error("Unexpected Content-Type: " + contentType);
   }
 
-  // Việc đọc body cũng dùng cùng signal của response/fetch.
+  // Body reading also uses the same signal from response/fetch.
   return await response.json();
 }
 ```
 
-`AbortSignal.timeout` giúp hủy fetch/việc đọc body được liên kết với signal theo khả năng của runtime. **Nó không ngắt một phép tính JavaScript đồng bộ đang chạy** và không thể thu hồi tác dụng phụ đã xảy ra ở server. Môi trường cũ có thể không hỗ trợ API này; khi đó dùng `AbortController` và cơ chế timeout thích hợp, dọn timer trong `finally`.
+`AbortSignal.timeout` helps cancel the fetch/body read associated with the signal within runtime capabilities. **It does not interrupt a synchronous JavaScript computation already running** and cannot undo side effects that already occurred on the server. Older environments may lack this API; in those cases, use `AbortController` and an appropriate timeout mechanism, clearing the timer in `finally`.
 
-### Deadline qua nhiều request, không reset per call
+### Deadline Across Multiple Requests, Not Reset per Call
 
-Nếu một thao tác cần hai request nối tiếp, đừng gọi `AbortSignal.timeout(3000)` **hai lần** rồi coi là cùng ngân sách 3 giây. Có thể tạo một signal chung để dùng cho cả hai:
+If an operation requires two sequential requests, do not call `AbortSignal.timeout(3000)` **twice** and treat that as the same 3-second budget. Create one shared signal for both:
 
 ```javascript
 async function loadPageData() {
@@ -591,13 +591,13 @@ async function loadPageData() {
 }
 ```
 
-Cả hai HTTP request và quá trình đọc body dùng **một signal được tạo lúc bắt đầu**. Tuy nhiên, việc parse/transform rất nặng hoặc render UI sau khi promise resolve cũng cần được tính trong **thời gian của toàn thao tác** nếu đó là điểm kết thúc người dùng quan tâm.
+Both HTTP requests and body reads use **one signal created at the start**. However, very heavy parsing/transformation or UI rendering after the promise resolves must also be counted in the **total operation time** if that is the end point the user cares about.
 
-Một abort do timeout không phải HTTP status `408` hay `504`: trình duyệt có thể ném exception và **không có response hợp lệ** để đọc status. Ngược lại, một `504 Gateway Timeout` là **HTTP response thực tế** do gateway gửi tới client.
+A timeout abort is not HTTP status `408` or `504`: the browser may throw an exception and have **no valid response** from which to read a status. Conversely, a `504 Gateway Timeout` is an **actual HTTP response** sent by a gateway to the client.
 
-## 13. Dùng `curl` đo latency và giới hạn thời gian
+## 13. Using `curl` to Measure Latency and Limit Time
 
-Lệnh ví dụ với Bash:
+Example command in Bash:
 
 ```bash
 curl -sS -o /dev/null \
@@ -607,17 +607,17 @@ curl -sS -o /dev/null \
   'https://api.example.test/orders/42'
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `--connect-timeout 0.5` đặt giới hạn phần thiết lập kết nối theo semantics của curl (có thể bao gồm DNS và handshake trong ngữ cảnh áp dụng).
-- `--max-time 3` giới hạn thời gian **một transfer**; cách hoạt động khi sử dụng retry cần xem riêng.
-- `%{time_namelookup}`, `%{time_connect}`, `%{time_appconnect}`, `%{time_starttransfer}` và `%{time_total}` là các mốc thời gian đo từ đầu transfer tới giai đoạn tương ứng.
-- `-o /dev/null` không in body ra terminal trong Bash/POSIX; trên Windows có thể dùng đích tương đương phù hợp (ví dụ `NUL`).
-- `-sS` ẩn tiến trình nhưng vẫn hiển thị lỗi; output status cần bổ sung `%{http_code}` nếu muốn log mã HTTP.
+- `--connect-timeout 0.5` bounds connection establishment per curl's semantics (which can include DNS and handshake in applicable contexts).
+- `--max-time 3` limits the duration of **a single transfer**; how it interacts with retries must be checked separately.
+- `%{time_namelookup}`, `%{time_connect}`, `%{time_appconnect}`, `%{time_starttransfer}`, and `%{time_total}` are timestamps measured from the start of the transfer to the corresponding stage.
+- `-o /dev/null` avoids printing the body to the terminal in Bash/POSIX; on Windows an appropriate sink can be used (e.g., `NUL`).
+- `-sS` hides the progress meter while still showing errors; include `%{http_code}` in output if you want to log the HTTP code.
 
-**Đừng cộng các trường `time_*` của curl trực tiếp.** Chúng là **thời điểm tích lũy từ đầu** chứ không phải từng đoạn độc lập. Ví dụ chênh lệch giữa `time_appconnect` và `time_connect` có thể gợi ý thêm thời gian TLS của một kết nối điển hình; với connection reuse, proxy hoặc QUIC cần diễn giải theo thực tế.
+**Do not add curl's `time_*` fields directly.** They are **cumulative timestamps from the start**, not independent segments. For example, the difference between `time_appconnect` and `time_connect` can suggest the TLS duration of a typical connection; with connection reuse, proxies, or QUIC, interpret according to actual behavior.
 
-### Quan sát redirect
+### Observing Redirects
 
 ```bash
 curl -sS -L \
@@ -629,20 +629,20 @@ curl -sS -L \
   'https://api.example.test/reports/42'
 ```
 
-`-L` theo redirect và `--max-redirs` giới hạn số lần. Khi theo redirect, có thể xuất hiện DNS/TLS mới. Với thao tác cần ngân sách nghiêm ngặt, đo toàn hành trình của công cụ, không chỉ thời gian server cuối cùng.
+`-L` follows redirects and `--max-redirs` caps the count. Following redirects can trigger new DNS/TLS lookups. For budget-sensitive operations, measure the tool's full journey, not just the final server's processing time.
 
-### Cẩn thận với `--retry`
+### Be Careful with `--retry`
 
 ```bash
 curl --retry 2 --max-time 3 \
   'https://api.example.test/orders/42'
 ```
 
-Không được suy từ lệnh này rằng **cả chuỗi retry chắc chắn kết thúc trong 3 giây**. `--max-time` giới hạn một transfer theo semantics của curl; retry có thêm attempt/backoff. Curl cũng có `--retry-max-time` để giới hạn thời gian của cơ chế retry, nhưng tài liệu của tùy chọn này không hứa **ngắt một attempt đang chạy ngay khi tổng retry time vừa hết**. Nếu cần hard-ish deadline từ đầu tới cuối chuỗi logic, hãy có **outer deadline** ở ứng dụng/runner và xử lý hủy an toàn.
+Do not infer from this command that **the entire retry chain is guaranteed to finish within 3 seconds**. `--max-time` bounds a single transfer per curl semantics; retries add extra attempts and backoff. Curl also has `--retry-max-time` to limit the retry mechanism's time window, but its documentation does not promise **aborting an in-flight attempt the instant total retry time expires**. If you need a hard-ish end-to-end deadline across the logical chain, enforce an **outer deadline** in the application/runner and handle cancellation safely.
 
-## 14. Phối hợp deadline ở client, gateway và backend
+## 14. Coordinating Deadlines Across Client, Gateway, and Backend
 
-Một chuỗi timeout không được thiết kế có thể làm mất thông tin lỗi:
+An uncoordinated timeout chain can lose error visibility:
 
 ```text
 Browser timeout:           2.0 s
@@ -651,54 +651,54 @@ Orders service timeout:   10.0 s
 Database query timeout:   30.0 s
 ```
 
-Nếu browser hủy sau 2 giây nhưng backend vẫn chạy 30 giây, CPU/DB vẫn bị giữ. Ngoài chi phí, response của backend có thể không còn người nhận.
+If the browser cancels after 2 seconds while the backend keeps running for 30 seconds, CPU/DB remain occupied. Beyond resource cost, the backend's response may no longer have a recipient.
 
-Một hướng phối hợp minh họa:
+An illustrative coordination pattern:
 
 ```text
 Browser operation budget:    3.0 s
-Gateway còn tại thời điểm nhận: ~2.8 s
-Gateway dành margin:         0.2 s
-Orders được cấp:            <=2.6 s
-Orders kiểm tra thời gian đã dùng và cấp budget nhỏ hơn cho DB
-DB có statement/query timeout riêng và cơ chế cancel khi có thể
+Gateway remaining at arrival: ~2.8 s
+Gateway reserves margin:       0.2 s
+Orders granted:               <=2.6 s
+Orders checks elapsed time and grants a smaller budget to DB
+DB has its own statement/query timeout and cancellation when supported
 ```
 
-Các giới hạn phải phù hợp topology, SLO và khả năng hủy việc thực tế. **Không có quy tắc cố định** rằng mọi backend timeout phải bằng client timeout trừ đi đúng 200 ms; margin phải tính network, serialization, queuing và tính không chính xác của timer.
+Limits must match topology, SLOs, and actual cancellation support. **There is no fixed rule** that every backend timeout must equal client timeout minus exactly 200 ms; margins must account for network, serialization, queuing, and timer imprecision.
 
-### Timeout dài hơn chưa chắc giúp request thành công
+### Longer Timeouts Do Not Guarantee Request Success
 
-Tăng timeout client từ 3 lên 30 giây có thể che giấu:
+Raising client timeout from 3 to 30 seconds can mask:
 
-- Pool thiếu kết nối.
-- Server đang quá tải hoặc queue dài.
-- Truy vấn chậm gây lock.
-- Proxy retry nhiều lần mà caller không biết.
-- Network có mất gói/tắc nghẽn.
-- Response body quá lớn so với nghiệp vụ.
+- Connection pool exhaustion.
+- Overloaded servers or long queues.
+- Slow queries causing locks.
+- Multiple hidden proxy retries unknown to the caller.
+- Network packet loss/congestion.
+- Response bodies overly large for the business need.
 
-Trước khi tăng timeout, xem **latency histogram, queue length, trạng thái connection pool và trace từng hop**. Nếu vấn đề là request dài do công việc thực sự cần nhiều phút, cân nhắc thiết kế **`202 Accepted` + job status/polling** thay vì giữ HTTP request đồng bộ rất lâu.
+Before raising timeouts, inspect **latency histograms, queue length, connection pool state, and per-hop traces**. If a request is slow because the work genuinely needs several minutes, consider **`202 Accepted` + job status/polling** instead of holding a very long synchronous HTTP request.
 
-### Truyền cancellation là best effort
+### Cancellation Propagation Is Best Effort
 
-Gateway có thể hủy downstream call khi client disconnect; service có thể hủy DB query hoặc dừng việc chưa bắt đầu. Nhưng không phải mọi tác vụ đều có khả năng hủy tức thì. Cần cleanup tài nguyên, kiểm tra commit state và nhất quán dữ liệu thay vì coi timeout như rollback tự động.
+Gateways can cancel downstream calls when a client disconnects; services can cancel DB queries or stop unstarted work. However, not all tasks can be stopped instantaneously. Always handle resource cleanup, commit state verification, and data consistency rather than treating timeouts as automatic rollbacks.
 
-## 15. Mã lỗi HTTP và timeout tại client: không đánh đồng
+## 15. HTTP Error Codes and Client Timeouts: Do Not Equate Them
 
-| Tình huống | Tín hiệu thường gặp | Ý nghĩa |
+| Situation | Typical signal | Meaning |
 |---|---|---|
-| Client hết deadline trước khi nhận response | Exception/abort/error cục bộ | Không nhất thiết có HTTP status |
-| Server chờ nhận request đầy đủ quá lâu | `408 Request Timeout` | Server không nhận hoàn chỉnh request trong thời gian sẵn sàng chờ |
-| Gateway chờ upstream nhưng không nhận phản hồi đúng hạn | `504 Gateway Timeout` | Gateway/proxy phản hồi lỗi timeout upstream |
-| Gateway nhận response không hợp lệ từ upstream | `502 Bad Gateway` | Không phải định nghĩa riêng cho timeout |
-| Server tạm không phục vụ được | `503 Service Unavailable` | Có thể quá tải/bảo trì, không tự đồng nghĩa timeout |
-| Rate limit bị vượt | `429 Too Many Requests` | Có thể có `Retry-After` |
-| Server trả response bình thường nhưng client đọc body bị cắt | Lỗi I/O/stream hoặc mismatch framing | Status đã nhận không chứng minh body hoàn chỉnh |
-| Reverse proxy ghi “499” | Mã log không chuẩn của một số proxy | Thường báo client đóng kết nối; **không phải HTTP status chuẩn** |
+| Client exhausts deadline before receiving response | Local exception/abort/error | Not guaranteed to have an HTTP status |
+| Server waits too long to receive full request | `408 Request Timeout` | Server did not receive a complete request within the time it was prepared to wait |
+| Gateway waits for upstream without timely response | `504 Gateway Timeout` | Gateway/proxy responds with upstream timeout error |
+| Gateway receives invalid response from upstream | `502 Bad Gateway` | Not specifically defined for timeouts |
+| Server temporarily unable to serve | `503 Service Unavailable` | May indicate overload/maintenance, not automatically timeout |
+| Rate limit exceeded | `429 Too Many Requests` | May include `Retry-After` |
+| Server returns normal response, client body read truncated | I/O/stream error or framing mismatch | Received status does not prove body completeness |
+| Reverse proxy logs "499" | Non-standard log code in some proxies | Usually indicates client closed connection; **not a standard HTTP status** |
 
 ### `408 Request Timeout`
 
-Ví dụ server chưa nhận đủ request header/body đúng hạn và có thể trả:
+For example, the server did not receive full request headers/body in time and may return:
 
 ```http
 HTTP/1.1 408 Request Timeout
@@ -706,11 +706,11 @@ Content-Length: 0
 Connection: close
 ```
 
-`408` liên quan tới **thời gian server chờ request được hoàn tất**, không phải mã mặc định cho mọi “Java HTTP client timed out”. Có thể xảy ra trường hợp client timeout cục bộ và **không nhận bất kỳ HTTP response nào**.
+`408` relates to **the time the server waits for a request to complete**, not a default code for every "Java HTTP client timed out." A client can time out locally and **receive no HTTP response at all**.
 
 ### `504 Gateway Timeout`
 
-Gateway gọi backend và chờ quá timeout của chính nó:
+The gateway calls the backend and exceeds its own wait timeout:
 
 ```http
 HTTP/1.1 504 Gateway Timeout
@@ -724,17 +724,17 @@ Content-Type: application/problem+json
 }
 ```
 
-Body lỗi này là ví dụ theo cách dùng `application/problem+json`. Không phải mọi `504` đều có body JSON: proxy có thể trả HTML hoặc text. Client phải kiểm tra **status và `Content-Type` của response thực tế**.
+This error body illustrates `application/problem+json`. Not every `504` has a JSON body: proxies may return HTML or plain text. Clients must check the **status and `Content-Type` of the actual response**.
 
-`504` cũng không chứng minh backend chưa commit. Nếu phía backend xử lý xong sau khi gateway bỏ chờ, caller vẫn có thể phải kiểm tra idempotency hoặc trạng thái nghiệp vụ.
+`504` also does not prove the backend failed to commit. If the backend finishes after the gateway stops waiting, the caller may still need to check idempotency or business state.
 
-### Phân biệt lỗi HTTP và lỗi truyền tải
+### Distinguishing HTTP Errors from Transport Errors
 
-`HTTP status` là một phần của **HTTP response đã nhận**. DNS fail, TLS handshake fail, connect timeout, socket reset hoặc abort trước response thường **không tạo ra một status HTTP đáng tin để đọc**. Khi log, hãy giữ loại lỗi gốc thay vì gán tất cả thành `500` hoặc `504` từ phía client.
+An `HTTP status` is part of a **received HTTP response**. DNS failures, TLS handshake failures, connect timeouts, socket resets, or aborts before a response usually **do not produce a reliable HTTP status to read**. When logging, preserve the root error type rather than mapping everything on the client side to `500` or `504`.
 
-## 16. Đo và truy vết budget: phải quan sát đúng mốc
+## 16. Measuring and Tracing the Budget: Observe the Right Milestones
 
-Khi request chậm, chỉ một con số `duration=2900ms` chưa đủ. Một trace có thể gồm:
+When a request is slow, a single number like `duration=2900ms` is not enough. A trace might look like:
 
 ```text
 operation=loadOrder      2_850 ms
@@ -743,166 +743,167 @@ operation=loadOrder      2_850 ms
   client.connect_tls       170 ms
   gateway.queue            220 ms
   orders.handler         1_450 ms
-    inventory.rpc         700 ms (nằm trong handler)
-    database.query        500 ms (nằm trong handler)
+    inventory.rpc         700 ms (inside handler)
+    database.query        500 ms (inside handler)
   client.body_read         310 ms
   client.decode_validate  110 ms
 ```
 
-**Span lồng nhau không được cộng như các khoảng độc lập**: `inventory.rpc` và `database.query` có thể nằm bên trong thời gian `orders.handler`. Hãy dùng waterfall trace để phân tích đường găng (*critical path*) và độ trễ của phần nối tiếp, không cộng tất cả thời gian span.
+**Nested spans must not be summed as independent intervals**: `inventory.rpc` and `database.query` may execute inside `orders.handler` time. Use a waterfall trace to analyze the *critical path* and sequential latency rather than adding all span durations.
 
-Nên theo dõi:
+Things to monitor:
 
-- **End-to-end elapsed** từ lúc bắt đầu thao tác tới lúc nhận được kết quả dùng được.
-- **Remaining budget** tại từng hop quan trọng.
-- **Attempt index**, số retry, backoff và số redirect.
-- **DNS/connect/TLS/TTFB/body download** nếu client/proxy đo được.
-- **Queue, worker pool, DB/query wait** ở server.
-- **Status code**, exception type, nguyên nhân timeout và thông tin client-cancel.
-- **Kích thước request/response** và ảnh hưởng của `Content-Encoding` nếu có.
-- **p50/p95/p99 latency**, tỉ lệ timeout, 408/504/503/429 và số request bị hủy.
+- **End-to-end elapsed** from operation start to receiving a usable result.
+- **Remaining budget** at key hops.
+- **Attempt index**, retry count, backoff, and redirect count.
+- **DNS/connect/TLS/TTFB/body download** if measurable by client/proxy.
+- **Queue, worker pool, DB/query wait** on the server.
+- **Status code**, exception type, timeout cause, and client-cancel info.
+- **Request/response sizes** and impact of `Content-Encoding` if present.
+- **p50/p95/p99 latency**, timeout rates, 408/504/503/429 rates, and cancelled requests.
 
-### Deadline header khác trace header
+### Deadline Headers Differ from Trace Headers
 
-Header như `traceparent` trong distributed tracing nhằm **liên kết trace context**, không tự mang một deadline được mọi thư viện thực thi. Một deadline hoặc remaining timeout cần **hợp đồng propagation riêng** hoặc cơ chế của RPC framework có hỗ trợ, và mỗi hop vẫn phải giới hạn tài nguyên.
+Headers like `traceparent` in distributed tracing **correlate trace context**; they do not inherently carry a deadline enforced by every library. A deadline or remaining timeout needs its own **propagation contract** or RPC framework support, and each hop must still enforce resource limits.
 
-### Tránh log dữ liệu nhạy cảm
+### Avoid Logging Sensitive Data
 
-Không cần log raw `Authorization`, cookie, token query hoặc body chứa thông tin cá nhân để chẩn đoán timeout. Nên log route template, request ID/trace ID, stage durations, status và tên lỗi, tuân theo chính sách bảo mật.
+You do not need to log raw `Authorization`, cookies, query tokens, or bodies containing personal data to diagnose timeouts. Log route templates, request IDs/trace IDs, stage durations, statuses, and error names in accordance with security policy.
 
-## 17. Cache, body lớn và content negotiation ảnh hưởng budget
+## 17. Caching, Large Bodies, and Content Negotiation Affect the Budget
 
-Không phải mỗi lần GET đều đi tới backend:
+Not every GET hits the backend:
 
-- **Cache hit** có thể tiết kiệm network và xử lý.
-- **Conditional GET** với `If-None-Match` có thể nhận `304 Not Modified`, không có body mới; client/cache tái dùng representation hợp lệ.
-- **Redirect** tới vị trí lưu file mới có thể thêm DNS/TLS và làm trễ lần đọc.
-- **Content negotiation** qua `Accept`/`Accept-Encoding` có thể chọn JSON/HTML hoặc response nén khác nhau. `Vary` giúp cache phân biệt biến thể khi cần.
-- **gzip/br** có thể giảm byte tải nhưng tăng CPU nén/giải nén; với body nhỏ, nén có thể không đáng.
-- **Byte-range GET** trả `206 Partial Content` có thể giúp tải tiếp, nhưng cần xác minh `Content-Range` và cùng phiên bản representation.
+- **Cache hits** save network and processing time.
+- **Conditional GET** with `If-None-Match` can receive `304 Not Modified` with no new body; the client/cache reuses the valid stored representation.
+- **Redirects** to a new file location can add DNS/TLS overhead and delay reads.
+- **Content negotiation** via `Accept`/`Accept-Encoding` may select JSON/HTML or different compressed responses. `Vary` helps caches distinguish variants when needed.
+- **gzip/br** can reduce transferred bytes but increase compression/decompression CPU; for small bodies, compression may not pay off.
+- **Byte-range GET** returning `206 Partial Content` can help resume downloads, but requires verifying `Content-Range` and the same representation version.
 
-Một `200 OK` với body rất lớn có thể gửi headers trong 100 ms nhưng mất thêm nhiều giây để tải đủ dữ liệu. Nếu deadline toàn thao tác chỉ theo dõi TTFB, request có thể treo ở body read dù tầng header đã thành công.
+A `200 OK` with a very large body can send headers in 100 ms yet take many seconds to finish downloading. If the overall operation deadline only monitors TTFB, a request can hang during body read even after the header stage succeeded.
 
-Với file lớn, cần tách ngân sách **thiết lập download** khỏi chiến lược tải file có thể tiếp tục, kiểm tra độ dài/checksum nếu hợp đồng yêu cầu, và áp dụng idle timeout/backpressure phù hợp.
+For large files, separate the **download setup budget** from a resumable download strategy, verify length/checksum if required by the contract, and apply suitable idle timeouts and backpressure.
 
-## 18. Thiết kế ngân sách dựa trên loại công việc
+## 18. Designing Budgets Based on Workload Type
 
-Không nên sao chép một timeout duy nhất cho mọi endpoint.
+Do not copy a single timeout across every endpoint.
 
-| Loại thao tác | Cách nghĩ về budget |
+| Operation type | How to think about budget |
 |---|---|
-| Autocomplete/search nhanh | Budget ngắn; ưu tiên response nhanh, có thể hủy request cũ |
-| Lấy chi tiết đơn | Budget đủ cho downstream thiết yếu; có cache và fallback phù hợp |
-| Thanh toán/tạo đơn | Budget rõ, nhưng cần idempotency và đối soát kết quả khi timeout |
-| Upload file | Tổng thời gian có thể lớn do kích thước mạng; giới hạn byte, idle timeout và tiến độ |
-| Download file lớn | Có thể dùng stream/range/resume; không chờ toàn file trong một timeout cực ngắn |
-| Tạo report nặng | Cân nhắc job bất đồng bộ, `202 Accepted`, URL kiểm tra trạng thái |
-| SSE/long polling | Tách timeout kết nối/first event, idle/heartbeat và thời gian sống của stream |
-| Service-to-service RPC | Propagate remaining deadline, đặt per-hop limit và cancellation best effort |
+| Fast autocomplete/search | Short budget; prioritize quick response, allow cancelling stale requests |
+| Fetching order details | Enough budget for essential downstream calls; use caching and suitable fallbacks |
+| Payment/order creation | Clear budget, plus idempotency and outcome reconciliation on timeout |
+| File upload | Total duration can be large due to network size; bound bytes, idle timeout, and progress |
+| Large file download | Can use streaming/range/resume; do not force entire file into an ultra-short timeout |
+| Heavy report generation | Consider asynchronous job, `202 Accepted`, status-check URL |
+| SSE/long polling | Separate connection/first-event timeout, idle/heartbeat, and stream lifetime |
+| Service-to-service RPC | Propagate remaining deadline, set per-hop limits and best-effort cancellation |
 
-**Bảo vệ quá tải:** timeout không đủ khi có hàng nghìn request đồng thời. Cần concurrency limits, queue bounds, rate limiting, circuit breaker và quản lý tài nguyên; timeout có thể làm giảm thời gian giữ tài nguyên nhưng không giải quyết mọi hình thái tắc nghẽn.
+**Overload protection:** timeouts alone are insufficient under thousands of concurrent requests. You need concurrency limits, queue bounds, rate limiting, circuit breakers, and resource management; timeouts reduce resource hold times but cannot solve every form of congestion.
 
-### Heuristic phân bổ một budget
+### Heuristic for Allocating a Budget
 
-Một cách bắt đầu có thể là:
+A starting approach:
 
-1. Chọn **điểm kết thúc** của thao tác mà người dùng cần.
-2. Đo latency thực tế p50/p95/p99 và các hop.
-3. Chọn budget phản ánh SLO, đặc tính mạng và chi phí khi hủy.
-4. Đặt các timeout cục bộ **không lớn hơn remaining budget**, có margin phù hợp.
-5. Retry có giới hạn, chỉ khi endpoint an toàn/được thiết kế retry và còn thời gian.
-6. Ghi metric/trace để cải thiện theo quan sát, tránh chỉ tăng timeout vì gặp lỗi.
+1. Choose the **end point** of the operation the user needs.
+2. Measure actual p50/p95/p99 latency and per-hop breakdown.
+3. Choose a budget reflecting the SLO, network characteristics, and cancellation cost.
+4. Set local timeouts **no greater than the remaining budget**, with appropriate margins.
+5. Retry with limits, only when the endpoint is safe/designed for retries and time remains.
+6. Emit metrics/traces to refine based on observations, avoiding blind timeout increases when errors occur.
 
-## 19. Những sai lầm phổ biến
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đặt connect timeout rồi cho rằng đã có total timeout | Request vẫn có thể chờ server/body lâu | Thêm overall deadline |
-| Đặt 3 giây cho mỗi attempt trong chuỗi 3 attempt | Tổng thời gian vượt nhiều lần 3 giây | Dùng một started/deadline chung |
-| Timeout sau khi nhận header nhưng bỏ qua body | JSON/file tải dở, UI vẫn đợi | Tính đến khi nhận và xử lý đủ body |
-| Coi timeout là rollback | Tác dụng phụ server có thể đã commit | Idempotency, đối soát trạng thái |
-| Retry POST ngay sau timeout | Tạo thanh toán/đơn trùng | Retry theo hợp đồng có bảo vệ |
-| Mỗi hop cấp lại nguyên 5 giây | Thao tác end-to-end kéo dài | Propagate remaining budget |
-| Chỉ có idle timeout | Stream có thể kéo dài vô hạn | Thêm deadline khi thao tác có điểm kết thúc |
-| Dùng đồng hồ UTC để đo elapsed và không xét clock jump | Budget sai khi đồng hồ điều chỉnh | Monotonic clock nội bộ |
-| Cộng tất cả span duration | Đếm hai lần các khoảng lồng nhau | Dùng timeline/waterfall/critical path |
-| Cho rằng `504` nghĩa backend không xử lý | Có thể đã có tác dụng phụ | Xem tracing và idempotency |
-| Cho rằng `408` là mọi lỗi client timeout | Chẩn đoán sai tầng | Phân biệt exception local và status HTTP |
-| Đọc `200` rồi xem request hoàn tất | Body có thể chưa tải/parse | Đo tới điểm kết thúc thật |
-| Dùng `Retry-After` làm lý do chờ vượt deadline | Bỏ lỡ SLO của caller | Trả lỗi/đặt lịch thao tác mới nếu cần |
-| Bỏ qua redirect trong ngân sách | DNS/TLS thêm bất ngờ | Giới hạn redirects và dùng deadline chung |
+| Setting connect timeout and assuming it is total timeout | Request can still wait long on server/body | Add an overall deadline |
+| Setting 3 seconds per attempt across 3 attempts | Total time exceeds 3 seconds multiple times over | Use a single shared start/deadline |
+| Timing out after headers while ignoring body | Partial JSON/file, UI still stuck waiting | Measure through full body receipt and processing |
+| Treating timeout as rollback | Server side effects may already have committed | Idempotency, state reconciliation |
+| Immediately retrying POST after timeout | Duplicate payments/orders created | Retry only under a protected contract |
+| Each hop grants a fresh 5 seconds | End-to-end operation drags out | Propagate remaining budget |
+| Having only an idle timeout | Stream can drag indefinitely | Add a deadline when the operation has an end point |
+| Using UTC clock for elapsed without handling jumps | Budget miscalculated on clock adjustments | Internal monotonic clock |
+| Summing all span durations | Double-counts nested intervals | Use timeline/waterfall/critical path |
+| Assuming `504` means backend did not process | Side effects may already have occurred | Check tracing and idempotency |
+| Assuming `408` covers all client timeout errors | Misdiagnoses the failing layer | Separate local exceptions from HTTP statuses |
+| Reading `200` and treating request as complete | Body may not be downloaded/parsed yet | Measure to the true completion point |
+| Using `Retry-After` as reason to wait past deadline | Misses caller SLO | Return error/schedule a new operation if needed |
+| Ignoring redirects in the budget | Unexpected extra DNS/TLS overhead | Cap redirects and share one deadline |
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-**Câu 1.** Client đặt `connect timeout=500ms`. Nếu TCP kết nối thành công trong 100 ms nhưng server chờ DB 10 giây, connect timeout có dừng request không?
+**Question 1.** A client sets `connect timeout=500ms`. If TCP connects in 100 ms but the server waits 10 seconds on the DB, will the connect timeout stop the request?
 
-**Đáp án:** Không. Connect timeout giới hạn thiết lập kết nối, không giới hạn toàn bộ vòng đời request. Cần request/operation deadline và các giới hạn phù hợp.
+**Answer:** No. Connect timeout bounds connection establishment, not the entire request lifecycle. You need a request/operation deadline and appropriate limits.
 
-**Câu 2.** Một thao tác có budget 3 giây. Attempt đầu dùng 2,6 giây, backoff cần 300 ms, còn 100 ms trước deadline. Có nên thử attempt thứ hai timeout 3 giây?
+**Question 2.** An operation has a 3-second budget. The first attempt used 2.6 seconds, backoff needs 300 ms, leaving 100 ms before the deadline. Should a second attempt be started with a 3-second timeout?
 
-**Đáp án:** Không. Attempt mới không được cấp lại 3 giây. Phải cân nhắc remaining budget, backoff và margin; thường nên dừng vì không còn thời gian hoàn tất hữu ích.
+**Answer:** No. A new attempt must not be given a fresh 3 seconds. Account for remaining budget, backoff, and margin; usually stop because insufficient time remains for useful completion.
 
-**Câu 3.** Vì sao latency server 400 ms không đồng nghĩa client latency 400 ms?
+**Question 3.** Why does 400 ms server latency not mean 400 ms client latency?
 
-**Đáp án:** Client còn có thể chờ pool, DNS, TCP/TLS, upload, gateway queue, network, download và parse. Server metric cũng có thể không đo mọi tầng.
+**Answer:** The client may also wait on connection pool, DNS, TCP/TLS, upload, gateway queue, network, download, and parsing. Server metrics may also omit several layers.
 
-**Câu 4.** Client nhận `504 Gateway Timeout`. Có thể kết luận Orders service chưa tạo đơn không?
+**Question 4.** A client receives `504 Gateway Timeout`. Can it conclude the Orders service has not created the order?
 
-**Đáp án:** Không. Gateway chỉ biết upstream không trả đúng hạn; backend có thể vẫn thực hiện hoặc đã commit. Cần idempotency/truy vấn trạng thái.
+**Answer:** No. The gateway only knows upstream did not respond in time; the backend may still execute or have already committed. Idempotency/status lookup is needed.
 
-**Câu 5.** Sau timeout của `POST /payments`, retry cùng body có an toàn không?
+**Question 5.** After a timeout on `POST /payments`, is retrying with the same body safe?
 
-**Đáp án:** Không tự động. Chỉ retry theo hợp đồng có idempotency hoặc cách xác định rõ kết quả để tránh thanh toán trùng.
+**Answer:** Not automatically. Only retry under a contract with idempotency or a clear way to verify outcome, avoiding duplicate payments.
 
-**Câu 6.** `HttpClient.connectTimeout` của Java có tự giới hạn thời gian đọc response body trên kết nối đã tái sử dụng không?
+**Question 6.** Does Java's `HttpClient.connectTimeout` automatically bound response body read time on a reused connection?
 
-**Đáp án:** Không. Nó liên quan thiết lập kết nối mới; cần deadline/timeout ở tầng request và đọc body.
+**Answer:** No. It applies to establishing new connections; request-level and body-reading deadlines/timeouts are required.
 
-**Câu 7.** Một response `200 OK` tới sau 100 ms nhưng body phải tải 8 giây. Một UI cần dữ liệu JSON đầy đủ trong 3 giây đã đáp ứng budget chưa?
+**Question 7.** A `200 OK` response arrives in 100 ms, but the body takes 8 seconds to download. Has a UI needing complete JSON within 3 seconds met its budget?
 
-**Đáp án:** Chưa. Nhận headers sớm không đồng nghĩa có đủ body để parse và hiển thị.
+**Answer:** Not yet. Receiving headers early does not mean having the full body to parse and display.
 
-**Câu 8.** Trong `curl -w`, có nên lấy `time_namelookup + time_connect + time_appconnect + time_starttransfer + time_total` làm total latency không?
+**Question 8.** In `curl -w`, should `time_namelookup + time_connect + time_appconnect + time_starttransfer + time_total` be summed as total latency?
 
-**Đáp án:** Không. Các metric phần lớn là mốc tích lũy từ đầu transfer; cộng sẽ đếm nhiều lần. `time_total` là tổng theo phạm vi được curl đo.
+**Answer:** No. Most of those metrics are cumulative timestamps from transfer start; summing them counts intervals multiple times. `time_total` is the total measured by curl.
 
-**Câu 9.** Vì sao `X-Request-Timeout-Ms: 1700` không tự có hiệu lực trong mọi HTTP server?
+**Question 9.** Why doesn't `X-Request-Timeout-Ms: 1700` take effect automatically in every HTTP server?
 
-**Đáp án:** Đây là header tùy biến, không phải cơ chế deadline phổ quát của HTTP. Hai phía phải thỏa thuận cách truyền và thực thi, đồng thời giới hạn giá trị không tin cậy.
+**Answer:** It is a custom header, not a universal HTTP deadline mechanism. Both sides must agree on propagation and enforcement, and untrusted values must be bounded.
 
-**Câu 10.** `408` khác `504` thế nào?
+**Question 10.** How does `408` differ from `504`?
 
-**Đáp án:** `408 Request Timeout` thường do server không nhận hoàn chỉnh request đúng hạn; `504 Gateway Timeout` do gateway/proxy không nhận phản hồi đúng hạn từ upstream.
+**Answer:** `408 Request Timeout` typically means the server did not receive a complete request in time; `504 Gateway Timeout` means a gateway/proxy did not receive a timely response from upstream.
 
-**Câu 11.** Dùng `System.currentTimeMillis()` để đo elapsed 3 giây có vấn đề gì?
+**Question 11.** What is wrong with using `System.currentTimeMillis()` to measure a 3-second elapsed duration?
 
-**Đáp án:** Đồng hồ tường có thể bị điều chỉnh. `System.nanoTime()` phù hợp hơn để đo khoảng thời gian trong cùng một tiến trình.
+**Answer:** The wall clock can be adjusted. `System.nanoTime()` is more appropriate for measuring elapsed intervals within a single process.
 
-**Câu 12.** Tại sao retry đồng loạt có thể khiến dịch vụ đang chậm càng chậm?
+**Question 12.** Why can simultaneous retries make a slow service even slower?
 
-**Đáp án:** Retry làm tăng request load vào hệ thống quá tải, gây retry storm. Cần giới hạn attempt, deadline, backoff có jitter và cơ chế bảo vệ tải.
+**Answer:** Retries add request load to an already overloaded system, causing a retry storm. Bounded attempts, deadlines, backoff with jitter, and load protection are needed.
 
-**Câu 13.** Khi dùng `AbortSignal.timeout(3000)` cho `fetch`, việc hủy có bảo đảm server dừng truy vấn DB và rollback không?
+**Question 13.** When using `AbortSignal.timeout(3000)` with `fetch`, does cancelling guarantee the server stops the DB query and rolls back?
 
-**Đáp án:** Không. Abort chủ yếu điều khiển công việc ở client và có thể gửi tín hiệu hủy; server/downstream dừng hay rollback tùy khả năng và trạng thái đã commit.
+**Answer:** No. Abort primarily controls client-side work and may signal cancellation; whether the server/downstream stops or rolls back depends on capability and commit state.
 
-**Câu 14.** API trả `304 Not Modified` rất nhanh. Có cần đọc JSON body mới để lấy dữ liệu không?
+**Question 14.** An API quickly returns `304 Not Modified`. Should the client wait to read a new JSON body?
 
-**Đáp án:** Không. `304` không mang body; cache/client xử lý representation đã lưu theo quy tắc HTTP caching.
+**Answer:** No. `304` carries no body; the client/cache uses the stored representation according to HTTP caching rules.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Ngân sách thời gian toàn yêu cầu** đo từ khi bắt đầu một thao tác logic tới khi có **kết quả thực sự dùng được**, không chỉ tới lúc connect hoặc nhận response headers.
-- **Timeout từng giai đoạn** (pool, DNS, connect, TLS, write, read, idle) là các giới hạn cục bộ; **deadline** giữ một mốc chung qua nhiều hop, redirect, retry và backoff.
-- Trước mỗi bước, tính `remaining = totalBudget - elapsed` bằng **monotonic clock** trong tiến trình; không cấp lại nguyên budget cho mỗi attempt/hop.
-- **Timeout hoặc cancellation không chứng minh server chưa commit**. Đặc biệt với POST tạo đơn/thanh toán, cần idempotency hoặc quy trình đối soát.
-- **`408`, `504` và exception timeout ở client là các tín hiệu khác nhau**. Trạng thái HTTP chỉ có khi thực sự nhận được HTTP response.
-- Dùng tracing và metric **end-to-end**, đọc các khoảng thời gian **không cộng trùng span**, giới hạn retry và bảo vệ dịch vụ khỏi quá tải.
+- **An entire request's time budget** spans from the start of a logical operation until a **truly usable result** is obtained, not just until connect or response headers arrive.
+- **Per-stage timeouts** (pool, DNS, connect, TLS, write, read, idle) are local limits; a **deadline** keeps one shared cutoff across hops, redirects, retries, and backoff.
+- Before each step, compute `remaining = totalBudget - elapsed` using an in-process **monotonic clock**; never reset the full budget per attempt or hop.
+- **Timeout or cancellation does not prove the server has not committed.** Especially for order-creating/payment POSTs, idempotency or reconciliation workflows are required.
+- **`408`, `504`, and client timeout exceptions are distinct signals.** An HTTP status only exists when an HTTP response is actually received.
+- Use **end-to-end** tracing and metrics, read intervals **without double-counting nested spans**, cap retries, and protect services from overload.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — HTTP Semantics: 408, 503, 504, redirects, Retry-After và idempotence](https://www.rfc-editor.org/rfc/rfc9110.html)
-- [RFC 9111 — HTTP Caching và conditional requests](https://www.rfc-editor.org/rfc/rfc9111.html)
+- [RFC 9110 — HTTP Semantics: 408, 503, 504, redirects, Retry-After, and idempotence](https://www.rfc-editor.org/rfc/rfc9110.html)
+- [RFC 9111 — HTTP Caching and conditional requests](https://www.rfc-editor.org/rfc/rfc9111.html)
+- [RFC 9112 — HTTP/1.1: message framing](https://www.rfc-editor.org/rfc/rfc9112.html)
 - [RFC 6585 — Additional HTTP Status Codes (429 Too Many Requests)](https://www.rfc-editor.org/rfc/rfc6585.html)
 - [Java SE 17 — HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html)
 - [Java SE 17 — HttpRequest.Builder.timeout](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html#timeout(java.time.Duration))

@@ -1,106 +1,106 @@
-# Đánh giá tính bền vững của lịch trực theo khối lượng thực tế
+# Evaluating On-Call Schedule Sustainability Based on Real Workload
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **tính bền vững của lịch trực (on-call sustainability)** dưới góc nhìn độ tin cậy dịch vụ, năng lực con người và khả năng duy trì ứng phó trong nhiều chu kỳ.
-- Phân biệt **thời gian được xếp trực**, **thời gian thực sự xử lý sự cố**, **số lần bị gián đoạn ngoài giờ**, **công việc hậu sự cố** và **thời gian nghỉ phục hồi**.
-- Tập hợp dữ liệu từ paging, incident timeline, lịch primary/backup, ticket và phản hồi người trực để đánh giá tải thật thay vì nhìn số ca trên bảng lịch.
-- Tính, so sánh và giải thích các chỉ số như **page/ca, tỷ lệ page có thể hành động, thời gian xử lý thực, số gián đoạn ngoài giờ, độ tập trung tải, năng lực backup và khoảng trống coverage**.
-- Đánh giá phương án luân phiên, thay ca, chia tải giữa đội, giảm nhiễu alert và tăng năng lực hỗ trợ mà **không che mất Sev1 hoặc làm mất người nhận trách nhiệm**.
-- Thiết kế một vòng đánh giá định kỳ, diễn tập và cải tiến có bằng chứng; nêu rõ giới hạn số liệu và tôn trọng quyền riêng tư của người trực.
+- Explain **on-call sustainability** from the perspectives of service reliability, human capacity, and maintaining response quality across many cycles.
+- Distinguish **scheduled on-call hours**, **active incident effort**, **after-hours interruptions**, **post-incident follow-up**, and **recovery rest time**.
+- Combine data from paging, incident timelines, primary/backup schedules, tickets, and responder feedback to measure real workload rather than just counting calendar shifts.
+- Compute, compare, and interpret metrics such as **pages/shift, actionable page share, active response effort, after-hours interruptions, load concentration, backup burden, and coverage gaps**.
+- Evaluate rotation edits, shift relief, cross-team load balancing, noise reduction, and support expansion **without hiding Sev1s or losing accountable owners**.
+- Design a periodic review cycle, drills, and evidence-based improvements while respecting metric limits and responder privacy.
 
-Bài học thuộc chương **Trực vận hành** của module **DEVOPS_INCIDENT_MANAGEMENT**. Mục tiêu module là phát triển năng lực quản lý sự cố từ **phát hiện, phân cấp tác động và Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục**, kết hợp **truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó**. Lịch trực chỉ hiệu quả nếu những người trong lịch **còn đủ khả năng nhận và xử lý cảnh báo một cách an toàn qua thời gian**, chứ không chỉ khi bảng phân ca không có ô trống.
+This lesson belongs to the **On-Call Operations** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module develops incident management skills from **detection, impact severity classification, and Incident Command through investigation, mitigation, and recovery verification**, paired with **emergency communications, blameless postmortems, runbook improvements, and response drills**. An on-call schedule only works if the people on it **remain capable of receiving and handling alerts safely over time**, not merely when calendar cells show no blanks.
 
-> **Nguyên tắc:** Lịch trực “đủ người trên giấy” chưa chắc bền vững. Phải xem **tải xử lý thật, mức gián đoạn nghỉ ngơi, tính khó dự đoán, năng lực dự phòng và trách nhiệm sau incident**. Đừng dùng số giờ có tên trong lịch như một phép đo trực tiếp số giờ đã làm việc hoặc sức khỏe cá nhân.
+> **Principle:** A schedule "fully staffed on paper" is not automatically sustainable. Measure **real handling load, rest disruption, unpredictability, backup capacity, and post-incident duties**. Never treat calendar hours as a direct measure of active work hours or personal health.
 
-## 1. Thế nào là một lịch trực bền vững?
+## 1. What Makes an On-Call Schedule Sustainable?
 
-Lịch trực bền vững là cơ chế phân bổ trách nhiệm ứng phó mà đội có thể duy trì qua nhiều tuần, tháng và giai đoạn cao điểm **mà không thường xuyên phụ thuộc vào sự hy sinh vượt quá khả năng phục hồi của một vài người**, đồng thời giữ được cam kết xử lý sự cố.
+A sustainable on-call schedule distributes response duties so a team can operate across weeks, months, and peak seasons **without chronically relying on heroic sacrifice beyond recovery capacity**, while meeting incident response commitments.
 
-Một lịch nên được đánh giá trên **bốn chiều**:
+Evaluate schedules across **four dimensions**:
 
-| Chiều | Câu hỏi đánh giá | Rủi ro khi bỏ qua |
+| Dimension | Evaluation question | Risk if ignored |
 | --- | --- | --- |
-| **Độ phủ (coverage)** | Trong giờ cam kết, có primary, backup và tuyến cuối thực sự sẵn sàng không? | Alert nghiêm trọng không có người nhận |
-| **Tải công việc thực tế** | Người trực bị gọi bao nhiêu, xử lý bao lâu, số incident và đầu việc mở thế nào? | Đội “đủ ca” nhưng thiếu năng lực xử lý |
-| **Công bằng và phục hồi** | Tải ban đêm, cuối tuần, sự cố lớn, thời gian nghỉ được phân bổ ra sao? | Một số người bị gián đoạn kéo dài, phụ thuộc cá nhân |
-| **Chất lượng ứng phó** | Khi tải tăng, ACK, triage, giảm thiểu, truyền thông và xác minh khôi phục có được duy trì? | Đổi lịch đẹp hơn nhưng incident chậm hơn hoặc bị bỏ sót |
+| **Coverage** | During committed hours, are primary, backup, and final tier genuinely ready? | Critical alerts go unowned |
+| **Real workload** | How often are responders paged, how long do they work, how many incidents and open tasks pile up? | Team looks "staffed" on paper yet lacks handling capacity |
+| **Fairness and recovery** | How are nights, weekends, major outages, and rest periods distributed? | Chronic disruption for a few, single-person dependencies |
+| **Response quality** | Under heavier load, do ACK, triage, mitigation, comms, and recovery checks hold up? | Prettier schedules yet slower or missed incidents |
 
-Một ca có ít page có thể vẫn rất nặng nếu phải xử lý **một Sev1 suốt đêm**. Ngược lại, một ca có nhiều page tự động trùng lặp có thể rất nặng về **gián đoạn và mất ngủ** dù tổng thời gian kỹ thuật không lớn.
+A quiet shift with few pages can still be exhausting if consumed by **one all-night Sev1**. Conversely, a shift with repeated automated alerts inflicts heavy **sleep disruption** even if technical effort minutes look modest.
 
-### 1.1. Bền vững khác “không có cảnh báo”
+### 1.1. Sustainability Does Not Mean "Zero Alerts"
 
-Không phải mục tiêu của bài học là giảm mọi page về 0. Một số sự cố Sev1/Sev2 bắt buộc phải đánh thức responder. Lịch bền vững cần bảo đảm:
+The goal is not driving every page to zero. Real Sev1/Sev2 incidents must still wake responders. Sustainable schedules ensure:
 
-- Các sự cố có tác động lớn **vẫn đến được người đủ năng lực**.
-- Cảnh báo không cần hành động khẩn cấp được chuyển sang ticket hoặc dữ liệu chẩn đoán khi phù hợp.
-- Sau một incident dài, có **cơ chế thay người và nghỉ phục hồi**.
-- Tải không tích tụ vô hạn ở một vài chuyên gia hoặc đội.
-- Khi không đủ người hoặc quyền, đội **công bố rủi ro và chuyển cấp nguồn lực** thay vì giả định coverage hoàn hảo.
+- High-impact outages **still reach capable responders**.
+- Alerts lacking urgent action route to tickets or diagnostic telemetry where safe.
+- After prolonged incidents, **shift relief and recovery rest** exist.
+- Load does not pile endlessly onto a few experts or teams.
+- When staffing or permissions fall short, teams **surface the risk and escalate resources** rather than faking complete coverage.
 
-### 1.2. Dấu hiệu lịch chỉ “trông có vẻ ổn”
+### 1.2. Signs a Schedule Only "Looks Fine"
 
-- Primary/backup hiện đủ tên, nhưng cùng một người liên tục phải xử lý cả hai vai trò.
-- Số page ít, nhưng người trực thường xuyên bị gọi vì **một incident kéo dài**.
-- Tất cả ca được chia đều, nhưng chỉ một người có quyền production hoặc biết database.
-- Lịch không thiếu giờ, nhưng các lần đổi ca không có **handover/ACK thực tế**.
-- TTA trung bình thấp, nhưng nhiều responder **ACK rồi không thể hành động**.
-- Số page giảm nhanh sau khi silence rộng, trong khi **khả năng phát hiện Sev1 chưa được kiểm chứng**.
-- Người trực vừa ứng phó xuyên đêm vẫn phải làm thay đổi rủi ro cao sáng hôm sau.
+- Primary/backup list distinct names, yet the same person repeatedly handles both roles.
+- Low page counts mask responders repeatedly stuck on **prolonged incidents**.
+- Shifts rotate evenly, yet only one person holds production access or database knowledge.
+- Zero empty hours on the calendar, yet shift boundaries lack **real handovers/ACKs**.
+- Low median TTA hides responders **ACKing without ability to act**.
+- Page volume drops fast after broad silences while **Sev1 detection remains untested**.
+- Overnight incident responders routinely execute high-risk daytime changes the next morning.
 
-## 2. Phân biệt các dạng tải không được cộng gộp tùy tiện
+## 2. Distinguishing Load Types That Must Never Be Conflated
 
-Đánh giá đúng bắt đầu bằng **định nghĩa đơn vị đo**. Một cột “giờ trực” thường trộn nhiều việc khác nhau.
+Accurate measurement begins with **defining units**. One "on-call hours" column typically blurs very different demands.
 
-| Khái niệm | Đơn vị | Ý nghĩa | Không nên suy ra |
+| Concept | Unit | Meaning | What not to infer |
 | --- | --- | --- | --- |
-| **Scheduled primary hours** | Giờ lịch | Khoảng một người chịu trách nhiệm primary | Bằng toàn bộ giờ làm việc tích cực |
-| **Scheduled backup hours** | Giờ lịch | Khoảng người được xếp dự phòng | Bằng thời gian đã bị gọi thực tế |
-| **Active response time** | Phút/giờ | Thời gian thực sự ACK/triage/giảm thiểu/phối hợp trong incident | Tự động phản ánh toàn bộ mất ngủ |
-| **Nighttime interruptions** | Lần gián đoạn | Số lần bị đánh thức/ngắt quãng trong khung nghỉ phù hợp | Là số giờ ngủ đã mất một cách chính xác |
-| **Incident ownership duration** | Giờ | Khoảng người giữ vai trò trong incident | Bằng thời gian liên tục thao tác kỹ thuật |
-| **Escalation workload** | Số lần và thời lượng | Khi backup/SME/IC được huy động | Chỉ tính cho người nhận page đầu tiên |
-| **Handover overhead** | Phút | Chuẩn bị, đối chiếu trạng thái, read-back, xác minh | Không cần tính vì “chỉ là họp” |
-| **Follow-up work** | Phút/giờ | Đối soát dữ liệu, postmortem, sửa runbook, ticket | Tất cả thuộc ca on-call |
-| **Standby restriction** | Định tính / theo policy | Mức ràng buộc sinh hoạt khi phải sẵn sàng đáp ứng | Có thể bỏ qua vì chưa có alert |
-| **Recovery/rest arrangement** | Có/không, mức thực hiện | Có lịch thay và thời gian hồi phục theo quy định | Có thể đo chính xác sức khỏe cá nhân |
+| **Scheduled primary hours** | Calendar hours | Window holding primary accountability | Equals active working hours |
+| **Scheduled backup hours** | Calendar hours | Window holding backup availability | Equals time actually paged |
+| **Active response time** | Minutes/hours | Time spent ACKing, triaging, mitigating, coordinating | Captures full sleep disruption |
+| **Nighttime interruptions** | Interruption count | Wake-ups/interruptions inside defined rest window | Exact lost sleep hours |
+| **Incident ownership duration** | Hours | Span holding an active incident role | Continuous hands-on keyboard work |
+| **Escalation workload** | Count & duration | Load placed on backup/SME/IC | Should not be billed solely to first recipient |
+| **Handover overhead** | Minutes | Prepping, syncing state, read-back, checks | Ignorable as "just a quick sync" |
+| **Follow-up work** | Minutes/hours | Data checks, postmortems, runbook edits, tickets | All happened inside the on-call shift |
+| **Standby restriction** | Qualitative / policy | Lifestyle constraints while staying reachable | Zero cost simply because no alert fired |
+| **Recovery/rest arrangement** | Yes/no, adherence | Relief and rest scheduled per policy | Direct measurement of personal health |
 
-**Thời gian standby và thời gian làm việc thực tế có thể được pháp luật/chính sách phân loại khác nhau** tùy phạm vi áp dụng. Bài này không tự quy đổi toàn bộ giờ standby thành giờ lao động hay quy định mức nghỉ bắt buộc; tổ chức phải áp dụng quy định lao động, hợp đồng và chính sách nhân sự có hiệu lực.
+**Standby hours vs. active work hours can carry distinct legal/policy classifications** depending on jurisdiction. This lesson does not convert standby time into labor hours or mandate specific rest rules; organizations must follow applicable labor laws, contracts, and HR policies.
 
-### 2.1. Một incident có thể tạo tải trên nhiều vai trò
+### 2.1. One Incident Creates Load Across Multiple Roles
 
-Ví dụ Sev1 Payment API:
+Example Payment API Sev1:
 
-- **Primary:** nhận page, xác minh tác động, rollback.
-- **Backup:** hỗ trợ kiểm tra lỗi region thứ hai, có thể bị gọi giữa đêm.
-- **IC:** điều phối, phân vai, cập nhật trạng thái.
-- **SME database:** kiểm tra replication, hỗ trợ failover.
-- **Communications:** chuẩn bị thông báo, trả lời khách hàng.
-- **Ngày hôm sau:** đối soát giao dịch, cập nhật runbook, postmortem.
+- **Primary:** takes page, verifies impact, executes rollback.
+- **Backup:** checks second-region errors, potentially paged overnight.
+- **IC:** coordinates, assigns roles, posts updates.
+- **Database SME:** checks replication, aids failover.
+- **Communications:** prepares notices, handles customer updates.
+- **Next day:** reconciles transactions, updates runbooks, writes postmortem.
 
-Nếu chỉ đếm page primary, đội sẽ **đánh giá thiếu tải** lên backup, SME và những người theo dõi hậu sự cố. Nếu cộng toàn bộ thời gian cùng một incident vào một người, đội sẽ **đánh giá quá tải** ở người đó. Mỗi phép đo phải gắn với **người/vai trò và hành động thực tế**, có khả năng đối chiếu.
+Counting only primary pages **underestimates load** on backup, SMEs, and post-incident owners. Crediting every minute of the incident to one engineer **overcounts** that person's effort. Tie measurements to **actual people/roles and verifiable actions**.
 
-## 3. Dữ liệu cần thu thập để đo tải thật
+## 3. Data to Collect for Real Workload Assessment
 
-Một bộ đánh giá có ích nên kết hợp dữ liệu tự động và thông tin vận hành được xác minh. Không cần theo dõi thói quen cá nhân ngoài công việc.
+Useful reviews blend automated telemetry with verified operational context without monitoring private personal habits outside work.
 
-### 3.1. Các nguồn dữ liệu
+### 3.1. Data Sources
 
-| Nguồn | Trường nên trích xuất | Hạn chế cần ghi |
+| Source | Fields to extract | Limitations to note |
 | --- | --- | --- |
-| **On-call schedule và override** | Service, ca, primary/backup, mốc có timezone, swap, người thay | Có tên trong lịch không chứng minh đang sẵn sàng |
-| **Paging events** | Alert ID/fingerprint, severity, người/đội nhận, thời gian gửi, ACK, escalation | Gửi thành công không đồng nghĩa người nhận thức dậy |
-| **Incident timeline** | Incident ID, tác động, vai trò, thời điểm mở/giảm thiểu/khôi phục, handoff | Một incident có nhiều người làm song song |
-| **Action/task tracker** | Công việc mở, owner, mốc bắt đầu/kết thúc, loại việc, kết quả | Ticket mở lâu không có nghĩa liên tục làm việc |
-| **Alert quality review** | Actionable, trùng, flapping, misroute, diagnostic-only, chưa rõ | Nhãn có tính chủ quan; cần tiêu chí nhất quán |
-| **Thay đổi production** | Change ID, người thực thi, mức rủi ro, thời gian review/rollback | Không phải mọi thao tác đều do pager kích hoạt |
-| **Diễn tập và kiểm thử** | No-ACK, fallback, coverage, thời gian tham gia | Tách drill khỏi sự cố thật |
-| **Phản hồi người trực** | Vướng mắc về gián đoạn, khó bàn giao, khả năng nghỉ phục hồi | Thu thập tự nguyện, tối thiểu và bảo mật |
-| **SLO/tác động người dùng** | SLI, số region/customer journey, mức độ và thời gian ảnh hưởng | Không dùng độ nặng incident để “quy lỗi” người trực |
+| **Schedules & overrides** | Service, shift, primary/backup, timestamps with time zone, swaps, replacements | Name on calendar does not prove readiness |
+| **Paging events** | Alert ID/fingerprint, severity, recipient/team, send time, ACK, escalation | Sent does not prove responder woke up |
+| **Incident timelines** | Incident ID, impact, roles, open/mitigation/recovery times, handoffs | Multiple responders work in parallel |
+| **Action/task trackers** | Open tasks, owners, start/end, type, outcomes | Long-open ticket does not mean continuous work |
+| **Alert quality reviews** | Actionable, duplicate, flapping, misroute, diagnostic-only, unknown | Labeling carries subjectivity; standardize criteria |
+| **Production changes** | Change ID, operator, risk level, review/rollback times | Not every edit comes from a page |
+| **Drills and tests** | No-ACK, fallback, coverage, participation time | Separate drills from real incidents |
+| **Responder feedback** | Friction around interruptions, handovers, recovery rest | Collect voluntarily, minimally, and confidentially |
+| **SLOs / user impact** | SLIs, regions/journeys affected, severity, duration | Never use incident severity to blame responders |
 
-### 3.2. Mẫu dữ liệu sự kiện tối thiểu
+### 3.2. Minimum Event Schema
 
 ~~~text
 event_id
@@ -117,536 +117,536 @@ work_minutes_estimated_or_verified
 relevant_change_or_ticket_link
 ~~~
 
-Không lưu **số điện thoại cá nhân, nội dung sức khỏe, thông tin gia đình, mật khẩu hoặc dữ liệu khách hàng** để tính tải. Dùng định danh vai trò hoặc ID nội bộ cần thiết, giới hạn quyền xem chi tiết và công bố báo cáo tổng hợp phù hợp.
+Never store **personal phone numbers, medical details, family info, passwords, or customer data** to compute load. Use role IDs or internal identifiers with restricted detail access and aggregated reporting.
 
-### 3.3. Đặt cửa sổ đánh giá
+### 3.3. Choosing Evaluation Windows
 
-Một tuần có thể bị ảnh hưởng bởi một Sev1 hiếm, trong khi một tháng có thể che một chuỗi đêm rất nặng. Nên xem song song:
+One week can be skewed by a rare Sev1, while a month can hide a brutal cluster of bad nights. View multiple horizons together:
 
-- **Theo ca:** xác định lần gián đoạn, thiếu owner và nhu cầu relief ngay.
-- **Theo tuần/rotation:** so sánh tải giữa các người và mức chồng lấn.
-- **Cửa sổ cuốn nhiều tuần:** nhìn xu hướng, tác động sau thay đổi alert hoặc lịch.
-- **Theo mùa cao điểm/sự kiện:** chuẩn bị phát hành, khuyến mại, migration hoặc ngày lễ.
-- **Theo loại incident/severity:** tránh kết luận sai do một giai đoạn có nhiều Sev1 hơn.
+- **Per shift:** spot acute disruptions, missing owners, and immediate relief needs.
+- **Per week / rotation:** compare load across responders and overlap friction.
+- **Multi-week rolling window:** spot trends and effects after rule or schedule changes.
+- **Peak seasons / events:** launches, promos, migrations, or holidays.
+- **By incident class / severity:** avoid misreading periods with unusually many Sev1s.
 
-Khi so sánh trước–sau, ghi **cùng định nghĩa, thời gian, coverage, loại dịch vụ và thay đổi lớn**. Không so sánh page của tuần bình thường với tuần migration như hai mẫu tương đương.
+When comparing before vs. after, align **definitions, durations, coverage, service mix, and major changes**. Never compare a quiet week against a major migration week as equivalent samples.
 
-## 4. Chuẩn hóa sự kiện để tránh tính trùng và thiên lệch
+## 4. Normalizing Events to Avoid Double-Counting and Bias
 
-### 4.1. Alert, page và incident là ba đơn vị khác nhau
+### 4.1. Alerts, Pages, and Incidents Are Three Different Units
 
-- **Alert:** điều kiện được bộ giám sát phát hiện.
-- **Page:** một lần notification gây gián đoạn dự kiến tới một responder hoặc tuyến.
-- **Incident:** một đơn vị điều phối tác động có thể bao gồm nhiều alert, page và người tham gia.
+- **Alert:** condition detected by monitoring.
+- **Page:** an intended interrupting notification sent to a responder or route.
+- **Incident:** an impact coordination record spanning potentially many alerts, pages, and responders.
 
-Một sự cố database có thể tạo 40 page từ 10 alert nhưng chỉ một incident. Khi tính:
+One database failure can generate 40 pages from 10 alerts yet remain one incident. When measuring:
 
-- **Page load**: đếm thông báo thực tế tới người trực, phân biệt các retry.
-- **Incident load**: đếm incident và độ phức tạp, severity, thời lượng.
-- **Interruption load**: đếm số lần gián đoạn khoảng nghỉ theo quy tắc đã công bố.
-- **Response effort**: ghi thời gian hoạt động thực tế hoặc ước lượng có phương pháp.
+- **Page load:** count actual pages sent to responders, distinguishing retries.
+- **Incident load:** count incidents plus complexity, severity, and duration.
+- **Interruption load:** count rest-window disruptions per published rules.
+- **Response effort:** track verified or methodically estimated active work minutes.
 
-Không “dedup” mọi page khỏi thống kê tải con người chỉ vì chúng gắn cùng incident; người trực **vẫn có thể bị đánh thức nhiều lần**. Ngược lại, không kết luận 40 incident vì có 40 notification.
+Never "dedup" pages out of human load metrics just because they share an incident ID—the responder **still got woken up multiple times**. Equally, never claim 40 incidents occurred because 40 notifications fired.
 
-### 4.2. Cách xử lý trường hợp đặc biệt
+### 4.2. Handling Edge Cases
 
-| Trường hợp | Cách xử lý dữ liệu |
+| Case | Data handling |
 | --- | --- |
-| **Primary không ACK, backup được gọi** | Ghi page và phản ứng trên cả hai tuyến; xác định ai nhận và thực hiện |
-| **ACK muộn sau khi backup đã tham gia** | Giữ timeline cả hai, tránh ghi hai người cùng là owner nếu không có phân vai |
-| **Alert retry cùng fingerprint** | Giữ số lần notification cho tải; nhóm liên kết incident để phân tích nhiễu |
-| **Một người kiêm primary và SME** | Không nhân đôi thời gian hoạt động nếu cùng làm một việc; gắn nhiều nhãn vai trò khi cần |
-| **Một người xử lý hai incident đồng thời** | Đếm hai incident nhưng tránh cộng trùng thời gian nếu dùng log thời gian tuyệt đối |
-| **Incident vượt mốc đổi ca** | Phân bổ effort theo người và khoảng thực; giữ owner/IC riêng |
-| **Page ở 23:59, triage qua 00:30** | Lưu timestamp và timezone, không cắt sai theo ngày |
-| **Cảnh báo bị silence** | Không tính page đã không gửi; phân tích rủi ro **missed critical** riêng |
-| **Diễn tập có page thử** | Phân loại exercise và tách khỏi tải sự cố thật, có thể tính chi phí đào tạo riêng |
-| **Người không có quyền tiếp nhận** | Ghi thời gian chờ, misroute và functional escalation; không đánh giá họ xử lý chậm do “năng lực cá nhân” |
+| **Primary misses ACK, backup paged** | Log pages and activity on both tracks; mark who accepted and acted |
+| **Late ACK after backup joined** | Keep both timelines; avoid counting two owners without split roles |
+| **Retried alert with same fingerprint** | Count notifications toward load; link to incident for noise analysis |
+| **One person acts as primary and SME** | Never double-count active minutes on the same work; tag multiple roles if needed |
+| **One person handles two concurrent incidents** | Count two incidents, avoid double-counting overlapping wall-clock effort |
+| **Incident crosses shift boundary** | Allocate effort by person and active window; keep IC/owners distinct |
+| **Page at 23:59, triage past 00:30** | Store timestamp with time zone; avoid splitting across days wrongly |
+| **Silenced alert** | Do not count unsent pages; track **missed critical** risk separately |
+| **Drill test pages** | Tag as exercise and exclude from live incident load; track training time separately |
+| **Responder lacked permissions** | Log wait time, misroute, and functional escalation; never mark them "slow due to individual skill" |
 
-### 4.3. Không suy diễn thời gian làm việc từ ACK tới resolved
+### 4.3. Never Infer Active Work From ACK-to-Resolved Duration
 
-Nếu một incident mở từ 02:00 đến 10:00, không thể kết luận primary làm liên tục **8 giờ**. Có thể có lúc chờ dữ liệu, bàn giao cho người khác hoặc đã tạm nghỉ. Ngược lại, một incident đóng sau 15 phút có thể gây **mất ngủ và gián đoạn** vượt quá 15 phút.
+An incident open from 02:00 to 10:00 does not prove primary worked **8 straight hours**. There may be waiting periods, handovers, or pauses. Conversely, a 15-minute incident at 02:00 can cause **sleep loss and disruption** far exceeding 15 minutes.
 
-Sử dụng cách đo nhất quán: interval hoạt động từ timeline, time tracking tối giản cho công việc lớn, và/hoặc ước lượng sau ca theo mức đủ để đánh giá tổng thể. Phải ghi **phần ước lượng** và không yêu cầu người trực báo cáo từng phút hoạt động riêng tư.
+Use consistent measurement: active intervals from timelines, lightweight logging on major work, and/or post-shift estimates sufficient for team visibility. Label **estimates clearly** and never force responders to log every minute of personal activity.
 
-## 5. Bộ chỉ số đánh giá cân bằng
+## 5. Balanced Evaluation Metrics
 
-### 5.1. Độ phủ và khả năng phản ứng
+### 5.1. Coverage and Responsiveness
 
-| Chỉ số | Công dụng | Sai lầm thường gặp |
+| Metric | Usefulness | Common pitfall |
 | --- | --- | --- |
-| **Coverage gap minutes** | Thời gian trong giờ hỗ trợ không có primary hoặc backup hợp lệ | Chỉ xét tên trên lịch mà không xét quyền/kênh |
-| **Qualified coverage** | Tỷ lệ thời gian có responder đủ kỹ năng, quyền, thiết bị | Đếm người mới chưa đủ điều kiện như người trực độc lập |
-| **No-ACK escalation rate** | Tỷ lệ page phải đi tới backup/tuyến cuối | Không xét alert nhiễu, lỗi thiết bị, lịch |
-| **Unowned critical duration** | Thời gian sự cố critical không có responder xác nhận | Loại khỏi thống kê các alert không bao giờ ACK |
-| **Time to engage** | Từ khi page tới khi có bằng chứng triage thật | Dùng ACK làm đại diện duy nhất cho xử lý |
+| **Coverage gap minutes** | Supported minutes missing valid primary or backup | Looking at calendar names without access/channels |
+| **Qualified coverage** | Time with skilled, authorized, reachable responder | Counting unready trainees as independent primary |
+| **No-ACK escalation rate** | Share of pages reaching backup/final tier | Ignoring alert noise, device bugs, stale schedules |
+| **Unowned critical duration** | Time critical outages lacked confirmed responder | Dropping never-ACKed alerts from statistics |
+| **Time to engage** | Page start to evidence of active triage | Treating ACK alone as active work |
 
-### 5.2. Tải công việc và gián đoạn
+### 5.2. Workload and Interruption
 
-| Chỉ số | Đơn vị | Diễn giải |
+| Metric | Unit | Interpretation |
 | --- | --- | --- |
-| **Pages per shift** | Lần/ca | Khối lượng notification thực tế theo người và ca |
-| **Actionable page share** | % page được review | Mức page có lý do khẩn cấp có thể hành động; nhãn unknown phải tách |
-| **Nighttime interruption count** | Lần/đêm hoặc ca | Số lần ngắt quãng trong khung nghỉ đã định nghĩa, không phải số giờ ngủ |
-| **Response effort** | Phút/ca hoặc kỳ | Thời gian xử lý thực tế và phối hợp đã ước lượng/xác minh |
-| **Incident count by severity** | Incident/ca | Tách số sự cố Sev1/Sev2 và độ phức tạp |
-| **Long-running incident exposure** | Số ca/giờ liên quan | Mức phải duy trì bối cảnh, bàn giao và thay người |
-| **Follow-up effort** | Phút/kỳ | Công việc sau khôi phục: đối soát, runbook, postmortem |
-| **Backup activation load** | Page/lần và effort | Backup đã gánh bao nhiêu, có thực sự còn khả dụng |
-| **Concurrent critical responsibilities** | Khoảng chồng lấn | Một người giữ nhiều luồng critical cùng lúc |
-| **Interrupted rest/recovery arrangements** | Tỷ lệ ca có bố trí relief đúng policy | Đo thực hiện quy trình, không suy đoán sức khỏe |
+| **Pages per shift** | Count/shift | Real notification volume by person and shift |
+| **Actionable page share** | % reviewed pages | Share with urgent actionable justification; keep unknown separate |
+| **Nighttime interruption count** | Count/night or shift | Disruptions inside defined rest window, not sleep hours |
+| **Response effort** | Minutes/shift or period | Estimated/verified active handling and coordination |
+| **Incident count by severity** | Incidents/shift | Separates Sev1/Sev2 volume and complexity |
+| **Long-running incident exposure** | Shifts/hours involved | Burden of context continuity, handovers, relief |
+| **Follow-up effort** | Minutes/period | Post-recovery reconciliation, runbooks, postmortems |
+| **Backup activation load** | Pages/count and effort | How much backup actually carried and stayed ready |
+| **Concurrent critical responsibilities** | Overlap duration | One person holding multiple critical tracks at once |
+| **Interrupted rest/recovery arrangements** | Share of shifts honoring relief policy | Measures process execution without probing medical health |
 
-### 5.3. Kết quả độ tin cậy cần theo dõi cùng
+### 5.3. Reliability Outcomes to Track Alongside
 
-- Thời gian phát hiện, ACK, bắt đầu triage, giảm thiểu và xác minh khôi phục.
-- Số incident Sev1/Sev2 không được định tuyến đúng hoặc thiếu người nhận.
-- Sự cố do thao tác xung đột hoặc bàn giao không rõ owner.
-- Truyền thông bị lỡ nhịp khi incident kéo dài.
-- Cảnh báo quan trọng bị mất sau khi điều chỉnh noise controls.
-- Hành động cải tiến đã đóng **và kiểm thử lại đạt**, không chỉ đổi config.
+- Time to detect, ACK, triage start, mitigate, and verify recovery.
+- Sev1/Sev2 incidents misrouted or unowned.
+- Incidents worsened by conflicting edits or unclear handovers.
+- Missed comms updates during prolonged incidents.
+- Critical alerts lost after tuning noise controls.
+- Improvement items closed **with passing retests**, not just config edits.
 
-**Số page giảm** và **thời gian phản hồi vẫn đạt** chưa đủ kết luận bền vững nếu đang để nhân sự ngủ ít, thiếu backup hoặc dồn việc hậu sự cố vào ca ngày.
+**Fewer pages** plus **steady response times** still do not prove sustainability if achieved via sleep deprivation, missing backup, or dumping post-incident cleanup onto daytime shifts.
 
-## 6. Công thức và những giới hạn cần hiểu
+## 6. Formulas and Limits to Understand
 
-### 6.1. Tỷ lệ có thể hành động
+### 6.1. Actionable Share
 
 ~~~text
 Actionable page share (%) =
-    Số page được review là cần hành động khẩn cấp
-    ------------------------------------------------ × 100
-      Tổng số page đã được review trong cùng phạm vi
+    Reviewed pages requiring urgent action
+    -------------------------------------- × 100
+       Total reviewed pages in same scope
 
 Non-actionable page share (%) =
-    Số page được review là không cần hành động khẩn cấp
-    --------------------------------------------------- × 100
-         Tổng số page đã được review trong cùng phạm vi
+    Reviewed pages requiring no urgent action
+    ----------------------------------------- × 100
+         Total reviewed pages in same scope
 ~~~
 
-Nếu 20 page đã review gồm 12 actionable, 5 non-actionable và 3 unknown, mẫu số phân loại rõ là 17 hay 20 **phải được công bố**. Không ngầm coi unknown là actionable hoặc non-actionable theo kết quả mong muốn.
+If 20 reviewed pages split into 12 actionable, 5 non-actionable, and 3 unknown, **state explicitly whether the denominator is 17 or 20**. Never silently fold unknowns into whichever side flatters results.
 
-### 6.2. Page/ca và effort/ca
+### 6.2. Pages/Shift and Effort/Shift
 
 ~~~text
 Pages per observed shift =
-    Tổng số notification thực tế tới responder trong phạm vi
-    --------------------------------------------------------
-                     Số ca được quan sát
+    Total actual notifications to responders in scope
+    -------------------------------------------------
+                 Number of observed shifts
 
 Active response effort per observed shift =
-    Tổng số phút hoạt động được ghi/ước lượng cho các ca
+    Total logged/estimated active minutes across shifts
     ---------------------------------------------------
-                       Số ca được quan sát
+                 Number of observed shifts
 ~~~
 
-Nên so sánh **theo vai trò** (primary, backup, IC, SME) và độ dài ca. Nếu một ca dài 8 giờ, ca khác 24 giờ, chỉ so page/ca có thể gây hiểu nhầm; thêm **page theo giờ được xếp trực** như một tỷ lệ phơi nhiễm, nhưng nhớ rằng đó vẫn không phải giờ làm việc thực.
+Compare **by role** (primary, backup, IC, SME) and shift length. Comparing pages/shift between an 8-hour shift and a 24-hour shift misleads; add **pages per scheduled hour** as an exposure rate while remembering scheduled hours still differ from active work.
 
-### 6.3. Độ phủ
+### 6.3. Coverage
 
 ~~~text
 Qualified primary coverage (%) =
-    Số phút trong giờ hỗ trợ có primary đủ điều kiện
-    ------------------------------------------------ × 100
-               Tổng số phút hỗ trợ cam kết
+    Supported minutes with eligible primary
+    --------------------------------------- × 100
+        Total committed support minutes
 
 Qualified primary-and-backup coverage (%) =
-    Số phút trong giờ hỗ trợ có cả primary và backup hợp lệ
-    ------------------------------------------------------ × 100
-                     Tổng số phút hỗ trợ cam kết
+    Supported minutes with both valid primary and backup
+    ---------------------------------------------------- × 100
+               Total committed support minutes
 ~~~
 
-Nếu policy không yêu cầu backup ở một lớp dịch vụ, cần đo đúng mức cam kết đó thay vì tự đặt mục tiêu mới. Ngược lại, đừng bỏ backup khỏi phép đo chỉ để báo coverage đẹp khi policy thực tế yêu cầu.
+Where policy does not mandate backup for a service tier, measure against that tier's true commitment rather than inventing fake targets. Conversely, never omit backup from coverage metrics to make charts look green when policy requires it.
 
-### 6.4. Dữ liệu nhỏ, percentile và trung bình
+### 6.4. Small Samples, Percentiles, and Averages
 
-Với ít ca hoặc ít incident, **P95 page/ca, P95 TTA** có thể biến động rất mạnh vì một sự kiện. Cần kèm:
+With few shifts or incidents, **P95 pages/shift or P95 TTA** swings wildly from one event. Always include:
 
-- Kích thước mẫu, khoảng quan sát và phân bố/ngoại lệ.
-- Median hoặc khoảng thường gặp, không chỉ trung bình.
-- Các ca có Sev1 dài và ca không có page.
-- Dữ liệu bị thiếu, đặc biệt các sự kiện không ACK.
-- Sự khác nhau giữa **số notification** và **số lần thực sự bị đánh thức**.
+- Sample size, observation window, and distribution/outliers.
+- Median or typical range alongside means.
+- Breakdown of shifts with long Sev1s vs. quiet shifts.
+- Missing data, especially unACKed events.
+- Distinction between **notification count** and **actual wake-up count**.
 
-Không sử dụng một ngưỡng thống kê duy nhất làm đánh giá sức khỏe hoặc năng lực cá nhân.
+Never use a single statistical threshold to evaluate individual health or performance.
 
-## 7. Dùng lịch để tính nhu cầu coverage, không đánh đồng với workload
+## 7. Sizing Coverage From Schedules Without Confusing It With Workload
 
-### 7.1. Phép tính role-hours minh họa
+### 7.1. Illustrative Role-Hours Calculation
 
-Một dịch vụ hỗ trợ **24 giờ/ngày × 7 ngày/tuần** có:
+A service committed **24 hours/day × 7 days/week** requires:
 
 ~~~text
-Primary coverage requirement = 24 × 7 = 168 primary role-hours/tuần
-Backup coverage requirement  = 24 × 7 = 168 backup role-hours/tuần
-Tổng = 336 scheduled role-hours/tuần
+Primary coverage requirement = 24 × 7 = 168 primary role-hours/week
+Backup coverage requirement  = 24 × 7 = 168 backup role-hours/week
+Total = 336 scheduled role-hours/week
 ~~~
 
-Nếu có **6 kỹ sư** thay nhau đảm nhiệm cả primary và backup và phân bổ lý tưởng đều nhau, mức phân công lịch trung bình là:
+With **6 engineers** rotating primary and backup evenly under ideal distribution, average schedule load is:
 
 ~~~text
-336 scheduled role-hours / 6 người = 56 role-hours/người/tuần
+336 scheduled role-hours / 6 people = 56 role-hours/person/week
 ~~~
 
-**56 role-hours không có nghĩa mỗi người làm 56 giờ công việc tích cực.** Nó chỉ mô tả tổng thời gian một người được xếp ở vai trò trực hoặc dự phòng. Việc lịch standby có được tính là thời gian làm việc, trả công, nghỉ bù hoặc giới hạn pháp lý phải theo **chính sách và quy định áp dụng**, không suy ra từ phép chia này.
+**56 role-hours does not mean 56 hours of active work.** It merely expresses scheduled standby coverage. Whether standby time counts as working time, pay, compensatory rest, or legal limits follows **applicable law and organizational policy**, never this arithmetic alone.
 
-### 7.2. Vì sao tăng số người chưa chắc giảm việc thực
+### 7.2. Why Adding Headcount Alone Often Fails to Cut Real Work
 
-Nếu một đội 6 người có 60 page không hữu ích mỗi tuần, việc tăng lên 8 người có thể giảm page trung bình mỗi người nhưng:
+If a 6-person team gets 60 useless pages a week, expanding to 8 engineers cuts pages per person slightly, yet:
 
-- Tín hiệu không hữu ích vẫn tồn tại; tổng chi phí gián đoạn của đội không biến mất.
-- Có thêm người cần onboarding, diễn tập và duy trì quyền truy cập.
-- Một chuyên gia duy nhất vẫn có thể bị gọi gần như mọi incident.
-- Số lần bàn giao có thể tăng và làm mất bối cảnh nếu không có runbook tốt.
+- Useless signals persist; total team disruption stays high.
+- More people require onboarding, drills, and access maintenance.
+- One sole specialist may still get paged for nearly every outage.
+- Handovers multiply and leak context without strong runbooks.
 
-Cần cùng lúc kiểm tra **chất lượng alert, giảm toil, phân phối kỹ năng và năng lực nhân sự**, không chỉ kích thước roster.
+Address **alert quality, toil reduction, skill distribution, and staffing** together—not roster headcount alone.
 
-### 7.3. Khi nào lịch không thể đủ năng lực?
+### 7.3. When a Schedule Cannot Sustain Capacity
 
-Một lịch có tên người ở mọi ô vẫn có thể không khả thi nếu:
+A calendar with names in every slot is still unfeasible when:
 
-- Một người là primary của hai dịch vụ critical có thể phát Sev1 đồng thời.
-- Backup không có quyền production hoặc bị xếp ca chính trùng khoảng thời gian.
-- Ca dài qua nhiều đêm mà không có cơ chế relief/nghỉ phục hồi.
-- Không ai nắm đủ kiến thức về dependency ngoài giờ.
-- Có nhân sự nghỉ phép, ngày lễ hoặc offboarding nhưng lịch chưa cập nhật.
-- Đội không thể kiểm tra kênh paging/SSO hoặc emergency call tree.
-- Công việc incident/hậu sự cố vượt quá năng lực của khung làm việc bình thường.
+- One person sits primary on two critical services that can Sev1 together.
+- Backup lacks production permissions or holds overlapping primary duty elsewhere.
+- Shifts span many consecutive nights without relief/rest rules.
+- Nobody knows key after-hours dependencies.
+- Leave, holidays, or offboardings sit unsynced in the calendar.
+- Team cannot verify paging/SSO or emergency call trees.
+- Incident and follow-up work swamps normal working hours.
 
-Trong trường hợp đó, cần **xử lý rủi ro coverage và công bố năng lực thực**, thay vì hứa thời gian phản ứng không có nguồn lực bảo đảm.
+In those cases, **address coverage risk and communicate real capacity** rather than promising response times lacking backing resources.
 
-## 8. Ví dụ định lượng: cùng số ca nhưng tải rất khác
+## 8. Quantitative Example: Equal Shifts, Very Different Load
 
-**Bối cảnh giả định:** Trong một kỳ thử nghiệm gồm **8 ca đêm** của Payment API production, mỗi người nhận **2 ca có thời lượng bằng nhau**. Dữ liệu sau đã được review và chỉ dùng để minh họa; không đại diện một tháng vận hành thật.
+**Hypothetical context:** In a pilot of **8 night shifts** on production Payment API, four engineers each took **2 equal-length shifts**. Data below is reviewed and illustrative only—not representative of a full production month.
 
-| Responder | Số ca | Tổng page | Page actionable | Page không actionable | Phút xử lý thực | Gián đoạn nghỉ được ghi |
+| Responder | Shifts | Total pages | Actionable pages | Non-actionable pages | Active minutes | Logged rest interruptions |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | **An** | 2 | 15 | 8 | 7 | 210 | 5 |
-| **Bình** | 2 | 6 | 4 | 2 | 80 | 2 |
+| **Binh** | 2 | 6 | 4 | 2 | 80 | 2 |
 | **Chi** | 2 | 10 | 3 | 7 | 150 | 4 |
-| **Dũng** | 2 | 3 | 3 | 0 | 240 | 1 |
-| **Tổng** | **8** | **34** | **18** | **16** | **680** | **12** |
+| **Dung** | 2 | 3 | 3 | 0 | 240 | 1 |
+| **Total** | **8** | **34** | **18** | **16** | **680** | **12** |
 
-Giả định các page đã được phân loại đầy đủ trong ví dụ này; ngoài đời, cần báo mục **unknown** nếu có.
+Assume all pages in this sample were classified; in real life, report **unknown** separately if present.
 
-### 8.1. Tính chỉ số đúng
+### 8.1. Computing Metrics Accurately
 
-- **Page/ca của đội:** 34 / 8 = **4,25 page/ca**.
-- **Actionable share:** 18 / 34 ≈ **52,9%**.
-- **Non-actionable share:** 16 / 34 ≈ **47,1%**.
-- **Tổng phút xử lý thực:** 680 phút = **11 giờ 20 phút**.
-- **Phút xử lý trung bình mỗi ca:** 680 / 8 = **85 phút/ca**.
-- **Page/ca của An:** 15 / 2 = **7,5**; của Dũng: 3 / 2 = **1,5**.
-- **Phút xử lý mỗi ca của An:** 210 / 2 = **105 phút**; của Dũng: 240 / 2 = **120 phút**.
-- **Gián đoạn/ca của Chi:** 4 / 2 = **2**; của Bình: 2 / 2 = **1**.
+- **Team pages/shift:** 34 / 8 = **4.25 pages/shift**.
+- **Actionable share:** 18 / 34 ≈ **52.9%**.
+- **Non-actionable share:** 16 / 34 ≈ **47.1%**.
+- **Total active minutes:** 680 minutes = **11 hours 20 minutes**.
+- **Mean active minutes/shift:** 680 / 8 = **85 minutes/shift**.
+- **An's pages/shift:** 15 / 2 = **7.5**; Dung's: 3 / 2 = **1.5**.
+- **An's active min/shift:** 210 / 2 = **105 min**; Dung's: 240 / 2 = **120 min**.
+- **Chi's interruptions/shift:** 4 / 2 = **2**; Binh's: 2 / 2 = **1**.
 
-Đừng nhầm trung bình **4,25 page/ca của đội** với median của từng ca. Bảng đã được tổng hợp theo người, không chứa page của từng ca riêng, nên **không thể tính median page/ca thực** từ bảng này.
+Do not confuse the **team mean of 4.25 pages/shift** with per-shift median. This table aggregates by person rather than listing each of the 8 shifts separately, so **true per-shift median cannot be computed** from it.
 
-### 8.2. Điều dữ liệu cho thấy
+### 8.2. What the Data Shows
 
-1. **Phân ca bằng nhau không đồng nghĩa tải bằng nhau:** mỗi người đều có 2 ca, nhưng An nhận 15 page còn Dũng nhận 3.
-2. **Ít page chưa chắc nhẹ:** Dũng chỉ có 3 page nhưng xử lý 240 phút, có thể do một incident dài.
-3. **Tải gián đoạn khác effort:** Chi có 4 lần gián đoạn được ghi dù chỉ 150 phút xử lý.
-4. **Gần một nửa page không actionable:** đây là giả thuyết ưu tiên review chất lượng alert, không phải lệnh tắt ngay 16 page.
-5. **Mẫu chỉ có 8 ca:** chưa đủ kết luận An luôn chịu tải cao hơn; cần xem nhiều vòng, ngày lễ, cao điểm và loại incident.
+1. **Equal shifts do not mean equal load:** everyone worked 2 shifts, yet An took 15 pages while Dung took 3.
+2. **Fewer pages does not mean light work:** Dung had 3 pages yet spent 240 active minutes, likely on one long incident.
+3. **Interruption load differs from effort:** Chi absorbed 4 interruptions despite only 150 active minutes.
+4. **Nearly half of pages were non-actionable:** strong hypothesis to review alert quality, not an order to blindly delete 16 rules.
+5. **Sample is only 8 shifts:** too small to conclude An always draws heavier shifts; check across more rotations, holidays, peaks, and incident types.
 
-### 8.3. Không nên đưa ra kết luận nào?
+### 8.3. Conclusions Never to Draw
 
-**Sai:** “Dũng được nghỉ nhiều nhất nên phải xếp thêm ca cho Dũng.” Dũng có tổng phút xử lý lớn nhất và có thể vừa trải qua một Sev1 nghiêm trọng.
+**Wrong:** "Dung got the most rest, so give Dung extra shifts." Dung had the highest active minutes and may have endured a brutal Sev1.
 
-**Sai:** “Chi ít phút xử lý nên có thể nhận nhiều page hơn.” Chi có thể bị nhiều lần gián đoạn, mỗi lần làm giảm chất lượng nghỉ dù không tốn nhiều phút kỹ thuật.
+**Wrong:** "Chi had few active minutes, so Chi can take more pages." Chi suffered multiple interruptions, each harming rest quality regardless of brief technical effort.
 
-**Sai:** “Cần xóa 16 page không actionable ngay.” Phải phân loại nguyên nhân, kiểm thử guardrail Sev1 và rủi ro dữ liệu trước khi sửa alert.
+**Wrong:** "Delete all 16 non-actionable alerts immediately." Classify causes, verify Sev1 guardrails, and check data risks first.
 
-**Sai:** “Có 680 phút xử lý, nên cả đội chỉ tốn 11 giờ 20 phút on-call.” Chưa tính hạn chế standby, gián đoạn, handover và việc sau ca; 680 phút chỉ là tổng effort theo định nghĩa ví dụ.
+**Wrong:** "680 active minutes means the team only spent 11h 20m on call." Excludes standby constraints, disruptions, handovers, and post-shift work; 680 minutes measures only defined active minutes.
 
-### 8.4. Bước phân tích tiếp theo
+### 8.4. Next Analytical Questions
 
-Người phụ trách đánh giá nên lấy dữ liệu chi tiết hơn:
+Reviewers should inspect finer details:
 
-- Những page nào thuộc cùng incident và gây đánh thức lặp?
-- Các ca có cùng độ dài, cùng khung giờ và cùng lượng khách hàng không?
-- Dũng có tham gia Sev1 dài hay là dữ liệu effort được ghi khác cách?
-- Backup/SME đã phải làm bao lâu và ai bị gọi ngoài lịch?
-- Có ca nào ngay sau đêm incident vẫn phải làm deployment rủi ro cao?
-- Có phân bố tải theo tuần khác so với bảng 8 ca không?
+- Which pages belonged to one incident and caused repeated wake-ups?
+- Did shifts share equal length, hours, and customer traffic?
+- Did Dung handle a long Sev1, or were effort minutes logged inconsistently?
+- How much load hit backups/SMEs or unscheduled helpers?
+- Did anyone run high-risk daytime deploys right after an overnight outage?
+- Does multi-week distribution match this 8-shift snapshot?
 
-## 9. Đánh giá công bằng: cân bằng trách nhiệm chứ không chia đều con số
+## 9. Evaluating Fairness: Balancing Responsibility, Not Identical Numbers
 
-### 9.1. Nhiều hình thức công bằng
+### 9.1. Multiple Dimensions of Fairness
 
-| Góc nhìn | Cần so sánh | Vì sao cần |
+| Perspective | What to compare | Why it matters |
 | --- | --- | --- |
-| **Công bằng lịch** | Primary/backup, cuối tuần, ngày lễ, ca đêm theo chu kỳ | Tránh một người bị xếp các khung khó liên tục |
-| **Công bằng gián đoạn** | Số lần bị gọi ngoài giờ, đêm có đánh thức, page lặp | Bảo vệ thời gian nghỉ thực tế |
-| **Công bằng effort** | Phút xử lý, incident kéo dài, việc hậu sự cố | Giảm tích tụ công việc không thấy trên lịch |
-| **Công bằng độ phức tạp** | Severity, quyết định rủi ro cao, SME hiếm | Tránh tập trung mọi quyết định khó vào một người |
-| **Công bằng khả năng nghỉ** | Có người thay và giảm tải sau Sev1 hay không | Người vừa xử lý đêm dài không phải gánh ca sáng như bình thường |
-| **Công bằng cơ hội học** | Onboarding, shadow, quyền phù hợp và hỗ trợ từ SME | Đội dần giảm phụ thuộc vào một cá nhân |
+| **Schedule fairness** | Primary/backup, weekends, holidays, night shifts over cycles | Prevents trapping one person in tough slots |
+| **Interruption fairness** | Off-hours call counts, disrupted nights, repeat pages | Protects real rest |
+| **Effort fairness** | Active minutes, prolonged incidents, post-incident tasks | Curbs hidden off-schedule load |
+| **Complexity fairness** | Severity, high-risk decisions, scarce SME load | Prevents funneling every hard ruling to one person |
+| **Recovery fairness** | Whether relief and post-Sev1 workload reduction actually occur | Prevents night responders working full high-risk days |
+| **Learning fairness** | Onboarding, shadowing, proper permissions, SME coaching | Gradually eliminates single-person dependencies |
 
-Một chính sách tốt không nhất thiết mỗi người có **đúng cùng số page** trong từng tuần. Sự cố ngẫu nhiên, vai trò và năng lực khác nhau. Đội nên xem **xu hướng dài hạn, sự chênh lệch kéo dài và mức có thể thay đổi**.
+Good policy does not force **identical weekly page counts**. Randomness, roles, and skills vary. Track **long-term trends, persistent skews, and controllable drivers**.
 
-### 9.2. Đo tập trung tải nhưng không xếp hạng cá nhân
+### 9.2. Measuring Load Concentration Without Individual Rankings
 
-Có thể xem **tỷ trọng page/effort theo nhóm responder** qua nhiều vòng để phát hiện phụ thuộc người. Ví dụ An có 15/34 ≈ **44,1% số page** của mẫu dù chỉ giữ 2/8 = **25% ca**.
+Track **page/effort share across responder groups** over multiple cycles to spot concentration. For example, An absorbed 15/34 ≈ **44.1% of pages** while holding 2/8 = **25% of shifts**.
 
-Đây là **tín hiệu đặt câu hỏi**, không phải phán quyết thiếu công bằng. Có thể An nhận đúng hai đêm xảy ra incident lớn hoặc alert bị misroute. Khi có đủ dữ liệu, cần xem nguyên nhân theo **khung thời gian, service, rule, severity và lịch** rồi mới điều chỉnh.
+This is a **prompt for inquiry**, not proof of unfairness. An may simply have caught two big incident nights or a misrouted rule. Inspect **time windows, services, rules, severities, and schedules** before tuning.
 
-### 9.3. Đặc biệt theo dõi SME và backup
+### 9.3. Watch SMEs and Backups Closely
 
-Một SME database có thể không nằm trong primary schedule nhưng bị gọi mỗi khi có Sev1. Nếu không tính những lần hỗ trợ này, tổ chức có thể tưởng đã phân phối công bằng trong đội sản phẩm, trong khi **gánh nặng thực tế dồn vào Data Platform hoặc một cá nhân**.
+A database SME might not sit on the primary schedule yet get paged on every Sev1. Ignoring SME support can make product-team metrics look balanced while **real strain piles onto Data Platform or one specialist**.
 
-Nên đo **toàn bộ responder được huy động**, không chỉ người đầu tiên ACK. Hãy phân biệt workload của các team và quyền hạn khi cần lập kế hoạch đào tạo, giảm phụ thuộc hoặc bổ sung nguồn lực.
+Measure **all mobilized responders**, not just the first ACK. Track team-level load and permission gaps when planning training, decoupling dependencies, or adding headcount.
 
-## 10. Mô hình hóa nhu cầu năng lực theo kịch bản
+## 10. Scenario Modeling for Capacity Needs
 
-Đánh giá tính bền vững không chỉ hỏi “lịch tháng trước có ổn không”, mà còn hỏi “nếu tải tăng hoặc một người vắng, lịch có còn an toàn?”.
+Sustainability asks not just "was last month okay?" but "if traffic jumps or someone is out, does the schedule stay safe?"
 
-### 10.1. Các đầu vào cho mô hình
+### 10.1. Model Inputs
 
-- Giờ hỗ trợ, mức độ critical, yêu cầu primary/backup và tuyến cuối.
-- Số nhân sự **đủ năng lực trực độc lập** theo service, không chỉ tổng headcount.
-- Số ca và thời lượng, quy định nghỉ, lịch lễ/nghỉ phép, yêu cầu overlap.
-- Page/ca và distribution, phần actionable/trùng/misroute.
-- Effort theo severity và workstream, khả năng xuất hiện incident đồng thời.
-- Số lần backup/SME cần hỗ trợ ngoài giờ và thời gian handover.
-- Chỉ số độ trễ, SLI khách hàng, tần suất escalation và coverage gap.
-- Năng lực hồi phục sau Sev1 và khoảng thời gian cần bố trí người thay.
+- Support hours, criticality, primary/backup, and final-tier rules.
+- Count of **independently qualified responders** per service, not raw headcount.
+- Shift counts and lengths, rest rules, holidays/leave, overlap needs.
+- Pages/shift distribution plus actionable/duplicate/misroute shares.
+- Effort by severity and workstream, concurrent incident likelihood.
+- Off-hours backup/SME escalations and handover overhead.
+- Latency, customer SLIs, escalation rates, coverage gaps.
+- Post-Sev1 recovery capacity and relief duration.
 
-### 10.2. Các kịch bản nên thử
+### 10.2. Scenarios to Stress-Test
 
-| Kịch bản | Giả định | Câu hỏi cần trả lời |
+| Scenario | Assumption | Question to answer |
 | --- | --- | --- |
-| **Baseline** | Tải và nhân sự hiện tại | Đội có thực hiện được lịch, backup và nghỉ phục hồi không? |
-| **Một người nghỉ đột xuất** | Responder đủ quyền không sẵn sàng trong một ca | Ai thay, có mất backup hoặc double-book không? |
-| **Một Sev1 kéo dài qua hai ca** | Incident liên tục cần IC/technical lead/SME | Ai nhận alert mới, ai relief người xử lý cũ? |
-| **Hai Sev1 đồng thời** | Hai dịch vụ critical suy giảm cùng lúc | Có thể chia hai workstream và điều phối song song không? |
-| **Page storm** | Alert trùng tăng mạnh từ một dependency | Chống nhiễu có bảo toàn critical mới? |
-| **Cao điểm lưu lượng** | Thêm khách hàng/transaction hoặc migration | Tải sự cố và công việc vận hành thay đổi ra sao? |
-| **Mất paging/SSO** | Đường nhận alert chính không khả dụng | Call tree dự phòng có đủ người và độc lập không? |
-| **SME duy nhất vắng** | Chuyên gia hiếm không thể liên hệ | Có runbook, người được đào tạo và quyền hợp lệ khác không? |
-| **Đổi service owner** | Chuyển dịch vụ sang đội mới | Catalog, route, quyền, lịch, việc mở có được chuyển giao đầy đủ? |
+| **Baseline** | Current load and staffing | Can the team sustain schedules, backup, and rest? |
+| **Sudden absence** | Authorized responder unavailable for a shift | Who covers without losing backup or double-booking? |
+| **Multi-shift Sev1** | Prolonged outage needing IC/tech lead/SME | Who takes new alerts, who relieves outgoing responders? |
+| **Two concurrent Sev1s** | Two critical services degrade at once | Can we split two streams and coordinate in parallel? |
+| **Page storm** | Massive duplicate burst from one dependency | Does noise control still surface new critical alerts? |
+| **Traffic peak** | More customers/transactions or migration | How do incident load and ops work scale? |
+| **Paging/SSO outage** | Primary alerting path down | Does fallback call tree have staffed, independent paths? |
+| **Sole SME absent** | Scarce expert unreachable | Do runbooks, trained backups, and valid rights exist? |
+| **Service owner transfer** | Service moves to new team | Are catalog, routes, rights, schedules, and open work synced? |
 
-### 10.3. Cách kiểm tra tính khả thi
+### 10.3. Feasibility Verification Questions
 
-Với mỗi kịch bản, phải trả lời ít nhất:
+For each scenario, answer at least:
 
-1. **Ai nhận alert mới** ở từng thời điểm?
-2. **Ai tiếp tục incident đang mở** và nhận thay sau khi người cũ cần nghỉ?
-3. **Backup/tuyến cuối** còn độc lập và đủ năng lực không?
-4. **Nguồn lực hiếm** nào bị xếp chồng?
-5. Có khoảng **unowned work** hoặc **unowned critical alert** không?
-6. Có thể duy trì **truyền thông, logging và xác minh khôi phục** không?
-7. Sau sự cố, đội có đủ người **nghỉ phục hồi** và xử lý công việc thường ngày không?
+1. **Who takes new alerts** at every point?
+2. **Who continues open incidents** and relieves tired responders?
+3. Do **backup/final tiers** remain independent and qualified?
+4. Which **scarce skills** get double-booked?
+5. Do any **unowned tasks** or **unowned critical alerts** appear?
+6. Can **comms, logging, and recovery checks** continue cleanly?
+7. Afterward, can staff take **recovery rest** while normal work proceeds?
 
-Nếu mô hình không đáp ứng một kịch bản critical hợp lý, hãy ghi rõ **giới hạn năng lực và hành động giảm rủi ro**, không tự động nâng kỳ vọng của từng người.
+If a schedule fails a realistic critical scenario, document the **capacity gap and risk mitigation**—never silently inflate individual expectations.
 
-## 11. Phân tích khả năng chịu tải của lịch và luồng công việc
+## 11. Analyzing Peak Load and Effort Components
 
-### 11.1. Phân biệt peak và average
+### 11.1. Separating Peaks From Averages
 
-Một đội có thể có trung bình 4 page/ca, nhưng tập trung **20 page trong hai giờ** khi một dependency lỗi. Trung bình không phản ánh:
+A team averaging 4 pages/shift can still get hit by **20 pages in two hours** during a dependency outage. Averages hide:
 
-- Tải thông tin và gián đoạn liên tục.
-- Nhu cầu mở IC, gọi SME, communications và scribe đồng thời.
-- Khả năng xuất hiện incident thứ hai độc lập.
-- Năng lực bàn giao khi ca sắp kết thúc.
-- Việc người trực có thể nghỉ sau đêm đó hay không.
+- Continuous info overload and interruptions.
+- Concurrent demand for IC, SME, comms, and scribe.
+- Risk of a second independent incident arriving.
+- Handover bottlenecks near shift end.
+- Whether the responder can sleep afterward.
 
-Nên theo dõi **phân bố theo ca và theo khung giờ**, không chỉ tổng tháng. Khi dữ liệu ít, mô tả **các ca nặng cụ thể** có ích hơn ước lượng percentile thiếu ổn định.
+Inspect **per-shift and time-of-day distributions**, not just monthly totals. With small samples, reviewing **concrete heavy shifts** beats unstable percentiles.
 
-### 11.2. Mô hình effort cần tách thành phần
+### 11.2. Separating Effort Components
 
 ~~~text
-Tổng effort ứng phó trong kỳ (theo định nghĩa) =
-    thời gian triage thực
-  + thời gian giảm thiểu/khôi phục thực
-  + thời gian điều phối và truyền thông được ghi
-  + thời gian handover
-  + thời gian follow-up thuộc phạm vi kỳ
+Total period response effort (per definition) =
+    actual triage time
+  + actual mitigation/recovery time
+  + logged coordination and comms time
+  + handover time
+  + in-period follow-up time
 
-Không cộng:
-  - giờ standby chưa có hoạt động vào effort kỹ thuật,
-  - các interval trùng nhau hai lần cho cùng một người,
-  - toàn bộ thời gian ticket/incident ở trạng thái mở.
+Exclude:
+  - inactive standby hours from technical effort,
+  - overlapping intervals double-counted for one person,
+  - raw total duration a ticket/incident remained open.
 ~~~
 
-Đây là **phép phân loại vận hành**, không phải công thức chấm công hay xác định nghĩa vụ trả lương. Việc xếp loại thời gian làm việc chính thức cần đối chiếu quy định áp dụng.
+This is an **operational classification**, not payroll timekeeping or wage calculation. Official work-hour rules follow applicable law and HR policy.
 
-### 11.3. Tải không chỉ là phút xử lý
+### 11.3. Load Is More Than Active Minutes
 
-Một incident mà responder bị gọi lúc 02:00 rồi giải quyết trong 5 phút vẫn có thể làm gián đoạn phần còn lại của giấc ngủ. Vì vậy, mô hình nên ghi **event gián đoạn** riêng. Không bắt người trực phải khai báo thời lượng ngủ, trạng thái sức khỏe hoặc lịch sinh hoạt cá nhân để có metric.
+A single 02:00 page solved in 5 minutes can ruin the rest of the night's sleep. Record **interruption events** separately. Never force responders to report personal sleep hours, medical states, or private schedules to generate metrics.
 
-Có thể sử dụng **phản hồi tổng hợp** về mức ràng buộc của ca trực, khả năng tham gia công việc sáng hôm sau và mức sẵn sàng nhận ca tiếp theo; việc thu thập phải tự nguyện, phù hợp chính sách riêng tư.
+Teams may collect **aggregated feedback** on shift disruption, next-morning readiness, and rotation sustainability—strictly voluntary and privacy-respecting.
 
-## 12. Lựa chọn phương án cải tiến theo nguyên nhân
+## 12. Matching Fixes to Root Causes
 
-### 12.1. Không có một giải pháp chung cho mọi loại tải
+### 12.1. No Single Fix Fits All Load Types
 
-| Kết quả đánh giá | Hành động ưu tiên | Guardrail |
+| Finding | Priority action | Guardrail |
 | --- | --- | --- |
-| Nhiều page trùng, không actionable | Review rule, dedup, grouping, duration, runbook | Không làm mất Sev1, rủi ro dữ liệu/bảo mật |
-| Sự cố nghiêm trọng ít nhưng rất dài | Bố trí relief responder/IC, overlap, tăng kỹ năng backup | Không tạo khoảng trống owner hoặc operator kép |
-| Page đến sai đội | Sửa catalog/ownership/routing, kiểm thử tuyến | TTA, khả năng ACK và no-ACK fallback |
-| Một SME bị gọi gần như mọi lần | Đào tạo đội, mở rộng người có quyền hợp lệ, runbook | Không trao quyền rộng thiếu kiểm soát |
-| Ca đêm/cuối tuần lệch dài hạn | Cân chỉnh rotation và thay ca, đánh giá tập quán nghỉ | Không tạo lịch chồng lấn hoặc giảm coverage |
-| Nhiều sự cố đồng thời | Thêm responder, chia workstream, quy tắc IC | Một owner rõ cho mỗi đầu việc |
-| Công việc hậu sự cố chiếm phần lớn thời gian | Tách backlog, ưu tiên hóa, tự động hóa an toàn | Không bỏ đối soát dữ liệu và follow-up quan trọng |
-| Alert thường xuyên flapping | Hysteresis/duration theo chính sách đã backtest | Không phát hiện muộn rủi ro cấp bách |
-| Không có người thay đủ điều kiện | Điều chỉnh cam kết/nguồn lực, đào tạo, tuyến hỗ trợ khẩn cấp | Không hứa 24×7 chỉ bằng một người |
-| Nhiều ca bị gián đoạn liên tiếp | Tổ chức nghỉ phục hồi và phân việc sau ca | Cần người nhận xác nhận và đủ quyền |
+| Many duplicate, non-actionable pages | Review rules, dedup, grouping, duration, runbooks | Never drop Sev1, data, or security risks |
+| Rare but marathon outages | Plan relief responders/IC, overlap, upskill backup | Zero ownership gaps or dual operators |
+| Misrouted pages | Fix catalog/ownership/routing, test paths | Watch TTA, ACK health, no-ACK fallback |
+| One SME paged almost every time | Cross-train team, grant scoped rights, runbooks | Never grant unreviewed broad privileges |
+| Long-term night/weekend skew | Rebalance rotations/swaps, review rest habits | No double-booking or coverage drops |
+| Frequent concurrent incidents | Add responders, split streams, IC rules | Clear single owner per task |
+| Follow-ups dominate time | Prioritize backlog, safe automation | Never skip key data reconciliation |
+| Chronic flapping alerts | Backtested hysteresis/duration per policy | No delayed urgent detection |
+| No qualified relief | Align commitments/staffing, train, emergency tier | Never promise 24×7 on one person |
+| Repeated back-to-back night disruptions | Enforce recovery rest and next-day load shedding | Confirmed, authorized replacement |
 
-### 12.2. Thay đổi nên tác động cả người và hệ thống
+### 12.2. Fix Both People Support and System Design
 
-Có thể cần đồng thời:
+Combine as needed:
 
-- **Giảm cảnh báo không hữu ích** để tránh đánh thức không cần thiết.
-- **Cải thiện runbook và dữ liệu chẩn đoán** để responder xử lý nhanh hơn khi page thật.
-- **Đào tạo và phân quyền phù hợp** để không phụ thuộc một SME.
-- **Điều chỉnh lịch trực và hỗ trợ nghỉ bù** khi có incident đêm kéo dài.
-- **Tăng redundancy của đường gọi** để backup và tuyến cuối thực sự nhận.
-- **Cải tiến tính an toàn của thay đổi production** qua review/rollback và trách nhiệm thao tác.
+- **Cut unhelpful alerts** to avoid needless wake-ups.
+- **Upgrade runbooks and diagnostics** so real pages resolve faster.
+- **Train and scope access** to eliminate sole-SME bottlenecks.
+- **Tune schedules and rest relief** after overnight incidents.
+- **Harden call-path redundancy** so backups and final tiers truly deliver.
+- **Improve production change safety** via reviews, rollbacks, and clear operator ownership.
 
-Nếu một đội liên tục quá tải nhưng không thể tăng nguồn lực, service owner và người có thẩm quyền cần xem xét **ưu tiên, phạm vi hỗ trợ và rủi ro chấp nhận được**. Không âm thầm bỏ alert nghiêm trọng để làm biểu đồ tải đẹp.
+If a team stays chronically overloaded without headcount growth, service owners and authorized leaders must review **priorities, support windows, and accepted risk**. Never quietly drop critical alerts just to make workload graphs look nicer.
 
-## 13. Bảo vệ thời gian nghỉ bằng chính sách có thể vận hành
+## 13. Protecting Rest Through Operational Policy
 
-### 13.1. Những điều nên xác định trước
+### 13.1. What Must Be Defined Upfront
 
-Một chính sách bền vững cần trả lời:
+A sustainable policy answers:
 
-1. Làm sao responder **báo không thể tiếp tục phản hồi an toàn**?
-2. Backup hoặc người thay được gọi và **xác nhận tiếp nhận** thế nào?
-3. Sau một Sev1 xuyên đêm, ai quyết định **điều chỉnh lịch ca hoặc nhiệm vụ ban ngày**?
-4. Ai theo dõi việc người trực cũ đã **được giải phóng khỏi pager/incident role**?
-5. Có quy định về **giờ làm, giới hạn ca và nghỉ phục hồi** phù hợp pháp luật/chính sách hiện hành không?
-6. Nếu một responder đang trực hai dịch vụ hoặc hai incident, ai phân phối lại công việc?
-7. Khi không có người đủ năng lực thay, **đường chuyển cấp nguồn lực** nào được kích hoạt?
-8. Thông tin phục vụ quyết định coverage được lưu ra sao mà không tiết lộ chi tiết sức khỏe cá nhân?
+1. How does a responder **flag inability to continue safely**?
+2. How is backup or relief summoned and **confirmed**?
+3. After an overnight Sev1, who approves **adjusting upcoming shifts or daytime duties**?
+4. Who verifies the outgoing responder is **cleanly released from pagers and incident roles**?
+5. Do **shift limits, work-hour rules, and recovery rest** align with applicable law and policy?
+6. If someone holds two services or two incidents, who redistributes load?
+7. If no qualified replacement exists, which **resource escalation path** activates?
+8. How is coverage availability logged without exposing private health details?
 
-### 13.2. Một ví dụ quyết định relief
+### 13.2. Example Relief Decision
 
-> “INC-EXAMPLE-64 đã có technical lead tham gia từ 00:30 tới 06:00 ICT, tác động đã giảm nhưng còn đối soát dữ liệu. IC xác định cần tiếp tục theo dõi qua ca ngày và người cũ cần nghỉ phục hồi. Bình đã xác nhận nhận technical lead từ 06:15, có đủ dashboard, quyền và runbook; người cũ ngừng thao tác production sau mốc đó. Ca primary mới nhận pager từ 07:00 theo lịch đã kiểm tra; backup còn nguyên, đầu việc đối soát được giao riêng.”
+> "INC-EXAMPLE-64 had a technical lead active from 00:30 to 06:00 ICT; impact dropped, data reconciliation remains. IC determines day-shift tracking is needed and outgoing responder requires recovery rest. Binh confirmed taking technical lead at 06:15 with dashboards, access, and runbooks ready; outgoing ceased production edits afterward. Incoming primary takes new-alert pager at 07:00 per verified schedule; backup stays intact and reconciliation has a separate owner."
 
-Ví dụ nêu trách nhiệm và sự sẵn sàng, **không cần ghi lý do sức khỏe cá nhân**. Nếu người thay chưa đủ quyền, phải huy động operator có quyền thay vì dùng tài khoản của người cũ.
+This note captures accountability and readiness **without disclosing private health reasons**. If the replacement lacks rights, summon an authorized operator rather than borrowing the outgoing engineer's account.
 
-### 13.3. Không biến nghỉ bù thành phần thưởng chỉ cho Sev1
+### 13.3. Do Not Reserve Rest Relief Only for Official Sev1s
 
-Nhiều lần bị đánh thức bởi page không hữu ích vẫn có thể gây gián đoạn đáng kể. Một chính sách chỉ xem xét nghỉ sau “Sev1 chính thức” có thể bỏ sót:
+Repeated wake-ups from useless pages still wreck rest. Policies triggering relief solely after "official Sev1s" miss:
 
-- Hàng chục page trong đêm vì retry/flapping.
-- Việc hỗ trợ đồng thời hai nhóm với vai trò SME.
-- Incident bị phân cấp thấp hơn thực tế.
-- Các mốc bảo trì/handover kéo dài ngoài ca.
-- Nhiều đêm liên tiếp gián đoạn mà không có một sự cố dài duy nhất.
+- Dozens of overnight pages from retries/flapping.
+- Supporting two teams concurrently as SME.
+- Incidents initially under-classified below actual severity.
+- Maintenance/handovers running far past shift end.
+- Consecutive disrupted nights without one giant incident.
 
-Đội có thể dùng dữ liệu page/gián đoạn và phản hồi người trực để **xem xét khả năng phục hồi** mà vẫn tôn trọng riêng tư và quy định áp dụng.
+Use interruption logs and responder feedback to **trigger recovery checks** while protecting privacy and policy compliance.
 
-## 14. Quy trình đánh giá định kỳ từ dữ liệu đến quyết định
+## 14. Periodic Review Workflow: From Data to Decisions
 
-### 14.1. Từng bước thực hiện
+### 14.1. Execution Steps
 
 ~~~mermaid
 flowchart TD
-    A["Chốt phạm vi service / giờ hỗ trợ / roster"] --> B["Thu lịch, page, incident, effort và phản hồi"]
-    B --> C["Làm sạch: ID, timezone, retry, vai trò, missing data"]
-    C --> D["Đo coverage, tải, gián đoạn và chất lượng phản hồi"]
-    D --> E["Đánh giá phân bố, đỉnh tải, SME và khả năng nghỉ"]
-    E --> F{"Lịch còn đủ năng lực trong kịch bản critical?"}
-    F -- "Chưa" --> G["Ưu tiên sửa alert, kỹ năng, staffing, rotation"]
-    F -- "Có" --> H["Duy trì guardrail và diễn tập"]
-    G --> I["Thử đổi lịch / rule / runbook có kiểm soát"]
-    I --> J["Đo lại cả tải và missed critical"]
+    A["Lock service / support hours / roster scope"] --> B["Collect schedules, pages, incidents, effort, feedback"]
+    B --> C["Clean data: IDs, time zones, retries, roles, missing data"]
+    C --> D["Measure coverage, load, interruptions, response quality"]
+    D --> E["Assess distribution, peaks, SME load, rest execution"]
+    E --> F{"Schedule sustainable under critical scenarios?"}
+    F -- "No" --> G["Prioritize fixing alerts, skills, staffing, rotations"]
+    F -- "Yes" --> H["Maintain guardrails and drills"]
+    G --> I["Pilot schedule / rule / runbook changes under control"]
+    I --> J["Re-measure both load and missed criticals"]
     H --> J
-    J --> K["Ghi quyết định, owner, hạn, test lại"]
+    J --> K["Log decisions, owners, deadlines, retests"]
 ~~~
 
-### 14.2. Checklist quy trình review
+### 14.2. Review Process Checklist
 
-**Bước 1 – Chốt phạm vi.** Service, môi trường, giờ hỗ trợ, tập responder chính/dự phòng, loại incident và khoảng thời gian.
+**Step 1 – Lock scope.** Services, environments, support hours, primary/backup pool, incident classes, and timeframe.
 
-**Bước 2 – Thu và kiểm tra dữ liệu.** Cùng timezone/offset, ID chuẩn, role, nguồn nào thiếu; loại khỏi dữ liệu incident thật những bài diễn tập được đánh dấu.
+**Step 2 – Collect and validate data.** Consistent time zones/offsets, canonical IDs, roles, missing sources; exclude marked drills from real-incident totals.
 
-**Bước 3 – Đo bốn chiều.** Coverage; tải và gián đoạn; công bằng/phục hồi; chất lượng ứng phó và missed critical.
+**Step 3 – Measure all four dimensions.** Coverage; load and interruptions; fairness/recovery; response quality and missed criticals.
 
-**Bước 4 – Lấy mẫu sâu.** Xem một số ca nhiều page, một ca Sev1 dài và một ca im lặng để phát hiện sai số đo hoặc phụ thuộc SME.
+**Step 4 – Sample deeply.** Inspect a high-page shift, a long Sev1 shift, and a quiet shift to spot measurement flaws or hidden SME strain.
 
-**Bước 5 – Hỏi đội với cách an toàn.** Không phê phán cá nhân; hỏi yếu tố công cụ, runbook, staffing, khả năng nghỉ và phản hồi về alert.
+**Step 5 – Consult the team safely.** Never criticize individuals; ask about tooling, runbooks, staffing, rest access, and alert noise.
 
-**Bước 6 – Mô hình hóa thay đổi.** Kiểm thử người vắng, incident kéo dài, page storm, hai Sev1, outage của paging/SSO.
+**Step 6 – Stress-test changes.** Simulate absence, prolonged incident, page storm, two Sev1s, paging/SSO outage.
 
-**Bước 7 – Quyết định theo owner.** Thay lịch, đổi alert, thêm người, đào tạo, cải thiện escalation hoặc thay cam kết hỗ trợ theo thẩm quyền.
+**Step 7 – Act via owners.** Adjust schedules, rules, staffing, training, escalation, or support commitments within authority.
 
-**Bước 8 – Theo dõi sau thay đổi.** Không đóng review chỉ vì page giảm; xác minh SLI/Sev1, phản ứng, backup và thời gian nghỉ được bảo vệ.
+**Step 8 – Monitor post-change.** Never close reviews merely because pages fell; confirm SLIs/Sev1 detection, response speed, backup health, and rest adherence.
 
-### 14.3. Ai cần tham gia?
+### 14.3. Who Should Participate?
 
-- **Service owner:** xác định tác động và giờ hỗ trợ thực tế.
-- **Schedule owner/on-call lead:** cung cấp lịch, swap, kỳ nghỉ, backup và quy tắc công bằng.
-- **Responders:** phản hồi về page hữu ích, tải, rủi ro và khả năng bàn giao.
-- **SRE/Observability:** đo lường, chất lượng alert, routing và kiểm thử.
-- **Incident Commander/incident program owner:** phân tích incident kéo dài, nhiều đội, người thay và nhịp cập nhật.
-- **Engineering/operations management:** xem xét năng lực, phạm vi cam kết, đào tạo và nghỉ phục hồi.
-- **Nhân sự/tuân thủ khi phù hợp:** bảo đảm cách tính và quản lý giờ trực đáp ứng quy định áp dụng.
+- **Service owner:** defines real impact and support hours.
+- **Schedule owner / on-call lead:** brings schedules, swaps, leave, backups, fairness rules.
+- **Responders:** share actionability feedback, load friction, handover and rest realities.
+- **SRE / Observability:** telemetry, alert quality, routing, and testing.
+- **Incident Commander / program owner:** analyzes multi-shift, multi-team outages, relief, and comms cadence.
+- **Engineering / operations management:** evaluates capacity, support commitments, training, and rest policies.
+- **HR / Compliance where appropriate:** ensures hour tracking and rest align with applicable rules.
 
-## 15. Mẫu báo cáo đánh giá tính bền vững
+## 15. Sustainability Review Report Template
 
-### 15.1. Markdown template
+### 15.1. Markdown Template
 
 ~~~markdown
 # On-call sustainability review — <service/team>
 
-## Phạm vi và dữ liệu
-- Dịch vụ / mức hỗ trợ / khoảng đánh giá:
-- Nguồn lịch và phiên bản policy:
-- Primary, backup, tuyến cuối được đánh giá:
-- Dữ liệu còn thiếu hoặc được ước lượng:
-- Các sự kiện bất thường, thay đổi lớn, diễn tập tách riêng:
+## Scope and data
+- Service / support tier / review window:
+- Schedule source and policy version:
+- Primary, backup, final tier evaluated:
+- Missing or estimated data:
+- Outliers, major releases, drills separated:
 
 ## Coverage
-- Thời gian không có primary/backup hợp lệ:
-- Các ca trùng, thay người gấp, quyền chưa đủ:
-- Tỷ lệ/no-ACK và tình huống critical unowned:
-- Kết quả thử tuyến backup/fallback:
+- Minutes without valid primary/backup:
+- Overlaps, emergency swaps, permission gaps:
+- No-ACK rate and critical unowned cases:
+- Backup/fallback drill outcomes:
 
-## Workload thực tế
-- Page/ca (trung vị, phân bố, ca cao bất thường):
+## Real workload
+- Pages/shift (median, distribution, peak shifts):
 - Actionable / duplicate / diagnostic / unknown:
-- Effort ứng phó thực, các incident Sev1/Sev2:
-- Số lần gián đoạn ngoài giờ theo định nghĩa:
-- Tải backup/SME/IC và việc hậu sự cố:
-- Độ tập trung theo ca/khung giờ, không xếp hạng cá nhân:
+- Active response effort, Sev1/Sev2 incidents:
+- Off-hours interruption counts per definition:
+- Backup/SME/IC load and follow-up work:
+- Load concentration by shift/window (no individual ranking):
 
-## Công bằng và phục hồi
-- Đêm/cuối tuần/ngày lễ, xung đột ca:
-- Khả năng thay người và bố trí nghỉ theo policy:
-- Workload tập trung vào kỹ năng/role hiếm:
-- Phản hồi người trực được tổng hợp và bảo mật:
+## Fairness and recovery
+- Nights/weekends/holidays, shift clashes:
+- Relief availability and policy rest execution:
+- Load concentrated on scarce skills/roles:
+- Aggregated confidential responder feedback:
 
-## Kịch bản năng lực
-- Một responder vắng:
-- Một Sev1 xuyên ca:
-- Hai Sev1 đồng thời:
+## Capacity scenarios
+- One responder absent:
+- Sev1 crossing shifts:
+- Two concurrent Sev1s:
 - Paging/SSO outage:
-- Page storm và thay đổi mùa cao điểm:
+- Page storm and peak seasonal load:
 
-## Quyết định
-| Vấn đề | Giải pháp | Owner | Hạn | Guardrail | Cách thử lại |
+## Decisions
+| Issue | Solution | Owner | Deadline | Guardrail | Retest method |
 | --- | --- | --- | --- | --- | --- |
 | ... | ... | ... | ... | ... | ... |
 
-## Sau thay đổi
-- Ngày có hiệu lực và owner kiểm tra:
-- Mức tải / chất lượng phản ứng đo lại:
-- Sev1/missed critical / coverage không được xấu đi:
-- Việc tồn cần escalation quản lý nguồn lực:
+## Post-change follow-up
+- Effective date and verification owner:
+- Re-measured load / response quality:
+- Sev1 / missed criticals / coverage did not degrade:
+- Open items needing resource escalation:
 ~~~
 
-Không bắt buộc mọi đội ghi phút làm việc chính xác tới từng người. Cần **nhất quán định nghĩa, minh bạch hạn chế và đủ bằng chứng quyết định**. Báo cáo dùng cho cải tiến hệ thống, không để giám sát sinh hoạt cá nhân hoặc xếp hạng hiệu suất.
+Not every team needs minute-by-minute tracking per person. What is mandatory is **consistent definitions, transparent caveats, and evidence-backed decisions**. Reports drive system fixes—never personal surveillance or performance ranking.
 
-### 15.2. Pseudo-config cho kỳ review
+### 15.2. Pseudo-Config for Review Cycles
 
 ~~~yaml
-# PSEUDO-DATA: biểu diễn chính sách đánh giá, không chạy trực tiếp.
+# PSEUDO-DATA: represents review policy, not runnable config.
 review_id: ONCALL-SUSTAINABILITY-EXAMPLE
 service: payment-api-production
 time_zone: Asia/Ho_Chi_Minh
@@ -688,196 +688,196 @@ safety:
   require_owner_and_retest_for_changes: true
 ~~~
 
-## 16. Case study: lịch đủ người nhưng liên tục quá tải
+## 16. Case Study: Fully Staffed Calendar Yet Chronically Overloaded
 
-**Bối cảnh giả định:** Đội Core Payment có lịch 24×7 cho Payment API production. Trong một giai đoạn cao điểm, dashboard schedule hiển thị đầy đủ primary/backup. Tuy nhiên số lượng incident và gánh nặng SME tăng lên, đặc biệt ở khung 22:00–06:00.
+**Hypothetical context:** Core Payment runs a 24×7 schedule for production Payment API. During a peak cycle, calendar dashboards show full primary/backup cells. Yet incident counts and SME strain climb, especially from 22:00–06:00.
 
-### 16.1. Quan sát ban đầu
+### 16.1. Initial Observations
 
-| Tín hiệu trong kỳ review giả định | Phát hiện | Rủi ro |
+| Signal in hypothetical review | Finding | Risk |
 | --- | --- | --- |
-| **Coverage theo lịch** | Không có ô primary trống | Tạo cảm giác đã đủ người |
-| **Qualified backup** | Hai ca có backup thiếu quyền sửa cấu hình khẩn cấp | Số người trên lịch khác năng lực thực |
-| **Page volume** | Tăng 2 lần trong các đêm có rollout | Có thể là rule, release hoặc tác động thật |
-| **Actionability review** | Nhiều page chỉ do pod restart không ảnh hưởng SLI | Mất ngủ không có hành động hữu ích |
-| **Sev1 xuyên ca** | Một sự cố kéo dài hơn một ca, không có kế hoạch relief sớm | Technical lead/IC quá tải |
-| **SME database** | Một chuyên gia bị gọi trong hầu hết các Sev1 | Rủi ro single point of knowledge |
-| **Handover** | Workaround và job đối soát không có owner rõ ở ca sau | Dễ đóng incident sớm hoặc bỏ sót dữ liệu |
-| **Ca ngày sau incident** | Người tham gia đêm dài tiếp tục làm change ban ngày | Thiếu chính sách phân tải/nghỉ phục hồi |
+| **Calendar coverage** | Zero empty primary cells | Creates false sense of readiness |
+| **Qualified backup** | Two shifts had backups lacking emergency config rights | Headcount on paper ≠ real capability |
+| **Page volume** | 2× higher on rollout nights | Could be noisy rules, releases, or real impact |
+| **Actionability review** | Many pages from pod restarts with zero SLI impact | Sleep loss without useful action |
+| **Cross-shift Sev1** | One outage spanned >1 shift without early relief plan | Tech lead/IC overloaded |
+| **Database SME** | Same specialist paged on nearly every Sev1 | Single point of knowledge risk |
+| **Handover** | Workarounds and reconciliation jobs lacked clear next-shift owners | Risk of premature closure or dropped data |
+| **Next-day duties** | Night-incident responders still ran daytime changes | Missing load-shedding/recovery rest |
 
-### 16.2. Phân tích không đổ lỗi
+### 16.2. Blameless Analysis
 
-Không thể kết luận “người trực không phù hợp” từ dữ liệu trên. Có ít nhất năm nguyên nhân hệ thống cần phân biệt:
+This data never supports concluding "responders are unsuited." At least five distinct systemic issues exist:
 
-1. **Alert rule:** rollout tạo page không cấp bách, cần chất lượng signal.
-2. **Permission/skill:** backup bị xếp đúng tên nhưng thiếu quyền.
-3. **Staffing/relief:** không có quy trình cho incident qua ca.
-4. **Knowledge concentration:** một SME bị gọi lại nhiều lần vì runbook và đào tạo chưa đủ.
-5. **Handover:** trách nhiệm dữ liệu/hậu sự cố không rõ, kéo dài nguy cơ.
+1. **Alert rules:** rollouts emit non-urgent pages needing better signal design.
+2. **Permissions/skills:** backups are scheduled by name yet lack execution access.
+3. **Staffing/relief:** no workflow relieves cross-shift outages.
+4. **Knowledge concentration:** one SME gets hammered because runbooks and training lag.
+5. **Handover:** data/post-incident accountability fades, prolonging risk.
 
-Mỗi vấn đề cần owner, hành động và bằng chứng test lại. Chỉ thêm hai người chưa giải quyết tất cả; chỉ giảm page cũng không giải quyết quyền và nghỉ.
+Each issue needs an owner, fix, and retest proof. Simply hiring two engineers won't fix rules or handovers; simply deleting pages won't fix permissions or rest.
 
-### 16.3. Kế hoạch cải tiến
+### 16.3. Improvement Plan
 
-| Hành động | Người phụ trách | Bằng chứng đạt |
+| Action | Owner | Passing evidence |
 | --- | --- | --- |
-| Review page pod restart và rollout | Service/alert owner + SRE | Backtest giữ Sev1 thật, giảm page không actionable |
-| Kiểm tra quyền primary/backup trước ca | Schedule owner + Identity | Mọi ca có responder đủ quyền hoặc paired plan rõ |
-| Viết quy trình relief cho Sev1 xuyên ca | Incident program/IC owner | Drill chuyển technical lead/IC có read-back |
-| Đào tạo backup và SME thứ hai | Engineering/Data Platform | Drill tình huống DB và quyền, không phụ thuộc một người |
-| Cải thiện open-work tracker | Technical lead + incident scribe | Đối soát dữ liệu, backlog, vendor có owner/hạn |
-| Điều chỉnh rotation và nghỉ phục hồi | Schedule owner + quản lý được ủy quyền | Coverage còn đủ; người cần relief nhận thay có xác nhận |
-| Đo lại sau thay đổi | SRE/Operations review | Page giảm hoặc tải cân bằng hơn, missed critical không tăng |
+| Review pod restart and rollout pages | Service/alert owner + SRE | Backtest preserves real Sev1s, drops non-actionable pages |
+| Pre-shift access audit for primary/backup | Schedule owner + Identity | Every shift has authorized responders or explicit paired plan |
+| Document cross-shift Sev1 relief workflow | Incident program / IC owner | Drill transfers tech lead/IC with read-back |
+| Train backup and second SME | Engineering / Data Platform | Drills cover DB & access without single-person bottleneck |
+| Fix open-work tracker | Tech lead + scribe | Data reconciliation, backlog, vendor tasks carry owners/deadlines |
+| Adjust rotation and recovery rest | Schedule owner + authorized manager | Coverage intact; tired responders get confirmed relief |
+| Re-measure post-change | SRE / Ops review | Pages drop or balance improves, missed criticals stay zero |
 
-### 16.4. Một quyết định khó: có nên rút bớt khung hỗ trợ?
+### 16.4. Hard Decision: Should Support Hours Shrink?
 
-Nếu đội chưa đủ năng lực để đáp ứng cam kết 24×7 một cách an toàn, không nên tự thay đổi giờ hỗ trợ. Service owner và người có thẩm quyền phải đánh giá **tác động khách hàng, hợp đồng, rủi ro và phương án tạm/đầu tư nguồn lực**. Trong khi chờ quyết định, cần **công bố rõ rủi ro coverage và duy trì tuyến khẩn cấp phù hợp**, không che khoảng trống bằng tên người không sẵn sàng.
+If capacity cannot safely sustain 24×7 commitments, never change support hours unilaterally. Service owners and authorized leadership weigh **customer impact, contracts, risks, and staffing investments**. While pending, **explicitly surface coverage risks and keep emergency routes clear** rather than masking holes with unavailable names.
 
-### 16.5. Bài học
+### 16.5. Lesson
 
-Tính bền vững không phải chỉ là bài toán nhân sự. Nó là **tích hợp của reliability engineering, alert design, năng lực kỹ thuật, Incident Command, bàn giao, hỗ trợ nghỉ và quản trị trách nhiệm**.
+Sustainability is not purely an HR headcount puzzle. It is the **integration of reliability engineering, alert design, technical training, Incident Command, handovers, rest protection, and clear accountability**.
 
-## 17. Ma trận diễn tập và kiểm chứng thay đổi
+## 17. Drill and Change-Verification Matrix
 
-### 17.1. Những tình huống nên thử
+### 17.1. Scenarios to Test
 
-| ID | Kịch bản | Điều kiện đạt |
+| ID | Scenario | Pass criteria |
 | --- | --- | --- |
-| **SU01** | Lịch có primary/backup nhưng backup không đủ quyền | Đánh giá phát hiện thiếu qualified coverage trước ca |
-| **SU02** | Hai responder được xếp trùng hai dịch vụ critical | Có phương án chia tải và owner alert mới |
-| **SU03** | Một người ốm hoặc mất thiết bị ngoài giờ | Người thay xác nhận, lịch và kênh mới được kiểm chứng |
-| **SU04** | Sev1 xuyên hai ca, technical lead cần nghỉ | Relief có read-back, IC công bố và theo dõi tiếp |
-| **SU05** | IC phải đổi giữa sự cố đang diễn ra | Có một IC nhận trách nhiệm, timeline liên tục |
-| **SU06** | Page storm từ một dependency | Group/dedup đúng, critical mới vẫn được phát hiện |
-| **SU07** | Một rule được chuyển page → ticket | Backtest không bỏ incident có tác động nghiêm trọng |
-| **SU08** | Alert mới được gửi khi primary đang xử lý Sev1 | Backup/đội bổ sung ACK luồng mới |
-| **SU09** | Một SME bị gọi liên tiếp nhiều đêm | Có đường thay đủ năng lực và phương án đào tạo |
-| **SU10** | Page thấp nhưng incident duy nhất kéo dài cả đêm | Báo cáo effort/gián đoạn nhận ra tải, không chỉ nhìn page |
-| **SU11** | Bảng lịch đủ người nhưng contact push không hoạt động | End-to-end page/ACK test phát hiện lỗi |
-| **SU12** | Paging provider và SSO chính cùng lỗi | Call tree/kênh dự phòng có người thật nhận |
-| **SU13** | Incident khôi phục SLI nhưng còn backlog | Việc dữ liệu/hậu sự cố có owner và mốc |
-| **SU14** | Phản hồi người trực không đồng nhất với paging log | Review dữ liệu và giới hạn, không buộc khai riêng tư |
-| **SU15** | Hai đội khác nhau có ca dài/ngắn | So sánh đúng theo độ dài và vai trò, không chỉ page/ca |
-| **SU16** | Đội giảm 50% page nhờ silence rộng | Test fail nếu bỏ lỡ tác động critical/Sev1 |
-| **SU17** | Thay đổi rotation làm tăng số lần handover | Runbook/ACK giữ bối cảnh, không mất owner |
-| **SU18** | Người sau đêm incident phải làm change rủi ro cao | Có người thay, review và bố trí nghỉ theo policy |
-| **SU19** | Mẫu chỉ có bốn ca, P95 biến động bất thường | Báo n và phân bố; không quyết định quá mức |
-| **SU20** | Báo cáo bỏ qua backup/SME effort | Review phát hiện tải ẩn và bổ sung đo lường |
-| **SU21** | Nhân sự rời đội nhưng lịch còn tên | Coverage check và offboarding cập nhật trước khi ca tới |
-| **SU22** | Một ca có no-ACK, alert không bao giờ được nhận | Thời gian critical unowned không bị loại khỏi báo cáo |
-| **SU23** | Sự cố kéo dài qua ngày lễ và hai múi giờ | Offset/ca được giải quyết đúng, người nhận có xác nhận |
-| **SU24** | Báo cáo tổng hợp chứa dữ liệu sức khỏe cá nhân | Bị chặn; dùng dữ liệu vận hành tối thiểu có phân quyền |
-| **SU25** | Sau cải tiến, page giảm nhưng TTE/khôi phục xấu đi | Điều tra, rollback/tuning nếu giảm khả năng phản ứng |
+| **SU01** | Primary/backup scheduled yet backup lacks rights | Review flags missing qualified coverage before shift |
+| **SU02** | Two responders double-booked on critical services | Load-split and new-alert owner plan exist |
+| **SU03** | Someone falls ill or loses device after hours | Replacement confirms; new schedule/channel verified |
+| **SU04** | Sev1 spans two shifts, tech lead needs rest | Relief uses read-back, IC announces and tracks |
+| **SU05** | IC changes mid-incident | Single incoming IC takes command, timeline unbroken |
+| **SU06** | Page storm from one dependency | Clean grouping/dedup, new criticals still surface |
+| **SU07** | Rule downgraded page → ticket | Backtest misses zero major outages |
+| **SU08** | New alert fires while primary works a Sev1 | Backup/surge responder ACKs new stream |
+| **SU09** | One SME paged consecutive nights | Trained secondary path and training plan exist |
+| **SU10** | Low pages yet one all-night outage | Effort/interruption report captures burden beyond raw counts |
+| **SU11** | Calendar full yet push channel broken | End-to-end page/ACK check catches fault |
+| **SU12** | Primary paging and SSO fail together | Fallback call tree reaches real person |
+| **SU13** | SLIs recover yet backlog remains | Data/follow-up tasks carry owners and deadlines |
+| **SU14** | Responder feedback diverges from paging logs | Data and caveats reviewed without forcing private disclosures |
+| **SU15** | Two teams run different shift lengths | Normalized by length and role, not raw pages/shift |
+| **SU16** | Pages cut 50% via broad silences | Test FAILS if critical/Sev1 impact gets missed |
+| **SU17** | Rotation change adds handovers | Runbooks/ACK preserve context and ownership |
+| **SU18** | Responder post-night-incident slated for risky deploy | Relief, peer review, and rest applied per policy |
+| **SU19** | Small 4-shift sample with wild P95 | Reports n and distribution; avoids over-extrapolating |
+| **SU20** | Report omits backup/SME effort | Review exposes hidden load and adds tracking |
+| **SU21** | Member leaves team while still scheduled | Coverage check and offboarding update before next shift |
+| **SU22** | Shift has no-ACK never picked up | Critical unowned duration stays in reports |
+| **SU23** | Incident crosses holiday and two time zones | Offsets/shifts resolve accurately, receiver confirms |
+| **SU24** | Summary report leaks personal medical info | Blocked; uses minimal access-controlled operational fields |
+| **SU25** | Post-tuning pages drop yet TTE/recovery worsen | Investigated and rolled back/tuned if response degraded |
 
-### 17.2. Nguyên tắc thực hiện
+### 17.2. Execution Principles
 
-- Tabletop hoặc mô phỏng trước, test end-to-end có kiểm soát sau.
-- Tránh phát page tới người chưa biết hoặc chưa đồng ý tham gia diễn tập.
-- Không gây lỗi production để thử lịch khi thiếu phê duyệt.
-- Có điều kiện dừng nếu sự cố thật xảy ra; ưu tiên ứng phó thật.
-- Ghi test ID, ngày/giờ, role, policy, trạng thái ACK, owner và kết quả.
-- Mọi kết quả FAIL/BLOCKED có lý do, người sửa và kế hoạch thử lại.
-- Đánh giá cả **khả năng phục hồi con người** và **chất lượng phát hiện sự cố**.
+- Run tabletops or simulations first, then controlled end-to-end tests.
+- Never page unbriefed or non-consenting people in drills.
+- Never cause production faults to test schedules without approval.
+- Keep abort triggers if a real incident erupts; prioritize live response.
+- Log test ID, date/time, role, policy, ACK state, owners, and outcome.
+- Every FAIL/BLOCKED outcome gets a rationale, fix owner, and retest plan.
+- Evaluate both **human recovery resilience** and **incident detection quality**.
 
-## 18. Bài tập thực hành: đọc tải và ra quyết định có căn cứ
+## 18. Practice Exercise: Reading Load and Making Grounded Decisions
 
-### 18.1. Dữ liệu bài tập
+### 18.1. Exercise Data
 
-Sử dụng bảng **8 ca đêm** ở mục 8, với bốn responder An, Bình, Chi và Dũng. Đội có đủ coverage trên lịch. Giả định thêm:
+Use the **8 night-shift** table from Section 8 with An, Binh, Chi, and Dung. Calendar coverage is complete. Additional assumptions:
 
-- Trong một ca của Dũng có **một Sev1 kéo dài**, giải thích phần lớn 240 phút active effort.
-- Trong 15 page của An, một số là **retry của một alert không cấp bách**.
-- Chi bị gián đoạn 4 lần dù có 10 page, không có dữ liệu về thời lượng giấc ngủ.
-- Backup ở một số ca được gọi nhưng chưa có effort ghi nhận đầy đủ.
-- Dịch vụ có cam kết 24×7; còn khả năng xuất hiện Sev1 mới trong lúc incident cũ đang mở.
+- One of Dung's shifts held **one prolonged Sev1**, explaining most of the 240 active minutes.
+- Several of An's 15 pages were **retries from one non-urgent alert**.
+- Chi suffered 4 logged interruptions across 10 pages, with zero data on sleep duration.
+- Backups were paged on some shifts without complete effort logging.
+- Service runs 24×7; a new Sev1 can still fire while an existing outage stays open.
 
-### 18.2. Câu hỏi
+### 18.2. Questions
 
-1. Tính page/ca của đội, actionable share và effort/ca từ dữ liệu.
-2. Vì sao không thể kết luận Dũng ít tải nhất chỉ vì nhận ít page?
-3. Vì sao không thể lấy **tổng số page** để đo số lần người trực thực sự bị đánh thức?
-4. Tải của backup/SME có thể bị thiếu ra sao? Cần thêm dữ liệu gì?
-5. Nếu chỉ phân đều số ca, điểm nào vẫn có nguy cơ mất công bằng?
-6. Đề xuất một thay đổi alert để giảm retry không cấp bách và **hai bài test bảo vệ Sev1**.
-7. Đề xuất cơ chế relief cho một Sev1 kéo dài qua giờ giao ca, nêu rõ người nhận alert mới.
-8. Nếu đội muốn giảm số người trong rotation, cần xem dữ liệu nào trước khi quyết định?
-9. Làm sao đo một kỳ sau thay đổi để biết lịch bền vững hơn chứ không chỉ ít page?
-10. Nêu ít nhất ba trường hợp phải công bố hạn chế dữ liệu thay vì báo kết luận chắc chắn.
+1. Compute team pages/shift, actionable share, and effort/shift from the data.
+2. Why is it wrong to conclude Dung had the lightest load just because Dung received fewest pages?
+3. Why cannot **total pages** measure how many times a responder was actually woken up?
+4. How might backup/SME load be missing? What extra data is needed?
+5. Even with equal shift counts, where can unfairness still hide?
+6. Propose one alert change to cut non-urgent retries and **two tests protecting Sev1 detection**.
+7. Propose a relief mechanism for a Sev1 crossing shift change, naming who receives new alerts.
+8. If the team wants to shrink rotation headcount, what data must they examine first?
+9. How do you evaluate a post-change cycle to prove sustainability improved rather than just fewer pages?
+10. List at least three cases where you must state data limitations rather than reporting firm conclusions.
 
-### 18.3. Gợi ý lời giải
+### 18.3. Suggested Solutions
 
-**1.** 34/8 = **4,25 page/ca**; 18/34 ≈ **52,9% actionable**; 680/8 = **85 phút effort/ca** theo định nghĩa ví dụ. Cần ghi rằng đây là mẫu nhỏ chỉ gồm 8 ca.
+**1.** 34/8 = **4.25 pages/shift**; 18/34 ≈ **52.9% actionable**; 680/8 = **85 effort minutes/shift** per example definition. Note this is a small 8-shift sample.
 
-**2.** Dũng có **240 phút active effort**, cao hơn mỗi người khác trong mẫu. Một Sev1 dài có thể gây tải rất lớn dù số page ít; còn việc follow-up có thể chưa được tính.
+**2.** Dung logged **240 active minutes**, highest of anyone in the sample. One marathon Sev1 creates massive load despite low page counts, and follow-up tasks may remain uncounted.
 
-**3.** Nhiều page có thể đến gần nhau khi responder đã thức, hoặc một page duy nhất làm gián đoạn lâu. “Số page” khác “số lần bị đánh thức”; nếu không có dữ liệu phù hợp, báo theo **notification/gián đoạn được ghi nhận**, không suy đoán thời gian ngủ.
+**3.** Several pages can cluster while already awake, or one page can trigger hours of lost rest. "Page count" ≠ "wake-up count"; report **logged notifications/interruptions** without guessing sleep duration.
 
-**4.** Thu dữ liệu backup/SME được huy động, nhiệm vụ, thời điểm, effort ước lượng/xác minh và các incident cùng lúc. Không chỉ lấy trang primary.
+**4.** Log backup/SME mobilizations, tasks, timestamps, verified/estimated effort, and concurrent incidents—do not inspect only primary pages.
 
-**5.** Ca khác tải, ngày lễ/cao điểm khác, độ nặng incident, quyền khó và hỗ trợ chuyên môn không đều. Cần xem dài hạn và khả năng nghỉ sau ca nặng.
+**5.** Uneven traffic across shifts, holidays/peaks, incident severity, permission gaps, and uneven SME access. Review longer windows and post-heavy-shift rest.
 
-**6.** Có thể dedup theo fingerprint ổn định/rate limit có điều kiện; **test Sev1 mới** không bị chặn và **test severity tăng/region mới bị ảnh hưởng** vẫn page. Kiểm tra no-ACK escalation vẫn hoạt động.
+**6.** Deduplicate on stable fingerprints or rate-limit safely; **test new Sev1s** are never blocked and **test severity jumps / newly impacted regions** still page. Verify no-ACK escalation remains intact.
 
-**7.** IC sớm chọn technical lead/responder thay, bàn giao bằng snapshot, read-back, quyền, rollback, mốc cập nhật; lịch primary/backup ca mới vẫn nhận alert mới riêng, có backup nếu người mới bận.
+**7.** IC selects incoming technical lead/responder early, hands over with snapshot, read-back, rights, rollback, and update times; incoming primary/backup stay separate on the schedule for new alerts, with extra backup if overloaded.
 
-**8.** Kiểm tra coverage 24×7, quyền/kỹ năng, đồng thời hai incident, ngày nghỉ, workload thực, backup, relief, follow-up và kịch bản người vắng. Không chỉ chia lại role-hours rồi kết luận ít người vẫn đủ.
+**8.** Check 24×7 coverage, permissions/skills, concurrent Sev1s, leave/holidays, real workload, backup depth, relief, follow-ups, and absence scenarios. Never divide role-hours alone and assume fewer people suffice.
 
-**9.** Theo dõi page/ca, gián đoạn, active effort, qualified coverage, relief/rest, TTA/TTE, unowned critical và missed Sev1. Có test end-to-end và so sánh kỳ tương đương.
+**9.** Track pages/shift, interruptions, active effort, qualified coverage, relief/rest adherence, TTA/TTE, unowned criticals, and missed Sev1s. Include end-to-end tests across comparable periods.
 
-**10.** Thiếu effort backup, không biết người có thực sự bị đánh thức, mẫu quá ngắn, alert bị silence, thiếu timeline/trạng thái không ACK, biến động lớn do một release hoặc khác biệt cách ghi thời gian.
+**10.** Missing backup effort, unknown true wake-ups, tiny sample size, silenced alerts, missing timelines/unACKed durations, single-release spikes, or inconsistent time logging.
 
-### 18.4. Tiêu chí đánh giá
+### 18.4. Evaluation Criteria
 
-Bài thực hành đạt nếu người học:
+Passing work:
 
-- Tính **đúng chỉ số và ghi rõ đơn vị/mẫu số**.
-- Phân biệt tải lên lịch với tải xử lý thực.
-- Không đánh đồng nhiều page với nhiều incident hoặc thời gian ngủ bị mất.
-- Biết xem công bằng và tải lên SME/backup.
-- Đưa ra biện pháp cải tiến **vừa giảm tải vừa bảo vệ phát hiện critical**.
-- Có kế hoạch relief và đủ người nhận alert mới khi Sev1 kéo dài.
-- Nêu giới hạn dữ liệu và nguyên tắc bảo vệ riêng tư.
+- Calculates **metrics accurately with explicit units and denominators**.
+- Separates scheduled standby hours from active handling load.
+- Never equates high pages with high incident counts or exact lost sleep.
+- Accounts for fairness and backup/SME burden.
+- Proposes fixes that **reduce load while safeguarding critical detection**.
+- Maintains relief plans and fresh-alert intake during prolonged Sev1s.
+- States data caveats and respects privacy principles.
 
-## 19. Checklist trước khi kết luận lịch trực bền vững
+## 19. Pre-Sign-Off Schedule Sustainability Checklist
 
-### Dữ liệu và phạm vi
+### Data and Scope
 
-- [ ] Xác định service, giờ hỗ trợ, severity, primary/backup và kỳ review.
-- [ ] Dữ liệu có timestamp/timezone, phân biệt incident thật với diễn tập.
-- [ ] Đã đối chiếu page, ACK, incident, role, effort, handover và follow-up.
-- [ ] Đã phân biệt scheduled hours, active effort, gián đoạn và standby restriction.
-- [ ] Có ghi nguồn thiếu, dữ liệu ước lượng và độ lớn mẫu.
-- [ ] Không thu thập hoặc công khai thông tin sức khỏe cá nhân không cần thiết.
+- [ ] Defined service, support hours, severities, primary/backup, and review period.
+- [ ] Data carries timestamps/time zones and separates live incidents from drills.
+- [ ] Cross-checked pages, ACKs, incidents, roles, effort, handovers, and follow-ups.
+- [ ] Separated scheduled hours, active effort, interruptions, and standby constraints.
+- [ ] Flagged missing sources, estimates, and sample size limits.
+- [ ] Avoided collecting or exposing unnecessary personal health details.
 
-### Coverage và năng lực
+### Coverage and Capability
 
-- [ ] Mọi ca trong giờ cam kết có primary và backup hợp lệ theo policy.
-- [ ] Người trực có đúng kỹ năng, quyền, runbook, pager và kênh dự phòng.
-- [ ] Có tuyến no-ACK/fallback và người nhận critical thực sự.
-- [ ] Kịch bản một người vắng, hai Sev1 đồng thời và incident xuyên ca đã được kiểm thử.
-- [ ] Backup/SME không bị tính như nguồn lực vô hạn hoặc bỏ qua tải thực.
-- [ ] Không có một cá nhân là điểm phụ thuộc duy nhất cho mọi thao tác trọng yếu.
+- [ ] Every shift in committed hours has valid primary and backup per policy.
+- [ ] Responders hold right skills, permissions, runbooks, pagers, and fallback channels.
+- [ ] Functional no-ACK/fallback paths reach real humans for critical alerts.
+- [ ] Tested sudden absence, two concurrent Sev1s, and cross-shift incidents.
+- [ ] Backups/SMEs are not treated as infinite resources or omitted from load metrics.
+- [ ] Zero single individual acts as a sole dependency for critical actions.
 
-### Tải, công bằng và nghỉ phục hồi
+### Load, Fairness, and Recovery Rest
 
-- [ ] Theo dõi page/ca, hành động thực, incident severity và đỉnh tải.
-- [ ] Theo dõi gián đoạn ngoài giờ riêng với phút xử lý.
-- [ ] Đánh giá công bằng theo ca, ngày lễ, độ phức tạp và vai trò.
-- [ ] Có cơ chế responder báo không thể tiếp tục và nhận người thay có xác nhận.
-- [ ] Có chính sách nghỉ/phục hồi, giới hạn ca và phân việc sau sự cố phù hợp quy định áp dụng.
-- [ ] Không dùng KPI để quy lỗi hoặc so sánh thành tích cá nhân thiếu bối cảnh.
+- [ ] Track pages/shift, real actionability, incident severity, and peak bursts.
+- [ ] Track off-hours interruptions separately from active minutes.
+- [ ] Evaluate fairness across shifts, holidays, complexity, and roles.
+- [ ] Mechanism lets responders flag inability to continue and receive confirmed relief.
+- [ ] Recovery rest, shift caps, and post-incident load adjustment honor applicable policies.
+- [ ] Never use KPIs to blame individuals or rank performance out of context.
 
-### Cải tiến có kiểm chứng
+### Verifiable Improvements
 
-- [ ] Page không hữu ích được review với alert owner và service owner.
-- [ ] Mọi suppression/dedup có guardrail chống bỏ sót Sev1/dữ liệu/bảo mật.
-- [ ] Thay đổi lịch/alert có người phê duyệt, owner, mốc, rollback và test lại.
-- [ ] Theo dõi TTA, triage, giảm thiểu, coverage và missed critical sau thay đổi.
-- [ ] Postmortem và diễn tập được dùng để sửa hệ thống thay vì trách móc người trực.
-- [ ] Nếu năng lực không đáp ứng cam kết, rủi ro được công bố và chuyển tới người có thẩm quyền.
+- [ ] Non-actionable pages reviewed with alert and service owners.
+- [ ] Every suppression/dedup rule has guardrails protecting Sev1/data/security signals.
+- [ ] Schedule/alert changes carry approvers, owners, timestamps, rollbacks, and retests.
+- [ ] Monitor TTA, triage, mitigation, coverage, and missed criticals post-change.
+- [ ] Postmortems and drills fix systemic causes rather than blaming responders.
+- [ ] Where capacity cannot meet commitments, risks are published and escalated to authorized leaders.
 
-## Tổng kết
+## Summary
 
-Đánh giá tính bền vững của lịch trực phải bắt đầu từ **khối lượng thực tế**: số page, mức hữu ích, thời gian xử lý, sự gián đoạn ngoài giờ, incident kéo dài, vai trò backup/SME, việc còn mở và khả năng nghỉ phục hồi. **Số người, số ca hoặc tỷ lệ ACK đẹp không đủ chứng minh đội có thể duy trì ứng phó an toàn qua nhiều chu kỳ.**
+Evaluating on-call sustainability must start from **real workload**: page volume, actionability, active handling effort, after-hours interruptions, prolonged outages, backup/SME load, open follow-ups, and recovery rest. **Headcount, shift counts, or tidy ACK percentages alone cannot prove a team can sustain safe response across cycles.**
 
-Một quy trình tốt xác định **coverage hợp lệ**, đo tải theo đơn vị rõ, kiểm tra phân bố và điểm đỉnh, mô phỏng khi thiếu người hoặc Sev1 kéo dài, rồi cải tiến alert, runbook, năng lực, lịch và chính sách nghỉ có **owner, guardrail và bằng chứng thử lại**. Khi kết hợp đánh giá này với Incident Command, chuyển cấp, bàn giao, truyền thông, xác minh khôi phục và postmortem không đổ lỗi, đội vận hành có thể duy trì độ tin cậy dịch vụ mà không đánh đổi vô hạn sức người.
+A sound process defines **qualified coverage**, measures load in clear units, checks distributions and peaks, models absences and marathon Sev1s, and improves alerts, runbooks, skills, schedules, and rest policies with **owners, guardrails, and retest proof**. Combined with Incident Command, escalation, handovers, communications, recovery checks, and blameless postmortems, teams maintain service reliability without burning out their people.

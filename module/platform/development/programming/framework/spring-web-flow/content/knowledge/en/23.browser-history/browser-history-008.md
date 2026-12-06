@@ -1,86 +1,86 @@
-# Snapshot bị loại bỏ do vượt giới hạn lịch sử
+# Snapshots evicted due to exceeding history limits
 
-Spring Web Flow lưu snapshot của flow execution để có thể khôi phục trạng thái khi người dùng quay lại một URL thực thi cũ trong lịch sử trình duyệt. Tuy nhiên, repository không nhất thiết giữ mọi snapshot từ lúc flow bắt đầu đến khi kết thúc. Khi số snapshot vượt giới hạn cấu hình, những snapshot cũ có thể bị loại bỏ. Trình duyệt vẫn còn URL lịch sử đó, nhưng máy chủ không còn trạng thái tương ứng để khôi phục.
+Spring Web Flow stores snapshots of a flow execution so it can restore state when a user navigates back to an old execution URL in browser history. However, the repository does not necessarily keep every snapshot from when the flow started until it finishes. When the number of snapshots exceeds the configured limit, older snapshots can be evicted. The browser still holds that history URL, yet the server no longer has the corresponding state to restore.
 
-Trong chương **Lịch sử trình duyệt**, bài này giải thích vì sao xảy ra tình huống đó, cách cấu hình giới hạn snapshot, cách phân biệt lỗi snapshot cũ với việc flow execution đã hết hạn và cách thiết kế đường phục hồi. Đây là một phần của việc xây dựng hành trình nhiều bước bằng Spring Web Flow: state và transition cần hỗ trợ thao tác quay lại, đồng thời flow phải giữ dữ liệu vừa đủ và xử lý an toàn khi trạng thái lịch sử không còn.
+In the **Browser History** chapter, this lesson explains why that situation occurs, how to configure snapshot limits, how to distinguish an evicted-snapshot error from an expired flow execution, and how to design a recovery path. This is part of building multi-step journeys with Spring Web Flow: states and transitions must support going back, while the flow must keep appropriately sized data and handle missing historical states safely.
 
-## Kết quả cần đạt
+## Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của snapshot trong việc khôi phục flow execution khi dùng Back/Forward.
-- Phân biệt giới hạn số snapshot của một execution với giới hạn số execution trong HTTP session.
-- Cấu hình `max-execution-snapshots` và chọn giá trị phù hợp với quy trình.
-- Nhận biết URL execution cũ trỏ đến snapshot đã bị loại bỏ.
-- Xử lý lỗi khôi phục bằng một đường phục hồi rõ ràng.
-- Tránh lưu payload lớn hoặc tài nguyên sống trong flow scope.
-- Kiểm thử hành vi khi lịch sử vượt giới hạn, session hết hạn hoặc execution bị loại bỏ.
+- Explain the role of snapshots in restoring a flow execution during Back/Forward navigation.
+- Distinguish the per-execution snapshot limit from the HTTP session execution limit.
+- Configure `max-execution-snapshots` and choose values suited to the workflow.
+- Recognize an old execution URL pointing to an evicted snapshot.
+- Handle restoration errors with a clear recovery path.
+- Avoid storing large payloads or live resources in flow scope.
+- Test behavior when history exceeds limits, sessions expire, or executions are evicted.
 
-## 1. Snapshot giúp khôi phục lịch sử như thế nào?
+## 1. How do snapshots help restore history?
 
-Một flow execution là một lần chạy cụ thể của flow definition. Trong quá trình chạy, người dùng đi qua các state, gửi event và tạo ra những phiên bản trạng thái khác nhau. Spring Web Flow có thể lưu snapshot của execution để một request sau đó tham chiếu đến đúng phiên bản trạng thái đã được tạo trước đó.
+A flow execution is a specific run of a flow definition. While running, users move through states, emit events, and produce different versions of state. Spring Web Flow can save execution snapshots so a subsequent request references the exact state version created earlier.
 
-URL thực thi thường chứa một execution key. Ví dụ minh họa:
+The execution URL typically contains an execution key. Illustrative example:
 
 ~~~text
 /checkout?execution=e1s4
 ~~~
 
-Trong dạng key thường gặp, phần `e1` xác định flow execution và phần `s4` xác định snapshot của execution đó. Khi người dùng chuyển từ một màn hình sang màn hình tiếp theo, flow xử lý event và tạo trạng thái có thể được lưu thành snapshot mới. URL mới trỏ đến snapshot mới này.
+In this common key format, `e1` identifies the flow execution and `s4` identifies the snapshot of that execution. As the user moves from one screen to the next, the flow processes events and produces state that can be saved as a new snapshot. The new URL points to this new snapshot.
 
-Nếu trình duyệt quay lại URL cũ, Spring Web Flow dùng execution key để tìm execution và snapshot tương ứng trong repository. Nếu snapshot vẫn còn, trạng thái đó có thể được khôi phục. Nếu snapshot đã bị loại bỏ, URL vẫn tồn tại trong lịch sử trình duyệt nhưng repository không thể dựng lại trạng thái chỉ từ URL.
+If the browser navigates back to an old URL, Spring Web Flow uses the execution key to look up the matching execution and snapshot in the repository. If the snapshot still exists, that state can be restored. If the snapshot was evicted, the URL still exists in browser history, yet the repository cannot reconstruct the state from the URL alone.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt
+    participant U as User
+    participant B as Browser
     participant W as Spring Web Flow
     participant R as FlowExecutionRepository
 
-    U->>B: Mở /checkout
-    B->>W: Khởi chạy flow
-    W->>R: Lưu snapshot s1
+    U->>B: Open /checkout
+    B->>W: Launch flow
+    W->>R: Save snapshot s1
     R-->>W: execution e1, snapshot s1
     W-->>B: URL execution=e1s1
 
-    U->>B: Gửi event continue
+    U->>B: Send continue event
     B->>W: Request execution=e1s1
-    W->>R: Khôi phục s1 và xử lý event
-    W->>R: Lưu snapshot s2
+    W->>R: Restore s1 and process event
+    W->>R: Save snapshot s2
     W-->>B: URL execution=e1s2
 
-    Note over R: Khi vượt giới hạn, snapshot cũ bị loại bỏ
+    Note over R: When limit exceeded, old snapshots are evicted
 
-    U->>B: Nhấn Back đến URL e1s1
+    U->>B: Click Back to URL e1s1
     B->>W: Request execution=e1s1
-    W->>R: Tìm snapshot s1
-    R-->>W: Không còn snapshot
-    W-->>B: Lỗi khôi phục execution
+    W->>R: Look up snapshot s1
+    R-->>W: Snapshot no longer exists
+    W-->>B: Execution restoration error
 ~~~
 
-Điểm cần nhớ: lịch sử trình duyệt lưu các URL mà trình duyệt đã truy cập; repository của Spring Web Flow lưu trạng thái execution mà các URL đó tham chiếu đến. Hai nơi có vòng đời riêng. Giữ một URL trong browser history không đảm bảo snapshot phía máy chủ còn tồn tại.
+Point to remember: browser history stores URLs the browser visited; Spring Web Flow's repository stores execution states referenced by those URLs. Both have separate lifecycles. Retaining a URL in browser history does not guarantee the server-side snapshot still exists.
 
-## 2. Vì sao snapshot cũ bị loại bỏ?
+## 2. Why are old snapshots evicted?
 
-Repository thường giới hạn số snapshot được giữ cho mỗi flow execution. Giới hạn này giúp kiểm soát dung lượng session hoặc nơi lưu execution. Nếu một flow có nhiều bước, người dùng tiến qua nhiều state và tạo nhiều snapshot, repository sẽ phải loại bỏ snapshot cũ khi vượt giới hạn đã đặt.
+Repositories typically cap the number of snapshots kept per flow execution. This limit helps control the size of the session or execution storage. If a flow has many steps, users advance through many states and create many snapshots, forcing the repository to evict older snapshots once the configured cap is exceeded.
 
-Ví dụ, một execution chỉ giữ tối đa ba snapshot:
+For example, an execution retaining at most three snapshots:
 
-| Thời điểm | Snapshot mới | Snapshot còn được giữ |
+| Step | New snapshot | Retained snapshots |
 |---|---|---|
-| Flow bắt đầu | `s1` | `s1` |
-| Người dùng tiếp tục | `s2` | `s1, s2` |
-| Người dùng tiếp tục | `s3` | `s1, s2, s3` |
-| Người dùng tiếp tục | `s4` | `s2, s3, s4` |
-| Người dùng tiếp tục | `s5` | `s3, s4, s5` |
+| Flow starts | `s1` | `s1` |
+| User continues | `s2` | `s1, s2` |
+| User continues | `s3` | `s1, s2, s3` |
+| User continues | `s4` | `s2, s3, s4` |
+| User continues | `s5` | `s3, s4, s5` |
 
-Khi `s4` được tạo, snapshot cũ nhất `s1` bị loại bỏ để repository giữ đúng ba snapshot. Nếu người dùng nhấn Back đến URL `execution=e1s1`, repository không còn snapshot `s1` để khôi phục.
+When `s4` is created, the oldest snapshot `s1` is evicted so the repository keeps exactly three snapshots. If the user clicks Back to `execution=e1s1`, the repository no longer has snapshot `s1` to restore.
 
-Đây là hành vi quản lý tài nguyên có chủ đích. Giới hạn thấp giúp giảm lượng trạng thái phải lưu, nhưng cũng rút ngắn số bước lịch sử có thể quay lại. Giới hạn cao cho phép quay lại sâu hơn, đổi lại mỗi execution có thể chiếm nhiều dung lượng hơn.
+This is intentional resource management. A low limit reduces the amount of state that must be stored, while also shortening how many historical steps users can backtrack through. A higher limit allows deeper backtracking, at the cost of each execution potentially consuming more storage.
 
-## 3. Cấu hình max-execution-snapshots
+## 3. Configuring max-execution-snapshots
 
-Với cấu hình XML của Spring Web Flow, giới hạn snapshot được đặt trong phần tử `flow-execution-repository` bên trong `flow-executor`:
+With Spring Web Flow XML configuration, the snapshot limit is placed on the `flow-execution-repository` element inside `flow-executor`:
 
 ~~~xml
 <flow:flow-executor id="flowExecutor"
@@ -91,46 +91,46 @@ Với cấu hình XML của Spring Web Flow, giới hạn snapshot được đ�
 </flow:flow-executor>
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `max-execution-snapshots="40"` giới hạn số snapshot được giữ cho mỗi flow execution.
-- `max-executions="5"` giới hạn số flow execution được giữ trong session theo cấu hình repository.
+- `max-execution-snapshots="40"` limits how many snapshots are kept per flow execution.
+- `max-executions="5"` limits how many flow executions are kept in the session per repository configuration.
 
-Hai thuộc tính kiểm soát hai cấp khác nhau. `max-execution-snapshots` giới hạn độ sâu lịch sử trong một execution. `max-executions` giới hạn số execution mà session có thể giữ, chẳng hạn khi người dùng mở nhiều quy trình độc lập trong cùng phiên đăng nhập.
+The two attributes control two different levels. `max-execution-snapshots` bounds history depth within a single execution. `max-executions` bounds how many executions a session can retain, such as when a user opens multiple independent workflows in the same login session.
 
-Nếu cần cho phép người dùng quay lại nhiều bước hơn, hãy tăng `max-execution-snapshots` sau khi ước lượng dung lượng trạng thái. Không nên đặt một giá trị rất lớn chỉ để tránh lỗi Back. Mỗi snapshot có thể chứa flow state, dữ liệu trong scope và thông tin cần thiết để khôi phục execution. Flow scope càng lớn thì chi phí lưu từng snapshot càng cao.
+If users need to step back further, raise `max-execution-snapshots` after estimating state size. Do not set a huge number merely to avoid Back errors. Each snapshot can hold flow state, scoped data, and metadata needed to restore the execution. The larger the flow scope, the higher the storage cost of each snapshot.
 
-Giá trị trong ví dụ chỉ là cấu hình minh họa, không phải mức phù hợp cho mọi ứng dụng. Hãy chọn giới hạn dựa trên số bước người dùng thực sự cần quay lại, kích thước dữ liệu trong flow, số execution đồng thời và cơ chế lưu repository đang dùng. Nếu ứng dụng dùng repository tùy biến, hãy kiểm tra thuộc tính tương đương của implementation đó; cấu hình XML mẫu áp dụng cho flow execution repository được cấu hình qua namespace Spring Web Flow.
+Values in the example are illustrative configuration only, not appropriate levels for every application. Choose limits based on how many steps users genuinely need to go back, flow data size, concurrent executions, and the active repository storage mechanism. If the application uses a custom repository, check the corresponding properties of that implementation; the XML example applies to flow execution repositories configured through the Spring Web Flow namespace.
 
-## 4. Phân biệt các loại giới hạn và nguyên nhân mất lịch sử
+## 4. Distinguishing limit types and causes of lost history
 
-Không phải mọi URL execution không khôi phục được đều do vượt giới hạn snapshot. Hãy phân biệt các trường hợp sau:
+Not every unrestorable execution URL is caused by exceeding the snapshot limit. Distinguish the following cases:
 
-| Tình huống | Điều bị mất hoặc bị giới hạn | Biểu hiện thường gặp |
+| Scenario | What was lost or limited | Common symptom |
 |---|---|---|
-| Vượt `max-execution-snapshots` | Snapshot cũ trong một execution | URL cũ vẫn trỏ đến execution nhưng snapshot key không còn được repository giữ. |
-| Vượt `max-executions` | Một execution cũ trong session | Người dùng quay lại URL thuộc execution đã bị loại bỏ khỏi repository. |
-| HTTP session hết hạn | Repository gắn với session và các execution trong đó | Các URL cũ không còn tìm thấy execution tương ứng. |
-| Ứng dụng khởi động lại với repository lưu trong bộ nhớ session | Trạng thái session/execution không được khôi phục | Các tab đang mở có thể trỏ đến execution không còn tồn tại. |
-| Người dùng mở URL trong một session khác | Cookie/session không khớp với execution key | Repository của session hiện tại không tìm thấy execution. |
-| Flow đã kết thúc | Execution không còn là flow đang hoạt động | Request cũ không thể tiếp tục quy trình đã hoàn tất. |
+| Exceeded `max-execution-snapshots` | Old snapshot within an execution | Old URL still points to execution, yet snapshot key is no longer retained by repository. |
+| Exceeded `max-executions` | An older execution in the session | User returns to a URL belonging to an execution already evicted from repository. |
+| HTTP session expired | Repository tied to session and executions inside it | Old URLs can no longer locate matching executions. |
+| Application restarted with in-memory session repository | Session/execution state not recovered | Open tabs may point to executions that no longer exist. |
+| User opens URL in another session | Cookie/session does not match execution key | Current session's repository cannot find the execution. |
+| Flow already ended | Execution is no longer an active flow | Old requests cannot resume a completed workflow. |
 
-Lỗi do snapshot cũ bị loại bỏ khác với lỗi do execution không còn tồn tại. Khi chẩn đoán, hãy xem execution key, session hiện tại, trạng thái repository và thời điểm flow kết thúc. Không nên tăng giới hạn snapshot nếu nguyên nhân thật sự là session hết hạn hoặc execution bị loại bỏ bởi giới hạn `max-executions`.
+Errors from an evicted snapshot differ from errors where the execution no longer exists. When diagnosing, inspect the execution key, current session, repository state, and when the flow ended. Do not raise the snapshot limit if the real cause is session expiration or execution eviction via `max-executions`.
 
-Ngoài ra, trình duyệt có thể hiển thị lại trang từ cache khi người dùng nhấn Back. Nội dung HTML xuất hiện không chứng minh rằng snapshot vẫn còn. Khi người dùng thao tác tiếp hoặc trình duyệt gửi request, máy chủ mới cần khôi phục execution. Vì vậy, kiểm tra phải dựa trên request và response thực tế, không chỉ quan sát màn hình được cache.
+Additionally, browsers may display pages from cache when users click Back. Seeing HTML appear does not prove the snapshot still exists. Only when the user interacts further or the browser sends a request must the server restore the execution. Therefore, testing must rely on real requests and responses, not just observing a cached screen.
 
-## 5. Thiết kế dữ liệu để snapshot gọn nhẹ
+## 5. Designing data so snapshots stay lightweight
 
-Một snapshot có thể chứa dữ liệu trong flow scope và trạng thái của flow tại thời điểm lưu. Nếu ứng dụng đặt toàn bộ nội dung biểu mẫu lớn, file upload, mảng byte hoặc đối tượng phụ thuộc request vào scope, mỗi snapshot sẽ tốn thêm dung lượng.
+A snapshot can contain data in flow scope and the flow's state at save time. If an application puts huge form payloads, uploaded files, byte arrays, or request-bound objects into scope, each snapshot consumes extra storage.
 
-Nên giữ trong flow những dữ liệu cần để tiếp tục quy trình:
+Keep in the flow only the data needed to advance the workflow:
 
-- Mã định danh hồ sơ hoặc giao dịch.
-- Các lựa chọn người dùng cần dùng ở state tiếp theo.
-- Trạng thái nghiệp vụ ngắn gọn.
-- Metadata và tham chiếu đến tài liệu lưu ở hệ thống bên ngoài.
+- Record or transaction identifiers.
+- User selections needed in subsequent states.
+- Concise business status.
+- Metadata and references to documents stored in external systems.
 
-Nên lưu dữ liệu lớn hoặc dữ liệu dài hạn trong tầng lưu trữ nghiệp vụ, rồi giữ khóa tham chiếu trong flow:
+Store large or long-lived data in the business storage layer, keeping only reference keys in the flow:
 
 ~~~java
 public class CheckoutState {
@@ -140,97 +140,97 @@ public class CheckoutState {
     private String selectedDeliveryOption;
     private String draftReference;
 
-    // Getters và setters
+    // Getters and setters
 }
 ~~~
 
-Ví dụ này cho thấy flow có thể giữ mã đơn hàng, mã khách hàng, lựa chọn giao hàng và tham chiếu bản nháp. Nội dung tệp đính kèm hoặc toàn bộ dữ liệu đơn hàng có thể được lưu trong dịch vụ nghiệp vụ. Khi khôi phục flow, action tải dữ liệu cần thiết theo mã tham chiếu.
+This example shows a flow holding an order ID, customer ID, delivery option, and draft reference. Attachment contents or full order payloads can live in business services. When restoring the flow, actions load required data by reference key.
 
-Không nên giữ các đối tượng có vòng đời gắn với một request hoặc tài nguyên đang mở như `HttpServletRequest`, `InputStream`, kết nối JDBC hoặc `EntityManager`. Chúng không phù hợp với trạng thái có thể được lưu rồi khôi phục ở một request khác. Với repository cần serialization, các đối tượng trong scope còn phải tương thích với cơ chế serialization của implementation.
+Never store request-scoped objects or open resources such as `HttpServletRequest`, `InputStream`, JDBC connections, or `EntityManager`. They are unsuitable for state that may be persisted and restored in another request. For repositories requiring serialization, scoped objects must also be compatible with the implementation's serialization mechanism.
 
-Snapshot gọn nhẹ giúp giảm chi phí khi giữ nhiều bước lịch sử, đồng thời giảm rủi ro lỗi khi session được lưu hoặc khôi phục. Tối ưu kích thước dữ liệu trong flow thường hữu ích hơn việc chỉ tăng giới hạn snapshot.
+Lightweight snapshots reduce the cost of retaining multiple history steps while lowering error risks when sessions are saved or restored. Optimizing data size inside the flow is usually more beneficial than merely raising snapshot limits.
 
-## 6. Xử lý khi trình duyệt quay lại snapshot đã mất
+## 6. Handling when the browser returns to a lost snapshot
 
-Khi request tham chiếu đến snapshot không còn tồn tại, ứng dụng không thể tái tạo trạng thái cũ chỉ từ execution key. Cần xử lý lỗi khôi phục ở tầng điều phối request hoặc flow handler để đưa người dùng đến một trang phục hồi dễ hiểu.
+When a request references a snapshot that no longer exists, the application cannot reconstruct the old state from the execution key alone. Handle the restoration error at the request-dispatching or flow-handler layer to send the user to an understandable recovery page.
 
-Một trang phục hồi nên giải thích rằng bước trước không còn khả dụng và cung cấp đường đi an toàn, ví dụ:
+A recovery page should explain that the previous step is no longer available and provide safe paths forward, such as:
 
-- Quay về trang danh sách hồ sơ hoặc dashboard.
-- Mở một flow mới nếu nghiệp vụ cho phép bắt đầu lại.
-- Tải lại dữ liệu đã lưu từ hệ thống nghiệp vụ bằng mã hồ sơ, nếu người dùng có quyền.
-- Liên hệ hỗ trợ nếu quy trình đã tạo giao dịch nhưng trạng thái hiển thị chưa rõ.
+- Returning to the record listing or dashboard.
+- Opening a new flow if business rules permit starting over.
+- Reloading persisted data from the business system by record ID, if authorized.
+- Contacting support if the workflow may have created a transaction whose display status is unclear.
 
-Không nên tự động coi request có execution key cũ là một flow mới. Một request cũ có thể là POST mang event hoặc dữ liệu đã gửi trước đó. Tự khởi chạy flow mới từ request này có thể làm sai ý định người dùng hoặc lặp thao tác nghiệp vụ.
+Never automatically treat a request carrying an old execution key as a new flow. An old request might be a POST carrying a previously sent event or payload. Auto-launching a new flow from that request can misinterpret user intent or repeat business actions.
 
-Với các thao tác có side effect như thanh toán, đặt chỗ hoặc tạo hồ sơ, hãy bảo đảm dịch vụ nghiệp vụ có tính lặp an toàn. Khi người dùng quay lại một snapshot cũ, không được giả định rằng thao tác đã commit trước đó sẽ tự động được hoàn tác. Flow snapshot phản ánh trạng thái điều phối, còn giao dịch nghiệp vụ có vòng đời riêng trong cơ sở dữ liệu hoặc hệ thống ngoài.
+For operations with side effects such as payments, bookings, or record creation, ensure business services are idempotent. When a user returns to an old snapshot, never assume a previously committed operation is automatically undone. Flow snapshots reflect orchestration state, while business transactions follow their own lifecycle in the database or external systems.
 
-Có thể tổ chức đường phục hồi ở mức khái niệm như sau:
+A conceptual recovery flow can be structured as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Request mang execution key cũ] --> B[Repository tìm execution và snapshot]
-    B --> C{Snapshot còn tồn tại?}
-    C -->|Có| D[Khôi phục flow và xử lý request]
-    C -->|Không| E[Phân loại lỗi khôi phục]
-    E --> F{Execution còn tồn tại?}
-    F -->|Có| G[Snapshot đã bị loại bỏ]
-    F -->|Không| H[Execution hoặc session đã hết hạn]
-    G --> I[Hiển thị trang phục hồi]
+    A[Request carrying old execution key] --> B[Repository looks up execution and snapshot]
+    B --> C{Snapshot still exists?}
+    C -->|Yes| D[Restore flow and process request]
+    C -->|No| E[Classify restoration error]
+    E --> F{Execution still exists?}
+    F -->|Yes| G[Snapshot was evicted]
+    F -->|No| H[Execution or session expired]
+    G --> I[Display recovery page]
     H --> I
-    I --> J[Trang danh sách hoặc khởi chạy flow mới có chủ đích]
+    I --> J[Listing page or intentional new flow launch]
 ~~~
 
-Tùy phiên bản và cách tích hợp, lỗi khôi phục có thể được thể hiện bằng exception thuộc nhóm `FlowExecutionRestorationFailureException`. Hãy xử lý exception tại đúng ranh giới web/flow handler của ứng dụng và tránh để stack trace hoặc execution key nội bộ xuất hiện với người dùng. Khi triển khai, kiểm tra exception thực tế của phiên bản Spring Web Flow đang dùng và ánh xạ nó sang trang lỗi phù hợp.
+Depending on version and integration, restoration errors may surface as exceptions in the `FlowExecutionRestorationFailureException` family. Handle exceptions at the proper web/flow-handler boundary and avoid exposing stack traces or internal execution keys to users. When implementing, verify the exact exceptions thrown by your Spring Web Flow version and map them to an appropriate error page.
 
-## 7. Chọn giới hạn snapshot theo hành vi người dùng
+## 7. Choosing snapshot limits based on user behavior
 
-Không có một con số duy nhất phù hợp cho mọi flow. Hãy bắt đầu từ hành vi người dùng:
+There is no single number fitting all flows. Start from user behavior:
 
-| Đặc điểm quy trình | Cách chọn giới hạn |
+| Workflow characteristics | How to choose the limit |
 |---|---|
-| Biểu mẫu ngắn, 3–5 bước, dữ liệu nhỏ | Giới hạn vừa phải có thể đáp ứng lịch sử quay lại thông thường. |
-| Quy trình dài, nhiều bước rà soát và sửa dữ liệu | Cân nhắc tăng số snapshot để hỗ trợ quay lại sâu hơn. |
-| Flow giữ nhiều metadata hoặc nhiều nhánh lồng nhau | Đo kích thước snapshot và tối ưu dữ liệu trước khi tăng giới hạn. |
-| Nhiều flow execution đồng thời trong một session | Cân nhắc đồng thời `max-executions` và `max-execution-snapshots`. |
-| Flow có thao tác nghiệp vụ không thể đảo ngược | Thiết kế xác nhận, idempotency và phục hồi nghiệp vụ; không dựa vào lịch sử trình duyệt để hoàn tác. |
+| Short form, 3–5 steps, small data | A moderate limit can cover normal backtracking history. |
+| Long process, many review and edit steps | Consider increasing snapshot count to support deeper backtracking. |
+| Flow holds lots of metadata or nested branches | Measure snapshot size and optimize data before raising limits. |
+| Multiple concurrent flow executions in one session | Tune `max-executions` and `max-execution-snapshots` together. |
+| Flow has irreversible business operations | Design confirmation, idempotency, and business recovery; do not rely on browser history to undo. |
 
-Nên theo dõi số snapshot được giữ, kích thước trạng thái, số lần lỗi khôi phục và số lần người dùng phải bắt đầu lại. Nếu repository dùng session phía máy chủ, hãy theo dõi mức sử dụng bộ nhớ session và số session đồng thời. Nếu dùng repository khác, theo dõi dung lượng và thời gian truy xuất snapshot của implementation đó.
+Monitor retained snapshot counts, state size, restoration error counts, and how often users have to restart. If the repository uses server-side sessions, monitor session memory usage and concurrent sessions. If using another repository, monitor that implementation's storage size and snapshot retrieval latency.
 
-Tăng giới hạn snapshot có thể cải thiện trải nghiệm Back/Forward nhưng cũng làm tăng chi phí lưu trữ. Hãy thử với tải đại diện và số bước tương tự quy trình thực tế trước khi áp dụng cấu hình rộng cho toàn hệ thống.
+Raising the snapshot limit can improve Back/Forward UX yet increases storage overhead. Test with representative load and step counts similar to real workflows before applying broad system-wide settings.
 
-## 8. Kiểm thử khi snapshot vượt giới hạn
+## 8. Testing when snapshots exceed limits
 
-Một bài kiểm thử tích hợp có thể cấu hình giới hạn nhỏ, ví dụ ba snapshot cho mỗi execution, để tái hiện lỗi một cách nhanh chóng:
+An integration test can configure a small limit, such as three snapshots per execution, to reproduce the error quickly:
 
-1. Khởi chạy flow và lưu URL execution đầu tiên.
-2. Gửi các event để flow đi qua nhiều state hơn giới hạn.
-3. Giữ lại các URL execution mà trình duyệt đã nhận trong từng bước.
-4. Dùng cùng session/cookie để gửi request đến URL snapshot cũ nhất.
-5. Xác nhận repository không còn snapshot đó và ứng dụng hiển thị đường phục hồi.
-6. Gửi request đến URL của snapshot gần nhất còn được giữ và xác nhận flow có thể khôi phục.
-7. Khởi chạy flow thứ hai để kiểm tra riêng giới hạn số execution.
-8. Lặp lại với session hết hạn để phân biệt lỗi session với lỗi snapshot.
+1. Launch the flow and save the first execution URL.
+2. Send events so the flow traverses more states than the limit.
+3. Retain the execution URLs received by the browser at each step.
+4. Use the same session/cookie to send a request to the oldest snapshot URL.
+5. Verify the repository no longer holds that snapshot and the application renders the recovery path.
+6. Send a request to the most recent retained snapshot URL and verify the flow can restore.
+7. Launch a second flow to separately test the execution count limit.
+8. Repeat with an expired session to distinguish session errors from snapshot errors.
 
-Ma trận kiểm thử:
+Test matrix:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Quay lại snapshot vẫn còn trong giới hạn | Flow khôi phục đúng state và dữ liệu tại snapshot đó. |
-| Quay lại snapshot cũ đã bị loại bỏ | Lỗi khôi phục được xử lý; người dùng nhận trang phục hồi. |
-| Tiếp tục từ snapshot mới nhất | Flow tiếp tục bình thường và tạo snapshot mới. |
-| Vượt giới hạn số execution | Execution cũ bị loại bỏ theo chính sách repository; không nhầm với snapshot cũ trong execution còn tồn tại. |
-| Session hết hạn | Trang phục hồi thông báo phiên hoặc quy trình đã hết hạn. |
-| Người dùng gửi lại thao tác xác nhận | Dịch vụ nghiệp vụ không tạo giao dịch trùng. |
-| Snapshot chứa dữ liệu lớn | Đo được kích thước và chi phí lưu; không lưu payload không cần thiết. |
-| Browser hiển thị trang cache | Request thực tế vẫn được máy chủ kiểm tra và xử lý đúng khi người dùng thao tác tiếp. |
+| Return to snapshot still within limit | Flow restores the exact state and data at that snapshot. |
+| Return to old snapshot already evicted | Restoration error is handled; user receives recovery page. |
+| Continue from latest snapshot | Flow continues normally and creates a new snapshot. |
+| Exceed execution count limit | Old execution evicted per repository policy; not confused with an old snapshot inside an existing execution. |
+| Session expired | Recovery page informs user the session or process expired. |
+| User resends confirmation action | Business service does not create duplicate transactions. |
+| Snapshot contains large data | Size and storage overhead measured; no unnecessary payloads saved. |
+| Browser shows cached page | Real requests are still validated and handled properly when the user acts next. |
 
-Trong kiểm thử, hãy ghi lại execution key và state mong đợi của từng bước. Không dùng một session mới cho request quay lại, vì điều đó chỉ kiểm tra lỗi không tìm thấy execution trong session khác chứ không kiểm tra snapshot bị loại bỏ do vượt giới hạn.
+In tests, record the execution key and expected state at each step. Never use a brand-new session for the backtrack request, because that only tests failing to find an execution in a different session rather than testing snapshot eviction due to exceeding limits.
 
-## 9. Nguyên tắc vận hành lâu dài
+## 9. Long-term operational principles
 
-Snapshot giúp Spring Web Flow khôi phục các phiên bản trạng thái phục vụ lịch sử trình duyệt, nhưng số snapshot được giữ có giới hạn. Khi giới hạn bị vượt, URL cũ có thể vẫn nằm trong browser history nhưng không còn trạng thái tương ứng ở repository.
+Snapshots help Spring Web Flow restore state versions for browser history, yet the number of retained snapshots is bounded. When limits are exceeded, old URLs may remain in browser history while their server-side repository state is gone.
 
-Hãy cấu hình `max-execution-snapshots` theo độ sâu quay lại thực tế và theo dõi chi phí lưu trạng thái. Phân biệt nó với `max-executions`, session timeout và việc flow kết thúc. Giữ flow scope gọn nhẹ bằng mã định danh, metadata và tham chiếu đến dữ liệu nghiệp vụ. Khi snapshot không còn, hiển thị đường phục hồi rõ ràng và bảo đảm thao tác nghiệp vụ không bị thực hiện lặp.
+Configure `max-execution-snapshots` according to realistic backtrack depth and monitor state storage costs. Keep it distinct from `max-executions`, session timeouts, and flow completion. Keep flow scope lightweight with identifiers, metadata, and references to business data. When a snapshot is gone, present a clear recovery path and ensure business operations are never executed twice.
 
-Cách thiết kế này giúp lịch sử trình duyệt có hành vi dự đoán được, flow execution không chiếm quá nhiều tài nguyên và người dùng vẫn có hướng tiếp tục khi một bước lịch sử đã hết thời gian lưu giữ.
+This design gives browser history predictable behavior, prevents flow executions from consuming excessive resources, and still gives users a clear way forward once a history step passes its retention window.

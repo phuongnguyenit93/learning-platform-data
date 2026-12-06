@@ -1,28 +1,28 @@
-# Image và registry
+# Images and Registries
 
-## Quản lý image cache cục bộ và dọn image có chủ đích
+## Managing Local Image Cache and Intentional Image Cleanup
 
-Khi làm việc với Docker Compose, máy phát triển hoặc runner kiểm thử thường tích lũy nhiều image: image kéo từ registry, image được build từ mã nguồn, các phiên bản cũ của cùng một tag và các lớp build được lưu để tăng tốc lần build kế tiếp. Dung lượng tăng dần theo thời gian, nhưng **xóa nhầm một image còn cần thiết** có thể làm chậm lần khởi động sau, gây lỗi khi không có mạng hoặc làm mất khả năng chạy lại artifact cũ để điều tra sự cố.
+When working with Docker Compose, developer machines or CI runners accumulate many images: images pulled from registries, images built from source, older versions of the same tag, and build layers cached to speed up subsequent builds. Disk usage grows over time, yet **accidentally deleting a needed image** can slow down the next startup, cause failures when offline, or remove the ability to re-run an old artifact while investigating an incident.
 
-Trong module **DEVOPS_DOCKER_COMPOSE**, người học khai báo và vận hành stack nhiều container với service, network, volume, biến môi trường, healthcheck và phụ thuộc, phục vụ môi trường phát triển hoặc kiểm thử tích hợp có thể tái tạo. Bài này tập trung vào một phần vận hành quan trọng: **quan sát image cache trên Docker Engine, xác định image nào còn được sử dụng và dọn đúng phạm vi**. Tư duy này đặc biệt cần thiết khi stack có thêm database, secrets và dữ liệu bền vững: dọn image là một hoạt động khác với xóa container hoặc volume.
+In the **DEVOPS_DOCKER_COMPOSE** module, learners declare and operate multi-container stacks with services, networks, volumes, environment variables, healthchecks, and dependencies for reproducible development or integration testing environments. This lesson focuses on an essential operational skill: **inspecting the image cache on a Docker Engine, identifying which images are still in use, and cleaning up within the right scope**. This mindset is especially vital when stacks include databases, secrets, and persistent data: image cleanup is separate from removing containers or volumes.
 
-Mục tiêu không phải xóa càng nhiều càng tốt. Mục tiêu là **biết rõ mình định xóa gì, vì sao image đó có thể tái tạo hoặc tải lại, tác động đến container nào và cách kiểm tra kết quả**.
+The goal is not to delete as much as possible. The goal is to **know clearly what you are deleting, why that image can be rebuilt or re-pulled, which containers are affected, and how to verify the result**.
 
-### 1. Kết quả học tập
+### 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **image local**, **tag**, **image ID**, **shared layer**, **build cache**, **container** và **volume**.
-2. Xem danh sách image, image của một project Compose và dung lượng Docker đang chiếm.
-3. Xác định image nào đang được container tham chiếu, kể cả container ở trạng thái **stopped**.
-4. Hiểu đúng **dangling image**, **unused image**, và giới hạn của chỉ số **RECLAIMABLE**.
-5. Chọn giữa **docker image rm**, **docker image prune**, **docker image prune -a** và **docker builder prune** theo mức tác động.
-6. Tránh dùng **docker system prune**, **docker compose down -v** hoặc cờ **--force** chỉ để giải quyết sự cố dung lượng nhỏ.
-7. Thực hành một chu trình pull–build–rebuild–inspect–cleanup có thể giải thích và kiểm chứng.
+1. Distinguish **local image**, **tag**, **image ID**, **shared layer**, **build cache**, **container**, and **volume**.
+2. List images, images belonging to a Compose project, and Docker disk usage.
+3. Identify which images are referenced by containers, including **stopped** containers.
+4. Understand **dangling images**, **unused images**, and the limitations of the **RECLAIMABLE** metric.
+5. Choose among **docker image rm**, **docker image prune**, **docker image prune -a**, and **docker builder prune** based on blast radius.
+6. Avoid running **docker system prune**, **docker compose down -v**, or **--force** just to solve minor disk space issues.
+7. Practice a pull–build–rebuild–inspect–cleanup cycle that can be explained and verified.
 
-### 2. Image cache cục bộ thực sự là gì?
+### 2. What Actually Makes Up the Local Image Cache?
 
-Khi chạy:
+When you run:
 
 ~~~bash
 docker compose pull
@@ -30,31 +30,31 @@ docker compose build
 docker compose up -d
 ~~~
 
-Docker Engine và builder có thể lưu những loại dữ liệu khác nhau trên máy:
+Docker Engine and the builder may store several different kinds of data locally:
 
-| Thành phần | Ví dụ | Vai trò | Có phải dữ liệu ứng dụng bền vững? |
+| Component | Example | Role | Persistent application data? |
 |---|---|---|---|
-| **Image trong local image store** | **redis:7-alpine**, **local-cache-lab-api:dev** | Tập lớp filesystem và metadata để tạo container | Không |
-| **Image tag/reference** | **local-cache-lab-api:dev** | Tên có thể trỏ đến một image cụ thể | Không |
-| **Image ID** | **sha256:...** | Nhận diện nội dung image trong Docker Engine | Không |
-| **Shared image layers** | Các lớp base image dùng chung | Nhiều image có thể chia sẻ dữ liệu lớp, giúp tiết kiệm dung lượng | Không |
-| **Build cache** | Kết quả bước **RUN**, **COPY** được builder lưu | Tăng tốc lần build sau khi đầu vào tương ứng không đổi | Không |
-| **Container writable layer** | Tệp tạm được ghi bên trong container | Trạng thái ghi của một container cụ thể | Thường không; có thể mất khi recreate |
-| **Named volume** | **redis_data** | Giữ dữ liệu qua vòng đời container theo cấu hình volume | Có thể có; cần backup/restore riêng |
-| **Registry từ xa** | Docker Hub hoặc registry nội bộ | Nơi phân phối/lưu image đã publish | Không nằm trong local cache của máy |
+| **Image in local image store** | **redis:7-alpine**, **local-cache-lab-api:dev** | Set of filesystem layers and metadata to create containers | No |
+| **Image tag/reference** | **local-cache-lab-api:dev** | Name that can point to a specific image | No |
+| **Image ID** | **sha256:...** | Identifies image content inside Docker Engine | No |
+| **Shared image layers** | Common base image layers | Multiple images can share layer data to save disk space | No |
+| **Build cache** | Cached results of **RUN**, **COPY** steps stored by builder | Speeds up future builds when corresponding inputs are unchanged | No |
+| **Container writable layer** | Temporary files written inside a container | Write state of a specific container | Usually no; lost on recreate |
+| **Named volume** | **redis_data** | Preserves data across container lifecycles per volume config | Potentially yes; needs separate backup/restore |
+| **Remote registry** | Docker Hub or internal registry | Distributes/stores published images | Not part of the host's local cache |
 
-Một container được tạo **từ image**, nhưng sau khi container tồn tại, việc tag đó được cập nhật không tự thay nội dung image mà container đang dùng. Tương tự, khi xóa một tag, Docker có thể chỉ gỡ reference; các layer được chia sẻ hoặc đang cần cho tài nguyên khác vẫn có thể ở lại.
+A container is created **from an image**, but once the container exists, updating that tag does not alter the image the running container uses. Similarly, deleting a tag may only remove a reference; shared layers or layers needed by other resources can remain.
 
-**Image cache** trong cách nói đời thường thường bao hàm cả image đã pull/build và bộ nhớ đệm builder. Về mặt thao tác, cần tách hai khái niệm:
+**"Image cache"** in casual speech often covers both pulled/built images and builder cache. Operationally, separate the two concepts:
 
-- **Image store** là nơi các image có thể được tham chiếu để tạo container. Kiểm tra bằng **docker image ls** và **docker image inspect**.
-- **Build cache** là dữ liệu builder tái sử dụng giữa các lần build. Kiểm tra dung lượng tổng quan bằng **docker system df -v**; dọn bộ nhớ đệm không còn sử dụng bằng **docker builder prune** (hoặc công cụ dành cho builder đang dùng).
+- **Image store** holds images referenceable for creating containers. Inspect with **docker image ls** and **docker image inspect**.
+- **Build cache** holds data the builder reuses across builds. Inspect overall disk usage with **docker system df -v**; clean unused builder cache with **docker builder prune** (or the tool matching your active builder).
 
-Xóa build cache có thể khiến lần build sau chậm hơn mà **không nhất thiết xóa image đã được tag**. Ngược lại, xóa một image không có nghĩa toàn bộ build cache hoặc các lớp được image khác chia sẻ sẽ biến mất.
+Clearing build cache can make the next build slower without **necessarily deleting tagged images**. Conversely, deleting an image does not guarantee all build cache or layers shared with other images disappear.
 
-### 3. Các lệnh quan sát trước khi dọn dẹp
+### 3. Read-Only Inspection Commands Before Cleanup
 
-Bắt đầu bằng lệnh **chỉ đọc**, không làm thay đổi image/container:
+Start with **read-only** commands that do not alter images or containers:
 
 ~~~bash
 docker image ls
@@ -65,18 +65,18 @@ docker system df
 docker system df -v
 ~~~
 
-| Lệnh | Cần quan sát |
+| Command | What to inspect |
 |---|---|
-| **docker image ls** | Repository, tag, image ID, thời điểm tạo và kích thước hiển thị |
-| **docker image ls -a** | Danh sách image rộng hơn trong local image store; hữu ích khi phân tích image không có tag |
-| **docker image ls --filter dangling=true** | Các image dạng dangling: không còn tag thích hợp để tham chiếu thông thường |
-| **docker ps -a** | Container đang chạy **và** đã dừng; image mà container đó được tạo từ |
-| **docker system df** | Tổng dung lượng các nhóm Images, Containers, Local Volumes, Build Cache |
-| **docker system df -v** | Chi tiết dung lượng, shared/unique size, container count hoặc thông tin bộ nhớ đệm tùy loại |
+| **docker image ls** | Repository, tag, image ID, creation time, and displayed size |
+| **docker image ls -a** | Broader list in the local image store; useful when analyzing untagged images |
+| **docker image ls --filter dangling=true** | Dangling images: no longer carrying a normal reference tag |
+| **docker ps -a** | Running **and** stopped containers, plus the image each container was created from |
+| **docker system df** | Total space across Images, Containers, Local Volumes, and Build Cache |
+| **docker system df -v** | Detailed sizes, shared/unique size, container counts, or cache info depending on object type |
 
-**Đừng cộng đơn giản tất cả số SIZE của docker image ls** rồi kết luận đó là dung lượng riêng trên đĩa của từng image. Nhiều image dùng chung layer; cùng một layer có thể xuất hiện trong kích thước logic của nhiều image. Chỉ số dung lượng được Docker trình bày cũng phụ thuộc storage driver và backend.
+**Do not simply add up every SIZE column in `docker image ls`** and conclude that is unique disk space per image. Multiple images share layers; the same layer can count toward the logical size of multiple images. Reported sizes also depend on the storage driver and backend.
 
-Đối với một project Compose, thêm:
+For a Compose project, add:
 
 ~~~bash
 docker compose config --services
@@ -84,69 +84,69 @@ docker compose ps -a
 docker compose images
 ~~~
 
-- **config --services** xác minh tên service trong cấu hình hiệu lực.
-- **compose ps -a** cho biết container của project, kể cả những container đã dừng.
-- **compose images** hiển thị các image gắn với **container của project** khi container đã tồn tại. Nếu chỉ build image mà chưa tạo container, đừng mặc định nó xuất hiện trong bảng này.
+- **config --services** confirms service names in the effective configuration.
+- **compose ps -a** lists project containers, including stopped ones.
+- **compose images** displays images attached to **project containers** once containers exist. If you only built an image without creating a container, do not expect it in this table.
 
-Nếu có nhiều project trên cùng Docker Engine, **docker image ls** và **docker image prune** là các thao tác ở phạm vi **toàn Engine**, không tự giới hạn vào project Compose đang đứng. Đây là lý do cần kiểm tra **docker ps -a** trước khi xóa.
+If multiple projects share the same Docker Engine, **docker image ls** and **docker image prune** operate **Engine-wide**, not scoped to your current Compose directory. That is why checking **docker ps -a** before deleting is essential.
 
-### 4. Phân biệt dangling và unused
+### 4. Distinguishing Dangling vs. Unused
 
-Giả sử bạn build hai lần cùng một tag **local-cache-lab-api:dev**:
+Suppose you build twice under the same tag **local-cache-lab-api:dev**:
 
 ~~~text
-Trước: local-cache-lab-api:dev --> Image A
-Sau:   local-cache-lab-api:dev --> Image B
-                                     |
-                                     +--> Container mới
-        Image A --> có thể không còn tag (dangling)
+Before: local-cache-lab-api:dev --> Image A
+After:  local-cache-lab-api:dev --> Image B
+                                      |
+                                      +--> New container
+        Image A --> may lose its tag (dangling)
 ~~~
 
-Nếu Image A không còn tag nào tham chiếu, nó có thể hiển thị là **<none>:<none>** và thuộc nhóm **dangling**. Tuy nhiên:
+If Image A no longer has any referencing tag, it may appear as **<none>:<none>** and count as **dangling**. However:
 
-- Một image **dangling** có thể vẫn được một container cũ tham chiếu; lúc đó không nên suy luận rằng nó có thể xóa ngay.
-- Một image **unused** là image không còn được bất cứ container nào sử dụng theo điều kiện kiểm tra của lệnh; nó có thể **vẫn có repository/tag** rõ ràng.
-- **docker image prune** mặc định nhằm dọn **dangling image không được container sử dụng**.
-- **docker image prune -a** mở rộng sang **mọi image không được container nào tham chiếu**, kể cả image có tag, với các bộ lọc áp dụng.
+- A **dangling** image can still be referenced by an old container; in that case, do not assume it can be deleted immediately.
+- An **unused** image is one not currently referenced by any container under the command's check; it may **still have an explicit repository/tag**.
+- **docker image prune** by default targets **dangling images not used by any container**.
+- **docker image prune -a** expands to **all images not referenced by any container**, including tagged images, subject to applied filters.
 
-**Container đã stop vẫn tính là container tham chiếu image.** Vì thế image gắn với một container dừng có thể chưa đủ điều kiện để prune, trong khi image đã pull sẵn để chuẩn bị cho ngày mai nhưng chưa tạo container lại có thể bị **prune -a** dọn mất.
+**Stopped containers still count as containers referencing an image.** Thus an image attached to a stopped container may be protected from pruning, whereas an image pre-pulled for tomorrow's work with no container yet created can be wiped by **prune -a**.
 
-Chỉ số **RECLAIMABLE** là ước tính dung lượng có thể thu hồi dưới điều kiện của Docker, không phải cam kết rằng một lệnh prune cụ thể sẽ giải phóng đúng con số đó. Bộ lọc, container reference và shared layers ảnh hưởng đến kết quả thực tế.
+The **RECLAIMABLE** figure is Docker's estimate of recoverable space under its rules, not a promise that a given prune command will free that exact byte count. Filters, container references, and shared layers affect actual freed space.
 
-### 5. Mô hình quyết định cleanup
+### 5. Cleanup Decision Model
 
 ~~~mermaid
 flowchart TD
-    A["Cần giải phóng dung lượng?"] --> B["docker system df -v + image ls + ps -a"]
-    B --> C{"Đối tượng muốn dọn?"}
-    C -->|"Image/tag xác định"| D["Kiểm tra image ID, container và khả năng pull/build lại"]
+    A["Need to free disk space?"] --> B["docker system df -v + image ls + ps -a"]
+    B --> C{"What do you want to clean?"}
+    C -->|"Specific image/tag"| D["Check image ID, containers, and re-pull/rebuild ability"]
     D --> E["docker image rm <image:tag>"]
-    C -->|"Dangling image"| F["Xem danh sách dangling và container references"]
-    F --> G["docker image prune (có xác nhận)"]
-    C -->|"Image unused rộng hơn"| H["Đánh giá toàn Engine và image cần giữ"]
-    H --> I["docker image prune -a (chỉ khi đã xác nhận phạm vi)"]
-    C -->|"Build cache"| J["Đánh giá cache, tốc độ build lại"]
+    C -->|"Dangling images"| F["Review dangling list and container references"]
+    F --> G["docker image prune (with confirmation)"]
+    C -->|"Broader unused images"| H["Assess Engine-wide impact and images to keep"]
+    H --> I["docker image prune -a (only after confirming scope)"]
+    C -->|"Build cache"| J["Assess cache vs rebuild speed"]
     J --> K["docker builder prune"]
-    E --> L["docker system df -v + kiểm tra stack"]
+    E --> L["docker system df -v + verify stacks"]
     G --> L
     I --> L
     K --> L
 ~~~
 
-Để quyết định có dọn hay không, hãy trả lời đủ bốn câu: **image thuộc project nào**, **có container nào đang sử dụng không**, **lúc cần có thể pull/build lại không**, và **mục tiêu là dọn tag/image hay build cache**. Nếu một câu trả lời chưa rõ, tiếp tục quan sát thay vì dùng lệnh xóa diện rộng.
+To decide whether to clean up, answer four questions: **which project owns the image**, **is any container using it**, **can it be re-pulled/rebuilt when needed**, and **is the target tags/images or build cache**. If any answer is unclear, keep inspecting instead of running broad deletion commands.
 
-### 6. Bài lab: API tự build và Redis kéo từ registry
+### 6. Lab: Self-Built API and Registry-Pulled Redis
 
-Bài lab sử dụng hai service trên cùng default network:
+This lab uses two services on the default network:
 
-- **api:** build image từ Dockerfile và gắn tag **local-cache-lab-api:dev**. API dùng thư viện chuẩn Python để gửi lệnh **PING** tới Redis.
-- **redis:** dùng image có sẵn **redis:7-alpine**, có healthcheck và named volume **redis_data**.
+- **api:** builds an image from a Dockerfile tagged **local-cache-lab-api:dev**. The API uses Python's standard library to send a **PING** command to Redis.
+- **redis:** uses the existing **redis:7-alpine** image, with a healthcheck and named volume **redis_data**.
 
-Chúng ta sẽ quan sát image sau **pull**, **build**, **up** và **rebuild**; cuối cùng dọn **một image tag local đã xác định**, không xóa volume.
+We will observe images after **pull**, **build**, **up**, and **rebuild**; finally, we clean up **one identified local image tag** without deleting volumes.
 
-#### 6.1. Điều kiện thực hành
+#### 6.1. Prerequisites
 
-Cần Docker Engine hoạt động, Docker Compose v2, terminal, trình soạn thảo UTF-8, kết nối mạng để tải image lúc đầu và cổng **8080** trên host chưa được sử dụng.
+You need a running Docker Engine, Docker Compose v2, a terminal, a UTF-8 editor, network connectivity to pull initial images, and host port **8080** free.
 
 ~~~bash
 docker version
@@ -154,7 +154,7 @@ docker compose version
 docker info
 ~~~
 
-Tạo thư mục:
+Create the directory layout:
 
 ~~~text
 local-image-cache-lab/
@@ -165,11 +165,11 @@ local-image-cache-lab/
     └── app.py
 ~~~
 
-Chạy mọi lệnh Compose trong thư mục **local-image-cache-lab**.
+Run all Compose commands inside **local-image-cache-lab**.
 
-#### 6.2. Viết API kiểm tra Redis
+#### 6.2. Write the Redis-Checking API
 
-Nội dung **api/app.py**:
+Contents of **api/app.py**:
 
 ~~~python
 import json
@@ -184,7 +184,7 @@ def redis_ping():
     host = os.environ.get("REDIS_HOST", "redis")
     with socket.create_connection((host, 6379), timeout=2) as conn:
         conn.settimeout(2)
-        # Lệnh PING theo giao thức RESP của Redis.
+        # PING command using the Redis RESP protocol.
         conn.sendall(b"*1\r\n$4\r\nPING\r\n")
         reply = conn.recv(64)
         return reply.startswith(b"+PONG\r\n")
@@ -220,9 +220,9 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-API **không cần cài thư viện bên ngoài**; đoạn gửi **PING** chỉ phục vụ lab, không phải một Redis client đầy đủ để triển khai thực tế.
+The API **needs no external libraries**; the **PING** snippet is strictly for this lab, not a full-featured production Redis client.
 
-Nội dung **api/Dockerfile**:
+Contents of **api/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -234,7 +234,7 @@ EXPOSE 8000
 CMD ["python", "-u", "app.py"]
 ~~~
 
-Nội dung **api/.dockerignore**:
+Contents of **api/.dockerignore**:
 
 ~~~text
 .git/
@@ -245,9 +245,9 @@ __pycache__/
 secrets/
 ~~~
 
-#### 6.3. Khai báo Compose
+#### 6.3. Compose Declaration
 
-Nội dung **compose.yaml**:
+Contents of **compose.yaml**:
 
 ~~~yaml
 name: local-image-cache-lab
@@ -293,17 +293,17 @@ volumes:
   redis_data:
 ~~~
 
-Những điểm liên quan trực tiếp đến việc quản lý image:
+Points directly tied to image management:
 
-1. **redis** có **image** mà không có **build**: lấy image qua registry/local store theo chính sách pull.
-2. **api** có **build** cùng **image**: builder tạo image từ source và gắn tag local **local-cache-lab-api:dev**.
-3. **pull_policy: build** giúp thể hiện rõ ý định build API bằng Compose v2 có hỗ trợ giá trị này. Nếu Compose hiện tại không hiểu trường đó, hãy kiểm tra phiên bản plugin; không tùy ý bỏ tùy chọn mà không xem lại hành vi pull/build.
-4. **redis_data** là **named volume** dùng lưu dữ liệu Redis khi container thay đổi. Dọn image không đồng nghĩa dọn volume.
-5. API gọi Redis qua tên service **redis** trong mạng do Compose tạo. API publish cổng **8080** của host để kiểm tra HTTP; Redis không publish cổng 6379 ra host.
+1. **redis** has **image** without **build**: retrieves the image from the registry/local store per pull policy.
+2. **api** has both **build** and **image**: the builder creates the image from source and tags it locally as **local-cache-lab-api:dev**.
+3. **pull_policy: build** explicitly declares build intent in Compose v2 versions supporting this value. If your Compose lacks support, check the plugin version; do not remove the option arbitrarily without reviewing pull/build behavior.
+4. **redis_data** is a **named volume** preserving Redis data when containers change. Cleaning images does not delete volumes.
+5. The API reaches Redis via service name **redis** on the Compose-created network. The API publishes host port **8080** for HTTP verification; Redis does not publish port 6379 to the host.
 
-#### 6.4. Pull, build, chạy và ghi nhận dung lượng
+#### 6.4. Pull, Build, Run, and Record Disk Usage
 
-Chạy theo thứ tự:
+Run in order:
 
 ~~~bash
 docker compose config --quiet
@@ -317,24 +317,24 @@ docker compose ps
 docker compose images
 ~~~
 
-**Kỳ vọng:** Docker đã có image cho Redis và API; **docker compose images** sau khi **up** hiển thị image gắn với container của hai service. API sẽ đạt healthcheck khi Redis trả lời **PING**.
+**Expected:** Docker holds images for Redis and API; **docker compose images** after **up** shows the images bound to the two services' containers. API passes its healthcheck once Redis replies to **PING**.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 curl http://127.0.0.1:8080/
 curl http://127.0.0.1:8080/health
 ~~~
 
-Trên Windows PowerShell, có thể dùng **curl.exe** nếu **curl** được ánh xạ thành lệnh khác. Phản hồi **/** dự kiến:
+On Windows PowerShell, use **curl.exe** if **curl** aliases another command. Expected **/** response:
 
 ~~~json
 {"revision": "v1", "redis_ping": true}
 ~~~
 
-Khi gọi **/health**, kết quả dự kiến là **{"status":"ok"}**. Nếu gặp HTTP 503, kiểm tra **docker compose ps** và **docker compose logs --tail=60 redis api**; lỗi kết nối Redis là lỗi runtime, không phải dấu hiệu thiếu image.
+On **/health**, expected output is **{"status":"ok"}**. On HTTP 503, inspect **docker compose ps** and **docker compose logs --tail=60 redis api**; a Redis connectivity issue is a runtime error, not a missing image.
 
-#### 6.5. Quan sát image và container đang sử dụng
+#### 6.5. Inspect Images and Containers in Use
 
 ~~~bash
 docker compose ps -a
@@ -344,30 +344,30 @@ docker image inspect local-cache-lab-api:dev
 docker system df -v
 ~~~
 
-Đọc các thông tin:
+Read the details:
 
-- **docker image inspect** cung cấp metadata của image, trong đó có **Id** và cấu hình.
-- **docker compose images** liên hệ container của project với image thực tế được dùng.
-- **docker compose ps -a** cho biết service có container nào đang chạy hoặc đã dừng.
-- **docker system df -v** giúp đánh giá tổng dung lượng và phần dữ liệu chia sẻ, tránh nhầm tổng SIZE với mức thu hồi thực tế.
+- **docker image inspect** reveals image metadata, including **Id** and configuration.
+- **docker compose images** links project containers to actual images used.
+- **docker compose ps -a** shows whether services have running or stopped containers.
+- **docker system df -v** evaluates total size and shared data, avoiding confusing total SIZE with actually reclaimable disk space.
 
-**Không xóa image API đang dùng chỉ vì image đó có tag dev.** Đối với một stack đang chạy, cần xác định kế hoạch dừng/thay container trước. Dù có thể giải quyết một số thao tác bằng cờ ép, không dùng **docker image rm -f** để vượt xung đột tham chiếu mà chưa hiểu hậu quả.
+**Never delete an in-use API image just because it carries a `dev` tag.** For a running stack, plan stopping/replacing containers first. Even though flags can override some checks, do not run **docker image rm -f** to bypass reference conflicts without understanding the consequences.
 
-### 7. Rebuild cùng một tag và quan sát image cũ
+### 7. Rebuilding with the Same Tag and Observing the Old Image
 
-Mở **api/app.py**, sửa:
+Open **api/app.py** and change:
 
 ~~~python
 REVISION = "v1"
 ~~~
 
-thành:
+to:
 
 ~~~python
 REVISION = "v2"
 ~~~
 
-Sau đó:
+Then run:
 
 ~~~bash
 docker compose up -d --build api
@@ -378,17 +378,17 @@ docker image ls --filter dangling=true
 docker system df -v
 ~~~
 
-**Kỳ vọng:** API trả **"revision": "v2"**, trong khi tag trong Compose vẫn là **local-cache-lab-api:dev**. Image mới có thể mang image ID khác vì source code được **COPY** đã thay đổi. Image cũ có thể không còn tag và xuất hiện dưới dạng **<none>**, nếu không có reference nào khác và tùy cách engine/builder quản lý image.
+**Expected:** API returns **"revision": "v2"**, while the tag in Compose remains **local-cache-lab-api:dev**. The new image has a different image ID because the **COPY**ed source changed. The old image may become untagged and appear as **<none>**, provided no other reference exists and depending on how the engine/builder manages images.
 
-**Không bắt buộc phải thấy image dangling trong mọi môi trường.** Engine có thể có hình thức lưu cache, reference hoặc hoạt động dọn khác nhau. Nếu danh sách dangling rỗng, đó không phải bằng chứng build thất bại; dùng HTTP output, **compose images** và log build để xác nhận.
+**Seeing a dangling image is not mandatory across all environments.** Engines may store cache, references, or garbage-collect differently. An empty dangling list does not mean the build failed; confirm via HTTP output, **compose images**, and build logs.
 
-Nếu bạn chỉ chạy **docker compose build api**, image được tạo/cập nhật nhưng **container cũ chưa tự thay đổi**. Lệnh **docker compose up -d api** hoặc **up -d --build api** giúp cập nhật container theo image/cấu hình mới. **docker compose restart api** không phải cách áp dụng image vừa build cho một container đã tạo trước đó.
+If you run only **docker compose build api**, the image is rebuilt/updated, yet **the old container does not change automatically**. **docker compose up -d api** or **up -d --build api** updates the container with the new image/config. **docker compose restart api** does not apply a newly built image to a previously created container.
 
-### 8. Dọn chính xác một image/tag đã biết
+### 8. Removing One Known Image/Tag Intentionally
 
-Đây là cách có phạm vi dễ kiểm soát nhất khi đã chắc chắn image thuộc lab và có thể build lại.
+This is the easiest scope to control once you are sure an image belongs to the lab and can be rebuilt.
 
-Trước tiên, kết thúc container của **chỉ project lab**:
+First, tear down containers of **only the lab project**:
 
 ~~~bash
 docker compose down
@@ -396,9 +396,9 @@ docker compose ps -a
 docker image ls local-cache-lab-api
 ~~~
 
-**docker compose down** xóa container và network do project tạo, nhưng **mặc định không xóa named volume redis_data** và không có mục tiêu xóa image đã pull/build.
+**docker compose down** removes containers and networks created by the project, while **preserving named volume `redis_data` by default** and leaving pulled/built images intact.
 
-Sau khi xác minh tag đang trỏ tới image API của lab, có thể xóa reference đó:
+After confirming the tag points to the lab's API image, you can delete that reference:
 
 ~~~bash
 docker image rm local-cache-lab-api:dev
@@ -406,11 +406,11 @@ docker image ls local-cache-lab-api
 docker system df -v
 ~~~
 
-Nếu image không còn được container nào tham chiếu, Docker có thể gỡ tag và dữ liệu image không còn cần thiết. Trường hợp image còn các tag khác hoặc layer được dùng chung, xóa một tag **không nhất thiết giải phóng toàn bộ dung lượng SIZE hiển thị**.
+If no container references the image, Docker removes the tag and unneeded image data. If other tags exist or layers are shared, removing one tag **does not necessarily free the full displayed SIZE**.
 
-**Nếu nhận thông báo conflict:** dừng lại và xem **docker ps -a**, **docker image inspect** cùng các container đang dùng image. Không thêm **-f** theo phản xạ. Nếu bạn còn cần offline rebuild/rollback, giữ image cũng là quyết định hợp lý.
+**If you encounter a conflict message:** pause and inspect **docker ps -a**, **docker image inspect**, and any containers using the image. Do not add **-f** reflexively. If you still need offline rebuild/rollback capability, keeping the image is a reasonable choice.
 
-Để dựng lại lab sau khi xóa image API:
+To bring the lab back up after deleting the API image:
 
 ~~~bash
 docker compose up -d --build
@@ -418,31 +418,31 @@ docker compose ps
 curl http://127.0.0.1:8080/
 ~~~
 
-API được build lại từ source hiện tại; Redis có thể dùng image đang lưu local. Kết thúc một lần nữa bằng **docker compose down** nếu không cần giữ container chạy.
+API rebuilds from current source; Redis can reuse the locally cached image. Tear down again with **docker compose down** if you do not need containers left running.
 
-### 9. Các mức dọn dẹp và phạm vi tác động
+### 9. Cleanup Levels and Blast Radius
 
-Các lệnh sau **khác nhau rõ rệt**. Chỉ chọn sau khi đã đọc kết quả **docker image ls**, **docker ps -a** và **docker system df -v**.
+These commands **differ substantially**. Choose one only after reviewing **docker image ls**, **docker ps -a**, and **docker system df -v**.
 
-| Lệnh | Phạm vi dọn | Rủi ro/tác động cần hiểu |
+| Command | Cleanup scope | Risks / impacts to understand |
 |---|---|---|
-| **docker image rm IMAGE:TAG** | Image reference cụ thể hoặc image ID được chỉ định | Có thể bị từ chối nếu còn container tham chiếu; gỡ tag không đồng nghĩa giải phóng toàn bộ layer |
-| **docker image prune** | Dangling image **không được container sử dụng** trên Docker Engine | Có thể làm mất image cũ còn hữu ích cho đối chiếu; yêu cầu xác nhận mặc định |
-| **docker image prune -a** | Mở rộng tới image **không được bất kỳ container nào tham chiếu**, kể cả có tag | Có thể xóa image chuẩn bị sẵn, image phục vụ build/rollback hoặc project chưa tạo container |
-| **docker image prune --filter "until=168h"** | Dangling image khớp điều kiện thời gian tạo theo bộ lọc Docker | Thời gian tạo **khác thời điểm sử dụng lần cuối**; không phải bảo đảm an toàn |
-| **docker builder prune** | Build cache không còn được builder dùng theo chính sách prune | Build sau có thể chậm và cần tải lại dependency; không nhằm xóa named volume |
-| **docker system prune** | Dọn nhiều nhóm tài nguyên không được sử dụng, gồm stopped containers, network, dangling images và build cache theo tùy chọn | Phạm vi rộng; có thể mất container phục vụ điều tra, không phù hợp khi chỉ muốn dọn image |
-| **docker system prune -a** | Mở rộng dọn image unused cùng các nhóm khác theo chính sách | Tác động lớn trên Docker Engine dùng chung |
-| **docker compose down --rmi local** | Hạ stack và yêu cầu xóa image service thuộc loại local không có tag tùy chỉnh | Thuộc project khi hạ stack, không thay cho việc kiểm tra mọi image trên Engine |
-| **docker compose down -v** | Hạ stack và xóa volume thuộc phạm vi lệnh | **Có thể mất dữ liệu bền vững**; không phải lệnh dọn image |
+| **docker image rm IMAGE:TAG** | Specified image reference or image ID | May be rejected if containers still reference it; untagging may not free all layers |
+| **docker image prune** | Dangling images **not used by any container** on the Engine | May remove older images useful for comparison; prompts for confirmation by default |
+| **docker image prune -a** | Expands to images **not referenced by any container**, including tagged images | Can remove pre-staged images, build/rollback images, or projects without created containers yet |
+| **docker image prune --filter "until=168h"** | Dangling images matching creation-time filter per Docker rules | Creation time **differs from last-used time**; not a safety guarantee |
+| **docker builder prune** | Build cache no longer used by the builder per prune policy | Next build may be slower and re-download dependencies; does not target named volumes |
+| **docker system prune** | Cleans multiple unused resource types: stopped containers, networks, dangling images, and build cache per flags | Broad scope; may delete stopped containers needed for investigation; overkill when only cleaning images |
+| **docker system prune -a** | Expands to unused images along with other resource types per policy | High impact on shared Docker Engines |
+| **docker compose down --rmi local** | Tears down stack and removes local-only service images without custom tags | Scoped to project teardown; does not replace Engine-wide image inspection |
+| **docker compose down -v** | Tears down stack and deletes scoped volumes | **Can cause persistent data loss**; not an image cleanup command |
 
-Lệnh **docker image prune** mặc định yêu cầu xác nhận. Không cần thêm **-f/--force** trong lab: xác nhận thủ công là một điểm kiểm soát hữu ích. **docker image prune -a** vẫn tôn trọng việc image được container tham chiếu theo điều kiện của Docker; container **stopped** thường vẫn là tham chiếu bảo vệ image khỏi prune. Tuy nhiên image được pull sẵn nhưng **không có container** có thể bị xóa.
+**docker image prune** asks for confirmation by default. Do not add **-f/--force** in the lab: manual confirmation is a valuable safety check. **docker image prune -a** still respects container references per Docker rules; **stopped** containers usually protect their referenced images from pruning. However, pre-pulled images **with no container** can be deleted.
 
-Với **docker system prune --volumes**, phạm vi còn có thể bao gồm volume không được sử dụng theo điều kiện của phiên bản Docker. Không dùng cờ này trong bài thực hành vì mục tiêu chỉ là quản lý image/build cache.
+With **docker system prune --volumes**, scope can expand to unused volumes depending on Docker version. Never use that flag in this exercise because the focus is solely image/build cache management.
 
-### 10. Dọn dangling image có xác nhận
+### 10. Pruning Dangling Images With Confirmation
 
-Nếu thực sự có image dangling, bắt đầu với quan sát:
+If dangling images actually exist, start with observation:
 
 ~~~bash
 docker image ls --filter dangling=true
@@ -450,13 +450,13 @@ docker ps -a
 docker system df -v
 ~~~
 
-Sau khi xác định không cần giữ những image dangling và đã kiểm tra container còn sử dụng image nào, chạy **có xác nhận tương tác**:
+Once sure no dangling image needs keeping and container references are checked, run **with interactive confirmation**:
 
 ~~~bash
 docker image prune
 ~~~
 
-Docker sẽ thông báo phạm vi dự kiến của thao tác và yêu cầu xác nhận. Đọc kỹ trước khi trả lời. Khi kết thúc, kiểm tra lại:
+Docker reports the planned scope and prompts for confirmation. Read carefully before answering. Afterward, verify:
 
 ~~~bash
 docker image ls --filter dangling=true
@@ -464,46 +464,46 @@ docker system df -v
 docker compose ps -a
 ~~~
 
-**Lưu ý giới hạn:** **docker image prune** không có chế độ xem trước được hỗ trợ đồng nhất như một lệnh **--dry-run** trên mọi phiên bản. Danh sách từ **image ls** là bước xem ứng viên, nhưng không thay thế được việc đọc cảnh báo của lệnh prune. Trên Docker Engine nhiều người hoặc nhiều project cùng sử dụng, trạng thái có thể thay đổi giữa lúc liệt kê và lúc xóa; cần phối hợp lịch dọn hoặc quyền thao tác phù hợp.
+**Limitation note:** **docker image prune** lacks a uniform **--dry-run** flag across versions. Listing via **image ls** previews candidates, yet does not replace reading the prune prompt. On multi-user or multi-project Docker Engines, state can change between listing and pruning; coordinate schedules and access permissions accordingly.
 
-Nếu muốn giới hạn theo thời gian **tạo image**, có thể dùng:
+To filter by **image creation time**, you can use:
 
 ~~~bash
 docker image prune --filter "until=168h"
 ~~~
 
-Tùy chọn **until=168h** chọn dữ liệu theo điều kiện tuổi được Docker hỗ trợ; **không phải tiêu chí “không sử dụng trong 7 ngày”**. Một image cũ vẫn có thể cần cho rollback ngày mai; tuổi image không thay thế việc kiểm tra nhu cầu sử dụng.
+**until=168h** selects based on image age supported by Docker; it is **not "unused for 7 days."** An older image may still be needed for tomorrow's rollback; image age does not replace checking actual usage.
 
-### 11. Dọn build cache khi image không phải nguyên nhân chính
+### 11. Cleaning Build Cache When Images Are Not the Main Culprit
 
-Trong một project phát triển lâu ngày, **docker system df -v** có thể cho thấy **Build Cache** chiếm dung lượng đáng kể. Đây là dữ liệu builder giữ lại để không phải chạy lại mọi bước **RUN**, **COPY** hoặc tải dependency của Dockerfile.
+On a long-running dev project, **docker system df -v** may reveal **Build Cache** consuming substantial disk space. This is data retained by the builder to avoid re-running every Dockerfile **RUN**, **COPY**, or dependency download step.
 
-Quan sát:
+Inspect:
 
 ~~~bash
 docker system df
 docker system df -v
 ~~~
 
-Nếu xác định cần giảm build cache và chấp nhận lần build sau có thể chậm hơn:
+If you confirm build cache should be trimmed and accept slower next builds:
 
 ~~~bash
 docker builder prune
 docker system df -v
 ~~~
 
-Lệnh **docker builder prune** tập trung vào **build cache không còn được sử dụng** theo đánh giá của builder. Với hệ thống dùng Buildx và nhiều builder, mỗi builder có store/cache và chính sách riêng; có thể cần kiểm tra builder đang hoạt động trước khi dọn và dùng công cụ tương ứng theo tài liệu phiên bản được triển khai. Không giả định dọn một builder sẽ dọn toàn bộ cache của mọi builder.
+**docker builder prune** targets **unused build cache** as tracked by the builder. With Buildx and multiple builders, each builder has its own store/cache and policy; inspect active builders before pruning and use tools matching your deployed version. Never assume pruning one builder clears all builders' caches.
 
-**Không nhầm hai thao tác:**
+**Do not confuse these two operations:**
 
-- **docker compose build --no-cache api**: yêu cầu **lần build này** không dùng cache build cho các bước được kiểm soát; nó không phải lệnh dọn tổng thể toàn bộ cache cũ.
-- **docker builder prune**: xóa cache có thể thu hồi; **lần build sau** có thể cần tính toán/tải lại các lớp.
+- **docker compose build --no-cache api**: tells **this build** not to use build cache for controlled steps; it is not a global cache cleanup command.
+- **docker builder prune**: deletes reclaimable cache; **the next build** may need to recompute or re-download layers.
 
-Nếu mục tiêu chỉ là đưa source mới vào image, thông thường dùng **docker compose up -d --build** và để builder sử dụng cache hợp lệ. Không cần xóa cache chỉ vì app đang chạy code cũ; trước hết phải kiểm tra Dockerfile **COPY**, build context và việc recreate container.
+If your goal is simply getting new source code into an image, normally run **docker compose up -d --build** and let the builder reuse valid cache. Do not wipe cache just because an app runs stale code; first check Dockerfile **COPY**, build context, and container recreation.
 
-### 12. Image cache và pull từ registry
+### 12. Image Cache and Registry Pulls
 
-Trong Compose, service có thể dùng image từ registry:
+In Compose, a service can reference a registry image:
 
 ~~~yaml
 services:
@@ -511,117 +511,117 @@ services:
     image: redis:7-alpine
 ~~~
 
-Sau lần pull đầu, image/layer đã có trong local store. Các lần chạy kế tiếp có thể tận dụng dữ liệu local tùy **pull_policy**, lệnh được gọi và trạng thái tag. Nhưng **tag có thể được registry cập nhật**, nên việc đã có tag local không chứng minh nội dung đó giống hệt image mới nhất ở registry.
+After the first pull, image/layers reside in the local store. Subsequent runs may reuse local data depending on **pull_policy**, invoked commands, and tag state. However, **tags can be updated by the registry**, so having a local tag does not prove its contents match the newest image on the registry.
 
-Khi muốn cập nhật một image từ registry và sau đó áp dụng cho container:
+To pull a newer registry image and apply it to the container:
 
 ~~~bash
 docker compose pull redis
 docker compose up -d redis
 ~~~
 
-Nếu image mới khác image mà container đang dùng, **up** có thể recreate container theo nhu cầu. **docker compose pull** không tự thay container đang chạy. Với stack có database/volume, cần chuẩn bị phiên bản tương thích, backup và phương án rollback; không nâng image database theo tag tùy ý trên dữ liệu quan trọng.
+If the new image differs from the container's current image, **up** recreates the container as needed. **docker compose pull** does not automatically replace running containers. For stacks with databases/volumes, verify version compatibility, take backups, and prepare rollback; never bump database images by mutable tag lightly on critical data.
 
-**Để bảo đảm tái tạo chính xác hơn:** trong CI có thể kiểm soát tag phát hành và pin image theo digest thực tế, ví dụ dạng **repository@sha256:...** sau khi truy xuất digest hợp lệ. Không thay một digest thật bằng chuỗi **...** rồi mong chạy được. Việc pin digest giúp xác định artifact được triển khai nhưng vẫn cần quy trình cập nhật và kiểm thử bảo mật.
+**For stricter reproducibility:** in CI, govern release tags and pin images by real digests, e.g., **repository@sha256:...** obtained from a valid source. Never put a literal **...** placeholder expecting it to run. Digest pinning locks the deployed artifact while still requiring security updates and testing workflows.
 
-Dọn image cục bộ có thể làm môi trường **offline** mất khả năng chạy lại image vừa xóa cho đến khi có thể pull/build lại. Đây là lý do danh sách image phục vụ rollback, kiểm thử hoặc dự án đang tạm dừng phải được đánh giá trước khi prune toàn Engine.
+Cleaning local images can prevent **offline** environments from running a deleted image until network access or rebuilds are available. Therefore, evaluate images needed for rollback, testing, or paused projects before Engine-wide pruning.
 
-### 13. Vì sao dọn image không giúp xóa dữ liệu Redis?
+### 13. Why Does Cleaning Images Not Delete Redis Data?
 
-Trong lab, Redis mount:
+In the lab, Redis mounts:
 
 ~~~yaml
 volumes:
   - redis_data:/data
 ~~~
 
-và được chạy với:
+and runs with:
 
 ~~~yaml
 command: ["redis-server", "--appendonly", "yes"]
 ~~~
 
-Điều này cho phép Redis ghi dữ liệu AOF vào vùng dữ liệu được mount. **Image redis:7-alpine** chỉ chứa các tệp/chương trình cần để chạy Redis; bản ghi ứng dụng được lưu trong volume, không phải lưu trong image Redis. Dọn image không phải xóa volume; ngược lại, xóa volume không phải cách dọn image cache.
+This lets Redis persist AOF data into the mounted volume. The **redis:7-alpine image** only holds the binaries/files needed to run Redis; application records live inside the volume, not inside the Redis image. Cleaning images does not delete volumes; conversely, deleting volumes is not how you clean image cache.
 
-Bảng phân biệt:
+Comparison table:
 
-| Hành động | Container | Image | Named volume |
+| Action | Container | Image | Named volume |
 |---|---|---|---|
-| **docker compose stop** | Dừng nhưng vẫn tồn tại | Giữ | Giữ |
-| **docker compose down** | Xóa container/network project | Thông thường giữ | Mặc định giữ |
-| **docker compose down --rmi local** | Xóa container/network và một số image local thuộc project theo lựa chọn | Có thể gỡ image phù hợp | Mặc định giữ |
-| **docker image rm IMAGE:TAG** | Không tự thay vòng đời container | Gỡ image/tag mục tiêu nếu điều kiện cho phép | Giữ |
-| **docker image prune** | Không chủ đích xóa container | Dọn image dangling đủ điều kiện | Giữ |
-| **docker builder prune** | Giữ | Không phải lệnh gỡ các image được tag | Giữ |
-| **docker compose down -v** | Xóa container/network | Thông thường giữ | **Xóa volume theo phạm vi lệnh** |
+| **docker compose stop** | Stopped, still exists | Preserved | Preserved |
+| **docker compose down** | Project containers/networks removed | Normally preserved | Preserved by default |
+| **docker compose down --rmi local** | Containers/networks and selected local project images removed | Matching images may be removed | Preserved by default |
+| **docker image rm IMAGE:TAG** | Does not alter container lifecycle | Removes target image/tag if allowed | Preserved |
+| **docker image prune** | Does not intend to remove containers | Cleans eligible dangling images | Preserved |
+| **docker builder prune** | Preserved | Does not remove tagged images | Preserved |
+| **docker compose down -v** | Containers/networks removed | Normally preserved | **Deletes scoped volumes** |
 
-Trên hệ thống có dữ liệu thật, phải có **backup/restore** đã được kiểm thử trước khi thay image database hoặc thao tác với volume. Không dùng **down -v** để giải phóng dung lượng dành cho image; đó là hai nhóm tài nguyên khác nhau.
+On systems with real data, maintain tested **backups/restores** before upgrading database images or modifying volumes. Never use **down -v** to reclaim image disk space; they are completely different resource classes.
 
-### 14. Các sự cố thường gặp khi quản lý image
+### 14. Common Image Management Issues
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Remediation |
 |---|---|---|
-| **No space left on device** khi build/pull | Docker data-root hoặc storage của môi trường gần đầy | Xem **docker system df -v**, dung lượng đĩa; chọn phạm vi cleanup chính xác |
-| **docker image ls** có nhiều tag của cùng repository | Nhiều lần build/pull hoặc giữ nhiều bản release | Xác định tag nào cần cho project, rollback, CI trước khi dùng **image rm** |
-| Xóa tag nhưng dung lượng giảm rất ít | Layer vẫn được image khác dùng chung hoặc cache vẫn giữ dữ liệu | Xem **system df -v** và build cache; không suy từ SIZE hiển thị |
-| **image is being used by ... container** | Có container đang chạy hoặc đã dừng tham chiếu image | Kiểm tra **docker ps -a**, đánh giá quyền xóa container; tránh ép xóa |
-| **docker image prune** không dọn được mọi image | Mặc định chỉ xử lý dangling image đủ điều kiện | Phân biệt dangling với unused; không tự nâng lên **-a** khi chưa rà soát |
-| **prune -a** khiến lần chạy sau phải pull lại | Image có tag nhưng không có container tham chiếu đã bị xóa | Pull/build lại khi có quyền, mạng và đủ nguồn lực; điều chỉnh chính sách dọn |
-| Build lại image nhưng API vẫn trả phiên bản cũ | Container chưa được recreate từ image mới | **docker compose up -d --build api**, kiểm tra image/container đang dùng |
-| Sau cleanup không thể chạy offline | Image đã xóa không thể tải lại trong môi trường offline | Giữ hoặc sao lưu artifact cần thiết trước khi dọn; chuẩn bị registry/mirror khả dụng |
-| **docker compose images** không hiển thị image đã build | Chưa tạo container cho service hoặc đang dùng project name khác | Xem **docker image ls** và **docker compose ps -a**; kiểm tra project hiện hành |
-| **builder prune** không giải phóng hết dung lượng | Cache nằm ở builder khác, layer dùng chung hoặc tài nguyên còn được tham chiếu | Xem thông tin builder, **system df -v**, storage thực tế; không dùng system prune bừa bãi |
-| **down -v** làm dữ liệu ứng dụng biến mất | Đã xóa named/anonymous volume liên quan | Khôi phục từ backup nếu có; tránh dùng cờ xóa volume cho nhiệm vụ dọn image |
+| **No space left on device** during build/pull | Docker data-root or host storage nearly full | Inspect **docker system df -v** and disk usage; pick precise cleanup scope |
+| **docker image ls** shows many tags for one repository | Repeated builds/pulls or retained releases | Identify which tags are needed for projects, rollback, CI before **image rm** |
+| Removing a tag frees very little disk space | Layers are shared by other images or retained in cache | Check **system df -v** and build cache; do not rely on displayed SIZE |
+| **image is being used by ... container** | A running or stopped container references the image | Run **docker ps -a**, verify safe container removal; avoid forced deletion |
+| **docker image prune** leaves many images behind | Default prune removes only eligible dangling images | Distinguish dangling vs unused; do not blindly escalate to **-a** without auditing |
+| **prune -a** forces re-pulls on next run | Tagged images without containers were deleted | Re-pull/rebuild when network/permissions allow; adjust cleanup policy |
+| Rebuilt image, yet API still returns old version | Container was not recreated from the new image | Run **docker compose up -d --build api**, inspect active image/container |
+| Offline run fails after cleanup | Deleted image cannot be re-fetched offline | Preserve or back up needed artifacts before cleanup; prepare local registry/mirror |
+| **docker compose images** hides a built image | No container created for the service yet, or wrong project name | Check **docker image ls** and **docker compose ps -a**; confirm active project |
+| **builder prune** frees less space than expected | Cache sits in another builder, shared layers, or active references | Check builder info, **system df -v**, actual storage; avoid reckless system prune |
+| **down -v** wiped application data | Deleted associated named/anonymous volumes | Restore from backup if available; never use volume-removal flags for image cleanup |
 
-Khi gặp lỗi dung lượng, đừng vội đặt **docker system prune -a --volumes** vào script vận hành. Lệnh đó có phạm vi rộng hơn chủ đề image cache, có thể xóa container đã dừng, image chuẩn bị sẵn và dữ liệu volume đủ điều kiện. Mọi chính sách cleanup tự động phải xác định rõ danh sách tài nguyên cần giữ, quyền thao tác, tần suất, thời gian lưu và cách khôi phục artifact.
+When facing disk pressure, avoid putting **docker system prune -a --volumes** into automation scripts. Its scope goes far beyond image cache, deleting stopped containers, pre-staged images, and eligible volume data. Any automated cleanup policy must explicitly define retention lists, permissions, frequency, age thresholds, and artifact recovery.
 
-### 15. Quy trình vận hành áp dụng cho máy nhiều project
+### 15. Operational Procedure for Multi-Project Hosts
 
-Một quy trình dọn image có thể giải thích và review được thường gồm:
+An auditable, reviewable image cleanup procedure typically follows:
 
-1. **Định lượng vấn đề.** Ghi nhận dung lượng ổ đĩa và chạy **docker system df -v**.
-2. **Liệt kê ứng viên.** Chạy **docker image ls -a**, **docker image ls --filter dangling=true** và xem các image lớn/ít dùng.
-3. **Kiểm tra tham chiếu.** Xem **docker ps -a**; với project cần giữ, dùng **docker compose ps -a** và **docker compose images**.
-4. **Phân loại.** Image có tag cần cho rollback/kiểm thử khác với dangling image; build cache khác với image store; volume chứa dữ liệu khác cả hai.
-5. **Chọn phạm vi hẹp.** Nếu biết tag cụ thể thì ưu tiên **docker image rm TAG** sau khi kết thúc container liên quan. Nếu mục tiêu là dangling trên toàn Engine thì cân nhắc **docker image prune** có xác nhận.
-6. **Chuẩn bị khôi phục.** Bảo đảm image cần thiết có thể pull/build lại bằng nguồn tin cậy, hoặc giữ artifact khi môi trường offline.
-7. **Thực thi có chủ đích.** Đọc xác nhận của lệnh; tránh dùng cờ force trong tình huống chưa rõ.
-8. **Kiểm tra sau thao tác.** Chạy **docker system df -v**, kiểm tra các stack quan trọng và xác nhận volume/healthcheck vẫn như mong đợi.
+1. **Quantify the issue.** Record host disk usage and run **docker system df -v**.
+2. **List candidates.** Run **docker image ls -a** and **docker image ls --filter dangling=true**, spotting large or stale images.
+3. **Check references.** Inspect **docker ps -a**; for active projects, run **docker compose ps -a** and **docker compose images**.
+4. **Classify.** Tagged images for rollback/testing differ from dangling images; build cache differs from image store; data volumes differ from both.
+5. **Choose narrow scope.** When a specific tag is known, prefer **docker image rm TAG** after stopping related containers. For Engine-wide dangling cleanup, consider interactive **docker image prune**.
+6. **Verify recovery.** Ensure needed images can be re-pulled/rebuilt from trusted sources, or keep artifacts when offline.
+7. **Execute deliberately.** Read confirmation prompts; avoid force flags when uncertain.
+8. **Verify afterward.** Run **docker system df -v**, check critical stacks, and confirm volumes/healthchecks behave as expected.
 
-Trong một nhóm DevOps, có thể ghi lại **trước/sau**, image tag/ID đã dọn và dung lượng thu hồi thực tế trong nhật ký bảo trì. Đây là cách phân biệt một lần cleanup có kiểm soát với việc chạy lệnh xóa mang tính thử vận may.
+In a DevOps team, recording **before/after** numbers, cleaned tags/IDs, and actual reclaimed space in maintenance logs separates controlled cleanup from trial-and-error deletion.
 
-### 16. Bài tập và tự đánh giá
+### 16. Exercises and Self-Assessment
 
-**Bài 1 – Phân loại tài nguyên.** Với stack API + Redis của bài lab, chỉ ra **api** sử dụng image build từ source, **redis** sử dụng image kéo từ registry, và **redis_data** là named volume. Lý giải vì sao xóa image Redis không tương đương với xóa dữ liệu trong volume.
+**Exercise 1 – Resource classification.** In the lab's API + Redis stack, identify **api** as using a source-built image, **redis** as using a registry-pulled image, and **redis_data** as a named volume. Explain why deleting the Redis image is not equivalent to deleting volume data.
 
-**Bài 2 – Dự đoán tác động của prune.** Máy có ba image:
+**Exercise 2 – Predicting prune impact.** A host holds three images:
 
-| Image | Trạng thái tham chiếu | **docker image prune** mặc định | **docker image prune -a** |
+| Image | Reference state | Default **docker image prune** | **docker image prune -a** |
 |---|---|---|---|
-| Image A dangling, không container nào tham chiếu | Dangling + unused | Có thể bị dọn | Có thể bị dọn |
-| Image B có tag, chưa có container nào dùng | Tagged + unused | Thông thường giữ | Có thể bị dọn |
-| Image C được một container đã stop tham chiếu | Có container reference | Giữ | Giữ theo điều kiện sử dụng của Docker |
+| Image A dangling, no container references | Dangling + unused | Eligible for removal | Eligible for removal |
+| Image B tagged, no container using it yet | Tagged + unused | Normally kept | Eligible for removal |
+| Image C referenced by a stopped container | Container reference exists | Kept | Kept under Docker usage rules |
 
-Hãy giải thích vì sao **image B** có thể rất quan trọng cho một lần triển khai offline dù Docker xem nó là unused.
+Explain why **image B** can be critical for an offline deployment even though Docker treats it as unused.
 
-**Bài 3 – Gỡ tag có chủ đích.** Kết thúc project lab bằng **docker compose down**, liệt kê image API và chạy **docker image rm local-cache-lab-api:dev**. Quan sát **docker system df -v**. Giải thích vì sao dung lượng thu hồi có thể thấp hơn số SIZE trước đó.
+**Exercise 3 – Intentional tag removal.** Tear down the lab project with **docker compose down**, list the API image, and run **docker image rm local-cache-lab-api:dev**. Inspect **docker system df -v**. Explain why reclaimed space may be smaller than the previously displayed SIZE.
 
-**Bài 4 – Rebuild cùng tag.** Đổi **REVISION** từ **v1** sang **v2**, chạy **docker compose up -d --build api**. Kiểm tra response và **docker compose images**. Vì sao tag có thể không đổi nhưng image ID thay đổi? Vì sao **docker compose restart api** không đủ để áp dụng source mới chưa được build?
+**Exercise 4 – Rebuilding under the same tag.** Change **REVISION** from **v1** to **v2**, and run **docker compose up -d --build api**. Check the response and **docker compose images**. Why can the tag stay the same while the image ID changes? Why is **docker compose restart api** insufficient to pick up unbuilt source changes?
 
-**Bài 5 – Phân biệt cache.** Nếu một project có ít image nhưng **Build Cache** rất lớn, nên xem xét **docker builder prune** hay **docker image prune -a** trước? Giải thích dựa trên mục tiêu và phạm vi tác động.
+**Exercise 5 – Distinguishing caches.** If a project has few images yet huge **Build Cache**, should you evaluate **docker builder prune** or **docker image prune -a** first? Explain based on target and blast radius.
 
-**Bài 6 – Chọn lệnh theo tình huống.** Một máy phát triển có nhiều project, trong đó có image được pull sẵn cho một cuộc demo khi không có Internet. Bạn chỉ muốn dọn các image dangling đã rà soát. Hãy chọn lệnh với phạm vi phù hợp, và giải thích vì sao không dùng **docker image prune -a** hoặc **docker system prune -a --volumes**.
+**Exercise 6 – Choosing the right command.** A multi-project dev host has an image pre-pulled for an offline demo. You want to clean only reviewed dangling images. Pick the appropriately scoped command and explain why not to run **docker image prune -a** or **docker system prune -a --volumes**.
 
-**Checklist hoàn thành:**
+**Completion checklist:**
 
-- [ ] Tôi phân biệt được image local, tag, image ID, shared layer, build cache và volume.
-- [ ] Tôi biết dùng **docker image ls**, **docker compose images**, **docker ps -a** và **docker system df -v** để điều tra.
-- [ ] Tôi hiểu image dangling không đồng nghĩa image chắc chắn xóa được.
-- [ ] Tôi biết **docker image prune -a** có thể xóa image có tag nhưng chưa được container dùng.
-- [ ] Tôi biết **docker image rm** chỉ tác động đến image/tag được chỉ định, tùy tham chiếu hiện có.
-- [ ] Tôi biết **docker builder prune** có mục tiêu khác **docker image prune**.
-- [ ] Tôi có thể pull, build, rebuild cùng tag và xác nhận API chạy image mới.
-- [ ] Tôi không dùng **down -v** hoặc dọn volume để xử lý vấn đề image cache.
-- [ ] Tôi đã cân nhắc môi trường offline, rollback, registry và project khác trước khi cleanup.
+- [ ] I distinguish local image, tag, image ID, shared layer, build cache, and volume.
+- [ ] I know how to investigate with **docker image ls**, **docker compose images**, **docker ps -a**, and **docker system df -v**.
+- [ ] I understand a dangling image is not guaranteed to be safe to delete.
+- [ ] I know **docker image prune -a** can delete tagged images not yet used by containers.
+- [ ] I know **docker image rm** affects only the specified image/tag, subject to active references.
+- [ ] I know **docker builder prune** serves a different target than **docker image prune**.
+- [ ] I can pull, build, rebuild the same tag, and verify the API runs the new image.
+- [ ] I do not use **down -v** or volume deletion to solve image cache problems.
+- [ ] I account for offline environments, rollbacks, registries, and other projects before cleanup.
 
-**Kết quả mong đợi:** Bạn có thể quản lý image cache cục bộ của một stack Docker Compose theo quy trình có bằng chứng: đo dung lượng, nhận diện image và tham chiếu container, lựa chọn lệnh dọn đúng phạm vi, rồi xác minh hệ thống còn hoạt động. Cách làm này giúp giải phóng tài nguyên khi cần, đồng thời bảo toàn khả năng tái tạo môi trường phát triển hoặc kiểm thử tích hợp và tránh ảnh hưởng ngoài ý muốn tới dữ liệu bền vững.
+**Expected outcome:** You can manage the local image cache of a Docker Compose stack using an evidence-based workflow: measure space, identify images and container references, choose narrowly scoped cleanup commands, and verify the system remains healthy. This frees resources when needed while preserving reproducibility for development or integration testing and avoiding unintended impact on persistent data.

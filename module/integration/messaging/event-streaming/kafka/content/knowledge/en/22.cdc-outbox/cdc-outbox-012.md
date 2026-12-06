@@ -1,28 +1,28 @@
-# Ranh giới giữa sự kiện thay đổi dữ liệu và sự kiện nghiệp vụ
+# Boundaries Between Data Change Events and Business Events
 
-CDC (Change Data Capture) ghi nhận những thay đổi xảy ra trong database, chẳng hạn một row được insert, update hoặc delete. Business event mô tả một sự thật có ý nghĩa trong miền nghiệp vụ, chẳng hạn đơn hàng đã được thanh toán hoặc yêu cầu giao hàng đã được xác nhận.
+CDC (Change Data Capture) records changes occurring in a database, such as a row being inserted, updated, or deleted. A business event describes a meaningful fact in the business domain, such as an order having been paid or a shipping request having been confirmed.
 
-Hai loại dữ liệu này có thể cùng được truyền qua Kafka và có thể cùng được thu thập bằng Debezium, nhưng chúng không có cùng ý nghĩa. Một thay đổi row không tự động trở thành một business event. Nếu consumer cần hiểu ý định nghiệp vụ, hợp đồng tích hợp và vòng đời sự kiện, ứng dụng nên tạo domain event một cách tường minh. Transactional outbox giúp lưu domain event cùng transaction với thay đổi dữ liệu rồi dùng CDC để chuyển event đó sang Kafka.
+Both types of data can travel over Kafka and both can be captured with Debezium, yet they do not carry the same meaning. A row change does not automatically become a business event. When consumers need to understand business intent, integration contracts, and event lifecycles, the application should explicitly create domain events. Transactional outbox allows saving domain events in the same transaction as data changes and then using CDC to forward those events to Kafka.
 
-Bài này làm rõ ranh giới giữa CDC change record và business event, cách chọn mô hình phù hợp, vai trò của outbox và các yêu cầu về schema, ordering, duplicate, replay.
+This article clarifies the boundary between CDC change records and business events, how to choose the right model, the role of the outbox, and requirements around schemas, ordering, duplicates, and replays.
 
-## 1. CDC change record và business event khác nhau ở đâu?
+## 1. Where Do CDC Change Records and Business Events Differ?
 
-CDC trả lời câu hỏi: **database đã thay đổi dữ liệu nào?**
+CDC answers the question: **what data changed in the database?**
 
-Business event trả lời câu hỏi: **điều gì đã xảy ra trong nghiệp vụ và hệ thống khác cần biết điều gì?**
+A business event answers the question: **what happened in the business, and what do other systems need to know?**
 
-Ví dụ một đơn hàng được thanh toán. Database có thể thực hiện nhiều thay đổi:
+Suppose an order is paid. The database might execute several changes:
 
-- Cập nhật `orders.status` từ `PENDING` sang `PAID`.
-- Ghi một row vào `payments`.
-- Cập nhật `accounts.balance`.
-- Ghi một row vào bảng audit.
-- Cập nhật `updated_at`.
+- Update `orders.status` from `PENDING` to `PAID`.
+- Insert a row into `payments`.
+- Update `accounts.balance`.
+- Insert a row into an audit table.
+- Update `updated_at`.
 
-CDC có thể phát ra một hoặc nhiều change record tương ứng với các thay đổi row. Các record mô tả trạng thái dữ liệu và metadata nguồn.
+CDC can emit one or more change records corresponding to those row changes. Those records describe data state and source metadata.
 
-Business event có thể chỉ là một sự kiện có ý nghĩa rõ ràng:
+A business event might be a single event with clear meaning:
 
 ~~~json
 {
@@ -39,33 +39,33 @@ Business event có thể chỉ là một sự kiện có ý nghĩa rõ ràng:
 }
 ~~~
 
-Event `OrderPaid` cho consumer biết một sự thật nghiệp vụ đã xảy ra. Consumer không cần biết ứng dụng đã cập nhật bao nhiêu bảng để tạo ra sự thật đó.
+The `OrderPaid` event tells consumers that a business fact occurred. Consumers do not need to know how many tables the application updated to produce that fact.
 
-| Tiêu chí | CDC change record | Business event |
+| Criterion | CDC change record | Business event |
 |---|---|---|
-| Ý nghĩa | Thay đổi row hoặc dữ liệu nguồn | Sự thật/điều đã xảy ra trong nghiệp vụ |
-| Nguồn tạo | Database log hoặc cơ chế CDC | Domain/application logic |
-| Nội dung | Before/after, operation, source metadata | Event type, aggregate, business payload |
-| Phụ thuộc schema DB | Thường cao | Nên độc lập với schema lưu trữ |
-| Mục tiêu | Replication, data integration, cache, analytics | Giao tiếp giữa domain/service |
-| Thay đổi cấu trúc | Có thể xuất hiện khi migration bảng | Được quản lý như contract của event |
-| Ngữ nghĩa | Không nhất thiết thể hiện ý định nghiệp vụ | Có ý nghĩa nghiệp vụ được định nghĩa rõ |
+| Meaning | Row or source data change | Business fact/occurrence |
+| Origin | Database log or CDC mechanism | Domain/application logic |
+| Content | Before/after, operation, source metadata | Event type, aggregate, business payload |
+| DB schema coupling | Usually high | Should be decoupled from storage schema |
+| Purpose | Replication, data integration, caching, analytics | Cross-domain/service communication |
+| Structural changes | Can appear during table migrations | Managed as an event contract |
+| Semantics | Does not inherently convey business intent | Explicitly defined business semantics |
 
-CDC có thể vận chuyển business event nếu ứng dụng ghi event vào outbox table và Debezium capture table đó. Trong trường hợp này, CDC là cơ chế vận chuyển; bản ghi được phát ra vẫn mang ngữ nghĩa business event do ứng dụng định nghĩa.
+CDC can transport business events if the application writes events to an outbox table and Debezium captures that table. In that setup, CDC is the transport mechanism; the emitted records still carry the business event semantics defined by the application.
 
-## 2. CDC ghi nhận điều gì?
+## 2. What Does CDC Record?
 
-Với log-based CDC, connector đọc transaction log hoặc change log của database để phát hiện thay đổi. Debezium là một nền tảng phổ biến cho cách tiếp cận này.
+With log-based CDC, a connector reads the database transaction log or change log to detect changes. Debezium is a popular platform for this approach.
 
-Một change event thường chứa:
+A change event typically contains:
 
-- Operation: create, update, delete hoặc snapshot/read.
-- Before: trạng thái row trước thay đổi nếu connector/database cung cấp.
-- After: trạng thái row sau thay đổi.
-- Source metadata: database, schema, table, log position, transaction hoặc timestamp tùy connector.
-- Metadata thời điểm ghi nhận thay đổi.
+- Operation: create, update, delete, or snapshot/read.
+- Before: row state prior to the change if provided by the connector/database.
+- After: row state after the change.
+- Source metadata: database, schema, table, log position, transaction, or timestamp depending on connector.
+- Timestamp metadata for when the change was captured.
 
-Ví dụ envelope Debezium dạng rút gọn cho một update:
+Simplified Debezium envelope example for an update:
 
 ~~~json
 {
@@ -87,47 +87,47 @@ Ví dụ envelope Debezium dạng rút gọn cho một update:
 }
 ~~~
 
-Tên field và cấu trúc envelope cụ thể phụ thuộc connector, database, phiên bản Debezium và cấu hình converter. Với Debezium, các operation code phổ biến gồm:
+Specific field names and envelope structure depend on connector, database, Debezium version, and converter settings. Common Debezium operation codes include:
 
-| Operation | Ý nghĩa |
+| Operation | Meaning |
 |---|---|
-| `c` | Row được tạo |
-| `u` | Row được cập nhật |
-| `d` | Row bị xóa |
-| `r` | Row được đọc trong snapshot |
+| `c` | Row created |
+| `u` | Row updated |
+| `d` | Row deleted |
+| `r` | Row read during snapshot |
 
-CDC có thể phát record `r` khi snapshot đọc dữ liệu hiện có. Đây không phải bằng chứng rằng nghiệp vụ vừa tạo lại entity tại thời điểm snapshot. Nếu consumer xem mọi record snapshot là `EntityCreated`, nó có thể gửi email hoặc kích hoạt side effect sai.
+CDC can emit `r` records when a snapshot reads existing data. That does not mean the business just re-created the entity at snapshot time. If a consumer treats every snapshot record as `EntityCreated`, it may send emails or trigger side effects erroneously.
 
-### 2.1. CDC không đồng nghĩa event sourcing
+### 2.1. CDC Is Not Event Sourcing
 
-CDC phản ánh thay đổi của database hiện tại. Nó không tự động là một event store chứa đầy đủ các sự kiện nghiệp vụ bất biến.
+CDC reflects changes to current database state. It is not automatically an event store containing a complete log of immutable business events.
 
-Ví dụ bảng `orders` chỉ lưu trạng thái mới nhất. Một update từ `PENDING` sang `PAID` có thể được capture, nhưng database không nhất thiết lưu đầy đủ các quyết định trước đó như:
+For instance, the `orders` table stores only the latest state. An update from `PENDING` to `PAID` can be captured, yet the database does not necessarily keep all prior decisions such as:
 
-- Ai đã chấp thuận thanh toán?
-- Vì sao đơn hàng chuyển trạng thái?
-- Quy tắc nghiệp vụ nào đã được áp dụng?
-- Lệnh nghiệp vụ ban đầu là gì?
-- Có bước kiểm tra hoặc bù trừ nào đã xảy ra?
+- Who approved the payment?
+- Why did the order change state?
+- Which business rules were applied?
+- What was the original business command?
+- Did any validation or compensation steps take place?
 
-Nếu bảng bị ghi đè nhiều lần, CDC log có thể ghi lại các thay đổi trong thời gian log còn được giữ, nhưng retention và snapshot policy không biến nó thành event store nghiệp vụ dài hạn.
+If a table is overwritten repeatedly, CDC logs may hold changes while logs are retained, yet retention and snapshot policies do not turn it into a long-term business event store.
 
-Event sourcing là mô hình lưu các event làm nguồn sự thật của trạng thái. CDC có thể được dùng để chuyển event store hoặc database sang hệ thống khác, nhưng hai khái niệm không thay thế nhau.
+Event sourcing is a model that stores events as the source of truth for state. CDC can forward an event store or database to other systems, but the two concepts are not interchangeable.
 
-## 3. Vì sao không nên biến mọi row update thành business event?
+## 3. Why Not Turn Every Row Update Into a Business Event?
 
-Một thay đổi database có thể là chi tiết triển khai nội bộ:
+A database change can be an internal implementation detail:
 
-- Cập nhật `updated_at` hoặc `last_seen_at`.
-- Tăng bộ đếm retry.
-- Cập nhật trạng thái kỹ thuật của một workflow.
-- Ghi audit row nội bộ.
-- Chuyển dữ liệu giữa hai bảng do refactor.
-- Cập nhật cache hoặc cột denormalized.
+- Updating `updated_at` or `last_seen_at`.
+- Incrementing a retry counter.
+- Updating technical workflow state.
+- Writing an internal audit row.
+- Moving data between two tables during a refactor.
+- Updating a cache or denormalized column.
 
-Nếu phát từng thay đổi đó như event nghiệp vụ, consumer bên ngoài sẽ phụ thuộc vào cấu trúc database và phải hiểu các chi tiết không thuộc contract của họ.
+Emitting each of those changes as a business event couples external consumers to internal database structure and forces them to understand details outside their contract.
 
-Ví dụ consumer nhận:
+For example, a consumer receives:
 
 ~~~json
 {
@@ -138,9 +138,9 @@ Ví dụ consumer nhận:
 }
 ~~~
 
-Consumer phải tự suy luận rằng thay đổi status có nghĩa là `OrderPaid`. Nó còn phải phân biệt update kỹ thuật, correction, snapshot và các thay đổi không liên quan.
+The consumer has to infer that the status change means `OrderPaid`. It also must separate technical updates, corrections, snapshots, and unrelated changes.
 
-Thay vào đó, producer nghiệp vụ phát:
+Instead, the business producer emits:
 
 ~~~json
 {
@@ -155,74 +155,74 @@ Thay vào đó, producer nghiệp vụ phát:
 }
 ~~~
 
-Contract này thể hiện ý nghĩa rõ ràng và không buộc consumer biết bảng nào đã được cập nhật.
+This contract conveys clear meaning without forcing consumers to know which tables were updated.
 
-## 4. Business event được tạo ở đâu?
+## 4. Where Should Business Events Be Created?
 
-Business event nên được tạo tại ranh giới nơi ứng dụng hiểu quyết định nghiệp vụ. Thường đó là domain/application service xử lý command.
+Business events should be created at the boundary where the application understands the business decision—typically the domain/application service handling a command.
 
-Ví dụ command `PayOrder` có thể:
+For example, the `PayOrder` command can:
 
-1. Kiểm tra đơn hàng đang ở trạng thái cho phép thanh toán.
-2. Xác nhận kết quả payment.
-3. Chuyển trạng thái đơn hàng thành PAID.
-4. Tạo event `OrderPaid`.
-5. Lưu thay đổi và event trong cùng database transaction.
+1. Verify the order is in a payable state.
+2. Confirm the payment result.
+3. Transition order status to `PAID`.
+4. Create an `OrderPaid` event.
+5. Persist both the changes and event in the same database transaction.
 
-Không nên suy ra `OrderPaid` chỉ từ một row update nếu ứng dụng không thể phân biệt update đó đến từ luồng nghiệp vụ nào.
+Avoid inferring `OrderPaid` solely from a row update if the application cannot distinguish which business flow produced that update.
 
-### 4.1. Domain event và integration event
+### 4.1. Domain Events vs. Integration Events
 
-Hai thuật ngữ này gần nhau nhưng có phạm vi khác nhau:
+These two terms are closely related yet differ in scope:
 
-- **Domain event:** sự kiện nội bộ trong domain, phản ánh điều có ý nghĩa trong mô hình nghiệp vụ.
-- **Integration event:** hợp đồng được công bố ra ngoài để service hoặc hệ thống khác tiêu thụ.
+- **Domain event:** an internal event within the domain reflecting something meaningful in the domain model.
+- **Integration event:** a publicly exposed contract for external services or systems to consume.
 
-Một domain event có thể được chuyển đổi thành integration event. Không nhất thiết mọi domain event nội bộ đều phải phát ra Kafka.
+A domain event can be translated into an integration event. Not every internal domain event needs to be published to Kafka.
 
-| Domain event | Integration event có thể công bố |
+| Domain event | Potential published integration event |
 |---|---|
-| `PaymentMethodValidated` | Không nhất thiết công bố |
+| `PaymentMethodValidated` | Not necessarily published |
 | `OrderPaid` | `OrderPaid` |
 | `InventoryReservationAdjusted` | `InventoryReserved` |
-| `InternalRiskScoreCalculated` | Có thể chỉ công bố kết quả được phép chia sẻ |
+| `InternalRiskScoreCalculated` | May publish only shareable outcomes |
 
-Integration event cần được thiết kế ổn định, có schema/version và chỉ chứa dữ liệu mà consumer được phép nhận.
+Integration events should be designed stably, with schemas/versions, containing only data consumers are permitted to receive.
 
-## 5. Dual-write problem khi cập nhật database và gửi Kafka
+## 5. The Dual-Write Problem When Updating a Database and Sending to Kafka
 
-Một service thường cần cập nhật database rồi phát business event. Nếu hai thao tác được thực hiện độc lập:
+A service often needs to update the database and then emit a business event. If those two operations run independently:
 
 ~~~mermaid
 flowchart TD
-    A["Xử lý command"] --> B["Commit database"]
-    B --> C["Publish event Kafka"]
-    C --> D{"Publish thành công?"}
-    D -->|Có| E["Hoàn tất"]
-    D -->|Không| F["Database đã đổi<br/>nhưng event chưa phát"]
+    A["Process command"] --> B["Commit database"]
+    B --> C["Publish Kafka event"]
+    C --> D{"Publish succeeded?"}
+    D -->|Yes| E["Complete"]
+    D -->|No| F["Database changed<br/>but event not emitted"]
 ~~~
 
-Có hai failure window:
+There are two failure windows:
 
-**Database commit trước, Kafka publish thất bại:** dữ liệu nghiệp vụ đã thay đổi nhưng consumer không nhận được event.
+**Database commits first, Kafka publish fails:** business data changed, yet consumers never receive the event.
 
-**Kafka publish trước, database rollback:** consumer đã nhận event về một thay đổi chưa được commit trong database.
+**Kafka publishes first, database rolls back:** consumers already received an event for a change never committed in the database.
 
-Gọi hai thao tác trong cùng phương thức `@Transactional` của Spring không tự động tạo một transaction nguyên tử giữa database và Kafka, trừ khi dùng một cơ chế phối hợp transaction cụ thể với các giới hạn và thứ tự commit được hiểu rõ. Với nhiều hệ thống, cách đơn giản và bền vững là transactional outbox.
+Calling both operations inside the same Spring `@Transactional` method does not automatically form an atomic transaction across the database and Kafka, unless using a specific transaction coordination mechanism with well-understood limits and commit order. For many systems, the simpler and more durable choice is the transactional outbox.
 
-## 6. Transactional outbox tạo ranh giới giữa database và event
+## 6. Transactional Outbox Establishes the Boundary Between Database and Events
 
-Outbox pattern lưu business event vào một bảng riêng trong cùng database transaction với thay đổi nghiệp vụ.
+The outbox pattern saves business events to a dedicated table in the same database transaction as business changes.
 
-Luồng:
+Flow:
 
-1. Service xử lý command.
-2. Cập nhật bảng nghiệp vụ.
-3. Insert integration event vào bảng outbox.
-4. Commit một database transaction.
-5. CDC connector đọc outbox table từ transaction log.
-6. Debezium Event Router chuyển row outbox thành Kafka record.
-7. Consumer nhận business event.
+1. Service handles the command.
+2. Updates business tables.
+3. Inserts the integration event into the outbox table.
+4. Commits one database transaction.
+5. CDC connector reads the outbox table from the transaction log.
+6. Debezium Event Router transforms the outbox row into a Kafka record.
+7. Consumers receive the business event.
 
 ~~~mermaid
 flowchart TD
@@ -238,25 +238,25 @@ flowchart TD
     I --> J["Downstream consumers"]
 ~~~
 
-Nếu transaction rollback, cả thay đổi bảng nghiệp vụ và outbox row đều rollback. Nếu transaction commit, cả hai cùng tồn tại để CDC đọc.
+If the transaction rolls back, both the business table change and the outbox row roll back. If it commits, both exist for CDC to read.
 
-Outbox giải quyết dual-write giữa database và Kafka bằng cách đưa việc tạo event vào cùng transaction database. Nó không bảo đảm publish đúng một lần tuyệt đối: connector có thể phát lại record sau restart hoặc khi offset được khôi phục. Consumer vẫn cần idempotency.
+Outbox solves dual-write between the database and Kafka by placing event creation inside the same database transaction. It does not guarantee strictly once-only publishing: the connector may re-emit records after restarts or offset recovery. Consumers still require idempotency.
 
-## 7. Thiết kế outbox table
+## 7. Designing the Outbox Table
 
-Một bảng outbox thường có các trường:
+An outbox table typically has these columns:
 
-| Trường | Mục đích |
+| Column | Purpose |
 |---|---|
-| `id` | Event ID duy nhất, ổn định |
-| `aggregatetype` | Loại aggregate, ví dụ Order |
-| `aggregateid` | ID aggregate, thường dùng làm Kafka key |
-| `type` | Tên integration event, ví dụ OrderPaid |
-| `payload` | Nội dung event |
-| `timestamp` | Thời điểm tạo event |
-| `headers` (tùy chọn) | Metadata bổ sung như correlation ID |
+| `id` | Unique, stable event ID |
+| `aggregatetype` | Aggregate type, e.g., `Order` |
+| `aggregateid` | Aggregate ID, usually used as Kafka key |
+| `type` | Integration event name, e.g., `OrderPaid` |
+| `payload` | Event body |
+| `timestamp` | Event creation timestamp |
+| `headers` (optional) | Extra metadata such as correlation ID |
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE outbox_event (
@@ -272,13 +272,13 @@ CREATE INDEX idx_outbox_event_timestamp
     ON outbox_event (timestamp);
 ~~~
 
-`aggregateid` nên giữ ổn định và được dùng làm key nếu cần các event của cùng aggregate đi vào cùng Kafka partition. `id` là event identity, không nên thay đổi khi event được publish lại.
+`aggregateid` should remain stable and serve as the key if events for the same aggregate need to land in the same Kafka partition. `id` is event identity and should not change if the event is republished.
 
-Có thể thêm `headers` hoặc các cột correlation/trace tùy contract và cách cấu hình Event Router. Tránh lưu secret hoặc dữ liệu cá nhân không cần thiết trong outbox vì dữ liệu có thể được giữ trong log và Kafka lâu hơn vòng đời row.
+You can add `headers` or correlation/trace columns depending on contracts and Event Router configuration. Avoid storing secrets or unnecessary personal data in the outbox because data may remain in logs and Kafka longer than the row's lifecycle.
 
-### 7.1. Insert outbox cùng transaction nghiệp vụ
+### 7.1. Inserting Outbox in the Business Transaction
 
-Ví dụ service Java với Spring:
+Java service example with Spring:
 
 ~~~java
 @Service
@@ -326,15 +326,15 @@ public class OrderApplicationService {
 }
 ~~~
 
-Đoạn code minh họa ranh giới transaction. Trong triển khai thực tế, cần bảo đảm event ID được tạo đúng một lần cho command/event và được lưu vào outbox. Nếu command có idempotency key, cần tránh tạo hai event nghiệp vụ cho cùng một command được gửi lại.
+This snippet illustrates the transaction boundary. In production implementations, ensure the event ID is generated once per command/event and saved to the outbox. If commands carry an idempotency key, prevent a resent command from generating two business events.
 
-Nếu transaction commit thất bại, cả order update và outbox insert phải rollback. Nếu commit thành công rồi process dừng, Debezium vẫn có thể đọc outbox row từ transaction log.
+If the transaction fails to commit, both the order update and outbox insert must roll back. If the commit succeeds and the process then stops, Debezium can still read the outbox row from the transaction log.
 
-## 8. Debezium và Outbox Event Router
+## 8. Debezium and Outbox Event Router
 
-Debezium có thể capture thay đổi của outbox table. Outbox Event Router là Single Message Transform (SMT) giúp biến đổi row outbox thành record Kafka có key, value, topic và headers phù hợp.
+Debezium can capture changes on the outbox table. Outbox Event Router is a Single Message Transform (SMT) that converts outbox rows into Kafka records with appropriate keys, values, topics, and headers.
 
-Cấu hình khái niệm cho connector:
+Conceptual connector configuration:
 
 ~~~properties
 transforms=outbox
@@ -348,49 +348,49 @@ transforms.outbox.table.field.event.timestamp=timestamp
 transforms.outbox.route.by.field=aggregatetype
 ~~~
 
-Các property và class name phải khớp với phiên bản Debezium đang triển khai. Cấu hình connector cũng cần khai báo database connection, publication/slot hoặc cơ chế log tương ứng, table include list, converter và security.
+Property and class names must match the deployed Debezium version. The connector config must also define database connectivity, publication/slot or corresponding log mechanism, table include list, converters, and security.
 
-Với cấu hình route theo aggregate type, event của aggregate type `Order` có thể được định tuyến tới topic theo quy tắc của Event Router. Hãy xác minh topic naming và key/value serialization trong môi trường thử nghiệm trước khi triển khai.
+With routing by aggregate type, events for aggregate type `Order` can be routed to topics per Event Router rules. Verify topic naming and key/value serialization in a test environment before deploying.
 
-### 8.1. Vì sao dùng Event Router thay vì phát raw CDC của outbox?
+### 8.1. Why Use Event Router Instead of Emitting Raw CDC of the Outbox?
 
-Nếu không dùng SMT, consumer có thể nhận envelope CDC mô tả insert vào bảng `outbox_event`, gồm `before`, `after`, `source` và operation.
+Without the SMT, consumers would receive a CDC envelope describing an insert into `outbox_event`, including `before`, `after`, `source`, and operation.
 
-Event Router trích các trường có ý nghĩa:
+Event Router extracts the meaningful fields:
 
 - Event ID.
-- Aggregate ID làm message key.
+- Aggregate ID as the message key.
 - Event type.
 - Payload.
-- Timestamp và headers nếu cấu hình.
+- Timestamp and headers if configured.
 
-Consumer nhận integration event trực tiếp, không phải hiểu cấu trúc row outbox hoặc envelope CDC nội bộ.
+Consumers receive the integration event directly without having to understand the outbox row layout or internal CDC envelopes.
 
-### 8.2. Không để consumer phụ thuộc schema outbox
+### 8.2. Keep Consumers Independent of the Outbox Schema
 
-Outbox table là chi tiết triển khai của producer. Consumer nên phụ thuộc contract event được publish, không phụ thuộc:
+The outbox table is an implementation detail of the producer. Consumers should depend on the published event contract, not on:
 
-- Tên bảng outbox.
-- Tên cột database.
-- Database engine.
-- Cấu trúc transaction log.
-- Cách Debezium lưu source offset.
+- Outbox table names.
+- Database column names.
+- Database engines.
+- Transaction log structures.
+- How Debezium stores source offsets.
 
-Nếu schema outbox thay đổi, producer có thể điều chỉnh mapping mà không bắt mọi consumer đổi theo.
+If the outbox schema changes, the producer can adjust mappings without forcing every consumer to change.
 
-## 9. CDC trực tiếp và outbox: khi nào dùng cách nào?
+## 9. Direct CDC vs. Outbox: When to Use Each?
 
-CDC trực tiếp phù hợp khi mục tiêu là đồng bộ dữ liệu hoặc xây dựng luồng thay đổi cho data platform.
+Direct CDC fits when the goal is data synchronization or building change feeds for a data platform.
 
-Ví dụ:
+Examples:
 
-- Đồng bộ bảng customer sang search index.
-- Đưa thay đổi inventory sang data lake.
-- Cập nhật cache hoặc read model theo row change.
-- Replicate dữ liệu giữa hai database.
-- Phân tích lịch sử thay đổi theo source metadata.
+- Syncing a customer table to a search index.
+- Streaming inventory changes into a data lake.
+- Updating caches or read models from row changes.
+- Replicating data between two databases.
+- Analyzing change history via source metadata.
 
-Outbox phù hợp khi cần công bố sự kiện nghiệp vụ cho service khác:
+Outbox fits when publishing business events to other services:
 
 - `OrderPaid`.
 - `ShipmentDispatched`.
@@ -398,33 +398,33 @@ Outbox phù hợp khi cần công bố sự kiện nghiệp vụ cho service kh�
 - `InventoryReserved`.
 - `PaymentRefunded`.
 
-| Nhu cầu | CDC trực tiếp | Outbox + CDC |
+| Need | Direct CDC | Outbox + CDC |
 |---|---|---|
-| Đồng bộ row/table | Phù hợp | Không cần thiết nếu chỉ replicate |
-| Contract domain ổn định | Phải tự xây lớp chuyển đổi | Phù hợp hơn |
-| Hiểu ý định nghiệp vụ | Không tự có | Ứng dụng định nghĩa event |
-| Phụ thuộc schema database | Cao hơn | Consumer tách khỏi schema DB |
-| Cần event cùng transaction với business update | Không tự đảm bảo semantics domain | Outbox row được ghi cùng DB transaction |
-| Data lake/warehouse ingestion | Rất phù hợp | Có thể dùng nếu muốn lưu business event |
-| Tích hợp service-to-service | Có thể, nhưng cần mapping | Thường là lựa chọn rõ ràng hơn |
+| Row/table synchronization | Well suited | Unnecessary if purely replicating |
+| Stable domain contracts | Must build a separate translation layer | Better suited |
+| Capturing business intent | Not automatic | Application explicitly defines events |
+| Database schema coupling | Higher | Consumers decoupled from DB schema |
+| Events atomic with business updates | Does not guarantee domain semantics | Outbox row written in same DB transaction |
+| Data lake/warehouse ingestion | Very well suited | Usable if storing business events |
+| Service-to-service integration | Possible, though needs mapping | Typically the cleaner choice |
 
-Có thể triển khai cả hai luồng song song: CDC trực tiếp phục vụ analytics/replication, outbox phục vụ integration event. Không nên ép một luồng CDC bảng nghiệp vụ thành contract cho mọi consumer.
+Both streams can run side by side: direct CDC for analytics/replication, and outbox for integration events. Avoid forcing a business-table CDC stream to act as the integration contract for every consumer.
 
-## 10. Transaction boundary và thứ tự sự kiện
+## 10. Transaction Boundaries and Event Ordering
 
-Outbox row được insert trong cùng database transaction với thay đổi nghiệp vụ. Điều đó bảo đảm hai thay đổi cùng commit hoặc cùng rollback trong database.
+The outbox row is inserted in the same database transaction as the business change. That guarantees both changes commit or roll back together in the database.
 
-Tuy nhiên, không nên suy ra mọi record được phát lên Kafka sẽ tạo thành một transaction Kafka duy nhất hoặc consumer ở mọi topic sẽ nhìn thấy chúng đồng thời. Connector, topic routing, partitioning và consumer isolation ảnh hưởng cách record được quan sát.
+However, do not assume every record emitted to Kafka forms a single Kafka transaction or that consumers across all topics see them simultaneously. Connectors, topic routing, partitioning, and consumer isolation affect how records are observed.
 
-Để giữ thứ tự theo aggregate:
+To maintain per-aggregate ordering:
 
-- Dùng `aggregateid` làm Kafka key.
-- Đảm bảo event cùng aggregate đi vào cùng partition.
-- Gắn aggregate version hoặc sequence tăng dần.
-- Consumer kiểm tra version khi cập nhật read model.
-- Tránh tăng partition tùy tiện nếu cần duy trì key-to-partition mapping ổn định.
+- Use `aggregateid` as the Kafka key.
+- Route events for the same aggregate into the same partition.
+- Attach monotonically increasing aggregate versions or sequences.
+- Consumers verify versions when updating read models.
+- Avoid arbitrarily increasing partitions if stable key-to-partition mapping must hold.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -439,22 +439,22 @@ Ví dụ:
 }
 ~~~
 
-Nếu consumer nhận version 9 khi đang giữ version 7, có thể event version 8 đang đến chậm hoặc bị lỗi. Consumer cần retry, giữ event chờ hoặc reconcile từ nguồn dữ liệu tùy yêu cầu nghiệp vụ. Không chỉ dựa vào timestamp để suy ra thứ tự tuyệt đối.
+If a consumer receives version 9 while holding version 7, version 8 may be delayed or failed. The consumer should retry, buffer pending events, or reconcile from the source depending on business requirements. Never rely solely on timestamps to deduce absolute order.
 
-## 11. Delivery semantics, duplicate và idempotency
+## 11. Delivery Semantics, Duplicates, and Idempotency
 
-Outbox tránh mất event do dual-write, nhưng CDC delivery thường cần được thiết kế theo hướng at-least-once. Connector restart, offset recovery hoặc việc xử lý lại log có thể khiến một event được publish lại.
+Outbox prevents losing events due to dual writes, yet CDC delivery must generally be designed for at-least-once. Connector restarts, offset recovery, or log reprocessing can cause an event to be republished.
 
-Do đó:
+Therefore:
 
-- Giữ `id` ổn định cho cùng một outbox event.
-- Consumer lưu event ID đã xử lý nếu có side effect.
-- Ghi inbox/dedup key cùng database transaction với side effect.
-- Dùng upsert hoặc unique constraint phù hợp.
-- Không tạo event ID mới khi re-drive cùng event.
-- Giữ key, aggregate ID và version qua retry/DLT.
+- Keep `id` stable for the same outbox event.
+- Consumers persist processed event IDs if they perform side effects.
+- Write inbox/dedup keys in the same database transaction as side effects.
+- Use upserts or appropriate unique constraints.
+- Never mint a new event ID when re-driving the same event.
+- Preserve keys, aggregate IDs, and versions across retries/DLTs.
 
-Một inbox table đơn giản:
+A simple inbox table:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -465,165 +465,165 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Consumer bắt đầu transaction, insert event ID, chỉ thực hiện side effect khi insert thành công, rồi commit database transaction. Sau đó mới commit Kafka offset. Nếu process crash sau DB commit trước offset commit, event có thể được giao lại nhưng inbox ngăn side effect lặp.
+The consumer begins a transaction, inserts the event ID, executes side effects only if the insert succeeds, and commits the database transaction. Only afterward does it commit the Kafka offset. If the process crashes after DB commit and before offset commit, the event can be redelivered while the inbox prevents repeating side effects.
 
-Không gọi đây là exactly-once xuyên suốt database và Kafka. Inbox tạo hiệu ứng lũy đẳng ở ranh giới database; Kafka offset và database transaction vẫn là hai hệ thống riêng.
+Do not call this end-to-end exactly-once across the database and Kafka. The inbox yields idempotent effect at the database boundary; Kafka offsets and database transactions remain two separate systems.
 
-## 12. Snapshot, delete và cleanup của outbox
+## 12. Outbox Snapshots, Deletes, and Cleanup
 
-CDC connector có thể thực hiện snapshot khi khởi tạo hoặc khi cần khôi phục. Với outbox, cần tránh để snapshot của các row cũ bị hiểu thành event mới và kích hoạt lại side effect.
+A CDC connector may run a snapshot on initialization or during recovery. For an outbox, avoid letting snapshots of old rows be misinterpreted as new events that re-trigger side effects.
 
-Các quyết định cần làm rõ:
+Decisions to clarify:
 
-- Outbox table có được snapshot hay chỉ capture insert mới?
-- Khi connector khởi động lần đầu, các row lịch sử được xử lý thế nào?
-- Có đánh dấu snapshot record hoặc lọc các row đã publish không?
-- Row outbox được giữ bao lâu?
-- Khi xóa row outbox, delete/tombstone được xử lý thế nào?
-- Có cần archive để audit hoặc replay không?
+- Should the outbox table be snapshotted, or should only new inserts be captured?
+- When the connector first starts, how are historical rows handled?
+- Are snapshot records flagged or already-published rows filtered?
+- How long are outbox rows retained?
+- When deleting outbox rows, how are deletes/tombstones handled?
+- Is archiving required for audits or replays?
 
-Một số hệ thống giữ outbox rows một khoảng thời gian rồi cleanup. Cleanup cần phối hợp với CDC progress và chính sách retention. Xóa row quá sớm có thể làm mất khả năng replay nếu connector chưa capture; giữ quá lâu có thể làm bảng và snapshot lớn.
+Some systems keep outbox rows for a period and then clean up. Cleanup must align with CDC progress and retention policies. Deleting rows too early can forfeit replayability if the connector has not captured them; keeping them too long bloats the table and snapshots.
 
-Không tự xóa hoặc truncate outbox table khi chưa hiểu connector offset, snapshot mode và log retention. Hãy thiết kế job cleanup có watermark/checkpoint và kiểm thử phục hồi.
+Never manually delete or truncate the outbox table before understanding connector offsets, snapshot modes, and log retention. Build a cleanup job gated by watermarks/checkpoints and test recovery.
 
-## 13. Schema và version của business event
+## 13. Business Event Schemas and Versioning
 
-Business event là contract công khai giữa producer và consumer. Không nên để schema event thay đổi tùy tiện theo schema bảng database.
+A business event is a public contract between producers and consumers. Event schemas should not shift arbitrarily alongside database table schemas.
 
-Một envelope thường có:
+An envelope typically includes:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| `eventId` | ID duy nhất và ổn định |
-| `eventType` | Tên sự kiện nghiệp vụ |
-| `aggregateType` | Loại aggregate |
-| `aggregateId` | Định danh aggregate và Kafka key |
-| `aggregateVersion` | Thứ tự/version nghiệp vụ |
-| `occurredAt` | Thời điểm nghiệp vụ xảy ra |
-| `schemaVersion` | Phiên bản payload contract |
-| `correlationId` | Liên kết request/flow |
-| `causationId` | Event/command gây ra event hiện tại |
-| `data` | Payload nghiệp vụ |
+| `eventId` | Unique, stable ID |
+| `eventType` | Business event name |
+| `aggregateType` | Aggregate type |
+| `aggregateId` | Aggregate identifier and Kafka key |
+| `aggregateVersion` | Business order/version |
+| `occurredAt` | Business occurrence timestamp |
+| `schemaVersion` | Payload contract version |
+| `correlationId` | Links request/flow |
+| `causationId` | Event/command that caused current event |
+| `data` | Business payload |
 
-Khi thay đổi contract:
+When evolving contracts:
 
-- Thêm field optional/default nếu phù hợp.
-- Giữ ý nghĩa field ổn định.
-- Không đổi đơn vị đo mà không version hóa rõ ràng.
-- Dùng Schema Registry compatibility policy nếu hệ thống quản lý schema.
-- Phát event correction/compensation thay vì sửa lịch sử đã công bố.
-- Không đưa cột kỹ thuật nội bộ vào payload nếu consumer không cần.
+- Add optional/default fields when appropriate.
+- Keep field meanings stable.
+- Never change units of measurement without explicit versioning.
+- Use Schema Registry compatibility policies if schemas are centrally managed.
+- Emit correction/compensation events instead of mutating already-published history.
+- Keep internal technical columns out of payloads unless consumers need them.
 
-CDC schema của database và event schema có vòng đời khác nhau. Migration thêm cột không nhất thiết phải tạo một business event mới; ngược lại, một business event có thể tổng hợp dữ liệu từ nhiều bảng.
+Database CDC schemas and event schemas have separate lifecycles. A migration adding a column need not create a new business event; conversely, a single business event can aggregate data from multiple tables.
 
-## 14. Bảo mật và dữ liệu nhạy cảm
+## 14. Security and Sensitive Data
 
-CDC có thể capture toàn bộ cột trong row, bao gồm thông tin mà consumer downstream không cần. Outbox cho phép chọn payload tường minh, nhưng payload vẫn có thể chứa dữ liệu cá nhân hoặc bí mật.
+CDC can capture every column in a row, including details downstream consumers do not need. Outbox allows choosing explicit payloads, yet payloads can still contain personal data or secrets.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ phát các trường consumer cần.
-- Không đưa password, token, secret hoặc thông tin xác thực vào event.
-- Phân loại PII và áp dụng masking/tokenization khi phù hợp.
-- Kiểm soát ACL theo topic và consumer group.
-- Bảo vệ database replication credentials và Kafka credentials.
-- Đặt retention và quyền truy cập phù hợp với chính sách dữ liệu.
-- Cẩn thận với stack trace, source metadata hoặc payload trong log.
+- Emit only fields consumers need.
+- Never put passwords, tokens, secrets, or credentials into events.
+- Classify PII and apply masking/tokenization where appropriate.
+- Enforce ACLs per topic and consumer group.
+- Protect database replication credentials and Kafka credentials.
+- Set retention and access controls in line with data governance policies.
+- Watch out for stack traces, source metadata, or payloads appearing in logs.
 
-Event đã phát vào Kafka có thể tồn tại qua nhiều replica, backup, consumer và data lake. Không xem xóa row database là xóa được mọi bản sao event đã phát.
+Events published to Kafka can persist across replicas, backups, consumers, and data lakes. Do not treat deleting a database row as erasing every published copy of an event.
 
-## 15. Khi nào chọn CDC trực tiếp, khi nào chọn outbox?
+## 15. When to Choose Direct CDC, When to Choose Outbox?
 
-Có thể dùng các câu hỏi sau:
+Use these guiding questions:
 
-**Consumer cần biết thay đổi row hay sự thật nghiệp vụ?**
+**Do consumers need row changes or business facts?**
 
-- Nếu cần đồng bộ row, CDC trực tiếp thường đơn giản và phù hợp.
-- Nếu cần biết `OrderPaid` hoặc `ShipmentDispatched`, tạo business event rõ ràng.
+- If row synchronization is needed, direct CDC is usually simpler and appropriate.
+- If they need to know `OrderPaid` or `ShipmentDispatched`, emit explicit business events.
 
-**Schema database có được xem là contract tích hợp không?**
+**Is the database schema treated as an integration contract?**
 
-- Nếu không, tránh để consumer phụ thuộc trực tiếp schema bảng.
-- Dùng outbox để tách contract event khỏi cấu trúc lưu trữ.
+- If not, avoid coupling consumers directly to table schemas.
+- Use an outbox to decouple event contracts from storage layout.
 
-**Một transaction nghiệp vụ cập nhật nhiều bảng?**
+**Does one business transaction update multiple tables?**
 
-- Nếu consumer cần một sự kiện đại diện cho toàn bộ quyết định nghiệp vụ, phát một domain/integration event trong outbox.
-- Nếu data platform cần quan sát từng row mutation, CDC trực tiếp có thể phù hợp.
+- If consumers need one event representing the entire business decision, emit one domain/integration event in the outbox.
+- If the data platform needs to observe every row mutation, direct CDC may fit.
 
-**Cần replay dữ liệu lịch sử như thế nào?**
+**How does historical data need to be replayed?**
 
-- CDC replay phụ thuộc log retention, snapshot và source offset.
-- Business event replay phụ thuộc retention của topic, schema evolution và chính sách lưu outbox/archive.
+- CDC replays depend on log retention, snapshots, and source offsets.
+- Business event replays depend on topic retention, schema evolution, and outbox/archive retention policies.
 
-**Có cần cả hai?**
+**Are both needed?**
 
-Nhiều kiến trúc dùng CDC trực tiếp cho data integration và outbox cho service integration. Hai luồng có mục tiêu khác nhau và có thể cùng tồn tại.
+Many architectures use direct CDC for data integration and an outbox for service integration. Both streams serve distinct goals and can coexist.
 
-## 16. Quy trình triển khai outbox với Debezium
+## 16. Process for Deploying Outbox with Debezium
 
-Một quy trình triển khai có kiểm soát:
+A controlled rollout process:
 
-1. Xác định business event nào cần công bố và consumer nào sẽ dùng.
-2. Thiết kế event contract độc lập với schema database.
-3. Tạo outbox table có event ID, aggregate type/ID, event type và payload.
-4. Ghi business update và outbox row trong cùng database transaction.
-5. Cấu hình database log/CDC connector với quyền và retention phù hợp.
-6. Chỉ capture outbox table hoặc áp dụng filter rõ ràng.
-7. Cấu hình Outbox Event Router để map key, topic, type, payload và headers.
-8. Xác minh topic routing, serializer, key và schema.
-9. Kiểm thử connector restart, snapshot, duplicate và cleanup.
-10. Xây consumer idempotent bằng inbox/dedup.
-11. Theo dõi source lag, outbox backlog, connector task status và consumer lag.
-12. Chỉ cleanup outbox rows khi CDC đã capture qua watermark an toàn.
+1. Identify which business events to publish and which consumers will use them.
+2. Design event contracts decoupled from the database schema.
+3. Create the outbox table with event ID, aggregate type/ID, event type, and payload.
+4. Write business updates and outbox rows in the same database transaction.
+5. Configure database logging/CDC connector with proper privileges and retention.
+6. Capture only the outbox table or apply explicit filters.
+7. Configure Outbox Event Router to map keys, topics, types, payloads, and headers.
+8. Verify topic routing, serializers, keys, and schemas.
+9. Test connector restarts, snapshots, duplicates, and cleanup.
+10. Build idempotent consumers using inboxes/dedup.
+11. Monitor source lag, outbox backlog, connector task status, and consumer lag.
+12. Clean up outbox rows only once CDC has captured past a safe watermark.
 
-Không copy cấu hình Debezium từ connector/database khác mà không kiểm tra plugin, phiên bản, database privilege, log position và SMT property. Tên database setting và snapshot behavior phụ thuộc connector cụ thể.
+Never copy Debezium configurations from another connector/database without verifying plugins, versions, database privileges, log positions, and SMT properties. Specific database settings and snapshot behaviors depend on the exact connector.
 
-## 17. Quan sát và xử lý sự cố
+## 17. Observability and Troubleshooting
 
-Các metric và trạng thái nên theo dõi:
+Metrics and states to monitor:
 
-- CDC source lag và vị trí log đã đọc.
+- CDC source lag and read log position.
 - Connector/task state.
-- Số outbox row chờ capture.
-- Tuổi của outbox row cũ nhất chưa được capture.
-- Kafka produce error và retry.
-- Record rate theo topic.
+- Count of outbox rows awaiting capture.
+- Age of the oldest uncaptured outbox row.
+- Kafka produce errors and retries.
+- Record rates per topic.
 - Consumer lag.
-- Duplicate event count ở consumer.
-- DLT/retry rate.
-- Database transaction latency và outbox insert failure.
+- Duplicate event counts on consumers.
+- DLT/retry rates.
+- Database transaction latency and outbox insert failures.
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Business update thành công nhưng không có event | Outbox insert không nằm cùng transaction hoặc connector không capture bảng | Kiểm tra transaction và table include list |
-| Có raw CDC nhưng không có event đã route | SMT không áp dụng hoặc mapping sai | Kiểm tra Event Router config và connector logs |
-| Event duplicate | Connector restart/replay hoặc offset được xử lý lại | Dùng event ID và inbox |
-| Event đi sai topic | Route field hoặc aggregate type không đúng | Kiểm tra outbox row và route config |
-| Consumer nhận payload dạng envelope CDC | Chưa dùng Event Router hoặc SMT không match table | Kiểm tra transforms và table routing |
-| Snapshot tạo side effect lặp | Consumer hiểu snapshot row là event mới | Phân biệt snapshot và live change; kiểm soát snapshot policy |
-| Outbox table tăng liên tục | Cleanup không chạy hoặc CDC không tiến | Kiểm tra watermark, connector lag và cleanup job |
-| Thứ tự theo aggregate bị sai | Key không ổn định, nhiều partition hoặc version gap | Kiểm tra Kafka key và aggregateVersion |
-| Mất event khi cleanup | Xóa row trước khi connector capture | Phối hợp cleanup với CDC checkpoint |
-| Consumer phụ thuộc schema DB | Phát raw table change như integration contract | Chuyển sang event contract/outbox hoặc lớp mapping |
+| Business update succeeded but no event appeared | Outbox insert not in same transaction or connector not capturing table | Check transaction and table include list |
+| Raw CDC exists but no routed event | SMT not applied or wrong mapping | Check Event Router config and connector logs |
+| Duplicate events | Connector restart/replay or reprocessed offsets | Use event IDs and inbox |
+| Events go to wrong topic | Wrong route field or aggregate type | Check outbox rows and routing config |
+| Consumer receives CDC envelope payload | Event Router missing or SMT did not match table | Check transforms and table routing |
+| Snapshot causes duplicate side effects | Consumer treats snapshot rows as new events | Distinguish snapshots from live changes; control snapshot policy |
+| Outbox table grows continuously | Cleanup not running or CDC stalled | Check watermarks, connector lag, and cleanup job |
+| Per-aggregate ordering broken | Unstable keys, multiple partitions, or version gaps | Check Kafka keys and `aggregateVersion` |
+| Lost events during cleanup | Rows deleted before connector capture | Coordinate cleanup with CDC checkpoints |
+| Consumers coupled to DB schema | Raw table changes emitted as integration contract | Switch to event contracts/outbox or a mapping layer |
 
-## 18. Checklist thiết kế ranh giới CDC và business event
+## 18. Checklist for Designing the CDC and Business Event Boundary
 
-- [ ] Đã xác định consumer cần row-level change hay business fact.
-- [ ] Không coi mọi insert/update/delete là business event.
-- [ ] Snapshot record không bị hiểu nhầm là nghiệp vụ vừa xảy ra.
-- [ ] Business event được tạo tại nơi hiểu quyết định nghiệp vụ.
-- [ ] Integration event có event ID ổn định, event type và aggregate ID.
-- [ ] Event contract độc lập với schema lưu trữ nội bộ.
-- [ ] Business update và outbox insert nằm trong cùng DB transaction.
-- [ ] Debezium capture đúng outbox table.
-- [ ] Event Router map key, type, payload và topic đúng.
-- [ ] Consumer idempotent và chịu được event duplicate.
-- [ ] Ordering theo aggregate được hỗ trợ bằng key/version.
-- [ ] Snapshot, delete, tombstone và cleanup có chính sách rõ ràng.
-- [ ] Outbox cleanup không chạy trước CDC checkpoint an toàn.
-- [ ] Schema evolution và replay được kiểm thử.
-- [ ] PII, secret, ACL và retention được kiểm soát.
-- [ ] Có metric cho CDC lag, outbox backlog, task failure và consumer lag.
+- [ ] Determined whether consumers need row-level changes or business facts.
+- [ ] Avoided treating every insert/update/delete as a business event.
+- [ ] Snapshot records are not mistaken for newly occurring business actions.
+- [ ] Business events are created where business decisions are understood.
+- [ ] Integration events carry stable event IDs, event types, and aggregate IDs.
+- [ ] Event contracts are decoupled from internal storage schemas.
+- [ ] Business updates and outbox inserts share the same DB transaction.
+- [ ] Debezium captures the proper outbox table.
+- [ ] Event Router maps keys, types, payloads, and topics accurately.
+- [ ] Consumers are idempotent and tolerate duplicate events.
+- [ ] Per-aggregate ordering is supported via keys/versions.
+- [ ] Snapshots, deletes, tombstones, and cleanup follow clear policies.
+- [ ] Outbox cleanup never runs ahead of a safe CDC checkpoint.
+- [ ] Schema evolution and replays have been tested.
+- [ ] PII, secrets, ACLs, and retention are controlled.
+- [ ] Metrics cover CDC lag, outbox backlog, task failures, and consumer lag.
 
-CDC và business event phục vụ hai mục tiêu khác nhau. CDC cho biết database đã thay đổi row nào; business event cho biết sự thật nghiệp vụ nào đã xảy ra và hệ thống khác cần biết điều gì. Khi cần tích hợp theo ngữ nghĩa domain, transactional outbox cho phép ứng dụng tạo event tường minh cùng transaction với dữ liệu nghiệp vụ, còn Debezium đảm nhận việc vận chuyển qua Kafka. Cách tách này giữ consumer độc lập với schema database, đồng thời vẫn cần event ID, idempotency, ordering và chính sách replay để xử lý duplicate và phục hồi an toàn.
+CDC and business events serve two different goals. CDC reports which rows changed in the database; business events report which business facts occurred and what other systems need to know. When domain-level integration is required, the transactional outbox lets applications emit explicit events inside the same transaction as business data while Debezium handles transport through Kafka. This separation keeps consumers independent of database schemas while still requiring event IDs, idempotency, ordering, and replay policies to handle duplicates and safe recovery.

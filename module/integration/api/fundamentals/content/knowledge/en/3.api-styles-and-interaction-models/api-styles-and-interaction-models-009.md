@@ -1,17 +1,17 @@
-# RPC và gRPC ở mức khái niệm về thao tác và hợp đồng
+# RPC and gRPC at the Conceptual Level of Operations and Contracts
 
-## 1. Bối cảnh: API có thể được tổ chức quanh thao tác
+## 1. Context: APIs Can Be Organized Around Operations
 
-Trong mô-đun **INTEGRATION_API_FUNDAMENTALS**, API được xem là **hợp đồng giao tiếp giữa các hệ thống**: bên cung cấp công bố những khả năng mà bên gọi có thể sử dụng, cùng quy tắc về dữ liệu, lỗi, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is viewed as a **communication contract between systems**: the provider exposes capabilities that callers may invoke, along with rules covering data, errors, security, reliability, performance, and compatibility.
 
-Một cách thiết kế API quen thuộc là tổ chức quanh **tài nguyên**: chẳng hạn truy xuất đơn hàng bằng `GET /orders/123` hoặc tạo đơn hàng bằng `POST /orders`. Một cách khác là tổ chức quanh **thao tác (operation)**: chẳng hạn `GetOrder`, `ReserveStock`, `CalculateShippingFee` hoặc `ApproveInvoice`. Cách thứ hai dẫn tới tư duy **Remote Procedure Call (RPC)**.
+One familiar way to design APIs is around **resources**—for example, retrieving an order with `GET /orders/123` or creating one with `POST /orders`. Another approach organizes around **operations**—such as `GetOrder`, `ReserveStock`, `CalculateShippingFee`, or `ApproveInvoice`. That second mindset leads to **Remote Procedure Call (RPC)**.
 
-Với RPC, bên gọi sử dụng một thao tác do hệ thống khác cung cấp, gần giống như gọi một hàm:
+With RPC, a caller invokes an operation provided by another system, much like calling a function:
 
 ~~~text
-Kết quả = DịchVụ.ThaoTác(ThamSố)
+Result = Service.Operation(Parameters)
 
-Ví dụ:
+Examples:
 stock = InventoryService.GetStock({ sku: "BOOK-42" })
 reservation = InventoryService.ReserveStock({
   sku: "BOOK-42",
@@ -20,54 +20,54 @@ reservation = InventoryService.ReserveStock({
 })
 ~~~
 
-Đây là **cách diễn đạt khái niệm**, không phải cú pháp RPC bắt buộc. Lệnh thực tế đi qua mạng, được tuần tự hóa, có thể gặp timeout, lỗi xác thực hoặc tình trạng dịch vụ không khả dụng. Lời gọi từ xa **không có cùng đặc tính** với gọi hàm trong cùng tiến trình.
+This is a **conceptual illustration**, not mandatory RPC syntax. In reality, the call crosses a network, gets serialized, and can suffer timeouts, authentication errors, or service unavailability. A remote call **does not share the same characteristics** as an in-process function call.
 
-**gRPC** là một framework RPC cụ thể: nó chuẩn hóa cách mô tả dịch vụ, lời gọi, dữ liệu, kết nối và kết quả. Trong trường hợp thông dụng, gRPC dùng **Protocol Buffers (Protobuf)** để định nghĩa hợp đồng và mã hóa message, chạy trên **HTTP/2**, đồng thời hỗ trợ sinh mã client/server từ một định nghĩa chung.
+**gRPC** is a specific RPC framework: it standardizes how services, calls, payloads, connections, and results are described and executed. In its most common configuration, gRPC uses **Protocol Buffers (Protobuf)** to define contracts and encode messages, runs over **HTTP/2**, and supports generating client/server code from a single shared definition.
 
-Hai khái niệm cần tách rõ:
+Keep two concepts distinct:
 
-| Khái niệm | Bản chất | Câu hỏi chính |
+| Concept | Nature | Central Question |
 | --- | --- | --- |
-| **RPC** | Phong cách tương tác, gọi một thao tác của dịch vụ từ xa | “Hệ thống kia cung cấp thao tác gì, nhận gì và trả gì?” |
-| **gRPC** | Framework và giao thức thực hiện RPC với hợp đồng dịch vụ rõ ràng | “Mô tả, gọi, truyền, xử lý và tiến hóa các thao tác ấy bằng cách nào?” |
+| **RPC** | Interaction style: invoking an operation on a remote service | "What operations does the other system expose, what do they take, and what do they return?" |
+| **gRPC** | Framework and protocol implementing RPC with explicit service contracts | "How are those operations described, called, transmitted, handled, and evolved?" |
 
-Không phải mọi RPC đều dùng gRPC. Chẳng hạn, **JSON-RPC** là một phương thức thực hiện RPC khác. Ngược lại, gRPC không đồng nghĩa với mọi API chạy trên HTTP/2: gRPC còn có cơ chế message, metadata, trạng thái và quy tắc giao tiếp riêng.
+Not all RPC uses gRPC—for instance, **JSON-RPC** is another RPC protocol. Conversely, gRPC is not synonymous with every API running over HTTP/2: gRPC defines its own message framing, metadata, status codes, and communication rules.
 
-## 2. Mô hình tư duy của RPC: service, method, request, response
+## 2. The RPC Mental Model: Service, Method, Request, Response
 
-Một hợp đồng RPC thường định nghĩa các thành phần:
+An RPC contract typically defines these elements:
 
-1. **Service**: tập hợp khả năng liên quan đến một miền nghiệp vụ, chẳng hạn `InventoryService`.
-2. **Method/operation**: thao tác được công bố, chẳng hạn `GetStock` hoặc `ReserveStock`.
-3. **Request message**: dữ liệu đầu vào, kiểu trường, ý nghĩa và quy tắc hợp lệ.
-4. **Response message**: kết quả trả về và các bảo đảm của thao tác.
-5. **Error contract**: lỗi có thể xảy ra, mã lỗi và cách client phản ứng.
-6. **Interaction pattern**: một request–một response hay luồng message nhiều lần.
-7. **Operational contract**: xác thực, quyền, deadline, retry, idempotency, giới hạn lưu lượng và tương thích phiên bản.
+1. **Service:** a group of capabilities belonging to a business domain, such as `InventoryService`.
+2. **Method/operation:** an exposed action, such as `GetStock` or `ReserveStock`.
+3. **Request message:** input data, field types, semantics, and validation rules.
+4. **Response message:** returned outcome and guarantees of the operation.
+5. **Error contract:** possible failures, error codes, and how clients should react.
+6. **Interaction pattern:** single request–single response vs. multi-message streams.
+7. **Operational contract:** authentication, authorization, deadlines, retries, idempotency, rate limits, and version compatibility.
 
-Ví dụ nghiệp vụ: hệ thống đặt hàng gọi WMS để **giữ hai cuốn sách**. Hợp đồng phải làm rõ:
+Business example: an order system calls the WMS to **reserve two books**. The contract must clarify:
 
-> `ReserveStock(sku, quantity, requestId)` yêu cầu hệ thống kho dành ra số lượng hàng. Nếu thành công, kết quả trả về có mã giữ hàng; nếu không đủ hàng, client nhận một lỗi nghiệp vụ được quy định. Nếu client không nhận được phản hồi, việc thử lại phải tránh tạo hai lượt giữ hàng.
+> `ReserveStock(sku, quantity, requestId)` asks the warehouse system to reserve a quantity of stock. If it succeeds, the response returns a reservation ID; if stock is insufficient, the client receives a specified business error. If the client receives no response, retrying must not create two reservations.
 
-Câu mô tả này quan trọng hơn việc chỉ thấy tên method `ReserveStock`. Chữ ký của thao tác cho biết **hình dạng** lời gọi; hợp đồng đầy đủ còn cho biết **ý nghĩa và hậu quả** của lời gọi.
+This description matters far more than merely seeing the method name `ReserveStock`. An operation signature describes the **shape** of a call; a full contract also specifies its **meaning and consequences**.
 
-### RPC không biến mạng thành lời gọi hàm nội bộ
+### RPC Does Not Turn the Network into an In-Process Function Call
 
-Một hàm trong cùng tiến trình thường có đầu vào và kết quả ngay trong bộ nhớ. RPC cần bổ sung các tình huống:
+An in-process function typically has its inputs and outcome immediately in memory. RPC must account for additional realities:
 
-- **Trễ mạng**: request và response tốn thời gian truyền, có thể bị chậm hoặc mất kết nối.
-- **Lỗi từng phần**: client hoạt động bình thường trong khi server hoặc gateway lỗi.
-- **Kết quả không chắc chắn**: server có thể đã thực thi thao tác nhưng response bị mất, khiến client không biết thao tác đã thành công hay chưa.
-- **Khác biệt phiên bản**: client và server có thể đang triển khai các phiên bản hợp đồng không đồng thời.
-- **Ranh giới bảo mật**: request phải xác thực và kiểm tra quyền ở hệ thống nhận.
+- **Network latency:** requests and responses take transit time and may stall or drop connections.
+- **Partial failure:** the client runs normally while the server or gateway fails.
+- **Ambiguous outcomes:** the server may execute the operation, then lose the response in transit, leaving the client unsure whether it succeeded.
+- **Version skew:** client and server may run different versions of the contract at the same time.
+- **Security boundaries:** requests must be authenticated and authorized by the receiving system.
 
-Vì vậy, thiết kế RPC tốt đòi hỏi cân nhắc ngữ nghĩa nghiệp vụ và độ tin cậy, không chỉ sinh mã gọi method.
+Sound RPC design therefore demands reasoning about business semantics and reliability, not merely generating method-call stubs.
 
-## 3. gRPC mô tả hợp đồng bằng file `.proto`
+## 3. gRPC Describes Contracts Using `.proto` Files
 
-Một đặc trưng nổi bật của gRPC là **interface definition language (IDL)**. Với Protobuf, nhóm cung cấp định nghĩa một file `.proto` mô tả service, method và cấu trúc dữ liệu. Công cụ có thể dựa vào file này để tạo các **stub** ở client và **khung triển khai (skeleton/base)** ở server cho nhiều ngôn ngữ lập trình.
+A hallmark of gRPC is its **interface definition language (IDL)**. Using Protobuf, the provider authors a `.proto` file describing services, methods, and message types. Tooling generates client **stubs** and server **skeleton/base classes** across many programming languages from that single file.
 
-### Ví dụ hợp đồng dịch vụ tồn kho
+### Inventory Service Contract Example
 
 ~~~proto
 syntax = "proto3";
@@ -75,13 +75,13 @@ syntax = "proto3";
 package warehouse.v1;
 
 service InventoryService {
-  // Đọc tồn kho: một request, một response.
+  // Read stock: one request, one response.
   rpc GetStock(GetStockRequest) returns (GetStockResponse);
 
-  // Giữ hàng: thao tác có tác dụng phụ.
+  // Reserve stock: operation with side effects.
   rpc ReserveStock(ReserveStockRequest) returns (ReserveStockResponse);
 
-  // Theo dõi thay đổi: một request, nhiều response.
+  // Watch changes: one request, multiple responses.
   rpc WatchStock(WatchStockRequest) returns (stream StockUpdate);
 }
 
@@ -117,60 +117,60 @@ message StockUpdate {
 }
 ~~~
 
-Đây là ví dụ hợp lệ để minh họa cấu trúc `proto3`, chưa bao gồm mọi quy tắc nghiệp vụ, xác thực hoặc mô hình lỗi. Các trường `request_id`, `status` và `version` được đưa vào để thảo luận thiết kế; bản thân Protobuf **không tự bảo đảm** chống trùng request hay đúng thứ tự cập nhật.
+This is a valid `proto3` structural example, omitting full business rules, authentication, and error models. Fields like `request_id`, `status`, and `version` are included for design discussion; Protobuf itself **does not automatically guarantee** duplicate prevention or ordered updates.
 
-Đọc hợp đồng theo hai tầng:
+Read the contract across two layers:
 
-| Tầng | Thành phần trong ví dụ | Ý nghĩa |
+| Layer | Element in Example | Meaning |
 | --- | --- | --- |
-| **Tầng thao tác** | `service InventoryService` | Nhóm khả năng được công bố |
-| | `rpc GetStock(...)` | Tên operation và kiểu request/response |
-| | `returns (stream StockUpdate)` | Server gửi một luồng thông điệp thay vì một response duy nhất |
-| **Tầng dữ liệu** | `message GetStockRequest` | Kiểu dữ liệu đầu vào |
-| | `string sku = 1;` | Trường `sku` có kiểu string, số hiệu trường là **1** |
-| | `int64 available_quantity = 2;` | Trường số nguyên 64 bit, số hiệu trường là **2** |
-| **Tầng tổ chức** | `package warehouse.v1` | Không gian tên, có thể hỗ trợ tổ chức phiên bản hợp đồng |
+| **Operation layer** | `service InventoryService` | Group of exposed capabilities |
+| | `rpc GetStock(...)` | Operation name and request/response types |
+| | `returns (stream StockUpdate)` | Server sends a stream of messages instead of a single response |
+| **Data layer** | `message GetStockRequest` | Input data structure |
+| | `string sku = 1;` | Field `sku` of type string with field number **1** |
+| | `int64 available_quantity = 2;` | 64-bit integer field with field number **2** |
+| **Organization layer** | `package warehouse.v1` | Namespace, useful for organizing contract versions |
 
-Trong Protobuf, các số `= 1`, `= 2` là **field numbers/tag numbers**, có vai trò quan trọng trong mã hóa nhị phân và khả năng tương thích. Chúng **không** phải giá trị mặc định. Không được tùy tiện đổi hoặc tái sử dụng số hiệu trường cho một ý nghĩa khác sau khi hợp đồng đã được phát hành.
+In Protobuf, numbers like `= 1`, `= 2` are **field numbers / tag numbers**, critical for binary encoding and backward compatibility. They are **not** default values. Never arbitrarily change or reuse a field number for a different meaning once a contract has been released.
 
-### Stub và luồng thực thi
+### Stubs and Execution Flow
 
-Ở phía client, mã được sinh ra giúp gọi một method như một hàm có kiểu dữ liệu rõ. Ở phía server, nhóm triển khai phải cung cấp logic cho method đó.
+On the client side, generated code lets developers invoke a method like a strongly typed function. On the server side, the engineering team implements the handler logic for that method.
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Dịch vụ đặt hàng
+    participant C as Order service
     participant CS as gRPC client stub
     participant S as gRPC server
-    participant W as Logic kho
+    participant W as Warehouse logic
     C->>CS: ReserveStock(request)
-    CS->>S: Message đã mã hóa qua mạng
-    S->>W: Kiểm tra và thực thi giữ hàng
-    W-->>S: Kết quả hoặc lỗi
-    S-->>CS: Response + trạng thái RPC
-    CS-->>C: Kết quả hoặc lỗi lời gọi
+    CS->>S: Encoded message over network
+    S->>W: Validate and execute stock reservation
+    W-->>S: Outcome or error
+    S-->>CS: Response + RPC status
+    CS-->>C: Call result or error
 ~~~
 
-Lập trình viên làm việc với kiểu `ReserveStockRequest` và `ReserveStockResponse` do hợp đồng quy định; phần mã hóa/giải mã và gọi qua transport thường được thư viện gRPC đảm nhiệm. Tuy nhiên, **validation, phân quyền, xử lý nghiệp vụ, timeout và logic phục hồi** vẫn cần được thiết kế và triển khai.
+Developers work with `ReserveStockRequest` and `ReserveStockResponse` defined by the contract, while serialization/deserialization and transport are handled by the gRPC library. Even so, **validation, authorization, business logic, timeouts, and recovery** still must be designed and implemented explicitly.
 
-## 4. Bốn mô hình tương tác của gRPC
+## 4. Four gRPC Interaction Patterns
 
-gRPC hỗ trợ bốn dạng lời gọi, phân biệt theo **số lượng message request và response**. Đây là ưu điểm quan trọng khi quyết định giữa lời gọi ngắn và trao đổi dữ liệu liên tục.
+gRPC supports four call shapes distinguished by **the number of request and response messages**. This is a key advantage when choosing between short calls and continuous message exchange.
 
-| Kiểu | Request | Response | Phù hợp khi |
+| Type | Request | Response | Fits When |
 | --- | --- | --- | --- |
-| **Unary RPC** | Một message | Một message | Tra cứu đơn hàng, tính phí, giữ hàng |
-| **Server streaming RPC** | Một message | Một luồng message | Theo dõi thay đổi, tải kết quả lớn thành từng phần |
-| **Client streaming RPC** | Một luồng message | Một message | Gửi chuỗi phép đo hoặc các khối dữ liệu rồi nhận kết quả tổng hợp |
-| **Bidirectional streaming RPC** | Một luồng message | Một luồng message | Trao đổi liên tục hai chiều, đồng bộ sự kiện hoặc thiết bị |
+| **Unary RPC** | One message | One message | Order lookups, fee calculations, stock reservations |
+| **Server streaming RPC** | One message | A stream of messages | Watching state updates, downloading large results in chunks |
+| **Client streaming RPC** | A stream of messages | One message | Uploading telemetry series or data chunks and receiving a summary |
+| **Bidirectional streaming RPC** | A stream of messages | A stream of messages | Continuous two-way exchange, event or device synchronization |
 
-### 4.1. Unary: một request, một response
+### 4.1. Unary: One Request, One Response
 
 ~~~proto
 rpc GetStock(GetStockRequest) returns (GetStockResponse);
 ~~~
 
-Client gửi một `GetStockRequest` và nhận một `GetStockResponse` nếu thao tác thành công. Đây là kiểu dễ liên hệ nhất với mô hình **request–response** của API HTTP truyền thống.
+The client sends one `GetStockRequest` and receives one `GetStockResponse` on success. This maps most directly to traditional HTTP **request–response**.
 
 ~~~text
 Client                         Server
@@ -178,15 +178,15 @@ Client                         Server
   | <--- GetStockResponse ----   |
 ~~~
 
-Phù hợp với thao tác ngắn và có kết quả xác định. Nếu thao tác có thể mất vài phút, cần xem lại thiết kế deadline hoặc mô hình công việc bất đồng bộ.
+Best for short operations with deterministic completion. If an operation takes minutes, reconsider deadline design or switch to an asynchronous job model.
 
-### 4.2. Server streaming: một request, nhiều response
+### 4.2. Server Streaming: One Request, Multiple Responses
 
 ~~~proto
 rpc WatchStock(WatchStockRequest) returns (stream StockUpdate);
 ~~~
 
-Client đăng ký theo dõi một kho; server gửi nhiều `StockUpdate` theo thời gian.
+The client subscribes to a warehouse; the server pushes multiple `StockUpdate` messages over time.
 
 ~~~text
 Client                         Server
@@ -194,12 +194,12 @@ Client                         Server
   | <------ StockUpdate #1 --    |
   | <------ StockUpdate #2 --    |
   | <------ StockUpdate #3 --    |
-  | <------ kết thúc stream -    |
+  | <------ end of stream ---    |
 ~~~
 
-Hợp đồng phải nói rõ stream kết thúc khi nào, có giới hạn thời gian không, cách xử lý mất kết nối, thứ tự cập nhật và cách **đồng bộ lại nếu bỏ lỡ sự kiện**. Streaming không tự động bảo đảm lịch sử sự kiện còn nguyên sau khi client reconnect.
+The contract must state when the stream closes, whether time limits apply, how disconnects are handled, update ordering, and how to **resync missed events**. Streaming does not automatically preserve missed history across client reconnects.
 
-### 4.3. Client streaming: nhiều request, một response
+### 4.3. Client Streaming: Multiple Requests, One Response
 
 ~~~proto
 service TelemetryService {
@@ -217,9 +217,9 @@ message UploadSummary {
 }
 ~~~
 
-Client gửi nhiều measurement trong một cuộc gọi, sau đó **kết thúc luồng gửi** để server tổng hợp kết quả. Hợp đồng cần xác định xử lý toàn bộ hay từng phần, giới hạn khối lượng và điều gì xảy ra khi stream bị ngắt giữa chừng.
+The client sends multiple measurements in one call, then **closes its send stream** so the server can summarize the result. The contract must specify all-or-nothing vs. partial acceptance, volume limits, and what happens if the stream drops midway.
 
-### 4.4. Bidirectional streaming: hai luồng độc lập
+### 4.4. Bidirectional Streaming: Two Independent Streams
 
 ~~~proto
 service SyncService {
@@ -237,124 +237,124 @@ message SyncResponse {
 }
 ~~~
 
-Client và server có thể gửi message theo tiến trình riêng của mỗi bên trên cùng một RPC. Không có yêu cầu chung rằng **mỗi message từ client phải lập tức nhận đúng một message từ server**. Nếu nghiệp vụ cần quan hệ 1–1 hoặc thứ tự xác nhận, phải mô tả trong hợp đồng.
+Client and server send messages at their own pace over the same RPC. There is no inherent requirement that **each client message must immediately receive one server message**. If the business flow needs 1-to-1 correlation or ordered acknowledgments, state that in the contract.
 
-**Lưu ý về thứ tự:** gRPC bảo toàn thứ tự message trong từng hướng của một stream, nhưng không tự biến mọi sự kiện ở nhiều kết nối, nhiều producer hoặc nhiều stream thành một thứ tự nghiệp vụ duy nhất. Điều này cần thiết kế bổ sung với **sequence/version**, định danh sự kiện và cơ chế xử lý lặp.
+**Ordering note:** gRPC preserves message order in each direction of a single stream, yet does not unify messages across multiple connections, multiple producers, or multiple streams into a single global business order. Achieve that with **sequences/versions**, event IDs, and deduplication.
 
-## 5. Hợp đồng RPC cần mô tả cả ý nghĩa của thao tác
+## 5. An RPC Contract Must Describe Operation Semantics
 
-Tên method và kiểu message cho biết *gọi như thế nào*; người tích hợp còn cần biết *gọi để làm gì và kết quả có ý nghĩa gì*.
+Method names and message types explain *how to call*; integrators also need to know *why to call and what the outcome guarantees*.
 
-### 5.1. Phân biệt truy vấn và thao tác có tác dụng phụ
+### 5.1. Separating Queries from Operations with Side Effects
 
-| Method | Ý nghĩa hợp đồng | Các câu hỏi bắt buộc |
+| Method | Contract Meaning | Mandatory Questions |
 | --- | --- | --- |
-| `GetStock` | Đọc tồn kho của một SKU | Dữ liệu có mới không? Nguồn nào có thẩm quyền? Có cache không? |
-| `ReserveStock` | Yêu cầu giữ số lượng hàng nhất định | Có thể giữ trùng không? Khi thiếu hàng trả lỗi gì? Có hết hạn giữ hàng không? |
-| `ReleaseReservation` | Giải phóng một lượt giữ hàng | Gọi lặp có an toàn không? Khi mã giữ hàng không tồn tại xử lý thế nào? |
-| `WatchStock` | Nhận cập nhật theo luồng | Có phát snapshot ban đầu không? Nếu client ngắt kết nối có thể resume không? |
+| `GetStock` | Read stock for an SKU | How fresh is the data? Which source is authoritative? Is it cached? |
+| `ReserveStock` | Request reservation of a stock quantity | Can duplicate reservations occur? What error returns when out of stock? Do holds expire? |
+| `ReleaseReservation` | Release an existing stock hold | Is repeating safe? What happens if the reservation ID does not exist? |
+| `WatchStock` | Stream stock updates | Is an initial snapshot emitted? Can disconnected clients resume? |
 
-**Tên method** nên dùng động từ thể hiện hành động và đối tượng, tránh tên quá mơ hồ như `Process`, `Execute` hoặc `HandleData`. Đồng thời không nhất thiết biến mọi bước nghiệp vụ nhỏ thành một RPC: mỗi lời gọi qua mạng đều có chi phí và khả năng thất bại.
+**Method names** should use action-object verbs and avoid vague names like `Process`, `Execute`, or `HandleData`. Also avoid splitting a single business operation into too many tiny RPCs where network hops inflate latency and failure modes.
 
-### 5.2. Quy tắc dữ liệu không nằm hết trong kiểu Protobuf
+### 5.2. Data Rules Go Beyond Protobuf Types
 
-Ví dụ, `quantity` là `int64` nhưng type system **không tự chứng minh** giá trị phải lớn hơn 0. Tương tự, `sku` là string nhưng có thể rỗng.
+For example, `quantity` has type `int64`, yet the type system **does not enforce** that it must be greater than 0. Likewise, `sku` is a string that could be empty.
 
-Hợp đồng `ReserveStock` nên ghi rõ:
+The `ReserveStock` contract should specify:
 
-- `sku`: bắt buộc, phải là mã sản phẩm hợp lệ; yêu cầu chuẩn hóa chữ hoa/thường nếu có.
-- `quantity`: số nguyên dương; định nghĩa giới hạn tối đa.
-- `request_id`: định danh duy nhất của ý định giữ hàng do client cấp; giải thích thời gian giữ khóa chống trùng.
-- `reservation_id`: định danh lượt giữ hàng được tạo khi thành công.
-- `status`: tập giá trị hợp lệ, ý nghĩa từng trạng thái và khả năng thay đổi về sau.
+- `sku`: required, valid product SKU; specify uppercase/normalization rules if any.
+- `quantity`: positive integer; define maximum allowed limit.
+- `request_id`: client-supplied unique identifier for the reservation intent; document duplicate-lock retention duration.
+- `reservation_id`: identifier of the reservation created upon success.
+- `status`: allowed enum/string values, meaning of each state, and future extensibility.
 
-Với `proto3`, cần lưu ý giá trị mặc định cho nhiều trường scalar và **khái niệm field presence**. Khi một trường không được truyền, getter ở một số kiểu có thể trả giá trị mặc định như chuỗi rỗng hoặc số 0. Nếu nghiệp vụ cần phân biệt **“không gửi”** với **“gửi giá trị 0”**, phải thiết kế presence rõ ràng (ví dụ dùng `optional` phù hợp) thay vì chỉ kiểm tra giá trị getter.
+In `proto3`, pay attention to default scalar values and **field presence**. When a scalar field is omitted, getters in many runtimes return defaults such as an empty string or 0. If business logic must distinguish **"omitted"** from **"explicitly set to 0,"** model presence explicitly (e.g., using `optional` where appropriate) instead of inspecting raw getter values alone.
 
-### 5.3. Tính nguyên tử và trạng thái công việc
+### 5.3. Atomicity and Task State
 
-Giả sử `ReserveStock` hoàn tất đồng bộ. Nếu server trả success, điều gì đã được bảo đảm?
+Suppose `ReserveStock` finishes synchronously. When the server returns success, what is guaranteed?
 
-- Số lượng đã được giữ trong cơ sở dữ liệu có thẩm quyền?
-- Lượt giữ hàng có thời điểm hết hạn?
-- Một sự kiện “reservation created” đã được phát thành công chưa?
-- Nếu dịch vụ thanh toán thất bại sau đó, ai giải phóng lượt giữ hàng?
+- Was the quantity reserved in the authoritative database?
+- Does the reservation have an expiration time?
+- Was a "reservation created" event already published?
+- If payment fails afterward, who releases the reservation?
 
-Đó là các phần của **ngữ nghĩa giao dịch**, cần tài liệu hóa. Nếu `ReserveStock` chỉ tiếp nhận yêu cầu để xử lý trong hàng đợi, tên method và response nên thể hiện rõ trạng thái `accepted/queued`, cách tra cứu kết quả và khả năng thất bại về sau. **Unary RPC** chỉ mô tả số message, không nhất thiết khẳng định toàn bộ quy trình nghiệp vụ đã hoàn tất.
+These belong to **transactional semantics** and must be documented. If `ReserveStock` merely enqueues a request, the method name and response should clarify `accepted/queued` status, result lookup, and delayed failures. **Unary RPC** describes message count, not whether the entire business workflow has completed.
 
-## 6. gRPC xử lý lỗi và metadata như thế nào?
+## 6. How Does gRPC Handle Errors and Metadata?
 
-Khi một RPC hoàn tất, gRPC cung cấp **mã trạng thái RPC** riêng, chẳng hạn `OK`, `INVALID_ARGUMENT` hoặc `UNAVAILABLE`. Đây là một điểm khác quan trọng so với việc đọc HTTP status trong API REST/JSON.
+When an RPC completes, gRPC provides its own **RPC status codes**, such as `OK`, `INVALID_ARGUMENT`, or `UNAVAILABLE`. This differs significantly from reading HTTP status codes in REST/JSON APIs.
 
-### 6.1. Các mã trạng thái gRPC thường gặp
+### 6.1. Common gRPC Status Codes
 
-| Mã gRPC | Ý nghĩa | Ví dụ |
+| gRPC Code | Meaning | Example |
 | --- | --- | --- |
-| **OK** | RPC hoàn tất thành công | `GetStock` trả tồn kho |
-| **INVALID_ARGUMENT** | Đầu vào không hợp lệ, không phụ thuộc trạng thái hiện tại | `quantity = -3` |
-| **UNAUTHENTICATED** | Thiếu hoặc sai thông tin xác thực | Token không hợp lệ |
-| **PERMISSION_DENIED** | Bên gọi không có quyền cho thao tác | Consumer không được xem kho này |
-| **NOT_FOUND** | Không thấy đối tượng được yêu cầu | Không tìm thấy SKU/mã giữ hàng |
-| **ALREADY_EXISTS** | Đối tượng tạo mới đã tồn tại | Tạo mã định danh đã có |
-| **FAILED_PRECONDITION** | Trạng thái hiện tại chưa đáp ứng điều kiện thực hiện | Đơn đã đóng không thể sửa tiếp |
-| **ABORTED** | Thao tác bị hủy do xung đột, thường liên quan đồng thời/giao dịch | Xung đột cập nhật cần thử lại toàn bộ giao dịch |
-| **RESOURCE_EXHAUSTED** | Vượt quota hoặc hết tài nguyên | Đã vượt hạn mức request |
-| **DEADLINE_EXCEEDED** | Deadline của lời gọi bị vượt | Chờ upstream quá lâu |
-| **UNAVAILABLE** | Dịch vụ hiện không sẵn sàng, thường là tình trạng tạm thời | Mất kết nối đến instance |
-| **INTERNAL** | Lỗi nội bộ hoặc bất biến hệ thống bị vi phạm | Lỗi server không mong đợi |
-| **UNIMPLEMENTED** | Method/operation không được hỗ trợ | Gọi RPC chưa được triển khai |
-| **CANCELLED** | Lời gọi bị hủy | Client hủy request đang xử lý |
+| **OK** | RPC completed successfully | `GetStock` returns stock |
+| **INVALID_ARGUMENT** | Client sent invalid input regardless of current state | `quantity = -3` |
+| **UNAUTHENTICATED** | Missing or invalid authentication credentials | Invalid token |
+| **PERMISSION_DENIED** | Caller lacks permission for the operation | Consumer cannot view this warehouse |
+| **NOT_FOUND** | Requested entity was not found | SKU or reservation ID not found |
+| **ALREADY_EXISTS** | Entity being created already exists | Duplicate identifier creation |
+| **FAILED_PRECONDITION** | System is not in the required state to execute | Closed order cannot be edited |
+| **ABORTED** | Operation aborted due to concurrency/transaction conflict | Concurrent update requiring full transaction retry |
+| **RESOURCE_EXHAUSTED** | Quota exceeded or resources depleted | Request rate limit exceeded |
+| **DEADLINE_EXCEEDED** | Call deadline expired | Upstream waited too long |
+| **UNAVAILABLE** | Service currently unavailable, typically transient | Lost connection to instance |
+| **INTERNAL** | Internal error or system invariant violated | Unexpected server failure |
+| **UNIMPLEMENTED** | Method/operation is not supported | Calling an unimplemented RPC |
+| **CANCELLED** | Call was cancelled | Client cancelled an in-flight request |
 
-Đây không phải toàn bộ danh sách mã gRPC. Việc chọn mã cần bám đúng tình huống, và **mã lỗi kỹ thuật chưa thay thế mô tả lỗi nghiệp vụ**. Ví dụ thiếu hàng có thể được mô tả bằng `FAILED_PRECONDITION` với thông điệp/chi tiết phù hợp nếu quy ước nghiệp vụ cho phép; các bên phải thống nhất để client xử lý ổn định.
+This is not an exhaustive list of gRPC codes. Choose codes accurately for each condition, and remember that **technical status codes do not replace business error descriptions**. For example, out-of-stock can map to `FAILED_PRECONDITION` accompanied by structured details/messages per domain convention; both sides must agree so clients handle errors reliably.
 
-### 6.2. Không suy kết quả gRPC chỉ từ HTTP status
+### 6.2. Do Not Infer gRPC Outcomes from HTTP Status Alone
 
-gRPC thông thường chạy trên HTTP/2, nhưng **trạng thái nghiệp vụ của RPC** được truyền theo cơ chế gRPC, thường qua metadata cuối luồng (**trailers**) như `grpc-status` và `grpc-message`.
+gRPC typically runs over HTTP/2, yet **the RPC business outcome** is conveyed through gRPC metadata—commonly in end-of-stream **trailers** such as `grpc-status` and `grpc-message`.
 
-Ví dụ mô tả khái niệm:
+Conceptual representation:
 
 ~~~text
 HTTP/2 :status = 200
 content-type = application/grpc
-... phần thân phản hồi gRPC ...
+... gRPC response body ...
 grpc-status = 3
 grpc-message = quantity%20must%20be%20positive
 ~~~
 
-Trong ví dụ trên, `grpc-status = 3` tương ứng **INVALID_ARGUMENT**. HTTP **200** ở đây không có nghĩa method gRPC đã thành công. Một số trường hợp gRPC có thể trả trạng thái ngay trong headers ở phản hồi không có message body (trailers-only); cấu trúc trên chỉ nhằm minh họa sự phân biệt.
+Here `grpc-status = 3` corresponds to **INVALID_ARGUMENT**. HTTP **200** does not mean the gRPC method succeeded. In some cases gRPC sends status directly in headers on bodyless responses (trailers-only); the snippet above simply illustrates the separation.
 
-**Client phải dùng kết quả do thư viện gRPC cung cấp**, bao gồm status, message và thông tin lỗi, thay vì tự suy đoán “HTTP 200 = RPC OK”.
+**Clients must rely on the status, message, and error details surfaced by the gRPC library**, rather than assuming "HTTP 200 = RPC OK."
 
-### 6.3. Metadata, deadline và quyền truy cập
+### 6.3. Metadata, Deadlines, and Access Control
 
-Ngoài request/response message, gRPC có **metadata** là các cặp khóa–giá trị đi kèm lời gọi. Metadata thường phục vụ thông tin vận hành:
+Beyond request/response messages, gRPC supports **metadata**—key–value pairs attached to a call—typically used for operational context:
 
-- Xác thực, ví dụ `authorization` mang token qua kết nối an toàn.
-- Tracing/correlation ID để theo dõi lời gọi qua nhiều dịch vụ.
-- Thông tin về deadline hoặc ngữ cảnh request.
-- Metadata/trailers trả về cho client khi hoàn tất hoặc xảy ra lỗi.
+- Authentication, such as `authorization` carrying a bearer token over a secure channel.
+- Tracing/correlation IDs to follow calls across services.
+- Deadlines or request context.
+- Response metadata/trailers returned to the client upon completion or error.
 
-Không nên nhét payload nghiệp vụ lớn vào metadata. Không đưa token hoặc dữ liệu nhạy cảm vào log, trace hay thông điệp lỗi. Cần xác thực và **phân quyền ở server**, kể cả khi client stub đã được sinh từ hợp đồng.
+Do not stuff large business payloads into metadata. Keep tokens and sensitive data out of logs, traces, and error messages. Enforce authentication and **authorization on the server**, even when client stubs were generated from the contract.
 
-**Deadline** là thời điểm lời gọi phải hoàn tất hoặc bị coi là hết hạn. Client nên đặt deadline phù hợp với nhu cầu nghiệp vụ; việc hủy hoặc hết hạn từ phía client có thể được truyền tới server, nhưng server có thể đã thực hiện một phần hoặc toàn bộ thao tác trước đó. Vì vậy deadline không thay thế cơ chế idempotency.
+A **deadline** is the time by which a call must finish before expiring. Clients should attach realistic deadlines; client cancellation or expiration can propagate to the server, yet the server may already have executed part or all of the operation beforehand. Thus deadlines never replace idempotency.
 
-## 7. RPC, gRPC và REST khác nhau ở đâu?
+## 7. How Do RPC, gRPC, and REST Differ?
 
-RPC và REST là hai cách đặt trọng tâm trong thiết kế giao diện, không phải tiêu chí phân loại “cái nào luôn nhanh hơn”. gRPC là một framework cụ thể cho RPC; API REST thường dùng HTTP với tài nguyên và các method chuẩn, thường trao đổi JSON.
+RPC and REST represent different focal points in interface design, not a ranking of "which is always faster." gRPC is a concrete RPC framework; REST APIs typically use HTTP with resources and standard methods, often exchanging JSON.
 
-| Tiêu chí | API theo hướng RPC/gRPC | API theo hướng tài nguyên/HTTP |
+| Criterion | RPC/gRPC-Style API | Resource/HTTP-Style API |
 | --- | --- | --- |
-| **Trọng tâm hợp đồng** | Service và method biểu diễn thao tác: `ReserveStock` | Tài nguyên, URI và HTTP method: `POST /reservations` |
-| **Định nghĩa schema** | Thường dùng `.proto`, message có kiểu, hỗ trợ sinh mã | Thường dùng OpenAPI/JSON Schema và mã HTTP |
-| **Cách gọi** | Stub gọi method từ xa; trạng thái theo gRPC | Client HTTP gửi method, URL, headers, body; trạng thái HTTP |
-| **Dữ liệu** | Protobuf nhị phân là lựa chọn mặc định phổ biến | JSON thường được dùng; HTTP không giới hạn JSON |
-| **Streaming** | Hỗ trợ sẵn các kiểu client/server/bidirectional stream | HTTP có thể streaming bằng nhiều cơ chế, tùy công nghệ |
-| **Trình duyệt và đối tác bên ngoài** | Native gRPC trên trình duyệt gặp hạn chế; thường cần **gRPC-Web** và proxy/gateway hoặc lớp chuyển đổi | HTTP/JSON thường dễ gọi và kiểm tra bằng công cụ phổ biến |
-| **Khả năng tương thích** | Phụ thuộc quy tắc tiến hóa `.proto`, method và message | Phụ thuộc URI, method, schema, mã HTTP và versioning |
-| **Phù hợp thường gặp** | Nội bộ giữa dịch vụ, hợp đồng có kiểu, streaming, lưu lượng cao | Public API, tích hợp đa nền tảng, tài nguyên và cache HTTP |
+| **Contract focus** | Services and methods representing operations: `ReserveStock` | Resources, URIs, and HTTP methods: `POST /reservations` |
+| **Schema definition** | Usually `.proto` with typed messages and code generation | Usually OpenAPI/JSON Schema and HTTP statuses |
+| **Invocation style** | Stub calls remote method; status via gRPC codes | HTTP client sends method, URL, headers, body; HTTP statuses |
+| **Data format** | Binary Protobuf is the common default | JSON is widely used; HTTP is not limited to JSON |
+| **Streaming** | Native client/server/bidirectional streaming patterns | HTTP supports streaming via various mechanisms depending on stack |
+| **Browsers and external partners** | Native gRPC in browsers is limited; often needs **gRPC-Web** plus proxy/gateway or translation layer | HTTP/JSON is straightforward to call and inspect with ubiquitous tools |
+| **Compatibility** | Depends on `.proto` evolution rules, methods, and messages | Depends on URIs, methods, schemas, HTTP statuses, and versioning |
+| **Common sweet spot** | Internal service-to-service, typed contracts, streaming, high throughput | Public APIs, cross-platform integration, resources, and HTTP caching |
 
-### Cùng một nghiệp vụ, hai biểu diễn hợp đồng
+### Same Business Capability, Two Contract Representations
 
-**Hướng RPC:**
+**RPC-oriented:**
 
 ~~~text
 InventoryService.ReserveStock({
@@ -364,7 +364,7 @@ InventoryService.ReserveStock({
 })
 ~~~
 
-**Hướng HTTP tài nguyên:**
+**Resource-oriented HTTP:**
 
 ~~~http
 POST /v1/reservations HTTP/1.1
@@ -378,39 +378,39 @@ Content-Type: application/json
 }
 ~~~
 
-Hai cách đều có thể thiết kế tốt. Quyết định nằm ở nhu cầu consumer, quy trình quản trị hợp đồng, hỗ trợ client, streaming, vận hành, bảo mật và chi phí thay đổi. **Không phải API có động từ trong đường dẫn là gRPC**, và cũng không phải dùng HTTP thì đã thành REST đúng nghĩa.
+Both can be designed cleanly. The decision hinges on consumer needs, contract governance, client support, streaming, operations, security, and change cost. **Having a verb in a URL does not make an API gRPC**, just as using HTTP does not automatically make an API true REST.
 
-### Sơ đồ tích hợp phối hợp hai kiểu giao diện
+### Integration Diagram Combining Both Interface Styles
 
 ~~~mermaid
 flowchart LR
-    B["Website/mobile"] -->|"HTTP/JSON"| G["Public API Gateway"]
-    P["Đối tác bên ngoài"] -->|"HTTP/JSON"| G
+    B["Web / mobile"] -->|"HTTP/JSON"| G["Public API Gateway"]
+    P["External partners"] -->|"HTTP/JSON"| G
     G -->|"gRPC"| I["InventoryService"]
     G -->|"gRPC"| O["OrderService"]
     O -->|"gRPC"| I
 ~~~
 
-Một tổ chức có thể cung cấp **HTTP/JSON cho consumer bên ngoài** và sử dụng **gRPC giữa dịch vụ nội bộ**. Gateway chuyển đổi request, response và lỗi giữa hai hợp đồng. Khi thực hiện cách này, phải quy định **mapping status**, timeout, bảo mật, schema và mức hỗ trợ streaming; mapping không phải lúc nào cũng 1–1.
+An organization may expose **HTTP/JSON to external consumers** while using **gRPC between internal services**. The gateway translates requests, responses, and errors between the two contracts. When doing so, explicitly define **status mappings**, timeouts, security, schemas, and streaming support; mappings are not always one-to-one.
 
-## 8. Thiết kế để tương thích khi hợp đồng thay đổi
+## 8. Designing for Compatibility When Contracts Evolve
 
-Một giá trị lớn của hợp đồng `.proto` là các kiểu message có thể phát triển có kiểm soát, nhưng **không phải sửa `.proto` nào cũng an toàn**. Hai nhóm rủi ro thường gặp là **tương thích mã hóa dữ liệu** và **tương thích ý nghĩa thao tác**.
+A major advantage of `.proto` contracts is controlled message evolution, yet **not every `.proto` edit is safe**. Two common risk categories are **wire encoding compatibility** and **semantic operation compatibility**.
 
-### 8.1. Quy tắc với Protobuf
+### 8.1. Protobuf Evolution Rules
 
-| Thay đổi | Đánh giá thường gặp | Lý do |
+| Change | Typical Assessment | Rationale |
 | --- | --- | --- |
-| **Thêm một trường mới với số hiệu chưa dùng** | Thường tương thích ở mức wire, nếu client cũ không bắt buộc hiểu trường đó | Client cũ có thể bỏ qua trường chưa biết |
-| **Đổi tên trường nhưng giữ số và kiểu tương thích** | Có thể giữ tương thích wire nhị phân nhưng có thể phá vỡ source code/JSON mapping | Tên trường có thể được dùng trong mã sinh và JSON |
-| **Đổi số hiệu của trường cũ** | **Không an toàn** | Bên nhận sẽ hiểu tag khác với trước |
-| **Tái sử dụng số hiệu trường đã xóa** | **Không an toàn** | Dữ liệu cũ có thể bị đọc theo nghĩa mới |
-| **Đổi kiểu trường tùy ý** | Có thể phá vỡ tương thích | Quy tắc wire type và ngữ nghĩa giá trị có thể không khớp |
-| **Xóa hoặc đổi tên service/method** | Có thể phá vỡ client đang gọi | Client có thể tìm không thấy operation |
-| **Đổi unary sang streaming** | Thay đổi hợp đồng gọi có tính phá vỡ | Phía client phải dùng API gọi khác |
-| **Thêm trạng thái/giá trị enum** | Cần kiểm tra client cũ có xử lý giá trị chưa biết | Vấn đề tương thích ngữ nghĩa khi triển khai lệch phiên bản |
+| **Add a new field with an unused tag number** | Usually wire-compatible if old clients need not understand it | Old clients skip unrecognized fields |
+| **Rename a field while keeping tag number and compatible type** | Preserves binary wire compatibility, yet can break source code/JSON mapping | Field names appear in generated code and JSON mappings |
+| **Change the tag number of an existing field** | **Unsafe** | Receivers decode the tag differently than before |
+| **Reuse the tag number of a deleted field** | **Unsafe** | Old payloads are misread under the new meaning |
+| **Arbitrarily change a field type** | Can break compatibility | Wire types and value semantics may mismatch |
+| **Delete or rename a service/method** | Can break active callers | Clients fail to locate the operation |
+| **Change unary to streaming** | Breaking call-contract change | Clients must use a different invocation API |
+| **Add an enum value/status** | Verify how older clients handle unknown values | Semantic compatibility risk during staggered rollouts |
 
-Khi loại bỏ một trường, nên **đánh dấu số hiệu và tên đã xóa là `reserved`** để ngăn tái sử dụng vô tình:
+When removing a field, mark deleted numbers and names **`reserved`** to prevent accidental reuse:
 
 ~~~proto
 message GetStockResponse {
@@ -422,173 +422,173 @@ message GetStockResponse {
 }
 ~~~
 
-Trong ví dụ này, số **3** và tên **legacy_inventory_label** được dành riêng cho trường đã loại bỏ; không được gán lại. Đây là cách minh họa, không phải bản cập nhật tương thích trực tiếp với message ở ví dụ đầu: nếu trường `version` đã công bố ở tag **3**, không được chuyển nó sang tag **4** trong cùng hợp đồng đã triển khai.
+Here number **3** and name **legacy_inventory_label** are reserved for the removed field and must not be reassigned. Note that this is an isolated illustration, not a directly compatible edit to the first example: if `version` was already published at tag **3**, you must not move it to tag **4** in the same live contract.
 
-### 8.2. Không phá vỡ ý nghĩa dù vẫn mã hóa được
+### 8.2. Never Break Semantics Even When Payloads Still Decode
 
-Giả sử server đổi `ReserveStock` từ **giữ hàng ngay** sang **chỉ đưa vào queue**, trong khi request/response vẫn giữ cấu trúc cũ. Client cũ có thể diễn giải response thành công là “đã giữ hàng” và xác nhận đơn quá sớm. Đây là **breaking change về ngữ nghĩa**, dù Protobuf vẫn giải mã được.
+Suppose the server changes `ReserveStock` from **immediate reservation** to **merely enqueueing**, while keeping the exact same request/response schema. Older clients interpret a successful response as "stock reserved" and confirm orders prematurely. This is a **semantic breaking change** even though Protobuf still decodes cleanly.
 
-Khi tiến hóa API, cần:
+When evolving an API:
 
-1. Chốt ý nghĩa method và trạng thái trả về.
-2. Kiểm tra khả năng chạy song song **client cũ–server mới** và **client mới–server cũ**.
-3. Bổ sung trường theo quy tắc tương thích, không tái sử dụng field number.
-4. Nếu thay đổi lớn về hành vi, cân nhắc **method/service/package mới** (ví dụ `warehouse.v2`) và kế hoạch chuyển đổi.
-5. Công bố thời điểm ngừng hỗ trợ, cách giám sát người sử dụng và phương án rollback.
+1. Lock down the meaning of methods and returned statuses.
+2. Test mixed deployments: **old client–new server** and **new client–old server**.
+3. Add fields using compatibility rules and never reuse field numbers.
+4. For major behavioral shifts, consider a **new method/service/package** (e.g., `warehouse.v2`) with a migration plan.
+5. Publish deprecation timelines, usage telemetry, and rollback plans.
 
-**Phiên bản trong tên package** là một lựa chọn tổ chức hợp đồng, không tự động giải quyết tính tương thích. Bản chất vẫn nằm ở khả năng hai bên giao tiếp đúng khi triển khai khác thời điểm.
+**Package versioning** organizes contracts; it does not magically ensure compatibility. Real compatibility comes from both sides communicating accurately across staggered deployments.
 
-## 9. Độ tin cậy: timeout, retry và tác dụng phụ
+## 9. Reliability: Timeouts, Retries, and Side Effects
 
-RPC tạo cảm giác như lời gọi hàm, nhưng với thao tác từ xa, tình huống **response bị mất sau khi server đã thực thi** phải được dự liệu từ đầu.
+RPC feels like a local function call, yet for remote operations, **responses lost after server execution** must be anticipated from the outset.
 
-### Ví dụ: giữ hàng bị timeout
+### Example: Stock Reservation Times Out
 
 ~~~text
-1. OrderService gọi ReserveStock(requestId = "checkout-9281").
-2. InventoryService đã ghi lượt giữ hàng vào dữ liệu chính.
-3. Kết nối bị ngắt trước khi response đến OrderService.
-4. OrderService nhận DEADLINE_EXCEEDED/UNAVAILABLE.
-5. OrderService không biết đã có lượt giữ hàng hay chưa.
+1. OrderService calls ReserveStock(requestId = "checkout-9281").
+2. InventoryService writes the reservation to authoritative storage.
+3. Connection drops before the response reaches OrderService.
+4. OrderService observes DEADLINE_EXCEEDED/UNAVAILABLE.
+5. OrderService does not know whether the reservation succeeded.
 ~~~
 
-Nếu OrderService gọi lại và server coi đó là một yêu cầu mới, hệ thống có thể **giữ hàng hai lần**.
+If OrderService retries and the server treats it as a brand-new request, the system can **reserve stock twice**.
 
-Giải pháp ở mức hợp đồng có thể gồm:
+Contract-level solutions include:
 
-- **Idempotency/request ID**: cùng một ý định nghiệp vụ có định danh ổn định; server tra cứu hoặc trả lại kết quả cũ thay vì thực hiện lặp.
-- **Truy vấn kết quả**: có method `GetReservationByRequestId` hoặc cách đối chiếu tương đương.
-- **Deadline nhất quán**: client đặt deadline, server kiểm tra và truyền ngân sách thời gian tới downstream khi phù hợp.
-- **Retry có điều kiện**: chỉ thử lại những lỗi và operation phù hợp, giới hạn số lần, dùng backoff và jitter.
-- **Phân biệt lỗi kết thúc chắc chắn với trạng thái không rõ kết quả**: validation fail thường không cần retry; kết nối rơi giữa chừng có thể cần tra cứu trạng thái trước.
+- **Idempotency/request ID:** assign a stable identifier per business intent; the server checks and returns the prior result instead of repeating side effects.
+- **Result lookup:** expose `GetReservationByRequestId` or equivalent reconciliation.
+- **Consistent deadlines:** clients attach deadlines; servers enforce them and propagate remaining budgets downstream where suitable.
+- **Conditional retries:** retry only appropriate errors and operations, with bounded attempts, backoff, and jitter.
+- **Distinguish definitive failures from uncertain outcomes:** validation errors generally should not retry; mid-flight disconnects may require status lookup first.
 
-**gRPC không tự động biến method tùy ý thành idempotent.** Khả năng retry do cấu hình thư viện và service policy điều khiển; ngay cả khi transport hỗ trợ retry, server vẫn cần thiết kế tính đúng đắn nghiệp vụ.
+**gRPC does not automatically make arbitrary methods idempotent.** Retry behavior is governed by client/service configuration and policies; even when transport-level retries are enabled, the server must still guarantee business correctness.
 
-### Streaming cũng cần chính sách phục hồi
+### Streaming Also Needs a Recovery Policy
 
-Với `WatchStock`, client có thể bị ngắt sau khi nhận update số 104 nhưng trước update số 105. Nếu muốn phục hồi không bỏ sót, hợp đồng cần đưa ra một cơ chế như **resume token/cursor**, **sequence/version**, snapshot và replay từ nguồn sự kiện bền vững. Streaming tự thân không phải hàng đợi lưu trữ bền vững và không bảo đảm exactly-once ở mức nghiệp vụ.
+With `WatchStock`, a client may disconnect after update 104 and before update 105. For lossless recovery, the contract needs a mechanism such as a **resume token/cursor**, **sequence/version**, snapshots, and replay from a durable event source. Streaming by itself is neither a durable message queue nor a guarantee of business-level exactly-once processing.
 
-Hợp đồng cũng cần giới hạn tốc độ gửi, kích thước message, số stream hoạt động, quy tắc **backpressure/flow control**, hành vi hủy stream và timeout/keepalive. Đây là các yêu cầu liên quan trực tiếp tới hiệu năng và vận hành.
+Contracts must also specify send-rate limits, message size limits, active stream caps, **backpressure/flow-control** rules, stream cancellation behavior, and timeouts/keepalives. These directly govern performance and operability.
 
-## 10. Bảo mật, hiệu năng và khả năng quan sát
+## 10. Security, Performance, and Observability
 
-### 10.1. Bảo mật
+### 10.1. Security
 
-- **Mã hóa đường truyền** bằng TLS trong môi trường cần bảo vệ dữ liệu; nội bộ có thể cân nhắc **mTLS** để xác thực hai đầu.
-- **Xác thực** bằng token/chứng chỉ theo kiến trúc, với metadata thích hợp.
-- **Phân quyền theo service/method và dữ liệu**: quyền gọi `GetStock` không mặc nhiên cho phép `ReserveStock`.
-- **Validation tại server**: Protobuf có kiểu dữ liệu không thay thế kiểm tra số lượng, tenant, quyền và quy tắc nghiệp vụ.
-- **Giới hạn tài nguyên**: maximum message size, concurrency, timeout và quota giúp chống tiêu thụ quá mức.
-- **Bảo vệ bí mật**: không log token, dữ liệu nhạy cảm hoặc chi tiết nội bộ qua lỗi gRPC.
+- **Transport encryption** with TLS wherever data needs protection; internally consider **mTLS** for mutual authentication.
+- **Authentication** via tokens or certificates per architecture using appropriate metadata.
+- **Per-service/method and data authorization:** permission to call `GetStock` does not imply permission to call `ReserveStock`.
+- **Server-side validation:** Protobuf types do not replace checking quantities, tenants, permissions, and business rules.
+- **Resource limits:** max message size, concurrency, timeouts, and quotas prevent resource exhaustion.
+- **Secret protection:** never log tokens, sensitive data, or internal stack details in gRPC errors.
 
-### 10.2. Hiệu năng
+### 10.2. Performance
 
-Protobuf và HTTP/2 có thể đem lại lợi ích về kích thước dữ liệu, multiplexing và độ trễ trong một số workload; tuy nhiên **gRPC không mặc nhiên nhanh hơn mọi API HTTP/JSON trong mọi hoàn cảnh**. Hiệu năng thực tế còn tùy mức tải, kích thước message, số lần gọi phụ trợ, môi trường mạng, thư viện và chi phí xử lý nghiệp vụ.
+Protobuf and HTTP/2 can bring advantages in payload compactness, multiplexing, and latency for certain workloads; however, **gRPC is not automatically faster than every HTTP/JSON API in all situations**. Real performance depends on load, message sizes, backend hops, network conditions, libraries, and business-logic cost.
 
-Khi xác định yêu cầu, nên đo:
+When establishing requirements, measure:
 
-- **p50/p95/p99 latency** theo method và consumer.
-- **RPS/QPS**, concurrency và thời lượng stream hoạt động.
-- **Tỷ lệ lỗi theo gRPC status code**, deadline exceeded và cancel.
-- **Message size**, băng thông, serialization và CPU.
-- **Queue length/backpressure**, độ trễ nhận message và tốc độ xử lý stream.
+- **p50/p95/p99 latency** by method and consumer.
+- **RPS/QPS**, concurrency, and active stream duration.
+- **Error rates by gRPC status code**, deadline exceeded, and cancellations.
+- **Message sizes**, bandwidth, serialization overhead, and CPU.
+- **Queue depth/backpressure**, message delivery lag, and stream throughput.
 
-Không nên tách một thao tác nghiệp vụ thành quá nhiều RPC nhỏ nếu việc truyền qua mạng khiến tổng độ trễ và số điểm có thể lỗi tăng cao.
+Avoid shattering one business operation into dozens of tiny RPCs if network round trips drive up total latency and failure points.
 
-### 10.3. Quan sát vận hành
+### 10.3. Operational Observability
 
-Sử dụng tracing phân tán qua nhiều RPC, correlation ID và metrics theo service/method. Một thao tác qua nhiều service cần có dữ liệu đủ để phát hiện phần chậm, lỗi kết nối, truy cập bị từ chối và retry. Đồng thời tránh ghi payload nhạy cảm trong logs.
+Use distributed tracing across RPC hops, correlation IDs, and per-service/method metrics. Multi-service operations need enough telemetry to pinpoint slow hops, connection failures, denied access, and retries, while keeping sensitive payloads out of logs.
 
-## 11. Khi nào nên cân nhắc gRPC?
+## 11. When to Consider gRPC
 
-Không nên lựa chọn gRPC chỉ vì sử dụng công nghệ mới; cần đặt trong phạm vi nhu cầu tích hợp đã thu thập.
+Never choose gRPC merely to use new technology; ground the choice in gathered integration requirements.
 
-### Trường hợp phù hợp
+### Good Fits
 
-- Nhiều dịch vụ nội bộ gọi nhau thường xuyên, cần **hợp đồng có kiểu dữ liệu rõ** và sinh client/server từ một nguồn chung.
-- Hệ thống cần **streaming hai chiều** hoặc streaming liên tục được thư viện hỗ trợ trực tiếp.
-- Các đội phát triển đa ngôn ngữ muốn thống nhất **service contract** và quy tắc tương thích.
-- Khối lượng trao đổi lớn, cần đo xem Protobuf/HTTP/2 có lợi về hiệu năng trong workload thực tế không.
-- Có năng lực vận hành phù hợp với HTTP/2, load balancer, proxy, observability và chính sách deadline.
+- Internal services calling each other frequently, benefiting from **strongly typed contracts** and shared code generation.
+- Systems needing **bidirectional streaming** or continuous streams directly supported by libraries.
+- Polyglot engineering teams wanting unified **service contracts** and evolution rules.
+- High-volume traffic where benchmarks confirm Protobuf/HTTP/2 benefits under real workloads.
+- Operational readiness for HTTP/2, load balancers, proxies, observability, and deadline propagation.
 
-### Trường hợp cần cân nhắc thêm
+### Cases Requiring Extra Scrutiny
 
-- API công khai cho rất nhiều đối tác chưa sử dụng gRPC hoặc công cụ chỉ hỗ trợ HTTP/JSON.
-- Client là **trình duyệt**: không thể giả định browser dùng native gRPC HTTP/2 như backend; có thể cần **gRPC-Web**, proxy hoặc gateway REST.
-- Cần tích hợp đơn giản bằng công cụ phổ biến như curl, browser, webhook hoặc mô hình cache HTTP.
-- Hạ tầng proxy/firewall, gateway hoặc việc debug chưa hỗ trợ tốt gRPC và streaming.
-- Nghiệp vụ chủ yếu là thao tác tài nguyên đơn giản, không cần hợp đồng streaming hoặc code generation.
+- Public APIs serving broad external partners lacking gRPC tooling or expecting HTTP/JSON.
+- **Browser** clients: do not assume browsers run native HTTP/2 gRPC like backend services; you may need **gRPC-Web**, a proxy, or a REST gateway.
+- Integrations needing quick ad-hoc testing with curl, browsers, webhooks, or HTTP caching.
+- Proxy/firewall, gateway, or debugging infrastructure with poor gRPC/streaming support.
+- Simple resource CRUD domains that gain little from streaming contracts or code generation.
 
-Thực tế, **gRPC và HTTP/JSON có thể cùng tồn tại**: mỗi giao diện phục vụ một nhóm consumer, còn hệ thống duy trì ánh xạ hành vi và lỗi nhất quán.
+In practice, **gRPC and HTTP/JSON can coexist**: each interface serves its target consumer group while the system maintains consistent behavior and error mapping.
 
-### Ma trận quyết định minh họa
+### Illustrative Decision Matrix
 
-| Nhu cầu | Hướng cân nhắc | Điều cần kiểm chứng |
+| Need | Option to Consider | What to Verify |
 | --- | --- | --- |
-| Gọi nội bộ giữa OrderService và InventoryService | gRPC unary | Deadline, request ID chống trùng, lỗi nghiệp vụ, latency |
-| Đồng bộ thay đổi kho liên tục | gRPC server stream hoặc event broker | Khôi phục sau ngắt kết nối, bảo đảm giao nhận, thứ tự |
-| Public API cho nhiều đối tác không đồng nhất công nghệ | HTTP/JSON thường thuận tiện | SDK, rate limit, authentication, phiên bản |
-| Web UI cần nhận cập nhật liên tục | gRPC-Web, SSE, WebSocket hoặc gateway phù hợp | Hỗ trợ browser, proxy, kết nối dài, bảo mật |
-| Nhập hàng triệu bản ghi theo lô | Client stream hoặc batch API + job | Retry, partial failure, idempotency, giám sát tiến độ |
+| Internal calls between OrderService and InventoryService | gRPC unary | Deadlines, duplicate-prevention request ID, business errors, latency |
+| Continuous inventory-change sync | gRPC server stream or event broker | Reconnect recovery, delivery guarantees, ordering |
+| Public API for heterogeneous external partners | HTTP/JSON is often convenient | SDKs, rate limits, authentication, versioning |
+| Web UI needing live updates | gRPC-Web, SSE, WebSocket, or suitable gateway | Browser/proxy support, long connections, security |
+| Bulk import of millions of records | Client stream or batch API + async job | Retries, partial failures, idempotency, progress monitoring |
 
-Các hàng trên là gợi ý kiến trúc, không phải lựa chọn cứng. Cần chốt tiêu chí bằng dữ liệu tải, yêu cầu consumer và mức độ phức tạp vận hành chấp nhận được.
+These rows are architectural starting points, not rigid prescriptions. Lock down choices using load measurements, consumer needs, and acceptable operational complexity.
 
-## 12. Một mẫu hợp đồng RPC đủ dùng khi review
+## 12. A Practical RPC Contract Template for Reviews
 
-Khi mô tả một method, ngoài dòng `rpc ...` nên có văn bản ngắn theo mẫu:
+When documenting a method, pair the `rpc ...` line with a concise behavioral summary:
 
-| Mục | Ví dụ với `ReserveStock` |
+| Item | Example for `ReserveStock` |
 | --- | --- |
-| **Mục đích** | Giữ số lượng `quantity` của SKU trong một khoảng thời gian |
+| **Purpose** | Reserve `quantity` units of an SKU for a bounded duration |
 | **Consumer** | OrderService |
-| **Đầu vào** | `sku` hợp lệ, `quantity > 0`, `request_id` ổn định cho cùng ý định |
-| **Thành công** | Trả `reservation_id` khi lượt giữ hàng đã được ghi nhận theo ngữ nghĩa đã công bố |
-| **Lỗi dự kiến** | `INVALID_ARGUMENT`, `NOT_FOUND`, `FAILED_PRECONDITION`, `UNAVAILABLE` |
-| **Tác dụng phụ** | Thay đổi số lượng hàng khả dụng/ghi nhận lượt giữ hàng |
-| **Idempotency** | Cùng `request_id` không tạo lượt giữ hàng trùng theo chính sách lưu khóa đã nêu |
-| **Deadline** | Client truyền deadline; phương án khi quá hạn cần được mô tả |
-| **Quyền** | Chỉ consumer được cấp quyền giữ hàng trên kho liên quan |
-| **SLO/quan sát** | p95/p99 latency, tỉ lệ lỗi theo method, correlation ID |
-| **Tiến hóa** | Giữ các field numbers và ngữ nghĩa đã công bố; có quy trình đổi version |
+| **Inputs** | Valid `sku`, `quantity > 0`, stable `request_id` per intent |
+| **Success** | Returns `reservation_id` once the reservation is durably recorded per published semantics |
+| **Expected errors** | `INVALID_ARGUMENT`, `NOT_FOUND`, `FAILED_PRECONDITION`, `UNAVAILABLE` |
+| **Side effects** | Decrements available stock / persists reservation record |
+| **Idempotency** | Same `request_id` never creates duplicate reservations within documented key retention |
+| **Deadline** | Client supplies deadline; behavior on expiration is documented |
+| **Authorization** | Only consumers authorized to reserve on the target warehouse |
+| **SLO/observability** | p95/p99 latency, per-method error rate, correlation IDs |
+| **Evolution** | Preserve field numbers and published semantics; follow version migration process |
 
-**Hợp đồng RPC tốt là hợp đồng mà client có thể triển khai mà không phải đoán hành vi server.** File Protobuf giúp xác định kiểu và phương thức, còn tài liệu nghiệp vụ/vận hành bổ sung ranh giới giao dịch, tính đúng đắn, lỗi và chính sách tích hợp.
+**A good RPC contract lets clients implement integrations without guessing server behavior.** The Protobuf file pins down types and methods, while operational/business docs supply transaction boundaries, correctness rules, errors, and integration policies.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Câu 1.** Một dịch vụ cần trả một phép tính phí vận chuyển ngay sau request. Dạng gRPC nào đơn giản và phù hợp nhất?
+**Question 1.** A service needs to return a shipping-fee calculation immediately upon request. Which gRPC pattern is simplest and most suitable?
 
-**Câu 2.** Muốn một client nhận cập nhật tồn kho liên tục sau khi đăng ký một kho, nên xem xét kiểu streaming nào? Cần quan tâm gì nếu mạng ngắt?
+**Question 2.** To stream continuous inventory updates to a client after subscribing to a warehouse, which streaming pattern fits? What must be addressed if the network drops?
 
-**Câu 3.** Vì sao nhìn thấy `HTTP/2 :status = 200` chưa đủ để kết luận một lời gọi gRPC thành công?
+**Question 3.** Why is seeing `HTTP/2 :status = 200` insufficient to conclude a gRPC call succeeded?
 
-**Câu 4.** Một nhóm xóa trường Protobuf có số hiệu 7 rồi gán số hiệu 7 cho trường mới, dù kiểu dữ liệu vẫn là `string`. Rủi ro là gì?
+**Question 4.** A team deletes Protobuf field number 7 and assigns number 7 to a new field, keeping the type as `string`. What is the risk?
 
-**Câu 5.** `ReserveStock` bị timeout, nhưng server có thể đã giữ hàng. Client có nên gửi lại vô điều kiện? Hợp đồng nên bổ sung thông tin nào?
+**Question 5.** `ReserveStock` times out, yet the server may already have reserved stock. Should the client retry unconditionally? What should the contract add?
 
-**Câu 6.** Có nên dùng gRPC native trực tiếp từ trình duyệt chỉ vì backend đã dùng gRPC? Những yếu tố nào cần kiểm tra?
+**Question 6.** Should you expose native gRPC directly to browsers just because the backend uses gRPC? What factors must be checked?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. **Unary RPC**: một request và một response chứa kết quả tính phí.
-2. **Server streaming**; cần xác định cách reconnect, resume/replay, phát hiện bản tin bị bỏ lỡ và thứ tự cập nhật.
-3. Vì **trạng thái RPC gRPC** được biểu diễn riêng, thường qua `grpc-status` trong trailers; HTTP 200 có thể đi kèm lỗi gRPC.
-4. Client cũ có thể hiểu dữ liệu của trường mới theo nghĩa trường cũ, gây lỗi không hiển thị ngay; phải **reserved** số hiệu và tên trường bị xóa khi thích hợp.
-5. Không nên retry mù quáng; cần **request ID/idempotency**, cách tra cứu kết quả đã thực hiện và chính sách retry an toàn.
-6. Phải kiểm tra khả năng hỗ trợ **gRPC-Web/gateway**, proxy, streaming, authentication, công cụ debug và nhu cầu consumer.
+1. **Unary RPC**: one request and one response returning the calculated fee.
+2. **Server streaming**; define reconnect behavior, resume/replay, missed-message detection, and update ordering.
+3. Because **gRPC status** is conveyed separately—typically via `grpc-status` in trailers; HTTP 200 can still accompany a gRPC failure.
+4. Older clients may interpret the new field's data as the old field's meaning, causing silent bugs; deleted field numbers and names must be marked **`reserved`**.
+5. Do not retry blindly; require a **request ID/idempotency** mechanism, a way to query prior execution results, and a safe retry policy.
+6. Check support for **gRPC-Web/gateways**, proxies, streaming modes, authentication, debugging tools, and consumer constraints.
 
-## 14. Checklist thiết kế giao diện RPC/gRPC
+## 14. RPC/gRPC Interface Design Checklist
 
-- [ ] Service được chia theo miền nghiệp vụ, tên method mô tả rõ thao tác và tác dụng phụ.
-- [ ] Mỗi method có request/response message, validation, điều kiện thành công và lỗi dự kiến.
-- [ ] Đã chọn đúng **unary**, **server streaming**, **client streaming** hoặc **bidirectional streaming**.
-- [ ] Hợp đồng giải thích rõ thứ tự, khôi phục, tính toàn vẹn dữ liệu và hành vi khi stream bị hủy.
-- [ ] Deadline, retry và idempotency được quy định cho thao tác có thể thay đổi trạng thái.
-- [ ] Quyền gọi từng method, metadata xác thực và giới hạn tài nguyên được xác định.
-- [ ] Các thay đổi `.proto` được xét theo **wire compatibility** và **semantic compatibility**.
-- [ ] Có metrics/tracing theo service/method và chiến lược vận hành kết nối HTTP/2/gateway.
-- [ ] Consumer thực tế có thể dùng gRPC/gRPC-Web hoặc có giao diện HTTP/JSON phù hợp.
-- [ ] Tài liệu và kiểm thử xác minh cùng một hợp đồng trước khi tích hợp giữa các phiên bản.
+- [ ] Services are scoped by business domain; method names clearly reflect actions and side effects.
+- [ ] Each method defines request/response messages, validation, success criteria, and expected errors.
+- [ ] Appropriate call mode selected: **unary**, **server streaming**, **client streaming**, or **bidirectional streaming**.
+- [ ] Contract specifies ordering, recovery, data integrity, and behavior when streams cancel.
+- [ ] Deadlines, retries, and idempotency are defined for state-changing operations.
+- [ ] Per-method authorization, auth metadata, and resource limits are enforced.
+- [ ] `.proto` edits are checked for both **wire compatibility** and **semantic compatibility**.
+- [ ] Per-service/method metrics/tracing and HTTP/2/gateway operational plans exist.
+- [ ] Actual consumers can use gRPC/gRPC-Web or have an appropriate HTTP/JSON facade.
+- [ ] Documentation and contract tests verify the same contract across versions prior to integration.
 
 ---
 
-**Ghi nhớ:** **RPC** tổ chức giao tiếp quanh các **thao tác từ xa**. **gRPC** cung cấp cách định nghĩa và thực thi các thao tác đó bằng hợp đồng service/method/message, thường dựa trên **Protobuf và HTTP/2**, với nhiều kiểu streaming. Thiết kế đúng không chỉ là khai báo kiểu dữ liệu, mà còn là làm rõ **hành vi, lỗi, timeout, idempotency, bảo mật và tương thích** để hai hệ thống phối hợp đáng tin cậy.
+**Takeaway:** **RPC** organizes communication around **remote operations**. **gRPC** provides a standardized way to define and run those operations via service/method/message contracts—typically built on **Protobuf and HTTP/2**—with rich streaming patterns. Sound design requires more than declaring data types: it requires specifying **behavior, errors, timeouts, idempotency, security, and compatibility** so two systems coordinate reliably.

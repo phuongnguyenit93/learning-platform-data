@@ -1,51 +1,51 @@
-# Phát hiện sai khác giữa mô hình Java và lược đồ truy vấn trong JDBC
+# Detecting Mismatches Between Java Models and Query Schemas in JDBC
 
-## 1. Vì sao ánh xạ bản ghi có thể sai dù câu SQL chạy thành công?
+## 1. Why can record mapping fail even when the SQL runs cleanly?
 
-Trong JDBC, một câu `SELECT` trả về `ResultSet`, còn ứng dụng Java cần chuyển từng hàng thành đối tượng, DTO hoặc `record`. Bước chuyển đổi này thường được gọi là **record mapping**. Một truy vấn hợp lệ về cú pháp vẫn có thể trả về dữ liệu không còn phù hợp với cấu trúc mà bộ ánh xạ đang kỳ vọng: đổi alias, thêm hoặc bỏ cột, đổi kiểu giá trị, phát sinh `NULL` do `LEFT JOIN`, hoặc thay đổi ý nghĩa của biểu thức tổng hợp.
+In JDBC, a `SELECT` statement returns a `ResultSet`, and a Java application converts each row into an object, DTO, or `record`. This conversion step is commonly called **record mapping**. A syntactically valid query can still return data that no longer matches the structure the mapper expects: renamed aliases, added or removed columns, changed value types, `NULL`s introduced by a `LEFT JOIN`, or altered aggregate semantics.
 
-Ví dụ, bộ ánh xạ từng đọc `rs.getLong("user_id")`. Sau một lần sửa truy vấn, cột được đặt alias thành `id`; truy vấn chạy bình thường nhưng lệnh đọc `user_id` có thể ném `SQLException`. Nguy hiểm hơn, nếu lấy cột theo **vị trí** và thứ tự cột thay đổi, ứng dụng có thể gán nhầm hai giá trị cùng kiểu mà không phát hiện ngay.
+For example, a mapper used to read `rs.getLong("user_id")`. After a query edit, the column is aliased as `id`; the query executes normally, yet reading `user_id` may throw a `SQLException`. More dangerously, if columns are read by **position** and column order changes, the application can silently swap two values of the same type without immediate failure.
 
-Cần phân biệt ba lớp hợp đồng:
+Distinguish three contract layers:
 
-| Lớp | Mô tả | Ví dụ |
+| Layer | Description | Example |
 | --- | --- | --- |
-| Lược đồ bảng (*table schema*) | Cột, kiểu và ràng buộc được khai báo ở cơ sở dữ liệu. | `app_users.id BIGINT NOT NULL`, `display_name VARCHAR(120)`. |
-| Lược đồ kết quả truy vấn (*result-set schema*) | Các cột thực tế do **câu `SELECT` cụ thể** trả về, gồm alias và biểu thức. | `user_id`, `display_name`, `created_on`, `order_count`. |
-| Mô hình Java (*Java model*) | Tên thuộc tính, kiểu dữ liệu và quy tắc bắt buộc/cho phép `null`. | `record UserOverview(long userId, String displayName, LocalDate createdOn, long orderCount)`. |
+| Table schema | Columns, types, and constraints declared in the database. | `app_users.id BIGINT NOT NULL`, `display_name VARCHAR(120)`. |
+| Result-set schema | Actual columns returned by **a specific `SELECT`**, including aliases and expressions. | `user_id`, `display_name`, `created_on`, `order_count`. |
+| Java model | Property names, data types, and required/`null` rules. | `record UserOverview(long userId, String displayName, LocalDate createdOn, long orderCount)`. |
 
-Đối với một trình ánh xạ `ResultSet` thông thường, **lược đồ kết quả truy vấn** mới là hợp đồng trực tiếp. `DatabaseMetaData` có thể mô tả các bảng thực, nhưng nó không thay thế được việc kiểm tra cột của `SELECT` khi truy vấn sử dụng alias, `JOIN`, hàm, `CAST`, `GROUP BY` hoặc `CASE`.
+For a typical `ResultSet` mapper, **the result-set schema** is the direct contract. `DatabaseMetaData` describes physical tables, but it does not replace checking `SELECT` columns when queries use aliases, `JOIN`s, functions, `CAST`, `GROUP BY`, or `CASE`.
 
 ```mermaid
 flowchart LR
-    A[Cột và ràng buộc tại DB] --> B[SELECT, JOIN, CAST, alias]
-    B --> C[ResultSet và ResultSetMetaData]
-    C --> D[Kiểm tra hợp đồng ánh xạ]
-    D --> E[Đọc từng hàng]
+    A[DB columns and constraints] --> B[SELECT, JOIN, CAST, alias]
+    B --> C[ResultSet and ResultSetMetaData]
+    C --> D[Validate mapping contract]
+    D --> E[Read each row]
     E --> F[Java record / DTO]
-    D --> G{Sai khác?}
-    G -- Có --> H[Báo lỗi rõ ràng trước khi ánh xạ]
+    D --> G{Mismatch?}
+    G -- Yes --> H[Fail clearly before mapping]
 ```
 
-## 2. Những sai khác cần phát hiện
+## 2. Mismatches to detect
 
-| Nhóm | Tình huống | Rủi ro |
+| Category | Scenario | Risk |
 | --- | --- | --- |
-| Thiếu cột | `user_id` không còn trong `SELECT` | Lỗi khi đọc nhãn cột hoặc giá trị thiếu. |
-| Thừa cột | Truy vấn thêm `email` hoặc dùng `SELECT *` | Mapper có thể bỏ qua thay đổi hoặc lấy sai vị trí. |
-| Trùng nhãn | `u.id AS id`, `o.id AS id` | `getXXX("id")` trở nên mơ hồ, phụ thuộc cách driver giải quyết nhãn trùng. |
-| Đổi alias/đổi kiểu chữ | `display_name` thành `full_name` | Không khớp tên trường hợp đồng. |
-| Đổi thứ tự | Hai cột `BIGINT` đổi vị trí | Mapper đọc theo index có thể gán nhầm mà vẫn hợp lệ về kiểu. |
-| Đổi SQL type | `BIGINT` thành `VARCHAR`, `DATE` thành `TIMESTAMP` | Lỗi chuyển kiểu, sai dữ liệu hoặc mất độ chính xác. |
-| `NULL` ngoài dự kiến | Cột từ phía phải của `LEFT JOIN` không có hàng tương ứng | `getLong()` trả `0` khi gặp SQL `NULL` nếu không kiểm tra `wasNull()`. |
-| Sai phạm vi | `COUNT(*)` được ánh xạ thành `int`; tổng tiền `DECIMAL` thành `double` | Tràn số, làm tròn hoặc mất thông tin. |
-| Đổi ngữ nghĩa | `COUNT(o.id)` đổi thành `COUNT(*)` trong `LEFT JOIN` | Kiểu cột vẫn đúng nhưng số đơn hàng có thể sai. |
+| Missing column | `user_id` is no longer in `SELECT` | Error reading column label or missing value. |
+| Extra column | Query adds `email` or uses `SELECT *` | Mapper may ignore the change or read wrong positions. |
+| Duplicate label | `u.id AS id`, `o.id AS id` | `getXXX("id")` becomes ambiguous, depending on how the driver resolves duplicate labels. |
+| Renamed alias / casing change | `display_name` becomes `full_name` | Does not match contract field name. |
+| Reordered columns | Two `BIGINT` columns swap places | Index-based mapper can misassign values while staying type-valid. |
+| Changed SQL type | `BIGINT` to `VARCHAR`, `DATE` to `TIMESTAMP` | Type conversion error, bad data, or precision loss. |
+| Unexpected `NULL` | Column from right side of `LEFT JOIN` has no matching row | `getLong()` returns `0` on SQL `NULL` if `wasNull()` is not checked. |
+| Wrong range | `COUNT(*)` mapped to `int`; `DECIMAL` total to `double` | Overflow, rounding, or precision loss. |
+| Semantic drift | `COUNT(o.id)` changed to `COUNT(*)` in `LEFT JOIN` | Column type stays valid yet order count can be wrong. |
 
-Hai nhóm cuối cho thấy kiểm tra metadata là **cần thiết nhưng chưa đủ**: metadata có thể phát hiện sai khác về *hình dạng* và *kiểu*, còn *ý nghĩa nghiệp vụ* vẫn phải được bảo vệ bằng kiểm thử và quy tắc SQL rõ ràng.
+The last two categories show that metadata checks are **necessary but not sufficient**: metadata catches *shape* and *type* mismatches, while *business semantics* still require tests and explicit SQL rules.
 
-## 3. Ví dụ: xác lập hợp đồng của truy vấn
+## 3. Example: establishing a query contract
 
-Giả sử hệ thống PostgreSQL có hai bảng:
+Suppose a PostgreSQL system has two tables:
 
 ```sql
 CREATE TABLE app_users (
@@ -60,7 +60,7 @@ CREATE TABLE orders (
 );
 ```
 
-Ứng dụng muốn lấy danh sách người dùng và tổng số đơn hàng, kể cả người chưa có đơn:
+The application wants a list of users and their total order count, including users with zero orders:
 
 ```sql
 SELECT
@@ -74,16 +74,16 @@ GROUP BY u.id, u.display_name, u.created_on
 ORDER BY u.id;
 ```
 
-`LEFT JOIN` giúp người dùng không có đơn vẫn xuất hiện; `COUNT(o.id)` trả `0` khi không có hàng `orders` khớp. Trong PostgreSQL, `COUNT` trả kiểu `BIGINT`. Dựa trên truy vấn này, ứng dụng thiết lập hợp đồng như sau:
+`LEFT JOIN` ensures users without orders still appear; `COUNT(o.id)` returns `0` when no matching `orders` rows exist. In PostgreSQL, `COUNT` returns `BIGINT`. Based on this query, the application establishes the following contract:
 
-| Nhãn cột kết quả | SQL type dự kiến (PostgreSQL/JDBC) | Kiểu Java | Có chấp nhận `NULL`? |
+| Result column label | Expected SQL type (PostgreSQL/JDBC) | Java type | Allows `NULL`? |
 | --- | --- | --- | --- |
-| `user_id` | `BIGINT` (`Types.BIGINT`) | `long` | Không |
-| `display_name` | `VARCHAR` (`Types.VARCHAR`) | `String` | Không |
-| `created_on` | `DATE` (`Types.DATE`) | `LocalDate` | Không |
-| `order_count` | `BIGINT` (`Types.BIGINT`) | `long` | Không |
+| `user_id` | `BIGINT` (`Types.BIGINT`) | `long` | No |
+| `display_name` | `VARCHAR` (`Types.VARCHAR`) | `String` | No |
+| `created_on` | `DATE` (`Types.DATE`) | `LocalDate` | No |
+| `order_count` | `BIGINT` (`Types.BIGINT`) | `long` | No |
 
-Ví dụ dùng Java 17+ với `record`:
+Example using Java 17+ with `record`:
 
 ```java
 import java.time.LocalDate;
@@ -96,11 +96,11 @@ public record UserOverview(
 ) {}
 ```
 
-Tên trường Java có thể dùng `camelCase`, trong khi nhãn SQL dùng `snake_case`. Đây là **quy ước ánh xạ do ứng dụng định nghĩa**, không phải quy tắc tự động của JDBC; `ResultSet` không tự điền dữ liệu vào `record`.
+Java field names can use `camelCase` while SQL labels use `snake_case`. This is an **application-defined mapping convention**, not an automatic JDBC rule; `ResultSet` does not populate a `record` automatically.
 
-## 4. `ResultSetMetaData`: quan sát chính xác các cột được trả về
+## 4. `ResultSetMetaData`: observing exact returned columns
 
-Sau `executeQuery()`, gọi `resultSet.getMetaData()` để nhận mô tả của kết quả truy vấn, thường là trước khi gọi `next()`:
+After `executeQuery()`, call `resultSet.getMetaData()` to inspect the query result description, typically before calling `next()`:
 
 ```java
 import java.sql.ResultSetMetaData;
@@ -120,29 +120,29 @@ for (int column = 1; column <= metadata.getColumnCount(); column++) {
 }
 ```
 
-Những phương thức quan trọng:
+Important methods:
 
-| Phương thức | Cần hiểu |
+| Method | What to know |
 | --- | --- |
-| `getColumnCount()` | Số cột thực tế của kết quả; chỉ số cột JDBC bắt đầu từ **1**. |
-| `getColumnLabel(i)` | **Nhãn dùng để trình bày/tra cứu**, thường là alias `AS`; thích hợp để đối chiếu hợp đồng mapping. |
-| `getColumnName(i)` | Tên cột theo báo cáo của driver; với biểu thức/alias, giá trị không nhất thiết giống nhãn. |
-| `getColumnType(i)` | Mã SQL type thuộc `java.sql.Types`, hữu ích cho kiểm tra kiểu có cấu trúc. |
-| `getColumnTypeName(i)` | Tên kiểu cụ thể do DBMS/driver báo cáo, phù hợp cho chẩn đoán. |
-| `getColumnClassName(i)` | Tên lớp Java mà driver dự kiến dùng cho `getObject(i)`; không buộc tất cả getter trả đúng lớp này. |
-| `isNullable(i)` | `columnNoNulls`, `columnNullable` hoặc `columnNullableUnknown`; không coi `Unknown` là chắc chắn không null. |
-| `getPrecision(i)`, `getScale(i)` | Thông tin độ chính xác/quy mô nếu áp dụng; cách báo cáo có thể phụ thuộc biểu thức và driver. |
+| `getColumnCount()` | Actual column count in the result; JDBC column indices are **1-based**. |
+| `getColumnLabel(i)` | **Display/lookup label**, usually the `AS` alias; suitable for checking against the mapping contract. |
+| `getColumnName(i)` | Column name reported by the driver; for expressions/aliases, it need not equal the label. |
+| `getColumnType(i)` | SQL type code from `java.sql.Types`, useful for structured type checks. |
+| `getColumnTypeName(i)` | Database/driver-specific type name, helpful for diagnostics. |
+| `getColumnClassName(i)` | Java class name the driver intends for `getObject(i)`; not every getter is forced to return this exact class. |
+| `isNullable(i)` | `columnNoNulls`, `columnNullable`, or `columnNullableUnknown`; never treat `Unknown` as guaranteed non-null. |
+| `getPrecision(i)`, `getScale(i)` | Precision/scale info where applicable; reporting may depend on expressions and drivers. |
 
-Đối với cột suy ra từ biểu thức, aggregate và `JOIN`, metadata có thể không xác định được đầy đủ tính nullable hoặc precision/scale. Hãy kiểm chứng quy tắc của driver và **luôn xử lý giá trị `NULL` thực tế** tại lúc đọc. Khi cần rà soát lược đồ bảng, `DatabaseMetaData#getColumns()` cung cấp thông tin cấu trúc bảng nhưng không phản ánh hoàn toàn kết quả của mọi câu `SELECT`.
+For columns derived from expressions, aggregates, and `JOIN`s, metadata may not fully determine nullability or precision/scale. Verify your driver's rules and **always validate actual `NULL` values** at read time. When inspecting table schemas, `DatabaseMetaData#getColumns()` provides table structure info, yet it does not fully reflect the output of arbitrary `SELECT` queries.
 
-## 5. Ví dụ hoàn chỉnh: phát hiện drift trước khi đọc hàng
+## 5. Complete example: detecting drift before reading rows
 
-Một cách dễ kiểm soát là: thực thi truy vấn, **đối chiếu metadata với hợp đồng cố định**, rồi mới ánh xạ từng hàng. Ví dụ sau thực hiện các kiểm tra nghiêm ngặt cho truy vấn PostgreSQL ở mục 3:
+A controllable pattern is: execute the query, **validate metadata against a fixed contract**, and only then map rows. The following example performs strict checks for the PostgreSQL query from section 3:
 
-- Đúng bốn nhãn cột; thiếu, thừa hoặc trùng nhãn đều bị phát hiện.
-- SQL type phải thuộc tập cho phép, không phụ thuộc thứ tự cột trong truy vấn.
-- Các trường Java bắt buộc nhận dữ liệu khác `NULL`.
-- Với số nguyên, kiểm tra `wasNull()` ngay sau getter nguyên thủy.
+- Exactly four column labels; missing, extra, or duplicate labels are caught.
+- SQL type must belong to the allowed set, regardless of query column order.
+- Required Java fields must receive non-`NULL` values.
+- For integers, check `wasNull()` immediately after primitive getters.
 
 ```java
 import javax.sql.DataSource;
@@ -183,7 +183,7 @@ public final class UserOverviewRepository {
         "GROUP BY u.id, u.display_name, u.created_on " +
         "ORDER BY u.id";
 
-    // Hợp đồng của kết quả truy vấn trên PostgreSQL.
+    // Contract for query results on PostgreSQL.
     private static final Map<String, Set<Integer>> EXPECTED_TYPES = Map.of(
         "user_id", Set.of(Types.BIGINT),
         "display_name", Set.of(Types.VARCHAR),
@@ -197,28 +197,28 @@ public final class UserOverviewRepository {
              PreparedStatement statement = connection.prepareStatement(SQL);
              ResultSet rows = statement.executeQuery()) {
 
-            // Kiểm tra một lần cho schema của cả ResultSet.
+            // Validate once for the entire ResultSet schema.
             Map<String, Integer> indexes = validateColumns(rows.getMetaData());
 
             while (rows.next()) {
                 long id = rows.getLong(indexes.get("user_id"));
                 if (rows.wasNull()) {
-                    throw new SQLException("user_id là NULL");
+                    throw new SQLException("user_id is NULL");
                 }
 
                 String name = rows.getString(indexes.get("display_name"));
                 if (name == null) {
-                    throw new SQLException("display_name là NULL");
+                    throw new SQLException("display_name is NULL");
                 }
 
                 Date sqlDate = rows.getDate(indexes.get("created_on"));
                 if (sqlDate == null) {
-                    throw new SQLException("created_on là NULL");
+                    throw new SQLException("created_on is NULL");
                 }
 
                 long count = rows.getLong(indexes.get("order_count"));
                 if (rows.wasNull()) {
-                    throw new SQLException("order_count là NULL");
+                    throw new SQLException("order_count is NULL");
                 }
 
                 result.add(new UserOverview(id, name,
@@ -235,25 +235,25 @@ public final class UserOverviewRepository {
         for (int column = 1; column <= metadata.getColumnCount(); column++) {
             String rawLabel = metadata.getColumnLabel(column);
             if (rawLabel == null || rawLabel.isBlank()) {
-                throw new SQLException("Cột " + column + " không có nhãn hợp lệ");
+                throw new SQLException("Column " + column + " has no valid label");
             }
 
-            // Hợp đồng này chủ động so khớp nhãn không phân biệt chữ hoa/thường.
+            // This contract intentionally matches labels case-insensitively.
             String label = rawLabel.toLowerCase(Locale.ROOT);
             Set<Integer> allowedTypes = EXPECTED_TYPES.get(label);
             if (allowedTypes == null) {
-                throw new SQLException("Cột ngoài hợp đồng: " + rawLabel);
+                throw new SQLException("Unexpected column outside contract: " + rawLabel);
             }
             if (indexes.putIfAbsent(label, column) != null) {
-                throw new SQLException("Nhãn cột trùng: " + rawLabel);
+                throw new SQLException("Duplicate column label: " + rawLabel);
             }
 
             int actualType = metadata.getColumnType(column);
             if (!allowedTypes.contains(actualType)) {
                 throw new SQLException(
-                    "Cột " + rawLabel + " có SQL type " +
+                    "Column " + rawLabel + " has SQL type " +
                     metadata.getColumnTypeName(column) + " (" + actualType +
-                    "), dự kiến: " + allowedTypes
+                    "), expected: " + allowedTypes
                 );
             }
         }
@@ -261,113 +261,113 @@ public final class UserOverviewRepository {
         Set<String> missing = new HashSet<>(EXPECTED_TYPES.keySet());
         missing.removeAll(indexes.keySet());
         if (!missing.isEmpty()) {
-            throw new SQLException("Truy vấn thiếu cột: " + missing);
+            throw new SQLException("Query missing columns: " + missing);
         }
         return indexes;
     }
 }
 ```
 
-**Lưu ý về chính sách nghiêm ngặt:** Ví dụ cố ý từ chối mọi cột ngoài hợp đồng và mọi SQL type khác những kiểu đã khai báo. Trên cơ sở dữ liệu hoặc driver khác, cùng dữ liệu có thể được báo bằng mã kiểu khác; lúc đó cần cập nhật tập kiểu được chấp nhận **dựa trên sự tương thích đã kiểm chứng**, thay vì nới lỏng để chấp nhận tất cả. Nếu ứng dụng cho phép thêm cột không ảnh hưởng mapper, có thể điều chỉnh quy tắc *thừa cột* nhưng vẫn phải phát hiện thiếu, trùng và sai kiểu.
+**Note on strictness policy:** This example intentionally rejects any column outside the contract and any SQL type not in the declared set. On another database or driver, the same data might be reported under a different type code; in that case, update the accepted type set **based on verified compatibility** rather than relaxing it to accept everything. If an application permits additive columns that do not affect the mapper, you can relax the *extra column* rule while still catching missing, duplicate, and wrong-type columns.
 
-`validateColumns()` được gọi **một lần trên `ResultSet`**, vì cấu trúc cột là chung cho toàn bộ các hàng. Trong ví dụ, việc đổi thứ tự cột không làm lỗi ánh xạ: các vị trí được lấy từ nhãn đã kiểm tra. Đây là lợi ích của việc lưu bảng ánh xạ *nhãn → vị trí* sau khi xác thực.
+`validateColumns()` is called **once per `ResultSet`**, since column layout is shared across all rows. In this example, reordering columns does not break mapping: column indices are resolved from validated labels. That is the benefit of storing a *label → index* lookup table after validation.
 
-## 6. Phát hiện `NULL` và lỗi chuyển kiểu tại thời điểm đọc
+## 6. Detecting `NULL` and type conversion errors at read time
 
-Metadata cho biết kỳ vọng và một phần đặc điểm của cột, nhưng giá trị thực tế cần được xử lý theo kiểu Java:
+Metadata expresses expectations and partial column traits, yet actual values must be handled according to Java types:
 
 ```java
 long quantity = rows.getLong("quantity");
 if (rows.wasNull()) {
-    throw new SQLException("quantity không được NULL trong mô hình Java");
+    throw new SQLException("quantity must not be NULL in the Java model");
 }
 ```
 
-Các getter nguyên thủy như `getInt()`, `getLong()` và `getBoolean()` dùng giá trị mặc định tương ứng khi SQL trả `NULL`; gọi `wasNull()` **ngay sau getter** để tránh nhầm `0` hoặc `false` với dữ liệu thật. Với `String`, `BigDecimal`, `Date` hoặc đối tượng, getter thường trả `null` nếu cột là SQL `NULL`.
+Primitive getters like `getInt()`, `getLong()`, and `getBoolean()` return their respective default values when SQL returns `NULL`; call `wasNull()` **immediately after the getter** to avoid mistaking `0` or `false` for real data. For `String`, `BigDecimal`, `Date`, or objects, getters generally return `null` if the column is SQL `NULL`.
 
-Nếu Java model **cho phép thiếu** số lượng, hãy dùng `Long` thay cho `long` và đọc có kiểm tra:
+If the Java model **allows missing** quantity, use `Long` instead of `long` and read with a check:
 
 ```java
 long raw = rows.getLong("quantity");
 Long quantity = rows.wasNull() ? null : raw;
 ```
 
-Một số bất đồng giữa mô hình Java và SQL type cần xử lý rõ:
+Several mismatches between Java models and SQL types require explicit handling:
 
-| SQL type / biểu thức | Kiểu Java đề xuất | Điểm kiểm tra |
+| SQL type / expression | Recommended Java type | Checkpoints |
 | --- | --- | --- |
-| `BIGINT`, `COUNT(...)` (PostgreSQL) | `long` hoặc `Long` | Tránh `int` nếu giá trị có thể vượt `Integer.MAX_VALUE`. |
-| `NUMERIC(p,s)` / `DECIMAL(p,s)` | `BigDecimal` | Giữ chính xác tài chính; kiểm tra `precision`/`scale` theo yêu cầu nghiệp vụ. |
-| `DATE` | `LocalDate` | Lưu ngày không có giờ; dùng getter driver hỗ trợ (`getDate().toLocalDate()` hoặc `getObject(..., LocalDate.class)`). |
-| `TIMESTAMP` | `LocalDateTime` khi không có múi giờ | Không tự diễn giải `TIMESTAMP` thành một thời điểm UTC. |
-| `TIMESTAMP WITH TIME ZONE` | `OffsetDateTime` hoặc mô hình thời gian phù hợp | Phải xác định cách driver/DBMS chuẩn hóa offset. |
-| `VARCHAR`, `CHAR` | `String` | Hiểu quy tắc đệm khoảng trắng, charset và độ dài. |
+| `BIGINT`, `COUNT(...)` (PostgreSQL) | `long` or `Long` | Avoid `int` if values can exceed `Integer.MAX_VALUE`. |
+| `NUMERIC(p,s)` / `DECIMAL(p,s)` | `BigDecimal` | Preserve financial accuracy; check `precision`/`scale` per business rules. |
+| `DATE` | `LocalDate` | Stores calendar date without time; use a driver-supported getter (`getDate().toLocalDate()` or `getObject(..., LocalDate.class)`). |
+| `TIMESTAMP` | `LocalDateTime` when timezone-less | Do not assume `TIMESTAMP` represents a UTC instant. |
+| `TIMESTAMP WITH TIME ZONE` | `OffsetDateTime` or fitting time model | Verify how the driver/DBMS normalizes offsets. |
+| `VARCHAR`, `CHAR` | `String` | Understand space-padding, charset, and length rules. |
 
-JDBC cho phép một số chuyển đổi kiểu qua `getXXX()` hoặc `getObject()`, nhưng mức độ hỗ trợ và quy tắc có thể khác nhau giữa driver. Không dùng việc *chạy được* của `getString()` trên cột số làm bằng chứng rằng mô hình Java đã phù hợp: chuyển đổi ngầm có thể thay đổi cách biểu diễn hoặc che giấu drift.
+JDBC allows some cross-type conversions via `getXXX()` or `getObject()`, though support and conversion rules vary across drivers. Never use the mere *success* of `getString()` on a numeric column as proof that the Java model matches: implicit conversion can alter representation or mask drift.
 
-## 7. Alias, tên cột và các trường hợp dễ ánh xạ nhầm
+## 7. Aliases, column names, and error-prone mapping cases
 
-### 7.1. Ưu tiên danh sách cột và alias tường minh
+### 7.1. Prefer explicit column lists and aliases
 
 ```sql
--- Rủi ro khi bảng thay đổi hoặc khi JOIN tạo cột trùng tên:
+-- Risky when tables evolve or when JOIN creates colliding column names:
 SELECT *
 FROM app_users AS u
 JOIN orders AS o ON o.user_id = u.id;
 
--- Chỉ lấy cột mà Java model yêu cầu, gán alias rõ ràng:
+-- Select only columns required by the Java model with explicit aliases:
 SELECT u.id AS user_id, o.id AS order_id
 FROM app_users AS u
 JOIN orders AS o ON o.user_id = u.id;
 ```
 
-Khi nhiều bảng cùng có `id`, nhãn `id` lặp lại khiến `getLong("id")` không diễn đạt rõ muốn lấy ID nào. Alias riêng giúp tránh mơ hồ và khiến thay đổi trở nên dễ quan sát.
+When multiple tables share `id`, repeating the label `id` makes `getLong("id")` ambiguous and prone to reading the wrong ID. Distinct aliases eliminate ambiguity and make changes clearly observable.
 
-### 7.2. Phân biệt `getColumnLabel()` và `getColumnName()`
+### 7.2. Distinguishing `getColumnLabel()` from `getColumnName()`
 
-Trong câu `SELECT u.id AS user_id`, nhãn thường là `user_id` còn tên cột gốc có thể là `id`. Khi truy vấn dùng biểu thức, `getColumnName()` có thể trả thông tin theo quy tắc driver. Vì vậy, nếu ánh xạ bằng alias thì phải kiểm tra **`getColumnLabel()`**, không giả định tên cột gốc sẽ trùng với tên trường Java.
+In `SELECT u.id AS user_id`, the label is typically `user_id` while the underlying column name may be `id`. When queries use expressions, `getColumnName()` returns driver-dependent info. Therefore, when mapping by alias, inspect **`getColumnLabel()`** and do not assume the source column name matches the Java field name.
 
-### 7.3. Quy tắc chữ hoa/thường là lựa chọn có chủ đích
+### 7.3. Case-sensitivity rules are an intentional choice
 
-Ví dụ validator ở mục 5 chuẩn hóa nhãn với `toLowerCase(Locale.ROOT)`, cho phép `USER_ID` và `user_id` khớp cùng một nhãn. Quy tắc này cũng cố ý **xem hai nhãn chỉ khác hoa/thường là trùng nhau**. Nếu hệ thống sử dụng identifier được trích dẫn có phân biệt hoa/thường, cần điều chỉnh quy tắc so sánh, đồng thời bổ sung kiểm thử trên DBMS thực tế.
+The validator in section 5 normalizes labels with `toLowerCase(Locale.ROOT)`, letting `USER_ID` and `user_id` match the same label. This rule also intentionally **treats two labels differing only in case as duplicates**. If a system uses case-sensitive quoted identifiers, adjust comparison rules accordingly and test on the actual DBMS.
 
-## 8. Những giới hạn của kiểm tra metadata
+## 8. Limitations of metadata checks
 
-Không phải mọi sai khác đều được phát hiện chỉ bằng danh sách cột:
+Not every mismatch can be caught from column lists alone:
 
-1. **Sai ngữ nghĩa nhưng cùng kiểu:** `COUNT(*)` trong `LEFT JOIN` đếm cả hàng không khớp, trong khi `COUNT(o.id)` không đếm hàng có `o.id` là `NULL`. Cả hai đều có thể trả `BIGINT`.
-2. **`NULL` phát sinh từ SQL:** thuộc tính bảng `NOT NULL` không bảo đảm các biểu thức và cột thuộc phía ngoài của `LEFT JOIN` sẽ không bao giờ là `NULL`.
-3. **Biểu thức tính toán:** `SUM(amount)` có thể trả `NULL` nếu không có hàng đủ điều kiện; kiểu kết quả có thể được nâng rộng so với kiểu cột nguồn.
-4. **Thời gian và múi giờ:** cùng mã SQL type không thể tự xác định toàn bộ quy tắc diễn giải thời gian của ứng dụng.
-5. **Tương thích kiểu về mặt kỹ thuật:** driver có thể chuyển kiểu thành công nhưng bị mất precision hoặc biểu diễn theo một quy ước khác.
-6. **Tính nullable trong metadata:** `isNullable()` có thể trả `columnNullableUnknown`; không dùng nó như biện pháp duy nhất để áp đặt điều kiện không null.
+1. **Semantic change with identical type:** `COUNT(*)` in a `LEFT JOIN` counts unmatched rows, whereas `COUNT(o.id)` skips rows where `o.id` is `NULL`. Both can return `BIGINT`.
+2. **`NULL` produced by SQL:** a table's `NOT NULL` constraint does not guarantee that expressions or columns on the outer side of a `LEFT JOIN` can never be `NULL`.
+3. **Computed expressions:** `SUM(amount)` can return `NULL` when zero rows match; result types may be widened relative to source column types.
+4. **Dates and timezones:** a SQL type code alone cannot specify all of an application's time-interpretation rules.
+5. **Technical type compatibility:** a driver may convert types without failing yet lose precision or apply a different representation convention.
+6. **Nullability in metadata:** `isNullable()` can return `columnNullableUnknown`; never rely on it as the sole guard against nulls.
 
-Vì vậy, nên phối hợp **kiểm tra metadata + kiểm tra giá trị khi ánh xạ + kiểm thử nghiệp vụ**, đặc biệt với aggregate, `JOIN`, `CASE`, `CAST` và truy vấn nhiều tầng.
+Therefore, combine **metadata validation + read-time value checks + business tests**, especially for aggregates, `JOIN`s, `CASE`, `CAST`, and nested queries.
 
-## 9. Quy trình phát hiện schema drift khi thay đổi hệ thống
+## 9. Workflow for catching schema drift when systems change
 
-Một bản cập nhật SQL, migration bảng hoặc nâng cấp driver có thể làm thay đổi hợp đồng ánh xạ. Quy trình thực hành phù hợp là:
+A SQL edit, table migration, or driver upgrade can alter the mapping contract. A sound practice is:
 
-1. **Xác lập hợp đồng truy vấn:** danh sách alias, SQL type được chấp nhận, nullable kỳ vọng và ý nghĩa của mỗi cột.
-2. **Thực thi câu SQL thực** với đúng JDBC driver và DBMS trong môi trường thử nghiệm; lấy `ResultSetMetaData` trước khi ánh xạ.
-3. **So sánh hợp đồng:** phát hiện thiếu, thừa, trùng nhãn hoặc thay đổi SQL type. Ghi lại nhãn và mã SQL type để chẩn đoán mà không ghi dữ liệu nhạy cảm của từng hàng.
-4. **Kiểm thử dữ liệu biên:** không có đơn hàng, có nhiều đơn hàng, giá trị nullable, giá trị số lớn, văn bản Unicode và các trường hợp trả nhiều hàng.
-5. **Chạy lại sau migration hoặc nâng cấp driver:** một SQL type có thể được báo cáo khác hoặc biểu thức có kết quả khác; cập nhật hợp đồng khi thay đổi là có chủ đích.
-6. **Xử lý lỗi rõ ràng:** ném `SQLException`/ngoại lệ mapping có ngữ cảnh, để tầng gọi quyết định retry, rollback hoặc dừng xử lý. Không tự động đổi `NULL` thành `0` hoặc cắt bớt giá trị để “chạy cho qua”.
+1. **Establish the query contract:** list of aliases, accepted SQL types, expected nullability, and meaning of each column.
+2. **Execute the real SQL** against the exact JDBC driver and DBMS in a test environment; read `ResultSetMetaData` before mapping.
+3. **Compare against the contract:** catch missing, extra, or duplicate labels and SQL type changes. Log labels and SQL type codes for diagnostics without logging sensitive row data.
+4. **Test boundary data:** zero orders, multiple orders, nullable values, large numbers, Unicode text, and multi-row results.
+5. **Re-run after migrations or driver upgrades:** a SQL type may be reported differently or an expression may yield different results; update the contract when changes are intentional.
+6. **Fail explicitly:** throw `SQLException`/contextual mapping exceptions so the caller can decide to retry, roll back, or halt processing. Never silently turn `NULL` into `0` or truncate values just to "keep going".
 
-| Thay đổi thử nghiệm | Kỳ vọng của validator ở mục 5 |
+| Test mutation | Expected outcome from section 5 validator |
 | --- | --- |
-| Bỏ `AS user_id`, chỉ trả `id` | Báo cột ngoài hợp đồng và/hoặc thiếu `user_id`. |
-| Đổi `display_name` thành `nickname` | Báo thiếu cột đã khai báo. |
-| Thêm `u.id AS extra_id` | Báo cột ngoài hợp đồng. |
-| Gán thêm một cột khác `AS user_id` | Báo nhãn trùng. |
-| `CAST(u.id AS VARCHAR)` | Báo sai SQL type của `user_id`. |
-| Đổi thứ tự bốn cột, giữ nguyên nhãn và kiểu | Vẫn ánh xạ đúng nhờ tra vị trí theo nhãn. |
-| Trả `NULL` cho một trường Java bắt buộc | Báo lỗi khi đọc giá trị hàng. |
-| Đổi `COUNT(o.id)` thành `COUNT(*)` | **Có thể qua kiểm tra metadata**; kiểm thử nghiệp vụ phải bắt sai số đếm. |
+| Remove `AS user_id`, returning `id` | Reports unexpected column and/or missing `user_id`. |
+| Rename `display_name` to `nickname` | Reports missing declared column. |
+| Add `u.id AS extra_id` | Reports unexpected column outside contract. |
+| Alias another column `AS user_id` | Reports duplicate label. |
+| `CAST(u.id AS VARCHAR)` | Reports wrong SQL type for `user_id`. |
+| Reorder the four columns while keeping labels and types | Still maps accurately via label-based index lookup. |
+| Return `NULL` for a required Java field | Fails while reading the row value. |
+| Change `COUNT(o.id)` to `COUNT(*)` | **May pass metadata checks**; business tests must catch the wrong count. |
 
-Ví dụ này phù hợp cho mapping **nghiêm ngặt** của một truy vấn cố định. Với các truy vấn động hoặc module hỗ trợ nhiều DBMS, có thể tách bảng hợp đồng thành cấu hình theo câu truy vấn/driver. Tuy nhiên, không nên bỏ kiểm tra bắt buộc chỉ vì các môi trường trả metadata không hoàn toàn giống nhau.
+This example fits **strict** mapping for a fixed query. For dynamic queries or modules supporting multiple DBMSs, you can extract the contract table into per-query/driver configuration. Still, do not drop required checks simply because environments report metadata slightly differently.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-Trong JDBC, ranh giới quyết định tính đúng đắn của record mapping nằm giữa **`ResultSet` thực tế** và **mô hình Java**. Hãy xác định rõ alias, số lượng và kiểu cột; dùng `ResultSetMetaData` để phát hiện sai khác của kết quả truy vấn; đọc giá trị bằng getter phù hợp; kiểm tra `NULL` khi ánh xạ sang trường bắt buộc; và kiểm thử các trường hợp mà SQL vẫn đúng kiểu nhưng đã thay đổi ý nghĩa. Cách tiếp cận này biến lỗi lệch lược đồ thành lỗi có thông tin rõ ràng, thay vì để dữ liệu sai âm thầm đi sâu vào ứng dụng.
+In JDBC, the boundary determining record mapping correctness lies between **the actual `ResultSet`** and **the Java model**. Explicitly define aliases, column counts, and types; use `ResultSetMetaData` to catch query-result drift; read values with matching getters; validate `NULL` when mapping to required fields; and test cases where SQL types remain valid while semantics have shifted. This approach turns schema mismatches into clear, informative errors instead of letting corrupt data silently enter the application.

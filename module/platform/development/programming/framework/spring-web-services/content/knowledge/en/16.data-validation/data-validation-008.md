@@ -1,46 +1,46 @@
-# Validation trong OXM và tránh xử lý lặp không cần thiết
+# Validation in OXM and Avoiding Unnecessary Duplicate Processing
 
-Một SOAP request có thể **parse được XML**, **unmarshal thành Java object**, nhưng vẫn **sai XSD**: thiếu phần tử bắt buộc, dùng sai namespace, sai thứ tự `xs:sequence` hoặc gửi số lượng âm cho `xs:positiveInteger`. Ngược lại, request đúng XSD chưa chắc hợp lệ về nghiệp vụ: mã đơn hàng không tồn tại, khách hàng không được phép mua hàng hoặc hạn mức đã vượt quá. Nếu kiểm tra không đúng tầng, dịch vụ có thể nhận dữ liệu sai; nếu bật cùng một phép kiểm tra ở quá nhiều tầng, ứng dụng dễ tốn CPU, bộ nhớ và xử lý XML nhiều lần mà không tăng thêm độ tin cậy đáng kể.
+A SOAP request can **parse as XML** and **unmarshal into a Java object**, yet still **violate the XSD**: missing a required element, using the wrong namespace, breaking `xs:sequence` order, or sending a negative number for `xs:positiveInteger`. Conversely, an XSD-valid request is not automatically business-valid: the order ID might not exist, the customer might not be permitted to buy, or credit limits may be exceeded. Validating at the wrong layer lets bad data slip through; enabling the identical check across too many layers wastes CPU, memory, and redundant XML parsing passes without meaningfully increasing reliability.
 
-Bài thuộc chương **Kiểm tra dữ liệu** của module **SPRING_WEB_SERVICES**. Trong mô hình phát triển dịch vụ SOAP **contract-first** với Spring Web Services (Spring-WS), ta thiết kế XSD/WSDL trước, sử dụng JAXB và Spring OXM để ánh xạ XML–Java, triển khai endpoint và SOAP client, rồi tổ chức validation, SOAP Fault, interceptor, XML security, WS-Security và kiểm thử tương thích. Trọng tâm ở đây là **validation trong `Jaxb2Marshaller`**, **validation tại ranh giới SOAP qua interceptor**, và **cách tránh xác thực, parse, marshal/unmarshal lặp mà không cần thiết**.
+This lesson belongs to the **Data Validation** chapter of the **SPRING_WEB_SERVICES** module. In **contract-first** SOAP development with Spring Web Services (Spring-WS), you design XSD/WSDL first, use JAXB and Spring OXM to map XML–Java, implement endpoints and SOAP clients, and organize validation, SOAP Faults, interceptors, XML security, WS-Security, and compatibility testing. Here the focus is on **validation in `Jaxb2Marshaller`**, **SOAP-boundary validation via interceptors**, and **how to avoid redundant validation, parsing, and marshalling/unmarshalling**.
 
-Ví dụ sử dụng Spring-WS/Spring Framework thuộc thế hệ Jakarta, Java hiện đại và WSDL 1.1 document/literal với SOAP 1.1 qua HTTP. Các phần mã là minh họa cho một ứng dụng Spring Boot/Spring-WS đã có cấu hình servlet, endpoint và các thư viện tương thích; cần bổ sung thành phần thích hợp nếu sử dụng độc lập.
+Examples target Jakarta-generation Spring-WS/Spring Framework, modern Java, and WSDL 1.1 document/literal with SOAP 1.1 over HTTP. Code snippets illustrate a Spring Boot/Spring-WS application that already has servlet configuration, endpoints, and compatible libraries; supply missing pieces if used standalone.
 
-## 1. “Validation” là nhiều phép kiểm tra khác nhau
+## 1. "Validation" Encompasses Multiple Distinct Checks
 
-Không thể gom mọi phép kiểm tra vào một lời gọi `validate()` chung.
+You cannot lump every check into one generic `validate()` call.
 
-| Lớp kiểm tra | Câu hỏi cần trả lời | Ví dụ | Thành phần điển hình |
+| Check Layer | Question Answered | Example | Typical Component |
 | --- | --- | --- | --- |
-| **XML well-formedness** | XML có cấu trúc cú pháp hợp lệ không? | Thiếu thẻ đóng, prefix chưa khai báo | XML parser / SOAP message factory |
-| **SOAP protocol** | Envelope và version có đúng không? | Gửi SOAP 1.2 đến endpoint chỉ nhận SOAP 1.1 | Spring-WS, SOAP message factory |
-| **XSD schema validation** | Payload có đúng QName, kiểu, thứ tự và occurrence không? | `quantity=-2`, thiếu `orderId` | `PayloadValidatingInterceptor`, JAXB với schema hoặc JAXP `Validator` |
-| **JAXB/OXM mapping** | XML có chuyển được thành object Java đúng kiểu không? | Không tìm được root element, sai adapter | `Jaxb2Marshaller` |
-| **Bean/business validation** | Giá trị có hợp lệ đối với ứng dụng hay không? | Mã khách hàng chưa đăng ký, tổng tiền vượt hạn mức | Service nghiệp vụ, Jakarta Bean Validation khi thích hợp |
-| **Authorization** | Principal có quyền thực hiện operation không? | Gọi API đặt hàng cho tenant khác | Security/authorization layer |
-| **WS-Security** | Chữ ký, token, timestamp và các phần đã ký có đáng tin không? | XML Signature sai, timestamp hết hạn | WSS4J/Spring-WS Security |
-| **TLS/transport** | Kết nối có đúng chứng chỉ và đối tác tin cậy không? | Hostname không khớp certificate | HTTP/TLS stack |
+| **XML well-formedness** | Is the XML syntactically valid? | Missing closing tag, undeclared prefix | XML parser / SOAP message factory |
+| **SOAP protocol** | Are Envelope and version right? | SOAP 1.2 sent to SOAP 1.1-only endpoint | Spring-WS, SOAP message factory |
+| **XSD schema validation** | Does payload match QNames, types, order, occurrences? | `quantity=-2`, missing `orderId` | `PayloadValidatingInterceptor`, schema-enabled JAXB, or JAXP `Validator` |
+| **JAXB/OXM mapping** | Can XML map to typed Java objects? | Missing root element, adapter mismatch | `Jaxb2Marshaller` |
+| **Bean/business validation** | Are values valid for the application? | Unregistered customer ID, total exceeds limit | Business service, Jakarta Bean Validation where appropriate |
+| **Authorization** | Can the principal invoke this operation? | Calling order API for another tenant | Security/authorization layer |
+| **WS-Security** | Are signatures, tokens, timestamps, signed parts trustworthy? | Invalid XML Signature, expired timestamp | WSS4J/Spring-WS Security |
+| **TLS/transport** | Are connection certificates and peer identity trusted? | Hostname mismatches certificate | HTTP/TLS stack |
 
-**XSD-valid không có nghĩa business-valid; JAXB-unmarshal thành công không có nghĩa XSD-valid; chữ ký hợp lệ không thay thế kiểm tra XSD.** Đây là điểm xuất phát để bố trí các kiểm tra, thay vì “bật tất cả mọi nơi” hoặc “chỉ cần JAXB”.
+**XSD-valid does not mean business-valid; successful JAXB unmarshalling does not mean XSD-valid; a valid signature does not replace XSD checks.** Use this principle to position checks intentionally rather than "turning everything on everywhere" or "relying on JAXB alone".
 
 ```mermaid
 flowchart TD
     A["HTTP SOAP request"] --> B["SOAP parse & protocol"]
-    B --> C["WS-Security / trust, nếu áp dụng"]
-    C --> D["XSD validation tại ranh giới được chọn"]
+    B --> C["WS-Security / trust, if applicable"]
+    C --> D["XSD validation at chosen boundary"]
     D --> E["JAXB / Spring OXM unmarshal"]
     E --> F["Business validation & authorization"]
-    F --> G["Thực thi nghiệp vụ"]
+    F --> G["Execute business logic"]
     G --> H["JAXB marshal response"]
-    H --> I["Response XSD validation nếu chính sách yêu cầu"]
+    H --> I["Response XSD validation if required by policy"]
     I --> J["SOAP response / Fault"]
 ```
 
-Sơ đồ thể hiện **phân lớp trách nhiệm**, không khẳng định mọi ứng dụng phải có chính xác thứ tự callback này. Thứ tự xác minh chữ ký, validate, dispatch và unmarshalling phụ thuộc hạ tầng Spring-WS, interceptor và policy; phải kiểm thử trên cấu hình runtime cụ thể. Đặc biệt với XML đã ký, không được biến đổi dữ liệu theo cách khiến nội dung thực thi nghiệp vụ khác với nội dung đã được xác minh.
+This diagram shows **layered responsibilities**, not an invariant callback order across every Spring-WS setup. Exact ordering of signature verification, validation, dispatch, and unmarshalling depends on Spring-WS infrastructure, interceptors, and policies; test against your concrete runtime configuration. Especially with signed XML, never transform data in a way that causes business logic to process content different from what was verified.
 
-## 2. Hợp đồng XSD làm tiêu chuẩn kiểm tra
+## 2. The XSD Contract as the Validation Standard
 
-Giả sử service `CreateOrder` nhận mã đơn hàng, số lượng và đơn giá. Hợp đồng chứa:
+Assume a `CreateOrder` service accepting order ID, quantity, and unit price. The contract contains:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -78,9 +78,9 @@ Giả sử service `CreateOrder` nhận mã đơn hàng, số lượng và đơn
 </xs:schema>
 ```
 
-Lưu dưới tên minh họa `src/main/resources/xsd/orders-v1.xsd`. Khi dùng WSDL document/literal, `wsdl:message` có thể tham chiếu hai **global elements** `CreateOrderRequest` và `CreateOrderResponse` trong namespace trên.
+Saved illustratively at `src/main/resources/xsd/orders-v1.xsd`. In document/literal WSDL, `wsdl:message` references the two **global elements** `CreateOrderRequest` and `CreateOrderResponse` in this namespace.
 
-### 2.1. Request hợp lệ
+### 2.1. Valid Request
 
 ```xml
 <o:CreateOrderRequest xmlns:o="https://example.org/orders/v1">
@@ -90,40 +90,40 @@ Lưu dưới tên minh họa `src/main/resources/xsd/orders-v1.xsd`. Khi dùng W
 </o:CreateOrderRequest>
 ```
 
-Khi truyền qua SOAP, phần tử này nằm trong `soap:Body`, không phải toàn bộ `soap:Envelope` được đưa vào JAXB root object.
+Over SOAP, this element sits inside `soap:Body`; the full `soap:Envelope` is not bound as the JAXB root object.
 
-### 2.2. Những lỗi schema cần phát hiện
+### 2.2. Schema Errors to Catch
 
-| XML đầu vào | Vì sao sai XSD |
+| Input XML | Why It Fails XSD |
 | --- | --- |
-| Không có `orderId` | `minOccurs` mặc định là 1 |
-| `quantity` bằng `0` hoặc `-1` | Vi phạm `xs:positiveInteger` |
-| `orderId` bằng `ORDER-1` | Vi phạm pattern `ORD-[0-9]{4,12}` |
-| `unitPrice` trước `quantity` | Vi phạm `xs:sequence` |
-| Thẻ con `<orderId>` không namespace | Vi phạm `elementFormDefault="qualified"` |
-| Thêm `<promoCode>` vào cuối | Không có phần tử này trong XSD, không có wildcard |
-| `unitPrice` bằng `not-a-number` | Không biểu diễn được `xs:decimal` |
+| Missing `orderId` | Default `minOccurs` is 1 |
+| `quantity` is `0` or `-1` | Violates `xs:positiveInteger` |
+| `orderId` is `ORDER-1` | Violates pattern `ORD-[0-9]{4,12}` |
+| `unitPrice` before `quantity` | Violates `xs:sequence` |
+| Unqualified `<orderId>` child | Violates `elementFormDefault="qualified"` |
+| Extra `<promoCode>` at end | Element absent from XSD, no wildcard |
+| `unitPrice` is `not-a-number` | Invalid `xs:decimal` representation |
 
-**XSD không thể tự suy ra** `orderId` có tồn tại trong cơ sở dữ liệu, `unitPrice` có khớp bảng giá, hoặc người gửi có quyền đặt hàng. Những điều đó cần kiểm tra ở lớp nghiệp vụ và bảo mật.
+**The XSD cannot determine** whether `orderId` exists in the database, `unitPrice` matches the catalog, or the caller is authorized to order. Those checks belong in the business and security layers.
 
-### 2.3. Kiểu Java do JAXB ánh xạ
+### 2.3. Java Types Mapped by JAXB
 
-Khi sinh mã phù hợp Jakarta JAXB từ schema, các kiểu thường tương ứng:
+When generating Jakarta JAXB classes from the schema, common mappings are:
 
-| XSD | Java thường gặp | Lưu ý |
+| XSD | Typical Java Type | Note |
 | --- | --- | --- |
-| `xs:string` / `OrderIdType` | `String` | JAXB không mặc nhiên cưỡng chế mọi pattern nếu không bật validation |
-| `xs:positiveInteger` | `BigInteger` | Không giả định tự kiểm tra điều kiện dương nếu không validate XSD |
-| `xs:decimal` | `BigDecimal` | Tránh mất độ chính xác nếu dùng số tiền |
-| `xs:boolean` | `boolean` hoặc `Boolean` | Tùy generated binding và occurrence/nillability |
+| `xs:string` / `OrderIdType` | `String` | JAXB does not enforce patterns by default unless validation is enabled |
+| `xs:positiveInteger` | `BigInteger` | Do not assume positivity is checked without XSD validation |
+| `xs:decimal` | `BigDecimal` | Avoids precision loss for monetary values |
+| `xs:boolean` | `boolean` or `Boolean` | Depends on generated binding and occurrence/nillability |
 
-Không sửa kiểu Java tùy tiện rồi nghĩ XSD thay đổi theo. Trong contract-first, **schema là nguồn hợp đồng**; khi đổi schema, sinh lại lớp/binding và kiểm thử consumer hiện có.
+Never arbitrarily edit Java types and assume the XSD changes with them. In contract-first development, **the schema is the contract source**; when changing the schema, regenerate classes/bindings and test existing consumers.
 
-## 3. Marshalling, unmarshalling và validation trong OXM
+## 3. Marshalling, Unmarshalling, and Validation in OXM
 
-**Spring OXM** cung cấp các giao diện `org.springframework.oxm.Marshaller` và `Unmarshaller` để chuyển object ↔ XML thông qua `javax.xml.transform.Result`/`Source` (các kiểu thuộc JAXP/Java SE). `Jaxb2Marshaller` là implementation sử dụng Jakarta JAXB khi chạy với Spring Framework thế hệ Jakarta.
+**Spring OXM** provides `org.springframework.oxm.Marshaller` and `Unmarshaller` to convert objects ↔ XML via `javax.xml.transform.Result`/`Source` (JAXP/Java SE types). `Jaxb2Marshaller` is the implementation using Jakarta JAXB on Jakarta-era Spring Framework.
 
-Hai quá trình:
+Two operations:
 
 ```text
 Client Java object
@@ -137,43 +137,43 @@ SOAP Body XML
         Server Java object
 ```
 
-**Mặc định, JAXB mapping không nhất thiết thực hiện đầy đủ XSD validation.** Một object có field null dù schema đánh dấu required vẫn có thể được tạo hoặc đọc trong một số cấu hình; không được coi `@XmlElement(required=true)` là một “bộ lọc tất cả dữ liệu sai”.
+**By default, JAXB mapping does not necessarily perform full XSD validation.** Objects with `null` fields marked `required` in the schema can still be instantiated or unmarshalled in some configurations; never treat `@XmlElement(required=true)` as a "catch-all filter for bad data".
 
-### 3.1. API JAXB và runtime provider là hai thứ
+### 3.1. JAXB API and Runtime Provider Are Two Separate Things
 
-Một ứng dụng Spring Boot/Spring-WS dùng Jakarta JAXB thường cần các thành phần:
+A Spring Boot/Spring-WS application using Jakarta JAXB typically requires:
 
 ```text
-jakarta.xml.bind:jakarta.xml.bind-api       (API JAXB)
+jakarta.xml.bind:jakarta.xml.bind-api       (JAXB API)
 org.glassfish.jaxb:jaxb-runtime            (JAXB provider)
 org.springframework:spring-oxm             (Spring OXM)
 org.springframework.ws:spring-ws-core      (Spring-WS)
 ```
 
-Các dependency này có thể đã được starter/BOM kéo vào; kiểm tra **runtime dependency graph** thay vì khai báo trùng và override phiên bản không tương thích. Spring-WS dùng SAAJ hoặc message factory tương ứng để xử lý SOAP Envelope, không phải JAXB marshaller tạo Envelope.
+These dependencies may already be pulled in by starters/BOMs; inspect your **runtime dependency graph** rather than declaring duplicates or overriding incompatible versions. Spring-WS uses SAAJ or the configured message factory to handle the SOAP Envelope—the JAXB marshaller does not construct the Envelope.
 
-### 3.2. Khi nào JAXB thực hiện schema validation?
+### 3.2. When Does JAXB Perform Schema Validation?
 
-Ở JAXB cấp thấp, có thể tạo `Schema` và đặt vào `Marshaller`/`Unmarshaller` thông qua `setSchema(...)`. Spring OXM che giấu phần này bằng cấu hình trên `Jaxb2Marshaller`:
+At low-level JAXB, you can create a `Schema` and attach it to `Marshaller`/`Unmarshaller` via `setSchema(...)`. Spring OXM wraps this via configuration on `Jaxb2Marshaller`:
 
 ```java
 marshaller.setSchema(
         new ClassPathResource("xsd/orders-v1.xsd"));
 ```
 
-Khi schema được cấu hình, Spring OXM/JAXB có cơ chế validate tại **lần marshal/unmarshal** được gọi qua marshaller đó. Điều kiện và chi tiết lỗi có thể phụ thuộc provider, `ValidationEventHandler` và loại XML source; cần kiểm thử trên runtime thực.
+When a schema is configured, Spring OXM/JAXB validates during **marshalling/unmarshalling calls** routed through that marshaller. Exact error conditions and details depend on the provider, `ValidationEventHandler`, and XML source type; verify on your actual runtime.
 
-Điểm khác nhau:
+Distinctions:
 
-- **Validation lúc unmarshalling:** XML bên ngoài có đúng schema khi chuyển thành object?
-- **Validation lúc marshalling:** Java object chuẩn bị gửi ra có tạo được XML phù hợp schema không?
-- **Validation trên toàn SOAP request/response:** được thực hiện tại boundary thông điệp qua interceptor riêng nếu được cấu hình.
+- **Validation during unmarshalling:** does incoming external XML match the schema when read into objects?
+- **Validation during marshalling:** does the outbound Java object serialize into schema-compliant XML?
+- **Validation across full SOAP request/response:** performed at the message boundary via a dedicated interceptor if configured.
 
-Một bean `Jaxb2Marshaller` có schema **không tự bật** validation trong toàn bộ Spring-WS server nếu endpoint/adapter của server không dùng bean đó. Ngược lại, interceptor XSD không tự làm mọi lần marshal của một SOAP client khác đều được validate.
+A schema-configured `Jaxb2Marshaller` bean **does not automatically enable** validation across the entire Spring-WS server if server endpoints/adapters do not use that bean. Conversely, a server XSD interceptor does not automatically validate marshalling inside a separate SOAP client.
 
-## 4. Cấu hình `Jaxb2Marshaller` có XSD
+## 4. Configuring `Jaxb2Marshaller` with an XSD
 
-Giả sử có `CreateOrderRequest` và `CreateOrderResponse` được sinh từ XSD. Bean Spring OXM:
+Assume `CreateOrderRequest` and `CreateOrderResponse` are generated from the XSD. Spring OXM bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -193,7 +193,7 @@ public class OrderOxmConfiguration {
         marshaller.setSchema(
                 new ClassPathResource("xsd/orders-v1.xsd"));
 
-        // Payload không cần DTD hay external entities.
+        // Payloads do not need DTDs or external entities.
         marshaller.setSupportDtd(false);
         marshaller.setProcessExternalEntities(false);
         return marshaller;
@@ -201,45 +201,45 @@ public class OrderOxmConfiguration {
 }
 ```
 
-Trong Spring IoC, container khởi tạo bean và vòng đời phù hợp. Nếu tạo `Jaxb2Marshaller` bằng `new` trong unit test, cần cấu hình đầy đủ và gọi `afterPropertiesSet()` trước khi dùng.
+Under Spring IoC, the container initializes the bean and manages its lifecycle. If instantiating `Jaxb2Marshaller` with `new` inside a unit test, configure all properties and invoke `afterPropertiesSet()` before use.
 
-**Điều kiện để ví dụ hoạt động:**
+**Prerequisites for this example to work:**
 
-1. Hai class được sinh/ánh xạ từ đúng schema, namespace và phiên bản Jakarta JAXB.
-2. File `xsd/orders-v1.xsd` có trong classpath.
-3. `JAXBContext` hỗ trợ root elements cần marshal/unmarshal; generated model có thể sử dụng `ObjectFactory` và `JAXBElement<?>` thay cho `@XmlRootElement`.
-4. JAXB API và runtime provider cùng hệ/phiên bản tương thích.
-5. Nếu schema nhập nhiều XSD, cần cấu hình toàn bộ schema graph và cơ chế resolve tài liệu phụ đáng tin cậy.
+1. Both classes are generated/mapped from the matching schema, namespace, and Jakarta JAXB version.
+2. `xsd/orders-v1.xsd` is present on the classpath.
+3. `JAXBContext` recognizes the root elements to marshal/unmarshal; generated models may use `ObjectFactory` and `JAXBElement<?>` instead of `@XmlRootElement`.
+4. JAXB API and runtime provider share a compatible generation/version.
+5. If the schema imports multiple XSDs, configure the full schema graph and a trusted secondary-document resolution mechanism.
 
-### 4.1. Vì sao giữ một bean marshaller?
+### 4.1. Why Reuse a Single Marshaller Bean?
 
-Tạo `JAXBContext` có thể tốn chi phí xây metadata. `Jaxb2Marshaller` là component Spring dùng lại được và có thể quản lý việc tạo các instance `Marshaller`/`Unmarshaller` cấp thấp khi gọi. **Không khởi tạo `JAXBContext`/`Jaxb2Marshaller` mới trong mỗi HTTP request** chỉ để bật schema validation.
+Building a `JAXBContext` incurs metadata-scanning cost. `Jaxb2Marshaller` is a reusable Spring component that manages creating low-level `Marshaller`/`Unmarshaller` instances per invocation. **Never create a new `JAXBContext`/`Jaxb2Marshaller` on every HTTP request** just to enable schema validation.
 
-Không tự chia sẻ một instance `jakarta.xml.bind.Marshaller` hoặc `Unmarshaller` mutable giữa nhiều thread. `JAXBContext` và Spring-managed `Jaxb2Marshaller` có chính sách tái sử dụng khác với object cấp thấp có property mutable.
+Never share a single mutable `jakarta.xml.bind.Marshaller` or `Unmarshaller` instance across threads. `JAXBContext` and Spring-managed `Jaxb2Marshaller` have different thread-safety guarantees than low-level objects with mutable properties.
 
-### 4.2. XSD import/include và vị trí nguồn schema
+### 4.2. XSD `import`/`include` and Schema Source Locations
 
-Schema thường dùng `xs:include`/`xs:import`:
+Schemas often use `xs:include`/`xs:import`:
 
 ```xml
 <xs:include xmlns:xs="http://www.w3.org/2001/XMLSchema"
             schemaLocation="order-types.xsd"/>
 ```
 
-Đường dẫn tương đối có thể được giải theo base URI của schema gốc và cách `SchemaFactory`/Spring cung cấp tài nguyên. Nếu muốn khóa môi trường production khỏi mạng ngoài, hãy đóng gói XSD vào classpath hoặc dùng resolver/allowlist được kiểm soát.
+Relative paths resolve against the root schema's base URI and how `SchemaFactory`/Spring supplies resources. To lock production down from external network access, package XSDs on the classpath or use a controlled resolver/allowlist.
 
-**Không bật truy cập mọi URL/file** chỉ để schema load được. Tách hai thời điểm:
+**Never enable unrestricted URL/file access** just so schemas load. Separate two moments:
 
-- **Khởi tạo schema từ nguồn đáng tin:** resolve XSD import/include đã duyệt.
-- **Validate dữ liệu runtime không tin cậy:** cấm DTD/external entity hoặc tài nguyên ngoài không được cho phép.
+- **Loading schemas from trusted sources:** resolve approved XSD imports/includes.
+- **Validating untrusted runtime data:** forbid DTDs, external entities, and unapproved external resources.
 
-Một bộ schema tham chiếu tới URL không truy cập được có thể làm **bean khởi tạo thất bại**; đó là lỗi cấu hình server, không phải XML request của client sai.
+A schema referencing an unreachable URL can cause **bean initialization to fail**; that is a server configuration error, not a client XML error.
 
-## 5. Kiểm tra tại ranh giới SOAP bằng `PayloadValidatingInterceptor`
+## 5. Validating at the SOAP Boundary with `PayloadValidatingInterceptor`
 
-Spring-WS hỗ trợ kiểm tra payload của SOAP request/response tại pipeline xử lý endpoint bằng `PayloadValidatingInterceptor`, thay vì buộc mỗi endpoint tự đọc và validate XML.
+Spring-WS supports validating SOAP request/response payloads at the endpoint pipeline using `PayloadValidatingInterceptor`, instead of forcing every endpoint to parse and validate XML manually.
 
-Ví dụ có thể cấu hình hai bean schema và interceptor:
+Example configuring schema and interceptor beans:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -271,7 +271,7 @@ public class OrderValidationBeans {
 }
 ```
 
-Để interceptor chạy, **phải đăng ký** nó vào pipeline:
+To make the interceptor run, **it must be registered** in the pipeline:
 
 ```java
 import java.util.List;
@@ -299,13 +299,13 @@ public class OrderValidationConfigurer implements WsConfigurer {
 }
 ```
 
-Hai class `public` ở trên thuộc **hai file Java riêng**. Cách tách bean và configurer giúp minh họa rõ vòng đời, tránh tình huống inject một bean được định nghĩa trong chính `@Configuration` đang chờ xây dựng. Trong ứng dụng có nhiều interceptor, thứ tự `addInterceptors` cần được xác nhận với security và policy thật.
+These two `public` classes belong in **separate Java files**. Separating bean definitions from the configurer clarifies lifecycle dependencies and avoids injecting a bean defined inside the `@Configuration` currently being constructed. In applications with multiple interceptors, verify `addInterceptors` order against real security and policy requirements.
 
-### 5.1. Interceptor xác thực phần nào?
+### 5.1. What Does the Interceptor Validate?
 
-`PayloadValidatingInterceptor` chủ yếu validate **payload XML**, tức phần tử nghiệp vụ bên trong SOAP Body. Nó **không mặc định validate toàn bộ SOAP Envelope, HTTP headers hoặc mọi SOAP Header**. Với header riêng như `RequestContext`, cần validator/header processing phù hợp. Với `wsse:Security`, validation XSD cũng **không thay thế** kiểm tra chữ ký, token, timestamp hay certificate trust.
+`PayloadValidatingInterceptor` primarily validates the **XML payload**, i.e., the business element inside the SOAP Body. It **does not automatically validate the entire SOAP Envelope, HTTP headers, or arbitrary SOAP Headers**. Custom headers like `RequestContext` need dedicated header processing/validation. For `wsse:Security`, XSD validation also **does not replace** verifying signatures, tokens, timestamps, or certificate trust.
 
-Ví dụ server nhận:
+Example server input:
 
 ```xml
 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
@@ -321,31 +321,31 @@ Ví dụ server nhận:
 </s:Envelope>
 ```
 
-SOAP Envelope có thể được parse hợp lệ, nhưng Body sai thứ tự `xs:sequence`. Interceptor dùng đúng XSD sẽ từ chối request theo cơ chế xử lý validation errors. **Không cần endpoint truy vấn database mới phát hiện lỗi này.**
+The SOAP Envelope parses cleanly, yet the Body violates `xs:sequence` ordering. An interceptor configured with the right XSD rejects the request per its validation error handling. **The endpoint does not need to query a database to catch this error.**
 
-### 5.2. Request validation và response validation
+### 5.2. Request Validation and Response Validation
 
-| `validateRequest` | `validateResponse` | Ý nghĩa |
+| `validateRequest` | `validateResponse` | Meaning |
 | --- | --- | --- |
-| true | false | Kiểm tra đầu vào tại ingress; không kiểm tra XML trả ra |
-| false | true | Kiểm tra output; không thay thế bảo vệ request từ bên ngoài |
-| true | true | Kiểm tra cả hai chiều ở ranh giới endpoint |
-| false | false | Không kiểm tra XSD qua interceptor này |
+| true | false | Validates inbound requests at ingress; does not validate outbound XML |
+| false | true | Validates outbound output; does not replace protecting against external requests |
+| true | true | Validates both directions at the endpoint boundary |
+| false | false | Performs no XSD validation via this interceptor |
 
-Chọn phương án theo rủi ro và vị trí các phép kiểm tra khác; **không tắt request validation chỉ vì có business validation**. Với response validation, lỗi thường phản ánh **bug server hoặc lệch hợp đồng**; logging/exception mapping và việc có thể trả một SOAP Fault đúng đắn phụ thuộc vòng đời response và cấu hình framework.
+Pick settings based on risk and where other checks run; **never disable request validation simply because business validation exists**. For response validation, failures usually indicate a **server bug or contract drift**; logging/exception mapping and whether a clean SOAP Fault can be emitted depend on response lifecycle and framework configuration.
 
-Nếu một ứng dụng có nhiều operation, không nhất thiết một schema duy nhất phù hợp mọi payload. Cần đăng ký interceptor đúng phạm vi hoặc cung cấp tập schema cần thiết theo cấu hình, rồi kiểm tra request của từng operation.
+If an application exposes multiple operations, a single schema may not fit every payload. Scope interceptors properly or configure a schema set covering the operations, then test requests for every operation.
 
-## 6. Có nên vừa validate trong OXM, vừa dùng interceptor?
+## 6. Should You Validate in Both OXM and the Interceptor?
 
-Không có câu trả lời “luôn luôn bật cả hai” hoặc “chỉ dùng một lớp trong mọi trường hợp”. Hãy nhìn **nguồn dữ liệu**, **điểm tin cậy**, **thành phần đang thực sự dùng marshaller**, và **lợi ích kiểm tra thứ hai**.
+There is no universal "always enable both" or "only use one layer" rule. Evaluate **data sources**, **trust boundaries**, **which components actually invoke the marshaller**, and **what a second pass buys you**.
 
-### 6.1. Mô hình A: validate SOAP Body ở ingress/egress
+### 6.1. Model A: Validate SOAP Body at Ingress/Egress
 
 ```text
 SOAP Request
   → PayloadValidatingInterceptor (XSD request)
-  → JAXB unmarshal (mapping, không bật schema lại)
+  → JAXB unmarshal (mapping, without re-enabling schema)
   → Business validation / authorization
   → Service
   → JAXB marshal response
@@ -353,82 +353,82 @@ SOAP Request
   → SOAP Response
 ```
 
-Phù hợp khi:
+Appropriate when:
 
-- Mọi request qua endpoint đều được kiểm tra ở biên SOAP.
-- Endpoint adapter chuyển payload thành object Java và không cần schema validation lại trong cùng pipeline.
-- Muốn có một nơi nhất quán để sinh lỗi request hợp đồng.
-- Muốn kiểm tra response được gửi ra có đúng XSD hay không.
+- All endpoint requests are validated at the SOAP boundary.
+- The endpoint adapter maps payloads to Java objects without needing duplicate schema checks inside the same pipeline.
+- You want one consistent place to raise contract request errors.
+- You want to verify outbound responses conform to the XSD.
 
-Ở mô hình này, `Jaxb2Marshaller` dùng cho server **có thể không cần `setSchema(...)`** nếu đã chứng minh interceptor sẽ chạy và bao phủ đúng payload. **Không gỡ schema khỏi marshaller dùng ở luồng khác** (ví dụ client, job xử lý XML ngoại tuyến) mà không kiểm tra trust boundary của luồng đó.
+In this model, the server's `Jaxb2Marshaller` **may omit `setSchema(...)`** once you verify the interceptor runs and covers the payloads. **Never remove the schema from a marshaller shared with other flows** (e.g., clients or offline XML jobs) without checking those flows' trust boundaries.
 
-### 6.2. Mô hình B: validate ngay trong OXM
+### 6.2. Model B: Validate Directly in OXM
 
 ```text
-Nguồn XML ngoài SOAP / client XML response
+Non-SOAP XML source / client XML response
   → Jaxb2Marshaller.unmarshal(Source) + Schema
   → Business validation
   → Java object
 
-Java object chuẩn bị xuất XML
+Java object ready for XML output
   → Jaxb2Marshaller.marshal(... ) + Schema
   → XML output
 ```
 
-Phù hợp khi:
+Appropriate when:
 
-- Cùng marshaller được gọi trực tiếp từ batch job, message consumer, SOAP client hoặc nơi không có `PayloadValidatingInterceptor`.
-- Muốn ràng buộc “XML nào qua component OXM này đều phải khớp schema”.
-- Cần phát hiện object Java sai XSD trước khi truyền ra ngoài.
+- The same marshaller is invoked directly by batch jobs, message consumers, SOAP clients, or paths lacking `PayloadValidatingInterceptor`.
+- You want an invariant that "any XML passing through this OXM component must match the schema".
+- You need to catch XSD-invalid Java objects before emitting them externally.
 
-**Giới hạn:** không có cơ sở khẳng định validator ở marshaller của client sẽ kiểm soát mọi request đi vào **server**. Mỗi bean/adapter và đường dữ liệu phải được kiểm tra riêng.
+**Limitation:** a schema on a client marshaller does not protect **server** endpoints. Verify every bean, adapter, and data path independently.
 
-### 6.3. Mô hình C: hai lượt validate có chủ đích
+### 6.3. Model C: Intentional Two-Pass Validation
 
-Vẫn có trường hợp cần kiểm tra thêm:
+There are legitimate cases for validating again:
 
-1. SOAP ingress validate XSD để trả lỗi chuẩn cho đối tác.
-2. Ứng dụng chuyển đổi dữ liệu hoặc sửa object theo nghiệp vụ.
-3. Trước khi xuất bản sang một **hợp đồng khác** hoặc **trust boundary khác**, validate lại XML tạo ra.
+1. SOAP ingress validates XSD to return standard errors to partners.
+2. The application transforms data or mutates objects per business logic.
+3. Before publishing to a **different contract** or crossing a **different trust boundary**, validate the newly produced XML.
 
-Khi đó hai lượt kiểm tra **không trùng chức năng** vì dữ liệu hoặc điều kiện tin cậy đã thay đổi. Tương tự, response validation là kiểm tra **đầu ra mới được tạo**, không phải validate lại nguyên request.
+Here the two passes **do not duplicate work**, because the data or trust boundary changed. Likewise, response validation checks **newly generated output**, not the original request.
 
-Ngược lại, chạy cùng một schema validation trên **cùng payload không thay đổi** ngay trước JAXB unmarshal rồi chạy lại trong JAXB unmarshal, không có thêm logic hay thay đổi trust boundary, có thể chỉ tiêu tốn tài nguyên.
+Conversely, running identical schema validation on the **exact same unchanged payload** right before JAXB unmarshalling and then again inside JAXB unmarshalling—with no intervening logic or trust-boundary change—simply wastes resources.
 
-### 6.4. Ma trận quyết định
+### 6.4. Decision Matrix
 
-| Bối cảnh | Nơi validate XSD chính | Có cần lượt khác? |
+| Context | Primary XSD Validation Point | Second Pass Needed? |
 | --- | --- | --- |
-| SOAP server contract-first, ingress rõ ràng | `PayloadValidatingInterceptor` request | Không mặc định bật schema lại trên cùng XML ở JAXB |
-| SOAP server cần đảm bảo response đúng hợp đồng | Interceptor response **hoặc** OXM marshal có schema | Chọn một nơi chính; bổ sung khác khi có lý do |
-| SOAP client nhận response đối tác không tin cậy | OXM unmarshal có schema hoặc validation biên client riêng | Cần bảo vệ client; interceptor endpoint server không bao phủ |
-| Batch job đọc XML từ file đối tác | JAXB/JAXP validator ngay tại ingestion | Không có SOAP interceptor |
-| XML đã được kiểm tra nhưng sau đó biến đổi | Validate output ở boundary mới | Có, vì dữ liệu đã thay đổi |
-| Business service nhận Java object từ nhiều nguồn | Business validation, authorization | XSD validation chỉ ở các nguồn XML cần hợp đồng |
-| SOAP Header tùy chỉnh cần schema riêng | Header marshaller/validator | `PayloadValidatingInterceptor` Body không đủ |
-| WS-Security có chữ ký | Security interceptor với signed-part policy | XSD validation vẫn cần nếu dữ liệu phải theo schema |
+| Contract-first SOAP server with clear ingress | `PayloadValidatingInterceptor` request | Do not re-enable schema on identical XML in JAXB by default |
+| SOAP server guaranteeing contract-compliant responses | Interceptor response **or** schema-enabled OXM marshal | Pick one primary point; add another only with reason |
+| SOAP client receiving untrusted partner responses | Schema-enabled OXM unmarshal or dedicated client boundary validation | Client protection needed; server endpoint interceptor does not cover it |
+| Batch job reading XML from partner files | JAXB/JAXP validator right at ingestion | No SOAP interceptor exists |
+| Validated XML subsequently transformed | Validate output at new boundary | Yes, because the data changed |
+| Business service accepting Java objects from many sources | Business validation, authorization | XSD validation only on XML sources needing contract enforcement |
+| Custom SOAP Header needing its own schema | Header marshaller/validator | Body-focused `PayloadValidatingInterceptor` is not enough |
+| Signed WS-Security messages | Security interceptor with signed-part policy | XSD validation still needed if data must conform to schema |
 
-Đây là **khung quyết định**, không phải cấu hình mặc định bắt buộc của Spring-WS. Khi có yêu cầu tuân thủ, hệ thống phải lập hồ sơ điểm kiểm tra và bằng chứng kiểm thử; tối ưu hiệu năng không được đánh đổi bằng việc bỏ một kiểm soát bảo mật được yêu cầu.
+This is a **decision framework**, not a mandatory Spring-WS default. When compliance rules apply, document checkpoints and test evidence; performance tuning must never trade away required security controls.
 
-## 7. Tránh parse và tiêu thụ `Source` lặp
+## 7. Avoiding Duplicate Parsing and `Source` Consumption Bugs
 
-Validation không chỉ tiêu tốn CPU: tùy representation, việc **đọc lại XML** có thể làm hỏng pipeline.
+Validation costs more than CPU: depending on representation, **re-reading XML** can break the pipeline.
 
-### 7.1. `StreamSource` và `StAXSource` thường tiêu thụ một lần
+### 7.1. `StreamSource` and `StAXSource` Are Typically Single-Use
 
 ```java
-// MẪU DỄ LỖI nếu Source chứa Reader/InputStream một lần.
+// ERROR-PRONE PATTERN if Source wraps a single-use Reader/InputStream.
 Source payload = new StreamSource(inputReader);
 schemaValidator.validate(payload);
-Object request = jaxbMarshaller.unmarshal(payload); // Có thể đã EOF!
+Object request = jaxbMarshaller.unmarshal(payload); // May hit EOF!
 ```
 
-Một `StreamSource` bao `Reader` hoặc `InputStream` không tự tạo một bản copy có thể đọc lại. `StAXSource` phụ thuộc cursor/event reader có trạng thái. Sau khi validator đọc đến cuối, lần unmarshal tiếp theo có thể chỉ thấy EOF hoặc cursor sai vị trí.
+A `StreamSource` wrapping a `Reader` or `InputStream` does not automatically buffer a re-readable copy. `StAXSource` relies on a stateful cursor/event reader. After the validator reads to the end, the subsequent unmarshal call may encounter EOF or a mispositioned cursor.
 
-Nếu cần hai lượt độc lập, mở lại nguồn:
+If two independent passes are required, reopen the source:
 
 ```java
-String xml = /* XML đã kiểm tra kích thước và lưu có chủ đích */;
+String xml = /* Size-checked XML intentionally buffered */;
 try (StringReader r1 = new StringReader(xml);
      StringReader r2 = new StringReader(xml)) {
     validator.validate(new StreamSource(r1));
@@ -436,14 +436,14 @@ try (StringReader r1 = new StringReader(xml);
 }
 ```
 
-Ví dụ giả định `validator` là JAXP `javax.xml.validation.Validator`, `marshaller` là Spring OXM và các import đã có. Cách này **đọc hai lần**, không phải tối ưu mặc định: chỉ dùng khi thật sự cần hoặc khi API không thể chia sẻ kết quả. Với XML lớn, không nên buffer nguyên văn tùy ý trong `String` hoặc log toàn bộ để “dễ validate”.
+This snippet assumes `validator` is a JAXP `javax.xml.validation.Validator`, `marshaller` is Spring OXM, and imports are present. This **reads twice** and is not a default optimization: use it only when genuinely needed or when APIs cannot share results. For large XML payloads, avoid buffering unbounded raw `String`s or logging full payloads for "convenience".
 
-### 7.2. DOM có thể đọc lại nhưng giữ cây trong RAM
+### 7.2. DOM Can Be Re-Read, Yet Holds the Tree in RAM
 
-Nếu cần nhiều phép kiểm tra/tra cứu trên một tài liệu nhỏ hoặc vừa, có thể parse DOM an toàn một lần, tạo `DOMSource` và tái sử dụng cây:
+When multiple checks or lookups target a small-to-medium document, parse DOM safely once, create `DOMSource`s, and reuse the tree:
 
 ```java
-Document document = /* DOM được parse bằng parser an toàn */;
+Document document = /* DOM parsed with a hardened parser */;
 Source sourceForValidation = new DOMSource(document);
 Source sourceForMapping = new DOMSource(document);
 
@@ -451,34 +451,34 @@ validator.validate(sourceForValidation);
 Object request = marshaller.unmarshal(sourceForMapping);
 ```
 
-DOM giúp tránh đọc lại byte stream, nhưng **không loại bỏ hoàn toàn chi phí duyệt schema hoặc JAXB**; mỗi consumer vẫn xử lý cây theo trách nhiệm riêng. DOM tree mutable không nên chia sẻ giữa request hay sửa sau khi xác minh chữ ký mà không kiểm soát.
+DOM avoids re-parsing the byte stream, yet **does not eliminate schema traversal or JAXB costs**; each consumer still processes the tree for its own job. Never share mutable DOM trees across requests or mutate them after signature verification without strict control.
 
-### 7.3. Spring-WS message factory và interceptor có thể buffer
+### 7.3. Spring-WS Message Factories and Interceptors May Buffer
 
-Trong pipeline SOAP thực, `SaajSoapMessageFactory` hoặc provider khác có thể đã biểu diễn message dưới dạng cấu trúc lưu trong bộ nhớ; interceptor và JAXB có thể đọc payload từ đó. Vì vậy “bật interceptor + JAXB” **không phải lúc nào cũng có nghĩa parse lại byte HTTP đúng hai lần**. Nhưng có thể có nhiều lượt duyệt XML, tạo object tạm hoặc canonicalization.
+In live SOAP pipelines, `SaajSoapMessageFactory` or similar providers may already hold the message in an in-memory tree; interceptors and JAXB can read the payload from that representation. Thus "enabling interceptor + JAXB" **does not always mean parsing raw HTTP bytes twice**. However, multiple XML tree traversals, temporary objects, or canonicalization passes can still occur.
 
-Hãy **đo đạc pipeline thật** trước khi kết luận:
+**Measure the real pipeline** before drawing conclusions:
 
-- CPU khi validate request/response ở một nơi so với hai nơi.
-- Bộ nhớ/GC khi xử lý XML nhiều phần tử.
-- Số lần chuyển đổi `Source`, `Result`, DOM và JAXB object.
-- Chi phí xác thực chữ ký WS-Security và schema import.
-- Thời gian phản hồi P95/P99 với payload đại diện.
+- CPU with request/response validation in one place versus two places.
+- Memory/GC under XML with many elements.
+- Number of conversions among `Source`, `Result`, DOM, and JAXB objects.
+- Cost of WS-Security signature verification and schema imports.
+- P95/P99 latency on representative payloads.
 
-Không khẳng định `StAXSource` luôn nhanh hơn DOM hoặc `StreamSource` luôn tiết kiệm RAM; consumer phía sau có thể materialize toàn bộ document.
+Never claim `StAXSource` is always faster than DOM or `StreamSource` always saves RAM; a downstream consumer may materialize the entire document anyway.
 
-## 8. Tránh tạo lại schema và JAXBContext
+## 8. Avoiding Recreating Schemas and `JAXBContext`
 
-Một phép validate thường có hai loại chi phí:
+Validation incurs two kinds of cost:
 
-1. **Chi phí chuẩn bị:** đọc/biên dịch XSD, resolve import/include, tạo metadata JAXB.
-2. **Chi phí trên mỗi request:** parser đọc XML, validator kiểm tra nội dung, JAXB tạo object hoặc serialize output.
+1. **Setup cost:** reading/compiling XSDs, resolving imports/includes, building JAXB metadata.
+2. **Per-request cost:** parser reading XML, validator checking content, JAXB instantiating objects or serializing output.
 
-Không nên tạo `SchemaFactory.newSchema(...)` hoặc `JAXBContext.newInstance(...)` trong mỗi endpoint invocation nếu schema/model không đổi.
+Never call `SchemaFactory.newSchema(...)` or `JAXBContext.newInstance(...)` on every endpoint invocation when schemas/models are static.
 
-### 8.1. Dùng schema được quản lý theo vòng đời ứng dụng
+### 8.1. Manage Schemas Across the Application Lifecycle
 
-Với Spring, quản lý `XsdSchema` hoặc `Jaxb2Marshaller` thành bean là cách thông dụng để không cấu hình lại ở từng request. Với JAXP:
+In Spring, registering `XsdSchema` or `Jaxb2Marshaller` as beans avoids per-request reconfiguration. In plain JAXP:
 
 ```java
 import javax.xml.XMLConstants;
@@ -496,12 +496,12 @@ public Schema loadTrustedSchema(File xsd) throws Exception {
 }
 ```
 
-`File` phải là đường dẫn đến **XSD đáng tin cậy đã được đóng gói/kiểm soát**, không phải đường dẫn do client tùy ý gửi. Ví dụ khóa truy cập external schema tuyệt đối; nếu schema có import/include hợp lệ cần resolver được kiểm soát, không nới quyền truy cập ngoài một cách bừa bãi.
+`File` must point to a **packaged, controlled trusted XSD**, never a client-supplied path. This example blocks external schemas outright; if a schema uses valid imports/includes, configure a controlled resolver rather than opening external access broadly.
 
-`Schema` (JAXP) có thể được tạo một lần và dùng làm nguồn tạo nhiều validator. Nhưng **`Validator` không dành để dùng chung giữa các thread đồng thời**:
+A JAXP `Schema` can be compiled once and used to spawn many validators. However, **`Validator` must not be shared concurrently across threads**:
 
 ```java
-Schema sharedSchema = /* biên dịch khi khởi tạo ứng dụng */;
+Schema sharedSchema = /* compiled at application startup */;
 
 public void validateOne(
         Source xml, Schema sharedSchema) throws Exception {
@@ -513,19 +513,19 @@ public void validateOne(
 }
 ```
 
-Đoạn này giả định `Source`, `Schema` và `XMLConstants` đã import; mục đích là tách **biên dịch schema một lần** khỏi **Validator theo mỗi lượt xử lý**. Không sửa cấu hình `Validator` mutable đang được nhiều request dùng chung.
+This snippet assumes `Source`, `Schema`, and `XMLConstants` are imported; the point is separating **one-time schema compilation** from **per-invocation `Validator`**. Never mutate configuration on a `Validator` shared across concurrent requests.
 
-### 8.2. Không tự dựng validator bên trong endpoint
+### 8.2. Never Build Validators Inside Endpoints
 
-Mẫu kém:
+Poor pattern:
 
 ```java
 @PayloadRoot(namespace = NS, localPart = "CreateOrderRequest")
 @ResponsePayload
 public CreateOrderResponse create(
         @RequestPayload CreateOrderRequest request) {
-    // Không nên: đọc XSD và biên dịch Schema ở mỗi request,
-    // trong khi interceptor đã validate cùng payload.
+    // Avoid: reading XSD and compiling Schema on every request
+    // while an interceptor already validates the same payload.
     Schema schema = SchemaFactory.newInstance(
         XMLConstants.W3C_XML_SCHEMA_NS_URI).newSchema(schemaFile);
     // ...
@@ -533,13 +533,13 @@ public CreateOrderResponse create(
 }
 ```
 
-Mẫu này gây thêm chi phí chuẩn bị XSD và còn không bảo đảm object `request` được validate đúng cách nếu chỉ có object mà không có XML `Source` tương ứng. Hãy đặt validation ở một boundary xác định, tổ chức bean dùng lại và để endpoint tập trung vào nghiệp vụ.
+This wastes XSD compilation time and does not even validate `request` cleanly if you only hold the Java object without the corresponding XML `Source`. Place validation at a clear boundary, manage reusable beans, and keep endpoints focused on business coordination.
 
-## 9. Bean Validation và business validation không phải XSD validation
+## 9. Bean Validation and Business Validation Are Not XSD Validation
 
-Java có các công cụ xác thực object như **Jakarta Bean Validation** (`jakarta.validation.Validator`), sử dụng annotation `@NotNull`, `@Size`, `@Positive`. Đây **không phải** JAXP `javax.xml.validation.Validator`.
+Java provides object validation tools like **Jakarta Bean Validation** (`jakarta.validation.Validator`) using `@NotNull`, `@Size`, and `@Positive`. This is **not** JAXP `javax.xml.validation.Validator`.
 
-Ví dụ DTO nội bộ:
+Example internal DTO:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -552,7 +552,7 @@ public record CreateOrderCommand(
 }
 ```
 
-Đây là kiểu command cho business layer, không nhất thiết là JAXB-generated DTO. Có thể ánh xạ `CreateOrderRequest` sang command, sau đó gọi:
+This is a command type for the business layer, not necessarily a JAXB-generated DTO. Map `CreateOrderRequest` to the command, then call:
 
 ```java
 import jakarta.validation.ConstraintViolation;
@@ -565,44 +565,44 @@ if (!errors.isEmpty()) {
 }
 ```
 
-Đoạn này giả định `beanValidator`, `command`, `Set` và exception ứng dụng đã được khai báo. Bean Validation cần một provider thích hợp (thường qua starter validation nếu đang dùng Spring Boot); thêm annotation/API không có nghĩa validator tự chạy.
+This snippet assumes `beanValidator`, `command`, `Set`, and the application exception are defined. Bean Validation requires a provider (typically via the Spring Boot validation starter); adding annotations alone does not run validation automatically.
 
-Khi XSD đã có `xs:positiveInteger` và command có `@Positive`, đó có vẻ là “kiểm tra hai lần”, nhưng **đối tượng và ranh giới khác nhau** có thể khiến cả hai hợp lý: XSD bảo vệ wire contract, Bean Validation bảo vệ một command Java nhận dữ liệu từ nhiều nguồn. Nếu command chỉ được xây từ XML đã chắc chắn qua schema validation và không biến đổi, có thể cân nhắc giảm kiểm tra trùng **khi đã chứng minh** không có đường vào khác và không có yêu cầu policy riêng.
+When the XSD specifies `xs:positiveInteger` and the command specifies `@Positive`, it may look like "checking twice", yet **distinct targets and boundaries** can justify both: XSD guards the wire contract, while Bean Validation guards a Java command fed from multiple entry points. If the command is constructed solely from schema-validated XML with no transformation, you may skip redundant checks **only after proving** no other entry paths exist and no separate policy mandates them.
 
-### 9.1. Quy tắc nghiệp vụ nằm ngoài XSD
+### 9.1. Business Rules Live Outside the XSD
 
-Ví dụ:
+For example:
 
-- `quantity > 0` là ràng buộc có thể đặt trong XSD.
-- `quantity <= inventoryAvailable` là ràng buộc phụ thuộc trạng thái kho hiện tại.
-- `orderId` đã tồn tại hay chưa là ràng buộc dữ liệu nghiệp vụ.
-- Người gọi có quyền xem tenant hoặc đặt hàng không là ràng buộc authorization.
-- Giá bán hiện tại có khớp `unitPrice` do client gửi hay không là kiểm tra nghiệp vụ, không nên chỉ tin số từ XML.
+- `quantity > 0` can live in the XSD.
+- `quantity <= inventoryAvailable` depends on live inventory state.
+- Whether `orderId` already exists is a business data invariant.
+- Whether the caller may access the tenant or place orders is an authorization rule.
+- Whether `unitPrice` matches the current catalog price is a business check; never trust client XML prices blindly.
 
-Không cố đưa tất cả điều kiện này vào XSD hoặc marshal object qua XML chỉ để dùng lại XSD validator.
+Never force all these conditions into the XSD or marshal objects back to XML just to reuse an XSD validator.
 
-## 10. SOAP Fault và cách báo lỗi validation
+## 10. SOAP Faults and Reporting Validation Errors
 
-Một nguyên tắc quan trọng là **phân biệt lỗi do consumer gửi sai hợp đồng** với lỗi **server cấu hình hoặc tạo output sai**.
+A key principle is **distinguishing consumer contract violations** from **server misconfigurations or invalid server outputs**.
 
-| Nguồn lỗi | Ví dụ | Phân loại thường dùng |
+| Error Source | Example | Common Classification |
 | --- | --- | --- |
-| SOAP Envelope sai version | SOAP 1.2 gửi tới endpoint SOAP 1.1 | Protocol/VersionMismatch |
-| Request sai XSD | `quantity=-1` | Client/Sender fault theo SOAP version |
-| Header sai cấu trúc theo policy | `RequestContext` thiếu correlation ID | Request/policy fault phù hợp |
-| Token hoặc chữ ký sai | WS-Security verification fail | Security fault/từ chối theo policy |
-| Business rule bị vi phạm | Hàng hết kho | Business fault/response đã được hợp đồng quy định |
-| JAXB mapping lỗi do model/schema server lệch | Không marshal được response | Server-side fault và log |
-| Response sai XSD | Server trả thiếu `accepted` | Bug server, không đổ lỗi client |
-| Không load được XSD do import URL chết | Schema configuration failure | Lỗi hạ tầng/khởi tạo server |
+| Wrong SOAP Envelope version | SOAP 1.2 sent to SOAP 1.1 endpoint | Protocol/VersionMismatch |
+| XSD-invalid request | `quantity=-1` | `Client`/`Sender` fault per SOAP version |
+| Policy-invalid Header structure | `RequestContext` missing correlation ID | Appropriate request/policy fault |
+| Invalid token or signature | WS-Security verification failure | Security fault/rejection per policy |
+| Violated business rule | Out of stock | Contract-defined business fault/response |
+| JAXB mapping failure from server model/schema drift | Unable to marshal response | Server-side fault and log |
+| XSD-invalid response | Server omits `accepted` | Server bug; do not blame client |
+| XSD fails to load due to dead import URL | Schema configuration failure | Server infrastructure/startup error |
 
-Với `PayloadValidatingInterceptor`, cách phát sinh SOAP Fault cho request validation errors và cách xử lý response validation errors phụ thuộc các hook và cấu hình của interceptor. Với `Jaxb2Marshaller`, lỗi có thể được bọc thành `XmlMappingException` hoặc exception cụ thể hơn. **Không giả định cả hai luôn sinh cùng SOAP Fault code/detail.**
+With `PayloadValidatingInterceptor`, how SOAP Faults are built for request validation errors and how response validation errors are handled depend on interceptor hooks and configuration. With `Jaxb2Marshaller`, errors may be wrapped in `XmlMappingException` or a more specific subtype. **Never assume both always produce the exact same SOAP Fault code and detail.**
 
-Trong Spring-WS có thể dùng exception resolver như `SoapFaultMappingExceptionResolver` để ánh xạ exception ứng dụng thành Fault có thể xử lý phía client. Tuy nhiên các lỗi ở tầng message parser, WS-Security hoặc trước endpoint mapping có thể đi qua đường xử lý khác; cần kiểm tra toàn pipeline.
+In Spring-WS, exception resolvers like `SoapFaultMappingExceptionResolver` map application exceptions into client-consumable Faults. However, failures in the message parser, WS-Security, or pre-mapping stages may take a different path; test the entire pipeline.
 
-**Không gửi stack trace, đường dẫn XSD nội bộ, token, certificate details hoặc nguyên văn payload nhạy cảm trong Fault.** Có thể báo mã lỗi, vị trí trường hợp lệ để hỗ trợ consumer, đồng thời ghi log server với correlation ID đã được chuẩn hóa.
+**Never include stack traces, internal XSD paths, tokens, certificate details, or raw sensitive payloads in Faults.** You may return safe error codes and approved field paths to help consumers while logging normalized correlation IDs server-side.
 
-### 10.1. Ví dụ Fault SOAP 1.1 cho request sai hợp đồng
+### 10.1. Example SOAP 1.1 Fault for a Contract-Invalid Request
 
 ```xml
 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
@@ -621,51 +621,51 @@ Trong Spring-WS có thể dùng exception resolver như `SoapFaultMappingExcepti
 </s:Envelope>
 ```
 
-Ví dụ này thể hiện một **Fault format có thể chọn trong hợp đồng**, không phải output mặc định cố định của `PayloadValidatingInterceptor`. Muốn có `detail` theo định dạng riêng, cần thiết kế schema/fault binding và exception resolver hoặc fault writer tương ứng. SOAP 1.2 dùng cấu trúc Fault khác; không sao chép nguyên `faultcode/faultstring` của SOAP 1.1.
+This illustrates a **contract-selectable Fault format**, not fixed default output from `PayloadValidatingInterceptor`. Producing a custom `detail` structure requires matching schema/fault bindings and a corresponding exception resolver or fault writer. SOAP 1.2 uses a different Fault layout; never copy SOAP 1.1 `faultcode`/`faultstring` verbatim.
 
-## 11. XML security: tối ưu không được tạo lỗ hổng
+## 11. XML Security: Optimization Must Not Create Vulnerabilities
 
-Giảm validate lặp **không đồng nghĩa tắt bảo vệ XML**. Có những kiểm tra khác nhau buộc phải giữ:
+Eliminating redundant validation **never means disabling XML protections**. Distinct security controls must remain intact:
 
-1. **Giới hạn resource** ở HTTP/message parser: kích thước request, độ sâu/nút XML, timeout và attachment policy.
-2. **DTD/external entity policy** ở parser, JAXB, DOM/StAX/transformer: ngăn XXE, SSRF hoặc đọc file tùy tiện.
-3. **XSD validation** ở nơi chấp nhận dữ liệu từ boundary ngoài, khi contract yêu cầu.
-4. **WS-Security verification** ở nơi nhận SOAP message: chữ ký, token, timestamp, signed parts và chứng chỉ.
-5. **Business authorization** sau khi identity đã được xác minh.
+1. **Resource limits** at HTTP/message parsers: request size, XML depth/node counts, timeouts, and attachment limits.
+2. **DTD/external entity policies** across parsers, JAXB, DOM/StAX/transformers: prevent XXE, SSRF, and arbitrary file reads.
+3. **XSD validation** where external untrusted data enters, as required by contract.
+4. **WS-Security verification** on incoming SOAP messages: signatures, tokens, timestamps, signed parts, and certificates.
+5. **Business authorization** after identity is verified.
 
-Ví dụ cấu hình an toàn JAXB:
+Example hardened JAXB configuration:
 
 ```java
 Jaxb2Marshaller marshaller = new Jaxb2Marshaller();
 marshaller.setSupportDtd(false);
 marshaller.setProcessExternalEntities(false);
-// Tiếp tục cấu hình JAXB classes và schema thích hợp.
+// Continue configuring JAXB classes and appropriate schema.
 ```
 
-Đây chỉ là cấu hình một component; nếu một interceptor hoặc transformer khác tự parse XML, **parser của nó cũng cần bảo vệ**. Không nghĩ `setSchema(...)` tự ngăn mọi XXE, vì việc giải quyết entity và schema imports có thể xảy ra trước hoặc ngoài lượt validation.
+This configures only one component; if another interceptor or transformer parses XML separately, **its parser must also be hardened**. Never assume `setSchema(...)` prevents all XXE attacks, because entity and schema import resolution can happen before or outside validation.
 
-### 11.1. Schema import từ nguồn đáng tin
+### 11.1. Trusted Schema Imports
 
-Với XSD nhiều file, có thể cần import/include địa phương. Hãy đóng gói schema, kiểm soát base URI và resolver/allowlist nếu cần. Không bật `ACCESS_EXTERNAL_SCHEMA="all"` cho dữ liệu không tin cậy chỉ để chữa lỗi schema không tìm thấy. Khi schema bundle sai, sửa **đường dẫn/cấu hình phân phối hợp đồng**, không giảm chính sách bảo vệ production.
+Multi-file XSDs may require local imports/includes. Package schemas locally and control base URIs and resolvers/allowlists where needed. Never set `ACCESS_EXTERNAL_SCHEMA="all"` for untrusted data just to work around missing-schema errors. When a schema bundle fails to resolve, fix **contract paths/packaging**, never weaken production security policies.
 
-### 11.2. Signed XML và validate theo đúng dữ liệu được xác minh
+### 11.2. Signed XML and Validating the Exact Verified Content
 
-Một SOAP message có chữ ký WS-Security có thể được validator/JAXB xử lý theo representation đã parse. Nếu một component **sửa hoặc thay thế** Body/Header giữa bước xác minh chữ ký và bước nghiệp vụ, nguy cơ xử lý nội dung khác với phần đã được ký xuất hiện. Vì thế:
+A WS-Security signed SOAP message may be processed by validators/JAXB via its parsed representation. If any component **mutates or swaps** the Body/Header between signature verification and business logic, you risk executing content different from what was signed. Therefore:
 
-- Dựa vào kết quả xác minh của security framework cho phần tử được ký.
-- Không tự tìm một node “cùng tên” rồi bỏ qua signed-part reference.
-- Không thay thế kiểm tra chữ ký bằng XSD validation: XSD chỉ kiểm tra schema.
-- Không serialize lại XML đã ký một cách tùy tiện để “validate lại cho chắc” nếu không hiểu ảnh hưởng tới chữ ký/canonicalization.
+- Rely on the security framework's verification outcome for the exact signed elements.
+- Never look up nodes solely by local name and ignore signed-part references.
+- Never substitute XSD validation for signature verification: XSD checks schema only.
+- Never arbitrarily re-serialize signed XML just to "re-validate to be sure" without understanding signature/canonicalization consequences.
 
-Việc có thêm một lượt validate XSD không sửa được lỗi xác thực chữ ký; đặt đúng tầng bảo mật quan trọng hơn tăng số lượt parse.
+Adding another XSD pass cannot fix broken signature verification; placing security at the right layer matters far more than extra parse passes.
 
-## 12. Kiểm thử XSD validation và hiệu năng trong OXM
+## 12. Testing XSD Validation and Performance in OXM
 
-Kiểm thử nên chứng minh **đúng dữ liệu**, **đúng điểm chặn**, **đúng thông báo lỗi**, đồng thời **không xử lý trùng không cần thiết**.
+Tests should prove **correct data handling**, **right rejection point**, **right error reporting**, and **no unnecessary duplicate work**.
 
-### 12.1. Unit test cho `Jaxb2Marshaller` có schema
+### 12.1. Unit Test for Schema-Enabled `Jaxb2Marshaller`
 
-Ví dụ một test kiểm tra XML vi phạm `xs:positiveInteger`:
+Example test rejecting XML that violates `xs:positiveInteger`:
 
 ```java
 import java.io.StringReader;
@@ -706,141 +706,141 @@ class OrderOxmValidationTest {
 }
 ```
 
-Test dùng Java text block (Java 15+), giả định generated JAXB classes đúng hợp đồng và provider tương thích. Lỗi validation cụ thể có thể là subtype của `XmlMappingException`; nếu provider hoặc ứng dụng cấu hình `ValidationEventHandler` khác mặc định, cần xác định chính sách ném lỗi trước khi viết assert.
+This test uses Java text blocks (Java 15+) and assumes compatible generated JAXB classes and provider. The exact validation exception may be a subtype of `XmlMappingException`; if your provider or app customizes `ValidationEventHandler`, verify its exception policy before writing assertions.
 
-Một test thành công cũng cần assert QName/namespace, dữ liệu đúng, rồi kiểm thử marshal response `accepted` và `orderId`. **Round-trip Java → XML → Java** không đủ chứng minh XSD đúng nếu cả hai chiều cùng sử dụng model sai schema.
+A happy-path test should also assert QNames/namespaces, valid values, and marshalling of `accepted` and `orderId` in the response. **Java → XML → Java round-tripping** does not prove XSD compliance if both sides share a schema-drifted model.
 
-### 12.2. Unit test business logic
+### 12.2. Unit Testing Business Logic
 
-Không cần marshal/unmarshal XML để test:
+No XML marshalling/unmarshalling is needed to test:
 
-- Không cho đặt quá số lượng tồn kho.
-- Không cho tạo đơn hàng cho tenant không có quyền.
-- Không cho áp dụng mức giá sai bảng giá.
+- Preventing orders exceeding available stock.
+- Preventing order creation for unauthorized tenants.
+- Rejecting unit prices deviating from the price list.
 
-Những test này nhận Java command/value object và chạy business service thuần; chỉ dùng XML test ở boundary nơi contract cần được chứng minh.
+These tests accept Java commands/value objects and exercise pure business services; keep XML tests at boundaries where contracts must be verified.
 
-### 12.3. Test SOAP boundary
+### 12.3. Testing the SOAP Boundary
 
-Với `MockWebServiceClient`:
+With `MockWebServiceClient`:
 
-- Gửi SOAP payload hợp lệ qua endpoint và assert response không có Fault.
-- Gửi XML sai `xs:sequence` hoặc `quantity=-1`; assert endpoint không thực hiện nghiệp vụ và có lỗi phù hợp.
-- Gửi payload sai namespace; xác nhận cách endpoint mapping/validation xử lý.
-- Cấu hình response sai XSD trong một ca giả lập; xác nhận lỗi server-side được quan sát đúng.
+- Send a valid SOAP payload through the endpoint and assert no Fault.
+- Send XML with wrong `xs:sequence` or `quantity=-1`; assert the endpoint skips business execution and returns the expected error.
+- Send a wrong-namespace payload; verify endpoint mapping/validation behavior.
+- Mock an XSD-invalid response in a test case; confirm server-side detection works as configured.
 
-Với `MockWebServiceServer` cho `WebServiceTemplate`:
+With `MockWebServiceServer` for `WebServiceTemplate`:
 
-- Kiểm tra XML được marshal trên request.
-- Kiểm tra response hợp lệ được unmarshal.
-- Kiểm tra SOAP Fault, SOAPAction và lỗi validation phía client nếu marshaller có schema.
+- Verify outbound request XML marshalling.
+- Verify valid response unmarshalling.
+- Verify SOAP Faults, `SOAPAction`, and client-side schema validation errors when the marshaller has a schema.
 
-Mock test không thay thế test end-to-end cho HTTP, SOAP version, TLS, proxy, WS-Security và runtime provider.
+Mock tests do not replace end-to-end tests for HTTP, SOAP versions, TLS, proxies, WS-Security, and runtime providers.
 
-### 12.4. Ma trận kiểm thử
+### 12.4. Test Matrix
 
-| Ca | Mục tiêu |
+| Case | Objective |
 | --- | --- |
-| XML well-formed nhưng sai `xs:sequence` | XSD validator từ chối |
-| XML thiếu `orderId` | Không tin annotation required đơn thuần |
-| `quantity=0` hoặc âm | Phát hiện facet `positiveInteger` |
-| XML sai namespace URI | Xác định lỗi QName/hợp đồng |
-| `unitPrice` không phải `xs:decimal` | Phát hiện sai kiểu |
-| XML có `xs:import` từ nguồn đáng tin | Schema resolver hoạt động theo policy |
-| XSD import trỏ URL không được phép | Không tự mở truy cập mạng ngoài |
-| JAXB mapping không bật schema | Chứng minh unmarshal thành công không đồng nghĩa XSD-valid |
-| JAXB mapping có schema | XML vi phạm hợp đồng bị từ chối |
-| Interceptor request có XSD | Endpoint không chạy với request sai |
-| Interceptor response có XSD | Output sai được ghi nhận/chặn theo policy |
-| OXM và interceptor cùng bật schema | Đo chi phí so với cấu hình một lớp |
-| XML `StreamSource` bị dùng lại | Phát hiện lỗi tiêu thụ source |
-| Concurrent requests | Không chia sẻ `Validator` hoặc `Unmarshaller` mutable sai cách |
-| SOAP Header `RequestContext` sai schema | Có validator header riêng khi cần |
-| WS-Security chữ ký sai nhưng XSD đúng | Security layer vẫn từ chối |
-| Business rule sai nhưng XSD đúng | Business validation vẫn từ chối |
-| SOAP Fault lỗi client/server | Mã lỗi và detail không rò thông tin |
+| Well-formed XML with wrong `xs:sequence` | XSD validator rejects |
+| XML missing `orderId` | Do not trust bare `required` annotation alone |
+| `quantity=0` or negative | Enforces `positiveInteger` facet |
+| Wrong XML namespace URI | Identifies QName/contract error |
+| Non-`xs:decimal` `unitPrice` | Catches datatype mismatch |
+| XML with `xs:import` from trusted source | Schema resolver obeys policy |
+| XSD import pointing to disallowed URL | Never opens external network connections |
+| JAXB mapping with schema disabled | Proves unmarshal success ≠ XSD-valid |
+| JAXB mapping with schema enabled | Contract-violating XML rejected |
+| Request interceptor with XSD | Endpoint never executes on invalid requests |
+| Response interceptor with XSD | Invalid output flagged/blocked per policy |
+| Schema enabled on both OXM and interceptor | Measure cost relative to single-layer validation |
+| Reused XML `StreamSource` | Catches single-use source exhaustion bug |
+| Concurrent requests | Avoids unsafe sharing of mutable `Validator` or `Unmarshaller` |
+| Schema-invalid SOAP Header `RequestContext` | Dedicated header validator where needed |
+| Valid XSD with invalid WS-Security signature | Security layer still rejects |
+| Valid XSD with violated business rule | Business validation still rejects |
+| Client/server SOAP Faults | Codes and details leak no internal data |
 
-### 12.5. Benchmark có ý nghĩa
+### 12.5. Meaningful Benchmarking
 
-Để đánh giá xử lý lặp, tạo ít nhất ba cấu hình thử:
+To evaluate duplicate processing, set up at least three configurations:
 
-| Cấu hình | Điểm kiểm tra XSD |
+| Configuration | XSD Check Point |
 | --- | --- |
-| A | Chỉ interceptor tại SOAP ingress |
-| B | Chỉ OXM unmarshal có schema |
-| C | Cả interceptor và OXM trên cùng inbound payload |
+| A | Only interceptor at SOAP ingress |
+| B | Only schema-enabled OXM unmarshal |
+| C | Both interceptor and OXM on the same inbound payload |
 
-Đo lượng request/giây, latency P50/P95/P99, CPU và bộ nhớ/GC, cùng tỷ lệ lỗi. Dùng **cùng payload, cùng SOAP version, cùng message factory, cùng WS-Security policy và dữ liệu đại diện**; loại bỏ thời gian warm-up/JIT và chi phí khởi tạo schema khỏi phép đo steady state nếu muốn đo chi phí mỗi request.
+Measure requests/sec, P50/P95/P99 latency, CPU, memory/GC, and error rates. Keep **payloads, SOAP version, message factory, WS-Security policy, and representative data identical**; exclude JIT warmup and one-time schema compilation when measuring per-request steady-state cost.
 
-**Cấu hình A và B không nhất thiết tương đương về phạm vi bảo vệ**, bởi interceptor có thể bao phủ mọi request vào endpoint còn OXM chỉ chạy khi một adapter cụ thể được dùng. Benchmark chỉ giúp chọn **trong những cấu hình có cùng yêu cầu an toàn và phạm vi tương đương**, không dùng để biện minh cho việc bỏ validation cần thiết.
+**Configurations A and B are not necessarily identical in protection scope**, because an interceptor can cover every request reaching endpoints while OXM only runs when a specific adapter is invoked. Benchmarks should only compare **configurations offering equivalent security and coverage guarantees**, never serve as an excuse to drop required validation.
 
-## 13. Những nhầm lẫn phổ biến
+## 13. Common Misconceptions
 
-**“Unmarshal không ném lỗi tức là request đúng XSD.”** Không đúng. JAXB mapping và XSD validation là hai hành vi khác nhau; phải cấu hình schema hoặc validator riêng để xác nhận hợp đồng.
+**"If unmarshalling throws no error, the request is XSD-valid."** False. JAXB mapping and XSD validation are distinct behaviors; configure a schema or dedicated validator to enforce the contract.
 
-**“`@XmlElement(required=true)` luôn chặn thiếu field ở runtime.”** Không đủ. Annotation còn phục vụ JAXB metadata và schema generation; điều kiện chặn phụ thuộc validation đang được bật và provider.
+**"`@XmlElement(required=true)` always blocks missing fields at runtime."** Insufficient. The annotation serves JAXB metadata and schema generation; runtime enforcement depends on enabled validation and the provider.
 
-**“Một bean `Jaxb2Marshaller` có schema bảo vệ mọi SOAP endpoint.”** Không chắc. Phải xác minh endpoint adapter nào dùng bean đó; pipeline khác có thể dùng marshaller khác hoặc XML trực tiếp.
+**"One schema-configured `Jaxb2Marshaller` bean protects every SOAP endpoint."** Not guaranteed. Verify which endpoint adapters use that bean; other pipelines may use different marshallers or raw XML.
 
-**“`PayloadValidatingInterceptor` kiểm tra toàn bộ SOAP Header, WS-Security và HTTP headers.”** Sai. Mục tiêu của nó là payload XSD; header, security và transport cần thành phần phù hợp.
+**"`PayloadValidatingInterceptor` validates all SOAP Headers, WS-Security, and HTTP headers."** False. It targets payload XSD; headers, security, and transport need dedicated components.
 
-**“Bật schema trên cả interceptor và marshaller luôn an toàn gấp đôi.”** Chưa chắc. Có thể chỉ là hai lần duyệt cùng XML; giá trị gia tăng phải dựa vào dữ liệu/trust boundary mới hoặc policy.
+**"Enabling schemas on both the interceptor and marshaller is always twice as safe."** Not necessarily. It may simply scan the exact same XML twice; added value requires a distinct data transformation, trust boundary, or policy.
 
-**“Cứ dùng `StreamSource` thì không có chi phí bộ nhớ.”** Sai. Reader có thể bị tiêu thụ một lần; consumer có thể dựng DOM hoặc object graph lớn.
+**"Using `StreamSource` always eliminates memory cost."** False. Readers are single-use, and downstream consumers may still materialize a full DOM or large object graph.
 
-**“Tái sử dụng một `javax.xml.validation.Validator` cho mọi thread sẽ nhanh hơn.”** Không nên chia sẻ validator mutable giữa các thread. Tái sử dụng compiled `Schema`, tạo `Validator` theo lượt xử lý.
+**"Sharing one `javax.xml.validation.Validator` across all threads is faster."** Never share a mutable validator across threads. Reuse the compiled `Schema` and instantiate a `Validator` per pass.
 
-**“Schema validation thay thế Bean Validation và authorization.”** Không. XSD kiểm tra wire contract; business rules và quyền truy cập là tầng khác.
+**"Schema validation replaces Bean Validation and authorization."** No. XSD enforces the wire contract; business rules and access control belong to separate layers.
 
-**“SOAP Fault nào cũng là lỗi dữ liệu client.”** Không. Có lỗi server response, provider, XSD configuration, security và protocol. Cần phân loại đúng.
+**"Every SOAP Fault indicates bad client input."** False. Faults can stem from invalid server responses, providers, XSD configuration errors, security, and protocol mismatches. Classify accurately.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Câu 1.** Endpoint `CreateOrder` nhận `CreateOrderRequest` do JAXB tạo, nhưng `quantity=-1` vẫn đi vào nghiệp vụ. Đây có chắc là lỗi `@XmlRootElement` không?
+**Question 1.** A `CreateOrder` endpoint receives a JAXB-created `CreateOrderRequest`, yet `quantity=-1` still enters business logic. Is this definitely an `@XmlRootElement` bug?
 
-**Đáp án:** Không. Nhiều khả năng JAXB unmarshal chưa được gắn schema validation hoặc interceptor XSD chưa được đăng ký/không bao phủ request. Kiểm tra boundary validation và XSD thực tế.
+**Answer:** No. Most likely JAXB unmarshalling has no schema validation attached, or the XSD interceptor is unregistered or does not cover the request. Inspect boundary validation and the active XSD.
 
-**Câu 2.** Khi nào nên bật schema trong `Jaxb2Marshaller` thay vì chỉ dùng `PayloadValidatingInterceptor`?
+**Question 2.** When should you enable a schema on `Jaxb2Marshaller` instead of relying solely on `PayloadValidatingInterceptor`?
 
-**Đáp án:** Khi dữ liệu XML đi qua OXM từ những nguồn không được SOAP interceptor bảo vệ, như SOAP client response, batch job hoặc luồng XML trực tiếp; hoặc khi muốn bảo đảm chính component OXM chỉ chấp nhận/xuất XML hợp đồng.
+**Answer:** When XML enters OXM from paths unprotected by a SOAP server interceptor—such as SOAP client responses, batch jobs, or direct XML feeds—or when ensuring the OXM component itself only accepts/emits contract-compliant XML.
 
-**Câu 3.** Interceptor đã validate cùng một request XML và không có bước thay đổi payload. Bật validate lại trên JAXB unmarshal có lợi ích chắc chắn nào?
+**Question 3.** An interceptor has already validated the request XML, and no payload transformation occurs afterward. What definite benefit does re-validating during JAXB unmarshalling provide?
 
-**Đáp án:** Không có lợi ích chắc chắn nếu cùng schema, cùng representation và cùng boundary được bảo vệ. Nó có thể tăng chi phí; cần đo và kiểm tra những luồng mà interceptor không bao phủ trước khi quyết định bỏ lượt thứ hai.
+**Answer:** None, if the exact same schema, representation, and trust boundary are already covered. It adds overhead; measure and verify whether any paths bypass the interceptor before removing the second pass.
 
-**Câu 4.** Vì sao cùng `StreamSource` không nên truyền lần lượt vào `Validator` rồi `Unmarshaller`?
+**Question 4.** Why should the same `StreamSource` not be passed sequentially to `Validator` and then `Unmarshaller`?
 
-**Đáp án:** Nó có thể bọc reader/stream đã bị lượt validate tiêu thụ. Cần nguồn có thể mở lại, một pipeline xử lý duy nhất hoặc representation như DOM khi có chủ đích.
+**Answer:** It may wrap a reader/stream already exhausted by the validation pass. Use a re-openable source, a unified processing pipeline, or a representation like DOM when intentionally needed.
 
-**Câu 5.** Có nên tạo `SchemaFactory.newSchema(...)` mỗi request để tăng an toàn?
+**Question 5.** Should you call `SchemaFactory.newSchema(...)` on every request for extra safety?
 
-**Đáp án:** Không cần nếu schema là tài nguyên bất biến đã được kiểm soát. Biên dịch XSD một lần, tạo validator theo mỗi lượt là hướng thường dùng; việc bảo vệ parser và schema resolver vẫn cần cấu hình.
+**Answer:** No, if the schema is a controlled immutable resource. Compiling the XSD once and creating a validator per pass is standard; parser hardening and schema resolver policies must still be configured.
 
-**Câu 6.** `JAXBContext` và `javax.xml.validation.Validator` có nên được chia sẻ giống nhau giữa các thread không?
+**Question 6.** Should `JAXBContext` and `javax.xml.validation.Validator` be shared across threads in the same way?
 
-**Đáp án:** Không. JAXB context có thể tái sử dụng thích hợp, còn JAXP Validator có trạng thái mutable và không nên chia sẻ để validate đồng thời.
+**Answer:** No. `JAXBContext` is thread-safe for reuse, whereas JAXP `Validator` holds mutable state and must not be shared across concurrent validations.
 
-**Câu 7.** XML đúng XSD nhưng `orderId` đã bị tạo trước đó. Hệ thống có thể từ chối không?
+**Question 7.** XML is XSD-valid, yet `orderId` was already created earlier. Can the system still reject it?
 
-**Đáp án:** Có, đó là validation nghiệp vụ/kiểm tra nhất quán dữ liệu. XSD không thể biết trạng thái đơn hàng trong cơ sở dữ liệu.
+**Answer:** Yes—that is business validation / data consistency enforcement. XSD cannot inspect order state in a database.
 
-**Câu 8.** Một message có chữ ký WS-Security hợp lệ có thể bỏ XSD validation được không?
+**Question 8.** Can a message with a valid WS-Security signature skip XSD validation?
 
-**Đáp án:** Không mặc nhiên. Chữ ký xác nhận tính toàn vẹn/nguồn theo policy, còn XSD kiểm tra định dạng hợp đồng. Hai yêu cầu cần quyết định và kiểm thử riêng.
+**Answer:** Not by default. A signature proves integrity/origin per policy, while XSD verifies contract format. Both requirements must be decided and tested separately.
 
-**Câu 9.** Trong mô hình SOAP server, tại sao response validation có ý nghĩa dù request đã được validate?
+**Question 9.** On a SOAP server, why does response validation matter even when requests are already validated?
 
-**Đáp án:** Response là XML mới do server tạo, có thể sai schema do bug mapping hoặc logic ứng dụng. Kiểm tra đầu ra có thể phát hiện lỗi không có trong request.
+**Answer:** The response is freshly constructed XML from the server, which can still violate the schema due to mapping bugs or application logic errors. Outbound checks catch defects absent from requests.
 
-**Câu 10.** Sau khi thêm validation trong OXM, độ trễ tăng. Nên tắt ngay toàn bộ validation chứ?
+**Question 10.** Latency rises after enabling validation in OXM. Should you immediately disable all validation?
 
-**Đáp án:** Không. Xác định những luồng đã được validate ở boundary tương đương, loại trùng lặp có chứng cứ, tái sử dụng schema/context, xem chi phí parse/WS-Security và đo benchmark. Giữ các điểm kiểm soát hợp đồng và bảo mật bắt buộc.
+**Answer:** No. Identify paths already validated at an equivalent boundary, remove proven duplicates, reuse schemas/contexts, profile XML parsing and WS-Security costs, and benchmark. Keep mandatory contract and security checkpoints intact.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **JAXB/OXM mapping, XSD validation, Bean/business validation và WS-Security là những nhiệm vụ khác nhau.** Thành công ở một lớp không chứng minh lớp khác đã đạt.
-- **`Jaxb2Marshaller#setSchema(...)`** giúp kiểm tra XML ở các lượt marshal/unmarshal của chính marshaller đó; **`PayloadValidatingInterceptor`** giúp kiểm tra payload ở pipeline SOAP server khi đã đăng ký.
-- **Không validate cùng một XML không đổi hai lần chỉ theo thói quen.** Chọn điểm kiểm tra chính theo trust boundary; validate lại khi dữ liệu, hợp đồng hoặc ranh giới tin cậy thay đổi.
-- **Tái sử dụng schema đã biên dịch và JAXB context**, nhưng tạo `Validator` và các object JAXB cấp thấp mutable theo cách an toàn luồng; không tạo schema/context mỗi request.
-- **`StreamSource`/`StAXSource` có thể bị tiêu thụ một lượt.** Thiết kế pipeline phù hợp, không dùng lại source đã hết dữ liệu mà không biết lifecycle.
-- **Tối ưu phải giữ an toàn XML và giao thức:** XXE protection, SOAP Fault đúng, WS-Security, chữ ký/chứng chỉ, quyền nghiệp vụ và kiểm thử tương thích vẫn là yêu cầu riêng.
+- **JAXB/OXM mapping, XSD validation, Bean/business validation, and WS-Security are distinct responsibilities.** Passing one layer does not prove another layer succeeded.
+- **`Jaxb2Marshaller#setSchema(...)`** validates XML during that marshaller's marshal/unmarshal operations; **`PayloadValidatingInterceptor`** validates payloads in the SOAP server pipeline once registered.
+- **Do not validate unchanged XML twice out of habit.** Pick a primary checkpoint per trust boundary; re-validate only when data, contracts, or trust boundaries change.
+- **Reuse compiled schemas and `JAXBContext`**, while handling mutable `Validator` and low-level JAXB objects in a thread-safe manner; never recompile schemas/contexts per request.
+- **`StreamSource`/`StAXSource` can be single-use.** Design pipelines deliberately and never reuse exhausted sources blindly.
+- **Optimization must preserve XML and protocol security:** XXE protection, proper SOAP Faults, WS-Security, signatures/certificates, business authorization, and compatibility tests remain separate mandatory concerns.

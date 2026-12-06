@@ -1,47 +1,47 @@
-# Phân biệt Docker Compose với Docker Swarm và Kubernetes
+# Distinguishing Docker Compose from Docker Swarm and Kubernetes
 
-Khi một ứng dụng có nhiều container, ta thường cần khai báo dịch vụ, kết nối mạng, lưu dữ liệu, cấp cấu hình và biết khi nào từng thành phần sẵn sàng. **Docker Compose**, **Docker Swarm** và **Kubernetes** đều hỗ trợ một phần hoặc toàn bộ các nhu cầu đó, nhưng chúng giải quyết những bài toán vận hành ở các cấp độ khác nhau.
+When an application consists of multiple containers, you typically need to declare services, wire networks, persist data, inject configuration, and know when each component is ready. **Docker Compose**, **Docker Swarm**, and **Kubernetes** all address parts or all of these needs, yet they solve operational problems at different levels.
 
-Trong module **DEVOPS_DOCKER_COMPOSE**, trọng tâm là dùng Docker Compose để khai báo và vận hành stack nhiều container có thể tái tạo cho phát triển và kiểm thử tích hợp. Hiểu ranh giới với Swarm và Kubernetes giúp chọn công cụ đúng, tránh kỳ vọng rằng một file `compose.yaml` tự động biến thành hệ thống điều phối production trên nhiều máy.
+In the **DEVOPS_DOCKER_COMPOSE** module, the focus is on using Docker Compose to declare and operate reproducible multi-container stacks for development and integration testing. Understanding the boundaries with Swarm and Kubernetes helps you choose the right tool and avoid expecting a `compose.yaml` file to automatically become a multi-host production orchestration system.
 
-## 1. Ba công cụ giải quyết những câu hỏi nào?
+## 1. What Questions Do the Three Tools Answer?
 
-- **Docker Compose**: *Làm thế nào khởi chạy và quản lý một ứng dụng gồm nhiều container thông qua một cấu hình thống nhất?* Compose CLI đọc file theo Compose Specification, tạo service, network, volume và điều khiển container qua Docker Engine mà CLI đang kết nối. Cách dùng thường gặp là một máy của lập trình viên, máy CI hoặc máy chủ đơn.
-- **Docker Swarm**: *Làm thế nào duy trì các service với số bản sao mong muốn trên một cụm Docker Engine?* Swarm mode tích hợp trong Docker Engine, có manager, worker, scheduler, service, task, overlay network và cơ chế cập nhật bản sao.
-- **Kubernetes**: *Làm thế nào khai báo và vận hành workload trên cụm máy với hệ thống điều phối và API phong phú?* Kubernetes sử dụng các đối tượng như Pod, Deployment, Service, ConfigMap, Secret, PersistentVolumeClaim; bộ điều khiển liên tục đối chiếu trạng thái thực tế với trạng thái mong muốn.
+- **Docker Compose**: *How do you start and manage a multi-container application through one unified configuration?* The Compose CLI reads files following the Compose Specification, creates services, networks, and volumes, and controls containers via the Docker Engine it is connected to. Typical usage is a developer's laptop, a CI runner, or a single server.
+- **Docker Swarm**: *How do you maintain services at a desired replica count across a cluster of Docker Engines?* Swarm mode is built into Docker Engine, featuring managers, workers, a scheduler, services, tasks, overlay networks, and replica update mechanisms.
+- **Kubernetes**: *How do you declare and operate workloads across a cluster with a rich orchestration system and API?* Kubernetes uses objects such as Pod, Deployment, Service, ConfigMap, Secret, and PersistentVolumeClaim; controllers continuously reconcile actual state toward desired state.
 
 ```mermaid
 flowchart TB
-    A["Ứng dụng gồm nhiều container"] --> B{"Nhu cầu vận hành"}
-    B -->|"Dựng stack trên một Docker Engine"| C["Docker Compose"]
-    B -->|"Phân phối service trên cụm Docker Engine"| D["Docker Swarm"]
-    B -->|"Điều phối cụm với API và hệ sinh thái mở rộng"| E["Kubernetes"]
+    A["Multi-container application"] --> B{"Operational need"}
+    B -->|"Run stack on one Docker Engine"| C["Docker Compose"]
+    B -->|"Distribute services across a Docker Engine cluster"| D["Docker Swarm"]
+    B -->|"Cluster orchestration with rich API and ecosystem"| E["Kubernetes"]
     C --> F["Service, network, volume, healthcheck"]
     D --> G["Replica, scheduling, rolling update"]
     E --> H["Deployment, Service, probe, PVC, controller"]
 ```
 
-**Điểm mấu chốt:** Compose là công cụ định nghĩa và chạy ứng dụng nhiều container; Swarm và Kubernetes là nền tảng **điều phối cụm**. Một stack Compose có thể phục vụ production đơn giản nếu chấp nhận giới hạn vận hành của một Docker Engine, nhưng Compose tự nó không tạo scheduler phân phối replica qua nhiều node.
+**Core point:** Compose is a tool for defining and running multi-container applications; Swarm and Kubernetes are **cluster orchestration platforms**. A Compose stack can serve simple production workloads if the operational limits of a single Docker Engine are acceptable, but Compose itself does not provide a scheduler to distribute replicas across multiple nodes.
 
-## 2. Bảng so sánh nhanh
+## 2. Quick Comparison Table
 
-| Tiêu chí | Docker Compose | Docker Swarm | Kubernetes |
+| Criterion | Docker Compose | Docker Swarm | Kubernetes |
 |---|---|---|---|
-| Đơn vị khai báo | `services`, `networks`, `volumes`, `secrets` trong `compose.yaml` | Service/stack và cấu hình `deploy` | Các tài nguyên API: Pod, Deployment, Service, PVC, ... |
-| Phạm vi chạy điển hình | Một Docker Engine tại một thời điểm | Cụm manager/worker dùng Docker Engine | Cụm có control plane và worker node |
-| Khởi chạy | `docker compose up` | `docker stack deploy`, `docker service create` | `kubectl apply` hoặc công cụ triển khai tương ứng |
-| Nhân bản service | Có thể tăng số container trên cùng Engine; cần lưu ý xung đột cổng/tài nguyên | Scheduler phân phối replica trên các node đủ điều kiện | Scheduler đặt Pod trên các node đủ điều kiện |
-| Duy trì trạng thái mong muốn | Lệnh Compose quản lý vòng đời; chính sách restart của Docker Engine có thể khởi động lại container | Swarm manager đối chiếu replica và thay thế task lỗi | Controller liên tục đối chiếu trạng thái khai báo; kubelet quản lý container trong Pod |
-| Mạng và khám phá dịch vụ | Network của Docker, DNS theo tên service | Overlay network và service discovery, có routing mesh | Service/DNS trong cụm; kết nối Pod qua CNI |
-| Cập nhật ứng dụng | Thường chạy lại `docker compose up -d`; không có quy trình rollout cụm tích hợp như Swarm/K8s | Rolling update và rollback cấu hình ở mức service | Rolling update, rollout history/rollback ở mức Deployment |
-| Dữ liệu bền vững | Named/bind volume trên Engine hoặc volume driver | Cần giải quyết nơi lưu dữ liệu khi task chuyển node | PVC, StorageClass/CSI; workload có trạng thái thường dùng StatefulSet |
-| Độ phức tạp | Thấp, tiện cho dev và CI | Trung bình, phù hợp cụm Docker tương đối gọn | Cao hơn, nhiều API và thành phần vận hành |
+| Declaration unit | `services`, `networks`, `volumes`, `secrets` in `compose.yaml` | Services/stacks and `deploy` settings | API resources: Pod, Deployment, Service, PVC, etc. |
+| Typical runtime scope | One Docker Engine at a time | Manager/worker cluster running Docker Engine | Cluster with control plane and worker nodes |
+| Launch command | `docker compose up` | `docker stack deploy`, `docker service create` | `kubectl apply` or equivalent deployment tool |
+| Service replication | Can increase container count on the same Engine; watch for port/resource conflicts | Scheduler places replicas across eligible nodes | Scheduler places Pods across eligible nodes |
+| Maintaining desired state | Compose commands manage lifecycle; Docker Engine restart policies can restart containers | Swarm manager reconciles replicas and replaces failed tasks | Controllers continuously reconcile declared state; kubelet manages containers in Pods |
+| Networking and service discovery | Docker networks, DNS by service name | Overlay networks and service discovery, with routing mesh | Cluster Service/DNS; Pod connectivity via CNI |
+| Application updates | Typically re-run `docker compose up -d`; no built-in cluster rollout workflow like Swarm/K8s | Service-level rolling updates and configuration rollback | Deployment-level rolling updates and rollout history/rollback |
+| Persistent data | Named/bind volumes on Engine or volume drivers | Must address storage location when tasks move between nodes | PVC, StorageClass/CSI; stateful workloads often use StatefulSet |
+| Complexity | Low, convenient for dev and CI | Moderate, suited to relatively compact Docker clusters | Higher, with more APIs and operational components |
 
-Các công cụ có thể cùng tồn tại trong quy trình làm việc: đội phát triển dùng Compose ở máy cá nhân và CI, sau đó đóng gói image đưa lên Swarm hoặc Kubernetes. **Image có thể dùng lại; cấu hình triển khai không nhất thiết chuyển đổi một-một.**
+These tools can coexist in one workflow: development teams use Compose locally and in CI, then package images to deploy on Swarm or Kubernetes. **Images can be reused; deployment configurations do not necessarily translate one-to-one.**
 
-## 3. Ví dụ Docker Compose: môi trường tích hợp có thể tái tạo
+## 3. Docker Compose Example: Reproducible Integration Environment
 
-Giả sử cần một PostgreSQL cùng giao diện Adminer để kiểm tra dữ liệu. Tạo `compose.yaml` như sau:
+Suppose you need PostgreSQL alongside an Adminer UI to inspect data. Create `compose.yaml` as follows:
 
 ```yaml
 name: compose-lab
@@ -88,7 +88,7 @@ networks:
   lab:
 ```
 
-Trước khi chạy, tạo file `secrets/db_password.txt` chứa một mật khẩu đủ mạnh (một dòng), giữ file này ngoài Git. File phải tồn tại tại đường dẫn tương đối tính từ `compose.yaml`. Đây là **secret dạng file được Compose mount vào container**, không phải kho bí mật được mã hóa tự động trên máy chủ.
+Before running, create `secrets/db_password.txt` with a sufficiently strong password (single line) and keep this file out of Git. The file must exist at the path relative to `compose.yaml`. This is a **file-based secret mounted into containers by Compose**, not an automatically encrypted secrets vault on the host.
 
 ```bash
 docker compose config --quiet
@@ -97,25 +97,25 @@ docker compose ps
 docker compose logs -f db
 ```
 
-Nhấn `Ctrl+C` để ngừng theo dõi log (container vẫn chạy). Truy cập `http://localhost:8080`, nhập user `demo`, database `demo` và mật khẩu vừa tạo; server trong Adminer là `db`. Sau khi thử nghiệm:
+Press `Ctrl+C` to stop following logs (containers keep running). Visit `http://localhost:8080`, enter username `demo`, database `demo`, and the password you created; set server in Adminer to `db`. When done testing:
 
 ```bash
 docker compose down
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. **Service** `db` và `adminer` được mô tả cùng một nơi; `docker compose up` tạo container tương ứng.
-2. **Network** `lab` cho phép Adminer kết nối PostgreSQL qua DNS nội bộ `db`, không cần công bố cổng PostgreSQL ra host.
-3. **Volume** `db_data` lưu dữ liệu PostgreSQL khi container được tạo lại. `docker compose down` thông thường vẫn giữ named volume; **`docker compose down --volumes` sẽ xóa volume của dự án**, khiến dữ liệu thử nghiệm có thể mất.
-4. **Biến môi trường** cấu hình database và điểm kết nối. `.env` thường dùng để thay thế biến trong Compose, còn `env_file`/`environment` đưa biến vào container; không nên xem `.env` là secret manager.
-5. **Healthcheck** dùng `pg_isready` xác nhận PostgreSQL có thể nhận kết nối. `depends_on: condition: service_healthy` khiến Adminer chỉ được tạo/khởi chạy sau khi `db` đạt trạng thái healthy tại thời điểm khởi động. Điều này **không** đảm bảo DB luôn khỏe hoặc tự động khởi động lại Adminer khi kết nối hỏng về sau; ứng dụng vẫn cần retry/backoff.
+1. **Services** `db` and `adminer` are described in one place; `docker compose up` creates the corresponding containers.
+2. **Network** `lab` allows Adminer to connect to PostgreSQL via internal DNS `db` without publishing PostgreSQL's port to the host.
+3. **Volume** `db_data` persists PostgreSQL data when containers are recreated. Regular `docker compose down` preserves named volumes; **`docker compose down --volumes` deletes project volumes**, which can wipe test data.
+4. **Environment variables** configure the database and connection target. `.env` is commonly used for variable substitution in Compose, while `env_file`/`environment` injects variables into containers; `.env` should not be treated as a secret manager.
+5. **Healthcheck** uses `pg_isready` to confirm PostgreSQL accepts connections. `depends_on: condition: service_healthy` ensures Adminer is created/started only after `db` reaches healthy status at startup. This **does not** guarantee the DB stays healthy forever or automatically restart Adminer if connections break later; applications still need retry/backoff logic.
 
-Đây là kiểu stack rất phù hợp để học cách tái tạo môi trường, xử lý cấu hình, kiểm thử tích hợp và điều tra lỗi bằng `docker compose ps`, `docker compose logs`, `docker compose exec`.
+This type of stack is ideal for learning how to reproduce environments, handle configuration, run integration tests, and investigate failures with `docker compose ps`, `docker compose logs`, and `docker compose exec`.
 
-## 4. Khi bài toán chuyển thành cụm: Docker Swarm
+## 4. When the Problem Becomes a Cluster: Docker Swarm
 
-Giả sử một web service cần ba bản sao trên nhiều Docker host. Swarm cho phép khai báo số replica, chính sách cập nhật và mạng overlay. Ví dụ `stack.yml` dành cho Swarm:
+Suppose a web service needs three replicas across multiple Docker hosts. Swarm allows declaring replica count, update policy, and overlay networking. Example `stack.yml` for Swarm:
 
 ```yaml
 services:
@@ -141,7 +141,7 @@ networks:
     driver: overlay
 ```
 
-Trên node manager của một Swarm đã được thiết lập, chạy:
+On a manager node of an initialized Swarm, run:
 
 ```bash
 docker stack deploy -c stack.yml demo
@@ -149,15 +149,15 @@ docker stack services demo
 docker service ps demo_web
 ```
 
-Swarm manager tạo các **task** để đạt `replicas: 3` và có thể đặt chúng trên các node phù hợp. `update_config` giúp triển khai bản mới theo từng lượt; ingress routing mesh nhận kết nối trên cổng được công bố. Muốn chạy trên nhiều máy thật sự, phải có các node đã gia nhập Swarm, mạng liên node và image có thể pull từ các node đó.
+The Swarm manager creates **tasks** to fulfill `replicas: 3` and can place them across eligible nodes. `update_config` rolls out new versions incrementally; the ingress routing mesh accepts connections on the published port. To run across multiple physical machines, nodes must be joined to the Swarm, inter-node networking must be configured, and images must be pullable by those nodes.
 
-**Đừng mặc định file Compose dùng cho local sẽ chạy nguyên vẹn bằng `docker stack deploy`:** Swarm stack deployment hỗ trợ tập tính năng khác Compose CLI. Đặc biệt, `build` không được thực thi để tạo image khi deploy stack; cần build/push image trước. `depends_on` không thiết lập thứ tự sẵn sàng trong Swarm. Các thiết lập `deploy` cũng có ngữ nghĩa phụ thuộc công cụ chạy; phải kiểm tra lệnh triển khai thực tế thay vì nhìn tên field rồi suy ra hành vi.
+**Do not assume a local Compose file will run identically with `docker stack deploy`:** Swarm stack deployment supports a different feature subset than the Compose CLI. Notably, `build` is not executed to build images during stack deploy; images must be built and pushed beforehand. `depends_on` does not enforce startup readiness ordering in Swarm. `deploy` fields also carry runtime-tool-dependent semantics; verify actual deployment behavior rather than inferring behavior from field names alone.
 
-Swarm có **Docker secrets** do cụm quản lý và phân phối đến service được cấp quyền. Cơ chế đó khác với secret dạng file local trong Compose. Với database có volume, cần storage dùng được khi task được chuyển node; một named volume chỉ tồn tại trên một host không tự biến thành kho dữ liệu dùng chung cho cả Swarm.
+Swarm includes cluster-managed **Docker secrets** distributed to authorized services. That mechanism differs from local file-based secrets in Compose. For databases with volumes, you must provide storage accessible when tasks move between nodes; a named volume living on a single host does not automatically become shared storage across the Swarm.
 
-## 5. Khi cần hệ sinh thái điều phối rộng hơn: Kubernetes
+## 5. When a Broader Orchestration Ecosystem Is Needed: Kubernetes
 
-Kubernetes tách workload và điểm truy cập thành các tài nguyên. Ví dụ `web.yaml` triển khai ba Pod chạy Nginx cùng một Service nội bộ:
+Kubernetes separates workloads and access endpoints into distinct resources. Example `web.yaml` deploying three Nginx Pods and an internal Service:
 
 ```yaml
 apiVersion: apps/v1
@@ -198,7 +198,7 @@ spec:
       targetPort: 80
 ```
 
-Trên máy đã cấu hình `kubectl` truy cập cụm:
+On a machine with `kubectl` configured for the cluster:
 
 ```bash
 kubectl apply -f web.yaml
@@ -207,58 +207,58 @@ kubectl rollout status deployment/web
 kubectl port-forward service/web 8080:80
 ```
 
-Lệnh `port-forward` chạy trong terminal để kiểm thử `http://localhost:8080`; Service kiểu `ClusterIP` chỉ cung cấp điểm truy cập **bên trong cụm**. Muốn phục vụ người dùng bên ngoài cần thiết kế cách expose phù hợp như LoadBalancer hoặc Ingress/Gateway cùng thành phần hỗ trợ.
+`port-forward` runs in the terminal to test `http://localhost:8080`; a `ClusterIP` Service only provides an access point **inside the cluster**. Serving external users requires an appropriate exposure mechanism such as LoadBalancer or Ingress/Gateway along with supporting infrastructure.
 
-Kubernetes dùng Deployment controller để duy trì số Pod mong muốn, scheduler để chọn node và Service để định tuyến tới các Pod phù hợp. `readinessProbe` xác định thời điểm Pod được đưa vào tập endpoint nhận traffic. `livenessProbe` được dùng khi muốn kubelet khởi động lại container không còn hoạt động; `startupProbe` hữu ích cho ứng dụng cần nhiều thời gian khởi động. Một probe không thay thế toàn bộ logic retry và xử lý lỗi của ứng dụng.
+Kubernetes uses the Deployment controller to maintain desired Pod counts, the scheduler to pick nodes, and Services to route traffic to matching Pods. `readinessProbe` controls when a Pod enters the traffic-receiving endpoint set. `livenessProbe` restarts containers that stop functioning; `startupProbe` helps applications with slow startup. Probes do not replace application retry and error-handling logic.
 
-Đối với stack có database, Kubernetes thường dùng **PersistentVolumeClaim (PVC)** cùng StorageClass/CSI phù hợp; workload có danh tính và dữ liệu bền vững thường được mô hình hóa qua **StatefulSet**. ConfigMap chứa cấu hình thông thường; Secret chứa dữ liệu nhạy cảm, nhưng dữ liệu Secret trong manifest/API không mặc nhiên được mã hóa đầu cuối. Cần chính sách truy cập và cấu hình mã hóa khi lưu trữ phù hợp.
+For stacks with databases, Kubernetes typically uses **PersistentVolumeClaims (PVCs)** paired with a suitable StorageClass/CSI; workloads needing stable identities and persistent storage are commonly modeled with **StatefulSets**. ConfigMaps hold non-sensitive config; Secrets hold sensitive data, though Secret data in manifests/API is not end-to-end encrypted by default—proper access policies and encryption-at-rest configuration are required.
 
-## 6. Những khác biệt dễ gây lỗi khi chuyển môi trường
+## 6. Differences That Easily Cause Errors When Switching Environments
 
-| Vấn đề | Compose local | Swarm/Kubernetes trên cụm | Hệ quả thực hành |
+| Concern | Local Compose | Cluster Swarm / Kubernetes | Practical Consequence |
 |---|---|---|---|
-| **Phụ thuộc khi khởi động** | `depends_on` có thể chờ healthcheck ban đầu | Không nên dựa vào thứ tự khởi động service | Ứng dụng phải kết nối lại khi DB/cache chưa sẵn sàng hoặc tạm mất kết nối. |
-| **Container/Pod bị lỗi** | Docker restart policy có thể khởi động lại trên host đó | Bộ điều phối cố duy trì số bản sao và có thể bố trí workload lên node phù hợp khác | Cần số replica, health signal và tài nguyên đáp ứng mục tiêu sẵn sàng. |
-| **Mở cổng** | `ports: "127.0.0.1:8080:8080"` công bố cổng trên host | Swarm có publish/ingress; Kubernetes có Service và cơ chế expose riêng | Không suy ra một service trong cụm truy cập từ Internet chỉ vì có `containerPort`. |
-| **Dữ liệu bền vững** | Named volume gắn với Engine hoặc driver | Scheduling có thể di chuyển workload giữa các node | Thiết kế storage, backup và phục hồi theo nơi workload thực sự chạy. |
-| **Secrets** | File secret mount từ host; `.env` không phải kho bí mật | Swarm có secret store của cụm; Kubernetes có Secret và cơ chế bảo vệ cần cấu hình | Tránh commit mật khẩu, kiểm soát quyền và vòng đời secret ở từng nền tảng. |
-| **Triển khai image** | Có thể `docker compose up --build` từ source local | Node cần truy cập được image đã build/push | Pipeline cần tạo và phân phối image, nên dùng tag/digest rõ ràng. |
-| **Giám sát và xử lý sự cố** | `docker compose ps/logs/exec` | `docker service ps/logs` hoặc `kubectl describe/logs/events` | Cách tìm nguyên nhân lỗi thay đổi theo đối tượng quản lý. |
+| **Startup dependencies** | `depends_on` can wait for initial healthcheck | Should not rely on service startup order | Applications must reconnect when DB/cache is not yet ready or briefly drops. |
+| **Failed Container/Pod** | Docker restart policy can restart it on that host | Orchestrator maintains replica count and may reschedule onto another eligible node | Size replica counts, health signals, and resources to match availability targets. |
+| **Exposing ports** | `ports: "127.0.0.1:8080:8080"` publishes on host | Swarm uses publish/ingress; Kubernetes uses Service and dedicated exposure mechanisms | Do not assume a cluster service is Internet-accessible just because `containerPort` is set. |
+| **Persistent data** | Named volume bound to Engine or driver | Scheduling can move workloads across nodes | Design storage, backups, and recovery around where workloads actually run. |
+| **Secrets** | Host-mounted secret files; `.env` is not a secret vault | Swarm has a cluster secret store; Kubernetes has Secrets requiring protection config | Avoid committing passwords; enforce per-platform permissions and secret lifecycles. |
+| **Image delivery** | Can run `docker compose up --build` from local source | Nodes must be able to pull built/pushed images | Pipelines must build and distribute images using clear tags/digests. |
+| **Monitoring and troubleshooting** | `docker compose ps/logs/exec` | `docker service ps/logs` or `kubectl describe/logs/events` | Root-cause investigation workflows change with the managed objects. |
 
-### Vì sao healthcheck và số replica không đồng nghĩa với khả năng chịu lỗi tuyệt đối?
+### Why Healthchecks and Replica Counts Do Not Equal Absolute Fault Tolerance
 
-Một service `healthy` vẫn có thể lỗi ở tầng nghiệp vụ hoặc phụ thuộc bên ngoài. Ba replica trên cùng một host vẫn có thể mất cùng lúc khi host hỏng. Ngay cả khi scheduler phân phối Pod/task trên nhiều node, còn phải xét tài nguyên, cách cập nhật, lưu trữ, database, cân bằng tải và chiến lược phục hồi. Trong bài thử nghiệm, hãy cố ý ngắt database hoặc dừng container để quan sát khả năng tự phục hồi thực tế thay vì chỉ nhìn cấu hình.
+A `healthy` service can still fail at the business-logic layer or in external dependencies. Three replicas on the same host will all go down together if that host fails. Even when a scheduler spreads Pods/tasks across multiple nodes, you still have to account for resource capacity, rollout strategies, storage, database resilience, load balancing, and recovery procedures. In experiments, intentionally stop the database or kill a container to observe real recovery behavior instead of relying solely on config declarations.
 
-## 7. Chọn công cụ theo yêu cầu thực tế
+## 7. Choosing a Tool Based on Practical Requirements
 
-**Chọn Docker Compose khi:**
+**Choose Docker Compose when:**
 
-- Cần dựng môi trường dev hoặc integration test giống nhau cho các thành viên và CI.
-- Có vài service liên quan như API, DB, cache, message broker; muốn quản lý network, volume, biến môi trường, healthcheck trong một file.
-- Triển khai trên một Docker Engine và chấp nhận tự quản lý backup, restart, cập nhật cũng như giới hạn sẵn sàng của host đó.
+- You need identical dev or integration test environments across team members and CI.
+- You have several related services such as an API, DB, cache, and message broker, and want to manage networks, volumes, environment variables, and healthchecks in one file.
+- You are deploying on a single Docker Engine and accept managing backups, restarts, updates, and that host's availability limits yourself.
 
-**Cân nhắc Docker Swarm khi:**
+**Consider Docker Swarm when:**
 
-- Đã sử dụng Docker Engine và cần phân phối replica trên một cụm tương đối gọn.
-- Muốn scheduler, overlay networking, rolling update và Docker secrets mà không cần toàn bộ hệ sinh thái Kubernetes.
-- Đã có phương án cung cấp image, storage, mạng và theo dõi lỗi giữa các node.
+- You already use Docker Engine and need to distribute replicas across a relatively compact cluster.
+- You want a scheduler, overlay networking, rolling updates, and Docker secrets without adopting the full Kubernetes ecosystem.
+- You already have plans for image distribution, shared/persistent storage, networking, and node failure monitoring.
 
-**Cân nhắc Kubernetes khi:**
+**Consider Kubernetes when:**
 
-- Cần điều phối nhiều workload/nhóm dịch vụ với các chính sách triển khai, tài nguyên, truy cập và tích hợp phong phú.
-- Cần các khả năng như autoscaling (khi cài đặt và cấu hình thành phần tương ứng), nhiều loại controller, chính sách placement và hệ sinh thái operator/observability.
-- Đội ngũ có khả năng vận hành cụm hoặc chọn nền tảng Kubernetes được quản lý.
+- You need to orchestrate many workloads/service groups with rich deployment, resource, access, and integration policies.
+- You require capabilities such as autoscaling (with supporting components installed and configured), diverse controllers, placement policies, and an operator/observability ecosystem.
+- Your team has the operational capacity to run clusters or chooses a managed Kubernetes platform.
 
-Không có quy tắc “lên production là bắt buộc dùng Kubernetes”. Lựa chọn phụ thuộc mức độ sẵn sàng cần đạt, số lượng máy và service, năng lực vận hành, ngân sách và chi phí phức tạp.
+There is no rule that "going to production requires Kubernetes." The choice depends on target availability, host and service scale, operational capability, budget, and complexity cost.
 
-## 8. Bài thực hành ngắn và câu hỏi tự kiểm tra
+## 8. Short Lab and Self-Check Questions
 
-Với stack Compose ở mục 3, hãy thử theo thứ tự:
+Using the Compose stack from section 3, try the following in order:
 
-1. Chạy `docker compose config --quiet`, rồi `docker compose up -d`; xem `docker compose ps` cho biết trạng thái `db` và `adminer`.
-2. Truy cập Adminer, tạo một bảng và ghi một bản ghi; chạy `docker compose down` rồi `docker compose up -d` và xác nhận dữ liệu vẫn tồn tại trong volume `db_data`.
-3. Xem log bằng `docker compose logs db`; tạm dừng hoặc khởi động lại `db` để kiểm tra tác động lên Adminer. Giải thích vì sao `depends_on` không thay thế retry khi đang chạy.
-4. Trả lời: Nếu cần ba replica API chạy trên ba máy, chỉ thêm `deploy.replicas: 3` vào file Compose và chạy `docker compose up` đã giải quyết bài toán chưa? **Chưa**: cần nền tảng điều phối cụm, image được phân phối và kiến trúc mạng, storage thích hợp.
-5. So sánh cách công bố cổng của `adminer` trong Compose với Service `ClusterIP` ở Kubernetes: tại sao hai cấu hình này có phạm vi truy cập khác nhau?
+1. Run `docker compose config --quiet`, then `docker compose up -d`; check `docker compose ps` to see the status of `db` and `adminer`.
+2. Open Adminer, create a table, and insert a row; run `docker compose down`, then `docker compose up -d`, and confirm the data still exists in `db_data`.
+3. Inspect logs with `docker compose logs db`; stop or restart `db` to observe the impact on Adminer. Explain why `depends_on` does not replace runtime retries.
+4. Answer: If you need three API replicas running across three machines, does adding `deploy.replicas: 3` to a Compose file and running `docker compose up` solve the problem? **No**: you need a cluster orchestration platform, distributed images, and appropriate networking and storage architecture.
+5. Compare how `adminer` publishes its port in Compose with a `ClusterIP` Service in Kubernetes: why do these two configurations have different access scopes?
 
-**Ghi nhớ:** Compose giúp **mô tả và tái tạo stack nhiều container**; Swarm giúp **điều phối service trên cụm Docker**; Kubernetes cung cấp **hệ thống điều phối cụm với API và controller phong phú**. Khi chuyển giữa chúng, cần thiết kế lại các khía cạnh scheduling, networking, persistent storage, secrets, healthcheck, rollout và cách xử lý lỗi theo đúng nền tảng đích.
+**Key takeaway:** Compose helps **describe and reproduce multi-container stacks**; Swarm helps **orchestrate services on a Docker cluster**; Kubernetes provides **cluster orchestration with rich APIs and controllers**. When migrating between them, redesign scheduling, networking, persistent storage, secrets, healthchecks, rollouts, and failure handling to fit the target platform.

@@ -1,175 +1,175 @@
-# Đặt thời gian quan sát tối thiểu và số mẫu tối thiểu trước khi quyết định
+# Setting Minimum Observation Time and Minimum Sample Size Before Deciding
 
-> **Phạm vi bài học:** Cổng kiểm soát (Quality Gates) trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài học hướng dẫn xác định thời gian quan sát và cỡ mẫu tối thiểu trước khi tiếp tục, mở rộng, dừng hoặc rollback một bản phát hành. Nội dung phân biệt yêu cầu của Canary vận hành với thử nghiệm A/B, giải thích cách chọn đơn vị đo, baseline, MDE, mức ý nghĩa và statistical power, đồng thời xử lý seasonality, dữ liệu trễ, guardrail và các trường hợp phải dừng khẩn cấp.
+> **Lesson scope:** Quality Gates in module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. This lesson guides setting minimum observation time and sample size before continuing, expanding, halting, or rolling back a release. It distinguishes operational Canary requirements from A/B testing, explains selecting measurement units, baselines, MDE, significance levels, and statistical power, and covers seasonality, late data, guardrails, and emergency stops.
 
-## 1. Vì sao không nên quyết định rollout chỉ từ vài phút dữ liệu?
+## 1. Why Should Rollout Decisions Not Rely on Just a Few Minutes of Data?
 
-Khi triển khai v2 cho 5% traffic, dashboard có thể hiển thị error rate thấp trong vài phút đầu. Điều đó chưa chứng minh phiên bản mới an toàn. Có thể traffic quá ít, chưa đi qua giờ cao điểm, chưa xuất hiện loại giao dịch hiếm hoặc chưa đủ người dùng hoàn tất hành trình.
+When deploying v2 to 5% of traffic, a dashboard might show a low error rate in the first few minutes. That does not prove the new version is safe. Traffic might be too sparse, peak hours may not have occurred yet, rare transaction types may not have appeared, or users may not have completed their journeys.
 
-Ngược lại, một vài lỗi đầu tiên cũng chưa chắc phản ánh xu hướng dài hạn. Có thể chúng đến từ dữ liệu test, cache cold-start hoặc một dependency tạm thời. Quyết định dựa trên mẫu quá nhỏ dễ tạo ra hai loại sai lầm:
+Conversely, a few initial errors do not necessarily reflect a long-term trend. They could stem from test data, cache cold-starts, or a transient dependency hiccup. Making decisions on tiny samples invites two kinds of errors:
 
-- **Promote quá sớm:** mở rộng bản phát hành khi chưa đủ bằng chứng, làm tăng blast radius nếu lỗi chỉ xuất hiện ở tải cao, nhóm người dùng đặc thù hoặc tác vụ chạy theo lịch.
-- **Rollback quá sớm:** loại bỏ bản phát hành tốt vì một vài quan sát ngẫu nhiên hoặc do sample chưa đại diện.
+- **Promoting too early:** expanding a release without sufficient evidence, increasing the blast radius if bugs only trigger under high load, specific user cohorts, or scheduled jobs.
+- **Rolling back too early:** discarding a good release due to a few random observations or an unrepresentative sample.
 
-Quality gate cần quy định trước hai điều kiện khác nhau:
+Quality gates must specify two distinct conditions in advance:
 
-1. **Minimum observation time:** khoảng thời gian tối thiểu để hệ thống đi qua những điều kiện vận hành cần quan sát.
-2. **Minimum sample size:** số đơn vị quan sát hợp lệ tối thiểu để kết quả đủ sức hỗ trợ quyết định đã định nghĩa.
+1. **Minimum observation time:** the minimum duration needed for the system to experience the required operating conditions.
+2. **Minimum sample size:** the minimum number of valid observation units required for results to reliably support the defined decision.
 
-Hai điều kiện thường phải đạt đồng thời. Thời gian đủ nhưng mẫu quá ít vẫn chưa đủ bằng chứng. Mẫu đủ nhanh nhưng chưa trải qua chu kỳ tải/nghiệp vụ quan trọng cũng có thể chưa đủ an toàn.
+Both conditions usually must be met together. Sufficient time with too few samples still lacks evidence. Reaching sample count quickly without crossing critical load/business cycles can also remain unsafe.
 
 ~~~text
-              Bắt đầu Canary / experiment
+              Start Canary / experiment
                          |
                          v
-               Thu thập telemetry hợp lệ
+              Collect valid telemetry
                          |
               +----------+----------+
               |                     |
               v                     v
-       Observation time       Sample size
-          đạt chưa?             đạt chưa?
+      Observation time         Sample size
+           met?                   met?
               |                     |
               +----------+----------+
                          |
-                Cả hai đều đạt?
-                    /       \
-                  Chưa       Rồi
-                   |          |
-                   v          v
-              Tiếp tục      Kiểm tra chất lượng
-              quan sát      mẫu + guardrail
+                   Both met?
+                   /       \
+                 No         Yes
+                  |          |
+                  v          v
+              Continue     Check sample quality
+             observing       + guardrails
                                 |
                       +---------+---------+
                       |                   |
-                    PASS              Vi phạm/
-                      |               dữ liệu lỗi
+                    PASS              Violation /
+                      |               bad data
                       v                   |
-                 Quyết định               v
-                 promote/hold        stop/rollback/
-                                    investigate
+                  Decide                  v
+               promote/hold         stop/rollback/
+                                     investigate
 ~~~
 
-**Safety stop luôn có quyền ưu tiên.** Không cần chờ đủ thời gian hoặc đủ mẫu nếu có lỗi bảo mật, giao dịch sai, mất dữ liệu hoặc guardrail nghiêm trọng bị vi phạm.
+**Safety stops always take priority.** Never wait for time or sample minimums if security flaws, wrong transactions, data loss, or critical guardrails are breached.
 
-## 2. Phân biệt thời gian quan sát và số mẫu
+## 2. Distinguishing Observation Time and Sample Size
 
-### 2.1. Minimum observation time
+### 2.1. Minimum Observation Time
 
-Thời gian quan sát là khoảng tối thiểu cần để phát hiện các hành vi phụ thuộc thời gian, ví dụ:
+Observation time is the minimum window needed to catch time-dependent behaviors, such as:
 
-- Tải giờ cao điểm và giờ thấp điểm.
-- Khác biệt giữa ngày làm việc và cuối tuần.
-- Batch job, cron, billing hoặc reconciliation chạy theo lịch.
-- Cache warm-up, connection pool warm-up và autoscaling.
-- Thời gian hoàn tất một hành trình nghiệp vụ.
-- Attribution window của conversion hoặc retention.
-- Replication lag, queue backlog và tác vụ downstream.
-- Chu kỳ token/session hoặc traffic theo timezone.
+- Peak and off-peak load.
+- Weekday versus weekend differences.
+- Scheduled batch jobs, crons, billing, or reconciliation.
+- Cache warm-up, connection pool warm-up, and autoscaling.
+- Time required to complete a business journey.
+- Conversion or retention attribution windows.
+- Replication lag, queue backlog, and downstream tasks.
+- Token/session cycles or timezone-based traffic patterns.
 
-Một Canary chạy 15 phút có thể đủ để phát hiện startup failure và lỗi 5xx tức thời, nhưng không đủ để đánh giá job đối soát chạy mỗi đêm hoặc conversion cần 24 giờ mới quan sát được.
+A 15-minute Canary may catch startup failures and immediate 5xx errors, but cannot validate an overnight reconciliation job or a conversion needing 24 hours to materialize.
 
-### 2.2. Minimum sample size
+### 2.2. Minimum Sample Size
 
-Cỡ mẫu là số đơn vị quan sát hợp lệ cần thu thập. Đơn vị này phải phù hợp với câu hỏi:
+Sample size is the number of valid observation units to collect. The unit must match the question:
 
-- Request nếu đánh giá latency hoặc tỷ lệ lỗi request.
-- User nếu đánh giá conversion theo người dùng.
-- Session nếu outcome được định nghĩa theo session.
-- Order/transaction nếu đánh giá giao dịch.
-- Tenant/cluster nếu treatment được áp dụng theo tenant hoặc cụm.
+- Requests when evaluating latency or request error rates.
+- Users when evaluating per-user conversion.
+- Sessions when outcomes are defined per session.
+- Orders/transactions when evaluating transactions.
+- Tenants/clusters when treatment is applied by tenant or cluster.
 
-Không cộng tất cả request thành sample size cho một metric được randomize theo user nếu nhiều request thuộc cùng một user. Các request trong cùng user thường tương quan, nên không độc lập như các đơn vị randomization khác nhau.
+Do not sum all requests as the sample size for a user-randomized metric if multiple requests come from the same user. Requests from the same user are correlated and are not independent like distinct randomization units.
 
-### 2.3. Cả hai điều kiện đều có ý nghĩa
+### 2.3. Both Conditions Matter
 
-| Tình huống | Observation time | Sample size | Kết luận |
+| Scenario | Observation Time | Sample Size | Conclusion |
 | --- | --- | --- | --- |
-| 2 giờ, 30 request | Có thể chưa đủ | Quá ít | Tiếp tục thu thập nếu không có safety issue |
-| 10 phút, 50.000 request | Có thể chưa bao phủ chu kỳ tải | Có thể đủ cho một số metric | Chưa tự động promote |
-| 3 ngày, đủ user và đủ conversion | Có thể đạt | Đạt | Có thể phân tích theo kế hoạch |
-| 7 ngày nhưng chỉ 20 conversion | Có thể đạt | Chưa đạt | Inconclusive hoặc cần thiết kế lại |
-| 5 phút, lỗi thanh toán nghiêm trọng | Chưa đạt | Chưa đạt | Dừng ngay theo safety policy |
+| 2 hours, 30 requests | May be insufficient | Too small | Continue collecting if no safety issues |
+| 10 minutes, 50,000 requests | May miss load cycles | May suffice for some metrics | Do not auto-promote yet |
+| 3 days, enough users & conversions | Likely met | Met | Proceed with planned analysis |
+| 7 days, only 20 conversions | Likely met | Not met | Inconclusive or redesign needed |
+| 5 minutes, severe payment failure | Not met | Not met | Stop immediately per safety policy |
 
-Không chọn một con số chung cho mọi release. Gate phải dựa trên loại thay đổi, mức rủi ro, traffic, chu kỳ nghiệp vụ và hậu quả nếu lỗi lọt production.
+Do not pick a universal number for all releases. Gates must reflect change type, risk level, traffic, business cycles, and impact if bugs escape to production.
 
-## 3. Phân biệt Canary operational gate với A/B experiment gate
+## 3. Distinguishing Operational Canary Gates From A/B Experiment Gates
 
-Hai loại gate có thể cùng dùng thời gian và sample, nhưng câu hỏi và phương pháp khác nhau.
+Both gate types can use duration and sample counts, yet their questions and methods differ.
 
-| Tiêu chí | Canary vận hành | Thử nghiệm A/B |
+| Criterion | Operational Canary | A/B Experiment |
 | --- | --- | --- |
-| Câu hỏi chính | Bản phát hành có ổn định và an toàn để tăng traffic không? | Biến thể có tạo ra tác động nhân quả lên outcome không? |
-| Đơn vị mẫu | Request, transaction, job, node hoặc workload | User, account, tenant hoặc đơn vị randomization |
-| Chỉ số | 5xx, latency, saturation, crash, queue lag, business guardrail | Primary metric, secondary metric, guardrail |
-| Thời gian | Đủ tải/chu kỳ vận hành và warm-up | Đủ observation window/attribution window |
-| Sample size | Đủ để đánh giá ngưỡng reliability/error/latency | Tính theo baseline, MDE, alpha, power và allocation |
-| Quyết định | Promote, hold, rollback, investigate | Promote, iterate, stop, inconclusive |
-| Safety stop | Bắt buộc và có thể xảy ra ngay | Bắt buộc; không cần chờ ý nghĩa thống kê |
+| Core question | Is the release stable and safe to receive more traffic? | Does the variant causally affect outcomes? |
+| Sample unit | Request, transaction, job, node, or workload | User, account, tenant, or randomization unit |
+| Metrics | 5xx, latency, saturation, crashes, queue lag, business guardrails | Primary metric, secondary metrics, guardrails |
+| Duration | Enough load/operational cycles and warm-up | Sufficient observation/attribution window |
+| Sample size | Enough to evaluate reliability/error/latency thresholds | Calculated from baseline, MDE, alpha, power, and allocation |
+| Decision | Promote, hold, rollback, investigate | Promote, iterate, stop, inconclusive |
+| Safety stop | Mandatory and can trigger immediately | Mandatory; does not wait for statistical significance |
 
-Canary thường không cần chứng minh một thay đổi sản phẩm tạo ra lift thống kê như A/B test. Nó cần bằng chứng rằng phiên bản mới không làm suy giảm độ tin cậy vượt ngưỡng chấp nhận. A/B test cần thiết kế thống kê để so sánh treatment với control và tránh nhầm tương quan với tác động.
+Canaries usually do not need to prove a product change causes a statistical lift like an A/B test. They require evidence that the new version does not degrade reliability beyond acceptable limits. A/B tests require statistical design to compare treatment against control and avoid mistaking correlation for causation.
 
-Có thể dùng cả hai: Canary kiểm tra an toàn của artifact trước, sau đó A/B test đánh giá hành vi sản phẩm. Không thay một gate bằng gate còn lại.
+You can use both: Canary checks artifact safety first, then an A/B test evaluates product behavior. Do not substitute one gate for the other.
 
-## 4. Xác định mục tiêu trước khi tính mẫu
+## 4. Defining Objectives Before Computing Sample Size
 
-Trước khi chọn thời gian và sample size, ghi rõ:
+Before choosing duration and sample size, explicitly document:
 
-1. **Quyết định cần hỗ trợ:** tăng traffic, bật feature flag, promote biến thể hay rollback.
-2. **Primary metric:** chỉ số chính quyết định thành công.
-3. **Guardrail:** chỉ số không được vượt ngưỡng xấu.
-4. **Đơn vị quan sát/randomization:** request, user, order, tenant hay job.
-5. **Baseline:** mức metric hiện tại trước release.
-6. **MDE hoặc ngưỡng vận hành:** thay đổi nhỏ nhất có ý nghĩa cần phát hiện hoặc ngưỡng cần bảo vệ.
-7. **Observation window:** thời gian đo outcome.
-8. **Stopping rule:** điều kiện dừng đã định trước.
-9. **Phân bổ traffic:** control/treatment hoặc stable/canary.
-10. **Data quality checks:** SRM, missing event, duplicate, late data và instrumentation.
+1. **Decision supported:** increase traffic, enable feature flag, promote variant, or rollback.
+2. **Primary metric:** main metric determining success.
+3. **Guardrails:** metrics that must not cross bad thresholds.
+4. **Observation/randomization unit:** request, user, order, tenant, or job.
+5. **Baseline:** current metric level prior to release.
+6. **MDE or operational threshold:** smallest meaningful change to detect, or threshold to protect.
+7. **Observation window:** duration over which outcomes are measured.
+8. **Stopping rules:** predefined conditions to stop.
+9. **Traffic allocation:** control/treatment or stable/canary split.
+10. **Data quality checks:** SRM, missing events, duplicates, late data, and instrumentation.
 
-Nếu không xác định được metric hoặc đơn vị mẫu, không thể chọn cỡ mẫu có ý nghĩa. Một con số như “1000 request” không nói lên nhiều điều nếu chưa biết mục tiêu là phát hiện error rate 1%, conversion lift 10% hay latency regression ở p99.
+Without defining the metric and sample unit, a meaningful sample size cannot be calculated. A number like "1,000 requests" means little without knowing whether the goal is detecting a 1% error rate, a 10% conversion lift, or a p99 latency regression.
 
-## 5. Chọn baseline và MDE
+## 5. Selecting Baseline and MDE
 
 ### 5.1. Baseline
 
-Baseline là mức metric tham chiếu trước thay đổi. Ví dụ:
+Baseline is the reference metric level before the change. Examples:
 
 - Checkout success rate: 92%.
-- Payment error rate: 0,4%.
-- HTTP 5xx rate: 0,2%.
+- Payment error rate: 0.4%.
+- HTTP 5xx rate: 0.2%.
 - p95 latency: 350 ms.
-- Job completion within SLA: 99,5%.
+- Job completion within SLA: 99.5%.
 
-Baseline nên lấy từ khoảng thời gian đủ đại diện và cùng điều kiện so sánh. Cần kiểm tra traffic mix, region, weekday, campaign và thay đổi upstream. Baseline của staging không thay thế baseline production nếu tải và dữ liệu khác nhau đáng kể.
+Baselines should come from a sufficiently representative period under comparable conditions. Check traffic mix, region, weekday, campaigns, and upstream changes. Staging baselines do not replace production baselines if load and data differ substantially.
 
 ### 5.2. Minimum Detectable Effect
 
-MDE là mức khác biệt nhỏ nhất mà thiết kế muốn có khả năng phát hiện. MDE phải có ý nghĩa thực tế, không chỉ chọn để làm cỡ mẫu nhỏ.
+MDE is the smallest difference the design aims to detect. MDE must be practically meaningful, not chosen just to shrink required sample sizes.
 
-Ví dụ baseline conversion 10%:
+Example with a 10% baseline conversion:
 
-- MDE tuyệt đối 1 điểm phần trăm: từ 10% lên 11%.
-- MDE tương đối 10%: cũng từ 10% lên 11%.
-- MDE tuyệt đối 0,5 điểm phần trăm: từ 10% lên 10,5%, tương ứng lift tương đối 5%.
+- Absolute MDE of 1 percentage point: from 10% to 11%.
+- Relative MDE of 10%: also from 10% to 11%.
+- Absolute MDE of 0.5 percentage points: from 10% to 10.5%, corresponding to a 5% relative lift.
 
-MDE nhỏ hơn thường cần nhiều mẫu hơn. Nếu một cải thiện nhỏ không đủ bù chi phí hoặc rủi ro triển khai, không cần thiết kế để phát hiện một thay đổi nhỏ đến mức không có ý nghĩa nghiệp vụ.
+Smaller MDEs require larger samples. If a tiny improvement does not justify deployment cost or risk, do not design to detect a difference too small to matter to the business.
 
-### 5.3. Ngưỡng vận hành khác MDE
+### 5.3. Operational Thresholds Differ From MDE
 
-Trong Canary, có thể đặt ngưỡng như:
+In a Canary, you can set thresholds such as:
 
-- Error rate không vượt baseline quá 0,3 điểm phần trăm.
-- p95 latency không tăng quá 10%.
-- Payment failure không tăng vượt mức tuyệt đối được phê duyệt.
-- Queue lag không vượt 2 phút.
+- Error rate must not exceed baseline by more than 0.3 percentage points.
+- p95 latency must not increase by more than 10%.
+- Payment failures must not rise above approved absolute limits.
+- Queue lag must not exceed 2 minutes.
 
-Đây là guardrail/threshold, không nhất thiết là MDE thống kê của A/B test. Phải ghi rõ metric là tỷ lệ tuyệt đối, chênh lệch điểm phần trăm hay thay đổi tương đối.
+These are guardrails/thresholds, not necessarily statistical MDEs of an A/B test. Always specify whether a metric uses absolute rate, percentage-point delta, or relative change.
 
-## 6. Tính cỡ mẫu cho A/B test
+## 6. Calculating Sample Size for A/B Tests
 
-Với metric tỷ lệ như conversion, cỡ mẫu phụ thuộc vào baseline \(p_1\), mức cần phát hiện \(p_2\), alpha và power.
+For proportion metrics like conversion, sample size depends on baseline \(p_1\), target level \(p_2\), alpha, and power.
 
-Một công thức xấp xỉ cho hai nhóm có kích thước bằng nhau, kiểm định hai phía, là:
+An approximate formula for two equal-sized groups with a two-sided test is:
 
 \[
 n \approx
@@ -184,308 +184,308 @@ z_{1-\beta}\sqrt{p_1(1-p_1)+p_2(1-p_2)}
 }
 \]
 
-Trong đó:
+Where:
 
-- \(n\): số đơn vị mẫu cần cho mỗi nhóm.
+- \(n\): sample units needed per group.
 - \(p_1\): baseline rate.
-- \(p_2\): rate mục tiêu theo MDE.
+- \(p_2\): target rate per MDE.
 - \(\bar p=(p_1+p_2)/2\).
-- \(\alpha\): xác suất false positive chấp nhận.
+- \(\alpha\): accepted false-positive probability.
 - \(1-\beta\): statistical power.
-- \(z\): quantile của phân phối chuẩn tương ứng.
+- \(z\): corresponding standard normal quantile.
 
-Công thức này là xấp xỉ cho hai tỷ lệ độc lập. Khi dùng allocation không đều, cluster randomization, repeated measures hoặc metric liên tục, cần dùng phương pháp/công cụ phù hợp với thiết kế.
+This formula approximates two independent proportions. For unequal allocations, cluster randomization, repeated measures, or continuous metrics, use methods/tools suited to the design.
 
-### 6.1. Ví dụ minh họa
+### 6.1. Illustrative Example
 
-Giả sử:
+Suppose:
 
 - Baseline checkout conversion: 10%.
-- MDE: tăng lên 11%.
-- Alpha hai phía: 5%.
+- MDE: increase to 11%.
+- Two-sided alpha: 5%.
 - Power: 80%.
 - Allocation: 50/50.
-- Randomization unit: user độc lập.
+- Randomization unit: independent users.
 
-Cỡ mẫu xấp xỉ khoảng **14.700 user mỗi nhóm** (tổng khoảng 29.400 user). Đây chỉ là ví dụ tính gần đúng; thiết kế thật cần tính bằng công cụ thống kê đã được tổ chức chấp nhận, xác nhận giả định và cộng thêm phần dự phòng cho dữ liệu không hợp lệ.
+Approximate sample size is around **14,700 users per group** (~29,400 users total). This is only an approximation; real designs should use organization-approved statistical tooling, verify assumptions, and add margin for invalid data.
 
-Nếu treatment chỉ nhận 10% traffic trong khi control nhận 90%, số user cần ở hai nhóm không còn cân bằng; thời gian để treatment đạt mẫu có thể dài hơn đáng kể.
+If treatment receives only 10% traffic while control receives 90%, group sizes are unbalanced; time for treatment to hit target samples can grow substantially.
 
-### 6.2. Alpha và power
+### 6.2. Alpha and Power
 
-- Alpha 5% thường được dùng làm mức false positive tham chiếu cho một kiểm định, nhưng không phải quy tắc bắt buộc cho mọi bài toán.
-- Power 80% hoặc 90% là xác suất phát hiện hiệu ứng ở mức MDE nếu hiệu ứng đó thực sự tồn tại theo giả định.
-- Power thấp làm tăng nguy cơ bỏ sót hiệu ứng thật.
-- Nhiều metric/segment cùng kiểm định làm tăng rủi ro false positive nếu không điều chỉnh.
+- 5% alpha is a common reference false-positive level for a single test, though not a universal rule.
+- 80% or 90% power is the probability of detecting an effect of size MDE if it truly exists under the assumptions.
+- Low power increases the risk of missing real effects.
+- Testing multiple metrics/segments increases false-positive risk unless adjusted.
 
-Không chọn alpha, power hoặc MDE sau khi đã xem kết quả chỉ để đạt p-value mong muốn.
+Never pick alpha, power, or MDE after peeking at results just to hit a desired p-value.
 
-### 6.3. Metric liên tục
+### 6.3. Continuous Metrics
 
-Với latency, thời gian xử lý hoặc giá trị đơn hàng, cỡ mẫu còn phụ thuộc độ biến thiên \(\sigma\) của metric. Một công thức xấp xỉ hai nhóm bằng nhau là:
+For latency, processing time, or order value, sample size also depends on metric variance \(\sigma\). An equal-group approximation is:
 
 \[
 n \approx
 \frac{2(z_{1-\alpha/2}+z_{1-\beta})^2\sigma^2}{\Delta^2}
 \]
 
-Trong đó \(\Delta\) là khác biệt nhỏ nhất cần phát hiện. Latency thường có phân phối lệch và đuôi dài; cần cân nhắc log transform, bootstrap, quantile method hoặc phương pháp robust phù hợp. Không mặc định công thức mean difference trực tiếp áp dụng cho p99.
+Where \(\Delta\) is the smallest difference to detect. Latency typically has skewed, long-tailed distributions; consider log transforms, bootstrapping, quantile methods, or appropriate robust methods. Never assume a mean-difference formula directly applies to p99.
 
-## 7. Cỡ mẫu cho Canary và reliability gate
+## 7. Sample Size for Canaries and Reliability Gates
 
-Canary thường cần đánh giá tỷ lệ lỗi hoặc mức suy giảm vận hành. Cỡ mẫu nên được gắn với ngưỡng rủi ro cần phát hiện.
+Canaries generally evaluate error rates or operational degradation. Sample sizes should align with the risk threshold you need to detect.
 
-### 7.1. Ví dụ không thấy lỗi không có nghĩa không có rủi ro
+### 7.1. Observing Zero Errors Does Not Mean Zero Risk
 
-Nếu quan sát \(n\) request độc lập và không thấy lỗi, quy tắc gần đúng “rule of three” cho giới hạn trên 95% của error probability là:
+If \(n\) independent requests are observed with zero errors, the "rule of three" approximation for the 95% upper bound on error probability is:
 
 \[
 p_{upper} \approx \frac{3}{n}
 \]
 
-Ví dụ:
+Examples:
 
-- 100 request không lỗi: giới hạn trên gần 3%.
-- 1.000 request không lỗi: giới hạn trên gần 0,3%.
-- 3.000 request không lỗi: giới hạn trên gần 0,1%.
-- 30.000 request không lỗi: giới hạn trên gần 0,01%.
+- 100 requests with 0 errors: upper bound ~3%.
+- 1,000 requests with 0 errors: upper bound ~0.3%.
+- 3,000 requests with 0 errors: upper bound ~0.1%.
+- 30,000 requests with 0 errors: upper bound ~0.01%.
 
-Đây là xấp xỉ cho trường hợp zero observed events và các quan sát độc lập, không thay thế phân tích đầy đủ. Nó cho thấy vì sao 50 request thành công không đủ để khẳng định error rate thấp hơn 0,1%.
+This is an approximation for zero observed events under independent trials, not a substitute for full analysis. It shows why 50 successful requests cannot prove an error rate is below 0.1%.
 
-Nếu lỗi có mức độ nghiêm trọng cao, không đợi đến khi đủ hàng chục nghìn request mới phản ứng. Dùng safety signal và kiểm soát blast radius.
+If potential failures carry high severity, do not wait for tens of thousands of requests to react. Use safety signals and constrain blast radius.
 
-### 7.2. Sample theo loại request
+### 7.2. Samples by Request Type
 
-Tổng request có thể che lấp lỗi ở một luồng hiếm. Ví dụ 100.000 request health/profile không giúp đánh giá 20 giao dịch refund nếu release thay đổi refund flow.
+Total request counts can hide bugs in rare paths. For example, 100,000 health/profile requests do not help evaluate 20 refund transactions if a release modified the refund flow.
 
-Chia sample theo operation/risk:
+Split samples by operation/risk:
 
 - Checkout create.
 - Payment authorize/capture/refund.
 - Inventory reserve/release.
 - Login/token refresh.
-- Read/write database.
-- Background job và replay.
+- Database reads/writes.
+- Background jobs and replays.
 
-Mỗi luồng quan trọng cần có synthetic test hoặc sample đủ đại diện. Không coi số request tổng là bằng chứng cho mọi endpoint.
+Each critical flow needs synthetic tests or sufficiently representative samples. Never treat aggregate request count as proof for every endpoint.
 
-### 7.3. Error budget và SLO
+### 7.3. Error Budgets and SLOs
 
-Nếu service có SLO error budget, Canary gate có thể so sánh error ratio hoặc burn rate của version mới với stable và giới hạn release. Cần xác định cửa sổ thời gian, traffic tối thiểu và cách xử lý low-volume service.
+If a service has an SLO error budget, Canary gates can compare the new version's error ratio or burn rate against stable and gate the release. Define the window, minimum traffic, and handling for low-volume services.
 
-Một tỷ lệ 5xx bằng 0 trên 10 request không có cùng độ tin cậy với 0 trên 100.000 request. Dashboard phải hiển thị cả numerator, denominator và confidence/uncertainty khi phù hợp.
+A 5xx rate of 0 over 10 requests does not have the same certainty as 0 over 100,000 requests. Dashboards should display numerator, denominator, and confidence/uncertainty where appropriate.
 
-## 8. Xác định minimum observation window
+## 8. Determining Minimum Observation Windows
 
-Observation window không nên chỉ là một số phút mặc định. Hãy xây dựng từ chu kỳ cần quan sát.
+Observation windows should not just be an arbitrary default number of minutes. Build them around the cycles that need to be observed.
 
-| Hiện tượng cần quan sát | Window cần cân nhắc |
+| Phenomenon to Observe | Window to Consider |
 | --- | --- |
-| Startup/readiness/crash | Từ lúc Pod start đến khi warm-up ổn định |
-| HTTP error/latency | Qua đủ request và các loại route quan trọng |
-| Peak traffic | Bao phủ giờ cao điểm hoặc peak cycle |
-| Ngày trong tuần | Ít nhất một chu kỳ ngày làm việc/cuối tuần phù hợp |
-| Billing/reconciliation | Bao phủ thời điểm job chạy và hoàn tất |
-| Conversion | Exposure cộng attribution window |
-| Queue processing | Đủ thời gian xử lý backlog/visibility timeout/retry |
-| Replication | Đủ thời gian quan sát lag và consistency |
-| Token/session | Theo dõi đủ các luồng refresh/expiry quan trọng |
-| Autoscaling | Bao phủ scale-up/scale-down và stabilization |
+| Startup/readiness/crash | From Pod start until warm-up stabilizes |
+| HTTP errors/latency | Enough requests across all critical routes |
+| Peak traffic | Covering peak hours or peak cycles |
+| Day of week | At least one relevant weekday/weekend cycle |
+| Billing/reconciliation | Covering job execution and completion times |
+| Conversion | Exposure plus attribution window |
+| Queue processing | Enough time for backlog/visibility timeout/retries |
+| Replication | Enough time to observe lag and consistency |
+| Token/session | Covering key refresh/expiry flows |
+| Autoscaling | Covering scale-up/scale-down and stabilization |
 
-Không phải release nào cũng cần chờ một tuần. Một thay đổi chỉ ảnh hưởng startup của service stateless có thể cần window ngắn hơn thay đổi payment/billing theo lịch. Lý do chọn window phải được ghi trong release plan.
+Not every release needs to wait a week. A change affecting only stateless startup may need a shorter window than a scheduled payment/billing change. Record the rationale for the window in the release plan.
 
-### 8.1. Seasonality và weekday/weekend
+### 8.1. Seasonality and Weekday/Weekend Effects
 
-Traffic và hành vi có thể khác giữa thứ Hai và Chủ nhật, ngày lễ và ngày thường, đầu tháng và cuối tháng. Nếu metric phụ thuộc chu kỳ đó, window phải bao phủ chu kỳ có ý nghĩa hoặc thiết kế so sánh có kiểm soát.
+Traffic and behavior differ between Monday and Sunday, holidays and weekdays, month-start and month-end. If metrics depend on those cycles, the window must cover meaningful cycles or use controlled comparisons.
 
-Nếu chỉ có một ngày quan sát, không khẳng định kết quả đại diện cho cả tuần. Có thể tiếp tục Canary với traffic giới hạn trong thời gian dài hơn hoặc bổ sung synthetic/load test cho chu kỳ hiếm.
+With only one day of observation, do not claim results represent the entire week. You can keep a Canary at limited traffic longer or add synthetic/load tests for rare cycles.
 
-### 8.2. Warm-up và cold-start
+### 8.2. Warm-Up and Cold-Start
 
-Ngay sau deploy, v2 có thể có:
+Right after deployment, v2 may experience:
 
-- Cache chưa warm.
+- Cold caches.
 - JIT/runtime compilation.
-- Connection pool chưa đạt mức ổn định.
-- Autoscaler chưa điều chỉnh xong.
-- Model/config tải lần đầu.
+- Unstabilized connection pools.
+- Autoscaler still adjusting.
+- Initial model/config loading.
 - DNS/TLS connection setup.
 
-Cần tách warm-up window khỏi steady-state observation. Không loại bỏ mọi lỗi đầu tiên như “cold start” nếu người dùng thật vẫn chịu tác động; cần quyết định trước liệu warm-up là một phần chất lượng release hay chỉ là giai đoạn đo riêng.
+Separate the warm-up window from steady-state observation. Do not dismiss all initial errors as "cold start" if real users are impacted; decide upfront whether warm-up is part of release quality or measured separately.
 
-### 8.3. Late-arriving data
+### 8.3. Late-Arriving Data
 
-Với conversion, payment reconciliation hoặc event pipeline, outcome có thể đến muộn. Observation window phải tính cả:
+For conversions, payment reconciliation, or event pipelines, outcomes can arrive late. Observation windows must account for:
 
-- Thời gian người dùng tạo outcome.
-- Attribution window.
-- Event ingestion delay.
-- Queue processing delay.
+- Time for users to generate outcomes.
+- Attribution windows.
+- Event ingestion delays.
+- Queue processing delays.
 - Watermark/ETL completion.
-- Quy tắc deduplicate.
+- Deduplication rules.
 
-Không khóa kết quả khi dữ liệu cần thiết còn đang đến. Ghi riêng thời điểm exposure end và data lock.
+Do not lock results while required data is still arriving. Record exposure end and data lock timestamps separately.
 
-## 9. Chọn đơn vị mẫu và tránh đếm trùng
+## 9. Choosing Sample Units and Avoiding Double Counting
 
-### 9.1. Đơn vị randomization phải khớp đơn vị phân tích
+### 9.1. Randomization Unit Must Match Analysis Unit
 
-Nếu A/B test randomize theo user, phân tích primary nên giữ user theo assignment. Một user có thể tạo nhiều session và nhiều request; không đếm từng request như user độc lập.
+If an A/B test randomizes by user, primary analysis should keep users in their assigned groups. One user can generate many sessions and requests; do not count each request as an independent user.
 
-Nếu randomize theo tenant, tenant mới là đơn vị độc lập chính. Nhiều user trong một tenant có thể có hành vi tương quan.
+If randomized by tenant, tenant is the primary independent unit. Multiple users within one tenant may exhibit correlated behavior.
 
-### 9.2. Clustered observations
+### 9.2. Clustered Observations
 
-Khi các quan sát trong cùng cluster tương quan, cỡ mẫu danh nghĩa có thể đánh giá quá cao lượng thông tin. Có thể cần design effect:
+When observations within a cluster correlate, nominal sample counts overestimate available information. A design effect may be required:
 
 \[
 DE = 1 + (m-1)\rho
 \]
 
-Trong đó:
+Where:
 
-- \(m\): số quan sát trung bình mỗi cluster.
+- \(m\): average observations per cluster.
 - \(\rho\): intraclass correlation (ICC).
-- Cỡ mẫu hiệu dụng gần đúng bằng \(n_{raw}/DE\).
+- Effective sample size is approximately \(n_{raw}/DE\).
 
-Ví dụ nhiều request/user hoặc nhiều user/tenant có tương quan thì không thể coi mọi request là độc lập. Cần dùng cluster-robust analysis, randomization unit phù hợp hoặc thiết kế theo cluster.
+For example, correlated requests per user or users per tenant cannot be treated as independent requests. Use cluster-robust analysis, matching randomization units, or cluster-aware designs.
 
-### 9.3. Assignment và exposure
+### 9.3. Assignment and Exposure
 
-- **Assignment:** đơn vị được gán vào nhánh.
-- **Exposure:** đơn vị thực sự nhận/nhìn thấy hành vi thử nghiệm.
-- **Outcome:** kết quả sau exposure.
+- **Assignment:** unit assigned to a branch.
+- **Exposure:** unit actually receiving/seeing the experimental behavior.
+- **Outcome:** result following exposure.
 
-Không tính user chưa exposure vào mẫu treatment theo cách làm sai denominator. Phải tuân thủ analysis plan đã định trước, thường giữ phân tích intention-to-treat làm primary và dùng exposure analysis như diagnostic khi phù hợp.
+Do not count unexposed users in treatment samples in ways that skew denominators. Follow the pre-registered analysis plan, typically keeping intention-to-treat as primary and using exposure analysis as a diagnostic where appropriate.
 
-### 9.4. Duplicate và missing
+### 9.4. Duplicates and Missing Data
 
-Deduplicate theo business/event ID, kiểm tra assignment join, loại dữ liệu test và ghi rõ exclusion. Nếu exposure event thiếu ở một version, sample size nhìn thấy có thể sai và so sánh không đáng tin.
+Deduplicate by business/event ID, verify assignment joins, filter out test data, and document exclusions. If exposure events are missing in one version, visible sample sizes can be wrong and comparisons unreliable.
 
-## 10. Allocation và tốc độ đạt mẫu
+## 10. Allocation and Sample Accumulation Rate
 
-Thời gian đạt sample size phụ thuộc traffic đủ điều kiện và tỷ lệ phân bổ.
+Time to reach sample size depends on eligible traffic and allocation share.
 
-Ví dụ:
+Example:
 
-- 100.000 eligible users/ngày.
-- Canary/treatment nhận 5%.
-- Khoảng 5.000 user/ngày vào treatment trước khi tính exclusions.
-- Nếu cần 14.700 treatment users, tối thiểu khoảng 3 ngày trong điều kiện traffic ổn định.
+- 100,000 eligible users/day.
+- Canary/treatment gets 5%.
+- ~5,000 users/day enter treatment before exclusions.
+- If 14,700 treatment users are needed, it takes at least ~3 days under stable traffic.
 
-Thời gian thực tế dài hơn nếu có user không đủ điều kiện, thiếu exposure, event trễ hoặc phân bổ không đều. Cần tính theo unique eligible units chứ không lấy tổng request/ngày.
+Actual time is longer with ineligible users, missing exposures, late events, or uneven splits. Calculate using unique eligible units, not total daily requests.
 
-### 10.1. Traffic thấp
+### 10.1. Low Traffic
 
-Nếu service chỉ có vài trăm giao dịch/ngày, sample size lớn có thể mất nhiều tuần. Các lựa chọn:
+If a service sees only a few hundred transactions per day, large sample sizes can take weeks. Options:
 
-- Giữ Canary nhỏ trong thời gian dài hơn.
-- Dùng synthetic test cho lỗi kỹ thuật có thể mô phỏng.
-- Dùng shadow traffic cho kiểm tra read-only/không side effect.
-- Chọn metric vận hành nhạy hơn nhưng vẫn có ý nghĩa.
-- Mở rộng cohort có kiểm soát nếu blast radius chấp nhận được.
-- Dùng thiết kế thống kê phù hợp với low-volume/rare events.
+- Keep Canary small for a longer period.
+- Use synthetic tests for reproducible technical bugs.
+- Use shadow traffic for read-only/side-effect-free checks.
+- Pick more sensitive yet still meaningful operational metrics.
+- Expand cohorts under control if blast radius is acceptable.
+- Use statistical designs suited to low-volume/rare events.
 
-Không giảm sample target tùy tiện chỉ để hoàn tất release nhanh. Nếu không đủ dữ liệu, kết luận đúng có thể là “chưa đủ bằng chứng”.
+Never arbitrarily lower sample targets just to ship faster. If data is insufficient, the honest conclusion may be "insufficient evidence."
 
-### 10.2. Phân bổ không đều
+### 10.2. Uneven Allocation
 
-Nếu Canary 5% và stable 95%, sample Canary tích lũy chậm. Tăng traffic có thể giúp đạt mẫu nhanh hơn nhưng cũng tăng blast radius. Traffic ramp phải dựa trên guardrail và risk tolerance, không chỉ tốc độ thu mẫu.
+With 5% Canary and 95% stable, Canary samples accumulate slowly. Raising traffic gathers samples faster but expands blast radius. Traffic ramps must follow guardrails and risk tolerance, not just sample collection speed.
 
-## 11. Stopping rule và kiểm soát việc xem kết quả liên tục
+## 11. Stopping Rules and Controlling Continuous Peeking
 
-### 11.1. Fixed-horizon
+### 11.1. Fixed-Horizon
 
-Với fixed-horizon, nhóm xác định trước sample size và/hoặc thời điểm kết thúc. Phân tích chính được thực hiện khi đạt kế hoạch. Không dừng ngay khi p-value vừa vượt ngưỡng mong muốn sau mỗi lần xem dashboard.
+In fixed-horizon testing, teams predefine sample size and/or end time. Primary analysis happens when the plan completes. Do not stop immediately whenever a p-value briefly crosses a desired threshold while checking dashboards.
 
-Việc peeking liên tục với kiểm định fixed-horizon có thể làm tăng false positive. Nếu cần xem liên tục để ra quyết định, dùng thiết kế sequential hoặc alpha-spending đã được xác định trước.
+Continuous peeking with fixed-horizon tests inflates false positives. If continuous decision-making is needed, use sequential designs or predefined alpha-spending methods.
 
-### 11.2. Sequential testing
+### 11.2. Sequential Testing
 
-Sequential design cho phép kiểm tra dữ liệu theo các mốc hoặc liên tục với quy tắc điều chỉnh phù hợp. Cần:
+Sequential designs permit inspecting data at checkpoints or continuously with proper adjustments. Requirements:
 
-- Chọn phương pháp trước khi chạy.
-- Xác định lịch look/alpha spending hoặc boundary.
-- Đặt minimum exposure/time.
-- Ghi điều kiện stop for efficacy, futility và safety.
-- Dùng đúng phương pháp phân tích đã đăng ký.
+- Choose the method before running.
+- Define look schedules/alpha spending or boundaries.
+- Set minimum exposure/time.
+- Document stopping conditions for efficacy, futility, and safety.
+- Use the exact pre-registered analysis method.
 
-Không gọi một dashboard p-value cập nhật mỗi phút là sequential testing nếu không có phương pháp điều chỉnh.
+Do not call a dashboard p-value updating every minute "sequential testing" unless proper statistical adjustments are applied.
 
-### 11.3. Safety stop
+### 11.3. Safety Stops
 
-Safety stop có thể xảy ra bất cứ lúc nào:
+Safety stops can happen at any time:
 
-- Payment capture/refund sai.
-- Data corruption hoặc mất dữ liệu.
-- Security/authorization regression.
-- 5xx hoặc latency vượt ngưỡng nghiêm trọng.
-- Queue backlog gây mất SLA.
-- Dependency bị quá tải.
-- Business invariant bị vi phạm.
+- Incorrect payment capture/refund.
+- Data corruption or loss.
+- Security/authorization regressions.
+- 5xx or latency breaching critical thresholds.
+- Queue backlogs causing SLA breaches.
+- Overloaded dependencies.
+- Business invariant violations.
 
-Safety stop là quyết định bảo vệ hệ thống, không phải kết luận thống kê treatment thua. Ghi rõ lý do, thời điểm, phạm vi và dữ liệu đã thu được.
+A safety stop is a system-protection decision, not a statistical conclusion that treatment lost. Record the reason, timestamp, scope, and collected data.
 
-### 11.4. Futility stop
+### 11.4. Futility Stops
 
-Có thể dừng vì xác suất đạt mục tiêu quá thấp hoặc chi phí thu mẫu không còn hợp lý, nhưng phải có tiêu chí đã định trước. Không dùng futility stop tùy tiện sau khi nhìn thấy xu hướng bất lợi.
+Stopping because the likelihood of meeting goals is too low or sample costs are unjustified is valid only with predefined criteria. Never invent a futility stop mid-flight after seeing unfavorable trends.
 
-## 12. SRM và chất lượng mẫu trước khi quyết định
+## 12. SRM and Sample Quality Before Deciding
 
-Sample Ratio Mismatch (SRM) xảy ra khi tỷ lệ assignment quan sát được khác đáng kể tỷ lệ phân bổ dự kiến. Ví dụ cấu hình 50/50 nhưng dữ liệu chỉ có 60/40.
+Sample Ratio Mismatch (SRM) occurs when observed assignment proportions differ significantly from expected allocation—for instance, configured 50/50 but data shows 60/40.
 
-Nguyên nhân có thể gồm:
+Possible causes:
 
-- Randomization/eligibility bug.
-- Assignment event bị mất.
-- Exposure chỉ ghi nhận ở một nhánh.
-- Filtering khác nhau giữa variants.
-- Client/app version khác nhau.
-- Identity merge hoặc cookie reset.
-- Traffic routing không theo allocation.
-- Bot/test traffic không được lọc nhất quán.
+- Randomization/eligibility bugs.
+- Lost assignment events.
+- Exposure logged only in one branch.
+- Different filtering across variants.
+- Client/app version mismatches.
+- Identity merges or cookie resets.
+- Traffic routing not matching allocation.
+- Inconsistent bot/test-traffic filtering.
 
-Trước khi quyết định:
+Before deciding:
 
-- So sánh assignment count theo unit.
-- Kiểm tra SRM theo phân tầng đã định trước.
-- Đối chiếu exposure coverage.
-- Kiểm tra missing/duplicate và event lag.
-- Xác nhận denominator và attribution window.
-- Kiểm tra traffic mix giữa control/treatment.
-- Điều tra mọi mismatch chưa giải thích.
+- Compare assignment counts per unit.
+- Check SRM across predefined strata.
+- Verify exposure coverage.
+- Check missing/duplicate events and event lag.
+- Confirm denominators and attribution windows.
+- Inspect traffic mix between control and treatment.
+- Investigate any unexplained mismatch.
 
-Nếu SRM nghiêm trọng chưa được giải thích, kết quả A/B không nên được diễn giải như một so sánh nhân quả bình thường.
+If serious unexplained SRM exists, A/B results should not be interpreted as a valid causal comparison.
 
-## 13. Guardrail và release gate theo nhiều metric
+## 13. Guardrails and Multi-Metric Release Gates
 
-Không chỉ primary metric cần đủ mẫu. Guardrail cũng phải có dữ liệu đủ để phát hiện mức rủi ro mà tổ chức quan tâm.
+Not only the primary metric needs sufficient samples. Guardrails also need enough data to detect the risk levels the organization cares about.
 
-Ví dụ checkout:
+Checkout example:
 
-| Metric | Loại | Điều kiện |
+| Metric | Type | Condition |
 | --- | --- | --- |
-| Checkout success rate | Primary/business | Cải thiện hoặc không suy giảm quá margin đã định |
-| Payment error rate | Critical guardrail | Không vượt threshold an toàn |
-| p95 latency | Operational guardrail | Không tăng quá ngưỡng |
-| 5xx ratio | Operational guardrail | Không vượt baseline + tolerance |
-| Queue lag | Operational guardrail | Trong SLA |
-| Duplicate capture | Safety invariant | Bằng 0; bất kỳ trường hợp xác nhận nào cũng cần xử lý |
-| CPU/memory saturation | Capacity guardrail | Không có nguy cơ cạn tài nguyên |
+| Checkout success rate | Primary/business | Improves or degrades no more than defined margin |
+| Payment error rate | Critical guardrail | Does not breach safety threshold |
+| p95 latency | Operational guardrail | Does not increase beyond threshold |
+| 5xx ratio | Operational guardrail | Within baseline + tolerance |
+| Queue lag | Operational guardrail | Within SLA |
+| Duplicate capture | Safety invariant | Zero; any confirmed case requires action |
+| CPU/memory saturation | Capacity guardrail | No risk of resource exhaustion |
 
-Không phải mọi metric đều cần cùng cỡ mẫu. Rare event như duplicate capture cần business invariant và đối soát, không chỉ chờ một tỷ lệ thống kê. p95 cần đủ request và histogram ổn định; conversion cần đủ user và attribution window.
+Not every metric needs the same sample size. Rare events like duplicate captures need business invariants and reconciliation rather than waiting for statistical proportions. p95 needs enough requests and stable histograms; conversion needs enough users and attribution windows.
 
-### 13.1. Multiple comparisons
+### 13.1. Multiple Comparisons
 
-Nếu theo dõi 20 metric và chỉ chọn metric có kết quả đẹp, xác suất tìm thấy một khác biệt ngẫu nhiên tăng. Xác định primary metric trước; phân biệt secondary/exploratory; điều chỉnh multiple testing khi mục tiêu suy luận yêu cầu.
+Tracking 20 metrics and cherry-picking whichever looks good raises the chance of finding random differences. Predefine the primary metric; distinguish secondary/exploratory metrics; adjust for multiple testing when inferential goals require it.
 
-### 13.2. Guardrail không được “bù trừ”
+### 13.2. Guardrails Cannot Be "Traded Off"
 
-Một conversion lift không bù cho payment error vượt ngưỡng an toàn. Nếu critical guardrail bị vi phạm, không promote chỉ vì primary metric tốt.
+A conversion lift does not compensate for payment errors exceeding safety thresholds. If a critical guardrail is breached, never promote just because the primary metric looks good.
 
-## 14. Cấu hình quality gate cho Canary
+## 14. Configuring a Canary Quality Gate
 
-Ví dụ YAML minh họa một gate cho checkout:
+Illustrative YAML for a checkout gate:
 
 ~~~yaml
 qualityGate:
@@ -522,22 +522,22 @@ qualityGate:
     safetyStopOverridesAll: true
 ~~~
 
-Đây là schema minh họa do bài học định nghĩa, không phải cấu hình chuẩn của Kubernetes hoặc Argo Rollouts. Các số 30 phút, 3.000 request và threshold phải được thay bằng yêu cầu thực tế dựa trên baseline, risk class và traffic.
+This is a lesson-defined illustrative schema, not a standard Kubernetes or Argo Rollouts configuration. The 30-minute duration, 3,000 requests, and thresholds must be replaced with real requirements based on baselines, risk classes, and traffic.
 
-### 14.1. Cách diễn giải
+### 14.1. Interpretation
 
-- \`minimumObservation.duration\`: thời gian tối thiểu; chưa đủ thì chưa promote.
-- \`coverPeakWindow\`: yêu cầu đi qua peak window đã chọn.
-- \`minimumSamples.total\`: tổng mẫu hợp lệ.
-- \`perCriticalRoute\`: tránh tổng request che endpoint quan trọng ít traffic.
-- \`compareWithStable\`: so sánh Canary với stable cùng thời điểm.
-- \`safetyStopOverridesAll\`: safety condition có thể dừng ngay.
+- `minimumObservation.duration`: minimum duration; do not promote before it completes.
+- `coverPeakWindow`: requires covering the selected peak window.
+- `minimumSamples.total`: total valid samples.
+- `perCriticalRoute`: prevents aggregate requests from masking low-traffic critical endpoints.
+- `compareWithStable`: compares Canary against concurrent stable.
+- `safetyStopOverridesAll`: safety conditions can stop immediately.
 
-Không dùng một threshold 0,5% cho mọi service. Nếu baseline vốn là 0,8%, threshold tuyệt đối này có thể luôn fail; nếu baseline 0,01%, nó có thể quá lỏng. Cần định nghĩa threshold tuyệt đối và regression tương đối/điểm phần trăm rõ ràng.
+Do not apply a single 0.5% threshold across every service. If baseline is already 0.8%, this absolute cap may always fail; if baseline is 0.01%, it may be far too loose. Define clear absolute thresholds and relative/percentage-point regressions.
 
-## 15. Tự động hóa gate và quan sát theo version
+## 15. Automating Gates and Version-Aware Observation
 
-Một controller/pipeline có thể đánh giá gate định kỳ:
+A controller/pipeline can evaluate gates periodically:
 
 ~~~text
 for each rollout step:
@@ -568,35 +568,35 @@ for each rollout step:
         promote to next traffic step
 ~~~
 
-Metric phải phân biệt release/version và route/region. So sánh Canary với stable cần cửa sổ thời gian tương đương và traffic mix đủ tương đồng. Nếu stable không nhận traffic cùng thời điểm hoặc chỉ có vài mẫu, kết luận chênh lệch có thể không đáng tin.
+Metrics must distinguish release/version and route/region. Comparing Canary to stable requires equivalent time windows and sufficiently similar traffic mixes. If stable receives no concurrent traffic or only a few samples, difference conclusions may be unreliable.
 
-### 15.1. Tính toán sample từ metric đúng
+### 15.1. Computing Samples Accurately From Metrics
 
-Với request-level error rate:
+For request-level error rate:
 
-- Numerator: số request lỗi.
-- Denominator: tổng request hợp lệ.
-- Unit: request, nếu các request được xem là đơn vị phù hợp cho mục tiêu vận hành.
-- Window: khoảng quan sát cố định.
-- Grouping: version, region, route và status class.
+- Numerator: failed requests.
+- Denominator: total eligible requests.
+- Unit: request, when requests are the right unit for operational goals.
+- Window: fixed observation interval.
+- Grouping: version, region, route, and status class.
 
-Với A/B conversion:
+For A/B conversion:
 
-- Numerator: số user đạt outcome.
-- Denominator: số user được phân nhóm theo analysis plan.
-- Unit: user/tenant theo randomization.
-- Window: attribution window sau exposure.
-- Grouping: variant và segment đã định trước.
+- Numerator: users achieving the outcome.
+- Denominator: assigned users per analysis plan.
+- Unit: user/tenant per randomization.
+- Window: attribution window post-exposure.
+- Grouping: predefined variants and segments.
 
-Không dùng cùng một query/count cho hai loại câu hỏi.
+Do not reuse the same query/count across both question types.
 
-### 15.2. Hold không có nghĩa hệ thống đứng yên
+### 15.2. Hold Does Not Mean the System Is Idle
 
-Khi gate chưa đạt, pipeline có thể giữ traffic ở mức hiện tại, không tăng thêm. Canary vẫn tiếp tục phục vụ giới hạn để thu thập dữ liệu. Nếu có nguy cơ an toàn, chuyển sang abort/rollback thay vì tiếp tục hold.
+When gates are not yet met, the pipeline can hold traffic at its current share without ramping. Canary continues serving a limited share to gather data. If safety risk arises, switch to abort/rollback instead of continuing to hold.
 
-### 15.3. Truy vấn PromQL để kiểm tra sample và error ratio
+### 15.3. PromQL Queries for Samples and Error Ratios
 
-Ví dụ đếm request hợp lệ trong cửa sổ 30 phút theo version và route:
+Example counting eligible requests over a 30-minute window by version and route:
 
 ~~~promql
 sum by (service_version, route) (
@@ -607,7 +607,7 @@ sum by (service_version, route) (
 )
 ~~~
 
-Ví dụ tính error ratio theo version và route:
+Example computing error ratio by version and route:
 
 ~~~promql
 sum by (service_version, route) (
@@ -626,198 +626,198 @@ sum by (service_version, route) (
 )
 ~~~
 
-Tên metric và label là ví dụ; cần thay bằng schema thực tế của Prometheus/exporter. Query đếm request chỉ phù hợp cho operational gate có đơn vị request. Không dùng nó làm số user cho A/B test. Với route không có traffic, mẫu số có thể bằng 0; gate phải xử lý trạng thái no-data riêng, không diễn giải thành error ratio bằng 0. Dùng numerator, denominator, version và route cùng cửa sổ thời gian để người review thấy rõ sample đang đạt hay chưa.
+Metric and label names are examples; replace them with your actual Prometheus/exporter schema. Request-count queries only fit operational gates using requests as the unit. Do not use them as user counts for A/B tests. For routes with zero traffic, the denominator can be 0; gates must handle no-data explicitly rather than interpreting it as a 0 error ratio. Expose numerator, denominator, version, route, and time window so reviewers clearly see whether samples are met.
 
-## 16. Áp dụng gate cho Rolling Update, Blue-Green và Recreate
+## 16. Applying Gates to Rolling Update, Blue-Green, and Recreate
 
 ### 16.1. Rolling Update
 
-Trong Rolling Update, v1/v2 cùng phục vụ trong thời gian thay Pod. Cần:
+During a Rolling Update, v1 and v2 serve concurrently while Pods are replaced. You must:
 
-- Theo dõi sample theo version, không chỉ tổng Deployment.
-- Không đánh giá v2 khi số Pod mới chưa đủ hoặc chưa warm.
-- Đặt minimum observation sau khi v2 bắt đầu nhận traffic ổn định.
-- Theo dõi request lỗi theo route và dependency.
-- Chỉ tiếp tục rollout khi gate cho wave hiện tại đạt.
+- Track samples by version, not just total Deployment.
+- Avoid evaluating v2 before new Pods are sufficient or warmed up.
+- Start minimum observation after v2 begins receiving steady traffic.
+- Track request errors by route and dependency.
+- Advance the rollout only when the current wave's gate passes.
 
-Nếu rollout thay từng Pod rất nhanh, có thể không đủ thời gian quan sát từng bước. Cấu hình rollout pause hoặc controller có analysis gate nếu nền tảng hỗ trợ.
+If Pods swap too rapidly, there may not be enough time to observe each step. Configure rollout pauses or a controller with analysis gates if supported.
 
 ### 16.2. Blue-Green
 
-Sau khi chuyển route sang Green, giữ Blue trong thời gian rollback. Minimum observation bắt đầu từ thời điểm Green nhận traffic thực tế, không phải lúc image được deploy.
+After switching routes to Green, retain Blue during the rollback window. Minimum observation starts when Green receives real traffic, not when the image was deployed.
 
-Cần đủ mẫu ở Green và bao phủ các luồng quan trọng trước khi xóa Blue. Nếu Green chưa đạt sample/time, giữ traffic ở mức kiểm soát hoặc quay về Blue theo policy.
+Gather sufficient samples on Green and cover critical flows before deleting Blue. If Green has not met sample/time requirements, keep traffic controlled or return to Blue per policy.
 
 ### 16.3. Recreate
 
-Recreate dừng v1 trước khi v2 phục vụ, nên không có stable version đồng thời để so sánh trực tiếp. Gate cần dựa vào:
+Recreate stops v1 before v2 serves, leaving no concurrent stable version for direct comparison. Gates rely on:
 
-- Smoke/synthetic test trước khi mở traffic.
-- Readiness và dependency check.
-- Minimum observation sau khi v2 nhận traffic.
-- Error/latency/business guardrail so với baseline lịch sử.
-- Rollback/forward recovery plan.
+- Smoke/synthetic tests before opening traffic.
+- Readiness and dependency checks.
+- Minimum observation once v2 receives traffic.
+- Error/latency/business guardrails against historical baselines.
+- Rollback/forward recovery plans.
 
-Với Recreate, không nên chờ đủ mẫu mới xử lý lỗi nghiêm trọng. Mở traffic có kiểm soát và dừng ngay khi safety gate fail.
+With Recreate, do not wait for large sample counts to act on severe failures. Open traffic carefully and halt immediately if safety gates fail.
 
-## 17. Runbook quyết định tiếp tục, giữ hoặc rollback
+## 17. Runbook for Proceed, Hold, or Rollback Decisions
 
-### Trước rollout
+### Before Rollout
 
-- Xác định release risk class và blast radius.
-- Chọn primary metric, guardrail và owner.
-- Chọn đơn vị mẫu và nguồn dữ liệu.
-- Tính sample size hoặc ngưỡng reliability cần phát hiện.
-- Xác định minimum observation window và lý do.
-- Ghi stopping rule, safety threshold và sequential/fixed-horizon method.
-- Xác định route, region, peak window và cohort.
-- Xác minh telemetry, version labels, denominator và data quality.
-- Chuẩn bị stable baseline và rollback path.
+- Identify release risk class and blast radius.
+- Choose primary metrics, guardrails, and owners.
+- Choose sample unit and data sources.
+- Calculate sample size or reliability threshold to detect.
+- Define minimum observation window and rationale.
+- Document stopping rules, safety thresholds, and sequential/fixed-horizon method.
+- Specify routes, regions, peak windows, and cohorts.
+- Verify telemetry, version labels, denominators, and data quality.
+- Prepare stable baseline and rollback path.
 
-### Trong quan sát
+### During Observation
 
-1. Bắt đầu tính window từ lúc candidate thực sự nhận traffic.
-2. Thu thập numerator/denominator theo version/route/region.
-3. Theo dõi sample hợp lệ và missing/duplicate.
-4. Kiểm tra SRM nếu là experiment.
-5. Theo dõi guardrail liên tục.
-6. Giữ traffic weight khi chưa đủ time hoặc sample.
-7. Dừng ngay nếu safety condition bị vi phạm.
-8. Ghi timestamp và release/config revision ở mỗi bước.
+1. Start the clock when the candidate actually receives traffic.
+2. Collect numerators/denominators by version/route/region.
+3. Monitor valid samples and missing/duplicate data.
+4. Check SRM if running an experiment.
+5. Monitor guardrails continuously.
+6. Hold current traffic weight until both time and samples are met.
+7. Stop immediately if any safety condition is breached.
+8. Record timestamps and release/config revisions at each step.
 
-### Khi gate chưa đạt
+### When Gates Have Not Passed
 
-- Nếu chỉ thiếu sample/time và không có safety issue: giữ traffic hiện tại, tiếp tục thu thập.
-- Nếu dữ liệu không hợp lệ: hold, sửa instrumentation và đánh giá lại window/data lock.
-- Nếu metric có uncertainty lớn: ghi inconclusive, không tuyên bố winner.
-- Nếu traffic thấp không thể đạt sample hợp lý: thiết kế lại gate hoặc bổ sung kiểm thử; không tự hạ target.
-- Nếu guardrail nghiêm trọng fail: abort/rollback theo runbook.
+- If only samples/time are missing without safety issues: hold current traffic and keep collecting.
+- If data is invalid: hold, fix instrumentation, and re-evaluate window/data lock.
+- If uncertainty is high: mark inconclusive, do not declare a winner.
+- If low traffic prevents hitting reasonable samples: redesign gates or add testing; do not lower targets arbitrarily.
+- If critical guardrails fail: abort/rollback per runbook.
 
-### Khi gate đạt
+### When Gates Pass
 
-- Xác nhận sample, window và data quality đều đạt.
-- Xem xét primary metric cùng guardrail.
-- Ghi decision và người phê duyệt.
-- Tăng traffic theo nấc tiếp theo, không nhảy thẳng 100% nếu risk yêu cầu.
-- Bắt đầu observation window mới nếu bước traffic mới làm thay đổi điều kiện tải.
-- Giữ rollback window và tiếp tục quan sát sau promote.
+- Confirm samples, window, and data quality all passed.
+- Review primary metrics alongside guardrails.
+- Record decision and approver.
+- Ramp traffic to the next step; avoid jumping straight to 100% if risk warrants steps.
+- Start a new observation window if the new traffic step alters load conditions.
+- Retain the rollback window and keep observing after promotion.
 
-## 18. Sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ đặt thời gian mà không đặt sample | Window đủ nhưng dữ liệu quá ít | Dùng hai gate độc lập |
-| Chỉ đặt sample mà không đặt thời gian | Không thấy peak, batch hoặc seasonality | Xác định observation window theo chu kỳ |
-| Đếm request thay user trong A/B | Phóng đại sample và làm sai uncertainty | Dùng randomization unit làm đơn vị phân tích |
-| Dùng tổng request che route hiếm | Luồng payment/refund không đủ mẫu | Gate theo critical route/operation |
-| Dừng fixed-horizon khi p-value vừa đẹp | Tăng false positive do peeking | Dùng stopping rule đã đăng ký |
-| Giảm MDE sau khi xem kết quả | Thay đổi thiết kế theo dữ liệu | Chốt MDE trước experiment |
-| Coi 0 lỗi trên 20 request là an toàn | Confidence còn rất thấp | Đặt sample theo ngưỡng rủi ro |
-| Chờ đủ mẫu dù có giao dịch sai | Blast radius tiếp tục tăng | Safety stop ưu tiên |
-| Không chờ late event | Conversion/payment outcome bị thiếu | Watermark và data lock |
-| Không kiểm tra SRM | Assignment/measurement bias | Kiểm tra sample ratio và exposure |
-| So Canary với baseline khác thời điểm | Confounding bởi traffic/seasonality | So stable đồng thời và phân tầng phù hợp |
-| Gộp nhiều metric rồi chọn metric tốt | False positive và cherry-picking | Primary/secondary/exploratory rõ |
-| Promote 100% ngay khi gate vừa đạt | Bỏ qua rủi ro ở traffic lớn | Ramp theo nấc và quan sát lại |
-| Không lưu lý do chọn window/sample | Khó audit và tái lập | Ghi assumptions, formula, owner và version |
+| Setting time only without sample counts | Window finishes with too little data | Use two independent gates |
+| Setting samples only without time | Misses peaks, batches, or seasonality | Define observation windows around cycles |
+| Counting requests instead of users in A/B | Inflates sample count and skews uncertainty | Use randomization unit as analysis unit |
+| Using total requests to mask rare routes | Payment/refund flows lack samples | Gate per critical route/operation |
+| Stopping fixed-horizon when p-value looks nice | Inflates false positives via peeking | Use pre-registered stopping rules |
+| Shrinking MDE after seeing results | Adapting design to data | Lock MDE before the experiment |
+| Treating 0 errors in 20 requests as safe | Confidence remains very low | Set samples based on risk thresholds |
+| Waiting for samples despite bad transactions | Blast radius keeps growing | Safety stops take priority |
+| Not waiting for late events | Missing conversion/payment outcomes | Watermarks and data locks |
+| Skipping SRM checks | Assignment/measurement bias | Verify sample ratios and exposure |
+| Comparing Canary to unmatched-time baselines | Confounding by traffic/seasonality | Compare concurrent stable and stratify properly |
+| Checking many metrics and picking winners | False positives and cherry-picking | Define primary/secondary/exploratory clearly |
+| Promoting straight to 100% on first pass | Ignores risks at high traffic | Ramp in steps and re-observe |
+| Not saving rationale for windows/samples | Hard to audit and reproduce | Record assumptions, formulas, owners, and versions |
 
-## 19. Bài thực hành: thiết kế quality gate cho Canary checkout
+## 19. Hands-On Lab: Designing Quality Gates for Checkout Canary
 
-### Mục tiêu
+### Objectives
 
-- Phân biệt observation window và sample size.
-- Chọn đúng đơn vị mẫu cho operational metric và A/B metric.
-- Xác định baseline, MDE, alpha và power.
-- Đặt gate theo critical route và guardrail.
-- Mô phỏng thiếu mẫu, late event, SRM và safety stop.
-- Quyết định promote, hold hoặc rollback dựa trên bằng chứng.
+- Distinguish observation windows from sample sizes.
+- Choose proper sample units for operational vs. A/B metrics.
+- Define baseline, MDE, alpha, and power.
+- Configure gates by critical routes and guardrails.
+- Simulate insufficient samples, late events, SRM, and safety stops.
+- Make promote, hold, or rollback decisions backed by evidence.
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Kubernetes cluster hoặc rollout simulator.
-- Checkout v1 stable và v2 candidate.
-- Metric theo version/region/route.
-- Dashboard request rate, error ratio, p95 latency và business outcomes.
-- Experiment fixture control/treatment nếu thực hành A/B.
-- Bộ dữ liệu có duplicate/missing/late event.
-- Không thay đổi threshold trên production trong lab.
+- Kubernetes cluster or rollout simulator.
+- Checkout v1 stable and v2 candidate.
+- Metrics segmented by version/region/route.
+- Dashboards for request rate, error ratio, p95 latency, and business outcomes.
+- Control/treatment experiment fixture if practicing A/B.
+- Dataset containing duplicate/missing/late events.
+- Do not modify production thresholds during the lab.
 
-### Thực hành A — Xác định gate
+### Exercise A — Define Gates
 
-1. Lấy baseline checkout success và payment error từ dữ liệu giả lập.
-2. Chọn critical route: /checkout và /payment/capture.
-3. Chọn observation window bao phủ warm-up và peak window.
-4. Chọn minimum request cho từng route theo mục tiêu error rate.
-5. Ghi guardrail và safety stop.
-6. Tạo quality gate config có owner và release ID.
+1. Extract baseline checkout success and payment error from simulated data.
+2. Select critical routes: `/checkout` and `/payment/capture`.
+3. Select an observation window covering warm-up and peak windows.
+4. Set minimum requests per route based on error-rate targets.
+5. Document guardrails and safety stops.
+6. Create a quality gate config with owner and release ID.
 
-### Thực hành B — Mô phỏng thiếu thời gian và thiếu mẫu
+### Exercise B — Simulate Insufficient Time and Samples
 
-1. Chạy Canary 5% trong 10 phút nhưng chỉ có 100 request.
-2. Xác nhận gate giữ traffic và chưa promote.
-3. Tiếp tục đến đủ sample nhưng chưa qua peak window.
-4. Xác nhận vẫn chưa promote nếu peak window là điều kiện bắt buộc.
-5. Hoàn tất window và sample, kiểm tra data quality.
-6. Chỉ khi tất cả gate PASS mới tăng traffic.
+1. Run 5% Canary for 10 minutes with only 100 requests.
+2. Confirm the gate holds traffic and does not promote.
+3. Continue until samples suffice without crossing the peak window.
+4. Confirm it still does not promote if the peak window is mandatory.
+5. Complete both window and samples, and verify data quality.
+6. Increase traffic only once all gates PASS.
 
-### Thực hành C — Tính mẫu cho A/B
+### Exercise C — Calculate A/B Sample Size
 
-1. Chọn baseline conversion 10%.
-2. Chọn MDE tuyệt đối 1 điểm phần trăm.
-3. Chọn alpha và power theo policy lab.
-4. Dùng công cụ thống kê tính sample mỗi arm.
-5. Tính thời gian đạt mẫu theo traffic eligible và allocation.
-6. Thay allocation từ 50/50 sang 90/10 và quan sát thời gian treatment đạt mẫu.
-7. Ghi rõ user là randomization unit; không dùng request count thay thế.
+1. Use 10% baseline conversion.
+2. Use 1 percentage point absolute MDE.
+3. Choose alpha and power per lab policy.
+4. Use statistical tooling to compute samples per arm.
+5. Estimate time to target based on eligible traffic and allocation.
+6. Change allocation from 50/50 to 90/10 and observe treatment time-to-sample.
+7. Explicitly note user as randomization unit; do not substitute request count.
 
-### Thực hành D — Safety stop và data quality
+### Exercise D — Safety Stops and Data Quality
 
-1. Mô phỏng duplicate payment capture.
-2. Xác nhận safety stop kích hoạt ngay dù sample/time chưa đạt.
-3. Mô phỏng missing exposure ở treatment.
-4. Kiểm tra data quality gate hold kết quả.
-5. Mô phỏng SRM 60/40 khi allocation là 50/50.
-6. Điều tra nguyên nhân trước khi phân tích outcome.
+1. Simulate a duplicate payment capture.
+2. Confirm the safety stop triggers immediately even before samples/time complete.
+3. Simulate missing treatment exposure events.
+4. Verify the data quality gate holds the decision.
+5. Simulate a 60/40 SRM on a 50/50 allocation.
+6. Investigate root cause before analyzing outcomes.
 
-### Thực hành E — Quyết định và audit
+### Exercise E — Decision and Audit
 
-1. Thu đủ sample và observation window.
-2. Xem primary metric, guardrail và uncertainty.
-3. Chọn promote/hold/rollback/inconclusive.
-4. Ghi timestamp, sample count, denominator, query và release ID.
-5. Nếu promote, tăng traffic một nấc và bắt đầu quan sát ở điều kiện mới.
-6. Nếu rollback, lưu lý do và kiểm tra metric phục hồi theo version.
+1. Gather sufficient samples and complete the observation window.
+2. Review primary metrics, guardrails, and uncertainty.
+3. Choose promote/hold/rollback/inconclusive.
+4. Record timestamp, sample count, denominator, query, and release ID.
+5. If promoting, ramp traffic one step and re-observe under the new conditions.
+6. If rolling back, document reason and verify metric recovery by version.
 
-### Nhật ký lab
+### Lab Log
 
-| Mốc | Observation time | Sample | Data quality | Guardrail | Quyết định |
+| Milestone | Observation Time | Samples | Data Quality | Guardrails | Decision |
 | --- | --- | --- | --- | --- | --- |
-| Start | 0 | 0 | Chưa có | Chưa đủ dữ liệu | Start 5% |
-| Early | 10 phút | 100 | PASS | PASS | Hold |
-| Sample met | 20 phút | Đạt target | PASS | PASS | Hold nếu chưa qua peak |
-| Window met | 30 phút | Đạt target | PASS | PASS | Review |
-| Safety event | Bất kỳ | Bất kỳ | Có thể PASS | Fail nghiêm trọng | Abort |
-| Final | Đủ window | Đủ mẫu | PASS | PASS | Promote/hold theo plan |
+| Start | 0 | 0 | None yet | Insufficient data | Start 5% |
+| Early | 10 minutes | 100 | PASS | PASS | Hold |
+| Sample met | 20 minutes | Target met | PASS | PASS | Hold if peak not yet passed |
+| Window met | 30 minutes | Target met | PASS | PASS | Review |
+| Safety event | Any | Any | May PASS | Severe fail | Abort |
+| Final | Window met | Samples met | PASS | PASS | Promote/hold per plan |
 
-Các con số trong bảng chỉ minh họa. Trong lab thực tế, ghi mẫu hợp lệ theo từng route/arm, timestamp, traffic weight, release version và lý do quyết định.
+Numbers in the table are illustrative. In real labs, record valid samples per route/arm, timestamps, traffic weights, release versions, and decision rationales.
 
-## 20. Tự kiểm tra kiến thức
+## 20. Knowledge Check
 
-1. Vì sao minimum observation time và minimum sample size là hai điều kiện khác nhau?
-2. Canary vận hành và A/B test trả lời hai câu hỏi khác nhau như thế nào?
-3. MDE là gì và vì sao cần chọn trước khi chạy thử nghiệm?
-4. Baseline conversion 10%, MDE tăng lên 11% có nghĩa là tăng bao nhiêu điểm phần trăm và bao nhiêu phần trăm tương đối?
-5. Vì sao 0 lỗi trên 100 request chưa chứng minh error rate dưới 0,1%?
-6. Nếu randomize theo user, vì sao không thể coi mọi request của user là sample độc lập?
-7. Khi nào observation window cần bao phủ cuối tuần hoặc batch job?
-8. Vì sao fixed-horizon experiment không nên dừng ngay khi p-value vừa đạt ngưỡng?
-9. SRM là gì và vì sao cần điều tra trước khi kết luận?
-10. Nếu payment duplicate xuất hiện sau 5 phút, có cần chờ đủ sample/time mới rollback không?
-11. Vì sao Canary 5% vẫn có thể ảnh hưởng dữ liệu dùng chung?
-12. Khi nào kết luận phù hợp là inconclusive thay vì promote hoặc rollback?
+1. Why are minimum observation time and minimum sample size two separate conditions?
+2. How do operational Canaries and A/B tests answer different questions?
+3. What is MDE and why must it be chosen before running an experiment?
+4. A 10% baseline conversion with MDE rising to 11% represents what percentage-point increase and what relative percentage increase?
+5. Why do 0 errors in 100 requests not prove the error rate is below 0.1%?
+6. If randomized by user, why can't all requests from a user be treated as independent samples?
+7. When must an observation window cover weekends or batch jobs?
+8. Why shouldn't a fixed-horizon experiment stop as soon as the p-value crosses a threshold?
+9. What is SRM and why must it be investigated before concluding?
+10. If a duplicate payment appears after 5 minutes, should you wait for enough samples/time before rolling back?
+11. Why can a 5% Canary still affect shared data?
+12. When is "inconclusive" the right conclusion instead of promote or rollback?
 
-**Gợi ý đối chiếu:** (1) một đo chu kỳ thời gian, một đo lượng thông tin quan sát; (2) Canary kiểm tra an toàn vận hành, A/B đánh giá tác động giữa biến thể; (3) mức hiệu ứng nhỏ nhất có ý nghĩa muốn phát hiện; (4) tăng 1 điểm phần trăm, tương đương lift tương đối 10%; (5) giới hạn trên gần đúng 3% theo rule of three; (6) các request cùng user tương quan và randomization unit là user; (7) khi outcome/traffic/job có chu kỳ theo lịch; (8) peeking tùy ý làm tăng false positive; (9) tỷ lệ assignment quan sát lệch allocation, có thể chỉ ra lỗi phân nhóm/đo lường; (10) không, safety stop ưu tiên; (11) request nhỏ vẫn có thể ghi database/event dùng chung; (12) khi sample/time/data quality chưa đủ hoặc uncertainty quá lớn để hỗ trợ quyết định.
+**Answer key:** (1) one measures time cycles, the other measures observed information volume; (2) Canary checks operational safety, A/B evaluates variant impact; (3) smallest meaningful effect to detect; (4) +1 percentage point, equal to 10% relative lift; (5) ~3% upper bound per rule of three; (6) requests from the same user correlate and the randomization unit is user; (7) when outcomes/traffic/jobs follow scheduled cycles; (8) arbitrary peeking inflates false positives; (9) observed assignment ratio diverges from allocation, indicating grouping/measurement bugs; (10) no, safety stops take priority; (11) even minor traffic can write to shared databases/events; (12) when samples/time/data quality are insufficient or uncertainty is too high to support a decision.
 
 ---
 
-**Nguyên tắc vận hành:** quyết định rollout cần đồng thời có thời gian quan sát phù hợp, đủ mẫu đúng đơn vị, dữ liệu hợp lệ và guardrail đạt. Chốt baseline, MDE, stopping rule và ngưỡng an toàn trước khi bắt đầu; giữ traffic khi chỉ thiếu bằng chứng, nhưng dừng ngay khi có rủi ro nghiêm trọng.
+**Operational principle:** rollout decisions require sufficient observation time, adequate samples in the right unit, valid data, and passing guardrails simultaneously. Lock baselines, MDE, stopping rules, and safety thresholds before starting; hold traffic when only evidence is missing, but stop immediately when severe risks arise.

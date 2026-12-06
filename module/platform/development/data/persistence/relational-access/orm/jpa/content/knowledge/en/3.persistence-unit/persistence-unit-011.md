@@ -1,22 +1,22 @@
-# Quản lý vòng đời và giới hạn chia sẻ EntityManager giữa các luồng
+# Managing EntityManager Lifecycles and Thread-Sharing Limits
 
-Trong kiến trúc **Jakarta Persistence (JPA)**, `EntityManager` là điểm truy cập chính để làm việc với các thực thể được ánh xạ vào cơ sở dữ liệu quan hệ. Bên trong nó là một **persistence context**, nơi JPA theo dõi các đối tượng đang được quản lý, danh tính của chúng và những thay đổi cần đồng bộ vào database. Vì chứa trạng thái có thể thay đổi, `EntityManager` phải được tạo, sử dụng, đóng và phối hợp với giao dịch đúng cách.
+In **Jakarta Persistence (JPA)** architecture, `EntityManager` is the primary entry point for working with entities mapped to a relational database. Inside it sits a **persistence context**, where JPA tracks currently managed objects, their identities, and changes that need to be synchronized to the database. Because it holds mutable state, `EntityManager` must be created, used, closed, and coordinated with transactions properly.
 
-Quy tắc quan trọng nhất:
+The most important rule:
 
-> **`EntityManagerFactory` được phép chia sẻ giữa nhiều luồng, nhưng một `EntityManager` thực tế không an toàn để nhiều luồng cùng sử dụng.** Với cơ chế ứng dụng tự quản lý, hãy tạo một manager riêng cho mỗi đơn vị công việc rồi đóng nó. Với cơ chế do môi trường quản lý, hãy sử dụng tham chiếu do container/framework cấp theo đúng ranh giới transaction.
+> **`EntityManagerFactory` may be shared across multiple threads, whereas an actual `EntityManager` is not safe for multiple threads to use concurrently.** Under application-managed lifecycles, create a separate manager per unit of work and close it. Under environment-managed lifecycles, use the container/framework-supplied reference within proper transaction boundaries.
 
-Bài học này giải thích quy tắc trên trong bối cảnh **Persistence Unit**, cách quản lý vòng đời trong Java SE, Jakarta EE và Spring, cách xử lý công việc bất đồng bộ, cùng sự khác biệt giữa lỗi chia sẻ `EntityManager` và xung đột khi nhiều giao dịch truy cập một hàng dữ liệu.
+This lesson explains that rule in the context of a **Persistence Unit**, how to manage lifecycles in Java SE, Jakarta EE, and Spring, how to handle asynchronous tasks, and the difference between `EntityManager`-sharing bugs and conflicts when multiple transactions access the same data row.
 
-## 1. Mối quan hệ giữa Persistence Unit, Factory và EntityManager
+## 1. Relationship Between Persistence Unit, Factory, and EntityManager
 
-Một **persistence unit** xác định tập thực thể và cấu hình truy cập dữ liệu của một ứng dụng: tên unit, provider JPA, nguồn dữ liệu, kiểu transaction và các thuộc tính cần thiết. Tên unit được dùng để lấy `EntityManagerFactory`, là nhà máy cung cấp `EntityManager` cho các đơn vị công việc.
+A **persistence unit** defines an application's entity set and data access configuration: unit name, JPA provider, data source, transaction type, and required properties. The unit name is used to obtain an `EntityManagerFactory`, the factory supplying `EntityManager` instances for units of work.
 
 ```text
 Persistence Unit "shopPU"
       |
       v
-EntityManagerFactory ----------------> được tái sử dụng giữa nhiều request
+EntityManagerFactory ----------------> reused across multiple requests
       |
       +-- EntityManager A
       |      |
@@ -34,51 +34,51 @@ EntityManagerFactory ----------------> được tái sử dụng giữa nhiều 
                 Provider / JDBC
                        |
                        v
-               Database quan hệ
+               Relational Database
 ```
 
-`Customer#10` trong context A và `Customer#10` trong context B thường là hai object Java khác nhau biểu diễn cùng hàng có khóa chính 10. Mỗi context theo dõi trạng thái của các đối tượng đó độc lập. Chúng không tự đồng bộ thay đổi trong bộ nhớ cho nhau.
+`Customer#10` in context A and `Customer#10` in context B are typically two different Java objects representing the same row with primary key 10. Each context tracks the state of its objects independently. They do not automatically synchronize in-memory changes with each other.
 
-| Thành phần | Chức năng | Chia sẻ giữa các luồng? |
+| Component | Function | Shareable Across Threads? |
 | --- | --- | --- |
-| `EntityManagerFactory` | Tạo các manager với cấu hình của persistence unit; thường tồn tại lâu hơn request. | **Có**: API factory được thiết kế để sử dụng đồng thời. |
-| `EntityManager` | `find`, `persist`, `merge`, `remove`, truy vấn và quản lý persistence context. | **Không**: không chia sẻ một instance thực tế cho nhiều luồng. |
-| Persistence context | Quản lý identity map, entity state và thay đổi đang chờ đồng bộ. | Không phải vùng trạng thái dùng chung có đồng bộ cho mọi request. |
-| Transaction | Xác định ranh giới commit/rollback và tính nhất quán của thao tác database. | Một transaction không tự động chuyển sang luồng khác. |
-| Entity | Đối tượng Java thể hiện dữ liệu nghiệp vụ. | Không nên chia sẻ entity đang managed cùng proxy/lazy collection cho thao tác persistence đồng thời. |
+| `EntityManagerFactory` | Creates managers using the persistence unit's configuration; usually outlives individual requests. | **Yes**: the factory API is designed for concurrent use. |
+| `EntityManager` | `find`, `persist`, `merge`, `remove`, queries, and managing a persistence context. | **No**: never share a physical instance across threads. |
+| Persistence context | Manages identity map, entity state, and pending changes to synchronize. | Not a synchronized shared state area across requests. |
+| Transaction | Defines commit/rollback boundaries and consistency of database operations. | A transaction does not automatically transfer to another thread. |
+| Entity | Java object representing business data. | Do not share managed entities with proxies/lazy collections across concurrent persistence operations. |
 
-**Persistence context khác JDBC Connection**: context quản lý trạng thái đối tượng; kết nối database là tài nguyên để thực hiện SQL. Thời điểm giữ/lấy/trả kết nối tùy provider, cấu hình và transaction. Một `EntityManager` cũng không tương đương một transaction: cả hai có thể có vòng đời khác nhau.
+**Persistence context differs from JDBC Connection**: the context manages object state; the database connection is the resource executing SQL. When connections are held/acquired/released depends on the provider, configuration, and transaction. Nor is an `EntityManager` equivalent to a transaction: the two can have different lifecycles.
 
-## 2. Vòng đời của application-managed EntityManager
+## 2. Lifecycle of an Application-Managed EntityManager
 
-Khi **ứng dụng tự quản lý** (*application-managed*), mã gọi `EntityManagerFactory.createEntityManager()` và phải đóng instance đó. Đây là mô hình thường gặp trong ứng dụng Java SE hoặc tác vụ độc lập không được môi trường inject manager.
+When **application-managed**, code calls `EntityManagerFactory.createEntityManager()` and must close that instance. This pattern is common in Java SE applications or standalone tasks where the environment does not inject a manager.
 
 ```text
-Khởi động chương trình
+Program startup
       |
       v
-Tạo EntityManagerFactory
+Create EntityManagerFactory
       |
       +---- createEntityManager() ----> EntityManager OPEN
       |                                  |
-      |                                  +-- bắt đầu transaction
-      |                                  +-- find / persist / cập nhật
-      |                                  +-- flush khi thích hợp
-      |                                  +-- commit hoặc rollback
-      |                                  +-- close() trong finally
+      |                                  +-- begin transaction
+      |                                  +-- find / persist / update
+      |                                  +-- flush when appropriate
+      |                                  +-- commit or rollback
+      |                                  +-- close() in finally
       |                                  v
       |                              EntityManager CLOSED
       |
-      +---- createEntityManager() ----> đơn vị công việc khác
+      +---- createEntityManager() ----> another unit of work
       |
-Dừng chương trình
+Program shutdown
       |
-Đóng EntityManagerFactory
+Close EntityManagerFactory
 ```
 
-### 2.1. Tạo factory một lần và tái sử dụng
+### 2.1. Create the Factory Once and Reuse It
 
-Ứng dụng Java SE có thể khởi tạo factory từ `META-INF/persistence.xml`:
+A Java SE application can initialize the factory from `META-INF/persistence.xml`:
 
 ```java
 import jakarta.persistence.EntityManagerFactory;
@@ -88,19 +88,19 @@ EntityManagerFactory factory =
         Persistence.createEntityManagerFactory("shopPU");
 
 try {
-    // Các dịch vụ trong ứng dụng sử dụng factory.
+    // Services in the application use the factory.
 } finally {
     factory.close();
 }
 ```
 
-Factory thường phải nạp metadata mapping, cấu hình provider và tài nguyên cần thiết, nên việc tạo factory cho mỗi truy vấn gây chi phí không cần thiết. Thông thường, **mỗi persistence unit có một factory sống lâu trong phạm vi ứng dụng/thành phần**; các request gọi chung factory để tạo manager riêng.
+A factory typically has to load mapping metadata, provider configuration, and required resources, so creating a factory per query incurs unnecessary overhead. Normally, **each persistence unit has one long-lived factory scoped to the application/component**; requests share the factory to create their own managers.
 
-Không được đóng factory khi vẫn còn các tác vụ cần sử dụng nó. Quá trình shutdown cần dừng nhận việc mới, hoàn tất/cancel việc đang chạy theo chính sách ứng dụng, rồi mới đóng factory.
+Do not close the factory while tasks still need to use it. Shutdown should stop accepting new work, finish/cancel in-flight work per application policy, and only then close the factory.
 
-### 2.2. Mỗi đơn vị công việc tạo và đóng EntityManager riêng
+### 2.2. Create and Close a Separate EntityManager per Unit of Work
 
-Ví dụ một service chỉ đọc tên khách hàng. Entity `Customer` được giả định có phương thức `getName()` và khóa chính `Long`:
+Example of a service that only reads a customer's name. Entity `Customer` is assumed to have `getName()` and a `Long` primary key:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -125,13 +125,13 @@ public final class CustomerReader {
 }
 ```
 
-Khi `findName()` kết thúc, manager được đóng ngay cả nếu truy vấn ném ngoại lệ. Service trả về `String`, không bắt tầng gọi phải sử dụng một managed entity hoặc lazy association sau khi context đã đóng.
+When `findName()` finishes, the manager is closed even if the query throws an exception. The service returns a `String`, avoiding forcing callers to use a managed entity or lazy association after the context has closed.
 
-Đối với nghiệp vụ yêu cầu ảnh chụp dữ liệu nhất quán giữa nhiều lần đọc, cần transaction phù hợp; một lời gọi đọc đơn giản ngoài transaction không có nghĩa mọi yêu cầu consistency đều được đáp ứng.
+For business flows requiring a consistent snapshot across multiple reads, an appropriate transaction is needed; a simple read call outside a transaction does not guarantee every consistency requirement is met.
 
-### 2.3. Ghi dữ liệu với RESOURCE_LOCAL transaction
+### 2.3. Writing Data with a `RESOURCE_LOCAL` Transaction
 
-Với persistence unit dùng `RESOURCE_LOCAL`, ứng dụng điều khiển giao dịch bằng `EntityTransaction`:
+With a persistence unit using `RESOURCE_LOCAL`, the application controls transactions via `EntityTransaction`:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -166,39 +166,39 @@ public final class CustomerWriter {
 }
 ```
 
-Ví dụ này giả định `Customer(String)` tạo entity mới hợp lệ. Với transaction JTA, ứng dụng phải dùng cơ chế điều phối JTA thay cho `getTransaction().begin()`.
+This example assumes `Customer(String)` creates a valid new entity. With JTA transactions, the application must use the JTA coordination mechanism instead of `getTransaction().begin()`.
 
-Phân biệt các thao tác trong vòng đời:
+Distinguishing lifecycle operations:
 
-| Thao tác | Ý nghĩa | Có đóng EntityManager không? |
+| Operation | Meaning | Does It Close EntityManager? |
 | --- | --- | --- |
-| `persist(entity)` | Đưa entity mới vào trạng thái managed và lên lịch lưu theo quy tắc JPA. | Không |
-| `find(type, id)` | Lấy thực thể theo khóa chính từ context hoặc database. | Không |
-| `flush()` | Đồng bộ thay đổi đang chờ bằng SQL; transaction chưa nhất thiết commit. | Không |
-| `commit()` | Cam kết transaction khi thành công. | **Không**, với application-managed manager. |
-| `rollback()` | Hoàn tác transaction database; trạng thái object phải được xử lý cẩn thận. | Không |
-| `clear()` | Tách toàn bộ entity khỏi context. | Không |
-| `detach(entity)` | Tách một entity khỏi context. | Không |
-| `close()` | Kết thúc context của application-managed manager và giải phóng tài nguyên liên quan. | **Có** |
+| `persist(entity)` | Moves a new entity to managed state and schedules saving per JPA rules. | No |
+| `find(type, id)` | Retrieves entity by primary key from context or database. | No |
+| `flush()` | Synchronizes pending changes with SQL; transaction has not necessarily committed. | No |
+| `commit()` | Commits the transaction on success. | **No**, for application-managed managers. |
+| `rollback()` | Rolls back the database transaction; object state must be handled carefully. | No |
+| `clear()` | Detaches all entities from the context. | No |
+| `detach(entity)` | Detaches one entity from the context. | No |
+| `close()` | Ends the application-managed manager's context and releases associated resources. | **Yes** |
 
-Lệnh `INSERT` không nhất thiết chạy ngay khi gọi `persist()`. Thời điểm SQL được thực thi có thể phụ thuộc flush, commit, cách cấp khóa như `IDENTITY` và provider. Sau rollback hoặc lỗi transaction nghiêm trọng, nên kết thúc đơn vị công việc và đóng manager thay vì tái sử dụng một context có trạng thái khó kiểm soát.
+`INSERT` statements do not necessarily run immediately when calling `persist()`. SQL execution timing can depend on flush, commit, key-generation strategies like `IDENTITY`, and the provider. After a rollback or serious transaction failure, end the unit of work and close the manager rather than reusing a context with hard-to-verify state.
 
-### 2.4. EntityManager có thể sống lâu hơn một transaction
+### 2.4. An EntityManager Can Outlive a Single Transaction
 
 ```text
 EntityManager:       |----------------------------------| close
 Transaction 1:         | begin ---- commit |
 Transaction 2:                             | begin --- commit |
-Persistence context:  | tiếp tục quản lý entity nếu chưa detach/clear/close |
+Persistence context:  | continues managing entities unless detach/clear/close |
 ```
 
-Trong application-managed model, commit không mặc nhiên detach mọi entity. Vì thế một manager được giữ quá lâu có thể giữ nhiều đối tượng, tiêu thụ bộ nhớ và trả lại trạng thái đã tải từ trước. Với những công việc độc lập, quy ước **một manager cho một đơn vị công việc hoặc transaction** giúp việc cleanup và kiểm soát dữ liệu rõ ràng hơn.
+In the application-managed model, commit does not automatically detach every entity. Hence a manager kept alive too long can accumulate many objects, consume memory, and return previously loaded stale state. For independent tasks, the convention **one manager per unit of work or transaction** makes cleanup and data control clearer.
 
-## 3. Vì sao không được chia sẻ EntityManager giữa các luồng?
+## 3. Why Must EntityManager Not Be Shared Across Threads?
 
-`EntityManager` và persistence context có trạng thái nội bộ thay đổi khi tải dữ liệu, tạo proxy, kiểm tra dirty state hoặc flush SQL. Đặc tả JPA **không bảo đảm EntityManager thread-safe**. Lời gọi có vẻ chỉ đọc như `find()` vẫn có thể thay đổi trạng thái context hoặc khởi tạo dữ liệu.
+`EntityManager` and its persistence context hold internal mutable state when loading data, building proxies, checking dirty state, or flushing SQL. The JPA specification **does not guarantee EntityManager is thread-safe**. Even seemingly read-only calls like `find()` can mutate context state or initialize data.
 
-Ví dụ thiết kế nguy hiểm:
+Example of a dangerous design:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -216,11 +216,11 @@ public final class UnsafeCustomerService {
 }
 ```
 
-Nếu một `UnsafeCustomerService` singleton giữ `sharedEm` được tạo trước bằng `createEntityManager()`, các request trên nhiều luồng đều dùng chung một instance thực tế. Khi một request đóng hoặc thay đổi trạng thái manager, các request khác có thể gặp lỗi và dữ liệu quản lý có thể bị trộn. Đưa manager vào field `static` cũng mang cùng rủi ro.
+If a singleton `UnsafeCustomerService` holds a `sharedEm` created earlier via `createEntityManager()`, requests on multiple threads share the exact same physical instance. When one request closes or mutates the manager's state, other requests can fail and managed data can get mixed up. Putting a manager in a `static` field carries the same risk.
 
-Không nên dựa vào việc thêm `synchronized` cho từng hàm để hợp thức hóa cách thiết kế đó. Vòng đời transaction, lazy loading và entity state có thể tiếp tục vượt khỏi vùng khóa. Cách rõ ràng hơn là **mỗi công việc sở hữu manager riêng**.
+Do not rely on adding `synchronized` to individual methods to legitimize that design. Transaction lifecycles, lazy loading, and entity state can continue extending outside the synchronized block. The cleaner pattern is **each task owns its own manager**.
 
-### 3.1. Mẫu đúng: service dùng chung factory, mỗi lần gọi có manager riêng
+### 3.1. Correct Pattern: Service Shares Factory, Each Call Uses Its Own Manager
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -245,14 +245,14 @@ public final class CustomerService {
 }
 ```
 
-Một `CustomerService` không có shared mutable state khác có thể được nhiều luồng gọi vì nó chỉ giữ **factory** và mỗi lời gọi tạo **manager riêng**.
+A `CustomerService` with no other shared mutable state can be called by multiple threads because it holds only the **factory** and each call creates **its own manager**.
 
 ```text
 Thread A                             Thread B
 --------                             --------
 service.getName(10)                  service.getName(10)
     |                                    |
-factory.createEntityManager()       factory.createEntityManager()
+factory.createEntityManager()        factory.createEntityManager()
     |                                    |
  emA + context A                      emB + context B
     |                                    |
@@ -263,11 +263,11 @@ factory.createEntityManager()       factory.createEntityManager()
                      Database
 ```
 
-Hai context có thể cùng đọc hàng `customers.id = 10` nhưng không chia sẻ identity map hoặc dirty state trong bộ nhớ.
+Both contexts can read the same `customers.id = 10` row without sharing an in-memory identity map or dirty state.
 
-### 3.2. Thread pool và tác vụ bất đồng bộ
+### 3.2. Thread Pools and Asynchronous Tasks
 
-Khi xử lý song song, hãy truyền **ID hoặc DTO**, sau đó thực hiện truy cập JPA bên trong task với manager của riêng task:
+When processing in parallel, pass **IDs or DTOs**, then perform JPA access inside the task with the task's own manager:
 
 ```java
 import java.util.ArrayList;
@@ -294,25 +294,25 @@ try {
 }
 ```
 
-Ví dụ giả định `factory` còn mở suốt khi tasks sử dụng nó và ứng dụng sở hữu factory chỉ đóng sau khi các task đã hoàn thành. `Future.get()` có thể ném ngoại lệ nên chương trình gọi cần xử lý. Mỗi tác vụ gọi `getName` sẽ tạo/đóng manager trong `finally`.
+The example assumes `factory` stays open while tasks use it and the application owning the factory closes it only after tasks complete. `Future.get()` can throw exceptions that callers must handle. Each task calling `getName` creates/closes its manager in `finally`.
 
-Không nên viết:
+Do not write:
 
 ```java
 EntityManager em = factory.createEntityManager();
 
-// Sai: các task truy cập đồng thời cùng một manager thực tế.
+// Incorrect: tasks concurrently access the same physical manager.
 executor.submit(() -> em.find(Customer.class, 10L));
 executor.submit(() -> em.find(Customer.class, 11L));
 ```
 
-Nếu đơn vị công việc cần transaction, hãy bắt đầu và kết thúc transaction **bên trong task**, hoặc dùng framework transaction manager theo scope của task. Transaction/context của luồng gửi task không tự động chuyển sang executor thread.
+If a unit of work needs a transaction, start and finish the transaction **inside the task**, or use a framework transaction manager scoped to the task. The submitting thread's transaction/context does not automatically transfer to executor threads.
 
-**Virtual threads cũng không phải ngoại lệ**: mỗi virtual thread cần scope persistence phù hợp. Việc có thể tạo nhiều luồng không đồng nghĩa JDBC connection pool và database có thể xử lý vô hạn transaction song song.
+**Virtual threads are no exception**: each virtual thread needs an appropriate persistence scope. Being able to spawn many threads does not mean the JDBC connection pool and database can handle unlimited parallel transactions.
 
-## 4. Vòng đời Entity khi manager kết thúc
+## 4. Entity Lifecycle When the Manager Ends
 
-Một entity Java tồn tại độc lập với việc nó có đang được JPA quản lý hay không. Các trạng thái thường gặp:
+A Java entity exists independently of whether it is currently managed by JPA. Common states:
 
 ```text
 new / transient
@@ -324,10 +324,10 @@ new / transient
       | close/clear/detach        | remove()
       v                          |
    detached -- merge() --> managed
-               (trả về object managed)
+               (returns managed object)
 ```
 
-Sơ đồ là mô tả giản lược những chuyển đổi phổ biến. Ví dụ:
+The diagram is a simplified illustration of common transitions. Example:
 
 ```java
 Customer detached;
@@ -339,14 +339,14 @@ try {
     first.close();
 }
 
-// detached vẫn là object Java thông thường.
-// Thuộc tính đã tải vẫn có thể được đọc:
+// detached is still an ordinary Java object.
+// Already loaded attributes can still be read:
 String name = detached.getName();
 ```
 
-Sau `first.close()`, thay đổi thuộc tính trên `detached` **không tự động được JPA lưu xuống database**. Muốn cập nhật, mã phải làm việc với một context mới trong transaction phù hợp. `merge(detached)` sao chép trạng thái của đối tượng detached sang một phiên bản managed và **trả về phiên bản managed**; đối tượng gốc không tự trở thành managed.
+After `first.close()`, modifying attributes on `detached` **is not automatically saved to the database by JPA**. To update, code must work with a new context inside an appropriate transaction. `merge(detached)` copies the detached object's state into a managed instance and **returns the managed instance**; the original object does not become managed itself.
 
-### 4.1. Rủi ro lazy loading
+### 4.1. Lazy Loading Risks
 
 ```java
 EntityManager em = factory.createEntityManager();
@@ -358,21 +358,21 @@ try {
     em.close();
 }
 
-// Nếu quan hệ chưa được khởi tạo, thao tác có thể thất bại:
+// If the relationship is not initialized, this operation may fail:
 String customerName = order.getCustomer().getName();
 ```
 
-Nếu `customer` được cấu hình tải trì hoãn và chưa tải, việc truy cập sau khi context đóng có thể thất bại; Hibernate thường biểu hiện bằng `LazyInitializationException`. Nên tải dữ liệu cần thiết trong đơn vị công việc bằng join fetch, entity graph hoặc projection rồi trả về **DTO**:
+If `customer` is configured as lazy and has not been loaded yet, accessing it after the context closes can fail; Hibernate typically raises `LazyInitializationException`. Load needed data inside the unit of work via join fetch, entity graph, or projection and return a **DTO**:
 
 ```java
 public record OrderSummary(Long id, String customerName) {}
 ```
 
-DTO được tạo từ giá trị đã lấy có thể truyền giữa các tầng hoặc task mà không đòi hỏi context đang mở. Tránh kéo dài scope của manager đến tận tầng giao diện chỉ để cho phép mọi truy cập lazy hoạt động.
+A DTO built from fetched values can pass across layers or tasks without requiring an open context. Avoid extending manager scope all the way to the presentation layer merely to let arbitrary lazy accesses succeed.
 
-## 5. Container-managed EntityManager trong Jakarta EE
+## 5. Container-Managed EntityManager in Jakarta EE
 
-Trong môi trường **Jakarta EE** có hỗ trợ JPA, container có thể cung cấp `EntityManager` cho bean qua `@PersistenceContext`:
+In a **Jakarta EE** environment supporting JPA, the container can supply an `EntityManager` to a bean via `@PersistenceContext`:
 
 ```java
 import jakarta.ejb.Stateless;
@@ -391,13 +391,13 @@ public class CustomerApplicationService {
 }
 ```
 
-Với EJB stateless, giao dịch do container quản lý thường có thuộc tính mặc định `REQUIRED` khi gọi qua container. Container gắn persistence context với transaction JTA tương ứng và quản lý vòng đời của nó. **Không gọi `em.close()`** đối với manager do container inject; code ứng dụng không sở hữu vòng đời của tham chiếu này.
+With stateless EJBs, container-managed transactions default to `REQUIRED` when invoked through the container. The container binds a persistence context to the corresponding JTA transaction and manages its lifecycle. **Never call `em.close()`** on a container-injected manager; application code does not own the lifecycle of this reference.
 
-Container-managed `EntityManager` thường là một tham chiếu do container điều phối theo context hiện hành. Sự an toàn của việc nhiều request gọi bean phải dựa trên **hợp đồng container**, không phải suy luận rằng instance `EntityManager` do `createEntityManager()` đã trở thành thread-safe.
+A container-managed `EntityManager` is typically a reference coordinated by the container per active context. Thread safety when multiple requests invoke the bean relies on the **container contract**, not on assuming an `EntityManager` instance from `createEntityManager()` has become thread-safe.
 
-### 5.1. Transaction-scoped context
+### 5.1. Transaction-Scoped Context
 
-Đây là phạm vi mặc định:
+This is the default scope:
 
 ```java
 @PersistenceContext(
@@ -407,7 +407,7 @@ Container-managed `EntityManager` thường là một tham chiếu do container 
 private EntityManager em;
 ```
 
-Context thường liên kết với transaction JTA. Sau khi transaction kết thúc, những entity do context này quản lý trở thành detached nếu không thuộc context khác.
+The context is normally linked to the JTA transaction. After the transaction finishes, entities managed by this context become detached unless belonging to another context.
 
 ```text
 Transaction A                    Transaction B
@@ -418,14 +418,14 @@ Customer#10                      Customer#10
      |                                |
    commit                           commit
      |                                |
-Context A kết thúc               Context B kết thúc
+Context A ends                   Context B ends
 ```
 
-Dù mỗi transaction có context riêng, hai transaction vẫn có thể cùng ghi vào một hàng của database. Vấn đề đó cần xử lý bằng concurrency control ở tầng persistence/database.
+Even though each transaction has its own context, both transactions can still write to the same database row. That issue must be handled using concurrency control at the persistence/database layer.
 
-### 5.2. Extended context
+### 5.2. Extended Context
 
-Trong Jakarta EE, một số thành phần có vòng đời dài hơn, điển hình stateful session bean, có thể sử dụng `EXTENDED` persistence context:
+In Jakarta EE, components with longer lifecycles—typically stateful session beans—can use an `EXTENDED` persistence context:
 
 ```java
 import jakarta.ejb.Stateful;
@@ -441,15 +441,15 @@ public class CheckoutWorkflow {
     )
     private EntityManager em;
 
-    // Context có thể tồn tại qua nhiều transaction của workflow.
+    // Context can span multiple transactions of the workflow.
 }
 ```
 
-Extended context có thể giữ entity managed qua nhiều lần gọi/giao dịch, hỗ trợ quy trình nhiều bước. Nó không kéo dài một transaction xuyên suốt mọi bước và không phải context toàn cục để nhiều user/luồng dùng chung. Scope càng dài càng cần chú ý bộ nhớ, thay đổi dữ liệu từ transaction khác và xung đột cập nhật.
+An extended context can keep entities managed across multiple calls/transactions to support multi-step workflows. It does not stretch a single transaction across every step, nor is it a global context shared by multiple users/threads. Longer scopes demand attention to memory, data modified by other transactions, and update conflicts.
 
-## 6. Tại sao Spring singleton service có thể inject EntityManager?
+## 6. Why Can a Spring Singleton Service Inject EntityManager?
 
-Trong Spring/Spring Boot, service thường là singleton nhưng vẫn có thể khai báo:
+In Spring/Spring Boot, services are usually singletons yet can still declare:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -470,7 +470,7 @@ public class CustomerQueryService {
 }
 ```
 
-Cấu hình Spring thông thường inject một **proxy/tham chiếu EntityManager được framework quản lý**. Khi lời gọi diễn ra trong transaction, proxy định tuyến đến `EntityManager` thực tế phù hợp với transaction đó, thường gắn với ngữ cảnh hiện hành của luồng. Nhiều request có thể cùng giữ tham chiếu proxy trong singleton, trong khi các manager thực tế của từng transaction được quản lý riêng.
+Standard Spring configuration injects a **framework-managed EntityManager proxy/reference**. When a call executes inside a transaction, the proxy routes to the actual `EntityManager` matching that transaction, typically bound to the current thread's context. Multiple requests can share the proxy reference in the singleton while actual managers per transaction are managed separately.
 
 ```text
 Spring singleton CustomerQueryService
@@ -483,19 +483,19 @@ Spring singleton CustomerQueryService
              +-- Transaction B --> actual EntityManager B
 ```
 
-Đây là lý do cần phân biệt:
+This is why the distinction matters:
 
-| Thiết kế | Kết luận |
+| Design | Conclusion |
 | --- | --- |
-| Singleton giữ `EntityManager` thực tế do `factory.createEntityManager()` tạo | **Sai** khi dùng chung giữa nhiều luồng. |
-| Singleton giữ proxy `@PersistenceContext` do Spring quản lý đúng cấu hình | **Phù hợp** với cơ chế framework. |
-| Jakarta EE bean dùng `@PersistenceContext` do container cung cấp | **Phù hợp** theo hợp đồng quản lý của môi trường. |
+| Singleton holding an actual `EntityManager` created via `factory.createEntityManager()` | **Wrong** when shared across threads. |
+| Singleton holding a properly configured Spring-managed `@PersistenceContext` proxy | **Appropriate** under the framework's mechanism. |
+| Jakarta EE bean using container-supplied `@PersistenceContext` | **Appropriate** under the environment's management contract. |
 
-Spring `@Transactional` xác định ranh giới giao dịch thông qua cơ chế framework, thường bằng proxy/interceptor. Trong ứng dụng một database, Spring có thể dùng `JpaTransactionManager` mà không dùng JTA. Cũng cần nhớ self-invocation, tức phương thức trong cùng object tự gọi một phương thức khác có `@Transactional`, có thể bỏ qua transaction interceptor trong mô hình proxy mặc định.
+Spring `@Transactional` establishes transaction boundaries via framework mechanisms, usually proxies/interceptors. In single-database apps, Spring can use `JpaTransactionManager` without JTA. Also keep in mind self-invocation—a method in the same object calling another `@Transactional` method directly—can bypass the transaction interceptor in the default proxy model.
 
-### 6.1. Công việc @Async không tự nhận transaction của request
+### 6.1. `@Async` Work Does Not Automatically Inherit the Request's Transaction
 
-Transaction và `EntityManager` của luồng gọi không tự được truyền vào luồng chạy `@Async`. Mẫu an toàn thường là truyền ID rồi bắt đầu transaction tại service xử lý async:
+The calling thread's transaction and `EntityManager` are not automatically propagated into an `@Async` thread. The safe pattern is passing IDs and starting a transaction inside the async service:
 
 ```java
 import org.springframework.scheduling.annotation.Async;
@@ -532,24 +532,24 @@ class CustomerUpdater {
 }
 ```
 
-Ví dụ giả định entity có phương thức `rename`, Spring đã bật async và các thành phần được tạo như Spring beans. Việc gọi qua bean `CustomerUpdater` cho phép transaction interception của Spring áp dụng theo cơ chế mặc định. Ứng dụng thực tế phải xử lý ngoại lệ async và giới hạn concurrency phù hợp. Không gửi `EntityManager` hoặc entity đang managed của request gốc sang task khác.
+The example assumes the entity has a `rename` method, Spring async is enabled, and the components are Spring beans. Calling through the `CustomerUpdater` bean lets Spring's transaction interception apply under default rules. Real applications must handle async exceptions and limit concurrency appropriately. Never pass the originating request's `EntityManager` or managed entities to another task.
 
-## 7. Không chia sẻ EntityManager vẫn có thể gặp xung đột cập nhật
+## 7. Not Sharing EntityManager Does Not Prevent Update Conflicts
 
-Một `EntityManager` riêng cho mỗi transaction bảo vệ trạng thái **trong bộ nhớ của JPA**. Nhưng nếu các transaction cùng đọc một hàng, chúng vẫn có thể gây **lost update**:
+Having a separate `EntityManager` per transaction protects **JPA's in-memory state**. However, if transactions read the same row concurrently, they can still cause a **lost update**:
 
 ```text
-Thời điểm    Transaction A                 Transaction B
+Time         Transaction A                 Transaction B
 ---------    ---------------------------   ----------------------------
-t1           Đọc Customer#10 = "Lan"
-t2                                         Đọc Customer#10 = "Lan"
-t3           Sửa thành "Lan A"
-t4                                         Sửa thành "Lan B"
+t1           Read Customer#10 = "Lan"
+t2                                         Read Customer#10 = "Lan"
+t3           Change to "Lan A"
+t4                                         Change to "Lan B"
 t5           Commit
-t6                                         Commit, có thể ghi đè A
+t6                                         Commit, may overwrite A
 ```
 
-JPA hỗ trợ **optimistic locking** bằng `@Version`:
+JPA supports **optimistic locking** with `@Version`:
 
 ```java
 import jakarta.persistence.Entity;
@@ -574,15 +574,15 @@ public class Customer {
 }
 ```
 
-Đây là lớp minh họa độc lập với các ví dụ trước, tập trung vào trường `version`; trong dự án thật cần cấu hình id và schema thích hợp. Khi một transaction cập nhật version, một transaction khác cố commit trên phiên bản cũ có thể gặp optimistic locking exception. Ứng dụng quyết định báo xung đột, tải lại dữ liệu hoặc retry **toàn bộ đơn vị công việc** khi nghiệp vụ cho phép.
+This is an illustrative class independent of earlier examples, focusing on the `version` field; in a real project configure ID generation and schema properly. When one transaction increments the version, another transaction attempting to commit against the old version can encounter an optimistic locking exception. The application decides whether to report the conflict, reload data, or retry **the entire unit of work** when business rules permit.
 
-Các chiến lược khác như `LockModeType.PESSIMISTIC_WRITE`, database constraints và mức cô lập transaction giải quyết những dạng cạnh tranh khác nhau. Không cơ chế nào biến một `EntityManager` dùng chung thành thread-safe.
+Other strategies such as `LockModeType.PESSIMISTIC_WRITE`, database constraints, and transaction isolation levels address different forms of contention. None of them makes a shared `EntityManager` thread-safe.
 
-## 8. Vòng đời quá dài: bộ nhớ và dữ liệu cũ
+## 8. Overly Long Lifecycles: Memory and Stale Data
 
-Persistence context thường đóng vai trò **first-level cache** theo phạm vi `EntityManager`. Nếu một tác vụ import nhiều đối tượng trong cùng manager, context có thể giữ quá nhiều managed entity và tăng chi phí theo dõi thay đổi.
+A persistence context typically acts as a **first-level cache** scoped to the `EntityManager`. If an import task loads or persists many objects in the same manager, the context can retain too many managed entities and increase dirty-checking overhead.
 
-Với batch import trong persistence unit `RESOURCE_LOCAL`, có thể flush/clear theo nhóm:
+For batch imports in a `RESOURCE_LOCAL` persistence unit, you can flush and clear in chunks:
 
 ```java
 EntityManager em = factory.createEntityManager();
@@ -611,49 +611,49 @@ try {
 }
 ```
 
-Ví dụ này chỉ minh họa giảm số entity đang managed, không mặc nhiên bật JDBC batching. Một số chiến lược khóa như `IDENTITY` có thể hạn chế khả năng batch insert. Sau `clear()`, các entity cũ trở thành detached, không còn được theo dõi tự động.
+This example only illustrates reducing the number of managed entities and does not automatically enable JDBC batching. Certain key strategies like `IDENTITY` can limit batch insert capabilities. After `clear()`, previous entities become detached and are no longer tracked automatically.
 
-Context sống qua nhiều giao dịch cũng có thể giữ object mang dữ liệu đã tải từ trước. Gọi lại `find()` cùng id có thể trả về managed instance đang có thay vì tự động đọc toàn bộ cột mới nhất. Khi cần dữ liệu mới, phải xem xét transaction boundary, mức cô lập, `refresh()` hoặc `clear()`; không nên giữ manager qua nhiều request chỉ để giảm số lần khởi tạo.
+A context living across multiple transactions can also retain objects holding previously loaded data. Calling `find()` again with the same ID may return the existing managed instance instead of automatically reading all latest column values. When fresh data is needed, review transaction boundaries, isolation levels, `refresh()`, or `clear()`; do not hold managers across requests merely to reduce instantiation count.
 
-## 9. Những lỗi thường gặp và cách khắc phục
+## 9. Common Mistakes and How to Fix Them
 
-| Tình huống | Nguyên nhân | Hướng xử lý |
+| Scenario | Cause | Resolution |
 | --- | --- | --- |
-| Singleton giữ một `EntityManager` tự tạo. | Nhiều request dùng cùng stateful manager không thread-safe. | Giữ `EntityManagerFactory`; tạo manager theo công việc, hoặc dùng proxy do framework cấp. |
-| Quên `close()` khi gặp exception. | Không có `finally` hoặc thiếu phân định sở hữu. | Bọc vòng đời manager bằng `try/finally`. |
-| Tự đóng manager được `@PersistenceContext` inject. | Đóng tài nguyên do môi trường sở hữu. | Để container/Spring đóng theo scope. |
-| Truy cập lazy association sau khi return entity ra khỏi service. | Context đã kết thúc, dữ liệu chưa tải. | Tải dữ liệu cần thiết trong giao dịch, trả DTO/projection. |
-| `TransactionRequiredException` khi ghi dữ liệu. | Không có transaction phù hợp hoặc manager chưa tham gia transaction. | Thiết kế transaction boundary và kiểu quản lý giao dịch nhất quán. |
-| `@Async` không thấy transaction của request. | Context không tự truyền sang thread mới. | Truyền ID/DTO, mở transaction và context của task. |
-| Lost update dù mỗi request có manager riêng. | Hai transaction hợp lệ tranh chấp cùng một hàng. | Dùng `@Version`, locking hoặc mức cô lập phù hợp. |
-| Bộ nhớ tăng khi import nhiều bản ghi. | Context giữ nhiều managed entity. | Chia batch, flush/clear khi cần hoặc dùng bulk operation. |
-| `find()` trả lại giá trị cũ. | Identity map trong context hoặc tính chất transaction/isolation. | Điều chỉnh scope, `refresh()` và yêu cầu nhất quán dữ liệu. |
+| Singleton holds a manually created `EntityManager`. | Multiple requests use the same stateful non-thread-safe manager. | Hold `EntityManagerFactory`; create managers per task, or use a framework-managed proxy. |
+| Forgetting `close()` on exception. | Missing `finally` or unclear ownership. | Wrap manager lifecycle in `try/finally`. |
+| Manually closing a `@PersistenceContext`-injected manager. | Closing a resource owned by the environment. | Let container/Spring close it according to scope. |
+| Accessing lazy association after returning entity from service. | Context has ended; data wasn't loaded. | Load required data inside transaction; return DTO/projection. |
+| `TransactionRequiredException` when writing data. | No active suitable transaction or manager hasn't joined transaction. | Align transaction boundaries and transaction management mode. |
+| `@Async` does not see the request's transaction. | Context does not automatically cross to the new thread. | Pass ID/DTO; open the task's own transaction and context. |
+| Lost update despite each request having its own manager. | Two valid transactions contend on the same row. | Use `@Version`, locking, or an appropriate isolation level. |
+| Memory grows when importing many records. | Context accumulates many managed entities. | Chunk work, flush/clear as needed, or use bulk operations. |
+| `find()` returns stale values. | Context identity map or transaction/isolation semantics. | Adjust scope, `refresh()`, and data consistency needs. |
 
-### Có nên dùng ThreadLocal để giữ EntityManager?
+### Should `ThreadLocal` Be Used to Hold EntityManager?
 
-Có thể tự xây dựng holder `ThreadLocal<EntityManager>`, nhưng cách này khiến ứng dụng phải tự giải quyết cấp phát, transaction, rollback, đóng manager và `ThreadLocal.remove()` khi thread pool tái sử dụng luồng. Nếu thiếu cleanup, một request có thể ảnh hưởng request sau. Trong Spring, sử dụng `@Transactional` và `@PersistenceContext` thường giúp tránh việc phải tự quản lý ranh giới phức tạp đó.
+You can build a `ThreadLocal<EntityManager>` holder yourself, yet doing so forces the application to handle allocation, transactions, rollbacks, closing managers, and `ThreadLocal.remove()` when thread pools reuse threads. Missing cleanup allows one request to leak into the next. In Spring, using `@Transactional` and `@PersistenceContext` typically avoids managing such intricate boundaries manually.
 
-### Repository có thể giữ EntityManager không?
+### Can Repositories Hold an EntityManager?
 
-Repository application-managed có thể giữ **factory** và tạo/đóng manager cho đơn vị công việc rõ ràng. Repository do Spring/container quản lý có thể inject một **proxy/managed reference** của manager. Không nên để repository singleton giữ một manager thực tế được tạo thủ công rồi chia sẻ cho nhiều request.
+An application-managed repository can hold a **factory** and create/close managers for explicit units of work. A Spring/container-managed repository can inject a **proxy/managed reference** of the manager. Do not let a singleton repository hold a manually created physical manager shared across requests.
 
-Khi nhiều repository cùng tham gia một nghiệp vụ, transaction boundary nên được xác định ở tầng service. Nếu mỗi repository tự mở một transaction riêng mà không chủ định, những thay đổi cần nguyên tử có thể bị chia tách.
+When multiple repositories participate in one business operation, transaction boundaries should be established at the service layer. If each repository opens its own transaction unintentionally, changes meant to be atomic can split apart.
 
-### Thao tác chỉ đọc có cần quan tâm lifecycle không?
+### Do Read-Only Operations Need to Care About Lifecycle?
 
-Có. `SELECT` vẫn có thể tạo managed entity, dùng first-level cache, khởi tạo proxy hoặc tiêu thụ kết nối. `EntityManager` application-managed phải được đóng sau khi đọc, và một manager thực tế vẫn không được dùng đồng thời chỉ vì code không gọi `persist()` hoặc `remove()`.
+Yes. `SELECT` queries can still populate managed entities, use the first-level cache, initialize proxies, or consume connections. An application-managed `EntityManager` must still be closed after reading, and a physical manager must never be used concurrently merely because code does not call `persist()` or `remove()`.
 
-## 10. Thiết kế ranh giới EntityManager trong hệ thống
+## 10. Designing EntityManager Boundaries in a System
 
-Khi chọn kiến trúc, cần trả lời bốn câu hỏi:
+When designing the architecture, answer four questions:
 
-1. **Ai tạo và đóng factory?** Mã bootstrap hoặc framework quản lý `EntityManagerFactory` sống lâu theo persistence unit.
-2. **Ai tạo và đóng manager?** Ứng dụng sở hữu instance `createEntityManager()`; container/framework sở hữu tham chiếu được inject và context tương ứng.
-3. **Ai bắt đầu và kết thúc giao dịch?** `RESOURCE_LOCAL` dùng `EntityTransaction`; JTA hoặc Spring dùng transaction manager thích hợp.
-4. **Dữ liệu nào rời khỏi context?** Nên đưa ID/DTO ra web, queue hoặc async task; mọi thao tác cần managed entity phải nằm trong scope persistence phù hợp.
+1. **Who creates and closes the factory?** Bootstrap code or framework manages the long-lived `EntityManagerFactory` per persistence unit.
+2. **Who creates and closes the manager?** The application owns `createEntityManager()` instances; the container/framework owns injected references and their contexts.
+3. **Who starts and ends transactions?** `RESOURCE_LOCAL` uses `EntityTransaction`; JTA or Spring uses the appropriate transaction manager.
+4. **What data leaves the context?** Pass IDs/DTOs to the web tier, queues, or async tasks; any operations needing managed entities must stay within an appropriate persistence scope.
 
 ```text
-                Nhiều HTTP requests / tasks
+                Multiple HTTP requests / tasks
                             |
                         Service layer
                     Transaction boundary
@@ -673,16 +673,16 @@ Khi chọn kiến trúc, cần trả lời bốn câu hỏi:
                          Database
 ```
 
-Với Spring, service có thể nắm giữ một proxy dùng chung trong khi manager thực tế được điều phối theo transaction. Với Java SE application-managed, từng đơn vị công việc chủ động tạo và đóng manager. Ở cả hai cách, **không để hai luồng đồng thời thao tác trên cùng một EntityManager thực tế**.
+With Spring, a service can hold a shared proxy while actual managers are coordinated per transaction. With Java SE application-managed code, each unit of work explicitly creates and closes its manager. In both approaches, **never allow two threads to operate concurrently on the same physical EntityManager**.
 
-## 11. Ghi nhớ trọng tâm
+## 11. Key Takeaways
 
-- **`EntityManagerFactory` được thiết kế để chia sẻ giữa các luồng** và thường sống cùng ứng dụng; **`EntityManager` thực tế không thread-safe**, phải có scope phù hợp.
-- **Manager và transaction không đồng nhất**: `commit()` không tự đóng manager do ứng dụng tạo; `flush()` cũng không đồng nghĩa commit.
-- **Application-managed** yêu cầu ứng dụng dùng `createEntityManager()` và `close()`; **container-managed** chuyển trách nhiệm cấp manager/context cho môi trường.
-- **Proxy `@PersistenceContext` trong Spring hoặc managed reference trong Jakarta EE** khác với việc lưu một manager thực tế trong singleton.
-- **Task bất đồng bộ không thừa hưởng transaction/context** một cách tự động; nên truyền ID/DTO và thực hiện persistence trong scope riêng.
-- **Context độc lập không ngăn lost update** ở database; cần thiết kế transaction, `@Version` hoặc locking phù hợp.
-- **Context kéo dài làm tăng rủi ro bộ nhớ và dữ liệu cũ**. Cần giới hạn vòng đời, quản lý lazy loading và dùng flush/clear đúng nhu cầu.
+- **`EntityManagerFactory` is designed to be shared across threads** and typically lives with the application; **an actual `EntityManager` is not thread-safe** and must be properly scoped.
+- **Manager and transaction are not identical**: `commit()` does not automatically close an application-created manager; `flush()` does not mean commit.
+- **Application-managed** requires calling `createEntityManager()` and `close()`; **container-managed** delegates manager/context lifecycle to the environment.
+- **A `@PersistenceContext` proxy in Spring or managed reference in Jakarta EE** differs from storing a physical manager in a singleton.
+- **Async tasks do not inherit transactions/contexts** automatically; pass IDs/DTOs and perform persistence inside the task's own scope.
+- **Independent contexts do not prevent lost updates** in the database; design transactions, `@Version`, or locking properly.
+- **Overly long contexts increase memory and stale-data risks**. Limit lifecycles, manage lazy loading, and use flush/clear as needed.
 
-Khi xác định rõ ai tạo, ai đóng, ai commit và luồng nào sở hữu context, tầng JPA sẽ dễ bảo trì hơn, tránh chia sẻ tài nguyên sai cách và xử lý các request đồng thời một cách có kiểm soát.
+When it is clear who creates, who closes, who commits, and which thread owns each context, the JPA layer becomes far easier to maintain, avoids improper resource sharing, and handles concurrent requests cleanly.

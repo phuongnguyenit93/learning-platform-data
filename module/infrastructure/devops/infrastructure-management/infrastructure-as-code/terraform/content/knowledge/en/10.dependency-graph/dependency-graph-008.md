@@ -1,29 +1,29 @@
-# Sử dụng terraform graph để khảo sát quan hệ tài nguyên
+# Using terraform graph to Inspect Resource Relationships
 
-Terraform xây dựng một đồ thị phụ thuộc để xác định thứ tự cần thiết khi đọc dữ liệu, tạo, cập nhật hoặc xóa tài nguyên. Đồ thị này được hình thành từ các tham chiếu trong biểu thức HCL, các quan hệ phụ thuộc được khai báo tường minh và những bước nội bộ mà Terraform cần thực hiện. Khi cấu hình có nhiều resource, data source và module, việc đọc từng block riêng lẻ có thể chưa đủ để thấy toàn bộ quan hệ.
+Terraform builds a dependency graph to determine the required order when reading data, creating, updating, or deleting resources. This graph is formed from references in HCL expressions, explicitly declared dependency relationships, and internal steps Terraform must perform. When a configuration contains many resources, data sources, and modules, reading individual blocks alone may not suffice to see the full set of relationships.
 
-Lệnh `terraform graph` xuất biểu diễn đồ thị dưới dạng DOT. Kết hợp với Graphviz, người vận hành có thể chuyển DOT thành hình ảnh để khảo sát quan hệ, tìm dependency ngoài dự kiến, hiểu thứ tự thao tác và hỗ trợ điều tra chu trình phụ thuộc. Bài học này tập trung vào cách tạo, đọc và sử dụng đồ thị trong quy trình review Terraform.
+The `terraform graph` command outputs a representation of the graph in DOT format. Combined with Graphviz, operators can convert DOT into an image to inspect relationships, spot unexpected dependencies, understand operation ordering, and aid in investigating dependency cycles. This lesson focuses on generating, reading, and using the graph in the Terraform review workflow.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích dependency graph và vai trò của nó trong quá trình Terraform thực thi.
-- Tạo biểu diễn DOT bằng `terraform graph` từ cấu hình hoặc plan đã lưu.
-- Dùng Graphviz để chuyển DOT thành SVG hoặc định dạng hình ảnh khác.
-- Nhận biết resource, data source, module, provider và các node nội bộ trong đồ thị.
-- Đọc hướng cạnh để hiểu quan hệ phụ thuộc giữa các node.
-- Phân biệt dependency ngầm từ tham chiếu với dependency tường minh qua `depends_on`.
-- Dùng graph để tìm chu trình, dependency dư thừa và các quan hệ khó hiểu.
-- Hiểu giới hạn của đồ thị và kết hợp nó với `terraform plan` khi review thay đổi.
+- Explain the dependency graph and its role during Terraform execution.
+- Generate a DOT representation using `terraform graph` from a configuration or a saved plan.
+- Use Graphviz to convert DOT into SVG or other image formats.
+- Identify resources, data sources, modules, providers, and internal nodes in the graph.
+- Read edge directions to understand dependency relationships between nodes.
+- Distinguish implicit dependencies from references vs. explicit dependencies via `depends_on`.
+- Use the graph to find cycles, redundant dependencies, and hard-to-understand relationships.
+- Understand the graph's limitations and combine it with `terraform plan` when reviewing changes.
 
-## 2. Dependency graph trong Terraform
+## 2. The Dependency Graph in Terraform
 
-### 2.1. Đồ thị biểu diễn điều gì?
+### 2.1. What Does the Graph Represent?
 
-Dependency graph là cấu trúc có hướng gồm các node và cạnh. Node có thể đại diện cho resource, data source, module, provider hoặc một bước nội bộ trong quá trình Terraform xử lý cấu hình. Cạnh thể hiện rằng một node cần một node khác hoàn tất hoặc cung cấp dữ liệu trước khi nó có thể được xử lý.
+The dependency graph is a directed structure composed of nodes and edges. A node can represent a resource, data source, module, provider, or an internal step during Terraform's configuration processing. An edge indicates that one node requires another node to complete or supply data before it can be processed.
 
-Ví dụ, subnet cần VPC ID để được tạo. Khi cấu hình viết `vpc_id = aws_vpc.application.id`, Terraform suy ra subnet phụ thuộc vào VPC. Quan hệ đó được đưa vào đồ thị để Terraform biết phải xử lý VPC trước subnet khi tạo.
+For example, a subnet needs a VPC ID to be created. When the configuration writes `vpc_id = aws_vpc.application.id`, Terraform infers that the subnet depends on the VPC. That relationship is placed into the graph so Terraform knows to process the VPC before the subnet during creation.
 
 ```hcl
 resource "aws_vpc" "application" {
@@ -36,37 +36,37 @@ resource "aws_subnet" "application" {
 }
 ```
 
-Đồ thị giúp Terraform sắp xếp các thao tác theo dependency và thực hiện song song những node không phụ thuộc lẫn nhau, trong giới hạn concurrency và các quy tắc thực thi.
+The graph helps Terraform sequence operations by dependencies and run nodes that do not depend on each other in parallel, within concurrency limits and execution rules.
 
-### 2.2. Đồ thị không chỉ gồm tài nguyên cloud
+### 2.2. The Graph Contains More Than Just Cloud Resources
 
-Khi xem graph, có thể thấy nhiều node không tương ứng trực tiếp với một đối tượng trên cloud. Terraform có thể đưa vào đồ thị các node như:
+When viewing a graph, you may see many nodes that do not correspond directly to an object in the cloud. Terraform may include nodes in the graph such as:
 
-- Resource instance hoặc bước mở rộng resource có `count`/`for_each`.
-- Data source được provider truy vấn.
-- Provider configuration cần thiết để gọi API.
-- Module expansion hoặc các node đại diện cho ranh giới module.
-- Node gốc và node nội bộ phục vụ xử lý, kiểm tra hoặc điều phối.
+- Resource instances or expansion steps for resources with `count`/`for_each`.
+- Data sources queried by providers.
+- Provider configurations required to call APIs.
+- Module expansions or nodes representing module boundaries.
+- Root nodes and internal nodes used for processing, validation, or orchestration.
 
-Vì vậy, một sơ đồ `terraform graph` có thể phức tạp hơn sơ đồ kiến trúc hạ tầng. Nó mô tả cách Terraform xử lý cấu hình và quan hệ phụ thuộc mà Terraform nhận biết, không chỉ vẽ các máy chủ, mạng hoặc dịch vụ theo cách nhìn của kiến trúc sư.
+Therefore, a `terraform graph` diagram can be more complex than an infrastructure architecture diagram. It describes how Terraform processes the configuration and the dependency relationships Terraform recognizes, rather than just drawing servers, networks, or services from an architect's perspective.
 
-### 2.3. Dependency ngầm và dependency tường minh
+### 2.3. Implicit and Explicit Dependencies
 
-Terraform thường suy ra dependency ngầm từ biểu thức tham chiếu. Ví dụ `aws_subnet.application` tham chiếu `aws_vpc.application.id`, nên Terraform tự tạo quan hệ phụ thuộc.
+Terraform normally infers implicit dependencies from reference expressions. For example, `aws_subnet.application` references `aws_vpc.application.id`, so Terraform automatically creates a dependency relationship.
 
-Khi có dependency thực tế không thể hiện qua biểu thức, có thể khai báo `depends_on`. Ví dụ VPC và subnet ở trên đã thể hiện dependency ngầm: thuộc tính `vpc_id` tham chiếu ID của VPC. Nếu một thao tác thực sự phụ thuộc vào resource khác nhưng không có thuộc tính nào thể hiện quan hệ đó, `depends_on` có thể biểu đạt dependency ẩn. Không thêm dependency chỉ để “chắc chắn”; dependency dư thừa làm đồ thị khó đọc và có thể khiến Terraform trì hoãn một số thao tác.
+When there is a real dependency not expressed through expressions, you can declare `depends_on`. For instance, the VPC and subnet above already express an implicit dependency: the `vpc_id` attribute references the VPC's ID. If an operation genuinely depends on another resource without any attribute expressing that relationship, `depends_on` can represent the hidden dependency. Do not add dependencies just to “be safe”; redundant dependencies make the graph harder to read and can cause Terraform to defer certain operations.
 
-## 3. Chuẩn bị trước khi tạo graph
+## 3. Preparing Before Generating a Graph
 
-Để đồ thị phản ánh đúng cấu hình cần khảo sát, hãy:
+To ensure the graph reflects the configuration you want to inspect:
 
-1. Chuyển vào đúng thư mục root module.
-2. Kiểm tra phiên bản Terraform và xác nhận workspace/backend hoặc môi trường đang dùng.
-3. Chạy `terraform init` nếu cấu hình chưa được khởi tạo.
-4. Xác thực cấu hình và các provider/module cần thiết.
-5. Nếu muốn khảo sát thay đổi cụ thể, tạo plan và lưu thành file.
+1. Change into the right root module directory.
+2. Check the Terraform version and confirm the active workspace/backend or environment.
+3. Run `terraform init` if the configuration has not been initialized.
+4. Validate the configuration and required providers/modules.
+5. If you want to inspect a specific change, create a plan and save it to a file.
 
-Ví dụ:
+For example:
 
 ```bash
 terraform version
@@ -75,121 +75,121 @@ terraform validate
 terraform plan -out=tfplan
 ```
 
-`terraform graph` cần chạy trong ngữ cảnh cấu hình Terraform phù hợp. Khi cấu hình có backend từ xa hoặc provider cần xác thực, bảo đảm danh tính hiện tại và quyền truy cập đúng môi trường. Việc tạo graph không thay thế bước review tài khoản, region hoặc nội dung plan.
+`terraform graph` needs to run in the appropriate Terraform configuration context. When the configuration has a remote backend or providers requiring authentication, verify the current identity and access permissions for the right environment. Generating a graph does not replace reviewing the account, region, or plan contents.
 
-## 4. Tạo DOT bằng `terraform graph`
+## 4. Generating DOT with `terraform graph`
 
-### 4.1. Xuất graph mặc định
+### 4.1. Exporting the Default Graph
 
-Lệnh cơ bản là:
+The basic command is:
 
 ```bash
 terraform graph
 ```
 
-Lệnh xuất nội dung theo ngôn ngữ DOT ra standard output. Để lưu lại thành file, chuyển hướng output:
+This command writes content in the DOT language to standard output. To save it to a file, redirect the output:
 
 ```bash
 terraform graph > dependency-graph.dot
 ```
 
-File `.dot` là văn bản mô tả node, cạnh, nhãn và cách trình bày. Có thể mở bằng trình soạn thảo để kiểm tra hoặc chuyển sang Graphviz để render thành hình ảnh.
+A `.dot` file is text describing nodes, edges, labels, and layout hints. You can open it in an editor to inspect or pass it to Graphviz to render as an image.
 
-### 4.2. Chọn loại graph
+### 4.2. Choosing the Graph Type
 
-Lệnh `terraform graph` hỗ trợ các loại đồ thị khác nhau thông qua `-type`. Loại mặc định là `plan`. Một số loại thường gặp:
+The `terraform graph` command supports different graph types via `-type`. The default type is `plan`. Common types include:
 
-| Loại | Mục đích khảo sát |
+| Type | Inspection Purpose |
 |---|---|
-| `plan` | Đồ thị phục vụ lập kế hoạch thay đổi thông thường; đây là loại mặc định |
-| `plan-destroy` | Đồ thị cho kế hoạch hủy tài nguyên |
-| `apply` | Đồ thị thực thi apply |
-| `validate` | Đồ thị phục vụ kiểm tra cấu hình |
-| `refresh` | Đồ thị phục vụ refresh |
-| `input` | Đồ thị liên quan đến việc xử lý input |
+| `plan` | Graph used for normal change planning; this is the default type |
+| `plan-destroy` | Graph for a resource destruction plan |
+| `apply` | Execution graph for apply |
+| `validate` | Graph used for configuration validation |
+| `refresh` | Graph used for refresh |
+| `input` | Graph related to input processing |
 
-Ví dụ xuất graph cho plan và destroy:
+Examples of exporting graphs for plan and destroy:
 
 ```bash
 terraform graph -type=plan > plan-graph.dot
 terraform graph -type=plan-destroy > destroy-graph.dot
 ```
 
-Các loại graph có thể khác nhau về node và cạnh vì chúng mô tả các giai đoạn xử lý khác nhau. Dùng `terraform graph -help` trên phiên bản CLI đang cài để xem các lựa chọn được hỗ trợ và cú pháp tương ứng.
+Graph types can differ in nodes and edges because they describe different processing stages. Run `terraform graph -help` on your installed CLI version to see supported options and exact syntax.
 
-### 4.3. Tạo graph từ plan đã lưu
+### 4.3. Generating a Graph from a Saved Plan
 
-Khi cần khảo sát đúng một plan đã được review, lưu plan trước:
+When you need to inspect an exact reviewed plan, save the plan first:
 
 ```bash
 terraform plan -out=tfplan
 terraform graph -type=plan -plan=tfplan > reviewed-plan.dot
 ```
 
-Tùy chọn `-plan` cho phép tạo graph từ plan đã lưu thay vì chỉ dựa vào cấu hình và trạng thái hiện tại khi chạy lệnh. Cần bảo vệ file plan vì nó có thể chứa dữ liệu nhạy cảm; file DOT được sinh ra cũng có thể tiết lộ tên tài nguyên, cấu trúc module và thông tin kiến trúc.
+The `-plan` option lets you generate the graph from a saved plan instead of relying solely on the current configuration and state when running the command. Protect plan files because they may contain sensitive data; generated DOT files can also expose resource names, module structure, and architectural details.
 
-### 4.4. Hiển thị chu trình
+### 4.4. Highlighting Cycles
 
-Khi cần khảo sát chu trình dependency, dùng tùy chọn `-draw-cycles` để yêu cầu Terraform đánh dấu các cạnh thuộc chu trình trong DOT:
+When you need to investigate a dependency cycle, use the `-draw-cycles` option to ask Terraform to mark edges belonging to cycles in the DOT output:
 
 ```bash
 terraform graph -draw-cycles > graph-with-cycles.dot
 ```
 
-Tùy chọn này giúp làm nổi bật quan hệ vòng tròn trong hình ảnh. Nó không sửa cấu hình, không loại bỏ chu trình và không khiến plan hợp lệ. Khi Terraform phát hiện dependency cycle, cần quay lại HCL để xác định và phá vòng phụ thuộc.
+This option highlights circular relationships in the visual diagram. It does not fix the configuration, does not remove the cycle, and does not make the plan valid. When Terraform detects a dependency cycle, return to the HCL to identify and break the dependency loop.
 
-## 5. Render DOT bằng Graphviz
+## 5. Rendering DOT with Graphviz
 
-### 5.1. Cài và kiểm tra Graphviz
+### 5.1. Installing and Checking Graphviz
 
-`terraform graph` chỉ xuất DOT; để tạo hình ảnh cần một công cụ hiểu định dạng này. Graphviz cung cấp chương trình dòng lệnh `dot` để render đồ thị.
+`terraform graph` only outputs DOT; to produce an image you need a tool that understands this format. Graphviz provides the `dot` command-line program to render graphs.
 
-Kiểm tra chương trình có sẵn:
+Check whether the program is available:
 
 ```bash
 dot -V
 ```
 
-Nếu hệ thống không tìm thấy `dot`, cần cài Graphviz theo cách quản lý phần mềm của hệ điều hành hoặc môi trường phát triển. Sau khi cài, mở terminal mới nếu cần để PATH nhận được chương trình.
+If the system cannot find `dot`, install Graphviz using your operating system's or development environment's package manager. After installing, open a new terminal if needed so `PATH` picks up the program.
 
-### 5.2. Xuất SVG
+### 5.2. Exporting SVG
 
-SVG phù hợp để phóng to, tìm node và đưa vào tài liệu kỹ thuật:
+SVG is well suited for zooming in, searching for nodes, and embedding in technical documentation:
 
 ```bash
 terraform graph -type=plan > dependency-graph.dot
 dot -Tsvg dependency-graph.dot -o dependency-graph.svg
 ```
 
-### 5.3. Xuất PNG hoặc PDF
+### 5.3. Exporting PNG or PDF
 
-Có thể chọn định dạng khác bằng tham số `-T` của Graphviz:
+You can choose other formats using Graphviz's `-T` flag:
 
 ```bash
 dot -Tpng dependency-graph.dot -o dependency-graph.png
 dot -Tpdf dependency-graph.dot -o dependency-graph.pdf
 ```
 
-PNG phù hợp cho tài liệu hoặc công cụ chỉ hỗ trợ ảnh raster. PDF tiện cho tài liệu nhiều trang hoặc chia sẻ bản in. Với graph lớn, SVG thường dễ phóng to và xem chi tiết hơn.
+PNG works well for documents or tools that only support raster images. PDF is convenient for multi-page documents or sharing printable copies. For large graphs, SVG is usually easier to zoom into and inspect in detail.
 
-### 5.4. Quy trình tổng quát
+### 5.4. Overall Workflow
 
 ```mermaid
 flowchart TD
-  A[Chọn root module] --> B[Init và validate]
-  B --> C[Tạo plan nếu cần khảo sát thay đổi]
-  C --> D[terraform graph xuất DOT]
-  D --> E[Graphviz dot render SVG]
-  E --> F[Đọc node và cạnh]
-  F --> G[Đối chiếu HCL và plan]
-  G --> H[Điều chỉnh dependency nếu cần]
+  A[Select root module] --> B[Init and validate]
+  B --> C[Create plan if inspecting changes]
+  C --> D[terraform graph outputs DOT]
+  D --> E[Graphviz dot renders SVG]
+  E --> F[Read nodes and edges]
+  F --> G[Compare against HCL and plan]
+  G --> H[Adjust dependencies if needed]
 ```
 
-## 6. Cách đọc DOT và hình ảnh graph
+## 6. How to Read DOT and Graph Images
 
-### 6.1. Node và nhãn
+### 6.1. Nodes and Labels
 
-Trong file DOT, mỗi node có định danh và có thể có nhãn hiển thị. Tên node có thể chứa tiền tố `[root]`, đường dẫn module hoặc ký hiệu nội bộ. Ví dụ minh họa:
+In a DOT file, each node has an identifier and may have a display label. Node names may include a `[root]` prefix, module path, or internal markers. Illustrative example:
 
 ```dot
 digraph {
@@ -198,41 +198,41 @@ digraph {
 }
 ```
 
-Đây là DOT rút gọn để giải thích cách đọc. Graph do Terraform sinh thực tế có thể chứa tên node đầy đủ, thuộc tính hiển thị, subgraph và các node nội bộ bổ sung.
+This is simplified DOT to explain how to read it. Actual graphs generated by Terraform may contain full node names, display attributes, subgraphs, and additional internal nodes.
 
-Các loại node thường nhận diện được qua địa chỉ:
+Common node types can be recognized by their addresses:
 
-| Dạng node | Cách nhận biết | Ý nghĩa |
+| Node Form | How to Recognize | Meaning |
 |---|---|---|
-| Resource | `aws_vpc.application` | Resource trong module hiện tại |
-| Data source | `data.aws_vpc.shared` | Dữ liệu được provider truy vấn |
-| Child module | Có tiền tố `module.<name>` | Thành phần cấu hình ở module con |
-| Provider | `provider["registry.../aws"]` hoặc nhãn tương tự | Cấu hình provider được sử dụng |
-| Node nội bộ | Có thể chứa `(expand)`, `(close)`, `root` hoặc metadata | Bước điều phối của Terraform |
+| Resource | `aws_vpc.application` | Resource in the current module |
+| Data source | `data.aws_vpc.shared` | Data queried by a provider |
+| Child module | Has prefix `module.<name>` | Configuration component in a child module |
+| Provider | `provider["registry.../aws"]` or similar label | Provider configuration being used |
+| Internal node | May contain `(expand)`, `(close)`, `root`, or metadata | Terraform orchestration step |
 
-Không nên mặc định mọi node là tài nguyên được tạo trên cloud. Hãy đọc địa chỉ và ngữ cảnh của node trước khi diễn giải nó.
+Do not assume every node is a resource created in the cloud. Read the node's address and context before interpreting it.
 
-### 6.2. Hướng cạnh
+### 6.2. Edge Direction
 
-Trong graph của Terraform, cạnh thường được vẽ từ node phụ thuộc đến node mà nó cần. Ví dụ:
+In Terraform's graph, edges are typically drawn from the dependent node to the node it requires. For example:
 
 ```dot
 "aws_subnet.application" -> "aws_vpc.application"
 ```
 
-Có nghĩa subnet phụ thuộc vào VPC. Khi tạo, VPC cần được xử lý trước subnet. Khi hủy, thứ tự phụ thuộc được đảo ngược để đối tượng phụ thuộc được gỡ trước đối tượng nền tảng.
+This means the subnet depends on the VPC. When creating, the VPC must be processed before the subnet. When destroying, the dependency order is reversed so the dependent object is removed before the foundational object.
 
-Khi đọc một graph lớn, hãy lần theo cạnh từ resource đang quan tâm để xác định nó cần những node nào. Sau đó lần ngược từ các node nền tảng để xem những resource nào phụ thuộc vào chúng.
+When reading a large graph, trace edges outward from the resource of interest to identify which nodes it requires. Then trace backward from foundational nodes to see which resources depend on them.
 
-### 6.3. Cạnh không phải lúc nào cũng là quan hệ trực tiếp giữa hai dịch vụ
+### 6.3. Edges Do Not Always Represent Direct Links Between Two Services
 
-Một cạnh có thể nối resource với provider, module boundary hoặc node mở rộng nội bộ. Đó là quan hệ trong mô hình thực thi Terraform, không nhất thiết là kết nối mạng hoặc lời gọi API trực tiếp giữa hai dịch vụ.
+An edge can connect a resource to a provider, module boundary, or internal expansion node. That is a relationship in Terraform's execution model, not necessarily a network connection or direct API call between two services.
 
-Ví dụ, resource phụ thuộc vào provider configuration để Terraform biết dùng plugin và thông tin xác thực nào. Cạnh đó không có nghĩa resource cloud “kết nối” với provider như một dịch vụ runtime.
+For example, a resource depends on a provider configuration so Terraform knows which plugin and credentials to use. That edge does not mean the cloud resource “connects” to the provider as a runtime service.
 
-## 7. Khảo sát dependency ngầm
+## 7. Inspecting Implicit Dependencies
 
-Dependency ngầm xuất hiện khi biểu thức tham chiếu thuộc tính của một node khác. Ví dụ:
+Implicit dependencies appear when an expression references an attribute of another node. For example:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -252,13 +252,13 @@ resource "aws_route_table" "private" {
 }
 ```
 
-Graph thể hiện cả subnet và route table đều phụ thuộc vào VPC. Hai nhóm resource này không nhất thiết phụ thuộc lẫn nhau, nên Terraform có thể xử lý chúng song song khi các điều kiện khác cho phép.
+The graph shows that both the subnet and route table depend on the VPC. These two resource groups do not necessarily depend on each other, so Terraform can process them in parallel when other conditions allow.
 
-Khi một resource có nhiều thuộc tính tham chiếu, graph giúp nhìn thấy các dependency đã được suy ra mà không cần đọc từng biểu thức riêng lẻ. Đây là cách hữu ích để kiểm tra xem HCL có thể hiện đúng các quan hệ cần thiết hay không.
+When a resource has many referenced attributes, the graph helps make inferred dependencies visible without having to inspect every expression individually. This is a useful way to verify whether HCL properly expresses the required relationships.
 
-## 8. Khảo sát dependency tường minh qua `depends_on`
+## 8. Inspecting Explicit Dependencies via `depends_on`
 
-Có trường hợp hai resource có thứ tự cần thiết nhưng không có tham chiếu dữ liệu trực tiếp. Khi đó `depends_on` có thể thêm cạnh vào graph:
+There are cases where two resources require an ordering relationship without any direct data reference. In those situations, `depends_on` can add an edge to the graph:
 
 ```hcl
 resource "aws_iam_role" "application" {
@@ -297,58 +297,58 @@ resource "aws_iam_instance_profile" "application" {
 
 resource "aws_instance" "application" {
   ami                  = var.ami_id
-  instance_type        = "t3.micro"
+  instance_type        = "t3.small"
   iam_instance_profile = aws_iam_instance_profile.application.name
 
-  # Instance cần được tạo sau khi policy đã gắn vào role.
+  # The instance needs to be created after the policy is attached to the role.
   depends_on = [aws_iam_role_policy_attachment.application]
 }
 ```
 
-Trong ví dụ, instance tham chiếu instance profile nên Terraform tự suy ra dependency với profile và role. Tuy nhiên, instance không tham chiếu trực tiếp resource gắn policy vào role. `depends_on` biểu đạt yêu cầu ẩn: policy cần được gắn trước khi instance khởi động để workload có quyền cần thiết. Trong hệ thống thật, IAM có thể cần thời gian lan truyền; dependency graph chỉ kiểm soát thứ tự thao tác Terraform, không bảo đảm dịch vụ bên ngoài đã đồng bộ tức thì.
+In this example, the instance references the instance profile, so Terraform automatically infers a dependency on the profile and role. However, the instance does not directly reference the resource attaching the policy to the role. `depends_on` expresses the hidden requirement: the policy must be attached before the instance boots so the workload has the necessary permissions. In real systems, IAM may require propagation time; the dependency graph only controls Terraform's operation order and does not guarantee external services synchronize instantaneously.
 
-Khi graph có nhiều cạnh tường minh, hãy kiểm tra xem chúng có biểu đạt dependency ẩn thật sự hay chỉ được thêm để khắc phục một giả định sai về thứ tự. Tham chiếu dữ liệu cụ thể thường cho graph chính xác và dễ bảo trì hơn.
+When a graph has many explicit edges, check whether they express genuine hidden dependencies or were merely added to work around a mistaken assumption about ordering. Specific data references generally yield a more accurate and maintainable graph.
 
-## 9. Dùng graph để tìm dependency cycle
+## 9. Using the Graph to Find Dependency Cycles
 
-### 9.1. Chu trình là gì?
+### 9.1. What Is a Cycle?
 
-Chu trình xảy ra khi một node phụ thuộc vào node khác theo một chuỗi quan hệ rồi quay trở lại chính node ban đầu. Ví dụ về mặt logic: A cần B hoàn tất, B cần C hoàn tất và C lại cần A. Terraform không thể tìm thứ tự hợp lệ để xử lý các node đó.
+A cycle occurs when a node depends on another node through a chain of relationships that loops back to the original node. Logically, for example: A needs B to finish, B needs C to finish, and C needs A. Terraform cannot find a valid order to process those nodes.
 
-Chu trình thường xuất phát từ:
+Cycles commonly stem from:
 
-- Hai resource tham chiếu lẫn nhau qua thuộc tính.
-- Các khối `depends_on` tạo quan hệ hai chiều.
-- Module A phụ thuộc module B trong khi module B lại phụ thuộc module A.
-- Cấu trúc module hoặc resource được chia ranh giới chưa hợp lý.
+- Two resources referencing each other through attributes.
+- `depends_on` blocks creating bidirectional relationships.
+- Module A depending on module B while module B depends on module A.
+- Module or resource boundaries split improperly.
 
-### 9.2. Hiển thị cạnh chu trình
+### 9.2. Displaying Cycle Edges
 
-Xuất graph với `-draw-cycles` rồi render:
+Export the graph with `-draw-cycles` and render it:
 
 ```bash
 terraform graph -draw-cycles > cycles.dot
 dot -Tsvg cycles.dot -o cycles.svg
 ```
 
-Quan sát các cạnh được đánh dấu để tìm nhóm node tham gia vòng phụ thuộc. Kết quả giúp thu hẹp phạm vi điều tra, nhưng vẫn cần đọc lại biểu thức HCL và các `depends_on` của những node liên quan.
+Observe the highlighted edges to locate the group of nodes participating in the dependency loop. The result narrows down the investigation scope, though you still need to read the HCL expressions and `depends_on` declarations of the involved nodes.
 
-### 9.3. Cách phá chu trình
+### 9.3. How to Break a Cycle
 
-Khi đã xác định vòng phụ thuộc, hãy xem lại ranh giới dữ liệu và trách nhiệm của từng resource:
+Once you have identified the dependency loop, review the data boundaries and responsibilities of each resource:
 
-1. Xác định thuộc tính nào thực sự cần được tạo trước.
-2. Kiểm tra liệu một resource có thể nhận input độc lập thay vì tham chiếu ngược resource kia không.
-3. Tách phần cấu hình chung thành một resource hoặc module nền tảng có thể được tạo trước.
-4. Thay dependency hai chiều bằng quan hệ một chiều có ý nghĩa.
-5. Nếu cần, tách một resource thành các resource con theo mô hình provider hỗ trợ.
-6. Chạy lại `terraform validate` và `terraform plan` để xác nhận chu trình đã được loại bỏ.
+1. Determine which attribute truly needs to be created first.
+2. Check whether one resource can receive an independent input instead of referencing the other resource back.
+3. Extract shared configuration into a foundational resource or module that can be created first.
+4. Replace bidirectional dependencies with meaningful unidirectional relationships.
+5. If necessary, split one resource into sub-resources according to the model supported by the provider.
+6. Re-run `terraform validate` and `terraform plan` to confirm the cycle has been eliminated.
 
-Không xóa `depends_on` một cách máy móc để làm graph hết vòng. Cần giữ lại các quan hệ thực sự cần thiết để Terraform không chạy sai thứ tự.
+Do not mechanically delete `depends_on` just to make the graph cycle-free. Retain genuinely necessary relationships so Terraform does not execute out of order.
 
-## 10. Khảo sát module và ranh giới cấu hình
+## 10. Inspecting Modules and Configuration Boundaries
 
-Khi dự án dùng nhiều child module, graph có thể cho thấy các quan hệ đi qua module. Ví dụ:
+When a project uses multiple child modules, the graph can show relationships crossing module boundaries. For example:
 
 ```hcl
 module "network" {
@@ -367,61 +367,61 @@ module "monitoring" {
 }
 ```
 
-Các tham chiếu output tạo quan hệ giữa module application với network và giữa monitoring với application. Graph giúp nhìn ra luồng phụ thuộc giữa các phần cấu hình, từ đó đánh giá module nào đang trở thành điểm nền tảng cho nhiều thành phần.
+Output references create relationships between the application module and network, and between monitoring and application. The graph makes the dependency flow across configuration parts visible, helping evaluate which module is becoming a foundational dependency for many components.
 
-Nếu một module có quá nhiều dependency vào các module khác, hãy kiểm tra xem giao diện input/output có quá rộng hay các trách nhiệm đã bị trộn lẫn không. Có thể cần tách module nền tảng, giới hạn output hoặc truyền dữ liệu qua một giao diện rõ ràng hơn.
+If a module has too many dependencies on other modules, check whether its input/output interface is overly broad or responsibilities have been mixed together. You may need to split out a foundational module, restrict outputs, or pass data through a clearer interface.
 
-Không nên dùng graph như công cụ duy nhất để quyết định ranh giới module. Kết hợp nó với mục đích module, quyền sở hữu state, vòng đời triển khai và nhu cầu tái sử dụng.
+Do not use the graph as the sole tool to decide module boundaries. Combine it with module purpose, state ownership, deployment lifecycle, and reuse needs.
 
-## 11. Dùng graph trong review plan và điều tra sự cố
+## 11. Using the Graph in Plan Reviews and Incident Investigations
 
-### 11.1. Graph và plan trả lời hai câu hỏi khác nhau
+### 11.1. Graph and Plan Answer Two Different Questions
 
-`terraform plan` cho biết những thay đổi cụ thể Terraform dự định thực hiện: tạo, cập nhật, thay thế hoặc xóa resource. `terraform graph` cho thấy quan hệ phụ thuộc và cấu trúc xử lý Terraform sử dụng để tổ chức các thao tác.
+`terraform plan` shows the specific changes Terraform intends to make: creating, updating, replacing, or deleting resources. `terraform graph` shows the dependency relationships and processing structure Terraform uses to organize operations.
 
-| Công cụ | Câu hỏi chính |
+| Tool | Primary Question |
 |---|---|
-| `terraform plan` | Terraform dự định thay đổi điều gì? |
-| `terraform graph` | Các bước và tài nguyên liên hệ, phụ thuộc vào nhau như thế nào? |
-| Graphviz | Làm thế nào để xem đồ thị DOT dưới dạng hình ảnh? |
+| `terraform plan` | What does Terraform intend to change? |
+| `terraform graph` | How are steps and resources related and dependent on one another? |
+| Graphviz | How can a DOT graph be viewed as an image? |
 
-Graph không thay thế plan và không tự xác nhận thay đổi an toàn. Một graph hợp lệ vẫn có thể đi cùng một plan xóa nhầm database hoặc thay thế một resource quan trọng. Luôn review plan để đánh giá hành động thực tế.
+The graph does not replace the plan and does not by itself confirm a change is safe. A valid graph can still accompany a plan that accidentally deletes a database or replaces a critical resource. Always review the plan to evaluate actual actions.
 
-### 11.2. Dùng graph để giải thích thứ tự thực thi
+### 11.2. Using the Graph to Explain Execution Order
 
-Khi một resource chỉ có thể được tạo sau một resource khác, graph giúp giải thích vì sao Terraform sắp xếp thứ tự đó. Điều này hữu ích khi điều tra lỗi tạo tài nguyên do dependency bị thiếu hoặc khi cần hiểu tại sao một data source chỉ được đọc trong apply.
+When a resource can only be created after another resource, the graph helps explain why Terraform chose that order. This is useful when investigating resource creation failures caused by a missing dependency or understanding why a data source is only read during apply.
 
-Ví dụ, nếu data source phụ thuộc vào ID chỉ có sau khi resource được tạo, Terraform có thể trì hoãn truy vấn data source. Graph và plan cùng giúp xác định node nào làm kết quả chưa biết ở giai đoạn plan.
+For example, if a data source depends on an ID available only after a resource is created, Terraform may defer the data source query. Both the graph and the plan help pinpoint which node causes the result to be unknown during the plan stage.
 
-### 11.3. Dùng graph để review thay đổi cấu trúc
+### 11.3. Using the Graph to Review Structural Changes
 
-Khi tách resource sang module mới, đổi output hoặc thay đổi `depends_on`, tạo graph trước và sau thay đổi để so sánh cấu trúc dependency. Hãy chú ý:
+When moving resources to a new module, changing outputs, or changing `depends_on`, generate graphs before and after the change to compare dependency structure. Pay attention to:
 
-- Node nào mới xuất hiện hoặc biến mất?
-- Cạnh dependency nào được thêm hoặc loại bỏ?
-- Có module nào trở thành phụ thuộc của nhiều thành phần hơn không?
-- Có cạnh tường minh nào làm giảm khả năng thực hiện song song không?
-- Có chu trình hoặc quan hệ khó giải thích nào xuất hiện không?
+- Which nodes newly appear or disappear?
+- Which dependency edges are added or removed?
+- Has any module become a dependency of more components?
+- Are there explicit edges reducing parallel execution?
+- Have any cycles or hard-to-explain relationships appeared?
 
-Đồ thị trước/sau chỉ hỗ trợ review cấu trúc. Vẫn cần xem diff HCL và plan để xác định thay đổi có tác động đến state hoặc hạ tầng thực tế.
+Before/after graphs only assist structural review. You still need to inspect the HCL diff and plan to determine whether the change affects state or real infrastructure.
 
-## 12. Graph lớn và cách trình bày
+## 12. Large Graphs and Presentation
 
-### 12.1. Bắt đầu từ một câu hỏi cụ thể
+### 12.1. Start from a Specific Question
 
-Graph của module lớn có thể có hàng trăm hoặc hàng nghìn node. Thay vì cố đọc toàn bộ sơ đồ cùng lúc, hãy bắt đầu từ một câu hỏi:
+The graph of a large module can have hundreds or thousands of nodes. Rather than trying to read the whole diagram at once, start with a specific question:
 
-- Resource này phụ thuộc vào những gì?
-- Data source nào cung cấp dữ liệu cho module này?
-- Vì sao một nhóm resource bị trì hoãn đến apply?
-- Module nào là dependency nền tảng của workload?
-- Chu trình nằm giữa những node nào?
+- What does this resource depend on?
+- Which data sources supply data to this module?
+- Why is a group of resources deferred to apply?
+- Which module is the foundational dependency of the workload?
+- Which nodes are involved in the cycle?
 
-Chọn loại graph phù hợp, sau đó phóng to vùng liên quan trong SVG hoặc đọc file DOT để tìm địa chỉ node. Nếu cần trích lọc graph để trình bày, giữ lại các cạnh liên quan và ghi rõ đây là hình đã lọc, không phải toàn bộ đồ thị Terraform.
+Pick the appropriate graph type, then zoom into the relevant area in SVG or inspect the DOT file to locate node addresses. If you need to filter a graph for presentation, keep the relevant edges and clearly note that it is a filtered excerpt, not the full Terraform graph.
 
-### 12.2. Lưu artifact có kiểm soát
+### 12.2. Storing Artifacts Under Control
 
-Có thể lưu DOT và SVG làm artifact phục vụ review hoặc tài liệu kiến trúc. Nên đặt tên theo module, môi trường, loại graph và thời điểm hoặc revision để tránh nhầm các bản:
+You can save DOT and SVG files as artifacts for reviews or architecture documentation. Name them by module, environment, graph type, and timestamp or revision to avoid mixing up versions:
 
 ```text
 artifacts/
@@ -430,79 +430,79 @@ artifacts/
   dependency-graph-destroy.svg
 ```
 
-Graph có thể tiết lộ tên resource, module, account alias, cấu trúc môi trường và quan hệ nội bộ. Trước khi chia sẻ ra ngoài nhóm, kiểm tra nội dung và giới hạn quyền truy cập. Không đưa file plan hoặc graph chứa metadata nhạy cảm lên nơi công khai.
+Graphs can expose resource names, modules, account aliases, environment structure, and internal relationships. Before sharing outside the team, inspect contents and restrict access permissions. Do not upload plan or graph files containing sensitive metadata to public locations.
 
-### 12.3. Tạo graph trong CI khi có ích
+### 12.3. Generating Graphs in CI When Helpful
 
-Pipeline có thể tạo DOT hoặc SVG trong bước kiểm tra để reviewer xem dependency sau một thay đổi lớn. Tuy nhiên, không nhất thiết phải tạo ảnh ở mọi lần chạy: graph lớn có thể khó đọc và artifact có thể gây nhiễu nếu không có mục tiêu review cụ thể.
+A pipeline can generate DOT or SVG in a check step so reviewers can inspect dependencies after a major change. However, you do not have to generate images on every run: large graphs can be hard to read and artifacts can add noise without a clear review goal.
 
-Với thay đổi module hoặc dependency quan trọng, pipeline có thể:
+For significant module or dependency changes, a pipeline can:
 
-1. Khởi tạo cấu hình bằng phiên bản provider đã khóa.
-2. Validate và tạo plan theo môi trường được chọn.
-3. Sinh DOT từ cấu hình hoặc saved plan.
-4. Render SVG và đính kèm vào artifact nội bộ có kiểm soát.
-5. Yêu cầu reviewer đối chiếu graph với HCL và plan.
+1. Initialize the configuration with locked provider versions.
+2. Validate and generate a plan for the selected environment.
+3. Generate DOT from the configuration or saved plan.
+4. Render SVG and attach it as an access-controlled internal artifact.
+5. Require reviewers to cross-check the graph against HCL and the plan.
 
-Không dùng ảnh graph làm cổng phê duyệt duy nhất. Các thay đổi resource vẫn phải được đánh giá bằng plan và chính sách triển khai của môi trường.
+Do not use a graph image as the sole approval gate. Resource changes must still be evaluated using the plan and the environment's deployment policies.
 
-## 13. Các lỗi thường gặp khi dùng terraform graph
+## 13. Common Mistakes When Using terraform graph
 
-| Lỗi | Nguyên nhân | Cách khắc phục |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Chạy graph từ sai thư mục | Terraform đọc root module khác với cấu hình cần khảo sát | Chuyển vào đúng thư mục và xác minh workspace/backend |
-| Không render được DOT | Graphviz chưa được cài hoặc `dot` không có trong PATH | Kiểm tra `dot -V` và cài Graphviz |
-| Nghĩ mọi node là resource cloud | Graph có provider và node nội bộ | Nhận diện loại node qua địa chỉ và nhãn |
-| Đọc sai hướng cạnh | Hiểu cạnh như thứ tự tạo thay vì quan hệ phụ thuộc | Đọc cạnh từ node phụ thuộc đến node nó cần |
-| Dùng graph thay cho plan | Graph không trình bày đầy đủ thay đổi thực tế theo dạng review plan | Dùng plan để đánh giá create/update/replace/destroy |
-| Thêm `depends_on` quá nhiều | Muốn ép thứ tự dù biểu thức đã thể hiện dependency | Ưu tiên tham chiếu trực tiếp và chỉ thêm dependency ẩn thực sự |
-| Cố sửa cycle bằng cách xóa cạnh tùy tiện | Chưa hiểu nguyên nhân quan hệ vòng | Xem lại input/output và ranh giới resource/module |
-| Graph quá lớn khó đọc | Cấu hình có nhiều resource và node nội bộ | Chọn graph type, câu hỏi và vùng cần khảo sát |
-| Chia sẻ graph không kiểm tra | DOT/SVG có thể tiết lộ cấu trúc hạ tầng | Kiểm tra metadata và giới hạn quyền truy cập |
+| Running graph from the wrong directory | Terraform reads a different root module than the one you want to inspect | Change into the right directory and verify workspace/backend |
+| Cannot render DOT | Graphviz is not installed or `dot` is not in PATH | Check `dot -V` and install Graphviz |
+| Assuming every node is a cloud resource | The graph includes providers and internal nodes | Identify node types via address and label |
+| Reading edge direction backward | Treating edges as creation order rather than dependency relationships | Read edges from the dependent node to the node it requires |
+| Using graph instead of plan | Graph does not present actual changes in a plan-review format | Use plan to evaluate create/update/replace/destroy |
+| Adding too many `depends_on` | Trying to force order even when expressions already express dependencies | Prefer direct references and only add genuine hidden dependencies |
+| Trying to fix a cycle by arbitrarily deleting edges | Not understanding the cause of the circular relationship | Review inputs/outputs and resource/module boundaries |
+| Graph is too large to read | Configuration has many resources and internal nodes | Choose the graph type, question, and target region to inspect |
+| Sharing graphs without review | DOT/SVG can expose infrastructure structure | Check metadata and restrict access permissions |
 
-## 14. Quy trình thực hành
+## 14. Practice Workflow
 
-Có thể luyện tập trong một root module sandbox:
+You can practice in a sandbox root module:
 
-| Chặng | Thực hành | Kết quả cần quan sát |
+| Stage | Exercise | What to Observe |
 |---|---|---|
-| 1. Tạo dependency ngầm | Tạo VPC, subnet và route table có tham chiếu VPC ID | Graph thể hiện các resource phụ thuộc vào VPC |
-| 2. Xuất DOT | Chạy `terraform graph -type=plan` và lưu file | Nhận được file DOT không rỗng |
-| 3. Render SVG | Dùng `dot -Tsvg` chuyển DOT thành ảnh | Có thể phóng to và đọc nhãn node/cạnh |
-| 4. Thử module | Nối module application với output của module network | Graph cho thấy dependency qua module |
-| 5. Thử dependency tường minh | Thêm một `depends_on` cần thiết trong sandbox | Quan sát cạnh bổ sung và đánh giá tính hợp lý |
-| 6. Khảo sát destroy | Xuất graph `plan-destroy` | Nhận ra hướng phụ thuộc ảnh hưởng đến thứ tự hủy |
-| 7. Thử chu trình | Tạo dependency vòng có chủ đích trong bản thử nghiệm riêng | Graph với `-draw-cycles` làm nổi bật chu trình; plan báo lỗi |
-| 8. So sánh trước/sau | Thay đổi một tham chiếu hoặc module boundary | Nhận biết node/cạnh thay đổi và đối chiếu plan |
+| 1. Create implicit dependencies | Create a VPC, subnet, and route table referencing the VPC ID | Graph shows resources depending on the VPC |
+| 2. Export DOT | Run `terraform graph -type=plan` and save to a file | Receive a non-empty DOT file |
+| 3. Render SVG | Use `dot -Tsvg` to convert DOT into an image | Can zoom in and read node/edge labels |
+| 4. Try modules | Connect an application module to an output of a network module | Graph shows cross-module dependency |
+| 5. Try explicit dependency | Add a needed `depends_on` in the sandbox | Observe the added edge and evaluate its validity |
+| 6. Inspect destroy | Export the `plan-destroy` graph | Recognize how dependency direction affects destruction order |
+| 7. Try a cycle | Intentionally create a circular dependency in a separate test copy | Graph with `-draw-cycles` highlights the cycle; plan reports an error |
+| 8. Compare before/after | Change a reference or module boundary | Identify changed nodes/edges and compare with plan |
 
-Không apply cấu hình cố ý tạo chu trình. Dùng môi trường sandbox, lưu bản sao cấu hình hợp lệ và hoàn nguyên bài tập sau khi quan sát lỗi.
+Do not apply a configuration with an intentional cycle. Use a sandbox environment, keep a valid copy of the configuration, and revert the exercise after observing the error.
 
-## 15. Checklist review dependency graph
+## 15. Dependency Graph Review Checklist
 
-- [ ] Đã chạy graph từ đúng root module và môi trường.
-- [ ] Đã xác định loại graph đang xem (`plan`, `plan-destroy`, `apply` hoặc loại phù hợp khác).
-- [ ] Đã dùng đúng plan đã lưu nếu cần khảo sát một plan cụ thể.
-- [ ] Đã phân biệt resource, data source, module, provider và node nội bộ.
-- [ ] Đã đọc cạnh theo quan hệ node phụ thuộc đến node mà nó cần.
-- [ ] Các dependency ngầm được thể hiện qua tham chiếu rõ ràng.
-- [ ] `depends_on` chỉ xuất hiện khi có dependency ẩn thực sự.
-- [ ] Không có chu trình dependency chưa được giải quyết.
-- [ ] Các module có ranh giới và hướng phụ thuộc dễ giải thích.
-- [ ] Đã đối chiếu graph với HCL và `terraform plan`.
-- [ ] Đã kiểm tra metadata trước khi chia sẻ DOT/SVG.
-- [ ] Graph được lưu kèm thông tin môi trường/revision nếu dùng làm artifact review.
+- [ ] Ran graph from the right root module and environment.
+- [ ] Identified the graph type being inspected (`plan`, `plan-destroy`, `apply`, or another suitable type).
+- [ ] Used the exact saved plan if inspecting a specific plan.
+- [ ] Distinguished resources, data sources, modules, providers, and internal nodes.
+- [ ] Read edges as dependent node pointing to the node it requires.
+- [ ] Implicit dependencies are expressed via clear references.
+- [ ] `depends_on` appears only when there is a genuine hidden dependency.
+- [ ] No unresolved dependency cycles exist.
+- [ ] Modules have explainable boundaries and dependency directions.
+- [ ] Cross-checked the graph against HCL and `terraform plan`.
+- [ ] Checked metadata before sharing DOT/SVG files.
+- [ ] Saved graph with environment/revision info if used as a review artifact.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Dependency graph biểu diễn điều gì trong Terraform?
-2. Vì sao graph có thể chứa node không tương ứng với resource cloud?
-3. `terraform graph` xuất ra định dạng gì và công cụ nào thường dùng để render?
-4. Cạnh `aws_subnet.application -> aws_vpc.application` biểu thị quan hệ nào?
-5. Khi nào Terraform suy ra dependency ngầm từ biểu thức?
-6. Khi nào nên dùng `depends_on` và vì sao không nên lạm dụng?
-7. `-draw-cycles` giúp ích gì và không giải quyết điều gì?
-8. Graph khác `terraform plan` ở mục đích nào?
-9. Vì sao một graph hợp lệ không chứng minh plan an toàn?
-10. Khi graph quá lớn, làm thế nào để khảo sát một quan hệ cụ thể?
+1. What does the dependency graph represent in Terraform?
+2. Why can a graph contain nodes that do not correspond to cloud resources?
+3. What format does `terraform graph` output and which tool is commonly used to render it?
+4. What relationship does the edge `aws_subnet.application -> aws_vpc.application` express?
+5. When does Terraform infer an implicit dependency from an expression?
+6. When should `depends_on` be used and why should it not be overused?
+7. What does `-draw-cycles` help with and what does it not solve?
+8. How does a graph differ in purpose from `terraform plan`?
+9. Why does a valid graph not prove a plan is safe?
+10. When a graph is very large, how do you inspect a specific relationship?
 
-Người học sẵn sàng sử dụng `terraform graph` trong công việc khi có thể tạo DOT từ đúng cấu hình, render và đọc được quan hệ node/cạnh, phát hiện dependency khó hiểu hoặc chu trình, rồi đối chiếu kết quả với HCL và plan trước khi đưa ra quyết định thay đổi.
+Learners are ready to use `terraform graph` on the job when they can generate DOT from the right configuration, render and read node/edge relationships, spot confusing dependencies or cycles, and cross-check findings with HCL and the plan before deciding on changes.

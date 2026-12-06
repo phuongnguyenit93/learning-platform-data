@@ -1,123 +1,123 @@
-# Thiết lập nhãn phân bổ chi phí và quyền sở hữu tài nguyên
+# Establishing Cost Allocation Tags and Resource Ownership
 
-## Vì sao cần chuẩn hóa nhãn tài nguyên?
+## Why Standardize Resource Tags?
 
-Một tài khoản cloud có thể chứa hàng nghìn tài nguyên được tạo bởi nhiều nhóm, ứng dụng và pipeline. Nếu mỗi nhóm tự đặt tag hoặc label theo cách riêng, tổ chức sẽ khó trả lời các câu hỏi cơ bản: tài nguyên này thuộc đội nào, phục vụ ứng dụng nào, chi phí tính cho cost center nào, ai chịu trách nhiệm vận hành và có thể xóa khi nào.
+A cloud account can contain thousands of resources created by many teams, applications, and pipelines. If each team invents tags or labels on its own, the organization struggles to answer basic questions: which team owns this resource, which application does it serve, which cost center should be billed, who is accountable for operations, and when can it be deleted?
 
-Nhãn tài nguyên (tag hoặc label tùy nền tảng) là metadata gắn với resource để phân loại, tìm kiếm, phân bổ chi phí và xác định ownership. Nhãn không thay thế IAM, policy hoặc inventory; chúng cung cấp một lớp thông tin nhất quán để kết nối hạ tầng với tổ chức và quy trình tài chính.
+Resource tags (or labels depending on the platform) are metadata attached to resources for classification, search, cost allocation, and ownership identification. Tags do not replace IAM, policies, or inventories; they provide a consistent information layer connecting infrastructure with organizational and financial processes.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, Terraform có thể đưa taxonomy nhãn vào cấu hình để tài nguyên mới được tạo theo cùng quy ước. Provider có thể hỗ trợ nhãn mặc định; module có thể truyền nhãn xuống resource; policy as code có thể kiểm tra nhãn bắt buộc trước apply. Để nhãn thực sự hỗ trợ chargeback hoặc showback, tổ chức còn phải xác minh dịch vụ cloud có ghi nhận nhãn vào dữ liệu billing và đã bật cơ chế phân bổ tương ứng.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, Terraform can embed a tag taxonomy into configurations so new resources are created under the same conventions. Providers may support default tags; modules can propagate tags down to resources; policy as code can verify required tags before apply. For tags to genuinely support chargeback or showback, the organization must also verify that the cloud service records those tags in billing data and that the corresponding allocation mechanism is enabled.
 
-## Phân biệt tag, label, ownership và cost allocation
+## Distinguishing Tag, Label, Ownership, and Cost Allocation
 
-Các khái niệm liên quan nhưng có mục đích khác nhau:
+These concepts are related but serve different purposes:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Tag/label | Cặp khóa-giá trị mô tả resource | `Environment=production` |
-| Ownership | Nhóm hoặc vai trò chịu trách nhiệm về tài nguyên | `Owner=team-platform` |
-| Cost allocation | Quy tắc quy chi phí cho đơn vị chịu ngân sách | `CostCenter=CC-4201` |
-| Showback | Báo cáo chi phí cho nhóm sử dụng mà chưa trực tiếp chuyển hóa đơn | Báo cáo tháng theo `Application` và `Owner` |
-| Chargeback | Phân bổ chi phí vào ngân sách hoặc sổ chi phí của đơn vị chịu trách nhiệm | Chi phí production của ứng dụng được tính vào cost center tương ứng |
-| Resource inventory | Danh sách tài nguyên, trạng thái, vị trí và thuộc tính | Resource ID, account, region, type, tags |
+| Tag/label | Key-value pair describing a resource | `Environment=production` |
+| Ownership | Team or role accountable for the resource | `Owner=team-platform` |
+| Cost allocation | Rule attributing costs to a budget-bearing unit | `CostCenter=CC-4201` |
+| Showback | Reporting costs to consuming teams without directly transferring charges | Monthly report by `Application` and `Owner` |
+| Chargeback | Allocating costs into the budget or ledger of the accountable unit | Production application costs billed to the corresponding cost center |
+| Resource inventory | List of resources, status, location, and attributes | Resource ID, account, region, type, tags |
 
-`Owner` nên chỉ ra một nhóm hoặc vai trò ổn định, ví dụ `team-platform`, thay vì tên một cá nhân có thể chuyển nhóm hoặc nghỉ việc. `CostCenter` nên dùng mã được bộ phận tài chính quản lý. `Application` nên là mã ứng dụng ổn định, không phải mô tả tùy ý do từng người nhập.
+`Owner` should point to a stable team or role, such as `team-platform`, rather than an individual's name who might switch teams or leave. `CostCenter` should use a code managed by Finance. `Application` should be a stable application identifier rather than free-form descriptions typed differently by each person.
 
-Tag chỉ là dữ liệu metadata. Một tag `Owner=team-platform` không tự cấp quyền quản trị cho nhóm đó, và một tag `Environment=production` không tự bảo vệ resource khỏi thao tác xóa. Quyền thực tế vẫn phải được kiểm soát bằng IAM, policy, approval và quy trình vận hành.
+Tags are only metadata. An `Owner=team-platform` tag does not automatically grant administrative permissions to that team, and an `Environment=production` tag does not automatically protect a resource from deletion. Actual permissions must still be controlled via IAM, policies, approvals, and operational procedures.
 
-## Thiết kế taxonomy nhãn dùng chung
+## Designing a Shared Tag Taxonomy
 
-Taxonomy nên đủ nhỏ để dễ áp dụng, nhưng đủ thông tin để phục vụ tài chính và vận hành. Một bộ nhãn nền tảng có thể gồm:
+A taxonomy should be small enough to adopt easily, yet informative enough for finance and operations. A foundational tag set might include:
 
-| Key | Mục đích | Ví dụ giá trị | Bắt buộc ở đâu? |
+| Key | Purpose | Example Value | Where Required? |
 |---|---|---|---|
-| `Environment` | Phân biệt môi trường | `dev`, `staging`, `production` | Hầu hết tài nguyên có vòng đời theo môi trường |
-| `Owner` | Nhóm chịu trách nhiệm vận hành | `team-platform` | Resource có owner xác định |
-| `CostCenter` | Đơn vị chịu ngân sách | `CC-4201` | Tài nguyên có chi phí cần phân bổ |
-| `Application` | Ứng dụng hoặc sản phẩm sử dụng | `orders` | Tài nguyên phục vụ workload |
-| `ManagedBy` | Công cụ hoặc quy trình quản lý | `terraform` | Tài nguyên do IaC quản lý |
-| `Repository` | Nguồn cấu hình | `platform/terraform-live` | Khi cần truy vết tới source code |
-| `DataClassification` | Phân loại dữ liệu | `public`, `internal`, `confidential` | Resource lưu trữ hoặc xử lý dữ liệu |
-| `ExpiryDate` | Ngày dự kiến hết hạn | `2026-12-31` | Tài nguyên tạm hoặc môi trường thử nghiệm |
+| `Environment` | Distinguish environments | `dev`, `staging`, `production` | Most resources with an environment lifecycle |
+| `Owner` | Team accountable for operations | `team-platform` | Resources with an identified owner |
+| `CostCenter` | Budget-bearing unit | `CC-4201` | Resources with allocatable costs |
+| `Application` | Consuming application or product | `orders` | Resources serving a workload |
+| `ManagedBy` | Management tool or process | `terraform` | Resources managed by IaC |
+| `Repository` | Configuration source | `platform/terraform-live` | When traceability to source code is needed |
+| `DataClassification` | Data sensitivity level | `public`, `internal`, `confidential` | Resources storing or processing data |
+| `ExpiryDate` | Expected expiration date | `2026-12-31` | Temporary resources or sandbox environments |
 
-Không nhất thiết mọi resource phải có tất cả key. Ví dụ, một VPC dùng chung có thể mang `Owner`, `CostCenter`, `Environment` và `ManagedBy`; một tài nguyên tạm còn cần `ExpiryDate`. Taxonomy cần quy định phạm vi bắt buộc theo loại tài nguyên, không nên ép một tag vô nghĩa lên mọi loại resource.
+Not every resource needs every key. For example, a shared VPC may carry `Owner`, `CostCenter`, `Environment`, and `ManagedBy`; a temporary resource also needs `ExpiryDate`. The taxonomy should define mandatory scope by resource type rather than forcing meaningless tags onto every resource type.
 
-### Quy tắc đặt tên và giá trị
+### Naming and Value Rules
 
-Một quy ước tốt cần định nghĩa:
+A solid convention should define:
 
-- Key có phân biệt chữ hoa/chữ thường hay không; nên chọn một kiểu cố định, ví dụ PascalCase hoặc lowercase.
-- Giá trị có dùng chữ thường, dấu gạch nối và mã định danh hay không.
-- Danh sách giá trị hợp lệ cho `Environment`, `DataClassification` và các trường có controlled vocabulary.
-- Định dạng mã `CostCenter` và nơi tra cứu mã hợp lệ.
-- Cách biểu diễn tài nguyên dùng chung hoặc chưa có owner rõ ràng.
-- Cách xử lý tag không được dịch vụ cloud hỗ trợ hoặc có giới hạn độ dài/ký tự.
+- Whether keys are case-sensitive; pick one fixed style such as PascalCase or lowercase.
+- Whether values use lowercase, hyphens, and standardized identifiers.
+- Valid value lists for `Environment`, `DataClassification`, and other controlled-vocabulary fields.
+- Format of `CostCenter` codes and where to look up valid codes.
+- How to represent shared resources or resources without a clear owner yet.
+- How to handle tags unsupported by a cloud service or constrained by length/character limits.
 
-Ví dụ, nếu tổ chức chọn key PascalCase, `CostCenter` và `costcenter` phải được xem là hai key khác nhau trên nền tảng có tag phân biệt chữ hoa/chữ thường. Không để mỗi module tự chọn cách viết.
+For example, if the organization chooses PascalCase keys, `CostCenter` and `costcenter` must be treated as two distinct keys on platforms with case-sensitive tags. Do not let each module choose its own casing.
 
-Tránh đưa password, token, email cá nhân, dữ liệu khách hàng hoặc thông tin nhạy cảm vào tag. Tag thường xuất hiện trong billing export, inventory API, log và dashboard; hãy coi chúng là metadata có thể được nhiều người đọc.
+Avoid placing passwords, tokens, personal emails, customer data, or sensitive information into tags. Tags commonly appear in billing exports, inventory APIs, logs, and dashboards; treat them as metadata readable by many people.
 
-## Xác định ownership rõ ràng
+## Establishing Clear Ownership
 
-Một nhãn ownership hữu ích phải trỏ tới một nhóm có thể tiếp nhận yêu cầu và chịu trách nhiệm. Tổ chức nên có danh mục owner/team và cách liên hệ ổn định, chẳng hạn alias nhóm hoặc hệ thống ticket.
+A useful ownership tag must point to a team able to receive requests and take accountability. The organization should maintain a directory of owners/teams and stable contact channels, such as group aliases or ticketing systems.
 
-Trước khi áp dụng taxonomy, thống nhất các vai trò:
+Before enforcing the taxonomy, align on roles:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Platform/IaC team | Duy trì taxonomy, module dùng chung và policy kiểm tra nhãn |
-| Application owner | Xác nhận ứng dụng, môi trường và team chịu trách nhiệm |
-| Finance/FinOps | Quản lý mã cost center, mô hình showback/chargeback và quy tắc phân bổ |
-| Security/Governance | Xác định nhãn phân loại dữ liệu và quy tắc bảo mật |
-| Resource operator | Cập nhật metadata khi thay đổi ownership hoặc vòng đời |
-| Cloud administrator | Bật tính năng billing tag/label và cung cấp inventory/billing export |
+| Platform/IaC team | Maintains taxonomy, shared modules, and tag-checking policies |
+| Application owner | Confirms application, environment, and accountable team |
+| Finance/FinOps | Manages cost center codes, showback/chargeback models, and allocation rules |
+| Security/Governance | Defines data classification tags and security rules |
+| Resource operator | Updates metadata when ownership or lifecycle changes |
+| Cloud administrator | Enables billing tags/labels and provides inventory/billing exports |
 
-Không dùng `Owner=unknown` như một giá trị bình thường kéo dài. Nếu chưa biết owner, có thể dùng trạng thái tạm được kiểm soát như `Owner=pending-assignment`, đồng thời tạo công việc có thời hạn để xác định nhóm chịu trách nhiệm. Cần theo dõi số resource chưa có owner và thời gian tồn tại của chúng.
+Do not allow `Owner=unknown` to persist as a normal value. If an owner is not yet known, use a controlled temporary status such as `Owner=pending-assignment` paired with a time-bound task to identify the accountable team. Track the count and age of unowned resources.
 
-## Truyền nhãn qua Terraform variables và locals
+## Passing Tags via Terraform Variables and Locals
 
-Với module dùng chung, nên nhận nhãn từ input có kiểu rõ ràng, chuẩn hóa giá trị mặc định ở locals và bảo vệ các key bắt buộc khỏi bị ghi đè ngoài ý muốn.
+Shared modules should accept tags via strongly typed inputs, normalize defaults in locals, and protect required keys from accidental overrides.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "environment" {
-  description = "Môi trường triển khai."
+  description = "Deployment environment."
   type        = string
 
   validation {
     condition     = contains(["dev", "staging", "production"], lower(var.environment))
-    error_message = "environment '${var.environment}' không hợp lệ; chọn dev, staging hoặc production."
+    error_message = "Invalid environment '${var.environment}'; choose dev, staging, or production."
   }
 }
 
 variable "owner_team" {
-  description = "Nhóm chịu trách nhiệm vận hành tài nguyên."
+  description = "Team accountable for operating the resource."
   type        = string
 
   validation {
     condition     = can(regex("^team-[a-z0-9-]+$", lower(var.owner_team)))
-    error_message = "owner_team '${var.owner_team}' phải theo dạng team-<ten-nhom>, ví dụ team-platform."
+    error_message = "owner_team '${var.owner_team}' must match team-<team-name>, e.g., team-platform."
   }
 }
 
 variable "cost_center" {
-  description = "Mã cost center do Finance quản lý."
+  description = "Cost center code managed by Finance."
   type        = string
 
   validation {
     condition     = can(regex("^CC-[0-9]{4}$", upper(var.cost_center)))
-    error_message = "cost_center '${var.cost_center}' phải theo dạng CC-1234; xác nhận mã với Finance."
+    error_message = "cost_center '${var.cost_center}' must match CC-1234; confirm the code with Finance."
   }
 }
 
 variable "application" {
-  description = "Mã ứng dụng sở hữu workload."
+  description = "Application code owning the workload."
   type        = string
 }
 
 variable "additional_tags" {
-  description = "Các nhãn bổ sung không thay thế key bắt buộc."
+  description = "Additional tags that do not override required keys."
   type        = map(string)
   default     = {}
 }
@@ -135,13 +135,13 @@ locals {
 }
 ```
 
-`merge` nhận các map theo thứ tự; key ở map đứng sau ghi đè key trùng ở map đứng trước. Vì `required_tags` đứng cuối, caller không thể thay `Owner`, `CostCenter` hoặc `ManagedBy` bằng giá trị khác thông qua `additional_tags`. Các key bổ sung vẫn được giữ lại.
+`merge` accepts maps in order; keys in later maps override matching keys in earlier maps. Because `required_tags` is placed last, callers cannot replace `Owner`, `CostCenter`, or `ManagedBy` via `additional_tags`, while additional keys are preserved.
 
-Validation định dạng mã không chứng minh cost center thực sự tồn tại trong hệ thống tài chính. Nếu cần kiểm tra mã có hiệu lực, hãy dùng một nguồn dữ liệu đáng tin cậy hoặc policy kiểm tra danh mục đã được đồng bộ; không coi regex là bằng chứng rằng mã đã được cấp.
+Code format validation does not prove a cost center actually exists in the finance system. If active-code verification is required, use a trusted data source or a policy checking a synchronized catalog; do not treat regex as proof that a code has been issued.
 
-## Áp dụng tag mặc định ở provider và tag riêng ở resource
+## Applying Provider Default Tags and Resource-Specific Tags
 
-Một số provider hỗ trợ cấu hình tag mặc định để giảm lặp lại. Với AWS provider, `default_tags` có thể áp dụng tag chung cho các resource type hỗ trợ tagging. Ví dụ:
+Some providers support default tag configurations to reduce repetition. With the AWS provider, `default_tags` can apply common tags across taggable resource types. Example:
 
 ```hcl
 provider "aws" {
@@ -158,7 +158,7 @@ provider "aws" {
 }
 ```
 
-Resource có thể bổ sung tag riêng:
+A resource can add its own specific tags:
 
 ```hcl
 resource "aws_s3_bucket" "application_logs" {
@@ -171,15 +171,15 @@ resource "aws_s3_bucket" "application_logs" {
 }
 ```
 
-Tag mặc định và tag resource được hợp nhất theo hành vi của provider; tag ở resource có thể ghi đè key trùng. Cần kiểm tra tài liệu provider version đang pin để hiểu chính xác cách hợp nhất và các resource type hỗ trợ. `default_tags` là tính năng riêng của AWS provider, không phải cú pháp Terraform chung và không tự áp dụng cho mọi provider.
+Default tags and resource tags are merged according to provider behavior; resource-level tags can override matching keys. Check the documentation for your pinned provider version to understand exact merging behavior and supported resource types. `default_tags` is a feature specific to the AWS provider, not generic Terraform syntax, and does not automatically apply to every provider.
 
-Không phải dịch vụ nào cũng hỗ trợ tag ở mọi resource type. Một số thuộc tính tag có thể được quản lý bằng resource riêng, có giới hạn key/value, hoặc không xuất hiện trong billing record. Module cần kiểm tra khả năng hỗ trợ theo provider và dịch vụ thay vì giả định `tags` có ở mọi resource.
+Not every service supports tags across all resource types. Some tag attributes are managed via separate resources, have key/value limits, or do not appear in billing records. Modules should verify support per provider and service rather than assuming `tags` exists on every resource.
 
-## Thiết kế module để nhãn không bị thất lạc
+## Designing Modules So Tags Are Not Lost
 
-Module root thường biết `environment`, `owner_team`, `cost_center` và `application`. Nó nên truyền map nhãn chuẩn hóa xuống child module.
+Root modules typically know `environment`, `owner_team`, `cost_center`, and `application`. They should pass a normalized tag map down to child modules.
 
-Ví dụ ở root module:
+Example in the root module:
 
 ```hcl
 module "application_network" {
@@ -197,11 +197,11 @@ module "application_compute" {
 }
 ```
 
-Child module khai báo input:
+Child module declaring input:
 
 ```hcl
 variable "tags" {
-  description = "Tag chuẩn từ root module."
+  description = "Standard tags from the root module."
   type        = map(string)
   default     = {}
 }
@@ -218,178 +218,178 @@ resource "aws_vpc" "this" {
 }
 ```
 
-Child module có thể thêm tag `Component` nhưng nên giữ nguyên các key ownership/cost do root module cung cấp. Nếu child module tự ghi đè `Owner` hoặc `CostCenter`, báo cáo phân bổ có thể gán sai chi phí. Hãy quy định rõ key nào do root quản lý và key nào child module được phép bổ sung.
+Child modules may add a `Component` tag while preserving ownership/cost keys provided by the root module. If a child module overrides `Owner` or `CostCenter` on its own, allocation reports may attribute costs incorrectly. Clearly specify which keys are managed by root and which keys child modules may add.
 
-Với module Registry, version và contract input cần được quản lý như dependency khác. Khi thêm input `tags` hoặc thay đổi cách merge, kiểm tra mọi caller trước khi nâng version. Không giả định provider `default_tags` sẽ tự truyền qua provider configuration vào mọi module nếu module dùng alias hoặc provider riêng.
+For Registry modules, version and input contracts must be managed like any other dependency. When adding a `tags` input or changing merge behavior, check all callers before bumping the version. Do not assume provider `default_tags` automatically propagates through provider configurations into every module if a module uses aliases or its own provider.
 
-## Phân biệt tag của Terraform với nhãn trong dữ liệu billing
+## Distinguishing Terraform Tags from Billing Data Labels
 
-Resource có tag trong console chưa chắc đã xuất hiện dưới cùng key trong báo cáo chi phí. Có thể có các bước riêng:
+A resource having a tag in the console does not guarantee it appears under the same key in cost reports. Separate steps may be required:
 
-1. Dịch vụ phải hỗ trợ tagging hoặc label cho resource type đó.
-2. Tag phải được gắn đúng vào tài nguyên hoặc thành phần tạo ra usage.
-3. Nền tảng billing phải hỗ trợ trường tag/label tương ứng.
-4. Với một số nền tảng, user-defined cost allocation tags cần được bật hoặc kích hoạt trong billing settings.
-5. Billing export hoặc cost report cần chứa trường nhãn và được cập nhật theo chu kỳ dữ liệu.
-6. FinOps cần chuẩn hóa giá trị, xử lý resource thiếu tag và thống nhất cách phân bổ chi phí dùng chung.
+1. The service must support tagging or labeling for that resource type.
+2. The tag must be attached to the right resource or usage-generating component.
+3. The billing platform must support the corresponding tag/label field.
+4. On some platforms, user-defined cost allocation tags must be enabled or activated in billing settings.
+5. Billing exports or cost reports must include label fields and refresh on the data cycle.
+6. FinOps must normalize values, handle untagged resources, and align on shared-cost allocation.
 
-Ví dụ trên AWS, user-defined cost allocation tags cần được kích hoạt trong Billing and Cost Management trước khi dùng trong báo cáo phân bổ chi phí. Tag được gắn vào resource qua Terraform không có nghĩa mọi dòng usage sẽ lập tức được phân loại; cần kiểm tra trạng thái kích hoạt, dịch vụ hỗ trợ và thời điểm dữ liệu billing được cập nhật.
+For example, on AWS, user-defined cost allocation tags must be activated in Billing and Cost Management before appearing in cost allocation reports. Attaching a tag via Terraform does not mean every usage line is immediately categorized; verify activation status, service support, and billing data refresh timing.
 
-Trên Azure, Cost Management có thể dùng tag trong phân tích chi phí theo phạm vi và resource type hỗ trợ; cần xác minh cách tag được kế thừa hoặc không được kế thừa theo dịch vụ và cấu hình export. Trên Google Cloud, labels được hỗ trợ trên nhiều resource và có thể xuất hiện trong billing export, nhưng không phải mọi loại tài nguyên hoặc mọi dimension đều có cùng khả năng. Không nên giả định ba nền tảng có cùng hành vi kế thừa và ghi nhận tag.
+On Azure, Cost Management can use tags in cost analysis according to supported scopes and resource types; verify how tags are inherited or not inherited per service and export setup. On Google Cloud, labels are supported across many resources and can appear in billing exports, though not every resource type or dimension has identical support. Do not assume all three platforms share the same tag inheritance and billing capture behavior.
 
-## Thiết lập mô hình phân bổ chi phí
+## Establishing a Cost Allocation Model
 
-Một mô hình showback/chargeback cần thống nhất cách ánh xạ nhãn sang tổ chức và cách xử lý tài nguyên dùng chung.
+A showback/chargeback model must standardize how tags map to organizational units and how shared resources are handled.
 
-| Dimension | Nguồn dữ liệu | Cách dùng |
+| Dimension | Data Source | Usage |
 |---|---|---|
-| Cost center | Danh mục mã từ Finance | Gán chi phí cho đơn vị ngân sách |
-| Application | Danh mục ứng dụng | Tổng hợp chi phí theo sản phẩm/workload |
-| Owner | Danh mục team | Xác định nhóm chịu trách nhiệm và nhận cảnh báo |
-| Environment | Chuẩn môi trường | So sánh dev, staging và production |
-| Service/Component | Taxonomy kỹ thuật | Phân tích network, compute, storage, database |
-| Data classification | Chính sách dữ liệu | Kết hợp chi phí với mức độ bảo vệ cần thiết |
+| Cost center | Code catalog from Finance | Assigns costs to budget units |
+| Application | Application catalog | Aggregates costs by product/workload |
+| Owner | Team directory | Identifies accountable team and alert recipients |
+| Environment | Environment standard | Compares dev, staging, and production |
+| Service/Component | Technical taxonomy | Breaks down network, compute, storage, database |
+| Data classification | Data policy | Pairs cost with required protection level |
 
-Không phải mọi chi phí đều có thể gán trực tiếp theo tag resource. Support plan, shared network, logging platform, data transfer, discount, committed-use benefit hoặc chi phí cấp account có thể cần quy tắc phân bổ riêng.
+Not every cost can be directly assigned via resource tags. Support plans, shared networks, logging platforms, data transfer, discounts, committed-use benefits, or account-level charges may require separate allocation rules.
 
-Ví dụ, một NAT Gateway dùng chung cho nhiều ứng dụng có thể được phân bổ theo số byte truyền, số workload hoặc tỷ lệ thỏa thuận. Không nên gán toàn bộ chi phí cho team tạo resource nếu nhiều nhóm cùng sử dụng. Quy tắc phân bổ cần được Finance/FinOps công bố, có thể tái lập và được áp dụng nhất quán qua các kỳ báo cáo.
+For example, a NAT Gateway shared across multiple applications can be allocated by bytes transferred, workload count, or an agreed ratio. Do not bill the entire cost to whichever team created the resource if multiple groups consume it. Allocation rules should be published by Finance/FinOps, reproducible, and applied consistently across reporting periods.
 
-### Ví dụ phân bổ shared cost
+### Example Shared-Cost Allocation
 
-Giả sử chi phí network dùng chung trong tháng là 1.000 USD và hai ứng dụng chiếm 60%/40% lưu lượng được đo. Theo quy tắc phân bổ theo usage:
+Suppose shared network cost for the month is 1,000 USD and two applications account for 60%/40% of measured traffic. Under a usage-based allocation rule:
 
-| Ứng dụng | Tỷ trọng usage | Chi phí được phân bổ |
+| Application | Usage Share | Allocated Cost |
 |---|---:|---:|
 | `orders` | 60% | 600 USD |
 | `catalog` | 40% | 400 USD |
-| **Tổng** | **100%** | **1.000 USD** |
+| **Total** | **100%** | **1,000 USD** |
 
-Đây là ví dụ tính toán. Nếu không có usage metric đáng tin cậy, tổ chức có thể dùng tỷ lệ cố định hoặc driver khác, nhưng cần ghi rõ giả định và owner của quy tắc.
+This is an illustrative calculation. If no reliable usage metric exists, the organization can use fixed ratios or other drivers, provided assumptions and rule owners are documented.
 
-## Áp dụng policy để kiểm tra nhãn bắt buộc
+## Enforcing Required Tags with Policies
 
-Taxonomy chỉ hữu ích khi có cơ chế phát hiện tài nguyên thiếu hoặc sai nhãn. Có thể kiểm tra ở nhiều lớp:
+A taxonomy is effective only when a mechanism detects missing or invalid tags. Checks can be placed at multiple layers:
 
-- Variable validation kiểm tra format của `environment`, `owner_team` và `cost_center` trong module.
-- Module contract yêu cầu caller truyền map `tags` và giữ các key bắt buộc.
-- Policy as code kiểm tra plan để phát hiện resource được tạo/cập nhật thiếu `Owner`, `CostCenter` hoặc `Environment`.
-- Cloud policy/tag policy có thể ngăn hoặc kiểm soát thay đổi ngoài Terraform theo khả năng nền tảng.
-- Inventory job định kỳ tìm tài nguyên hiện hữu thiếu tag, kể cả tài nguyên không được Terraform quản lý.
+- Variable validation checks formats of `environment`, `owner_team`, and `cost_center` inside modules.
+- Module contracts require callers to pass a `tags` map and preserve mandatory keys.
+- Policy as code inspects plans to catch created/updated resources missing `Owner`, `CostCenter`, or `Environment`.
+- Cloud policies/tag policies can prevent or govern out-of-Terraform changes depending on platform capability.
+- Scheduled inventory jobs find existing untagged resources, including resources not managed by Terraform.
 
-Ví dụ một policy gate nên phân biệt resource managed và data resource, đồng thời xử lý resource type không hỗ trợ tag. Nếu plan có giá trị tag unknown, policy cần xác định cách xử lý thay vì mặc định pass. Policy chỉ kiểm tra create có thể bỏ sót resource cũ được cập nhật; hãy xác định rõ actions nào cần kiểm tra.
+For example, a policy gate should distinguish managed resources from data resources and handle resource types that do not support tags. If a plan has unknown tag values, the policy must define how to handle them rather than passing by default. Policies checking only create actions can miss older resources being updated; clearly specify which actions must be checked.
 
-Không dựa hoàn toàn vào Terraform để quản lý nhãn cho mọi tài nguyên trong account. Resource được tạo thủ công, bởi managed service hoặc bởi một pipeline khác vẫn cần được phát hiện qua cloud inventory và quy trình governance.
+Do not rely solely on Terraform to manage tags for every resource in an account. Resources created manually, by managed services, or by other pipelines still need to be discovered via cloud inventory and governance workflows.
 
-## Tích hợp kiểm tra nhãn vào CI/CD
+## Integrating Tag Checks into CI/CD
 
-CI/CD có thể kiểm tra nhãn trước khi apply và chạy inventory audit định kỳ sau triển khai. Một pipeline điển hình gồm:
+CI/CD can verify tags before apply and run periodic inventory audits post-deployment. A typical pipeline includes:
 
-1. Kiểm tra `terraform fmt` và `terraform validate` để phát hiện lỗi cấu hình.
-2. Tạo plan trong đúng backend, workspace và environment.
-3. Đánh giá plan để kiểm tra `Owner`, `CostCenter`, `Application`, `Environment` và các key bắt buộc theo resource type.
-4. Đưa vi phạm vào pull request với resource address, key bị thiếu và hướng khắc phục; không in plan JSON hoặc giá trị nhạy cảm vào comment công khai.
-5. Yêu cầu approval cho ngoại lệ và apply đúng saved plan đã được kiểm tra.
-6. Sau apply, chạy inventory job để tìm resource thiếu nhãn, kể cả tài nguyên được tạo ngoài Terraform.
-7. Đối chiếu billing export theo chu kỳ để xác nhận nhãn thực sự xuất hiện trong dữ liệu chi phí.
+1. Run `terraform fmt` and `terraform validate` to catch configuration errors.
+2. Generate a plan in the right backend, workspace, and environment.
+3. Evaluate the plan to verify `Owner`, `CostCenter`, `Application`, `Environment`, and resource-specific required keys.
+4. Surface violations in the pull request showing resource address, missing keys, and remediation steps; do not print plan JSON or sensitive values into public comments.
+5. Require approval for exceptions and apply the exact checked saved plan.
+6. After apply, run an inventory job to catch untagged resources, including those created outside Terraform.
+7. Reconcile billing exports periodically to confirm tags actually appear in cost data.
 
-Không nên chỉ kiểm tra HCL text vì tag có thể được tạo qua locals, module input, provider defaults hoặc biểu thức động. Với quy tắc bắt buộc trước apply, đánh giá plan JSON hoặc policy engine tích hợp vào run để kiểm tra giá trị cuối cùng có thể biết được. Nếu key quan trọng còn unknown, policy cần từ chối hoặc yêu cầu bước xác minh riêng theo mức độ rủi ro.
+Do not inspect only raw HCL text because tags can be constructed via locals, module inputs, provider defaults, or dynamic expressions. For mandatory pre-apply rules, evaluate plan JSON or platform-integrated policy engines to inspect resolved known values. If critical keys remain unknown, the policy should deny or require a separate verification step based on risk.
 
-Pipeline cũng nên lưu commit SHA, run ID, workspace, policy version và kết quả kiểm tra. Khi nhãn bị thay đổi ngoài Terraform, inventory audit và normal plan có thể giúp xác định resource, owner hiện tại và nguồn drift. Việc cập nhật tag cần đi qua source of truth của hệ thống đang quản lý resource.
+Pipelines should also record commit SHA, run ID, workspace, policy version, and check results. When tags are modified outside Terraform, inventory audits and normal plans help identify the resource, current owner, and source of drift. Tag updates should flow through the source of truth of the system managing the resource.
 
-## Backfill nhãn cho tài nguyên hiện hữu
+## Backfilling Tags on Existing Resources
 
-Khi bắt đầu taxonomy mới, nhiều resource đang chạy có thể chưa có tag hoặc dùng key/value không thống nhất. Cần có kế hoạch backfill theo phạm vi và owner.
+When introducing a new taxonomy, many running resources may lack tags or use inconsistent keys/values. Plan a backfill by scope and owner.
 
-1. Thu thập inventory từ từng account, subscription, project và region.
-2. Đối chiếu resource ID/ARN với hệ thống CMDB, repository, stack hoặc owner hiện tại.
-3. Phân loại tài nguyên theo owner, application, environment và cost center.
-4. Đánh dấu resource chưa xác định được owner để xử lý riêng; không tự gán cost center dựa trên tên gần giống.
-5. Với resource do Terraform quản lý, cập nhật HCL và review plan trước khi apply tag changes.
-6. Với resource do công cụ khác quản lý, cập nhật qua đúng hệ thống owner hoặc quy trình phối hợp.
-7. Với resource chưa được quản lý, xác minh quyền sở hữu và cách gắn tag trước khi thay đổi.
-8. Kiểm tra lại inventory và billing export sau khi dữ liệu cập nhật.
+1. Collect inventory from each account, subscription, project, and region.
+2. Cross-reference resource IDs/ARNs with CMDBs, repositories, stacks, or current owners.
+3. Classify resources by owner, application, environment, and cost center.
+4. Flag resources with unidentified owners for separate triage; do not guess cost centers based on similar names.
+5. For Terraform-managed resources, update HCL and review plans before applying tag changes.
+6. For resources managed by other tools, update via the owning system or a coordinated process.
+7. For unmanaged resources, verify ownership and tagging method before making changes.
+8. Re-check inventory and billing exports once data updates.
 
-Không import mọi resource chỉ để gắn tag. Import có nghĩa là chuyển resource vào Terraform state và cần ownership rõ ràng. Nếu Terraform chỉ cần đọc thông tin để báo cáo, dùng data source hoặc inventory API; nếu một hệ thống khác đang quản lý vòng đời, hãy cập nhật tag qua owner đó.
+Do not import every resource just to attach tags. Importing moves a resource into Terraform state and requires clear ownership. If Terraform only needs to read information for reporting, use data sources or inventory APIs; if another system manages its lifecycle, update tags through that owner.
 
-### Tránh gây replacement khi backfill
+### Avoiding Replacements During Backfill
 
-Một thay đổi tag thường là update in-place với nhiều resource, nhưng hành vi phụ thuộc provider và loại resource. Trước khi apply, đọc plan để chắc chắn không có replacement hoặc destroy ngoài dự kiến. Một số resource có immutable attributes hoặc provider schema riêng; không giả định thêm tag luôn là thao tác không gián đoạn.
+Tag changes are usually in-place updates for many resources, but behavior depends on the provider and resource type. Before applying, read the plan to confirm there are no unexpected replacements or destroys. Some resources have immutable attributes or special provider schemas; never assume adding a tag is always non-disruptive.
 
-Backfill theo nhóm nhỏ, bắt đầu từ môi trường ít rủi ro. Giữ log mapping giữa resource ID và tag mới để có thể giải thích thay đổi. Không ghi đè tag do một hệ thống khác quản lý nếu ownership của key chưa rõ.
+Backfill in small batches, starting with low-risk environments. Keep a mapping log between resource IDs and new tags so changes remain explainable. Do not overwrite tags managed by another system if key ownership is unclear.
 
-## Theo dõi chất lượng nhãn và coverage
+## Tracking Tag Quality and Coverage
 
-Một taxonomy tốt cần được đo lường. Các chỉ số có thể gồm:
+A good taxonomy must be measured. Metrics may include:
 
-- Tỷ lệ resource có đủ `Owner`, `CostCenter`, `Application` và `Environment`.
-- Tỷ lệ chi phí có thể phân bổ theo cost center/application.
-- Chi phí không phân loại được (untagged/unallocated spend).
-- Số mã cost center không tồn tại hoặc đã ngừng hoạt động.
-- Số resource dùng `Owner=pending-assignment` và tuổi của chúng.
-- Tỷ lệ resource được quản lý bởi Terraform nhưng thiếu `ManagedBy` hoặc source metadata.
-- Số exception policy còn hiệu lực và ngày hết hạn.
-- Độ trễ từ khi gắn tag tới khi tag xuất hiện trong billing report.
+- Percentage of resources with complete `Owner`, `CostCenter`, `Application`, and `Environment`.
+- Percentage of spend allocatable by cost center/application.
+- Uncategorized spend (untagged/unallocated spend).
+- Count of invalid or retired cost center codes.
+- Count of resources using `Owner=pending-assignment` and their age.
+- Percentage of Terraform-managed resources missing `ManagedBy` or source metadata.
+- Count of active policy exceptions and their expiration dates.
+- Latency from applying a tag to its appearance in billing reports.
 
-Ví dụ báo cáo coverage theo tháng:
+Example monthly coverage report:
 
-| Chỉ số | Tháng trước | Tháng này | Mục tiêu |
+| Metric | Last Month | This Month | Target |
 |---|---:|---:|---:|
-| Resource có Owner | 92% | 97% | 99% |
-| Spend có CostCenter | 88% | 95% | 98% |
-| Spend không phân loại | 12% | 5% | Dưới 2% |
-| Resource pending owner quá 30 ngày | 24 | 8 | 0 |
+| Resources with Owner | 92% | 97% | 99% |
+| Spend with CostCenter | 88% | 95% | 98% |
+| Unallocated spend | 12% | 5% | Under 2% |
+| Resources pending owner > 30 days | 24 | 8 | 0 |
 
-Số liệu chỉ minh họa cách theo dõi. Nên đo cả tỷ lệ resource và tỷ lệ spend: một resource nhỏ thiếu tag và một database lớn thiếu tag có tác động phân bổ rất khác nhau.
+Numbers are illustrative for tracking purposes. Measure both resource percentage and spend percentage: one small untagged resource and one large untagged database have very different allocation impacts.
 
-## Vận hành vòng đời ownership và tag
+## Operating Ownership and Tag Lifecycles
 
-Ownership có thể thay đổi khi ứng dụng chuyển nhóm, hệ thống được tách hoặc hợp nhất, cost center thay đổi hay resource được chuyển từ dự án sang vận hành. Khi đó, cần cập nhật HCL hoặc hệ thống quản lý tag theo quy trình change management.
+Ownership can change when applications move between teams, systems split or merge, cost centers change, or resources transition from project delivery to operations. When this happens, update HCL or the tag-management system via change management.
 
-Quy trình thay đổi ownership nên:
+An ownership change process should:
 
-1. Có owner cũ và owner mới xác nhận bàn giao.
-2. Cập nhật `Owner`, `CostCenter` và các nhãn liên quan trong source of truth.
-3. Review plan hoặc thay đổi tag qua công cụ đang quản lý resource.
-4. Xác minh billing report sẽ ghi nhận thay đổi theo thời điểm và cơ chế của nền tảng.
-5. Cập nhật inventory/CMDB và danh sách liên hệ vận hành.
-6. Giữ lịch sử thay đổi để giải thích chênh lệch giữa các kỳ báo cáo.
+1. Have both the outgoing and incoming owners confirm handoff.
+2. Update `Owner`, `CostCenter`, and related tags in the source of truth.
+3. Review the plan or update tags through the tool managing the resource.
+4. Confirm when and how billing reports will reflect the change per platform mechanics.
+5. Update inventory/CMDB and operational contact lists.
+6. Preserve change history to explain variances across reporting periods.
 
-Không sửa tag trực tiếp trên console cho resource do Terraform quản lý nếu không có kế hoạch đồng bộ HCL. Nếu sửa ngoài Terraform, drift có thể khiến normal plan đề xuất hoàn nguyên tag; hãy cập nhật source of truth và review plan.
+Do not edit tags directly in the console for Terraform-managed resources without a plan to sync HCL. Modifying tags outside Terraform causes drift that makes normal plans propose reverting the tags; update the source of truth and review the plan.
 
-## Bảo vệ metadata và tránh lạm dụng tag
+## Protecting Metadata and Avoiding Tag Misuse
 
-Tag có thể được nhiều nhóm đọc và xuất hiện trong billing, inventory, log hoặc API. Vì vậy:
+Tags can be read by many groups and appear in billing, inventories, logs, or APIs. Therefore:
 
-- Không lưu secret, token, password, thông tin cá nhân hoặc dữ liệu khách hàng.
-- Không dùng tag làm cơ chế phân quyền duy nhất.
-- Giới hạn số lượng key/value theo giới hạn của nền tảng.
-- Tránh tạo key tự do như `OwnerName`, `owner`, `teamOwner` cho cùng một ý nghĩa.
-- Không nhúng dữ liệu có thể thay đổi liên tục như timestamp mỗi lần deploy nếu nó làm tăng noise và chi phí quản lý.
-- Hạn chế tag có giá trị tự do; dùng controlled vocabulary cho trường cần báo cáo.
-- Xác định ai được thay đổi tag ownership/cost và ghi audit.
-- Kiểm tra tag propagation qua resource con và dịch vụ managed thay vì giả định kế thừa tự động.
+- Never store secrets, tokens, passwords, personal data, or customer information.
+- Do not use tags as the sole authorization mechanism.
+- Stay within platform limits on key/value counts and lengths.
+- Avoid ad-hoc keys like `OwnerName`, `owner`, and `teamOwner` for the same meaning.
+- Do not embed constantly changing data such as per-deploy timestamps if it increases noise and management overhead.
+- Limit free-form tag values; use controlled vocabularies for reportable fields.
+- Define who can modify ownership/cost tags and keep audit trails.
+- Verify tag propagation across child resources and managed services rather than assuming automatic inheritance.
 
-Tag `ManagedBy=terraform` có thể hỗ trợ inventory, nhưng không chứng minh state đang quản lý resource. Cần đối chiếu resource address/state hoặc nguồn tạo thực tế trước khi thực hiện hành động phá hủy.
+A `ManagedBy=terraform` tag helps inventory, but does not prove Terraform state manages the resource. Verify resource address/state or actual creation source before performing destructive actions.
 
-## Checklist triển khai taxonomy nhãn
+## Tag Taxonomy Implementation Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Pass Criteria |
 |---|---|
-| Taxonomy | Key, format, controlled values và phạm vi bắt buộc được công bố |
-| Ownership | Owner là nhóm ổn định, có kênh liên hệ và quy trình bàn giao |
-| Cost center | Mã được xác thực theo danh mục Finance |
-| Terraform input | Variables có type/validation; required tags được merge nhất quán |
-| Provider support | Đã xác minh provider default tags và resource type hỗ trợ |
-| Module propagation | Root truyền tags xuống child modules; key bắt buộc không bị ghi đè |
-| Billing activation | Tag/label được bật trong công cụ billing nếu nền tảng yêu cầu |
-| Cost coverage | Billing export có dimension cần thiết và có quy tắc shared cost |
-| Policy | Plan được kiểm tra; unknown và resource không hỗ trợ tag được xử lý rõ |
-| Existing resources | Có inventory, owner mapping và kế hoạch backfill an toàn |
-| Lifecycle | Có quy trình đổi owner, cost center, expiry và retire resource |
-| Security | Không lưu secret/PII; tag không thay thế IAM |
-| Monitoring | Theo dõi coverage theo resource và spend, unallocated cost và exception |
-| Audit | Có lịch sử thay đổi, người duyệt và bằng chứng đối chiếu billing |
+| Taxonomy | Keys, formats, controlled values, and mandatory scope are published |
+| Ownership | Owner is a stable team with contact channels and handoff procedures |
+| Cost center | Codes are validated against Finance's catalog |
+| Terraform inputs | Variables have types/validation; required tags merge consistently |
+| Provider support | Provider default tags and taggable resource types are verified |
+| Module propagation | Root passes tags to child modules; mandatory keys cannot be overridden |
+| Billing activation | Tags/labels are activated in billing tools if required by the platform |
+| Cost coverage | Billing exports contain needed dimensions and shared-cost rules exist |
+| Policy | Plans are checked; unknowns and untaggable resources are handled explicitly |
+| Existing resources | Inventory, owner mapping, and a safe backfill plan exist |
+| Lifecycle | Processes exist for changing owner, cost center, expiry, and retiring resources |
+| Security | No secrets/PII stored; tags do not replace IAM |
+| Monitoring | Coverage by resource and spend, unallocated cost, and exceptions are tracked |
+| Audit | Change history, approvers, and billing reconciliation evidence exist |
 
-## Kết luận
+## Conclusion
 
-Nhãn phân bổ chi phí và quyền sở hữu chỉ phát huy tác dụng khi taxonomy được chuẩn hóa, truyền nhất quán qua Terraform modules và được kiểm tra trong policy gate. Hãy dùng các key ổn định như `Owner`, `CostCenter`, `Application`, `Environment` và `ManagedBy`; xác định owner là nhóm có thể tiếp nhận trách nhiệm; bảo vệ các key bắt buộc khi merge tag; và xác minh provider cùng dịch vụ cloud thực sự hỗ trợ nhãn. Để dùng cho showback/chargeback, cần bật tính năng billing tương ứng, kiểm tra coverage trong cost export và quy định cách phân bổ chi phí dùng chung. Với tài nguyên hiện hữu, backfill theo inventory và owner đã xác minh, review plan trước khi cập nhật và theo dõi chất lượng nhãn định kỳ. Quy trình này giúp kết nối hạ tầng với trách nhiệm vận hành và ngân sách mà vẫn giữ được khả năng truy vết, kiểm soát và bảo mật.
+Cost allocation and ownership tags are effective only when the taxonomy is standardized, propagated consistently through Terraform modules, and checked in policy gates. Use stable keys such as `Owner`, `CostCenter`, `Application`, `Environment`, and `ManagedBy`; define owners as accountable teams; protect mandatory keys when merging tags; and verify that providers and cloud services actually support the tags. For showback/chargeback, enable the corresponding billing features, verify coverage in cost exports, and define rules for allocating shared costs. For existing resources, backfill using verified inventories and owners, review plans before updating, and monitor tag quality regularly. This workflow links infrastructure with operational accountability and budgets while maintaining traceability, control, and security.

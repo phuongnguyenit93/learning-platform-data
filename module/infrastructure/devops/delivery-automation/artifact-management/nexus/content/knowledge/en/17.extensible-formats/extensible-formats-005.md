@@ -1,37 +1,37 @@
-# Thiết lập Rust Cargo và nguồn crate nội bộ
+# Setting Up Rust Cargo and Internal Crate Sources
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Rust dùng **Cargo** làm công cụ quản lý package, build và kiểm thử. Khi dự án khai báo dependency trong `Cargo.toml`, Cargo phải tìm metadata của crate, tải archive, xác minh checksum và giải quyết dependency graph. Trong doanh nghiệp, cho phép mọi máy developer và CI kết nối trực tiếp crates.io khiến nguồn package khó kiểm soát, cache phân tán và khó tái lập khi upstream gặp sự cố.
+Rust uses **Cargo** as its package management, build, and testing tool. When a project declares dependencies in `Cargo.toml`, Cargo must look up crate metadata, download archives, verify checksums, and resolve the dependency graph. In an enterprise, allowing every developer machine and CI runner to connect directly to crates.io makes package sources difficult to govern, fragments caches, and harms reproducibility during upstream outages.
 
-Sonatype Nexus Repository hỗ trợ định dạng **Rust / Cargo** với repository hosted, proxy và group. Bài học hướng dẫn thiết lập nguồn crate nội bộ qua Nexus: proxy crates.io, hosted cho crate do tổ chức publish, group làm endpoint đọc, cấu hình sparse registry, xác thực Cargo, publish và xác minh từ consumer.
+Sonatype Nexus Repository supports the **Rust / Cargo** format with hosted, proxy, and group repositories. This lesson walks through setting up internal crate sources via Nexus: proxying crates.io, hosting organization-published crates, exposing a group read endpoint, configuring sparse registries, authenticating Cargo, publishing, and verifying from a consumer.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu cách Cargo dùng registry index, `config.json` và crate archive.
-- Phân biệt Cargo hosted, proxy và group trong Nexus.
-- Cấu hình Cargo dùng **sparse protocol** với URL `sparse+https://.../`.
-- Thay thế nguồn crates.io bằng Nexus trong build, hoặc khai báo alternate registry cho crate nội bộ.
-- Cấu hình token qua credential provider/`credentials.toml` hoặc CI environment.
-- Publish crate vào hosted bằng `cargo publish --registry`.
-- Xác minh crate đã xuất hiện qua group và cài được từ consumer độc lập.
-- Chẩn đoán lỗi 401/403/404, `auth-required`, TLS, source replacement, lockfile và cache.
-- Thiết kế CI có read-only/publish identity riêng, pin toolchain và lưu release evidence.
+- Understand how Cargo uses the registry index, `config.json`, and crate archives.
+- Distinguish Cargo hosted, proxy, and group repositories in Nexus.
+- Configure Cargo to use the **sparse protocol** with `sparse+https://.../` URLs.
+- Replace the crates.io source with Nexus in builds, or declare an alternate registry for internal crates.
+- Configure tokens via credential providers/`credentials.toml` or CI environment variables.
+- Publish crates to hosted using `cargo publish --registry`.
+- Verify a crate appears through the group and can be installed from an independent consumer.
+- Diagnose 401/403/404 errors, `auth-required`, TLS issues, source replacement, lockfiles, and caches.
+- Design CI with separate read-only/publish identities, pinned toolchains, and retained release evidence.
 
-> **Phiên bản và giới hạn:** Hỗ trợ Cargo tích hợp của Nexus Repository bắt đầu từ **3.73.0**; Cargo client được Sonatype nêu là **1.68+**. Nexus chỉ hỗ trợ **sparse protocol**, không hỗ trợ Git index protocol. Native Cargo search chưa được hỗ trợ. Upload component được thực hiện bằng `cargo publish`, không phải Browse UI hay REST upload. Tùy chọn `Restrict repository content to authenticated users` cho Cargo proxy/group có từ Nexus **3.75.0**. Hãy kiểm tra version/edition trước khi áp dụng. (Sonatype: https://help.sonatype.com/en/rust-cargo.html)
+> **Version and limitations:** Built-in Cargo support in Nexus Repository starts in **3.73.0**; Sonatype specifies Cargo client **1.68+**. Nexus only supports the **sparse protocol** and does not support the Git index protocol. Native Cargo search is not yet supported. Component uploads are performed via `cargo publish`, not the Browse UI or REST upload. The `Restrict repository content to authenticated users` option for Cargo proxy/group is available from Nexus **3.75.0**. Verify version/edition before applying. (Sonatype: https://help.sonatype.com/en/rust-cargo.html)
 
-## 1. Cargo lấy crate từ registry như thế nào?
+## 1. How Does Cargo Fetch Crates from a Registry?
 
-### 1.1. Thành phần trong luồng dependency
+### 1.1. Components in the Dependency Flow
 
-Một Cargo registry không chỉ là thư mục chứa file `.crate`. Cargo cần:
+A Cargo registry is more than a directory of `.crate` files. Cargo needs:
 
-1. **Index**: version, checksum, dependency, feature và trạng thái yank của crate.
-2. **`config.json`**: endpoint download archive (`dl`), API và tín hiệu xác thực khi có.
-3. **Crate archive**: file `.crate` được tải về, kiểm tra checksum rồi giải nén.
-4. **Credentials**: token/Authorization header nếu registry yêu cầu đăng nhập.
+1. **Index**: crate versions, checksums, dependencies, features, and yanked status.
+2. **`config.json`**: archive download endpoint (`dl`), API endpoint, and authentication signal when present.
+3. **Crate archive**: `.crate` file downloaded, checksum-verified, and extracted.
+4. **Credentials**: token/`Authorization` header if the registry requires login.
 
-Với sparse registry, Cargo lấy `config.json` và từng entry index qua HTTP(S), thay vì clone toàn bộ Git index. Nexus hỗ trợ sparse; URL registry phải có prefix `sparse+` và dấu slash cuối. (Sonatype: https://help.sonatype.com/en/rust-cargo.html; Cargo Book: https://doc.rust-lang.org/cargo/reference/registry-index.html)
+With a sparse registry, Cargo fetches `config.json` and individual index entries over HTTP(S) rather than cloning the entire Git index. Nexus supports sparse; registry URLs must include the `sparse+` prefix and a trailing slash. (Sonatype: https://help.sonatype.com/en/rust-cargo.html; Cargo Book: https://doc.rust-lang.org/cargo/reference/registry-index.html)
 
 ~~~mermaid
 sequenceDiagram
@@ -43,38 +43,38 @@ sequenceDiagram
     Nexus-->>App: config.json (dl/api/auth signal)
     App->>Nexus: GET index entry
     Nexus->>Proxy: Resolve metadata
-    Proxy->>Upstream: Fetch nếu cache miss/stale
+    Proxy->>Upstream: Fetch on cache miss/stale
     Upstream-->>Proxy: Index metadata
     Proxy-->>Nexus: Metadata
     Nexus-->>App: Crate metadata + checksum
     App->>Nexus: GET crate archive
     Nexus-->>App: .crate archive
-    App->>App: Verify checksum, resolve và build
+    App->>App: Verify checksum, resolve, and build
 ~~~
 
-Sơ đồ mô tả luồng logic; request thực tế có thể được phục vụ từ Nexus hosted/proxy cache và số request thay đổi theo Cargo cache.
+The diagram illustrates the logical flow; actual requests may be served from Nexus hosted/proxy cache, and request counts vary with Cargo's cache.
 
-### 1.2. Index, config và archive khác nhau
+### 1.2. Index, Config, and Archive Differ
 
-| Thành phần | Nội dung | Khi lỗi thường thấy |
+| Component | Contents | Common Failure Symptoms |
 |---|---|---|
-| Sparse index | Version, dependency, checksum, yanked status | Không tìm version hoặc metadata stale |
-| `config.json` | Download endpoint, API và auth signal | Credential provider hoặc URL download sai |
-| `.crate` archive | Source package đã đóng gói | HTTP 404/403, checksum mismatch |
-| `Cargo.lock` | Version, source registry, checksum | Build không tái lập |
-| Cargo cache | Index entries và crate archive ở máy client | Máy cũ chạy, runner mới fail |
+| Sparse index | Version, dependencies, checksum, yanked status | Version not found or stale metadata |
+| `config.json` | Download endpoint, API, and auth signal | Credential provider or download URL error |
+| `.crate` archive | Packaged source archive | HTTP 404/403, checksum mismatch |
+| `Cargo.lock` | Version, source registry, checksum | Non-reproducible build |
+| Cargo cache | Index entries and crate archives on client machine | Old machine passes, fresh runner fails |
 
-Không kết luận “Nexus không có crate” chỉ từ một lỗi resolve. Hãy xác định request lấy index, config hay archive bị thất bại.
+Do not conclude "Nexus does not have the crate" from a single resolution failure. Identify whether the index, config, or archive request failed.
 
-## 2. Mô hình repository Cargo trong Nexus
+## 2. Cargo Repository Model in Nexus
 
-Nexus hỗ trợ ba loại Cargo repository:
+Nexus supports three Cargo repository types:
 
-| Loại | Mục đích | Hành vi |
+| Type | Purpose | Behavior |
 |---|---|---|
-| **Cargo hosted** | Lưu crate do tổ chức publish | Nhận upload; là đích release |
-| **Cargo proxy** | Cache crate từ upstream crates.io | Phục vụ nội dung cache hoặc lấy từ upstream |
-| **Cargo group** | Tổng hợp hosted/proxy thành endpoint đọc | Cung cấp URL chung cho consumer |
+| **Cargo hosted** | Store organization-published crates | Accepts uploads; serves as release target |
+| **Cargo proxy** | Cache crates from upstream crates.io | Serves cached content or fetches from upstream |
+| **Cargo group** | Aggregate hosted/proxy into a read endpoint | Provides a unified URL for consumers |
 
 ~~~mermaid
 flowchart LR
@@ -85,84 +85,84 @@ flowchart LR
     Dev["Developer / CI consumer"] -->|"Sparse index + archive"| Group
 ~~~
 
-### 2.1. Tạo Cargo hosted
+### 2.1. Creating Cargo Hosted
 
-Trên Nexus UI:
+In the Nexus UI:
 
-1. Mở **Settings → Repositories**.
-2. Chọn **Create Repository**.
-3. Chọn format **Cargo**, type **Hosted**.
-4. Đặt tên, ví dụ `cargo-internal`.
-5. Chọn Blob Store và policy repository.
-6. Lưu repository, sau đó cấu hình role/privilege publisher và consumer.
+1. Open **Settings → Repositories**.
+2. Select **Create Repository**.
+3. Select format **Cargo**, type **Hosted**.
+4. Set a name, e.g., `cargo-internal`.
+5. Choose a Blob Store and repository policies.
+6. Save the repository, then configure publisher and consumer roles/privileges.
 
-Nexus không hỗ trợ upload Cargo component qua Browse UI hoặc REST API theo tài liệu format. **Dùng `cargo publish`** để publish crate. (Sonatype: https://help.sonatype.com/en/rust-cargo.html)
+Nexus does not support uploading Cargo components through the Browse UI or REST API per format documentation. **Use `cargo publish`** to publish crates. (Sonatype: https://help.sonatype.com/en/rust-cargo.html)
 
-### 2.2. Tạo Cargo proxy
+### 2.2. Creating Cargo Proxy
 
-Tạo format Cargo, type Proxy. Remote URL của crates.io sparse index:
+Create format Cargo, type Proxy. The crates.io sparse index remote URL is:
 
 ~~~text
 https://index.crates.io/
 ~~~
 
-**Giữ dấu slash cuối** trong Remote URL theo hướng dẫn Sonatype. Proxy URL nội bộ có thể là:
+**Keep the trailing slash** in the Remote URL per Sonatype instructions. The internal proxy URL might be:
 
 ~~~text
 https://nexus.example.org/repository/cargo-crates-io-proxy/
 ~~~
 
-Không đặt remote URL thành Git index `https://github.com/rust-lang/crates.io-index`; Nexus Cargo chỉ hỗ trợ sparse. (Sonatype: https://help.sonatype.com/en/rust-cargo.html)
+Do not set the remote URL to the Git index `https://github.com/rust-lang/crates.io-index`; Nexus Cargo only supports sparse. (Sonatype: https://help.sonatype.com/en/rust-cargo.html)
 
-### 2.3. Tạo Cargo group
+### 2.3. Creating Cargo Group
 
-Tạo repository format Cargo, type Group, ví dụ `cargo-public`. Thêm member theo phạm vi đã duyệt:
+Create a repository with format Cargo, type Group, e.g., `cargo-public`. Add members within the approved scope:
 
-- `cargo-internal` nếu consumer của group được phép đọc crate nội bộ.
-- `cargo-crates-io-proxy` để đọc crate public qua crates.io.
+- `cargo-internal` if consumers of this group are authorized to read internal crates.
+- `cargo-crates-io-proxy` to read public crates via crates.io.
 
-Thứ tự member ảnh hưởng cách group tìm nội dung trùng tên. Thiết kế namespace crate nội bộ rõ ràng và chỉ đưa hosted riêng tư vào group của consumer được phép. Không dùng group public chứa private crate rồi cấp read rộng.
+Member order affects how the group resolves colliding crate names. Design clear internal crate namespaces and only include private hosted repositories in groups exposed to authorized consumers. Do not include private crates in a public group with broad read access.
 
-### 2.4. Endpoint đọc và publish
+### 2.4. Read and Publish Endpoints
 
-Giả sử hostname `nexus.example.org`:
+Assuming hostname `nexus.example.org`:
 
-| Công việc | URL registry minh họa | Dùng bởi |
+| Task | Illustrative Registry URL | Used By |
 |---|---|---|
-| Đọc từ group | `sparse+https://nexus.example.org/repository/cargo-public/` | Cargo dependency resolution |
-| Đọc proxy trực tiếp | `sparse+https://nexus.example.org/repository/cargo-crates-io-proxy/` | Kiểm thử proxy |
+| Read from group | `sparse+https://nexus.example.org/repository/cargo-public/` | Cargo dependency resolution |
+| Read proxy directly | `sparse+https://nexus.example.org/repository/cargo-crates-io-proxy/` | Proxy testing |
 | Publish hosted | `sparse+https://nexus.example.org/repository/cargo-internal/` | `cargo publish --registry` |
 | Upstream proxy remote | `https://index.crates.io/` | Nexus proxy |
 
-URL đọc là sparse index endpoint, có slash cuối. Không tự thêm `/index` hoặc `.git`. Cargo lấy API endpoint từ `config.json` mà registry trả về.
+Read URLs are sparse index endpoints with a trailing slash. Do not append `/index` or `.git`. Cargo reads the API endpoint from `config.json` returned by the registry.
 
-## 3. Điều kiện phiên bản và giới hạn
+## 3. Version Requirements and Limitations
 
-| Tính năng | Sonatype công bố | Hệ quả |
+| Feature | Sonatype Statement | Implication |
 |---|---|---|
-| Cargo format tích hợp | Có từ Nexus 3.73.0 | Nexus cũ hơn cần phương án khác; không giả định community plugin tương thích |
-| Cargo client | 1.68+ | Pin và kiểm thử toolchain |
-| Sparse protocol | Hỗ trợ | Dùng `sparse+https://` |
-| Git index protocol | Không hỗ trợ | Không cấu hình Git registry |
-| Hosted/proxy/group | Hỗ trợ | Tách upload và đọc tổng hợp |
-| Upload component | `cargo publish` | Không upload .crate bằng UI/REST |
-| Native Cargo search | Không hỗ trợ | Không dùng `cargo search` làm smoke test |
-| Yank/unyank | Endpoint được hỗ trợ | Thận trọng vì có thể phá build consumer chưa lock |
+| Built-in Cargo format | Available from Nexus 3.73.0 | Older Nexus needs alternatives; do not assume community plugin compatibility |
+| Cargo client | 1.68+ | Pin and test toolchain |
+| Sparse protocol | Supported | Use `sparse+https://` |
+| Git index protocol | Not supported | Do not configure Git registries |
+| Hosted/proxy/group | Supported | Separate uploads and aggregated reads |
+| Component upload | `cargo publish` | Do not upload `.crate` via UI/REST |
+| Native Cargo search | Not supported | Do not use `cargo search` as a smoke test |
+| Yank/unyank | Endpoints supported | Use carefully as it can break unpinned consumer builds |
 
-Nexus Cargo tích hợp **không tương thích và không thể migrate data trực tiếp** từ community Cargo plugin theo tài liệu Sonatype. Nếu đang dùng plugin community, đánh giá kế hoạch chuyển đổi độc lập; không giả định chỉ đổi URL là xong.
+Built-in Nexus Cargo **is incompatible with and cannot directly migrate data** from the community Cargo plugin per Sonatype documentation. If migrating from the community plugin, evaluate an independent migration plan; do not assume simply changing URLs is enough.
 
-Nguồn: [Sonatype — Rust / Cargo Repositories](https://help.sonatype.com/en/rust-cargo.html).
+Source: [Sonatype — Rust / Cargo Repositories](https://help.sonatype.com/en/rust-cargo.html).
 
-## 4. Cấu hình Cargo dùng Nexus group
+## 4. Configuring Cargo to Use a Nexus Group
 
-Cargo đọc `config.toml` trong workspace, thư mục cha hoặc Cargo home. Cấu hình máy người dùng thường ở:
+Cargo reads `config.toml` in the workspace, parent directories, or Cargo home. User-level config typically resides at:
 
 - Linux/macOS: `~/.cargo/config.toml`
 - Windows: `%USERPROFILE%\\.cargo\\config.toml`
 
-Không commit token vào project config. Có thể commit URL registry nội bộ không nhạy cảm nếu đó là policy của dự án; credentials phải được cấp riêng.
+Never commit tokens into project config. Non-sensitive internal registry URLs may be committed if project policy allows; credentials must be supplied separately.
 
-### 4.1. Khai báo alternate registry và thay crates.io
+### 4.1. Declaring an Alternate Registry and Replacing crates.io
 
 ~~~toml
 [registries]
@@ -172,20 +172,20 @@ nexus = { index = "sparse+https://nexus.example.org/repository/cargo-public/" }
 replace-with = "nexus"
 ~~~
 
-`[registries.nexus]` đặt tên registry và sparse index URL. `[source.crates-io]` thay nguồn mặc định crates.io bằng registry được quản lý để dependency vốn khai báo từ crates.io đi qua Nexus.
+`[registries.nexus]` names the registry and sparse index URL. `[source.crates-io]` replaces the default crates.io source with the managed registry so dependencies declared against crates.io route through Nexus.
 
-Cách này phù hợp khi tổ chức muốn **mirror crates.io** qua Nexus. Git dependencies, path dependencies hoặc registry khác không tự động đi qua Nexus; cần kiểm kê riêng.
+This approach fits when the organization wants to **mirror crates.io** through Nexus. Git dependencies, path dependencies, or other registries do not automatically route through Nexus; inventory them separately.
 
-### 4.2. Chỉ một số crate dùng registry nội bộ
+### 4.2. Only Selected Crates Using the Internal Registry
 
-Nếu chỉ crate nội bộ thuộc registry riêng:
+If only internal crates belong to a private registry:
 
 ~~~toml
 [registries]
 nexus-internal = { index = "sparse+https://nexus.example.org/repository/cargo-internal/" }
 ~~~
 
-Trong `Cargo.toml`:
+In `Cargo.toml`:
 
 ~~~toml
 [dependencies]
@@ -193,20 +193,20 @@ serde = "1"
 acme-telemetry = { version = "0.8", registry = "nexus-internal" }
 ~~~
 
-`serde` vẫn dùng nguồn crates.io (hoặc nguồn được thay thế), còn `acme-telemetry` dùng alternate registry Nexus.
+`serde` continues using crates.io (or its replacement source), while `acme-telemetry` uses the alternate Nexus registry.
 
-### 4.3. Hai mô hình không nên trộn lẫn
+### 4.3. Two Models Not to Mix Up
 
-| Mục tiêu | Cấu hình |
+| Goal | Configuration |
 |---|---|
-| Tất cả crate crates.io qua Nexus proxy/group | `[source.crates-io] replace-with = "nexus"` |
-| Chỉ crate nội bộ dùng registry riêng | `registry = "nexus-internal"` trong dependency |
-| Publish crate nội bộ vào hosted | `cargo publish --registry nexus-internal` |
-| Đọc group, publish hosted riêng | Hai registry name: nexus-read và nexus-publish |
+| All crates.io crates via Nexus proxy/group | `[source.crates-io] replace-with = "nexus"` |
+| Only internal crates use private registry | `registry = "nexus-internal"` in dependency |
+| Publish internal crate to hosted | `cargo publish --registry nexus-internal` |
+| Read from group, publish to hosted separately | Two registry names: `nexus-read` and `nexus-publish` |
 
-Source replacement Cargo được thiết kế cho mirror có nội dung tương ứng với source gốc. Nó không phải cơ chế thay đổi nội dung hoặc chọn version khác.
+Cargo source replacement is designed for mirrors whose contents match the original source. It is not a mechanism for substituting custom code under the same crate name.
 
-### 4.4. Tách registry đọc và ghi
+### 4.4. Separating Read and Write Registries
 
 ~~~toml
 [registries]
@@ -220,115 +220,115 @@ replace-with = "nexus-read"
 global-credential-providers = ["cargo:token"]
 ~~~
 
-- Dependency từ crates.io được đọc qua `nexus-read` (group).
-- Publish crate nội bộ bằng `--registry nexus-publish`.
-- Hai alias có thể dùng credential/role khác nhau.
-- Nếu group cho anonymous read, không cần token đọc; nếu yêu cầu auth thì cấp token read-only.
+- Dependencies from crates.io are read via `nexus-read` (group).
+- Internal crates are published using `--registry nexus-publish`.
+- The two aliases can use distinct credentials/roles.
+- If the group allows anonymous reads, a read token is unnecessary; if auth is required, issue a read-only token.
 
-## 5. Xác thực Cargo và Nexus
+## 5. Authenticating Cargo with Nexus
 
-### 5.1. Cargo credential provider
+### 5.1. Cargo Credential Providers
 
-Cargo hiện đại dùng **credential provider** để lấy token khi registry yêu cầu auth. Cargo Book khuyến nghị cấu hình provider trong `$CARGO_HOME/config.toml`. Provider `cargo:token` đọc token từ credentials file hoặc environment variable, nhưng file credentials lưu token dạng plain text. Các provider hệ điều hành gồm `cargo:wincred`, `cargo:macos-keychain` hoặc `cargo:libsecret`. (Cargo Book: https://doc.rust-lang.org/cargo/reference/registry-authentication.html)
+Modern Cargo uses **credential providers** to retrieve tokens when a registry requires auth. The Cargo Book recommends configuring providers in `$CARGO_HOME/config.toml`. The `cargo:token` provider reads tokens from credentials files or environment variables, though credentials files store tokens in plain text. OS-specific providers include `cargo:wincred`, `cargo:macos-keychain`, or `cargo:libsecret`. (Cargo Book: https://doc.rust-lang.org/cargo/reference/registry-authentication.html)
 
 ~~~toml
 [registry]
 global-credential-providers = ["cargo:token"]
 ~~~
 
-Trên developer workstation, cân nhắc provider của hệ điều hành và `cargo:token` làm fallback. Trên CI ephemeral, dùng secret store và inject token chỉ trong job cần thiết.
+On developer workstations, consider OS-native providers with `cargo:token` as fallback. On ephemeral CI runners, use a secret store and inject tokens only in jobs that require them.
 
-### 5.2. Nexus service account token: Basic hoặc Bearer
+### 5.2. Nexus Service Account Tokens: Basic or Bearer
 
-Sonatype mô tả Cargo hỗ trợ **Basic** hoặc **Bearer** với service account token. Cargo gửi nguyên giá trị token đã lưu trong header `Authorization`, vì vậy token cần chứa scheme.
+Sonatype documents that Cargo supports **Basic** or **Bearer** with service account tokens. Cargo sends the stored token string verbatim in the `Authorization` header, so the token value must include the scheme.
 
-Ví dụ Bearer:
+Bearer example:
 
 ~~~toml
 [registries.nexus-publish]
 token = "Bearer sat.<SERVICE_ACCOUNT_TOKEN>"
 ~~~
 
-Ví dụ Basic, phần sau Basic là Base64 của chuỗi `account:sat.<value>`:
+Basic example, where the part after `Basic` is Base64 of `account:sat.<value>`:
 
 ~~~toml
 [registries.nexus-publish]
 token = "Basic <BASE64_OF_ACCOUNT_COLON_SERVICE_TOKEN>"
 ~~~
 
-Đây là placeholder. Chọn scheme mà Nexus instance hỗ trợ; không gửi token trần nếu server yêu cầu scheme. (Sonatype: https://help.sonatype.com/en/service-account-tokens.html)
+These are placeholders. Choose the scheme supported by your Nexus instance; do not send raw tokens without a scheme if the server requires one. (Sonatype: https://help.sonatype.com/en/service-account-tokens.html)
 
 ### 5.3. credentials.toml
 
-Cargo có thể đọc token từ file credentials theo tên registry:
+Cargo can read tokens from a credentials file keyed by registry name:
 
 ~~~toml
 [registries.nexus-publish]
 token = "Bearer sat.<SERVICE_ACCOUNT_TOKEN>"
 ~~~
 
-File thường ở `$CARGO_HOME/credentials.toml`, ví dụ `~/.cargo/credentials.toml` hoặc `%USERPROFILE%\\.cargo\\credentials.toml`. Bảo vệ quyền file và không commit vào repository.
+The file usually resides at `$CARGO_HOME/credentials.toml`, e.g., `~/.cargo/credentials.toml` or `%USERPROFILE%\\.cargo\\credentials.toml`. Restrict file permissions and never commit it to repositories.
 
-Có thể dùng lệnh tương tác:
+You can use the interactive command:
 
 ~~~bash
 cargo login --registry nexus-publish
 ~~~
 
-Khi được hỏi, nhập giá trị đúng định dạng mà Nexus yêu cầu, ví dụ `Bearer sat.<value>` hoặc `Basic <base64>`. Không đưa token vào đối số dòng lệnh vì shell history/process list có thể lưu.
+When prompted, enter the exact formatted value Nexus expects, e.g., `Bearer sat.<value>` or `Basic <base64>`. Never pass tokens as CLI arguments because shell history/process lists may record them.
 
-### 5.4. Environment variable cho CI
+### 5.4. Environment Variables for CI
 
-Với registry alias `nexus-publish`, Cargo hỗ trợ biến:
+For registry alias `nexus-publish`, Cargo supports the variable:
 
 ~~~text
 CARGO_REGISTRIES_NEXUS_PUBLISH_TOKEN
 ~~~
 
-Ví dụ shell, giá trị lấy từ secret store:
+Shell example, value fetched from a secret store:
 
 ~~~bash
 export CARGO_REGISTRIES_NEXUS_PUBLISH_TOKEN="$NEXUS_CARGO_PUBLISH_TOKEN"
 cargo publish --registry nexus-publish
 ~~~
 
-Cargo phải có credential provider như `cargo:token`; nếu không, biến `*_TOKEN` có thể không được sử dụng. Không echo biến và không bật shell tracing sau khi inject secret.
+Cargo must have a credential provider such as `cargo:token` enabled; otherwise `*_TOKEN` variables may be ignored. Never echo the variable or enable shell tracing after injecting secrets.
 
-### 5.5. Phân quyền tối thiểu
+### 5.5. Least-Privilege Permissions
 
-| Identity | Quyền Nexus | Dùng ở bước |
+| Identity | Nexus Permissions | Used In Step |
 |---|---|---|
-| Developer read | Read group/proxy cần thiết | Build/test |
-| PR CI read | Read dependency | CI branch/PR |
-| Release publisher | Add/publish vào hosted cụ thể | Protected release job |
-| Consumer smoke | Read group/hosted | Xác minh crate sau publish |
-| Nexus admin | Quản trị repository/security | Tạo repo, role, auth policy |
+| Developer read | Read required group/proxy | Build/test |
+| PR CI read | Read dependencies | Branch/PR CI |
+| Release publisher | Add/publish to specific hosted | Protected release job |
+| Consumer smoke | Read group/hosted | Post-publish crate verification |
+| Nexus admin | Administer repositories/security | Create repos, roles, auth policies |
 
-Không cấp quyền publish cho PR từ fork hoặc code chưa tin cậy. Không dùng admin token làm token Cargo mặc định.
+Never grant publish permissions to fork PRs or untrusted code. Never use an admin token as a default Cargo token.
 
-## 6. Lưu ý auth-required và anonymous access
+## 6. Notes on auth-required and Anonymous Access
 
-Cargo đọc trường `auth-required` trong `config.json` để quyết định registry có yêu cầu credential provider hay không. Registry có anonymous access ở Nexus nhưng Cargo repository riêng bị giới hạn auth có thể khiến Cargo xử lý khác với kỳ vọng.
+Cargo inspects the `auth-required` field in `config.json` to decide whether a registry requires a credential provider. Having anonymous access enabled globally in Nexus while restricting a specific Cargo repository can make Cargo behave unexpectedly.
 
-Nexus có tùy chọn **Restrict repository content to authenticated users** cho Cargo proxy/group. Tính năng được Sonatype nêu là mới từ **3.75.0**; khi bật, Nexus đặt `auth-required` trong response `/config.json` và bỏ qua anonymous access configuration cho tín hiệu này. (Sonatype: https://help.sonatype.com/en/configurable-repository-fields.html)
+Nexus provides the **Restrict repository content to authenticated users** option for Cargo proxy/group. Sonatype notes this feature as new in **3.75.0**; when enabled, Nexus sets `auth-required` in the `/config.json` response and overrides the global anonymous access setting for that signal. (Sonatype: https://help.sonatype.com/en/configurable-repository-fields.html)
 
-Trước khi đổi anonymous/auth policy:
+Before changing anonymous/auth policies:
 
-1. Xác định endpoint Cargo thực dùng: hosted, proxy hay group.
-2. Kiểm tra `config.json` trả về cho endpoint.
-3. Xác nhận client có/không có credential theo thiết kế.
-4. Nếu bật/tắt option, thử bằng `CARGO_HOME` mới để tránh cache config cũ.
-5. Không mở anonymous read trên group có private hosted chỉ để sửa lỗi credential provider.
+1. Identify the exact Cargo endpoint used: hosted, proxy, or group.
+2. Inspect the `config.json` returned for that endpoint.
+3. Confirm clients do or do not have credentials as designed.
+4. After toggling the option, test with a fresh `CARGO_HOME` to avoid stale cached config.
+5. Never enable anonymous read on a group containing private hosted repositories just to silence credential provider errors.
 
-### 6.1. Cargo cache config.json
+### 6.1. Cargo Caching config.json
 
-Cargo cache registry index trong `$CARGO_HOME/registry/index/`. Sonatype ghi nhận trường hợp `config.json` cũ còn `auth-required: true` sau khi quản trị bỏ hạn chế authenticated. Cargo có thể tiếp tục đòi credential provider dù Nexus đã đổi.
+Cargo caches registry indexes in `$CARGO_HOME/registry/index/`. Sonatype documents cases where an old cached `config.json` retains `auth-required: true` after admins disable the authenticated restriction. Cargo may keep demanding a credential provider despite server changes.
 
-Nếu xác minh đúng tình huống, dùng Cargo home mới để thử. Trong môi trường kiểm soát, có thể xóa/chỉnh đúng cache `config.json` của registry hoặc dùng `CARGO_HOME` mới cho runner test. Không xóa toàn bộ Cargo home của developer/runner dùng chung khi chưa đánh giá tác động. (Sonatype Support: https://support.sonatype.com/hc/en-us/articles/40361731066387-Troubleshooting-authenticated-registries-require-a-credential-provider-error-for-Cargo-Repositories)
+If you confirm this scenario, test using a fresh Cargo home. In controlled environments, you can delete/update that specific registry's cached `config.json` or give test runners a fresh `CARGO_HOME`. Do not wipe the entire Cargo home on shared developer/runner hosts without assessing impact. (Sonatype Support: https://support.sonatype.com/hc/en-us/articles/40361731066387-Troubleshooting-authenticated-registries-require-a-credential-provider-error-for-Cargo-Repositories)
 
-## 7. Tạo crate nội bộ và khai báo metadata
+## 7. Creating an Internal Crate and Declaring Metadata
 
-Giả sử team Platform tạo crate `acme-telemetry` version `0.8.0`:
+Suppose the Platform team creates crate `acme-telemetry` version `0.8.0`:
 
 ~~~text
 acme-telemetry/
@@ -374,19 +374,19 @@ pub fn metric(name: impl Into<String>, value: u64) -> Metric {
 }
 ~~~
 
-Các trường cần review:
+Fields to review:
 
-- `name`: định danh crate; tên package registry không nhất thiết bằng tên module import.
-- `version`: theo semantic versioning; không tái sử dụng version với nội dung khác.
-- `edition`: edition Rust; cần xác định MSRV và kiểm tra toolchain tương ứng.
-- `description`, `license`, `readme`, `repository`: metadata cho consumer và governance.
-- `dependencies`: dependency runtime/build cần thiết.
+- `name`: crate identifier; the registry package name need not match the import module name.
+- `version`: follows semantic versioning; never reuse a version for different content.
+- `edition`: Rust edition; define MSRV and test on the matching toolchain.
+- `description`, `license`, `readme`, `repository`: metadata for consumers and governance.
+- `dependencies`: required runtime/build dependencies.
 
-Tên crate trên registry là tên phẳng. Prefix tổ chức như `acme-` giúp giảm xung đột với package public. Kiểm tra owner, license và tên trước release.
+Registry crate names share a flat namespace. Organizational prefixes like `acme-` help avoid collisions with public packages. Verify owner, license, and name before release.
 
-## 8. Publish crate vào Nexus hosted
+## 8. Publishing Crates to Nexus Hosted
 
-### 8.1. Chọn registry name
+### 8.1. Choosing the Registry Name
 
 ~~~toml
 [registries]
@@ -396,9 +396,9 @@ nexus-publish = { index = "sparse+https://nexus.example.org/repository/cargo-int
 global-credential-providers = ["cargo:token"]
 ~~~
 
-Cargo credentials cần entry `[registries.nexus-publish]` tương ứng. `cargo publish` lấy API endpoint từ `config.json` và cần credential có quyền publish hosted.
+Cargo credentials need a matching `[registries.nexus-publish]` entry. `cargo publish` reads the API endpoint from `config.json` and requires credentials with hosted publish permission.
 
-### 8.2. Kiểm tra trước publish
+### 8.2. Pre-Publish Checks
 
 ~~~bash
 cargo fmt --check
@@ -407,43 +407,43 @@ cargo package --list
 cargo package
 ~~~
 
-- `cargo fmt --check`: kiểm tra formatting.
-- `cargo test --all-targets`: chạy test cho target đã cấu hình.
-- `cargo package --list`: liệt kê file đóng gói.
-- `cargo package`: tạo và xác minh package archive cục bộ.
+- `cargo fmt --check`: verifies formatting.
+- `cargo test --all-targets`: runs tests across configured targets.
+- `cargo package --list`: lists files included in the archive.
+- `cargo package`: builds and validates the package archive locally.
 
-Kiểm tra file list để không đưa secret, file local, build output hoặc dữ liệu không mong muốn vào crate. Với workspace/path dependencies, xem warning và bảo đảm crate có thể tiêu thụ độc lập.
+Inspect the file list so secrets, local files, build outputs, or unintended data are excluded from the crate. With workspace/path dependencies, watch for warnings and ensure the crate can be consumed independently.
 
-### 8.3. Publish với registry cụ thể
+### 8.3. Publishing to a Specific Registry
 
-Trong protected release job:
+In a protected release job:
 
 ~~~bash
 cargo publish --registry nexus-publish
 ~~~
 
-Dùng `--registry` tường minh để tránh publish nhầm crates.io hoặc registry mặc định. Nếu khai báo `package.publish` trong Cargo.toml, bảo đảm registry name được cho phép theo policy. Publish thành công cần được xác nhận bằng read-back, không chỉ dựa vào exit code.
+Pass `--registry` explicitly to avoid accidentally publishing to crates.io or a default registry. If `package.publish` is set in `Cargo.toml`, ensure the registry name is permitted by policy. Successful publish must be confirmed via read-back, not solely by exit code.
 
-Nexus hỗ trợ upload Cargo bằng `cargo publish`; không upload `.crate` bằng Browse UI hay tự gọi API lưu archive. (Sonatype: https://help.sonatype.com/en/rust-cargo.html)
+Nexus supports Cargo uploads via `cargo publish`; do not upload `.crate` files via the Browse UI or custom archive API calls. (Sonatype: https://help.sonatype.com/en/rust-cargo.html)
 
-### 8.4. Không ghi đè release
+### 8.4. Do Not Overwrite Releases
 
-Coi `name + version` là release identity. Nếu version `0.8.0` đã publish nhưng package sai:
+Treat `name + version` as the release identity. If version `0.8.0` was published with bad packaging:
 
-1. Kiểm tra hosted có crate và hash nào.
-2. Chặn promotion nếu đang trong release gate.
-3. Sửa source, tăng version (ví dụ 0.8.1), test và package lại.
-4. Publish version mới.
-5. Cập nhật consumer dependency và lockfile.
-6. Ghi liên kết giữa bản lỗi và bản thay thế.
+1. Check which crate and hash exist in hosted.
+2. Block promotion if inside a release gate.
+3. Fix the source, bump the version (e.g., `0.8.1`), test, and repackage.
+4. Publish the new version.
+5. Update consumer dependencies and lockfiles.
+6. Record the link between the flawed release and its replacement.
 
-Không sửa blob store/database trực tiếp và không tái sử dụng version với nội dung khác. Nếu cần yank release có lỗi nghiêm trọng, đánh giá tác động đến consumer chưa lock dependency.
+Do not modify blob stores/databases directly and never reuse a version for different contents. If a severely broken release must be yanked, evaluate the impact on consumers without locked dependencies.
 
-## 9. Consumer đọc crate qua Nexus group
+## 9. Consumers Reading Crates via Nexus Group
 
-### 9.1. Project consumer
+### 9.1. Consumer Project
 
-Một ứng dụng Rust độc lập có thể khai báo:
+An independent Rust application can declare:
 
 ~~~toml
 [package]
@@ -455,9 +455,9 @@ edition = "2021"
 acme-telemetry = { version = "0.8", registry = "nexus-internal" }
 ~~~
 
-`nexus-internal` là registry alias đọc crate nội bộ trong `.cargo/config.toml`. Nếu thay thế crates.io bằng Nexus group, dependency crates.io có thể giữ cách khai báo thông thường.
+`nexus-internal` is the registry alias for reading internal crates in `.cargo/config.toml`. If replacing crates.io with the Nexus group, crates.io dependencies can keep their standard declarations.
 
-### 9.2. Đọc group, publish hosted
+### 9.2. Reading Group, Publishing Hosted
 
 ~~~toml
 [registries]
@@ -468,13 +468,13 @@ nexus-publish = { index = "sparse+https://nexus.example.org/repository/cargo-int
 global-credential-providers = ["cargo:token"]
 ~~~
 
-Consumer resolve từ `cargo-public` group. Publisher upload vào `cargo-internal` hosted. Read identity và publish identity có token/role riêng.
+Consumers resolve from the `cargo-public` group. Publishers upload to `cargo-internal` hosted. Read and publish identities use separate tokens/roles.
 
-Nếu crate nội bộ khai báo dưới alias `nexus-internal`, Cargo.lock giữ source tương ứng. Khi đổi registry URL hoặc alias, review thay đổi Cargo.lock; tránh cập nhật source ngầm định trong release.
+When internal crates are declared under the `nexus-internal` alias, `Cargo.lock` records that source. When changing registry URLs or aliases, review `Cargo.lock` diffs carefully; avoid implicit source rewrites during releases.
 
-### 9.3. Chạy từ Cargo home riêng
+### 9.3. Running from an Isolated Cargo Home
 
-Để kiểm chứng trên runner mới, đặt `CARGO_HOME` riêng:
+To verify on a clean runner, set an isolated `CARGO_HOME`:
 
 ~~~bash
 export CARGO_HOME="$(mktemp -d)"
@@ -484,20 +484,20 @@ cargo fetch --locked
 cargo test --locked
 ~~~
 
-Cargo home mới không dùng index/archive cache từ developer/job trước. Tuy nhiên config và credentials mặc định cũng nằm trong Cargo home; pipeline phải tạo config không chứa secret và inject read-only token sau đó. Nếu không, lỗi registry not configured chỉ phản ánh thiếu config ở môi trường mới.
+A fresh Cargo home has no index/archive cache from previous developers or jobs. However, default config and credentials also live under Cargo home; the pipeline must generate a secret-free config and inject the read-only token afterward. Otherwise, a `registry not configured` error simply reflects missing config in the clean environment.
 
-Để xác minh crate cài được:
+To verify a crate is installable:
 
-1. Checkout consumer commit mới.
-2. Dùng Cargo home sạch.
-3. Cấu hình đúng Nexus sparse group.
-4. Cấp token read-only nếu group yêu cầu.
-5. Chạy `cargo fetch --locked` và `cargo test --locked`.
-6. Kiểm tra log/network xác nhận index/archive qua Nexus.
+1. Check out a clean consumer commit.
+2. Use a clean Cargo home.
+3. Configure the exact Nexus sparse group.
+4. Provide a read-only token if the group requires auth.
+5. Run `cargo fetch --locked` and `cargo test --locked`.
+6. Inspect logs/network to confirm index/archives come through Nexus.
 
-### 9.4. Cargo.lock và tính tái lập
+### 9.4. Cargo.lock and Reproducibility
 
-`Cargo.lock` ghi version, source registry và checksum của registry package. Với ứng dụng binary, commit lockfile để CI dùng cùng dependency graph. Với library crate, quyết định commit lockfile theo policy dự án.
+`Cargo.lock` records versions, source registries, and checksums for registry packages. For binary applications, commit the lockfile so CI uses the exact dependency graph. For library crates, decide whether to commit the lockfile per project policy.
 
 ~~~bash
 cargo metadata --locked --format-version 1
@@ -505,58 +505,58 @@ cargo tree --locked
 cargo fetch --locked
 ~~~
 
-- `--locked` dùng lockfile hiện có và lỗi nếu cần thay đổi.
-- `cargo metadata` xuất dependency graph.
-- `cargo tree` hiển thị cây package.
-- `cargo fetch` tải dependency nhưng không thay `cargo test`/build.
+- `--locked` enforces the existing lockfile and errors if changes are needed.
+- `cargo metadata` outputs the dependency graph.
+- `cargo tree` displays the package tree.
+- `cargo fetch` downloads dependencies without replacing `cargo test`/build.
 
-Không xóa Cargo.lock để “sửa” lỗi registry trong CI; việc đó có thể chọn version/source khác và làm mất tính tái lập.
+Do not delete `Cargo.lock` to "fix" registry errors in CI; doing so can pick different versions/sources and break reproducibility.
 
-## 10. Source replacement và dependency confusion
+## 10. Source Replacement and Dependency Confusion
 
-### 10.1. Mirror crates.io phải phản ánh cùng nguồn
+### 10.1. A crates.io Mirror Must Reflect the Same Source
 
-Khi dùng:
+When using:
 
 ~~~toml
 [source.crates-io]
 replace-with = "nexus-read"
 ~~~
 
-Cargo xem Nexus như mirror của crates.io. Source replacement được thiết kế cho mirror chứa các gói tương ứng với source gốc; không phải cơ chế để thay crate cùng tên bằng code tùy biến.
+Cargo treats Nexus as a mirror of crates.io. Source replacement is intended for mirrors containing packages equivalent to the original source; it is not a mechanism to override public crate names with custom code.
 
-Nếu crate nội bộ trùng tên với package public, không đặt hosted và public proxy trong cùng group rồi dựa vào member order. Dùng prefix tên nội bộ hoặc alternate registry tách biệt; private crate ở hosted riêng và cấp quyền theo group riêng.
+If an internal crate shares a name with a public package, do not place hosted and public proxy in the same group and rely on member order. Use an internal naming prefix or a separate alternate registry; keep private crates in a separate hosted repository and restrict access via a dedicated group.
 
-### 10.2. Chọn mô hình theo nhu cầu
+### 10.2. Choosing a Model by Requirement
 
-| Nhu cầu | Thiết kế |
+| Requirement | Design |
 |---|---|
-| Mirror/cache toàn bộ crates.io | Proxy + group; source replacement |
-| Crate nội bộ cho một số team | Hosted riêng + alternate registry |
-| Dùng crates.io và crate nội bộ | Nhiều registry alias; từng dependency chọn registry |
-| Cấm truy cập crates.io trực tiếp | Source replacement + network egress controls |
-| Publish nội bộ, đọc qua group | Hai alias và identity read/write riêng |
+| Mirror/cache all of crates.io | Proxy + group; source replacement |
+| Internal crates for selected teams | Separate hosted + alternate registry |
+| Use both crates.io and internal crates | Multiple registry aliases; dependencies specify registry |
+| Block direct crates.io access | Source replacement + network egress controls |
+| Internal publish, group read | Two aliases and separate read/write identities |
 
-Source replacement không kiểm soát mọi traffic của build. Git dependencies, path dependencies, build scripts và công cụ ngoài Cargo có thể truy cập mạng riêng. Policy bắt buộc mọi dependency qua Nexus cần kiểm kê các nguồn này và enforce egress tại CI.
+Source replacement does not govern all build traffic. Git dependencies, path dependencies, build scripts, and non-Cargo tools can still make independent network connections. Policies requiring all dependencies to go through Nexus must inventory these sources and enforce egress controls in CI.
 
-## 11. Yank/unyank và quản lý release
+## 11. Yank/Unyank and Release Management
 
-Nexus Cargo hỗ trợ endpoint **yank** và **unyank** theo tài liệu Sonatype. Dùng yank thận trọng vì nó có thể làm build của consumer chưa pin/khóa dependency không resolve được version đó. Không dùng yank như phương thức xóa artifact hay rollback thông thường.
+Nexus Cargo supports **yank** and **unyank** endpoints per Sonatype documentation. Use yank cautiously as it can break builds for consumers without pinned/locked dependencies. Never treat yank as a routine artifact deletion or rollback mechanism.
 
-Khi cần yank:
+When yanking is necessary:
 
-- Có lý do rõ: lỗi nghiêm trọng, lộ secret, license/security incident hoặc release sai.
-- Thông báo owner/consumer và xác định phạm vi.
-- Ghi version, source commit, checksum và ticket.
-- Xây bản thay thế với version mới.
-- Chạy consumer verification sau khi cập nhật dependency.
-- Chỉ unyank khi owner phê duyệt.
+- Document a clear reason: critical bug, leaked secret, license/security incident, or wrong release.
+- Notify owners/consumers and determine impact scope.
+- Record version, source commit, checksum, and ticket.
+- Build a replacement under a new version.
+- Run consumer verification after updating dependencies.
+- Only unyank with owner approval.
 
-Cargo search native không được Nexus hỗ trợ. Dùng metadata/index, repository UI hoặc package catalog khác; không lấy `cargo search` làm tiêu chí kiểm tra Cargo repository Nexus.
+Native `cargo search` is not supported by Nexus. Use index metadata, repository UI, or another package catalog; do not use `cargo search` as a pass/fail criterion for Nexus Cargo repositories.
 
-## 12. CI/CD và bằng chứng phát hành
+## 12. CI/CD and Release Evidence
 
-### 12.1. Pipeline producer
+### 12.1. Producer Pipeline
 
 ~~~mermaid
 flowchart TD
@@ -573,17 +573,17 @@ flowchart TD
     Consumer --> Record["Save release evidence"]
 ~~~
 
-### 12.2. Tách credential theo job
+### 12.2. Separating Credentials by Job
 
-- PR build: chỉ có token đọc nếu dependency private yêu cầu; fork PR không nhận publish token.
-- Main branch: test/package/scan; không publish nếu chưa qua release gate.
-- Protected tag: cấp publisher token cho hosted Cargo được chỉ định.
-- Consumer smoke: read-only token trên group, Cargo home riêng.
-- Platform admin: tạo hosted/proxy/group, user/role và auth policy; không dùng cho build thông thường.
+- PR builds: read-only token only if private dependencies require it; fork PRs receive no publish tokens.
+- Main branch: test/package/scan; do not publish without passing the release gate.
+- Protected tag: provide publisher token for the designated Cargo hosted repo.
+- Consumer smoke: read-only token on the group, isolated Cargo home.
+- Platform admin: create hosted/proxy/group, users/roles, and auth policies; never use in routine builds.
 
-Cargo build scripts và procedural macros có thể thực thi code trong build. Không đưa secret publish vào bước compile/test của source chưa tin cậy; cấp token ở bước publish cuối protected pipeline.
+Cargo build scripts and procedural macros execute code during compilation. Never expose publish secrets during compile/test of untrusted code; supply publish tokens only in the final protected publish step.
 
-### 12.3. Ví dụ release job
+### 12.3. Sample Release Job
 
 ~~~bash
 set -euo pipefail
@@ -595,129 +595,129 @@ cargo test --all-targets
 cargo package --list
 cargo package
 
-# Token từ secret store, chỉ cấp cho protected release job.
+# Token from secret store, granted only to protected release jobs.
 test -n "$CARGO_REGISTRIES_NEXUS_PUBLISH_TOKEN"
 
 cargo publish --registry nexus-publish
 ~~~
 
-Script minh họa Bash. CI Windows cần cú pháp PowerShell tương ứng. Không bật set -x sau khi inject secret. `cargo package` kiểm tra archive cục bộ; chỉ `cargo publish` gửi crate tới hosted.
+The script illustrates Bash. Windows CI requires equivalent PowerShell syntax. Never enable `set -x` after injecting secrets. `cargo package` validates the archive locally; only `cargo publish` sends the crate to hosted.
 
-### 12.4. Lưu release evidence
+### 12.4. Retaining Release Evidence
 
-Lưu crate name/version, registry/hosted URL, Git commit/tag, CI job ID, người phê duyệt, rustc/cargo version, target triples, build flags, test/package/scan result, checksum archive, thời gian upload, identity ID (không lưu token), read-back URL, Cargo.lock hash và consumer test result.
+Record crate name/version, registry/hosted URL, Git commit/tag, CI job ID, approver, `rustc`/`cargo` versions, target triples, build flags, test/package/scan results, archive checksum, upload timestamp, identity ID (never the token), read-back URL, `Cargo.lock` hash, and consumer test results.
 
-## 13. Chẩn đoán lỗi thường gặp
+## 13. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation |
 |---|---|---|
-| Registry Git protocol không hỗ trợ | URL không dùng sparse hoặc Nexus không tương thích | Dùng sparse+https và xác minh Nexus >= 3.73 |
-| HTTP 401 | Token thiếu/sai, thiếu Basic/Bearer scheme hoặc secret không được inject | Kiểm tra provider, alias, credentials và auth header |
-| HTTP 403 khi publish | Identity không có quyền ghi hosted | Kiểm tra target hosted và write privilege |
-| HTTP 403 khi fetch | Read privilege group/proxy/hosted chưa đủ | Thử đúng endpoint bằng read-only identity |
-| authenticated registries require a credential-provider | Registry phát auth-required nhưng Cargo không cấu hình provider hoặc cache config cũ | Cấu hình cargo:token; kiểm tra config.json/Cargo home |
-| HTTP 404 index entry | Sai URL, crate/version chưa publish, group thiếu member | Kiểm tra tên crate, sparse index path, hosted/group |
-| HTTP 404 .crate archive | dl URL sai, asset thiếu hoặc proxy response sai | Đọc config.json, kiểm tra download URL và logs |
-| Checksum mismatch | Index/archive không đồng bộ, cache/storage/upstream issue | Dừng build, so checksum và xác minh artifact |
-| Máy cũ chạy, CI sạch fail | Cargo cache/config/credentials che lỗi | Dùng CARGO_HOME riêng và read credential |
-| cargo publish gửi sai registry | Thiếu --registry, registry.default hoặc alias sai | Chỉ rõ nexus-publish; xác minh target |
-| Crate nội bộ không thấy qua group | Hosted chưa là member, group URL/quyền sai | Kiểm tra hosted, member list và role |
-| cargo search không hoạt động | Nexus không hỗ trợ native Cargo search | Dùng index metadata/consumer fetch |
-| Proxy không lấy crate public | Remote URL thiếu slash cuối, DNS/TLS/rate limit | Đặt https://index.crates.io/ và xem outbound log |
-| Yank gây build fail | Consumer không lock version hoặc chọn version vừa yank | Khôi phục dependency/unyank theo phê duyệt hoặc nâng version |
+| Registry Git protocol unsupported | URL does not use sparse or incompatible Nexus | Use `sparse+https` and verify Nexus >= 3.73 |
+| HTTP 401 | Missing/wrong token, missing Basic/Bearer scheme, or secret not injected | Check provider, alias, credentials, and auth header |
+| HTTP 403 on publish | Identity lacks hosted write permission | Check target hosted repo and write privileges |
+| HTTP 403 on fetch | Insufficient read privilege on group/proxy/hosted | Test the exact endpoint with a read-only identity |
+| `authenticated registries require a credential-provider` | Registry signals `auth-required` but Cargo lacks provider or has stale cached config | Configure `cargo:token`; inspect `config.json`/Cargo home |
+| HTTP 404 index entry | Wrong URL, crate/version unpublished, group missing member | Check crate name, sparse index path, hosted/group |
+| HTTP 404 `.crate` archive | Wrong `dl` URL, missing asset, or proxy response issue | Read `config.json`, check download URL and logs |
+| Checksum mismatch | Index/archive out of sync, cache/storage/upstream issue | Stop build, compare checksums, and verify artifact |
+| Old machine passes, clean CI fails | Local Cargo cache/config/credentials masking issue | Use isolated `CARGO_HOME` and read credentials |
+| `cargo publish` targets wrong registry | Missing `--registry`, `registry.default`, or wrong alias | Explicitly pass `nexus-publish`; verify target |
+| Internal crate missing via group | Hosted not a member, wrong group URL/permissions | Check hosted, member list, and roles |
+| `cargo search` fails | Nexus does not support native Cargo search | Use index metadata/consumer fetch |
+| Proxy fails to fetch public crate | Remote URL missing trailing slash, DNS/TLS/rate limit | Set `https://index.crates.io/` and inspect outbound logs |
+| Yank breaks builds | Consumer did not lock version or picked yanked version | Restore dependency/unyank upon approval or bump version |
 
-### 13.1. 401 và 403
+### 13.1. 401 and 403
 
-- **401** thường liên quan authentication: token thiếu/sai, registry alias không khớp credentials, thiếu scheme Basic/Bearer hoặc credential provider chưa bật.
-- **403** thường cho biết identity được nhận diện nhưng không có quyền: read group, publish hosted, yank hoặc unyank.
+- **401** usually relates to authentication: missing/wrong token, registry alias mismatch in credentials, missing Basic/Bearer scheme, or credential provider not enabled.
+- **403** indicates the identity was recognized but lacks permissions: read group, publish hosted, yank, or unyank.
 
-Không dùng token admin để chữa cả hai. Kiểm tra endpoint và privilege bằng đúng identity của job.
+Never use an admin token to fix either. Test endpoints and privileges using the job's intended identity.
 
-### 13.2. Sparse index 404
+### 13.2. Sparse Index 404
 
-Cargo sparse protocol yêu cầu index entry theo quy tắc path của registry. Không ghép URL theo cảm tính. Dùng Cargo log/HTTP access log, so endpoint `config.json`, index entry và `.crate` URL. Nếu crate private chưa publish, 404 là hợp lệ; nếu hosted có package nhưng group không có, xem membership và read privilege.
+The Cargo sparse protocol requires index entries matching registry path rules. Do not construct URLs by guesswork. Use Cargo logs/HTTP access logs to inspect `config.json`, index entry, and `.crate` URLs. If a private crate is unpublished, 404 is expected; if hosted has the package but group does not, check membership and read privileges.
 
-### 13.3. Credential provider và auth-required
+### 13.3. Credential Provider and auth-required
 
-Khi Nexus phát `auth-required: true`, Cargo cần credential provider. Nếu repository option đổi nhưng Cargo cache `config.json` cũ, một runner có thể tiếp tục lỗi. Dùng `CARGO_HOME` mới để xác nhận thay đổi server trước khi xóa cache người dùng.
+When Nexus sends `auth-required: true`, Cargo needs a credential provider. If the repository option changes while Cargo caches an old `config.json`, a runner may keep failing. Use a fresh `CARGO_HOME` to confirm server-side changes before clearing user caches.
 
-### 13.4. TLS và CA nội bộ
+### 13.4. TLS and Internal CAs
 
-Dùng HTTPS và CA chain hợp lệ. Nếu Nexus sử dụng CA nội bộ, cài CA vào trust store runner/OS theo policy. Không tắt TLS verification hoặc chuyển HTTP để bỏ qua lỗi certificate. Cargo phải bảo vệ token khi gửi qua HTTPS.
+Use HTTPS and a valid CA chain. If Nexus uses an internal CA, install the CA into the runner/OS trust store per policy. Never disable TLS verification or switch to HTTP to bypass certificate errors. Cargo must protect tokens sent over HTTPS.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1 — Thiết lập registry đọc qua group
+### Exercise 1 — Setting Up a Group Read Registry
 
-Tổ chức có:
+The organization has:
 
-- cargo-crates-io-proxy: proxy tới https://index.crates.io/
-- cargo-internal: hosted crate nội bộ.
-- cargo-public: group gồm hai repository.
+- `cargo-crates-io-proxy`: proxy to `https://index.crates.io/`
+- `cargo-internal`: hosted for internal crates.
+- `cargo-public`: group containing both repositories.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo .cargo/config.toml với registry alias sparse và source replacement crates.io.
-2. Dùng Cargo home sạch trên runner.
-3. Fetch crate public, ghi request qua Nexus.
-4. Fetch crate nội bộ nếu có trong group.
-5. Chạy cargo test --locked.
+1. Create `.cargo/config.toml` with a sparse registry alias and `crates.io` source replacement.
+2. Use a clean Cargo home on the runner.
+3. Fetch a public crate and verify requests route through Nexus.
+4. Fetch an internal crate if present in the group.
+5. Run `cargo test --locked`.
 
-**Đáp án định hướng:** Dùng sparse+https và slash cuối; replace-with áp dụng cho nguồn crates.io; cấu hình read identity; không dùng Git protocol.
+**Guidance:** Use `sparse+https` with a trailing slash; `replace-with` applies to the `crates-io` source; configure read identity; do not use Git protocol.
 
-### Bài 2 — Publish crate nội bộ
+### Exercise 2 — Publishing an Internal Crate
 
-Tạo crate acme-telemetry version 0.8.0:
+Create crate `acme-telemetry` version `0.8.0`:
 
-1. Kiểm tra Cargo.toml, license, README và dependencies.
-2. Chạy fmt/test/package.
-3. Cấu hình nexus-publish alias trỏ hosted.
-4. Cấp publisher token trong protected CI.
-5. Chạy cargo publish --registry nexus-publish.
-6. Xác minh crate qua hosted và group.
+1. Verify `Cargo.toml`, license, README, and dependencies.
+2. Run fmt/test/package.
+3. Configure a `nexus-publish` alias pointing to hosted.
+4. Provision a publisher token in protected CI.
+5. Run `cargo publish --registry nexus-publish`.
+6. Verify the crate via hosted and group.
 
-**Kết quả mong đợi:** Publish chỉ qua hosted, read-back qua group, version không ghi đè, lưu commit/hash/job ID.
+**Expected outcome:** Published only via hosted, read-back via group, versions never overwritten, commit/hash/job ID saved.
 
-### Bài 3 — Sửa lỗi credential provider
+### Exercise 3 — Fixing Credential Provider Errors
 
-Nexus trả auth-required và Cargo báo authenticated registries require a credential-provider. Xác định cấu hình global-credential-providers, credentials registry name, token scheme và cách dùng CARGO_HOME mới loại trừ config.json cache cũ.
+Nexus returns `auth-required` and Cargo reports `authenticated registries require a credential-provider`. Identify `global-credential-providers` config, credentials registry name, token scheme, and how a fresh `CARGO_HOME` rules out stale cached `config.json`.
 
-### Bài 4 — Phân tích source replacement
+### Exercise 4 — Analyzing Source Replacement
 
-Một dự án dùng replace-with = nexus-read nhưng crate nội bộ acme-telemetry không tìm thấy. Giải thích vì sao source replacement crates.io không tự biến hosted nội bộ thành alternate registry. Đề xuất khai báo nexus-internal và dependency có registry = nexus-internal hoặc group phù hợp.
+A project uses `replace-with = nexus-read`, yet internal crate `acme-telemetry` cannot be found. Explain why `crates.io` source replacement does not automatically turn internal hosted into an alternate registry. Propose declaring `nexus-internal` and setting `registry = nexus-internal` on the dependency, or an appropriate group.
 
-### Bài 5 — Kế hoạch CI bảo mật
+### Exercise 5 — Secure CI Plan
 
-Thiết kế ba job: PR test (read-only), release publish (hosted write), consumer smoke (group read). Nêu cách pin Rust toolchain, tránh cấp token cho fork PR, lưu Cargo.lock/hash và xử lý publish timeout/version đã tồn tại.
+Design three jobs: PR test (read-only), release publish (hosted write), and consumer smoke (group read). Detail how to pin the Rust toolchain, prevent passing tokens to fork PRs, store `Cargo.lock`/hashes, and handle publish timeouts/existing versions.
 
-## 15. Checklist nghiệm thu
+## 15. Acceptance Checklist
 
-- [ ] Nexus hỗ trợ Cargo (>= 3.73.0 theo tài liệu) và Cargo client tương thích.
-- [ ] Đã xác nhận sparse-only; không cấu hình Git index.
-- [ ] Hosted/proxy/group đúng format; proxy remote URL là https://index.crates.io/ có slash cuối.
-- [ ] Group member order và private crate visibility phù hợp policy.
-- [ ] Cargo config dùng sparse+https và endpoint đúng.
-- [ ] Đã chọn rõ source replacement crates.io hoặc alternate registry.
-- [ ] Cargo credentials dùng Basic/Bearer scheme đúng; credential provider được bật khi registry yêu cầu.
-- [ ] Token nằm trong credential store/secret store, không commit hoặc in log.
-- [ ] auth-required trong config.json phù hợp anonymous/auth policy; đã test bằng Cargo home sạch.
-- [ ] Publisher chỉ write hosted; consumer chỉ read group.
-- [ ] Crate được fmt/test/package trước cargo publish.
-- [ ] Upload chỉ dùng cargo publish --registry, không dùng UI/REST upload component.
-- [ ] Read-back qua group thành công; consumer chạy cargo fetch --locked và test.
-- [ ] Cargo.lock, crate version, toolchain và checksum lưu làm release evidence.
-- [ ] Không dùng native cargo search làm tiêu chí hỗ trợ Nexus.
-- [ ] Yank/unyank có phê duyệt và đánh giá ảnh hưởng consumer.
-- [ ] TLS/CA hợp lệ; có runbook 401/403/404, checksum mismatch và auth-required.
+- [ ] Nexus supports Cargo (>= 3.73.0 per docs) and Cargo client is compatible.
+- [ ] Confirmed sparse-only; no Git index configured.
+- [ ] Hosted/proxy/group match format; proxy remote URL is `https://index.crates.io/` with trailing slash.
+- [ ] Group member order and private crate visibility match policy.
+- [ ] Cargo config uses `sparse+https` and exact endpoints.
+- [ ] Explicitly chose `crates-io` source replacement or alternate registry.
+- [ ] Cargo credentials use the proper Basic/Bearer scheme; credential provider enabled when required by registry.
+- [ ] Tokens stored in credential store/secret store, never committed or printed in logs.
+- [ ] `auth-required` in `config.json` matches anonymous/auth policy; tested with clean Cargo home.
+- [ ] Publisher only writes to hosted; consumers only read from group.
+- [ ] Crate passes fmt/test/package prior to `cargo publish`.
+- [ ] Uploads use only `cargo publish --registry`, not UI/REST component uploads.
+- [ ] Read-back via group succeeds; consumer runs `cargo fetch --locked` and tests.
+- [ ] `Cargo.lock`, crate version, toolchain, and checksum saved as release evidence.
+- [ ] Native `cargo search` is not used as a Nexus support criterion.
+- [ ] Yank/unyank follows approval and consumer impact assessment.
+- [ ] TLS/CA valid; runbook exists for 401/403/404, checksum mismatch, and `auth-required`.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Sonatype — Rust / Cargo Repositories](https://help.sonatype.com/en/rust-cargo.html): Cargo hosted/proxy/group, sparse-only, upload, auth và giới hạn.
-2. [Sonatype — Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html): Basic/Bearer token format dành cho Cargo.
-3. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): Restrict repository content to authenticated users và auth-required.
-4. [Sonatype Support — Cargo credential-provider error](https://support.sonatype.com/hc/en-us/articles/40361731066387-Troubleshooting-authenticated-registries-require-a-credential-provider-error-for-Cargo-Repositories): cache config.json và lỗi credential-provider.
-5. [The Cargo Book — Configuration](https://doc.rust-lang.org/cargo/reference/config.html): registry aliases, source replacement và credential configuration.
-6. [The Cargo Book — Registry Authentication](https://doc.rust-lang.org/cargo/reference/registry-authentication.html): credential providers và token handling.
-7. [The Cargo Book — Registries](https://doc.rust-lang.org/cargo/reference/registries.html): alternate registries và source replacement.
-8. [The Cargo Book — Registry Index](https://doc.rust-lang.org/cargo/reference/registry-index.html): registry index, sparse protocol và index format.
-9. [The Cargo Book — Publishing](https://doc.rust-lang.org/cargo/reference/publishing.html): package validation và cargo publish workflow.
+1. [Sonatype — Rust / Cargo Repositories](https://help.sonatype.com/en/rust-cargo.html): Cargo hosted/proxy/group, sparse-only, upload, auth, and limits.
+2. [Sonatype — Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html): Basic/Bearer token formats for Cargo.
+3. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): Restrict repository content to authenticated users and `auth-required`.
+4. [Sonatype Support — Cargo credential-provider error](https://support.sonatype.com/hc/en-us/articles/40361731066387-Troubleshooting-authenticated-registries-require-a-credential-provider-error-for-Cargo-Repositories): cached `config.json` and credential-provider errors.
+5. [The Cargo Book — Configuration](https://doc.rust-lang.org/cargo/reference/config.html): registry aliases, source replacement, and credential configuration.
+6. [The Cargo Book — Registry Authentication](https://doc.rust-lang.org/cargo/reference/registry-authentication.html): credential providers and token handling.
+7. [The Cargo Book — Registries](https://doc.rust-lang.org/cargo/reference/registries.html): alternate registries and source replacement.
+8. [The Cargo Book — Registry Index](https://doc.rust-lang.org/cargo/reference/registry-index.html): registry index, sparse protocol, and index format.
+9. [The Cargo Book — Publishing](https://doc.rust-lang.org/cargo/reference/publishing.html): package validation and `cargo publish` workflow.

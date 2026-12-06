@@ -1,62 +1,62 @@
-# Nhận diện dữ liệu nhạy cảm có thể được lưu trong state
+# Identifying sensitive data that may be stored in state
 
-## Mục tiêu
+## Objectives
 
-Terraform state là dữ liệu quan trọng để Terraform ánh xạ resource trong cấu hình với tài nguyên thật. State còn lưu nhiều thuộc tính mà provider đọc được hoặc trả về sau khi tạo và cập nhật tài nguyên. Một số thuộc tính có thể chứa mật khẩu, token, endpoint nội bộ, certificate, thông tin định danh hoặc dữ liệu vận hành mà không nên công khai. Vì vậy, người vận hành cần biết dữ liệu nào có thể đi vào state, nơi state được lưu và những đường nào có thể làm lộ nội dung đó.
+Terraform state is critical data that Terraform uses to map resources in configuration to real-world resources. State also stores many attributes read or returned by providers after creating and updating resources. Some attributes may contain passwords, tokens, internal endpoints, certificates, identity details, or operational data that should not be exposed publicly. Therefore, operators must know what data can enter state, where state is stored, and which paths can leak its contents.
 
-Bài học thuộc module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình `plan`/`apply` và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Trong chương `Terraform State`, bài này tập trung nhận diện dữ liệu nhạy cảm có thể được lưu trong state và các bản sao liên quan, hiểu giới hạn của `sensitive`, rồi chọn biện pháp giảm lưu trữ và bảo vệ phù hợp.
+This lesson belongs to the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM` module. The module guides hands-on infrastructure management with Terraform and HCL, from providers, resources, and modules to `plan`/`apply` workflows and the dependency graph; it also helps you protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure deployments. In the `Terraform State` chapter, this lesson focuses on identifying sensitive data that may be stored in state and related copies, understanding the limits of `sensitive`, and selecting appropriate measures to minimize storage and protect state.
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you can:
 
-- Giải thích vì sao Terraform state có thể chứa dữ liệu nhạy cảm.
-- Nhận diện secret trong resource attributes, data source, output, plan và bản backup.
-- Phân biệt việc che giá trị trên CLI bằng `sensitive` với việc ngăn lưu giá trị vào state.
-- Nhận biết những lệnh và artifact có thể xuất dữ liệu nhạy cảm.
-- Bảo vệ local state, remote backend, state versions và saved plan.
-- Giảm lưu secret bằng ephemeral values và write-only arguments khi Terraform/provider hỗ trợ.
-- Xử lý sự cố khi secret đã xuất hiện trong state, log hoặc repository.
+- Explain why Terraform state can contain sensitive data.
+- Identify secrets in resource attributes, data sources, outputs, plans, and backups.
+- Distinguish masking values in the CLI with `sensitive` from preventing values from being stored in state.
+- Recognize commands and artifacts that can output sensitive data.
+- Protect local state, remote backends, state versions, and saved plans.
+- Reduce secret storage using ephemeral values and write-only arguments when supported by Terraform/providers.
+- Handle incidents when secrets have appeared in state, logs, or repositories.
 
-## Terraform state lưu những gì?
+## What does Terraform state store?
 
-Terraform state là bản ghi có cấu trúc về các đối tượng mà một cấu hình đang quản lý. State thường chứa:
+Terraform state is a structured record of the objects a configuration manages. State typically contains:
 
-- Địa chỉ resource và thông tin ánh xạ tới ID của tài nguyên thật.
-- Các thuộc tính của resource mà provider lưu hoặc trả về, chẳng hạn tên, ID, cấu hình, endpoint và metadata.
-- Giá trị của các output thuộc root module.
-- Dữ liệu được đọc từ data source và lưu cùng trạng thái cần thiết cho lần chạy tiếp theo.
-- Thông tin phụ trợ như phiên bản state, lineage và serial.
+- Resource addresses and mapping information to real-world resource IDs.
+- Resource attributes stored or returned by providers, such as names, IDs, configurations, endpoints, and metadata.
+- Values of root module outputs.
+- Data read from data sources and stored along with status needed for subsequent runs.
+- Auxiliary information such as state version, lineage, and serial.
 
-Provider có thể trả về nhiều thuộc tính hơn những gì người viết cấu hình trực tiếp. Một số thuộc tính được đánh dấu nhạy cảm trong schema của provider, nhưng vẫn cần được lưu để Terraform quản lý hoặc đọc lại tài nguyên. Do đó, state cần được xem như dữ liệu có thể chứa secret, kể cả khi file HCL không có mật khẩu viết trực tiếp.
+Providers may return more attributes than what configuration authors write directly. Some attributes are marked sensitive in the provider's schema, yet still need to be stored for Terraform to manage or re-read resources. Consequently, state must be treated as data that can contain secrets, even when HCL files contain no hardcoded passwords.
 
-Ví dụ, một resource database có thể nhận mật khẩu từ input variable. Provider cần giá trị này để tạo hoặc cập nhật database; tùy schema và hành vi provider, giá trị hoặc thông tin tương ứng có thể được lưu trong state. Một resource khác có thể trả về connection string hoặc bootstrap token sau khi tạo. Các giá trị này cũng cần được kiểm tra khi đánh giá nội dung state.
+For example, a database resource may receive a password from an input variable. The provider needs this value to create or update the database; depending on the schema and provider behavior, that value or corresponding data may be stored in state. Another resource may return a connection string or bootstrap token after creation. These values also need to be examined when evaluating state contents.
 
-Không phải mọi input variable đều tự động được lưu thành một mục độc lập trong state. Rủi ro xuất hiện khi giá trị được dùng trong resource/data source/output hoặc được lưu trong saved plan và dữ liệu phụ trợ của Terraform. Hãy đánh giá đường đi của dữ liệu từ nguồn cấp đến các thành phần được lưu, thay vì chỉ tìm các biến có tên `password`.
+Not every input variable is automatically stored as an independent entry in state. Risk arises when values are used in resources/data sources/outputs or stored in saved plans and Terraform auxiliary data. Evaluate the data path from its source to stored components, rather than only looking for variables named `password`.
 
-## Những loại dữ liệu cần coi là nhạy cảm
+## Types of data to treat as sensitive
 
-Các nhóm dữ liệu thường gặp gồm:
+Common categories include:
 
-| Nhóm | Ví dụ | Rủi ro nếu bị lộ |
+| Category | Examples | Risk if exposed |
 |---|---|---|
-| Mật khẩu và secret | Database password, bootstrap password, API token | Truy cập trái phép vào dịch vụ hoặc tài khoản |
-| Credential cloud | Access key, client secret, service principal secret | Chiếm quyền thao tác tài nguyên cloud |
-| Khóa và certificate | Private key, TLS private key, certificate bundle có khóa | Giả mạo dịch vụ, giải mã hoặc thiết lập kết nối trái phép |
-| Connection information | Connection string có user/password, URL chứa token | Truy cập hệ thống nội bộ hoặc database |
-| Token bootstrap và recovery | Join token, recovery code, initial admin token | Chiếm quyền quản trị hoặc tham gia cụm hệ thống |
-| Dữ liệu nội bộ | Private IP, hostname nội bộ, cấu hình network, policy | Tiết lộ kiến trúc và bề mặt tấn công |
-| Metadata vận hành | User name, account ID, tên bucket, tên cluster | Hỗ trợ trinh sát hoặc liên kết các hệ thống nội bộ |
+| Passwords and secrets | Database password, bootstrap password, API token | Unauthorized access to services or accounts |
+| Cloud credentials | Access key, client secret, service principal secret | Compromised control over cloud resource operations |
+| Keys and certificates | Private key, TLS private key, certificate bundle with key | Service spoofing, decryption, or unauthorized connections |
+| Connection information | Connection string with user/password, URL containing token | Access to internal systems or databases |
+| Bootstrap and recovery tokens | Join token, recovery code, initial admin token | Taking administrative control or joining system clusters |
+| Internal data | Private IP, internal hostname, network configuration, policies | Exposing architecture and attack surface |
+| Operational metadata | Username, account ID, bucket name, cluster name | Assisting reconnaissance or linking internal systems |
 
-Không phải mọi ID hoặc hostname đều là secret theo cùng mức độ. Tuy vậy, chúng có thể nhạy cảm theo chính sách tổ chức và khi kết hợp với các dữ liệu khác. Hãy phân loại theo tác động nếu người không có quyền truy cập được xem hoặc sử dụng dữ liệu đó.
+Not every ID or hostname is a secret to the same degree. However, they may be sensitive under organizational policy and when combined with other data. Classify them by the impact if unauthorized users can view or use that data.
 
-## Dữ liệu nhạy cảm đi vào state qua những đường nào?
+## How does sensitive data enter state?
 
-### Giá trị truyền vào resource
+### Values passed into resources
 
-Một biến mật khẩu có thể được truyền trực tiếp vào thuộc tính resource:
+A password variable can be passed directly into a resource attribute:
 
 ```hcl
 variable "database_password" {
-  description = "Mật khẩu quản trị database."
+  description = "Database administrator password."
   type        = string
   sensitive   = true
 }
@@ -71,11 +71,11 @@ resource "aws_db_instance" "primary" {
 }
 ```
 
-`sensitive = true` giúp Terraform che giá trị trong một số đầu ra CLI, nhưng không ngăn giá trị được gửi tới provider hoặc được lưu trong state nếu resource/provider cần lưu nó. Ví dụ resource trên chỉ minh họa đường truyền của mật khẩu; cấu hình database thực tế còn cần các thuộc tính mạng, mã hóa, backup và các thiết lập bảo mật phù hợp.
+`sensitive = true` helps Terraform mask the value in certain CLI outputs, but does not prevent the value from being sent to the provider or stored in state if the resource/provider needs to store it. The resource example above only illustrates the password path; a real-world database configuration also needs networking, encryption, backup, and appropriate security settings.
 
-### Resource tạo secret
+### Resources generating secrets
 
-Một resource có thể tự tạo mật khẩu hoặc token. Ví dụ với provider Random:
+A resource may generate a password or token itself. For example, with the Random provider:
 
 ```hcl
 resource "random_password" "database" {
@@ -90,97 +90,97 @@ output "database_password" {
 }
 ```
 
-Output được đánh dấu sensitive để hạn chế hiển thị trong giao diện CLI thông thường. Tuy nhiên, resource `random_password` phải lưu kết quả để giữ mật khẩu ổn định giữa các lần plan/apply; vì thế giá trị vẫn nằm trong state. Nếu người có quyền đọc state lấy được nội dung, họ có thể lấy mật khẩu.
+The output is marked sensitive to limit display in normal CLI output. However, the `random_password` resource must store the result to keep the password stable across plan/apply runs; therefore, the value remains in state. If someone with read access to state obtains its contents, they can retrieve the password.
 
-### Data source đọc secret hoặc cấu hình nhạy cảm
+### Data sources reading secrets or sensitive configuration
 
-Data source có thể đọc secret từ hệ thống bên ngoài, ví dụ secret manager hoặc parameter store. Dù Terraform không tạo secret, dữ liệu đọc được có thể được lưu trong state nếu kết quả data source được ghi nhận. Chỉ đọc những trường cần thiết, giới hạn quyền đọc và cân nhắc cách dữ liệu được chuyển tiếp sang resource hoặc output.
+Data sources can read secrets from external systems, such as a secret manager or parameter store. Even though Terraform did not create the secret, the read data may be stored in state if the data source result is recorded. Read only the necessary fields, restrict read permissions, and consider how data is forwarded to resources or outputs.
 
-### Output công bố giá trị
+### Outputs publishing values
 
-Output có thể lưu giá trị trong state để module cha hoặc người dùng root module truy cập. Đánh dấu `sensitive = true` giúp che giá trị trong một số lệnh CLI, nhưng output vẫn có thể được lưu trong state. Không tạo output cho secret chỉ để thuận tiện debug hoặc truyền dữ liệu nếu có cách khác ít rủi ro hơn.
+Outputs can store values in state for parent modules or root module consumers to access. Marking `sensitive = true` masks the value in certain CLI commands, yet the output may still be stored in state. Do not create outputs for secrets merely for debugging convenience or data passing when less risky alternatives exist.
 
-### Saved plan và file phụ trợ
+### Saved plans and auxiliary files
 
-Saved plan lưu dữ liệu cần thiết để Terraform áp dụng đúng kế hoạch đã tạo. Plan có thể chứa giá trị đầu vào, thuộc tính nhạy cảm và dữ liệu cần cho thao tác apply. Các bản state backup, bản sao state do backend lưu phiên bản, log debug và artifact CI/CD cũng có thể chứa hoặc làm lộ dữ liệu tương tự.
+A saved plan stores data required for Terraform to apply the exact plan generated. Plans can contain input values, sensitive attributes, and data needed for the apply operation. State backups, backend-versioned state copies, debug logs, and CI/CD artifacts can also contain or expose similar data.
 
-Vì vậy, bảo vệ state mà bỏ quên plan file, log hoặc backup vẫn để lại đường rò rỉ.
+Therefore, protecting state while neglecting plan files, logs, or backups still leaves leakage paths open.
 
-## `sensitive` che hiển thị, không ngăn lưu trữ
+## `sensitive` masks display, does not prevent storage
 
-Khai báo một variable là sensitive:
+Declaring a variable as sensitive:
 
 ```hcl
 variable "api_token" {
-  description = "Token dùng để cấu hình tích hợp API."
+  description = "Token used to configure the API integration."
   type        = string
   sensitive   = true
 }
 ```
 
-Hoặc đánh dấu output:
+Or marking an output:
 
 ```hcl
 output "service_token" {
   value       = some_resource.service.token
-  description = "Token của dịch vụ."
+  description = "Service token."
   sensitive   = true
 }
 ```
 
-Terraform sử dụng metadata sensitive để hạn chế hiển thị giá trị trong output CLI và các thông báo plan/apply thông thường. Tính nhạy cảm cũng được lan truyền qua nhiều biểu thức khi giá trị nhạy cảm tham gia phép tính.
+Terraform uses sensitive metadata to limit displaying the value in CLI output and regular plan/apply messages. Sensitivity also propagates through many expressions when sensitive values participate in computations.
 
-Tuy nhiên, cần nhớ:
+However, remember:
 
-- `sensitive = true` không mã hóa giá trị trong state.
-- Nó không ngăn provider nhận giá trị để thực hiện API call.
-- Nó không bảo đảm giá trị biến mất khỏi saved plan.
-- Nó không thay thế quyền truy cập backend, mã hóa lưu trữ hoặc kiểm soát artifact.
-- Người có quyền đọc state hoặc dữ liệu máy đọc có thể lấy được giá trị nhạy cảm.
+- `sensitive = true` does not encrypt the value in state.
+- It does not stop the provider from receiving the value to make API calls.
+- It does not guarantee the value disappears from saved plans.
+- It does not replace backend access permissions, storage encryption, or artifact controls.
+- Anyone with read access to state or machine-readable data can obtain the sensitive value.
 
-Không dùng `nonsensitive()` chỉ để làm output dễ xem hoặc để vượt qua cảnh báo. Hàm này chủ động gỡ nhãn nhạy cảm khỏi giá trị; nếu dùng sai, secret có thể xuất hiện trong log, plan hoặc giao diện hiển thị. Chỉ declassify khi đã xác định giá trị không còn nhạy cảm và có lý do rõ ràng.
+Do not use `nonsensitive()` just to make outputs easier to read or to bypass warnings. This function actively removes the sensitive marker from a value; if misused, secrets can appear in logs, plans, or display interfaces. Only declassify after confirming the value is no longer sensitive and there is a clear reason.
 
-## Các lệnh có thể làm lộ giá trị
+## Commands that can expose values
 
-Một số lệnh được thiết kế để xuất state hoặc output dưới dạng máy đọc. Chúng hữu ích cho vận hành nhưng có thể hiển thị secret ở dạng rõ:
+Several commands are designed to output state or outputs in machine-readable formats. They are useful for operations but can expose secrets in cleartext:
 
-| Lệnh | Dữ liệu có thể xuất | Cách sử dụng an toàn |
+| Command | Data that may be output | Safe usage |
 |---|---|---|
-| `terraform state pull` | Toàn bộ state hiện tại dưới dạng JSON | Chỉ chạy khi thật sự cần; không pipe ra log hoặc thư mục chia sẻ |
-| `terraform show -json` | State hoặc plan dưới dạng JSON, gồm giá trị nhạy cảm | Xử lý như dữ liệu secret; giới hạn quyền và thời hạn lưu |
-| `terraform output -json` | Output của root module ở dạng JSON; giá trị sensitive có thể được hiển thị | Chỉ dùng trong job được kiểm soát và không in toàn bộ kết quả |
-| `terraform output -raw <name>` | Giá trị của một output, kể cả output sensitive khi được yêu cầu theo cách này | Không dùng để debug trên terminal/log công khai |
-| `terraform plan -out=<file>` | Saved plan có thể chứa dữ liệu nhạy cảm | Bảo vệ file như state và xóa theo retention policy |
+| `terraform state pull` | Entire current state in JSON format | Run only when truly needed; do not pipe to logs or shared folders |
+| `terraform show -json` | State or plan in JSON format, including sensitive values | Handle as secret data; restrict permissions and retention |
+| `terraform output -json` | Root module outputs in JSON format; sensitive values may be shown | Use only in controlled jobs and do not print the entire result |
+| `terraform output -raw <name>` | Value of a single output, including sensitive outputs when requested this way | Do not use for debugging in public terminals/logs |
+| `terraform plan -out=<file>` | Saved plan that may contain sensitive data | Protect the file like state and delete per retention policy |
 
-Ví dụ lệnh sau tạo bản state JSON có thể chứa secret:
+For example, the following command creates a JSON state copy that may contain secrets:
 
 ```shell
 terraform state pull > state-backup.json
 ```
 
-Không chạy lệnh này trong pipeline thông thường chỉ để kiểm tra nhanh. Nếu cần sao lưu hoặc chẩn đoán state, dùng quy trình backup được phê duyệt, lưu trong nơi mã hóa và giới hạn quyền truy cập. Không đính kèm file JSON state vào issue, chat, pull request hoặc artifact công khai.
+Do not run this command in routine pipelines just for quick checks. If state backup or diagnostics are needed, use an approved backup procedure, store in an encrypted location, and restrict access permissions. Do not attach state JSON files to issues, chats, pull requests, or public artifacts.
 
-`terraform state list` chỉ liệt kê địa chỉ resource, không xuất toàn bộ thuộc tính như `state pull`, nhưng tên resource, tên môi trường và địa chỉ vẫn có thể là metadata nhạy cảm theo chính sách nội bộ. Hãy cân nhắc nội dung log kể cả với các lệnh tưởng như chỉ hiển thị thông tin tổng quan.
+`terraform state list` only lists resource addresses rather than dumping all attributes like `state pull`, yet resource names, environment names, and addresses can still be sensitive metadata under internal policy. Be mindful of log contents even with commands that appear to display only summary information.
 
-## Bảo vệ local state và remote backend
+## Protecting local state and remote backends
 
 ### Local state
 
-Nếu dùng local backend, state thường nằm trong file `terraform.tfstate` tại working directory. Terraform cũng có thể tạo bản backup khi cập nhật state. Các file này thường là JSON văn bản và không nên được coi là an toàn chỉ vì chúng nằm trên máy phát triển.
+When using the local backend, state typically resides in the `terraform.tfstate` file in the working directory. Terraform may also create backup copies when updating state. These files are usually plaintext JSON and should not be considered safe simply because they sit on a developer workstation.
 
-Biện pháp cơ bản:
+Basic measures:
 
-- Thêm `*.tfstate`, `*.tfstate.*` và file plan vào `.gitignore`.
-- Giới hạn quyền đọc thư mục dự án và ổ đĩa lưu state.
-- Không đồng bộ state vào thư mục cloud cá nhân hoặc nơi chia sẻ không kiểm soát.
-- Không gửi file state qua email, chat hoặc ticket không có kiểm soát truy cập.
-- Xóa bản sao tạm theo chính sách retention sau khi hoàn tất công việc.
+- Add `*.tfstate`, `*.tfstate.*`, and plan files to `.gitignore`.
+- Restrict read permissions on the project directory and disk storing state.
+- Do not sync state into personal cloud folders or uncontrolled shared locations.
+- Do not send state files over email, chat, or tickets without access controls.
+- Delete temporary copies according to retention policies once work is complete.
 
-`.gitignore` chỉ ngăn Git thêm file chưa được theo dõi; nó không gỡ file đã commit khỏi lịch sử repository. Nếu state đã từng được commit, phải xử lý như một sự cố dữ liệu nhạy cảm.
+`.gitignore` only prevents Git from adding untracked files; it does not remove already-committed files from repository history. If state was ever committed, it must be handled as a sensitive data exposure incident.
 
 ### Remote backend
 
-Remote backend tập trung state và thường cung cấp quyền truy cập, mã hóa, audit và locking tùy nền tảng. Ví dụ S3 backend:
+A remote backend centralizes state and typically provides access control, encryption, auditing, and locking depending on the platform. S3 backend example:
 
 ```hcl
 terraform {
@@ -196,25 +196,25 @@ terraform {
 }
 ```
 
-Ví dụ dùng native S3 state locking của Terraform 1.10 trở lên. Bucket, IAM policy, mã hóa và quyền thao tác lock file phải được cấu hình theo yêu cầu backend và phiên bản Terraform đang dùng. Không đưa access key hoặc secret vào backend block.
+The example uses native S3 state locking from Terraform 1.10 and later. The bucket, IAM policies, encryption, and lock file operation permissions must be configured according to backend requirements and the Terraform version in use. Do not put access keys or secrets in the backend block.
 
-Với remote backend, cần:
+With a remote backend, you must:
 
-- Bật mã hóa khi lưu trữ và dùng TLS khi truyền dữ liệu.
-- Giới hạn IAM hoặc quyền tương đương tới đúng bucket, key, workspace và thao tác cần thiết.
-- Dùng KMS hoặc cơ chế quản lý khóa phù hợp nếu tổ chức yêu cầu kiểm soát khóa mã hóa.
-- Bật audit log và theo dõi truy cập state.
-- Dùng state locking để tránh các thao tác đồng thời trên cùng state khi backend hỗ trợ.
-- Bảo vệ version history, backup và bản sao phục hồi với quyền tương đương state hiện tại.
-- Phân tách state theo môi trường và phạm vi ownership để giảm số người cần quyền đọc.
+- Enable encryption at rest and use TLS in transit.
+- Scope IAM or equivalent permissions down to the exact bucket, key, workspace, and required operations.
+- Use KMS or an appropriate key management mechanism if the organization requires encryption key control.
+- Enable audit logs and monitor state access.
+- Use state locking to prevent concurrent operations on the same state when supported by the backend.
+- Protect version history, backups, and recovery copies with permissions equivalent to the current state.
+- Separate state by environment and ownership scope to reduce the number of principals needing read access.
 
-Mã hóa at-rest không thay thế access control. Người hoặc role có quyền giải mã và đọc object state vẫn có thể lấy secret. State locking bảo vệ tính nhất quán khi ghi, không che nội dung state và không thay thế phân quyền.
+Encryption at rest does not replace access control. Users or roles with permission to decrypt and read the state object can still extract secrets. State locking protects write consistency, does not hide state contents, and does not replace authorization.
 
-## Rủi ro khi chia sẻ remote state
+## Risks when sharing remote state
 
-`terraform_remote_state` cho phép một cấu hình đọc output từ state của root module khác. Tuy nhiên, quyền truy cập backend cần thiết để đọc remote state có thể cho phép đọc toàn bộ state object, không chỉ các output mà cấu hình tiêu thụ tham chiếu.
+`terraform_remote_state` allows one configuration to read outputs from another root module's state. However, the backend permissions required to read remote state may grant access to read the entire state object, not only the outputs referenced by the consuming configuration.
 
-Ví dụ:
+For example:
 
 ```hcl
 data "terraform_remote_state" "network" {
@@ -231,37 +231,37 @@ locals {
 }
 ```
 
-Consumer chỉ cần `vpc_id`, nhưng credential truy cập state có thể đọc object state chứa thêm nhiều thuộc tính. Nếu cần chia sẻ một vài giá trị không bí mật, cân nhắc công bố chúng qua Parameter Store, service catalog hoặc registry có quyền truy cập hẹp hơn. Không đưa password, token hoặc private key vào output chỉ để module khác lấy được.
+The consumer only needs `vpc_id`, but the credentials accessing state can read the state object containing many more attributes. When needing to share a few non-secret values, consider publishing them via Parameter Store, a service catalog, or a registry with narrower access controls. Do not put passwords, tokens, or private keys into outputs just so other modules can retrieve them.
 
-## Giảm dữ liệu được lưu bằng ephemeral values
+## Reducing stored data with ephemeral values
 
-Từ Terraform 1.10, có thể khai báo một số input variable là ephemeral để giá trị không được ghi vào plan file hoặc state. Cách này phù hợp với dữ liệu chỉ cần trong thời gian thực thi, nhưng Terraform giới hạn nơi ephemeral value được sử dụng.
+Starting in Terraform 1.10, certain input variables can be declared as ephemeral so their values are not written to plan files or state. This approach suits data needed only during execution time, though Terraform restricts where ephemeral values can be used.
 
-Ví dụ:
+For example:
 
 ```hcl
 variable "bootstrap_token" {
-  description = "Token tạm thời dùng trong quá trình bootstrap."
+  description = "Temporary token used during bootstrap."
   type        = string
   sensitive   = true
   ephemeral   = true
 }
 ```
 
-Giá trị ephemeral có thể được dùng trong các ngữ cảnh cho phép, chẳng hạn provider configuration hoặc đối số write-only phù hợp. Không thể dùng nó tùy tiện ở thuộc tính resource thông thường nếu giá trị đó phải được lưu để Terraform theo dõi trạng thái. Hãy kiểm tra ràng buộc của phiên bản Terraform và ngữ cảnh sử dụng.
+Ephemeral values can be used in permitted contexts, such as provider configurations or appropriate write-only arguments. They cannot be used arbitrarily in ordinary resource attributes if that value must be stored for Terraform to track state. Check the constraints of your Terraform version and usage context.
 
-Ephemeral và sensitive giải quyết hai mục tiêu khác nhau:
+Ephemeral and sensitive solve two different goals:
 
-| Cơ chế | Mục tiêu | Có ngăn lưu giá trị không? |
+| Mechanism | Goal | Prevents storing value? |
 |---|---|---|
-| `sensitive = true` | Che giá trị trong một số đầu ra CLI | Không, nếu giá trị được dùng trong dữ liệu state/plan cần lưu |
-| `ephemeral = true` | Giữ giá trị trong phạm vi thực thi được phép mà không lưu vào state/plan | Có, trong các ngữ cảnh ephemeral được hỗ trợ |
+| `sensitive = true` | Mask value in certain CLI outputs | No, if the value is used in state/plan data that must be stored |
+| `ephemeral = true` | Keep value within permitted execution scope without writing to state/plan | Yes, in supported ephemeral contexts |
 
-## Write-only arguments của resource
+## Write-only arguments of resources
 
-Từ Terraform 1.11, Terraform hỗ trợ write-only arguments cho resource khi provider khai báo schema tương ứng. Thuộc tính write-only nhận giá trị để gửi tới API nhưng không yêu cầu provider trả lại hoặc lưu giá trị đó trong state theo cách của thuộc tính thông thường.
+Starting in Terraform 1.11, Terraform supports write-only arguments for resources when the provider declares the corresponding schema. A write-only attribute accepts a value to send to the API without requiring the provider to return or store that value in state the way ordinary attributes do.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```hcl
 resource "example_service" "app" {
@@ -270,65 +270,65 @@ resource "example_service" "app" {
 }
 ```
 
-Trong ví dụ này, `bootstrap_key` chỉ là tên minh họa cho một write-only argument. Không phải mọi resource/provider đều hỗ trợ thuộc tính write-only; hãy kiểm tra tài liệu provider và phiên bản đã khóa trước khi sử dụng. Khi provider hỗ trợ, kết hợp write-only argument với ephemeral input variable để giảm khả năng secret đi vào state và plan.
+In this example, `bootstrap_key` is only an illustrative name for a write-only argument. Not every resource/provider supports write-only attributes; check the provider documentation and locked version before using. When supported by the provider, combine write-only arguments with ephemeral input variables to reduce the chance of secrets entering state and plans.
 
-Write-only không có nghĩa secret không còn rủi ro. Giá trị vẫn đi qua tiến trình Terraform, provider và API đích; có thể xuất hiện trong biến môi trường, log debug, hệ thống secret store hoặc dịch vụ nhận. Vẫn cần bảo vệ các thành phần đó.
+Write-only does not mean the secret has zero risk. The value still passes through the Terraform process, provider, and target API; it may appear in environment variables, debug logs, secret store systems, or the receiving service. Those components still need protection.
 
-## Quy trình xử lý khi phát hiện secret trong state
+## Incident response when a secret is found in state
 
-Nếu phát hiện password, token hoặc private key đã được lưu trong state, hãy coi đây là dữ liệu đã có khả năng bị truy cập bởi mọi principal có quyền đọc state hoặc bản sao của nó.
+If a password, token, or private key is found stored in state, treat it as data that could potentially have been accessed by every principal with read access to state or its copies.
 
-Quy trình xử lý:
+Handling procedure:
 
-1. **Giới hạn truy cập:** Xác định backend, object, workspace, state versions, backup và các role có quyền đọc. Tạm thời thu hẹp quyền nếu cần.
-2. **Đánh giá phạm vi:** Xác định loại secret, resource liên quan, thời gian tồn tại và các nơi state/plan/log có thể đã được sao chép.
-3. **Xoay vòng hoặc thu hồi:** Đổi password, revoke token, thay private key/certificate hoặc thu hồi credential bị lộ. Không chỉ xóa chuỗi khỏi file rồi coi sự cố đã kết thúc.
-4. **Sửa đường dữ liệu:** Cập nhật cấu hình để giảm việc lưu secret; cân nhắc ephemeral values và write-only arguments nếu được hỗ trợ.
-5. **Xử lý bản sao:** Theo retention policy, xử lý state versions, backup, saved plan, artifact và log. Bản sao cũ có thể vẫn chứa giá trị cũ.
-6. **Xác minh:** Tạo plan mới, kiểm tra không còn sử dụng credential cũ và ghi nhận quyền truy cập đã được cập nhật.
-7. **Ghi lại sự cố:** Lưu thông tin cần thiết cho audit mà không sao chép secret vào ticket hoặc báo cáo.
+1. **Restrict access:** Identify the backend, object, workspace, state versions, backups, and roles with read access. Temporarily narrow permissions if needed.
+2. **Assess scope:** Determine the type of secret, related resources, lifetime, and places where state/plans/logs may have been copied.
+3. **Rotate or revoke:** Change passwords, revoke tokens, replace private keys/certificates, or revoke exposed credentials. Do not merely delete the string from the file and consider the incident closed.
+4. **Fix the data path:** Update the configuration to reduce secret storage; consider ephemeral values and write-only arguments if supported.
+5. **Handle copies:** Per retention policy, handle old state versions, backups, saved plans, artifacts, and logs. Old copies may still contain the old values.
+6. **Verify:** Generate a new plan, confirm the old credential is no longer in use, and record updated access permissions.
+7. **Document the incident:** Record details needed for audit without copying the secret into tickets or reports.
 
-Không sửa trực tiếp JSON state bằng trình soạn thảo để xóa một trường nhạy cảm. State có cấu trúc và metadata riêng; chỉnh sửa thủ công có thể làm hỏng ánh xạ hoặc khiến Terraform hiểu sai tài nguyên. Dùng quy trình state operation được hỗ trợ và phối hợp với owner của backend.
+Do not directly edit state JSON with an editor to remove a sensitive field. State has its own structure and metadata; manual edits can break mappings or cause Terraform to misinterpret resources. Use supported state operation procedures and coordinate with the backend owner.
 
-Nếu secret đã commit vào Git, thêm `.gitignore` không xóa nội dung khỏi commit history hoặc clone của người khác. Ưu tiên revoke/rotate secret ngay, sau đó xử lý repository history và các bản sao theo quy trình bảo mật.
+If a secret was committed to Git, adding `.gitignore` does not remove contents from commit history or others' clones. Prioritize revoking/rotating the secret immediately, then clean repository history and copies following security procedures.
 
-## Checklist bảo vệ dữ liệu nhạy cảm
+## Checklist for protecting sensitive data
 
-- [ ] Xác định resource, data source và output nào có thể chứa secret.
-- [ ] Kiểm tra provider schema để biết thuộc tính nào được đánh dấu sensitive hoặc write-only.
-- [ ] Đánh dấu input/output sensitive để giảm hiển thị vô tình.
-- [ ] Không tạo output secret nếu không có nhu cầu rõ ràng.
-- [ ] Ưu tiên secret manager/workload identity thay cho secret hard-code.
-- [ ] Dùng ephemeral variable và write-only argument khi phiên bản/provider hỗ trợ và ngữ cảnh phù hợp.
-- [ ] Bảo vệ local state, remote state, state backup và state versions.
-- [ ] Bật mã hóa, access control, audit và locking phù hợp cho backend.
-- [ ] Hạn chế quyền đọc backend; remote state consumer chỉ nên có quyền cần thiết.
-- [ ] Không để state, plan hoặc JSON output trong Git, log hoặc artifact công khai.
-- [ ] Giới hạn quyền và thời hạn lưu của saved plan cùng CI artifacts.
-- [ ] Có quy trình rotate/revoke credential khi phát hiện secret bị lộ.
+- [ ] Identify which resources, data sources, and outputs may contain secrets.
+- [ ] Check provider schemas to see which attributes are marked sensitive or write-only.
+- [ ] Mark inputs/outputs sensitive to reduce accidental display.
+- [ ] Do not create secret outputs unless clearly required.
+- [ ] Prefer secret managers/workload identity over hardcoded secrets.
+- [ ] Use ephemeral variables and write-only arguments when supported by version/provider and appropriate for context.
+- [ ] Protect local state, remote state, state backups, and state versions.
+- [ ] Enable encryption, access control, auditing, and locking appropriate for the backend.
+- [ ] Restrict backend read permissions; remote state consumers should only have necessary permissions.
+- [ ] Do not leave state, plans, or JSON outputs in Git, logs, or public artifacts.
+- [ ] Limit permissions and retention periods of saved plans and CI artifacts.
+- [ ] Maintain a procedure to rotate/revoke credentials when a secret is found exposed.
 
-## Lỗi thường gặp và cách xử lý
+## Common errors and solutions
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Solution |
 |---|---|---|
-| Secret bị lộ dù variable có `sensitive = true` | Sensitive chỉ che hiển thị; giá trị vẫn được lưu khi resource/provider cần | Bảo vệ state/plan và xem xét ephemeral hoặc write-only nếu hỗ trợ |
-| `terraform output` hiển thị dấu che nhưng JSON có giá trị rõ | JSON output phục vụ máy đọc và có thể chứa sensitive value | Không ghi JSON output vào log; giới hạn quyền và xử lý như secret |
-| Remote state consumer đọc được nhiều dữ liệu hơn dự kiến | Backend permission cho phép đọc toàn bộ state object | Dùng kênh chia sẻ giá trị hẹp hơn hoặc tách state và quyền truy cập |
-| Secret vẫn còn sau khi đổi password | State version, backup, plan artifact hoặc log cũ còn giữ giá trị | Xử lý tất cả bản sao theo retention và access policy; xác minh rotate/revoke |
-| `.gitignore` đã có nhưng state vẫn nằm trong Git | File đã được tracking hoặc commit trước đó | Gỡ khỏi tracking/history theo quy trình và rotate secret đã lộ |
-| Không thể dùng ephemeral variable ở resource attribute | Ngữ cảnh đó yêu cầu giá trị được lưu trong state | Dùng write-only argument nếu provider hỗ trợ hoặc thiết kế lại luồng secret |
-| State locking được bật nhưng người không liên quan vẫn đọc state | Locking kiểm soát ghi đồng thời, không phải quyền đọc | Sửa IAM/backend access policy và audit quyền truy cập |
+| Secret exposed despite variable having `sensitive = true` | Sensitive only masks display; value is still stored when required by resource/provider | Protect state/plans and consider ephemeral or write-only if supported |
+| `terraform output` shows masked values but JSON has cleartext | JSON output is machine-readable and may include sensitive values | Do not write JSON output to logs; restrict permissions and treat as secrets |
+| Remote state consumer can read more data than expected | Backend permissions allow reading the entire state object | Use a narrower value-sharing channel or separate states and access permissions |
+| Secret still remains after password rotation | Old state versions, backups, plan artifacts, or logs still hold the value | Address all copies per retention and access policy; verify rotation/revocation |
+| `.gitignore` exists but state is still in Git | File was previously tracked or committed | Remove from tracking/history per procedure and rotate exposed secrets |
+| Cannot use ephemeral variable in a resource attribute | That context requires the value to be stored in state | Use a write-only argument if provider supports it or redesign the secret flow |
+| State locking is enabled but unrelated users still read state | Locking controls concurrent writes, not read permissions | Fix IAM/backend access policies and audit access permissions |
 
-## Bài tự kiểm tra
+## Self-check questions
 
-1. Vì sao Terraform state có thể chứa mật khẩu dù mật khẩu không được viết trực tiếp trong file `.tf`?
-2. `sensitive = true` khác gì với `ephemeral = true`?
-3. Vì sao saved plan và state backup cũng phải được bảo vệ như state chính?
-4. Những lệnh nào có thể xuất sensitive value ở dạng JSON hoặc raw text?
-5. Vì sao `terraform_remote_state` có thể mở rộng quyền đọc vượt quá các output mà consumer sử dụng?
-6. Khi secret đã xuất hiện trong state hoặc Git history, vì sao rotate/revoke quan trọng hơn chỉ xóa file?
-7. Write-only argument cần điều kiện gì từ Terraform và provider để giảm lưu secret?
+1. Why can Terraform state contain passwords even when passwords are not written directly in `.tf` files?
+2. How does `sensitive = true` differ from `ephemeral = true`?
+3. Why must saved plans and state backups also be protected like the primary state?
+4. Which commands can output sensitive values in JSON or raw text?
+5. Why can `terraform_remote_state` broaden read permissions beyond the outputs a consumer uses?
+6. When a secret has appeared in state or Git history, why is rotating/revoking more important than just deleting the file?
+7. What conditions from Terraform and providers does a write-only argument require to reduce secret storage?
 
-Bạn hoàn thành bài khi có thể lần theo đường đi của một secret từ input hoặc provider tới resource, output, plan và state; giải thích đúng giới hạn của sensitive; và đề xuất cách bảo vệ backend cùng bản sao liên quan.
+You have completed this lesson when you can trace the path of a secret from input or provider to resources, outputs, plans, and state; accurately explain the limits of `sensitive`; and propose ways to protect the backend and related copies.
 
-Trong module Terraform, state là dữ liệu vận hành có thể chứa thông tin xác thực và cấu hình nội bộ. Hãy mặc định state, backup và saved plan cần được bảo vệ; giảm dữ liệu nhạy cảm được lưu khi có cơ chế phù hợp; đồng thời duy trì quy trình rotate/revoke để xử lý secret đã bị lộ.
+In the Terraform module, state is operational data that can contain credentials and internal configurations. Assume by default that state, backups, and saved plans require protection; minimize stored sensitive data when appropriate mechanisms exist; and maintain rotation/revocation procedures to handle exposed secrets.

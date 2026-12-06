@@ -1,66 +1,66 @@
-# Tránh trì hoãn kích hoạt ứng phó vì muốn biết ngay nguyên nhân gốc
+# Avoiding Delaying Response Activation to Find Root Cause Immediately
 
-Một dịch vụ thanh toán bắt đầu tăng timeout. Dashboard chưa chỉ ra nguyên nhân: database có vẻ bình thường, provider chưa công bố outage, còn log ứng dụng chỉ cho thấy một phần request thất bại. Đội trực dành mười phút để tìm câu trả lời chắc chắn trước khi gọi Incident Commander. Trong lúc đó, retry tăng, queue backlog phình ra và số giao dịch ở trạng thái UNKNOWN tiếp tục tăng.
+A payment service begins seeing rising timeouts. Dashboards do not yet pinpoint a cause: the database looks normal, the provider has not announced an outage, and application logs show only a subset of requests failing. The on-call team spends ten minutes trying to find a definitive answer before paging the Incident Commander. Meanwhile, retries surge, queue backlogs swell, and transactions in the `UNKNOWN` state keep climbing.
 
-Khi đội tuyên bố incident và mở workstream ứng phó, họ chưa biết root cause. Họ vẫn có thể bảo vệ người dùng: xác nhận phạm vi, giảm retry, giới hạn traffic vào dependency đang suy giảm, bảo toàn dữ liệu, phân công người điều tra và cập nhật stakeholder. Chẩn đoán sẽ tiếp tục khi response đã được tổ chức.
+When a team declares an incident and opens response workstreams, they do not yet know the root cause. They can still protect users: confirm scope, throttle retries, bound traffic into a degrading dependency, preserve data, assign investigators, and update stakeholders. Diagnosis continues once the response is organized.
 
-**Kích hoạt ứng phó** là quyết định huy động cơ chế, vai trò và quyền hạn cần thiết để đánh giá, điều phối và giảm tác động của một sự kiện có khả năng là incident. **Xác định nguyên nhân gốc** là một hoạt động điều tra cần evidence và có thể kéo dài. Hai việc liên quan nhưng không cần hoàn thành theo thứ tự: response có thể bắt đầu khi nguyên nhân còn chưa rõ.
+**Response activation** is the decision to mobilize the mechanisms, roles, and authority needed to assess, coordinate, and mitigate a potential incident. **Root-cause identification** is an investigative activity requiring evidence that can take considerable time. The two are related, yet do not have to finish sequentially: response can start while the cause remains unclear.
 
-Bài **“Tránh trì hoãn kích hoạt ứng phó vì muốn biết ngay nguyên nhân gốc”** thuộc chương **Tiếp nhận và đánh giá**, module **DEVOPS_INCIDENT_MANAGEMENT**. Bài hướng dẫn nhận diện trigger dựa trên triệu chứng, tác động và rủi ro; kích hoạt với severity tạm thời; tổ chức response và investigation song song; áp dụng hành động sớm có giới hạn; truyền thông trung thực khi chưa biết nguyên nhân; và điều chỉnh mức ứng phó khi có evidence mới.
+The lesson **"Avoiding Delaying Response Activation to Find Root Cause Immediately"** belongs to the **Intake and Triage** chapter of module **DEVOPS_INCIDENT_MANAGEMENT**. It teaches how to recognize triggers based on symptoms, impact, and risk; activate with a provisional severity; run response and investigation in parallel; take bounded early actions; communicate honestly when the cause is unknown; and adjust response posture as new evidence arrives.
 
-> **Nguyên tắc:** Cần đủ thông tin để quyết định có nguy cơ đáng kể cần điều phối hay không; không cần đủ thông tin để giải thích chính xác vì sao nó xảy ra. Kích hoạt sớm theo policy, giữ severity tạm thời có thể điều chỉnh, rồi tiếp tục xác minh trong một workstream riêng.
+> **Principle:** You need enough information to decide whether a significant risk requires coordination; you do not need enough information to explain exactly why it happened. Activate early per policy, keep a provisional severity open to adjustment, and continue verification in a dedicated workstream.
 
-Các severity, ngưỡng, thời gian và vai trò trong ví dụ chỉ nhằm minh họa. Dùng incident policy, SLO, security/data procedures và quyền hạn thực tế của tổ chức. Không có một ngưỡng chung phù hợp với mọi dịch vụ.
+Severities, thresholds, durations, and roles in examples are illustrative only. Apply your organization's real incident policies, SLIs/SLOs, security/data procedures, and decision authority. No single threshold fits every service.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After completing this lesson, you can:
 
-1. Phân biệt quyết định kích hoạt ứng phó với kết luận về nguyên nhân gốc.
-2. Nhận diện các trigger dựa trên triệu chứng, user impact, data/security risk và xu hướng.
-3. Chọn severity ban đầu theo tác động và rủi ro, đồng thời ghi rõ mức độ bất định.
-4. Kích hoạt Incident Command và phân công response workstreams khi nguyên nhân chưa rõ.
-5. Chạy điều tra và giảm thiểu song song mà không làm xung đột quyết định.
-6. Phân biệt hành động đánh giá an toàn, containment có thể đảo ngược và thay đổi rủi ro cao.
-7. Tránh các anti-pattern như chờ provider xác nhận, chờ log đầy đủ hoặc chờ root cause.
-8. Truyền thông rõ điều đã biết, chưa biết, tác động và thời điểm cập nhật tiếp theo.
-9. Escalate, de-escalate và đóng incident theo evidence và policy.
-10. Ghi lại decision, assumption, risk và điều kiện đánh giá lại.
+1. Separate the decision to activate response from concluding root cause.
+2. Recognize triggers grounded in symptoms, user impact, data/security risks, and trends.
+3. Choose an initial severity based on impact and risk while explicitly recording uncertainty.
+4. Activate Incident Command and assign response workstreams while the cause is unknown.
+5. Run investigation and mitigation in parallel without conflicting decisions.
+6. Distinguish safe assessment actions, reversible containment, and high-risk changes.
+7. Avoid anti-patterns such as waiting for provider confirmation, waiting for complete logs, or waiting for root cause.
+8. Communicate clearly what is known, what is unknown, impact, and next update time.
+9. Escalate, de-escalate, and close incidents according to evidence and policy.
+10. Document decisions, assumptions, risks, and reassessment conditions.
 
-## 2. Hai quyết định khác nhau: ứng phó và chẩn đoán
+## 2. Two Distinct Decisions: Response vs. Diagnosis
 
-### 2.1. Kích hoạt trả lời câu hỏi “có cần tổ chức response ngay không?”
+### 2.1. Activation Answers "Do We Need to Organize Response Now?"
 
-Khi nhận thấy dấu hiệu đáng tin về tác động hoặc rủi ro, người trực cần quyết định:
-- Có cần mở incident record?
-- Có cần gọi Incident Commander hoặc người điều phối?
-- Có cần huy động service owner, platform, data, security hoặc provider liaison?
-- Có cần bảo toàn evidence trước khi mất?
-- Có hành động an toàn nào cần thực hiện ngay?
-- Có cần thông báo cho stakeholder hoặc khách hàng?
+Upon noticing credible signs of impact or risk, the responder must decide:
+- Should an incident record be opened?
+- Should an Incident Commander or coordinator be paged?
+- Should service owners, platform, data, security, or provider liaisons be mobilized?
+- Does time-sensitive evidence need preservation before it expires?
+- Are there safe protective actions needed immediately?
+- Do stakeholders or customers need an update?
 
-Các câu hỏi này dựa trên tác động, xu hướng và mức rủi ro nếu chờ thêm.
+These questions hinge on impact, trend, and the risk of waiting longer.
 
-### 2.2. Chẩn đoán trả lời câu hỏi “điều gì tạo ra sự kiện?”
+### 2.2. Diagnosis Answers "What Created This Event?"
 
-Điều tra có thể cần:
-- Correlate logs, metrics và traces.
-- So sánh deployment/config/runtime state.
-- Kiểm tra dependency/provider.
-- Đối chiếu ledger, queue và data invariants.
-- Thử giả thuyết trong môi trường phù hợp.
-- Xác định contributing factors và causal chain.
+Investigation may require:
+- Correlating logs, metrics, and traces.
+- Comparing deployment/config/runtime states.
+- Checking dependencies/providers.
+- Reconciling ledgers, queues, and data invariants.
+- Testing hypotheses in appropriate environments.
+- Establishing contributing factors and the causal chain.
 
-Điều tra có thể cần nhiều người và nhiều giờ. Không nên để thời gian điều tra trì hoãn việc bảo vệ người dùng khi trigger ứng phó đã đạt.
+Investigation can take many people and many hours. Investigation duration must never delay protecting users once response triggers are met.
 
-### 2.3. Response và diagnosis chạy song song
+### 2.3. Response and Diagnosis Run in Parallel
 
 ~~~mermaid
 flowchart TD
-    A["Signal, report hoặc anomaly"] --> B["Đánh giá nhanh impact và risk"]
-    B --> C{"Đạt trigger ứng phó?"}
-    C -- "Có" --> D["Declare / activate response"]
-    C -- "Chưa" --> E["Theo dõi có timebox và owner"]
+    A["Signal, report, or anomaly"] --> B["Rapidly assess impact and risk"]
+    B --> C{"Response trigger met?"}
+    C -- "Yes" --> D["Declare / activate response"]
+    C -- "No" --> E["Monitor with timebox and owner"]
     D --> F["Incident Command, roles, communications"]
     D --> G["Containment / mitigation assessment"]
     D --> H["Evidence preservation"]
@@ -70,524 +70,525 @@ flowchart TD
     H --> J
     J --> L["Update severity and response plan"]
     K --> L
-    E --> M{"Trigger mới hoặc risk tăng?"}
-    M -- "Có" --> D
-    M -- "Không" --> N["Routine monitoring / close assessment"]
+    E --> M{"New trigger or rising risk?"}
+    M -- "Yes" --> D
+    M -- "No" --> N["Routine monitoring / close assessment"]
 ~~~
 
-Mục tiêu là không để một nhánh chặn nhánh kia. Người điều phối giữ bức tranh chung; technical workstream tìm nguyên nhân; mitigation workstream giảm tác động; evidence workstream bảo toàn thông tin.
+The goal is preventing one track from blocking another. The coordinator holds the big picture; the technical workstream seeks causes; the mitigation workstream reduces impact; the evidence workstream safeguards information.
 
-## 3. Vì sao chờ root cause làm response chậm?
+## 3. Why Waiting for Root Cause Slows Down Response
 
-### 3.1. Nguyên nhân chưa rõ là trạng thái bình thường lúc đầu
+### 3.1. An Unclear Cause Is Normal at the Beginning
 
-Trong những phút đầu:
-- Telemetry có thể thiếu, trễ hoặc mâu thuẫn.
-- Nhiều dependency có triệu chứng giống nhau.
-- Provider chưa cập nhật status.
-- Một thay đổi gần thời điểm incident có thể chỉ là tương quan.
-- User impact có thể xuất hiện trước alert.
-- Dữ liệu có thể ở trạng thái pending/unknown.
+In the opening minutes:
+- Telemetry may be missing, delayed, or conflicting.
+- Multiple dependencies show similar symptoms.
+- Providers have not updated status pages.
+- A recent change near the incident may be mere correlation.
+- User impact may surface before alerts fire.
+- Data may sit in a pending/unknown state.
 
-Yêu cầu root cause trước khi declare tạo ra một điều kiện không thể bảo đảm trong thời gian ngắn.
+Requiring root cause before declaring creates a precondition that cannot be guaranteed quickly.
 
-### 3.2. Tìm nguyên nhân có thể tiêu tốn thời gian quan trọng
+### 3.2. Hunting the Cause Consumes Precious Time
 
-Ví dụ:
-- Chạy nhiều truy vấn sâu trong khi queue tiếp tục tăng.
-- Chờ team khác xác nhận mới gọi Incident Commander.
-- Thử nhiều giả thuyết đồng thời trên production.
-- Tranh luận xem provider hay application gây lỗi.
-- Đợi đủ logs trước khi bảo toàn các trace sắp hết retention.
+Examples:
+- Running deep queries while queues keep growing.
+- Waiting for another team to confirm before paging the Incident Commander.
+- Testing multiple hypotheses concurrently in production.
+- Debating whether the provider or application caused the errors.
+- Waiting for full logs before preserving short-retention traces.
 
-Các hoạt động này có thể hữu ích sau khi đã phân công và giới hạn phạm vi. Nếu làm trước activation, chúng dễ kéo dài thời gian tới hành động giảm tác động.
+These activities become helpful once assigned and bounded. Done prior to activation, they stretch the time to protective action.
 
-### 3.3. Chậm kích hoạt làm tăng coordination cost
+### 3.3. Delayed Activation Increases Coordination Cost
 
-Khi chưa có incident structure:
-- Nhiều người cùng đưa ra thay đổi mà không có owner.
-- Không ai tổng hợp severity và user impact.
-- Thông tin bị phân tán ở nhiều chat.
-- Quyết định không có log hoặc không rõ authority.
-- Workstream điều tra và mitigation có thể cản trở nhau.
-- Stakeholder nhận các thông điệp khác nhau.
+Without an incident structure:
+- Multiple people push changes without a unified owner.
+- Nobody consolidates severity and user impact.
+- Information fragments across multiple chat threads.
+- Decisions lack logs or clear authority.
+- Investigation and mitigation tracks collide.
+- Stakeholders receive conflicting messages.
 
-Kích hoạt không tự sửa lỗi kỹ thuật, nhưng tạo cơ chế để đội hành động phối hợp.
+Activation does not fix technical bugs on its own, yet establishes the mechanism for coordinated action.
 
-### 3.4. Activation không đồng nghĩa kết luận có lỗi nghiêm trọng
+### 3.4. Activation Does Not Mean Concluding Severe Faults
 
-Declare incident là quyết định vận hành theo ngưỡng rủi ro. Sau khi có evidence, incident có thể được hạ severity, chuyển sang monitoring hoặc đóng nếu không còn điều kiện. Một activation thận trọng có thể là quyết định đúng ngay cả khi giả thuyết ban đầu không được xác nhận.
+Declaring an incident is an operational risk-threshold decision. Once evidence arrives, an incident can be downgraded, moved to monitoring, or closed if conditions no longer hold. A cautious activation can still be the right decision even if initial hypotheses turn out unfounded.
 
-## 4. Trigger dựa trên symptom, impact và risk
+## 4. Triggers Based on Symptoms, Impact, and Risk
 
-Không chờ root cause. Dùng tín hiệu quan sát được và hậu quả có thể xảy ra.
+Do not wait for root cause. Rely on observable signals and potential consequences.
 
-### 4.1. User/service symptoms
+### 4.1. User/Service Symptoms
 
-- Tỷ lệ success của hành trình trọng yếu giảm.
-- Latency tăng vượt ngưỡng hoặc tăng nhanh.
-- Một region, tenant hoặc cohort không thể sử dụng dịch vụ.
-- Error/timeout tăng liên tục.
-- Queue age/backlog vượt giới hạn vận hành.
-- Authentication, checkout, order hoặc data retrieval không hoàn tất.
-- Customer/support report xác nhận symptom chưa được telemetry phát hiện.
+- Critical journey success rate drops.
+- Latency exceeds thresholds or climbs rapidly.
+- A region, tenant, or cohort cannot use the service.
+- Errors/timeouts increase steadily.
+- Queue age/backlog breaches operational limits.
+- Authentication, checkout, ordering, or data retrieval fails to complete.
+- Customer/support reports confirm symptoms missed by telemetry.
 
-### 4.2. Data integrity và transaction risk
+### 4.2. Data Integrity and Transaction Risks
 
-- Giao dịch ở trạng thái UNKNOWN tăng.
-- Duplicate, missing hoặc out-of-order records xuất hiện.
-- Ledger và provider state không khớp.
-- Replication lag hoặc migration có nguy cơ gây mất dữ liệu.
-- Retry/replay có thể tạo side effect lặp.
-- Không thể xác nhận một thao tác ghi đã commit hay chưa.
+- Transactions in `UNKNOWN` state increase.
+- Duplicate, missing, or out-of-order records appear.
+- Ledger and provider states diverge.
+- Replication lag or migrations risk data loss.
+- Retries/replays could trigger duplicate side effects.
+- Unable to confirm whether a write operation committed.
 
-### 4.3. Security/privacy risk
+### 4.3. Security/Privacy Risks
 
-- Credential/token nghi bị lộ hoặc sử dụng bất thường.
-- Quyền truy cập trái phép hoặc privilege escalation.
-- Security control bị tắt, bypass hoặc hoạt động sai.
-- Dữ liệu nhạy cảm có thể bị truy cập hoặc gửi sai nơi.
-- Break-glass access không có owner/audit rõ.
-- Security team yêu cầu activation theo policy.
+- Credentials/tokens suspected exposed or abnormally used.
+- Unauthorized access or privilege escalation.
+- Security controls disabled, bypassed, or malfunctioning.
+- Sensitive data potentially accessed or sent to the wrong place.
+- Break-glass access lacking clear owner/audit.
+- Security team requests activation per policy.
 
-Security incident cần đi theo quy trình chuyên biệt và quyền truy cập phù hợp. Không đợi có đủ bằng chứng forensic mới kích hoạt security response khi policy trigger đã đạt.
+Security incidents must follow dedicated procedures and access controls. Do not wait for full forensic proof before activating security response when policy triggers are met.
 
-### 4.4. Capacity và dependency risk
+### 4.4. Capacity and Dependency Risks
 
-- CPU, memory, connection pool hoặc thread pool tiến gần giới hạn.
-- Retry storm, queue growth hoặc saturation có xu hướng khuếch đại.
-- Dependency chính suy giảm và fallback không đủ capacity.
-- Failover không hoạt động hoặc có nguy cơ split-brain.
-- Một control bảo vệ đang bị vô hiệu hóa.
-- Tình trạng có thể lan sang service/region khác.
+- CPU, memory, connection pools, or thread pools approach limits.
+- Retry storms, queue growth, or saturation show amplification trends.
+- Core dependencies degrade and fallbacks lack capacity.
+- Failover fails or carries split-brain risk.
+- A protective control is disabled.
+- Conditions threaten to spill into other services/regions.
 
-### 4.5. Near miss
+### 4.5. Near Misses
 
-Có thể kích hoạt review/response nhẹ hoặc đầy đủ khi:
-- Một guardrail vừa ngăn hành động có blast radius lớn.
-- Một lần failover suýt gây data loss.
-- Một credential bị phát hiện trước khi bị khai thác.
-- Một sự kiện có thể gây impact nghiêm trọng nếu tải tăng.
-- Nhiều tín hiệu cho thấy control đang suy yếu.
+A lightweight or full review/response may be warranted when:
+- A guardrail just blocked an action with large blast radius.
+- A failover narrowly avoided data loss.
+- An exposed credential was caught prior to exploitation.
+- An event could cause severe impact under higher load.
+- Multiple signals show controls weakening.
 
-Không cần đợi thiệt hại xảy ra mới điều phối việc bảo vệ hệ thống.
+You do not have to wait for damage to occur before coordinating system protection.
 
-## 5. Đánh giá nhanh khi chưa có root cause
+## 5. Rapid Assessment When Root Cause Is Unknown
 
-Một initial assessment tốt cần đủ ngắn để hành động, nhưng có cấu trúc để không bỏ qua rủi ro.
+An initial assessment must be brief enough for action yet structured enough not to miss risks.
 
-### 5.1. Sáu câu hỏi đầu tiên
+### 5.1. First Six Questions
 
-1. **What is affected?** Service, journey, region, tenant, data hoặc security boundary nào?
-2. **How bad is it now?** Số lượng, tỷ lệ, thời gian, xu hướng và mức độ trọng yếu?
-3. **Could it get worse?** Retry, saturation, fan-out, data side effect hoặc blast radius?
-4. **What is known?** Các fact có nguồn và timestamp?
-5. **What is unknown?** Giả thuyết và khoảng trống nào cần xác minh?
-6. **What must happen now?** Declare, protect, preserve, communicate hoặc escalate?
+1. **What is affected?** Which service, journey, region, tenant, data, or security boundary?
+2. **How bad is it now?** Counts, rates, duration, trend, and criticality?
+3. **Could it get worse?** Retries, saturation, fan-out, data side effects, or blast radius?
+4. **What is known?** Facts with sources and timestamps?
+5. **What is unknown?** Hypotheses and gaps requiring verification?
+6. **What must happen now?** Declare, protect, preserve, communicate, or escalate?
 
-### 5.2. Phân biệt fact, hypothesis và unknown
+### 5.2. Separating Facts, Hypotheses, and Unknowns
 
-| Loại | Ví dụ | Cách dùng |
+| Category | Example | Usage |
 |---|---|---|
-| **Fact** | Checkout success giảm từ 99,8% xuống 91% trong region A | Gắn source và time window |
-| **Hypothesis** | Retry policy khuếch đại provider latency | Giao owner kiểm tra |
-| **Unknown** | 74 giao dịch đã được provider commit hay chưa | Giữ trạng thái UNKNOWN, không retry mù |
-| **Decision** | Pause promotion ở canary | Ghi authority, scope và lý do |
-| **Risk** | Retry tiếp có thể tạo duplicate side effect | Chọn containment phù hợp |
+| **Fact** | Checkout success dropped from 99.8% to 91% in region A | Attach source and time window |
+| **Hypothesis** | Retry policy amplifies provider latency | Assign owner to verify |
+| **Unknown** | Whether 74 transactions were committed by the provider | Keep `UNKNOWN` status, no blind retries |
+| **Decision** | Pause canary promotion | Record authority, scope, and rationale |
+| **Risk** | Further retries could create duplicate side effects | Select appropriate containment |
 
-Không ghi hypothesis thành root cause. Một fact có thể đúng nhưng chưa đủ để giải thích quan hệ nhân quả.
+Never record a hypothesis as root cause. A fact can be true without explaining causation.
 
-### 5.3. Timebox assessment
+### 5.3. Timebox Assessment
 
-Dùng timebox ngắn theo severity và policy, ví dụ vài phút để:
-- Xác nhận symptom có đáng tin.
-- Ước lượng impact và blast radius.
-- Chọn provisional severity.
-- Quyết định activation và owner.
-- Xác định hành động an toàn đầu tiên.
+Use a short timebox per severity and policy—for example, a few minutes—to:
+- Confirm whether the symptom is reliable.
+- Estimate impact and blast radius.
+- Choose provisional severity.
+- Decide activation and ownership.
+- Identify the first safe action.
 
-Timebox là cơ chế chống phân tích kéo dài, không phải giới hạn thời gian điều tra sau activation.
+A timebox prevents prolonged analysis paralysis, not a cap on post-activation investigation.
 
-## 6. Chọn severity tạm thời
+## 6. Choosing a Provisional Severity
 
-### 6.1. Severity phản ánh impact/risk, không phản ánh độ chắc chắn của root cause
+### 6.1. Severity Reflects Impact/Risk, Not Root-Cause Certainty
 
-Một incident có thể là SEV cao dù nguyên nhân chưa rõ. Một lỗi đã biết nguyên nhân có thể có severity thấp nếu impact nhỏ và được giới hạn. Dùng định nghĩa severity nội bộ.
+An incident can be high SEV even when its cause is unknown. A bug with a known cause can be low severity if impact is minor and contained. Use internal severity definitions.
 
-### 6.2. Các chiều đánh giá
+### 6.2. Evaluation Dimensions
 
-- Customer impact: user, tenant, journey và region.
-- Business impact: giao dịch, doanh thu, vận hành và SLA.
-- Data integrity: loss, corruption, duplicate, unknown state.
-- Security/privacy: access, exposure, credential và control.
-- Duration và trend: đang tăng, ổn định hay giảm.
-- Blast radius: dependency, shared platform, multi-region.
-- Recoverability: có mitigation an toàn không, thời gian phục hồi dự kiến.
-- Uncertainty: thiếu evidence có thể làm rủi ro cao hơn không?
+- Customer impact: users, tenants, journeys, and regions.
+- Business impact: transactions, revenue, operations, and SLAs.
+- Data integrity: loss, corruption, duplicates, unknown states.
+- Security/privacy: access, exposure, credentials, and controls.
+- Duration and trend: worsening, stable, or improving.
+- Blast radius: dependencies, shared platforms, multi-region.
+- Recoverability: whether safe mitigations exist and expected recovery time.
+- Uncertainty: could missing evidence conceal higher risk?
 
-### 6.3. Severity provisional
+### 6.3. Provisional Severity
 
-Ghi:
-- Severity ban đầu và thời điểm.
-- Facts dùng để chọn mức.
-- Unknowns quan trọng.
-- Người/role có quyền xác nhận.
-- Checkpoint đánh giá lại.
-- Điều kiện nâng/hạ severity.
+Record:
+- Initial severity and timestamp.
+- Facts supporting the tier.
+- Critical unknowns.
+- Authorized confirming person/role.
+- Reassessment checkpoint.
+- Conditions for upgrading/downgrading severity.
 
-Không hạ severity chỉ vì chưa tìm thấy root cause hoặc dashboard tổng hợp đang xanh nếu data/security residuals còn tồn.
+Never lower severity simply because root cause is not yet found or aggregate dashboards look green while data/security residuals remain.
 
-### 6.4. Ví dụ ma trận kích hoạt
+### 6.4. Illustrative Activation Matrix
 
-| Tình huống | Quyết định ban đầu tham khảo | Lý do |
+| Situation | Reference Initial Decision | Rationale |
 |---|---|---|
-| Một hành trình trọng yếu ngừng trên nhiều region | Declare và gọi IC ngay | User impact lớn, cần coordination |
-| Success giảm nhẹ, không có data/security risk, tự hồi phục | Theo dõi có owner/timebox hoặc lightweight response | Chưa đạt trigger lớn theo policy |
-| Giao dịch UNKNOWN tăng và retry có thể tạo duplicate | Declare, huy động Data/Payment/IC | Data integrity risk |
-| Nghi credential exposure | Kích hoạt Security response theo policy | Rủi ro bảo mật có thể cần containment ngay |
-| Một canary guardrail dừng rollout, không có user impact | Đánh giá near miss, giữ evidence và review | Cần xác định control đã hoạt động ra sao |
+| Critical journey down across multiple regions | Declare and engage IC immediately | Large user impact, needs coordination |
+| Minor success dip, no data/security risk, self-recovered | Monitor with owner/timebox or lightweight response | Policy trigger for major response not met |
+| `UNKNOWN` transactions rising and retries risk duplicates | Declare, mobilize Data/Payment/IC | Data integrity risk |
+| Suspected credential exposure | Activate Security response per policy | Security risk may need immediate containment |
+| Canary guardrail halts rollout, zero user impact | Assess near miss, preserve evidence, review | Verify how controls behaved |
 
-Ma trận này minh họa tư duy; không thay thế severity matrix chính thức.
+This matrix illustrates reasoning; it does not replace official severity matrices.
 
-## 7. Kích hoạt response khi chưa biết nguyên nhân
+## 7. Activating Response While Cause Is Unknown
 
-### 7.1. Kích hoạt là quyết định có thời điểm
+### 7.1. Activation Is a Timestamped Decision
 
-Một activation record tối thiểu cần:
-- Incident ID và thời điểm declare.
-- Symptom/trigger đã quan sát.
-- Scope và impact sơ bộ.
-- Severity tạm thời.
-- Người/role declare theo policy.
-- Incident Commander hoặc người điều phối.
-- Workstreams và owner ban đầu.
-- Các hành động tức thời đã được cho phép.
-- Unknowns và checkpoint đánh giá lại.
+A minimum activation record requires:
+- Incident ID and declaration timestamp.
+- Observed symptom/trigger.
+- Preliminary scope and impact.
+- Provisional severity.
+- Declaring person/role per policy.
+- Assigned Incident Commander or coordinator.
+- Initial workstreams and owners.
+- Authorized immediate actions.
+- Unknowns and reassessment checkpoint.
 
-Không cần chờ điền đủ mọi trường. Có thể mở record với thông tin tối thiểu rồi bổ sung.
+Do not wait to populate every field. Open the record with minimum facts and enrich afterward.
 
-### 7.2. Ai có thể kích hoạt?
+### 7.2. Who Can Activate?
 
-Tổ chức cần quy định quyền declare rõ ràng. Thông thường:
-- On-call có quyền gọi response theo trigger đã định nghĩa.
-- Service owner hoặc technical lead có thể yêu cầu activation.
-- Security, data protection hoặc operations có thể kích hoạt quy trình chuyên biệt.
-- Incident Commander nhận quyền điều phối sau khi được chỉ định.
-- Người trực không cần tự chứng minh root cause trước khi escalate.
+Organizations must define declaration authority clearly. Typically:
+- On-call responders can activate response when defined triggers are met.
+- Service owners or technical leads can request activation.
+- Security, data protection, or operations can trigger specialized workflows.
+- The Incident Commander assumes coordination authority once designated.
+- Responders do not need to prove root cause before escalating.
 
-Nếu người có quyền phê duyệt không phản hồi, policy nên nêu quyền fallback để bảo vệ người dùng. Không để quy trình chờ một cá nhân duy nhất.
+If an approving authority is unresponsive, policy should define fallback authority to protect users. Never leave workflows blocked on one individual.
 
-### 7.3. Declare trước, refine sau
+### 7.3. Declare First, Refine Later
 
-Khi trigger đạt:
-1. Mở incident record với facts hiện có.
-2. Chỉ định IC hoặc người điều phối tạm thời.
-3. Thông báo severity provisional và scope.
-4. Gọi đúng responder/workstream.
-5. Bảo toàn evidence dễ mất.
-6. Bắt đầu đánh giá containment an toàn.
-7. Đặt checkpoint cập nhật severity và impact.
+When triggers are met:
+1. Open the incident record with available facts.
+2. Designate an IC or temporary coordinator.
+3. Announce provisional severity and scope.
+4. Page required responders/workstreams.
+5. Preserve perishable evidence.
+6. Begin assessing safe containment.
+7. Set checkpoints to update severity and impact.
 
-Sau đó refine severity, scope và causal hypotheses. Không dùng việc refine như điều kiện để bắt đầu response.
+Refine severity, scope, and causal hypotheses afterward. Never use refinement as a prerequisite to starting response.
 
-### 7.4. Khi chưa chắc có phải incident
+### 7.4. When Unsure Whether It Is an Incident
 
-Nếu symptom chưa đủ mạnh:
-- Giao một owner theo dõi.
-- Đặt timebox và ngưỡng escalation cụ thể.
-- Theo dõi trend và phân đoạn theo cohort.
-- Ghi evidence đã xem.
-- Xác định ai sẽ declare nếu trigger đạt.
-- Không để trạng thái “đang điều tra” vô thời hạn.
+If symptoms are not yet strong enough:
+- Assign an owner to watch it.
+- Set a timebox and concrete escalation thresholds.
+- Monitor trends and segment by cohort.
+- Log reviewed evidence.
+- Clarify who will declare if triggers fire.
+- Never leave an issue "investigating" indefinitely.
 
-Nếu impact tăng, data/security risk xuất hiện hoặc không còn đủ khả năng quan sát, escalate theo policy ngay.
+If impact grows, data/security risks emerge, or observability drops, escalate immediately per policy.
 
-## 8. Tổ chức Incident Command sớm
+## 8. Organizing Incident Command Early
 
-Incident Command tạo một điểm điều phối để response không phụ thuộc vào người tìm ra nguyên nhân đầu tiên.
+Incident Command provides a coordination hub so response does not depend on whoever spots the root cause first.
 
-### 8.1. Vai trò tối thiểu
+### 8.1. Minimum Roles
 
-| Vai trò | Trách nhiệm trong giai đoạn đầu |
+| Role | Early-Stage Responsibility |
 |---|---|
-| **Incident Commander (IC)** | Chọn ưu tiên, giữ situational awareness, điều phối và quyết định escalation |
-| **Technical Lead** | Điều phối điều tra kỹ thuật và đề xuất mitigation |
-| **Operations/mitigation lead** | Thực hiện containment/mitigation đã được thống nhất |
-| **Scribe** | Ghi timeline, decision log, actions, owners và unknowns |
-| **Communications lead** | Chuẩn bị cập nhật nội bộ/khách hàng theo policy |
-| **Workstream owner** | Chịu trách nhiệm một phạm vi như database, network, payment hoặc security |
+| **Incident Commander (IC)** | Sets priorities, holds situational awareness, coordinates, decides escalations |
+| **Technical Lead** | Coordinates technical investigation and proposes mitigations |
+| **Operations/mitigation lead** | Executes agreed containment/mitigations |
+| **Scribe** | Records timeline, decision log, actions, owners, and unknowns |
+| **Communications lead** | Prepares internal/customer updates per policy |
+| **Workstream owner** | Owns a specific scope such as database, network, payment, or security |
 
-Một người có thể kiêm nhiều vai trong incident nhỏ, nhưng IC cần có thời gian giữ bức tranh chung. Khi tải tăng, tách vai trò.
+One person can cover multiple roles in small incidents, yet the IC needs bandwidth to hold the big picture. Split roles as load grows.
 
-### 8.2. IC không cần biết root cause để chỉ huy
+### 8.2. An IC Does Not Need Root Cause to Command
 
-IC cần biết:
-- Impact hiện tại và xu hướng.
-- Severity và trigger.
-- Workstream nào đang hoạt động.
-- Hành động nào đang chờ quyết định.
-- Risk/side effect của mitigation.
-- Evidence nào còn thiếu.
-- Mốc cập nhật tiếp theo.
+The IC needs to know:
+- Current impact and trend.
+- Severity and trigger.
+- Which workstreams are active.
+- Which actions await decisions.
+- Mitigation risks/side effects.
+- Missing evidence.
+- Next update milestone.
 
-IC không cần tự chẩn đoán mọi subsystem. Technical Lead và workstream owners cung cấp đánh giá có nguồn.
+The IC does not personally diagnose every subsystem. Technical Leads and workstream owners supply sourced assessments.
 
-### 8.3. Phân công workstream theo câu hỏi
+### 8.3. Assigning Workstreams by Question
 
-Ví dụ với payment timeout:
-- Workstream A: đo checkout impact theo region và cohort.
-- Workstream B: xác định transaction state/UNKNOWN với Data Owner.
-- Workstream C: kiểm tra provider latency, retry và connection pool.
-- Workstream D: xem deploy/config/flag effective state.
-- Workstream E: đánh giá mitigation và capacity.
-- Workstream F: communication và customer support.
+For payment timeouts, for instance:
+- Workstream A: measure checkout impact by region and cohort.
+- Workstream B: determine transaction state/`UNKNOWN` counts with Data Owner.
+- Workstream C: check provider latency, retries, and connection pools.
+- Workstream D: check effective deploy/config/flag states.
+- Workstream E: evaluate mitigations and capacity.
+- Workstream F: communications and customer support.
 
-Mỗi workstream có một owner, câu hỏi rõ, phạm vi, thời hạn cập nhật và kênh báo cáo cho IC.
+Each workstream needs an owner, clear question, scope, update deadline, and reporting channel to the IC.
 
-### 8.4. Tránh nhiều người cùng điều khiển
+### 8.4. Avoid Multiple Concurrent Commanders
 
-- Chỉ định một IC rõ ràng.
-- Thay đổi IC qua handoff có xác nhận.
-- Technical Lead đề xuất hành động; IC điều phối theo quyền hạn policy.
-- Ghi ai phê duyệt hành động rủi ro cao.
-- Không để chat thread trở thành nơi ra lệnh mâu thuẫn.
-- Người thực hiện đọc lại scope và kết quả sau action.
+- Designate one clear IC.
+- Transfer IC via confirmed handoff.
+- Technical Lead proposes actions; IC coordinates per policy authority.
+- Log who approved high-risk actions.
+- Do not let chat threads turn into conflicting commands.
+- Executors read back scope and action outcomes.
 
-## 9. Chạy response và investigation song song
+## 9. Running Response and Investigation in Parallel
 
-### 9.1. Hai workstream có mục tiêu khác nhau
+### 9.1. Two Workstreams with Different Objectives
 
-**Response/mitigation** tập trung:
-- Giảm user impact.
-- Ngăn impact lan rộng.
-- Bảo vệ data/security.
-- Giữ hệ thống trong trạng thái có thể phục hồi.
-- Xác nhận hành động có hiệu quả.
+**Response/mitigation** focuses on:
+- Reducing user impact.
+- Stopping impact spread.
+- Protecting data/security.
+- Keeping the system recoverable.
+- Verifying action effectiveness.
 
-**Investigation** tập trung:
-- Thu thập evidence.
-- Xây và kiểm tra hypotheses.
-- Tìm trigger/contributing conditions.
-- Xác định scope và causal chain.
-- Đề xuất các lựa chọn có căn cứ.
+**Investigation** focuses on:
+- Gathering evidence.
+- Building and testing hypotheses.
+- Finding triggers/contributing conditions.
+- Defining scope and causal chains.
+- Proposing grounded options.
 
-Không dùng investigation để chặn response; cũng không để mitigation tùy tiện phá hủy evidence hoặc làm thay đổi hệ thống mà không ghi nhận.
+Do not let investigation block response; equally, do not let mitigations destroy evidence or alter state without logging.
 
-### 9.2. Giao diện giữa hai workstream
+### 9.2. Interface Between the Two Workstreams
 
-Investigation cần cung cấp:
-- Facts và confidence.
-- Hypothesis đang kiểm tra.
-- Rủi ro nếu tiếp tục trạng thái hiện tại.
-- Những hành động có thể làm mất evidence.
-- Những lựa chọn mitigation có thể kiểm tra.
+Investigation supplies:
+- Facts and confidence.
+- Hypotheses under test.
+- Risks of maintaining current state.
+- Actions that could destroy evidence.
+- Testable mitigation options.
 
-Mitigation cần cung cấp:
-- Action được đề xuất và scope.
+Mitigation supplies:
+- Proposed action and scope.
 - Expected effect.
-- Side effects và reversibility.
-- Preconditions/approval.
-- Verification signal.
-- Stop/rollback condition.
+- Side effects and reversibility.
+- Preconditions/approvals.
+- Verification signals.
+- Stop/rollback conditions.
 
-IC phối hợp khi một hành động ảnh hưởng nhiều workstream.
+The IC coordinates whenever an action impacts multiple workstreams.
 
-### 9.3. Không chạy nhiều giả thuyết trên production cùng lúc
+### 9.3. Do Not Test Multiple Hypotheses Concurrently in Production
 
-Nếu mỗi nhóm thay đổi một biến độc lập, rất khó biết action nào tạo ra kết quả. Dùng change ledger, một người điều phối action, scope nhỏ và verification sau từng bước. Thử nghiệm có nguy cơ cao cần approval và guardrails.
+If multiple teams tweak independent variables at once, it becomes nearly impossible to tell which action caused which result. Use a change ledger, a single action coordinator, small scopes, and verification after each step. High-risk tests need approval and guardrails.
 
-### 9.4. Giữ nhịp cập nhật
+### 9.4. Maintain an Update Cadence
 
-Đặt checkpoint theo severity và tốc độ thay đổi, ví dụ:
-- Impact và trend.
-- Current hypothesis.
+Set checkpoints based on severity and rate of change, covering:
+- Impact and trend.
+- Current hypotheses.
 - Mitigation status.
 - Decisions needed.
 - Next update time.
 
-Không đợi đến khi có root cause mới cập nhật tình hình.
+Never wait for root cause before providing status updates.
 
-## 10. Chọn hành động sớm theo mức rủi ro
+## 10. Choosing Early Actions by Risk Level
 
-Không phải hành động nào cũng cần chờ diagnosis. Nhưng không phải action nào cũng an toàn khi chưa rõ nguyên nhân.
+Not every action has to wait for diagnosis—yet not every action is safe while cause is unknown.
 
-### 10.1. Ba nhóm hành động
+### 10.1. Three Action Categories
 
-| Nhóm | Ví dụ | Cách tiếp cận |
+| Category | Examples | Approach |
 |---|---|---|
-| **Observe/preserve** | Mở incident, snapshot metric, giữ logs, tăng quan sát | Có thể làm sớm nếu không gây thêm tải hoặc lộ dữ liệu |
-| **Bounded/reversible mitigation** | Pause rollout, giảm retry, giới hạn canary, chuyển traffic có kiểm soát | Đánh giá blast radius, owner, rollback path và verification |
-| **High-risk/irreversible change** | Data repair, destructive operation, schema migration, failover có nguy cơ split-brain | Cần evidence, authority, precondition và independent review phù hợp |
+| **Observe/preserve** | Open incident, snapshot metrics, retain logs, increase observability | Can be done early if it adds no significant load or data exposure |
+| **Bounded/reversible mitigation** | Pause rollout, lower retries, cap canary, controlled traffic shift | Evaluate blast radius, owner, rollback path, and verification |
+| **High-risk/irreversible change** | Data repair, destructive ops, schema migration, split-brain-risk failover | Requires evidence, authority, preconditions, and appropriate independent review |
 
-### 10.2. Đánh giá action trước khi thực hiện
+### 10.2. Evaluate Actions Before Execution
 
-Hỏi:
-1. Action nhằm giảm impact nào?
-2. Scope chính xác là gì?
-3. Có thể đảo ngược không?
-4. Có thể làm mất dữ liệu hoặc evidence không?
-5. Có thể tạo duplicate side effect hoặc split-brain không?
-6. Có owner và authority không?
-7. Có signal xác nhận thành công/thất bại?
-8. Nếu xấu đi, điều kiện dừng/rollback là gì?
+Ask:
+1. Which impact does this action target?
+2. What is the exact scope?
+3. Is it reversible?
+4. Could it lose data or evidence?
+5. Could it create duplicate side effects or split-brain?
+6. Are owner and authority confirmed?
+7. Is there a signal verifying success/failure?
+8. If things worsen, what is the stop/rollback condition?
 
-### 10.3. Ưu tiên action có blast radius nhỏ
+### 10.3. Prefer Small-Blast-Radius Actions
 
-- Pause promotion ở canary trước khi rollback toàn fleet.
-- Giảm retry ở một cohort có thể kiểm chứng.
-- Shift traffic theo region nếu capacity và data consistency đã được đánh giá.
-- Disable feature flag theo scope đã xác nhận.
-- Giới hạn worker concurrency thay vì tắt toàn bộ pipeline.
-- Tạm ngừng replay khi transaction state chưa rõ.
+- Pause canary promotion before rolling back the entire fleet.
+- Reduce retries in a verifiable cohort.
+- Shift traffic by region only after checking capacity and data consistency.
+- Disable a feature flag within the confirmed scope.
+- Cap worker concurrency instead of shutting down the whole pipeline.
+- Hold replays while transaction states are uncertain.
 
-Action phải phù hợp kiến trúc và runbook của service. Ví dụ không phải khuyến nghị thực hiện trực tiếp trên production.
+Actions must align with service architecture and runbooks. Examples are not blanket recommendations for direct production execution.
 
-### 10.4. Bảo toàn evidence trước và sau action
+### 10.4. Preserve Evidence Before and After Actions
 
-Ghi:
-- State trước action.
-- Thời điểm và người thực hiện.
+Record:
+- State before the action.
+- Timestamp and executor.
 - Change/config/command reference.
-- Scope thực tế.
-- State sau action.
-- Signal xác minh.
-- Side effects và residuals.
+- Actual scope.
+- State after the action.
+- Verification signal.
+- Side effects and residuals.
 
-Điều này vừa hỗ trợ response vừa giữ khả năng điều tra.
+This supports both live response and later investigation.
 
-## 11. Containment khi nguyên nhân còn chưa rõ
+## 11. Containment While Cause Remains Unclear
 
-### 11.1. Containment nhắm vào đường gây tác động
+### 11.1. Containment Targets the Impact Path
 
-Có thể giới hạn:
-- Traffic hoặc cohort.
-- Một release, feature hoặc config.
-- Retry/replay/concurrency.
-- Một worker, consumer hoặc scheduled job.
-- Một dependency route.
-- Một credential/session/permission.
-- Một data write path.
+You can bound:
+- Traffic or a cohort.
+- A release, feature, or config.
+- Retries/replays/concurrency.
+- A worker, consumer, or scheduled job.
+- A dependency route.
+- A credential/session/permission.
+- A data write path.
 
-Chọn điểm kiểm soát dựa trên symptom và risk. Không tắt một subsystem rộng nếu chưa hiểu hậu quả.
+Pick control points based on symptoms and risk. Never shut down a broad subsystem without understanding the consequences.
 
-### 11.2. Khi nào nên pause?
+### 11.2. When to Pause
 
-Pause có thể phù hợp khi:
-- Promotion tiếp tục làm tăng exposure.
-- Retry đang khuếch đại dependency failure.
-- Job/replay có thể tạo side effect không thể đảo ngược.
-- Data state chưa rõ và thao tác tiếp có thể làm khó reconciliation.
-- Security exposure đang tiếp diễn.
+Pausing may fit when:
+- Rollout promotion continues increasing exposure.
+- Retries amplify a dependency failure.
+- Jobs/replays risk irreversible side effects.
+- Data state is unclear and further operations complicate reconciliation.
+- Security exposure is ongoing.
 
-Ghi rõ pause scope, owner, expiry/review time và điều kiện resume.
+Record pause scope, owner, expiry/review time, and resume criteria.
 
-### 11.3. Khi nào không nên rollback ngay?
+### 11.3. When Not to Roll Back Immediately
 
-Rollback không tự động là lựa chọn an toàn nếu:
-- Schema/data đã thay đổi theo hướng không tương thích.
-- Migration đã ghi dữ liệu mà version cũ không đọc được.
-- Transaction đã phát sinh side effect bên ngoài.
-- Config cũ có thể tạo retry storm hoặc mất capacity.
-- Runtime state không đồng nhất.
-- Rollback sẽ xóa evidence hoặc làm mất khả năng quan sát.
+Rollback is not automatically safe when:
+- Schemas/data changed incompatibly.
+- Migrations wrote data that older versions cannot read.
+- Transactions produced external side effects.
+- Older configs could trigger retry storms or capacity drops.
+- Runtime states are inconsistent.
+- Rollback would wipe evidence or observability.
 
-Trong các trường hợp đó, đánh giá fix-forward, feature disable, traffic isolation hoặc recovery procedure cùng owner.
+In such cases, evaluate fix-forward, feature disables, traffic isolation, or recovery procedures with owners.
 
-### 11.4. Dừng hành động khi verification không đạt
+### 11.4. Stop Actions When Verification Fails
 
-Nếu sau action:
-- Impact không giảm theo dự kiến.
-- Một metric khác xấu đi.
-- Data invariant bị vi phạm.
-- Scope thực tế rộng hơn.
-- Runtime state không đồng nhất.
-- Không thể xác nhận kết quả.
+If after an action:
+- Impact does not drop as expected.
+- Another metric worsens.
+- Data invariants break.
+- Actual scope turns out wider.
+- Runtime state is inconsistent.
+- Outcomes cannot be verified.
 
-Hãy pause bước tiếp theo, báo IC và chọn phương án an toàn theo policy. Không tiếp tục xếp chồng thay đổi chỉ vì đã bắt đầu.
-## 12. Điều tra có kỷ luật khi response đang chạy
+Pause further steps, notify the IC, and pick a safe option per policy. Never keep stacking changes just because you started.
 
-### 12.1. Dùng hypothesis register
+## 12. Disciplined Investigation During Live Response
 
-Mỗi giả thuyết nên có:
-- Mô tả cụ thể và cơ chế dự kiến.
-- Evidence ủng hộ.
-- Evidence phản bác hoặc chưa phù hợp.
-- Phạm vi/time window.
-- Confidence hiện tại.
-- Phép kiểm tra tiếp theo.
-- Owner và checkpoint.
-- Hành động response nào phụ thuộc kết quả.
+### 12.1. Maintain a Hypothesis Register
 
-### 12.2. Phân biệt hypothesis với root cause
+Each hypothesis should capture:
+- Concrete description and expected mechanism.
+- Supporting evidence.
+- Contradicting or inconsistent evidence.
+- Scope/time window.
+- Current confidence.
+- Next verification test.
+- Owner and checkpoint.
+- Which response actions depend on its result.
 
-Ví dụ:
-- Fact: provider latency p99 tăng từ 300 ms lên 2,4 s.
-- Hypothesis: connection pool bị giữ lâu do timeout mới.
-- Evidence cần: pool saturation, trace duration và config effective state.
-- Chưa kết luận: timeout change gây ra toàn bộ incident.
+### 12.2. Separate Hypotheses from Root Cause
 
-Chỉ nâng hypothesis thành kết luận khi evidence hỗ trợ quan hệ và scope. Incident có thể có nhiều contributing factors.
+Example:
+- Fact: provider p99 latency rose from 300 ms to 2.4 s.
+- Hypothesis: connection pools are held longer due to a new timeout.
+- Evidence needed: pool saturation, trace durations, and effective config state.
+- Do not conclude: the timeout change caused the entire incident.
 
-### 12.3. Ưu tiên phép kiểm tra an toàn và phân biệt được giả thuyết
+Promote a hypothesis to a conclusion only when evidence establishes causation and scope. Incidents often involve multiple contributing factors.
 
-Chọn kiểm tra:
-- Không làm tăng tải production đáng kể.
-- Không thay đổi state nếu chỉ cần observe.
-- Có khả năng phân biệt hai giả thuyết cạnh tranh.
-- Có owner và thời hạn.
-- Có cách bảo toàn kết quả.
+### 12.3. Prioritize Safe, Differentiating Tests
 
-Không chạy thử destructive command chỉ để xem điều gì xảy ra.
+Choose checks that:
+- Add minimal production load.
+- Do not alter state when observation suffices.
+- Distinguish between competing hypotheses.
+- Have an owner and deadline.
+- Preserve results.
 
-### 12.4. Dùng giả thuyết để hướng dẫn, không để khóa response
+Never run destructive commands just to see what happens.
 
-Nếu hypothesis A có vẻ mạnh, vẫn giữ awareness về failure modes khác có cùng symptom. Mitigation cần dựa trên risk và observed impact, không chỉ dựa trên giả thuyết chưa xác minh.
+### 12.4. Let Hypotheses Guide, Not Lock, Response
 
-## 13. Escalation và huy động đúng chuyên môn
+Even if hypothesis A looks strong, maintain awareness of other failure modes sharing the same symptom. Mitigations must reflect risk and observed impact, not merely unverified hypotheses.
 
-### 13.1. Escalate theo risk và knowledge gap
+## 13. Escalation and Mobilizing the Right Expertise
 
-Gọi thêm chuyên môn khi:
-- Impact lan sang service/region/tenant khác.
-- Data integrity hoặc transaction outcome chưa rõ.
-- Security/privacy trigger xuất hiện.
-- Mitigation có side effect hoặc không có đường quay lại.
-- Dependency/provider cần xác nhận hoặc phối hợp.
-- Capacity/failover có thể tạo secondary incident.
-- Đội hiện tại không có quyền hoặc năng lực xử lý.
+### 13.1. Escalate by Risk and Knowledge Gaps
 
-### 13.2. Escalation không phải chờ nguyên nhân xác nhận
+Bring in specialists when:
+- Impact spreads across services/regions/tenants.
+- Data integrity or transaction outcomes are unclear.
+- Security/privacy triggers appear.
+- Mitigations carry side effects or lack rollback paths.
+- Dependencies/providers need verification or coordination.
+- Capacity/failover risks a secondary incident.
+- Current responders lack access or capability.
 
-Ví dụ:
-- Gọi Database Owner khi replication lag tăng và data risk hiện hữu.
-- Gọi Security khi credential exposure có khả năng xảy ra theo policy.
-- Gọi Payment Operations khi ledger/provider state không khớp.
-- Gọi Network/Cloud Owner khi nhiều service cùng mất kết nối.
-- Gọi vendor liaison khi dependency ngoài tổ chức ảnh hưởng user journey.
+### 13.2. Escalation Does Not Wait for Confirmed Cause
 
-Có thể nêu rõ chưa xác định nguyên nhân; cần chuyên môn để đánh giá rủi ro cụ thể. Không cần khẳng định team đó gây lỗi.
+Examples:
+- Page Database Owner when replication lag rises and data risk exists.
+- Page Security when credential exposure is plausible per policy.
+- Page Payment Operations when ledger/provider states diverge.
+- Page Network/Cloud Owner when multiple services lose connectivity together.
+- Page vendor liaison when external dependencies impact user journeys.
 
-### 13.3. Khi không ai phản hồi
+State clearly that the cause is unknown and specialist help is needed to assess specific risks. Never accuse that team of causing the fault.
 
-- Dùng escalation path/fallback đã định nghĩa.
-- Ghi thời điểm gọi và kênh liên hệ.
-- Giữ owner hiện tại cho tới khi có handoff.
-- Không để action quan trọng ở trạng thái không có người nhận.
-- Nếu authority không rõ, dùng emergency policy đã được tổ chức phê duyệt.
+### 13.3. When Nobody Responds
 
-## 14. Truyền thông khi chưa biết root cause
+- Follow defined escalation paths/fallbacks.
+- Log paging timestamps and contact channels.
+- Retain current ownership until handoff completes.
+- Never leave critical actions unowned.
+- If authority is unclear, apply organization-approved emergency policies.
 
-### 14.1. Cấu trúc thông điệp
+## 14. Communicating While Root Cause Is Unknown
 
-Một update ngắn có thể gồm:
-1. Điều gì đang bị ảnh hưởng?
-2. Phạm vi và thời điểm được xác nhận?
-3. Điều gì đã làm để giảm tác động?
-4. Điều gì vẫn chưa biết?
-5. Việc tiếp theo và owner/workstream?
-6. Khi nào có update tiếp theo?
+### 14.1. Message Structure
 
-### 14.2. Mẫu update nội bộ
+A concise update should cover:
+1. What is affected?
+2. What scope and timing are confirmed?
+3. What has been done to reduce impact?
+4. What remains unknown?
+5. What happens next and who owns it?
+6. When is the next update?
+
+### 14.2. Internal Update Template
 
 ~~~text
 INCIDENT UPDATE
@@ -603,7 +604,7 @@ Next: Validate current impact and provider state.
 Next update: 09:30 UTC.
 ~~~
 
-### 14.3. Mẫu customer-facing update
+### 14.3. Customer-Facing Update Template
 
 ~~~text
 We are investigating an issue affecting payment confirmation for some
@@ -612,148 +613,147 @@ to confirm. We are working to limit further impact and reconcile affected
 transactions. We will provide another update by [time].
 ~~~
 
-Không suy đoán nguyên nhân, không hứa thời điểm phục hồi nếu chưa có căn cứ và không đưa chi tiết bảo mật/PII vào kênh không phù hợp.
+Never speculate on cause, promise unverified ETAs, or leak security/PII details into inappropriate channels.
 
-### 14.4. Nói rõ điều chưa biết
+### 14.4. Explicitly State Unknowns
 
-Ngôn ngữ phù hợp:
-- Nguyên nhân đang được điều tra.
-- Chúng tôi đã xác nhận symptom và phạm vi hiện tại.
-- Giả thuyết về dependency đang được kiểm tra.
-- Chưa thể xác nhận trạng thái cuối của các giao dịch này.
+Appropriate phrasing:
+- The cause is under investigation.
+- We have confirmed the symptom and current scope.
+- Hypotheses around dependencies are being checked.
+- Final states for these transactions cannot yet be confirmed.
 
-Tránh:
-- Provider chắc chắn gây lỗi khi chưa có evidence.
-- Dữ liệu an toàn khi reconciliation chưa hoàn tất.
-- Đã khắc phục hoàn toàn khi chỉ metric availability phục hồi.
+Avoid:
+- "The provider definitely caused it" without evidence.
+- "Data is safe" before reconciliation completes.
+- "Fully resolved" when only availability metrics recovered.
 
-### 14.5. Giữ nhịp cập nhật
+### 14.5. Keep the Update Cadence
 
-Chọn chu kỳ update theo severity, audience và tốc độ thay đổi. Nếu chưa có thông tin mới, vẫn gửi update đúng hẹn và nói rõ bước tiếp theo. Không im lặng chỉ vì root cause chưa xuất hiện.
+Set update frequency by severity, audience, and pace of change. Even with no new findings, send scheduled updates on time and state next steps. Never go silent just because root cause has not surfaced.
 
-## 15. Reassess severity và response posture
+## 15. Reassessing Severity and Response Posture
 
-### 15.1. Checkpoint định kỳ
+### 15.1. Periodic Checkpoints
 
-Ở mỗi checkpoint, IC hỏi:
-- Impact tăng, giảm hay chuyển sang cohort khác?
-- Có data/security risk mới?
-- Mitigation đã effective và verified chưa?
-- Có secondary effect hoặc capacity risk?
-- Severity hiện tại còn phù hợp?
-- Có cần thêm workstream/authority?
-- Residual work nào vẫn mở?
+At every checkpoint, the IC asks:
+- Is impact growing, shrinking, or shifting to another cohort?
+- Are there new data/security risks?
+- Are mitigations effective and verified?
+- Are there secondary effects or capacity risks?
+- Is current severity still accurate?
+- Are additional workstreams or authorities needed?
+- Which residual tasks remain open?
 
-### 15.2. Điều kiện nâng severity
+### 15.2. Upgrade Conditions
 
-- User/business impact vượt ngưỡng.
-- Tác động lan rộng hoặc tăng tốc.
-- Data integrity, security hoặc privacy risk được xác nhận/tăng.
-- Mitigation thất bại hoặc không thể khống chế.
-- Recovery path bị suy giảm.
-- Không thể quan sát đủ để đánh giá safety.
+- User/business impact crosses higher thresholds.
+- Impact spreads or accelerates.
+- Data integrity, security, or privacy risks are confirmed or rise.
+- Mitigations fail or cannot contain impact.
+- Recovery paths degrade.
+- Insufficient visibility to assess safety.
 
-### 15.3. Điều kiện hạ severity
+### 15.3. Downgrade Conditions
 
-- Impact đã giảm dưới ngưỡng trong khoảng xác minh theo policy.
-- Mitigation effective và không có trend tái xấu.
-- Data/security risk đã được giới hạn hoặc chuyển sang owner chuyên biệt.
-- Residual work có owner và không còn cần response posture hiện tại.
-- IC và authority phù hợp đồng ý de-escalation.
+- Impact drops below thresholds for a policy-defined verification window.
+- Mitigations are effective with no worsening trend.
+- Data/security risks are bounded or handed to specialized owners.
+- Residual tasks are owned and no longer require current posture.
+- IC and authorized parties agree to de-escalate.
 
-Không hạ severity chỉ vì traffic giảm tự nhiên trong một cửa sổ ngắn hoặc root cause đã được đoán ra.
+Never downgrade severity simply because traffic dipped naturally over a short window or someone guessed the root cause.
 
-### 15.4. Stand down có kiểm soát
+### 15.4. Controlled Stand-Down
 
-Trước khi kết thúc active response:
-- Xác nhận service state theo user journey.
-- Xác nhận data/transaction residuals và owner.
-- Xác nhận temporary flags, access, routing và alert silence.
-- Handoff unresolved investigation/action items.
-- Ghi timeline, decision log và communication status.
-- Nêu điều kiện re-open/escalate nếu symptom tái diễn.
+Before ending active response:
+- Confirm service state across user journeys.
+- Confirm data/transaction residuals and owners.
+- Review temporary flags, access, routing, and alert silences.
+- Hand off unresolved investigation/action items.
+- Record timeline, decision log, and communications status.
+- Define reopen/escalation triggers if symptoms recur.
 
-## 16. Đóng incident mà không cần mọi câu hỏi đã có lời giải
+## 16. Closing an Incident Without Every Question Answered
 
-Incident có thể chuyển từ active response sang follow-up khi:
-- Impact đã được khống chế và trạng thái ổn định theo policy.
-- Các rủi ro khẩn cấp đã có containment/owner.
-- Service recovery được xác nhận theo scope.
-- Residual data/security/customer work có owner và checkpoint.
-- Investigation còn lại được chuyển thành work item có người phụ trách.
-- Stakeholder đã được cập nhật về unknowns và next steps.
+An incident can transition from active response to follow-up when:
+- Impact is contained and stabilized per policy.
+- Urgent risks have containment and owners.
+- Service recovery is verified across scope.
+- Residual data/security/customer work has owners and checkpoints.
+- Remaining investigation is tracked as owned work items.
+- Stakeholders are updated on unknowns and next steps.
 
-Root cause analysis có thể tiếp tục trong post-incident review. Đóng active incident không đồng nghĩa đóng investigation hoặc xác nhận mọi hậu quả đã hết.
-## 17. Các anti-pattern cần tránh
+Root-cause analysis can continue in post-incident review. Closing active response does not mean closing investigation or claiming every consequence has vanished.
 
-| Anti-pattern | Hậu quả | Thay thế |
+## 17. Anti-Patterns to Avoid
+
+| Anti-Pattern | Consequence | Replacement |
 |---|---|---|
-| Chờ root cause rồi mới declare | Tăng impact và coordination delay | Kích hoạt theo symptom/impact/risk |
-| Chờ vendor xác nhận outage | Phụ thuộc bên ngoài và mất thời gian | Đánh giá user impact độc lập, phối hợp vendor song song |
-| Chờ dashboard đủ xanh/đỏ | Dashboard có thể thiếu cohort/data | Kết hợp SLI, support, transaction và audit |
-| Chờ đúng người quản lý online | Không có authority kịp thời | Dùng on-call/fallback authority theo policy |
-| Nhiều người điều tra không có owner | Trùng lặp, thay đổi xung đột | Workstream owner và checkpoint |
-| Rollback ngay khi chưa hiểu data compatibility | Tạo lỗi thứ cấp hoặc mất dữ liệu | Đánh giá reversibility và side effects |
-| Coi activation là thừa nhận root cause | Ngại declare và chậm response | Tách quyết định vận hành khỏi causal conclusion |
-| Im lặng vì chưa có update mới | Stakeholder mất situational awareness | Cập nhật đúng nhịp, nêu rõ unknown |
-| Hạ severity khi symptom tạm giảm | Tái phát trước khi có xác nhận | Dùng sustained verification window |
+| Waiting for root cause to declare | Higher impact and coordination lag | Activate based on symptoms, impact, and risk |
+| Waiting for vendor confirmation | External dependency bottleneck | Confirm user impact independently, engage vendor in parallel |
+| Waiting for clear green/red dashboards | Dashboards may omit cohorts/data | Combine SLIs, support, transactions, and audits |
+| Waiting for a specific manager online | Delayed authority | Use on-call/fallback authority per policy |
+| Everyone investigating unowned | Duplication and conflicting changes | Workstream owners and checkpoints |
+| Immediate rollback ignoring data compatibility | Secondary faults or data loss | Assess reversibility and side effects |
+| Treating activation as admitting fault | Reluctance to declare, slow response | Separate operational decisions from causal conclusions |
+| Silence while waiting for updates | Stakeholders lose situational awareness | Update on cadence, state unknowns |
+| Downgrading during temporary dips | Premature closure before verification | Use sustained verification windows |
 
-## 18. Đo lường độ trễ kích hoạt
+## 18. Measuring Activation Latency
 
-Các chỉ số giúp phát hiện tổ chức đang chờ chẩn đoán quá lâu.
+Metrics that help spot when an organization waits too long to diagnose:
 
-| Chỉ số | Định nghĩa tham khảo | Câu hỏi cần xem xét |
+| Metric | Reference Definition | Questions to Review |
 |---|---|---|
-| Time to declare | Impact/trigger start đến incident declaration | Có chờ root cause hoặc phê duyệt không? |
-| Time to IC assignment | Declare đến khi IC được chỉ định | Có thiếu roster/fallback không? |
-| Time to first protective action | Trigger đến action đầu tiên giúp giảm risk/impact | Action có an toàn và đúng scope không? |
-| Time to first impact update | Trigger đến thông báo đầu tiên phù hợp | Có thiếu audience/template không? |
-| Time to evidence preservation | Trigger đến khi evidence dễ mất được bảo toàn | Retention/ownership có rõ? |
-| Reclassification frequency | Số lần severity thay đổi | Có cần cải thiện initial assessment không? |
+| Time to declare | Impact/trigger start to declaration | Were responders waiting for root cause or approvals? |
+| Time to IC assignment | Declare to IC designated | Are rosters or fallbacks missing? |
+| Time to first protective action | Trigger to first risk/impact-reducing action | Was the action safe and well-scoped? |
+| Time to first impact update | Trigger to first appropriate update | Are templates or audience lists missing? |
+| Time to evidence preservation | Trigger to preserving perishable evidence | Are retention and ownership clear? |
+| Reclassification frequency | Number of severity changes | Can initial assessment improve? |
 
-Không tối ưu chỉ số bằng cách declare mọi anomaly. Đo cả false positives, unnecessary escalations, user impact, quality of decisions và safety. Mục tiêu là activation kịp thời, phù hợp với risk và có thể hiệu chỉnh.
+Never optimize metrics by declaring every minor anomaly. Measure false positives, unnecessary escalations, user impact, decision quality, and safety together. The goal is timely, risk-proportionate, adjustable activation.
 
-## 19. Ví dụ end-to-end: payment timeout chưa rõ nguyên nhân
+## 19. End-to-End Example: Payment Timeouts with Unknown Cause
 
-### 19.1. 09:04 — Tín hiệu đầu tiên
+### 19.1. 09:04 — First Signal
 
-Checkout success giảm ở region A, provider latency tăng và retry count bắt đầu tăng. Không có root cause đã xác nhận.
+Checkout success drops in region A, provider latency climbs, and retry counts start rising. No confirmed root cause.
 
-Response đúng:
-- On-call kiểm tra nhanh impact và scope.
-- Nếu trigger policy đạt, declare incident và chọn severity provisional.
-- Gọi IC, Data/Payment Owner và technical responders.
-- Bảo toàn metrics, traces và runtime/config state.
+Proper response:
+- On-call checks impact and scope rapidly.
+- Policy triggers met: declare incident and assign provisional severity.
+- Page IC, Data/Payment Owner, and technical responders.
+- Preserve metrics, traces, and runtime/config state.
 
-Không chờ provider status page hoặc kết luận retry policy là root cause.
+Do not wait for the provider's status page or conclude retry policy is root cause.
 
-### 19.2. 09:10 — Tổ chức workstream
+### 19.2. 09:10 — Organizing Workstreams
 
-- IC điều phối, Scribe giữ timeline/decision log.
-- Technical Lead phân công provider, application và config investigation.
-- Data Owner xác định số giao dịch UNKNOWN và cấm replay mù.
-- Mitigation lead đánh giá giảm retry và giới hạn traffic.
-- Communications lead chuẩn bị update nội bộ.
+- IC coordinates; Scribe keeps timeline/decision log.
+- Technical Lead assigns provider, application, and config tracks.
+- Data Owner bounds `UNKNOWN` transactions and forbids blind replays.
+- Mitigation lead evaluates reducing retries and bounding traffic.
+- Communications lead prepares internal update.
 
-### 19.3. 09:18 — Mitigation có giới hạn
+### 19.3. 09:18 — Bounded Mitigation
 
-Đội giảm retry ở cohort canary theo policy, kiểm tra transaction side effects và theo dõi queue age. Action được ghi với scope, owner, expected effect và stop condition.
+Team lowers retries in the canary cohort per policy, checks transaction side effects, and watches queue age. Action logged with scope, owner, expected effect, and stop conditions.
 
-### 19.4. 09:26 — Giả thuyết được cập nhật
+### 19.4. 09:26 — Hypotheses Updated
 
-Trace và runtime config cho thấy timeout mới cùng provider latency góp phần giữ connection lâu hơn. Provider chưa xác nhận outage. Đội tiếp tục điều tra nhưng không cần đợi kết luận cuối để duy trì containment.
+Traces and runtime configs show a new timeout combined with provider latency held connections longer. Provider has not confirmed an outage. Team keeps investigating without needing final conclusions to maintain containment.
 
 ### 19.5. 09:40 — Reassess
 
-Checkout success phục hồi, retry giảm và queue ổn định. Data Owner vẫn đang reconciliation các transaction UNKNOWN. IC có thể hạ severity theo policy nhưng giữ residual work và communication.
+Checkout success recovers, retries drop, and queues stabilize. Data Owner is still reconciling `UNKNOWN` transactions. IC may downgrade severity per policy while retaining residual work and communications.
 
-### 19.6. Sau active response
+### 19.6. After Active Response
 
-Postmortem tiếp tục xác định trigger, contributing conditions, detection gap và action items. Incident chỉ đóng active response khi điều kiện policy được đáp ứng; RCA không bị bỏ qua.
+Postmortem identifies triggers, contributing conditions, detection gaps, and action items. Active response closes only when policy conditions pass; RCA is not skipped.
 
-
-
-## 20. Decision tree: khi nào declare mà chưa biết root cause?
+## 20. Decision Tree: When to Declare Without Knowing Root Cause?
 
 ~~~mermaid
 flowchart TD
@@ -774,15 +774,15 @@ flowchart TD
     L -- Yes --> M[Stand down active response; continue follow-up]
 ~~~
 
-### 20.1. Quy tắc quyết định
+### 20.1. Decision Rules
 
-- Mandatory trigger theo policy có quyền override sự không chắc chắn về root cause.
-- Impact/risk có thể đủ để declare dù chưa biết cơ chế.
-- Nếu chưa declare, phải có owner, timebox và ngưỡng escalation.
-- Activation có thể được điều chỉnh khi evidence mới xuất hiện.
-- Active response chỉ stand down khi impact và residual risk được xử lý theo policy.
+- Mandatory policy triggers override root-cause uncertainty.
+- Impact/risk alone justifies declaration even when mechanisms are unknown.
+- When not declaring yet, set an owner, timebox, and escalation thresholds.
+- Activation can be adjusted as new evidence emerges.
+- Active response stands down only when impact and residual risks are handled per policy.
 
-## 21. Mẫu initial activation record
+## 21. Sample Initial Activation Record
 
 ~~~yaml
 incident_activation:
@@ -827,9 +827,9 @@ incident_activation:
       owner: technical_lead
 ~~~
 
-Đây là ví dụ schema học tập. Severity, field và quyền declare cần được điều chỉnh theo incident tooling và policy của tổ chức. Không đưa PII, credential hoặc payload khách hàng vào record phổ thông.
+This is a learning schema example. Severities, fields, and declaration authority must match your organization's incident tooling and policies. Never put PII, credentials, or customer payloads into general records.
 
-## 22. Mẫu hypothesis và mitigation decision log
+## 22. Sample Hypothesis and Mitigation Decision Log
 
 ~~~yaml
 hypothesis_register:
@@ -869,9 +869,9 @@ mitigation_decision:
   verified_at: 2026-12-01T09:22:00Z
 ~~~
 
-Decision log nên phản ánh request, approval, applied state và verified result riêng biệt. Không coi action được yêu cầu là action đã effective.
+Decision logs should track request, approval, applied state, and verified result separately. Never treat a requested action as already effective.
 
-## 23. Runbook: activate first, diagnose in parallel
+## 23. Runbook: Activate First, Diagnose in Parallel
 
 ~~~text
 RUNBOOK — Activate response without waiting for root cause
@@ -922,257 +922,257 @@ TRIGGER
    - Close active response only under policy.
 ~~~
 
-Runbook này là khung hướng dẫn. Dùng incident procedure, authority matrix và service-specific runbook đã được phê duyệt khi vận hành thật.
+This runbook is a guiding framework. Follow approved incident procedures, authority matrices, and service-specific runbooks in live operations.
 
-## 24. Diễn tập tabletop: không đợi root cause
+## 24. Tabletop Drill: Do Not Wait for Root Cause
 
-### 24.1. Tám lượt inject
+### 24.1. Eight Inject Turns
 
-**Lượt 1 — Symptom không có root cause:** checkout success giảm 8%, provider chưa có status update. Người học quyết định có declare theo trigger không và ghi provisional severity.
+**Turn 1 — Symptom without root cause:** checkout success drops 8%; provider has no status update. Learners decide whether to declare per triggers and record provisional severity.
 
-**Lượt 2 — Log mâu thuẫn:** application log bình thường nhưng business SLI giảm ở một tenant. Người học chọn signal và scope cần xác minh.
+**Turn 2 — Conflicting logs:** application logs look normal while business SLIs drop for one tenant. Learners pick signals and scopes to verify.
 
-**Lượt 3 — UNKNOWN transactions:** 74 giao dịch chưa có final state. Người học gọi Data/Payment Owner và ngăn replay mù.
+**Turn 3 — UNKNOWN transactions:** 74 transactions lack final states. Learners engage Data/Payment Owner and forbid blind replays.
 
-**Lượt 4 — Retry amplification:** queue age và retry tăng. Người học đánh giá containment có scope nhỏ và stop condition.
+**Turn 4 — Retry amplification:** queue age and retries rise. Learners evaluate small-scope containment and stop conditions.
 
-**Lượt 5 — Root cause tranh luận:** provider hay config? Người học tách hypothesis khỏi response decision.
+**Turn 5 — Root-cause debate:** provider or config? Learners separate hypotheses from response decisions.
 
-**Lượt 6 — Authority unavailable:** manager không online. Người học dùng fallback activation authority.
+**Turn 6 — Authority unavailable:** manager is offline. Learners invoke fallback activation authority.
 
-**Lượt 7 — Customer asks for cause:** chưa có kết luận. Người học viết update có facts, unknowns và next update time.
+**Turn 7 — Customer asks for cause:** no conclusion yet. Learners draft an update with facts, unknowns, and next update time.
 
-**Lượt 8 — Symptom giảm nhưng residuals còn:** availability phục hồi nhưng transaction UNKNOWN chưa đối soát. Người học quyết định de-escalation hay stand down theo policy và owner.
+**Turn 8 — Symptoms subside while residuals remain:** availability recovers, yet `UNKNOWN` transactions remain unreconciled. Learners decide de-escalation vs. stand-down per policy and owners.
 
-### 24.2. Diễn tập kỹ thuật/evidence
+### 24.2. Technical/Evidence Drill
 
-- Cung cấp một bộ logs, metrics, paging events và deployment audit có timezone khác nhau.
-- Cố ý tạo một khoảng ingestion lag và một metric thiếu label.
-- Cung cấp hai interview notes có recollection khác nhau.
-- Thêm một business record ở trạng thái UNKNOWN.
-- Yêu cầu học viên tạo evidence index với source, scope, collection time và confidence.
-- Yêu cầu tái dựng timeline và giữ lại khoảng bất định.
-- Yêu cầu redaction một trường dữ liệu nhạy cảm.
-- Kiểm tra một người khác có thể truy vết claim về nguồn hay không.
+- Supply a set of logs, metrics, paging events, and deployment audits in differing timezones.
+- Intentionally introduce an ingestion lag window and a metric missing a label.
+- Supply two interview notes with differing recollections.
+- Add a business record in `UNKNOWN` state.
+- Have learners build an evidence index with source, scope, collection time, and confidence.
+- Have them reconstruct the timeline while preserving uncertainty intervals.
+- Require redacting a sensitive data field.
+- Test whether another person can trace every claim back to its source.
 
-### 24.3. Tiêu chí đạt
+### 24.3. Passing Criteria
 
-| Năng lực | Bằng chứng |
+| Capability | Evidence |
 |---|---|
-| Activation | Declare theo impact/risk, không chờ root cause |
-| Severity | Provisional, rationale và reassessment checkpoint |
-| Command | IC và workstream owners được chỉ định |
-| Parallel work | Investigation và mitigation có owner riêng |
-| Safety | Action có scope, reversibility và stop condition |
-| Evidence | Facts, hypotheses và unknowns được tách |
-| Communication | Update trung thực và có nhịp |
-| Reassessment | Severity/response posture thay đổi theo evidence |
-| Handoff | Residual work và investigation có owner |
+| Activation | Declared based on impact/risk without waiting for root cause |
+| Severity | Provisional, with rationale and reassessment checkpoint |
+| Command | IC and workstream owners designated |
+| Parallel work | Investigation and mitigation have separate owners |
+| Safety | Actions carry scope, reversibility, and stop conditions |
+| Evidence | Facts, hypotheses, and unknowns separated |
+| Communication | Updates honest and on cadence |
+| Reassessment | Severity/posture adjusted as evidence changes |
+| Handoff | Residual work and investigations have owners |
 
 ### 24.4. Debrief
 
-- Điểm nào khiến nhóm chần chừ declare?
-- Có ai nhầm root cause với activation threshold?
-- Workstream nào chưa có owner?
-- Hành động sớm nào có thể làm tăng rủi ro?
-- Cập nhật nào đã nói quá mức evidence?
-- Điều gì cần sửa trong policy, roster, alert hoặc runbook?
+- What caused the team to hesitate before declaring?
+- Did anyone confuse root cause with activation threshold?
+- Which workstream lacked an owner?
+- Did any early action risk increasing harm?
+- Did any update overstate what evidence supported?
+- What needs fixing in policies, rosters, alerts, or runbooks?
 
-## 25. Bài tập áp dụng có lời giải
+## 25. Applied Exercises with Suggested Answers
 
-### Bài A — Chưa biết database hay provider
+### Exercise A — Unclear Whether Database or Provider
 
-Checkout timeout tăng, database dashboard bình thường, provider chưa có status update.
+Checkout timeouts rise, database dashboards look normal, and the provider has no status update.
 
-**Câu hỏi:** Có nên đợi root cause trước khi gọi IC?
+**Question:** Should you wait for root cause before paging the IC?
 
-**Gợi ý:** Không nếu impact/risk đạt trigger policy. Declare với severity provisional, phân công provider/database investigation và đánh giá mitigation song song.
+**Suggested answer:** No, if impact/risk meets policy triggers. Declare with provisional severity, assign provider/database investigations, and evaluate mitigations in parallel.
 
-### Bài B — Success giảm ở một tenant
+### Exercise B — Success Drops for One Tenant
 
-Global availability vẫn xanh nhưng một tenant lớn không thể hoàn tất order.
+Global availability stays green, yet one major tenant cannot complete orders.
 
-**Câu hỏi:** Có đủ cơ sở kích hoạt?
+**Question:** Is there sufficient basis to activate?
 
-**Gợi ý:** Xem user/business impact theo cohort, không dựa global aggregate. Nếu journey trọng yếu hoặc ngưỡng policy đạt, activate và ghi scope rõ.
+**Suggested answer:** Evaluate user/business impact by cohort rather than relying on global aggregates. If critical journeys or policy thresholds are crossed, activate and record scope clearly.
 
-### Bài C — Giao dịch UNKNOWN tăng
+### Exercise C — UNKNOWN Transactions Rising
 
-HTTP timeout tăng và ledger có nhiều transaction chưa xác nhận kết quả.
+HTTP timeouts climb and the ledger shows many unconfirmed transactions.
 
-**Câu hỏi:** Hành động đầu tiên?
+**Question:** First action?
 
-**Gợi ý:** Kích hoạt response theo data risk, gọi Data/Payment Owner, ngăn retry/replay mù, bảo toàn transaction evidence và điều tra provider state.
+**Suggested answer:** Activate response based on data risk, engage Data/Payment Owner, stop blind retries/replays, preserve transaction evidence, and investigate provider state.
 
-### Bài D — Root cause có vẻ là deploy
+### Exercise D — Deploy Looks Like Root Cause
 
-Deploy xảy ra hai phút trước symptom nhưng runtime inventory chưa xác nhận toàn bộ fleet nhận version mới.
+A deploy finished two minutes before symptoms appeared, yet runtime inventory has not confirmed whether the full fleet received the new version.
 
-**Câu hỏi:** Có thể kết luận deploy gây incident?
+**Question:** Can you conclude the deploy caused the incident?
 
-**Gợi ý:** Chưa. Ghi temporal correlation, kiểm tra effective state và cohort; response vẫn được kích hoạt theo impact.
+**Suggested answer:** Not yet. Record temporal correlation, check effective state and cohorts; response still activates based on impact.
 
-### Bài E — Manager chưa online
+### Exercise E — Manager Offline
 
-Policy cho phép on-call declare theo trigger nhưng người trực lo ngại vượt quyền.
+Policy allows on-call to declare on triggers, yet the responder fears overstepping authority.
 
-**Câu hỏi:** Làm gì?
+**Question:** What do you do?
 
-**Gợi ý:** Dùng authority matrix và fallback đã phê duyệt. Ghi người declare, trigger và thông báo cho manager sau; không chờ người không sẵn sàng nếu policy đã trao quyền.
+**Suggested answer:** Use the approved authority matrix and fallbacks. Log declarer, trigger, and notify the manager afterward; do not wait for unavailable individuals when policy already grants authority.
 
-### Bài F — Có thể rollback nhưng schema đã đổi
+### Exercise F — Rollback Possible, Yet Schema Changed
 
-Symptom xuất hiện sau migration; binary cũ có thể không đọc schema mới.
+Symptoms follow a migration; old binaries might fail reading the new schema.
 
-**Câu hỏi:** Có rollback ngay?
+**Question:** Roll back immediately?
 
-**Gợi ý:** Không mặc định. Kích hoạt response, đánh giá compatibility và data side effects, xem xét containment/fix-forward theo owner và policy.
+**Suggested answer:** Not by default. Activate response, evaluate compatibility and data side effects, and assess containment/fix-forward with owners and policy.
 
-### Bài G — Provider không xác nhận outage
+### Exercise G — Provider Has Not Confirmed Outage
 
-Provider status page bình thường nhưng trace cho thấy latency tăng.
+Provider status page is normal, yet traces show rising latency.
 
-**Câu hỏi:** Có được declare?
+**Question:** Can you declare?
 
-**Gợi ý:** Có nếu user impact/risk đạt trigger. Provider status là một nguồn, không phải điều kiện duy nhất để nhận diện incident.
+**Suggested answer:** Yes, if user impact/risk meets triggers. Provider status is one source, never the sole condition for recognizing an incident.
 
-### Bài H — Alert noise
+### Exercise H — Noisy Alert
 
-Alert fire nhiều lần, nhưng một business SLI và customer report cho thấy symptom thật.
+An alert fires repeatedly, yet a business SLI and customer reports confirm real symptoms.
 
-**Câu hỏi:** Có bỏ qua vì alert noisy?
+**Question:** Ignore it because the alert is noisy?
 
-**Gợi ý:** Không. Xác minh bằng nguồn độc lập, ghi alert quality là vấn đề riêng và kích hoạt nếu impact/risk đạt.
+**Suggested answer:** No. Verify via independent sources, log alert quality as a separate issue, and activate if impact/risk qualifies.
 
-### Bài I — Một mitigation làm metric khác xấu
+### Exercise I — Mitigation Worsens Another Metric
 
-Giảm retry làm provider load giảm nhưng checkout success tiếp tục xấu đi.
+Lowering retries reduces provider load, yet checkout success continues dropping.
 
-**Câu hỏi:** Tiếp tục hay dừng?
+**Question:** Continue or stop?
 
-**Gợi ý:** So sánh expected effect và stop condition. Pause bước tiếp, báo IC, đánh giá side effects và chọn phương án khác có owner.
+**Suggested answer:** Compare expected effect against stop conditions. Pause next steps, alert the IC, evaluate side effects, and choose another owned option.
 
-### Bài J — Chưa có customer update
+### Exercise J — No Customer Update Sent
 
-IC chờ Technical Lead tìm root cause trước khi thông báo.
+The IC waits for the Technical Lead to find root cause before communicating.
 
-**Câu hỏi:** Có nên đợi?
+**Question:** Should they wait?
 
-**Gợi ý:** Không. Communications lead có thể thông báo symptom, scope đã xác nhận, action đang làm, unknowns và next update mà không suy đoán cause.
+**Suggested answer:** No. The Communications lead can report symptoms, confirmed scope, active actions, unknowns, and next update time without speculating on cause.
 
-### Bài K — Symptom tạm thời biến mất
+### Exercise K — Symptom Briefly Vanishes
 
-Success phục hồi trong hai phút nhưng queue vẫn tăng và data reconciliation chưa xong.
+Success recovers for two minutes, yet queues keep growing and data reconciliation is incomplete.
 
-**Câu hỏi:** Hạ severity/đóng incident?
+**Question:** Lower severity or close the incident?
 
-**Gợi ý:** Chưa đủ. Theo dõi sustained window, kiểm tra queue/data residuals và dùng de-escalation criteria theo policy.
+**Suggested answer:** Insufficient. Watch over a sustained window, check queue/data residuals, and follow policy de-escalation criteria.
 
-### Bài L — Nhiều nhóm cùng thay đổi
+### Exercise L — Multiple Teams Making Changes Together
 
-Ba nhóm đồng thời đổi timeout, routing và worker concurrency.
+Three teams simultaneously change timeouts, routing, and worker concurrency.
 
-**Câu hỏi:** Rủi ro gì?
+**Question:** What is the risk?
 
-**Gợi ý:** Khó xác định action-effect, side effects và rollback. IC/Technical Lead cần change coordination, owner và verification sau từng action.
+**Suggested answer:** Difficult to isolate action-effect, side effects, and rollbacks. IC/Technical Lead must enforce change coordination, ownership, and step-by-step verification.
 
-### Bài M — Không có root cause sau 30 phút
+### Exercise M — No Root Cause After 30 Minutes
 
-Impact đã được giới hạn, nhưng investigation vẫn chưa kết luận.
+Impact is contained, yet investigation remains inconclusive.
 
-**Câu hỏi:** Response có thể tiếp tục không?
+**Question:** Can response continue?
 
-**Gợi ý:** Có. Giữ response posture theo impact/risk; chuyển investigation thành workstream có owner và checkpoint. Không tạo root cause giả để đóng incident.
+**Suggested answer:** Yes. Maintain response posture matching impact/risk; move investigation into an owned workstream with checkpoints. Never invent a fake root cause just to close.
 
-### Bài N — Near miss bị chặn bởi guardrail
+### Exercise N — Near Miss Stopped by Guardrail
 
-Canary promotion dừng trước khi có user impact.
+Canary promotion halted before any user impact occurred.
 
-**Câu hỏi:** Có cần incident response?
+**Question:** Is incident response needed?
 
-**Gợi ý:** Tùy policy và blast radius. Có thể không cần full command, nhưng cần owner, evidence preservation và near-miss review; escalate nếu có rủi ro critical.
+**Suggested answer:** Depends on policy and blast radius. Full command may not be needed, yet an owner, evidence preservation, and near-miss review are; escalate if critical risk existed.
 
-### Bài O — Security signal chưa xác nhận
+### Exercise O — Unconfirmed Security Signal
 
-Credential có hoạt động bất thường nhưng chưa chứng minh bị lộ.
+A credential shows abnormal activity without proof of compromise.
 
-**Câu hỏi:** Chờ forensic confirmation?
+**Question:** Wait for forensic confirmation?
 
-**Gợi ý:** Kích hoạt security procedure theo trigger nội bộ, giới hạn quyền/evidence và phối hợp Security. Không phát tán secret trong incident channel.
+**Suggested answer:** Activate security procedures per internal triggers, restrict access/evidence, and coordinate with Security. Never spread secrets in incident channels.
 
-### Bài P — Người trực sợ false positive
+### Exercise P — Responder Fears False Positives
 
-On-call không muốn declare vì có thể bị đánh giá là over-escalate.
+On-call hesitates to declare for fear of being judged for over-escalating.
 
-**Câu hỏi:** Cần cải thiện gì?
+**Question:** What needs improvement?
 
-**Gợi ý:** Làm rõ trigger, provisional severity, authority và cách de-escalate; đánh giá quyết định theo thông tin có tại thời điểm đó, không phạt việc activation hợp lý.
+**Suggested answer:** Clarify triggers, provisional severity, authority, and de-escalation paths; judge decisions by information available at the time rather than penalizing reasonable activation.
 
-### Bài Q — Provider xác nhận sau 20 phút
+### Exercise Q — Provider Confirms 20 Minutes Later
 
-Đội đã declare trước khi provider status page xác nhận.
+The team declared before the provider's status page confirmed.
 
-**Câu hỏi:** Activation ban đầu có sai?
+**Question:** Was initial activation wrong?
 
-**Gợi ý:** Không nếu trigger impact/risk đã đạt. Provider confirmation là evidence bổ sung, không phải điều kiện bắt buộc trước response.
+**Suggested answer:** No, if impact/risk triggers were met. Provider confirmation is supplemental evidence, never a prerequisite for response.
 
-### Bài R — Root cause được biết nhưng residuals còn
+### Exercise R — Root Cause Known While Residuals Remain
 
-Đội xác định config gây lỗi và đã revert, nhưng 74 transaction UNKNOWN chưa được đối soát.
+The team found and reverted a bad config, yet 74 `UNKNOWN` transactions remain unreconciled.
 
-**Câu hỏi:** Có đóng active response?
+**Question:** Close active response?
 
-**Gợi ý:** Chỉ theo policy sau khi residual risk có containment/owner và service state được xác minh. Root cause đã biết không đồng nghĩa incident đã kết thúc.
+**Suggested answer:** Only per policy after residual risks have containment/owners and service state is verified. Knowing root cause does not mean the incident is over.
 
-## 26. Những sai lầm phổ biến và cách sửa
+## 26. Common Mistakes and How to Fix Them
 
-| Sai lầm | Tác động | Cách làm phù hợp |
+| Mistake | Impact | Right Approach |
 |---|---|---|
-| Đợi root cause rồi mới gọi IC | Mất thời gian bảo vệ người dùng | Declare theo symptom, impact và risk |
-| Đợi provider status page | Bị phụ thuộc vào nguồn ngoài | Xác nhận impact độc lập, liên hệ provider song song |
-| Severity phải chắc chắn ngay | Trì hoãn hoặc tranh luận vô ích | Dùng provisional severity và checkpoint |
-| Chỉ nhìn availability tổng thể | Bỏ sót cohort/data/security impact | Phân đoạn theo journey, tenant và transaction |
-| Mọi người cùng điều tra | Trùng lặp và thay đổi xung đột | Giao workstream owner, câu hỏi và update time |
-| IC tự làm mọi technical diagnosis | Mất situational awareness | Tách IC, Technical Lead và workstream owners |
-| Rollback mặc định là an toàn | Có thể gây data/schema side effects | Đánh giá reversibility, compatibility và recovery path |
-| Không ghi action vì đang khẩn cấp | Mất traceability và khó hiểu kết quả | Scribe ghi tối thiểu action, scope, owner, time và verification |
-| Không update khi chưa có nguyên nhân | Stakeholder thiếu thông tin | Nêu facts, unknowns, actions và next update |
-| Đóng incident khi metric xanh | Residual data/customer risk còn tồn | Kiểm tra user journey, data và residual owner |
+| Waiting for root cause before paging IC | Wastes time protecting users | Declare based on symptoms, impact, and risk |
+| Waiting for provider status page | Bottlenecked on external sources | Confirm user impact independently, engage provider in parallel |
+| Demanding certain severity immediately | Delays or sparks fruitless debate | Use provisional severity and checkpoints |
+| Checking only overall availability | Misses cohort/data/security impact | Segment by journey, tenant, and transaction |
+| Everyone investigating everything | Duplication and conflicting changes | Assign workstream owners, questions, and update times |
+| IC doing all technical diagnosis | Loses situational awareness | Separate IC, Technical Lead, and workstream owners |
+| Assuming rollback is always safe | Risks data/schema side effects | Assess reversibility, compatibility, and recovery paths |
+| Skipping action logs during emergencies | Loses traceability and obscures results | Scribe logs at minimum action, scope, owner, time, and verification |
+| Stopping updates without a cause | Stakeholders lose visibility | State facts, unknowns, actions, and next update |
+| Closing incident when metrics turn green | Residual data/customer risks persist | Check user journeys, data, and residual owners |
 
-## 27. Checklist: kích hoạt đúng lúc khi chưa biết nguyên nhân
+## 27. Checklist: Activating Promptly While Cause Is Unknown
 
-- [ ] **Signal:** Có symptom hoặc report đáng tin được ghi nhận.
-- [ ] **Scope:** Service, journey, region, tenant/cohort và dependency được xác định sơ bộ.
-- [ ] **Impact:** Có ước lượng mức độ, xu hướng và mẫu số khi có thể.
-- [ ] **Risk:** Data integrity, security/privacy, capacity và blast radius đã được xem xét.
-- [ ] **Policy:** Mandatory trigger đã được kiểm tra.
-- [ ] **Decision:** Đã declare khi trigger đạt, không chờ root cause.
-- [ ] **Severity:** Provisional severity, rationale và checkpoint được ghi.
-- [ ] **Authority:** Người declare/IC/fallback authority rõ.
-- [ ] **Command:** IC, Technical Lead, Scribe và workstream owners được chỉ định.
-- [ ] **Parallel work:** Investigation, mitigation, evidence và communication chạy song song.
-- [ ] **Hypotheses:** Fact, hypothesis, unknown và confidence được tách.
-- [ ] **Safety:** Action có scope, reversibility, precondition và stop condition.
-- [ ] **Evidence:** Telemetry, audit và state dễ mất được bảo toàn.
-- [ ] **Communication:** Update nêu impact, knowns, unknowns, actions và next update.
-- [ ] **Escalation:** Chuyên môn Security/Data/Platform/Provider được gọi theo risk.
-- [ ] **Reassessment:** Severity và response posture được xem lại theo evidence.
-- [ ] **Recovery:** Service state và data/customer residuals được xác minh.
-- [ ] **Handoff:** Investigation còn lại có owner và checkpoint.
-- [ ] **Stand down:** Active response chỉ kết thúc theo policy.
+- [ ] **Signal:** Credible symptom or report recorded.
+- [ ] **Scope:** Service, journey, region, tenant/cohort, and dependencies roughly identified.
+- [ ] **Impact:** Severity, trend, and denominators estimated where available.
+- [ ] **Risk:** Data integrity, security/privacy, capacity, and blast radius reviewed.
+- [ ] **Policy:** Mandatory triggers checked.
+- [ ] **Decision:** Declared when triggers met without waiting for root cause.
+- [ ] **Severity:** Provisional severity, rationale, and checkpoint recorded.
+- [ ] **Authority:** Declarer/IC/fallback authority clear.
+- [ ] **Command:** IC, Technical Lead, Scribe, and workstream owners assigned.
+- [ ] **Parallel work:** Investigation, mitigation, evidence, and communications run concurrently.
+- [ ] **Hypotheses:** Facts, hypotheses, unknowns, and confidence separated.
+- [ ] **Safety:** Actions have scope, reversibility, preconditions, and stop conditions.
+- [ ] **Evidence:** Telemetry, audits, and perishable states preserved.
+- [ ] **Communication:** Updates cover impact, knowns, unknowns, actions, and next update.
+- [ ] **Escalation:** Security/Data/Platform/Provider expertise paged by risk.
+- [ ] **Reassessment:** Severity and posture reviewed as evidence evolves.
+- [ ] **Recovery:** Service state and data/customer residuals verified.
+- [ ] **Handoff:** Remaining investigation has owner and checkpoint.
+- [ ] **Stand down:** Active response ends only under policy.
 
-Năm câu hỏi nhanh cho người trực:
+Five quick questions for the responder:
 
-> **Nếu tiếp tục chờ thêm 10 phút, user/data/security risk có thể tăng không?**
-> **Trigger nào trong policy đã đạt dù root cause còn chưa rõ?**
-> **Ai cần được gọi ngay để điều phối và ai sẽ điều tra từng giả thuyết?**
-> **Hành động sớm nào có thể giảm impact mà không tạo side effect khó đảo ngược?**
-> **Điều gì sẽ chứng minh response có thể hạ mức hoặc stand down an toàn?**
+> **If we wait another 10 minutes, could user/data/security risk grow?**
+> **Which policy trigger is already met even with root cause unknown?**
+> **Who needs to be paged immediately to coordinate, and who will investigate each hypothesis?**
+> **Which early action can cut impact without creating hard-to-reverse side effects?**
+> **What will prove response can safely de-escalate or stand down?**
 
-## 28. Kết luận thực hành
+## 28. Practical Conclusion
 
-Response và diagnosis là hai hoạt động bổ trợ, không phải hai cánh cửa phải đi qua theo thứ tự. Khi symptom, impact, data/security risk hoặc trigger bắt buộc đạt ngưỡng, tổ chức cần kích hoạt cơ chế ứng phó, chọn severity tạm thời, chỉ định Incident Commander và phân công workstreams. Investigation tiếp tục song song để xác minh giả thuyết; mitigation bảo vệ người dùng và giới hạn blast radius; evidence và communication giữ cho quyết định có thể truy vết.
+Response and diagnosis are complementary activities, not sequential gates. When symptoms, impact, data/security risks, or mandatory triggers cross thresholds, the organization must activate response, pick a provisional severity, designate an Incident Commander, and assign workstreams. Investigation runs in parallel to verify hypotheses; mitigation protects users and limits blast radius; evidence and communications keep decisions traceable.
 
-Kích hoạt sớm không có nghĩa thực hiện thay đổi production thiếu kiểm soát. Hành động đầu tiên cần phù hợp mức rủi ro: observe/preserve, containment có scope và có thể đảo ngược, hoặc thay đổi high-risk chỉ khi đủ evidence, authority và safety gates. Severity cần được đánh giá lại khi impact và evidence thay đổi. Active response có thể kết thúc khi điều kiện policy đạt và residual work đã có owner, dù RCA tiếp tục sau đó.
+Early activation never means reckless production changes. Initial actions must match risk levels: observe/preserve, scoped and reversible containment, or high-risk changes only with sufficient evidence, authority, and safety gates. Severity must be reassessed as impact and evidence shift. Active response can conclude once policy conditions pass and residual work is owned, even while RCA continues afterward.
 
-**Đừng bắt người dùng chờ cho đến khi tổ chức biết chính xác điều gì đã hỏng mới bắt đầu bảo vệ họ. Hãy kích hoạt theo rủi ro có thể quan sát, điều tra có kỷ luật và cập nhật quyết định theo evidence.**
+**Do not force users to wait until the organization knows exactly what broke before starting to protect them. Activate on observable risk, investigate with discipline, and update decisions as evidence arrives.**

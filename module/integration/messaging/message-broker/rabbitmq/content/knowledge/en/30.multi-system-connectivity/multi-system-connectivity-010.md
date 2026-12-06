@@ -1,107 +1,107 @@
-# MQTT, STOMP và ranh giới sử dụng plugin giao thức trong RabbitMQ
+# MQTT, STOMP, and Protocol Plugin Boundaries in RabbitMQ
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-RabbitMQ nổi tiếng với AMQP 0-9-1, nơi Java Client và Spring AMQP gửi message vào **exchange**, dùng **routing key/binding** để đưa message vào **queue**, rồi consumer xử lý cùng publisher confirm và acknowledgement. Trong thực tế, hệ thống còn kết nối với thiết bị IoT, ứng dụng trình duyệt, công cụ đơn giản hoặc dịch vụ chỉ có thư viện MQTT/STOMP. RabbitMQ có plugin giao thức giúp những client này sử dụng cùng broker và cùng mô hình định tuyến bên dưới.
+RabbitMQ is best known for AMQP 0-9-1, where Java Client and Spring AMQP publish messages to **exchanges**, use **routing keys/bindings** to route messages into **queues**, and consumers process them alongside publisher confirms and acknowledgements. In practice, systems must also connect IoT devices, browser apps, lightweight utilities, or services that only have MQTT/STOMP libraries. RabbitMQ offers protocol plugins letting those clients share the same broker and underlying routing model.
 
-Bài thuộc chương **Kết nối nhiều hệ thống**. Trọng tâm là **khi nào nên dùng MQTT/STOMP, các plugin ánh xạ vào RabbitMQ ra sao, và ở đâu ranh giới tương thích khiến ứng dụng cần thiết kế thêm**.
+This lesson belongs to the **Multi-System Connectivity** chapter. The focus is **when to use MQTT/STOMP, how plugins map onto RabbitMQ, and where compatibility boundaries require additional application design**.
 
-Học xong, bạn cần:
+Upon completion, you should be able to:
 
-1. Phân biệt giao thức **MQTT**, **STOMP**, **AMQP 0-9-1**, **WebSocket transport** và plugin tương ứng.
-2. Cài đặt, cấu hình listener, vhost, TLS và kiểm tra plugin trên các node RabbitMQ.
-3. Giải thích cách MQTT topic/STOMP destination ánh xạ sang **exchange, queue, binding, routing key** của AMQP.
-4. Nhận diện những giới hạn: **MQTT QoS 2 không được hỗ trợ**, không có MQTT shared subscriptions, retained messages bị giới hạn; STOMP có semantics queue/topic và ACK khác AMQP.
-5. Thiết kế thử nghiệm giao tiếp **MQTT ↔ Java/Spring AMQP** và **STOMP ↔ Java/Spring AMQP**, bảo vệ credentials và theo dõi độ tin cậy.
+1. Distinguish **MQTT**, **STOMP**, **AMQP 0-9-1**, **WebSocket transports**, and their corresponding plugins.
+2. Install, configure listeners, vhosts, and TLS, and inspect plugins across RabbitMQ nodes.
+3. Explain how MQTT topics and STOMP destinations map onto AMQP **exchanges, queues, bindings, and routing keys**.
+4. Identify limitations: **MQTT QoS 2 is unsupported**, no MQTT shared subscriptions, node-local retained messages; STOMP has different queue/topic and ACK semantics from AMQP.
+5. Design interoperability tests for **MQTT ↔ Java/Spring AMQP** and **STOMP ↔ Java/Spring AMQP**, protecting credentials and monitoring reliability.
 
-> **Phạm vi phiên bản:** Nội dung tham chiếu tài liệu RabbitMQ **4.4** tại thời điểm soạn. Một số giới hạn, defaults và trường cấu hình đã thay đổi giữa RabbitMQ 3.x/4.x; đối chiếu với phiên bản thực tế trước khi đưa vào production. Các tên miền, vhost, tài khoản và địa chỉ đều là ví dụ.
+> **Version scope:** Content references RabbitMQ **4.4** documentation at the time of writing. Several limits, defaults, and config fields changed between RabbitMQ 3.x and 4.x; verify against your exact version before going to production. All domain names, vhosts, accounts, and addresses are examples.
 
-## 1. Plugin giao thức thay đổi điều gì trong kiến trúc?
+## 1. What Do Protocol Plugins Change in the Architecture?
 
-Một plugin giao thức cung cấp listener và cách xử lý wire protocol, nhưng **không tự tạo cluster độc lập, không tự nhân bản toàn bộ dữ liệu và không tự đảm bảo exactly-once**.
+A protocol plugin provides a listener and wire-protocol handler, yet **does not create an independent cluster, automatically replicate all data, or automatically guarantee exactly-once**.
 
 ```text
-Thiết bị IoT MQTT ─── MQTT TCP/TLS ─── rabbitmq_mqtt (1883/8883) ──┐
+MQTT IoT Device ──── MQTT TCP/TLS ──── rabbitmq_mqtt (1883/8883) ────┐
                                                                      │
-Ứng dụng STOMP ───── STOMP TCP/TLS ── rabbitmq_stomp (61613/61614) ───┤
+STOMP Application ── STOMP TCP/TLS ─── rabbitmq_stomp (61613/61614) ─┤
                                                                      v
-Trình duyệt MQTT ── WebSocket ────── rabbitmq_web_mqtt (15675) ───> RabbitMQ
+Browser MQTT ─────── WebSocket ─────── rabbitmq_web_mqtt (15675) ──> RabbitMQ
                                                                      |
-Trình duyệt STOMP ── WebSocket ───── rabbitmq_web_stomp (15674) ──>  Exchange
+Browser STOMP ────── WebSocket ─────── rabbitmq_web_stomp (15674) ─> Exchange
                                                                      |
-Java/Spring AMQP ── AMQP 0-9-1 ──────────────── (5672/5671) ───────> Queue
+Java/Spring AMQP ─── AMQP 0-9-1 ────── (5672/5671) ────────────────> Queue
                                                                      |
                                                                Java Consumer
 ```
 
-Đường mũi tên trong sơ đồ thể hiện khả năng đưa message vào hệ thống chung; **thực tế cần cùng vhost, exchange, binding, quyền truy cập và chuẩn payload** thì message mới đi đúng nơi.
+The arrows show the capability to bring messages into a shared system; **in practice, matching vhosts, exchanges, bindings, permissions, and payload contracts are still required** for messages to arrive where intended.
 
-| Thành phần | Vai trò chính | Nơi thường dùng | Điều không được ngầm định |
+| Component | Primary Role | Typical Use | What Not to Assume |
 | --- | --- | --- | --- |
-| **`rabbitmq_mqtt`** | MQTT 3.1/3.1.1/5.0 publish/subscribe | Device, gateway IoT, hệ thống telemetry | Không hỗ trợ QoS 2; không trở thành MQTT broker đầy đủ mọi tính năng MQTT |
-| **`rabbitmq_stomp`** | STOMP 1.0–1.2 theo mô hình text frame | Client STOMP đơn giản hoặc hệ thống cần chuẩn STOMP | STOMP destination không mặc nhiên tương đương tên queue AMQP |
-| **`rabbitmq_web_mqtt`** | MQTT đi qua WebSocket | MQTT browser client | Không thay thế MQTT protocol hoặc tự tạo broker mới |
-| **`rabbitmq_web_stomp`** | STOMP đi qua WebSocket | Web app dùng STOMP client | Không mở raw TCP 61613 cho browser; dùng endpoint `/ws` |
-| **AMQP 0-9-1** | API định tuyến/queue/confirm/ack đầy đủ | Backend Java/Spring AMQP | Không phải giao thức MQTT hay STOMP |
-| **RabbitMQ Stream Protocol** | Ghi/đọc log bằng offset/retention của stream | Throughput lớn, replay và stream-oriented use case | Không có semantics tương đương MQTT QoS hay STOMP destinations |
+| **`rabbitmq_mqtt`** | MQTT 3.1/3.1.1/5.0 publish/subscribe | IoT devices, gateways, telemetry pipelines | No QoS 2; does not become a full-featured dedicated MQTT broker |
+| **`rabbitmq_stomp`** | STOMP 1.0–1.2 text-frame messaging | Simple STOMP clients or STOMP-standardized tools | STOMP destinations do not blindly equal raw AMQP queue names |
+| **`rabbitmq_web_mqtt`** | MQTT over WebSocket | Browser MQTT clients | Does not replace MQTT semantics or create a new broker |
+| **`rabbitmq_web_stomp`** | STOMP over WebSocket | Web apps using STOMP clients | Browser does not open raw TCP 61613; uses `/ws` endpoint |
+| **AMQP 0-9-1** | Full routing/queue/confirm/ack API | Java/Spring AMQP backends | Not the MQTT or STOMP protocol |
+| **RabbitMQ Stream Protocol** | Append/offset log with stream retention | High throughput, replay, stream-oriented workloads | Different semantics from MQTT QoS or STOMP destinations |
 
-**Không nhầm plugin giao thức với Federation hoặc Shovel.** MQTT/STOMP plugin giúp **client dùng giao thức khác kết nối cùng broker**. Federation/Shovel là cơ chế **chuyển message giữa các broker/cluster** và cần cấu hình, độ tin cậy, monitoring riêng.
+**Never confuse protocol plugins with Federation or Shovel.** MQTT/STOMP plugins let **clients speaking other protocols connect to the same broker**. Federation/Shovel **move messages between brokers/clusters** and require their own config, reliability design, and monitoring.
 
-## 2. Khi nào chọn MQTT, STOMP hay AMQP?
+## 2. When to Choose MQTT, STOMP, or AMQP?
 
-| Bài toán | Chọn ưu tiên | Lý do | Khi cần xem lại lựa chọn |
+| Problem | Prefer | Why | When to Reconsider |
 | --- | --- | --- | --- |
-| Cảm biến gửi telemetry, thiết bị có thư viện MQTT | **MQTT QoS 0/1** | Topic dạng phân cấp, client gọn, session/Will của MQTT | Cần QoS 2, shared subscription theo chuẩn MQTT hoặc retained HA tuyệt đối |
-| Thiết bị cần nhận lệnh điều khiển theo topic | **MQTT** | Topic filters và subscriber riêng theo client ID | Cần đảm bảo transaction nghiệp vụ hoặc thứ tự đặc biệt giữa nhiều stream |
-| STOMP client sẵn có cần gửi/nhận qua text frames | **STOMP** | Đơn giản, hỗ trợ `SEND`/`SUBSCRIBE`/`ACK` | Dự án backend Java đã dùng AMQP đầy đủ hoặc cần publisher confirm tùy chỉnh |
-| Backend Java/Spring xử lý đơn hàng, retry, DLX, quorum queue | **AMQP 0-9-1** | Quản lý rõ exchange, binding, queue, confirm, ack, điều tiết | Nếu client bị giới hạn giao thức hoặc workload thực chất là stream |
-| Web app yêu cầu nhận notification trực tiếp | **Web STOMP/Web MQTT** hoặc backend gateway | Có thể vận chuyển giao thức qua WebSocket | Đưa credentials dài hạn, quyền quản trị hoặc broker listener ra công khai |
-| Nhiều cluster RabbitMQ trao đổi event qua WAN | **Federation/Shovel**, có thể kết hợp protocol plugins | Cần cầu nối broker-to-broker | Chỉ bật MQTT/STOMP plugin không giải quyết liên kết nhiều cluster |
+| Sensors sending telemetry; devices use MQTT libraries | **MQTT QoS 0/1** | Hierarchical topics, lightweight clients, MQTT sessions/Will | Need QoS 2, MQTT-standard shared subscriptions, or cluster-wide retained HA |
+| Devices receiving control commands by topic | **MQTT** | Topic filters and per-client-ID subscribers | Need business transactions or strict multi-stream ordering |
+| Existing STOMP clients sending/receiving text frames | **STOMP** | Simple `SEND`/`SUBSCRIBE`/`ACK` model | Java backend already uses full AMQP or needs custom publisher confirms |
+| Java/Spring backend handling orders, retries, DLX, quorum queues | **AMQP 0-9-1** | Explicit control of exchanges, bindings, queues, confirms, acks, throttling | Client is protocol-constrained or workload is truly a stream |
+| Web app needing direct notifications | **Web STOMP/Web MQTT** or backend gateway | Carries protocol over WebSocket | Embedding long-lived credentials, broad permissions, or exposing broker publicly |
+| Multiple RabbitMQ clusters exchanging events over WAN | **Federation/Shovel**, optionally paired with protocol plugins | Needs broker-to-broker bridges | Enabling MQTT/STOMP plugins alone never connects separate clusters |
 
-**Quyết định nên dựa trên semantics, không chỉ cổng mạng:** một hệ thống có thể chạy đồng thời MQTT cho edge devices, STOMP cho một client cũ và AMQP cho xử lý nghiệp vụ; tất cả cùng chia sẻ RabbitMQ broker **nhưng mỗi client phải chấp nhận semantics của giao thức nó đang dùng**.
+**Decide by semantics, not just ports:** one system can run MQTT for edge devices, STOMP for a legacy client, and AMQP for core business services, all sharing a RabbitMQ broker—**provided each client accepts the semantics of its protocol**.
 
-## 3. Cài đặt plugin và mở đúng listener
+## 3. Enabling Plugins and Opening the Right Listeners
 
-Plugin MQTT/STOMP và WebSocket tương ứng được phân phối cùng RabbitMQ. Cần **enable**, kiểm tra listener hiệu lực và cấu hình mạng trên **mọi node mà client/load balancer có thể kết nối**.
+The MQTT/STOMP and WebSocket plugins ship with RabbitMQ. You must **enable** them, verify active listeners, and configure networking on **every node clients or load balancers may hit**.
 
-### 3.1. Bật plugin
+### 3.1. Enabling Plugins
 
 ```bash
-# Trên node RabbitMQ có quản trị plugin
+# On RabbitMQ nodes with plugin admin rights
 rabbitmq-plugins enable rabbitmq_mqtt
 rabbitmq-plugins enable rabbitmq_stomp
 
-# Chỉ bật các plugin WebSocket nếu cần browser clients
+# Enable WebSocket plugins only if browser clients are needed
 rabbitmq-plugins enable rabbitmq_web_mqtt
 rabbitmq-plugins enable rabbitmq_web_stomp
 
-# Kiểm tra plugin, listener và port thực tế
+# Verify enabled plugins, listeners, and active ports
 rabbitmq-plugins list -e
 rabbitmq-diagnostics listeners
 ```
 
-Trong cluster ba node, việc enable một plugin trên node A **không đủ** nếu load balancer có thể đưa MQTT client sang node B/C. Quản lý `enabled_plugins` và cấu hình listener bằng automation/manifest trên từng node phù hợp.
+In a three-node cluster, enabling a plugin on node A **is not enough** if the load balancer sends MQTT clients to nodes B or C. Manage `enabled_plugins` and listener config via automation/manifests across all relevant nodes.
 
-### 3.2. Cổng mặc định
+### 3.2. Default Ports
 
-| Giao thức/listener | Không TLS | Với TLS/WSS | Ghi chú |
+| Protocol / Listener | Without TLS | With TLS / WSS | Notes |
 | --- | --- | --- | --- |
-| AMQP 0-9-1 | 5672 | 5671 | Backend Java/Spring |
-| MQTT native | 1883 | 8883 | Do `rabbitmq_mqtt` cung cấp; SSL listener cần cấu hình |
-| STOMP native | 61613 | 61614 | Do `rabbitmq_stomp` cung cấp; SSL listener cần cấu hình |
-| MQTT over WebSocket | 15675 qua `ws://` | WSS cấu hình riêng; cổng ví dụ 15676 | Endpoint thường là `/ws` |
-| STOMP over WebSocket | 15674 qua `ws://` | WSS cấu hình riêng; cổng ví dụ 15673 | Endpoint thường là `/ws` |
-| RabbitMQ Management | 15672 | 15671 | Chỉ có khi Management plugin bật; không phải cổng MQTT/STOMP |
-| Erlang distribution | 25672 thường gặp | Cấu hình inter-node TLS riêng | Dành cho cluster, không phải client protocol |
+| AMQP 0-9-1 | 5672 | 5671 | Java/Spring backends |
+| Native MQTT | 1883 | 8883 | Provided by `rabbitmq_mqtt`; SSL listener needs config |
+| Native STOMP | 61613 | 61614 | Provided by `rabbitmq_stomp`; SSL listener needs config |
+| MQTT over WebSocket | 15675 over `ws://` | WSS configured separately; example port 15676 | Endpoint typically `/ws` |
+| STOMP over WebSocket | 15674 over `ws://` | WSS configured separately; example port 15673 | Endpoint typically `/ws` |
+| RabbitMQ Management | 15672 | 15671 | Only when Management plugin enabled; not MQTT/STOMP ports |
+| Erlang distribution | Typically 25672 | Separate inter-node TLS config | For clustering, not client protocols |
 
-Các cổng WSS được liệt kê dưới dạng **ví dụ cấu hình**; plugin WebSocket không nhất thiết mở cổng WSS cho đến khi khai báo TLS listener. Luôn lấy giá trị thực từ `rabbitmq-diagnostics listeners` và cấu hình triển khai.
+Listed WSS ports are **configuration examples**; WebSocket plugins do not automatically open WSS ports until a TLS listener is configured. Always verify live values with `rabbitmq-diagnostics listeners` and your deployment config.
 
-### 3.3. Ví dụ `rabbitmq.conf` trong lab
+### 3.3. Lab `rabbitmq.conf` Example
 
-Giả sử thiết bị/ứng dụng dùng vhost `iot` với quyền được cấp sẵn:
+Assume devices/apps use vhost `iot` with pre-granted permissions:
 
 ```ini
-# Chỉ chạy ở lab/private subnet nếu còn mở plaintext
+# Run plaintext only in a lab/private subnet if enabled at all
 mqtt.listeners.tcp.default = 1883
 mqtt.allow_anonymous = false
 mqtt.vhost = iot
@@ -114,25 +114,25 @@ stomp.default_vhost = iot
 stomp.default_topic_exchange = amq.topic
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `mqtt.exchange = amq.topic` dùng exchange kiểu **topic** đã có sẵn trong vhost, giúp MQTT tương tác với AMQP/STOMP.
-- `mqtt.vhost` xác định vhost mặc định cho MQTT, vì MQTT không có vhost header chuẩn như STOMP.
-- `mqtt.max_session_expiry_interval_seconds` giới hạn thời gian session có thể còn sống sau khi client ngắt kết nối, giảm queue tồn đọng.
-- `stomp.default_vhost` được dùng khi client không cung cấp `host` trong STOMP `CONNECT`; nếu cung cấp thì hostname/vhost header được xem xét theo quy tắc của STOMP adapter.
+- `mqtt.exchange = amq.topic` uses the built-in **topic** exchange in the vhost, enabling MQTT to interoperate with AMQP/STOMP.
+- `mqtt.vhost` sets the default vhost for MQTT, since MQTT lacks a standard vhost header like STOMP.
+- `mqtt.max_session_expiry_interval_seconds` caps how long sessions survive after client disconnects, limiting queue buildup.
+- `stomp.default_vhost` applies when clients omit the `host` header in STOMP `CONNECT`; when supplied, the header selects the vhost per STOMP adapter rules.
 
-**Không mang cấu hình plaintext vào môi trường mạng không tin cậy.** Môi trường production nên dùng TLS và bắt buộc client xác minh certificate/hostname; thiết lập listener phù hợp rồi giới hạn hoặc tắt cổng plaintext.
+**Never carry plaintext settings into untrusted networks.** Production must use TLS with client certificate/hostname verification, restricting or disabling plaintext ports.
 
-### 3.4. Ví dụ bật TLS listener cho MQTT/STOMP
+### 3.4. Example Enabling TLS Listeners for MQTT/STOMP
 
 ```ini
-# Các file certificate/key của RabbitMQ node
+# RabbitMQ node certificate/key files
 ssl_options.cacertfile = /etc/rabbitmq/tls/ca.pem
 ssl_options.certfile   = /etc/rabbitmq/tls/server-fullchain.pem
 ssl_options.keyfile    = /etc/rabbitmq/tls/server-key.pem
 
-# Ví dụ server-authenticated TLS, không yêu cầu client certificate.
-# Nếu dùng mTLS, cần chuyển sang verify_peer và cấu hình client cert.
+# Server-authenticated TLS example; client certificate not required.
+# For mTLS, switch to verify_peer and configure client certs.
 ssl_options.verify = verify_none
 ssl_options.fail_if_no_peer_cert = false
 
@@ -140,19 +140,19 @@ mqtt.listeners.ssl.default = 8883
 stomp.listeners.ssl.1 = 61614
 ```
 
-Đây là **đoạn cấu hình minh họa bổ sung**, không bảo đảm những listener plaintext đã tự tắt. Kiểm tra lại và cấu hình TLS-only hoặc firewall/network policy theo chính sách bảo mật. `verify_none` là lựa chọn phía RabbitMQ **không kiểm tra chứng chỉ của client**; client MQTT/STOMP vẫn phải kiểm tra chain CA và hostname của server. Khi dùng mTLS, cả hai phía cần trust store và certificate phù hợp.
+This is an **illustrative add-on snippet** and does not ensure plaintext listeners were disabled. Verify and enforce TLS-only or firewall/network policies per security standards. `verify_none` tells RabbitMQ **not to verify client certificates**; MQTT/STOMP clients must still verify the server's CA chain and hostname. For mTLS, both sides need matching trust stores and certificates.
 
-## 4. MQTT: topic và QoS được ánh xạ vào mô hình RabbitMQ ra sao?
+## 4. MQTT: How Topics and QoS Map onto RabbitMQ
 
-### 4.1. Từ MQTT topic đến AMQP exchange
+### 4.1. From MQTT Topics to AMQP Exchanges
 
-MQTT client không tự biết RabbitMQ exchange và queue. Client chỉ:
+An MQTT client has no direct awareness of RabbitMQ exchanges and queues. It only:
 
-- `PUBLISH` message tới một **topic** như `devices/rack7/temperature`.
-- `SUBSCRIBE` một **topic filter** như `devices/+/temperature` hoặc `devices/#`.
-- Yêu cầu mức chất lượng chuyển tin (`QoS 0` hoặc `QoS 1`) và session.
+- `PUBLISH`es messages to a **topic** like `devices/rack7/temperature`.
+- `SUBSCRIBE`s to a **topic filter** like `devices/+/temperature` or `devices/#`.
+- Requests a delivery quality (`QoS 0` or `QoS 1`) and session persistence.
 
-Phía RabbitMQ, plugin MQTT dùng **topic exchange** (mặc định `amq.topic`), tạo binding và queue phục vụ subscription.
+Inside RabbitMQ, the MQTT plugin uses a **topic exchange** (default `amq.topic`), creating bindings and queues to back subscriptions.
 
 ```mermaid
 flowchart LR
@@ -163,88 +163,88 @@ flowchart LR
     E -->|"MQTT subscription queue"| M["MQTT subscriber"]
 ```
 
-Do MQTT dùng dấu `/` để chia cấp và AMQP topic exchange dùng dấu `.`, plugin có phép ánh xạ:
+Because MQTT uses `/` as a level separator while AMQP topic exchanges use `.`, the plugin translates:
 
-| MQTT | AMQP topic exchange | Ý nghĩa |
+| MQTT | AMQP Topic Exchange | Meaning |
 | --- | --- | --- |
-| `devices/rack7/temperature` | `devices.rack7.temperature` | Topic/routing key cụ thể |
-| `devices/+/temperature` | `devices.*.temperature` | Một cấp bất kỳ |
-| `devices/#` | `devices.#` | Không hoặc nhiều cấp |
-| `+` | `*` | Wildcard một cấp |
-| `#` | `#` | Wildcard nhiều cấp |
+| `devices/rack7/temperature` | `devices.rack7.temperature` | Exact topic/routing key |
+| `devices/+/temperature` | `devices.*.temperature` | Any single level |
+| `devices/#` | `devices.#` | Zero or more levels |
+| `+` | `*` | Single-level wildcard |
+| `#` | `#` | Multi-level wildcard |
 
-**Ranh giới quan trọng:** nên tránh dùng **dấu chấm trong literal MQTT topics** hoặc **dấu slash trong literal AMQP routing keys** cho những luồng cần liên thông, vì phép chuyển `/` ↔ `.` có thể tạo kết quả không như mong đợi. Hãy quy định schema topic ngay từ đầu.
+**Critical boundary:** avoid **literal dots in MQTT topics** or **literal slashes in AMQP routing keys** on interoperable flows, as `/` ↔ `.` translation can produce unexpected keys. Standardize topic naming upfront.
 
-### 4.2. QoS 0, QoS 1 và giới hạn QoS 2
+### 4.2. QoS 0, QoS 1, and the QoS 2 Limitation
 
-| QoS yêu cầu | Semantics MQTT | RabbitMQ MQTT plugin | Hệ quả ứng dụng |
+| Requested QoS | MQTT Semantics | RabbitMQ MQTT Plugin | Application Impact |
 | --- | --- | --- | --- |
-| **QoS 0** | At most once ở một chặng truyền, không PUBACK | **Hỗ trợ** | Có thể mất message nếu socket chập chờn hoặc subscriber chậm; không dùng cho dữ liệu đòi hỏi chắc chắn |
-| **QoS 1** | At least once ở một chặng, có `PUBACK` | **Hỗ trợ** | Có thể duplicate khi retry/reconnect; dùng `eventId` + idempotency |
-| **QoS 2** | Exactly once delivery theo giao thức MQTT | **Không hỗ trợ** | Không chọn plugin này nếu contract bắt buộc MQTT QoS 2 |
+| **QoS 0** | At most once per leg, no PUBACK | **Supported** | Messages can drop on flaky sockets or slow subscribers; never use for must-keep data |
+| **QoS 1** | At least once per leg, with `PUBACK` | **Supported** | Duplicates possible on retry/reconnect; use `eventId` + idempotency |
+| **QoS 2** | Exactly-once delivery per MQTT spec | **Unsupported** | Do not choose this plugin if contract mandates MQTT QoS 2 |
 
-Trong RabbitMQ MQTT plugin:
-- MQTT 3.1/3.1.1 client **publish QoS 2** được **hạ xuống QoS 1**.
-- MQTT 5.0 client **publish QoS 2** bị **ngắt kết nối**, reason code **155 — QoS not supported**.
+In RabbitMQ's MQTT plugin:
+- An MQTT 3.1/3.1.1 client **publishing QoS 2** is **downgraded to QoS 1**.
+- An MQTT 5.0 client **publishing QoS 2** is **disconnected** with reason code **155 — QoS not supported**.
 
-Do đó không thể nói “RabbitMQ hỗ trợ MQTT 5.0 nên hỗ trợ đủ QoS 0/1/2”. Và **QoS 1 không phải exactly-once business processing**: thiết bị có thể gửi lại event, consumer AMQP có thể nhận message trùng sau reconnect, và business handler phải idempotent.
+Therefore, never say "RabbitMQ supports MQTT 5.0, so it supports QoS 0/1/2." Furthermore, **QoS 1 is not exactly-once business processing**: devices can resend events, AMQP consumers can receive redeliveries after reconnects, and business handlers must be idempotent.
 
-### 4.3. Session và queue phía dưới
+### 4.3. Sessions and Underlying Queues
 
-Plugin tạo queue theo các subscription của mỗi MQTT client. Trong một session có thể có:
+The plugin creates queues backing each MQTT client's subscriptions. A single session can have:
 
-- **0 queue** nếu chỉ publish, không subscribe.
-- **1 queue** nếu chỉ subscribe một mức QoS.
-- **2 queue** nếu cùng session có subscriptions QoS 0 và QoS 1.
+- **0 queues** if it only publishes and never subscribes.
+- **1 queue** if it subscribes at only one QoS level.
+- **2 queues** if the same session holds both QoS 0 and QoS 1 subscriptions.
 
-Với plugin RabbitMQ, queue thường có tên dạng:
+With RabbitMQ's plugin, queues typically look like:
 
 ```text
 mqtt-subscription-<client-id>qos0
 mqtt-subscription-<client-id>qos1
 ```
 
-MQTT client **không được truy cập/điều khiển các queue này bằng các lệnh AMQP**. Chúng là chi tiết triển khai do plugin tự quản lý.
+MQTT clients **must not access or manipulate these queues with AMQP commands**. They are internal implementation details managed by the plugin.
 
-**Session expiry** quyết định session có thể tồn tại qua ngắt TCP không:
+**Session expiry** determines whether a session outlives a TCP disconnect:
 
-- Với MQTT 3.1.1, `CleanSession = true` thường kết thúc session cùng connection; `CleanSession = false` yêu cầu trạng thái lâu hơn.
-- Với MQTT 5.0, `Session Expiry Interval > 0` cho phép session tồn tại sau khi network connection kết thúc, tùy giới hạn server.
-- Queue/session kéo dài có thể giữ message và chiếm RAM/đĩa; mặc định giới hạn `mqtt.max_session_expiry_interval_seconds` là **86400 giây (một ngày)** ở phiên bản tài liệu đang xét.
+- In MQTT 3.1.1, `CleanSession = true` ends the session on disconnect; `CleanSession = false` requests persistent session state.
+- In MQTT 5.0, `Session Expiry Interval > 0` lets the session survive network drops, capped by server limits.
+- Long-lived sessions/queues retain messages and consume RAM/disk; `mqtt.max_session_expiry_interval_seconds` defaults to **86400 seconds (one day)** in the referenced version.
 
-Đừng đặt thời gian vô hạn cho lượng thiết bị kết nối/ngắt liên tục nếu chưa thiết kế lifecycle/cleanup.
+Never configure infinite expiry for large fleets of churning devices without a lifecycle/cleanup plan.
 
-### 4.4. Khi nào plugin dùng quorum queue cho MQTT session?
+### 4.4. When Does the Plugin Use Quorum Queues for MQTT Sessions?
 
-Mặc định plugin dùng **classic queue** cho nhiều MQTT subscribers. Có thể chọn:
+By default, the plugin uses **classic queues** for many MQTT subscribers. You can configure:
 
 ```ini
-# CHỈ cân nhắc cho cluster mới, trước khi có durable MQTT subscriptions
+# Consider ONLY on fresh clusters before durable MQTT subscriptions exist
 mqtt.durable_queue_type = quorum
 ```
 
-Thiết lập này được áp dụng cho subscription **QoS 1** có session sống lâu hơn kết nối mạng (MQTT 5.0 có Session Expiry Interval > 0 hoặc MQTT 3.1.1 `CleanSession = false`).
+This applies to **QoS 1** subscriptions whose sessions outlive network connections (MQTT 5.0 with Session Expiry Interval > 0 or MQTT 3.1.1 `CleanSession = false`).
 
-**Không bật tùy tiện trên hệ thống đã có durable subscriptions**: kiểu queue là thuộc tính cố định khi khai báo, thay đổi cấu hình có thể tạo lỗi `queue type mismatch` khi client reconnect. Quorum queue có overhead khai báo/replication, không phù hợp mọi hệ thống có hàng trăm nghìn subscriber churn cao.
+**Never flip this casually on a cluster with existing durable subscriptions**: queue type is immutable once declared, so changing it causes `queue type mismatch` errors on client reconnect. Quorum queues also add declaration/replication overhead, unsuitable for hundreds of thousands of high-churn subscribers.
 
-Với **QoS 0 session chỉ sống trong lúc connection**, plugin có kiểu **MQTT QoS 0 queue** dạng ảo (không có queue process/disk storage riêng). Cơ chế này tối ưu fan-out nhưng có thể bỏ bớt QoS 0 messages khi connection mailbox quá tải; ngưỡng quản lý qua `mqtt.mailbox_soft_limit`, mặc định **200**. Đây là lý do những message cần bảo toàn cao không nên đi theo đường QoS 0.
+For **QoS 0 sessions scoped strictly to the live connection**, the plugin uses a virtual **MQTT QoS 0 queue** (no separate queue process or disk storage). This optimizes fan-out, yet drops QoS 0 messages if the connection mailbox overflows; bounded via `mqtt.mailbox_soft_limit` (default **200**). That is why high-value messages must not rely on QoS 0.
 
-### 4.5. Retained messages: hỗ trợ có giới hạn
+### 4.5. Retained Messages: Limited Support
 
-MQTT retained message giúp subscriber mới nhận giá trị được giữ gần nhất của một topic trong nhiều MQTT broker. RabbitMQ plugin **hỗ trợ retained** nhưng cần biết:
+MQTT retained messages let new subscribers receive the latest stored value on a topic in dedicated MQTT brokers. RabbitMQ's plugin **supports retained messages**, with key caveats:
 
-1. Retained store mặc định dùng **DETS**, có thể đổi sang ETS bằng cấu hình, cả hai lưu ở **phạm vi từng node**.
-2. Retained messages **không được tự nhân bản sang các node khác trong cluster**; publish retained trên A rồi subscribe trên B có thể không nhận được retained như mong đợi.
-3. Trong bản triển khai nêu ở tài liệu, subscriber dùng **wildcard filter** như `devices/#` hoặc `devices/+/temperature` **không nhận lại retained messages**.
-4. Mặc định không nên xem retained như cơ chế “trạng thái thiết bị bền vững toàn cluster”; nếu cần snapshot/state HA, thiết kế kho trạng thái hoặc dịch vụ tương ứng.
+1. The retained store defaults to **DETS** (configurable to ETS), and both are **node-local**.
+2. Retained messages **are not automatically replicated to other nodes in a cluster**; publishing retained on node A and subscribing on node B may not deliver the retained message.
+3. In the documented implementation, subscribers using **wildcard filters** like `devices/#` or `devices/+/temperature` **do not receive retained messages**.
+4. Do not rely on retained messages as a "cluster-wide durable device state store"; if HA snapshots/state are needed, build a dedicated state store or service.
 
-Các khả năng MQTT 5.0 khác (Message Expiry Interval, Will/Will Delay, Topic Alias, Subscription Options) có hỗ trợ nhưng vẫn cần xác minh điều kiện và giới hạn tương ứng. **MQTT shared subscriptions** và gói `AUTH` dùng cho re-authentication **không được hỗ trợ** ở plugin này.
+Other MQTT 5.0 features (Message Expiry Interval, Will/Will Delay, Topic Alias, Subscription Options) are supported subject to documented conditions and limits. **MQTT shared subscriptions** and `AUTH` packets for re-authentication **are not supported** in this plugin.
 
-## 5. STOMP: text frame, destination và RabbitMQ queue semantics
+## 5. STOMP: Text Frames, Destinations, and RabbitMQ Queue Semantics
 
-STOMP là giao thức nhắn tin dạng **text frame**, phổ biến với những client muốn mô hình `CONNECT`, `SEND`, `SUBSCRIBE`, `MESSAGE`, `ACK`, `NACK` đơn giản. RabbitMQ adapter hỗ trợ STOMP **1.0–1.2** và ánh xạ các lệnh sang thao tác AMQP bên trong.
+STOMP is a **text-frame** messaging protocol popular with clients wanting simple `CONNECT`, `SEND`, `SUBSCRIBE`, `MESSAGE`, `ACK`, and `NACK` commands. RabbitMQ's adapter supports STOMP **1.0–1.2** and maps frames onto internal AMQP operations.
 
-### 5.1. Một frame STOMP trông như thế nào?
+### 5.1. What Does a STOMP Frame Look Like?
 
 ```text
 CONNECT
@@ -256,29 +256,29 @@ passcode:<lab-password>
 <NUL>
 ```
 
-`<NUL>` trong ví dụ là **ký hiệu đại diện cho byte 0x00** kết thúc frame, không phải chuỗi năm ký tự `<NUL>` để gửi nguyên văn. Dòng trống giữa headers và body cũng là thành phần quan trọng; production nên dùng thư viện STOMP thay vì tự ghép frame ở socket.
+`<NUL>` in the example denotes the **0x00 terminator byte** ending the frame, not the literal five-character text `<NUL>`. The blank line separating headers from body is also required; in production, use a STOMP client library rather than assembling socket frames by hand.
 
-Sau `CONNECT` thành công, server trả `CONNECTED`. STOMP 1.1/1.2 dùng header `host` để chọn vhost; RabbitMQ STOMP plugin cho phép bỏ qua và khi đó dùng `stomp.default_vhost` (mặc định `/`).
+After a successful `CONNECT`, the server replies `CONNECTED`. STOMP 1.1/1.2 uses the `host` header to pick the vhost; RabbitMQ's STOMP plugin lets clients omit it, falling back to `stomp.default_vhost` (default `/`).
 
-### 5.2. STOMP destination không phải tên queue tự do
+### 5.2. STOMP Destinations Are Not Arbitrary Queue Names
 
-RabbitMQ STOMP adapter hỗ trợ nhiều tiền tố đích với semantics khác nhau:
+RabbitMQ's STOMP adapter supports several destination prefixes with distinct semantics:
 
-| Destination | `SEND` làm gì? | `SUBSCRIBE` làm gì? | Phù hợp |
+| Destination | What `SEND` Does | What `SUBSCRIBE` Does | Fit |
 | --- | --- | --- | --- |
-| `/queue/orders.jobs` | Publish tới **default exchange** với routing key là tên queue; có thể tạo queue do STOMP quản lý | Subscribe shared queue, queue có thể được khai báo bởi adapter | Hàng đợi công việc STOMP đơn giản |
-| `/amq/queue/orders.jobs` | Publish trực tiếp tới queue **đã tồn tại**, qua default exchange | Subscribe **queue có sẵn**; nếu không tồn tại thì lỗi | Liên thông với queue do Java/Spring AMQP khai báo |
-| `/exchange/orders.events/orders.created` | Publish tới exchange `orders.events`, routing key `orders.created` | Nếu subscribe exchange, adapter tạo **queue exclusive, auto-delete** rồi bind | Event theo exchange/routing key |
-| `/topic/sensors.rack7.temperature` | Publish tới exchange `amq.topic` với routing key tương ứng | Tạo queue subscription tạm và bind topic pattern | Fan-out dạng topic |
-| `/temp-queue/<alias>` | Sử dụng trong **`reply-to`** để tạo hàng đợi trả lời tạm | Adapter quản lý theo session; không SEND/SUBSCRIBE trực tiếp bằng alias đó | Request/reply trong một session |
+| `/queue/orders.jobs` | Publishes to **default exchange** with queue name as routing key; may create STOMP-managed queue | Subscribes to shared queue; queue may be declared by adapter | Simple STOMP work queues |
+| `/amq/queue/orders.jobs` | Publishes directly to an **existing** queue via default exchange | Subscribes to **existing queue**; errors if queue doesn't exist | Interoperating with queues declared by Java/Spring AMQP |
+| `/exchange/orders.events/orders.created` | Publishes to exchange `orders.events`, routing key `orders.created` | Subscribing creates an **exclusive, auto-delete queue** and binds it | Exchange/routing-key events |
+| `/topic/sensors.rack7.temperature` | Publishes to `amq.topic` with that routing key | Creates temporary subscription queue and binds topic pattern | Topic fan-out |
+| `/temp-queue/<alias>` | Used in **`reply-to`** to create a temporary reply queue | Session-managed by adapter; do not SEND/SUBSCRIBE directly using that alias | In-session request/reply |
 
-**Điểm quyết định:** `/exchange/...` khi SUBSCRIBE thường **tạo queue mới**; nó **không đọc từ một queue nghiệp vụ đã tồn tại**. Khi muốn STOMP worker đọc queue do Spring AMQP tạo (có DLX/retry/quorum), hãy dùng **`/amq/queue/<name>`**.
+**Key decision point:** `SUBSCRIBE` on `/exchange/...` typically **creates a brand-new queue**; it **does not read from an existing business queue**. When a STOMP worker must consume a queue created by Spring AMQP (with DLX/retry/quorum), use **`/amq/queue/<name>`**.
 
-### 5.3. STOMP topic có thể không bền qua disconnect
+### 5.3. STOMP Topics May Not Persist Across Disconnects
 
-`/topic/<name>` mặc định tạo subscription queue **non-durable, auto-delete**. Nếu lúc publish không có active subscriber, message có thể bị bỏ vì không có queue nhận.
+`/topic/<name>` defaults to creating a **non-durable, auto-delete** subscription queue. If no active subscriber is connected at publish time, messages are dropped because no queue exists to catch them.
 
-RabbitMQ STOMP cũng hỗ trợ **durable topic subscription** bằng header:
+RabbitMQ STOMP also supports **durable topic subscriptions** via headers:
 
 ```text
 SUBSCRIBE
@@ -291,19 +291,19 @@ ack:client-individual
 <NUL>
 ```
 
-Subscription bền có yêu cầu riêng về **ID, destination và các thuộc tính khi subscribe lại/unsubscribe**. Một durable topic subscription không tự biến toàn bộ thông điệp thành transaction exactly-once; vẫn cần publisher/consumer reliability và vòng đời subscription rõ ràng.
+Durable subscriptions carry strict requirements on **ID, destination, and matching attributes on resubscribe/unsubscribe**. A durable topic subscription does not make messaging an exactly-once transaction; publisher/consumer reliability and subscription lifecycles still matter.
 
-### 5.4. STOMP ACK/NACK và back-pressure
+### 5.4. STOMP ACK/NACK and Backpressure
 
-`SUBSCRIBE` có các chế độ:
+`SUBSCRIBE` supports these modes:
 
-| Header | Ý nghĩa | Khi dùng |
+| Header | Meaning | When to Use |
 | --- | --- | --- |
-| `ack:auto` | Broker coi delivery được acknowledge tự động | Notification không cần quản lý xử lý thất bại |
-| `ack:client` | Client ack theo **cumulative** (có thể xác nhận nhiều delivery) | Batch processing chủ động |
-| `ack:client-individual` | Ack **từng message** | Nghiệp vụ yêu cầu kiểm soát chính xác từng message |
+| `ack:auto` | Broker treats delivery as automatically acknowledged | Notifications where failure handling is unnecessary |
+| `ack:client` | Client ACKs **cumulatively** (can acknowledge multiple deliveries) | Intentional batch processing |
+| `ack:client-individual` | ACKs **each individual message** | Business flows needing per-message control |
 
-Ví dụ client subscribe queue nghiệp vụ đã có:
+Example client subscribing to an existing business queue:
 
 ```text
 SUBSCRIBE
@@ -315,7 +315,7 @@ prefetch-count:10
 <NUL>
 ```
 
-Khi RabbitMQ gửi `MESSAGE`, client STOMP 1.2 dùng **giá trị `ack` header của MESSAGE** làm `id` cho `ACK`:
+When RabbitMQ sends `MESSAGE`, a STOMP 1.2 client puts the **`MESSAGE`'s `ack` header value** into `ACK`'s `id` header:
 
 ```text
 ACK
@@ -324,13 +324,13 @@ id:<ack-token-from-MESSAGE>
 <NUL>
 ```
 
-Nếu xử lý thất bại, STOMP hỗ trợ `NACK` với header tùy chọn `requeue`; mặc định `true`, nghĩa là message có thể được đưa lại vào queue. Nếu muốn DLX/retry, cần kết hợp **policy queue, dead-letter exchange và idempotency** ở tầng ứng dụng.
+On processing failure, STOMP supports `NACK` with an optional `requeue` header; it defaults to `true`, returning the message to the queue. For DLX/retries, combine **queue policies, dead-letter exchanges, and application idempotency**.
 
-Trong RabbitMQ STOMP plugin, **prefetch mặc định không giới hạn**; với worker chạy nghiệp vụ, đặt `prefetch-count` để tránh giữ quá nhiều unacked messages hoặc tạo bão redelivery.
+In RabbitMQ's STOMP plugin, **prefetch is unlimited by default**; for business workers, set `prefetch-count` to avoid buffering excessive unacked messages or triggering redelivery storms.
 
-### 5.5. SEND, receipt và persistence không phải business acknowledgement
+### 5.5. `SEND`, `receipt`, and `persistent` Are Not Business Acknowledgements
 
-STOMP client có thể SEND tới `/exchange/orders.events/orders.created`:
+A STOMP client can `SEND` to `/exchange/orders.events/orders.created`:
 
 ```text
 SEND
@@ -343,23 +343,23 @@ receipt:send-1001
 <NUL>
 ```
 
-Một số lưu ý:
+Important notes:
 
-- `persistent:true` đánh dấu message persistent; **không** tự biến non-durable queue thành durable.
-- Với `SEND` persistent có yêu cầu `receipt`, RabbitMQ chờ publisher confirm trước khi trả receipt. Receipt xác nhận **thao tác được broker xử lý theo semantics hỗ trợ**, không khẳng định consumer đã commit nghiệp vụ.
-- Nếu socket mất trước receipt, kết quả có thể chưa rõ; client cần retry có idempotency.
-- Header `destination` là quy ước của **RabbitMQ STOMP adapter**, không phải đường dẫn REST hoặc endpoint URL.
+- `persistent:true` marks the message persistent; it **does not** turn a non-durable queue into a durable one.
+- On a persistent `SEND` requesting a `receipt`, RabbitMQ awaits publisher confirm before sending the receipt. The receipt confirms **broker acceptance under supported semantics**, not that a consumer committed business state.
+- If the socket drops before receiving the receipt, the outcome is uncertain; clients must retry idempotently.
+- The `destination` header is a **RabbitMQ STOMP adapter convention**, not a REST path or HTTP URL.
 
-## 6. WebSocket plugins: khi browser cần MQTT/STOMP
+## 6. WebSocket Plugins: When Browsers Need MQTT/STOMP
 
-Trình duyệt web thông thường **không được phép mở raw TCP socket** tới 1883 hoặc 61613. Khi dùng client JavaScript trực tiếp, RabbitMQ có:
+Standard web browsers **cannot open raw TCP sockets** to ports 1883 or 61613. For direct JavaScript clients, RabbitMQ provides:
 
-- `rabbitmq_web_mqtt`: MQTT được đóng gói qua WebSocket; endpoint mặc định `ws://<host>:15675/ws`.
-- `rabbitmq_web_stomp`: STOMP được đóng gói qua WebSocket; endpoint mặc định `ws://<host>:15674/ws`.
+- `rabbitmq_web_mqtt`: MQTT tunneled over WebSocket; default endpoint `ws://<host>:15675/ws`.
+- `rabbitmq_web_stomp`: STOMP tunneled over WebSocket; default endpoint `ws://<host>:15674/ws`.
 
 ```text
 Browser JavaScript
-    | MQTT.js / Paho hoặc STOMP JS
+    | MQTT.js / Paho or STOMP JS
     v
 wss://gateway.example.internal/mqtt/ws
     | HTTPS reverse proxy / TLS termination
@@ -369,17 +369,17 @@ RabbitMQ Web MQTT 15675/ws
 rabbitmq_mqtt -> topic exchange -> queue -> Spring service
 ```
 
-Với `wss://`, cần xác minh certificate/hostname ở browser, cấu hình TLS listener trực tiếp hoặc HTTPS reverse proxy được kiểm soát, và cân nhắc **mọi hop** từ proxy tới RabbitMQ. **Bật `rabbitmq_web_mqtt` chưa có nghĩa listener `wss://` tự được bật**.
+For `wss://`, browsers verify server certificates/hostnames, requiring either a direct TLS listener or a controlled HTTPS reverse proxy covering **every hop** from proxy to RabbitMQ. **Enabling `rabbitmq_web_mqtt` does not automatically open a `wss://` listener.**
 
-Nếu browser có thể kết nối trực tiếp broker, cần cấp quyền **rất hẹp** cho tài khoản/credential của từng session. Tránh nhúng RabbitMQ user có quyền rộng hoặc mật khẩu dài hạn trong bundle JavaScript công khai; cân nhắc backend gateway, token ngắn hạn, topic permissions, network controls và chính sách CORS/Origin của reverse proxy.
+If browsers connect directly to the broker, grant **extremely narrow** per-session permissions/credentials. Never ship broad RabbitMQ accounts or long-lived passwords inside public JavaScript bundles; consider a backend gateway, short-lived tokens, topic permissions, network controls, and reverse-proxy CORS/Origin rules.
 
-Không nhầm `rabbitmq_web_stomp` với giao thức STOMP có hỗ trợ native WebSocket tự phát: Web STOMP plugin là lớp bridge cần được bật riêng, không dùng chung cổng STOMP TCP `61613`.
+Do not assume `rabbitmq_web_stomp` is a spontaneous native WebSocket feature of plain STOMP: Web STOMP is a separate bridge plugin that must be enabled explicitly and does not share STOMP TCP port `61613`.
 
-## 7. Thực hành: MQTT device → AMQP consumer Java/Spring
+## 7. Lab: MQTT Device → Java/Spring AMQP Consumer
 
-Mục tiêu: device MQTT gửi `devices/rack7/temperature` QoS 1; một Java/Spring consumer nhận dữ liệu từ queue RabbitMQ `iot.telemetry.q`.
+Goal: an MQTT device publishes `devices/rack7/temperature` at QoS 1; a Java/Spring consumer receives the data from RabbitMQ queue `iot.telemetry.q`.
 
-### 7.1. Topology dự kiến
+### 7.1. Target Topology
 
 ```text
 Device MQTT PUBLISH "devices/rack7/temperature" (QoS 1)
@@ -390,7 +390,7 @@ Device MQTT PUBLISH "devices/rack7/temperature" (QoS 1)
                          |
  routing key "devices.rack7.temperature"
                          |
-                 binding cùng tên
+                 matching binding
                          |
              queue iot.telemetry.q
                          |
@@ -398,9 +398,9 @@ Device MQTT PUBLISH "devices/rack7/temperature" (QoS 1)
               manual ack + idempotency
 ```
 
-Cần đảm bảo **cùng vhost** và quyền publish/subscribe/declare phù hợp. MQTT `mqtt.vhost = iot` là cấu hình mặc định; Java phải kết nối `virtual-host: iot`. Nếu ứng dụng Java kết nối nhầm vhost `/`, sẽ không thấy exchange/binding/queue trong vhost `iot`.
+Ensure **the same vhost** and matching publish/subscribe/declare permissions. `mqtt.vhost = iot` is configured; Java must connect with `virtual-host: iot`. If Java accidentally connects to vhost `/`, it will never see exchanges/bindings/queues in `iot`.
 
-### 7.2. Khai báo topology Java/Spring AMQP
+### 7.2. Declaring Topology in Java/Spring AMQP
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -411,7 +411,7 @@ import org.springframework.context.annotation.Configuration;
 
 @Configuration
 class IoTTopology {
-    // "amq.topic" là exchange đã được RabbitMQ tạo sẵn.
+    // "amq.topic" is pre-created by RabbitMQ.
     @Bean
     Queue telemetryQueue() {
         return QueueBuilder.durable("iot.telemetry.q").build();
@@ -419,7 +419,7 @@ class IoTTopology {
 
     @Bean
     Binding telemetryBinding(Queue telemetryQueue) {
-        // Chỉ tạo Binding; không khai báo lại exchange hệ thống amq.topic.
+        // Declare only the Binding; do not redeclare built-in amq.topic.
         return new Binding(
             telemetryQueue.getName(), Binding.DestinationType.QUEUE,
             "amq.topic", "devices.rack7.temperature", null);
@@ -427,7 +427,7 @@ class IoTTopology {
 }
 ```
 
-**Điểm kỹ thuật:** `amq.topic` là exchange hệ thống có sẵn. Ví dụ Spring khai báo **queue và binding** bằng tên exchange sẵn có; không tạo bean exchange để khai báo lại exchange hệ thống. Một cách tương đương khi dùng Java Client là:
+**Technical point:** `amq.topic` is a built-in system exchange. The Spring example declares **the queue and binding** referencing the existing exchange name without creating a redundant exchange bean. The Java Client equivalent is:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -451,34 +451,34 @@ try (Connection connection = cf.newConnection();
 }
 ```
 
-Hai ví dụ minh họa **cùng một topology**, chọn **một** phương thức khai báo khi triển khai để tránh conflict với queue arguments/policies. Trong production cấu hình TLS và verify hostname; đừng dùng plaintext như một cấu hình mặc định.
+Both snippets illustrate **the same topology**; pick **one** declaration approach in deployment to avoid conflicts with queue arguments/policies. In production, configure TLS and hostname verification instead of defaulting to plaintext.
 
-### 7.3. MQTT publish từ thiết bị giả lập
+### 7.3. Simulated MQTT Device Publish
 
-Nếu máy thử nghiệm cài `mosquitto-clients`, sử dụng terminal lab có quyền vào RabbitMQ. Mẫu lệnh:
+If `mosquitto-clients` is installed on your test host, use a lab terminal authorized to reach RabbitMQ:
 
 ```bash
-# Chỉ môi trường lab trên localhost, thay <password> bằng secret lab.
+# Localhost lab only; replace <lab-password> with lab secret.
 mosquitto_pub -h 127.0.0.1 -p 1883 \
   -u iot_device -P '<lab-password>' \
   -t 'devices/rack7/temperature' -q 1 \
   -m '{"eventId":"temp-1001","celsius":27.5}'
 ```
 
-Khi dùng TLS, chuyển sang port `8883`, cấu hình CA/hostname verification của MQTT client và không để secret trong command line/history/process list. `mosquitto_pub` chỉ là công cụ test, không phải chương trình thiết bị production.
+With TLS, switch to port `8883`, configure CA/hostname verification in the MQTT client, and keep secrets out of command lines, shell history, and process lists. `mosquitto_pub` is only a test CLI, not production device firmware.
 
-### 7.4. Java/Spring consumer quan sát
+### 7.4. Observing with a Java/Spring Consumer
 
-Ứng dụng Spring AMQP có listener nhận JSON:
+A Spring AMQP listener receiving JSON:
 
 ```java
 @RabbitListener(queues = "iot.telemetry.q")
 public void onTelemetry(Message message, Channel channel)
         throws java.io.IOException {
 
-    // Hàm này phải parse JSON body, lấy eventId từ payload và commit
-    // nghiệp vụ + dấu idempotency trong cùng transaction.
-    // Không giả định MQTT payload luôn có AMQP property messageId.
+    // Must parse JSON body, extract eventId from payload, and commit
+    // business logic + idempotency marker in one transaction.
+    // Do not assume MQTT payloads always carry AMQP messageId property.
     telemetryService.processOnceFromJsonPayload(message.getBody());
 
     channel.basicAck(
@@ -486,15 +486,15 @@ public void onTelemetry(Message message, Channel channel)
 }
 ```
 
-Đây là **đoạn minh họa handler**, giả định `Message`, `Channel`, `@RabbitListener`, `telemetryService` đã được cấu hình; phương thức `processOnceFromJsonPayload` là hàm nghiệp vụ giả định, phải parse `eventId` từ JSON, kiểm tra schema và thực hiện transaction/idempotency. Với payload MQTT ở ví dụ, `eventId` nằm trong **JSON body**; không dựa vào `messageId` trong AMQP properties. Ack chỉ sau khi commit nghiệp vụ thành công.
+This is an **illustrative handler snippet** assuming `Message`, `Channel`, `@RabbitListener`, and `telemetryService` are wired; `processOnceFromJsonPayload` is a placeholder business method that parses `eventId` from JSON, validates schema, and executes transaction/idempotency logic. With the MQTT payload above, `eventId` lives in the **JSON body**; do not rely on AMQP's `messageId` property. ACK only after the business transaction commits.
 
-**Bài học liên thông:** MQTT QoS 1 chỉ xác nhận MQTT client đã publish theo MQTT handshake; **Spring consumer có thể vẫn thất bại sau đó**, nên cần retry/DLQ hoặc idempotency ở tầng xử lý.
+**Interoperability takeaway:** MQTT QoS 1 confirms only that the MQTT handshake accepted the publish; **the Spring consumer can still fail downstream**, requiring retries/DLQs and processing-layer idempotency.
 
-## 8. Thực hành: STOMP ↔ AMQP queue đã tồn tại
+## 8. Lab: STOMP ↔ Existing AMQP Queue
 
-### 8.1. Dùng `/amq/queue` để đọc queue Spring quản lý
+### 8.1. Using `/amq/queue` to Read a Spring-Managed Queue
 
-Giả sử Java/Spring AMQP đã tạo queue durable `orders.status.q` trong vhost `orders-prod`. STOMP subscriber muốn nhận message từ chính queue ấy:
+Suppose Java/Spring AMQP created durable queue `orders.status.q` in vhost `orders-prod`. A STOMP subscriber wants messages from that exact queue:
 
 ```text
 CONNECT
@@ -514,18 +514,18 @@ prefetch-count:20
 <NUL>
 ```
 
-Đây là **hai STOMP frames riêng**, gửi tuần tự và chờ `CONNECTED` trước khi `SUBSCRIBE`. `/amq/queue` không khai báo queue mới. Nếu queue chưa tồn tại, SUBSCRIBE thất bại; cần khai báo topology trước từ Java/Spring hoặc công cụ quản trị.
+These are **two separate STOMP frames**, sent sequentially after awaiting `CONNECTED` before `SUBSCRIBE`. `/amq/queue` does not declare new queues. If the queue does not exist yet, `SUBSCRIBE` fails; predeclare topology from Java/Spring or admin tools.
 
-### 8.2. AMQP publisher gửi tới cùng queue
+### 8.2. AMQP Publisher Sending to the Same Queue
 
-Nếu muốn gửi trực tiếp đến queue `orders.status.q`, Java có thể publish tới default exchange (`""`) với routing key là tên queue:
+To send directly to `orders.status.q`, Java publishes to the default exchange (`""`) with the queue name as routing key:
 
 ```java
 channel.confirmSelect();
 
 channel.basicPublish(
     "",                        // RabbitMQ default exchange
-    "orders.status.q",         // routing key = tên queue
+    "orders.status.q",         // routing key = queue name
     com.rabbitmq.client.MessageProperties.PERSISTENT_TEXT_PLAIN,
     "{\"eventId\":\"evt-1002\",\"status\":\"READY\"}".getBytes(
         java.nio.charset.StandardCharsets.UTF_8)
@@ -534,9 +534,9 @@ channel.basicPublish(
 channel.waitForConfirmsOrDie(10_000);
 ```
 
-Khi STOMP consumer nhận `MESSAGE`, ứng dụng xử lý nghiệp vụ rồi gửi `ACK` tương ứng. **Không coi việc nhận publisher confirm là consumer đã xử lý xong**.
+When the STOMP consumer receives `MESSAGE`, it processes the business logic and sends `ACK`. **Never equate receiving a publisher confirm with consumer completion.**
 
-### 8.3. Nếu gửi tới `/topic` hoặc `/exchange`
+### 8.3. Sending to `/topic` or `/exchange`
 
 STOMP `SEND`:
 
@@ -549,57 +549,57 @@ persistent:true
 <NUL>
 ```
 
-Message đi qua `amq.topic` và routing key `devices.rack7.temperature`. Một MQTT subscriber đăng ký `devices/rack7/temperature` có thể nhận message này vì plugin thực hiện ánh xạ `/` ↔ `.`.
+The message passes through `amq.topic` with routing key `devices.rack7.temperature`. An MQTT subscriber listening to `devices/rack7/temperature` can receive it thanks to `/` ↔ `.` translation.
 
-Nhưng nếu STOMP client `SUBSCRIBE` `/topic/devices.rack7.temperature`, adapter thường tạo queue tạm; **không tự động đọc từ queue durable `iot.telemetry.q`** của Java. Đây là lý do việc lựa chọn destination quyết định semantics routing/retention.
+However, if a STOMP client `SUBSCRIBE`s to `/topic/devices.rack7.temperature`, the adapter creates a temporary queue; it **does not read from Java's durable `iot.telemetry.q` queue**. Destination prefix choice governs routing and retention semantics.
 
-## 9. Bảo mật: plugin mở thêm bề mặt truy cập
+## 9. Security: Protocol Plugins Expand the Access Surface
 
-### 9.1. Xác thực và phân quyền theo vhost
+### 9.1. Authentication and Per-Vhost Authorization
 
-Một MQTT/STOMP connection vẫn được kiểm tra RabbitMQ **user và permissions** như những client khác. Tài khoản có thể được cấp quyền `configure`, `write`, `read` trên exchange/queue theo regex.
+MQTT/STOMP connections are still checked against RabbitMQ **users and permissions** like any other client. Accounts receive regex-based `configure`, `write`, and `read` permissions on exchanges/queues.
 
-- **MQTT** không có khái niệm vhost trong chuẩn; RabbitMQ dùng `mqtt.vhost` mặc định và các cơ chế mapping (ví dụ port-to-vhost, chứng chỉ) khi cần multi-tenancy.
-- **STOMP** dùng header `host` trong `CONNECT` để chọn vhost, hoặc `stomp.default_vhost` nếu không có header.
-- Các vhost là namespace tách biệt. MQTT topic `devices/rack7/temperature` ở vhost `iot` không tự đưa message sang queue cùng tên ở `orders-prod`.
-- **Topic permissions không thay thế queue permissions.** MQTT plugin còn tạo queue phục vụ từng client subscription; cần quyền với các queue đó và giới hạn topic phù hợp.
+- **MQTT** has no protocol-native vhost concept; RabbitMQ uses `mqtt.vhost` by default or mapping rules (e.g., port-to-vhost, certificates) for multi-tenancy.
+- **STOMP** uses the `host` header in `CONNECT` to pick a vhost, or `stomp.default_vhost` if omitted.
+- Vhosts are isolated namespaces. MQTT topic `devices/rack7/temperature` in vhost `iot` never crosses into a same-named queue in `orders-prod`.
+- **Topic permissions do not replace queue permissions.** The MQTT plugin creates per-client subscription queues; clients need permissions on those queues alongside topic restrictions.
 
-Ví dụ đưa yêu cầu phân quyền vào thiết kế thay vì cấp `.*` mọi nơi:
+Design explicit scoped permissions instead of granting `.*` everywhere:
 
 ```text
 iot_device_17:
-    publish (write) tới topic "devices/rack7/temperature"
-    subscribe (read) chỉ những topic được phép
-    quyền truy cập queue MQTT session đúng client_id/username
+    publish (write) to topic "devices/rack7/temperature"
+    subscribe (read) only permitted topics
+    access MQTT session queues matching its client_id/username
 
 iot_worker:
-    consume từ queue "iot.telemetry.q"
-    không cần quản trị vhost hoặc tất cả exchanges
+    consume from queue "iot.telemetry.q"
+    no vhost-admin or all-exchange permissions
 
 stomp_worker:
-    read từ queue "orders.status.q"
-    không tự ý tạo/xóa queue quan trọng
+    read from queue "orders.status.q"
+    cannot create/delete critical queues
 ```
 
-Một số trường hợp cần `configure` khi plugin phải tự tạo subscription queue. Cần kiểm tra quyền tương ứng với **tài nguyên thực sự được tạo** và phiên bản RabbitMQ đang dùng. Tránh dùng tài khoản `guest` từ xa; RabbitMQ thường giới hạn guest tới localhost.
+In some cases, plugins need `configure` when creating subscription queues automatically. Check permissions against **actual resources created** on your RabbitMQ version. Never allow remote `guest` access; RabbitMQ restricts `guest` to localhost by default.
 
-### 9.2. TLS, token và browser
+### 9.2. TLS, Tokens, and Browsers
 
-- MQTT TLS trên **8883** và STOMP TLS trên **61614** giúp mã hóa đường truyền nếu listener/certificate và client verification được cấu hình đúng.
-- Client phải xác minh **CA chain và hostname/SAN**; chỉ đổi port sang TLS không đủ chống giả mạo broker.
-- MQTT 5.0 trong RabbitMQ **không hỗ trợ gói AUTH cho re-authentication**; nếu token OAuth2 hết hạn, kết nối MQTT có thể bị ngắt. Thiết kế refresh token/reconnect chủ động.
-- Với browser client kết nối trực tiếp `wss://`, không embed credential lâu dài hoặc user có quyền rộng trong front-end bundle; cân nhắc backend gateway.
-- Plugin mới mở port/listener mới; kiểm tra firewall, network policy, reverse proxy, max connections và log truy cập.
+- MQTT TLS on **8883** and STOMP TLS on **61614** encrypt traffic once listeners, certificates, and client verification are properly configured.
+- Clients must verify **CA chains and hostnames/SANs**; switching ports alone does not stop broker impersonation.
+- MQTT 5.0 in RabbitMQ **does not support `AUTH` packets for re-authentication**; if an OAuth2 token expires, the MQTT connection may drop. Design proactive token refresh/reconnects.
+- For browser clients connecting via `wss://`, never embed long-lived credentials or privileged accounts in front-end bundles; prefer a backend gateway.
+- New plugins open new ports/listeners; update firewalls, network policies, reverse proxies, connection limits, and access logs.
 
-## 10. Vận hành: giới hạn, giám sát và xử lý lỗi
+## 10. Operations: Limits, Monitoring, and Troubleshooting
 
-### 10.1. Phạm vi tác động của plugin
+### 10.1. Plugin Blast Radius
 
-Khi MQTT/STOMP plugin chạy trên RabbitMQ, lưu lượng message, queue, connection và disk đều dùng tài nguyên của broker chung với AMQP application. Nếu hàng nghìn IoT clients kết nối và tạo nhiều subscription queues, hệ thống xử lý đơn hàng Spring AMQP trong cùng cluster có thể bị ảnh hưởng bởi CPU/RAM/đĩa và alarms.
+When MQTT/STOMP plugins run on RabbitMQ, their messages, queues, connections, and disk usage share broker resources with AMQP applications. Thousands of IoT clients creating subscription queues can trigger CPU/RAM/disk exhaustion and resource alarms affecting Spring AMQP order processing in the same cluster.
 
-**Vhost tách metadata/quyền, không tự chia CPU/RAM.** Cần thiết kế capacity và giới hạn theo cả node, vhost, user, queue và plugin.
+**Vhosts separate metadata and permissions, not CPU/RAM.** Plan capacity and enforce limits across nodes, vhosts, users, queues, and plugins.
 
-Một số công cụ quan sát:
+Inspection commands:
 
 ```bash
 rabbitmq-plugins list -e
@@ -607,90 +607,90 @@ rabbitmq-diagnostics listeners
 rabbitmq-diagnostics status
 rabbitmq-diagnostics alarms
 
-# Trong vhost iot
+# In vhost iot
 rabbitmqctl -p iot list_exchanges name type
 rabbitmqctl -p iot list_queues name type durable consumers messages_ready
 rabbitmqctl -p iot list_bindings
 rabbitmqctl -p iot list_permissions
 ```
 
-Management UI, HTTP API và Prometheus metrics có thể hỗ trợ phân loại connection theo giao thức, quan sát message rates, queue count, disconnected clients, publish/deliver rates và resource alarms. Với MQTT QoS 0, giám sát số message bị drop khi mailbox đạt ngưỡng là đặc biệt quan trọng.
+Management UI, HTTP API, and Prometheus metrics help break down connections by protocol and watch message rates, queue counts, disconnected clients, publish/deliver rates, and resource alarms. For MQTT QoS 0, specifically monitor dropped messages when mailboxes overflow.
 
-### 10.2. Bảng lỗi thường gặp
+### 10.2. Common Errors Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách chẩn đoán |
+| Symptom | Possible Cause | Diagnosis |
 | --- | --- | --- |
-| Không kết nối được port 1883/61613 | Plugin chưa enable, listener chưa mở, firewall hoặc LB sai port | `rabbitmq-plugins list -e`, `rabbitmq-diagnostics listeners`, kiểm tra TCP |
-| Kết nối được MQTT nhưng AMQP consumer không nhận | Sai vhost, exchange, binding hoặc topic chuyển `/` ↔ `.` | Xem `mqtt.vhost`, `mqtt.exchange`, queue binding trong cùng vhost |
-| MQTT QoS 2 không hoạt động | Plugin chỉ hỗ trợ QoS 0/1 | Hạ yêu cầu ứng dụng xuống QoS 1 hoặc chọn broker khác nếu cần QoS 2 |
-| MQTT retained chỉ nhận khi kết nối node A | Retained store **node-local** | Kiểm tra node nhận PUBLISH và node xử lý SUBSCRIBE |
-| MQTT wildcard subscribe không có retained replay | Giới hạn retained với wildcard filters | Đăng ký topic cụ thể hoặc thiết kế snapshot/state store riêng |
-| MQTT shared subscriptions không hoạt động | Không được hỗ trợ | Cân nhắc AMQP consumer group/queue phù hợp hoặc giải pháp MQTT khác |
-| MQTT QoS 0 bị drop khi subscriber chậm | QoS 0 virtual queue, mailbox overload | Kiểm tra `mqtt.mailbox_soft_limit`, tốc độ client, chọn QoS 1 cho dữ liệu cần giữ |
-| STOMP `SUBSCRIBE /amq/queue/x` lỗi | Queue `x` chưa có hoặc không đủ quyền | Khai báo queue trước, kiểm tra permissions |
-| STOMP `SUBSCRIBE /topic/x` mất message khi client offline | Subscription mặc định tạm, auto-delete | Dùng durable subscription khi phù hợp hoặc queue AMQP bền |
-| STOMP `ACK` báo lỗi hoặc message bị giao lại | Dùng sai token `ack`, sai mode, connection mất hoặc nack/requeue | Kiểm tra `ack:client-individual`, delivery và idempotency |
-| Web browser không kết nối `ws://.../ws` | Chưa enable Web plugin, proxy sai path/port hoặc trang HTTPS chặn mixed content | Kiểm tra listener WebSocket, WSS và reverse proxy |
-| TLS handshake thất bại | Chứng chỉ/hostname không hợp lệ hoặc cấu hình mTLS thiếu | Kiểm tra CA, SAN, TLS versions và certificate client |
-| Plugin chạy tốt nhưng broker chậm | Kết nối/queues tăng, resource alarm hoặc prefetch/backlog lớn | Kiểm tra metrics, quota, node RAM/disk và routing |
+| Cannot connect on 1883/61613 | Plugin disabled, listener closed, firewall/LB port mismatch | `rabbitmq-plugins list -e`, `rabbitmq-diagnostics listeners`, test TCP |
+| MQTT connects, AMQP consumer gets nothing | Wrong vhost, exchange, binding, or `/` ↔ `.` mapping | Inspect `mqtt.vhost`, `mqtt.exchange`, queue bindings in same vhost |
+| MQTT QoS 2 fails | Plugin only supports QoS 0/1 | Lower app requirement to QoS 1 or pick a QoS 2 broker |
+| MQTT retained works only when hitting node A | Retained store is **node-local** | Check which node received PUBLISH vs. SUBSCRIBE |
+| MQTT wildcard subscribe gets no retained replay | Retained limitation on wildcard filters | Subscribe to exact topic or build dedicated snapshot/state store |
+| MQTT shared subscriptions don't work | Unsupported | Use AMQP competing consumers/queues or a dedicated MQTT broker |
+| MQTT QoS 0 drops with slow subscriber | QoS 0 virtual queue mailbox overflow | Check `mqtt.mailbox_soft_limit`, client speed; use QoS 1 for must-keep |
+| STOMP `SUBSCRIBE /amq/queue/x` fails | Queue `x` missing or insufficient permissions | Predeclare queue, verify permissions |
+| STOMP `SUBSCRIBE /topic/x` loses offline messages | Default subscription is transient, auto-delete | Use durable subscription or durable AMQP queue |
+| STOMP `ACK` errors or redeliveries | Wrong `ack` token, wrong mode, disconnect, or nack/requeue | Check `ack:client-individual`, delivery flow, and idempotency |
+| Browser cannot connect `ws://.../ws` | Web plugin disabled, wrong proxy path/port, HTTPS blocking mixed content | Check WebSocket listener, WSS, and reverse proxy |
+| TLS handshake fails | Invalid cert/hostname or missing mTLS setup | Check CA, SAN, TLS versions, client certificates |
+| Plugins healthy, broker slow | Rising connections/queues, resource alarms, high prefetch/backlog | Inspect metrics, quotas, node RAM/disk, and routing |
 
-### 10.3. Quy trình kiểm tra đa giao thức
+### 10.3. Multi-Protocol Diagnostic Flow
 
 ```mermaid
 flowchart TD
-    A["Client MQTT/STOMP không gửi hoặc nhận được"] --> B{"Listener plugin đúng protocol/port?"}
-    B -- "Không" --> B1["Enable plugin, kiểm tra listeners/firewall"]
-    B -- "Có" --> C{"TLS + authentication + vhost đúng?"}
-    C -- "Không" --> C1["Xác minh CA, user, permissions, host/vhost"]
-    C -- "Có" --> D{"Exchange và binding phù hợp?"}
-    D -- "Không" --> D1["Đối chiếu MQTT / thành AMQP ., STOMP destination"]
-    D -- "Có" --> E{"Queue/subscription tồn tại và consumer hoạt động?"}
-    E -- "Không" --> E1["Kiểm tra queue semantics, session expiry, STOMP durable"]
-    E -- "Có" --> F["Kiểm tra QoS, ACK, retained, retry, resource alarms"]
+    A["MQTT/STOMP client cannot send or receive"] --> B{"Plugin listener on right protocol/port?"}
+    B -- "No" --> B1["Enable plugin, check listeners/firewall"]
+    B -- "Yes" --> C{"TLS + authentication + vhost valid?"}
+    C -- "No" --> C1["Verify CA, user, permissions, host/vhost"]
+    C -- "Yes" --> D{"Exchange and binding match?"}
+    D -- "No" --> D1["Verify MQTT / to AMQP . mapping and STOMP destination"]
+    D -- "Yes" --> E{"Queue/subscription exists and consumer active?"}
+    E -- "No" --> E1["Check queue semantics, session expiry, STOMP durable settings"]
+    E -- "Yes" --> F["Check QoS, ACK, retained, retries, resource alarms"]
 ```
 
-Đừng chỉnh một tham số ngẫu nhiên khi chưa xác định lỗi thuộc lớp nào. Ví dụ, port mở nhưng Java consumer không nhận được vì binding dùng `devices/rack7/temperature` thay vì `devices.rack7.temperature` thì tăng retry không giải quyết được routing.
+Never tweak parameters blindly before isolating which layer failed. For example, if ports are open yet Java receives nothing because the binding used `devices/rack7/temperature` instead of `devices.rack7.temperature`, raising retries will never fix routing.
 
-## 11. Kịch bản kiểm thử liên thông có thể lặp lại
+## 11. Repeatable Interoperability Test Scenarios
 
-Trong môi trường staging có RabbitMQ, `rabbitmq_mqtt` và `rabbitmq_stomp` đã enable, vhost, users và quyền phù hợp:
+In a staging environment with RabbitMQ, `rabbitmq_mqtt` and `rabbitmq_stomp` enabled, and proper vhosts/users/permissions:
 
-| Test | Bước thực hiện | Kết quả mong đợi |
+| Test | Steps | Expected Outcome |
 | --- | --- | --- |
-| **MQTT → AMQP** | MQTT PUBLISH `devices/rack7/temperature` QoS 1; Java queue bind `devices.rack7.temperature` | Java nhận payload trong queue vhost `iot` |
-| **AMQP → MQTT** | Java publish `amq.topic` với routing key `devices.rack7.temperature`; MQTT SUBSCRIBE `devices/rack7/temperature` | MQTT client nhận payload theo QoS subscription |
-| **STOMP → AMQP** | STOMP SEND tới `/topic/devices.rack7.temperature`; AMQP queue bind đúng routing key | AMQP consumer nhận message |
-| **AMQP → STOMP** | AMQP publish vào queue `orders.status.q`; STOMP SUBSCRIBE `/amq/queue/orders.status.q` | STOMP nhận `MESSAGE`, xử lý rồi `ACK` đúng token |
-| **MQTT QoS 2 âm tính** | Thử PUBLISH QoS 2 với MQTT 5.0 | Plugin từ chối QoS 2 theo reason code 155; không giả định exactly once |
-| **Retained đa node** | Retained publish ở A, subscribe từ B | Không giả định B thấy retained của A do store node-local |
-| **STOMP transient topic** | Subscriber disconnect trước publish vào `/topic/x` | Message có thể bị mất khi không có subscription queue |
-| **Connection recovery** | Tạm ngắt client sau PUBLISH/ACK chưa rõ kết quả | Retry idempotent, không tăng số business side effects trùng |
+| **MQTT → AMQP** | MQTT PUBLISH `devices/rack7/temperature` QoS 1; Java queue binds `devices.rack7.temperature` | Java receives payload in vhost `iot` queue |
+| **AMQP → MQTT** | Java publishes to `amq.topic` with key `devices.rack7.temperature`; MQTT SUBSCRIBEs `devices/rack7/temperature` | MQTT client receives payload per subscription QoS |
+| **STOMP → AMQP** | STOMP SEND to `/topic/devices.rack7.temperature`; AMQP queue binds matching routing key | AMQP consumer receives message |
+| **AMQP → STOMP** | AMQP publishes to `orders.status.q`; STOMP SUBSCRIBEs `/amq/queue/orders.status.q` | STOMP receives `MESSAGE`, processes, and sends `ACK` with matching token |
+| **MQTT QoS 2 negative** | Attempt MQTT 5.0 PUBLISH with QoS 2 | Plugin rejects QoS 2 with reason code 155; never assume exactly-once |
+| **Multi-node retained** | Retained publish on node A, subscribe on node B | Do not assume B sees A's retained message due to node-local store |
+| **STOMP transient topic** | Disconnect subscriber before publishing to `/topic/x` | Message may be lost without an active subscription queue |
+| **Connection recovery** | Briefly disconnect client after uncertain PUBLISH/ACK | Idempotent retry produces zero duplicate business side effects |
 
-Khi so sánh hai giao thức, giữ **cùng vhost, cùng payload JSON, cùng event ID** để tách lỗi routing khỏi lỗi schema. Kiểm tra kết quả bằng message ID/business record và logs, không chỉ nhìn client hiển thị “connected”.
+When testing across protocols, keep **the same vhost, JSON payload, and event ID** to separate routing bugs from schema bugs. Verify outcomes by message ID/business records and logs rather than just a client showing "connected."
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. **Plugin MQTT giúp RabbitMQ hỗ trợ MQTT 5.0 có đồng nghĩa QoS 2 được hỗ trợ không?** Không. RabbitMQ MQTT plugin hỗ trợ QoS 0/1; QoS 2 không được hỗ trợ.
-2. **MQTT PUBLISH tới `sensors/r1/humidity` thì AMQP queue binding cần key nào?** `sensors.r1.humidity` với exchange MQTT mặc định `amq.topic`.
-3. **Client MQTT mặc định dùng vhost nào nếu cấu hình `mqtt.vhost = iot`?** `iot`, trừ khi có cơ chế mapping/override được cấu hình cụ thể.
-4. **STOMP client phải dùng destination nào để đọc queue `orders.jobs` đã tạo trước bởi Spring?** `/amq/queue/orders.jobs`.
-5. **`/topic/news` trên STOMP có đảm bảo lưu message khi subscriber offline?** Không mặc định; subscription thông thường là transient. Cần durable subscription hoặc dùng queue phù hợp.
-6. **Browser có thể dùng raw TCP port 1883 để nói MQTT với RabbitMQ không?** Browser thông thường dùng WebSocket API; cần `rabbitmq_web_mqtt` và endpoint WS/WSS hoặc backend gateway.
-7. **Có nên kỳ vọng retained PUBLISH trên node A được subscriber node B nhận lại?** Không; retained store mặc định node-local trong RabbitMQ.
-8. **STOMP `ack:auto` có giống manual `basicAck` của AMQP không?** Không; `ack:auto` không chờ ứng dụng xác nhận đã hoàn tất business processing.
-9. **Nếu cần shared subscriptions theo chuẩn MQTT hoặc MQTT QoS 2 bắt buộc, có nên mặc định dùng RabbitMQ MQTT plugin không?** Không; cần đánh giá broker/gateway khác hỗ trợ đầy đủ contract.
-10. **Cùng một RabbitMQ cluster, mở MQTT/STOMP plugin có tự chuyển message giữa các RabbitMQ cluster khác nhau không?** Không. Cần Federation, Shovel hoặc integration bridge độc lập.
+1. **Does the MQTT plugin supporting MQTT 5.0 mean QoS 2 is supported?** No. RabbitMQ's MQTT plugin supports QoS 0/1; QoS 2 is unsupported.
+2. **If an MQTT client PUBLISHes to `sensors/r1/humidity`, what binding key does an AMQP queue need?** `sensors.r1.humidity` on MQTT's default exchange `amq.topic`.
+3. **Which vhost does an MQTT client use by default when `mqtt.vhost = iot`?** `iot`, unless an explicit mapping/override is configured.
+4. **Which STOMP destination reads an `orders.jobs` queue precreated by Spring?** `/amq/queue/orders.jobs`.
+5. **Does `/topic/news` in STOMP preserve messages while subscribers are offline?** Not by default; regular subscriptions are transient. Use a durable subscription or a dedicated queue.
+6. **Can a web browser use raw TCP port 1883 to speak MQTT to RabbitMQ?** Standard browsers use the WebSocket API; you need `rabbitmq_web_mqtt` and a WS/WSS endpoint or a backend gateway.
+7. **Should you expect a retained PUBLISH on node A to be delivered to a subscriber on node B?** No; RabbitMQ's retained store is node-local by default.
+8. **Is STOMP `ack:auto` equivalent to AMQP manual `basicAck`?** No; `ack:auto` does not wait for the application to finish business processing.
+9. **If MQTT-standard shared subscriptions or mandatory MQTT QoS 2 are required, should you default to RabbitMQ's MQTT plugin?** No; evaluate another broker/gateway that supports the full contract.
+10. **Within one RabbitMQ cluster, does enabling MQTT/STOMP plugins automatically forward messages between separate RabbitMQ clusters?** No. You still need Federation, Shovel, or an independent integration bridge.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — MQTT Plugin](https://www.rabbitmq.com/docs/mqtt): các phiên bản, QoS, mapping topic, sessions, retained messages, permissions, TLS và giới hạn.
-- [RabbitMQ — STOMP Plugin](https://www.rabbitmq.com/docs/stomp): STOMP destinations, ACK/NACK, durable subscriptions, policies, TLS và mapping AMQP.
-- [RabbitMQ — Protocols](https://www.rabbitmq.com/docs/protocols): vị trí của AMQP, MQTT, STOMP, WebSocket và HTTP API.
-- [RabbitMQ — Networking](https://www.rabbitmq.com/docs/networking): cổng TCP/TLS và phạm vi listener.
-- [RabbitMQ — Web MQTT Plugin](https://www.rabbitmq.com/docs/web-mqtt): MQTT over WebSocket, endpoint `/ws`, WSS.
-- [RabbitMQ — Web STOMP Plugin](https://www.rabbitmq.com/docs/web-stomp): STOMP over WebSocket, endpoint `/ws`, WSS.
-- [RabbitMQ — Limits and Timeouts](https://www.rabbitmq.com/docs/limits): giới hạn MQTT QoS, STOMP, connections và resource.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ranh giới bảo đảm giữa publisher, broker và consumer.
-- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): TTL, dead-letter, queue length và cơ chế áp dụng policy.
+- [RabbitMQ — MQTT Plugin](https://www.rabbitmq.com/docs/mqtt): versions, QoS, topic mapping, sessions, retained messages, permissions, TLS, and limits.
+- [RabbitMQ — STOMP Plugin](https://www.rabbitmq.com/docs/stomp): STOMP destinations, ACK/NACK, durable subscriptions, policies, TLS, and AMQP mapping.
+- [RabbitMQ — Protocols](https://www.rabbitmq.com/docs/protocols): roles of AMQP, MQTT, STOMP, WebSocket, and HTTP API.
+- [RabbitMQ — Networking](https://www.rabbitmq.com/docs/networking): TCP/TLS ports and listener scopes.
+- [RabbitMQ — Web MQTT Plugin](https://www.rabbitmq.com/docs/web-mqtt): MQTT over WebSocket, `/ws` endpoint, WSS.
+- [RabbitMQ — Web STOMP Plugin](https://www.rabbitmq.com/docs/web-stomp): STOMP over WebSocket, `/ws` endpoint, WSS.
+- [RabbitMQ — Limits and Timeouts](https://www.rabbitmq.com/docs/limits): MQTT QoS, STOMP, connection, and resource limits.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): guarantee boundaries between publisher, broker, and consumer.
+- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): TTL, dead-letter, queue length, and policy matching rules.
 
-**Ghi nhớ:** MQTT/STOMP plugin làm RabbitMQ **mở thêm cách kết nối client**, còn **exchange, queue, binding, vhost và giới hạn của RabbitMQ** vẫn quyết định message đi đâu và được giữ như thế nào. Hãy chọn theo semantics thực cần: MQTT phù hợp thiết bị và topic QoS 0/1; STOMP phù hợp client text-based đơn giản; AMQP 0-9-1 phù hợp backend cần kiểm soát queue, confirm, ack và retry. Khi đi qua ranh giới giao thức, phải kiểm thử thực tế routing, độ bền và xử lý trùng lặp.
+**Key takeaway:** MQTT/STOMP plugins give RabbitMQ **additional client connection protocols**, while **RabbitMQ exchanges, queues, bindings, vhosts, and limits** still govern where messages go and how they are kept. Pick by actual required semantics: MQTT suits devices and QoS 0/1 topics; STOMP suits simple text-based clients; AMQP 0-9-1 suits backends needing strict queue, confirm, ack, and retry control. Across protocol boundaries, test routing, durability, and duplicate handling explicitly.

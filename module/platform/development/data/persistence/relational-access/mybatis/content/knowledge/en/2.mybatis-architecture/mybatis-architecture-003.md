@@ -1,119 +1,119 @@
-# SqlSessionFactory và phạm vi sử dụng
+# SqlSessionFactory and Usage Scope
 
-## 1. Vị trí của SqlSessionFactory trong kiến trúc MyBatis
+## 1. Position of SqlSessionFactory in the MyBatis Architecture
 
-Trong module **MYBATIS**, ứng dụng Java chủ động viết SQL và dùng MyBatis để ánh xạ tham số cùng kết quả một cách nhất quán. Để Mapper, `resultMap`, SQL động, TypeHandler, giao dịch, cache hay batch hoạt động theo cùng cấu hình, ứng dụng cần một điểm khởi tạo ổn định. `SqlSessionFactory` đảm nhiệm vai trò đó: tạo các `SqlSession` dựa trên cấu hình MyBatis đã được xây dựng.
+In the **MYBATIS** module, a Java application writes SQL explicitly and uses MyBatis to map parameters and results consistently. For Mappers, `resultMap`, dynamic SQL, TypeHandlers, transactions, caching, or batching to operate under the same configuration, the application needs a stable instantiation point. `SqlSessionFactory` fulfills that role: creating `SqlSession` instances based on the built MyBatis configuration.
 
-Bài học thuộc chương **Kiến trúc**, tập trung vào câu hỏi: tạo factory khi nào, giữ nó ở đâu, có được chia sẻ hay không, và dùng nó khác gì so với dùng một phiên làm việc.
+This lesson belongs to the **Architecture** chapter and focuses on the questions: when to create the factory, where to keep it, whether it can be shared, and how using it differs from using a working session.
 
-Một cách hình dung ban đầu:
+An initial way to picture it:
 
-> Factory là nơi tạo phiên theo một bộ cấu hình; phiên là nơi ứng dụng thực hiện công việc truy cập dữ liệu trong một phạm vi cụ thể.
+> The factory is where sessions are created according to a set of configurations; a session is where the application performs data access work within a specific scope.
 
-Factory không phải một kết nối JDBC đang mở, không phải một giao dịch và không phải nơi chứa dữ liệu riêng của từng yêu cầu.
+A factory is not an open JDBC connection, not a transaction, and not a place holding data specific to each request.
 
-Sau bài học, bạn cần làm được ba việc:
+After this lesson, you should be able to do three things:
 
-- Chọn đúng vòng đời cho `SqlSessionFactoryBuilder`, `SqlSessionFactory`, `SqlSession` và Mapper.
-- Tạo và sử dụng factory trong Java thuần mà không rò rỉ phiên hoặc chia sẻ phiên giữa các luồng.
-- Nhận diện phần quản lý vòng đời đã được MyBatis-Spring tiếp quản khi tích hợp Spring Boot.
+- Choose the right lifecycle for `SqlSessionFactoryBuilder`, `SqlSessionFactory`, `SqlSession`, and Mappers.
+- Create and use a factory in standalone Java without leaking sessions or sharing sessions across threads.
+- Recognize the lifecycle management taken over by MyBatis-Spring when integrating with Spring Boot.
 
-## 2. Chuỗi khởi tạo và thực thi
+## 2. Initialization and Execution Chain
 
 ```mermaid
 flowchart TD
-    A[Cấu hình MyBatis và thuộc tính kết nối] --> B[SqlSessionFactoryBuilder]
-    B --> C[SqlSessionFactory dùng lâu dài]
-    C --> D[SqlSession cho một đơn vị công việc]
-    D --> E[Mapper lấy từ phiên]
-    E --> F[Mapped statement và tham số]
-    F --> G[JDBC và cơ sở dữ liệu]
-    G --> H[Ánh xạ kết quả về Java]
+    A[MyBatis configuration and connection properties] --> B[SqlSessionFactoryBuilder]
+    B --> C[Long-lived SqlSessionFactory]
+    C --> D[SqlSession for one unit of work]
+    D --> E[Mapper obtained from the session]
+    E --> F[Mapped statement and parameters]
+    F --> G[JDBC and database]
+    G --> H[Map results back to Java]
     H --> E
 ```
 
-Chuỗi này có hai giai đoạn cần phân biệt.
+This chain has two phases to distinguish.
 
-**Giai đoạn khởi tạo:** ứng dụng đọc cấu hình, xử lý Mapper và tạo cấu trúc cần thiết để thực thi. Factory được dựng trong giai đoạn này và được giữ lại để sử dụng lâu dài.
+**Initialization phase:** the application reads configuration, processes Mappers, and creates structures needed for execution. The factory is built in this phase and retained for long-term use.
 
-**Giai đoạn xử lý công việc:** ứng dụng mở phiên, lấy Mapper, gọi phương thức, quyết định commit hoặc rollback nếu đang quản lý giao dịch trực tiếp, rồi đóng phiên.
+**Work-processing phase:** the application opens a session, retrieves Mappers, invokes methods, decides to commit or rollback if managing transactions directly, and then closes the session.
 
-Không cần dựng lại factory để thực hiện một truy vấn khác. Cùng một factory có thể tạo nhiều phiên độc lập phục vụ nhiều công việc hoặc nhiều luồng.
+There is no need to rebuild the factory to run another query. The same factory can create many independent sessions serving multiple tasks or multiple threads.
 
-## 3. Phân biệt phạm vi của bốn đối tượng
+## 3. Distinguishing the Scope of Four Objects
 
-| Đối tượng | Vai trò | Phạm vi thường phù hợp | Quy tắc sử dụng |
+| Object | Role | Usually Appropriate Scope | Usage Rule |
 | --- | --- | --- | --- |
-| `SqlSessionFactoryBuilder` | Dựng factory từ cấu hình | Một lần khởi tạo | Dùng xong không cần giữ lại |
-| `SqlSessionFactory` | Tạo các phiên theo cấu hình | Vòng đời ứng dụng hoặc cấu hình tương ứng | Chia sẻ factory đã khởi tạo, giữ cấu hình ổn định |
-| `SqlSession` trực tiếp | Thực thi công việc, phối hợp executor và giao dịch | Một đơn vị công việc ngắn | Không chia sẻ giữa các luồng; luôn đóng |
-| Mapper lấy từ `SqlSession` trực tiếp | Proxy gọi statement qua phiên | Không vượt quá vòng đời phiên | Không giữ lại sau khi phiên đóng |
+| `SqlSessionFactoryBuilder` | Builds the factory from configuration | One-time initialization | No need to keep after use |
+| `SqlSessionFactory` | Creates sessions according to configuration | Application lifecycle or corresponding configuration | Share the initialized factory; keep configuration stable |
+| Direct `SqlSession` | Executes work, coordinates executor and transaction | One short unit of work | Do not share across threads; always close |
+| Mapper obtained from direct `SqlSession` | Proxy calling statements through the session | Does not exceed session lifecycle | Do not retain after the session closes |
 
-### SqlSessionFactoryBuilder không phải thành phần nghiệp vụ
+### SqlSessionFactoryBuilder Is Not a Business Component
 
-Builder phục vụ việc dựng factory. Giữ builder trong từng service hoặc gọi builder trước mỗi truy vấn làm lẫn lộn khởi tạo với xử lý nghiệp vụ.
+The builder serves factory construction. Keeping the builder inside every service or invoking it before every query mixes initialization with business processing.
 
-### Factory thường sống lâu, phiên thường sống ngắn
+### The Factory Usually Lives Long, the Session Usually Lives Short
 
-Ứng dụng có thể giữ một factory cho toàn bộ thời gian chạy nếu chỉ có một cấu hình truy cập dữ liệu. Mỗi lần cần thực hiện một đơn vị công việc, ứng dụng lấy một phiên mới từ factory.
+An application can keep one factory for the entire runtime if there is only one data access configuration. Each time a unit of work needs to be performed, the application obtains a new session from the factory.
 
-Một đơn vị công việc có thể gồm một truy vấn đọc hoặc nhiều thao tác ghi trong cùng giao dịch. Không có quy tắc bắt buộc một phiên luôn tương ứng với đúng một câu SQL.
+A unit of work can consist of one read query or multiple write operations in the same transaction. There is no mandatory rule that one session always corresponds to exactly one SQL statement.
 
-### Mapper cần được phân biệt theo cách lấy
+### Mappers Must Be Distinguished by How They Are Obtained
 
-Mapper lấy qua `session.getMapper(...)` gắn với chính phiên đó. Mapper được inject thông qua MyBatis-Spring thường đi qua cơ chế quản lý phiên của Spring; không áp dụng máy móc quy tắc giữ Mapper trực tiếp cho trường hợp tích hợp này.
+A Mapper obtained via `session.getMapper(...)` is bound to that session. A Mapper injected via MyBatis-Spring normally goes through Spring's session management mechanism; do not mechanically apply the direct-Mapper retention rule to this integration case.
 
-## 4. Factory lưu giữ những gì?
+## 4. What Does the Factory Hold?
 
-Ở góc nhìn sử dụng, factory liên kết với một đối tượng `Configuration` chứa các thông tin như:
+From a usage perspective, the factory associates with a `Configuration` object containing information such as:
 
-- Mapped statement tương ứng với các thao tác SQL.
-- Result map và thông tin ánh xạ kiểu.
-- Type alias, TypeHandler và plugin đã đăng ký.
-- Các thiết lập về executor, ánh xạ và cache.
-- Môi trường đang dùng, bao gồm DataSource và cơ chế quản lý giao dịch tương ứng.
+- Mapped statements corresponding to SQL operations.
+- Result maps and type-mapping metadata.
+- Registered type aliases, TypeHandlers, and plugins.
+- Settings for executors, mapping, and caching.
+- The active environment, including the DataSource and corresponding transaction management mechanism.
 
-Một factory được dựng cho một môi trường đang được chọn. Việc XML có nhiều `<environment>` không khiến mỗi lời gọi `openSession()` tự chọn một cơ sở dữ liệu bất kỳ.
+A factory is built for one selected environment. Having multiple `<environment>` elements in XML does not make every `openSession()` call pick an arbitrary database.
 
-Factory không chứa email của người dùng đang đăng nhập, bộ lọc tìm kiếm hiện tại hoặc số tiền của đơn đang tạo. Những giá trị đó thuộc tham số của lần gọi Mapper hoặc ngữ cảnh nghiệp vụ, không thuộc cấu hình dùng chung.
+The factory does not hold the logged-in user's email, current search filters, or the amount of an order being created. Those values belong to the Mapper call's parameters or business context, not shared configuration.
 
-### Cấu hình nên ổn định sau khi khởi tạo
+### Configuration Should Remain Stable After Initialization
 
-Việc factory có thể được chia sẻ không có nghĩa mọi đối tượng đi qua cấu hình đều tự động an toàn khi bị sửa đồng thời. Không nên thêm Mapper, đổi Environment hoặc thay TypeHandler trong lúc các luồng đang thực thi truy vấn thông thường.
+The fact that a factory can be shared does not mean every object reachable via configuration is automatically safe under concurrent modification. Do not add Mappers, swap Environments, or replace TypeHandlers while threads are executing normal queries.
 
-Các plugin, TypeHandler và thành phần tùy chỉnh có thể được nhiều phiên cùng sử dụng. Chúng cần được thiết kế phù hợp, tránh giữ trạng thái thay đổi theo từng yêu cầu trong field dùng chung.
+Plugins, TypeHandlers, and custom components can be used simultaneously by multiple sessions. They must be designed appropriately, avoiding storing per-request mutable state in shared fields.
 
-Phương thức `getConfiguration()` hữu ích để tìm hiểu hoặc tích hợp, nhưng không nên biến nó thành một bảng thiết lập mà từng request tự ý chỉnh sửa.
+The `getConfiguration()` method is useful for inspection or integration, but it should not be turned into a settings board that individual requests edit at will.
 
-## 5. Tại sao không tạo factory cho từng truy vấn?
+## 5. Why Not Create a Factory for Every Query?
 
-Dựng factory có thể bao gồm đọc tài nguyên, phân tích XML, đăng ký statement, ánh xạ và các thành phần mở rộng. Đây là công việc khởi tạo có thể dùng lại.
+Building a factory can involve reading resources, parsing XML, registering statements, mappings, and extension components. This is reusable initialization work.
 
-Nếu dựng factory mỗi lần truy vấn:
+If a factory is built for every query:
 
-1. Chi phí khởi tạo bị lặp lại.
-2. Các bộ cấu hình và thành phần cache có thể bị tạo lại không cần thiết.
-3. Khi mỗi lần dựng còn tạo một DataSource có pool riêng, số pool và tài nguyên kết nối có thể tăng ngoài dự kiến.
-4. Việc đóng tài nguyên ở cuối vòng đời trở nên khó kiểm soát.
-5. Các yêu cầu có thể dùng cấu hình khác nhau nếu tài nguyên cấu hình thay đổi giữa các lần dựng.
+1. Initialization cost is repeated.
+2. Configurations and cache components may be recreated unnecessarily.
+3. When each build also creates a separate pooled DataSource, the number of pools and connection resources can grow unexpectedly.
+4. Closing resources at the end of the lifecycle becomes difficult to control.
+5. Requests may use different configurations if configuration resources change between builds.
 
-Cần phân biệt hai tình huống: dựng thêm factory tham chiếu cùng DataSource không đồng nghĩa chắc chắn tạo thêm pool; dựng thêm cả cấu hình DataSource có pool riêng mới tạo thêm pool tương ứng. Dù trong tình huống nào, khởi tạo factory theo từng truy vấn vẫn thường là lựa chọn sai phạm vi.
+Distinguish two situations: building an additional factory referencing the same DataSource does not necessarily create another pool; building an additional configuration with its own pooled DataSource creates a corresponding extra pool. In either situation, initializing a factory per query is still usually the wrong scope.
 
-Một mô hình phù hợp cho Java thuần:
+A suitable model for standalone Java:
 
 ```text
-Khởi động ứng dụng
-  └─ tạo DataSource/cấu hình và SqlSessionFactory một lần
-      ├─ công việc A → mở phiên A → thực thi → đóng phiên A
-      ├─ công việc B → mở phiên B → thực thi → đóng phiên B
-      └─ công việc C → mở phiên C → thực thi → đóng phiên C
-Dừng ứng dụng
-  └─ đóng các tài nguyên do ứng dụng sở hữu
+Application startup
+  └─ create DataSource/configuration and SqlSessionFactory once
+      ├─ task A → open session A → execute → close session A
+      ├─ task B → open session B → execute → close session B
+      └─ task C → open session C → execute → close session C
+Application shutdown
+  └─ close resources owned by the application
 ```
 
-## 6. Ví dụ khởi tạo trong Java thuần
+## 6. Initialization Example in Standalone Java
 
-Ví dụ dùng một bảng đơn giản:
+The example uses a simple table:
 
 ```sql
 CREATE TABLE customers (
@@ -123,11 +123,11 @@ CREATE TABLE customers (
 );
 ```
 
-Giả định dự án đã có thư viện MyBatis, JDBC driver phù hợp và tài nguyên nằm trên classpath. Không cần thay phiên bản thư viện của dự án chỉ để áp dụng nguyên tắc vòng đời trong ví dụ này.
+Assume the project already has the MyBatis library, an appropriate JDBC driver, and resources on the classpath. There is no need to change the project's library version just to apply the lifecycle principles in this example.
 
-### 6.1. Cấu hình MyBatis
+### 6.1. MyBatis Configuration
 
-Tài nguyên `mybatis-config.xml`:
+Resource `mybatis-config.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -153,11 +153,11 @@ Tài nguyên `mybatis-config.xml`:
 </configuration>
 ```
 
-Các `${db...}` trong ví dụ là placeholder của cấu hình được giải quyết từ thuộc tính khởi tạo. Chúng khác với việc đưa `${...}` vào SQL để thay thế trực tiếp văn bản đầu vào của người dùng.
+The `${db...}` entries in the example are configuration placeholders resolved from initialization properties. They differ from putting `${...}` into SQL to substitute user input text directly.
 
-Các giá trị kết nối phải được cấp theo môi trường. Không ghi mật khẩu thật vào mã nguồn chỉ để ví dụ chạy nhanh hơn. Kiểu `POOLED` ở đây giúp minh họa mối quan hệ với DataSource; khi dùng pool do framework hoặc môi trường cung cấp, cấu hình và quyền sở hữu pool sẽ khác.
+Connection values must be supplied per environment. Do not hardcode real passwords in source code just to make the example run faster. The `POOLED` type here helps illustrate the relationship with DataSource; when using a pool provided by a framework or environment, pool configuration and ownership differ.
 
-### 6.2. Mapper tối thiểu
+### 6.2. Minimal Mapper
 
 ```java
 package example.mybatis;
@@ -176,9 +176,9 @@ public interface CustomerMapper {
 }
 ```
 
-Các `#{...}` trong SQL là tham số bind. Một Mapper khai báo bằng XML thay cho annotation vẫn tuân theo cùng nguyên tắc vòng đời factory và phiên.
+The `#{...}` entries in SQL are bound parameters. A Mapper declared in XML instead of annotations still follows the same factory and session lifecycle principles.
 
-### 6.3. Hàm dựng factory ở thời điểm khởi động
+### 6.3. Factory-Building Method at Startup
 
 ```java
 package example.mybatis;
@@ -201,19 +201,19 @@ public final class MyBatisBootstrap {
                     .build(input, "learning", dbProperties);
         } catch (IOException exception) {
             throw new IllegalStateException(
-                    "Không đọc được cấu hình MyBatis", exception);
+                    "Unable to read MyBatis configuration", exception);
         }
     }
 }
 ```
 
-`dbProperties` cần chứa các khóa `db.driver`, `db.url`, `db.username`, `db.password` phù hợp. Hàm trên chỉ đóng luồng tài nguyên dùng để đọc cấu hình; nó không mở một phiên nghiệp vụ để giữ lại.
+`dbProperties` must contain appropriate `db.driver`, `db.url`, `db.username`, and `db.password` keys. The function above only closes the resource stream used to read the configuration; it does not open a business session to keep around.
 
-Lớp khởi động của ứng dụng gọi `create(...)` một lần rồi truyền factory cho các service cần dùng. Bản thân hàm `create(...)` không cưỡng chế singleton: nếu gọi nó trong từng request, bạn vẫn đang dựng nhiều factory.
+The application's startup class calls `create(...)` once and passes the factory to services that need it. The `create(...)` method itself does not enforce a singleton: if you call it per request, you are still building multiple factories.
 
-Lỗi phân tích Mapper hoặc cấu hình thường xuất hiện khi dựng factory. Tuy nhiên, dựng factory thành công không luôn chứng minh cơ sở dữ liệu đã sẵn sàng: tùy DataSource và cách khởi tạo, kết nối có thể chỉ được lấy khi thực thi công việc đầu tiên. Kiểm tra khả năng kết nối là một bước có chủ đích riêng.
+Mapper or configuration parsing errors usually appear when building the factory. However, building the factory successfully does not always prove the database is ready: depending on the DataSource and initialization style, a connection may only be acquired when executing the first task. Checking connectivity is a separate intentional step.
 
-## 7. Dùng factory để mở phiên đọc dữ liệu
+## 7. Using the Factory to Open a Session for Reading Data
 
 ```java
 package example.mybatis;
@@ -238,22 +238,22 @@ public final class CustomerReader {
 }
 ```
 
-Điểm quan trọng nằm ở vị trí các biến:
+The important point lies in where the variables live:
 
-- `sessionFactory` là field dùng lại giữa các lần gọi.
-- `session` là biến cục bộ của đơn vị công việc.
-- `mapper` được lấy và sử dụng khi phiên còn mở.
-- `try-with-resources` bảo đảm phiên được đóng khi khối kết thúc, kể cả khi có ngoại lệ.
+- `sessionFactory` is a field reused across calls.
+- `session` is a local variable of the unit of work.
+- `mapper` is obtained and used while the session is open.
+- `try-with-resources` guarantees the session is closed when the block ends, even if an exception occurs.
 
-Không lưu `session` vào field dùng chung của service. Cũng không trả Mapper trực tiếp cho caller sử dụng sau khi khối `try` đã kết thúc.
+Do not store `session` in a shared service field. Nor return the Mapper directly to the caller for use after the `try` block has ended.
 
-Ví dụ trả về một `String` đã được đọc hoàn chỉnh. Khi dùng Cursor hoặc cơ chế tải dữ liệu trì hoãn, dữ liệu có thể còn phụ thuộc vào tài nguyên đang mở; phạm vi sử dụng phải được thiết kế riêng. Không mở phiên trong hàm rồi trả Cursor cho caller sau khi đã đóng phiên đó.
+The example returns a `String` that has been completely read. When using a Cursor or lazy-loading mechanism, the data may still depend on open resources; usage scope must be designed separately. Do not open a session inside a method and then return a Cursor to the caller after closing that session.
 
-## 8. Phạm vi phiên và ranh giới giao dịch
+## 8. Session Scope and Transaction Boundaries
 
-`openSession()` mặc định không bật auto-commit. Với cách sử dụng MyBatis trực tiếp, ứng dụng cần quản lý commit và rollback phù hợp cho thao tác ghi.
+`openSession()` disables auto-commit by default. With direct MyBatis usage, the application needs to manage commit and rollback appropriately for write operations.
 
-Ví dụ service cập nhật email:
+Email update service example:
 
 ```java
 package example.mybatis;
@@ -270,7 +270,7 @@ public final class CustomerWriter {
 
     public void changeEmail(long customerId, String newEmail) {
         if (newEmail == null || newEmail.trim().isEmpty()) {
-            throw new IllegalArgumentException("Email không được rỗng");
+            throw new IllegalArgumentException("Email must not be blank");
         }
 
         try (SqlSession session = sessionFactory.openSession(false)) {
@@ -280,7 +280,7 @@ public final class CustomerWriter {
                 int affectedRows = mapper.updateEmail(customerId, newEmail);
                 if (affectedRows == 0) {
                     throw new IllegalStateException(
-                            "Không có dòng được cập nhật");
+                            "No rows were updated");
                 }
                 session.commit();
             } catch (RuntimeException exception) {
@@ -292,154 +292,154 @@ public final class CustomerWriter {
 }
 ```
 
-Ví dụ chỉ minh họa điều khiển vòng đời. Cách driver tính số dòng tác động, gồm trường hợp giá trị mới bằng giá trị cũ, cần được kiểm tra theo cơ sở dữ liệu và cấu hình driver. Không nên diễn giải `0` thành một kết luận nghiệp vụ quá cụ thể khi chưa xác minh hợp đồng đó.
+The example only illustrates lifecycle control. How the driver computes affected row counts, including when the new value equals the old value, must be checked against the database and driver configuration. Do not interpret `0` as an overly specific business conclusion without verifying that contract.
 
-### Nhiều Mapper trong một đơn vị công việc
+### Multiple Mappers in One Unit of Work
 
-Nếu nghiệp vụ cần cập nhật khách hàng và ghi một sự kiện kiểm toán vào cùng cơ sở dữ liệu, có thể lấy hai Mapper từ cùng một phiên và commit sau khi cả hai thao tác thành công.
+If business logic needs to update a customer and record an audit event in the same database, two Mappers can be obtained from the same session and committed after both operations succeed.
 
 ```text
-Một SqlSession
+One SqlSession
   ├─ CustomerMapper.updateEmail(...)
   ├─ AuditMapper.insertEvent(...)
-  └─ commit nếu cả hai thành công; rollback nếu thất bại
+  └─ commit if both succeed; rollback on failure
 ```
 
-Nếu mỗi hàm tự mở một phiên riêng và tự commit, chúng không tự nhiên trở thành một giao dịch nguyên tử chỉ vì cùng dùng một factory.
+If each method opens its own session and commits separately, they do not naturally become an atomic transaction simply because they use the same factory.
 
-Cũng không nên giữ một phiên trong toàn bộ quá trình người dùng điền biểu mẫu. Một phiên và giao dịch tồn tại quá lâu có thể kéo dài việc giữ tài nguyên, làm tăng thời gian chờ và khiến dữ liệu quan sát được khó dự đoán hơn.
+Nor should a session be kept open throughout the entire time a user fills out a form. An overly long-lived session and transaction can prolong resource holding, increase wait times, and make observed data less predictable.
 
-## 9. Factory, phiên, kết nối và pool là bốn khái niệm khác nhau
+## 9. Factory, Session, Connection, and Pool Are Four Distinct Concepts
 
-| Khái niệm | Câu hỏi nó trả lời |
+| Concept | Question It Answers |
 | --- | --- |
-| `SqlSessionFactory` | Dùng cấu hình nào để tạo phiên? |
-| `SqlSession` | Công việc hiện tại được thực thi trong phiên nào? |
-| JDBC Connection | Các câu lệnh được gửi đến cơ sở dữ liệu qua kết nối nào? |
-| Connection pool | Các kết nối được cấp phát và tái sử dụng thế nào? |
+| `SqlSessionFactory` | Which configuration is used to create sessions? |
+| `SqlSession` | In which session is the current work executed? |
+| JDBC Connection | Through which connection are statements sent to the database? |
+| Connection pool | How are connections allocated and reused? |
 
-Gọi `openSession()` không nên được hiểu là chắc chắn tạo ngay một kết nối vật lý mới. Việc lấy kết nối có thể diễn ra khi phiên cần truy cập cơ sở dữ liệu; nếu có pool, kết nối có thể được mượn lại từ pool.
+Calling `openSession()` should not be understood as definitely creating a new physical connection immediately. Acquiring a connection can take place when the session needs to access the database; if there is a pool, a connection may be borrowed from the pool.
 
-Khi đóng phiên trong cấu hình JDBC thông thường, tài nguyên giao dịch và kết nối được xử lý theo cơ chế quản lý đã cấu hình. Với pool, đóng đối tượng kết nối được mượn thường trả kết nối về pool thay vì đóng ngay kết nối vật lý. Trong môi trường quản lý giao dịch bên ngoài, trách nhiệm đóng thực tế cần theo cơ chế tích hợp.
+When closing a session in a standard JDBC configuration, transaction and connection resources are handled according to the configured management mechanism. With a pool, closing the borrowed connection object usually returns the connection to the pool rather than immediately closing the physical connection. In an externally managed transaction environment, actual closing responsibility must follow the integration mechanism.
 
-Do đó:
+Therefore:
 
-- Không dùng số factory để suy ra số kết nối đang hoạt động.
-- Không dùng số phiên đã tạo để khẳng định số kết nối vật lý đã mở.
-- Không giải quyết rò rỉ phiên bằng cách tăng kích thước pool trước khi tìm nơi thiếu đóng tài nguyên.
-- Không giữ nhiều phiên đang truy cập cơ sở dữ liệu nếu chỉ cần một đơn vị công việc tuần tự.
+- Do not use the number of factories to deduce the number of active connections.
+- Do not use the number of created sessions to assert the number of open physical connections.
+- Do not solve a session leak by increasing pool size before finding where resources fail to close.
+- Do not hold multiple sessions actively accessing the database when only one sequential unit of work is needed.
 
-## 10. Chia sẻ factory giữa nhiều luồng
+## 10. Sharing a Factory Across Multiple Threads
 
-Factory được thiết kế để dùng chung sau khi khởi tạo đúng và công bố an toàn cho các thành phần sử dụng. Một service có field `final SqlSessionFactory` và mở phiên cục bộ trong mỗi lần gọi là một mô hình dễ suy luận.
+A factory is designed to be shared after proper initialization and safe publication to consuming components. A service with a `final SqlSessionFactory` field that opens a local session in each call is an easy model to reason about.
 
 ```text
                     SqlSessionFactory
                      /      |      \
-                 phiên A  phiên B  phiên C
+                session A session B session C
                    |        |        |
-                 luồng A  luồng B  luồng C
+                thread A  thread B  thread C
 ```
 
-Phiên có trạng thái gắn với công việc: executor, local cache, giao dịch và các tài nguyên liên quan. Chia sẻ một phiên giữa các luồng có thể khiến các thao tác can thiệp vào cùng trạng thái hoặc một luồng đóng tài nguyên khi luồng khác vẫn dùng.
+A session holds work-bound state: executor, local cache, transaction, and related resources. Sharing one session across threads can cause operations to interfere with the same state or one thread to close resources while another thread is still using them.
 
-Ví dụ cấu trúc cần tránh:
+Structure to avoid:
 
 ```java
-// Sai phạm vi trong một service dùng chung.
+// Wrong scope in a shared service.
 private final SqlSession sharedSession;
 private final CustomerMapper sharedMapper;
 ```
 
-Việc thêm `synchronized` quanh từng phương thức không biến thiết kế này thành một mô hình giao dịch tốt. Nó có thể làm mọi yêu cầu phải chờ nhau trong khi phiên vẫn sống quá lâu và phạm vi giao dịch vẫn không gắn rõ với nghiệp vụ.
+Adding `synchronized` around each method does not turn this design into a good transaction model. It can force all requests to wait on each other while the session still lives too long and transaction boundaries still do not align clearly with business operations.
 
-Nếu xử lý bất đồng bộ, tác vụ ở luồng mới cần ngữ cảnh phiên/giao dịch phù hợp của chính nó. Không truyền một SqlSession đang dùng cho tác vụ khác và giả định giao dịch sẽ tự đi theo luồng mới.
+In asynchronous processing, a task on a new thread needs its own appropriate session/transaction context. Do not pass an in-use `SqlSession` to another task and assume the transaction automatically follows to the new thread.
 
-## 11. Một ứng dụng có cần đúng một factory không?
+## 11. Does an Application Need Exactly One Factory?
 
-Quy tắc hữu ích là **một factory dùng lâu dài cho mỗi cấu hình truy cập dữ liệu cần tách biệt**, không phải “toàn bộ hệ thống bắt buộc chỉ có một factory”.
+A useful rule is **one long-lived factory per data access configuration that needs separation**, not "the entire system is forced to have only one factory."
 
-### Một cơ sở dữ liệu, một cấu hình
+### One Database, One Configuration
 
-Một factory dùng chung cho các Mapper thường là đủ. Tạo một factory cho từng bảng hoặc từng Mapper làm phân mảnh cấu hình mà không mang lại ranh giới nghiệp vụ có ý nghĩa.
+A single factory shared among Mappers is usually sufficient. Creating one factory per table or per Mapper fragments configuration without providing any meaningful business boundary.
 
-### Nhiều cơ sở dữ liệu
+### Multiple Databases
 
-Nếu ứng dụng truy cập hai cơ sở dữ liệu có DataSource, Mapper hoặc cấu hình khác nhau, có thể cần hai factory. Việc đăng ký Mapper và chọn factory phải rõ ràng.
+If an application accesses two databases with different DataSources, Mappers, or configurations, two factories may be needed. Mapper registration and factory selection must be explicit.
 
 ```text
-Service bán hàng  → factory bán hàng  → DataSource bán hàng
-Service báo cáo   → factory báo cáo   → DataSource báo cáo
+Sales service     → sales factory     → sales DataSource
+Reporting service → reporting factory → reporting DataSource
 ```
 
-Hai factory không tự phối hợp thành một giao dịch phân tán. Nếu một nghiệp vụ ghi vào cả hai cơ sở dữ liệu, cần thiết kế cơ chế nhất quán riêng theo yêu cầu hệ thống.
+Two factories do not automatically coordinate into a distributed transaction. If a business operation writes to both databases, a separate consistency mechanism must be designed according to system requirements.
 
-### Môi trường phát triển, kiểm thử và production
+### Development, Testing, and Production Environments
 
-Đây thường là các lần chạy ứng dụng với cấu hình môi trường khác nhau. Không cần giữ cả ba factory trong một tiến trình chỉ vì XML mô tả ba môi trường.
+These are usually different application runs with different environment configurations. There is no need to keep all three factories inside a single process just because the XML describes three environments.
 
-### Hệ thống nhiều tenant
+### Multi-Tenant Systems
 
-Không nên tự động tạo một factory hoặc pool mới cho mỗi request của tenant. Có thể dùng một chiến lược định tuyến DataSource hoặc nhiều factory được quản lý, tùy mức độ tách biệt cần có. Cần kiểm soát giới hạn tài nguyên, cách chọn tenant và sự cách ly dữ liệu.
+Do not automatically create a new factory or pool for every tenant request. A DataSource routing strategy or multiple managed factories can be used depending on the required degree of isolation. Resource limits, tenant selection, and data isolation must be controlled.
 
-Nếu nhiều factory cùng tham chiếu một DataSource, quyền sở hữu và đóng DataSource phải được xác định chung. Không để một thành phần đóng pool trong khi thành phần khác vẫn đang sử dụng.
+If multiple factories reference the same DataSource, ownership and closing of the DataSource must be defined jointly. Do not let one component close the pool while another component is still using it.
 
-## 12. Executor, local cache và phạm vi factory
+## 12. Executor, Local Cache, and Factory Scope
 
-Một factory có thể tạo phiên với loại executor được lựa chọn theo API hoặc cấu hình:
+A factory can create sessions with an executor type chosen via API or configuration:
 
-| Executor | Ý nghĩa chính |
+| Executor | Main Meaning |
 | --- | --- |
-| `SIMPLE` | Thực thi theo cơ chế đơn giản, không áp dụng chiến lược tái sử dụng statement của `REUSE` |
-| `REUSE` | Tái sử dụng statement trong phạm vi executor phù hợp |
-| `BATCH` | Tích lũy thao tác để thực thi theo batch khi đến thời điểm flush |
+| `SIMPLE` | Executes simply, without applying `REUSE`'s statement reuse strategy |
+| `REUSE` | Reuses statements within the appropriate executor scope |
+| `BATCH` | Accumulates operations to execute in batch when flush time arrives |
 
-Đây là lựa chọn gắn với phiên/executor; không nhất thiết phải dựng factory mới chỉ để thực hiện một tác vụ batch.
+This is a choice bound to the session/executor; you do not necessarily have to build a new factory just to run a batch task.
 
-Ví dụ mở phiên batch trong Java thuần:
+Example of opening a batch session in standalone Java:
 
 ```java
 try (SqlSession session =
          sessionFactory.openSession(ExecutorType.BATCH, false)) {
-    // Lấy Mapper từ session này và thực hiện các thao tác ghi theo lô.
-    // Có thể flush theo kích thước lô; flush không phải commit.
+    // Obtain Mapper from this session and perform batch write operations.
+    // Can flush per batch size; flush is not commit.
     session.commit();
 }
 ```
 
-Đoạn mã chỉ minh họa cách chọn executor; một tác vụ nhập dữ liệu hoàn chỉnh còn cần xử lý lỗi, giới hạn lô và quy tắc chạy lại. Các kiểu `SqlSession` và `ExecutorType` thuộc package `org.apache.ibatis.session`.
+The snippet only illustrates how to select the executor; a complete data import task still needs error handling, batch limits, and retry rules. `SqlSession` and `ExecutorType` belong to the `org.apache.ibatis.session` package.
 
-Local cache gắn với phiên, không phải một cache nghiệp vụ tự động dùng chung cho mọi phiên do factory tạo. Cache cấp hai, khi được bật và cấu hình, gắn với namespace cùng cơ chế cache liên quan, cũng không có nghĩa toàn bộ đối tượng truy vấn trong hệ thống được chia sẻ tùy ý.
+The local cache is bound to the session, not an automatic business cache shared across all sessions created by the factory. The second-level cache, when enabled and configured, is bound to the namespace and associated cache mechanism, which also does not mean every queried object in the system is shared arbitrarily.
 
-Giữ một phiên quá lâu để “tận dụng cache” làm tăng sự phụ thuộc vào trạng thái phiên và có thể khiến việc đọc dữ liệu khó hiểu. Hãy chọn vòng đời theo đơn vị công việc rồi đánh giá cache bằng yêu cầu nhất quán cụ thể.
+Keeping a session open too long to "take advantage of cache" increases reliance on session state and can make data reads hard to reason about. Choose the lifecycle based on the unit of work and evaluate caching against concrete consistency requirements.
 
-## 13. Khi dùng MyBatis-Spring hoặc Spring Boot
+## 13. When Using MyBatis-Spring or Spring Boot
 
-Trong ứng dụng Spring, `SqlSessionFactory` thường được đăng ký dưới dạng bean và được dùng lại trong vòng đời ApplicationContext. MyBatis-Spring có `SqlSessionFactoryBean` để tạo factory; đây là thành phần của cơ chế tích hợp Spring, không phải cùng lớp với `SqlSessionFactoryBuilder` của MyBatis core.
+In a Spring application, `SqlSessionFactory` is typically registered as a bean and reused over the ApplicationContext lifecycle. MyBatis-Spring provides `SqlSessionFactoryBean` to create the factory; this is a Spring integration component, not the same class as `SqlSessionFactoryBuilder` in MyBatis core.
 
-Khi dùng cơ chế tự cấu hình phù hợp của Spring Boot, nhiều bước đăng ký có thể được thực hiện từ cấu hình dự án. Cần xác định rõ các bean thực tế, nhất là khi có nhiều DataSource hoặc nhiều factory.
+When using Spring Boot's appropriate auto-configuration, many registration steps can be handled from project configuration. Identify the actual beans clearly, especially when there are multiple DataSources or multiple factories.
 
-Luồng thường gặp:
+Typical flow:
 
 ```mermaid
 flowchart LR
-    A[Service Spring] --> B[Mapper được inject]
+    A[Spring Service] --> B[Injected Mapper]
     B --> C[SqlSessionTemplate]
-    C --> D[Phiên theo ngữ cảnh giao dịch]
-    D --> E[SqlSessionFactory tương ứng]
-    D --> F[DataSource và giao dịch Spring]
+    C --> D[Session per transaction context]
+    D --> E[Corresponding SqlSessionFactory]
+    D --> F[DataSource and Spring transaction]
 ```
 
-Sơ đồ thể hiện quan hệ phối hợp; `SqlSessionTemplate` dùng factory để lấy phiên và tích hợp phiên đó với ngữ cảnh giao dịch thích hợp.
+The diagram shows coordination relationships; `SqlSessionTemplate` uses the factory to obtain a session and integrates that session with the appropriate transaction context.
 
-### Những điều thay đổi so với Java thuần
+### What Changes Compared to Standalone Java
 
-- Mapper được inject có thể được giữ trong service dùng chung vì cơ chế tích hợp chuyển lời gọi qua lớp quản lý phiên.
-- `SqlSessionTemplate` được thiết kế cho cách sử dụng có thể chia sẻ trong môi trường tích hợp; nó khác một SqlSession trực tiếp được giữ trong field.
-- Trong giao dịch Spring được cấu hình đúng, phiên thích hợp được liên kết với ngữ cảnh giao dịch và giải phóng theo cơ chế đó.
-- Service dùng ranh giới giao dịch của Spring; không tự commit, rollback hoặc đóng phiên được quản lý như ở ví dụ Java thuần.
+- An injected Mapper can be kept in a shared service because the integration mechanism routes calls through the session-management layer.
+- `SqlSessionTemplate` is designed for safe shared usage in the integration environment; it differs from a direct SqlSession held in a field.
+- Within a properly configured Spring transaction, the appropriate session is bound to the transaction context and released according to that mechanism.
+- The service uses Spring's transaction boundaries; it does not manually commit, rollback, or close the managed session as in standalone Java examples.
 
-Ví dụ minh họa service:
+Illustrative service example:
 
 ```java
 @Service
@@ -453,99 +453,99 @@ public class CustomerService {
     @Transactional
     public void changeEmail(long id, String email) {
         customerMapper.updateEmail(id, email);
-        // Các thao tác bắt buộc cùng giao dịch đặt trong ranh giới này.
+        // Operations required to share the transaction go inside this boundary.
     }
 }
 ```
 
-`@Service` thuộc Spring stereotype và `@Transactional` thuộc gói quản lý giao dịch Spring. Ví dụ giả định Mapper, DataSource và transaction manager đã được liên kết đúng.
+`@Service` belongs to Spring stereotypes and `@Transactional` belongs to Spring's transaction management package. The example assumes the Mapper, DataSource, and transaction manager are wired properly.
 
-Chỉ có annotation chưa đủ để chứng minh một lời gọi đang chạy trong giao dịch. Cần kiểm tra cách lời gọi đi qua cơ chế proxy, transaction manager được chọn và quy tắc rollback. Một lần gọi Mapper bên ngoài giao dịch Spring cũng không khiến nhiều lần gọi rời rạc tự động gộp thành một đơn vị nguyên tử.
+Having the annotation alone is not enough to prove a call runs in a transaction. Check how calls go through the proxy mechanism, the chosen transaction manager, and rollback rules. Calling a Mapper outside a Spring transaction also does not automatically group multiple separate calls into an atomic unit.
 
-Khi có nhiều factory, phải đảm bảo Mapper dùng đúng factory và ranh giới `@Transactional` dùng đúng transaction manager liên quan. Tên bean giống nhau về ý nghĩa không tự tạo ra sự liên kết đúng.
+When there are multiple factories, ensure each Mapper uses the right factory and the `@Transactional` boundary uses the right related transaction manager. Semantically similar bean names do not automatically create the right wiring.
 
-## 14. Đóng tài nguyên khi ứng dụng kết thúc
+## 14. Closing Resources When the Application Shuts Down
 
-`SqlSessionFactory` không cung cấp một hợp đồng `close()` tương tự `SqlSession` trong API sử dụng thông thường. Không vì vậy mà bỏ qua việc đóng DataSource có pool hoặc tài nguyên do ứng dụng tự tạo.
+`SqlSessionFactory` does not provide a `close()` contract analogous to `SqlSession` in regular usage APIs. That does not mean ignoring closing pooled DataSources or application-created resources.
 
-Cần xác định ai sở hữu tài nguyên:
+Identify who owns the resource:
 
-| Tài nguyên | Thời điểm xử lý điển hình | Bên chịu trách nhiệm |
+| Resource | Typical Processing Time | Responsible Party |
 | --- | --- | --- |
-| Stream/Reader đọc cấu hình | Ngay sau khi dựng factory | Mã bootstrap |
-| SqlSession trực tiếp | Cuối đơn vị công việc | Mã mở phiên |
-| Phiên được MyBatis-Spring quản lý | Theo ngữ cảnh tích hợp | Cơ chế tích hợp được cấu hình |
-| DataSource/pool do ứng dụng tạo | Khi dừng ứng dụng | Thành phần sở hữu pool |
-| DataSource do container cung cấp | Theo vòng đời container | Container hoặc cấu hình quản lý tương ứng |
+| Stream/Reader reading configuration | Immediately after building the factory | Bootstrap code |
+| Direct SqlSession | End of unit of work | Code that opened the session |
+| Session managed by MyBatis-Spring | According to integration context | Configured integration mechanism |
+| Application-created DataSource/pool | When stopping the application | Component owning the pool |
+| Container-provided DataSource | According to container lifecycle | Container or corresponding management configuration |
 
-Cách đóng pool phụ thuộc loại DataSource. Không ép mọi DataSource về một implementation chỉ để gọi phương thức đóng của implementation đó. Trong Spring, tận dụng quản lý vòng đời bean và kiểm tra bean nào thực sự sở hữu pool.
+How a pool is closed depends on the DataSource type. Do not cast every DataSource to a single implementation just to call that implementation's close method. In Spring, leverage bean lifecycle management and verify which bean actually owns the pool.
 
-Ở môi trường kiểm thử hoặc có cơ chế nạp lại ứng dụng, việc dựng rồi bỏ factory nhiều lần nhưng quên đóng pool đi kèm có thể tạo rò rỉ tài nguyên dù từng phiên riêng lẻ đều đã được đóng.
+In test environments or when application reloading exists, repeatedly building and discarding factories while forgetting to close accompanying pools can cause resource leaks even if every individual session was closed.
 
-## 15. Chẩn đoán lỗi bằng cách kiểm tra phạm vi
+## 15. Diagnosing Bugs by Checking Scope
 
-| Triệu chứng | Câu hỏi nên kiểm tra |
+| Symptom | Question to Check |
 | --- | --- |
-| Khởi tạo ứng dụng chậm lặp lại khi có request | Factory có bị dựng lại trong service hoặc controller không? |
-| Số pool hoặc kết nối tăng bất thường | Mỗi lần dựng factory có tạo DataSource mới không? |
-| Lỗi dùng phiên sau khi đóng | Mapper hoặc Cursor có vượt quá phạm vi phiên không? |
-| Hành vi khác nhau khi tăng số luồng | Có chia sẻ SqlSession trực tiếp hoặc trạng thái request trong plugin không? |
-| Hai thao tác ghi không rollback cùng nhau | Chúng có cùng phiên/giao dịch hay tự mở phiên riêng? |
-| Mapper chạy vào cơ sở dữ liệu khác dự kiến | Mapper đang được đăng ký với factory nào? |
-| Dựng factory thành công nhưng truy vấn đầu tiên lỗi | Kết nối và quyền truy cập cơ sở dữ liệu đã được kiểm tra chưa? |
-| Cạn pool dù SQL riêng lẻ chạy nhanh | Có phiên chưa đóng hoặc giao dịch giữ kết nối quá lâu không? |
+| Repeated slow initialization on requests | Is the factory being rebuilt inside a service or controller? |
+| Pool or connection count rises abnormally | Does each factory build create a new DataSource? |
+| Error using session after close | Did a Mapper or Cursor outlive the session scope? |
+| Different behavior when thread count increases | Is a direct SqlSession or request state in a plugin being shared? |
+| Two write operations do not rollback together | Do they share a session/transaction or open separate sessions? |
+| Mapper runs against an unexpected database | Which factory is the Mapper registered with? |
+| Factory builds successfully but first query fails | Have database connectivity and access permissions been verified? |
+| Pool exhaustion even though individual SQL runs fast | Are there unclosed sessions or transactions holding connections too long? |
 
-Khi tối ưu hoặc điều tra, ghi nhận số lần dựng factory, số phiên mở/đóng theo cơ chế phù hợp và tình trạng pool. Không ghi thông tin kết nối nhạy cảm chỉ để phân biệt hai factory; có thể dùng tên cấu hình hoặc tên DataSource có kiểm soát.
+When optimizing or investigating, record factory build counts, session open/close counts via appropriate mechanisms, and pool health. Do not log sensitive connection info just to tell two factories apart; controlled configuration names or DataSource names can be used.
 
-Một sai lầm thường gặp là thấy cạn kết nối rồi chuyển SqlSession thành singleton để giảm số phiên. Điều đó làm sai phạm vi tài nguyên. Cần tìm phiên không được giải phóng, giao dịch quá dài hoặc tải vượt khả năng phục vụ của pool.
+A common mistake is seeing connection exhaustion and turning `SqlSession` into a singleton to reduce session count. That gets resource scope wrong. Look for unreleased sessions, overly long transactions, or load exceeding pool capacity.
 
-## 16. Bài thực hành kiểm chứng phạm vi sử dụng
+## 16. Practice Exercises to Verify Usage Scope
 
-### Bài 1: một factory, nhiều đơn vị công việc
+### Exercise 1: One Factory, Many Units of Work
 
-1. Dựng factory ở thời điểm khởi động của chương trình thử.
-2. Gọi hàm đọc tên khách hàng nhiều lần; mỗi lần mở và đóng một phiên.
-3. Ghi nhận factory vẫn là cùng đối tượng, còn phiên được tạo cho từng lần gọi.
-4. Kiểm tra không còn phiên bị bỏ quên sau khi công việc kết thúc.
+1. Build the factory at startup of the test program.
+2. Call the customer-name lookup function multiple times; open and close a session each time.
+3. Verify the factory remains the same object, while a session is created per call.
+4. Check that no forgotten sessions remain after work finishes.
 
-Mục tiêu là thấy rõ khả năng tái sử dụng factory mà không tái sử dụng phiên trực tiếp.
+The goal is to see clearly the ability to reuse the factory without reusing direct sessions.
 
-### Bài 2: thử lỗi giữa hai thao tác ghi
+### Exercise 2: Testing Failure Between Two Write Operations
 
-1. Mở một phiên với auto-commit tắt.
-2. Thực hiện một cập nhật hợp lệ.
-3. Cố ý thực hiện thao tác vi phạm ràng buộc trong cùng phiên.
-4. Rollback và đóng phiên.
-5. Dùng một phiên mới đọc trạng thái cuối cùng.
+1. Open a session with auto-commit disabled.
+2. Perform a valid update.
+3. Intentionally perform a constraint-violating operation in the same session.
+4. Rollback and close the session.
+5. Use a new session to read the final state.
 
-Kết quả kỳ vọng là thao tác đầu tiên không được giữ lại sau rollback. Dùng phiên mới để kiểm tra giúp tránh nhầm kết quả do trạng thái đang giữ trong phiên cũ.
+The expected result is that the first operation is not persisted after rollback. Using a new session to verify helps avoid misreading results due to state held in the old session.
 
-### Bài 3: hai luồng sử dụng chung factory
+### Exercise 3: Two Threads Sharing a Factory
 
-1. Cho hai tác vụ nhận cùng một factory.
-2. Mỗi tác vụ tự mở và đóng phiên cục bộ.
-3. Dùng dữ liệu thử độc lập để tập trung quan sát vòng đời tài nguyên.
-4. Xác minh một tác vụ đóng phiên không làm tác vụ còn lại mất phiên của nó.
+1. Give two tasks the same factory.
+2. Each task opens and closes its own local session.
+3. Use independent test data to focus on observing resource lifecycles.
+4. Verify that one task closing its session does not cause the other task to lose its session.
 
-Không dùng bài này để kết luận mọi cập nhật đồng thời đã đúng nghiệp vụ. Tranh chấp dữ liệu, khóa và isolation là các yếu tố khác cần được kiểm tra riêng.
+Do not use this exercise to conclude all concurrent updates are business-correct. Data contention, locking, and isolation are other factors that need separate testing.
 
-### Bài 4: chuyển sang Spring
+### Exercise 4: Switching to Spring
 
-1. Đăng ký hoặc dùng cấu hình tích hợp tạo factory và Mapper.
-2. Inject Mapper vào service thay cho việc tự giữ phiên.
-3. Đặt giao dịch ở ranh giới nghiệp vụ và thử lỗi giữa chừng.
-4. Xác minh đúng DataSource, factory và transaction manager được sử dụng.
+1. Register or use integration configuration that creates the factory and Mapper.
+2. Inject the Mapper into a service instead of managing sessions manually.
+3. Place the transaction at the business boundary and trigger a mid-way failure.
+4. Verify the right DataSource, factory, and transaction manager are used.
 
-Bằng chứng hoàn thành là hành vi dữ liệu và tài nguyên đúng, không chỉ việc ứng dụng khởi động được.
+Completion evidence is correct data and resource behavior, not merely that the application starts up.
 
-## 17. Các nguyên tắc cần nhớ
+## 17. Principles to Remember
 
-- Dựng factory ở giai đoạn khởi tạo và dùng lại theo vòng đời của cấu hình tương ứng.
-- Chia sẻ factory đã được khởi tạo ổn định; không chia sẻ SqlSession trực tiếp giữa các luồng.
-- Mở phiên cho đơn vị công việc, lấy Mapper trong phiên và đóng tài nguyên đúng phạm vi.
-- Cùng factory không đồng nghĩa cùng phiên, cùng kết nối hoặc cùng giao dịch.
-- Không tạo factory mới chỉ vì đổi phương thức Mapper, thêm một truy vấn hoặc cần batch cho một tác vụ.
-- Với Spring, sử dụng cơ chế quản lý phiên và giao dịch của tích hợp; phân biệt Mapper được inject với Mapper lấy từ phiên trực tiếp.
-- Xác định rõ quyền sở hữu DataSource và tài nguyên khi ứng dụng dừng hoặc môi trường kiểm thử được tạo lại.
+- Build the factory during initialization and reuse it over the lifecycle of its corresponding configuration.
+- Share a stably initialized factory; do not share direct `SqlSession` instances across threads.
+- Open a session for a unit of work, obtain Mappers within the session, and close resources in the proper scope.
+- Same factory does not mean same session, same connection, or same transaction.
+- Do not create a new factory just because you change a Mapper method, add a query, or need batching for one task.
+- With Spring, use the integration's session and transaction management mechanisms; distinguish injected Mappers from Mappers obtained from direct sessions.
+- Clearly establish ownership of DataSources and resources when the application stops or test environments are recreated.
 
-Nắm đúng các phạm vi này tạo nền tảng cho những chủ đề tiếp theo của MyBatis: ánh xạ kết quả, SQL động, TypeHandler, giao dịch, cache, batch và kiểm thử. Khi một lỗi truy cập dữ liệu xuất hiện, câu hỏi “đối tượng nào đang sống trong phạm vi nào?” thường giúp khoanh vùng nguyên nhân trước khi thay đổi SQL hoặc cấu hình.
+Grasping these scopes properly lays the groundwork for subsequent MyBatis topics: result mapping, dynamic SQL, TypeHandlers, transactions, caching, batching, and testing. When a data access error occurs, asking "which object is living in which scope?" often helps isolate the cause before changing SQL or configuration.

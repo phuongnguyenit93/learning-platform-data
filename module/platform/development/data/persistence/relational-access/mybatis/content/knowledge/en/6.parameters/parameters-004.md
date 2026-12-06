@@ -1,10 +1,10 @@
-# Truyền nhiều đối số bằng @Param
+# Passing Multiple Arguments with @Param
 
-## 1. Vì sao nhiều đối số cần một hợp đồng tên rõ ràng?
+## 1. Why Do Multiple Arguments Need a Clear Naming Contract?
 
-Trong module MYBATIS, ứng dụng chủ động viết SQL và sử dụng MyBatis để ánh xạ tham số, kết quả về đối tượng Java. Khi một phương thức Mapper nhận nhiều đối số, phần SQL cần biết giá trị nào tương ứng với khách hàng, trạng thái, giới hạn kết quả hoặc một đối tượng điều kiện.
+In the MYBATIS module, applications write SQL directly and use MyBatis to map parameters and results to Java objects. When a Mapper method accepts multiple arguments, the SQL needs to know which value corresponds to the customer, status, result limit, or a criteria object.
 
-Java phân biệt đối số theo vị trí và kiểu trong chữ ký phương thức. SQL của MyBatis lại thường truy cập chúng qua tên như `#{customerId}` hoặc `#{filter.status}`. Annotation `@Param` tạo hợp đồng tên tường minh giữa hai phía.
+Java distinguishes arguments by position and type in the method signature. MyBatis SQL typically accesses them by names such as `#{customerId}` or `#{filter.status}`. The `@Param` annotation establishes an explicit naming contract between the two sides.
 
 ```java
 import org.apache.ibatis.annotations.Param;
@@ -14,26 +14,26 @@ List<OrderSummary> findByCustomer(
         @Param("status") String status);
 ```
 
-XML tương ứng có thể dùng:
+The corresponding XML can use:
 
 ```xml
 WHERE customer_id = #{customerId}
   AND status = #{status}
 ```
 
-Bài học thuộc chương **Tham số**, tập trung vào cách đặt tên, hình dạng parameter object, tham số lồng nhau, collection và những lỗi binding thường gặp. Các cơ chế TypeHandler, SQL động, giao dịch và batch chỉ được liên hệ ở mức cần thiết để hiểu đúng hợp đồng tham số.
+This lesson belongs to the **Parameters** chapter and focuses on naming, parameter object shapes, nested parameters, collections, and common binding errors. `TypeHandler`, dynamic SQL, transactions, and batching are referenced only as needed to understand the parameter contract properly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Dùng đúng `org.apache.ibatis.annotations.Param` trên các đối số Mapper.
-- Viết placeholder và biểu thức SQL động theo tên đã khai báo.
-- Truyền JavaBean và danh sách trong cùng một phương thức.
-- Quy định rõ ý nghĩa của `null` và danh sách rỗng.
-- Chẩn đoán lỗi tên tham số mà không nhầm với lỗi SQL hoặc kiểu JDBC.
+- Use `org.apache.ibatis.annotations.Param` properly on Mapper arguments.
+- Write placeholders and dynamic SQL expressions matching the declared names.
+- Pass a JavaBean and a list in the same method.
+- Define clear semantics for `null` and empty lists.
+- Diagnose parameter-name errors without confusing them with SQL or JDBC type errors.
 
-## 2. @Param đặt tên cho đối số như thế nào?
+## 2. How Does @Param Name Arguments?
 
-Xét chữ ký:
+Consider the signature:
 
 ```java
 int changeStatus(
@@ -42,13 +42,13 @@ int changeStatus(
         @Param("newStatus") String newStatus);
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 mapper.changeStatus(101L, "NEW", "PAID");
 ```
 
-MyBatis chuẩn hóa các đối số thành một parameter object có thể truy cập theo tên. Về mặt khái niệm:
+MyBatis normalizes the arguments into a parameter object accessible by name. Conceptually:
 
 ```text
 orderId        → 101L
@@ -56,18 +56,18 @@ expectedStatus → "NEW"
 newStatus      → "PAID"
 ```
 
-Đây là mô hình để hiểu việc binding, không phải yêu cầu ứng dụng tự tạo thêm map trước mỗi lời gọi Mapper. Mapper proxy thực hiện bước chuẩn hóa đó.
+This is a conceptual model of binding, not a requirement for the application to construct a `Map` manually before every Mapper call. The Mapper proxy performs that normalization step.
 
 ```mermaid
 flowchart LR
-    A[Đối số của phương thức Java] --> B[Tên từ annotation Param]
-    B --> C[Parameter object của lời gọi]
-    C --> D[SQL động và đường dẫn tham số]
-    D --> E[ParameterHandler và TypeHandler]
-    E --> F[Giá trị được ràng buộc vào JDBC]
+    A[Java method arguments] --> B[Names from Param annotation]
+    B --> C[Call parameter object]
+    C --> D[Dynamic SQL and parameter paths]
+    D --> E[ParameterHandler and TypeHandler]
+    E --> F[Values bound to JDBC]
 ```
 
-Trong XML:
+In XML:
 
 ```xml
 <update id="changeStatus">
@@ -78,7 +78,7 @@ Trong XML:
 </update>
 ```
 
-Tên biến Java có thể khác tên annotation:
+Java variable names can differ from annotation names:
 
 ```java
 int changeStatus(
@@ -87,44 +87,44 @@ int changeStatus(
         @Param("newStatus") String after);
 ```
 
-XML vẫn dùng `orderId`, `expectedStatus`, `newStatus`. Nếu đổi giá trị annotation mà không đổi XML, hợp đồng bị lệch dù Java vẫn có thể biên dịch.
+XML still uses `orderId`, `expectedStatus`, and `newStatus`. If you change an annotation value without updating the XML, the contract breaks even though the Java code still compiles.
 
-### Dùng đúng annotation
+### Use the Right Annotation
 
-`@Param` cần import từ MyBatis:
+`@Param` must be imported from MyBatis:
 
 ```java
 import org.apache.ibatis.annotations.Param;
 ```
 
-Các annotation của Spring MVC để đọc query parameter hoặc request body không thay thế chức năng này. Bước HTTP và bước binding SQL nằm ở hai lớp khác nhau.
+Spring MVC annotations for reading query parameters or request bodies do not replace this functionality. The HTTP layer and SQL binding layer operate at different boundaries.
 
-## 3. Tại sao không chỉ dựa vào tên tham số Java?
+## 3. Why Not Rely Solely on Java Parameter Names?
 
-MyBatis có cơ chế sử dụng tên tham số thực tế theo cấu hình và metadata biên dịch. Việc tên Java có được giữ trong bytecode phụ thuộc cách build, chẳng hạn tùy chọn `-parameters` của trình biên dịch.
+MyBatis has a mechanism to use actual parameter names depending on configuration and compiler metadata. Whether Java names are retained in bytecode depends on how the code is built, such as the Java compiler's `-parameters` option.
 
-Nếu không có một hợp đồng tường minh, SQL có thể phải dựa vào các tên tổng quát như `param1`, `param2` hoặc tên do cơ chế phản chiếu cung cấp. Mã chạy ở IDE không bảo đảm tên phản chiếu sẽ giống khi build trên một môi trường khác.
+Without an explicit contract, SQL might have to rely on generic names like `param1`, `param2`, or whatever reflection provides. Code running in an IDE does not guarantee reflection names will be identical when built in another environment.
 
-Với nhiều đối số nghiệp vụ, `@Param` giúp:
+With multiple business arguments, `@Param` helps by:
 
-- XML có tên ổn định và dễ hiểu.
-- Không cần suy đoán các tên theo vị trí khi đọc lỗi.
-- Thay đổi tên biến Java không vô tình đổi hợp đồng SQL.
-- Giảm phụ thuộc vào tùy chọn lưu tên tham số của quá trình biên dịch.
+- Keeping XML names stable and readable.
+- Avoiding guesswork over positional names when reading errors.
+- Ensuring refactoring Java variable names does not accidentally break the SQL contract.
+- Reducing dependence on compiler parameter-retention flags.
 
-MyBatis có thể cung cấp thêm các alias tổng quát như `param1`, `param2`, nhưng không nên dùng chúng thay cho những tên nghiệp vụ đã có. Cũng không chọn chính các tên đó làm tên annotation nếu không có nhu cầu đặc biệt, vì dễ tạo sự chồng lấn khó đọc.
+MyBatis may still expose generic aliases such as `param1` and `param2`, but do not use them instead of domain-meaningful names. Nor should you choose those names as annotation names without a special reason, as doing so creates confusing overlap.
 
-### Tránh chỉ đặt tên một phần
+### Avoid Partial Naming
 
 ```java
-// Khó duy trì: chỉ một đối số có tên tường minh.
+// Hard to maintain: only one argument has an explicit name.
 List<OrderSummary> find(
         @Param("customerId") long customerId,
         String status,
         int limit);
 ```
 
-Phương thức này vẫn có thể được MyBatis xử lý, nhưng tên của những đối số còn lại phụ thuộc cơ chế phân giải tham số. Nên đặt tên cho toàn bộ đối số dữ liệu của một phương thức có nhiều đầu vào:
+MyBatis can still process this method, but the names of the remaining arguments depend on parameter-resolution settings. Give explicit names to all data arguments of a multi-argument method:
 
 ```java
 List<OrderSummary> find(
@@ -133,39 +133,39 @@ List<OrderSummary> find(
         @Param("limit") int limit);
 ```
 
-## 4. Quy tắc đặt tên
+## 4. Naming Rules
 
-### 4.1. Tên là khóa hợp đồng với XML
+### 4.1. Names Are the Contract Key with XML
 
-Với `@Param("customerId")`, dùng đúng `customerId` trong placeholder và biểu thức. Không đồng nhất quy tắc alias kiểu Java không phân biệt hoa/thường với khóa tham số: những khóa như `customerId` và `CustomerId` không phải hai cách viết an toàn để dùng thay nhau.
+With `@Param("customerId")`, use the exact spelling `customerId` in placeholders and expressions. Do not equate case-insensitive alias habits with parameter keys: keys like `customerId` and `CustomerId` are not interchangeable.
 
-Ưu tiên tên có ý nghĩa như `orderId`, `expectedStatus`, `newStatus`, `filter`, `ids`, `limit`. Tránh các tên `a`, `b`, `x` khi chúng che mất vai trò dữ liệu.
+Prefer meaningful names such as `orderId`, `expectedStatus`, `newStatus`, `filter`, `ids`, and `limit`. Avoid `a`, `b`, or `x` when they obscure the role of the data.
 
-Dùng tên đơn giản giống một định danh Java, không đưa dấu chấm vào tên annotation để giả lập đường dẫn lồng nhau. Dấu chấm trong `filter.status` nên biểu diễn truy cập thuộc tính `status` của đối tượng dưới khóa `filter`.
+Use simple Java-identifier-like names, and do not put dots inside the annotation name to simulate nested paths. A dot in `filter.status` should represent accessing the `status` property of the object stored under the `filter` key.
 
-### 4.2. Mỗi đối số cần tên riêng
+### 4.2. Each Argument Needs a Distinct Name
 
 ```java
-// Sai thiết kế: hai đầu vào dùng cùng một tên hợp đồng.
+// Poor design: two inputs share the same contract name.
 int changeStatus(
         @Param("id") long orderId,
         @Param("status") String expectedStatus,
         @Param("status") String newStatus);
 ```
 
-Hai giá trị khác nhau không nên được đặt chung một khóa. Việc hình thành map tham số có thể làm một giá trị ghi đè giá trị khác thay vì luôn báo lỗi ngay tại bootstrap.
+Two distinct values must not share the same key. Building the parameter map can cause one value to overwrite the other instead of always failing immediately at bootstrap.
 
-Đặt tên `expectedStatus` và `newStatus` giúp SQL diễn đạt rõ điều kiện cũ và giá trị mới.
+Naming them `expectedStatus` and `newStatus` lets SQL express the old condition and new value unambiguously.
 
-### 4.3. Tránh tên ngữ cảnh nội bộ
+### 4.3. Avoid Internal Context Names
 
-Không chọn các tên như `_parameter`, `_databaseId` để đặt cho dữ liệu nghiệp vụ. SQL động có những biến ngữ cảnh riêng; dùng tên nghiệp vụ rõ ràng giúp tránh nhầm lẫn hoặc chồng lấn.
+Do not pick names like `_parameter` or `_databaseId` for business data. Dynamic SQL reserves those context variables; using clear domain names avoids confusion or collisions.
 
-Với `<foreach>`, cũng nên phân biệt tên collection và tên phần tử, chẳng hạn `ids` và `id`, hoặc `orders` và `order`.
+For `<foreach>`, also distinguish the collection name from the item variable name—for example, `ids` and `id`, or `orders` and `order`.
 
-## 5. JavaBean có @Param và đường dẫn lồng nhau
+## 5. JavaBeans with @Param and Nested Paths
 
-Giả sử có đối tượng `OrderFilter` chứa `status`, `minTotal`:
+Suppose an `OrderFilter` object contains `status` and `minTotal`:
 
 ```java
 List<OrderSummary> findByCustomer(
@@ -174,7 +174,7 @@ List<OrderSummary> findByCustomer(
         @Param("limit") int limit);
 ```
 
-XML phải truy cập theo cấu trúc:
+XML must access them according to this structure:
 
 ```text
 customerId
@@ -183,7 +183,7 @@ filter.minTotal
 limit
 ```
 
-Ví dụ:
+For example:
 
 ```xml
 <if test="filter != null and filter.status != null">
@@ -191,46 +191,46 @@ Ví dụ:
 </if>
 ```
 
-Nếu viết `#{status}` trong khi chỉ có đối tượng được bọc dưới `filter`, MyBatis không có lý do để tự tìm mọi đối số rồi lấy thuộc tính trùng tên.
+If you write `#{status}` while the object is wrapped under `filter`, MyBatis has no reason to search across every argument for a matching property name.
 
-### Một JavaBean đơn không có @Param
+### A Single JavaBean Without @Param
 
 ```java
 List<OrderSummary> search(OrderFilter filter);
 ```
 
-Với đầu vào JavaBean đơn thông thường, XML có thể đọc trực tiếp `#{status}`. Tên biến Java `filter` không tự tạo một lớp bọc tên `filter` trong parameter object.
+With a single ordinary JavaBean input, XML can read `#{status}` directly. The Java variable name `filter` does not automatically create a `filter` wrapper in the parameter object.
 
-Khi đổi sang:
+When changed to:
 
 ```java
 List<OrderSummary> search(@Param("filter") OrderFilter filter);
 ```
 
-XML phải xét cấu trúc được bọc, chẳng hạn `#{filter.status}`. Ngay cả với một đối số, việc thêm `@Param` vẫn có thể thay đổi đường dẫn mà SQL nhìn thấy.
+XML must use the wrapped structure, such as `#{filter.status}`. Even with a single argument, adding `@Param` changes the paths that SQL sees.
 
-### parameterType không khai báo tên từng đối số
+### parameterType Does Not Declare Individual Argument Names
 
-`parameterType` là thông tin kiểu cho parameter object của statement, không phải một danh sách tên đối số Java. Với nhiều đối số được bọc theo `@Param`, không mô tả toàn bộ đầu vào như thể gốc chỉ là một `OrderFilter`.
+`parameterType` provides type metadata for the statement's parameter object, not a list of Java argument names. With multiple arguments wrapped by `@Param`, do not describe the entire input as if the root were simply an `OrderFilter`.
 
-Trong nhiều Mapper kiểu này, có thể bỏ `parameterType` để MyBatis xử lý theo đầu vào thực tế, hoặc dùng khai báo phù hợp khi có lý do rõ ràng. Không dùng:
+In many Mappers of this style, you can omit `parameterType` so MyBatis handles the actual input, or use an appropriate declaration when there is a clear reason. Do not write:
 
 ```xml
-<!-- Không hợp lệ để mô tả nhiều đối số. -->
+<!-- Invalid for describing multiple arguments. -->
 <select id="find" parameterType="long,String,int">
   ...
 </select>
 ```
 
-Đối số đã có kiểu ở chữ ký Java; TypeHandler và metadata tham số tham gia chuyển sang JDBC. Alias kiểu Java hay `parameterType` không tự tạo thêm các khóa `@Param`.
+Arguments already have types in the Java signature; `TypeHandler`s and parameter metadata handle conversion to JDBC. Java type aliases or `parameterType` do not generate `@Param` keys.
 
-## 6. Null, kiểu dữ liệu và điều kiện SQL
+## 6. Null, Data Types, and SQL Conditions
 
-### 6.1. @Param không thay validation
+### 6.1. @Param Does Not Replace Validation
 
-Annotation đặt tên, không bảo đảm ID dương, limit trong khoảng cho phép, trạng thái thuộc tập hợp lệ hoặc filter không `null`. Những quy tắc đó cần được kiểm tra ở lớp phù hợp của ứng dụng.
+The annotation assigns names; it does not ensure positive IDs, a limit within range, a valid status, or a non-null filter. Those rules must be checked in the appropriate application layer.
 
-Nếu `null` nghĩa là bỏ qua bộ lọc, thể hiện bằng SQL động:
+If `null` means ignoring a filter, express that with dynamic SQL:
 
 ```xml
 <if test="filter != null and filter.minTotal != null">
@@ -238,40 +238,40 @@ Nếu `null` nghĩa là bỏ qua bộ lọc, thể hiện bằng SQL động:
 </if>
 ```
 
-Nếu `null` là đầu vào không hợp lệ, từ chối trước khi gọi Mapper thay vì âm thầm bỏ điều kiện.
+If `null` is an invalid input, reject it before calling the Mapper instead of silently dropping the condition.
 
-### 6.2. null không tự biến phép bằng thành IS NULL
+### 6.2. null Does Not Automatically Turn Equality into IS NULL
 
 ```xml
 AND status = #{status,jdbcType=VARCHAR}
 ```
 
-Truyền `null` không làm MyBatis đổi SQL thành `status IS NULL`. Theo ngữ nghĩa SQL, so sánh với `NULL` không tương đương `IS NULL`. Nếu cần tìm dữ liệu null, thiết kế nhánh SQL hoặc tham số biểu đạt ý định rõ ràng.
+Passing `null` does not make MyBatis rewrite the SQL to `status IS NULL`. Under SQL semantics, comparing with `NULL` via `=` is not equivalent to `IS NULL`. If you need to match null rows, design an explicit SQL branch or parameter contract.
 
-### 6.3. jdbcType và TypeHandler có vai trò riêng
+### 6.3. jdbcType and TypeHandler Have Separate Roles
 
-Ví dụ:
+For example:
 
 ```xml
 #{newStatus,jdbcType=VARCHAR}
 #{filter.minTotal,jdbcType=DECIMAL}
 ```
 
-`jdbcType` mô tả kiểu JDBC khi ràng buộc, đặc biệt hữu ích khi giá trị có thể null và driver cần kiểu rõ ràng. `@Param` chỉ cung cấp tên; nó không tự chọn chiến lược chuyển đổi cho mọi kiểu dữ liệu nghiệp vụ.
+`jdbcType` describes the JDBC type during binding, which is especially useful when a value may be `null` and the driver requires an explicit type. `@Param` only provides a name; it does not select conversion strategies for custom domain types.
 
-Nếu đối số là enum hoặc kiểu tùy biến, cần có cách chuyển đổi phù hợp qua handler hoặc thiết kế ánh xạ. Đặt tên annotation giống tên cột không thay thế việc đó.
+If an argument is an enum or custom type, provide an appropriate conversion via a `TypeHandler` or mapping design. Giving the annotation the same name as a column does not substitute for that.
 
-### 6.4. Boolean false và số zero vẫn là giá trị
+### 6.4. Boolean false and Numeric Zero Are Still Values
 
-Với bộ lọc `Boolean active`, điều kiện `<if test="active">` chỉ đúng khi giá trị là true. Nếu false cũng cần được dùng làm bộ lọc, kiểm tra `active != null` rồi ràng buộc giá trị.
+With a `Boolean active` filter, `<if test="active">` is only true when the value is `true`. If `false` must also be used as a filter, check `active != null` and then bind the value.
 
-Tương tự, không coi mọi số zero là vắng mặt nếu nghiệp vụ cho phép zero. Hợp đồng tham số phải phân biệt dữ liệu thực với tín hiệu bỏ qua điều kiện.
+Likewise, do not treat zero as absent if business rules permit zero. The parameter contract must distinguish real data from a signal to skip a condition.
 
-## 7. Ví dụ: khách hàng, bộ lọc và giới hạn kết quả
+## 7. Example: Customer, Filter, and Result Limit
 
-Ví dụ sau dùng PostgreSQL. Các đoạn mã tạo thành hợp đồng Mapper cùng XML tương ứng; để thực thi trong ứng dụng thực hành riêng, cần MyBatis, JDBC driver và factory có DataSource phù hợp.
+The following example uses PostgreSQL. The code snippets form a Mapper contract and matching XML; to run them in a practice application, you need MyBatis, a JDBC driver, and a factory with an appropriate `DataSource`.
 
-### 7.1. Schema và dữ liệu
+### 7.1. Schema and Data
 
 ```sql
 CREATE TABLE purchase_order (
@@ -288,7 +288,7 @@ VALUES
     (103, 9, 'PAID', 500000.00);
 ```
 
-### 7.2. Đối tượng điều kiện
+### 7.2. Criteria Object
 
 ```java
 package example.mybatis;
@@ -317,9 +317,9 @@ public class OrderFilter {
 }
 ```
 
-Trong hợp đồng ví dụ, `filter=null` hoặc một thuộc tính filter là null nghĩa là không áp dụng phần lọc tùy chọn đó. Điều kiện customer ID luôn bắt buộc.
+In this example's contract, `filter=null` or a `null` filter property means that optional filter is not applied. The `customerId` condition is always required.
 
-### 7.3. Đối tượng kết quả
+### 7.3. Result Object
 
 ```java
 package example.mybatis;
@@ -366,7 +366,7 @@ public class OrderSummary {
 }
 ```
 
-### 7.4. Mapper interface
+### 7.4. Mapper Interface
 
 ```java
 package example.mybatis;
@@ -391,11 +391,11 @@ public interface OrderMapper {
 }
 ```
 
-Ba phương thức thể hiện ba tình huống: scalar cùng JavaBean, scalar cùng collection và nhiều scalar có cùng kiểu Java nhưng khác vai trò. Tên annotation làm rõ từng vai trò thay vì để SQL dựa vào vị trí.
+The three methods illustrate three situations: scalars with a JavaBean, a scalar with a collection, and multiple scalars of the same Java type with different roles. The annotation names clarify each role instead of letting SQL depend on position.
 
-### 7.5. Mapper XML đầy đủ
+### 7.5. Complete Mapper XML
 
-Đặt file ở `mapper/OrderMapper.xml` trên classpath:
+Place the file at `mapper/OrderMapper.xml` on the classpath:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -456,7 +456,7 @@ Ba phương thức thể hiện ba tình huống: scalar cùng JavaBean, scalar 
 </mapper>
 ```
 
-Trong cấu hình MyBatis core đã có environment/DataSource, đăng ký tài nguyên bằng:
+In a MyBatis core configuration that already has an environment/`DataSource`, register the resource with:
 
 ```xml
 <mappers>
@@ -464,9 +464,9 @@ Trong cấu hình MyBatis core đã có environment/DataSource, đăng ký tài 
 </mappers>
 ```
 
-Ví dụ dùng tên lớp đầy đủ cho result map để không cần thêm cấu hình alias. `@Param` không liên quan đến việc tên lớp kết quả có dùng alias hay không.
+The example uses the fully qualified class name for the result map so no extra type-alias configuration is needed. `@Param` is unrelated to whether result class names use aliases.
 
-### 7.6. Gọi Mapper
+### 7.6. Calling the Mapper
 
 ```java
 OrderFilter filter = new OrderFilter();
@@ -483,9 +483,9 @@ try (org.apache.ibatis.session.SqlSession session = factory.openSession()) {
 }
 ```
 
-`factory` là `SqlSessionFactory` đã được ứng dụng khởi tạo. Với dữ liệu mẫu và không có thay đổi khác, truy vấn trên trả đơn `102`, không trả đơn `103` vì khác khách hàng.
+`factory` is a `SqlSessionFactory` initialized by the application. With the sample data and no other changes, this query returns order `102`, and does not return order `103` because it belongs to a different customer.
 
-Về mặt logic, SQL và thứ tự giá trị là:
+Logically, the SQL and value order are:
 
 ```sql
 SELECT id, customer_id, status, total_amount
@@ -504,13 +504,13 @@ LIMIT ?
 4 → 20
 ```
 
-Thứ tự JDBC được xác định bởi SQL sau khi xử lý động, không phải một quy tắc rằng vị trí đối số Java luôn bằng vị trí placeholder. Đối số `filter` còn cung cấp nhiều thuộc tính, nên không thể ánh xạ một đối số thành đúng một vị trí JDBC trong mọi trường hợp.
+JDBC order is determined by the SQL after dynamic processing, not a rule that Java argument position always equals placeholder position. Moreover, the `filter` argument supplies multiple properties, so one argument cannot always map to a single JDBC position.
 
-Nếu truyền `filter=null`, hai điều kiện tùy chọn được bỏ nhưng điều kiện customer vẫn giữ. Lớp gọi cần kiểm tra customer ID hợp lệ và giới hạn kết quả, chẳng hạn limit từ 1 đến 100 theo hợp đồng ví dụ.
+If `filter=null` is passed, the two optional conditions are omitted while the customer condition remains. The calling layer must validate that `customerId` is valid and check the result limit—for instance, `limit` between 1 and 100 per the example contract.
 
-## 8. Collection có @Param và foreach
+## 8. Collections with @Param and foreach
 
-Trong `findByIdsForCustomer`, `@Param("ids")` đặt tên collection cho XML:
+In `findByIdsForCustomer`, `@Param("ids")` names the collection for XML:
 
 ```xml
 <foreach collection="ids" item="id"
@@ -519,88 +519,88 @@ Trong `findByIdsForCustomer`, `@Param("ids")` đặt tên collection cho XML:
 </foreach>
 ```
 
-- `ids`: tên đầu vào chứa danh sách.
-- `id`: tên một phần tử tại mỗi lượt lặp.
-- `#{id}`: giá trị được ràng buộc cho phần tử đó.
+- `ids`: name of the input containing the list.
+- `id`: name of a single element on each iteration.
+- `#{id}`: value bound for that element.
 
-Ví dụ gọi:
+Example call:
 
 ```java
 List<OrderSummary> orders = mapper.findByIdsForCustomer(
         7L, java.util.Arrays.asList(101L, 103L));
 ```
 
-Với dữ liệu mẫu, chỉ đơn `101` được trả vì `103` không thuộc khách hàng `7`. Điều kiện phạm vi vẫn nằm trong SQL; danh sách ID không tự loại bỏ điều kiện bắt buộc khác.
+With the sample data, only order `101` is returned because `103` does not belong to customer `7`. Scope conditions stay in the SQL; an ID list does not remove other required conditions.
 
-### Không mặc định tên list khi đã đặt tên ids
+### Do Not Assume the Name list When You Already Named It ids
 
-Một collection đơn không có `@Param` có thể được MyBatis bọc theo những tên quy ước như `collection` hoặc `list`, tùy loại đầu vào và đường xử lý. Khi đặt `@Param("ids")`, dùng tên tường minh đó trong `collection`.
+A single unannotated collection may be wrapped by MyBatis under conventional names such as `collection` or `list`, depending on the input type and execution path. Once you annotate with `@Param("ids")`, use that explicit name in `collection`.
 
-Không suy ra rằng mọi collection có annotation vẫn chắc chắn được truy cập bằng tên `list`. Annotation công bố hợp đồng mà XML nên sử dụng.
+Do not assume an annotated collection is still guaranteed to be accessible by the name `list`. The annotation declares the contract that XML should use.
 
-### Quy định rõ danh sách rỗng
+### Define Empty Lists Explicitly
 
-Trong ví dụ, danh sách null hoặc rỗng dẫn đến `AND 1 = 0`, tức không trả dòng nào. Cách này tránh cả SQL `IN ()` không hợp lệ và việc vô tình bỏ điều kiện ID rồi đọc toàn bộ đơn của khách hàng.
+In this example, a `null` or empty list produces `AND 1 = 0`, returning zero rows. That avoids both invalid `IN ()` SQL and accidentally dropping the ID condition to return all orders for the customer.
 
-Nếu nghiệp vụ muốn từ chối null/rỗng, có thể kiểm tra trước khi gọi Mapper. Điều quan trọng là chọn ý nghĩa có chủ đích, không để hành vi xuất phát ngẫu nhiên từ một nhánh `<if>`.
+If business logic prefers rejecting `null`/empty inputs, validate before calling the Mapper. What matters is choosing an intentional meaning rather than letting behavior fall out accidentally from an `<if>` branch.
 
-Cũng cần quyết định có chấp nhận phần tử null, ID trùng và danh sách rất lớn không. `@Param` không kiểm tra các điều kiện này và không vượt qua giới hạn số tham số của database. Danh sách lớn có thể cần chia lô hoặc một chiến lược truy vấn khác phù hợp.
+You must also decide whether to allow `null` elements, duplicate IDs, and very large lists. `@Param` checks none of those and does not bypass database parameter-count limits. Large lists may need chunking or another suitable query strategy.
 
-### Tham số bổ sung trong SQL động
+### Additional Parameters in Dynamic SQL
 
-Khi xử lý `<foreach>`, MyBatis có thể tạo các tham số bổ sung và tên nội bộ cho phần tử. Khi xem parameter mappings của `BoundSql`, không phụ thuộc vào một dạng tên nội bộ cụ thể.
+When processing `<foreach>`, MyBatis may create additional parameters and internal names for elements. When inspecting parameter mappings on `BoundSql`, do not depend on a particular internal naming format.
 
-`ParameterHandler` biết cách phối hợp các tham số bổ sung với parameter object gốc. Không kết luận lỗi chỉ vì một tên nội bộ không phải getter trên `OrderFilter` hoặc khóa do bạn tự thêm vào map.
+`ParameterHandler` knows how to coordinate additional parameters with the root parameter object. Do not conclude there is a bug simply because an internal name is not a getter on `OrderFilter` or a key you added yourself.
 
-## 9. Tham số đặc biệt và giới hạn của annotation
+## 9. Special Parameters and Annotation Limits
 
-### 9.1. RowBounds và ResultHandler
+### 9.1. RowBounds and ResultHandler
 
-`RowBounds` và `ResultHandler` là những loại tham số đặc biệt của MyBatis, không được xử lý như đối số dữ liệu thông thường trong cơ chế đặt tên để ràng buộc SQL.
+`RowBounds` and `ResultHandler` are special MyBatis parameter types that are not treated like ordinary data arguments in the SQL naming mechanism.
 
-Không dùng chúng để truyền một giá trị mà SQL cần đọc bằng `#{...}`. Nếu SQL viết `LIMIT #{limit}`, hãy công bố `limit` như một đối số dữ liệu hoặc thuộc tính criteria phù hợp.
+Do not use them to pass values that SQL needs to read via `#{...}`. If the SQL writes `LIMIT #{limit}`, declare `limit` as an ordinary data argument or a criteria property.
 
-`RowBounds` cũng không có nghĩa MyBatis core luôn tự chèn `LIMIT/OFFSET` vào SQL. Cần phân biệt cơ chế giới hạn kết quả của API với việc phân trang vật lý qua SQL hoặc plugin.
+Nor does `RowBounds` mean MyBatis core always rewrites SQL with physical `LIMIT/OFFSET`. Distinguish the API's result-limiting mechanism from physical pagination via SQL or plugins.
 
-### 9.2. @Param không thay đổi namespace và statement ID
+### 9.2. @Param Does Not Change Namespace or Statement ID
 
-Một phương thức `OrderMapper.findByCustomer` vẫn cần statement có ID phù hợp trong cấu hình. Annotation trên đối số không tự đăng ký SQL, không sửa namespace XML và không phân biệt được hai phương thức overload có cùng tên statement.
+A method `OrderMapper.findByCustomer` still needs a statement with a matching ID in the configuration. Parameter annotations do not register SQL, fix XML namespaces, or disambiguate overloaded methods that share the same statement name.
 
-Nếu lỗi là thiếu statement, sửa tên `@Param` không giải quyết vấn đề nạp Mapper.
+If the error is a missing statement, changing `@Param` names will not solve Mapper loading.
 
-### 9.3. @Param không biến dữ liệu thành tên cột
+### 9.3. @Param Does Not Turn Data into Column Names
 
 ```xml
 ORDER BY #{sortColumn}
 ```
 
-Placeholder trên ràng buộc một giá trị, không biến chuỗi thành định danh cột. Dùng `${sortColumn}` với chuỗi không kiểm soát lại có nguy cơ chèn SQL.
+This placeholder binds a value; it does not turn a string into a column identifier. Using `${sortColumn}` with an uncontrolled string introduces SQL injection risk.
 
-Nếu cần sắp xếp động, thiết kế tập lựa chọn được kiểm soát ở ứng dụng và chọn nhánh SQL tương ứng. Tên annotation không phải cơ chế xác thực định danh SQL.
+If dynamic sorting is needed, design an application-controlled set of choices and pick the corresponding SQL branch. Annotation names do not validate SQL identifiers.
 
-## 10. Cập nhật, khóa sinh tự động và giao dịch
+## 10. Updates, Generated Keys, and Transactions
 
-### 10.1. Nhiều chuỗi cần tên phân biệt
+### 10.1. Multiple Strings Need Distinct Names
 
-`changeStatus` dùng hai giá trị String nhưng có vai trò khác nhau: trạng thái mong đợi và trạng thái mới. Với lời gọi:
+`changeStatus` uses two `String` values with different roles: expected status and new status. With the call:
 
 ```java
 int changed = mapper.changeStatus(101L, "NEW", "PAID");
 ```
 
-trong chế độ thực thi cập nhật thông thường, `1` cho biết một dòng khớp ID và trạng thái mong đợi đã được tác động. `0` chỉ cho biết không có dòng khớp cả hai điều kiện; không đủ để kết luận chắc chắn đơn không tồn tại hay trạng thái đã thay đổi.
+in normal update execution mode, `1` indicates that one row matching both the ID and expected status was affected. `0` only indicates no row matched both conditions; it is not enough to conclude whether the order does not exist or its status has already changed.
 
-Các quy tắc chuyển trạng thái hợp lệ phải được kiểm tra theo nghiệp vụ. Annotation chỉ làm rõ tham số nào được dùng ở vị trí nào của SQL.
+Valid status transitions must be enforced by business rules. The annotation only clarifies which parameter goes into which SQL position.
 
-### 10.2. DTO bọc tên và keyProperty
+### 10.2. Named DTOs and keyProperty
 
-Giả sử một insert nhận một đối tượng được bọc:
+Suppose an insert takes a wrapped object:
 
 ```java
 int insert(@Param("order") NewOrder order);
 ```
 
-Đây là chữ ký minh họa; `NewOrder` là DTO của ứng dụng có thuộc tính nhận ID. Nếu cấu hình generated keys, đường dẫn có thể cần:
+This is an illustrative signature; `NewOrder` is an application DTO with a property to receive the ID. If generated keys are configured, the path may need:
 
 ```xml
 <insert id="insert" useGeneratedKeys="true" keyProperty="order.id">
@@ -609,23 +609,23 @@ int insert(@Param("order") NewOrder order);
 </insert>
 ```
 
-Đoạn insert minh họa giả định database có cơ chế sinh ID, khác bảng ví dụ đầu bài chỉ khai báo khóa chính. Muốn chạy nó phải chuẩn bị schema sinh khóa phù hợp.
+This illustrative insert assumes the database has an ID-generation mechanism, unlike the example table at the start of the lesson which only declared a primary key. To run it, you must prepare a schema with key generation.
 
-Cả placeholder và `keyProperty` cần xét lớp bọc `order`. Không sao chép `keyProperty="id"` từ hợp đồng không bọc sang mọi Mapper nhiều đối số rồi kỳ vọng MyBatis luôn suy ra đích nhận.
+Both placeholders and `keyProperty` must account for the `order` wrapper. Do not copy `keyProperty="id"` from an unwrapped contract into every multi-argument Mapper expecting MyBatis to always infer the target property.
 
-Giá trị `int` trả về vẫn là kết quả cập nhật, không phải ID mới. Khóa được gán về đối tượng theo cơ chế đã cấu hình.
+The `int` return value is still the update count, not the new ID. The key is populated onto the object according to the configured mechanism.
 
-### 10.3. Annotation không mở hoặc commit giao dịch
+### 10.3. Annotations Do Not Open or Commit Transactions
 
-`@Param` không thay đổi vòng đời session, auto-commit hay quy tắc rollback. Với Java thuần, đơn vị công việc cần commit/rollback rõ ràng khi thay đổi dữ liệu. Với Spring Boot, để cơ chế tích hợp và giao dịch Spring quản lý theo cấu hình đã chọn.
+`@Param` does not change session lifecycle, auto-commit, or rollback rules. In plain Java, units of work need explicit commit/rollback when modifying data. In Spring Boot, let the integration and Spring transaction management handle it per configuration.
 
-Executor BATCH cũng không bị thay đổi bởi annotation. Giá trị số dòng hoặc generated keys có thể chưa sẵn sàng ngay sau từng lời gọi được gom batch; hợp đồng sử dụng kết quả cần xét thời điểm flush/commit.
+The `BATCH` executor is likewise unaffected by annotations. Row counts or generated keys may not be immediately available after each batched call; contracts that inspect results must account for flush/commit timing.
 
-## 11. Gọi statement ID trực tiếp và khảo sát BoundSql
+## 11. Direct Statement-ID Calls and Inspecting BoundSql
 
-### 11.1. Session trực tiếp cần đầu vào đúng cấu trúc
+### 11.1. Direct Session Calls Require the Expected Input Shape
 
-Mapper proxy biết các annotation để đóng gói đối số. Khi gọi session bằng ID, ứng dụng phải tự tạo parameter object mà XML hiểu:
+The Mapper proxy inspects annotations to package arguments. When calling a session by statement ID, the application must construct the parameter object expected by the XML:
 
 ```java
 java.util.Map<String, Object> parameters = new java.util.HashMap<>();
@@ -637,13 +637,13 @@ List<OrderSummary> orders = session.selectList(
         "example.mybatis.OrderMapper.findByCustomer", parameters);
 ```
 
-Dùng `HashMap` cho phép giữ khóa `filter` với giá trị null theo hợp đồng ví dụ. Một số tiện ích tạo map bất biến không chấp nhận null; đó là quy tắc của Java collection, không phải một cơ chế mới của MyBatis.
+Using `HashMap` lets you keep the `filter` key with a `null` value per the example contract. Some immutable map factories reject `null` values; that is a Java collection rule, not a new MyBatis feature.
 
-Không cần thêm những tên tổng quát mà SQL không dùng. Cần bảo đảm các đường dẫn `customerId`, `filter.status`, `filter.minTotal`, `limit` được giải quyết đúng.
+You do not need to add generic names that the SQL does not use. You do need to ensure paths such as `customerId`, `filter.status`, `filter.minTotal`, and `limit` resolve cleanly.
 
-### 11.2. Xem SQL mà chưa gọi JDBC
+### 11.2. Inspecting SQL Without Calling JDBC
 
-Với factory đã có cấu hình, có thể khảo sát metadata:
+With a configured factory, you can inspect metadata:
 
 ```java
 org.apache.ibatis.mapping.MappedStatement statement =
@@ -660,53 +660,53 @@ for (org.apache.ibatis.mapping.ParameterMapping mapping
 }
 ```
 
-Đoạn này hữu ích để xem điều kiện động và đường dẫn tham số. Nó không chứng minh SQL được database chấp nhận hoặc mọi TypeHandler sẽ xử lý dữ liệu thật đúng.
+This snippet is useful for checking dynamic conditions and parameter paths. It does not prove the database accepts the SQL or that every `TypeHandler` handles real data properly.
 
-Khi có `<foreach>`, một phần thông tin còn nằm trong additional parameters của `BoundSql`. Không viết bộ chẩn đoán chỉ đọc map gốc rồi báo mọi tên nội bộ là không tồn tại.
+When `<foreach>` is present, part of the information lives in `BoundSql`'s additional parameters. Do not write a diagnostic tool that only checks the root map and flags every internal name as missing.
 
-Không ghi toàn bộ giá trị tham số ra log theo mặc định. Tên statement, SQL có placeholder và tên mapping thường đã đủ giúp khoanh vùng trước khi cần xem dữ liệu cụ thể.
+Do not log all parameter values by default. Statement name, SQL with placeholders, and mapping names are usually enough to narrow down issues before inspecting concrete data.
 
-## 12. Lỗi binding thường gặp
+## 12. Common Binding Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Báo parameter `status` không tồn tại | Đã bọc JavaBean dưới `filter` | Dùng `filter.status` theo đúng cấu trúc |
-| Báo không có getter cho `filter` | JavaBean đơn chưa bọc nhưng XML giả định có lớp bọc | Thống nhất chữ ký và đường dẫn XML |
-| Một biến có giá trị khác mong đợi | Hai đối số dùng trùng tên `@Param` | Đặt tên riêng theo vai trò |
-| IDE chạy, bản build khác lỗi tên | Phụ thuộc tên phản chiếu hoặc tùy chọn biên dịch | Đặt tên tường minh cho đối số dữ liệu |
-| `<foreach>` không tìm thấy `list` | Đối số được đặt tên `ids` | Dùng `collection="ids"` |
-| Danh sách rỗng làm SQL sai | Sinh `IN ()` hoặc bỏ điều kiện ngoài ý muốn | Quy định nhánh rỗng và viết SQL tương ứng |
-| So sánh null không trả kết quả mong đợi | Dùng `= #{value}` với null | Thiết kế `IS NULL` hoặc bỏ điều kiện theo hợp đồng |
-| Có lỗi JDBC kiểu dữ liệu | Tên đúng nhưng handler/kiểu JDBC không phù hợp | Kiểm tra giá trị, jdbcType và TypeHandler |
-| Thiếu statement | XML/namespace/ID chưa khớp | Kiểm tra đăng ký Mapper, không chỉ annotation |
-| Mapper chạy được, gọi chuỗi lỗi tham số | Parameter object trực tiếp có hình dạng khác | Tạo map/DTO phù hợp với XML thực tế |
+| Reports parameter `status` not found | JavaBean was wrapped under `filter` | Use `filter.status` matching the actual structure |
+| Reports no getter for `filter` | Unwrapped single JavaBean, but XML assumes a wrapper | Align the signature and XML paths |
+| A variable has an unexpected value | Two arguments share the same `@Param` name | Give distinct names based on role |
+| Works in IDE, fails on names in another build | Relies on reflection names or compiler flags | Use explicit names for data arguments |
+| `<foreach>` cannot find `list` | Argument was named `ids` | Use `collection="ids"` |
+| Empty list breaks SQL | Produces `IN ()` or unintentionally drops condition | Define the empty branch and write matching SQL |
+| Null comparison returns unexpected results | Uses `= #{value}` with `null` | Design `IS NULL` or omit the condition per contract |
+| JDBC data type error | Name is right, but handler/JDBC type is incompatible | Check value, `jdbcType`, and `TypeHandler` |
+| Missing statement | XML/namespace/ID mismatch | Check Mapper registration, not just annotations |
+| Mapper works, string-based call fails on parameters | Direct parameter object has a different shape | Supply a map/DTO matching the actual XML |
 
-Thông báo binding thường cho biết các tên tham số đang có. Đối chiếu những tên đó với annotation và XML trước khi thay đổi cấu hình tổng.
+Binding error messages usually list the available parameter names. Compare those names with the annotations and XML before changing global settings.
 
-Không chuyển từ `#{...}` sang `${...}` để né lỗi không tìm thấy tham số. Cách thay thế chuỗi không sửa hợp đồng tên và còn thay đổi tính chất ràng buộc SQL.
+Do not switch from `#{...}` to `${...}` to bypass a parameter-not-found error. String substitution does not fix the naming contract and alters how SQL inputs are handled.
 
-Không bắt exception rồi tự trả danh sách rỗng để che lỗi binding. Danh sách rỗng là một kết quả nghiệp vụ hợp lệ, còn không giải quyết được tham số là lỗi hợp đồng cần được sửa.
+Do not catch exceptions and return an empty list to hide binding errors. An empty list is a valid business result, whereas an unresolved parameter is a contract bug that must be fixed.
 
-## 13. Quy ước duy trì khi Mapper phát triển
+## 13. Conventions for Maintaining Growing Mappers
 
-Khi một phương thức có vài giá trị độc lập, đặt tên bằng `@Param` là rõ ràng. Khi danh sách bộ lọc ngày càng dài, gom chúng vào một đối tượng criteria có ý nghĩa, rồi đặt tên cho criteria nếu nó đi cùng các đối số khác.
+When a method has a few independent values, naming them with `@Param` is clear. As the list of filters grows longer, group them into a meaningful criteria object, and name that criteria object if it sits alongside other arguments.
 
-Ví dụ `customerId`, `filter`, `limit` dễ theo dõi hơn một phương thức có hàng chục scalar. Tuy nhiên, không gom mọi thứ vào map chỉ để giảm số annotation mà làm mất thông tin kiểu.
+For example, `customerId`, `filter`, and `limit` are much easier to follow than a method with a dozen scalars. However, do not dump everything into a `Map` just to reduce annotation count at the expense of type information.
 
-Khi refactor, xem giá trị annotation như một phần giao diện với XML. Đổi tên biến Java có thể an toàn nếu giữ annotation, nhưng đổi annotation, cấu trúc DTO hoặc getter cần cập nhật các placeholder, biểu thức động và keyProperty liên quan.
+When refactoring, treat annotation values as part of the interface with XML. Renaming a Java variable is safe if you keep the annotation, but changing the annotation, DTO structure, or getters requires updating related placeholders, dynamic expressions, and `keyProperty` attributes.
 
-Nếu cùng một bộ tham số được sử dụng ở nhiều phương thức, cân nhắc một DTO chung có hợp đồng ổn định. Không tái sử dụng DTO ghi dữ liệu quá lớn cho truy vấn chỉ cần vài điều kiện, vì giá trị null và thuộc tính không dùng dễ gây nhầm.
+If the same parameter set is used across several methods, consider a shared DTO with a stable contract. Avoid reusing an oversized write DTO for a query that only needs a few conditions, because `null` values and unused properties easily cause confusion.
 
-Alias kiểu Java, result map, TypeHandler và `@Param` giải quyết các phần khác nhau của bài toán ánh xạ. Giữ từng hợp đồng rõ ràng giúp việc cấu hình, kiểm thử và tối ưu SQL dễ khoanh vùng hơn.
+Java type aliases, result maps, `TypeHandler`s, and `@Param` solve different parts of the mapping problem. Keeping each contract distinct makes configuration, testing, and SQL tuning easier to isolate.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-1. Áp dụng Mapper của ví dụ trong ứng dụng thử nghiệm và gọi `findByCustomer(7L, filter, 20)` với trạng thái `PAID`, số tiền tối thiểu `200000.00`. Giải thích từng placeholder nhận giá trị nào.
-2. Lần lượt truyền filter null, filter chỉ có status và filter chỉ có minTotal. Xác nhận điều kiện customer vẫn luôn tồn tại.
-3. Đổi riêng giá trị annotation `customerId` thành tên khác nhưng chưa đổi XML để quan sát lỗi binding, rồi sửa đồng bộ.
-4. Dùng danh sách `[101, 103]`, danh sách rỗng và null cho `findByIdsForCustomer`. Giải thích vì sao không có đơn của khách hàng khác lọt vào kết quả và vì sao nhánh rỗng không đọc toàn bộ dữ liệu.
-5. Chuyển một JavaBean đơn không annotation sang `@Param("filter")`, cập nhật đường dẫn XML và nêu rõ parameter object thay đổi ở đâu.
-6. Thực hiện một lời gọi trực tiếp bằng statement ID với map tương đương. Tạo `BoundSql` để đối chiếu SQL và parameter mappings trước khi kiểm tra với database.
-7. Giải thích vì sao @Param không tự xử lý validation, chuyển enum tùy biến, giao dịch hay kết quả batch.
+1. Apply the example Mapper in a test application and call `findByCustomer(7L, filter, 20)` with status `PAID` and minimum total `200000.00`. Explain which value each placeholder receives.
+2. Pass `filter = null`, a filter with only `status`, and a filter with only `minTotal`. Confirm that the customer condition is always present.
+3. Change only the `customerId` annotation value to a different name without updating XML to observe the binding error, then align both.
+4. Test `findByIdsForCustomer` with `[101, 103]`, an empty list, and `null`. Explain why orders from other customers never appear and why the empty branch does not read the whole table.
+5. Convert a single unannotated JavaBean to `@Param("filter")`, update the XML paths, and identify where the parameter object changed.
+6. Perform a direct call by statement ID with an equivalent map. Build `BoundSql` to inspect the SQL and parameter mappings before running against the database.
+7. Explain why `@Param` does not handle validation, custom enum conversion, transactions, or batch results.
 
-Bài làm đạt yêu cầu khi bạn có thể đọc một chữ ký Mapper và chỉ ra chính xác các tên gốc, đường dẫn thuộc tính và collection mà SQL được phép truy cập. Đó là nền tảng để viết tham số nhất quán khi học tiếp SQL động, TypeHandler và các thao tác dữ liệu phức tạp.
+Your work is solid when you can read a Mapper signature and pinpoint the exact root names, property paths, and collections that SQL is allowed to access. That is the foundation for writing consistent parameters as you move on to dynamic SQL, `TypeHandler`s, and complex data operations.

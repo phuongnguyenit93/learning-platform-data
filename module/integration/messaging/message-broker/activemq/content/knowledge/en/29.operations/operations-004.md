@@ -1,161 +1,161 @@
-# Graceful shutdown, tạm dừng nhận và xử lý thông điệp đang giao
+# Graceful Shutdown, Pausing Delivery, and Handling In-Flight Messages
 
-> **Chương:** Vận hành  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — tìm hiểu Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ với queue, topic, routing và JMS; thực hành Java producer/consumer, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Trọng tâm:** Điều phối shutdown theo từng lớp: ngừng nhận workload mới, dừng dispatch cho consumer, để callback đang chạy hoàn tất, commit/rollback đúng transaction, giải phóng JMS resources và dừng broker trong thời hạn vận hành. Bài phân biệt **JMS Connection.stop**, **consumer/session close**, **queue pause**, **address block**, **broker graceful shutdown** và cách kiểm chứng message không bị mất khi deploy/restart.
+> **Chapter:** Operations  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — exploring Apache ActiveMQ Classic and Artemis in asynchronous communication with queues, topics, routing, and JMS; practicing Java producers/consumers, acknowledgment, transactions, redelivery, DLQs, security, and reliable broker operations.  
+> **Focus:** Coordinating shutdown across layers: stopping new workload ingress, pausing consumer delivery, letting active callbacks finish, committing/rolling back transactions properly, releasing JMS resources, and stopping the broker within operational deadlines. This guide distinguishes **JMS Connection.stop**, **consumer/session close**, **queue pause**, **address block**, **broker graceful shutdown**, and how to verify no messages are lost during deploys/restarts.
 
-## 1. “Tắt ứng dụng” không đồng nghĩa “xử lý xong message”
+## 1. "Stopping the Application" Does Not Equal "Finishing Message Processing"
 
-Một worker nhận lệnh `CreateInvoice` từ queue `billing.invoice.jobs`. Khi tiến trình bị dừng đột ngột, có thể có ba trạng thái:
+A worker receives `CreateInvoice` commands from queue `billing.invoice.jobs`. When the process is stopped abruptly, three states may exist:
 
-1. Message chưa được broker dispatch: vẫn nằm trong queue.
-2. Message đã được dispatch hoặc đưa vào prefetch buffer nhưng callback chưa hoàn tất.
-3. Callback đã ghi dữ liệu vào database nhưng JMS transaction chưa commit/ack.
+1. Messages not yet dispatched by the broker: still sitting in the queue.
+2. Messages already dispatched or sitting in a prefetch buffer whose callbacks have not finished.
+3. Callbacks that have written data to the database while the JMS transaction has not committed/acked yet.
 
-Nếu đóng tiến trình ngay khi đang ở trạng thái 2 hoặc 3, message có thể được redeliver. Redelivery là hành vi cần thiết để bảo vệ delivery guarantee, nhưng nếu side effect đã được ghi trước lúc JMS commit thì nghiệp vụ có thể chạy hai lần.
+Closing the process immediately while in state 2 or 3 can trigger message redelivery. Redelivery is necessary to protect delivery guarantees, but if side effects were already committed before the JMS commit, business logic may execute twice.
 
-**Graceful shutdown** phải xác định rõ ranh giới công việc nào được phép bắt đầu, công việc đang chạy được hoàn tất tới đâu và điều gì xảy ra với phần chưa commit khi hết thời hạn dừng.
+**Graceful shutdown** must define clear boundaries for what work may still start, how far in-flight work is allowed to finish, and what happens to uncommitted work when the shutdown deadline expires.
 
-### 1.1. Bốn mục tiêu phải đạt
+### 1.1. Four Goals to Achieve
 
-- **Quiesce ingress:** ngừng nhận công việc mới từ upstream hoặc điều tiết producer.
-- **Stop new delivery:** ngừng dispatch message mới tới worker đang chuẩn bị dừng.
-- **Drain in-flight:** chờ các callback/handler đã bắt đầu kết thúc và chốt transaction.
-- **Release resources:** đóng consumer, session, connection và cuối cùng broker theo đúng thứ tự.
+- **Quiesce ingress:** stop accepting new work from upstream or throttle producers.
+- **Stop new delivery:** stop dispatching new messages to the worker preparing to shut down.
+- **Drain in-flight:** wait for already-started callbacks/handlers to finish and finalize transactions.
+- **Release resources:** close consumers, sessions, connections, and finally the broker in the proper order.
 
-Không phải thao tác nào cũng làm được cả bốn việc. Ví dụ `Connection.stop()` của JMS chỉ tạm dừng **delivery tới consumer của connection**; nó **không ngừng producer gửi message qua connection đó**. Artemis `QueueControl.pause()` ngừng giao message từ queue nhưng broker vẫn nhận/routing message mới. Broker graceful shutdown lại xử lý lifecycle của server và các client connection, không tự chứng minh business side effect đã hoàn tất.
+No single operation accomplishes all four. For example, JMS `Connection.stop()` only pauses **delivery to consumers on that connection**; it **does not stop producers from sending messages over that connection**. Artemis `QueueControl.pause()` stops delivering messages from the queue, yet the broker still accepts/routes new messages. Broker graceful shutdown manages server lifecycle and client connections—it does not independently prove business side effects are complete.
 
 ```mermaid
 flowchart TD
-    A["RUNNING<br/>producer + consumer hoạt động"] --> B["QUIESCING_INGRESS<br/>ngừng nguồn phát mới"]
+    A["RUNNING<br/>producer + consumer active"] --> B["QUIESCING_INGRESS<br/>stop new ingress"]
     B --> C["STOP_NEW_DELIVERY<br/>pause consumer dispatch"]
-    C --> D["DRAIN_IN_FLIGHT<br/>đợi callback / handler hiện hành"]
-    D --> E{"Mọi transaction đã<br/>commit hoặc rollback?"}
-    E -->|Có| F["CLOSE RESOURCES<br/>consumer → session → connection"]
+    C --> D["DRAIN_IN_FLIGHT<br/>wait for current callbacks / handlers"]
+    D --> E{"All transactions<br/>committed or rolled back?"}
+    E -->|Yes| F["CLOSE RESOURCES<br/>consumer → session → connection"]
     F --> G["STOPPED"]
-    E -->|Hết grace deadline| H["ABORT / FORCE CLOSE<br/>ghi nhận in-doubt, để broker recover"]
+    E -->|Grace deadline expired| H["ABORT / FORCE CLOSE<br/>record in-doubt, let broker recover"]
     H --> G
 ```
 
-### 1.2. Phạm vi của bài
+### 1.2. Scope of This Guide
 
-Bài tập trung vào:
+This guide focuses on:
 
-- JMS API portable cho `Connection`, `MessageConsumer`, `Session`, transaction và acknowledgment.
-- Cách pause/resume queue trong ActiveMQ Classic và Artemis.
-- Cách block ingress tại Artemis address.
-- Graceful shutdown của broker và lệnh quản trị Classic.
-- Spring `DefaultMessageListenerContainer` và thời hạn shutdown của ứng dụng.
-- Kiểm thử rolling deployment, process termination, redelivery và message integrity.
+- Portable JMS APIs for `Connection`, `MessageConsumer`, `Session`, transactions, and acknowledgments.
+- How to pause/resume queues in ActiveMQ Classic and Artemis.
+- How to block ingress on an Artemis address.
+- Broker graceful shutdown and Classic administrative commands.
+- Spring `DefaultMessageListenerContainer` and application shutdown deadlines.
+- Testing rolling deployments, process termination, redelivery, and message integrity.
 
-## 2. Phân biệt các lớp “pause” và “stop”
+## 2. Distinguishing Layers of "Pause" and "Stop"
 
-| Thao tác | Ngừng producer gửi? | Ngừng broker dispatch? | Chờ listener đang chạy? | Tác động tới message chưa commit |
+| Operation | Stops Producers Sending? | Stops Broker Dispatch? | Waits for Running Listeners? | Impact on Uncommitted Messages |
 |---|---|---|---|---|
-| `Connection.stop()` | **Không** | Có, với mọi consumer trên connection | **Có**: phải đợi listener hiện hành trả về | Session vẫn mở; ứng dụng có thể commit/rollback trước khi đóng |
-| `MessageConsumer.close()` | Không | Đóng consumer đó | Có: đợi receive/listener đang chạy trên consumer hoàn tất | Không tự ack/rollback transaction của session |
-| `Session.close()` | Không | Đóng các consumer thuộc session | Có: shutdown message processing có trật tự | **Transacted session rollback transaction đang dở** |
-| `Connection.close()` | Đóng connection nên producer cũng ngừng dùng được | Đóng các session/consumer | Chờ xử lý đang chạy theo JMS contract | Transaction của transacted session đang dở bị rollback |
-| Classic `QueueViewMBean.pause()` | Không | **Có**: pause dispatch queue | Không thay thế việc đếm/đợi business callback | Message pending vẫn ở queue; in-flight cần kiểm tra riêng |
-| Artemis `QueueControl.pause()` | Không | **Có**: queue nhận nhưng không deliver | Không thay thế app-side drain counter | Message vẫn ở queue; in-flight phải đối chiếu riêng |
-| Artemis `AddressControl.block()` | **Điều tiết producer**: không cấp thêm credits | Không tự pause consumer | Không | Existing queue có thể tiếp tục được consumer drain |
-| Artemis `AddressControl.pause()` | Không; address vẫn nhận message | Pause delivery cho các queue bound vào address | Không tự đợi callback app | Message mới vẫn được nhận, chưa deliver |
-| Broker graceful shutdown | Ngừng nhận connection mới theo broker policy | Khi server shutdown, resource bị dừng | Chờ clients disconnect theo cấu hình | Không tự xác nhận mọi business transaction đã hoàn tất |
+| `Connection.stop()` | **No** | Yes, for all consumers on the connection | **Yes**: must wait for active listeners to return | Session stays open; app can commit/rollback before closing |
+| `MessageConsumer.close()` | No | Closes that consumer | Yes: waits for active `receive`/listener on that consumer to finish | Does not automatically ack/rollback the session's transaction |
+| `Session.close()` | No | Closes consumers on the session | Yes: orderly shutdown of message processing | **Transacted session rolls back in-progress transaction** |
+| `Connection.close()` | Closes connection so producers cannot use it either | Closes sessions/consumers | Waits for in-progress processing per JMS contract | In-progress transacted session transactions roll back |
+| Classic `QueueViewMBean.pause()` | No | **Yes**: pauses queue dispatch | Does not replace counting/waiting for business callbacks | Pending messages stay in queue; in-flight must be checked separately |
+| Artemis `QueueControl.pause()` | No | **Yes**: queue receives but does not deliver | Does not replace app-side drain counter | Messages stay in queue; in-flight must be reconciled separately |
+| Artemis `AddressControl.block()` | **Throttles producers**: issues no more credits | Does not automatically pause consumers | No | Existing queue can keep draining via consumers |
+| Artemis `AddressControl.pause()` | No; address still accepts messages | Pauses delivery for queues bound to the address | Does not automatically wait for app callbacks | New messages still accepted, not yet delivered |
+| Broker graceful shutdown | Stops accepting new connections per broker policy | On server shutdown, resources stop | Waits for clients to disconnect per config | Does not prove all business transactions completed |
 
-**Một quy trình shutdown tốt thường kết hợp nhiều thao tác.** Ứng dụng điều phối ingress và listener lifecycle; broker cung cấp pause/block và server shutdown; JMS transaction quyết định message đã được xác nhận hay phải redeliver.
+**A good shutdown workflow usually combines several operations.** The application coordinates ingress and listener lifecycle; the broker provides pause/block and server shutdown; JMS transactions determine whether a message is confirmed or must be redelivered.
 
-## 3. JMS portable: Connection.stop là điểm bắt đầu để ngừng delivery
+## 3. Portable JMS: Connection.stop Is the Starting Point to Halt Delivery
 
-Jakarta Messaging 3.1 định nghĩa `Connection.stop()` là thao tác tạm dừng việc giao message tới tất cả consumer của connection:
+Jakarta Messaging 3.1 defines `Connection.stop()` as temporarily pausing message delivery to all consumers of the connection:
 
-- Các lời gọi `receive()` đồng bộ bị chặn và không nhận message mới khi connection đang stopped.
-- Message không được giao cho `MessageListener` trong lúc stopped.
-- Lời gọi `stop()` không được trả về cho tới khi delivery đã tạm dừng.
-- Nếu listener đang chạy, provider phải đợi listener đó trả về trước khi `stop()` trả về.
-- Các dịch vụ của connection/session vẫn khả dụng cho listener đang hoàn tất.
-- `Connection.stop()` **không ảnh hưởng khả năng send** qua connection.
+- Synchronous `receive()` calls block and receive no new messages while the connection is stopped.
+- Messages are not delivered to any `MessageListener` while stopped.
+- The `stop()` call does not return until delivery has been paused.
+- If a listener is running, the provider must wait for that listener to return before `stop()` returns.
+- Connection/session services remain available to completing listeners.
+- `Connection.stop()` **does not affect sending** over the connection.
 
-Do đó, có thể gọi `stop()` từ một thread điều phối bên ngoài listener để ngăn callback mới và chờ callback hiện hành kết thúc.
+Thus, `stop()` can be called from a coordinating thread outside the listener to prevent new callbacks and wait for active callbacks to finish.
 
-### 3.1. Không gọi Connection.stop từ chính listener của connection
+### 3.1. Do Not Call Connection.stop From Inside That Connection's Listener
 
-JMS specification cho phép provider hoặc ném `IllegalStateException`, hoặc dừng connection nhưng phải chờ các listener khác kết thúc. Vì hai hành vi được phép, code portable nên gọi `stop()` từ **lifecycle thread**, shutdown hook hoặc control thread khác.
+The JMS specification allows a provider either to throw `IllegalStateException` or to stop the connection while waiting for other listeners to finish. Because both behaviors are permitted, portable code should invoke `stop()` from a **lifecycle thread**, shutdown hook, or another control thread.
 
-Sai:
+Wrong:
 
 ```java
 consumer.setMessageListener(message -> {
-    // Không làm vậy: gọi stop() trên chính connection
-    // đang chạy callback này không portable.
+    // Do not do this: calling stop() on the very connection
+    // running this callback is not portable.
     connection.stop();
 });
 ```
 
-Đúng về cấu trúc:
+Structurally correct:
 
 ```java
-// Thread điều phối shutdown:
-connection.stop(); // đợi các callback đang chạy trả về
+// Shutdown coordinator thread:
+connection.stop(); // waits for running callbacks to return
 
-// Listener thread chỉ xử lý và commit/rollback message của nó.
+// Listener thread only processes and commits/rolls back its message.
 ```
 
-### 3.2. stop không đóng connection và không ngừng producer
+### 3.2. stop Does Not Close the Connection or Stop Producers
 
-Sau khi gọi `connection.stop()`:
+After calling `connection.stop()`:
 
-- Có thể gọi `connection.start()` để tiếp tục delivery.
-- Producer trên cùng connection vẫn có thể gửi message.
-- Broker vẫn có thể nhận message từ những producer khác.
-- Queue tiếp tục tích lũy pending messages trong khi consumer bị pause.
+- `connection.start()` can be called to resume delivery.
+- Producers on the same connection can still send messages.
+- The broker can still accept messages from other producers.
+- The queue continues accumulating pending messages while consumers are paused.
 
-Vì thế, nếu mục tiêu là bảo trì **cả broker hoặc destination**, cần dừng upstream producer hoặc áp dụng broker-level ingress control trước. Nếu chỉ muốn tạm ngừng một nhóm listener, `Connection.stop()` có thể đủ.
+Therefore, if the goal is maintenance of **the broker or destination itself**, stop upstream producers or apply broker-level ingress controls first. If you only want to pause a listener group, `Connection.stop()` may suffice.
 
-### 3.3. MessageConsumer.close và Session.close có semantics khác nhau
+### 3.3. MessageConsumer.close and Session.close Have Different Semantics
 
 `MessageConsumer.close()`:
 
-- Giải phóng consumer.
-- Chờ lời gọi `receive()` đang chạy trên consumer hoàn tất.
-- Nếu `MessageListener` đang chạy ở thread khác, chờ listener trả về.
-- Không tự thay đổi acknowledgment hoặc transaction của session.
+- Releases the consumer.
+- Waits for an active `receive()` call on that consumer to finish.
+- If a `MessageListener` is running on another thread, waits for the listener to return.
+- Does not alter session acknowledgment or transaction state.
 
 `Session.close()`:
 
-- Dừng toàn bộ message processing của session theo trật tự.
-- Chờ listener/receive đang chạy kết thúc.
-- Nếu session là transacted, **rollback transaction đang dở**.
-- Không cần đóng từng producer/consumer trước khi đóng session; đóng session đủ để provider giải phóng resource thuộc session.
+- Stops all message processing for the session in an orderly manner.
+- Waits for running listeners/`receive()` calls to complete.
+- If the session is transacted, **rolls back any in-progress transaction**.
+- Does not require closing individual producers/consumers first; closing the session suffices for the provider to release session resources.
 
-`Connection.close()` đóng các session và resource liên quan. Nếu transaction của transacted session chưa commit, transaction đó phải rollback.
+`Connection.close()` closes associated sessions and resources. If a transacted session has an uncommitted transaction, that transaction must roll back.
 
-**Đừng dùng `consumer.close()` để thay cho `session.commit()`.** Consumer chỉ quản lý một subscription/consumer handle; acknowledgment và transaction thuộc session.
+**Do not use `consumer.close()` as a substitute for `session.commit()`.** A consumer only manages a subscription/consumer handle; acknowledgment and transactions belong to the session.
 
-## 4. Acknowledgment quyết định message đang giao sẽ ra sao
+## 4. Acknowledgment Determines What Happens to In-Flight Messages
 
-Graceful shutdown phải biết worker đang dùng acknowledgment mode nào. Cùng một thao tác đóng connection có thể dẫn tới kết quả khác nhau tùy mode.
+Graceful shutdown must know which acknowledgment mode the worker uses. The exact same connection close can yield different outcomes depending on mode.
 
-| Mode | Khi xử lý thành công | Khi listener/worker dừng giữa chừng | Khi đóng session/connection |
+| Mode | On Successful Processing | When Listener/Worker Stops Mid-Flight | On Session/Connection Close |
 |---|---|---|---|
-| `AUTO_ACKNOWLEDGE` | Provider tự ack theo quy tắc JMS khi listener hoàn tất hoặc receive sync hoàn tất | Nếu listener chưa hoàn tất, message có thể được redeliver khi connection mất; phải test provider path | Không ép ack message chưa hoàn tất; callback đang chạy được phép kết thúc theo contract |
-| `CLIENT_ACKNOWLEDGE` | App gọi `message.acknowledge()` | Nếu chưa ack, message có thể redeliver | Close không tự force acknowledge |
-| `DUPS_OK_ACKNOWLEDGE` | Provider được phép ack lười và duplicate có thể xảy ra | Message chưa ack có thể redeliver | Chấp nhận duplicate là một phần semantics |
-| `SESSION_TRANSACTED` | App gọi `session.commit()` | Transaction chưa commit bị rollback/recover | Đóng transacted session rollback transaction đang dở |
+| `AUTO_ACKNOWLEDGE` | Provider auto-acks per JMS rules when listener or sync receive completes | If listener has not completed, message may be redelivered on connection loss; must test provider path | Does not force-ack incomplete messages; running callback is allowed to finish per contract |
+| `CLIENT_ACKNOWLEDGE` | App calls `message.acknowledge()` | If unacked, message may redeliver | Close does not auto-force acknowledge |
+| `DUPS_OK_ACKNOWLEDGE` | Provider may ack lazily and duplicates can occur | Unacked messages may redeliver | Tolerating duplicates is part of semantics |
+| `SESSION_TRANSACTED` | App calls `session.commit()` | Uncommitted transactions roll back/recover | Closing a transacted session rolls back in-progress transactions |
 
-### 4.1. Vì sao transaction phù hợp cho worker cần drain có kiểm soát?
+### 4.1. Why Transactions Suit Workers Needing Controlled Drain
 
-Với transacted session, mỗi transaction nhóm các message receive và message send thành một đơn vị công việc. Khi commit:
+With a transacted session, each transaction groups message receives and sends into one unit of work. On commit:
 
-- Input message thuộc transaction được acknowledge.
-- Output message gửi trong cùng transaction được chốt.
-- Broker có thể giải phóng message khỏi queue theo transaction semantics.
+- Input messages in the transaction are acknowledged.
+- Output messages sent in the same transaction are finalized.
+- The broker can release messages from the queue per transaction semantics.
 
-Khi rollback:
+On rollback:
 
-- Input được recover/redeliver.
-- Output được gửi trong transaction bị hủy.
+- Input messages are recovered/redelivered.
+- Output messages sent inside the transaction are discarded.
 
-Một worker xử lý một message rồi commit có thể biểu diễn:
+A worker processing one message per commit can be expressed as:
 
 ```java
 Message message = consumer.receive(1000L);
@@ -169,33 +169,33 @@ if (message != null) {
 }
 ```
 
-Trong shutdown, listener hiện hành được phép hoàn tất phần xử lý và commit. Nếu hết grace deadline hoặc process bị kill trước commit, transaction chưa commit sẽ được broker recover khi connection/session bị đóng hoặc mất.
+During shutdown, the active listener is allowed to finish processing and commit. If the grace deadline expires or the process is killed before commit, the uncommitted transaction will be recovered by the broker when the connection/session closes or drops.
 
-### 4.2. Database commit trước JMS commit có thể tạo duplicate
+### 4.2. Database Commit Before JMS Commit Can Create Duplicates
 
-Ví dụ:
+Example:
 
 ```text
-1. Consumer nhận event E-100.
-2. Database commit invoice E-100 thành công.
-3. Process bị kill trước session.commit().
-4. Broker redeliver E-100 cho worker khác.
-5. Worker chạy lại nghiệp vụ.
+1. Consumer receives event E-100.
+2. Database commits invoice E-100 successfully.
+3. Process is killed before session.commit().
+4. Broker redelivers E-100 to another worker.
+5. Worker executes business logic again.
 ```
 
-JMS transaction không tự bao trùm database transaction cục bộ. Để shutdown/retry an toàn:
+A JMS transaction does not automatically wrap a local database transaction. For safe shutdown/retries:
 
-- Dùng `eventId` ổn định qua redelivery.
-- Có inbox/unique constraint ở database theo business event key.
-- Business operation idempotent.
-- Nếu cần atomicity DB + broker, cân nhắc JTA/XA hoặc transactional outbox/inbox theo topology.
-- Không tạo một business ID mới chỉ vì message được redeliver.
+- Use a stable `eventId` across redeliveries.
+- Maintain an inbox/unique constraint in the database keyed by the business event key.
+- Make business operations idempotent.
+- If DB + broker atomicity is required, consider JTA/XA or transactional outbox/inbox per topology.
+- Never generate a new business ID simply because a message was redelivered.
 
-**Mục tiêu của graceful shutdown là hoàn tất công việc trong thời hạn; idempotency bảo vệ hệ thống khi không thể hoàn tất trong thời hạn đó.**
+**The goal of graceful shutdown is to finish work within the deadline; idempotency protects the system when work cannot finish within that deadline.**
 
-## 5. Java lab: listener transacted hoàn tất callback trước khi đóng
+## 5. Java Lab: Transacted Listener Completing Callbacks Before Closing
 
-Lab dùng ActiveMQ Classic client 5.19.12, Java 17 và Maven. Ví dụ có thể chạy trên Classic broker qua OpenWire. Với Artemis, cùng semantics JMS áp dụng, nhưng project Jakarta native dùng `jakarta.jms` và client artifact phù hợp; không trộn `javax.jms` và `jakarta.jms` trong cùng source.
+The lab uses ActiveMQ Classic client 5.19.12, Java 17, and Maven. The example runs against a Classic broker over OpenWire. With Artemis, the same JMS semantics apply, though native Jakarta projects use `jakarta.jms` and matching client artifacts; do not mix `javax.jms` and `jakarta.jms` in the same source.
 
 ### 5.1. Maven pom.xml
 
@@ -241,7 +241,7 @@ Lab dùng ActiveMQ Classic client 5.19.12, Java 17 và Maven. Ví dụ có thể
 
 ### 5.2. Java GracefulJmsConsumer.java
 
-Tạo `src/main/java/demo/GracefulJmsConsumer.java`:
+Create `src/main/java/demo/GracefulJmsConsumer.java`:
 
 ```java
 package demo;
@@ -318,8 +318,8 @@ public final class GracefulJmsConsumer {
                         "COMMITTED eventId=" + eventId
                         + " at=" + Instant.now());
             } catch (JMSException commitFailure) {
-                // Kết quả commit có thể chưa xác định nếu response
-                // bị mất sau khi broker đã xử lý transaction.
+                // Commit outcome may be unknown if the response
+                // was lost after the broker processed the transaction.
                 System.err.println(
                         "COMMIT_OUTCOME_UNKNOWN eventId=" + eventId
                         + " reason=" + commitFailure.getMessage());
@@ -337,18 +337,18 @@ public final class GracefulJmsConsumer {
             connection.start();
             System.out.println("LISTENER_STARTED queue=" + QUEUE);
 
-            // Main/lifecycle thread chờ SIGTERM, Ctrl+C hoặc lỗi commit.
+            // Main/lifecycle thread waits for SIGTERM, Ctrl+C, or commit error.
             stopRequested.await();
 
             System.out.println("STOP_REQUESTED at=" + Instant.now());
 
-            // Phải gọi từ thread điều phối, không gọi trong onMessage.
-            // stop() chặn delivery mới và đợi callback hiện hành kết thúc.
+            // Must be called from coordinator thread, not inside onMessage.
+            // stop() blocks new delivery and waits for active callback to finish.
             connection.stop();
 
-            // Sau stop() không còn listener callback đang chạy.
+            // After stop(), no listener callback is still running.
             consumer.close();
-            session.close(); // transacted session: rollback nếu còn dở
+            session.close(); // transacted session: rolls back if in-progress
             connection.close();
             closed.set(true);
 
@@ -374,8 +374,8 @@ public final class GracefulJmsConsumer {
             throw new IllegalArgumentException("Missing eventId");
         }
 
-        // Thay bằng nghiệp vụ thật. DB/API side effect cần idempotency
-        // theo eventId vì DB commit và JMS commit không mặc định nguyên tử.
+        // Replace with real business logic. DB/API side effects need idempotency
+        // by eventId because DB commit and JMS commit are not atomic by default.
         System.out.println("PROCESSING eventId=" + eventId
                 + " body=" + textMessage.getText());
 
@@ -417,34 +417,34 @@ public final class GracefulJmsConsumer {
 }
 ```
 
-### 5.3. Vì sao thứ tự trong code quan trọng?
+### 5.3. Why Ordering in Code Matters
 
-1. Shutdown hook chỉ phát tín hiệu `stopRequested`; nó không trực tiếp gọi JMS methods.
-2. Main thread gọi `connection.stop()` để dừng delivery và chờ listener đang chạy trả về.
-3. Sau khi `stop()` trả về, callback hiện hành đã kết thúc; lúc đó mới đóng consumer/session/connection.
-4. `session.close()` là lớp bảo vệ cuối: nếu transaction còn dở, JMS provider phải rollback.
-5. `closed` tránh cleanup lặp; nó **không** thay thế transaction state hoặc idempotency.
+1. The shutdown hook only signals `stopRequested`; it does not directly call JMS methods.
+2. The main thread calls `connection.stop()` to halt delivery and wait for running listeners to return.
+3. Once `stop()` returns, active callbacks have finished; only then are consumer/session/connection closed.
+4. `session.close()` is the final safeguard: if a transaction is still open, the JMS provider must roll it back.
+5. `closed` avoids duplicate cleanup; it **does not** replace transaction state or idempotency.
 
-### 5.4. Giới hạn thời gian shutdown
+### 5.4. Bounding Shutdown Time
 
-`Connection.stop()` không nhận tham số timeout. Nếu `process()` treo vô hạn hoặc đang đợi một dependency không có timeout, lời gọi stop có thể chờ vô hạn.
+`Connection.stop()` takes no timeout parameter. If `process()` hangs indefinitely or waits on an external dependency with no timeout, `stop()` can wait forever.
 
-Trong production:
+In production:
 
-- Giới hạn timeout cho DB/API và mọi lời gọi bên ngoài.
-- Có deadline nghiệp vụ cho một message.
-- Đặt `terminationGracePeriodSeconds` của orchestrator lớn hơn thời gian drain dự kiến.
-- Theo dõi số callback đang chạy và thời điểm callback bắt đầu.
-- Khi hết grace deadline, cho phép process bị force-terminate theo policy; message chưa commit sẽ được broker recover/redeliver.
-- Dùng idempotency cho trường hợp side effect đã hoàn tất nhưng JMS commit chưa được xác nhận.
+- Set strict timeouts on DB/API and all external calls.
+- Enforce a business deadline per message.
+- Set the orchestrator's `terminationGracePeriodSeconds` larger than expected drain duration.
+- Track active callback count and callback start timestamps.
+- When the grace deadline expires, allow the process to be force-terminated per policy; uncommitted messages will be recovered/redelivered by the broker.
+- Use idempotency for cases where side effects completed before the JMS commit was confirmed.
 
-Không tự ý gọi `Thread.stop()` để cưỡng bức ngắt callback. Nó có thể để lại lock/transaction/resource ở trạng thái không nhất quán.
+Do not arbitrarily call `Thread.stop()` to forcibly interrupt callbacks. It can leave locks/transactions/resources in an inconsistent state.
 
-## 6. Tạm dừng worker dùng synchronous receive
+## 6. Pausing Workers Using Synchronous Receive
 
-Một worker polling bằng `consumer.receive(timeout)` không có callback `onMessage`, nên cách phối hợp shutdown khác một chút.
+A worker polling with `consumer.receive(timeout)` has no `onMessage` callback, so shutdown coordination differs slightly.
 
-Mẫu:
+Pattern:
 
 ```java
 while (!draining.get()) {
@@ -463,21 +463,21 @@ while (!draining.get()) {
 }
 ```
 
-Khi shutdown:
+On shutdown:
 
-1. Set `draining=true` từ control thread.
-2. Có thể gọi `connection.stop()` để ngừng delivery trên connection.
-3. Vì `receive(1000)` có timeout hữu hạn, thread polling sẽ thoát vòng lặp sau khi receive trả `null` và thấy cờ drain.
-4. Join worker thread để bảo đảm phần xử lý ngoài JMS API đã kết thúc.
-5. Đóng consumer, session và connection.
+1. Set `draining=true` from a control thread.
+2. Optionally call `connection.stop()` to halt delivery on the connection.
+3. Because `receive(1000)` has a finite timeout, the polling thread exits the loop once `receive` returns `null` and observes the drain flag.
+4. Join the worker thread to ensure processing outside JMS APIs has finished.
+5. Close consumer, session, and connection.
 
-Nếu gọi `consumer.close()` từ thread điều phối trong lúc một thread khác đang `receive()`, JMS provider phải đợi receive hiện hành hoàn tất; receive có thể trả `null` hoặc message tùy trạng thái lúc close. Vì thế worker vẫn phải xử lý đúng trường hợp `receive()` trả về message cuối cùng, rồi mới thoát. **Không coi `null` duy nhất là tín hiệu shutdown**, vì `null` cũng có thể là timeout bình thường.
+If `consumer.close()` is called from the coordinator thread while another thread is in `receive()`, the JMS provider must wait for the active `receive()` to finish; `receive()` may return `null` or a message depending on state at close time. Therefore, the worker must still handle a final returned message properly before exiting. **Never treat `null` alone as a shutdown signal**, since `null` can also be a normal timeout.
 
-## 7. Spring JMS: dừng listener container và chờ callback hoàn tất
+## 7. Spring JMS: Stopping Listener Containers and Waiting for Callbacks
 
-Với Spring `DefaultMessageListenerContainer` (DMLC), lifecycle của listener đã được container quản lý. Không nên tự đóng `Connection` hoặc `Session` mà container đang sở hữu.
+With Spring `DefaultMessageListenerContainer` (DMLC), listener lifecycle is managed by the container. Do not manually close a `Connection` or `Session` owned by the container.
 
-Ví dụ cấu hình Java:
+Java configuration example:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -511,9 +511,9 @@ public class InvoiceListenerConfiguration {
 }
 ```
 
-`SessionAwareMessageListener` ở ví dụ trên là dạng listener nhận thêm `Session` trong callback. Có thể dùng `MessageListener` thông thường nếu handler không cần gọi trực tiếp session; transaction vẫn do container quản lý.
+`SessionAwareMessageListener` in the example is a listener variant that receives the `Session` in its callback. A standard `MessageListener` can be used if the handler does not need direct session access; transactions are still managed by the container.
 
-Dừng container và chờ callback:
+Stopping the container and awaiting callbacks:
 
 ```java
 import org.springframework.jms.listener.DefaultMessageListenerContainer;
@@ -540,11 +540,11 @@ public final class ListenerShutdown {
 }
 ```
 
-`stop(Runnable callback)` của Spring gọi callback khi listener processing đã thực sự dừng. Dùng callback để phối hợp shutdown theo lifecycle, sau đó để Spring context/container thực hiện bước destroy resource của nó.
+Spring's `stop(Runnable callback)` invokes the callback once listener processing has genuinely stopped. Use the callback to coordinate lifecycle shutdown, then let the Spring context/container perform its resource destruction steps.
 
-### 7.1. Spring Boot shutdown timeout
+### 7.1. Spring Boot Shutdown Timeout
 
-Có thể cấu hình thời gian cho một lifecycle shutdown phase:
+You can configure the duration for a lifecycle shutdown phase:
 
 ```yaml
 spring:
@@ -552,29 +552,29 @@ spring:
     timeout-per-shutdown-phase: 45s
 ```
 
-Giá trị này là timeout cho lifecycle phase do Spring quản lý; nó **không tự đặt timeout cho mọi DB call hoặc message handler**. Handler vẫn cần timeout riêng, và DMLC phải được quản lý đúng lifecycle.
+This value is the timeout for Spring-managed lifecycle phases; it **does not automatically place timeouts on DB calls or message handlers**. Handlers still need their own timeouts, and DMLC must be managed properly via lifecycle.
 
-`server.shutdown=graceful` chỉ nói về graceful shutdown của embedded web server. Không suy ra rằng mọi JMS listener, producer hay custom executor tự động drain đúng nghiệp vụ chỉ nhờ bật cấu hình web server đó.
+`server.shutdown=graceful` only governs graceful shutdown of the embedded web server. Do not assume JMS listeners, producers, or custom executors automatically drain properly just from enabling that web server setting.
 
-### 7.2. Những điều cần tránh với DMLC
+### 7.2. Things to Avoid with DMLC
 
-- Không gọi `connection.close()` trên connection do DMLC sở hữu.
-- Không gọi `session.commit()` thủ công nếu transaction manager/container đang điều khiển session.
-- Không dùng `container.stop()` từ chính callback đang chạy trên listener đó nếu có thể tránh; điều phối từ lifecycle thread.
-- Không giả định `stop()` xóa queue hoặc xử lý hết backlog; nó chỉ dừng listener.
-- Không dùng một `CachingConnectionFactory` bên ngoài làm cache độc lập nếu việc stop/restart DMLC phụ thuộc connection cache của container. Spring khuyến nghị để listener container quản lý resource caching phù hợp lifecycle.
+- Do not call `connection.close()` on a connection owned by DMLC.
+- Do not call `session.commit()` manually if a transaction manager/container controls the session.
+- Do not call `container.stop()` from inside a callback running on that very listener if avoidable; coordinate from a lifecycle thread.
+- Do not assume `stop()` clears queues or drains backlogs; it only stops the listener.
+- Do not use an external `CachingConnectionFactory` as an independent cache if DMLC stop/restart depends on container-managed connection caching. Spring recommends letting the listener container manage resource caching aligned with its lifecycle.
 
-## 8. ActiveMQ Classic: pause dispatch, dừng broker và failover
+## 8. ActiveMQ Classic: Pausing Dispatch, Stopping Broker, and Failover
 
-### 8.1. Pause/resume queue bằng JMX
+### 8.1. Pause/Resume Queue via JMX
 
-Classic `QueueViewMBean` cung cấp:
+Classic `QueueViewMBean` provides:
 
-- `pause()`: pause dispatch tới consumers.
-- `resume()`: tiếp tục dispatch.
-- `isPaused()`: kiểm tra trạng thái pause.
+- `pause()`: pauses dispatch to consumers.
+- `resume()`: resumes dispatch.
+- `isPaused()`: checks pause state.
 
-Ví dụ MBean queue:
+Example queue MBean:
 
 ```text
 org.apache.activemq:
@@ -584,27 +584,27 @@ org.apache.activemq:
   destinationName=<queueName>
 ```
 
-Khi gọi `pause()`:
+When `pause()` is called:
 
-- Message pending vẫn nằm trong queue.
-- Producer vẫn có thể gửi message mới.
-- Consumer hiện tại có thể vẫn có message in-flight đã dispatch.
-- Không được coi `pause()` là thao tác đợi callback nghiệp vụ hoàn tất.
+- Pending messages remain in the queue.
+- Producers can still send new messages.
+- Existing consumers may still hold already-dispatched in-flight messages.
+- `pause()` must not be treated as waiting for business callbacks to finish.
 
-Với queue cần bảo trì, dùng trình tự:
+For queue maintenance, use this sequence:
 
-1. Ngừng upstream producer hoặc điều tiết ingress.
-2. Gọi `QueueViewMBean.pause()` để ngừng dispatch message mới.
-3. Chờ consumer application in-flight counter về 0.
-4. Đối chiếu `InFlightCount`, `QueueSize`, transaction state và kết quả nghiệp vụ.
-5. Đóng consumer hoặc tiến hành broker shutdown.
-6. Khi bảo trì xong, gọi `resume()` nếu broker vẫn chạy và queue cần tiếp tục delivery.
+1. Stop upstream producers or throttle ingress.
+2. Call `QueueViewMBean.pause()` to stop dispatching new messages.
+3. Wait for the consumer application's in-flight counter to reach 0.
+4. Reconcile `InFlightCount`, `QueueSize`, transaction state, and business outcomes.
+5. Close consumers or proceed with broker shutdown.
+6. When maintenance finishes, call `resume()` if the broker stays running and the queue needs to resume delivery.
 
-**Classic `pause()` không phải producer block.** Nếu upstream vẫn gửi, queue vẫn có thể tăng backlog trong thời gian pause.
+**Classic `pause()` is not a producer block.** If upstream keeps sending, queue backlog can still grow while paused.
 
-### 8.2. Ví dụ gọi QueueViewMBean qua JMX
+### 8.2. Example Calling QueueViewMBean via JMX
 
-Đoạn sau minh họa thao tác quản trị qua `MBeanServerConnection` đã kết nối và xác thực tới broker:
+The snippet below illustrates administrative calls through an authenticated `MBeanServerConnection` connected to the broker:
 
 ```java
 import javax.management.MBeanServerConnection;
@@ -647,11 +647,11 @@ static void resumeClassicQueue(
 }
 ```
 
-`ObjectName.quote()` giúp escape broker/queue name khi chứa ký tự đặc biệt. JMX remote access phải được cấu hình bảo mật; không mở cổng JMX không xác thực ra mạng public.
+`ObjectName.quote()` escapes broker/queue names containing special characters. Remote JMX access must be secured; never expose unauthenticated JMX ports to public networks.
 
-### 8.3. BrokerService.stopGracefully là thao tác riêng cho broker network
+### 8.3. BrokerService.stopGracefully Is Specific to Broker Networks
 
-ActiveMQ Classic có API:
+ActiveMQ Classic has the API:
 
 ```java
 brokerService.stopGracefully(
@@ -661,49 +661,49 @@ brokerService.stopGracefully(
         1_000L);
 ```
 
-Tham số:
+Parameters:
 
-- `connectorName`: regex khớp connector mà client đang kết nối.
-- `queueName`: regex khớp các queue cần theo dõi.
-- `timeout`: thời gian tối đa chờ.
-- `pollInterval`: khoảng thời gian giữa các lần kiểm tra.
+- `connectorName`: regex matching the connector clients are connected to.
+- `queueName`: regex matching queues to monitor.
+- `timeout`: maximum wait duration.
+- `pollInterval`: interval between checks.
 
-Theo API Classic, phương thức này:
+Per the Classic API, this method:
 
-1. Dừng connector được chỉ định.
-2. Kiểm tra message pending trên các queue khớp regex.
-3. Giả định client có failover sang broker khác và message pending sẽ được forward.
-4. Khi không còn pending message theo điều kiện kiểm tra, gọi stop broker.
+1. Stops the specified connector.
+2. Checks pending messages on queues matching the regex.
+3. Assumes clients fail over to another broker and pending messages are forwarded.
+4. Once no pending messages remain per the check condition, stops the broker.
 
-Đây là cơ chế phù hợp cho một số topology network-of-brokers/failover. Nó **không phải** generic wait-for-all-business-callbacks của ứng dụng, không thay thế việc kiểm tra transaction/in-flight ở worker và không tự bảo đảm external DB side effect đã hoàn tất.
+This suits specific network-of-brokers/failover topologies. It is **not** a generic wait-for-all-business-callbacks mechanism for applications, does not replace checking worker transactions/in-flight work, and does not guarantee external DB side effects have finished.
 
-### 8.4. Lệnh dừng Classic bằng script
+### 8.4. Stopping Classic via Script
 
-Với broker chạy nền, script Classic cung cấp:
+For background brokers, the Classic script provides:
 
 ```bash
 bin/activemq stop
 ```
 
-Script thử thực hiện shutdown task trước. Theo tài liệu shell script, nếu shutdown task không hoàn tất trong 30 giây (có thể cấu hình), script sẽ kill process. Vì vậy, lệnh này là **lệnh dừng tiến trình với fallback**, không phải một kế hoạch drain application đã được kiểm chứng.
+The script attempts a shutdown task first. Per the shell script documentation, if the shutdown task does not finish within 30 seconds (configurable), the script kills the process. Thus, this command is a **process stop command with fallback**, not a verified application drain plan.
 
-Với broker chạy foreground, có thể gửi `Ctrl+C` để JVM thực hiện shutdown hook. Tránh dùng `kill -9` hoặc terminate process cưỡng bức như cách vận hành thường ngày; chỉ dùng force termination sau khi grace deadline đã hết và runbook đã ghi nhận trạng thái in-flight.
+For foreground brokers, `Ctrl+C` lets the JVM run shutdown hooks. Avoid `kill -9` or forced process termination as routine operations; only force-terminate after the grace deadline expires and the runbook records in-flight state.
 
-## 9. ActiveMQ Artemis: pause queue, block address và graceful server shutdown
+## 9. ActiveMQ Artemis: Pausing Queues, Blocking Addresses, and Graceful Server Shutdown
 
-Artemis cung cấp các control khác nhau ở cấp queue, address và server. Cần chọn đúng cấp.
+Artemis provides distinct controls at the queue, address, and server levels. Choose the right level.
 
-### 9.1. QueueControl.pause và resume
+### 9.1. QueueControl.pause and resume
 
 `QueueControl.pause()`:
 
-- Ngừng delivery của queue tới consumer.
-- Queue vẫn nhận message được route tới nó.
-- Khi `resume()`, delivery tiếp tục với các message đang chờ.
+- Stops queue delivery to consumers.
+- The queue still accepts messages routed to it.
+- When `resume()` is called, delivery resumes for waiting messages.
 
-Phù hợp khi muốn **tạm ngừng dispatch** một queue trong lúc điều tra/bảo trì consumer. Vì producer vẫn gửi được, backlog có thể tăng trong thời gian pause.
+Appropriate when you want to **temporarily pause dispatch** for a queue while investigating/maintaining consumers. Because producers can still send, backlog can grow during the pause.
 
-MBean ObjectName có dạng:
+MBean ObjectName format:
 
 ```text
 org.apache.activemq.artemis:
@@ -715,394 +715,394 @@ org.apache.activemq.artemis:
   queue="<queueName>"
 ```
 
-MBean interface là `org.apache.activemq.artemis.api.core.management.QueueControl`. Quản trị viên có thể gọi operation `pause()`/`resume()` qua JMX, management message hoặc Web Console.
+The MBean interface is `org.apache.activemq.artemis.api.core.management.QueueControl`. Administrators can invoke `pause()`/`resume()` via JMX, management messages, or Web Console.
 
-### 9.2. AddressControl.pause khác AddressControl.block
+### 9.2. AddressControl.pause vs. AddressControl.block
 
-| Operation | Producer gửi message | Queue delivery | Phạm vi |
+| Operation | Producer Sending Messages | Queue Delivery | Scope |
 |---|---|---|---|
-| `AddressControl.pause()` | Message vẫn được nhận/routing | Pause delivery tới các queue bound vào address | Tất cả queue bound vào address; queue mới tạo cũng pause cho tới resume |
-| `AddressControl.block()` | Không cấp thêm producer credits cho producer hiện có và mới | Queue vẫn có thể tiếp tục delivery để drain | Ngăn ingress qua address theo credit flow control |
-| `AddressControl.resume()` | Tiếp tục hoạt động address sau pause | Delivery tiếp tục | Resume address |
-| `AddressControl.unblock()` | Cấp producer credits trở lại | Không phải thao tác resume queue pause | Resume producer flow |
+| `AddressControl.pause()` | Messages are still accepted/routed | Pauses delivery to queues bound to the address | All queues bound to the address; newly created queues also stay paused until resume |
+| `AddressControl.block()` | Stops issuing producer credits to existing and new producers | Queues can continue delivering to drain | Halts ingress through the address via credit flow control |
+| `AddressControl.resume()` | Resumes address operation after pause | Delivery resumes | Resumes address |
+| `AddressControl.unblock()` | Resumes issuing producer credits | Does not resume a paused queue | Resumes producer flow |
 
-**Muốn quiesce ingress và vẫn drain queue, `block()` là thao tác phù hợp hơn `pause()`.** Khi block, producer có thể bị chặn chờ credits; ứng dụng upstream cần timeout/backpressure và không được giữ vô hạn request threads.
+**To quiesce ingress while draining queues, `block()` is more appropriate than `pause()`.** When blocked, producers may wait for credits; upstream applications need timeouts/backpressure and must not tie up request threads indefinitely.
 
-### 9.3. Queue disable và enable
+### 9.3. Queue Disable and Enable
 
-`QueueControl.disable()` ngăn message mới được route tới queue, nhưng consumer vẫn có thể hoạt động để điều tra message đã có. Khi `enable()`, queue tiếp tục nhận message route tới nó.
+`QueueControl.disable()` prevents new messages from being routed to the queue, while consumers can keep operating to inspect existing messages. When `enable()` is called, the queue resumes receiving routed messages.
 
-Dùng khi cần cô lập một queue khỏi routing để điều tra. Nó không giống queue pause:
+Use this to isolate a queue from routing during investigation. It is distinct from queue pause:
 
-- `pause`: vẫn nhận message, không deliver.
-- `disable`: không nhận message được route vào queue.
-- `block address`: ngừng cấp producer credits ở address.
-- `resume`: tiếp tục delivery sau pause.
+- `pause`: still receives messages, does not deliver.
+- `disable`: does not receive messages routed to the queue.
+- `block address`: stops granting producer credits on the address.
+- `resume`: resumes delivery after pause.
 
-Đừng dùng disable để “tạm ngừng consumer” nếu producer vẫn cần queue nhận message trong thời gian bảo trì.
+Do not use disable to "pause consumers" if producers still need the queue to accept messages during maintenance.
 
-### 9.4. Cấu hình graceful shutdown của Artemis broker
+### 9.4. Configuring Graceful Shutdown on an Artemis Broker
 
-Trong `etc/broker.xml`, thêm hoặc cập nhật hai thuộc tính trong phần tử `<core>` hiện hữu:
+In `etc/broker.xml`, add or update two properties inside the existing `<core>` element:
 
 ```xml
 <core>
-  <!-- Các cấu hình core hiện có -->
+  <!-- Existing core configuration -->
 
   <graceful-shutdown-enabled>true</graceful-shutdown-enabled>
   <graceful-shutdown-timeout>30000</graceful-shutdown-timeout>
 
-  <!-- Các cấu hình core hiện có -->
+  <!-- Existing core configuration -->
 </core>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `graceful-shutdown-enabled=true`: khi broker được yêu cầu shutdown, nó ngăn client mới kết nối và chờ các connection hiện có được client đóng trước khi hoàn tất shutdown.
-- `graceful-shutdown-timeout=30000`: chờ tối đa 30 giây trước khi force disconnect các client còn kết nối.
-- Mặc định `graceful-shutdown-enabled=false`.
-- Mặc định `graceful-shutdown-timeout=-1`, nghĩa là chờ vô hạn.
+- `graceful-shutdown-enabled=true`: when broker shutdown is requested, it blocks new client connections and waits for existing connections to be closed by clients before completing shutdown.
+- `graceful-shutdown-timeout=30000`: waits up to 30 seconds before forcibly disconnecting remaining connected clients.
+- Default `graceful-shutdown-enabled=false`.
+- Default `graceful-shutdown-timeout=-1`, meaning wait indefinitely.
 
-**Broker graceful shutdown chờ connection đóng, không chờ queue rỗng.** Nếu client đang giữ connection lâu nhưng không có lifecycle tự đóng, broker có thể chờ vô hạn khi timeout là `-1`. Ngược lại, đặt timeout quá ngắn có thể cắt connection khi listener còn đang chạy.
+**Broker graceful shutdown waits for connections to close, not for queues to empty.** If clients hold long-lived connections without a self-closing lifecycle, the broker can wait indefinitely when timeout is `-1`. Conversely, setting too short a timeout can sever connections while listeners are still running.
 
-Một kế hoạch bảo trì đúng vẫn cần quiesce producer, drain consumer và đóng client connection trước khi yêu cầu broker shutdown.
+A proper maintenance plan still requires quiescing producers, draining consumers, and closing client connections before requesting broker shutdown.
 
-## 10. Quy trình vận hành: rolling shutdown một consumer instance
+## 10. Operational Procedure: Rolling Shutdown of a Consumer Instance
 
-Ví dụ có ba replicas xử lý queue `billing.invoice.jobs`. Mục tiêu là deploy một replica mới mà không tạo khoảng trống xử lý hoặc duplicate side effect.
+Suppose three replicas process queue `billing.invoice.jobs`. The goal is to deploy a new replica without creating processing gaps or duplicate side effects.
 
-### Bước 1 — Ngừng nhận request nghiệp vụ mới tại instance sắp dừng
+### Step 1 — Stop Accepting New Business Requests on the Stopping Instance
 
-- Đánh dấu instance là not-ready để load balancer không đưa request mới vào.
-- Nếu HTTP endpoint tạo message, dừng nhận request mới hoặc chuyển sang replica khác.
-- Đảm bảo outbox/producer nội bộ không tiếp tục phát event mới trong lúc shutdown nếu nó thuộc cùng instance.
-- Đừng giả định `Connection.stop()` ngăn producer send; nó chỉ pause delivery tới consumers.
+- Mark the instance as not-ready so the load balancer stops sending new requests.
+- If an HTTP endpoint produces messages, stop accepting new requests or route to other replicas.
+- Ensure internal outboxes/producers do not keep emitting new events during shutdown if hosted in the same instance.
+- Do not assume `Connection.stop()` prevents producer sends; it only pauses delivery to consumers.
 
-### Bước 2 — Dừng listener delivery
+### Step 2 — Stop Listener Delivery
 
-- Với JMS listener thuần: gọi `Connection.stop()` từ lifecycle thread.
-- Với Spring DMLC: gọi `container.stop(callback)`.
-- Với broker-managed maintenance: dùng queue pause nếu muốn tạm ngừng dispatch ở cấp queue.
-- Không pause toàn queue nếu các replicas còn lại vẫn cần xử lý message từ queue đó.
+- For raw JMS listeners: call `Connection.stop()` from the lifecycle thread.
+- For Spring DMLC: call `container.stop(callback)`.
+- For broker-managed maintenance: use queue pause if pausing dispatch at the queue level.
+- Do not pause the whole queue if remaining replicas still need to process messages from that queue.
 
-### Bước 3 — Chờ in-flight callback
+### Step 3 — Wait for In-Flight Callbacks
 
-Theo dõi:
+Monitor:
 
-- Số handler đang chạy.
-- Thời gian handler lâu nhất.
-- Số transaction đang xử lý/chờ commit.
-- Redelivery/rollback tăng bất thường.
-- Database/API call còn pending.
+- Number of running handlers.
+- Longest active handler duration.
+- Transactions in progress/awaiting commit.
+- Abnormal spikes in redelivery/rollback.
+- Pending database/API calls.
 
-Khi `Connection.stop()` hoặc DMLC callback báo listener đã dừng, xác minh application in-flight counter đã về 0.
+When `Connection.stop()` or the DMLC callback signals listeners have stopped, verify the application in-flight counter is at 0.
 
-### Bước 4 — Chốt transaction và đóng resource
+### Step 4 — Finalize Transactions and Close Resources
 
-- Callback thành công: commit transaction.
-- Callback thất bại: rollback theo policy, ghi error/metrics.
-- Commit exception: đánh dấu outcome unknown, dùng idempotency và đối chiếu business state.
-- Đóng consumer/session/connection do application sở hữu; để Spring container tự quản lý resource do nó sở hữu.
+- Callback succeeded: commit transaction.
+- Callback failed: roll back per policy, record error/metrics.
+- Commit exception: mark outcome unknown, rely on idempotency and reconcile business state.
+- Close application-owned consumer/session/connection; let the Spring container manage resources it owns.
 
-### Bước 5 — Xác minh instance đã dừng
+### Step 5 — Verify Instance Stopped
 
-- Không còn active listener.
-- Không còn in-flight business operation.
-- Connection đã đóng.
-- Queue vẫn còn message pending bình thường để replicas còn lại xử lý.
-- Durable subscription không bị unsubscribe ngoài ý muốn.
+- No active listeners remain.
+- No in-flight business operations remain.
+- Connections are closed.
+- Queue still holds normal pending messages for remaining replicas to process.
+- Durable subscriptions were not unintentionally unsubscribed.
 
-### Bước 6 — Deploy/khởi động instance mới
+### Step 6 — Deploy/Start the New Instance
 
-Khi instance mới ready:
+When the new instance is ready:
 
-- Listener đăng ký lại queue/subscription.
-- Consumer count tăng đúng dự kiến.
-- Throughput/commit rate trở lại bình thường.
-- Redelivery không tăng bất thường.
-- Oldest outstanding age không vượt SLO.
+- Listeners re-register on queues/subscriptions.
+- Consumer count rises to expected level.
+- Throughput/commit rate returns to normal.
+- Redelivery does not spike abnormally.
+- Oldest outstanding age stays within SLO.
 
-## 11. Quy trình bảo trì broker: quiesce ingress rồi drain
+## 11. Broker Maintenance Procedure: Quiesce Ingress Then Drain
 
 ### 11.1. Artemis
 
-1. Đưa upstream producers về chế độ drain/maintenance.
-2. Gọi `AddressControl.block()` trên address cần quiesce nếu cần chặn producer còn sót.
-3. Giữ consumer chạy để drain backlog hiện tại.
-4. Đợi queue depth, delivering count và business in-flight về ngưỡng chấp nhận.
-5. Dừng listener/client connection có kiểm soát.
-6. Yêu cầu broker shutdown với `graceful-shutdown-enabled=true`.
-7. Xác minh process dừng, backup/HA node đã sẵn sàng và persistent data state phù hợp.
+1. Put upstream producers into drain/maintenance mode.
+2. Call `AddressControl.block()` on addresses to quiesce if stray producers must be blocked.
+3. Keep consumers running to drain current backlog.
+4. Wait for queue depth, delivering count, and business in-flight counts to reach acceptable levels.
+5. Stop listeners/client connections in a controlled manner.
+6. Request broker shutdown with `graceful-shutdown-enabled=true`.
+7. Verify process stopped, backup/HA node is ready, and persistent data state is intact.
 
-Nếu cần **tạm ngừng delivery** mà vẫn giữ broker nhận message, dùng queue/address pause thay vì block. Nếu cần chặn ingress nhưng vẫn drain, dùng address block.
+If you need to **temporarily pause delivery** while keeping the broker accepting messages, use queue/address pause instead of block. If you need to block ingress while still draining, use address block.
 
 ### 11.2. Classic
 
-1. Ngừng upstream producers hoặc điều phối producer failover.
-2. Nếu cần pause dispatch một queue, gọi `QueueViewMBean.pause()`.
-3. Chờ consumer application xử lý callback đang chạy, commit/rollback và xác minh `InFlightCount`.
-4. Với network-of-brokers/failover có thiết kế forwarding, cân nhắc `BrokerService.stopGracefully(connectorName, queueNameRegex, timeout, pollInterval)`.
-5. Dùng script/JMX stop broker sau khi drain condition đạt.
-6. Xác minh persistent store và broker standby/backup theo HA design.
+1. Stop upstream producers or coordinate producer failover.
+2. If queue dispatch needs pausing, call `QueueViewMBean.pause()`.
+3. Wait for consumer applications to finish running callbacks, commit/rollback, and verify `InFlightCount`.
+4. For network-of-brokers/failover topologies with designed forwarding, consider `BrokerService.stopGracefully(connectorName, queueNameRegex, timeout, pollInterval)`.
+5. Stop the broker via script/JMX once drain conditions are met.
+6. Verify the persistent store and standby/backup broker per HA design.
 
-Không dùng `stopGracefully()` như một phép thay thế cho drain business transaction trong mọi topology. API này dựa vào connector/queue matching và cơ chế failover/forwarding cụ thể.
+Do not use `stopGracefully()` as a blanket substitute for draining business transactions across all topologies. That API relies on connector/queue matching and specific failover/forwarding mechanics.
 
-## 12. Grace deadline, timeout và force termination
+## 12. Grace Deadlines, Timeouts, and Force Termination
 
-Graceful shutdown không thể chờ vô hạn trong hệ thống orchestration. Cần đặt một deadline thống nhất.
+Graceful shutdown cannot wait indefinitely in orchestrated environments. Establish a unified deadline.
 
-Ví dụ:
+Example:
 
 ```text
 terminationGracePeriodSeconds = 90s
 
-0s    : instance nhận SIGTERM / drain signal
-0-5s  : readiness=false, ngừng ingress mới
+0s    : instance receives SIGTERM / drain signal
+0-5s  : readiness=false, stop new ingress
 5s    : pause consumer delivery
-5-60s : callback hiện hành hoàn tất và commit/rollback
-60s   : kiểm tra in-flight, close JMS resources
-75s   : cleanup executor/HTTP/server
-90s   : orchestrator có thể force kill process nếu chưa dừng
+5-60s : active callbacks complete and commit/rollback
+60s   : verify in-flight, close JMS resources
+75s   : clean up executors/HTTP/server
+90s   : orchestrator may force-kill process if still running
 ```
 
-Các mốc là ví dụ; phải căn cứ vào p99 handler time, downstream timeout, broker response và số consumer concurrency.
+Milestones are illustrative; base them on p99 handler duration, downstream timeouts, broker response times, and consumer concurrency.
 
-### 12.1. Điều gì xảy ra khi grace deadline hết?
+### 12.1. What Happens When the Grace Deadline Expires?
 
-- Transaction đã commit: message được acknowledge theo transaction semantics.
-- Transaction chưa commit: session/connection close hoặc mất kết nối sẽ khiến broker recover/redeliver.
-- Callback đã commit DB nhưng chưa JMS commit: message có thể chạy lại; inbox/idempotency phải ngăn duplicate.
-- Commit response bị mất: outcome có thể chưa xác định; cần đối chiếu eventId và business state.
-- Process bị SIGKILL: không có shutdown hook cleanup; broker phát hiện connection mất và phục hồi message chưa ack.
+- Committed transactions: messages are acknowledged per transaction semantics.
+- Uncommitted transactions: closing or losing the session/connection causes the broker to recover/redeliver.
+- Callback committed DB but not JMS: message may re-run; inbox/idempotency must prevent duplicates.
+- Commit response lost: outcome may be unknown; reconcile `eventId` and business state.
+- Process receives SIGKILL: no shutdown hook cleanup runs; the broker detects connection loss and recovers unacked messages.
 
-**Không hứa exactly-once chỉ vì shutdown là graceful.** Exactly-once business effect cần thiết kế idempotency/transactional boundary riêng.
+**Never promise exactly-once simply because shutdown is graceful.** Exactly-once business effects require dedicated idempotency/transactional boundaries.
 
-### 12.2. Timeout phải đặt ở từng lớp
+### 12.2. Timeouts Must Be Set at Every Layer
 
-| Timeout | Bảo vệ điều gì | Nếu quá ngắn | Nếu quá dài |
+| Timeout | Protects What | If Too Short | If Too Long |
 |---|---|---|---|
-| Handler timeout | DB/API/business processing | Rollback khi công việc vẫn có thể thành công | Shutdown kéo dài |
-| JMS send/receive timeout | Thread chờ broker | Exception sớm, retry cần kiểm soát | Thread bị giữ |
-| Graceful listener timeout | Chờ callback hoàn tất | Force shutdown khi còn in-flight | Deployment treo |
-| Artemis `graceful-shutdown-timeout` | Chờ client disconnect | Force disconnect client đang làm việc | Broker chờ quá lâu |
-| Kubernetes termination grace | Thời gian process tự dừng | SIGKILL khi chưa cleanup | Rollout chậm, pod cũ tồn tại lâu |
+| Handler timeout | DB/API/business processing | Rolls back work that could still succeed | Prolonged shutdown |
+| JMS send/receive timeout | Threads waiting on broker | Early exceptions, requires controlled retries | Threads held indefinitely |
+| Graceful listener timeout | Waiting for active callbacks to finish | Force shutdown while still in-flight | Deployment hangs |
+| Artemis `graceful-shutdown-timeout` | Waiting for clients to disconnect | Force-disconnects working clients | Broker waits too long |
+| Kubernetes termination grace | Time for process to stop cleanly | SIGKILL before cleanup | Slow rollouts, stale pods linger |
 
-Đừng đặt tất cả timeout cùng một con số. Grace deadline phải lớn hơn thời gian cần thiết cho listener stop + resource cleanup; handler timeout cần thấp hơn phần thời gian còn lại cho phép.
+Do not set every timeout to the same number. The grace deadline must exceed the time needed for listener stop + resource cleanup; handler timeouts must be shorter than the remaining allowed window.
 
-## 13. Topic và durable subscription khi consumer tạm dừng
+## 13. Topics and Durable Subscriptions When Consumers Pause
 
-Với queue, message chờ trong queue cho đến khi consumer nhận và ack. Với topic, cần quan tâm loại subscription:
+With queues, messages wait in the queue until a consumer receives and acks them. With topics, subscription type matters:
 
-- **Non-durable subscription:** subscriber offline có thể bỏ lỡ messages được publish trong thời gian offline.
-- **Durable subscription:** broker giữ messages cho subscription theo policy, dù consumer tạm ngắt.
-- **Shared durable subscription:** nhiều consumers có thể cùng xử lý một durable subscription tùy provider/JMS version.
+- **Non-durable subscription:** offline subscribers can miss messages published while offline.
+- **Durable subscription:** the broker retains messages for the subscription per policy, even when consumers temporarily disconnect.
+- **Shared durable subscription:** multiple consumers can share processing of a durable subscription depending on provider/JMS version.
 
-Khi shutdown một durable subscriber:
+When shutting down a durable subscriber:
 
-- Đóng consumer/connection đúng cách.
-- Giữ nguyên `clientID`/subscription identity theo cấu hình.
-- Không gọi `unsubscribe(subscriptionName)` nếu mục tiêu chỉ là tạm dừng subscriber.
-- Khi khởi động lại, tạo consumer lại trên durable subscription đó để nhận backlog.
+- Close consumers/connections properly.
+- Keep `clientID`/subscription identity intact per configuration.
+- Do not call `unsubscribe(subscriptionName)` if the intent is only to pause the subscriber.
+- Upon restart, recreate consumers on that durable subscription to receive the backlog.
 
-`unsubscribe()` là thao tác xóa durable subscription, có thể xóa backlog đang chờ theo semantics provider. Không dùng nó trong routine graceful shutdown.
+`unsubscribe()` deletes the durable subscription and may purge its waiting backlog per provider semantics. Never use it during routine graceful shutdown.
 
-Với Classic Virtual Topic, mỗi consumer group có queue riêng; shutdown một group giữ backlog ở queue của group đó. Với Artemis multicast, mỗi subscription queue có backlog và lifecycle riêng. Hãy theo dõi từng subscription queue khi drain.
+With Classic Virtual Topics, each consumer group has its own queue; shutting down one group retains backlog in that group's queue. With Artemis multicast, each subscription queue has its own backlog and lifecycle. Monitor each subscription queue while draining.
 
-## 14. Observability: biết khi nào thực sự đã drain
+## 14. Observability: Knowing When Drain Is Truly Complete
 
-Một log `Shutdown complete` không đủ. Cần metric và log cho từng phase.
+A `Shutdown complete` log line is not enough. Metrics and logs are needed for each phase.
 
-| Metric/log | Ý nghĩa | Điều kiện hoàn tất |
+| Metric/Log | Meaning | Completion Condition |
 |---|---|---|
-| `shutdown_phase` | RUNNING/QUIESCING/DRAINING/CLOSING/STOPPED | Đạt STOPPED |
-| `readiness` | Instance còn nhận request mới? | Not-ready trước khi stop listener |
-| `listener_active_count` | Listener callbacks đang chạy | Về 0 |
-| `inflight_business_count` | Business handlers đang xử lý | Về 0 |
-| `jms_transaction_in_progress` | Transaction chưa commit/rollback | Về 0 |
-| `jms_commit_total` | Số commit thành công | Không còn tăng sau stop |
-| `jms_rollback_total` | Số rollback | Được phân loại theo lý do |
-| `jms_commit_unknown_total` | Commit outcome chưa xác định | Được reconciliation |
-| `queue_message_count` | Backlog broker | Phù hợp với mục tiêu shutdown |
-| `queue_delivering_count` | Message đã dispatch chưa ack | Về 0 khi yêu cầu queue drain |
-| `consumer_count` | Consumer còn đăng ký | Giảm đúng số instance |
-| `redelivery_total` | Message được giao lại | Không tăng bất thường sau shutdown |
-| `shutdown_duration_seconds` | Thời gian từ signal tới stop | Trong grace budget |
-| `shutdown_deadline_exceeded_total` | Shutdown không kịp deadline | Có alert/runbook |
+| `shutdown_phase` | RUNNING/QUIESCING/DRAINING/CLOSING/STOPPED | Reaches STOPPED |
+| `readiness` | Is instance accepting new requests? | Not-ready before stopping listeners |
+| `listener_active_count` | Currently running listener callbacks | Drops to 0 |
+| `inflight_business_count` | Currently executing business handlers | Drops to 0 |
+| `jms_transaction_in_progress` | Uncommitted/unrolled-back transactions | Drops to 0 |
+| `jms_commit_total` | Successful commits | Stops increasing after stop |
+| `jms_rollback_total` | Rollbacks | Classified by reason |
+| `jms_commit_unknown_total` | Unknown commit outcomes | Reconciled |
+| `queue_message_count` | Broker backlog | Matches shutdown objective |
+| `queue_delivering_count` | Dispatched unacked messages | Drops to 0 when queue drain is required |
+| `consumer_count` | Registered consumers | Drops by expected instance count |
+| `redelivery_total` | Redelivered messages | No abnormal spike after shutdown |
+| `shutdown_duration_seconds` | Duration from signal to stop | Within grace budget |
+| `shutdown_deadline_exceeded_total` | Shutdown missed deadline | Covered by alert/runbook |
 
-### 14.1. Không đánh đồng queue rỗng với business work đã xong
+### 14.1. Do Not Equate an Empty Queue with Finished Business Work
 
-Queue có thể rỗng nhưng message đang nằm trong consumer prefetch/in-flight. Ngược lại, queue có backlog không nhất thiết là lỗi khi chỉ shutdown một consumer replica và các replicas khác vẫn tiếp tục xử lý.
+A queue can be empty while messages sit in consumer prefetch/in-flight buffers. Conversely, a queue holding backlog is not necessarily an error when shutting down only one consumer replica while remaining replicas keep processing.
 
-Với Artemis, xem `QueueControl.getMessageCount()` cùng `getDeliveringCount()` và application in-flight metrics. Với Classic, xem `QueueSize` và `InFlightCount` của destination MBean, cùng handler metrics. Số broker chỉ là một phần; transaction DB/API cần metric riêng.
+For Artemis, inspect `QueueControl.getMessageCount()` alongside `getDeliveringCount()` and application in-flight metrics. For Classic, inspect `QueueSize` and `InFlightCount` on the destination MBean alongside handler metrics. Broker numbers are only half the picture; DB/API transactions need their own metrics.
 
-## 15. Failure injection: kiểm thử shutdown trước khi áp dụng production
+## 15. Failure Injection: Testing Shutdown Before Production
 
-Chạy các phép thử sau trong môi trường lab/staging riêng.
+Run the following tests in a dedicated lab/staging environment.
 
-### Test 1 — Shutdown khi listener đang xử lý
+### Test 1 — Shutdown While Listener Is Processing
 
-1. Gửi message có handler delay 5 giây.
-2. Khi log `PROCESSING` xuất hiện, gửi SIGTERM/Ctrl+C.
-3. Quan sát `Connection.stop()` chờ callback.
-4. Xác minh log `COMMITTED` xuất hiện trước `LISTENER_STOPPED`.
-5. Xác minh message không bị redeliver nếu commit thành công.
+1. Send a message with a 5-second handler delay.
+2. When `PROCESSING` is logged, send SIGTERM/Ctrl+C.
+3. Observe `Connection.stop()` waiting for the callback.
+4. Verify `COMMITTED` is logged before `LISTENER_STOPPED`.
+5. Verify the message is not redelivered if commit succeeded.
 
-### Test 2 — Shutdown khi transaction chưa commit
+### Test 2 — Shutdown While Transaction Is Uncommitted
 
-1. Gửi message.
-2. Dừng process trước khi callback gọi `session.commit()`.
-3. Khởi động consumer mới.
-4. Xác minh message được redeliver và `JMSRedelivered`/delivery count phản ánh retry theo provider.
-5. Xác minh business side effect idempotent.
+1. Send a message.
+2. Stop the process before the callback calls `session.commit()`.
+3. Start a new consumer.
+4. Verify the message is redelivered and `JMSRedelivered`/delivery count reflects retry per provider.
+5. Verify business side effects are idempotent.
 
-### Test 3 — Pause queue trong lúc producer tiếp tục gửi
+### Test 3 — Pause Queue While Producers Keep Sending
 
-1. Gửi một batch message vào queue lab.
-2. Gọi `QueueViewMBean.pause()` của Classic hoặc `QueueControl.pause()` của Artemis.
-3. Producer tiếp tục gửi.
-4. Xác minh delivery dừng, backlog tăng.
-5. Gọi `resume()` và xác minh consumer tiếp tục nhận.
-6. Xác minh không có message bị purge/discard.
+1. Send a batch of messages to a lab queue.
+2. Call Classic `QueueViewMBean.pause()` or Artemis `QueueControl.pause()`.
+3. Keep producers sending.
+4. Verify delivery stops and backlog grows.
+5. Call `resume()` and verify consumers resume receiving.
+6. Verify no messages were purged/discarded.
 
-### Test 4 — Artemis address block
+### Test 4 — Artemis Address Block
 
-1. Gửi message bình thường.
-2. Gọi `AddressControl.block()`.
-3. Thử publish từ producer hiện có và producer mới.
-4. Quan sát producer bị chặn chờ credits theo cấu hình/client.
-5. Cho consumer drain queue.
-6. Gọi `unblock()` và xác minh producer gửi tiếp.
-7. Xác minh upstream có timeout/backpressure phù hợp, không giữ request threads vô hạn.
+1. Send messages normally.
+2. Call `AddressControl.block()`.
+3. Attempt to publish from existing and new producers.
+4. Observe producers blocking on credits per configuration/client.
+5. Let consumers drain the queue.
+6. Call `unblock()` and verify producers resume sending.
+7. Verify upstream has proper timeouts/backpressure rather than holding request threads indefinitely.
 
-### Test 5 — Artemis graceful shutdown timeout
+### Test 5 — Artemis Graceful Shutdown Timeout
 
-1. Bật `graceful-shutdown-enabled=true`.
-2. Giữ một client connection mở.
-3. Yêu cầu broker shutdown.
-4. Xác minh broker chờ client disconnect.
-5. Thử với timeout hữu hạn và xác minh broker force disconnect sau deadline.
-6. Kiểm tra message chưa ack được recover/redeliver.
+1. Enable `graceful-shutdown-enabled=true`.
+2. Keep a client connection open.
+3. Request broker shutdown.
+4. Verify the broker waits for the client to disconnect.
+5. Test with a finite timeout and verify the broker force-disconnects after the deadline.
+6. Verify unacked messages are recovered/redelivered.
 
-### Test 6 — Spring DMLC stop callback
+### Test 6 — Spring DMLC Stop Callback
 
-1. Chạy DMLC với 4 concurrent consumers.
-2. Tạo 4 message có handler delay.
-3. Gọi `stop(callback)`.
-4. Xác minh callback chỉ chạy khi listener processing đã dừng.
-5. Khởi động lại container trong lab và xác minh listener có thể đăng ký lại.
-6. Khi shutdown application thật, để Spring context destroy resource theo lifecycle.
+1. Run DMLC with 4 concurrent consumers.
+2. Produce 4 messages with a handler delay.
+3. Call `stop(callback)`.
+4. Verify the callback runs only after listener processing has stopped.
+5. Restart the container in lab and verify listeners re-register.
+6. During real application shutdown, let the Spring context destroy resources via lifecycle.
 
-### Test 7 — Commit response bị mất
+### Test 7 — Commit Response Lost
 
-1. Gây network interruption gần thời điểm `session.commit()`.
-2. Ghi lại `eventId`, JMS Message ID và DB business state.
-3. Không tự retry với business ID mới.
-4. Khởi động lại worker và đối chiếu inbox/idempotency.
-5. Xác minh business effect chỉ được ghi một lần dù message có thể redeliver.
+1. Trigger a network interruption right around `session.commit()`.
+2. Record `eventId`, JMS Message ID, and DB business state.
+3. Do not blindly retry with a new business ID.
+4. Restart the worker and reconcile inbox/idempotency.
+5. Verify the business effect was written only once even if the message redelivered.
 
-## 16. Bài tập tự kiểm chứng
+## 16. Self-Verification Exercises
 
-### Bài 1 — Connection.stop có chặn producer không?
+### Exercise 1 — Does Connection.stop Block Producers?
 
-Một connection dùng chung producer và consumer. App gọi `connection.stop()` rồi producer tiếp tục `send()` message. Điều gì xảy ra?
+A single connection is shared by a producer and a consumer. The app calls `connection.stop()` and then the producer calls `send()`. What happens?
 
-**Đáp án:** `stop()` tạm dừng delivery tới consumers của connection; khả năng send không bị ảnh hưởng. Muốn chặn producer phải dừng producer/app hoặc dùng broker ingress control.
+**Answer:** `stop()` pauses delivery to consumers on the connection; sending is unaffected. To block producers, stop the producer/app or use broker ingress controls.
 
-### Bài 2 — Đóng transacted session
+### Exercise 2 — Closing a Transacted Session
 
-Listener nhận message, thực hiện một phần xử lý rồi process đóng `Session` trước `commit()`. Message có bị ack không?
+A listener receives a message, runs partial processing, and the process closes `Session` before `commit()`. Is the message acknowledged?
 
-**Đáp án:** Không. Đóng transacted session phải rollback transaction đang dở; message có thể redeliver.
+**Answer:** No. Closing a transacted session must roll back the in-progress transaction; the message may be redelivered.
 
-### Bài 3 — MessageConsumer.close có tự rollback không?
+### Exercise 3 — Does MessageConsumer.close Auto-Rollback?
 
-Consumer đang nhận message trong transacted session. App gọi `consumer.close()` từ thread quản lý. Có chắc transaction rollback?
+A consumer is receiving a message in a transacted session. The app calls `consumer.close()` from a management thread. Does the transaction necessarily roll back?
 
-**Đáp án:** Không. Consumer close giải phóng consumer và đợi receive/listener đang chạy hoàn tất; transaction thuộc session. App vẫn có thể commit/rollback theo semantics session. Đóng session transacted mới rollback transaction còn dở.
+**Answer:** No. Consumer close releases the consumer and waits for active `receive`/listeners to finish; transactions belong to the session. The app can still commit/rollback per session semantics. Only closing the transacted session rolls back an in-progress transaction.
 
-### Bài 4 — Artemis queue pause
+### Exercise 4 — Artemis Queue Pause
 
-`QueueControl.pause()` được gọi nhưng producer tiếp tục gửi message. Queue có nhận message mới không?
+`QueueControl.pause()` is called while producers keep sending messages. Does the queue accept new messages?
 
-**Đáp án:** Có. Queue pause ngừng delivery, nhưng queue vẫn nhận message được route tới nó. Backlog có thể tăng.
+**Answer:** Yes. Queue pause halts delivery, yet the queue still accepts messages routed to it. Backlog can grow.
 
-### Bài 5 — Artemis address pause và block
+### Exercise 5 — Artemis Address Pause vs. Block
 
-Muốn chặn producer để drain queue, nên chọn `AddressControl.pause()` hay `AddressControl.block()`?
+To block producers while draining a queue, should you choose `AddressControl.pause()` or `AddressControl.block()`?
 
-**Đáp án:** `block()` ngừng cấp producer credits cho producer hiện tại và mới; queue vẫn có thể tiếp tục deliver message để drain. `pause()` dừng delivery của các queue bound vào address nhưng vẫn nhận message.
+**Answer:** `block()` stops issuing producer credits to existing and new producers; queues can keep delivering messages to drain. `pause()` halts delivery on queues bound to the address while still accepting messages.
 
-### Bài 6 — Classic QueueViewMBean.pause
+### Exercise 6 — Classic QueueViewMBean.pause
 
-Queue đã pause dispatch, `QueueSize` vẫn tăng. Có phải pause bị lỗi?
+A queue's dispatch is paused, yet `QueueSize` keeps rising. Is pause broken?
 
-**Đáp án:** Không. Classic pause chỉ pause dispatch tới consumers; producer vẫn có thể enqueue message mới.
+**Answer:** No. Classic pause only pauses dispatch to consumers; producers can still enqueue new messages.
 
-### Bài 7 — Broker graceful shutdown Artemis
+### Exercise 7 — Artemis Broker Graceful Shutdown
 
-`graceful-shutdown-enabled=true`, `graceful-shutdown-timeout=-1`. Một client không bao giờ đóng connection. Broker có dừng không?
+`graceful-shutdown-enabled=true`, `graceful-shutdown-timeout=-1`. One client never closes its connection. Does the broker stop?
 
-**Đáp án:** Có thể chờ vô hạn. `-1` là không giới hạn; đặt timeout hữu hạn nếu vận hành cần deadline.
+**Answer:** It may wait indefinitely. `-1` means unlimited; configure a finite timeout if operations require a deadline.
 
-### Bài 8 — Topic durable subscriber
+### Exercise 8 — Topic Durable Subscriber
 
-App dừng durable subscriber và gọi `unsubscribe()`. Khi khởi động lại, backlog cũ còn không?
+An app stops a durable subscriber and calls `unsubscribe()`. When it restarts, does the old backlog remain?
 
-**Đáp án:** Không thể giả định còn; unsubscribe xóa durable subscription và backlog của subscription đó theo provider semantics. Routine pause/shutdown chỉ nên close consumer/connection, giữ subscription.
+**Answer:** You cannot assume it remains; `unsubscribe` removes the durable subscription and its backlog per provider semantics. Routine pause/shutdown should only close consumers/connections while preserving the subscription.
 
-### Bài 9 — Queue rỗng nhưng handler còn chạy
+### Exercise 9 — Empty Queue While Handlers Still Run
 
-Queue depth bằng 0, `InFlightCount=4`, app có 4 callback đang xử lý. Có thể tắt process ngay?
+Queue depth is 0, `InFlightCount=4`, and the app has 4 active callbacks processing. Can the process be terminated immediately?
 
-**Đáp án:** Không nếu muốn graceful drain. Phải chờ callbacks hoàn tất, commit/rollback và xác minh in-flight về 0 hoặc hết grace deadline.
+**Answer:** Not if you want a graceful drain. Wait for callbacks to finish, commit/rollback, and verify in-flight reaches 0 or the grace deadline expires.
 
-### Bài 10 — Database commit thành công, JMS commit chưa rõ
+### Exercise 10 — Database Commit Succeeded, JMS Commit Uncertain
 
-Consumer ghi DB xong nhưng mất kết nối khi gọi `session.commit()`. Có thể kết luận message không redeliver?
+A consumer finishes writing to the DB, then loses connection while calling `session.commit()`. Can you conclude the message will not redeliver?
 
-**Đáp án:** Không. Commit outcome có thể chưa xác định; broker có thể redeliver nếu transaction chưa được commit. Dùng stable event ID và inbox/idempotency để tránh duplicate business effect.
+**Answer:** No. The commit outcome may be unknown; the broker may redeliver if the transaction was not committed. Use a stable `eventId` and inbox/idempotency to prevent duplicate business effects.
 
-## 17. Checklist vận hành
+## 17. Operations Checklist
 
-- [ ] Có trạng thái lifecycle rõ: RUNNING → QUIESCING → DRAINING → CLOSING → STOPPED.
-- [ ] Đã ngừng ingress upstream trước khi kỳ vọng backlog drain.
-- [ ] Hiểu `Connection.stop()` chỉ dừng delivery; producer send vẫn có thể hoạt động.
-- [ ] Gọi `Connection.stop()` từ thread điều phối, không gọi từ listener của chính connection.
-- [ ] Đặt timeout cho handler, DB/API và grace period.
-- [ ] Listener commit transaction khi xử lý thành công và rollback khi lỗi có thể retry.
-- [ ] Biết đóng transacted session sẽ rollback transaction chưa commit.
-- [ ] Không đóng session/connection do Spring listener container sở hữu bằng code bên ngoài.
-- [ ] Với Classic, phân biệt `QueueViewMBean.pause()` và `BrokerService.stopGracefully()`.
-- [ ] Với Artemis, phân biệt `QueueControl.pause()`, `AddressControl.pause()`, `AddressControl.block()` và queue disable.
-- [ ] Artemis `graceful-shutdown-timeout` có giá trị hữu hạn theo SLA, tránh mặc định chờ vô hạn trong môi trường cần deadline.
-- [ ] Không unsubscribe durable subscription khi chỉ muốn tạm dừng consumer.
-- [ ] Có metrics in-flight, transaction, redelivery, queue delivering, drain duration và deadline exceeded.
-- [ ] Có idempotency/inbox cho side effect đã commit trước JMS ack.
-- [ ] Đã chạy test shutdown trong callback, transaction chưa commit, producer block và broker restart ở staging.
+- [ ] Explicit lifecycle states exist: RUNNING → QUIESCING → DRAINING → CLOSING → STOPPED.
+- [ ] Upstream ingress is stopped before expecting backlogs to drain.
+- [ ] Understood that `Connection.stop()` only halts delivery; producer sends can still operate.
+- [ ] `Connection.stop()` is called from a coordinator thread, not from a listener on that same connection.
+- [ ] Timeouts set for handlers, DB/APIs, and grace periods.
+- [ ] Listeners commit transactions on success and roll back on retryable errors.
+- [ ] Understood that closing a transacted session rolls back uncommitted transactions.
+- [ ] External code never closes sessions/connections owned by a Spring listener container.
+- [ ] For Classic, distinguished `QueueViewMBean.pause()` from `BrokerService.stopGracefully()`.
+- [ ] For Artemis, distinguished `QueueControl.pause()`, `AddressControl.pause()`, `AddressControl.block()`, and queue disable.
+- [ ] Artemis `graceful-shutdown-timeout` has a finite value per SLA, avoiding infinite wait defaults where deadlines are required.
+- [ ] Durable subscriptions are never unsubscribed when merely pausing consumers.
+- [ ] Metrics exist for in-flight, transactions, redeliveries, queue delivering, drain duration, and deadline exceeded.
+- [ ] Idempotency/inbox covers side effects committed prior to JMS ack.
+- [ ] Tested shutdown mid-callback, uncommitted transactions, producer blocks, and broker restarts in staging.
 
-## 18. Kết luận kỹ thuật
+## 18. Technical Conclusion
 
-**Graceful shutdown là một giao thức điều phối giữa application, JMS client và broker.**
+**Graceful shutdown is a coordination protocol across the application, JMS client, and broker.**
 
-- Dừng ingress để không tạo thêm công việc mới.
-- Dừng delivery để worker không bắt đầu thêm callback.
-- Chờ callback hiện hành kết thúc và commit/rollback transaction.
-- Đóng consumer/session/connection theo đúng quyền sở hữu.
-- Chỉ dừng broker khi policy HA, backlog và connection lifecycle đã được kiểm tra.
+- Stop ingress to avoid creating new work.
+- Stop delivery so workers do not start additional callbacks.
+- Wait for active callbacks to finish and commit/roll back transactions.
+- Close consumers/sessions/connections respecting ownership.
+- Stop the broker only once HA policy, backlog, and connection lifecycles are verified.
 
-Với **ActiveMQ Classic**, `QueueViewMBean.pause()` ngừng dispatch; `BrokerService.stopGracefully()` có logic dừng connector và đợi queue pending được forward theo topology failover cụ thể. Với **Artemis**, `QueueControl.pause()` dừng delivery, `AddressControl.block()` chặn producer credits để quiesce ingress, còn `graceful-shutdown-enabled` chờ client disconnect trước khi server dừng.
+With **ActiveMQ Classic**, `QueueViewMBean.pause()` halts dispatch; `BrokerService.stopGracefully()` stops a connector and waits for pending queues to forward under specific failover topologies. With **Artemis**, `QueueControl.pause()` pauses delivery, `AddressControl.block()` stops producer credits to quiesce ingress, and `graceful-shutdown-enabled` waits for client disconnects before stopping the server.
 
-Trong mọi trường hợp, **không lấy queue depth bằng 0 hoặc log shutdown complete làm bằng chứng mọi nghiệp vụ đã hoàn tất**. Phải xác minh in-flight callback, transaction outcome, business state và redelivery sau restart.
+In every case, **never treat queue depth 0 or a shutdown-complete log as proof that all business work finished**. Verify in-flight callbacks, transaction outcomes, business state, and redeliveries after restart.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-1. [Jakarta Messaging 3.1 — Connection API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/connection) — `Connection.stop()`, `start()`, `close()` và semantics pause delivery.
-2. [Jakarta Messaging 3.1 — Session API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/session) — transaction, commit/rollback và rollback khi close transacted session.
-3. [Jakarta Messaging 3.1 — MessageConsumer API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/messageconsumer) — `receive()`, `close()` và chờ receive/listener đang chạy.
-4. [Jakarta Messaging 3.1 Specification — Closing a Connection and Session](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html) — shutdown ordering, pending receive, listener completion và transaction rollback.
-5. [Spring Framework 6.2 — DefaultMessageListenerContainer](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/jms/listener/DefaultMessageListenerContainer.html) — `stop(Runnable)`, callback sau khi listener processing dừng và lifecycle.
+1. [Jakarta Messaging 3.1 — Connection API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/connection) — `Connection.stop()`, `start()`, `close()`, and delivery pause semantics.
+2. [Jakarta Messaging 3.1 — Session API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/session) — transactions, commit/rollback, and rollback on closing a transacted session.
+3. [Jakarta Messaging 3.1 — MessageConsumer API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/messageconsumer) — `receive()`, `close()`, and waiting for running receives/listeners.
+4. [Jakarta Messaging 3.1 Specification — Closing a Connection and Session](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html) — shutdown ordering, pending receives, listener completion, and transaction rollback.
+5. [Spring Framework 6.2 — DefaultMessageListenerContainer](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/jms/listener/DefaultMessageListenerContainer.html) — `stop(Runnable)`, post-stop callback, and lifecycle.
 6. [ActiveMQ Classic — QueueViewMBean API](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/broker/jmx/QueueViewMBean.html) — `pause()`, `resume()`, `isPaused()`.
 7. [ActiveMQ Classic — BrokerService API](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/broker/BrokerService.html) — `stopGracefully(connectorName, queueName, timeout, pollInterval)`.
-8. [ActiveMQ Classic — Unix Shell Script](https://activemq.apache.org/components/classic/documentation/unix-shell-script) — `activemq stop`, shutdown task và process fallback timeout.
-9. [ActiveMQ Artemis — Management API](https://artemis.apache.org/components/artemis/documentation/latest/management.html) — `QueueControl.pause/resume`, `AddressControl.pause/resume/block/unblock`, acceptor và broker management.
-10. [ActiveMQ Artemis — Graceful Server Shutdown](https://artemis.apache.org/components/artemis/documentation/latest/graceful-shutdown.html) — `graceful-shutdown-enabled` và `graceful-shutdown-timeout`.
+8. [ActiveMQ Classic — Unix Shell Script](https://activemq.apache.org/components/classic/documentation/unix-shell-script) — `activemq stop`, shutdown task, and process fallback timeout.
+9. [ActiveMQ Artemis — Management API](https://artemis.apache.org/components/artemis/documentation/latest/management.html) — `QueueControl.pause/resume`, `AddressControl.pause/resume/block/unblock`, acceptors, and broker management.
+10. [ActiveMQ Artemis — Graceful Server Shutdown](https://artemis.apache.org/components/artemis/documentation/latest/graceful-shutdown.html) — `graceful-shutdown-enabled` and `graceful-shutdown-timeout`.

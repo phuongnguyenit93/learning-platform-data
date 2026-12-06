@@ -1,20 +1,20 @@
-# Ghi lại quyết định thiết kế cùng giả định và đánh đổi đã lựa chọn
+# Recording Design Decisions Along with Selected Assumptions and Trade-Offs
 
-Một công ty vận hành hệ thống thương mại điện tử với nhiều thành phần: kênh bán hàng gửi đơn đến **Order API**, hệ thống **Inventory** giữ tồn kho, **Payment** ghi nhận thanh toán, **ERP** lập chứng từ, còn **CRM** lưu thông tin khách hàng. Khi nhận đơn, nhóm Order API phải quyết định nên gọi Inventory đồng bộ rồi mới trả lời, hay nhận yêu cầu trước và xử lý bất đồng bộ. Nếu chỉ nói “dùng queue cho dễ mở rộng”, nhóm khác không biết giả định nào khiến lựa chọn đó đúng, điều gì phải đánh đổi, và khi nào cần xem lại.
+A company runs an e-commerce platform with multiple components: sales channels submit orders to the **Order API**, **Inventory** reserves stock, **Payment** captures payments, **ERP** creates accounting documents, and **CRM** stores customer profiles. When accepting an order, the Order API team must decide whether to call Inventory synchronously before responding, or accept requests first and process asynchronously. Saying only "use a queue for scalability" leaves other teams unaware of which assumptions made that choice right, what had to be traded off, and when to revisit it.
 
-Sáu tháng sau, tỷ lệ lỗi Inventory tăng, đối tác hỏi tại sao `POST /orders` trả `202` chứ không phải `201`, vận hành không biết tìm trạng thái đơn ở đâu, còn nhóm ERP thấy event đến hai lần. Những tranh luận ban đầu bị quên, tài liệu API chỉ mô tả endpoint đang có. **Quyết định thiết kế đã tồn tại trong code nhưng lý do quyết định không còn được ghi lại.**
+Six months later, Inventory error rates climb, partners ask why `POST /orders` returns `202` instead of `201`, operations does not know where to look up order status, and the ERP team sees duplicate events. Original debates are forgotten, and API docs describe only the endpoints that exist. **The design decision lives in code, yet the reasoning behind it is lost.**
 
-Một **bản ghi quyết định thiết kế** (*design decision record*, thường dùng dạng *Architecture Decision Record* — ADR) giúp duy trì ngữ cảnh đó. Bản ghi phải trả lời tối thiểu: **vấn đề nào cần giải quyết, những sự thật/ràng buộc nào đã biết, những giả định nào chưa kiểm chứng, các phương án nào được cân nhắc, vì sao chọn một phương án, đổi lấy điều gì, ai chịu trách nhiệm, và tín hiệu nào buộc xem xét lại**.
+A **design decision record** (commonly structured as an *Architecture Decision Record* — ADR) preserves that context. At minimum, it must answer: **what problem needs solving, which facts and constraints are known, which assumptions remain unverified, what alternatives were weighed, why one option was picked, what is traded away, who owns consequences, and what signals force reconsideration**.
 
-Bài thuộc chương **Thiết kế API tại ranh giới nhiều hệ thống** của module **INTEGRATION_API_FUNDAMENTALS**. Module xây nền tảng thiết kế API như hợp đồng giao tiếp giữa các hệ thống, từ mô hình request–response, dữ liệu trao đổi và HTTP đến lỗi, phiên bản, khả năng tương thích, bảo mật, độ tin cậy và hiệu năng. Ở đây, chúng ta tập trung vào kỹ năng **ghi lại cách đi đến hợp đồng đó**, chứ không chỉ mô tả kết quả cuối cùng.
+This lesson belongs to the **Designing APIs at Multi-System Boundaries** chapter of module **INTEGRATION_API_FUNDAMENTALS**. The module builds the foundation of APIs as communication contracts between systems—from request–response, exchange data, and HTTP to errors, versioning, compatibility, security, reliability, and performance. Here we focus on **documenting how you arrived at that contract**, rather than merely describing the final artifact.
 
-> **Nguyên tắc:** Một quyết định tốt không nhất thiết là lựa chọn có ít nhược điểm nhất. Đó là lựa chọn **phù hợp mục tiêu và ràng buộc tại một thời điểm**, có **giả định kiểm chứng được**, **đánh đổi được thừa nhận**, **hệ quả có người sở hữu** và **điều kiện xem xét lại**.
+> **Principle:** A good decision is not necessarily the one with the fewest downsides. It is the choice **best aligned with goals and constraints at a point in time**, supported by **testable assumptions**, **acknowledged trade-offs**, **owned consequences**, and **review triggers**.
 
-Các tổ chức, hostname, tỷ lệ lỗi, ngân sách thời gian, số lượng đơn và mốc ngày sau đây là **giả định dùng cho bài học**, không phải kết quả đo từ hệ thống thực hay khuyến nghị cố định cho mọi API.
+All organizations, hostnames, error rates, time budgets, order volumes, and dates below are **hypothetical examples for learning**, not measurements from a real system or fixed recommendations for every API.
 
-## 1. Vì sao cần lưu lý do chứ không chỉ lưu bản đặc tả?
+## 1. Why Record Reasoning Instead of Only Specifications?
 
-Một file OpenAPI có thể nói:
+An OpenAPI file might state:
 
 ```yaml
 paths:
@@ -22,54 +22,54 @@ paths:
     post:
       responses:
         "202":
-          description: Yêu cầu đã được chấp nhận để xử lý tiếp
+          description: Request accepted for further processing
 ```
 
-Nhưng nó không tự trả lời:
+Yet it never answers:
 
-- Vì sao chọn `202 Accepted` thay vì `201 Created`?
-- Khi downstream Inventory không hoạt động, API vẫn nhận đơn chứ?
-- Ai sở hữu việc xử lý queue, dead-letter và retry?
-- Một lệnh có thể được giao nhiều lần thì tránh tạo trùng đơn thế nào?
-- Client sẽ theo dõi `status` bằng polling hay nhận webhook?
-- Những khách hàng nào bị ảnh hưởng nếu từ đồng bộ chuyển sang bất đồng bộ?
-- Bằng chứng nào cho thấy lựa chọn cải thiện độ tin cậy?
-- Khi nào quyết định cần sửa hoặc đảo ngược?
+- Why choose `202 Accepted` over `201 Created`?
+- When Inventory is down, does the API still accept orders?
+- Who owns queues, dead-letter handling, and retries?
+- When a command can be delivered multiple times, how are duplicate orders prevented?
+- Do clients track `status` via polling or webhooks?
+- Which clients are impacted by shifting from synchronous to asynchronous?
+- What evidence shows this choice improves reliability?
+- When must the decision be revised or reversed?
 
-**Đặc tả API mô tả hợp đồng hiện hành; bản ghi quyết định mô tả lý do và hệ quả của lựa chọn hợp đồng đó.** Hai tài liệu bổ sung cho nhau, không thay thế nhau.
+**API specs describe the active contract; decision records explain why that contract was chosen and its consequences.** Both artifacts complement rather than replace each other.
 
-### 1.1. Một quyết định có nhiều người đọc
+### 1.1. One Decision Has Multiple Readers
 
-| Người đọc | Điều họ cần biết từ quyết định |
+| Reader | What They Need from the Record |
 | --- | --- |
-| Consumer/đối tác | Hành vi, giới hạn, trách nhiệm retry và migration |
-| API owner | Tiêu chí thành công, ranh giới cam kết, tính tương thích |
-| Backend engineer | Hợp đồng giữa các service, lựa chọn đồng bộ/bất đồng bộ |
-| Security reviewer | Ranh giới tin cậy, dữ liệu nhạy cảm, xác thực và phân quyền |
-| SRE/operations | Failure modes, observability, SLO, playbook và chủ sở hữu |
-| QA/contract tester | Các giả định cần kiểm chứng và acceptance criteria |
-| Product/business owner | Ảnh hưởng tới trải nghiệm người dùng và tính đúng đắn nghiệp vụ |
-| Người kế nhiệm | Vì sao mã nguồn hiện tại không dùng phương án tưởng như đơn giản hơn |
+| Consumers/partners | Behavior, limits, retry duties, and migration impacts |
+| API owner | Success criteria, commitment boundaries, compatibility |
+| Backend engineers | Inter-service contracts, sync vs. async choices |
+| Security reviewers | Trust boundaries, sensitive data, authn and authz |
+| SRE/operations | Failure modes, observability, SLOs, playbooks, and owners |
+| QA/contract testers | Assumptions needing validation and acceptance criteria |
+| Product/business owners | Impact on user experience and business correctness |
+| Future maintainers | Why code avoided a seemingly simpler approach |
 
-Một ADR nên **đủ ngắn để đọc trong một phiên review**, nhưng đủ cụ thể để không cần hỏi lại nhóm thiết kế về những điều trọng yếu.
+An ADR should be **concise enough to read in one review session**, yet specific enough that readers need not track down the original authors for critical rationale.
 
-### 1.2. Khi nào nên viết một bản ghi riêng?
+### 1.2. When Should You Write a Dedicated Record?
 
-Viết ADR nếu quyết định có ít nhất một đặc điểm:
+Write an ADR if a decision exhibits at least one trait:
 
-- Thay đổi **hợp đồng công khai**: status HTTP, representation, error code, event schema, pagination hoặc version.
-- Ảnh hưởng **nhiều team**, ranh giới trách nhiệm hoặc thứ tự triển khai.
-- Đánh đổi đáng kể về latency, availability, tính nhất quán, dữ liệu, chi phí.
-- Tạo **ràng buộc khó đảo ngược**: mô hình ID, nguồn dữ liệu chuẩn, protocol, data ownership.
-- Tác động security/compliance: token propagation, PII, audit, quyền truy cập.
-- Phụ thuộc **giả định chưa kiểm chứng** hoặc một service bên ngoài.
-- Có tranh luận nhiều phương án và cần tránh ra quyết định lại không có bối cảnh.
+- Changes a **public contract**: HTTP statuses, representations, error codes, event schemas, pagination, or versions.
+- Impacts **multiple teams**, responsibility boundaries, or deployment sequences.
+- Involves major trade-offs in latency, availability, consistency, data integrity, or cost.
+- Creates **hard-to-reverse commitments**: ID models, systems of record, protocols, data ownership.
+- Affects security/compliance: token propagation, PII, auditing, access controls.
+- Depends on **unverified assumptions** or an external service.
+- Sparked multi-option debate where re-litigating without context must be avoided.
 
-Không cần ADR riêng cho từng biến, mỗi dòng comment hoặc đổi format thuần túy không làm thay đổi hành vi/hợp đồng. Nhưng **“nhỏ về số dòng code” không có nghĩa nhỏ về hậu quả**: đổi `totalAmount` từ number sang string hoặc bỏ `Idempotency-Key` có thể là quyết định lớn.
+No separate ADR is needed for variable names, comments, or formatting changes that preserve behavior and contracts. Yet **"small line count" does not equal small impact**: flipping `totalAmount` from number to string or dropping `Idempotency-Key` can be a major decision.
 
-## 2. Một tình huống xuyên suốt: tạo đơn qua nhiều hệ thống
+## 2. Running Example: Creating Orders Across Multiple Systems
 
-Giả sử kênh bán hàng gọi:
+Suppose a sales channel calls:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -87,9 +87,9 @@ Idempotency-Key: 729d8e21-5fc0-4a2a-813c-400a4e467ab0
 }
 ```
 
-Để **xác nhận đơn có thể thực hiện**, Order Service cần biết Inventory có đủ hàng. Payment và ERP có các công đoạn tiếp theo. Có ít nhất hai thiết kế:
+To **confirm the order can proceed**, Order Service needs Inventory to verify stock availability. Payment and ERP run downstream steps afterward. There are at least two designs:
 
-**Phương án A — đồng bộ:**
+**Option A — synchronous:**
 
 ```mermaid
 sequenceDiagram
@@ -100,10 +100,10 @@ sequenceDiagram
     C->>O: POST /orders
     O->>I: Reserve stock (sync)
     I-->>O: Reserved / rejected
-    O-->>C: 201 Created hoặc lỗi phù hợp
+    O-->>C: 201 Created or appropriate error
 ```
 
-**Phương án B — tiếp nhận bất đồng bộ:**
+**Option B — asynchronous acceptance:**
 
 ```mermaid
 sequenceDiagram
@@ -116,7 +116,7 @@ sequenceDiagram
     C->>O: POST /orders + idempotency key
     O->>Q: Persist accepted command / outbox
     O-->>C: 202 Accepted + operation URI
-    Q-->>W: Deliver command (có thể lặp)
+    Q-->>W: Deliver command (may repeat)
     W->>I: Reserve stock
     I-->>W: Reservation result
     W->>W: Update operation outcome
@@ -124,304 +124,304 @@ sequenceDiagram
     O-->>C: pending/succeeded/failed
 ```
 
-Hai thiết kế đều có thể hợp lý. A đơn giản hơn ở góc nhìn client và phản hồi outcome sớm, nhưng request phụ thuộc vào độ trễ/availability của Inventory. B có thể cô lập một phần lỗi tạm thời, nhưng cần **operation resource, trạng thái, retention, idempotency, retry, queue monitoring và xử lý thất bại về sau**.
+Both designs can make sense. A is simpler for clients and surfaces outcomes immediately, yet binds request latency and availability to Inventory. B isolates transient outages, yet requires **operation resources, states, retention, idempotency, retries, queue monitoring, and deferred failure handling**.
 
-ADR sẽ làm rõ **vì sao A hoặc B được chọn trong bối cảnh cụ thể**.
+The ADR explains **why A or B was chosen in this specific context**.
 
-### 2.1. Ranh giới và quyền sở hữu dữ liệu
+### 2.1. Boundaries and Data Ownership
 
-| Khái niệm | System of record giả định | Rủi ro nếu không ghi rõ |
+| Concept | Hypothetical System of Record | Risk If Undocumented |
 | --- | --- | --- |
-| Đơn hàng | Orders | ERP và Orders tạo hai ID không có mapping |
-| Tồn kho và reservation | Inventory | Orders “trừ tồn” cục bộ rồi lệch dữ liệu |
-| Thanh toán | Payment | Client nhận `success` khi tiền chưa được xác nhận |
-| Hồ sơ khách hàng | CRM hoặc Customer Service | Dữ liệu PII được sao chép không kiểm soát |
-| Khả năng tiếp nhận lệnh | Orders/queue | `202` được trả trước khi command được lưu bền vững |
-| Trạng thái xử lý | Orders operation store | Client không biết kết quả sau timeout |
+| Orders | Orders | ERP and Orders mint two unmapped IDs |
+| Stock and reservations | Inventory | Orders deducts local counts causing stock drift |
+| Payments | Payment | Client gets `success` before money settles |
+| Customer profiles | CRM or Customer Service | PII duplicated uncontrollably |
+| Command admission | Orders/queue | `202` returned before command is durably stored |
+| Processing state | Orders operation store | Clients lose outcome visibility after timeouts |
 
-Đây là **phân công mẫu** để suy nghĩ, không phải mô hình chuẩn áp dụng cho mọi doanh nghiệp. Quyết định thiết kế phải ghi **owner thật** của tổ chức, kể cả người chịu trách nhiệm đổi schema/event và xử lý incident.
+This is a **sample assignment** for thinking through boundaries, not a universal template. Real ADRs must name **actual organizational owners**, including who owns schema/event updates and incident response.
 
-## 3. Phân biệt sự thật, ràng buộc, giả định và ý kiến
+## 3. Distinguish Facts, Constraints, Assumptions, and Opinions
 
-Phần dễ gây sai lệch nhất của một ADR là trình bày **niềm tin chưa xác minh như một sự thật**. Hãy phân loại mỗi tiền đề:
+The easiest way an ADR misleads readers is presenting **unverified beliefs as facts**. Classify every premise:
 
-| Loại | Câu ví dụ | Cần làm gì? |
+| Category | Example Statement | Required Action |
 | --- | --- | --- |
-| **Sự thật đã kiểm chứng** | “Theo phép đo tải 7 ngày, p95 Inventory là 450 ms ở mức X RPS” | Ghi nguồn, thời điểm, môi trường và cách đo |
-| **Ràng buộc bắt buộc** | “Đơn hàng không được commit khi token không có quyền với tenant” | Gắn owner/policy và test |
-| **Yêu cầu kinh doanh** | “Consumer cần biết đã tiếp nhận đơn trong 300 ms ở p95” | Ghi người duyệt, phạm vi và SLA/SLO |
-| **Giả định** | “Queue có thể xử lý 10 lần tải giờ cao điểm” | Đánh dấu chưa kiểm chứng, lập load test |
-| **Đánh giá/ý kiến** | “Polling dễ tích hợp hơn webhook với tập khách hàng hiện tại” | Nêu cơ sở khảo sát và phương án đối lập |
-| **Quyết định** | “Chọn `202` + operation resource cho v2” | Ghi status, ngày, người phê duyệt |
-| **Câu hỏi còn mở** | “Thời hạn lưu kết quả operation bao lâu?” | Có owner, hạn giải quyết, tác động nếu chưa chốt |
+| **Verified fact** | "Under a 7-day load test, Inventory p95 was 450 ms at X RPS" | Cite source, timestamp, environment, and method |
+| **Hard constraint** | "Orders must never commit when the token lacks tenant permissions" | Link owner/policy and tests |
+| **Business requirement** | "Consumers need order acknowledgment within 300 ms at p95" | Record approver, scope, and SLA/SLO |
+| **Assumption** | "Queue can absorb 10× peak load" | Flag unverified; schedule load test |
+| **Judgment/opinion** | "Polling is easier to integrate than webhooks for current clients" | Cite survey basis and counter-arguments |
+| **Decision** | "Select `202` + operation resource for v2" | Record status, date, and approvers |
+| **Open question** | "How long must operation results be retained?" | Assign owner, due date, and unresolved impact |
 
-**Một giả định có thể hợp lý nhưng chưa phải bằng chứng.** Viết `assumption` với độ tin cậy, thời hạn kiểm chứng và tác động nếu sai, thay vì giấu trong câu “chúng ta biết rằng...”.
+**An assumption may sound reasonable without being proof.** Document each `assumption` with confidence, verification deadline, and blast radius if wrong, instead of hiding it inside "we all know that..."
 
-### 3.1. Ví dụ thay cách viết một tiền đề
+### 3.1. Example of Rewriting a Premise
 
-Kém:
+Weak:
 
-> Inventory luôn trả nhanh, nên gọi đồng bộ không ảnh hưởng latency.
+> Inventory always responds fast, so synchronous calls won't hurt latency.
 
-Tốt hơn:
+Better:
 
-> **ASSUMPTION-INV-01:** Ở lưu lượng dự kiến, p95 Inventory reservation không quá 250 ms trong 99% cửa sổ 15 phút. Chưa có load test đủ peak. Nếu sai, `POST /orders` có nguy cơ vượt budget 700 ms; SRE và Inventory team sẽ đo trong môi trường staging tương đương trước khi chốt rollout.
+> **ASSUMPTION-INV-01:** Under expected traffic, Inventory reservation p95 stays ≤ 250 ms across 99% of 15-minute windows. No peak load test run yet. If false, `POST /orders` risks breaching its 700 ms budget; SRE and Inventory team will benchmark in a production-like staging setup before rollout sign-off.
 
-Điểm mạnh là giả định có **giá trị quan sát**, **cách thử**, **rủi ro** và **người sở hữu**. Không bắt buộc phải dùng đúng cú pháp mã như ví dụ; điều quan trọng là nó có thể truy vết.
+The strength here is **observable metrics**, **test method**, **risk**, and **owner**. You do not need this exact ID syntax; what matters is traceability.
 
-### 3.2. Ràng buộc không đồng nghĩa phương án
+### 3.2. Constraints Are Not Solutions
 
-“Không lưu số thẻ thanh toán trong Orders” là **ràng buộc**. “Gọi Payment API qua mTLS” có thể là **phương án thiết kế** để đáp ứng một số yêu cầu bảo mật. Nếu trộn chúng, nhóm dễ loại các giải pháp thay thế hợp lệ (token-based workload identity, gateway, network segmentation...) dù chúng có thể đạt ràng buộc theo chính sách.
+"Never store payment card numbers in Orders" is a **constraint**. "Call Payment API over mTLS" is a **design option** addressing certain security goals. Mixing them causes teams to reject valid alternatives (workload identity tokens, gateways, network segmentation, etc.) that could satisfy the same constraint under policy.
 
-Ghi rõ **điều không được vi phạm** và **cách cụ thể đã chọn để đáp ứng**.
+Separate **what must never be violated** from **how you chose to satisfy it**.
 
-## 4. Mẫu cấu trúc của một bản ghi quyết định
+## 4. Structure Template for a Decision Record
 
-Một ADR không cần dài cố định, nhưng với API đa hệ thống nên có các trường sau:
+An ADR need not have a rigid length, yet for multi-system APIs should cover:
 
-| Phần | Nội dung cần ghi |
+| Section | Content to Record |
 | --- | --- |
-| **ID và tiêu đề** | Ví dụ `ADR-014: Tiếp nhận tạo đơn bất đồng bộ`, tránh tên mơ hồ |
-| **Trạng thái** | Proposed / Accepted / Superseded / Rejected hoặc quy ước tương đương |
-| **Ngày và người chịu trách nhiệm** | Thời điểm quyết định, owner, reviewers/approvers |
-| **Phạm vi** | API/version/operations/systems/tenants/nhóm consumer bị ảnh hưởng |
-| **Bối cảnh** | Vấn đề, tác nhân, hiện trạng, failure scenario |
-| **Mục tiêu và không-mục tiêu** | Điều cần tối ưu, điều bài toán chưa giải quyết |
-| **Sự thật và ràng buộc** | Số đo, quy định, hợp đồng còn hỗ trợ |
-| **Giả định** | ID, confidence, cách kiểm chứng, deadline |
-| **Các phương án** | Phương án chọn và **lựa chọn đã từ chối**, công bằng về mặt mô tả |
-| **Tiêu chí đánh giá** | Latency, availability, consistency, UX, security, cost, complexity |
-| **Quyết định và lý do** | Chọn gì, vì sao, trong điều kiện nào |
-| **Đánh đổi và hệ quả** | Lợi ích, nhược điểm, rủi ro còn lại, trách nhiệm mới |
-| **Tác động hợp đồng API** | Status, schema, errors, version, retries, idempotency, docs |
-| **Kiểm chứng** | Benchmarks, contract tests, threat review, rollout gate |
-| **Quan sát và điều kiện xem lại** | Metrics, thresholds, owner, thời điểm tái đánh giá |
-| **Liên kết** | OpenAPI revision, tickets, test run, ADR liên quan |
+| **ID and Title** | E.g. `ADR-014: Asynchronous Order Creation Acceptance`; avoid vague titles |
+| **Status** | Proposed / Accepted / Superseded / Rejected or equivalent |
+| **Date and Owners** | Decision date, owner, reviewers/approvers |
+| **Scope** | Impacted APIs/versions/operations/systems/tenants/consumer groups |
+| **Context** | Problem, actors, current state, failure scenarios |
+| **Goals and Non-Goals** | What is optimized vs. explicitly out of scope |
+| **Facts and Constraints** | Measurements, regulations, supported existing contracts |
+| **Assumptions** | IDs, confidence levels, verification methods, deadlines |
+| **Options Considered** | Chosen option and **rejected options**, described fairly |
+| **Evaluation Criteria** | Latency, availability, consistency, UX, security, cost, complexity |
+| **Decision and Rationale** | What was chosen, why, and under which conditions |
+| **Trade-Offs and Consequences** | Benefits, downsides, residual risks, new responsibilities |
+| **API Contract Impact** | Statuses, schemas, errors, versions, retries, idempotency, docs |
+| **Verification** | Benchmarks, contract tests, threat reviews, rollout gates |
+| **Observability and Review Triggers** | Metrics, thresholds, owner, reassessment schedule |
+| **References** | OpenAPI revisions, tickets, test runs, related ADRs |
 
-Không nên viết lại toàn bộ OpenAPI vào ADR nếu có versioned contract artifact. Thay vào đó, **trích những thay đổi quan trọng và liên kết bản đặc tả chính xác**. Cũng không nên chỉ ghi “tham khảo Slack” khi nội dung quyết định nằm trong tin nhắn dễ mất/ngắt quyền truy cập.
+Do not copy an entire OpenAPI spec into the ADR when a versioned contract artifact exists. Instead, **highlight key deltas and link the exact spec revision**. Likewise, never write "see Slack" when key reasoning sits in ephemeral chats people lose access to.
 
-### 4.1. Vòng đời của ADR
+### 4.1. ADR Lifecycle
 
 ```mermaid
 flowchart LR
-    P["Proposed<br/>đang đề xuất"]
-    A["Accepted<br/>đã chốt"]
-    X["Superseded<br/>được thay thế"]
-    R["Rejected<br/>không được chọn"]
+    P["Proposed<br/>under review"]
+    A["Accepted<br/>approved"]
+    X["Superseded<br/>replaced"]
+    R["Rejected<br/>not chosen"]
     P -->|"Review + evidence"| A
-    P -->|"Không đạt criteria"| R
-    A -->|"Bối cảnh thay đổi + ADR mới"| X
+    P -->|"Fails criteria"| R
+    A -->|"Context shifts + new ADR"| X
 ```
 
-**Rejected** không có nghĩa tài liệu vô ích: nó giữ lại vì sao phương án bị loại, ngăn tranh luận lặp lại với cùng tiền đề. Khi một quyết định Accepted không còn đúng, thường tốt hơn **tạo ADR mới và đánh dấu bản cũ Superseded**, thay vì sửa lịch sử sao cho trông như nhóm luôn nghĩ đúng từ đầu.
+**Rejected** does not mean wasted effort: it documents why options failed, preventing repeating identical debates under identical premises. When an Accepted decision ceases to fit, **write a new ADR and mark the old one Superseded** rather than rewriting history to look infallible.
 
-### 4.2. Một quyết định, không phải một bản họp vô hạn
+### 4.2. One Decision, Not an Endless Meeting
 
-“Thiết kế toàn bộ hệ thống thương mại điện tử” quá rộng cho một ADR. Nên tách thành các quyết định có thể review:
+"Design the entire e-commerce platform" is too broad for one ADR. Split into reviewable decisions:
 
-- `ADR-014`: `POST /orders` đồng bộ hay bất đồng bộ.
-- `ADR-015`: Chiến lược idempotency cho create operation.
-- `ADR-016`: System of record cho reservation và ordering.
-- `ADR-017`: Webhook hay polling để công bố completion.
-- `ADR-018`: Chính sách versioning cho consumer bên ngoài.
+- `ADR-014`: Sync vs. async `POST /orders`.
+- `ADR-015`: Idempotency strategy for create operations.
+- `ADR-016`: System of record for reservations and ordering.
+- `ADR-017`: Webhooks vs. polling for completion updates.
+- `ADR-018`: External consumer versioning policy.
 
-Các ADR có thể liên quan nhau nhưng **không được mâu thuẫn mà không có quyết định thay thế**, và cần nêu các dependency trước khi một quyết định được triển khai.
+Related ADRs can cross-link, **must not silently contradict one another without a superseding decision**, and must declare dependencies prior to implementation.
 
-## 5. Ghi giả định theo cách có thể bác bỏ
+## 5. Write Falsifiable Assumptions
 
-Giả định là thông tin quan trọng nhất khi **tương lai không chắc chắn**. Nếu sau này các giả định thay đổi mà không được ghi, mọi người dễ kết luận một quyết định là “sai từ đầu”, dù nó hợp lý trong bối cảnh cũ.
+Assumptions matter most when **the future is uncertain**. If assumptions later shift without having been recorded, teams judge past choices as "obviously wrong from the start" even when sound under prior conditions.
 
-### 5.1. Bảng kiểm giả định
+### 5.1. Assumption Register
 
-| ID | Giả định của bài toán mẫu | Độ tin cậy ban đầu | Cách kiểm chứng | Nếu sai |
+| ID | Sample Problem Assumption | Initial Confidence | How to Verify | If False |
 | --- | --- | --- | --- | --- |
-| ASS-01 | Inventory p95 ≤250 ms tại 100 RPS | Thấp | Load test và quan sát theo dependency | Đồng bộ vượt latency budget |
-| ASS-02 | 90% consumer chấp nhận `202` + polling | Trung bình | Khảo sát và thử với SDK đối tác | Tăng chi phí tích hợp/migration |
-| ASS-03 | Queue có durable write và replay sau worker crash | Trung bình | Test fault injection, kiểm storage semantics | `202` có thể dẫn đến mất command |
-| ASS-04 | Consumer có thể retry sau timeout bằng cùng key | Trung bình | Consumer contract tests | Tạo order trùng nếu thiếu idempotency |
-| ASS-05 | Không cần tồn kho được xác nhận ngay khi nhận request | Thấp | Product/business approval | Khách hàng thấy pending không chấp nhận |
-| ASS-06 | Inventory API có thể nhận duplicate reservation safely | Chưa biết | Làm rõ API contract và chạy test | Xử lý queue có thể trừ tồn hai lần |
-| ASS-07 | Operation result có thể được lưu 7 ngày | Thấp | Pháp lý, chi phí, lịch sử retry | Không đối soát được request cũ |
-| ASS-08 | Data volume cao điểm <500 create/s | Trung bình | Phân tích forecast và load test | Queue backlog tăng, completion SLO bị vi phạm |
+| ASS-01 | Inventory p95 ≤250 ms at 100 RPS | Low | Load test and per-dependency telemetry | Sync breaches latency budget |
+| ASS-02 | 90% of consumers accept `202` + polling | Medium | Partner surveys and SDK trials | Higher integration/migration cost |
+| ASS-03 | Queue supports durable writes and crash replay | Medium | Fault injection tests, verify storage semantics | `202` risks dropping commands |
+| ASS-04 | Consumers retry timeouts with identical keys | Medium | Consumer contract tests | Duplicate orders without idempotency |
+| ASS-05 | Immediate stock confirmation at intake isn't required | Low | Product/business sign-off | Pending UX rejected by buyers |
+| ASS-06 | Inventory API safely handles duplicate reservations | Unknown | Clarify API contract and test | Queue retries double-deduct stock |
+| ASS-07 | Operation outcomes can be retained 7 days | Low | Legal, cost, and retry history review | Cannot reconcile older requests |
+| ASS-08 | Peak create rate <500/s | Medium | Forecast analysis and load tests | Queue backlog grows, completion SLO fails |
 
-Các tỷ lệ, độ trễ và thời gian trên là **số giả định giả lập** để học cách ghi. Trong ADR thật, một hàng “Trung bình” phải có **nguồn, người đánh giá, ngày và cách nâng/giảm độ tin cậy**.
+All rates, latencies, and durations above are **synthetic placeholders** illustrating format. In real ADRs, any "Medium" row must cite **sources, evaluators, dates, and steps to raise/lower confidence**.
 
-### 5.2. Mô hình một giả định có đầy đủ vòng đời
+### 5.2. Modeling an Assumption with Full Lifecycle
 
 ```yaml
 id: ASS-03
 statement: >
-  Việc xác nhận đã tiếp nhận command chỉ xảy ra sau khi
-  command hoặc outbox record được lưu bền vững.
+  Acknowledging command acceptance happens only after the
+  command or outbox record is durably persisted.
 status: to-verify
 confidence: medium
 owner: Orders team
 validation:
-  method: "Kill process sau commit trước khi enqueue và sau enqueue trước ack"
-  environment: "staging với storage/queue tương đồng"
+  method: "Kill process post-commit pre-enqueue and post-enqueue pre-ack"
+  environment: "staging with production-equivalent storage/queue"
   passCriteria: >
-    Không mất command đã được API xác nhận; xử lý trùng
-    không tạo duplicate business operation.
-reviewBy: "Trước giai đoạn canary"
+    Zero acknowledged commands lost; duplicate deliveries
+    create zero duplicate business operations.
+reviewBy: "Before canary phase"
 ifFalse:
-  action: "Không bật 202 cho production; hoàn thiện outbox/recovery"
+  action: "Block 202 in production; finish outbox/recovery"
 ```
 
-Đây là **một schema tài liệu gợi ý**, không phải file cấu hình queue. Tên owner và criteria phải được gán thực tế; không coi “đã viết bảng” là đã kiểm chứng.
+This is a **suggested documentation schema**, not a queue configuration file. Owners and pass criteria must be real; never treat "filling out the table" as completing verification.
 
-### 5.3. Không thể kiểm chứng mọi giả định bằng một benchmark
+### 5.3. Not Every Assumption Is Verified by a Benchmark
 
-- “Consumer chấp nhận polling” là câu hỏi **trải nghiệm và hợp đồng đối tác**, cần người dùng/đối tác xác nhận.
-- “Queue không mất command” là câu hỏi **durability và failure injection**, không đo được chỉ từ p95 throughput.
-- “Không lộ PII” cần **data-flow review, privacy classification và security tests**.
-- “SLO phù hợp” cần quan sát một thời gian đủ đại diện, không dùng một đợt test với tải nhẹ.
-- “Eventual consistency chấp nhận được” cần quy định **độ trễ tối đa hoặc hành vi người dùng chấp nhận**, không ghi chung “eventual là được”.
+- "Consumers accept polling" is a **UX and partner contract** question requiring partner/user confirmation.
+- "Queue never drops commands" is a **durability and fault-injection** question, unmeasurable via p95 throughput alone.
+- "No PII leaked" requires **data-flow reviews, privacy classification, and security tests**.
+- "SLOs fit" requires observation across representative traffic windows, not light smoke tests.
+- "Eventual consistency is fine" requires defining **maximum lag or acceptable UX behavior**, never just "eventual works."
 
-Mỗi giả định nên gắn với **phương pháp xác minh đúng loại**.
+Pair each assumption with the **matching verification method**.
 
-### 5.4. Sự thật thay đổi theo thời gian
+### 5.4. Facts Expire Over Time
 
-Một số đo từ ba tháng trước ở 50 RPS không thể tự trở thành bằng chứng cho hệ thống hiện tại ở 500 RPS. Ghi:
+Measurements from three months ago at 50 RPS cannot prove readiness for 500 RPS today. Record:
 
 ```text
 Evidence ID: LOAD-INV-2026-11-12
 Build: inventory-service build 2026.11.12
-Environment: staging, 4 instances, cấu hình tương đương
-Dataset: 100k SKU giả lập, 100 RPS, 30 phút
-Observed: p50, p95, p99, errors, saturation, timeout
-Limitations: không có peak-hour contention của production
-Valid until/review trigger: thay database/index hoặc load >150 RPS
+Environment: staging, 4 instances, equivalent sizing
+Dataset: 100k synthetic SKUs, 100 RPS, 30 minutes
+Observed: p50, p95, p99, errors, saturation, timeouts
+Limitations: lacks production peak-hour lock contention
+Valid until/review trigger: DB/index changes or load >150 RPS
 ```
 
-Không nên điền kết quả số đo chưa thực hiện. **Evidence ID chưa có dữ liệu thì để `pending`**, tránh tạo cảm giác đã được chứng minh.
+Never fill in measurements not yet executed. **Leave unmeasured Evidence IDs as `pending`** to avoid false certainty.
 
-## 6. Xây tiêu chí ra quyết định trước khi chọn phương án
+## 6. Establish Decision Criteria Before Picking an Option
 
-Khi một nhóm đã thích queue, họ có xu hướng chọn tiêu chí “có thể mở rộng” rồi gắn điểm cao cho queue. Cách tốt hơn là ghi **mục tiêu và ưu tiên trước khi chấm điểm các phương án**, có người kinh doanh và vận hành tham gia.
+Once a team falls in love with queues, they tend to pick "scalability" as the top criterion and award queues full marks. Better to lock **goals and priorities before scoring options**, involving business and operations stakeholders.
 
-### 6.1. Tách yêu cầu bắt buộc và mục tiêu tối ưu
+### 6.1. Separate Hard Constraints from Optimization Goals
 
-**Bắt buộc (hard constraints):**
+**Hard constraints:**
 
-- Không tạo hai đơn hàng khi client retry cùng một logical operation theo policy.
-- Không được ghi nhầm đơn/kiểm tồn giữa hai tenant.
-- Không gửi `succeeded` khi chưa có kết quả reservation cần thiết.
-- Mọi request được nhận có thể đối soát trạng thái trong thời gian cam kết.
-- Hợp đồng v1 còn hỗ trợ không được đổi âm thầm.
+- Never create two orders when a client retries the same logical operation per policy.
+- Never write orders or deduct inventory across wrong tenants.
+- Never report `succeeded` without required reservation confirmation.
+- Every accepted request's status must remain reconcilable within the committed window.
+- Currently supported v1 contracts must not silently break.
 
-**Mục tiêu tối ưu (quality attributes):**
+**Quality attributes (optimization goals):**
 
-- Latency của acknowledgement thấp.
-- Tỷ lệ request được tiếp nhận cao khi dependency chập chờn.
-- Completion delay chấp nhận được.
-- Ít thao tác khó xử lý cho client.
-- Dễ quan sát, dễ khôi phục từ lỗi.
-- Chi phí hạ tầng và nhân lực vận hành hợp lý.
+- Low acknowledgment latency.
+- High request admission rate during dependency jitter.
+- Acceptable completion delay.
+- Minimal integration friction for clients.
+- Straightforward observability and error recovery.
+- Reasonable infrastructure and operational staffing costs.
 
-Một phương án không đáp ứng hard constraint **không được “bù điểm”** bằng việc nhanh hơn hoặc rẻ hơn.
+An option failing a hard constraint **cannot "make up points"** by being faster or cheaper.
 
-### 6.2. Ma trận so sánh, không che nhược điểm
+### 6.2. Comparison Matrix Without Hiding Downsides
 
-| Tiêu chí | A: Đồng bộ Reserve rồi `201` | B: `202` + queue + operation resource | Ghi chú |
+| Criterion | A: Sync Reserve then `201` | B: `202` + queue + operation resource | Notes |
 | --- | --- | --- | --- |
-| Client simplicity | Tốt: một request, outcome sớm | Kém hơn: polling/webhook, pending state | Tùy consumer |
-| Acknowledgement latency | Gắn với Inventory | Có thể ngắn sau durable accept | Không nhầm với completion latency |
-| Dependency outage | Request dễ timeout/fail | Có thể tiếp nhận tạm nếu queue/capacity cho phép | Phải có backlog limit |
-| Consistency at response | Có thể xác nhận reserved trước `201` | Chưa hoàn tất ở `202` | Semantics khác hẳn |
-| Retry complexity | Client retry + server idempotency | Cả client/worker/queue phải idempotent | B không “tự exactly-once” |
-| Operational burden | Ít worker/queue state hơn | Thêm DLQ, retries, monitoring, state machine | Chi phí đổi lấy decoupling |
-| Failure recovery | Phải quản lý partial failure trong call chain | Phải quản lý partial failure qua async workflow | Không loại bỏ distributed failure |
-| Migration impact | Giữ contract v1 dễ hơn | Breaking nếu thay `201` bằng `202` | Có thể cần v2 |
-| Scaling peak | Phụ thuộc upstream concurrency | Queue làm buffer nhưng không tạo capacity miễn phí | Cần capacity planning |
-| Audit/observability | Request trace trực quan hơn | Cần correlation xuyên job/event | Cả hai cần log/trace an toàn |
+| Client simplicity | Strong: one request, early outcome | Weaker: polling/webhooks, pending state | Depends on consumer |
+| Ack latency | Coupled to Inventory | Potentially short after durable accept | Do not confuse with completion latency |
+| Dependency outage | Requests time out/fail quickly | Buffers short outages if queue capacity permits | Requires backlog bounds |
+| Consistency at response | Reservation confirmed before `201` | Incomplete at `202` | Totally different semantics |
+| Retry complexity | Client retries + server idempotency | Client, workers, and queue must all be idempotent | B is not "auto exactly-once" |
+| Operational burden | Fewer worker/queue states | Adds DLQs, retries, monitoring, state machines | Cost of decoupling |
+| Failure recovery | Handle partial failures along call chain | Handle partial failures via async workflow | Distributed failures remain |
+| Migration impact | Easier to preserve v1 contract | Breaking if swapping `201` for `202` | Likely requires v2 |
+| Peak scaling | Bounded by upstream concurrency | Queue buffers spikes without adding free capacity | Needs capacity planning |
+| Audit/observability | Direct request trace | Needs correlation across jobs/events | Both need safe logs/traces |
 
-Đừng ghi “B tốt hơn trên mọi tiêu chí” hoặc “A luôn đơn giản”. Đồng bộ có thể có saga/compensation phức tạp; bất đồng bộ có thể rất phù hợp nếu nghiệp vụ vốn có trạng thái pending. **Tính đúng đắn của đánh đổi phụ thuộc yêu cầu thực**.
+Never write "B beats A everywhere" or "A is always simple." Sync can involve messy saga compensations; async fits cleanly when business workflows naturally include pending states. **Trade-off soundness depends on actual requirements.**
 
-### 6.3. Chấm điểm có trọng số: hữu ích nhưng dễ tạo độ chính xác giả
+### 6.3. Weighted Scoring: Helpful Yet Prone to False Precision
 
-Có thể dùng thang 1–5 để hỗ trợ thảo luận:
+A 1–5 scale can structure discussion:
 
-| Tiêu chí | Trọng số ví dụ | A | B |
+| Criterion | Sample Weight | A | B |
 | --- | ---: | ---: | ---: |
-| Acknowledgement latency | 25% | 2 | 4 |
-| Recovery khi Inventory lỗi | 25% | 2 | 4 |
+| Ack latency | 25% | 2 | 4 |
+| Resilience during Inventory faults | 25% | 2 | 4 |
 | Consumer simplicity | 20% | 5 | 2 |
-| Vận hành | 15% | 4 | 2 |
+| Operations | 15% | 4 | 2 |
 | Completion predictability | 15% | 4 | 3 |
-| **Tổng điểm minh họa** | **100%** | **3,20** | **3,15** |
+| **Illustrative Total** | **100%** | **3.20** | **3.15** |
 
-Tính điểm A: \(0{,}25\times2+0{,}25\times2+0{,}20\times5+0{,}15\times4+0{,}15\times4=3{,}20\). Tính B: \(0{,}25\times4+0{,}25\times4+0{,}20\times2+0{,}15\times2+0{,}15\times3=3{,}15\).
+Score A: \(0.25\times2+0.25\times2+0.20\times5+0.15\times4+0.15\times4=3.20\). Score B: \(0.25\times4+0.25\times4+0.20\times2+0.15\times2+0.15\times3=3.15\).
 
-**Lưu ý:** đây chỉ là điểm ước lượng để tổ chức thảo luận; mức chênh **0,05** quá nhỏ so với tính chủ quan của trọng số và thang điểm. Trong ADR thật, nên lưu bảng cùng phép tính/nguồn dữ liệu có thể tái lập, tránh lỗi sao chép số tổng khi thay tiêu chí.
+**Note:** these are rough discussion estimates; a **0.05** gap falls well inside subjective weight and score noise. Real ADRs should preserve reproducible formulas and inputs so totals stay accurate if criteria shift.
 
-Điểm tổng không thay acceptance tests hoặc hard constraints. Nếu số liệu giả định chưa kiểm chứng, chấm điểm nên được ghi là **ước lượng**, có độ nhạy theo trọng số. Nhóm có thể chọn **A** vì trách nhiệm response đồng bộ quan trọng hơn hoặc **B** nếu yêu cầu availability/ack latency áp đảo sau khi đã chứng minh queue durability.
+Total scores never override acceptance tests or hard constraints. While figures rely on unverified assumptions, label scores **estimates** sensitive to weights. Teams might pick **A** if synchronous response guarantees dominate, or **B** if admission availability and ack latency dominate once queue durability is proven.
 
-### 6.4. Phân tích độ nhạy để phát hiện tiêu chí chi phối
+### 6.4. Sensitivity Analysis to Spot Dominant Criteria
 
-Đặt câu hỏi:
+Ask:
 
-- Nếu p95 Inventory tăng từ 250 lên 900 ms, quyết định có đổi?
-- Nếu 60% consumer không thể polling/webhook, B còn khả thi?
-- Nếu queue có thể đầy sau 10 phút outage, B có thực sự giữ availability?
-- Nếu chi phí vận hành queue/worker tăng gấp đôi, lựa chọn nào còn hợp lý?
-- Nếu luật nghiệp vụ bắt buộc xác nhận tồn kho trước khi nói “đã tạo đơn”, response `202` có được chấp nhận không?
+- If Inventory p95 climbs from 250 to 900 ms, does the decision flip?
+- If 60% of consumers cannot support polling/webhooks, is B still viable?
+- If queues fill up during a 10-minute outage, does B truly preserve availability?
+- If queue/worker ops cost doubles, which choice still makes sense?
+- If business rules require confirming stock before saying "order created," is `202` acceptable?
 
-Một quyết định có chất lượng nên ghi **những biến có thể đảo chiều kết luận** thay vì chỉ một câu “B tối ưu”.
+A high-quality decision records **which variables could invert the conclusion** instead of merely stating "B is optimal."
 
-## 7. Mô tả đánh đổi theo hệ quả quan sát được
+## 7. Describe Trade-Offs via Observable Consequences
 
-“Trade-off” không phải một đoạn câu chung: “ưu điểm là scalable, nhược điểm là phức tạp”. Hãy mô tả **điều được, điều mất và ai chịu hệ quả**.
+A "trade-off" is not generic boilerplate like "pro: scalable, con: complex." State **what is gained, what is lost, and who bears the consequences**.
 
-### 7.1. Mẫu một đánh đổi
+### 7.1. Trade-Off Pattern
 
 ```text
-Quyết định: Trả 202 sau khi lưu command bền vững, xử lý reserve stock async.
-Được: Giảm phần ack latency phải chờ Inventory; có chỗ đệm khi Inventory ngắn hạn chậm.
-Mất: Không có reservation outcome ngay; client cần trạng thái pending và đối soát.
-Rủi ro: Queue backlog, duplicate deliveries, task stranded, operation status stale.
-Tác động: Consumer v2, Orders worker, Inventory, SRE, support team.
-Giảm thiểu: Idempotent worker, outbox, bounded backlog, DLQ, status endpoint, runbook.
-Đo: ack p95, completion p95/p99, backlog oldest age, duplicate-prevention rate.
-Điều kiện đảo chiều: Completion SLO vi phạm hoặc consumer adoption không đạt tiêu chí.
+Decision: Return 202 after durable command persistence; reserve stock asynchronously.
+Gained: Removes Inventory wait from ack latency; buffers brief Inventory slowdowns.
+Lost: No immediate reservation outcome; clients must handle pending states and reconcile.
+Risks: Queue backlogs, duplicate deliveries, stranded tasks, stale operation statuses.
+Impacted: Consumer v2, Orders workers, Inventory, SRE, support team.
+Mitigations: Idempotent workers, outbox, bounded backlog, DLQ, status endpoint, runbook.
+Measures: ack p95, completion p95/p99, oldest backlog age, duplicate-prevention rate.
+Reversal trigger: Completion SLO breached or consumer adoption misses targets.
 ```
 
-### 7.2. Các chiều đánh đổi cần kiểm ở tích hợp nhiều hệ thống
+### 7.2. Dimensions to Check in Multi-System Integrations
 
-| Chiều | Một lựa chọn thường kéo theo |
+| Dimension | Typical Trade-Off |
 | --- | --- |
-| **Độ trễ** | Gọi đồng bộ làm chậm phản hồi nhưng trả outcome trực tiếp; async tách ack và completion |
-| **Độ tin cậy** | Queue giảm coupling thời gian nhưng tăng nhu cầu phục hồi message |
-| **Tính nhất quán** | Eventual consistency đòi trạng thái trung gian, reconciliation và UX rõ |
-| **Khả năng tương thích** | Thay status/schema/retry là breaking dù backend tốt hơn |
-| **Bảo mật** | Truyền user token xuyên service có rủi ro; service identity giảm nhưng đòi delegated auth rõ |
-| **Quan sát** | Async cần trace context, operation IDs và correlation xuyên thời gian |
-| **Chi phí** | Queue, worker, storage, DLQ, monitoring, support là chi phí thật |
-| **Khả năng thay đổi** | Canonical model giúp chống coupling nhưng adapter/mapping cần sở hữu |
-| **Vận hành** | Retry và backpressure tăng resilience nhưng có thể làm hệ thống quá tải nếu cấu hình sai |
-| **Trách nhiệm đối tác** | Polling/webhook chuyển một phần công việc cho consumer và ảnh hưởng onboarding |
+| **Latency** | Sync calls slow responses yet yield immediate outcomes; async splits ack from completion |
+| **Reliability** | Queues reduce temporal coupling yet raise message recovery complexity |
+| **Consistency** | Eventual consistency demands intermediate states, reconciliation, and clear UX |
+| **Compatibility** | Changing statuses/schemas/retries breaks clients regardless of cleaner backends |
+| **Security** | Forwarding user tokens across services risks leaks; workload identity reduces that yet needs explicit delegation audits |
+| **Observability** | Async demands trace context, operation IDs, and temporal correlation |
+| **Cost** | Queues, workers, storage, DLQs, monitoring, and support all carry real costs |
+| **Evolvability** | Canonical models prevent coupling yet require owned adapters/mappings |
+| **Operations** | Retries and backpressure add resilience yet can overload systems if misconfigured |
+| **Partner burden** | Polling/webhooks shift work onto consumers and lengthen onboarding |
 
-### 7.3. Không dùng nhãn “exactly once” thay giải thích
+### 7.3. Never Use "Exactly-Once" Labels Instead of Explanations
 
-Hệ thống message broker thường có các semantics giao hàng và xử lý khác nhau. Ngay cả khi hạ tầng quảng bá “exactly-once”, **business side effects** qua nhiều dịch vụ/DB vẫn cần idempotency, transaction boundaries, dedup và reconciliation.
+Message brokers vary in delivery and processing semantics. Even when infrastructure advertises "exactly-once," **cross-service/cross-DB business side effects** still need idempotency, transaction boundaries, deduplication, and reconciliation.
 
-Ghi cụ thể:
+Write specifically:
 
-> Worker có thể nhận cùng command nhiều lần; Orders dùng unique business operation ID và trạng thái idempotent để bảo vệ việc tạo đơn. Inventory reservation dùng key cố định khi bên Inventory hỗ trợ; nếu không, phải có reconciliation/compensation.
+> Workers may receive the same command multiple times; Orders uses unique business operation IDs and idempotent state transitions to guard order creation. Inventory reservations pass a stable key where Inventory supports it; otherwise reconciliation/compensation handles duplicates.
 
-Đó là thông tin có thể triển khai và kiểm thử, hơn hẳn câu “dùng Kafka/RabbitMQ nên exactly-once”.
+That is actionable and testable, unlike "we use Kafka/RabbitMQ so it's exactly-once."
 
-## 8. Bản ghi mẫu hoàn chỉnh: ADR-014
+## 8. Complete Sample Record: ADR-014
 
-Ví dụ dưới đây thể hiện một quyết định **được giả định đã chấp thuận trong bài học**, chứ không mô tả sản phẩm hoặc quyết định của một công ty thực.
+The example below represents a **hypothetical approved lesson decision**, not a real company's product or architecture.
 
-### 8.1. Tiêu đề, phạm vi, người ra quyết định
+### 8.1. Title, Scope, Decision Makers
 
 ```yaml
 id: ADR-014
-title: "V2 tạo đơn bằng durable acceptance và xử lý bất đồng bộ"
+title: "V2 Order Creation via Durable Acceptance and Asynchronous Processing"
 status: Accepted
 decisionDate: "2026-11-27"
-owner: "Orders API owner (vai trò minh họa)"
+owner: "Orders API owner (illustrative role)"
 reviewers:
   - "Inventory owner"
   - "SRE owner"
@@ -435,57 +435,57 @@ scope:
     - "Inventory service"
     - "Consumer v2"
   excludes:
-    - "Khả năng xử lý thẻ thanh toán"
-    - "Thay đổi hợp đồng /v1/orders đang được hỗ trợ"
+    - "Payment card processing flows"
+    - "Changes to supported /v1/orders contracts"
 ```
 
-### 8.2. Bối cảnh và bài toán
+### 8.2. Context and Problem Statement
 
-Hệ thống v1 trả `201` sau khi Orders nhận reservation outcome từ Inventory. Vào một số thời điểm, Inventory có lỗi tạm thời hoặc latency tăng, khiến kênh bán hàng phải chờ hoặc retry. Với v2, business chấp nhận hai trạng thái **received** và **confirmed/rejected** nếu consumer có khả năng xem trạng thái rõ ràng.
+V1 returns `201` once Orders receives an Inventory reservation outcome. Periodically, Inventory suffers transient errors or latency spikes, forcing sales channels to wait or retry. For v2, business stakeholders accept separate **received** and **confirmed/rejected** states provided consumers get clear status visibility.
 
-Mục tiêu:
+Goals:
 
-- API xác nhận **đã tiếp nhận bền vững** trong budget ack được công bố.
-- Không làm mất command đã nhận, kể cả crash sau khi trả `202`.
-- Không tạo order/reservation trùng khi retry và message được giao lại.
-- Có contract rõ để consumer biết command đang pending, succeeded hay failed.
-- Giữ v1 hoạt động theo thời hạn hỗ trợ đã công bố.
+- Confirm **durable acceptance** within published ack latency budgets.
+- Never lose accepted commands, even on crashes right after `202`.
+- Never create duplicate orders/reservations on retries or message redeliveries.
+- Expose clear contracts telling consumers when commands are pending, succeeded, or failed.
+- Keep v1 operational through its published support window.
 
-Không-mục tiêu:
+Non-goals:
 
-- Không cam kết completion tức thời sau `202`.
-- Không thay SLA của Inventory mà chưa có thỏa thuận.
-- Không tự giải quyết mọi partial failure của Payment/ERP trong quyết định này.
+- Does not promise instant completion after `202`.
+- Does not change Inventory's SLA without separate agreement.
+- Does not resolve all Payment/ERP partial failures in this single decision.
 
-### 8.3. Constraints và giả định
+### 8.3. Constraints and Assumptions
 
 **Constraints:**
 
-- Mỗi accepted command có một operation ID có thể tra cứu theo quyền.
-- Không trả `202` trước khi durable acceptance đã được xác lập.
-- Token của consumer không được lưu nguyên trong queue payload; worker dùng service/workload identity theo policy.
-- Mọi trạng thái final đều có semantics rõ, cùng error code ổn định nếu thất bại.
-- v1 không đổi `201` thành `202` âm thầm.
+- Every accepted command exposes a permission-checked operation ID.
+- Never return `202` before durable acceptance commits.
+- Consumer bearer tokens must never persist raw in queue payloads; workers use policy-scoped service/workload identities.
+- All terminal states carry explicit semantics, with stable error codes on failures.
+- V1 must never silently switch `201` to `202`.
 
-**Giả định chưa kiểm chứng:** queue/outbox bền vững, peak load 500 create/s, consumer chịu polling và Inventory có cách reserve idempotent. Các giả định phải được xác nhận trước production rollout (xem `ASS-03/05/06/08`), không được suy từ việc ADR Accepted.
+**Unverified assumptions:** queue/outbox durability, 500 create/s peak load, consumer acceptance of polling, and Inventory idempotent reservations. All must be verified prior to production rollout (see `ASS-03/05/06/08`); never infer verification from the ADR's Accepted status.
 
-### 8.4. Những phương án đã xem xét
+### 8.4. Options Considered
 
-**A. Đồng bộ toàn bộ.** Giữ `201` sau reserve success. Dễ cho client nhưng request latency và failure behavior phụ thuộc Inventory; timeout sau commit vẫn cần idempotency/reconciliation.
+**A. Fully synchronous.** Keep `201` after successful reserve. Simple for clients, yet request latency and failure modes couple directly to Inventory; post-commit timeouts still require idempotency/reconciliation.
 
-**B. Durable accept + async worker (chọn).** `202` sau khi command/outbox bền vững, publish qua queue, worker xử lý, operation resource trả trạng thái. Thêm state machine, retention, backpressure, DLQ và consumer migration.
+**B. Durable accept + async worker (selected).** `202` after durable command/outbox commit, dispatch via queue, worker executes, operation resource exposes status. Adds state machines, retention, backpressure, DLQs, and consumer migration.
 
-**C. Fire-and-forget không lưu trạng thái.** Trả `202` ngay sau khi gửi message best effort, không có operation resource. Bị loại vì **không bảo đảm accepted command có thể đối soát/khôi phục** và consumer không có kết quả rõ.
+**C. Fire-and-forget without persisted state.** Return `202` right after best-effort enqueue with no operation resource. Rejected because **accepted commands lack reconcilable/recoverable state** and consumers lack outcome visibility.
 
-**D. Giữ v1 đồng bộ và thêm tùy chọn `Prefer: respond-async` trong cùng endpoint.** Có thể phù hợp nếu contract cho phép negotiation chính xác, nhưng tăng số tổ hợp response, caching, client behavior; không chọn ở đợt này để tránh tạo sự mơ hồ cho v1.
+**D. Keep v1 synchronous and add optional `Prefer: respond-async` on the same endpoint.** Viable if contracts specify exact negotiation, yet multiplies response variants, caching rules, and client edge cases; deferred to avoid ambiguity on v1.
 
-### 8.5. Quyết định
+### 8.5. Decision
 
-> Cho **`POST /v2/orders`**, server xác thực/ủy quyền và validate request, tạo một **operation resource** và command/outbox bền vững trong ranh giới transaction phù hợp. Chỉ khi đã xác nhận durable acceptance, server mới trả **`202 Accepted`** cùng `Location: /v2/operations/{operationId}`. Worker xử lý Inventory theo cơ chế at-least-once-compatible và idempotency. Consumer dùng GET operation hoặc kênh callback được phê duyệt để nhận final outcome; `202` không có nghĩa order đã được xác nhận.
+> For **`POST /v2/orders`**, the server authenticates/authorizes and validates input, then persists an **operation resource** and durable command/outbox record inside an appropriate transaction boundary. Only after durable acceptance is confirmed does the server return **`202 Accepted`** with `Location: /v2/operations/{operationId}`. Workers execute Inventory calls compatibly with at-least-once delivery and idempotency. Consumers use GET operation or approved callbacks for final outcomes; `202` does not mean the order is confirmed.
 
-Từ “transaction phù hợp” cần được hiện thực hóa và test: nếu queue và database không chia transaction, dùng **transactional outbox hoặc giao thức durability có chứng cứ** để tránh “đã `202` nhưng command mất”. Không ghi một câu “đảm bảo durable” mà không chỉ rõ cơ chế.
+"Appropriate transaction" must be implemented and tested: if queue and database lack shared transactions, use a **transactional outbox or evidenced durability protocol** to prevent "returned `202` yet command lost." Never write "ensures durability" without naming the mechanism.
 
-### 8.6. Hợp đồng HTTP dự kiến
+### 8.6. Expected HTTP Contract
 
 ```http
 POST /v2/orders HTTP/1.1
@@ -538,153 +538,153 @@ Cache-Control: no-store
 }
 ```
 
-`GET /operations/{id}` trả `200` vì **đang đọc tài nguyên operation**; `status` trong JSON biểu diễn trạng thái nghiệp vụ. Một operation failed có thể vẫn trả `200` cho GET operation và chứa một error descriptor ổn định; nếu operation hết retention, có thể trả `404` hoặc `410` theo policy đã định nghĩa. Không áp các status này ngẫu nhiên: cần mô tả hoàn chỉnh trên OpenAPI và contract tests.
+`GET /operations/{id}` returns `200` because it **reads the operation resource**; JSON `status` carries the workflow state. Failed operations may still return `200` on GET operation with a stable error descriptor; once expired past retention, return `404` or `410` per policy. Document all statuses thoroughly in OpenAPI and contract tests.
 
-### 8.7. Hệ quả tích cực, tiêu cực và rủi ro còn lại
+### 8.7. Positive, Negative Consequences, and Residual Risks
 
-**Tích cực:** ack không phải đợi Inventory reservation; consumer có operation URL để theo dõi; có khả năng replay/khôi phục công việc khi worker crash nếu durability assumptions đúng.
+**Positive:** ack no longer waits on Inventory reservation; consumers gain a trackable operation URL; work survives worker crashes when durability assumptions hold.
 
-**Đánh đổi phải chấp nhận:** thêm một trạng thái pending vào trải nghiệm người dùng; tổng thời gian tạo order có thể dài hơn; consumer phải quản lý polling/backoff hoặc webhook; cần retention và storage cho operation; SRE phải vận hành queue và DLQ.
+**Accepted trade-offs:** introduces a pending state into user experience; total order creation duration may increase; consumers must implement polling/backoff or webhooks; operations require storage and retention; SRE operates queues and DLQs.
 
-**Rủi ro còn lại:** Inventory không idempotent, queue backlog trong outage dài, hai command khác key nhưng cùng business order ID, trạng thái bị stranded, worker chết sau side effect nhưng trước ack. ADR không khẳng định đã giải quyết hết; nó **giao mitigation và điều kiện chặn rollout** cho từng rủi ro.
+**Residual risks:** non-idempotent Inventory APIs, queue growth during prolonged outages, two different keys targeting the same business order ID, stranded states, worker crashes post-side-effect pre-ack. The ADR does not pretend to eliminate all of these—it **assigns mitigations and rollout gates** to each.
 
-### 8.8. Điều kiện chấp nhận/rollout
+### 8.8. Acceptance / Rollout Gates
 
-| Gate | Mục tiêu thử nghiệm minh họa | Chủ sở hữu vai trò |
+| Gate | Illustrative Test Target | Role Owner |
 | --- | --- | --- |
-| Durable acceptance | Kill/crash trước và sau commit: không mất accepted command | Orders/SRE |
-| Idempotency | Client retry + duplicate queue delivery không tạo thêm order | Orders/Inventory |
-| State machine | Pending → succeeded/failed; không có trạng thái kẹt vĩnh viễn không cảnh báo | Orders |
-| Security | Tenant A không xem operation/order của tenant B | Security/Orders |
-| Consumer | SDK mẫu xử lý `202`, polling, retry/backoff và outcome | Integration team |
-| Queue capacity | Backlog/oldest age ở peak load nằm trong giới hạn đã thỏa thuận | SRE |
-| Compatibility | v1 vẫn tuân contract cũ và v2 có OpenAPI/guide riêng | API owner |
-| Operational playbook | DLQ/reconciliation/incident quy định owner rõ | Operations |
+| Durable acceptance | Kill/crash pre- and post-commit: zero accepted commands lost | Orders/SRE |
+| Idempotency | Client retries + duplicate queue deliveries create no extra orders | Orders/Inventory |
+| State machine | Pending → succeeded/failed; no unalerted permanently stuck states | Orders |
+| Security | Tenant A cannot view Tenant B's operations/orders | Security/Orders |
+| Consumer | Reference SDK handles `202`, polling, retries/backoff, outcomes | Integration team |
+| Queue capacity | Peak-load backlog/oldest age stays within agreed bounds | SRE |
+| Compatibility | V1 obeys old contract; v2 has dedicated OpenAPI/guides | API owner |
+| Operational playbook | DLQ/reconciliation/incident owners clearly defined | Operations |
 
-Các mục này là **gate cần đo**, không phải tuyên bố test đã chạy. Nếu một gate bắt buộc chưa đạt, decision status “Accepted” không đồng nghĩa đã đủ điều kiện “Released”.
+These are **measurable gates**, not claims that tests already ran. Until mandatory gates pass, "Accepted" design status never implies "Released."
 
-### 8.9. Tín hiệu cần xem lại
+### 8.9. Review Triggers
 
-- Ack p95 vượt target đã được product phê duyệt trong một cửa sổ đo có ý nghĩa.
-- Operation completion p99 tăng hoặc backlog oldest age vượt budget.
-- Có accepted command không có final outcome sau giới hạn vận hành.
-- Consumer adoption/polling cost vượt ngân sách hỗ trợ.
-- Inventory API thay đổi để hỗ trợ reservation đồng bộ nhanh và ổn định hơn.
-- Chi phí queue/operation storage hoặc công việc trực vượt ngưỡng được duyệt.
+- Ack p95 exceeds product-approved targets across a meaningful window.
+- Operation completion p99 climbs or oldest backlog age breaches budget.
+- Accepted commands lack terminal outcomes past operational limits.
+- Consumer adoption/polling costs exceed support budgets.
+- Inventory API changes to support fast, stable synchronous reservations.
+- Queue/operation storage or on-call burden exceeds approved thresholds.
 
-**ADR review trigger là tín hiệu để đánh giá lại**, không tự động rollback kiến trúc khi một metric chạm ngưỡng nhất thời. Quyết định khẩn cấp thuộc incident/change management và cần kiểm sự an toàn dữ liệu.
+**ADR review triggers prompt re-evaluation**; they do not blindly roll back architecture on transient metric blips. Emergency actions belong to incident/change management with data-safety verification.
 
-### 8.10. Tóm tắt phần ADR mẫu
+### 8.10. Summary of the Sample ADR
 
-ADR đã liên kết **bối cảnh → giả định → phương án → quyết định → tác động contract → rủi ro → test → điều kiện review**. Đó mới là “ghi lại quyết định” có thể sử dụng; nếu chỉ giữ câu “chọn queue vì tốt hơn” thì người kế nhiệm không có đủ thông tin để bảo vệ hoặc thay đổi lựa chọn.
+The ADR connected **context → assumptions → alternatives → decision → contract impacts → risks → tests → review triggers**. That is an actionable decision record; keeping only "picked queue because better" leaves future maintainers unable to defend or revise the choice.
 
-## 9. Ghi riêng quyết định về idempotency và retry
+## 9. Documenting Idempotency and Retry Decisions Separately
 
-Một quyết định “async” sẽ không an toàn nếu không có chính sách xử lý duplicate rõ ràng. Tuy nhiên, idempotency có thể là **một ADR riêng** vì ảnh hưởng cả API contract, database, queue và downstream services.
+An "async" decision is unsafe without explicit duplicate handling. Idempotency often warrants **its own ADR** because it spans API contracts, databases, queues, and downstream services.
 
-### 9.1. Câu hỏi ADR về idempotency phải trả lời
+### 9.1. Questions an Idempotency ADR Must Answer
 
-| Câu hỏi | Ví dụ lựa chọn cần quyết định |
+| Question | Example Design Options |
 | --- | --- |
-| Operation identity là gì? | `(tenant, endpoint/operation, idempotencyKey)` |
-| Scope của key? | Per caller/tenant hay global, per API version hay xuyên version |
-| Request fingerprint? | Canonical fields/semantics hay raw bytes, có quy tắc normalize |
-| Retention? | Ví dụ 48 giờ hoặc 7 ngày tùy business retry window |
-| Replay behavior? | Trả lại outcome đã lưu, status/header/body theo policy |
-| Khác payload cùng key? | `409 IDEMPOTENCY_KEY_CONFLICT`, không có side effect mới |
-| Concurrent same-key requests? | Claim atomically; một xử lý, request khác chờ/replay/in-progress |
-| Downstream duplicate delivery? | Reservation/event consumers có idempotency riêng |
-| Sau retention? | Key có thể được tái sử dụng hay consumer phải đối soát theo business ID |
-| Phân biệt retry với đơn hàng mới? | Key mới và business external ID có vai trò gì |
+| What defines operation identity? | `(tenant, endpoint/operation, idempotencyKey)` |
+| Key scope? | Per caller/tenant vs. global; per API version vs. cross-version |
+| Request fingerprint? | Canonical fields/semantics vs. raw bytes; normalization rules |
+| Retention? | E.g., 48 hours or 7 days based on business retry windows |
+| Replay behavior? | Return saved outcome, headers, and status per policy |
+| Same key, different payload? | `409 IDEMPOTENCY_KEY_CONFLICT`, zero new side effects |
+| Concurrent same-key requests? | Claim atomically; one executes, others wait/replay/in-progress |
+| Downstream duplicate deliveries? | Reservation/event consumers enforce independent idempotency |
+| After retention expires? | Key reusable vs. consumer must reconcile via business ID |
+| Distinguish retries from new orders? | Roles of fresh keys vs. external business IDs |
 
-Không ghi “dùng idempotency key là xong”. Bởi **một request bị timeout có thể đã commit**, key và business uniqueness có chức năng khác nhau, còn hàng đợi có thể giao message nhiều lần.
+Never write just "use an idempotency key." **Timed-out requests may have committed**, keys differ from business uniqueness, and queues redeliver messages.
 
-### 9.2. Ví dụ một đoạn rationale trong ADR
+### 9.2. Sample Rationale Snippet in an ADR
 
 ```text
-ADR-015 — Dùng Idempotency-Key cho POST /v2/orders
+ADR-015 — Using Idempotency-Key on POST /v2/orders
 Status: Proposed
 Decision candidate:
-  Lưu operation outcome theo tenant + logical operation + key,
-  kiểm canonical fingerprint trước khi tiếp nhận lại.
+  Persist operation outcome keyed by tenant + logical operation + key,
+  verifying canonical fingerprint before re-accepting.
 Assumptions:
-  Client giữ nguyên key trong mọi retry cùng logical attempt.
-  Tập input canonical có quy tắc stable giữa các version được hỗ trợ.
+  Clients reuse the same key across all retries of one logical attempt.
+  Canonical input sets follow stable rules across supported versions.
 Benefits:
-  Cho phép phục hồi sau mất response mà không nhân đôi order.
+  Enables recovery from lost responses without duplicating orders.
 Trade-offs:
-  Cần storage/retention, concurrency claim, replay schema và cleanup.
+  Requires storage/retention, atomic concurrency claims, replay schemas, cleanup.
 Rejected option:
-  Chỉ dùng externalOrderId uniqueness và trả 409 cho mọi retry,
-  vì client không được trả lại outcome của attempt cũ.
+  Relying solely on externalOrderId uniqueness and returning 409 on every retry,
+  because clients would not retrieve the original attempt's outcome.
 Risk:
-  Fingerprint thay đổi sau migration schema làm retry bị conflict.
+  Schema migrations altering fingerprints could reject legitimate retries as conflicts.
 Validation:
   Same key/same payload, same key/different payload,
   timeout-after-commit, concurrent same-key, worker redelivery.
 ```
 
-Một lựa chọn thay thế có thể là operation ID được client tạo trước hoặc cơ chế business dedup khác; ADR phải so theo hợp đồng đối tác và risk, không áp dụng mẫu trên như tiêu chuẩn phổ quát.
+Alternatives include client-pre-generated operation IDs or business deduplication keys; evaluate against partner contracts and risks rather than copying one template everywhere.
 
-### 9.3. Ranh giới giữ lại outcome
+### 9.3. Outcome Retention Boundaries
 
-Giả sử server giữ idempotency outcome **48 giờ** nhưng consumer có thiết bị offline **72 giờ**. Nếu retry lại sau 72 giờ với key cũ, server có thể coi đó như request mới và tạo đơn thứ hai, trừ khi business uniqueness ngăn. Đây là **rủi ro giả định về retention**, phải có:
+Suppose the server retains idempotency outcomes for **48 hours** while a consumer's offline device stays disconnected **72 hours**. Retrying after 72 hours with the old key looks like a brand-new request and risks creating a second order unless business uniqueness blocks it. This is a **retention assumption risk**, requiring:
 
-- Nguồn dữ liệu về thời gian retry tối đa của consumer.
-- Chính sách hết hạn key và cách client đối soát khi quá hạn.
-- Giới hạn storage/cost theo thông lượng.
-- Contract migration nếu retention thay đổi.
+- Data on consumers' maximum retry windows.
+- Key expiry policies and post-expiry reconciliation instructions.
+- Storage/cost sizing against throughput.
+- Contract migration notes if retention changes.
 
-**48 giờ là ví dụ**, không phải thời gian chuẩn của HTTP hay idempotency. Một quyết định tốt ghi **vì sao khoảng đó đủ** và khi nào cần xem lại.
+**48 hours is an example**, not an HTTP or idempotency standard. Good decisions record **why that duration suffices** and when to revisit it.
 
-## 10. Ghi quyết định về nguồn dữ liệu và tính nhất quán
+## 10. Documenting Data Ownership and Consistency Decisions
 
-Một API có thể thành công về HTTP nhưng sai nghiệp vụ nếu hai hệ thống **đồng thời được xem là nguồn dữ liệu có thẩm quyền**. Ví dụ Orders và ERP cùng có trường `paymentStatus`, nhưng cập nhật khác thời điểm.
+An API can succeed at HTTP yet fail business correctness if two systems **simultaneously claim authoritative ownership**. For example, Orders and ERP both store `paymentStatus` yet update at different times.
 
-### 10.1. Quyết định system of record
+### 10.1. System-of-Record Decision
 
 ```yaml
 id: ADR-016
-title: "Inventory là nguồn chuẩn cho stock reservation"
+title: "Inventory Is the System of Record for Stock Reservations"
 status: Proposed
 decision:
   authority: "Inventory owns reservation state"
   ordersResponsibilities:
-    - "Lưu reservationId đã được trả"
-    - "Lưu trạng thái operation liên quan"
-    - "Không tự tính hoặc sửa stock available"
+    - "Store returned reservationId"
+    - "Store linked operation state"
+    - "Never compute or deduct stock availability locally"
 alternatives:
-  - "Orders lưu số tồn cục bộ và tự trừ"
-  - "Shared database để Orders ghi trực tiếp reservation"
+  - "Orders caches stock locally and deducts directly"
+  - "Shared database where Orders writes reservation rows directly"
 consequences:
   positive:
-    - "Một ranh giới ownership rõ, không có hai nơi trừ tồn"
+    - "Single clear ownership boundary; prevents dual stock deductions"
   negative:
-    - "Tăng dependency và cần reconciliation khi message thất bại"
+    - "Adds runtime dependency and requires reconciliation when messages fail"
 assumptions:
-  - "Inventory cung cấp identity và semantics reservation rõ"
-  - "Có cách tra cứu/trả lại kết quả reservation sau retry"
+  - "Inventory provides explicit reservation identities and semantics"
+  - "Reservation outcomes remain queryable/replayable across retries"
 verification:
-  - "Contract test duplicate reservation"
-  - "Failure injection giữa update Orders và Inventory"
+  - "Contract test for duplicate reservations"
+  - "Fault injection between Orders updates and Inventory"
 ```
 
-Đây là **một quyết định quản trị dữ liệu**, không phải lệnh để nhiều service chia sẻ cùng database. Thực tế tên owner, giao thức và transaction boundary phải được nhóm liên quan đồng ý.
+This is a **data governance decision**, not permission for multiple services to share a database. Real owners, protocols, and transaction boundaries require alignment among affected teams.
 
-### 10.2. Strong consistency hay eventual consistency?
+### 10.2. Strong Consistency vs. Eventual Consistency
 
-| Lựa chọn | Ưu điểm | Chi phí/rủi ro | Điều cần ghi trong ADR |
+| Option | Pros | Costs / Risks | What to Record in ADR |
 | --- | --- | --- | --- |
-| Read-after-write trong một database | Dễ bảo đảm thấy ghi mới trên nguồn đó | Có thể tăng coupling/latency khi mở rộng | Phạm vi transaction, isolation, read path |
-| Đồng bộ truy vấn nguồn chuẩn trước response | Phản hồi có thông tin mới tại thời điểm gọi | Phụ thuộc availability/latency của nguồn chuẩn | Timeout/error semantics |
-| Eventual consistency qua event | Giảm temporal coupling, phân phối dữ liệu | Có stale reads, event reordering, replay | Freshness bound, state transition, reconciliation |
-| Snapshot/materialized view | Truy vấn nhanh, giảm tải hệ thống nguồn | Có độ trễ và chi phí refresh | Timestamp của snapshot, thông báo staleness |
+| Read-after-write in one database | Easy to observe fresh writes on that source | Tighter coupling/latency at scale | Transaction scope, isolation, read paths |
+| Sync query to authoritative source before responding | Response reflects live state at call time | Coupled to authoritative availability/latency | Timeout/error semantics |
+| Eventual consistency via events | Cuts temporal coupling, distributes data | Stale reads, event reordering, replays | Freshness bounds, transitions, reconciliation |
+| Snapshots/materialized views | Fast queries, shields source systems | Staleness lag and refresh overhead | Snapshot timestamps, staleness indicators |
 
-“Eventual consistency” không có nghĩa **dữ liệu chắc chắn cập nhật trong 1 giây**. Nếu cần một freshness SLO, phải nêu con số và cách đo thực tế. Nếu không có bound, client cần được biết **có thể thấy dữ liệu cũ** và workflow phải được thiết kế để không dựa vào thứ tự chưa được hứa.
+"Eventual consistency" does not mean **data updates within 1 second automatically**. If a freshness SLO is required, state exact numbers and measurement methods. Without a bound, inform clients **stale data is possible** and design workflows never depending on unpromised ordering.
 
-### 10.3. Trạng thái đơn hàng qua các service
+### 10.3. Order State Across Services
 
-Ví dụ state machine cho operation:
+Illustrative operation state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -699,20 +699,20 @@ stateDiagram-v2
     expired --> [*]
 ```
 
-Đây là **state machine mô tả ý tưởng**, không phải mô hình chính thức: trong triển khai thực, một transition như `processing → pending` cần quyết định số attempt/backoff và không được lặp vô hạn. `expired` cũng không có nghĩa có thể xóa operation mà không đối soát side effect.
+This is a **conceptual state machine**, not a production spec: in real implementations, transitions like `processing → pending` require attempt/backoff bounds so they never loop infinitely. Likewise, `expired` never permits deleting operations without reconciling side effects.
 
-ADR nên ghi:
+ADRs should state:
 
-- Trạng thái nào là terminal và được lưu bao lâu.
-- Ai cập nhật state, thứ tự và concurrency control.
-- Khi nào retry, khi nào fail permanent, khi nào cần manual review.
-- Cách phát hiện stranded operation và khôi phục.
-- Consumer hiểu và hiển thị `pending`, `failed` và `succeeded` ra sao.
-- Quyền xem trạng thái giữa tenant/consumer.
+- Which states are terminal and how long they persist.
+- Who mutates states, ordering, and concurrency controls.
+- When to retry, permanently fail, or escalate to manual review.
+- How stranded operations are detected and recovered.
+- How consumers interpret and display `pending`, `failed`, and `succeeded`.
+- Tenant/consumer permissions to view states.
 
-### 10.4. Partial failure là dữ kiện thiết kế, không phải ngoại lệ hiếm
+### 10.4. Partial Failures Are a Design Fact, Not a Rare Edge Case
 
-Một workflow có thể gặp:
+A workflow can encounter:
 
 ```text
 Orders: command accepted
@@ -722,376 +722,376 @@ Queue: message redelivered
 Inventory: duplicate request received
 ```
 
-Nếu ADR chỉ ghi “queue bảo đảm xử lý” mà không xét trình tự này, rủi ro double-reservation vẫn tồn tại. Cần quyết định:
+An ADR saying only "the queue guarantees processing" while ignoring this sequence leaves double-reservation bugs open. Decide:
 
-- Inventory reservation có idempotency key hoặc lookup theo business operation ID không?
-- Orders có thể reconcile kết quả đã thành công nhưng chưa ghi nhận không?
-- Compensation khi reserve rồi payment fail được điều phối bởi hệ thống nào?
-- Không thể rollback đa hệ thống như một database transaction thì cách xử lý là gì?
+- Does Inventory reservation support idempotency keys or lookups by business operation ID?
+- Can Orders reconcile succeeded-yet-unrecorded results?
+- Which system coordinates compensation when reserve succeeds yet payment fails?
+- Without cross-system rollback, what exact recovery applies?
 
-**Không tự gọi mọi workflow async là saga.** Nếu chọn saga, cần nêu rõ coordinator/choreography, compensating actions, failure semantics và trạng thái không thể đảo ngược.
+**Do not label every async workflow a saga automatically.** If choosing a saga, specify orchestration/choreography, compensating actions, failure semantics, and irreversible states.
 
-## 11. Ghi quyết định bảo mật tại ranh giới tin cậy
+## 11. Documenting Security Decisions at Trust Boundaries
 
-Một bản ghi quyết định đa hệ thống nên nêu **identity nào** được dùng qua các ranh giới. Đây thường là một đánh đổi lớn nhưng bị che trong sơ đồ “service A gọi B”.
+Multi-system ADRs should specify **which identities** cross each boundary—often a major trade-off hidden inside "service A calls B" arrows.
 
-### 11.1. Những lựa chọn thường gặp
+### 11.1. Common Identity Options
 
-| Lựa chọn | Khi nào cân nhắc | Rủi ro cần ghi |
+| Option | When to Consider | Risks to Document |
 | --- | --- | --- |
-| Chuyển tiếp access token của user | Khi downstream là resource server có audience/delegation phù hợp | Token có audience sai, lộ qua logs/queue, broad scopes |
-| OAuth token exchange/delegation phù hợp | Khi một service gọi service khác thay user với phạm vi giảm | Hạ tầng token service, mapping actor/scope phức tạp |
-| Service/workload identity | M2M operation trong quyền service đã được giới hạn | Cần lưu actor/source context riêng cho audit; tránh quyền quá rộng |
-| mTLS giữa workload | Xác thực kết nối/identity bằng certificate | Certificate lifecycle, rotation, mapping quyền |
-| API key của đối tác | Tích hợp machine-to-machine đơn giản khi policy cho phép | Key dễ bị sao chép, rotation/scope/audit khó nếu dùng sai |
+| Forward user access token | When downstream is a resource server with matching audience/delegation | Wrong token audience, queue/log exposure, overly broad scopes |
+| OAuth token exchange/delegation | When a service calls another on user's behalf with narrowed scopes | Token service infrastructure, actor/scope mapping complexity |
+| Service/workload identity | M2M operations within bounded service privileges | Must pass/audit original actor context separately; avoid broad privileges |
+| Workload mTLS | Authenticate connections/identities via certificates | Cert lifecycles, rotation, permission mapping |
+| Partner API keys | Simple M2M integrations where policy allows | Easily copied keys, weaker rotation/scoping/audits if misused |
 
-Không giả định chuyển access token nhận từ client sang mọi downstream luôn an toàn. Token có thể được cấp cho **audience là Order API**, không phải Inventory. Đặc biệt **không nhúng bearer token, client secret hay API key vào queue payload và event logs** để worker dùng lại sau vài giờ.
+Never assume forwarding client access tokens to every downstream service is safe. Tokens may be scoped strictly to **Order API's audience**, not Inventory. Especially **never embed raw bearer tokens, client secrets, or API keys inside queue payloads or event logs** for workers to reuse hours later.
 
-### 11.2. Mẫu quyết định identity trong ADR
+### 11.2. Sample Identity Decision in an ADR
 
 ```text
-Decision candidate: Worker dùng workload identity có scope reserveStock,
-không lưu access token client trong durable command.
-Authenticated user identity: lưu actor reference tối thiểu theo policy;
-server kiểm quyền lúc tiếp nhận, kiểm lại điều kiện cần ở lúc thực thi.
-Assumption: Inventory chấp nhận service authorization có tenant/context ràng buộc.
-Trade-off: đơn giản hóa secret lifecycle trong queue, nhưng phải
-thiết kế audit "on behalf of" và chống confused deputy.
-Mitigation: scope tối thiểu, tenant binding, key rotation, object-level authz.
-Verification: cross-tenant requests, replay, stale authorization, token expiry.
+Decision candidate: Workers use workload identity scoped to reserveStock;
+raw client access tokens are never stored in durable commands.
+Authenticated user identity: persist minimal actor reference per policy;
+server checks permissions at intake and re-verifies required conditions at execution.
+Assumption: Inventory accepts service authorization bound to tenant/context.
+Trade-off: Simplifies secret lifecycles in queues, yet requires
+"on behalf of" auditing and anti-confused-deputy guards.
+Mitigation: Least-privilege scopes, tenant binding, key rotation, object-level authz.
+Verification: Cross-tenant tests, replays, stale authorization, token expiry.
 ```
 
-**Quyền tại lúc tiếp nhận** và **quyền tại lúc thực thi sau một giờ** có thể khác. ADR phải quyết định semantics: operation đã nhận có được hoàn thành nếu quyền user bị thu hồi giữa chừng không? Điều này phụ thuộc business/compliance, không có quy tắc chung cho mọi API.
+**Permissions at intake** and **permissions when executing an hour later** can diverge. The ADR must state semantics: should an accepted operation finish if the user's permissions are revoked mid-flight? That depends on business/compliance rules, with no one-size-fits-all answer.
 
-### 11.3. Audit không phải debug log
+### 11.3. Audits Are Not Debug Logs
 
-Nếu cần chứng minh ai đã ra lệnh tạo đơn, một audit record có thể gồm actor, action, target, timestamp, result và correlation theo chính sách. Nó cần retention/integrity/access khác application log. Tránh giải pháp “để điều tra thì log toàn bộ request body” vì dễ rò PII và token.
+To prove who ordered what, audit records may capture actor, action, target, timestamp, outcome, and correlation per policy. They require stricter retention, integrity, and access controls than application logs. Avoid "just log full request bodies for debugging," which leaks PII and tokens.
 
-Ghi **lý do chọn audit event model** và ai quản lý truy cập; không chỉ viết “bật log đầy đủ”.
+Document **why the audit event model was chosen** and who controls access—never just "turn on verbose logging."
 
-### 11.4. Security assumptions có thể làm thay đổi kết luận
+### 11.4. Security Assumptions Can Invalidate Options
 
-Ví dụ một phương án tích hợp yêu cầu đối tác phải giữ **client secret** nhưng thực tế caller là ứng dụng di động public, không thể giữ secret an toàn. Đây không còn là đánh đổi nhỏ, mà **vi phạm tiền đề kiến trúc**: phải chọn flow/thiết kế khác (ví dụ authorization code + PKCE hoặc backend trung gian theo threat model).
+Suppose an integration expects partners to hold a **client secret**, yet the real caller is a public mobile app unable to protect secrets. That is not a minor trade-off, but a **broken architectural premise**: switch to another flow (e.g., authorization code + PKCE or a backend intermediary per threat model).
 
-Nếu một phương án vi phạm constraint bảo mật, không dùng điểm hiệu năng để “bù”.
+If an option breaks a security constraint, never compensate with performance points.
 
-## 12. Ghi tác động đến hợp đồng API và khả năng tương thích
+## 12. Documenting API Contract and Compatibility Impacts
 
-Nhiều ADR chỉ ghi “đổi sang event-driven” mà không nói **consumer sẽ thấy gì**. Đối với thiết kế API, phần này bắt buộc phải đủ cụ thể.
+Many ADRs say only "move to event-driven" without detailing **what consumers observe**. For API design, concrete impact analysis is mandatory.
 
-### 12.1. Bảng tác động của một quyết định
+### 12.1. Decision Impact Table
 
-| Bề mặt contract | Trước (v1 minh họa) | Sau (v2 đề xuất) | Tác động tới consumer |
+| Contract Surface | Before (illustrative v1) | After (proposed v2) | Impact on Consumers |
 | --- | --- | --- | --- |
-| `POST /orders` status | `201 Created` khi có order | `202 Accepted` khi durable command được nhận | **Breaking** nếu đổi cùng version; tách v2 |
-| Success body | `OrderResponse` | `OperationResponse` có pending status | SDK/parser cần model khác |
-| `Location` | URI order | URI operation | Consumer không được giả định luôn là order |
-| Follow-up | GET order | GET operation, sau đó GET order nếu succeeded | Thêm polling/UX |
-| Retry | Idempotency trên create order | Idempotency trên accepted command/outcome | Cần quy tắc fingerprint/retention |
-| Error response | 4xx/5xx theo v1 | 4xx immediate rejection; job failure sau `202` | Phân biệt request rejection và async result |
-| Timeout | Outcome có thể đã commit | Accepted/unknown tùy điểm timeout | Phải đối soát, không tự tạo key mới |
-| Version | v1 | v2, v1 tiếp tục hỗ trợ theo policy | Migration SDK và docs |
-| Security | User/caller token tới Orders | Token cho request, worker identity riêng | Không lưu token trong queue |
-| Observability | Request trace | Request + async operation correlation | Support cần operation ID |
+| `POST /orders` status | `201 Created` once order exists | `202 Accepted` once durable command stored | **Breaking** on same version; split to v2 |
+| Success body | `OrderResponse` | `OperationResponse` with pending status | SDKs/parsers need updated models |
+| `Location` | Order URI | Operation URI | Consumers must not assume it points to an order |
+| Follow-up | GET order | GET operation, then GET order on success | Adds polling/UX states |
+| Retries | Idempotency on create order | Idempotency on accepted command/outcome | Needs fingerprint/retention rules |
+| Error responses | v1 4xx/5xx | Immediate 4xx rejections; async job failures post-`202` | Separate intake rejections from async outcomes |
+| Timeouts | Outcome may have committed | Accepted/unknown depending on timeout point | Must reconcile, never mint fresh keys |
+| Versioning | v1 | v2 alongside supported v1 per policy | SDK and doc migrations |
+| Security | Caller token to Orders | Token at ingress, separate worker identity | No tokens persisted in queues |
+| Observability | Request trace | Request + async operation correlation | Support needs operation IDs |
 
-Nếu lựa chọn không thay public wire contract, vẫn cần ghi rõ **“không thay đổi”** và cách kiểm chứng, vì nhiều quyết định backend được kỳ vọng hoàn toàn trong suốt đối với consumer.
+Even when a backend choice leaves public wire contracts untouched, explicitly record **"no change"** and how tests prove it stays transparent to consumers.
 
-### 12.2. Phân biệt acknowledgement và completion
+### 12.2. Distinguish Acknowledgment from Completion
 
-`202 Accepted` chỉ cho biết request được nhận để xử lý và chưa hoàn tất theo semantics được công bố. **Nó không đồng nghĩa server đã xử lý thành công**. Trong bài, quyết định **bổ sung cam kết riêng** là phải lưu bền vững command trước khi `202`; đây là lựa chọn implementation/contract của API, không phải điều HTTP tự bảo đảm.
+`202 Accepted` indicates only that the request was accepted for processing and has not completed per published semantics. **It does not mean server processing succeeded.** In this lesson, the decision **adds a specific commitment** to persist commands durably before returning `202`; that is an API contract/implementation choice, not an automatic HTTP guarantee.
 
-Một client đã quen `201` + order ID sẽ phải thay:
+Clients used to `201` + order ID must change from:
 
 ```text
-POST -> 201 + order ID -> hiển thị đã tạo
+POST -> 201 + order ID -> display created
 ```
 
-thành:
+to:
 
 ```text
 POST -> 202 + operation ID -> pending
-  -> GET /operations/{id} có backoff
-  -> succeeded: lấy order ID
-  -> failed: đọc business error và hướng xử lý
+  -> GET /operations/{id} with backoff
+  -> succeeded: fetch order ID
+  -> failed: read business error and next steps
 ```
 
-ADR cần làm rõ trải nghiệm “pending”: đơn hàng được xem là đã nhận để xử lý, **chưa chắc đã được xác nhận**. Nếu đổi nghĩa mà không cập nhật consumer UI, có thể gây lời hứa sai cho người mua.
+The ADR must clarify "pending" UX: the order was received for processing, **not yet confirmed**. Changing meaning without updating consumer UIs makes false promises to buyers.
 
-### 12.3. Versioning là công cụ, không phải lời giải tự động
+### 12.3. Versioning Is a Tool, Not an Automatic Excuse
 
-Có thể dùng `/v2/orders`, media type versioning hoặc version header. Quyết định nào phù hợp phải xét routing, caching, SDK, khả năng chấp nhận của đối tác và chính sách hỗ trợ v1. Việc tạo endpoint v2 vẫn cần kế hoạch migration, khả năng song song v1/v2 và idempotency/business uniqueness xuyên phiên bản khi thực sự dùng chung order store.
+You can use `/v2/orders`, media-type versioning, or version headers depending on routing, caching, SDKs, partner adoption, and v1 support policies. Adding v2 still requires migration plans, concurrent v1/v2 support, and cross-version idempotency/business uniqueness if sharing an order store.
 
-**Không dùng v2 chỉ để né trách nhiệm giải thích breaking change**; phải ghi điều gì khác, vì sao và consumer chuyển ra sao.
+**Never spin up v2 just to dodge explaining breaking changes**; document what changed, why, and how consumers migrate.
 
-### 12.4. Lựa chọn event schema và unknown fields
+### 12.4. Event Schemas and Unknown Fields
 
-Nếu client nhận webhook khi operation hoàn tất, phải ghi liệu dùng polling, webhook hay cả hai:
+When notifying completion via webhooks, document whether clients use polling, webhooks, or both:
 
-- Polling: client chủ động, dễ truy vấn lại, tăng GET traffic và latency phát hiện outcome.
-- Webhook: thông báo gần thời gian thực hơn, nhưng receiver cần endpoint, auth/signature, dedup, retries và xử lý out-of-order.
-- Cả hai: linh hoạt nhưng tăng gánh vận hành và risk duplicate notification.
+- Polling: client-driven, easy retries, increases GET traffic and outcome-detection latency.
+- Webhooks: near-real-time notifications, yet receivers need public endpoints, auth/signatures, dedup, retries, and out-of-order handling.
+- Both: flexible, yet increases operational load and duplicate notification handling.
 
-Webhook nên được thiết kế **at-least-once compatible** khi delivery có thể lặp: event ID, signature verification, timestamp/replay protection, idempotent consumer. Khi đổi tên/kiểu field trong event, cần version và consumer-driven contract tests; không mặc định thêm enum value vào payload là luôn non-breaking.
+Design webhooks to be **at-least-once compatible**: event IDs, signature checks, timestamp/replay guards, and idempotent consumers. When renaming or retyping event fields, version and run consumer-driven contract tests; never assume adding enum values is non-breaking.
 
-## 13. Ghi đánh đổi về timeout, retry, tải và ngân sách vận hành
+## 13. Documenting Timeout, Retry, Load, and Operational Budgets
 
-Một sơ đồ đẹp thường không thể hiện **thời gian, giới hạn tải hoặc ngân sách retry**. ADR nên ghi thông số theo đơn vị và giải thích nguồn.
+Clean architecture diagrams rarely show **latencies, load limits, or retry budgets**. ADRs should quantify parameters with units and cite sources.
 
-### 13.1. Budget độ trễ theo chuỗi đồng bộ
+### 13.1. Latency Budget for a Synchronous Chain
 
-Giả sử end-to-end latency của phương án A gồm:
+Suppose Option A's end-to-end latency breaks down as:
 
 ```text
 Ingress/gateway              ~ 20 ms
-Auth + validation             ~ 30 ms
-Orders database               ~ 40 ms
-Inventory reserve            ~ 250 ms (giả định)
-Serialization + network       ~ 20 ms
+Auth + validation            ~ 30 ms
+Orders database              ~ 40 ms
+Inventory reserve            ~ 250 ms (assumed)
+Serialization + network      ~ 20 ms
 --------------------------------------
-Tổng ước lượng điển hình      ~ 360 ms
+Typical estimated total      ~ 360 ms
 ```
 
-Đây **không phải phép tính p95 chính xác**. Không thể cộng p95 của các thành phần rồi kết luận bằng p95 end-to-end vì các phân phối, tương quan và parallelism khác nhau. Chỉ dùng **budget minh họa để nhận ra dependency chi phối**, rồi **đo end-to-end p95/p99** với tải thực tế.
+This is **not an exact p95 calculation**. Summing component p95s does not yield end-to-end p95 due to distributions, correlations, and parallelism. Use **illustrative budgets to spot dominant dependencies**, then **measure end-to-end p95/p99** under real load.
 
-### 13.2. Hậu quả của retry đồng thời
+### 13.2. Impact of Simultaneous Retries
 
-Nếu 1.000 request/s gặp lỗi Inventory và mỗi request retry ba lần, upstream có thể phải xử lý nhiều attempt hơn đáng kể:
+If 1,000 requests/s encounter Inventory errors and each retries three times, upstream load surges dramatically:
 
 ```text
-1.000 logical requests/s
+1,000 logical requests/s
 * (1 initial attempt + up to 3 retries)
-= up to 4.000 dependency attempts/s
+= up to 4,000 dependency attempts/s
 ```
 
-Con số là **trần đơn giản hóa**, chưa xét backoff, jitter, success sớm, retry budget, timeouts và concurrency. Nó minh họa rủi ro **retry storm**, không phải dự báo sản lượng thực.
+This figure is a **simplified ceiling** ignoring backoff, jitter, early successes, retry budgets, timeouts, and concurrency. It illustrates **retry storm** risk rather than forecasting exact traffic.
 
-ADR phải ghi:
+ADRs must specify:
 
-- Lỗi nào được retry và lỗi nào không (ví dụ validation 4xx thường không retry).
-- Max attempts, exponential backoff/jitter và overall deadline.
-- Cơ chế circuit breaker/bulkhead khi cần.
-- Idempotency trước retry để tránh side effects trùng.
-- Cách phát hiện overload/queue buildup.
-- Ranh giới chủ sở hữu retry: client, gateway, service hay worker; tránh mỗi tầng tự nhân attempts.
+- Retryable vs. non-retryable errors (e.g., 4xx validation errors normally never retry).
+- Max attempts, exponential backoff/jitter, and overall deadlines.
+- Circuit breakers/bulkheads where needed.
+- Idempotency prior to retrying to prevent duplicate side effects.
+- How overload/queue buildup is detected.
+- Retry ownership boundaries across client, gateway, service, and worker—avoiding layered attempt multiplication.
 
-### 13.3. Backlog trong phương án bất đồng bộ
+### 13.3. Backlogs in Asynchronous Options
 
-Giả sử traffic create mới **500 commands/s**, worker xử lý ổn định **400 commands/s**:
+Suppose incoming creates hit **500 commands/s** while workers sustain **400 commands/s**:
 
 \[
 \Delta B = \lambda-\mu=500-400=100\ \text{commands/s}.
 \]
 
-Nếu không có chặn tiếp nhận, sau 1 giờ backlog tăng xấp xỉ:
+Without admission control, after 1 hour the backlog reaches roughly:
 
 \[
 B(3600)\approx100\times3600=360{,}000\ \text{commands}.
 \]
 
-Phép tính này giả định arrival/service rate không đổi, không có retries/priority/other consumers, và queue không bị giới hạn trước đó. Nó **chỉ ra queue không tạo thêm processing capacity**. ADR cần ghi:
+This assumes constant arrival/service rates, no retries/priorities/other consumers, and unbounded queues. It **proves queues do not create processing capacity**. ADRs must define:
 
-- Giới hạn backlog số lượng, bytes và tuổi command.
-- Khi đầy: trả `429`/`503`/backpressure theo API contract, không tiếp tục `202` vô hạn.
-- SLO completion và trigger scale-out.
-- DLQ/retry/poison message handling.
-- TTL/retention và cách đối soát accepted commands.
+- Backlog bounds by count, bytes, and command age.
+- Full-capacity responses: `429`/`503`/backpressure per API contract instead of endless `202`s.
+- Completion SLOs and autoscaling triggers.
+- DLQ/retry/poison-message handling.
+- TTL/retention and reconciliation of accepted commands.
 
-### 13.4. Ghi uncertainty bên cạnh con số
+### 13.4. Record Uncertainty Alongside Numbers
 
-Không nên viết:
+Never write:
 
-> Dùng queue sẽ bảo đảm 99,99% availability.
+> Using a queue guarantees 99.99% availability.
 
-Nên viết:
+Write instead:
 
-> **Hypothesis:** Durable queue tách ack path khỏi Inventory availability, nhờ đó giảm `POST` errors trong outage ngắn. Chưa có đo end-to-end availability; ack vẫn phụ thuộc auth, Orders DB/outbox và queue admission. SRE sẽ đo 5xx rate, durable-accept success, backlog và consumer completion trong canary. Không tuyên bố 99,99% trước khi có SLO, cửa sổ đo và kết quả.
+> **Hypothesis:** A durable queue decouples the ack path from Inventory availability, reducing `POST` errors during brief outages. End-to-end availability is unmeasured yet; acks still depend on auth, Orders DB/outbox, and queue admission. SRE will track 5xx rates, durable-accept success, backlogs, and completion rates during canary. Do not claim 99.99% without defined SLOs, windows, and measurements.
 
-Tách **availability của acknowledgement** khỏi **tỷ lệ hoàn tất nghiệp vụ**. Nếu tiếp nhận được 99,9% command nhưng chỉ xử lý hoàn tất 70%, không được gọi hệ thống “đáng tin cậy” dựa duy nhất vào `202` success rate.
+Separate **acknowledgment availability** from **business completion rate**. Accepting 99.9% of commands while completing only 70% is not a reliable system regardless of `202` success rates.
 
-## 14. Dùng bằng chứng để bảo vệ quyết định — và ghi giới hạn của bằng chứng
+## 14. Defend Decisions with Evidence—and State Its Limits
 
-Một ADR đáng tin có thể kết hợp **đo đạc**, **kiểm thử**, **phỏng vấn consumer**, **security review**, **yêu cầu pháp lý** và **lý do vận hành**. Không yêu cầu một quyết định kỹ thuật phải có bài nghiên cứu hàng tháng, nhưng kết luận phải phân biệt rõ bằng chứng nào đã có và bằng chứng nào còn thiếu.
+Credible ADRs combine **measurements**, **tests**, **consumer interviews**, **security reviews**, **legal mandates**, and **operational rationale**. Technical choices need not wait on months-long research, yet must clearly separate existing proof from missing proof.
 
-### 14.1. Evidence register là gì?
+### 14.1. What Is an Evidence Register?
 
-| Evidence ID | Loại | Nội dung cần ghi | Giới hạn |
+| Evidence ID | Type | What to Record | Limitations |
 | --- | --- | --- | --- |
-| EVD-001 | Load test | Build, RPS, concurrency, dataset, p50/p95/p99, error rate, thời gian chạy | Staging không giống production hoàn toàn |
-| EVD-002 | Failure injection | Kill worker, network timeout, retry, duplicate delivery | Không bao phủ mọi kiểu crash |
-| EVD-003 | Consumer feedback | Những consumer nào chấp nhận polling/webhook, phiên bản SDK nào | Mẫu đối tác có thể thiên lệch |
-| EVD-004 | Security review | Threats, credential scopes, token/tenant separation | Review không chứng minh không có lỗ hổng |
-| EVD-005 | Operations cost | Queue/storage/ingestion/alert/support effort | Giá và tải có thể thay đổi |
-| EVD-006 | Incident analysis | Lịch sử Inventory timeout, backlog và recovery | Sự cố trong quá khứ không dự đoán mọi sự cố |
-| EVD-007 | Contract verification | Provider/consumer tests và schema diff | Không chứng minh toàn bộ business semantics |
+| EVD-001 | Load test | Build, RPS, concurrency, dataset, p50/p95/p99, error rates, duration | Staging never matches production identically |
+| EVD-002 | Fault injection | Worker kills, network timeouts, retries, duplicate deliveries | Cannot exhaustively cover every crash |
+| EVD-003 | Consumer feedback | Which consumers accept polling/webhooks, SDK versions | Partner sample may skew |
+| EVD-004 | Security review | Threats, credential scopes, token/tenant isolation | Reviews do not prove zero vulnerabilities |
+| EVD-005 | Operations cost | Queue/storage/ingestion/alert/support effort | Pricing and traffic can shift |
+| EVD-006 | Incident analysis | Past Inventory timeouts, backlogs, recovery history | Past outages don't predict every future outage |
+| EVD-007 | Contract verification | Provider/consumer tests and schema diffs | Doesn't prove full business semantics |
 
-Khi dẫn bằng chứng trong ADR, ghi **đường dẫn đến artifact có version, hash hoặc ID bất biến** nếu công cụ cho phép; đừng tham chiếu dashboard thời gian thực mà sau vài tuần dữ liệu đã hết retention.
+Cite **immutable versioned artifacts, hashes, or run IDs** whenever tools permit; avoid linking live dashboards whose metrics expire in weeks.
 
-### 14.2. Không gán chính xác giả cho ước lượng
+### 14.2. Never Attach Fake Precision to Estimates
 
-Nói “phương án B giảm latency 63,7%” không có giá trị nếu chỉ lấy một benchmark đơn lẻ với 10 request. Nên ghi:
+Claiming "Option B cuts latency by 63.7%" from one 10-request test is meaningless. Write:
 
 ```text
-Hypothesis: B giảm ack p95 so với A dưới failure mode Inventory slow.
+Hypothesis: B reduces ack p95 vs. A when Inventory runs slow.
 Evidence: pending controlled load test at 100/300/500 RPS.
 Metric: ingress ack latency p95/p99; completed operations p95/p99 separately.
-Pass criteria: định nghĩa từ product/SRE trước khi chạy.
-Limitations: staging topology khác production; client network không được mô phỏng.
+Pass criteria: defined by product/SRE prior to execution.
+Limitations: staging topology differs from production; client WAN unsimulated.
 Decision confidence before test: medium-low.
 ```
 
-Không chọn ngưỡng sau khi thấy dữ liệu để khiến phương án mình thích “đậu”. Nếu acceptance criteria cần điều chỉnh, lưu lý do và người duyệt.
+Never pick thresholds retroactively after seeing numbers just to let your favorite option "pass." If acceptance criteria change, document why and who approved.
 
-### 14.3. Phân biệt thử nghiệm hỗ trợ và kiểm chứng phản ví dụ
+### 14.3. Distinguish Supportive Tests from Counter-Example Checks
 
-Một stress test cho thấy queue không mất command khi worker bị kill là tốt, nhưng **không chứng minh toàn bộ retry semantics** khi broker redelivery, database commit và downstream business side effect xảy ra ở các thời điểm khác nhau.
+A stress test showing queues survive worker kills is valuable, yet **does not prove full retry semantics** across varying broker redelivery, database commit, and downstream side-effect timings.
 
-Một ADR kỹ nên có **failure matrix**:
+A thorough ADR includes a **failure matrix**:
 
 ```text
-F1. Crash trước durable acceptance -> không 202, client có thể retry.
-F2. Crash sau DB/outbox commit trước 202 -> client timeout; retry cùng key lấy lại outcome.
-F3. Crash sau 202 trước enqueue -> outbox recovery đưa command vào queue.
-F4. Worker crash trước Inventory side effect -> message redelivered.
-F5. Worker crash sau Inventory success trước local state update -> dedup/reconciliation.
-F6. Operation succeeded nhưng notification thất bại -> poll vẫn tìm được outcome.
-F7. Consumer retry webhook delivery -> không tạo side effect trùng.
-F8. Storage/queue bị đầy -> API ngừng accept theo policy, không hứa 202 giả.
+F1. Crash before durable acceptance -> no 202, client may retry.
+F2. Crash post-DB/outbox commit pre-202 -> client times out; retry same key retrieves outcome.
+F3. Crash post-202 pre-enqueue -> outbox recovery enqueues command.
+F4. Worker crash pre-Inventory side effect -> message redelivered.
+F5. Worker crash post-Inventory success pre-local state update -> dedup/reconciliation.
+F6. Operation succeeded yet notification fails -> polling still retrieves outcome.
+F7. Consumer retries webhook delivery -> zero duplicate side effects.
+F8. Storage/queue full -> API halts admission per policy, no fake 202.
 ```
 
-**Đây là danh sách test đề xuất**, không tuyên bố phương án B đạt những bảo đảm này nếu chưa triển khai/test.
+**This is a proposed test list**, not a claim Option B meets these guarantees prior to implementation and testing.
 
-## 15. Quyết định phải có trách nhiệm, không chỉ có tác giả
+## 15. Decisions Need Accountable Owners, Not Just Authors
 
-Một ADR có chữ ký của kiến trúc sư nhưng không ghi ai vận hành queue, ai tiếp nhận support và ai trả lời incident sẽ thiếu phần quan trọng của thiết kế đa hệ thống.
+An architect-signed ADR omitting who operates queues, fields support tickets, or handles incidents misses the core of multi-system design.
 
-### 15.1. Bảng trách nhiệm triển khai
+### 15.1. Implementation Responsibility Table
 
-| Hạng mục | Owner chịu trách nhiệm ví dụ | Người cần phối hợp |
+| Work Item | Sample Accountable Owner | Collaborators |
 | --- | --- | --- |
-| OpenAPI v2 và migration guide | Orders API owner | SDK/consumer teams |
+| OpenAPI v2 and migration guide | Orders API owner | SDK/consumer teams |
 | Idempotency outcome store | Orders backend | Database/SRE |
-| Outbox/queue và retry policy | Orders backend/SRE theo phân công | Platform team |
+| Outbox/queues and retry policies | Orders backend/SRE per split | Platform team |
 | Inventory reservation semantics | Inventory owner | Orders |
-| Tenant authz và workload identity | Security/Orders | IAM/platform |
+| Tenant authz and workload identity | Security/Orders | IAM/platform |
 | Operation status & retention | Orders backend | Product, legal/data governance |
 | Completion metrics, backlog alerts | SRE | Orders/Inventory |
-| Consumer migration | Integration owner | Đối tác/SDK owners |
-| Business acceptance của pending UX | Product owner | CS/support |
-| Reconciliation sau partial failure | Domain owner | Orders, Inventory, Payment |
+| Consumer migration | Integration owner | Partners/SDK owners |
+| Business sign-off on pending UX | Product owner | CS/support |
+| Partial-failure reconciliation | Domain owner | Orders, Inventory, Payment |
 
-Trong dự án thật, mỗi hàng cần **một người hoặc nhóm có quyền quyết định/nhận trách nhiệm rõ ràng**, không ghi “mọi team liên quan” rồi không ai thực hiện.
+In real projects, assign **one clear accountable person or team per row**, never "all relevant teams" where nobody acts.
 
-### 15.2. RACI là công cụ, không phải mục tiêu
+### 15.2. RACI Is a Tool, Not the Goal
 
-Có thể biểu diễn Responsible/Accountable/Consulted/Informed khi cần, nhưng phải tránh:
+Use Responsible/Accountable/Consulted/Informed where helpful, avoiding:
 
-- Một nhiệm vụ có nhiều người **Accountable** không có cơ chế chốt.
-- Reviewer chịu trách nhiệm bảo mật nhưng không được mời trước khi chốt flow token.
-- SRE chỉ nhận hệ thống vận hành sau khi đã chọn queue/retention.
-- Consumer chỉ được thông báo khi response đổi và SDK đã vỡ.
+- Multiple **Accountables** on one item with no tie-breaker.
+- Skipping security reviewers until after locking token flows.
+- Handing queues/retention to SRE only after launch.
+- Notifying consumers only once responses change and SDKs break.
 
-ADR nên ghi **ai được hỏi trước khi quyết định**, **ai phê duyệt**, **ai chạy kiểm chứng** và **ai trực khi xảy ra sự cố**.
+Record **who is consulted beforehand**, **who approves**, **who verifies**, and **who goes on-call**.
 
-### 15.3. Ghi bất đồng hợp lý
+### 15.3. Record Legitimate Dissent
 
-Một quyết định có thể được chấp thuận dù nhóm consumer lo ngại polling. Không cần xóa nhận xét phản đối để tài liệu trông đồng thuận tuyệt đối. Có thể ghi:
+A decision may pass even while consumer teams worry about polling. Never erase objections to fake unanimous consensus. Record:
 
 ```text
-Dissent: Partner Integration team đánh giá polling làm tăng độ phức tạp SDK
-và có nguy cơ bùng GET traffic.
-Resolution: Bổ sung operation status endpoint với Retry-After/backoff guidance,
-SDK sample và điều kiện pilot. Nếu pilot không đạt acceptance,
-quyết định phải được review trước public rollout.
+Dissent: Partner Integration team notes polling complicates SDKs
+and risks GET traffic spikes.
+Resolution: Add operation status endpoint with Retry-After/backoff guidance,
+sample SDKs, and pilot gates. If pilot fails acceptance,
+decision returns to review before public rollout.
 ```
 
-Ghi **điều kiện giải quyết bất đồng** thay vì mô tả cá nhân hoặc đổ lỗi. Một ADR phản ánh các quan điểm liên quan giúp người đọc hiểu vì sao một giải pháp không tối ưu trên mọi tiêu chí vẫn được chấp thuận.
+Document **resolution conditions** instead of personalities or blame. Preserving balanced perspectives helps future readers understand why a non-unanimous choice made sense.
 
-## 16. Vòng đời: quyết định được chốt, triển khai, đánh giá và thay thế
+## 16. Lifecycle: Approved, Implemented, Evaluated, and Superseded
 
-### 16.1. “Accepted” khác “Implemented”
+### 16.1. "Accepted" Differs from "Implemented"
 
-Một đề xuất được kiến trúc duyệt có thể chưa:
+An architecturally approved proposal might not yet be:
 
-- Được triển khai vào mọi service.
-- Được bật cho mọi tenant.
-- Có OpenAPI v2 public và SDK tương ứng.
-- Đạt load/fault-injection tests.
-- Hoàn tất migration consumer.
+- Deployed across all services.
+- Enabled for all tenants.
+- Published in OpenAPI v2 and matching SDKs.
+- Passing load/fault-injection tests.
+- Migrated across consumers.
 
-Có thể dùng hai thuộc tính riêng:
+Track two separate statuses:
 
 ```yaml
 decisionStatus: Accepted
 implementationStatus: Pilot
 rollout:
-  enabledFor: "Nhóm consumer thử nghiệm được phê duyệt"
+  enabledFor: "Approved pilot consumer cohort"
   nextGate: "Contract tests + backlog/recovery tests"
-  rollbackPlan: "Tắt v2 admission; không xóa accepted operations đang pending"
+  rollbackPlan: "Disable v2 admission; never delete pending accepted operations"
 ```
 
-Việc tự gán một status cho cả quyết định và deployment dễ khiến người vận hành tưởng hệ thống đã hoàn thành chỉ vì bản ADR được chấp thuận.
+Sharing one status for both decision and deployment tricks operators into assuming work is live merely because the ADR passed review.
 
-### 16.2. Khi nào cập nhật ADR hiện tại, khi nào tạo ADR mới?
+### 16.2. When to Update an Existing ADR vs. Write a New One?
 
-**Có thể bổ sung vào ADR hiện tại:**
+**Safe to append to the existing ADR:**
 
-- Link đến test run, đo đạc mới.
-- Trạng thái triển khai, người phụ trách, follow-up task.
-- Chỉnh lỗi chính tả hoặc diễn đạt không đổi nghĩa.
-- Ngày review mới và kết quả kiểm chứng assumptions.
+- Links to test runs and fresh measurements.
+- Implementation status, assignees, follow-up tasks.
+- Typos or wording clarifications preserving meaning.
+- Re-review dates and assumption verification results.
 
-**Nên tạo ADR mới hoặc revision có lịch sử rõ khi:**
+**Create a new ADR with explicit history when:**
 
-- Đảo ngược phương án đã chọn.
-- Đổi contract `202`/operation resource thành response đồng bộ `201`.
-- Chuyển nguồn dữ liệu chuẩn từ Inventory sang Orders.
-- Thay policy ID/key retention ảnh hưởng consumer.
-- Chọn giao thức xác thực hoặc trust boundary khác làm đổi rủi ro bảo mật.
-- Đổi ngưỡng/ràng buộc làm thay đổi điều kiện chấp thuận ban đầu.
+- Reversing the chosen option.
+- Changing `202`/operation contracts to synchronous `201`.
+- Moving systems of record from Inventory to Orders.
+- Altering ID/key retention policies affecting consumers.
+- Changing auth protocols or trust boundaries in security-relevant ways.
+- Shifting thresholds/constraints enough to invalidate initial approval conditions.
 
-Một quyết định cũ không “sai nên xóa”; nó là lịch sử có ích. Gắn `supersededBy: ADR-028` và liên kết hai chiều để người đọc thấy **quá trình thay đổi giả định**.
+Old decisions are not "wrong so delete them"; they are useful history. Link `supersededBy: ADR-028` bidirectionally so readers trace **how assumptions evolved**.
 
-### 16.3. Trigger xem lại nên có hành động và owner
+### 16.3. Review Triggers Need Actions and Owners
 
 ```yaml
 reviewTriggers:
   - signal: "operation_oldest_age exceeds agreed threshold"
     owner: "Orders SRE"
-    action: "Đánh giá capacity/backlog; rà lại async admission"
+    action: "Evaluate capacity/backlogs; revisit async admission"
   - signal: "consumer migration blocked"
     owner: "Integration owner"
-    action: "Xem lại version support và alternative interface"
+    action: "Review version support and alternative interfaces"
   - signal: "security policy changes for delegated operations"
     owner: "Security reviewer"
-    action: "Threat-model lại worker identity và audit context"
+    action: "Re-threat-model worker identity and audit context"
 ```
 
-Các ngưỡng chưa có trong ví dụ phải được **điền sau khi product/SRE quyết định và đo**, không để một alert mơ hồ “quá chậm” làm trigger không thể áp dụng.
+Fill in exact numeric thresholds once product/SRE measure and agree—avoid vague alerts like "too slow" that never fire deterministically.
 
-### 16.4. Rollback không phải undo mọi thứ
+### 16.4. Rollback Is Not Undoing Everything
 
-Nếu v2 đã nhận command và ghi operation vào database, “tắt v2 route” không thể tự xóa an toàn các operation pending hoặc inventory reservations đã phát sinh. ADR cần ghi:
+Once v2 accepts commands and writes operations to the DB, "disabling the v2 route" cannot safely wipe pending operations or stock holds. ADRs must specify:
 
-1. Ngừng nhận **command mới** theo policy.
-2. Tiếp tục xử lý hoặc reconcile **command đã được chấp nhận**.
-3. Duy trì status endpoint trong thời gian được cam kết.
-4. Bảo vệ dữ liệu lịch sử/idempotency outcomes.
-5. Thông báo consumer và xử lý khi pending quá deadline.
+1. Halting **new command intake** per policy.
+2. Continuing to process or reconcile **already-accepted commands**.
+3. Keeping the status endpoint available throughout committed retention.
+4. Preserving historical data and idempotency outcomes.
+5. Notifying consumers and handling overdue pendings.
 
-Một rollback plan tốt phải được **diễn tập** cho dữ liệu đang tồn tại, không chỉ là “deploy lại bản cũ”.
+Rehearse rollback plans against **live in-flight data**, not just "redeploy old binary."
 
-## 17. Giữ ADR khớp với code, OpenAPI và kiểm thử
+## 17. Keep ADRs Aligned with Code, OpenAPI, and Tests
 
-Sau khi ADR Accepted, các artifact khác phải cùng kể một câu chuyện:
+Once Accepted, all artifacts must tell one coherent story:
 
 ```mermaid
 flowchart TD
-    A["ADR: lựa chọn, giả định, đánh đổi"]
-    O["OpenAPI: path/status/schema/error/security"]
+    A["ADR: choice, assumptions, trade-offs"]
+    O["OpenAPI: paths/statuses/schemas/errors/security"]
     I["Implementation: server/worker/outbox"]
     T["Tests: provider/consumer/fault/load"]
-    D["Docs: migration/onboarding/runbook"]
-    M["Metrics: outcome, latency, backlog"]
+    D["Docs: migration/onboarding/runbooks"]
+    M["Metrics: outcomes, latency, backlogs"]
     A --> O
     A --> I
     A --> T
@@ -1102,156 +1102,156 @@ flowchart TD
     M -->|"review evidence"| A
 ```
 
-### 17.1. Liên kết một requirement tới kiểm thử
+### 17.1. Link Requirements to Verification
 
-| Decision requirement | Contract evidence | Test chứng minh |
+| Decision Requirement | Contract Evidence | Proving Test |
 | --- | --- | --- |
-| `202` chỉ sau durable accept | OpenAPI v2 + command durability semantics | Kill process quanh outbox/ack |
-| Operation có thể tra cứu | `GET /operations/{id}` response/status schema | POST→GET, pending→terminal |
-| Không tạo order trùng | Idempotency contract | Retry/duplicate/concurrent tests |
-| Tenant A không đọc operation B | Security policy | Cross-tenant negative tests |
-| Không lưu token trong queue | Threat model/data classification | Sentinel secret scan in queue/logs |
-| Inventory failure được phản ánh | Error/state transition model | Fault injection timeout/permanent failure |
-| v1 không bị breaking | OpenAPI v1 pinned | Consumer contract regressions |
-| Backlog không vượt budget | SLO/capacity criteria | Load soak, saturation and admission tests |
+| `202` only after durable accept | OpenAPI v2 + command durability semantics | Kill process around outbox/ack |
+| Operations queryable | `GET /operations/{id}` response/status schema | POST→GET, pending→terminal |
+| Zero duplicate orders | Idempotency contract | Retry/duplicate/concurrency tests |
+| Tenant A cannot read operation B | Security policy | Cross-tenant negative tests |
+| No tokens stored in queues | Threat model/data classification | Secret scan in queues/logs |
+| Inventory failures surfaced | Error/state transition model | Timeout/permanent failure fault injection |
+| V1 stays unbroken | Pinned OpenAPI v1 | Consumer contract regressions |
+| Backlog stays within budget | SLO/capacity criteria | Load soak, saturation, admission tests |
 
-Khi test không đạt, tài liệu phải phân biệt **implementation bug**, **giả định sai** hay **quyết định không còn phù hợp**. Không sửa acceptance test chỉ để khớp code mới nếu nó phá mục tiêu đã được phê duyệt.
+When tests fail, distinguish **implementation bugs**, **broken assumptions**, and **outdated decisions**. Never weaken acceptance tests just to fit buggy code if doing so violates approved goals.
 
-### 17.2. Một thay đổi hợp đồng có thể cần nhiều loại test
+### 17.2. One Contract Change Can Require Multiple Test Types
 
-Ví dụ `POST` từ `201` sang `202`:
+For shifting `POST` from `201` to `202`:
 
-- **Schema diff** phát hiện thay đổi status/response.
-- **Provider contract test** xác minh `202`, `Location`, error body và durable accept.
-- **Consumer contract test** chứng minh SDK hiểu `pending`/poll.
-- **Fault injection** chứng minh không mất command đã accepted.
-- **Security test** kiểm operation resource không lộ tenant khác.
-- **Performance/load test** chứng minh ack và completion budgets.
-- **Observability test** chứng minh trace/operation IDs đi xuyên request/worker.
+- **Schema diffs** catch status/response shifts.
+- **Provider contract tests** check `202`, `Location`, error payloads, and durable acceptance.
+- **Consumer contract tests** prove SDKs handle `pending`/polling.
+- **Fault injection** proves zero accepted commands are lost.
+- **Security tests** verify operation resources stay tenant-isolated.
+- **Performance/load tests** prove ack and completion budgets.
+- **Observability tests** verify trace/operation IDs span requests and workers.
 
-**Chỉ chạy một nhóm test không đủ** để bảo vệ tất cả tradeoffs nêu trong ADR.
+**Running only one test category leaves trade-offs unprotected.**
 
-### 17.3. Chọn bằng chứng đúng với trạng thái
+### 17.3. Match Evidence Rigor to Lifecycle Status
 
-| Trạng thái | Mức bằng chứng tối thiểu hợp lý |
+| Status | Minimum Reasonable Evidence |
 | --- | --- |
-| Proposed | Bài toán, các phương án, assumptions, kế hoạch kiểm chứng |
+| Proposed | Problem, options, assumptions, verification plan |
 | Accepted | Rationale, owners, hard constraints, review/rollout gates |
 | Implementing | Artifact IDs, test coverage, rollout plan, migration dependencies |
-| Pilot | Kết quả test, telemetry, feedback consumer, incident observations |
-| Production | Contract release link, operational runbook, alerts, ownership |
-| Superseded | ADR thay thế, lý do thay, migration/status và ngày áp dụng |
+| Pilot | Test results, telemetry, consumer feedback, incident notes |
+| Production | Contract release link, operational runbooks, alerts, ownership |
+| Superseded | Replacement ADR, reason for change, migration status, effective date |
 
-Đây là **gợi ý governance**, không phải quy trình chuẩn bắt buộc. Đội nhỏ có thể dùng file Markdown duy nhất và pull request review; đội lớn có thể tích hợp ticket/approval. Quan trọng là **độ tin cậy của thông tin và đường dẫn truy vết**, không phải số lượng biểu mẫu.
+These are **governance suggestions**, not rigid bureaucracy. Small teams can use a single Markdown file and PR reviews; large orgs integrate tickets and approvals. What matters is **trustworthy information and traceability**, not paperwork volume.
 
-## 18. Những phản ví dụ thường khiến ADR trở nên vô ích
+## 18. Anti-Patterns That Make ADRs Useless
 
-### 18.1. “Chúng tôi chọn X vì X tốt nhất”
+### 18.1. "We Chose X Because X Is Best"
 
-Không có tiêu chí, môi trường, phương án thay thế hay tradeoff. Người đọc không biết “tốt nhất” cho ai và trong điều kiện nào.
+Missing criteria, environment context, alternatives, and trade-offs. Readers never learn "best for whom, and under what conditions."
 
-**Cải thiện:** ghi phương án A/B/C, hard constraints, mục tiêu có trọng số nếu hữu ích và những điều kiện làm đảo chiều kết luận.
+**Fix:** document Options A/B/C, hard constraints, weighted criteria if useful, and reversal conditions.
 
-### 18.2. Biến giả định thành yêu cầu đã được chứng minh
+### 18.2. Treating Assumptions as Proven Requirements
 
-“Inventory luôn sẵn sàng” nhưng không có SLO hay kết quả đo.
+"Inventory is always available" with zero SLOs or measurements.
 
-**Cải thiện:** gắn mã giả định, confidence, source, owner, review date và failure plan.
+**Fix:** assign assumption IDs, confidence, sources, owners, review dates, and contingency plans.
 
-### 18.3. Nêu nhược điểm chung chung nhưng không giao việc
+### 18.3. Listing Generic Cons with No Owners
 
-“Bất đồng bộ phức tạp hơn” rồi không có owner cho queue backlog, DLQ và reconciliation.
+"Async is more complex" without assigning queue backlogs, DLQs, and reconciliation.
 
-**Cải thiện:** biến mỗi nhược điểm quan trọng thành **risk + mitigation + owner + test/metric**.
+**Fix:** convert every major downside into **risk + mitigation + owner + test/metric**.
 
-### 18.4. Sơ đồ che mất failure path
+### 18.4. Diagrams Omitting Failure Paths
 
-Sơ đồ chỉ có request → queue → success, không có crash after commit, retry, duplicate hay worker timeout.
+Showing only request → queue → success while hiding post-commit crashes, retries, duplicates, and worker timeouts.
 
-**Cải thiện:** thêm failure matrix, state machine và recovery semantics. Đừng vẽ một mũi tên “error handling” mà không mô tả hành vi.
+**Fix:** add failure matrices, state machines, and recovery semantics. Never draw an "error handling" arrow without specifying behavior.
 
-### 18.5. ADR là bản sao nguyên OpenAPI
+### 18.5. Copying Whole OpenAPI Specs into the ADR
 
-Hàng trăm dòng endpoint schema nhưng không giải thích vì sao chọn `202` và hậu quả cho consumer.
+Hundreds of lines of endpoint schemas without explaining why `202` was picked or its consumer impact.
 
-**Cải thiện:** ghi contract delta quan trọng, rationale và liên kết versioned OpenAPI artifact.
+**Fix:** summarize critical contract deltas, rationale, and link the versioned OpenAPI artifact.
 
-### 18.6. Quyết định không có điều kiện xem lại
+### 18.6. Decisions Without Review Conditions
 
-Một phương án được chọn năm trước dù tải tăng gấp 20 lần, consumer thay đổi và SLA mới có hiệu lực.
+An architecture chosen last year remains unquestioned even after 20× load growth, consumer shifts, and updated SLAs.
 
-**Cải thiện:** lưu signals/thresholds/owner; mở ADR mới khi bối cảnh đổi.
+**Fix:** record signals/thresholds/owners; open a superseding ADR when context shifts.
 
-### 18.7. “Vì đã chốt ADR nên không được sửa”
+### 18.7. "The ADR Is Locked, So We Cannot Change It"
 
-ADR không phải vật cấm thay đổi. Nó giúp **có cơ sở để thay đổi có kiểm soát** khi tiền đề không còn.
+ADRs do not prohibit change—they provide **a rational basis for controlled evolution** once premises expire.
 
-**Cải thiện:** dùng status Superseded và bản ghi thay thế, giữ lịch sử quyết định.
+**Fix:** mark old records Superseded and link replacements, preserving decision history.
 
-### 18.8. Không mời consumer vào thảo luận
+### 18.8. Excluding Consumers from Discussions
 
-Backend chọn async vì dễ vận hành nhưng SDK không có cách polling và đối tác không chấp nhận pending UX.
+Backend picks async for operational ease while SDKs lack polling support and partners reject pending UX.
 
-**Cải thiện:** ghi consumer inventory, feedback, constraints và pilot gate; phần việc mới của consumer cũng là một tradeoff.
+**Fix:** capture consumer inventories, feedback, constraints, and pilot gates; added client effort is part of the trade-off.
 
-### 18.9. Sửa status HTTP nhưng gọi là refactor nội bộ
+### 18.9. Changing HTTP Statuses Yet Calling It an Internal Refactor
 
-Hợp đồng v1 đổi từ `201` sang `202`, team chỉ cập nhật tài liệu “đây là tối ưu hiệu năng”.
+V1 switches `201` to `202` while docs call it a "performance optimization."
 
-**Cải thiện:** phân loại breaking change, version/migrate; contract tests của v1 phải tiếp tục chạy.
+**Fix:** classify breaking changes, version/migrate properly; keep v1 contract tests running.
 
-### 18.10. Bỏ qua chi phí tích hợp vận hành
+### 18.10. Ignoring Operational Integration Costs
 
-Chọn queue làm giảm một phần độ trễ nhưng quên budget cho monitoring, replay, DLQ, incident, retention và support.
+Picking queues to trim ack latency while forgetting budgets for monitoring, replays, DLQs, incidents, retention, and support.
 
-**Cải thiện:** dự toán total cost of ownership, capacity/peak, và người trực khi hệ thống trục trặc.
+**Fix:** estimate total cost of ownership, peak capacity, and on-call ownership.
 
-### 18.11. Chỉ lưu kết quả họp, không lưu quyết định
+### 18.11. Saving Meeting Notes Instead of Decisions
 
-“Ngày 27/11: thảo luận nhiều ý, sẽ xem tiếp.” Không có lựa chọn, owner, deadline, trạng thái.
+"Nov 27: discussed several ideas, will revisit." No chosen option, owner, deadline, or status.
 
-**Cải thiện:** nếu chưa chốt, ghi `Proposed` và các câu hỏi chưa giải quyết; nếu chốt, ghi `Accepted` cùng rationale.
+**Fix:** if unresolved, mark `Proposed` with open questions; if resolved, record explicit `Accepted` decision and rationale.
 
-### 18.12. Đoạn “Assumptions” thực chất là danh sách hy vọng
+### 18.12. "Assumptions" That Are Really Wishful Thinking
 
-“Consumer sẽ không retry quá nhiều”, “lỗi không thường xuyên”, “không có dữ liệu nhạy cảm”.
+"Consumers won't retry too much," "errors are rare," "no sensitive data."
 
-**Cải thiện:** mỗi mệnh đề cần cách xác minh hoặc phân loại mức độ không chắc chắn; những mệnh đề liên quan bảo mật/compliance không nên được chấp thuận bằng lời hứa suông.
+**Fix:** attach verification methods or uncertainty ratings to every claim; security/compliance claims never pass on unverified promises.
 
-## 19. Một template Markdown có thể sao chép khi viết ADR
+## 19. Copyable Markdown ADR Template
 
-Mẫu dưới đây là tài liệu độc lập ở dạng Markdown — không yêu cầu thêm công cụ hay framework ADR cụ thể. **Các đoạn trong ngoặc vuông là lời nhắc để điền, không phải nội dung được phép giữ nguyên khi xuất bản.**
+The template below is standalone Markdown—requiring no specialized ADR tooling. **Bracketed placeholders are prompts to fill out, never left intact on publication.**
 
 ```markdown
-# ADR-[ID]: [Tên quyết định ngắn, diễn đạt được lựa chọn]
+# ADR-[ID]: [Short decision title stating the choice]
 
 - Status: Proposed | Accepted | Rejected | Superseded
-- Decision date: [YYYY-MM-DD hoặc TBD]
-- Owner: [nhóm/chức danh chịu trách nhiệm]
+- Decision date: [YYYY-MM-DD or TBD]
+- Owner: [accountable team/role]
 - Reviewers: [API consumer, SRE, security, domain owners]
 - Scope: [API versions, operations, systems, tenants]
 - Related: [OpenAPI revision, tickets, ADRs, evidence IDs]
 
-## Bối cảnh và vấn đề
-[Tình huống, pain point, failure mode, đối tác bị ảnh hưởng]
+## Context and Problem
+[Situation, pain points, failure modes, impacted partners]
 
-## Mục tiêu và không-mục tiêu
-- Must: [ràng buộc phải đạt, đo/test được]
-- Should: [mục tiêu tối ưu]
-- Non-goal: [những điều quyết định không giải quyết]
+## Goals and Non-Goals
+- Must: [hard measurable/testable constraints]
+- Should: [optimization goals]
+- Non-goal: [explicitly excluded concerns]
 
-## Sự thật và giả định
-| ID | Nội dung | Loại | Nguồn/confidence | Test/owner |
+## Facts and Assumptions
+| ID | Statement | Type | Source/Confidence | Test/Owner |
 | --- | --- | --- | --- | --- |
 | A1 | ... | Fact/Assumption | ... | ... |
 
-## Các phương án đã cân nhắc
-- A: [cách làm, lợi ích và nhược điểm]
-- B: [cách làm, lợi ích và nhược điểm]
-- C: [nếu có]
+## Options Considered
+- A: [approach, pros, cons]
+- B: [approach, pros, cons]
+- C: [if applicable]
 
-## Tiêu chí và đánh đổi
-| Tiêu chí | A | B | Trọng số/ưu tiên và lý do |
+## Criteria and Trade-Offs
+| Criterion | A | B | Weight/Priority and Rationale |
 | --- | --- | --- | --- |
 | Latency | ... | ... | ... |
 | Reliability | ... | ... | ... |
@@ -1259,518 +1259,518 @@ Mẫu dưới đây là tài liệu độc lập ở dạng Markdown — không 
 | Security/compliance | ... | ... | Hard constraint |
 | Complexity/cost | ... | ... | ... |
 
-## Quyết định
-[Chọn gì, áp dụng ở đâu, từ khi nào, vì sao. Ghi rõ không chọn gì.]
+## Decision
+[What was chosen, where it applies, effective date, why. Explicitly note rejected options.]
 
-## Tác động hợp đồng API
-- Request/response, HTTP status, error codes
-- Schema/event, versioning và consumer migration
+## API Contract Impact
+- Request/response, HTTP statuses, error codes
+- Schemas/events, versioning, consumer migration
 - Identity/authorization, tenant scope, idempotency
-- Consistency, retries, timeouts và delivery semantics
+- Consistency, retries, timeouts, delivery semantics
 
-## Hệ quả và rủi ro còn lại
-| Hệ quả/rủi ro | Giảm thiểu | Owner | Test/metric |
+## Consequences and Residual Risks
+| Consequence/Risk | Mitigation | Owner | Test/Metric |
 | --- | --- | --- | --- |
 | ... | ... | ... | ... |
 
-## Kế hoạch kiểm chứng và rollout
-- Evidence hiện có: [IDs, limitations]
-- Tests/gates còn thiếu: [...]
+## Verification and Rollout Plan
+- Available evidence: [IDs, limitations]
+- Missing tests/gates: [...]
 - Canary/pilot/rollback: [...]
 - Backward-compatibility plan: [...]
 
-## Điều kiện xem lại hoặc thay thế
+## Review or Supersede Conditions
 - Trigger: [observable signal]
 - Review owner: [...]
 - Next review date: [...]
-- Superseded by: [nếu có]
+- Superseded by: [if applicable]
 ```
 
-### 19.1. Template không có giá trị nếu để câu “TBD” mãi
+### 19.1. Templates Lose Value If "TBD" Lingers Forever
 
-`TBD` có thể hợp lý khi ADR còn **Proposed**, nhưng một ADR Accepted cho một giao thức có rủi ro cao không nên để các quyết định thiết yếu như idempotency retention, queue durability và quyền cross-tenant chưa có owner.
+`TBD` fits while an ADR is **Proposed**, yet an Accepted high-risk protocol ADR must never leave idempotency retention, queue durability, or cross-tenant permissions ownerless.
 
-Nếu chưa có đủ thông tin, ghi:
+Where data is still missing, write:
 
 ```text
-Open question: Operation retention cần tối thiểu bao lâu?
-Impact: Không thể công bố consumer reconciliation SLA.
+Open question: Minimum operation retention duration?
+Impact: Cannot publish consumer reconciliation SLA.
 Owner: API Product + Data Governance.
-Due: Trước pilot với đối tác.
-Release gate: Chưa được publish v2 cho bên ngoài.
+Due: Before partner pilot.
+Release gate: Block public v2 launch.
 ```
 
-Đây là thông tin hành động được, thay vì một hàng `TBD` vô hạn không ai chịu trách nhiệm.
+That is actionable, unlike an unowned `TBD` cell sitting forever.
 
-### 19.2. Cách gắn vào pull request/code review
+### 19.2. Integrating into Pull Requests / Code Reviews
 
-Khi thay đổi thiết kế:
+When changing designs:
 
-1. Mở ADR Proposed cùng API contract delta.
-2. Reviewer xác định assumptions và rủi ro chưa kiểm.
-3. Ghi quyết định Accepted hoặc Rejected cùng lý do, không xóa phương án khác.
-4. CI/schema diff và test gắn mã `ADR-ID`/`requirement-ID` nếu quy trình hỗ trợ.
-5. Merge implementation và cập nhật implementation status riêng.
-6. Khi rollout hoàn tất, link test evidence và operational signals.
+1. Open a Proposed ADR alongside the API contract delta.
+2. Reviewers pinpoint unverified assumptions and risks.
+3. Record Accepted or Rejected with rationale, keeping rejected options visible.
+4. Link CI/schema diffs and tests to `ADR-ID`/`requirement-ID` where tooling supports.
+5. Merge code and track `implementationStatus` separately.
+6. Upon rollout completion, link live test evidence and operational signals.
 
-Không phải cứ có ADR là một pull request được phép bỏ qua security review/contract verification. **Review của quyết định và review của code/behavior là hai lớp bổ trợ.**
+Having an ADR never lets a pull request skip security reviews or contract checks. **Decision reviews and code/behavior reviews reinforce each other.**
 
-## 20. Review quyết định bằng những câu hỏi khó
+## 20. Stress-Testing Decisions with Hard Review Questions
 
-Một cuộc review ADR hiệu quả không chỉ tìm lỗi chính tả. Người review cần thử xem quyết định có đứng vững khi **những giả định quan trọng không còn đúng** và khi **nhiều system boundaries cùng thất bại**.
+Effective ADR reviews look past typos to test whether decisions survive when **key assumptions break** and **multiple system boundaries fail simultaneously**.
 
-### 20.1. Nhóm câu hỏi về mục tiêu và lựa chọn
+### 20.1. Goals and Options Questions
 
-- Ta đang giải quyết vấn đề của **ai** và vấn đề có được đo không?
-- Có hard constraint nào bị che trong mục tiêu “nhanh hơn, đơn giản hơn”?
-- Phương án “không thay đổi” đã được xem xét như baseline chưa?
-- Có ít nhất một phương án thay thế khả thi được mô tả công bằng không?
-- Quyết định có xóa bớt công việc ở server nhưng chuyển nhiều công việc cho consumer không?
-- Vì sao tiêu chí latency/availability/cost được ưu tiên theo tỷ lệ ấy?
-- Một phương án bị loại có thể trở thành phù hợp nếu giả định thay đổi không?
+- Whose problem are we solving, and was it measured?
+- Are any hard constraints disguised inside "faster, simpler" goals?
+- Was "do nothing" evaluated as a baseline?
+- Is at least one viable alternative presented fairly?
+- Does this choice shrink server work merely by pushing complexity onto consumers?
+- Why are latency, availability, and cost weighted in these proportions?
+- Could a rejected option become superior if one assumption shifts?
 
-### 20.2. Nhóm câu hỏi về dữ liệu và failure modes
+### 20.2. Data and Failure Mode Questions
 
-- System of record và ownership có rõ cho từng tài nguyên/trạng thái không?
-- Nếu request timeout **sau khi commit**, client biết gì và làm gì?
-- Nếu message giao lại, action có thể được thực hiện hai lần không?
-- Nếu hai service xử lý cùng business ID đồng thời, uniqueness nằm ở đâu?
-- Nếu một bước thành công nhưng bước sau thất bại, có reconciliation/compensation không?
-- Nếu dữ liệu stale, consumer có biết timestamp/freshness semantics không?
-- Có đường phục hồi operation “kẹt mãi pending” hay không?
+- Are systems of record and ownership clear for every resource/state?
+- If a request times out **after commit**, what does the client know and do?
+- If a message redelivers, can the action execute twice?
+- If two services touch the same business ID concurrently, where is uniqueness enforced?
+- If step one commits and step two fails, is there reconciliation/compensation?
+- When data is stale, do consumers see timestamp/freshness semantics?
+- Is there a recovery path for operations "stuck pending forever"?
 
-### 20.3. Nhóm câu hỏi bảo mật và hợp đồng
+### 20.3. Security and Contract Questions
 
-- Token có đúng audience/scope khi đi qua system boundary?
-- Backend có kiểm quyền theo tenant/resource **ở lúc thực thi** không?
-- API có lộ PII/secret qua body, queue, log, error details, webhook không?
-- Response `202`/`201`, `Location` và error contract có được client cũ hiểu?
-- Nếu đổi schema/enum/field, version hoặc migration path nào được cam kết?
-- Nếu hệ thống che tài nguyên bằng `404`, các service khác có trả cùng semantics?
-- Có consumer nào không thể cập nhật đồng thời, ví dụ thiết bị offline lâu ngày?
+- Do tokens hold valid audiences/scopes across system boundaries?
+- Do backends verify tenant/resource permissions **at execution time**?
+- Can PII/secrets leak via bodies, queues, logs, error details, or webhooks?
+- Do older clients understand `202`/`201`, `Location`, and error contracts?
+- When schemas/enums/fields change, which version or migration path is promised?
+- If one service masks existence via `404`, do sibling services align semantics?
+- Are there offline clients unable to upgrade simultaneously?
 
-### 20.4. Nhóm câu hỏi vận hành và trách nhiệm
+### 20.4. Operations and Ownership Questions
 
-- Ai sở hữu backlog, DLQ, retry, failed operations, alerts và support?
-- Có SLA/SLO rõ cho **ack** và **completion** riêng không?
-- Số liệu evidence được đo với tải/môi trường nào, hạn chế ra sao?
-- Nếu rollout bị dừng giữa chừng, dữ liệu accepted/pending được xử lý thế nào?
-- Khi queue/collector/dependency outage, system có giới hạn backpressure chưa?
-- Có người có thẩm quyền quyết định **không rollout** khi một gate thất bại không?
-- Ai được thông báo về breaking change và có tài liệu migration không?
+- Who owns backlogs, DLQs, retries, failed operations, alerts, and support?
+- Are separate SLAs/SLOs defined for **ack** and **completion**?
+- Under which load/environment were evidence figures measured, and with what caveats?
+- If rollout halts mid-way, what happens to accepted/pending data?
+- During queue/collector/dependency outages, are backpressure caps active?
+- Does someone have authority to **halt rollout** when a gate fails?
+- Who receives breaking-change notices, and are migration docs ready?
 
-### 20.5. Quy trình “phản biện quyết định” trong 30 phút
+### 20.5. A 30-Minute "Decision Stress-Test" Format
 
-Một buổi review ngắn có thể chia thành:
+A compact review structure:
 
-1. **5 phút — Problem framing.** Tác giả mô tả vấn đề và hard constraints, không nêu ngay phương án yêu thích.
-2. **5 phút — Alternatives.** Mỗi lựa chọn có một lợi ích và một nhược điểm cụ thể.
-3. **10 phút — Failure scenarios.** Reviewer chọn 2–3 tình huống: timeout sau commit, duplicate delivery, cross-tenant access, queue full.
-4. **5 phút — Evidence gaps.** Ghi giả định chưa kiểm, người nhận trách nhiệm và gate.
-5. **5 phút — Quyết định.** Accepted / Rejected / cần kiểm chứng thêm, với lý do và ngày review.
+1. **5 min — Problem framing.** Author outlines the problem and hard constraints without jumping straight to the favored solution.
+2. **5 min — Alternatives.** Each option lists one concrete benefit and one concrete downside.
+3. **10 min — Failure scenarios.** Reviewers pick 2–3 scenarios: timeout after commit, duplicate delivery, cross-tenant access, full queue.
+4. **5 min — Evidence gaps.** Record unverified assumptions, owners, and release gates.
+5. **5 min — Decision.** Accepted / Rejected / needs further validation, with rationale and review date.
 
-Đây là **format gợi ý**, không phải quy trình bắt buộc. Với thay đổi rủi ro cao, nên dành đủ thời gian cho threat modeling, load/fault injection và consumer review, không ép chốt chỉ để đạt “30 phút”.
+This is a **suggested format**, not a strict rule. High-risk changes deserve ample time for threat modeling, load/fault injection, and consumer reviews rather than rushing to meet a "30-minute" timer.
 
-## 21. Ma trận kiểm thử tính đầy đủ của bản ghi quyết định
+## 21. Quality-Gate Matrix for Decision Record Completeness
 
-Một ADR cũng có thể có **quality gates** như một contract. Các test sau không chỉ là “file có tiêu đề” mà nhắm tới việc tài liệu có khả năng **hướng dẫn quyết định và thực thi**, với bằng chứng cụ thể.
+ADRs can undergo **quality gates** much like API contracts. These checks verify not just "file has headings," but whether the document reliably **guides design and execution** with concrete evidence.
 
-### 21.1. Bối cảnh, giả định và phương án
+### 21.1. Context, Assumptions, and Options
 
-| ID | Tình huống/điều kiện cần xem | Kết quả mong đợi |
+| ID | Condition / Scenario Checked | Expected Outcome |
 | --- | --- | --- |
-| ADR-QA-01 | ADR thiếu vấn đề và tác động consumer | Review không phê duyệt chỉ vì có solution |
-| ADR-QA-02 | Có tiêu đề nhưng không có phạm vi API/version | Yêu cầu nêu operations và hệ thống bị ảnh hưởng |
-| ADR-QA-03 | Câu “Inventory luôn nhanh” không có nguồn | Phân loại assumption và lập validation |
-| ADR-QA-04 | Có số p95 nhưng thiếu tải/môi trường/ngày | Evidence bị đánh dấu chưa đủ để kết luận |
-| ADR-QA-05 | Assumption chưa có owner và review trigger | Không chấp nhận làm cơ sở quyết định trọng yếu |
-| ADR-QA-06 | Một yêu cầu bảo mật bị đưa thành tiêu chí điểm mềm | Hard constraint được tách riêng |
-| ADR-QA-07 | Chỉ nêu một phương án duy nhất | Yêu cầu tối thiểu so với baseline hoặc phương án đối lập |
-| ADR-QA-08 | Một phương án bị loại chỉ vì “không tốt” | Có giải thích theo tiêu chí/giả định |
-| ADR-QA-09 | Ma trận điểm có tổng không khớp phép tính | Phát hiện và sửa, không duyệt số sai |
-| ADR-QA-10 | Hai phương án có điểm gần như ngang nhau | Ghi uncertainty/sensitivity, không tự thổi phồng kết quả |
-| ADR-QA-11 | Không-mục tiêu không được ghi | Xác định phạm vi để tránh kỳ vọng sai |
-| ADR-QA-12 | Product muốn ack nhanh nhưng không nêu completion | Tách hai thước đo và UX semantics |
+| ADR-QA-01 | ADR lacks problem statement and consumer impact | Review refuses approval despite having a solution |
+| ADR-QA-02 | Has title yet omits API/version scope | Must list impacted operations and systems |
+| ADR-QA-03 | Unsourced claim "Inventory is always fast" | Reclassified as assumption with validation plan |
+| ADR-QA-04 | Cites p95 without load/environment/date | Evidence flagged insufficient for conclusions |
+| ADR-QA-05 | Assumption lacks owner and review trigger | Rejected as basis for critical choices |
+| ADR-QA-06 | Security requirement treated as soft-score item | Hard constraints separated explicitly |
+| ADR-QA-07 | Lists only a single option | Requires comparison against baseline or alternative |
+| ADR-QA-08 | Option rejected merely as "not good" | Requires criteria/assumption-backed rationale |
+| ADR-QA-09 | Scoring matrix sums do not match math | Caught and corrected before approval |
+| ADR-QA-10 | Two options score nearly identically | Notes uncertainty/sensitivity without inflating precision |
+| ADR-QA-11 | Non-goals omitted | Scope clarified to prevent wrong expectations |
+| ADR-QA-12 | Product demands fast ack without mentioning completion | Separates both metrics and UX semantics |
 
-### 21.2. Hợp đồng HTTP, data, security và compatibility
+### 21.2. HTTP Contract, Data, Security, and Compatibility
 
-| ID | Tình huống/điều kiện cần xem | Kết quả mong đợi |
+| ID | Condition / Scenario Checked | Expected Outcome |
 | --- | --- | --- |
-| ADR-QA-13 | Đổi v1 `201` thành `202` trong cùng endpoint | Đánh dấu breaking change/consumer migration |
-| ADR-QA-14 | `202` được trả trước khi command lưu bền vững | Vi phạm durable-accept constraint trong ADR mẫu |
-| ADR-QA-15 | `Location` trỏ operation, SDK vẫn hiểu là order URL | Consumer contract test phát hiện sai |
-| ADR-QA-16 | Operation status thiếu terminal failure | Contract/state machine được bổ sung |
-| ADR-QA-17 | Không định nghĩa retention của operation result | Giao owner, gate trước release |
-| ADR-QA-18 | Worker nhận duplicate message | Idempotency/reconciliation được thiết kế và kiểm |
-| ADR-QA-19 | Retry cùng key nhưng payload khác | Có fingerprint conflict behavior, không tạo side effect |
-| ADR-QA-20 | Client đổi version giữa retry của same logical command | Có policy giữ key/version hoặc cross-version reconciliation |
-| ADR-QA-21 | Cùng external ID, key khác, hai request đồng thời | Business uniqueness xử lý đúng scope |
-| ADR-QA-22 | Inventory reserve success rồi Orders crash | Recovery không double-reserve và có reconciliation |
-| ADR-QA-23 | Data source of truth không được xác định | Quyền ghi và ownership phải được chốt |
-| ADR-QA-24 | Eventual consistency không có freshness semantics | Phải ghi bound/UX/đường đối soát |
-| ADR-QA-25 | Sử dụng user token trong queue xử lý chậm | Security review chặn hoặc yêu cầu thiết kế khác |
-| ADR-QA-26 | Token valid nhưng tenant B đọc operation A | Object-level authorization test phát hiện |
-| ADR-QA-27 | Resource PII bị copy vào log/webhook không kiểm soát | Data flow/privacy review và test chặn |
-| ADR-QA-28 | Đổi schema response nhưng codegen SDK cũ crash | Consumer contracts và version migration |
-| ADR-QA-29 | Event callback gửi hai lần | Event ID/dedup/retry policy được ghi rõ |
-| ADR-QA-30 | Chuyển source of truth sang service khác | ADR mới/decision supersede và data migration |
+| ADR-QA-13 | Switching v1 `201` to `202` on same endpoint | Flagged as breaking change requiring migration |
+| ADR-QA-14 | `202` returned before durable command persistence | Violates durable-accept constraint in sample ADR |
+| ADR-QA-15 | `Location` points to operation while SDK expects order URL | Consumer contract tests catch mismatch |
+| ADR-QA-16 | Operation status omits terminal failure | Contract/state machine expanded |
+| ADR-QA-17 | Operation result retention undefined | Owner assigned, gated before release |
+| ADR-QA-18 | Worker receives duplicate messages | Idempotency/reconciliation designed and tested |
+| ADR-QA-19 | Retry reuses key with differing payload | Fingerprint conflict behavior prevents side effects |
+| ADR-QA-20 | Client switches versions mid-retry of same command | Policy covers key/version pinning or cross-version reconciliation |
+| ADR-QA-21 | Same external ID, different keys, concurrent requests | Business uniqueness protects scope |
+| ADR-QA-22 | Inventory reserves then Orders crashes | Recovery avoids double-reserve and reconciles |
+| ADR-QA-23 | Data system of record unspecified | Write authority and ownership finalized |
+| ADR-QA-24 | Eventual consistency lacks freshness semantics | Bounds/UX/reconciliation documented |
+| ADR-QA-25 | User token stored inside slow worker queue | Blocked by security review; requires redesign |
+| ADR-QA-26 | Valid token from tenant B reads tenant A operation | Object-level authorization tests catch flaw |
+| ADR-QA-27 | Resource PII copied uncontrollably to logs/webhooks | Data-flow/privacy review and test gates block |
+| ADR-QA-28 | Response schema change crashes generated legacy SDKs | Consumer contracts and version migrations |
+| ADR-QA-29 | Webhook callback delivered twice | Event ID/dedup/retry policy documented |
+| ADR-QA-30 | Moving system of record to another service | New/superseding ADR plus data migration |
 
-### 21.3. Đánh đổi, vận hành, triển khai và lịch sử
+### 21.3. Trade-Offs, Operations, Deployment, and History
 
-| ID | Tình huống/điều kiện cần xem | Kết quả mong đợi |
+| ID | Condition / Scenario Checked | Expected Outcome |
 | --- | --- | --- |
-| ADR-QA-31 | Queue tăng backlog 100 commands/s liên tục | Capacity budget và backpressure được tính/test |
-| ADR-QA-32 | Retry nhiều tầng gây amplification | Max attempts/owner/retry budget được thiết kế |
-| ADR-QA-33 | Chỉ benchmark ack mà không đo completion | Không tuyên bố full business availability |
-| ADR-QA-34 | Pipeline log mất một phần records | Không suy “không có request/commit” từ log vắng |
-| ADR-QA-35 | Worker queue có DLQ nhưng không ai chịu trách nhiệm | Owner/runbook và alert được bổ sung |
-| ADR-QA-36 | ADR accepted nhưng implementation chưa tồn tại | Trạng thái rollout được ghi riêng, không tuyên bố released |
-| ADR-QA-37 | Accepted command còn pending lúc rollback | Có phương án drain/reconcile thay vì xóa |
-| ADR-QA-38 | Một assumption fail trong canary | Review trigger kích hoạt, quyết định rollout rõ |
-| ADR-QA-39 | Evidence là link dashboard sắp hết retention | Có artifact/snapshot/version hoặc hạn chế được ghi |
-| ADR-QA-40 | Consumer feedback phản đối nhưng bị xóa | Ghi dissent hợp lý và điều kiện giải quyết |
-| ADR-QA-41 | Một ADR cũ bị sửa thành quyết định mới | Tạo revision/new ADR và supersede rõ |
-| ADR-QA-42 | Reviewer security/SRE không được tham gia | Có quy trình approval/owner đúng trước release |
-| ADR-QA-43 | Test implementation fail nhưng ADR vẫn “PASS” | Tách accepted decision và tested implementation |
-| ADR-QA-44 | Schema diff không phát hiện change semantics | Bổ sung domain invariant/consumer test |
-| ADR-QA-45 | Có backlog limit nhưng không rõ admission status | API contract/HTTP error được cập nhật |
-| ADR-QA-46 | Đổi retention idempotency ngắn hơn offline window | Consumer impact và reconciliation được review |
-| ADR-QA-47 | Cost estimate bỏ qua queue, storage, support | TCO và operational burden được bổ sung |
-| ADR-QA-48 | Decision không có measurable review trigger | Thêm metric/owner/threshold hoặc review date |
-| ADR-QA-49 | Release mới làm v1 behavior thay đổi dù ADR chỉ nói v2 | Regression test v1 bắt lỗi |
-| ADR-QA-50 | ADR link tới OpenAPI bản không cố định | Liên kết versioned artifact/revision |
-| ADR-QA-51 | Một service cho phép stale auth context vô thời hạn | Policy delegated execution/revalidation được chốt |
-| ADR-QA-52 | Dead-letter message có secret do queue payload raw | Không chấp nhận; thiết kế minimization/secret handling |
-| ADR-QA-53 | SLO p95 được tính bằng cộng các p95 thành phần | Không xem là chứng minh; đo end-to-end |
-| ADR-QA-54 | Queue bị đầy mà API tiếp tục `202` | Gate chặn, admission/backpressure phải có |
-| ADR-QA-55 | Phương án đã chọn vi phạm hard constraint | Không phê duyệt bằng điểm tổng cao |
+| ADR-QA-31 | Queue backlog grows 100 commands/s continuously | Capacity budgets and backpressure calculated/tested |
+| ADR-QA-32 | Multi-layer retries amplify traffic | Max attempts/owners/retry budgets designed |
+| ADR-QA-33 | Only ack benchmarked while completion unmeasured | Never claims full business availability |
+| ADR-QA-34 | Log pipeline drops partial records | Never infers "no commit" from absent logs |
+| ADR-QA-35 | Worker queue has DLQ with no owner | Owner/runbook/alerts added |
+| ADR-QA-36 | ADR Accepted while implementation missing | Rollout status tracked separately, never claimed live |
+| ADR-QA-37 | Accepted commands stay pending during rollback | Drain/reconcile plan preserves work instead of deleting |
+| ADR-QA-38 | Assumption fails during canary | Review trigger fires; clear rollout decision |
+| ADR-QA-39 | Evidence links expiring live dashboards | Archived artifacts/snapshots or limitations noted |
+| ADR-QA-40 | Consumer objection deleted from record | Fair dissent and resolution terms preserved |
+| ADR-QA-41 | Old ADR edited into a brand-new decision | Creates revision/new ADR with explicit supersede link |
+| ADR-QA-42 | Security/SRE omitted from review | Approval/ownership process enforced before release |
+| ADR-QA-43 | Implementation tests fail while ADR reads "PASS" | Accepted decision separated from tested implementation |
+| ADR-QA-44 | Schema diff misses semantic shift | Domain invariant/consumer tests added |
+| ADR-QA-45 | Backlog cap lacks admission HTTP status | API contract/HTTP errors updated |
+| ADR-QA-46 | Idempotency retention shorter than offline window | Consumer impact and reconciliation reviewed |
+| ADR-QA-47 | Cost estimate omits queues, storage, support | TCO and operational burden added |
+| ADR-QA-48 | Decision lacks measurable review triggers | Metrics/owners/thresholds or review dates added |
+| ADR-QA-49 | Release alters v1 behavior despite ADR scoping v2 | V1 regression tests catch leak |
+| ADR-QA-50 | ADR links unpinned mutable OpenAPI draft | Link pinned to versioned artifact/revision |
+| ADR-QA-51 | Service trusts stale auth context indefinitely | Delegated execution/revalidation policy locked |
+| ADR-QA-52 | DLQ message exposes secrets from raw payload | Rejected; data minimization/secret handling designed |
+| ADR-QA-53 | End-to-end p95 claimed by summing component p95s | Disallowed; measure end-to-end |
+| ADR-QA-54 | Full queue keeps returning `202` | Gate blocks; admission/backpressure required |
+| ADR-QA-55 | Chosen option violates hard constraint | Cannot win via high soft scores |
 
-Những mục này là **kiểm tra chất lượng thiết kế theo bài học**, không phải kết quả đã chạy hoặc quy tắc bắt buộc của một tool ADR. Một số mục cần human review, consumer feedback hoặc fault/load testing, không thể tự động hóa hoàn toàn bằng linter.
+These checks represent **lesson-based design quality assessments**, not test execution results or mandatory rules of any specific ADR tool. Several demand human review, consumer feedback, or fault/load testing rather than full linter automation.
 
-### 21.4. Tiêu chí chấm bài ADR theo mức độ trưởng thành
+### 21.4. ADR Maturity Rubric
 
-| Mức | Biểu hiện | Hạn chế |
+| Level | Characteristics | Limitations |
 | --- | --- | --- |
-| **0 — Không có lý do** | Chỉ có implementation hoặc ghi “dùng queue” | Người kế nhiệm không hiểu vì sao |
-| **1 — Ghi quyết định** | Có lựa chọn và bối cảnh ngắn | Chưa biết các giả định/đánh đổi |
-| **2 — Ghi so sánh** | Có alternatives, tradeoffs, owners | Có thể chưa có evidence/test |
-| **3 — Có thể kiểm chứng** | Có assumptions, gates, contract impacts, risk mitigations | Cần thực thi/đo qua rollout |
-| **4 — Có thể vận hành và tiến hóa** | Có evidence, monitoring, review triggers, supersede history | Phải duy trì khi bối cảnh đổi |
+| **0 — No rationale** | Code only, or "use queue" | Successors lack reasoning |
+| **1 — Decision stated** | Choice and brief context | Assumptions and trade-offs unknown |
+| **2 — Comparison recorded** | Alternatives, trade-offs, owners | May lack evidence/tests |
+| **3 — Verifiable** | Assumptions, gates, contract impacts, risk mitigations | Must execute/measure across rollout |
+| **4 — Operable and evolvable** | Evidence, monitoring, review triggers, supersede history | Must stay maintained as context evolves |
 
-Mức 4 không có nghĩa kiến trúc hoàn hảo hoặc mọi rủi ro được loại bỏ. Nó có nghĩa **người khác có đủ thông tin để đánh giá, triển khai, kiểm thử và thay đổi quyết định có trách nhiệm**.
+Level 4 does not mean flawless architecture or zero risk. It means **others have sufficient information to evaluate, build, test, and evolve the decision responsibly**.
 
-## 22. Tiêu chí chấp nhận dạng Given–When–Then
+## 22. Acceptance Criteria in Given–When–Then Form
 
-Các tiêu chí dưới đây làm rõ **một quyết định đã được ghi tốt** và **hệ thống thực hiện đúng quyết định** là hai loại xác minh khác nhau.
+The criteria below clarify that **a well-written decision** and **a system executing that decision properly** require distinct verifications.
 
 ```text
-AC-ADR-01 — Bài toán và ranh giới rõ ràng
-Given một thay đổi API ảnh hưởng Orders, Inventory và consumer bên ngoài
-When  ADR được đưa vào review
-Then  tài liệu nêu vấn đề, mục tiêu, non-goals và API versions bị ảnh hưởng
-And   mỗi owner của system boundary quan trọng được xác định
-And   không trình bày solution trước khi nêu lý do thay đổi
+AC-ADR-01 — Clear problem and boundaries
+Given an API change impacting Orders, Inventory, and external consumers
+When  the ADR enters review
+Then  it states the problem, goals, non-goals, and impacted API versions
+And   each critical system-boundary owner is identified
+And   no solution is presented before explaining why change is needed
 
-AC-ADR-02 — Giả định có thể kiểm chứng
-Given ADR dựa vào giả định Inventory p95 và queue durability
-When  reviewer đọc assumptions
-Then  mỗi giả định có độ tin cậy, nguồn hoặc trạng thái chưa kiểm chứng
-And   có cách đo/test, owner và ảnh hưởng nếu giả định sai
-And   gate quan trọng chưa có evidence không bị ghi nhầm thành PASS
+AC-ADR-02 — Testable assumptions
+Given the ADR depends on Inventory p95 and queue durability assumptions
+When  reviewers inspect assumptions
+Then  each lists confidence, source, or unverified status
+And   specifies measurement/test method, owner, and impact if false
+And   unverified critical gates are never marked PASS prematurely
 
-AC-ADR-03 — So sánh phương án công bằng
-Given có phương án sync, async và fire-and-forget
-When  nhóm chốt thiết kế
-Then  hard constraints được kiểm trước soft-score
-And   mỗi phương án có lợi ích, giới hạn và failure mode cụ thể
-And   phương án bị loại có lý do liên hệ với mục tiêu/rủi ro
-And   quyết định ghi rõ điều kiện có thể khiến kết luận thay đổi
+AC-ADR-03 — Fair comparison of options
+Given sync, async, and fire-and-forget options exist
+When  the team finalizes design
+Then  hard constraints are verified before soft scoring
+And   each option lists concrete benefits, limits, and failure modes
+And   rejected options include reasons tied to goals/risks
+And   the decision states clear conditions that would alter the choice
 
-AC-ADR-04 — Không đổi v1 âm thầm
-Given v1 cam kết POST /orders trả 201 khi đã có order
-When  nhóm chọn v2 trả 202 cho durable acceptance
-Then  ADR ghi đây là thay đổi hợp đồng với SDK/consumer
-And   OpenAPI v1 còn giữ behavior theo hỗ trợ đã cam kết
-And   v2 có contract, migration guide và consumer tests riêng
+AC-ADR-04 — Never silently change v1
+Given v1 promises POST /orders returns 201 once the order exists
+When  the team selects v2 returning 202 for durable acceptance
+Then  the ADR marks this as a breaking contract change for SDKs/consumers
+And   OpenAPI v1 preserves legacy behavior per support commitment
+And   v2 has dedicated contracts, migration guides, and consumer tests
 
-AC-ADR-05 — 202 không che việc mất command
-Given phương án v2 hứa 202 chỉ sau durable acceptance
-When  worker/broker/process crash ở các điểm lỗi đã xác định
-Then  mọi command đã được xác nhận accepted vẫn có thể được xử lý/đối soát
-And   không có case trả 202 nhưng mất dữ liệu được xem là PASS
-And   implementation evidence được liên kết trong ADR
+AC-ADR-05 — 202 never hides lost commands
+Given v2 promises 202 only after durable acceptance
+When  workers/brokers/processes crash at defined fault points
+Then  every acknowledged command remains processable/reconcilable
+And   any case returning 202 yet losing data fails immediately
+And   implementation evidence links back to the ADR
 
-AC-ADR-06 — Retry và duplicate được bảo vệ
-Given một logical create operation có idempotency key K
-When  client retry sau timeout và worker nhận message lặp
-Then  chỉ một business order được tạo theo hợp đồng
-And   outcome gốc có thể tra cứu theo retention policy
-And   nếu payload khác cùng K, conflict behavior rõ
-And   các ranh giới Inventory/Orders đều có mitigation phù hợp
+AC-ADR-06 — Retries and duplicates are guarded
+Given a logical create operation with idempotency key K
+When  clients retry after timeouts and workers receive duplicate deliveries
+Then  only one business order is created per contract
+And   the original outcome remains queryable within retention policy
+And   reusing K with differing payloads behaves predictably per conflict rules
+And   both Inventory and Orders boundaries have matching mitigations
 
-AC-ADR-07 — Bảo mật qua system boundary
-Given Orders nhận access token người dùng và worker xử lý sau đó
-When  durable command được lưu và gửi tới Inventory
-Then  raw access token không nằm trong queue/log
-And   worker identity được giới hạn scope/tenant theo policy
-And   audit actor/delegation semantics được quyết định
-And   cross-tenant access tests được lên kế hoạch và thực hiện trước release
+AC-ADR-07 — Security across system boundaries
+Given Orders receives a user access token and workers process later
+When  durable commands persist and dispatch to Inventory
+Then  raw access tokens never sit in queues or logs
+And   worker identities carry tenant/scope limits per policy
+And   delegated actor/audit semantics are explicitly decided
+And   cross-tenant negative tests run prior to release
 
-AC-ADR-08 — Trạng thái bất đồng bộ quan sát được
-Given v2 trả operation ID thay vì order ID ngay
-When  consumer GET /operations/{id} sau ack
-Then  có trạng thái pending/succeeded/failed theo state machine
-And   mỗi trạng thái có meaning, access policy và retention rõ
-And   stranded operations có alert và reconciliation owner
-And   log/trace không phải nguồn duy nhất để xác định commit state
+AC-ADR-08 — Observable asynchronous states
+Given v2 returns an operation ID instead of an immediate order ID
+When  consumers GET /operations/{id} post-ack
+Then  states reflect pending/succeeded/failed per state machine
+And   each state has explicit meaning, access controls, and retention
+And   stranded operations have alerts and reconciliation owners
+And   logs/traces are never the sole way to determine commit state
 
-AC-ADR-09 — Bằng chứng không bị thổi phồng
-Given benchmark trong staging cho thấy ack p95 tốt hơn
-When  ADR trình bày lợi ích
-Then  môi trường/tải/dataset/limitations đều được ghi
-And   không tuyên bố completion p95 hoặc production availability
-      đã được chứng minh nếu không có phép đo tương ứng
-And   các ngưỡng SLO còn pending được gắn owner và gate
+AC-ADR-09 — Uninflated evidence
+Given staging benchmarks show better ack p95
+When  the ADR cites benefits
+Then  environment, load, dataset, and limitations are disclosed
+And   completion p95 or production availability is never claimed proven
+      without matching measurements
+And   pending SLO thresholds carry owners and release gates
 
-AC-ADR-10 — Rollback không làm mất accepted operations
-Given một canary v2 có operations pending và đã lưu bền vững
-When  nhóm quyết định dừng rollout vì backlog
-Then  hệ thống ngừng nhận command mới theo policy
-And   các command accepted vẫn được xử lý hoặc reconcile
-And   status endpoint và dữ liệu idempotency còn hỗ trợ theo cam kết
-And   không xóa trạng thái pending chỉ để rollback code
+AC-ADR-10 — Rollbacks never drop accepted operations
+Given a v2 canary holds persisted pending operations
+When  the team halts rollout due to backlog growth
+Then  new command intake stops per policy
+And   already-accepted commands still process or reconcile
+And   status endpoints and idempotency records stay available per commitments
+And   pending state is never wiped merely to roll back code
 
-AC-ADR-11 — Quyết định có lifecycle và chủ sở hữu
-Given ADR-014 đã Accepted nhưng chưa có production deployment
-When  một người đọc trạng thái
-Then  thấy decisionStatus và implementationStatus tách biệt
-And   biết owner của migration, monitoring, failure recovery
-And   review triggers có người nhận trách nhiệm và tiêu chí quan sát
+AC-ADR-11 — Decisions have lifecycles and owners
+Given ADR-014 is Accepted yet not deployed to production
+When  someone reads its status
+Then  decisionStatus and implementationStatus are clearly distinct
+And   owners exist for migration, monitoring, and failure recovery
+And   review triggers assign accountable owners and observable criteria
 
-AC-ADR-12 — Thay thế quyết định có lịch sử
-Given giả định tải/consumer của ADR-014 không còn đúng
-When  nhóm chốt phương án mới
-Then  có ADR mới ghi lý do và bằng chứng thay đổi
-And   ADR-014 được đánh dấu Superseded với liên kết thay thế
-And   contract migration và rollback của phương án mới được review
-And   lịch sử quyết định không bị xóa/viết lại để che khác biệt
+AC-ADR-12 — Superseding preserves decision history
+Given ADR-014's load or consumer assumptions no longer hold
+When  the team adopts a new approach
+Then  a new ADR records why and cites updated evidence
+And   ADR-014 is marked Superseded linking to its replacement
+And   migration and rollback for the new choice are reviewed
+And   old rationale is never erased or backdated to hide changes
 
-AC-ADR-13 — Người tích hợp không phải đoán
-Given đối tác đọc ADR và OpenAPI v2
-When  triển khai POST + polling + retry
-Then  biết 202 có nghĩa gì, khi nào order tồn tại và xử lý timeout thế nào
-And   status/error codes và freshness semantics khớp tài liệu
-And   không bắt đối tác truy cập log/database nội bộ để biết outcome
+AC-ADR-13 — Integrators never have to guess
+Given partners read the ADR and OpenAPI v2
+When  implementing POST + polling + retries
+Then  they know what 202 means, when orders exist, and how to handle timeouts
+And   status/error codes and freshness semantics match documentation
+And   partners never need access to internal logs or DBs to discover outcomes
 
-AC-ADR-14 — Đánh đổi được đo trong pilot
-Given phương án async được chọn vì ack latency và khả năng buffer outage
-When  pilot chạy theo lưu lượng đã được phê duyệt
-Then  đo cả ack latency, completion latency, backlog age, failure rate
-And   consumer feedback và operational cost được ghi
-And   release gate phân biệt lựa chọn đã Accepted với kết quả pilot PASS
-And   nếu gate không đạt, owner có hành động review/stop rõ
+AC-ADR-14 — Trade-offs measured in pilot
+Given async was chosen for ack latency and outage buffering
+When  running the approved pilot traffic
+Then  ack latency, completion latency, backlog age, and failure rates are measured
+And   consumer feedback and operational costs are recorded
+And   release gates separate Accepted design from PASS pilot outcomes
+And   failing gates trigger explicit review/stop actions by owners
 ```
 
-## 23. Tình huống thực hành có hướng giải
+## 23. Practical Scenarios with Solution Guidance
 
-### Tình huống A — Chọn queue vì “microservices thì phải async”
+### Scenario A — Picking a Queue Because "Microservices Must Be Async"
 
-Team đề xuất thay tất cả HTTP calls bằng event broker, viện dẫn “loosely coupled”, không mô tả SLO hay business outcome.
+A team proposes replacing all HTTP calls with an event broker citing "loose coupling," with no SLOs or business outcomes described.
 
-**Hướng giải:** Viết lại vấn đề và mục tiêu. So A đồng bộ, B bất đồng bộ, C hybrid; ghi sự phụ thuộc thời gian và rủi ro queue/duplicate/backlog. **Không chọn một công nghệ chỉ vì kiến trúc đang thịnh hành**. Cân nhắc đơn giản và chi phí vận hành như các tiêu chí thực.
+**Guidance:** Restate the problem and goals. Compare sync A, async B, and hybrid C; capture temporal coupling and queue/duplicate/backlog risks. **Never pick technology purely because an architecture is fashionable.** Treat simplicity and operational cost as concrete evaluation criteria.
 
-### Tình huống B — Có `202` nhưng không có operation resource
+### Scenario B — Returning `202` with No Operation Resource
 
-API chấp nhận yêu cầu và trả `202`, nhưng client không thể biết job đã thành công, thất bại hay bị bỏ.
+The API accepts requests and returns `202`, yet clients cannot tell whether jobs succeeded, failed, or dropped.
 
-**Hướng giải:** ADR phải ghi **cơ chế quan sát outcome**: operation resource, webhook được thiết kế đầy đủ hoặc khả năng tra cứu theo business reference. `202` không tự định nghĩa status endpoint, retention hay callback; tất cả là hợp đồng cần lựa chọn.
+**Guidance:** The ADR must specify an **outcome observation mechanism**: an operation resource, properly designed webhooks, or business-reference lookups. `202` does not define status endpoints, retention, or callbacks automatically; all are explicit contract choices.
 
-### Tình huống C — “Chúng ta biết peak load là 500 RPS”
+### Scenario C — "We Know Peak Load Is 500 RPS"
 
-Con số từ kế hoạch kinh doanh chưa được kiểm với traffic mùa sale, không rõ requests hay commands và có gồm retries không.
+The figure comes from a business plan untested against sale-event spikes, unclear whether counting HTTP requests vs. commands or including retries.
 
-**Hướng giải:** Ghi là assumption/forecast, không phải fact. Nêu nguồn forecast, burst profile, retry amplification, load test và gate/backpressure khi capacity thực thấp hơn.
+**Guidance:** Classify as an assumption/forecast, not a fact. Record forecast origin, burst profile, retry amplification, load test plan, and admission/backpressure gates if real capacity falls short.
 
-### Tình huống D — Điểm B thắng 0,05 nên chắc chắn chọn B
+### Scenario D — Option B Wins by 0.05 so B Is Obviously Chosen
 
-Ma trận soft scores cho B cao hơn A rất ít trong khi người đánh giá đặt trọng số theo sở thích.
+A soft-score matrix puts B slightly ahead of A after weights were tuned by preference.
 
-**Hướng giải:** Điểm số chỉ là công cụ định hướng. Kiểm hard constraints, sensitivity theo trọng số, evidence và ảnh hưởng consumer. Nếu difference nhỏ so với uncertainty, ghi rằng **chưa có ưu thế thuyết phục từ scoring**; dùng pilot hoặc tiêu chí tie-break được thống nhất.
+**Guidance:** Scores are directional tools only. Check hard constraints, weight sensitivity, evidence, and consumer impact. When gaps fall within uncertainty noise, note that **scoring shows no decisive winner**; rely on pilots or agreed tie-breaking criteria.
 
-### Tình huống E — Consumer không thể cập nhật cùng lúc
+### Scenario E — Consumers Cannot Upgrade Together
 
-Backend đổi v1 từ `201` sang `202`, dự tính đối tác sẽ nâng SDK ngay tuần tới.
+Backend flips v1 from `201` to `202`, assuming partners will upgrade SDKs next week.
 
-**Hướng giải:** Đây là breaking API contract. Giữ v1 trong support window, tạo v2/profile riêng và migration guide, kiểm consumer inventory và phiên bản client offline. ADR phải ghi tradeoff của dual support/chi phí migration.
+**Guidance:** This breaks the API contract. Maintain v1 across its support window, introduce v2/separate profiles with migration guides, and check consumer inventories plus offline clients. The ADR must document dual-support and migration trade-offs.
 
-### Tình huống F — “Không mất command vì có broker”
+### Scenario F — "No Commands Lost Because We Use a Broker"
 
-API trả `202` sau khi ghi database Orders, nhưng việc gửi queue xảy ra ngoài transaction và process có thể crash trước enqueue.
+API returns `202` after writing the Orders DB, yet queue publishing runs outside the transaction and processes can crash pre-enqueue.
 
-**Hướng giải:** Ghi failure window vào ADR, chọn outbox/recovery hoặc durability mechanism được chứng minh. Fault injection ở thời điểm sau commit trước enqueue. Không chấp nhận `202` khi command không thể khôi phục.
+**Guidance:** Record that failure window in the ADR, adopt transactional outboxes or proven durability mechanisms, and inject faults between DB commit and enqueue. Reject `202` whenever commands lack guaranteed recovery.
 
-### Tình huống G — Worker reserve hàng hai lần
+### Scenario G — Workers Reserve Stock Twice
 
-Broker redeliver message sau khi Inventory đã reserve thành công nhưng trước khi Orders ghi nhận kết quả.
+The broker redelivers a message after Inventory reserved successfully yet before Orders recorded the outcome.
 
-**Hướng giải:** Cần reservation idempotency/biz operation identity và reconciliation; message ack không thay business transaction. Ghi ownership của duplicate-prevention tại **mỗi system boundary**.
+**Guidance:** Require reservation idempotency/business operation identity and reconciliation; message ACKs never replace business transactions. Document duplicate-prevention ownership at **each system boundary**.
 
-### Tình huống H — Gọi Inventory bằng token của user lưu trong queue
+### Scenario H — Calling Inventory with a Queued User Token
 
-Worker lấy lại token sau ba giờ, token đã hết hạn và queue chứa secret.
+A worker pulls a command three hours later; the token expired and the queue persisted a secret.
 
-**Hướng giải:** Review trust boundary; không lưu access token thô. Dùng workload/service authorization hoặc delegated token flow được phê duyệt, lưu actor context tối thiểu và quyết định quyền tại thực thi; xét expiry/revocation/audience.
+**Guidance:** Review trust boundaries; never store raw access tokens. Use workload/service authorization or approved delegated token flows, store minimal actor context, enforce execution-time authorization, and evaluate expiry/revocation/audience.
 
-### Tình huống I — Orders và Inventory cùng có “availableQuantity”
+### Scenario I — Both Orders and Inventory Store `availableQuantity`
 
-Orders cập nhật trường local để hiển thị nhanh và Inventory giữ trường chuẩn; cả hai bị xem là authoritative.
+Orders updates a local copy for fast UI reads while Inventory keeps the master count; both get treated as authoritative.
 
-**Hướng giải:** ADR phải chỉ rõ **source of truth** và đây có phải projection/cache eventual consistent không. Ghi freshness, refresh/reconciliation, quyền ghi và trường hợp update conflict. Đừng gọi dữ liệu local là “nguồn chuẩn thứ hai” không kiểm soát.
+**Guidance:** The ADR must name **one source of truth** and clarify whether Orders holds an eventually consistent projection/cache. Specify freshness, refresh/reconciliation, write privileges, and conflict rules. Never leave local copies masquerading as a "second source of truth."
 
-### Tình huống J — Ngân sách latency được chứng minh bằng cộng p95
+### Scenario J — Claiming Latency Budgets by Summing p95s
 
-Tác giả cộng p95 của ba dependency rồi kết luận p95 end-to-end bằng tổng.
+An author adds three dependencies' p95 latencies and concludes that sum equals end-to-end p95.
 
-**Hướng giải:** Phép cộng p95 không chứng minh phân phối end-to-end. Dùng tổng chỉ làm budget sơ bộ; đo end-to-end dưới concurrency/tải, nêu correlation giữa calls, retries và tail latencies.
+**Guidance:** Summing p95s does not prove end-to-end distribution. Use sums solely for rough budgets; measure end-to-end under realistic concurrency/load, factoring call correlation, retries, and tail latencies.
 
-### Tình huống K — Không ai chịu trách nhiệm DLQ
+### Scenario K — Nobody Owns the DLQ
 
-ADR nói “message lỗi sẽ vào dead-letter queue”, nhưng không định nghĩa ai xem, replay ra sao và điều kiện xử lý thủ công.
+The ADR says "failed messages route to a dead-letter queue," without defining who inspects, replays, or handles manual resolution.
 
-**Hướng giải:** Gắn owner, alert, retry cap, retention, runbook và permission. Đưa “stranded operation không được mất” thành acceptance criterion và test.
+**Guidance:** Assign owners, alerts, retry caps, retention, runbooks, and permissions. Make "stranded operations never get dropped" an explicit acceptance criterion and test.
 
-### Tình huống L — Queue đầy nhưng tiếp tục trả `202`
+### Scenario L — Queue Full Yet API Keeps Returning `202`
 
-Worker chỉ xử lý 400/s, hệ thống nhận 500/s trong nhiều giờ, queue backlog tăng vô hạn.
+Workers drain 400/s while intake sustains 500/s for hours, growing backlogs unboundedly.
 
-**Hướng giải:** Ghi capacity math và admission policy rõ (bounded queue, `429`/`503` hoặc cách xử lý được công bố). Đo oldest age, drain time và completion SLO. `202` là một cam kết vận hành, không phải công cụ che overload.
+**Guidance:** Document capacity math and explicit admission policies (bounded queues, `429`/`503`, or published degradation). Monitor oldest message age, drain time, and completion SLOs. `202` is an operational promise, not a rug to sweep overload under.
 
-### Tình huống M — Payment thất bại sau khi đã reserve stock
+### Scenario M — Payment Fails After Stock Reservation
 
-Orders đã có reservation, Payment từ chối, nhưng ADR chỉ mô tả success path.
+Orders reserved inventory, Payment declines, yet the ADR covers only the happy path.
 
-**Hướng giải:** Cần state transitions và compensation/release reservation rõ, owner của reconciliation và idempotency; nếu quyết định không xử lý Payment, nêu dependency vào ADR khác và không tuyên bố workflow end-to-end đã được bảo vệ.
+**Guidance:** Define state transitions, compensation/reservation release, reconciliation owners, and idempotency; if Payment sits out of scope, link the dependency to its ADR rather than claiming end-to-end workflow safety.
 
-### Tình huống N — “Không thấy log thì chắc chắn không commit”
+### Scenario N — "Absent Logs Prove No Commit Happened"
 
-Client timeout, log success bị sampling/drop, nhưng database cho thấy order đã được tạo.
+A client times out, success logs got sampled away, yet the database holds a created order.
 
-**Hướng giải:** Log là bằng chứng chẩn đoán không đầy đủ; dùng operation/idempotency status và nguồn dữ liệu có quyền để đối soát. ADR cần giới hạn của observability và contract retry rõ.
+**Guidance:** Logs are incomplete diagnostic signals; reconcile using operation/idempotency status and authoritative stores. ADRs must note observability limits and explicit retry contracts.
 
-### Tình huống O — Giả định cũ sai nhưng không cập nhật quyết định
+### Scenario O — Old Assumptions Fail Yet the Decision Never Updates
 
-Một năm sau, tất cả consumer đều hỗ trợ webhook, Inventory thay kiến trúc và business yêu cầu 99% completion trong 2 giây, nhưng ADR vẫn trích benchmark cũ.
+A year later, all consumers support webhooks, Inventory changed architecture, and product demands 99% completion under 2 seconds, yet the ADR still cites outdated benchmarks.
 
-**Hướng giải:** Review trigger đã xuất hiện. Tạo ADR thay thế có evidence mới, ghi vì sao đánh đổi đổi chiều và migration/rollback. Giữ bản cũ để thấy lịch sử lựa chọn, không viết lại ngày.
+**Guidance:** Review triggers fired. Author a superseding ADR with fresh evidence explaining why trade-offs shifted plus migration/rollback plans. Keep the old ADR for historical context without rewriting dates.
 
-### Tình huống P — Security reviewer bị mời sau khi đã deploy
+### Scenario P — Security Reviewer Invited Post-Deployment
 
-Worker mới dùng service account có quyền tạo reservation cho mọi tenant và không có audit actor.
+A new worker uses a service account permitted to reserve stock across every tenant with zero actor auditing.
 
-**Hướng giải:** Xem đây là blocker theo security constraints. Thực hiện review authorization, least privilege, tenant binding, delegated context và cross-tenant tests. ADR không được hoàn tất release gate nếu quyền chưa được kiểm.
+**Guidance:** Treat as a security blocker. Run authorization reviews enforcing least privilege, tenant binding, delegated context, and cross-tenant tests. ADRs cannot pass release gates before permission checks complete.
 
-### Tình huống Q — “Đã Accepted” nghĩa là đã triển khai xong
+### Scenario Q — "Accepted" Confused with "Shipped"
 
-ADR được duyệt nhưng chưa có status endpoint, SDK tests hoặc queue monitoring; nhóm product thông báo đã sẵn sàng.
+The ADR passed architectural review while lacking status endpoints, SDK tests, or queue monitoring; product announces launch readiness.
 
-**Hướng giải:** Tách **decision status** khỏi **implementation/rollout status**. Accepted chỉ nói đã chọn hướng; Released yêu cầu các gates về contract, fault recovery, consumer migration và monitoring.
+**Guidance:** Separate **decision status** from **implementation/rollout status**. Accepted means direction chosen; Released requires passing contract, fault-recovery, consumer-migration, and monitoring gates.
 
-### Tình huống R — Quyết định chỉ là biên bản họp
+### Scenario R — Decision Record Is Just Meeting Minutes
 
-Tài liệu có danh sách người dự, ngày họp, sáu ý kiến nhưng không có câu **chọn gì** hoặc ai chốt.
+The doc lists attendees, date, and six opinions without stating **what was chosen** or who approved it.
 
-**Hướng giải:** Nếu còn tranh luận, để Proposed với owner/hạn và open questions. Nếu đã quyết định, ghi đoạn Decision tường minh, alternatives/reasons và hệ quả cụ thể; lịch sử họp có thể lưu liên kết phụ.
+**Guidance:** If still debating, mark `Proposed` with owners/deadlines and open questions. Once decided, write a clear `Decision` section, alternatives/rationale, and concrete consequences; link meeting notes only as secondary context.
 
-### Tình huống S — Việc đổi quyền bị gọi là “tối ưu API”
+### Scenario S — Changing Permissions Labeled an "API Optimization"
 
-Team đổi từ user-scoped authorization sang service credentials có quyền rộng, giảm số lần verify token nhưng làm tăng nguy cơ truy cập cross-tenant.
+A team replaces user-scoped authz with broad service credentials to save token-verification hops, increasing cross-tenant risk.
 
-**Hướng giải:** Đây là thay đổi trust boundary/security, không chỉ performance optimization. Ghi hard constraints, threat model, quyền cần thiết và audit semantics. Không chấp nhận bằng cách cộng điểm latency cao hơn.
+**Guidance:** That alters trust boundaries and security, not just performance. Capture hard constraints, threat models, least-privilege scopes, and audit semantics—never offset security regressions with latency points.
 
-### Tình huống T — Bản ADR không có đường trở lại
+### Scenario T — ADR Has No Way Back
 
-Sau canary có 1.000 operations pending, team muốn rollback bằng cách xóa v2 table và deploy lại v1.
+After a canary leaves 1,000 pending operations, the team wants to roll back by dropping v2 tables and redeploying v1.
 
-**Hướng giải:** Dừng tiếp nhận mới trước, xử lý/reconcile operations đã accepted, duy trì status/retention theo hợp đồng. Rà data migration/backward compatibility; rollback code không được biến thành xóa trạng thái business chưa hoàn tất.
+**Guidance:** Stop new intake first, finish/reconcile already-accepted operations, and preserve status/retention commitments. Review data migrations/backward compatibility; code rollbacks must never erase incomplete business state.
 
-## 24. Checklist trước khi chốt một quyết định API đa hệ thống
+## 24. Checklist Before Finalizing a Cross-System API Decision
 
-1. **Bài toán:** có mô tả vấn đề cụ thể, người bị ảnh hưởng và tại sao phải quyết định lúc này?
-2. **Phạm vi:** API/version/operations/consumer/system boundaries được liệt kê rõ?
-3. **Mục tiêu:** hard constraints và soft goals được tách biệt?
-4. **Không-mục tiêu:** những vấn đề ADR này không giải quyết có được tuyên bố?
-5. **Sự thật:** số liệu/quan sát có nguồn, thời điểm, môi trường, phiên bản?
-6. **Giả định:** những tiền đề chưa chắc chắn có ID, confidence và cách kiểm?
-7. **Nếu giả định sai:** có hành động/fallback và owner?
-8. **Phương án:** có baseline và các lựa chọn thay thế khả thi?
-9. **Công bằng:** mỗi lựa chọn có lợi ích, chi phí và rủi ro thực?
-10. **Tiêu chí:** có ưu tiên từ business/operations/security, không chỉ từ người thích phương án?
-11. **Số học:** latency/capacity/cost estimates có đơn vị và phép tính đúng?
-12. **Độ nhạy:** biết biến nào có thể đảo ngược quyết định?
-13. **Quyết định:** có đoạn rõ chọn gì, áp dụng ở đâu, từ khi nào, ai duyệt?
-14. **Lý do từ chối:** các phương án không chọn có giải thích có thể truy lại?
-15. **Nguồn dữ liệu:** system of record và quyền ghi/đọc dữ liệu được phân định?
-16. **Consistency:** strong/eventual, freshness/staleness và reconciliation được mô tả?
-17. **Side effects:** timeout-after-commit, partial failure, duplicate có đường phục hồi?
-18. **Idempotency:** key scope, fingerprint, retention, replay, cross-version behavior được quyết định?
-19. **Concurrency:** trạng thái race và business uniqueness được bảo vệ?
-20. **Retry:** owner, max attempts, backoff, jitter, deadline, amplification được tính?
-21. **Admission:** queue/worker/dependency capacity và backpressure có giới hạn?
-22. **Async outcome:** operation state, terminal statuses, polling/webhook, retention có contract?
-23. **Security:** identity, token audience, scopes, tenant/resource authorization, secrets được review?
-24. **Privacy:** PII trong queue/log/audit/event chỉ có khi mục đích và quyền cho phép?
-25. **Hợp đồng HTTP:** method/path/status/headers/errors/body được ghi rõ nếu bị tác động?
-26. **Schema/version:** breaking changes có migration plan và hỗ trợ client cũ?
-27. **Consumer:** đội tích hợp/đối tác có ý kiến, SDK capability và acceptance tests?
-28. **Reliability:** error budget, completion/ack SLO, DLQ và incident runbook được phân công?
-29. **Operational cost:** queue/storage/indexing, support và on-call effort được ước lượng?
-30. **Bằng chứng:** load, failure injection, contract tests, privacy/security reviews có trạng thái rõ?
-31. **Release gate:** điều kiện nào bắt buộc đạt trước canary/public rollout?
-32. **Rollout:** có pilot, canary, stop condition và hướng rollback cho pending operations?
-33. **Quan sát:** logs/metrics/traces có correlation, không dùng raw payload làm bằng chứng?
-34. **Ownership:** từng rủi ro, nhiệm vụ, hệ thống có owner chịu trách nhiệm?
-35. **Bất đồng:** các lo ngại hợp lý và điều kiện giải quyết có được ghi lại?
-36. **Lifecycle:** Proposed/Accepted/Implemented/Superseded có phân biệt?
-37. **Liên kết:** ADR có liên kết versioned OpenAPI, test evidence, docs, runbook?
-38. **Trigger xem lại:** có metric, ngưỡng, owner và review date phù hợp?
-39. **Lịch sử:** ADR bị thay thế được giữ lại, không xóa rationale cũ?
-40. **Khả năng sử dụng:** một người mới đọc ADR có thể giải thích được **vì sao chọn, đánh đổi gì và khi nào phải đổi lại**?
+1. **Problem:** Are the concrete pain point, affected parties, and urgency clear?
+2. **Scope:** Are APIs, versions, operations, consumers, and system boundaries listed?
+3. **Goals:** Are hard constraints separated from soft optimization goals?
+4. **Non-goals:** Are excluded concerns declared explicitly?
+5. **Facts:** Do numbers/observations cite sources, dates, environments, and versions?
+6. **Assumptions:** Do uncertain premises carry IDs, confidence levels, and verification plans?
+7. **If assumptions fail:** Are fallback actions and owners defined?
+8. **Options:** Are baselines and realistic alternatives included?
+9. **Fairness:** Does each option state genuine benefits, costs, and risks?
+10. **Criteria:** Do priorities incorporate business, operations, and security—not just author bias?
+11. **Math:** Are latency/capacity/cost calculations explicit with units and sound formulas?
+12. **Sensitivity:** Is it clear which variables could invert the decision?
+13. **Decision:** Does a clear statement cover what, where, when, and who approved?
+14. **Rejection rationale:** Are rejected options explained traceably?
+15. **Data ownership:** Are systems of record and read/write authorities settled?
+16. **Consistency:** Are strong/eventual consistency, freshness/staleness, and reconciliation detailed?
+17. **Side effects:** Do post-commit timeouts, partial failures, and duplicates have recovery paths?
+18. **Idempotency:** Are key scope, fingerprint, retention, replay, and cross-version rules decided?
+19. **Concurrency:** Are races and business uniqueness protected?
+20. **Retries:** Are owners, max attempts, backoff, jitter, deadlines, and amplification accounted for?
+21. **Admission:** Do queues/workers/dependencies enforce capacity bounds and backpressure?
+22. **Async outcomes:** Are operation states, terminal statuses, polling/webhooks, and retention contracted?
+23. **Security:** Are identities, token audiences, scopes, tenant/resource authz, and secrets reviewed?
+24. **Privacy:** Does PII enter queues/logs/audits/events only when justified and authorized?
+25. **HTTP contracts:** Are impacted methods/paths/statuses/headers/errors/bodies detailed?
+26. **Schemas/versions:** Do breaking changes have migration plans and legacy client support?
+27. **Consumers:** Were integration/partner teams consulted, checking SDK capabilities and acceptance tests?
+28. **Reliability:** Are error budgets, completion/ack SLOs, DLQs, and incident runbooks assigned?
+29. **Operational cost:** Are queue/storage/indexing, support, and on-call efforts estimated?
+30. **Evidence:** Are load, fault injection, contract tests, and privacy/security reviews clearly tracked?
+31. **Release gates:** Are mandatory pass criteria defined before canary/public rollout?
+32. **Rollout:** Are pilots, canaries, stop criteria, and pending-operation rollbacks planned?
+33. **Observability:** Do logs/metrics/traces correlate cleanly without relying on raw payloads as truth?
+34. **Ownership:** Does every risk, task, and system have an accountable owner?
+35. **Dissent:** Are legitimate concerns and their resolution terms preserved?
+36. **Lifecycle:** Are Proposed/Accepted/Implemented/Superseded kept distinct?
+37. **Links:** Does the ADR link versioned OpenAPI, test evidence, docs, and runbooks?
+38. **Review triggers:** Are measurable metrics, thresholds, owners, and review dates set?
+39. **History:** Are superseded ADRs preserved rather than erasing old rationale?
+40. **Usability:** Could a new joiner read the ADR and explain **why it was chosen, what was traded off, and when to revisit it**?
 
-## 25. Bài tập tự đánh giá quyết định của nhóm
+## 25. Self-Assessment Exercise for Your Team's Decisions
 
-Hãy chọn một quyết định tích hợp mà nhóm đang sử dụng, ví dụ “Order API gọi Inventory đồng bộ”, “dùng Kafka cho event”, “trả 202 khi tạo job”, “dùng API key cho partner” hoặc “CRM là nguồn chuẩn của dữ liệu khách hàng”. Không cần có toàn bộ hệ thống thực trong bài; có thể dựng tình huống giả lập.
+Pick one integration decision your team uses—such as "Order API calls Inventory synchronously," "Kafka for events," "202 for job creation," "API keys for partners," or "CRM is customer system of record." No full live system is required; construct a realistic scenario.
 
-**Bước 1 — Viết quyết định hiện tại trong một câu.** Câu phải rõ hành vi/contract, không chỉ tên công nghệ.
+**Step 1 — State the current decision in one sentence.** Describe concrete behavior/contract, not just technology names.
 
-**Bước 2 — Ghi ít nhất ba giả định.** Với mỗi giả định, nêu nếu nó sai thì hậu quả gì; phân biệt giả định với điều đã đo.
+**Step 2 — List at least three assumptions.** For each, describe consequences if false; separate assumptions from measured facts.
 
-**Bước 3 — So hai phương án khác nhau.** Nêu ít nhất bốn tiêu chí trong đó có consumer impact, reliability, security và operational cost; không để hard constraints bị cộng điểm.
+**Step 3 — Compare two distinct options.** Evaluate across at least four criteria including consumer impact, reliability, security, and operational cost; never score hard constraints with points.
 
-**Bước 4 — Viết một failure scenario có thể xảy ra ở ranh giới hai hệ thống.** Ví dụ timeout sau commit, duplicate event hoặc sai tenant. Chỉ rõ cần test thế nào và ai phục hồi.
+**Step 4 — Write one cross-system boundary failure scenario.** E.g., post-commit timeout, duplicate event, or wrong tenant. Specify tests and recovery ownership.
 
-**Bước 5 — Ghi contract delta.** Nếu thay lựa chọn, client thấy status/schema/headers/error/retention khác ở đâu? Cần versioning hay migration?
+**Step 5 — Document the contract delta.** If changing the choice, what shifts in statuses, schemas, headers, errors, or retention? Are versioning or migrations required?
 
-**Bước 6 — Chốt trạng thái và review trigger.** Nếu chưa đủ evidence, đánh dấu Proposed, ghi ai phải kiểm và deadline. Nếu đã chốt, ghi Accepted cùng điều kiện pilot/release.
+**Step 6 — Lock status and review triggers.** Without sufficient evidence, mark Proposed with owners and deadlines. If finalized, mark Accepted with pilot/release gates.
 
-### 25.1. Tiêu chí chấm bài tự đánh giá
+### 25.1. Self-Assessment Rubric
 
-| Tiêu chí | Đạt khi nào? |
+| Criterion | Passing Standard |
 | --- | --- |
-| Problem clarity | Người khác hiểu vì sao quyết định cần có |
-| Explicit assumptions | Có giả định chưa chắc chắn cùng cách kiểm |
-| Alternatives | Các phương án được so công bằng |
-| Tradeoffs | Có hệ quả xấu phải chấp nhận và owner |
-| Contract awareness | Nhìn thấy tác động API/consumer/versioning |
-| Failure readiness | Có recovery, idempotency và test cho lỗi phân tán |
-| Security/privacy | Trust boundary và dữ liệu nhạy cảm có review |
-| Operational follow-through | Có evidence, SLO/alerts, gate và review trigger |
+| Problem clarity | Readers understand why the decision is necessary |
+| Explicit assumptions | Unverified premises include verification methods |
+| Alternatives | Options are compared fairly |
+| Trade-offs | Negative consequences and owners are explicitly accepted |
+| Contract awareness | API/consumer/versioning impacts are clear |
+| Failure readiness | Recovery, idempotency, and distributed fault tests exist |
+| Security/privacy | Trust boundaries and sensitive data are reviewed |
+| Operational follow-through | Evidence, SLOs/alerts, gates, and review triggers exist |
 
-Không bắt buộc bài nào cũng chọn async, queue hay một công nghệ cụ thể. **Chất lượng nằm ở tính minh bạch và kiểm chứng của lập luận**, không ở tên phương án.
+Every exercise need not pick async, queues, or any specific tool. **Quality rests on transparency and testability of reasoning**, not option names.
 
-## Ghi nhớ
+## Remember
 
-**Ghi lại quyết định thiết kế là lưu “vì sao” và “đổi lấy điều gì” bên cạnh “đã chọn gì”.** Trong API đa hệ thống, một thay đổi tưởng là nội bộ có thể ảnh hưởng HTTP status, dữ liệu trao đổi, hành vi retry, nguồn dữ liệu chuẩn, phân quyền tenant, chi phí vận hành và trách nhiệm của đối tác. ADR giúp các bên hiểu cùng một hợp đồng và tránh lặp lại tranh luận từ đầu mỗi khi hệ thống đổi người hoặc đổi tải.
+**Recording design decisions means preserving "why" and "at what cost" alongside "what was chosen."** In multi-system APIs, an ostensibly internal choice can alter HTTP statuses, exchange payloads, retry behavior, systems of record, tenant permissions, operational expenses, and partner duties. ADRs align teams on a shared contract and stop debates from resetting to zero whenever people or traffic change.
 
-Hãy bắt đầu từ **vấn đề, mục tiêu, hard constraints và bằng chứng**; phân loại **giả định chưa kiểm chứng**; so **ít nhất các phương án khả thi** theo latency, reliability, consistency, security, consumer impact và vận hành. Khi chốt, ghi **rationale, tradeoffs, owner, API contract delta, failure modes, validation gates, rollout/rollback và tín hiệu xem lại**. Không ngần ngại ghi lựa chọn bị từ chối hoặc bất đồng hợp lý.
+Start from **problems, goals, hard constraints, and evidence**; isolate **unverified assumptions**; compare **viable alternatives** across latency, reliability, consistency, security, consumer impact, and operations. When finalizing, document **rationale, trade-offs, owners, API contract deltas, failure modes, validation gates, rollout/rollback plans, and review triggers**. Never shy away from preserving rejected options or legitimate dissent.
 
-Một quyết định tốt không được xem là bất biến: **khi giả định, dữ liệu hoặc hợp đồng thay đổi, ta có thể đánh giá lại trên cơ sở đã ghi**, tạo quyết định thay thế và di trú có kiểm soát. Mục tiêu cuối cùng không phải có nhiều ADR, mà là có **những quyết định API giải thích được, kiểm chứng được, vận hành được và thay đổi được mà không làm mất cam kết giữa các hệ thống**.
+Good decisions are not immutable: **when assumptions, data, or contracts shift, recorded reasoning lets you re-evaluate objectively**, write superseding decisions, and migrate cleanly. The ultimate goal is not churning out ADRs, but making **API decisions that are explainable, verifiable, operable, and evolvable without breaking cross-system commitments**.

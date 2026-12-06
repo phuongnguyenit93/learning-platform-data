@@ -1,67 +1,67 @@
-# Thứ tự liên kết dữ liệu, kiểm tra và xử lý transition trong Spring Web Flow
+# Order of Data Binding, Validation, and Transition Processing in Spring Web Flow
 
-Một người dùng đang nhập thông tin đặt hàng. Họ gửi form với event `next` để chuyển sang bước xem lại. Trước khi màn hình thay đổi, ứng dụng cần đọc các trường request, chuyển chuỗi thành kiểu Java, cập nhật form model, kiểm tra dữ liệu và chỉ sau đó mới thực hiện hành động của transition. Nếu địa chỉ thiếu hoặc số lượng không hợp lệ, flow phải giữ người dùng ở màn hình hiện tại để sửa. Nếu họ bấm `cancel`, ứng dụng có thể cần bỏ qua binding và validation để không bị dữ liệu đang nhập dở ngăn cản việc hủy.
+A user is entering order details. They submit the form with event `next` to move to the review step. Before the screen changes, the application must read request fields, convert strings into Java types, update the form model, validate the data, and only then execute transition actions. If the address is missing or the quantity is invalid, the flow must keep the user on the current screen to fix it. If they click `cancel`, the application may need to skip binding and validation so incomplete form input does not block cancellation.
 
-Spring Web Flow định nghĩa rõ lifecycle này cho `view-state` có khai báo `model`. Khi một view event được gửi về, Web Flow **liên kết dữ liệu từ view vào model trước, chạy validation sau binding, rồi mới cho event điều khiển transition nếu các bước trước đó thành công**. Transition có thể chạy action; action có thể chấp nhận hoặc ngăn state rời đi. Hiểu đúng thứ tự giúp tránh các lỗi như transition chạy với model cũ, nút Hủy bị validation chặn, dữ liệu ngoài form bị bind ngoài ý muốn hoặc service ghi dữ liệu trước khi kiểm tra hợp lệ.
+Spring Web Flow clearly defines this lifecycle for a `view-state` declaring a `model`. When a view event is submitted, Web Flow **binds data from the view onto the model first, runs validation after binding, and only then lets the event drive a transition if the preceding steps succeeded**. A transition can run actions; an action can accept or prevent leaving the state. Understanding this order prevents bugs such as transition actions reading stale models, Cancel buttons getting blocked by validation, non-form fields getting bound unintentionally, or services persisting data before validation.
 
-Bài học thuộc chương **Vòng đời thực thi** của module `SPRING_WEB_FLOW`. Nội dung tập trung vào mối quan hệ giữa **data binding → validation → event/transition → transition actions → state tiếp theo**, cùng các tùy chọn `bind`/`validate`, binder allowlist, thông báo lỗi, bảo mật và kiểm thử.
+This lesson belongs to the **Execution Lifecycle** chapter of the `SPRING_WEB_FLOW` module. It focuses on the relationship **data binding → validation → event/transition → transition actions → next state**, along with `bind`/`validate` options, binder allowlists, error messages, security, and testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của thuộc tính `model` trên `view-state`.
-- Mô tả thứ tự binding, type conversion, validation và xử lý event.
-- Phân biệt lỗi chuyển đổi kiểu, lỗi binding, lỗi validation và lỗi nghiệp vụ.
-- Cấu hình `<binder>` để chỉ cho phép các property mà view được sửa.
-- Phân biệt `bind="false"` và `validate="false"`.
-- Dùng Bean Validation, validation theo quy ước hoặc validator riêng với `ValidationContext`.
-- Hiển thị lỗi qua `MessageContext` và message bundle.
-- Thiết kế transition action có thể ngăn chuyển state khi nghiệp vụ chưa sẵn sàng.
-- Kiểm thử các nhánh thành công, lỗi, Back, Cancel và event handler không đổi state.
+- Explain the role of the `model` attribute on `view-state`.
+- Describe the sequence of binding, type conversion, validation, and event handling.
+- Distinguish type conversion errors, binding errors, validation errors, and business errors.
+- Configure `<binder>` to allow only the properties the view is permitted to edit.
+- Distinguish `bind="false"` from `validate="false"`.
+- Use Bean Validation, convention-based validation methods, or separate validators with `ValidationContext`.
+- Display errors using `MessageContext` and message bundles.
+- Design transition actions that can block leaving a state when business conditions are not met.
+- Test success paths, error paths, Back, Cancel, and same-state event handlers.
 
-## 1. Toàn cảnh lifecycle của một view-state
+## 1. Overview of a `view-state` Lifecycle
 
-Khi flow đang dừng ở một `view-state` và browser gửi request có event, Web Flow xử lý theo chuỗi khái niệm sau:
+When a flow is paused at a `view-state` and the browser submits a request with an event, Web Flow processes it along the following conceptual chain:
 
-1. **Nhận view event:** request được giải mã thành event, ví dụ `next`, `back` hoặc `cancel`.
-2. **Binding từ view vào model:** nếu state khai báo `model` và event không tắt binding, các request parameter được bind vào thuộc tính model.
-3. **Type conversion:** giá trị chuỗi được chuyển thành kiểu đích như `Long`, `BigDecimal`, `LocalDate` hoặc enum.
-4. **Model validation:** sau khi binding thành công, các cơ chế validation đã cấu hình được gọi nếu event không tắt validation.
-5. **Xử lý lỗi binding/validation:** nếu có lỗi, view-state được render lại để người dùng sửa; transition thông thường chưa được thực hiện.
-6. **Chọn transition theo event:** khi binding/validation cho phép tiếp tục, Web Flow xử lý transition phù hợp với event trong state hiện tại.
-7. **Chạy transition action:** action trong transition được thực hiện trước khi state rời đi; action có thể từ chối tiếp tục.
-8. **Rời state và vào state đích:** nếu transition được chấp nhận, action `on-exit` của state hiện tại và hành vi vào state đích được thực hiện theo lifecycle.
-9. **Render hoặc kết thúc:** state đích có thể hiển thị view mới, tiếp tục qua action/decision state hoặc kết thúc flow.
+1. **Receive view event:** the request is decoded into an event, such as `next`, `back`, or `cancel`.
+2. **Bind from view to model:** if the state declares `model` and the event does not disable binding, request parameters are bound onto model properties.
+3. **Type conversion:** string values are converted into target types such as `Long`, `BigDecimal`, `LocalDate`, or enums.
+4. **Model validation:** after binding succeeds, configured validation mechanisms are invoked unless the event disables validation.
+5. **Handle binding/validation errors:** if errors exist, the `view-state` re-renders for the user to fix; normal transitions are not taken.
+6. **Select transition by event:** when binding/validation permit continuing, Web Flow selects the transition matching the event in the current state.
+7. **Run transition actions:** actions on the transition execute before leaving the state; an action can reject advancing.
+8. **Exit state and enter target state:** if the transition is accepted, `on-exit` actions of the current state and entry behavior of the target state execute per lifecycle.
+9. **Render or end:** the target state can render a new view, continue through action/decision states, or finish the flow.
 
 ```mermaid
 flowchart TD
-    A["POST view event"] --> B["Đọc event và active view-state"]
-    B --> C{"Event có bind=false?"}
-    C -->|Có| G["Bỏ qua binding và validation"]
-    C -->|Không| D["Bind request vào model"]
-    D --> E{"Binding và conversion thành công?"}
-    E -->|Không| R["Ghi lỗi binding, render lại view"]
-    E -->|Có| F{"Event có validate=false?"}
-    F -->|Có| G
-    F -->|Không| H["Chạy model validation"]
-    H --> I{"Có lỗi validation?"}
-    I -->|Có| R
-    I -->|Không| J["Xử lý event, tìm transition phù hợp"]
+    A["POST view event"] --> B["Read event and active view-state"]
+    B --> C{"Event has bind=false?"}
+    C -->|Yes| G["Skip binding and validation"]
+    C -->|No| D["Bind request to model"]
+    D --> E{"Binding and conversion succeeded?"}
+    E -->|No| R["Record binding errors, re-render view"]
+    E -->|Yes| F{"Event has validate=false?"}
+    F -->|Yes| G
+    F -->|No| H["Run model validation"]
+    H --> I{"Validation errors?"}
+    I -->|Yes| R
+    I -->|No| J["Handle event, find matching transition"]
     G --> J
-    J --> K["Chạy transition actions"]
-    K --> L{"Action chấp nhận transition?"}
-    L -->|Không| R
-    L -->|Có| M["Thoát state hiện tại"]
-    M --> N["Vào state đích"]
-    N --> O["Render view tiếp theo hoặc kết thúc"]
+    J --> K["Run transition actions"]
+    K --> L{"Action accepts transition?"}
+    L -->|No| R
+    L -->|Yes| M["Exit current state"]
+    M --> N["Enter target state"]
+    N --> O["Render next view or end"]
 ```
 
-Sơ đồ mô tả đường đi thông thường của một `view-state` có model. Nếu state không khai báo `model`, Web Flow không tự thực hiện model binding/validation theo cơ chế này. Một event handler không có target có thể chạy action và render lại chính view hiện tại.
+The diagram shows the standard path for a `view-state` with a model. If a state does not declare `model`, Web Flow does not automatically run this model binding/validation pipeline. A targetless event handler can run actions and re-render the current view itself.
 
-**Điểm cần nhớ:** validation không thay thế transition action. Validation kiểm tra model sau khi người dùng gửi dữ liệu; transition action thường xử lý điều kiện nghiệp vụ gắn với việc rời state, chẳng hạn kiểm tra còn chỗ, giữ hàng hoặc xác nhận một thao tác.
+**Point to remember:** validation does not replace transition actions. Validation checks the model after user submission; transition actions typically check business conditions tied to leaving the state, such as checking availability, reserving inventory, or confirming an operation.
 
-## 2. Khai báo model để bật binding và validation
+## 2. Declaring `model` to Enable Binding and Validation
 
-Thuộc tính `model` trên `view-state` chỉ định object mà view sẽ bind dữ liệu vào. Model có thể nằm trong một scope mà flow truy cập được, ví dụ `flowScope` hoặc `viewScope`.
+The `model` attribute on `view-state` specifies the object into which the view binds data. The model can live in a flow-accessible scope such as `flowScope` or `viewScope`.
 
 ```xml
 <var name="orderForm" class="com.example.order.OrderForm" />
@@ -73,33 +73,33 @@ Thuộc tính `model` trên `view-state` chỉ định object mà view sẽ bind
 </view-state>
 ```
 
-Khi view postback, Web Flow sử dụng model `orderForm` để nhận các giá trị từ form. Sau binding, nếu model có cơ chế validation phù hợp, Web Flow sẽ gọi validation trước khi cho event thực hiện transition.
+When the view posts back, Web Flow uses `orderForm` to receive form values. After binding, if a compatible validation mechanism is configured for the model, Web Flow runs validation before allowing the event to execute a transition.
 
-Không có `model`, request parameter không tự động được bind vào một form object chỉ vì view có HTML input. Khi cần xử lý dữ liệu, ứng dụng có thể đọc request parameter trong action, nhưng sẽ phải tự quản lý việc chuyển đổi, validation và lỗi. Với form nhiều trường, dùng `model` giúp lifecycle nhất quán và dễ kiểm thử hơn.
+Without `model`, request parameters are not automatically bound onto a form object merely because the view has HTML inputs. If data needs processing, the application could read request parameters in an action, but would have to manage conversion, validation, and errors manually. For multi-field forms, using `model` keeps the lifecycle consistent and easier to test.
 
-### Model trong flow scope hay view scope?
+### Model in Flow Scope or View Scope?
 
-| Scope | Vòng đời | Khi phù hợp |
+| Scope | Lifetime | When appropriate |
 | --- | --- | --- |
-| `flowScope` | Tồn tại trong suốt execution của flow | Form cần giữ qua nhiều view-state, ví dụ thông tin đơn hàng |
-| `viewScope` | Được tạo khi vào view-state và hủy khi rời state | Model chỉ dùng trong một màn hình hoặc một chuỗi Ajax của màn hình đó |
+| `flowScope` | Exists throughout the flow execution | Forms that must persist across multiple `view-state`s, e.g., order details |
+| `viewScope` | Created when entering `view-state` and destroyed when leaving | Models used only on a single screen or an Ajax sequence on that screen |
 
-Ví dụ, `orderForm` cần giữ dữ liệu khi đi từ `enterDetails` sang `review` rồi quay lại, nên thường được đặt trong `flowScope`. Một bộ lọc tạm hoặc dữ liệu phân trang chỉ dùng tại màn hình kết quả có thể đặt trong `viewScope`.
+For example, `orderForm` must retain data when moving from `enterDetails` to `review` and back, so it is usually placed in `flowScope`. A temporary filter or pagination model used only on a results screen can live in `viewScope`.
 
-## 3. Binding và type conversion xảy ra trước validation
+## 3. Binding and Type Conversion Happen Before Validation
 
-Browser gửi dữ liệu form dưới dạng chuỗi. Model Java có thể dùng kiểu mạnh hơn:
+Browsers send form data as strings. Java models can use stronger types:
 
-| Request parameter | Kiểu thuộc tính model | Công việc của binding |
+| Request parameter | Model property type | Binder's job |
 | --- | --- | --- |
-| `quantity=3` | `Integer` | Chuyển chuỗi `"3"` thành số nguyên |
-| `unitPrice=125000.50` | `BigDecimal` | Parse chuỗi thành số thập phân |
-| `deliveryDate=2026-12-01` | `LocalDate` | Dùng formatter/converter ngày phù hợp |
-| `paymentMethod=CARD` | `PaymentMethod` | Chuyển chuỗi thành enum |
+| `quantity=3` | `Integer` | Convert string `"3"` into integer |
+| `unitPrice=125000.50` | `BigDecimal` | Parse string into decimal number |
+| `deliveryDate=2026-12-01` | `LocalDate` | Apply an appropriate date formatter/converter |
+| `paymentMethod=CARD` | `PaymentMethod` | Convert string into enum |
 
-Web Flow dùng hệ thống type conversion và formatting của Spring cho phần lớn nhu cầu chuyển đổi. Có thể đăng ký converter/formatter riêng thông qua `ConversionService`. Nếu không thể chuyển chuỗi sang kiểu đích, binding tạo lỗi chuyển đổi, ví dụ `typeMismatch`.
+Web Flow uses Spring's type conversion and formatting system for most conversion needs. Custom converters/formatters can be registered through `ConversionService`. If a string cannot be converted to the target type, binding records a conversion error such as `typeMismatch`.
 
-### Ví dụ model
+### Example Model
 
 ```java
 package com.example.order;
@@ -148,26 +148,26 @@ public class OrderForm {
 }
 ```
 
-Model là một POJO của ứng dụng. Các getter/setter giúp binder cập nhật thuộc tính sau khi conversion thành công. Formatter ngày cần được cấu hình phù hợp với chuỗi mà view gửi.
+The model is an application POJO. Getters/setters allow the binder to update properties after conversion succeeds. Date formatters must be configured to match the strings submitted by the view.
 
-### Khi conversion thất bại
+### When Conversion Fails
 
-Giả sử người dùng gửi `quantity=abc`:
+Suppose the user submits `quantity=abc`:
 
-1. Web Flow tìm binding cho property `quantity`.
-2. Conversion service không thể chuyển `"abc"` thành `Integer`.
-3. Binding error được ghi nhận.
-4. Model validation không thể coi property đó là một giá trị `Integer` hợp lệ.
-5. View-state được render lại để người dùng sửa.
-6. Event không được dùng để rời state như một postback hợp lệ.
+1. Web Flow locates the binding for property `quantity`.
+2. The conversion service cannot convert `"abc"` to `Integer`.
+3. A binding error is recorded.
+4. Model validation cannot treat that property as a valid `Integer` value.
+5. The `view-state` re-renders for the user to correct.
+6. The event is not used to leave the state as a valid postback.
 
-Đây là lỗi kiểu dữ liệu, không phải lỗi nghiệp vụ “số lượng phải lớn hơn 0”. Trường hợp `quantity=-2` có thể conversion thành công nhưng validation từ chối.
+This is a data type error, not a business rule error like "quantity must be greater than 0." By contrast, `quantity=-2` succeeds at conversion yet gets rejected by validation.
 
-## 4. Dùng binder để giới hạn property được phép cập nhật
+## 4. Using `<binder>` to Restrict Allowed Properties
 
-Nếu không khai báo `<binder>`, mặc định tất cả public property phù hợp của model có thể đủ điều kiện binding từ view. Điều này có thể gây rủi ro nếu model chứa các thuộc tính mà người dùng không được quyền sửa, chẳng hạn `approved`, `ownerId`, `discountPercent` hoặc `totalAmount`.
+Without a `<binder>` declaration, by default all matching public properties on the model can be eligible for binding from the view. This poses risks if the model holds properties users must not edit, such as `approved`, `ownerId`, `discountPercent`, or `totalAmount`.
 
-Khai báo binder tường minh tạo **allowlist các property** được phép bind trong view-state:
+An explicit binder declaration creates a **property allowlist** permitted to bind in that `view-state`:
 
 ```xml
 <view-state id="enterDetails"
@@ -184,11 +184,11 @@ Khai báo binder tường minh tạo **allowlist các property** được phép 
 </view-state>
 ```
 
-Các property không nằm trong binder không được view này cập nhật qua cơ chế binding được khai báo. Đây là biện pháp quan trọng để hạn chế over-posting/mass assignment.
+Properties outside the binder are not updated by this view via the declared binding mechanism. This is an essential safeguard against over-posting / mass assignment.
 
-### Ví dụ property không được bind từ browser
+### Example Properties Not Bound From the Browser
 
-Giả sử model còn có:
+Suppose the model also has:
 
 ```java
 private Long ownerId;
@@ -196,11 +196,11 @@ private boolean approved;
 private BigDecimal serverCalculatedTotal;
 ```
 
-Các thuộc tính này không nằm trong binder. Người dùng gửi thêm request parameter `approved=true` hoặc `serverCalculatedTotal=1` cũng không làm các thuộc tính đó được bind qua cấu hình view-state trên. Service vẫn phải xác định chủ sở hữu và tính tổng tiền ở server; binder không thay thế authorization hoặc kiểm tra nghiệp vụ.
+These properties are omitted from `<binder>`. Even if a user adds `approved=true` or `serverCalculatedTotal=1` to request parameters, those properties will not bind through the `view-state` configuration above. Services must still resolve the owner and compute totals on the server; binders do not replace authorization or business checks.
 
-### Binding có converter và required check
+### Bindings With Converters and Required Checks
 
-Mỗi binding có thể chỉ định converter và `required`:
+Each binding can specify a converter and `required`:
 
 ```xml
 <binder>
@@ -211,26 +211,26 @@ Mỗi binding có thể chỉ định converter và `required`:
 </binder>
 ```
 
-- `converter` chọn converter đã đăng ký cho property.
-- `required="true"` tạo lỗi khi giá trị gửi lên là null/rỗng theo cơ chế binding.
-- Nếu không chỉ định converter, converter mặc định cho kiểu thuộc tính được sử dụng.
+- `converter` selects a registered converter for the property.
+- `required="true"` produces an error when the submitted value is null/empty per binding rules.
+- If no converter is specified, the default converter for the property type is used.
 
-Required check ở binder là kiểm tra đầu vào của binding. Nó không thay thế các constraint nghiệp vụ như ngày giao phải ở tương lai hoặc số lượng không vượt hạn mức.
+A binder's `required` check is an input binding check. It does not replace business constraints such as requiring the delivery date to be in the future or checking quantity limits.
 
-## 5. Validation chạy sau binding
+## 5. Validation Runs After Binding
 
-Sau khi dữ liệu request đã được bind vào model, Web Flow chạy các cơ chế validation được cấu hình. Có thể dùng:
+Once request data has been bound into the model, Web Flow runs configured validation mechanisms. You can use:
 
-1. **Bean Validation** với annotation trên model.
-2. **Validation method theo quy ước** trên model.
-3. **Validator bean riêng** theo quy ước tên.
-4. **Validation theo nhóm** khi một model đi qua nhiều view-state.
+1. **Bean Validation** via annotations on the model.
+2. **Convention-based validation methods** on the model.
+3. **Separate validator beans** following naming conventions.
+4. **Validation groups** when a single model spans multiple `view-state`s.
 
-Các cơ chế có thể được kết hợp; không cần chọn duy nhất một cách nếu ứng dụng có nhiều loại quy tắc.
+These mechanisms can be combined; you do not have to pick only one if your application has diverse rules.
 
 ### 5.1. Bean Validation
 
-Ví dụ model:
+Example model:
 
 ```java
 import jakarta.validation.constraints.DecimalMin;
@@ -250,13 +250,13 @@ public class OrderForm {
     @DecimalMin("0.01")
     private BigDecimal unitPrice;
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
-Với stack Spring Web Flow 4.x/Jakarta, ví dụ dùng package `jakarta.validation`. Dự án Web Flow 2.x cũ có thể dùng namespace `javax.validation`; hãy dùng namespace khớp dependency thực tế.
+For Spring Web Flow 4.x/Jakarta stacks, the example uses the `jakarta.validation` package. Older Web Flow 2.x projects may use the `javax.validation` namespace; match the namespace to your actual dependencies.
 
-Cấu hình validator cho flow builder:
+Configuring the validator for the flow builder:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -271,11 +271,11 @@ Cấu hình validator cho flow builder:
       class="org.springframework.validation.beanvalidation.LocalValidatorFactoryBean" />
 ```
 
-Validator được cấu hình sẽ áp dụng lên model sau khi binding. Cần bảo đảm provider Bean Validation tương thích với phiên bản Spring và namespace API mà ứng dụng đang dùng.
+The configured validator applies to the model after binding. Ensure the Bean Validation provider matches the Spring version and API namespace your application uses.
 
-### 5.2. Validation method trên model
+### 5.2. Validation Method on the Model
 
-Web Flow hỗ trợ quy ước phương thức validation gắn với ID của view-state. Nếu state có ID `enterDetails`, model có thể định nghĩa:
+Web Flow supports a validation method convention tied to the `view-state` ID. If the state ID is `enterDetails`, the model can define:
 
 ```java
 public void validateEnterDetails(ValidationContext context) {
@@ -286,18 +286,18 @@ public void validateEnterDetails(ValidationContext context) {
             new MessageBuilder()
                 .error()
                 .source("deliveryDate")
-                .defaultText("Ngày giao phải từ hôm nay trở đi.")
+                .defaultText("Delivery date must be today or later.")
                 .build()
         );
     }
 }
 ```
 
-Web Flow tự tìm và gọi phương thức phù hợp trong postback lifecycle của view-state, trừ khi validation bị tắt cho event đó. Dùng `MessageContext` để gắn lỗi với field hoặc thêm thông báo chung.
+Web Flow automatically discovers and invokes the matching method during the `view-state` postback lifecycle, unless validation is disabled for that event. Use `MessageContext` to attach errors to fields or add global messages.
 
-### 5.3. Validator bean riêng
+### 5.3. Dedicated Validator Bean
 
-Có thể tách validation ra khỏi model:
+Validation can be separated from the model:
 
 ```java
 @Component("orderFormValidator")
@@ -313,7 +313,7 @@ public class OrderFormValidator {
                 new MessageBuilder()
                     .error()
                     .source("quantity")
-                    .defaultText("Số lượng vượt giới hạn cho phép.")
+                    .defaultText("Quantity exceeds allowed limit.")
                     .build()
             );
         }
@@ -321,41 +321,41 @@ public class OrderFormValidator {
 }
 ```
 
-Tên bean theo quy ước là tên model expression được viết hoa chữ đầu cộng hậu tố `Validator`; với model `orderForm`, bean có tên `orderFormValidator`. Validator có thể định nghĩa phương thức theo state để chỉ kiểm tra các trường được chỉnh sửa tại màn hình đó.
+By convention, the bean name is the model expression name with an uppercase suffix `Validator` (starting lowercase: `orderForm` → `orderFormValidator`). The validator can define per-state methods to check only fields edited on that screen.
 
-### 5.4. ValidationContext và MessageContext
+### 5.4. `ValidationContext` and `MessageContext`
 
-`ValidationContext` cung cấp `MessageContext` để ghi lỗi, đồng thời có thông tin về event người dùng gửi và principal hiện tại. Điều này hữu ích khi quy tắc kiểm tra phụ thuộc nút đã bấm hoặc người đang thao tác.
+`ValidationContext` provides `MessageContext` for recording errors, along with details about the user-submitted event and current principal. This helps when validation rules depend on which button was clicked or who is acting.
 
-Ví dụ, cùng một form có thể cho phép người dùng quay lại mà không cần kiểm tra mọi trường, nhưng khi bấm `next` phải kiểm tra đầy đủ. Tốt hơn hết hãy cấu hình hành vi này bằng thuộc tính transition `validate` và giữ quy tắc nghiệp vụ quan trọng ở service/domain.
+For example, the same form might allow going back without checking every field, while requiring full checks when clicking `next`. Prefer configuring that behavior via the transition's `validate` attribute and keeping critical business rules in services/domain objects.
 
-## 6. Phân biệt lỗi binding và lỗi validation
+## 6. Distinguishing Binding Errors From Validation Errors
 
-Hai loại lỗi này xuất hiện ở hai thời điểm khác nhau:
+These two error types occur at different stages:
 
-| Loại lỗi | Xảy ra khi nào? | Ví dụ | Có model value mới không? |
+| Error type | When does it happen? | Example | Is there a new model value? |
 | --- | --- | --- | --- |
-| Type conversion/binding | Khi chuyển request string và gán vào model | `quantity=abc` với property Integer | Property không thể được cập nhật thành giá trị hợp lệ |
-| Required binding | Khi binding kiểm tra field bắt buộc | `recipientName` rỗng với binding required | Binding error được ghi nhận |
-| Bean/programmatic validation | Sau khi binding thành công | `quantity=-2` | Model đã nhận giá trị, nhưng giá trị bị từ chối |
-| Business validation | Trong service/action theo trạng thái nghiệp vụ | Không còn tồn kho | Có thể cần giữ view và hiển thị thông báo |
+| Type conversion/binding | While converting request strings and setting model properties | `quantity=abc` for an `Integer` property | Property cannot be updated to a valid value |
+| Required binding | When binder checks required fields | `recipientName` empty on a required binding | Binding error is recorded |
+| Bean/programmatic validation | After binding succeeds | `quantity=-2` | Model received the value, but the value is rejected |
+| Business validation | In service/action based on business state | Out of stock | May need to stay on view and display a message |
 
-Khi binding lỗi, validation model không thể xử lý như thể toàn bộ dữ liệu đã hợp lệ. Khi validation có lỗi, view-state thường được render lại và thông báo được hiển thị cho người dùng.
+When binding fails, model validation cannot act as if all data were valid. When validation reports errors, the `view-state` typically re-renders and shows messages to the user.
 
-### Message code cho binding error
+### Message Codes for Binding Errors
 
-Web Flow tạo message code cho lỗi binding, ví dụ property `checkinDate` trên model `Booking` bị nhập sai định dạng có thể tra:
+Web Flow generates message codes for binding errors; for example, if `checkinDate` on model `Booking` has a bad format, it can look up:
 
 ```properties
-booking.checkinDate.typeMismatch=Ngày nhận phòng phải theo định dạng yyyy-MM-dd.
-typeMismatch=Trường {0} có kiểu dữ liệu không hợp lệ.
+booking.checkinDate.typeMismatch=Check-in date must follow yyyy-MM-dd format.
+typeMismatch=Field {0} has an invalid data type.
 ```
 
-Framework tìm message cụ thể theo model/property/error code trước, sau đó mới thử message chung. Có thể khai báo message bundle ở cấp flow hoặc cấu hình MessageSource chung.
+The framework searches specific messages by model/property/error code first, then falls back to generic messages. You can declare flow-level message bundles or configure a shared `MessageSource`.
 
-### Hiển thị lỗi trong view
+### Displaying Errors in Views
 
-Với JSP Spring form tag:
+With JSP Spring form tags:
 
 ```jsp
 <form:form modelAttribute="orderForm">
@@ -367,19 +367,19 @@ Với JSP Spring form tag:
 </form:form>
 ```
 
-Thông báo được ghi vào MessageContext cũng có thể được render qua thành phần thông báo phù hợp với view technology. Cần phân biệt lỗi field-level trong binding result với message chung do action/validator ghi vào MessageContext.
+Messages added to `MessageContext` can also be rendered via your view technology's message component. Distinguish field-level binding result errors from general messages written to `MessageContext` by actions/validators.
 
-## 7. bind=false và validate=false có ý nghĩa khác nhau
+## 7. `bind=false` and `validate=false` Mean Different Things
 
-Hai thuộc tính này thường bị nhầm khi cấu hình nút Back hoặc Cancel.
+These two attributes are often confused when configuring Back or Cancel buttons.
 
-| Thuộc tính trên transition | Binding dữ liệu? | Model validation? | Khi nào dùng |
+| Transition attribute | Data binding? | Model validation? | When to use |
 | --- | --- | --- | --- |
-| Mặc định | Có | Có | Nút Next/Submit cần cập nhật và kiểm tra model |
-| `validate="false"` | **Có** | **Không** | Nút Back vẫn giữ dữ liệu vừa nhập nhưng không bắt người dùng hoàn thành mọi trường |
-| `bind="false"` | **Không** | **Không** | Nút Cancel bỏ form đang nhập dở và rời state |
+| Default | Yes | Yes | Next/Submit button that must update and validate the model |
+| `validate="false"` | **Yes** | **No** | Back button that retains newly typed data without forcing every field to pass validation |
+| `bind="false"` | **No** | **No** | Cancel button discarding partial form input and leaving the state |
 
-### Ví dụ Back bỏ qua validation nhưng vẫn bind
+### Example: Back Skips Validation While Still Binding
 
 ```xml
 <view-state id="enterDetails"
@@ -390,9 +390,9 @@ Hai thuộc tính này thường bị nhầm khi cấu hình nút Back hoặc Ca
 </view-state>
 ```
 
-Khi người dùng bấm Back, giá trị đang gửi vẫn được bind vào `orderForm`. Web Flow bỏ qua model validation cho event đó nên người dùng có thể quay lại dù một số trường chưa hoàn tất.
+When the user clicks Back, submitted values are still bound onto `orderForm`. Web Flow skips model validation for that event so the user can return even if some fields are incomplete.
 
-### Ví dụ Cancel bỏ qua cả binding lẫn validation
+### Example: Cancel Skips Both Binding and Validation
 
 ```xml
 <view-state id="enterDetails"
@@ -403,17 +403,17 @@ Khi người dùng bấm Back, giá trị đang gửi vẫn được bind vào `
 </view-state>
 ```
 
-Cancel không cần cập nhật form model bằng các giá trị đang nhập dở, và cũng không cần validation. Vì vậy `bind="false"` phù hợp.
+Cancel does not need to update the form model with half-entered values, nor does it need validation. Thus `bind="false"` fits.
 
-**Hệ quả:** nếu người dùng đã sửa một trường rồi bấm Cancel, giá trị mới chưa được bind vào model. Đây thường là điều mong muốn khi hủy, nhưng không phù hợp nếu nút Back cần giữ lại các thay đổi.
+**Consequence:** if the user edits a field and clicks Cancel, the new value is not bound to the model. That is usually desirable for cancellation, but unsuitable if a Back button must keep those edits.
 
-### Không dùng bind=false để sửa lỗi validation
+### Do Not Use `bind=false` to Fix Validation Errors
 
-Nếu một nút Next đang bị lỗi validation, đổi nó thành `bind="false"` không phải cách sửa đúng: request sẽ không cập nhật model. Hãy sửa constraint, form binding hoặc dùng `validate="false"` cho một event thực sự có ý nghĩa bỏ qua validation.
+If a Next button fails validation, changing it to `bind="false"` is the wrong fix: the request will stop updating the model. Fix the constraints, form binding, or use `validate="false"` only on events genuinely meant to bypass validation.
 
-## 8. Transition action chạy sau khi event đã qua binding/validation
+## 8. Transition Actions Run After Binding and Validation Pass
 
-Sau khi binding và validation cho phép tiếp tục, Web Flow xử lý event theo transition phù hợp của state hiện tại. Transition có thể khai báo một hoặc nhiều action:
+Once binding and validation allow continuing, Web Flow processes the event via the matching transition on the current state. A transition can declare one or more actions:
 
 ```xml
 <view-state id="review"
@@ -425,14 +425,14 @@ Sau khi binding và validation cho phép tiếp tục, Web Flow xử lý event t
 </view-state>
 ```
 
-Transition action có thể:
+A transition action can:
 
-- Kiểm tra điều kiện nghiệp vụ tại thời điểm người dùng xác nhận.
-- Gọi service giữ chỗ, kiểm tra tồn kho hoặc kiểm tra hạn mức.
-- Thêm thông báo lỗi vào `MessageContext`.
-- Ngăn flow rời state hiện tại nếu hành động không thể tiếp tục.
+- Check business conditions at the moment the user confirms.
+- Call a service to reserve items, verify stock, or check limits.
+- Add error messages to `MessageContext`.
+- Prevent the flow from leaving the current state if the action cannot proceed.
 
-Ví dụ action POJO:
+POJO action example:
 
 ```java
 public boolean confirm(OrderForm form, MessageContext messages) {
@@ -443,7 +443,7 @@ public boolean confirm(OrderForm form, MessageContext messages) {
         messages.addMessage(
             new MessageBuilder()
                 .error()
-                .defaultText("Sản phẩm không còn đủ số lượng.")
+                .defaultText("Insufficient product stock.")
                 .build()
         );
         return false;
@@ -451,25 +451,25 @@ public boolean confirm(OrderForm form, MessageContext messages) {
 }
 ```
 
-Với POJO action, giá trị boolean có thể điều khiển transition: `true` cho phép tiếp tục, `false` ngăn transition. Các kết quả chuỗi `success`, `yes` hoặc `true` cũng được hiểu là chấp nhận; kết quả khác có thể ngăn transition theo quy tắc của transition action.
+With POJO actions, a boolean return value can control the transition: `true` allows proceeding, `false` blocks the transition. String outcomes `success`, `yes`, or `true` are also treated as acceptance; other outcomes can block the transition per transition action rules.
 
-Nếu action trả kết quả lỗi, view được render lại và thông báo cần hiển thị. Khi transition có nhiều action, nếu một action trả error result, các action còn lại trong chuỗi không được chạy.
+If an action returns an error outcome, the view re-renders and messages should display. When a transition has multiple actions, if one returns an error result, remaining actions in the chain do not execute.
 
-### Phân biệt validation với transition action
+### Distinguishing Validation From Transition Actions
 
 | Validation | Transition action |
 | --- | --- |
-| Kiểm tra tính hợp lệ của model sau binding | Xử lý hành động gắn với việc chuyển state |
-| Thường kiểm tra required, format, range, quan hệ field | Có thể kiểm tra tồn kho, trạng thái đơn, quyền thao tác, khả năng giữ chỗ |
-| Chạy theo lifecycle model validation | Chỉ chạy khi event khớp transition có action |
-| Có thể chạy trước khi quyết định transition | Chạy trước khi transition rời state |
-| Không nên tạo side effect nghiệp vụ | Có thể gọi service, nhưng cần transaction/idempotency rõ ràng |
+| Checks model validity after binding | Handles actions tied to changing state |
+| Typically checks required, format, range, cross-field rules | Can check inventory, order status, permissions, reservation capability |
+| Runs during the model validation lifecycle | Runs only when an event matches a transition with actions |
+| Runs before transition execution | Runs before the transition exits the state |
+| Should not produce business side effects | Can call services, but needs explicit transactions/idempotency |
 
-Không đặt thao tác ghi dữ liệu không thể đảo ngược vào validation method. Validation có thể chạy lại khi người dùng postback, Back hoặc retry; validation nên có tính kiểm tra và không tạo side effect.
+Never put irreversible data writes inside validation methods. Validation can re-run on postbacks, Back actions, or retries; validation should strictly inspect without creating side effects.
 
-## 9. Event handler không có target vẫn đi qua lifecycle view
+## 9. Targetless Event Handlers Still Follow the View Lifecycle
 
-Một transition không có thuộc tính `to` được gọi là **event handler**. Nó xử lý event nhưng không chuyển sang state khác:
+A transition without a `to` attribute is called an **event handler**. It handles an event without moving to another state:
 
 ```xml
 <view-state id="searchResults"
@@ -482,22 +482,22 @@ Một transition không có thuộc tính `to` được gọi là **event handle
 </view-state>
 ```
 
-Với state có model, binding/validation vẫn liên quan đến view event theo cấu hình transition. Sau đó action cập nhật trang kết quả và render fragment; state vẫn là `searchResults`.
+In a state with a model, binding/validation still apply to the view event per the transition's configuration. Afterward, the action updates the result page and renders the fragment; the state remains `searchResults`.
 
-Điều này hữu ích cho:
+This is useful for:
 
-- Phân trang kết quả tìm kiếm.
-- Lọc danh sách bằng Ajax.
-- Mở rộng/thu gọn phần thông tin trên cùng view.
-- Cập nhật dữ liệu phụ trợ mà không rời màn hình.
+- Paginating search results.
+- Filtering lists with Ajax.
+- Expanding/collapsing panels on the same view.
+- Updating auxiliary data without leaving the screen.
 
-Nếu event handler chỉ cần thao tác UI mà không cần bind model, có thể cân nhắc cấu hình binding/validation phù hợp để tránh chạy các kiểm tra không liên quan.
+If an event handler only performs a UI manipulation that does not require binding the model, configure binding/validation appropriately to avoid running unrelated checks.
 
-## 10. Validation theo nhóm cho form nhiều bước
+## 10. Validation Groups for Multi-Step Forms
 
-Một form model có thể được chỉnh sửa qua nhiều view-state. Không phải tất cả constraint đều cần chạy ở mọi bước. Bean Validation hỗ trợ **validation groups**, và Web Flow cho phép khai báo `validation-hints` trên view-state hoặc transition.
+One form model can be edited across multiple `view-state`s. Not every constraint needs to run at every step. Bean Validation supports **validation groups**, and Web Flow lets you declare `validation-hints` on a `view-state` or transition.
 
-Ví dụ:
+Example:
 
 ```java
 public interface ContactStep {}
@@ -516,7 +516,7 @@ public class CheckoutForm {
 }
 ```
 
-Trong flow:
+In the flow:
 
 ```xml
 <view-state id="contact" model="checkoutForm"
@@ -530,13 +530,13 @@ Trong flow:
 </view-state>
 ```
 
-`validation-hints` là expression được resolver chuyển thành các group tương ứng. Với resolver mặc định, Web Flow có thể tìm các kiểu group bên trong model hoặc dùng tên đầy đủ. Cần kiểm tra cấu hình resolver và provider Bean Validation thực tế của dự án.
+`validation-hints` is an expression resolved into the corresponding groups. With the default resolver, Web Flow can locate group types inside the model or by fully qualified name. Check your project's actual resolver configuration and Bean Validation provider.
 
-Validation group hữu ích khi model được chia sẻ giữa nhiều bước: bước liên hệ kiểm tra email; bước thanh toán kiểm tra chủ thẻ và token; bước cuối có thể kiểm tra toàn bộ dữ liệu. Dù dùng group, service vẫn phải kiểm tra invariant nghiệp vụ tại thời điểm ghi.
+Validation groups are useful when a model is shared across steps: the contact step validates email; the payment step validates cardholder and token; the final step can validate all data. Even when using groups, services must enforce business invariants at write time.
 
-## 11. Thứ tự lifecycle trong ví dụ hoàn chỉnh
+## 11. Lifecycle Order in a Complete Example
 
-Flow checkout dưới đây minh họa binding, validation, transition action và state đích:
+The checkout flow below illustrates binding, validation, transition actions, and target states:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -582,81 +582,81 @@ Flow checkout dưới đây minh họa binding, validation, transition action v�
 </flow>
 ```
 
-Đọc luồng theo từng tình huống:
+Trace the flow by scenario:
 
-**Người dùng bấm Next ở enterDetails**
+**User clicks Next on `enterDetails`**
 
-1. Request được bind vào `orderForm`.
-2. Các binding bắt buộc được kiểm tra.
-3. Model validation chạy.
-4. Nếu không có lỗi, event `next` khớp transition.
-5. Flow rời `enterDetails` và vào `review`.
+1. Request binds to `orderForm`.
+2. Required bindings are checked.
+3. Model validation runs.
+4. If there are no errors, event `next` matches the transition.
+5. Flow leaves `enterDetails` and enters `review`.
 
-**Người dùng bấm Back**
+**User clicks Back**
 
-1. Binding vẫn xảy ra để giữ dữ liệu vừa nhập.
-2. Validation bị bỏ qua do `validate="false"`.
-3. Event `back` chuyển về state trước.
+1. Binding still occurs to retain newly entered values.
+2. Validation is skipped due to `validate="false"`.
+3. Event `back` returns to the previous state.
 
-**Người dùng bấm Cancel**
+**User clicks Cancel**
 
-1. Binding bị bỏ qua do `bind="false"`.
-2. Validation cũng bị bỏ qua.
-3. Event `cancel` chuyển đến end-state `cancelled`.
+1. Binding is skipped due to `bind="false"`.
+2. Validation is also skipped.
+3. Event `cancel` transitions to `end-state` `cancelled`.
 
-**Người dùng bấm Confirm**
+**User clicks Confirm**
 
-1. Event được xử lý trong `review`.
-2. Transition action `checkCanConfirm` chạy và có thể từ chối rời state.
-3. Nếu được chấp nhận, flow chuyển sang `confirmOrder`.
-4. Action-state gọi service xác nhận; outcome `success` đưa flow tới `completed`.
+1. Event is handled in `review`.
+2. Transition action `checkCanConfirm` runs and can refuse leaving the state.
+3. If accepted, flow moves to `confirmOrder`.
+4. `action-state` invokes the confirmation service; outcome `success` moves the flow to `completed`.
 
-Ví dụ này chỉ minh họa lifecycle. Các bean `orderService`, model và state `previousStep` cần được triển khai/khai báo phù hợp trong flow thực tế. Với xác nhận đơn hàng, `checkCanConfirm` nên là kiểm tra không tạo side effect; `confirm` cần transaction, kiểm tra quyền, trạng thái và chống ghi trùng.
+This example only illustrates lifecycle ordering. The `orderService` bean, model, and `previousStep` state must be properly implemented/declared in a real flow. For order confirmation, `checkCanConfirm` should be a side-effect-free check; `confirm` needs transactions, authorization checks, state checks, and duplicate-write prevention.
 
-Trong ví dụ action-state, `orderService.confirm` được giả định trả về một object xác nhận như `OrderConfirmation`; kiểu kết quả object này được ánh xạ thành event `success`. Nếu service trả về `boolean`, kết quả `true` được ánh xạ thành event `yes`, khi đó transition phải dùng `on="yes"`.
+In the `action-state` example, `orderService.confirm` is assumed to return a confirmation object such as `OrderConfirmation`; an object return value maps to event `success`. If the service returns `boolean`, `true` maps to event `yes`, in which case the transition must use `on="yes"`.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Không khai báo `model` nhưng mong form tự bind | Model không nhận dữ liệu tự động | Khai báo model hoặc tự xử lý request một cách có chủ đích |
-| Để binder mặc định cho model có field nhạy cảm | Over-posting/mass assignment | Khai báo allowlist bằng `<binder>` |
-| Dùng `bind="false"` cho nút Back | Dữ liệu vừa nhập không được cập nhật vào model | Dùng `validate="false"` nếu cần giữ dữ liệu nhưng bỏ validation |
-| Dùng `validate="false"` cho Cancel | Dữ liệu vẫn được bind dù người dùng hủy | Dùng `bind="false"` khi muốn bỏ cả binding |
-| Đặt side effect trong validation method | Retry/postback có thể thực hiện side effect nhiều lần | Validation chỉ kiểm tra; ghi dữ liệu trong service/action có transaction |
-| Nghĩ transition action chạy trước binding | Action đọc model cũ | Nhớ binding và validation của view-state diễn ra trước xử lý transition |
-| Bỏ qua type conversion error | Giá trị model không được cập nhật đúng | Đăng ký converter/formatter và hiển thị message rõ |
-| Chỉ validate ở client | Request giả mạo bỏ qua được kiểm tra | Validate phía server và kiểm tra lại trong service |
-| Dùng message chung cho mọi field | Người dùng khó biết trường nào sai | Gắn source field và message code cụ thể |
-| Chạy tất cả constraint ở mọi bước | Người dùng không thể đi tiếp khi field thuộc bước sau còn trống | Dùng validation group/hints hoặc validator theo state |
-| Transition action ghi dữ liệu rồi trả false | Side effect có thể đã xảy ra dù state không chuyển | Thiết kế thao tác atomic, transaction và kết quả rõ ràng |
+| Omitting `model` while expecting auto-binding | Model does not receive data automatically | Declare `model` or handle request parameters intentionally |
+| Leaving default binder on model with sensitive fields | Over-posting / mass assignment | Declare an explicit allowlist via `<binder>` |
+| Using `bind="false"` on Back button | Newly typed values are not updated on model | Use `validate="false"` when retaining input without validation |
+| Using `validate="false"` on Cancel | Data still binds even though user canceled | Use `bind="false"` to skip binding too |
+| Putting side effects inside validation methods | Retries/postbacks may trigger side effects repeatedly | Keep validation read-only; write in transacted services/actions |
+| Assuming transition actions run before binding | Action reads stale model data | Remember `view-state` binding and validation run before transitions |
+| Ignoring type conversion errors | Model property fails to update properly | Register converters/formatters and show clear messages |
+| Validating only on the client | Forged requests bypass checks | Validate server-side and re-check in services |
+| Using one generic message for every field | Users struggle to tell which field failed | Attach specific source fields and message codes |
+| Running all constraints at every step | Users cannot advance while later-step fields are blank | Use validation groups/hints or per-state validators |
+| Transition action mutates data then returns `false` | Side effects may occur even though state did not change | Keep actions atomic, transacted, and clear in outcome |
 
-## 13. Kiểm thử thứ tự binding, validation và transition
+## 13. Testing the Order of Binding, Validation, and Transitions
 
-Test cần xác nhận **thứ tự**, không chỉ kiểm tra state cuối cùng. Một bộ kiểm thử nên bao gồm:
+Tests must verify **ordering**, not merely the final state. A test suite should cover:
 
-| Kịch bản | Dữ liệu/request | Kỳ vọng |
+| Scenario | Data/request | Expected outcome |
 | --- | --- | --- |
-| Binding hợp lệ | quantity là số nguyên hợp lệ | Model nhận giá trị mới |
-| Conversion lỗi | quantity là chuỗi không phải số | Binding error, view giữ nguyên |
-| Required field rỗng | recipientName trống | Lỗi required, không rời state |
-| Bean Validation lỗi | quantity âm | Model nhận giá trị nhưng validation từ chối |
-| Validation method lỗi | deliveryDate ở quá khứ | MessageContext có lỗi field deliveryDate |
-| Event Next | Model hợp lệ và event next | Transition tới review |
-| Event Back | Model có trường chưa hợp lệ, validate=false | Binding vẫn cập nhật, Back vẫn chạy |
-| Event Cancel | Model có dữ liệu dở, bind=false | Không bind/validate, đi tới cancelled |
-| Transition action thành công | Service check trả true | State rời đi |
-| Transition action từ chối | Service check trả false và thêm message | Giữ state hiện tại, hiển thị lỗi |
-| Nhiều transition action | Action đầu trả error | Action sau không được gọi |
-| Event handler không target | nextPage | Action chạy, state giữ nguyên, fragment render lại |
-| Binder allowlist | Request gửi thêm approved=true | Property không được khai báo không bị bind |
-| Validation group | Chỉ nhập dữ liệu của bước liên hệ | Contact group đạt; payment group chưa chạy |
-| Locale/type conversion | Chuỗi ngày hoặc tiền theo locale | Parse đúng theo ConversionService |
-| Request lặp | Gửi lại event confirm | Service không tạo giao dịch trùng |
+| Valid binding | `quantity` is a valid integer | Model receives the new value |
+| Conversion failure | `quantity` is a non-numeric string | Binding error, view stays unchanged |
+| Empty required field | `recipientName` is blank | Required error, does not leave state |
+| Bean Validation failure | `quantity` is negative | Model receives value, validation rejects it |
+| Validation method failure | `deliveryDate` in the past | `MessageContext` has error on `deliveryDate` |
+| Event Next | Valid model and `next` event | Transitions to `review` |
+| Event Back | Invalid fields, `validate=false` | Binding updates model, Back still runs |
+| Event Cancel | Partial form data, `bind=false` | Skips binding/validation, goes to `cancelled` |
+| Transition action succeeds | Service check returns `true` | Exits state |
+| Transition action rejects | Service check returns `false` and adds message | Stays in current state, shows error |
+| Multiple transition actions | First action returns error | Later actions are not invoked |
+| Targetless event handler | `nextPage` | Action runs, state stays unchanged, fragment re-renders |
+| Binder allowlist | Request sends extra `approved=true` | Undeclared property is not bound |
+| Validation groups | Only contact-step fields entered | Contact group passes; payment group not run yet |
+| Locale/type conversion | Localized date or currency string | Parsed properly by `ConversionService` |
+| Repeated request | Re-send `confirm` event | Service does not create duplicate transactions |
 
-### Kiểm thử thứ tự bằng stub
+### Testing Order With a Stub
 
-Có thể dùng một service giả ghi lại thứ tự các lời gọi:
+You can use a stub service recording call order:
 
 ```java
 public class OrderFlowProbe {
@@ -678,60 +678,60 @@ public class OrderFlowProbe {
 }
 ```
 
-Trong flow test, gửi event và xác nhận:
+In a flow test, fire events and verify:
 
-- Model đã có giá trị request trước khi validation được gọi.
-- Transition action chỉ được gọi sau khi binding/validation cho phép.
-- Khi validation có lỗi, transition action không được gọi.
-- Khi transition action từ chối, state không thay đổi và message được ghi nhận.
+- Model holds request values before validation runs.
+- Transition actions run only after binding/validation allow advancing.
+- When validation fails, transition actions are not called.
+- When a transition action rejects, state does not change and messages are recorded.
 
-Đây là cách mô tả test strategy; test harness cụ thể cần dùng API của phiên bản Web Flow và validator được cấu hình trong ứng dụng.
+This describes a testing strategy; concrete test harnesses must use the API of your Web Flow version and configured validators.
 
-### Test ở ba tầng
+### Three-Layer Testing
 
-1. **Unit test validator/formatter:** kiểm tra quy tắc field và chuyển đổi độc lập.
-2. **Flow execution test:** gửi event, xác nhận model, message context, state và thứ tự action.
-3. **MVC integration test:** gửi HTTP form thật qua FlowHandlerAdapter, kiểm tra parameter, CSRF, redirect và render lỗi.
+1. **Unit tests for validators/formatters:** test field rules and conversions in isolation.
+2. **Flow execution tests:** signal events and verify model, message context, state, and action order.
+3. **MVC integration tests:** submit real HTTP forms via `FlowHandlerAdapter`, verifying parameters, CSRF, redirects, and error rendering.
 
-Flow test không chứng minh browser gửi đúng field name hoặc HTML hiển thị lỗi đúng; cần integration/E2E test cho phần giao diện.
+Flow tests alone do not prove the browser sends the right field names or HTML renders errors properly; integration/E2E tests are needed for the UI layer.
 
-## 14. Bài tập thực hành: form đặt lịch nhiều bước
+## 14. Practice Exercise: Multi-Step Appointment Form
 
-Tạo flow `appointment` gồm `enterContact`, `chooseSlot`, `review` và `confirmed`.
+Create an `appointment` flow with `enterContact`, `chooseSlot`, `review`, and `confirmed`.
 
-1. Tạo model `AppointmentForm` có `email`, `phone`, `appointmentDate`, `timeSlot` và `adminApproved`.
-2. Ở `enterContact`, khai báo `model="appointmentForm"` và binder chỉ cho phép `email`, `phone`.
-3. Dùng Bean Validation để kiểm tra email và số điện thoại; dùng validation method theo state để kiểm tra điều kiện nghiệp vụ.
-4. Ở `chooseSlot`, binder chỉ cho phép `appointmentDate` và `timeSlot`.
-5. Cấu hình transition `back` với `validate="false"` để giữ dữ liệu đang nhập nhưng quay lại được.
-6. Cấu hình transition `cancel` với `bind="false"` để hủy mà không bind dữ liệu dở.
-7. Ở `review`, transition `confirm` gọi service kiểm tra slot còn trống; nếu không còn, ghi message và giữ state.
-8. Khi kiểm tra thành công, chuyển sang action-state thực hiện đặt lịch bằng transaction.
-9. Viết test gửi thêm `adminApproved=true` và chứng minh binder không cho client cập nhật property này.
-10. Kiểm thử conversion lỗi, validation lỗi, Back, Cancel, transition action từ chối, double submit và request thiếu CSRF trong MVC integration test.
+1. Create `AppointmentForm` with `email`, `phone`, `appointmentDate`, `timeSlot`, and `adminApproved`.
+2. In `enterContact`, declare `model="appointmentForm"` and a binder allowing only `email` and `phone`.
+3. Use Bean Validation to validate email and phone; use a per-state validation method for business rules.
+4. In `chooseSlot`, allow only `appointmentDate` and `timeSlot` in the binder.
+5. Configure transition `back` with `validate="false"` to retain typed data while allowing returning.
+6. Configure transition `cancel` with `bind="false"` to cancel without binding partial input.
+7. In `review`, have transition `confirm` call a service verifying the slot is still open; if unavailable, record a message and stay in the state.
+8. When the check passes, transition to an `action-state` that books the appointment inside a transaction.
+9. Write a test submitting an extra `adminApproved=true` parameter and prove the binder prevents clients from updating it.
+10. Test conversion failures, validation failures, Back, Cancel, transition action rejections, double submits, and requests missing CSRF in MVC integration tests.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Vì sao Web Flow phải bind model trước khi validation?
-- Điều gì xảy ra nếu binding không chuyển đổi được một request parameter?
-- Vì sao model validation không nên gửi email hoặc ghi database?
-- `bind="false"` khác `validate="false"` ở điểm nào?
-- Khi nào cần binder allowlist?
-- Validation method theo state được Web Flow tìm dựa trên thông tin nào?
-- `ValidationContext` cung cấp thêm thông tin gì ngoài MessageContext?
-- Vì sao transition action có thể giữ flow ở view-state hiện tại?
-- Event handler không có target có làm flow đổi state không?
-- Làm thế nào để ngăn một request giả mạo cập nhật property chỉ dành cho server?
+- Why must Web Flow bind the model before validating?
+- What happens if binding fails to convert a request parameter?
+- Why should model validation never send emails or write to the database?
+- How does `bind="false"` differ from `validate="false"`?
+- When is a binder allowlist necessary?
+- How does Web Flow locate a per-state validation method by naming convention?
+- What extra information does `ValidationContext` provide besides `MessageContext`?
+- Why can a transition action keep the flow on the current `view-state`?
+- Does a targetless event handler change the flow's state?
+- How do you block a forged request from updating a server-only property?
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Spring Web Flow 4.0.2 Reference — Binding to a Model](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/#binding-to-a-model): model binding và thứ tự validation trong view-state.
-- [Spring Web Flow 4.0.2 Reference — Specifying Bindings Explicitly](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/#specifying-bindings-explicitly): binder allowlist, converter và required check.
-- [Spring Web Flow 4.0.2 Reference — Validating a Model](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/#validating-a-model): Bean Validation, validation convention, Validator và ValidationContext.
-- [Spring Web Flow 4.0.2 Reference — Suppressing Validation](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/#suppressing-validation): bỏ validation nhưng vẫn binding.
-- [Spring Web Flow 4.0.2 Reference — Transition Actions](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/#transition-actions): action trong transition và cách ngăn state rời đi.
-- [Spring Web Flow 2.5.1 Reference — Rendering Views](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/views.html): cách cấu hình binding, validation và transition trong ứng dụng legacy.
+- [Spring Web Flow 4.0.2 Reference — Binding to a Model](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/#binding-to-a-model): model binding and validation ordering in `view-state`.
+- [Spring Web Flow 4.0.2 Reference — Specifying Bindings Explicitly](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/#specifying-bindings-explicitly): binder allowlists, converters, and required checks.
+- [Spring Web Flow 4.0.2 Reference — Validating a Model](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/#validating-a-model): Bean Validation, validation conventions, `Validator`, and `ValidationContext`.
+- [Spring Web Flow 4.0.2 Reference — Suppressing Validation](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/#suppressing-validation): skipping validation while still binding.
+- [Spring Web Flow 4.0.2 Reference — Transition Actions](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/#transition-actions): actions on transitions and preventing state exits.
+- [Spring Web Flow 2.5.1 Reference — Rendering Views](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/views.html): configuring binding, validation, and transitions in legacy apps.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong một `view-state` có `model`, Spring Web Flow xử lý **binding request vào model trước, validation sau binding, rồi mới cho event điều khiển transition**. Binding lỗi khiến view được render lại; validation lỗi cũng giữ người dùng ở bước hiện tại. `validate="false"` bỏ qua validation nhưng vẫn bind dữ liệu; `bind="false"` bỏ qua cả binding lẫn validation. Binder tường minh giới hạn property được phép cập nhật, giảm nguy cơ over-posting. Khi event hợp lệ khớp transition, transition action chạy trước khi state rời đi và có thể ngăn việc chuyển state bằng kết quả lỗi. Hãy giữ validation thuần kiểm tra, đặt side effect trong service/action có transaction, và kiểm thử cả đường thành công lẫn lỗi để bảo đảm model, state và nghiệp vụ luôn nhất quán.
+In a `view-state` with a `model`, Spring Web Flow runs **request-to-model binding first, validation after binding, and only then lets the event drive transitions**. Binding errors re-render the view; validation errors likewise keep the user on the current step. `validate="false"` skips validation while still binding data; `bind="false"` skips both binding and validation. Explicit binders restrict updatable properties, mitigating over-posting risks. When a valid event matches a transition, transition actions run before leaving the state and can block the transition via an error outcome. Keep validation purely diagnostic, place side effects inside transacted services/actions, and test both happy and error paths so models, states, and business rules stay consistent.

@@ -1,27 +1,27 @@
-# Token, policy và các quyền được cấp trong HashiCorp Vault
+# Tokens, policies, and granted permissions in HashiCorp Vault
 
-Một ứng dụng Java sử dụng **Spring Vault** có thể đăng nhập HashiCorp Vault thành công nhưng vẫn nhận `403 permission denied` khi đọc secret. Điều này thường không có gì mâu thuẫn: **token** chứng minh phiên truy cập được Vault chấp nhận, còn **policy** quyết định token đó được thực hiện thao tác nào trên đường dẫn API nào. Để chẩn đoán và thiết kế đúng, cần hiểu token được cấp ra sao, policy có những capability nào, Vault kết hợp quyền như thế nào và token tồn tại bao lâu.
+A Java application using **Spring Vault** can log in to HashiCorp Vault successfully and still receive `403 permission denied` when reading a secret. Usually there is no contradiction here: the **token** proves Vault accepted the access session, while the **policy** determines which operations that token is allowed to perform on which API paths. To diagnose and design properly, you need to understand how tokens are issued, what capabilities policies offer, how Vault combines permissions, and how long a token remains valid.
 
-Bài học thuộc chương **Nền tảng Vault**, tập trung vào **token, policy và các quyền được cấp**. Kiến thức này là cơ sở cho các phần thực hành Spring Vault với `VaultTemplate`, xác thực workload (Kubernetes, AppRole, JWT), KV secrets, Transit encryption, PKI, vòng đời token/lease, giám sát và kiểm thử tích hợp.
+This lesson belongs to the **Vault Foundations** chapter and focuses on **tokens, policies, and granted permissions**. This knowledge forms the basis for hands-on Spring Vault work with `VaultTemplate`, workload authentication (Kubernetes, AppRole, JWT), KV secrets, Transit encryption, PKI, token/lease lifecycles, monitoring, and integration testing.
 
-## 1. Kết quả mong đợi
+## 1. Expected outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **Vault token**, **ACL policy**, **capability**, **auth role** và **Vault Identity policy**.
-2. Hiểu cách Vault sử dụng token và policy ở mỗi request đến secrets engine.
-3. Viết policy theo nguyên tắc **quyền tối thiểu** cho KV v2, Transit và PKI.
-4. Phân biệt `read`, `list`, `create`, `update`, `patch`, `delete`, `sudo` và `deny`.
-5. Nhận diện token TTL, khả năng gia hạn, thu hồi và những khác biệt cơ bản giữa service token, batch token và secret lease.
-6. Dùng Vault CLI và Spring Vault để kiểm chứng quyền trên **đường dẫn API thực**.
+1. Distinguish **Vault token**, **ACL policy**, **capability**, **auth role**, and **Vault Identity policy**.
+2. Understand how Vault uses tokens and policies on every request to a secrets engine.
+3. Write **least-privilege** policies for KV v2, Transit, and PKI.
+4. Distinguish `read`, `list`, `create`, `update`, `patch`, `delete`, `sudo`, and `deny`.
+5. Recognize token TTL, renewability, revocation, and basic differences among service tokens, batch tokens, and secret leases.
+6. Use the Vault CLI and Spring Vault to verify permissions on the **actual API path**.
 
-## 2. Ba câu hỏi: ai đăng nhập, dùng bằng chứng gì, được làm gì?
+## 2. Three questions: who logs in, with what proof, and what can they do?
 
-Hãy tưởng tượng dịch vụ `catalog-api` chạy trên Kubernetes cần đọc `apps/kv/data/catalog/config`.
+Imagine the `catalog-api` service running on Kubernetes needs to read `apps/kv/data/catalog/config`.
 
-- **Auth method và auth role:** kiểm chứng danh tính Kubernetes ServiceAccount (hoặc AppRole/JWT), xác định điều kiện đăng nhập và tham số phát hành token.
-- **Vault token:** kết quả của bước xác thực, được ứng dụng trình cho Vault trong các request tiếp theo.
-- **Policy và capability:** cho phép hoặc từ chối thao tác cụ thể như `read` trên `apps/kv/data/catalog/config`.
+- **Auth method and auth role:** verify the Kubernetes ServiceAccount identity (or AppRole/JWT), define login conditions, and specify token issuance parameters.
+- **Vault token:** the output of the authentication step, presented by the application to Vault in subsequent requests.
+- **Policy and capability:** allow or deny a specific operation such as `read` on `apps/kv/data/catalog/config`.
 
 ```mermaid
 sequenceDiagram
@@ -29,52 +29,52 @@ sequenceDiagram
     participant Auth as Vault Auth Method
     participant ACL as Vault Policy Engine
     participant KV as KV v2
-    App->>Auth: Login bằng workload credential + role
-    Auth-->>App: Vault token + TTL + thông tin policy
-    App->>KV: GET /v1/apps/kv/data/catalog/config (kèm token)
-    KV->>ACL: Kiểm tra token và capability read trên API path
-    alt Token hợp lệ và được phép
+    App->>Auth: Login with workload credential + role
+    Auth-->>App: Vault token + TTL + policy details
+    App->>KV: GET /v1/apps/kv/data/catalog/config (with token)
+    KV->>ACL: Check token and read capability on API path
+    alt Token valid and permitted
         ACL-->>KV: Allow
         KV-->>App: Secret data
-    else Token thiếu quyền
+    else Token lacks permission
         ACL-->>KV: Deny
         KV-->>App: 403 permission denied
     end
 ```
 
-**Điểm mấu chốt:** token hợp lệ không có nghĩa là token có toàn quyền. Một token có thể đọc cấu hình Catalog nhưng không được đọc Billing, ghi KV, xóa phiên bản secret hay sử dụng khóa Transit.
+**Key point:** a valid token does not mean an all-powerful token. A token may be allowed to read Catalog's configuration while being forbidden from reading Billing, writing KV, deleting secret versions, or using Transit keys.
 
-## 3. Vault token là gì?
+## 3. What is a Vault token?
 
-Vault token là một **bearer credential**: ai sở hữu chuỗi token hợp lệ có thể thực hiện các thao tác mà token được phép, trong thời gian token còn hiệu lực và theo các ràng buộc áp dụng. Vì vậy token phải được bảo vệ như bí mật.
+A Vault token is a **bearer credential**: anyone possessing the valid token string can perform the operations the token is permitted to perform, while the token remains valid and within any applicable constraints. Therefore, tokens must be protected like secrets.
 
-Ở HTTP API, token thường được gửi qua header:
+In the HTTP API, tokens are typically sent via a header:
 
 ```http
 GET /v1/apps/kv/data/catalog/config
 X-Vault-Token: <VAULT_TOKEN>
 ```
 
-`<VAULT_TOKEN>` là placeholder để minh họa, **không phải token thực**. Không in token vào console, log, exception, URL, kho mã nguồn, báo cáo CI hay tài liệu học tập.
+`<VAULT_TOKEN>` is an illustrative placeholder, **not a real token**. Never print tokens to the console, logs, exceptions, URLs, source repositories, CI reports, or learning notes.
 
-Token thường gắn với các thông tin:
+Tokens typically carry the following information:
 
-| Thông tin | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| **Token ID** | Credential bí mật được trình với API |
-| **Accessor** | Định danh tham chiếu để quản trị/tra cứu/thu hồi theo quyền thích hợp; không dùng thay token để gọi API |
-| **Token policies** | Tên policy được gắn trực tiếp vào token |
-| **Identity policies** | Policy từ entity và group liên quan đến danh tính Vault (nếu có) |
-| **TTL** | Thời gian còn hiệu lực tại thời điểm kiểm tra |
-| **Renewable** | Token có thể được gia hạn theo các điều kiện Vault hay không |
-| **Type** | Loại token như service hoặc batch, ảnh hưởng tới lifecycle và tính năng |
-| **Entity ID** | Tham chiếu tới danh tính logic trong Vault, nếu token có liên kết Identity |
-| **Orphan/parent** | Quan hệ với token cha, có thể ảnh hưởng tới thu hồi |
-| **Các ràng buộc khác** | Ví dụ thời hạn tối đa, số lần sử dụng, giới hạn địa chỉ IP, tùy cách phát hành |
+| **Token ID** | Secret credential presented to the API |
+| **Accessor** | Reference identifier used to manage/look up/revoke with appropriate privileges; cannot replace the token in API calls |
+| **Token policies** | Policy names attached directly to the token |
+| **Identity policies** | Policies from the entity and groups linked to the Vault identity (if any) |
+| **TTL** | Remaining validity duration at inspection time |
+| **Renewable** | Whether the token can be renewed under Vault's rules |
+| **Type** | Token type such as service or batch, affecting lifecycle and features |
+| **Entity ID** | Reference to a logical identity in Vault, if the token is linked to Identity |
+| **Orphan/parent** | Relationship with a parent token, which can affect revocation |
+| **Other constraints** | For example max TTL, usage count limit, or IP address restrictions, depending on issuance |
 
-### Token do ai cấp?
+### Who issues tokens?
 
-Các workload thường không tự tạo token tùy ý. Chúng đăng nhập thông qua auth method đã cấu hình:
+Workloads generally do not create arbitrary tokens themselves. They log in through a configured auth method:
 
 ```text
 Kubernetes ServiceAccount JWT / AppRole / OIDC JWT / ...
@@ -83,17 +83,17 @@ Kubernetes ServiceAccount JWT / AppRole / OIDC JWT / ...
                Vault auth method + role
                           |
                           v
-               Vault token đã được cấp
+                  Issued Vault token
                           |
                           v
-            VaultTemplate gọi secrets engine
+            VaultTemplate calls secrets engine
 ```
 
-Auth role thường cấu hình những trường như `token_policies`, `token_ttl`, `token_max_ttl`, tùy auth method. Role **không phải** ACL policy: role quyết định *ai có thể nhận token và token được cấp theo điều kiện gì*; policy quyết định *token có capability nào trên path nào*. Một số quyền có thể đến từ Vault Identity ngoài token policies.
+An auth role typically configures fields such as `token_policies`, `token_ttl`, and `token_max_ttl`, depending on the auth method. A role is **not** an ACL policy: the role decides *who can receive a token and under what issuance conditions*; the policy decides *which capabilities the token has on which paths*. Some permissions may also come from Vault Identity in addition to token policies.
 
-## 4. ACL policy: mô tả quyền bằng path và capability
+## 4. ACL policies: describing permissions with paths and capabilities
 
-Vault ACL policy thường dùng **HCL**. Cấu trúc cơ bản:
+Vault ACL policies are typically written in **HCL**. Basic structure:
 
 ```hcl
 path "apps/kv/data/catalog/config" {
@@ -101,30 +101,30 @@ path "apps/kv/data/catalog/config" {
 }
 ```
 
-Ý nghĩa: token chịu tác động của policy này có khả năng `read` trên **đúng API path** `apps/kv/data/catalog/config`, trừ khi có ràng buộc khác hoặc một chính sách `deny` áp dụng. Policy **không tự cấp token**; token phải được phát hành với policy tương ứng hoặc có quyền tương ứng qua Identity.
+Meaning: a token governed by this policy has the `read` capability on the **exact API path** `apps/kv/data/catalog/config`, unless other constraints or a `deny` policy apply. A policy **does not issue a token by itself**; a token must be issued with the corresponding policy or inherit it via Identity.
 
-### Những capability thường gặp
+### Common capabilities
 
-| Capability | Ý nghĩa khái quát | Tình huống điển hình |
+| Capability | General meaning | Typical scenario |
 |---|---|---|
-| `create` | Tạo tài nguyên/dữ liệu mới theo semantics endpoint | Ghi secret mới tại KV |
-| `read` | Đọc dữ liệu từ endpoint | `GET` secret KV, xem metadata |
-| `update` | Cập nhật hoặc gọi thao tác ghi của endpoint | Ghi KV, gọi Transit encrypt, yêu cầu PKI issue |
-| `patch` | Cập nhật một phần khi API hỗ trợ PATCH | KV v2 patch |
-| `delete` | Gọi thao tác xóa theo endpoint | Xóa secret/metadata ở API tương ứng |
-| `list` | Liệt kê tên tài nguyên dưới prefix | Liệt kê tên key KV v2 qua `metadata/` |
-| `sudo` | Capability đặc biệt cho một số endpoint được bảo vệ như root | Một số thao tác quản trị Vault |
-| `deny` | Từ chối truy cập tường minh | Chặn một path nhạy cảm ngay cả khi policy khác cấp quyền |
+| `create` | Create a new resource/data per endpoint semantics | Writing a new secret in KV |
+| `read` | Read data from an endpoint | `GET` KV secret, view metadata |
+| `update` | Update or invoke a write operation on an endpoint | Write KV, call Transit encrypt, request PKI issue |
+| `patch` | Partial update when the API supports PATCH | KV v2 patch |
+| `delete` | Invoke a delete operation per endpoint | Deleting secret/metadata on the corresponding API |
+| `list` | List resource names under a prefix | Listing KV v2 key names via `metadata/` |
+| `sudo` | Special capability for root-protected endpoints | Certain Vault administrative operations |
+| `deny` | Explicitly deny access | Blocking a sensitive path even if another policy grants access |
 
-**Capability không luôn trùng với HTTP method.** Chẳng hạn Transit `POST /encrypt/<key>` thường đòi `update`; KV v2 ghi `POST /data/<path>` có thể cần `create` hoặc `update` tùy đang tạo hay thay đổi dữ liệu; KV v2 soft-delete phiên bản qua endpoint `delete/` dùng semantics khác thao tác HTTP `DELETE`. Hãy kiểm tra hợp đồng API của engine, không suy quyền chỉ bằng nhìn động từ HTTP.
+**Capabilities do not always match HTTP methods.** For example, Transit `POST /encrypt/<key>` typically requires `update`; KV v2 writes via `POST /data/<path>` may need `create` or `update` depending on whether data is being created or modified; KV v2 soft-deleting versions via the `delete/` endpoint uses semantics different from HTTP `DELETE`. Always check the engine's API contract rather than inferring permissions solely from HTTP verbs.
 
-Vault ACL không có capability tổng quát tên `write`. Thay vì viết `capabilities = ["write"]`, phải cấp chính xác `create`, `update`, `patch` hoặc capability khác theo endpoint.
+Vault ACLs have no generic capability named `write`. Instead of writing `capabilities = ["write"]`, you must grant the exact `create`, `update`, `patch`, or other capability required by the endpoint.
 
-### Quyền không có trong policy có được mặc định cho phép không?
+### Is anything not listed in a policy allowed by default?
 
-**Không.** Vault dùng mô hình **mặc định từ chối**. Với một path và thao tác, nếu không có policy nào cấp capability cần thiết thì yêu cầu bị từ chối. Khi nhiều policy cấp quyền, các capability phù hợp có thể được kết hợp; **`deny` tường minh thắng các quyền cấp khác** trên path áp dụng. Các quy tắc chọn stanza có wildcard và mức độ đặc hiệu cũng tham gia quyết định quyền thực tế.
+**No.** Vault follows a **default-deny** model. For any given path and operation, if no policy grants the required capability, the request is denied. When multiple policies grant access, matching capabilities can be combined; **explicit `deny` overrides other granted permissions** on the matching path. Wildcard and specificity matching rules also participate in determining effective access.
 
-Ví dụ:
+Example:
 
 ```hcl
 path "apps/kv/data/catalog/*" {
@@ -136,17 +136,17 @@ path "apps/kv/data/catalog/payments" {
 }
 ```
 
-Policy trên minh họa ý tưởng cho phép đọc một nhóm secret nhưng chặn secret nhạy cảm `payments` (theo quy tắc khớp path của Vault). Đối với triển khai thật, nên kiểm chứng capability trên từng endpoint sau khi áp dụng nhiều policy và wildcard để bảo đảm kết quả đúng dự kiến.
+This policy illustrates allowing reads on a group of secrets while blocking the sensitive `payments` secret (under Vault's path-matching rules). In real deployments, verify capabilities on each endpoint after applying multiple policies and wildcards to ensure the effective result matches expectations.
 
-## 5. Đường dẫn policy phải khớp API của secrets engine
+## 5. Policy paths must match the secrets engine API
 
-Đường dẫn trong ACL **không chứa prefix HTTP `/v1/`**. Với KV v2 mount tại `apps/kv/`, secret logic `catalog/config`, endpoint đọc là:
+Paths in ACLs **do not include the `/v1/` HTTP prefix**. With KV v2 mounted at `apps/kv/` and logical secret `catalog/config`, the read endpoint is:
 
 ```http
 GET /v1/apps/kv/data/catalog/config
 ```
 
-Policy đúng:
+Correct policy:
 
 ```hcl
 path "apps/kv/data/catalog/config" {
@@ -154,34 +154,34 @@ path "apps/kv/data/catalog/config" {
 }
 ```
 
-Những cách viết sai:
+Incorrect ways to write it:
 
 ```hcl
-# Sai: thiếu đoạn /data/ của KV v2.
+# Wrong: missing KV v2's /data/ segment.
 # path "apps/kv/catalog/config" { capabilities = ["read"] }
 
-# Sai: /v1/ là prefix của HTTP API, không thuộc ACL path.
+# Wrong: /v1/ is an HTTP API prefix, not part of an ACL path.
 # path "v1/apps/kv/data/catalog/config" { capabilities = ["read"] }
 ```
 
-### Data và metadata ở KV v2 cần quyền riêng
+### Data and metadata in KV v2 require separate permissions
 
-KV v2 phân biệt endpoint lưu dữ liệu với endpoint quản lý metadata:
+KV v2 separates endpoints that store data from endpoints that manage metadata:
 
-| Mục tiêu | API path dưới mount `apps/kv/` | Capability mẫu |
+| Goal | API path under mount `apps/kv/` | Sample capability |
 |---|---|---|
-| Đọc giá trị của secret | `apps/kv/data/catalog/config` | `read` |
-| Ghi secret mới | `apps/kv/data/catalog/config` | `create` |
-| Ghi phiên bản tiếp theo | `apps/kv/data/catalog/config` | `update` |
-| Đọc thông tin version/metadata | `apps/kv/metadata/catalog/config` | `read` |
-| Liệt kê tên key trong `catalog/` | `apps/kv/metadata/catalog` | `list` |
-| Xóa mềm các version được chỉ định | `apps/kv/delete/catalog/config` | `update` |
-| Khôi phục version | `apps/kv/undelete/catalog/config` | `update` |
-| Hủy vĩnh viễn version | `apps/kv/destroy/catalog/config` | `update` |
+| Read secret value | `apps/kv/data/catalog/config` | `read` |
+| Write a new secret | `apps/kv/data/catalog/config` | `create` |
+| Write a subsequent version | `apps/kv/data/catalog/config` | `update` |
+| Read version/metadata info | `apps/kv/metadata/catalog/config` | `read` |
+| List key names under `catalog/` | `apps/kv/metadata/catalog` | `list` |
+| Soft-delete specified versions | `apps/kv/delete/catalog/config` | `update` |
+| Undelete versions | `apps/kv/undelete/catalog/config` | `update` |
+| Permanently destroy versions | `apps/kv/destroy/catalog/config` | `update` |
 
-Đối với thao tác xóa phiên bản hiện tại qua `DELETE /data/<path>` hoặc xóa metadata qua `DELETE /metadata/<path>`, capability liên quan là `delete` trên endpoint được gọi. Điều này khác với `POST /delete/<path>` dùng `update`.
+For deleting the current version via `DELETE /data/<path>` or deleting metadata via `DELETE /metadata/<path>`, the relevant capability is `delete` on the called endpoint. This differs from `POST /delete/<path>`, which uses `update`.
 
-Ví dụ policy cho ứng dụng chỉ đọc **một** secret:
+Example policy for an application that reads only **one** secret:
 
 ```hcl
 path "apps/kv/data/catalog/config" {
@@ -189,7 +189,7 @@ path "apps/kv/data/catalog/config" {
 }
 ```
 
-Nếu một công cụ quản trị thực sự cần liệt kê khóa dưới `catalog/`, có thể cấp bổ sung:
+If an administrative tool genuinely needs to list keys under `catalog/`, you can additionally grant:
 
 ```hcl
 path "apps/kv/metadata/catalog" {
@@ -197,41 +197,41 @@ path "apps/kv/metadata/catalog" {
 }
 ```
 
-Quyền `list` không có nghĩa được đọc giá trị secret. Tuy nhiên, việc liệt kê có thể làm lộ **tên key** mà ứng dụng không cần biết. Trong KV, không nên kỳ vọng kết quả `list` tự động ẩn từng tên key không có quyền `read`; hãy hạn chế cả scope liệt kê.
+`list` permission does not grant permission to read secret values. However, listing can reveal **key names** that an application does not need to know. In KV, do not expect `list` results to automatically filter out key names that lack `read` permission; restrict listing scope as well.
 
-## 6. Token policies, identity policies và policy `default`
+## 6. Token policies, identity policies, and the `default` policy
 
-Một token có thể nhận các quyền từ nhiều nguồn:
+A token can receive permissions from several sources:
 
-1. **Token policies:** các policy được gắn lúc phát hành token, chẳng hạn thông qua `token_policies` của auth role.
-2. **Identity policies:** policy gắn với Vault Identity entity hoặc nhóm (group) liên quan, nếu Identity được cấu hình.
-3. **Các cơ chế kiểm soát bổ sung:** ví dụ namespace và các ràng buộc token; tùy môi trường có thể còn có Sentinel/EGP/RGP hoặc cơ chế quản trị khác.
+1. **Token policies:** policies attached at token issuance, such as through an auth role's `token_policies`.
+2. **Identity policies:** policies attached to a related Vault Identity entity or group, if Identity is configured.
+3. **Additional controls:** for example namespaces and token constraints; depending on the environment, Sentinel/EGP/RGP or other governance mechanisms may also apply.
 
 ```mermaid
 flowchart TD
-    A["Workload đăng nhập"] --> B["Vault token"]
+    A["Workload logs in"] --> B["Vault token"]
     C["Auth role / token policies"] --> B
     D["Vault Identity entity / groups"] --> E["Identity policies"]
-    B --> F["Đánh giá quyền trên API path"]
+    B --> F["Evaluate permissions on API path"]
     E --> F
-    F --> G{"Capability và ràng buộc cho phép?"}
-    G -->|Có| H["Gửi request tới secrets engine"]
-    G -->|Không| I["403 / Permission denied"]
+    F --> G{"Capabilities and constraints allow?"}
+    G -->|Yes| H["Forward request to secrets engine"]
+    G -->|No| I["403 / Permission denied"]
 ```
 
-Ví dụ role Kubernetes có `token_policies=["catalog-read"]`, còn Vault Identity group của workload có `identity_policies=["catalog-metrics"]`. Các quyền thực tế phải được phân tích dựa trên cả token và Identity, không chỉ xem một trường của role.
+For example, a Kubernetes role may have `token_policies=["catalog-read"]`, while the workload's Vault Identity group has `identity_policies=["catalog-metrics"]`. Effective permissions must be analyzed across both the token and Identity, not by inspecting just one field on the role.
 
-### `default` và `root` có giống policy thường không?
+### Are `default` and `root` like ordinary policies?
 
-- Policy tên **`default`** thường được gắn vào token khi tạo, trừ khi cách phát hành được cấu hình để loại bỏ. Nó thường cung cấp một số endpoint tự phục vụ phù hợp phiên/token, **không có nghĩa** mọi token được đọc toàn bộ secrets.
-- Policy **`root`** là quyền quản trị đặc biệt, vượt xa nhu cầu của workload thông thường. Không dùng root token để chạy Spring Vault trong production hoặc để kiểm chứng một policy quyền tối thiểu.
-- Token chỉ có `default` thường không được đọc secret ứng dụng nếu không có quyền tương ứng.
+- The **`default`** policy is usually attached to tokens upon creation unless issuance is configured to exclude it. It typically provides self-service endpoints appropriate for the session/token and **does not mean** every token can read all secrets.
+- The **`root`** policy provides special administrative power far beyond normal workload needs. Never use a root token to run Spring Vault in production or to verify a least-privilege policy.
+- A token with only `default` generally cannot read application secrets unless corresponding permissions are granted.
 
-Policy có thể được điều chỉnh trong quá trình vận hành; đánh giá quyền dựa trên trạng thái hiện hành của token, Identity và policy áp dụng. Vì vậy, một token còn TTL vẫn có thể mất quyền đối với path nếu cấu hình cấp quyền thay đổi.
+Policies can be updated during operations; authorization is evaluated against the current state of the token, Identity, and applicable policies. Thus, a token with remaining TTL can still lose access to a path if permission rules change.
 
-## 7. Nguyên tắc least privilege qua ba ví dụ
+## 7. Principle of least privilege through three examples
 
-### 7.1. Chỉ đọc secret của Catalog
+### 7.1. Read only Catalog's secret
 
 ```hcl
 # catalog-read.hcl
@@ -240,18 +240,18 @@ path "apps/kv/data/catalog/config" {
 }
 ```
 
-Token với quyền này không mặc nhiên:
+A token with this policy cannot by default:
 
-- Đọc `apps/kv/data/billing/config`.
-- Liệt kê `apps/kv/metadata/catalog`.
-- Ghi/xóa secret Catalog.
-- Quản trị secrets engine hay auth method.
+- Read `apps/kv/data/billing/config`.
+- List `apps/kv/metadata/catalog`.
+- Write or delete Catalog's secret.
+- Administer secrets engines or auth methods.
 
-Nếu Catalog cần nhiều key nhưng số lượng có thể biết trước, nên cân nhắc các path cụ thể thay vì mở `apps/kv/data/*` cho toàn bộ hệ thống.
+If Catalog needs multiple keys whose paths are known in advance, prefer explicit paths rather than opening `apps/kv/data/*` across the entire system.
 
-### 7.2. Chỉ mã hóa bằng một khóa Transit
+### 7.2. Encrypt only with one Transit key
 
-Giả sử Transit mount tại `crypto/`, key tên `payment-key`. Policy chỉ cho phép gọi thao tác mã hóa:
+Suppose Transit is mounted at `crypto/` with a key named `payment-key`. Policy allowing only encryption operations:
 
 ```hcl
 # encrypt-only.hcl
@@ -260,11 +260,11 @@ path "crypto/encrypt/payment-key" {
 }
 ```
 
-Đây là quyền cho **endpoint Transit `encrypt/`**, không cho phép gọi `crypto/decrypt/payment-key` hay quản lý khóa `crypto/keys/payment-key`. Client gửi plaintext dưới dạng base64 theo API Transit, Vault thực hiện thao tác bằng khóa được quản lý bên trong engine.
+This grants access to the **Transit `encrypt/` endpoint**, without allowing calls to `crypto/decrypt/payment-key` or key management at `crypto/keys/payment-key`. The client sends base64-encoded plaintext per the Transit API, and Vault performs the operation using the key managed inside the engine.
 
-### 7.3. Chỉ cấp chứng chỉ qua một PKI role
+### 7.3. Issue certificates only through one PKI role
 
-Giả sử PKI mount tại `certs/`, role phát hành tên `service-client`:
+Suppose PKI is mounted at `certs/`, with an issuance role named `service-client`:
 
 ```hcl
 # pki-issue.hcl
@@ -273,17 +273,17 @@ path "certs/issue/service-client" {
 }
 ```
 
-Capability cho endpoint `issue/` cho phép **yêu cầu phát hành** theo ràng buộc PKI role; nó không tự cấp quyền cấu hình CA hoặc phát hành bất kỳ tên miền nào. Cần cấu hình PKI role giới hạn SAN, domain, TTL và các thuộc tính khác theo yêu cầu hệ thống.
+The capability on `issue/` allows **requesting certificate issuance** within the PKI role's constraints; it does not grant CA configuration access or arbitrary domain issuance. Configure the PKI role to restrict SANs, domains, TTL, and other attributes according to system requirements.
 
-**Phân biệt “auth role” và “secrets role”:** workload có thể đăng nhập theo auth role Kubernetes `catalog-api`, rồi dùng token gọi PKI role `service-client`. Hai role này khác mục đích; ACL kiểm soát quyền gọi endpoint PKI.
+**Distinguish “auth role” from “secrets role”:** a workload may log in via the Kubernetes auth role `catalog-api` and then use the token to call the PKI role `service-client`. These two roles serve different purposes; ACLs control permission to call the PKI endpoint.
 
-## 8. Xác minh policy và capability bằng Vault CLI
+## 8. Verifying policies and capabilities with the Vault CLI
 
-Các lệnh bên dưới chỉ dành cho **Vault lab** có quyền phù hợp. Chúng không tạo secret thật và không yêu cầu đưa credential thực vào tài liệu.
+The commands below are intended solely for a **Vault lab** with appropriate privileges. They create no real secrets and require no real credentials in documentation.
 
-### 8.1. Tải policy
+### 8.1. Upload a policy
 
-Giả sử bạn đã lưu đoạn HCL của mục 7.1 trong file `catalog-read.hcl`. Quản trị viên có quyền thao tác policy có thể:
+Suppose you saved the HCL snippet from section 7.1 in `catalog-read.hcl`. An administrator authorized to manage policies can run:
 
 ```bash
 vault policy write catalog-read catalog-read.hcl
@@ -291,9 +291,9 @@ vault policy read catalog-read
 vault policy list
 ```
 
-`vault policy write` tạo hoặc cập nhật policy mang tên `catalog-read`. Đây là thao tác quản trị có thể ảnh hưởng tới token đang sử dụng policy đó; trong production, hãy đưa thay đổi qua quy trình review/triển khai đã được phê duyệt.
+`vault policy write` creates or updates the policy named `catalog-read`. This is an administrative operation that can affect active tokens using that policy; in production, apply changes through an approved review and deployment process.
 
-### 8.2. Kiểm tra quyền của token hiện tại
+### 8.2. Check the current token's permissions
 
 ```bash
 vault token lookup
@@ -302,9 +302,9 @@ vault token capabilities apps/kv/data/billing/config
 vault token capabilities apps/kv/metadata/catalog
 ```
 
-`vault token lookup` giúp xem thông tin TTL, token policies, identity policies (nếu có) và thuộc tính liên quan của phiên hiện tại. `vault token capabilities <path>` giúp trả lời câu hỏi quan trọng hơn: **token đang có capability gì trên path đó?**
+`vault token lookup` displays TTL, token policies, identity policies (if any), and related attributes of the current session. `vault token capabilities <path>` answers the more important question: **what capabilities does this token have on that path?**
 
-Một kết quả mong đợi với token chỉ có quyền Catalog:
+Expected output for a token granted only Catalog permissions:
 
 ```text
 apps/kv/data/catalog/config   -> read
@@ -312,83 +312,83 @@ apps/kv/data/billing/config   -> deny
 apps/kv/metadata/catalog      -> deny
 ```
 
-Đây là **kết quả kỳ vọng** nếu token không có policy bổ sung. Quyền thực tế còn chịu ảnh hưởng của `default`, Identity và các policy/ràng buộc khác. Khi kiểm tra, không dùng root token, vì kết quả của root không phản ánh quyền ứng dụng.
+This is the **expected result** if the token has no additional policies. Effective permissions are still influenced by `default`, Identity, and other policies/constraints. When testing, do not use a root token, because root's permissions do not reflect application access.
 
-### 8.3. Tạo token thử nghiệm (khi đã được phép)
+### 8.3. Create a test token (when permitted)
 
-Với một phiên quản trị **trong lab** có quyền phát hành token:
+From an administrative session **in the lab** with permission to issue tokens:
 
 ```bash
 vault token create -policy=catalog-read -ttl=30m -display-name=catalog-lab
 ```
 
-Lệnh trên **có thể hiển thị token mới trong stdout**. Đừng chụp hoặc dán đầu ra chứa token vào báo cáo. Một số cơ chế phát hành token có thể tự gắn thêm `default` và chịu giới hạn quyền, TTL hoặc cấu hình khác. Token được tạo từ token cha có thể chịu quan hệ parent/child trừ khi có cấu hình tạo orphan.
+This command **may print the new token to stdout**. Never capture or paste output containing a token into reports. Some token-issuance mechanisms automatically attach `default` and remain subject to permission limits, TTL bounds, or other settings. A token created from a parent token may carry a parent/child relationship unless created as an orphan.
 
-Khi dùng token này để thực hành, chỉ nhập/lưu vào cơ chế bảo mật của môi trường thử nghiệm; không đưa vào mã nguồn. Cuối bài, thu hồi token theo quy trình phù hợp để tránh credential thử nghiệm còn hiệu lực ngoài ý muốn.
+When using this token for practice, enter or store it only via your test environment's secure mechanism; never place it in source code. At the end of the session, revoke the token according to standard procedures so test credentials do not remain active unintentionally.
 
-## 9. Vòng đời token: TTL, renew và revoke
+## 9. Token lifecycle: TTL, renew, and revoke
 
-**TTL (time to live)** giới hạn thời gian sử dụng token. Token có TTL không có nghĩa mọi token tự gia hạn được; khả năng gia hạn phụ thuộc loại token và cách cấu hình.
+**TTL (time to live)** limits how long a token can be used. Having a TTL does not mean every token can renew itself; renewability depends on token type and configuration.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Issued: Auth method cấp token
-    Issued --> Active: Token hợp lệ
-    Active --> Active: Renew thành công (nếu được phép)
-    Active --> Expired: TTL hết hạn
-    Active --> Revoked: Revoke theo quyền
+    [*] --> Issued: Auth method issues token
+    Issued --> Active: Valid token
+    Active --> Active: Renew succeeds (if permitted)
+    Active --> Expired: TTL expires
+    Active --> Revoked: Revoked with permission
     Expired --> [*]
     Revoked --> [*]
 ```
 
-| Trạng thái/thuộc tính | Ý nghĩa đối với ứng dụng |
+| State/attribute | Meaning for the application |
 |---|---|
-| **Được cấp** | Nhận token sau login và thông tin như `lease_duration`, `renewable` |
-| **Đang hiệu lực** | Có thể dùng token; mỗi thao tác vẫn phải qua ACL policy |
-| **Renewable** | Có thể gọi cơ chế renew theo điều kiện TTL/max TTL và quyền; không bảo đảm gia hạn vô hạn |
-| **Expired** | Không còn sử dụng token để gọi Vault API |
-| **Revoked** | Vault vô hiệu hóa token trước hạn; có thể ảnh hưởng tới child token và lease liên quan |
-| **Orphan token** | Không gắn vào parent theo quan hệ thông thường; cơ chế thu hồi theo cây token khác |
+| **Issued** | Receives token after login along with fields such as `lease_duration` and `renewable` |
+| **Active** | Token can be used; each operation still goes through ACL policy evaluation |
+| **Renewable** | Can invoke renewal subject to TTL/max TTL and permissions; infinite renewal is not guaranteed |
+| **Expired** | Token can no longer be used to call the Vault API |
+| **Revoked** | Vault invalidates the token early; may affect child tokens and associated leases |
+| **Orphan token** | Not tied to a parent in the usual hierarchy; token-tree revocation behaves differently |
 
-### Service token và batch token
+### Service tokens and batch tokens
 
-| Đặc điểm | Service token | Batch token |
+| Characteristic | Service token | Batch token |
 |---|---|---|
-| Cơ chế | Token có trạng thái để Vault quản lý phiên | Token nhẹ, tối ưu cấp phát ở quy mô lớn |
-| Gia hạn | Có thể gia hạn nếu loại/cấu hình cho phép | Không gia hạn |
-| Thu hồi từng token | Hỗ trợ cơ chế thu hồi phù hợp | Không hỗ trợ thu hồi riêng từng batch token theo cùng cách service token |
-| Thời hạn | TTL và giới hạn theo cấu hình | Thường là token thời hạn ngắn; hết hạn tự mất hiệu lực |
-| Trường hợp dùng | Workload cần quản lý phiên và gia hạn | Job ngắn hạn, yêu cầu xác thực khối lượng lớn phù hợp hạn chế của batch token |
+| Mechanism | Stateful token managed by Vault for session tracking | Lightweight token optimized for high-volume issuance |
+| Renewal | Renewable if type/configuration permits | Not renewable |
+| Per-token revocation | Supports standard individual revocation | Does not support revoking individual batch tokens the same way service tokens do |
+| Lifetime | Configured TTL and bounds | Typically short-lived; expires naturally when TTL ends |
+| Use case | Workloads needing session management and renewal | Short-lived jobs, high-volume auth workloads suited to batch token limits |
 
-Không nên chọn batch token chỉ để “nhanh hơn” khi ứng dụng cần vòng đời gia hạn, quản lý lease hay tính năng token mà batch token không hỗ trợ.
+Do not pick batch tokens just to be “faster” when the application requires renewal lifecycles, lease management, or token features that batch tokens do not support.
 
-### Token TTL khác secret lease TTL
+### Token TTL vs. secret lease TTL
 
-Giả sử Catalog dùng token TTL 30 phút để yêu cầu Database secrets engine cấp credential động có lease TTL 10 phút:
+Suppose Catalog uses a token with a 30-minute TTL to request dynamic credentials from the Database secrets engine with a 10-minute lease TTL:
 
-- **Token TTL 30 phút** giới hạn thời gian token còn dùng để gọi Vault API, nếu không renew.
-- **Secret lease TTL 10 phút** mô tả thời hạn credential động do Database engine cấp và cách thu hồi/gia hạn.
-- **KV v2 version** là số phiên bản dữ liệu tĩnh, không phải thời hạn token hoặc lease.
+- **30-minute Token TTL** limits how long the token can still be used to call Vault APIs if not renewed.
+- **10-minute Secret lease TTL** describes the validity window of the dynamic credential issued by the Database engine and how it is renewed or revoked.
+- **KV v2 version** is a static data version number, not a token or lease lifetime.
 
-Vì vậy, token hết hạn **không tự động thay đổi mật khẩu tĩnh** đã đọc từ KV hoặc xóa giá trị bí mật đang nằm trong bộ nhớ ứng dụng. Ngược lại, revoke token có thể ảnh hưởng tới lease gắn với token theo cơ chế Vault, nên cần thiết kế rõ kỳ vọng về credential động.
+Accordingly, an expired token **does not automatically rotate static passwords** already read from KV or erase secrets held in application memory. Conversely, revoking a token can affect leases tied to that token under Vault's mechanics, so expectations around dynamic credentials must be designed explicitly.
 
-## 10. Spring Vault dùng token và policy như thế nào?
+## 10. How does Spring Vault use tokens and policies?
 
-Spring Vault cung cấp các thành phần ở những tầng riêng:
+Spring Vault provides components across distinct layers:
 
-| Thành phần | Nhiệm vụ |
+| Component | Responsibility |
 |---|---|
-| `ClientAuthentication` | Đăng nhập theo phương thức và credential đã cấu hình |
-| Session manager | Cung cấp token cho request, có thể quản lý refresh/renew theo implementation |
-| `VaultTemplate` | Gọi Vault API bằng phiên/token hiện có |
-| `VaultKeyValueOperations` | Dùng API KV v1/v2 đúng dạng và ánh xạ dữ liệu |
-| Vault server | Xác thực token, đánh giá policy/capability, thực thi engine |
+| `ClientAuthentication` | Logs in using the configured method and credentials |
+| Session manager | Supplies tokens for requests, and may handle refresh/renewal depending on implementation |
+| `VaultTemplate` | Calls Vault APIs using the active session/token |
+| `VaultKeyValueOperations` | Uses the appropriate KV v1/v2 API format and maps data |
+| Vault server | Validates token, evaluates policies/capabilities, executes engine |
 
-Không có cơ chế “policy Spring Vault” tự thay thế ACL Vault. `VaultTemplate` chỉ có thể thực hiện những thao tác token thực sự được phép.
+There is no “Spring Vault policy” mechanism that replaces Vault ACLs. `VaultTemplate` can only perform operations that the token is actually permitted to execute.
 
-### Ví dụ Java đọc một secret KV v2
+### Java example reading a KV v2 secret
 
-Giả sử ứng dụng đã cấu hình `VaultTemplate` thông qua xác thực workload (Kubernetes/AppRole/JWT phù hợp), có mount KV v2 `apps/kv/` và token được gắn policy `catalog-read`:
+Suppose the application has already configured `VaultTemplate` via workload authentication (appropriate Kubernetes/AppRole/JWT), has KV v2 mounted at `apps/kv/`, and the token carries policy `catalog-read`:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -409,67 +409,67 @@ public class CatalogConfigReader {
     public String readDatabaseUsername() {
         VaultResponse response = kv.get("catalog/config");
         if (response == null || response.getData() == null) {
-            throw new IllegalStateException("Không có secret catalog/config");
+            throw new IllegalStateException("Secret catalog/config is missing");
         }
         Object value = response.getData().get("dbUsername");
         if (!(value instanceof String)) {
-            throw new IllegalStateException("Secret thiếu dbUsername hợp lệ");
+            throw new IllegalStateException("Secret is missing a valid dbUsername");
         }
         return (String) value;
     }
 }
 ```
 
-Ứng dụng không cần nối `/v1/` hoặc `data/` vào `kv.get(...)`: `opsForKeyValue("apps/kv", KeyValueBackend.KV_2)` đã xác định mount và phiên bản API. Tuy nhiên policy phải cấp `read` trên endpoint **`apps/kv/data/catalog/config`**. Nếu token thiếu quyền, Java vẫn nhận lỗi truy cập dù mount và relative path đúng.
+The application does not append `/v1/` or `data/` to `kv.get(...)`: `opsForKeyValue("apps/kv", KeyValueBackend.KV_2)` already defines the mount and API version. However, the policy must grant `read` on **`apps/kv/data/catalog/config`**. If the token lacks permission, Java still receives an access error even though both mount and relative path are right.
 
-Ví dụ này chỉ thể hiện phần đọc dữ liệu; cấu hình `VaultTemplate`, kết nối TLS và lifecycle token cần triển khai riêng cho nền tảng chạy. Không hardcode root token hoặc token dài hạn để vượt qua lỗi `403`.
+This example shows only the data-reading logic; `VaultTemplate` configuration, TLS connectivity, and token lifecycle management must be implemented separately for the runtime platform. Never hardcode a root token or long-lived token to bypass `403` errors.
 
-### Tự động quản lý token có làm thay đổi quyền không?
+### Does automatic token management change permissions?
 
-Không. Việc Spring Vault dùng session manager để lấy token mới, cache phiên hoặc gia hạn token giúp ứng dụng duy trì **tính hợp lệ của phiên**, nhưng quyền vẫn do Vault quyết định. Nếu token mới được phát hành từ role có policy khác, quyền ứng dụng cũng có thể thay đổi. Khi triển khai cần kiểm thử hành vi sau login lại/renew cũng như việc đọc secret.
+No. Using Spring Vault's session manager to acquire new tokens, cache sessions, or renew tokens helps the application maintain **session validity**, while Vault still governs authorization. If a newly issued token comes from a role with different policies, the application's effective permissions can also change. When deploying, test behavior after re-login/renewal as well as secret reads.
 
-## 11. Chẩn đoán lỗi: xác thực, phân quyền hay đường dẫn?
+## 11. Diagnosing errors: authentication, authorization, or path?
 
-| Triệu chứng | Khả năng gây lỗi | Kiểm tra phù hợp |
+| Symptom | Likely cause | Appropriate check |
 |---|---|---|
-| Đăng nhập bị từ chối | Workload JWT/AppRole credential sai, role binding không khớp | Auth mount, auth role, issuer/audience, ServiceAccount/namespace |
-| Token bị từ chối vì không còn hợp lệ | TTL hết, token đã revoke, token không được renew | `vault token lookup` khi còn quyền, log session manager và cơ chế tái đăng nhập |
-| Login thành công nhưng KV trả `403` | Thiếu `read` trên `apps/kv/data/catalog/config` | `vault token capabilities apps/kv/data/catalog/config` với token workload |
-| Đọc được giá trị nhưng `list` thất bại | Thiếu `list` trên `apps/kv/metadata/catalog` | Tách policy data và metadata |
-| KV trả `404` | Secret không có, mount sai hoặc dùng URL KV v1 cho KV v2 | `vault secrets list -detailed`, path/mount, version dữ liệu |
-| Transit encrypt bị `403` | Có quyền đọc KV nhưng thiếu `update` trên `crypto/encrypt/<key>` | Kiểm tra ACL endpoint Transit |
-| Token có quyền ngoài dự kiến | Token policies hoặc identity policies rộng, wildcard/role không chặt | `vault token lookup`, entity/group policies, capability từng path |
-| Root token hoạt động nhưng token workload lỗi | Root có quyền khác biệt | Kiểm chứng bằng đúng token của ứng dụng; sửa policy/role tối thiểu |
+| Login rejected | Wrong workload JWT/AppRole credential, role binding mismatch | Auth mount, auth role, issuer/audience, ServiceAccount/namespace |
+| Token rejected as no longer valid | TTL expired, token revoked, token not renewable | `vault token lookup` while still valid, session manager logs, and re-login mechanism |
+| Login succeeds, but KV returns `403` | Missing `read` on `apps/kv/data/catalog/config` | `vault token capabilities apps/kv/data/catalog/config` with the workload token |
+| Value reads work, but `list` fails | Missing `list` on `apps/kv/metadata/catalog` | Separate data and metadata policies |
+| KV returns `404` | Secret missing, wrong mount, or KV v1 URL used on KV v2 | `vault secrets list -detailed`, path/mount, data version |
+| Transit encrypt returns `403` | Has KV read access, but lacks `update` on `crypto/encrypt/<key>` | Check Transit endpoint ACL |
+| Token has unexpected permissions | Broad token policies or identity policies, loose wildcards/roles | `vault token lookup`, entity/group policies, capabilities per path |
+| Root token works while workload token fails | Root has different privileges | Verify using the application's actual token; fix least-privilege policy/role |
 
-Trình tự xử lý nên là:
+Recommended diagnostic sequence:
 
-1. **Xác minh đăng nhập:** auth method, auth mount và role có đúng không?
-2. **Xác minh token:** token còn TTL, chưa revoke và có thông tin policy phù hợp?
-3. **Xác minh API path:** đã dùng đúng mount, `data/` hay `metadata/`, tên secret và namespace?
-4. **Xác minh capability:** token của workload có quyền cần thiết trên endpoint đó?
-5. **Kiểm tra log/audit đã làm sạch:** dùng trạng thái HTTP, loại request, path và thông tin định danh không nhạy cảm để phân biệt nguyên nhân.
+1. **Verify login:** are the auth method, auth mount, and role correct?
+2. **Verify token:** does the token still have TTL, remain unrevoked, and carry expected policy metadata?
+3. **Verify API path:** are the mount, `data/` vs. `metadata/`, secret name, and namespace correct?
+4. **Verify capabilities:** does the workload's token have the required capability on that endpoint?
+5. **Inspect sanitized logs/audit records:** use HTTP status, request type, path, and non-sensitive identifiers to isolate the cause.
 
-Không nên mặc định mọi lỗi `403` là “policy sai”: một phiên xác thực hết hạn, một request login sai, một điều kiện truy cập khác hoặc cấu hình xác thực cũng có thể bị từ chối. Tương tự, `404` có thể do cấu hình đường dẫn hoặc secret chưa tồn tại; cần kiểm tra bằng quyền và ngữ cảnh thích hợp.
+Do not assume every `403` means “wrong policy”: an expired session, an invalid login request, an access condition, or an authentication misconfiguration can also be rejected. Likewise, `404` may stem from path configuration or a nonexistent secret; verify with the right permissions and context.
 
-## 12. Thực hành: cấp ít quyền và chứng minh bằng kết quả
+## 12. Practice: grant minimal access and prove it with results
 
-Thực hành trên Vault **thử nghiệm** đã bật KV v2 tại `lab/kv/`, có token quản trị hợp lệ và dữ liệu **giả**. Không chạy thao tác này trên production hoặc đưa token/secret thực vào câu lệnh có thể lưu lại trong lịch sử shell.
+Practice on a **test** Vault instance with KV v2 enabled at `lab/kv/`, a valid administrative token, and **dummy** data. Do not run these commands on production or put real tokens/secrets into commands that may be saved in shell history.
 
-### Bước 1: tạo dữ liệu mẫu
+### Step 1: create sample data
 
 ```bash
-# Chỉ chạy nếu lab/kv chưa tồn tại và có quyền bật engine.
+# Run only if lab/kv does not exist yet and you have permission to enable engines.
 vault secrets enable -path=lab/kv -version=2 kv
 
 vault kv put -mount=lab/kv catalog/config dbUsername=lab-user
 vault kv get -mount=lab/kv catalog/config
 ```
 
-Nếu mount đã tồn tại, bỏ qua lệnh enable và kiểm tra `vault secrets list -detailed` để xác nhận đó là KV v2.
+If the mount already exists, skip the enable command and run `vault secrets list -detailed` to confirm it is KV v2.
 
-### Bước 2: định nghĩa policy chỉ đọc
+### Step 2: define a read-only policy
 
-Tạo file `catalog-lab-read.hcl` **trong môi trường thực hành** với nội dung:
+Create `catalog-lab-read.hcl` **in the practice environment** with content:
 
 ```hcl
 path "lab/kv/data/catalog/config" {
@@ -477,25 +477,25 @@ path "lab/kv/data/catalog/config" {
 }
 ```
 
-Từ phiên quản trị lab có quyền policy, nạp cấu hình:
+From a lab admin session with policy permissions, load the configuration:
 
 ```bash
 vault policy write catalog-lab-read catalog-lab-read.hcl
 ```
 
-### Bước 3: cấp token thử nghiệm với policy này
+### Step 3: issue a test token with this policy
 
-Sử dụng cách phát hành token được môi trường lab cho phép, ví dụ phiên quản trị có quyền phù hợp:
+Use a token-issuance mechanism permitted by your lab environment, such as an admin session with appropriate rights:
 
 ```bash
 vault token create -policy=catalog-lab-read -ttl=15m -display-name=catalog-lesson
 ```
 
-**Không chia sẻ đầu ra chứa token.** Thiết lập token mới vào phiên CLI riêng bằng cách quản lý credential an toàn của môi trường lab; không thay thế token quản trị đang dùng để dọn dẹp khi kết thúc.
+**Do not share output containing the token.** Set the new token in a separate CLI session using your lab's secure credential handling; keep your admin token available for cleanup when finished.
 
-### Bước 4: xác nhận cả quyền được cấp và quyền bị từ chối
+### Step 4: verify both granted and denied permissions
 
-Với **token thử nghiệm**:
+With the **test token**:
 
 ```bash
 vault token capabilities lab/kv/data/catalog/config
@@ -504,17 +504,17 @@ vault token capabilities lab/kv/metadata/catalog
 vault kv get -mount=lab/kv catalog/config
 ```
 
-Nếu token không có policy bổ sung, mong đợi:
+If the token has no extra policies, expect:
 
-| Kiểm tra | Kết quả |
+| Check | Result |
 |---|---|
-| `lab/kv/data/catalog/config` | Có `read` |
+| `lab/kv/data/catalog/config` | Has `read` |
 | `lab/kv/data/other/config` | `deny` |
-| `lab/kv/metadata/catalog` | `deny` cho `list` |
-| `vault kv get` key Catalog | Đọc được dữ liệu giả |
-| Ghi/xóa key Catalog hoặc đọc key khác | Bị từ chối nếu không có policy cho phép |
+| `lab/kv/metadata/catalog` | `deny` for `list` |
+| `vault kv get` Catalog key | Reads the dummy data |
+| Write/delete Catalog key or read other keys | Denied unless permitted by a policy |
 
-Để đối chiếu trong Java, cấu hình `VaultTemplate` dùng token lab theo cơ chế session đã thiết lập rồi gọi:
+To compare in Java, configure `VaultTemplate` to use the lab token via the established session mechanism and call:
 
 ```java
 VaultResponse value = vaultTemplate
@@ -522,33 +522,33 @@ VaultResponse value = vaultTemplate
     .get("catalog/config");
 ```
 
-API và policy cùng tham chiếu tới endpoint đọc `lab/kv/data/catalog/config`. Kết quả kiểm thử tốt là quyền `read` hoạt động còn các thao tác không được cấp bị từ chối.
+Both the API and the policy reference the read endpoint `lab/kv/data/catalog/config`. A good test outcome confirms that `read` works while ungranted operations are denied.
 
-### Bước 5: kết thúc lab
+### Step 5: finish the lab
 
-Thu hồi token thử nghiệm theo quy trình mà người quản trị lab cho phép, tránh để credential còn hiệu lực sau khi kết thúc. Không dùng lệnh disable secrets engine như một cách dọn dẹp mặc định vì có thể xóa hoặc làm mất khả năng truy cập dữ liệu của mount đó.
+Revoke the test token using the procedure approved by your lab administrator so test credentials do not stay valid afterward. Do not use secrets engine disable as a routine cleanup step because it can delete or block access to that mount's data.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. **Token còn TTL nhưng `GET` KV trả `403`; nên gia hạn token trước hay kiểm tra capability?** Kiểm tra capability trên đúng API path và các policy áp dụng; TTL còn hiệu lực không tạo thêm quyền.
-2. **Tại sao policy `read` trên `lab/kv/data/catalog/config` không bảo đảm chạy được `vault kv list`?** Vì KV v2 liệt kê qua endpoint `metadata/` cần `list`.
-3. **Transit `encrypt/` cần capability nào?** Thường là `update` trên đúng endpoint Transit của khóa.
-4. **Hai auth role cùng gắn policy `catalog-lab-read` có bắt buộc cùng danh tính không?** Không. Role, điều kiện login và Identity mapping độc lập; cùng policy chỉ có nghĩa có một phần quyền chung.
-5. **Đổi số phiên bản KV có ảnh hưởng tới token TTL không?** Không; version dữ liệu KV và vòng đời token là các khái niệm khác nhau.
+1. **Token still has TTL, yet `GET` KV returns `403`; should you renew the token first or check capabilities?** Check capabilities on the exact API path and applicable policies; remaining TTL does not grant extra permissions.
+2. **Why does a `read` policy on `lab/kv/data/catalog/config` not guarantee `vault kv list` works?** Because KV v2 lists keys via the `metadata/` endpoint, which requires `list`.
+3. **Which capability does Transit `encrypt/` require?** Typically `update` on the key's exact Transit endpoint.
+4. **Do two auth roles that share the `catalog-lab-read` policy necessarily share the same identity?** No. Roles, login conditions, and Identity mappings are independent; sharing a policy only means sharing part of their permissions.
+5. **Does changing a KV version number affect the token TTL?** No; KV data versions and token lifecycles are separate concepts.
 
-## 13. Những nguyên tắc nên giữ trong dự án thật
+## 13. Principles to keep in real projects
 
-- **Dùng xác thực workload:** Kubernetes, JWT/OIDC hoặc AppRole theo ngữ cảnh; đừng phân phối root token hoặc hardcode Vault token.
-- **Giới hạn quyền theo endpoint thật:** policy cho KV v2 cần phân biệt `data/`, `metadata/` và các endpoint xóa/khôi phục.
-- **Giới hạn quyền theo dịch vụ:** Catalog không nên có khả năng đọc Billing nếu không phục vụ chức năng được phê duyệt.
-- **Hạn chế wildcard và `list`:** wildcard có thể mở rộng phạm vi đọc, còn `list` có thể tiết lộ tên key.
-- **Thiết kế vòng đời token:** TTL, max TTL, khả năng renew, re-login và revoke phải phù hợp thời gian chạy của workload.
-- **Kiểm chứng bằng token ứng dụng:** dùng `vault token capabilities` và kiểm thử đường dẫn thực với token có quyền giới hạn.
-- **Giám sát mà không lộ bí mật:** theo dõi tỷ lệ lỗi auth, `403`, lỗi renew và lease; bảo vệ audit log, không log token, plaintext hay toàn bộ response.
-- **Thực hiện thay đổi policy có kiểm soát:** sửa policy/role có thể thay đổi quyền của token đang chạy; cần review, áp dụng theo môi trường và kiểm thử hồi quy.
+- **Use workload authentication:** Kubernetes, JWT/OIDC, or AppRole depending on context; never distribute root tokens or hardcode Vault tokens.
+- **Scope permissions to actual endpoints:** KV v2 policies must distinguish `data/`, `metadata/`, and delete/undelete endpoints.
+- **Isolate permissions per service:** Catalog should not be able to read Billing unless serving an approved requirement.
+- **Restrict wildcards and `list`:** wildcards can widen read scope, and `list` can expose key names.
+- **Design the token lifecycle:** TTL, max TTL, renewability, re-login, and revocation must fit the workload's runtime duration.
+- **Verify with the application token:** use `vault token capabilities` and test actual paths using a limited-privilege token.
+- **Monitor without exposing secrets:** track auth failures, `403`s, renewal failures, and lease errors; protect audit logs, and never log tokens, plaintext, or full responses.
+- **Make policy changes under change control:** editing policies/roles can change permissions for running tokens; review, roll out per environment, and run regression tests.
 
-## 14. Ghi nhớ
+## 14. Key takeaway
 
-**Token** là bằng chứng cho một phiên truy cập Vault; **policy** quy định những **capability** mà phiên đó có trên **API path** tương ứng. Role của auth method góp phần quyết định token phát hành ra sao; Vault Identity có thể bổ sung chính sách theo entity/group. Token còn thời hạn cũng không được thực hiện thao tác vượt quyền.
+**Tokens** prove an authenticated Vault session; **policies** define which **capabilities** that session holds on corresponding **API paths**. Auth method roles help determine how tokens are issued; Vault Identity can add entity/group policies. Even an unexpired token cannot perform operations beyond its granted permissions.
 
-Trong Spring Vault, `ClientAuthentication` và session manager giải quyết việc có token hợp lệ, `VaultTemplate` gửi request và Vault quyết định **allow/deny**. Muốn truy cập KV v2 an toàn, hãy cấp `read` đúng `<mount>/data/<secret>`, cấp `list` tại `metadata/` chỉ khi cần, đồng thời kiểm tra hành vi bằng token workload thực. Phân biệt đúng token, policy, role và TTL là nền tảng để vận hành KV, Transit, PKI và secrets động an toàn.
+In Spring Vault, `ClientAuthentication` and the session manager obtain and maintain a valid token, `VaultTemplate` sends requests, and Vault decides **allow/deny**. To access KV v2 securely, grant `read` on the exact `<mount>/data/<secret>`, grant `list` on `metadata/` only when needed, and verify behavior with a real workload token. Clearly separating tokens, policies, roles, and TTLs is the foundation for operating KV, Transit, PKI, and dynamic secrets safely.

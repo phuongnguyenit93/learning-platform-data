@@ -1,31 +1,31 @@
-# Ánh xạ quan hệ bằng @One và @Many
+# Mapping Relationships with @One and @Many
 
-Một dòng kết quả SQL thường chỉ chứa các giá trị vô hướng, nhưng đối tượng Java có thể chứa đối tượng khác hoặc một danh sách. Ví dụ, chi tiết đơn hàng có một khách hàng và nhiều dòng hàng. Với Mapper dùng annotation, MyBatis cho phép mô tả những thuộc tính này qua `@Result(one = @One(...))` và `@Result(many = @Many(...))`.
+A SQL result row typically holds scalar values, whereas Java objects can contain another object or a list. For instance, an order detail has one customer and many order lines. In annotation-based Mappers, MyBatis lets you describe these properties via `@Result(one = @One(...))` and `@Result(many = @Many(...))`.
 
-Cách triển khai nền tảng trong bài là **nested select**: đọc bản ghi cha, lấy một hoặc nhiều giá trị cột của bản ghi đó làm tham số, rồi thực thi statement khác để nạp thuộc tính liên quan. Người viết Mapper vẫn chủ động quyết định SQL, thời điểm tải dữ liệu và chi phí truy vấn.
+The foundational approach in this lesson is **nested select**: read the parent record, take one or more column values from that record as parameters, and execute another statement to load the related property. The Mapper author retains full control over the SQL, loading timing, and query cost.
 
-## 1. Phân biệt quan hệ trong cơ sở dữ liệu với hình dạng thuộc tính Java
+## 1. Distinguishing Database Relationships from Java Property Shapes
 
-Giả sử có ba bảng:
+Suppose there are three tables:
 
 ```text
 customer
-  id          khóa chính
+  id          primary key
   name
 
 purchase_order
-  id          khóa chính
-  customer_id khóa ngoại tới customer.id
+  id          primary key
+  customer_id foreign key to customer.id
   status
 
 order_line
-  id          khóa chính
-  order_id    khóa ngoại tới purchase_order.id
+  id          primary key
+  order_id    foreign key to purchase_order.id
   sku
   quantity
 ```
 
-Hình dạng cần trả về:
+Desired return shape:
 
 ```text
 OrderDetail
@@ -35,18 +35,18 @@ OrderDetail
   lines: List<OrderLine>
 ```
 
-| Thuộc tính | Hình dạng Java | Annotation quan hệ |
+| Property | Java Shape | Relationship Annotation |
 |---|---|---|
-| `customer` | Một đối tượng `Customer` | `@One` |
-| `lines` | Một collection các `OrderLine` | `@Many` |
+| `customer` | A single `Customer` object | `@One` |
+| `lines` | A collection of `OrderLine` | `@Many` |
 
-Một đơn hàng có một khách hàng theo hướng nhìn của `OrderDetail`, nhưng nhiều đơn hàng có thể cùng tham chiếu một khách hàng. Vì thế, `@One` không có nghĩa schema bắt buộc là quan hệ một-một. Nó diễn đạt rằng **thuộc tính đang ánh xạ nhận một đối tượng**. Tương tự, `@Many` diễn đạt thuộc tính collection, không tự tạo ràng buộc khóa ngoại hay bảng liên kết.
+An order has one customer from the viewpoint of `OrderDetail`, even though many orders can reference the same customer. Therefore, `@One` does not imply the schema must be a one-to-one relationship. It expresses that **the mapped property receives a single object**. Likewise, `@Many` expresses a collection property and does not automatically create foreign-key constraints or join tables.
 
-Hai annotation này phục vụ đọc kết quả. Chúng không tự cascade `INSERT`, `UPDATE`, `DELETE`, không tự lưu các dòng hàng khi ứng dụng sửa danh sách, và không thay thế các statement ghi mà Mapper cần khai báo.
+Both annotations serve result reading. They do not cascade `INSERT`, `UPDATE`, or `DELETE`, do not automatically save order lines when the application modifies the list, and do not replace write statements that the Mapper must declare.
 
-## 2. Chuẩn bị các lớp nhận kết quả
+## 2. Preparing the Result-Receiving Classes
 
-Các lớp dưới đây đặt trong package `com.example.orders`. Ví dụ dùng JavaBean có constructor không tham số cùng getter/setter để tập trung vào quan hệ. `OrderDetail` không khai báo `final`, thuận tiện nếu sau này đổi sang lazy loading dựa trên proxy.
+The classes below live in the `com.example.orders` package. The example uses JavaBeans with no-arg constructors and getters/setters to keep focus on relationships. `OrderDetail` is not declared `final`, which is convenient if later switching to proxy-based lazy loading.
 
 ```java
 package com.example.orders;
@@ -111,11 +111,11 @@ public class OrderLine {
 }
 ```
 
-Tên `lines`, kiểu `List<OrderLine>` và getter/setter của nó phải thống nhất với thuộc tính trong `@Result`. Annotation không tự tạo ra một thuộc tính còn thiếu trong mô hình Java.
+The name `lines`, type `List<OrderLine>`, and its getter/setter must agree with the property in `@Result`. Annotations do not generate missing properties in the Java model.
 
-## 3. Khai báo các statement nạp dữ liệu liên quan
+## 3. Declaring Statements to Load Related Data
 
-Mapper khách hàng:
+Customer mapper:
 
 ```java
 package com.example.orders;
@@ -129,7 +129,7 @@ public interface CustomerMapper {
 }
 ```
 
-Mapper dòng hàng:
+Order-line mapper:
 
 ```java
 package com.example.orders;
@@ -157,11 +157,11 @@ public interface OrderLineMapper {
 }
 ```
 
-`ORDER BY id` quyết định thứ tự các phần tử trả về. Một collection không tự có thứ tự ổn định nếu SQL không quy định thứ tự.
+`ORDER BY id` determines the order of returned elements. A collection does not automatically have a stable order if SQL does not specify ordering.
 
-Cả ba Mapper trong bài phải được đăng ký với MyBatis. Với MyBatis thuần, có thể đăng ký từng interface vào `Configuration`; với Spring Boot, có thể dùng cơ chế quét Mapper thích hợp, chẳng hạn `@MapperScan` cho package chứa chúng. Chỉ có một chuỗi tên statement trong `@One` không đồng nghĩa Mapper chứa statement đó đã được đăng ký.
+All three Mappers in this lesson must be registered with MyBatis. With plain MyBatis, register each interface into `Configuration`; with Spring Boot, use an appropriate mapper-scanning mechanism such as `@MapperScan` on their package. Merely writing a statement name string in `@One` does not mean the Mapper containing that statement has been registered.
 
-## 4. Gắn @One và @Many vào kết quả của đơn hàng
+## 4. Attaching @One and @Many to Order Results
 
 ```java
 package com.example.orders;
@@ -215,79 +215,79 @@ public interface OrderMapper {
 }
 ```
 
-Cách đọc cấu hình `customer`:
+How to read the `customer` configuration:
 
-1. Đọc cột `customer_id` từ dòng đơn hàng.
-2. Dùng giá trị cột làm tham số cho mapped statement `CustomerMapper.findById`.
-3. Chuyển kết quả statement đó thành đối tượng `Customer`.
-4. Gán đối tượng vào thuộc tính `customer` của `OrderDetail`.
+1. Read the `customer_id` column from the order row.
+2. Pass the column value as the parameter to the mapped statement `CustomerMapper.findById`.
+3. Convert that statement's result into a `Customer` object.
+4. Assign the object to the `customer` property of `OrderDetail`.
 
-Cách đọc cấu hình `lines` tương tự, nhưng lấy cột `id` của đơn hàng và nhận một danh sách từ statement `OrderLineMapper.findByOrderId`.
+The `lines` configuration works similarly, taking the order's `id` column and receiving a list from `OrderLineMapper.findByOrderId`.
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `column` | Cột hoặc alias trong kết quả của truy vấn cha dùng để cung cấp đầu vào |
-| `property` | Thuộc tính nhận kết quả trong đối tượng cha |
-| `select` | ID của mapped statement thực hiện nested select |
-| `fetchType` | Chính sách tải sớm hoặc tải lười của quan hệ |
-| `@Results(id = ...)` | Đặt tên cho bộ ánh xạ kết quả để có thể tái sử dụng |
-| `@ResultMap(...)` | Dùng lại bộ ánh xạ đã được khai báo |
+| `column` | Column or alias in the parent query result supplying the input |
+| `property` | Property receiving the result in the parent object |
+| `select` | ID of the mapped statement performing the nested select |
+| `fetchType` | Eager or lazy loading policy for the relationship |
+| `@Results(id = ...)` | Names the result mapping set so it can be reused |
+| `@ResultMap(...)` | Reuses an already-declared result mapping set |
 
-`column` không phải tên tham số của truy vấn con. Ví dụ cột `customer_id` của truy vấn cha vẫn có thể cấp giá trị cho placeholder `#{customerId}` của truy vấn con. Với một giá trị scalar được truyền vào, MyBatis bind giá trị đó theo cơ chế tham số đơn.
+`column` is not the child query's parameter name. For instance, the parent query's `customer_id` column can still feed the `#{customerId}` placeholder in the child query. When a single scalar value is passed, MyBatis binds it using single-parameter semantics.
 
-`select` trỏ tới mapped statement, không phải một lời gọi Java mà ứng dụng tự thực hiện trên Mapper con. Viết ID đầy đủ theo namespace giúp tránh nhầm khi nhiều Mapper có cùng tên phương thức. Xem [Java API về @One và @Many](https://mybatis.org/mybatis-3/java-api.html#mapper-annotations).
+`select` points to a mapped statement, not a Java call that the application makes directly on the child Mapper. Writing the full namespace-qualified ID avoids ambiguity when multiple Mappers share method names. See [Java API on @One and @Many](https://mybatis.org/mybatis-3/java-api.html#mapper-annotations).
 
-`@One` và `@Many` được đặt bên trong `@Result`. Chúng không phải annotation độc lập gắn lên field `customer` hay field `lines`. Cũng không cấu hình đồng thời `one` và `many` cho cùng một `@Result`.
+`@One` and `@Many` are placed inside `@Result`. They are not standalone annotations placed on the `customer` or `lines` fields. Nor should both `one` and `many` be configured on the same `@Result`.
 
-## 5. Quan sát SQL thực sự được thực thi
+## 5. Observing the SQL Actually Executed
 
-Giả sử đơn hàng `1000` thuộc khách hàng `100` và có hai dòng hàng. Với cấu hình `EAGER`, khi gọi:
+Suppose order `1000` belongs to customer `100` and has two order lines. With `EAGER` configuration, calling:
 
 ```java
 OrderDetail detail = orderMapper.findById(1000L);
 ```
 
-Luồng truy vấn có thể quan sát ở mức khái niệm:
+produces a conceptual query flow:
 
 ```sql
--- Truy vấn cha, tham số 1000
+-- Parent query, parameter 1000
 SELECT id, customer_id, status
 FROM purchase_order
 WHERE id = ?;
 
--- Quan hệ customer, tham số 100
+-- customer relationship, parameter 100
 SELECT id, name
 FROM customer
 WHERE id = ?;
 
--- Quan hệ lines, tham số 1000
+-- lines relationship, parameter 1000
 SELECT id, order_id, sku, quantity
 FROM order_line
 WHERE order_id = ?
 ORDER BY id;
 ```
 
-Trong trường hợp không được đáp ứng từ cache, đây là ba lần thực thi truy vấn. `@One` và `@Many` không tự biến ba statement thành một câu `JOIN`.
+When not served from cache, that is three query executions. `@One` and `@Many` do not automatically merge three statements into a single `JOIN`.
 
-Những trường hợp biên cần thống nhất:
+Edge cases to align on:
 
-- Không có đơn hàng: phương thức trả một đối tượng không tạo ra `OrderDetail` giả để chứa các quan hệ; kết quả thông thường là `null`.
-- Có đơn hàng nhưng không có dòng hàng: nested select collection trả danh sách rỗng.
-- `customer_id` là SQL `NULL`: với khóa đơn này, MyBatis không có giá trị để nạp khách hàng; thuộc tính mặc định là `null` trong lớp ví dụ.
-- Có khóa khách hàng nhưng truy vấn không tìm thấy: không có đối tượng khách hàng phù hợp; ứng dụng cần quyết định đó là dữ liệu hợp lệ hay lỗi toàn vẹn.
-- Statement dùng cho `@One` trả nhiều bản ghi cho một giá trị khóa: không được âm thầm coi là lấy bản ghi đầu tiên; cần sửa điều kiện hoặc ràng buộc dữ liệu để bảo đảm kết quả đơn.
+- Order not found: a method returning a single object does not fabricate an empty `OrderDetail` to hold relationships; the typical result is `null`.
+- Order exists with no lines: the collection nested select returns an empty list.
+- `customer_id` is SQL `NULL`: for that row, MyBatis has no value to load the customer; the property remains `null` in the example class.
+- Customer key present but query finds nothing: no matching customer object exists; the application must decide whether that is valid data or an integrity error.
+- Statement used for `@One` returns multiple rows for one key value: never silently treat it as picking the first row; fix query conditions or data constraints to guarantee a single result.
 
-Điều kiện và constraint trong cơ sở dữ liệu vẫn là nền tảng để giữ đúng quan hệ. Một annotation khai báo một đối tượng không tự làm cho dữ liệu truy vấn trở nên duy nhất.
+Database conditions and constraints remain the foundation for preserving valid relationships. An annotation declaring a single object does not itself make query results unique.
 
-## 6. Chọn EAGER, LAZY hay DEFAULT
+## 6. Choosing EAGER, LAZY, or DEFAULT
 
-| FetchType | Hành vi mong đợi với nested select |
+| FetchType | Expected Behavior with Nested Select |
 |---|---|
-| `EAGER` | Nạp quan hệ trong quá trình dựng kết quả cha |
-| `LAZY` | Trì hoãn nạp đến khi quan hệ được truy cập hoặc một trigger tải được kích hoạt |
-| `DEFAULT` | Dựa vào cấu hình lazy loading chung của MyBatis |
+| `EAGER` | Loads the relationship while building the parent result |
+| `LAZY` | Defers loading until the relationship is accessed or a load trigger fires |
+| `DEFAULT` | Relies on MyBatis's global lazy-loading configuration |
 
-Mặc định của thuộc tính annotation là `FetchType.DEFAULT`. Có thể thay từng quan hệ trong ví dụ thành:
+The default value of the annotation attribute is `FetchType.DEFAULT`. Each relationship in the example can be changed to:
 
 ```java
 one = @One(
@@ -303,7 +303,7 @@ many = @Many(
 )
 ```
 
-Cấu hình chung cần được hiểu khi đánh giá hành vi:
+Global settings to understand when evaluating behavior:
 
 ```xml
 <settings>
@@ -312,28 +312,28 @@ Cấu hình chung cần được hiểu khi đánh giá hành vi:
 </settings>
 ```
 
-`fetchType` tại quan hệ ghi đè lựa chọn tải lười chung cho quan hệ đó. `aggressiveLazyLoading` và `lazyLoadTriggerMethods` ảnh hưởng những lời gọi nào có thể kích hoạt nạp dữ liệu; chẳng hạn thao tác `toString()` có thể làm thay đổi số truy vấn quan sát được. Xem [cấu hình lazy loading của MyBatis](https://mybatis.org/mybatis-3/configuration.html#settings).
+`fetchType` on a relationship overrides the global lazy-loading choice for that relationship. `aggressiveLazyLoading` and `lazyLoadTriggerMethods` affect which calls trigger data loading; for example, calling `toString()` can change the observed query count. See [MyBatis lazy-loading settings](https://mybatis.org/mybatis-3/configuration.html#settings).
 
-Với tải theo nhu cầu và chưa có trigger khác, luồng có thể là:
+With on-demand loading and no other triggers firing, the flow can look like:
 
 ```java
-OrderDetail detail = orderMapper.findById(1000L); // Đọc đơn hàng.
-Long id = detail.getId();                        // Chỉ cần thuộc tính đã có.
-Customer customer = detail.getCustomer();        // Có thể nạp khách hàng lúc này.
-List<OrderLine> lines = detail.getLines();       // Có thể nạp dòng hàng lúc này.
+OrderDetail detail = orderMapper.findById(1000L); // Reads order.
+Long id = detail.getId();                        // Only needs existing property.
+Customer customer = detail.getCustomer();        // May load customer now.
+List<OrderLine> lines = detail.getLines();       // May load order lines now.
 ```
 
-Đừng kiểm tra lazy loading bằng cách in cả đối tượng rồi kết luận tất cả quan hệ đều eager. Logger, debugger, serializer JSON hoặc phương thức `equals`/`hashCode` có thể truy cập đối tượng và kích hoạt tải.
+Do not test lazy loading by printing the entire object and concluding all relationships are eager. Loggers, debuggers, JSON serializers, or `equals`/`hashCode` methods can access the object and trigger loading.
 
-Lazy loading thường cần proxy có thể can thiệp lời gọi phương thức. Lớp hoặc phương thức `final`, cách tạo đối tượng và cấu hình proxy có thể hạn chế khả năng này. Các JavaBean mở rộng được trong ví dụ giúp tránh một nguồn vướng mắc khi thử nghiệm.
+Lazy loading typically requires proxies capable of intercepting method calls. `final` classes or methods, object instantiation strategy, and proxy configuration can restrict this capability. Non-final extensible JavaBeans in the example avoid one common friction point during testing.
 
-Không để hợp đồng API phụ thuộc ngầm vào việc proxy còn nạp được dữ liệu sau khi rời giao dịch. Tùy cấu hình, tải muộn có thể cần tài nguyên bổ sung, tạo truy vấn ngoài giao dịch ban đầu hoặc thất bại. Cách dễ kiểm soát là nạp các dữ liệu cần thiết trong phạm vi service rồi chuyển sang DTO phản hồi không chứa quan hệ chưa tải.
+Do not let an API contract implicitly depend on proxies still being able to load data after leaving a transaction. Depending on configuration, deferred loading can need extra resources, issue queries outside the initial transaction, or fail. A controllable approach is to load required data within the service scope and convert to response DTOs containing no unloaded relationships.
 
-## 7. Truyền khóa ghép cho nested select
+## 7. Passing Composite Keys to a Nested Select
 
-Trong hệ thống nhiều tenant, `customer_id` có thể chỉ duy nhất trong phạm vi `tenant_id`. Nếu truy vấn khách hàng chỉ lọc bằng `id`, quan hệ có thể trỏ nhầm dữ liệu của tenant khác.
+In a multi-tenant system, `customer_id` may be unique only within a `tenant_id`. If the customer query filters only by `id`, the relationship could point to another tenant's data by mistake.
 
-MyBatis hỗ trợ cú pháp nhiều cột trong `column`:
+MyBatis supports multi-column syntax in `column`:
 
 ```java
 @Result(
@@ -346,7 +346,7 @@ MyBatis hỗ trợ cú pháp nhiều cột trong `column`:
 )
 ```
 
-Truy vấn cha phải trả cả `tenant_id` và `customer_id`:
+The parent query must return both `tenant_id` and `customer_id`:
 
 ```sql
 SELECT id, tenant_id, customer_id, status
@@ -354,7 +354,7 @@ FROM purchase_order
 WHERE tenant_id = ? AND id = ?;
 ```
 
-Statement con:
+Child statement:
 
 ```java
 @Select({
@@ -367,100 +367,100 @@ Customer findByTenantAndId(
         @Param("customerId") Long customerId);
 ```
 
-Trong biểu thức `{tenantId=tenant_id,customerId=customer_id}`:
+In the expression `{tenantId=tenant_id,customerId=customer_id}`:
 
-- Bên trái dấu `=` là tên thuộc tính tham số chuyển cho statement con.
-- Bên phải dấu `=` là tên cột hoặc alias trong kết quả cha.
+- Left of `=` is the parameter property name passed to the child statement.
+- Right of `=` is the column name or alias in the parent result.
 
-Nested select nhận cấu trúc tham số chứa hai giá trị đó. Các placeholder của statement con cần khớp các tên bên trái. Khai báo `@Param` vẫn hữu ích khi gọi trực tiếp Mapper con, nhưng không thể bù cho việc thiếu `tenant_id` trong kết quả truy vấn cha.
+The nested select receives a parameter structure holding those two values. Placeholders in the child statement must match the names on the left. `@Param` declarations remain useful when calling the child Mapper directly, yet cannot compensate for omitting `tenant_id` from the parent query result.
 
-Cú pháp này thuộc cơ chế nested select của result mapping; xem [tài liệu association và composite column](https://mybatis.org/mybatis-3/sqlmap-xml.html#association).
+This syntax belongs to result-mapping nested selects; see [association and composite column documentation](https://mybatis.org/mybatis-3/sqlmap-xml.html#association).
 
-Đây là ví dụ mở rộng trên schema có tenant. Nếu áp dụng, phải thêm tenant vào schema, điều kiện truy vấn cha và mọi quan hệ liên quan một cách nhất quán; không chỉ sửa riêng annotation.
+This is an extended example on a tenant-aware schema. If adopted, tenant scoping must be added consistently across the schema, parent query conditions, and all related relationships—not just by editing the annotation in isolation.
 
-## 8. Nhận diện N+1 và giới hạn của lazy loading
+## 8. Recognizing N+1 and the Limits of Lazy Loading
 
-Một truy vấn chi tiết cho một đơn hàng thường có chi phí dễ dự đoán. Vấn đề rõ hơn khi `findByStatus` trả nhiều đơn hàng và mỗi đơn hàng nạp tiếp quan hệ.
+A detail query for a single order usually has predictable cost. The issue becomes noticeable when `findByStatus` returns many orders and each order loads its relationships.
 
-Giả sử có `N` đơn hàng, tất cả quan hệ đều được đọc, khóa khách hàng khác nhau và không có cache đáp ứng:
+Suppose there are `N` orders, all relationships are accessed, customer keys differ, and no cache hits occur:
 
 ```text
-1 truy vấn danh sách đơn hàng
-N truy vấn khách hàng
-N truy vấn dòng hàng
+1 order list query
+N customer queries
+N order-line queries
 --------------------------------
-Tổng cộng: 1 + 2N truy vấn
+Total: 1 + 2N queries
 ```
 
-Với 100 đơn hàng, có thể thành 201 truy vấn. Đây là một dạng N+1 trên hai quan hệ.
+With 100 orders, this can become 201 queries. That is a form of N+1 across two relationships.
 
-Lazy loading chỉ tránh truy vấn cho những quan hệ không được dùng. Nếu serializer cuối cùng truy cập cả `customer` và `lines` của mọi đơn hàng, việc đổi từ `EAGER` sang `LAZY` chủ yếu dời thời điểm chạy SQL. Nó không tự gom các truy vấn con thành một truy vấn theo danh sách khóa.
+Lazy loading only avoids queries for relationships that go unused. If the final serializer accesses both `customer` and `lines` on every order, switching from `EAGER` to `LAZY` mainly shifts when the SQL runs. It does not batch child queries into a single query by key list.
 
-Cache có thể giảm số truy vấn khi nhiều đơn hàng dùng cùng khóa khách hàng và cùng statement trong phạm vi thích hợp. Tuy nhiên, không nên thiết kế hiệu năng dựa trên giả định mọi lần truy cập đều trúng cache.
+Caching can reduce queries when many orders share customer keys and the same statement within an appropriate scope. However, never base performance design on assuming every access hits cache.
 
-Các lựa chọn khi màn hình cần nhiều bản ghi:
+Options when a screen needs many records:
 
-| Nhu cầu | Hướng triển khai phù hợp để cân nhắc |
+| Need | Implementation Approach to Consider |
 |---|---|
-| Chi tiết một đơn hàng, số quan hệ ít | Nested select bằng `@One`/`@Many` khá trực tiếp |
-| Danh sách chỉ cần tên khách hàng | Truy vấn projection có `JOIN`, không dựng cả đồ thị |
-| Danh sách cần toàn bộ dòng hàng | Đọc tập đơn hàng, đọc con bằng `IN`, nhóm và gắn ở lớp ứng dụng |
-| Đồ thị nhiều tầng, cần gom các dòng join | Thiết kế nested result map, thường dễ quản lý bằng XML |
-| Chỉ một số thao tác thật sự cần quan hệ | Lazy loading có thể giảm dữ liệu không cần dùng |
+| Single order detail, few relationships | Nested select with `@One`/`@Many` is fairly direct |
+| List needing only customer name | Projection query with `JOIN`, without building a full graph |
+| List needing all order lines | Read order batch, read children with `IN`, group and attach in application layer |
+| Multi-level graph needing joined row folding | Design nested result maps, often easier to maintain in XML |
+| Only some operations actually need relationships | Lazy loading can reduce unneeded data |
 
-Đọc theo tập khóa có thể gồm ba truy vấn: đơn hàng, các khách hàng liên quan, các dòng hàng theo danh sách đơn hàng. Số lượt truy vấn giảm nhưng ứng dụng phải quản lý việc nhóm dữ liệu, danh sách khóa rỗng, giới hạn số bind parameter và chiến lược phân trang.
+Batching by key sets might take three queries: orders, related customers, and order lines by order ID list. Round trips drop, while the application manages grouping, empty key lists, bind parameter limits, and pagination strategy.
 
-Khi join quan hệ một-nhiều, một đơn hàng có thể xuất hiện trên nhiều dòng SQL. Cần ánh xạ định danh cha/con đúng và kiểm tra phân trang; không mặc định `LIMIT` trên các dòng join tương đương giới hạn số đơn hàng.
+When joining a one-to-many relationship, a single order can appear across multiple SQL rows. Map parent/child identity keys accurately and check pagination; do not assume `LIMIT` over joined rows equals the number of orders.
 
-Ngoài số lượt truy vấn, hãy xem execution plan của truy vấn con và index trên các cột dùng để lọc, như `order_line.order_id`. Giảm số lượt gọi không bù được cho truy vấn con quét dữ liệu quá lớn.
+Beyond round-trip counts, examine child query execution plans and indexes on filter columns such as `order_line.order_id`. Reducing query count cannot compensate for child queries scanning excessive data.
 
-## 9. Phân biệt select với resultMap trong annotation quan hệ
+## 9. Distinguishing select from resultMap in Relationship Annotations
 
-Các ví dụ chính dùng `select` để tải quan hệ bằng statement riêng. API MyBatis còn có `resultMap` và `columnPrefix` trên `@One`/`@Many` từ phiên bản 3.5.5. Chúng phục vụ tham chiếu mapping kết quả lồng nhau và phân biệt nhóm alias cột. Xem [API @One](https://mybatis.org/mybatis-3/apidocs/org/apache/ibatis/annotations/One.html) và [API @Many](https://mybatis.org/mybatis-3/apidocs/org/apache/ibatis/annotations/Many.html).
+The main examples use `select` to load relationships via separate statements. The MyBatis API also provides `resultMap` and `columnPrefix` on `@One`/`@Many` since version 3.5.5. They reference nested result mappings and disambiguate groups of column aliases. See [@One API](https://mybatis.org/mybatis-3/apidocs/org/apache/ibatis/annotations/One.html) and [@Many API](https://mybatis.org/mybatis-3/apidocs/org/apache/ibatis/annotations/Many.html).
 
-Cần tách hai ý tưởng:
+Keep two concepts separate:
 
 ```text
-select    -> Chạy statement khác để lấy dữ liệu liên quan.
-resultMap -> Dùng mapping đã đặt tên để dựng đối tượng từ dữ liệu kết quả.
+select    -> Runs another statement to fetch related data.
+resultMap -> Uses a named mapping to build objects from existing result data.
 ```
 
-Không nên kết luận mọi quan hệ dùng annotation bắt buộc có nested select; cũng không nên cho rằng đổi một thuộc tính sang `resultMap` sẽ tự tạo SQL join. Câu SQL phải cung cấp đúng các cột mà mapping yêu cầu.
+Do not conclude that all annotation-based relationships require nested selects; nor assume that switching an attribute to `resultMap` generates a SQL join automatically. The SQL must still supply all columns the mapping requires.
 
-Với kết quả join phức tạp, XML thường giúp đọc cấu trúc `<association>`, `<collection>`, định danh và prefix rõ ràng hơn. Có thể giữ SQL annotation ở những truy vấn đơn giản và chọn XML cho phần mapping cần cấu trúc sâu. Cách lựa chọn nên dựa trên khả năng kiểm soát mapping và truy vấn, không chỉ số lượng file.
+For complex join results, XML often makes `<association>`, `<collection>`, identity keys, and prefixes clearer to read. You can keep annotation SQL for simpler queries and use XML where deep mapping structure is needed. Base the choice on mapping and query maintainability, not merely file count.
 
-## 10. Giao dịch, vòng tham chiếu và ranh giới đối tượng
+## 10. Transactions, Circular References, and Object Boundaries
 
-Một đồ thị được nạp bằng nhiều statement không đương nhiên là ảnh chụp nguyên tử của dữ liệu. Trong lúc đọc đơn hàng rồi đọc dòng hàng, một giao dịch khác có thể thay đổi dữ liệu. Nếu ca sử dụng yêu cầu tính nhất quán giữa các phần, cần chọn phạm vi giao dịch và mức cô lập thích hợp; việc đánh dấu `@One` hoặc `EAGER` không tự quyết định yêu cầu này.
+An object graph loaded across multiple statements is not automatically an atomic snapshot of data. Between reading the order and reading its order lines, another transaction may modify data. If the use case requires cross-part consistency, choose appropriate transaction scope and isolation levels; marking `@One` or `EAGER` does not enforce that requirement.
 
-Cũng nên tránh ánh xạ hai chiều không giới hạn:
+Also avoid unbounded bidirectional mappings:
 
 ```text
 OrderDetail -> Customer -> List<OrderDetail> -> Customer -> ...
 ```
 
-MyBatis có cơ chế xử lý tải và cache nội bộ, nhưng mô hình trả ra ngoài vẫn có thể gặp truy vấn khó dự đoán hoặc vòng lặp khi serialize. Một DTO chi tiết thường chỉ cần hướng quan hệ phục vụ màn hình đó. Nếu cần đường quay lại đối tượng cha, cân nhắc chỉ giữ định danh hoặc quy tắc rõ ràng cho serialization.
+MyBatis has internal loading and caching mechanisms to handle cycles, yet models returned outward can still trigger unpredictable queries or serialization loops. A detail DTO usually needs only the relationship direction serving that screen. If a back-reference to the parent is needed, consider keeping only an ID or defining clear serialization rules.
 
-Sửa `detail.getLines()` trong bộ nhớ không phát sinh SQL ghi. Nếu nghiệp vụ thêm hoặc xóa dòng hàng, service phải gọi statement tương ứng, kiểm tra điều kiện và quản lý giao dịch. Đồ thị đọc và quy trình cập nhật là hai hợp đồng riêng.
+Modifying `detail.getLines()` in memory generates no write SQL. If business logic adds or removes order lines, the service must invoke corresponding statements, validate conditions, and manage transactions. The read graph and update workflow are separate contracts.
 
-## 11. Những tình huống cần kiểm chứng
+## 11. Scenarios to Verify
 
-Nên kiểm chứng với Mapper thật và cơ sở dữ liệu phù hợp để quan sát cả dữ liệu lẫn SQL:
+Verify with real Mappers against an appropriate database to observe both data and SQL:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Confirm |
 |---|---|
-| Một đơn hàng có khách hàng và hai dòng hàng | `customer` đúng khóa, `lines` đúng hai phần tử và đúng thứ tự |
-| Một đơn hàng không có dòng hàng | Collection rỗng theo hợp đồng, không có phần tử giả |
-| Khóa khách hàng null hoặc không tìm thấy | Hành vi null phù hợp với schema và yêu cầu nghiệp vụ |
-| Statement `@One` vô tình trả nhiều dòng | Không che giấu lỗi cardinality bằng cách lấy tùy ý một dòng |
-| Truy vấn cha thiếu `customer_id` hoặc alias không khớp | Phát hiện mapping sai trước khi phát hành |
-| Sai ID statement trong `select` | Phát hiện Mapper chưa đăng ký hoặc namespace sai |
-| Hai tenant có cùng `customer_id` | Khóa ghép chỉ nạp dữ liệu đúng tenant |
-| Cấu hình LAZY | Ghi nhận SQL trước và sau khi truy cập từng quan hệ |
-| Log hoặc serialize đối tượng LAZY | Nhận biết việc tải quan hệ do trigger bên ngoài |
-| Danh sách nhiều đơn hàng | Đo số truy vấn để phát hiện N+1 |
-| Nạp dữ liệu trong giao dịch | Đáp ứng mức nhất quán mà ca sử dụng thực sự yêu cầu |
+| Order with customer and two order lines | `customer` matches key, `lines` has two elements in expected order |
+| Order with no order lines | Empty collection per contract, no placeholder element |
+| Customer key null or missing | Null behavior matches schema and business requirements |
+| `@One` statement accidentally returns multiple rows | Cardinality error is not hidden by arbitrarily taking one row |
+| Parent query missing `customer_id` or mismatched alias | Mis-mapping caught before release |
+| Wrong statement ID in `select` | Unregistered Mapper or wrong namespace detected |
+| Two tenants share the same `customer_id` | Composite key loads data only for the right tenant |
+| LAZY configuration | SQL logged before and after accessing each relationship |
+| Logging or serializing a LAZY object | Awareness of external triggers loading relationships |
+| List of multiple orders | Measure query count to detect N+1 |
+| Loading data inside a transaction | Meets the consistency level the use case actually requires |
 
-Khi đếm truy vấn, cần chủ động kiểm soát cache và tránh vô tình gọi `toString()` trước thời điểm đo. So sánh các chiến lược trên cùng một lượng dữ liệu và cùng tập thuộc tính được truy cập.
+When counting queries, actively control caching and avoid accidentally calling `toString()` before measurement. Compare strategies on the same dataset and the same set of accessed properties.
 
-`@One` và `@Many` làm rõ cách một thuộc tính Java nhận dữ liệu liên quan. Giá trị của chúng nằm ở hợp đồng mapping cụ thể: cột nào cung cấp khóa, statement nào được gọi, kết quả có dạng đơn hay collection và khi nào dữ liệu được tải. Kiểm soát được bốn điểm đó giúp sử dụng annotation nhất quán mà vẫn nhìn thấy chi phí SQL phía sau.
+`@One` and `@Many` clarify how a Java property receives related data. Their value lies in a concrete mapping contract: which column supplies the key, which statement runs, whether the result is singular or a collection, and when data loads. Keeping those four points under control lets you use annotations consistently while keeping the underlying SQL cost visible.

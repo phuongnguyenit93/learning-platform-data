@@ -1,14 +1,14 @@
-# Dọn execution khi kết thúc hoặc khi vượt giới hạn
+# Cleaning Up Executions on Completion or Limit Overflow
 
-Spring Web Flow quản lý hành trình web nhiều bước bằng flow execution. Một execution có thể đi qua nhiều view-state, action-state, transition và subflow trước khi hoàn tất. Trong lúc tạm dừng chờ người dùng, ứng dụng cần lưu trạng thái execution để request tiếp theo có thể tiếp tục đúng bước. Khi flow kết thúc hoặc khi người dùng mở quá nhiều hành trình cùng lúc, dữ liệu lưu trữ cần được dọn theo chính sách rõ ràng.
+Spring Web Flow manages multi-step web journeys using flow executions. An execution can traverse multiple view-states, action-states, transitions, and subflows before finishing. While paused waiting for the user, the application must store execution state so the next request can continue at the right step. When the flow ends or when a user opens too many concurrent journeys, stored data must be cleaned up according to an explicit policy.
 
-Việc dọn execution giúp tránh giữ trạng thái đã hoàn tất quá lâu, giới hạn dung lượng session hoặc kho lưu trữ, và kiểm soát số lượng snapshot dùng cho điều hướng quay lại. Cần phân biệt ba tình huống: execution gốc kết thúc, execution cũ bị loại khi vượt giới hạn và snapshot cũ bị loại trong một execution vẫn còn hoạt động. Mỗi tình huống có vòng đời và tác động khác nhau.
+Cleaning up executions avoids keeping finished state around too long, caps session or store footprint, and bounds the number of snapshots kept for back navigation. You must distinguish three scenarios: a root execution finishing, an older execution evicted when exceeding limits, and an older snapshot evicted within a still-active execution. Each scenario has a different lifecycle and impact.
 
-## 1. Flow execution được lưu để làm gì?
+## 1. Why Are Flow Executions Stored?
 
-Khi người dùng gửi event từ một view-state, Spring Web Flow tiếp tục execution, thực hiện binding, validation, action và transition. Nếu flow tạm dừng tại một view-state khác, execution được lưu để request sau có thể khôi phục và tiếp tục. Repository chịu trách nhiệm lưu, tìm lại và loại bỏ execution theo key.
+When a user sends an event from a `view-state`, Spring Web Flow resumes the execution, performs binding, validation, actions, and transitions. If the flow pauses at another `view-state`, the execution is saved so a later request can restore and continue it. The repository is responsible for saving, locating, and removing executions by key.
 
-Trong một ứng dụng Spring MVC, luồng xử lý khái quát như sau:
+In a Spring MVC application, the high-level flow looks like this:
 
 ~~~text
 HTTP request
@@ -25,55 +25,55 @@ FlowExecutor
      v
 FlowExecutionRepository
      |
-     +---- tải execution đã lưu
+     +---- load saved execution
      |
      v
-Flow execution tiếp tục
+Flow execution resumes
      |
-     +---- tạm dừng tại view-state
+     +---- pauses at view-state
      |          |
      |          v
-     |     lưu execution / snapshot
+     |     save execution / snapshot
      |
-     +---- kết thúc flow gốc
+     +---- root flow ends
                 |
                 v
-          loại execution đã kết thúc
+          remove finished execution
 ~~~
 
-**FlowExecutionRepository** là lớp lưu trữ mà executor dùng để quản lý execution. Với repository mặc định dựa trên HTTP session, trạng thái được gắn với phiên người dùng. Một repository khác có thể lưu snapshot vào database hoặc một kho lưu trữ phù hợp với kiến trúc triển khai.
+**`FlowExecutionRepository`** is the storage layer used by the executor to manage executions. With the default HTTP-session-backed repository, state is tied to the user's session. Another repository may store snapshots in a database or storage backend suited to the deployment architecture.
 
-Repository không chỉ lưu dữ liệu form. Nó lưu trạng thái cần thiết để tái tạo tiến trình flow, bao gồm flow session, state hiện tại, scope và thông tin snapshot. Vì vậy, một execution bị giữ lại sau khi không còn cần thiết sẽ chiếm tài nguyên nhiều hơn một biến đơn lẻ.
+The repository does not just store form fields. It stores the state needed to reconstruct flow progress, including flow sessions, current state, scopes, and snapshot metadata. Thus, an execution kept alive after it is no longer needed consumes far more resources than a single variable.
 
-## 2. Phân biệt FlowExecution, FlowSession và snapshot
+## 2. Distinguishing `FlowExecution`, `FlowSession`, and Snapshots
 
-Ba khái niệm này có liên quan nhưng không thể dùng thay thế nhau:
+These three concepts are related but not interchangeable:
 
-| Thành phần | Ý nghĩa | Vòng đời |
+| Component | Meaning | Lifecycle |
 |---|---|---|
-| **FlowExecution** | Một lần thực thi của flow mà trình duyệt tiếp tục qua các request. | Từ lúc khởi chạy flow gốc đến khi flow gốc kết thúc hoặc execution bị loại bỏ. |
-| **FlowSession** | Một phiên chạy của một flow trong execution; subflow có thể tạo session con bên trong session cha. | Có thể kết thúc khi subflow trả về, trong khi execution tổng thể vẫn tiếp tục. |
-| **Execution snapshot** | Ảnh chụp trạng thái của execution tại một thời điểm tạm dừng. | Được giữ theo giới hạn snapshot để hỗ trợ tiếp tục hoặc điều hướng quay lại. |
+| **FlowExecution** | One runtime execution of a flow resumed by the browser across requests. | From launching the root flow until the root flow ends or the execution is evicted. |
+| **FlowSession** | One running invocation of a flow inside an execution; a subflow creates a child session inside its parent session. | Can finish when the subflow returns while the overall execution continues. |
+| **Execution snapshot** | Point-in-time capture of execution state at a pause point. | Retained within snapshot limits to support continuation or back navigation. |
 
-Ví dụ, flow đặt chỗ gọi subflow thu thập địa chỉ. Khi subflow kết thúc, FlowSession của subflow đóng và flow cha tiếp tục. Đây không phải lúc để xóa toàn bộ FlowExecution vì người dùng vẫn còn ở giữa hành trình đặt chỗ.
+For example, a booking flow calls an address-collection subflow. When the subflow finishes, the subflow's `FlowSession` closes and the parent flow resumes. That is **not** the time to delete the entire `FlowExecution` because the user is still mid-journey in booking.
 
-Ngược lại, khi flow gốc đi đến end-state, toàn bộ hành trình hoàn tất. Executor có thể xử lý kết quả cuối cùng và repository loại execution đã kết thúc theo vòng đời của nó. Vì vậy, cần xác định rõ đang kết thúc subflow hay kết thúc flow gốc trước khi áp dụng chính sách dọn.
+By contrast, when the root flow reaches an `end-state`, the entire journey completes. The executor handles the final outcome and the repository removes the finished execution per its lifecycle contract. Always distinguish ending a subflow from ending the root flow before applying cleanup policies.
 
-Snapshot cũng khác execution. Xóa một snapshot cũ chỉ làm mất một mốc trạng thái lịch sử; nó không nhất thiết kết thúc execution đang hoạt động. Đây là cơ chế quan trọng khi giới hạn số lần quay lại trong cùng một hành trình.
+Snapshots also differ from executions. Evicting an old snapshot drops only one historical checkpoint; it does not necessarily end the active execution. This is an important mechanism when limiting how far back a user can navigate within one journey.
 
-## 3. Dọn execution khi flow gốc kết thúc
+## 3. Cleaning Up Executions When the Root Flow Ends
 
-Khi flow gốc đi đến end-state, execution không còn cần được tiếp tục bằng một request flow khác. Executor và repository quản lý vòng đời kết thúc này, bao gồm việc loại execution đã kết thúc khỏi kho lưu trữ theo hợp đồng của repository.
+When the root flow reaches an `end-state`, the execution no longer needs to be resumed by another flow request. The executor and repository manage this completion lifecycle, including removing the finished execution from the store per the repository's contract.
 
-Một số nguyên tắc cần giữ:
+Rules to follow:
 
-- Để flow kết thúc qua end-state và để FlowExecutor quản lý vòng đời execution.
-- Không tự xóa execution từ action nghiệp vụ khi flow vẫn cần xử lý kết quả hoặc còn transition tiếp theo.
-- Nếu cần chuyển kết quả cho Spring MVC, khai báo output ở end-state và xử lý kết quả trong flow handler theo tích hợp tương ứng.
-- Chỉ lưu dữ liệu nghiệp vụ cần tồn tại sau flow vào database hoặc kho nghiệp vụ riêng. Không dựa vào execution đã kết thúc làm nơi lưu hồ sơ lâu dài.
-- Thiết kế action kết thúc an toàn khi được gọi lại, vì request có thể bị retry hoặc phản hồi có thể bị mất sau khi nghiệp vụ đã commit.
+- Let flows terminate through an `end-state` and let `FlowExecutor` manage the execution lifecycle.
+- Never manually delete the execution from a business action while the flow still needs to process outcomes or run remaining transitions.
+- If results must pass back to Spring MVC, declare outputs on the `end-state` and handle outcomes in the flow handler per your integration.
+- Persist any business data that must outlive the flow into a database or dedicated business store. Never rely on a finished execution as long-term record storage.
+- Design ending actions to be safe if re-invoked, since requests may retry or responses can drop after business data commits.
 
-Ví dụ flow đơn giản:
+Simple flow example:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -94,17 +94,17 @@ Ví dụ flow đơn giản:
 </flow>
 ~~~
 
-Khi flow đi đến **bookingConfirmed**, hành trình kết thúc và output **bookingId** có thể được tích hợp Spring MVC sử dụng. Nếu cần tra cứu đặt chỗ về sau, service phải lưu booking trong kho dữ liệu nghiệp vụ. Việc flow execution được dọn không được làm mất bản ghi booking đã commit.
+When the flow reaches **`bookingConfirmed`**, the journey ends and the **`bookingId`** output can be consumed by the Spring MVC integration. If the booking must be queried later, the service must persist it in the business data store. Cleaning up the flow execution must never remove a committed booking record.
 
-Nếu flow kết thúc do hủy hoặc lỗi nghiệp vụ, hãy dùng end-state tương ứng để biểu diễn kết quả. Trước khi kết thúc, giải phóng những tài nguyên tạm thời mà nghiệp vụ đã giữ, chẳng hạn reservation có thời hạn hoặc lock do ứng dụng quản lý. Repository dọn execution không tự biết cách hoàn tác mọi tài nguyên bên ngoài flow.
+If the flow ends due to cancellation or a business error, use dedicated `end-state` nodes to represent those outcomes. Before ending, release any temporary business holds such as time-limited reservations or application-managed locks. Repository execution cleanup does not automatically know how to undo external resources.
 
-## 4. Giới hạn số execution trong một conversation
+## 4. Limiting Executions in a Conversation
 
-Người dùng có thể mở nhiều flow execution trong cùng một conversation hoặc phiên trình duyệt, ví dụ mở nhiều tab đặt chỗ. Nếu giữ tất cả execution vô hạn, dữ liệu trong session hoặc repository có thể tăng liên tục.
+Users can open multiple flow executions within one conversation/session context, such as opening multiple booking tabs. Keeping all executions indefinitely causes session or repository storage to grow continuously.
 
-Spring Web Flow cho phép giới hạn số execution được giữ trong một conversation bằng thuộc tính **max-executions** trên cấu hình flow executor. Khi vượt giới hạn, execution cũ nhất trong nhóm có thể bị loại theo chính sách repository mặc định để nhường chỗ cho execution mới.
+Spring Web Flow lets you limit retained executions in a conversation/session using **`max-executions`** in the flow executor configuration. When the cap is exceeded, the oldest execution in the group may be evicted per default repository policy to make room for the new execution.
 
-Ví dụ cấu hình XML:
+XML configuration example:
 
 ~~~xml
 <webflow:flow-executor id="flowExecutor"
@@ -114,142 +114,142 @@ Ví dụ cấu hình XML:
 </webflow:flow-executor>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **max-executions="5"** giới hạn số flow execution được giữ trong một conversation.
-- **max-execution-snapshots="15"** giới hạn số snapshot được giữ cho mỗi execution.
+- **`max-executions="5"`** limits the number of flow executions retained in one conversation/session context.
+- **`max-execution-snapshots="15"`** limits the number of snapshots retained per execution.
 
-Các giá trị trên chỉ là ví dụ. Hãy chọn giới hạn dựa trên kích thước dữ liệu flow, số tab người dùng thường mở, khả năng lưu trữ của session và nhu cầu điều hướng quay lại. Không nên coi giới hạn này là số execution tối đa trên toàn bộ máy chủ; nó được áp dụng theo conversation mà repository quản lý.
+These numbers are examples only. Pick limits based on flow payload size, typical concurrent tabs opened by users, session capacity, and back-navigation needs. Never treat this limit as a server-wide execution cap; it applies per repository-managed conversation/session context.
 
-Khi execution vượt giới hạn bị loại, tab cũ có thể không còn tiếp tục được. Nếu người dùng quay lại tab đó, ứng dụng có thể báo execution không còn tồn tại hoặc yêu cầu bắt đầu lại hành trình. Đây là hành vi cần được dự tính trong trải nghiệm người dùng, đặc biệt với quy trình dài.
+When an overflow execution is evicted, the older tab can no longer resume. If the user switches back to that tab, the application may report that the execution no longer exists or prompt them to restart the journey. Account for this in UX design, especially for long workflows.
 
-## 5. Giới hạn snapshot trong một execution
+## 5. Limiting Snapshots Within One Execution
 
-Trong quá trình chạy flow, repository có thể giữ các snapshot tại những thời điểm execution tạm dừng. Snapshot hỗ trợ tiếp tục flow bằng execution key và có thể hỗ trợ các hành vi quay lại theo cấu hình, nhưng mỗi snapshot đều tiêu tốn bộ nhớ hoặc dung lượng lưu trữ.
+While a flow runs, the repository can retain snapshots at execution pause points. Snapshots support resuming flows via execution keys and configured back navigation, though every snapshot consumes memory or storage space.
 
-Thuộc tính **max-execution-snapshots** đặt giới hạn số snapshot được giữ cho một execution. Khi số snapshot vượt giới hạn, snapshot cũ nhất có thể bị loại. Execution hiện tại vẫn có thể tiếp tục với snapshot mới nhất còn hợp lệ.
+The **`max-execution-snapshots`** attribute caps how many snapshots are retained for one execution. When the count exceeds the cap, the oldest snapshot may be evicted. The active execution can still continue from the latest valid snapshot.
 
-Ví dụ, người dùng đi qua 20 lần tạm dừng trong một flow nhưng giới hạn là 15 snapshot. Repository có thể loại các snapshot cũ để giữ tập snapshot gần nhất. Điều này giới hạn khả năng quay lại rất sâu trong lịch sử của cùng flow.
+For example, a user hits 20 pause points in one flow while the limit is 15 snapshots. The repository can evict older snapshots to retain only the most recent set. This bounds how far back users can jump in that flow's history.
 
-| Giới hạn | Phạm vi | Khi vượt giới hạn |
+| Limit | Scope | When Exceeded |
 |---|---|---|
-| **max-executions** | Các execution trong một conversation | Execution cũ nhất có thể bị loại khỏi conversation. |
-| **max-execution-snapshots** | Các snapshot của một execution | Snapshot cũ nhất có thể bị loại, execution vẫn hoạt động. |
+| **max-executions** | Executions in one conversation/session | Oldest execution may be evicted from the context. |
+| **max-execution-snapshots** | Snapshots of one execution | Oldest snapshot may be evicted; the execution itself keeps running. |
 
-Đừng đặt hai giới hạn bằng nhau một cách máy móc. Một người dùng có thể chỉ mở một execution nhưng đi qua rất nhiều bước; khi đó giới hạn snapshot ảnh hưởng nhiều hơn. Ngược lại, người dùng có thể mở nhiều flow ngắn ở nhiều tab; khi đó giới hạn execution trong conversation quan trọng hơn.
+Do not set both limits to the same number mechanically. One user might open only one execution yet step through dozens of screens; there the snapshot limit dominates. Conversely, a user might open many short flows across tabs; there the per-session execution limit matters more.
 
-## 6. Chọn giới hạn theo dữ liệu và trải nghiệm
+## 6. Choosing Limits Based on Data and UX
 
-Giới hạn quá thấp có thể khiến người dùng mất một hành trình đang mở khi tạo flow mới hoặc không thể quay lại các bước trước. Giới hạn quá cao làm tăng dung lượng session, số snapshot và chi phí phục hồi.
+Limits that are too low can cause users to lose an open journey when launching another flow or prevent stepping backward. Limits that are too high inflate session size, snapshot count, and restoration overhead.
 
-Khi chọn giá trị, hãy xem xét:
+When picking values, weigh:
 
-- **Kích thước execution:** flow scope chứa object lớn, collection hoặc dữ liệu không cần thiết sẽ làm mỗi snapshot tốn nhiều tài nguyên.
-- **Số tab thực tế:** người dùng có thường mở nhiều quy trình song song không?
-- **Độ dài hành trình:** flow có nhiều view-state hoặc action-state tạm dừng không?
-- **Nhu cầu quay lại:** người dùng có cần quay về nhiều bước cũ, hay chỉ cần tiếp tục từ bước gần nhất?
-- **Tính chất nghiệp vụ:** một hành trình bị loại có thể bắt đầu lại an toàn không, hay cần khôi phục draft từ database?
-- **Dung lượng session:** nếu session được lưu hoặc replicate giữa các node, snapshot lớn làm tăng chi phí truyền và phục hồi.
+- **Execution size:** storing large objects, collections, or unnecessary data in flow scope makes every snapshot expensive.
+- **Actual tab counts:** do users routinely open multiple parallel workflows?
+- **Journey length:** does the flow have many `view-state` or pausing steps?
+- **Back-navigation needs:** do users need to jump back many steps, or only continue from the latest step?
+- **Business nature:** can an evicted journey be restarted safely, or must a draft be recovered from the database?
+- **Session capacity:** if sessions are stored externally or replicated across nodes, large snapshots raise network transfer and restoration costs.
 
-Nên lưu trong flow scope dữ liệu tối thiểu cần cho hành trình. Với dữ liệu lớn hoặc dữ liệu nghiệp vụ cần tồn tại lâu, hãy lưu trong database và chỉ giữ khóa tham chiếu trong flow. Cách này giảm kích thước execution và giúp giới hạn snapshot dễ dự đoán hơn.
+Store only the minimum data needed for the journey in flow scope. Persist large payloads or long-lived business data in the database and keep only reference keys in the flow. This shrinks execution size and makes snapshot limits predictable.
 
-## 7. Dọn execution khi session hết hạn
+## 7. Cleaning Up Executions When Sessions Expire
 
-Với repository mặc định lưu trạng thái trong HTTP session, khi session bị invalidation hoặc hết hạn, dữ liệu session được servlet container thu hồi. Các execution gắn với session đó vì thế không còn được tiếp tục.
+With the default repository storing state in the HTTP session, when a session is invalidated or expires, the servlet container reclaims session data. Any executions attached to that session can therefore no longer resume.
 
-Tuy nhiên, không nên nhầm session timeout với chính sách hết hạn độc lập cho từng flow execution:
+However, do not confuse session timeout with per-execution expiration policies:
 
-- Session timeout áp dụng cho toàn bộ session theo cấu hình web application hoặc servlet container.
-- **max-executions** giới hạn số execution trong một conversation, không phải thời gian tồn tại của execution.
-- **max-execution-snapshots** giới hạn số snapshot của mỗi execution, không phải thời gian tồn tại của snapshot.
-- Repository tùy chỉnh lưu trong database hoặc cache cần tự xác định chính sách TTL và quy trình dọn bản ghi hết hạn.
+- Session timeout applies to the entire session per web app or servlet container settings.
+- **`max-executions`** caps execution count in a conversation/session context, not execution lifetime.
+- **`max-execution-snapshots`** caps snapshots per execution, not snapshot lifetime.
+- Custom repositories backed by a database or cache must define their own TTL policies and expired-record cleanup jobs.
 
-Nếu ứng dụng dùng repository ngoài session, cần có cách nhận diện dữ liệu đã hết hạn và dọn an toàn. Có thể dùng TTL của kho lưu trữ hoặc một tác vụ định kỳ để xóa bản ghi hết hạn. Tác vụ đó cần phân biệt execution còn hoạt động với execution đã kết thúc hoặc đã quá hạn, đồng thời phối hợp với cơ chế khóa để không xóa execution đang được request khác tiếp tục.
+If an application uses an out-of-session repository, implement a way to identify expired entries and clean them safely. You can use store-native TTLs or a scheduled cleanup job to delete expired records. Such a job must distinguish active executions from finished or overdue ones, and coordinate with locking so it never deletes an execution another request is actively resuming.
 
-Không dùng một câu lệnh xóa theo thời gian tạo đơn giản nếu nó có thể xóa execution đang hoạt động. Hãy có trường thời điểm cập nhật hoặc trạng thái vòng đời phù hợp, xác định thời hạn dựa trên chính sách sản phẩm và kiểm tra trạng thái trong transaction trước khi xóa.
+Never run a naive delete based purely on creation timestamp if it could wipe an active execution. Track an updated timestamp or lifecycle status, base expiration on product rules, and verify state inside a transaction before deleting.
 
-## 8. Repository tùy chỉnh và trách nhiệm dọn
+## 8. Custom Repositories and Cleanup Responsibilities
 
-Một repository tùy chỉnh có thể lưu execution snapshot vào database, distributed cache hoặc hệ thống lưu trữ khác. Dù cách triển khai khác nhau, nó cần duy trì các trách nhiệm cơ bản:
+A custom repository may store execution snapshots in a database, distributed cache, or another storage backend. Regardless of implementation, it must uphold core responsibilities:
 
-1. Lưu execution đang tạm dừng cùng key có thể dùng để tiếp tục.
-2. Tải đúng execution khi nhận key hợp lệ.
-3. Cập nhật snapshot theo quy tắc đồng thời của repository.
-4. Loại execution khi flow gốc kết thúc hoặc khi chính sách giới hạn yêu cầu.
-5. Loại snapshot cũ khi vượt giới hạn snapshot.
-6. Dọn dữ liệu hết hạn khi session hoặc TTL kết thúc.
-7. Xử lý request đồng thời để một request không ghi đè hoặc xóa trạng thái mới hơn.
+1. Save paused executions with a key usable for resumption.
+2. Load the matching execution when given a valid key.
+3. Update snapshots following the repository's concurrency rules.
+4. Remove executions when the root flow finishes or when quota policies require eviction.
+5. Evict old snapshots when the snapshot limit is exceeded.
+6. Purge expired records when sessions or TTLs expire.
+7. Coordinate concurrent requests so one request cannot overwrite or delete newer state.
 
-Các thao tác lưu, cập nhật và xóa nên có tính nhất quán. Nếu hai request cùng tiếp tục một execution, repository cần dùng cơ chế khóa hoặc kiểm soát phiên bản phù hợp để tránh cập nhật snapshot sai thứ tự. Nếu một request đang xử lý mà request khác xóa execution, kết quả phải được xác định rõ và không để lại dữ liệu mồ côi.
+Save, update, and delete operations must remain consistent. If two requests resume one execution simultaneously, the repository needs locking or versioning to prevent out-of-order snapshot writes. If one request is processing while another deletes the execution, outcomes must be well-defined and leave no orphan records.
 
-Không nên xóa trực tiếp bản ghi repository từ controller hoặc action nghiệp vụ bằng cách tự xây dựng key. FlowExecutor sở hữu vòng đời execution; việc xóa ngoài luồng điều khiển có thể khiến request tiếp theo không tìm thấy execution, hoặc làm mất trạng thái mà executor vẫn đang xử lý.
+Never delete repository records directly from controllers or business actions by forging keys. `FlowExecutor` owns the execution lifecycle; out-of-band deletion can break subsequent requests or wipe state the executor is actively modifying.
 
-Nếu cần tùy chỉnh repository, hãy triển khai theo API của đúng phiên bản Spring Web Flow và giữ các hành vi parse key, lock, snapshot, lưu và remove nhất quán. Không giả định cấu trúc key hoặc schema lưu trữ nội bộ là ổn định giữa các phiên bản.
+If customizing a repository, implement the exact API for your Spring Web Flow version and keep key parsing, locking, snapshotting, saving, and removal consistent. Never assume key formats or internal storage schemas are stable across versions.
 
-## 9. Xử lý khi người dùng quay lại execution đã bị dọn
+## 9. Handling Users Returning to a Cleaned-Up Execution
 
-Khi execution cũ hoặc snapshot cũ đã bị loại, trình duyệt có thể vẫn giữ URL hoặc execution key cũ. Request quay lại khi đó không còn tìm thấy trạng thái tương ứng.
+Once an old execution or snapshot has been removed, the browser may still hold an old URL or execution key. Any returning request will fail to find the corresponding state.
 
-Ứng dụng nên có cách xử lý rõ ràng:
+The application should respond clearly:
 
-- Thông báo hành trình đã hết hiệu lực hoặc không còn khả dụng.
-- Cung cấp liên kết bắt đầu lại flow từ đầu.
-- Nếu nghiệp vụ cho phép, tải draft đã lưu trong database và khởi tạo flow mới từ dữ liệu đó.
-- Không tự tạo một execution mới rồi giả định nó có cùng trạng thái với tab cũ.
-- Không tiết lộ key nội bộ, nội dung snapshot hoặc dữ liệu của execution khác trong thông báo lỗi.
+- Inform the user that the journey has expired or is no longer available.
+- Offer a link to restart the flow from the beginning.
+- If business rules allow, load a draft persisted in the database and start a new flow from that data.
+- Never silently spin up a blank execution pretending it holds the old tab's state.
+- Never expose internal keys, snapshot contents, or other executions' data in error pages.
 
-Với flow có thao tác ghi, hãy bảo đảm việc bắt đầu lại không tạo giao dịch trùng. Dùng mã lệnh nghiệp vụ ổn định và cơ chế idempotency ở service khi cần. Việc execution bị dọn không chứng minh giao dịch trước đó đã rollback; có thể giao dịch đã commit trước khi flow hoàn tất hoặc trước khi response bị mất.
+For write-heavy flows, ensure restarting does not duplicate transactions. Use stable business identifiers and service-layer idempotency where needed. An execution having been cleaned up does not prove the prior transaction rolled back; it may have committed before the flow finished or before a response was lost.
 
-## 10. Theo dõi và vận hành chính sách dọn
+## 10. Monitoring and Operating Cleanup Policies
 
-Để biết giới hạn có phù hợp không, hãy theo dõi các chỉ số vận hành:
+To judge whether limits fit production traffic, track operational metrics:
 
-- Số execution đang được giữ theo conversation hoặc theo người dùng ở mức tổng hợp phù hợp.
-- Số snapshot trung bình và kích thước snapshot.
-- Số lần execution bị loại do vượt **max-executions**.
-- Số snapshot bị loại do vượt **max-execution-snapshots**.
-- Số request không tìm thấy execution hoặc snapshot cũ.
-- Dung lượng session, cache hoặc bảng lưu trữ execution.
-- Số lỗi khi lưu, phục hồi hoặc dọn execution.
+- Retained executions per conversation/session or user at an appropriate aggregate level.
+- Average snapshot count and snapshot payload size.
+- Number of executions evicted due to **`max-executions`**.
+- Number of snapshots evicted due to **`max-execution-snapshots`**.
+- Number of requests failing to find an execution or old snapshot.
+- Size of session store, cache, or execution database table.
+- Errors during execution save, restore, or cleanup.
 
-Có thể dùng FlowExecutionListener để ghi nhận sự kiện vòng đời như bắt đầu, kết thúc session flow hoặc lỗi thực thi, tùy callback có trong phiên bản thư viện. Listener phù hợp cho log, metric và audit. Không nên dùng listener như nơi thay thế repository để tự xóa dữ liệu lưu trữ nếu framework đã quản lý vòng đời đó.
+You can use `FlowExecutionListener` to observe lifecycle events such as flow session start, end, or execution exceptions, depending on callbacks in your library version. Listeners are ideal for logging, metrics, and auditing. Avoid using listeners as a substitute for the repository to manually delete stored data already managed by the framework.
 
-Log nên có flow id, execution key ở dạng đã được kiểm soát, state hoặc kết quả và thời điểm xử lý. Không ghi toàn bộ flow scope hay dữ liệu cá nhân vào log. Khi đo lường việc dọn do vượt giới hạn, nên phân biệt execution bị loại với snapshot bị loại để tránh hiểu nhầm rằng người dùng đã mất toàn bộ hành trình.
+Logs should record flow ID, a safely masked/controlled execution key, state or outcome, and timestamp. Never log entire flow scopes or personal data. When tracking quota evictions, separate evicted executions from evicted snapshots so teams do not falsely conclude users lost entire journeys.
 
-## 11. Kiểm thử chính sách dọn execution
+## 11. Testing Execution Cleanup Policies
 
-Kiểm thử nên bao gồm cả hành vi của executor và repository, không chỉ kiểm tra một giá trị cấu hình:
+Testing must cover both executor and repository behavior, not merely verify a configuration attribute value:
 
-1. **Flow kết thúc bình thường.** Xác nhận flow gốc đi đến end-state, output cần thiết được xử lý và execution không còn được tiếp tục như một flow đang hoạt động.
-2. **Subflow kết thúc.** Xác nhận session con đóng nhưng flow cha vẫn tiếp tục và execution tổng thể chưa bị xóa.
-3. **Vượt max-executions.** Mở nhiều execution trong cùng conversation vượt giới hạn; xác nhận execution cũ bị loại theo chính sách và execution mới có thể tiếp tục.
-4. **Vượt max-execution-snapshots.** Tạo nhiều snapshot trong một execution; xác nhận snapshot cũ bị loại nhưng execution mới nhất vẫn hoạt động.
-5. **Dùng lại key đã hết hiệu lực.** Xác nhận request nhận phản hồi phù hợp và ứng dụng đưa người dùng đến hành động bắt đầu lại.
-6. **Session hết hạn.** Xác nhận execution gắn với session không còn được phục hồi sau khi session invalidation.
-7. **Repository có TTL.** Xác nhận tác vụ dọn chỉ xóa execution đã hết hạn và giữ execution đang hoạt động.
-8. **Request đồng thời.** Giả lập một request tiếp tục flow trong lúc một tiến trình dọn chạy; xác nhận không xóa nhầm execution đang được sử dụng.
-9. **Lỗi sau khi nghiệp vụ commit.** Giả lập response bị mất sau khi service ghi dữ liệu; xác nhận việc flow bị dọn không tạo giao dịch trùng khi người dùng bắt đầu lại.
-10. **Giám sát.** Xác nhận log và metric phân biệt số execution bị loại với số snapshot bị loại.
+1. **Normal flow completion.** Verify the root flow reaches an `end-state`, required outputs are handled, and the execution can no longer be resumed as active.
+2. **Subflow completion.** Verify the child session closes while the parent flow continues and the overall execution is not deleted.
+3. **Exceeding `max-executions`.** Open more executions than the limit in one conversation/session context; verify the oldest execution is evicted per policy while newer executions resume cleanly.
+4. **Exceeding `max-execution-snapshots`.** Generate multiple snapshots in one execution; verify older snapshots drop while the latest execution keeps working.
+5. **Reusing an expired key.** Verify the request gets a controlled response and guides the user to restart.
+6. **Session expiration.** Verify session-bound executions cannot be restored after session invalidation.
+7. **TTL-backed repository.** Verify cleanup jobs delete only expired executions and leave active ones untouched.
+8. **Concurrent requests.** Simulate a request resuming a flow while cleanup runs; verify active executions are never deleted mid-flight.
+9. **Failure after business commit.** Simulate a dropped response after the service writes data; verify execution cleanup does not cause duplicate transactions when the user restarts.
+10. **Observability.** Confirm logs and metrics distinguish execution evictions from snapshot evictions.
 
-Ở cấp tích hợp, kiểm tra repository sau từng tình huống bằng API công khai hoặc cơ chế kiểm thử được cung cấp. Tránh phụ thuộc vào cấu trúc nội bộ của session hoặc key encoding nếu không phải một phần hợp đồng API.
+At the integration level, inspect repository behavior after each scenario via public APIs or framework test utilities. Avoid coupling tests to internal session layouts or key encoding unless part of the documented API contract.
 
-## 12. Quy trình chọn và triển khai chính sách dọn
+## 12. Process for Selecting and Rolling Out Cleanup Policies
 
-Khi cấu hình lưu trữ execution cho ứng dụng, hãy làm theo trình tự:
+When configuring execution storage for an application, follow these steps:
 
-1. Xác định repository đang dùng và phạm vi conversation mà repository quản lý.
-2. Phân biệt flow gốc, subflow session và snapshot để xác định dữ liệu nào cần được giữ.
-3. Đặt **max-executions** dựa trên số hành trình song song người dùng cần mở.
-4. Đặt **max-execution-snapshots** dựa trên nhu cầu quay lại và kích thước trạng thái.
-5. Giảm dữ liệu trong flow scope; lưu dữ liệu nghiệp vụ dài hạn ở kho riêng.
-6. Xác nhận flow gốc kết thúc qua end-state và executor xử lý vòng đời execution.
-7. Nếu dùng repository ngoài session, bổ sung TTL hoặc tác vụ dọn có kiểm soát đồng thời.
-8. Thiết kế thông báo và cách khởi động lại khi execution key đã hết hiệu lực.
-9. Theo dõi dung lượng, số lần eviction và lỗi phục hồi để điều chỉnh giới hạn.
-10. Kiểm thử kết thúc flow, subflow, vượt giới hạn, session hết hạn và request đồng thời.
+1. Identify the repository in use and the conversation/session scope it manages.
+2. Distinguish root flows, subflow sessions, and snapshots to clarify what must be retained.
+3. Set **`max-executions`** based on how many parallel journeys users legitimately keep open.
+4. Set **`max-execution-snapshots`** based on back-navigation depth and state size.
+5. Trim data inside flow scope; move long-lived business data to a dedicated store.
+6. Verify root flows terminate through `end-state` nodes and the executor drives execution cleanup.
+7. If using an out-of-session repository, add TTL or concurrency-safe cleanup jobs.
+8. Design expiration messages and restart paths for stale execution keys.
+9. Monitor storage size, eviction rates, and restoration errors to tune limits.
+10. Test flow completion, subflows, limit overflow, session expiration, and concurrent requests.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-FlowExecutor và FlowExecutionRepository phối hợp quản lý vòng đời execution. Khi flow gốc kết thúc, execution được loại theo vòng đời của repository. **max-executions** giới hạn số execution trong một conversation; **max-execution-snapshots** giới hạn số snapshot của mỗi execution. Khi vượt giới hạn, execution cũ hoặc snapshot cũ có thể bị loại, nhưng hai trường hợp có tác động khác nhau.
+`FlowExecutor` and `FlowExecutionRepository` work together to manage execution lifecycles. When a root flow finishes, the execution is removed according to repository lifecycle rules. **`max-executions`** caps executions per conversation/session context; **`max-execution-snapshots`** caps snapshots per execution. Exceeding limits evicts old executions or old snapshots, with distinct user impacts.
 
-Subflow kết thúc không có nghĩa flow execution tổng thể kết thúc. Session timeout cũng khác giới hạn execution và giới hạn snapshot. Với repository tùy chỉnh, cần có TTL hoặc tác vụ dọn an toàn, kiểm soát request đồng thời và trải nghiệm khởi động lại khi key hết hiệu lực. Theo dõi dung lượng và kiểm thử các trường hợp vượt giới hạn sẽ giúp lưu trữ execution ổn định trong ứng dụng Spring Web Flow nhiều bước.
+A subflow ending does not end the overall flow execution. Session timeouts also differ from execution caps and snapshot caps. With custom repositories, implement safe TTL or cleanup jobs, control concurrent access, and provide clean restart flows when keys expire. Monitoring storage usage and testing overflow scenarios keeps execution storage stable across multi-step Spring Web Flow applications.

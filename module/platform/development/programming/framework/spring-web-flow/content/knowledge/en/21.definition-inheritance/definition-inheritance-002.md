@@ -1,23 +1,23 @@
-# Đăng ký flow cha và đánh dấu định nghĩa trừu tượng
+# Registering a Parent Flow and Marking Definitions Abstract
 
-## 1. Vì sao cần flow cha trong Spring Web Flow?
+## 1. Why Do We Need a Parent Flow in Spring Web Flow?
 
-Trong **Spring Web Flow**, hành trình web nhiều bước được mô tả bằng các `state`, `event`, `transition` và `subflow`. Một quy trình đặt hàng có thể gồm bước nhập địa chỉ, xem lại đơn hàng và xác nhận; một quy trình đăng ký tài khoản có thể gồm nhập thông tin, xem lại và hoàn tất. Dù khác nghiệp vụ, cả hai có thể cùng có event **Hủy**, một số state dùng chung hoặc chính sách xử lý lỗi giống nhau.
+In **Spring Web Flow**, multi-step web journeys are described using `state`, `event`, `transition`, and `subflow` elements. An order checkout process might include entering an address, reviewing the order, and confirming; an account registration process might include entering details, reviewing, and completing. Although their business logic differs, both can share a **Cancel** event, several common states, or similar error-handling policies.
 
-**Flow inheritance (kế thừa định nghĩa flow)** cho phép khai báo các phần dùng chung ở **flow cha**, rồi hợp nhất cấu hình đó vào **flow con** trong quá trình xây dựng definition. Khi flow cha chỉ đóng vai trò khuôn mẫu, thuộc tính `abstract="true"` thể hiện rõ nó **không được khởi chạy trực tiếp**.
+**Flow inheritance** lets you declare shared parts in a **parent flow**, then merge that configuration into **child flows** while building the definition. When a parent flow serves solely as a template, the `abstract="true"` attribute makes it explicit that it **must not be launched directly**.
 
-Bài thuộc chương **Kế thừa định nghĩa** của module `SPRING_WEB_FLOW`. Mục tiêu là đăng ký flow cha đúng ID, đánh dấu nó là trừu tượng, để flow con kế thừa, sau đó kiểm tra thực thi và các lỗi cấu hình. Các kiến thức này liên quan trực tiếp đến hành trình nhiều bước, quản lý state/phiên, validation, Spring MVC, kiểm thử và phục hồi flow.
+This lesson belongs to the **Definition Inheritance** chapter of the `SPRING_WEB_FLOW` module. The goal is to register a parent flow with the right ID, mark it abstract, have child flows inherit from it, and then verify execution and configuration errors. These concepts relate directly to multi-step journeys, state/session management, validation, Spring MVC, testing, and flow recovery.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **kế thừa flow definition**, **phân cấp registry**, **kế thừa state** và **gọi subflow**.
-2. Đăng ký flow cha trong `FlowDefinitionRegistry` bằng XML và Java configuration.
-3. Dùng `<flow abstract="true">` cho template và `<flow parent="...">` cho flow con.
-4. Tái sử dụng global transition và end-state trong nhiều flow.
-5. Hiểu giới hạn của thuật toán merge, trùng ID và nhiều flow cha.
-6. Kiểm tra lookup/launch, chẩn đoán lỗi và chọn phạm vi áp dụng hợp lý.
+1. Distinguish between **flow definition inheritance**, **registry hierarchies**, **state inheritance**, and **subflow invocation**.
+2. Register a parent flow in `FlowDefinitionRegistry` using XML and Java configuration.
+3. Use `<flow abstract="true">` for templates and `<flow parent="...">` for child flows.
+4. Reuse global transitions and end-states across multiple flows.
+5. Understand the limits of the merge algorithm, duplicate IDs, and multiple parent flows.
+6. Verify lookup/launch behavior, diagnose errors, and choose an appropriate scope of application.
 
-## 2. Những đối tượng nào tham gia vào kế thừa?
+## 2. Which Objects Participate in Inheritance?
 
 ```mermaid
 flowchart TD
@@ -26,8 +26,8 @@ flowchart TD
     C1["checkout-flow.xml\nparent=shared-common"]
     C2["registration-flow.xml\nparent=shared-common"]
     X["FlowExecutor"]
-    E1["FlowExecution checkout của người A"]
-    E2["FlowExecution registration của người B"]
+    E1["User A's checkout FlowExecution"]
+    E2["User B's registration FlowExecution"]
     R --> P
     R --> C1
     R --> C2
@@ -39,26 +39,26 @@ flowchart TD
     C2 --> E2
 ```
 
-Registry giúp hệ thống **tra cứu định nghĩa flow theo ID**. Flow cha và các flow con phải có definition có thể tra cứu trong registry phù hợp. Flow con khai báo ID cha bằng `parent`; builder hợp nhất các phần tử cha/con rồi mới tạo định nghĩa thực thi.
+The registry enables the system to **look up flow definitions by ID**. Both the parent flow and child flows must have definitions that can be resolved in the appropriate registry. The child flow declares the parent ID via `parent`; the builder merges parent and child elements before creating the executable definition.
 
-**Không có một flow execution riêng cho template cha chỉ vì nó được kế thừa.** Người dùng vẫn chạy `checkout` hoặc `registration` với state và dữ liệu thuộc execution tương ứng.
+**There is no separate flow execution for a parent template just because it is inherited.** Users still run `checkout` or `registration` with the state and data belonging to the corresponding execution.
 
-| Thành phần/thuộc tính | Trách nhiệm | Ví dụ |
+| Component / Attribute | Responsibility | Example |
 | --- | --- | --- |
-| `FlowDefinitionRegistry` | Đăng ký và tìm definition theo ID | `shared-common`, `checkout` |
-| `<flow parent="...">` | Kế thừa cấu hình một hoặc nhiều flow cha | `parent="shared-common"` |
-| `<flow abstract="true">` | Đánh dấu template không được chạy trực tiếp | Root của `shared-common-flow.xml` |
-| `FlowExecutor` | Launch/resume flow được phép chạy | Bắt đầu `checkout` |
-| `FlowExecutionRepository` | Lưu/khôi phục execution đang chạy | Tiếp tục form checkout qua nhiều request |
-| `<subflow-state>` | Gọi một flow khác lúc thực thi | Chọn địa chỉ giao hàng |
+| `FlowDefinitionRegistry` | Registers and looks up definitions by ID | `shared-common`, `checkout` |
+| `<flow parent="...">` | Inherits configuration from one or more parent flows | `parent="shared-common"` |
+| `<flow abstract="true">` | Marks a template that cannot be run directly | Root of `shared-common-flow.xml` |
+| `FlowExecutor` | Launches/resumes runnable flows | Starting `checkout` |
+| `FlowExecutionRepository` | Saves/restores a running execution | Continuing the checkout form across requests |
+| `<subflow-state>` | Calls another flow at runtime | Choosing a shipping address |
 
-Cần phân biệt định nghĩa với dữ liệu người dùng: **flow inheritance là việc dựng định nghĩa**, không phải kế thừa HTTP session, `flowScope` hay object form của người dùng trước đó.
+You must distinguish definitions from user data: **flow inheritance is about building definitions**, not inheriting an HTTP session, `flowScope`, or a previous user's form object.
 
-## 3. Đăng ký flow cha vào FlowDefinitionRegistry
+## 3. Registering a Parent Flow in FlowDefinitionRegistry
 
-Khi một flow con khai báo `parent="shared-common"`, giá trị `shared-common` là **ID của definition**. Đây không phải đường dẫn tương đối tới XML, cũng không phải tên một Spring bean. Vì vậy, chỉ tạo tệp XML cha là chưa đủ: phải **đăng ký cha trong flow registry**.
+When a child flow declares `parent="shared-common"`, the value `shared-common` is a **definition ID**. It is neither a relative path to an XML file nor the name of a Spring bean. Therefore, merely creating a parent XML file is not enough: you must **register the parent in the flow registry**.
 
-Giả sử ứng dụng có cấu trúc:
+Suppose the application has this structure:
 
 ```text
 src/main/webapp/WEB-INF/flows/
@@ -71,18 +71,18 @@ src/main/webapp/WEB-INF/flows/
     └── registration-flow.xml
 ```
 
-### 3.1. Đăng ký tường minh bằng Spring XML
+### 3.1. Explicit Registration with Spring XML
 
-Trong tệp cấu hình bean đã khai báo namespace `webflow`:
+In a bean configuration file with the `webflow` namespace declared:
 
 ```xml
 <webflow:flow-registry id="flowRegistry">
-    <!-- Template cha: vẫn phải đăng ký để được tra cứu. -->
+    <!-- Parent template: still must be registered so it can be looked up. -->
     <webflow:flow-location
         path="/WEB-INF/flows/shared/shared-common-flow.xml"
         id="shared-common" />
 
-    <!-- Hai flow có thể chạy thực sự. -->
+    <!-- Two flows that can actually be executed. -->
     <webflow:flow-location
         path="/WEB-INF/flows/checkout/checkout-flow.xml"
         id="checkout" />
@@ -96,13 +96,13 @@ Trong tệp cấu hình bean đã khai báo namespace `webflow`:
     flow-registry="flowRegistry" />
 ```
 
-Cấu hình trên đăng ký ba ID. **Thuộc tính `id` nằm ở `flow-location`** để cấp tên logic; nơi khai báo *kế thừa* và *abstract* vẫn nằm trong các tệp flow XML. Ví dụ chỉ chứa phần bean thiết yếu; ứng dụng thực tế cần `<beans>` và namespace/schema tương ứng.
+The configuration above registers three IDs. **The `id` attribute is on `flow-location`** to assign a logical name; where *inheritance* and *abstract* are declared remains inside the flow XML files themselves. The example includes only the essential bean definitions; a real application needs `<beans>` and the corresponding namespaces/schemas.
 
-Đăng ký bằng `flow-location-pattern` hoặc Java builder `addFlowLocationPattern` cũng được, nhưng ID có thể được suy từ tên file và `base-path`. Nếu nhiều flow con phụ thuộc tên cha ổn định, khai báo `id` rõ ràng giúp refactor ít rủi ro hơn.
+Registering via `flow-location-pattern` or Java builder `addFlowLocationPattern` also works, though the ID may be derived from the file name and `base-path`. If multiple child flows depend on a stable parent name, declaring `id` explicitly makes refactoring less risky.
 
-### 3.2. Đăng ký bằng Java configuration
+### 3.2. Registering with Java Configuration
 
-`AbstractFlowConfiguration` cung cấp registry/executor builder tương ứng:
+`AbstractFlowConfiguration` provides the corresponding registry/executor builders:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -136,13 +136,13 @@ public class InheritanceFlowConfig extends AbstractFlowConfiguration {
 }
 ```
 
-Với HTTP, Spring MVC còn cần `DispatcherServlet`, `FlowHandlerMapping`, `FlowHandlerAdapter` và view resolver. Các thành phần đó nối URL vào `FlowExecutor`; chúng không làm thay đổi cách tham chiếu parent qua flow ID.
+For HTTP, Spring MVC also needs `DispatcherServlet`, `FlowHandlerMapping`, `FlowHandlerAdapter`, and a view resolver. Those components connect URLs to `FlowExecutor`; they do not change how a parent is referenced by flow ID.
 
-**Lưu ý:** Đừng đăng ký một resource hai lần qua cả `flow-location` tường minh lẫn pattern trùng nhau. Cấu hình trùng tên hoặc khác ID cho cùng file gây khó chẩn đoán, nhất là khi flow con tham chiếu ID không mong muốn.
+**Note:** Do not register the same resource twice via both an explicit `flow-location` and an overlapping pattern. Configurations with duplicate names or different IDs for the same file make troubleshooting hard, especially when a child flow references an unintended ID.
 
-## 4. Đánh dấu định nghĩa cha bằng abstract="true"
+## 4. Marking a Parent Definition with abstract="true"
 
-Tệp **`shared-common-flow.xml`** cung cấp chính sách hủy dùng chung. Thuộc tính `abstract` nằm trên phần tử root của **flow definition**:
+The **`shared-common-flow.xml`** file provides a shared cancellation policy. The `abstract` attribute sits on the root element of the **flow definition**:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -161,24 +161,24 @@ Tệp **`shared-common-flow.xml`** cung cấp chính sách hủy dùng chung. Th
 </flow>
 ```
 
-Flow cha này không mô tả một hành trình nghiệp vụ hoàn chỉnh. Nó chỉ đưa ra `end-state` và `global-transitions` mà nhiều flow con có thể dùng. **`abstract="true"` bảo vệ khỏi việc chạy parent trực tiếp.** Theo tài liệu Spring Web Flow, cố thực thi flow abstract sẽ gây `FlowBuilderException`; lỗi có thể xuất hiện khi framework dựng/khởi chạy definition, tùy cách gọi và xử lý exception.
+This parent flow does not describe a complete business journey. It only supplies an `end-state` and `global-transitions` that multiple child flows can use. **`abstract="true"` protects against running the parent directly.** According to the Spring Web Flow documentation, attempting to execute an abstract flow causes a `FlowBuilderException`; the error may appear when the framework builds or launches the definition, depending on how it is invoked and how exceptions are handled.
 
-### Vì sao abstract flow vẫn phải ở registry?
+### Why Must an Abstract Flow Still Be in the Registry?
 
-Builder của flow con cần tra cứu ID `shared-common` để lấy các phần tử từ nó. Nếu loại cha khỏi registry chỉ vì không muốn người dùng chạy, quá trình dựng flow con có thể thất bại. **Registered** nghĩa là có thể được tham chiếu; **runnable** nghĩa là có thể khởi chạy execution. Hai khái niệm này khác nhau.
+The child flow's builder needs to look up the ID `shared-common` to pull elements from it. If you omit the parent from the registry solely because users shouldn't run it, building the child flow can fail. **Registered** means available to be referenced; **runnable** means able to launch an execution. These two concepts are distinct.
 
-Không khai báo nhầm:
+Do not misconfigure:
 
-- `abstract="true"` ở phần tử **`<flow>`**: đúng cho template Web Flow.
-- `id="shared-common"` trên **`<webflow:flow-location>`**: chỉ cấp tên tra cứu.
-- `abstract="true"` trên Spring **`<bean>`**: cơ chế Spring BeanFactory, không làm flow XML trở thành abstract.
-- `<webflow:flow-registry parent="...">`: chỉ ảnh hưởng quan hệ tra cứu giữa registry.
+- `abstract="true"` on the **`<flow>`** element: correct for a Web Flow template.
+- `id="shared-common"` on **`<webflow:flow-location>`**: only assigns the lookup name.
+- `abstract="true"` on a Spring **`<bean>`**: a Spring BeanFactory mechanism; does not make a flow XML abstract.
+- `<webflow:flow-registry parent="...">`: only affects lookup relationships between registries.
 
-Đánh dấu abstract không thay thế authorization hay bảo vệ HTTP. Vẫn cần URL mapping phù hợp và Spring Security nếu flow thao tác với dữ liệu nhạy cảm.
+Marking a flow abstract does not replace authorization or HTTP protection. You still need proper URL mappings and Spring Security if flows manipulate sensitive data.
 
-## 5. Flow con dùng parent="shared-common"
+## 5. Child Flow Using parent="shared-common"
 
-Tệp **`checkout-flow.xml`** kế thừa template:
+The **`checkout-flow.xml`** file inherits the template:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -202,19 +202,19 @@ Tệp **`checkout-flow.xml`** kế thừa template:
 </flow>
 ```
 
-`checkout/address` và `checkout/review` là logical view IDs; Spring MVC view resolver phải được cấu hình để tìm template. Ví dụ tập trung vào state/transition, nên chưa thêm model binding, validation, save order hay transaction.
+`checkout/address` and `checkout/review` are logical view IDs; the Spring MVC view resolver must be configured to locate the templates. The example focuses on states/transitions, so model binding, validation, order saving, and transactions are omitted.
 
-Khi builder dựng definition `checkout`:
+When the builder constructs the `checkout` definition:
 
-1. Đọc `parent="shared-common"` từ root flow con.
-2. Tra cứu cha có ID `shared-common` trong registry.
-3. Hợp nhất phần tử cha với các phần tử con theo quy tắc inheritance.
-4. Giữ các bước `enterAddress`, `review` và `finished` của flow con.
-5. Bổ sung `cancelled` và transition toàn cục `cancel` từ parent vào definition con.
+1. Reads `parent="shared-common"` from the child flow root.
+2. Looks up the parent with ID `shared-common` in the registry.
+3. Merges parent elements with child elements according to inheritance rules.
+4. Keeps the child flow's `enterAddress`, `review`, and `finished` steps.
+5. Adds `cancelled` and the global `cancel` transition from the parent into the child definition.
 
-Kết quả, một request tới **flow ID `checkout`** có thể phát event `cancel` ở các view-state thích hợp, dù source XML của con không lặp lại transition hủy.
+As a result, a request to **flow ID `checkout`** can trigger the `cancel` event in the appropriate view-states, even though the child XML source does not repeat the cancellation transition.
 
-| State hiện tại | Event | Kết quả | Nguồn quy tắc |
+| Current State | Event | Outcome | Rule Source |
 | --- | --- | --- | --- |
 | `enterAddress` | `next` | `review` | Child |
 | `enterAddress` | `cancel` | `cancelled` | Parent |
@@ -234,140 +234,140 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Trong view, một nút hủy có thể gửi sự kiện qua tên `_eventId_cancel`. Form action cần giữ **execution key hiện hành** do Web Flow đưa vào URL; không tự ghép một key bất biến.
+In a view, a cancel button can fire the event using the name `_eventId_cancel`. The form action must preserve the **current execution key** supplied by Web Flow in the URL; never hardcode a static key yourself.
 
-Ví dụ ý tưởng submit của Web Flow qua Spring MVC:
+Conceptual example of Web Flow submission via Spring MVC:
 
 ```html
-<!-- Thay CURRENT_FLOW_EXECUTION_URL bằng URL do view/Web Flow cấp. -->
+<!-- Replace CURRENT_FLOW_EXECUTION_URL with the URL provided by the view/Web Flow. -->
 <form method="post" action="CURRENT_FLOW_EXECUTION_URL">
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel">Hủy</button>
+    <button type="submit" name="_eventId_next">Continue</button>
+    <button type="submit" name="_eventId_cancel">Cancel</button>
 </form>
 ```
 
-Trong ứng dụng thật, render action URL bằng cú pháp của JSP/Thymeleaf/template engine đang dùng, thay vì đặt nguyên literal placeholder này vào trang.
+In a real application, render the action URL using the syntax of your JSP/Thymeleaf/template engine rather than putting this literal placeholder into the page.
 
-## 6. Thứ tự dựng và thời điểm phát hiện lỗi
+## 6. Build Order and When Errors Are Detected
 
-Cần phân biệt ba thời điểm:
+Distinguish three points in time:
 
-| Giai đoạn | Hoạt động | Lưu ý |
+| Phase | Activity | Notes |
 | --- | --- | --- |
-| Đăng ký registry | Gắn `shared-common` với file cha; gắn `checkout` với file con | Parent vẫn được đăng ký dù abstract |
-| Dựng flow con | Builder tìm parent và merge thành định nghĩa checkout | ID không tồn tại hoặc XML sai có thể làm thất bại |
-| Khởi chạy | Executor tạo một execution từ definition checkout | Không tạo execution riêng cho template cha |
+| Registry registration | Associates `shared-common` with the parent file; associates `checkout` with the child file | Parent is still registered even though abstract |
+| Building child flow | Builder locates parent and merges into the checkout definition | Missing ID or invalid XML can cause failure |
+| Launch | Executor creates an execution from the checkout definition | Does not create a separate execution for the parent template |
 
-Registry/holder có thể xây dựng definition **khi được yêu cầu**, tùy cấu hình. Vì vậy việc Spring context khởi động thành công chưa chắc chứng minh tất cả quan hệ parent hợp lệ. Khi viết test, nên yêu cầu **dựng definition con** thay vì chỉ kiểm tra tên bean/ID trong registry.
+Depending on configuration, the registry/holder may build definitions **on demand**. Therefore, a Spring context starting up cleanly does not necessarily prove all parent relationships are valid. When writing tests, request **building the child definition** rather than merely checking bean/ID names in the registry.
 
-Ngược lại, cố khởi chạy `shared-common` là hành vi sai theo thiết kế. Đây không phải một đường kiểm tra “parent có đăng ký hay chưa”; để kiểm tra đăng ký có thể dùng `registry.containsFlowDefinition("shared-common")`, còn để kiểm tra child có dựng được dùng `registry.getFlowDefinition("checkout")`.
+Conversely, trying to launch `shared-common` is wrong by design. It is not a way to check "whether the parent is registered"; to check registration you can call `registry.containsFlowDefinition("shared-common")`, and to verify the child builds cleanly call `registry.getFlowDefinition("checkout")`.
 
 
-## 7. Cách Web Flow hợp nhất cha và con
+## 7. How Web Flow Merges Parent and Child
 
-Kế thừa flow **không giống Java `extends`**. Trong Java, lớp con có thể override một method để thay thế method cha. Trong Spring Web Flow, các phần tử ở parent và child được **merge theo quy tắc của ngôn ngữ định nghĩa**. Phần tử mới từ parent được thêm vào child; phần tử có loại/khóa tương ứng có thể được hợp nhất sâu.
+Flow inheritance is **not like Java `extends`**. In Java, a subclass can override a method to replace the parent method. In Spring Web Flow, elements in parent and child are **merged according to the definition language's rules**. New elements from the parent are added to the child; elements with matching type/key can be deeply merged.
 
-### 7.1. Mergeable và non-mergeable
+### 7.1. Mergeable vs. Non-Mergeable
 
-| Nhóm | Phần tử | Quy tắc chính |
+| Group | Element | Main Rule |
 | --- | --- | --- |
-| Mergeable | `flow` | Root flow luôn được hợp nhất |
-| Mergeable | `view-state`, `action-state`, `decision-state`, `subflow-state`, `end-state` | Cùng loại và cùng `id` thì merge |
-| Mergeable | `transition` | Đối chiếu `on` hoặc `on-exception` |
-| Mergeable | `input`, `output`, `attribute` | Đối chiếu theo `name` |
-| Mergeable | `on-start`, `on-end`, `on-entry`, `on-exit`, `on-render` | Phần tử tương ứng được hợp nhất |
-| Non-mergeable | `evaluate`, `render`, `set` | Giữ các action riêng; thứ tự có thể được sắp xếp khi merge |
-| Non-mergeable | `var`, `exception-handler`, `bean-import`, `persistence-context` | Được giữ nguyên như những phần tử độc lập |
+| Mergeable | `flow` | Root flow is always merged |
+| Mergeable | `view-state`, `action-state`, `decision-state`, `subflow-state`, `end-state` | Merged if same type and same `id` |
+| Mergeable | `transition` | Matched by `on` or `on-exception` |
+| Mergeable | `input`, `output`, `attribute` | Matched by `name` |
+| Mergeable | `on-start`, `on-end`, `on-entry`, `on-exit`, `on-render` | Corresponding elements are merged |
+| Non-mergeable | `evaluate`, `render`, `set` | Kept as separate actions; ordering may be adjusted during merge |
+| Non-mergeable | `var`, `exception-handler`, `bean-import`, `persistence-context` | Kept intact as independent elements |
 
-Danh sách thể hiện các phần tử quan trọng; để hiểu trường hợp đặc biệt, cần tham chiếu bảng đầy đủ trong *Inheritance Algorithm* của tài liệu Spring Web Flow.
+This list covers the major elements; for edge cases, consult the full table in *Inheritance Algorithm* in the Spring Web Flow documentation.
 
-**Ví dụ trùng state ID:** Nếu parent có `<view-state id="review">` và child cũng có `<view-state id="review">`, Web Flow xử lý theo thuật toán hợp nhất. Nó **không tự xóa hoàn toàn state cha** và thay bằng cấu hình con. Nếu muốn state con độc lập, thường nên đặt ID khác hoặc thiết kế template để tránh xung đột ngoài dự kiến.
+**Duplicate state ID example:** If the parent has `<view-state id="review">` and the child also has `<view-state id="review">`, Web Flow applies the merge algorithm. It **does not automatically wipe out the parent state** and replace it with the child configuration. If you want an independent child state, it is usually better to use a different ID or design templates to avoid unintended collisions.
 
-**Ví dụ trùng transition:** Nếu parent và child cùng có `<transition on="cancel">`, hai transition có khóa tương ứng nên có thể bị merge theo quy tắc cụ thể. Không nên xem đây là một cách “định nghĩa lại để vô hiệu hóa transition cha”. Cần test state machine với event thực tế.
+**Duplicate transition example:** If both parent and child declare `<transition on="cancel">`, the two transitions have matching keys and can be merged according to specific rules. Do not treat this as a way to "redefine to disable the parent transition." Always test the state machine with real events.
 
-### 7.2. Thứ tự của action có thể quan trọng
+### 7.2. Action Ordering Can Matter
 
-Tài liệu mô tả: nhiều phần tử cha không khớp được thêm **sau** các phần tử con, nhưng một số action như `evaluate`, `render` và `set` có thể được đặt **trước** để child sử dụng dữ liệu do parent tạo ra.
+The documentation explains: many unmatched parent elements are added **after** child elements, whereas certain actions like `evaluate`, `render`, and `set` may be placed **before** them so the child can consume data created by the parent.
 
-Ví dụ nếu parent gắn action tạo `flowScope.auditContext` và child sử dụng giá trị đó để chọn màn hình, cần kiểm tra thứ tự hợp nhất/trình tự thực thi thay vì chỉ đọc XML con.
+For example, if the parent attaches an action that creates `flowScope.auditContext` and the child uses that value to choose a screen, check the merge order / execution sequence instead of reading only the child XML.
 
-Những action có tác dụng phụ như tạo đơn hàng, trừ tiền hoặc gửi email không phù hợp để gắn mù vào template rồi dùng trong mọi child. Hãy để service nghiệp vụ quản lý idempotency/transaction và test các đường chạy liên quan.
+Actions with side effects—such as placing orders, charging payments, or sending emails—are poorly suited to blindly attaching to a template used by every child. Let business services manage idempotency/transactions and test the relevant execution paths.
 
-## 8. Kế thừa từ nhiều flow cha
+## 8. Inheriting from Multiple Parent Flows
 
-Flow-level inheritance cho phép **nhiều parent**, phân tách bằng dấu phẩy trong thuộc tính `parent`:
+Flow-level inheritance allows **multiple parents**, separated by commas in the `parent` attribute:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
       parent="shared-cancel, shared-error-handling">
 
-    <!-- Các state riêng của flow con -->
+    <!-- Child flow's own states -->
 </flow>
 ```
 
-Cả `shared-cancel` và `shared-error-handling` phải có definition có thể tra cứu. Thuật toán áp dụng cha theo **thứ tự trong danh sách**: merge parent thứ nhất, lấy kết quả làm child cho lần merge thứ hai, rồi tiếp tục.
+Both `shared-cancel` and `shared-error-handling` must have resolvable definitions. The algorithm applies parents **in list order**: it merges the first parent, uses that result as the child for merging the second parent, and so on.
 
 ```mermaid
 flowchart LR
     A["Child checkout"] --> B["Merge shared-cancel"]
-    B --> C["Definition trung gian"]
+    B --> C["Intermediate definition"]
     C --> D["Merge shared-error-handling"]
-    D --> E["Definition checkout"]
+    D --> E["Final checkout definition"]
 ```
 
-Điều này cho phép tạo những template nhỏ, chuyên trách, nhưng cũng mang rủi ro nếu nhiều parent có cùng state ID/transition event. Đừng giả định parent cuối sẽ “override” parent trước theo quy tắc đơn giản. Khi dùng nhiều parent, cần test các state và global transitions thực sự của flow con.
+This makes it possible to build small, focused templates, but also introduces risks if multiple parents share the same state IDs or transition events. Do not assume the last parent will simply "override" earlier ones. When using multiple parents, test the child flow's actual states and global transitions.
 
-Có thể tạo một parent chỉ chứa transition hủy, parent khác chứa exception handlers. Nếu nhiều flow cùng dùng chung cả hai, khai báo rõ hai ID theo thứ tự thống nhất giữa các child.
+You can create one parent holding only cancel transitions and another holding exception handlers. If multiple flows reuse both, explicitly declare the two IDs in a consistent order across children.
 
-## 9. Đường dẫn resource của parent có thể bị thay đổi ngữ cảnh
+## 9. Parent Resource Paths Can Shift Context
 
-Tài liệu Spring Web Flow lưu ý: khi một flow parent được merge vào child, các **đường dẫn tương đối** bên trong parent có thể được diễn giải **tương đối theo thư mục của child**. Nếu hai flow nằm ở thư mục khác nhau, một view hay resource từ parent có thể không còn được tìm đúng chỗ.
+The Spring Web Flow documentation notes that when a parent flow is merged into a child, **relative paths** inside the parent may be interpreted **relative to the child's directory**. If the two flows live in different directories, a view or resource from the parent may no longer be found at the expected place.
 
-Ví dụ cần cân nhắc:
+Consider this example:
 
 ```xml
-<!-- Tệp /WEB-INF/flows/shared/shared-common-flow.xml -->
+<!-- File /WEB-INF/flows/shared/shared-common-flow.xml -->
 <view-state id="genericFailure" view="failure" />
 ```
 
-Nếu view `failure` là tệp nằm cạnh parent, nhưng child ở `/WEB-INF/flows/checkout/`, Web Flow có thể tìm tài nguyên tương đối theo child sau khi merge. Tùy cấu hình resolver, lỗi biểu hiện bằng việc thiếu view khi render.
+If the `failure` view is a file located next to the parent, but the child resides in `/WEB-INF/flows/checkout/`, Web Flow may look up the resource relative to the child after merging. Depending on resolver configuration, the error manifests as a missing view at render time.
 
-Cách giảm rủi ro:
+Ways to mitigate this risk:
 
-1. Dùng đường dẫn **tuyệt đối** cho tài nguyên ngoài flow cha khi cần.
-2. Dùng logical view IDs có quy ước ổn định nếu view resolver không phụ thuộc vị trí file.
-3. Test cùng template với ít nhất hai child đặt ở thư mục khác nhau.
-4. Đừng dùng `../` tương đối trong parent khi cấu trúc thư mục còn thay đổi.
+1. Use **absolute** paths for external resources in a parent flow when necessary.
+2. Use logical view IDs with stable conventions when the view resolver does not depend on file location.
+3. Test the same template with at least two child flows placed in different directories.
+4. Avoid relative `../` paths in a parent when directory layouts may change.
 
-Đây là vấn đề dựng và phân giải resource, **không liên quan đến execution key** hay dữ liệu trong `flowScope`.
+This is a build and resource-resolution concern, **unrelated to execution keys** or data in `flowScope`.
 
-## 10. Phân biệt các kiểu quan hệ “cha”
+## 10. Distinguishing Types of "Parent" Relationships
 
-### 10.1. Flow inheritance và state inheritance
+### 10.1. Flow Inheritance vs. State Inheritance
 
-Kế thừa ở cấp state có cú pháp `parent="flow-id#state-id"` trên state con:
+State-level inheritance uses the syntax `parent="flow-id#state-id"` on a child state:
 
 ```xml
 <view-state id="shippingAddress"
             parent="shared-form#baseAddress"
             view="checkout/address">
-    <!-- Cấu hình riêng cho shippingAddress -->
+    <!-- Specific configuration for shippingAddress -->
 </view-state>
 ```
 
-Ở đây, `shared-form` là ID flow được đăng ký; `baseAddress` là ID của **một view-state** trong flow đó. Hai state phải cùng loại, ví dụ `view-state` chỉ có thể kế thừa `view-state`. Khác với flow-level inheritance, **một state chỉ có một parent state**.
+Here, `shared-form` is a registered flow ID; `baseAddress` is the ID of **one view-state** in that flow. Both states must be of the same type—for instance, a `view-state` can only inherit from a `view-state`. Unlike flow-level inheritance, **a state can have only one parent state**.
 
-| Thuộc tính | Flow-level inheritance | State-level inheritance |
+| Property | Flow-Level Inheritance | State-Level Inheritance |
 | --- | --- | --- |
-| Đặt tại | Root `<flow>` | `<view-state>`, `<action-state>`… phù hợp |
-| Giá trị | Flow IDs | `flowId#stateId` |
-| Số parent | Có thể nhiều parent | Một parent |
-| Phạm vi hợp nhất | Toàn flow definition | Chỉ state cụ thể |
-| Điều kiện thêm | Parent flow đăng ký | Parent flow đăng ký và state cùng loại |
+| Placed on | Root `<flow>` | Appropriate `<view-state>`, `<action-state>`, etc. |
+| Value | Flow IDs | `flowId#stateId` |
+| Number of parents | Multiple parents allowed | One parent |
+| Merge scope | Entire flow definition | Only that specific state |
+| Additional requirement | Parent flow registered | Parent flow registered and same state type |
 
-### 10.2. Flow inheritance và phân cấp FlowDefinitionRegistry
+### 10.2. Flow Inheritance vs. FlowDefinitionRegistry Hierarchy
 
-Một registry cũng có thuộc tính `parent` nhưng ý nghĩa hoàn toàn khác:
+A registry also has a `parent` attribute, but its meaning is completely different:
 
 ```xml
 <webflow:flow-registry id="sharedFlowRegistry">
@@ -385,13 +385,13 @@ Một registry cũng có thuộc tính `parent` nhưng ý nghĩa hoàn toàn kh�
 </webflow:flow-registry>
 ```
 
-Đây là **registry hierarchy**: khi registry con không tìm thấy một ID, nó có thể nhờ registry cha tra cứu tiếp. Quan hệ này **không tự hợp nhất mọi definition**. Muốn kế thừa phần tử từ `shared-common`, `checkout-flow.xml` vẫn cần `<flow parent="shared-common">`.
+This is a **registry hierarchy**: when the child registry cannot find an ID, it can delegate lookup to its parent registry. This relationship **does not automatically merge definitions**. To inherit elements from `shared-common`, `checkout-flow.xml` still needs `<flow parent="shared-common">`.
 
-Trong ví dụ bài học ban đầu, cả parent và child được đăng ký vào **cùng registry** để đơn giản. Với dự án nhiều module, registry hierarchy có thể giúp chia sẻ definition trên phạm vi lớn hơn, nhưng phải kiểm tra ID nào thực sự được phân giải.
+In the lesson's initial example, both parent and child were registered in the **same registry** for simplicity. In multi-module projects, a registry hierarchy helps share definitions more broadly, though you must verify which ID is actually resolved.
 
-### 10.3. Flow inheritance và subflow
+### 10.3. Flow Inheritance vs. Subflows
 
-Một `subflow-state` gọi flow khác **khi đang thực thi**:
+A `subflow-state` invokes another flow **at runtime**:
 
 ```xml
 <subflow-state id="chooseAddress" subflow="address">
@@ -400,25 +400,25 @@ Một `subflow-state` gọi flow khác **khi đang thực thi**:
 </subflow-state>
 ```
 
-Subflow có input/output, một flow session con và outcome trả về. Inheritance chỉ **hợp nhất cấu hình khi xây dựng definition**. Một child kế thừa global transition `cancel` không có nghĩa là nó đã gọi subflow `shared-common`.
+A subflow has inputs/outputs, a nested flow session, and a returned outcome. Inheritance only **merges configuration when building the definition**. A child inheriting the global `cancel` transition does not mean it calls a `shared-common` subflow.
 
-| Câu hỏi | Kế thừa | Subflow |
+| Question | Inheritance | Subflow |
 | --- | --- | --- |
-| Tái sử dụng điều gì? | Cấu hình definition: state, transition, handler | Một quy trình con có hành vi thực thi |
-| Khi nào áp dụng? | Lúc dựng flow | Lúc execution tới `subflow-state` |
-| Có khởi chạy một flow con? | Không | Có, trong conversation hiện hành |
-| Có trao đổi input/output? | Không có hợp đồng gọi subflow riêng | Có thể dùng `input`/`output` |
-| Khi nào phù hợp? | Quy tắc Hủy, lỗi và trạng thái chung | Chọn địa chỉ, đăng nhập, thanh toán một bước |
+| What is reused? | Definition configuration: states, transitions, handlers | A sub-process with runtime execution behavior |
+| When applied? | When building the flow | When execution reaches `subflow-state` |
+| Launches a child flow? | No | Yes, within the current conversation |
+| Exchanges input/output? | No dedicated subflow call contract | Can use `input`/`output` |
+| When appropriate? | Cancel rules, error handling, shared states | Address selection, login, a payment step |
 
-### 10.4. Kế thừa bean của Spring Framework
+### 10.4. Spring Framework Bean Inheritance
 
-`<bean parent="...">` và `<bean abstract="true">` là cú pháp **Spring bean definition inheritance**. Nó giúp tái sử dụng thuộc tính của BeanFactory, không tham gia trực tiếp thuật toán hợp nhất state/transition của Web Flow. Hai hệ thống có tên thuộc tính giống nhau nhưng không thay thế cho nhau.
+`<bean parent="...">` and `<bean abstract="true">` are **Spring bean definition inheritance** syntax. They help reuse BeanFactory properties and do not participate directly in Web Flow's state/transition merge algorithm. The two systems share similar attribute names but do not replace each other.
 
-## 11. Kiểm thử cho parent abstract và child flow
+## 11. Testing Abstract Parents and Child Flows
 
-### 11.1. Test registry và khả năng dựng child
+### 11.1. Testing the Registry and Child Buildability
 
-Ở một Spring test context nạp được resource `/WEB-INF/flows/...`, có thể viết:
+In a Spring test context that can load `/WEB-INF/flows/...` resources, you can write:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -449,68 +449,68 @@ class FlowInheritanceRegistryTest {
 }
 ```
 
-Test thứ nhất kiểm tra đăng ký ID. Test thứ hai **buộc Web Flow dựng child definition**, nhờ vậy có khả năng phát hiện XML/parent lookup sai. Chúng chưa xác minh rằng transition hủy hoạt động từ các view-state; cần thêm execution test.
+The first test checks ID registration. The second test **forces Web Flow to build the child definition**, thereby catching broken XML or parent lookups. These do not yet verify that the cancel transition works from view-states; execution tests are still needed.
 
-**Không viết một test yêu cầu launch `shared-common` thành công.** Nếu kiểm chứng abstract, hãy tạo test integration cố launch cha và xác nhận hệ thống từ chối với nguyên nhân `FlowBuilderException` hoặc exception bọc phù hợp với phiên bản đang dùng.
+**Do not write a test asserting that launching `shared-common` succeeds.** If verifying `abstract`, write an integration test attempting to launch the parent and assert that the system rejects it with a `FlowBuilderException` cause or the appropriate wrapper exception for your version.
 
-### 11.2. Test hành vi transition kế thừa
+### 11.2. Testing Inherited Transition Behavior
 
-Thay vì chỉ test registry, dùng hỗ trợ kiểm thử Spring Web Flow (như `AbstractXmlFlowExecutionTests`, nếu tương thích phiên bản) hoặc test integration để khởi chạy `checkout` và phát event.
+Instead of testing only the registry, use Spring Web Flow testing support (such as `AbstractXmlFlowExecutionTests`, if compatible with your version) or integration tests to launch `checkout` and fire events.
 
-Những đường kiểm thử đáng có:
+Valuable test paths include:
 
-1. Launch checkout → state đầu là `enterAddress`.
-2. Ở `enterAddress`, gửi event `next` → `review`.
-3. Ở `review`, gửi event `back` → `enterAddress`.
-4. Ở `enterAddress`, gửi event `cancel` → kết thúc ở `cancelled`.
-5. Ở `review`, gửi event `cancel` → cũng kết thúc ở `cancelled`.
-6. Tạo thêm flow `registration` kế thừa cùng parent → event `cancel` hoạt động tại view tương ứng.
-7. Nếu dùng nhiều parent, kiểm tra thứ tự action và xử lý event trùng.
+1. Launch `checkout` → initial state is `enterAddress`.
+2. In `enterAddress`, send `next` event → `review`.
+3. In `review`, send `back` event → `enterAddress`.
+4. In `enterAddress`, send `cancel` event → ends at `cancelled`.
+5. In `review`, send `cancel` event → also ends at `cancelled`.
+6. Create another flow `registration` inheriting the same parent → `cancel` event works in the corresponding views.
+7. If using multiple parents, verify action ordering and duplicate event handling.
 
-Test state machine chưa bảo đảm mọi view render đúng. Với ứng dụng Spring MVC cần thêm test đường URL, view resolver, session timeout và việc xử lý event thật trong request.
+State machine tests do not guarantee every view renders properly. For Spring MVC applications, also test URL routing, view resolvers, session timeout, and real event handling in HTTP requests.
 
-### 11.3. Bảng chẩn đoán
+### 11.3. Diagnostic Table
 
-| Hiện tượng | Nguyên nhân thường gặp | Kiểm tra |
+| Symptom | Common Cause | Check |
 | --- | --- | --- |
-| Flow con báo thiếu parent | Parent XML chưa đăng ký, hoặc ID không khớp `parent` | `flow-location id`, registry và XML root |
-| Không thể chạy flow cha | Parent có `abstract="true"` | Hành vi có chủ đích; dùng URL của child |
-| Event `cancel` không hoạt động ở child | Quên `parent` hoặc merge không như mong đợi | Source XML child và global transitions |
-| Có state/action bất ngờ sau khi kế thừa | Trùng ID/khóa dẫn tới merge | Bảng mergeable và non-mergeable |
-| Hành động ở parent chạy trước action child | Thứ tự merge action | `on-start`, `evaluate` và side effect |
-| View từ parent trả lỗi không tìm thấy | Resource path tương đối bị thay đổi theo child | Dùng path tuyệt đối, kiểm tra resolver |
-| URL `/checkout` không tới flow | Chưa có `FlowHandlerMapping`/`FlowHandlerAdapter` | MVC wiring và registry ID |
-| Form ở child mất dữ liệu giữa các request | Execution/session/repository hoặc scope sai | `FlowExecutionRepository`, `flowScope` |
-| Flow chạy nhưng validation chặn chuyển bước | Binder/validator báo lỗi | Kiểm tra form/model/transition, không sửa registry |
+| Child flow reports missing parent | Parent XML not registered, or ID does not match `parent` | `flow-location id`, registry, and XML root |
+| Cannot run parent flow | Parent has `abstract="true"` | Intentional behavior; use child's URL |
+| `cancel` event does not work in child | Forgot `parent` or unexpected merge | Child XML source and global transitions |
+| Unexpected state/action after inheritance | Duplicate ID/key triggered merge | Mergeable vs. non-mergeable table |
+| Parent action runs before child action | Action merge order | `on-start`, `evaluate`, and side effects |
+| View from parent returns not found | Relative resource path shifted by child | Use absolute paths, check resolver |
+| URL `/checkout` does not reach flow | Missing `FlowHandlerMapping`/`FlowHandlerAdapter` | MVC wiring and registry ID |
+| Child form loses data between requests | Wrong execution/session/repository or scope | `FlowExecutionRepository`, `flowScope` |
+| Flow runs but validation blocks step change | Binder/validator reported errors | Inspect form/model/transition, not the registry |
 
-## 12. Những nguyên tắc cần nhớ khi thiết kế template
+## 12. Key Principles When Designing Templates
 
-**Định nghĩa template có trách nhiệm rõ ràng.** Flow cha thích hợp cho global transitions, handler dùng chung và các state thực sự tái sử dụng. Một template quá lớn khiến child khó dự đoán khi merge.
+**Define templates with clear responsibilities.** Parent flows fit global transitions, shared handlers, and genuinely reusable states. An overly large template makes merge behavior hard to predict in children.
 
-**Giữ ID cha ổn định.** Dùng `id` tường minh; đừng để thay tên file làm thay đổi một hợp đồng `parent` được nhiều flow tham chiếu.
+**Keep parent IDs stable.** Use explicit `id` values; do not let file renames break a `parent` contract referenced by many flows.
 
-**Đánh dấu abstract ngay trong XML cha.** Cờ `abstract="true"` diễn tả việc không được chạy trực tiếp. Đăng ký cha trong registry để builder vẫn có thể tra cứu.
+**Mark abstract right in the parent XML.** The `abstract="true"` flag expresses that it must not be launched directly. Register the parent in the registry so builders can still look it up.
 
-**Tránh coi merge là override.** Khi các state, transition hoặc input có khóa giống nhau, Web Flow có thể hợp nhất nội dung; cần kiểm thử thay vì tin rằng child sẽ thay thế toàn bộ parent.
+**Avoid treating merge as override.** When states, transitions, or inputs share the same keys, Web Flow may merge their contents; test rather than assuming the child replaces the entire parent.
 
-**Kiểm soát resource path và thứ tự action.** Parent được dùng ở các thư mục khác nhau nên tránh relative path dễ vỡ. Những action kế thừa có thể được đặt trước các action child.
+**Control resource paths and action ordering.** Parents used across different directories should avoid fragile relative paths. Inherited actions can be placed before child actions.
 
-**Lựa chọn công cụ đúng bài toán.** Tái sử dụng XML definition → inheritance; quy trình có execution riêng → subflow; nghiệp vụ dùng chung → Spring service; phục hồi phiên/draft → repository và persistence, không phải `abstract`.
+**Pick the right tool for the problem.** Reusing XML definitions → inheritance; a process with its own execution → subflow; shared business logic → Spring service; session/draft recovery → repository and persistence, not `abstract`.
 
-### Câu hỏi tự luyện
+### Self-Practice Questions
 
-1. Tại sao parent đã có file XML nhưng `<flow parent="shared-common">` vẫn có thể lỗi?
-2. Thuộc tính `abstract="true"` đặt trên `<flow>` hay `<webflow:flow-location>`? Vì sao?
-3. Parent abstract không được launch, vậy vì sao vẫn phải đăng ký trong registry?
-4. `parent="shared-cancel, shared-error-handling"` khác gì `parent="shared-cancel"` về thuật toán?
-5. Khi child và parent cùng có `view-state id="review"`, Web Flow có override toàn bộ cấu hình không?
-6. Khi nào nên dùng `flowId#stateId` thay vì root `<flow parent="flowId">`?
-7. `<webflow:flow-registry parent="...">` có tự làm flow con kế thừa definition cha không?
-8. Gọi `<subflow-state subflow="address">` có tương đương kế thừa flow `address` không?
-9. Vì sao một view path tương đối trong template cha có thể lỗi khi child ở thư mục khác?
-10. Test `containsFlowDefinition("shared-common")` đã đủ chứng minh event `cancel` hoạt động trong child chưa?
+1. Why can `<flow parent="shared-common">` still fail even when the parent XML file exists?
+2. Is `abstract="true"` placed on `<flow>` or `<webflow:flow-location>`? Why?
+3. An abstract parent cannot be launched, so why must it still be registered in the registry?
+4. How does `parent="shared-cancel, shared-error-handling"` differ algorithmically from `parent="shared-cancel"`?
+5. When both child and parent have `view-state id="review"`, does Web Flow override the entire configuration?
+6. When should you use `flowId#stateId` instead of root `<flow parent="flowId">`?
+7. Does `<webflow:flow-registry parent="...">` automatically make child flows inherit parent definitions?
+8. Is calling `<subflow-state subflow="address">` equivalent to inheriting the `address` flow?
+9. Why might a relative view path in a parent template fail when the child is in another directory?
+10. Is testing `containsFlowDefinition("shared-common")` sufficient to prove the `cancel` event works in the child?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow 3.0.x Reference Guide — Flow Inheritance](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#_flow_inheritance)
 - [Spring Web Flow 3.0.x Reference Guide — Abstract Flows](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#_abstract_flows)
@@ -518,4 +518,4 @@ Test state machine chưa bảo đảm mọi view render đúng. Với ứng dụ
 - [Spring Web Flow 3.0.x Reference Guide — Flow Registry Options](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#_flow_registry_options)
 - [Spring Web Flow source — Inheritance parent sample](https://github.com/spring-projects/spring-webflow/blob/main/spring-webflow/src/test/java/org/springframework/webflow/engine/model/builder/xml/flow-inheritance-parent.xml)
 
-Những ví dụ tập trung vào kiến trúc kế thừa định nghĩa trong Spring Web Flow 3.0.x. Khi triển khai thực tế, cần đối chiếu phiên bản Spring Web Flow/Spring Framework đang dùng, view resolver và cấu hình execution repository, rồi kiểm thử với dữ liệu và HTTP requests phù hợp.
+These examples focus on definition inheritance architecture in Spring Web Flow 3.0.x. When implementing in production, cross-check your Spring Web Flow/Spring Framework versions, view resolvers, and execution repository configuration, then test with realistic data and HTTP requests.

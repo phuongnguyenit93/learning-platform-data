@@ -1,84 +1,84 @@
-# Thiết kế bộ kiểm tra tải lên và tải xuống cho từng định dạng sử dụng
+# Designing Upload and Download Test Suites for Each Used Format
 
-Một repository trong Sonatype Nexus Repository chỉ được xem là sẵn sàng khi client có thể thực hiện đúng các thao tác mà quy trình build và phát hành cần: tải artifact, publish phiên bản mới, đọc lại nội dung, xác minh tính toàn vẹn và nhận được phản hồi phù hợp khi thiếu quyền hoặc vi phạm chính sách. Một lần đăng nhập thành công vào giao diện Nexus chưa chứng minh được các luồng Maven, npm hay Docker hoạt động.
+A repository in Sonatype Nexus Repository is only considered ready when clients can perform the exact operations required by the build and release process: downloading artifacts, publishing new versions, reading back content, verifying integrity, and receiving appropriate responses when permissions are missing or policies are violated. A single successful login to the Nexus UI does not prove that Maven, npm, or Docker workflows are working.
 
-Bộ kiểm tra cần bao phủ đúng định dạng đang sử dụng, đúng loại repository và đúng danh tính của từng pipeline. Bài này hướng dẫn thiết kế kiểm tra có thể chạy lặp lại trong CI, dùng artifact thử nghiệm riêng, xác nhận kết quả upload/download và kiểm tra các trường hợp bị từ chối mà không làm thay đổi artifact phát hành thật.
+The test suite must cover the exact formats in use, the right repository types, and the identities of each pipeline. This article guides you through designing repeatable CI checks using dedicated test artifacts, verifying upload/download results, and testing denied scenarios without modifying real release artifacts.
 
-## 1. Xác định phạm vi kiểm tra
+## 1. Define the test scope
 
-Trước khi viết test, lập danh sách định dạng và endpoint đang được sử dụng trong môi trường:
+Before writing tests, list the formats and endpoints currently used in the environment:
 
-| Định dạng | Nơi publish thường dùng | Nơi tải thường dùng | Thành phần cần kiểm tra |
+| Format | Typical publish target | Typical download source | Components to verify |
 |---|---|---|---|
-| Maven | Hosted repository dành cho release hoặc snapshot | Group repository chứa hosted và proxy Maven cần thiết | POM, JAR, metadata, dependency và quyền deploy/read |
-| npm | Hosted npm repository | Group hoặc proxy npm theo cấu hình tổ chức | Package metadata, tarball, scope, token và integrity |
-| Docker | Docker hosted repository/registry connector | Docker group hoặc proxy endpoint được cấu hình | Login, manifest, tag/digest, layer blob và quyền push/pull |
+| Maven | Hosted repository for releases or snapshots | Group repository containing the required Maven hosted and proxy repositories | POM, JAR, metadata, dependencies, and deploy/read permissions |
+| npm | Hosted npm repository | npm group or proxy according to organizational configuration | Package metadata, tarball, scope, token, and integrity |
+| Docker | Docker hosted repository/registry connector | Configured Docker group or proxy endpoint | Login, manifest, tag/digest, layer blobs, and push/pull permissions |
 
-Không phải mọi cài đặt đều bật cả ba định dạng. Chỉ tạo test cho format mà module và môi trường thực tế sử dụng. Với mỗi format, ghi rõ:
+Not every installation enables all three formats. Create tests only for the formats actually used by the module and environment. For each format, specify:
 
-- Tên và URL repository hosted dùng để upload.
-- URL group hoặc proxy dùng để download.
-- URL/port của Docker connector nếu có; Docker registry endpoint có thể khác port giao diện web Nexus.
-- Danh tính CI được dùng, quyền cần có và secret được cấp từ đâu.
-- Quy tắc version, redeploy, retention/cleanup và cách đặt tên artifact thử nghiệm.
-- Cách xác định checksum, digest hoặc integrity mong đợi.
+- Name and URL of the hosted repository used for uploads.
+- Group or proxy URL used for downloads.
+- URL/port of the Docker connector if applicable; the Docker registry endpoint may use a different port from the Nexus web UI.
+- The CI identity used, required permissions, and where secrets are provisioned from.
+- Rules for versioning, redeploy, retention/cleanup, and naming conventions for test artifacts.
+- How to determine the expected checksum, digest, or integrity value.
 
-Phân biệt rõ luồng publish với luồng download. Hosted repository thường nhận upload; group repository thường cung cấp một URL đọc tổng hợp từ các thành viên. Không dùng quyền deploy lên group làm cách sửa lỗi upload. Repository proxy lấy nội dung từ upstream và không phải đích publish thông thường của pipeline.
+Clearly distinguish the publish flow from the download flow. Hosted repositories typically receive uploads; group repositories typically provide a single aggregated read URL across their members. Do not grant deploy permissions on a group repository as a workaround for upload errors. Proxy repositories fetch content from upstream and are not normal publish targets for pipelines.
 
-## 2. Ma trận kiểm thử dùng chung
+## 2. Shared test matrix
 
-Mỗi định dạng nên có các trường hợp kiểm tra sau. Có thể triển khai thành một pipeline chung với các bước riêng cho từng client.
+Each format should include the following test cases. They can be implemented as a shared pipeline with format-specific client steps.
 
-| Mã | Kiểm tra | Kết quả mong đợi | Bằng chứng cần lưu |
+| ID | Check | Expected result | Evidence to record |
 |---|---|---|---|
-| T01 | Kết nối và xác thực bằng service account hợp lệ | Client truy cập đúng endpoint bằng TLS và credential được cấp | URL đã loại secret, danh tính, thời điểm, status |
-| T02 | Upload artifact thử nghiệm vào hosted repository | Upload thành công và server trả phản hồi thành công phù hợp với client | Tọa độ/tên artifact, response, request ID |
-| T03 | Download artifact vừa upload qua URL group được dùng trong build | Client lấy được đúng nội dung qua luồng phân phối dự kiến | URL tải, kích thước, checksum/digest |
-| T04 | Download một artifact từ proxy repository | Nexus phục vụ artifact đã biết hoặc lấy được từ upstream được phép | Repository, tọa độ, log request và kết quả client |
-| T05 | Đọc artifact bằng tài khoản chỉ có quyền read | Download thành công; không cần cấp quyền upload cho consumer | Danh tính và kết quả read |
-| T06 | Upload bằng tài khoản chỉ có quyền read | Bị từ chối theo chính sách phân quyền | Status/response và log xác định principal |
-| T07 | Truy cập đường dẫn hoặc artifact không tồn tại | Client nhận kết quả không tìm thấy phù hợp, thường là 404 | URL/path thử nghiệm và response |
-| T08 | Upload lại cùng phiên bản khi redeploy bị cấm | Server từ chối theo deployment policy | Tọa độ, policy cấu hình và thông báo trả về |
-| T09 | Kiểm tra dữ liệu sau khi download | Hash/digest hoặc integrity trùng với giá trị tạo trước upload | Thuật toán, giá trị hash, file kiểm tra |
-| T10 | Kiểm tra quyền giữa hosted, proxy và group | Mỗi thao tác chỉ thành công trên repository và phạm vi đã cấp | Ma trận quyền và log truy cập |
+| T01 | Connect and authenticate with a valid service account | Client accesses the right endpoint over TLS using provisioned credentials | Redacted URL, identity, timestamp, status |
+| T02 | Upload a test artifact to the hosted repository | Upload succeeds and the server returns a success response appropriate for the client | Artifact coordinates/name, response, request ID |
+| T03 | Download the uploaded artifact via the group URL used in builds | Client retrieves the exact content through the intended distribution path | Download URL, size, checksum/digest |
+| T04 | Download an artifact from a proxy repository | Nexus serves a known artifact or fetches it from an allowed upstream | Repository, coordinates, request log, and client result |
+| T05 | Read an artifact using a read-only account | Download succeeds; no upload permission is needed for consumers | Identity and read result |
+| T06 | Upload using a read-only account | Denied according to authorization policy | Status/response and log identifying the principal |
+| T07 | Access a nonexistent path or artifact | Client receives an appropriate not-found result, typically 404 | Test URL/path and response |
+| T08 | Re-upload the same version when redeploy is disabled | Server rejects the request per deployment policy | Coordinates, configured policy, and returned message |
+| T09 | Verify data after download | Hash/digest or integrity matches the value generated before upload | Algorithm, hash value, verified file |
+| T10 | Verify permissions across hosted, proxy, and group | Each operation succeeds only on the granted repository and scope | Permission matrix and access logs |
 
-Không buộc mọi lỗi chính sách phải trả về cùng một mã HTTP. Hãy xác định hành vi kỳ vọng dựa trên cấu hình Nexus, phiên bản, realm và client; lưu cả response body đã loại bỏ thông tin nhạy cảm. Một số hệ thống có thể che giấu sự tồn tại của tài nguyên hoặc trả mã khác để tránh tiết lộ thông tin.
+Do not force every policy error to return the same HTTP status code. Determine expected behavior based on the Nexus configuration, version, realm, and client; store response bodies with sensitive information redacted. Some systems may conceal resource existence or return a different status code to avoid information disclosure.
 
-## 3. Chuẩn bị dữ liệu và môi trường test
+## 3. Prepare test data and environment
 
-### Dùng repository và namespace thử nghiệm riêng
+### Use dedicated test repositories and namespaces
 
-Tạo hoặc chọn hosted repository chuyên dùng cho kiểm chứng, ví dụ `maven-verification`, `npm-verification` và `docker-verification`. Repository tải nên là group riêng, ví dụ `maven-verification-group`, có chứa hosted test và proxy cần thiết. Cấu hình repository test gần với production về format, quyền và deployment policy để kết quả có ý nghĩa.
+Create or select dedicated hosted repositories for verification, such as `maven-verification`, `npm-verification`, and `docker-verification`. The download repository should be a dedicated group, such as `maven-verification-group`, containing the test hosted repository and required proxies. Configure test repositories close to production in format, permissions, and deployment policy so results are meaningful.
 
-Không upload test artifact vào namespace phát hành thật. Dùng groupId/package scope/image name dành riêng cho test và version duy nhất theo mỗi lần chạy, chẳng hạn thêm build number hoặc commit ID. Việc này tránh xung đột giữa các job chạy đồng thời và không phụ thuộc vào redeploy.
+Do not upload test artifacts into real release namespaces. Use a dedicated test groupId/package scope/image name and a unique version per run, such as appending a build number or commit ID. This avoids collisions between concurrent jobs and avoids depending on redeploy.
 
-Chuẩn bị hai danh tính:
+Prepare two identities:
 
-- **Publisher:** có quyền upload vào hosted test repository và quyền đọc cần thiết để kiểm chứng.
-- **Consumer:** chỉ có quyền đọc từ group/proxy; không có quyền upload hoặc delete.
+- **Publisher:** has upload permission on the test hosted repository and read permission needed for verification.
+- **Consumer:** has read-only permission on the group/proxy; has no upload or delete permissions.
 
-Nếu cần test từ chối, dùng một danh tính thứ ba không có quyền publish hoặc một token test được cấu hình rõ. Không cố tình dùng tài khoản quản trị để chạy toàn bộ test vì sẽ che giấu lỗi thiếu privilege của service account thực tế.
+If negative permission tests are needed, use a third identity without publish permissions or a clearly configured test token. Avoid intentionally using an administrator account to run the entire suite, as that masks missing privileges on real service accounts.
 
-### Quản lý secret và dữ liệu thử nghiệm
+### Manage secrets and test data
 
-Credential phải lấy từ secret store của CI. Không đặt token, mật khẩu hoặc header `Authorization` trực tiếp trong script, log, URL hay tham số được lưu trong artifact pipeline. Hạn chế quyền đọc file cấu hình tạm và xóa file chứa secret sau khi job kết thúc.
+Credentials must be retrieved from the CI secret store. Do not place tokens, passwords, or `Authorization` headers directly in scripts, logs, URLs, or parameters saved in pipeline artifacts. Restrict read permissions on temporary configuration files and remove files containing secrets after the job finishes.
 
-Mỗi lần chạy cần ghi nhận:
+Each run should record:
 
-- Commit/build ID và thời điểm chạy.
-- Nexus endpoint, repository name và format.
-- Phiên bản Maven/npm/Docker client.
-- Danh tính service account, không ghi secret.
-- Tọa độ hoặc image tag/digest thử nghiệm.
-- Kết quả upload, download, status, checksum và request/correlation ID nếu có.
+- Commit/build ID and execution timestamp.
+- Nexus endpoint, repository name, and format.
+- Maven/npm/Docker client version.
+- Service account identity, without logging secrets.
+- Test coordinates or image tag/digest.
+- Upload result, download result, status, checksum, and request/correlation ID if available.
 
-Đặt TTL hoặc cleanup policy cho dữ liệu test. Cleanup nên nhắm đúng namespace và phiên bản do job tạo, có kiểm tra trước khi xóa. Không dùng thao tác delete trong test cơ bản nếu quyền xóa không thuộc yêu cầu của service account.
+Set a TTL or cleanup policy for test data. Cleanup should target only the namespace and versions created by the job, with verification before deletion. Do not use delete operations in basic tests if delete permission is not required for the service account.
 
-## 4. Kiểm tra Maven
+## 4. Maven verification
 
-### Kiểm tra upload lên hosted repository
+### Test upload to the hosted repository
 
-Tạo một artifact thử nghiệm nhỏ, có tọa độ duy nhất, ví dụ:
+Create a small test artifact with unique coordinates, for example:
 
 ```text
 groupId:    com.example.nexuscheck
@@ -87,46 +87,46 @@ version:    1.0.0-ci.12345
 packaging:  jar
 ```
 
-Có thể dùng Maven Deploy Plugin để publish một file JAR và POM lên hosted repository:
+You can use the Maven Deploy Plugin to publish a JAR and POM to the hosted repository:
 
 ```bash
 mvn deploy:deploy-file -DgroupId=com.example.nexuscheck -DartifactId=upload-smoke -Dversion=1.0.0-ci.12345 -Dpackaging=jar -Dfile=target/upload-smoke.jar -DgeneratePom=true -DrepositoryId=nexus-verification -Durl=https://nexus.example.com/repository/maven-verification/
 ```
 
-Trong `settings.xml`, khai báo `<server><id>nexus-verification</id></server>` cùng credential lấy từ secret CI. Đảm bảo phiên bản Maven Deploy Plugin được quản lý và có thể tải qua repository plugin đã cấu hình. Thay tọa độ, file và URL ví dụ bằng giá trị test của môi trường.
+In `settings.xml`, declare `<server><id>nexus-verification</id></server>` with credentials sourced from CI secrets. Ensure the Maven Deploy Plugin version is managed and downloadable through the configured plugin repository. Replace the example coordinates, file, and URL with your environment's test values.
 
-Kết quả upload phải bao gồm phản hồi thành công từ client và artifact xuất hiện tại hosted repository. Kiểm tra cả POM và JAR, không chỉ kiểm tra file chính. Nếu publish release, dùng version mới cho mỗi lần chạy; nếu kiểm tra snapshot, kiểm tra thêm metadata snapshot và hành vi cập nhật đúng với snapshot policy.
+The upload result must include a success response from the client and the artifact appearing in the hosted repository. Verify both the POM and the JAR, not just the primary file. When publishing a release, use a new version for each run; when testing a snapshot, also verify snapshot metadata and update behavior matching the snapshot policy.
 
-### Kiểm tra download qua group repository
+### Test download through the group repository
 
-Thực hiện download bằng một local repository Maven mới để tránh artifact cũ trong `~/.m2` làm test thành công giả:
+Perform the download using a fresh Maven local repository to prevent stale artifacts in `~/.m2` from causing a false pass:
 
 ```bash
 mvn -Dmaven.repo.local=/tmp/m2-nexus-verification org.apache.maven.plugins:maven-dependency-plugin:3.7.1:get -Dartifact=com.example.nexuscheck:upload-smoke:1.0.0-ci.12345 -Dtransitive=false
 ```
 
-Đảm bảo Maven settings đang mirror repository tải về endpoint group thử nghiệm. Kiểm tra request log của Nexus để xác nhận artifact được phục vụ qua group, và kiểm tra file JAR/POM trong local repository tạm. Nếu test chỉ tải trực tiếp từ hosted URL, nó chưa xác minh được đường đi mà consumer thực tế sử dụng.
+Ensure Maven settings mirror download repositories to the verification group endpoint. Check Nexus request logs to confirm the artifact was served through the group, and inspect the JAR/POM files in the temporary local repository. If a test only downloads directly from the hosted URL, it has not verified the path used by real consumers.
 
-Để kiểm tra nội dung, tính SHA-256 của file gốc trước upload và file tải về sau đó:
+To verify content, compute SHA-256 on the original file before upload and on the downloaded file afterward:
 
 ```bash
 sha256sum target/upload-smoke.jar
 sha256sum /tmp/m2-nexus-verification/com/example/nexuscheck/upload-smoke/1.0.0-ci.12345/upload-smoke-1.0.0-ci.12345.jar
 ```
 
-Hai giá trị phải giống nhau. Trên Windows có thể dùng `Get-FileHash -Algorithm SHA256`. Lưu ý file cần so sánh là đúng artifact được upload, không phải file được build lại lần nữa.
+Both values must match. On Windows, you can use `Get-FileHash -Algorithm SHA256`. Note that the files being compared must be the exact artifact uploaded, not a file rebuilt a second time.
 
-### Kiểm tra proxy và quyền
+### Test proxy and permissions
 
-Chọn một dependency Maven đã được phép tải từ upstream, nhưng không dùng dependency không ổn định hoặc bị thay đổi thường xuyên làm fixture. Tải nó qua group và xác nhận log proxy cho thấy Nexus truy cập upstream khi cần. Sau đó thử với consumer chỉ có quyền read. Dùng publisher để xác nhận upload vào hosted test hoạt động; dùng consumer để xác nhận upload bị từ chối.
+Select a Maven dependency already allowed from upstream, avoiding unstable or frequently changing dependencies as fixtures. Download it through the group and verify proxy logs show Nexus contacting upstream when needed. Next, test with a read-only consumer. Use the publisher to confirm uploads to the test hosted repository succeed; use the consumer to confirm uploads are denied.
 
-## 5. Kiểm tra npm
+## 5. npm verification
 
-### Cấu hình registry và scope
+### Configure registry and scope
 
-Xác định endpoint npm hosted để publish và endpoint group/proxy để cài package. Với package scoped, kiểm tra cấu hình scope trỏ đúng URL Nexus. File `.npmrc` có thể chứa token, vì vậy tạo nó trong workspace tạm và lấy token từ secret store.
+Identify the npm hosted endpoint for publishing and the group/proxy endpoint for installing packages. For scoped packages, verify the scope configuration points to the right Nexus URL. Since `.npmrc` may contain tokens, create it in a temporary workspace and retrieve tokens from the secret store.
 
-Ví dụ cấu hình publish cho job:
+Example publish configuration for a job:
 
 ```ini
 registry=https://nexus.example.com/repository/npm-verification/
@@ -134,21 +134,21 @@ registry=https://nexus.example.com/repository/npm-verification/
 always-auth=true
 ```
 
-Đường dẫn xác thực trong `.npmrc` phải khớp host và path của registry endpoint. Với download qua group, dùng URL group làm `registry` cho consumer và cấu hình token đọc tương ứng nếu repository yêu cầu xác thực. Không dùng token publish trong pipeline chỉ cài dependency.
+The authentication path in `.npmrc` must match the host and path of the registry endpoint. For downloads through a group, use the group URL as `registry` for the consumer and configure the corresponding read token if the repository requires authentication. Do not use a publish token in pipelines that only install dependencies.
 
-### Kiểm tra upload package
+### Test package upload
 
-Chuẩn bị package thử nghiệm với tên và version duy nhất, ví dụ `@nexus-check/smoke-12345@1.0.0`. Kiểm tra `name`, `version` và nội dung trong `package.json`, sau đó publish vào hosted npm repository:
+Prepare a test package with a unique name and version, such as `@nexus-check/smoke-12345@1.0.0`. Verify `name`, `version`, and contents in `package.json`, then publish to the hosted npm repository:
 
 ```bash
 npm publish --registry=https://nexus.example.com/repository/npm-verification/
 ```
 
-Client phải báo publish thành công. Xác nhận metadata của package xuất hiện trong hosted repository bằng giao diện hoặc lệnh đọc metadata phù hợp. Không tái sử dụng version cũ nếu deployment policy không cho phép thay thế.
+The client must report a successful publish. Confirm package metadata appears in the hosted repository via the UI or an appropriate metadata read command. Do not reuse an old version if the deployment policy prohibits replacement.
 
-### Kiểm tra download và integrity
+### Test download and integrity
 
-Tạo thư mục test mới, không có `node_modules` và dùng cache npm tạm:
+Create a fresh test directory without `node_modules` and use a temporary npm cache:
 
 ```bash
 npm view @nexus-check/smoke-12345@1.0.0 --registry=https://nexus.example.com/repository/npm-verification-group/
@@ -156,17 +156,17 @@ npm view @nexus-check/smoke-12345@1.0.0 --registry=https://nexus.example.com/rep
 npm pack @nexus-check/smoke-12345@1.0.0 --registry=https://nexus.example.com/repository/npm-verification-group/ --cache=/tmp/npm-nexus-verification-cache
 ```
 
-Kiểm tra tarball được tạo và log Nexus ghi nhận request tới group repository. `npm pack` giúp kiểm tra lấy tarball cụ thể; để xác minh luồng cài dependency, tạo một project thử nghiệm có dependency này rồi chạy `npm install` hoặc `npm ci` với registry group và cache mới. So sánh `integrity` trong lockfile hoặc metadata với tarball nhận được.
+Check the generated tarball and verify Nexus logs record the request to the group repository. `npm pack` verifies fetching a specific tarball; to verify the full dependency install flow, create a test project declaring this dependency and run `npm install` or `npm ci` against the group registry with a fresh cache. Compare `integrity` in the lockfile or metadata against the received tarball.
 
-Nếu `npm view` thành công nhưng `npm pack` thất bại, metadata có thể đã có nhưng tarball không tải được hoặc URL tarball trong metadata không phù hợp với endpoint hiện tại. Kiểm tra URL trả về, quyền đọc và log proxy; không kết luận package đã sẵn sàng chỉ từ metadata.
+If `npm view` succeeds but `npm pack` fails, metadata may exist while the tarball cannot be downloaded or the tarball URL in metadata does not match the current endpoint. Check the returned URL, read permissions, and proxy logs; do not conclude a package is ready based solely on metadata.
 
-## 6. Kiểm tra Docker registry
+## 6. Docker registry verification
 
-Docker sử dụng registry connector có thể chạy trên port riêng. Xác định đúng hostname/port cho Docker client; không mặc định URL giao diện web Nexus là registry endpoint.
+Docker uses a registry connector that may run on a separate port. Identify the exact hostname/port for the Docker client; do not assume the Nexus web UI URL is the registry endpoint.
 
-### Kiểm tra login và push
+### Test login and push
 
-Tạo image thử nghiệm nhỏ, dùng tag duy nhất:
+Build a small test image using a unique tag:
 
 ```bash
 docker build -t nexus.example.com:18443/verification/smoke:ci-12345 .
@@ -174,59 +174,59 @@ docker login nexus.example.com:18443
 docker push nexus.example.com:18443/verification/smoke:ci-12345
 ```
 
-Trong CI, truyền password qua stdin hoặc cơ chế credential helper thay vì ghi trực tiếp vào lệnh hay log. Ví dụ:
+In CI, pass passwords via stdin or a credential helper rather than placing them directly in commands or logs. For example:
 
 ```bash
 printf '%s' "$NEXUS_DOCKER_PASSWORD" | docker login nexus.example.com:18443 --username "$NEXUS_DOCKER_USER" --password-stdin
 ```
 
-Đảm bảo publisher có quyền push vào Docker hosted repository và repository cho phép tag theo policy. Kiểm tra push thành công qua response client và log của Nexus. Không dùng tag phát hành thật cho smoke test.
+Ensure the publisher has push permission on the Docker hosted repository and that the repository allows the tag per policy. Verify push success via the client response and Nexus logs. Do not use real release tags for smoke tests.
 
-### Kiểm tra pull và digest
+### Test pull and digest
 
-Sau khi push, kéo image qua Docker group/proxy endpoint mà workload sẽ dùng:
+After pushing, pull the image through the Docker group/proxy endpoint that workloads will use:
 
 ```bash
 docker pull nexus.example.com:18444/verification/smoke:ci-12345
 docker image inspect nexus.example.com:18444/verification/smoke:ci-12345
 ```
 
-Đối chiếu digest được registry trả về với digest của image đã push. Có thể dùng `docker buildx imagetools inspect` để xem manifest và digest từ registry nếu client/plugin phù hợp. Với image đa kiến trúc, kiểm tra manifest list và từng platform cần triển khai; việc pull thành công trên một kiến trúc không chứng minh mọi platform đều có layer cần thiết.
+Compare the digest returned by the registry with the digest of the pushed image. You can use `docker buildx imagetools inspect` to inspect the manifest and digest from the registry if the client/plugin supports it. For multi-architecture images, verify the manifest list and every required deployment platform; pulling successfully on one architecture does not prove every platform has its required layers.
 
-Để xác minh nội dung độc lập với tag có thể thay đổi, lưu digest và thực hiện pull bằng digest khi endpoint hỗ trợ. Ghi nhận digest từ kết quả registry/client và đảm bảo các node runtime có thể truy cập cùng endpoint.
+To verify content independently of mutable tags, record the digest and pull by digest when the endpoint supports it. Record the digest from registry/client output and ensure runtime nodes can reach the same endpoint.
 
-## 7. Kiểm tra âm và kiểm soát quyền
+## 7. Negative testing and access control
 
-Kiểm tra âm xác nhận Nexus từ chối đúng thao tác. Thực hiện trong repository test và dùng account riêng:
+Negative tests confirm that Nexus properly rejects disallowed operations. Run them in test repositories using dedicated accounts:
 
-| Trường hợp | Cách thử | Kết quả cần xác nhận |
+| Scenario | How to test | What to confirm |
 |---|---|---|
-| Credential sai hoặc hết hạn | Gọi endpoint bằng token test không hợp lệ | Client không được xác thực; ghi status/challenge và log xác định principal |
-| Consumer chỉ có quyền read | Thử upload một artifact mới bằng consumer | Upload bị từ chối, trong khi download hợp lệ vẫn thành công |
-| Repository không cho redeploy | Upload lại cùng tọa độ/version đã publish | Nexus từ chối theo deployment policy và artifact gốc vẫn nguyên vẹn |
-| Artifact không tồn tại | Download một tọa độ/path ngẫu nhiên trong namespace test | Nhận phản hồi không tìm thấy phù hợp; không nhầm với lỗi xác thực hoặc kết nối |
-| Sai repository/format | Dùng endpoint sai có kiểm soát | Request bị từ chối hoặc không tìm thấy; log cho thấy endpoint thực tế |
+| Invalid or expired credentials | Call the endpoint with an invalid test token | Client is not authenticated; record status/challenge and log identifying the principal |
+| Read-only consumer | Attempt to upload a new artifact as the consumer | Upload is denied while valid downloads still succeed |
+| Repository with redeploy disabled | Re-upload the same published coordinates/version | Nexus rejects per deployment policy and the original artifact remains intact |
+| Nonexistent artifact | Download a random coordinate/path in the test namespace | Receives an appropriate not-found response; not confused with auth or connection errors |
+| Wrong repository/format | Use an incorrect endpoint in a controlled test | Request is rejected or not found; logs show the actual endpoint hit |
 
-Không chạy kiểm tra sai credential với tài khoản quản trị đang dùng cho tác vụ khác; không thử redeploy lên artifact phát hành thật; không dùng thao tác xóa để chứng minh quyền nếu không có phê duyệt. Nếu hệ thống dùng reverse proxy hoặc SSO, response có thể được tạo ở lớp trước Nexus. Đối chiếu log để biết thành phần từ chối.
+Do not run invalid-credential tests with an administrative account used for other tasks; do not attempt redeploy against real release artifacts; do not use delete operations to prove permissions without approval. If a reverse proxy or SSO sits in front of Nexus, responses may be generated by that upstream layer. Cross-check logs to identify which component rejected the request.
 
-Một kiểm tra quyền tốt cũng xác minh các ranh giới: consumer đọc được group, publisher ghi được hosted, consumer không ghi được hosted, và người dùng không được cấp quyền quản trị không thể thay đổi cấu hình repository. Chỉ kiểm tra thao tác thành công bằng tài khoản admin sẽ không chứng minh mô hình quyền hoạt động đúng.
+A thorough permission check also verifies boundaries: consumers can read from the group, publishers can write to hosted, consumers cannot write to hosted, and non-administrative users cannot alter repository settings. Testing only positive operations with an admin account does not prove the permission model works properly.
 
-## 8. Tích hợp bộ kiểm tra vào CI/CD
+## 8. Integrate the test suite into CI/CD
 
-Tổ chức các bước theo thứ tự để lỗi được phát hiện ở lớp gần nhất:
+Order steps so failures are detected at the nearest layer:
 
-1. **Preflight:** kiểm tra DNS/TLS tới Nexus, xác nhận endpoint và lấy credential từ secret store.
-2. **Upload smoke artifact:** publisher tạo artifact/package/image có tên hoặc version duy nhất và publish vào repository test hosted.
-3. **Download qua consumer path:** dùng consumer và endpoint group/proxy giống cấu hình build/runtime.
-4. **Integrity:** so sánh SHA-256, npm integrity hoặc Docker digest với giá trị tạo trước khi upload.
-5. **Permission checks:** chạy các phép thử âm trong job kiểm chứng quyền riêng; không bắt buộc mọi build ứng dụng đều phải thử sai credential.
-6. **Evidence:** lưu status, tọa độ, URL đã loại secret, checksum/digest, request ID và thời gian.
-7. **Cleanup:** dọn đúng dữ liệu test theo namespace/version do job tạo và retention đã cấu hình.
+1. **Preflight:** check DNS/TLS to Nexus, confirm endpoints, and fetch credentials from the secret store.
+2. **Upload smoke artifact:** publisher creates an artifact/package/image with a unique name or version and publishes it to the test hosted repository.
+3. **Download via consumer path:** use the consumer identity and the group/proxy endpoint matching build/runtime configuration.
+4. **Integrity:** compare SHA-256, npm integrity, or Docker digest against the pre-upload value.
+5. **Permission checks:** run negative checks in a dedicated permission verification job; not every application build needs to test invalid credentials.
+6. **Evidence:** store status, coordinates, redacted URLs, checksum/digest, request ID, and timestamps.
+7. **Cleanup:** remove only job-created test data according to namespace/version and configured retention.
 
-Ví dụ điều kiện pass cho một format:
+Example pass condition for a format:
 
 ```text
-PASS nếu:
+PASS if:
   upload_to_hosted == success
   download_from_group == success
   downloaded_integrity == uploaded_integrity
@@ -234,32 +234,32 @@ PASS nếu:
   nexus_request_log_contains_expected_requests == true
 ```
 
-Không đánh dấu pass chỉ vì lệnh upload trả mã 0. Cần hoàn thành download và xác minh nội dung. Với pipeline kiểm tra định kỳ, nên chạy đủ bộ test sau khi nâng cấp Nexus, thay đổi quyền, thay đổi reverse proxy/TLS, sửa repository group hoặc cập nhật client. Các smoke test nhẹ có thể chạy thường xuyên hơn, còn kiểm tra âm và kiểm tra cleanup nên chạy trong lịch riêng để tránh tạo tải hoặc tác động không cần thiết.
+Do not mark a run as passed solely because the upload command returned exit code 0. Downloads and content verification must complete. For periodic verification pipelines, run the full suite after Nexus upgrades, permission changes, reverse proxy/TLS changes, repository group edits, or client updates. Lightweight smoke tests can run more frequently, while negative and cleanup tests should run on a separate schedule to avoid unnecessary load or side effects.
 
-## 9. Xử lý lỗi thường gặp trong bộ kiểm tra
+## 9. Common troubleshooting in the test suite
 
-| Dấu hiệu | Khả năng nguyên nhân | Cách điều tra |
+| Symptom | Likely cause | How to investigate |
 |---|---|---|
-| Upload thất bại nhưng download thành công | Consumer endpoint đang đúng; publisher thiếu quyền hoặc dùng sai hosted URL | Kiểm tra credential, role/privilege, server ID, deployment policy và repository format |
-| Upload thành công nhưng download qua group thất bại | Hosted chưa nằm trong group, sai member order/path hoặc consumer thiếu quyền | Kiểm tra group membership, URL client và privilege đọc |
-| Metadata npm có nhưng tarball không tải được | Tarball chưa có, URL tarball sai hoặc proxy/upstream lỗi | Kiểm tra metadata dist/tarball, request log và content của hosted/proxy |
-| Docker push được nhưng pull từ group thất bại | Group/connector khác endpoint, thiếu quyền pull hoặc manifest/layer chưa sẵn sàng | Kiểm tra connector, repository group, digest và log manifest/blob |
-| Hash tải về không khớp | Artifact bị thay đổi, tải nhầm version/path hoặc dữ liệu không toàn vẹn | Dừng phát hành, giữ bằng chứng, kiểm tra tọa độ/digest và log; không tự động chấp nhận file |
-| Test pass trên máy developer nhưng fail trên CI | Khác settings, `.npmrc`, Docker credential helper, cache hoặc biến môi trường | So sánh user, cấu hình thực tế, network route và phiên bản client của runner |
+| Upload fails but download succeeds | Consumer endpoint is valid; publisher lacks permissions or uses the wrong hosted URL | Check credentials, roles/privileges, server ID, deployment policy, and repository format |
+| Upload succeeds but download via group fails | Hosted repo is missing from the group, wrong member order/path, or consumer lacks permissions | Check group membership, client URL, and read privileges |
+| npm metadata exists but tarball fails to download | Tarball missing, wrong tarball URL, or proxy/upstream failure | Check dist/tarball metadata, request logs, and hosted/proxy contents |
+| Docker push succeeds but pull from group fails | Group/connector uses a different endpoint, missing pull permissions, or manifest/layers unavailable | Check connector, repository group, digest, and manifest/blob logs |
+| Downloaded hash mismatch | Artifact altered, wrong version/path downloaded, or corrupted data | Halt release, preserve evidence, check coordinates/digest and logs; do not auto-accept the file |
+| Test passes on developer machine but fails in CI | Different settings, `.npmrc`, Docker credential helper, cache, or environment variables | Compare user, effective configuration, network route, and runner client version |
 
-Khi checksum hoặc digest không khớp, coi đây là lỗi nghiêm trọng về tính toàn vẹn. Không tiếp tục publish artifact phụ thuộc vào dữ liệu sai; giữ lại hash, request ID và log để điều tra. Nếu nguyên nhân là tải nhầm phiên bản, sửa tọa độ hoặc endpoint rồi chạy lại từ đầu với artifact thử nghiệm mới.
+When a checksum or digest mismatch occurs, treat it as a critical integrity failure. Do not proceed with publishing artifacts that depend on corrupted data; retain hashes, request IDs, and logs for investigation. If the cause was downloading the wrong version, fix the coordinates or endpoint and re-run from scratch with a fresh test artifact.
 
-## 10. Tiêu chí hoàn tất và báo cáo
+## 10. Completion criteria and reporting
 
-Bộ kiểm tra được xem là có thể vận hành khi mỗi format đang sử dụng có:
+The test suite is considered operational when each used format has:
 
-- Endpoint upload hosted và endpoint download group/proxy được ghi rõ.
-- Publisher và consumer riêng với quyền tối thiểu.
-- Test upload, download, integrity và các trường hợp từ chối theo policy.
-- Artifact test có định danh duy nhất, retention và cleanup có kiểm soát.
-- Log đủ để truy vết request mà không chứa secret.
-- Kết quả CI phân biệt rõ lỗi xác thực, phân quyền, repository/path, policy, upstream và lỗi máy chủ.
+- Documented hosted upload endpoints and group/proxy download endpoints.
+- Separate publisher and consumer identities with least privilege.
+- Upload, download, integrity, and policy rejection tests.
+- Uniquely identified test artifacts with controlled retention and cleanup.
+- Sufficient logging to trace requests without exposing secrets.
+- CI reporting that clearly distinguishes authentication, authorization, repository/path, policy, upstream, and server errors.
 
-Báo cáo mỗi lần chạy nên nêu format, repository, phiên bản client, build ID, tọa độ/tag/digest, kết quả từng test, hash mong đợi/thực tế, request ID và liên kết tới log đã được lọc dữ liệu nhạy cảm. Theo dõi xu hướng thời gian upload/download và tỷ lệ lỗi để phát hiện suy giảm trước khi pipeline phát hành bị ảnh hưởng.
+Each run report should include format, repository, client version, build ID, coordinates/tag/digest, per-test results, expected/actual hashes, request ID, and links to sanitized logs. Track upload/download duration trends and error rates to catch degradation before release pipelines are impacted.
 
-Với Sonatype Nexus Repository, kiểm chứng end-to-end phải đi qua đúng hosted, proxy hoặc group repository mà pipeline thực tế sử dụng. Một lần upload thành công chỉ xác nhận publisher ghi được dữ liệu; chỉ khi consumer tải lại đúng nội dung và các kiểm tra quyền/tính toàn vẹn đạt yêu cầu, luồng phân phối artifact mới có bằng chứng vận hành đầy đủ.
+With Sonatype Nexus Repository, end-to-end verification must exercise the exact hosted, proxy, or group repositories used by real pipelines. A single successful upload only proves the publisher can write data; only when the consumer retrieves the exact content and permission/integrity checks pass is there full operational evidence for the artifact distribution flow.

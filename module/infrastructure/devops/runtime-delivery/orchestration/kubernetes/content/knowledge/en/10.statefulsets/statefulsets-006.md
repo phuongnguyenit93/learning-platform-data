@@ -1,35 +1,35 @@
-# Mở rộng, thu nhỏ và quản lý vòng đời PVC theo chính sách
+# Scaling Up, Scaling Down, and Policy-Driven PVC Lifecycle Management
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, người học tìm hiểu cơ chế điều phối Kubernetes từ Pod, Deployment, Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; đồng thời thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload theo **trạng thái mong muốn** và nguyên tắc **vận hành an toàn**.
+In module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, learners explore Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling; while practicing deploying, updating, monitoring, and troubleshooting workloads based on **desired state** and **safe operations** principles.
 
-Ở chương **StatefulSet**, bài này tập trung vào tình huống rất dễ gây mất dữ liệu: **tăng hoặc giảm số replica của StatefulSet có volume riêng cho từng Pod**. Sau bài học, bạn có thể:
+Within the **StatefulSet** chapter, this lesson focuses on a scenario highly prone to data loss: **increasing or decreasing the replica count of a StatefulSet with per-Pod volumes**. After this lesson, you will be able to:
 
-1. Giải thích vì sao StatefulSet duy trì tên Pod, ordinal và danh tính mạng ổn định khi scale.
-2. Dự đoán thứ tự tạo/xóa Pod với `OrderedReady` và ảnh hưởng của `Parallel`.
-3. Phân biệt vòng đời **Pod**, **PersistentVolumeClaim (PVC)**, **PersistentVolume (PV)** và dữ liệu trên storage backend.
-4. Cấu hình `persistentVolumeClaimRetentionPolicy` bằng `whenScaled` và `whenDeleted`, hiểu rõ mặc định `Retain` và hệ quả khi chọn `Delete`.
-5. Thực hành scale up/down, giữ và tái sử dụng PVC, đồng thời chẩn đoán các lỗi `Pending`, PVC không `Bound` hoặc Pod không `Ready`.
-6. Lập checklist bảo vệ dữ liệu, backup, quorum và quyền thao tác trước một đợt thu nhỏ workload stateful.
+1. Explain why StatefulSet preserves Pod names, ordinals, and stable network identities when scaling.
+2. Predict Pod creation/deletion order under `OrderedReady` and the effect of `Parallel`.
+3. Distinguish the lifecycles of **Pods**, **PersistentVolumeClaims (PVCs)**, **PersistentVolumes (PVs)**, and data on the storage backend.
+4. Configure `persistentVolumeClaimRetentionPolicy` using `whenScaled` and `whenDeleted`, understanding the `Retain` default and consequences of selecting `Delete`.
+5. Practice scaling up/down, retaining and reusing PVCs, and diagnosing `Pending`, unbound PVC, or unready Pod errors.
+6. Build a checklist protecting data, backups, quorum, and permissions before scaling down a stateful workload.
 
-> **Cảnh báo quan trọng:** Scale down có thể chấm dứt tiến trình đang sở hữu dữ liệu; chính sách `Delete` có thể làm mất PVC và, tùy `reclaimPolicy` của PV/CSI, mất cả dữ liệu thật. Chỉ chạy lệnh có khả năng xóa storage trong **cluster lab với dữ liệu có thể bỏ**. `StatefulSet` không tự quản lý replication, leader election, backup hay nhất quán của database.
+> **Important warning:** Scaling down can terminate processes owning data; a `Delete` policy can delete PVCs and—depending on PV/CSI `reclaimPolicy`—destroy real data. Only run commands capable of deleting storage in a **lab cluster with disposable data**. `StatefulSet` does not automatically manage database replication, leader election, backups, or consistency.
 
-## 1. Vì sao StatefulSet khác Deployment khi scale?
+## 1. Why Does StatefulSet Differ from Deployment When Scaling?
 
-`Deployment` thường quản lý các Pod tương đối thay thế được cho nhau thông qua ReplicaSet. `StatefulSet` quản lý trực tiếp một tập Pod có **danh tính ổn định**: mỗi Pod gắn với một **ordinal** (số thứ tự), tên cố định và, khi cấu hình `volumeClaimTemplates`, một PVC riêng.
+`Deployment` manages largely interchangeable Pods via ReplicaSets. `StatefulSet` directly manages a set of Pods with **stable identity**: each Pod has an **ordinal** (index), a fixed name, and—when `volumeClaimTemplates` is configured—its own PVC.
 
-Giả sử StatefulSet có tên `web`, trong namespace `stateful-lab` và số replica bằng 3, với ordinal bắt đầu từ 0:
+Suppose a StatefulSet named `web` in namespace `stateful-lab` has 3 replicas with ordinals starting from 0:
 
-| Ordinal | Tên Pod | Tên PVC từ template `data` | Danh tính DNS điển hình |
+| Ordinal | Pod Name | PVC Name from `data` Template | Typical DNS Identity |
 | --- | --- | --- | --- |
 | 0 | `web-0` | `data-web-0` | `web-0.web-headless.stateful-lab.svc.cluster.local` |
 | 1 | `web-1` | `data-web-1` | `web-1.web-headless.stateful-lab.svc.cluster.local` |
 | 2 | `web-2` | `data-web-2` | `web-2.web-headless.stateful-lab.svc.cluster.local` |
 
-Ví dụ này giả sử Service headless tên `web-headless`, tên miền cluster mặc định `cluster.local` và không thay đổi `spec.ordinals.start`. Kubernetes hỗ trợ cấu hình ordinal bắt đầu khác 0 trên những phiên bản có tính năng tương ứng; khi đó hãy tính dải ordinal thực tế thay vì luôn mặc định bắt đầu tại 0.
+This example assumes a headless Service named `web-headless`, default cluster domain `cluster.local`, and unmodified `spec.ordinals.start`. Kubernetes supports configuring a non-zero starting ordinal on versions offering that feature; in such cases, calculate the actual ordinal range rather than always assuming it begins at 0.
 
-**Danh tính ổn định không có nghĩa một tiến trình hoặc địa chỉ IP không bao giờ thay đổi.** Pod `web-1` có thể bị tạo lại trên node khác và nhận Pod IP mới, nhưng vẫn mang tên `web-1` và có thể được gắn lại cùng PVC `data-web-1` nếu hạ tầng storage cho phép.
+**Stable identity does not mean a process or IP address never changes.** Pod `web-1` may be recreated on another node and receive a new Pod IP, yet retain the name `web-1` and reattach the same PVC `data-web-1` if storage infrastructure allows.
 
 ```mermaid
 flowchart TB
@@ -49,29 +49,29 @@ flowchart TB
     H -.-> P2
 ```
 
-StatefulSet controller tạo/duy trì Pod theo ordinal, **không tạo ReplicaSet** để giữ lịch sử như Deployment. Khi cần thay Pod theo một template mới, StatefulSet dùng `updateStrategy` riêng; chủ đề ở đây là scale và lưu trữ, nhưng rollout vẫn có thể tác động đến Pod và tính sẵn sàng.
+The StatefulSet controller creates and maintains Pods by ordinal **without creating ReplicaSets** to track history as Deployment does. When replacing Pods for a new template, StatefulSet uses its own `updateStrategy`; our focus here is scaling and storage, though rollouts still affect Pods and availability.
 
-## 2. Ba lớp vòng đời: Pod, PVC và PV
+## 2. Three Lifecycle Layers: Pod, PVC, and PV
 
-Trước khi đặt chính sách xóa, phải phân biệt đối tượng nào đang được quản lý:
+Before setting deletion policies, distinguish which object is being managed:
 
-- **Pod** chạy ứng dụng, có thể được thay thế khi scale, reschedule, rollout hoặc xảy ra lỗi. Khi Pod bị xóa, tiến trình và filesystem tạm của Pod không còn.
-- **PVC** là yêu cầu sử dụng storage trong một namespace. StatefulSet có thể sinh PVC từ `volumeClaimTemplates` với tên gắn ordinal, ví dụ `data-web-2`.
-- **PV** là tài nguyên cluster-scoped đại diện volume được cấp phát hoặc quản lý. PVC thường bind với một PV; hành vi với volume thật còn phụ thuộc `StorageClass`, CSI driver và `persistentVolumeReclaimPolicy`.
+- **Pod** runs the application and can be replaced during scaling, rescheduling, rollouts, or failures. When a Pod is deleted, its processes and ephemeral filesystem disappear.
+- **PVC** is a namespaced request for storage. StatefulSet can generate PVCs from `volumeClaimTemplates` with ordinal-based names, such as `data-web-2`.
+- **PV** is a cluster-scoped resource representing provisioned or managed storage. A PVC typically binds to a PV; behavior on the real volume also depends on `StorageClass`, the CSI driver, and `persistentVolumeReclaimPolicy`.
 
-| Hành động | Pod | PVC từ volumeClaimTemplates (mặc định) | PV và dữ liệu thật |
+| Action | Pod | PVC from `volumeClaimTemplates` (default) | PV and real data |
 | --- | --- | --- | --- |
-| Xóa một Pod rồi controller tạo lại | Pod mới có cùng tên/ordinal | Thường **giữ nguyên và tái sử dụng** | Giữ theo PVC/PV hiện hữu |
-| Scale từ 3 xuống 1 | `web-2` rồi `web-1` bị chấm dứt theo chính sách quản lý Pod | **Retain** theo mặc định | Không tự xóa chỉ vì Pod giảm |
-| Scale từ 1 trở lại 3 | `web-1`, `web-2` được tạo lại | PVC cũ có thể được gắn lại | Dữ liệu cũ có thể xuất hiện trở lại |
-| Xóa object StatefulSet | Pod được xử lý theo propagation policy | **Retain** theo mặc định | Không tự mất chỉ vì StatefulSet biến mất |
-| Xóa **PVC** | Pod đang dùng volume có thể bị ảnh hưởng | Claim bị xóa theo quy trình API/GC | `Retain` hoặc `Delete` của PV và CSI quyết định bước tiếp theo |
+| Delete one Pod and controller recreates it | New Pod keeps same name/ordinal | Usually **retained and reused** | Retained per existing PVC/PV |
+| Scale from 3 down to 1 | `web-2` then `web-1` terminated per Pod management policy | **Retain** by default | Not automatically deleted just because Pods decreased |
+| Scale from 1 back to 3 | `web-1`, `web-2` recreated | Old PVCs can be reattached | Old data may reappear |
+| Delete StatefulSet object | Pods handled per propagation policy | **Retain** by default | Not automatically lost just because StatefulSet disappeared |
+| Delete **PVC** | Pods using the volume may be impacted | Claim deleted per API/GC workflow | PV `Retain` or `Delete` and CSI determine next steps |
 
-**Điểm cốt lõi:** “Pod đã biến mất” khác hoàn toàn “PVC đã bị xóa”, và “PVC đã bị xóa” cũng khác “dữ liệu trên backend đã bị xóa vật lý”.
+**Core takeaway:** "The Pod is gone" is completely different from "the PVC was deleted," and "the PVC was deleted" is also different from "data on the backend was physically wiped."
 
-### 2.1. volumeClaimTemplates hoạt động như thế nào?
+### 2.1. How Does `volumeClaimTemplates` Work?
 
-Trong `StatefulSet.spec.volumeClaimTemplates`, mỗi entry định nghĩa mẫu PVC. Controller tạo một PVC cho **mỗi ordinal** ứng với mỗi template. Tên PVC được xây từ:
+Inside `StatefulSet.spec.volumeClaimTemplates`, each entry defines a PVC template. The controller creates one PVC for **each ordinal** per template. PVC names follow:
 
 ```text
 <volumeClaimTemplate.metadata.name>-<statefulSet.metadata.name>-<ordinal>
@@ -81,9 +81,9 @@ data-web-1
 data-web-2
 ```
 
-Khác với `spec.volumes[].persistentVolumeClaim.claimName` trỏ đến một PVC có sẵn theo tên, `volumeClaimTemplates` được thiết kế tạo claim riêng cho từng ordinal. Nếu ứng dụng cần dữ liệu độc lập ở mỗi replica, đây là cơ chế thường gặp.
+Unlike `spec.volumes[].persistentVolumeClaim.claimName` pointing to a single pre-existing PVC by name, `volumeClaimTemplates` creates separate claims per ordinal. If an application requires independent storage per replica, this is the standard mechanism.
 
-Ví dụ phần cấu hình:
+Config snippet example:
 
 ```yaml
 spec:
@@ -98,11 +98,11 @@ spec:
             storage: 1Gi
 ```
 
-Nếu không khai báo `storageClassName`, PVC thường dùng **StorageClass mặc định** của cluster khi phù hợp. Cluster lab phải có provisioner/StorageClass thích hợp; nếu không, claim có thể `Pending`. `ReadWriteOnce` cho phép gắn volume đọc/ghi bởi một node tại một thời điểm theo ngữ nghĩa access mode, **không đồng nghĩa chỉ có một Pod có thể truy cập volume trong mọi hoàn cảnh**. Khi cần hạn chế gắn chỉ một Pod và CSI hỗ trợ, đánh giá `ReadWriteOncePod` cùng các yêu cầu tương thích.
+If `storageClassName` is omitted, the PVC generally uses the cluster's **default StorageClass** when applicable. A lab cluster must have an appropriate provisioner/StorageClass; otherwise, claims remain `Pending`. `ReadWriteOnce` permits mounting a volume read-write by one node at a time under access mode semantics, **which does not mean only a single Pod can access the volume in all circumstances**. When single-Pod exclusivity is required and CSI supports it, evaluate `ReadWriteOncePod` and compatibility requirements.
 
-### 2.2. Headless Service và địa chỉ mạng
+### 2.2. Headless Service and Network Addresses
 
-StatefulSet dùng `spec.serviceName` để gắn với một Service thường được khai báo **headless**:
+StatefulSet uses `spec.serviceName` to associate with a Service usually declared **headless**:
 
 ```yaml
 apiVersion: v1
@@ -119,84 +119,84 @@ spec:
       targetPort: 80
 ```
 
-Headless Service cung cấp cơ chế DNS cho những Pod có tên ổn định, nhưng không tự biến các container thành một cluster database nhất quán. Theo cấu hình mặc định, DNS endpoint có thể chịu ảnh hưởng của trạng thái readiness; khi ứng dụng cần peer discovery **trước khi Ready**, cần tìm hiểu `publishNotReadyAddresses` và các rủi ro của việc công bố endpoint chưa sẵn sàng. Tên miền `cluster.local` có thể khác ở cluster tùy chỉnh.
+A headless Service provides DNS for Pods with stable names, yet does not turn containers into a consistent database cluster. Under default settings, DNS endpoints are affected by readiness state; when applications require peer discovery **before Ready**, review `publishNotReadyAddresses` and the risks of publishing unready endpoints. The `cluster.local` domain may vary in custom clusters.
 
-## 3. Scale up: ordinal, thứ tự và readiness
+## 3. Scale-Up: Ordinals, Ordering, and Readiness
 
-Ví dụ `web` có 1 replica (`web-0`) và được scale lên 3:
+Suppose `web` has 1 replica (`web-0`) and scales to 3:
 
 ```bash
 kubectl scale statefulset/web -n stateful-lab --replicas=3
 ```
 
-Với `podManagementPolicy: OrderedReady` (mặc định), StatefulSet thường:
+With `podManagementPolicy: OrderedReady` (default), StatefulSet typically:
 
-1. Đảm bảo `web-0` đang tồn tại và đạt điều kiện cần của controller.
-2. Tạo `web-1`, chờ Pod này ở trạng thái `Running` và `Ready` theo ngữ nghĩa quản lý Pod.
-3. Sau đó tạo `web-2` và chờ tương tự.
+1. Ensures `web-0` exists and satisfies controller conditions.
+2. Creates `web-1`, waiting for it to become `Running` and `Ready` per Pod management semantics.
+3. Then creates `web-2` and waits similarly.
 
 ```text
-Thời gian  ─────────────────────────────────────────────────>
+Time  ──────────────────────────────────────────────────────>
 
-web-0  [Running + Ready]────────────────────────────────────>
-web-1                  [Create → Starting → Ready]───────────>
+web-0  [Running + Ready]─────────────────────────────────────>
+web-1                  [Create → Starting → Ready]────────────>
 web-2                                             [Create → Ready]──>
 ```
 
-Với thứ tự này, nếu `web-1` kẹt vì PVC chưa Bound, image lỗi hoặc readiness probe thất bại, `web-2` có thể **chưa được tạo**. Đó có thể là hệ quả của `OrderedReady` chứ không phải scheduler tự bỏ qua Pod.
+With this ordering, if `web-1` gets stuck because its PVC is not Bound, its image fails, or its readiness probe fails, `web-2` **will not be created yet**. That is an expected consequence of `OrderedReady`, not the scheduler skipping a Pod.
 
-### 3.1. `podManagementPolicy: Parallel` có nghĩa gì?
+### 3.1. What Does `podManagementPolicy: Parallel` Mean?
 
-Khi cấu hình:
+When configured:
 
 ```yaml
 spec:
   podManagementPolicy: Parallel
 ```
 
-Controller được phép tạo/xóa nhiều Pod khi scale mà **không cần chờ** từng Pod trước đạt Running/Ready. Điều này có thể giảm thời gian scale cho ứng dụng mà các replica không có phụ thuộc startup tuần tự.
+The controller may create/delete multiple Pods when scaling **without waiting** for each preceding Pod to become Running/Ready. This can shorten scaling time for applications whose replicas have no sequential startup dependency.
 
-Tuy nhiên:
+However:
 
-- `Parallel` không đảm bảo mọi Pod sẵn sàng cùng lúc, cũng không tự xử lý volume attach hay ràng buộc storage topology.
-- Nó thay đổi **ngữ nghĩa thứ tự trong quản lý Pod khi scale**, không phải lời hứa mọi hành vi rolling update đều trở nên song song theo cùng cách.
-- Không chọn `Parallel` chỉ để “chữa” lỗi readiness. Nếu replica có phụ thuộc thứ tự hoặc leader/follower, thay đổi này có thể làm tình huống phức tạp hơn.
-- `podManagementPolicy` là quyết định tạo StatefulSet cần được thiết kế trước; không nên giả định có thể sửa tùy ý trên một object đang chạy.
+- `Parallel` does not guarantee all Pods become ready simultaneously, nor does it bypass volume attach or storage topology constraints.
+- It alters **Pod management ordering during scaling**, not a promise that all rolling update behaviors become parallel in the same way.
+- Never choose `Parallel` just to "work around" readiness failures. If replicas have sequential or leader/follower dependencies, switching to `Parallel` can complicate failures.
+- `podManagementPolicy` is a StatefulSet creation-time design choice; do not assume you can modify it freely on a running object.
 
-## 4. Scale down: Pod nào biến mất và dữ liệu nằm ở đâu?
+## 4. Scale-Down: Which Pod Disappears and Where Is the Data?
 
-Giả sử StatefulSet `web` có 3 replica với dải ordinal `0,1,2`; lệnh:
+Suppose StatefulSet `web` has 3 replicas across ordinals `0, 1, 2`; the command:
 
 ```bash
 kubectl scale statefulset/web -n stateful-lab --replicas=1
 ```
 
-khi dùng `OrderedReady`, controller giảm từ ordinal cao xuống thấp: **`web-2`, rồi `web-1`**. `web-0` vẫn là replica được giữ lại. Trước khi Pod biến mất, container được cho cơ hội thực hiện quy trình termination có kiểm soát theo `terminationGracePeriodSeconds` và các hook/tín hiệu liên quan.
+under `OrderedReady` causes the controller to remove from highest ordinal to lowest: **`web-2`, then `web-1`**. `web-0` remains as the retained replica. Before each Pod disappears, containers get an opportunity for controlled termination honoring `terminationGracePeriodSeconds` and relevant hooks/signals.
 
-**Không mặc định đây là thao tác dữ liệu an toàn.** Một database ở `web-2` có thể đang là leader hoặc giữ partition/chunk dữ liệu chưa được nhân bản đầy đủ. Kubernetes không tự chuyển shard, đồng bộ transaction, cân bằng replica hay bảo đảm quorum.
+**Do not assume this is automatically data-safe.** A database instance on `web-2` may be the current leader or hold partitions/chunks not yet fully replicated. Kubernetes does not automatically move shards, flush transactions, rebalance replicas, or preserve quorum.
 
-### 4.1. Với chính sách mặc định `Retain`
+### 4.1. Under the Default `Retain` Policy
 
-Khi scale 3 xuống 1, thông thường các PVC `data-web-1` và `data-web-2` **vẫn tồn tại**:
+When scaling from 3 down to 1, PVCs `data-web-1` and `data-web-2` normally **still exist**:
 
 ```bash
 kubectl get pods -n stateful-lab -l app=web-stateful
 kubectl get pvc -n stateful-lab
 ```
 
-Lúc này một claim có thể đang `Bound` dù không có Pod sử dụng. Nếu scale lên lại 3, controller sẽ **tái sử dụng PVC cùng tên** khi claim còn phù hợp, thay vì coi các ordinal ấy là kho dữ liệu hoàn toàn mới.
+At this point a claim may stay `Bound` even with no Pod using it. If scaled back up to 3, the controller **reuses the same-named PVCs** if still valid, rather than treating those ordinals as brand-new data stores.
 
-**Lợi ích:** giảm nguy cơ mất dữ liệu chỉ do điều chỉnh số replica. **Đổi lại:** storage có thể tiếp tục phát sinh chi phí sau khi đã scale down, và dữ liệu cũ có thể không tương thích với phiên bản ứng dụng mới hoặc topology dữ liệu mới.
+**Benefit:** lowers the risk of data loss from simple replica adjustments. **Trade-off:** storage can continue accruing costs after scale-down, and old data may be incompatible with newer application versions or changed data topology.
 
-### 4.2. Đừng nhầm scale với xóa PVC
+### 4.2. Do Not Confuse Scaling with Deleting PVCs
 
-`kubectl scale` sửa `.spec.replicas`. Nó **không phải** `kubectl delete pvc`. Việc claim bị xóa hay được giữ phụ thuộc vào chính sách retention của StatefulSet, owner references, controller và garbage collection; việc volume bên dưới bị xóa hay giữ lại còn do PV/CSI quyết định.
+`kubectl scale` modifies `.spec.replicas`. It is **not** `kubectl delete pvc`. Whether claims are deleted or kept depends on StatefulSet's retention policy, owner references, the controller, and garbage collection; whether underlying volumes are deleted or kept also depends on PV/CSI settings.
 
-Vì vậy, trước khi scale down cần quyết định **số Pod**, **PVC nào còn cần giữ**, **khả năng rollback bằng cách scale up**, **backup**, và **chi phí storage** như những quyết định riêng.
+Therefore, before scaling down, treat **Pod count**, **which PVCs must stay**, **scale-up rollback feasibility**, **backups**, and **storage cost** as distinct decisions.
 
-## 5. Chính sách vòng đời PVC: `whenScaled` và `whenDeleted`
+## 5. PVC Lifecycle Policy: `whenScaled` and `whenDeleted`
 
-Kubernetes hỗ trợ trường:
+Kubernetes supports the field:
 
 ```yaml
 spec:
@@ -205,38 +205,38 @@ spec:
     whenScaled: Retain
 ```
 
-Chính sách này áp dụng cho **PVC sinh từ `volumeClaimTemplates` của StatefulSet**. Trên các phiên bản Kubernetes hỗ trợ tính năng này (đã ổn định từ Kubernetes v1.32), hai trường có thể dùng giá trị **`Retain`** hoặc **`Delete`**. Nếu không đặt, hành vi mặc định là **`Retain`**.
+This policy applies to **PVCs generated from StatefulSet's `volumeClaimTemplates`**. On Kubernetes versions supporting this feature (stable since Kubernetes v1.32), both fields accept **`Retain`** or **`Delete`**. If omitted, the default behavior is **`Retain`**.
 
-### 5.1. Ý nghĩa từng trường
+### 5.1. Meaning of Each Field
 
-- **`whenScaled`:** chính sách với PVC của những ordinal bị loại khỏi dải replica khi **scale down** StatefulSet.
-  - `Retain`: giữ các PVC đó cho mục đích scale up hoặc phục hồi.
-  - `Delete`: Kubernetes đặt các quan hệ owner reference/garbage collection thích hợp để các PVC của Pod bị giảm replica được xóa **sau khi Pod tương ứng chấm dứt** theo quy trình.
-- **`whenDeleted`:** chính sách khi **đối tượng StatefulSet bị xóa**.
-  - `Retain`: giữ PVC từ `volumeClaimTemplates` để có thể phục hồi/tiếp tục quản lý thủ công.
-  - `Delete`: cho phép Kubernetes xóa các PVC do StatefulSet tạo khi StatefulSet bị xóa theo cơ chế owner reference/garbage collection.
+- **`whenScaled`:** policy for PVCs of ordinals removed from the replica range when the StatefulSet **scales down**.
+  - `Retain`: keeps those PVCs for future scale-up or recovery.
+  - `Delete`: Kubernetes sets appropriate owner reference/garbage collection relationships so PVCs of downscaled Pods are deleted **after the corresponding Pod terminates** cleanly.
+- **`whenDeleted`:** policy when the **StatefulSet object is deleted**.
+  - `Retain`: keeps PVCs from `volumeClaimTemplates` for recovery or continued manual management.
+  - `Delete`: allows Kubernetes to delete StatefulSet-created PVCs when the StatefulSet is deleted via owner references/garbage collection.
 
-| `whenScaled` | `whenDeleted` | Scale 3 → 1 | Xóa StatefulSet |
+| `whenScaled` | `whenDeleted` | Scale 3 → 1 | Delete StatefulSet |
 | --- | --- | --- | --- |
-| `Retain` | `Retain` | Giữ PVC của `web-1`/`web-2` | Giữ PVC còn tồn tại |
-| `Delete` | `Retain` | Xóa PVC của những ordinal bị giảm theo quy trình | Giữ PVC còn lại khi xóa StatefulSet |
-| `Retain` | `Delete` | Giữ PVC của ordinal bị giảm | Xóa PVC thuộc phạm vi chính sách khi StatefulSet bị xóa |
-| `Delete` | `Delete` | Xóa PVC của ordinal bị giảm | Xóa PVC còn lại khi StatefulSet bị xóa |
+| `Retain` | `Retain` | Keeps PVCs of `web-1`/`web-2` | Keeps existing PVCs |
+| `Delete` | `Retain` | Deletes PVCs of removed ordinals per workflow | Keeps remaining PVCs on StatefulSet deletion |
+| `Retain` | `Delete` | Keeps PVCs of removed ordinals | Deletes covered PVCs on StatefulSet deletion |
+| `Delete` | `Delete` | Deletes PVCs of removed ordinals | Deletes remaining PVCs on StatefulSet deletion |
 
-**Đây là chính sách về tài nguyên PVC**, không phải một chính sách trực tiếp bảo đảm dữ liệu sẽ được xóa khỏi thiết bị hay bảo đảm khôi phục được. PVC do người vận hành tạo thủ công và các PVC nằm ngoài `volumeClaimTemplates` không đương nhiên chịu cùng chính sách.
+**This is a PVC-resource policy**, not a direct guarantee that data is wiped from physical hardware or recoverable. Manually created PVCs and PVCs outside `volumeClaimTemplates` are not automatically governed by this policy.
 
-### 5.2. Controller và ownerReferences
+### 5.2. Controller and `ownerReferences`
 
-StatefulSet controller dùng `metadata.ownerReferences` trên PVC để biểu diễn vòng đời theo chính sách. Ví dụ với `whenScaled: Delete`, controller điều chỉnh ownership của PVC tương ứng với Pod ordinal sắp bị loại trước khi Pod bị chấm dứt; garbage collector có thể xóa PVC sau khi đối tượng chủ sở hữu phù hợp biến mất.
+The StatefulSet controller uses `metadata.ownerReferences` on PVCs to express lifecycle per policy. For example, with `whenScaled: Delete`, the controller adjusts ownership of the PVC matching an ordinal about to be removed before the Pod terminates; the garbage collector can then delete the PVC once the corresponding owner object is gone.
 
-Điều này có những hệ quả vận hành:
+Operational implications:
 
-1. **Xóa diễn ra bất đồng bộ.** Không nên giả định ngay sau khi `kubectl scale` trả về thì PVC/PV đã biến mất.
-2. **Không force-delete Pod đang sử dụng volume** chỉ để làm nhanh quá trình scale; có thể gây rủi ro với dữ liệu, attach/detach hoặc quyền sở hữu.
-3. Nếu controller, garbage collector hoặc node đang lỗi, thứ tự thực tế có thể chậm hoặc cần người vận hành kiểm tra.
-4. Trước khi thay policy từ Retain sang Delete trên hệ thống đang có PVC, hãy đọc tài liệu theo đúng phiên bản và quan sát owner references; thay đổi có thể dẫn đến việc các PVC đáp ứng điều kiện chính sách bị đưa vào quá trình xóa.
+1. **Deletion is asynchronous.** Do not assume PVCs/PVs disappear the instant `kubectl scale` returns.
+2. **Never force-delete Pods using volumes** merely to speed up scaling; that risks data integrity, attach/detach states, or ownership handling.
+3. If the controller, garbage collector, or a node is unhealthy, actual sequence timing may lag or need operator investigation.
+4. Before switching a policy from `Retain` to `Delete` on a live system with PVCs, read the version-specific docs and inspect owner references; changing the policy can bring eligible PVCs under deletion management.
 
-Kiểm tra chính sách và owner references:
+Inspect policy and owner references:
 
 ```bash
 kubectl get statefulset web -n stateful-lab \
@@ -246,42 +246,42 @@ kubectl get pvc data-web-1 -n stateful-lab -o yaml
 kubectl describe statefulset web -n stateful-lab
 ```
 
-### 5.3. `whenDeleted: Delete` khác xóa namespace
+### 5.3. `whenDeleted: Delete` Differs from Namespace Deletion
 
-Khi xóa **object StatefulSet**, `whenDeleted` quyết định chính sách retention của PVC từ template. Nhưng nếu bạn **xóa cả namespace**, Kubernetes cũng sẽ xóa mọi PVC namespaced trong đó, **kể cả khi StatefulSet đặt `Retain`**. Do vậy:
+When deleting the **StatefulSet object**, `whenDeleted` controls retention of template-generated PVCs. However, if you **delete the entire namespace**, Kubernetes deletes all namespaced PVCs inside it, **even if the StatefulSet had `Retain` configured**. Therefore:
 
-- `kubectl delete statefulset web -n stateful-lab` và
+- `kubectl delete statefulset web -n stateful-lab` and
 - `kubectl delete namespace stateful-lab`
 
-không tương đương về bảo vệ dữ liệu. **Không xem `whenDeleted: Retain` là hàng rào chống lại thao tác xóa namespace.**
+are not equivalent for data protection. **Do not treat `whenDeleted: Retain` as a guardrail against namespace deletion.**
 
-## 6. PV reclaimPolicy: lớp thứ hai quyết định dữ liệu backend
+## 6. PV `reclaimPolicy`: The Second Layer Deciding Backend Data
 
-PV có trường `spec.persistentVolumeReclaimPolicy`, thường gặp:
+PVs have `spec.persistentVolumeReclaimPolicy`, commonly:
 
-| `reclaimPolicy` của PV | Khi PVC bị xóa, điều thường xảy ra | Trách nhiệm còn lại |
+| PV `reclaimPolicy` | When the PVC is deleted, what typically happens | Remaining responsibility |
 | --- | --- | --- |
-| `Delete` | Kubernetes và provisioner/CSI thường yêu cầu xóa PV và volume trên backend theo khả năng của driver | Xác minh driver, snapshot/backup và thời điểm xóa thật |
-| `Retain` | PV và volume bên dưới được giữ lại để quản trị/thu hồi thủ công | Xử lý PV `Released`, tham chiếu claim cũ, dữ liệu tồn dư và tái sử dụng an toàn |
+| `Delete` | Kubernetes and the provisioner/CSI typically request deletion of the PV and backend volume per driver capabilities | Verify driver behavior, snapshots/backups, and actual deletion timing |
+| `Retain` | The PV and underlying volume remain for manual administration/reclamation | Handle `Released` PV, old `claimRef`, residual data, and safe reuse |
 
-Hai chính sách độc lập nhưng liên quan:
+Two independent yet connected policies:
 
 ```text
 StatefulSet whenScaled/whenDeleted
            |
            v
-      Giữ hoặc xóa PVC
+      Keep or delete PVC
            |
            v
   PV reclaimPolicy: Retain / Delete
            |
            v
-   Volume và dữ liệu trên storage backend
+   Volume and data on storage backend
 ```
 
-Ví dụ `whenScaled: Delete` kết hợp với PV `reclaimPolicy: Delete` có thể dẫn đến **xóa volume thật** khi scale xuống. Ngược lại, `whenScaled: Retain` giữ PVC nên `reclaimPolicy` chưa được kích hoạt chỉ do Pod giảm replica.
+For instance, `whenScaled: Delete` combined with PV `reclaimPolicy: Delete` can **delete the real volume** on scale-down. Conversely, `whenScaled: Retain` preserves the PVC so `reclaimPolicy` is not triggered simply by reducing replicas.
 
-Kiểm tra chính sách bằng lệnh chỉ đọc:
+Inspect policies with read-only commands:
 
 ```bash
 kubectl get storageclass
@@ -290,20 +290,20 @@ kubectl get pv
 kubectl describe pvc data-web-0 -n stateful-lab
 ```
 
-Đừng suy ra PV của một PVC chỉ bằng tên gần giống nhau: hãy xem `spec.volumeName` của PVC, `claimRef` của PV và `storageClassName`. Với CSI/backend ngoài cluster, cần kiểm tra log provisioner và hệ thống lưu trữ khi xác định volume thật còn hay đã bị xóa.
+Do not guess a PVC's PV merely by similar naming: check `spec.volumeName` on the PVC, `claimRef` on the PV, and `storageClassName`. For external CSI/backends, inspect provisioner logs and the storage system to confirm whether a real volume still exists or was deleted.
 
-**Backup và snapshot là chủ đề riêng:** giữ PVC không thay thế backup; snapshot PV không mặc định bảo đảm nhất quán database nếu ứng dụng vẫn đang ghi. Với dữ liệu quan trọng cần thiết kế application-consistent backup, restore drill, mã hóa và mục tiêu RPO/RTO.
+**Backup and snapshots are separate concerns:** keeping a PVC does not replace backups; PV snapshots do not automatically guarantee database consistency while an app is writing. Critical data requires application-consistent backups, restore drills, encryption, and defined RPO/RTO targets.
 
-## 7. Thực hành: scale StatefulSet mà vẫn giữ dữ liệu
+## 7. Hands-On Lab: Scaling StatefulSet While Retaining Data
 
-Bài lab minh họa **Retain** trước; phần `Delete` được tách thành thử nghiệm **tùy chọn có cảnh báo xóa dữ liệu**. Không chạy trên StatefulSet production. Các yêu cầu:
+This lab demonstrates **`Retain`** first; the `Delete` experiment is separated as an **optional test with a data-loss warning**. Never run on production StatefulSets. Requirements:
 
-- Cluster lab có node `Ready`, DNS/CNI bình thường, namespace được phép tạo.
-- Có **StorageClass mặc định hỗ trợ dynamic provisioning**, hoặc bạn chủ động thêm `storageClassName` phù hợp vào mẫu PVC.
-- Có đủ dung lượng/capacity và quyền `get/list/watch/create/update/delete` với các tài nguyên lab.
-- Image `nginx:1.27-alpine` và `busybox:1.36` phải truy cập được từ các node; các version ở đây chỉ là ví dụ cho lab.
+- A lab cluster with `Ready` nodes, functioning DNS/CNI, and permission to create namespaces.
+- A **default StorageClass supporting dynamic provisioning**, or you explicitly add a valid `storageClassName` into the PVC template.
+- Sufficient capacity and `get/list/watch/create/update/delete` permissions for lab resources.
+- Images `nginx:1.27-alpine` and `busybox:1.36` accessible from nodes; versions here are lab examples.
 
-### 7.1. Chuẩn bị namespace và kiểm tra storage
+### 7.1. Prepare Namespace and Inspect Storage
 
 ```bash
 kubectl config current-context
@@ -312,11 +312,11 @@ kubectl get storageclass
 kubectl create namespace stateful-lab
 ```
 
-**Nếu namespace đã tồn tại với dữ liệu của người khác, hãy chọn tên lab khác và sửa đồng nhất trong toàn bộ ví dụ.** Nếu không có StorageClass phù hợp, không nên áp manifest rồi xóa PVC ngẫu nhiên để “chữa” lỗi Pending; hãy chuẩn bị hạ tầng storage đúng trước.
+**If the namespace already exists with someone else's data, choose another lab name and update it consistently across all examples.** If no suitable StorageClass exists, do not apply the manifest and randomly delete PVCs to "fix" Pending errors; configure proper storage infrastructure first.
 
-### 7.2. Tạo Headless Service và StatefulSet
+### 7.2. Create the Headless Service and StatefulSet
 
-Lưu thành `stateful-scale-demo.yaml`:
+Save as `stateful-scale-demo.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -399,15 +399,15 @@ spec:
             storage: 1Gi
 ```
 
-**Giải thích thiết kế:**
+**Design explanation:**
 
-- Headless Service và `serviceName` cung cấp danh tính mạng ổn định cho `web-0`, `web-1`.
-- Init container chỉ ghi file `index.html` **khi chưa có**, để lần tạo lại Pod không ghi đè dữ liệu đang được giữ trên PVC.
-- `volumeClaimTemplates` tạo `data-web-0`, `data-web-1`, mỗi claim yêu cầu `1Gi`. Việc provision và giới hạn vật lý thuộc StorageClass/CSI.
-- `whenDeleted: Retain` và `whenScaled: Retain` đặt chính sách giữ PVC tường minh để quan sát trong bài học.
-- NGINX dùng volume để phục vụ HTTP; đây chỉ là **mẫu kiểm tra file persistence**, không phải cấu hình lưu trữ dữ liệu production.
+- The headless Service and `serviceName` give `web-0` and `web-1` stable network identity.
+- The init container writes `index.html` **only when absent**, so recreating a Pod does not overwrite data retained on the PVC.
+- `volumeClaimTemplates` creates `data-web-0` and `data-web-1`, each requesting `1Gi`. Provisioning and physical limits belong to StorageClass/CSI.
+- `whenDeleted: Retain` and `whenScaled: Retain` explicitly declare PVC retention for observation in this lesson.
+- NGINX serves HTTP from the volume; this is strictly a **file-persistence test pattern**, not a production data storage configuration.
 
-### 7.3. Khởi tạo và quan sát
+### 7.3. Initialize and Observe
 
 ```bash
 kubectl apply -f stateful-scale-demo.yaml
@@ -419,9 +419,9 @@ kubectl get pvc -n stateful-lab
 kubectl get pv
 ```
 
-Khi đủ hạ tầng, kỳ vọng hai Pod `web-0`/`web-1` Ready và hai PVC `data-web-0`/`data-web-1` Bound. Nếu PVC `Pending`, hãy kiểm tra StorageClass, volume binding mode, provisioner và node topology trước khi thực hiện bước kế tiếp.
+With proper infrastructure, expect two Ready Pods `web-0`/`web-1` and two Bound PVCs `data-web-0`/`data-web-1`. If PVCs remain `Pending`, inspect StorageClass, volume binding mode, provisioner, and node topology before proceeding.
 
-Kiểm tra nội dung file:
+Check file contents:
 
 ```bash
 kubectl exec -n stateful-lab web-0 -c nginx -- \
@@ -431,17 +431,17 @@ kubectl exec -n stateful-lab web-1 -c nginx -- \
   cat /usr/share/nginx/html/index.html
 ```
 
-Kỳ vọng `created-by=web-0` và `created-by=web-1` tương ứng. Đây là cách chứng minh hai ordinal dùng dữ liệu riêng; không chứng minh hiệu năng hay độ bền của storage backend.
+Expect `created-by=web-0` and `created-by=web-1` respectively. This proves the two ordinals use distinct datasets; it does not prove performance or durability of the storage backend.
 
-### 7.4. Scale từ 2 lên 3
+### 7.4. Scale from 2 Up to 3
 
-Mở một terminal để theo dõi, nếu muốn:
+Open a watch terminal if desired:
 
 ```bash
 kubectl get pods -n stateful-lab -l app=web-stateful -w
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```bash
 kubectl scale statefulset/web -n stateful-lab --replicas=3
@@ -451,16 +451,16 @@ kubectl get pods -n stateful-lab -l app=web-stateful -o wide
 kubectl get pvc -n stateful-lab
 ```
 
-Với `OrderedReady`, `web-2` được tạo sau khi các ordinal trước đáp ứng điều kiện cần. PVC mới **`data-web-2`** được tạo và bind nếu provisioner hoạt động. Ngắt watch bằng **Ctrl+C** sau khi quan sát.
+With `OrderedReady`, `web-2` is created once preceding ordinals meet conditions. A new PVC **`data-web-2`** is created and bound if the provisioner works. Stop the watch with **Ctrl+C** after observing.
 
-### 7.5. Scale xuống 1 với `Retain`
+### 7.5. Scale Down to 1 with `Retain`
 
 ```bash
 kubectl scale statefulset/web -n stateful-lab --replicas=1
 kubectl get pods -n stateful-lab -l app=web-stateful -w
 ```
 
-Quan sát `web-2` và `web-1` đi vào Terminating rồi biến mất; ngắt watch khi đã ổn định. Kiểm tra:
+Watch `web-2` and `web-1` enter `Terminating` and disappear; cancel watch once settled. Inspect:
 
 ```bash
 kubectl get statefulset web -n stateful-lab
@@ -468,9 +468,9 @@ kubectl get pods -n stateful-lab -l app=web-stateful
 kubectl get pvc -n stateful-lab -o wide
 ```
 
-Kỳ vọng chỉ còn Pod `web-0`, nhưng **ba PVC** `data-web-0`, `data-web-1`, `data-web-2` vẫn tồn tại với chính sách `Retain`. Nếu Pod còn ở trạng thái Terminating, chờ quy trình thông thường; không force-delete để làm nhanh lab.
+Expect only Pod `web-0` to remain, yet **all three PVCs** `data-web-0`, `data-web-1`, `data-web-2` still exist under the `Retain` policy. If a Pod stays `Terminating`, wait for normal termination; do not force-delete to rush the lab.
 
-### 7.6. Scale lên lại 3 và xác minh tái sử dụng dữ liệu
+### 7.6. Scale Back to 3 and Verify Data Reuse
 
 ```bash
 kubectl scale statefulset/web -n stateful-lab --replicas=3
@@ -484,11 +484,11 @@ kubectl exec -n stateful-lab web-2 -c nginx -- \
 kubectl get pvc -n stateful-lab -o wide
 ```
 
-Với các PVC cũ vẫn Bound, Pod mới theo ordinal sẽ dùng lại claim tương ứng. File được init container ghi một lần vẫn tồn tại vì bước init **không ghi đè** khi file đã có. Lưu ý: giữ PVC không thay thế backup, và nội dung file trong demo không mô phỏng đầy đủ database consistency.
+With the existing PVCs still Bound, new Pods at those ordinals reuse their corresponding claims. The file written once by the init container remains because the init script **does not overwrite** existing files. Note: keeping PVCs does not replace backups, and file content in this demo does not simulate full database consistency.
 
-### 7.7. Xác minh khi một Pod được tạo lại
+### 7.7. Verify When a Single Pod Is Recreated
 
-Có thể thử trên **cluster lab**, khi `whenScaled/whenDeleted` còn `Retain`:
+You can test on the **lab cluster**, while `whenScaled/whenDeleted` remain `Retain`:
 
 ```bash
 kubectl delete pod web-0 -n stateful-lab --wait=true
@@ -500,13 +500,13 @@ kubectl exec -n stateful-lab web-0 -c nginx -- \
   cat /usr/share/nginx/html/index.html
 ```
 
-Kết quả mong đợi là file vẫn thuộc `web-0`. Nếu Pod kẹt do volume chưa detach khỏi node cũ, hãy chẩn đoán CSI/VolumeAttachment thay vì xóa PVC. Khi Pod có định danh ổn định và PVC còn đó, controller có thể tạo lại Pod mà không cần khởi tạo kho dữ liệu mới.
+Expected output still belongs to `web-0`. If the Pod stalls because the volume has not detached from the old node, troubleshoot CSI/`VolumeAttachment` rather than deleting the PVC. When Pods have stable identities and PVCs remain, the controller can recreate Pods without initializing fresh data stores.
 
-## 8. Thử nghiệm `whenScaled: Delete` — chỉ khi chấp nhận mất dữ liệu
+## 8. Testing `whenScaled: Delete` — Only When Data Loss Is Acceptable
 
-**Phần này là tùy chọn và có khả năng xóa volume.** Chỉ chạy sau khi đã quan sát cơ chế `Retain`, và chỉ với những PVC `data-web-*` được tạo cho lab mà bạn sẵn sàng xóa vĩnh viễn. Nếu không chắc PV/StorageClass có `reclaimPolicy` nào hoặc dữ liệu có cần giữ không, **bỏ qua phần này**.
+**This section is optional and can delete volumes.** Run only after observing `Retain`, and strictly with lab `data-web-*` PVCs you are ready to destroy permanently. If unsure of the PV/StorageClass `reclaimPolicy` or whether any data must be kept, **skip this section**.
 
-Trong lab, sửa chính sách chỉ cho trường hợp scale down:
+In the lab, patch the policy specifically for scale-down:
 
 ```bash
 kubectl patch statefulset web -n stateful-lab \
@@ -517,16 +517,16 @@ kubectl get statefulset web -n stateful-lab \
   -o jsonpath='{.spec.persistentVolumeClaimRetentionPolicy}{"\n"}'
 ```
 
-Sau khi xác nhận cluster hỗ trợ tính năng và tất cả các PVC lab thực sự có thể bỏ:
+Once you confirm the cluster supports the feature and all lab PVCs are truly disposable:
 
 ```bash
-# CẢNH BÁO: lệnh này sẽ kích hoạt xóa PVC của ordinal giảm theo policy
+# WARNING: this command triggers deletion of scaled-down ordinal PVCs per policy
 kubectl scale statefulset/web -n stateful-lab --replicas=1
 
 kubectl get pods -n stateful-lab -l app=web-stateful -w
 ```
 
-Sau khi Pod `web-2` và `web-1` đã chấm dứt, ngắt watch và kiểm tra:
+Once `web-2` and `web-1` terminate, stop watch and check:
 
 ```bash
 kubectl get pvc -n stateful-lab
@@ -534,13 +534,13 @@ kubectl get pv
 kubectl describe statefulset web -n stateful-lab
 ```
 
-Kỳ vọng PVC của những ordinal bị giảm sẽ được dọn **bất đồng bộ**; thời điểm PV/backend biến mất còn phụ thuộc garbage collector và CSI/reclaim policy. Nếu `reclaimPolicy: Delete`, dữ liệu trên volume có thể bị xóa; nếu `Retain`, PV và backend có thể tồn tại dưới dạng cần thu hồi quản trị.
+Expect PVCs for removed ordinals to be cleaned up **asynchronously**; when PVs/backends disappear depends on garbage collection and CSI/reclaim policy. If `reclaimPolicy: Delete`, volume data may be wiped; if `Retain`, PVs and backends may remain needing administrative cleanup.
 
-**Không đổi `whenScaled` về `Retain` và cho rằng đã khôi phục dữ liệu bị xóa.** Khi claim/volume đã mất, tạo PVC mới cùng tên không làm các byte cũ tự xuất hiện. Muốn khôi phục dữ liệu cần backup/snapshot còn dùng được và quy trình restore phù hợp.
+**Do not flip `whenScaled` back to `Retain` thinking deleted data is restored.** Once a claim/volume is lost, creating a new PVC with the same name does not bring back the old bytes. Restoring data requires valid backups/snapshots and a proper restore workflow.
 
-## 9. Khi xóa StatefulSet: chính sách `whenDeleted` và dọn dẹp
+## 9. When Deleting the StatefulSet: `whenDeleted` Policy and Cleanup
 
-Với manifest ban đầu, `whenDeleted: Retain`: thao tác xóa riêng StatefulSet không có nghĩa PVC tự biến mất. Ví dụ lệnh dọn tài nguyên chỉ khi đã hoàn tất lab:
+With the initial manifest, `whenDeleted: Retain`: deleting just the StatefulSet does not make PVCs vanish automatically. Example cleanup commands once the lab is completely finished:
 
 ```bash
 kubectl delete statefulset web -n stateful-lab
@@ -548,35 +548,35 @@ kubectl delete service web-headless -n stateful-lab
 kubectl get pvc -n stateful-lab
 ```
 
-**Không tự động xóa namespace ở bước này** nếu mục tiêu là giữ PVC để xem xét hoặc phục hồi. Khi bạn xóa namespace `stateful-lab`, Kubernetes xóa **mọi PVC namespaced bên trong**, bất kể `whenDeleted: Retain` đã đặt trong StatefulSet trước đó.
+**Do not automatically delete the namespace at this step** if the goal is retaining PVCs for inspection or recovery. Deleting namespace `stateful-lab` deletes **all namespaced PVCs inside it**, regardless of `whenDeleted: Retain` previously configured on the StatefulSet.
 
-Nếu có mục tiêu **xóa hoàn toàn dữ liệu lab**, cần một quyết định tường minh sau khi:
+If your goal is **completely wiping lab data**, make an explicit decision only after:
 
-1. Xác nhận không có backup/dữ liệu cần giữ.
-2. Xác nhận PVC cụ thể nào được phép xóa và chúng không còn được Pod sử dụng.
-3. Kiểm tra PV `reclaimPolicy` và tác động lên backend.
-4. Xóa từng PVC lab hoặc namespace lab **chỉ sau bước xác minh** theo chính sách tổ chức.
-5. Kiểm tra PV/CSI không để lại volume tính phí hoặc dữ liệu nhạy cảm ngoài dự kiến.
+1. Confirming no backups or data need to be kept.
+2. Confirming which exact PVCs are authorized for deletion and are no longer in use by Pods.
+3. Checking PV `reclaimPolicy` and backend impact.
+4. Deleting individual lab PVCs or the lab namespace **only after verification** per organizational policy.
+5. Verifying PVs/CSI do not leave billable volumes or sensitive residual data behind unexpectedly.
 
-Không nên thực hiện `kubectl delete pvc --all` trong namespace dùng chung hay dùng force deletion để “dọn nhanh”. Nếu đã áp `whenDeleted: Delete` trên StatefulSet, xóa StatefulSet có thể khởi phát dọn PVC theo policy; đây là hành động phá dữ liệu cần được review trước.
+Never run `kubectl delete pvc --all` in a shared namespace or use force deletion for "fast cleanup." If `whenDeleted: Delete` was set on the StatefulSet, deleting the StatefulSet can initiate PVC deletion per policy; that is a destructive operation requiring prior review.
 
-## 10. Rủi ro vận hành thường gặp khi scale StatefulSet
+## 10. Common Operational Risks When Scaling StatefulSets
 
-### 10.1. Ứng dụng stateful cần hiểu topology dữ liệu
+### 10.1. Stateful Apps Need Data-Topology Awareness
 
-StatefulSet chỉ giúp ổn định danh tính và storage; nó **không biết** node nào là primary, shard nào có bản sao, transaction nào đã commit. Trước khi scale down database, message broker hoặc hệ thống phân tán, cần xem:
+StatefulSet only stabilizes identity and storage; it **does not know** which node is primary, which shard holds replicas, or which transactions are committed. Before scaling down a database, message broker, or distributed system, verify:
 
-- **Quorum:** thu nhỏ có làm mất đa số nút cần thiết cho consensus không?
-- **Replication:** replica sắp xóa đã được đồng bộ sang nơi khác đầy đủ chưa?
-- **Leader/partition:** đã chuyển vai trò leader và cân bằng dữ liệu trước khi chấm dứt Pod chưa?
-- **Graceful shutdown:** ứng dụng có xử lý `SIGTERM`, `preStop` và `terminationGracePeriodSeconds` đúng không?
-- **Rollback:** PVC được giữ có chứa dữ liệu tương thích khi tăng replica trở lại không?
+- **Quorum:** will shrinking break the majority needed for consensus?
+- **Replication:** has the replica being removed synced all data elsewhere?
+- **Leader/partitions:** have leadership transfer and data rebalancing completed before terminating the Pod?
+- **Graceful shutdown:** does the app handle `SIGTERM`, `preStop`, and `terminationGracePeriodSeconds` properly?
+- **Rollback:** will retained PVCs contain compatible data if replicas scale back up?
 
-Việc đổi `replicas: 3` thành `replicas: 1` có thể đúng theo Kubernetes API nhưng **sai nghiêm trọng về nghiệp vụ/dữ liệu**.
+Changing `replicas: 3` to `replicas: 1` may be valid in the Kubernetes API while being **catastrophically wrong at the business/data layer**.
 
-### 10.2. OrderedReady bị chặn vì Pod chưa Ready
+### 10.2. `OrderedReady` Blocked by an Unready Pod
 
-Với `podManagementPolicy: OrderedReady`, nếu `web-1` chưa Ready, việc tạo `web-2` có thể bị hoãn. Dùng:
+With `podManagementPolicy: OrderedReady`, if `web-1` is not Ready, creation of `web-2` is deferred. Run:
 
 ```bash
 kubectl get pods -n stateful-lab -o wide
@@ -586,49 +586,49 @@ kubectl get events -n stateful-lab \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Kiểm tra theo thứ tự: PVC Bound chưa, Pod đã được scheduler chọn node chưa, CSI attach/mount có lỗi không, image có kéo được không, readiness có đúng không. Chuyển sang `Parallel` không sửa được sự cố PVC/CSI và có thể làm nhiều Pod cùng lỗi.
+Check in order: is the PVC Bound, did the scheduler place the Pod on a node, did CSI attach/mount fail, did the image pull, and is readiness valid. Switching to `Parallel` does not fix PVC/CSI errors and can put multiple Pods into the same broken state.
 
-### 10.3. Storage topology và khả năng di chuyển Pod
+### 10.3. Storage Topology and Pod Mobility
 
-PVC dùng volume ở một zone/node có thể **không gắn được** khi Pod bị đặt sang vùng không tương thích. `StorageClass.volumeBindingMode: WaitForFirstConsumer` có thể giúp phối hợp provision với quyết định scheduling ban đầu, nhưng không đảm bảo volume có thể di chuyển tùy ý sau đó.
+A PVC backed by a volume in one zone/node may **fail to attach** if a Pod is placed in an incompatible region. `StorageClass.volumeBindingMode: WaitForFirstConsumer` helps coordinate initial provisioning with scheduling decisions, yet does not guarantee volumes can move freely later.
 
-Các ràng buộc `nodeAffinity` của PV, khả năng attach/detach CSI, access mode, topology, taints/tolerations và quota đều có thể khiến Pod `Pending` dù CPU/RAM của cluster còn nhiều. Không cố xóa PVC để buộc hệ thống tạo volume mới khi chưa có backup.
+PV `nodeAffinity` constraints, CSI attach/detach limits, access modes, topology, taints/tolerations, and quotas can leave Pods `Pending` even when the cluster has abundant CPU/RAM. Never delete PVCs to force the system to create fresh volumes without backups.
 
-### 10.4. Resize PVC không đơn giản là sửa volumeClaimTemplates
+### 10.4. Resizing PVCs Is Not Simply Editing `volumeClaimTemplates`
 
-Trong nhiều phiên bản Kubernetes, phần lớn field của `StatefulSet.spec`, bao gồm `volumeClaimTemplates`, **không thể sửa trực tiếp** sau khi tạo như những field linh hoạt của Deployment. Muốn tăng dung lượng storage:
+In many Kubernetes versions, most `StatefulSet.spec` fields—including `volumeClaimTemplates`—**cannot be modified directly** after creation like Deployment's flexible fields. To expand storage:
 
-1. Kiểm tra StorageClass có `allowVolumeExpansion: true` và CSI/PV hỗ trợ mở rộng.
-2. Lên kế hoạch chỉnh kích thước **PVC hiện hữu** theo quy trình được hỗ trợ.
-3. Xác định có cần filesystem resize, restart Pod hay bước ứng dụng hay không.
-4. Giải quyết sự khác biệt giữa kích thước PVC đang tồn tại và template dành cho các ordinal tạo trong tương lai theo hướng dẫn của cluster/ứng dụng.
+1. Verify the StorageClass has `allowVolumeExpansion: true` and CSI/PV support expansion.
+2. Plan resizing **existing PVCs** via supported procedures.
+3. Determine whether filesystem resizing, Pod restarts, or app steps are needed.
+4. Reconcile the size mismatch between existing PVCs and the template for future ordinals per cluster/app guidance.
 
-Không xóa StatefulSet/PVC rồi tạo lại một cách mù quáng để đổi `storageClassName` hoặc kích thước. Chỉ làm khi có kế hoạch di chuyển/backup được kiểm thử.
+Never blindly delete and recreate a StatefulSet/PVC just to change `storageClassName` or capacity. Only do so under a tested migration/backup plan.
 
-### 10.5. HPA và node autoscaling không hiểu dữ liệu ứng dụng
+### 10.5. HPA and Node Autoscaling Do Not Understand App Data
 
-HPA có thể thay `replicas` của StatefulSet qua scale subresource khi cấu hình phù hợp, nhưng metric CPU không tự nói rằng thêm/bớt một database replica là an toàn. Node autoscaler cũng chỉ giải quyết năng lực máy theo mô hình của nó, không thực hiện rebalancing hoặc backup của ứng dụng.
+HPA can adjust StatefulSet `replicas` via the scale subresource when configured, yet CPU metrics do not indicate whether adding or removing a database replica is safe. Node autoscalers likewise manage machine capacity by their own model without performing application rebalancing or backups.
 
-Với StatefulSet, chỉ tự động scale khi phần mềm stateful hoặc operator đã định nghĩa cách thêm/bớt thành viên, phân phối dữ liệu, kiểm tra quorum và xử lý PVC an toàn. Nếu không, dùng quy trình thay đổi có người giám sát.
+For StatefulSets, enable autoscaling only when the stateful software or operator explicitly defines safe member join/leave, data distribution, quorum checks, and PVC handling. Otherwise, use human-reviewed scaling procedures.
 
-## 11. Bảng khắc phục sự cố
+## 11. Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra / hướng xử lý |
+| Symptom | Possible cause | Investigation / resolution |
 | --- | --- | --- |
-| PVC `Pending` sau khi tạo StatefulSet | Không có StorageClass/provisioner, thiếu capacity, binding mode hoặc topology | `kubectl describe pvc`, `kubectl get storageclass`, Events và CSI logs |
-| Pod `Pending` dù PVC đã Bound | Node affinity của PV, attach limit, taints, tài nguyên hoặc topology | `kubectl describe pod`, PV node affinity, scheduler events |
-| Chỉ có `web-0`, chưa thấy `web-1` | `OrderedReady` đang chờ ordinal trước Ready | Kiểm tra Pod thấp hơn, readiness, PVC và Events |
-| Scale xuống nhưng PVC còn nguyên | `whenScaled: Retain` hoặc đang chờ cleanup | Xem policy, owner references và trạng thái Pod |
-| PVC biến mất sau scale down | `whenScaled: Delete` được bật, GC xử lý claim | Xem owner refs, PV reclaim và backup; không thử scale up để “lấy lại dữ liệu” |
-| Xóa StatefulSet nhưng PVC vẫn còn | `whenDeleted: Retain` | Đây có thể là hành vi đúng; quyết định retention thủ công |
-| Xóa namespace khiến PVC bị xóa | Namespace deletion thu gom tài nguyên namespaced | Dùng backup/restore nếu cần; không dựa vào `whenDeleted: Retain` |
-| PV báo `Released` sau xóa PVC | `persistentVolumeReclaimPolicy: Retain` | Quy trình thu hồi PV/backend có kiểm soát |
-| Pod mới không mount được volume cũ | CSI attach/detach, accessMode, node/zone, claimRef | Events, PVC/PV, VolumeAttachment và CSI logs |
-| Scale down làm cluster dữ liệu mất quorum | Ứng dụng phân tán không đủ thành viên | Khôi phục topology theo runbook ứng dụng, không chỉ chỉnh replica |
-| Tăng PVC size nhưng dung lượng không đổi | Driver/StorageClass không hỗ trợ, filesystem resize chưa hoàn tất | PVC conditions/Events, CSI, hướng dẫn volume expansion |
-| StatefulSet không cập nhật volumeClaimTemplates | Trường không hỗ trợ sửa trực tiếp | Lập kế hoạch cập nhật PVC/migration riêng, tránh xóa dữ liệu |
+| PVC `Pending` after creating StatefulSet | Missing StorageClass/provisioner, insufficient capacity, binding mode, or topology | `kubectl describe pvc`, `kubectl get storageclass`, Events, and CSI logs |
+| Pod `Pending` even though PVC is Bound | PV node affinity, attach limits, taints, resources, or topology | `kubectl describe pod`, PV node affinity, scheduler events |
+| Only `web-0` exists, no `web-1` | `OrderedReady` waiting on previous ordinal Ready | Inspect lower Pod, readiness, PVC, and Events |
+| Scaled down yet PVCs remain | `whenScaled: Retain` or pending cleanup | Check policy, owner references, and Pod state |
+| PVCs vanished after scale-down | `whenScaled: Delete` enabled, GC cleaned claims | Check owner refs, PV reclaim, and backups; do not scale up expecting "data recovery" |
+| StatefulSet deleted yet PVCs remain | `whenDeleted: Retain` | May be expected behavior; decide retention manually |
+| Deleting namespace deleted PVCs | Namespace deletion garbage-collects namespaced resources | Use backup/restore if needed; never rely on `whenDeleted: Retain` |
+| PV shows `Released` after PVC deletion | `persistentVolumeReclaimPolicy: Retain` | Controlled administrative PV/backend reclamation workflow |
+| New Pod cannot mount old volume | CSI attach/detach, `accessMode`, node/zone, `claimRef` | Events, PVC/PV, `VolumeAttachment`, and CSI logs |
+| Scale-down caused data cluster quorum loss | Distributed app lacks sufficient voting members | Restore topology per app runbook, not merely adjusting `replicas` |
+| PVC size increased yet capacity unchanged | Driver/StorageClass unsupported, filesystem resize incomplete | PVC conditions/Events, CSI, volume expansion docs |
+| StatefulSet refuses `volumeClaimTemplates` edit | Field does not support direct updates | Plan separate PVC resize/migration; avoid deleting data |
 
-Lệnh điều tra chỉ đọc:
+Read-only diagnostic commands:
 
 ```bash
 kubectl get statefulset web -n stateful-lab -o yaml
@@ -640,42 +640,42 @@ kubectl get events -n stateful-lab \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu node hoặc CSI có vấn đề, cần kết hợp log kubelet/provisioner/attacher và sự kiện control plane trong quyền truy cập được cấp. Không tự thay đổi PV `claimRef`, xóa finalizer hoặc force-delete VolumeAttachment khi chưa hiểu trạng thái attach và dữ liệu đang ghi.
+If nodes or CSI have issues, combine kubelet/provisioner/attacher logs and control-plane events within your authorized access scope. Never manually edit PV `claimRef`, strip finalizers, or force-delete `VolumeAttachment` objects without understanding attach status and active writes.
 
-## 12. Checklist trước khi tăng, giảm replica hoặc thay retention policy
+## 12. Checklist Before Scaling Replicas or Changing Retention Policies
 
-- [ ] Xác nhận đúng kubeconfig context, namespace, StatefulSet và nguồn khai báo GitOps/Helm/operator.
-- [ ] Xác định ordinal thực tế, `spec.replicas`, `podManagementPolicy`, update strategy và tình trạng readiness.
-- [ ] Ghi rõ những Pod/PVC sẽ bị ảnh hưởng khi scale, nhất là ordinal cao bị giảm.
-- [ ] Kiểm tra replication, leader, quorum, partition và sự đồng bộ dữ liệu **ở tầng ứng dụng**.
-- [ ] Xác định `persistentVolumeClaimRetentionPolicy.whenScaled` và `whenDeleted`, không suy đoán từ tên StatefulSet.
-- [ ] Đọc StorageClass, CSI, PV `reclaimPolicy` và khả năng backup/restore; xác nhận tác động xóa volume trên backend.
-- [ ] Trước khi bật `Delete`, chứng minh dữ liệu có thể bỏ hoặc backup đã được **kiểm thử phục hồi**.
-- [ ] Xem node capacity, quota, PVC binding mode, storage topology, access modes và giới hạn attach/detach.
-- [ ] Dự trù thời gian scale/termination; tránh force-delete Pod hoặc PVC khi hệ thống còn ghi dữ liệu.
-- [ ] Theo dõi điều kiện Pod/PVC, Events và sức khỏe ứng dụng, không chỉ số replica trong `kubectl get statefulset`.
-- [ ] Khi scale up lại, xác minh dữ liệu cũ còn phù hợp, ứng dụng boot an toàn, endpoint và replication hoạt động.
-- [ ] Đồng bộ thay đổi với source of truth để controller khác không ghi đè `replicas` hoặc retention policy.
+- [ ] Confirmed correct kubeconfig context, namespace, StatefulSet, and GitOps/Helm/operator source.
+- [ ] Identified actual ordinals, `spec.replicas`, `podManagementPolicy`, update strategy, and readiness state.
+- [ ] Documented which Pods/PVCs will be impacted by scaling, especially removed higher ordinals.
+- [ ] Checked replication, leader, quorum, partitioning, and data synchronization **at the application layer**.
+- [ ] Verified `persistentVolumeClaimRetentionPolicy.whenScaled` and `whenDeleted` without guessing from StatefulSet names.
+- [ ] Checked StorageClass, CSI, PV `reclaimPolicy`, and backup/restore capability; confirmed backend volume deletion impact.
+- [ ] Before enabling `Delete`, proved data is disposable or backups have been **restore-tested**.
+- [ ] Checked node capacity, quotas, PVC binding mode, storage topology, access modes, and attach/detach limits.
+- [ ] Budgeted time for scaling/termination; avoid force-deleting Pods or PVCs while writes occur.
+- [ ] Monitored Pod/PVC conditions, Events, and app health, not just replica counts in `kubectl get statefulset`.
+- [ ] On scale-back-up, verified old data remains compatible, app boots safely, and endpoints/replication work.
+- [ ] Synced changes back to the source of truth so another controller does not overwrite `replicas` or retention policies.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Với StatefulSet `web` có 3 replica bắt đầu ordinal 0, scale xuống 1 thường chấm dứt những Pod nào?
-2. Nếu `whenScaled` để mặc định, PVC `data-web-2` có bị xóa chỉ vì `web-2` bị scale down không?
-3. Khi scale từ 1 lên 3, điều gì khiến `web-2` có thể sử dụng lại dữ liệu cũ?
-4. `podManagementPolicy: Parallel` có đảm bảo database tự phân phối dữ liệu và giữ quorum không?
-5. Vì sao `whenScaled: Delete` kết hợp PV `reclaimPolicy: Delete` có rủi ro mất dữ liệu lớn?
-6. `whenDeleted: Retain` có giữ được PVC khi bạn xóa **cả namespace** hay không?
-7. StatefulSet quản lý ReplicaSet giống Deployment không?
-8. Vì sao một Pod có tên/DNS ổn định vẫn có thể đổi địa chỉ IP sau khi được tạo lại?
-9. Khi PVC `Pending`, vì sao đổi số replica hoặc xóa claim tùy tiện không phải cách xử lý đầu tiên?
-10. Vì sao HPA scale StatefulSet theo CPU có thể không an toàn cho database phân tán?
-11. Việc giữ PVC có được coi là bản backup đáng tin cậy nếu volume hỏng hoặc bị mã độc sửa dữ liệu không?
-12. Tại sao không nên xóa rồi tạo lại StatefulSet/PVC chỉ để thay dung lượng hoặc StorageClass?
+1. For StatefulSet `web` with 3 replicas starting at ordinal 0, scaling down to 1 typically terminates which Pods?
+2. With `whenScaled` left at default, is PVC `data-web-2` deleted merely because `web-2` was scaled down?
+3. When scaling from 1 back to 3, what enables `web-2` to reuse its old data?
+4. Does `podManagementPolicy: Parallel` ensure a database distributes data and preserves quorum?
+5. Why does `whenScaled: Delete` combined with PV `reclaimPolicy: Delete` carry high data-loss risk?
+6. Does `whenDeleted: Retain` keep PVCs when you delete **the entire namespace**?
+7. Does StatefulSet manage ReplicaSets like Deployment?
+8. Why can a Pod with a stable name/DNS still get a new IP address after recreation?
+9. When a PVC is `Pending`, why is changing replica count or arbitrarily deleting the claim not the first step?
+10. Why can HPA scaling a StatefulSet on CPU be unsafe for distributed databases?
+11. Does retaining PVCs count as a reliable backup if a volume is corrupted or ransomware modifies data?
+12. Why shouldn't you delete and recreate a StatefulSet/PVC just to change storage size or StorageClass?
 
-**Gợi ý:** (1) `web-2` và `web-1`; (2) không, mặc định `Retain`; (3) PVC theo tên/ordinal còn tồn tại và có thể gắn lại; (4) không; (5) claim bị GC xóa có thể kích hoạt xóa volume vật lý; (6) không, namespace deletion xóa tài nguyên namespaced; (7) không, StatefulSet trực tiếp quản lý Pod; (8) Pod mới có IP mới nhưng ordinal/tên ổn định; (9) cần kiểm tra StorageClass/provisioner/topology và Events; (10) Kubernetes không biết topology dữ liệu; (11) không; (12) nguy cơ mất dữ liệu hoặc thay volume ngoài ý muốn.
+**Hints:** (1) `web-2` and `web-1`; (2) no, default is `Retain`; (3) the ordinal-named PVC still exists and can reattach; (4) no; (5) GC-deleted claims can trigger physical volume deletion; (6) no, namespace deletion removes namespaced resources; (7) no, StatefulSet manages Pods directly; (8) a new Pod gets a new IP while name/ordinal stay stable; (9) must check StorageClass/provisioner/topology and Events; (10) Kubernetes does not know data topology; (11) no; (12) risk of data loss or unintended volume replacement.
 
-## Tổng kết
+## Summary
 
-StatefulSet duy trì **danh tính Pod theo ordinal** và có thể cấp một **PVC ổn định cho mỗi replica** qua `volumeClaimTemplates`. Khi mở rộng, `OrderedReady` thường tạo Pod theo thứ tự tăng dần và chờ Ready; khi thu nhỏ, controller xử lý các ordinal cao trước. Thứ tự Pod chỉ giải quyết một phần của bài toán điều phối, **không thay thế điều kiện nhất quán dữ liệu, replication hay quorum của ứng dụng**.
+StatefulSet maintains **ordinal-based Pod identity** and can provision a **stable PVC per replica** via `volumeClaimTemplates`. When scaling up, `OrderedReady` typically creates Pods in ascending order waiting for Ready; when scaling down, the controller processes higher ordinals first. Pod ordering addresses only part of orchestration and **does not replace application-level data consistency, replication, or quorum**.
 
-Vòng đời lưu trữ cần đọc theo hai lớp: **`persistentVolumeClaimRetentionPolicy.whenScaled/whenDeleted` quyết định giữ hay xóa PVC do StatefulSet tạo**, còn **`persistentVolumeReclaimPolicy` của PV và CSI** quyết định hậu quả tiếp theo với volume backend. Mặc định `Retain` giảm rủi ro xóa dữ liệu do scale nhầm, nhưng không phải backup và cũng không bảo vệ PVC khi xóa namespace. Vì vậy, mọi lần scale down hoặc đổi sang `Delete` phải đi kèm kiểm tra ordinal, backup, topology dữ liệu, StorageClass/CSI, khả năng phục hồi và quan sát thực tế sau thay đổi.
+Storage lifecycles must be read across two layers: **`persistentVolumeClaimRetentionPolicy.whenScaled/whenDeleted` decides whether StatefulSet-created PVCs are kept or deleted**, while **PV and CSI `persistentVolumeReclaimPolicy`** determines the downstream fate of the backend volume. The `Retain` default lowers the risk of accidental deletion during scaling, yet is neither a backup nor protection against namespace deletion. Every scale-down or switch to `Delete` must be paired with checks on ordinals, backups, data topology, StorageClass/CSI, recovery readiness, and post-change observation.

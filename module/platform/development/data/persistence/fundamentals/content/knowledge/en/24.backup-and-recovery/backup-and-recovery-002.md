@@ -1,329 +1,329 @@
-# Xác định mục tiêu mất dữ liệu cho phép (RPO)
+# Defining Acceptable Data Loss Objectives (RPO)
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích chính xác **Recovery Point Objective (RPO)** là gì, vì sao RPO đo lượng dữ liệu có thể mất theo **khoảng thời gian**, và phân biệt nó với RTO, retention, SLA và độ trễ replica.
-2. Chuyển yêu cầu kinh doanh thành RPO cụ thể cho từng tập dữ liệu và luồng nghiệp vụ, thay vì gán cùng một giá trị cho toàn hệ thống.
-3. Xác định **mốc dữ liệu có thể khôi phục an toàn** dựa trên backup, WAL, snapshot, replication và tính nhất quán của các nguồn phụ thuộc.
-4. Phân tích RPO dưới các sự cố khác nhau: crash một node, mất vùng, lỗi vận hành, xóa nhầm, hỏng logic, ransomware và failover sang standby trễ.
-5. Lựa chọn và đánh giá các chiến lược backup/PITR/replication trong PostgreSQL, hiểu giới hạn của từng chiến lược.
-6. Thiết kế phép đo, cảnh báo, diễn tập restore và bảng bằng chứng để xác nhận hệ thống **thực sự đáp ứng** mục tiêu.
-7. Xử lý đúng các transaction Java có kết quả commit chưa xác định, giữ idempotency và đối soát khi dữ liệu được phục hồi đến một mốc cũ hơn.
+1. Accurately explain what **Recovery Point Objective (RPO)** is, why RPO measures acceptable data loss as a **time interval**, and distinguish it from RTO, retention, SLA, and replica lag.
+2. Translate business requirements into concrete RPOs for each dataset and business flow, rather than assigning a single value to the entire system.
+3. Determine the **safely recoverable data point** based on backups, WAL, snapshots, replication, and the consistency of dependent sources.
+4. Analyze RPO across different failures: single-node crash, region loss, operator error, accidental deletion, logic corruption, ransomware, and failover to a lagging standby.
+5. Select and evaluate backup/PITR/replication strategies in PostgreSQL, understanding the limits of each strategy.
+6. Design measurements, alerts, restore drills, and evidence tables to verify the system **actually meets** its target.
+7. Properly handle Java transactions with unknown commit outcomes, maintain idempotency, and reconcile when data is restored to an earlier point.
 
-Bài thuộc chương **Sao lưu và khôi phục** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Người học thiết kế persistence cho Java, từ mô hình dữ liệu, schema, query, index, transaction, isolation và đồng thời đến kết nối, lỗi, bảo mật, tiến hóa lược đồ, sao lưu và hiệu năng. **RPO là một hợp đồng khôi phục về dữ liệu**, cần được phối hợp giữa chủ sở hữu nghiệp vụ, đội ứng dụng, DBA và vận hành.
+This lesson belongs to the **Backup and Recovery** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. Learners design persistence for Java, from data modeling, schemas, queries, indexes, transactions, isolation, and concurrency to connections, errors, security, schema evolution, backups, and performance. **RPO is a data recovery contract** that must be coordinated among business owners, application teams, DBAs, and operations.
 
-## 1. RPO trả lời câu hỏi nào?
+## 1. Which question does RPO answer?
 
-**Recovery Point Objective (RPO)** là mục tiêu về **mức mất dữ liệu tối đa có thể chấp nhận**, thường được biểu diễn bằng **khoảng thời gian từ thời điểm sự cố đến điểm dữ liệu gần nhất có thể khôi phục một cách hợp lệ**.
+**Recovery Point Objective (RPO)** is the target for the **maximum acceptable data loss**, usually expressed as the **time interval from the failure moment back to the most recent validly recoverable data point**.
 
-Ví dụ: “RPO = 5 phút đối với đơn hàng đã xác nhận” nghĩa là hệ thống phải được thiết kế để khi xảy ra một sự cố **thuộc phạm vi đã định nghĩa**, mất mát dữ liệu từ các giao dịch được bảo vệ không vượt quá khoảng năm phút. Đây là **mục tiêu thiết kế và vận hành**, không phải lời khẳng định rằng chỉ cần đặt một cấu hình `5m` là mặc nhiên đạt được.
+For example: "RPO = 5 minutes for confirmed orders" means the system must be designed so that when an incident **within the defined scope** occurs, data loss from protected transactions does not exceed roughly five minutes. This is a **design and operational target**, not a claim that simply setting a `5m` configuration guarantees achieving it.
 
 ~~~text
-Các thay đổi nghiệp vụ theo thời gian
+Business changes over time
                 |
   13:40         13:45         13:50         13:55         14:00
     |-------------|-------------|-------------|-------------|
                   ^                                         ^
-          mốc khôi phục cuối                       sự cố phát sinh
-          được xác minh: 13:55                     lúc 14:00
+          last verified                             incident occurs
+          recovery point: 13:55                     at 14:00
 
-          <---------------- 5 phút ---------------------->
-          Khoảng thay đổi có nguy cơ mất khi phục hồi
-          về mốc 13:55:00
+          <---------------- 5 minutes ------------------>
+          Window of changes at risk of loss when
+          restoring to 13:55:00
 ~~~
 
-Giả sử thời điểm sự cố là `T_failure` và mốc có thể phục hồi đã **được xác minh** là `T_recoverable`, chênh lệch thời gian cần đánh giá:
+Suppose the failure occurs at `T_failure` and the **verified** recoverable point is `T_recoverable`; the time gap to evaluate is:
 
 `Loss window = T_failure − T_recoverable`.
 
-Ví dụ: sự cố lúc 14:00:00, tập backup/WAL liên tục mới nhất có thể phục hồi đến 13:58:30 thì **cửa sổ phục hồi là 90 giây**. Nhưng chỉ khi đã chứng minh thực sự restore được đến mốc đó; một trang giám sát ghi “backup mới nhất lúc 13:59” chưa đủ bằng chứng.
+For example: incident at 14:00:00, and the latest continuous backup/WAL set can restore to 13:58:30, so the **recovery window is 90 seconds**. But only if you have proven it actually restores to that point; a monitoring page saying "latest backup at 13:59" is insufficient evidence.
 
-### 1.1. RPO không phải số bản ghi bị mất
+### 1.1. RPO is not a count of lost records
 
-RPO được biểu diễn theo thời gian nhưng hệ quả kinh doanh là những thay đổi đã xảy ra trong khoảng đó:
+RPO is expressed in time, yet the business impact consists of the changes that occurred within that interval:
 
-- Một phút cao điểm có thể có 30.000 giao dịch; một phút ban đêm có thể chỉ có vài giao dịch.
-- Một đơn bị mất có thể là bản nháp có thể tạo lại; cũng có thể là giao dịch tài chính đã xác nhận với khách hàng.
-- Một bản ghi thuộc database có thể gắn với chứng từ trên object storage, thông điệp trong queue hoặc thanh toán ngoài hệ thống.
+- One peak minute might have 30,000 transactions; one overnight minute might have only a few.
+- A lost order might be a recreatable draft; or it might be a financial transaction already confirmed to a customer.
+- A database record may correspond to documents in object storage, messages in a queue, or external payments.
 
-Vì vậy, cần quy đổi RPO thành **rủi ro mất giao dịch, khả năng tái tạo và chi phí đối soát**, chứ không chỉ một giá trị phút/giây trong tài liệu.
+Therefore, translate RPO into **transaction loss risk, recreatability, and reconciliation cost**, not merely a minutes/seconds figure in documentation.
 
-### 1.2. RPO gần 0 và RPO bằng 0
+### 1.2. Near-zero RPO and zero RPO
 
-`RPO = 0` thể hiện mục tiêu **không mất giao dịch đã được công nhận là hoàn tất** trong tập tình huống được bảo vệ. Đây là yêu cầu mạnh, cần xác định:
+`RPO = 0` expresses a target of **losing no transaction acknowledged as complete** within the protected scenarios. This is a strong requirement that demands specifying:
 
-- Một giao dịch được coi là hoàn tất khi nào: khi server nhận SQL, khi database commit, hay khi client nhận xác nhận?
-- Có bảo vệ được crash một node, mất một vùng, lỗi operator và corruption logic hay không?
-- Những replica nào phải ghi bền trước khi trả ACK?
-- Khi mất kết nối/quorum, hệ thống có được phép ngừng nhận write để giữ bảo đảm không mất dữ liệu?
-- Cách xử lý giao dịch đã commit nhưng client không nhận được ACK?
+- When is a transaction considered complete: when the server receives SQL, when the database commits, or when the client receives confirmation?
+- Does it protect against a single-node crash, region loss, operator error, and logic corruption?
+- Which replicas must persist durably before returning ACK?
+- When connectivity/quorum is lost, is the system allowed to stop accepting writes to preserve the zero-loss guarantee?
+- How are transactions handled when the database committed, but the client never received the ACK?
 
-**Không hứa RPO = 0 cho mọi loại thảm họa chỉ vì có synchronous replication.** Mục tiêu này luôn cần gắn với fault model, xác định điểm ACK, cơ chế fencing/failover, kiểm chứng và các rủi ro còn lại.
+**Do not promise RPO = 0 for all disasters merely because synchronous replication is enabled.** This target must always be tied to a fault model, ACK boundary definition, fencing/failover mechanisms, verification, and residual risks.
 
-## 2. Phân biệt RPO, RTO, retention và độ mới dữ liệu
+## 2. Distinguishing RPO, RTO, retention, and data freshness
 
-| Khái niệm | Câu hỏi cốt lõi | Ví dụ |
+| Concept | Core question | Example |
 | --- | --- | --- |
-| **RPO** | Được phép **mất bao nhiêu dữ liệu mới** khi khôi phục? | Tối đa 5 phút giao dịch đã ghi |
-| **RTO** | Được phép **gián đoạn bao lâu** trước khi dịch vụ phục hồi? | Phục vụ lại trong 30 phút |
-| **Retention** | Lưu lịch sử backup/log trong bao lâu? | Giữ khả năng PITR 14 ngày |
-| **Backup interval** | Bao lâu tạo một bản backup mới? | Full backup mỗi 24 giờ |
-| **Replication lag** | Replica đang chậm sau primary bao nhiêu? | Đang trễ một vài giây |
-| **Data freshness** | API có thể trả dữ liệu cũ tối đa bao lâu trong vận hành? | Cache hiển thị giá trễ 10 giây |
-| **SLA/SLO** | Cam kết hoặc mục tiêu dịch vụ được đánh giá theo tiêu chí nào? | 99,9% request đạt mức phục vụ quy định |
+| **RPO** | How much **recent data may be lost** upon recovery? | Up to 5 minutes of committed transactions |
+| **RTO** | How long **may service be disrupted** before recovery? | Restore service within 30 minutes |
+| **Retention** | How long are backups/logs kept? | Retain PITR capability for 14 days |
+| **Backup interval** | How often is a new backup created? | Full backup every 24 hours |
+| **Replication lag** | How far behind the primary is a replica? | Lagging by a few seconds |
+| **Data freshness** | How stale may API reads be during normal operations? | Cache displays prices delayed by 10 seconds |
+| **SLA/SLO** | By which criteria are service commitments or targets measured? | 99.9% of requests meet defined service levels |
 
-Các khái niệm có liên hệ nhưng không thay thế nhau:
+These concepts are related but do not replace one another:
 
-- **RTO thấp không suy ra RPO thấp.** Failover sang một replica nhanh nhưng trễ 10 phút có thể khôi phục dịch vụ rất nhanh và vẫn mất dữ liệu đã ACK.
-- **RPO thấp không suy ra RTO thấp.** Có WAL đủ để phục hồi đến gần thời điểm sự cố nhưng quá trình tìm máy, tải backup và replay có thể mất hàng giờ.
-- **Retention 14 ngày không có nghĩa RPO 14 ngày.** Retention nói về chiều sâu lịch sử; RPO nói về độ mới của mốc phục hồi.
-- **Replica lag nhỏ không chứng minh RPO đạt.** Replication có thể lỗi, replica không được chọn khi failover, hoặc dữ liệu lỗi đã nhân bản sang tất cả node.
-- **Cache stale không nhất thiết là mất dữ liệu.** Nếu nguồn dữ liệu vẫn bền và có thể đọc lại, đó là vấn đề nhất quán/độ mới API, không phải bằng chứng backup bị mất.
+- **Low RTO does not imply low RPO.** Failing over quickly to a replica that is 10 minutes behind can restore service rapidly while still losing ACKed data.
+- **Low RPO does not imply low RTO.** Having enough WAL to recover near the failure time may still take hours to provision hardware, download backups, and replay.
+- **14-day retention does not mean a 14-day RPO.** Retention is about historical depth; RPO is about the recency of the recovery point.
+- **Small replica lag does not prove RPO is met.** Replication can fail, that replica may not be chosen during failover, or corrupted data may have replicated to all nodes.
+- **Stale cache is not necessarily data loss.** If the underlying source of truth remains durable and re-readable, that is an API consistency/freshness issue, not evidence of lost backups.
 
-### 2.1. Hai tình huống minh họa
+### 2.1. Two illustrative scenarios
 
-**Tình huống A:** lúc 16:00 primary không còn dùng được, service chuyển sang standby trong 20 giây. Standby chỉ có những commit đến 15:55. Hệ thống có **thời gian phục vụ lại thấp** nhưng cửa sổ dữ liệu có nguy cơ mất lên đến 5 phút.
+**Scenario A:** at 16:00 the primary becomes unusable, and the service switches to a standby in 20 seconds. The standby only has commits up to 15:55. The system has a **low recovery time** yet a data loss risk window of up to 5 minutes.
 
-**Tình huống B:** sự cố lúc 16:00, backup vật lý và WAL đủ để khôi phục an toàn đến 15:59:59. Việc restore/replay tốn 90 phút. Cửa sổ mất dữ liệu khoảng 1 giây, nhưng thời gian gián đoạn lớn.
+**Scenario B:** an incident occurs at 16:00, and physical backups plus WAL are sufficient to restore safely to 15:59:59. Restore/replay takes 90 minutes. The data loss window is about 1 second, while downtime is substantial.
 
-RPO và RTO phải được chọn **cùng nhau**, vì cơ chế giảm RPO có thể làm tăng độ trễ commit hoặc làm failover bị chặn.
+RPO and RTO must be chosen **together**, because mechanisms that shrink RPO can increase commit latency or block failover.
 
-## 3. Xác định RPO từ giá trị kinh doanh trước khi chọn công nghệ
+## 3. Determine RPO from business value before picking technology
 
-Không bắt đầu bằng câu “PostgreSQL backup được mỗi mấy giờ?”. Hãy bắt đầu bằng câu “Nếu mất những thay đổi vừa được xác nhận, điều gì sẽ xảy ra?”.
+Do not start by asking "How often can PostgreSQL take a backup?". Start by asking "If recently confirmed changes are lost, what happens?".
 
-Quy trình đề xuất:
+Recommended process:
 
-1. **Liệt kê luồng nghiệp vụ:** đăng ký tài khoản, tạo đơn, thu tiền, cập nhật tồn kho, gửi thông báo, audit, báo cáo, telemetry.
-2. **Xác định nguồn sự thật:** database, object storage, ledger, event log, dịch vụ thanh toán bên ngoài hoặc tập nhiều nguồn.
-3. **Xác định mốc thành công:** HTTP 200/201 được gửi, transaction commit, event được phát, đối tác xác nhận hay yêu cầu được đưa vào queue?
-4. **Phân loại khả năng tái tạo:** có thể phát lại event an toàn không, có log độc lập không, cần đối soát tay không?
-5. **Đánh giá hậu quả mất dữ liệu:** tiền bạc, pháp lý, quyền người dùng, uy tín, khả năng lập lại và khối lượng yêu cầu cao điểm.
-6. **Chọn mục tiêu theo từng nhóm dữ liệu và loại sự cố:** ví dụ đơn đã thanh toán khác với thông số đo có thể sinh lại.
-7. **Thống nhất giả định và bên chịu trách nhiệm:** business owner, SRE/DBA, an ninh, ứng dụng, bên thứ ba.
-8. **Định nghĩa phép kiểm chứng:** sẽ đo và diễn tập thế nào để biết mục tiêu đạt hay không?
+1. **List business flows:** account registration, order creation, payment capture, inventory updates, notifications, auditing, reporting, telemetry.
+2. **Identify sources of truth:** database, object storage, ledger, event log, external payment service, or multiple sources.
+3. **Define the success milestone:** HTTP 200/201 sent, transaction committed, event published, partner confirmed, or request enqueued?
+4. **Classify recreatability:** can events be replayed safely, are there independent logs, is manual reconciliation required?
+5. **Assess data loss impact:** financial, legal, user rights, reputation, repeatability, and peak request volume.
+6. **Set targets per dataset and failure class:** for instance, paid orders differ from regenerable telemetry metrics.
+7. **Align on assumptions and owners:** business owner, SRE/DBA, security, application, third parties.
+8. **Define verification tests:** how will we measure and drill to know whether the target is met?
 
-### 3.1. Ví dụ ma trận RPO theo nghiệp vụ
+### 3.1. Example RPO matrix by business flow
 
-Các số sau **chỉ là ví dụ để thảo luận**, không phải giá trị khuyến cáo mặc định.
+The numbers below are **discussion examples only**, not default recommendations.
 
-| Tập dữ liệu | Hậu quả khi mất | Khả năng tạo lại | Mục tiêu RPO giả định | Câu hỏi bắt buộc |
+| Dataset | Impact of loss | Recreatability | Hypothetical RPO target | Mandatory questions |
 | --- | --- | --- | --- | --- |
-| Ledger thanh toán đã xác nhận | Cao, có thể ảnh hưởng tiền và đối soát | Phải dựa vào sổ độc lập hoặc đối tác | Gần 0 hoặc 0 trong fault model đã nêu | ACK nào được bảo vệ, ai là authority? |
-| Đơn hàng đã xác nhận | Mất cam kết với khách | Có thể đối soát một phần qua request ID | ≤ 1 phút | Có bằng chứng request/commit độc lập không? |
-| Hồ sơ khách hàng | Mất thay đổi của người dùng | Khó tái tạo chính xác | ≤ 5 phút | Có read-your-writes và audit không? |
-| Bản nháp chưa gửi | Có thể phải nhập lại | Một phần có thể nhập lại | ≤ 15 phút | Người dùng đã được thông báo về autosave chưa? |
-| Báo cáo tổng hợp từ nguồn còn nguyên | Có thể chạy lại | Dễ tái tính toán | ≤ 24 giờ | Có mất mã/phiên bản phép biến đổi không? |
-| Log telemetry không trọng yếu | Ảnh hưởng phân tích | Có thể chấp nhận thiếu | Theo phân loại dữ liệu | Có trường nào bắt buộc lưu vì audit không? |
+| Confirmed payment ledger | High; can impact funds and reconciliation | Must rely on independent ledgers or partners | Near 0 or 0 within stated fault model | Which ACKs are protected; who is authoritative? |
+| Confirmed orders | Lost customer commitments | Partially reconcilable via request IDs | ≤ 1 minute | Is there independent request/commit evidence? |
+| Customer profiles | Lost user changes | Hard to recreate accurately | ≤ 5 minutes | Are read-your-writes and audit logs present? |
+| Unsubmitted drafts | May require re-entry | Partially re-enterable | ≤ 15 minutes | Have users been informed about autosave? |
+| Aggregated reports from intact sources | Can be rerun | Easy to recompute | ≤ 24 hours | Is transformation code/version lost? |
+| Non-critical telemetry logs | Impacts analytics | Gaps may be acceptable | Per data classification | Are any fields legally required for audit? |
 
-**Đừng gộp audit bảo mật, ledger và metric kỹ thuật vào cùng một tập chỉ vì đều nằm trong PostgreSQL.** Chúng có độ nhạy và khả năng phục hồi khác nhau. Nếu một database chứa nhiều tập dữ liệu, **chính sách bảo vệ chung phải đáp ứng nhóm có yêu cầu mạnh nhất**, hoặc tách dữ liệu để dùng chiến lược riêng.
+**Do not lump security audits, ledgers, and technical metrics into one bucket just because they all live in PostgreSQL.** They carry different sensitivities and recovery capabilities. If one database holds multiple datasets, **the shared protection policy must satisfy the strictest group**, or the data must be separated for tailored strategies.
 
-### 3.2. Từ thời gian đến khối lượng công việc mất
+### 3.2. From time window to lost workload volume
 
-Có thể ước lượng tác động **để lập kế hoạch**, không dùng thay cho đo thực:
+You can estimate impact **for planning**, not as a substitute for actual measurement:
 
 ~~~text
-Số thao tác có nguy cơ mất
-  ≈ số thao tác đã xác nhận mỗi giây
-    × cửa sổ mất dữ liệu (giây)
+Operations at risk of loss
+  ≈ confirmed operations per second
+    × data loss window (seconds)
 ~~~
 
-Ví dụ một luồng đơn có 100 đơn/phút trong thời gian cao điểm. RPO 5 phút gợi ý **tới khoảng 500 đơn trong khoảng đó** có thể bị ảnh hưởng ở mô hình đơn giản. Đó không phải một giới hạn chắc chắn về số hàng: traffic có burst, mỗi đơn sửa nhiều bảng và có transaction khác nhau.
+For example, an order flow processes 100 orders/minute at peak. A 5-minute RPO suggests **up to roughly 500 orders during that window** could be affected under a simple model. That is not a strict upper bound on rows: traffic bursts, each order touches multiple tables, and transactions vary.
 
-Nếu hậu quả của 500 đơn không thể chấp nhận, phải **giảm RPO, thay cách xác nhận nghiệp vụ hoặc xây cơ chế ghi nhận độc lập**; không giải quyết bằng việc đổi tên metric.
+If the impact of losing 500 orders is unacceptable, you must **lower RPO, change the business confirmation flow, or build an independent recording mechanism**—not solve it by renaming metrics.
 
-## 4. RPO phải gắn với loại sự cố và phạm vi mất mát
+## 4. RPO must be tied to failure classes and loss scope
 
-Một hệ thống “RPO = 5 phút” mà không nêu điều kiện là chưa đủ để đánh giá.
+Saying a system has "RPO = 5 minutes" without stating conditions is insufficient to evaluate it.
 
-| Sự cố | Điều có thể còn nguyên | Rủi ro mất dữ liệu cần kiểm tra |
+| Incident | What may remain intact | Data loss risks to inspect |
 | --- | --- | --- |
-| Java process crash | PostgreSQL và WAL vẫn chạy | Có request chưa COMMIT hoặc client không biết kết quả |
-| PostgreSQL instance crash | Storage vẫn an toàn | WAL cục bộ đã flush theo chính sách có thể phục hồi; unflushed commit có rủi ro |
-| Mất máy hoặc ổ đĩa chứa primary | Standby/backup ở failure domain khác | Replica lag, backup/WAL chưa chuyển ra ngoài |
-| Mất cả availability zone/vùng | Bản sao ở vùng khác hoặc kho backup ngoài vùng | Những commit được ACK nhưng chưa ra khỏi vùng |
-| Xóa nhầm dữ liệu bằng SQL | Replication có thể nhân bản lệnh xóa | Cần PITR hoặc cơ chế khôi phục logic tại trước mốc xóa |
-| Migration hoặc bug ghi sai hàng loạt | Backup lịch sử có thể vẫn nguyên | Phải xác định **mốc trước khi lỗi bắt đầu**, có thể cũ hơn nhiều giờ |
-| Ransomware hoặc lộ quyền quản trị | Kho backup độc lập, immutable/offline có thể còn | Backup cùng account/credential có thể bị xóa hoặc sửa |
-| Restore nhầm môi trường | Backup tồn tại nhưng đích sai | Nguy cơ mất, lộ hoặc ghi đè dữ liệu |
-| Mất object storage nhưng DB còn | Metadata DB vẫn có thể nguyên | File/ảnh/chứng từ gắn với hàng DB có thể không khôi phục cùng mốc |
-| Failover sang standby trễ | Service còn hoạt động | Commit mới trên primary cũ có thể thiếu trên primary mới |
+| Java process crash | PostgreSQL and WAL still running | Uncommitted requests or client unsure of outcome |
+| PostgreSQL instance crash | Storage remains safe | Local WAL flushed per policy is recoverable; unflushed commits are at risk |
+| Loss of primary host or disk | Standby/backup in another failure domain | Replica lag, backups/WAL not yet shipped off-host |
+| Loss of entire availability zone/region | Cross-region copy or offsite backup | Commits ACKed before leaving the region |
+| Accidental SQL deletion | Replication may propagate the delete | Requires PITR or logical recovery before the delete |
+| Buggy migration or mass corruption | Historical backups may remain intact | Must locate **a point before the bug began**, potentially hours earlier |
+| Ransomware or admin credential leak | Independent, immutable/offline backups may remain | Backups in the same account/credentials may be deleted or altered |
+| Restoring to the wrong environment | Backup exists, wrong target | Risk of data loss, exposure, or overwriting |
+| Object storage loss while DB survives | DB metadata may remain intact | Files/images/documents linked to DB rows may not restore to the same point |
+| Failover to lagging standby | Service keeps running | Recent commits on old primary may be missing on new primary |
 
-**RPO theo từng lớp sự cố có thể khác nhau.** Một hệ thống có thể không mất transaction khi PostgreSQL restart (với WAL cục bộ bền), nhưng mất vài phút commit nếu cả vùng primary bị mất trước khi replication/backup ngoài vùng hoàn thành.
+**RPO can vary across failure classes.** A system might lose zero transactions on a PostgreSQL restart (with durable local WAL), yet lose several minutes of commits if the entire primary region fails before cross-region replication/backup completes.
 
-Đối với dữ liệu quan trọng, cần nêu rõ: **RPO áp dụng cho transaction đã ACK hay mọi thao tác client đã gửi?** Các thao tác còn đang xử lý khi sự cố xảy ra không có cùng trạng thái cam kết như thao tác đã được xác nhận.
+For critical data, specify clearly: **does RPO apply to ACKed transactions or all client-submitted operations?** In-flight operations when a failure hits do not share the same commitment state as confirmed ones.
 
-### 4.1. Corruption logic làm thay đổi cách tính
+### 4.1. Logic corruption changes the math
 
-Ví dụ:
-
-~~~text
-10:00  Một job lỗi bắt đầu ghi giá sai
-13:00  WAL backup vẫn đầy đủ, lưu liên tục
-15:00  Phát hiện dữ liệu bị sửa sai
-15:01  Backup mới nhất có thể replay đến 15:00:59
-~~~
-
-Có đủ WAL đến sát 15:01 **không** giải quyết được việc dữ liệu đã sai từ 10:00. Nếu chỉ có thể restore toàn database về 09:59, cửa sổ thay đổi cần hòa giải có thể **trên năm giờ**, dù năng lực PITR sát thời điểm hiện tại rất tốt.
-
-Vì thế RPO đối với **hỏng logic phát hiện muộn** cần cách đánh giá riêng: khả năng nhận diện mốc dữ liệu tốt, restore vào môi trường cô lập, so sánh dữ liệu đúng/sai và phát lại những giao dịch hợp lệ sau mốc đó. Không hứa một RPO nhỏ cho mọi kiểu corruption chỉ dựa trên tần suất lưu WAL.
-
-## 5. Năng lực khôi phục được quyết định bởi bản sao nào thực sự còn dùng được
-
-Để tìm mốc khôi phục hợp lệ, không chỉ xem timestamp của một file backup. Cần có **chuỗi dữ liệu có thể restore**:
+Example:
 
 ~~~text
-        Base backup nhất quán
-                 |
-                 v
-      WAL/redo liên tục cần thiết
-                 |
-                 v
-      Recovery target hợp lệ
-                 |
-                 v
-      Database khởi động và kiểm tra tốt
-                 |
-                 v
-      Mốc cuối có thể phục hồi thật
+10:00  A buggy job begins writing wrong prices
+13:00  WAL backups remain complete and continuous
+15:00  Corrupted data is discovered
+15:01  Latest backup can replay up to 15:00:59
 ~~~
 
-Nếu backup cơ sở bị hỏng, thiếu khóa giải mã, không có quyền đọc object store, mất một segment WAL giữa chuỗi, hoặc restore không thể khởi động, timestamp “latest backup” không phản ánh RPO thực tế.
+Having complete WAL right up to 15:01 **does not** fix the fact that data has been wrong since 10:00. If you can only restore the whole database to 09:59, the window of changes requiring reconciliation may span **over five hours**, even though near-real-time PITR capability is strong.
 
-### 5.1. Ví dụ tính RPO theo bản sao khôi phục
+Thus, RPO for **late-detected logic corruption** requires separate evaluation: the ability to identify a clean data boundary, restore into an isolated environment, compare good/bad records, and replay valid subsequent transactions. Never promise a tiny RPO for all corruption types based solely on WAL shipping frequency.
 
-| Cơ chế | Sự cố lúc | Bản sao cuối có thể phục hồi đã kiểm chứng | Cửa sổ dữ liệu có nguy cơ mất |
+## 5. Recoverability is determined by which copy is actually usable
+
+To find a valid recovery point, checking a backup file's timestamp is not enough. You need a **restorable data chain**:
+
+~~~text
+        Consistent base backup
+                 |
+                 v
+      Required continuous WAL/redo
+                 |
+                 v
+       Valid recovery target
+                 |
+                 v
+    Database starts and verifies cleanly
+                 |
+                 v
+     True latest recoverable point
+~~~
+
+If the base backup is corrupt, decryption keys are missing, object store read permissions fail, a WAL segment in the middle of the chain is lost, or the restore fails to start, the "latest backup" timestamp does not reflect real RPO.
+
+### 5.1. Example RPO calculation by recoverable copy
+
+| Mechanism | Incident at | Last verified recoverable copy | Window of data at risk |
 | --- | --- | --- | --- |
-| Backup logic hằng ngày lúc 01:00 | 17:00 | 01:00 cùng ngày | 16 giờ |
-| Snapshot mỗi 30 phút, nhất quán | 14:07 | 14:00 | 7 phút |
-| Base backup + WAL đầy đủ tới 13:58:30 | 14:00 | 13:58:30 | 90 giây |
-| Replica async được promote, đã nhận đủ commit đến 13:59:45 | 14:00 | 13:59:45 | 15 giây |
-| Base backup mới nhưng thiếu WAL cần để replay | 14:00 | Chưa xác minh được | **Không được công bố RPO** |
+| Daily logical backup at 01:00 | 17:00 | 01:00 same day | 16 hours |
+| Consistent snapshot every 30 minutes | 14:07 | 14:00 | 7 minutes |
+| Base backup + complete WAL to 13:58:30 | 14:00 | 13:58:30 | 90 seconds |
+| Async replica promoted, received commits to 13:59:45 | 14:00 | 13:59:45 | 15 seconds |
+| Fresh base backup, missing WAL required to replay | 14:00 | Unverified | **Cannot declare RPO** |
 
-Các mốc và số ở bảng chỉ minh họa. Trong thực tế phải xác định **thời điểm dữ liệu có thể phục hồi**, không chỉ thời điểm artifact được tạo hoặc thời điểm file xuất hiện trong kho lưu.
+The times and numbers in the table are illustrative. In practice, you must determine **the point in time to which data can be restored**, not just when an artifact was created or appeared in storage.
 
-### 5.2. RPO thiết kế khác với khoảng mất thực tế
+### 5.2. Design RPO vs. actual loss gap
 
-Gọi:
+Define:
 
-- **Target RPO:** mức tổ chức đã chấp nhận, ví dụ 5 phút.
-- **Observed recoverability gap:** độ lệch hiện tại giữa mốc dữ liệu nguồn và mốc phục hồi có bằng chứng.
-- **Actual data loss:** lượng giao dịch/biến đổi không còn sau **một sự cố thật** và quá trình khôi phục/đối soát.
+- **Target RPO:** the level accepted by the organization, e.g., 5 minutes.
+- **Observed recoverability gap:** the current lag between the source data position and the evidenced recoverable point.
+- **Actual data loss:** the volume of transactions/changes remaining lost after **a real incident** and recovery/reconciliation.
 
-Một backup job xanh không tự chứng minh observed recoverability gap thấp. Ngược lại, gap ở một thời điểm có thể thấp nhưng cao đột biến khi mạng đứt, archiver lỗi, hoặc backlog WAL tăng.
+A green backup job does not prove a low observed recoverability gap. Conversely, the gap may be low at one moment yet spike when the network drops, the archiver fails, or WAL backlog builds up.
 
-**Mục tiêu RPO phải được giám sát liên tục và thử trong tình huống thất bại**, không chỉ đo một giá trị trung bình đẹp trong ngày bình thường.
+**RPO targets must be monitored continuously and tested under failure conditions**, not judged by a flattering average on a normal day.
 
-## 6. Chọn công nghệ tương ứng với RPO đã thống nhất
+## 6. Choosing technology that matches the agreed RPO
 
-Không có một công nghệ phù hợp mọi phạm vi lỗi. Các phương án thường được kết hợp.
+No single technology covers every failure scope. Approaches are typically combined.
 
-| Phương án | Điều bảo vệ chủ yếu | Giới hạn cần nhớ |
+| Option | Primary protection | Key limitations |
 | --- | --- | --- |
-| Export/`pg_dump` định kỳ | Bản chụp logic tới thời điểm dump | Không tự cung cấp replay WAL để PITR |
-| Snapshot storage nhất quán | Trạng thái tại một thời điểm/consistency group | Cần chứng minh consistency ở database và các volume |
-| Physical base backup | Cơ sở để phục hồi PostgreSQL | Muốn PITR còn cần WAL liên tục và recovery config |
-| WAL archiving + PITR | Replay thay đổi từ base backup đến mốc chọn | Cần chuỗi WAL đầy đủ, archive hoạt động và diễn tập restore |
-| Streaming standby async | Failover/đọc và giữ bản sao gần primary | Có thể thiếu commit đã ACK khi primary mất |
-| Streaming standby sync | Giảm cửa sổ mất commit đã ACK với fault model phù hợp | Tăng latency và có thể chặn COMMIT khi không đủ standby |
-| Backup offsite, immutable | Bảo vệ trước mất vùng, xóa nhầm/ransomware | Cần quyền, khóa giải mã, retention, kiểm tra phục hồi |
-| Event log/ledger độc lập | Đối soát hoặc tái dựng một số luồng nghiệp vụ | Event log cũng cần RPO và thứ tự/duplicate handling riêng |
+| Periodic export/`pg_dump` | Logical snapshot up to dump time | Does not inherently provide WAL replay for PITR |
+| Consistent storage snapshot | Point-in-time state / consistency group | Must prove consistency across database and volumes |
+| Physical base backup | Foundation for PostgreSQL recovery | PITR still requires continuous WAL and recovery configuration |
+| WAL archiving + PITR | Replays changes from base backup to chosen target | Requires unbroken WAL chain, working archive, and restore drills |
+| Async streaming standby | Failover/reads and keeping a near-primary copy | May lack ACKed commits if primary is lost |
+| Sync streaming standby | Reduces loss of ACKed commits under matching fault model | Adds latency and may block COMMIT when standbys are insufficient |
+| Offsite, immutable backup | Protects against region loss, accidental delete/ransomware | Requires permissions, decryption keys, retention, and restore verification |
+| Independent event log/ledger | Reconciles or reconstructs some business flows | Event log also needs its own RPO, ordering, and duplicate handling |
 
-**Replication là cơ chế sao chép trạng thái, không phải backup lịch sử.** Một lệnh `DELETE` nhầm hoặc UPDATE do bug có thể được replication truyền rất nhanh. Muốn trở về trước lỗi logic, cần backup/PITR và khả năng xác định mốc khôi phục phù hợp.
+**Replication is a state-copying mechanism, not a historical backup.** An accidental `DELETE` or buggy `UPDATE` can be replicated very quickly. Returning to before a logic error requires backup/PITR and the ability to pinpoint an appropriate recovery target.
 
-### 6.1. Backup mỗi 24 giờ có RPO bao nhiêu?
+### 6.1. What is the RPO of a 24-hour backup?
 
-Nếu mỗi ngày chỉ tạo một bản backup nhất quán và không có log/replica phục hồi bổ sung, tại thời điểm gần sát lần backup tiếp theo, khoảng thay đổi chưa được sao lưu có thể **gần 24 giờ**. Đó là **cửa sổ lý thuyết theo chu kỳ**, chưa tính job thất bại hoặc backup hỏng.
+If you take only one consistent backup per day with no supplementary recovery logs or replicas, right before the next backup runs, the unbacked-up window of changes can approach **24 hours**. That is the **theoretical periodic window**, before accounting for failed jobs or corrupt backups.
 
-Nếu yêu cầu RPO 5 phút, lịch backup một ngày một lần không đáp ứng được mục tiêu khi primary mất hoàn toàn và chỉ còn những backup ấy. Có thể bổ sung WAL archiving/PITR hoặc một giải pháp bảo vệ tương đương.
+If the requirement is a 5-minute RPO, a once-daily backup schedule cannot meet the objective when the primary is completely lost and only those backups remain. You can add WAL archiving/PITR or an equivalent protection strategy.
 
-### 6.2. Backup liên tục không phải luôn là backup sau mỗi transaction
+### 6.2. Continuous backup does not always mean backup after every transaction
 
-PostgreSQL có thể archive các WAL segment đã hoàn tất hoặc khi segment được chuyển. Dù thường gọi “continuous archiving”, **độ trễ chuyển/đẩy WAL ra đích backup vẫn khác 0** và có thể tăng theo workload/sự cố.
+PostgreSQL can archive completed WAL segments or when segments are switched. Even though it is commonly called "continuous archiving," **shipping/pushing WAL to the backup destination still has non-zero latency** and can grow with workload or incidents.
 
-Nếu cần giới hạn RPO ở mức phút, phải kiểm tra:
+If RPO must be bounded to minutes, check:
 
-- Mức độ thường xuyên WAL được archive hoặc stream ra đích.
-- Trễ upload, mạng, độ bền và khả năng truy cập kho archive.
-- WAL còn đủ liên tục để replay từ base backup.
-- Mốc commit nào thực sự đã được đẩy ra failure domain an toàn.
-- Giới hạn cảnh báo phù hợp với RPO đã cam kết.
+- How frequently WAL segments are archived or streamed to the destination.
+- Upload latency, network reliability, durability, and accessibility of the archive store.
+- Whether WAL remains continuous enough to replay from the base backup.
+- Which commit point has genuinely been pushed to a safe failure domain.
+- Alerting thresholds aligned with the committed RPO.
 
-## 7. PostgreSQL: từ backup cơ sở đến Point-in-Time Recovery
+## 7. PostgreSQL: from base backup to Point-in-Time Recovery
 
-Đối với PostgreSQL, **PITR (Point-in-Time Recovery)** thường dựa trên một **physical base backup nhất quán** và chuỗi WAL có thể replay.
+In PostgreSQL, **PITR (Point-in-Time Recovery)** typically relies on a **consistent physical base backup** and a replayable WAL chain.
 
 ~~~text
-Thời gian →
+Time →
        Base backup
             |
             +--- WAL A --- WAL B --- WAL C --- WAL D ...
                                       |
                                       v
-                          Recovery target được chọn
+                          Chosen recovery target
 ~~~
 
-Một quy trình thiết kế:
+A structured workflow:
 
-1. Tạo base backup hợp lệ theo công cụ và version hỗ trợ, ví dụ `pg_basebackup` hoặc cơ chế physical backup tương thích.
-2. Cấu hình WAL archiving tới kho độc lập có quyền truy cập và retention đủ.
-3. Bảo đảm archived WAL cần thiết cho backup luôn **liên tục**, không bị dọn quá sớm.
-4. Giám sát WAL archive lỗi, độ trễ và dung lượng; tránh để archive bế tắc làm đầy đĩa.
-5. Thường xuyên restore sang một PostgreSQL instance cô lập và replay tới một target hợp lệ.
-6. Kiểm tra dữ liệu phục hồi, quyền kết nối, schema, extension, job và các phụ thuộc ngoài DB.
-7. Ghi lại **mốc phục hồi cuối chứng minh được**, không chỉ số WAL segment đã copy.
+1. Create a valid base backup using tools and version support, such as `pg_basebackup` or a compatible physical backup mechanism.
+2. Configure WAL archiving to an independent repository with sufficient access controls and retention.
+3. Ensure archived WAL needed for backups stays **continuous** and is not pruned too early.
+4. Monitor WAL archive errors, lag, and capacity; avoid stalled archiving filling up disks.
+5. Regularly restore onto an isolated PostgreSQL instance and replay to a valid target.
+6. Verify restored data, connection privileges, schemas, extensions, jobs, and external DB dependencies.
+7. Record the **latest proven recoverable point**, not just the count of copied WAL segments.
 
-`pg_dump` là logical backup hữu ích cho nhiều nhu cầu, nhưng **không phải physical base backup có thể kết hợp tùy ý với WAL để thực hiện PostgreSQL PITR**. Cần phân biệt công cụ backup logic với cơ chế khôi phục vật lý/WAL.
+`pg_dump` is a useful logical backup for many needs, yet **it is not a physical base backup that can arbitrarily combine with WAL for PostgreSQL PITR**. Distinguish logical backup tools from physical/WAL recovery mechanisms.
 
-### 7.1. WAL giúp RPO như thế nào?
+### 7.1. How does WAL help RPO?
 
-WAL (*Write-Ahead Log*) ghi thông tin cần thiết để database phục hồi thay đổi và bảo đảm thứ tự ghi theo cấu hình. Sau khi có base backup, WAL cho phép phục hồi trạng thái tiến xa hơn thời điểm tạo backup.
+WAL (*Write-Ahead Log*) records the information needed for the database to recover changes and preserve write ordering per configuration. Once you have a base backup, WAL lets you recover state forward beyond the backup creation time.
 
-Một ví dụ:
+An example:
 
 ~~~text
-01:00  Base backup nhất quán
+01:00  Consistent base backup
        |
-       +--> WAL được archive liên tục trong ngày
+       +--> WAL continuously archived during the day
        |
-13:58  Đoạn WAL cuối đã được bảo vệ ở kho ngoài vùng
-14:00  Vùng chứa primary bị mất
+13:58  Last WAL segment secured in out-of-region repository
+14:00  Primary region is lost
 
-Nếu chuỗi WAL từ backup tới 13:58 hợp lệ:
-có thể hướng tới mốc phục hồi khoảng 13:58,
-thay vì buộc quay về 01:00.
+If the WAL chain from the backup to 13:58 is valid:
+you can aim for a recovery point around 13:58,
+instead of being forced back to 01:00.
 ~~~
 
-Phải tính cả **WAL bắt buộc để làm base backup nhất quán**. Không được chọn một file backup chỉ vì nó có tên đúng ngày rồi áp bất kỳ tập WAL không liên tục nào.
+You must include the **WAL required to make the base backup itself consistent**. Never grab any backup file simply because its filename has the right date and apply an arbitrary non-contiguous set of WALs.
 
-### 7.2. Cấu hình và thuật ngữ PostgreSQL
+### 7.2. PostgreSQL parameters and terminology
 
-Các tham số/khái niệm thường liên quan:
+Commonly involved settings/concepts:
 
-- `wal_level`: mức thông tin WAL phù hợp với nhu cầu replication/logical decoding.
-- `archive_mode` và `archive_command` hoặc `archive_library`: cơ chế chuyển WAL hoàn tất tới kho archive được cấu hình.
-- `archive_timeout`: có thể buộc chuyển WAL segment theo khoảng thời gian để giảm độ trễ chờ segment hoàn tất; đổi lại có thể tăng số lượng/khối lượng WAL archive và overhead.
-- `pg_basebackup`: công cụ tạo physical base backup.
-- `restore_command` và `recovery_target_time`: thành phần cấu hình phục hồi từ archive tới một mốc thời gian được chọn.
-- `pg_stat_archiver`: thống kê WAL archiving của PostgreSQL.
+- `wal_level`: level of WAL detail suitable for replication/logical decoding needs.
+- `archive_mode` and `archive_command` or `archive_library`: mechanism to ship completed WAL to the configured archive store.
+- `archive_timeout`: can force WAL segment switches at time intervals to reduce waiting for a segment to fill; in return, it can increase archived WAL volume/count and overhead.
+- `pg_basebackup`: tool for taking physical base backups.
+- `restore_command` and `recovery_target_time`: recovery configuration elements for fetching from the archive and stopping at a chosen time.
+- `pg_stat_archiver`: PostgreSQL WAL archiving statistics view.
 
-**Không sao chép các giá trị cấu hình minh họa vào production mà không thử nghiệm.** `archive_timeout` là một công cụ ảnh hưởng nhịp WAL segment switch, **không phải cam kết RPO**. Thay đổi cấu hình backup/archiving còn liên quan đĩa, object store, quyền, chi phí và tuổi thọ WAL.
+**Do not copy illustrative parameter values into production without testing.** `archive_timeout` is a lever affecting WAL segment switch cadence, **not an RPO guarantee**. Changing backup/archiving configuration also affects disk, object store, permissions, cost, and WAL lifecycle.
 
-Trong một phòng lab restore cô lập, các tham số có thể mang dạng khái niệm:
+In an isolated restore lab, settings might take a conceptual form:
 
 ~~~text
-restore_command = '<lệnh lấy WAL đã lưu từ kho archive an toàn>'
+restore_command = '<command to fetch stored WAL from secure archive>'
 recovery_target_time = '2026-11-22 13:58:30+07'
 recovery_target_action = 'pause'
 ~~~
 
-Đây **không phải cấu hình chạy được nguyên xi**. Vị trí đặt recovery configuration, tín hiệu recovery và cơ chế fetch WAL phụ thuộc phiên bản PostgreSQL, backup tool và kịch bản phục hồi. Lệnh restore thực tế phải được kiểm tra để không xóa/ghi đè production hay đưa dữ liệu ra một môi trường có quyền yếu hơn.
+This **is not a ready-to-run configuration**. Where recovery settings live, recovery signaling, and WAL fetching depend on the PostgreSQL version, backup tool, and recovery scenario. Actual restore commands must be verified so they never delete/overwrite production or expose data to a weaker-privilege environment.
 
-### 7.3. Theo dõi archiver bằng SQL
+### 7.3. Monitoring the archiver with SQL
 
-Ví dụ truy vấn:
+Example query:
 
 ~~~sql
 SELECT now() AS observed_at,
@@ -336,55 +336,55 @@ SELECT now() AS observed_at,
 FROM pg_stat_archiver;
 ~~~
 
-Các giá trị giúp phát hiện archiver không tiến triển hoặc thất bại. Nhưng:
+These values help detect stalled or failing archiving. However:
 
-- `last_archived_time` là thời điểm thống kê archive hoàn tất, **không phải timestamp commit của transaction cuối đã được bảo vệ**.
-- Khi database ít ghi, WAL có thể chưa cần chuyển segment mới; không thể kết luận RPO xấu chỉ dựa trên khoảng thời gian giữa hai event archive.
-- Không suy ra một recovery point hợp lệ nếu WAL ở kho archive không đọc được, đã bị xóa hoặc thiếu đoạn.
-- Quyền xem thống kê, tên cột và cấu hình cụ thể cần kiểm tra trên phiên bản đang sử dụng.
+- `last_archived_time` is when the archive operation completed in statistics, **not the commit timestamp of the last protected transaction**.
+- When the database has few writes, WAL may not need to switch segments yet; you cannot conclude RPO is bad purely from the gap between two archive events.
+- Do not infer a valid recovery point if WAL in the archive repository is unreadable, deleted, or missing segments.
+- Viewing privileges, column names, and specific configuration should be verified against the version in use.
 
-Với RPO nghiêm ngặt, cần hệ đo end-to-end về **tiến độ log có thể khôi phục**, khả năng truy cập backup và kết quả restore drill.
+For strict RPOs, you need end-to-end measurement of **recoverable log progress**, backup accessibility, and restore drill results.
 
-## 8. Replication và RPO khi primary hỏng
+## 8. Replication and RPO when the primary fails
 
 ### 8.1. Asynchronous replication
 
-Một primary có thể xác nhận commit ngay sau khi đáp ứng điều kiện durability cục bộ, trước khi standby nhận hoặc flush WAL tương ứng.
+A primary can acknowledge a commit as soon as local durability conditions are met, before the standby receives or flushes the corresponding WAL.
 
 ~~~text
 Java app         PostgreSQL primary         Standby
    |                    |                      |
    |---- COMMIT ------->|                      |
-   |                    | flush WAL local      |
+   |                    | flush WAL locally    |
    |<--- COMMIT OK -----|                      |
-   |                    |--- WAL đang truyền ->|
-   |                    X primary/vùng mất     |
+   |                    |--- WAL in transit -->|
+   |                    X primary/region lost  |
    |                                           |
-   |                    Standby có thể thiếu commit
+   |                    Standby may lack the commit
 ~~~
 
-Nếu chỉ còn standby và nó chưa nhận đủ WAL, việc promote standby có thể làm mất **commit đã được client xác nhận**. Độ trễ replica vì thế là tín hiệu quan trọng đối với RPO của **failover**, nhưng phải đánh giá trên WAL đã thực sự tồn tại ở node được chọn để promote.
+If only the standby remains and it has not received enough WAL, promoting the standby can lose **commits already acknowledged to the client**. Replica lag is therefore an important signal for **failover** RPO, but it must be evaluated against WAL that physically exists on the node chosen for promotion.
 
-Một request Java đã nhận `COMMIT OK` không chứng minh commit đó đã có ở standby bất đồng bộ.
+A Java request receiving `COMMIT OK` does not prove that commit already exists on an asynchronous standby.
 
 ### 8.2. Synchronous replication
 
-Khi PostgreSQL được cấu hình synchronous standby đúng cách, primary có thể chờ các xác nhận từ standby trước khi trả kết quả commit.
+When PostgreSQL is properly configured with synchronous standbys, the primary can wait for confirmations from standbys before returning the commit result.
 
-Nhưng cần phân biệt:
+However, distinguish carefully:
 
-- `synchronous_commit = on` thường yêu cầu WAL commit record được flush cục bộ; **nếu có cấu hình synchronous standby phù hợp**, nó còn chờ WAL được flush trên số standby cần thiết.
-- `remote_write` có thể chỉ chờ standby ghi WAL tới bộ đệm hệ điều hành, **không đồng nghĩa flush bền trên thiết bị lưu trữ**.
-- `remote_apply` chờ thêm mức áp dụng WAL phía standby, liên quan đến khả năng đọc thấy giao dịch sau khi phản hồi.
-- `synchronous_commit = off` có thể trả ACK trước khi commit WAL được flush bền cục bộ, tạo cửa sổ mất commit ngay cả khi cùng một máy gặp crash.
+- `synchronous_commit = on` typically requires the WAL commit record to be flushed locally; **if synchronous standbys are configured accordingly**, it also waits for WAL to be flushed on the required number of standbys.
+- `remote_write` may only wait for the standby to write WAL to OS buffers, **which is not equivalent to a durable flush to storage**.
+- `remote_apply` additionally waits for WAL application on the standby, relating to read visibility of the transaction right after the response.
+- `synchronous_commit = off` may return ACK before commit WAL is durably flushed locally, creating a window for losing commits even on a single-machine crash.
 
-Cùng với `synchronous_standby_names`, các tham số trên quyết định **ACK nghĩa là gì**. Synchronous replication có thể tăng độ trễ và giảm availability khi không đủ standby được chọn có thể trả ACK. Đó là đánh đổi hợp lý **nếu yêu cầu RPO của nghiệp vụ biện minh cho chi phí này**.
+Together with `synchronous_standby_names`, these parameters define **what ACK means**. Synchronous replication can increase latency and reduce write availability when too few eligible standbys can respond with ACK. That is a reasonable trade-off **if business RPO requirements justify the cost**.
 
-**Không suy rằng synchronous standby tự thực hiện leader election/fencing an toàn.** Khi failover, cần đảm bảo chọn replica đạt trạng thái cần thiết, ngăn primary cũ tiếp tục nhận ghi (split-brain) và không promote một bản sao thiếu commit đã ACK.
+**Do not assume synchronous standbys automatically perform safe leader election/fencing.** During failover, you must ensure the chosen replica has the required state, fence the old primary from accepting writes (split-brain), and avoid promoting a copy missing ACKed commits.
 
-### 8.3. Một truy vấn theo dõi replication
+### 8.3. A replication monitoring query
 
-Trên primary PostgreSQL, có thể xem:
+On the PostgreSQL primary, you can inspect:
 
 ~~~sql
 SELECT application_name,
@@ -400,48 +400,48 @@ SELECT application_name,
 FROM pg_stat_replication;
 ~~~
 
-**Cảnh báo khi diễn giải:**
+**Interpretation cautions:**
 
-- `write_lag`, `flush_lag`, `replay_lag` có thể là NULL và không phải phép đo trực tiếp “bao nhiêu giây dữ liệu sẽ mất nếu failover ngay bây giờ”.
-- LSN là vị trí trong dòng WAL; chênh lệch byte LSN **không tương đương trực tiếp với thời gian hoặc số transaction**.
-- Replica còn hoạt động có thể đã nhận log nhưng chưa flush hoặc chưa replay.
-- Tại sự cố thật, cần biết **standby nào được promote**, mức ACK của các transaction và tập WAL của standby đó.
+- `write_lag`, `flush_lag`, and `replay_lag` can be NULL and are not direct measurements of "how many seconds of data will be lost if we fail over right now."
+- An LSN is a position in the WAL stream; byte differences in LSN **do not equate directly to time or transaction counts**.
+- A live replica may have received logs without flushing or replaying them yet.
+- During a real incident, you must know **which standby gets promoted**, the commit ACK level, and that standby's WAL set.
 
-Chỉ số replication giúp phát hiện nguy cơ, nhưng để công bố đáp ứng RPO cần phối hợp với chính sách promote/fencing và fault-injection test.
+Replication metrics help spot risk, yet claiming RPO compliance requires coordinating promotion/fencing policies and fault-injection tests.
 
-## 9. Những tập dữ liệu ngoài DB có làm RPO hiệu dụng tệ hơn không?
+## 9. Do datasets outside the DB worsen effective RPO?
 
-Một nghiệp vụ có thể chứa nhiều trạng thái:
+A business workflow often spans multiple states:
 
 ~~~text
-Đặt hàng của khách
+Customer order placement
       |
-      +-- orders / payments trong PostgreSQL
-      +-- chứng từ PDF trong object storage
-      +-- sự kiện OrderConfirmed trong outbox/queue
-      +-- thông báo tới cổng thanh toán
-      +-- projection cho tìm kiếm và báo cáo
+      +-- orders / payments in PostgreSQL
+      +-- PDF documents in object storage
+      +-- OrderConfirmed event in outbox/queue
+      +-- notification to payment gateway
+      +-- projections for search and reporting
 ~~~
 
-Nếu database phục hồi tới 13:59 nhưng object storage chỉ phục hồi tới 13:30, trạng thái đơn hàng và chứng từ **không cùng điểm nhất quán**. RPO nghiệp vụ phải tính theo dữ liệu **thực sự cần để khôi phục luồng công việc**, không chỉ DB chính.
+If the database recovers to 13:59 while object storage only recovers to 13:30, order states and documents **do not share the same consistency point**. Business RPO must be calculated across the data **actually required to restore the workflow**, not just the main DB.
 
-### 9.1. Phân loại từng thành phần theo khả năng tạo lại
+### 9.1. Classifying components by recreatability
 
-| Thành phần | Có thể tái tạo không? | Quyết định khi lập RPO |
+| Component | Recreatable? | RPO planning decision |
 | --- | --- | --- |
-| Đơn hàng và trạng thái đã xác nhận | Thường không nên đoán/tự tái tạo từ cache | Bảo vệ bền, đối soát theo request ID |
-| File đính kèm gốc của khách | Không thể tái tạo nếu không có bản sao | Có RPO và retention riêng, liên kết nhất quán với DB |
-| Search index | Thường xây lại được từ DB/source | RPO thấp có thể không cần, nhưng RTO rebuild phải chấp nhận |
-| Cache | Thường làm mới được | Không coi cache như backup |
-| Event outbox | Có thể quan trọng để tái phát sự kiện | Backup nhất quán cùng transaction DB |
-| Log nghiệp vụ/audit | Một số loại bắt buộc giữ và khó tạo lại | Xác định RPO/retention riêng và quyền bất biến |
-| Dashboard aggregate | Có thể tính lại từ nguồn còn nguyên | RPO có thể nới rộng, nhưng tính đến RTO tái tạo |
+| Confirmed orders and statuses | Usually should not guess/recreate from cache | Durable protection, reconcile via request ID |
+| Original customer attachments | Cannot recreate without a copy | Separate RPO and retention, consistently linked to DB |
+| Search index | Usually rebuildable from DB/source | Low RPO may be unnecessary, but rebuild RTO must be acceptable |
+| Cache | Usually refreshable | Never treat cache as a backup |
+| Event outbox | Can be critical for re-emitting events | Back up consistently within DB transaction |
+| Business/audit logs | Certain types mandatory and hard to recreate | Define separate RPO/retention and immutable permissions |
+| Dashboard aggregates | Recomputable from intact sources | RPO may be relaxed, accounting for rebuild RTO |
 
-**Nếu hai kho dữ liệu cùng là authority cho một nghiệp vụ**, phải có phương án khôi phục/đối soát giữa chúng. Không thể chọn RPO mỗi nơi độc lập rồi giả định toàn nghiệp vụ luôn nhất quán.
+**If two data stores are both authoritative for a business process**, there must be a cross-recovery/reconciliation plan between them. You cannot pick independent RPOs for each store and assume the whole workflow stays consistent.
 
-### 9.2. Outbox giúp giữ lịch sử sự kiện theo transaction
+### 9.2. Outbox keeps event history transactional
 
-Giả sử tạo đơn và ghi sự kiện vào **cùng transaction PostgreSQL**:
+Suppose creating an order and writing an event occur in **the same PostgreSQL transaction**:
 
 ~~~sql
 BEGIN;
@@ -455,26 +455,26 @@ VALUES (42, 'req-001', 'OrderConfirmed');
 COMMIT;
 ~~~
 
-Ví dụ giả định các bảng/ràng buộc đã được định nghĩa ở hệ thống thực. Nếu transaction commit, đơn hàng và outbox row được lưu trong **cùng một transaction DB**. Khi restore tới cùng recovery point, hai bản ghi đi cùng nhau.
+This example assumes the tables and constraints exist in the real system. If the transaction commits, both the order and the outbox row are persisted in **one DB transaction**. When restored to the same recovery point, the two records travel together.
 
-Nhưng worker phát event có thể đã gửi `OrderConfirmed` trước khi xảy ra sự cố, trong khi database khi restore được đưa về mốc trước event đó. Hệ ngoài có thể đã xử lý tác dụng phụ. Do đó:
+However, the event publisher worker may have already sent `OrderConfirmed` before the incident, while the DB restore rolls back to before that event. External systems may have already executed side effects. Therefore:
 
-- Event phải có ID/idempotency key đủ ổn định.
-- Consumer phải xử lý phát lại an toàn, thường theo chính sách **at-least-once**.
-- Hệ thống cần đối soát sự kiện/side effect ngoài DB sau restore.
-- Không coi việc “restore DB rồi replay mọi outbox” là hoàn toàn an toàn nếu consumer không chống trùng.
+- Events must have sufficiently stable IDs/idempotency keys.
+- Consumers must handle safe redelivery, typically under an **at-least-once** policy.
+- The system needs post-restore reconciliation of external events/side effects.
+- Do not assume "restore DB and replay the entire outbox" is completely safe if consumers lack deduplication.
 
-RPO thấp của database là điều kiện quan trọng, nhưng **tính đúng đắn của nghiệp vụ phân tán** còn yêu cầu thiết kế idempotency và reconciliation.
+Low database RPO is an important foundation, yet **correctness in distributed business workflows** still requires idempotency and reconciliation design.
 
-## 10. Java/JDBC: giao dịch đã ACK, chưa ACK và kết quả chưa xác định
+## 10. Java/JDBC: ACKed, un-ACKed, and unknown-outcome transactions
 
-Ứng dụng Java nên phân biệt ba tình huống:
+Java applications should distinguish three cases:
 
-1. **Đã nhận kết quả commit thành công:** dưới giả định primary hợp lệ, transaction đã được DB xác nhận theo cấu hình của nó; vẫn cần xem replication/failover protection.
-2. **Đã nhận lỗi SQL xác định trước commit và rollback thành công:** có bằng chứng transaction không hoàn tất; có thể retry theo lỗi và hợp đồng nghiệp vụ.
-3. **Mất kết nối hoặc timeout khi chờ COMMIT:** client không biết chắc database đã commit hay chưa. Đây là **unknown outcome**.
+1. **Received successful commit result:** assuming a valid primary, the DB confirmed the transaction per its configuration; still account for replication/failover protection.
+2. **Received a definitive SQL error before commit and rolled back cleanly:** there is evidence the transaction did not complete; retries depend on the error and business contract.
+3. **Connection dropped or timed out while waiting for COMMIT:** the client does not know for sure whether the database committed. This is an **unknown outcome**.
 
-Ví dụ điều khiển transaction bằng JDBC:
+Transaction control example using JDBC:
 
 ~~~java
 import java.sql.Connection;
@@ -523,64 +523,64 @@ public final class OrderWriter {
 }
 ~~~
 
-Đây là **ví dụ điều khiển transaction**, giả định bảng và các ràng buộc được tạo ở môi trường thực, trong đó có unique key `(tenant_id, request_key)`. Nó **không tự giải quyết** commit không xác định; ngay cả sau khi catch gọi rollback, commit có thể đã hoàn tất ở server.
+This is a **transaction-control example** assuming the table and constraints exist in a real environment, including a unique key `(tenant_id, request_key)`. It **does not by itself resolve** unknown commits; even after the catch block calls rollback, the commit may already have completed on the server.
 
-### 10.1. Khi failover làm mất transaction đã xác nhận
+### 10.1. When failover loses an acknowledged transaction
 
-Giả sử ứng dụng đã nhận `COMMIT OK` từ primary nhưng backup/standby phục hồi về thời điểm **trước** transaction đó. Client có thể gọi lại vì không thấy đơn hàng nữa, hoặc hệ thống bên ngoài vẫn giữ biên lai cũ.
+Suppose the application received `COMMIT OK` from the primary, yet the backup/standby recovers to a point **before** that transaction. The client may retry because the order is missing, or an external system may still hold the old receipt.
 
-Cách xử lý cần có:
+Required safeguards:
 
-- **Request key không thay đổi** giữa các lần thử của cùng yêu cầu.
-- Ràng buộc duy nhất tại DB theo phạm vi nghiệp vụ.
-- Bằng chứng nghiệp vụ ngoài DB có thể đối soát, như transaction ID đối tác hoặc event log độc lập.
-- Quy trình khôi phục không kết luận “chưa từng xảy ra” chỉ vì bản ghi không có trong DB đã bị đưa về mốc cũ.
-- Khi phát lại, kiểm tra tác dụng phụ đã xảy ra và không lặp thanh toán, gửi hàng, trừ tiền.
+- **Stable request key** across retries of the same request.
+- Unique constraint in the DB scoped to the business key.
+- Reconcilable external business evidence, such as partner transaction IDs or independent event logs.
+- Recovery procedures that never conclude "it never happened" just because a record is absent in a rolled-back DB.
+- On replay, verify already-executed side effects and avoid double charging, double shipping, or double debiting.
 
-**RPO thiết kế không thay thế giao thức idempotency.** Ngay cả RPO gần 0 vẫn có request mất ACK hoặc HTTP response bị mất. Ngược lại, idempotency không tự giúp khôi phục dữ liệu gốc đã mất nếu không còn bằng chứng độc lập.
+**Design RPO does not replace idempotency protocols.** Even near-zero RPO still encounters lost ACKs or dropped HTTP responses. Conversely, idempotency alone cannot restore lost original data if no independent evidence remains.
 
-### 10.2. Chọn một mốc “đơn hàng thành công” rõ ràng
+### 10.2. Define a clear "order succeeded" milestone
 
-Một API đặt hàng cần quy định rõ:
+An ordering API should explicitly define states:
 
 ~~~text
-RECEIVED   -> đã nhận request, chưa chắc ghi
-PROCESSING -> đang xử lý transaction
-COMMITTED  -> database commit đã được xác nhận
-CONFIRMED  -> các điều kiện nghiệp vụ về xác nhận đạt
-UNKNOWN    -> chưa thể kết luận, cần tra cứu/đối soát
+RECEIVED   -> request received, persistence not guaranteed
+PROCESSING -> transaction in progress
+COMMITTED  -> database commit confirmed
+CONFIRMED  -> business confirmation conditions satisfied
+UNKNOWN    -> cannot conclude yet, lookup/reconciliation required
 ~~~
 
-Không dùng `HTTP 202 Accepted` để khẳng định đơn đã lưu bền; nó có thể chỉ nghĩa hệ thống đã nhận yêu cầu. Nếu phát `HTTP 201 Created`, cần có hợp đồng về những điều kiện đã được thỏa trước khi gửi phản hồi.
+Do not use `HTTP 202 Accepted` to claim an order is durably stored; it may only mean the system accepted the request. If returning `HTTP 201 Created`, establish a contract specifying which conditions must be met before sending the response.
 
-Khi hệ thống phục hồi sau thảm họa, danh sách request từng được ACK ngoài DB có thể là cơ sở để xác định dữ liệu cần phát lại/đền bù. Tổ chức phải quyết định liệu mất những ACK đó có được tính là vi phạm RPO nghiệp vụ hay không.
+When recovering from a disaster, an external list of previously ACKed requests can serve as the basis for identifying data to replay or compensate. The organization must decide whether losing those ACKs counts as a business RPO violation.
 
-## 11. Diễn tập: chứng minh mốc có thể khôi phục chứ không chỉ dựa vào dashboard
+## 11. Drills: proving the recoverable point rather than trusting a dashboard
 
-RPO **không thể được xác nhận chỉ bằng việc job backup chạy exit code 0**. Cần thử restore, đọc dữ liệu và so sánh mốc.
+RPO **cannot be verified merely by a backup job exiting with code 0**. You must test restoring, read the data, and compare checkpoints.
 
-### 11.1. Quy trình restore drill an toàn
+### 11.1. Safe restore drill procedure
 
-Trong lab hoặc môi trường phục hồi **cô lập khỏi production**:
+In a lab or recovery environment **isolated from production**:
 
-1. Chọn kịch bản lỗi và yêu cầu RPO, ví dụ “mất hoàn toàn primary region, khôi phục từ backup/WAL ngoài vùng”.
-2. Ghi dấu một loạt transaction thử nghiệm có `request_key`, timestamp và sequence/ID tăng; định nghĩa mốc ACK.
-3. Xác nhận các artifact backup/WAL ở **đích phục hồi thực**, không dùng bản còn nằm trên primary sắp giả định bị mất.
-4. Cô lập nguồn theo kịch bản (không phá production); ngừng điểm ghi hoặc chốt timestamp/LSN cần đo.
-5. Dựng PostgreSQL instance mới trong vùng được phép với credential và KMS access đúng.
-6. Restore base backup và replay WAL tới target hợp lệ hoặc promote standby được thử nghiệm.
-7. Kiểm tra DB start, schema, transaction consistency, chuỗi ID/record, quyền kết nối và sự tồn tại của dữ liệu phụ thuộc.
-8. Xác định **transaction cuối cùng đã ACK mà vẫn còn trong hệ khôi phục**, và những transaction ACK thiếu.
-9. Tính cửa sổ dữ liệu bị mất so với mốc sự cố; đối chiếu với mục tiêu RPO.
-10. Thử đối soát với hệ ngoài, outbox và object storage nếu nghiệp vụ phụ thuộc.
-11. Ghi số liệu, nguyên nhân thiếu/khác và những cải tiến cần thực hiện.
-12. Hủy hoặc bảo vệ môi trường restore theo chính sách vì nó có thể chứa dữ liệu nhạy cảm.
+1. Select a failure scenario and RPO requirement, e.g., "total loss of primary region, restore from out-of-region backups/WAL."
+2. Write a stream of test transactions carrying `request_key`, timestamp, and monotonically increasing sequence/ID; record the ACK points.
+3. Verify backup/WAL artifacts at the **actual recovery destination**, not copies sitting on the primary assumed to be lost.
+4. Isolate the source per the scenario (without breaking production); stop writes or capture the measurement timestamp/LSN.
+5. Provision a new PostgreSQL instance in the authorized region with proper credentials and KMS access.
+6. Restore the base backup and replay WAL to a valid target, or promote the tested standby.
+7. Verify DB startup, schemas, transaction consistency, ID/record sequence, connection privileges, and dependent data presence.
+8. Identify the **last ACKed transaction present in the restored system**, and any missing ACKed transactions.
+9. Compute the lost data window against the incident timestamp; compare against the RPO target.
+10. Test reconciliation against external systems, outbox, and object storage if the workflow depends on them.
+11. Document metrics, causes of any gaps/differences, and needed improvements.
+12. Tear down or secure the restore environment per policy since it may contain sensitive data.
 
-Không coi một backup “restore được tới trạng thái database khởi động” là đã đủ nếu dữ liệu nghiệp vụ thiếu, quyền tenant sai hoặc file đính kèm không khớp.
+Never consider a backup "restorable to DB startup" sufficient if business data is missing, tenant permissions are wrong, or attachments do not match.
 
-### 11.2. Ví dụ phép đo bằng checkpoint dữ liệu
+### 11.2. Example measurement using a data checkpoint probe
 
-Trên môi trường test, dùng bảng kiểm tra (không phải thay thế cơ chế backup chính):
+In a test environment, use a probe table (not as a replacement for the primary backup mechanism):
 
 ~~~sql
 CREATE TABLE recovery_probe (
@@ -590,9 +590,9 @@ CREATE TABLE recovery_probe (
 );
 ~~~
 
-Worker ghi từng probe, chỉ coi probe là **được xác nhận** khi transaction commit trả thành công; bộ giám sát lưu bằng chứng ACK ở vị trí độc lập với database đang kiểm thử.
+A worker writes each probe and marks a probe as **confirmed** only when the transaction commit returns success; the monitor persists ACK evidence independently of the database under test.
 
-Sau restore:
+After restore:
 
 ~~~sql
 SELECT MAX(probe_id) AS latest_recovered_probe,
@@ -601,159 +601,159 @@ SELECT MAX(probe_id) AS latest_recovered_probe,
 FROM recovery_probe;
 ~~~
 
-**Đừng dùng một mình `MAX(written_at)` làm chứng minh RPO**: timestamp khi INSERT không nhất thiết là timestamp COMMIT; transaction có thể chạy lâu, đồng hồ có lệch và thứ tự ID không hoàn toàn phản ánh thứ tự commit. Cần đối chiếu probe với **nhật ký ACK/commit order đáng tin ở ngoài failure domain**, kiểm tra khoảng trống và thời điểm sự cố.
+**Do not use `MAX(written_at)` alone as proof of RPO**: the INSERT timestamp is not necessarily the COMMIT timestamp; transactions can run long, clocks can drift, and ID order does not strictly reflect commit order. Reconcile probes against **reliable external ACK/commit-order logs outside the failure domain**, checking for gaps and incident timestamps.
 
-Nếu source đã có cơ chế đánh dấu LSN/timeline hợp lệ hoặc log nghiệp vụ bền khác, dùng chúng theo giao thức nhất quán đã thiết kế. Nhiệm vụ là **chứng minh những cam kết nào còn/thiếu**, không chỉ tìm hàng có timestamp lớn nhất.
+If the source already has valid LSN/timeline markers or another durable business log, use them according to the designed consistency protocol. The goal is to **prove which commitments survived or are missing**, not simply find the row with the largest timestamp.
 
-## 12. Giám sát RPO liên tục
+## 12. Continuous RPO monitoring
 
-Một SLO RPO cần có tín hiệu sớm trước khi thảm họa xảy ra.
+An RPO SLO needs early warning signals before disaster strikes.
 
-| Nhóm tín hiệu | Cần quan sát | Lý do |
+| Signal group | What to observe | Why |
 | --- | --- | --- |
-| Backup | Lần base backup mới nhất **đã kiểm chứng**, checksum, khả năng đọc | Tránh chỉ nhìn backup job “success” |
-| WAL archive | Tốc độ archive, segment thiếu, lỗi, backlog, tuổi artifact chưa gửi | Phát hiện cửa sổ phục hồi tăng |
-| Replica | Sent/write/flush/replay position, trạng thái synchronous standby | Đánh giá nguy cơ mất ACK khi failover |
-| Storage | Độ bền và tính sẵn sàng kho ngoài vùng, quyền/KMS, object lock | Backup có thể không truy cập được lúc cần |
-| Retention | Backup + WAL đủ để khôi phục các mốc trong thời gian giữ lịch sử | Không xóa WAL còn cần cho base backup |
-| Restore drill | Thời gian restore, mốc dữ liệu đạt, checksum/kiểm tra nghiệp vụ | Chứng minh có thể khôi phục thật |
-| App nghiệp vụ | ACK request ID, unknown COMMIT, idempotency duplicate, reconciliation backlog | Biết hậu quả ở cấp giao dịch |
-| Multi-system | Đồng bộ DB/object storage/event log, sai lệch và reprocess status | Không bỏ sót dữ liệu ngoài DB |
+| Backup | Latest **verified** base backup, checksums, readability | Avoid looking only at backup job "success" |
+| WAL archive | Archive rate, missing segments, errors, backlog, age of unshipped artifacts | Detect widening recovery windows |
+| Replica | Sent/write/flush/replay positions, synchronous standby state | Assess risk of losing ACKs on failover |
+| Storage | Durability and availability of offsite repository, IAM/KMS permissions, object lock | Backups may be inaccessible when needed |
+| Retention | Backups + WAL sufficient to restore points within history window | Avoid deleting WAL still needed by a base backup |
+| Restore drill | Restore duration, achieved data point, checksum/business checks | Prove real recoverability |
+| Business app | ACKed request IDs, unknown COMMITs, idempotency duplicates, reconciliation backlog | Understand impact at transaction granularity |
+| Multi-system | DB/object storage/event log sync, drift, and reprocess status | Avoid missing out-of-DB data |
 
-### 12.1. Cảnh báo không được gây hiểu lầm
+### 12.1. Alerts must not be misleading
 
-Một cảnh báo có ích thường phân biệt:
+Useful alerts typically distinguish:
 
-- **Tín hiệu nguy cơ:** archive bị lỗi hai lần; lag tăng; standby rớt.
-- **Mức bảo vệ suy giảm:** chưa chứng minh được WAL gần nhất đã ra khỏi failure domain trong giới hạn.
-- **Vi phạm mục tiêu đã đo:** bài restore hoặc kịch bản fault injection chứng minh khoảng dữ liệu bị mất vượt RPO.
+- **Risk signal:** archive failed twice; lag rising; standby dropped.
+- **Degraded protection:** cannot verify that recent WAL has left the failure domain within bounds.
+- **Measured target breach:** restore test or fault-injection scenario proves data loss window exceeds RPO.
 
-Không dựa trên một metric đơn lẻ như `now() - last_archived_time` để công bố RPO: ở hệ ít ghi, các segment có thể không chuyển thường xuyên mà không có transaction cần bảo vệ; ở hệ ghi nhiều, một segment đã archive cũng không nói tất cả dependency đã bền.
+Do not rely on a single metric like `now() - last_archived_time` to declare RPO: on low-write systems, segments may not switch often when there are no transactions to protect; on heavy-write systems, an archived segment does not mean all dependencies are durable.
 
-Cần định nghĩa **cách tính progress của nguồn và bản sao** theo workload/engine, và bảo đảm cảnh báo bao gồm trường hợp monitoring cũng gặp lỗi.
+Define **progress calculation for sources and copies** per workload/engine, and ensure alerting covers cases where monitoring itself fails.
 
-## 13. Ví dụ thiết kế RPO cho ba luồng
+## 13. Example RPO designs for three flows
 
-### 13.1. Danh mục sản phẩm: RPO 15 phút
+### 13.1. Product catalog: 15-minute RPO
 
-Giả định giá và mô tả có lịch sử thay đổi riêng, có thể nhập lại một phần. Mục tiêu minh họa RPO ≤ 15 phút khi mất primary region.
+Assume prices and descriptions have separate change history and are partially re-enterable. Illustrative target RPO ≤ 15 minutes upon losing the primary region.
 
-Phương án có thể gồm physical backup định kỳ, WAL archive offsite có nhịp/độ trễ phù hợp, giữ bản backup đủ lâu và một quy trình restore có thể đo được. Vì giá chốt ở đơn hàng cần chính xác hơn danh mục hiển thị, **không dùng RPO nới rộng của catalog để áp vào đơn đã xác nhận**.
+An approach can include periodic physical backups, offsite WAL archiving with suitable cadence/latency, adequate backup retention, and a measurable restore procedure. Because prices locked into orders require higher precision than catalog display, **do not apply the catalog's relaxed RPO to confirmed orders**.
 
-Kiểm chứng: chạy probe theo workload, ngắt nguồn trong lab, restore chỉ từ artifact offsite, kiểm tra lịch sử giá và dữ liệu phụ thuộc.
+Verification: run workload probes, cut off the source in the lab, restore solely from offsite artifacts, and inspect price history and dependent data.
 
-### 13.2. Đơn hàng đã xác nhận: RPO ≤ 1 phút
+### 13.2. Confirmed orders: RPO ≤ 1 minute
 
-Đòi hỏi nghiêm hơn: snapshot 30 phút một lần có thể không đủ nếu không có log bổ sung. Có thể cần WAL liên tục, standby ngoài vùng, lag control, đối soát bằng request key và quy trình chặn xác nhận nếu trạng thái bảo vệ suy giảm quá mức.
+Stricter demand: 30-minute snapshots alone are insufficient without supplementary logs. May require continuous WAL, an out-of-region standby, lag controls, reconciliation by request key, and a policy to stop confirming orders if protection degrades too far.
 
-Phải định nghĩa **khi nào một đơn được coi đã xác nhận**: commit cục bộ hay chỉ sau khi có đủ bằng chứng lưu ở failure domain mục tiêu? Cơ chế kỹ thuật phải khớp với lời hứa với khách hàng.
+Define **when an order is considered confirmed**: local commit or only after sufficient evidence of persistence in the target failure domain? Technical mechanisms must match the promise made to customers.
 
-### 13.3. Ledger quan trọng: RPO = 0 trong phạm vi mất một node
+### 13.3. Critical ledger: RPO = 0 for single-node loss
 
-Nếu nghiệp vụ không chấp nhận mất bất kỳ transaction đã ACK nào khi một node mất, có thể lựa chọn cơ chế commit chờ một thành viên khác trong failure domain phù hợp, failover có fencing, log idempotency và đối soát độc lập.
+If the business cannot accept losing any ACKed transaction when one node fails, you may choose a commit mode that waits for another member in an appropriate failure domain, fenced failover, idempotency logs, and independent reconciliation.
 
-Nhưng nếu yêu cầu mở rộng sang **mất đồng thời cả vùng**, hoặc **corruption logic nhiều giờ không phát hiện**, thiết kế phải được đánh giá lại. Một hệ thống có RPO bằng 0 đối với mất một node chưa chắc đạt 0 với mọi kiểu lỗi.
+However, if requirements expand to **simultaneous region loss** or **hours-long undetected logic corruption**, the design must be re-evaluated. A system with RPO = 0 for single-node loss does not automatically achieve 0 for every failure mode.
 
-Không đánh đổi “đạt RPO = 0” lấy việc **luôn ACK ngay cả khi bản sao cần bảo vệ không sẵn sàng**. Trong trường hợp thiếu điều kiện đảm bảo, đôi khi hành vi đúng là chặn/xếp hàng/chưa xác nhận yêu cầu và công khai trạng thái cho client.
+Never trade "claiming RPO = 0" for **always returning ACK even when required backup replicas are unavailable**. When guarantee conditions are missing, the right behavior may be to block, queue, or leave requests unconfirmed and expose that status transparently to clients.
 
-## 14. Chi phí, hiệu năng và lựa chọn đánh đổi
+## 14. Cost, performance, and trade-offs
 
-Càng yêu cầu dữ liệu gần thời điểm sự cố, hệ thống thường càng cần:
+The closer recovery data must stay to the failure moment, the more the system generally requires:
 
-- Sao chép/ghi log với tần suất cao hơn, kho lưu trữ bền và vùng lỗi độc lập.
-- Network băng thông và latency phù hợp, giám sát replication/archiving chặt hơn.
-- Nhiều tài nguyên dự phòng và quy trình failover có kiểm soát.
-- Khả năng restore theo từng thời điểm và giữ WAL đúng retention.
-- Test, vận hành on-call, cảnh báo và xử lý incident chuyên sâu.
-- Giao thức idempotency/reconciliation giữa các dịch vụ.
+- More frequent copying/logging, durable storage, and independent failure domains.
+- Adequate network bandwidth and latency, tighter replication/archiving monitoring.
+- Additional standby resources and controlled failover procedures.
+- Point-in-time restore capability and properly aligned WAL retention.
+- Testing, on-call operations, alerting, and specialized incident response.
+- Cross-service idempotency and reconciliation protocols.
 
-Một số đánh đổi điển hình:
+Typical trade-offs:
 
-| Quyết định | Được gì | Phải trả giá gì |
+| Decision | Benefit | Cost / trade-off |
 | --- | --- | --- |
-| Rút ngắn nhịp copy/WAL bảo vệ | Thu hẹp cửa sổ dữ liệu chưa sao chép | Nhiều I/O, network, storage operation |
-| Dùng synchronous standby | Tăng bảo vệ commit đã ACK với fault model phù hợp | Commit latency, nguy cơ chờ khi standby mất |
-| Giữ WAL/PITR dài hơn | Có thể quay về trước lỗi phát hiện muộn | Tốn dung lượng, quản trị retention, bảo mật |
-| Nhiều vùng địa lý | Chống mất một vùng | Chi phí, độ trễ, failover và consistency phức tạp |
-| Tách dữ liệu theo mức độ quan trọng | Phương án riêng cho ledger, báo cáo, telemetry | Tăng vận hành, cần bảo vệ giao dịch/phụ thuộc xuyên kho |
-| Chấp nhận RPO lớn cho dữ liệu tái tạo được | Giảm chi phí sao chép | Tăng thời gian reprocess; phải có nguồn để tái tạo |
+| Shorten copy/WAL shipping cadence | Shrinks un-replicated data window | Higher I/O, network, and storage operations |
+| Use synchronous standby | Stronger protection for ACKed commits under matching fault model | Commit latency; waiting risk when standby drops |
+| Keep longer WAL/PITR history | Can revert before late-detected errors | Storage cost, retention management, security |
+| Multi-region | Protects against losing a single region | Cost, latency, complex failover and consistency |
+| Tier data by criticality | Custom strategy per ledger, reports, telemetry | Operational overhead; cross-store transaction/dependency protection |
+| Allow larger RPO for regenerable data | Lower replication cost | Longer reprocessing time; requires intact source to rebuild |
 
-Không đặt RPO cực thấp cho mọi bảng “cho an toàn” mà chưa tính lợi ích và chi phí. Ngược lại, không nới RPO của dữ liệu khách hàng chỉ vì chi phí backup thấp hơn nếu cam kết nghiệp vụ không cho phép mất các giao dịch đã ACK.
+Do not set ultra-low RPO for every table "just to be safe" without weighing benefit against cost. Conversely, do not relax customer-data RPO simply for cheaper backups if business commitments prohibit losing ACKed transactions.
 
-## 15. Những ngộ nhận thường gặp
+## 15. Common misconceptions
 
-**“RPO là thời gian hệ thống được phép ngừng hoạt động.”** Đó là RTO. RPO nói về điểm dữ liệu có thể khôi phục.
+**"RPO is how long the system is allowed to be down."** That is RTO. RPO concerns the recoverable data point.
 
-**“Backup 24 giờ/lần nghĩa là luôn mất 24 giờ dữ liệu.”** Khoảng mất thực tế phụ thuộc thời điểm sự cố và mốc backup còn dùng được; gần cuối chu kỳ có thể gần 24 giờ.
+**"24-hour backups mean you always lose 24 hours of data."** Actual loss depends on when the incident hits and the latest usable backup; near the end of a cycle it can approach 24 hours.
 
-**“Backup thành công nghĩa là đảm bảo RPO.”** Chỉ restore và kiểm chứng chuỗi dữ liệu hợp lệ mới đủ bằng chứng.
+**"A successful backup guarantees RPO."** Only restoring and verifying a valid data chain provides sufficient proof.
 
-**“Có replica nên không cần backup.”** Replica có thể nhân bản DELETE/corruption; không cung cấp lịch sử và cơ chế phục hồi tùy ý.
+**"Having replicas removes the need for backups."** Replicas can propagate DELETEs/corruption; they do not provide arbitrary historical recovery.
 
-**“Async replica trễ 1 giây nghĩa là chắc chắn chỉ mất đúng 1 giây.”** Lag là tín hiệu, không phải chứng minh mốc ACK đã có trên standby được promote.
+**"A 1-second async replica lag guarantees losing only 1 second."** Lag is an indicator, not proof that ACKed points exist on the promoted standby.
 
-**“Có synchronous replication thì RPO = 0 cho mọi thảm họa.”** Cần định nghĩa ACK, standby, storage durability, failure domain, failover/fencing và lỗi logic.
+**"Synchronous replication gives RPO = 0 for every disaster."** You must define ACKs, standbys, storage durability, failure domains, failover/fencing, and logic errors.
 
-**“WAL archive bật rồi là PITR dùng được.”** Phải có base backup hợp lệ, WAL liên tục, retention, quyền/KMS và restore drill.
+**"Enabling WAL archiving means PITR works."** You still need valid base backups, continuous WAL, retention, permissions/KMS, and restore drills.
 
-**“RPO 5 phút là giữ backup trong 5 phút.”** Nhầm RPO với retention.
+**"5-minute RPO means keeping backups for 5 minutes."** Confuses RPO with retention.
 
-**“Một backup có timestamp mới là đủ.”** File mới có thể hỏng, thiếu WAL, không giải mã được hoặc nằm trong vùng đã mất.
+**"A backup with a recent timestamp is enough."** The latest file could be corrupt, missing WAL, undecryptable, or located in the lost region.
 
-**“Timestamp mới nhất trong DB restore chứng minh giao dịch cuối đã được bảo vệ.”** Timestamp record và thứ tự commit có thể khác; phải đối chiếu bằng chứng ACK.
+**"The latest timestamp in the restored DB proves the last transaction was protected."** Record timestamps and commit order can differ; reconcile against ACK evidence.
 
-**“Khôi phục PostgreSQL là khôi phục toàn bộ đơn hàng.”** Object storage, queue, payment gateway và event consumer có thể lệch mốc.
+**"Restoring PostgreSQL restores all orders."** Object storage, queues, payment gateways, and event consumers may be at different points.
 
-**“Restore trước lúc bug xảy ra chắc chắn đạt RPO 1 phút.”** Nếu bug phát hiện muộn, phục hồi về trước bug có thể bỏ nhiều giờ thay đổi hợp lệ; cần đối soát và phục hồi chọn lọc.
+**"Restoring before a bug occurred guarantees a 1-minute RPO."** If the bug was detected late, reverting to before it may discard hours of valid changes; reconciliation and selective recovery are needed.
 
-**“Java nhận SQLException nên DB chắc chắn chưa commit.”** Mất phản hồi commit tạo trạng thái chưa xác định; retry phải idempotent.
+**"Java received SQLException so the DB definitely didn't commit."** Dropped commit responses yield unknown states; retries must be idempotent.
 
-**“RPO bằng 0 nghĩa là mọi request đã gửi đều không thể mất.”** Phải tách request chưa hoàn tất khỏi transaction đã được xác nhận theo hợp đồng.
+**"RPO = 0 means no submitted request can ever be lost."** Distinguish incomplete requests from transactions confirmed per contract.
 
-**“RPO chỉ là chỉ số vận hành DB.”** Nó là quyết định nghiệp vụ liên quan quyền khách hàng, tiền, pháp lý, rủi ro và trải nghiệm.
+**"RPO is purely a DB operations metric."** It is a business decision tied to customer rights, money, compliance, risk, and experience.
 
-## 16. Bài tập vận dụng
+## 16. Practice exercises
 
-### Bài 1 — tính cửa sổ khôi phục
+### Exercise 1 — calculating the recovery window
 
-Một hệ thống gặp sự cố lúc 18:00. Có bản base backup lúc 01:00 và chuỗi WAL archive hợp lệ đến 17:57:20.
+A system fails at 18:00. There is a base backup from 01:00 and a valid WAL archive chain up to 17:57:20.
 
-1. Nếu restore được đến 17:57:20, cửa sổ mất dữ liệu theo thời gian là bao nhiêu?
-2. RPO mục tiêu là 2 phút có đạt theo **kịch bản đang giả định** không?
-3. Nếu WAL ở đích archive bị thiếu một segment trước 17:57:20, kết luận có thay đổi không?
+1. If you can restore to 17:57:20, what is the data loss window in time?
+2. Is a target RPO of 2 minutes met under the **assumed scenario**?
+3. If the archive destination is missing one WAL segment prior to 17:57:20, does the conclusion change?
 
-*Gợi ý:* Chênh lệch từ 17:57:20 đến 18:00:00 là 2 phút 40 giây; lớn hơn mục tiêu 2 phút. Khi chuỗi WAL thiếu, không được khẳng định đã có recovery point này.
+*Hint:* The difference from 17:57:20 to 18:00:00 is 2 minutes 40 seconds, exceeding the 2-minute target. When the WAL chain has a gap, you cannot claim this recovery point.
 
-### Bài 2 — phân biệt RPO và RTO
+### Exercise 2 — distinguishing RPO and RTO
 
-Một standby được promote trong 15 giây nhưng thiếu 4 phút transaction đã ACK; phương án PITR phục hồi đến sát sự cố 10 giây nhưng phải restore trong 75 phút. Hãy so sánh RPO/RTO của hai phương án và đề xuất cách trình bày đánh đổi với nghiệp vụ.
+A standby promotes in 15 seconds yet lacks 4 minutes of ACKed transactions; a PITR approach recovers within 10 seconds of the incident yet takes 75 minutes to restore. Compare RPO/RTO of the two options and propose how to present the trade-off to the business.
 
-### Bài 3 — xác định RPO theo dữ liệu
+### Exercise 3 — scoping RPO by dataset
 
-SaaS lưu đơn hàng, ledger, file đính kèm, search index và dashboard. Hãy xác định nguồn sự thật của từng tập dữ liệu, khả năng tái tạo, hậu quả mất mát và RPO mục tiêu. Nếu database có thể restore gần thời điểm sự cố nhưng file đính kèm chỉ có backup hôm qua, API đặt hàng đã sẵn sàng phục vụ đầy đủ chưa?
+A SaaS app stores orders, ledgers, attachments, search indexes, and dashboards. Identify the source of truth for each dataset, recreatability, loss impact, and target RPO. If the database can restore near the incident time while attachments only have yesterday's backup, is the ordering API fully ready to serve?
 
-### Bài 4 — phân tích replication
+### Exercise 4 — analyzing replication
 
-Primary PostgreSQL dùng async standby. Một transaction được client xác nhận xong, primary mất trước khi WAL tới standby. Nêu điều gì có thể mất và vì sao replica lag không phải bảo đảm RPO tuyệt đối. Sau đó so sánh với synchronous standby khi standby không phản hồi.
+A PostgreSQL primary uses an async standby. A transaction is confirmed to the client, and the primary fails before WAL reaches the standby. Explain what may be lost and why replica lag is not an absolute RPO guarantee. Then compare with a synchronous standby when the standby stops responding.
 
-### Bài 5 — thử recovery drill
+### Exercise 5 — designing a recovery drill
 
-Thiết kế một bài diễn tập chỉ dùng artifact ở kho ngoài vùng. Nêu cách tạo dữ liệu probe, ghi nhận mốc ACK độc lập, restore, kiểm tra WAL liên tục, tính dữ liệu thiếu và ghi lại bằng chứng. Vì sao chỉ kiểm tra `pg_stat_archiver` là chưa đủ?
+Design a drill using only artifacts from an out-of-region repository. Specify how to generate probe data, log ACK points independently, restore, verify continuous WAL, quantify missing data, and record evidence. Why is checking `pg_stat_archiver` alone insufficient?
 
-### Bài 6 — xóa nhầm phát hiện muộn
+### Exercise 6 — late-detected accidental deletion
 
-Job lỗi bắt đầu xóa dữ liệu lúc 09:00, bị phát hiện lúc 15:00. WAL archive liên tục và RPO hạ tầng theo sự cố mất đĩa là 1 phút. Hãy giải thích tại sao restore toàn database về 08:59 có thể ảnh hưởng sáu giờ thay đổi hợp lệ, và đề xuất phục hồi chọn lọc/đối soát.
+A buggy job starts deleting data at 09:00 and is detected at 15:00. WAL archiving is continuous and infrastructure RPO for disk loss is 1 minute. Explain why restoring the whole database to 08:59 impacts six hours of valid changes, and propose selective recovery/reconciliation.
 
-### Bài 7 — idempotency sau restore
+### Exercise 7 — idempotency after restore
 
-Client A đã nhận xác nhận đơn hàng trước sự cố; DB được restore về một điểm chưa chứa đơn này. Trong khi đó cổng thanh toán đã thu tiền và consumer đã phát thông báo. Hãy thiết kế quy trình đối soát với `request_key`, ID thanh toán và outbox, đảm bảo không thu tiền hay giao hàng hai lần.
+Client A received an order confirmation before an incident; the DB is restored to a point before that order existed. Meanwhile, the payment gateway captured funds and a consumer sent a notification. Design a reconciliation workflow using `request_key`, payment ID, and outbox so funds are not captured or goods shipped twice.
 
-### Bài 8 — quyết định chi phí
+### Exercise 8 — cost decisions
 
-Một sản phẩm có ba nhóm dữ liệu: ledger quan trọng (mục tiêu 0 trong phạm vi mất một node), đơn hàng (mục tiêu ≤ 1 phút), telemetry có thể tạo lại (mục tiêu ≤ 1 ngày). Chọn backup, replication, retention và test khác nhau; giải thích vì sao không nên chỉ cấu hình một thông số backup cho cả ba nhóm.
+A product has three data groups: critical ledger (target 0 within single-node loss), orders (target ≤ 1 minute), regenerable telemetry (target ≤ 1 day). Choose different backup, replication, retention, and test strategies; explain why you should not configure one backup policy for all three groups.
 
-## Ghi nhớ
+## Key Takeaways
 
-**RPO là mục tiêu về mức mất dữ liệu có thể chấp nhận khi khôi phục, không phải thời gian khởi động lại dịch vụ hay chu kỳ backup.** Để chọn RPO, bắt đầu từ các giao dịch đã được xác nhận, hậu quả mất mát, khả năng tái tạo, dữ liệu phụ thuộc và fault model. Sau đó mới thiết kế base backup, WAL/PITR, replication, backup ngoài vùng, retention và failover phù hợp.
+**RPO is the acceptable data loss objective upon recovery, not service restart time or backup frequency.** To set RPO, start from acknowledged transactions, loss impact, recreatability, dependent data, and the fault model. Only then design base backups, WAL/PITR, replication, offsite copies, retention, and failover to fit.
 
-Trong hệ thống Java/PostgreSQL, hãy đo **điểm dữ liệu thực sự có thể khôi phục**, diễn tập từ artifact tại đích phục hồi, giám sát lag/backup và so sánh với bằng chứng commit/ACK. **Chỉ một transaction đã được bảo vệ theo đúng hợp đồng mới được coi là an toàn trước loại sự cố đã định nghĩa**; khi mất phản hồi commit hoặc phục hồi về một mốc cũ, cần idempotency và đối soát xuyên hệ thống. RPO đáng tin là một mục tiêu đã được thống nhất, có giới hạn rõ ràng và được kiểm chứng — không phải con số được suy ra từ cấu hình.
+In Java/PostgreSQL systems, measure the **actual recoverable data point**, drill using artifacts from the recovery destination, monitor lag/backups, and verify against commit/ACK evidence. **Only a transaction protected according to the contract can be considered safe against the defined failure class**; when commit responses are lost or data reverts to an earlier point, idempotency and cross-system reconciliation are essential. A reliable RPO is an agreed, clearly bounded, and verified target—not a number inferred from configuration.

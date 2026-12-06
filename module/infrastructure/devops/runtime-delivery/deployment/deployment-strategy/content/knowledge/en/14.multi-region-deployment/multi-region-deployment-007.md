@@ -1,155 +1,155 @@
-# Tạm dừng toàn bộ chiến dịch khi một vùng phát hiện sự cố
+# Pausing an Entire Campaign When One Region Detects an Incident
 
-> **Chương:** Triển khai đa vùng  
-> **Học phần:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Multi-Region Deployment  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk; practice traffic shifting, health checking, release observation, ensuring data compatibility, and rolling back on Kubernetes or cloud platforms.
 
-Một chiến dịch triển khai đa vùng thường nâng cấp cùng một release qua nhiều region theo thứ tự hoặc theo các wave song song. Nếu một region phát hiện lỗi sau khi nhận phiên bản mới, tiếp tục promotion ở các region khác có thể mở rộng phạm vi ảnh hưởng và làm việc điều tra khó hơn. Vì vậy, chiến dịch cần có cơ chế **pause toàn cục**: ngăn các bước triển khai mới trên tất cả region khi một sự cố đáp ứng điều kiện đã định.
+A multi-region deployment campaign typically upgrades the same release across multiple regions sequentially or in parallel waves. If one region detects a fault after receiving the new version, continuing promotion in other regions can expand the blast radius and make investigation harder. Therefore, the campaign needs a **global pause** mechanism: preventing new deployment steps across all regions when an incident meets defined conditions.
 
-Pause toàn cục là thao tác điều phối release. Nó dừng việc bắt đầu target mới, tăng traffic, promotion hoặc migration tiếp theo trong campaign. Nó không mặc định tắt ứng dụng, rút traffic của mọi region hay rollback toàn bộ fleet. Các workload đang phục vụ vẫn tiếp tục hoạt động theo trạng thái hiện tại, trừ khi runbook yêu cầu hành động riêng để bảo vệ người dùng.
+A global pause is a release orchestration operation. It stops starting new targets, ramping traffic, promotions, or subsequent migrations within the campaign. It does not by default shut down applications, drain traffic from every region, or roll back the entire fleet. Serving workloads continue operating in their current state unless runbooks require separate actions to protect users.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt pause campaign với dừng service, freeze release và rollback.
-- Thiết kế trigger theo sức khỏe region, SLO, metric nghiệp vụ và mức độ tin cậy của tín hiệu.
-- Dừng promotion toàn cục dù các region khác vẫn đang khỏe.
-- Xử lý an toàn thao tác đang chạy và lệnh triển khai đang chờ.
-- Duy trì trạng thái nhất quán giữa control plane và các regional controller.
-- Quyết định resume theo từng wave hoặc rollback phạm vi phù hợp.
-- Diễn tập sự cố regional, lỗi control plane, mất telemetry và tình huống pause bị gửi lặp.
+- Distinguish pausing a campaign from stopping a service, freezing releases, and rolling back.
+- Design triggers based on regional health, SLOs, business metrics, and signal reliability.
+- Halt global promotion even while other regions remain healthy.
+- Safely handle in-flight operations and pending deployment commands.
+- Maintain consistent state between the control plane and regional controllers.
+- Decide to resume wave by wave or roll back an appropriate scope.
+- Rehearse regional incidents, control plane failures, telemetry loss, and duplicate pause requests.
 
-## 1. Vì sao một region có thể làm dừng cả campaign?
+## 1. Why Can One Region Halt an Entire Campaign?
 
-Trong chiến dịch đa vùng, các region thường nhận cùng artifact, cấu hình hoặc migration nhưng ở thời điểm khác nhau. Một lỗi chỉ xuất hiện tại một vùng vẫn có thể báo hiệu vấn đề chung:
+In a multi-region campaign, regions typically receive the same artifact, configuration, or migration, just at different times. An error appearing in only one region can still signal a common issue:
 
-- Image mới không tương thích với một loại instance, kernel, kiến trúc CPU hoặc cấu hình network.
-- Thay đổi schema/event gây lỗi khi dữ liệu hoặc consumer ở một vùng khác với môi trường kiểm thử.
-- Migration làm tăng lock, replication lag hoặc tải database vượt ngưỡng.
-- Cấu hình IAM, secret, certificate hoặc DNS không đúng ở một region.
-- Lỗi code chỉ xuất hiện với traffic, tenant, locale hoặc dependency đặc thù của region đó.
-- Release làm tăng lỗi nghiệp vụ hoặc latency vượt SLO dù health check của Pod vẫn xanh.
+- The new image is incompatible with a specific instance type, kernel, CPU architecture, or network configuration.
+- Schema/event changes cause failures when data or consumers in one region differ from test environments.
+- Migrations raise locks, replication lag, or database load beyond thresholds.
+- IAM, secret, certificate, or DNS configurations are incorrect in one region.
+- Code bugs surface only with traffic, tenants, locales, or dependencies unique to that region.
+- The release increases business errors or latency beyond SLOs even though Pod health checks remain green.
 
-Nếu campaign tiếp tục promotion, thêm region có thể gặp cùng lỗi hoặc làm tăng tải lên dependency đang suy yếu. Pause toàn cục tạo thời gian để xác định liệu sự cố là cục bộ hay là dấu hiệu của regression trong release.
+If the campaign continues promotion, additional regions may hit the same error or add load onto a weakening dependency. Global pause buys time to determine whether the incident is localized or a sign of a regression in the release.
 
-### 1.1. Pause campaign khác với pause một region
+### 1.1. Campaign Pause Differs From Single-Region Pause
 
-| Hành động | Phạm vi | Tác động |
+| Action | Scope | Impact |
 |---|---|---|
-| Pause một target | Một cluster, cell hoặc tenant | Target đó không tiến thêm bước; target khác có thể tiếp tục nếu policy cho phép |
-| Pause một region | Tất cả target trong region | Ngăn rollout mới trong region đó; region khác có thể tiếp tục theo policy |
-| Pause toàn campaign | Tất cả target thuộc release campaign | Dừng bắt đầu hoặc promotion trên mọi region |
-| Freeze release | Một khoảng thời gian hoặc nhóm release | Ngăn khởi động release mới theo lịch/policy |
-| Stop service | Một workload hoặc service | Có thể gây downtime hoặc giảm capacity phục vụ |
-| Rollback | Một target, region hoặc toàn campaign | Đưa workload/traffic về phiên bản an toàn nếu tương thích |
+| Pause a target | One cluster, cell, or tenant | That target stops advancing; other targets may continue if policy allows |
+| Pause a region | All targets in a region | Prevents new rollouts in that region; other regions may continue per policy |
+| Pause entire campaign | All targets belonging to the release campaign | Halts starting or promoting across all regions |
+| Freeze release | A time window or group of releases | Prevents starting new releases per schedule/policy |
+| Stop service | A workload or service | Can cause downtime or reduce serving capacity |
+| Rollback | One target, region, or entire campaign | Reverts workloads/traffic to a safe version if compatible |
 
-Pause toàn campaign là một biện pháp bảo toàn trạng thái rollout. Nó không thay thế incident response và không tự sửa lỗi của region đang gặp sự cố.
+Pausing the entire campaign preserves rollout state. It does not replace incident response and does not fix the failing region on its own.
 
-### 1.2. Khi nào nên pause toàn campaign?
+### 1.2. When Should You Pause the Entire Campaign?
 
-Nên cân nhắc pause toàn cục khi có bằng chứng cho thấy lỗi có thể liên quan đến release hoặc có nguy cơ lan sang region khác:
+Consider a global pause when evidence suggests the failure may be release-related or risks spreading to other regions:
 
-- Regression cùng version xuất hiện ở một hoặc nhiều region.
-- Metric nghiệp vụ quan trọng giảm vượt ngưỡng.
-- Lỗi schema, migration, event contract hoặc dữ liệu có thể ảnh hưởng các region chưa nâng cấp.
-- Dependency dùng chung bị quá tải hoặc có nguy cơ mất tính nhất quán.
-- Artifact, cấu hình, secret hoặc provenance của release bị nghi ngờ.
-- Mất telemetry ở mức khiến không thể đánh giá an toàn các wave tiếp theo.
-- Incident commander hoặc release authority ra lệnh dừng theo runbook.
+- A regression of the same version appears in one or more regions.
+- Critical business metrics drop beyond thresholds.
+- Schema, migration, event contract, or data errors could affect un-upgraded regions.
+- Shared dependencies are overloaded or risk losing consistency.
+- Release artifacts, configs, secrets, or provenance are suspect.
+- Telemetry is lost to a degree that prevents safely evaluating subsequent waves.
+- The incident commander or release authority orders a stop per runbook.
 
-Nếu lỗi đã được chứng minh là cục bộ, có thể giữ region đó ở trạng thái paused và cho các region độc lập tiếp tục. Quyết định này cần dựa trên kiến trúc, dependency, dữ liệu và bằng chứng; không mặc định một region khỏe nghĩa là region khác an toàn.
+If the fault is proven localized, you can keep that region paused and let independent regions continue. This decision must rely on architecture, dependencies, data, and evidence; do not assume one healthy region means another region is safe.
 
-## 2. Định nghĩa trạng thái campaign và regional rollout
+## 2. Defining Campaign and Regional Rollout States
 
-Muốn pause đúng, hệ thống phải biết campaign đang ở trạng thái nào và mỗi region đã thực hiện đến bước nào. Một trường `paused: true` đơn lẻ không đủ để điều phối các thao tác phân tán.
+To pause correctly, the system must know what state the campaign is in and which step each region has reached. A single `paused: true` field is insufficient to coordinate distributed operations.
 
-### 2.1. State machine cấp campaign
+### 2.1. Campaign-Level State Machine
 
-Các trạng thái gợi ý:
+Suggested states:
 
-| Trạng thái | Ý nghĩa | Hành vi của orchestrator |
+| State | Meaning | Orchestrator behavior |
 |---|---|---|
-| Draft | Campaign chưa được phê duyệt | Không gửi lệnh triển khai |
-| Preflight | Đang kiểm tra artifact, cấu hình, capacity và compatibility | Chỉ chạy các kiểm tra được phép; chưa promotion |
-| Running | Campaign đang thực hiện các wave | Có thể bắt đầu target theo policy |
-| Pausing | Đã nhận yêu cầu pause, đang chặn lệnh mới và đồng bộ controller | Không nhận promotion mới; xử lý command đang chờ |
-| Paused | Pause đã được xác nhận ở control plane và các regional controller | Giữ trạng thái hiện tại, chờ điều tra hoặc quyết định |
-| PauseUnconfirmed | Có region/controller chưa xác nhận hoặc còn command chưa rõ kết quả | Giữ scheduler bị khóa, cảnh báo owner và tiếp tục reconcile; không tuyên bố pause hoàn tất |
-| Resuming | Đang kiểm tra gate và khôi phục điều phối | Chỉ resume target được phép theo wave |
-| Rolling back | Đang đưa phạm vi được chọn về phiên bản an toàn | Không promotion release mới |
-| Completed | Các target đã có disposition hợp lệ và campaign kết thúc | Chỉ đọc release record |
-| Aborted | Campaign bị hủy; không tiếp tục release này | Không tự khởi chạy lại |
+| Draft | Campaign not yet approved | Sends no deployment commands |
+| Preflight | Checking artifacts, configs, capacity, and compatibility | Runs authorized checks only; no promotion yet |
+| Running | Campaign executing waves | Can start targets per policy |
+| Pausing | Pause request received, blocking new commands and syncing controllers | Accepts no new promotions; handles pending commands |
+| Paused | Pause confirmed at control plane and regional controllers | Holds current state, awaits investigation or decision |
+| PauseUnconfirmed | Some regions/controllers have not acknowledged or commands have unknown outcomes | Keeps scheduler locked, alerts owner, and continues reconciling; does not declare pause complete |
+| Resuming | Checking gates and restoring orchestration | Resumes only authorized targets wave by wave |
+| Rolling back | Reverting selected scope to a safe version | Does not promote new release |
+| Completed | Targets have valid dispositions and campaign ended | Release record is read-only |
+| Aborted | Campaign canceled; release will not continue | Does not auto-restart |
 
-`Pausing` và `Paused` phải khác nhau. Khi mới nhận lệnh, có thể còn worker đang gửi command hoặc regional controller chưa nhận trạng thái mới. Chỉ báo `Paused` sau khi hệ thống xác nhận không còn thao tác promotion mới có thể bắt đầu.
+`Pausing` and `Paused` must be distinct. Right when a command arrives, workers may still be dispatching commands or regional controllers may not have received the new state yet. Report `Paused` only after the system confirms no new promotion actions can start.
 
-### 2.2. Trạng thái từng region/target
+### 2.2. Per-Region/Target States
 
-Mỗi region có thể có target ở các trạng thái khác nhau:
+Each region may have targets in different states:
 
-- `NotStarted`: chưa bắt đầu.
-- `Preflight`: đang kiểm tra trước release.
-- `Deploying`: đang tạo hoặc cập nhật workload.
-- `Verifying`: đang chờ health check, smoke test hoặc bake time.
-- `Promotable`: đã đạt gate nhưng chưa được promotion.
-- `Completed`: đã đạt target version.
-- `Paused`: bị dừng bởi campaign hoặc region policy.
-- `Failed`: rollout thất bại.
-- `RollingBack`: đang rollback.
-- `RolledBack`: đã xác nhận trạng thái an toàn trước đó.
-- `Deferred`: bị hoãn theo lịch hoặc policy.
+- `NotStarted`: not started yet.
+- `Preflight`: running pre-release checks.
+- `Deploying`: creating or updating workloads.
+- `Verifying`: waiting for health checks, smoke tests, or bake time.
+- `Promotable`: passed gates but not yet promoted.
+- `Completed`: reached target version.
+- `Paused`: stopped by campaign or region policy.
+- `Failed`: rollout failed.
+- `RollingBack`: rolling back.
+- `RolledBack`: confirmed back at previous safe state.
+- `Deferred`: postponed by schedule or policy.
 
-Khi campaign pause, không nên ghi đè mọi trạng thái region thành cùng một giá trị. Giữ lại trạng thái trước pause để biết target nào đã hoàn tất, target nào đang chạy và target nào chưa bắt đầu. Có thể lưu `paused_from_state` hoặc event history để khôi phục chính xác.
+When a campaign pauses, do not overwrite every region's state to the same single value. Preserve the pre-pause state so you know which targets finished, which were running, and which had not started. You can store `paused_from_state` or event history to restore accurately.
 
-### 2.3. Lưu nguyên nhân, phạm vi và phiên bản trạng thái
+### 2.3. Recording Reason, Scope, and State Version
 
-Một pause record nên có:
+A pause record should contain:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `campaign_id` | Campaign bị pause |
-| `release_id` / `artifact_digest` | Release và artifact liên quan |
-| `pause_id` | ID duy nhất cho thao tác pause |
-| `reason_code` | Regional health, SLO breach, data risk, telemetry loss hoặc manual |
-| `trigger_region` | Region phát hiện sự cố đầu tiên |
-| `affected_regions` | Phạm vi đang nghi bị ảnh hưởng |
-| `trigger_evidence` | Incident ID, metric window, alert hoặc change record |
-| `requested_by` | Automation hoặc người ra lệnh |
-| `requested_at` | Thời điểm nhận yêu cầu |
-| `campaign_generation` | Version trạng thái để chống lệnh cũ ghi đè |
-| `regional_acknowledgements` | Region/controller đã xác nhận pause |
-| `resume_conditions` | Điều kiện cần đạt để tiếp tục |
+| `campaign_id` | Paused campaign |
+| `release_id` / `artifact_digest` | Related release and artifact |
+| `pause_id` | Unique ID for the pause operation |
+| `reason_code` | Regional health, SLO breach, data risk, telemetry loss, or manual |
+| `trigger_region` | Region that first detected the incident |
+| `affected_regions` | Scope suspected of being impacted |
+| `trigger_evidence` | Incident ID, metric window, alert, or change record |
+| `requested_by` | Automation or operator issuing the command |
+| `requested_at` | Timestamp request was received |
+| `campaign_generation` | State version to prevent stale commands from overwriting |
+| `regional_acknowledgements` | Regions/controllers that confirmed the pause |
+| `resume_conditions` | Conditions required to resume |
 | `decision_owner` | Incident commander/release authority |
 
-Không đưa token, secret hoặc payload chứa dữ liệu nhạy cảm vào pause record. Chỉ lưu reference tới hệ thống incident và metric có quyền truy cập phù hợp.
+Do not include tokens, secrets, or payloads with sensitive data in pause records. Store only references to incident and metric systems with proper access controls.
 
-## 3. Thiết kế trigger phát hiện sự cố ở một region
+## 3. Designing Triggers to Detect an Incident in One Region
 
-### 3.1. Dùng nhiều lớp tín hiệu
+### 3.1. Use Multiple Signal Layers
 
-Không nên pause toàn campaign chỉ vì một health check đơn lẻ chập chờn. Trigger cần kết hợp tín hiệu kỹ thuật, nghiệp vụ, dependency và độ tin cậy của telemetry.
+Do not pause the entire campaign over a single flapping health check. Triggers should combine technical, business, dependency, and telemetry-reliability signals.
 
-| Nhóm tín hiệu | Ví dụ | Ý nghĩa |
+| Signal group | Examples | Meaning |
 |---|---|---|
-| Workload health | Pod crash loop, readiness fail, instance unhealthy | Candidate không sẵn sàng phục vụ |
-| Traffic | 5xx, timeout, reset, request drop | Request bị ảnh hưởng sau cutover |
-| Latency | p95/p99 tăng so với baseline cùng region | Hiệu năng suy giảm |
-| Business | Thanh toán thất bại, checkout completion giảm, đơn hàng trùng | Regression ảnh hưởng người dùng |
-| Dependency | DB connection/lock, replication lag, queue lag, upstream error | Lỗi có thể lan qua hệ thống dùng chung |
-| Data integrity | Schema mismatch, event decode failure, replication conflict | Nguy cơ sai lệch hoặc mất dữ liệu |
-| Observability | Metrics/log/trace mất hoặc stale | Không đủ bằng chứng để tiếp tục an toàn |
-| Capacity | CPU/memory saturation, quota, node pressure | Region không đủ năng lực cho rollout hoặc rollback |
+| Workload health | Pod crash loops, readiness failures, unhealthy instances | Candidate is not ready to serve |
+| Traffic | 5xx, timeouts, resets, dropped requests | Requests impacted after cutover |
+| Latency | p95/p99 elevated vs. same-region baseline | Performance degradation |
+| Business | Payment failures, checkout completion drops, duplicate orders | User-facing regression |
+| Dependencies | DB connections/locks, replication lag, queue lag, upstream errors | Failure could propagate via shared systems |
+| Data integrity | Schema mismatches, event decode failures, replication conflicts | Risk of data corruption or loss |
+| Observability | Metrics/logs/traces missing or stale | Insufficient evidence to proceed safely |
+| Capacity | CPU/memory saturation, quotas, node pressure | Region lacks capacity to roll out or roll back |
 
-### 3.2. Trigger cần có cửa sổ và ngưỡng
+### 3.2. Triggers Need Windows and Thresholds
 
-Một rule nên định nghĩa:
+A rule should define:
 
-- Metric và nguồn dữ liệu.
-- Region, release, version và target được lọc.
-- Baseline và ngưỡng tuyệt đối/tương đối.
-- Cửa sổ quan sát và số lần vi phạm liên tiếp.
-- Số request/giao dịch tối thiểu.
-- Mức độ nghiêm trọng và hành động: alert, hold region hoặc pause campaign.
-- Điều kiện clear và người có quyền resume.
+- Metric and data source.
+- Filtered region, release, version, and target.
+- Baseline and absolute/relative thresholds.
+- Observation window and consecutive violation count.
+- Minimum request/transaction volume.
+- Severity and action: alert, hold region, or pause campaign.
+- Clear conditions and who has authority to resume.
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
 ```yaml
 regionalGuardrails:
@@ -174,51 +174,51 @@ regionalGuardrails:
     action: hold-region-and-alert
 ```
 
-Đây là policy khái niệm, không phải cú pháp chuẩn của Kubernetes hay cloud provider. Các ngưỡng phải lấy từ SLO và baseline thật. Không dùng `2 * stable_5xx_rate` khi baseline bằng 0 mà chưa định nghĩa ngưỡng tuyệt đối tối thiểu; cần xử lý mẫu nhỏ và metric không có dữ liệu.
+This is a conceptual policy, not standard Kubernetes or cloud provider syntax. Thresholds must derive from real SLOs and baselines. Do not use `2 * stable_5xx_rate` when the baseline is 0 without defining a minimum absolute floor; handle small samples and missing-data metrics.
 
-### 3.3. Phân biệt lỗi release với lỗi vùng độc lập
+### 3.3. Distinguishing Release Faults From Independent Regional Outages
 
-Một region có thể gặp sự cố không liên quan đến release, ví dụ mất kết nối nhà cung cấp mạng hoặc sự cố cloud control plane. Orchestrator nên thu thập:
+A region may suffer an outage unrelated to the release, such as an ISP outage or cloud control plane failure. The orchestrator should collect:
 
-- Candidate và stable có cùng bị ảnh hưởng không?
-- Region khác chạy cùng release có biểu hiện tương tự không?
-- Region đang lỗi có dùng dependency hoặc hạ tầng riêng không?
-- Sự cố bắt đầu trước hay sau khi target version được promotion?
-- Metric nào có thay đổi tương quan với rollout?
+- Are both candidate and stable affected equally?
+- Do other regions running the same release exhibit similar behavior?
+- Does the failing region use unique dependencies or infrastructure?
+- Did the incident begin before or after the target version was promoted?
+- Which metrics changed in correlation with the rollout?
 
-Khi chưa đủ bằng chứng, pause campaign là biện pháp giảm rủi ro hợp lý nếu tiếp tục có thể mở rộng blast radius. Sau khi phân loại, release authority có thể giữ pause toàn cục hoặc thu hẹp thành hold ở region bị ảnh hưởng.
+When evidence is still inconclusive, pausing the campaign is a reasonable risk-reduction measure if continuing could expand blast radius. After triage, the release authority can maintain the global pause or narrow it to holding only the affected region.
 
-### 3.4. Chống false positive và alert storm
+### 3.4. Preventing False Positives and Alert Storms
 
-Để tránh pause do nhiễu:
+To avoid pausing on noise:
 
-- Dùng cửa sổ đủ dài và số mẫu tối thiểu.
-- Kết hợp metric kỹ thuật với metric nghiệp vụ cho luồng quan trọng.
-- Loại trừ maintenance đã lên lịch hoặc sự cố đã biết nếu policy cho phép.
-- Gộp alert cùng nguyên nhân thành một incident/pause event.
-- Dùng hysteresis: ngưỡng kích hoạt và điều kiện phục hồi khác nhau.
-- Không tự resume chỉ vì alert tự clear; cần đánh giá nguyên nhân và điều kiện resume.
+- Use sufficiently long windows and minimum sample counts.
+- Combine technical metrics with business metrics for critical flows.
+- Exclude scheduled maintenance or known incidents if policy permits.
+- Deduplicate alerts sharing a root cause into one incident/pause event.
+- Use hysteresis: activation thresholds and recovery conditions differ.
+- Do not auto-resume merely because an alert self-clears; evaluate root cause and resume conditions.
 
-Với lỗi nghiêm trọng như corruption, security exposure hoặc giao dịch sai, không chờ nhiều cửa sổ chỉ để giảm false positive. Cần định nghĩa trigger khẩn cấp có thể pause ngay và thông báo incident commander.
+For severe faults such as corruption, security exposure, or erroneous transactions, do not wait across multiple windows just to cut down false positives. Define emergency triggers that pause immediately and page the incident commander.
 
-## 4. Pause toàn campaign diễn ra như thế nào?
+## 4. How Does a Campaign-Wide Pause Execute?
 
-### 4.1. Trình tự điều phối
+### 4.1. Orchestration Sequence
 
-Một luồng pause an toàn có thể thực hiện theo thứ tự:
+A safe pause flow can proceed in this order:
 
-1. **Nhận trigger.** Alert hoặc người có quyền tạo pause request gắn với campaign và evidence.
-2. **Ghi trạng thái nguyên tử.** Control plane đổi campaign từ `Running` sang `Pausing`, tăng generation và ghi pause ID.
-3. **Chặn command mới.** Scheduler không tạo target mới, không mở wave mới và không promotion candidate.
-4. **Hủy hoặc giữ command đang chờ.** Command chưa bắt đầu được đánh dấu canceled/held; command đã gửi cần kiểm tra trạng thái thực tế trước khi retry.
-5. **Thông báo regional controller.** Gửi pause event tới tất cả region trong campaign, kể cả region chưa bắt đầu.
-6. **Xác nhận từng region.** Controller ghi nhận generation mới, dừng bước tiến tiếp theo và báo trạng thái target/in-flight.
-7. **Xử lý thao tác đang chạy.** Cho phép thao tác an toàn hoàn tất hoặc dừng tại checkpoint; không cắt ngang migration/transaction tùy tiện.
-8. **Tổng hợp acknowledgements.** Ghi region đã xác nhận, region unreachable và target chưa rõ trạng thái.
-9. **Đánh dấu `Paused`.** Chỉ khi policy xác định các controller đã chặn promotion; nếu có region không liên lạc được, giữ `Pausing`/`PauseUnconfirmed` và cảnh báo rõ.
-10. **Mở incident workflow.** Gắn owner, runbook, evidence và điều kiện quyết định resume/rollback.
+1. **Receive trigger.** Alert or authorized operator creates a pause request tied to the campaign and evidence.
+2. **Persist state atomically.** Control plane transitions the campaign from `Running` to `Pausing`, increments generation, and records the pause ID.
+3. **Block new commands.** Scheduler creates no new targets, opens no new waves, and promotes no candidates.
+4. **Cancel or hold queued commands.** Unstarted commands are marked canceled/held; already-sent commands must have their actual status checked before retrying.
+5. **Notify regional controllers.** Send the pause event to every region in the campaign, including regions that have not started.
+6. **Per-region acknowledgement.** Controllers record the new generation, halt next steps, and report target/in-flight state.
+7. **Handle in-flight operations.** Allow safe operations to finish or stop at checkpoints; do not abruptly interrupt migrations/transactions arbitrarily.
+8. **Aggregate acknowledgements.** Record acknowledged regions, unreachable regions, and targets with unknown status.
+9. **Mark `Paused`.** Only when policy confirms controllers have blocked promotions; if any region is unreachable, remain in `Pausing`/`PauseUnconfirmed` and alert clearly.
+10. **Open incident workflow.** Attach owner, runbook, evidence, and resume/rollback decision criteria.
 
-### 4.2. Sơ đồ trình tự
+### 4.2. Sequence Diagram
 
 ```mermaid
 sequenceDiagram
@@ -242,196 +242,196 @@ sequenceDiagram
     I->>C: Decide investigate, resume or rollback
 ```
 
-Nếu region B mất kết nối đúng lúc pause, control plane không thể giả định B đã dừng. Cần giữ trạng thái chưa xác nhận, chặn các command mới ở phía control plane và dùng lease/fencing generation để regional controller không thể thực hiện lệnh cũ sau khi kết nối trở lại.
+If region B loses connectivity right during a pause, the control plane cannot assume B stopped. Maintain the unconfirmed state, block new commands on the control plane side, and use leases/fencing generations so the regional controller cannot execute stale commands once connectivity returns.
 
-### 4.3. Pause phải idempotent
+### 4.3. Pause Must Be Idempotent
 
-Alert có thể gửi lặp, nhiều region có thể phát hiện cùng sự cố hoặc người vận hành có thể bấm pause nhiều lần. Với cùng campaign generation/pause ID, thao tác lặp phải đưa hệ thống về cùng trạng thái mà không tạo side effect mới.
+Alerts can fire repeatedly, multiple regions may detect the same outage, or operators may click pause multiple times. For the same campaign generation/pause ID, repeated calls must converge the system to the same state without side effects.
 
-Các biện pháp:
+Measures:
 
-- Dùng `pause_id` duy nhất và idempotency key cho command.
-- Dùng compare-and-swap (CAS) hoặc transaction để đổi campaign state.
-- Tăng generation/fencing token mỗi khi trạng thái campaign thay đổi có ý nghĩa.
-- Regional controller từ chối command có generation cũ hơn trạng thái đã áp dụng.
-- Lưu event log để khôi phục sau restart và audit.
+- Use a unique `pause_id` and idempotency keys on commands.
+- Use compare-and-swap (CAS) or transactions to update campaign state.
+- Increment generation/fencing tokens whenever campaign state changes meaningfully.
+- Regional controllers reject commands carrying a generation older than their applied state.
+- Persist an event log for restart recovery and auditing.
 
-Ghi campaign state và sự kiện pause vào transactional outbox trong cùng transaction nếu control plane dùng database. Publisher có thể gửi event nhiều lần; regional controller xử lý idempotent theo `pause_id` và generation. Như vậy, restart sau khi ghi `Pausing` không làm mất lệnh pause trước khi event được phát.
+Write campaign state and the pause event into a transactional outbox inside the same transaction if the control plane uses a database. Publishers may deliver events multiple times; regional controllers handle them idempotently by `pause_id` and generation. Thus, a restart after writing `Pausing` does not lose the pause command before the event emits.
 
-Không dùng timestamp client làm thứ tự duy nhất cho các command phân tán; đồng hồ các region có thể lệch nhau.
+Do not rely on client timestamps as the sole ordering mechanism for distributed commands; clocks across regions can drift.
 
-## 5. Xử lý thao tác đang chạy khi pause
+## 5. Handling In-Flight Operations During a Pause
 
-Pause không nên cắt ngang mọi tiến trình giống nhau. Cần phân loại thao tác theo khả năng dừng an toàn.
+Pausing should not interrupt every running process identically. Classify operations by how safely they can stop.
 
-| Thao tác | Hành động khi campaign pause | Lý do |
+| Operation | Action on campaign pause | Reason |
 |---|---|---|
-| Target chưa bắt đầu | Không khởi chạy | Tránh mở rộng blast radius |
-| Pod đang tạo, chưa nhận traffic | Có thể giữ candidate ở trạng thái hiện tại hoặc dừng theo policy | Tránh tiếp tục promotion nhưng vẫn giữ thông tin để điều tra |
-| Canary đang nhận một phần traffic | Giữ weight hiện tại hoặc đưa về stable theo mức độ sự cố | Quyết định traffic là hành động riêng, không mặc định từ pause |
-| Blue-Green đã tạo green nhưng chưa cutover | Giữ green không nhận traffic và chờ quyết định | Có thể bảo toàn artifact để điều tra |
-| Migration chưa bắt đầu | Chặn migration mới | Tránh thay đổi schema ngoài kế hoạch |
-| Migration đang chạy | Chỉ dừng tại checkpoint an toàn hoặc hoàn tất bước nguyên tử theo runbook | Cắt ngang có thể làm schema/data ở trạng thái không nhất quán |
-| Drain/termination đang diễn ra | Cho hoàn tất trong giới hạn an toàn | Tránh request/job bị cắt giữa chừng |
-| Backup/snapshot | Cho hoàn tất nếu cần để bảo vệ dữ liệu, hoặc dừng theo chính sách nhất quán | Không để backup dở dang bị hiểu nhầm là hợp lệ |
-| Job đối soát hoặc backfill | Pause tại checkpoint, lưu tiến độ và lease | Tránh chạy trùng hoặc mất tiến độ |
+| Target not started | Do not launch | Avoid expanding blast radius |
+| Pod creating, not yet taking traffic | Keep candidate as-is or stop per policy | Avoid continuing promotion while keeping debug info |
+| Canary receiving partial traffic | Hold current weight or revert to stable per severity | Traffic decisions are separate actions, not automatic from pause |
+| Blue-Green with green created, not cut over | Keep green off traffic and await decision | Preserves artifact for investigation |
+| Migration not started | Block new migration | Avoid unplanned schema changes |
+| Migration in progress | Stop only at safe checkpoint or complete atomic step per runbook | Interrupting mid-way can leave schema/data inconsistent |
+| Drain/termination in progress | Allow completion within safe bounds | Avoid cutting off in-flight requests/jobs |
+| Backup/snapshot | Allow completion if needed to protect data, or stop per consistency policy | Prevent incomplete backups from being mistaken as valid |
+| Reconciliation or backfill job | Pause at checkpoint, save progress and lease | Avoid duplicate runs or lost progress |
 
-### 5.1. Không nhầm pause campaign với giảm traffic
+### 5.1. Do Not Confuse Campaign Pause With Traffic Reduction
 
-Khi một region phát hiện lỗi, có thể cần giảm traffic hoặc failover khỏi region đó. Đây là thao tác bảo vệ dịch vụ, được điều khiển bởi routing/traffic management và incident runbook. Pause campaign chỉ dừng tiến độ phát hành.
+When a region detects an error, it may be necessary to reduce traffic or fail over out of that region. That is a service-protection operation governed by routing/traffic management and incident runbooks. Campaign pause only stops release progression.
 
-Ví dụ:
+Examples:
 
-- Region A có candidate lỗi nhưng stable vẫn khỏe: giữ hoặc đưa traffic candidate về stable ở A; pause toàn campaign để không mở rộng release.
-- Region A mất toàn bộ hạ tầng: thực hiện failover traffic theo runbook; pause campaign để các region khác không nâng cấp thêm.
-- Region A có lỗi dữ liệu: giữ traffic và ghi write theo quy trình bảo toàn dữ liệu; có thể cần hạn chế thao tác ghi hoặc chuyển sang chế độ bảo trì theo incident commander.
+- Region A has a broken candidate while stable is healthy: hold or revert candidate traffic to stable in A; pause the entire campaign so the release does not expand.
+- Region A loses all infrastructure: execute traffic failover per runbook; pause the campaign so other regions do not upgrade further.
+- Region A has data corruption: preserve traffic and write paths per data-preservation procedures; may need to restrict writes or enter maintenance mode per the incident commander.
 
-Không tự động chuyển traffic toàn cầu chỉ vì campaign pause. Failover có thể làm region còn lại quá tải hoặc vi phạm data residency; cần capacity và consistency check trước.
+Do not automatically shift global traffic solely because a campaign paused. Failover can overload remaining regions or violate data residency; capacity and consistency checks are required first.
 
-### 5.2. Quản lý lệnh đã gửi nhưng chưa nhận kết quả
+### 5.2. Managing Dispatched Commands With Unknown Outcomes
 
-Trong hệ thống phân tán, control plane có thể gửi command rồi timeout trước khi nhận response. Không biết command đã chạy hay chưa không đồng nghĩa command thất bại.
+In distributed systems, the control plane may send a command and time out before receiving a response. Not knowing whether a command ran does not mean it failed.
 
-Khi pause:
+When pausing:
 
-1. Đánh dấu command ở trạng thái `OutcomeUnknown` nếu chưa có xác nhận.
-2. Query trạng thái thực tế từ regional controller hoặc target.
-3. Dùng command ID và generation để xác định command có còn hợp lệ không.
-4. Không gửi lại một migration hoặc thao tác không idempotent khi chưa xác minh kết quả lần đầu.
-5. Ghi trạng thái cuối cùng trước khi cho phép resume.
+1. Mark the command as `OutcomeUnknown` if unconfirmed.
+2. Query actual status from the regional controller or target.
+3. Use command ID and generation to verify whether the command remains valid.
+4. Never resend a migration or non-idempotent operation before verifying the outcome of the first attempt.
+5. Record the final state before allowing resume.
 
-## 6. Thiết kế control plane cho pause đa vùng
+## 6. Designing the Control Plane for Multi-Region Pause
 
-### 6.1. Control plane là nguồn quyết định campaign
+### 6.1. Control Plane as Campaign Decision Authority
 
-Control plane quản lý campaign state, release policy và lệnh promotion. Regional controller thực hiện thao tác trong region theo state/generation đã nhận.
+The control plane manages campaign state, release policies, and promotion commands. Regional controllers execute actions in-region based on received state/generation.
 
-Một thiết kế đáng tin cậy cần:
+A reliable design requires:
 
-- Lưu campaign state bền vững, có transaction hoặc CAS.
-- Phát event qua durable queue/outbox để không mất pause khi control plane restart.
-- Regional controller định kỳ reconcile với desired state, không chỉ chờ một webhook duy nhất.
-- Có heartbeat/lease để nhận diện controller không còn kết nối.
-- Dùng generation/fencing token để ngăn command cũ được thực hiện sau pause.
-- Lưu acknowledgements và trạng thái target để điều tra.
-- Có cơ chế xử lý region offline và khi controller reconnect.
+- Durable campaign state storage with transactions or CAS.
+- Emitting events through durable queues/outboxes so pauses survive control plane restarts.
+- Regional controllers periodically reconciling against desired state rather than relying solely on a single webhook.
+- Heartbeats/leases to detect disconnected controllers.
+- Generations/fencing tokens to prevent stale commands from running post-pause.
+- Storing acknowledgements and target states for investigation.
+- Handling offline regions and controller reconnection.
 
-### 6.2. Fail-safe khi control plane không truy cập được
+### 6.2. Fail-Safe When the Control Plane Is Unreachable
 
-Nếu region không thể liên lạc control plane, regional controller cần policy rõ:
+If a region cannot reach the control plane, the regional controller needs a clear policy:
 
-- Không tự bắt đầu wave mới dựa trên command cũ đã hết lease.
-- Không promotion khi không thể xác minh campaign generation hiện hành.
-- Có thể tiếp tục phục vụ workload đang chạy bình thường.
-- Giữ trạng thái rollout tại bước an toàn gần nhất.
-- Khi reconnect, tải campaign state mới nhất và reconcile trước khi thực hiện bất kỳ command nào.
+- Do not start new waves based on stale commands with expired leases.
+- Do not promote when unable to verify the current campaign generation.
+- Continue serving normally running workloads.
+- Hold rollout state at the nearest safe step.
+- Upon reconnection, fetch the latest campaign state and reconcile before executing any commands.
 
-Với command có thể thay đổi trạng thái quan trọng, không chỉ kiểm tra generation lúc nhận lệnh. Controller cần lease hoặc fencing token có hiệu lực giới hạn; thao tác promotion phải kiểm tra lease/generation còn hợp lệ ngay trước khi commit. Điều này giảm nguy cơ một command đã nhận trước pause tiếp tục thực hiện sau khi lease hết hạn hoặc generation đã đổi.
+For commands that mutate critical state, do not check generation only upon receipt. Controllers need time-bounded leases or fencing tokens; promotion actions must validate lease/generation immediately before committing. This lowers the chance that a command received pre-pause proceeds after the lease expires or generation changes.
 
-Không nên để controller mặc định tiếp tục promotion vô hạn khi mất kết nối control plane. Ngược lại, cũng không nên tự dừng mọi workload đang phục vụ vì control plane tạm thời mất kết nối. Desired state cho release và trạng thái phục vụ ứng dụng phải được quản lý riêng.
+Do not let controllers continue promotions indefinitely by default when disconnected from the control plane. Conversely, do not shut down serving workloads simply because the control plane temporarily disconnects. Release desired state and application serving state must be managed separately.
 
-### 6.3. Eventual consistency và xác nhận pause
+### 6.3. Eventual Consistency and Pause Confirmation
 
-Pause event có thể đến các region ở thời điểm khác nhau. Vì vậy, trạng thái campaign có thể trải qua:
+Pause events may reach regions at different times. Thus, campaign state may transition through:
 
-- `Pausing`: control plane đã chặn lệnh mới, đang chờ regional acknowledgement.
-- `Paused`: mọi controller có thể tiếp cận đã xác nhận và các region unreachable được xử lý theo policy.
-- `PauseUnconfirmed`: có region chưa xác nhận; campaign vẫn bị chặn promotion ở control plane, nhưng cần xử lý trạng thái chưa rõ tại region đó.
+- `Pausing`: control plane blocked new commands, awaiting regional acknowledgements.
+- `Paused`: all reachable controllers acknowledged and unreachable regions are handled per policy.
+- `PauseUnconfirmed`: some regions have not acknowledged; the campaign remains blocked from promotions at the control plane, while unknown regional state must be resolved.
 
-Không báo cáo `Paused` hoàn toàn nếu có region có thể tiếp tục thực hiện lệnh cũ. Nếu một region bị cô lập mạng, có thể cần chặn quyền triển khai tại credential/lease layer hoặc chờ controller phục hồi để xác minh.
+Do not report fully `Paused` if a region could still execute stale commands. If a region is network-partitioned, you may need to revoke deploy permissions at the credential/lease layer or wait for controller recovery to verify.
 
-## 7. Quyết định resume sau sự cố
+## 7. Deciding to Resume After an Incident
 
-Resume không chỉ là đổi `paused=false`. Trước khi mở lại campaign, phải biết nguyên nhân, phạm vi ảnh hưởng và trạng thái của từng region.
+Resuming is not just flipping `paused=false`. Before reopening the campaign, know the root cause, impact scope, and state of every region.
 
-### 7.1. Điều kiện bắt buộc
+### 7.1. Mandatory Conditions
 
-- Incident có owner và trạng thái điều tra rõ.
-- Region kích hoạt pause đã phục hồi hoặc được loại khỏi campaign có chủ đích.
-- Candidate artifact và config đã được xác nhận an toàn; nếu có thay đổi phải tạo release revision mới.
-- Health, SLO và metric nghiệp vụ ổn định qua cửa sổ quan sát phù hợp.
-- Dependency, capacity, replication lag và queue backlog nằm trong ngưỡng.
-- Migration và thao tác đang chạy đã có trạng thái cuối; không còn outcome unknown.
-- Regional controllers đã reconcile campaign generation mới.
-- Release authority/incident commander phê duyệt resume.
+- The incident has an owner and clear investigation status.
+- The pause-triggering region has recovered or been intentionally excluded from the campaign.
+- Candidate artifacts and configs are confirmed safe; any change requires a new release revision.
+- Health, SLOs, and business metrics are stable across an appropriate observation window.
+- Dependencies, capacity, replication lag, and queue backlogs are within thresholds.
+- Migrations and in-flight operations have reached final states; no `OutcomeUnknown` remains.
+- Regional controllers have reconciled the new campaign generation.
+- The release authority/incident commander approves resuming.
 
-### 7.2. Resume toàn bộ hay theo region?
+### 7.2. Resume All or Per Region?
 
-| Quyết định | Khi phù hợp | Điều kiện |
+| Decision | When appropriate | Conditions |
 |---|---|---|
-| Resume toàn campaign | Lỗi được xác định, khắc phục chung và mọi region đều đủ điều kiện | Tất cả gate và compatibility đạt |
-| Resume một số region | Sự cố cô lập, các region còn lại độc lập và không chia sẻ dependency bị ảnh hưởng | Có phân tích blast radius và phê duyệt rõ |
-| Giữ một region paused | Region đó còn incident, thiếu capacity hoặc chờ maintenance | Campaign policy cho phép loại region khỏi wave |
-| Tạo campaign revision mới | Artifact/config đã sửa hoặc thứ tự triển khai thay đổi | Release record mới, gate và compatibility được chạy lại |
-| Abort campaign | Không thể tiếp tục an toàn hoặc release bị thay thế | Ghi disposition cho mọi target và tạo campaign mới nếu cần |
+| Resume entire campaign | Root cause identified, fixed globally, and all regions qualify | All gates and compatibility pass |
+| Resume selected regions | Fault is isolated; remaining regions are independent and share no affected dependency | Blast radius analysis and clear approval exist |
+| Keep one region paused | That region still has an incident, lacks capacity, or awaits maintenance | Campaign policy permits excluding the region from waves |
+| Create new campaign revision | Artifacts/configs changed or deployment order shifted | New release record, gates, and compatibility re-run |
+| Abort campaign | Cannot proceed safely or release is superseded | Record disposition for every target and start a new campaign if needed |
 
-### 7.3. Resume theo checkpoint, không chạy lại mù quáng
+### 7.3. Resume From Checkpoint, Not Blindly From Scratch
 
-Trước resume, tạo snapshot trạng thái:
+Before resuming, snapshot state:
 
-- Region nào đã hoàn tất target version.
-- Region nào đang chạy candidate nhưng chưa promotion.
-- Region nào đang giữ traffic stable/candidate ở tỷ lệ nào.
-- Migration nào đã commit và schema version hiện tại.
-- Target nào chưa bắt đầu.
-- Command nào có outcome unknown.
-- Region nào unreachable hoặc đang ở maintenance.
+- Which regions have completed the target version.
+- Which regions run candidate but have not promoted.
+- Which regions hold stable/candidate traffic at what ratios.
+- Which migrations have committed and current schema version.
+- Which targets have not started.
+- Which commands have unknown outcomes.
+- Which regions are unreachable or under maintenance.
 
-Resume từ checkpoint đã xác minh. Không chạy lại toàn bộ campaign từ đầu nếu một số region đã hoàn tất; điều đó có thể lặp migration, phát event trùng hoặc làm mất trạng thái rollout.
+Resume from a verified checkpoint. Do not rerun the entire campaign from the start if some regions already finished; doing so can repeat migrations, emit duplicate events, or clobber rollout state.
 
-### 7.4. Thứ tự resume an toàn
+### 7.4. Safe Resume Sequence
 
-1. Xác minh region trigger đã ổn định hoặc được loại khỏi campaign.
-2. Reconcile các region đã hoàn tất để xác nhận phiên bản và schema.
-3. Chạy lại preflight cho region đang dở dang.
-4. Chọn một region canary/resume nhỏ có workload đại diện.
-5. Theo dõi health, business metric và dependency qua bake window.
-6. Promotion theo wave nhỏ; không khôi phục ngay concurrency tối đa cũ.
-7. Mở rộng sang các region còn lại khi gate đạt.
+1. Verify the trigger region is stable or excluded from the campaign.
+2. Reconcile completed regions to verify versions and schemas.
+3. Re-run preflight for in-progress regions.
+4. Pick one small canary/resume region with representative workloads.
+5. Monitor health, business metrics, and dependencies across a bake window.
+6. Promote in small waves; do not immediately restore old maximum concurrency.
+7. Expand to remaining regions when gates pass.
 
-## 8. Khi nào pause nên dẫn đến rollback?
+## 8. When Should a Pause Lead to a Rollback?
 
-Pause bảo toàn trạng thái, rollback đưa workload hoặc traffic về trạng thái trước. Không phải mọi pause đều cần rollback.
+Pause preserves state; rollback returns workloads or traffic to a prior state. Not every pause requires rollback.
 
-### 8.1. Ma trận quyết định
+### 8.1. Decision Matrix
 
-| Tình huống | Hành động ban đầu | Quyết định tiếp theo |
+| Situation | Initial action | Next decision |
 |---|---|---|
-| Metric nhiễu, chưa đủ mẫu | Pause/hold và điều tra telemetry | Resume khi có đủ dữ liệu và gate đạt |
-| Một region lỗi do hạ tầng độc lập, stable vẫn phục vụ | Pause campaign, giữ region lỗi | Resume region khỏe nếu độc lập; region lỗi theo incident plan |
-| Candidate gây regression có thể tái hiện | Pause campaign và giới hạn traffic candidate ở region lỗi | Rollback candidate trong phạm vi bị ảnh hưởng; đánh giá các region khác |
-| Migration làm schema không tương thích | Pause campaign, bảo vệ dữ liệu | Roll-forward hoặc migration bù trừ; không rollback binary mù quáng |
-| Artifact có lỗi bảo mật nghiêm trọng | Pause campaign ngay | Abort release, tạo artifact đã vá và campaign mới |
-| Dependency dùng chung quá tải | Pause campaign, giảm tải theo runbook | Khôi phục dependency rồi đánh giá resume hoặc rollback |
-| Một region mất dữ liệu hoặc replication conflict | Pause campaign và bảo vệ write path | Thực hiện data recovery/consistency procedure trước mọi promotion |
+| Noisy metrics, insufficient sample size | Pause/hold and inspect telemetry | Resume once sufficient data exists and gates pass |
+| One region fails from independent infra; stable still serves | Pause campaign, hold failing region | Resume healthy regions if independent; handle failing region per incident plan |
+| Candidate causes reproducible regression | Pause campaign and cap candidate traffic in failing region | Roll back candidate within affected scope; evaluate other regions |
+| Migration causes incompatible schema | Pause campaign, protect data | Roll forward or run compensating migration; do not blindly roll back binaries |
+| Artifact has critical security flaw | Pause campaign immediately | Abort release, build patched artifact, and launch new campaign |
+| Shared dependency overloaded | Pause campaign, shed load per runbook | Restore dependency then decide resume or rollback |
+| One region loses data or has replication conflict | Pause campaign and protect write path | Execute data recovery/consistency procedure before any promotion |
 
-### 8.2. Rollback theo phạm vi
+### 8.2. Scoped Rollback
 
-Rollback có thể ở cấp:
+Rollback can target:
 
-- Một target hoặc tenant nếu lỗi do cấu hình riêng.
-- Một region nếu lỗi chỉ ảnh hưởng region đó và dữ liệu cho phép.
-- Tất cả region đã nhận release nếu regression chung.
-- Không rollback binary mà thực hiện roll-forward hoặc data repair nếu schema/side effect không thể đảo ngược.
+- A single target or tenant if the bug stems from dedicated config.
+- A single region if the bug affects only that region and data permits.
+- All regions that received the release if it is a common regression.
+- No binary rollback, instead executing roll-forward or data repair if schemas/side effects are irreversible.
 
-Các region chưa nâng cấp không cần rollback. Tuy nhiên, chúng phải tiếp tục nhận control plane/config/event tương thích với phiên bản hiện tại.
+Un-upgraded regions do not need rollback. However, they must continue receiving compatible control plane/config/events for their current version.
 
-### 8.3. Tương thích dữ liệu và replication
+### 8.3. Data and Replication Compatibility
 
-Trong kiến trúc multi-region, dữ liệu có thể dùng active-active, active-passive, database per region hoặc replication bất đồng bộ. Trước rollback/resume, xác định:
+In multi-region architectures, data may use active-active, active-passive, database-per-region, or asynchronous replication. Before rollback/resume, verify:
 
-- Schema version và migration đã áp dụng ở từng region.
-- Replication lag và conflict chưa được giải quyết.
-- Event/message phát ra bởi phiên bản mới có được consumer cũ hiểu không.
-- Request đã commit ở region lỗi có được replicate hoặc cần reconcile không.
-- Idempotency, deduplication và fencing token có ngăn ghi trùng khi failover không.
-- Có yêu cầu data residency khiến không thể chuyển dữ liệu sang region khác không.
+- Schema versions and applied migrations in each region.
+- Replication lag and unresolved conflicts.
+- Whether events/messages emitted by the new version are understood by old consumers.
+- Whether requests committed in the failing region were replicated or need reconciliation.
+- Whether idempotency, deduplication, and fencing tokens prevent duplicate writes on failover.
+- Whether data residency restrictions prevent moving data to another region.
 
-Không coi việc chuyển traffic về region khỏe là khôi phục dữ liệu. Routing và data recovery là hai quy trình riêng.
+Do not equate shifting traffic to a healthy region with data recovery. Routing and data recovery are two separate procedures.
 
-## 9. Ví dụ policy pause và orchestration
+## 9. Example Pause Policy and Orchestration
 
-Ví dụ dưới đây là cấu trúc khái niệm cho release orchestrator:
+The example below is a conceptual structure for a release orchestrator:
 
 ```yaml
 campaign:
@@ -460,9 +460,9 @@ campaign:
       state: not-started
 ```
 
-Các field này chỉ mô tả policy mong muốn, không phải schema Kubernetes chuẩn. Cần triển khai transaction/state store, command queue, controller reconcile và audit phù hợp. Placeholder digest phải được thay bằng artifact digest đã xác minh.
+These fields merely describe desired policy, not a standard Kubernetes schema. Proper transactions/state stores, command queues, controller reconciliation, and auditing must be implemented. Placeholder digests must be replaced with verified artifact digests.
 
-### 9.1. Pseudocode cho pause idempotent
+### 9.1. Pseudocode for Idempotent Pause
 
 ```text
 pause_campaign(campaign_id, pause_id, reason, evidence):
@@ -487,7 +487,7 @@ pause_campaign(campaign_id, pause_id, reason, evidence):
     return pausing
 ```
 
-Regional controller khi nhận event:
+Regional controller upon receiving event:
 
 ```text
 reconcile_campaign(campaign_id, generation):
@@ -503,22 +503,22 @@ reconcile_campaign(campaign_id, generation):
         acknowledge_pause(desired.generation, regional_state)
 ```
 
-Đây là pseudocode, cần bổ sung xử lý lỗi store/queue, retry, lease, transaction boundary và quyền truy cập. `block_new_scheduling` phải có hiệu lực ngay ở control plane; regional acknowledgement dùng để xác nhận trạng thái thực tế ở từng vùng.
+This is pseudocode; add store/queue error handling, retries, leases, transaction boundaries, and access controls. `block_new_scheduling` must take effect immediately at the control plane; regional acknowledgements confirm actual state in each region.
 
-## 10. Áp dụng trên Kubernetes và cloud
+## 10. Applying on Kubernetes and Cloud
 
 ### 10.1. Kubernetes
 
-Kubernetes Deployment controller không có một resource chuẩn tên “multi-region campaign pause”. Pause campaign thường do hệ thống GitOps, CI/CD, Argo Rollouts orchestration, fleet manager hoặc custom release controller quản lý.
+The Kubernetes Deployment controller has no built-in resource called "multi-region campaign pause." Campaign pauses are typically managed by GitOps, CI/CD, Argo Rollouts orchestration, fleet managers, or custom release controllers.
 
-Ở cấp workload, có thể dùng cơ chế tương ứng:
+At the workload level, corresponding mechanisms can be used:
 
-- Argo Rollouts có thể pause một Rollout hoặc chờ promotion; thao tác ở một cluster không tự pause các Rollout ở cluster khác.
-- GitOps có thể ngăn đồng bộ revision mới hoặc giữ promotion, nhưng phải kiểm tra controller có tiếp tục reconcile desired state cũ hay không.
-- Một fleet controller có thể ghi campaign state rồi phát lệnh đến từng cluster.
-- Regional controller nên từ chối promotion nếu campaign generation đã cũ hoặc state không còn là Running.
+- Argo Rollouts can pause a Rollout or wait for promotion; operating in one cluster does not automatically pause Rollouts in other clusters.
+- GitOps can block syncing new revisions or hold promotions, though you must check whether the controller continues reconciling old desired state.
+- A fleet controller can persist campaign state and dispatch commands to each cluster.
+- Regional controllers should reject promotions if the campaign generation is stale or state is no longer `Running`.
 
-Lệnh minh họa để quan sát từng cluster/namespace:
+Illustrative commands to inspect each cluster/namespace:
 
 ```bash
 kubectl -n prod get deployments
@@ -528,151 +528,151 @@ kubectl -n prod get events --sort-by=.lastTimestamp
 kubectl -n prod rollout status deployment/payments-api
 ```
 
-Các lệnh trên chỉ đọc trạng thái. Không có một lệnh `kubectl pause all regions` tiêu chuẩn; lệnh pause phụ thuộc release controller và phải được gọi qua cơ chế fleet đã thiết kế. Trước khi chạy thao tác thay đổi, xác minh context/cluster, campaign ID và phạm vi.
+These commands are read-only. There is no standard `kubectl pause all regions` command; pause commands depend on the release controller and must be invoked via the designed fleet mechanism. Before running mutating actions, verify context/cluster, campaign ID, and scope.
 
-### 10.2. Cloud và nhiều cluster
+### 10.2. Cloud and Multi-Cluster
 
-Trong cloud, campaign có thể điều phối deployment group, target group, cluster hoặc region qua API của nhà cung cấp. Cần tách:
+In the cloud, campaigns can orchestrate deployment groups, target groups, clusters, or regions via provider APIs. Separate:
 
-- Trạng thái release campaign ở cấp control plane.
-- Trạng thái deployment của từng region.
-- Trạng thái routing/failover của traffic.
-- Trạng thái database replication và migration.
+- Release campaign state at the control plane level.
+- Per-region deployment state.
+- Traffic routing/failover state.
+- Database replication and migration state.
 
-Pause campaign phải dừng scheduler hoặc deployment orchestration. Nó không nhất thiết dừng health check, autoscaling hoặc traffic failover. Các hệ thống này có thể tiếp tục hoạt động để giữ service khỏe, theo policy riêng.
+Pausing a campaign must stop the scheduler or deployment orchestration. It does not necessarily stop health checks, autoscaling, or traffic failover. Those systems can continue operating to keep services healthy under their own policies.
 
-### 10.3. Control plane đa vùng
+### 10.3. Multi-Region Control Plane
 
-Nếu control plane chỉ tồn tại ở một region và region đó gặp sự cố, hệ thống có thể không phát được pause event. Nên có durable state và khả năng regional controller tự reconcile khi kết nối trở lại. Với yêu cầu cao, thiết kế control plane có quorum/leader election hoặc endpoint điều khiển dự phòng; nhưng phải tránh hai control plane cùng phát lệnh promotion xung đột.
+If the control plane exists in only one region and that region suffers an outage, the system may fail to emit pause events. Maintain durable state and let regional controllers reconcile autonomously when connectivity returns. For high availability, design the control plane with quorum/leader election or backup control endpoints, while preventing two control planes from issuing conflicting promotion commands.
 
-Một cơ chế pause an toàn nên fail closed đối với **promotion mới** khi không xác minh được generation, nhưng fail safe đối với **workload đang phục vụ** bằng cách giữ desired state hiện tại. Không dùng mất kết nối control plane làm lý do tự động tắt toàn bộ service.
+A safe pause mechanism should fail closed for **new promotions** when generation cannot be verified, yet fail safe for **serving workloads** by preserving current desired state. Do not treat control plane disconnection as a trigger to shut down serving applications.
 
-## 11. Runbook sự cố: một region phát hiện regression
+## 11. Incident Runbook: One Region Detects a Regression
 
-Giả sử release `payments-2026-11` đang rollout theo thứ tự APAC → EU → US. APAC đã hoàn tất, EU đang ở bước Canary 10%, US chưa bắt đầu. EU phát hiện tỷ lệ thanh toán thất bại tăng vượt guardrail.
+Suppose release `payments-2026-11` is rolling out in order APAC → EU → US. APAC has completed, EU is at Canary 10%, US has not started. EU detects payment failure rates rising past guardrails.
 
-### 11.1. Phản ứng ban đầu
+### 11.1. Initial Response
 
-1. Alert tạo incident và pause request cho campaign.
-2. Control plane đổi state `Running` sang `Pausing`, tăng generation và chặn US chưa bắt đầu.
-3. EU dừng promotion; giữ hoặc giảm traffic candidate theo incident runbook.
-4. APAC giữ phiên bản đã hoàn tất, không tự rollback nếu chưa có bằng chứng regression.
-5. Regional controller của cả ba vùng xác nhận trạng thái và in-flight operation.
-6. Incident commander kiểm tra metric theo version, dependency, payment provider, schema và event.
+1. Alert opens an incident and issues a campaign pause request.
+2. Control plane transitions state `Running` to `Pausing`, increments generation, and blocks unstarted US.
+3. EU halts promotion; holds or reduces candidate traffic per incident runbook.
+4. APAC keeps the completed version without auto-rolling back before regression evidence exists.
+5. Regional controllers in all three regions acknowledge status and in-flight operations.
+6. Incident commander checks metrics by version, dependencies, payment providers, schemas, and events.
 
-### 11.2. Điều tra và quyết định
+### 11.2. Investigation and Decision
 
-Nếu lỗi chỉ do payment provider ở EU, không liên quan release:
+If the failure is solely an EU payment provider issue unrelated to the release:
 
-- Giữ campaign pause cho đến khi dependency ổn định.
-- Có thể resume APAC/US theo quyết định nếu các region độc lập và không dùng chung dependency lỗi.
-- EU vẫn ở trạng thái paused hoặc được đưa về stable theo runbook.
+- Keep the campaign paused until the dependency stabilizes.
+- APAC/US may resume by decision if regions are independent and do not share the failing dependency.
+- EU stays paused or reverts to stable per runbook.
 
-Nếu lỗi do code mới xử lý payment sai ở mọi region:
+If the failure comes from new code misprocessing payments across all regions:
 
-- Giữ campaign paused.
-- Rollback candidate ở EU và đánh giá release đã hoàn tất ở APAC.
-- Nếu APAC có cùng exposure, rollback APAC theo phạm vi được duyệt.
-- US chưa bắt đầu nên giữ ở phiên bản cũ.
-- Tạo artifact đã sửa và campaign revision mới sau khi kiểm thử.
+- Keep the campaign paused.
+- Roll back candidate in EU and evaluate the completed release in APAC.
+- If APAC shares the exposure, roll back APAC within approved scope.
+- US has not started and stays on the old version.
+- Build a fixed artifact and a new campaign revision after testing.
 
-### 11.3. Resume có kiểm soát
+### 11.3. Controlled Resume
 
-Sau khi khắc phục:
+After remediation:
 
-1. Xác minh nguyên nhân và biện pháp sửa đã được review.
-2. Kiểm tra data consistency, payment reconciliation và event backlog.
-3. Reconcile trạng thái APAC/EU/US với campaign generation mới.
-4. Chạy lại preflight và smoke test ở EU.
-5. Resume một region nhỏ hoặc một wave có thể quan sát.
-6. Theo dõi metric nghiệp vụ và technical guardrails qua bake window.
-7. Chỉ mở US hoặc wave kế tiếp khi release authority phê duyệt.
+1. Verify root cause and confirm the fix has been reviewed.
+2. Verify data consistency, payment reconciliation, and event backlogs.
+3. Reconcile APAC/EU/US state against the new campaign generation.
+4. Re-run preflight and smoke tests in EU.
+5. Resume one small region or observable wave.
+6. Monitor business metrics and technical guardrails through a bake window.
+7. Open US or the next wave only upon release authority approval.
 
-Không tự động resume toàn campaign khi alert clear. Cần xác nhận lỗi đã được giải quyết, dữ liệu đã đối soát và các controller không còn command cũ.
+Do not automatically resume the whole campaign when the alert clears. Confirm the bug is resolved, data is reconciled, and controllers hold no stale commands.
 
-## 12. Quan sát và audit chiến dịch bị pause
+## 12. Observability and Auditing of Paused Campaigns
 
-Dashboard cần trả lời được: campaign nào bị pause, region nào kích hoạt, vùng nào đã xác nhận, target nào đang chạy, command nào chưa rõ kết quả và ai đang chịu trách nhiệm.
+Dashboards must answer: which campaign is paused, which region triggered it, which regions acknowledged, which targets are running, which commands have unknown outcomes, and who is accountable.
 
-Metric gợi ý:
+Suggested metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `campaign_state{campaign}` | Trạng thái tổng thể của campaign |
-| `campaign_pause_total{reason,trigger_region}` | Số lần pause theo nguyên nhân và vùng |
-| `campaign_pause_ack_total{region,state}` | Số regional controller đã xác nhận |
-| `campaign_pause_ack_latency_seconds` | Thời gian từ request đến acknowledgement |
-| `campaign_unconfirmed_regions` | Số region chưa xác nhận pause |
-| `campaign_inflight_operations{region,type}` | Thao tác còn chạy hoặc chưa rõ kết quả |
-| `campaign_resume_total{scope}` | Số lần resume toàn cục hoặc theo vùng |
-| `campaign_rollback_total{scope,reason}` | Rollback theo phạm vi và nguyên nhân |
-| `regional_release_state{region,state}` | Trạng thái rollout từng region |
+| `campaign_state{campaign}` | Overall campaign state |
+| `campaign_pause_total{reason,trigger_region}` | Pause count by reason and trigger region |
+| `campaign_pause_ack_total{region,state}` | Regional controllers acknowledged |
+| `campaign_pause_ack_latency_seconds` | Time from request to acknowledgement |
+| `campaign_unconfirmed_regions` | Regions that have not acknowledged pause |
+| `campaign_inflight_operations{region,type}` | Running or unknown-outcome operations |
+| `campaign_resume_total{scope}` | Global or per-region resume counts |
+| `campaign_rollback_total{scope,reason}` | Rollbacks by scope and reason |
+| `regional_release_state{region,state}` | Per-region rollout status |
 
-Tránh đưa tenant ID, request ID hoặc campaign ID không giới hạn vào metric label gây cardinality cao. Dùng log/event store để tra cứu chi tiết; metric nên giữ các chiều có giới hạn như region, state và reason.
+Avoid placing unbounded tenant IDs, request IDs, or campaign IDs in metric labels causing high cardinality. Use log/event stores for granular lookups; metrics should stick to bounded dimensions like region, state, and reason.
 
-Pause event cần audit:
+Pause events to audit:
 
-- Ai/automation đã kích hoạt và dựa trên evidence nào.
-- State/generation trước và sau pause.
-- Region đã ack, region unreachable và thời gian ack.
-- In-flight operation đã hoàn tất, dừng hay chưa rõ kết quả.
-- Quyết định hold, resume, abort hoặc rollback và người phê duyệt.
-- Thời điểm campaign tiếp tục và wave/target đầu tiên sau resume.
+- Who/what automation triggered it and based on what evidence.
+- State/generation before and after pause.
+- Acknowledged regions, unreachable regions, and ack latencies.
+- In-flight operations completed, halted, or left with unknown outcomes.
+- Decisions to hold, resume, abort, or roll back and the approvers.
+- When the campaign resumed and the first wave/target after resume.
 
-## 13. Bài thực hành: pause campaign khi một region lỗi
+## 13. Practice: Pausing a Campaign When One Region Fails
 
-Thực hiện trong staging với ít nhất ba region giả lập hoặc ba cluster độc lập. Dùng release thử nghiệm và dữ liệu không quan trọng; không pause campaign production.
+Run in staging with at least three simulated regions or three independent clusters. Use a test release and non-critical data; never pause a production campaign.
 
-1. **Dựng campaign.** Tạo release có ba region, mỗi vùng có target state, release controller và health metric riêng.
-2. **Thiết lập wave.** Cho region A hoàn tất, region B đang Canary, region C ở trạng thái NotStarted.
-3. **Cấu hình trigger.** Đặt guardrail theo 5xx, latency, metric nghiệp vụ và telemetry freshness; kiểm tra min sample và cửa sổ.
-4. **Tạo incident tại B.** Làm candidate tăng lỗi có kiểm soát; xác minh trigger gửi pause request một lần dù alert lặp.
-5. **Kiểm tra campaign state.** Xác minh state chuyển Running → Pausing → Paused, generation tăng và scheduler không bắt đầu C.
-6. **Kiểm tra in-flight.** Tạo một deployment command đang chờ, một thao tác đã chạy và một migration lab có checkpoint; xác minh mỗi loại được xử lý đúng policy.
-7. **Mất kết nối một controller.** Cho region C hoặc A mất kết nối trong lúc pause; xác minh trạng thái là unconfirmed, không báo Paused hoàn toàn khi chưa đủ acknowledgement.
-8. **Gửi command cũ.** Thử phát lại promotion với generation cũ; xác minh regional controller từ chối.
-9. **Phân tích phạm vi.** Xác định lỗi cục bộ hay regression chung; quyết định giữ toàn campaign, loại một region hoặc rollback candidate.
-10. **Resume.** Khôi phục controller, reconcile checkpoint và resume một region theo wave nhỏ; không chạy lại thao tác đã commit.
-11. **Đối soát.** Xác minh schema, event, queue, replication và business metric sau resume/rollback.
-12. **Báo cáo.** Ghi thời gian phát hiện, pause request, acknowledgement, thời gian dừng promotion, quyết định và thời gian phục hồi.
+1. **Build the campaign.** Create a release with three regions, each having its own target state, release controller, and health metrics.
+2. **Set up waves.** Have region A complete, region B in Canary, and region C in `NotStarted`.
+3. **Configure triggers.** Set guardrails on 5xx, latency, business metrics, and telemetry freshness; verify min samples and windows.
+4. **Induce an incident in B.** Introduce controlled candidate errors; verify the trigger sends one pause request despite repeated alerts.
+5. **Inspect campaign state.** Verify state transitions `Running` → `Pausing` → `Paused`, generation increments, and the scheduler does not start C.
+6. **Inspect in-flight work.** Create one queued deployment command, one already-running operation, and one lab migration with checkpoints; verify each obeys policy.
+7. **Disconnect one controller.** Disconnect region C or A during the pause; verify state shows unconfirmed rather than falsely reporting full `Paused` without full acknowledgements.
+8. **Replay stale command.** Try replaying a promotion with an old generation; verify the regional controller rejects it.
+9. **Analyze scope.** Determine whether the bug is localized or a common regression; decide to hold the campaign, exclude one region, or roll back the candidate.
+10. **Resume.** Restore the controller, reconcile checkpoints, and resume one region in a small wave; do not rerun committed operations.
+11. **Reconcile.** Verify schemas, events, queues, replication, and business metrics after resume/rollback.
+12. **Report.** Record detection time, pause request, acknowledgements, promotion-block time, decision, and recovery time.
 
-Bảng ghi nhận:
+Record table:
 
-| Chỉ số | Kết quả |
+| Indicator | Result |
 |---|---|
 | Campaign ID / release digest | … |
-| Region kích hoạt trigger | … |
-| Trigger metric và cửa sổ | … |
-| Thời gian từ alert đến Pausing | … |
-| Thời gian chặn scheduler | … |
-| Thời gian acknowledgement từng region | … |
-| Region chưa xác nhận và nguyên nhân | … |
-| Target/operation đang chạy khi pause | … |
-| Command cũ bị fencing từ chối | … |
+| Triggering region | … |
+| Trigger metric and window | … |
+| Time from alert to `Pausing` | … |
+| Time to block scheduler | … |
+| Per-region acknowledgement time | … |
+| Unconfirmed regions and cause | … |
+| In-flight targets/operations at pause | … |
+| Stale commands rejected by fencing | … |
 | Schema/data/replication state | … |
-| Quyết định hold/resume/rollback và scope | … |
-| Region/wave đầu tiên sau resume | … |
-| Thời gian phục hồi và kết quả business check | … |
+| Hold/resume/rollback decision and scope | … |
+| First region/wave after resume | … |
+| Recovery time and business check outcome | … |
 
-**Tiêu chí hoàn thành:** người học chứng minh một sự cố ở một region có thể chặn promotion trên toàn campaign; các thao tác đang chạy được xử lý theo checkpoint; region mất kết nối không bị báo pause thành công giả; command cũ bị fencing; và resume/rollback bắt đầu từ trạng thái đã xác minh.
+**Completion criteria:** learners demonstrate that an incident in one region blocks promotions across the entire campaign; in-flight operations obey checkpoints; disconnected regions do not report false pause success; stale commands are fenced; and resume/rollback starts from verified state.
 
-## 14. Checklist vận hành pause toàn campaign
+## 14. Global Campaign Pause Operations Checklist
 
-- [ ] Campaign có state machine rõ: Running, Pausing, Paused, PauseUnconfirmed, Resuming, RollingBack, Completed và Aborted.
-- [ ] Trạng thái từng region/target được lưu riêng và có checkpoint trước pause.
-- [ ] Trigger có metric, baseline, cửa sổ, min sample và reason code.
-- [ ] Có trigger khẩn cấp cho lỗi dữ liệu, bảo mật hoặc nghiệp vụ nghiêm trọng.
-- [ ] Pause request có ID duy nhất, idempotency và audit evidence.
-- [ ] Campaign state và pause event được ghi bền vững; event delivery có retry/idempotent (ví dụ transactional outbox).
-- [ ] Control plane chặn scheduler/promotion ngay khi chuyển sang Pausing.
-- [ ] Regional controller reconcile desired state và xác nhận acknowledgement.
-- [ ] Có generation/fencing token để từ chối command cũ.
-- [ ] Region unreachable được ghi là unconfirmed, không giả định đã pause.
-- [ ] In-flight migration, deployment, drain và backup có chính sách dừng/checkpoint riêng.
-- [ ] Pause campaign được tách khỏi traffic failover và stop service.
-- [ ] Resume có owner, điều kiện sức khỏe, data consistency và phê duyệt.
-- [ ] Rollback scope được chọn theo blast radius và compatibility.
-- [ ] Có dashboard campaign/region, pause latency và in-flight operation.
-- [ ] Đã diễn tập alert lặp, control plane mất kết nối, command stale và resume từ checkpoint.
+- [ ] Campaign has a clear state machine: `Running`, `Pausing`, `Paused`, `PauseUnconfirmed`, `Resuming`, `RollingBack`, `Completed`, and `Aborted`.
+- [ ] Per-region/target states are stored separately with pre-pause checkpoints.
+- [ ] Triggers specify metrics, baselines, windows, min samples, and reason codes.
+- [ ] Emergency triggers exist for critical data, security, or business errors.
+- [ ] Pause requests carry unique IDs, idempotency, and audit evidence.
+- [ ] Campaign state and pause events are persisted durably; event delivery has retries/idempotency (e.g., transactional outbox).
+- [ ] Control plane blocks scheduler/promotions immediately upon entering `Pausing`.
+- [ ] Regional controllers reconcile desired state and confirm acknowledgements.
+- [ ] Generations/fencing tokens exist to reject stale commands.
+- [ ] Unreachable regions are recorded as unconfirmed, never assumed paused.
+- [ ] In-flight migrations, deployments, drains, and backups have dedicated stop/checkpoint policies.
+- [ ] Campaign pause is separated from traffic failover and service stops.
+- [ ] Resume has an owner, health conditions, data consistency checks, and approval.
+- [ ] Rollback scope is selected by blast radius and compatibility.
+- [ ] Dashboards exist for campaign/region state, pause latency, and in-flight operations.
+- [ ] Duplicate alerts, control plane disconnects, stale commands, and checkpoint resumes have been rehearsed.
 
-**Nguyên tắc vận hành:** khi một region phát hiện sự cố có khả năng liên quan release, hãy chặn promotion mới trên toàn campaign trước, xác nhận trạng thái từng vùng và bảo toàn các thao tác đang chạy. Sau khi hiểu nguyên nhân, quyết định resume theo checkpoint, giữ riêng region lỗi hoặc rollback đúng phạm vi; không dùng một cờ pause để thay thế quản lý traffic, dữ liệu và trạng thái workload.
+**Operational principle:** when one region detects an incident potentially tied to a release, block new promotions across the entire campaign first, confirm per-region status, and preserve in-flight operations. Once the cause is understood, decide whether to resume from checkpoints, hold only the failing region, or roll back the proper scope; never use a single pause flag as a substitute for managing traffic, data, and workload state.

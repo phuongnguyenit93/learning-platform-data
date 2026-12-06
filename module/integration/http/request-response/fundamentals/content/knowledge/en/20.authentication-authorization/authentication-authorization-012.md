@@ -1,6 +1,6 @@
-# Ranh giới giữa cơ chế truyền thông tin xác thực và kiểm tra nghiệp vụ
+# Boundary Between Credential Transport Mechanisms and Business Validation
 
-Một ứng dụng gửi HTTP request:
+An application sends an HTTP request:
 
 ```http
 POST /v1/orders/812/cancel HTTP/1.1
@@ -13,87 +13,87 @@ Idempotency-Key: "cancel-812-req-7f3e"
 {"reason":"Customer request"}
 ```
 
-Điều gì xảy ra nếu Bearer token hợp lệ, nhưng đơn hàng đã được giao nên **không còn được phép hủy theo quy tắc nghiệp vụ**? Hệ thống không thể trả lời chỉ bằng cách đọc `Authorization`. Một credential được vận chuyển đúng qua HTTP **không đồng nghĩa** người gọi là ai đã được xác minh, càng không đồng nghĩa người gọi được quyền thao tác hoặc thao tác đó hợp lệ trong trạng thái hiện tại.
+What happens if the Bearer token is valid, but the order has already been shipped and is therefore **no longer allowed to be cancelled under business rules**? The system cannot answer this merely by reading `Authorization`. A credential transported properly over HTTP **does not mean** the caller's identity has been verified, nor does it mean the caller is authorized to perform the operation or that the operation is valid in the current state.
 
-Cần tách ít nhất bốn câu hỏi:
+At least four questions need to be separated:
 
-1. **Truyền credential:** thông tin xác thực đi theo đường nào — `Authorization`, `Cookie`, API key header, TLS client certificate hay kênh được thiết kế khác?
-2. **Authentication (AuthN):** credential có thật, còn hiệu lực, đúng issuer/audience/purpose và được ánh xạ tới một principal đáng tin không?
-3. **Authorization (AuthZ):** principal đó có quyền thực hiện **action này trên resource này trong tenant/context hiện tại** không?
-4. **Business validation:** trạng thái đơn hàng, hạn mức, tính hợp lệ của dữ liệu, điều kiện tiên quyết và quy trình nghiệp vụ có cho phép thực hiện action lúc này không?
+1. **Credential transport:** Through which path does the credential travel — `Authorization`, `Cookie`, an API key header, a TLS client certificate, or another designed channel?
+2. **Authentication (AuthN):** Is the credential genuine, still valid, matching the right issuer/audience/purpose, and mapped to a trusted principal?
+3. **Authorization (AuthZ):** Does that principal have permission to perform **this action on this resource in the current tenant/context**?
+4. **Business validation:** Do the order status, limits, data validity, preconditions, and business workflow permit executing the action right now?
 
-Ví dụ Orders API có thể xử lý request như sau:
+For example, an Orders API can process the request as follows:
 
 ```text
-Bearer token được gửi đúng header?          Có
-Token được xác minh hợp lệ?                  Có
-Principal là Alice?                          Có
-Alice được phép thao tác order 812?          Có
-Order 812 đã SHIPPED, không được hủy?        Có
-Kết quả: từ chối thao tác theo business rule
-         (ví dụ 409 Conflict theo API contract),
-         không coi credential là sai.
+Bearer token sent in the right header?       Yes
+Token verified as valid?                     Yes
+Principal is Alice?                          Yes
+Alice allowed to act on order 812?           Yes
+Order 812 is already SHIPPED, non-cancellable? Yes
+Result: reject the operation per business rule
+        (e.g., 409 Conflict per the API contract),
+        do not treat the credential as invalid.
 ```
 
-Ngược lại, một `POST /v1/orders/812/cancel` với **token không hợp lệ** phải bị chặn ở authentication **trước khi để lộ trạng thái nội bộ của đơn hàng**. Quy tắc nghiệp vụ chỉ được đánh giá trong ngữ cảnh identity/authorization phù hợp.
+Conversely, a `POST /v1/orders/812/cancel` with an **invalid token** must be blocked at authentication **before exposing the internal state of the order**. Business rules should only be evaluated within an appropriate identity/authorization context.
 
-Bài **“Ranh giới giữa cơ chế truyền thông tin xác thực và kiểm tra nghiệp vụ”** thuộc chương **Xác thực và phân quyền**, trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Bài gắn ranh giới này với toàn bộ hành trình HTTP qua **URL, method, status code, header, body, phiên bản giao thức và kết nối**, cùng các tình huống cache, redirect, content negotiation, gateway và lỗi truyền tải.
+The lesson **“Boundary Between Credential Transport Mechanisms and Business Validation”** belongs to the chapter **Authentication and Authorization**, in the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. It connects this boundary to the entire HTTP journey through **URL, method, status code, headers, body, protocol version, and connection**, along with caching, redirects, content negotiation, gateways, and transport error scenarios.
 
-Mọi hostname `example.test`, order ID, token, key và dữ liệu trong bài đều là **ví dụ giả định**, không phải endpoint hoặc credential thật.
+All hostnames like `example.test`, order IDs, tokens, keys, and data in this lesson are **hypothetical examples**, not real endpoints or credentials.
 
-> **Nguyên tắc cốt lõi:** HTTP cho phép **mang credential** và thể hiện **kết quả xử lý**; bản thân một header, cookie, JWT claim hay mã HTTP **không thay thế** kiểm tra identity, object/action permissions và business invariants phía server. Phân quyền nghiệp vụ không thể thực hiện bằng cách chỉ kiểm tra request “có token”.
+> **Core principle:** HTTP enables **carrying credentials** and expressing **processing outcomes**; a header, cookie, JWT claim, or HTTP status code by itself **does not replace** server-side identity verification, object/action permissions, and business invariants. Business authorization cannot be performed simply by checking whether a request “has a token”.
 
-## 1. Bốn lớp trách nhiệm: transport, identity, permission, nghiệp vụ
+## 1. Four layers of responsibility: transport, identity, permission, business logic
 
-### 1.1. Bảng so sánh
+### 1.1. Comparison table
 
-| Lớp | Câu hỏi phải trả lời | Dữ liệu liên quan | Ví dụ thất bại |
+| Layer | Question to answer | Relevant data | Failure example |
 |---|---|---|---|
-| **Credential transport** | Client gửi credential qua đâu và có được bảo vệ khỏi rò rỉ không? | HTTPS, header, cookie, mTLS, proxy hop | Token đặt trong query URL và lọt vào log |
-| **Authentication** | Có xác minh được danh tính/chủ thể đáng tin không? | Signature/introspection, issuer, audience, exp, session store | `401 Unauthorized` với Bearer `invalid_token` |
-| **Authorization** | Chủ thể này có quyền đối với action/resource/tenant không? | Scope, role, ownership, ABAC policy | `403 Forbidden` hoặc masked `404` |
-| **Business validation** | Thao tác có hợp lệ theo trạng thái và các quy tắc nghiệp vụ không? | Order status, tồn kho, hạn mức, chuyển trạng thái, dữ liệu | `409 Conflict`, `422 Unprocessable Content` hoặc lỗi nghiệp vụ theo contract |
+| **Credential transport** | Where did the client send the credential and is it protected from leakage? | HTTPS, header, cookie, mTLS, proxy hop | Token placed in URL query and leaked into logs |
+| **Authentication** | Can a trusted identity/subject be verified? | Signature/introspection, issuer, audience, exp, session store | `401 Unauthorized` with Bearer `invalid_token` |
+| **Authorization** | Does this subject have permission for the action/resource/tenant? | Scope, role, ownership, ABAC policy | `403 Forbidden` or masked `404` |
+| **Business validation** | Is the operation valid according to current state and business rules? | Order status, inventory, limits, state transition, data | `409 Conflict`, `422 Unprocessable Content`, or business error per contract |
 
-**Credential transport** là cách thông điệp đi đến server. **Authentication** là quyết định tin ai. **Authorization** là quyết định ai được làm gì. **Business validation** là quyết định hành động đó có hợp lệ với hệ thống và dữ liệu hiện tại không.
+**Credential transport** is how the message reaches the server. **Authentication** is deciding whom to trust. **Authorization** is deciding who is allowed to do what. **Business validation** is deciding whether that action is valid given the current system and data.
 
-### 1.2. Các lớp cần phối hợp nhưng không đánh đồng
+### 1.2. Layers must cooperate without being conflated
 
 ```mermaid
 flowchart TD
     A["HTTP request: URL, method, headers, body"] --> B["Transport / ingress checks: TLS, size, protocol"]
-    B --> C{"Credential được chấp nhận?"}
-    C -- "Không" --> D["401 + WWW-Authenticate / 407 tại proxy theo lớp"]
-    C -- "Có" --> E["Trusted principal / authentication context"]
-    E --> F{"Principal được phép action/resource/tenant?"}
-    F -- "Không" --> G["403 hoặc masked 404"]
-    F -- "Có" --> H["Parse / validate input + business state"]
-    H --> I{"Điều kiện nghiệp vụ thỏa?"}
-    I -- "Không" --> J["400/409/412/422/... theo contract"]
-    I -- "Có" --> K["Thực hiện transaction / side effect"]
-    K --> L["200/201/202/204 hoặc response phù hợp"]
+    B --> C{"Credential accepted?"}
+    C -- "No" --> D["401 + WWW-Authenticate / 407 at proxy by layer"]
+    C -- "Yes" --> E["Trusted principal / authentication context"]
+    E --> F{"Principal allowed action/resource/tenant?"}
+    F -- "No" --> G["403 or masked 404"]
+    F -- "Yes" --> H["Parse / validate input + business state"]
+    H --> I{"Business conditions satisfied?"}
+    I -- "No" --> J["400/409/412/422/... per contract"]
+    I -- "Yes" --> K["Execute transaction / side effect"]
+    K --> L["200/201/202/204 or appropriate response"]
 ```
 
-Sơ đồ thể hiện **ranh giới trách nhiệm**, không bắt buộc mọi framework thực hiện theo đúng thứ tự tuyến tính. Ví dụ parsing tối thiểu để biết method/route và bảo vệ kích thước request có thể diễn ra trước authentication; một số hệ thống cần privacy policy để **không tiết lộ resource** trước khi kiểm tra quyền.
+The diagram illustrates **boundaries of responsibility**, and does not require every framework to execute in a strict linear order. For example, minimal parsing to determine the method/route and protect request size can occur before authentication; some systems need a privacy policy so they **do not reveal a resource** prior to checking permissions.
 
-### 1.3. “Có credential” chỉ là quan sát định dạng
+### 1.3. “Having a credential” is merely a format observation
 
 ```http
 Authorization: Bearer <UNTRUSTED_BYTES>
 ```
 
-Header này chỉ nói client **đã gửi một giá trị** được trình bày theo scheme Bearer. Nó **không chứng minh**:
+This header only states that the client **sent a value** formatted under the Bearer scheme. It **does not prove**:
 
-- Token chưa hết hạn hoặc chưa bị revoke.
-- Chữ ký, issuer, audience và token purpose đúng.
-- Người dùng đã đăng nhập với mức bảo đảm cần thiết.
-- User thuộc tenant có quyền.
-- Scope cho phép action trên order cụ thể.
-- Đơn hàng còn được hủy.
-- Body JSON hợp lệ.
+- The token has not expired or been revoked.
+- The signature, issuer, audience, and token purpose are correct.
+- The user logged in with the required level of assurance.
+- The user belongs to an authorized tenant.
+- The scope permits the action on the specific order.
+- The order is still cancellable.
+- The JSON body is valid.
 
-Ngay cả khi library đã validate JWT, server vẫn phải ra quyết định **AuthZ và business**.
+Even when a library has already validated the JWT, the server must still make **AuthZ and business** decisions.
 
-### 1.4. “Status 200” cũng không tự nói mọi nghiệp vụ đã hoàn tất
+### 1.4. “Status 200” also does not mean every business process is finished
 
 ```http
 HTTP/1.1 200 OK
@@ -102,13 +102,13 @@ Content-Type: application/json
 {"orderId":812,"paymentStatus":"PENDING"}
 ```
 
-HTTP 200 có thể có nghĩa **request đọc trạng thái thành công**, còn payment vẫn **PENDING**. Tương tự, `202 Accepted` có thể nghĩa request đã được nhận để xử lý bất đồng bộ, **chưa có kết quả cuối**.
+HTTP 200 may mean **the status read request succeeded**, while the payment is still **PENDING**. Similarly, `202 Accepted` may mean the request was accepted for asynchronous processing, **without a final outcome yet**.
 
-Không đánh đồng “authentication thành công” với “HTTP success”, hoặc “HTTP success” với “business process hoàn tất”.
+Do not conflate “authentication succeeded” with “HTTP success”, or “HTTP success” with “business process completed”.
 
-## 2. Cơ chế truyền credential: nơi đặt thông tin không quyết định quyền
+## 2. Credential transport mechanisms: where information sits does not decide permissions
 
-### 2.1. Bearer access token trong Authorization
+### 2.1. Bearer access token in Authorization
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -118,16 +118,16 @@ Accept: application/json
 
 ```
 
-Ở lớp HTTP, `Authorization` mang credential cho protected resource. Với OAuth 2.0 Bearer (RFC 6750), resource server phải **xác minh token theo contract**, rồi đánh giá scope, action, object và tenant.
+At the HTTP layer, `Authorization` carries credentials for a protected resource. For OAuth 2.0 Bearer (RFC 6750), the resource server must **verify the token according to the contract**, then evaluate scope, action, object, and tenant.
 
-Ví dụ token có `scope=orders:read`:
+For example, a token with `scope=orders:read`:
 
-- Có thể cho phép GET order mà user sở hữu.
-- Không mặc định cho PATCH/cancel order.
-- Không cho đọc order của tenant khác chỉ vì token hợp lệ.
-- Không bỏ qua policy “order đã archive không được sửa”.
+- May allow GET on an order owned by the user.
+- Does not by default allow PATCH/cancel on the order.
+- Does not allow reading orders of another tenant merely because the token is valid.
+- Does not bypass the policy “archived orders cannot be modified”.
 
-### 2.2. Cookie chỉ cho biết client gửi một session identifier
+### 2.2. A cookie only indicates the client sent a session identifier
 
 ```http
 GET /v1/account HTTP/1.1
@@ -136,13 +136,13 @@ Cookie: __Host-session=<SESSION_ID>
 
 ```
 
-Server phải tra session store/verify session token, xét idle/absolute expiry, logout/revocation, anti-CSRF policy cho các request ghi và xác định principal.
+The server must look up the session store/verify the session token, evaluate idle/absolute expiry, logout/revocation, anti-CSRF policy for write requests, and establish the principal.
 
-Browser có thể vẫn giữ cookie dù session server đã hết hạn. Một session hợp lệ cũng không tự cho phép thao tác trên mọi tài nguyên.
+A browser can still retain a cookie even after the server session has expired. A valid session also does not automatically permit operations on every resource.
 
-`Secure`, `HttpOnly` và `SameSite` là các thuộc tính **bảo vệ phạm vi/gửi/đọc cookie** theo browser policy; chúng **không thay thế authorization**.
+`Secure`, `HttpOnly`, and `SameSite` are attributes that **protect the scope/transmission/readability of cookies** under browser policy; they **do not replace authorization**.
 
-### 2.3. API key không tự chứng minh end-user identity
+### 2.3. An API key does not by itself prove end-user identity
 
 ```http
 GET /v1/reports/monthly HTTP/1.1
@@ -151,13 +151,13 @@ X-API-Key: <PROJECT_KEY>
 
 ```
 
-Nếu provider dùng custom header `X-API-Key`, key có thể định danh **client/project/service** thay vì Alice/Bob. Không lấy project key làm bằng chứng người đang thao tác là user cụ thể.
+If the provider uses a custom `X-API-Key` header, the key may identify a **client/project/service** rather than Alice or Bob. Do not treat a project key as proof that the operator is a specific user.
 
-Thậm chí một key có quyền đọc báo cáo vẫn cần **business constraints** như report đang ở trạng thái công bố, khách hàng có hợp đồng áp dụng và giới hạn thời gian.
+Even a key authorized to read reports still requires **business constraints** such as the report being in published state, the customer having an active contract, and time bounds.
 
 ### 2.4. mTLS client certificate
 
-Trong mTLS, server có thể yêu cầu chứng chỉ phía client ở lớp TLS. Một certificate được xác minh có thể định danh **workload/device/service**, nhưng không nhất thiết định danh end-user đang dùng ứng dụng.
+In mTLS, the server may request a client certificate at the TLS layer. A verified certificate can identify a **workload/device/service**, but does not necessarily identify the end-user using the application.
 
 ```text
 TLS client certificate valid -> service identity known
@@ -165,9 +165,9 @@ Service calls /v1/orders/812/cancel
 Still need action permission, tenant scope and business state.
 ```
 
-Nếu TLS termination nằm ở gateway, origin cần cơ chế truyền identity context **được bảo vệ và ràng buộc tin cậy**; không tin header `X-Client-Cert` do Internet client tự khai.
+If TLS termination sits at the gateway, the origin needs a **protected and trust-bound** mechanism to propagate identity context; never trust a self-declared `X-Client-Cert` header from an Internet client.
 
-### 2.5. 401 của origin và 407 của proxy là hai vùng xác thực
+### 2.5. Origin 401 and proxy 407 are two separate authentication realms
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -176,7 +176,7 @@ Content-Length: 0
 
 ```
 
-`407` yêu cầu client xác thực để **sử dụng forward proxy** qua `Proxy-Authorization`. Nó **không kiểm tra business rules** của Orders API. Sau CONNECT và TLS thành công, origin vẫn có thể gửi:
+`407` asks the client to authenticate to **use a forward proxy** via `Proxy-Authorization`. It **does not check business rules** of the Orders API. After CONNECT and TLS succeed, the origin may still send:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -185,11 +185,11 @@ Content-Length: 0
 
 ```
 
-Không copy proxy password vào `Authorization` hoặc origin access token vào `Proxy-Authorization`. Phân biệt đúng **bên nhận** là một phần của thiết kế ranh giới.
+Do not copy the proxy password into `Authorization` or the origin access token into `Proxy-Authorization`. Distinguishing the **intended recipient** properly is part of boundary design.
 
-### 2.6. Tránh credential trong URL
+### 2.6. Avoid credentials in URLs
 
-**Không nên:**
+**Avoid:**
 
 ```http
 GET /v1/orders/812?access_token=<TOKEN> HTTP/1.1
@@ -197,11 +197,11 @@ Host: api.example.test
 
 ```
 
-URL có thể xuất hiện trong browser history, access logs, tracing, analytics, redirect/referrer và cache diagnostics. Chuyển token sang header/cookie theo contract giúp tránh nhiều rủi ro của URL, **nhưng headers/cookie/body cũng phải được redact khi log**.
+URLs can appear in browser history, access logs, tracing, analytics, redirects/referrers, and cache diagnostics. Moving tokens to headers/cookies per the contract avoids many URL risks, **but headers/cookies/bodies must also be redacted when logged**.
 
-Một số protocol sử dụng tạm thời code/signed capability trong URL, ví dụ OAuth authorization code callback hoặc presigned URL. Đó là **ngoại lệ có mục đích, thời hạn và biện pháp bảo vệ riêng**, không phải mô hình mặc định cho Bearer API token.
+Some protocols temporarily use codes/signed capabilities in URLs, such as OAuth authorization code callbacks or presigned URLs. Those are **exceptions with dedicated purposes, lifetimes, and safeguards**, not the default pattern for Bearer API tokens.
 
-### 2.7. Content-Type và Accept không xác thực người dùng
+### 2.7. Content-Type and Accept do not authenticate users
 
 ```http
 POST /v1/orders/812/cancel HTTP/1.1
@@ -212,33 +212,33 @@ Authorization: Bearer <ACCESS_TOKEN>
 {"reason":"Customer request"}
 ```
 
-`Content-Type` nói **body thuộc media type nào**. `Accept` nói những representation client chấp nhận. Không trường nào chứng minh user đã xác thực, có quyền hoặc trạng thái order cho phép hủy.
+`Content-Type` states **which media type the body belongs to**. `Accept` states which representations the client accepts. Neither field proves the user is authenticated, is authorized, or that the order state permits cancellation.
 
-Ngay cả khi body là JSON hợp lệ, policy nghiệp vụ vẫn có thể từ chối. Ngược lại, `401` có thể trả body HTML hoặc `application/problem+json` tùy gateway/contract; client cần đọc **status và Content-Type thực nhận**.
+Even when the body is valid JSON, business policy may still reject it. Conversely, `401` might return an HTML body or `application/problem+json` depending on the gateway/contract; the client must inspect **the actual status and Content-Type received**.
 
-## 3. Authentication: biến dữ liệu credential thành principal đáng tin
+## 3. Authentication: turning credential data into a trusted principal
 
-### 3.1. Nơi xác minh
+### 3.1. Where verification happens
 
-Một request đi qua:
+A request traverses:
 
 ```text
 Client -> CDN/WAF -> API Gateway -> Orders Service
 ```
 
-Gateway có thể xác minh access token và truyền verified principal vào origin. Hoặc origin có thể tự xác minh. Dù mô hình nào, phải định nghĩa rõ:
+The gateway may verify the access token and pass a verified principal to the origin, or the origin may verify it directly. Regardless of the model, clearly define:
 
-- Thành phần nào **tin cậy** để xác minh credential.
-- JWT được verify với **issuer/key/algorithm/audience** nào.
-- Opaque access token được tra qua **introspection/token store** nào.
-- Token expiration/revocation được xử lý thế nào.
-- Principal được biểu diễn bằng gì và đi qua hop nào.
-- Ai thực thi object-level permissions.
-- Ai kiểm tra business invariants trước khi ghi dữ liệu.
+- Which component is **trusted** to verify credentials.
+- Which **issuer/key/algorithm/audience** a JWT is verified against.
+- Which **introspection/token store** is queried for opaque access tokens.
+- How token expiration/revocation is handled.
+- How the principal is represented and which hops it crosses.
+- Who enforces object-level permissions.
+- Who checks business invariants before writing data.
 
-### 3.2. JWT validation phải toàn diện
+### 3.2. JWT validation must be comprehensive
 
-Ví dụ payload token **chưa được chứng thực**:
+Example of an **unverified** token payload:
 
 ```json
 {
@@ -251,21 +251,21 @@ Ví dụ payload token **chưa được chứng thực**:
 }
 ```
 
-Việc decode Base64URL chỉ cho thấy claims do người gửi cung cấp. Resource server cần verify chữ ký và allowed algorithm, trusted issuer/key source, audience, time, purpose và các điều kiện của token profile. **Không dùng payload decode làm identity đã xác thực**.
+Base64URL decoding only reveals claims supplied by the sender. The resource server must verify the signature and allowed algorithm, trusted issuer/key source, audience, timestamps, purpose, and token profile conditions. **Never use a decoded payload as an authenticated identity**.
 
-`scope` là quyền được issuer biểu diễn cho token, nhưng server vẫn phải kiểm tra **resource owner/tenant**, cũng như business state.
+`scope` represents permissions granted by the issuer for the token, yet the server must still check **resource owner/tenant**, as well as business state.
 
-### 3.3. OAuth 2.0, OIDC và JWT phục vụ mục tiêu khác
+### 3.3. OAuth 2.0, OIDC, and JWT serve different goals
 
-- **OAuth 2.0:** framework ủy quyền truy cập tài nguyên bảo vệ; access token dùng với resource server.
-- **OIDC:** bổ sung authentication cho client, dùng ID token để xác minh identity theo OIDC.
-- **JWT:** một định dạng claims/token, không tự là quy trình login hoặc permission engine.
+- **OAuth 2.0:** authorization framework for accessing protected resources; access tokens are used with resource servers.
+- **OIDC:** adds authentication for the client, using ID tokens to verify identity per OIDC.
+- **JWT:** a claims/token format, not by itself a login workflow or permission engine.
 
-Không đưa **OIDC ID token** tới Orders API như access token chỉ vì nó có chữ ký hợp lệ. Không đưa refresh token tới resource API. Xác minh token purpose/audience đúng thành phần nhận.
+Do not send an **OIDC ID token** to the Orders API as an access token merely because it has a valid signature. Do not send a refresh token to a resource API. Verify token purpose/audience specifically for the receiving component.
 
-### 3.4. Principal object nên được tạo sau khi verify
+### 3.4. A Principal object should be created after verification
 
-Ví dụ mô hình:
+Example model:
 
 ```text
 rawAuthorizationHeader: "Bearer <UNTRUSTED_TOKEN>"
@@ -283,50 +283,50 @@ TrustedAuthenticationVerifier
                         authenticationStrength="..."
 ```
 
-Ở service layer, nên nhận **principal đã xác minh** chứ không tự parse lại token string hoặc nhận `sub` do request body cung cấp.
+At the service layer, receive the **verified principal** rather than re-parsing the token string yourself or trusting a `sub` supplied in the request body.
 
-### 3.5. Authentication strength khác authorization
+### 3.5. Authentication strength is distinct from authorization
 
-Một user có thể đăng nhập hợp lệ bằng password nhưng action “chuyển tiền lớn” yêu cầu **step-up authentication/MFA mới**. Đây là một yêu cầu về **mức đảm bảo authentication** gắn với policy của action, không đơn giản là body JSON thiếu field.
+A user may be validly logged in with a password, while a “large transfer” action requires **fresh step-up authentication/MFA**. This is an **authentication assurance level** requirement tied to the action's policy, not merely a missing field in a JSON body.
 
-Không tự coi claim `amr` hoặc `acr` bất kỳ là đủ; cần giải thích/đối chiếu chúng theo issuer, OIDC policy và timestamp tương ứng. Sau step-up, server vẫn kiểm tra quyền sở hữu tài khoản và giới hạn nghiệp vụ.
+Do not automatically treat any `amr` or `acr` claim as sufficient; interpret/validate them against the issuer, OIDC policy, and corresponding timestamps. After step-up, the server still checks account ownership and business limits.
 
-### 3.6. Authentication thành công không cấp quyền vô hạn
+### 3.6. Successful authentication does not grant unlimited permissions
 
-Một principal Alice có session hợp lệ vẫn có thể:
+A principal Alice with a valid session may still:
 
-- Đọc order của Alice nhưng không của Bob.
-- Được cancel đơn chưa giao nhưng không được cancel đơn đã giao.
-- Được xem hóa đơn nhưng không sửa số tiền đã đối soát.
-- Chỉ truy cập dữ liệu trong tenant của mình.
-- Không có quyền admin dù có email thuộc domain doanh nghiệp.
+- Read Alice's orders but not Bob's.
+- Be allowed to cancel an unshipped order, but not a shipped order.
+- Be allowed to view an invoice, but not edit a reconciled amount.
+- Access only data within her own tenant.
+- Lack admin privileges despite having a corporate domain email.
 
-**Hệ thống kiểm soát quyền không được suy từ khả năng vận chuyển một header xác thực.**
+**Permission controls must never be inferred from the ability to transport an authentication header.**
 
-## 4. Authorization: chủ thể, hành động, tài nguyên và ngữ cảnh
+## 4. Authorization: subject, action, resource, and context
 
-Một câu hỏi cấp quyền đầy đủ có dạng:
+A complete authorization question takes the form:
 
 ```text
 Can(subject, action, resource, context) ?
 
 subject:
-  principal Alice thuộc tenant-7, authentication đã verify
+  principal Alice in tenant-7, authentication verified
 
 action:
   orders.cancel
 
 resource:
-  order 812 thuộc tenant-7 và owner Alice
+  order 812 belonging to tenant-7 and owner Alice
 
 context:
-  thời điểm, trạng thái xác thực, vai trò, delegation,
-  chính sách tổ chức, kênh truy cập, risk score khi có
+  timestamp, authentication state, role, delegation,
+  organization policy, access channel, risk score if present
 ```
 
-### 4.1. Scope không đủ xác định object permission
+### 4.1. Scope is not sufficient to determine object permission
 
-Giả sử token được cấp `orders:read`:
+Suppose a token is issued `orders:read`:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -334,41 +334,41 @@ Authorization: Bearer <ALICE_ACCESS_TOKEN>
 
 ```
 
-Server phải kiểm tra **order 812 có thuộc phạm vi Alice được phép xem không**. Token có scope đọc order không phải một giấy phép đọc **mọi** order.
+The server must check **whether order 812 falls within the scope Alice is permitted to view**. A token with order-reading scope is not a license to read **every** order.
 
-### 4.2. BOLA/IDOR: JWT hợp lệ nhưng thiếu object-level check
+### 4.2. BOLA/IDOR: valid JWT but missing object-level check
 
-Một lỗi nguy hiểm:
+A dangerous bug:
 
 ```text
-Alice -> GET /v1/orders/812 -> 200 (order của Alice)
-Alice -> GET /v1/orders/913 -> 200 (order của Bob)
+Alice -> GET /v1/orders/812 -> 200 (Alice's order)
+Alice -> GET /v1/orders/913 -> 200 (Bob's order)
 
 Gateway:
   access token signature OK
   scope orders:read OK
 
 Orders Service:
-  tìm order theo ID mà không kiểm tra owner/tenant
+  looks up order by ID without checking owner/tenant
 ```
 
-Đây là **Broken Object Level Authorization (BOLA)**, thường gắn với IDOR trong API. Thay JWT library, chuyển bearer token từ query vào header hoặc kiểm tra `exp` kỹ hơn **không sửa thiếu sót authorization này**.
+This is **Broken Object Level Authorization (BOLA)**, often associated with IDOR in APIs. Swapping the JWT library, moving the bearer token from query to header, or checking `exp` more strictly **does not fix this authorization gap**.
 
-### 4.3. RBAC, ABAC, ownership và policy
+### 4.3. RBAC, ABAC, ownership, and policy
 
-| Mô hình | Ví dụ | Rủi ro nếu dùng đơn độc |
+| Model | Example | Risk if used alone |
 |---|---|---|
-| **RBAC** | Role `SUPPORT` có thể xem ticket | Role không tự xác định ticket của khách nào |
-| **ABAC** | Policy xét tenant, sensitivity, time, region | Claims/context không đáng tin hoặc lỗi policy |
-| **Ownership** | User chỉ sửa order do mình sở hữu | Không đủ cho delegated access/đồng sở hữu |
-| **Scope-based** | Token có `orders:cancel` | Scope chưa nói order đã giao hay chưa |
-| **Relationship-based** | Người được ủy quyền quản lý workspace | Phải quản lý quan hệ/expiry/revocation đúng |
+| **RBAC** | Role `SUPPORT` can view tickets | Role alone does not identify which customer's tickets |
+| **ABAC** | Policy considers tenant, sensitivity, time, region | Untrusted claims/context or policy misconfiguration |
+| **Ownership** | User only edits orders they own | Insufficient for delegated access/co-ownership |
+| **Scope-based** | Token has `orders:cancel` | Scope does not tell whether the order has already shipped |
+| **Relationship-based** | Delegate manages workspace | Relationships/expiry/revocation must be managed accurately |
 
-Thông thường cần **kết hợp** nhiều tiêu chí, không phải chọn một mô hình thay tất cả mô hình còn lại.
+Usually it is necessary to **combine** multiple criteria rather than choosing one model to replace all others.
 
 ### 4.4. Multi-tenant isolation
 
-Nếu API dùng:
+If the API uses:
 
 ```http
 GET /v1/tenants/tenant-8/orders/812 HTTP/1.1
@@ -376,13 +376,13 @@ Authorization: Bearer <ALICE_TENANT_7_TOKEN>
 
 ```
 
-server không được tin `tenant-8` trong path chỉ vì user gửi nó. Tenant **phải được ràng buộc với principal đã xác thực và resource thực tế**, hoặc theo delegation policy được kiểm chứng.
+the server must not trust `tenant-8` in the path simply because the user sent it. The tenant **must be bound to the verified principal and the actual resource**, or follow a verified delegation policy.
 
-Ngay cả khi user có role `ADMIN`, cần xác định **admin của tenant nào**.
+Even when a user holds the `ADMIN` role, determine **which tenant they administer**.
 
-### 4.5. Trả 403 hay masked 404?
+### 4.5. Return 403 or masked 404?
 
-Khi tài nguyên có thật nhưng người gọi không có quyền, server có thể trả:
+When a resource exists but the caller lacks permission, the server may return:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -392,7 +392,7 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Forbidden","status":403}
 ```
 
-hoặc **404 Not Found** để không tiết lộ sự tồn tại của object:
+or **404 Not Found** to avoid disclosing the object's existence:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -402,50 +402,50 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Not Found","status":404}
 ```
 
-Lựa chọn phụ thuộc API contract và threat model. **Masked 404 không thay việc kiểm tra quyền**; nó chỉ là cách diễn đạt kết quả cho caller.
+The choice depends on the API contract and threat model. **A masked 404 does not replace permission checks**; it is merely how the outcome is presented to the caller.
 
-### 4.6. Field-level authorization và response filtering
+### 4.6. Field-level authorization and response filtering
 
-Alice có thể xem order tổng quan nhưng không được xem:
+Alice may view an order summary while being barred from seeing:
 
 - Payment card details.
-- Ghi chú nội bộ của bộ phận fraud.
-- PII của người nhận nếu không liên quan đến vai trò.
-- Internal risk score, hệ thống rule flags hoặc dữ liệu tenant khác.
+- Internal fraud department notes.
+- Recipient PII when unrelated to her role.
+- Internal risk scores, system rule flags, or other tenants' data.
 
-Không vì GET được phép mà serialize toàn bộ entity vào JSON response. Có thể cần **projection/field-level policy** và data minimization.
+Do not serialize an entire entity into the JSON response just because GET is permitted. **Projection/field-level policies** and data minimization may be required.
 
-### 4.7. AuthZ và business state có phần giao nhau
+### 4.7. AuthZ and business state have overlapping aspects
 
-Ví dụ chính sách `orders.cancel` quy định:
+For example, the `orders.cancel` policy states:
 
-- Alice có thể yêu cầu cancel order của mình.
-- Support có thể cancel order khi có ủy quyền nội bộ.
-- Order ở trạng thái SHIPPED không thể cancel.
+- Alice can request cancellation of her own order.
+- Support can cancel an order with internal delegation.
+- An order in SHIPPED state cannot be cancelled.
 
-Hai ý đầu liên quan **ai được hành động**; ý cuối liên quan **trạng thái nghiệp vụ**. Tùy thiết kế, policy engine có thể cùng xét cả hai, nhưng mã nguồn/kiểm thử phải giữ rõ **nguyên nhân từ chối** để không biến mọi trạng thái sai thành “user không có quyền”.
+The first two points concern **who may act**; the last concerns **business state**. Depending on design, a policy engine may evaluate both together, but code and tests must keep the **denial reason** clear so invalid states are not turned into “user lacks permission”.
 
-### 4.8. Kiểm tra quyền tại thời điểm thao tác
+### 4.8. Check permissions at the time of operation
 
-Lỗi thường gặp:
+A common bug:
 
 ```text
-10:00  API verify Alice được quyền và order ở trạng thái NEW.
-10:01  Worker khác chuyển order thành SHIPPED.
-10:02  API vẫn cancel order dựa trên dữ liệu đã đọc lúc 10:00.
+10:00  API verifies Alice is authorized and order is NEW.
+10:01  Another worker transitions order to SHIPPED.
+10:02  API still cancels order based on data read at 10:00.
 ```
 
-Đây là nguy cơ **time-of-check/time-of-use (TOCTOU)**. Server cần kiểm tra lại business invariant trong transaction, optimistic locking/conditional update hoặc cơ chế concurrency khác. AuthZ ở đầu request **không thay** kiểm soát race condition khi ghi.
+This is a **time-of-check/time-of-use (TOCTOU)** hazard. The server needs to re-verify business invariants within a transaction, using optimistic locking/conditional updates or another concurrency mechanism. AuthZ at the start of the request **does not replace** write-time concurrency control.
 
-## 5. Business validation: JSON hợp lệ và user có quyền vẫn chưa đủ
+## 5. Business validation: valid JSON and an authorized user are still not enough
 
-Hãy phân biệt ít nhất ba nhóm kiểm tra:
+Distinguish at least three groups of checks:
 
-1. **Cú pháp và representation:** body là JSON hợp lệ? Media type được hỗ trợ? Field có đúng kiểu?
-2. **Dữ liệu và business semantics:** số tiền hợp lệ, currency được hỗ trợ, tồn kho đủ, order chưa giao, phương thức thanh toán còn hợp lệ?
-3. **Tính nhất quán/concurrency:** resource version còn đúng, trạng thái không bị thay bởi request khác, idempotency key không bị dùng lại sai cách?
+1. **Syntax and representation:** Is the body valid JSON? Is the media type supported? Do fields have the right types?
+2. **Data and business semantics:** Is the amount valid, currency supported, inventory sufficient, order unshipped, payment method still valid?
+3. **Consistency/concurrency:** Is the resource version still current, was the state unchanged by another request, was the idempotency key misused?
 
-### 5.1. JSON có thể đúng cú pháp nhưng sai nghiệp vụ
+### 5.1. JSON can be syntactically valid yet fail business rules
 
 ```http
 POST /v1/payments HTTP/1.1
@@ -456,11 +456,11 @@ Content-Type: application/json
 {"orderId":812,"amount":-250000,"currency":"VND"}
 ```
 
-Token có thể hợp lệ và principal có quyền tạo payment, nhưng **amount âm** vi phạm quy tắc nghiệp vụ/dữ liệu. Response có thể dùng `422 Unprocessable Content` khi media type và syntax được hiểu nhưng instructions không xử lý được theo semantics, hoặc một status khác theo API contract.
+The token may be valid and the principal authorized to create payments, yet a **negative amount** violates business/data rules. The response may use `422 Unprocessable Content` when media type and syntax are understood but instructions cannot be processed semantically, or another status defined by the API contract.
 
-Đừng trả `401` chỉ vì body chứa số tiền không hợp lệ.
+Do not return `401` just because the body contains an invalid amount.
 
-### 5.2. Trạng thái đơn hàng là một state machine
+### 5.2. Order status is a state machine
 
 ```mermaid
 stateDiagram-v2
@@ -468,43 +468,43 @@ stateDiagram-v2
     NEW --> CONFIRMED: confirm
     NEW --> CANCELLED: cancel
     CONFIRMED --> SHIPPED: ship
-    CONFIRMED --> CANCELLED: cancel (nếu chính sách cho phép)
+    CONFIRMED --> CANCELLED: cancel (if policy allows)
     SHIPPED --> DELIVERED: deliver
     DELIVERED --> RETURN_REQUESTED: request return
     CANCELLED --> [*]
 ```
 
-Nếu order đã SHIPPED, `cancel` không còn thuộc những transition hợp lệ. Đây là **business invariant**, ngay cả khi principal có `orders:cancel`.
+If an order is already SHIPPED, `cancel` is no longer among valid transitions. This is a **business invariant**, even when the principal has `orders:cancel`.
 
-Trạng thái SHIPPED có thể dẫn tới `409 Conflict` do xung đột với trạng thái hiện tại của resource (theo contract), không có nghĩa token bị thu hồi.
+SHIPPED state may lead to `409 Conflict` due to conflict with the resource's current state (per contract); it does not mean the token was revoked.
 
-### 5.3. Business rule khác rule phân quyền
+### 5.3. Business rules differ from authorization rules
 
-| Tình huống | AuthN | AuthZ | Business validation | Kết quả minh họa |
+| Scenario | AuthN | AuthZ | Business validation | Illustrative outcome |
 |---|---|---|---|---|
-| Không có access token cho protected POST | Thất bại | Không đánh giá resource riêng tư | Không để lộ trạng thái order | 401 + challenge |
-| Token giả mạo | Thất bại | Không tin claims | Không thực hiện action | 401 |
-| Alice cancel order Bob | Thành công | Thất bại | Không tiết lộ trạng thái Bob | 403 hoặc masked 404 |
-| Alice cancel order của mình đang NEW | Thành công | Thành công | Thành công | 200/204 hoặc status contract |
-| Alice cancel order của mình đã SHIPPED | Thành công | Thành công | Thất bại | 409 theo contract |
-| Alice tạo payment amount âm | Thành công | Thành công | Thất bại | 422 theo contract |
-| Alice gửi malformed JSON | Có thể đã xác thực | Có thể đã xác thực | Không parse được | 400 theo contract |
-| Alice PUT với stale If-Match | Thành công | Thành công | Concurrency precondition fail | 412 |
-| API key hợp lệ nhưng quota vượt | Thành công ở key identity | Tùy API | Rate-limit policy | 429, có thể Retry-After |
+| Missing access token on protected POST | Fails | Does not evaluate private resource | Does not leak order state | 401 + challenge |
+| Forged token | Fails | Claims untrusted | Action not executed | 401 |
+| Alice cancels Bob's order | Succeeds | Fails | Does not leak Bob's state | 403 or masked 404 |
+| Alice cancels her own NEW order | Succeeds | Succeeds | Succeeds | 200/204 or contract status |
+| Alice cancels her own SHIPPED order | Succeeds | Succeeds | Fails | 409 per contract |
+| Alice creates payment with negative amount | Succeeds | Succeeds | Fails | 422 per contract |
+| Alice sends malformed JSON | May be authenticated | May be authenticated | Cannot parse | 400 per contract |
+| Alice PUTs with stale If-Match | Succeeds | Succeeds | Concurrency precondition fails | 412 |
+| Valid API key but quota exceeded | Succeeds at key identity | Depends on API | Rate-limit policy | 429, possibly Retry-After |
 
-### 5.4. Không để business logic tự decode Authorization header
+### 5.4. Do not let business logic decode the Authorization header itself
 
-**Không nên:**
+**Avoid:**
 
 ```java
-// PSEUDOCODE SAI:
+// WRONG PSEUDOCODE:
 String rawToken = request.header("Authorization");
 String userId = decodeJwtWithoutVerify(rawToken).get("sub");
 Order order = orderRepository.findById(id);
-order.cancel(); // thiếu kiểm tra quyền và trạng thái
+order.cancel(); // missing permission and state checks
 ```
 
-**Nên** tách boundary:
+**Do** separate boundaries:
 
 ```text
 HTTP security filter / gateway:
@@ -522,23 +522,23 @@ HTTP adapter:
     map outcome -> status + safe response
 ```
 
-Nếu cùng service phụ trách nhiều bước, **nó vẫn cần phân biệt logic và dữ liệu đầu vào đáng tin**.
+Even if the same service handles multiple steps, **it still needs to keep logic and trusted input data distinct**.
 
-### 5.5. “Client đã validate” không thay server validation
+### 5.5. “Client validated it” does not replace server validation
 
-Frontend có thể disable nút Cancel nếu order đã SHIPPED, hoặc hiển thị cảnh báo hạn mức. Nhưng:
+The frontend can disable the Cancel button when an order is SHIPPED, or show a limit warning. However:
 
-- HTTP client khác có thể gọi API trực tiếp.
-- User có thể sửa request bằng DevTools.
-- Trạng thái resource có thể đổi sau khi UI render.
-- Mobile app cũ có thể chưa nhận business rule mới.
-- Proxy/retry có thể gửi lại action ngoài dự kiến.
+- Another HTTP client can call the API directly.
+- Users can modify requests via DevTools.
+- Resource state can change after the UI renders.
+- An older mobile app may not have received new business rules yet.
+- Proxies/retries may re-send an unintended action.
 
-**Server phải enforce policy và invariants** bằng dữ liệu tin cậy tại thời điểm xử lý.
+**The server must enforce policies and invariants** using trusted data at processing time.
 
-### 5.6. Không tin business fields do client tự khai
+### 5.6. Do not trust self-declared business fields from the client
 
-Ví dụ body:
+Example body:
 
 ```json
 {
@@ -550,11 +550,11 @@ Ví dụ body:
 }
 ```
 
-Không được tin `ownerId`/`tenantId`/`status` chỉ vì body ghi vậy. Server cần lấy owner/tenant/state **từ dữ liệu lưu trữ đã được bảo vệ**, kiểm tra identity và hợp đồng cập nhật. Với update/patch, tránh **mass assignment** khiến client tự sửa trường owner, role, price hoặc risk score.
+Never trust `ownerId`/`tenantId`/`status` merely because the body states them. The server must load owner/tenant/state **from protected storage**, check identity, and honor the update contract. For update/patch endpoints, prevent **mass assignment** where a client can modify owner, role, price, or risk score fields.
 
-### 5.7. Bảo vệ transaction khỏi race
+### 5.7. Protect transactions from races
 
-Ví dụ optimistic locking:
+Optimistic locking example:
 
 ```http
 PATCH /v1/orders/812 HTTP/1.1
@@ -566,7 +566,7 @@ Content-Type: application/json
 {"shippingAddress":"..."}
 ```
 
-Nếu order đã thay thành `order-v8`, server có thể trả:
+If the order has already changed to `order-v8`, the server can return:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -576,9 +576,9 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Precondition Failed","status":412}
 ```
 
-`412` liên quan điều kiện HTTP thất bại; nó **không** chứng minh token sai. `428 Precondition Required` có thể được API dùng khi yêu cầu caller cung cấp điều kiện như `If-Match` trước khi cập nhật.
+`412` relates to a failed HTTP precondition; it does **not** prove the token is invalid. `428 Precondition Required` may be used by an API when requiring callers to provide a condition like `If-Match` prior to updating.
 
-### 5.8. Idempotency bảo vệ ý định nghiệp vụ
+### 5.8. Idempotency protects business intent
 
 ```http
 POST /v1/payments HTTP/1.1
@@ -590,61 +590,61 @@ Content-Type: application/json
 {"orderId":812,"amount":250000,"currency":"VND"}
 ```
 
-Nếu request đã tới origin và server commit nhưng client mất response, retry POST có thể tạo trùng payment. **Idempotency key** theo API contract có thể giúp server nhận diện **cùng một logical operation**:
+If a request reaches the origin and the server commits, but the client loses the response, retrying the POST can create duplicate payments. An **idempotency key** per the API contract helps the server recognize the **same logical operation**:
 
-- Retry phải dùng **cùng key** và payload nhất quán.
-- Key mới dùng cho operation mới.
-- Server cần atomic dedup/operation fingerprint và retention policy.
-- Dedupe không tự thay AuthN/AuthZ; phải kiểm tra credential/tenant thích hợp khi trả kết quả cũ.
-- Gateway/proxy retry cũng cần tuân thủ budget/idempotency.
+- Retries must use the **same key** and consistent payload.
+- New keys are used for new operations.
+- The server needs atomic deduplication/operation fingerprinting and a retention policy.
+- Deduplication does not replace AuthN/AuthZ; appropriate credential/tenant checks must still run when returning a cached outcome.
+- Gateway/proxy retries must also respect retry budgets/idempotency.
 
-**Token refresh thành công không chứng minh payment POST trước chưa được xử lý**.
+**A successful token refresh does not prove the earlier payment POST was never processed**.
 
-### 5.9. Không đánh đồng data validation và authorization error
+### 5.9. Do not conflate data validation errors with authorization errors
 
-Một lỗi như `{"reason":"too long"}` hoặc `amount < 0` không nên được giấu dưới thông điệp `"unauthorized"` chỉ vì ứng dụng chọn tiện trả một mã duy nhất cho mọi lỗi. Điều đó:
+An error like `{"reason":"too long"}` or `amount < 0` should not be hidden under an `"unauthorized"` message just because an application conveniently returns a single code for all errors. Doing so:
 
-- Khiến client refresh token không cần thiết.
-- Che mất business rule thực tế.
-- Gây khó khăn cho monitoring và contract tests.
-- Khiến SDK retry request không thể thành công nếu input không đổi.
+- Causes clients to refresh tokens unnecessarily.
+- Obscures the real business rule.
+- Makes monitoring and contract tests harder.
+- Causes SDKs to retry requests that cannot succeed with unchanged input.
 
-Cần map lỗi ra **status và machine-readable code** phù hợp, nhưng không làm lộ thông tin riêng của resource hoặc policy nội bộ không cần thiết.
+Map errors to an appropriate **status and machine-readable code**, without leaking private resource information or unnecessary internal policy details.
 
-## 6. Chọn HTTP status: truyền thông, xác thực, phân quyền hay nghiệp vụ?
+## 6. Choosing HTTP status: transport, authentication, authorization, or business logic?
 
-HTTP status là **kết quả của một request HTTP ở lớp giao thức**, không phải toàn bộ kết quả nghiệp vụ. Tuy vậy, chọn đúng status giúp client biết **có nên cấp lại credential, sửa request, giải quyết conflict hay retry**.
+An HTTP status is the **protocol-layer result of an HTTP request**, not the entire business outcome. Still, choosing the right status helps the client know **whether to re-supply credentials, fix the request, resolve a conflict, or retry**.
 
-### 6.1. Bảng tình huống và cách diễn đạt
+### 6.1. Scenarios and interpretation table
 
-| Status | Bối cảnh phù hợp | Không nên diễn giải là |
+| Status | Appropriate context | Should not be interpreted as |
 |---|---|---|
-| **`200 OK`** | GET dữ liệu thành công hoặc action trả representation thành công | Mọi quy trình bất đồng bộ đã hoàn tất |
-| **`201 Created`** | Tạo resource thành công, có thể có `Location` | Credential đã được cấp cho mọi resource mới |
-| **`202 Accepted`** | Đã chấp nhận request để xử lý nhưng chưa có kết quả cuối | Business process chắc chắn đã hoàn tất |
-| **`204 No Content`** | Action thành công nhưng không có response content | Lỗi body bị thiếu cần retry |
-| **`400 Bad Request`** | Malformed syntax/invalid request framing hoặc đầu vào không thể hiểu theo contract | Mọi lỗi đều do authentication |
-| **`401 Unauthorized`** | Protected resource cần credential hợp lệ | User hợp lệ nhưng đơn hàng đã giao |
-| **`403 Forbidden`** | Server hiểu request nhưng từ chối; thường vì authorization/policy | Chắc chắn token hết hạn |
-| **`404 Not Found`** | Resource không có hoặc che giấu sự tồn tại vì quyền | Bằng chứng object chắc chắn chưa bao giờ tồn tại |
-| **`405 Method Not Allowed`** | Resource không hỗ trợ method; response cần `Allow` | Request thiếu token |
-| **`406 Not Acceptable`** | Không tạo representation phù hợp negotiation theo contract | Credential không hợp lệ |
-| **`407 Proxy Authentication Required`** | Proxy cần authentication riêng | Orders API từ chối nghiệp vụ |
-| **`408 Request Timeout`** | Server không nhận request hoàn chỉnh trong thời gian quy định | Token hết hạn |
-| **`409 Conflict`** | Operation xung đột trạng thái hiện tại của tài nguyên | JSON syntax sai hoặc API key sai |
-| **`412 Precondition Failed`** | `If-Match`/điều kiện request sai | Thiếu scope |
-| **`415 Unsupported Media Type`** | Không hỗ trợ media type của request content | Lỗi business state |
-| **`422 Unprocessable Content`** | Hiểu media type/syntax nhưng không xử lý được nội dung theo semantics | Không có credential |
-| **`425 Too Early`** | Nguy cơ replay early-data theo HTTP semantics | Authorization error |
-| **`428 Precondition Required`** | Server yêu cầu conditional request | 401 do thiếu Bearer |
-| **`429 Too Many Requests`** | Rate limit/quota | Mọi vấn đề đều sửa bằng token mới |
-| **`500 Internal Server Error`** | Lỗi server không xử lý được | Lỗi mà client chắc chắn sửa bằng dữ liệu khác |
-| **`502 Bad Gateway` / `504 Gateway Timeout`** | Intermediary gặp lỗi/timeout upstream | Chắc chắn origin chưa thực hiện side effect |
-| **`503 Service Unavailable`** | Dịch vụ tạm không sẵn sàng | Thiếu quyền của user |
+| **`200 OK`** | GET succeeded or action returned a representation successfully | Every asynchronous workflow has finished |
+| **`201 Created`** | Resource created successfully, possibly with `Location` | Credentials were granted for every new resource |
+| **`202 Accepted`** | Request accepted for processing, no final result yet | Business process has definitely completed |
+| **`204 No Content`** | Action succeeded with no response content | Missing body error requiring retry |
+| **`400 Bad Request`** | Malformed syntax/invalid request framing or input unparseable per contract | Every error is due to authentication |
+| **`401 Unauthorized`** | Protected resource requires valid credentials | Valid user whose order already shipped |
+| **`403 Forbidden`** | Server understood request but refuses it; typically authorization/policy | Definitely an expired token |
+| **`404 Not Found`** | Resource absent or existence concealed for permissions | Proof the object definitely never existed |
+| **`405 Method Not Allowed`** | Resource does not support method; response needs `Allow` | Request is missing a token |
+| **`406 Not Acceptable`** | Cannot produce representation matching negotiation per contract | Invalid credentials |
+| **`407 Proxy Authentication Required`** | Proxy requires separate authentication | Orders API rejecting business logic |
+| **`408 Request Timeout`** | Server did not receive complete request within allotted time | Expired token |
+| **`409 Conflict`** | Operation conflicts with current resource state | Invalid JSON syntax or wrong API key |
+| **`412 Precondition Failed`** | `If-Match`/request precondition failed | Missing scope |
+| **`415 Unsupported Media Type`** | Request content media type unsupported | Business state error |
+| **`422 Unprocessable Content`** | Media type/syntax understood but content cannot be processed semantically | Missing credentials |
+| **`425 Too Early`** | Early-data replay risk per HTTP semantics | Authorization error |
+| **`428 Precondition Required`** | Server requires conditional request | 401 from missing Bearer token |
+| **`429 Too Many Requests`** | Rate limit/quota | Any issue fixed by getting a new token |
+| **`500 Internal Server Error`** | Unhandled server error | Error client can definitely fix via different input |
+| **`502 Bad Gateway` / `504 Gateway Timeout`** | Intermediary hit upstream error/timeout | Proof the origin did not perform side effects |
+| **`503 Service Unavailable`** | Service temporarily unavailable | User lacking permission |
 
-Một API có thể chọn mapping khác cho từng lỗi ứng dụng. Cần **thống nhất contract** và tránh đánh tráo ý nghĩa căn bản của status. Ví dụ một resource không hỗ trợ `PUT` không nên trả `401` để che mọi lỗi method nếu không có lý do bảo mật phù hợp; cũng không đưa thông tin resource riêng ra trước khi AuthZ.
+An API may pick different mappings for specific application errors. Keep the **contract consistent** and avoid subverting the fundamental meaning of status codes. For example, a resource that does not support `PUT` should not return `401` to mask every method error without an appropriate security reason; nor should private resource details be disclosed before AuthZ.
 
-### 6.2. 401: authentication challenge của origin
+### 6.2. 401: origin authentication challenge
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -657,7 +657,7 @@ Cache-Control: no-store
 
 ```
 
-Theo HTTP authentication framework, response 401 phải bao gồm **ít nhất một `WWW-Authenticate` challenge phù hợp**. Với Bearer, khi token đã gửi nhưng không được chấp nhận, có thể dùng:
+Under the HTTP authentication framework, a 401 response must include **at least one applicable `WWW-Authenticate` challenge**. For Bearer, when a token was sent but rejected, one may use:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -666,9 +666,9 @@ Content-Length: 0
 
 ```
 
-`invalid_token` không nhất thiết là hết hạn; còn có thể do token bị revoke, sai audience/purpose hoặc không được xác minh.
+`invalid_token` does not necessarily mean expired; it can also stem from revocation, wrong audience/purpose, or failed verification.
 
-### 6.3. 403: quyền không đủ
+### 6.3. 403: insufficient permissions
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -679,9 +679,9 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Forbidden","status":403}
 ```
 
-Một token hợp lệ nhưng thiếu scope là ví dụ về **authorization failure**. Tùy policy, có thể từ chối vì owner/tenant/role và không công khai mọi chi tiết. Đừng tự refresh token vô hạn hoặc thử admin credential để lách 403.
+A valid token missing a scope is an example of an **authorization failure**. Depending on policy, rejection may stem from owner/tenant/role without exposing every detail. Do not refresh tokens endlessly or try admin credentials to bypass 403.
 
-### 6.4. 409: principal được phép nhưng action xung đột state
+### 6.4. 409: authorized principal but action conflicts with state
 
 ```http
 HTTP/1.1 409 Conflict
@@ -698,9 +698,9 @@ X-Request-ID: req-9f31
 }
 ```
 
-Đây là **một lựa chọn contract minh họa**: order hiện tại không chấp nhận transition cancel. Không trả `401 invalid_token` cho lỗi này, vì client có thể đang dùng credential hoàn toàn hợp lệ.
+This is an **illustrative contract choice**: the order currently does not accept a cancel transition. Do not return `401 invalid_token` for this error, as the client may be using a completely valid credential.
 
-### 6.5. 422: nội dung đúng cú pháp nhưng vi phạm business constraints
+### 6.5. 422: syntactically valid content violating business constraints
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -715,9 +715,9 @@ Cache-Control: no-store
 }
 ```
 
-Giá trị `amount=-250000` là ví dụ kiểm tra semantics của dữ liệu. **`422` không phải lựa chọn bắt buộc cho mọi validation error**, nhưng khi dùng cần ý nghĩa rõ và không lộ chi tiết nội bộ nhạy cảm.
+A value like `amount=-250000` is an example of checking data semantics. **`422` is not mandatory for every validation error**, but when used it must have clear meaning and omit sensitive internal details.
 
-### 6.6. 400 và 415: phải đọc body trước khi biết lỗi cú pháp?
+### 6.6. 400 and 415: must the body be read before knowing syntax errors?
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -726,7 +726,7 @@ Content-Type: application/json
 {"items": [
 ```
 
-Nếu JSON malformed, `400` có thể phù hợp. Nếu request tuyên bố media type không được hỗ trợ:
+If JSON is malformed, `400` may be appropriate. If the request declares an unsupported media type:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -735,11 +735,11 @@ Content-Type: application/xml
 <order><item>1</item></order>
 ```
 
-server có thể trả `415 Unsupported Media Type`. Những lỗi này thuộc **định dạng/representation**, không có nghĩa Bearer token thất bại.
+the server may return `415 Unsupported Media Type`. These errors belong to **format/representation**, not Bearer token failure.
 
-**Thứ tự validate cần tránh side channel:** chỉ parse tối thiểu để bảo vệ HTTP framing/size và dispatch an toàn, không công khai business state/field-level errors cho principal chưa được phép. Một số endpoints yêu cầu auth trước khi kiểm tra chi tiết body để tránh tiết lộ schema.
+**Validation order must avoid side channels:** parse only minimally to protect HTTP framing/size and safely dispatch, without exposing business state/field-level errors to an unauthorized principal. Some endpoints require authentication before checking body details to avoid disclosing schemas.
 
-### 6.7. 405 và header Allow
+### 6.7. 405 and the Allow header
 
 ```http
 POST /v1/orders/812 HTTP/1.1
@@ -751,7 +751,7 @@ Content-Length: 0
 
 ```
 
-`Allow` mô tả những methods được hỗ trợ cho resource target theo HTTP semantics; nó **không phải danh sách những methods user hiện tại được phân quyền**. Việc method được cho phép ở cấp HTTP không chứng minh Alice được phép PATCH order của Bob.
+`Allow` describes the methods supported by the target resource under HTTP semantics; it is **not a list of methods the current user is authorized to invoke**. That a method is allowed at the HTTP level does not prove Alice is authorized to PATCH Bob's order.
 
 ### 6.8. 412/428: concurrency precondition
 
@@ -762,11 +762,11 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Precondition Required","status":428}
 ```
 
-Server có thể yêu cầu update dựa trên `If-Match` để tránh ghi đè thay đổi của người khác. Khi có điều kiện nhưng ETag không khớp, `412` có thể thích hợp.
+The server may require updates based on `If-Match` to avoid overwriting someone else's changes. When a precondition is present but the ETag mismatches, `412` may be appropriate.
 
-Điều kiện HTTP được đánh giá theo **precondition semantics** và authorization; `If-Match` không thay quyền. Một client có thể **được phép sửa** nhưng vẫn bị 412 vì bản dữ liệu đã stale.
+HTTP preconditions are evaluated according to **precondition semantics** and authorization; `If-Match` does not substitute for permissions. A client can be **authorized to modify** yet still receive 412 because its version of the data is stale.
 
-### 6.9. 429/503 và Retry-After
+### 6.9. 429/503 and Retry-After
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -775,11 +775,11 @@ Content-Length: 0
 
 ```
 
-Đây là vấn đề **rate-limiting**, không phải “token đã hết hạn”. `Retry-After` có thể là số giây hoặc HTTP-date, chỉ dẫn khoảng chờ nhưng client vẫn cần retry budget/deadline và tính an toàn của method.
+This is a **rate-limiting** issue, not an “expired token”. `Retry-After` can be a number of seconds or an HTTP-date, guiding wait time, while the client still needs a retry budget/deadline and method safety checks.
 
-`503` là một tín hiệu dịch vụ tạm không sẵn sàng. Với `POST` payment đã được gửi rồi timeout/504, **không có response không chứng minh side effect chưa xảy ra**; cần idempotency và reconciliation.
+`503` signals temporary service unavailability. For a payment `POST` already sent that times out or hits 504, **the absence of a response does not prove no side effect occurred**; idempotency and reconciliation are needed.
 
-### 6.10. 202 và kết quả business bất đồng bộ
+### 6.10. 202 and asynchronous business outcomes
 
 ```http
 HTTP/1.1 202 Accepted
@@ -790,13 +790,13 @@ Cache-Control: no-store
 {"jobId":"job-102","state":"QUEUED"}
 ```
 
-`202` có thể cho biết **request đã được chấp nhận nhưng chưa xử lý xong**. Client không nên ghi nhận payment/order là hoàn tất chỉ vì status 202.
+`202` can indicate **the request was accepted but has not finished processing**. The client should not record the payment/order as completed solely because of status 202.
 
-Một thiết kế có thể cung cấp job/status endpoint, callback/webhook và idempotency/reconciliation. Authorization cho việc xem status job vẫn phải được kiểm tra.
+A design may offer a job/status endpoint, callback/webhook, and idempotency/reconciliation. Authorization to view job status must still be checked.
 
-## 7. Problem Details: tách trạng thái giao thức khỏi mã nghiệp vụ
+## 7. Problem Details: separating protocol status from business codes
 
-**RFC 9457** định nghĩa `application/problem+json` để biểu diễn chi tiết lỗi HTTP. Body có thể kèm:
+**RFC 9457** defines `application/problem+json` to represent HTTP error details. The body may contain:
 
 ```json
 {
@@ -810,18 +810,18 @@ Một thiết kế có thể cung cấp job/status endpoint, callback/webhook v�
 }
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- `type` định danh **loại vấn đề**, có thể dùng một URI tài liệu được phép truy cập.
-- `title` là tên ngắn cho loại lỗi.
-- `status` trong body mang tính **advisory**, không thay HTTP status thực.
-- `detail` có thể thay đổi theo ngữ cảnh/ngôn ngữ; client không nên parse logic bằng so khớp văn bản tự do.
-- `instance` có thể định danh lần xảy ra lỗi; không đặt URL chứa token hoặc dữ liệu riêng không cần thiết.
-- `code` và `requestId` là **extension members theo API contract**, không phải thành phần bắt buộc của chuẩn.
+- `type` identifies the **problem type**, optionally an accessible documentation URI.
+- `title` is a short summary of the error type.
+- `status` in the body is **advisory**, not a replacement for the actual HTTP status.
+- `detail` may vary by context/language; clients should not drive logic by matching free-form text.
+- `instance` may identify the specific occurrence; do not include URLs containing tokens or unnecessary private data.
+- `code` and `requestId` are **extension members per the API contract**, not mandatory parts of the standard.
 
-### 7.1. Không dùng body lỗi để làm lộ authentication data
+### 7.1. Do not use error bodies to leak authentication data
 
-**Không nên:**
+**Avoid:**
 
 ```json
 {
@@ -832,9 +832,9 @@ Một thiết kế có thể cung cấp job/status endpoint, callback/webhook v�
 }
 ```
 
-**Nên:** response ngắn, mã lỗi an toàn, request ID, challenge HTTP phù hợp. Log nội bộ theo **allowlist**, không ghi nguyên `Authorization`, `Cookie`, `Proxy-Authorization`, password, query có secret hoặc refresh token.
+**Do:** return concise responses, safe error codes, request ID, and appropriate HTTP challenges. Log internally via an **allowlist**; never write raw `Authorization`, `Cookie`, `Proxy-Authorization`, passwords, queries containing secrets, or refresh tokens.
 
-### 7.2. Không để client suy lỗi dựa vào thông báo có thể bản địa hóa
+### 7.2. Do not let clients infer errors from potentially localized messages
 
 ```text
 HTTP status: 409
@@ -843,34 +843,34 @@ problem.code: ORDER_NOT_CANCELLABLE
 problem.title: "Không thể hủy đơn ở trạng thái hiện tại"
 ```
 
-Nếu `title` đổi sang tiếng Anh, client vẫn xử lý theo **status/type/code** đã được contract hóa. Business decision không nên phụ thuộc câu tiếng Việt cố định.
+If `title` switches to English, the client still handles the error by **contracted status/type/code**. Business decisions must not depend on a fixed localized sentence.
 
-### 7.3. AuthN/permission và business error có thể cùng dùng problem+json
+### 7.3. AuthN/permission and business errors can both use problem+json
 
-`Content-Type: application/problem+json` **không** cho biết lỗi thuộc lớp nào. Một 401, 403, 409, 422, 500 đều có thể dùng Problem Details. Cần đọc **HTTP status + WWW-Authenticate nếu là auth challenge + type/code** theo contract.
+`Content-Type: application/problem+json` does **not** indicate which layer an error belongs to. A 401, 403, 409, 422, or 500 can all use Problem Details. Inspect **HTTP status + WWW-Authenticate if an auth challenge + type/code** per the contract.
 
-### 7.4. Content negotiation không thay nghĩa của status
+### 7.4. Content negotiation does not change status meaning
 
-Client có thể gửi:
+A client may send:
 
 ```http
 Accept: application/json, application/problem+json
 Accept-Language: vi
 ```
 
-Server có thể chọn response format theo contract. Một gateway hoặc proxy có thể trả HTML/empty body dù client muốn JSON, nên client phải kiểm tra **Content-Type thực nhận**. `Accept` không gia hạn token, không nâng scope và không đổi business state.
+The server may choose a response format per contract. A gateway or proxy may return HTML or an empty body even when the client requested JSON, so the client must inspect the **actual received Content-Type**. `Accept` does not renew tokens, elevate scopes, or change business state.
 
-### 7.5. Những response không có body
+### 7.5. Responses without a body
 
-- `HEAD`: không có response content theo semantics của method.
-- `204 No Content`: không có content.
-- `304 Not Modified`: không có content, phục vụ revalidation.
+- `HEAD`: no response content per method semantics.
+- `204 No Content`: no content.
+- `304 Not Modified`: no content, used for revalidation.
 
-Không bắt client parse JSON từ HEAD/204/304. **ETag khớp không cấp quyền truy cập**; việc cache dùng lại body phải tuân thủ chính sách authentication/authorization.
+Do not force clients to parse JSON from HEAD/204/304. **A matching ETag does not grant access**; cache reuse of a body must obey authentication/authorization policies.
 
-## 8. Kiến trúc Java: giữ ranh giới ở HTTP adapter, security layer và domain service
+## 8. Java architecture: keeping boundaries across HTTP adapter, security layer, and domain service
 
-Một Java service có thể được tổ chức:
+A Java service can be organized as:
 
 ```text
 HTTP request
@@ -892,11 +892,11 @@ HTTP request
          map typed outcome to status + safe problem/representation
 ```
 
-**Điểm quan trọng:** business application service **không tự tin raw HTTP header**. Nó được truyền **principal đã xác minh** và input đã parse, rồi kiểm tra thêm các điều kiện mà transport layer không thể biết.
+**Key point:** the business application service **does not trust raw HTTP headers on its own**. It receives a **verified principal** and parsed input, then checks additional conditions that the transport layer cannot know.
 
-### 8.1. Java 11: miền nghiệp vụ không đọc Authorization header
+### 8.1. Java 11: business domain does not read the Authorization header
 
-Ví dụ class Java độc lập minh họa policy và business transition. **`Principal` trong demo được tạo thủ công để thử quy tắc; ở production chỉ security layer tin cậy được tạo principal sau token/session verification.** Không dùng đoạn code này làm middleware xác thực thật.
+Standalone Java class example illustrating policy and business transition. **`Principal` in the demo is constructed manually to test rules; in production only a trusted security layer may create a principal after token/session verification.** Do not use this snippet as real authentication middleware.
 
 ```java
 import java.util.Set;
@@ -911,8 +911,8 @@ public final class OrderAuthorizationAndBusinessDemo {
         NOT_FOUND, INVALID_REASON, STATE_CONFLICT
     }
 
-    // Security layer tin cậy chịu trách nhiệm tạo principal.
-    // Demo không chứa code decode JWT hoặc giả vờ verify token.
+    // The trusted security layer is responsible for creating the principal.
+    // This demo contains no JWT decoding or simulated token verification.
     static final class Principal {
         final String subjectId;
         final String tenantId;
@@ -944,7 +944,7 @@ public final class OrderAuthorizationAndBusinessDemo {
     static Outcome cancel(
             Principal principal, Order order, String reason) {
 
-        // AuthN: caller phải có verified principal.
+        // AuthN: caller must have a verified principal.
         if (principal == null) {
             return Outcome.UNAUTHENTICATED;
         }
@@ -953,10 +953,10 @@ public final class OrderAuthorizationAndBusinessDemo {
             return Outcome.NOT_FOUND;
         }
 
-        // AuthZ: không tiết lộ order ngoài tenant/owner.
+        // AuthZ: do not disclose orders outside tenant/owner.
         if (!principal.tenantId.equals(order.tenantId)
                 || !principal.subjectId.equals(order.ownerId)) {
-            return Outcome.NOT_FOUND; // masked 404 theo policy demo
+            return Outcome.NOT_FOUND; // masked 404 per demo policy
         }
 
         // AuthZ: action permission.
@@ -964,20 +964,20 @@ public final class OrderAuthorizationAndBusinessDemo {
             return Outcome.FORBIDDEN;
         }
 
-        // Validation: input đúng yêu cầu business.
+        // Validation: input meets business requirements.
         if (reason == null || reason.isBlank()
                 || reason.length() > 200) {
             return Outcome.INVALID_REASON;
         }
 
-        // Business invariant: trạng thái phải cancellable.
+        // Business invariant: state must be cancellable.
         if (order.state != OrderState.NEW
                 && order.state != OrderState.CONFIRMED) {
             return Outcome.STATE_CONFLICT;
         }
 
-        // Chỉ là mô phỏng in-memory. Trong production,
-        // kiểm tra state + ghi phải được atomic/transactional.
+        // In-memory simulation only. In production,
+        // state check + write must be atomic/transactional.
         order.state = OrderState.CANCELLED;
         return Outcome.CANCELLED;
     }
@@ -1025,11 +1025,11 @@ public final class OrderAuthorizationAndBusinessDemo {
 }
 ```
 
-Đoạn code biên dịch trên **Java 11+** với `Set.of` và `String.isBlank`. Nó cố ý không dùng framework HTTP hoặc DB để nhấn mạnh các bước nghiệp vụ **nhận principal đã tin cậy**, không đọc raw Bearer token.
+This code compiles on **Java 11+** using `Set.of` and `String.isBlank`. It intentionally avoids HTTP frameworks or databases to highlight that business steps **receive a trusted principal** rather than reading a raw Bearer token.
 
-### 8.2. Vì sao không trả 200 cho mọi Outcome?
+### 8.2. Why not return 200 for every Outcome?
 
-Một API có thể trả:
+An API might return:
 
 ```http
 HTTP/1.1 200 OK
@@ -1038,56 +1038,56 @@ Content-Type: application/json
 {"success":false,"error":"TOKEN_EXPIRED"}
 ```
 
-Điều đó che đi HTTP authentication failure và phá kỳ vọng của HTTP clients, caching/retry/monitoring. Với protected resource, `401` và challenge phù hợp cho missing/invalid credentials, `403` khi không được phép, `409` cho state conflict theo contract.
+That hides an HTTP authentication failure and breaks HTTP client, caching, retry, and monitoring expectations. For a protected resource, use `401` and an appropriate challenge for missing/invalid credentials, `403` when unauthorized, and `409` for state conflicts per the contract.
 
-Tuy nhiên **business status nằm trong representation** vẫn hợp lý khi một HTTP GET **thành công trong việc đọc dữ liệu**, ví dụ `{"paymentStatus":"PENDING"}`. Không phải mọi trường có tên `status` trong JSON là lỗi.
+However, a **business status inside the representation** remains valid when an HTTP GET **successfully reads data**, such as `{"paymentStatus":"PENDING"}`. Not every field named `status` in JSON is an error.
 
-### 8.3. Thứ tự xử lý cần tránh lộ thông tin
+### 8.3. Processing order must avoid information disclosure
 
-Ở demo, check owner/tenant xảy ra **trước khi thông báo state conflict**. Nếu đảo ngược:
+In the demo, the owner/tenant check occurs **before reporting a state conflict**. If reversed:
 
 ```java
-// PSEUDOCODE CỐ Ý SAI
+// INTENTIONALLY WRONG PSEUDOCODE
 if (order.state == SHIPPED) return STATE_CONFLICT;
 if (!isOwner(principal, order)) return FORBIDDEN;
 ```
 
-Alice có thể phân biệt order của Bob đang SHIPPED hay NEW dựa trên HTTP response. Việc kiểm tra authorization trước khi trả **business detail** giúp hạn chế side channel.
+Alice could distinguish whether Bob's order is SHIPPED or NEW from the HTTP response. Checking authorization before returning **business details** helps limit side channels.
 
-**Lưu ý:** Hệ thống thật cần chọn policy che giấu cho resource, kiểm tra row-level tenant isolation và tránh timing/data discrepancies không phù hợp, chứ không chỉ sắp thứ tự if statements.
+**Note:** Real systems must choose a resource concealment policy, enforce row-level tenant isolation, and avoid improper timing/data discrepancies, rather than merely ordering `if` statements.
 
-### 8.4. Transaction boundary không nằm ở HTTP header
+### 8.4. Transaction boundaries do not sit in HTTP headers
 
-Demo thay `order.state` trong memory, không xử lý nhiều threads/DB. Production cần:
+The demo mutates `order.state` in memory without handling multiple threads or a database. Production requires:
 
-- Load resource với tenant scoping tin cậy.
-- Kiểm tra quyền và business state gần thời điểm cập nhật.
-- Cập nhật atomically hoặc dùng optimistic locking/version.
-- Tránh lost update; có unique constraints khi cần.
-- Xử lý event/outbox nếu có downstream messages.
-- Dedupe logical operation nếu có retry.
-- Không tự coi bearer token/session là một transaction lock.
+- Loading resources with trusted tenant scoping.
+- Checking permissions and business state close to the update point.
+- Updating atomically or using optimistic locking/versioning.
+- Preventing lost updates; adding unique constraints where needed.
+- Handling events/outbox if downstream messages exist.
+- Deduplicating logical operations across retries.
+- Never treating a bearer token/session as a transaction lock.
 
-### 8.5. AuthenticatedPrincipal phải có nguồn gốc đáng tin
+### 8.5. AuthenticatedPrincipal must have a trusted origin
 
-Một phương thức public nhận JSON:
+A public method accepting JSON:
 
 ```json
 {"subjectId":"admin","tenantId":"tenant-1","scopes":["orders:cancel"]}
 ```
 
-không được phép tạo principal tin cậy chỉ từ body này. Tương tự, header do client tự gửi:
+must not construct a trusted principal solely from this body. Likewise, client-sent headers:
 
 ```http
 X-Authenticated-User: admin
 X-Scopes: orders:cancel
 ```
 
-không thay security middleware. Gateway cần **strip/overwrite identity headers**, và origin chỉ chấp nhận verified identity context đi qua kết nối/trust boundary đã bảo vệ.
+do not replace security middleware. The gateway must **strip/overwrite identity headers**, and the origin only accepts verified identity context arriving across a protected connection/trust boundary.
 
-### 8.6. Không để exception serializer làm lộ secret
+### 8.6. Do not let exception serializers leak secrets
 
-Khi validation fail, tránh:
+On validation failure, avoid:
 
 ```text
 Invalid order request:
@@ -1096,11 +1096,11 @@ body: {... "password": "<PASSWORD>" ...}
 stackTrace: internal.auth.SignatureVerifier.java:112
 ```
 
-Trả Problem Details an toàn và log **request ID, route template, policy reason code** theo allowlist. Đừng ghi raw URI/query, Cookie, Authorization hoặc token endpoint payload.
+Return safe Problem Details and log **request ID, route template, and policy reason code** on an allowlist basis. Never log raw URI/query strings, Cookies, Authorization headers, or token endpoint payloads.
 
-## 9. Java 11 HTTP client: đọc status rồi quyết định hành động đúng lớp
+## 9. Java 11 HTTP client: read status then act at the right layer
 
-Ví dụ sau minh họa client gửi GET, phân loại status và **không tự refresh token vì business conflict**. Endpoint và token đều giả định. Đây không phải một OAuth library; ứng dụng phải lấy token bằng luồng hợp lệ.
+The following example illustrates a client sending GET, classifying statuses, and **not automatically refreshing tokens due to a business conflict**. Endpoints and tokens are hypothetical. This is not an OAuth library; applications must obtain tokens via valid flows.
 
 ```java
 import java.io.IOException;
@@ -1169,53 +1169,53 @@ public final class HttpLayerAwareClient {
 }
 ```
 
-### 9.1. Những điểm ví dụ này cố ý làm rõ
+### 9.1. Points this example intentionally highlights
 
-1. `HttpResponse` có **HTTP status thực** khi request đã nhận response; `IOException` có thể xảy ra khi DNS/TLS/connect/stream thất bại, **không tự là HTTP 401**.
-2. `401` liên quan credential authentication; `403` liên quan permission/policy; `409/412/422` liên quan business/data/preconditions theo contract.
-3. `429/503` yêu cầu retry budget/deadline/backoff khi phù hợp; không thay credential để lách quota.
-4. `Redirect.NEVER` cho phép kiểm tra `Location` trước khi gửi `Authorization` sang origin mới.
-5. `BodyHandlers.discarding()` tiêu thụ response body hữu hạn; không giữ stream HTTP lỗi chưa đóng.
-6. Không log nguyên Bearer token, raw request object hoặc body lỗi.
-7. Code chỉ minh họa **GET**; không dùng nguyên chính sách retry cho POST/PATCH có side effects.
+1. `HttpResponse` carries an **actual HTTP status** when a response is received; `IOException` can happen when DNS/TLS/connect/stream fails and **is not automatically HTTP 401**.
+2. `401` relates to credential authentication; `403` relates to permission/policy; `409/412/422` relate to business/data/preconditions per contract.
+3. `429/503` require retry budgets/deadlines/backoff when appropriate; never swap credentials to bypass quotas.
+4. `Redirect.NEVER` enables inspecting `Location` before sending `Authorization` to a new origin.
+5. `BodyHandlers.discarding()` consumes a bounded response body; do not leave failed HTTP streams unclosed.
+6. Never log raw Bearer tokens, raw request objects, or error bodies.
+7. The code demonstrates **GET** only; do not apply the exact same retry policy to POST/PATCH requests with side effects.
 
-### 9.2. Muốn đọc Problem Details thì sao?
+### 9.2. What if the client wants to read Problem Details?
 
-Một client có thể dùng `BodyHandlers.ofString()` với **response size limits và Content-Type checks** theo thư viện/contract, rồi parse `application/problem+json`. Body lỗi có thể là HTML từ gateway hoặc rỗng từ 401/403/HEAD; không parse JSON khi chưa kiểm tra.
+A client can use `BodyHandlers.ofString()` with **response size limits and Content-Type checks** per the library/contract, then parse `application/problem+json`. Error bodies may be HTML from a gateway or empty on 401/403/HEAD; do not parse JSON before checking.
 
-`status` trong body Problem Details là advisory, **không được coi là status HTTP thực** nếu nó mâu thuẫn với `response.statusCode()`.
+`status` inside a Problem Details body is advisory and **must not be treated as the actual HTTP status** if it conflicts with `response.statusCode()`.
 
-### 9.3. Đừng tự gọi token endpoint khi nhận mọi 4xx
+### 9.3. Do not automatically call the token endpoint on every 4xx
 
-Ví dụ:
+Example:
 
 ```text
 401 Bearer invalid_token:
-  có thể refresh/reauth theo flow được cấp phép, giới hạn số lần
+  may refresh/reauth via permitted flow, with retry limit
 
 403 insufficient_scope / BOLA:
-  kiểm tra quyền, không cố đổi token nhiều lần để lách
+  check permissions, do not keep rotating tokens to bypass
 
 409 order state conflict:
-  hiển thị trạng thái mới, không gọi /token
+  display current state, do not call /token
 
 412 stale ETag:
-  re-read resource/merge theo policy, không gọi /token
+  re-read resource/merge per policy, do not call /token
 
 422 invalid amount:
-  sửa input, không gọi /token
+  fix input, do not call /token
 
 429 quota:
-  chờ theo Retry-After/budget, không xoay token để tăng quota
+  wait per Retry-After/budget, do not rotate tokens to increase quota
 ```
 
-Việc **bên nào chịu trách nhiệm** rõ ràng giúp client hành động đúng và tránh biến lỗi nghiệp vụ thành lỗi bảo mật/độ tin cậy.
+Knowing clearly **which layer is responsible** helps clients react properly and avoids turning business errors into security/reliability failures.
 
-## 10. Hành trình request hoàn chỉnh: HTTP → identity → policy → nghiệp vụ
+## 10. Full request journey: HTTP → identity → policy → business logic
 
-Giả sử Alice muốn hủy order 812 thuộc chính Alice. Đây là một request `POST` có side effect; endpoint có thể dùng idempotency key theo contract để giảm nguy cơ thực hiện trùng.
+Suppose Alice wants to cancel order 812 belonging to Alice herself. This is a `POST` request with side effects; the endpoint may use an idempotency key per contract to reduce duplication risk.
 
-### 10.1. Sequence từ client đến database
+### 10.1. Sequence from client to database
 
 ```mermaid
 sequenceDiagram
@@ -1225,21 +1225,21 @@ sequenceDiagram
     participant P as AuthZ Policy
     participant DB as Database
     C->>G: POST /orders/812/cancel + Bearer + JSON
-    G->>G: Check TLS, request routing, verify credential (nếu phụ trách)
-    alt Credential không hợp lệ
+    G->>G: Check TLS, request routing, verify credential (if responsible)
+    alt Invalid credential
         G-->>C: 401 + WWW-Authenticate
-    else Principal đáng tin
+    else Trusted principal
         G->>S: Forward request + protected identity context
         S->>DB: Load order scoped by tenant
         DB-->>S: Owner, current state, version
         S->>P: Can(principal, cancel, order, context)?
-        alt Không được quyền
+        alt Unauthorized
             P-->>S: DENY
-            S-->>C: 403 hoặc masked 404
-        else Có quyền
+            S-->>C: 403 or masked 404
+        else Authorized
             P-->>S: ALLOW
             S->>S: Validate reason, state transition
-            alt Order đã SHIPPED
+            alt Order already SHIPPED
                 S-->>C: 409 order-state-conflict
             else Order cancellable
                 S->>DB: Atomic update + version/idempotency check
@@ -1250,48 +1250,48 @@ sequenceDiagram
     end
 ```
 
-**Đọc sơ đồ:** gateway có thể xác minh credential, nhưng **Orders Service vẫn phải kiểm soát resource ownership và business state**. Nếu gateway chuyển principal qua header nội bộ, origin phải biết đó là context tin cậy, không nhận một header giả do client tự đưa vào.
+**Reading the diagram:** the gateway may verify credentials, yet **the Orders Service must still enforce resource ownership and business state**. If the gateway forwards the principal in an internal header, the origin must know it is a trusted context rather than accepting a forged header injected by a client.
 
-### 10.2. Cùng một request URL nhưng các kết quả khác nhau
+### 10.2. Same request URL, different outcomes
 
-| Request | Token/session | Quyền Alice | Order state | Response minh họa |
+| Request | Token/session | Alice's permission | Order state | Illustrative response |
 |---|---|---|---|---|
-| POST cancel order 812 | Không có | Chưa biết | Không tiết lộ | 401 |
-| POST cancel order 812 | Sai issuer/audience | Chưa được tin | Không tiết lộ | 401 |
-| POST cancel order 812 | Hợp lệ | Thiếu `orders:cancel` | Không tiết lộ | 403 |
-| POST cancel order 913 của Bob | Hợp lệ | Không sở hữu | Không tiết lộ | 404 masked |
-| POST cancel order 812 của Alice | Hợp lệ | Có | SHIPPED | 409 |
-| POST cancel order 812 của Alice | Hợp lệ | Có | NEW | 204 |
-| POST cancel order 812 của Alice | Hợp lệ | Có | NEW nhưng malformed JSON | 400 theo contract |
+| POST cancel order 812 | Absent | Unknown | Undisclosed | 401 |
+| POST cancel order 812 | Wrong issuer/audience | Untrusted | Undisclosed | 401 |
+| POST cancel order 812 | Valid | Missing `orders:cancel` | Undisclosed | 403 |
+| POST cancel Bob's order 913 | Valid | Not owner | Undisclosed | 404 masked |
+| POST cancel Alice's order 812 | Valid | Yes | SHIPPED | 409 |
+| POST cancel Alice's order 812 | Valid | Yes | NEW | 204 |
+| POST cancel Alice's order 812 | Valid | Yes | NEW but malformed JSON | 400 per contract |
 
-Thứ tự check thực tế phải cân bằng hiệu năng, việc parse request, cơ chế framework và privacy. Không phát **business state error** cho user chưa có quyền biết tài nguyên.
+Actual checking order must balance performance, request parsing, framework mechanics, and privacy. Never emit a **business state error** to a user not authorized to know about the resource.
 
-### 10.3. Policy và business state thay đổi giữa hai attempts
+### 10.3. Policy and business state changing between attempts
 
-Request đầu:
-
-```text
-10:00:00 Alice đã được cấp orders:cancel
-10:00:01 Order 812 trạng thái NEW
-10:00:02 Server commit CANCELLED, response bị mất trên mạng
-```
-
-Request lại:
+First request:
 
 ```text
-10:00:05 Client retry POST vì chưa thấy response
-10:00:06 Server thấy order đã CANCELLED
+10:00:00 Alice granted orders:cancel
+10:00:01 Order 812 in NEW state
+10:00:02 Server commits CANCELLED, response lost on network
 ```
 
-Nếu endpoint có **idempotency key ổn định**, server có thể trả kết quả đã lưu theo contract mà không tạo thêm side effect. Nếu không có, retry có thể trả 409 hoặc thực hiện tác vụ khác ngoài ý muốn.
+Retry request:
 
-**Transport uncertainty và business operation outcome không giống nhau.** Client không tự khẳng định “thao tác thất bại” chỉ vì timeout, dù bearer token có còn hiệu lực.
+```text
+10:00:05 Client retries POST after seeing no response
+10:00:06 Server sees order is already CANCELLED
+```
 
-## 11. Gateway, reverse proxy và trust boundaries
+If the endpoint uses a **stable idempotency key**, the server can return the stored result per contract without producing extra side effects. Without one, the retry may return 409 or trigger another unintended action.
 
-### 11.1. Gateway xác thực thay origin không làm mất trách nhiệm AuthZ
+**Transport uncertainty and business operation outcome are not the same.** Clients must not assert “the operation failed” merely due to a timeout, even if the bearer token remains valid.
 
-Một sơ đồ phổ biến:
+## 11. Gateways, reverse proxies, and trust boundaries
+
+### 11.1. Gateway authenticating on behalf of origin does not remove AuthZ responsibility
+
+A common topology:
 
 ```text
 Public client
@@ -1310,11 +1310,11 @@ Orders Service
 Data store
 ```
 
-**Sai lầm:** vì gateway đã verify JWT, Orders Service bỏ mọi owner/tenant check. Một token Alice hợp lệ có thể bị dùng để gọi resource Bob nếu service không kiểm tra object-level permission.
+**Mistake:** skipping all owner/tenant checks in Orders Service because the gateway already verified the JWT. A valid Alice token could be used to access Bob's resources if the service omits object-level permission checks.
 
-### 11.2. Trusted headers cần có nguồn tin cậy
+### 11.2. Trusted headers require a trusted source
 
-Client ác ý có thể gửi:
+A malicious client may send:
 
 ```http
 GET /v1/orders/913 HTTP/1.1
@@ -1325,13 +1325,13 @@ X-Tenant-ID: tenant-8
 
 ```
 
-Nếu origin tin `X-Verified-User` do client tự khai, attacker có thể bypass authorization. Gateway phải **loại bỏ/ghi đè những headers dành cho verified identity** ở trust boundary; origin chỉ tin chúng qua kênh đã bảo vệ, ví dụ mTLS nội bộ hoặc một signed context có validator đúng.
+If the origin trusts a client-supplied `X-Verified-User`, an attacker can bypass authorization. The gateway must **strip/overwrite headers reserved for verified identity** at the trust boundary; the origin trusts them only over a protected channel, such as internal mTLS or a signed context with a proper validator.
 
-**Đừng dùng sự hiện diện của header thay cho verification.**
+**Never substitute header presence for verification.**
 
-### 11.3. Forward proxy khác API gateway
+### 11.3. Forward proxy differs from API gateway
 
-Một forward proxy có thể yêu cầu:
+A forward proxy may demand:
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -1340,13 +1340,13 @@ Content-Length: 0
 
 ```
 
-Đó là kiểm tra quyền dùng **proxy network path**, không phải chính sách Order cancel. Sau khi proxy chấp nhận CONNECT và client thiết lập TLS tới origin, Orders API vẫn cần xác thực/ủy quyền riêng.
+That checks permission to use the **proxy network path**, not the Order cancel policy. After the proxy accepts CONNECT and the client establishes TLS to the origin, the Orders API still requires its own authentication/authorization.
 
-Đặc biệt, một lỗi certificate/TLS trước khi có HTTP response **không phải 401 hoặc 407**, và không nên được sửa bằng cách tắt TLS validation.
+Specifically, a certificate/TLS failure before any HTTP response **is neither 401 nor 407**, and must not be fixed by disabling TLS validation.
 
-### 11.4. Endpoint hoàn tất AuthN ở gateway nhưng lỗi do service
+### 11.4. Endpoint passes AuthN at gateway but fails in service
 
-Một request có thể đi qua gateway thành công rồi nhận:
+A request can pass through the gateway successfully and then receive:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -1355,25 +1355,25 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Conflict","status":409}
 ```
 
-Không log “JWT validation failed” cho 409, và không đổ lỗi cho gateway authentication nếu Orders Service quyết định state conflict.
+Do not log “JWT validation failed” for a 409, and do not blame gateway authentication when the Orders Service reports a state conflict.
 
-Ngược lại, nếu client nhận 401 và service controller không có log request, gateway/WAF có thể đã chặn trước origin. **Request ID/trace theo từng chặng** hữu ích hơn suy diễn từ một status.
+Conversely, if the client receives 401 and the service controller has no request log, the gateway/WAF may have blocked it upstream of the origin. **Per-hop request IDs/traces** are far more reliable than guessing from a single status code.
 
-### 11.5. Identity ở downstream
+### 11.5. Identity downstream
 
-Nếu Orders Service gọi Billing Service, nó cần xác định:
+If Orders Service calls Billing Service, it must determine:
 
-- Dùng **service identity** hay delegated user identity?
-- Token có audience cho Billing Service không?
-- Downstream có quyền riêng trên resource không?
-- Dữ liệu order/payment được chuyển có thuộc đúng tenant không?
-- Downstream có cần tự xác minh hoặc chỉ tin một protected channel có delegation policy?
+- Use **service identity** or delegated user identity?
+- Does the token carry the audience for Billing Service?
+- Does downstream have its own resource permissions?
+- Does the transferred order/payment data belong to the right tenant?
+- Must downstream verify independently or trust a protected channel with a delegation policy?
 
-Không tự forward browser cookie, access token của Orders API hoặc proxy password cho mọi downstream chỉ vì gọi nội bộ.
+Do not blindly forward browser cookies, Orders API access tokens, or proxy passwords to every downstream service simply because the call is internal.
 
-### 11.6. Đừng ghi raw credentials để điều tra lỗi nghiệp vụ
+### 11.6. Do not log raw credentials to investigate business errors
 
-Một log đủ dùng:
+A sufficient log entry:
 
 ```json
 {
@@ -1386,13 +1386,13 @@ Một log đủ dùng:
 }
 ```
 
-Không cần `Authorization`, session ID, owner email của người khác, raw JSON body hoặc stack trace. Tách audit **AuthN failure / AuthZ deny / business validation reject** bằng mã sự kiện an toàn.
+No `Authorization`, session ID, someone else's owner email, raw JSON body, or stack trace is needed. Separate audits for **AuthN failure / AuthZ deny / business validation reject** using safe event codes.
 
-## 12. Browser, CORS và CSRF: giao thức browser không cấp quyền nghiệp vụ
+## 12. Browsers, CORS, and CSRF: browser protocols do not grant business permissions
 
-### 12.1. CORS có nhiệm vụ riêng
+### 12.1. CORS has its own role
 
-Browser gửi request cross-origin:
+A browser sends a cross-origin request:
 
 ```http
 OPTIONS /v1/orders/812/cancel HTTP/1.1
@@ -1403,7 +1403,7 @@ Access-Control-Request-Headers: authorization,content-type
 
 ```
 
-Preflight thành công có thể là:
+A successful preflight may look like:
 
 ```http
 HTTP/1.1 204 No Content
@@ -1414,17 +1414,17 @@ Vary: Origin
 
 ```
 
-Điều này **chỉ cho phép browser thực hiện cross-origin request theo CORS policy**. Nó không chứng minh Alice được phép cancel order 812. POST thật vẫn phải AuthN/AuthZ/business validation.
+This **only allows the browser to make the cross-origin request under CORS policy**. It does not prove Alice is allowed to cancel order 812. The actual POST still requires AuthN/AuthZ/business validation.
 
-### 12.2. CORS error không chứng minh token sai
+### 12.2. A CORS error does not prove the token is invalid
 
-Nếu gateway trả 401/403 nhưng không có CORS headers hợp lệ, frontend có thể chỉ thấy `TypeError: Failed to fetch` và không đọc được response status. Đó có thể là **browser policy exposure issue**, không phải một HTTP 401 được script quan sát trực tiếp.
+If the gateway returns 401/403 without valid CORS headers, the frontend may only see `TypeError: Failed to fetch` and be unable to read the response status. That may be a **browser policy exposure issue**, not an HTTP 401 directly observable by script.
 
-Browser có thể cần `Access-Control-Expose-Headers: WWW-Authenticate` nếu ứng dụng được phép đọc challenge header. Nhưng **expose header không nâng quyền**.
+The browser may need `Access-Control-Expose-Headers: WWW-Authenticate` if the app is permitted to read the challenge header. Yet **exposing a header does not grant extra permissions**.
 
-### 12.3. Cookie session và CSRF
+### 12.3. Cookie sessions and CSRF
 
-Với cookie-based authentication, browser có thể tự gửi cookie:
+With cookie-based authentication, browsers can send cookies automatically:
 
 ```http
 POST /v1/orders/812/cancel HTTP/1.1
@@ -1435,31 +1435,31 @@ Content-Type: application/json
 {"reason":"Customer request"}
 ```
 
-Server cần CSRF controls thích hợp cho cookie-authenticated state-changing requests (ví dụ anti-CSRF token/Origin validation, SameSite policy theo threat model).
+The server needs appropriate CSRF controls for cookie-authenticated state-changing requests (such as anti-CSRF tokens/Origin validation and SameSite policies per the threat model).
 
-**CSRF protection khác authentication và authorization:**
+**CSRF protection differs from authentication and authorization:**
 
-- Session hợp lệ xác định principal.
-- CSRF control giúp bảo đảm request ghi không bị một site khác kích hoạt trái ý người dùng.
-- AuthZ kiểm tra Alice có quyền cancel order.
-- Business logic kiểm tra order chưa SHIPPED.
+- A valid session identifies the principal.
+- CSRF control ensures a write request is not triggered unintentionally by another site.
+- AuthZ checks whether Alice is allowed to cancel the order.
+- Business logic checks that the order is not yet SHIPPED.
 
-Không dùng CORS như cơ chế phòng CSRF duy nhất hoặc thay business state validation.
+Do not rely on CORS as the sole CSRF defense or as a replacement for business state validation.
 
-### 12.4. Frontend disable button không thực thi policy
+### 12.4. Disabling buttons in the frontend does not enforce policy
 
 ```javascript
-// Ví dụ UI giúp trải nghiệm, không phải security enforcement.
+// UI convenience example, not security enforcement.
 const canShowCancel =
   order.ownerId === currentUser.id &&
   ["NEW", "CONFIRMED"].includes(order.status);
 ```
 
-Một user có thể gọi API trực tiếp qua cURL hoặc chỉnh client state. **Server phải xác minh** ownership, token và trạng thái từ dữ liệu tin cậy trong transaction. UI chỉ là gợi ý/trải nghiệm.
+A user can call the API directly with cURL or alter client state. **The server must verify** ownership, tokens, and state from trusted data inside a transaction. The UI is merely a hint/UX aid.
 
-### 12.5. HTML login redirect không phải JSON API success
+### 12.5. An HTML login redirect is not a JSON API success
 
-Nếu cookie session hết hạn, server có thể trả:
+If a cookie session expires, the server might return:
 
 ```http
 HTTP/1.1 302 Found
@@ -1468,13 +1468,13 @@ Content-Length: 0
 
 ```
 
-Nếu fetch/HTTP client tự follow và nhận `200 text/html` từ trang login, không nên coi đó là kết quả JSON của cancel order. Với APIs, cần contract rõ về 401/redirect và client phải kiểm tra **redirect chain/Content-Type**.
+If fetch/an HTTP client automatically follows redirects and receives `200 text/html` from the login page, do not treat that as a JSON result for cancelling an order. APIs need clear contracts regarding 401/redirects, and clients must inspect **the redirect chain/Content-Type**.
 
-**Không tự phát lại POST có side effect** sau khi đăng nhập lại nếu không có idempotency/reconciliation và user intent phù hợp.
+**Do not automatically replay a POST with side effects** after re-logging in unless idempotency/reconciliation and explicit user intent are in place.
 
-## 13. Cache và conditional requests: representation không thay quyền
+## 13. Caching and conditional requests: representations do not replace permissions
 
-### 13.1. Một response riêng không được share sai principal
+### 13.1. A private response must not be shared with the wrong principal
 
 ```http
 HTTP/1.1 200 OK
@@ -1484,13 +1484,13 @@ Cache-Control: private, no-store
 {"orderId":812,"ownerId":"alice","status":"NEW"}
 ```
 
-Các cache directives ví dụ giúp giảm nguy cơ lưu representation nhạy cảm. Với request có `Authorization`, shared cache chịu hạn chế đặc biệt theo **RFC 9111**. Với Cookie hoặc custom API key, cache policy cần xét rõ key/isolation, không mặc định cache đã biết user/tenant.
+These example cache directives help reduce the risk of storing sensitive representations. For requests with `Authorization`, shared caches are subject to specific restrictions under **RFC 9111**. With Cookies or custom API keys, cache policies must explicitly design cache keys/isolation rather than assuming caches are user/tenant-aware.
 
-**Cache hit không thay AuthN/AuthZ.** Nếu CDN trả body order của Alice cho Bob chỉ vì cùng URL, đó là lỗi data isolation nghiêm trọng.
+**A cache hit does not replace AuthN/AuthZ.** If a CDN serves Alice's order body to Bob solely because of matching URLs, that is a severe data isolation flaw.
 
-### 13.2. ETag không phải permission token
+### 13.2. ETag is not a permission token
 
-Client gửi:
+A client sends:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1500,9 +1500,9 @@ If-None-Match: "order-v7"
 
 ```
 
-Server có thể trả `304 Not Modified` khi điều kiện HTTP/cache phù hợp, nhưng **phải bảo đảm caller vẫn được phép nhận representation đã cache**. Nếu token bị revoke hoặc order chuyển owner/tenant, không được bypass authorization vì ETag khớp.
+The server may return `304 Not Modified` when HTTP/cache conditions apply, yet **must ensure the caller is still authorized to receive the cached representation**. If the token was revoked or the order changed owner/tenant, authorization must never be bypassed because the ETag matched.
 
-### 13.3. If-Match không cho phép sửa một object không sở hữu
+### 13.3. If-Match does not authorize modifying an unowned object
 
 ```http
 PATCH /v1/orders/913 HTTP/1.1
@@ -1512,11 +1512,11 @@ If-Match: "order-v7"
 
 ```
 
-Một ETag đúng phiên bản order Bob **không làm Alice thành owner**. Chỉ sau AuthZ phù hợp, server mới xử lý preconditions và cập nhật business state theo contract/privacy policy.
+An ETag matching Bob's order version **does not make Alice the owner**. Only after proper AuthZ does the server evaluate preconditions and update business state per contract/privacy policy.
 
-### 13.4. Không cache lỗi 401/403 và business details sai cách
+### 13.4. Do not improperly cache 401/403 or private business details
 
-Một 401 có thể kèm:
+A 401 may carry:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1526,11 +1526,11 @@ Content-Length: 0
 
 ```
 
-`no-store` giúp cache không lưu message theo HTTP cache rules, nhưng **không tự xóa gateway/access logs**. Nếu CDN cache 401 theo URL và phục vụ lại sau khi client có token mới, client có thể refresh liên tục vô ích. Tương tự, cache business conflict chứa state riêng của một order cũng phải theo privacy/isolation policy.
+`no-store` prevents caches from storing the message under HTTP cache rules, yet **does not automatically purge gateway/access logs**. If a CDN caches a 401 by URL and serves it again after the client obtains a new token, the client may loop refreshing needlessly. Likewise, caching business conflicts containing private order state must obey privacy/isolation policies.
 
-## 14. Redirect và HTTP version: giữ ranh giới qua nhiều hop
+## 14. Redirects and HTTP versions: preserving boundaries across hops
 
-### 14.1. Redirect có thể chuyển credential sai origin
+### 14.1. Redirects can leak credentials to the wrong origin
 
 ```http
 HTTP/1.1 302 Found
@@ -1539,54 +1539,54 @@ Content-Length: 0
 
 ```
 
-Một client đang dùng Bearer token của Orders API **không được mặc định forward token** sang origin khác. Kiểm tra scheme/hostname/port, token audience, redirect count, method và request body.
+A client using an Orders API Bearer token **must not forward the token by default** to another origin. Check scheme/hostname/port, token audience, redirect count, method, and request body.
 
-Đối với `307/308`, method và body được giữ theo semantics của redirect; việc tự follow một POST có password, refresh token hoặc payment body có thể đặc biệt nguy hiểm. Với API nhạy cảm, một HTTP client có thể tắt automatic redirect để quan sát từng hop.
+For `307/308`, method and body are preserved per redirect semantics; automatically following a POST containing passwords, refresh tokens, or payment bodies can be especially dangerous. For sensitive APIs, an HTTP client can disable automatic redirects to inspect every hop.
 
-### 14.2. HTTP/1.1, HTTP/2 và HTTP/3 giữ cùng trách nhiệm
+### 14.2. HTTP/1.1, HTTP/2, and HTTP/3 preserve the same responsibilities
 
-| Thành phần | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
 | Method | `POST /... HTTP/1.1` | `:method: POST` | `:method: POST` |
-| Target | Request line/Host | `:path`, `:authority`, `:scheme` | Tương tự HTTP semantics qua QUIC |
-| Credential | `Authorization: Bearer ...` | `authorization` header field | Cùng ý nghĩa |
+| Target | Request line/Host | `:path`, `:authority`, `:scheme` | Same HTTP semantics over QUIC |
+| Credential | `Authorization: Bearer ...` | `authorization` header field | Same meaning |
 | Status | `HTTP/1.1 403 Forbidden` | `:status: 403` | `:status: 403` |
 | Body | Content-Length/chunked/close | DATA frames | HTTP/3 streams |
-| Authorization | Server application/policy | Không thay | Không thay |
-| Business invariants | Server application/DB | Không thay | Không thay |
+| Authorization | Server application/policy | Unchanged | Unchanged |
+| Business invariants | Server application/DB | Unchanged | Unchanged |
 
-HTTP/2 và HTTP/3 không có reason phrase trong wire response như HTTP/1.1. Một 401 vẫn là 401; một user có token hợp lệ vẫn không tự được quyền đọc order tenant khác.
+HTTP/2 and HTTP/3 have no reason phrase in wire responses like HTTP/1.1 does. A 401 is still a 401; a user with a valid token is still not automatically authorized to read another tenant's orders.
 
-### 14.3. Transport failure có thể không có status
+### 14.3. Transport failures can have no status
 
-Một DNS failure, TLS handshake failure, connection reset hay timeout **có thể xảy ra trước khi HTTP response hình thành**. Client không thể tự kết luận `401`, `403` hay business failure chỉ từ exception.
+A DNS failure, TLS handshake failure, connection reset, or timeout **can happen before an HTTP response is formed**. A client cannot conclude `401`, `403`, or a business failure merely from an exception.
 
-Đặc biệt với POST có side effect, nếu client đã gửi request rồi mất response, origin **có thể đã commit**. Cần idempotency key, status lookup hoặc reconciliation theo API contract trước khi retry.
+Especially for a POST with side effects, if the client already sent the request and lost the response, the origin **may have committed**. An idempotency key, status lookup, or reconciliation per the API contract is needed before retrying.
 
-### 14.4. 425 Too Early và request replay
+### 14.4. 425 Too Early and request replay
 
-HTTP 425 giúp server tránh xử lý request có nguy cơ replay do early data. Việc dùng TLS 0-RTT/early data không tự làm POST payment an toàn để phát lại. **Transport replay risk và business idempotency phải được thiết kế cùng nhau**.
+HTTP 425 helps servers avoid processing requests vulnerable to early-data replay. Using TLS 0-RTT/early data does not automatically make a payment POST safe to replay. **Transport replay risk and business idempotency must be designed together**.
 
-### 14.5. Streaming body và cleanup
+### 14.5. Streaming bodies and cleanup
 
-Một HTTP client nhận 401/403 hoặc 409 với body lớn có thể cần đọc hết hoặc đóng/hủy response stream để giải phóng connection pool/flow control. Nhưng không được dump body chứa token hoặc PII ra logs chỉ để “consume”.
+An HTTP client receiving 401/403 or 409 with a large body may need to drain or close/cancel the response stream to free connection pool/flow control capacity. Never dump bodies containing tokens or PII into logs just to “consume” them.
 
-Với `HEAD`, `204` và `304` không có response content theo semantics; client không được đợi JSON body để kết luận request hoàn tất.
+`HEAD`, `204`, and `304` have no response content per semantics; clients must not wait for a JSON body to consider the request complete.
 
-## 15. cURL: quan sát từng lớp thất bại bằng HTTP request thực hành
+## 15. cURL: observing each failure layer with hands-on HTTP requests
 
-Những URL và credential sau là **placeholder**. Chỉ thực hiện trên sandbox/endpoint được cấp phép và không dùng payment/cancel thật để thử retry.
+The following URLs and credentials are **placeholders**. Run only against authorized sandboxes/endpoints and never use real payment/cancel operations to test retries.
 
-### 15.1. Không có credential: quan sát 401
+### 15.1. No credential: observe 401
 
 ```bash
 curl --http1.1 --max-time 10 -i \
   https://api.example.test/v1/orders/812
 ```
 
-Protected API có thể trả 401 với `WWW-Authenticate: Bearer`. Đây là **authentication**; chưa cần giả định order có tồn tại hay đang ở trạng thái nào.
+A protected API can return 401 with `WWW-Authenticate: Bearer`. This is **authentication**; no assumption is made yet about whether the order exists or its state.
 
-### 15.2. Có Bearer token: GET resource
+### 15.2. With Bearer token: GET resource
 
 ```bash
 curl --http1.1 --max-time 10 \
@@ -1597,21 +1597,21 @@ curl --http1.1 --max-time 10 \
   https://api.example.test/v1/orders/812
 ```
 
-Đọc kết quả:
+Reading the result:
 
-- `200`: request GET thành công theo semantics; body có thể mang status nghiệp vụ.
-- `401`: credential không được chấp nhận; xem challenge theo contract.
-- `403`: principal không được quyền; không tự refresh token vô hạn.
-- `404`: không tồn tại hoặc bị che giấu.
-- `429`: quota/rate limit, cân nhắc Retry-After.
-- `HTTP=000` trong cURL write-out khi không có HTTP response không phải status HTTP từ server.
+- `200`: GET succeeded semantically; the body may carry a business status.
+- `401`: credential rejected; inspect the challenge per contract.
+- `403`: principal unauthorized; do not refresh tokens endlessly.
+- `404`: nonexistent or concealed.
+- `429`: quota/rate limit; consider Retry-After.
+- `HTTP=000` in cURL write-out when there is no HTTP response is not an HTTP status from the server.
 
-**Cảnh báo:** biến shell `$ACCESS_TOKEN` vẫn có thể bị mở rộng thành process arguments; không log command line, dùng secret manager/credential provider thích hợp cho production.
+**Warning:** the shell variable `$ACCESS_TOKEN` can still expand into process arguments; avoid logging command lines and use a secret manager/credential provider suited for production.
 
-### 15.3. Gửi POST cancel minh họa có idempotency key
+### 15.3. Illustrative POST cancel with an idempotency key
 
 ```bash
-# Chỉ gửi trong sandbox có operation/idempotency contract rõ.
+# Only send in a sandbox with a clear operation/idempotency contract.
 curl --http1.1 --max-time 10 -i \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H 'Content-Type: application/json' \
@@ -1621,7 +1621,7 @@ curl --http1.1 --max-time 10 -i \
   https://api.example.test/v1/orders/812/cancel
 ```
 
-Nếu nhận:
+If you receive:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -1630,9 +1630,9 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Conflict","status":409}
 ```
 
-thì lỗi có thể do order đã SHIPPED, **không phải thiếu Authorization header**. Idempotency key demo phải được thay bằng key khó đoán/duy nhất cho **mỗi logical operation** trong môi trường thật, đồng thời retry cùng operation giữ nguyên key.
+the error may be because the order is already SHIPPED, **not because the Authorization header is missing**. The demo idempotency key must be replaced with an unpredictable/unique key **per logical operation** in real environments, while retries of the same operation keep the same key.
 
-### 15.4. Thử malformed JSON trong môi trường kiểm thử
+### 15.4. Testing malformed JSON in a test environment
 
 ```bash
 curl --http1.1 --max-time 10 -i \
@@ -1642,9 +1642,9 @@ curl --http1.1 --max-time 10 -i \
   https://api.example.test/v1/orders/812/cancel
 ```
 
-Nếu service cho phép người gọi đi qua AuthN/AuthZ, JSON sai syntax có thể nhận 400. Trong môi trường production, không dùng request giả gây side effect hoặc spam validation errors; chỉ test endpoint sandbox/mocked.
+If the service permits the caller past AuthN/AuthZ, syntactically invalid JSON may return 400. In production, do not send bogus requests that trigger side effects or spam validation errors; test only against sandbox/mocked endpoints.
 
-### 15.5. Thử media type không được hỗ trợ
+### 15.5. Testing an unsupported media type
 
 ```bash
 curl --http1.1 --max-time 10 -i \
@@ -1654,9 +1654,9 @@ curl --http1.1 --max-time 10 -i \
   https://api.example.test/v1/orders/812/cancel
 ```
 
-Một API chỉ hỗ trợ JSON có thể trả 415. Đây là **representation contract**, không phải token expiry. Không cố sửa bằng cách làm mới OAuth token.
+An API supporting only JSON may return 415. This is a **representation contract**, not token expiry. Do not try to fix it by refreshing the OAuth token.
 
-### 15.6. HEAD không có response content
+### 15.6. HEAD has no response content
 
 ```bash
 curl --http1.1 --max-time 10 -I \
@@ -1664,9 +1664,9 @@ curl --http1.1 --max-time 10 -I \
   https://api.example.test/v1/orders/812
 ```
 
-`-I` gửi HEAD. Nếu response không có JSON body, đó là điều bình thường với HEAD, không phải một business validation error.
+`-I` sends HEAD. Receiving no JSON body in the response is normal for HEAD, not a business validation error.
 
-### 15.7. So sánh method được phép và quyền user
+### 15.7. Comparing allowed methods vs user permissions
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -1675,25 +1675,25 @@ Content-Length: 0
 
 ```
 
-`Allow: PATCH` nghĩa resource hỗ trợ PATCH về mặt HTTP semantics, **không có nghĩa Alice có quyền PATCH order 812**. Sau khi gửi method được hỗ trợ, server còn kiểm tra authentication, action permission và business invariants.
+`Allow: PATCH` means the resource supports PATCH under HTTP semantics, **not that Alice is permitted to PATCH order 812**. Once a supported method is sent, the server still checks authentication, action permissions, and business invariants.
 
-### 15.8. Không chia sẻ cURL verbose output có secret
+### 15.8. Do not share verbose cURL output containing secrets
 
-`curl -v`/trace có thể ghi request headers, URL, cookies hoặc body. Nếu cần phân tích:
+`curl -v`/trace can print request headers, URLs, cookies, or bodies. If analysis is needed:
 
-1. Dùng sandbox credential giả.
-2. Hạn chế full payload capture.
-3. Redact `Authorization`, `Cookie`, `Proxy-Authorization`, API key, token endpoint body và signed URLs trước khi chia sẻ.
-4. Không tắt TLS certificate verification bằng `-k`/`--insecure`.
-5. Không bật `--retry-all-errors` trên POST có side effect.
+1. Use dummy sandbox credentials.
+2. Limit full payload capture.
+3. Redact `Authorization`, `Cookie`, `Proxy-Authorization`, API keys, token endpoint bodies, and signed URLs before sharing.
+4. Never disable TLS certificate verification with `-k`/`--insecure`.
+5. Never enable `--retry-all-errors` on POSTs with side effects.
 
-**Các ví dụ dùng cú pháp shell Unix**. Với PowerShell, cú pháp environment variable và quoting khác; đừng đưa token vào URL để né lỗi shell.
+**The examples use Unix shell syntax**. In PowerShell, environment variable and quoting syntax differ; do not move tokens into URLs just to dodge shell quoting issues.
 
-## 16. JavaScript browser client: auth status khác business status
+## 16. JavaScript browser client: auth status differs from business status
 
-Một frontend có thể nhận `401`, `403`, `409` và `422` cho cùng một form. Người dùng cần thông báo và hành động **khác nhau**.
+A frontend can receive `401`, `403`, `409`, and `422` for the same form. Users need **different** messages and actions.
 
-### 16.1. Xử lý response theo status, không parse lỗi bằng chuỗi
+### 16.1. Handle responses by status, not string parsing of errors
 
 ```javascript
 async function cancelOrder(orderId, reason, accessToken, operationKey) {
@@ -1740,94 +1740,94 @@ async function cancelOrder(orderId, reason, accessToken, operationKey) {
 }
 ```
 
-**Giới hạn:**
+**Limitations:**
 
-- Ví dụ không tự refresh token và **không tự retry POST**. Muốn retry phải có idempotency contract, deadline và bảo vệ transaction.
-- Một `409` không phải credential failure; UI có thể tải lại state order rồi giải thích vì sao không hủy được.
-- `412` có thể cần re-fetch resource/ETag; không tự ghi đè thay đổi của user khác.
-- `422` có thể yêu cầu sửa form field.
-- CORS/network failure có thể khiến `fetch()` reject **không có Response**, không được tự gán thành 401.
-- Header `Idempotency-Key` phải đúng syntax/behavior của API; không mặc định mọi server hỗ trợ.
-- Không log token hoặc toàn bộ error response body nếu có nguy cơ dữ liệu riêng.
+- The example does not auto-refresh tokens and **does not auto-retry POST**. Any retry requires an idempotency contract, deadline, and transaction protection.
+- A `409` is not a credential failure; the UI can reload order state and explain why cancellation failed.
+- `412` may require re-fetching resource/ETag; do not silently overwrite another user's changes.
+- `422` may require fixing form fields.
+- A CORS/network failure can cause `fetch()` to reject **with no Response**; never blindly map that to 401.
+- The `Idempotency-Key` header must match the API's syntax/behavior; do not assume every server supports it.
+- Do not log tokens or full error response bodies if private data might be exposed.
 
-### 16.2. Cùng một thông báo “yêu cầu thất bại” không đủ
+### 16.2. A single “request failed” message is not enough
 
-| HTTP result | Hành động UI/SDK phù hợp |
+| HTTP result | Appropriate UI/SDK action |
 |---|---|
-| 401 | Hướng user tới login/reauth hoặc refresh có giới hạn theo flow |
-| 403 | Hiển thị không có quyền, không tự retry để lách |
-| 404 masked | Không tiết lộ object ẩn, điều hướng phù hợp |
-| 409 | Refresh order state, giải thích transition không còn khả dụng |
-| 412 | Hỗ trợ resolve stale state/merge, không force overwrite |
-| 422 | Đánh dấu input fields sai theo API contract |
-| 429 | Chờ có giới hạn, không đổi account/token để lách quota |
-| 503 | Có thể retry theo Retry-After/budget nếu operation an toàn |
-| Network timeout sau POST | Trạng thái thao tác có thể **chưa xác định**, cần status check/idempotency |
+| 401 | Direct user to login/reauth or bounded refresh per flow |
+| 403 | Show permission denied, do not auto-retry to bypass |
+| 404 masked | Do not reveal hidden object, navigate appropriately |
+| 409 | Refresh order state, explain transition is no longer available |
+| 412 | Help resolve stale state/merge, do not force overwrite |
+| 422 | Highlight invalid input fields per API contract |
+| 429 | Wait with bounds, do not swap accounts/tokens to bypass quota |
+| 503 | May retry per Retry-After/budget if operation is safe |
+| Network timeout after POST | Operation state may be **unknown**, requires status check/idempotency |
 
-### 16.3. Không để thông báo lỗi lộ thông tin của người khác
+### 16.3. Do not let error messages disclose someone else's data
 
-Đối với resource Bob, frontend không cần biết:
+For Bob's resource, the frontend should not learn:
 
 ```json
 {"detail":"Order exists; owner is bob@example.test; state is SHIPPED"}
 ```
 
-Server nên trả generic forbidden/not found theo privacy policy. UI có thể hiển thị “Không tìm thấy hoặc không thể truy cập”, nhưng không nên suy diễn ownership/tenant từ message riêng.
+The server should return generic forbidden/not found per privacy policy. The UI can display “Not found or inaccessible”, without inferring ownership/tenant from private error messages.
 
-### 16.4. Nếu dùng cookie thay Bearer
+### 16.4. If cookies are used instead of Bearer
 
-Với session cookie, `fetch("/v1/orders/812/cancel", {credentials: "same-origin", ...})` có thể gửi cookie tự động. Server cần CSRF controls cho state-changing requests theo threat model, đồng thời AuthN/AuthZ/business validations y như khi dùng Bearer header.
+With session cookies, `fetch("/v1/orders/812/cancel", {credentials: "same-origin", ...})` can send cookies automatically. The server needs CSRF controls for state-changing requests per the threat model, alongside AuthN/AuthZ/business validations just as with Bearer headers.
 
-Cookie `HttpOnly` hạn chế script đọc session ID, **không** ngăn một request ngoài ý muốn được browser gửi trong mọi trường hợp. Không coi “cookie đã gửi” là business consent.
+An `HttpOnly` cookie restricts script reading of the session ID, **not** automatic browser transmission in all cases. Never equate “cookie was sent” with business consent.
 
-## 17. Ma trận kiểm thử ranh giới giữa authentication và nghiệp vụ
+## 17. Test matrix for the boundary between authentication and business logic
 
-Một bài test integration tốt không chỉ kiểm tra “Bearer token hợp lệ thì 200”. Cần xác nhận **không rò dữ liệu, không bypass authorization và không bỏ qua invariant khi state thay đổi**.
+A good integration test does more than verify “valid Bearer token yields 200”. It verifies **no data leakage, no authorization bypass, and no invariant skipped when state changes**.
 
-| Tình huống | Lớp phải nhận diện | Kết quả mong đợi |
+| Scenario | Layer that must catch it | Expected outcome |
 |---|---|---|
-| Thiếu Bearer token | Authentication | 401 + challenge theo contract |
-| Token hết hạn | Authentication | 401; không trả business details |
-| JWT sai issuer/audience | Authentication | Từ chối; không tin claims |
-| OIDC ID token gửi tới Orders API | Authentication/token purpose | Từ chối token sai purpose/audience |
-| Token hợp lệ `orders:read` dùng cancel | Authorization | 403 hoặc policy response phù hợp |
-| Alice xem order Bob cùng tenant | Object authorization | 403/masked 404; không rò data |
-| Alice xem order tenant khác | Tenant isolation | 403/masked 404 |
-| Client khai `X-Verified-User: admin` | Trust boundary | Gateway strip/overwrite; không nâng quyền |
-| Alice cancel order NEW của mình | AuthN+AuthZ+business | Thành công; state thay đổi đúng một lần |
-| Alice cancel order SHIPPED của mình | Business state | 409 theo contract |
-| Alice cancel order Bob đang SHIPPED | AuthZ/privacy | Không trả 409 để lộ state của Bob |
-| Amount âm với token và scope hợp lệ | Business input | 422 hoặc validation status đã định |
-| Malformed JSON | Representation parsing | 400 theo contract; không thực hiện action |
-| XML gửi tới endpoint chỉ nhận JSON | Content negotiation/media | 415, không đổi credential |
-| Method PUT không hỗ trợ | HTTP routing | 405 + Allow theo HTTP semantics, với privacy policy |
-| `If-Match` stale | Precondition/concurrency | 412, không tự force overwrite |
-| Thiếu precondition bắt buộc | HTTP precondition policy | Có thể 428 |
-| Hai requests cancel đồng thời | Concurrency/business | Atomic update, không double side effect |
-| POST payment timeout sau commit | Transport/business | Outcome không chắc; dùng idempotency/status lookup |
-| Retry với idempotency key mới | Business operation identity | Phát hiện rủi ro tạo operation thứ hai |
-| Key cũ nhưng body khác | Idempotency contract | Không silently trộn hai intents |
-| Token hợp lệ nhưng quota hết | Rate-limit | 429; không cấp thêm quyền/đổi token để lách |
-| Gateway 401, origin không thấy request | Ingress/AuthN | Chẩn đoán đúng tầng, không đổ lỗi controller |
-| Forward proxy trả 407 | Proxy authentication | Không gửi origin Bearer token tới proxy |
-| TLS certificate failure | Transport | Không có HTTP status đáng tin; không tắt validation |
-| Preflight OPTIONS 204 | CORS | POST thật vẫn AuthN/AuthZ/business |
-| Cookie session hợp lệ nhưng thiếu CSRF | CSRF | Chặn theo CSRF policy, không coi cookie đủ bảo vệ |
-| Redirect cross-origin | Credential forwarding | Không leak token/body sang host lạ |
-| Cache có order của Alice, Bob GET cùng URI | Cache isolation | Bob không nhận body riêng của Alice |
-| ETag khớp nhưng user đã bị revoke | AuthN/AuthZ + cache | Không bypass permission bằng 304 |
-| HEAD response không có content | HTTP message semantics | Không parse JSON body |
-| 204 response không có content | HTTP message semantics | Success action có thể không cần body |
-| 202 job queued | Async business workflow | Không tuyên bố tác vụ đã hoàn tất |
-| Service trả 409 problem+json | Business conflict | Client giữ status và machine-readable code |
-| Framework trả HTML 403 | Representation handling | Đọc Content-Type thực, không ép JSON |
-| HTTP/2 `:status: 401` | Protocol version | AuthN semantics không đổi |
-| HTTP/3 connection reset | Transport | Không tự biến thành 401/403/409 |
-| Auth middleware log raw token | Logging/security | Redact credential, giữ request ID và reason code an toàn |
+| Missing Bearer token | Authentication | 401 + challenge per contract |
+| Expired token | Authentication | 401; no business details returned |
+| JWT with wrong issuer/audience | Authentication | Rejected; claims untrusted |
+| OIDC ID token sent to Orders API | Authentication/token purpose | Rejected for wrong token purpose/audience |
+| Valid `orders:read` token used to cancel | Authorization | 403 or appropriate policy response |
+| Alice views Bob's order in same tenant | Object authorization | 403/masked 404; no data leaked |
+| Alice views order in another tenant | Tenant isolation | 403/masked 404 |
+| Client supplies `X-Verified-User: admin` | Trust boundary | Gateway strips/overwrites; no privilege escalation |
+| Alice cancels her own NEW order | AuthN+AuthZ+business | Succeeds; state changes once |
+| Alice cancels her own SHIPPED order | Business state | 409 per contract |
+| Alice cancels Bob's SHIPPED order | AuthZ/privacy | Do not return 409 revealing Bob's state |
+| Negative amount with valid token and scope | Business input | 422 or defined validation status |
+| Malformed JSON | Representation parsing | 400 per contract; action not run |
+| XML sent to JSON-only endpoint | Content negotiation/media | 415, do not rotate credential |
+| Unsupported PUT method | HTTP routing | 405 + Allow per HTTP semantics, with privacy policy |
+| Stale `If-Match` | Precondition/concurrency | 412, no forced overwrite |
+| Missing required precondition | HTTP precondition policy | Possibly 428 |
+| Two concurrent cancel requests | Concurrency/business | Atomic update, no double side effect |
+| Payment POST times out after commit | Transport/business | Uncertain outcome; use idempotency/status lookup |
+| Retry with new idempotency key | Business operation identity | Detect risk of creating second operation |
+| Same key with different body | Idempotency contract | Do not silently mix two intents |
+| Valid token but quota exhausted | Rate-limit | 429; do not grant extra rights/swap tokens |
+| Gateway 401, origin never sees request | Ingress/AuthN | Diagnose at right tier, do not blame controller |
+| Forward proxy returns 407 | Proxy authentication | Do not send origin Bearer token to proxy |
+| TLS certificate failure | Transport | No trustworthy HTTP status; do not disable validation |
+| Preflight OPTIONS 204 | CORS | Actual POST still runs AuthN/AuthZ/business |
+| Valid cookie session but missing CSRF | CSRF | Blocked per CSRF policy, cookie alone is insufficient |
+| Cross-origin redirect | Credential forwarding | Do not leak token/body to foreign host |
+| Cache holds Alice's order, Bob GETs same URI | Cache isolation | Bob never receives Alice's private body |
+| ETag matches but user was revoked | AuthN/AuthZ + cache | No permission bypass via 304 |
+| HEAD response has no content | HTTP message semantics | Do not parse JSON body |
+| 204 response has no content | HTTP message semantics | Success action need not include body |
+| 202 job queued | Async business workflow | Do not declare task completed |
+| Service returns 409 problem+json | Business conflict | Client preserves status and machine-readable code |
+| Framework returns HTML 403 | Representation handling | Inspect actual Content-Type, do not force JSON |
+| HTTP/2 reports `:status: 401` | Protocol version | AuthN semantics unchanged |
+| HTTP/3 connection reset | Transport | Do not turn into 401/403/409 |
+| Auth middleware logs raw token | Logging/security | Redact credential, keep safe request ID and reason code |
 
-### 17.1. Kiểm thử phân biệt 401 → 403 → 409
+### 17.1. Testing 401 → 403 → 409 distinction
 
-Một suite có thể mô phỏng cùng endpoint:
+A suite can exercise the same endpoint:
 
 ```text
 POST /v1/orders/812/cancel
@@ -1855,9 +1855,9 @@ Case 4:
   -> state becomes CANCELLED exactly once
 ```
 
-Chỉ sau khi kiểm tra **cả quyền và trạng thái**, endpoint mới được thay order. Test từng case phải xác nhận **side effects không xảy ra** khi request bị từ chối.
+Only after verifying **both permission and state** may the endpoint mutate the order. Every case test must verify **no side effects occur** when a request is rejected.
 
-### 17.2. Kiểm thử không lộ business state của resource người khác
+### 17.2. Testing non-disclosure of another user's resource state
 
 ```text
 Bob order 913: state = NEW
@@ -1871,9 +1871,9 @@ Expected:
   no owner email, internal status, price or tenant in error
 ```
 
-Lưu ý rằng timing/cache differences cũng có thể trở thành kênh rò rỉ; mức cần kiểm soát phụ thuộc threat model và tính nhạy cảm của tài nguyên.
+Note that timing/cache differences can also become leak channels; the required rigor depends on the threat model and resource sensitivity.
 
-### 17.3. Kiểm thử race giữa quyền và trạng thái
+### 17.3. Testing races between permissions and state
 
 ```text
 Thread A reads order NEW; checks Alice can cancel.
@@ -1885,25 +1885,25 @@ Expected:
   no SHIPPED -> CANCELLED transition unless policy explicitly allows
 ```
 
-Không chỉ test phương thức đơn luồng. Database transactions, conditional update và idempotency phải giữ invariant khi nhiều requests hợp lệ chạy đồng thời.
+Do not test only single-threaded methods. Database transactions, conditional updates, and idempotency must uphold invariants when multiple valid requests execute concurrently.
 
-### 17.4. Kiểm thử response content và headers
+### 17.4. Testing response content and headers
 
-| Test | Điều cần xác nhận |
+| Test | What to confirm |
 |---|---|
-| 401 | Có `WWW-Authenticate` challenge áp dụng, không lộ raw token |
-| 403 | Không lộ owner/tenant fields, đúng policy |
-| 409 | Có business code ổn định, không nhầm `invalid_token` |
-| 422 | Thông báo input lỗi đủ dùng nhưng không lộ private data |
-| 405 | `Allow` phù hợp; không coi supported method là quyền user |
-| 202 | Có cách tra trạng thái job theo contract; status job cần auth |
-| 204/HEAD/304 | Không ép parse response body không tồn tại |
-| 429 | Có thể `Retry-After` hợp lệ, không leak API key |
-| 503/504 | Không tự tuyên bố side effect chưa xảy ra |
+| 401 | Applicable `WWW-Authenticate` challenge present, no raw token leaked |
+| 403 | No owner/tenant fields leaked, matches policy |
+| 409 | Stable business code present, not confused with `invalid_token` |
+| 422 | Input error message helpful without exposing private data |
+| 405 | Appropriate `Allow`; supported method not treated as user permission |
+| 202 | Way to poll job status per contract; job status requires auth |
+| 204/HEAD/304 | Never forces parsing a nonexistent response body |
+| 429 | Valid `Retry-After` if present, no API key leak |
+| 503/504 | Does not claim no side effects occurred |
 
-### 17.5. Kiểm thử metadata giữa các tầng
+### 17.5. Testing metadata across layers
 
-Gateway có thể cung cấp:
+A gateway may provide:
 
 ```text
 requestId=req-9f31
@@ -1912,11 +1912,11 @@ tenantId=tenant-7
 authResult=accepted
 ```
 
-Orders Service phải xác định những fields đó **do trusted component cung cấp**, không do Internet client tự khai. Audit nên ghi **policy decision, route template, status, request ID** chứ không ghi raw Authorization/Cookie.
+Orders Service must verify those fields **came from a trusted component**, not self-declared by an Internet client. Audits should record **policy decision, route template, status, request ID** rather than raw Authorization/Cookie values.
 
-## 18. Bài tập tình huống: lớp nào thực sự chịu trách nhiệm?
+## 18. Scenario exercises: which layer is actually responsible?
 
-### A — Có header Bearer nhưng chưa verify
+### A — Bearer header present but unverified
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1925,29 +1925,29 @@ Authorization: Bearer <ARBITRARY_BYTES>
 
 ```
 
-**Hỏi:** Chỉ vì header đúng cấu trúc, client đã được xác thực và có quyền đọc order chưa?
+**Question:** Just because the header is well-formed, is the client already authenticated and authorized to read the order?
 
-### B — Token hợp lệ nhưng order người khác
+### B — Valid token but someone else's order
 
 ```text
-JWT Alice có signature/issuer/audience/exp hợp lệ.
+Alice's JWT has valid signature/issuer/audience/exp.
 Scope = orders:read.
-GET /v1/orders/913 thuộc Bob -> 200, trả JSON của Bob.
+GET /v1/orders/913 belonging to Bob -> 200, returns Bob's JSON.
 ```
 
-**Hỏi:** Hệ thống đang thiếu kiểm tra lớp nào?
+**Question:** Which layer's check is the system missing?
 
-### C — Đủ quyền cancel nhưng order đã giao
+### C — Authorized to cancel but order already shipped
 
 ```text
-Alice có orders:cancel và sở hữu order 812.
-Order 812 ở trạng thái SHIPPED.
-Client gửi POST /orders/812/cancel.
+Alice has orders:cancel and owns order 812.
+Order 812 is in SHIPPED state.
+Client sends POST /orders/812/cancel.
 ```
 
-**Hỏi:** Có nên trả 401 vì không thể hủy không? Response nào có thể phù hợp?
+**Question:** Should 401 be returned because it cannot be cancelled? What response may be appropriate?
 
-### D — Thiếu scope cancel
+### D — Missing cancel scope
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -1956,9 +1956,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Refresh cùng token/scope có tự làm order cancellable không?
+**Question:** Will refreshing the same token/scope automatically make the order cancellable?
 
-### E — JSON sai cú pháp
+### E — Malformed JSON syntax
 
 ```http
 POST /v1/orders/812/cancel HTTP/1.1
@@ -1967,9 +1967,9 @@ Content-Type: application/json
 {"reason":
 ```
 
-**Hỏi:** Đây là lỗi authentication, permission, syntax hay business state?
+**Question:** Is this an authentication, permission, syntax, or business state error?
 
-### F — Amount âm nhưng credential hợp lệ
+### F — Negative amount with valid credentials
 
 ```http
 POST /v1/payments HTTP/1.1
@@ -1979,9 +1979,9 @@ Content-Type: application/json
 {"orderId":812,"amount":-1000,"currency":"VND"}
 ```
 
-**Hỏi:** Lỗi thuộc kiểm tra nào? Vì sao không nên trả `401`?
+**Question:** Which check does this violate? Why should `401` not be returned?
 
-### G — JSON hợp lệ nhưng Content-Type sai
+### G — Valid JSON but wrong Content-Type
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -1990,35 +1990,35 @@ Content-Type: application/xml
 {"items":[1,2]}
 ```
 
-**Hỏi:** Một API chỉ hỗ trợ JSON nên nhìn vào lớp gì, có thể trả mã nào?
+**Question:** What layer should a JSON-only API look at, and which code may it return?
 
-### H — User tự khai tenant
+### H — User self-declares tenant
 
 ```json
 {"tenantId":"tenant-8","ownerId":"bob","status":"NEW"}
 ```
 
-**Hỏi:** Server có thể tin các trường này để cho Alice hủy order Bob không?
+**Question:** Can the server trust these fields to let Alice cancel Bob's order?
 
-### I — Gateway xác minh JWT rồi bỏ check owner
+### I — Gateway verifies JWT then skips owner check
 
 ```text
 API Gateway verifies token Alice -> PASS.
 Orders Service reads order 913 by ID, skips tenant/owner check.
 ```
 
-**Hỏi:** Việc JWT được xác minh ở gateway có đủ không?
+**Question:** Is JWT verification at the gateway sufficient?
 
-### J — Reverse proxy tin X-Verified-User
+### J — Reverse proxy trusts X-Verified-User
 
 ```http
 X-Verified-User: admin
 X-Tenant-ID: tenant-8
 ```
 
-**Hỏi:** Điều gì nguy hiểm nếu client công khai có thể tự gửi các headers này?
+**Question:** What is dangerous if public clients can send these headers themselves?
 
-### K — HTTP 405 với Allow: PATCH
+### K — HTTP 405 with Allow: PATCH
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -2027,9 +2027,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** `Allow: PATCH` có nghĩa mọi user đều được quyền PATCH resource không?
+**Question:** Does `Allow: PATCH` mean every user is authorized to PATCH the resource?
 
-### L — ETag đúng nhưng Alice không sở hữu object
+### L — Matching ETag but Alice does not own the object
 
 ```http
 PATCH /v1/orders/913 HTTP/1.1
@@ -2038,9 +2038,9 @@ If-Match: "order-v7"
 
 ```
 
-**Hỏi:** ETag đúng có thay authorization không?
+**Question:** Does a matching ETag replace authorization?
 
-### M — If-Match sai sau update của user khác
+### M — Mismatched If-Match after another user's update
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -2048,9 +2048,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Có phải vì token hết hạn? Cần giải quyết điều gì?
+**Question:** Is this because the token expired? What needs to be resolved?
 
-### N — Token đúng, job chưa hoàn tất
+### N — Valid token, job not yet completed
 
 ```http
 HTTP/1.1 202 Accepted
@@ -2060,9 +2060,9 @@ Content-Type: application/json
 {"jobId":"job-102","state":"QUEUED"}
 ```
 
-**Hỏi:** Có được kết luận payment đã được xử lý thành công cuối cùng không?
+**Question:** Can you conclude the payment has reached final completion?
 
-### O — GET trả 200 với PENDING
+### O — GET returns 200 with PENDING
 
 ```http
 HTTP/1.1 200 OK
@@ -2071,19 +2071,19 @@ Content-Type: application/json
 {"paymentStatus":"PENDING"}
 ```
 
-**Hỏi:** 200 có nghĩa payment đã SETTLED không?
+**Question:** Does 200 mean the payment is SETTLED?
 
-### P — Client gửi lại POST sau timeout
+### P — Client resends POST after timeout
 
 ```text
-POST /payments đã tới origin.
-Origin có thể đã commit.
-Client không nhận response vì 504 gateway timeout.
+POST /payments reached the origin.
+Origin may have committed.
+Client received no response due to 504 gateway timeout.
 ```
 
-**Hỏi:** Lấy access token mới có đảm bảo retry POST không tạo trùng không?
+**Question:** Does fetching a new access token guarantee retrying the POST will not create a duplicate?
 
-### Q — Idempotency key đổi mỗi attempt
+### Q — Idempotency key changes on every attempt
 
 ```text
 Attempt 1: Idempotency-Key K1
@@ -2091,9 +2091,9 @@ Attempt 2: Idempotency-Key K2
 Same payment payload
 ```
 
-**Hỏi:** Retry có còn là cùng logical operation với server không?
+**Question:** Is the retry still the same logical operation to the server?
 
-### R — CORS preflight thành công
+### R — CORS preflight succeeds
 
 ```http
 HTTP/1.1 204 No Content
@@ -2103,18 +2103,18 @@ Access-Control-Allow-Headers: Authorization
 
 ```
 
-**Hỏi:** Điều này có cấp quyền cancel order cho Alice chưa?
+**Question:** Has this granted Alice permission to cancel the order?
 
-### S — Cookie hợp lệ nhưng thiếu CSRF control
+### S — Valid cookie but missing CSRF control
 
 ```text
-Browser tự gửi __Host-session cookie trên state-changing request.
-Server chỉ kiểm tra session còn hạn, không có CSRF protection.
+Browser automatically sends __Host-session cookie on state-changing request.
+Server only checks session expiry, no CSRF protection.
 ```
 
-**Hỏi:** Có rủi ro gì? Điều đó khác ownership check như thế nào?
+**Question:** What is the risk? How does it differ from an ownership check?
 
-### T — Proxy trả 407 trước origin
+### T — Proxy returns 407 before origin
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -2123,9 +2123,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Có nên đổi Orders API Bearer token để khắc phục không?
+**Question:** Should you rotate the Orders API Bearer token to resolve this?
 
-### U — Proxy thành công, origin trả 401
+### U — Proxy succeeds, origin returns 401
 
 ```text
 CONNECT -> 200 Connection Established
@@ -2133,18 +2133,18 @@ TLS to Orders API -> success
 GET /orders/812 -> 401 + WWW-Authenticate: Bearer
 ```
 
-**Hỏi:** Credential nào cần kiểm tra ở giai đoạn cuối?
+**Question:** Which credential needs checking at the final stage?
 
-### V — Shared cache lộ order Alice
+### V — Shared cache leaks Alice's order
 
 ```text
-Alice GET /orders/812 -> cache lưu body.
-Bob GET cùng URI -> nhận JSON của Alice do CDN cache sai.
+Alice GET /orders/812 -> cache stores body.
+Bob GET same URI -> receives Alice's JSON due to misconfigured CDN cache.
 ```
 
-**Hỏi:** Đây là lỗi business state hay authorization/cache isolation?
+**Question:** Is this a business state bug or an authorization/cache isolation bug?
 
-### W — ETag khớp nhưng token đã revoke
+### W — ETag matches but token was revoked
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -2153,9 +2153,9 @@ If-None-Match: "order-v7"
 
 ```
 
-**Hỏi:** Có thể trả 304 và dùng body cache mà không xét token không?
+**Question:** Can the server return 304 and reuse the cached body without checking the token?
 
-### X — API trả 200 cho mọi failure
+### X — API returns 200 for every failure
 
 ```http
 HTTP/1.1 200 OK
@@ -2164,9 +2164,9 @@ Content-Type: application/json
 {"success":false,"error":"AUTH_REQUIRED"}
 ```
 
-**Hỏi:** Vì sao cách biểu diễn này dễ gây sai trong HTTP clients/monitoring?
+**Question:** Why does this representation easily break HTTP clients/monitoring?
 
-### Y — Body có trường status: 401 nhưng HTTP 409
+### Y — Body has status: 401 but HTTP 409
 
 ```http
 HTTP/1.1 409 Conflict
@@ -2175,9 +2175,9 @@ Content-Type: application/problem+json
 {"title":"Conflict","status":401}
 ```
 
-**Hỏi:** Client nên lấy nguồn status nào làm chính?
+**Question:** Which status source should the client treat as primary?
 
-### Z — HTML error dù Accept JSON
+### Z — HTML error despite Accept JSON
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -2186,28 +2186,28 @@ Content-Type: text/html
 <html><body>Denied by gateway</body></html>
 ```
 
-**Hỏi:** Có nên parse body như Problem Details không?
+**Question:** Should the body be parsed as Problem Details?
 
-### AA — Header Authorization bị log khi business error
+### AA — Authorization header logged on business error
 
 ```text
 WARN order cancel conflict status=409
 Authorization: Bearer <TOKEN>
 ```
 
-**Hỏi:** Những metadata nào đủ để audit mà không làm lộ credential?
+**Question:** Which metadata suffices for auditing without leaking credentials?
 
 ### AB — Step-up authentication
 
 ```text
-Alice có token hợp lệ và sở hữu tài khoản.
-Action đổi thông tin ngân hàng cần MFA gần đây.
-MFA requirement chưa thỏa.
+Alice has a valid token and owns the account.
+Action to change bank details requires recent MFA.
+MFA requirement is not satisfied.
 ```
 
-**Hỏi:** Authentication thành công ban đầu có đồng nghĩa đủ mức đảm bảo cho action không?
+**Question:** Does initial successful authentication mean sufficient assurance for the action?
 
-### AC — HTTP/2 báo :status 403
+### AC — HTTP/2 reports :status 403
 
 ```text
 :method: PATCH
@@ -2215,36 +2215,36 @@ MFA requirement chưa thỏa.
 :status: 403
 ```
 
-**Hỏi:** HTTP/2 có thay ý nghĩa authorization của 403 không?
+**Question:** Does HTTP/2 change the authorization meaning of 403?
 
-### AD — TLS handshake thất bại
+### AD — TLS handshake fails
 
 ```text
-Client gặp SSLHandshakeException trước khi nhận headers.
-Không có HTTP response từ origin.
+Client hits SSLHandshakeException before receiving headers.
+No HTTP response from origin.
 ```
 
-**Hỏi:** Có thể gán đây là HTTP 401 hay business 409 không?
+**Question:** Can this be classified as HTTP 401 or business 409?
 
-### AE — Frontend đã disable nút Cancel
+### AE — Frontend disabled the Cancel button
 
 ```javascript
 const disabled = order.status === "SHIPPED";
 ```
 
-**Hỏi:** Điều này có khiến server không cần kiểm tra lại business state không?
+**Question:** Does this relieve the server from re-checking business state?
 
 ### AF — Concurrent state change
 
 ```text
-Request A đọc order NEW.
-Request B ship order và commit SHIPPED.
-Request A cancel dựa trên state cũ.
+Request A reads order NEW.
+Request B ships order and commits SHIPPED.
+Request A cancels based on stale state.
 ```
 
-**Hỏi:** Cần cơ chế nào ngoài auth middleware?
+**Question:** What mechanism is needed beyond auth middleware?
 
-### AG — 403 khi resource owner khác
+### AG — 403 disclosing a different resource owner
 
 ```json
 {
@@ -2252,9 +2252,9 @@ Request A cancel dựa trên state cũ.
 }
 ```
 
-**Hỏi:** Vì sao response này có thể không an toàn dù status 403 đúng?
+**Question:** Why can this response be unsafe even though status 403 is right?
 
-### AH — User gửi role trong JSON body
+### AH — User sends role in JSON body
 
 ```json
 {
@@ -2264,9 +2264,9 @@ Request A cancel dựa trên state cũ.
 }
 ```
 
-**Hỏi:** Các fields này có đủ chứng minh quyền không?
+**Question:** Are these fields enough to prove authorization?
 
-### AI — GET được quyền nhưng trả field quá mức
+### AI — Authorized GET returns excessive fields
 
 ```json
 {
@@ -2277,19 +2277,19 @@ Request A cancel dựa trên state cũ.
 }
 ```
 
-**Hỏi:** Lớp policy nào phải bảo vệ các trường chỉ dành cho hệ thống nội bộ?
+**Question:** Which policy layer must protect internal-only fields?
 
-### AJ — Business conflict sau token refresh
+### AJ — Business conflict after token refresh
 
 ```text
-GET /orders/812 -> 401 do access token expired.
-Client refresh hợp lệ, GET -> 200.
-POST /orders/812/cancel -> 409 do order đã SHIPPED.
+GET /orders/812 -> 401 due to expired access token.
+Client refreshes validly, GET -> 200.
+POST /orders/812/cancel -> 409 because order already SHIPPED.
 ```
 
-**Hỏi:** Có nên tiếp tục refresh token tới khi cancel trả 204 không?
+**Question:** Should the client keep refreshing the token until cancel returns 204?
 
-### AK — Server yêu cầu If-Match
+### AK — Server requires If-Match
 
 ```http
 HTTP/1.1 428 Precondition Required
@@ -2298,9 +2298,9 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Precondition Required","status":428}
 ```
 
-**Hỏi:** Client nên xử lý bằng cách đổi credential hay gửi conditional request hợp lệ?
+**Question:** Should the client respond by swapping credentials or sending a valid conditional request?
 
-### AL — 429 do quota
+### AL — 429 due to quota
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -2309,9 +2309,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Có nên chuyển sang token của tài khoản khác để tiếp tục gọi ngay không?
+**Question:** Should the client switch to another account's token to continue calling immediately?
 
-### AM — 405 có header Allow
+### AM — 405 with Allow header
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -2320,9 +2320,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Một client nhận `405` khi gửi POST có nên tự gửi GET và coi thao tác ghi thành công không?
+**Question:** Should a client receiving `405` on POST automatically send GET and treat the write operation as succeeded?
 
-### AN — API trả Location sau 201
+### AN — API returns Location after 201
 
 ```http
 HTTP/1.1 201 Created
@@ -2332,9 +2332,9 @@ Content-Type: application/json
 {"orderId":813,"status":"NEW"}
 ```
 
-**Hỏi:** Client có thể dùng Location để truy cập order mới mà bỏ xác thực/authorization không?
+**Question:** Can the client use Location to access the new order while skipping authentication/authorization?
 
-### AO — HTTP 200 nhưng payment pending
+### AO — HTTP 200 but payment pending
 
 ```http
 HTTP/1.1 200 OK
@@ -2343,151 +2343,151 @@ Content-Type: application/json
 {"paymentId":"p-102","paymentStatus":"PENDING"}
 ```
 
-**Hỏi:** Business process đã hoàn tất chưa, và client nên làm gì?
+**Question:** Has the business process finished, and what should the client do?
 
-### Đáp án và giải thích
+### Answers and explanations
 
-1. **A:** Chưa. Header chỉ là nơi **truyền credential**; server phải xác minh token signature/issuer/audience/time/purpose và sau đó AuthZ resource.
-2. **B:** Thiếu **object-level authorization/BOLA/IDOR**. JWT hợp lệ với scope `orders:read` không cho Alice đọc order của Bob.
-3. **C:** Không nên trả 401 khi token hợp lệ và Alice có quyền. Đây là **business state conflict**; API có thể dùng 409 theo contract.
-4. **D:** Không. `403 insufficient_scope` là **authorization failure**. Refresh cùng scope không tự cấp quyền; phải qua policy/authorization flow được phép.
-5. **E:** Body **JSON malformed** nên thuộc parsing/representation, có thể 400. Không đánh đồng với thiếu credential hoặc order state.
-6. **F:** Vi phạm business input rule `amount>0`; có thể 422 theo contract. Trả 401 sẽ khiến client cố làm mới token vô ích.
-7. **G:** Media type không khớp contract; có thể **415 Unsupported Media Type**. Cần sửa Content-Type/representation thực.
-8. **H:** Không. `tenantId`, `ownerId` và `status` từ body do client kiểm soát; server phải lấy từ storage/trusted identity và xác minh quyền.
-9. **I:** Không. Gateway AuthN chỉ tạo principal đáng tin; Orders Service vẫn cần owner/tenant/action policy và business validation.
-10. **J:** Client có thể giả identity nếu gateway không strip/overwrite; origin chỉ được tin verified context qua protected trust boundary.
-11. **K:** Không. `Allow` liệt kê methods được resource hỗ trợ, không phải methods user nào cũng được quyền gọi.
-12. **L:** Không. ETag là điều kiện phiên bản representation, không cấp quyền. Alice phải được authorize đối với order 913 trước khi sửa.
-13. **M:** Không nhất thiết. `412` là precondition failure, có thể do ETag stale. Re-read/resolve conflict theo contract, không refresh token vô hạn.
-14. **N:** Chưa. `202 Accepted` nghĩa request đã được nhận để xử lý, có thể chưa hoàn tất. Theo dõi job/status theo contract và kiểm soát quyền đọc job.
-15. **O:** Không. HTTP GET thành công trong **việc đọc representation**; trường `paymentStatus=PENDING` nói quy trình vẫn chờ.
-16. **P:** Không. Access token mới chỉ giải quyết AuthN; POST trước **có thể đã commit**. Cần stable idempotency key, status lookup/reconciliation.
-17. **Q:** Với provider hỗ trợ idempotency, key khác có thể được xem là **operation mới**. Retry logical operation cần cùng key và payload theo contract.
-18. **R:** Không. 204 của CORS preflight chỉ cho phép browser gửi POST cross-origin, không cấp quyền trên order; POST thật vẫn cần AuthN/AuthZ/business.
-19. **S:** Có CSRF risk với cookie được gửi tự động. CSRF kiểm tra request ghi có chủ ý, ownership kiểm tra user có quyền với order; cả hai cần được thực thi.
-20. **T:** Không. `407` là proxy authentication; dùng đúng proxy credential qua `Proxy-Authorization`, không gửi Orders API access token cho proxy.
-21. **U:** Cần kiểm tra **origin access token/session** theo `WWW-Authenticate`; CONNECT 200 chứng minh proxy tunnel đã mở, không xác thực API.
-22. **V:** Đây là lỗi **authorization-aware cache/data isolation**. Cache không được phục vụ body Alice cho Bob chỉ vì cùng URI.
-23. **W:** Không. `If-None-Match`/ETag không bypass authentication/authorization; token revoke phải bị từ chối trước khi cho dùng private cache.
-24. **X:** Dễ phá HTTP semantics, khiến SDK không nhận challenge, metrics báo success và cache/retry xử lý sai. Protected resource thiếu credential nên dùng 401/challenge đúng.
-25. **Y:** **HTTP status 409** là authoritative cho response nhận được; `status` trong Problem Details là advisory và body đang không nhất quán, cần xử lý theo contract.
-26. **Z:** Không. Content-Type thực là `text/html`, có thể do gateway tạo. Đọc status/Content-Type trước khi parse, không ép thành Problem Details.
-27. **AA:** Ghi route template, status 409, business reason code an toàn, request ID/duration, không ghi Bearer token, cookie, raw query hay body nhạy cảm.
-28. **AB:** Không. Step-up/MFA là điều kiện assurance của action; phải xác minh mức độ/thời điểm authentication theo issuer policy, rồi vẫn xét ownership và business.
-29. **AC:** Không. HTTP/2 biểu diễn status qua `:status: 403`, giữ nguyên semantics; không có reason phrase HTTP/1.1 trên wire.
-30. **AD:** Không. TLS handshake failure là lỗi transport trước HTTP response; không gán status chưa từng nhận hoặc tắt certificate validation.
-31. **AE:** Không. UI chỉ cải thiện trải nghiệm. Server phải enforce state và quyền từ dữ liệu tin cậy, vì client/đối tượng có thể thay đổi.
-32. **AF:** Cần transaction/optimistic locking/conditional update hoặc cơ chế concurrency phù hợp để giữ business invariant tại lúc ghi, không chỉ check ở đầu request.
-33. **AG:** Có thể lộ chủ sở hữu, email và sự tồn tại của order ngoài quyền Alice. Trả generic 403 hoặc masked 404 theo threat model.
-34. **AH:** Không. Role/action/userId từ body là dữ liệu client tự khai; cần principal đã verify và authorization policy tại server.
-35. **AI:** **Field-level authorization/data minimization** cần bảo vệ các fields nhạy cảm, không tự serialize toàn bộ entity chỉ vì user được GET order.
-36. **AJ:** Không. `409` cho biết business state conflict; token mới không làm order SHIPPED trở lại NEW. Dừng refresh và xử lý đúng rule.
-37. **AK:** Client nên lấy version/ETag và gửi conditional request hợp lệ theo policy; 428 không phải credential expiry.
-38. **AL:** Không đổi tài khoản/token để lách quota. Áp dụng rate policy, Retry-After, backoff/deadline và kiểm soát số attempts.
-39. **AM:** Không. 405 nói POST không được resource hỗ trợ; chuyển sang GET không thực hiện một action ghi. Sửa API usage/contract.
-40. **AN:** Không. `201 Created` và `Location` chỉ giúp định vị resource; GET tiếp theo vẫn phải AuthN/AuthZ nếu resource bảo vệ.
-41. **AO:** Chưa chắc. `200` xác nhận đọc representation thành công, còn payment PENDING. Client theo dõi trạng thái theo workflow/event/status endpoint được phép.
+1. **A:** Not yet. The header is only where **credentials are transported**; the server must verify token signature/issuer/audience/time/purpose and then perform resource AuthZ.
+2. **B:** Missing **object-level authorization/BOLA/IDOR**. A valid JWT with `orders:read` scope does not permit Alice to read Bob's order.
+3. **C:** Do not return 401 when the token is valid and Alice is authorized. This is a **business state conflict**; the API may use 409 per contract.
+4. **D:** No. `403 insufficient_scope` is an **authorization failure**. Refreshing with the same scope does not grant permissions; it requires an approved policy/authorization flow.
+5. **E:** **Malformed JSON** body belongs to parsing/representation, possibly 400. Do not conflate it with missing credentials or order state.
+6. **F:** Violates business input rule `amount>0`; may return 422 per contract. Returning 401 causes clients to refresh tokens pointlessly.
+7. **G:** Media type mismatches the contract; may return **415 Unsupported Media Type**. Fix the Content-Type/actual representation.
+8. **H:** No. `tenantId`, `ownerId`, and `status` in the body are client-controlled; the server must load them from storage/trusted identity and verify permissions.
+9. **I:** No. Gateway AuthN only yields a trusted principal; Orders Service still needs owner/tenant/action policies and business validation.
+10. **J:** Clients can spoof identities if the gateway fails to strip/overwrite; the origin must only trust verified context across a protected trust boundary.
+11. **K:** No. `Allow` lists HTTP methods supported by the resource, not methods every user is authorized to call.
+12. **L:** No. ETag is a representation version condition, not an authorization grant. Alice must be authorized on order 913 before editing.
+13. **M:** Not necessarily. `412` is a precondition failure, possibly due to a stale ETag. Re-read/resolve the conflict per contract rather than refreshing tokens endlessly.
+14. **N:** Not necessarily. `202 Accepted` means the request was accepted for processing and may not be finished yet. Poll job/status per contract while enforcing read permissions on the job.
+15. **O:** No. HTTP GET succeeded in **reading the representation**; `paymentStatus=PENDING` says the workflow is still waiting.
+16. **P:** No. A new access token only addresses AuthN; the prior POST **may have already committed**. A stable idempotency key and status lookup/reconciliation are required.
+17. **Q:** With providers supporting idempotency, a different key may be treated as a **new operation**. Retrying a logical operation requires the same key and payload per contract.
+18. **R:** No. A 204 CORS preflight only allows the browser to send the cross-origin POST, granting no permission on the order; the real POST still needs AuthN/AuthZ/business checks.
+19. **S:** There is a CSRF risk with automatically sent cookies. CSRF checks whether the write was intentional, while ownership checks whether the user has rights on the order; both must be enforced.
+20. **T:** No. `407` is proxy authentication; supply proper proxy credentials via `Proxy-Authorization`, and never send the Orders API access token to the proxy.
+21. **U:** Check the **origin access token/session** per `WWW-Authenticate`; CONNECT 200 only proves the proxy tunnel opened, not API authentication.
+22. **V:** This is an **authorization-aware cache/data isolation** failure. Caches must never serve Alice's body to Bob just because the URI matches.
+23. **W:** No. `If-None-Match`/ETag does not bypass authentication/authorization; a revoked token must be rejected before permitting private cache reuse.
+24. **X:** It breaks HTTP semantics, prevents SDKs from seeing challenges, makes metrics report success, and corrupts cache/retry handling. Protected resources missing credentials should use 401/proper challenges.
+25. **Y:** **HTTP status 409** is authoritative for the received response; `status` inside Problem Details is advisory and inconsistent here, requiring handling per contract.
+26. **Z:** No. The actual Content-Type is `text/html`, likely generated by a gateway. Check status/Content-Type before parsing; do not force-parse as Problem Details.
+27. **AA:** Log route template, status 409, safe business reason code, request ID/duration; omit Bearer tokens, cookies, raw queries, and sensitive bodies.
+28. **AB:** No. Step-up/MFA is an action assurance condition; verify assurance level/recency per issuer policy, and still check ownership and business rules.
+29. **AC:** No. HTTP/2 represents status via `:status: 403`, keeping the same semantics; there is simply no HTTP/1.1 reason phrase on the wire.
+30. **AD:** No. A TLS handshake failure is a transport error before any HTTP response; never invent an unreceived status or disable certificate validation.
+31. **AE:** No. UI only improves UX. The server must enforce state and permissions from trusted data, because clients or objects can change.
+32. **AF:** Transactions/optimistic locking/conditional updates or appropriate concurrency control are needed to uphold business invariants at write time, not just at request start.
+33. **AG:** It can disclose the owner, email, and existence of an order outside Alice's rights. Return a generic 403 or masked 404 per the threat model.
+34. **AH:** No. Role/action/userId from the body are self-declared client data; a verified principal and server-side authorization policy are required.
+35. **AI:** **Field-level authorization/data minimization** must protect sensitive fields; never dump an entire entity merely because the user can GET the order.
+36. **AJ:** No. `409` indicates a business state conflict; a new token will not turn a SHIPPED order back into NEW. Stop refreshing and follow the rule.
+37. **AK:** The client should fetch the version/ETag and send a valid conditional request per policy; 428 is not credential expiry.
+38. **AL:** Do not switch accounts/tokens to bypass quotas. Follow rate policies, Retry-After, backoff/deadlines, and attempt limits.
+39. **AM:** No. 405 states POST is unsupported on the resource; switching to GET does not perform a write action. Fix API usage/contract.
+40. **AN:** No. `201 Created` and `Location` only locate the resource; subsequent GETs still require AuthN/AuthZ if the resource is protected.
+41. **AO:** Not necessarily. `200` confirms the representation read succeeded, while the payment is PENDING. The client should track state via permitted workflows/events/status endpoints.
 
-## 19. Checklist thiết kế ranh giới xác thực và nghiệp vụ
+## 19. Checklist for designing authentication and business boundaries
 
-### 19.1. Định nghĩa đúng bốn lớp
+### 19.1. Define the four layers cleanly
 
-1. **Phân biệt credential transport, authentication, authorization và business validation** trong tài liệu kiến trúc.
-2. **Không coi sự hiện diện của header/cookie là identity đã xác minh.**
-3. **Chỉ tạo trusted principal sau khi token/session/certificate được verify** theo đúng issuer/audience/time/purpose.
-4. **Không dùng raw JWT decoded payload làm nguồn cấp quyền.**
-5. **Không dùng OIDC ID token hoặc refresh token làm access token của resource API.**
-6. **Không coi API key/service identity tự chứng minh end-user identity.**
-7. **Bảo vệ credential trên transport** bằng TLS, host/port/audience policy và log redaction.
-8. **Không đưa credential nghiệp vụ vào URL query/path**; bảo vệ các ngoại lệ protocol có contract.
+1. **Distinguish credential transport, authentication, authorization, and business validation** in architecture docs.
+2. **Never treat header/cookie presence as a verified identity.**
+3. **Only construct a trusted principal after verifying the token/session/certificate** against the right issuer/audience/time/purpose.
+4. **Never use a raw decoded JWT payload as an authorization source.**
+5. **Never use an OIDC ID token or refresh token as a resource API access token.**
+6. **Never treat an API key/service identity as self-evident proof of end-user identity.**
+7. **Protect credentials in transport** with TLS, host/port/audience policies, and log redaction.
+8. **Avoid placing business credentials in URL queries/paths**; protect contracted protocol exceptions.
 
-### 19.2. Authorization theo principal/action/resource/context
+### 19.2. Authorization by principal/action/resource/context
 
-9. **Kiểm tra resource owner và tenant** bên cạnh token scope/role.
-10. **Có object-level authorization** chống BOLA/IDOR.
-11. **Có field-level authorization** cho các trường dữ liệu nhạy cảm.
-12. **Không tin owner/tenant/role từ body hoặc request headers tự khai.**
-13. **Gateway phải strip/overwrite trusted identity headers do client gửi** và bảo vệ hop đến origin.
-14. **Xác định rõ nơi AuthN/AuthZ được thực thi** khi có gateway, service mesh, reverse proxy.
-15. **Không dùng HTTP `Allow`/CORS/ETag làm bằng chứng permission.**
-16. **Không tiết lộ business state của object ngoài quyền**, cân nhắc 403/masked 404 theo policy.
-17. **Kiểm tra quyền trên downstream delegation**, không forward token tới mọi service.
-18. **Đối với step-up/MFA**, xác minh assurance theo policy, rồi vẫn kiểm tra resource permission.
+9. **Check resource owner and tenant** alongside token scope/role.
+10. **Enforce object-level authorization** to prevent BOLA/IDOR.
+11. **Enforce field-level authorization** for sensitive data fields.
+12. **Never trust self-declared owner/tenant/role from bodies or request headers.**
+13. **Gateways must strip/overwrite client-sent trusted identity headers** and protect hops to the origin.
+14. **Clearly assign where AuthN/AuthZ run** across gateways, service meshes, and reverse proxies.
+15. **Never treat HTTP `Allow`/CORS/ETag as proof of permission.**
+16. **Do not expose business state of unauthorized objects**, weighing 403 vs masked 404 per policy.
+17. **Verify permissions on downstream delegation**; do not forward tokens indiscriminately to every service.
+18. **For step-up/MFA**, verify assurance per policy, then still check resource permissions.
 
-### 19.3. Business rules, data và concurrency
+### 19.3. Business rules, data, and concurrency
 
-19. **Phân biệt malformed syntax, unsupported media type và semantic validation**.
-20. **Không trả 401 cho amount âm, stale ETag hoặc state transition không hợp lệ** chỉ vì request thất bại.
-21. **Đặt business invariants ở server**, không chỉ UI validation.
-22. **Lấy trạng thái thực từ dữ liệu được bảo vệ**, không tin `status` trong body.
-23. **Kiểm tra state transition hợp lệ** trước side effect.
-24. **Giữ invariant dưới concurrency**, bằng transaction/locking/version phù hợp.
-25. **Tách idempotency khỏi credential refresh**, nhất là với POST/PATCH.
-26. **Stable idempotency key** cho cùng logical operation, atomic dedup và operation fingerprint.
-27. **Xác minh AuthN/AuthZ ngay cả khi trả kết quả đã dedupe** theo contract.
-28. **Với timeout sau POST, không giả định chưa commit**, dùng status lookup/reconciliation nếu outcome chưa rõ.
+19. **Distinguish malformed syntax, unsupported media types, and semantic validation.**
+20. **Never return 401 for negative amounts, stale ETags, or invalid state transitions** just because a request failed.
+21. **Enforce business invariants on the server**, not solely in UI validation.
+22. **Read real state from protected storage**, never trusting `status` in the body.
+23. **Check valid state transitions** before side effects.
+24. **Preserve invariants under concurrency** with appropriate transactions/locking/versioning.
+25. **Decouple idempotency from credential refresh**, especially for POST/PATCH.
+26. **Use stable idempotency keys** per logical operation, atomic deduplication, and operation fingerprinting.
+27. **Verify AuthN/AuthZ even when returning deduplicated outcomes** per contract.
+28. **On timeout after POST, do not assume uncommitted**; use status lookup/reconciliation when outcome is uncertain.
 
-### 19.4. Chọn HTTP response theo semantics
+### 19.4. Choose HTTP responses by semantics
 
-29. **401 + WWW-Authenticate** khi protected resource cần credential hợp lệ.
-30. **403 hoặc masked 404** cho authorization denial theo threat model.
-31. **409** cho state conflict khi phù hợp API contract.
-32. **412/428** cho conditional update/precondition semantics.
-33. **422** cho semantic content errors khi API chọn, **400** cho malformed request theo contract.
-34. **415/406/405** cho media type/negotiation/method semantics; `405` có `Allow`.
-35. **429/503/Retry-After** là vấn đề rate/capacity, không tự là credential expiry.
-36. **202 Accepted không bảo đảm tác vụ đã hoàn tất**; có cách theo dõi trạng thái bảo mật.
-37. **200/201/204** diễn đạt kết quả HTTP phù hợp; business status trong JSON có thể còn PENDING.
-38. **Dùng Problem Details an toàn**: type/title/status, extension code/requestId theo contract, không raw credential hoặc dữ liệu riêng.
-39. **Đọc HTTP status thực trước body**, không để JSON `status` advisory thay thế.
-40. **Không ép parse JSON trên HEAD/204/304 hoặc HTML error gateway.**
+29. **401 + WWW-Authenticate** when a protected resource requires valid credentials.
+30. **403 or masked 404** for authorization denials per threat model.
+31. **409** for state conflicts where matching the API contract.
+32. **412/428** for conditional update/precondition semantics.
+33. **422** for semantic content errors when chosen by the API, **400** for malformed requests per contract.
+34. **415/406/405** for media type/negotiation/method semantics; `405` includes `Allow`.
+35. **429/503/Retry-After** indicate rate/capacity issues, not automatically credential expiry.
+36. **202 Accepted does not guarantee task completion**; provide secure status tracking.
+37. **200/201/204** express HTTP outcomes appropriately; business status in JSON may still be PENDING.
+38. **Use Problem Details safely**: type/title/status, contracted extension code/requestId, no raw credentials or private data.
+39. **Inspect actual HTTP status before body**, never letting advisory JSON `status` override it.
+40. **Never force JSON parsing on HEAD/204/304 or gateway HTML error pages.**
 
-### 19.5. Hành trình HTTP, browser và vận hành
+### 19.5. HTTP journey, browsers, and operations
 
-41. **Không dùng CORS thay AuthN/AuthZ**, preflight không cấp business permission.
-42. **Dùng CSRF controls phù hợp khi state-changing request dùng cookie**, ngoài session verification.
-43. **Cache phải cô lập principal/tenant**, ETag/304 không vượt quyền.
-44. **Redirect không được tự forward Authorization/Cookie/body secret sang origin khác**, đặc biệt POST 307/308.
-45. **Phân biệt 401 origin và 407 proxy**, không gửi credential sai bên.
-46. **Phân biệt HTTP response với DNS/TLS/connect/timeout**, transport failure có thể không có status.
-47. **Giới hạn retry và hiểu idempotency theo HTTP method/operation**, không nhân đôi giao dịch.
-48. **Dọn response streams** để bảo vệ connection pool khi gặp 401/403/409/5xx.
-49. **Ghi audit theo lớp lỗi**: authn deny, authz deny, business reject, transport failure.
-50. **Không log token/cookie/password/secret trong lỗi hoặc traces**, dùng route template và request ID.
-51. **Kiểm thử cùng endpoint với credential sai, thiếu quyền, resource của người khác, state conflict và success**.
-52. **Kiểm thử race conditions, cache isolation, idempotency và cross-origin/proxy failures**, không chỉ happy path.
+41. **Never use CORS instead of AuthN/AuthZ**; preflight grants no business permission.
+42. **Apply proper CSRF controls when state-changing requests use cookies**, beyond session verification.
+43. **Caches must isolate principals/tenants**; ETag/304 must not bypass permissions.
+44. **Redirects must never auto-forward Authorization/Cookie/body secrets to another origin**, especially 307/308 POSTs.
+45. **Distinguish origin 401 from proxy 407**; never send credentials to the wrong party.
+46. **Distinguish HTTP responses from DNS/TLS/connect/timeout**; transport failures may have no status.
+47. **Bound retries and respect idempotency by HTTP method/operation**, avoiding duplicate transactions.
+48. **Drain/close response streams** to protect connection pools on 401/403/409/5xx.
+49. **Audit by failure layer**: authn deny, authz deny, business reject, transport failure.
+50. **Never log tokens/cookies/passwords/secrets in errors or traces**; log route templates and request IDs.
+51. **Test the same endpoint with invalid credentials, missing permissions, another user's resource, state conflict, and success**.
+52. **Test race conditions, cache isolation, idempotency, and cross-origin/proxy failures**, not just happy paths.
 
-### 19.6. Bảng quyết định ghi nhớ
+### 19.6. Decision reference table
 
 ```text
-HTTP request mang Authorization/Cookie:
-    credential đã được vận chuyển
-    != đã xác thực
+HTTP request carries Authorization/Cookie:
+    credential transported
+    != authenticated
 
-Token/session đã verify:
-    principal đáng tin
-    != được phép với mọi object/action
+Token/session verified:
+    trusted principal
+    != authorized for all objects/actions
 
-Principal có scope và owner permission:
-    được phép thử hành động
-    != business state đang cho phép
+Principal has scope and owner permission:
+    allowed to attempt action
+    != business state currently allows it
 
-Business rule thỏa và transaction commit:
-    action thành công theo contract
-    != mọi workflow bất đồng bộ đã hoàn tất
+Business rules satisfied and transaction committed:
+    action succeeded per contract
+    != all asynchronous workflows completed
 
 HTTP 401:
-    credential challenge của origin
+    origin credential challenge
 
 HTTP 403 / masked 404:
-    authorization policy hoặc che giấu resource
+    authorization policy or resource concealment
 
 HTTP 409 / 412 / 422:
-    business state / precondition / content semantics theo contract
+    business state / precondition / content semantics per contract
 
 HTTP 429 / 503 / transport timeout:
-    tải/hạ tầng/kết nối, cần retry policy phù hợp
+    load/infrastructure/connectivity, requires appropriate retry policy
 ```
 
-**Kết luận:** **Cơ chế HTTP truyền thông tin xác thực** chỉ xác định **credential đến được đúng bên nhận qua header, cookie hoặc kênh bảo vệ**. **Authentication** xác minh credential và tạo principal đáng tin; **authorization** quyết định principal có quyền trên action/resource/tenant; **kiểm tra nghiệp vụ** xác định input, state transition, concurrency và các ràng buộc dữ liệu có cho phép thực hiện thao tác hay không. Một access token hợp lệ không làm order đã giao trở thành cancellable, cũng không cho phép Alice đọc tài nguyên của Bob. Khi từng lớp có trách nhiệm, status và kiểm thử riêng, client có thể xử lý đúng `401`, `403`, `409`, `412`, `422`, `429`, lỗi proxy/transport và business workflow, trong khi gateway/cache/redirect/HTTP/1.1–3 vẫn bảo toàn **trust boundaries và ý nghĩa request–response**.
+**Conclusion:** **HTTP credential transport mechanisms** only determine that **credentials reached the intended recipient via headers, cookies, or a protected channel**. **Authentication** verifies credentials and establishes a trusted principal; **authorization** decides whether that principal has permission for the action/resource/tenant; **business validation** determines whether input, state transitions, concurrency, and data constraints allow executing the operation. A valid access token does not make a shipped order cancellable, nor does it let Alice read Bob's resources. When each layer owns clear responsibilities, statuses, and tests, clients can properly handle `401`, `403`, `409`, `412`, `422`, `429`, proxy/transport failures, and business workflows while gateways, caches, redirects, and HTTP/1.1–3 preserve **trust boundaries and request–response semantics**.

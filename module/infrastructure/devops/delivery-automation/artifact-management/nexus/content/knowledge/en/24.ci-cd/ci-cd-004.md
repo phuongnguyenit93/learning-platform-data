@@ -1,95 +1,95 @@
-# Giới hạn xuất bản release cho nguồn và nhánh được tin cậy
+# Restricting Release Publishing to Trusted Sources and Branches
 
-> **Chương:** CI/CD  
+> **Chapter:** CI/CD  
 > **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS  
-> **Phạm vi:** Thiết kế pipeline để chỉ source repository, branch, tag, workflow và danh tính CI được tin cậy mới có thể publish hoặc promote release vào Sonatype Nexus Repository. Hostname, repository, branch, account và lệnh trong ví dụ là giả định.
+> **Scope:** Designing pipelines so that only trusted source repositories, branches, tags, workflows, and CI identities can publish or promote releases to Sonatype Nexus Repository. Hostnames, repositories, branches, accounts, and commands in examples are illustrative.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt quyền publish artifact với điều kiện source/branch được phép phát hành.
-2. Định nghĩa allowlist cho source repository, branch, tag, trigger và CI identity.
-3. Ngăn pull request, fork, branch thử nghiệm và workflow không tin cậy tiếp cận release credential.
-4. Tách candidate/snapshot repository khỏi hosted repository chứa release.
-5. Cấu hình Nexus role để publisher chỉ ghi vào repository cần thiết.
-6. Dùng protected branch, protected tag, approval gate và environment protection ở CI.
-7. Build một lần, kiểm thử và promote đúng artifact đã được xác minh.
-8. Liên kết release với commit, pipeline run, publisher identity, digest, signature và provenance.
-9. Kiểm thử positive/negative path để chứng minh nhánh không tin cậy không thể phát hành.
-10. Thu hồi credential và điều tra khi release được publish từ nguồn không hợp lệ.
+1. Distinguish between artifact publish permissions and the source/branch conditions allowed to release.
+2. Define allowlists for source repositories, branches, tags, triggers, and CI identities.
+3. Prevent pull requests, forks, experimental branches, and untrusted workflows from accessing release credentials.
+4. Separate candidate/snapshot repositories from hosted repositories containing releases.
+5. Configure Nexus roles so publishers write only to required repositories.
+6. Use protected branches, protected tags, approval gates, and environment protections in CI.
+7. Build once, test, and promote the exact verified artifact.
+8. Link releases to commits, pipeline runs, publisher identities, digests, signatures, and provenance.
+9. Run positive/negative path tests to prove untrusted branches cannot release.
+10. Revoke credentials and investigate when a release is published from an invalid source.
 
-**Nguyên tắc cốt lõi:** Nexus kiểm soát principal được phép ghi vào repository; CI phải chứng minh pipeline đang chạy từ source repository, ref và trigger được phép. Chỉ kiểm tra tên branch trong một script không đủ để bảo vệ release nếu untrusted workflow vẫn lấy được credential publisher.
+**Core principle:** Nexus controls which principals are allowed to write to a repository; CI must prove the pipeline is running from an authorized source repository, ref, and trigger. Simply checking a branch name inside a script is not enough to protect releases if an untrusted workflow can still obtain publisher credentials.
 
-## 2. Tại sao cần giới hạn nguồn và nhánh?
+## 2. Why Restrict Sources and Branches?
 
-Một pipeline có thể chạy trên nhiều loại sự kiện:
-- Push lên branch phát triển.
-- Pull request từ branch nội bộ.
-- Pull request từ fork bên ngoài.
-- Push lên branch release.
-- Tạo hoặc cập nhật tag.
-- Chạy thủ công.
-- Scheduled build.
-- Re-run workflow từ một commit cũ.
-- Workflow được gọi bởi repository hoặc workflow khác.
+A pipeline can run on many event types:
+- Pushes to development branches.
+- Pull requests from internal branches.
+- Pull requests from external forks.
+- Pushes to release branches.
+- Creating or updating tags.
+- Manual runs.
+- Scheduled builds.
+- Re-running a workflow from an old commit.
+- Workflows invoked by another repository or workflow.
 
-Các sự kiện này có mức tin cậy khác nhau. Một pull request có thể thay đổi build script, dependency, workflow file hoặc lệnh được thực thi. Nếu pipeline cấp cùng một token release cho mọi sự kiện, mã chưa được review có thể lấy secret và publish artifact.
+These events carry different trust levels. A pull request can modify build scripts, dependencies, workflow files, or executed commands. If a pipeline grants the same release token to every event, unreviewed code can extract the secret and publish artifacts.
 
-| Rủi ro | Kết quả có thể xảy ra |
+| Risk | Possible Outcome |
 |---|---|
-| Fork PR nhận release secret | Người ngoài có thể publish hoặc đọc credential |
-| Branch feature được quyền push release | Artifact chưa review xuất hiện trong hosted release |
-| Tag không được bảo vệ | Người không có quyền tạo tag phát hành version giả |
-| Workflow chạy từ repository khác | Credential bị dùng ngoài source project dự kiến |
-| Release job checkout nhầm commit | Artifact không tương ứng với commit đã phê duyệt |
-| Build lại sau QA | Bytes release khác bytes đã test |
-| Dùng chung publisher token | Khó xác định pipeline nào đã ghi artifact |
-| CI có quyền delete/admin | Pipeline bị chiếm có thể phá repository hoặc security config |
+| Fork PR receives release secret | External actors can publish or read credentials |
+| Feature branch can push releases | Unreviewed artifacts appear in hosted releases |
+| Unprotected tags | Unauthorized users create tags publishing fake versions |
+| Workflow runs from another repository | Credentials used outside the intended source project |
+| Release job checks out wrong commit | Artifact does not match the approved commit |
+| Rebuilding after QA | Release bytes differ from tested bytes |
+| Shared publisher token | Difficult to identify which pipeline wrote an artifact |
+| CI has delete/admin permissions | Compromised pipeline can destroy repositories or security config |
 
-Nguồn tin cậy phải bao gồm repository identity, ref, trigger, workflow/builder identity và approval. Branch name chỉ là một thuộc tính trong policy.
+A trusted source must encompass repository identity, ref, trigger, workflow/builder identity, and approval. Branch name is only one attribute in the policy.
 
-## 3. Mô hình tin cậy cho release
+## 3. Trust Model for Releases
 
 ```mermaid
 flowchart TD
-  A["Source repository"] --> B{"Trigger và ref có được tin cậy?"}
-  B -->|Không| C["Build/test không có release secret"]
-  B -->|Có| D["Build từ commit cố định"]
-  D --> E["Candidate hoặc staging hosted"]
+  A["Source repository"] --> B{"Trigger and ref trusted?"}
+  B -->|No| C["Build/test without release secret"]
+  B -->|Yes| D["Build from pinned commit"]
+  D --> E["Candidate or staging hosted"]
   E --> F["Test, scan, digest, provenance"]
-  F --> G{"Quality gate và approval đạt?"}
-  G -->|Không| H["Reject / quarantine"]
-  G -->|Có| I["Promote đúng artifact đã xác minh"]
+  F --> G{"Quality gate and approval passed?"}
+  G -->|No| H["Reject / quarantine"]
+  G -->|Yes| I["Promote exact verified artifact"]
   I --> J["Nexus release hosted"]
   J --> K["Consumer group: read-only"]
-  K --> L["Deploy version/digest đã duyệt"]
+  K --> L["Deploy approved version/digest"]
 ```
 
-| Giai đoạn | Nguồn/identity | Nơi lưu | Quyền chính |
+| Stage | Source/Identity | Storage | Key Permissions |
 |---|---|---|---|
-| PR validation | PR commit/fork; untrusted | Không publish hoặc candidate cô lập | Không release secret; không release write |
-| Branch integration | Branch được phép, chưa phải release | Snapshot/candidate hosted | Add vào repository thử nghiệm |
+| PR validation | PR commit/fork; untrusted | No publish or isolated candidate | No release secret; no release write |
+| Branch integration | Allowed branch, not a release | Snapshot/candidate hosted | Add to experimental repository |
 | Release candidate | Protected source/ref, trusted CI | Candidate hosted | Add candidate, readback |
-| Approval/promotion | Release workflow có approval | Release hosted | Promote/publish theo quy trình |
+| Approval/promotion | Release workflow with approval | Release hosted | Promote/publish per process |
 | Consumption | Runtime/developer CI | Group endpoint | Read/browse |
 
-Nexus không tự suy ra Git branch hoặc SCM approval từ HTTP PUT. CI cần enforce source policy trước khi cung cấp credential; Nexus là lớp phân quyền repository độc lập.
+Nexus cannot infer Git branches or SCM approvals from an HTTP PUT. CI must enforce source policy before supplying credentials; Nexus acts as an independent repository authorization layer.
 
-## 4. Định nghĩa trusted source policy
+## 4. Defining a Trusted Source Policy
 
-Viết policy thành điều kiện có thể kiểm tra, review và audit.
+Write policies as testable, reviewable, and auditable conditions.
 
-### 4.1. Source repository identity
+### 4.1. Source Repository Identity
 
-Allowlist source repository theo định danh ổn định:
-- Host/organization/project ID của SCM.
-- Repository ID hoặc canonical URL.
-- Repository owner/team được phê duyệt.
-- Workflow file nằm trong repository đã review.
-- Không chỉ so chuỗi repository name có thể trùng giữa fork.
+Allowlist source repositories by stable identifiers:
+- SCM host/organization/project ID.
+- Repository ID or canonical URL.
+- Approved repository owner/team.
+- Workflow files residing in a reviewed repository.
+- Do not rely solely on repository name strings, which can collide across forks.
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
 ```yaml
 releasePolicy:
@@ -103,85 +103,85 @@ releasePolicy:
     trustedRunner: release-runner
 ```
 
-Đây là schema policy minh họa, không phải cấu hình Nexus. Lấy repository identity từ CI provider context đáng tin thay vì nhận giá trị tùy ý từ input của người chạy workflow.
+This is an illustrative policy schema, not a Nexus configuration. Obtain the repository identity from trusted CI provider context rather than accepting arbitrary values from workflow runner inputs.
 
-### 4.2. Branch allowlist
+### 4.2. Branch Allowlist
 
-Ví dụ:
-- `main`: branch tích hợp đã bảo vệ; có thể tạo candidate hoặc release theo gate.
-- `release/*`: branch bảo trì release; chỉ maintainer được push/merge.
-- `feature/*`: build/test, không có release credential.
-- `bugfix/*`: build/test, không publish production release.
-- `experimental/*`: chỉ publish vào sandbox nếu có nhu cầu.
+Examples:
+- `main`: protected integration branch; can produce candidates or releases per gate.
+- `release/*`: release maintenance branches; only maintainers may push/merge.
+- `feature/*`: build/test, no release credentials.
+- `bugfix/*`: build/test, no production release publishing.
+- `experimental/*`: publish only to a sandbox if needed.
 
-Không coi branch prefix là bằng chứng branch được bảo vệ. Kiểm tra branch protection/ruleset trên SCM: required review, required status checks, restriction quyền push, bypass policy và yêu cầu cập nhật branch.
+Do not treat a branch prefix as proof that the branch is protected. Check branch protection/rulesets in SCM: required reviews, required status checks, push restrictions, bypass policies, and up-to-date branch requirements.
 
-Một branch tên `release/1.4` do người ngoài tạo trong fork không tương đương branch release được bảo vệ trong repository chính.
+A branch named `release/1.4` created by an outsider in a fork is not equivalent to a protected release branch in the main repository.
 
-### 4.3. Tag allowlist
+### 4.3. Tag Allowlist
 
-Tag phát hành cần policy riêng:
-- Quy ước tên như `vMAJOR.MINOR.PATCH`.
-- Protected tag/ruleset chỉ maintainer/release automation được tạo hoặc cập nhật.
-- Không cho force-move tag đã phát hành.
-- Tag cần trỏ tới commit trong branch/release history được chấp thuận.
-- Pipeline xác minh tag name, commit SHA, repository ID và protected status.
-- Ghi tag, commit SHA và digest vào release record.
+Release tags need a dedicated policy:
+- Naming conventions such as `vMAJOR.MINOR.PATCH`.
+- Protected tags/rulesets so only maintainers/release automation can create or update them.
+- Disallow force-moving published tags.
+- Tags must point to commits in approved branch/release history.
+- The pipeline verifies tag name, commit SHA, repository ID, and protected status.
+- Record tag, commit SHA, and digest in the release record.
 
-Regex tag chỉ xác minh hình thức tên. Tag `v1.4.2` không tự chứng minh commit hoặc người tạo được tin cậy. Với release quan trọng, kết hợp protected tag, annotated/signed tag theo policy và approval.
+A tag regex only validates name format. Tag `v1.4.2` does not by itself prove the commit or creator is trusted. For critical releases, combine protected tags, annotated/signed tags per policy, and approvals.
 
-### 4.4. Trigger allowlist
+### 4.4. Trigger Allowlist
 
-Cho phép release job chạy từ các trigger được định nghĩa:
-- Push vào protected release branch.
-- Tạo protected tag theo naming policy.
-- Manual dispatch chỉ từ trusted ref, với approver được chỉ định.
-- Reusable workflow chỉ được gọi bởi repository/workflow allowlist.
+Allow release jobs to run only from defined triggers:
+- Push to a protected release branch.
+- Creation of a protected tag matching naming policy.
+- Manual dispatch only from a trusted ref, with designated approvers.
+- Reusable workflows invoked only by allowlisted repositories/workflows.
 
-Từ chối hoặc loại quyền publish với pull request từ fork; pull request chưa qua gate tin cậy; branch ngoài allowlist; workflow từ repository khác; scheduled job lấy code từ untrusted ref; manual run chọn arbitrary commit/ref ngoài policy.
+Deny or strip publish permissions for pull requests from forks; pull requests that have not passed trust gates; branches outside the allowlist; workflows from other repositories; scheduled jobs pulling code from untrusted refs; and manual runs choosing arbitrary commits/refs outside policy.
 
-Kiểm tra cả event type và ref. Chỉ kiểm tra `branch == main` có thể bỏ sót workflow chạy theo pull request hoặc fork context.
+Check both event type and ref. Checking only `branch == main` may miss workflows running in a pull request or fork context.
 
-## 5. Protected branch và protected tag
+## 5. Protected Branches and Protected Tags
 
-### 5.1. Branch protection
+### 5.1. Branch Protection
 
-Cấu hình tại SCM theo policy tổ chức:
-- Bắt buộc pull request review.
-- Required status checks phải đến từ workflow đáng tin cậy.
-- Hạn chế direct push vào branch quan trọng.
-- Hạn chế force push và branch deletion.
-- Quy định ai có quyền bypass rule.
-- Bắt buộc code owner review cho build/release workflow và dependency policy.
-- Giữ lịch sử thay đổi workflow có thể audit.
+Configure in SCM per organization policy:
+- Require pull request reviews.
+- Required status checks must come from trusted workflows.
+- Restrict direct pushes to critical branches.
+- Restrict force pushes and branch deletions.
+- Define who is allowed to bypass rules.
+- Require code owner reviews for build/release workflows and dependency policies.
+- Maintain auditable workflow change history.
 
-Build file, Dockerfile, package manifest, release script và workflow YAML đều có thể ảnh hưởng artifact. Review workflow changes quan trọng như review application code.
+Build files, Dockerfiles, package manifests, release scripts, and workflow YAML all affect artifacts. Reviewing workflow changes is as critical as reviewing application code.
 
-### 5.2. Protected tag
+### 5.2. Protected Tags
 
-Bảo vệ tag namespace phát hành:
-- Chỉ release manager hoặc release automation được tạo tag.
-- Không cho sửa tag đã phát hành.
-- Audit người tạo tag và commit đích.
-- Xác minh tag trỏ tới commit được review.
-- Không dùng lại tag/version sau khi publish.
+Protect the release tag namespace:
+- Only release managers or release automation may create tags.
+- Disallow modifying published tags.
+- Audit tag creators and target commits.
+- Verify tags point to reviewed commits.
+- Do not reuse tags/versions after publishing.
 
-Nếu SCM không hỗ trợ protected tag, dùng release controller riêng hoặc approval gate có quyền kiểm soát tag và ghi evidence.
+If the SCM lacks protected tags, use a dedicated release controller or approval gate that controls tagging and records evidence.
 
-### 5.3. Kiểm tra commit thực tế
+### 5.3. Verifying the Actual Commit
 
-Release job phải ghi và dùng commit SHA cố định:
-- Xác nhận checkout không ở trạng thái branch/commit khác dự kiến.
-- Xác minh SHA từ event context với SHA được checkout.
-- Không build từ tên branch mutable rồi sau đó lấy commit mới nhất.
-- Kiểm tra tag target commit.
-- Gắn commit SHA vào build metadata/provenance.
+Release jobs must record and use a pinned commit SHA:
+- Confirm checkout is not on a different branch/commit than expected.
+- Verify the SHA from event context matches the checked-out SHA.
+- Do not build from a mutable branch name that might pull a newer commit later.
+- Check the tag's target commit.
+- Attach the commit SHA to build metadata/provenance.
 
-Giá trị branch/ref hiển thị trong UI không thay thế commit SHA bất biến.
+Branch/ref values shown in UI do not substitute for an immutable commit SHA.
 
-## 6. Thiết kế quyền Nexus theo giai đoạn
+## 6. Designing Stage-Based Nexus Permissions
 
-### 6.1. Repository layout đề xuất
+### 6.1. Recommended Repository Layout
 
 ```text
 maven-snapshots       hosted
@@ -202,74 +202,74 @@ raw-releases          hosted
 raw-public            group
 ```
 
-Tên repository là ví dụ; Nexus recipe và format thực tế có thể khác. Tách candidate khỏi release giúp client không vô tình resolve artifact chưa duyệt.
+Repository names are examples; actual Nexus recipes and formats may differ. Separating candidates from releases prevents clients from accidentally resolving unapproved artifacts.
 
-### 6.2. Role theo nhiệm vụ
+### 6.2. Roles by Responsibility
 
-| Identity/role | Candidate | Release | Group | Admin |
+| Identity/Role | Candidate | Release | Group | Admin |
 |---|---|---|---|---|
-| PR validation | Không publish hoặc sandbox riêng | Không | Không cần | Không |
-| Branch CI publisher | Add theo scope được duyệt | Không | Read nếu cần | Không |
-| Release candidate publisher | Add | Không | Readback nếu cần | Không |
-| Release promoter | Read candidate, add/promote release theo workflow | Quyền cần thiết | Read verify | Không |
-| Consumer | Không | Không | Read/browse | Không |
-| Repository admin | Theo nhiệm vụ | Theo nhiệm vụ | Quản lý member/config | Repository admin |
+| PR validation | No publish or isolated sandbox | No | Not needed | No |
+| Branch CI publisher | Add within approved scope | No | Read if needed | No |
+| Release candidate publisher | Add | No | Readback if needed | No |
+| Release promoter | Read candidate, add/promote release per workflow | Required permissions | Read verify | No |
+| Consumer | No | No | Read/browse | No |
+| Repository admin | As assigned | As assigned | Manage members/config | Repository admin |
 
-Một publisher token chỉ nên ghi vào đúng hosted repository và namespace. Không cấp nx-admin, user-management, repository delete hoặc quyền sửa realm cho pipeline phát hành.
+A publisher token should write only to the exact hosted repository and namespace. Do not grant `nx-admin`, user-management, repository delete, or realm modification permissions to release pipelines.
 
-### 6.3. Repository privileges
+### 6.3. Repository Privileges
 
-Privilege ID thường có dạng repository-view theo format, repository và action:
+Privilege IDs typically follow a `repository-view` pattern by format, repository, and action:
 - `nx-repository-view-maven2-maven-candidates-add`
 - `nx-repository-view-maven2-maven-releases-add`
 - `nx-repository-view-docker-docker-candidates-add`
 - `nx-repository-view-raw-raw-releases-read`
 
-ID chính xác phụ thuộc Nexus instance và format. Xác minh tại **Security → Privileges** hoặc API Reference. Một số upload UI/API cần privilege bổ sung; không suy luận permission chỉ từ tên action.
+Exact IDs depend on the Nexus instance and format. Verify under **Security → Privileges** or the API Reference. Some UI/API uploads require additional privileges; do not infer permissions solely from action names.
 
-Role publisher release không được gán cho principal chạy PR. Nếu promotion là thao tác copy/redeploy qua API, kiểm tra privilege của cả source và destination endpoint.
+Release publisher roles must not be assigned to principals running PRs. If promotion is a copy/redeploy operation via API, check privileges on both source and destination endpoints.
 
-## 7. Quản lý credential trong pipeline
+## 7. Managing Credentials in the Pipeline
 
-### 7.1. Credential theo trust level
+### 7.1. Credentials by Trust Level
 
-Tạo credential khác nhau:
-- PR validation: không có release credential.
-- Branch CI: token candidate hoặc snapshot có scope hẹp.
-- Release publisher: token riêng chỉ ghi release repository được duyệt.
-- Consumer: read-only token trên group.
-- Repository administration: identity riêng, không đưa vào build job.
+Create separate credentials:
+- PR validation: no release credentials.
+- Branch CI: narrowly scoped candidate or snapshot token.
+- Release publisher: dedicated token writing only to approved release repositories.
+- Consumer: read-only token on groups.
+- Repository administration: separate identity, never placed in build jobs.
 
-Nếu Nexus hỗ trợ Service Account Tokens trong version/edition hiện tại, gán role riêng và expiration cho từng automation. Với cơ chế credential khác, vẫn áp dụng một principal cho một nhiệm vụ.
+If Nexus supports Service Account Tokens in your current version/edition, assign separate roles and expirations per automation. With other credential mechanisms, still apply one principal per responsibility.
 
-### 7.2. Secret chỉ xuất hiện trong release job
+### 7.2. Secrets Appear Only in Release Jobs
 
-Đặt điều kiện để secret được inject sau khi:
-1. Source repository ID khớp allowlist.
-2. Event type khớp release policy.
-3. Ref là protected branch/tag.
-4. Commit đã được xác minh.
-5. Required tests/scans đạt.
-6. Environment approval hoàn tất nếu policy yêu cầu.
+Set conditions so secrets are injected only after:
+1. Source repository ID matches allowlist.
+2. Event type matches release policy.
+3. Ref is a protected branch/tag.
+4. Commit is verified.
+5. Required tests/scans pass.
+6. Environment approval completes if required by policy.
 
-Không chỉ ẩn secret khỏi log; phải ngăn workflow không tin cậy truy cập secret ngay từ đầu.
+Do not merely hide secrets from logs; prevent untrusted workflows from accessing secrets in the first place.
 
-### 7.3. Fork và pull request
+### 7.3. Forks and Pull Requests
 
-Đối với fork PR:
-- Chạy lint/unit tests không cần credential.
-- Dùng runner cô lập và không mount secret release.
-- Không checkout và thực thi code không tin cậy trong context có release credential.
-- Không dùng trigger có quyền của base repository để chạy code fork mà không có isolation/approval phù hợp.
-- Đặc biệt review workflow có checkout PR code, reusable workflow và quyền ghi token.
+For fork PRs:
+- Run lint/unit tests without credentials.
+- Use isolated runners and do not mount release secrets.
+- Do not check out and execute untrusted code in a context holding release credentials.
+- Do not use triggers holding base repository permissions to run fork code without proper isolation/approval.
+- Carefully review workflows that check out PR code, reusable workflows, and token write permissions.
 
-Nếu cần kiểm thử publish trong PR, dùng Nexus sandbox và credential ngắn hạn riêng, không có quyền release.
+If publish testing is needed in PRs, use a Nexus sandbox and a separate short-lived credential with no release permissions.
 
-## 8. Điều kiện release trong CI
+## 8. Release Conditions in CI
 
-### 8.1. Gate theo nhiều thuộc tính
+### 8.1. Multi-Attribute Gates
 
-Một release job có thể dùng điều kiện logic:
+A release job can use logical conditions:
 
 ```text
 ALLOW_RELEASE =
@@ -283,9 +283,9 @@ ALLOW_RELEASE =
   AND RELEASE_CREDENTIAL is available
 ```
 
-Đây là logic minh họa. CI provider context và expression syntax khác nhau; phải dùng field do provider cấp và kiểm tra behavior của từng event.
+This is illustrative logic. CI provider contexts and expression syntax differ; use provider-supplied fields and test behavior per event.
 
-### 8.2. Pseudocode pipeline
+### 8.2. Pipeline Pseudocode
 
 ```yaml
 jobs:
@@ -295,7 +295,7 @@ jobs:
       - checkout-source
       - lint
       - unit-tests
-      # Không có Nexus release secret.
+      # No Nexus release secret.
 
   candidate:
     needs: validate
@@ -320,11 +320,11 @@ jobs:
       - read-back-and-compare-digest
 ```
 
-Pseudocode không phải YAML chạy trực tiếp trên một CI vendor. Thay expression, environment approval và checkout action bằng cú pháp chính thức của nền tảng. Không coi if expression là cơ chế bảo vệ duy nhất; permission, protected environment và secret access cũng phải được cấu hình.
+Pseudocode is not directly runnable YAML on a CI vendor. Replace expressions, environment approvals, and checkout actions with the platform's official syntax. Do not treat `if` expressions as the sole safeguard; permissions, protected environments, and secret access must also be configured.
 
-### 8.3. Ví dụ điều kiện GitHub Actions mang tính minh họa
+### 8.3. Illustrative GitHub Actions Condition Example
 
-Workflow release có thể giới hạn event và ref, đồng thời yêu cầu protected ref:
+A release workflow can restrict events and refs while requiring a protected ref:
 
 ```yaml
 on:
@@ -361,72 +361,72 @@ jobs:
           NEXUS_TOKEN: ${{ secrets.NEXUS_RELEASE_TOKEN }}
 ```
 
-Đây là ví dụ để thảo luận, không phải workflow production hoàn chỉnh. Cần:
-- Bảo vệ main, release/** và tag v* bằng repository rulesets/protection.
-- Giới hạn ai có thể bypass protection.
-- Cấu hình environment nexus-production yêu cầu reviewer nếu policy cần.
-- Đặt secret ở environment/job phù hợp; không đặt organization-wide scope nếu không cần.
-- Pin action theo full commit SHA theo policy supply-chain của tổ chức thay vì chỉ dùng tag version.
-- Kiểm tra checkout SHA trùng event SHA và xác thực repository identity.
-- Không dùng cùng release token trong PR/test workflow.
-- Giữ workflow file và publisher script được code-owner review.
+This is an example for discussion, not a complete production workflow. You must:
+- Protect `main`, `release/**`, and tag `v*` via repository rulesets/protections.
+- Limit who can bypass protections.
+- Configure the `nexus-production` environment to require reviewers if policy demands.
+- Place secrets at the appropriate environment/job level; avoid organization-wide scope unless needed.
+- Pin actions to full commit SHAs per organizational supply-chain policy rather than version tags alone.
+- Verify the checkout SHA matches the event SHA and validate repository identity.
+- Never use the same release token in PR/test workflows.
+- Keep workflow files and publisher scripts under code-owner review.
 
-Field github.ref_protected chỉ phản ánh protection/ruleset của ref theo CI provider context; nó không thay thế allowlist repository ID, approval, tag-to-commit validation hoặc kiểm tra quyền thực tế.
+The `github.ref_protected` field only reflects ref protection/rulesets per CI provider context; it does not replace repository ID allowlists, approvals, tag-to-commit validation, or actual permission checks.
 
-## 9. Publish candidate và promote release
+## 9. Publishing Candidates and Promoting Releases
 
-### 9.1. Publish candidate
+### 9.1. Publishing Candidates
 
-Branch CI được phép build có thể publish candidate:
-- Tag candidate chứa commit/build ID để truy vết.
-- Candidate repository không nằm trong consumer group production.
-- Candidate publisher không có quyền ghi release.
-- Candidate có digest, checksum và pipeline metadata.
-- Không tái sử dụng path/version của release production.
+Allowed branch CI builds can publish candidates:
+- Candidate tags include commit/build IDs for traceability.
+- Candidate repositories are excluded from production consumer groups.
+- Candidate publishers have no release write permissions.
+- Candidates have digests, checksums, and pipeline metadata.
+- Never reuse production release paths/versions.
 
-Ví dụ path Raw:
+Example Raw path:
 
 ```text
 /raw-candidates/billing-api/commit-SHORT_SHA/billing-api.tar.gz
 ```
 
-Ví dụ Docker candidate reference:
+Example Docker candidate reference:
 
 ```text
 registry.example.com/docker-candidates/billing-api:build-1842
 ```
 
-Tag candidate có thể mutable tùy registry policy; ghi digest ngay sau publish.
+Candidate tags may be mutable depending on registry policy; record the digest immediately after publishing.
 
-### 9.2. Promote đúng artifact đã test
+### 9.2. Promoting the Exact Tested Artifact
 
-1. Build artifact từ commit được phép.
-2. Publish vào candidate hosted.
-3. Lấy digest/checksum sau khi Nexus lưu.
-4. Chạy test, scan và verify signature/provenance trên đúng digest.
-5. Tạo approval record liên kết commit, pipeline run và digest.
-6. Promote/copy chính artifact candidate sang release hosted theo API/format phù hợp.
-7. Readback từ release endpoint và so digest.
-8. Ghi release record và thông báo consumer.
+1. Build the artifact from an authorized commit.
+2. Publish to candidate hosted.
+3. Capture the digest/checksum after Nexus stores it.
+4. Run tests, scans, and verify signatures/provenance on that exact digest.
+5. Create an approval record linking commit, pipeline run, and digest.
+6. Promote/copy that exact candidate artifact to release hosted via the appropriate API/format.
+7. Read back from the release endpoint and compare digests.
+8. Save the release record and notify consumers.
 
-Không build lại sau QA rồi publish file mới mang cùng version. Rebuild có thể tạo bytes khác do timestamp, dependency drift, toolchain hoặc environment.
+Do not rebuild after QA and publish a new file carrying the same version. Rebuilds can produce different bytes due to timestamps, dependency drift, toolchains, or environment changes.
 
-### 9.3. Không dùng mutable alias làm bằng chứng release
+### 9.3. Do Not Use Mutable Aliases as Release Proof
 
-Alias như latest, stable hoặc Docker tag có thể thay đổi. Dùng version bất biến và digest:
-- Maven: coordinates version, repository origin và checksum.
-- npm: package/version và integrity trong lockfile.
+Aliases like `latest`, `stable`, or Docker tags can change. Use immutable versions and digests:
+- Maven: version coordinates, repository origin, and checksums.
+- npm: package/version and integrity in lockfiles.
 - Docker/OCI: image manifest/index digest.
-- Helm: chart version, archive hash hoặc OCI digest.
-- Raw: versioned path, manifest và SHA-256.
+- Helm: chart version, archive hash, or OCI digest.
+- Raw: versioned paths, manifests, and SHA-256.
 
-Nếu alias cần thiết cho consumer, chỉ cập nhật sau khi release đã xác minh và ghi lại target digest.
+If aliases are needed for consumers, update them only after the release is verified and record the target digest.
 
-## 10. Ví dụ lệnh publish an toàn
+## 10. Safe Publish Command Examples
 
-### 10.1. Raw hosted
+### 10.1. Raw Hosted
 
-Mẫu upload chỉ chạy trong release job đã qua policy gate:
+Upload template run only in a release job that has passed policy gates:
 
 ```bash
 set -euo pipefail
@@ -449,18 +449,18 @@ curl --fail-with-body --silent --show-error \
   "$NEXUS_URL/repository/raw-releases/billing-api/1.4.2/billing-api.tar.gz.sha256"
 ```
 
-Script cần kiểm tra release gate trước khi được gọi. Nexus credential không tự biết Git branch; nếu script chỉ được gọi thủ công từ branch bất kỳ, điều kiện CI bên ngoài vẫn phải ngăn.
+The script must verify release gates before being invoked. Nexus credentials do not inherently know Git branches; if a script can be invoked manually from any branch, external CI conditions must still block it.
 
 ### 10.2. Maven
 
-Maven deploy cần cấu hình distribution repository và credentials riêng:
-- settings.xml chứa server ID khớp distributionManagement.
-- Release job chỉ chạy trên trusted ref.
-- Snapshot và release dùng hosted repositories/policy riêng.
-- Không cung cấp settings chứa release server credentials cho PR job.
-- Không redeploy version đã phát hành nếu policy yêu cầu immutable.
+Maven deploy requires separate distribution repository and credential configuration:
+- `settings.xml` contains server IDs matching `distributionManagement`.
+- Release jobs run only on trusted refs.
+- Snapshots and releases use separate hosted repositories/policies.
+- Never supply settings containing release server credentials to PR jobs.
+- Do not redeploy published versions if policy requires immutability.
 
-Ví dụ cấu hình rút gọn:
+Abbreviated configuration example:
 
 ```xml
 <distributionManagement>
@@ -475,17 +475,17 @@ Ví dụ cấu hình rút gọn:
 </distributionManagement>
 ```
 
-Credential được inject vào settings.xml của job qua secret store, không commit vào repository. Branch feature chỉ publish snapshot nếu policy cho phép.
+Credentials are injected into the job's `settings.xml` via a secret store, never committed to the repository. Feature branches publish snapshots only if policy permits.
 
 ### 10.3. Docker/OCI
 
-- Branch CI publish candidate tag có build ID.
-- Release job push/promote version tag chỉ sau approval.
-- Consumer production pin manifest/index digest.
-- Không cho PR pipeline sử dụng Docker push credential của release.
-- Tách Docker hosted candidate/release và group consumer nếu cần trust boundary.
+- Branch CI publishes candidate tags with build IDs.
+- Release jobs push/promote version tags only after approval.
+- Production consumers pin manifest/index digests.
+- Never let PR pipelines use release Docker push credentials.
+- Separate Docker hosted candidate/release repositories and consumer groups if a trust boundary is needed.
 
-Ví dụ kiểm tra digest sau khi push:
+Example digest check after push:
 
 ```bash
 docker build -t "$IMAGE_NAME:$BUILD_ID" .
@@ -493,29 +493,29 @@ docker push "$IMAGE_NAME:$BUILD_ID"
 docker buildx imagetools inspect "$IMAGE_NAME:$BUILD_ID"
 ```
 
-Ghi digest trong output/release record. Lệnh cụ thể phụ thuộc Docker/Buildx version và registry layout.
+Record the digest in outputs/release records. Exact commands depend on Docker/Buildx versions and registry layout.
 
-## 11. Kiểm tra source, commit và provenance trước promote
+## 11. Checking Source, Commit, and Provenance Before Promotion
 
-Release gate cần lưu evidence:
+Release gates should retain evidence:
 
-| Evidence | Kiểm tra |
+| Evidence | Check |
 |---|---|
-| Source repository | ID/owner/canonical URL trong allowlist |
-| Event | Trigger được phép, không phải fork PR |
-| Ref | Protected branch/tag và naming policy |
-| Commit | SHA checkout trùng event/approved commit |
-| Workflow | File workflow và publisher script được review |
-| CI identity | Runner/workload identity được trust |
-| Tests | Required checks đạt trên commit đó |
-| Approval | Người/nhóm có quyền đã approve |
-| Artifact digest | Digest sau upload trùng digest được scan/test |
-| Provenance | Subject digest, source và builder identity hợp lệ |
-| Release target | Hosted repository đúng policy |
+| Source repository | ID/owner/canonical URL in allowlist |
+| Event | Allowed trigger, not a fork PR |
+| Ref | Protected branch/tag and naming policy |
+| Commit | Checked-out SHA matches event/approved commit |
+| Workflow | Workflow files and publisher scripts are reviewed |
+| CI identity | Runner/workload identity is trusted |
+| Tests | Required checks passed on that exact commit |
+| Approval | Authorized person/group approved |
+| Artifact digest | Post-upload digest matches scanned/tested digest |
+| Provenance | Valid subject digest, source, and builder identity |
+| Release target | Hosted repository complies with policy |
 
-Provenance không có giá trị nếu subject không khớp artifact release. Approval gắn với version name nhưng không gắn digest có thể approve nhầm bytes sau khi artifact bị thay đổi.
+Provenance is worthless if the subject does not match the released artifact. An approval tied to a version name without a digest can mistakenly approve bytes after an artifact was altered.
 
-### 11.1. Release manifest mẫu
+### 11.1. Sample Release Manifest
 
 ```yaml
 release:
@@ -546,115 +546,115 @@ promoted:
   at: "2026-11-30T12:00:00Z"
 ```
 
-Đây là record minh họa, không phải schema Nexus bắt buộc. Không đưa password/token/private key vào manifest. Ghi digest cụ thể và lưu record tại nơi có retention/audit phù hợp.
+This is an illustrative record, not a mandatory Nexus schema. Never put passwords/tokens/private keys in manifests. Record exact digests and store records in a location with appropriate retention/auditing.
 
-## 12. Kiểm thử negative path
+## 12. Negative Path Testing
 
-Một release policy chỉ đáng tin khi đường đi không hợp lệ bị từ chối.
+A release policy is only trustworthy when invalid paths are rejected.
 
-| Scenario | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Push vào feature branch | Không có release credential; không ghi release hosted |
-| Fork pull request | Test cô lập; không có release secret |
-| PR workflow sửa publisher script | Không chạy trong release trust context |
-| Tag không protected | Release job từ chối |
-| Tag đúng tên nhưng commit ngoài release history | Release gate từ chối |
-| Source repository ID không allowlist | Không được cấp release credential |
-| Manual run từ branch không tin cậy | Job từ chối |
-| Trusted branch nhưng required test fail | Không publish/promote |
-| Approval bị từ chối/chưa có | Không promote release |
-| Candidate digest đổi sau approval | Digest mismatch; stop release |
-| Publisher token thử add vào hosted khác | Nexus từ chối |
-| Publisher token thử delete artifact | Nexus từ chối nếu role không có delete |
-| Consumer token thử publish | Nexus từ chối |
-| Tag đã phát hành bị di chuyển | SCM ruleset từ chối; điều tra nếu vẫn xảy ra |
+| Push to feature branch | No release credentials; nothing written to release hosted |
+| Fork pull request | Isolated test; no release secrets |
+| PR workflow modifies publisher script | Does not run in release trust context |
+| Unprotected tag | Release job rejects |
+| Valid tag name on commit outside release history | Release gate rejects |
+| Source repository ID not in allowlist | Release credentials not granted |
+| Manual run from untrusted branch | Job rejects |
+| Trusted branch but required test fails | No publish/promote |
+| Approval denied/missing | Release not promoted |
+| Candidate digest changes after approval | Digest mismatch; stop release |
+| Publisher token tries adding to another hosted repo | Nexus denies |
+| Publisher token tries deleting artifact | Nexus denies if role lacks delete |
+| Consumer token tries publishing | Nexus denies |
+| Published tag moved | SCM ruleset denies; investigate if it still occurs |
 
-### 12.1. Ma trận test trước production
+### 12.1. Pre-Production Test Matrix
 
-Tạo repository lab và account lab:
-1. Chạy trusted release path, xác nhận candidate và release flow thành công.
-2. Chạy feature branch, xác nhận không có credential release.
-3. Chạy PR từ fork, xác nhận không có secret.
-4. Thử tag không protected, xác nhận release gate fail.
-5. Thử source repo khác có cùng tên project, xác nhận allowlist từ chối.
-6. Thử publisher token ghi vào repository ngoài scope, xác nhận 403.
-7. Thử consumer token upload, xác nhận bị từ chối.
-8. Thử thay digest giữa QA và promotion, xác nhận pipeline dừng.
-9. Lưu job log đã redaction và release evidence.
+Create lab repositories and lab accounts:
+1. Run the trusted release path; confirm candidate and release flows succeed.
+2. Run a feature branch; confirm no release credentials exist.
+3. Run a PR from a fork; confirm no secrets exist.
+4. Try an unprotected tag; confirm the release gate fails.
+5. Try another source repo with the same project name; confirm the allowlist rejects it.
+6. Try using the publisher token to write to an out-of-scope repository; confirm 403.
+7. Try using the consumer token to upload; confirm denial.
+8. Try changing the digest between QA and promotion; confirm the pipeline stops.
+9. Save redacted job logs and release evidence.
 
-Không thử ghi đè/xóa artifact production để kiểm tra negative path.
+Do not attempt to overwrite/delete production artifacts to test negative paths.
 
-## 13. Điều tra release xuất phát từ nguồn không tin cậy
+## 13. Investigating a Release Originating from an Untrusted Source
 
-1. **Stop:** tạm dừng release job và promotion workflow.
-2. **Revoke:** vô hiệu hóa token/service account nghi bị sử dụng sai.
-3. **Identify:** ghi repository, path, version, digest, publisher, event, ref, commit và pipeline run.
-4. **Preserve:** lưu CI logs, Nexus audit/request logs, workflow revision, approval và provenance.
-5. **Scope:** xác định consumer/deployment đã lấy artifact và khoảng thời gian ảnh hưởng.
-6. **Quarantine:** chặn phân phối thêm theo incident process; không xóa bằng chứng trước khi lưu.
-7. **Compare:** so digest với bản đã ký/backup và release record.
-8. **Rebuild:** build từ commit/workflow/runner sạch sau khi xử lý nguyên nhân.
-9. **Rotate:** thay credential và signing material nếu có khả năng bị lộ.
-10. **Review:** cập nhật source allowlist, branch protection, tag rules, Nexus role và pipeline tests.
+1. **Stop:** pause release jobs and promotion workflows.
+2. **Revoke:** disable tokens/service accounts suspected of misuse.
+3. **Identify:** record repository, path, version, digest, publisher, event, ref, commit, and pipeline run.
+4. **Preserve:** save CI logs, Nexus audit/request logs, workflow revision, approval, and provenance.
+5. **Scope:** determine which consumers/deployments pulled the artifact and the impact window.
+6. **Quarantine:** block further distribution per incident process; do not delete evidence before saving it.
+7. **Compare:** compare digests against signed copies/backups and release records.
+8. **Rebuild:** build from a clean commit/workflow/runner after resolving root cause.
+9. **Rotate:** rotate credentials and signing material if possibly exposed.
+10. **Review:** update source allowlists, branch protections, tag rules, Nexus roles, and pipeline tests.
 
-Xóa artifact khỏi Nexus không thu hồi các bản đã pull về developer, registry mirror hoặc production runtime. Cần xác định consumer và remediation tại mọi nơi đã phân phối.
+Deleting an artifact from Nexus does not recall copies already pulled by developers, registry mirrors, or production runtimes. You must identify consumers and remediate everywhere it was distributed.
 
-## 14. Vận hành và review policy
+## 14. Operations and Policy Review
 
-Định kỳ kiểm tra:
-- Danh sách source repository được phép phát hành.
-- Branch/tag protection và quyền bypass.
-- Workflow/reusable workflow được phép.
-- Runner identity và network egress.
-- Publisher service account/token, owner, expiration và role.
-- Candidate/release repository member và consumer group.
-- Release redeploy/write policy.
-- Approval reviewer và separation of duties.
-- Log, provenance, manifest và retention.
-- Negative tests sau khi thay CI provider hoặc Nexus version.
+Periodically check:
+- List of source repositories allowed to release.
+- Branch/tag protections and bypass permissions.
+- Allowed workflows/reusable workflows.
+- Runner identities and network egress.
+- Publisher service accounts/tokens, owners, expirations, and roles.
+- Candidate/release repository members and consumer groups.
+- Release redeploy/write policies.
+- Approval reviewers and separation of duties.
+- Logs, provenance, manifests, and retention.
+- Negative tests after changing CI providers or Nexus versions.
 
-Khi thêm project mới, yêu cầu owner, release branch/tag convention, publisher identity, artifact format, target hosted, consumer endpoint và approval owner trước khi bật release credential.
+When onboarding a new project, require an owner, release branch/tag convention, publisher identity, artifact format, target hosted repository, consumer endpoint, and approval owner before enabling release credentials.
 
-## 15. Lab: khóa release cho branch và tag được tin cậy
+## 15. Lab: Locking Releases to Trusted Branches and Tags
 
-**Bối cảnh:** project billing-api có branch main, feature/* và release/*; release tag theo dạng vX.Y.Z. Nexus có candidate và release hosted repository.
+**Scenario:** Project `billing-api` has `main`, `feature/*`, and `release/*` branches; release tags follow `vX.Y.Z`. Nexus has candidate and release hosted repositories.
 
-### Phần A — source policy
+### Part A — Source Policy
 
-1. Ghi canonical SCM repository ID.
-2. Định nghĩa branch/tag allowlist.
-3. Bật required review/status checks cho main và release branches.
-4. Tạo protection cho tag version.
-5. Giới hạn bypass quyền bảo vệ.
-6. Ghi workflow file và runner được phép phát hành.
+1. Record the canonical SCM repository ID.
+2. Define the branch/tag allowlist.
+3. Enable required reviews/status checks for `main` and `release` branches.
+4. Create protection for version tags.
+5. Restrict bypass of protection rules.
+6. Record the workflow files and runners permitted to release.
 
-### Phần B — Nexus identity
+### Part B — Nexus Identity
 
-1. Tạo candidate publisher chỉ add vào candidate hosted.
-2. Tạo release promoter account riêng.
-3. Tạo consumer chỉ read qua group.
-4. Xác minh publisher không có delete/admin.
-5. Giữ release token trong secret store chỉ release job truy cập được.
+1. Create a candidate publisher with only add on candidate hosted.
+2. Create a separate release promoter account.
+3. Create a consumer with read-only access via group.
+4. Verify publishers have no delete/admin permissions.
+5. Keep release tokens in a secret store accessible only to release jobs.
 
-### Phần C — pipeline
+### Part C — Pipeline
 
-1. PR workflow chạy lint/test không secret.
-2. Branch CI publish candidate bằng token candidate nếu branch được allowlist.
-3. Release job xác minh repository ID, event, protected ref và commit SHA.
-4. Chạy tests, scan, provenance và approval.
-5. Promote cùng digest tới release hosted.
-6. Readback, so digest và lưu release manifest.
+1. PR workflow runs lint/tests without secrets.
+2. Branch CI publishes candidates using candidate tokens if the branch is allowlisted.
+3. Release job verifies repository ID, event, protected ref, and commit SHA.
+4. Run tests, scans, provenance, and approval.
+5. Promote the same digest to release hosted.
+6. Read back, compare digests, and save the release manifest.
 
-### Phần D — negative test
+### Part D — Negative Tests
 
-1. Chạy fork PR và xác nhận không có release token.
-2. Chạy feature branch và thử release gate.
-3. Tạo tag không được bảo vệ và xác nhận bị từ chối.
-4. Thử publisher add vào repository khác.
-5. Thay digest trước bước promotion.
-6. Lưu log đã redaction cùng kết quả expected/observed.
+1. Run a fork PR and confirm no release token exists.
+2. Run a feature branch and test the release gate.
+3. Create an unprotected tag and confirm rejection.
+4. Try publisher add on a different repository.
+5. Modify the digest before the promotion step.
+6. Save redacted logs alongside expected/observed results.
 
-### Bảng kết quả lab
+### Lab Results Sheet
 
 ```text
 Nexus version / edition: _________________________________
@@ -678,38 +678,38 @@ Release manifest reference: ______________________________
 Owner / review date: ______________________________________
 ```
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao Nexus không thể tự biết Git branch đã được review hay chưa?
-2. Source repository identity khác repository name ở điểm nào?
-3. Vì sao phải kiểm tra cả event type và ref?
-4. Fork pull request có thể gây rủi ro gì nếu release secret được inject?
-5. Protected branch cần rule nào để hỗ trợ release trust?
-6. Tag pattern hợp lệ có đủ chứng minh tag đáng tin không?
-7. Tại sao phải xác minh tag target commit và checkout SHA?
-8. Candidate hosted và release hosted giúp tạo trust boundary ra sao?
-9. Vì sao PR validation không cần release credential?
-10. Release publisher nên có privilege Nexus nào và không nên có quyền nào?
-11. Vì sao consumer group nên tách khỏi candidate repository?
-12. Promotion cùng digest khác build lại sau QA như thế nào?
-13. Approval phải liên kết với artifact identity nào?
-14. Mutable tag/alias tạo rủi ro gì cho production deployment?
-15. Negative test nào chứng minh branch không tin cậy không thể publish?
-16. Khi publisher token bị lạm dụng, cần preserve evidence nào?
-17. Vì sao xóa artifact khỏi Nexus không thu hồi bản đã được consumer tải?
-18. Khi thêm project mới, cần review thuộc tính nào trước khi cấp release credential?
+1. Why cannot Nexus independently know whether a Git branch has been reviewed?
+2. How does a source repository identity differ from a repository name?
+3. Why must both event type and ref be checked?
+4. What risks can a fork pull request pose if release secrets are injected?
+5. Which rules does a protected branch need to support release trust?
+6. Is a valid tag pattern enough to prove a tag is trustworthy?
+7. Why must the tag's target commit and checkout SHA be verified?
+8. How do candidate hosted and release hosted repositories create a trust boundary?
+9. Why does PR validation not need release credentials?
+10. Which Nexus privileges should a release publisher have and which should it lack?
+11. Why should consumer groups be separated from candidate repositories?
+12. How does promoting the same digest differ from rebuilding after QA?
+13. Which artifact identity must approvals be bound to?
+14. What risks do mutable tags/aliases create for production deployments?
+15. Which negative tests prove untrusted branches cannot publish?
+16. When a publisher token is abused, what evidence must be preserved?
+17. Why does deleting an artifact from Nexus not recall copies already downloaded by consumers?
+18. When onboarding a new project, which attributes must be reviewed before granting release credentials?
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-1. [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html) — hosted/proxy/group và endpoint consumer.
-2. [Sonatype — Privileges](https://help.sonatype.com/en/privileges.html) — repository view và quyền quản trị.
-3. [Sonatype — Roles](https://help.sonatype.com/en/roles.html) — role, privilege và phân quyền service account.
-4. [Sonatype — Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html) — token automation theo version/edition hỗ trợ.
-5. [Sonatype — Uploading Components](https://help.sonatype.com/en/uploading-components.html) — upload component và quyền liên quan.
-6. [GitHub — About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) — required reviews, status checks và protection.
-7. [GitHub — Managing rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) — branch/tag ruleset và bypass.
-8. [GitHub Actions — Events that trigger workflows](https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows) — pull request, push, fork và event context.
-9. [GitHub Actions — Security hardening](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions) — bảo vệ secrets, permissions và untrusted code.
-10. [SLSA — Provenance](https://slsa.dev/spec/) — xác minh source, builder và provenance artifact.
+1. [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html) — hosted/proxy/group and consumer endpoints.
+2. [Sonatype — Privileges](https://help.sonatype.com/en/privileges.html) — repository view and administrative permissions.
+3. [Sonatype — Roles](https://help.sonatype.com/en/roles.html) — roles, privileges, and service account permissions.
+4. [Sonatype — Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html) — automation tokens by supported version/edition.
+5. [Sonatype — Uploading Components](https://help.sonatype.com/en/uploading-components.html) — component uploads and related permissions.
+6. [GitHub — About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) — required reviews, status checks, and protections.
+7. [GitHub — Managing rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) — branch/tag rulesets and bypasses.
+8. [GitHub Actions — Events that trigger workflows](https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows) — pull requests, pushes, forks, and event context.
+9. [GitHub Actions — Security hardening](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions) — protecting secrets, permissions, and untrusted code.
+10. [SLSA — Provenance](https://slsa.dev/spec/) — verifying source, builder, and artifact provenance.
 
-> **Tiêu chí hoàn thành:** release credential chỉ được cấp cho CI identity chạy từ source repository, protected branch/tag, trigger và workflow được allowlist; Nexus publisher chỉ ghi đúng hosted repository; candidate đã qua test/scan/approval được promote cùng digest; negative tests chứng minh PR/fork/branch/tag không tin cậy không thể publish release; mọi release có source, commit, publisher, digest và approval evidence.
+> **Completion criteria:** release credentials are granted only to CI identities running from allowlisted source repositories, protected branches/tags, triggers, and workflows; Nexus publishers write only to the exact hosted repository; candidates that pass tests/scans/approvals are promoted with the same digest; negative tests prove untrusted PRs/forks/branches/tags cannot publish releases; every release has source, commit, publisher, digest, and approval evidence.

@@ -1,26 +1,26 @@
-# Contract testing và kiểm tra schema trong CI
+# Contract Testing and Schema Checks in CI
 
-## Mục tiêu
+## Objectives
 
-Kafka producer và consumer thường được phát triển, triển khai bởi các nhóm khác nhau. Producer có thể thêm field, đổi kiểu dữ liệu, thay key hoặc thay ý nghĩa event trong khi consumer cũ vẫn đang chạy. Nếu thay đổi không tương thích, consumer có thể không deserialize được record, bỏ qua dữ liệu hoặc hiểu sai nghiệp vụ dù broker vẫn nhận và lưu message bình thường.
+Kafka producers and consumers are typically developed and deployed by different teams. A producer may add a field, change a data type, change a key, or change an event's meaning while old consumers are still running. If a change is incompatible, consumers may fail to deserialize records, drop data, or misinterpret business logic even though the broker accepts and stores messages normally.
 
-Data contract mô tả hình dạng và cách diễn giải event giữa producer và consumer. Schema là một phần của contract; key, headers, timestamp, partitioning, ordering, nullability và ý nghĩa nghiệp vụ cũng quan trọng. Contract testing đưa các quy tắc này vào CI để phát hiện thay đổi không tương thích trước khi merge hoặc deploy.
+A data contract describes the shape and interpretation of events between producers and consumers. Schemas are one part of the contract; keys, headers, timestamps, partitioning, ordering, nullability, and business meaning matter just as much. Contract testing brings these rules into CI to catch incompatible changes before merging or deploying.
 
-Bài học này hướng dẫn kiểm tra schema và contract trong pipeline CI, sử dụng Schema Registry, kiểm tra tương thích giữa các phiên bản, viết producer/consumer contract tests và triển khai thay đổi schema an toàn.
+This lesson guides schema and contract checking in CI pipelines using Schema Registry, cross-version compatibility checks, producer/consumer contract tests, and safe schema change rollouts.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt schema validation, schema compatibility và contract testing.
-- Xác định những thành phần của Kafka event contract ngoài payload schema.
-- Giải thích subject, schema version, schema ID và compatibility mode.
-- Chọn BACKWARD, FORWARD, FULL hoặc chế độ transitive phù hợp.
-- Tích hợp compatibility check vào CI bằng Schema Registry API.
-- Kiểm thử producer, consumer và các phiên bản schema cũ/mới.
-- Xử lý thay đổi breaking bằng versioning và rollout có kiểm soát.
+- Distinguish schema validation, schema compatibility, and contract testing.
+- Identify components of a Kafka event contract beyond the payload schema.
+- Explain subjects, schema versions, schema IDs, and compatibility modes.
+- Choose `BACKWARD`, `FORWARD`, `FULL`, or transitive modes appropriately.
+- Integrate compatibility checks into CI via the Schema Registry API.
+- Test producers, consumers, and old/new schema versions.
+- Handle breaking changes with versioning and controlled rollouts.
 
-## 1. Vì sao cần contract testing?
+## 1. Why Is Contract Testing Needed?
 
-Giả sử producer phát event đơn hàng:
+Suppose a producer emits an order event:
 
 ```json
 {
@@ -30,47 +30,47 @@ Giả sử producer phát event đơn hàng:
 }
 ```
 
-Consumer hiện tại đọc ba field trên để ghi nhận đơn hàng. Một thay đổi producer có thể:
+Current consumers read these three fields to record the order. A producer change might:
 
-- Đổi `amount` từ number sang string.
-- Đổi tên `orderId` thành `id`.
-- Xóa `currency`.
-- Thêm field bắt buộc `source` nhưng không có default.
-- Đổi Kafka key từ `orderId` sang `customerId`.
-- Thay header schema version hoặc đổi ý nghĩa của event mà không đổi schema.
+- Change `amount` from number to string.
+- Rename `orderId` to `id`.
+- Remove `currency`.
+- Add a required `source` field without a default.
+- Change the Kafka key from `orderId` to `customerId`.
+- Alter the schema version header or change event meaning without changing the schema.
 
-Một số thay đổi khiến consumer không deserialize được. Một số khác vẫn deserialize nhưng làm sai nghiệp vụ. Ví dụ, đổi key có thể khiến event của cùng một đơn hàng được route sang partition khác, phá vỡ ordering theo entity.
+Some changes cause consumer deserialization failures. Others deserialize cleanly yet corrupt business logic. For instance, changing the key can route events for the same order to different partitions, breaking per-entity ordering.
 
-CI cần kiểm tra nhiều lớp:
+CI must verify multiple layers:
 
-| Lớp kiểm tra | Câu hỏi |
+| Verification Layer | Question |
 |---|---|
-| Syntax/schema validation | Schema có hợp lệ theo Avro, Protobuf hoặc JSON Schema không? |
-| Compatibility | Schema mới có tương thích với các schema đã phát hành theo policy không? |
-| Producer contract | Producer có phát đúng key, value, headers và event semantics không? |
-| Consumer contract | Consumer có đọc được các schema version mà nó phải hỗ trợ không? |
-| Integration contract | Producer, broker, Schema Registry và consumer có hoạt động cùng nhau trong môi trường gần thực tế không? |
-| Semantic contract | Field có giữ đúng đơn vị, ý nghĩa, nullability, ordering và quy tắc nghiệp vụ không? |
+| Syntax/schema validation | Is the schema valid per Avro, Protobuf, or JSON Schema? |
+| Compatibility | Is the new schema compatible with published schemas per policy? |
+| Producer contract | Does the producer emit the right key, value, headers, and event semantics? |
+| Consumer contract | Can the consumer read all schema versions it must support? |
+| Integration contract | Do producer, broker, Schema Registry, and consumer work together in a realistic environment? |
+| Semantic contract | Do fields preserve units, meanings, nullability, ordering, and business rules? |
 
-Schema compatibility không thay thế contract testing. Một schema có thể tương thích về cấu trúc nhưng thay đổi ý nghĩa của field, ví dụ `amount` chuyển từ đơn vị đồng sang đơn vị nghìn đồng mà vẫn giữ kiểu integer.
+Schema compatibility does not replace contract testing. A schema can be structurally compatible while changing field meaning, such as `amount` shifting from VND to thousands of VND while staying an integer.
 
-## 2. Thành phần của Kafka data contract
+## 2. Components of a Kafka Data Contract
 
-Một event contract nên mô tả tối thiểu các thành phần sau:
+An event contract should specify at least the following components:
 
-| Thành phần | Nội dung cần thống nhất |
+| Component | What to Agree Upon |
 |---|---|
-| Event identity | Event name/type, event ID và phiên bản contract |
-| Key | Kiểu dữ liệu, cách serialize, quy tắc chọn key và ý nghĩa partitioning |
-| Value | Schema, field, type, required/optional, default và semantic meaning |
-| Headers | Content type, schema metadata, correlation ID, trace context, tenant hoặc routing metadata |
-| Timestamp | CreateTime/LogAppendTime và timestamp nghiệp vụ trong payload |
-| Partitioning | Key-to-partition strategy và yêu cầu ordering theo entity |
-| Delivery semantics | At-least-once, idempotency, transaction hoặc khả năng duplicate |
-| Evolution policy | Quy tắc thêm, xóa, đổi field và thời gian hỗ trợ schema cũ |
-| Ownership | Team sở hữu event, người duyệt thay đổi và kênh thông báo consumer |
+| Event identity | Event name/type, event ID, and contract version |
+| Key | Data type, serialization method, key selection rule, and partitioning semantics |
+| Value | Schema, fields, types, required/optional, defaults, and semantic meaning |
+| Headers | Content type, schema metadata, correlation ID, trace context, tenant, or routing metadata |
+| Timestamp | `CreateTime`/`LogAppendTime` and business timestamp inside payload |
+| Partitioning | Key-to-partition strategy and per-entity ordering requirements |
+| Delivery semantics | At-least-once, idempotency, transactions, or duplicate possibility |
+| Evolution policy | Rules for adding, removing, changing fields, and old schema support duration |
+| Ownership | Owning team, change approvers, and consumer notification channels |
 
-Ví dụ contract cho event đơn hàng:
+Example contract for an order event:
 
 ```yaml
 event:
@@ -96,113 +96,113 @@ event:
     timestampMeaning: event occurrence time in UTC
 ```
 
-Đây là ví dụ contract mô tả để quản lý trong repository; không phải định dạng cấu hình bắt buộc của Kafka. Nhóm có thể lưu thông tin này trong catalog hoặc tài liệu API event.
+This is an illustrative contract description managed in a repository; it is not a mandatory Kafka configuration format. Teams can store this metadata in a catalog or event API documentation.
 
-### 2.1. Key là một phần quan trọng của contract
+### 2.1. Keys Are an Important Part of the Contract
 
-Kafka ordering chỉ được đảm bảo trong một partition. Nếu event của cùng một entity phải xử lý theo thứ tự, producer thường dùng entity ID làm key ổn định.
+Kafka ordering is guaranteed only within a single partition. If events for the same entity must be processed in order, producers usually use a stable entity ID as the key.
 
-Ví dụ:
+For example:
 
-- Trước đây key là `orderId`.
-- Sau thay đổi, key là `customerId`.
-- Các event của cùng một order có thể được route sang partition khác so với trước.
+- Previously, the key was `orderId`.
+- After a change, the key becomes `customerId`.
+- Events for the same order may now route to different partitions than before.
 
-Schema value vẫn có thể hoàn toàn tương thích, nhưng ordering theo order không còn được đảm bảo. Vì vậy, contract test cần kiểm tra key bytes hoặc key semantics, không chỉ deserialize value.
+The value schema may remain completely compatible, yet per-order ordering is no longer guaranteed. Therefore, contract tests must check key bytes or key semantics, not just value deserialization.
 
-Thay đổi số partition cũng có thể làm thay đổi mapping key-to-partition của partitioner mặc định. Nếu ordering xuyên suốt vòng đời entity là yêu cầu nghiệp vụ, cần đánh giá tác động partition expansion trước khi triển khai.
+Changing partition counts can also alter the default partitioner's key-to-partition mapping. If ordering across an entity's lifecycle is a business requirement, evaluate partition expansion impacts before deploying.
 
-## 3. Schema Registry và quản lý schema version
+## 3. Schema Registry and Managing Schema Versions
 
-Kafka broker lưu record bytes và không tự hiểu Avro, Protobuf hay JSON Schema. Schema Registry là dịch vụ riêng, thường được dùng cùng serializer/deserializer để quản lý schema và kiểm tra compatibility. Có thể sử dụng Confluent Schema Registry hoặc một registry tương thích API như Apicurio; chi tiết API và policy phụ thuộc sản phẩm.
+Kafka brokers store record bytes and do not understand Avro, Protobuf, or JSON Schema natively. Schema Registry is a separate service commonly used with serializers/deserializers to manage schemas and check compatibility. You can use Confluent Schema Registry or an API-compatible registry such as Apicurio; API and policy details depend on the product.
 
-Các khái niệm quan trọng:
+Key concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Schema | Định nghĩa cấu trúc và kiểu dữ liệu |
-| Subject | Namespace mà Registry dùng để quản lý các phiên bản schema có liên quan |
-| Schema version | Số phiên bản trong một subject, thường tăng khi đăng ký schema mới |
-| Schema ID | Định danh schema trong Registry; serializer có thể ghi ID vào wire format |
-| Compatibility mode | Quy tắc so sánh schema mới với schema đã đăng ký |
+| Schema | Definition of structure and data types |
+| Subject | Namespace the Registry uses to manage related schema versions |
+| Schema version | Version number within a subject, typically incremented upon registering a new schema |
+| Schema ID | Schema identifier in the Registry; serializers can write this ID into the wire format |
+| Compatibility mode | Rule comparing new schemas against registered schemas |
 
-Schema ID không phải schema version. Một schema giống nhau có thể được Registry deduplicate và trả về cùng schema ID, trong khi subject version là lịch sử phiên bản theo subject. Không dùng schema ID như phiên bản nghiệp vụ của event.
+A schema ID is not a schema version. Identical schemas may be deduplicated by the Registry and return the same schema ID, whereas subject versions track per-subject revision history. Never use schema ID as a business event version.
 
-### 3.1. Subject naming strategy
+### 3.1. Subject Naming Strategies
 
-Với Confluent serializers, subject naming strategy quyết định schema được đăng ký dưới subject nào:
+With Confluent serializers, the subject naming strategy decides under which subject a schema is registered:
 
-| Strategy | Subject thường dùng | Phạm vi compatibility |
+| Strategy | Typical Subject | Compatibility Scope |
 |---|---|---|
-| TopicNameStrategy | `<topic>-key` hoặc `<topic>-value` | Tất cả record dùng key/value schema của topic cùng chia sẻ subject tương ứng |
-| RecordNameStrategy | Tên đầy đủ của record/message | Các topic dùng cùng record name có thể chia sẻ subject |
-| TopicRecordNameStrategy | `<topic>-<recordName>` | Schema được tách theo topic và record name |
+| TopicNameStrategy | `<topic>-key` or `<topic>-value` | All records using the topic's key/value schema share the corresponding subject |
+| RecordNameStrategy | Fully qualified record/message name | Topics using the same record name can share a subject |
+| TopicRecordNameStrategy | `<topic>-<recordName>` | Schemas are separated by topic and record name |
 
-Ví dụ topic `commerce.orders.events.v1` dùng TopicNameStrategy có subject value `commerce.orders.events.v1-value`. Key schema được quản lý riêng dưới `commerce.orders.events.v1-key`.
+For example, topic `commerce.orders.events.v1` using `TopicNameStrategy` has value subject `commerce.orders.events.v1-value`. Key schemas are managed separately under `commerce.orders.events.v1-key`.
 
-Subject strategy ảnh hưởng trực tiếp phạm vi compatibility. Nếu nhiều record type dùng chung một subject, policy áp dụng cho toàn bộ lịch sử schema của subject đó. Chọn strategy trước khi phát hành event và giữ nhất quán giữa producer, consumer và CI.
+The subject strategy directly governs compatibility scope. If multiple record types share a single subject, the policy applies across that subject's entire schema history. Pick a strategy before publishing events and keep it consistent across producers, consumers, and CI.
 
-### 3.2. Schema Registry không phải broker
+### 3.2. Schema Registry Is Not the Broker
 
-Producer thường lấy schema ID/đăng ký schema từ Registry, sau đó gửi record bytes tới Kafka broker. Consumer đọc bytes từ broker và dùng schema metadata để lấy schema cần thiết từ Registry.
+Producers typically fetch a schema ID or register a schema with the Registry, then send record bytes to the Kafka broker. Consumers read bytes from the broker and use schema metadata to fetch the required schema from the Registry.
 
-Vì vậy, pipeline cần kiểm tra riêng:
+Therefore, pipelines must verify separately:
 
-- Kafka broker reachable và ACL cho produce/consume.
-- Schema Registry reachable và ACL cho đăng ký/đọc schema.
-- Serializer/deserializer dùng đúng subject strategy.
-- Schema compatibility policy được cấu hình đúng subject.
-- Consumer có thể truy xuất schema cần thiết khi deserialize.
+- Kafka broker is reachable with ACLs for produce/consume.
+- Schema Registry is reachable with ACLs for schema registration/reading.
+- Serializers/deserializers use the right subject strategy.
+- Schema compatibility policies are configured on the right subjects.
+- Consumers can retrieve needed schemas during deserialization.
 
-Broker có thể vẫn nhận bytes nếu producer không dùng schema-aware serializer. Đó không phải bằng chứng event contract đã được validate.
+Brokers may still accept bytes if a producer does not use a schema-aware serializer. That is not evidence that the event contract was validated.
 
-## 4. Compatibility modes
+## 4. Compatibility Modes
 
-Compatibility mô tả khả năng reader dùng một schema version có thể đọc dữ liệu được writer tạo ra bằng schema version khác. Cách diễn giải phổ biến:
+Compatibility describes whether a reader using one schema version can read data produced by a writer using another schema version. Common interpretations:
 
-| Mode | Hướng tương thích | Ý nghĩa khi schema tiến từ V1 lên V2 |
+| Mode | Compatibility Direction | Meaning When Evolving from V1 to V2 |
 |---|---|---|
-| BACKWARD | Reader mới đọc data cũ | Consumer dùng V2 có thể đọc record được ghi theo V1 |
-| FORWARD | Reader cũ đọc data mới | Consumer dùng V1 có thể đọc record được ghi theo V2 |
-| FULL | Cả hai hướng | Consumer V2 đọc data V1 và consumer V1 đọc data V2 |
-| NONE | Không kiểm tra compatibility | Registry không chặn schema vì quy tắc tương thích |
+| BACKWARD | New reader reads old data | Consumers using V2 can read records written under V1 |
+| FORWARD | Old reader reads new data | Consumers using V1 can read records written under V2 |
+| FULL | Both directions | Consumer V2 reads V1 data and consumer V1 reads V2 data |
+| NONE | No compatibility check | Registry does not block schemas based on compatibility rules |
 
-Các mode transitive so sánh schema mới với nhiều phiên bản cũ hơn trong subject, thay vì chỉ phiên bản gần nhất:
+Transitive modes compare the new schema against multiple older versions in the subject rather than only the most recent version:
 
 - `BACKWARD_TRANSITIVE`
 - `FORWARD_TRANSITIVE`
 - `FULL_TRANSITIVE`
 
-Ví dụ, BACKWARD thường kiểm tra schema mới với schema version trước đó; BACKWARD_TRANSITIVE kiểm tra schema mới với toàn bộ lịch sử version trong subject. Hãy xác nhận semantics của Registry đang dùng trước khi đặt policy.
+For instance, `BACKWARD` typically checks the new schema against the previous schema version; `BACKWARD_TRANSITIVE` checks against the entire version history in the subject. Confirm your active Registry's exact semantics before setting policies.
 
-### 4.1. Chọn mode theo cách rollout
+### 4.1. Choosing a Mode by Rollout Pattern
 
-- BACKWARD phù hợp khi consumer mới được triển khai trước, rồi producer mới bắt đầu phát schema mới; consumer mới cần đọc được dữ liệu cũ còn trong retention.
-- FORWARD phù hợp khi producer mới được triển khai trước nhưng consumer cũ vẫn phải đọc dữ liệu mới trong giai đoạn chuyển tiếp.
-- FULL phù hợp khi producer và consumer có thể được nâng cấp theo thứ tự khác nhau và cần tương thích hai chiều.
-- Transitive phù hợp khi consumer có thể phải đọc lại dữ liệu từ nhiều schema version cũ, không chỉ version ngay trước đó.
-- NONE chỉ dùng khi có kế hoạch migration rõ ràng và đã kiểm thử tất cả consumer; nó bỏ qua lớp bảo vệ compatibility.
+- `BACKWARD` fits when new consumers deploy first, then new producers emit the new schema; new consumers must read old data still within retention.
+- `FORWARD` fits when new producers deploy first while old consumers must still read new data during transition.
+- `FULL` fits when producers and consumers can upgrade in either order and require bidirectional compatibility.
+- Transitive fits when consumers may re-read data across multiple older schema versions, not just the immediately preceding version.
+- `NONE` should only be used with an explicit migration plan and all consumers tested; it bypasses compatibility protection.
 
-Không chọn mode chỉ vì tên nghe “an toàn hơn”. Mode phải phản ánh thứ tự deploy, retention, replay window và các consumer còn được hỗ trợ.
+Do not pick a mode merely because its name sounds "safer". Modes must reflect deployment order, retention, replay windows, and still-supported consumers.
 
-### 4.2. Ví dụ chọn mode
+### 4.2. Mode Selection Example
 
-Giả sử topic giữ dữ liệu 30 ngày và consumer có thể replay bất kỳ record nào trong khoảng đó:
+Suppose a topic retains data for 30 days and consumers can replay any record within that window:
 
-- Nếu V2 consumer phải đọc V1, cần backward compatibility.
-- Nếu V1 consumer vẫn chạy trong quá trình producer rollout V2, cần forward compatibility.
-- Nếu cả hai tình huống xảy ra, chọn FULL hoặc triển khai rollout theo giai đoạn có chủ đích.
-- Nếu consumer mới cần đọc dữ liệu từ V1, V2, V3, hãy cân nhắc BACKWARD_TRANSITIVE thay vì chỉ kiểm tra V3 với V2.
+- If V2 consumers must read V1, backward compatibility is needed.
+- If V1 consumers still run while producers roll out V2, forward compatibility is needed.
+- If both occur, pick `FULL` or execute a deliberate phased rollout.
+- If new consumers must read data from V1, V2, and V3, consider `BACKWARD_TRANSITIVE` instead of checking only V3 against V2.
 
-Compatibility không tự đảm bảo consumer thực sự còn chạy được. Consumer có thể có business validation, enum mapping hoặc dependency không tương thích dù schema resolution thành công.
+Compatibility alone does not guarantee consumers continue working. Consumers may have incompatible business validations, enum mappings, or dependencies even when schema resolution succeeds.
 
-## 5. Schema evolution: Avro, Protobuf và JSON Schema
+## 5. Schema Evolution: Avro, Protobuf, and JSON Schema
 
-Quy tắc compatibility cụ thể phụ thuộc schema format và Registry. Không áp dụng một quy tắc field chung cho cả ba định dạng.
+Specific compatibility rules depend on the schema format and Registry. Do not apply one generic field rule across all three formats.
 
 ### 5.1. Avro
 
-Avro record schema định nghĩa tên record và danh sách field. Khi thêm field vào schema mới, consumer đọc dữ liệu cũ cần có cách cung cấp giá trị cho field mới, thường là khai báo default.
+Avro record schemas define a record name and field list. When adding a field to a new schema, consumers reading old data need a way to supply a value for the new field, usually via a default.
 
 Schema V1:
 
@@ -219,7 +219,7 @@ Schema V1:
 }
 ```
 
-Schema V2 thêm field `source` với default:
+Schema V2 adds `source` with a default:
 
 ```json
 {
@@ -235,23 +235,23 @@ Schema V2 thêm field `source` với default:
 }
 ```
 
-Consumer V2 có thể đọc record V1 và nhận `source=null` thông qua schema resolution. Tuy nhiên, phải kiểm tra default và union ordering theo quy tắc Avro; ví dụ trên đặt `null` đầu tiên phù hợp default null.
+Consumer V2 can read V1 records and receive `source=null` via schema resolution. However, verify defaults and union ordering per Avro rules; the example places `null` first to match `default: null`.
 
-Các thay đổi cần kiểm tra kỹ:
+Changes requiring careful verification:
 
-- Thêm field không có default có thể làm reader mới không đọc được record cũ.
-- Đổi kiểu dữ liệu chỉ tương thích trong các trường hợp promotion được format hỗ trợ.
-- Xóa field có thể ảnh hưởng reader cũ hoặc dữ liệu được đọc lại.
-- Đổi tên field cần xem xét aliases và compatibility mode.
-- Thay đổi enum symbols có thể khiến consumer cũ gặp symbol không biết.
+- Adding a field without a default can prevent new readers from reading old records.
+- Changing data types is compatible only for promotions supported by the format.
+- Removing fields can impact old readers or replayed data.
+- Renaming fields requires checking aliases and compatibility mode.
+- Changing enum symbols can expose old consumers to unknown symbols.
 
-Không kết luận “thêm field luôn backward-compatible” hoặc “xóa field luôn forward-compatible” mà không chạy compatibility checker trên schema thật.
+Never conclude "adding a field is always backward-compatible" or "removing a field is always forward-compatible" without running a compatibility checker on the actual schema.
 
 ### 5.2. Protobuf
 
-Protobuf dùng field number trong wire format. Field number là một phần của contract và không được tái sử dụng sau khi xóa field.
+Protobuf uses field numbers in its wire format. Field numbers are part of the contract and must never be reused after removing a field.
 
-Ví dụ:
+Example:
 
 ```protobuf
 message OrderCreated {
@@ -261,7 +261,7 @@ message OrderCreated {
 }
 ```
 
-Nếu xóa field `currency`, giữ lại field number/name bằng `reserved`:
+If removing `currency`, reserve its field number and name with `reserved`:
 
 ```protobuf
 message OrderCreated {
@@ -272,21 +272,21 @@ message OrderCreated {
 }
 ```
 
-Các nguyên tắc:
+Principles:
 
-- Không tái sử dụng field number đã xóa.
-- Dùng `reserved` cho number/name đã bỏ.
-- Không đổi field type tùy tiện; một số thay đổi wire-compatible nhưng vẫn có thể gây lỗi ngữ nghĩa hoặc runtime.
-- Kiểm tra enum numeric values và hành vi unknown enum theo ngôn ngữ/runtime.
-- Kiểm tra cách Registry xử lý message indexes và references nếu schema dùng nested/imported message.
+- Never reuse deleted field numbers.
+- Use `reserved` for removed numbers/names.
+- Never change field types arbitrarily; some wire-compatible changes still cause semantic or runtime errors.
+- Check enum numeric values and unknown-enum behavior per language/runtime.
+- Check how the Registry handles message indexes and references if schemas use nested/imported messages.
 
-Protobuf wire compatibility không đồng nghĩa contract nghiệp vụ tương thích. Ví dụ đổi ý nghĩa field `amount` mà vẫn giữ `int64` không bị wire format phát hiện.
+Protobuf wire compatibility does not equal business contract compatibility. For example, changing `amount`'s meaning while keeping `int64` is undetectable at the wire format layer.
 
 ### 5.3. JSON Schema
 
-JSON Schema mô tả payload JSON bằng các từ khóa như `type`, `properties`, `required`, `additionalProperties`, `enum` và `$ref`.
+JSON Schema describes JSON payloads with keywords such as `type`, `properties`, `required`, `additionalProperties`, `enum`, and `$ref`.
 
-Ví dụ schema:
+Example schema:
 
 ```json
 {
@@ -302,46 +302,46 @@ Ví dụ schema:
 }
 ```
 
-Những thay đổi như thêm property, đổi `required`, thay `additionalProperties`, nới hoặc siết `enum`/numeric constraints có thể ảnh hưởng compatibility theo hướng khác nhau. Kết quả còn phụ thuộc dialect và compatibility implementation của Registry.
+Changes like adding properties, modifying `required`, changing `additionalProperties`, or relaxing/tightening `enum`/numeric constraints affect compatibility in different directions. Results also depend on the dialect and the Registry's compatibility implementation.
 
-Ví dụ, nếu consumer schema cũ đặt `additionalProperties: false`, producer mới thêm property có thể khiến consumer cũ từ chối payload dù field cũ vẫn nguyên vẹn. Vì vậy, cần chạy compatibility check trên đúng Registry và đúng JSON Schema dialect.
+For example, if an old consumer schema sets `additionalProperties: false`, a new producer adding a property can cause old consumers to reject payloads even though existing fields are intact. Therefore, run compatibility checks using the actual Registry and exact JSON Schema dialect.
 
-## 6. Compatibility check trong CI
+## 6. Compatibility Checks in CI
 
-CI nên kiểm tra schema trước khi merge/deploy. Pipeline điển hình:
+CI should validate schemas before merging/deploying. Typical pipeline:
 
 ```mermaid
 flowchart TD
-    A[Pull request] --> B[Lint schema và contract metadata]
-    B --> C[Parse/validate Avro, Protobuf hoặc JSON Schema]
-    C --> D[Resolve subject và compatibility policy]
-    D --> E[Compatibility check với Registry]
-    E -->|Incompatible| X[Fail CI và yêu cầu migration]
+    A[Pull request] --> B[Lint schema and contract metadata]
+    B --> C[Parse/validate Avro, Protobuf, or JSON Schema]
+    C --> D[Resolve subject and compatibility policy]
+    D --> E[Compatibility check with Registry]
+    E -->|Incompatible| X[Fail CI and require migration]
     E -->|Compatible| F[Generate classes / compile]
     F --> G[Producer contract tests]
     G --> H[Consumer compatibility tests]
-    H --> I[Integration test với Kafka + Registry]
-    I --> J[Review và merge]
-    J --> K[Release: đăng ký schema theo quy trình]
+    H --> I[Integration test with Kafka + Registry]
+    I --> J[Review and merge]
+    J --> K[Release: register schema per workflow]
 ```
 
-CI nên fail sớm ở bước schema validation/compatibility để developer nhận feedback trước khi chạy integration tests tốn thời gian.
+CI should fail fast at the schema validation/compatibility step so developers get feedback before running expensive integration tests.
 
-### 6.1. Chuẩn bị subject và policy
+### 6.1. Preparing Subject and Policy
 
-Trước khi kiểm tra, pipeline phải biết:
+Before running checks, the pipeline must know:
 
-- Subject của key/value schema.
-- Schema type: AVRO, PROTOBUF hoặc JSON.
-- Compatibility mode hiệu lực ở subject hay global.
-- Phiên bản baseline đang được dùng.
-- Registry endpoint và credentials.
+- Key/value schema subjects.
+- Schema type: `AVRO`, `PROTOBUF`, or `JSON`.
+- Effective compatibility mode at subject or global level.
+- Active baseline version.
+- Registry endpoint and credentials.
 
-Không tự suy subject bằng tên topic nếu serializer đang dùng RecordNameStrategy hoặc TopicRecordNameStrategy. Subject trong CI phải giống subject mà producer thực tế đăng ký.
+Never infer subjects from topic names alone if serializers use `RecordNameStrategy` or `TopicRecordNameStrategy`. Subjects in CI must match the subjects producers actually register at runtime.
 
-### 6.2. Kiểm tra compatibility bằng REST API
+### 6.2. Checking Compatibility via REST API
 
-Confluent Schema Registry cung cấp endpoint kiểm tra schema với version hiện tại của subject. Ví dụ request cho Avro:
+Confluent Schema Registry provides an endpoint to test a schema against a subject's current version. Example request for Avro:
 
 File `compatibility-request.json`:
 
@@ -352,21 +352,21 @@ File `compatibility-request.json`:
 }
 ```
 
-Gọi API:
+Call the API:
 
 ```bash
 curl --fail --silent --show-error --netrc-file "$SR_NETRC_FILE" -H "Content-Type: application/vnd.schemaregistry.v1+json" --data-binary @compatibility-request.json "$SCHEMA_REGISTRY_URL/compatibility/subjects/commerce.orders.events.v1-value/versions/latest"
 ```
 
-Response tương thích:
+Compatible response:
 
 ```json
 {"is_compatible": true}
 ```
 
-Nếu response `is_compatible` là `false`, CI phải fail và hiển thị compatibility messages để developer biết thay đổi nào không được chấp nhận. HTTP error như 401/403, timeout hoặc 404 không được diễn giải thành compatible; đó là lỗi pipeline cần xử lý riêng.
+If `is_compatible` is `false`, CI must fail and print compatibility messages so developers know which change was rejected. HTTP errors such as 401/403, timeouts, or 404 must not be interpreted as compatible; those are pipeline errors requiring separate handling.
 
-Ví dụ shell gate:
+Example shell gate:
 
 ```bash
 set -euo pipefail
@@ -377,53 +377,53 @@ printf '%s\n' "$response" | jq .
 printf '%s' "$response" | jq -e '.is_compatible == true' >/dev/null
 ```
 
-Đoạn script dùng `jq` để kiểm tra boolean; runner cần cài `curl` và `jq`. `SR_NETRC_FILE` trỏ tới netrc file được CI secret manager tạo với quyền đọc giới hạn (ví dụ mode 600), chứa hostname, username và password của Registry. Dùng netrc tránh đưa credential trực tiếp vào tham số process. Nếu subject chưa có version nào, endpoint `/versions/latest` có thể trả lỗi; pipeline cần có bước bootstrap/baseline rõ ràng thay vì tự coi lỗi đó là pass.
+This script uses `jq` to check the boolean; the runner needs `curl` and `jq` installed. `SR_NETRC_FILE` points to a netrc file created by the CI secret manager with restricted permissions (e.g., mode 600) containing the Registry hostname, username, and password. Using netrc avoids passing credentials directly in process arguments. If a subject has no versions yet, `/versions/latest` may return an error; pipelines need an explicit bootstrap/baseline step rather than treating that error as a pass.
 
-### 6.3. Kiểm tra compatibility mode
+### 6.3. Checking the Compatibility Mode
 
-Có thể đọc mode hiệu lực theo subject:
+You can inspect the effective mode per subject:
 
 ```bash
 curl --fail --silent --show-error --netrc-file "$SR_NETRC_FILE" "$SCHEMA_REGISTRY_URL/config/commerce.orders.events.v1-value"
 ```
 
-Ví dụ response:
+Example response:
 
 ```json
 {"compatibilityLevel":"BACKWARD_TRANSITIVE"}
 ```
 
-Nếu subject không có cấu hình riêng, mode có thể được kế thừa từ global config. CI cần biết mode hiệu lực thực sự, không chỉ đọc một file local hoặc giả định default.
+If a subject lacks a specific setting, the mode may be inherited from global config. CI must know the actual effective mode, not merely read a local file or assume a default.
 
-### 6.4. Không đăng ký schema production từ mọi pull request
+### 6.4. Do Not Register Production Schemas from Every Pull Request
 
-Compatibility check và schema registration là hai bước khác nhau:
+Compatibility checking and schema registration are two distinct steps:
 
-- Pull request: validate và kiểm tra compatibility, không nhất thiết tạo version mới trong production Registry.
-- Merge/release: đăng ký schema đã được duyệt vào Registry theo quy trình phát hành.
-- Deploy producer: dùng schema đã được đăng ký/được phép theo policy.
+- Pull request: validate and check compatibility without necessarily creating a new version in the production Registry.
+- Merge/release: register approved schemas in the Registry via the release workflow.
+- Deploy producer: use pre-registered/permitted schemas per policy.
 
-Nếu mỗi PR đều đăng ký schema production, Registry sẽ có nhiều version thử nghiệm, khó audit và có thể làm rối subject history. Có thể dùng ephemeral Registry cho integration test và production Registry chỉ cho bước release.
+If every PR registers schemas in production, the Registry accumulates experimental versions, complicates auditing, and clutters subject history. Use an ephemeral Registry for integration tests and reserve the production Registry for release steps.
 
-## 7. Producer contract tests
+## 7. Producer Contract Tests
 
-Producer contract tests kiểm tra event được phát ra đúng như cam kết, không chỉ đảm bảo `send()` không ném exception.
+Producer contract tests verify emitted events match commitments, not just that `send()` throws no exceptions.
 
-Những điều cần kiểm tra:
+Items to verify:
 
-- Topic đúng.
-- Key đúng định dạng và đúng entity identity.
-- Value deserialize được theo schema đã phát hành.
-- Required fields có mặt và đúng kiểu.
-- Optional fields/default có hành vi đúng.
-- Headers bắt buộc được gửi.
-- Event type/version và timestamp đúng.
-- Partition mapping/order theo key không bị thay đổi ngoài dự kiến.
-- Producer xử lý đúng khi Registry không sẵn sàng hoặc schema không được phép.
+- Correct topic.
+- Correct key format and entity identity.
+- Value deserializes against the published schema.
+- Required fields are present with right types.
+- Optional fields/defaults behave properly.
+- Required headers are sent.
+- Event type/version and timestamps are accurate.
+- Key-based partition mapping/ordering does not shift unexpectedly.
+- Producer handles Registry unavailability or disallowed schemas properly.
 
-### 7.1. Ví dụ kiểm tra payload
+### 7.1. Payload Verification Example
 
-Giả sử producer tạo event:
+Suppose a producer builds an event:
 
 ```json
 {
@@ -434,7 +434,7 @@ Giả sử producer tạo event:
 }
 ```
 
-Contract test có thể xác nhận:
+A contract test can assert:
 
 ```java
 assertThat(record.topic()).isEqualTo("commerce.orders.events.v1");
@@ -446,39 +446,39 @@ assertThat(record.headers().lastHeader("eventId")).isNotNull();
 assertThat(record.headers().lastHeader("correlationId")).isNotNull();
 ```
 
-Đây là minh họa assertion; kiểu record thực tế phụ thuộc Avro generated class, Protobuf message hoặc JSON model.
+This illustrates assertions; actual record types depend on generated Avro classes, Protobuf messages, or JSON models.
 
-### 7.2. Test key và partitioning
+### 7.2. Testing Keys and Partitioning
 
-Nếu contract yêu cầu mọi event của cùng order có cùng key:
+If the contract requires all events for an order to share the same key:
 
 ```java
 assertThat(record1.key()).isEqualTo(orderId);
 assertThat(record2.key()).isEqualTo(orderId);
 ```
 
-Nếu cần kiểm tra partition thực tế, chạy integration test với cùng topic metadata và partitioner mà ứng dụng sử dụng. Không chỉ kiểm tra key string nếu serializer có thể tạo bytes khác nhau giữa phiên bản.
+To verify actual partitions, run integration tests with the same topic metadata and partitioner the application uses. Checking only the key string is insufficient if serializers could produce different bytes across versions.
 
-## 8. Consumer contract tests
+## 8. Consumer Contract Tests
 
-Consumer cần đọc được mọi schema version nằm trong compatibility/replay window mà hệ thống cam kết hỗ trợ.
+Consumers must read every schema version within the compatibility/replay window the system commits to supporting.
 
-Một test suite nên có fixture đại diện:
+A test suite should include representative fixtures:
 
-| Fixture | Mục đích |
+| Fixture | Purpose |
 |---|---|
-| Schema V1 record | Consumer hiện tại đọc được event cũ |
-| Schema V2 record | Consumer hỗ trợ schema mới |
-| Record thiếu optional field | Default/null handling đúng |
-| Record có unknown optional field | Consumer không lỗi nếu contract cho phép |
-| Unknown enum value | Consumer có policy rõ: reject, fallback hoặc DLT |
-| Null/empty value | Phân biệt tombstone, null field và empty string |
-| Payload malformed | Error handler đưa record vào retry/DLT theo policy |
-| Key/headers thiếu hoặc sai | Contract validation phát hiện vi phạm |
+| Schema V1 record | Current consumer reads old events |
+| Schema V2 record | Consumer supports new schema |
+| Record missing optional field | Default/null handling works |
+| Record with unknown optional field | Consumer does not fail if contract allows |
+| Unknown enum value | Consumer has a clear policy: reject, fallback, or DLT |
+| Null/empty value | Distinguishes tombstones, null fields, and empty strings |
+| Malformed payload | Error handler routes record to retry/DLT per policy |
+| Missing or wrong key/headers | Contract validation detects violations |
 
-### 8.1. Consumer fixture test
+### 8.1. Consumer Fixture Test
 
-Ví dụ logic test:
+Example test logic:
 
 ```java
 @ParameterizedTest
@@ -492,55 +492,55 @@ void shouldConsumeSupportedSchemaVersions(byte[] payload) {
 }
 ```
 
-Fixture cần được lưu cùng schema version và provenance. Không tạo payload V1 bằng serializer V2 rồi gọi đó là test dữ liệu cũ; điều đó không chứng minh consumer đọc được bytes đã được phát hành trước migration.
+Fixtures should be saved with their schema version and provenance. Never generate a "V1" payload using a V2 serializer and call it an old-data test; that does not prove consumers can read bytes published before migration.
 
-### 8.2. Test với Schema Registry
+### 8.2. Testing with Schema Registry
 
-Với schema-aware serializer/deserializer, integration test nên chạy với Kafka và Registry phù hợp:
+With schema-aware serializers/deserializers, integration tests should run against appropriate Kafka and Registry instances:
 
-- Kafka Testcontainers hoặc môi trường Kafka test cô lập.
-- Schema Registry tương thích với serializer đang dùng.
-- Subject naming strategy giống production.
-- Schema fixtures đã phát hành trong các version cần hỗ trợ.
-- Consumer `isolation.level` và transaction config nếu contract phụ thuộc transaction.
+- Kafka Testcontainers or an isolated test Kafka environment.
+- Schema Registry compatible with the active serializer.
+- Subject naming strategy matching production.
+- Published schema fixtures for all supported versions.
+- Consumer `isolation.level` and transaction config if contracts rely on transactions.
 
-Mock Registry hữu ích cho unit test nhưng không thay thế integration test với Registry thật/compatible implementation. Mock có thể không tái hiện chính xác compatibility rules, references, authentication hoặc wire format.
+Mock Registries are helpful for unit tests but do not replace integration tests with a real/compatible Registry. Mocks may fail to replicate exact compatibility rules, references, authentication, or wire formats.
 
-## 9. Consumer-driven contract và provider verification
+## 9. Consumer-Driven Contracts and Provider Verification
 
-Trong hệ thống nhiều team, consumer-driven contract có thể bổ sung cho schema compatibility:
+In multi-team systems, consumer-driven contracts can complement schema compatibility:
 
-1. Consumer mô tả field, header và semantic behavior mà nó thực sự cần.
-2. Contract được lưu versioned và gắn với consumer/application version.
-3. Producer/provider CI kiểm tra event mà nó phát ra có thỏa các contract consumer đã công bố không.
-4. Producer release chỉ được triển khai khi tất cả consumer contract còn hiệu lực được xác minh.
+1. Consumers specify the fields, headers, and semantic behaviors they actually rely on.
+2. Contracts are stored versioned and linked to consumer/application versions.
+3. Producer/provider CI verifies emitted events satisfy all published consumer contracts.
+4. Producer releases deploy only after all active consumer contracts pass verification.
 
-Schema Registry kiểm tra tương thích schema giữa các version trong một subject. Consumer-driven contract kiểm tra nhu cầu thực tế của từng consumer. Hai cơ chế bổ sung cho nhau:
+Schema Registry checks schema compatibility across versions within a subject. Consumer-driven contracts check the actual needs of individual consumers. Both mechanisms complement each other:
 
-| Cơ chế | Phạm vi |
+| Mechanism | Scope |
 |---|---|
-| Schema compatibility | Cấu trúc schema theo policy và lịch sử subject |
-| Consumer contract | Các field/header/semantics mà consumer cụ thể phụ thuộc |
-| Integration test | Hành vi thực tế giữa producer, broker, registry và consumer |
+| Schema compatibility | Schema structure per policy and subject history |
+| Consumer contract | Specific fields/headers/semantics a given consumer depends on |
+| Integration test | Real end-to-end behavior among producer, broker, registry, and consumer |
 
-Không để contract consumer trở thành danh sách field được copy thủ công nhưng không có owner. Mỗi contract cần consumer owner, version, thời hạn hỗ trợ và pipeline xác minh.
+Never let consumer contracts turn into manually copied field lists with no owners. Each contract needs a consumer owner, version, support horizon, and verification pipeline.
 
-## 10. CI pipeline mẫu
+## 10. Sample CI Pipeline
 
-Một pipeline có thể chia thành các stage:
+A pipeline can be divided into stages:
 
-| Stage | Việc thực hiện | Điều kiện pass |
+| Stage | Action | Pass Criterion |
 |---|---|---|
-| 1. Lint | Format, naming, documentation, required metadata | Không có lỗi lint |
-| 2. Schema parse | Parse Avro/Protobuf/JSON Schema và resolve references | Schema hợp lệ |
-| 3. Compatibility | Kiểm tra subject với Registry baseline | `is_compatible=true` |
-| 4. Code generation | Generate Java classes/client models | Build thành công |
-| 5. Unit/contract tests | Producer/consumer tests, fixture versions | Assertion pass |
-| 6. Integration | Kafka + Registry ephemeral, serialize/produce/consume | End-to-end contract pass |
-| 7. Security | Scan schema metadata và config, không có secret | Không lộ credential/PII |
-| 8. Release | Register schema đã duyệt và publish artifact | Registry version được ghi nhận |
+| 1. Lint | Format, naming, documentation, required metadata | Zero lint errors |
+| 2. Schema parse | Parse Avro/Protobuf/JSON Schema and resolve references | Valid schema |
+| 3. Compatibility | Check subject against Registry baseline | `is_compatible=true` |
+| 4. Code generation | Generate Java classes/client models | Build succeeds |
+| 5. Unit/contract tests | Producer/consumer tests, version fixtures | Assertions pass |
+| 6. Integration | Ephemeral Kafka + Registry, serialize/produce/consume | End-to-end contract passes |
+| 7. Security | Scan schema metadata and configs for secrets | No exposed credentials/PII |
+| 8. Release | Register approved schema and publish artifacts | Registry version recorded |
 
-Ví dụ workflow khái quát:
+Conceptual workflow example:
 
 ```yaml
 name: event-contract-ci
@@ -589,165 +589,165 @@ jobs:
         run: ./gradlew integrationTest
 ```
 
-Workflow trên là mẫu cấu trúc. Secret SR_NETRC_CONTENT chứa nội dung netrc cho đúng hostname Registry; tên task Gradle, đường dẫn schema và action cần thay theo repository. Tạo file từ secret store trước bước compatibility check, đặt quyền đọc 600 và xóa sau job; không đưa Registry password vào command line, artifact hoặc log CI. Dùng service account có quyền tối thiểu.
+The workflow above is a structural template. Secret `SR_NETRC_CONTENT` holds netrc content for the right Registry hostname; Gradle task names, schema paths, and actions must be adapted to the repository. Create the credentials file from the secret store right before the compatibility check, set read-only permissions (600), and delete it afterward; never expose Registry passwords in command lines, artifacts, or CI logs. Use a service account with least privilege.
 
-### 10.1. Baseline schema phải có thể tái lập
+### 10.1. Schema Baselines Must Be Reproducible
 
-CI cần một baseline rõ ràng:
+CI needs an explicit baseline:
 
-- Registry subject/version cụ thể; hoặc
-- Schema artifact đã release được lưu trong source control/artifact repository; hoặc
-- Ephemeral Registry được bootstrap bằng toàn bộ schema version cần thiết.
+- A specific Registry subject/version; or
+- Released schema artifacts stored in source control/artifact repositories; or
+- An ephemeral Registry bootstrapped with all required schema versions.
 
-Không so sánh schema mới với một Registry dev có thể bị sửa thủ công hoặc xóa version. Kết quả CI phải tái lập được để developer biết chính xác schema nào là baseline.
+Never compare a new schema against a dev Registry that may be manually edited or have versions deleted. CI results must be reproducible so developers know the exact baseline schema.
 
-### 10.2. Pull request và release khác nhau
+### 10.2. Pull Requests vs. Releases Differ
 
-Trong pull request:
+In pull requests:
 
-- Kiểm tra schema syntax và compatibility.
-- Chạy contract tests với fixtures.
-- Không tự động phát hành schema vào production subject.
+- Check schema syntax and compatibility.
+- Run contract tests with fixtures.
+- Do not automatically publish schemas to production subjects.
 
-Trong release:
+In releases:
 
-- Xác nhận commit/tag đã được duyệt.
-- Đăng ký schema vào Registry đúng subject.
-- Lưu schema ID/version trả về vào release metadata.
-- Triển khai producer/consumer theo thứ tự rollout đã chọn.
+- Confirm the commit/tag is approved.
+- Register the schema in the Registry under the right subject.
+- Record the returned schema ID/version in release metadata.
+- Deploy producers/consumers in the chosen rollout order.
 
-Nếu schema registration thành công nhưng application deploy thất bại, schema version vẫn có thể tồn tại trong Registry. Không xóa version một cách tùy tiện; schema đã đăng ký có thể đã được producer khác sử dụng.
+If schema registration succeeds yet application deployment fails, the schema version may remain in the Registry. Do not delete versions arbitrarily; another producer may already use the registered schema.
 
-## 11. Breaking change và chiến lược rollout
+## 11. Breaking Changes and Rollout Strategies
 
-Khi thay đổi không tương thích, không nên sửa schema cũ rồi hy vọng mọi consumer nâng cấp cùng lúc. Dùng chiến lược expand-and-contract:
+When a change is incompatible, do not modify the old schema and hope every consumer upgrades simultaneously. Use expand-and-contract:
 
-1. **Expand:** thêm field mới hoặc tạo topic/schema version mới trong khi vẫn giữ field/contract cũ.
-2. **Deploy consumers:** cập nhật consumer để đọc cả dữ liệu cũ và mới.
-3. **Deploy producers:** bắt đầu phát field mới hoặc chuyển sang contract mới.
-4. **Observe:** theo dõi consumer errors, DLT, schema usage và version adoption.
-5. **Contract:** chỉ xóa field cũ/topic cũ sau khi mọi consumer đã migrate và replay window không còn cần dữ liệu cũ.
+1. **Expand:** add new fields or create a new topic/schema version while keeping old fields/contracts.
+2. **Deploy consumers:** update consumers to read both old and new data.
+3. **Deploy producers:** begin emitting new fields or switch to the new contract.
+4. **Observe:** monitor consumer errors, DLT, schema usage, and version adoption.
+5. **Contract:** remove old fields/old topics only after all consumers have migrated and the replay window no longer needs old data.
 
-Ví dụ đổi tên `customerId` thành `accountId`:
+Example renaming `customerId` to `accountId`:
 
-- Giai đoạn 1: producer phát cả hai field, consumer mới ưu tiên `accountId` và fallback `customerId`.
-- Giai đoạn 2: triển khai toàn bộ consumer mới.
-- Giai đoạn 3: xác nhận không còn consumer cũ.
-- Giai đoạn 4: producer ngừng phát `customerId`.
-- Giai đoạn 5: xóa field cũ trong schema khi policy và replay window cho phép.
+- Phase 1: producers emit both fields; new consumers prefer `accountId` and fall back to `customerId`.
+- Phase 2: deploy all new consumers.
+- Phase 3: confirm no old consumers remain.
+- Phase 4: producers stop emitting `customerId`.
+- Phase 5: remove the old field from the schema when policies and replay windows permit.
 
-Nếu thay đổi semantics, key hoặc event meaning quá lớn, tạo topic/event type version mới thường rõ ràng hơn cố nhồi tất cả vào schema cũ.
+If semantics, keys, or event meanings change drastically, creating a new topic/event type version is usually clearer than cramming everything into the old schema.
 
-### 11.1. Version topic hay version schema?
+### 11.1. Version the Topic or Version the Schema?
 
-| Lựa chọn | Khi phù hợp |
+| Option | When Suitable |
 |---|---|
-| Schema version trong cùng topic | Thay đổi tương thích, consumer có thể đọc nhiều version, semantics event vẫn ổn định |
-| Topic version mới | Breaking change về semantics, key, ordering, partitioning hoặc consumer population cần migration riêng |
-| Event type/version trong envelope | Một topic mang nhiều event type và consumer cần dispatch theo type/version; cần schema strategy phù hợp |
+| Schema version in same topic | Compatible change, consumers can read multiple versions, event semantics remain stable |
+| New topic version | Breaking change in semantics, key, ordering, partitioning, or consumer populations needing separate migration |
+| Event type/version in envelope | One topic carries multiple event types and consumers dispatch by type/version; requires suitable schema strategy |
 
-Không tăng topic version cho mọi field addition; điều đó tạo nhiều topic không cần thiết. Ngược lại, không giữ một topic duy nhất nếu semantics và routing đã thay đổi đến mức consumer không thể xử lý chung an toàn.
+Do not bump topic versions for every field addition; that proliferates unnecessary topics. Conversely, do not retain a single topic if semantics and routing changed so much that consumers cannot handle them together safely.
 
-## 12. Kiểm tra contract ngoài schema
+## 12. Checking Contracts Beyond Schemas
 
-Một schema compatibility gate chỉ xác minh cấu trúc theo quy tắc của Registry. Bổ sung các test semantic:
+A schema compatibility gate only verifies structure per Registry rules. Add semantic tests:
 
-| Quy tắc | Ví dụ test |
+| Rule | Test Example |
 |---|---|
-| Units | `amount` luôn là VND minor unit hoặc decimal theo contract đã công bố |
-| Required headers | `eventId`, `correlationId` phải có |
-| Timestamp | `occurredAt` dùng UTC và không bị thay bằng publish time |
-| Key stability | Cùng entity phải tạo key bytes nhất quán |
-| Ordering | Version/sequence của entity không giảm |
-| Idempotency | Gửi lại cùng `eventId` không tạo side effect trùng |
-| Null semantics | Null, absent và empty string được phân biệt theo contract |
-| Enum evolution | Consumer có fallback/reject rõ khi gặp enum symbol mới |
-| Event meaning | `OrderCancelled` không bị tái sử dụng cho trạng thái khác |
-| Privacy | Payload không chứa secret hoặc PII ngoài phạm vi được phép |
+| Units | `amount` is always VND minor units or decimals per published contract |
+| Required headers | `eventId` and `correlationId` must exist |
+| Timestamps | `occurredAt` uses UTC and is not replaced with publish time |
+| Key stability | Same entity must produce consistent key bytes |
+| Ordering | Entity version/sequence does not decrease |
+| Idempotency | Re-sending the same `eventId` creates no duplicate side effects |
+| Null semantics | Null, absent, and empty string are distinguished per contract |
+| Enum evolution | Consumers clearly fallback/reject upon encountering new enum symbols |
+| Event meaning | `OrderCancelled` is not reused for a different status |
+| Privacy | Payloads contain no secrets or unauthorized PII |
 
-Đây là nơi consumer-driven contract và domain tests phát hiện các thay đổi mà schema Registry không thể hiểu.
+This is where consumer-driven contracts and domain tests catch changes that Schema Registry cannot understand.
 
-## 13. Troubleshooting CI contract checks
+## 13. Troubleshooting CI Contract Checks
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Compatibility check trả false | Field/type/required/enum change không tương thích | Đọc compatibility messages; thêm default, dùng expand-and-contract hoặc version topic |
-| CI trả 401/403 | Credential sai hoặc service account thiếu quyền | Kiểm tra secret store, Registry endpoint và ACL; không bỏ qua lỗi auth |
-| Subject not found | Sai subject naming strategy hoặc chưa có baseline | Xác nhận topic/key/value subject và bootstrap schema đã release |
-| Schema parse pass nhưng compatibility fail | Syntax hợp lệ nhưng reader/writer resolution không tương thích | Chạy checker theo đúng format và mode |
-| Producer test pass nhưng consumer cũ fail | Chỉ test producer với schema mới, thiếu fixture cũ | Thêm consumer compatibility matrix và dữ liệu wire format đã phát hành |
-| Consumer deserialize pass nhưng business test fail | Schema tương thích nhưng semantic meaning thay đổi | Thêm semantic contract và domain assertions |
-| Registry dev pass, production fail | Mode/subject/version baseline khác nhau | Kiểm tra effective compatibility config và release baseline |
-| CI tạo nhiều schema version thử nghiệm | PR đăng ký trực tiếp vào production Registry | Tách compatibility check khỏi release registration |
-| Key/ordering thay đổi mà schema gate không phát hiện | Key hoặc partition semantics không nằm trong value schema | Thêm key contract và partitioning integration tests |
-| Reference schema không resolve | Thiếu imported schema/reference trong CI | Bootstrap toàn bộ dependency và version cố định |
+| Compatibility check returns false | Incompatible field/type/required/enum change | Read compatibility messages; add default, use expand-and-contract, or version topic |
+| CI returns 401/403 | Wrong credentials or service account lacks permission | Check secret store, Registry endpoint, and ACLs; never bypass auth errors |
+| Subject not found | Wrong subject naming strategy or missing baseline | Verify topic/key/value subject and bootstrap released schemas |
+| Schema parse passes yet compatibility fails | Valid syntax yet incompatible reader/writer resolution | Run checker under the exact format and mode |
+| Producer tests pass yet old consumers fail | Only tested producer with new schema, missing old fixtures | Add consumer compatibility matrix and previously released wire-format data |
+| Consumer deserialization passes yet business tests fail | Schema compatible yet semantic meaning changed | Add semantic contracts and domain assertions |
+| Dev Registry passes, production fails | Different modes/subjects/version baselines | Check effective compatibility config and release baseline |
+| CI creates many experimental schema versions | PRs register directly into production Registry | Separate compatibility checks from release registration |
+| Key/ordering changes missed by schema gate | Key or partition semantics are not inside value schema | Add key contract and partitioning integration tests |
+| Reference schema fails to resolve | Missing imported schemas/references in CI | Bootstrap all dependencies and pinned versions |
 
-## 14. Runbook khi schema mới không tương thích
+## 14. Runbook When a New Schema Is Incompatible
 
-Khi CI chặn một thay đổi:
+When CI blocks a change:
 
-1. Xác định subject, schema type, version hiện tại và compatibility mode hiệu lực.
-2. Đọc compatibility error để biết field hoặc rule gây lỗi.
-3. Xác định producer/consumer nào còn dùng schema version cũ.
-4. Kiểm tra retention và replay window; consumer có thể đọc lại dữ liệu cũ trong bao lâu?
-5. Nếu có thể, sửa schema theo hướng tương thích: thêm default, giữ field cũ hoặc nới validation.
-6. Nếu breaking change là bắt buộc, thiết kế dual-read/dual-write hoặc topic version mới.
-7. Thêm fixture của schema version cũ và test rollout order.
-8. Chạy lại CI với Registry baseline giống môi trường release.
-9. Ghi migration plan, owner, ngày ngừng hỗ trợ và điều kiện xóa contract cũ.
+1. Identify the subject, schema type, current version, and effective compatibility mode.
+2. Read compatibility errors to pinpoint the failing field or rule.
+3. Identify which producers/consumers still use old schema versions.
+4. Check retention and replay windows; how far back might consumers replay old data?
+5. If possible, adjust the schema compatibly: add defaults, retain old fields, or relax validation.
+6. If a breaking change is unavoidable, design dual-read/dual-write or a new topic version.
+7. Add fixtures for old schema versions and test rollout order.
+8. Re-run CI against a Registry baseline matching the release environment.
+9. Document the migration plan, owner, deprecation date, and removal conditions for the old contract.
 
-Không chuyển compatibility mode sang `NONE` chỉ để làm pipeline xanh. Nếu cần migration không tương thích, phải có kế hoạch consumer và replay được phê duyệt, đồng thời ghi nhận ngoại lệ có thời hạn.
+Never switch compatibility mode to `NONE` just to turn a pipeline green. If an incompatible migration is required, have an approved consumer and replay plan and log a time-bound exception.
 
-## 15. Bài thực hành và tự kiểm tra
+## 15. Hands-On Labs and Self-Check
 
-### Thực hành A — Kiểm tra Avro compatibility trong CI
+### Lab A — Checking Avro Compatibility in CI
 
-1. Tạo subject `commerce.orders.events.v1-value` và đăng ký schema V1.
-2. Cấu hình BACKWARD_TRANSITIVE.
-3. Tạo schema V2 thêm field `source` với default null.
-4. Gọi compatibility endpoint ở chế độ preview và xác nhận kết quả.
-5. Thử thêm field không có default; quan sát checker có thể từ chối theo Avro resolution.
-6. Thử đổi `amount` từ `long` sang `string`; đọc lý do không tương thích.
-7. Chỉ đăng ký schema được duyệt trong bước release.
+1. Create subject `commerce.orders.events.v1-value` and register schema V1.
+2. Configure `BACKWARD_TRANSITIVE`.
+3. Create schema V2 adding `source` with default `null`.
+4. Call the compatibility endpoint in preview mode and verify the result.
+5. Try adding a field without a default; observe the checker rejecting it per Avro resolution.
+6. Try changing `amount` from `long` to `string`; read the incompatibility reason.
+7. Register the approved schema only during the release step.
 
-### Thực hành B — Producer/consumer contract tests
+### Lab B — Producer/Consumer Contract Tests
 
-1. Tạo fixture record theo schema V1 và V2.
-2. Viết producer test kiểm tra topic, key, value và headers.
-3. Viết consumer test đọc cả fixture V1 và V2.
-4. Thêm fixture unknown enum, missing optional field và malformed payload.
-5. Chạy integration test với Kafka và Schema Registry cô lập.
-6. Xác nhận DLT/error handler nhận đúng record không thể deserialize.
+1. Create record fixtures for schema V1 and V2.
+2. Write producer tests verifying topic, key, value, and headers.
+3. Write consumer tests reading both V1 and V2 fixtures.
+4. Add fixtures for unknown enums, missing optional fields, and malformed payloads.
+5. Run integration tests against isolated Kafka and Schema Registry.
+6. Verify DLT/error handlers receive undeserializable records properly.
 
-### Thực hành C — Breaking change migration
+### Lab C — Breaking Change Migration
 
-1. Đổi tên field `customerId` thành `accountId` theo cách cố ý không tương thích.
-2. Quan sát CI fail compatibility gate.
-3. Thiết kế schema expand có cả hai field và default/fallback phù hợp.
-4. Cập nhật consumer để đọc cả hai field.
-5. Chạy compatibility matrix với fixture cũ/mới.
-6. Viết rollout plan và điều kiện loại bỏ field cũ.
+1. Intentionally rename `customerId` to `accountId` incompatibly.
+2. Observe CI failing the compatibility gate.
+3. Design an expanded schema containing both fields with appropriate defaults/fallbacks.
+4. Update consumers to read both fields.
+5. Run the compatibility matrix with old/new fixtures.
+6. Write a rollout plan and criteria for removing the old field.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Schema validation khác schema compatibility như thế nào?
-2. Vì sao schema compatibility không đủ để bảo vệ event semantics?
-3. Schema ID khác schema version ra sao?
-4. Subject naming strategy ảnh hưởng compatibility scope như thế nào?
-5. BACKWARD khác BACKWARD_TRANSITIVE ở đâu?
-6. Vì sao thêm field Avro thường cần default để consumer mới đọc dữ liệu cũ?
-7. Vì sao Protobuf không được tái sử dụng field number đã xóa?
-8. `additionalProperties: false` có thể làm consumer cũ từ chối payload mới như thế nào?
-9. Vì sao CI nên chạy compatibility check trước code generation và integration test?
-10. Vì sao không nên đăng ký mọi PR schema vào production Registry?
-11. Contract test cần kiểm tra key và headers ngoài value schema vì lý do gì?
-12. Khi nào nên tạo topic version mới thay vì chỉ tăng schema version?
+1. How does schema validation differ from schema compatibility?
+2. Why isn't schema compatibility enough to protect event semantics?
+3. How does a schema ID differ from a schema version?
+4. How does the subject naming strategy affect compatibility scope?
+5. How does `BACKWARD` differ from `BACKWARD_TRANSITIVE`?
+6. Why does adding an Avro field usually require a default for new consumers to read old data?
+7. Why must Protobuf never reuse deleted field numbers?
+8. How can `additionalProperties: false` cause old consumers to reject new payloads?
+9. Why should CI run compatibility checks before code generation and integration tests?
+10. Why shouldn't every PR register schemas into the production Registry?
+11. Why must contract tests verify keys and headers in addition to value schemas?
+12. When should you create a new topic version instead of only bumping the schema version?
 
-## Kết luận
+## Conclusion
 
-Contract testing đưa cam kết giữa producer và consumer thành kiểm tra tự động trong CI. Schema Registry quản lý subject, schema version và compatibility policy; CI xác minh schema mới trước khi release. Producer/consumer contract tests tiếp tục kiểm tra key, headers, payload, semantic meaning, ordering và hành vi với các version cũ. Khi thay đổi không tương thích, dùng expand-and-contract hoặc topic version mới, triển khai consumer trước khi ngừng contract cũ và chỉ đăng ký schema production trong release đã được duyệt.
+Contract testing turns commitments between producers and consumers into automated CI checks. Schema Registry manages subjects, schema versions, and compatibility policies; CI verifies new schemas prior to release. Producer/consumer contract tests further validate keys, headers, payloads, semantic meaning, ordering, and behavior with prior versions. When changes are incompatible, use expand-and-contract or a new topic version, deploy consumers before retiring old contracts, and register production schemas only during approved releases.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka 4.1 — Design and message format](https://kafka.apache.org/41/design/design/)
 - [Confluent Schema Registry — Schema evolution and compatibility](https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html)

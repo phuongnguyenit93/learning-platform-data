@@ -1,82 +1,82 @@
-# Yêu cầu truy vấn theo khóa, điều kiện, quan hệ hoặc tìm kiếm
+# Query Requirements: By Key, Condition, Relationship, or Search
 
-## 1. Vì sao phải bắt đầu từ câu hỏi ứng dụng cần truy vấn gì?
+## 1. Why Start from What the Application Needs to Query?
 
-Khi lựa chọn kho dữ liệu NoSQL cho ứng dụng Java, tên công nghệ chỉ là bước sau. Câu hỏi đầu tiên là: **ứng dụng cần lấy đúng dữ liệu nào, bằng đầu vào nào, theo thứ tự nào, với độ trễ và độ mới ra sao?** Một mô hình lưu trữ có thể ghi nhanh nhưng lại buộc ứng dụng quét rất nhiều bản ghi cho truy vấn quan trọng nhất.
+When selecting a NoSQL data store for a Java application, technology names come later. The first question is: **what exact data does the application need to retrieve, from what inputs, in what order, and with what latency and freshness?** A storage model might write quickly yet force the application to scan vast numbers of records for its most important query.
 
-Trong phạm vi **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, chúng ta xem xét bốn kiểu truy cập thường gặp ở các kho document, key-value, wide-column và graph:
+Within **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, we look at four common access patterns across document, key-value, wide-column, and graph stores:
 
-1. **Theo khóa**: đã biết định danh, cần lấy hoặc cập nhật đúng một đối tượng.
-2. **Theo điều kiện**: lọc nhiều thuộc tính, sắp xếp và phân trang một tập kết quả.
-3. **Theo quan hệ**: đi qua các cạnh nối đối tượng để tìm hàng xóm, đường đi hoặc mẫu liên kết.
-4. **Theo nội dung tìm kiếm**: người dùng nhập từ khóa; hệ thống phân tích văn bản, xếp hạng mức liên quan và đôi khi gợi ý/sửa lỗi chính tả.
+1. **By key**: the identifier is known, and one exact object needs to be fetched or updated.
+2. **By condition**: filtering multiple attributes, sorting, and paginating a result set.
+3. **By relationship**: traversing edges connecting objects to find neighbors, paths, or connection patterns.
+4. **By search content**: the user enters keywords; the system analyzes text, ranks relevance, and sometimes provides suggestions/typo correction.
 
-Ví dụ trong một hệ thống thương mại điện tử:
+Examples in an e-commerce system:
 
-| Nghiệp vụ | Yêu cầu truy vấn cụ thể | Kiểu truy cập nổi bật |
+| Business Action | Specific Query Requirement | Dominant Access Pattern |
 |---|---|---|
-| Mở chi tiết sản phẩm | Biết `productId`, lấy một sản phẩm | Theo khóa |
-| Xem danh sách sản phẩm | `tenantId`, danh mục, khoảng giá, trạng thái; sắp xếp theo giá | Theo điều kiện |
-| Gợi ý sản phẩm liên quan | Từ sản phẩm hiện tại, theo các quan hệ “cùng nhóm”, “thường mua cùng” | Theo quan hệ |
-| Tìm “laptop mỏng nhẹ” | Phân tích cụm từ, xếp hạng theo độ phù hợp | Tìm kiếm văn bản |
+| Open product details | `productId` known, fetch one product | By key |
+| Browse product listing | `tenantId`, category, price range, status; sort by price | By condition |
+| Recommend related products | From current product, follow "same group" or "frequently bought together" edges | By relationship |
+| Search "thin light laptop" | Parse phrase, rank by relevance | Text search |
 
-Một API có thể kết hợp nhiều kiểu: tìm kiếm từ khóa trước, lọc theo giá sau, cuối cùng lấy chi tiết theo khóa. Vì vậy **không có quy tắc “mỗi kiểu truy vấn tương ứng duy nhất một database”**; quyết định dựa trên truy vấn chi phối tải hệ thống và những truy vấn phải được phục vụ trực tiếp, hiệu quả.
+A single API can combine multiple patterns: keyword search first, price filtering second, and key-based detail retrieval last. Therefore **there is no rule that "each query type maps to a single database"**; decisions depend on the queries dominating system load and those that must be served directly and efficiently.
 
-## 2. Viết “hợp đồng truy vấn” trước khi chọn kho
+## 2. Write a "Query Contract" Before Choosing a Store
 
-Với mỗi endpoint hoặc tác vụ xử lý, mô tả đủ các yếu tố sau:
+For each endpoint or background job, specify all of the following elements:
 
-| Câu hỏi cần làm rõ | Ví dụ cho `GET /products` |
+| Question to Clarify | Example for `GET /products` |
 |---|---|
-| Đầu vào xác định kết quả | `tenantId`, `category`, `minPrice`, `maxPrice`, `cursor` |
-| Điều kiện bắt buộc và tùy chọn | Bắt buộc giới hạn tenant; category và giá có thể tùy chọn |
-| Kết quả cần trả | 20 sản phẩm, chỉ các trường `id`, `name`, `price` |
-| Thứ tự và phân trang | Giá tăng dần, `_id` làm khóa phân xử khi trùng giá; dùng cursor |
-| Quy mô và phân bố | Số sản phẩm mỗi tenant, danh mục phổ biến, độ lệch lưu lượng |
-| Tải đọc/ghi | Truy vấn/s, cập nhật/s, tỷ lệ đọc/ghi lúc cao điểm |
-| Ngân sách độ trễ | Chẳng hạn p95 dưới 100 ms tại tầng lưu trữ, là mục tiêu giả định để kiểm thử |
-| Nhất quán và độ mới | Giá phải mới đến mức nào? Chấp nhận trễ cập nhật chỉ mục tìm kiếm bao lâu? |
-| Độ tin cậy và bảo mật | Timeout, retry, cô lập tenant, phân quyền theo người dùng |
+| Inputs determining the result | `tenantId`, `category`, `minPrice`, `maxPrice`, `cursor` |
+| Mandatory and optional conditions | Tenant restriction mandatory; category and price may be optional |
+| Result to return | 20 products, only `id`, `name`, `price` fields |
+| Sorting and pagination | Price ascending, `_id` as tiebreaker for equal prices; cursor-based |
+| Scale and distribution | Products per tenant, popular categories, traffic skew |
+| Read/write load | Queries/s, updates/s, peak read/write ratio |
+| Latency budget | e.g., p95 under 100 ms at the storage layer, as a hypothetical target for testing |
+| Consistency and freshness | How fresh must prices be? How much search index lag is acceptable? |
+| Reliability and security | Timeouts, retries, tenant isolation, per-user authorization |
 
-“p95 dưới 100 ms” nghĩa là 95% truy vấn trong phép đo hoàn tất không quá 100 ms. Đây **không phải cam kết của bất kỳ sản phẩm nào**. Cần đo trong môi trường có dữ liệu, số kết nối và mức tải tương tự thực tế.
+"p95 under 100 ms" means 95% of measured queries complete in at most 100 ms. This is **not a guarantee of any product**. It must be measured in an environment with data volume, connection counts, and load matching reality.
 
-Một danh sách màn hình là chưa đủ: hai API cùng “lọc sản phẩm” có thể dẫn đến thiết kế trái ngược nếu một API luôn biết tenant và danh mục, còn API kia cần lọc tùy ý hàng chục thuộc tính.
+A list of screens is not enough: two APIs that both "filter products" can lead to opposite designs if one always knows tenant and category while the other must filter arbitrarily across dozens of attributes.
 
-## 3. Truy vấn theo khóa: xác định đường đi ngắn nhất đến bản ghi
+## 3. Key-Based Queries: Defining the Shortest Path to a Record
 
-Truy vấn theo khóa có dạng:
+Key-based queries have the form:
 
 ```text
-GET product:{productId} -> một giá trị hoặc "không tìm thấy"
-GET session:{sessionId} -> trạng thái phiên, kèm thời hạn sống
+GET product:{productId} -> a value or "not found"
+GET session:{sessionId} -> session state, with expiration lifetime
 ```
 
-**Redis** đặc biệt phù hợp với cache, session, bộ đếm hoặc dữ liệu cần đọc/ghi theo khóa với độ trễ thấp. Ứng dụng biết tên khóa, dùng `GET`, `SET`, `HGET` hoặc các cấu trúc dữ liệu tương ứng. Ví dụ Java với Jedis (giả sử `JedisPool pool` đã được cấu hình):
+**Redis** is especially well suited for caches, sessions, counters, or data requiring low-latency key-based reads/writes. The application knows the key name and uses `GET`, `SET`, `HGET`, or corresponding data structures. Java example with Jedis (assuming `JedisPool pool` is already configured):
 
 ```java
 String redisKey = "product:" + productId;
 try (Jedis jedis = pool.getResource()) {
-    // Lưu bản sao dữ liệu có TTL 5 phút.
+    // Store a copy of the data with a 5-minute TTL.
     jedis.setex(redisKey, 300, productJson);
 
-    // Đọc trực tiếp theo khóa.
+    // Read directly by key.
     String cachedJson = jedis.get(redisKey);
 }
 ```
 
-Trong mô hình cache-aside, khi cache miss, ứng dụng đọc từ nguồn dữ liệu chính rồi điền cache. Khi bản gốc thay đổi, cần có chính sách xóa/cập nhật cache và chấp nhận khoảng thời gian dữ liệu có thể cũ. TTL giới hạn tuổi tồn tại của khóa nhưng **không tự đảm bảo tính nhất quán**; việc mất dữ liệu do cấu hình lưu bền hoặc eviction cũng cần được tính đến.
+In the cache-aside pattern, on a cache miss the application reads from the primary data source and populates the cache. When the source of truth changes, a cache invalidation/update policy is needed and a window of potentially stale data must be accepted. TTL bounds key lifetime but **does not guarantee consistency by itself**; data loss due to persistence settings or eviction must also be accounted for.
 
-Theo khóa không đồng nghĩa với Redis:
+Key-based access does not automatically mean Redis:
 
-- **MongoDB** đọc document bằng `_id` hoặc khóa duy nhất được đánh chỉ mục; thích hợp khi cần lưu đối tượng dạng document cùng các truy vấn điều kiện khác.
-- **Cassandra** đọc hiệu quả khi chỉ ra đầy đủ partition key; phù hợp cho khối lượng lớn dữ liệu phân vùng theo lối truy cập đã biết.
-- **Neo4j** cũng có thể tìm node theo thuộc tính được lập chỉ mục, nhưng lợi thế nổi bật xuất hiện khi phải duyệt các quan hệ tiếp theo.
+- **MongoDB** reads documents by `_id` or an indexed unique key; suitable when storing document-shaped objects alongside other conditional queries.
+- **Cassandra** reads efficiently when the full partition key is specified; suited for large volumes of data partitioned by known access paths.
+- **Neo4j** can also locate nodes by indexed properties, though its standout advantage appears when traversing subsequent relationships.
 
-Khi thiết kế khóa cần quyết định **định danh duy nhất**, namespace (ví dụ `tenant:product:id`), khả năng khóa quá nóng, thời hạn sống, số bản ghi mỗi partition và cách xử lý nếu không tìm thấy dữ liệu. Không dùng `KEYS *` trong Redis để tạo chức năng liệt kê/lọc trực tuyến; nó quét không gian khóa và có thể gây ảnh hưởng lớn khi dữ liệu nhiều. `SCAN` giúp duyệt từng phần cho tác vụ vận hành, nhưng cũng không thay thế một chỉ mục truy vấn nghiệp vụ.
+When designing keys, decide on **unique identifiers**, namespaces (e.g., `tenant:product:id`), hot-key potential, expiration lifetime, records per partition, and not-found handling. Do not use `KEYS *` in Redis for online listing/filtering features; it scans the keyspace and can cause severe impact as data grows. `SCAN` iterates incrementally for operational tasks, but it also does not replace a business query index.
 
-## 4. Truy vấn theo điều kiện: lựa chọn chỉ mục và thứ tự dữ liệu
+## 4. Conditional Queries: Choosing Indexes and Data Ordering
 
-Một truy vấn theo điều kiện thường gồm ba phần:
+A conditional query typically has three parts:
 
 ```text
 WHERE tenantId = ? AND category = ? AND price BETWEEN ? AND ?
@@ -84,11 +84,11 @@ ORDER BY price ASC, id ASC
 LIMIT 20
 ```
 
-Để chạy tốt, kho dữ liệu cần một **access path** cho điều kiện và thứ tự kết quả. Nếu không, nó có thể quét quá nhiều bản ghi rồi lọc hoặc sắp xếp trong bộ nhớ.
+To run well, the data store needs an **access path** covering the filter conditions and result ordering. Otherwise, it may scan too many records and filter or sort in memory.
 
-### 4.1. MongoDB: lọc document bằng chỉ mục phù hợp
+### 4.1. MongoDB: Filtering Documents with Appropriate Indexes
 
-Ví dụ tập hợp `products` có các trường `tenantId`, `category`, `price`, `name`. Một truy vấn cố định có hai điều kiện bằng nhau và khoảng giá có thể dùng chỉ mục ghép:
+For example, a `products` collection has fields `tenantId`, `category`, `price`, `name`. A fixed query with two equality conditions and a price range can use a compound index:
 
 ```javascript
 db.products.createIndex({
@@ -108,9 +108,9 @@ db.products.find(
 ).sort({ price: 1, _id: 1 }).limit(20);
 ```
 
-Thứ tự trường trong chỉ mục quan trọng: ở ví dụ này, các trường so sánh bằng đứng trước trường theo khoảng giá, sau đó là khóa giúp sắp xếp ổn định. Nếu truy vấn bỏ `category` hoặc sắp xếp theo `createdAt`, chỉ mục trên có thể không còn là đường truy cập tốt nhất. Cần kiểm tra từng nhóm truy vấn thực tế.
+Field order in the index matters: in this example, equality fields precede the range field, followed by the tiebreaker key for stable sorting. If a query omits `category` or sorts by `createdAt`, the index above may no longer be the best access path. Test each actual query group.
 
-Trong Java, MongoDB Sync Driver biểu diễn cùng logic bằng các bộ lọc và thứ tự sắp xếp:
+In Java, the MongoDB Sync Driver expresses the same logic with filters and sort specifications:
 
 ```java
 var filter = Filters.and(
@@ -128,13 +128,13 @@ List<Document> results = collection.find(filter)
     .into(new ArrayList<>());
 ```
 
-Đây là ví dụ cho một trang đầu. Với dữ liệu lớn và trang sâu, nên cân nhắc **keyset/cursor pagination** dựa trên cặp `(price, _id)` của kết quả cuối, thay cho `skip` có offset rất lớn. Nếu giá có thể thay đổi trong lúc phân trang, phải chấp nhận hoặc xử lý riêng hiện tượng kết quả bị dịch chuyển.
+This example fetches the first page. With large datasets and deep pagination, consider **keyset/cursor pagination** based on the `(price, _id)` pair of the last result instead of large `skip` offsets. If prices can change during pagination, shifting results must be accepted or explicitly handled.
 
-Dùng `explain("executionStats")` kiểm tra kế hoạch thực thi, số khóa/chứng từ đã xem xét, số bản ghi trả về và thao tác sắp xếp. Chỉ mục giúp tăng tốc đọc nhưng tiêu tốn dung lượng và làm tăng chi phí ghi/cập nhật. Lập chỉ mục tràn lan cho mọi tổ hợp bộ lọc là một chi phí lớn.
+Use `explain("executionStats")` to inspect the execution plan, keys/documents examined, records returned, and sort stages. Indexes speed up reads but consume storage and increase write/update costs. Creating indexes indiscriminately for every filter combination carries a heavy cost.
 
-### 4.2. Cassandra: thiết kế bảng theo đúng truy vấn
+### 4.2. Cassandra: Designing Tables to Match Exact Queries
 
-**Cassandra** tổ chức dữ liệu theo partition key và clustering columns. Không nên kỳ vọng có thể thêm tùy ý mọi điều kiện `WHERE` như với công cụ tìm kiếm. Giả sử cần lấy 20 đơn gần nhất của một khách trong một tháng:
+**Cassandra** organizes data by partition key and clustering columns. Do not expect to add arbitrary `WHERE` conditions as with a search engine. Suppose we need a customer's 20 most recent orders in a given month:
 
 ```sql
 CREATE TABLE orders_by_customer (
@@ -153,9 +153,9 @@ WHERE customer_id = 'c-42'
 LIMIT 20;
 ```
 
-Ở đây, `(customer_id, month_bucket)` là **partition key ghép**, còn `created_at` và `order_id` xác định thứ tự trong partition. Truy vấn đúng partition và thứ tự clustering là trường hợp Cassandra phục vụ rất tốt. Bucket theo tháng là **một lựa chọn cần kiểm chứng bằng kích thước partition và phân bố ghi**; nếu một khách phát sinh quá nhiều đơn trong tháng, có thể cần bucket nhỏ hơn.
+Here, `(customer_id, month_bucket)` is the **composite partition key**, while `created_at` and `order_id` define ordering within the partition. Querying by exact partition and clustering order is the case Cassandra serves very well. Bucketing by month is **a choice that must be verified against partition size and write distribution**; if a customer generates too many orders in a month, a smaller bucket may be needed.
 
-Ví dụ dùng Cassandra Java Driver:
+Example using the Cassandra Java Driver:
 
 ```java
 PreparedStatement statement = session.prepare(
@@ -167,28 +167,28 @@ ResultSet rows = session.execute(
     statement.bind(customerId, "2026-11", 20));
 ```
 
-Nếu nghiệp vụ cần “tất cả đơn có `status = PAID` trên mọi khách hàng”, bảng trên không có đường truy cập phù hợp. Các hướng giải quyết gồm tạo bảng dành riêng cho truy vấn, thay đổi mô hình phân vùng, dùng chỉ mục/phương án tìm kiếm được hỗ trợ và đánh giá chi phí thực tế. Không thêm `ALLOW FILTERING` để hợp thức hóa việc quét dữ liệu lớn mà chưa đo rủi ro.
+If the business needs "all orders with `status = PAID` across all customers", the table above has no suitable access path. Options include creating a dedicated query table, changing the partitioning model, using supported indexing/search capabilities, and evaluating actual costs. Do not add `ALLOW FILTERING` to legitimize scanning large datasets without measuring the risk.
 
-Đối với Cassandra, cần chú ý partition quá lớn, khóa nóng, số tombstone, tác động của TTL, consistency level và số partition phải đọc. **Một truy vấn qua nhiều partition** có thể làm tăng độ trễ đáng kể ngay cả khi từng partition được đọc nhanh.
+For Cassandra, watch out for oversized partitions, hot keys, tombstone counts, TTL effects, consistency levels, and the number of partitions read. **A query spanning multiple partitions** can significantly increase latency even when each individual partition reads quickly.
 
-### 4.3. So sánh khả năng lọc
+### 4.3. Comparing Filtering Capabilities
 
-| Tình huống | MongoDB | Cassandra | Redis |
+| Scenario | MongoDB | Cassandra | Redis |
 |---|---|---|---|
-| Lọc nhiều thuộc tính đã biết trước | Chỉ mục ghép và truy vấn document là lựa chọn tự nhiên | Phải thiết kế bảng/partition theo mẫu truy vấn | Cần tự duy trì cấu trúc truy cập hoặc dùng khả năng indexing phù hợp |
-| Đọc luồng dữ liệu theo một partition | Thực hiện được khi có chỉ mục thích hợp | Rất phù hợp với partition + clustering key | Phụ thuộc cách mô hình hóa khóa và cấu trúc dữ liệu |
-| Thay đổi bộ lọc liên tục | Linh hoạt hơn, nhưng phải cân bằng số chỉ mục | Khó nếu truy vấn lệch khỏi bảng đã thiết kế | Không tự có khả năng lọc tùy ý trên các giá trị |
-| Sắp xếp/phân trang | Cần chỉ mục khớp bộ lọc và thứ tự; ưu tiên cursor khi trang sâu | Trong phạm vi partition theo clustering order, dùng paging state khi phù hợp | Phải thiết kế sorted set/index riêng nếu nghiệp vụ cần |
+| Filtering multiple known attributes | Compound indexes and document queries are a natural fit | Must design tables/partitions around query patterns | Must maintain custom access structures or use appropriate indexing capabilities |
+| Reading a data stream for one partition | Achievable with an appropriate index | Very well suited via partition + clustering key | Depends on key modeling and data structures |
+| Constantly changing filter combinations | More flexible, though index count must be balanced | Difficult if queries diverge from designed tables | Does not natively support arbitrary value filtering |
+| Sorting/pagination | Needs an index matching filter and sort; prefer cursor for deep pages | Within a partition by clustering order, using paging state as appropriate | Must build dedicated sorted sets/indexes if needed |
 
-## 5. Truy vấn theo quan hệ: duyệt cạnh và kiểm soát độ mở rộng
+## 5. Relationship Queries: Traversing Edges and Controlling Fan-Out
 
-Giả sử cần tìm người dùng mà **bạn của người dùng hiện tại đang theo dõi**, hoặc xác định đường phụ thuộc giữa các dịch vụ. Mẫu truy vấn là duyệt các cạnh, có thể lặp qua nhiều bước:
+Suppose you need to find users whom **the current user's friends follow**, or trace dependency paths between services. The query pattern traverses edges, potentially across multiple hops:
 
 ```text
 User A --FOLLOWS--> User B --FOLLOWS--> User C
 ```
 
-Trong Neo4j, truy vấn tìm gợi ý theo dõi qua hai bước có thể viết:
+In Neo4j, a two-hop query for follow recommendations can be written as:
 
 ```cypher
 CREATE CONSTRAINT user_id_unique IF NOT EXISTS
@@ -206,9 +206,9 @@ ORDER BY mutualConnections DESC, userId ASC
 LIMIT 20;
 ```
 
-Ràng buộc duy nhất giúp truy cập node xuất phát theo id; từ đó cơ sở dữ liệu duyệt các quan hệ. Nhưng **độ trễ phụ thuộc mạnh vào số cạnh cần duyệt**. Nếu một tài khoản theo dõi hàng triệu tài khoản, truy vấn hai bước có thể tạo tập trung gian rất lớn. Cần giới hạn số bước, phân biệt loại cạnh, kiểm tra bậc của node và dùng `PROFILE` để xem số hàng và số lần truy cập.
+The uniqueness constraint allows looking up the starting node by id; from there the database traverses relationships. However, **latency depends heavily on how many edges must be traversed**. If an account follows millions of accounts, a two-hop query can produce a huge intermediate set. Bound hop counts, specify relationship types, check node degrees, and use `PROFILE` to inspect row counts and db hits.
 
-Trong ứng dụng Java dùng Neo4j Java Driver:
+In a Java application using the Neo4j Java Driver:
 
 ```java
 try (var neoSession = driver.session()) {
@@ -222,23 +222,23 @@ try (var neoSession = driver.session()) {
 }
 ```
 
-Truy vấn Java minh họa một bước duyệt đơn giản; truy vấn Cypher phía trên minh họa hai bước và xếp hạng gợi ý. Lời giải graph thường phù hợp khi **mối quan hệ và các đường đi là trọng tâm**, đặc biệt khi kiểu cạnh hoặc độ sâu duyệt thay đổi. Nếu chỉ cần nối một hoặc hai tập thực thể đơn giản, document hoặc cơ sở dữ liệu quan hệ vẫn có thể đáp ứng hiệu quả; nên so sánh bằng truy vấn và dữ liệu thực.
+The Java query illustrates a simple one-hop traversal; the Cypher query above illustrates two hops and recommendation ranking. Graph solutions generally fit when **relationships and paths are central**, especially when edge types or traversal depths vary. If you only need to join one or two simple entity sets, a document or relational database may still perform well; compare using actual queries and data.
 
-## 6. Truy vấn tìm kiếm: văn bản, độ phù hợp và lọc kết quả
+## 6. Search Queries: Text, Relevance, and Result Filtering
 
-Khi người dùng nhập “tai nghe chống ồn giá rẻ”, họ có thể kỳ vọng hệ thống hiểu từ, cụm từ, cách viết gần đúng, từ đồng nghĩa, thứ tự kết quả và gợi ý. Đây là bài toán khác với tìm theo khóa hoặc so sánh bằng một trường.
+When users type "tai nghe chong on gia re" ("affordable noise-canceling headphones"), they may expect the system to understand terms, phrases, fuzzy spellings, synonyms, result ranking, and suggestions. This is a different problem from key lookups or single-field equality checks.
 
-Một **chỉ mục tìm kiếm** thường cần các quyết định:
+A **search index** typically requires decisions on:
 
-- Trường nào được lập chỉ mục: tên, mô tả, nhãn, thuộc tính; trọng số từng trường.
-- Phân tích ngôn ngữ: chuẩn hóa, tách từ, dấu tiếng Việt, từ đồng nghĩa và lỗi chính tả.
-- Cách xếp hạng: độ liên quan của văn bản, độ phổ biến, độ mới, điều kiện nghiệp vụ.
-- Bộ lọc bắt buộc: tenant, quyền truy cập, trạng thái hiển thị, giá.
-- Độ mới của chỉ mục: sau khi ghi, bao lâu tài liệu mới tìm thấy được?
+- Which fields are indexed: name, description, tags, attributes; per-field weights.
+- Language analysis: normalization, tokenization, Vietnamese diacritics, synonyms, and typos.
+- Ranking logic: text relevance, popularity, freshness, business rules.
+- Mandatory filters: tenant, access permissions, visibility status, price.
+- Index freshness: after a write, how soon must documents become searchable?
 
-**MongoDB** có truy vấn văn bản cơ bản với `$text` và text index. Những nhu cầu tìm kiếm chuyên sâu có thể dùng Atlas Search/khả năng tìm kiếm tương ứng của triển khai đang dùng hoặc dịch vụ chuyên dụng như OpenSearch/Elasticsearch. **Redis** cần cơ chế indexing/search bổ sung nếu muốn tìm theo nhiều trường hay văn bản. **Neo4j** có full-text index cho node/relationship trong các phiên bản hỗ trợ, nhưng thế mạnh chính vẫn là duyệt quan hệ. **Cassandra** không nên được xem là công cụ tìm kiếm văn bản tự do chỉ vì có thể lưu chuỗi.
+**MongoDB** provides basic text queries with `$text` and text indexes. Advanced search needs can use Atlas Search / equivalent search capabilities of the deployment in use, or a dedicated engine such as OpenSearch/Elasticsearch. **Redis** requires additional indexing/search modules if searching across multiple fields or text. **Neo4j** supports full-text indexes on nodes/relationships in supported editions, though its primary strength remains relationship traversal. **Cassandra** should not be treated as a free-text search engine merely because it can store strings.
 
-Ví dụ với text index cơ bản của MongoDB:
+Example with MongoDB's basic text index:
 
 ```javascript
 db.products.createIndex({
@@ -259,104 +259,104 @@ db.products.find(
 ).sort({ score: { $meta: "textScore" } }).limit(20);
 ```
 
-Ví dụ này chỉ minh họa **tìm theo từ trong text index**, không hàm ý MongoDB `$text` tự xử lý tốt mọi biến thể ngôn ngữ tiếng Việt, typo, autocomplete hoặc semantic search. Muốn các tính năng đó phải đánh giá trình phân tích ngôn ngữ và công cụ tìm kiếm thực tế. Đối với hệ thống nhiều tenant, điều kiện kiểm soát truy cập phải được cưỡng chế nhất quán trong luồng truy vấn; không chỉ lọc kết quả sau khi đã đưa dữ liệu nhạy cảm ra ngoài.
+This example only illustrates **term matching in a text index**; it does not imply MongoDB `$text` automatically handles all Vietnamese linguistic variants, typos, autocomplete, or semantic search well. Those capabilities require evaluating actual language analyzers and search engines. For multi-tenant systems, access control filters must be enforced consistently inside the query pipeline, not by filtering results after sensitive data has already been exposed.
 
-Khi đồng bộ dữ liệu từ database chính sang search index, cần quản lý cập nhật trễ, bản ghi bị xóa, sự kiện lặp, khả năng phát lại và hành vi khi search service không sẵn sàng. Không nên giả định ghi thành công vào database là lập tức tìm thấy dữ liệu qua chỉ mục bất đồng bộ.
+When syncing data from the primary database to a search index, you must manage delayed updates, deleted records, duplicate events, replay capability, and behavior when the search service is unavailable. Never assume a successful primary database write is immediately searchable via an asynchronous index.
 
-## 7. Kết hợp nhiều kiểu truy vấn trong cùng nghiệp vụ
+## 7. Combining Multiple Query Patterns in One Business Flow
 
-Một luồng “tìm và xem sản phẩm” có thể được triển khai như sau:
+A "search and view products" flow can be implemented as follows:
 
 ```mermaid
 flowchart LR
-    A[Người dùng nhập từ khóa] --> B[Search index: tìm và xếp hạng ID]
-    B --> C[Lọc tenant, quyền truy cập và trạng thái]
-    C --> D[Kho document: lấy dữ liệu chi tiết theo ID]
-    D --> E[Redis: cache các đối tượng đọc nhiều]
-    E --> F[Trả danh sách sản phẩm]
+    A[User enters keywords] --> B[Search index: find and rank IDs]
+    B --> C[Filter tenant, access rights, and status]
+    C --> D[Document store: fetch full details by ID]
+    D --> E[Redis: cache hot objects]
+    E --> F[Return product list]
 ```
 
-Sơ đồ thể hiện các trách nhiệm logic; tùy cách triển khai, bộ lọc bảo mật phải được đẩy vào bước truy vấn tìm kiếm thích hợp, và cache có thể được kiểm tra trước khi đọc database. Đây không phải chuỗi gọi bắt buộc cho mọi request.
+The diagram shows logical responsibilities; depending on implementation, security filters should be pushed into the appropriate search query step, and the cache may be checked before reading the database. This is not a mandatory call sequence for every request.
 
-Khi kết hợp MongoDB, Redis, Cassandra, Neo4j hoặc công cụ search, một sự kiện cập nhật có thể phải xuất hiện ở nhiều nơi. Ví dụ đổi giá sản phẩm:
+When combining MongoDB, Redis, Cassandra, Neo4j, or a search engine, an update event may need to propagate to multiple places. For example, changing a product's price:
 
-1. Ghi thay đổi vào nguồn dữ liệu có thẩm quyền.
-2. Phát sự kiện thay đổi một cách đáng tin cậy (ví dụ transactional outbox nếu kiến trúc phù hợp).
-3. Worker cập nhật/chấm dứt hiệu lực bản sao cache và chỉ mục tìm kiếm.
-4. Quan sát độ trễ đồng bộ, retry có backoff và bảo đảm xử lý idempotent.
+1. Write the change to the authoritative data source.
+2. Emit the change event reliably (e.g., transactional outbox if the architecture fits).
+3. Workers update/invalidate cached copies and search indexes.
+4. Monitor sync lag, retry with backoff, and ensure idempotent processing.
 
-Không có giao dịch ACID xuyên nhiều kho một cách tự động. Nếu dữ liệu search hoặc cache có thể trễ vài giây thì phải mô tả rõ với nghiệp vụ. Nếu giá dùng để tính tiền phải chính xác, dịch vụ đặt hàng phải kiểm tra giá hợp lệ ở **nguồn có thẩm quyền** ngay trước khi chốt giao dịch, thay vì tin tuyệt đối vào kết quả tìm kiếm hoặc cache.
+There are no automatic cross-store ACID transactions. If search or cache data can lag by a few seconds, state that clearly with the business. If checkout pricing must be exact, the ordering service must verify the authoritative price at the **authoritative source** right before finalizing the transaction, rather than blindly trusting search results or caches.
 
-## 8. Chọn giải pháp bằng mẫu truy vấn chi phối
+## 8. Choosing Solutions by Dominant Query Pattern
 
-| Nhu cầu chủ đạo | Điểm xuất phát nên thử nghiệm | Điều kiện khiến cần cân nhắc lại |
+| Dominant Need | Starting Point to Test | Conditions Requiring Reconsideration |
 |---|---|---|
-| Đọc/ghi theo ID, session, cache hoặc counter | Redis/key-value; cân nhắc kho chính cho dữ liệu cần bền vững | Cần lọc tùy ý, tìm văn bản, giao dịch liên thực thể hoặc vượt ngân sách bộ nhớ |
-| Document có cấu trúc biến đổi, lọc theo thuộc tính đã lập chỉ mục | MongoDB/document | Quá nhiều tổ hợp lọc, điều kiện search phức tạp, cập nhật nhiều document đòi hỏi cân nhắc giao dịch |
-| Khối lượng lớn, mẫu truy vấn cố định theo partition và thời gian | Cassandra/wide-column | Truy vấn liên partition tùy ý, nhiều join hoặc cần truy vấn ad hoc khó dự báo |
-| Duyệt đường đi, quan hệ nhiều bước, pattern graph | Neo4j/graph | Chỉ cần tra cứu khóa đơn giản; độ mở rộng tập cạnh quá lớn mà không giới hạn được |
-| Full-text, ranking, autocomplete, typo tolerance | Search index chuyên dụng hoặc khả năng search của kho hiện dùng | Nguồn dữ liệu cần cập nhật tức thì, yêu cầu giao dịch chặt chẽ hoặc chi phí vận hành thêm không phù hợp |
+| Read/write by ID, sessions, caches, or counters | Redis/key-value; consider primary store for durable data | Arbitrary filtering, text search, cross-entity transactions, or exceeding memory budget |
+| Documents with variable structure, filtering on indexed attributes | MongoDB/document | Too many filter combinations, complex search needs, multi-document updates requiring transaction trade-offs |
+| High volume, fixed query patterns by partition and time | Cassandra/wide-column | Arbitrary cross-partition queries, heavy joins, or unpredictable ad-hoc queries |
+| Path traversal, multi-hop relationships, graph patterns | Neo4j/graph | Simple key lookups only; edge fan-out grows too large to bound |
+| Full-text, ranking, autocomplete, typo tolerance | Dedicated search index or search capability of current store | Source requires instant updates, strict transactions, or extra operational cost is unacceptable |
 
-Đây là **điểm xuất phát để kiểm chứng**, không phải phép ánh xạ cứng. Chẳng hạn MongoDB cũng có truy vấn theo khóa; Redis có sorted set; Cassandra có một số khả năng indexing mở rộng tùy phiên bản và cấu hình; Neo4j cũng có các loại chỉ mục. Điều quan trọng là **mẫu truy vấn nào chạy thường xuyên nhất và có thể được phục vụ bằng đường truy cập nào**.
+These are **starting points for verification**, not rigid mappings. For instance, MongoDB also supports key lookups; Redis has sorted sets; Cassandra offers some extended indexing depending on version and configuration; Neo4j also supports indexes. What matters is **which query patterns run most frequently and which access paths can serve them**.
 
-Khi chọn, đánh giá đồng thời:
+When selecting, evaluate simultaneously:
 
-- **Hiệu năng và mở rộng**: p50/p95/p99, throughput, số partition/khóa được đọc, điểm nóng, chi phí khi tăng dữ liệu 10 lần.
-- **Nhất quán**: yêu cầu read-your-writes, stale read, mức nhất quán của Cassandra, cơ chế sao chép và cách failover tác động đến dữ liệu đọc được.
-- **Giao dịch**: phạm vi atomic cần thiết; giao dịch một document/đa document, nhiều khóa hay nhiều node có khác nhau về chi phí và bảo đảm.
-- **Lỗi và thời gian chờ**: timeout, retry an toàn, request trùng, connection pool, circuit breaker, dữ liệu có thể đọc khi một node không khả dụng.
-- **Vận hành**: bộ nhớ và eviction của Redis, chỉ mục MongoDB, compaction/tombstone Cassandra, mật độ cạnh và bộ nhớ Neo4j, dung lượng search index, backup/restore, giám sát.
+- **Performance and scale**: p50/p95/p99, throughput, number of partitions/keys read, hot spots, cost at 10× data growth.
+- **Consistency**: read-your-writes requirements, stale reads, Cassandra consistency levels, replication mechanics, and how failover affects readable data.
+- **Transactions**: required atomic scope; single-document/multi-document, multi-key, or multi-node transactions differ in cost and guarantees.
+- **Failures and timeouts**: timeouts, safe retries, duplicate requests, connection pools, circuit breakers, readable data when a node is unavailable.
+- **Operations**: Redis memory and eviction, MongoDB indexes, Cassandra compaction/tombstones, Neo4j edge density and memory, search index storage, backup/restore, monitoring.
 
-Đặc biệt, **retry một lệnh ghi không mặc nhiên an toàn**. Ghi đặt giá trị theo ID có thể idempotent, trong khi tăng bộ đếm hoặc tạo giao dịch mới có thể tạo hiệu ứng kép nếu lặp không kiểm soát. Thiết kế idempotency key hoặc cơ chế chống ghi trùng tùy nghiệp vụ.
+In particular, **retrying a write command is not inherently safe**. Setting a value by ID may be idempotent, whereas incrementing a counter or creating a new transaction can cause double effects if retried without control. Design idempotency keys or deduplication mechanisms according to business logic.
 
-## 9. Quy trình quyết định và kiểm chứng trong ứng dụng Java
+## 9. Decision and Verification Process in Java Applications
 
-Có thể thực hiện qua năm bước:
+This can be carried out in five steps:
 
-**Bước 1 — Liệt kê truy vấn thực tế.** Thu thập endpoint, job nền và yêu cầu báo cáo; ghi bộ lọc, sắp xếp, phân trang, độ sâu quan hệ, kiểu tìm kiếm. Ước tính cardinality và tần suất.
+**Step 1 — List real queries.** Gather endpoints, background jobs, and reporting requirements; document filters, sorting, pagination, traversal depth, and search style. Estimate cardinality and frequency.
 
-**Bước 2 — Chọn đường truy cập cho từng truy vấn quan trọng.** Vẽ khóa/partition, chỉ mục hoặc pattern duyệt. Chỉ ra rõ “truy vấn này có cần full scan, fan-out qua nhiều partition, hay duyệt hàng triệu cạnh không?”.
+**Step 2 — Choose an access path for each critical query.** Sketch keys/partitions, indexes, or traversal patterns. Explicitly ask: "Does this query require a full scan, cross-partition fan-out, or traversing millions of edges?"
 
-**Bước 3 — Làm bản thử nhỏ bằng driver Java.** Dùng MongoDB Java Driver, Jedis/Lettuce, Cassandra Java Driver, hoặc Neo4j Java Driver theo công nghệ tương ứng. Dùng prepared/bound parameters; đặt timeout và pool theo khả năng phục vụ. Không nối chuỗi giá trị không tin cậy vào câu truy vấn.
+**Step 3 — Build a small prototype using Java drivers.** Use MongoDB Java Driver, Jedis/Lettuce, Cassandra Java Driver, or Neo4j Java Driver as appropriate. Use prepared/bound parameters; configure timeouts and pools to match serving capacity. Never concatenate untrusted values into query strings.
 
-**Bước 4 — Kiểm tra truy vấn và đo tải.** Dùng `explain` (MongoDB), `PROFILE` (Neo4j), metrics/query tracing phù hợp (Cassandra), và đo round-trip/các lệnh thực tế (Redis). Nạp dữ liệu có phân bố sát thực tế, gồm trường hợp tenant đông, partition nóng, node bậc cao, kết quả tìm kiếm ít/nhiều. Kiểm tra p95/p99 ở tải mục tiêu, không chỉ chạy một request trong máy phát triển.
+**Step 4 — Inspect queries and measure under load.** Use `explain` (MongoDB), `PROFILE` (Neo4j), appropriate metrics/query tracing (Cassandra), and measure round-trips/actual commands (Redis). Load data with realistic distributions, including large tenants, hot partitions, high-degree nodes, and sparse/dense search results. Check p95/p99 at target load, not just a single request on a developer laptop.
 
-**Bước 5 — Kiểm tra tính đúng khi có lỗi.** Thử cache miss, timeout, retry, replication lag, cập nhật đồng thời, mất kết nối, index chưa đồng bộ và phân trang khi dữ liệu thay đổi. Ghi nhận cách phục hồi và cơ chế quan sát bằng metrics/log/tracing.
+**Step 5 — Verify correctness under failure.** Test cache misses, timeouts, retries, replication lag, concurrent updates, connection drops, out-of-sync indexes, and pagination during data mutations. Record recovery behavior and observability via metrics/logs/tracing.
 
-### Ví dụ đánh giá một yêu cầu tổng hợp
+### Example Evaluation of a Combined Requirement
 
-Một hệ thống cần: đọc chi tiết sản phẩm theo ID, lọc theo danh mục/giá, tìm theo tiếng Việt và hiển thị gợi ý “thường mua cùng”.
+A system needs: product detail lookup by ID, category/price filtering, Vietnamese text search, and "frequently bought together" recommendations.
 
-| Truy vấn | Mẫu triển khai khả thi | Câu hỏi kiểm chứng |
+| Query | Viable Implementation Pattern | Verification Questions |
 |---|---|---|
-| Chi tiết theo ID | MongoDB là nguồn chính, Redis cache dữ liệu nóng | Cache hit rate bao nhiêu? Khi cập nhật giá, cache cũ tồn tại tối đa bao lâu? |
-| Danh sách lọc theo giá | MongoDB với index theo tenant/category/price | Có truy vấn nào không dùng chỉ mục? Trang sâu có chậm không? |
-| Tìm kiếm tiếng Việt | Search index có analyzer phù hợp, kết hợp bộ lọc tenant/quyền | Kết quả có đúng dấu/không dấu? Độ trễ đồng bộ và ranking đạt yêu cầu? |
-| Gợi ý quan hệ | Ban đầu có thể tính trước; cân nhắc Neo4j nếu cần duyệt quan hệ động | Quan hệ cập nhật thường xuyên không? Hai hoặc nhiều bước làm tăng số cạnh đến mức nào? |
+| Detail by ID | MongoDB as primary source, Redis caching hot items | What is the cache hit rate? When prices update, how long can stale cache persist? |
+| Filtered list by price | MongoDB with index on tenant/category/price | Are any queries missing the index? Are deep pages slow? |
+| Vietnamese search | Search index with appropriate analyzer plus tenant/permission filters | Do diacritic/non-diacritic queries match accurately? Do sync lag and ranking meet requirements? |
+| Relationship recommendations | Initially precomputed; consider Neo4j if dynamic relationship traversal is needed | How often do relationships update? How much does edge fan-out grow at two or more hops? |
 
-Không cần triển khai cả bốn kho chỉ để chứng minh chúng tồn tại. Mỗi kho thêm vào làm tăng số dịch vụ phải vận hành, dữ liệu phải đồng bộ và trường hợp lỗi phải xử lý. Nếu tính năng gợi ý chỉ đọc bảng kết quả tính sẵn theo sản phẩm, tra cứu bằng khóa có thể hợp lý hơn một graph database.
+You do not need to deploy all four stores just to prove they exist. Each additional store increases services to operate, data to synchronize, and failure cases to handle. If recommendations simply read a precomputed table per product, a key lookup may make more sense than a graph database.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chọn database theo nhãn “NoSQL nhanh” | Truy vấn chính vẫn quét dữ liệu | Viết hợp đồng truy vấn và kiểm tra execution plan |
-| Dùng Redis rồi tìm kiếm bằng cách quét mọi khóa | Độ trễ tăng theo dữ liệu, ảnh hưởng lệnh khác | Thiết kế cấu trúc truy cập hoặc dùng chỉ mục/search riêng |
-| Cassandra chỉ có một bảng “đa năng” | Truy vấn mới cần filtering/fan-out tốn kém | Tạo bảng phục vụ mẫu truy vấn, quản lý partition |
-| Tạo chỉ mục MongoDB cho mọi tổ hợp | Chi phí ghi, bộ nhớ và lưu trữ tăng | Đo truy vấn thực, ưu tiên index phục vụ luồng quan trọng |
-| Duyệt graph không giới hạn bước/cạnh | Bùng nổ số kết quả trung gian | Bắt đầu từ node có index, giới hạn pattern, dùng PROFILE |
-| Dùng `regex` đơn giản thay cho search | Khó xếp hạng, tìm gần đúng và mở rộng | Dùng công cụ text search với analyzer phù hợp |
-| Tin rằng cache/search luôn phản ánh ghi mới | Hiển thị giá/trạng thái lỗi thời | Xác định nguồn dữ liệu có thẩm quyền, giới hạn độ trễ, xử lý invalidation |
-| Retry mọi lệnh ghi theo cùng một cách | Có thể tăng bộ đếm hoặc tạo nghiệp vụ trùng | Phân loại lệnh idempotent, bổ sung idempotency key |
+| Choosing a database for the label "NoSQL is fast" | Primary queries still scan data | Write query contracts and inspect execution plans |
+| Using Redis and searching by scanning all keys | Latency grows with data size, impacting other commands | Design access structures or use a dedicated index/search engine |
+| Building one "all-purpose" Cassandra table | New queries require costly filtering/fan-out | Create tables tailored to query patterns and manage partitions |
+| Creating MongoDB indexes for every combination | Write, memory, and storage costs climb | Measure real queries; prioritize indexes serving critical paths |
+| Traversing graphs without hop/edge limits | Explosion of intermediate results | Start from indexed nodes, bound patterns, use PROFILE |
+| Using simple `regex` instead of search | Hard to rank, fuzzy-match, and scale | Use text search with an appropriate analyzer |
+| Assuming cache/search always reflects new writes | Stale prices or statuses displayed | Define authoritative source, bound lag, handle invalidation |
+| Retrying every write the same way | Can double counters or duplicate business actions | Classify idempotent commands, add idempotency keys |
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Nếu API biết `sessionId` và chỉ trả một object với TTL, vì sao truy cập theo khóa phù hợp? Cần cơ chế gì nếu session phải tồn tại sau sự cố?
-2. Vì sao truy vấn MongoDB lọc theo `tenantId`, `category` rồi sắp xếp theo `price` cần xem xét **thứ tự trường của chỉ mục ghép**?
-3. Với bảng Cassandra phân vùng theo `(customer_id, month_bucket)`, yêu cầu “tất cả đơn trả lại trong mọi tháng của mọi khách” cần thay đổi mô hình như thế nào?
-4. Một truy vấn Neo4j qua ba bước quan hệ trên các node có bậc rất lớn có rủi ro gì dù đã có index trên node bắt đầu?
-5. Vì sao tìm `"tai nghe chong on"` theo độ liên quan khác với `WHERE name = ...`? Khi search index cập nhật trễ, luồng đặt hàng nên kiểm tra giá ở đâu?
+1. If an API knows `sessionId` and returns only a single object with TTL, why is key-based access suitable? What mechanism is needed if sessions must survive an outage?
+2. Why does a MongoDB query filtering on `tenantId`, `category`, and sorting by `price` need to consider **field order in the compound index**?
+3. Given a Cassandra table partitioned by `(customer_id, month_bucket)`, how must the model change to support "all returned orders across all months for all customers"?
+4. What risk does a three-hop Neo4j query across very high-degree nodes carry even when the starting node is indexed?
+5. Why is relevance search for `"tai nghe chong on"` different from `WHERE name = ...`? When a search index updates asynchronously, where should the order placement flow check prices?
 
-### Ghi nhớ
+### Key Takeaway
 
-Từ **khóa**, **điều kiện**, **quan hệ** và **tìm kiếm** là bốn cách mô tả yêu cầu truy xuất, không phải bốn nhãn loại trừ nhau của database. Hãy xác định đầu vào, đường truy cập, thứ tự kết quả, độ trễ, nhất quán và tình huống lỗi của mỗi truy vấn. Sau đó dùng driver Java và dữ liệu thử có quy mô để chứng minh lựa chọn phù hợp với nghiệp vụ.
+**Key**, **condition**, **relationship**, and **search** are four ways to describe retrieval requirements, not four mutually exclusive database labels. Define inputs, access paths, result ordering, latency, consistency, and failure scenarios for each query. Then use Java drivers and scaled test data to prove the choice fits the business domain.

@@ -1,24 +1,24 @@
-# Tái sử dụng bộ tham số mà không làm sai dữ liệu từng bản ghi trong JDBC
+# Reusing Parameter Sets Without Corrupting Individual Record Data in JDBC
 
-## 1. Bài toán: một `PreparedStatement`, nhiều bộ dữ liệu khác nhau
+## 1. The Problem: One `PreparedStatement`, Many Different Data Sets
 
-Trong **JDBC**, xử lý theo lô (*batch processing*) cho phép ứng dụng gửi nhiều thao tác SQL giống nhau qua một `PreparedStatement` thay vì thực thi từng hàng riêng lẻ. Đây là cách hữu ích khi nhập danh sách khách hàng, ghi các dòng hóa đơn hoặc cập nhật tồn kho hàng loạt. `DataSource` cấp kết nối, `PreparedStatement` nhận tham số, còn `executeBatch()` yêu cầu driver thực thi tập thao tác đã xếp hàng.
+In **JDBC**, batch processing lets an application submit many similar SQL operations through one `PreparedStatement` instead of executing them row by row. This is useful when importing customer lists, writing invoice lines, or updating inventory in bulk. `DataSource` supplies connections, `PreparedStatement` accepts parameters, and `executeBatch()` tells the driver to execute the queued operations.
 
-Lợi ích của việc **tái sử dụng cùng một `PreparedStatement`** là tránh chuẩn bị lại câu SQL cho từng bản ghi và có cơ hội giảm số lần trao đổi giữa Java và cơ sở dữ liệu. Tuy nhiên, chính việc tái sử dụng ấy tạo ra một rủi ro dễ bị bỏ qua: **tham số của bản ghi trước có thể còn được giữ lại nếu bản ghi sau không gán đủ các vị trí**.
+The benefit of **reusing the same `PreparedStatement`** is avoiding re-preparing the SQL statement for each record and gaining opportunities to reduce round trips between Java and the database. However, that very reuse introduces an easily overlooked risk: **parameters from a previous record can be retained if the next record fails to bind all positions**.
 
-Ví dụ, một lệnh nhập khách hàng có các tham số `(mã, tên, email, hạn_mức, ngày_đăng_ký)`:
+For example, a customer import command has parameters `(code, name, email, credit_limit, registered_on)`:
 
-| Bản ghi | Mã | Tên | Email | Hạn mức | Ngày đăng ký |
+| Record | Code | Name | Email | Credit limit | Registered on |
 | --- | --- | --- | --- | --- | --- |
 | A | `KH-01` | `Lan` | `lan@example.test` | `1000.00` | `2026-01-10` |
 | B | `KH-02` | `Minh` | **SQL `NULL`** | `0.00` | `2026-01-11` |
 | C | `KH-03` | `Mai` | `mai@example.test` | **SQL `NULL`** | `2026-01-12` |
 
-Nếu chương trình chỉ gọi `setString(3, email)` khi email khác `null`, vị trí số 3 của bản ghi B **không được thiết lập lại**. Tùy trạng thái và driver, email của bản ghi A có thể bị dùng nhầm cho B. Tương tự, bỏ qua tham số hạn mức ở bản ghi C có thể khiến hạn mức từ B đi theo sang C. Bài học trọng tâm là: **mỗi lần gọi `addBatch()` phải đại diện cho một bộ tham số đầy đủ, độc lập về mặt dữ liệu**.
+If the program only calls `setString(3, email)` when `email` is non-null, position 3 for record B **is never reset**. Depending on state and driver, record A's email can accidentally be reused for B. Similarly, skipping the credit limit parameter on record C can leak B's credit limit into C. The central takeaway of this lesson is: **each call to `addBatch()` must represent a complete, data-independent parameter set**.
 
-## 2. Vòng đời tham số của một `PreparedStatement`
+## 2. Parameter Lifecycle of a `PreparedStatement`
 
-Giả sử có câu SQL tham số hóa:
+Suppose we have a parameterized SQL statement:
 
 ```sql
 INSERT INTO customer_imports (
@@ -26,12 +26,12 @@ INSERT INTO customer_imports (
 ) VALUES (?, ?, ?, ?, ?);
 ```
 
-`?` được đánh số từ **1** theo JDBC. Một vòng lặp chuẩn có dạng:
+`?` placeholders are numbered starting from **1** in JDBC. A standard loop looks like this:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     for (CustomerInput row : rows) {
-        ps.clearParameters();       // Bỏ các binding hiện tại.
+        ps.clearParameters();       // Clear current parameter bindings.
         ps.setString(1, row.externalRef());
         ps.setString(2, row.fullName());
 
@@ -48,47 +48,47 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
         }
 
         ps.setDate(5, java.sql.Date.valueOf(row.registeredOn()));
-        ps.addBatch();              // Thêm bộ tham số vừa chuẩn bị.
+        ps.addBatch();              // Add the newly prepared parameter set.
     }
 
     int[] counts = ps.executeBatch();
 }
 ```
 
-Đây là đoạn minh họa bên trong một phương thức đã có `connection`, `sql`, `rows` và các import phù hợp; phần 5 sẽ trình bày ví dụ hoàn chỉnh có quản lý transaction.
+This snippet illustrates code inside a method that already has `connection`, `sql`, `rows`, and appropriate imports; Section 5 presents a complete example with transaction management.
 
-Mỗi thao tác có một vai trò riêng:
+Each operation has a distinct role:
 
-| API | Tác dụng | Điều **không** làm |
+| API | Effect | What it does **not** do |
 | --- | --- | --- |
-| `setString`, `setInt`, `setBigDecimal`, ... | Gán giá trị vào **bộ tham số hiện tại** theo chỉ số. | Không tự thêm một hàng vào batch. |
-| `setNull(index, sqlType)` | Gán **SQL `NULL`** cho một tham số, với kiểu SQL tường minh. | Không đồng nghĩa bỏ qua việc gán tham số. |
-| `clearParameters()` | Xóa các giá trị tham số đang được gán cho lần tiếp theo. | **Không xóa** các thao tác đã gọi `addBatch()`. |
-| `addBatch()` | Thêm bộ tham số hiện tại thành một phần tử lô theo hợp đồng JDBC. | Không tự thực thi lệnh `INSERT` ngay lập tức. |
-| `executeBatch()` | Gửi yêu cầu thực thi các phần tử đang xếp trong batch và trả trạng thái cập nhật. | Không tự `commit()` nếu kết nối đang ở `autoCommit=false`. |
-| `clearBatch()` | Xóa **các lệnh/bộ tham số đang chờ trong batch** chưa thực thi. | Không rollback những câu SQL đã được thực thi. |
+| `setString`, `setInt`, `setBigDecimal`, ... | Assigns a value to the **current parameter set** by index. | Does not automatically add a row to the batch. |
+| `setNull(index, sqlType)` | Assigns **SQL `NULL`** to a parameter with an explicit SQL type. | Not equivalent to skipping the parameter binding. |
+| `clearParameters()` | Clears parameter values currently bound for the next entry. | **Does not remove** operations already added via `addBatch()`. |
+| `addBatch()` | Adds the current parameter set as a batch entry per JDBC contract. | Does not execute the `INSERT` statement immediately. |
+| `executeBatch()` | Submits queued batch entries for execution and returns update status. | Does not automatically `commit()` if the connection has `autoCommit=false`. |
+| `clearBatch()` | Clears **unexecuted commands/parameter sets waiting in the batch**. | Does not roll back SQL statements already executed. |
 
-Theo mô hình API JDBC, mỗi `addBatch()` thêm **một bộ giá trị tham số đã được gán tại thời điểm đó**. Các lệnh gọi `setXXX()` ở vòng sau chuẩn bị bộ tiếp theo, không nhằm sửa các bộ đã thêm. Với dữ liệu nhị phân, LOB hoặc stream, driver có thể trì hoãn việc đọc nội dung; khi ấy phải chú ý vòng đời nguồn dữ liệu như mục 8.
+Under the JDBC API model, each `addBatch()` adds **the parameter value set bound at that moment**. Subsequent `setXXX()` calls prepare the next set and do not mutate previously added sets. For binary data, LOBs, or streams, drivers may defer reading contents; in those cases, manage data-source lifetimes carefully as covered in Section 8.
 
 ```mermaid
 flowchart TD
-    A[Nhận bản ghi i] --> B[clearParameters]
-    B --> C[Gán đầy đủ mọi vị trí 1..N]
-    C --> D[addBatch: xếp bộ i]
-    D --> E{Đủ kích thước lô?}
-    E -- Chưa --> F[Nhận bản ghi i+1]
+    A[Receive record i] --> B[clearParameters]
+    B --> C[Bind all positions 1..N]
+    C --> D[addBatch: queue set i]
+    D --> E{Batch size reached?}
+    E -- No --> F[Receive record i+1]
     F --> B
-    E -- Đủ --> G[executeBatch]
-    G --> H[Kiểm tra update counts]
-    H --> I[Tiếp tục lô tiếp theo hoặc commit]
+    E -- Yes --> G[executeBatch]
+    G --> H[Check update counts]
+    H --> I[Continue next batch or commit]
 ```
 
-## 3. Hai cách phổ biến khiến dữ liệu từng bản ghi bị trộn
+## 3. Two Common Ways Individual Record Data Gets Mixed Up
 
-### 3.1. Chỉ gán khi có giá trị, không xóa binding cũ
+### 3.1. Binding Only When Non-Null Without Clearing Old Bindings
 
 ```java
-// SAI: tham số số 3 của hàng tiếp theo có thể giữ email hàng trước.
+// WRONG: parameter 3 of the next row may retain the previous row's email.
 for (CustomerInput row : rows) {
     ps.setString(1, row.externalRef());
     ps.setString(2, row.fullName());
@@ -101,9 +101,9 @@ for (CustomerInput row : rows) {
 }
 ```
 
-Khi `email == null`, lệnh `setString(3, ...)` bị bỏ qua chứ **không có yêu cầu đặt SQL `NULL`**. Nếu `PreparedStatement` đã có giá trị cũ ở vị trí đó, hàng mới có thể mang giá trị sai. Nếu tham số chưa từng được gán, driver có thể báo lỗi thiếu tham số. Cả hai kết quả đều không chấp nhận được.
+When `email == null`, `setString(3, ...)` is skipped rather than **explicitly requesting SQL `NULL`**. If the `PreparedStatement` already held an old value at that position, the new row can inherit the wrong value. If the parameter had never been bound, the driver may report a missing-parameter error. Either outcome is unacceptable.
 
-**Đúng:** thiết lập `NULL` tường minh và gán đủ các vị trí cho mỗi hàng:
+**Correct:** set `NULL` explicitly and bind every position for every row:
 
 ```java
 ps.clearParameters();
@@ -114,50 +114,50 @@ if (row.email() == null) {
 } else {
     ps.setString(3, row.email());
 }
-// Gán tiếp tất cả tham số khác trước khi addBatch().
+// Bind all remaining parameters before addBatch().
 ```
 
-`clearParameters()` là một **hàng rào phòng lỗi** hữu ích: nếu lập trình viên vô tình quên đặt một vị trí, driver có cơ hội phát hiện tham số chưa được gán, thay vì âm thầm tái sử dụng giá trị của hàng trước. Tuy nhiên, **chỉ `clearParameters()` chưa đủ**; vẫn phải đặt đủ các vị trí, kể cả `NULL`, cho mỗi bản ghi.
+`clearParameters()` acts as a helpful **safety guardrail**: if a developer accidentally forgets to bind a position, the driver has a chance to catch the unbound parameter instead of silently reusing the prior row's value. Still, **`clearParameters()` alone is not enough**; you must explicitly bind every position, including `NULL`, for every record.
 
-### 3.2. Nhầm `clearParameters()` với `clearBatch()`
+### 3.2. Confusing `clearParameters()` With `clearBatch()`
 
 ```java
 ps.setString(1, "KH-01");
-// ... các vị trí khác ...
+// ... other positions ...
 ps.addBatch();
 
-ps.clearParameters(); // Đúng: chuẩn bị bộ mới, KH-01 vẫn đang chờ trong batch.
+ps.clearParameters(); // Correct: prepares a new set while KH-01 stays queued in the batch.
 ps.setString(1, "KH-02");
-// ... các vị trí khác ...
+// ... other positions ...
 ps.addBatch();
 
-// Gọi ps.clearBatch() ở đây sẽ BỎ CẢ HAI phần tử vừa xếp,
-// nên không được gọi với mục đích chỉ xóa binding của KH-02.
+// Calling ps.clearBatch() here would DISCARD BOTH queued entries,
+// so do not call it intending only to clear KH-02's bindings.
 ```
 
-`executeBatch()` hoàn thành lần thực thi và theo hợp đồng JDBC xóa danh sách các lệnh đã xếp. Thông thường không cần `clearBatch()` sau mỗi `executeBatch()` **thành công**. `clearBatch()` hữu ích khi chủ động hủy một lô chưa gửi, ví dụ do kiểm tra đầu vào không đạt và chương trình quyết định bỏ các phần tử đang chờ. Nó **không thay thế** `Connection.rollback()` khi một số lệnh đã chạy trong transaction.
+`executeBatch()` completes execution and clears the queued command list per the JDBC contract. Normally you do not need `clearBatch()` after each **successful** `executeBatch()`. `clearBatch()` is useful when actively discarding an unsent batch, e.g., when input validation fails and the program decides to drop pending entries. It **does not replace** `Connection.rollback()` once statements have executed inside a transaction.
 
-## 4. `NULL`, kiểu dữ liệu và quy tắc biến đổi trước khi thêm vào lô
+## 4. `NULL`, Data Types, and Normalization Rules Before Batching
 
-Với cột nullable, cần phân biệt các tình huống sau:
+For nullable columns, distinguish the following cases:
 
-| Dữ liệu Java | Ý nghĩa dự định | Cách truyền JDBC |
+| Java value | Intended meaning | JDBC binding |
 | --- | --- | --- |
-| `""` (chuỗi rỗng) | Chuỗi rỗng thực sự, nếu DBMS hỗ trợ phân biệt với `NULL`. | `setString(index, "")`. |
-| `"   "` (toàn dấu cách) | Chuỗi chứa khoảng trắng; có xóa hay không phụ thuộc nghiệp vụ. | `setString(index, value)` hoặc chuẩn hóa có chủ đích. |
-| `null` cho cột `VARCHAR` | SQL `NULL`. | `setNull(index, Types.VARCHAR)`. |
-| `BigDecimal.ZERO` | Giá trị số `0`. | `setBigDecimal(index, BigDecimal.ZERO)`. |
-| `null` cho cột `DECIMAL` | Không có hạn mức (SQL `NULL`), **không phải `0`**. | `setNull(index, Types.DECIMAL)`. |
+| `""` (empty string) | True empty string, if the DBMS distinguishes it from `NULL`. | `setString(index, "")`. |
+| `"   "` (whitespace only) | String of spaces; whether to trim depends on business logic. | `setString(index, value)` or intentional normalization. |
+| `null` for a `VARCHAR` column | SQL `NULL`. | `setNull(index, Types.VARCHAR)`. |
+| `BigDecimal.ZERO` | Numeric value `0`. | `setBigDecimal(index, BigDecimal.ZERO)`. |
+| `null` for a `DECIMAL` column | No limit (SQL `NULL`), **not `0`**. | `setNull(index, Types.DECIMAL)`. |
 
-Một số DBMS có quy tắc riêng về chuỗi rỗng (ví dụ Oracle có thể coi chuỗi rỗng kiểu ký tự là `NULL`). Ví dụ trong bài sử dụng **PostgreSQL**, nơi hai giá trị này phân biệt được; không mặc định mọi DBMS đều xử lý giống nhau.
+Some DBMSs have specific rules for empty strings (for example, Oracle may treat empty character strings as `NULL`). Examples in this lesson use **PostgreSQL**, where the two values are distinct; never assume every DBMS handles them identically.
 
-Hãy dùng setter có kiểu tương ứng với SQL: `setBigDecimal()` cho tiền hoặc số thập phân chính xác, `setDate()` cho `DATE`, `setLong()` cho `BIGINT`. Dùng `setObject(index, value, sqlType)` cũng là lựa chọn khi đã xác định rõ SQL type và driver hỗ trợ. Tránh gửi số tiền dưới dạng chuỗi có dấu phân cách theo locale rồi nhờ DBMS tự ép kiểu trong một lô lớn: lỗi chuyển kiểu khó xác định hơn và có thể làm dừng cả batch.
+Use setters matching the SQL type: `setBigDecimal()` for money or exact decimals, `setDate()` for `DATE`, `setLong()` for `BIGINT`. Using `setObject(index, value, sqlType)` is also an option when the SQL type is explicit and supported by the driver. Avoid sending monetary amounts as locale-formatted strings expecting the DBMS to cast them inside a large batch: conversion errors are harder to isolate and can abort the entire batch.
 
-**Làm sạch dữ liệu có chủ đích trước khi gọi `addBatch()`:** ví dụ, mã khách hàng có thể cần loại khoảng trắng ở hai đầu, nhưng tên hiển thị có thể cần giữ nguyên. Đừng tự động cắt độ dài, thay `null` bằng chuỗi rỗng hoặc đổi `0` thành `NULL` để “giúp batch thành công”. Những thao tác đó làm sai dữ liệu theo nghĩa nghiệp vụ, ngay cả khi JDBC không báo lỗi.
+**Clean data deliberately before calling `addBatch()`:** for instance, customer codes may need whitespace trimmed at both ends, whereas display names may need to be preserved verbatim. Never silently truncate lengths, swap `null` for empty strings, or turn `0` into `NULL` just to "help the batch succeed." Those mutations corrupt data semantically even when JDBC throws no errors.
 
-## 5. Ví dụ đầy đủ: nhập hàng loạt khách hàng an toàn
+## 5. Complete Example: Safe Bulk Customer Import
 
-Giả sử cơ sở dữ liệu PostgreSQL có bảng sau:
+Suppose a PostgreSQL database has the following table:
 
 ```sql
 CREATE TABLE customer_imports (
@@ -169,7 +169,7 @@ CREATE TABLE customer_imports (
 );
 ```
 
-Mỗi khách hàng có năm giá trị tương ứng chính xác năm dấu `?`. `email` và `credit_limit` cho phép SQL `NULL`; các cột còn lại là bắt buộc. Mã sử dụng Java 17+, một `DataSource`, một `PreparedStatement`, và **một transaction bao trùm tất cả các lô nhỏ**.
+Each customer has five values matching the exact five `?` placeholders. `email` and `credit_limit` allow SQL `NULL`; the remaining columns are mandatory. The code uses Java 17+, one `DataSource`, one `PreparedStatement`, and **one transaction wrapping all small batches**.
 
 ```java
 import javax.sql.DataSource;
@@ -208,10 +208,10 @@ public final class CustomerBatchImporter {
             throws SQLException {
         Objects.requireNonNull(input, "input");
         if (batchSize <= 0) {
-            throw new IllegalArgumentException("batchSize phải > 0");
+            throw new IllegalArgumentException("batchSize must be > 0");
         }
 
-        // Đọc bản sao danh sách; record và các giá trị ví dụ đều bất biến.
+        // Read a snapshot copy of the list; record and sample values are immutable.
         List<CustomerInput> rows = List.copyOf(input);
         for (CustomerInput row : rows) {
             validate(row);
@@ -221,9 +221,9 @@ public final class CustomerBatchImporter {
         }
 
         try (Connection connection = dataSource.getConnection()) {
-            // Service này sở hữu transaction riêng, không dùng transaction có sẵn.
+            // This service owns its own transaction rather than joining an existing one.
             if (!connection.getAutoCommit()) {
-                throw new SQLException("Connection không ở chế độ auto-commit ban đầu");
+                throw new SQLException("Connection is not initially in auto-commit mode");
             }
             connection.setAutoCommit(false);
 
@@ -236,7 +236,7 @@ public final class CustomerBatchImporter {
 
                     for (CustomerInput row : rows) {
                         statement.clearParameters();
-                        bindRow(statement, row);  // Gán đủ 5 tham số.
+                        bindRow(statement, row);  // Bind all 5 parameters.
                         statement.addBatch();
                         pending++;
 
@@ -253,7 +253,7 @@ public final class CustomerBatchImporter {
                     }
                 }
 
-                // Chỉ commit sau khi mọi lô và mọi kiểm tra đều thành công.
+                // Commit only after all batches and checks succeed.
                 connection.commit();
                 return saved;
             } catch (SQLException | RuntimeException failure) {
@@ -272,7 +272,7 @@ public final class CustomerBatchImporter {
         if (row.externalRef() == null || row.externalRef().isBlank()
                 || row.fullName() == null || row.fullName().isBlank()
                 || row.registeredOn() == null) {
-            throw new IllegalArgumentException("Thiếu dữ liệu bắt buộc");
+            throw new IllegalArgumentException("Missing required data");
         }
     }
 
@@ -299,36 +299,36 @@ public final class CustomerBatchImporter {
     private static void checkUpdateCounts(int[] counts, int expected)
             throws SQLException {
         if (counts.length != expected) {
-            throw new SQLException("Số kết quả batch không khớp số bản ghi");
+            throw new SQLException("Batch result count does not match record count");
         }
 
         for (int i = 0; i < counts.length; i++) {
             int count = counts[i];
             if (count == Statement.EXECUTE_FAILED) {
-                throw new SQLException("Batch thất bại ở vị trí " + i);
+                throw new SQLException("Batch failed at position " + i);
             }
             if (count != 1 && count != Statement.SUCCESS_NO_INFO) {
-                throw new SQLException("Update count không như dự kiến: " + count);
+                throw new SQLException("Unexpected update count: " + count);
             }
         }
     }
 }
 ```
 
-**Giải thích các quyết định quan trọng:**
+**Explanation of key design choices:**
 
-- `bindRow()` bắt buộc xử lý **tất cả 5 vị trí** trên mỗi vòng lặp; không dùng `if (x != null) setXXX(...)` mà bỏ qua nhánh `null`.
-- `clearParameters()` loại bỏ các binding hiện tại ngay trước khi gán bộ mới; các bộ đã `addBatch()` không bị mất.
-- `List.copyOf(input)` tránh trường hợp một luồng khác thêm/xóa phần tử trong danh sách nguồn giữa quá trình nhập. Nó là bản sao **nông**; giả định `CustomerInput`, `String`, `BigDecimal` và `LocalDate` không bị thay đổi sau khi được đưa vào danh sách.
-- Mỗi `executeBatch()` chỉ xử lý số phần tử đang chờ. Việc chia lô **không** đồng nghĩa commit từng lô: tất cả thao tác vẫn ở cùng transaction tới `connection.commit()`.
-- Trước khi commit, mã kiểm tra kết quả từng lô: với `INSERT` một hàng, `1` là số hàng tác động mong muốn; `SUCCESS_NO_INFO` nghĩa là driver báo thành công nhưng không biết số hàng cụ thể. Vì ví dụ chấp nhận `SUCCESS_NO_INFO`, giá trị trả về của `insertAll()` biểu thị **số bản ghi được xếp và báo thành công theo hợp đồng batch**, không phải số hàng đã được xác minh độc lập qua `SELECT`.
-- Nếu lỗi xuất hiện, kể cả khi đã hoàn thành vài lần `executeBatch()`, code yêu cầu `rollback()` toàn bộ transaction. Nếu rollback thất bại, lỗi gốc được giữ và lỗi rollback được bổ sung bằng `addSuppressed()`.
+- `bindRow()` is forced to bind **all 5 positions** on every iteration; never write `if (x != null) setXXX(...)` while omitting the `null` branch.
+- `clearParameters()` clears current bindings right before binding a new set; parameter sets already passed to `addBatch()` are preserved.
+- `List.copyOf(input)` prevents another thread from adding or removing elements in the source list mid-import. It is a **shallow** copy; this assumes `CustomerInput`, `String`, `BigDecimal`, and `LocalDate` are not mutated after being placed in the list.
+- Each `executeBatch()` processes only currently pending entries. Batching in chunks **does not** mean committing per chunk: all operations stay in the same transaction until `connection.commit()`.
+- Before committing, the code validates each batch's results: for single-row `INSERT`, `1` is the expected affected row count; `SUCCESS_NO_INFO` means the driver reported success without a concrete row count. Because the example accepts `SUCCESS_NO_INFO`, `insertAll()`'s return value represents **the number of records queued and reported successful under the batch contract**, not rows independently verified via `SELECT`.
+- If an error occurs—even after several `executeBatch()` calls succeeded—the code calls `rollback()` on the whole transaction. If rollback fails, the original error is preserved with the rollback failure attached via `addSuppressed()`.
 
-Trong ứng dụng cần hỗ trợ nhiều DBMS, hãy kiểm tra `DatabaseMetaData.supportsBatchUpdates()` và xác minh hành vi của driver. Ví dụ trên giả định một driver hỗ trợ batch cho `PreparedStatement`, không tự động fallback sang chế độ thực thi từng hàng.
+In applications supporting multiple DBMSs, check `DatabaseMetaData.supportsBatchUpdates()` and verify driver behavior. The example assumes a driver supporting `PreparedStatement` batching without silently falling back to row-by-row execution.
 
-## 6. Chạy thử với dữ liệu có `NULL` xen kẽ
+## 6. Testing With Interleaved `NULL` Values
 
-Sau khi đã cấu hình `dataSource`, có thể gọi service như sau:
+Once `dataSource` is configured, call the service as follows:
 
 ```java
 CustomerBatchImporter importer = new CustomerBatchImporter(dataSource);
@@ -348,10 +348,10 @@ int imported = importer.insertAll(List.of(
         null, LocalDate.parse("2026-01-13"))
 ), 2);
 
-System.out.println("Số bản ghi báo thành công: " + imported);
+System.out.println("Records reported successful: " + imported);
 ```
 
-Đây là **hai lô nhỏ**, mỗi lô hai phần tử, cùng một `PreparedStatement`. Hãy truy vấn đọc lại để kiểm tra dữ liệu thực tế trong PostgreSQL:
+This runs **two small batches**, two entries each, on the same `PreparedStatement`. Query the table back to verify the actual data in PostgreSQL:
 
 ```sql
 SELECT external_ref, full_name, email, credit_limit, registered_on
@@ -359,30 +359,30 @@ FROM customer_imports
 ORDER BY external_ref;
 ```
 
-| Mã | Kết quả email mong đợi | Kết quả hạn mức mong đợi |
+| Code | Expected email result | Expected credit limit result |
 | --- | --- | --- |
 | `KH-01` | `lan@example.test` | `1000.00` |
 | `KH-02` | SQL `NULL` | `0.00` |
 | `KH-03` | `mai@example.test` | SQL `NULL` |
 | `KH-04` | SQL `NULL` | SQL `NULL` |
 
-Điểm cần kiểm tra nhất là `KH-02` **không nhận email của `KH-01`**, `KH-03` **không nhận hạn mức `0.00` của `KH-02`**, và `KH-04` không kế thừa email/hạn mức từ các phần tử trước. Để phân biệt `NULL` và giá trị thực, có thể dùng `rs.getString("email") == null` và `rs.getBigDecimal("credit_limit") == null` khi đọc bằng JDBC.
+The critical checks are that `KH-02` **does not receive `KH-01`'s email**, `KH-03` **does not receive `KH-02`'s `0.00` limit**, and `KH-04` inherits neither email nor credit limit from earlier records. To distinguish `NULL` from real values when reading back via JDBC, verify `rs.getString("email") == null` and `rs.getBigDecimal("credit_limit") == null`.
 
-Nếu lệnh nhập chạy lại cùng `external_ref`, ràng buộc `PRIMARY KEY` sẽ báo lỗi trùng mã. Trong trường hợp đó, **không coi việc retry nguyên lô là an toàn mặc định**; muốn nhập idempotent cần thiết kế khóa nghiệp vụ và chính sách upsert/đối chiếu bản ghi rõ ràng.
+If the import is run again with the same `external_ref`, the `PRIMARY KEY` constraint fails with a duplicate key error. In that case, **do not treat retrying the same batch as safe by default**; idempotent ingestion requires an explicit business key and upsert/reconciliation policy.
 
-## 7. Đọc `executeBatch()` và xử lý lỗi theo lô
+## 7. Reading `executeBatch()` and Handling Batch Errors
 
-`executeBatch()` trả về `int[]` gồm các kết quả cập nhật theo hợp đồng JDBC. Ngoài các số hàng tác động không âm, cần nhận biết hai hằng số của `Statement`:
+`executeBatch()` returns `int[]` containing update results per the JDBC contract. Beyond non-negative affected row counts, recognize two `Statement` constants:
 
-| Kết quả | Giá trị hằng | Cách hiểu |
+| Result | Constant value | Interpretation |
 | --- | --- | --- |
-| `1`, `2`, `0`, ... | Số hàng tác động không âm | Ý nghĩa cụ thể phụ thuộc `INSERT`, `UPDATE`, `DELETE` và quy tắc nghiệp vụ. |
-| `Statement.SUCCESS_NO_INFO` | `-2` | Lệnh đã thành công nhưng driver không thể cung cấp số hàng tác động. |
-| `Statement.EXECUTE_FAILED` | `-3` | Lệnh thất bại; thường được thấy trong kết quả của `BatchUpdateException` khi driver tiếp tục xử lý các phần tử sau lỗi. |
+| `1`, `2`, `0`, ... | Non-negative affected row count | Specific meaning depends on `INSERT`, `UPDATE`, `DELETE`, and business rules. |
+| `Statement.SUCCESS_NO_INFO` | `-2` | Command succeeded, but the driver could not supply the affected row count. |
+| `Statement.EXECUTE_FAILED` | `-3` | Command failed; typically appears in `BatchUpdateException` results when the driver continues processing after an error. |
 
-Với `INSERT` từng khách hàng, mong đợi thông thường là `1`; với `UPDATE` có điều kiện, `0` có thể là tín hiệu nghiệp vụ như không tìm thấy bản ghi hoặc không đủ điều kiện. **Không dùng một quy tắc kiểm tra update counts cho mọi loại câu SQL.** Ví dụ của mục 5 chỉ áp dụng quy tắc cho `INSERT` một hàng mỗi lần.
+For per-customer `INSERT`, `1` is typically expected; for a conditional `UPDATE`, `0` can be a business signal such as record not found or condition unmet. **Do not apply one update-count validation rule across all SQL types.** The rule in Section 5 applies only to single-row `INSERT`s.
 
-Khi một phần tử gây lỗi SQL, driver ném `BatchUpdateException` (lớp con của `SQLException`). Theo JDBC, driver có thể **dừng tại phần tử lỗi** hoặc **tiếp tục các phần tử còn lại**. Vì thế, mảng `getUpdateCounts()` có thể chứa số kết quả thành công trước lỗi, hoặc kết quả cho nhiều phần tử gồm `EXECUTE_FAILED`.
+When an entry causes an SQL error, the driver throws `BatchUpdateException` (a subclass of `SQLException`). Per JDBC, a driver may **stop at the failing element** or **continue with remaining elements**. Thus `getUpdateCounts()` may contain counts for successes prior to the error, or entries for multiple elements including `EXECUTE_FAILED`.
 
 ```java
 import java.sql.BatchUpdateException;
@@ -391,67 +391,67 @@ import java.sql.Statement;
 
 try {
     int[] counts = statement.executeBatch();
-    // Kiểm tra counts theo chính sách của câu SQL hiện tại.
+    // Validate counts under the current SQL statement's policy.
 } catch (BatchUpdateException batchError) {
     int[] partialCounts = batchError.getUpdateCounts();
     for (int i = 0; i < partialCounts.length; i++) {
         int count = partialCounts[i];
         if (count == Statement.EXECUTE_FAILED) {
-            System.err.println("Phần tử lỗi được báo tại vị trí trong batch: " + i);
+            System.err.println("Failing entry reported at batch index: " + i);
         }
     }
-    // Báo lỗi cho ranh giới transaction để rollback; không commit phần thành công.
+    // Propagate error to the transaction boundary to roll back; do not commit successes.
     throw batchError;
 }
 ```
 
-Mảng kết quả có thể không đủ để chỉ ra mọi bản ghi lỗi theo cách giống nhau trên mọi driver, đặc biệt khi driver tối ưu bằng cách viết lại batch thành một câu SQL lớn. Muốn phục vụ chẩn đoán, ứng dụng nên giữ **vị trí bản ghi gốc và vị trí tương đối trong từng lô** (không nhất thiết ghi toàn bộ dữ liệu nhạy cảm ra log). Tuy nhiên, không dựa vào vị trí do lỗi báo để tự ý commit các phần còn lại nếu nghiệp vụ yêu cầu *all-or-nothing*.
+The counts array may not pinpoint every failing record identically across all drivers, especially when a driver optimizes by rewriting the batch into one large SQL statement. For diagnostics, applications should track **original record positions and relative positions within each batch** (without necessarily logging sensitive data). Never rely on reported positions to selectively commit remaining parts if business logic demands *all-or-nothing*.
 
-Sau `BatchUpdateException`, **không tiếp tục dùng lại `PreparedStatement` và các binding cũ một cách mù quáng**. Ví dụ an toàn trong mục 5 đóng statement, rollback toàn transaction, rồi để tầng service quyết định có thể thử lại một transaction mới hay không. Lỗi rollback cần được ghi nhận riêng; khi mất kết nối ở thời điểm `commit()`, trạng thái thành công có thể chưa xác định.
+After `BatchUpdateException`, **do not blindly continue reusing the `PreparedStatement` and stale bindings**. The safe pattern in Section 5 closes the statement, rolls back the whole transaction, and lets the service layer decide whether to retry a fresh transaction. Rollback failures must be recorded separately; when connection loss strikes at `commit()`, success state may be undetermined.
 
-## 8. Tham số tham chiếu, stream và dữ liệu có thể thay đổi
+## 8. Reference Parameters, Streams, and Mutable Data
 
-Với `String`, `BigDecimal`, `LocalDate` và các giá trị bất biến, vòng lặp gán rồi `addBatch()` khá dễ suy luận. Nhưng khi binding dữ liệu lớn hoặc đối tượng có thể thay đổi, cần cẩn thận hơn:
+With `String`, `BigDecimal`, `LocalDate`, and immutable values, binding in a loop and calling `addBatch()` is straightforward. When binding large payloads or mutable objects, take extra care:
 
-- `setBinaryStream()`, `setCharacterStream()` hoặc API LOB có thể cho driver đọc dữ liệu **về sau**, lúc `executeBatch()`. Đừng đóng stream ngay sau `addBatch()` nếu driver vẫn cần đọc; cũng không dùng cùng một stream đã tiêu thụ cho nhiều phần tử.
-- Nếu danh sách nhập chứa mảng byte, stream hoặc đối tượng mutable, `List.copyOf()` **không sao chép sâu** nội dung đó. Muốn một bản ghi không bị thay đổi bởi luồng khác, hãy tạo snapshot dữ liệu riêng phù hợp với kiểu, và quản lý tài nguyên cho tới lúc driver hoàn tất.
-- Một số driver không hỗ trợ kết hợp batch với stream/LOB hoặc hỗ trợ với giới hạn. Nếu tính năng không được hỗ trợ, cần xử lý `SQLException`/`SQLFeatureNotSupportedException`, kiểm tra tài liệu driver và chọn cách thực thi đã được kiểm thử.
-- Đừng tái sử dụng một đối tượng `InputStream` cho nhiều vị trí chỉ vì dùng cùng `PreparedStatement`; điểm đọc hiện tại của stream có thể đã ở cuối.
+- `setBinaryStream()`, `setCharacterStream()`, or LOB APIs may let the driver read data **later**, during `executeBatch()`. Never close a stream right after `addBatch()` if the driver still needs to read it; nor should you reuse an already consumed stream across multiple entries.
+- If the input list contains byte arrays, streams, or mutable objects, `List.copyOf()` **does not deep-copy** their contents. To keep a record safe from mutation by another thread, take an appropriate snapshot for that type and manage resource lifetimes until the driver finishes.
+- Some drivers do not support combining batches with streams/LOBs, or support them with limitations. When unsupported, handle `SQLException`/`SQLFeatureNotSupportedException`, consult driver docs, and choose a tested execution approach.
+- Never reuse one `InputStream` instance across multiple positions just because you reuse the same `PreparedStatement`; the stream cursor may already be at EOF.
 
-Đối với dữ liệu lớn, đôi khi lựa chọn tốt hơn là **không dùng JDBC batch cho cột stream**, mà ghi từng bản ghi trong một transaction hoặc dùng cơ chế tải dữ liệu của DBMS. Quyết định này cần dựa trên giới hạn driver, kích thước dữ liệu và bảo đảm nghiệp vụ.
+For large payloads, sometimes the better option is **not to use JDBC batching for stream columns**, instead writing record by record inside a transaction or using a DBMS bulk loading mechanism. Base this choice on driver limits, payload sizes, and business guarantees.
 
-## 9. Chọn kích thước lô mà không đánh đổi tính đúng đắn
+## 9. Choosing Batch Size Without Trading Away Correctness
 
-Không có một kích thước lô tối ưu cho mọi môi trường. Có thể bắt đầu thử nghiệm với vài chục hoặc vài trăm phần tử mỗi lần `executeBatch()`, rồi đo thông lượng, độ trễ, bộ nhớ, thời gian giữ khóa và khả năng xử lý lỗi trên driver/DBMS đang dùng. Kích thước `batchSize` của ví dụ chỉ quyết định **khi nào flush batch**, không quyết định **khi nào commit**.
+There is no single optimal batch size for all environments. You can start testing with tens or hundreds of entries per `executeBatch()` call, then measure throughput, latency, memory, lock hold times, and error handling on your actual driver/DBMS. `batchSize` in the example controls **when to flush a batch**, not **when to commit**.
 
-| Cách triển khai | Đặc điểm | Rủi ro cần kiểm soát |
+| Implementation | Characteristics | Risks to control |
 | --- | --- | --- |
-| Từng hàng gọi `executeUpdate()` | Dễ xác định hàng lỗi; nhiều lần gọi driver/DB. | Chậm khi nhập nhiều hàng; vẫn cần transaction khi muốn nguyên tử. |
-| Batch không chia lô | Ít lần gọi `executeBatch()` hơn. | Batch rất lớn có thể tốn bộ nhớ và khó chẩn đoán. |
-| Batch chia lô, **commit một lần** | Cân bằng kích thước batch và bảo đảm all-or-nothing. | Transaction có thể giữ tài nguyên/khóa lâu khi nhập lượng lớn. |
-| Batch chia lô, **commit mỗi lô** | Transaction ngắn hơn và có thể lưu tiến độ từng phần. | Không còn nguyên tử cho toàn bộ danh sách; cần chính sách tiếp tục, retry, khử trùng lặp. |
+| Row-by-row `executeUpdate()` | Easy to isolate failing row; many driver/DB calls. | Slow for many rows; still needs a transaction for atomicity. |
+| Unchunked batch | Fewer `executeBatch()` calls. | Huge batches consume heavy memory and complicate diagnostics. |
+| Chunked batch, **single commit** | Balances batch size while preserving all-or-nothing. | Transaction may hold resources/locks long on massive imports. |
+| Chunked batch, **commit per batch** | Shorter transactions and can persist partial progress. | Loses atomicity for the whole list; requires resume, retry, and deduplication policies. |
 
-Nếu cần trả generated keys cho từng bản ghi trong batch, phải kiểm tra khả năng `getGeneratedKeys()` và thứ tự/độ đầy đủ của kết quả trên driver cụ thể. Không suy ra ID từ update counts, không giả định mọi driver trả đủ khóa theo đúng thứ tự sau khi tối ưu batch.
+If generated keys are needed for each record in a batch, verify `getGeneratedKeys()` capability, ordering, and completeness on your specific driver. Never infer IDs from update counts, and never assume every driver returns all keys in exact order after batch optimizations.
 
-## 10. Checklist kiểm thử lỗi rò rỉ tham số
+## 10. Integration Test Checklist for Parameter Leakage Bugs
 
-Một bộ kiểm thử tích hợp nên chạy với DBMS và driver thật, dùng tập dữ liệu có giá trị xen kẽ để bắt lỗi kế thừa tham số:
+An integration test suite should run against a real DBMS and driver using a dataset with alternating values to catch parameter carryover bugs:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Hàng 1 có email, hàng 2 email `null` | Hàng 2 nhận SQL `NULL`, không nhận email hàng 1. |
-| Hàng 2 hạn mức `0`, hàng 3 hạn mức `null` | Hàng 3 là SQL `NULL`, không phải `0`. |
-| Hai hàng có cùng kiểu nhưng giá trị khác nhau | Mỗi hàng giữ đúng giá trị gán tại lần `addBatch()` của chính nó. |
-| Số hàng không chia hết `batchSize` | Phần tử cuối cùng vẫn được thực thi qua lần flush cuối. |
-| Số hàng đúng bằng `batchSize` | Không gửi thêm batch rỗng hoặc nhập lặp. |
-| Một phần tử vi phạm khóa duy nhất | Ném lỗi, rollback toàn transaction nếu chính sách all-or-nothing. |
-| `executeBatch()` báo `SUCCESS_NO_INFO` | Không coi `-2` là số hàng tác động âm hay lỗi; xác minh theo chính sách. |
-| Một phần tử thất bại giữa lô | Phân loại `BatchUpdateException`, không giả định mảng update counts có cùng hình dạng ở mọi driver. |
-| Chèn dữ liệu có dấu, khoảng trắng và số thập phân | Giá trị đọc lại đúng ngữ nghĩa, không bị tự động sửa hoặc làm tròn ngoài chính sách. |
-| Tạo lô với dữ liệu nhị phân hoặc stream | Mỗi phần tử đọc đúng nguồn, không bị dùng lại stream đã đóng hoặc đã đọc hết. |
+| Row 1 has email, row 2 has `null` email | Row 2 receives SQL `NULL`, not row 1's email. |
+| Row 2 has limit `0`, row 3 has `null` limit | Row 3 receives SQL `NULL`, not `0`. |
+| Two rows have the same type with different values | Each row retains the exact value bound at its own `addBatch()`. |
+| Row count not divisible by `batchSize` | Final elements still execute via the trailing flush. |
+| Row count equals `batchSize` | No empty extra batch or duplicate insert occurs. |
+| One entry violates a unique key | Throws error and rolls back the entire transaction under all-or-nothing policy. |
+| `executeBatch()` reports `SUCCESS_NO_INFO` | Does not treat `-2` as negative affected rows or error; validates per policy. |
+| An entry fails mid-batch | Classifies `BatchUpdateException` without assuming identical count-array shapes across all drivers. |
+| Inserting accented characters, spaces, and decimals | Values read back semantically intact without unrequested trimming or rounding. |
+| Batching binary data or streams | Each entry reads its proper source without reusing closed or exhausted streams. |
 
-Để kiểm chứng thực sự, hãy **đọc dữ liệu bằng `ResultSet`** sau khi commit, đối chiếu theo `external_ref` và so sánh từng cột; chỉ kiểm tra `executeBatch()` không đủ để chứng minh giá trị đã được ánh xạ chính xác. Đối với giao dịch đã rollback, xác nhận bảng không chứa các thay đổi dở dang. Khi nâng cấp driver hoặc bật cơ chế rewrite batch, chạy lại bộ kiểm thử để phát hiện khác biệt mới.
+To truly verify, **read the data back via `ResultSet`** after commit, match by `external_ref`, and compare every column; checking `executeBatch()` alone does not prove values mapped properly. For rolled-back transactions, confirm the table contains no leftover partial writes. When upgrading drivers or enabling batch rewrite features, rerun this test suite to catch new behavioral differences.
 
-## 11. Những quy tắc cần nhớ
+## 11. Rules to Remember
 
-Trong JDBC batch, **tái sử dụng `PreparedStatement` không có nghĩa là tái sử dụng dữ liệu của bản ghi trước**. Trước mỗi `addBatch()`, hãy thiết lập đầy đủ mọi vị trí tham số theo đúng kiểu SQL, chủ động dùng `setNull()` cho giá trị thiếu, và có thể gọi `clearParameters()` để ngăn giá trị cũ rò rỉ. Phân biệt rõ `clearParameters()` với `clearBatch()`, kiểm tra kết quả `executeBatch()`, xử lý `BatchUpdateException` và đặt toàn bộ thao tác trong transaction nếu yêu cầu all-or-nothing. Khi dùng stream/LOB hoặc driver có tối ưu batch, cần kiểm thử riêng để bảo đảm dữ liệu **từng bản ghi** không bị sai dù câu SQL vẫn chạy thành công.
+In JDBC batching, **reusing a `PreparedStatement` does not mean reusing the previous record's data**. Before every `addBatch()`, bind every parameter position with the proper SQL type, explicitly use `setNull()` for missing values, and consider calling `clearParameters()` to prevent stale values from leaking. Clearly distinguish `clearParameters()` from `clearBatch()`, inspect `executeBatch()` results, handle `BatchUpdateException`, and wrap everything in a transaction when all-or-nothing semantics are required. When using streams/LOBs or drivers with batch optimizations, test specifically to confirm **per-record** data stays intact even when SQL runs without error.

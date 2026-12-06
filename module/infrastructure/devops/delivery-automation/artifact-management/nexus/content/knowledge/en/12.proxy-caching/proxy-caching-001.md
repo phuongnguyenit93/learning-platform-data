@@ -1,138 +1,138 @@
-# Cấu hình kho nguồn, xác thực upstream và kết nối HTTP trong Nexus Repository
+# Configuring Remote Repositories, Upstream Authentication, and HTTP Connections in Nexus Repository
 
-## 1. Bối cảnh: proxy repository là cầu nối giữa client và nguồn bên ngoài
+## 1. Context: The Proxy Repository as a Bridge Between Clients and External Sources
 
-Trong chuỗi build và phát hành, **Sonatype Nexus Repository** thường đứng giữa Maven, Gradle, npm, Docker và những registry ở bên ngoài tổ chức. Thay vì cho mọi runner CI truy cập Internet để tải từng dependency, nhóm nền tảng cấu hình **proxy repository** trỏ tới nguồn được phép rồi công bố một endpoint ổn định cho client nội bộ.
+In build and release pipelines, **Sonatype Nexus Repository** typically sits between Maven, Gradle, npm, Docker, and registries outside the organization. Instead of allowing every CI runner to access the Internet directly to download each dependency, the platform team configures a **proxy repository** pointing to an approved source and exposes a stable endpoint to internal clients.
 
-Ví dụ, một dịch vụ Java cần package từ Maven Central. Công ty dùng một Nexus proxy tên `maven-central-proxy` với upstream `https://repo.maven.apache.org/maven2/`, sau đó đưa proxy này vào group `maven-public`. Developer hoặc CI chỉ biết URL group:
+For example, a Java service needs packages from Maven Central. The company uses a Nexus proxy named `maven-central-proxy` with the upstream `https://repo.maven.apache.org/maven2/`, then adds this proxy to the `maven-public` group. Developers or CI only know the group URL:
 
 ~~~text
 https://nexus.example.internal/repository/maven-public/
 ~~~
 
-Khi gói chưa có trong cache, Nexus phải kết nối tới nguồn ngoài. Nếu cấu hình **remote storage URL** sai, chứng chỉ không đáng tin, thông tin xác thực upstream hết hạn hoặc firewall chặn kết nối, tất cả client có thể thấy lỗi resolve dù URL Nexus nội bộ vẫn mở được.
+When a package is not yet in the cache, Nexus must connect to the external source. If the **remote storage URL** is misconfigured, the certificate is untrusted, upstream credentials have expired, or a firewall blocks the connection, all clients may encounter resolution errors even though the internal Nexus URL is still reachable.
 
-Bài thuộc chương **Proxy và cache** của module vận hành Sonatype Nexus Repository. Chủ đề trực tiếp là **cấu hình kho nguồn, xác thực upstream và kết nối HTTP**; nội dung kết nối với hosted/proxy/group, Maven, npm, Docker Registry, quyền truy cập, CI/CD, chính sách cache, giám sát và xử lý sự cố.
+This lesson belongs to the **Proxy and Cache** chapter of the Sonatype Nexus Repository operations module. Its direct topic is **configuring remote repositories, upstream authentication, and HTTP connections**; the content connects with hosted/proxy/group repositories, Maven, npm, Docker Registry, access permissions, CI/CD, cache policies, monitoring, and troubleshooting.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Nexus public endpoint**, **remote storage URL**, **upstream credentials** và **HTTP outbound proxy**.
-2. Lựa chọn upstream hợp lệ cho Maven, npm, Docker và tạo proxy repository đúng format.
-3. Cấu hình xác thực Nexus → upstream mà không nhầm với xác thực client → Nexus.
-4. Kiểm tra DNS, TCP, TLS, HTTP status, timeout và chính sách kết nối tới kho nguồn.
-5. Giải thích đường đi của một **cache miss** so với **cache hit** và tác động của upstream lỗi.
-6. Tổ chức một bài thử end-to-end từ client đến Nexus và upstream, có bằng chứng để khoanh vùng sự cố.
+1. Distinguish between **Nexus public endpoint**, **remote storage URL**, **upstream credentials**, and **HTTP outbound proxy**.
+2. Select valid upstreams for Maven, npm, and Docker, and create proxy repositories with the right format.
+3. Configure Nexus → upstream authentication without confusing it with client → Nexus authentication.
+4. Inspect DNS, TCP, TLS, HTTP status codes, timeouts, and connection policies to remote repositories.
+5. Explain the path of a **cache miss** versus a **cache hit** and the impact of a failing upstream.
+6. Design an end-to-end test from client to Nexus and upstream with evidence to isolate incidents.
 
-> Tất cả hostname, tài khoản và tên repository trong bài chỉ là **minh họa**. Các tùy chọn UI và HTTP client, đặc biệt với Docker proxy, xác thực và truststore, có thể khác theo phiên bản/gói Nexus Repository đang triển khai. Khi thao tác trên hệ thống thật, hãy xác nhận tài liệu vận hành và chính sách bảo mật của tổ chức.
+> All hostnames, accounts, and repository names in this lesson are **illustrative only**. UI options and HTTP client settings—especially for Docker proxies, authentication, and truststores—may vary depending on the deployed Nexus Repository version/edition. When operating on a real system, verify your organization's operational documentation and security policies.
 
-## 2. Bốn địa chỉ và danh tính không được nhầm
+## 2. Four Addresses and Identities That Must Not Be Confused
 
-Một sơ đồ điển hình:
+A typical diagram:
 
 ~~~mermaid
 flowchart LR
     C["Maven / Gradle / npm / Docker / CI"] -->|"HTTPS + client credentials"| E["Nexus public endpoint"]
-    E --> G["Group repository (đọc)"]
-    G --> H["Hosted nội bộ"]
+    E --> G["Group repository (read)"]
+    G --> H["Internal hosted"]
     G --> P["Proxy repository"]
     P -->|"HTTP(S) + upstream credentials"| U["Upstream registry"]
-    P <-->|"Đọc/ghi cache"| B["Blob store + metadata"]
-    A["Nexus admin"] -->|"Cấu hình"| P
+    P <-->|"Read/write cache"| B["Blob store + metadata"]
+    A["Nexus admin"] -->|"Configure"| P
 ~~~
 
-Sơ đồ thể hiện luồng logic. Việc lưu metadata, blob store và truyền trả response có thể đan xen theo format, cache policy và phiên bản; không phải mọi request đều gọi upstream.
+The diagram shows the logical flow. Metadata storage, blob store operations, and response streaming may interleave depending on format, cache policy, and version; not every request calls the upstream.
 
-| Khái niệm | Ví dụ | Người/công cụ sử dụng |
+| Concept | Example | Used by / Tool |
 | --- | --- | --- |
-| **Public Nexus URL** | `https://nexus.example.internal/` | Browser, REST API và client nội bộ tùy endpoint |
-| **Repository URL** | `https://nexus.example.internal/repository/maven-public/` | Maven/Gradle consumer tải artifact |
-| **Remote storage URL** | `https://repo.maven.apache.org/maven2/` | Chính **Nexus proxy** gọi tới upstream khi cần |
-| **Outbound HTTP proxy** | `http://egress-proxy.internal:3128` | Máy/Nexus HTTP client sử dụng nếu mạng yêu cầu đi qua proxy trung gian |
-| **Client identity** | `ci-dependency-reader` | CI xác thực **với Nexus** để đọc package |
-| **Upstream identity** | `nexus-upstream-reader` | Nexus xác thực **với upstream private registry** |
+| **Public Nexus URL** | `https://nexus.example.internal/` | Browser, REST API, and internal clients depending on endpoint |
+| **Repository URL** | `https://nexus.example.internal/repository/maven-public/` | Maven/Gradle consumers downloading artifacts |
+| **Remote storage URL** | `https://repo.maven.apache.org/maven2/` | The **Nexus proxy** itself calling upstream when needed |
+| **Outbound HTTP proxy** | `http://egress-proxy.internal:3128` | Host/Nexus HTTP client if the network requires routing through an intermediate proxy |
+| **Client identity** | `ci-dependency-reader` | CI authenticating **with Nexus** to read packages |
+| **Upstream identity** | `nexus-upstream-reader` | Nexus authenticating **with an upstream private registry** |
 
-Hai lớp có thể sử dụng HTTPS nhưng **không cùng endpoint hay cùng tài khoản**.
+Both layers may use HTTPS, yet **do not share the same endpoint or the same account**.
 
-### 2.1. Inbound proxy khác outbound proxy
+### 2.1. Inbound Proxy Is Different from Outbound Proxy
 
-Từ “proxy” trong kiến trúc này có thể nói đến ít nhất ba đối tượng:
+The word “proxy” in this architecture can refer to at least three distinct entities:
 
-- **Nexus repository type = proxy**: cache package từ upstream theo từng định dạng.
-- **Reverse proxy/ingress phía trước Nexus**: nhận HTTPS của client, thường qua cổng 443, chuyển vào ứng dụng Nexus.
-- **Forward HTTP proxy phía ngoài**: giúp Nexus truy cập mạng ngoài qua cổng egress đã kiểm soát.
+- **Nexus repository type = proxy**: caches packages from an upstream per format.
+- **Reverse proxy/ingress in front of Nexus**: terminates client HTTPS, typically on port 443, and forwards traffic to the Nexus application.
+- **External forward HTTP proxy**: enables Nexus to reach external networks through a controlled egress gateway.
 
-Nếu client báo không kết nối được `nexus.example.internal`, hãy kiểm tra **inbound path**. Nếu UI Nexus mở được nhưng proxy repository không tải được gói lần đầu, hãy kiểm tra **outbound path** từ Nexus tới upstream, kể cả forward proxy nếu có.
+If clients report they cannot connect to `nexus.example.internal`, check the **inbound path**. If the Nexus UI opens fine but a proxy repository cannot download a package for the first time, check the **outbound path** from Nexus to upstream, including any forward proxy if present.
 
-### 2.2. Vì sao proxy không giống hosted và group?
+### 2.2. Why Is a Proxy Different from Hosted and Group?
 
-| Loại repository | Chức năng | Đường ghi/tải |
+| Repository Type | Function | Write/Read Path |
 | --- | --- | --- |
-| **Hosted** | Lưu package do nhóm nội bộ publish | CI upload vào hosted; consumer có thể đọc qua group |
-| **Proxy** | Truy xuất/cache package từ remote upstream | Consumer đọc; Nexus tự truy xuất remote khi cần |
-| **Group** | Gộp các member cùng format thành điểm đọc | Consumer resolve qua group; không phải nơi publish trực tiếp |
+| **Hosted** | Stores packages published by internal teams | CI uploads to hosted; consumers can read through a group |
+| **Proxy** | Retrieves/caches packages from a remote upstream | Consumers read; Nexus fetches from remote when needed |
+| **Group** | Aggregates same-format members into one read endpoint | Consumers resolve via group; not a direct publish target |
 
-Đối với Maven và npm, client thường dùng `/repository/<name>/`. Docker client sử dụng **Docker Registry API V2** qua hostname/cổng registry được cấu hình, không dùng Maven-style path làm tên image khi `docker pull`. Ở cả ba trường hợp, việc chọn upstream và xác thực của proxy vẫn là công việc phía **Nexus**.
+For Maven and npm, clients typically use `/repository/<name>/`. A Docker client uses the **Docker Registry API V2** over the configured registry hostname/port, not a Maven-style path as the image name in `docker pull`. In all three cases, selecting the upstream and configuring proxy authentication remain **Nexus-side** tasks.
 
-## 3. Chọn upstream trước khi mở cấu hình
+## 3. Choose the Upstream Before Opening Configuration
 
-Một kho nguồn không phải chỉ là URL có thể trả HTTP 200. Người quản trị cần xác định **định dạng, chủ sở hữu nguồn, phạm vi sử dụng, chính sách truy cập và khả năng tin cậy**.
+A remote source is not just any URL that returns HTTP 200. Administrators must verify the **format, source owner, scope of use, access policy, and trustworthiness**.
 
-### 3.1. Bảng nguồn minh họa
+### 3.1. Illustrative Source Table
 
-| Định dạng | Nexus proxy | Upstream tham khảo | Lưu ý |
+| Format | Nexus Proxy | Reference Upstream | Notes |
 | --- | --- | --- | --- |
-| Maven 2 | `maven-central-proxy` | `https://repo.maven.apache.org/maven2/` | Đúng layout Maven, POM/JAR/metadata |
-| npm | `npm-npmjs-proxy` | `https://registry.npmjs.org/` | npm registry metadata, tarball và URL trong phản hồi |
-| Docker | `docker-dockerhub-proxy` | `https://registry-1.docker.io` | Đúng đặc tính Docker Hub, token challenge, giới hạn pull và cấu hình index theo bản Nexus |
-| Maven private | `maven-partner-proxy` | `https://packages.partner.example/maven/` | Thường cần upstream auth, TLS/CA và owner rõ ràng |
-| npm private | `npm-partner-proxy` | `https://npm.partner.example/registry/` | Auth/token, scope, quyền và metadata phụ thuộc provider |
+| Maven 2 | `maven-central-proxy` | `https://repo.maven.apache.org/maven2/` | Proper Maven layout, POM/JAR/metadata |
+| npm | `npm-npmjs-proxy` | `https://registry.npmjs.org/` | npm registry metadata, tarballs, and URLs in responses |
+| Docker | `docker-dockerhub-proxy` | `https://registry-1.docker.io` | Docker Hub specifics, token challenges, pull rate limits, and index settings per Nexus version |
+| Maven private | `maven-partner-proxy` | `https://packages.partner.example/maven/` | Usually requires upstream auth, TLS/CA trust, and clear ownership |
+| npm private | `npm-partner-proxy` | `https://npm.partner.example/registry/` | Auth/token, scopes, permissions, and metadata depend on the provider |
 
-**Đặc biệt với Docker Hub:** cấu hình chuẩn có thể cần trường Docker Index hoặc lựa chọn Docker Hub đặc thù trong UI Nexus, không chỉ đặt remote URL. Hãy dùng mẫu được phiên bản Nexus đang chạy hỗ trợ và thử bằng Docker client; không sao chép nguyên một URL từ ví dụ Maven vào Docker proxy.
+**Specifically for Docker Hub:** a proper configuration may require a Docker Index field or Docker Hub-specific option in the Nexus UI, not just setting a remote URL. Use the template supported by your running Nexus version and test with a Docker client; do not copy a Maven example URL verbatim into a Docker proxy.
 
-### 3.2. Kiểm tra nguồn có thực sự phù hợp
+### 3.2. Verify That the Source Is Actually Suitable
 
-Trước khi tạo proxy:
+Before creating a proxy:
 
-1. Xác định upstream **chính thức hoặc được tổ chức phê duyệt**; không lấy URL từ một trang tìm kiếm không rõ nguồn.
-2. Đảm bảo đúng **format/protocol**. Maven repository URL cần phục vụ layout Maven; npm dùng npm Registry API; Docker dùng Registry V2.
-3. Kiểm tra upstream có cho **proxy/mirroring/cache** theo điều khoản và chính sách nội bộ không.
-4. Đánh giá nguồn công khai hay private, có yêu cầu credential/token hay hạn chế IP không.
-5. Xác định ai chịu trách nhiệm xử lý thay đổi upstream, hết hạn credential và sự cố.
-6. Chọn có cần **repository riêng** để tách quyền, trust boundary, chính sách cache hoặc vòng đời không.
+1. Identify an **official or organization-approved** upstream; do not grab a URL from an unverified search page.
+2. Ensure the right **format/protocol**. A Maven repository URL must serve Maven layout; npm uses the npm Registry API; Docker uses Registry V2.
+3. Check whether the upstream permits **proxying/mirroring/caching** under its terms of service and internal policy.
+4. Assess whether the source is public or private, and whether it requires credentials/tokens or IP allowlisting.
+5. Identify who is responsible for handling upstream changes, credential expiration, and incidents.
+6. Decide whether a **separate repository** is needed to isolate permissions, trust boundaries, cache policies, or lifecycles.
 
-Không gộp upstream không đáng tin vào group dùng chung cho package nội bộ chỉ vì việc resolve tạm thời trở nên dễ dàng hơn. Cần có quy tắc namespace, thứ tự member, quyền và kiểm tra tính toàn vẹn.
+Do not merge an untrusted upstream into a group shared with internal packages simply because it makes temporary resolution easier. You need namespace rules, member ordering, permissions, and integrity verification.
 
-## 4. Tạo Maven proxy repository trỏ tới Maven Central
+## 4. Creating a Maven Proxy Repository Pointing to Maven Central
 
-### 4.1. Cấu hình trong Administration
+### 4.1. Configuration in Administration
 
-Giả sử Nexus đã có đường ra Internet và tài khoản có quyền quản trị repository. Quy trình thường gặp trong Nexus Repository 3:
+Assume Nexus already has outbound Internet access and your account has repository administration permissions. A typical workflow in Nexus Repository 3:
 
-1. Đăng nhập Nexus bằng tài khoản được ủy quyền.
-2. Mở **Administration → Repositories**.
-3. Chọn tạo repository mới định dạng **maven2 (proxy)**.
-4. Đặt **Name** là `maven-central-proxy`.
-5. Tại **Remote storage**, nhập `https://repo.maven.apache.org/maven2/`.
-6. Chọn **Blob store**, version/layout policy và những tùy chọn cache phù hợp với loại nguồn theo giao diện thực tế.
-7. Xác nhận mục **HTTP client** và **Authentication**; Maven Central public thông thường **không cần upstream credentials**.
-8. Lưu, kiểm tra trạng thái **Online**, và ghi lại tên repository cùng URL public của Nexus.
-9. Thêm proxy vào Maven group đọc như `maven-public` nếu cần; xác nhận member và thứ tự theo thiết kế.
+1. Log in to Nexus with an authorized account.
+2. Open **Administration → Repositories**.
+3. Choose to create a new repository with format **maven2 (proxy)**.
+4. Set **Name** to `maven-central-proxy`.
+5. In **Remote storage**, enter `https://repo.maven.apache.org/maven2/`.
+6. Select the **Blob store**, version/layout policy, and cache options appropriate for the source type in your actual UI.
+7. Review the **HTTP client** and **Authentication** sections; public Maven Central normally **does not require upstream credentials**.
+8. Save, verify the status is **Online**, and record the repository name and public Nexus URL.
+9. Add the proxy to a Maven read group such as `maven-public` if needed; confirm members and order per design.
 
-Các tên field như `Remote storage`, `HTTP`, `Authentication`, `Connection`, `Content max age` có thể được nhóm khác nhau giữa các phiên bản. Không cần tự thêm credential cho upstream công khai khi nguồn không yêu cầu.
+Field names such as `Remote storage`, `HTTP`, `Authentication`, `Connection`, and `Content max age` may be grouped differently across versions. Do not unnecessarily enter credentials for a public upstream when the source does not require them.
 
-### 4.2. Phân biệt hai URL Maven
+### 4.2. Distinguishing the Two Maven URLs
 
 ~~~text
 Nexus proxy remote storage:
 https://repo.maven.apache.org/maven2/
 
-URL dành cho Maven/Gradle consumer:
+URL for Maven/Gradle consumers:
 https://nexus.example.internal/repository/maven-public/
 ~~~
 
-Client không cần biết Maven Central remote URL trong cấu hình build nếu tổ chức đã chuẩn hóa Nexus group. Cấu hình Maven mirror minh họa:
+Clients do not need to know the Maven Central remote URL in their build configuration if the organization has standardized on a Nexus group. Illustrative Maven mirror configuration:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -146,9 +146,9 @@ Client không cần biết Maven Central remote URL trong cấu hình build nế
 </settings>
 ~~~
 
-`mirrorOf=*` chỉ phù hợp nếu group bao phủ những repository cần thiết của dự án. Có thể phải điều chỉnh mirror pattern khi doanh nghiệp có nguồn package riêng khác. Maven client có thể cần credential **để đăng nhập Nexus** nếu group private; điều này **không phải** upstream credentials.
+`mirrorOf=*` is only appropriate if the group covers all repositories required by the project. You may need to adjust the mirror pattern when the enterprise has other dedicated package sources. A Maven client may need credentials **to authenticate to Nexus** if the group is private; these are **not** upstream credentials.
 
-Gradle tương đương:
+Gradle equivalent:
 
 ~~~kotlin
 repositories {
@@ -158,20 +158,20 @@ repositories {
 }
 ~~~
 
-Dù client là Maven hay Gradle, proxy repository giúp Nexus giảm phụ thuộc vào upstream khi nội dung đã cache phù hợp. Việc cache metadata và nội dung phụ thuộc chính sách freshness của Nexus, không phải bảo đảm mọi request sau đều không gọi remote.
+Whether the client is Maven or Gradle, a proxy repository helps Nexus reduce upstream dependency when content is properly cached. Metadata and content caching depend on Nexus freshness policies—it does not guarantee every subsequent request avoids calling remote.
 
-### 4.3. Kiểm thử bằng một artifact tồn tại
+### 4.3. Testing with an Existing Artifact
 
-Dùng một Maven POM public đã biết, ví dụ:
+Use a known public Maven POM, for example:
 
 ~~~text
 org.apache.commons:commons-lang3:3.14.0
 
-Đường dẫn POM:
+POM path:
 org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom
 ~~~
 
-Lệnh test từ client có quyền:
+Test command from an authorized client:
 
 ~~~bash
 curl --fail --location --silent --show-error \
@@ -180,36 +180,36 @@ curl --fail --location --silent --show-error \
   'https://nexus.example.internal/repository/maven-public/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom'
 ~~~
 
-Lệnh này mô tả một request **GET tới asset cụ thể**, không kiểm tra bằng cách mở gốc repository và suy ra lỗi 404. Với Nexus private, phải dùng cơ chế credential an toàn; `curl` không credentials có thể gặp 401 dù proxy hoạt động đúng.
+This command illustrates a **GET request to a specific asset**, rather than checking by opening the repository root and inferring a 404 failure. For a private Nexus, use a secure credential mechanism; `curl` without credentials may receive 401 even when the proxy works properly.
 
-Sau lần đọc đầu, kiểm tra repo proxy trong **Browse** và đối chiếu log truy cập để hiểu đã có cache hay chưa. Nếu trước đó gói đã nằm trong cache, thử nghiệm không chứng minh được cache miss. Muốn kiểm chứng cache miss, dùng gói/version chưa cache trong môi trường lab được cấp phép thay vì xóa cache production.
+After the first read, check the proxy repo in **Browse** and correlate with access logs to confirm whether it was cached. If the package was already in the cache beforehand, the test does not prove a cache miss. To verify a cache miss, use an uncached package/version in an authorized lab environment instead of deleting production cache.
 
-## 5. Cấu hình upstream private: ai đăng nhập vào ai?
+## 5. Configuring a Private Upstream: Who Logs In to Whom?
 
-Với upstream riêng tư, Nexus có thể phải đăng nhập bằng username/password, access token hoặc một cơ chế được **cả Nexus HTTP client và upstream** hỗ trợ. Cần phân biệt rõ hai cuộc hội thoại:
+For a private upstream, Nexus may need to authenticate using a username/password, an access token, or a mechanism supported by **both the Nexus HTTP client and the upstream**. Clearly separate the two conversations:
 
 ~~~mermaid
 sequenceDiagram
   participant C as CI consumer
   participant N as Nexus group/proxy
   participant U as Private upstream
-  C->>N: GET package + credential đọc Nexus
-  N->>N: Kiểm tra RBAC và cache
-  alt Cache hit còn hợp lệ
-    N-->>C: Trả package từ cache
-  else Cần truy vấn upstream
+  C->>N: GET package + Nexus read credential
+  N->>N: Check RBAC and cache
+  alt Valid cache hit
+    N-->>C: Return package from cache
+  else Must query upstream
     N->>U: GET package + upstream authentication
-    U-->>N: Package / metadata hoặc auth error
-    N->>N: Cập nhật cache theo cơ chế hỗ trợ
-    N-->>C: Trả kết quả phù hợp
+    U-->>N: Package / metadata or auth error
+    N->>N: Update cache per supported mechanism
+    N-->>C: Return appropriate result
   end
 ~~~
 
-Client credentials và upstream credentials nên khác nhau. Quyền của một upstream service account cũng nên **read-only trong phạm vi repository remote** được proxy, không phải tài khoản quản trị upstream.
+Client credentials and upstream credentials should be different. An upstream service account's permissions should also be **read-only scoped to the remote repository** being proxied, not an upstream administrator account.
 
-### 5.1. Cấu hình upstream authentication trong UI
+### 5.1. Configuring Upstream Authentication in the UI
 
-Ví dụ có một Maven remote repository:
+Suppose there is a Maven remote repository:
 
 ~~~text
 Remote URL:
@@ -219,153 +219,153 @@ Nexus proxy:
 maven-partner-proxy
 ~~~
 
-Một quy trình cấu hình hợp lý:
+A sound configuration procedure:
 
-1. Tạo/kiểm tra **maven2 proxy** với remote URL chính xác, bao gồm path Maven nếu provider dùng context path.
-2. Kiểm tra phía upstream cho phép **GET artifact và metadata** bằng service account hoặc token được cấp.
-3. Trong phần **HTTP Client / Authentication** của proxy, chọn cơ chế được upstream và bản Nexus hỗ trợ (thường là username/password cho Basic auth; cơ chế khác cần kiểm chứng).
-4. Nhập bí mật qua kênh quản trị an toàn; không để username/password/token trong **Remote storage URL**, tên repository hoặc tài liệu public.
-5. Lưu cấu hình và thử fetch **một asset đã biết tồn tại nhưng chưa cache**.
-6. Xác nhận authentication không bị lỗi, thông tin cache được phục vụ và consumer chỉ nhận quyền đọc phù hợp.
-7. Ghi owner, thời hạn và cơ chế rotation của credential trong hệ thống quản lý bí mật, không ghi giá trị secret vào repository catalog.
+1. Create/verify a **maven2 proxy** with the exact remote URL, including the Maven path if the provider uses a context path.
+2. Verify on the upstream side that **GET on artifacts and metadata** is permitted with the issued service account or token.
+3. In the proxy's **HTTP Client / Authentication** section, choose an authentication method supported by both the upstream and your Nexus version (typically username/password for Basic auth; other methods must be verified).
+4. Enter the secret through a secure administrative channel; never place usernames, passwords, or tokens in the **Remote storage URL**, repository name, or public documentation.
+5. Save the configuration and try fetching **an asset known to exist but not yet cached**.
+6. Confirm authentication succeeds, cached data is served, and consumers only receive appropriate read permissions.
+7. Record the owner, expiration date, and rotation process for the credential in your secrets management system—do not record secret values in the repository catalog.
 
-Một số upstream dùng token **ở vị trí password của HTTP Basic**; điều này chỉ đúng khi provider tuyên bố hỗ trợ. Nếu upstream yêu cầu OAuth, Bearer, mTLS hoặc header đặc thù, không mặc định Nexus proxy có thể hỗ trợ tất cả hình thức đó theo cùng một field. Phải xác nhận chức năng ở phiên bản đã cài hoặc cân nhắc một giải pháp tích hợp được hỗ trợ.
+Some upstreams accept a token **in the password field of HTTP Basic auth**; this only works when the provider explicitly documents support for it. If the upstream requires OAuth, Bearer tokens, mTLS, or custom headers, do not assume a Nexus proxy supports all of them in the same field. Verify feature support in your installed version or consider a supported integration approach.
 
-### 5.2. Vì sao không nên đặt secret trong URL?
+### 5.2. Why You Should Not Embed Secrets in the URL
 
-Không dùng cấu hình dạng:
+Do not use configurations like:
 
 ~~~text
 https://myuser:mysecret@packages.partner.example/maven/
 ~~~
 
-URL này có thể xuất hiện trong log, screenshot, error message, configuration export hoặc history. Ngoài rủi ro lộ thông tin, URL có ký tự đặc biệt trong password dễ bị parse sai và không phù hợp quy trình rotation. Hãy dùng **cơ chế authentication riêng** của Nexus.
+This URL can appear in logs, screenshots, error messages, configuration exports, or shell history. Beyond the exposure risk, passwords containing special characters are easily misparsed and do not fit rotation workflows. Use Nexus's **dedicated authentication mechanism** instead.
 
-Nếu nghi ngờ secret từng lộ trong log hoặc source control, cần thực hiện quy trình thu hồi/rotation chứ không chỉ xóa dòng cấu hình.
+If you suspect a secret was ever exposed in logs or source control, execute a revocation/rotation procedure rather than merely deleting the configuration line.
 
-### 5.3. Phân biệt 401, 403 và 407
+### 5.3. Distinguishing 401, 403, and 407
 
-| HTTP status | Thường liên quan đến | Cần kiểm tra |
+| HTTP Status | Typically Related To | What to Check |
 | --- | --- | --- |
-| **401 Unauthorized** từ Nexus | Client chưa xác thực đúng với Nexus | Credential client, realm, server ID hoặc token |
-| **401 Unauthorized** từ upstream | Nexus chưa xác thực đúng với remote | Upstream credential, token hết hạn, auth method |
-| **403 Forbidden** | Danh tính có thể hợp lệ nhưng không có quyền đọc | RBAC Nexus hoặc ACL upstream tùy nguồn trả lỗi |
-| **407 Proxy Authentication Required** | Outbound forward proxy yêu cầu xác thực | HTTP forward proxy credentials và egress config |
-| **429 Too Many Requests** | Upstream áp dụng rate limit/quota | Rate-limit headers, upstream plan, caching và tải CI |
+| **401 Unauthorized** from Nexus | Client did not authenticate properly to Nexus | Client credentials, realm, server ID, or token |
+| **401 Unauthorized** from upstream | Nexus did not authenticate properly to remote | Upstream credentials, expired token, auth method |
+| **403 Forbidden** | Identity may be valid but lacks read permission | Nexus RBAC or upstream ACL depending on which source returned the error |
+| **407 Proxy Authentication Required** | Outbound forward proxy requires authentication | HTTP forward proxy credentials and egress config |
+| **429 Too Many Requests** | Upstream is enforcing rate limits/quotas | Rate-limit headers, upstream plan, caching, and CI load |
 
-Cùng một mã 401 hoặc 403 trả về cho client **không tự chứng minh** mã đó do Nexus hay upstream sinh ra. Phải đối chiếu **request path, Nexus log, upstream log nếu có, trạng thái cache và timestamp**. Proxy repository có thể chuyển đổi hoặc bao gói lỗi khi trả cho client.
+Seeing a 401 or 403 returned to the client **does not by itself prove** whether Nexus or the upstream generated it. Correlate the **request path, Nexus logs, upstream logs if available, cache state, and timestamps**. A proxy repository may translate or wrap errors before returning them to the client.
 
-### 5.4. Rotation credential không được làm gián đoạn CI
+### 5.4. Rotating Credentials Without Disrupting CI
 
-Một quy trình rotation cơ bản:
+A basic rotation procedure:
 
-1. Xác định những proxy repository dùng upstream credential cũ.
-2. Tạo và kiểm thử credential mới với **ít quyền nhất**, nếu upstream cho phép song song trong giai đoạn chuyển.
-3. Cập nhật cơ chế lưu bí mật/cấu hình Nexus theo quy trình bảo mật.
-4. Dùng một asset chưa cache để kiểm tra xác thực thực sự đi tới remote; cache hit không xác nhận credential mới đúng.
-5. Kiểm tra HTTP status, tốc độ, lỗi và lịch build CI trong cửa sổ thay đổi.
-6. Thu hồi credential cũ sau khi đã xác nhận không còn phụ thuộc.
-7. Ghi kết quả và người sở hữu thời hạn rotation tiếp theo.
+1. Identify all proxy repositories using the old upstream credential.
+2. Create and test the new credential with **least privilege**, allowing overlap during the transition window if the upstream supports it.
+3. Update the secret store / Nexus configuration following security procedures.
+4. Use an uncached asset to verify authentication actually reaches the remote; a cache hit does not validate the new credential.
+5. Monitor HTTP status codes, latency, errors, and CI build schedules during the change window.
+6. Revoke the old credential once no dependencies remain.
+7. Document the result and the owner of the next rotation deadline.
 
-Đừng dùng `curl -u user:password` với password thật trong tài liệu hoặc lệnh có thể lưu process list/history; nếu cần xác minh, sử dụng phương án secret file/credential store hoặc lệnh tương tác phù hợp chính sách môi trường.
+Do not use `curl -u user:password` with a real password in documentation or commands that may persist in process lists or shell history; when verification is needed, use a secret file/credential store or interactive prompt complying with environment policy.
 
-## 6. Kết nối HTTP: DNS, TCP, TLS và HTTP client
+## 6. HTTP Connections: DNS, TCP, TLS, and the HTTP Client
 
-Một remote URL đúng **về mặt cú pháp** vẫn có thể không truy cập được từ nơi Nexus đang chạy.
+A remote URL that is **syntactically valid** may still be unreachable from where Nexus runs.
 
-### 6.1. Đường đi kết nối
+### 6.1. Connection Path
 
 ~~~mermaid
 flowchart LR
   N["Nexus HTTP client"] --> D["DNS resolver"]
   D --> F["Firewall / NAT / egress policy"]
-  F --> Q{"Có forward proxy?"}
-  Q -->|"Không"| T["TLS tới upstream"]
-  Q -->|"Có"| FP["Corporate forward proxy"]
+  F --> Q{"Forward proxy present?"}
+  Q -->|"No"| T["TLS to upstream"]
+  Q -->|"Yes"| FP["Corporate forward proxy"]
   FP --> T
   T --> H["HTTP request / redirects / response"]
   H --> U["Upstream registry"]
 ~~~
 
-Sơ đồ là mô hình logic. DNS lookup, NAT, HTTP CONNECT tunnel và TLS có thể diễn ra theo trình tự khác tùy deployment. Phải kiểm tra từ **cùng vùng mạng, container hoặc node** nơi Nexus chạy, không chỉ từ laptop developer.
+This diagram is a logical model. DNS lookup, NAT, HTTP CONNECT tunneling, and TLS may happen in different sequences depending on deployment. Always test from the **same network zone, container, or node** where Nexus runs—not just from a developer laptop.
 
-### 6.2. DNS và TCP
+### 6.2. DNS and TCP
 
-Khi truy cập lần đầu, Nexus cần phân giải hostname và có đường TCP tới cổng upstream (thường HTTPS 443). Trong Kubernetes hoặc container, khả năng phân giải DNS và outbound network policy có thể khác với máy host.
+On initial access, Nexus needs to resolve the hostname and establish a TCP path to the upstream port (typically HTTPS 443). In Kubernetes or containers, DNS resolution and outbound network policies can differ from the host machine.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- DNS của Nexus có trả IP hợp lệ, không trỏ tới endpoint nội bộ sai?
-- Firewall/NAT cho phép kết nối tới upstream hoặc egress proxy không?
-- Upstream có yêu cầu allowlist địa chỉ IP nguồn của Nexus không?
-- Có DNS split-horizon làm hostname private resolve khác ở máy Nexus không?
-- Nếu upstream chuyển DNS/IP, cấu hình egress có thích ứng hay đang phụ thuộc IP cố định?
+- Does DNS from Nexus return valid IPs rather than pointing to a wrong internal endpoint?
+- Do firewalls/NAT allow connections to the upstream or egress proxy?
+- Does the upstream require allowlisting Nexus's source IP address?
+- Is there split-horizon DNS causing a private hostname to resolve differently on the Nexus host?
+- If the upstream rotates DNS/IPs, does egress configuration adapt or is it pinned to a static IP?
 
-Không dùng việc `ping` thất bại để kết luận HTTPS bị chặn: nhiều upstream chặn ICMP nhưng vẫn phục vụ TCP 443.
+Do not conclude HTTPS is blocked just because `ping` fails: many upstreams block ICMP while still serving TCP 443.
 
-### 6.3. TLS và truststore
+### 6.3. TLS and Truststore
 
-Với HTTPS, Nexus phải tin tưởng chuỗi chứng chỉ phía upstream. Các lỗi thường gặp:
+Over HTTPS, Nexus must trust the upstream's certificate chain. Common errors:
 
-| Lỗi | Giả thuyết |
+| Error | Hypothesis |
 | --- | --- |
-| `PKIX path building failed` hoặc trust anchor missing | Chứng chỉ CA chưa được truststore Nexus/JVM tin cậy |
-| Hostname verification failed | Chứng chỉ không bao phủ hostname truy cập |
-| Certificate expired/not yet valid | Chứng chỉ hoặc đồng hồ hệ thống có vấn đề |
-| Handshake failure | Không tương thích giao thức/cipher, mTLS hoặc middlebox TLS |
-| Remote server redirects tới hostname khác | Cần kiểm tra chứng chỉ và chính sách chuyển hướng ở đích mới |
+| `PKIX path building failed` or trust anchor missing | CA certificate is not trusted by the Nexus/JVM truststore |
+| Hostname verification failed | Certificate does not cover the target hostname |
+| Certificate expired/not yet valid | Certificate or system clock issue |
+| Handshake failure | Protocol/cipher mismatch, mTLS requirement, or TLS middlebox |
+| Remote server redirects to another hostname | Check certificate and redirect policy at the new destination |
 
-Nexus có thể có **truststore được quản lý trong ứng dụng** và cấu hình sử dụng truststore phù hợp cho proxy HTTP client tùy phiên bản. Ở môi trường Java, truststore/JVM và CA chain cũng có thể liên quan. Cần xác nhận vị trí cấu hình được bản Nexus hỗ trợ; không chỉ cài CA vào OS rồi mặc định JVM/Nexus sẽ tin.
+Nexus may provide an **in-application managed truststore** and settings to use that truststore for proxy HTTP clients depending on version. In Java environments, the JVM truststore and CA chain can also be involved. Confirm the configuration mechanism supported by your Nexus version; do not simply install a CA in the OS and assume the JVM/Nexus will trust it.
 
-**Không bỏ kiểm tra TLS** hoặc chuyển remote URL sang HTTP không mã hóa chỉ để vượt qua lỗi chứng chỉ. Nếu upstream dùng CA nội bộ, nhập CA đáng tin vào truststore theo quy trình kiểm soát thay đổi, sau đó thử lại.
+**Do not disable TLS verification** or switch the remote URL to unencrypted HTTP just to bypass certificate errors. If the upstream uses an internal CA, import the trusted CA into the truststore following change control, then retest.
 
-### 6.4. Redirect, Host và reverse proxy
+### 6.4. Redirects, Host Headers, and Reverse Proxies
 
-Upstream có thể trả redirect khi tải metadata hoặc tarball. Khi đó cần xem:
+Upstreams may return redirects when fetching metadata or tarballs. Check:
 
-- Redirect chuyển đến hostname nào; hostname mới có trong allowlist/egress?
-- Client HTTP có hỗ trợ kiểu redirect này theo format không?
-- Chứng chỉ, proxy credentials và policy có cho phép truy cập đích không?
-- Có chuyển hướng từ HTTPS xuống HTTP ngoài ý muốn không?
-- Có URL tarball/metadata tuyệt đối trỏ tới host khác không, đặc biệt với npm?
+- Which hostname does the redirect point to; is the new hostname in the egress allowlist?
+- Does the HTTP client support that redirect pattern for the format?
+- Do certificates, proxy credentials, and policies allow reaching the redirect target?
+- Is there an unintended downgrade redirect from HTTPS to HTTP?
+- Are there absolute tarball/metadata URLs pointing to a different host, especially with npm?
 
-Không cố sửa bằng cách viết lại tất cả header `Host` hoặc thêm credential vào mọi redirect. Việc tự động gửi credential tới host khác có thể rò rỉ bí mật; phải theo cơ chế an toàn được Nexus và upstream hỗ trợ.
+Do not try to fix this by rewriting every `Host` header or blindly forwarding credentials across all redirects. Automatically sending credentials to another host can leak secrets; follow only secure mechanisms supported by Nexus and the upstream.
 
-## 7. Outbound corporate HTTP proxy: lớp trung gian khác Nexus proxy repository
+## 7. Corporate Outbound HTTP Proxy: A Different Intermediate Layer from Nexus Proxy Repository
 
-Một số doanh nghiệp chặn Internet trực tiếp. Nexus phải đi qua **forward proxy**:
+Some enterprises block direct Internet access. Nexus must route through a **forward proxy**:
 
 ~~~text
 Nexus -> egress-proxy.internal:3128 -> repo.maven.apache.org:443
 ~~~
 
-Trong trường hợp này có hai cấu hình độc lập:
+In this scenario there are two independent configurations:
 
-1. **Nexus remote storage URL** chỉ đến repository đích, ví dụ `https://repo.maven.apache.org/maven2/`.
-2. **HTTP outbound proxy settings** chỉ đến máy forward proxy, ví dụ `egress-proxy.internal:3128`, kèm authentication nếu mạng yêu cầu.
+1. **Nexus remote storage URL** points to the target repository, e.g., `https://repo.maven.apache.org/maven2/`.
+2. **HTTP outbound proxy settings** point to the forward proxy host, e.g., `egress-proxy.internal:3128`, with authentication if required by the network.
 
-Thông thường phần quản trị **System / HTTP** của Nexus có các thiết lập HTTP/HTTPS proxy hoặc cấu hình kết nối tương đương tùy phiên bản. Trong một số bố trí, vẫn có tùy chọn HTTP client ở từng proxy repository. Hãy phân biệt **cấu hình egress toàn hệ thống** với **upstream authentication của từng repository**; không nhập username của forward proxy vào ô credential của Maven Central upstream.
+Usually Nexus's **System / HTTP** administration section provides HTTP/HTTPS proxy settings or equivalent connection settings depending on version. In some setups, per-proxy-repository HTTP client options also exist. Distinguish **system-wide egress configuration** from **per-repository upstream authentication**; do not enter the forward proxy username into the Maven Central upstream credential fields.
 
-### 7.1. Bảng trách nhiệm
+### 7.1. Responsibility Matrix
 
-| Cấu hình | Chứa thông tin gì? | Ai quản lý? |
+| Configuration | What Information It Holds | Who Manages It |
 | --- | --- | --- |
-| Remote storage URL | HTTPS endpoint Maven/npm/Docker upstream | Repository owner và Nexus operator |
-| Upstream authentication | Service credential đọc registry riêng | Owner upstream và Nexus operator |
-| Corporate forward proxy | Host/port/credential egress | Network/security team và Nexus operator |
-| Nexus public reverse proxy | Hostname, TLS, đường vào client | Ingress/platform operator |
-| Nexus RBAC | Quyền developer/CI trên hosted/proxy/group | IAM/Nexus operator theo phê duyệt |
-| Group members | Tập repository dùng để resolve | Repository owner và Nexus operator |
+| Remote storage URL | HTTPS endpoint of Maven/npm/Docker upstream | Repository owner and Nexus operator |
+| Upstream authentication | Service credential for reading a private registry | Upstream owner and Nexus operator |
+| Corporate forward proxy | Egress host/port/credential | Network/security team and Nexus operator |
+| Nexus public reverse proxy | Hostname, TLS, client ingress path | Ingress/platform operator |
+| Nexus RBAC | Developer/CI permissions on hosted/proxy/group | IAM/Nexus operator upon approval |
+| Group members | Set of repositories used for resolution | Repository owner and Nexus operator |
 
-### 7.2. Test từ cùng mạng không có nghĩa bỏ qua cơ chế Nexus
+### 7.2. Testing from the Same Network Does Not Bypass Nexus Mechanisms
 
-Nếu được phép, có thể dùng một host chẩn đoán **cùng vùng egress** để kiểm tra DNS và HTTPS. Nhưng kết quả từ `curl` trên host không bảo đảm Nexus process đang dùng **đúng JVM truststore, proxy settings hoặc danh tính upstream**. Bằng chứng cuối cùng vẫn là Nexus proxy thực hiện một request cache miss thành công.
+If permitted, you can use a diagnostic host in the **same egress zone** to test DNS and HTTPS. However, a successful `curl` on the host does not guarantee the Nexus process is using the **same JVM truststore, proxy settings, or upstream identity**. Final proof is still the Nexus proxy successfully executing a cache-miss request.
 
-Với forward proxy dùng xác thực, `407` là dấu hiệu cần kiểm tra egress proxy, không nên thay credential của upstream khi chưa phân biệt.
+With an authenticating forward proxy, `407` is a signal to check the egress proxy—do not change upstream credentials before distinguishing the layer.
 
-## 8. Ví dụ npm proxy: registry metadata và tarball
+## 8. npm Proxy Example: Registry Metadata and Tarballs
 
-Một repository npm proxy tham chiếu đến npm upstream được duyệt:
+An npm proxy repository referencing an approved npm upstream:
 
 ~~~text
 Nexus repository:  npm-npmjs-proxy
@@ -374,181 +374,181 @@ Remote URL:        https://registry.npmjs.org/
 Public read group: https://nexus.example.internal/repository/npm-group/
 ~~~
 
-Trong `.npmrc` của client:
+In the client's `.npmrc`:
 
 ~~~ini
 registry=https://nexus.example.internal/repository/npm-group/
 ~~~
 
-Kiểm tra một package đã biết bằng npm:
+Inspect a known package with npm:
 
 ~~~bash
 npm view lodash@4.17.21 version \
   --registry=https://nexus.example.internal/repository/npm-group/
 ~~~
 
-Ví dụ chỉ minh họa lookup một version công khai; cần kiểm tra package/version còn được upstream hỗ trợ và quyền đọc thực tế. Nếu upstream là **npm private registry** của đối tác, Nexus proxy có thể cần cơ chế authentication tương thích với provider. npm metadata và tarball URL có thể liên quan đến nhiều request; chỉ xác nhận URL gốc trả HTTP 200 là chưa đủ.
+This example only illustrates looking up a public version; verify that the package/version is still served by upstream and that actual read permissions exist. If the upstream is a partner's **private npm registry**, the Nexus proxy may need an authentication mechanism compatible with that provider. npm metadata and tarball URLs can involve multiple requests; verifying that the root URL returns HTTP 200 is not enough.
 
-### 8.1. Npm scope không đồng nghĩa Nexus repository name
+### 8.1. npm Scope Is Not Equal to Nexus Repository Name
 
-Package `@company/ui-kit` có **npm scope** thuộc danh tính package. Một scope có thể dùng hosted nội bộ; scope khác dùng proxy upstream. Nexus repository name như `npm-group` chỉ là tên nguồn bên trong Nexus, không thay thế cú pháp scope.
+The package `@company/ui-kit` has an **npm scope** as part of the package identity. One scope may come from an internal hosted repo, while another comes from an upstream proxy. A Nexus repository name like `npm-group` is only the source name inside Nexus and does not replace scope syntax.
 
-Nếu client npm có nhiều registry theo scope, hãy kiểm tra `.npmrc` và chính sách công ty để tránh một package nội bộ bị lấy từ nguồn ngoài ngoài ý muốn. Token npm client để đọc Nexus **khác** token upstream mà Nexus dùng khi proxy một registry private.
+If an npm client configures multiple registries per scope, check `.npmrc` and company policy to prevent an internal package from accidentally being fetched from an external source. The npm client token used to read from Nexus is **different** from the upstream token Nexus uses when proxying a private registry.
 
-### 8.2. Một số tình huống dễ nhầm
+### 8.2. Common Pitfalls
 
-- **`npm ping` thành công nhưng `npm install` lỗi:** ping không bảo đảm tarball có thể tải; kiểm tra metadata, tarball, quyền và redirect.
-- **Metadata có nhưng tarball 404:** xem cache, upstream object URL, format path và policy của provider.
-- **Install lần đầu chậm nhưng lần sau nhanh:** có thể là Nexus proxy cache hoặc npm client cache; cần kiểm tra cả hai.
-- **Private scope trả 401:** xác định request lỗi xảy ra ở client→Nexus hay Nexus→private registry trước khi đổi token.
+- **`npm ping` succeeds but `npm install` fails:** ping does not guarantee tarballs can be downloaded; check metadata, tarballs, permissions, and redirects.
+- **Metadata exists but tarball returns 404:** check cache, upstream object URL, format path, and provider policies.
+- **First install is slow, subsequent ones are fast:** could be Nexus proxy cache or npm client cache; check both.
+- **Private scope returns 401:** determine whether the failed request is client→Nexus or Nexus→private registry before rotating tokens.
 
-## 9. Docker proxy: Registry V2 và những điều khác Maven/npm
+## 9. Docker Proxy: Registry V2 and Differences from Maven/npm
 
-Docker client thường dùng image reference:
+A Docker client typically uses an image reference like:
 
 ~~~text
 docker-read.example.internal/library/nginx:1.27
 ~~~
 
-và giao tiếp với Docker Registry HTTP API V2 ở:
+and communicates with the Docker Registry HTTP API V2 at:
 
 ~~~text
 https://docker-read.example.internal/v2/
 ~~~
 
-Không dùng URL Maven-style `https://nexus.example.internal/repository/docker-dockerhub-proxy/` làm tên registry trong `docker pull`. Nexus phải có **Docker repository connector/endpoint** được công bố qua host/cổng phù hợp hoặc reverse proxy được bản triển khai hỗ trợ.
+Do not use a Maven-style URL `https://nexus.example.internal/repository/docker-dockerhub-proxy/` as the registry name in `docker pull`. Nexus must have a **Docker repository connector/endpoint** exposed on an appropriate host/port or via a reverse proxy supported by your deployment.
 
-### 9.1. Hai luồng xác thực Docker độc lập
+### 9.1. Two Independent Docker Authentication Flows
 
-1. **Docker client → Nexus Docker repository:** client có thể cần `docker login` và Nexus phải có cơ chế xác thực Docker thích hợp, ví dụ Docker Bearer Token Realm khi cấu hình yêu cầu.
-2. **Nexus Docker proxy → upstream registry:** Nexus phải nói chuyện với upstream theo cơ chế Registry V2 và xử lý upstream credentials/registry token challenges theo format và bản Nexus.
+1. **Docker client → Nexus Docker repository:** the client may need `docker login`, and Nexus must have the appropriate Docker authentication mechanism enabled, such as the Docker Bearer Token Realm when required by configuration.
+2. **Nexus Docker proxy → upstream registry:** Nexus must speak Registry V2 to the upstream and handle upstream credentials/registry token challenges according to the format and Nexus version.
 
-Một phản hồi **401 kèm `WWW-Authenticate` từ `GET /v2/`** có thể là **challenge bình thường**, không tự chứng minh registry hỏng. Kết quả `docker login` và `docker pull` với image được biết tồn tại mới kiểm tra đầy đủ luồng xác thực, quyền và tải layer.
+A **401 response with `WWW-Authenticate` from `GET /v2/`** can be a **normal auth challenge**, not proof that the registry is broken. Only `docker login` and `docker pull` of an image known to exist truly test the full authentication, authorization, and layer download flow.
 
-### 9.2. Docker Hub có giới hạn và thiết lập đặc thù
+### 9.2. Docker Hub Has Rate Limits and Specific Settings
 
-Docker Hub có thể áp dụng giới hạn tải theo tài khoản/IP và yêu cầu lựa chọn index/remote storage riêng khi định cấu hình proxy trên Nexus. Các tên tùy chọn và endpoint có thể thay đổi theo phiên bản. Do đó:
+Docker Hub may enforce pull rate limits by account/IP and require dedicated index/remote storage selections when configuring a proxy in Nexus. Option names and endpoints can vary by version. Therefore:
 
-- Chọn đúng mẫu cấu hình Docker Hub được Nexus hỗ trợ.
-- Xác nhận remote URL và **Docker Index**/quy tắc đối với Docker Hub nếu UI yêu cầu.
-- Dùng upstream credential phù hợp chính sách và giới hạn dịch vụ.
-- Theo dõi phản hồi 429, rate-limit headers và quota thay vì xem đó là lỗi blob store.
-- Kiểm tra một image cụ thể qua Docker group/proxy với manifest và layer thực sự.
+- Choose the Docker Hub configuration pattern supported by your Nexus version.
+- Confirm the remote URL and **Docker Index**/rules for Docker Hub if required by the UI.
+- Use upstream credentials aligned with service policies and quotas.
+- Watch for 429 responses, rate-limit headers, and quota metrics instead of treating them as blob store errors.
+- Test a specific image through the Docker group/proxy with real manifests and layers.
 
-Không giả định pull một image đã cache thành công là bằng chứng upstream credential còn hiệu lực. Cần kiểm tra một image/tag chưa cache trong môi trường thử nghiệm khi kiểm chứng rotation.
+Do not assume pulling an already-cached image proves upstream credentials are still valid. Test with an uncached image/tag in a test environment when verifying credential rotation.
 
-### 9.3. Thử Docker endpoint
+### 9.3. Testing a Docker Endpoint
 
-Trong môi trường đã thiết lập DNS/TLS và Docker group:
+In an environment with DNS/TLS and a Docker group configured:
 
 ~~~bash
 docker login docker-read.example.internal
 docker pull docker-read.example.internal/library/nginx:1.27
 ~~~
 
-Đây là image/tag minh họa; trước khi dùng trong lab hãy xác nhận tag có thật, truy cập upstream hợp lệ và danh sách image namespace đúng với cấu hình Docker proxy. Nếu Docker connector phục vụ registry qua `hostname:port` thay vì HTTPS 443, cần dùng đúng endpoint đó trong lệnh và bảo vệ TLS theo kiến trúc thực tế.
+This image/tag is illustrative; before using it in a lab, confirm the tag exists, upstream access is permitted, and the image namespace matches your Docker proxy configuration. If the Docker connector serves the registry on `hostname:port` rather than HTTPS 443, use that exact endpoint in commands and secure TLS per the actual architecture.
 
-Khi lỗi, đối chiếu ba điểm: **client registry endpoint**, **Nexus Docker proxy configuration**, **remote registry response**. Một UI Nexus hoạt động bình thường không chứng minh Docker connector hay outbound Docker Hub khỏe.
+When errors occur, compare three points: **client registry endpoint**, **Nexus Docker proxy configuration**, and **remote registry response**. A working Nexus UI does not prove the Docker connector or outbound Docker Hub connectivity is healthy.
 
-## 10. HTTP cache: cache hit, cache miss và trạng thái lỗi
+## 10. HTTP Cache: Cache Hit, Cache Miss, and Error States
 
-Upstream chỉ được gọi khi cần theo quy tắc proxy/cache, không phải trong mọi request. Một cái nhìn thực tế:
+The upstream is only called when required by proxy/cache rules, not on every request. A practical view:
 
 ~~~mermaid
 flowchart TD
-    A["Client yêu cầu asset"] --> B["Nexus kiểm tra quyền, repository và metadata"]
-    B --> C{"Nội dung cache dùng được?"}
-    C -->|"Có"| D["Đọc cache, trả client"]
-    C -->|"Không/cần kiểm tra"| E["Kết nối upstream"]
-    E --> F{"Upstream trả nội dung hợp lệ?"}
-    F -->|"Có"| G["Cập nhật cache theo policy"]
-    G --> H["Trả client"]
-    F -->|"Không"| I["Áp dụng xử lý lỗi và negative cache nếu phù hợp"]
-    I --> J["Trả lỗi hoặc kết quả theo cơ chế hỗ trợ"]
+    A["Client requests asset"] --> B["Nexus checks permissions, repository, and metadata"]
+    B --> C{"Usable cached content?"}
+    C -->|"Yes"| D["Read cache, return to client"]
+    C -->|"No / needs check"| E["Connect to upstream"]
+    E --> F{"Upstream returns valid content?"}
+    F -->|"Yes"| G["Update cache per policy"]
+    G --> H["Return to client"]
+    F -->|"No"| I["Apply error handling and negative cache if applicable"]
+    I --> J["Return error or result per supported mechanism"]
 ~~~
 
-Không nên coi sơ đồ như thuật toán bắt buộc của mọi request: metadata revalidation, partial content, Docker layer streaming và cách cập nhật cache phụ thuộc format, version, TTL và trạng thái upstream.
+Do not treat this diagram as a rigid algorithm for every single request: metadata revalidation, partial content, Docker layer streaming, and cache update behavior depend on format, version, TTL, and upstream state.
 
-### 10.1. Content max age, metadata max age và negative cache
+### 10.1. Content Max Age, Metadata Max Age, and Negative Cache
 
-Một số cấu hình thường gặp ở proxy repository:
+Common settings on a proxy repository:
 
-| Khái niệm | Mục đích | Rủi ro khi đặt không phù hợp |
+| Concept | Purpose | Risk If Misconfigured |
 | --- | --- | --- |
-| **Content max age** | Kiểm soát khoảng thời gian Nexus coi cache nội dung là đủ mới trước khi cần kiểm tra theo cơ chế hỗ trợ | Quá ngắn tăng truy cập upstream; quá dài có thể khiến nội dung thay đổi chậm được nhận biết |
-| **Metadata max age** | Điều chỉnh thời gian cache/revalidation metadata theo định dạng | Metadata quá cũ khiến snapshot/version mới chưa được nhận biết |
-| **Negative cache / Not-found TTL** | Ghi nhớ kết quả “không tìm thấy” trong một khoảng thời gian để tránh truy vấn lặp | Artifact vừa được publish upstream có thể vẫn 404 cho tới khi cache hết hạn hoặc được xử lý đúng cách |
-| **Auto blocking / remote health** | Giảm truy vấn lặp tới upstream liên tục thất bại theo cơ chế Nexus | Khi nguồn đã phục hồi có thể cần quan sát trạng thái, retry hoặc can thiệp được hỗ trợ |
+| **Content max age** | Controls how long Nexus considers cached content fresh enough before rechecking per supported mechanism | Too short increases upstream traffic; too long delays noticing modified content |
+| **Metadata max age** | Governs metadata cache/revalidation duration per format | Stale metadata prevents discovering new snapshots/versions |
+| **Negative cache / Not-found TTL** | Remembers “not found” responses for a period to avoid repeated queries | Newly published upstream artifacts may keep returning 404 until cache expires or is handled properly |
+| **Auto blocking / remote health** | Reduces repeated requests to a persistently failing upstream per Nexus mechanism | Once the source recovers, status inspection, retries, or supported intervention may be needed |
 
-Tên chính xác, giá trị mặc định và cách hành xử có thể khác theo Nexus version và format. **Không đặt các giá trị TTL chỉ dựa trên tốc độ**; phải xét nhu cầu cập nhật, vòng đời artifact, tính ổn định của upstream và tải CI.
+Exact field names, defaults, and behavior can differ by Nexus version and format. **Do not set TTL values based on speed alone**; consider update freshness needs, artifact lifecycle, upstream stability, and CI load.
 
-Ví dụ: CI vừa publish package lên registry private upstream. Nexus trước đó đã truy vấn và nhận `404`, tạo **negative cache**. Một request ngay sau khi publish có thể vẫn trả `404` cho tới khi thời hạn not-found cache được xử lý. Trường hợp này khác lỗi upstream credential hoặc thiếu quyền.
+Example: CI just published a package to a private upstream registry. Nexus previously queried it and received `404`, creating a **negative cache** entry. A request immediately after publishing may still return `404` until the not-found cache window is addressed. This is different from an upstream credential error or missing permissions.
 
-### 10.2. Cache hit không xác nhận kết nối remote đang khỏe
+### 10.2. A Cache Hit Does Not Confirm the Remote Connection Is Healthy
 
-Nếu một POM/JAR đã cache, client có thể tải được trong khi upstream đang lỗi DNS hoặc token hết hạn. Điều này có lợi cho khả năng phục vụ dependency đã có, nhưng có thể che sự cố tới khi cần tải version mới.
+If a POM/JAR is already cached, clients can download it even while the upstream has DNS failures or expired tokens. This benefits availability for existing dependencies, but can mask an outage until a new version is needed.
 
-Do đó hệ thống giám sát nên xem **khả năng phục vụ artifact đã cache** và **khả năng lấy artifact mới từ upstream** là hai kịch bản riêng.
+Monitoring should therefore treat **ability to serve cached artifacts** and **ability to fetch new artifacts from upstream** as two separate scenarios.
 
-### 10.3. Không xóa cache production để thử lỗi
+### 10.3. Do Not Wipe Production Cache to Troubleshoot Errors
 
-Dọn cache hoặc xóa negative cache có thể là thao tác xử lý sự cố hợp lệ **theo chức năng Nexus hỗ trợ và quy trình được duyệt**, nhưng không phải bước đầu tiên mỗi khi build báo 404. Việc xóa cache lớn:
+Clearing or invalidating cache (including negative cache) can be a valid troubleshooting action **using supported Nexus features and approved procedures**, but it should not be the first reflex whenever a build reports 404. Clearing large caches:
 
-- Làm tăng lượng tải ra upstream.
-- Có thể đụng quota/rate limit.
-- Kéo dài build do cache miss hàng loạt.
-- Làm mất dấu vết để điều tra nguyên nhân ban đầu.
+- Increases outbound traffic to the upstream.
+- Can hit quotas or rate limits.
+- Slows down builds due to mass cache misses.
+- Erases evidence needed to investigate the root cause.
 
-Ưu tiên kiểm tra một artifact chưa cache trong **lab** hoặc sử dụng chức năng bảo trì nhắm đúng repository/tình huống theo quy trình được cho phép.
+Prefer testing an uncached artifact in a **lab** or using targeted maintenance functions scoped to the specific repository/case under approved procedures.
 
-## 11. Hiệu năng HTTP: timeout, retry và độ trễ kết nối
+## 11. HTTP Performance: Timeouts, Retries, and Connection Latency
 
-Tốc độ một proxy repository chịu ảnh hưởng của cả upstream và backend Nexus:
+A proxy repository's speed is influenced by both the upstream and the Nexus backend:
 
 ~~~text
 Client → TLS/reverse proxy → Nexus metadata/cache
                                 |
-                                +→ TCP/TLS upstream nếu cache miss
+                                +→ TCP/TLS upstream on cache miss
                                 +→ Blob store read/write
-                                +→ Retry/timeout/queue nếu lỗi
+                                +→ Retry/timeout/queue on error
 ~~~
 
-Khi một request chậm, cần phân biệt:
+When a request is slow, distinguish among:
 
-- **DNS/connect timeout:** chưa thiết lập được đường tới upstream hoặc forward proxy.
-- **TLS handshake timeout/error:** vấn đề chứng chỉ, giao thức hoặc middlebox.
-- **Upstream response timeout:** kết nối đã có nhưng server không phản hồi đủ nhanh.
-- **Read/stream timeout:** dữ liệu truyền bị gián đoạn, throughput thấp, backend bị giới hạn.
-- **Nexus local bottleneck:** metadata/blob store hoặc CPU/GC chậm, ngay cả khi upstream khỏe.
+- **DNS/connect timeout:** unable to establish a connection to the upstream or forward proxy.
+- **TLS handshake timeout/error:** certificate, protocol, or middlebox issue.
+- **Upstream response timeout:** connection succeeded, but the server did not respond fast enough.
+- **Read/stream timeout:** data transfer stalled, low throughput, or throttled backend.
+- **Nexus local bottleneck:** slow metadata/blob store or CPU/GC pressure, even when the upstream is healthy.
 
-### 11.1. Tại sao không đặt timeout/retry “càng lớn càng tốt”?
+### 11.1. Why You Should Not Set Timeouts/Retries “As High As Possible”
 
-Một timeout quá ngắn có thể làm Nexus coi upstream chậm thành lỗi. Nhưng timeout quá dài giữ request và tài nguyên kết nối, khiến hàng đợi kéo dài khi upstream thật sự không phục vụ được.
+Too short a timeout can cause Nexus to treat a slow upstream as failed. However, too long a timeout holds request threads and connection resources open, building up queues when an upstream is genuinely unavailable.
 
-Retry có thể hữu ích cho lỗi tạm thời nhưng cũng **khuếch đại lưu lượng** trong một outage hoặc khi upstream đã trả `429`. Cần hiểu endpoint, HTTP method, giới hạn backend và cơ chế retry của Nexus trước khi điều chỉnh.
+Retries can help with transient glitches, yet they also **amplify traffic** during an outage or when the upstream is already returning `429`. Understand the endpoint, HTTP method, backend limits, and Nexus's retry behavior before tuning.
 
-Một nguyên tắc hợp lý: đo baseline, xác định lỗi xảy ra ở kết nối hay trong quá trình đọc, thay đổi có kiểm soát, rồi quan sát p95/p99, 5xx/429, số connection và tải I/O trong giai đoạn representative.
+A sound rule: measure a baseline, determine whether failures happen during connect or read, make controlled changes, and observe p95/p99 latency, 5xx/429 rates, connection counts, and I/O load over a representative period.
 
-### 11.2. Nhiều CI runner và giới hạn upstream
+### 11.2. Many CI Runners and Upstream Limits
 
-Giả sử 80 runner cùng bắt đầu build, mỗi runner cần hàng trăm Maven POM/JAR. Với proxy cache còn lạnh, Nexus có thể phải liên hệ upstream nhiều lần; tốc độ toàn hệ thống có thể phụ thuộc:
+Suppose 80 runners start builds simultaneously, each needing hundreds of Maven POMs/JARs. With a cold proxy cache, Nexus may have to contact the upstream many times; overall throughput can depend on:
 
-- Cache hit ratio và trạng thái metadata.
-- Số request nhỏ và mức kết nối đồng thời.
-- Rate limit/concurrency quota của upstream.
-- Đường mạng egress và corporate forward proxy.
-- Độ trễ blob store khi ghi cache, rồi đọc lại.
-- Số job CI và cách lưu cache dependency tại runner.
+- Cache hit ratio and metadata state.
+- Number of small requests and concurrency level.
+- Upstream rate limits and concurrency quotas.
+- Egress network path and corporate forward proxy.
+- Blob store latency when writing to cache and reading back.
+- CI job volume and dependency caching on runners.
 
-Không mặc định tăng bandwidth là giải pháp nếu upstream trả 429 hoặc proxy HTTP connection pool đang bị giới hạn. Cần phân tích từng lớp rồi tối ưu có số liệu.
+Do not assume increasing bandwidth is the fix if the upstream returns 429 or the proxy HTTP connection pool is saturated. Analyze each layer and optimize using metrics.
 
-## 12. Kiểm chứng upstream theo lớp: một quy trình thực tế
+## 12. Layered Upstream Verification: A Practical Workflow
 
-### Bước 1 — Ghi nhận request lỗi và loại cache
+### Step 1 — Record the Failing Request and Cache Type
 
-Lưu tối thiểu: thời gian, format, Nexus repository, client URL, package name/version, HTTP status, có/không có cache, tên CI job và tầng nào ghi nhận lỗi. Không cần ghi password, token hoặc giá trị `Authorization`.
+Record at minimum: timestamp, format, Nexus repository, client URL, package name/version, HTTP status, cache hit/miss state, CI job name, and which layer reported the error. Never record passwords, tokens, or `Authorization` header values.
 
-Ví dụ:
+Example:
 
 ~~~text
 Client: Maven CI runner
@@ -559,9 +559,9 @@ Remote storage: https://repo.maven.apache.org/maven2/
 Observed: cache-miss request failed
 ~~~
 
-### Bước 2 — Kiểm tra Nexus public endpoint từ client
+### Step 2 — Check the Nexus Public Endpoint from the Client
 
-Dùng một asset cụ thể, không chỉ thử trang chủ UI. Với HTTPS:
+Test a specific asset, not just the UI homepage. For HTTPS:
 
 ~~~bash
 curl --fail --location --silent --show-error \
@@ -570,244 +570,244 @@ curl --fail --location --silent --show-error \
   'https://nexus.example.internal/repository/maven-public/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom'
 ~~~
 
-Các mốc `time_namelookup`, `time_connect`, `time_appconnect`, `time_starttransfer` là thời điểm **tích lũy** kể từ đầu request, không phải những khoảng thời gian độc lập để cộng. TTFB cao có thể do kết nối, proxy, Nexus, cache hoặc upstream; **không tự quy hết cho một backend**.
+The metrics `time_namelookup`, `time_connect`, `time_appconnect`, and `time_starttransfer` are **cumulative** timestamps from the start of the request, not independent durations to add together. High TTFB can stem from network, proxy, Nexus, cache, or upstream; **do not blame a single backend automatically**.
 
-### Bước 3 — Kiểm tra cấu hình repository
+### Step 3 — Inspect Repository Configuration
 
-Trong Administration, xác định:
+In Administration, verify:
 
-- Proxy repository thực sự **Online** hay bị đánh dấu gặp sự cố.
-- Remote storage URL chính xác cho đúng format.
-- Credential upstream hiện được phép đọc repository hay không.
-- HTTP client proxy settings, timeout, retry và truststore.
-- Negative cache/metadata cache có thể khiến nội dung mới chưa xuất hiện hay không.
-- Group đang chứa đúng proxy member, không trỏ nhầm hosted hoặc một remote khác.
+- Whether the proxy repository is actually **Online** or marked as failing/blocked.
+- That the remote storage URL is accurate for the exact format.
+- Whether the upstream credential currently has permission to read the repository.
+- HTTP client proxy settings, timeouts, retries, and truststore.
+- Whether negative cache or metadata cache could be hiding newly published content.
+- That the group contains the expected proxy member rather than pointing to the wrong hosted or remote repo.
 
-Nếu Nexus đang phục vụ cache hit, phải chọn kịch bản cache miss kiểm soát để thử outbound.
+If Nexus is serving a cache hit, pick a controlled cache-miss scenario to test outbound connectivity.
 
-### Bước 4 — Quan sát kết nối outbound
+### Step 4 — Observe Outbound Connectivity
 
-Trong môi trường cho phép, dùng công cụ mạng từ **cùng vùng chạy Nexus** để kiểm tra DNS, đường kết nối và TLS. Ví dụ các lệnh đọc thường có trên Linux:
+In an authorized environment, use network tools from the **same execution environment where Nexus runs** to check DNS, routing, and TLS. Examples of common read-only Linux commands:
 
 ~~~bash
-# Kiểm tra DNS.
+# Check DNS.
 getent hosts repo.maven.apache.org
 
-# Kiểm tra HTTPS ở mức request.
+# Check HTTPS at request level.
 curl -I --connect-timeout 5 https://repo.maven.apache.org/maven2/
 ~~~
 
-`curl -I` gửi HEAD tới URL gốc; upstream có thể trả redirect, 403 hoặc 404 cho endpoint gốc, nên kết quả này **chỉ giúp quan sát kết nối**, không chứng minh Maven asset có thể tải. Với phép thử nội dung, dùng **GET tới một asset cụ thể** phù hợp format và xác thực.
+`curl -I` sends a HEAD request to the root URL; an upstream may return a redirect, 403, or 404 on the root endpoint, so this output **only checks connectivity**—it does not prove Maven assets can be downloaded. To test content retrieval, send a **GET request to a specific asset** matching the format and authentication.
 
-Nếu Nexus chạy trong Kubernetes, phải kiểm tra môi trường/pod/network namespace thích hợp theo quyền được cấp, không chỉ chạy lệnh trên laptop hoặc một node ngẫu nhiên. Nếu outbound đi qua corporate proxy, công cụ thử phải dùng đúng proxy đó; nếu không, kết quả không đại diện.
+If Nexus runs in Kubernetes, inspect from the appropriate environment/pod/network namespace per granted permissions, rather than running commands only on a laptop or a random node. If outbound traffic goes through a corporate proxy, the test tool must use that same proxy; otherwise the result is not representative.
 
-### Bước 5 — Đối chiếu log và kết quả client
+### Step 5 — Correlate Logs and Client Results
 
-Xem log ở cùng khoảng thời gian:
+Inspect logs from the same time window:
 
-| Nguồn log/metric | Tín hiệu cần tìm |
+| Log / Metric Source | Signals to Look For |
 | --- | --- |
-| Maven/npm/Docker client | Request, tọa độ, URL, HTTP status, timeout |
-| Reverse proxy phía trước Nexus | Lỗi kết nối inbound, response time, 502/504 |
-| Nexus repository/request log | Proxy member, upstream request, credential/remote error |
-| Forward HTTP proxy/egress | CONNECT, 407, blocked host, reset/timeout |
-| Upstream (nếu kiểm soát) | 401/403/404/429/5xx, quota và IP allowlist |
-| DNS/TLS/storage/host metrics | Resolve failure, handshake, backlog, CPU, I/O |
+| Maven/npm/Docker client | Request, coordinates, URL, HTTP status, timeout |
+| Reverse proxy in front of Nexus | Inbound connection errors, response times, 502/504 |
+| Nexus repository/request logs | Proxy member, upstream request, credential/remote errors |
+| Forward HTTP proxy/egress | CONNECT, 407, blocked host, resets/timeouts |
+| Upstream (if under your control) | 401/403/404/429/5xx, quotas, and IP allowlists |
+| DNS/TLS/storage/host metrics | Resolution failures, handshakes, backlog, CPU, I/O |
 
-Có thể cần sử dụng các chức năng logging/monitoring khác nhau tùy bản Nexus; không giả định luôn có một log mang tên nhất định chứa đầy đủ thông tin. Không bật debug logging dài hạn trên production nếu có nguy cơ log nhạy cảm hoặc gây tải quá mức.
+Different Nexus versions may expose different logging/monitoring features; do not assume a single log file with a fixed name always contains everything. Do not leave debug logging enabled long-term in production if it risks logging sensitive data or causing excessive load.
 
-### Bước 6 — Can thiệp ít nhất và thử lại
+### Step 6 — Make Minimal Changes and Retest
 
-Nếu đã xác định nguyên nhân, chỉ thay một biến hợp lý:
+Once the root cause is identified, change only one justified variable:
 
-- Sửa remote storage URL sai path.
-- Cập nhật credential upstream hết hạn.
-- Bổ sung CA tin cậy bằng cơ chế được hỗ trợ.
-- Sửa forward proxy host/port hoặc egress policy.
-- Điều chỉnh cache/timeout có bằng chứng và theo quy trình.
-- Sửa group members nếu client đang đọc nhầm nguồn.
+- Fix a wrong remote storage URL path.
+- Update expired upstream credentials.
+- Add a trusted CA through the supported mechanism.
+- Fix forward proxy host/port or egress policy.
+- Adjust cache/timeout settings with evidence and change control.
+- Fix group members if clients are reading from the wrong source.
 
-Thử lại một asset đã biết, ghi nhận thời điểm, mã HTTP, checksum khi cần và kết quả từ client thực. Tránh thực hiện nhiều thay đổi một lúc vì khó xác định biện pháp nào giải quyết được lỗi.
+Retest a known asset, record the timestamp, HTTP status, checksum if needed, and actual client output. Avoid making multiple changes at once because it becomes hard to tell which change fixed the issue.
 
-## 13. Bảng chẩn đoán lỗi chi tiết
+## 13. Detailed Troubleshooting Matrix
 
-| Triệu chứng | Nhóm nguyên nhân | Kiểm tra ưu tiên |
+| Symptom | Cause Category | Priority Checks |
 | --- | --- | --- |
-| UI Nexus chạy nhưng package chưa cache không tải được | Kết nối outbound hoặc upstream | Remote URL, DNS/TLS, egress, upstream logs |
-| Artifact đã cache tải được, version mới thất bại | Upstream lỗi/credential hoặc negative cache | Test cache miss, remote auth, TTL |
-| Remote URL trả nội dung HTML thay vì Maven POM | Sai path/format hoặc trang login/SSO | GET asset cụ thể, Content-Type và upstream endpoint |
-| HTTP 401 phía client | Client credentials tới Nexus | Nexus realm, group read role, client settings |
-| HTTP 401 do upstream | Remote credentials | Upstream account, token expiry, auth method |
-| HTTP 407 | Corporate forward proxy | Egress proxy auth và cấu hình HTTP proxy |
-| HTTP 403 | RBAC hoặc allowlist upstream | Phân biệt nơi tạo response, tài khoản và IP |
-| HTTP 404 chỉ với package mới publish | Negative cache, metadata TTL, sai path/version | Cache policy và nguồn package thực |
-| HTTP 404 cả package đã biết | Wrong repo/group member, upstream URL sai | Nexus Browse, configuration, GET direct upstream |
-| HTTP 429 khi nhiều runner chạy | Upstream rate limit/quota | Rate headers, credential, CI concurrency và cache |
-| HTTP 502/504 từ gateway | Proxy/backend/upstream không đáp ứng | Proxy logs, Nexus connection và timeout |
+| Nexus UI works, but uncached packages fail to download | Outbound connection or upstream | Remote URL, DNS/TLS, egress, upstream logs |
+| Cached artifacts download, new versions fail | Upstream error/credentials or negative cache | Test cache miss, remote auth, TTL |
+| Remote URL returns HTML instead of Maven POM | Wrong path/format or login/SSO page | GET specific asset, Content-Type, and upstream endpoint |
+| HTTP 401 on client side | Client credentials to Nexus | Nexus realm, group read role, client settings |
+| HTTP 401 from upstream | Remote credentials | Upstream account, token expiry, auth method |
+| HTTP 407 | Corporate forward proxy | Egress proxy auth and HTTP proxy config |
+| HTTP 403 | RBAC or upstream allowlist | Identify which tier generated the response, account, and IP |
+| HTTP 404 only for newly published packages | Negative cache, metadata TTL, wrong path/version | Cache policy and actual package source |
+| HTTP 404 even for known packages | Wrong repo/group member, wrong upstream URL | Nexus Browse, configuration, direct upstream GET |
+| HTTP 429 when many runners execute | Upstream rate limit/quota | Rate headers, credentials, CI concurrency, and caching |
+| HTTP 502/504 from gateway | Proxy/backend/upstream unresponsive | Proxy logs, Nexus connections, and timeouts |
 | `PKIX path building failed` | Certificate trust | Nexus/JVM truststore, CA chain |
-| Docker `/v2/` trả HTML | Trỏ sai host/connector vào UI | Docker registry routing, connector và proxy |
-| Docker `GET /v2/` trả 401 challenge | Có thể là xác thực chuẩn | `WWW-Authenticate`, `docker login/pull` |
-| npm metadata có nhưng tarball lỗi | URL asset, redirect/auth, upstream | Xem request tarball thực |
-| Build chỉ chậm lần đầu | Cache miss hoặc mạng/upstream | Cache client vs Nexus cache, TTFB |
-| Build chậm cả cache hit | Nexus metadata/blob/network local | p95 latency và backend metrics |
+| Docker `/v2/` returns HTML | Host/connector misrouted to UI | Docker registry routing, connector, and proxy |
+| Docker `GET /v2/` returns 401 challenge | May be standard authentication | `WWW-Authenticate`, `docker login/pull` |
+| npm metadata works but tarball fails | Asset URL, redirect/auth, upstream | Inspect actual tarball request |
+| Build only slow on first run | Cache miss or network/upstream | Client cache vs. Nexus cache, TTFB |
+| Build slow even on cache hits | Local Nexus metadata/blob/network | p95 latency and backend metrics |
 
-**Quy tắc quan trọng:** không có một HTTP status nào đủ để suy ra nguồn lỗi khi request đi qua nhiều proxy và hệ thống xác thực. Luôn trả lời “lỗi xuất hiện ở chặng nào?” trước khi sửa cấu hình.
+**Key rule:** no single HTTP status code is enough to deduce the fault source when requests traverse multiple proxies and authentication systems. Always answer “at which hop did the error occur?” before changing configuration.
 
-## 14. Bảo mật chuỗi cung ứng khi proxy upstream
+## 14. Supply Chain Security When Proxying Upstreams
 
-Proxy repository giúp kiểm soát nguồn và cache, nhưng nó **không tự chứng nhận artifact là an toàn**. Một nội dung độc hại ở upstream được duyệt vẫn có thể được proxy vào nội bộ.
+A proxy repository provides source control and caching, but it **does not automatically certify that an artifact is safe**. Malicious content in an approved upstream can still be proxied internally.
 
-### 14.1. Kiểm soát nguồn theo mức tin cậy
+### 14.1. Controlling Sources by Trust Level
 
-Một mô hình:
+One pattern:
 
 ~~~text
 maven-internal (group):
   - maven-releases
-  - maven-snapshots (nếu được phép)
+  - maven-snapshots (if permitted)
 
 maven-external (group):
   - maven-central-proxy
 
-maven-public (group cho consumer chung, nếu chính sách cho phép):
-  - các member được phê duyệt theo thứ tự và quyền cụ thể
+maven-public (group for general consumers, if policy allows):
+  - approved members in specific order with specific permissions
 ~~~
 
-Không bắt buộc mọi tổ chức tách group như trên. Tuy nhiên, khi có nguy cơ **dependency confusion**, không nên gộp nguồn có cùng namespace mà không kiểm soát. Ngoài member order, cần dùng namespace policy, bộ lọc source phía Gradle, quyền upload, bất biến release và kiểm chứng checksum/chữ ký hoặc dependency verification khi phù hợp.
+Not every organization has to split groups exactly like this. However, where **dependency confusion** is a risk, do not combine sources that share namespaces without controls. Beyond member ordering, use namespace policies, Gradle source filtering, upload permissions, release immutability, and checksum/signature verification or dependency verification where appropriate.
 
-### 14.2. Thực hành an toàn cho upstream credentials
+### 14.2. Safe Practices for Upstream Credentials
 
-- Sử dụng **tài khoản dịch vụ riêng** cho từng upstream có yêu cầu xác thực, với quyền đọc tối thiểu.
-- Không dùng tài khoản admin của upstream hoặc credential cá nhân của một developer.
-- Lưu secret bằng công cụ/field được hệ thống hỗ trợ; không đưa vào URL hoặc tài liệu.
-- Xác định owner, ngày hết hạn, quy trình rotation và khả năng thu hồi.
-- Giới hạn quyền thay đổi remote URL, upstream authentication, forward proxy và group members.
-- Đối chiếu log/thay đổi cấu hình nếu phát hiện upstream đột ngột đổi host hoặc trả nội dung bất thường.
-- Mã hóa đường truyền bằng HTTPS và xác minh hostname/chứng chỉ.
+- Use a **dedicated service account** for each authenticated upstream with minimal read permissions.
+- Never use an upstream admin account or a developer's personal credentials.
+- Store secrets using system-supported tools/fields; never put them in URLs or documentation.
+- Define an owner, expiration date, rotation procedure, and revocation capability.
+- Restrict permissions to modify remote URLs, upstream authentication, forward proxies, and group members.
+- Audit logs and configuration changes if an upstream unexpectedly changes hosts or returns unusual content.
+- Encrypt transport with HTTPS and verify hostnames/certificates.
 
-### 14.3. Ghi nhận nguồn gốc và tính toàn vẹn
+### 14.3. Recording Provenance and Integrity
 
-Khi một package được dùng trong release CI:
+When a package is used in a CI release:
 
-- Lưu **tọa độ và version** Maven/npm hoặc **image digest** Docker.
-- Ghi repo Nexus và, nếu cần cho audit, upstream được proxy theo cấu hình tại thời điểm tải.
-- Dùng checksum, chữ ký, SBOM, vulnerability scanning và quy trình phê duyệt theo mức rủi ro.
-- Tránh dùng phiên bản động hoặc snapshot trôi nổi trong production khi cần build tái lập.
-- Bảo vệ hosted release khỏi redeploy không được phép; proxy cache chỉ là một lớp phân phối.
+- Record Maven/npm **coordinates and version** or Docker **image digest**.
+- Record the Nexus repository and, if required for audit, the proxied upstream per configuration at download time.
+- Apply checksums, signatures, SBOMs, vulnerability scanning, and risk-based approval workflows.
+- Avoid floating versions or drifting snapshots in production when reproducible builds are required.
+- Protect hosted releases from unauthorized redeployments; proxy caching is only a distribution layer.
 
-Không đánh đồng “đã đi qua Nexus” với “đã được phê duyệt bảo mật”; chất lượng nguồn và artifact là trách nhiệm liên ngành giữa security, platform và nhóm ứng dụng.
+Do not equate “came through Nexus” with “security approved”; source and artifact quality is a shared responsibility across security, platform, and application teams.
 
-## 15. Quản trị độ tin cậy: owner, capacity, backup và thay đổi upstream
+## 15. Reliability Governance: Ownership, Capacity, Backup, and Upstream Changes
 
-### 15.1. Hồ sơ quản lý một proxy repository
+### 15.1. Proxy Repository Registry Profile
 
-Mỗi proxy quan trọng nên có bản đăng ký:
+Every critical proxy should have a documented record:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 | --- | --- |
 | Nexus repository | `maven-central-proxy` |
 | Format/type | `maven2/proxy` |
 | Remote storage URL | `https://repo.maven.apache.org/maven2/` |
 | Parent group | `maven-public` |
 | Owner | Platform Infrastructure |
-| Upstream owner | Maven Central / nhà cung cấp thực tế |
-| Authentication | Không dùng / private read-only (không ghi giá trị secret) |
-| Network route | Direct hoặc corporate egress proxy |
-| TLS trust | CA chain công khai hoặc CA nội bộ được quản lý |
-| Cache policy | Metadata/content/negative cache theo cấu hình |
-| Capacity | Blob store, dung lượng và tốc độ tăng |
-| Criticality | Ảnh hưởng CI nếu upstream hoặc Nexus lỗi |
-| Last verified | Ngày thử cache miss và người thực hiện |
-| Incident contact | On-call, escalation và upstream support |
+| Upstream owner | Maven Central / actual provider |
+| Authentication | None / private read-only (never record secret value) |
+| Network route | Direct or corporate egress proxy |
+| TLS trust | Public CA chain or managed internal CA |
+| Cache policy | Configured metadata/content/negative cache settings |
+| Capacity | Blob store, current usage, and growth rate |
+| Criticality | CI impact if upstream or Nexus fails |
+| Last verified | Date of cache-miss test and operator |
+| Incident contact | On-call, escalation, and upstream support |
 
-Bản đăng ký không chứa password/token. Với upstream private, chỉ lưu tham chiếu secret và owner chịu trách nhiệm rotation theo chính sách công ty.
+The registry record must not contain passwords or tokens. For private upstreams, store only a secret reference and the owner responsible for rotation under company policy.
 
-### 15.2. Chính sách lưu giữ và hiệu năng
+### 15.2. Retention Policy and Performance
 
-Khi Nexus phục vụ nhiều runner, cache proxy tăng dung lượng và có thể cần cleanup policy. Dọn quá mạnh khiến dependency phải tải lại từ upstream, làm tăng cache miss và nguy cơ vướng rate limit. Giữ mọi thứ mãi mãi thì tăng chi phí storage, backup và độ phức tạp vận hành.
+As Nexus serves more runners, proxy cache storage grows and may need cleanup policies. Overly aggressive cleanup forces dependencies to be re-fetched from upstream, increasing cache misses and rate-limit risk. Keeping everything forever increases storage costs, backup size, and operational complexity.
 
-Cần theo dõi:
+Monitor:
 
-- Dung lượng blob store và số asset tăng theo thời gian.
-- P95/p99 độ trễ cache hit và cache miss.
-- Số request upstream, tỷ lệ lỗi 4xx/5xx/429 và timeout.
-- Khối lượng CI đồng thời, các task cleanup/backup cạnh tranh I/O.
-- Số version phục vụ production còn cần rollback hoặc tái tạo build.
+- Blob store usage and asset count growth over time.
+- P95/p99 latency for cache hits and cache misses.
+- Upstream request count, 4xx/5xx/429 error rates, and timeouts.
+- Concurrent CI load and cleanup/backup tasks competing for I/O.
+- Versions serving production that still need rollback or build reproducibility.
 
-Cấu hình cleanup không được làm mất release nội bộ cần giữ; hosted và proxy thường có retention khác nhau. Việc xóa asset khỏi repository và thu hồi vật lý dung lượng blob store có thể cần các tác vụ riêng tùy bản Nexus.
+Cleanup rules must never delete internal releases that must be retained; hosted and proxy repositories typically have different retention policies. Removing assets from a repository and physically reclaiming blob store space may require separate tasks depending on your Nexus version.
 
-### 15.3. Backup và khôi phục
+### 15.3. Backup and Recovery
 
-Proxy cache có thể được tải lại từ upstream trong một số tình huống, nhưng **không phải lúc nào cũng tái tạo được y hệt**: upstream có thể xóa version, mất quyền truy cập, thay nội dung hoặc bị ngừng dịch vụ.
+Proxy caches can be re-downloaded from upstream in some situations, but **cannot always be reproduced identically**: upstreams can delete versions, revoke access, change content, or go out of service.
 
-Trong DR, cần phân biệt dữ liệu hosted bắt buộc bảo toàn với proxy cache theo yêu cầu nghiệp vụ. Kế hoạch khôi phục Nexus phải xét **metadata/database, blob store và cấu hình repository/auth**, tuân thủ tính nhất quán theo bản triển khai. Khi restore, kiểm tra Maven/npm/Docker client tải một artifact tiêu biểu; nếu cần audit/tái tạo build thì đối chiếu checksum/digest.
+In disaster recovery (DR), distinguish mandatory-to-preserve hosted data from proxy caches according to business requirements. A Nexus recovery plan must cover the **metadata/database, blob stores, and repository/auth configuration**, preserving consistency per deployment architecture. After restoring, verify Maven/npm/Docker clients can download representative artifacts; if needed for audit or build reproducibility, verify checksums/digests.
 
-### 15.4. Thay đổi remote URL không phải sửa tên vô hại
+### 15.4. Changing a Remote URL Is Not a Harmless Rename
 
-Đổi một proxy upstream từ nhà cung cấp A sang B có thể làm cùng tên package/version được lấy từ nguồn khác. Trước thay đổi:
+Switching a proxy upstream from provider A to provider B can cause the same package name/version to resolve from a different source. Before making the change:
 
-1. Kiểm tra format, trust boundary, nội dung có tồn tại và được phép sao chép/cache.
-2. Xác định dependency/CI consumer phụ thuộc nguồn cũ.
-3. Đối chiếu checksum/digest cho các artifact quan trọng.
-4. Xem cache hiện tại có thể che sự khác biệt giữa hai nguồn không.
-5. Thử upstream mới bằng repository lab riêng và quyền đọc phù hợp.
-6. Chuyển có kiểm soát, đo 404/429/5xx và thời gian resolve.
-7. Chuẩn bị rollback và thông báo owner/consumer.
+1. Verify format, trust boundaries, content existence, and permission to copy/cache.
+2. Identify dependencies and CI consumers relying on the old source.
+3. Compare checksums/digests for critical artifacts.
+4. Check whether existing cached items might mask differences between the two sources.
+5. Test the new upstream with a separate lab repository and proper read permissions.
+6. Switch over in a controlled manner, monitoring 404/429/5xx rates and resolution times.
+7. Prepare a rollback plan and notify owners and consumers.
 
-Không thay một private upstream bằng public registry chỉ để tạm vượt lỗi auth; như vậy có thể phá ranh giới bảo mật và dẫn đến dependency confusion.
+Never replace a private upstream with a public registry just to temporarily bypass an authentication error; doing so can break security boundaries and lead to dependency confusion.
 
-## 16. Bài thực hành tổng hợp: thiết lập và điều tra một Nexus proxy
+## 16. Capstone Lab: Setting Up and Investigating a Nexus Proxy
 
-### 16.1. Bối cảnh lab
+### 16.1. Lab Context
 
-Bạn có Nexus Repository 3 trong mạng nội bộ, một Maven group `maven-public`, một proxy `maven-central-proxy`, và một hosted release `maven-releases`. Nhóm ứng dụng chỉ được truy cập Nexus; Nexus được phép kết nối tới Maven Central qua chính sách egress đã duyệt.
+You have Nexus Repository 3 on an internal network, a Maven group `maven-public`, a proxy `maven-central-proxy`, and a hosted release repository `maven-releases`. Application teams can only reach Nexus; Nexus is allowed to connect to Maven Central through an approved egress policy.
 
-Mục tiêu: cấu hình upstream, kiểm chứng cache miss/hit, phân biệt auth và kết nối, rồi viết checklist vận hành.
+Goal: configure the upstream, verify cache miss/hit behavior, distinguish auth vs. connectivity issues, and produce an operational checklist.
 
-### 16.2. Phần A — Thiết lập
+### 16.2. Part A — Setup
 
-1. Kiểm tra `maven-central-proxy` là **maven2/proxy**, remote URL là `https://repo.maven.apache.org/maven2/`.
-2. Ghi rõ đường egress direct hay corporate forward proxy, cùng owner chịu trách nhiệm.
-3. Xác nhận chứng chỉ TLS upstream được Nexus tin cậy và proxy không dùng credential không cần thiết.
-4. Đưa `maven-central-proxy` vào `maven-public` theo chính sách group.
-5. Từ một Maven/Gradle client thử tải một POM/JAR public cụ thể qua `maven-public`, không gọi trực tiếp Maven Central.
-6. Ghi lại thời gian và log Nexus ở lần tải thứ nhất, rồi tải lại từ môi trường client có cache phù hợp để phân biệt hai lớp cache.
+1. Verify `maven-central-proxy` is **maven2/proxy** with remote URL `https://repo.maven.apache.org/maven2/`.
+2. Document whether the egress path is direct or via a corporate forward proxy, along with the responsible owner.
+3. Confirm the upstream TLS certificate is trusted by Nexus and the proxy does not hold unnecessary credentials.
+4. Add `maven-central-proxy` to `maven-public` per group policy.
+5. From a Maven/Gradle client, download a specific public POM/JAR through `maven-public` without calling Maven Central directly.
+6. Record the timing and Nexus logs on the first download, then download again from an appropriately cached client environment to distinguish the two cache layers.
 
-### 16.3. Phần B — Upstream private
+### 16.3. Part B — Private Upstream
 
-Giả định có **upstream lab** do người hướng dẫn quản lý:
+Assume an instructor-managed **lab upstream**:
 
 ~~~text
 Remote: https://packages.lab.example/maven/
 Repo:   maven-lab-private-proxy
-Auth:   service account read-only
+Auth:   read-only service account
 ~~~
 
-Các bước:
+Steps:
 
-1. Tạo Maven proxy riêng cho upstream lab, không chỉnh proxy production.
-2. Đăng ký owner của remote, hostname và phương thức auth được hỗ trợ.
-3. Cấu hình credential bằng kênh an toàn của Nexus (không chèn vào URL).
-4. Dùng một artifact đã biết tồn tại và chưa cache để xác nhận Nexus xác thực tới upstream.
-5. Thử trường hợp credential bị từ chối **trong lab** để quan sát HTTP 401/403 và xác định log của nguồn.
-6. Khôi phục credential hợp lệ, chứng minh một request cache miss mới hoạt động; không chỉ thử cache hit cũ.
-7. Ghi lại quy trình rotation và quy tắc không tiết lộ secret.
+1. Create a dedicated Maven proxy for the lab upstream; do not modify production proxies.
+2. Register the remote owner, hostname, and supported auth method.
+3. Configure credentials through Nexus's secure channel (never embed in the URL).
+4. Use an uncached artifact known to exist to confirm Nexus authenticates to the upstream.
+5. Test a rejected-credential case **in the lab** to observe HTTP 401/403 and identify which source logged it.
+6. Restore valid credentials and prove a fresh cache-miss request succeeds; do not test only an existing cache hit.
+7. Document the rotation procedure and secret non-disclosure rules.
 
-### 16.4. Phần C — Tình huống lỗi mô phỏng
+### 16.4. Part C — Simulated Failure Scenarios
 
-| Tình huống | Dấu hiệu lab | Câu hỏi cần trả lời |
+| Scenario | Lab Symptom | Question to Answer |
 | --- | --- | --- |
-| DNS outbound sai | Nexus không resolve được remote host | Lỗi DNS xảy ra trong môi trường chạy Nexus hay trên client? |
-| TLS CA nội bộ chưa tin | Handshake/PKIX failure | Truststore nào được Nexus HTTP client sử dụng? |
-| Forward proxy yêu cầu auth | HTTP 407 | Có đang nhầm forward proxy credential với upstream credential không? |
-| Remote username/token sai | HTTP 401 khi cache miss | Cache hit có che lỗi credential không? |
-| Not-found cache | Version mới vẫn 404 trong một thời gian | Negative TTL và metadata freshness như thế nào? |
-| Upstream giới hạn pull | HTTP 429 | Nexus/CI đang tải bao nhiêu request, có rate-limit header không? |
-| Docker trỏ nhầm endpoint | `/v2/` trả HTML | Client có đang đến UI thay vì Docker connector không? |
+| Broken outbound DNS | Nexus cannot resolve remote host | Is the DNS failure in the Nexus runtime environment or on the client? |
+| Untrusted internal TLS CA | Handshake/PKIX failure | Which truststore is the Nexus HTTP client using? |
+| Forward proxy requires auth | HTTP 407 | Are forward proxy credentials being confused with upstream credentials? |
+| Wrong remote username/token | HTTP 401 on cache miss | Could a cache hit be masking a credential error? |
+| Not-found cache | New version keeps returning 404 for a period | What are the negative TTL and metadata freshness settings? |
+| Upstream pull throttling | HTTP 429 | How many requests are Nexus/CI sending, and are rate-limit headers present? |
+| Docker pointing to wrong endpoint | `/v2/` returns HTML | Is the client hitting the UI instead of the Docker connector? |
 
-**Không tạo tình huống bằng cách làm hỏng DNS, truststore hoặc credential trên Nexus production.** Lab riêng và các thay đổi có thể hoàn tác là điều kiện cần cho bài thực hành.
+**Do not simulate failures by breaking DNS, truststores, or credentials on production Nexus.** An isolated lab and reversible changes are prerequisites for this exercise.
 
-### 16.5. Mẫu phiếu bằng chứng
+### 16.5. Evidence Form Template
 
 ~~~text
 Repository format/type:
@@ -815,7 +815,7 @@ Nexus repository:
 Public client URL:
 Remote storage URL:
 Upstream owner:
-Upstream auth type (KHÔNG ghi secret):
+Upstream auth type (DO NOT write secret):
 Outbound route / forward proxy:
 TLS trust configuration:
 Known existing artifact:
@@ -830,34 +830,34 @@ Rollback plan:
 Operator / review date:
 ~~~
 
-### 16.6. Checklist nghiệm thu
+### 16.6. Acceptance Checklist
 
-| Hạng mục | Bằng chứng đạt |
+| Item | Passing Evidence |
 | --- | --- |
-| Phân biệt ba loại proxy | Nexus proxy repo, reverse proxy, forward HTTP proxy |
-| Remote URL đúng format | Maven/npm/Docker upstream phù hợp client protocol |
-| Endpoint công khai đúng | Consumer dùng group/registry hostname do tổ chức công bố |
-| Upstream auth tách biệt | Credential Nexus→remote khác client→Nexus |
-| Secret được bảo vệ | Không xuất hiện trong URL, Git, log hoặc tài liệu |
-| TLS và mạng hoạt động | DNS, TCP, HTTPS và trust chain hợp lệ từ Nexus |
-| Cache miss thật sự được thử | Asset mới có nguồn ngoài và log outbound phù hợp |
-| Cache hit được phân biệt | Không nhầm Gradle/npm/Docker client cache với Nexus cache |
-| HTTP error được phân loại | 401/403/407/404/429/502/504 được đối chiếu theo từng lớp |
-| Proxy/group đúng cấu hình | Repository member, upstream, version/scope/trust boundary |
-| Có owner/rotation | Chịu trách nhiệm source, credentials và xử lý outage |
-| Retention/backup có kiểm soát | Không xóa dữ liệu cần rollback hoặc làm mất tính tái hiện build |
+| Distinguish three proxy types | Nexus proxy repo, reverse proxy, forward HTTP proxy |
+| Remote URL matches format | Maven/npm/Docker upstream matches client protocol |
+| Correct public endpoint | Consumers use organization-published group/registry hostname |
+| Upstream auth separated | Nexus→remote credentials differ from client→Nexus |
+| Secrets protected | Absent from URLs, Git, logs, or documentation |
+| TLS and network functional | DNS, TCP, HTTPS, and trust chain valid from Nexus |
+| Genuine cache miss tested | New external asset retrieved with matching outbound logs |
+| Cache hit distinguished | Gradle/npm/Docker client cache not confused with Nexus cache |
+| HTTP errors classified | 401/403/407/404/429/502/504 correlated by layer |
+| Proxy/group properly configured | Repository members, upstream, version/scope/trust boundaries |
+| Ownership/rotation defined | Clear owner for source, credentials, and outage handling |
+| Retention/backup controlled | No deletion of rollback-critical data or loss of build reproducibility |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao một Maven client thường chỉ cần URL `maven-public`, còn Nexus phải biết URL Maven Central?
-2. Một request tải thành công từ proxy cache có chứng minh upstream đang hoạt động không?
-3. Điểm khác nhau giữa upstream credentials và Nexus consumer credentials là gì?
-4. Vì sao HTTP 407 thường khiến bạn kiểm tra forward HTTP proxy trước?
-5. Nếu upstream private vừa publish package nhưng client vẫn 404, ngoài URL sai còn phải kiểm tra cơ chế cache nào?
-6. Vì sao đổi remote URL của một proxy có thể trở thành sự kiện bảo mật chuỗi cung ứng?
-7. Docker Hub proxy có thể cần cấu hình nào khác một Maven proxy thông thường?
-8. Một response `401 + WWW-Authenticate` ở Docker `/v2/` có luôn là lỗi không?
-9. Nếu CA upstream không được Nexus trust, biện pháp an toàn hơn việc bỏ HTTPS là gì?
-10. Bạn cần đo ở những lớp nào để phân biệt lỗi 504 do inbound reverse proxy, Nexus HTTP client hay upstream chậm?
+1. Why does a Maven client usually only need the `maven-public` URL while Nexus must know the Maven Central URL?
+2. Does a successful download from the proxy cache prove the upstream is healthy?
+3. What is the difference between upstream credentials and Nexus consumer credentials?
+4. Why does HTTP 407 usually prompt you to inspect the forward HTTP proxy first?
+5. If a private upstream just published a package but clients still get 404, besides a wrong URL, what caching mechanism should you check?
+6. Why can changing a proxy's remote URL become a supply chain security event?
+7. What configuration might a Docker Hub proxy require that differs from a standard Maven proxy?
+8. Is a `401 + WWW-Authenticate` response on Docker `/v2/` always an error?
+9. If an upstream CA is not trusted by Nexus, what is the safer alternative to disabling HTTPS?
+10. Which layers do you need to measure to distinguish a 504 caused by an inbound reverse proxy, the Nexus HTTP client, or a slow upstream?
 
-**Tiêu chí hoàn thành:** người học cấu hình được Nexus proxy với đúng remote storage URL và format, sử dụng cơ chế xác thực upstream an toàn, giải thích đường kết nối HTTP/TLS/egress, kiểm tra được cả cache miss và cache hit từ client, rồi khoanh vùng lỗi dựa trên bằng chứng ở từng lớp mà không phá quyền truy cập hoặc độ tin cậy của kho artifact chung.
+**Completion criteria:** the learner can configure a Nexus proxy with the right remote storage URL and format, apply secure upstream authentication, explain HTTP/TLS/egress connectivity paths, test both cache misses and cache hits from clients, and isolate faults with layer-by-layer evidence without breaking access controls or shared artifact repository reliability.

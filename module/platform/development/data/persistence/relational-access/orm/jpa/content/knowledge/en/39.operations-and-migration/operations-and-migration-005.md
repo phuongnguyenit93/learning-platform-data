@@ -1,97 +1,97 @@
-# Giám sát pool, thời gian giao dịch và truy vấn chậm trong JPA
+# Monitoring Pools, Transaction Duration, and Slow Queries in JPA
 
-Ứng dụng sử dụng **JPA/Hibernate** để truy cập cơ sở dữ liệu quan hệ thường bắt đầu gặp vấn đề hiệu năng khi lưu lượng tăng, dữ liệu lớn dần hoặc triển khai một đợt di trú. Một API chậm có thể do thiếu kết nối trong pool, do giao dịch giữ kết nối quá lâu, do câu SQL chạy chậm, hoặc do phải chờ khóa từ giao dịch khác. Các nguyên nhân này dễ tạo ra triệu chứng giống nhau nhưng cần cách xử lý khác nhau.
+Applications using **JPA/Hibernate** to access relational databases often begin experiencing performance issues as traffic grows, datasets expand, or a migration rolls out. A slow API call may stem from connection pool exhaustion, transactions holding connections too long, slow SQL queries, or lock contention from other transactions. These root causes produce similar symptoms while requiring very different remedies.
 
-Ví dụ, nếu một request mất 3 giây để hoàn thành, việc tăng kích thước pool chưa chắc giúp ích: request có thể chỉ mất 10 ms để lấy connection nhưng tốn 2,8 giây chờ một câu SQL. Ngược lại, câu SQL chạy nhanh cũng chưa chắc bảo đảm API nhanh nếu thread phải chờ connection 2 giây trước khi thực thi.
+For instance, if a request takes 3 seconds to complete, increasing the pool size may not help: the request might spend only 10 ms acquiring a connection while waiting 2.8 seconds on a single SQL query. Conversely, fast SQL queries do not guarantee a fast API if threads wait 2 seconds for a connection before executing.
 
-Mục tiêu vận hành là đo được toàn bộ chuỗi **request → đợi connection → transaction → JDBC/SQL → database**, liên kết các phép đo bằng trace, nhận diện đúng nút thắt và kiểm chứng tác động của từng thay đổi, kể cả khi ứng dụng đang nâng phiên bản schema.
+The operational goal is to measure the entire chain **request → connection wait → transaction → JDBC/SQL → database**, correlate measurements via traces, pinpoint the true bottleneck, and verify the impact of every change—including during schema upgrades.
 
-## 1. Phân biệt các loại thời gian
+## 1. Distinguishing Different Types of Time
 
-Một request có thể trải qua các giai đoạn sau:
+A request can pass through the following stages:
 
 ```text
 HTTP request
     |
     +-- Authentication / validation
     |
-    +-- Bắt đầu logic nghiệp vụ
+    +-- Business logic begins
           |
-          +-- Bắt đầu transaction (có thể chưa checkout connection)
+          +-- Transaction begins (connection may not be checked out yet)
           |     |
-          |     +-- Đợi pool cấp connection
+          |     +-- Wait for pool to grant connection
           |     |
-          |     +-- Gửi SQL qua JDBC
+          |     +-- Send SQL over JDBC
           |     |     |
           |     |     +-- Network
           |     |     +-- DB parse/plan/execute
-          |     |     +-- Chờ lock / I/O (nếu có)
+          |     |     +-- Lock wait / I/O (if any)
           |     |
-          |     +-- Xử lý kết quả / các SQL tiếp theo
+          |     +-- Process results / subsequent SQL statements
           |     |
-          |     +-- Flush, commit hoặc rollback
+          |     +-- Flush, commit, or rollback
           |
-          +-- Mapping response
+          +-- Response mapping
     |
 HTTP response
 ```
 
-Các đại lượng nên đo riêng:
+Metrics to measure separately:
 
-| Chỉ số | Bắt đầu → kết thúc | Có thể cao vì |
+| Metric | Start → End | May Be High Because Of |
 |---|---|---|
-| **API latency** | Nhận request → hoàn tất response | Bất kỳ bước nào, kể cả ngoài database |
-| **Connection acquisition time** | Yêu cầu kết nối → pool cấp connection | Pool cạn, nhiều request đồng thời, kết nối tạo mới chậm |
-| **Connection usage/hold time** | Checkout → trả connection về pool | Transaction dài, nhiều SQL, xử lý ứng dụng khi đang giữ connection |
-| **Transaction duration** | Bắt đầu → commit/rollback kết thúc | SQL, flush, lock, xử lý nghiệp vụ, lệnh gọi bên ngoài |
-| **SQL elapsed time phía ứng dụng** | JDBC execute → nhận kết quả cần thiết | Network, database, lock, truyền kết quả |
-| **SQL execution time phía database** | DB bắt đầu xử lý câu lệnh → hoàn tất | Plan kém, scan nhiều dữ liệu, I/O, CPU, lock |
-| **Lock wait** | Yêu cầu lock → có lock hoặc hết timeout | Giao dịch khác đang giữ khóa |
+| **API latency** | Request received → response completed | Any step, including outside the database |
+| **Connection acquisition time** | Connection requested → pool grants connection | Exhausted pool, high concurrency, slow new-connection creation |
+| **Connection usage/hold time** | Checkout → connection returned to pool | Long transactions, many SQL calls, app processing while holding connection |
+| **Transaction duration** | Begin → commit/rollback completes | SQL, flush, locks, business logic, external calls |
+| **Application-side SQL elapsed time** | JDBC execute → required results received | Network, database, locks, result transfer |
+| **Database-side SQL execution time** | DB begins processing statement → completes | Poor plan, large scans, I/O, CPU, locks |
+| **Lock wait** | Lock requested → lock acquired or timeout | Another transaction holding a conflicting lock |
 
-Các khoảng thời gian **có thể chồng lấp**, không nên cộng tất cả như các số độc lập. Ví dụ SQL chạy trong khoảng giữ connection; transaction có thể bắt đầu trước khi connection thực sự được lấy, tùy cơ chế quản lý kết nối. Một trace theo mốc thời gian là cách đáng tin cậy để hiểu trình tự.
+These intervals **can overlap**; do not sum them all as independent numbers. For example, SQL executes inside the connection-hold window; a transaction may begin before a physical connection is actually acquired, depending on connection-management mode. A timeline-based trace is the reliable way to understand sequence.
 
-Nguyên tắc quan trọng: **độ trễ lấy connection, thời gian giữ connection và độ trễ truy vấn là ba phép đo khác nhau**.
+Key principle: **connection acquisition latency, connection hold time, and query latency are three distinct measurements**.
 
-## 2. Kiến trúc quan sát phù hợp
+## 2. An Appropriate Observability Architecture
 
-Trong ứng dụng Spring Boot + Spring Data JPA, có thể phối hợp bốn lớp:
+In a Spring Boot + Spring Data JPA application, four layers can work together:
 
-1. **HikariCP** đo số connection đang dùng/rảnh/chờ và thời gian lấy/giữ connection.
-2. **Micrometer + Spring Boot Actuator** công bố metric ứng dụng, transaction và request để hệ thống giám sát thu thập.
-3. **Distributed tracing** (ví dụ OpenTelemetry qua Micrometer Tracing) nối một HTTP request với các span JDBC và những dịch vụ liên quan.
-4. **Công cụ ở database** đo SQL nặng, lock, session đang mở, CPU/I/O và tác động của migration.
+1. **HikariCP** measures active/idle/pending connections and connection acquire/usage durations.
+2. **Micrometer + Spring Boot Actuator** publishes application, transaction, and request metrics for monitoring scrapers.
+3. **Distributed tracing** (e.g., OpenTelemetry via Micrometer Tracing) links an HTTP request to JDBC spans and downstream services.
+4. **Database tooling** measures heavy SQL, locks, open sessions, CPU/I/O, and migration impact.
 
-Không công cụ đơn lẻ nào nhìn được đầy đủ mọi phía. Metric cho biết xu hướng và bất thường; trace cho biết request cụ thể đi qua những bước nào; log có cấu trúc hỗ trợ đối chiếu; công cụ database chỉ ra hoạt động thực tế của SQL và transaction.
+No single tool observes every angle completely. Metrics reveal trends and anomalies; traces show the exact steps an individual request took; structured logs aid correlation; database tools reveal actual SQL and transaction execution.
 
-### 2.1. Các metric nên có trên dashboard
+### 2.1. Metrics to Put on Dashboards
 
-| Nhóm | Metric cần theo dõi | Cách đọc |
+| Group | Metrics to Track | How to Interpret |
 |---|---|---|
-| Pool | Active, idle, pending, max | Active sát max và pending tăng kéo dài cho thấy tranh chấp connection |
-| Pool | Connection acquire p50/p95/p99 | Thời gian lấy connection có tăng trước khi API chậm không? |
-| Pool | Connection usage p95/p99 | Một request giữ connection lâu hơn bình thường? |
-| Pool | Timeout khi chờ connection | Người gọi đã chờ quá giới hạn `connectionTimeout` |
-| Transaction | Số lần/giây, duration p95/p99, tỷ lệ rollback | Giao dịch có kéo dài hoặc thất bại khi tải tăng? |
-| SQL | Số lần thực thi, duration, rows returned/affected | Chậm do từng SQL nặng hay do quá nhiều SQL nhỏ? |
-| DB | Active sessions, lock waits, deadlocks, CPU, I/O | Nút thắt có nằm ở tài nguyên database? |
-| API | Throughput, error rate, latency p95/p99 | Hệ quả thực sự mà người dùng nhận thấy |
+| Pool | Active, idle, pending, max | Active near max with sustained pending indicates connection contention |
+| Pool | Connection acquire p50/p95/p99 | Did connection wait rise before API latency spiked? |
+| Pool | Connection usage p95/p99 | Is a request holding connections longer than usual? |
+| Pool | Connection wait timeouts | Callers exceeded `connectionTimeout` |
+| Transaction | Rate/sec, duration p95/p99, rollback rate | Are transactions lengthening or failing under load? |
+| SQL | Execution count, duration, rows returned/affected | Slow due to heavy individual SQL or too many small SQL statements? |
+| DB | Active sessions, lock waits, deadlocks, CPU, I/O | Is the bottleneck in database resources? |
+| API | Throughput, error rate, latency p95/p99 | Actual user-facing impact |
 
-Theo dõi **p95/p99**, không chỉ trung bình: một phần nhỏ giao dịch rất chậm vẫn có thể giữ pool đủ lâu để làm nhiều request khác bị xếp hàng.
+Watch **p95/p99**, not just averages: a small fraction of very slow transactions can still occupy the pool long enough to queue many other requests.
 
-Không gắn `userId`, `orderId`, câu SQL nguyên văn có giá trị bind hay ID request vào **metric labels**. Những thuộc tính thay đổi liên tục sẽ tạo cardinality rất lớn. Đưa thông tin chi tiết vào trace/log có kiểm soát; metric nên dùng tag ít biến động như `operation=order.checkout`, `pool=primary` hoặc `db.system=postgresql`.
+Never attach `userId`, `orderId`, raw SQL strings with bound values, or request IDs to **metric labels**. High-churn attributes create massive cardinality. Put fine-grained details in controlled traces/logs; metrics should use low-cardinality tags such as `operation=order.checkout`, `pool=primary`, or `db.system=postgresql`.
 
-## 3. Theo dõi HikariCP connection pool
+## 3. Monitoring the HikariCP Connection Pool
 
-HikariCP là connection pool thường được Spring Boot sử dụng cho JDBC/JPA. Pool tái sử dụng kết nối vật lý nhằm tránh chi phí mở connection trên từng request, đồng thời giới hạn số phiên làm việc đồng thời với database.
+HikariCP is the connection pool commonly used by Spring Boot for JDBC/JPA. The pool reuses physical connections to avoid per-request connection setup overhead while capping concurrent sessions to the database.
 
-### 3.1. Cấu hình minh họa
+### 3.1. Illustrative Configuration
 
 ```yaml
 spring:
   datasource:
     url: jdbc:postgresql://db.internal:5432/app
     username: app_user
-    # Lấy mật khẩu từ secret manager/biến môi trường.
+    # Retrieve password from secret manager/environment variable.
     hikari:
       pool-name: primary
       maximum-pool-size: 12
@@ -112,22 +112,22 @@ management:
         include: health,info,metrics,prometheus
 ```
 
-Các giá trị trên chỉ là **ví dụ khởi đầu**, cần được đo và điều chỉnh theo tải, timeout của database và hạ tầng mạng:
+The values above are **starting examples**, requiring measurement and tuning based on load, database timeouts, and network infrastructure:
 
-- `maximum-pool-size`: số connection tối đa của **một instance ứng dụng**, không phải toàn cluster.
-- `minimum-idle`: số connection rảnh mà pool cố duy trì; cấu hình thấp hơn max cho phép pool co giãn, nhưng phải xét độ trễ khi tạo connection mới.
-- `connection-timeout`: thời gian tối đa caller chờ lấy connection từ pool, tính bằng **mili giây**; không giới hạn thời gian SQL hay toàn bộ transaction.
-- `validation-timeout`: thời gian chờ kiểm tra connection còn sử dụng được.
-- `idle-timeout`: thời gian nghỉ trước khi connection dư có thể được thu hồi; chịu tác động của `minimum-idle`.
-- `max-lifetime`: tuổi thọ tối đa của một connection trong pool. Khi hạ tầng đóng connection theo tuổi/idle, cấu hình vòng đời pool nên phù hợp và thường kết thúc sớm hơn giới hạn cứng liên quan.
-- `leak-detection-threshold`: log cảnh báo khi một connection bị giữ quá thời gian này. **Đây không phải bằng chứng chắc chắn connection leak**: một transaction chạy lâu hợp lệ cũng có thể kích hoạt cảnh báo.
-- `open-in-view: false`: tránh cho JPA persistence context sống xuyên suốt giai đoạn tạo HTTP response; buộc tầng nghiệp vụ xác định rõ điểm tải quan hệ thay vì phát sinh lazy query muộn ngoài transaction.
+- `maximum-pool-size`: maximum connections for **one application instance**, not the entire cluster.
+- `minimum-idle`: idle connections the pool tries to maintain; setting it below max allows the pool to scale, though new-connection latency must be considered.
+- `connection-timeout`: maximum wait time for a caller acquiring a connection from the pool, in **milliseconds**; does not bound SQL or total transaction duration.
+- `validation-timeout`: wait timeout for checking whether a connection is still usable.
+- `idle-timeout`: idle duration before excess connections may be retired; governed by `minimum-idle`.
+- `max-lifetime`: maximum lifetime of a pooled connection. When infrastructure closes connections by age/idle time, pool lifetime should align and usually expire earlier than relevant hard limits.
+- `leak-detection-threshold`: logs a warning when a connection is held beyond this duration. **This is not definitive proof of a connection leak**: a legitimate long-running transaction can also trigger the warning.
+- `open-in-view: false`: prevents the JPA persistence context from staying open throughout HTTP response rendering; forces the business layer to define explicit relationship-loading points rather than issuing late lazy queries outside transactions.
 
-Để bật `/actuator/prometheus` cần dependency Actuator và Prometheus registry tương thích. Các endpoint metric phải được bảo vệ ở mạng quản trị/collector, không phơi bày tự do ra Internet.
+Enabling `/actuator/prometheus` requires Actuator and a compatible Prometheus registry dependency. Metric endpoints must be protected on administrative/collector networks and never exposed openly to the Internet.
 
-### 3.2. Đọc metric thay vì suy đoán
+### 3.2. Reading Metrics Instead of Guessing
 
-Khi được instrument, HikariCP thường cung cấp các meter Micrometer có tên:
+When instrumented, HikariCP typically exposes Micrometer meters named:
 
 ```text
 hikaricp.connections.active
@@ -139,7 +139,7 @@ hikaricp.connections.usage
 hikaricp.connections.timeout
 ```
 
-Tên và định dạng tại Prometheus có thể được chuyển đổi theo registry/version; có thể xem danh sách meter thực tế qua Actuator:
+Metric names and formats in Prometheus may be converted by registry/version; inspect actual meters via Actuator:
 
 ```bash
 curl http://localhost:8080/actuator/metrics
@@ -148,63 +148,63 @@ curl http://localhost:8080/actuator/metrics/hikaricp.connections.pending
 curl http://localhost:8080/actuator/metrics/hikaricp.connections.acquire
 ```
 
-Khi bảo mật Actuator, lệnh trên cần chạy từ mạng tin cậy với thông tin xác thực hợp lệ. Nếu có nhiều data source, hãy phân tách theo tên pool; nếu nhiều pod, giữ nhãn instance khi cần phân tích riêng trước khi tổng hợp.
+When Actuator is secured, run these commands from a trusted network with valid credentials. If multiple data sources exist, separate by pool name; with multiple pods, retain instance labels when per-pod analysis is needed before aggregating.
 
-Diễn giải một số tổ hợp triệu chứng:
+Interpreting common symptom combinations:
 
-| Active | Pending | Acquire latency | Khả năng xảy ra |
+| Active | Pending | Acquire Latency | Likely Cause |
 |---|---|---|---|
-| Thấp so với max | Gần 0 | Thấp | Pool chưa bị bão hòa; hãy xem SQL, ứng dụng hoặc dịch vụ khác |
-| Sát max | Tăng liên tục | Tăng | Có hàng đợi connection; xem usage time và throughput |
-| Sát max | Tăng | Tăng, timeout xuất hiện | Pool bão hòa; tìm transaction lâu, leak hoặc DB chậm |
-| Thấp | Có đỉnh ngắn | Tăng ngắn hạn | Có thể do burst và tạo connection mới; so với lưu lượng |
-| Cao nhưng ổn định | Gần 0 | Thấp | Không nhất thiết là lỗi; có thể là mức sử dụng bình thường |
+| Low vs max | Near 0 | Low | Pool is not saturated; inspect SQL, app logic, or other services |
+| Near max | Rising steadily | Rising | Connection queueing; check usage time and throughput |
+| Near max | Rising | Rising, timeouts appearing | Pool saturated; look for long transactions, leaks, or slow DB |
+| Low | Short spikes | Brief spikes | Likely burst traffic and new connection creation; compare with traffic |
+| High but steady | Near 0 | Low | Not necessarily an error; may be normal utilization |
 
-Không dùng một ngưỡng kiểu “active 80% = tăng pool ngay” cho mọi hệ thống. Hãy đánh giá **tỷ lệ sử dụng + pending + acquire p95 + usage duration + DB load** trong cùng khoảng thời gian.
+Do not apply a universal rule like "80% active = increase pool immediately" across all systems. Evaluate **utilization ratio + pending + acquire p95 + usage duration + DB load** over the same time window.
 
-### 3.3. Tính dung lượng toàn cluster
+### 3.3. Calculating Cluster-Wide Capacity
 
-Giới hạn connection của database được chia sẻ bởi tất cả ứng dụng, worker, tác vụ di trú, công cụ quản trị và phiên dự phòng:
-
-```text
-Tổng connection dự kiến
-  = (số instance ứng dụng × maximumPoolSize mỗi instance)
-    + connection của background workers
-    + connection của migration/admin
-    + connection của dịch vụ khác
-
-Tổng dự kiến <= giới hạn connection hữu dụng của database
-```
-
-Ví dụ bốn instance, mỗi instance tối đa 12 connection, cộng 5 connection cho worker và 10 connection cho các thành phần khác thì tổng dự kiến là `4 × 12 + 5 + 10 = 63`. Nếu database có giới hạn danh nghĩa 100 connection, vẫn cần trừ phần dành riêng cho quản trị/replication và kiểm tra tải thật trước khi tăng pool.
-
-Một gợi ý để ước lượng mức đồng thời trung bình theo định luật Little:
+The database connection limit is shared across all applications, workers, migration tasks, admin tools, and standby sessions:
 
 ```text
-Số connection đang được giữ trung bình
-  ≈ tốc độ các thao tác cần DB (thao tác/giây)
-    × thời gian giữ connection trung bình (giây)
+Expected total connections
+  = (app instance count × maximumPoolSize per instance)
+    + background worker connections
+    + migration/admin connections
+    + other service connections
+
+Expected total <= usable database connection limit
 ```
 
-Ví dụ 40 thao tác/giây, giữ connection 0,2 giây mỗi thao tác thì cần xấp xỉ 8 connection hoạt động **trung bình**. Kích thước pool thực tế còn phụ thuộc burst, phân phối p95/p99, số thao tác DB mỗi request, ngưỡng DB chịu được và lượng headroom. Không lấy công thức trung bình làm cấu hình cứng.
+For example, four instances at 12 max connections each, plus 5 worker connections and 10 connections for other components yields `4 × 12 + 5 + 10 = 63`. Even if the database has a nominal limit of 100 connections, reserve headroom for administration/replication and test under real load before enlarging the pool.
 
-**Pool lớn hơn không đồng nghĩa throughput cao hơn.** Khi database đã bão hòa CPU, I/O hoặc lock, thêm connection thường chỉ tăng tranh chấp và làm đuôi latency xấu đi.
+A heuristic for average concurrency using Little's Law:
 
-## 4. Đo thời gian transaction đúng ranh giới
+```text
+Average held connections
+  ≈ DB-bound operation rate (ops/sec)
+    × average connection hold time (seconds)
+```
 
-Một transaction JPA có thể bao gồm đọc entity, kiểm tra nghiệp vụ, thay đổi entity, gọi `flush()` và commit. Transaction chậm giữ khóa lâu hơn, có thể giữ connection lâu, làm tăng hàng đợi ở pool và khiến phiên bản dữ liệu trở nên cũ nhanh hơn.
+For example, 40 ops/sec holding a connection for 0.2 seconds each requires roughly 8 active connections **on average**. Actual pool size still depends on bursts, p95/p99 tail distributions, DB operations per request, DB tolerance limits, and headroom. Do not treat the average formula as a rigid configuration.
 
-### 4.1. Các nguyên nhân transaction quá dài
+**A larger pool does not guarantee higher throughput.** When the database is already saturated on CPU, I/O, or locks, adding connections usually increases contention and worsens tail latency.
 
-- Đặt một vòng lặp xử lý hàng nghìn bản ghi trong một transaction duy nhất.
-- Gọi HTTP API, gửi email, upload file hoặc sleep khi transaction còn mở.
-- Dùng fetch/lazy loading không kiểm soát khiến nhiều câu SQL phát sinh trong cùng transaction.
-- Chờ lock của transaction khác trước khi update.
-- Ghi một lượng lớn dữ liệu khiến flush và commit tốn thời gian.
-- Tạo transaction lồng theo `Propagation.REQUIRES_NEW` trong khi transaction ngoài vẫn đang giữ connection; mỗi luồng có thể cần thêm connection.
-- Để transaction ở trạng thái `idle in transaction`, đặc biệt khi luồng ứng dụng đợi thao tác khác.
+## 4. Measuring Transaction Duration at the Right Boundary
 
-Với Spring, `@Transactional` thường nằm ở **Service layer**, vì đây là nơi xác định một đơn vị nghiệp vụ cần tính nguyên tử:
+A JPA transaction can encompass loading entities, business validation, mutating entities, `flush()`, and committing. Slower transactions hold locks longer, can hold connections longer, increase pool queueing, and cause entity versions to go stale faster.
+
+### 4.1. Common Causes of Overly Long Transactions
+
+- Wrapping a loop over thousands of records in a single transaction.
+- Making HTTP API calls, sending emails, uploading files, or sleeping while a transaction remains open.
+- Uncontrolled fetching/lazy loading generating many SQL statements inside one transaction.
+- Waiting on locks held by another transaction before updating.
+- Writing massive amounts of data making flush and commit slow.
+- Creating nested transactions via `Propagation.REQUIRES_NEW` while the outer transaction still holds a connection; each path may require an extra connection.
+- Leaving transactions in `idle in transaction`, especially while an application thread waits on external operations.
+
+In Spring, `@Transactional` typically sits at the **Service layer**, as that defines the business unit requiring atomicity:
 
 ```java
 @Service
@@ -221,16 +221,16 @@ public class InvoiceService {
             .orElseThrow(() -> new IllegalArgumentException("Invoice not found"));
 
         invoice.markPaid();
-        // Dirty checking sẽ cập nhật entity ở flush/commit.
+        // Dirty checking updates the entity on flush/commit.
     }
 }
 ```
 
-Ví dụ này biểu diễn ranh giới transaction, không quy định cách ánh xạ lỗi HTTP hay thanh toán thực tế. Việc gọi một phương thức `@Transactional` từ phương thức khác trên **cùng object** có thể bỏ qua proxy Spring, dẫn tới transaction không được mở như tưởng tượng. Cần kiểm tra đường gọi thực tế khi đo.
+This example illustrates transaction boundaries, not how HTTP errors or real payment flows should be mapped. Calling a `@Transactional` method from another method on the **same object** can bypass the Spring proxy, resulting in no transaction being opened as expected. Verify actual call paths when measuring.
 
-### 4.2. Gắn Timer cho transaction nghiệp vụ
+### 4.2. Attaching a Timer to a Business Transaction
 
-Không phải mọi Spring Boot deployment đều có sẵn metric duration cho **từng phương thức transaction nghiệp vụ**. Một cách đo chủ động là dùng `TransactionTemplate` để bao trùm toàn bộ thực thi và commit:
+Not every Spring Boot deployment has built-in duration metrics for **each business transaction method**. A proactive way to measure is wrapping execution and commit with `TransactionTemplate`:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -264,7 +264,7 @@ public class ShipmentCommandService {
                     .orElseThrow(() -> new NoSuchElementException("Shipment not found"));
 
                 shipment.markShipped();
-                // executeWithoutResult hoàn tất khi transaction đã xử lý commit/rollback.
+                // executeWithoutResult completes once commit/rollback has been handled.
             });
         } catch (RuntimeException exception) {
             result = "failure";
@@ -281,47 +281,47 @@ public class ShipmentCommandService {
 }
 ```
 
-Đoạn code giả định `ShipmentRepository` và entity `Shipment` đã được định nghĩa trong ứng dụng. Với `TransactionTemplate` quản lý transaction ở phương thức này, phép đo bao gồm cả thời gian commit/rollback của transaction do template tạo. Nếu nó chỉ **tham gia transaction bên ngoài**, phép đo không bao gồm commit cuối cùng của transaction ngoài; cần đặt điểm đo tại ranh giới transaction thực sự. Không đồng thời bọc thêm một transaction bên ngoài mà không hiểu propagation.
+This snippet assumes `ShipmentRepository` and entity `Shipment` are defined in the application. When `TransactionTemplate` manages the transaction here, the measurement covers the commit/rollback time of the transaction it created. If it merely **participates in an outer transaction**, the measurement omits the final commit of the outer transaction; place timers at the actual transaction boundary. Do not wrap an additional outer transaction without understanding propagation.
 
-Timer sử dụng tên operation cố định để tránh tag nổ cardinality. Khi cần chi tiết theo request, dùng trace ID trong log và span. Histogram phục vụ tính phân vị phía hệ thống quan sát, nhưng cần cân nhắc chi phí lưu trữ.
+The Timer uses a fixed operation name to prevent tag cardinality explosion. When per-request detail is needed, use trace IDs in logs and spans. Histograms support percentile calculation in observability backends, though storage costs should be weighed.
 
-### 4.3. Transaction timeout và SQL timeout khác nhau
+### 4.3. Transaction Timeout and SQL Timeout Are Different
 
 ```java
 @Transactional(timeout = 10)
 public void recomputeAggregate() {
-    // Khối nghiệp vụ cần thời gian giới hạn.
+    // Business block requiring a time bound.
 }
 ```
 
-`timeout = 10` có đơn vị **giây**. Spring truyền cấu hình timeout qua transaction manager và các cơ chế mà JDBC/JPA hỗ trợ. Đây **không phải bộ đếm cưỡng chế dừng mọi dòng Java đúng sau 10 giây**; một lệnh I/O không hỗ trợ timeout hoặc một transaction tham gia transaction khác có thể có hành vi khác.
+`timeout = 10` is in **seconds**. Spring passes the timeout configuration through the transaction manager and supported JDBC/JPA mechanisms. This is **not a preemptive timer that kills arbitrary Java lines after exactly 10 seconds**; an I/O call lacking timeout support or a participating inner transaction may behave differently.
 
-Trong PostgreSQL, database cũng có thể giới hạn thời gian xử lý một câu lệnh, chẳng hạn:
+In PostgreSQL, the database can also cap statement execution time, for example:
 
 ```sql
 BEGIN;
 SET LOCAL statement_timeout = '5s';
--- Truy vấn hoặc cập nhật cần được giới hạn thời gian ở DB
+-- Query or update bounded in duration at the DB
 COMMIT;
 ```
 
-`SET LOCAL` áp dụng cho transaction hiện tại. Ngoài `statement_timeout` còn có các cơ chế riêng cho `lock_timeout` và xử lý session `idle in transaction`. Cấu hình cần được phối hợp với timeout HTTP, transaction, JDBC, pool và retry để tránh lệnh đã bị ngắt ở một tầng nhưng ứng dụng vẫn chờ ở tầng khác.
+`SET LOCAL` applies to the current transaction. Beyond `statement_timeout`, separate settings exist for `lock_timeout` and `idle in transaction` session termination. Timeouts must be coordinated across HTTP, transaction, JDBC, pool, and retry layers to avoid a statement being canceled at one layer while the application keeps waiting at another.
 
-## 5. Phát hiện truy vấn chậm ở phía ứng dụng
+## 5. Detecting Slow Queries on the Application Side
 
-Trong ứng dụng JPA, một thao tác nghiệp vụ có thể làm phát sinh nhiều SQL: entity load, lazy load, flush, insert/update/delete và truy vấn phân trang. Không phải lúc nào một method Repository cũng tương ứng với đúng một SQL.
+In a JPA application, a single business action can emit multiple SQL statements: entity loads, lazy loads, flushes, inserts/updates/deletes, and paginated queries. One Repository method does not always correspond to exactly one SQL statement.
 
-### 5.1. Mục tiêu quan sát SQL
+### 5.1. Goals of SQL Observability
 
-Cần biết tối thiểu:
+At minimum, know:
 
-- Câu lệnh hoặc nhóm câu lệnh nào tốn nhiều **tổng thời gian** nhất.
-- Câu lệnh nào có **p95/p99** cao dù số lần gọi ít.
-- Một request nghiệp vụ thực hiện **bao nhiêu câu SQL**.
-- Thời gian cao đến từ **database execution, lock wait hay mạng/serialization**.
-- Vấn đề xuất hiện sau thay đổi code, dữ liệu, index hay migration nào.
+- Which statement or statement group consumes the most **total time**.
+- Which statements have high **p95/p99** despite low call counts.
+- **How many SQL statements** a single business request executes.
+- Whether high duration comes from **database execution, lock waits, or network/serialization**.
+- Which code, data, index, or migration change preceded the regression.
 
-Ở môi trường phát triển, có thể bật log SQL Hibernate để hiểu câu lệnh được sinh:
+In development environments, Hibernate SQL logging can be enabled to inspect generated statements:
 
 ```yaml
 logging:
@@ -329,45 +329,45 @@ logging:
     org.hibernate.SQL: DEBUG
 ```
 
-Đối với Hibernate 6, log binding parameter thường nằm dưới logger `org.hibernate.orm.jdbc.bind`. Không bật TRACE parameter hoặc in đầy đủ SQL có dữ liệu nhạy cảm trên production mà chưa thiết kế chính sách bảo vệ và giới hạn log. SQL logging liên tục cũng làm tăng I/O và ảnh hưởng hiệu năng.
+For Hibernate 6, bind parameter logging typically lives under `org.hibernate.orm.jdbc.bind`. Do not enable TRACE parameter logging or full SQL dumps containing sensitive data in production without data-protection policies and log rate limits. Continuous SQL logging also increases I/O and degrades performance.
 
-Để đo request thực tế, ưu tiên instrumentation JDBC/span do Micrometer/OpenTelemetry hoặc công cụ đo truy vấn có khả năng tổng hợp. Hibernate statistics có thể hữu ích khi chẩn đoán cục bộ nhưng việc bật thống kê chi tiết diện rộng cần kiểm soát overhead.
+To measure real traffic, prefer JDBC/span instrumentation from Micrometer/OpenTelemetry or query aggregation tools. Hibernate statistics can help with local diagnostics, though enabling detailed global stats broadly requires controlling overhead.
 
-### 5.2. Chậm vì N+1 hay chậm vì một truy vấn?
+### 5.2. Slow Due to N+1 or Slow Due to One Query?
 
-Ví dụ Repository trả về 100 `PurchaseOrder`. Nếu API map từng order sang DTO rồi gọi `order.getItems()` trên một quan hệ lazy, ORM có thể sinh:
+Suppose a Repository returns 100 `PurchaseOrder` rows. If the API maps each order to a DTO and calls `order.getItems()` on a lazy association, the ORM may generate:
 
 ```text
-1 SQL: SELECT danh sách 100 orders
+1 SQL: SELECT list of 100 orders
 100 SQL: SELECT items WHERE order_id = ?
-=> Có thể thành 101 round trip đến database
+=> Up to 101 database round trips
 ```
 
-Mỗi SQL chỉ mất 5–10 ms nhưng tổng thời gian nhiều round trip và connection usage vẫn tăng cao. Khi đó thêm index cho một SQL riêng lẻ có thể cải thiện rất ít so với giảm số SQL.
+Even if each SQL statement takes only 5–10 ms, total round-trip latency and connection usage rise sharply. Adding an index for an individual query helps very little compared to reducing the statement count.
 
-Một phương án là lấy dữ liệu theo nhu cầu đọc bằng **DTO projection**, `JOIN FETCH` hoặc `@EntityGraph`. Tuy nhiên, fetch một collection bằng JOIN đồng thời phân trang có thể gây nhân bản hàng hoặc hành vi phân trang không mong muốn; phải chọn cách tải phù hợp, chẳng hạn hai truy vấn: lấy trang ID rồi batch tải chi tiết. Đừng mặc định “EAGER mọi quan hệ” để xóa N+1.
+An alternative is fetching data tailored to the read need via **DTO projections**, `JOIN FETCH`, or `@EntityGraph`. However, join-fetching a collection alongside pagination can duplicate rows or cause unwanted in-memory pagination behavior; choose an appropriate loading strategy, such as two queries: fetch the page of IDs, then batch-load details. Do not default to marking every association `EAGER` to eliminate N+1.
 
-### 5.3. Chậm vì truy vấn thực sự
+### 5.3. Slow Due to the Query Itself
 
-Những biểu hiện thường gặp:
+Common patterns:
 
-- Lọc bằng cột chưa có index phù hợp với mẫu truy vấn.
-- Truy vấn đi qua quá nhiều hàng, `SELECT *` hoặc join tạo lượng kết quả quá lớn.
-- Sort/group trên nhiều dữ liệu, cần hash/sort lớn và tràn ra đĩa.
-- Điều kiện biến đổi cột như `LOWER(column)` khi chưa có index/expression index thích hợp.
-- Phân trang offset rất sâu khiến database phải quét hoặc bỏ qua nhiều hàng.
-- Plan dùng thống kê cardinality cũ, dữ liệu phân bố lệch hoặc plan không phù hợp tham số.
-- Lệnh nhìn như chậm nhưng phần lớn thời gian đang **chờ lock**.
+- Filtering on columns lacking an index suited to the query pattern.
+- Scanning too many rows, `SELECT *`, or joins producing oversized intermediate results.
+- Large sorts/groupings requiring large hashes/sorts that spill to disk.
+- Predicate functions transforming columns like `LOWER(column)` without a matching expression index.
+- Very deep offset pagination forcing the database to scan and discard many rows.
+- Plans relying on stale cardinality statistics, skewed data distributions, or parameter-sensitive plans.
+- Statements appearing slow while spending most of their time **waiting on locks**.
 
-Tối ưu hiệu quả cần dựa trên execution plan và số liệu truy vấn, không chỉ dựa vào việc “thấy có index”.
+Effective optimization relies on execution plans and query metrics, not merely seeing that "an index exists."
 
-## 6. Chẩn đoán trực tiếp ở PostgreSQL
+## 6. Direct Diagnosis in PostgreSQL
 
-Phần này dùng PostgreSQL để minh họa. Với MySQL, Oracle hay SQL Server, nguyên tắc đo tương tự nhưng hệ thống view, log và cơ chế lock khác nhau.
+This section uses PostgreSQL for illustration. For MySQL, Oracle, or SQL Server, measurement principles are similar while system views, logs, and locking mechanics differ.
 
-### 6.1. Thống kê câu lệnh từ `pg_stat_statements`
+### 6.1. Statement Statistics from `pg_stat_statements`
 
-Khi DBA đã cấu hình `shared_preload_libraries` và extension `pg_stat_statements`, có thể xem các truy vấn được chuẩn hóa và tổng hợp:
+When a DBA has configured `shared_preload_libraries` and the `pg_stat_statements` extension, normalized and aggregated queries can be inspected:
 
 ```sql
 SELECT
@@ -381,11 +381,11 @@ ORDER BY total_exec_time DESC
 LIMIT 20;
 ```
 
-Thứ tự theo `total_exec_time` giúp nhận diện SQL tiêu tốn **nhiều thời gian database nhất** trong khoảng thống kê. Thứ tự theo `mean_exec_time` giúp tìm câu lệnh nặng trung bình, nhưng phải kết hợp số lần gọi và mức độ ảnh hưởng. Một truy vấn chạy 10.000 lần × 20 ms có thể tiêu tốn tổng tài nguyên lớn hơn một truy vấn đơn lẻ 2 giây.
+Ordering by `total_exec_time` identifies SQL consuming the **most overall database time** in the measurement window. Ordering by `mean_exec_time` finds statements expensive on average, which must be weighed alongside call frequency and impact. A query running 10,000 times × 20 ms consumes more total resources than a single 2-second query.
 
-Lưu ý `pg_stat_statements` tổng hợp theo dạng câu lệnh; các số `mean_exec_time`/`total_exec_time` **không phải** p95/p99 theo request. Cần kết hợp trace/histogram nếu muốn phân phối độ trễ đầu cuối. Quyền xem nội dung truy vấn phụ thuộc chính sách database.
+Note that `pg_stat_statements` aggregates by normalized statement pattern; `mean_exec_time`/`total_exec_time` are **not** per-request p95/p99 values. Combine with traces/histograms for end-to-end latency distributions. Visibility of query text depends on database permissions.
 
-### 6.2. Kiểm tra transaction và wait event
+### 6.2. Checking Transactions and Wait Events
 
 ```sql
 SELECT
@@ -401,16 +401,16 @@ WHERE datname = current_database()
 ORDER BY xact_start NULLS LAST;
 ```
 
-Kết quả giúp nhận diện:
+The output helps identify:
 
-- Session `active` đang thực thi SQL.
-- Session `idle in transaction` có transaction còn mở nhưng đang không chạy SQL, có thể giữ khóa và cản trở việc dọn phiên bản row theo MVCC.
-- `wait_event_type = 'Lock'` thể hiện session đang đợi lock.
-- Transaction có `transaction_age` lớn bất thường cần được đối chiếu với request/worker tương ứng.
+- `active` sessions currently executing SQL.
+- `idle in transaction` sessions holding open transactions without running SQL, potentially retaining locks and blocking MVCC row-version cleanup.
+- `wait_event_type = 'Lock'` indicating a session waiting on a lock.
+- Transactions with abnormally high `transaction_age` that should be correlated to corresponding requests/workers.
 
-Thông tin `query_sample` có thể chứa dữ liệu nhạy cảm, nên chỉ truy cập trong môi trường có phân quyền. Trên bản PostgreSQL có đủ quyền, có thể kết hợp thêm `pg_locks` và `pg_blocking_pids(pid)` để xác định session đang chặn session nào.
+`query_sample` may contain sensitive data, so restrict access to authorized environments. With appropriate PostgreSQL privileges, combine with `pg_locks` and `pg_blocking_pids(pid)` to identify which sessions block which others.
 
-### 6.3. Xem execution plan
+### 6.3. Inspecting Execution Plans
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -421,39 +421,39 @@ ORDER BY o.created_at DESC
 LIMIT 20;
 ```
 
-Các mục quan trọng khi đọc plan:
+Key items when reading plans:
 
-- **Actual rows** so với rows ước lượng: sai lệch lớn có thể chỉ ra statistics không còn phản ánh dữ liệu.
-- **Sequential Scan / Index Scan / Bitmap Heap Scan**: xác định hướng truy xuất hàng, nhưng không coi Seq Scan mặc định là lỗi.
-- **Buffers hit/read**: cho biết phần lớn thao tác có dùng cache hay đọc thêm block từ storage.
-- **Sort/Hash và temp I/O**: xác định khâu tiêu hao bộ nhớ hoặc đĩa.
-- **Execution Time**: thời gian xử lý ở database, chưa bao gồm đầy đủ thời gian chờ pool và xây response ở ứng dụng.
+- **Actual rows** vs estimated rows: large discrepancies can indicate outdated statistics.
+- **Sequential Scan / Index Scan / Bitmap Heap Scan**: shows row-access paths, though do not assume Sequential Scan is automatically wrong.
+- **Buffers hit/read**: shows whether most work hit cache or read blocks from storage.
+- **Sort/Hash and temp I/O**: reveals memory pressure or disk spills.
+- **Execution Time**: database processing time, excluding pool wait and application response building.
 
-`EXPLAIN ANALYZE` **thực sự thực thi câu lệnh**. Chỉ chạy có kiểm soát, đặc biệt với SQL ghi dữ liệu hoặc truy vấn rất nặng. Dùng môi trường staging hoặc phiên đọc phù hợp và đánh giá tác động trước khi chạy trên production.
+`EXPLAIN ANALYZE` **actually executes the statement**. Run it only in a controlled manner, especially for write SQL or heavy queries. Use staging or read-only sessions appropriately and evaluate impact before running in production.
 
-### 6.4. Slow query log và lock log
+### 6.4. Slow Query Log and Lock Log
 
-PostgreSQL có tham số `log_min_duration_statement` để log câu lệnh hoàn thành chậm hơn một ngưỡng thời gian (mili giây). `log_lock_waits` và `deadlock_timeout` có thể cung cấp bằng chứng về thời gian chờ khóa. Những cài đặt này phải được điều chỉnh theo SLO, khối lượng log, chính sách bảo mật và quyền quản trị; không bật log cực chi tiết vô thời hạn trên hệ thống tải cao.
+PostgreSQL provides `log_min_duration_statement` to log statements completing slower than a threshold (in milliseconds). `log_lock_waits` and `deadlock_timeout` provide evidence of lock wait durations. Tune these settings according to SLOs, log volume, security policy, and admin privileges; never leave verbose logging enabled indefinitely on high-load systems.
 
-## 7. Phân biệt các nguyên nhân khi chỉ số xấu đi
+## 7. Differentiating Root Causes When Metrics Degrade
 
-| Hiện tượng quan sát | Nguyên nhân nên điều tra | Hướng xử lý ban đầu |
+| Observed Symptom | Cause to Investigate | Initial Action |
 |---|---|---|
-| Pool pending tăng; active sát max; usage p99 tăng | Transaction dài hoặc DB chậm | Xem transaction spans, SQL, lock, external calls bên trong transaction |
-| Acquire p99 tăng nhưng SQL p95 bình thường | Pool quá nhỏ so với concurrency, hoặc connection bị giữ lâu ngoài SQL | Soát checkout/return, concurrency, transaction scope; đối chiếu DB capacity |
-| SQL latency p99 tăng, pending chưa cao | Plan xấu, I/O, lock, network | `EXPLAIN`, DB wait events, pg_stat_statements, histogram |
-| Nhiều SQL nhỏ trong mỗi request | N+1, lazy loading, lặp query, thiếu batch | Đo query count theo operation, sửa fetch/projection/batching |
-| `idle in transaction` tồn tại lâu | Transaction mở khi ứng dụng đang chờ/xử lý bên ngoài | Rút ngắn transaction, không gọi I/O ngoại vi khi giữ transaction |
-| DB CPU/IO cao, thêm pool thì chậm hơn | Database đã bão hòa | Giảm concurrency có kiểm soát, tối ưu SQL, index, caching/batching |
-| Timeout pool chỉ trong giờ migration | Backfill/DDL làm tăng khóa hoặc tranh connection | Throttle migration, tách workload, theo dõi lock và ảnh hưởng tới API |
-| Lỗi `Connection is not available` tăng | Caller đợi quá `connectionTimeout` | Điều tra pending, active, usage và DB; không tự động chỉ tăng timeout |
-| Latency API tăng nhưng các số DB bình thường | CPU/GC ứng dụng, serialization, service ngoài | Theo dõi JVM, thread, external spans và request trace |
+| Pool pending rising; active near max; usage p99 rising | Long transactions or slow DB | Inspect transaction spans, SQL, locks, external calls inside TX |
+| Acquire p99 rising while SQL p95 normal | Pool too small for concurrency, or connections held outside SQL | Audit checkout/return, concurrency, TX scope; check DB capacity |
+| SQL latency p99 rising, pending not yet high | Bad plan, I/O, locks, network | `EXPLAIN`, DB wait events, `pg_stat_statements`, histograms |
+| Many small SQL statements per request | N+1, lazy loading, repeated queries, missing batching | Measure query count per operation, fix fetch/projection/batching |
+| `idle in transaction` lasting long | Transaction left open while app waits/processes externally | Shorten transactions, avoid external I/O while holding TX |
+| DB CPU/IO high, enlarging pool slows things down | Database is saturated | Reduce concurrency safely, optimize SQL, indexes, caching/batching |
+| Pool timeouts only during migration hours | Backfill/DDL increasing locks or connection contention | Throttle migration, isolate workload, monitor locks and API impact |
+| `Connection is not available` errors rising | Callers waited past `connectionTimeout` | Inspect pending, active, usage, and DB; do not blindly raise timeout |
+| API latency rising while DB metrics normal | App CPU/GC, serialization, external services | Inspect JVM, threads, external spans, and request traces |
 
-Phải nhìn chỉ số trong cùng cửa sổ thời gian và trên cùng pool/instance. Một biểu đồ tổng hợp toàn cluster có thể che mất việc chỉ một pod đang bị rò connection hoặc một pool read replica đang bão hòa.
+View metrics over the same time window and per pool/instance. A cluster-wide aggregated graph can mask a single pod leaking connections or a single read-replica pool saturating.
 
-### Ví dụ suy luận theo dữ liệu
+### Data-Driven Reasoning Example
 
-Một đợt tăng tải cho thấy:
+A load spike shows:
 
 ```text
 API p95                   : 2.7 s
@@ -461,106 +461,106 @@ Connection acquire p95    : 1.8 s
 Connection usage p95      : 2.1 s
 DB statement mean latency : 35 ms
 Hikari active/max         : 12/12
-Hikari pending            : > 0 liên tục
+Hikari pending            : > 0 continuously
 ```
 
-Những số này **không chứng minh** SQL đang nhanh trong mọi request; số trung bình DB có thể che đuôi chậm. Tuy nhiên chúng đủ để ưu tiên điều tra việc giữ connection lâu: có nhiều SQL trong transaction, gọi dịch vụ ngoài khi transaction còn mở, hoặc một số câu lệnh bị lock. Tăng `maximumPoolSize` khi chưa xem DB capacity có thể chuyển hàng đợi từ pool xuống database.
+These numbers **do not prove** SQL is fast in every request; DB mean latency can hide a slow tail. Nevertheless, they strongly prioritize investigating long connection holds: multiple SQL calls per transaction, external service calls inside open transactions, or blocked statements. Raising `maximumPoolSize` without checking DB capacity may simply push the queue from the pool onto the database.
 
-## 8. Giám sát trong vận hành và di trú schema
+## 8. Monitoring During Operations and Schema Migrations
 
-Trong một đợt deploy có **Flyway/Liquibase migration**, database có thể chịu thêm DDL, tạo index, backfill và kiểm tra constraint. Những thao tác này có thể kéo dài transaction hoặc giữ lock, khiến API đang chạy bình thường bất ngờ tăng latency.
+During a deployment with **Flyway/Liquibase migrations**, the database may experience extra DDL, index builds, backfills, and constraint validation. These operations can extend transactions or hold locks, unexpectedly increasing latency for live APIs.
 
-### 8.1. Đo baseline trước migration
+### 8.1. Capturing Baseline Before Migration
 
-Trước khi thay đổi schema, lưu số liệu theo một cửa sổ tải đại diện:
+Before altering the schema, record metrics over a representative load window:
 
-- Traffic, error rate, API latency p50/p95/p99 cho các endpoint quan trọng.
-- Hikari active/idle/pending, acquire p95, usage p95 và timeout.
-- Transaction duration/rollback theo nhóm operation.
-- Top SQL theo tổng thời gian, lock wait, CPU/I/O và số connection của DB.
-- Số instance ứng dụng, cấu hình pool và bản ứng dụng/schema hiện tại.
+- Traffic, error rates, and API latency p50/p95/p99 for critical endpoints.
+- Hikari active/idle/pending, acquire p95, usage p95, and timeouts.
+- Transaction duration/rollback rates per operation group.
+- Top SQL by total time, lock waits, CPU/I/O, and DB connection counts.
+- Application instance counts, pool configurations, and current app/schema versions.
 
-Khi deploy, ghi timestamp của mỗi giai đoạn (**DDL**, **backfill**, **create index**, **switch application version**) để đối chiếu các biểu đồ với thay đổi thực tế. Nếu có thể, phát hành metric sự kiện triển khai hoặc annotation trên dashboard.
+During deployment, log timestamps for each stage (**DDL**, **backfill**, **create index**, **switch application version**) to correlate charts with real events. Emit deployment event metrics or dashboard annotations where possible.
 
-### 8.2. Những rủi ro thường gặp
+### 8.2. Common Risks
 
-**Backfill khối lượng lớn:** cập nhật hàng triệu hàng trong một transaction có thể làm tăng WAL/undo, giữ lock dài, tạo bloat và ảnh hưởng đọc/ghi. Cân nhắc chạy theo batch nhỏ, commit từng batch, giới hạn concurrency, checkpoint tiến độ và cho phép tiếp tục sau gián đoạn.
+**High-volume backfills:** updating millions of rows in one transaction inflates WAL/undo, holds long locks, causes bloat, and degrades reads/writes. Consider small batches, per-batch commits, concurrency caps, progress checkpoints, and resumability.
 
-**DDL chặn giao dịch khác:** một số lệnh thay đổi bảng cần lock không tương thích với truy vấn hiện tại. Với PostgreSQL, `CREATE INDEX CONCURRENTLY` giúp giảm chặn các thao tác ghi trong nhiều trường hợp nhưng có yêu cầu riêng và **không được chạy bên trong transaction block**. Cần phối hợp với công cụ migration để xử lý script này đúng cách.
+**DDL blocking concurrent transactions:** certain table-altering commands require locks incompatible with live queries. On PostgreSQL, `CREATE INDEX CONCURRENTLY` avoids blocking writes in many cases but has specific constraints and **cannot run inside a transaction block**. Coordinate with the migration tool to handle such scripts properly.
 
-**Ứng dụng scale-out:** mỗi pod mới có pool riêng. Nếu tăng từ 4 lên 8 pod mà giữ `maximumPoolSize=12`, ứng dụng có thể yêu cầu tối đa 96 connection, chưa kể worker và migration.
+**Application scale-out:** every new pod brings its own pool. Scaling from 4 to 8 pods while keeping `maximumPoolSize=12` can demand up to 96 connections, excluding workers and migrations.
 
-**Schema và code không tương thích:** một đợt deploy rolling có thể có phiên bản ứng dụng cũ và mới truy cập đồng thời. Thực hành *expand → migrate → contract* (thêm cấu trúc tương thích, di chuyển dữ liệu, rồi mới bỏ cấu trúc cũ) giúp giảm áp lực phải thực hiện một migration khóa bảng lớn trong giờ cao điểm.
+**Schema and code mismatch:** a rolling deploy can have old and new app versions accessing the database simultaneously. Practicing *expand → migrate → contract* (add compatible structures, migrate data, then drop old structures) reduces pressure to perform large table-locking migrations during peak hours.
 
-**Thay đổi index hoặc statistics:** sau migration, kế hoạch thực thi có thể thay đổi. Cần xem lại SQL top và `EXPLAIN` nếu p95/p99 tăng, kể cả khi không có lỗi ứng dụng.
+**Index or statistics shifts:** after migration, execution plans can change. Re-inspect top SQL and `EXPLAIN` plans if p95/p99 rises, even without application errors.
 
-### 8.3. Đối chiếu sau migration
+### 8.3. Post-Migration Comparison
 
-Sau khi schema và ứng dụng ổn định, so sánh cùng traffic band giữa trước và sau:
+Once the schema and application stabilize, compare matching traffic bands before and after:
 
-| Hạng mục | Câu hỏi đánh giá |
+| Area | Evaluation Question |
 |---|---|
-| Pool | Pending/timeout có biến mất hay kéo dài hơn trước? |
-| Transaction | p95/p99 có tăng tại thao tác write/read nào? |
-| SQL | Query count và tổng DB execution time có đổi? |
-| Lock | Xuất hiện lock wait hoặc deadlock mới không? |
-| Sức chứa | Số session từ tất cả pod và job có còn trong giới hạn? |
-| Tính đúng | Có lỗi timeout/rollback hoặc retry tạo tác động lặp? |
+| Pool | Did pending/timeouts disappear or persist longer than before? |
+| Transaction | Did p95/p99 increase on any write/read operations? |
+| SQL | Did query counts and total DB execution time change? |
+| Locks | Are new lock waits or deadlocks appearing? |
+| Capacity | Are total sessions across all pods and jobs within limits? |
+| Correctness | Did timeout/rollback errors or retries cause duplicate side effects? |
 
-Nếu rollback một migration hoặc ứng dụng, cũng cần giám sát sau rollback: việc quay lại phiên bản cũ không bảo đảm một plan, statistics hay lượng lock sẽ lập tức giống trạng thái ban đầu.
+If rolling back a migration or application, continue monitoring afterward: reverting to an older version does not guarantee execution plans, statistics, or lock profiles immediately return to their original state.
 
-## 9. Cảnh báo và runbook xử lý sự cố
+## 9. Alerting and Incident Runbooks
 
-Mục tiêu của cảnh báo là chỉ ra **hậu quả người dùng đang chịu** và **tín hiệu kỹ thuật có khả năng giải thích nguyên nhân**. Ví dụ:
+Alerts should highlight **user-facing impact** alongside **technical signals likely explaining the cause**. For example:
 
-- Cảnh báo ưu tiên cao khi API latency hoặc error rate vượt SLO, đồng thời xem pool timeout.
-- Cảnh báo pool khi `pending > 0` duy trì qua nhiều lần đo, acquire p95 tăng và active liên tục sát max.
-- Cảnh báo transaction khi duration p99 tăng mạnh so với baseline; nếu có, đặt thêm ngưỡng với các thao tác write nhạy cảm.
-- Cảnh báo database khi lock wait/deadlock, quá nhiều session `idle in transaction` hoặc CPU/I/O liên tục bão hòa.
+- High-priority alert when API latency or error rate breaches SLO, paired with pool timeout checks.
+- Pool alert when `pending > 0` persists across multiple intervals, acquire p95 rises, and active stays pinned near max.
+- Transaction alert when duration p99 spikes sharply over baseline; add tighter thresholds for sensitive write operations if applicable.
+- Database alert on lock waits/deadlocks, excessive `idle in transaction` sessions, or sustained CPU/I/O saturation.
 
-Mọi ngưỡng cụ thể cần dựa trên baseline và SLO thật của hệ thống, không sao chép một con số chung.
+All thresholds must reflect actual system baselines and SLOs rather than copying arbitrary universal numbers.
 
-Khi nhận cảnh báo, có thể xử lý theo thứ tự:
+When an alert fires, follow a structured sequence:
 
-1. **Xác định ảnh hưởng:** dịch vụ, API, khoảng thời gian, số người bị ảnh hưởng, error rate và tốc độ request.
-2. **Phân tách độ trễ:** so p95 API với acquire, usage, transaction và SQL; kiểm tra trace chậm cùng thời gian.
-3. **Kiểm tra DB:** session, lock, query top, CPU/I/O, connection limit; đối chiếu lúc deploy/migration/batch chạy.
-4. **Khoanh vùng thay đổi:** release mới, thêm pod, query/index mới, backfill hoặc thay đổi timeout.
-5. **Giảm ảnh hưởng có kiểm soát:** dừng/throttle batch, hạ concurrency, thu hẹp transaction, rollback thay đổi phù hợp hoặc tối ưu truy vấn.
-6. **Xác minh sau can thiệp:** pending/acquire/usage giảm, SQL/lock cải thiện và API p95/error rate trở lại baseline; giữ lại dấu mốc sự cố và dữ liệu so sánh.
+1. **Assess impact:** affected services, APIs, time range, impacted users, error rate, and request rate.
+2. **Decompose latency:** compare API p95 against acquire, usage, transaction, and SQL times; inspect slow traces from the same window.
+3. **Inspect the DB:** sessions, locks, top queries, CPU/I/O, connection limits; correlate with deploys/migrations/batches.
+4. **Isolate changes:** recent releases, added pods, new queries/indexes, backfills, or timeout changes.
+5. **Mitigate safely:** pause/throttle batches, lower concurrency, narrow transactions, roll back appropriate changes, or tune queries.
+6. **Verify after intervention:** pending/acquire/usage drop, SQL/locks improve, and API p95/error rate return to baseline; preserve incident timestamps and comparison data.
 
-Không xóa connection hoặc kill session tùy tiện: có thể rollback giao dịch đang xử lý dữ liệu quan trọng. Nếu buộc phải can thiệp vào session/blocker, cần xác định transaction, chủ sở hữu và hậu quả nghiệp vụ.
+Never drop connections or kill sessions indiscriminately: doing so can roll back transactions processing critical data. When terminating a session/blocker is unavoidable, verify the transaction, owner, and business impact first.
 
-## 10. Những giới hạn thường bị hiểu sai
+## 10. Commonly Misunderstood Limits
 
-### “Tăng pool là sửa được API chậm”
+### "Increasing the pool fixes slow APIs"
 
-Chỉ đúng trong một số trường hợp pool giới hạn concurrency còn DB có đủ headroom. Nếu DB đã bão hòa hoặc transaction giữ connection do chờ lock, tăng pool có thể làm thời gian chờ SQL tệ hơn.
+Only true when the pool bottlenecks concurrency while the DB has ample headroom. If the DB is saturated or transactions hold connections waiting on locks, enlarging the pool can worsen SQL wait times.
 
-### “`@Transactional(readOnly = true)` đồng nghĩa không giữ connection”
+### "`@Transactional(readOnly = true)` means no connection is held"
 
-Không đúng. Read-only chủ yếu là thông tin/hint về tính chất transaction và có thể ảnh hưởng flush/optimization tùy provider; truy vấn vẫn cần connection, transaction vẫn có thời lượng và vẫn có thể ảnh hưởng tới tài nguyên database.
+False. Read-only is primarily a transactional hint/attribute that can influence flushing/optimizations depending on the provider; queries still require connections, transactions still have durations, and they still consume database resources.
 
-### “Log SQL là đủ để biết bottleneck”
+### "SQL logs are enough to find the bottleneck"
 
-Log SQL cho biết câu lệnh được phát ra; nếu thiếu duration, số lần gọi, thời gian chờ lock và request context thì không đủ để kết luận nguyên nhân. Trên production phải tránh log dữ liệu bí mật và lượng log quá lớn.
+SQL logs show emitted statements; without durations, call counts, lock wait times, and request context, they cannot prove root cause. In production, avoid logging sensitive data or excessive log volume.
 
-### “Leak detection log nghĩa là code quên close connection”
+### "A leak detection log means code forgot to close a connection"
 
-Log này nghĩa là một lần checkout vượt ngưỡng. Điều tra stack trace, transaction duration và đường gọi; transaction hợp lệ quá dài cũng có thể tạo cảnh báo.
+This log means a checkout exceeded the threshold. Inspect the stack trace, transaction duration, and call path; a legitimately long transaction can also trigger the warning.
 
-### “Spring transaction timeout sẽ dừng mọi truy vấn đúng hạn”
+### "Spring transaction timeout stops every query on time"
 
-Timeout phụ thuộc transaction manager, JDBC driver và DB, và có thể có giới hạn trong việc ngắt code Java đang thực thi. Cần phối hợp cơ chế timeout theo từng lớp và kiểm chứng hành vi thực tế.
+Timeouts depend on the transaction manager, JDBC driver, and DB, and may be limited in interrupting executing Java code. Coordinate timeouts across layers and verify real behavior.
 
-### “Một statement nhanh thì transaction cũng nhanh”
+### "Fast individual statements mean a fast transaction"
 
-Không đúng nếu một transaction chạy 200 statement nhỏ, flush một lượng lớn entity hoặc bị chờ ở dịch vụ ngoài. Phải quan sát số statement trên mỗi transaction và thời gian connection bị giữ.
+False if one transaction runs 200 small statements, flushes large entity graphs, or blocks on an external service. Monitor statements per transaction and connection hold times.
 
-## 11. Chiến lược áp dụng thực tế
+## 11. Practical Adoption Strategy
 
-Với hệ thống JPA vận hành lâu dài, điểm khởi đầu hữu ích là **dashboard cho pool và API**, sau đó bổ sung **transaction timer có operation label cố định**, **tracing JDBC** và **thống kê SQL/lock ở database**. Các phép đo phải cùng đồng hồ thời gian, có tên data source/pool và có dấu mốc deploy để so sánh.
+For long-lived JPA systems, a useful starting point is a **pool and API dashboard**, followed by **transaction timers with fixed operation labels**, **JDBC tracing**, and **database-level SQL/lock statistics**. All measurements must share synchronized clocks, data source/pool names, and deployment markers for comparison.
 
-Khi có truy vấn chậm, hãy xác định nó làm chậm vì chính SQL, vì quá nhiều round trip, hay vì chờ transaction khác. Khi pool cạn, hãy xem connection usage, transaction duration và sức chứa database trước khi thay đổi kích thước. Khi di trú schema, hãy đo baseline, theo dõi DDL/backfill/lock trong suốt quá trình và xác minh sau rollout.
+When queries slow down, determine whether the cause is the SQL itself, excessive round trips, or waiting on other transactions. When pools exhaust, inspect connection usage, transaction duration, and database capacity before resizing. During schema migrations, establish baselines, monitor DDL/backfills/locks throughout execution, and verify after rollout.
 
-Thiết kế giám sát như vậy biến một biểu hiện chung “JPA chậm” thành những câu hỏi có dữ liệu kiểm chứng: **đợi connection bao lâu, giữ connection làm gì, SQL nào tốn tài nguyên, transaction nào chặn giao dịch khác, và thay đổi nào khiến các đại lượng ấy xấu đi**.
+This observability design turns a vague "JPA is slow" symptom into verifiable, data-backed questions: **how long are connections waited on, what happens while connections are held, which SQL consumes resources, which transaction blocks others, and which change caused those metrics to degrade**.

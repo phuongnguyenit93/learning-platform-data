@@ -1,62 +1,62 @@
-# Thiết kế thao tác truy vấn hoặc lệnh cần xác nhận kết quả
+# Designing Queries or Commands Requiring Result Confirmation
 
-RSocket request-response phù hợp khi một phía gửi một yêu cầu và cần nhận đúng một kết quả để tiếp tục công việc. Mô hình này thường dùng cho truy vấn có kết quả rõ ràng hoặc lệnh cần xác nhận đã được xử lý, chẳng hạn đọc hồ sơ thiết bị, kiểm tra hạn mức, tính phí, giữ chỗ hoặc xác nhận một giao dịch. Client gửi một payload trên stream mới; responder trả một payload phản hồi hoặc tín hiệu lỗi. Hai phía không cần duy trì một luồng dữ liệu nhiều phần tử như request-stream hay request-channel.
+RSocket request-response fits when one side sends a single request and needs to receive exactly one result to continue its work. This model is commonly used for queries with clear results or commands requiring confirmation of processing, such as reading a device profile, checking quotas, calculating charges, reserving stock, or confirming a transaction. The client sends one payload on a new stream; the responder returns one response payload or an error signal. Neither side needs to maintain a multi-element data stream as in request-stream or request-channel.
 
-Điểm quan trọng khi thiết kế là xác định chính xác ý nghĩa của phản hồi. Một phản hồi thành công có thể có nghĩa là dữ liệu đã được đọc, lệnh đã được chấp nhận, hay thay đổi đã được commit. Ba ý nghĩa này khác nhau. Với thao tác có tác động phụ, API cần nói rõ thời điểm xác nhận, cách xử lý timeout và khả năng gửi lại yêu cầu. RSocket cung cấp cơ chế request-response và cancellation; tính đúng đắn của nghiệp vụ, tính idempotent và việc xử lý kết quả không chắc chắn vẫn thuộc trách nhiệm của ứng dụng.
+The critical design point is defining the exact meaning of the response. A successful response might mean data was read, a command was accepted, or a change was committed. These three meanings are different. For operations with side effects, the API must state clearly when confirmation occurs, how timeouts are handled, and whether requests can be resent. RSocket provides the request-response and cancellation mechanisms; business correctness, idempotency, and handling uncertain outcomes remain the application's responsibility.
 
-## 1. Request-response hoạt động như thế nào?
+## 1. How does request-response work?
 
-Trong mô hình request-response, requester mở một stream mới bằng frame `REQUEST_RESPONSE`, mang payload đầu vào. Responder xử lý yêu cầu và gửi tối đa một payload kết quả trong frame `PAYLOAD` có cờ hoàn tất. Nếu xử lý thất bại, responder gửi lỗi cho stream đó. Mỗi request-response có stream ID riêng, nên nhiều yêu cầu có thể chạy đồng thời trên cùng một kết nối TCP hoặc WebSocket.
+In the request-response model, the requester opens a new stream with a `REQUEST_RESPONSE` frame carrying the input payload. The responder processes the request and sends at most one result payload in a `PAYLOAD` frame with the completion flag set. If processing fails, the responder sends an error for that stream. Each request-response has its own stream ID, so multiple requests can run concurrently over the same TCP or WebSocket connection.
 
 ```mermaid
 sequenceDiagram
     participant C as Requester / Client
     participant S as Responder / Server
     C->>S: REQUEST_RESPONSE (stream 1, request payload)
-    S->>S: Validate và xử lý nghiệp vụ
-    alt Thành công
+    S->>S: Validate and execute business logic
+    alt Success
         S-->>C: PAYLOAD (stream 1, response + COMPLETE)
-    else Xử lý thất bại
+    else Processing failure
         S-->>C: ERROR (stream 1)
     end
 ```
 
-Các đặc điểm chính:
+Key characteristics:
 
-- Một request mở một stream mới và mang một payload yêu cầu.
-- Responder trả một payload kết quả; không phát chuỗi payload liên tiếp trong interaction này.
-- Requester có thể hủy stream khi không còn cần kết quả.
-- Lỗi của một request được gắn với stream tương ứng; nó không nhất thiết làm đóng toàn bộ kết nối.
-- Không cần gửi `REQUEST_N` để lấy thêm response payload vì response chỉ có một phần tử.
+- One request opens a new stream and carries one request payload.
+- The responder returns one result payload; no continuous sequence of payloads is emitted in this interaction.
+- The requester can cancel the stream when it no longer needs the result.
+- An error for one request is scoped to its corresponding stream; it does not necessarily close the entire connection.
+- There is no need to send `REQUEST_N` to pull additional response payloads because the response has only one element.
 
-Request-response không phải là một lời gọi đồng bộ theo nghĩa thread phải chờ. Ở API reactive, client nhận một `Mono<T>`; thread gọi có thể tiếp tục công việc khác và subscriber xử lý kết quả khi nó đến. `Mono` biểu diễn kết quả tối đa một phần tử, nhưng contract nghiệp vụ nên quy định rõ trường hợp thành công, không tìm thấy, từ chối và lỗi kỹ thuật.
+Request-response is not a synchronous call in the sense that a thread must block waiting. In reactive APIs, the client receives a `Mono<T>`; the calling thread can continue other work and the subscriber handles the result when it arrives. `Mono` represents a result of at most one element, while the business contract should clearly define success, not-found, rejection, and technical error cases.
 
-## 2. Khi nào nên chọn request-response?
+## 2. When should you choose request-response?
 
-Hãy dùng request-response khi mỗi lần gọi có đầu vào hữu hạn, kết quả đơn lẻ và thời gian xử lý dự kiến có giới hạn.
+Use request-response when each invocation has bounded input, a single result, and expected bounded processing time.
 
-| Nhu cầu | Ví dụ | Lý do phù hợp |
+| Need | Example | Why it fits |
 |---|---|---|
-| Truy vấn một đối tượng | `customer.get`, `device.status` | Một yêu cầu trả về một bản ghi hoặc trạng thái |
-| Tính toán | `price.calculate`, `risk.evaluate` | Một đầu vào tạo một kết quả tính toán |
-| Kiểm tra điều kiện | `quota.check`, `permission.evaluate` | Cần một quyết định rõ ràng để tiếp tục |
-| Lệnh cần xác nhận | `inventory.reserve`, `payment.authorize` | Client cần biết kết quả xử lý hoặc mã xác nhận |
-| Cập nhật có kết quả | `profile.update`, `device.configure` | Server có thể trả trạng thái mới hoặc phiên bản đã cập nhật |
+| Querying an entity | `customer.get`, `device.status` | One request returns one record or status |
+| Calculation | `price.calculate`, `risk.evaluate` | One input produces one computed result |
+| Condition checking | `quota.check`, `permission.evaluate` | Needs a clear decision to proceed |
+| Command needing confirmation | `inventory.reserve`, `payment.authorize` | Client needs to know the processing result or confirmation ID |
+| Update with result | `profile.update`, `device.configure` | Server can return the new state or updated version |
 
-Một số tình huống phù hợp hơn với interaction model khác:
+Some scenarios fit other interaction models better:
 
-- Nếu client chỉ gửi sự kiện và không cần response nghiệp vụ, cân nhắc fire-and-forget.
-- Nếu server cần phát nhiều kết quả theo thời gian, dùng request-stream.
-- Nếu client và server cần gửi nhiều payload theo cả hai chiều, dùng request-channel.
-- Nếu lệnh khởi chạy công việc dài và client chỉ cần mã tác vụ, có thể dùng request-response để trả `jobId` sau khi chấp nhận, rồi dùng request-response để truy vấn trạng thái hoặc request-stream để theo dõi tiến độ.
+- If the client only sends events and does not need a business response, consider fire-and-forget.
+- If the server needs to emit multiple results over time, use request-stream.
+- If the client and server need to send multiple payloads in both directions, use request-channel.
+- If a command starts long-running work and the client only needs a task ID, you can use request-response to return a `jobId` after acceptance, and then use request-response to poll status or request-stream to track progress.
 
-Đừng giữ một request-response mở trong nhiều phút chỉ để chờ một công việc nền. Một tương tác dài hạn làm tăng số stream đang hoạt động và khiến timeout, reconnect, cancellation cùng vòng đời tài nguyên khó quản lý hơn.
+Do not hold a request-response open for minutes just waiting on a background job. A long-lived interaction increases active stream counts and makes timeouts, reconnects, cancellation, and resource lifecycles harder to manage.
 
-## 3. Thiết kế contract cho request và response
+## 3. Designing the contract for request and response
 
-Contract nên mô tả mục tiêu nghiệp vụ, dữ liệu đầu vào, dữ liệu đầu ra và các kết quả có thể xảy ra. Tên route cần ổn định và thể hiện hành động hoặc truy vấn, ví dụ `orders.get`, `inventory.reserve` hoặc `payment.authorize`.
+The contract should describe the business goal, input data, output data, and possible outcomes. Route names should be stable and express the action or query, such as `orders.get`, `inventory.reserve`, or `payment.authorize`.
 
-Ví dụ contract cho lệnh giữ hàng:
+Example contract for an inventory reservation command:
 
 ```java
 public record ReserveInventoryCommand(
@@ -73,40 +73,40 @@ public record ReservationResult(
 ) {}
 ```
 
-`ReservationResult` có thể biểu diễn các kết quả nghiệp vụ đã dự kiến như `RESERVED`, `REJECTED` hoặc `INSUFFICIENT_STOCK`. Khi đó client nhận được một kết quả có cấu trúc và không cần diễn giải chuỗi lỗi tùy ý.
+`ReservationResult` can represent expected business outcomes such as `RESERVED`, `REJECTED`, or `INSUFFICIENT_STOCK`. The client then receives a structured result and does not need to parse arbitrary error strings.
 
-Nên quyết định rõ các điểm sau trước khi công bố route:
+Clarify the following points before publishing a route:
 
-1. **Tên và phiên bản route:** route có ổn định giữa các lần triển khai không; thay đổi contract có tương thích ngược không?
-2. **Trường bắt buộc:** trường nào phải có, giá trị nào hợp lệ, giới hạn độ dài và số lượng là bao nhiêu?
-3. **Kết quả thành công:** response xác nhận đã đọc, đã chấp nhận hay đã commit thay đổi?
-4. **Kết quả nghiệp vụ không thành công:** không tìm thấy, hết hàng hoặc không đủ quyền được biểu diễn thành response có trạng thái hay lỗi?
-5. **Tính nhất quán:** response có chứa ID, version hoặc timestamp để client xác định kết quả đã áp dụng ở phiên bản nào không?
-6. **Tương thích:** trường mới có giá trị mặc định không; client cũ xử lý trường chưa biết thế nào?
+1. **Route name and versioning:** Is the route stable across deployments; are contract changes backward-compatible?
+2. **Required fields:** Which fields must be present, what values are valid, and what are the length and quantity limits?
+3. **Success outcome:** Does the response confirm that data was read, accepted, or committed?
+4. **Unsuccessful business outcomes:** Are not-found, out-of-stock, or insufficient permissions represented as a status response or an error?
+5. **Consistency:** Does the response include an ID, version, or timestamp so the client knows which version the result applies to?
+6. **Compatibility:** Do new fields have defaults; how do older clients handle unknown fields?
 
-Với lệnh có tác động phụ, response nên mang mã tham chiếu ổn định như `reservationId` hoặc `paymentId`. Client có thể dùng mã đó để truy vấn lại nếu mất response sau khi server đã hoàn tất thao tác.
+For commands with side effects, the response should carry a stable reference ID such as `reservationId` or `paymentId`. The client can use that ID to query again if the response is lost after the server completes the operation.
 
-## 4. Phân biệt kết quả nghiệp vụ và lỗi kỹ thuật
+## 4. Distinguishing business outcomes from technical errors
 
-Không phải mọi kết quả không như mong đợi đều là lỗi giao thức hoặc exception. Hãy phân loại rõ:
+Not every unexpected outcome is a protocol error or an exception. Classify them clearly:
 
-| Tình huống | Cách biểu diễn thường phù hợp |
+| Scenario | Typically appropriate representation |
 |---|---|
-| Tìm thấy đối tượng | Response có dữ liệu và trạng thái thành công |
-| Không tìm thấy | Response có trạng thái `NOT_FOUND`, hoặc lỗi nghiệp vụ theo contract đã thống nhất |
-| Không đủ hàng / không đủ hạn mức | Response có trạng thái từ chối và lý do có mã rõ ràng |
-| Request sai định dạng | Lỗi validation được ánh xạ thành lỗi ứng dụng hoặc response lỗi theo contract |
-| Database không khả dụng | Lỗi kỹ thuật; có thể retry nếu thao tác an toàn |
-| Server gặp lỗi ngoài dự kiến | Lỗi ứng dụng; log nội bộ đầy đủ và trả thông tin an toàn cho client |
-| Kết nối bị đóng trước phản hồi | Client nhận lỗi transport hoặc timeout; kết quả nghiệp vụ có thể chưa xác định |
+| Entity found | Response with data and success status |
+| Not found | Response with `NOT_FOUND` status, or business error per the agreed contract |
+| Insufficient stock / quota | Response with rejection status and a clear reason code |
+| Malformed request | Validation error mapped to an application error or error response per contract |
+| Database unavailable | Technical error; may retry if the operation is safe |
+| Unexpected server error | Application error; log full details internally and return safe info to client |
+| Connection closed before reply | Client receives transport error or timeout; business outcome may be unknown |
 
-Nếu dùng response DTO cho kết quả nghiệp vụ, nên có trường `status` hoặc mã kết quả ổn định, không phụ thuộc vào câu thông báo dành cho người dùng. Nếu dùng error signal, server nên ánh xạ exception sang thông tin lỗi phù hợp và không để stack trace, câu SQL hay dữ liệu bí mật lộ ra ngoài.
+If using a response DTO for business outcomes, include a `status` field or stable result code that does not rely on user-facing display messages. If using error signals, the server should map exceptions to appropriate error details without leaking stack traces, SQL statements, or confidential data.
 
-`Mono.empty()` không nên được dùng tùy tiện để biểu diễn mọi trường hợp không tìm thấy hoặc từ chối. Hãy định nghĩa rõ empty completion có ý nghĩa gì trong contract; với API cần một xác nhận rõ ràng, một response DTO có trạng thái thường dễ hiểu và dễ kiểm thử hơn.
+`Mono.empty()` should not be used arbitrarily to represent every not-found or rejection case. Define clearly what empty completion means in the contract; for APIs needing explicit confirmation, a response DTO with a status is usually easier to understand and test.
 
-## 5. Triển khai responder bằng Spring Boot
+## 5. Implementing a responder with Spring Boot
 
-Spring Messaging ánh xạ route RSocket vào phương thức có `@MessageMapping`. Với request-response, phương thức có thể trả về một đối tượng hoặc `Mono<T>`. Dùng `Mono` khi công việc bất đồng bộ, chẳng hạn truy vấn database reactive hoặc gọi dịch vụ khác qua WebClient.
+Spring Messaging maps RSocket routes to methods annotated with `@MessageMapping`. For request-response, a method can return an object or `Mono<T>`. Use `Mono` when work is asynchronous, such as querying a reactive database or calling another service via `WebClient`.
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -130,7 +130,7 @@ public class InventoryController {
 }
 ```
 
-Service nên chứa logic nghiệp vụ và trả kết quả reactive:
+The service should contain the business logic and return a reactive result:
 
 ```java
 public interface InventoryService {
@@ -138,9 +138,9 @@ public interface InventoryService {
 }
 ```
 
-Trong ứng dụng thật, service cần xác thực dữ liệu, kiểm tra quyền, thực hiện thay đổi trong transaction phù hợp và chỉ phát response sau khi đạt điều kiện xác nhận đã cam kết. Không gọi `block()` trong controller hoặc trên EventLoop. Nếu dùng thư viện blocking chưa thể thay thế, hãy cô lập lời gọi đó trên scheduler phù hợp và giới hạn concurrency.
+In a real application, the service needs to validate input, check permissions, apply changes within an appropriate transaction, and only emit the response after meeting the committed-confirmation condition. Do not call `block()` inside a controller or on the EventLoop. If using a blocking library that cannot yet be replaced, isolate that call on a suitable scheduler and bound concurrency.
 
-Với truy vấn, handler có thể đơn giản hơn:
+For queries, the handler can be simpler:
 
 ```java
 @MessageMapping("device.status")
@@ -149,11 +149,11 @@ public Mono<DeviceStatus> getStatus(@Payload DeviceQuery query) {
 }
 ```
 
-`Mono` giúp biểu diễn kết quả bất đồng bộ. Khi truy vấn hoàn tất, Spring/RSocket gửi một response payload; khi publisher phát lỗi, framework chuyển lỗi thành tín hiệu lỗi của stream theo cấu hình xử lý lỗi.
+`Mono` represents the asynchronous result. When the query completes, Spring/RSocket sends one response payload; when the publisher emits an error, the framework converts it into a stream error signal per the error-handling configuration.
 
-## 6. Gọi request-response từ RSocketRequester
+## 6. Calling request-response from RSocketRequester
 
-Ở phía client, `RSocketRequester` cung cấp API theo route và kiểu kết quả mong đợi. `retrieveMono` phù hợp với request-response:
+On the client side, `RSocketRequester` provides an API by route and expected result type. `retrieveMono` fits request-response:
 
 ```java
 import java.time.Duration;
@@ -166,9 +166,9 @@ Mono<ReservationResult> result = requester
     .timeout(Duration.ofSeconds(3));
 ```
 
-Client không cần tự tạo `REQUEST_RESPONSE` frame hoặc quản lý stream ID. Framework chuyển lời gọi route thành frame, giải mã payload phản hồi và phát kết quả qua `Mono`.
+The client does not need to manually build `REQUEST_RESPONSE` frames or manage stream IDs. The framework translates the route call into frames, decodes the response payload, and emits the result via `Mono`.
 
-Đừng gọi `.block()` trong đường xử lý reactive chỉ để lấy kết quả. Có thể kết hợp với các thao tác khác bằng operator:
+Do not call `.block()` on the reactive execution path just to extract the result. You can compose it with other operations using operators:
 
 ```java
 Mono<CheckoutView> checkout = cartService.load(cartId)
@@ -180,11 +180,11 @@ Mono<CheckoutView> checkout = cartService.load(cartId)
     );
 ```
 
-Trong ví dụ, kết quả tính giá được kết hợp vào dữ liệu giỏ hàng khi nó đến. Pipeline không cần giữ thread chờ response mạng. Nếu một bước upstream lỗi, lỗi được truyền xuống và cần được xử lý tại ranh giới phù hợp.
+In this example, the pricing result is combined with cart data when it arrives. The pipeline does not hold a thread waiting for the network response. If an upstream step fails, the error propagates downstream and should be handled at the appropriate boundary.
 
-## 7. Timeout và ngân sách thời gian
+## 7. Timeouts and time budgets
 
-Request-response thường có thời hạn hữu hạn. Client nên đặt timeout dựa trên mục tiêu độ trễ của ứng dụng và thời gian cần thiết cho các công đoạn downstream. Ví dụ một request có ngân sách 2 giây có thể phân bổ cho xác thực, truy vấn dữ liệu, gọi dịch vụ khác và truyền response.
+Request-response usually has a bounded deadline. The client should set a timeout based on the application's latency target and the time needed for downstream stages. For example, a request with a 2-second budget might allocate time across authentication, data queries, downstream service calls, and response transmission.
 
 ```java
 Mono<OrderView> order = requester
@@ -194,23 +194,23 @@ Mono<OrderView> order = requester
     .timeout(Duration.ofSeconds(2));
 ```
 
-`timeout` ở client giới hạn thời gian chờ của subscriber. Khi hết thời gian, pipeline phát lỗi timeout và hủy subscription upstream. Việc hủy có thể khiến thư viện gửi `CANCEL` cho stream nếu request còn hoạt động. Tuy nhiên, client timeout không chứng minh server chưa thực hiện tác động phụ. Server có thể đã commit giao dịch nhưng response bị trễ hoặc bị mất trên đường truyền.
+Client-side `timeout` limits how long the subscriber waits. When time expires, the pipeline emits a timeout error and cancels the upstream subscription. Cancellation may cause the library to send `CANCEL` for the stream if the request is still active. However, a client timeout does not prove the server did not execute side effects. The server may have already committed the transaction while the response was delayed or lost in transit.
 
-Nếu ứng dụng truyền deadline hoặc timeout budget qua metadata, cần định nghĩa rõ đơn vị, múi giờ hoặc cách biểu diễn thời điểm, chính sách giảm ngân sách qua từng hop và hành vi khi deadline đã hết. RSocket không tự áp dụng một deadline nghiệp vụ chung cho mọi request chỉ vì client gọi `.timeout(...)`.
+If the application propagates a deadline or timeout budget via metadata, clearly define the unit, timezone or timestamp representation, how the budget decreases across hops, and the behavior once the deadline expires. RSocket does not automatically enforce a shared business deadline across requests merely because the client called `.timeout(...)`.
 
-Không nên đặt timeout quá ngắn khiến request hợp lệ thường xuyên bị hủy. Cũng không nên đặt timeout quá dài khiến stream bị treo và chiếm tài nguyên. Hãy đo latency percentile, phân biệt thời gian chờ mạng với thời gian xử lý và đặt timeout theo từng route.
+Do not set timeouts so short that valid requests are frequently cancelled. Nor set them so long that streams hang and consume resources. Measure latency percentiles, distinguish network wait time from processing time, and set timeouts per route.
 
-## 8. Retry, idempotency và kết quả không chắc chắn
+## 8. Retry, idempotency, and uncertain outcomes
 
-Retry là quyết định của ứng dụng. RSocket không tự bảo đảm một lệnh chỉ được thực hiện đúng một lần. Khi client không nhận được response, có ít nhất ba khả năng:
+Retrying is an application decision. RSocket does not automatically guarantee that a command executes only once. When the client receives no response, there are at least three possibilities:
 
-1. Server chưa nhận được request.
-2. Server đã nhận nhưng chưa hoàn tất xử lý.
-3. Server đã hoàn tất và commit thay đổi, nhưng response không đến được client.
+1. The server never received the request.
+2. The server received it but has not finished processing.
+3. The server completed and committed the change, but the response did not reach the client.
 
-Nếu client gửi lại lệnh ở trường hợp thứ ba, tác động phụ có thể xảy ra lần thứ hai. Vì vậy, retry một lệnh tạo giao dịch, trừ tiền hoặc giữ chỗ cần cơ chế idempotency.
+If the client resends the command in the third case, the side effect could occur a second time. Therefore, retrying commands that create transactions, charge money, or reserve stock requires an idempotency mechanism.
 
-Một mẫu phổ biến là client tạo idempotency key duy nhất cho một ý định nghiệp vụ và gửi nó trong metadata của request. Server lưu key cùng trạng thái xử lý và kết quả đã tạo. Nếu nhận lại cùng key với cùng nội dung, server trả lại kết quả trước đó; nếu cùng key nhưng nội dung khác, server từ chối để tránh dùng lại key sai mục đích.
+A common pattern is for the client to generate a unique idempotency key for a business intent and send it in the request metadata. The server stores the key along with the processing status and the generated result. If it receives the same key with the same content again, the server returns the previous result; if it receives the same key with different content, the server rejects it to prevent key misuse.
 
 ```java
 Mono<ReservationResult> reserve(String idempotencyKey,
@@ -223,9 +223,9 @@ Mono<ReservationResult> reserve(String idempotencyKey,
 }
 ```
 
-Đây là pseudocode minh họa. Trong triển khai thật, thao tác kiểm tra key, tạo reservation và lưu kết quả phải được bảo vệ bởi transaction hoặc ràng buộc unique ở database để hai request đồng thời cùng key không thể tạo hai lần tác động phụ. Cần lưu cả hash của nội dung lệnh để phát hiện key bị tái sử dụng với payload khác.
+This is illustrative pseudocode. In a real implementation, checking the key, creating the reservation, and saving the result must be protected by a transaction or a database unique constraint so two concurrent requests with the same key cannot produce duplicate side effects. Store a hash of the command content as well to detect key reuse with a different payload.
 
-Retry chỉ nên áp dụng cho lỗi có khả năng phục hồi, giới hạn số lần thử và có backoff:
+Retries should only be applied to recoverable errors, with bounded attempts and backoff:
 
 ```java
 Mono<ReservationResult> result = sendReserveCommand(command, key)
@@ -234,25 +234,25 @@ Mono<ReservationResult> result = sendReserveCommand(command, key)
         .filter(this::isTransientFailure));
 ```
 
-Mỗi lần retry phải dùng cùng idempotency key cho cùng một ý định nghiệp vụ. Không retry validation error, lỗi phân quyền hoặc kết quả từ chối nghiệp vụ. Với thao tác không idempotent và không có cơ chế deduplication, hãy trả trạng thái không chắc chắn để client tra cứu bằng mã tham chiếu thay vì tự gửi lệnh mới.
+Every retry must use the same idempotency key for the same business intent. Do not retry validation errors, authorization errors, or business rejections. For non-idempotent operations without deduplication, return an uncertain status so the client can query by reference ID instead of sending a new command.
 
-## 9. Cancellation và vòng đời thao tác
+## 9. Cancellation and operation lifecycle
 
-Requester có thể hủy request-response nếu không còn cần kết quả, chẳng hạn người dùng rời màn hình hoặc timeout xảy ra. Hủy subscription có thể được truyền qua frame `CANCEL` đến responder. Service phía server nên hỗ trợ cancellation nếu thao tác còn có thể dừng an toàn.
+The requester can cancel a request-response if it no longer needs the result, such as when a user leaves a screen or a timeout occurs. Subscription cancellation can be propagated via a `CANCEL` frame to the responder. The server-side service should support cancellation if the operation can still be stopped safely.
 
-Cancellation không phải rollback giao dịch. Nếu lệnh đã commit trước khi nhận được cancel, server không thể giả vờ rằng thay đổi chưa xảy ra. Với truy vấn đọc, hủy thường giúp dừng truy vấn hoặc giải phóng tài nguyên. Với lệnh ghi, cần xác định điểm commit và trạng thái kết quả rõ ràng.
+Cancellation is not a transaction rollback. If a command already committed before receiving cancel, the server cannot pretend the change never happened. For read queries, cancelling usually helps stop the query or free resources. For write commands, establish clear commit points and outcome states.
 
-Một số nguyên tắc:
+Several principles:
 
-- Giải phóng tài nguyên và dừng công việc upstream khi cancellation đến mà thao tác còn có thể dừng.
-- Không bỏ qua lỗi hoặc cancellation bằng cách giữ subscription vô thời hạn.
-- Không dùng cancellation như cơ chế hoàn tác nghiệp vụ.
-- Với lệnh dài, tạo job và trả mã tham chiếu sớm; cho phép client truy vấn trạng thái riêng.
-- Ghi nhận các trạng thái `ACCEPTED`, `RUNNING`, `COMPLETED`, `FAILED` nếu nghiệp vụ cần theo dõi tiến trình.
+- Release resources and stop upstream work when cancellation arrives and the operation can still be stopped.
+- Do not ignore errors or cancellation by keeping subscriptions alive indefinitely.
+- Do not use cancellation as a business undo mechanism.
+- For long commands, create a job and return a reference ID early; let the client query status separately.
+- Record states such as `ACCEPTED`, `RUNNING`, `COMPLETED`, and `FAILED` if the business needs progress tracking.
 
-## 10. Metadata, xác thực và phân quyền
+## 10. Metadata, authentication, and authorization
 
-Request-response có thể mang metadata cùng payload đầu vào. Metadata thường chứa route, trace ID, tenant hoặc idempotency key. Trong Spring, có thể gắn metadata vào request:
+Request-response can carry metadata alongside the input payload. Metadata typically contains the route, trace ID, tenant, or idempotency key. In Spring, metadata can be attached to the request:
 
 ```java
 Mono<ReservationResult> result = requester
@@ -263,61 +263,61 @@ Mono<ReservationResult> result = requester
     .retrieveMono(ReservationResult.class);
 ```
 
-Các MIME type tùy chỉnh phải được thống nhất và đăng ký codec/metadata extractor ở cả hai phía. Metadata là dữ liệu do client gửi, vì vậy server vẫn phải xác thực principal và kiểm tra quyền đối với từng lệnh. Không được tin tenant ID hoặc role trong metadata như bằng chứng xác thực.
+Custom MIME types must be agreed upon and have codecs/metadata extractors registered on both sides. Metadata is data sent by the client, so the server must still authenticate the principal and verify permissions for each command. Never trust a tenant ID or role in metadata as proof of identity.
 
-Không ghi token, mật khẩu hoặc toàn bộ metadata nhạy cảm vào log. Dùng TLS cho TCP hoặc WebSocket khi cần bảo vệ data và metadata trên đường truyền. Giới hạn kích thước payload và metadata để tránh request quá lớn làm cạn bộ nhớ.
+Do not log tokens, passwords, or full sensitive metadata. Use TLS for TCP or WebSocket when data and metadata need protection in transit. Limit payload and metadata sizes to prevent oversized requests from exhausting memory.
 
-## 11. Xử lý lỗi và quan sát
+## 11. Error handling and observability
 
-Ở phía client, có thể phân loại lỗi theo nhóm:
+On the client side, errors can be classified by category:
 
-| Nhóm lỗi | Hành động gợi ý |
+| Error category | Recommended action |
 |---|---|
-| Validation / business rejection | Hiển thị hoặc xử lý theo mã kết quả; không retry tự động |
-| Authentication / authorization | Làm mới credential nếu chính sách cho phép hoặc từ chối thao tác |
-| Timeout | Xác định kết quả có chắc chắn không; truy vấn theo idempotency key hoặc reference ID |
-| Transport disconnect | Thử kết nối lại theo chính sách; tránh gửi lệnh ghi mới với key khác |
-| Transient downstream failure | Retry có giới hạn nếu thao tác idempotent |
-| Unexpected application error | Ghi log có correlation ID và trả lỗi an toàn |
+| Validation / business rejection | Display or handle according to result code; do not auto-retry |
+| Authentication / authorization | Refresh credentials if policy permits, or reject the operation |
+| Timeout | Determine whether outcome is certain; query by idempotency key or reference ID |
+| Transport disconnect | Reconnect per policy; avoid sending a new write command with a different key |
+| Transient downstream failure | Perform bounded retry if operation is idempotent |
+| Unexpected application error | Log with correlation ID and return a safe error |
 
-Ở phía server, log route, stream ID nếu có thể lấy an toàn, correlation ID, thời gian xử lý, kết quả và mã lỗi. Không ghi payload nhạy cảm. Các metric nên bao gồm:
+On the server side, log the route, stream ID if safely obtainable, correlation ID, processing duration, outcome, and error code. Do not log sensitive payloads. Metrics should include:
 
-- Số request theo route và trạng thái kết quả.
-- Latency p50/p95/p99 theo route.
-- Số timeout, cancellation và lỗi transport.
-- Tỷ lệ retry và số request được deduplicate bằng idempotency key.
-- Số request đang hoạt động và mức concurrency của dependency downstream.
-- Kích thước payload/metadata và lỗi giải mã.
+- Request count by route and result status.
+- Latency p50/p95/p99 by route.
+- Count of timeouts, cancellations, and transport errors.
+- Retry rate and count of requests deduplicated by idempotency key.
+- Active request count and downstream dependency concurrency level.
+- Payload/metadata sizes and decoding errors.
 
-Khi một kết nối phục vụ nhiều stream, đừng chỉ đo latency tổng của connection. Cần theo dõi từng request/route để tìm ra dependency nào làm tăng độ trễ.
+When one connection serves multiple streams, do not measure only connection-level aggregate latency. Track individual requests/routes to pinpoint which dependency is increasing latency.
 
-## 12. Kiểm thử request-response
+## 12. Testing request-response
 
-Một bộ kiểm thử nên bao gồm cả contract, lỗi và hành vi thời gian:
+A test suite should cover contracts, errors, and timing behavior:
 
-1. **Thành công:** request hợp lệ trả đúng một response payload với các trường theo contract.
-2. **Validation:** thiếu trường hoặc dữ liệu sai định dạng được xử lý đúng và không tạo tác động phụ.
-3. **Business rejection:** hết hàng hoặc không đủ quyền trả trạng thái/mã lỗi nhất quán.
-4. **Timeout:** client timeout đúng ngân sách; xác minh hành vi server và kết quả nghiệp vụ sau khi client hủy.
-5. **Cancellation:** công việc đọc bị dừng khi client hủy; lệnh ghi không bị hiểu nhầm là rollback.
-6. **Retry:** lỗi tạm thời được retry theo giới hạn; lỗi không retry không tạo tải lặp.
-7. **Idempotency:** gửi cùng key đồng thời hoặc gửi lại sau khi response bị mất không tạo hai tác động phụ.
-8. **Concurrency:** nhiều request-response chạy đồng thời trên một kết nối không trộn dữ liệu hoặc metadata.
-9. **Compatibility:** client và server ở các phiên bản contract khác nhau xử lý trường mới hoặc trường thiếu đúng quy tắc.
+1. **Success:** A valid request returns exactly one response payload with fields matching the contract.
+2. **Validation:** Missing fields or malformed data are handled properly without creating side effects.
+3. **Business rejection:** Out-of-stock or insufficient permissions return consistent status/error codes.
+4. **Timeout:** The client times out within budget; verify server behavior and business state after the client cancels.
+5. **Cancellation:** Read work stops when the client cancels; write commands are not mistakenly assumed rolled back.
+6. **Retry:** Transient errors are retried within limits; non-retryable errors do not generate repeat load.
+7. **Idempotency:** Concurrent requests with the same key or resending after a lost response does not create duplicate side effects.
+8. **Concurrency:** Multiple request-response calls running concurrently on one connection do not mix data or metadata.
+9. **Compatibility:** Clients and servers on different contract versions handle new or missing fields according to rules.
 
-`StepVerifier` có thể kiểm tra `Mono` phát một giá trị, hoàn tất, phát lỗi hoặc bị hủy. Kiểm thử tích hợp RSocket nên chạy requester và responder thật qua transport đã chọn, vì unit test service không xác minh được routing, serialization, metadata và vòng đời stream.
+`StepVerifier` can test a `Mono` emitting a value, completing, emitting an error, or being cancelled. RSocket integration tests should run a real requester and responder over the chosen transport, because service unit tests do not verify routing, serialization, metadata, and stream lifecycle.
 
-## 13. Quy tắc thiết kế thực tế
+## 13. Practical design rules
 
-1. Chọn request-response cho thao tác có một yêu cầu và một kết quả hữu hạn.
-2. Định nghĩa response để phân biệt thành công, từ chối nghiệp vụ và lỗi kỹ thuật.
-3. Với lệnh ghi, làm rõ response xác nhận accepted hay committed.
-4. Đặt timeout theo ngân sách độ trễ; hiểu rằng timeout phía client không chứng minh server chưa commit.
-5. Dùng idempotency key và lưu kết quả để retry an toàn cho thao tác có tác động phụ.
-6. Hủy subscription khi không cần kết quả, nhưng không coi cancellation là rollback.
-7. Giữ đường xử lý non-blocking; cô lập API blocking nếu chưa thể thay thế.
-8. Dùng request metadata cho trace, tenant và idempotency; xác thực và ủy quyền ở phía server.
-9. Theo dõi latency, timeout, cancellation, retry và kết quả deduplication theo route.
-10. Chuyển sang mô hình job hoặc streaming nếu công việc kéo dài hoặc cần nhiều cập nhật tiến độ.
+1. Choose request-response for operations with one request and one bounded result.
+2. Define responses to distinguish success, business rejection, and technical errors.
+3. For write commands, clarify whether the response confirms accepted or committed.
+4. Set timeouts based on the latency budget; understand that a client-side timeout does not prove the server has not committed.
+5. Use an idempotency key and persist results for safe retries on operations with side effects.
+6. Cancel subscriptions when results are no longer needed, but do not treat cancellation as rollback.
+7. Keep processing paths non-blocking; isolate blocking APIs if they cannot yet be replaced.
+8. Use request metadata for trace, tenant, and idempotency; authenticate and authorize on the server side.
+9. Monitor latency, timeouts, cancellations, retries, and deduplication results per route.
+10. Switch to a job or streaming model if work is long-running or requires multiple progress updates.
 
-Request-response là lựa chọn rõ ràng cho truy vấn và lệnh cần xác nhận kết quả. Khi contract nói rõ ý nghĩa response, timeout và lỗi được xử lý theo từng tầng, còn thao tác ghi có idempotency, client có thể nhận kết quả tin cậy mà không cần chặn thread. Đây là nền tảng hữu ích cho các API realtime như kiểm tra trạng thái, tính toán, giữ chỗ và xác nhận lệnh trong hệ thống RSocket.
+Request-response is a clear choice for queries and commands requiring result confirmation. When the contract clearly states what the response means, timeouts and errors are handled per layer, and write operations are idempotent, clients can obtain reliable results without blocking threads. This provides a solid foundation for realtime APIs such as status checks, calculations, reservations, and command confirmations in RSocket systems.

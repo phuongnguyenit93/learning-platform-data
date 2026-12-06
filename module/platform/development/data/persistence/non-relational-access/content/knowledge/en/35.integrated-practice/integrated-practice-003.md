@@ -1,52 +1,52 @@
-# Xây dựng adapter Java với client dùng chung và cấu hình theo môi trường
+# Building Java Adapters with Shared Clients and Environment-Based Configuration
 
-Trong bài thực hành này, bạn tổ chức lớp truy cập NoSQL sao cho ứng dụng Java tái sử dụng client đúng vòng đời, thay cấu hình theo môi trường và giữ chi tiết driver bên trong adapter. MongoDB, Redis, Cassandra và Neo4j có mô hình dữ liệu khác nhau; mục tiêu là thống nhất cách tổ chức mã và quản lý tài nguyên mà vẫn giữ rõ ngữ nghĩa của từng hệ lưu trữ.
+In this lab, you structure the NoSQL access layer so a Java application reuses clients with proper lifecycles, swaps configuration by environment, and keeps driver details encapsulated inside adapters. MongoDB, Redis, Cassandra, and Neo4j have different data models; the goal is to unify code organization and resource management while preserving each store's semantics.
 
-Sản phẩm cần đạt gồm một cổng truy cập theo nhu cầu nghiệp vụ, adapter tương ứng, nơi khởi tạo client tập trung, cấu hình có kiểm tra hợp lệ và quy trình đóng tài nguyên rõ ràng. Các ví dụ sử dụng API đồng bộ và cú pháp Java 17; import được lược bớt. Khi đưa vào dự án, cần chốt dependency và phiên bản driver tương thích với server của môi trường triển khai.
+Deliverables include a business-oriented access port, corresponding adapters, centralized client initialization, validated configuration, and a clean resource shutdown sequence. Examples use synchronous APIs and Java 17 syntax; imports are omitted. When integrating into a project, pin dependency and driver versions compatible with the target server environment.
 
-## 1. Tình huống và phạm vi thực hành
+## 1. Scenario and Lab Scope
 
-Giả sử một dịch vụ cần đọc thông tin khóa học theo mã. Dữ liệu trả về gồm mã khóa học, tiêu đề và cấp độ. Môi trường phát triển có thể dùng một deployment nhỏ, còn môi trường kiểm thử và vận hành có topology, thông tin xác thực, TLS và giới hạn tài nguyên riêng.
+Suppose a service needs to read course information by ID. Returned data includes course ID, title, and level. Development environments may use a small deployment, while test and production environments have distinct topologies, credentials, TLS settings, and resource limits.
 
-Một cách triển khai dễ gặp là mỗi phương thức repository tự tạo client:
+A common anti-pattern creates a new client in every repository method:
 
 ```java
-// Cách tổ chức cần thay thế.
+// Structure to replace.
 public CourseView findCourse(String id) {
     try (MongoClient client = MongoClients.create(System.getenv("MONGO_URI"))) {
-        // Truy vấn và ánh xạ kết quả.
+        // Query and map results.
         return loadCourse(client, id);
     }
 }
 ```
 
-Đoạn mã có đóng tài nguyên, nhưng tạo lại client ở mỗi lần gọi. Với driver có pool, khám phá topology hoặc luồng nền, điều này lặp lại chi phí khởi tạo, làm tăng số kết nối và khiến hành vi dưới tải khác xa một thiết kế tái sử dụng client. Đọc cấu hình ngay trong repository cũng làm khó việc kiểm thử và kiểm soát cấu hình thực tế.
+This snippet closes the resource, yet recreates the client on every call. For drivers with connection pools, topology discovery, or background threads, this repeats initialization cost, inflates connection counts, and makes load behavior diverge sharply from a shared-client design. Reading config directly inside repositories also hinders testing and effective config governance.
 
-Thiết kế sau tách ba trách nhiệm:
+The target design separates three responsibilities:
 
 ```text
-Môi trường triển khai
+Deployment environment
         |
         v
-Đọc và kiểm tra cấu hình
+Read and validate configuration
         |
         v
-Composition root: tạo client, kiểm tra kết nối, tạo adapter
+Composition root: create client, check connectivity, build adapter
         |
         v
-Service nghiệp vụ --> CatalogReader --> Adapter --> Client/driver --> NoSQL
+Business service --> CatalogReader --> Adapter --> Client/driver --> NoSQL
         |
         v
-Khi ứng dụng dừng: ngừng nhận việc, chờ việc đang chạy, đóng tài nguyên
+On shutdown: stop accepting work, drain in-flight work, close resources
 ```
 
-Composition root là nơi lắp ráp ứng dụng, chẳng hạn hàm `main` hoặc các bean cấu hình của framework. Đây là nơi quyết định adapter nào được sử dụng và ai chịu trách nhiệm đóng client.
+The composition root is where the application is wired together, such as `main` or framework configuration beans. It decides which adapter is used and who owns closing the client.
 
-## 2. Định nghĩa cổng theo nhu cầu nghiệp vụ
+## 2. Defining Ports Around Business Needs
 
-Không nên bắt đầu bằng một interface có các phương thức như `execute(String query)` hoặc `Object get(String key)`. Chúng đẩy chi tiết driver lên service, làm mất kiểu dữ liệu và không nói rõ hợp đồng sử dụng.
+Do not start with an interface exposing `execute(String query)` or `Object get(String key)`. Those leak driver details upward into services, lose type safety, and obscure usage contracts.
 
-Với tình huống này, cổng có thể nhỏ:
+For this scenario, the port can be small:
 
 ```java
 public record CourseView(String id, String title, String level) {
@@ -64,60 +64,60 @@ public interface CatalogReader {
 }
 ```
 
-Hợp đồng cần ghi rõ:
+The contract must state clearly:
 
-- `courseId` phải khác rỗng; service hoặc adapter kiểm tra tại ranh giới đã chọn.
-- `Optional.empty()` chỉ có nghĩa không tìm thấy khóa học theo điều kiện đọc hiện tại.
-- Lỗi kết nối, timeout, sai quyền và dữ liệu không hợp lệ không được biến thành `Optional.empty()`.
-- Phương thức không tự cam kết đọc mới nhất trên toàn cụm. Mức nhất quán phụ thuộc cấu hình và cơ chế đọc được chọn.
+- `courseId` must be non-blank; the service or adapter validates at the chosen boundary.
+- `Optional.empty()` only means no course was found under current read conditions.
+- Connection failures, timeouts, authorization errors, and corrupt data must never be turned into `Optional.empty()`.
+- The method does not inherently promise cluster-wide latest reads. Consistency depends on the chosen configuration and read path.
 
-Cổng này phục vụ một thao tác đọc có nghĩa giống nhau trong bài tập. Nó không chứng minh bốn hệ quản trị có thể thay thế nhau cho mọi truy vấn, giao dịch hoặc yêu cầu nhất quán. Ví dụ, truy vấn đường đi đồ thị và truy vấn theo partition key của Cassandra cần được thiết kế theo mô hình riêng khi nghiệp vụ sử dụng chúng.
+This port serves one read operation with matching meaning across the exercise. It does not imply the four engines are interchangeable for arbitrary queries, transactions, or consistency guarantees. For instance, graph path queries and Cassandra partition-key queries must be modeled per their semantics when business features use them.
 
-## 3. Xác định đối tượng nào được dùng chung
+## 3. Identifying Which Objects Are Shared
 
-“Dùng chung client” không có nghĩa mọi đối tượng lấy từ client đều được chia sẻ giữa các luồng.
+"Sharing a client" does not mean every object obtained from the client can be shared across threads.
 
-| Hệ lưu trữ và thư viện minh họa | Đối tượng thường được tái sử dụng | Đối tượng hoặc tình huống cần phạm vi riêng |
+| Store and illustrative library | Objects typically reused | Objects or cases needing dedicated scope |
 |---|---|---|
-| MongoDB Java sync driver | `MongoClient`; các handle database/collection | `ClientSession`, trạng thái giao dịch và cursor đang duyệt |
-| Redis với Lettuce | `RedisClient`; kết nối dùng cho lệnh thông thường theo thiết kế của thư viện | Kết nối cho thao tác blocking, Pub/Sub hoặc chuỗi lệnh có trạng thái như transaction cần được thiết kế riêng |
-| Cassandra Java driver | `CqlSession`, `PreparedStatement` | Builder có thể thay đổi trạng thái; dữ liệu kết quả và trạng thái theo request |
-| Neo4j Java driver | `Driver` | `Session`, transaction và kết quả chưa tiêu thụ thuộc phạm vi đơn vị công việc |
+| MongoDB Java sync driver | `MongoClient`; database/collection handles | `ClientSession`, transaction state, and open cursors |
+| Redis with Lettuce | `RedisClient`; connection for normal commands per library design | Connections for blocking commands, Pub/Sub, or stateful sequences like transactions require separate handling |
+| Cassandra Java driver | `CqlSession`, `PreparedStatement` | Mutable builders; result sets and per-request state |
+| Neo4j Java driver | `Driver` | `Session`, transactions, and unconsumed results scoped to a unit of work |
 
-Với Lettuce, chia sẻ một kết nối cho các lệnh thông thường không có nghĩa mọi kiểu sử dụng đều an toàn về ngữ nghĩa. Ví dụ, một lệnh blocking có thể giữ đường xử lý trên kết nối; một chuỗi `MULTI`/`EXEC` cũng không nên xen lẫn tùy ý với yêu cầu khác. Không cần thêm connection pool chỉ vì đã dùng Redis; hãy chọn mô hình kết nối dựa trên loại lệnh và đo tải thực tế.
+With Lettuce, sharing a connection for standard commands does not mean all usage patterns are semantically safe. For example, a blocking command can stall the pipeline on that connection; a `MULTI`/`EXEC` sequence must not interleave arbitrarily with unrelated requests. You do not need a connection pool merely because Redis is used; pick the connection model based on command types and load measurements.
 
-“Một client dùng chung” thường có nghĩa một đối tượng cho một cấu hình đích tương ứng trong một tiến trình ứng dụng. Nếu ứng dụng truy cập hai cụm độc lập hoặc dùng hai danh tính khác nhau, có thể cần hai client. Tránh tạo một singleton toàn cục che giấu việc chúng thực sự khác đích, khác quyền hoặc khác cấu hình.
+"One shared client" usually means one instance per target configuration within an application process. If the application accesses two independent clusters or uses two distinct identities, two clients may be needed. Avoid global singletons that hide differing targets, permissions, or configurations.
 
-## 4. Thiết kế cấu hình theo môi trường
+## 4. Designing Environment-Based Configuration
 
-### 4.1. Tách cấu hình triển khai khỏi logic truy cập
+### 4.1. Separating Deployment Config from Access Logic
 
-Một tập biến minh họa:
+An illustrative set of variables:
 
-| Biến | Ý nghĩa | Ví dụ hoặc lưu ý |
+| Variable | Meaning | Examples or notes |
 |---|---|---|
-| `APP_ENV` | Tên môi trường | `dev`, `test`, `staging`, `prod` |
-| `DATA_BACKEND` | Adapter được chọn | `mongodb`, `redis`, `cassandra`, `neo4j` |
-| `MONGO_URI` | URI MongoDB | Có thể chứa thông tin nhạy cảm; không ghi nguyên văn vào log |
-| `MONGO_DATABASE` | Database sử dụng | Tên được cấp quyền rõ ràng |
-| `MONGO_POOL_MAX` | Giới hạn pool MongoDB | Số nguyên dương, tính cùng số instance ứng dụng |
-| `MONGO_CONNECT_TIMEOUT_MS` | Timeout thiết lập kết nối | Khác timeout lựa chọn máy chủ |
-| `MONGO_SELECTION_TIMEOUT_MS` | Timeout lựa chọn máy chủ | Cần phù hợp với ngân sách request |
-| `REDIS_URI` | Địa chỉ Redis cho chế độ được chọn | URI standalone không tự biến thành cấu hình Cluster |
-| `REDIS_MODE` | Topology Redis | Phân biệt standalone, Sentinel và Cluster |
-| `REDIS_COMMAND_TIMEOUT_MS` | Timeout lệnh theo cấu hình client | Không chứng minh lệnh hết timeout là chưa thực thi |
-| `CASSANDRA_CONTACT_POINTS` | Điểm liên hệ ban đầu | Danh sách địa chỉ có định dạng được quy định rõ |
-| `CASSANDRA_LOCAL_DC` | Datacenter cục bộ của client | Phải khớp topology thực tế |
-| `CASSANDRA_KEYSPACE` | Keyspace sử dụng | Tạo schema qua quy trình riêng |
-| `NEO4J_URI` | URI và chế độ định tuyến | Phù hợp topology và TLS |
-| `NEO4J_DATABASE` | Database Neo4j | Chọn rõ khi deployment có nhiều database |
-| Biến xác thực hoặc secret reference | Danh tính truy cập | Lấy từ cơ chế quản lý secret của môi trường |
+| `APP_ENV` | Environment name | `dev`, `test`, `staging`, `prod` |
+| `DATA_BACKEND` | Selected adapter | `mongodb`, `redis`, `cassandra`, `neo4j` |
+| `MONGO_URI` | MongoDB URI | May contain sensitive credentials; never log verbatim |
+| `MONGO_DATABASE` | Target database | Explicitly authorized name |
+| `MONGO_POOL_MAX` | MongoDB pool limit | Positive integer, sized alongside app instance count |
+| `MONGO_CONNECT_TIMEOUT_MS` | Connection establish timeout | Distinct from server selection timeout |
+| `MONGO_SELECTION_TIMEOUT_MS` | Server selection timeout | Must fit inside request latency budget |
+| `REDIS_URI` | Redis address for chosen mode | Standalone URI does not magically configure Cluster |
+| `REDIS_MODE` | Redis topology | Distinguish standalone, Sentinel, and Cluster |
+| `REDIS_COMMAND_TIMEOUT_MS` | Client-configured command timeout | Does not prove a timed-out command never executed |
+| `CASSANDRA_CONTACT_POINTS` | Initial contact points | Address list with well-defined format |
+| `CASSANDRA_LOCAL_DC` | Client local datacenter | Must match actual topology |
+| `CASSANDRA_KEYSPACE` | Target keyspace | Create schemas via separate migration process |
+| `NEO4J_URI` | URI and routing mode | Matches topology and TLS |
+| `NEO4J_DATABASE` | Neo4j database | Explicitly set in multi-database deployments |
+| Auth variables or secret references | Access identity | Retrieved via environment secret management |
 
-Không ép tất cả driver dùng một biến `POOL_SIZE` hoặc một biến `TIMEOUT_MS` rồi gán máy móc. Mỗi driver quản lý kết nối và timeout khác nhau. Cấu hình chung chỉ nên chứa phần thực sự chung, còn phần riêng giữ trong cấu hình của từng backend.
+Do not force all drivers onto a single `POOL_SIZE` or `TIMEOUT_MS` variable and apply them mechanically. Each driver manages connections and timeouts differently. Shared config should hold only genuinely shared settings, keeping backend-specific settings separate.
 
-Chỉ đọc và kiểm tra nhóm biến của backend được chọn. Một dịch vụ chạy MongoDB không cần có mật khẩu Neo4j để khởi động. Ngược lại, khi chọn Neo4j, thiếu thông tin bắt buộc phải làm khởi động thất bại rõ ràng.
+Only read and validate variables for the selected backend. A service running MongoDB does not need a Neo4j password to boot. Conversely, when Neo4j is selected, missing required config must fail startup explicitly.
 
-### 4.2. Ví dụ bộ đọc cấu hình cho MongoDB
+### 4.2. Example MongoDB Config Reader
 
 ```java
 record MongoConfig(
@@ -127,7 +127,7 @@ record MongoConfig(
         int connectTimeoutMs,
         int selectionTimeoutMs) {
 
-    // Record mặc định sinh toString(); phải tránh làm lộ URI nhạy cảm.
+    // Default record toString() would expose sensitive URI details.
     @Override
     public String toString() {
         return "MongoConfig[uri=<redacted>, database=" + database
@@ -155,7 +155,7 @@ final class EnvConfig {
             }
             return value;
         } catch (NumberFormatException invalid) {
-            // Không đưa giá trị gốc vào thông báo lỗi cấu hình.
+            // Do not include raw value in configuration error messages.
             throw new IllegalArgumentException(
                     "Configuration must be a positive integer: " + name);
         }
@@ -172,19 +172,19 @@ final class EnvConfig {
 }
 ```
 
-Đây là kiểm tra cấu hình cơ bản. Dự án thực tế cần thêm kiểm tra giá trị môi trường, backend hợp lệ, giới hạn phù hợp hạ tầng, định dạng URI và quan hệ giữa các timeout. Không đặt một giới hạn số học tùy ý rồi coi đó là cấu hình vận hành tối ưu.
+This is baseline validation. Real projects need checks for valid environment names, supported backends, infrastructure bounds, URI syntax, and relationships between timeouts. Do not pick arbitrary numeric bounds and assume they are optimal operational settings.
 
-Tên môi trường không nên tự đổi ngữ nghĩa nghiệp vụ. Chẳng hạn, không để `prod` âm thầm dùng retry khác nhưng không có quan sát, hoặc `test` bỏ hoàn toàn kiểm tra quyền/TLS mà sau đó vẫn kết luận đã xác minh cấu hình vận hành. Các khác biệt có chủ đích cần được khai báo và kiểm thử.
+Environment names must not silently alter business semantics. For instance, do not let `prod` silently apply different unmonitored retries, or let `test` skip all auth/TLS checks and then claim operational config has been verified. Intentional differences must be declared and tested.
 
-### 4.3. Không ghi secret cùng cấu hình thông thường
+### 4.3. Never Log Secrets Alongside Regular Config
 
-URI, mật khẩu và token có thể xuất hiện qua `toString`, thông báo ngoại lệ, log debug hoặc endpoint hiển thị cấu hình. Redact ở lớp cấu hình là một bước, nhưng vẫn phải kiểm tra đường log của driver và cơ chế báo lỗi.
+URIs, passwords, and tokens can leak through `toString`, exception messages, debug logs, or config endpoints. Redacting at the config layer is one step, yet driver logs and error handlers must also be checked.
 
-Không commit mật khẩu mẫu đang có hiệu lực. Ví dụ cấu hình nên dùng placeholder hoặc tên secret. Trong bài tập, có thể cấp biến môi trường tại tiến trình chạy; trong triển khai thực tế, dùng cơ chế secret phù hợp nền tảng. Việc xoay vòng secret cũng cần được thiết kế: không phải mọi client tự nạp lại thông tin xác thực khi biến môi trường thay đổi.
+Never commit live sample passwords. Config examples should use placeholders or secret names. In labs, environment variables can be injected at process startup; in production, use the platform's secret manager. Secret rotation must also be designed: not all clients reload credentials automatically when environment variables change.
 
-## 5. Adapter MongoDB: nhận collection, không tự tạo client
+## 5. MongoDB Adapter: Accept a Collection, Never Create the Client
 
-Tổ chức document cho bài tập:
+Document structure for the exercise:
 
 ```json
 {
@@ -194,7 +194,7 @@ Tổ chức document cho bài tập:
 }
 ```
 
-Adapter nhận handle đã được tạo ở bên ngoài:
+The adapter receives an externally created handle:
 
 ```java
 final class MongoCatalogReader implements CatalogReader {
@@ -225,13 +225,13 @@ final class MongoCatalogReader implements CatalogReader {
 }
 ```
 
-Adapter không đọc `System.getenv`, không tạo `MongoClient` và không đóng client sau một lượt đọc. Nếu dữ liệu có trường sai kiểu hoặc thiếu trường bắt buộc, lỗi cần được phát hiện; không biến một document hỏng thành khóa học không tồn tại.
+The adapter does not read `System.getenv`, create `MongoClient`, or close the client after a read. If data has wrong field types or missing required fields, errors must surface; do not turn corrupt documents into non-existent courses.
 
-Read concern, read preference và giới hạn thời gian thao tác cần được chọn theo hợp đồng của dịch vụ. Việc dùng một collection handle chung không tự chọn giúp bạn mức nhất quán đúng.
+Read concern, read preference, and operation timeouts must be chosen per the service contract. Reusing a shared collection handle does not automatically select the right consistency level for you.
 
-## 6. Khởi tạo một lần và quy định chủ sở hữu tài nguyên
+## 6. Initialize Once and Define Resource Ownership
 
-Một đối tượng runtime có thể gom adapter và hành động đóng tương ứng:
+A runtime wrapper can bundle the adapter with its corresponding close action:
 
 ```java
 final class CatalogRuntime implements AutoCloseable {
@@ -254,7 +254,7 @@ final class CatalogRuntime implements AutoCloseable {
 }
 ```
 
-Ví dụ factory MongoDB:
+MongoDB factory example:
 
 ```java
 static CatalogRuntime openMongo(MongoConfig cfg) {
@@ -287,15 +287,15 @@ static CatalogRuntime openMongo(MongoConfig cfg) {
 }
 ```
 
-Thứ tự builder ở đây có chủ đích: đọc URI trước rồi đặt các giá trị có quy định riêng từ cấu hình ứng dụng. Nếu cùng một tùy chọn xuất hiện trong cả URI và mã, cần biết nguồn nào thắng và chỉ duy trì một chính sách rõ ràng. Không để mỗi adapter áp dụng một thứ tự khác nhau.
+The builder order here is intentional: parse the URI first, then apply explicit values from application config. If the same option appears in both URI and code, know which wins and enforce one clear policy. Do not let each adapter apply a different precedence order.
 
-Lệnh `ping` giúp phát hiện một số lỗi kết nối và xác thực ngay khi khởi động; nó không chứng minh collection tồn tại, tài khoản có đủ quyền nghiệp vụ, chỉ mục đúng hoặc truy vấn đạt yêu cầu hiệu năng. Các kiểm tra đó có phạm vi riêng.
+`ping` catches some connectivity and authentication errors at startup; it does not prove the target collection exists, the account holds business permissions, indexes are right, or queries meet performance requirements. Those checks belong to their own scopes.
 
-Đường khởi tạo thất bại cũng phải đóng tài nguyên đã mở. Trong ví dụ, nếu `ping` lỗi, client vẫn được đóng trước khi lỗi được đẩy lên. Lỗi khi đóng được gắn thêm thay vì thay mất nguyên nhân khởi tạo ban đầu.
+Failure paths during initialization must also close already opened resources. In this example, if `ping` fails, the client closes before the exception propagates. Close failures are attached as suppressed rather than masking the original startup cause.
 
-### 6.1. Dùng runtime trong ứng dụng
+### 6.1. Using the Runtime in the Application
 
-Với chương trình dòng lệnh ngắn, phạm vi dùng có thể là:
+For short-lived CLI programs, the scope can be:
 
 ```java
 public static void main(String[] args) throws Exception {
@@ -304,21 +304,21 @@ public static void main(String[] args) throws Exception {
 
     try (CatalogRuntime runtime = openMongo(config)) {
         Optional<CourseView> course = runtime.reader().findById("java-nosql-01");
-        // Chỉ hiển thị dữ liệu nghiệp vụ đã được phép hiển thị.
+        // Only display business data authorized for output.
         course.ifPresent(view -> System.out.println(view.title()));
     }
 }
 ```
 
-Đây là ví dụ chạy tác vụ ngắn. Với web server, runtime phải sống suốt vòng đời server. Không đặt nó trong một khối `try` kết thúc ngay sau khi gọi một hàm khởi động bất đồng bộ, vì client sẽ bị đóng trong khi server vẫn nhận request.
+This is a short-lived task example. For web servers, the runtime must live as long as the server itself. Do not put it in a `try` block that exits immediately after starting an async server, or the client will close while the server still accepts requests.
 
-Khi dùng framework quản lý dependency, tạo client ở phạm vi singleton phù hợp, inject vào adapter và cấu hình hàm hủy của bean. Chọn một chủ sở hữu chịu trách nhiệm đóng; tránh vừa đăng ký hook thủ công vừa để nhiều bean tùy ý đóng cùng tài nguyên.
+When using a dependency injection framework, create the client in an appropriate singleton scope, inject it into adapters, and configure bean destruction. Pick a single owner responsible for closing; avoid registering manual shutdown hooks while also letting multiple beans close the same resource independently.
 
-Thứ tự dừng nên là: ngừng nhận việc mới, chờ hoặc kết thúc có kiểm soát các tác vụ đang chạy trong ngân sách cho phép, rồi đóng session/kết nối/client. Đóng client trước khiến các request đang xử lý thất bại khó phân biệt với sự cố database.
+Shutdown order should be: stop accepting new work, wait for or gracefully finish in-flight work within budget, then close sessions/connections/clients. Closing clients prematurely causes in-flight request failures that are hard to distinguish from database outages.
 
-## 7. Chuyển mô hình sang Redis mà vẫn giữ đúng vòng đời
+## 7. Switching to Redis While Preserving Proper Lifecycle
 
-Với bài tập, mỗi khóa học được biểu diễn bằng một Redis hash:
+For the exercise, each course is represented as a Redis hash:
 
 ```text
 key: catalog:course:java-nosql-01
@@ -327,7 +327,7 @@ fields:
   level = intermediate
 ```
 
-Adapter minh họa cho lệnh thông thường trên một `StatefulRedisConnection<String, String>` của Lettuce:
+Illustrative adapter for normal commands over a Lettuce `StatefulRedisConnection<String, String>`:
 
 ```java
 final class RedisCatalogReader implements CatalogReader {
@@ -354,17 +354,17 @@ final class RedisCatalogReader implements CatalogReader {
 }
 ```
 
-Trong schema này, hash hợp lệ luôn có trường bắt buộc. Nếu có dữ liệu nhưng thiếu trường, việc tạo `CourseView` sẽ báo lỗi dữ liệu. Nếu cần phân biệt khóa không tồn tại với một trạng thái nghiệp vụ khác, phải thiết kế schema và hợp đồng tương ứng.
+In this schema, valid hashes always have all required fields. If data exists but lacks fields, constructing `CourseView` triggers a data error. If distinguishing missing keys from another business state is needed, design the schema and contract accordingly.
 
-Composition root tạo `RedisClient`, cấu hình timeout, mở kết nối rồi inject kết nối vào adapter. Khi dừng, đóng kết nối trước rồi shutdown client. Nếu ứng dụng cung cấp `ClientResources` dùng chung từ bên ngoài, cần chỉ rõ ai sở hữu và shutdown tài nguyên đó; không mặc định mọi client đều được quyền đóng nó.
+The composition root creates `RedisClient`, sets timeouts, opens the connection, and injects the connection into the adapter. On shutdown, close the connection first, then shut down the client. If externally shared `ClientResources` are supplied, define clearly who owns and shuts them down; do not assume every client has permission to shut them down.
 
-Factory standalone không được dùng lại mù quáng cho Redis Cluster. Cluster dùng client và cấu hình topology tương ứng; Sentinel cũng cần cấu hình khám phá primary theo mô hình của nó. Nếu `REDIS_MODE` chưa được hỗ trợ trong bài triển khai, factory phải từ chối chế độ đó thay vì lặng lẽ kết nối trực tiếp một nút.
+A standalone factory must never be blindly reused for Redis Cluster. Cluster requires its own client and topology configuration; Sentinel likewise needs primary discovery configured for its model. If `REDIS_MODE` is not yet supported in the implementation, the factory must reject it rather than silently connecting directly to a single node.
 
-Một kết nối thông thường dùng chung cần được kiểm thử dưới tải và giới hạn hàng đợi. Nếu bổ sung thao tác blocking, Pub/Sub hoặc transaction nhiều lệnh, hãy cấp tài nguyên phù hợp và kiểm soát phạm vi riêng cho chúng.
+Shared normal connections must be tested under load and queue limits. If adding blocking operations, Pub/Sub, or multi-command transactions, provision suitable resources and scope them separately.
 
-## 8. Cassandra: dùng chung session và chuẩn bị câu lệnh một lần
+## 8. Cassandra: Reuse Session and Prepare Statements Once
 
-Schema minh họa dùng `course_id` làm partition key:
+Illustrative schema using `course_id` as partition key:
 
 ```cql
 CREATE TABLE course_catalog (
@@ -374,7 +374,7 @@ CREATE TABLE course_catalog (
 );
 ```
 
-Keyspace và chính sách replication thuộc quy trình schema/deployment. Không để mọi instance ứng dụng tự tạo hoặc sửa schema lúc khởi động thông thường.
+Keyspace and replication settings belong to schema/deployment workflows. Never let every application instance create or alter schemas during normal startup.
 
 ```java
 final class CassandraCatalogReader implements CatalogReader {
@@ -406,15 +406,15 @@ final class CassandraCatalogReader implements CatalogReader {
 }
 ```
 
-Với dòng API driver Cassandra dùng trong ví dụ, `CqlSession` là đối tượng dùng chung; các prepared statement cũng có thể tái sử dụng. Mỗi lời gọi tạo bound statement chứa tham số riêng. Không chia sẻ một builder có thể thay đổi rồi đặt tham số từ nhiều request.
+With the Cassandra driver API shown here, `CqlSession` is shared; prepared statements are also reusable. Each call creates a bound statement holding its own parameters. Never share a mutable builder and mutate parameters across concurrent requests.
 
-Composition root chịu trách nhiệm thiết lập contact points, local datacenter, keyspace, TLS, xác thực và cấu hình driver. Session phải được đóng khi ứng dụng dừng. Nếu session mở thành công nhưng việc tạo adapter hoặc prepare thất bại, factory cần đóng session đó.
+The composition root configures contact points, local datacenter, keyspace, TLS, authentication, and driver settings. Sessions must close on application shutdown. If opening the session succeeds but adapter creation or statement preparation fails, the factory must close that session.
 
-Consistency level và timeout truy vấn nên được đặt trong chính sách hoặc execution profile rõ ràng. Không hạ consistency level chỉ vì chuyển sang môi trường kiểm thử rồi dùng kết quả đó để đánh giá hành vi vận hành. Một truy vấn theo partition key chạy đúng ở replication factor bằng một chưa kiểm chứng hành vi quorum của cụm nhiều replica.
+Consistency levels and query timeouts should be placed in explicit policies or execution profiles. Never lower consistency levels in test environments and then treat those results as evidence of production behavior. A partition-key query passing at replication factor 1 does not verify quorum behavior on a multi-replica cluster.
 
-## 9. Neo4j: dùng chung driver, tạo session theo công việc
+## 9. Neo4j: Share Driver, Scope Sessions per Unit of Work
 
-Mô hình đồ thị của bài tập có node `Course` với các thuộc tính `courseId`, `title`, `level`. Schema cần bảo đảm `courseId` duy nhất theo cơ chế constraint phù hợp deployment, để truy vấn theo mã có đúng ngữ nghĩa một khóa học.
+The exercise graph model has `Course` nodes with properties `courseId`, `title`, and `level`. Schema constraints must enforce `courseId` uniqueness per the deployment so ID lookups maintain single-course semantics.
 
 ```java
 final class Neo4jCatalogReader implements CatalogReader {
@@ -462,108 +462,108 @@ final class Neo4jCatalogReader implements CatalogReader {
 }
 ```
 
-Driver được dùng chung, còn session ở phạm vi phương thức và được đóng bằng `try-with-resources`. Kết quả được ánh xạ thành dữ liệu Java ngay trong callback; không trả `Result` hoặc transaction ra ngoài sau khi session đã đóng. `single()` cũng giúp phát hiện kết quả nhiều hơn một dòng thay vì âm thầm lấy dòng đầu khi dữ liệu vi phạm hợp đồng.
+The driver is shared, while sessions are method-scoped and closed via `try-with-resources`. Results are mapped to Java objects inside the callback; never return `Result` or transactions outside after the session closes. `single()` also catches multiple-row anomalies instead of silently taking the first row when data violates the contract.
 
-Composition root tạo `Driver` với URI và thông tin xác thực phù hợp, có thể dùng `verifyConnectivity()` để kiểm tra kết nối ban đầu, rồi đóng driver khi dừng. Kiểm tra kết nối này không thay thế kiểm tra quyền với database đích, constraint hoặc truy vấn nghiệp vụ.
+The composition root creates `Driver` with appropriate URI and credentials, optionally calls `verifyConnectivity()` for an initial check, and closes the driver on shutdown. Connectivity verification does not replace checking permissions on the target database, constraints, or business queries.
 
-URI cần phản ánh topology: dạng có định tuyến và dạng kết nối trực tiếp có hành vi khác nhau. Khi nghiệp vụ cần đọc theo quan hệ nhân quả sau ghi giữa các session, bổ sung quản lý bookmark theo hợp đồng. Một driver dùng chung không tự biến mọi session thành cùng một phiên nhân quả.
+URIs must reflect topology: routed schemes and direct connections behave differently. When business logic needs causal read-after-write across sessions, add bookmark management per contract. Sharing a single driver does not automatically place all sessions into the same causal chain.
 
-## 10. Factory chỉ khởi tạo backend được chọn
+## 10. Factory Initializes Only the Selected Backend
 
-Một composition root có thể chọn adapter theo giá trị đã được chuẩn hóa và kiểm tra:
+A composition root can select an adapter from a normalized and validated setting:
 
 ```text
-DATA_BACKEND=mongodb   -> đọc MongoConfig     -> mở MongoClient
-DATA_BACKEND=redis     -> đọc RedisConfig     -> mở đúng loại Redis client
-DATA_BACKEND=cassandra -> đọc CassandraConfig -> mở CqlSession
-DATA_BACKEND=neo4j     -> đọc Neo4jConfig     -> mở Driver
-giá trị khác          -> báo lỗi cấu hình và không khởi động
+DATA_BACKEND=mongodb   -> read MongoConfig     -> open MongoClient
+DATA_BACKEND=redis     -> read RedisConfig     -> open proper Redis client
+DATA_BACKEND=cassandra -> read CassandraConfig -> open CqlSession
+DATA_BACKEND=neo4j     -> read Neo4jConfig     -> open Driver
+other values           -> report configuration error and refuse startup
 ```
 
-Mỗi factory trả một runtime chứa `CatalogReader` và chủ sở hữu tài nguyên tương ứng. Phần chọn backend không nằm trong từng phương thức `findById`. Backend được chọn một lần lúc khởi động, trừ khi ứng dụng có yêu cầu chuyển đích động được thiết kế riêng.
+Each factory returns a runtime containing `CatalogReader` and the corresponding resource owner. Backend selection does not live inside each `findById` method. The backend is selected once at startup unless the application explicitly requires dynamic switching.
 
-Không tạo cả bốn client rồi chỉ dùng một. Cách đó mở thêm kết nối, kéo theo secret không cần thiết và làm ứng dụng phụ thuộc vào sức khỏe của những hệ không nằm trong luồng đang chạy.
+Never initialize all four clients and use only one. That opens unnecessary connections, pulls in unneeded secrets, and couples application health to systems not in the active path.
 
-Nếu kiến trúc thật sự dùng đồng thời nhiều hệ, hãy đặt tên vai trò rõ ràng, chẳng hạn `catalogReader`, `sessionCache`, `activityStore` hoặc `recommendationGraph`. Chúng có thể cùng tồn tại mà không cần ép vào một cổng CRUD chung.
+If the architecture genuinely uses multiple stores concurrently, name roles explicitly—such as `catalogReader`, `sessionCache`, `activityStore`, or `recommendationGraph`. They can coexist without forcing everything behind a single generic CRUD port.
 
-## 11. Bổ sung đường ghi mà không che giấu ngữ nghĩa
+## 11. Adding Write Paths Without Hiding Semantics
 
-Bài tập tập trung vào vòng đời client và cấu hình, nên cổng đọc được chọn để giữ ví dụ gọn. Khi bổ sung ghi, cần xác định thêm:
+This lab focuses on client lifecycles and config, so a read port keeps examples concise. When adding writes, also define:
 
-- Thao tác là tạo mới, thay thế toàn bộ hay cập nhật một phần?
-- Trường hợp cùng một mã đã tồn tại được xử lý ra sao?
-- Cần chống cập nhật mất dữ liệu bằng version hoặc điều kiện nào?
-- Retry có an toàn không, và mã idempotency thuộc phạm vi nào?
-- Kết quả được xác nhận ở mức nào; timeout có thể tạo trạng thái chưa rõ kết quả không?
-- Cần nguyên tử trên một document, một key, một partition hay nhiều thực thể?
+- Is the operation create-only, full replace, or partial update?
+- How are duplicate IDs handled?
+- Which version or condition prevents lost updates?
+- Are retries safe, and what is the idempotency key scope?
+- At what level are outcomes acknowledged; can timeouts leave outcomes unknown?
+- Is atomicity needed on one document, one key, one partition, or multiple entities?
 
-Một phương thức `save` không tự tạo cùng cam kết trên MongoDB, Redis, Cassandra và Neo4j. Nếu nghiệp vụ đòi hỏi giao dịch nhiều thực thể, hãy thể hiện hợp đồng cụ thể và kiểm chứng khả năng đáp ứng của adapter tương ứng.
+A `save` method does not create identical guarantees across MongoDB, Redis, Cassandra, and Neo4j. If business logic demands multi-entity transactions, state the concrete contract and verify that the target adapter satisfies it.
 
-Đặc biệt, không đặt hiệu ứng ngoài database như gửi email hoặc gọi thanh toán trong callback giao dịch có thể được driver chạy lại mà không có cơ chế chống trùng. Vòng đời client đúng giải quyết tài nguyên; tính đúng đắn của giao dịch và retry vẫn cần thiết kế riêng.
+In particular, never place external side effects like sending emails or calling payment gateways inside driver-retried transaction callbacks without deduplication. Proper client lifecycles manage resources; transaction correctness and retries still require explicit design.
 
-## 12. Xác minh bài thực hành
+## 12. Verifying the Lab
 
-### 12.1. Kiểm tra cấu hình trước khi mở tài nguyên
+### 12.1. Validate Configuration Before Opening Resources
 
-Với các hàm đọc cấu hình thuần, kiểm tra những trường hợp có ý nghĩa:
+With pure config-parsing functions, test meaningful cases:
 
-| Đầu vào | Kỳ vọng |
+| Input | Expectation |
 |---|---|
-| Thiếu biến bắt buộc của backend được chọn | Báo rõ tên biến, không mở client |
-| Giá trị số bằng không, âm hoặc không phải số | Từ chối cấu hình |
-| Backend không được hỗ trợ | Từ chối, không tự chuyển sang backend khác |
-| Không có cấu hình của backend không được chọn | Không cản trở khởi động |
-| Cấu hình có URI chứa thông tin xác thực | Log và thông báo không lộ giá trị nhạy cảm |
+| Missing required variable for selected backend | Report exact variable name, do not open client |
+| Numeric value is zero, negative, or non-numeric | Reject configuration |
+| Unsupported backend | Reject, do not silently fall back to another backend |
+| Missing config for unselected backends | Does not block startup |
+| Config contains URI with credentials | Logs and messages do not leak sensitive values |
 
-Không cần gọi database để kiểm tra việc parse số. Truyền `Map<String, String>` vào bộ đọc cấu hình giúp kiểm thử độc lập với biến môi trường của máy đang chạy.
+You do not need a running database to test numeric parsing. Passing `Map<String, String>` into config readers makes unit testing independent of host environment variables.
 
-### 12.2. Kiểm tra tích hợp adapter
+### 12.2. Verify Adapter Integration
 
-Với backend được chọn, tạo schema và dữ liệu mẫu theo quy trình kiểm thử, rồi xác minh:
+For the selected backend, create schemas and sample data per test procedures, then verify:
 
-1. Mã tồn tại trả đúng `CourseView`.
-2. Mã không tồn tại trả `Optional.empty()`.
-3. Dữ liệu thiếu trường bắt buộc được phát hiện theo chính sách.
-4. Sai quyền hoặc database không khả dụng tạo lỗi truy cập, không bị hiểu thành không có dữ liệu.
-5. Nhiều lời gọi liên tiếp không tạo thêm client theo số request.
-6. Các lời gọi đồng thời không chia sẻ session hoặc trạng thái request không an toàn.
-7. Khởi tạo dở dang thất bại vẫn giải phóng tài nguyên đã mở.
-8. Dừng ứng dụng đúng thứ tự không để lại tài nguyên do ứng dụng sở hữu.
+1. Existing ID returns the exact `CourseView`.
+2. Non-existent ID returns `Optional.empty()`.
+3. Data missing required fields is flagged per policy.
+4. Invalid permissions or unreachable database throws access errors rather than masquerading as missing data.
+5. Repeated calls do not create additional clients per request.
+6. Concurrent calls do not unsafely share sessions or per-request state.
+7. Partial initialization failures release any already opened resources.
+8. Proper shutdown sequence leaves no application-owned resources open.
 
-Đừng dùng một phép đếm kết nối tức thời để khẳng định đã có đúng một client. Pool và topology có thể tạo nhiều kết nối hợp lệ. Có thể kiểm tra số lần factory được gọi, số tài nguyên được tạo, cùng số đo kết nối thực tế dưới tải để đánh giá toàn diện hơn.
+Do not rely on an instantaneous connection count to assert a single client exists. Pools and topologies legitimately open multiple connections. Track factory invocations, created resource counts, and actual connection metrics under load for a complete picture.
 
-### 12.3. Kiểm tra cấu hình triển khai
+### 12.3. Verify Deployment Configuration
 
-Một URI kết nối được tới địa chỉ ban đầu chưa đủ cho driver có khám phá topology. Từ vị trí mạng của ứng dụng, kiểm tra các địa chỉ được quảng bá hoặc trả về qua định tuyến, DNS, chứng chỉ TLS, datacenter và quyền truy cập database/keyspace đích.
+An address-reachable seed URI is insufficient for topology-discovering drivers. From the application's network location, verify advertised or routed addresses, DNS, TLS certificates, datacenters, and target database/keyspace permissions.
 
-Nếu deployment nhiều nút, thêm kịch bản mất một nút hoặc chuyển vai trò để xác minh client dùng chung vẫn cập nhật topology đúng. Môi trường một nút chỉ chứng minh phần tích hợp một nút; nó không kiểm chứng failover, quorum hoặc độ trễ sao chép.
+In multi-node deployments, test node loss or role failover to verify the shared client refreshes topology properly. Single-node environments only prove single-node integration; they do not verify failover, quorum, or replication lag.
 
-Không suy từ việc chia sẻ client rằng cấu hình pool đã tối ưu. Tổng kết nối còn phụ thuộc số instance ứng dụng, số máy chủ đích, kiểu driver và tải. Đo thời gian chờ pool, độ trễ, timeout, số thao tác đang chờ và tài nguyên phía server trước khi điều chỉnh.
+Do not assume sharing a client means pool sizing is optimal. Total connections depend on app instance count, target server count, driver type, and workload. Measure pool wait time, latency, timeouts, queued operations, and server resources before tuning.
 
-## 13. Các lỗi cần nhận ra khi review
+## 13. Anti-Patterns to Catch in Code Reviews
 
-| Dấu hiệu trong mã | Hệ quả | Cách sửa |
+| Code smell | Consequence | Fix |
 |---|---|---|
-| `new client` nằm trong mỗi phương thức repository | Lặp khởi tạo và tạo áp lực kết nối | Chuyển về composition root, inject tài nguyên |
-| Adapter đọc biến môi trường ở nhiều chỗ | Cấu hình phân tán, khó kiểm thử | Đọc và kiểm tra một lần thành đối tượng có kiểu |
-| Một Neo4j `Session` được giữ toàn cục | Request chia sẻ trạng thái không an toàn | Dùng chung `Driver`, tạo session theo công việc |
-| MongoDB `ClientSession` được dùng chung tùy ý | Giao dịch và trạng thái phiên chồng lấn | Phạm vi phiên theo đơn vị công việc |
-| Redis dùng chung kết nối cho mọi loại lệnh | Blocking hoặc trạng thái giao thức ảnh hưởng request khác | Tách theo ngữ nghĩa và đo hành vi |
-| Cassandra prepare lại cho mỗi request | Chi phí lặp và mã quản lý statement rối | Chuẩn bị ở phạm vi phù hợp, bind tham số mỗi lần |
-| Bắt mọi ngoại lệ rồi trả rỗng | Mất phân biệt giữa thiếu dữ liệu và lỗi hạ tầng | Giữ hoặc chuyển lỗi có nguyên nhân rõ ràng |
-| In toàn bộ cấu hình khi khởi động | Lộ secret qua log | Chỉ log tóm tắt an toàn và giá trị đã redact |
-| Khởi tạo tất cả backend | Mở tài nguyên không cần và thêm điểm lỗi | Chỉ khởi tạo tài nguyên có vai trò thực tế |
-| Không có chủ sở hữu thao tác đóng | Rò rỉ hoặc đóng trước khi dùng xong | Xác định một nơi quản lý vòng đời |
+| `new client` inside every repository method | Repeated initialization and connection pressure | Move to composition root, inject resources |
+| Adapter reads env vars in scattered places | Fragmented config, hard to test | Read and validate once into typed config objects |
+| Global Neo4j `Session` | Requests share state unsafely | Share `Driver`, scope sessions per unit of work |
+| Shared MongoDB `ClientSession` across threads | Overlapping transactions and session states | Scope sessions per unit of work |
+| Redis shares one connection for every command type | Blocking commands or protocol state affects other requests | Separate by semantics and measure behavior |
+| Cassandra re-prepares statements per request | Repeated overhead and messy statement tracking | Prepare at suitable scope, bind parameters per call |
+| Catching all exceptions and returning empty | Blurs missing data vs. infrastructure failures | Preserve or translate failures with clear causes |
+| Printing full config on startup | Leaks secrets into logs | Log safe summaries and redacted values only |
+| Initializing every backend | Opens unneeded resources and adds failure points | Initialize only backends with active roles |
+| No clear owner for closing resources | Leaks or premature closing mid-flight | Establish a single lifecycle owner |
 
-## 14. Sản phẩm bàn giao của bài tập
+## 14. Lab Deliverables
 
-Hoàn thành một backend trước, sau đó triển khai backend thứ hai nếu muốn so sánh. Với mỗi backend, bàn giao:
+Complete one backend first, then implement a second if comparing. For each backend, deliver:
 
-- Cổng nghiệp vụ và hợp đồng về dữ liệu rỗng, lỗi, mức đọc.
-- Adapter chỉ nhận tài nguyên hoặc handle cần thiết, không tự đọc môi trường.
-- Cấu hình có kiểu và kiểm tra hợp lệ, không chứa secret trong mã nguồn hoặc log.
-- Composition root tạo client một lần cho mỗi cấu hình đích và xử lý cả lỗi khởi tạo dở dang.
-- Quy trình dừng đúng thứ tự, đóng các tài nguyên do ứng dụng sở hữu.
-- Bằng chứng kiểm thử cấu hình, đọc dữ liệu, lỗi hạ tầng, sử dụng đồng thời và vòng đời.
+- Business port and contract covering empty results, errors, and read consistency.
+- Adapter accepting only needed handles/resources, without reading environment variables itself.
+- Typed and validated configuration with no secrets in source code or logs.
+- Composition root creating one client per target configuration and handling partial startup failures.
+- Ordered shutdown sequence closing application-owned resources.
+- Test evidence covering configuration, reads, infrastructure failures, concurrency, and lifecycle.
 
-Tiêu chí hoàn thành là service gọi được cổng nghiệp vụ mà không phải quản lý driver; tài nguyên có chủ sở hữu rõ ràng; thay cấu hình môi trường không cần sửa mã truy vấn; và các giới hạn về topology, nhất quán, giao dịch vẫn được thể hiện đúng trong hợp đồng của adapter.
+Acceptance criteria: services call the business port without managing drivers; resources have clear owners; switching environment configuration requires no query code changes; and topology, consistency, and transaction limitations remain accurately reflected in adapter contracts.

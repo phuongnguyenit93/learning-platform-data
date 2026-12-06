@@ -1,12 +1,12 @@
-# JPA là đặc tả và vai trò của Jakarta Persistence
+# JPA as a Specification and the Role of Jakarta Persistence
 
-Khi một ứng dụng Java cần lưu dữ liệu vào cơ sở dữ liệu quan hệ, lập trình viên thường phải giải quyết hai mô hình khác nhau: **đối tượng Java** có thuộc tính, phương thức và quan hệ tham chiếu; trong khi **cơ sở dữ liệu quan hệ** tổ chức dữ liệu thành bảng, hàng, cột, khóa chính và khóa ngoại. Jakarta Persistence đưa ra một chuẩn chung để làm việc với dữ liệu bền vững trong Java, đặc biệt thông qua kỹ thuật ánh xạ đối tượng–quan hệ (Object–Relational Mapping, ORM).
+When a Java application needs to persist data into a relational database, developers typically have to bridge two different models: **Java objects** with attributes, methods, and object references; while **relational databases** organize data into tables, rows, columns, primary keys, and foreign keys. Jakarta Persistence provides a standard way to work with persistent data in Java, especially through Object–Relational Mapping (ORM).
 
-Điểm cần nắm ngay từ đầu: **JPA là một đặc tả (specification), không phải một thư viện ORM hoàn chỉnh tự thực thi việc lưu dữ liệu.** Đặc tả quy định API, annotation và hành vi mà một *persistence provider* phải tuân thủ. Hibernate ORM, EclipseLink và các provider tương thích mới là những thành phần thực hiện thao tác với cơ sở dữ liệu.
+Key point to grasp from the start: **JPA is a specification, not a complete ORM library that executes data persistence by itself.** The specification defines the APIs, annotations, and behaviors that a *persistence provider* must conform to. Hibernate ORM, EclipseLink, and compatible providers are the components that actually carry out operations against the database.
 
-## 1. Bài toán mà JPA giải quyết
+## 1. The Problem JPA Solves
 
-Giả sử hệ thống có đối tượng Java biểu diễn một quyển sách:
+Suppose a system has a Java object representing a book:
 
 ~~~java
 public class Book {
@@ -16,7 +16,7 @@ public class Book {
 }
 ~~~
 
-Trong cơ sở dữ liệu, thông tin tương ứng có thể nằm ở bảng:
+In the database, the corresponding data can reside in a table:
 
 ~~~sql
 CREATE TABLE books (
@@ -26,117 +26,116 @@ CREATE TABLE books (
 );
 ~~~
 
-Với JDBC thuần, ứng dụng thường phải tự viết câu SQL, truyền tham số, chạy truy vấn, đọc từng cột trong ResultSet và chuyển kết quả thành đối tượng. Ví dụ, đoạn đọc dữ liệu có thể cần các bước:
+With plain JDBC, the application usually has to write SQL statements manually, bind parameters, execute queries, read each column from a ResultSet, and convert results into objects. For example, reading data may require these steps:
 
-1. Mở kết nối đến cơ sở dữ liệu.
-2. Chuẩn bị câu lệnh SELECT và gán tham số.
-3. Thực thi câu lệnh, duyệt ResultSet.
-4. Lấy giá trị từ cột id, title, price và tạo đối tượng Book.
-5. Quản lý transaction, đóng tài nguyên và xử lý lỗi.
+1. Open a connection to the database.
+2. Prepare a SELECT statement and bind parameters.
+3. Execute the statement and iterate through the ResultSet.
+4. Extract values from the id, title, and price columns and instantiate a Book object.
+5. Manage transactions, close resources, and handle errors.
 
-Khi số lượng thực thể tăng lên, thao tác ánh xạ lặp đi lặp lại, đặc biệt khi có quan hệ một–nhiều, nhiều–một hoặc nhiều–nhiều. JPA chuẩn hóa cách mô tả ánh xạ và cách thao tác với các đối tượng được quản lý, giúp ứng dụng tập trung hơn vào mô hình miền nghiệp vụ.
+As the number of entities grows, mapping logic becomes repetitive, especially with one-to-many, many-to-one, or many-to-many relationships. JPA standardizes how mappings are declared and how managed objects are operated on, letting applications focus more on the domain model.
 
-Điều này **không xóa bỏ SQL, JDBC hay thiết kế cơ sở dữ liệu**. Một provider JPA vẫn thường tạo và thực thi SQL thông qua JDBC; người phát triển vẫn cần hiểu khóa ngoại, chỉ mục, transaction và hiệu năng truy vấn.
+This **does not eliminate SQL, JDBC, or database design**. A JPA provider typically still generates and executes SQL through JDBC; developers still need to understand foreign keys, indexes, transactions, and query performance.
 
-## 2. JPA là gì? Vì sao gọi là Jakarta Persistence?
+## 2. What Is JPA? Why Is It Called Jakarta Persistence?
 
-**JPA** ban đầu là viết tắt của *Java Persistence API*, tên quen thuộc từ hệ sinh thái Java EE. Sau khi nền tảng Java EE chuyển thành **Jakarta EE**, tên đặc tả hiện đại là **Jakarta Persistence**. Trong tài liệu, dự án và trao đổi kỹ thuật, người ta vẫn thường dùng chữ “JPA” để chỉ chuẩn này.
+**JPA** originally stood for *Java Persistence API*, a familiar name from the Java EE ecosystem. After Java EE transitioned to **Jakarta EE**, the modern specification name became **Jakarta Persistence**. In documentation, projects, and technical discussions, people still commonly use "JPA" to refer to this standard.
 
-Một đặc tả định nghĩa **hợp đồng chung** giữa mã ứng dụng và các nhà cung cấp triển khai. Jakarta Persistence quy định, trong phạm vi chuẩn:
+A specification defines a **common contract** between application code and provider implementations. Jakarta Persistence specifies, within the standard scope:
 
-- Những annotation và metadata ánh xạ thực thể, thuộc tính, khóa và quan hệ.
-- Các giao diện như EntityManager, EntityManagerFactory, EntityTransaction, Query và TypedQuery.
-- Vòng đời thực thể và ngữ nghĩa của các thao tác persist, find, merge, remove, flush.
-- Persistence context, cơ chế đồng bộ thay đổi với cơ sở dữ liệu và quy tắc nhận dạng thực thể.
-- Ngôn ngữ truy vấn JPQL, Criteria API, các lựa chọn transaction và cấu hình persistence unit.
+- Annotations and metadata for mapping entities, attributes, keys, and relationships.
+- Interfaces such as EntityManager, EntityManagerFactory, EntityTransaction, Query, and TypedQuery.
+- Entity lifecycles and the semantics of persist, find, merge, remove, and flush operations.
+- The persistence context, change synchronization mechanisms with the database, and entity identity rules.
+- The JPQL query language, Criteria API, transaction options, and persistence unit configuration.
 
-Để ứng dụng thật sự chạy được, cần có **một implementation/provider tương thích**, driver cơ sở dữ liệu và cơ sở dữ liệu đích. Chỉ thêm API Jakarta Persistence vào classpath chưa đủ để thực hiện truy vấn.
+For an application to actually run, you need **a compatible implementation/provider**, a database driver, and a target database. Adding only the Jakarta Persistence API to the classpath is not enough to execute queries.
 
-### Ba lớp cần phân biệt
+### Three Layers to Distinguish
 
 ~~~text
-Mã ứng dụng Java
-  ├── Entity: Book, Author, Order...
-  ├── API: EntityManager, Query, annotation...
-  └── Mã nghiệp vụ dùng hợp đồng Jakarta Persistence
+Java Application Code
+  ├── Entities: Book, Author, Order...
+  ├── API: EntityManager, Query, annotations...
+  └── Business code using the Jakarta Persistence contract
                      │
                      ▼
            Jakarta Persistence
-            (đặc tả/API chuẩn)
+         (standard specification/API)
                      │
                      ▼
-     Persistence provider tương thích
-         (ví dụ: Hibernate ORM,
-                  EclipseLink)
+    Compatible Persistence Provider
+     (e.g., Hibernate ORM, EclipseLink)
                      │
                      ▼
-             JDBC / DataSource
+              JDBC / DataSource
                      │
                      ▼
-            Cơ sở dữ liệu quan hệ
+            Relational Database
 ~~~
 
-Sơ đồ thể hiện **vai trò logic**, không ngụ ý Jakarta Persistence là một tầng dịch vụ chạy độc lập ở giữa. Mã ứng dụng gọi API chuẩn; provider hiện thực API đó và phối hợp với JDBC hoặc hạ tầng kết nối để làm việc với cơ sở dữ liệu.
+The diagram shows **logical roles**, not implying that Jakarta Persistence is a standalone service running in the middle. Application code calls the standard API; the provider implements that API and coordinates with JDBC or connection infrastructure to interact with the database.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| Jakarta Persistence (JPA) | Đặc tả và API chuẩn về persistence/ORM | EntityManager, @Entity, JPQL |
-| Persistence provider | Cài đặt đặc tả, quản lý thực thể và sinh/thực thi SQL | Hibernate ORM, EclipseLink |
-| JDBC | API cấp thấp để kết nối và thực thi SQL với cơ sở dữ liệu | Connection, PreparedStatement |
-| Cơ sở dữ liệu | Lưu dữ liệu thực tế, áp dụng ràng buộc và transaction | PostgreSQL, MySQL, H2 |
-| Spring Data JPA | Tầng thư viện hỗ trợ repository dựa trên JPA, thuộc hệ sinh thái Spring | JpaRepository |
+| Jakarta Persistence (JPA) | Standard specification and API for persistence/ORM | EntityManager, @Entity, JPQL |
+| Persistence provider | Implements the specification, manages entities, generates/executes SQL | Hibernate ORM, EclipseLink |
+| JDBC | Low-level API for connecting and executing SQL against a database | Connection, PreparedStatement |
+| Database | Stores actual data, enforces constraints and transactions | PostgreSQL, MySQL, H2 |
+| Spring Data JPA | Repository support library built on JPA in the Spring ecosystem | JpaRepository |
 
-**Hibernate ORM không đồng nghĩa với JPA:** Hibernate có thể đóng vai trò provider JPA, đồng thời có API và tính năng riêng ngoài phạm vi chuẩn. **Spring Data JPA cũng không phải provider JPA:** thư viện này giảm mã viết cho tầng repository, nhưng vẫn cần provider bên dưới.
+**Hibernate ORM is not synonymous with JPA:** Hibernate can act as a JPA provider while also having its own APIs and features outside the standard scope. **Spring Data JPA is not a JPA provider either:** this library reduces boilerplate at the repository layer, yet still requires an underlying provider.
 
-## 3. Vai trò cốt lõi của Jakarta Persistence trong ORM
+## 3. Core Role of Jakarta Persistence in ORM
 
-### 3.1. Chuẩn hóa ánh xạ đối tượng sang bảng
+### 3.1. Standardizing Object-to-Table Mapping
 
-Một lớp Java được đánh dấu @Entity có thể được ánh xạ tới một bảng. Các annotation giúp mô tả quy tắc ánh xạ một cách tường minh:
+A Java class annotated with @Entity can be mapped to a table. Annotations help describe mapping rules explicitly:
 
-| Khái niệm quan hệ | Biểu diễn trong JPA |
+| Relational Concept | Representation in JPA |
 | --- | --- |
-| Bảng | @Entity, @Table |
-| Hàng | Một instance của entity với định danh cụ thể |
-| Khóa chính | @Id, có thể kết hợp @GeneratedValue |
-| Cột | Thuộc tính entity, tùy chỉnh bằng @Column |
-| Khóa ngoại, quan hệ | @ManyToOne, @OneToMany, @OneToOne, @ManyToMany, @JoinColumn |
-| Thuộc tính không lưu | @Transient |
-| Khóa phiên bản chống ghi đè đồng thời | @Version |
+| Table | @Entity, @Table |
+| Row | An entity instance with a specific identifier |
+| Primary key | @Id, optionally combined with @GeneratedValue |
+| Column | Entity attribute, customized with @Column |
+| Foreign key, relationship | @ManyToOne, @OneToMany, @OneToOne, @ManyToMany, @JoinColumn |
+| Non-persisted attribute | @Transient |
+| Version lock against concurrent overwrites | @Version |
 
-Annotation **mô tả ánh xạ**, không tự biến Java thành cơ sở dữ liệu và không đảm bảo bảng được tạo sẵn. Tạo schema có thể do công cụ migration, DBA hoặc tính năng sinh schema khi được cấu hình.
+Annotations **describe mappings**; they do not automatically turn Java into a database or guarantee that tables already exist. Schema creation may be handled by migration tools, a DBA, or schema generation features when configured.
 
-### 3.2. Quản lý vòng đời của entity
+### 3.2. Managing Entity Lifecycle
 
-Một entity không chỉ là POJO chứa dữ liệu. Khi nằm trong **persistence context**, entity được provider quản lý: provider biết instance nào tương ứng với bản ghi nào và có thể phát hiện các thay đổi cần đồng bộ.
+An entity is not merely a POJO holding data. When inside a **persistence context**, an entity is managed by the provider: the provider knows which instance corresponds to which record and can detect changes that need to be synchronized.
 
-Các trạng thái thường gặp:
+Common states:
 
-| Trạng thái | Ý nghĩa | Tình huống điển hình |
+| State | Meaning | Typical Situation |
 | --- | --- | --- |
-| New / transient | Đối tượng mới, chưa thuộc persistence context | new Book(...) |
-| Managed / persistent | Đang được EntityManager quản lý | Sau persist(...) hoặc find(...) |
-| Detached | Đã từng được quản lý, hiện ở ngoài context | Sau detach(...), clear() hoặc đóng context |
-| Removed | Đã được đánh dấu xóa trong context | Sau remove(...) với entity managed |
+| New / transient | New object, not yet in a persistence context | new Book(...) |
+| Managed / persistent | Currently managed by an EntityManager | After persist(...) or find(...) |
+| Detached | Previously managed, now outside the context | After detach(...), clear(), or closing the context |
+| Removed | Marked for deletion in the context | After remove(...) on a managed entity |
 
-Ví dụ, khi lấy một Book bằng EntityManager.find(...), thay đổi giá qua setter trong transaction, provider có thể nhận biết thay đổi và phát lệnh UPDATE lúc đồng bộ. Đây thường được gọi là **dirty checking**.
+For example, when retrieving a Book via EntityManager.find(...) and changing its price via a setter inside a transaction, the provider can detect the change and issue an UPDATE during synchronization. This is commonly called **dirty checking**.
 
-### 3.3. Cung cấp API thống nhất để thao tác dữ liệu
+### 3.3. Providing a Unified API for Data Operations
 
-EntityManager là giao diện trọng tâm để:
+EntityManager is the central interface for:
 
-- **persist(entity):** đưa entity mới vào trạng thái managed và lên lịch chèn dữ liệu.
-- **find(EntityClass, id):** tìm entity theo khóa chính.
-- **merge(entity):** chuyển trạng thái từ đối tượng mới hoặc detached vào một instance managed và trả về instance đó.
-- **remove(entity):** đánh dấu entity managed để xóa.
-- **createQuery(...):** tạo truy vấn JPQL hoặc Criteria.
-- **flush():** yêu cầu đồng bộ những thay đổi đang chờ xuống cơ sở dữ liệu.
+- **persist(entity):** transitions a new entity into the managed state and schedules insertion.
+- **find(EntityClass, id):** finds an entity by primary key.
+- **merge(entity):** copies state from a new or detached object into a managed instance and returns that instance.
+- **remove(entity):** marks a managed entity for deletion.
+- **createQuery(...):** creates a JPQL or Criteria query.
+- **flush():** requests synchronizing pending changes to the database.
 
-Lưu ý: **flush không đồng nghĩa với commit**. SQL có thể đã được gửi xuống cơ sở dữ liệu trong transaction nhưng vẫn bị rollback. Thời điểm provider gửi từng câu SQL còn phụ thuộc chiến lược sinh khóa, chế độ flush và ngữ cảnh thực thi.
+Note: **flush is not synonymous with commit**. SQL may already have been sent to the database within the transaction and still be rolled back. When the provider sends each SQL statement also depends on key generation strategies, flush mode, and execution context.
 
-### 3.4. Định nghĩa ngôn ngữ truy vấn dựa trên entity
+### 3.4. Defining an Entity-Based Query Language
 
-**JPQL (Jakarta Persistence Query Language)** truy vấn theo tên entity và tên thuộc tính Java thay vì trực tiếp theo tên bảng và cột:
+**JPQL (Jakarta Persistence Query Language)** queries by entity names and Java attribute names instead of directly by table and column names:
 
 ~~~java
 List<Book> books = em.createQuery(
@@ -146,51 +145,51 @@ List<Book> books = em.createQuery(
     .getResultList();
 ~~~
 
-Trong câu trên, Book là tên entity, còn price và title là thuộc tính của entity. Provider chuyển truy vấn thành SQL phù hợp với dialect cơ sở dữ liệu. Jakarta Persistence cũng hỗ trợ **Criteria API** để xây dựng truy vấn bằng đối tượng Java và **native SQL** khi cần khả năng đặc thù của hệ quản trị.
+In the statement above, Book is the entity name, while price and title are entity attributes. The provider translates the query into SQL matching the database dialect. Jakarta Persistence also supports the **Criteria API** for building queries with Java objects and **native SQL** when DBMS-specific capabilities are needed.
 
-### 3.5. Tạo ranh giới chung giữa ứng dụng và provider
+### 3.5. Establishing a Common Boundary Between Application and Provider
 
-Vì mã nghiệp vụ chủ yếu dựa trên API và annotation chuẩn, ứng dụng có thể thay provider hoặc cơ sở dữ liệu với mức thay đổi hợp lý hơn so với khi phụ thuộc hoàn toàn vào API riêng. Tuy nhiên, **tính di động có giới hạn thực tế**: dialect SQL, hành vi sinh khóa, hàm truy vấn, hiệu năng, hỗ trợ tính năng và phần cấu hình riêng của provider vẫn có thể khác nhau.
+Because business code relies mainly on standard APIs and annotations, an application can switch providers or databases with more manageable changes than when coupled entirely to proprietary APIs. However, **portability has practical limits**: SQL dialects, key generation behavior, query functions, performance, feature support, and provider-specific configuration can still differ.
 
-## 4. Những khái niệm cấu thành một ứng dụng JPA
+## 4. Concepts That Make Up a JPA Application
 
-### Entity và định danh
+### Entity and Identity
 
-Entity là lớp Java được ánh xạ để lưu trữ bền vững. Thông thường entity cần:
+An entity is a Java class mapped for persistent storage. Typically, an entity requires:
 
-- Annotation @Entity hoặc khai báo tương đương qua XML.
-- Một khóa chính được mô tả bằng @Id hoặc khóa phức hợp thích hợp.
-- Constructor không tham số với mức truy cập public hoặc protected.
-- Các quy tắc truy cập trường/getter và ánh xạ phù hợp.
+- The @Entity annotation or an equivalent XML declaration.
+- A primary key described by @Id or an appropriate composite key.
+- A no-arg constructor with public or protected visibility.
+- Appropriate field/getter access rules and mappings.
 
-Entity phản ánh **định danh nghiệp vụ/kỹ thuật** của một bản ghi. Vì vậy không nên mặc định sử dụng entity như DTO trả về mọi API; entity còn mang trạng thái và quan hệ do persistence context quản lý.
+An entity reflects the **business/technical identity** of a record. Therefore, you should not default to using entities as DTOs returned by every API; entities also carry state and relationships managed by the persistence context.
 
-### Persistence unit
+### Persistence Unit
 
-**Persistence unit** là một tập cấu hình logic mô tả các entity, provider và thông tin kết nối/transaction mà ứng dụng sử dụng. Trong Java SE hoặc cấu hình trực tiếp, nó thường được khai báo trong file META-INF/persistence.xml. Một ứng dụng có thể có nhiều persistence unit khi có nhu cầu tách nhóm entity hoặc nguồn dữ liệu.
+A **persistence unit** is a logical configuration set describing the entities, provider, and connection/transaction details used by the application. In Java SE or direct configuration, it is usually declared in META-INF/persistence.xml. An application can have multiple persistence units when separating groups of entities or data sources.
 
-### EntityManagerFactory và EntityManager
+### EntityManagerFactory and EntityManager
 
-- **EntityManagerFactory:** tạo các EntityManager cho một persistence unit. Việc khởi tạo thường tốn chi phí nên thông thường factory được tái sử dụng và đóng khi ứng dụng dừng.
-- **EntityManager:** thực hiện thao tác với entity và giữ/gắn với một persistence context. EntityManager **không an toàn để dùng đồng thời từ nhiều thread**; thường cấp theo request, transaction hoặc một đơn vị công việc.
-- **Persistence context:** tập các entity managed cùng cơ chế nhận dạng và theo dõi thay đổi. Trong một context, hai lần tìm cùng kiểu entity và cùng khóa chính thường trả về cùng một instance managed.
+- **EntityManagerFactory:** creates EntityManager instances for a persistence unit. Initialization is typically expensive, so the factory is normally reused and closed when the application shuts down.
+- **EntityManager:** performs operations on entities and holds/attaches to a persistence context. EntityManager is **not thread-safe for concurrent use across threads**; it is typically scoped per request, transaction, or unit of work.
+- **Persistence context:** the set of managed entities along with identity tracking and change-detection mechanisms. Within one context, two lookups for the same entity type and same primary key normally return the same managed instance.
 
-### Transaction và tính nhất quán
+### Transactions and Consistency
 
-Các thay đổi dữ liệu cần được thực hiện bên trong transaction để bảo đảm tính nguyên tử. Có hai kiểu quản lý thường gặp:
+Data modifications must occur inside a transaction to ensure atomicity. There are two common management types:
 
-| Kiểu | Đặc điểm | Ngữ cảnh phổ biến |
+| Type | Characteristics | Common Context |
 | --- | --- | --- |
-| RESOURCE_LOCAL | Ứng dụng quản lý transaction qua EntityTransaction | Ứng dụng Java SE, chương trình minh họa |
-| JTA | Transaction được quản lý bởi hạ tầng/container hoặc transaction manager | Ứng dụng Jakarta EE và hệ thống có quản lý transaction tích hợp |
+| RESOURCE_LOCAL | Application manages transactions via EntityTransaction | Java SE applications, standalone demos |
+| JTA | Transactions are managed by the infrastructure/container or transaction manager | Jakarta EE applications and systems with integrated transaction management |
 
-Trong môi trường Jakarta EE, EntityManager có thể được container tiêm và quản lý; khi đó cách tạo/đóng EntityManager và ranh giới transaction khác ví dụ Java SE bên dưới. API được dùng trong ứng dụng vẫn theo hợp đồng của Jakarta Persistence.
+In a Jakarta EE environment, EntityManager can be injected and managed by the container; in that case, creating/closing EntityManager and transaction boundaries differ from the Java SE example below. The APIs used in application code still follow the Jakarta Persistence contract.
 
-## 5. Ví dụ hoàn chỉnh: lưu và đọc Book với Jakarta Persistence
+## 5. Complete Example: Saving and Reading Book with Jakarta Persistence
 
-Ví dụ dùng **Java SE + Jakarta Persistence + Hibernate ORM (provider) + H2 (cơ sở dữ liệu trong bộ nhớ)**. Hibernate là một lựa chọn triển khai để minh họa rằng đặc tả cần provider; mã nghiệp vụ thao tác chủ yếu qua API Jakarta Persistence.
+The example uses **Java SE + Jakarta Persistence + Hibernate ORM (provider) + H2 (in-memory database)**. Hibernate is chosen as an implementation to illustrate that the specification requires a provider; business code interacts primarily via Jakarta Persistence APIs.
 
-Giả sử cấu trúc mã nguồn:
+Suppose the source layout is:
 
 ~~~text
 src/main/
@@ -202,9 +201,9 @@ src/main/
         └── persistence.xml
 ~~~
 
-Để chạy, dự án cần có **Jakarta Persistence API**, một phiên bản **Hibernate ORM hỗ trợ namespace jakarta.persistence**, và **H2 JDBC driver** tương thích. Phiên bản phụ thuộc phải được chọn đồng bộ; file XML bên dưới khai báo chuẩn Jakarta Persistence 3.x.
+To run, the project needs the **Jakarta Persistence API**, a **Hibernate ORM version supporting the jakarta.persistence namespace**, and a compatible **H2 JDBC driver**. Dependency versions must be chosen consistently; the XML file below declares the Jakarta Persistence 3.x standard.
 
-### Bước 1 — Định nghĩa entity
+### Step 1 — Define the Entity
 
 ~~~java
 package com.example.persistence;
@@ -232,7 +231,7 @@ public class Book {
     private BigDecimal price;
 
     protected Book() {
-        // Constructor không tham số mà JPA yêu cầu.
+        // No-arg constructor required by JPA.
     }
 
     public Book(String title, BigDecimal price) {
@@ -262,19 +261,19 @@ public class Book {
 }
 ~~~
 
-Ý nghĩa của một số dòng quan trọng:
+Meaning of key lines:
 
-- **@Entity:** xác định Book là entity thuộc mô hình persistence.
-- **@Table(name = "books"):** ánh xạ entity đến bảng books.
-- **@Id:** đánh dấu khóa chính.
-- **@GeneratedValue(strategy = IDENTITY):** yêu cầu cơ chế sinh khóa theo cột identity khi provider và cơ sở dữ liệu hỗ trợ.
-- **@Column:** cấu hình ràng buộc cột và độ chính xác; ràng buộc dữ liệu thật sự còn phụ thuộc schema trong cơ sở dữ liệu.
+- **@Entity:** identifies Book as an entity in the persistence model.
+- **@Table(name = "books"):** maps the entity to the books table.
+- **@Id:** marks the primary key.
+- **@GeneratedValue(strategy = IDENTITY):** requests identity-column key generation when supported by the provider and database.
+- **@Column:** configures column constraints and precision; actual data constraints also depend on the database schema.
 
-Đặt @Id trên field khiến ví dụ này sử dụng **field access**: provider đọc/ghi trạng thái các field theo metadata ánh xạ; getter và setter phục vụ mã ứng dụng.
+Placing @Id on a field makes this example use **field access**: the provider reads/writes field state per mapping metadata; getters and setters serve application code.
 
-### Bước 2 — Khai báo persistence unit
+### Step 2 — Declare the Persistence Unit
 
-Đặt file sau tại **src/main/resources/META-INF/persistence.xml**:
+Place the following file at **src/main/resources/META-INF/persistence.xml**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -298,15 +297,15 @@ public class Book {
 </persistence>
 ~~~
 
-Ở đây:
+Here:
 
-- **booksPU** là tên persistence unit mà chương trình sẽ tìm.
-- **RESOURCE_LOCAL** cho phép ví dụ tự điều khiển transaction qua EntityTransaction.
-- Dòng **provider** chỉ rõ implementation Hibernate; đây là chi tiết triển khai, không làm Hibernate trở thành định nghĩa của JPA.
-- Các thuộc tính **jakarta.persistence.jdbc.*** cung cấp thông tin kết nối.
-- **schema-generation.database.action=create** yêu cầu tạo schema trong môi trường demo. Không nên bật chế độ tự tạo hoặc xóa schema tùy tiện trên cơ sở dữ liệu sản xuất; dự án thực tế thường quản lý thay đổi schema bằng migration.
+- **booksPU** is the persistence unit name that the program will look up.
+- **RESOURCE_LOCAL** allows the example to control transactions directly via EntityTransaction.
+- The **provider** line explicitly specifies the Hibernate implementation; this is an implementation detail and does not make Hibernate the definition of JPA.
+- The **jakarta.persistence.jdbc.*** properties provide connection details.
+- **schema-generation.database.action=create** requests schema creation in the demo environment. Automatic schema creation or dropping should not be enabled casually on production databases; real projects typically manage schema changes via migrations.
 
-### Bước 3 — Persist, tìm kiếm, cập nhật và truy vấn
+### Step 3 — Persist, Find, Update, and Query
 
 ~~~java
 package com.example.persistence;
@@ -329,7 +328,7 @@ public class Demo {
                 EntityTransaction tx = em.getTransaction();
                 Long bookId;
 
-                // INSERT: đưa entity mới vào persistence context.
+                // INSERT: place a new entity into the persistence context.
                 try {
                     tx.begin();
                     Book book = new Book(
@@ -345,12 +344,12 @@ public class Demo {
                     throw ex;
                 }
 
-                // UPDATE: thay đổi entity managed trong transaction.
+                // UPDATE: modify a managed entity within a transaction.
                 try {
                     tx.begin();
                     Book managed = em.find(Book.class, bookId);
                     managed.setPrice(new BigDecimal("119000.00"));
-                    tx.commit();  // Provider đồng bộ thay đổi khi cần.
+                    tx.commit();  // Provider synchronizes changes as needed.
                 } catch (RuntimeException ex) {
                     if (tx.isActive()) {
                         tx.rollback();
@@ -358,7 +357,7 @@ public class Demo {
                     throw ex;
                 }
 
-                // SELECT bằng JPQL: dùng tên entity và thuộc tính Java.
+                // SELECT using JPQL: uses entity name and Java attributes.
                 List<Book> results = em.createQuery(
                                 "SELECT b FROM Book b "
                                 + "WHERE b.price >= :minimum "
@@ -384,58 +383,58 @@ public class Demo {
 }
 ~~~
 
-Luồng thực thi chính:
+Main execution flow:
 
-1. **Persistence.createEntityManagerFactory("booksPU")** đọc cấu hình và khởi tạo provider cho persistence unit.
-2. **em.persist(book)** khiến Book trở thành managed và được lưu trong transaction.
-3. **em.find(Book.class, bookId)** lấy entity theo định danh; khi setter thay đổi price, provider có thể nhận biết và tạo UPDATE lúc flush/commit.
-4. **createQuery(...)** tạo JPQL; provider chuyển thành SQL để lấy dữ liệu.
-5. **em.close()** và **emf.close()** giải phóng tài nguyên khi hoàn tất.
+1. **Persistence.createEntityManagerFactory("booksPU")** reads configuration and initializes the provider for the persistence unit.
+2. **em.persist(book)** makes Book managed and saves it within the transaction.
+3. **em.find(Book.class, bookId)** retrieves the entity by identifier; when the setter changes price, the provider can detect it and generate an UPDATE at flush/commit.
+4. **createQuery(...)** creates a JPQL query; the provider translates it into SQL to fetch data.
+5. **em.close()** and **emf.close()** release resources when finished.
 
-Khi sử dụng chiến lược IDENTITY, việc sinh id có thể khiến provider thực thi INSERT sớm hơn thời điểm commit. Ví dụ vẫn cần transaction và xử lý rollback để có ý nghĩa nhất quán.
+When using the IDENTITY strategy, ID generation can cause the provider to execute INSERT earlier than commit time. The example still requires transactions and rollback handling for consistent semantics.
 
-## 6. Persistence context: cơ chế quan trọng hơn các annotation
+## 6. Persistence Context: A Mechanism More Important Than Annotations
 
-Một lỗi hiểu nhầm phổ biến là nghĩ JPA chỉ giúp tránh tự viết INSERT/UPDATE/SELECT. Giá trị lớn của mô hình nằm ở **việc provider quản lý trạng thái đối tượng trong persistence context**.
+A common misconception is thinking JPA only saves you from writing INSERT/UPDATE/SELECT manually. Much of the model's value lies in **the provider managing object state inside the persistence context**.
 
-Xét trình tự:
+Consider the sequence:
 
 ~~~java
 Book first = em.find(Book.class, 10L);
 Book second = em.find(Book.class, 10L);
 
 System.out.println(first == second);
-// Thông thường là true nếu cả hai đang được quản lý
-// trong cùng một persistence context.
+// Normally true if both are managed
+// within the same persistence context.
 ~~~
 
-Nếu cùng context đã chứa entity Book với id = 10, provider có thể trả về instance đang managed thay vì tạo một bản sao không liên quan. Điều này hỗ trợ tính nhất quán giữa các tham chiếu trong một đơn vị công việc.
+If the same context already contains the Book entity with id = 10, the provider can return the managed instance instead of creating an unrelated copy. This supports reference consistency within a unit of work.
 
-Khi entity còn managed, gọi setter trong transaction có thể đủ để provider phát hiện thay đổi. Sau khi entity chuyển sang **detached**, thay đổi trên đối tượng đó không được tự động theo dõi nữa. Lúc cần đưa trạng thái detached trở lại context, có thể dùng **merge**, nhưng phải nhớ:
+While an entity remains managed, calling a setter inside a transaction can be enough for the provider to detect changes. Once an entity becomes **detached**, changes on that object are no longer automatically tracked. When you need to bring detached state back into the context, you can use **merge**, remembering that:
 
 ~~~java
 Book managedCopy = em.merge(detachedBook);
-// managedCopy mới là instance managed được trả về.
-// Không mặc định coi detachedBook đã trở thành managed.
+// managedCopy is the returned managed instance.
+// Do not assume detachedBook itself became managed.
 ~~~
 
-Không nên giữ EntityManager hoặc entity managed lâu hơn phạm vi công việc cần thiết. Context quá lớn có thể khiến việc theo dõi thay đổi tốn bộ nhớ, khó hiểu transaction và phát sinh truy vấn ngoài dự kiến.
+Do not keep an EntityManager or managed entities around longer than the required unit of work. An overly large context can make change tracking memory-intensive, obscure transaction behavior, and trigger unexpected queries.
 
-## 7. Quan hệ thực thể, tải dữ liệu và transaction
+## 7. Entity Relationships, Data Loading, and Transactions
 
-Trong thực tế, một Book có thể thuộc về một Author. JPA cung cấp annotation để biểu diễn quan hệ:
+In practice, a Book can belong to an Author. JPA provides annotations to express relationships:
 
 ~~~java
-// Đoạn minh họa đặt bên trong entity Book;
-// giả sử đã định nghĩa entity Author với khóa chính phù hợp.
+// Illustrative snippet placed inside the Book entity;
+// assumes an Author entity with an appropriate primary key is defined.
 @ManyToOne(fetch = FetchType.LAZY)
 @JoinColumn(name = "author_id", nullable = false)
 private Author author;
 ~~~
 
-Annotation **@ManyToOne** biểu diễn nhiều sách tham chiếu đến một tác giả, còn **@JoinColumn** xác định cột khóa ngoại. Với quan hệ hai chiều, phải hiểu phía sở hữu quan hệ (owning side) và cách đồng bộ hai phía trong mã Java.
+The **@ManyToOne** annotation represents many books referencing one author, while **@JoinColumn** specifies the foreign key column. For bidirectional relationships, you must understand the owning side and how to keep both sides synchronized in Java code.
 
-JPA cũng quy định cách tải quan hệ **EAGER** hoặc **LAZY**, nhưng cách provider sinh SQL phụ thuộc truy vấn và ánh xạ. Chẳng hạn, truy cập lần lượt tác giả của hàng trăm cuốn sách có thể tạo vấn đề **N+1 queries**. Có thể xử lý bằng truy vấn join fetch, entity graph hoặc thiết kế truy vấn phù hợp:
+JPA also specifies **EAGER** or **LAZY** fetching, though how the provider generates SQL depends on queries and mappings. For instance, sequentially accessing authors of hundreds of books can cause the **N+1 queries** problem. This can be addressed using join fetch queries, entity graphs, or appropriate query design:
 
 ~~~java
 List<Book> books = em.createQuery(
@@ -443,81 +442,81 @@ List<Book> books = em.createQuery(
         Book.class).getResultList();
 ~~~
 
-Đây là ví dụ truy vấn cho mô hình có quan hệ Book–Author như mô tả trên; không phải phần của ví dụ Book độc lập ở mục 5.
+This is a query example for a model with a Book–Author relationship as described above; it is not part of the standalone Book example in section 5.
 
-Cần phân biệt:
+Distinguish carefully:
 
-- **Fetch:** quyết định khi nào dữ liệu liên quan được nạp.
-- **Cascade:** quyết định thao tác trên một entity có được lan tới entity liên quan hay không.
-- **Transaction:** xác định ranh giới nguyên tử và khả năng commit/rollback các thay đổi.
+- **Fetch:** decides when related data is loaded.
+- **Cascade:** decides whether operations on one entity propagate to related entities.
+- **Transaction:** defines the atomic boundary and the ability to commit/rollback changes.
 
-Đánh dấu quan hệ LAZY không bảo đảm truy cập ở mọi nơi đều thành công. Nếu entity đã detached và dữ liệu liên quan chưa được tải, thao tác truy cập có thể thất bại tùy provider. Vì vậy nên tải dữ liệu cần thiết khi context còn hợp lệ và chọn DTO/projection phù hợp cho tầng API.
+Marking a relationship LAZY does not guarantee access succeeds everywhere. If the entity is detached and related data has not been loaded, accessing it can fail depending on the provider. Therefore, load required data while the context is still valid and choose appropriate DTOs/projections for the API layer.
 
-## 8. Jakarta Persistence và Jakarta EE
+## 8. Jakarta Persistence and Jakarta EE
 
-Jakarta Persistence là **một đặc tả trong hệ sinh thái Jakarta EE**, nhưng không bắt buộc toàn bộ ứng dụng phải chạy trong application server. Nó có thể được dùng:
+Jakarta Persistence is **a specification in the Jakarta EE ecosystem**, yet applications do not have to run inside an application server to use it. It can be used in:
 
-| Môi trường | Cách dùng thường gặp |
+| Environment | Common Usage |
 | --- | --- |
-| Java SE | Tạo EntityManagerFactory bằng Persistence, quản lý EntityManager và RESOURCE_LOCAL transaction trực tiếp |
-| Jakarta EE | Container hỗ trợ quản lý persistence context, tiêm EntityManager và tích hợp JTA |
-| Spring / Spring Boot | Framework cấu hình provider, quản lý transaction và có thể kết hợp Spring Data JPA |
+| Java SE | Create EntityManagerFactory via Persistence, manage EntityManager and RESOURCE_LOCAL transactions directly |
+| Jakarta EE | Container helps manage persistence contexts, injects EntityManager, and integrates JTA |
+| Spring / Spring Boot | Framework configures the provider, manages transactions, and can combine with Spring Data JPA |
 
-Vai trò của Jakarta Persistence trong Jakarta EE là tạo **chuẩn persistence chung** để nhiều framework, thư viện và application server có thể làm việc với entity và provider theo hợp đồng ổn định. Nó bổ sung cho các đặc tả khác như Jakarta Transactions; bản thân Jakarta Persistence không thay thế transaction manager hay database engine.
+The role of Jakarta Persistence within Jakarta EE is to provide a **common persistence standard** so frameworks, libraries, and application servers can work with entities and providers under a stable contract. It complements other specifications such as Jakarta Transactions; Jakarta Persistence itself does not replace a transaction manager or a database engine.
 
-## 9. Chuyển từ Java Persistence API sang Jakarta Persistence
+## 9. Migrating from Java Persistence API to Jakarta Persistence
 
-Một thay đổi thực tế dễ gặp là **namespace của API**:
+A common practical change is the **API namespace**:
 
 ~~~java
-// Dự án JPA/Java EE thế hệ cũ:
+// Legacy JPA/Java EE project:
 import javax.persistence.Entity;
 import javax.persistence.EntityManager;
 
-// Dự án Jakarta Persistence thế hệ mới:
+// Modern Jakarta Persistence project:
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
 ~~~
 
-Đoạn trên chỉ nhằm so sánh tên package; trong một file nguồn thực tế phải chọn **một bộ import tương thích** với phiên bản framework và provider. Không thể giả định thay chuỗi javax thành jakarta là đủ để nâng cấp mọi ứng dụng. Cần đồng bộ dependency, provider, framework, cấu hình XML và API liên quan.
+The snippet above is solely to compare package names; in a real source file, you must choose **one compatible set of imports** matching your framework and provider versions. You cannot assume replacing `javax` with `jakarta` as a string is sufficient to upgrade every application. Dependencies, providers, frameworks, XML configs, and related APIs must all be aligned.
 
-Ở cả hai thế hệ, nguyên tắc kiến trúc vẫn giống nhau: **đặc tả xác định API và hành vi; provider hiện thực việc lưu và truy vấn dữ liệu**.
+Across both generations, the architectural principle remains the same: **the specification defines the API and behavior; the provider implements data storage and querying**.
 
-## 10. Phạm vi của JPA và những điều vẫn phải tự thiết kế
+## 10. Scope of JPA and What Still Must Be Designed Manually
 
-JPA hữu ích khi ứng dụng có mô hình thực thể rõ ràng và cần thao tác dữ liệu quan hệ theo cách nhất quán. Tuy nhiên, đặc tả không tự giải quyết mọi yêu cầu hệ thống:
+JPA is useful when an application has a clear entity model and needs consistent relational data operations. However, the specification does not automatically solve every system requirement:
 
-| JPA hỗ trợ | Lập trình viên vẫn cần quyết định |
+| What JPA Supports | What Developers Still Must Decide |
 | --- | --- |
-| Ánh xạ entity và quan hệ | Thiết kế bảng, ràng buộc, chỉ mục và mô hình domain |
-| Quản lý persistence context | Phạm vi transaction, thời điểm tải dữ liệu và giới hạn bộ nhớ |
-| JPQL và Criteria API | Truy vấn nào phù hợp, cách phân trang, tránh N+1 |
-| Đồng bộ thay đổi managed entity | Xử lý xung đột cập nhật, khóa lạc quan/bi quan khi cần |
-| API tương đối độc lập với provider | Chọn provider, phiên bản, dialect và phần mở rộng riêng |
-| Khả năng sinh schema theo cấu hình | Chính sách migration, backup và vận hành database |
+| Entity and relationship mapping | Table design, constraints, indexes, and domain modeling |
+| Persistence context management | Transaction scope, data-loading timing, and memory limits |
+| JPQL and Criteria API | Which queries are appropriate, pagination strategy, avoiding N+1 |
+| Synchronizing managed entity changes | Handling update conflicts, optimistic/pessimistic locking when needed |
+| Relatively provider-independent API | Choosing provider, version, dialect, and vendor extensions |
+| Configurable schema generation | Migration, backup, and database operations policies |
 
-Đối với thao tác SQL tối ưu chuyên biệt, báo cáo phức tạp hoặc xử lý hàng loạt, việc dùng native SQL, JDBC hay công cụ khác có thể phù hợp hơn. JPA và JDBC có thể cùng tồn tại trong một ứng dụng; quyết định nên dựa trên yêu cầu truy vấn, tính nhất quán và chi phí vận hành.
+For specially tuned SQL operations, complex reports, or bulk processing, using native SQL, JDBC, or another tool may be more suitable. JPA and JDBC can coexist in one application; the decision should be based on query requirements, consistency, and operational cost.
 
-## 11. Tự kiểm tra mức hiểu
+## 11. Self-Check of Understanding
 
-**Tình huống 1:** Dự án chỉ khai báo dependency jakarta.persistence-api nhưng chưa có provider. Liệu EntityManager có chạy được không?
+**Scenario 1:** A project declares only the jakarta.persistence-api dependency with no provider yet. Can EntityManager run?
 
-**Giải thích:** API cung cấp kiểu và hợp đồng; cần một provider thực thi tương thích cùng hạ tầng truy cập dữ liệu để thực sự tạo EntityManager và truy vấn cơ sở dữ liệu.
+**Explanation:** The API provides types and contracts; a compatible implementation provider and data access infrastructure are required to actually create an EntityManager and query the database.
 
-**Tình huống 2:** Gọi setter thay đổi giá Book vừa lấy bằng find(...) nhưng chưa gọi persist(...). Liệu thay đổi có thể được lưu?
+**Scenario 2:** You call a setter to change the price of a Book just retrieved with find(...) without calling persist(...). Can the change be saved?
 
-**Giải thích:** Có, nếu Book vẫn đang managed trong persistence context, thay đổi xảy ra trong transaction và provider đồng bộ trước hoặc khi commit. Persist chủ yếu dành cho entity mới.
+**Explanation:** Yes, if Book is still managed in the persistence context, the change happens within a transaction, and the provider synchronizes before or at commit. Persist is primarily for new entities.
 
-**Tình huống 3:** Gọi flush() xong có đồng nghĩa dữ liệu đã commit vĩnh viễn?
+**Scenario 3:** Does calling flush() mean the data is permanently committed?
 
-**Giải thích:** Không. Flush đồng bộ trạng thái pending với cơ sở dữ liệu trong transaction; transaction vẫn có thể rollback.
+**Explanation:** No. Flush synchronizes pending state with the database inside the transaction; the transaction can still roll back.
 
-**Tình huống 4:** Thay Hibernate bằng một provider tương thích khác có chắc chắn không phải sửa gì?
+**Scenario 4:** If you replace Hibernate with another compatible provider, is it guaranteed that nothing needs to change?
 
-**Giải thích:** Không chắc. Mã sử dụng API chuẩn có tính di động cao hơn, nhưng cấu hình provider, dialect, tính năng mở rộng và hành vi hiệu năng có thể cần điều chỉnh.
+**Explanation:** Not guaranteed. Code using standard APIs is more portable, but provider configuration, dialects, extension features, and performance behavior may require adjustments.
 
-## Kết luận
+## Conclusion
 
-**Jakarta Persistence (thường gọi là JPA) là đặc tả chuẩn cho persistence trong Java, tập trung vào ánh xạ đối tượng–quan hệ và quản lý vòng đời entity.** Đặc tả định nghĩa các annotation, API, persistence context, truy vấn và hành vi transaction. **Provider** như Hibernate ORM hoặc EclipseLink hiện thực hợp đồng đó và tương tác với cơ sở dữ liệu qua hạ tầng phù hợp.
+**Jakarta Persistence (commonly called JPA) is the standard persistence specification for Java, focused on object–relational mapping and entity lifecycle management.** The specification defines annotations, APIs, persistence contexts, queries, and transaction behavior. **Providers** such as Hibernate ORM or EclipseLink implement that contract and interact with the database via appropriate infrastructure.
 
-Khi học ORM, hãy luôn tách bạch ba câu hỏi: **JPA quy định điều gì? Provider thực hiện điều đó ra sao? Cơ sở dữ liệu thực sự lưu và truy vấn dữ liệu như thế nào?** Hiểu rõ ba lớp này sẽ giúp đọc cấu hình, chẩn đoán lỗi và tối ưu ứng dụng một cách có cơ sở.
+When learning ORM, always separate three questions: **What does JPA specify? How does the provider implement it? How does the database actually store and query the data?** Understanding these three layers clearly helps you read configurations, diagnose errors, and optimize applications on a solid footing.

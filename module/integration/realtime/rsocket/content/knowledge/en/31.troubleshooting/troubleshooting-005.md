@@ -1,65 +1,65 @@
-# Không có dữ liệu do chưa subscribe hoặc chưa phát nhu cầu nhận
+# No Data Due to Missing Subscription or Unrequested Demand
 
-Khi một RSocket stream không trả dữ liệu, nguyên nhân có thể nằm ở hai bước khác nhau của Reactive Streams: publisher chưa được subscribe, hoặc subscriber đã subscribe nhưng chưa phát demand bằng `request(n)`. Hai tình huống này thường có cùng biểu hiện là không thấy payload, nhưng cách khắc phục khác nhau.
+When an RSocket stream returns no data, the cause may lie at two different steps of Reactive Streams: the publisher has not been subscribed to, or a subscriber has subscribed without issuing demand via `request(n)`. These two situations often share the same symptom of no payloads arriving, yet their fixes differ.
 
-Trong Reactor, Flux và Mono mô tả một pipeline xử lý bất đồng bộ. Việc tạo pipeline chưa khởi chạy nó. Một Subscriber phải đăng ký để bắt đầu xử lý; sau đó Subscriber phát nhu cầu nhận dữ liệu để publisher biết có thể gửi bao nhiêu phần tử. RSocket truyền demand này qua flow control: REQUEST_STREAM/REQUEST_CHANNEL mang initial Request N, còn REQUEST_N cấp thêm credit trong quá trình stream.
+In Reactor, Flux and Mono describe an asynchronous processing pipeline. Creating the pipeline does not start it. A Subscriber must subscribe to begin processing; then the Subscriber signals demand so the publisher knows how many elements it may send. RSocket carries this demand via flow control: REQUEST_STREAM/REQUEST_CHANNEL carry the initial Request N, and REQUEST_N grants additional credits during the stream.
 
-Bài học tập trung vào cách phân biệt hai nguyên nhân, quan sát subscription và demand ở cả client lẫn server, sửa các lỗi phổ biến trong Spring RSocket, và kiểm thử luồng dữ liệu có kiểm soát.
+This lesson focuses on distinguishing those two causes, observing subscription and demand on both client and server, fixing common Spring RSocket mistakes, and testing controlled data flows.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt publisher chưa subscribe với subscriber chưa request dữ liệu.
-- Giải thích vai trò của Subscription và request(n) trong Reactive Streams.
-- Hiểu initial Request N và REQUEST_N của RSocket.
-- Viết client Spring RSocket đăng ký và tiêu thụ Flux đúng cách.
-- Tránh gọi subscribe() rời rạc bên trong @MessageMapping.
-- Phát demand hữu hạn rồi bổ sung demand khi xử lý xong dữ liệu.
-- Phân biệt cold publisher và hot publisher khi người nhận đăng ký muộn.
-- Dùng log, doOnSubscribe, doOnRequest, doOnNext, doOnCancel và StepVerifier để khoanh vùng lỗi.
-- Phân biệt lỗi flow control với lỗi route, transport, codec hoặc nguồn dữ liệu.
+- Distinguish an unsubscribed publisher from a subscriber that has not requested data.
+- Explain the role of Subscription and request(n) in Reactive Streams.
+- Understand RSocket's initial Request N and REQUEST_N.
+- Write Spring RSocket clients that subscribe to and consume Flux streams properly.
+- Avoid calling subscribe() detached inside @MessageMapping.
+- Issue finite demand and replenish demand after processing elements.
+- Distinguish cold publishers from hot publishers when subscribers join late.
+- Use log, doOnSubscribe, doOnRequest, doOnNext, doOnCancel, and StepVerifier to isolate errors.
+- Separate flow control issues from route, transport, codec, or data-source errors.
 
-## 1. Hai điều kiện để dữ liệu đi tới Subscriber
+## 1. Two Conditions for Data to Reach a Subscriber
 
-Một pipeline Reactor chỉ mô tả công việc cần làm. Để dữ liệu đi tới ứng dụng tiêu thụ, cần có hai điều kiện:
+A Reactor pipeline only describes the work to be performed. For data to reach the consuming application, two conditions must hold:
 
-1. Có subscription: Subscriber đăng ký với Publisher.
-2. Có demand dương: Subscriber yêu cầu một số phần tử bằng request(n), với n lớn hơn 0.
+1. A subscription exists: a Subscriber registers with the Publisher.
+2. Positive demand exists: the Subscriber requests a number of items via request(n), with n greater than 0.
 
 ~~~mermaid
 flowchart TD
-    P[Publisher: Flux / Mono] --> S{Đã subscribe?}
-    S -- Không --> N[Pipeline chưa chạy]
-    S -- Có --> D{Có demand > 0?}
-    D -- Không --> W[Đã đăng ký nhưng đang chờ request]
-    D -- Có --> E{Nguồn có dữ liệu?}
-    E -- Không --> I[Chưa có phần tử để phát]
-    E -- Có --> V[onNext: Subscriber nhận dữ liệu]
+    P[Publisher: Flux / Mono] --> S{Subscribed?}
+    S -- No --> N[Pipeline not running]
+    S -- Yes --> D{Demand > 0?}
+    D -- No --> W[Subscribed but waiting for request]
+    D -- Yes --> E{Source has data?}
+    E -- No --> I[No elements to emit yet]
+    E -- Yes --> V[onNext: Subscriber receives data]
 ~~~
 
-| Tình trạng | Subscription | Demand | Biểu hiện |
+| State | Subscription | Demand | Symptom |
 |---|---|---|---|
-| Chỉ tạo Flux, chưa subscribe | Chưa có | Chưa có | Không có xử lý nào bắt đầu |
-| Đã subscribe bằng Subscriber tùy chỉnh nhưng không request | Có | 0 | Không có onNext |
-| Đã request một số phần tử | Có | Dương | Publisher được phép phát tối đa số phần tử đã yêu cầu |
-| Đã dùng hết demand | Có | 0 | Publisher chờ REQUEST_N hoặc request tiếp theo |
-| Có demand nhưng nguồn chưa có dữ liệu | Có | Dương | Không có onNext cho tới khi nguồn phát |
-| Đã cancel hoặc complete | Đã kết thúc | Không còn hiệu lực | Không nhận thêm dữ liệu trên subscription đó |
+| Flux created, not subscribed | None | None | No processing starts |
+| Subscribed with custom Subscriber without requesting | Present | 0 | No onNext |
+| Requested a number of items | Present | Positive | Publisher may emit up to the requested count |
+| Demand exhausted | Present | 0 | Publisher waits for REQUEST_N or next request |
+| Has demand, yet source has no data | Present | Positive | No onNext until source emits |
+| Cancelled or completed | Terminated | No longer valid | No further data on that subscription |
 
-Không có onNext chưa đủ để kết luận server không phát dữ liệu. Hãy xác định subscription và demand trước, rồi mới kiểm tra nguồn dữ liệu.
+No onNext is not enough to conclude the server is failing to emit data. Verify subscription and demand first, then inspect the data source.
 
-## 2. Tạo Flux chưa có nghĩa là đã đăng ký
+## 2. Creating a Flux Does Not Mean Subscribing
 
-Ví dụ tạo một pipeline:
+Example creating a pipeline:
 
 ~~~java
 Flux<Reading> readings = readingService.stream("sensor-17");
 ~~~
 
-Dòng lệnh này chỉ tạo một đối tượng Publisher. Nếu không có thành phần nào subscribe, pipeline chưa được thực thi. Các operator như map, filter, doOnNext và doOnError cũng chỉ định nghĩa các bước sẽ chạy khi có subscription.
+This line only creates a Publisher object. Without a subscriber, the pipeline does not execute. Operators like map, filter, doOnNext, and doOnError also only define steps to run upon subscription.
 
-Client cần subscribe để bắt đầu nhận dữ liệu:
+The client must subscribe to start receiving data:
 
 ~~~java
 Flux<Reading> readings = requester
@@ -73,11 +73,11 @@ readings.subscribe(
         () -> log.info("Stream completed"));
 ~~~
 
-Với các overload subscribe nhận callback thông thường, Reactor yêu cầu demand không giới hạn ngay khi subscribe. Điều đó thuận tiện cho ví dụ đơn giản, nhưng trong ứng dụng thật cần quản lý subscription và cancellation theo vòng đời của màn hình, session hoặc service.
+With standard callback-based subscribe overloads, Reactor requests unbounded demand immediately upon subscribing. That is convenient for simple examples, yet real applications must manage subscriptions and cancellation according to screen, session, or service lifecycles.
 
-Nếu muốn giữ quyền điều khiển demand, dùng Subscriber tùy chỉnh hoặc Reactor BaseSubscriber như phần sau.
+To retain control over demand, use a custom Subscriber or Reactor BaseSubscriber as shown next.
 
-### Lỗi thường gặp: tạo publisher nhưng không subscribe
+### Common Mistake: Creating a Publisher Without Subscribing
 
 ~~~java
 public void startStreaming() {
@@ -86,11 +86,11 @@ public void startStreaming() {
             .retrieveFlux(Reading.class)
             .doOnNext(reading -> log.info("{}", reading));
 
-    // Không có subscribe: request chưa được khởi chạy.
+    // No subscribe: the request has not been started.
 }
 ~~~
 
-Cách sửa:
+Fix:
 
 ~~~java
 public Disposable startStreaming() {
@@ -104,32 +104,32 @@ public Disposable startStreaming() {
 }
 ~~~
 
-Giữ lại Disposable nếu cần chủ động dừng stream. Khi người dùng rời màn hình hoặc component bị hủy, gọi dispose() để giải phóng subscription.
+Keep the Disposable if you need to stop the stream actively. When the user leaves the screen or the component is destroyed, call dispose() to release the subscription.
 
-## 3. Đã subscribe nhưng vẫn không có dữ liệu: kiểm tra demand
+## 3. Subscribed Yet Still No Data: Check Demand
 
-Reactive Streams không chỉ yêu cầu đăng ký. Subscriber còn phải báo số phần tử mà nó sẵn sàng nhận.
+Reactive Streams requires more than subscribing. The Subscriber must also declare how many items it is ready to receive.
 
-API cốt lõi:
+Core API:
 
 ~~~java
 subscription.request(10);
 ~~~
 
-Lệnh trên cho phép Publisher phát tối đa 10 phần tử bổ sung. Khi Subscriber đã nhận và xử lý các phần tử đó, nó có thể gọi request(n) lần nữa.
+This call permits the Publisher to emit up to 10 additional items. Once the Subscriber has received and processed those items, it can call request(n) again.
 
-Các quy tắc cần nhớ:
+Rules to remember:
 
-- Demand được cộng dồn qua nhiều lần request.
-- request(1) cho phép phát thêm một phần tử.
-- request(10) cho phép phát thêm mười phần tử.
-- request(0) và request số âm không hợp lệ theo Reactive Streams.
-- Không gọi request lần nữa nghĩa là demand có thể cạn và stream tạm dừng.
-- cancel() kết thúc subscription; request sau khi cancel không khởi động lại stream.
+- Demand accumulates across multiple request calls.
+- request(1) allows one more item to be emitted.
+- request(10) allows ten more items to be emitted.
+- request(0) and negative requests are invalid under Reactive Streams.
+- Failing to call request again means demand can run out and the stream pauses.
+- cancel() ends the subscription; requesting after cancel does not restart the stream.
 
-### Subscriber tùy chỉnh không phát demand
+### Custom Subscriber Not Issuing Demand
 
-Đây là một lỗi phổ biến:
+This is a common mistake:
 
 ~~~java
 import org.reactivestreams.Subscription;
@@ -138,8 +138,8 @@ import reactor.core.publisher.BaseSubscriber;
 readings.subscribe(new BaseSubscriber<Reading>() {
     @Override
     protected void hookOnSubscribe(Subscription subscription) {
-        // Không gọi request(n).
-        // Subscription tồn tại nhưng không có demand.
+        // Did not call request(n).
+        // Subscription exists, but there is no demand.
     }
 
     @Override
@@ -149,9 +149,9 @@ readings.subscribe(new BaseSubscriber<Reading>() {
 });
 ~~~
 
-BaseSubscriber cho phép ứng dụng tự quyết định demand. Khi ghi đè hookOnSubscribe, hãy gọi request(n) ít nhất một lần nếu muốn nhận dữ liệu.
+BaseSubscriber lets the application decide demand explicitly. When overriding hookOnSubscribe, call request(n) at least once if you want to receive data.
 
-Ví dụ yêu cầu 16 phần tử ban đầu và bổ sung một phần tử sau mỗi lần xử lý:
+Example requesting 16 items initially and replenishing one item after each item is processed:
 
 ~~~java
 readings
@@ -186,21 +186,21 @@ readings
         });
 ~~~
 
-Ví dụ này giữ khoảng 16 phần tử demand đang chờ: ban đầu yêu cầu 16; mỗi khi xử lý xong một phần tử, yêu cầu thêm một. Nếu xử lý mất nhiều thời gian, việc bổ sung demand sau khi xử lý giúp nguồn không đẩy thêm dữ liệu nhanh hơn khả năng tiêu thụ.
+This example keeps around 16 items of pending demand: it initially requests 16, and each time one item finishes processing, it requests one more. If processing takes significant time, replenishing demand after processing prevents the source from pushing data faster than it can be consumed.
 
-Đừng gọi request(1) trước khi xử lý xong nếu mục tiêu là giới hạn số phần tử đang chờ trong tầng ứng dụng.
+Do not call request(1) before processing finishes if the goal is to cap the number of in-flight items at the application layer.
 
-## 4. Demand được truyền qua RSocket như thế nào?
+## 4. How Is Demand Propagated Over RSocket?
 
-RSocket dùng Reactive Streams semantics để điều tiết stream và channel. Requester cấp credit cho Responder, và Responder không được gửi nhiều PAYLOAD hơn số credit còn lại.
+RSocket uses Reactive Streams semantics to pace streams and channels. The Requester grants credit to the Responder, and the Responder must not send more PAYLOAD frames than remaining credit.
 
-Với request-stream:
+For request-stream:
 
-1. Requester mở stream bằng REQUEST_STREAM.
-2. Frame này mang initial Request N.
-3. Responder có thể gửi tối đa N PAYLOAD.
-4. Khi cần nhận thêm, Requester gửi REQUEST_N.
-5. Credit được cộng dồn; Responder chờ nếu đã dùng hết credit.
+1. Requester opens the stream with REQUEST_STREAM.
+2. This frame carries initial Request N.
+3. Responder may send up to N PAYLOAD frames.
+4. When ready for more, Requester sends REQUEST_N.
+5. Credit accumulates; Responder waits if credit is exhausted.
 
 ~~~mermaid
 sequenceDiagram
@@ -209,32 +209,32 @@ sequenceDiagram
     C->>S: REQUEST_STREAM (initial N = 2)
     S-->>C: PAYLOAD 1
     S-->>C: PAYLOAD 2
-    Note over S: Hết credit, chờ demand mới
+    Note over S: Credit exhausted, waiting for new demand
     C->>S: REQUEST_N (N = 2)
     S-->>C: PAYLOAD 3
     S-->>C: PAYLOAD 4
     S-->>C: COMPLETE
 ~~~
 
-Initial Request N trong REQUEST_STREAM và REQUEST_CHANNEL phải lớn hơn 0 theo protocol. Các REQUEST_N tiếp theo cũng yêu cầu số credit dương. Vì vậy, nếu Subscriber chưa có demand, implementation có thể trì hoãn việc mở request stream hoặc chưa cấp credit để Responder phát PAYLOAD. Không gửi REQUEST_N bằng 0 để biểu diễn trạng thái chờ.
+Initial Request N in REQUEST_STREAM and REQUEST_CHANNEL must be greater than 0 per the protocol. Subsequent REQUEST_N frames also require positive credit. Therefore, if a Subscriber has no demand yet, the implementation may defer opening the request stream or withhold credit for the Responder to emit PAYLOAD frames. Never send REQUEST_N with 0 to represent waiting.
 
-Demand ở RSocket đếm số message/payload, không phải số byte. Một payload lớn vẫn tính là một item demand; giới hạn kích thước payload và bộ nhớ cần được quản lý riêng.
+Demand in RSocket counts messages/payloads, not bytes. One large payload still counts as one demand item; payload size and memory limits must be managed separately.
 
-### Request-channel có hai chiều demand
+### Request-Channel Has Bidirectional Demand
 
-Request-channel là interaction hai chiều. Cả requester và responder có thể phát PAYLOAD; mỗi phía phải tôn trọng demand mà phía kia cấp.
+Request-channel is a bidirectional interaction. Both requester and responder can emit PAYLOAD frames; each side must respect the demand granted by the other.
 
-- Initial Request N trong REQUEST_CHANNEL biểu thị số payload responder được phép gửi ban đầu tới requester.
-- Responder phải gửi REQUEST_N để cấp credit cho requester gửi các PAYLOAD tiếp theo trên channel.
-- Sau đó hai bên có thể gửi REQUEST_N độc lập để điều tiết hướng dữ liệu tương ứng.
+- Initial Request N in REQUEST_CHANNEL indicates how many payloads the responder is initially allowed to send to the requester.
+- Responder must send REQUEST_N to grant credit for the requester to send subsequent PAYLOAD frames on the channel.
+- Afterward, both sides can send REQUEST_N independently to pace their respective data directions.
 
-Do đó, khi channel chỉ nhận được dữ liệu một chiều, cần kiểm tra demand của đúng hướng đang bị dừng. Việc requester đã subscribe channel không tự động có nghĩa là responder đã cấp credit cho requester gửi payload ngược lại.
+Consequently, when a channel only receives data in one direction, check demand for the specific direction that stalled. A requester subscribing to a channel does not automatically mean the responder granted credit for the requester to send payloads the other way.
 
-## 5. Spring RSocket: trả Flux từ handler, không tự subscribe bên trong
+## 5. Spring RSocket: Return Flux from Handlers, Do Not Subscribe Inside
 
-Trong Spring Messaging, handler có thể trả về Flux để framework quản lý subscription, demand, cancellation và lifecycle của RSocket interaction.
+In Spring Messaging, a handler can return a Flux so the framework manages subscription, demand, cancellation, and the RSocket interaction lifecycle.
 
-Ví dụ server:
+Server example:
 
 ~~~java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -244,7 +244,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Flux;
 
-// Reading, ReadingQuery, ReadingService và log là các thành phần của ứng dụng.
+// Reading, ReadingQuery, ReadingService, and log are application components.
 @Controller
 public class ReadingController {
 
@@ -276,11 +276,11 @@ public class ReadingController {
 }
 ~~~
 
-Spring nhận Publisher được trả về và kết nối lifecycle của nó với request RSocket. Khi client gửi CANCEL hoặc connection đóng, cancellation có thể được truyền ngược tới publisher.
+Spring takes the returned Publisher and binds its lifecycle to the RSocket request. When the client sends CANCEL or the connection closes, cancellation propagates back to the publisher.
 
-### Không gọi subscribe() bên trong @MessageMapping
+### Do Not Call subscribe() Inside `@MessageMapping`
 
-Sai:
+Wrong:
 
 ~~~java
 @MessageMapping("devices.readings")
@@ -290,9 +290,9 @@ public void readings(@Payload ReadingQuery query) {
 }
 ~~~
 
-Handler trả void nên Spring không có Flux response để liên kết với request-stream. Subscription được tạo riêng, có thể tiếp tục chạy sau khi client đã hủy request, và backpressure từ RSocket không còn được nối với publisher này.
+The handler returns void, so Spring has no response Flux to bind to the request-stream. A detached subscription is created, may keep running after the client cancels the request, and backpressure from RSocket is no longer wired to this publisher.
 
-Đúng:
+Right:
 
 ~~~java
 @MessageMapping("devices.readings")
@@ -301,23 +301,23 @@ public Flux<Reading> readings(@Payload ReadingQuery query) {
 }
 ~~~
 
-Chỉ tự subscribe khi thực sự muốn tạo một tác vụ độc lập không thuộc lifecycle của request hiện tại, chẳng hạn ghi audit nền. Tác vụ độc lập đó cần cơ chế quản lý lỗi, cancellation, giới hạn concurrency và vòng đời riêng.
+Only subscribe manually when you genuinely intend to launch an independent task outside the current request lifecycle, such as background auditing. That independent task needs its own error handling, cancellation, concurrency cap, and lifecycle management.
 
-## 6. Instrument client và server để tìm điểm bị dừng
+## 6. Instrument Client and Server to Locate Where It Stopped
 
-Hãy đặt log ở nhiều vị trí trong pipeline. Mỗi hook trả lời một câu hỏi khác nhau:
+Place logs at multiple points in the pipeline. Each hook answers a different question:
 
-| Hook | Câu hỏi chẩn đoán |
+| Hook | Diagnostic question |
 |---|---|
-| doOnSubscribe | Publisher đã có Subscriber chưa? |
-| doOnRequest | Subscriber đang yêu cầu bao nhiêu phần tử? |
-| doOnNext | Có phần tử đi qua vị trí này không? |
-| doOnComplete | Publisher đã hoàn tất bình thường chưa? |
-| doOnError | Có lỗi kết thúc stream không? |
-| doOnCancel | Subscriber hoặc request đã bị hủy chưa? |
-| doFinally | Subscription kết thúc bằng complete, error hay cancel? |
+| doOnSubscribe | Does the Publisher have a Subscriber yet? |
+| doOnRequest | How many items is the Subscriber requesting? |
+| doOnNext | Are items passing through this stage? |
+| doOnComplete | Did the Publisher complete normally? |
+| doOnError | Did an error terminate the stream? |
+| doOnCancel | Was the Subscriber or request cancelled? |
+| doFinally | Did the subscription end with complete, error, or cancel? |
 
-Client có thể đặt các hook trước và sau operator:
+The client can place hooks before and after operators:
 
 ~~~java
 import reactor.core.Disposable;
@@ -338,24 +338,24 @@ Disposable subscription = source
         .subscribe();
 ~~~
 
-Nếu client log có subscribe nhưng không có request, hãy kiểm tra Subscriber và operator cuối pipeline. Nếu client có demand nhưng server không thấy request handler được subscribe, hãy kiểm tra route, SETUP và việc request có được gửi qua transport hay chưa. Nếu server thấy demand nhưng không có doOnNext, hãy kiểm tra nguồn dữ liệu.
+If client logs show subscribe without request, inspect the Subscriber and the terminal operator. If the client shows demand while the server does not see the request handler subscribed, check routing, SETUP, and whether the request was sent over the transport. If the server sees demand without doOnNext, inspect the data source.
 
-Đặt doOnRequest ở nhiều vị trí có thể cho thấy operator thay đổi demand. Ví dụ buffer, publishOn, limitRate và các operator kết hợp luồng có thể yêu cầu upstream theo batch khác với số item mà subscriber cuối cùng nhìn thấy.
+Placing doOnRequest at multiple stages can reveal how operators reshape demand. For example, buffer, publishOn, limitRate, and stream-combining operators may request upstream in batches that differ from the counts seen by the final subscriber.
 
-## 7. Kiểm tra operator có làm mất dữ liệu hay không
+## 7. Check Whether Operators Drop Data
 
-Ngay cả khi subscribe và demand đều đúng, operator vẫn có thể làm đầu ra rỗng.
+Even when subscription and demand are correct, operators can still produce empty output.
 
-Ví dụ filter loại mọi phần tử:
+For example, filter removes every item:
 
 ~~~java
 Flux<Reading> result = readingService.stream(deviceId)
         .filter(reading -> reading.value() > 100);
 ~~~
 
-Nếu tất cả giá trị đều nhỏ hơn hoặc bằng 100, downstream không nhận phần tử nào dù upstream vẫn phát dữ liệu.
+If all values are less than or equal to 100, downstream receives nothing even though upstream emits data.
 
-Đặt doOnNext ở hai phía của filter:
+Place doOnNext on both sides of filter:
 
 ~~~java
 Flux<Reading> result = readingService.stream(deviceId)
@@ -364,57 +364,57 @@ Flux<Reading> result = readingService.stream(deviceId)
         .doOnNext(reading -> log.debug("After filter: {}", reading.value()));
 ~~~
 
-Các operator khác cần kiểm tra:
+Other operators to check:
 
-- take(0) kết thúc luồng mà không phát item.
-- next() chỉ lấy phần tử đầu tiên rồi hoàn tất.
-- skip(n) bỏ qua n phần tử đầu.
-- distinct() có thể loại các giá trị lặp.
-- onErrorResume(error -> Flux.empty()) có thể biến lỗi thành complete rỗng, khiến lỗi gốc khó phát hiện.
-- switchIfEmpty() chỉ chạy nhánh thay thế khi publisher hoàn tất mà không có item; nó không giúp một stream còn đang chờ vô hạn.
-- Flux.empty() phát onComplete ngay mà không có onNext; Flux.never() không phát item, complete hay error. Hai trường hợp cần cách chẩn đoán khác nhau.
+- take(0) terminates the stream without emitting items.
+- next() takes only the first item and completes.
+- skip(n) drops the first n items.
+- distinct() may suppress repeated values.
+- onErrorResume(error -> Flux.empty()) can turn errors into empty completion, hiding the root cause.
+- switchIfEmpty() only runs the fallback branch when the publisher completes without items; it does not help a stream waiting indefinitely.
+- Flux.empty() emits onComplete immediately with no onNext; Flux.never() emits no items, completion, or error. Both require different diagnostics.
 
-Trong lúc chẩn đoán, đừng dùng onErrorResume để nuốt mọi lỗi. Hãy log lỗi gốc và chỉ chuyển sang empty khi đó là hành vi nghiệp vụ đã được định nghĩa.
+While diagnosing, do not use onErrorResume to swallow all errors. Log the original error and switch to empty only when that matches defined business behavior.
 
-## 8. Cold publisher và hot publisher
+## 8. Cold Publishers vs. Hot Publishers
 
-Không phải mọi nguồn dữ liệu đều giữ item để subscriber nhận sau.
+Not every data source holds items for subscribers to receive later.
 
-**Cold publisher** thường bắt đầu tạo dữ liệu theo từng subscription. Mỗi subscriber có thể nhận một chuỗi dữ liệu độc lập. Ví dụ Flux.defer, Flux.fromIterable hoặc một truy vấn reactive tới database.
+A **cold publisher** typically starts producing data per subscription. Each subscriber can receive an independent sequence of data. Examples include Flux.defer, Flux.fromIterable, or a reactive database query.
 
-**Hot publisher** có thể phát dữ liệu theo thời gian thực, không phụ thuộc subscriber. Nếu sự kiện phát ra trước khi client subscribe, subscriber đến muộn có thể không nhận lại sự kiện đó.
+A **hot publisher** can emit data in real time regardless of subscribers. If events are emitted before a client subscribes, late subscribers may miss those events.
 
-| Loại nguồn | Subscriber đăng ký muộn | Cần kiểm tra |
+| Source type | Late subscriber | What to check |
 |---|---|---|
-| Cold publisher | Thường bắt đầu một luồng mới từ lúc subscribe | Publisher có được subscribe không? |
-| Hot multicast | Có thể chỉ nhận sự kiện từ lúc đăng ký | Sự kiện đã phát trước subscription chưa? |
-| Replay publisher | Có thể nhận lại số sự kiện đã lưu | Replay size/retention có đủ không? |
-| Unicast publisher | Thường chỉ cho phép một subscriber | Có subscriber khác đã chiếm nguồn chưa? |
+| Cold publisher | Usually starts a fresh stream on subscribe | Was the publisher subscribed to? |
+| Hot multicast | May only receive events from subscription onward | Were events emitted before subscription? |
+| Replay publisher | Can receive stored recent events | Is replay size/retention sufficient? |
+| Unicast publisher | Typically allows only one subscriber | Did another subscriber already claim the source? |
 
-Nếu dùng Reactor Sinks, chọn loại sink theo yêu cầu nghiệp vụ. Ví dụ replay có thể giữ lại lịch sử giới hạn; multicast phù hợp với các subscriber đang hoạt động; unicast dành cho một subscriber. Chính sách buffer, overflow và số subscriber phải được cấu hình rõ.
+If using Reactor Sinks, pick the sink type based on business requirements. For instance, replay keeps bounded history; multicast suits active subscribers; unicast serves a single subscriber. Buffering, overflow, and subscriber-count policies must be configured explicitly.
 
-Một hot publisher có subscriber nhưng không có demand cũng có thể buffer, drop hoặc báo lỗi tùy loại sink và chiến lược overflow. Vì vậy hãy kiểm tra cả thời điểm subscribe lẫn demand, đồng thời quan sát metric buffer/drop nếu nguồn có hỗ trợ.
+A hot publisher with a subscriber but zero demand can also buffer, drop, or fail depending on the sink type and overflow strategy. Therefore check both subscription timing and demand, and monitor buffer/drop metrics if supported by the source.
 
-## 9. Kiểm tra từng lớp khi vẫn không có dữ liệu
+## 9. Layer-by-Layer Checks When Data Is Still Missing
 
-Sau khi xác nhận subscribe và demand, kiểm tra các lớp còn lại theo thứ tự:
+After confirming subscription and demand, check the remaining layers in order:
 
-1. **Handler có được gọi không?** Log route và đầu vào tại server.
-2. **Route có khớp không?** So sánh route client gửi với @MessageMapping, kể cả prefix và chữ hoa/chữ thường.
-3. **Publisher server có subscribe không?** Đặt doOnSubscribe trong handler và service.
-4. **Server có demand không?** Đặt doOnRequest và xem initial Request N/REQUEST_N.
-5. **Nguồn có phát không?** Đặt doOnNext ngay sau source, trước filter/map.
-6. **Có terminal signal không?** Kiểm tra doOnComplete, doOnError, doOnCancel và doFinally.
-7. **Codec có giải mã được không?** Kiểm tra data MIME type, serializer và lỗi decode.
-8. **Connection còn sống không?** Kiểm tra SETUP, keepalive, WebSocket/TCP, reconnect và connection close.
+1. **Was the handler invoked?** Log route and input on the server.
+2. **Did the route match?** Compare the client-sent route with `@MessageMapping`, including prefix and case sensitivity.
+3. **Did the server publisher get subscribed to?** Place doOnSubscribe in the handler and service.
+4. **Does the server have demand?** Place doOnRequest and inspect initial Request N / REQUEST_N.
+5. **Is the source emitting?** Place doOnNext right after the source, before filter/map.
+6. **Was there a terminal signal?** Check doOnComplete, doOnError, doOnCancel, and doFinally.
+7. **Can the codec decode?** Check data MIME type, serializer, and decode errors.
+8. **Is the connection alive?** Check SETUP, keepalive, WebSocket/TCP, reconnect, and connection close.
 
-Không kết luận là lỗi codec chỉ vì client không thấy item. Codec thường gây decode error; một subscriber chưa phát demand có thể không tạo ra payload nào để decode.
+Do not assume a codec error just because the client sees no items. Codecs usually throw decode errors; a subscriber that has not issued demand may produce no payloads to decode at all.
 
-## 10. Kiểm thử demand bằng StepVerifier
+## 10. Testing Demand with StepVerifier
 
-StepVerifier có thể subscribe vào Publisher với demand ban đầu bằng 0, sau đó phát request rõ ràng để kiểm tra flow control.
+StepVerifier can subscribe to a Publisher with initial demand of 0, then issue explicit requests to verify flow control.
 
-Ví dụ dùng thư viện reactor-test trong test scope của dự án.
+Example using the reactor-test library in test scope:
 
 ~~~java
 import java.time.Duration;
@@ -440,14 +440,14 @@ class ReadingStreamTest {
 }
 ~~~
 
-Test này xác minh:
+This test verifies:
 
-- StepVerifier đã subscribe nhưng bắt đầu với demand bằng 0.
-- Hai phần tử đầu chỉ được yêu cầu khi thenRequest(2) chạy.
-- Phần tử thứ ba chỉ được yêu cầu sau thenRequest(1).
-- Publisher hoàn tất sau khi phát đủ ba phần tử.
+- StepVerifier subscribed yet started with 0 demand.
+- The first two items were only requested when thenRequest(2) ran.
+- The third item was only requested after thenRequest(1).
+- The Publisher completed after emitting all three items.
 
-Có thể kiểm tra cancellation:
+You can also test cancellation:
 
 ~~~java
 StepVerifier.create(readingService.stream("sensor-17"), 0)
@@ -457,60 +457,60 @@ StepVerifier.create(readingService.stream("sensor-17"), 0)
         .verify(Duration.ofSeconds(3));
 ~~~
 
-Khi test integration với RSocket thật, quan sát thêm log ở server để xác nhận demand được chuyển qua protocol. Unit test StepVerifier chỉ kiểm tra publisher trong JVM, chưa chứng minh transport hoặc hai đầu RSocket cấu hình đúng.
+When running integration tests against real RSocket, also observe server logs to confirm demand propagates over the protocol. StepVerifier unit tests only exercise the publisher within the JVM; they do not prove transport or both RSocket endpoints are configured properly.
 
-## 11. Ma trận triệu chứng và cách xử lý
+## 11. Symptom and Resolution Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh | Cách sửa |
+| Symptom | Possible cause | How to verify | Fix |
 |---|---|---|---|
-| Không có log từ pipeline | Chưa subscribe | Kiểm tra doOnSubscribe | Gọi subscribe hoặc trả Publisher cho framework |
-| Có subscribe nhưng không có doOnRequest | Subscriber tùy chỉnh chưa request | Ghi log hookOnSubscribe và doOnRequest | Gọi request(n) với n dương |
-| Có một vài item rồi dừng | Đã dùng hết demand | So sánh tổng request với số onNext | Request thêm khi xử lý xong |
-| Server không thấy handler chạy | Request chưa được gửi hoặc route sai | Log client route và server handler | Sửa route/connection, xác minh subscription |
-| Server có doOnNext nhưng client không có | Demand, transport hoặc lỗi decode | Kiểm tra REQUEST_N, ERROR và codec | Khôi phục demand hoặc sửa MIME/serializer |
-| Upstream có item, downstream rỗng | Filter/skip/distinct loại dữ liệu | Log trước và sau operator | Sửa điều kiện hoặc thứ tự operator |
-| Subscriber đăng ký muộn và bỏ lỡ event | Hot source không replay | Kiểm tra thời điểm emit và subscribe | Dùng replay hoặc lưu event theo cursor |
-| Stream dừng ngay sau khi mở | Đã cancel/dispose hoặc take(0) | Log doOnCancel/doFinally | Sửa lifecycle và toán tử kết thúc |
-| Handler server chạy nhưng client không nhận | Handler tự subscribe rồi trả void | Kiểm tra kiểu trả về handler | Trả Flux/Mono trực tiếp |
-| Channel chỉ chạy một chiều | Demand của hướng ngược chưa được cấp | Kiểm tra REQUEST_N của từng hướng | Cấp demand cho đúng hướng gửi |
+| No logs from pipeline | Not subscribed | Check doOnSubscribe | Call subscribe or return Publisher to framework |
+| Subscribed, yet no doOnRequest | Custom Subscriber has not requested | Log hookOnSubscribe and doOnRequest | Call request(n) with positive n |
+| A few items arrive then stop | Demand exhausted | Compare total requests with onNext count | Request more after finishing processing |
+| Server never runs handler | Request not sent or wrong route | Log client route and server handler | Fix route/connection, verify subscription |
+| Server sees doOnNext, client does not | Demand, transport, or decode error | Check REQUEST_N, ERROR, and codecs | Restore demand or fix MIME/serializer |
+| Upstream has items, downstream empty | Filter/skip/distinct removes data | Log before and after operators | Fix predicate or operator order |
+| Late subscriber misses events | Hot source without replay | Check emit vs. subscribe timestamps | Use replay or cursor-based event storage |
+| Stream stops right after opening | Cancelled/disposed or take(0) | Log doOnCancel/doFinally | Fix lifecycle and terminating operators |
+| Server handler runs, client receives nothing | Handler subscribed manually and returned void | Check handler return type | Return Flux/Mono directly |
+| Channel works in one direction only | Demand for reverse direction not granted | Inspect REQUEST_N in each direction | Grant demand for the sending direction |
 
-## 12. Quy trình xử lý sự cố tại môi trường thật
+## 12. Production Troubleshooting Procedure
 
-Khi nhận báo cáo “stream không có dữ liệu”, thu thập bằng chứng theo thứ tự sau:
+When receiving a "stream has no data" report, collect evidence in this order:
 
-1. Ghi nhận route, interaction model và connection ID.
-2. Xác minh client đã subscribe bằng log doOnSubscribe.
-3. Xác minh Subscriber đã phát demand bằng log doOnRequest.
-4. Nếu demand hữu hạn, so sánh tổng credit với số item đã nhận.
-5. Kiểm tra server handler có được gọi và publisher có được subscribe.
-6. Đặt log doOnNext trước/sau các operator để tìm điểm dữ liệu biến mất.
-7. Kiểm tra terminal signal: complete, error hoặc cancel.
-8. Nếu client/server log không khớp, kiểm tra RSocket frame và transport.
-9. Sau khi xác định nguyên nhân, thêm regression test có kiểm soát demand.
+1. Record route, interaction model, and connection ID.
+2. Verify the client subscribed via doOnSubscribe logs.
+3. Verify the Subscriber issued demand via doOnRequest logs.
+4. If demand is finite, compare total granted credits against received item count.
+5. Check whether the server handler was invoked and its publisher subscribed to.
+6. Place doOnNext logs before/after operators to locate where items disappear.
+7. Check terminal signals: complete, error, or cancel.
+8. If client/server logs disagree, inspect RSocket frames and transport.
+9. Once the cause is identified, add a demand-controlled regression test.
 
-Tránh tăng demand lên vô hạn như một cách chữa mặc định. Việc đó có thể che lỗi Subscriber và làm tăng bộ nhớ hoặc tải xử lý. Chỉ dùng demand không giới hạn khi consumer thực sự có khả năng xử lý tốc độ phát của nguồn.
+Avoid setting demand to unbounded as a default fix. Doing so can hide Subscriber bugs and increase memory usage or processing load. Only use unbounded demand when the consumer can truly sustain the source's emission rate.
 
-## 13. Checklist trước khi kết luận server không phát dữ liệu
+## 13. Pre-Conclusion Checklist Before Blaming the Server
 
-- [ ] Client tạo đúng route và đúng interaction model.
-- [ ] Publisher đã được subscribe.
-- [ ] Subscriber không bị cancel hoặc dispose ngay sau subscribe.
-- [ ] Subscriber đã gọi request(n) với n lớn hơn 0.
-- [ ] Demand chưa bị dùng hết hoặc đã được bổ sung.
-- [ ] Server handler trả Flux/Mono thay vì tự subscribe rồi trả void.
-- [ ] Server publisher đã được subscribe và có demand.
-- [ ] Nguồn dữ liệu thực sự có item trong khoảng thời gian kiểm tra.
-- [ ] Filter, skip, take, next và error fallback không loại toàn bộ dữ liệu.
-- [ ] Hot publisher không phát event trước khi subscriber đăng ký hoặc có replay phù hợp.
-- [ ] Với request-channel, demand của cả hai hướng đã được kiểm tra.
-- [ ] Không có ERROR, CANCEL, COMPLETE hoặc connection close bị bỏ qua.
-- [ ] Integration test xác nhận initial demand và REQUEST_N.
+- [ ] Client constructs the right route and interaction model.
+- [ ] Publisher has been subscribed to.
+- [ ] Subscriber is not cancelled or disposed immediately after subscribing.
+- [ ] Subscriber called request(n) with n greater than 0.
+- [ ] Demand is not exhausted or has been replenished.
+- [ ] Server handler returns Flux/Mono rather than subscribing manually and returning void.
+- [ ] Server publisher is subscribed to and has demand.
+- [ ] Data source actually produces items during the test window.
+- [ ] Filter, skip, take, next, and error fallbacks do not discard all data.
+- [ ] Hot publisher did not emit events before subscribing or has appropriate replay.
+- [ ] For request-channel, demand in both directions has been checked.
+- [ ] No ERROR, CANCEL, COMPLETE, or connection close went unnoticed.
+- [ ] Integration tests verify initial demand and REQUEST_N.
 
-## Kết luận
+## Conclusion
 
-Không có dữ liệu từ RSocket stream có thể do publisher chưa được subscribe hoặc Subscriber chưa phát demand. Subscribe tạo mối liên kết giữa Publisher và Subscriber; request(n) cho phép Publisher phát một số lượng phần tử cụ thể. RSocket truyền demand qua initial Request N và REQUEST_N, nên khi hết credit, Responder phải chờ requester cấp thêm. Trong Spring RSocket, hãy trả Flux trực tiếp từ @MessageMapping để framework quản lý subscription và cancellation. Khi chẩn đoán, quan sát subscribe, request, next và terminal signal trước khi chuyển sang kiểm tra route, codec hoặc transport.
+Missing data from an RSocket stream can result from an unsubscribed publisher or a Subscriber that has not issued demand. Subscribing establishes the link between Publisher and Subscriber; request(n) permits the Publisher to emit a specific number of items. RSocket conveys demand via initial Request N and REQUEST_N, so when credits run out, the Responder must wait for the requester to grant more. In Spring RSocket, return Flux directly from `@MessageMapping` so the framework manages subscription and cancellation. When diagnosing, observe subscribe, request, next, and terminal signals before moving on to route, codec, or transport checks.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol – REQUEST_STREAM, REQUEST_CHANNEL and REQUEST_N](https://rsocket.io/about/protocol/)
 - [Spring Framework Reference – RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)

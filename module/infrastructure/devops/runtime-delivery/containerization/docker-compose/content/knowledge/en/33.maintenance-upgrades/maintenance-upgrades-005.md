@@ -1,73 +1,73 @@
-# Kiểm tra kết quả merge và các trường không còn phù hợp
+# Inspecting Merge Results and Deprecated or Unsuitable Fields
 
-Trong chương **Bảo trì và nâng cấp**, một Docker Compose stack có thể khởi động thành công nhưng vẫn mang theo cấu hình không còn phù hợp với phiên bản ứng dụng mới. Nguyên nhân thường không nằm ở một dòng YAML sai cú pháp: **các file Compose được ghép (merge) theo quy tắc riêng của từng trường**, chứ không phải lúc nào “file ghi sau” cũng thay nguyên service ở file trước. Vì thế, cấu hình nâng cấp có thể giữ lại cổng host cũ, biến môi trường debug, mount nhạy cảm, network không còn cần thiết, lệnh khởi động, secret grant hoặc cấu hình dependency đã lỗi thời.
+In the **Maintenance and Upgrades** chapter, a Docker Compose stack can start cleanly while still carrying configuration no longer suitable for the new application version. The cause is usually not a YAML syntax error: **Compose files merge according to per-field rules**, rather than "the later file replaces the entire service from the earlier file". Consequently, an upgraded configuration may retain old host ports, debug environment variables, sensitive mounts, unneeded networks, startup commands, secret grants, or outdated dependency settings.
 
-Ví dụ, bản v1 của một API publish `127.0.0.1:18080:8000`, có `FEATURE_FLAG=true` và một volume log cũ. File `compose.upgrade.yaml` định dùng bản v2 ở port `18081` và tắt tính năng cũ bằng cách **không nhắc lại** `FEATURE_FLAG`. Nhưng sau khi merge, Compose có thể vẫn tạo **hai port mappings**, vẫn cấp `FEATURE_FLAG=true` và vẫn mount volume log cũ. `docker compose config -q` có thể báo hợp lệ; ứng dụng có thể healthy; nhưng ý định nâng cấp **chưa được thực thi**.
+For instance, v1 of an API publishes `127.0.0.1:18080:8000`, sets `FEATURE_FLAG=true`, and mounts a legacy log volume. `compose.upgrade.yaml` intends to deploy v2 on port `18081` and disable the old feature simply by **omitting** `FEATURE_FLAG`. Yet after merging, Compose may still create **two port mappings**, still supply `FEATURE_FLAG=true`, and still mount the legacy log volume. `docker compose config -q` reports valid syntax; the app reports healthy; yet the upgrade intent **was never carried out**.
 
-Bài học này đi sâu vào việc **đọc cấu hình hiệu lực, phát hiện trường kế thừa không mong muốn và sửa chúng có kiểm chứng** trong bối cảnh module **DEVOPS_DOCKER_COMPOSE**: ứng dụng nhiều container với service, network, volume, biến môi trường, healthcheck, secrets và dữ liệu bền vững. Mục tiêu không chỉ chỉnh YAML cho “đẹp”, mà còn kiểm soát tác động bảo mật, tính tương thích và vòng đời tài nguyên trên một Docker host.
+This lesson dives into **reading the effective configuration, spotting unwanted inherited fields, and fixing them with verification** within module **DEVOPS_DOCKER_COMPOSE**: multi-container applications with services, networks, volumes, environment variables, healthchecks, secrets, and persistent data. The goal is not merely "pretty YAML", but controlling security posture, compatibility, and resource lifecycles on a Docker host.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định chính xác thứ tự file `-f`, project, profile, biến nội suy và **mô hình cuối** sẽ triển khai.
-2. Phân tích quy tắc merge của `environment`, `ports`, `volumes`, `networks`, `command`, `healthcheck` và resource declarations.
-3. Phát hiện trường cũ không còn phù hợp với image/config mới, kể cả trường không hiển thị trong file override cuối cùng.
-4. Dùng `!reset`, `!override` hoặc thiết kế lại base/override **khi phiên bản CLI hỗ trợ**, kiểm tra đầu ra trước khi `up`.
-5. Đối chiếu **model → container runtime → hành vi ứng dụng**, hiểu vì sao `restart` không áp dụng mô hình mới.
-6. Kiểm soát cleanup an toàn: loại reference cũ không đồng nghĩa Docker đã xóa network/volume, và không xóa dữ liệu PostgreSQL để “làm sạch”.
-7. Thiết kế bước kiểm tra tự động trong CI để bắt regression trước lần nâng cấp tiếp theo.
+1. Determine the exact `-f` file order, project, profiles, interpolated variables, and **final merged model** to be deployed.
+2. Analyze merge rules for `environment`, `ports`, `volumes`, `networks`, `command`, `healthcheck`, and resource declarations.
+3. Spot stale fields incompatible with new images/configs, even when omitted from the final override file.
+4. Use `!reset`, `!override`, or base/override redesign **when supported by the CLI version**, verifying output before `up`.
+5. Cross-check **model → container runtime → application behavior**, understanding why `restart` does not apply a new model.
+6. Perform safe cleanup: dropping a reference does not delete Docker networks/volumes, and never wipe PostgreSQL data just to "clean up".
+7. Design automated CI checks to catch merge regressions before the next upgrade.
 
-> **Quy tắc quan trọng:** kết quả `docker compose config` mới là điểm xuất phát để review merge; còn `docker compose ps`, `inspect` và phép thử ứng dụng mới xác nhận container đang chạy có đúng mô hình vừa review hay chưa.
+> **Golden rule:** `docker compose config` output is only the starting point for reviewing merges; `docker compose ps`, `inspect`, and application tests confirm whether running containers actually match the reviewed model.
 
-## 1. Ba lớp phải kiểm tra khi bảo trì và nâng cấp
+## 1. Three Layers to Verify During Maintenance and Upgrades
 
 ~~~mermaid
 flowchart TD
-    A["Cấu hình nguồn<br/>compose.yaml + override + .env"]
-    B["Mô hình sau merge và nội suy<br/>docker compose config"]
-    C["Container đã tạo<br/>image, env, mounts, ports, networks"]
-    D["Hành vi ứng dụng<br/>health, business tests, logs"]
-    E["Rà soát trường cũ<br/>security + compatibility + disk"]
-    F["Sửa base/override hoặc reset<br/>và render lại"]
-    G["up -d / recreate có kế hoạch"]
+    A["Source configs<br/>compose.yaml + override + .env"]
+    B["Merged and interpolated model<br/>docker compose config"]
+    C["Created containers<br/>image, env, mounts, ports, networks"]
+    D["Application behavior<br/>health, business tests, logs"]
+    E["Audit stale fields<br/>security + compatibility + disk"]
+    F["Fix base/override or reset<br/>and re-render"]
+    G["Planned up -d / recreate"]
     A --> B --> E
-    E -->|"Phát hiện key hoặc mapping cũ"| F --> B
-    E -->|"Model đạt"| G --> C --> D
-    D -->|"Không đạt"| B
+    E -->|"Old keys or mappings found"| F --> B
+    E -->|"Model clean"| G --> C --> D
+    D -->|"Failed"| B
 ~~~
 
-| Lớp kiểm chứng | Lệnh/cách quan sát | Trả lời được | Không chứng minh được |
+| Verification Layer | Command / Inspection | What It Answers | What It Does Not Prove |
 | --- | --- | --- | --- |
-| **File nguồn** | Review `compose.yaml`, override và env inputs | Người viết muốn thay gì? | Compose cuối cùng đã loại hết các key cũ chưa. |
-| **Mô hình hiệu lực** | `docker compose -f ... config` | Các service, port, env, mount, network nào được chọn tại lần render này? | Container hiện tại đã recreate để áp dụng chưa. |
-| **Container runtime** | `docker compose ps -a`, `docker inspect` (trích field an toàn) | Image, bindings, mounts, networks, environment lúc tạo ra sao? | Ứng dụng đã sử dụng đúng biến trong code hay không. |
-| **Ứng dụng** | HTTP/SQL smoke tests, healthcheck, logs | Code hoạt động và dependency truy cập được không? | Không còn mọi port/grant cũ chỉ nhờ 200 OK. |
-| **Tài nguyên còn tồn tại** | `docker network ls`, `docker volume ls`, inspect scope | Có volume/network cũ cần kiểm kê không? | Mọi tài nguyên còn tồn tại đều không dùng và xóa được. |
+| **Source files** | Review `compose.yaml`, overrides, and env inputs | What did the author intend to change? | Whether the final Compose model dropped all old keys. |
+| **Effective model** | `docker compose -f ... config` | Which services, ports, env, mounts, and networks result from this render? | Whether live containers recreated to apply it. |
+| **Container runtime** | `docker compose ps -a`, `docker inspect` (safe fields only) | What image, bindings, mounts, networks, and env were used at creation? | Whether app code actually uses those variables properly. |
+| **Application** | HTTP/SQL smoke tests, healthchecks, logs | Does code work and reach dependencies? | That no stale ports/grants remain just because HTTP returned 200 OK. |
+| **Lingering resources** | `docker network ls`, `docker volume ls`, inspect scopes | Are there old volumes/networks to inventory? | That every existing unattached resource is unused and deletable. |
 
-Một project đã được nâng cấp nhiều lần dễ có **hai lớp lịch sử**: lịch sử Compose files và lịch sử container/volume/network thực tế. Cấu hình sau merge sạch **không tự xóa dữ liệu** đã tồn tại trong volume cũ; container đang chạy trước lần `up` cũng không tự thay environment/port khi bạn sửa file.
+A project upgraded repeatedly accumulates **two layers of history**: Compose file history and live container/volume/network history. A clean merged config **does not delete data** already inside old volumes; running containers created before `up` also keep their old env/ports when you edit files.
 
-## 2. Compose merge khác “override thay toàn bộ service”
+## 2. Compose Merge Is Not "Override Replaces the Whole Service"
 
-Lệnh:
+The command:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.upgrade.yaml config
 ~~~
 
-đọc hai file theo thứ tự. Trong các trường phổ biến:
+reads the two files in order. For common fields:
 
-- Mapping như `environment`, `labels` và một số cấu hình con thường được ghép **theo key**. Key không có trong file sau có thể **vẫn còn**.
-- Các sequence thông thường có thể được nối, còn một số sequence có quy tắc loại trùng/khóa định danh đặc biệt.
-- `ports` dùng khóa định danh gồm thông tin như host IP, container target, published port và protocol; hai mapping có **host port khác nhau** có thể cùng được giữ.
-- `volumes` của service dùng **mount target** làm khóa phân biệt: override mount cùng target thường thay mapping cũ, còn mount khác target có thể **được thêm**.
-- `secrets` và `configs` của service cũng có quy tắc định danh theo target; grant khác target có thể được giữ.
-- `command`, `entrypoint` và `healthcheck.test` có hành vi override chuyên biệt, không đơn giản nối từng phần như danh sách bình thường.
-- Top-level `volumes` và `networks` có thể vẫn được khai báo trong model dù service mới không dùng nữa nếu các declarations chưa được loại.
+- Mappings such as `environment`, `labels`, and some sub-configs merge **key by key**. Keys absent from the later file **remain present**.
+- Ordinary sequences generally append, while certain sequences follow deduplication/unique-key rules.
+- `ports` uses an identifying key combining host IP, container target, published port, and protocol; two mappings with **different host ports** both persist.
+- Service `volumes` use the **mount target** as the distinguishing key: overriding the same target replaces the old mapping, while a different target **adds a second mount**.
+- Service `secrets` and `configs` also match by target; grants targeting different paths remain.
+- `command`, `entrypoint`, and `healthcheck.test` follow specialized replacement semantics rather than concatenating list items.
+- Top-level `volumes` and `networks` stay declared in the model even if no service uses them until those declarations are removed.
 
-Đây là **mô tả định hướng**, không phải một thuật toán tự viết cho mọi trường Compose Spec. Vì có những ngoại lệ, cách làm chuẩn vẫn là **render ra cấu hình cuối bằng đúng phiên bản Docker Compose CLI đang triển khai**.
+This is a **directional summary**, not a custom algorithm covering every Compose Spec corner case. Because exceptions exist, the standard practice is always **rendering the final configuration with the exact Docker Compose CLI version being deployed**.
 
-### Ví dụ ngắn: mapping key cũ ở lại
+### Short Example: Old Mapping Keys Stay
 
-File nền:
+Base file:
 
 ~~~yaml
 services:
@@ -78,7 +78,7 @@ services:
       DB_HOST: db
 ~~~
 
-File nâng cấp:
+Upgrade file:
 
 ~~~yaml
 services:
@@ -88,7 +88,7 @@ services:
       NEW_FLAG: enabled
 ~~~
 
-Kết quả có ý nghĩa tương đương:
+Result is effectively:
 
 ~~~yaml
 services:
@@ -100,11 +100,11 @@ services:
       NEW_FLAG: enabled
 ~~~
 
-Sự vắng mặt của `FEATURE_FLAG` trong override **không phải lệnh xóa**. Tắt một flag bằng việc không nhắc tên có thể dẫn tới việc production vẫn chạy hành vi legacy.
+Omitting `FEATURE_FLAG` in the override **is not a delete command**. Disabling a flag by omitting its name can leave production executing legacy behavior.
 
-### Ví dụ ngắn: port cũ không tự bị thay
+### Short Example: Old Port Is Not Automatically Replaced
 
-File nền:
+Base file:
 
 ~~~yaml
 services:
@@ -113,7 +113,7 @@ services:
       - "127.0.0.1:18080:8000"
 ~~~
 
-File nâng cấp:
+Upgrade file:
 
 ~~~yaml
 services:
@@ -122,11 +122,11 @@ services:
       - "127.0.0.1:18081:8000"
 ~~~
 
-Khi merge, hai port mappings khác `published` có thể **cùng tồn tại**. Điều này vẫn hợp lệ nếu host port chưa bị chiếm. Với cổng công bố ra tất cả interfaces (ví dụ `0.0.0.0`), một mapping cũ để lại có thể là **vấn đề an ninh**, không chỉ là dư thừa.
+After merging, two port mappings with different `published` ports **coexist**. This stays valid as long as neither host port collides. For bindings exposed on all interfaces (e.g., `0.0.0.0`), leaving an old mapping behind is a **security vulnerability**, not just clutter.
 
-### Ví dụ ngắn: mount target khác thì giữ cả hai
+### Short Example: Different Mount Targets Keep Both
 
-File nền:
+Base file:
 
 ~~~yaml
 services:
@@ -135,7 +135,7 @@ services:
       - legacy_logs:/var/legacy
 ~~~
 
-File nâng cấp:
+Upgrade file:
 
 ~~~yaml
 services:
@@ -144,11 +144,11 @@ services:
       - cache_data:/var/cache/api
 ~~~
 
-Hai mount có **target khác nhau**, nên không có lý do để Compose tự hiểu là “cache mới thay cho log cũ”. Nếu mục tiêu là bỏ `/var/legacy`, phải thay danh sách bằng kỹ thuật phù hợp rồi kiểm tra `config`.
+The two mounts have **different targets**, so Compose has no reason to infer that the new cache replaces the old log volume. To drop `/var/legacy`, replace the list with an appropriate technique and check `config`.
 
-## 3. Bắt đầu bằng đúng bộ file, project và nguồn nội suy
+## 3. Start with the Exact File Set, Project, and Interpolation Sources
 
-Trong đợt nâng cấp, tất cả lệnh review/deploy/verify phải trỏ **cùng** project và file order.
+During an upgrade, all review/deploy/verify commands must target **the exact same** project and file order.
 
 ~~~bash
 docker compose -f compose.yaml -f compose.upgrade.yaml config -q
@@ -156,7 +156,7 @@ docker compose -f compose.yaml -f compose.upgrade.yaml config
 docker compose -f compose.yaml -f compose.upgrade.yaml ps -a
 ~~~
 
-Nếu lệnh `config` dùng file upgrade nhưng `up` không dùng `-f` giống vậy, bạn đang so sánh hai mô hình khác nhau. Với production, dùng cú pháp đầy đủ nhất quán, ví dụ:
+If `config` includes the upgrade file while `up` omits `-f`, you are checking two different models. For production, use consistent explicit invocations, for example:
 
 ~~~bash
 docker compose \
@@ -167,28 +167,28 @@ docker compose \
   config
 ~~~
 
-Lệnh trên chỉ là **ví dụ tham số**, file và project này không thuộc lab phía sau. Đừng chạy nếu các file chưa tồn tại.
+This command is an **argument example** only; those files and project do not belong to the lab below. Do not run it if the files do not exist.
 
-### Những yếu tố thường làm sai phạm vi
+### Factors That Commonly Shift Scope
 
-| Yếu tố | Triệu chứng | Cách kiểm tra |
+| Factor | Symptom | How to Verify |
 | --- | --- | --- |
-| `-f` và **thứ tự file** | Key/ports từ override ngoài ý muốn | Ghi lệnh đầy đủ và đọc `config`. |
-| `COMPOSE_FILE` | Lệnh không ghi `-f` lại đọc file khác | Kiểm tra shell inputs và danh sách file. |
-| `-p`, `COMPOSE_PROJECT_NAME`, top-level `name:` | Nhìn nhầm container/volume DB của project khác | `ps -a`, labels, project identity. |
-| `--env-file` và `.env` | Port/flag nội suy khác giữa laptop và CI | `config --environment` an toàn. |
-| Shell variables | `OLD_API_PORT` hoặc `NEW_API_PORT` bị shadow | Kiểm tra biến thực sự đang được Compose dùng. |
-| `--profile` | Service debug/test xuất hiện hoặc vắng mặt | `config --profiles`, `--services` và command profile. |
-| Working/project directory | Mount nguồn/`env_file` trỏ sai path | Xem path đã chuẩn hóa trong `config`. |
-| Docker context/Engine | `ps`/`inspect` không thấy container vừa deploy | `docker context show` và context của runner. |
+| `-f` and **file order** | Unexpected keys/ports from overrides | Spell out the full command and inspect `config`. |
+| `COMPOSE_FILE` | Invocations without `-f` load unexpected files | Inspect shell inputs and file lists. |
+| `-p`, `COMPOSE_PROJECT_NAME`, top-level `name:` | Inspecting containers/DB volumes of a different project | `ps -a`, labels, project identity. |
+| `--env-file` and `.env` | Ports/flags interpolate differently between laptop and CI | Safely inspect `config --environment`. |
+| Shell variables | `OLD_API_PORT` or `NEW_API_PORT` shadowed | Verify which variables Compose actually uses. |
+| `--profile` | Debug/test service appears or disappears | `config --profiles`, `--services`, and profile flags. |
+| Working/project directory | Source mounts/`env_file` point to wrong paths | Inspect normalized paths in `config`. |
+| Docker context/Engine | `ps`/`inspect` misses newly deployed containers | `docker context show` and runner context. |
 
-Một lỗi đặc biệt: **đổi project name khi upgrade**. Khi đó Compose có thể tạo một project mới với named volume khác, làm PostgreSQL trông như “mất dữ liệu”, dù data ở volume project cũ vẫn còn. Không tự dùng `down --volumes` hoặc restore đè DB khi chưa xác định đúng project/volume.
+A classic pitfall: **changing the project name during an upgrade**. Compose then creates a new project with a separate named volume, making PostgreSQL appear to have "lost all data" while data sits intact in the old project's volume. Never run `down --volumes` or overwrite DBs via restore before confirming the project and volume.
 
-### Paths của multi-file Compose
+### Multi-File Compose Paths
 
-Khi dùng nhiều `-f`, các path tương đối thường được giải quyết theo **base file/project directory** theo quy tắc Compose, không tự động theo thư mục của file override. Nếu đưa file nâng cấp vào `releases/` hoặc `ops/`, phải xem `config` render thành absolute source/path nào. Điều này rất quan trọng với bind mounts, service `env_file`, secrets file và build context.
+With multiple `-f` flags, relative paths typically resolve relative to **the base file/project directory** per Compose rules, not automatically relative to the override file's directory. If an upgrade file sits in `releases/` or `ops/`, verify what absolute source paths `config` renders. This matters critically for bind mounts, service `env_file`, secret files, and build contexts.
 
-## 4. Nhóm lệnh dành cho audit merge
+## 4. Command Set for Auditing Merges
 
 ~~~bash
 docker compose config -q
@@ -198,64 +198,64 @@ docker compose config --profiles
 docker compose config --format json
 ~~~
 
-**Luôn thêm đúng `-f`/`--env-file`/`-p` nếu dự án sử dụng chúng.** Trong các ví dụ ngắn, các option được bỏ để dễ đọc.
+**Always include the exact `-f`/`--env-file`/`-p` flags used by your project.** Short examples omit them only for readability.
 
-| Lệnh | Dùng để | Cần lưu ý |
+| Command | Purpose | Caveat |
 | --- | --- | --- |
-| `config -q` | Kiểm tra mô hình hợp lệ theo CLI | Không phát hiện mọi trường cũ còn hợp lệ về cú pháp. |
-| `config` | Xem toàn bộ model sau merge, nội suy, chuẩn hóa | Có thể in secrets/environment; không upload nguyên vào ticket. |
-| `config --services` | Danh sách service từ mô hình | Không thay được việc kiểm tra profile runtime. |
-| `config --profiles` | Profiles được khai báo | Không tự cho biết profile nào đang bật ở lần `up` khác. |
-| `config --format json` | Assertion bằng parser trong CI | Hình dạng đã chuẩn hóa, cần kiểm tra schema/CLI version. |
-| `config --environment` | Biến đầu vào phục vụ **nội suy Compose** | Không phải environment thực trong container; có thể chứa secret. |
-| `config --no-interpolate` | Xem biểu thức `${VAR}` trước khi nội suy | Không phải model cuối đã được cấp biến. |
-| `config --no-env-resolution` | Không giải quyết giá trị service `env_file` trong output | Không chứng minh service lúc chạy không nhận biến. |
+| `config -q` | Check model validity under the CLI | Misses stale fields that are still syntactically valid. |
+| `config` | View full model after merge, interpolation, normalization | May print secrets/env; never paste verbatim into tickets. |
+| `config --services` | List services in the model | Does not replace checking runtime profiles. |
+| `config --profiles` | List declared profiles | Does not tell you which profiles were active in another `up` run. |
+| `config --format json` | Automated assertions via CI parsers | Normalized structure; verify schema/CLI version. |
+| `config --environment` | Input variables used for **Compose interpolation** | Not actual container runtime env; may contain secrets. |
+| `config --no-interpolate` | View `${VAR}` expressions pre-interpolation | Not the final resolved model. |
+| `config --no-env-resolution` | Skip resolving service `env_file` values in output | Does not imply the running container won't load those vars. |
 
-Một số option chỉ có ở các phiên bản Compose CLI nhất định. Dùng:
+Some options exist only in specific Compose CLI versions. Run:
 
 ~~~bash
 docker compose version
 docker compose config --help
 ~~~
 
-để xác định lệnh thực tế trên runner/host. Nếu thiếu `--format json`, vẫn có thể audit thủ công output YAML hoặc cập nhật CLI theo chính sách; không suy rằng Compose không merge được chỉ vì một tùy chọn hiển thị chưa được hỗ trợ.
+to confirm support on your runner/host. If `--format json` is unavailable, audit the YAML output manually or upgrade the CLI per policy; do not assume Compose failed to merge merely because a display flag is unsupported.
 
-### Mô hình hiệu lực không đồng nghĩa runtime đã áp dụng
+### Effective Model Does Not Mean Runtime Applied
 
-Ngay cả sau khi `config` sạch, container cũ có thể vẫn giữ env, port hoặc image cũ cho đến khi được **recreate**. `docker compose restart api` thường chỉ khởi động lại container đã tồn tại, **không đọc lại Compose model để cấp mới environment/ports/mounts**. Phải dùng `up`/recreate có kế hoạch, rồi kiểm tra runtime.
+Even after `config` looks clean, old containers retain old env, ports, or images until **recreated**. `docker compose restart api` normally restarts the existing container **without re-reading the Compose model for new environment/ports/mounts**. Perform a planned `up`/recreate, then verify runtime.
 
-## 5. Những trường cần rà soát khi nâng cấp
+## 5. Fields to Audit During Upgrades
 
-Không nên chỉ tìm “deprecated YAML key” theo tên. Một trường có thể **vẫn được Compose hỗ trợ nhưng không còn phù hợp với yêu cầu vận hành**.
+Do not search only for "deprecated YAML keys" by name. A field can **still be supported by Compose yet unsuitable for operational requirements**.
 
-| Nhóm | Dấu hiệu cần rà soát | Hậu quả nếu bỏ qua |
+| Category | Signals to Audit | Consequence If Missed |
 | --- | --- | --- |
-| **Image** | `image: latest`/mutable tag, tag cũ, image platform khác, `build` vô tình kế thừa | Chạy sai artifact; build lại ngoài ý định. |
-| **Build** | `build.context`/`dockerfile`/`args`/`target` còn từ môi trường dev | Pull/build nhầm, rò nội dung build context, image không tái tạo đúng. |
-| **Command/entrypoint** | Cờ debug, lệnh migration cũ, executable/path không còn | Crash loop hoặc bật chức năng không mong muốn. |
-| **Environment/env_file** | `DEBUG`, `FEATURE_FLAG`, `LEGACY_ENDPOINT`, token/endpoint cũ | Bật legacy behavior, kết nối nhầm dependency, lộ secret. |
-| **Ports** | Host port hoặc IP bind cũ, protocol không mong muốn | Vô tình công bố service ra mạng ngoài hoặc xung đột port. |
-| **Volumes/bind mounts** | Mount Docker socket, debug source, writable mount, log path cũ | Quyền quá rộng, dữ liệu cũ còn hoặc che file trong image. |
-| **Networks** | Debug/external network còn được attach, network mode cũ | Service có đường kết nối không còn cần thiết. |
-| **Secrets/configs** | Secret target hoặc grant cũ, file source không tồn tại | Giữ quyền truy cập vượt nhu cầu hoặc startup lỗi. |
-| **Healthcheck** | Probe path cũ, timeout quá thấp, check không phản ánh readiness | Container healthy giả hoặc unhealthy giả sau nâng cấp. |
-| **depends_on** | Dependency đã bỏ, thiếu readiness condition | Khởi động sai thứ tự; không giải quyết lỗi runtime. |
-| **Resource limits** | Memory/CPU và `deploy` không khớp môi trường | OOM, hiệu năng kém, giả định sai khả năng thực thi. |
-| **Logging** | Driver/`max-size`/`max-file` cũ, log level DEBUG còn | Log tăng, thiếu retention hoặc mất khả năng điều tra. |
-| **Security** | `privileged`, `cap_add`, `security_opt`, `user` cũ | Mở rộng quyền ngoài nhu cầu của bản mới. |
-| **Labels/ingress** | Routing label cũ, proxy domain/backend đã bỏ | Route công khai sai service hoặc khó rollback. |
-| **Project identity** | `name`, `-p` và tên external volumes/networks thay | Nhìn nhầm data, tạo resource trùng hoặc mất connectivity. |
-| **Profiles** | Debug/admin service còn bật khi deploy | Triển khai công cụ nội bộ ra môi trường không phù hợp. |
+| **Image** | `image: latest`/mutable tags, stale tags, wrong platform, inherited `build` | Wrong artifact runs; unintended host builds. |
+| **Build** | Dev `build.context`/`dockerfile`/`args`/`target` left over | Accidental build/pull, leaking build context, unreproducible image. |
+| **Command/entrypoint** | Debug flags, old migration commands, missing executables/paths | Crash loops or unintended features enabled. |
+| **Environment/env_file** | `DEBUG`, `FEATURE_FLAG`, `LEGACY_ENDPOINT`, old tokens/endpoints | Legacy behavior active, wrong dependencies targeted, secret leaks. |
+| **Ports** | Old host ports or bind IPs, unwanted protocols | Accidental external exposure or port conflicts. |
+| **Volumes/bind mounts** | Docker socket mount, debug source mounts, writable mounts, old log paths | Excessive privileges, stale data, or shadowing files inside the image. |
+| **Networks** | Debug/external networks still attached, legacy network mode | Services retain unneeded network paths. |
+| **Secrets/configs** | Old secret targets or grants, missing source files | Over-privileged access or startup failures. |
+| **Healthcheck** | Stale probe paths, overly low timeouts, probes not testing readiness | False healthy or false unhealthy after upgrade. |
+| **`depends_on`** | Removed dependencies, missing readiness conditions | Wrong startup ordering; does not solve runtime outages. |
+| **Resource limits** | Memory/CPU and `deploy` mismatch target host | OOMs, poor performance, wrong execution assumptions. |
+| **Logging** | Old drivers/`max-size`/`max-file`, DEBUG logging left on | Disk bloat, missing retention, or lost diagnostics. |
+| **Security** | Legacy `privileged`, `cap_add`, `security_opt`, `user` | Privileges broader than the new release needs. |
+| **Labels/ingress** | Old routing labels, retired proxy domains/backends | Public routing hits wrong service or blocks clean rollback. |
+| **Project identity** | Changed `name`, `-p`, or external volume/network names | Wrong data mounted, duplicate resources, broken connectivity. |
+| **Profiles** | Debug/admin services enabled during deploy | Internal tools deployed to unintended environments. |
 
-Có cả **trường cú pháp đã lỗi thời**. Ví dụ top-level `version:` trong Compose file hiện đại thường chỉ mang tính tương thích lịch sử và có thể bị cảnh báo là obsolete; nó **không chọn lại một phiên bản Compose schema cố định** cho CLI v2. Vì vậy đừng tưởng thay `version: "3.9"` thành `"3.8"` sẽ giúp tắt một tính năng merge. Quy tắc thực tế phụ thuộc Compose Specification và CLI/Engine đang dùng.
+There are also **obsolete syntax fields**. Top-level `version:` in modern Compose files is kept only for historical compatibility and may trigger obsolete warnings; it **does not revert Compose V2 to a fixed historical schema**. Never think changing `version: "3.9"` to `"3.8"` disables a merge rule. Actual rules depend on the Compose Specification and installed CLI/Engine.
 
-Ngược lại, `deploy` có trường được Compose triển khai trong những hoàn cảnh khác nhau; **không đánh đồng tất cả `deploy.*` đều bị bỏ qua** hay đều là giới hạn của Docker Engine local. Phải kiểm tra tính năng cụ thể theo CLI/target và xác minh runtime thay vì suy từ tên nhóm.
+Conversely, `deploy` includes fields implemented by Compose in various contexts; **do not generalize that all `deploy.*` keys are ignored** or always limited on local Docker Engine. Check per-feature behavior on your CLI/target and verify at runtime instead of guessing by section name.
 
-## 6. Kỹ thuật loại trường kế thừa: thay, reset và thiết kế lại
+## 6. Techniques to Remove Inherited Fields: Replace, Reset, and Redesign
 
-### 6.1. Ghi đè một key của mapping
+### 6.1. Overriding a Single Mapping Key
 
-Nếu chỉ muốn sửa một key:
+To update just one key:
 
 ~~~yaml
 services:
@@ -264,11 +264,11 @@ services:
       APP_MODE: upgraded
 ~~~
 
-thì mapping vẫn có thể giữ các key khác. Đây là hành vi **mong muốn** khi giữ `DB_HOST`/`DB_PORT`, nhưng **không đủ** nếu muốn loại `LEGACY_ENDPOINT` hoặc `FEATURE_FLAG`.
+the mapping retains all other keys. This is **desirable** for keeping `DB_HOST`/`DB_PORT`, yet **insufficient** to remove `LEGACY_ENDPOINT` or `FEATURE_FLAG`.
 
-### 6.2. `!reset`: yêu cầu đặt lại/xóa giá trị kế thừa
+### 6.2. `!reset`: Explicitly Clear/Remove Inherited Values
 
-Compose hỗ trợ custom YAML tag `!reset` trên các phiên bản phù hợp. Ví dụ:
+Compose supports the custom YAML tag `!reset` on compatible versions. Example:
 
 ~~~yaml
 services:
@@ -279,18 +279,18 @@ services:
     ports: !reset []
 ~~~
 
-Ý đồ:
+Intent:
 
-- Hai environment keys được reset khỏi model sau merge.
-- Danh sách `ports` kế thừa được reset, **không còn host port** cho service.
+- Both environment keys are cleared from the merged model.
+- The inherited `ports` list is reset, leaving **no host ports** for the service.
 
-Đây là ví dụ **khi muốn bỏ tất cả host ports**. Nếu bản nâng cấp vẫn cần publish `18081`, đừng reset toàn bộ rồi bỏ quên port mới; hãy dùng danh sách thay thế phù hợp hoặc thiết kế file để chỉ còn một mapping.
+This example applies **when removing all host ports**. If the upgrade still needs `18081` published, do not reset everything and forget the new port; use a replacement list or design the files so only one mapping remains.
 
-Với một số trường, `!reset null` hoặc `!reset []` có tác dụng đặt về **default** của field; cách hiển thị của `config` phụ thuộc loại field. Phải xác nhận output, không suy từ cú pháp rằng mọi tài nguyên cũ đã được Docker Engine dọn khỏi disk.
+For some fields, `!reset null` or `!reset []` resets the field to its **default**; how `config` renders it depends on the field type. Verify the rendered output, and never assume `!reset` cleans existing resources off Docker Engine disks.
 
-### 6.3. `!override`: thay toàn bộ thuộc tính thay vì merge
+### 6.3. `!override`: Replace an Entire Attribute Instead of Merging
 
-Trên **Docker Compose v2.24.4 trở lên** có hỗ trợ `!override`, một file sau có thể thay toàn bộ thuộc tính:
+On **Docker Compose v2.24.4+**, which supports `!override`, a later file can replace an attribute wholesale:
 
 ~~~yaml
 services:
@@ -303,31 +303,31 @@ services:
       DB_PORT: "5432"
 ~~~
 
-Khi dùng `!override` cho `environment`, mọi key cần giữ phải được **khai báo lại**: nếu quên `DB_HOST`, API có thể mất địa chỉ database. Ưu điểm là bộ biến sau upgrade trở nên **explicit allowlist**; đổi lại, cần review rất cẩn thận.
+When applying `!override` to `environment`, every key you want to keep must be **re-declared**: forgetting `DB_HOST` causes the API to lose its database address. The upside is an **explicit allowlist** post-upgrade; the trade-off is requiring careful review.
 
-Với `ports`, `!override` thay cả danh sách, tránh vô tình giữ `18080`. Với `volumes` và `networks`, có thể áp dụng cùng ý tưởng nhưng phải giữ các mount và network thật sự cần thiết.
+For `ports`, `!override` replaces the entire list, preventing `18080` from lingering. The same works for `volumes` and `networks`, provided all necessary mounts and networks are retained.
 
-**Chú ý phiên bản:** CLI cũ có thể không nhận `!override`. Không dùng lệnh `up` nếu `config -q` báo lỗi tag. Khi hỗ trợ chưa thống nhất giữa laptop/CI/host, có thể thiết kế **base tối thiểu + file theo môi trường**, hoặc dựng một file Compose release hoàn chỉnh thay vì phụ thuộc custom tags chưa được tất cả runner hỗ trợ.
+**Version note:** Older CLIs reject `!override`. Never run `up` if `config -q` errors on the tag. Where support across laptops/CI/hosts is uneven, design a **minimal base + per-environment files**, or build a complete release Compose file instead of relying on custom tags not yet supported across all runners.
 
-### 6.4. Xóa reference và xóa resource là hai việc khác nhau
+### 6.4. Removing a Reference Differs from Deleting the Resource
 
-Thay `volumes` của API để bỏ `legacy_logs:/var/legacy` **không xóa nội dung named volume `legacy_logs` đã có**. Tương tự, loại `debug_net` khỏi mạng của API **không khẳng định network cũ lập tức biến mất** khỏi Engine nếu còn container khác gắn hoặc chưa cleanup.
+Changing API `volumes` to drop `legacy_logs:/var/legacy` **does not delete the contents of existing named volume `legacy_logs`**. Likewise, removing `debug_net` from API networks **does not mean the old network instantly disappears** from the Engine if other containers remain attached or it hasn't been cleaned up.
 
-**Không dùng `docker compose down --volumes` để dọn một legacy volume không dùng nữa** trên stack có `db_data`: nó có thể xóa cả PostgreSQL data. Hãy inventory resources và theo chính sách retention/backup riêng.
+**Never run `docker compose down --volumes` to clean up an unused legacy volume** on a stack holding `db_data`: it can wipe PostgreSQL data as well. Inventory resources and follow separate retention/backup policies.
 
-## 7. Lab tái tạo: nâng cấp Python API nhưng mang theo trường cũ
+## 7. Reproducible Lab: Upgrading Python API While Accidentally Carrying Over Stale Fields
 
-Ta dựng một stack có hai service:
+We build a two-service stack:
 
-- **`db`:** PostgreSQL 16, named volume `db_data`, secret file `db_password` và healthcheck `pg_isready`; DB chỉ ở network nội bộ, không publish host port.
-- **`api`:** Python HTTP server, đọc biến từ `environment`, kiểm tra TCP tới `db` bằng Docker DNS, có healthcheck và publish host loopback.
-- **Bản cũ:** Python `3.12-alpine`, host port `18080`, debug network `debug_net`, mount `legacy_logs`, các env flags legacy.
-- **Bản nâng cấp sơ suất:** Python `3.13-alpine`, port mới `18081`, network `metrics_net`, mount `cache_data` nhưng **không xóa các trường cũ**.
-- **Bản nâng cấp sạch:** dùng `!override` để khai báo allowlist cuối, loại port, env, mount, network cũ, giữ network và DB data cần thiết.
+- **`db`:** PostgreSQL 16, named volume `db_data`, secret file `db_password`, and `pg_isready` healthcheck; DB sits on the internal network only with no host ports published.
+- **`api`:** Python HTTP server reading `environment`, checking TCP to `db` via Docker DNS, with a healthcheck and host loopback port.
+- **Legacy version:** Python `3.12-alpine`, host port `18080`, debug network `debug_net`, `legacy_logs` mount, and legacy env flags.
+- **Careless upgrade:** Python `3.13-alpine`, new port `18081`, network `metrics_net`, `cache_data` mount, **without removing stale fields**.
+- **Clean upgrade:** uses `!override` to declare a final allowlist, dropping old ports, env vars, mounts, and debug network while preserving required networks and DB data.
 
-Đây là **lab cấu hình**, không phải đề xuất bắt buộc phải nâng cấp Python từ 3.12 sang 3.13 trong sản phẩm thật. Production cần kiểm tra dependency compatibility, CVEs và image provenance. Các image tags trong lab để dễ học; với release thật nên pin digest bất biến và giữ artifact cũ để rollback.
+This is a **configuration lab**, not a mandate to upgrade Python 3.12 to 3.13 in real production. Production requires testing dependency compatibility, CVEs, and image provenance. Lab image tags keep setup simple; real releases should pin immutable digests and retain previous artifacts for rollback.
 
-### 7.1. Cấu trúc file lab
+### 7.1. Lab File Structure
 
 ~~~text
 compose-merge-audit-lab/
@@ -341,18 +341,18 @@ compose-merge-audit-lab/
     └── db_password.txt
 ~~~
 
-Yêu cầu: Docker Engine/Desktop chạy Linux containers, Docker Compose CLI v2, các image `python:3.12-alpine`, `python:3.13-alpine` và `postgres:16-alpine` có thể pull (hoặc có sẵn), và đặc biệt **Docker Compose v2.24.4+** để chạy file clean có `!override`. Với CLI cũ hơn, bạn vẫn có thể **đọc phần lý thuyết và chạy base/upgrade**; cần cập nhật CLI hoặc dùng phương án không cần `!override` trước khi chạy bài clean.
+Prerequisites: Docker Engine/Desktop running Linux containers, Docker Compose CLI v2, pullable (or pre-cached) `python:3.12-alpine`, `python:3.13-alpine`, and `postgres:16-alpine` images, and specifically **Docker Compose v2.24.4+** for the clean `!override` file. On older CLIs, you can still **read the theory and run base/upgrade**; update the CLI or use a non-`!override` design before running the clean exercise.
 
-Chuẩn bị file `secrets/db_password.txt` chứa **mật khẩu riêng của lab, một dòng, không rỗng, không phải production credential**. Thêm `secrets/` vào `.gitignore`; không copy plaintext vào issue/CI log.
+Create `secrets/db_password.txt` with a **lab-only, single-line, non-empty password that is not a production credential**. Add `secrets/` to `.gitignore`; never paste plaintext into issues or CI logs.
 
-File `.env`:
+`.env`:
 
 ~~~dotenv
 OLD_API_PORT=18080
 NEW_API_PORT=18081
 ~~~
 
-Các biến trên phục vụ **nội suy Compose**. Đừng mặc định chúng xuất hiện trong environment API nếu không được tham chiếu vào `services.api.environment`. Kiểm tra cả shell override `OLD_API_PORT`/`NEW_API_PORT` vì shell có thể ưu tiên giá trị trong `.env`.
+These variables perform **Compose interpolation**. Do not assume they appear inside the API's runtime environment unless mapped into `services.api.environment`. Watch out for shell overrides of `OLD_API_PORT`/`NEW_API_PORT`, since the shell can take precedence over `.env`.
 
 ### 7.2. Python API `app/server.py`
 
@@ -388,7 +388,7 @@ def database_tcp_reachable():
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, format_string, *args):
-        # Không log raw path/query/header hoặc environment.
+        # Never log raw paths, queries, headers, or environments.
         pass
 
     def respond(self, status, payload):
@@ -432,11 +432,11 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-API chỉ trả **allowlist biến demo không nhạy cảm**; trong sản phẩm thật, ngay cả hostname/feature flags cũng có thể là dữ liệu nội bộ cần hạn chế. Không in nguyên `os.environ`, password, token, secret file hoặc source mount. `/info` chỉ dành cho lab, không mở public.
+The API returns only a **non-sensitive demo allowlist**; in real products, even hostnames or feature flags can be sensitive internal metadata. Never dump full `os.environ`, passwords, tokens, secret files, or source mounts. `/info` is strictly for the lab—never expose publicly.
 
-`/health` kiểm tra TCP tới `db:5432`, **không chứng minh SQL authentication, schema hoặc transaction đúng**. Healthcheck chỉ đủ để phục vụ bài merge; integration test thật cần kết nối SQL và business workflow riêng.
+`/health` tests TCP to `db:5432`, **which does not prove SQL authentication, schema, or transactions work**. It is sufficient for a merge exercise; real integration tests need SQL queries and business workflows.
 
-### 7.3. `compose.yaml` — nền cũ có debug resources
+### 7.3. `compose.yaml` — Legacy Base with Debug Resources
 
 ~~~yaml
 name: merge-maintenance-lab
@@ -511,13 +511,13 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Đây là **base legacy có chủ đích**, không phải template production: API vẫn gắn một volume cũ và một debug network. `db` không publish host port, chỉ có `app_net`. File-backed secret chỉ cấp cho `db` vì API trong lab không cần SQL password.
+This is an **intentionally legacy base**, not a production template: the API attaches an old volume and a debug network. `db` publishes no host port and sits only on `app_net`. The file-backed secret is granted only to `db` since the lab API needs no SQL password.
 
-`$$POSTGRES_USER` và `$$POSTGRES_DB` trong YAML được Compose chuyển thành `$POSTGRES_USER`/`$POSTGRES_DB` để **shell chạy trong container** mở rộng. Nếu dùng một dấu `$` trực tiếp, Compose có thể cố nội suy từ shell host trước và tạo giá trị sai.
+`$$POSTGRES_USER` and `$$POSTGRES_DB` in YAML are converted by Compose to `$POSTGRES_USER`/`$POSTGRES_DB` for **the shell inside the container** to expand. Using a single `$` directly causes Compose to interpolate from the host shell first and produce wrong values.
 
-Top-level `legacy_logs` còn tồn tại như một named volume; ngay cả khi API không ghi gì vào nó, bản thân mount này vẫn là tài nguyên cần kiểm kê khi nâng cấp.
+Top-level `legacy_logs` exists as a named volume; even if the API writes nothing to it, that mount remains a resource to inventory during upgrades.
 
-### 7.4. `compose.upgrade.yaml` — nâng cấp chưa loại field cũ
+### 7.4. `compose.upgrade.yaml` — Upgrade Failing to Clear Old Fields
 
 ~~~yaml
 services:
@@ -541,19 +541,19 @@ volumes:
   cache_data: {}
 ~~~
 
-Mục đích chủ quan của người viết file nâng cấp là:
+The author's subjective intent was:
 
-- Đổi Python 3.12 thành Python 3.13.
-- API dùng `APP_MODE=upgraded` và `NEW_FLAG=enabled`.
-- Chuyển host port từ 18080 sang 18081.
-- Dùng `cache_data` thay vì legacy log volume.
-- Dùng `metrics_net` thay vì debug network.
+- Swap Python 3.12 for Python 3.13.
+- API uses `APP_MODE=upgraded` and `NEW_FLAG=enabled`.
+- Move host port from 18080 to 18081.
+- Use `cache_data` instead of the legacy log volume.
+- Use `metrics_net` instead of the debug network.
 
-**Nhưng các dòng trên không tự nói “xóa trường cũ”.** Chỉ render kết quả merge mới cho biết thực tế.
+**Yet those lines never actually say "remove the old fields".** Only rendering the merge reveals reality.
 
-### 7.5. `compose.upgrade.clean.yaml` — model nâng cấp rõ allowlist
+### 7.5. `compose.upgrade.clean.yaml` — Clean Allowlist Upgrade Model
 
-Chỉ dùng khi CLI hỗ trợ `!override` (Compose v2.24.4+):
+Use only when the CLI supports `!override` (Compose v2.24.4+):
 
 ~~~yaml
 services:
@@ -582,58 +582,58 @@ volumes: !override
   cache_data: {}
 ~~~
 
-Điểm chủ ý:
+Intentional design points:
 
-- **`environment: !override`** giữ đúng bốn key cần thiết; xóa `FEATURE_FLAG` và `LEGACY_ENDPOINT` từ mô hình.
-- **`ports: !override`** chỉ giữ host port 18081; bỏ 18080.
-- **`volumes: !override`** giữ read-only source mount và cache mới; không còn `/var/legacy`.
-- **`networks: !override`** ở service API chỉ giữ app/metrics networks.
-- **Top-level `networks` và `volumes` cũng dùng `!override`** để loại declarations debug/legacy, nhưng **phải giữ `app_net` và `db_data`** vì DB đang cần chúng.
-- Không override `db`, secret hoặc healthcheck nên những cấu hình hợp lệ vẫn được kế thừa từ file base.
+- **`environment: !override`** keeps only the four required keys, dropping `FEATURE_FLAG` and `LEGACY_ENDPOINT` from the model.
+- **`ports: !override`** keeps only host port 18081, dropping 18080.
+- **`volumes: !override`** retains the read-only source bind and new cache, removing `/var/legacy`.
+- **`networks: !override`** on the API keeps only app/metrics networks.
+- **Top-level `networks` and `volumes` also use `!override`** to drop debug/legacy declarations, while **explicitly preserving `app_net` and `db_data`** because `db` requires them.
+- `db`, secrets, and healthchecks are not overridden, so valid configs inherit cleanly from the base file.
 
-**Rủi ro của `!override` ở top-level:** nếu quên một network/volume mà service khác còn cần, `config -q` có thể lỗi hoặc runtime không hoạt động. Trên dự án thật, hãy kiểm tra **toàn bộ services**, không chỉ `api`.
+**Risk of top-level `!override`:** forgetting a network/volume needed by another service can break `config -q` or runtime. In real projects, check **all services**, not just `api`.
 
-### 7.6. Một file nâng cấp không nhất thiết nên thay image bằng mutable tag
+### 7.6. An Upgrade File Should Not Swap Images via Mutable Tags
 
-Lab dùng image official `python:3.13-alpine` để đơn giản. Trong production nên có release manifest với digest, ghi lại config revision và giữ last-known-good. Nếu image `latest` đã đổi bên registry, `config` có thể vẫn in cùng tag trong khi byte image khác. Audit merge cần kết hợp quản lý image artifacts; **model text giống nhau không bảo đảm container chạy cùng image bits**.
+The lab uses the official `python:3.13-alpine` tag for simplicity. Production requires a release manifest with digests, recorded config revisions, and staged last-known-good artifacts. If a `latest` tag changes in the registry, `config` can print the exact same tag while container bytes differ. Merge auditing must pair with image artifact management; **identical model text does not guarantee identical container image bits**.
 
-## 8. Dự đoán merge trước khi chạy lệnh nâng cấp
+## 8. Predict Merge Outcomes Before Running Upgrade Commands
 
-Đặt mình vào tình huống: file base có port 18080, `FEATURE_FLAG=true`, `LEGACY_ENDPOINT`, mount `legacy_logs` và `debug_net`. File nâng cấp mới chỉ khai báo port 18081, `APP_MODE=upgraded`, `NEW_FLAG=enabled`, mount cache và `metrics_net`.
+Consider the situation: base has port 18080, `FEATURE_FLAG=true`, `LEGACY_ENDPOINT`, `legacy_logs` mount, and `debug_net`. The new upgrade file declares only port 18081, `APP_MODE=upgraded`, `NEW_FLAG=enabled`, cache mount, and `metrics_net`.
 
-### Bảng kỳ vọng cho ba chế độ
+### Expectation Matrix for the Three Modes
 
-| Thuộc tính API | Base v1 | Base + upgrade chưa sạch | Base + upgrade sạch |
+| API Attribute | Base v1 | Base + Unclean Upgrade | Base + Clean Upgrade |
 | --- | --- | --- | --- |
 | Image | `python:3.12-alpine` | `python:3.13-alpine` | `python:3.13-alpine` |
 | `APP_MODE` | `legacy` | `upgraded` | `upgraded` |
-| `FEATURE_FLAG` | `true` | **Vẫn có `true`** | **Vắng mặt** |
-| `LEGACY_ENDPOINT` | Legacy URL | **Vẫn có** | **Vắng mặt** |
-| `NEW_FLAG` | Vắng mặt | `enabled` | `enabled` |
-| `DB_HOST`, `DB_PORT` | `db`, `5432` | Giữ từ base | Được khai báo lại có chủ đích |
-| Host port | Chỉ `18080` | **`18080` và `18081`** | Chỉ `18081` |
-| Mount source | `/app/server.py`, `/var/legacy` | Source, legacy, **`/var/cache/api`** | Source và cache |
+| `FEATURE_FLAG` | `true` | **Still `true`** | **Absent** |
+| `LEGACY_ENDPOINT` | Legacy URL | **Still present** | **Absent** |
+| `NEW_FLAG` | Absent | `enabled` | `enabled` |
+| `DB_HOST`, `DB_PORT` | `db`, `5432` | Inherited from base | Explicitly re-declared |
+| Host port | Only `18080` | **`18080` and `18081`** | Only `18081` |
+| Mount targets | `/app/server.py`, `/var/legacy` | Source, legacy, **`/var/cache/api`** | Source and cache |
 | Network membership | `app_net`, `debug_net` | App, debug, **`metrics_net`** | App, metrics |
-| Top-level volumes | `db_data`, `legacy_logs` | Giữ và thêm `cache_data` | `db_data`, `cache_data` |
-| Top-level networks | `app_net`, `debug_net` | Giữ và thêm `metrics_net` | `app_net`, `metrics_net` |
+| Top-level volumes | `db_data`, `legacy_logs` | Kept + added `cache_data` | `db_data`, `cache_data` |
+| Top-level networks | `app_net`, `debug_net` | Kept + added `metrics_net` | `app_net`, `metrics_net` |
 
-Đây là **dự đoán theo quy tắc merge**; hãy dùng Docker Compose CLI thật để xác nhận trên máy của bạn, đặc biệt khi phiên bản/implementation khác nhau.
+These are **predictions based on merge rules**; always confirm with the real Docker Compose CLI on your machine, especially across differing versions/implementations.
 
-### Diễn giải chi tiết bốn trường dễ bị giữ lại
+### Detailed Breakdown of Four Easily Retained Fields
 
-**Environment:** `environment` là mapping; `APP_MODE` bị ghi đè do trùng key, còn `FEATURE_FLAG` và `LEGACY_ENDPOINT` vẫn giữ vì không có thao tác xóa.
+**Environment:** `environment` is a mapping; `APP_MODE` overrides due to matching key, whereas `FEATURE_FLAG` and `LEGACY_ENDPOINT` persist because no delete operation occurred.
 
-**Ports:** port binding cũ và mới có published port khác nhau, nên không bị xem là cùng khóa duy nhất. Cùng container target 8000 **không có nghĩa** port mới tự thay port cũ.
+**Ports:** Old and new bindings differ in published port, so they are not treated as the same unique key. Sharing container target 8000 **does not make** the new port replace the old one.
 
-**Volumes:** mount target `/var/legacy` và `/var/cache/api` khác nhau; do đó cả hai cùng tồn tại nếu không có thay thế danh sách có chủ đích. Với mount target `/app/server.py`, file nâng cấp sạch khai báo lại để bảo đảm code source vẫn được bind read-only.
+**Volumes:** Mount targets `/var/legacy` and `/var/cache/api` differ; thus both remain unless the list is explicitly replaced. For `/app/server.py`, the clean upgrade re-declares it to keep the source code bound read-only.
 
-**Networks:** file nâng cấp chưa sạch thêm `metrics_net` nhưng không chỉ ra việc bỏ `debug_net`. Khi đã nâng cấp nhiều lần, các network attachments còn sót có thể làm API truy cập được các service cũ hoặc mạng external ngoài ý muốn.
+**Networks:** The unclean upgrade adds `metrics_net` without removing `debug_net`. Across multiple upgrades, lingering network attachments can leave the API able to reach legacy services or unintended external networks.
 
-## 9. Render và kiểm tra kết quả merge của cả ba trạng thái
+## 9. Render and Verify Merge Results for All Three States
 
-### 9.1. Preflight file và CLI
+### 9.1. File and CLI Preflight
 
-Từ thư mục gốc `compose-merge-audit-lab`, chạy trên shell POSIX:
+From `compose-merge-audit-lab`, run in a POSIX shell:
 
 ~~~bash
 test -f compose.yaml
@@ -646,20 +646,20 @@ docker compose version
 docker compose config --help
 ~~~
 
-Trong shell tương tác, lệnh `test` thất bại chỉ trả exit code khác 0; người dùng vẫn có thể gõ lệnh sau. Trong CI/script, cần fail-fast và thông báo rõ file thiếu. Với PowerShell, dùng `Test-Path`/`Get-Item` để kiểm tra path và file secret không rỗng.
+In an interactive shell, a failing `test` returns a non-zero exit code without stopping subsequent manual commands. In CI/scripts, fail fast and print which file is missing. In PowerShell, use `Test-Path`/`Get-Item` to verify paths and non-empty secret files.
 
-**Không in `cat secrets/db_password.txt`**. Đủ để xác nhận file tồn tại và được cấp đúng; không nên xuất password lên terminal/log.
+**Never run `cat secrets/db_password.txt`.** Confirming the file exists and is non-empty is enough; never print passwords to terminals or logs.
 
-### 9.2. Render base
+### 9.2. Render Base
 
 ~~~bash
 docker compose -f compose.yaml config -q
 docker compose -f compose.yaml config
 ~~~
 
-Tìm `python:3.12-alpine`, một host port `18080`, hai network `app_net`/`debug_net` và hai mount targets `/app/server.py`, `/var/legacy`.
+Look for `python:3.12-alpine`, single host port `18080`, two networks `app_net`/`debug_net`, and two mount targets `/app/server.py` and `/var/legacy`.
 
-### 9.3. Render upgrade chưa sạch
+### 9.3. Render Unclean Upgrade
 
 ~~~bash
 docker compose \
@@ -673,7 +673,7 @@ docker compose \
   config
 ~~~
 
-Quan sát **model hiệu lực**, không chỉ mở file `compose.upgrade.yaml`. Dù `-q` PASS, hãy tìm:
+Inspect the **effective model**, not just `compose.upgrade.yaml`. Even though `-q` PASSES, look for:
 
 ~~~text
 services.api.image         = python:3.13-alpine
@@ -684,15 +684,15 @@ services.api.ports         = 18080->8000 AND 18081->8000
 services.api.volumes       = /app/server.py, /var/legacy,
                              /var/cache/api
 services.api.networks      = app_net, debug_net, metrics_net
-volumes                   = db_data, legacy_logs, cache_data
-networks                  = app_net, debug_net, metrics_net
+volumes                    = db_data, legacy_logs, cache_data
+networks                   = app_net, debug_net, metrics_net
 ~~~
 
-Các dòng trên là **tóm tắt ý nghĩa**, không phải một format đầu ra nguyên văn của Compose. Output YAML có thể chuẩn hóa ports thành objects với `host_ip`, `published`, `target`, `protocol`; source paths có thể thành đường dẫn tuyệt đối.
+The lines above are a **semantic summary**, not literal Compose output formatting. Rendered YAML typically normalizes ports into objects with `host_ip`, `published`, `target`, `protocol`, and expands source paths into absolute paths.
 
-Khi audit bằng cách nhìn, đừng chỉ tìm dòng `18081`: hãy **tìm xem `18080` còn không**. Tương tự, tìm giá trị `APP_MODE=upgraded` chưa đủ nếu `LEGACY_ENDPOINT` vẫn tồn tại.
+When auditing by eye, do not look only for `18081`: explicitly **check whether `18080` is still there**. Similarly, finding `APP_MODE=upgraded` is insufficient if `LEGACY_ENDPOINT` remains.
 
-### 9.4. Render upgrade sạch
+### 9.4. Render Clean Upgrade
 
 ~~~bash
 docker compose \
@@ -706,13 +706,13 @@ docker compose \
   config
 ~~~
 
-Mong đợi `api.ports` chỉ có binding `18081`; `api.environment` không còn `FEATURE_FLAG` và `LEGACY_ENDPOINT`; không còn mount target `/var/legacy`, service không còn attach `debug_net` và top-level resources `legacy_logs`/`debug_net` không còn trong model cuối.
+Expect `api.ports` to contain only binding `18081`; `api.environment` free of `FEATURE_FLAG` and `LEGACY_ENDPOINT`; no `/var/legacy` mount target; service detached from `debug_net`; and top-level `legacy_logs`/`debug_net` absent from the final model.
 
-Nếu `config -q` báo **unknown tag `!override`** hoặc lỗi phân tích YAML, kiểm tra Docker Compose version; đừng tự chạy `up` với file chưa được parse. Khi CLI không đủ mới, có thể dựng một **file Compose release hoàn chỉnh không cần merge**, hoặc tái cấu trúc base/overrides theo quy trình được kiểm tra trên runner/host.
+If `config -q` reports **unknown tag `!override`** or a YAML parse error, check Docker Compose version; never run `up` on an unparseable file. When the CLI is too old, generate a **complete standalone release Compose file requiring no merge**, or restructure base/overrides using a workflow tested on your runner/host.
 
-### 9.5. Đối chiếu đầu ra dạng JSON
+### 9.5. Compare JSON Output
 
-Khi CLI hỗ trợ:
+When supported by the CLI:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.upgrade.yaml \
@@ -722,11 +722,11 @@ docker compose -f compose.yaml -f compose.upgrade.clean.yaml \
   config --format json
 ~~~
 
-JSON hữu ích để kiểm tra mảng `ports`, `volumes` và mapping `environment`/`networks` mà không dựa vào thứ tự in YAML. Nhưng output **có thể chứa environment value nhạy cảm**. Trong lab chỉ có dữ liệu demo và secret file path; trên production không copy toàn bộ JSON sang CI artifact công khai.
+JSON makes it easy to assert `ports`, `volumes`, and `environment`/`networks` mappings without relying on YAML key ordering. However, output **can contain sensitive environment values**. The lab holds only demo values and a secret file path; in production, never copy full JSON into public CI artifacts.
 
-## 10. Assertion tự động để chặn trường cũ còn tồn tại
+## 10. Automated Assertions to Block Lingering Legacy Fields
 
-Nếu runner có `jq`, có thể kiểm tra **mô hình sạch** bằng JSON parse. Đây là một ví dụ đọc những field không nhạy cảm, không cần dump full config lên terminal:
+If the runner has `jq`, validate the **clean model** via JSON parsing. Here is an example reading only non-sensitive fields without dumping full config to the terminal:
 
 ~~~bash
 docker compose \
@@ -750,40 +750,40 @@ jq -e '
 '
 ~~~
 
-Kết quả `jq -e` exit 0 nếu tất cả biểu thức đánh giá thành `true`; exit khác 0 nếu `false`/lỗi parser. **Không dựa vào việc một command in ra `false` mà exit 0** trong CI.
+`jq -e` exits 0 if all expressions evaluate to `true`, and non-zero on `false` or parser error. **Never rely on a command printing `false` while exiting 0** in CI.
 
-### Vì sao kiểm tra các thuộc tính cụ thể thay vì grep raw YAML?
+### Why Assert Specific Properties Instead of Grepping Raw YAML?
 
-- `grep FEATURE_FLAG compose.upgrade.clean.yaml` không phát hiện giá trị còn trong file base.
-- Một chuỗi `18080` có thể xuất hiện trong comment hoặc environment string mà không phải published port.
-- `ports` có thể được chuẩn hóa thành object, string search dễ sai.
-- Một mount target có thể cùng tên nhưng source hoặc `read_only` đã đổi; cần kiểm tra đúng mapping.
-- JSON mapping giúp phân biệt **key vắng mặt** với key có value rỗng.
+- `grep FEATURE_FLAG compose.upgrade.clean.yaml` misses values inherited from the base file.
+- String `18080` could appear inside a comment or env var without being a published port.
+- `ports` may be normalized into objects, making raw text search brittle.
+- A mount target could stay named identically while its source or `read_only` changed; inspect the exact mapping.
+- JSON mappings distinguish an **absent key** from a key holding an empty string.
 
-Khi thay CLI, schema/render format hoặc tên service, cần cập nhật assertion tương ứng; không cố dùng một script CI cũ như bằng chứng vĩnh viễn. Những field chứa secret không nên được in ra hoặc đưa trực tiếp vào failure message. Nếu job xử lý config thật có sensitive values, cần bảo đảm pipeline/stdout/log permissions và không bật `set -x`.
+Whenever CLI versions, render schemas, or service names change, update assertions accordingly; never treat an aging CI check as permanent proof. Secret-bearing fields should never be printed or included in failure messages. If a job inspects real configs with sensitive values, secure pipeline/stdout/log permissions and keep `set -x` off.
 
-### Bổ sung kiểm tra chính sách an ninh
+### Additional Security Policy Checks
 
-Trong một dự án có data nhạy cảm, ngoài các điều kiện trên nên xác minh:
+In projects handling sensitive data, verify alongside the checks above:
 
 ~~~text
-[ ] Không có service DB nào publish port ra host.
-[ ] API chỉ bind các host IP được cho phép.
-[ ] Không có Docker socket hoặc mount host path ngoài allowlist.
-[ ] Không còn debug/admin service profile ở môi trường production.
-[ ] API không được cấp secret không cần thiết.
-[ ] Không có privileged: true hoặc cap_add tùy tiện.
-[ ] Không còn network external phục vụ quá trình debug cũ.
-[ ] Không giữ public routing labels đã bị hủy.
-[ ] Logging có size/file rotation phù hợp host.
-[ ] Không có mutable image tag trên release có yêu cầu rollback.
+[ ] No DB service publishes ports to the host.
+[ ] API binds only allowed host IPs.
+[ ] No Docker socket or unapproved host path mounts.
+[ ] No debug/admin profile services in production.
+[ ] API is not granted unnecessary secrets.
+[ ] No privileged: true or arbitrary cap_add.
+[ ] No lingering external networks from old debugging.
+[ ] No retired public routing labels kept.
+[ ] Logging has size/file rotation suited to the host.
+[ ] No mutable image tags on releases requiring deterministic rollback.
 ~~~
 
-**Không coi `config -q` là công cụ policy/security đầy đủ.** Nó kiểm tra cấu trúc và kiểu dữ liệu được Compose hỗ trợ, không tự biết yêu cầu vận hành của đội bạn.
+**Never treat `config -q` as a complete policy/security tool.** It checks Compose structure and types, not your team's operational security requirements.
 
-## 11. Khởi động v1 và ghi nhận runtime baseline
+## 11. Start v1 and Capture Runtime Baseline
 
-Bây giờ mới tạo container lab. Từ thư mục gốc:
+Now create the lab containers. From the root directory:
 
 ~~~bash
 docker compose -f compose.yaml up -d --wait db api
@@ -792,16 +792,16 @@ docker compose -f compose.yaml logs --tail=30 db
 docker compose -f compose.yaml logs --tail=30 api
 ~~~
 
-`--wait` có trên các Docker Compose CLI hỗ trợ, chờ running/healthy. Nếu CLI cũ thiếu option, dùng `up -d db api`, rồi kiểm tra `ps`, logs và `curl`. PostgreSQL có thể cần thời gian khởi tạo PGDATA trong named volume lần đầu.
+`--wait` is available on supporting Compose CLIs to wait for running/healthy states. On older CLIs lacking `--wait`, run `up -d db api`, then check `ps`, logs, and `curl`. PostgreSQL may take a moment to initialize PGDATA in the named volume on first run.
 
-Kiểm tra từ host:
+Check from host:
 
 ~~~bash
 curl -fsS http://127.0.0.1:18080/health
 curl -fsS http://127.0.0.1:18080/info
 ~~~
 
-Dạng output `/info` dự kiến:
+Expected `/info` shape:
 
 ~~~json
 {
@@ -820,9 +820,9 @@ Dạng output `/info` dự kiến:
 }
 ~~~
 
-`"3.12.x"` là **ký hiệu phiên bản đại diện**, không phải chuỗi Python literal thật. Trong runtime, `sys.version.split()[0]` sẽ trả một phiên bản cụ thể như `3.12.8` tùy image được pull. Vì image tag có thể được rebuild theo patch release, không hard-code số patch trong assertion.
+`"3.12.x"` is **representative version notation**, not a literal Python string. At runtime, `sys.version.split()[0]` returns a concrete version like `3.12.8` depending on the pulled image. Because image tags can be rebuilt for patch releases, never hardcode patch numbers in assertions.
 
-Kiểm tra một số biến demo:
+Inspect selected demo variables:
 
 ~~~bash
 docker compose -f compose.yaml exec api printenv APP_MODE
@@ -830,9 +830,9 @@ docker compose -f compose.yaml exec api printenv FEATURE_FLAG
 docker compose -f compose.yaml exec api printenv DB_HOST
 ~~~
 
-**Không chạy `printenv` không tham số trên production** nếu environment có token/password. Trong lab chỉ đọc những key allowlist không nhạy cảm.
+**Never run `printenv` with no arguments in production** if the environment holds tokens or passwords. In the lab, read only non-sensitive allowlisted keys.
 
-### Xác nhận dự án thực sự đã được tạo đúng tên
+### Confirm the Project Was Created with the Right Name
 
 ~~~bash
 docker compose -f compose.yaml ps -q api
@@ -840,11 +840,11 @@ docker volume ls --filter "label=com.docker.compose.project=merge-maintenance-la
 docker network ls --filter "label=com.docker.compose.project=merge-maintenance-lab"
 ~~~
 
-Nếu bạn thấy một project khác đang sử dụng port 18080, không ép xóa container của họ; kiểm tra host port owner, project name và Docker context. Thay host port thì cần cập nhật nguồn nội suy nhất quán trước khi deploy.
+If another project already occupies port 18080, do not force-delete their containers; check port owner, project name, and Docker context. Changing host ports requires updating interpolation sources consistently before deployment.
 
-## 12. Triển khai bản nâng cấp chưa sạch: quan sát lỗi “hợp lệ”
+## 12. Deploy the Unclean Upgrade: Observe a "Valid" Failure
 
-**Chỉ chạy trong lab** với cả hai port 18080/18081 chưa bị chiếm. Mục tiêu là chứng minh Compose không tự xóa trường chỉ vì file override không nhắc lại.
+**Run only in the lab** with both ports 18080 and 18081 free. The goal is to prove Compose does not delete fields simply because an override omits them.
 
 ~~~bash
 docker compose \
@@ -858,20 +858,20 @@ docker compose \
   ps -a
 ~~~
 
-Compose sẽ điều chỉnh container API để dùng image mới và model merged. Có thể recreate API. PostgreSQL config giữ nguyên, named volume DB không bị xóa. Tuy nhiên, `up api` có thể kiểm tra hoặc thao tác dependency được chọn theo ngữ cảnh; không cam kết một lệnh `up` không bao giờ tác động service khác nếu file/config chung đã thay đổi.
+Compose reconciles the API container to use the new image and merged model, recreating `api`. PostgreSQL config remains unchanged and the DB named volume is preserved. Still, `up api` may inspect or interact with dependencies depending on context; never promise an `up` command cannot affect other services if shared files/configs changed.
 
-### Kiểm tra cả cổng cũ lẫn cổng mới
+### Test Both the Old Port and the New Port
 
 ~~~bash
 curl -fsS http://127.0.0.1:18080/info
 curl -fsS http://127.0.0.1:18081/info
 ~~~
 
-Với model chưa sạch, **cả hai cổng có thể trả cùng API đã nâng cấp**. Đây là dấu hiệu rõ rằng port cũ vẫn publish, ngay cả khi file `compose.upgrade.yaml` chỉ ghi `18081`.
+With the unclean model, **both ports can answer from the upgraded API**. This clearly signals the old port stayed published even though `compose.upgrade.yaml` listed only `18081`.
 
-**Không dùng một phép thử `curl` thành công để chứng minh một port cũ đã được loại**: cần nhìn port bindings từ container runtime. `curl` có thể chạm một process khác nếu port được tái sử dụng trên host.
+**Never rely on a single successful `curl` to prove an old port was removed**: inspect port bindings from container runtime. `curl` could hit a different host process if the port was reused.
 
-### So giá trị environment nhận được
+### Compare Received Environment Values
 
 ~~~bash
 docker compose -f compose.yaml -f compose.upgrade.yaml \
@@ -884,21 +884,21 @@ docker compose -f compose.yaml -f compose.upgrade.yaml \
   exec api printenv LEGACY_ENDPOINT
 ~~~
 
-Dự kiến `APP_MODE=upgraded` nhưng `FEATURE_FLAG=true` và `LEGACY_ENDPOINT` vẫn tồn tại. API `/info` trả `legacy_path_exists=true` và `cache_path_exists=true`, cho thấy cả hai mount targets có thể vẫn hiện diện.
+Expect `APP_MODE=upgraded`, yet `FEATURE_FLAG=true` and `LEGACY_ENDPOINT` remain present. API `/info` returns `legacy_path_exists=true` and `cache_path_exists=true`, showing both mount targets remain active.
 
-### Vì sao lỗi có thể lọt qua `--wait`?
+### Why Can This Slip Past `--wait`?
 
-Healthcheck API chỉ thử TCP tới database. Một API bị publish thêm port, giữ debug flag hoặc mount không cần thiết vẫn **có thể healthy**. Vì thế kiểm tra nâng cấp cần **policy assertions** bên cạnh functional healthchecks. `--wait` không tự audit nguyên tắc least privilege hoặc network segmentation.
+The API healthcheck only checks TCP to the database. An API exposing an extra port, keeping a debug flag, or carrying an unnecessary mount still **reports healthy**. Therefore, upgrade verification requires **policy assertions** alongside functional healthchecks. `--wait` never audits least privilege or network segmentation.
 
-## 13. Đối chiếu runtime thay vì chỉ tin config
+## 13. Inspect Runtime Instead of Trusting Config Alone
 
-### 13.1. Lấy container ID chính xác
+### 13.1. Get the Exact Container ID
 
 ~~~bash
 docker compose -f compose.yaml -f compose.upgrade.yaml ps -q api
 ~~~
 
-Đặt ID trả về vào `<API_CONTAINER_ID>`:
+Substitute the returned ID for `<API_CONTAINER_ID>`:
 
 ~~~bash
 docker container inspect \
@@ -914,37 +914,37 @@ docker container inspect \
   --format '{{json .NetworkSettings.Networks}}' <API_CONTAINER_ID>
 ~~~
 
-Đây là các trường runtime hữu ích. `.NetworkSettings.Ports` cho thấy host bindings, `.Mounts` cho thấy source/target mount, `.NetworkSettings.Networks` cho thấy các networks container đang gắn.
+These are helpful runtime fields: `.NetworkSettings.Ports` shows host bindings, `.Mounts` shows mount sources/targets, and `.NetworkSettings.Networks` shows attached networks.
 
-**Cẩn thận:** output mounts/networks có thể lộ đường dẫn host hoặc topology nội bộ. Chỉ chia sẻ bản đã kiểm tra/redact. Không in toàn bộ `docker inspect` trên production nếu `Config.Env` chứa secrets.
+**Caution:** mount/network output can reveal host paths or internal topology. Share only reviewed/redacted extracts. Never print full `docker inspect` output in production if `Config.Env` contains secrets.
 
-### 13.2. Đừng nhầm `Config.Image` với image ID bất biến
+### 13.2. Do Not Confuse `.Config.Image` with an Immutable Image ID
 
-`.Config.Image` có thể cho thấy tag `python:3.13-alpine`, nhưng tag có thể bị gán lại ở registry. Để biết chính xác image ID gắn với container:
+`.Config.Image` may show tag `python:3.13-alpine`, yet tags can be reassigned in registries. To check the exact image ID bound to the container:
 
 ~~~bash
 docker container inspect \
   --format '{{.Image}}' <API_CONTAINER_ID>
 ~~~
 
-Trong production, so image ID/registry digest với release manifest đã được phê duyệt. Một bản Compose model hiển thị tag cũ chưa chứng minh byte image cũng cũ; đây là phần của bảo trì nâng cấp an toàn.
+In production, match runtime image IDs/registry digests against the approved release manifest. A Compose model showing a familiar tag does not prove the underlying image bytes match; this is part of safe upgrade maintenance.
 
-### 13.3. Runtime khác model: có thể chỉ vì container chưa recreate
+### 13.3. Runtime Differs from Model: Maybe the Container Was Never Recreated
 
-Hãy thử chỉ sửa file `compose.upgrade.yaml` mà không chạy `up`, rồi so:
+Try editing `compose.upgrade.yaml` without running `up`, then compare:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.upgrade.yaml config
 docker compose -f compose.yaml -f compose.upgrade.yaml ps -q api
 ~~~
 
-`config` phản ánh **mô hình theo file mới**, còn container ID và runtime inspect vẫn là container đã tạo trước đó. Dùng `docker compose restart api` không ép Engine áp dụng ports/env/mounts mới. Phải dùng `up`/recreate phù hợp sau khi review, có kế hoạch giữ dữ liệu và downtime.
+`config` reflects **the model from the updated files**, while the container ID and runtime inspect reflect the earlier container. Running `docker compose restart api` does not tell the Engine to apply new ports/env/mounts. Execute a planned `up`/recreate after review, accounting for data preservation and downtime.
 
-Nếu CLI có option `--force-recreate`, có thể dùng để cô lập bài test trong lab, nhưng production cần cân nhắc request đang chạy, log local, image compatibility và graceful shutdown. **Không recreate chỉ để che nguyên nhân khi model mới vẫn sai.**
+If your CLI offers `--force-recreate`, it can isolate tests in a lab, whereas production must weigh in-flight requests, local logs, image compatibility, and graceful shutdown. **Never recreate just to mask the issue while the new model itself is still wrong.**
 
-## 14. Chuyển sang cấu hình đã làm sạch và xác minh
+## 14. Switch to the Clean Configuration and Verify
 
-Sau khi hiểu lỗi merge, chuyển sang file clean:
+After understanding the merge bug, switch to the clean file:
 
 ~~~bash
 docker compose \
@@ -958,9 +958,9 @@ docker compose \
   up -d --wait api
 ~~~
 
-**Thao tác `up` sẽ dùng cùng Compose project** nhờ top-level `name` trong file base. Container API có thể được recreate do env/port/mount/network thay đổi. PostgreSQL DB data trong `db_data` vẫn được giữ.
+**`up` targets the exact same Compose project** via top-level `name` in the base file. The API container recreates due to changed env/ports/mounts/networks. PostgreSQL DB data in `db_data` remains preserved.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.upgrade.clean.yaml \
@@ -970,7 +970,7 @@ curl -fsS http://127.0.0.1:18081/health
 curl -fsS http://127.0.0.1:18081/info
 ~~~
 
-Dạng `/info` mong đợi:
+Expected `/info` output:
 
 ~~~json
 {
@@ -989,9 +989,9 @@ Dạng `/info` mong đợi:
 }
 ~~~
 
-Lần nữa, `3.13.x` chỉ là ký hiệu patch version đại diện. Tập biến `SAFE_KEYS` trong Python trả literal `"(absent)"` khi không có key; nó **không phải một biến thực sự đã được Compose cấp giá trị `"(absent)"`**.
+Again, `3.13.x` represents patch-level variation. In `SAFE_KEYS`, Python returns literal `"(absent)"` when the key is missing; it is **not an actual variable set to `"(absent)"` by Compose**.
 
-### Kiểm tra key thực sự vắng mặt
+### Verify Keys Are Truly Absent
 
 ~~~bash
 docker compose -f compose.yaml -f compose.upgrade.clean.yaml \
@@ -1003,28 +1003,28 @@ docker compose -f compose.yaml -f compose.upgrade.clean.yaml \
   'import os; print("present" if "LEGACY_ENDPOINT" in os.environ else "absent")'
 ~~~
 
-Tại sao không dùng `[ -z "$FEATURE_FLAG" ]`? Vì key **vắng mặt** khác key **có tồn tại nhưng bằng chuỗi rỗng**. Khi sửa config an ninh, cần phân biệt rõ.
+Why not use `[ -z "$FEATURE_FLAG" ]`? Because an **absent key** differs from a key **present with an empty string**. When fixing security configs, distinguish the two clearly.
 
-### Kiểm tra port 18080 không còn thuộc API
+### Verify Port 18080 No Longer Belongs to the API
 
-Thay vì chỉ thử `curl` cổng cũ, dùng container inspect `.NetworkSettings.Ports` hoặc:
+Instead of only running `curl` on the old port, inspect container `.NetworkSettings.Ports` or run:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.upgrade.clean.yaml \
   ps -a
 ~~~
 
-Nếu `18080` vẫn có server trả response, có thể là **process/container khác** đang dùng port đó. Không kết luận đó là API hiện tại nếu chưa kiểm tra ownership.
+If something still responds on `18080`, it may be **another process/container** using that port. Never assume it is the current API without checking ownership.
 
-### Kiểm tra mount và networks
+### Verify Mounts and Networks
 
-Lấy API ID mới rồi đọc `Mounts` và `NetworkSettings.Networks` như mục 13. Dự kiến API chỉ còn bind `/app/server.py` và mount `/var/cache/api`, không còn `/var/legacy`; networks gồm `app_net` và `metrics_net`, không còn `debug_net`.
+Grab the new API ID and inspect `Mounts` and `NetworkSettings.Networks` as in Section 13. Expect only `/app/server.py` bind and `/var/cache/api` mount, with `/var/legacy` gone; networks include `app_net` and `metrics_net`, without `debug_net`.
 
-Đừng quên **DB service**: `db` vẫn cần `app_net` và `db_data`, không cần bị xóa/recreate chỉ vì thay API. Sau nâng cấp, chạy smoke test/integration test nghiệp vụ nếu ứng dụng thật phụ thuộc database schema.
+Do not forget the **DB service**: `db` still needs `app_net` and `db_data` and does not need deleting/recreating just because the API changed. Post-upgrade, run business smoke/integration tests if the real application depends on database schemas.
 
-## 15. Một bẫy khác: trường đã bị loại khỏi config nhưng resource còn trên host
+## 15. Another Trap: Field Removed from Config Yet Resource Lingers on Host
 
-Sau `up` với file clean, bạn có thể vẫn thấy named volume hoặc network cũ khi liệt kê:
+After running `up` with the clean file, you may still see the old named volume or network when listing resources:
 
 ~~~bash
 docker volume ls \
@@ -1034,36 +1034,36 @@ docker network ls \
   --filter "label=com.docker.compose.project=merge-maintenance-lab"
 ~~~
 
-Điều này **không mặc nhiên là lỗi merge**. Config cuối có thể đã bỏ `legacy_logs` và `debug_net`, nhưng Engine có thể giữ tài nguyên cũ do vòng đời trước. Một volume cũ có thể chứa log hoặc data, cần backup/retention; một network cũ có thể còn container khác gắn.
+This is **not automatically a merge bug**. The final config may have dropped `legacy_logs` and `debug_net`, yet the Engine retains existing resources from the earlier lifecycle. An old volume may hold logs or data needing backup/retention; an old network might still have another container attached.
 
-### Thứ tự xử lý đúng
+### Proper Cleanup Order
 
-1. **Chứng minh mô hình cuối sạch** bằng `config` và JSON assertions.
-2. **Chứng minh API mới không dùng tài nguyên cũ** bằng inspect mounts/networks/port bindings.
-3. **Kiểm kê chủ sở hữu và tài nguyên liên quan**: labels, containers đang mount/gắn mạng, data retention và backup.
-4. **Xác nhận quyền/phê duyệt cleanup** của project và không ảnh hưởng DB.
-5. **Chỉ dọn đúng đối tượng cũ được phép** bằng công cụ Docker được hỗ trợ; không xóa “mọi volume có label project” theo suy đoán.
+1. **Prove the final model is clean** via `config` and JSON assertions.
+2. **Prove the new API no longer uses the old resources** by inspecting mounts/networks/port bindings.
+3. **Inventory owners and related resources**: labels, containers mounting/attaching, data retention, and backups.
+4. **Confirm project cleanup authorization** ensuring zero impact on DB.
+5. **Remove only specific authorized old objects** using supported Docker tools; never delete "every volume with the project label" blindly.
 
-### Nguy cơ của `down --volumes`
+### Risk of `down --volumes`
 
-Lab có `db_data` chứa dữ liệu PostgreSQL. Lệnh:
+The lab has `db_data` storing PostgreSQL data. Running:
 
 ~~~bash
 docker compose -f compose.yaml \
   -f compose.upgrade.clean.yaml down --volumes
 ~~~
 
-có thể xóa **named volume `db_data`** và dữ liệu DB. Đây **không phải** một phương pháp làm sạch cấu hình sau merge trên hệ thống có dữ liệu cần giữ.
+can delete **named volume `db_data`** and all DB data. This is **not** a way to clean up a post-merge configuration on systems holding data to keep.
 
-`docker compose down` thông thường gỡ container và network do Compose quản lý theo project, giữ named volumes theo mặc định. Nhưng trên production, down cũng gây downtime; không dùng để xử lý một port dư nếu có thể thay model và recreate service an toàn hơn.
+Standard `docker compose down` removes project-managed containers and networks while preserving named volumes by default. Still, in production `down` causes downtime; never use it just to clear a lingering port when updating the model and safely recreating the service works instead.
 
-### `--remove-orphans` không phải phép cleanup vô hại
+### `--remove-orphans` Is Not a Harmless Cleanup Either
 
-Khi mô hình không còn một service cũ nhưng container cùng project vẫn tồn tại, Compose có option `--remove-orphans` để dọn những container không còn trong file. Tuy nhiên, **orphan có thể là service vẫn đang phục vụ lưu lượng** do file selection/profile sai. Trước khi dùng phải xác nhận đầy đủ bộ file, project scope và hậu quả; không chạy chỉ để “config trông sạch hơn”.
+When a model drops an old service while a container in the same project remains, Compose offers `--remove-orphans` to remove containers absent from the file. However, **an orphan could be a live service still handling traffic** omitted due to wrong file selection or profiles. Before running it, confirm the full file set, project scope, and impact—never run it merely to make things "look tidier".
 
-## 16. Các kiểu merge gây lỗi khó thấy ngoài lab
+## 16. Subtle Merge Pitfalls Outside the Lab
 
-### 16.1. `environment` vắng key không đồng nghĩa unset
+### 16.1. Omitting a Key in `environment` Does Not Unset It
 
 ~~~yaml
 services:
@@ -1073,7 +1073,7 @@ services:
       DEBUG_MODE: "true"
 ~~~
 
-Override mới:
+New override:
 
 ~~~yaml
 services:
@@ -1082,9 +1082,9 @@ services:
       LOG_LEVEL: warn
 ~~~
 
-`DEBUG_MODE` có thể vẫn là `true`. Với API yêu cầu tắt debug, **đây là lỗi bảo mật**. Dùng `!reset null`, `!override` hoặc chuyển debug config sang profile/file opt-in riêng. Nếu muốn key tồn tại nhưng false, ghi `DEBUG_MODE: "false"` và xác minh code hiểu chuỗi đúng nghĩa; không suy từ YAML boolean/mapping.
+`DEBUG_MODE` remains `true`. For an API requiring debug off, **this is a security bug**. Use `!reset null`, `!override`, or move debug settings into an opt-in profile/file. If the key must exist as false, write `DEBUG_MODE: "false"` and verify the app parses that string as intended rather than guessing YAML booleans/mappings.
 
-### 16.2. `env_file` của service khác `--env-file` của CLI
+### 16.2. Service `env_file` Differs from CLI `--env-file`
 
 ~~~yaml
 services:
@@ -1095,17 +1095,17 @@ services:
       LOG_LEVEL: "${LOG_LEVEL:-info}"
 ~~~
 
-- `services.api.env_file` cấp biến **cho container**.
-- `docker compose --env-file ./release.env` cấp biến **nội suy Compose**.
-- `environment.LOG_LEVEL` có thể ghi đè `LOG_LEVEL` từ service `env_file`.
-- Bỏ một key trong YAML không chứng minh key không còn, vì `env_file` có thể cấp lại nó.
-- `docker compose config --no-env-resolution` chỉ bỏ bước render nội dung service env files; khi container thực chạy, file vẫn có thể cấp biến theo cấu hình.
+- `services.api.env_file` injects variables **into the container**.
+- `docker compose --env-file ./release.env` supplies variables for **Compose interpolation**.
+- `environment.LOG_LEVEL` can override `LOG_LEVEL` from the service `env_file`.
+- Removing a key from YAML does not prove it is gone if `env_file` still supplies it.
+- `docker compose config --no-env-resolution` skips rendering service env-file contents in output; at runtime, the container can still receive those variables.
 
-Để kiểm tra key đã thật sự biến mất, phải xem **mô hình hiệu lực lẫn environment runtime** (chỉ key không nhạy cảm). Không dump toàn bộ file `env_file` hoặc `printenv` trên hệ thống thật.
+To prove a key is truly gone, inspect **both the effective model and runtime environment** (non-sensitive keys only). Never dump full `env_file` contents or `printenv` on live systems.
 
-### 16.3. `command` và `entrypoint` không nên bị nối vô thức
+### 16.3. `command` and `entrypoint` Should Not Be Blindly Combined
 
-Ở nhiều trường, override `command` hoặc `entrypoint` **thay** giá trị cũ; không phải hai shell command tự được ghép. Khi nâng cấp image có entrypoint/CLI flags khác, cần review:
+For these fields, overriding `command` or `entrypoint` **replaces** the old value; two shell commands do not concatenate automatically. When upgrading images with changed entrypoints/CLI flags, review:
 
 ~~~yaml
 services:
@@ -1113,9 +1113,9 @@ services:
     command: ["python", "-m", "worker", "--mode", "new"]
 ~~~
 
-Không chỉ xem file upgrade mà bỏ qua `entrypoint` kế thừa có thể đổi cách truyền argv. Cũng cần kiểm tra `user`, `working_dir`, signal handling, `stop_grace_period` và compatibility của binary trong image mới.
+Do not inspect only the upgrade file while ignoring an inherited `entrypoint` that alters how argv is passed. Also verify `user`, `working_dir`, signal handling, `stop_grace_period`, and binary compatibility in the new image.
 
-### 16.4. `healthcheck.test` thay đổi có tính chuyên biệt
+### 16.4. `healthcheck.test` Has Specialized Merge Behavior
 
 ~~~yaml
 services:
@@ -1128,13 +1128,13 @@ services:
         - "print('ok')"
 ~~~
 
-Nếu override thay `healthcheck.test` bằng một command mới nhưng **interval/timeout/retries** vẫn kế thừa, model cuối có thể trở nên không phù hợp với endpoint/latency mới. Khi đổi đường dẫn readiness hoặc tăng thời gian startup, cần review **toàn bộ healthcheck object**, không chỉ dòng test mới.
+If an override replaces `healthcheck.test` with a new command while **interval/timeout/retries** stay inherited, the final model may mismatch the new endpoint/latency profile. When changing readiness paths or startup timings, review **the entire healthcheck object**, not just the `test` line.
 
-Một command `python -c "print('ok')"` có thể trả exit 0 ngay cả khi DB chết; dùng nó trên production sẽ tạo **healthy giả**. Healthcheck phải phù hợp điều kiện sẵn sàng của service, và vẫn cần integration tests.
+A command like `python -c "print('ok')"` exits 0 even when the DB is dead; using it in production creates **false healthy states**. Healthchecks must match real service readiness, paired with integration tests.
 
-### 16.5. Legacy `build` vẫn còn khi file sau chỉ đổi `image`
+### 16.5. Legacy `build` Remains When a Later File Only Changes `image`
 
-Giả sử base dev:
+Suppose a dev base has:
 
 ~~~yaml
 services:
@@ -1145,7 +1145,7 @@ services:
     image: local/api:dev
 ~~~
 
-File production:
+Production file:
 
 ~~~yaml
 services:
@@ -1153,27 +1153,27 @@ services:
     image: registry.example.com/team/api:release-42
 ~~~
 
-Kết quả merge có thể còn **`build` và `image`**. Khi dùng `up --build` hoặc `pull_policy`/flags khác, workflow có thể build từ context cũ thay vì sử dụng artifact release đã kiểm chứng. Không tự suy Compose sẽ luôn pull hay build theo cùng cách trong mọi hoàn cảnh; xem CLI, `pull_policy`, image presence và flags.
+The merged result can keep **both `build` and `image`**. When running `up --build` or depending on `pull_policy`/flags, workflows may rebuild from the old context instead of deploying the verified release artifact. Never assume Compose always pulls or builds identically across versions; verify CLI, `pull_policy`, image presence, and flags.
 
-Giải pháp: tách build/dev file khỏi production base, đưa artifact digest vào release config, review `config` và tránh vô tình gọi `up --build` khi rollback.
+Solution: separate build/dev files from the production base, put artifact digests in release configs, inspect `config`, and avoid accidentally calling `up --build` on rollbacks.
 
-### 16.6. `ports`, `expose` và `network_mode` không đồng nghĩa
+### 16.6. `ports`, `expose`, and `network_mode` Are Not Equivalent
 
-- `ports` công bố port container ra host.
-- `expose` chủ yếu là metadata/khai báo port nội bộ; không tự publish host port.
-- Các container cùng network thường có thể kết nối tới port mà process lắng nghe dù bạn không có `expose`.
-- `network_mode: host` hoặc những mode đặc biệt có semantics khác user-defined network; không thay chúng chỉ để “sửa port”.
-- `ports` không phải cơ chế kiểm soát quyền từ container khác trên cùng network.
+- `ports` publishes container ports to the host.
+- `expose` is mainly metadata/internal port documentation; it does not publish host ports.
+- Containers on the same network can usually reach any port a process listens on even without `expose`.
+- `network_mode: host` and special modes have semantics completely different from user-defined networks; never switch to them just to "fix a port".
+- `ports` is not an access-control boundary against other containers on the same network.
 
-Khi nâng cấp network segmentation, kiểm tra cả **host bindings và network membership**. Việc xóa port public không tự cô lập API khỏi các container cùng mạng.
+When upgrading network segmentation, inspect both **host bindings and network membership**. Dropping a public port does not isolate the API from co-located containers on the same network.
 
-## 17. Những trường cũ nhạy cảm: secrets, configs, quyền và routing
+## 17. Sensitive Stale Fields: Secrets, Configs, Privileges, and Routing
 
-Một số trường cũ ít hiển thị trên đường đi HTTP nhưng rủi ro lớn hơn port, vì chúng mở rộng quyền của container.
+Some stale fields are invisible in HTTP responses yet carry higher risk than ports because they widen container privileges.
 
-### 17.1. Secret grant theo target có thể được giữ
+### 17.1. Secret Grants per Target Can Persist
 
-File nền:
+Base file:
 
 ~~~yaml
 services:
@@ -1183,7 +1183,7 @@ services:
         target: legacy_api_token
 ~~~
 
-Override nâng cấp:
+Upgrade override:
 
 ~~~yaml
 services:
@@ -1193,13 +1193,13 @@ services:
         target: current_api_token
 ~~~
 
-Nếu hai grants khác `target`, cấu hình cuối có thể vẫn cấp **cả secret cũ và mới**, thay vì hiểu rằng secret mới thay secret cũ. Đó là lý do cần rà soát `services.api.secrets` **sau merge**, không chỉ nhìn vào file upgrade.
+If the two grants use different `target` names, the final config can supply **both the old and new secrets**, rather than inferring the new secret replaces the old one. That is why you must audit `services.api.secrets` **post-merge**, not just read the upgrade file.
 
-**Không copy ví dụ này vào lab trực tiếp**: `legacy_api_token` và `current_api_token` ở đây là ký hiệu minh họa, chưa được định nghĩa trong top-level `secrets`. Với project thật, cần quản lý secrets từ nguồn an toàn và kiểm tra grant/target, không in plaintext bằng `cat` trong container.
+**Do not copy this snippet directly into the lab**: `legacy_api_token` and `current_api_token` are illustrative identifiers not defined in top-level `secrets`. In real projects, manage secrets via secure sources and inspect grants/targets without ever printing plaintext with `cat` inside containers.
 
-Tương tự, `configs` có thể giữ các target cấu hình cũ. Nếu file config legacy chứa endpoint admin hoặc certificate cũ, việc không loại nó có thể dẫn đến ứng dụng vô tình đọc nhầm.
+Similarly, `configs` can retain old config targets. If a legacy config file holds an old admin endpoint or certificate, failing to remove it can cause the app to read the wrong configuration.
 
-### 17.2. Mount Docker socket là rủi ro đặc biệt
+### 17.2. Mounting the Docker Socket Is a Special Risk
 
 ~~~yaml
 services:
@@ -1208,27 +1208,27 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 ~~~
 
-Trường này có thể là một phần của lab/debug cũ, nhưng khi được kế thừa sang production, nó có thể cấp quyền điều khiển Docker Engine ở mức rất cao cho process container. **Không giữ mount Docker socket trừ khi có thiết kế và kiểm soát quyền thực sự cần thiết**. Chỉ đặt `read_only: true` lên socket bind mount không mặc nhiên biến API Docker thành read-only; quyền truy cập socket có thể vẫn cho phép các thao tác qua API.
+This may originate from an old lab/debug setup, yet if inherited into production it gives container processes very high control over the Docker Engine. **Never keep a Docker socket mount unless required by a reviewed design with strict access controls.** Putting `read_only: true` on a socket bind mount does not automatically make the Docker API read-only; socket access can still permit write operations over the API.
 
-Để xử lý, bỏ mount khỏi model đã merge, recreate container và xác minh `Mounts` thực. Đừng tự xóa file socket trên host.
+To remediate, remove the mount from the merged model, recreate the container, and verify live `Mounts`. Never delete the socket file on the host.
 
-### 17.3. `privileged` và Linux capabilities
+### 17.3. `privileged` and Linux Capabilities
 
-Nếu base có `privileged: true`, `cap_add` hoặc một `security_opt` được bật cho debug, file upgrade không nhắc lại chúng **không bảo đảm đã loại bỏ**. Kiểm tra model đầy đủ và runtime `HostConfig`.
+If the base enabled `privileged: true`, `cap_add`, or a debug `security_opt`, omitting them in the upgrade file **does not remove them**. Inspect the full merged model and runtime `HostConfig`.
 
-Cần cân nhắc:
+Check:
 
-- `user` và `group_add`: ứng dụng mới có còn chạy non-root đúng quyền không?
-- `read_only` root filesystem: có phù hợp với đường ghi mới không?
-- `cap_add`/`cap_drop`: có quyền vượt nhu cầu không?
-- `security_opt`/seccomp/AppArmor: có còn chính sách hardening không?
-- Mounts `:rw` và `:ro`: source path, target, quyền mới có khác không?
+- `user` and `group_add`: does the new app still run non-root with proper permissions?
+- `read_only` root filesystem: compatible with any new write paths?
+- `cap_add`/`cap_drop`: any privileges exceeding requirements?
+- `security_opt`/seccomp/AppArmor: hardening policies intact?
+- Mounts `:rw` vs `:ro`: source paths, targets, and permissions changed?
 
-Một container healthy chưa chứng minh nó tuân thủ nguyên tắc **least privilege**.
+A healthy container does not prove compliance with **least privilege**.
 
-### 17.4. Routing labels và proxy configuration
+### 17.4. Routing Labels and Proxy Configuration
 
-Một service cũ có thể được gắn:
+An old service may carry:
 
 ~~~yaml
 services:
@@ -1237,74 +1237,74 @@ services:
       - "traefik.http.routers.old-api.rule=Host('old.example.invalid')"
 ~~~
 
-Ở đây string chỉ là **minh họa cú pháp label**, không bảo đảm mọi proxy hiểu đúng format. Nếu file upgrade chỉ thêm router label mới mà không loại router cũ, reverse proxy có thể tiếp tục công bố đường cũ. Review `labels` sau merge và cấu hình proxy hiệu lực; không đánh đồng xóa Compose `ports` với xóa mọi public ingress route.
+This string is **illustrative label syntax**, not guaranteed for every proxy. If an upgrade only adds a new router label without removing the old one, the reverse proxy may keep exposing the old route. Audit `labels` post-merge and active proxy config; never equate deleting Compose `ports` with removing all public ingress routes.
 
-### 17.5. Cờ debug và dữ liệu nhạy cảm
+### 17.5. Debug Flags and Sensitive Data
 
-Các key như `DEBUG`, `ADMIN_MODE`, `CORS_ALLOW_ALL`, `ALLOW_INSECURE_HTTP` hay `METRICS_PUBLIC` có thể tồn tại do mapping merge. Không có naming convention tự bảo vệ bạn: **chính sách phải nói rõ key nào được phép tồn tại trong production** và assertion phải đọc model cuối.
+Keys like `DEBUG`, `ADMIN_MODE`, `CORS_ALLOW_ALL`, `ALLOW_INSECURE_HTTP`, or `METRICS_PUBLIC` can linger via mapping merges. No naming convention protects you automatically: **policy must explicitly declare which keys are allowed in production**, and assertions must inspect the final model.
 
-Tuy nhiên, `environment` không phải nơi thích hợp để lưu plaintext secrets lâu dài nếu có secret manager/Compose secrets phù hợp. Khi kiểm tra legacy variables, không in toàn bộ `docker compose config --environment` hoặc `docker compose exec env` vào log công cộng. Chỉ báo **tên key vi phạm**, không báo giá trị nhạy cảm.
+Moreover, `environment` is not suitable for long-term plaintext secrets when a secret manager or Compose secrets fit better. When checking for legacy variables, never dump full `docker compose config --environment` or `docker compose exec env` to public logs. Report **only violating key names**, never sensitive values.
 
-## 18. Runbook bảo trì: kiểm tra trước, triển khai sau, đối chiếu runtime
+## 18. Maintenance Runbook: Check Before, Deploy After, Verify Runtime
 
-Một đợt nâng cấp không nên bắt đầu bằng `docker compose up -d` rồi mới tìm xem port nào bị giữ. Hãy đặt **model review** thành một gate trước mọi thao tác runtime.
+An upgrade should never start with `docker compose up -d` followed by hunting for which ports stayed open. Make **model review** a hard gate before any runtime action.
 
 ~~~mermaid
 flowchart TD
-    A["Chốt release/image + config revision"]
-    B["Ghi đúng -f / --env-file / -p<br/>và Docker context"]
-    C["docker compose config -q<br/>config YAML/JSON"]
-    D{"Có trường không còn phù hợp?"}
-    E["Sửa base/override/reset<br/>không xóa DB volume"]
+    A["Lock release/image + config revision"]
+    B["Set exact -f / --env-file / -p<br/>and Docker context"]
+    C["docker compose config -q<br/>YAML/JSON config"]
+    D{"Stale fields remain?"}
+    E["Fix base/override/reset<br/>do not delete DB volume"]
     F["Policy assertions<br/>ports/env/mounts/networks/secrets"]
-    G{"Model đạt?"}
-    H["Backup/rollback readiness<br/>image cũ + DB compatibility"]
-    I["docker compose up -d --wait<br/>recreate theo kế hoạch"]
-    J["Inspect runtime và tests<br/>API/DB/contract/security"]
+    G{"Model passes?"}
+    H["Backup/rollback readiness<br/>old image + DB compatibility"]
+    I["docker compose up -d --wait<br/>planned recreate"]
+    J["Inspect runtime and tests<br/>API/DB/contract/security"]
     K{"PASS?"}
-    L["Ghi release record<br/>theo dõi, cleanup riêng"]
-    M["Điều tra và quyết định<br/>rollback/roll-forward an toàn"]
+    L["Record release,<br/>monitor, separate cleanup"]
+    M["Investigate and decide<br/>safe rollback/roll-forward"]
     A --> B --> C --> D
-    D -->|"Có"| E --> C
-    D -->|"Không"| F --> G
-    G -->|"Không"| E
-    G -->|"Có"| H --> I --> J --> K
-    K -->|"Có"| L
-    K -->|"Không"| M
+    D -->|"Yes"| E --> C
+    D -->|"No"| F --> G
+    G -->|"No"| E
+    G -->|"Yes"| H --> I --> J --> K
+    K -->|"Yes"| L
+    K -->|"No"| M
 ~~~
 
-### 18.1. Trước nâng cấp: ghi last-known-good
+### 18.1. Pre-Upgrade: Record Last-Known-Good
 
-Ghi lại:
+Record:
 
-1. Image reference/digest thực của mọi service thay đổi, không chỉ tag mutable.
-2. Git commit hoặc artifact version của từng file Compose, thứ tự `-f` và profile.
-3. Nguồn env (shell/`.env`/`--env-file` và service `env_file`).
-4. Project name/Docker context, published host ports và networks.
-5. Named volumes và DB schema/data compatibility.
-6. Secret references, không lưu plaintext.
-7. Healthcheck, business smoke test baseline và metric error/latency.
-8. Thời điểm rollback window đóng và image retention policy.
+1. Actual image references/digests of all changing services, not just mutable tags.
+2. Git commits or artifact versions of every Compose file, `-f` order, and profiles.
+3. Env sources (shell/`.env`/`--env-file` and service `env_file`).
+4. Project name/Docker context, published host ports, and networks.
+5. Named volumes and DB schema/data compatibility.
+6. Secret references (never plaintext values).
+7. Healthcheck, business smoke baseline, and error/latency metrics.
+8. Rollback window expiration and image retention policy.
 
-**Rollback image/config cũ không đảo dữ liệu PostgreSQL**. Nếu nâng cấp có migration phá tương thích, cần kế hoạch expand–migrate–contract hoặc roll-forward/DB recovery riêng. Không xem `down --volumes` là bước rollback.
+**Rolling back old images/configs does not revert PostgreSQL data.** If an upgrade includes breaking migrations, prepare an expand–migrate–contract plan or separate roll-forward/DB recovery path. Never treat `down --volumes` as a rollback step.
 
-### 18.2. Render và phân loại diff
+### 18.2. Render and Classify Diffs
 
-Khi có base model và candidate model, kiểm tra diff **cấu trúc sau render** thay vì chỉ diff source lines. Những thay đổi nên được phân loại:
+With baseline and candidate models, inspect **post-render structural diffs** rather than source line diffs alone. Classify changes as:
 
-| Loại | Ví dụ | Phê duyệt |
+| Category | Example | Approval |
 | --- | --- | --- |
-| **Dự kiến** | Python 3.12 → 3.13, port 18080 → 18081 | Có release record và test. |
-| **Dự kiến nhưng rủi ro** | Bỏ debug network, đổi secret target, thay DB schema | Có plan bảo mật/tương thích/dữ liệu. |
-| **Không mong muốn** | Giữ cả hai host ports, vẫn có legacy token/flag | Chặn deploy, sửa merge. |
-| **Chưa rõ** | Thêm mount/named volume, sửa healthcheck/restart | Điều tra owner, không tự phê duyệt. |
-| **Có thể phá dữ liệu** | Đổi project name/volume mapping, xóa `db_data` | Dừng, xác nhận backup và migration plan. |
+| **Intended** | Python 3.12 → 3.13, port 18080 → 18081 | Release record and tests. |
+| **Intended yet risky** | Dropping debug network, changing secret target, DB schema change | Security/compatibility/data plan. |
+| **Unwanted** | Both host ports kept, legacy token/flag still present | Block deployment, fix merge. |
+| **Unclear** | Added mount/named volume, altered healthcheck/restart | Investigate with owner; never auto-approve. |
+| **Potentially destructive** | Changed project name/volume mapping, removing `db_data` | Stop; verify backups and migration plan. |
 
-Nếu muốn dùng công cụ diff, cần tránh ghi raw config có secrets vào artifact công khai. Có thể trích field được phép (image, ports, networks, mount targets, tên environment keys) rồi diff theo JSON; giữ nguyên hash/config snapshot trong kho bảo mật nếu phải phục vụ audit.
+If using diff tools, avoid saving raw configs with secrets into public artifacts. Extract permitted fields (images, ports, networks, mount targets, env key names) and diff as JSON; store full hashes/config snapshots in restricted security storage if needed for audit.
 
-### 18.3. Tạo lại container đúng phạm vi
+### 18.3. Recreate Containers Within Exact Scope
 
-Với lab, sau khi sạch model mới chạy:
+In the lab, run only after confirming a clean model:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.upgrade.clean.yaml \
@@ -1314,29 +1314,29 @@ docker compose -f compose.yaml -f compose.upgrade.clean.yaml \
   ps -a
 ~~~
 
-Trong production, chạy đúng project và CLI args đã được phê duyệt, cân nhắc downtime khi API một replica bị recreate. `depends_on` không tự bảo đảm readiness suốt vòng đời và `--wait` không thay consumer contract tests.
+In production, run with the approved project and CLI flags, accounting for downtime when a single-replica API recreates. `depends_on` does not guarantee lifelong readiness, and `--wait` does not replace consumer contract tests.
 
-Không chạy `up --build` trên release chỉ định image digest nếu mục tiêu là deploy đúng artifact đã kiểm chứng; cũng không dùng mutable tags mà không có registry immutability policy.
+Never pass `up --build` on a release specifying image digests if the goal is deploying the exact verified artifact; and never use mutable tags without registry immutability policies.
 
-### 18.4. Đo ở runtime sau nâng cấp
+### 18.4. Measure Runtime Post-Upgrade
 
-Sau `up`:
+After `up`:
 
-- So **image ID/digest** runtime với release record.
-- Kiểm tra **port bindings** không còn port cũ.
-- Kiểm tra **environment key presence**: key cũ phải absent, không chỉ value rỗng.
-- Kiểm tra **mounts**: không còn Docker socket/legacy path; new mount có `ro/rw` đúng.
-- Kiểm tra **network memberships**: chỉ networks được phép.
-- Kiểm tra **secrets/configs grants**: target/quyền và file có mặt đúng scope, không in nội dung.
-- Chạy **healthcheck + business smoke/integration tests**, đặc biệt với DB.
-- Đọc logs/metrics để phát hiện crash/retry/security regression.
-- Ghi runtime evidence và ngày kết thúc rollback window.
+- Match runtime **image ID/digest** against the release record.
+- Verify **port bindings** contain no old ports.
+- Verify **environment key presence**: old keys are absent, not merely empty strings.
+- Verify **mounts**: no Docker socket or legacy paths; new mounts have expected `ro/rw`.
+- Verify **network memberships**: only allowed networks.
+- Verify **secrets/configs grants**: targets/permissions and files exist in proper scope without printing contents.
+- Run **healthchecks + business smoke/integration tests**, especially DB tests.
+- Monitor logs/metrics for crashes, retries, or security regressions.
+- Record runtime evidence and rollback window closing date.
 
-**Chỉ đánh dấu nâng cấp hoàn tất khi các bằng chứng dự kiến đều đạt.** `config -q` PASS một mình không đủ.
+**Mark the upgrade complete only once all expected evidence passes.** `config -q` passing alone is never enough.
 
-## 19. Khi nào nên sửa base thay vì thêm override khác?
+## 19. When Should You Fix the Base Instead of Adding Another Override?
 
-Nhiều file override chồng nhau có thể là dấu hiệu cấu hình đang khó bảo trì:
+Piling on overrides is a sign configuration is becoming unmaintainable:
 
 ~~~text
 compose.yaml
@@ -1348,222 +1348,216 @@ compose.prod-hotfix.yaml
 compose.prod-hotfix-2.yaml
 ~~~
 
-Nếu mỗi lần sửa một field cũ lại thêm một file mới, đội vận hành có thể không còn nhớ tổ hợp file nào là nguồn chuẩn. Khi đó, **tái cấu trúc source** thường tốt hơn tiếp tục đặt `!reset`/`!override` khắp nơi.
+If every cleanup of a stale field adds a new file, operators lose track of which combination is canonical. At that point, **refactoring the source** beats scattering `!reset`/`!override` everywhere.
 
-### Một thiết kế lành mạnh hơn
+### A Healthier Structure
 
-- **Base tối thiểu:** services, networks, volumes, secret references cần thiết ở mọi môi trường.
-- **Dev-only overrides:** bind mounts mã nguồn, debugger, host ports, build context, verbose logging, profiles test.
-- **Production release config:** image digest, ingress và policy/security đã kiểm thử, không kế thừa debug service.
-- **Config schema/allowlist:** công bố những biến/mounts/ports/networks được phép.
-- **Release-specific snapshot:** giữ được phiên bản image + Compose/config tương thích để rollback.
+- **Minimal base:** services, networks, volumes, and secret references needed in every environment.
+- **Dev-only overrides:** source bind mounts, debuggers, host ports, build contexts, verbose logging, test profiles.
+- **Production release config:** image digests, tested ingress and security policies, inheriting zero debug services.
+- **Config schema/allowlist:** published list of allowed variables/mounts/ports/networks.
+- **Release-specific snapshot:** reproducible image + Compose/config version pair for rollback.
 
-Ví dụ không nhất thiết phải dùng `!override` nếu `compose.yaml` đã không chứa `debug_net` hoặc `legacy_logs`; khi đó chỉ có file dev mới thêm chúng, còn production không chọn file dev.
+For example, `!override` isn't needed at all if `compose.yaml` never included `debug_net` or `legacy_logs`—only the dev file adds them, and production never loads the dev file.
 
-### Khi nào `!override` vẫn là lựa chọn tốt?
+### When Is `!override` Still a Good Choice?
 
-- Có một file base chung chưa thể refactor ngay.
-- CLI của laptop/runner/host đồng nhất và đã hỗ trợ `!override`.
-- Việc thay cả danh sách `ports`/`volumes`/`networks` là có chủ đích.
-- Reviewer hiểu rằng mọi phần tử/key cần giữ phải được khai báo lại.
-- Có CI assertion để chặn việc quên DB host, secret grants, mounts hoặc logging.
+- A shared base file cannot be refactored immediately.
+- Laptop/runner/host CLIs are uniform and support `!override`.
+- Replacing the entire `ports`/`volumes`/`networks` list is deliberate.
+- Reviewers understand every kept item/key must be re-declared.
+- CI assertions block accidental omission of DB hosts, secret grants, mounts, or logging.
 
-### Khi nào nên tách hẳn Compose release file?
+### When Should You Split Out a Standalone Release Compose File?
 
-Nếu production có topology, secrets, image policy và quyền khác xa dev, một file release đã render/được duyệt có thể dễ audit hơn một chuỗi 6 overrides. Tuy nhiên, cần giữ source/version/manifest để rollback và tránh sửa file generated ngoài quy trình kiểm soát.
+If production topology, secrets, image policies, and permissions diverge widely from dev, a single rendered/approved release file can be easier to audit than a chain of six overlays. Still, preserve source/versions/manifests for rollback and avoid editing generated files outside controlled processes.
 
-## 20. Chẩn đoán lỗi merge và nâng cấp theo triệu chứng
+## 20. Symptom-Based Troubleshooting for Merge and Upgrade Bugs
 
-| Triệu chứng | Nguyên nhân thường gặp | Bằng chứng cần tìm |
+| Symptom | Common Cause | Evidence to Inspect |
 | --- | --- | --- |
-| Host port cũ vẫn hoạt động sau nâng cấp | `ports` được ghép theo khóa khác nhau | `config.ports`, inspect bindings container ID. |
-| `config -q` PASS nhưng policy fail | Config hợp lệ về cú pháp nhưng còn legacy fields | JSON assertion và review. |
-| `FEATURE_FLAG` vẫn có dù override không khai báo | `environment` merge theo key | `config.environment`, `exec` selected key. |
-| `LEGACY_ENDPOINT` vắng YAML nhưng runtime có | Kế thừa base hoặc service `env_file` | Kiểm tra toàn bộ sources và model cuối. |
-| Mount `/var/legacy` vẫn tồn tại | `volumes` merge theo target khác nhau | `config.volumes` và `inspect Mounts`. |
-| API có cả `debug_net` và `metrics_net` | `networks` chưa được thay danh sách | `config` và `inspect Networks`. |
-| Top-level `debug_net` còn sau khi service bỏ | Declaration vẫn tồn tại trong base | `config.networks` và file order. |
-| Volume cũ vẫn trên disk dù config sạch | Lifecycle volume độc lập với container | `docker volume ls`/inspect owner, không xóa bừa. |
-| Sau upgrade API đọc DB “trống” | Đổi project name/volume mapping | `-p`, container mount target và labels. |
-| `!override` bị parser báo lỗi | CLI cũ hơn khả năng hỗ trợ | `docker compose version`, refactor fallback. |
-| `config` sạch nhưng container vẫn còn port/env cũ | Chưa recreate; chỉ sửa file/`restart` | ID và runtime inspect, `up` đúng args. |
-| API mới unhealthy sau clean env | `!override` vô tình bỏ `DB_HOST`/`DB_PORT` | Kiểm tra đầy đủ env allowlist, health/logs. |
-| PostgreSQL healthy nhưng API lỗi nghiệp vụ | Health chỉ test connectivity, không SQL app contract | Integration/SQL/consumer tests. |
-| Host báo port already allocated | Project/container khác đang dùng port | `ps`, bindings và host process ownership. |
-| API không chạy sau đổi Python image | Dependency/code không tương thích interpreter mới | Logs, image ID, unit/integration tests. |
-| `up --build` bất ngờ build code dev | `build` còn kế thừa trong model | `config.services.api.build`, release policy. |
-| Debug/admin service xuất hiện trong prod | Profile/file selection sai | `--profile`, `config --services`, deploy command. |
-| Old secret còn được cấp | `secrets` grant target mới không xóa grant cũ | `config.services.api.secrets`, permission review. |
-| Reverse proxy vẫn route domain cũ | Routing labels cũ được merge/giữ | Render labels và proxy active config. |
-| Container không còn debug net nhưng có quyền host cao | `privileged`/`cap_add`/socket mount còn | Compose+runtime security settings. |
-| Image tag đúng nhưng byte artifact sai | Mutable tag hoặc pull policy thay | Digest/ID vs release record. |
-| Network external biến mất khi đổi file | Thay danh sách mạng thiếu network cần thiết | `config`/membership, topology contract. |
-| CI PASS laptop nhưng fail runner | Different CLI version, shell env, context, project | In version/args, audit config runner. |
-| Rất khó hiểu nhiều file chồng | Base/override thiếu phân chia dev/prod | Refactor file ownership, release snapshots. |
+| Old host port still active post-upgrade | `ports` merged with distinct unique keys | `config.ports`, inspect container ID bindings. |
+| `config -q` PASSES yet policy fails | Valid syntax yet legacy fields remain | JSON assertions and review. |
+| `FEATURE_FLAG` present despite override omission | `environment` merges by key | `config.environment`, `exec` check specific key. |
+| `LEGACY_ENDPOINT` absent in YAML yet present at runtime | Inherited from base or service `env_file` | Inspect all sources and final model. |
+| `/var/legacy` mount still exists | `volumes` merges by distinct target | `config.volumes` and `inspect Mounts`. |
+| API has both `debug_net` and `metrics_net` | `networks` list was not replaced | `config` and `inspect Networks`. |
+| Top-level `debug_net` remains after service drops it | Declaration still sits in base | `config.networks` and file order. |
+| Old volume remains on disk despite clean config | Volume lifecycle is independent of containers | `docker volume ls`/inspect owner; never delete blindly. |
+| API sees "empty" DB after upgrade | Changed project name/volume mapping | `-p`, container mount targets, and labels. |
+| Parser rejects `!override` | CLI older than support floor | `docker compose version`, fallback refactor. |
+| Clean `config` yet container keeps old port/env | Not recreated; only edited file or ran `restart` | ID and runtime inspect; run `up` with exact flags. |
+| New API unhealthy after cleaning env | `!override` accidentally dropped `DB_HOST`/`DB_PORT` | Verify full env allowlist, health/logs. |
+| PostgreSQL healthy yet API fails business calls | Health tests TCP/connectivity, not SQL app contract | Integration/SQL/consumer tests. |
+| Host reports port already allocated | Another project/container holds port | `ps`, bindings, and host process ownership. |
+| API fails to start after Python image change | Dependencies/code incompatible with new interpreter | Logs, image ID, unit/integration tests. |
+| `up --build` unexpectedly builds dev code | `build` remained inherited in model | `config.services.api.build`, release policy. |
+| Debug/admin service appears in prod | Wrong profile/file selection | `--profile`, `config --services`, deploy command. |
+| Old secret still granted | New secret grant target did not remove old grant | `config.services.api.secrets`, permission review. |
+| Reverse proxy still routes old domain | Old routing labels merged/kept | Rendered labels and active proxy config. |
+| Container lost debug net yet holds high host privileges | `privileged`/`cap_add`/socket mount remained | Compose + runtime security settings. |
+| Image tag matches yet artifact bytes wrong | Mutable tag or changed pull policy | Digest/ID vs. release record. |
+| External network vanished after file edit | List replacement dropped required network | `config`/membership, topology contract. |
+| CI PASSES on laptop yet fails on runner | Different CLI version, shell env, context, project | Print versions/args; audit runner config. |
+| Hard to reason about stacked files | Base/override lacks clear dev/prod split | Refactor file ownership, release snapshots. |
 
-### Cây quyết định điều tra
+### Investigation Decision Tree
 
 ~~~mermaid
 flowchart TD
-    S["Cấu hình nâng cấp bị nghi sai"]
-    A["Xác định -f / -p / env / context"]
-    B["config -q và config JSON"]
-    C{"Model có legacy field?"}
-    D["Sửa override/reset/thiết kế base"]
+    S["Suspected wrong upgrade configuration"]
+    A["Verify -f / -p / env / context"]
+    B["config -q and config JSON"]
+    C{"Legacy fields in model?"}
+    D["Fix override/reset/base design"]
     E["Inspect container image/env/<br/>ports/mounts/networks"]
-    F{"Runtime khớp model?"}
-    G["up -d/recreate theo kế hoạch"]
+    F{"Runtime matches model?"}
+    G["Planned up -d/recreate"]
     H["Health + security + business tests"]
-    I{"Tất cả PASS?"}
-    J["Record release, monitor, cleanup riêng"]
-    K["Điều tra compatibility/<br/>rollback hoặc roll-forward"]
+    I{"All PASS?"}
+    J["Record release, monitor, separate cleanup"]
+    K["Investigate compatibility/<br/>rollback or roll-forward"]
     S --> A --> B --> C
-    C -->|"Có"| D --> B
-    C -->|"Không"| E --> F
-    F -->|"Không"| G --> E
-    F -->|"Có"| H --> I
-    I -->|"Có"| J
-    I -->|"Không"| K
+    C -->|"Yes"| D --> B
+    C -->|"No"| E --> F
+    F -->|"No"| G --> E
+    F -->|"Yes"| H --> I
+    I -->|"Yes"| J
+    I -->|"No"| K
 ~~~
 
-Không sửa nhầm tầng: nếu model có `FEATURE_FLAG` legacy, đừng thay network để “hết log debug”. Nếu model đã sạch mà runtime còn cũ, đừng thêm overrides nữa; xem container lifecycle. Nếu runtime đúng nhưng app lỗi, xem code compatibility, DB schema và external dependencies.
+Never fix at the wrong layer: if the model carries legacy `FEATURE_FLAG`, do not tweak networking to "stop debug logs". If the model is clean yet runtime is stale, stop adding overrides and check container lifecycle. If runtime matches yet the app errors, inspect code compatibility, DB schema, and external dependencies.
 
-## 21. Cleanup và rollback có giới hạn trên single host
+## 21. Limited Cleanup and Rollback on a Single Host
 
-Trong lab, nếu đã thử clean upgrade và muốn quay về **base v1**, có thể render lại:
+In the lab, if you tested the clean upgrade and want to return to **base v1**, re-render and apply:
 
 ~~~bash
 docker compose -f compose.yaml config -q
 docker compose -f compose.yaml up -d --wait api
 ~~~
 
-Lệnh này chọn lại image Python 3.12 và base config legacy để minh họa rollback của **API image/config**. Nó không rollback PostgreSQL volume/data, cũng không khôi phục external side effects. Khi làm thật, chỉ quay về release cũ nếu schema/data/secrets còn tương thích và image cũ đã được giữ dưới một digest/ID có chứng cứ.
+This selects Python 3.12 and the legacy base config again to demonstrate **API image/config** rollback. It does not roll back PostgreSQL volumes/data or revert external side effects. In real operations, revert to an older release only if schema/data/secrets remain compatible and the old image is preserved under an evidenced digest/ID.
 
-Sau khi kết thúc lab, có thể dừng container/network đúng project:
+When finished with the lab, stop containers/networks for the project:
 
 ~~~bash
 docker compose -f compose.yaml down
 docker volume ls --filter "label=com.docker.compose.project=merge-maintenance-lab"
 ~~~
 
-Theo mặc định, `down` không xóa named volumes. Volume `db_data` chứa PGDATA có thể vẫn tồn tại và sẽ được dùng lại nếu project phục hồi với cùng volume name. Những legacy volumes không còn trong file final cũng có thể vẫn ở Engine, cần kiểm kê riêng.
+By default, `down` does not delete named volumes. `db_data` containing PGDATA persists and will be reused if the project restarts with the same volume name. Legacy volumes absent from the final file also remain on the Engine and should be inventoried separately.
 
-**Không dùng `down --volumes` để xử lý merge dư field** khi có dữ liệu quan trọng. Xóa sạch lab chỉ phù hợp sau khi xác nhận tên project, các volumes là tạm và mất dữ liệu được chấp nhận. Trên shared host, cũng không dùng `docker system prune -a --volumes` như một “lệnh dọn sau upgrade” chung.
+**Never use `down --volumes` to handle leftover merge fields** when valuable data exists. Wiping the lab is appropriate only after confirming project name, disposable volumes, and acceptable data loss. On shared hosts, never run `docker system prune -a --volumes` as a generic "post-upgrade cleanup".
 
-### Sau rollback có cần xem lại trường cũ?
+### Must You Re-Audit Old Fields After a Rollback?
 
-Có. Nếu chọn lại base v1 vì lỗi Python 3.13, các legacy fields của v1 sẽ xuất hiện trở lại **theo release v1 đã chọn**. Có thể nó vẫn đáp ứng yêu cầu tạm thời, hoặc đã bị security policy cấm. Một rollback có thể phục hồi chức năng nhưng **mở lại bề mặt truy cập/secret** cũ; cần có quyết định rủi ro và một phương án hotfix/roll-forward.
+Yes. Reverting to base v1 because Python 3.13 broke brings back v1's legacy fields **per the selected v1 release**. That might be temporarily acceptable or now violate security policies. A rollback can restore functionality while **re-opening old access/secret surfaces**; document the risk decision and prepare a hotfix/roll-forward path.
 
-## 22. Checklist audit merge trước mỗi đợt bảo trì
+## 22. Merge Audit Checklist Before Every Maintenance Window
 
 ~~~text
-[ ] Xác nhận Docker context/Engine và tên project (-p/name).
-[ ] Ghi đầy đủ thứ tự -f, profiles và --env-file của lệnh deploy.
-[ ] Docker Compose CLI/Engine hỗ trợ mọi thuộc tính và YAML tags cần dùng.
-[ ] Render config -q và config sau nội suy trên đúng runner/host.
-[ ] So model cuối bằng JSON assertion, không chỉ diff YAML source.
-[ ] Image reference/digest khớp release được phê duyệt.
-[ ] Không kế thừa build context/dev Dockerfile vào production.
-[ ] Command, entrypoint, working_dir và user đúng image mới.
-[ ] Không còn debug env, legacy endpoints hoặc biến chứa credential cũ.
-[ ] Phân biệt environment key absent với empty string.
-[ ] Host ports và host IP bindings đúng allowlist, không giữ cổng cũ.
-[ ] DB/broker không publish ports ngoài yêu cầu.
-[ ] Mount target/source/ro-rw đúng; không giữ Docker socket/debug mounts.
-[ ] Network membership đúng; không còn debug/external network không cần.
-[ ] Secret/config grants chỉ cấp đúng target cho đúng service.
-[ ] Top-level volumes/networks không chứa declarations không phù hợp.
-[ ] PostgreSQL volume/data được giữ an toàn, không bị xóa khi cleanup.
-[ ] Healthcheck.test/start_period/interval/retries khớp phiên bản mới.
-[ ] depends_on không bị nhầm là kiểm thử tích hợp database.
-[ ] Logging policy và retention không làm đầy host.
-[ ] Quyền privileged/capabilities và resource limits đã được review.
-[ ] Ingress/proxy labels không giữ hostname hoặc backend legacy.
-[ ] Debug/test profile services không bị bật nhầm.
-[ ] Có release image/config cũ và kế hoạch dữ liệu tương thích để rollback.
-[ ] Có kế hoạch recreate/downtime, shutdown và monitoring.
-[ ] Sau up: inspect image, bindings, mounts, networks, env allowlist.
-[ ] Health, SQL/consumer contract, integration và security tests PASS.
-[ ] Ghi release record, expected/actual, phê duyệt và thời điểm.
-[ ] Cleanup tài nguyên cũ được thực hiện theo một quy trình riêng.
+[ ] Verify Docker context/Engine and project name (-p/name).
+[ ] Record exact -f order, profiles, and --env-file for deployment.
+[ ] Docker Compose CLI/Engine supports all required attributes and YAML tags.
+[ ] Render config -q and interpolated config on the target runner/host.
+[ ] Validate final model with JSON assertions, not raw YAML source diffs alone.
+[ ] Image references/digests match approved release.
+[ ] No build contexts/dev Dockerfiles inherited into production.
+[ ] Command, entrypoint, working_dir, and user match the new image.
+[ ] No debug env, legacy endpoints, or old credential variables remain.
+[ ] Distinguish absent environment keys from empty strings.
+[ ] Host ports and host IP bindings match allowlist; no old ports left open.
+[ ] DB/brokers publish no unintended host ports.
+[ ] Mount targets/sources/ro-rw accurate; no Docker socket/debug mounts kept.
+[ ] Network membership accurate; no unneeded debug/external networks remain.
+[ ] Secret/config grants assign only right targets to right services.
+[ ] Top-level volumes/networks hold no obsolete declarations.
+[ ] PostgreSQL volumes/data preserved safely, untouched by cleanup.
+[ ] Healthcheck.test/start_period/interval/retries suit the new version.
+[ ] depends_on is not mistaken for database integration testing.
+[ ] Logging policy and retention will not fill host disks.
+[ ] Privileged/capabilities and resource limits reviewed.
+[ ] Ingress/proxy labels keep no legacy hostnames or backends.
+[ ] Debug/test profile services are not accidentally enabled.
+[ ] Previous release image/config and compatible data plan ready for rollback.
+[ ] Recreate/downtime, graceful shutdown, and monitoring planned.
+[ ] Post-up: inspect image, bindings, mounts, networks, env allowlist.
+[ ] Health, SQL/consumer contract, integration, and security tests PASS.
+[ ] Record release log, expected/actuals, approvals, and timestamps.
+[ ] Old resource cleanup handled under a separate procedure.
 ~~~
 
-### Tại sao checklist vẫn cần chạy trên môi trường đích?
+### Why Must This Checklist Still Run on the Target Environment?
 
-Ngay cả khi CI PASS, có thể tồn tại khác biệt giữa laptop và production: Docker Compose version, Docker Engine, rootless mode, registry credentials, shell env, firewall, Docker context hay các image cache. Vì vậy **kiểm tra cấu hình sau merge trên đúng môi trường deploy**, rồi kiểm tra runtime sau `up`. Một lệnh `config -q` PASS không thay phép thử ứng dụng, bảo mật hoặc trạng thái dữ liệu thực tế.
+Even when CI PASSES, differences can exist between a laptop and production: Docker Compose version, Docker Engine, rootless mode, registry credentials, shell env, firewalls, Docker context, or image caches. Always **verify the merged configuration on the target deploy environment**, then verify runtime after `up`. A passing `config -q` never substitutes for real application, security, or data-state checks.
 
-Một thay đổi Compose **không chỉ là thay vài dòng YAML**: nó có thể recreate container, thay cổng, mount hoặc network, và có thể ảnh hưởng request đang xử lý. Bảo trì phải có release control, backup/rollback plan và quan sát sau triển khai, đặc biệt khi stack có database bền vững.
+A Compose change **is never just editing a few YAML lines**: it can recreate containers, alter ports, mounts, or networks, and disrupt in-flight requests. Maintenance demands release control, backup/rollback planning, and post-deployment observation, especially when the stack holds persistent databases.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-**Bài 1 — Mapping inheritance.** Base khai báo `APP_MODE=legacy`, `FEATURE_FLAG=true`, `DB_HOST=db`; override chỉ sửa `APP_MODE=upgraded`. Viết mô hình environment cuối và giải thích vì sao `FEATURE_FLAG` vẫn có.
+**Exercise 1 — Mapping inheritance.** Base declares `APP_MODE=legacy`, `FEATURE_FLAG=true`, `DB_HOST=db`; override sets only `APP_MODE=upgraded`. Write the final environment model and explain why `FEATURE_FLAG` persists.
 
-**Bài 2 — Port uniqueness.** Base publish `127.0.0.1:18080:8000`, upgrade thêm `127.0.0.1:18081:8000`. Vì sao có thể giữ cả hai mappings? Những trường nào tham gia khóa định danh port?
+**Exercise 2 — Port uniqueness.** Base publishes `127.0.0.1:18080:8000`, upgrade adds `127.0.0.1:18081:8000`. Why can both mappings remain? Which fields form the port's identifying key?
 
-**Bài 3 — Mount target.** Base mount `legacy_logs:/var/legacy`, upgrade thêm `cache_data:/var/cache/api`. Vì sao cả hai thường còn trong model? Khi nào một mount được xem là cùng target?
+**Exercise 3 — Mount targets.** Base mounts `legacy_logs:/var/legacy`, upgrade adds `cache_data:/var/cache/api`. Why do both usually stay in the model? When are two mounts considered the same target?
 
-**Bài 4 — Network membership.** Base gắn `app_net` và `debug_net`, upgrade thêm `metrics_net`. Hãy dự đoán mạng còn gắn với API và giải thích rủi ro network cũ.
+**Exercise 4 — Network membership.** Base attaches `app_net` and `debug_net`, upgrade adds `metrics_net`. Predict which networks remain attached to the API and explain the risk of stale networks.
 
-**Bài 5 — Dựng lab.** Tạo `compose.yaml`, `compose.upgrade.yaml`, `compose.upgrade.clean.yaml`, `app/server.py`, `.env`, secret file. Chạy `config -q` với đúng file order.
+**Exercise 5 — Build the lab.** Create `compose.yaml`, `compose.upgrade.yaml`, `compose.upgrade.clean.yaml`, `app/server.py`, `.env`, and the secret file. Run `config -q` with the exact file order.
 
-**Bài 6 — Baseline runtime.** Dựng base v1, gọi `/info` ở port 18080, ghi Python version, `FEATURE_FLAG`, mount path tồn tại và networks thật.
+**Exercise 6 — Baseline runtime.** Start base v1, query `/info` on port 18080, record Python version, `FEATURE_FLAG`, existing mount paths, and active networks.
 
-**Bài 7 — Upgrade chưa sạch.** Dùng file upgrade chưa sạch, kiểm tra cả ports 18080/18081, `LEGACY_ENDPOINT`, `legacy_logs` và `debug_net` có còn hay không.
+**Exercise 7 — Unclean upgrade.** Apply the unclean upgrade file and check whether ports 18080/18081, `LEGACY_ENDPOINT`, `legacy_logs`, and `debug_net` persist.
 
-**Bài 8 — Config syntax vs policy.** Vì sao `config -q` có thể PASS dù `FEATURE_FLAG=true` và port 18080 còn? Viết ba assertions buộc config phù hợp yêu cầu nâng cấp.
+**Exercise 8 — Config syntax vs. policy.** Why can `config -q` PASS even though `FEATURE_FLAG=true` and port 18080 remain? Write three assertions enforcing upgrade requirements.
 
-**Bài 9 — `!override`.** Dùng file clean, xác minh chỉ còn port 18081, env allowlist, cache mount và app/metrics networks. Tại sao phải khai báo lại `DB_HOST`/`DB_PORT`?
+**Exercise 9 — `!override`.** Use the clean file and confirm only port 18081, the env allowlist, cache mount, and app/metrics networks remain. Why did `DB_HOST`/`DB_PORT` need re-declaring?
 
-**Bài 10 — `!reset`.** Viết override dùng `FEATURE_FLAG: !reset null` và `ports: !reset []`. Làm thế nào để vẫn công bố một cổng host mới nếu cần?
+**Exercise 10 — `!reset`.** Write an override using `FEATURE_FLAG: !reset null` and `ports: !reset []`. How would you still publish a new host port if needed?
 
-**Bài 11 — Key vắng so với chuỗi rỗng.** So `FEATURE_FLAG: ""`, biến không tồn tại và custom tag reset. Viết phép kiểm Python phân biệt membership trong `os.environ`.
+**Exercise 11 — Absent key vs. empty string.** Compare `FEATURE_FLAG: ""`, an undefined variable, and custom tag reset. Write a Python check testing membership in `os.environ`.
 
-**Bài 12 — JSON policy.** Dùng `config --format json` và `jq -e` để khẳng định không còn `LEGACY_ENDPOINT`, `/var/legacy`, `debug_net` và old published port.
+**Exercise 12 — JSON policy.** Use `config --format json` and `jq -e` to assert that `LEGACY_ENDPOINT`, `/var/legacy`, `debug_net`, and the old published port are all absent.
 
-**Bài 13 — Runtime inspect.** Lấy container ID API, đọc `.Image`, `NetworkSettings.Ports`, `Mounts` và `NetworkSettings.Networks`. Chỗ nào có thể khác model trước khi recreate?
+**Exercise 13 — Runtime inspect.** Fetch the API container ID and read `.Image`, `NetworkSettings.Ports`, `Mounts`, and `NetworkSettings.Networks`. Where can runtime differ from the model before recreation?
 
-**Bài 14 — Restart.** Chỉ sửa YAML rồi `restart api`. Vì sao environment/port/mount chưa chắc đổi? Dùng thao tác nào để áp dụng cấu hình tạo container mới?
+**Exercise 14 — Restart.** Edit YAML only and run `restart api`. Why won't environment/ports/mounts necessarily change? Which operation applies new container creation configs?
 
-**Bài 15 — Volume còn trên host.** Sau clean upgrade, `legacy_logs` vẫn hiện trong `docker volume ls`. Đây có chắc là lỗi merge không? Cần kiểm tra quyền sở hữu, dữ liệu và consumer thế nào trước cleanup?
+**Exercise 15 — Volume still on host.** After clean upgrade, `legacy_logs` still shows in `docker volume ls`. Is this necessarily a merge bug? How must ownership, data, and consumers be verified before cleanup?
 
-**Bài 16 — Bảo vệ PostgreSQL.** Vì sao `docker compose down --volumes` không phải cách dọn một legacy volume? Mô tả nguy cơ với `db_data`.
+**Exercise 16 — Protecting PostgreSQL.** Why is `docker compose down --volumes` not the way to clean up a legacy volume? Describe the danger to `db_data`.
 
-**Bài 17 — Sai project.** Một người upgrade dùng `-p merge-upgrade-v2` thay vì project gốc. Vì sao DB có thể trông trống? Cách xác nhận project/volume đúng?
+**Exercise 17 — Wrong project.** An operator upgrades with `-p merge-upgrade-v2` instead of the original project. Why might the DB look empty? How do you verify the right project/volume?
 
-**Bài 18 — Shell override.** File `.env` có `NEW_API_PORT=18081` nhưng shell đang đặt `NEW_API_PORT=18082`. Biến nào thường được dùng để nội suy? Làm sao kiểm chứng và khôi phục shell an toàn?
+**Exercise 18 — Shell override.** `.env` sets `NEW_API_PORT=18081` while the shell exports `NEW_API_PORT=18082`. Which value usually wins interpolation? How do you verify and safely restore the shell?
 
-**Bài 19 — Service env_file.** Key `LEGACY_ENDPOINT` vắng trong `environment` nhưng vẫn được service `env_file` cấp. Vì sao cần kiểm tra cả model và runtime?
+**Exercise 19 — Service `env_file`.** `LEGACY_ENDPOINT` is absent from `environment` yet still supplied by a service `env_file`. Why must both model and runtime be inspected?
 
-**Bài 20 — Secret target.** Base cấp `legacy_api_token`, upgrade cấp `current_api_token` với target khác. Điều gì có thể tồn tại sau merge? Cần audit grants thế nào mà không in plaintext?
+**Exercise 20 — Secret targets.** Base grants `legacy_api_token`, upgrade grants `current_api_token` with a different target. What can remain post-merge? How do you audit grants without printing plaintext?
 
-**Bài 21 — Build/image.** Dev base có `build: ./api`, production override chỉ sửa `image`. Vì sao `up --build` có thể cho ra artifact ngoài ý định? Đề xuất phân tách dev/prod tốt hơn.
+**Exercise 21 — Build/image.** Dev base includes `build: ./api`, production override updates only `image`. Why can `up --build` yield an unintended artifact? Propose a cleaner dev/prod separation.
 
-**Bài 22 — Healthcheck.** Bản mới thay `healthcheck.test` nhưng vẫn giữ `interval`/`timeout` quá thấp từ base. Hãy nêu rủi ro healthy giả, unhealthy giả và log noise.
+**Exercise 22 — Healthcheck.** A new release swaps `healthcheck.test` while keeping overly short `interval`/`timeout` from base. Describe risks of false healthy, false unhealthy, and log noise.
 
-**Bài 23 — Docker socket.** Một bind mount `/var/run/docker.sock:/var/run/docker.sock` còn từ debug. Vì sao đặt mount read-only không tự đảm bảo an toàn? Làm thế nào loại khỏi model và container runtime?
+**Exercise 23 — Docker socket.** Bind mount `/var/run/docker.sock:/var/run/docker.sock` lingers from debugging. Why doesn't marking the mount read-only guarantee safety? How do you remove it from both model and runtime?
 
-**Bài 24 — Routing labels.** Một reverse proxy router label cũ vẫn có trong `config.labels`. Tại sao chỉ xóa một `ports` mapping chưa chắc đã xóa public route?
+**Exercise 24 — Routing labels.** An old reverse proxy router label remains in `config.labels`. Why doesn't removing a `ports` mapping guarantee the public route is gone?
 
-**Bài 25 — Mutable tag.** `image: app:stable` không đổi text nhưng image ID khác giữa hai đợt deploy. Phân biệt model text với artifact provenance và đề xuất pin digest.
+**Exercise 25 — Mutable tag.** `image: app:stable` text stays unchanged while the image ID shifts between deploys. Distinguish model text from artifact provenance and recommend digest pinning.
 
-**Bài 26 — CLI version.** Laptop hỗ trợ `!override` nhưng runner báo unknown tag. Nêu ba phương án: upgrade CLI có kiểm thử, refactor base hoặc dùng release Compose file đầy đủ.
+**Exercise 26 — CLI version.** Laptop supports `!override` while CI runner reports an unknown tag. Outline three paths: tested CLI upgrade, base refactor, or full standalone release Compose file.
 
-**Bài 27 — Orphan cleanup.** Một container debug cùng project không còn ở model cuối. Tại sao `--remove-orphans` phải được review trước khi chạy trên host nhiều service?
+**Exercise 27 — Orphan cleanup.** A debug container in the same project drops out of the final model. Why must `--remove-orphans` be reviewed before running on a multi-service host?
 
-**Bài 28 — Security policy.** Thiết kế một CI allowlist cấm `privileged: true`, host Docker socket mount, debug/admin profiles, public DB port và secret grants legacy. Phân biệt static config với runtime.
+**Exercise 28 — Security policy.** Design a CI allowlist forbidding `privileged: true`, host Docker socket mounts, debug/admin profiles, public DB ports, and legacy secret grants. Separate static config checks from runtime checks.
 
-**Bài 29 — Rollback.** Nâng Python 3.13 làm lỗi dependency. Cách chọn lại release image/config v1 có chứng cứ và không làm mất `db_data` là gì? Nếu migration đã phá v1 thì nên làm gì?
+**Exercise 29 — Rollback.** Upgrading to Python 3.13 breaks a dependency. How do you revert to evidenced v1 release image/config without losing `db_data`? What if a migration broke v1 compatibility?
 
-**Bài 30 — Runbook.** Viết runbook bảo trì có: xác định context/project/files, render model, phân loại diff, policy assertions, backup, `up`, inspect runtime, test nghiệp vụ/security, rollback decision và cleanup riêng.
+**Exercise 30 — Runbook.** Write a maintenance runbook covering: verifying context/project/files, rendering model, classifying diffs, policy assertions, backups, `up`, runtime inspect, business/security tests, rollback decisions, and separate cleanup.
 
-**Tiêu chí đạt:** bạn dự đoán đúng merge của mapping environment, ports, volumes, networks và các trường đặc biệt; dùng `docker compose -f ... config`, `--format json`, `!reset`/`!override` khi CLI hỗ trợ; phát hiện trường cũ còn dù file nâng cấp không nhắc; kiểm tra runtime sau recreate; giữ nguyên dữ liệu PostgreSQL và đưa kiểm tra model cuối vào CI trước release.
+**Pass criteria:** you accurately predict merge results for environment mappings, ports, volumes, networks, and special fields; use `docker compose -f ... config`, `--format json`, and `!reset`/`!override` where supported; spot stale fields omitted from the upgrade file; inspect runtime after recreation; preserve PostgreSQL data; and enforce final-model checks in CI before release.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Khi bảo trì hoặc nâng cấp Docker Compose, một file override mới không tự loại mọi cấu hình cũ.** Environment có thể giữ biến legacy; ports có thể giữ nhiều host mappings; volumes merge theo mount target; networks, secrets, configs và routing labels cũng cần audit. Hãy giữ **đúng thứ tự file, project, profile, nguồn env và Docker context** khi chạy `docker compose config`. Dùng JSON assertions cho các trường không còn phù hợp; khi cần thay toàn bộ thuộc tính, dùng `!override`/`!reset` trên CLI tương thích hoặc tái thiết kế base/override. Sau `up`, đối chiếu image, env, port, mount, network và hành vi; **`restart` không tự áp dụng model mới lên container cũ**. Bỏ reference khỏi Compose không tự xóa volume/network đã tồn tại: **không dùng `down --volumes` để làm sạch một cấu hình nâng cấp nếu PostgreSQL còn dữ liệu cần giữ**.
-
-
-
-
-
-
+**During Docker Compose maintenance or upgrades, a new override file does not automatically clear all old configurations.** Environment mappings can retain legacy variables; ports can retain multiple host bindings; volumes merge by mount target; and networks, secrets, configs, and routing labels also require auditing. Preserve **the exact file order, project, profiles, env sources, and Docker context** when running `docker compose config`. Use JSON assertions against unsuitable fields; when full attribute replacement is needed, use `!override`/`!reset` on compatible CLIs or redesign base/overrides. After `up`, cross-check images, env, ports, mounts, networks, and live behavior; **`restart` does not apply a new model to existing containers**. Dropping a reference from Compose does not delete existing volumes/networks: **never use `down --volumes` to tidy up an upgraded configuration if PostgreSQL still holds data to preserve**.

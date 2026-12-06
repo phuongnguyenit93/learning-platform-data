@@ -1,46 +1,46 @@
-# Xử lý OptimisticLockException và trạng thái giao dịch trong JPA
+# Handling OptimisticLockException and Transaction State in JPA
 
-Trong **Jakarta Persistence (JPA)**, khóa lạc quan (*optimistic locking*) giúp phát hiện một entity đã bị giao dịch khác thay đổi kể từ khi ứng dụng đọc nó. Cơ chế phổ biến nhất là đánh dấu một thuộc tính bằng `@Version` và để JPA provider kiểm tra phiên bản khi đồng bộ thay đổi xuống cơ sở dữ liệu.
+In **Jakarta Persistence (JPA)**, optimistic locking helps detect when an entity has been modified by another transaction since the application read it. The most common mechanism is marking a property with `@Version` and letting the JPA provider verify the version when synchronizing changes to the database.
 
-Khi hai giao dịch cùng cập nhật dữ liệu dựa trên một phiên bản cũ, một giao dịch có thể nhận **`OptimisticLockException`**. Điểm quan trọng không chỉ là nhận diện ngoại lệ mà còn là **xử lý trạng thái giao dịch** sau lỗi:
+When two transactions concurrently update data based on a stale version, one transaction may receive **`OptimisticLockException`**. What matters is not only recognizing the exception but also **handling the transaction state** after the error:
 
-> **OptimisticLockException làm transaction liên quan bị đánh dấu rollback-only. Không được catch lỗi rồi cố ghi tiếp hoặc commit chính transaction ấy. Hãy rollback, kết thúc persistence context đã lỗi và chỉ retry toàn bộ nghiệp vụ trong transaction mới nếu nghiệp vụ thực sự cho phép.**
+> **OptimisticLockException marks the associated transaction as rollback-only. Do not catch the error and try to continue writing or committing that same transaction. Roll back, close the failed persistence context, and retry the entire business operation in a new transaction only when the business logic genuinely allows it.**
 
-Lỗi không nhất thiết xuất hiện ngay khi gọi setter. JPA provider có thể phát hiện nó ở `merge()`, `lock()`, `flush()` hoặc `commit()`; khi commit, ngoại lệ có thể được bọc bởi `RollbackException` hoặc một exception của framework.
+The error does not necessarily appear as soon as a setter is called. The JPA provider may detect it at `merge()`, `lock()`, `flush()`, or `commit()`; at commit time, the exception may be wrapped by `RollbackException` or a framework exception.
 
-Bài học này tập trung vào: ý nghĩa của `@Version`, cơ chế phát hiện lost update, trạng thái rollback-only, vòng đời `EntityManager`, code Java SE và Spring để rollback/retry, conflict từ form HTTP cũ, tương tác với bulk update, side effects, chiến lược thay thế và kiểm thử hai transaction.
+This lesson focuses on: the meaning of `@Version`, lost-update detection, rollback-only state, `EntityManager` lifecycle, Java SE and Spring code for rollback/retry, conflicts from stale HTTP forms, interaction with bulk updates, side effects, alternative strategies, and testing two concurrent transactions.
 
-## 1. Vì sao cần optimistic locking?
+## 1. Why Is Optimistic Locking Needed?
 
-Giả sử hệ thống kho có bản ghi:
+Suppose an inventory system has a record:
 
-| Thuộc tính | Giá trị ban đầu |
+| Property | Initial Value |
 | --- | ---: |
 | `id` | 101 |
 | `available` | 10 |
 | `reserved` | 0 |
 | `version` | 7 |
 
-Hai người cùng đặt giữ hàng:
+Two people reserve stock concurrently:
 
-- Transaction A muốn giữ 4 đơn vị.
-- Transaction B muốn giữ 3 đơn vị.
+- Transaction A wants to reserve 4 units.
+- Transaction B wants to reserve 3 units.
 
-Nếu không có kiểm tra phiên bản:
+Without version checking:
 
 ```text
-A: đọc available=10
-B: đọc available=10
-A: tính available=6
-B: tính available=7
+A: reads available=10
+B: reads available=10
+A: computes available=6
+B: computes available=7
 A: UPDATE available=6
 B: UPDATE available=7
 A/B: commit
 ```
 
-Kết quả cuối có thể là 7 thay vì 3. Một lần đặt giữ có nguy cơ bị ghi đè: **lost update**.
+The final result could be 7 instead of 3. One reservation risks being overwritten: a **lost update**.
 
-Khi entity có `@Version`, một SQL UPDATE minh họa là:
+When the entity has `@Version`, an illustrative SQL UPDATE is:
 
 ```sql
 UPDATE inventory_items
@@ -51,7 +51,7 @@ WHERE id = 101
   AND version = 7;
 ```
 
-Nếu A cập nhật thành công, version mới là 8. B vẫn giữ snapshot với version 7, nên lần UPDATE tương ứng có thể không tác động hàng nào:
+If A updates successfully, the new version is 8. B still holds a snapshot with version 7, so its corresponding UPDATE may affect zero rows:
 
 ```sql
 UPDATE inventory_items
@@ -62,12 +62,12 @@ WHERE id = 101
   AND version = 7;
 ```
 
-Provider nhận biết bản ghi/phiên bản không còn khớp và báo optimistic conflict. Transaction B cần rollback. Nếu nghiệp vụ cho phép retry, B phải đọc lại `available=6, version=8` rồi **kiểm tra lại đủ tồn** trước khi giữ tiếp 3 đơn vị.
+The provider recognizes that the row/version no longer matches and reports an optimistic conflict. Transaction B must roll back. If business rules allow retrying, B must reload `available=6, version=8` and **re-check sufficient stock** before reserving another 3 units.
 
-### 1.1. Timeline có khóa lạc quan
+### 1.1. Timeline with Optimistic Locking
 
 ```text
-Thời gian       Transaction A                  Transaction B
+Time            Transaction A                  Transaction B
 -----------     -------------------------      -------------------------
 t1              BEGIN
 t2                                                BEGIN
@@ -83,18 +83,18 @@ t11                                               OptimisticLockException
 t12                                               ROLLBACK
 ```
 
-Thứ tự thắng/thua có thể đảo ngược. Quy tắc cần giữ là **không để cả hai commit các thay đổi dựa trên cùng snapshot cũ mà không được phát hiện**.
+The winning/losing order can be reversed. The rule to preserve is **never allowing both to commit changes based on the same stale snapshot without detection**.
 
-### 1.2. Optimistic locking khác khóa bi quan
+### 1.2. Optimistic Locking Differs from Pessimistic Locking
 
-- **Optimistic locking:** chủ yếu kiểm tra tính mới của version, không giữ trước một khóa ghi dài hạn chỉ để chờ sửa.
-- **Pessimistic locking:** yêu cầu DBMS khóa tương ứng, ví dụ `PESSIMISTIC_WRITE`, để kiểm soát cạnh tranh trước hoặc trong quá trình thao tác.
+- **Optimistic locking:** primarily checks version freshness without holding a long-lived write lock in advance just waiting to edit.
+- **Pessimistic locking:** asks the DBMS to acquire an appropriate lock, such as `PESSIMISTIC_WRITE`, to control contention before or during the operation.
 
-Optimistic không đồng nghĩa DBMS hoàn toàn không lấy lock: khi thực thi SQL UPDATE, database vẫn sử dụng cơ chế ghi và khóa phù hợp với isolation của nó.
+Optimistic does not mean the DBMS acquires no locks at all: when executing SQL UPDATE, the database still uses write and locking mechanisms appropriate for its isolation level.
 
-## 2. Mapping @Version trong entity
+## 2. Mapping @Version in an Entity
 
-Ví dụ Java sử dụng namespace `jakarta.persistence`:
+A Java example using the `jakarta.persistence` namespace:
 
 ```java
 package com.example.inventory;
@@ -164,18 +164,18 @@ public class InventoryItem {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `id` là định danh entity.
-- `available` và `reserved` là dữ liệu nghiệp vụ.
-- `version` là thuộc tính version do provider quản lý.
-- `reserve()` kiểm tra invariant tại thời điểm đang sử dụng entity và thay đổi managed state.
+- `id` is the entity identifier.
+- `available` and `reserved` are business data.
+- `version` is the version property managed by the provider.
+- `reserve()` checks invariants at the moment the entity is used and mutates managed state.
 
-**Không tự viết `item.setVersion(item.getVersion()+1)` trong business method.** Với managed entity, việc kiểm tra và thay đổi version là trách nhiệm của JPA provider theo `@Version`.
+**Do not manually write `item.setVersion(item.getVersion()+1)` inside a business method.** For a managed entity, checking and changing the version is the JPA provider's responsibility via `@Version`.
 
-### 2.1. DDL minh họa
+### 2.1. Illustrative DDL
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE inventory_items (
@@ -190,11 +190,11 @@ CREATE TABLE inventory_items (
 );
 ```
 
-Cột `version` là numeric; kiểu Java ví dụ là `Long`. Cách khởi tạo version và SQL cụ thể khi persist/update phụ thuộc provider và mapping.
+The `version` column is numeric; the Java type in the example is `Long`. Version initialization and exact SQL during persist/update depend on the provider and mapping.
 
-### 2.2. SQL kiểm tra phiên bản không phải một template bắt buộc
+### 2.2. Version-Checking SQL Is Not a Mandatory Template
 
-Provider có thể sinh SQL có dạng:
+A provider may generate SQL of the form:
 
 ```sql
 UPDATE inventory_items
@@ -205,11 +205,11 @@ WHERE id = ?
   AND version = ?;
 ```
 
-Nhưng thứ tự cột, JDBC statement batching, câu SELECT bổ sung và cách báo lỗi có thể khác nhau. Điều quan trọng là semantics **kiểm tra version cũ khi ghi**.
+However, column ordering, JDBC statement batching, additional SELECT statements, and error reporting may vary. What matters is the semantics of **checking the old version on write**.
 
-### 2.3. Có @Version không đủ nếu writer khác bỏ qua version
+### 2.3. Having @Version Is Not Enough If Other Writers Bypass Version
 
-Nếu có code JDBC hoặc stored procedure:
+If JDBC code or a stored procedure executes:
 
 ```sql
 UPDATE inventory_items
@@ -217,57 +217,57 @@ SET available = available - 1
 WHERE id = 101;
 ```
 
-mà không cập nhật version theo chính sách chung, một giao dịch JPA khác có thể không nhận biết thay đổi đó qua version như dự kiến. Mọi đường ghi vào cùng dữ liệu quan trọng phải có chiến lược đồng bộ và versioning tương thích.
+without updating the version under a shared policy, another JPA transaction may fail to detect that change through the version as expected. All write paths to the same critical data must share a compatible synchronization and versioning strategy.
 
-## 3. OptimisticLockException là gì?
+## 3. What Is OptimisticLockException?
 
-`jakarta.persistence.OptimisticLockException` là runtime exception báo lỗi kiểm tra optimistic version hoặc optimistic lock.
+`jakarta.persistence.OptimisticLockException` is a runtime exception indicating an optimistic version check or optimistic lock failure.
 
 ```java
 try {
     em.flush();
 } catch (OptimisticLockException ex) {
-    // Transaction không còn là đơn vị công việc
-    // có thể tiếp tục commit.
+    // The transaction is no longer a unit of work
+    // that can continue to commit.
 }
 ```
 
-Ngoại lệ có thể cung cấp entity liên quan:
+The exception may provide the related entity:
 
 ```java
 Object conflicting = ex.getEntity();
 ```
 
-Tuy nhiên, `getEntity()` **có thể trả null**. Không nên viết business logic phụ thuộc tuyệt đối vào việc provider luôn đính kèm entity cụ thể, nhất là khi SQL được batch hoặc ngoại lệ đến từ commit.
+However, `getEntity()` **can return null**. You should not write business logic that depends strictly on the provider always attaching a specific entity, especially when SQL is batched or the exception originates at commit.
 
-### 3.1. Phân biệt các loại lỗi
+### 3.1. Distinguishing Error Categories
 
-| Loại tình huống | Ý nghĩa | Hướng xử lý chính |
+| Scenario Type | Meaning | Primary Handling Approach |
 | --- | --- | --- |
-| `quantity <= 0` | Input không hợp lệ | Validation error |
-| Không đủ hàng sau khi đọc state mới | Business rejection | Trả kết quả nghiệp vụ |
-| Không tìm thấy ID | Entity không tồn tại | Not found / lỗi domain |
-| Version đã đổi trong lúc ghi | Optimistic conflict | Rollback, reload và retry/409 tùy nghiệp vụ |
-| Unique/FK constraint violation | Vi phạm ràng buộc DB | Rollback và sửa nghiệp vụ/dữ liệu |
-| Mất kết nối, timeout | Lỗi hạ tầng | Chính sách retry riêng có xét outcome |
-| Deadlock | Cạnh tranh ở DBMS | Rollback, có thể retry nếu an toàn |
+| `quantity <= 0` | Invalid input | Validation error |
+| Insufficient stock after reading fresh state | Business rejection | Return business result |
+| ID not found | Entity does not exist | Not found / domain error |
+| Version changed during write | Optimistic conflict | Rollback, reload, and retry/409 depending on domain |
+| Unique/FK constraint violation | DB constraint violation | Rollback and fix business logic/data |
+| Connection loss, timeout | Infrastructure error | Separate retry policy considering commit outcome |
+| Deadlock | DBMS contention | Rollback; may retry if safe |
 
-Không xem mọi lỗi lúc commit đều là optimistic conflict.
+Do not treat every error at commit time as an optimistic conflict.
 
-## 4. OptimisticLockException có thể xuất hiện lúc nào?
+## 4. When Can OptimisticLockException Appear?
 
-Một setter thay đổi đối tượng Java; nó không tự cần phải gửi SQL ngay.
+A setter mutates the Java object; it does not necessarily send SQL immediately.
 
-| Thao tác | Khi nào có thể phát hiện conflict? |
+| Operation | When Can Conflict Be Detected? |
 | --- | --- |
-| `item.reserve(qty)` | Thường chưa kiểm tra database |
-| `em.merge(detached)` | Có thể lúc merge hoặc muộn hơn |
-| `em.lock(item, OPTIMISTIC)` | Có thể lúc lock, flush hoặc commit |
-| `em.flush()` | Có thể thực thi SQL version-aware UPDATE |
-| `tx.commit()` | Có thể kích hoạt flush rồi phát hiện lỗi |
-| Kết thúc method `@Transactional` | Framework commit sau invocation nên có thể báo conflict lúc này |
+| `item.reserve(qty)` | Usually has not checked the database yet |
+| `em.merge(detached)` | Possibly at merge or later |
+| `em.lock(item, OPTIMISTIC)` | Possibly at lock, flush, or commit |
+| `em.flush()` | May execute version-aware SQL UPDATE |
+| `tx.commit()` | May trigger flush and then detect failure |
+| End of `@Transactional` method | Framework commits after invocation, so conflict may surface here |
 
-### 4.1. Xung đột lộ ở flush
+### 4.1. Conflict Surfaced at Flush
 
 ```java
 InventoryItem item = em.find(
@@ -276,11 +276,11 @@ InventoryItem item = em.find(
 
 item.reserve(4);
 
-// Lỗi có thể xuất hiện ở đây:
+// The error may appear here:
 em.flush();
 ```
 
-### 4.2. Xung đột lộ ở commit
+### 4.2. Conflict Surfaced at Commit
 
 ```java
 InventoryItem item = em.find(
@@ -289,26 +289,26 @@ InventoryItem item = em.find(
 
 item.reserve(4);
 
-// Provider có thể flush ngầm trước commit:
+// The provider may flush implicitly before commit:
 tx.commit();
 ```
 
-`commit()` có thể ném `RollbackException` chứa `OptimisticLockException` ở cause chain. Nếu chỉ catch `OptimisticLockException` quanh `em.flush()`, ứng dụng có thể bỏ lỡ lỗi xảy ra ở transaction boundary.
+`commit()` may throw `RollbackException` containing `OptimisticLockException` in its cause chain. If you only catch `OptimisticLockException` around `em.flush()`, the application may miss errors occurring at the transaction boundary.
 
-### 4.3. Tại sao flush sớm đôi khi hữu ích?
+### 4.3. Why Is Early Flush Sometimes Useful?
 
-Trong một nghiệp vụ có nhiều bước, `em.flush()` có thể giúp phát hiện lỗi ghi trước khi tiếp tục làm việc tốn chi phí. Nhưng:
+In a multi-step business operation, `em.flush()` can help detect write errors before continuing expensive work. However:
 
-- Flush **không phải commit**.
-- Flush có thể thành công còn commit lỗi.
-- Một optimistic conflict khác có thể xảy ra ở bước tiếp theo.
-- Không được làm side effects bên ngoài dựa trên kết quả flush như thể transaction đã hoàn tất.
+- Flush **is not commit**.
+- Flush can succeed while commit fails.
+- Another optimistic conflict can still occur in a subsequent step.
+- Do not perform external side effects based on flush success as though the transaction had completed.
 
-## 5. Trạng thái transaction sau optimistic conflict
+## 5. Transaction State After an Optimistic Conflict
 
-Quy tắc trung tâm của đặc tả: **`OptimisticLockException` đánh dấu transaction liên quan để rollback**.
+Central rule of the specification: **`OptimisticLockException` marks the associated transaction for rollback**.
 
-Sơ đồ:
+Diagram:
 
 ```text
          begin()
@@ -331,23 +331,23 @@ Sơ đồ:
      +--------------+
 ```
 
-Sơ đồ mô tả hành vi, không phải một enum trạng thái mà `EntityTransaction` trả nguyên văn.
+The diagram illustrates behavior, not a literal state enum returned by `EntityTransaction`.
 
-### 5.1. Active không đồng nghĩa có thể commit
+### 5.1. Active Does Not Mean Committable
 
 ```java
 EntityTransaction tx = em.getTransaction();
 
 if (tx.isActive()) {
-    // Transaction có thể vẫn đã rollback-only.
+    // The transaction may still already be rollback-only.
 }
 ```
 
-Trong resource-local JPA, `tx.getRollbackOnly()` giúp kiểm tra rollback-only khi việc gọi hợp lệ và transaction còn active. Nhưng sau optimistic failure, không cần cố thăm dò từng chi tiết để tìm cách commit lại: **hãy rollback**.
+In resource-local JPA, `tx.getRollbackOnly()` checks rollback-only status when the call is valid and the transaction is still active. Yet after an optimistic failure, there is no need to probe details looking for a way to commit again: **roll back**.
 
-### 5.2. Catch không làm mất rollback-only
+### 5.2. Catching Does Not Clear Rollback-Only
 
-Sai:
+Incorrect:
 
 ```java
 try {
@@ -356,14 +356,14 @@ try {
     System.out.println("Ignore conflict");
 }
 
-tx.commit(); // Không phải cách phục hồi.
+tx.commit(); // Not a recovery mechanism.
 ```
 
-Nếu transaction đã rollback-only, việc catch lỗi không thay đổi trạng thái. Commit có thể thất bại, và các bước ghi khác trong cùng transaction không được phép coi là đã thành công.
+If the transaction is already rollback-only, catching the error does not change its status. Commit can fail, and other writes in the same transaction must not be considered successful.
 
-### 5.3. Nếu exception xảy ra trong commit
+### 5.3. If the Exception Occurs During Commit
 
-Sau khi `tx.commit()` ném exception, transaction có thể đã kết thúc; `tx.isActive()` có thể là false. Vì vậy:
+After `tx.commit()` throws an exception, the transaction may have already ended; `tx.isActive()` may be false. Therefore:
 
 ```java
 catch (RuntimeException ex) {
@@ -374,34 +374,34 @@ catch (RuntimeException ex) {
 }
 ```
 
-hợp lý hơn việc gọi `rollback()` bất kể trạng thái. Trong trường hợp mất kết nối đúng lúc commit, kết quả thực tế có thể cần cơ chế đối soát/idempotency riêng; đừng suy mọi loại commit exception đều có cùng semantics.
+is safer than calling `rollback()` unconditionally regardless of state. If a connection drops right at commit time, the actual outcome may require separate reconciliation/idempotency mechanisms; do not assume all commit exceptions share identical semantics.
 
-## 6. Trạng thái EntityManager và persistence context sau lỗi
+## 6. EntityManager and Persistence Context State After Error
 
-Persistence context quản lý entity identity, snapshots, dirty state và collections.
+The persistence context manages entity identity, snapshots, dirty state, and collections.
 
-Giả sử:
+Suppose:
 
 ```java
 InventoryItem item =
     em.find(InventoryItem.class, 101L);
 
-item.reserve(4); // Field Java thay đổi.
+item.reserve(4); // Java field changes.
 
 em.flush(); // OptimisticLockException.
 ```
 
-Sau lỗi:
+After the error:
 
-- `item.getAvailable()` có thể vẫn chứa giá trị vừa tính trên Java object.
-- Điều đó **không chứng minh** database đã commit thay đổi.
-- Transaction phải rollback.
-- EntityManager/context đang gắn với lượt xử lý lỗi **không nên được tiếp tục dùng để sửa và commit**.
-- `em.refresh(item)` hoặc `em.clear()` không biến transaction rollback-only thành giao dịch khỏe mạnh.
+- `item.getAvailable()` may still hold the newly computed value on the Java object.
+- That **does not prove** the database committed the change.
+- The transaction must roll back.
+- The EntityManager/context bound to the failed attempt **should not continue to be used for edits and commit**.
+- `em.refresh(item)` or `em.clear()` does not turn a rollback-only transaction into a healthy one.
 
-### 6.1. Quy trình phục hồi hợp lý
+### 6.1. Proper Recovery Workflow
 
-Với application-managed EntityManager:
+With an application-managed EntityManager:
 
 ```text
 OptimisticLockException
@@ -410,22 +410,22 @@ OptimisticLockException
 Rollback transaction
         |
         v
-Close EntityManager cũ
+Close old EntityManager
         |
         v
-Nếu retry được:
-  Create EntityManager mới
-  Begin transaction mới
-  Find entity mới nhất
-  Tính lại nghiệp vụ
+If retryable:
+  Create new EntityManager
+  Begin new transaction
+  Find latest entity
+  Recompute business logic
   Flush / commit
 ```
 
-Với container-managed/Spring, để transaction manager rollback và bắt đầu một invocation **thực sự có transaction mới**, không dùng tiếp managed state của lượt thất bại.
+With container-managed/Spring, let the transaction manager roll back and start an invocation **genuinely having a new transaction**, without reusing managed state from the failed attempt.
 
-### 6.2. Vì sao refresh() không phải chiến lược retry?
+### 6.2. Why Is refresh() Not a Retry Strategy?
 
-Sai:
+Incorrect:
 
 ```java
 catch (OptimisticLockException ex) {
@@ -435,15 +435,15 @@ catch (OptimisticLockException ex) {
 }
 ```
 
-Đoạn này cố thao tác trong transaction đã lỗi. Refresh có thể thất bại hoặc cho state mới nhưng transaction vẫn rollback-only; nó không khôi phục khả năng commit.
+This snippet attempts to operate inside an already failed transaction. Refresh may fail or return fresh state while the transaction remains rollback-only; it does not restore the ability to commit.
 
-### 6.3. Vì sao clear() cũng không đủ?
+### 6.3. Why Is clear() Also Insufficient?
 
-`em.clear()` detach entities, có thể làm mất các thay đổi chưa flush, nhưng không điều khiển transaction status. Giải pháp đúng là kết thúc lượt transaction lỗi, không chỉ xóa nội dung persistence context.
+`em.clear()` detaches entities and may discard unflushed changes, but it does not govern transaction status. The right solution is ending the failed transaction attempt, not merely clearing persistence context contents.
 
-## 7. Resource-local JPA: một giao dịch có rollback đúng
+## 7. Resource-Local JPA: A Transaction with Proper Rollback
 
-Ví dụ hoàn chỉnh:
+Complete example:
 
 ```java
 package com.example.inventory;
@@ -487,13 +487,13 @@ public final class InventoryReservationService {
 
                 item.reserve(quantity);
 
-                // Một số conflict có thể xuất hiện ở đây.
+                // Some conflicts may surface here.
                 em.flush();
 
                 int remaining = item.getAvailable();
 
-                // Conflict hoặc lỗi khác vẫn có thể lộ
-                // tại commit.
+                // Conflicts or other errors can still surface
+                // at commit.
                 tx.commit();
 
                 return remaining;
@@ -514,28 +514,28 @@ public final class InventoryReservationService {
 }
 ```
 
-### 7.1. Điều ví dụ bảo đảm về cấu trúc
+### 7.1. Structural Guarantees of the Example
 
-- Mỗi lời gọi sử dụng một EntityManager riêng.
-- Transaction bắt đầu trước thao tác thay đổi.
-- Lỗi ở `flush()` **và** `commit()` đều rơi vào catch.
-- Transaction còn active sẽ được rollback.
-- EntityManager luôn được đóng.
-- Method chỉ trả remaining sau khi `commit()` hoàn tất.
+- Each invocation uses its own EntityManager.
+- The transaction begins before any mutating operation.
+- Errors at `flush()` **and** `commit()` both enter the catch block.
+- Any transaction still active is rolled back.
+- The EntityManager is always closed.
+- The method returns remaining stock only after `commit()` completes.
 
-### 7.2. Vì sao catch RuntimeException?
+### 7.2. Why Catch RuntimeException?
 
-Không chỉ `OptimisticLockException` mới yêu cầu rollback. Việc quản lý transaction nên coi **mọi lỗi runtime của đơn vị công việc** là lý do không commit tiếp.
+Not only `OptimisticLockException` requires rollback. Transaction management should treat **any runtime failure of the unit of work** as a reason not to proceed with commit.
 
-Phân loại xem lỗi **có được retry không** là một bước khác, thường thực hiện ở tầng gọi nằm ngoài transaction.
+Classifying whether an error **is eligible for retry** is a separate step, usually performed at the calling layer outside the transaction.
 
-### 7.3. Tại sao không trả phần việc đã hoàn thành?
+### 7.3. Why Not Return Partial Completed Work?
 
-Nếu giao dịch còn cập nhật Order, Reservation, Audit trong cùng transaction, xung đột ở InventoryItem khiến **toàn bộ transaction rollback**, không phải riêng SQL của InventoryItem. Trả kết quả “một nửa thành công” có thể phá invariant nghiệp vụ.
+If the transaction also updates Order, Reservation, and Audit within the same transaction, a conflict on InventoryItem causes the **entire transaction to roll back**, not solely InventoryItem's SQL. Returning a "half-succeeded" result can violate business invariants.
 
-## 8. Nhận diện optimistic conflict bị bọc
+## 8. Detecting Wrapped Optimistic Conflicts
 
-Một cause chain có thể trông như:
+A cause chain may look like:
 
 ```text
 RollbackException
@@ -545,7 +545,7 @@ RollbackException
             +-- Provider-specific stale state exception
 ```
 
-Helper nhận diện:
+Detection helper:
 
 ```java
 package com.example.inventory;
@@ -574,19 +574,19 @@ public final class PersistenceFailureClassifier {
 }
 ```
 
-Đây là một cách phân loại hữu ích nhưng không phải cam kết mọi provider trả đúng cause chain. Khi dùng Spring, còn có exception translation thuộc Spring DAO.
+This is a useful classifier, though it does not guarantee every provider yields this exact cause chain. When using Spring, there is also Spring DAO exception translation.
 
-### 8.1. Không retry mọi RollbackException
+### 8.1. Do Not Retry Every RollbackException
 
-`RollbackException` có thể do constraint, timeout, transaction bị đánh dấu rollback-only vì một lỗi trước đó, hoặc lỗi commit khác. Retry bừa bãi có thể lặp một lỗi không bao giờ tự hết.
+`RollbackException` can result from a constraint, timeout, a transaction marked rollback-only by a prior error, or another commit failure. Indiscriminate retrying can repeat an error that will never resolve on its own.
 
-### 8.2. Không dựa tuyệt đối vào getEntity()
+### 8.2. Do Not Rely Strictly on getEntity()
 
-`OptimisticLockException.getEntity()` có thể trả null hoặc entity không đủ thông tin để giải quyết conflict. Hãy lưu ID/command của nghiệp vụ và đọc lại state trong transaction mới.
+`OptimisticLockException.getEntity()` may return null or an entity without enough information to resolve the conflict. Store the business ID/command and reload state inside a new transaction.
 
-## 9. Retry phải diễn ra trong transaction mới
+## 9. Retries Must Happen in a New Transaction
 
-Khi nghiệp vụ cho phép, một retry đúng có dạng:
+When business logic allows, a proper retry has this shape:
 
 ```text
 Attempt #1
@@ -608,18 +608,18 @@ Attempt #2
   Close B
 ```
 
-Sai:
+Incorrect:
 
 ```java
 try {
     em.flush();
 } catch (OptimisticLockException ex) {
     item.reserve(4);
-    em.flush(); // Cùng transaction lỗi.
+    em.flush(); // Same failed transaction.
 }
 ```
 
-### 9.1. Retry loop trong Java SE
+### 9.1. Retry Loop in Java SE
 
 ```java
 package com.example.inventory;
@@ -673,7 +673,7 @@ public final class RetryingInventoryService {
                     );
                 }
 
-                // Luôn tính lại theo state của attempt mới.
+                // Always recompute against the new attempt's state.
                 item.reserve(quantity);
 
                 em.flush();
@@ -711,77 +711,77 @@ public final class RetryingInventoryService {
 }
 ```
 
-Mỗi attempt tạo EntityManager và transaction **mới**. Nếu attempt hai đọc còn 2 sản phẩm mà yêu cầu giữ 4, `reserve(4)` sẽ từ chối theo nghiệp vụ — không tiếp tục retry mù quáng.
+Each attempt creates a **new** EntityManager and transaction. If the second attempt reads only 2 units remaining when 4 were requested, `reserve(4)` rejects it according to business rules—instead of continuing to retry blindly.
 
-### 9.2. Retry số lần hữu hạn
+### 9.2. Bounded Number of Retries
 
-Không retry vô hạn. Số lượt phù hợp phụ thuộc:
+Do not retry infinitely. The appropriate attempt count depends on:
 
-- Mức độ tranh chấp.
-- Độ trễ giới hạn của request.
-- Chi phí query và transaction.
-- Tính an toàn khi chạy lại domain logic.
-- Tỷ lệ thành công khi retry thực tế.
+- Contention level.
+- Request latency budget.
+- Query and transaction cost.
+- Safety of re-executing domain logic.
+- Actual retry success rate.
 
-Với hot row liên tục có conflict, thêm retry có thể tăng tải database. Có thể cân nhắc backoff có jitter, nhưng phải chờ **sau khi transaction lỗi đã kết thúc**, không giữ connection/lock trong lúc chờ.
+On a hot row experiencing continuous conflicts, adding retries can increase database load. You can consider backoff with jitter, but waiting must occur **after the failed transaction has ended**, without holding a connection or lock while waiting.
 
-### 9.3. Retry business command, không phải stale entity
+### 9.3. Retry the Business Command, Not the Stale Entity
 
-Giữ một command đơn giản:
+Keep a simple command:
 
 ```java
 record ReserveCommand(long itemId, int quantity) {}
 ```
 
-Mỗi attempt tải entity mới nhất rồi áp lại command. Không lấy object entity đã bị thay đổi trong transaction lỗi đem merge vào context mới như một cách “tiếp tục”.
+Each attempt loads the latest entity and reapplies the command. Do not take an entity object modified in a failed transaction and merge it into a new context as a way to "continue".
 
-## 10. Những trường hợp không nên tự động retry
+## 10. Cases Where Automatic Retry Should Not Be Used
 
-Một số thao tác thích hợp để tính lại theo dữ liệu mới:
+Some operations are suitable for recomputing against fresh data:
 
-- Tăng bộ đếm với rule cộng dồn rõ.
-- Đặt giữ hàng sau khi kiểm tra lại số lượng.
-- Tính lại tổng theo những dòng còn hiện hành.
+- Incrementing a counter with clear additive rules.
+- Reserving inventory after re-checking quantity.
+- Recomputing totals from currently active lines.
 
-Một số thao tác cần hỏi người dùng hoặc từ chối:
+Some operations require prompting the user or rejecting:
 
-- Chỉnh sửa một văn bản có nội dung bị người khác sửa giữa chừng.
-- Đặt giá thành một giá trị tuyệt đối trong khi người khác vừa đặt giá khác.
-- Phê duyệt một đơn hàng dựa trên các điều kiện đã thay đổi.
-- Thực thi thanh toán, gửi email hoặc gọi hệ thống bên ngoài không có idempotency.
+- Editing a document whose content was modified mid-way by someone else.
+- Setting a price to an absolute value while someone else just set another price.
+- Approving an order based on conditions that have changed.
+- Executing a payment, sending an email, or calling an external system without idempotency.
 
-### 10.1. Phép cộng khác phép gán
+### 10.1. Addition Differs from Assignment
 
-Lệnh:
+Command:
 
 ```text
 counter = latestCounter + 5
 ```
 
-có thể an toàn khi tính lại nếu domain cho phép.
+can be safe to recompute if the domain allows.
 
-Lệnh:
+Command:
 
 ```text
 price = 100
 ```
 
-không nên tự động ghi đè một giá trị mới khác mà người dùng chưa được nhìn thấy.
+should not automatically overwrite a different new value that the user has not seen.
 
-### 10.2. Một bảng quyết định
+### 10.2. A Decision Table
 
-| Use case | Sau optimistic conflict |
+| Use Case | After Optimistic Conflict |
 | --- | --- |
-| Giữ kho | Rollback, đọc lại và thử lại có giới hạn nếu đủ hàng |
-| Tăng bộ đếm | Có thể retry, xét idempotency |
-| Chỉnh sửa form người dùng | Báo conflict, đọc bản mới, để người dùng quyết định |
-| Thanh toán | Cần workflow/idempotency riêng, không retry tùy tiện |
-| Cập nhật trạng thái theo điều kiện | Phải kiểm tra lại điều kiện ở mỗi attempt |
-| Bulk xử lý nhiều entities | Retry toàn bộ phần atomic, tránh partial commit |
+| Inventory reservation | Roll back, reload, and retry within limits if stock suffices |
+| Counter increment | May retry, considering idempotency |
+| User form editing | Report conflict, load fresh version, let user decide |
+| Payment | Needs dedicated workflow/idempotency, not arbitrary retry |
+| Conditional status update | Must re-check condition on every attempt |
+| Multi-entity bulk processing | Retry the entire atomic part, avoid partial commit |
 
-## 11. Spring @Transactional và thời điểm exception
+## 11. Spring @Transactional and Exception Timing
 
-Với Spring Data JPA:
+With Spring Data JPA:
 
 ```java
 @Service
@@ -804,9 +804,9 @@ public class InventoryService {
 }
 ```
 
-Spring transaction interceptor có thể flush/commit **sau khi method body trả về**. Vì vậy một catch chỉ nằm quanh `item.reserve(...)` thường không bắt được lỗi xảy ra ở commit.
+The Spring transaction interceptor may flush/commit **after the method body returns**. Therefore a catch solely around `item.reserve(...)` typically misses errors thrown at commit.
 
-### 11.1. Explicit flush
+### 11.1. Explicit Flush
 
 ```java
 @Transactional
@@ -820,11 +820,11 @@ public void reserve(long id, int quantity) {
 }
 ```
 
-`flush()` có thể làm xung đột lộ sớm, nhưng **không bảo đảm commit luôn thành công**.
+`flush()` can expose conflicts early, but **does not guarantee commit will always succeed**.
 
-### 11.2. Không catch và trả success trong transaction rollback-only
+### 11.2. Do Not Catch and Return Success Inside a Rollback-Only Transaction
 
-Sai:
+Incorrect:
 
 ```java
 @Transactional
@@ -839,31 +839,31 @@ public Result reserve(...) {
 }
 ```
 
-Catch không phục hồi rollback-only. Commit vẫn có thể bị từ chối, và báo thành công là sai.
+Catching does not clear rollback-only. Commit can still be rejected, and reporting success is wrong.
 
-### 11.3. Exception translation của Spring
+### 11.3. Spring Exception Translation
 
-Khi đi qua repository hoặc exception translator, lỗi có thể xuất hiện dưới dạng:
+When passing through a repository or exception translator, the error may surface as:
 
 ```java
 org.springframework.orm.ObjectOptimisticLockingFailureException
 ```
 
-hoặc subtype của:
+or a subtype of:
 
 ```java
 org.springframework.dao.OptimisticLockingFailureException
 ```
 
-và có thể bọc một ngoại lệ JPA/provider. Tầng điều phối retry phải biết cách phân loại exception thực tế trong cấu hình của dự án, không chỉ một lớp exception duy nhất.
+and may wrap a JPA/provider exception. The retry coordinator must know how to classify actual exceptions in the project's configuration, not just one exception class.
 
-### 11.4. noRollbackFor không cứu transaction JPA đã rollback-only
+### 11.4. noRollbackFor Does Not Rescue a JPA Transaction Already Marked Rollback-Only
 
-Một cấu hình `@Transactional(noRollbackFor = OptimisticLockException.class)` không biến transaction đã được JPA đánh dấu rollback-only thành giao dịch có thể commit. Quy tắc rollback của Spring và trạng thái do provider áp vào transaction là hai lớp cơ chế khác nhau.
+A configuration like `@Transactional(noRollbackFor = OptimisticLockException.class)` does not turn a transaction already marked rollback-only by JPA into one that can commit. Spring's rollback rules and the state imposed on the transaction by the provider are two separate layers of mechanism.
 
-## 12. Spring retry: tách coordinator khỏi transaction worker
+## 12. Spring Retry: Separating Coordinator from Transaction Worker
 
-Sai:
+Incorrect:
 
 ```java
 @Transactional
@@ -873,13 +873,13 @@ public void reserveWithRetry(long id, int qty) {
             reserveOnce(id, qty);
             return;
         } catch (OptimisticLockException ex) {
-            // Vòng for vẫn trong cùng transaction.
+            // The for loop is still inside the same transaction.
         }
     }
 }
 ```
 
-Cách tốt hơn là một **coordinator không có transaction bao vòng retry**, gọi một bean worker tạo transaction riêng cho từng attempt.
+A better approach is a **non-transactional coordinator wrapping the retry loop**, calling a worker bean that creates a separate transaction for each attempt.
 
 Worker:
 
@@ -948,25 +948,25 @@ public class InventoryRetryCoordinator {
 }
 ```
 
-Giả định: coordinator được gọi **không nằm trong một transaction bên ngoài**, và lời gọi worker đi qua **Spring transactional proxy**. Nếu có outer transaction, `Propagation.REQUIRED` mặc định có thể khiến worker tham gia transaction ấy, làm sai ý tưởng mỗi attempt có transaction độc lập.
+Assumption: the coordinator is invoked **without an enclosing outer transaction**, and the call to the worker goes through a **Spring transactional proxy**. If there is an outer transaction, default `Propagation.REQUIRED` may cause the worker to join that transaction, breaking the goal of each attempt having an independent transaction.
 
-### 12.1. Self-invocation
+### 12.1. Self-Invocation
 
-Gọi `this.reserveOnce(...)` trong cùng bean có thể bỏ qua Spring proxy trong cấu hình transaction proxy-based thông thường. Vì vậy tách worker thành bean khác hoặc dùng transaction API trực tiếp.
+Calling `this.reserveOnce(...)` within the same bean can bypass the Spring proxy in standard proxy-based transaction configuration. Therefore separate the worker into another bean or use transaction APIs directly.
 
-### 12.2. REQUIRES_NEW không phải giải pháp mặc định
+### 12.2. REQUIRES_NEW Is Not the Default Solution
 
-`REQUIRES_NEW` có thể cho mỗi attempt transaction độc lập ngay cả khi có outer transaction, nhưng nó cũng có thể:
+`REQUIRES_NEW` can give each attempt an independent transaction even when an outer transaction exists, but it can also:
 
-- Tạo commit riêng không rollback cùng outer transaction.
-- Tăng nhu cầu connection.
-- Gây hiểu nhầm về atomicity giữa nhiều bước.
+- Create an independent commit that does not roll back with the outer transaction.
+- Increase connection demand.
+- Cause confusion about atomicity across multiple steps.
 
-Phải thiết kế transaction boundary theo domain thay vì thêm propagation tùy tiện.
+Design transaction boundaries according to the domain rather than adding propagation arbitrarily.
 
-## 13. TransactionTemplate để điều phối retry
+## 13. TransactionTemplate for Coordinating Retries
 
-`TransactionTemplate` của Spring có thể bao một attempt:
+Spring's `TransactionTemplate` can wrap a single attempt:
 
 ```java
 @Service
@@ -1027,39 +1027,39 @@ public class InventoryTemplateService {
 }
 ```
 
-Đoạn ví dụ cần imports từ `jakarta.persistence`, `org.springframework.transaction`, `org.springframework.transaction.support` và `org.springframework.dao`. Các transaction/callback phải dùng cùng JPA transaction manager với EntityManager được inject.
+This snippet requires imports from `jakarta.persistence`, `org.springframework.transaction`, `org.springframework.transaction.support`, and `org.springframework.dao`. Transactions/callbacks must use the same JPA transaction manager associated with the injected EntityManager.
 
-Ưu điểm quan trọng: catch nằm **ngoài `template.execute(...)`**, bao gồm cả lỗi phát sinh lúc commit khi transaction callback đã chạy xong.
+Key advantage: the catch sits **outside `template.execute(...)`**, covering errors thrown at commit after the transaction callback finishes executing.
 
-Lưu ý: `REQUIRES_NEW` ở đây được dùng để minh họa boundary riêng; trong kiến trúc thật cần đánh giá outer transaction và rủi ro commit một phần.
+Note: `REQUIRES_NEW` here is used to illustrate a separate boundary; in a real architecture you must evaluate outer transactions and partial-commit risk.
 
-## 14. Container/JTA-managed EntityManager
+## 14. Container/JTA-Managed EntityManager
 
-Với Jakarta EE hoặc hệ thống JTA, EntityManager thường do container quản lý:
+In Jakarta EE or JTA systems, the EntityManager is typically container-managed:
 
 ```java
 @PersistenceContext
 private EntityManager em;
 ```
 
-Không sử dụng:
+Do not use:
 
 ```java
 em.getTransaction().begin();
 ```
 
-trên JTA-managed EntityManager. Transaction được điều phối bởi container/transaction manager.
+on a JTA-managed EntityManager. Transactions are coordinated by the container/transaction manager.
 
-Khi optimistic conflict:
+On optimistic conflict:
 
-1. Để transaction manager rollback transaction hiện tại.
-2. Không tiếp tục ghi trong invocation đã rollback-only.
-3. Nếu cần retry, gọi lại nghiệp vụ trong transaction mới đúng cách.
-4. Không tái sử dụng entity graph chứa state của lượt lỗi.
+1. Let the transaction manager roll back the current transaction.
+2. Do not continue writing inside an invocation already marked rollback-only.
+3. If retry is needed, re-invoke the business operation properly in a new transaction.
+4. Do not reuse the entity graph containing state from the failed attempt.
 
-### 14.1. Một lỗi entity làm rollback toàn bộ transaction
+### 14.1. One Entity Failure Rolls Back the Entire Transaction
 
-Nếu transaction làm:
+If a transaction executes:
 
 ```text
 Update inventory
@@ -1067,34 +1067,34 @@ Insert reservation
 Update purchase order
 ```
 
-và inventory gặp optimistic conflict, không được commit hai bước còn lại như thể chúng thành công. Transaction là một đơn vị atomic.
+and inventory encounters an optimistic conflict, the other two steps must not commit as if they succeeded. A transaction is an atomic unit.
 
-## 15. Form HTTP mở lâu: @Version vẫn có thể chưa đủ
+## 15. Long-Lived HTTP Forms: @Version Alone May Still Be Insufficient
 
-Đây là tình huống **khác** với hai transactions cùng đọc version ngay trong database.
+This is a **different** scenario from two transactions concurrently reading a version directly in the database.
 
 ```text
 10:00 User A GET Product#101, version=7, price=100
 10:01 User B GET Product#101, version=7, price=100
 10:02 User B PUT price=120 -> version=8
-10:05 User A PUT price=110 từ form version=7
+10:05 User A PUT price=110 from form version=7
 ```
 
-Nếu server xử lý A bằng:
+If the server handles A with:
 
 ```java
 @Transactional
 public void updatePrice(long id, BigDecimal price) {
-    Product p = em.find(Product.class, id); // Đọc version=8
-    p.changePrice(price);                   // Ghi price=110
+    Product p = em.find(Product.class, id); // Reads version=8
+    p.changePrice(price);                   // Writes price=110
 }
 ```
 
-thì **JPA có thể không phát sinh optimistic conflict**: transaction của A mới đọc version 8 rồi cập nhật version 8 hợp lệ. Nhưng nó đã vô tình ghi đè ý định của B từ form cũ.
+then **JPA may not raise an optimistic conflict**: A's transaction freshly read version 8 and then validly updated version 8. Yet it unintentionally overwrote B's intent from a stale form.
 
-### 15.1. Giữ expectedVersion trong request
+### 15.1. Carry expectedVersion in the Request
 
-Response GET:
+GET response:
 
 ```json
 {
@@ -1104,7 +1104,7 @@ Response GET:
 }
 ```
 
-Request PUT:
+PUT request:
 
 ```json
 {
@@ -1137,66 +1137,66 @@ public void updatePrice(UpdatePriceCommand command) {
 
     product.changePrice(command.price());
 
-    // @Version vẫn bảo vệ khoảng thời gian
-    // giữa phép đọc hiện tại và flush/commit.
+    // @Version still protects the window
+    // between this read and flush/commit.
 }
 ```
 
-Ví dụ này giả định `Product`, `UpdatePriceCommand` và `StaleClientStateException` là các kiểu domain có sẵn. Nó minh họa logic, không phải toàn bộ compilation unit.
+This example assumes `Product`, `UpdatePriceCommand`, and `StaleClientStateException` are existing domain types. It illustrates logic, not a complete compilation unit.
 
-### 15.2. Hai khoảng thời gian được bảo vệ
+### 15.2. Two Protected Windows
 
-**Expected version của client**:
+**Client's expected version**:
 
 ```text
-GET -> user chỉnh sửa nhiều phút -> PUT
+GET -> user edits for several minutes -> PUT
 ```
 
-giúp phát hiện thay đổi xảy ra **giữa các HTTP requests**.
+detects changes occurring **between HTTP requests**.
 
-**Optimistic version check của JPA**:
+**JPA's optimistic version check**:
 
 ```text
 BEGIN -> em.find version N -> UPDATE WHERE version N
 ```
 
-giúp phát hiện thay đổi **trong transaction đang ghi**.
+detects changes occurring **inside the writing transaction**.
 
-Hai cơ chế bổ sung nhau.
+The two mechanisms complement each other.
 
-### 15.3. 409 Conflict và 412 Precondition Failed
+### 15.3. 409 Conflict and 412 Precondition Failed
 
-Tầng API có thể:
+The API layer may:
 
-- Trả **409 Conflict** cho trạng thái tài nguyên xung đột.
-- Trả **412 Precondition Failed** khi yêu cầu dùng HTTP `If-Match`/ETag và precondition không thỏa.
+- Return **409 Conflict** for conflicting resource state.
+- Return **412 Precondition Failed** when the request uses HTTP `If-Match`/ETag and the precondition fails.
 
-JPA không tự quyết định HTTP status. Nếu dùng ETag, cần thiết kế cách xây validator và kiểm tra version theo contract API.
+JPA does not decide HTTP status codes on its own. If using ETags, design validator generation and version checks according to your API contract.
 
-### 15.4. Khi nào phải hỏi người dùng?
+### 15.4. When Must You Ask the User?
 
-Với biểu mẫu chỉnh sửa tài liệu/giá trị tuyệt đối, ứng dụng có thể hiển thị hai phiên bản, cho người dùng so sánh và merge. Không tự động retry bằng cách ghi toàn bộ dữ liệu từ form cũ lên bản mới.
+For forms editing documents/absolute values, the application can show both versions so the user can compare and merge. Do not automatically retry by overwriting the new version with all data from the stale form.
 
-## 16. Detached entity và merge()
+## 16. Detached Entities and merge()
 
-Một detached entity có thể giữ version cũ:
+A detached entity may hold an old version:
 
 ```java
 InventoryItem detached = loadAndDetach(101L);
-// Trong DB đã có transaction khác cập nhật version mới.
+// In the DB another transaction has already updated to a new version.
 
 InventoryItem managed = em.merge(detached);
 ```
 
-Provider có thể phát hiện version mismatch ở `merge()` hoặc khi flush/commit.
+The provider may detect a version mismatch at `merge()` or at flush/commit.
 
-`merge()` **không** có nghĩa ép ghi đè state mới nhất bất chấp version.
+`merge()` **does not** mean forcing an overwrite of the latest state regardless of version.
 
-Ngoài ra, `merge()` trả về một managed instance; object `detached` ban đầu vẫn là detached. Sau lỗi, không được dùng lại cả hai như nguồn state mới đáng tin cho một retry.
+Furthermore, `merge()` returns a managed instance; the original `detached` object remains detached. After an error, neither should be reused as a reliable source of fresh state for a retry.
 
 ### 16.1. DTO + find + apply changes
 
-Với web API, thường rõ ràng hơn khi:
+For web APIs, it is usually clearer to:
 
 ```text
 DTO(id, expectedVersion, fields)
@@ -1211,11 +1211,11 @@ Transaction
      +-- flush/commit with @Version
 ```
 
-Cách này giúp kiểm soát field được phép sửa và không phụ thuộc vào client gửi nguyên trạng một entity JPA.
+This keeps control over editable fields and avoids relying on clients sending a full JPA entity verbatim.
 
-## 17. Optimistic lock modes
+## 17. Optimistic Lock Modes
 
-JPA cung cấp:
+JPA provides:
 
 ```java
 LockModeType.OPTIMISTIC
@@ -1232,15 +1232,15 @@ InventoryItem item = em.find(
 );
 ```
 
-hoặc:
+or:
 
 ```java
 em.lock(item, LockModeType.OPTIMISTIC);
 ```
 
-Mode này yêu cầu kiểm tra optimistic version theo semantics JPA, kể cả trong use case đọc cần xác minh phiên bản nhưng không nhất thiết thay đổi field.
+This mode requests an optimistic version check under JPA semantics, even in read use cases that need to verify the version without necessarily mutating fields.
 
-Provider có thể thực hiện kiểm tra vào cuối transaction; đừng giả định mọi xung đột sẽ bị ném ngay tại `em.lock()`.
+The provider may perform the check at the end of the transaction; do not assume every conflict is thrown immediately at `em.lock()`.
 
 ### 17.2. OPTIMISTIC_FORCE_INCREMENT
 
@@ -1251,17 +1251,17 @@ em.lock(
 );
 ```
 
-Mode này yêu cầu increment version theo hợp đồng thích hợp, có thể dùng khi thay đổi ở một phần của aggregate mà muốn biểu diễn bằng version của entity owner.
+This mode requests incrementing the version according to the appropriate contract, useful when changes occur in part of an aggregate that should be reflected on the owning entity's version.
 
-Nhưng việc increment có thể diễn ra muộn; không tự sửa version bằng tay hoặc dự đoán SQL cụ thể.
+However, the increment may happen lazily/later; do not manually mutate the version or assume specific SQL.
 
-### 17.3. Không lạm dụng FORCE_INCREMENT
+### 17.3. Do Not Abuse FORCE_INCREMENT
 
-Nếu mỗi request chỉ đọc cũng làm tăng version, hệ thống có thể tạo write contention và false conflicts không cần thiết. Chỉ sử dụng khi cần semantics đó.
+If every read-only request also increments the version, the system can create unnecessary write contention and false conflicts. Use it only when those semantics are required.
 
-## 18. Bulk JPQL UPDATE/DELETE có thể bỏ qua @Version
+## 18. Bulk JPQL UPDATE/DELETE Can Bypass @Version
 
-Một bulk query:
+A bulk query:
 
 ```jpql
 UPDATE InventoryItem i
@@ -1269,13 +1269,13 @@ SET i.available = i.available - :qty
 WHERE i.id = :id
 ```
 
-thực thi trực tiếp ở database. Nó không đi qua managed-entity dirty checking/optimistic checking cho từng entity như cập nhật thông thường.
+executes directly against the database. It does not go through per-entity managed-entity dirty checking or optimistic checking like regular updates.
 
-### 18.1. Vì sao nguy hiểm?
+### 18.1. Why Is That Dangerous?
 
-Nếu bulk update đổi `available` nhưng không kiểm tra/tăng `version`, các transactions JPA khác có thể tiếp tục làm việc với version không phản ánh thay đổi này.
+If a bulk update changes `available` without checking or incrementing `version`, other JPA transactions may continue working with a version that does not reflect this change.
 
-### 18.2. Một conditional bulk update có chủ đích
+### 18.2. An Intentional Conditional Bulk Update
 
 ```jpql
 UPDATE InventoryItem i
@@ -1287,92 +1287,92 @@ WHERE i.id = :id
   AND i.available >= :qty
 ```
 
-Nếu chủ động chọn cách này, ứng dụng phải:
+If intentionally choosing this approach, the application must:
 
-1. Bind params chính xác.
-2. Kiểm tra `executeUpdate()` trả bao nhiêu hàng.
-3. Phân biệt 0 do version mismatch, hết hàng hoặc ID không tồn tại.
-4. Quản lý persistence context đã stale sau bulk DML.
-5. Xác nhận domain invariants, transaction và version numbering.
-6. Không xem đây là cơ chế managed-entity optimistic locking tự động.
+1. Bind parameters accurately.
+2. Check how many rows `executeUpdate()` returns.
+3. Distinguish 0 rows caused by version mismatch, out of stock, or missing ID.
+4. Manage a persistence context that has become stale after bulk DML.
+5. Verify domain invariants, transactions, and version numbering.
+6. Not mistake this for automatic managed-entity optimistic locking.
 
-Với CRUD bình thường, managed entity có `@Version` dễ dùng và bảo trì hơn.
+For ordinary CRUD, managed entities with `@Version` are easier to use and maintain.
 
-### 18.3. Native SQL và procedure
+### 18.3. Native SQL and Procedures
 
-JDBC/native DML/stored procedures cũng phải tuân thủ version contract nếu cùng cập nhật bảng. Một entity có `@Version` không có nghĩa mọi câu SQL bên ngoài JPA đều tự động kiểm tra cột ấy.
+JDBC/native DML/stored procedures must also obey the version contract if they update the same table. An entity having `@Version` does not mean every SQL statement outside JPA automatically checks that column.
 
-## 19. Optimistic locking không bảo vệ mọi invariant đa hàng
+## 19. Optimistic Locking Does Not Protect Every Multi-Row Invariant
 
-Ví dụ quy tắc:
+Example rule:
 
-> Không được có quá 10 booking cho cùng một khung giờ.
+> There must be no more than 10 bookings for the same time slot.
 
-Hai transactions có thể cùng:
+Two transactions can concurrently run:
 
 ```text
 SELECT COUNT(bookings) -> 9
-INSERT booking khác nhau
+INSERT different bookings
 COMMIT
 ```
 
-Nếu chúng không cập nhật chung một versioned row, `@Version` trên từng Booking riêng lẻ có thể không ngăn việc tổng vượt 10. Đây có thể là **write skew/phantom**.
+If they do not update a shared versioned row, `@Version` on individual `Booking` rows may not prevent the total from exceeding 10. This can be **write skew / phantom**.
 
-Các lựa chọn:
+Options:
 
-- Một aggregate root/version row chung.
-- Unique/check constraint hoặc cấu trúc DB thích hợp.
+- A shared aggregate root / version row.
+- Unique/check constraints or an appropriate DB structure.
 - Atomic conditional update.
-- Pessimistic lock ở đúng hàng/nguồn tài nguyên.
-- Isolation phù hợp.
-- Serialize công việc qua queue theo khóa nghiệp vụ.
+- Pessimistic lock on the right row/resource.
+- Appropriate isolation level.
+- Serializing work via a queue keyed by business key.
 
-Không coi một optimistic version field là bằng chứng hệ thống đã serializable cho mọi loại invariant.
+Do not treat an optimistic version field as proof that the system is serializable for every kind of invariant.
 
-## 20. Retry và side effects bên ngoài database
+## 20. Retries and External Side Effects Outside the Database
 
-Một workflow sai:
+An incorrect workflow:
 
 ```text
 Update inventory
-Send email "Đã đặt hàng"
+Send email "Order placed"
 Call payment gateway
 Commit -> OptimisticLockException
 ```
 
-Database rollback nhưng email/thanh toán có thể đã xảy ra. Retry có thể tạo side effect trùng.
+The database rolls back, yet the email/payment may have already occurred. Retrying can produce duplicate side effects.
 
-### 20.1. Transactional outbox
+### 20.1. Transactional Outbox
 
-Một giải pháp:
+One solution:
 
 ```text
-Trong transaction:
+Inside transaction:
     Update inventory
     Create reservation
     Insert outbox_event
     COMMIT
 
-Sau commit:
-    Dispatcher đọc outbox_event
-    Gửi thông báo/idempotent external call
+After commit:
+    Dispatcher reads outbox_event
+    Sends notification / idempotent external call
 ```
 
-Nếu optimistic conflict dẫn tới rollback, cả reservation và outbox event không được commit.
+If an optimistic conflict leads to rollback, neither the reservation nor the outbox event is committed.
 
-### 20.2. Outbox không tự bảo đảm exactly once
+### 20.2. Outbox Alone Does Not Guarantee Exactly-Once
 
-Dispatcher có thể gửi xong rồi crash trước khi đánh dấu đã gửi. Cần deduplication hoặc idempotency key cho hệ thống nhận.
+The dispatcher can finish sending and crash before marking the event as sent. Downstream receivers need deduplication or idempotency keys.
 
-### 20.3. Thanh toán cần workflow riêng
+### 20.3. Payments Require a Dedicated Workflow
 
-Với payment, phải phân biệt transaction DB và giao dịch gateway. Có thể cần idempotency key, trạng thái pending/confirmed hoặc saga. Đừng retry toàn bộ hành vi ngoài DB chỉ vì bắt một exception khóa lạc quan.
+For payments, distinguish the DB transaction from the gateway transaction. You may need idempotency keys, pending/confirmed states, or a saga. Never blindly retry all non-DB actions simply because an optimistic locking exception was caught.
 
-## 21. Khi nào cân nhắc khóa bi quan?
+## 21. When to Consider Pessimistic Locking?
 
-Nếu một row tồn kho bị cập nhật liên tục bởi rất nhiều transaction, tỷ lệ optimistic conflicts có thể rất cao.
+If an inventory row is continuously updated by very many transactions, the optimistic conflict rate can be very high.
 
-Ví dụ:
+Example:
 
 ```java
 InventoryItem item = em.find(
@@ -1382,24 +1382,24 @@ InventoryItem item = em.find(
 );
 ```
 
-Điều này yêu cầu database locking theo provider/DBMS. Nó có thể giảm optimistic retries nhưng tăng thời gian chờ, timeout hoặc deadlock.
+This requests database locking per provider/DBMS behavior. It can reduce optimistic retries while increasing wait times, timeouts, or deadlocks.
 
-Chọn chiến lược dựa trên số liệu thực tế:
+Choose strategies based on real metrics:
 
 - Conflict rate.
-- Retry attempts và thời gian chờ.
-- Tần suất update hot keys.
-- Throughput/latency p95, p99.
-- Deadlock và lock duration.
-- Khả năng dùng atomic conditional update.
+- Retry attempts and wait duration.
+- Hot-key update frequency.
+- Throughput and p95/p99 latency.
+- Deadlocks and lock duration.
+- Feasibility of atomic conditional updates.
 
-Không đổi toàn bộ hệ thống sang pessimistic locking chỉ vì nhìn thấy một conflict hiếm gặp.
+Do not switch an entire system to pessimistic locking just because a rare conflict was observed.
 
-## 22. Kiểm thử với hai transactions thật
+## 22. Testing with Two Real Transactions
 
-Mock `EntityManager` có thể xác nhận code gọi `flush()`, nhưng không chứng minh DB phát hiện stale version. Cần integration test với hai persistence contexts độc lập.
+A mocked `EntityManager` can verify that code calls `flush()`, but it cannot prove the DB detects stale versions. An integration test with two independent persistence contexts is needed.
 
-### 22.1. Kịch bản
+### 22.1. Scenario
 
 ```text
 Seed Item#101:
@@ -1417,7 +1417,7 @@ B.rollback
 Read new context -> available=6, reserved=4
 ```
 
-### 22.2. Mã test minh họa
+### 22.2. Illustrative Test Code
 
 ```java
 EntityManager emA = emf.createEntityManager();
@@ -1473,137 +1473,137 @@ try {
 }
 ```
 
-Đây là kịch bản minh họa cho resource-local JPA; phải quản lý test fixture, isolation, thứ tự flush/commit và database thật để tránh test treo hoặc bắt nhầm lỗi. Khi điều chỉnh để thành test tự động, nên bảo đảm rollback dọn tài nguyên ngay cả khi gặp assertion failure.
+This is an illustrative scenario for resource-local JPA; test fixtures, isolation, flush/commit ordering, and a real database must be managed to prevent hung tests or catching the wrong exception. When adapting this into an automated test, ensure rollback and resource cleanup happen even on assertion failures.
 
-### 22.3. Vì sao cần hai EntityManager?
+### 22.3. Why Are Two EntityManagers Needed?
 
-Một EntityManager có first-level cache/identity map. Hai lần `find` cùng ID trong một persistence context thường trả cùng managed instance, **không tạo hai snapshots độc lập**.
+A single EntityManager has a first-level cache/identity map. Two `find` calls for the same ID inside one persistence context usually return the same managed instance, **not two independent snapshots**.
 
-### 22.4. Hậu điều kiện quan trọng hơn tên exception
+### 22.4. Postconditions Matter More Than Exception Names
 
-Sau xung đột:
+After the conflict:
 
-- Chỉ A commit.
-- B không để lại partial updates.
-- Version đã thay đổi.
-- Đọc bằng EntityManager mới cho state đúng.
-- Retry (nếu có) dùng context mới và xác minh lại invariant.
+- Only A commits.
+- B leaves no partial updates.
+- The version has changed.
+- Reading with a new EntityManager shows the right state.
+- Any retry uses a fresh context and re-verifies invariants.
 
-## 23. Kiểm thử trường hợp form đã cũ
+## 23. Testing the Stale Form Case
 
-Một test riêng:
+A separate test:
 
-1. GET entity trả version 4.
-2. Request khác cập nhật thành version 5.
-3. PUT sử dụng expectedVersion 4.
-4. Server phải nhận diện stale form theo hợp đồng.
+1. GET entity returns version 4.
+2. Another request updates it to version 5.
+3. PUT arrives with expectedVersion 4.
+4. The server must detect the stale form according to its contract.
 
-Test này phát hiện thiếu sót mà test hai transactions trong cùng thời điểm không thấy: nếu server luôn `find` version mới nhất rồi ghi, `@Version` có thể không chặn việc ghi đè form cũ.
+This test catches a gap that concurrent two-transaction tests miss: if the server always calls `find` on the latest version before writing, `@Version` alone may fail to block stale form overwrites.
 
-## 24. Logging và quan sát production
+## 24. Production Logging and Observability
 
-Có thể theo dõi:
+Things to monitor:
 
-- Tỷ lệ optimistic conflicts theo operation.
-- Số attempt và thành công sau retry.
-- Entity type/hot keys theo chính sách bảo mật.
-- Latency và số rollback.
-- Conflict phát sinh ở flush hay commit nếu xác định được.
-- Số request phải trả conflict cho người dùng.
+- Optimistic conflict rate per operation.
+- Retry attempt count and post-retry success rate.
+- Entity types / hot keys per security policy.
+- Latency and rollback count.
+- Whether conflicts arise at flush or commit when identifiable.
+- Number of requests returning conflict to users.
 
-Không log toàn bộ detached/managed object vì có thể chứa dữ liệu cá nhân và kích hoạt lazy loading trong `toString()`.
+Do not log entire detached/managed objects because they may contain personal data and trigger lazy loading inside `toString()`.
 
-Một số conflict là hành vi bình thường của ứng dụng đồng thời. Nếu chúng tăng mạnh ở vài rows, xem xét lại aggregation, mô hình versioning hoặc locking strategy.
+Some conflicts are normal behavior in concurrent applications. If they spike sharply on a few rows, reconsider aggregation, versioning design, or locking strategy.
 
-## 25. Những lỗi thường gặp
+## 25. Common Mistakes
 
-### 25.1. Catch optimistic conflict rồi commit tiếp
+### 25.1. Catching Optimistic Conflict and Continuing to Commit
 
-**Sai:** catch không xóa rollback-only.
+**Wrong:** catch does not clear rollback-only.
 
-**Đúng:** rollback và kết thúc lượt transaction lỗi.
+**Right:** roll back and end the failed transaction attempt.
 
-### 25.2. Retry trong cùng EntityManager
+### 25.2. Retrying in the Same EntityManager
 
-**Sai:** vẫn giữ state cũ và transaction có thể rollback-only.
+**Wrong:** stale state remains and the transaction may be rollback-only.
 
-**Đúng:** transaction và persistence context mới.
+**Right:** new transaction and new persistence context.
 
-### 25.3. Chỉ catch quanh setter
+### 25.3. Catching Only Around Setters
 
-**Sai:** SQL check có thể xảy ra ở flush/commit.
+**Wrong:** SQL version check can occur at flush/commit.
 
-**Đúng:** bao cả transaction boundary trong cơ chế rollback/error handling.
+**Right:** wrap the entire transaction boundary in rollback/error handling.
 
-### 25.4. Coi isActive là có thể commit
+### 25.4. Assuming isActive Means Committable
 
-**Sai:** active transaction có thể rollback-only.
+**Wrong:** an active transaction can still be rollback-only.
 
-### 25.5. Bắt mọi RollbackException rồi retry
+### 25.5. Catching Any RollbackException and Retrying
 
-**Sai:** rollback có thể do nhiều nguyên nhân khác.
+**Wrong:** rollback can have many other causes.
 
-### 25.6. Tự chỉnh version field
+### 25.6. Mutating the Version Field Manually
 
-**Sai:** version của managed entity thuộc trách nhiệm provider.
+**Wrong:** a managed entity's version belongs to the provider.
 
-### 25.7. Merge detached entity cũ như cách retry
+### 25.7. Merging a Stale Detached Entity as a Retry Mechanism
 
-**Sai:** stale state vẫn được mang sang transaction mới.
+**Wrong:** stale state is carried into the new transaction.
 
-### 25.8. Tự retry form chỉnh sửa
+### 25.8. Automatically Retrying User Form Edits
 
-**Sai:** có thể làm mất thay đổi của người khác.
+**Wrong:** can erase another user's changes.
 
-### 25.9. Tin @Version phát hiện form cũ nếu server đọc state mới trước khi ghi
+### 25.9. Expecting @Version to Catch Stale Forms When Server Reads Latest State First
 
-**Sai:** cần expectedVersion từ request.
+**Wrong:** `expectedVersion` from the request is required.
 
-### 25.10. Dùng một @Transactional bao cả vòng retry
+### 25.10. Wrapping the Entire Retry Loop in One @Transactional
 
-**Sai:** các attempt có thể vẫn chung một transaction lỗi.
+**Wrong:** attempts may still share a single failed transaction.
 
-### 25.11. Gọi @Transactional qua this.method()
+### 25.11. Calling @Transactional via this.method()
 
-**Sai:** Spring proxy-based interceptor có thể bị bỏ qua.
+**Wrong:** proxy-based Spring transaction interceptor may be bypassed.
 
-### 25.12. Dùng REQUIRES_NEW khắp nơi
+### 25.12. Using REQUIRES_NEW Everywhere
 
-**Sai:** có thể tạo commit độc lập phá workflow atomic.
+**Wrong:** can create independent commits that break atomic workflows.
 
-### 25.13. Không quản lý side effects trước commit
+### 25.13. Failing to Guard Side Effects Before Commit
 
-**Sai:** notification/payment không rollback cùng database.
+**Wrong:** notifications/payments do not roll back with the database.
 
-### 25.14. Cho rằng bulk update tự tăng @Version
+### 25.14. Assuming Bulk Updates Automatically Increment @Version
 
-**Sai:** bulk JPQL DML không được quản lý như update của từng entity.
+**Wrong:** bulk JPQL DML is not managed like per-entity updates.
 
-### 25.15. Cho rằng @Version đảm bảo mọi constraint đa hàng
+### 25.15. Assuming @Version Enforces Every Multi-Row Constraint
 
-**Sai:** cần bảo vệ đúng phạm vi dữ liệu/invariant.
+**Wrong:** protection is required at the right data/invariant scope.
 
-### 25.16. Chỉ test optimistic locking với một EntityManager
+### 25.16. Testing Optimistic Locking with Only One EntityManager
 
-**Sai:** không tạo hai snapshots độc lập.
+**Wrong:** does not create two independent snapshots.
 
-### 25.17. Cho rằng flush thành công nghĩa commit chắc chắn thành công
+### 25.17. Assuming Flush Success Means Commit Will Definitely Succeed
 
-**Sai:** flush không phải transaction commit.
+**Wrong:** flush is not transaction commit.
 
-### 25.18. Nhận được OptimisticLockException nghĩa có thể retry vô hạn
+### 25.18. Treating OptimisticLockException as Safe to Retry Infinitely
 
-**Sai:** phải đánh giá tính an toàn, giới hạn và trạng thái nghiệp vụ mới.
+**Wrong:** safety, limits, and fresh business state must be evaluated.
 
-## 26. Bài tập thực hành
+## 26. Practice Exercises
 
-### Bài 1 — Version conflict
+### Exercise 1 — Version Conflict
 
-Hai transactions đọc version 4. A ghi lên version 5. B thử UPDATE theo version 4.
+Two transactions read version 4. A writes version 5. B tries to UPDATE matching version 4.
 
-**Đáp án:** B không khớp phiên bản; có thể nhận `OptimisticLockException`, transaction B phải rollback.
+**Answer:** B's version does not match; it may receive `OptimisticLockException`, and transaction B must roll back.
 
-### Bài 2 — Catch rồi commit
+### Exercise 2 — Catch Then Commit
 
 ```java
 try {
@@ -1614,187 +1614,187 @@ try {
 tx.commit();
 ```
 
-**Đáp án:** Sai. Transaction đã rollback-only, cần rollback.
+**Answer:** Wrong. The transaction is already rollback-only and must roll back.
 
-### Bài 3 — isActive trả true
+### Exercise 3 — isActive Returns True
 
-`tx.isActive()` là true ngay sau optimistic conflict.
+`tx.isActive()` is true immediately after an optimistic conflict.
 
-**Đáp án:** Không thể kết luận transaction có thể commit. Active không đồng nghĩa không rollback-only.
+**Answer:** You cannot conclude the transaction can commit. Active does not mean not rollback-only.
 
-### Bài 4 — Lỗi xuất hiện ở commit
+### Exercise 4 — Error Surfaces at Commit
 
-`tx.commit()` ném `RollbackException` chứa `OptimisticLockException`.
+`tx.commit()` throws `RollbackException` containing `OptimisticLockException`.
 
-**Đáp án:** Phân loại cause chain; không chỉ catch lỗi ở `flush()`.
+**Answer:** Classify the cause chain; do not catch errors only around `flush()`.
 
-### Bài 5 — Tồn kho sau retry
+### Exercise 5 — Inventory After Retry
 
-Ban đầu còn 10; yêu cầu giữ 4. Transaction khác giữ 7 trước, làm attempt đầu conflict.
+Initially 10 units remain; request asks to reserve 4. Another transaction reserves 7 first, causing the first attempt to conflict.
 
-**Đáp án:** Reload còn 3 rồi từ chối giữ 4, không tự ép ghi.
+**Answer:** Reload shows 3 remaining, then reject reserving 4; do not force a write.
 
-### Bài 6 — Form HTTP cũ
+### Exercise 6 — Stale HTTP Form
 
-A mở form version 5, B lưu version 6, A gửi PUT sau đó.
+A opens form at version 5, B saves version 6, then A submits PUT.
 
-**Đáp án:** Dùng expectedVersion hoặc If-Match, báo conflict hoặc precondition failed, không âm thầm ghi đè.
+**Answer:** Use `expectedVersion` or `If-Match`, report conflict or precondition failed, and do not silently overwrite.
 
-### Bài 7 — @Transactional và retry
+### Exercise 7 — @Transactional and Retry
 
-Một method có `@Transactional` bao vòng for 3 attempts.
+A `@Transactional` method wraps a `for` loop of 3 attempts.
 
-**Đáp án:** Có thể vẫn một transaction. Đặt transaction boundary **bên trong từng attempt** bằng worker proxied hoặc TransactionTemplate.
+**Answer:** All attempts may remain in one transaction. Put the transaction boundary **inside each attempt** using a proxied worker or `TransactionTemplate`.
 
-### Bài 8 — Side effect trước commit
+### Exercise 8 — Side Effect Before Commit
 
-Transaction gửi email rồi xảy ra optimistic conflict.
+A transaction sends an email and then hits an optimistic conflict.
 
-**Đáp án:** Email không rollback. Dùng transactional outbox và idempotency.
+**Answer:** The email does not roll back. Use a transactional outbox and idempotency.
 
-### Bài 9 — Bulk UPDATE
+### Exercise 9 — Bulk UPDATE
 
-Query bulk cập nhật available mà không đổi version.
+A bulk query updates `available` without changing `version`.
 
-**Đáp án:** Có thể làm mất hiệu lực optimistic version check của writer JPA khác; cần conditional update/version contract.
+**Answer:** This can invalidate optimistic version checks of other JPA writers; use conditional updates and a shared version contract.
 
-### Bài 10 — Nhiều entities
+### Exercise 10 — Multiple Entities
 
-Transaction cập nhật Order, Inventory và tạo Reservation; Inventory bị conflict.
+A transaction updates Order, Inventory, and inserts Reservation; Inventory hits a conflict.
 
-**Đáp án:** Rollback toàn bộ transaction, không chỉ Inventory.
+**Answer:** Roll back the entire transaction, not just Inventory.
 
-### Bài 11 — Merge detached
+### Exercise 11 — Merging Detached Entity
 
-Entity detached v=3, DB v=4, gọi `em.merge(detached)`.
+Detached entity has v=3, DB has v=4, `em.merge(detached)` is called.
 
-**Đáp án:** Có thể phát hiện conflict tại merge/flush/commit; không dùng merge như cơ chế ép ghi đè.
+**Answer:** Conflict may be detected at merge/flush/commit; do not use merge as an overwrite mechanism.
 
-### Bài 12 — Optimistic vs pessimistic
+### Exercise 12 — Optimistic vs Pessimistic
 
-Một hot row có xung đột liên tục và retry nhiều lần.
+A hot row has frequent conflicts and repeated retries.
 
-**Đáp án:** Đo latency/conflict, cân nhắc pessimistic lock hoặc atomic conditional update phù hợp; không đổi strategy không có số liệu.
+**Answer:** Measure latency/conflicts and consider pessimistic locking or an appropriate atomic conditional update; do not switch strategies without metrics.
 
-### Bài 13 — Vi phạm invariant đa hàng
+### Exercise 13 — Multi-Row Invariant Violation
 
-Hai transactions cùng thấy 9 bookings, cùng insert booking thứ 10/11 vào hai rows khác nhau.
+Two transactions both observe 9 bookings and insert the 10th/11th bookings into two separate rows.
 
-**Đáp án:** `@Version` từng Booking không tự bảo vệ quota; cần cơ chế chung ở mức invariant.
+**Answer:** `@Version` on individual Bookings does not enforce the quota by itself; a shared mechanism at the invariant level is needed.
 
-### Bài 14 — Test hai transactions
+### Exercise 14 — Testing Two Transactions
 
-Vì sao cần hai EntityManager?
+Why are two EntityManagers needed?
 
-**Đáp án:** Để có hai persistence contexts và snapshots độc lập.
+**Answer:** To obtain two independent persistence contexts and snapshots.
 
-### Bài 15 — Khi nào báo thành công?
+### Exercise 15 — When to Report Success?
 
-`em.flush()` chạy xong và đã đọc remaining.
+`em.flush()` finishes and remaining stock has been read.
 
-**Đáp án:** Chưa đủ; transaction còn phải commit thành công trước khi xác nhận persistence bền vững.
+**Answer:** Not sufficient; the transaction must also commit successfully before confirming durable persistence.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-**1. `@Version` có vai trò gì?**
+**1. What role does `@Version` play?**
 
-Cho JPA provider quản lý phiên bản entity và kiểm tra stale updates.
+Lets the JPA provider manage entity versions and detect stale updates.
 
-**2. Optimistic conflict có thể xuất hiện ở những thời điểm nào?**
+**2. At what points can an optimistic conflict appear?**
 
-Có thể ở merge, lock, flush hoặc commit tùy cách provider thực thi.
+At merge, lock, flush, or commit depending on how the provider executes.
 
-**3. Setter có bắt buộc ném OptimisticLockException ngay không?**
+**3. Must a setter throw OptimisticLockException immediately?**
 
-Không. Setter thường chỉ thay đổi field Java.
+No. A setter typically mutates only the Java field.
 
-**4. Transaction bị optimistic conflict có thể tiếp tục commit không?**
+**4. Can a transaction experiencing an optimistic conflict continue to commit?**
 
-Không nên; nó bị đánh dấu rollback-only.
+No; it is marked rollback-only.
 
-**5. Catch exception có tự phục hồi transaction không?**
+**5. Does catching the exception automatically recover the transaction?**
 
-Không.
+No.
 
-**6. `tx.isActive()` có chứng minh transaction có thể commit không?**
+**6. Does `tx.isActive()` prove the transaction can commit?**
 
-Không.
+No.
 
-**7. `em.clear()` có xóa rollback-only không?**
+**7. Does `em.clear()` remove rollback-only?**
 
-Không.
+No.
 
-**8. Sau rollback nên làm gì nếu retry?**
+**8. After rollback, what should be done when retrying?**
 
-Tạo transaction/persistence context mới, đọc lại dữ liệu và tính lại nghiệp vụ.
+Create a new transaction/persistence context, reload data, and recompute business logic.
 
-**9. Có nên mang entity cũ sang transaction mới để merge ngay không?**
+**9. Should you carry an old entity into a new transaction and merge it immediately?**
 
-Không như một cách retry mặc định; state cũ có thể stale.
+Not as a default retry strategy; old state may be stale.
 
-**10. Tại sao cần bắt exception ở ranh giới transaction?**
+**10. Why catch exceptions at the transaction boundary?**
 
-Vì conflict có thể chỉ lộ khi commit, sau khi thân method hoàn thành.
+Because a conflict may only surface at commit, after the method body completes.
 
-**11. RollbackException có luôn nghĩa optimistic conflict không?**
+**11. Does RollbackException always mean optimistic conflict?**
 
-Không.
+No.
 
-**12. Spring có thể dịch optimistic exception sang nhóm nào?**
+**12. To which group can Spring translate optimistic exceptions?**
 
-`OptimisticLockingFailureException` và các subtype, tùy nơi phát sinh.
+`OptimisticLockingFailureException` and its subtypes, depending on where it arises.
 
-**13. Vì sao một vòng retry trong @Transactional có thể sai?**
+**13. Why can a retry loop inside `@Transactional` be wrong?**
 
-Vì mọi attempt có thể cùng dùng một transaction rollback-only.
+Because all attempts may share a single rollback-only transaction.
 
-**14. Vì sao self-invocation gây vấn đề?**
+**14. Why does self-invocation cause problems?**
 
-Trong proxy-based Spring, gọi cùng bean có thể không đi qua transaction interceptor.
+In proxy-based Spring, calls within the same bean can bypass the transaction interceptor.
 
-**15. Version trong request HTTP cần để làm gì?**
+**15. What is a version in an HTTP request needed for?**
 
-Phát hiện stale form giữa các requests.
+Detecting stale forms across requests.
 
-**16. `@Version` của JPA có tự chặn stale form nếu server luôn đọc current version rồi ghi không?**
+**16. Does JPA `@Version` automatically block stale forms if the server always loads current version first before writing?**
 
-Không nhất thiết.
+Not necessarily.
 
-**17. Có nên tự retry mọi chỉnh sửa của người dùng không?**
+**17. Should all user edits be retried automatically?**
 
-Không; có thể ghi đè thay đổi hợp lệ của người khác.
+No; that can overwrite someone else's valid changes.
 
-**18. Bulk JPQL UPDATE có tự động kiểm tra @Version như entity update không?**
+**18. Does a bulk JPQL UPDATE automatically check `@Version` like an entity update?**
 
-Không.
+No.
 
-**19. Có nên gửi email trước commit trong workflow retryable không?**
+**19. Should emails be sent before commit in a retryable workflow?**
 
-Không nếu thiếu cơ chế đảm bảo/idempotency.
+No, unless safeguards/idempotency are in place.
 
-**20. Khóa lạc quan có bảo vệ mọi invariant đa hàng không?**
+**20. Does optimistic locking protect every multi-row invariant?**
 
-Không.
+No.
 
-**21. Một optimistic conflict có làm rollback các bước khác cùng transaction không?**
+**21. Does one entity's optimistic conflict roll back other steps in the same transaction?**
 
-Có, giao dịch phải rollback như một đơn vị.
+Yes, the transaction must roll back as a unit.
 
-**22. Nếu retry đọc lại và phát hiện không đủ hàng, nên xử lý sao?**
+**22. If a retry reloads and finds insufficient stock, how should it handle it?**
 
-Trả business rejection, không lặp vô hạn.
+Return a business rejection, not an infinite loop.
 
-**23. Khi nào cân nhắc pessimistic locking?**
+**23. When should pessimistic locking be considered?**
 
-Khi tranh chấp cao và các retry quá tốn kém, sau khi đánh giá DB lock contention.
+When contention is high and retries are too costly, after evaluating DB lock contention.
 
-**24. Kiểm thử thực tế optimistic conflict cần gì?**
+**24. What is needed for realistic optimistic conflict testing?**
 
-Hai transaction và persistence contexts độc lập trên database thực.
+Two independent transactions and persistence contexts against a real database.
 
-## 28. Tình huống tổng hợp: xác nhận đơn hàng
+## 28. Comprehensive Scenario: Confirming an Order
 
-Một lệnh xác nhận đơn hàng có thể mang:
+An order confirmation command may carry:
 
 ```java
 record ConfirmOrderCommand(
@@ -1805,15 +1805,15 @@ record ConfirmOrderCommand(
 ) {}
 ```
 
-Yêu cầu:
+Requirements:
 
-- Order vẫn ở trạng thái DRAFT.
-- Client không dùng một phiên bản Order đã cũ.
-- Inventory còn đủ hàng.
-- Giữ hàng, chuyển trạng thái Order và ghi outbox phải cùng transaction.
-- Không gửi thông báo khi transaction rollback.
+- The Order is still in `DRAFT` state.
+- The client is not using a stale Order version.
+- Inventory has sufficient stock.
+- Reserving stock, transitioning Order status, and writing an outbox event must happen in the same transaction.
+- No notification is sent if the transaction rolls back.
 
-### 28.1. Luồng đề xuất
+### 28.1. Proposed Flow
 
 ```text
 HTTP command
@@ -1851,43 +1851,43 @@ Flush / Commit
        Re-evaluate rules
 ```
 
-### 28.2. Xung đột version của Order khác với xung đột tồn kho
+### 28.2. Order Version Conflict Differs from Inventory Stock Conflict
 
-- Nếu `expectedOrderVersion` của client không khớp, người dùng đã dựa trên bản đơn cũ. Cần từ chối/giải quyết conflict theo contract.
-- Nếu Order hợp lệ nhưng Inventory xung đột lúc flush, có thể thử lại số lần hữu hạn nếu quy tắc giữ kho cho phép.
-- Nếu sau reload không đủ hàng, trả lỗi nghiệp vụ; không cần gọi đó là optimistic conflict mãi.
+- If the client's `expectedOrderVersion` mismatches, the user relied on a stale order draft. Reject or resolve the conflict per the contract.
+- If the Order is valid but Inventory conflicts at flush, you can retry a bounded number of times if stock reservation rules allow.
+- If stock is insufficient after reload, return a business error rather than treating it as an endless optimistic conflict.
 
-### 28.3. Hậu điều kiện cần kiểm thử
+### 28.3. Postconditions to Test
 
-Khi thành công:
+On success:
 
-- Order chuyển trạng thái đúng một lần.
-- Không âm tồn kho.
-- Reservation được ghi đầy đủ.
-- Outbox event chỉ được commit cùng transaction.
-- API trả thành công sau commit.
+- Order transitions status exactly once.
+- Inventory does not go negative.
+- Reservation is recorded completely.
+- The outbox event commits only with the transaction.
+- API returns success after commit.
 
-Khi thất bại:
+On failure:
 
-- Không có partial commit.
-- Không gửi thông báo sai.
-- EntityManager của lượt lỗi không được dùng tiếp.
-- Client nhận lỗi phù hợp để quyết định tải lại/retry.
+- No partial commit.
+- No spurious notification sent.
+- The EntityManager from the failed attempt is not reused.
+- The client receives an appropriate error to decide whether to reload/retry.
 
-## 29. Kết luận
+## 29. Conclusion
 
-`OptimisticLockException` báo rằng một transaction đã cố xử lý dữ liệu không còn phù hợp với phiên bản mà nó dựa vào. Xử lý đúng không dừng ở `catch`: **trạng thái transaction và persistence context phải được xử lý như phần của lỗi**.
+`OptimisticLockException` signals that a transaction tried to process data that no longer matches the version it relied upon. Proper handling does not stop at `catch`: **transaction state and persistence context state must be treated as part of the failure**.
 
-Các quy tắc cần nhớ:
+Key rules to remember:
 
-1. **`@Version` giúp phát hiện stale updates** khi ghi managed entities, nhưng không tự bảo vệ mọi writer và mọi invariant đa hàng.
-2. **Lỗi có thể xuất hiện ở flush hoặc commit**, không chỉ ở setter/merge.
-3. **Giao dịch gặp optimistic conflict bị rollback-only**. Catch không cho phép commit tiếp.
-4. **Rollback và kết thúc context lỗi**. Không dùng clear/refresh để cố chữa transaction.
-5. **Retry phải dùng transaction/context mới**, đọc state mới và tính lại toàn bộ nghiệp vụ; luôn có giới hạn và phân loại lỗi.
-6. **Không tự retry chỉnh sửa dựa trên form cũ**. Dùng expectedVersion/ETag để giữ ý định người dùng.
-7. **Bulk JPQL/native SQL phải phối hợp versioning**, nếu không có thể bỏ qua bảo vệ của JPA.
-8. **Side effects bên ngoài database cần outbox/idempotency**, không được thực hiện tùy tiện trước commit.
-9. **Kiểm thử bằng hai transactions thật** để xác nhận rollback và kết quả cuối đúng.
+1. **`@Version` helps detect stale updates** when writing managed entities, but does not automatically protect every writer or every multi-row invariant.
+2. **Errors can appear at flush or commit**, not only at setters or merge.
+3. **A transaction hitting an optimistic conflict becomes rollback-only.** Catching does not allow committing forward.
+4. **Roll back and discard the failed context.** Do not use `clear`/`refresh` to try to patch the transaction.
+5. **Retries must use a new transaction/context**, read fresh state, and recompute the entire business operation; always bound attempts and classify errors.
+6. **Do not automatically retry edits from stale forms.** Use `expectedVersion`/ETag to preserve user intent.
+7. **Bulk JPQL/native SQL must coordinate with versioning**, or it can bypass JPA protection.
+8. **Side effects outside the database require outbox/idempotency**, never performed arbitrarily before commit.
+9. **Test with two real transactions** to confirm rollback and accurate final state.
 
-Nắm được các nguyên tắc này giúp ứng dụng JPA không chỉ phát hiện **lost update** mà còn **phục hồi an toàn sau xung đột**, không làm hỏng transaction boundaries, dữ liệu nghiệp vụ hoặc trải nghiệm của người dùng.
+Mastering these principles enables a JPA application not only to detect **lost updates** but also to **recover safely from conflicts** without corrupting transaction boundaries, business data, or user experience.

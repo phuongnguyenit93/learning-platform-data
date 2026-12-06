@@ -1,34 +1,34 @@
-# Kiểm thử phân trang ổn định với dữ liệu thay đổi
+# Testing Stable Pagination Under Changing Data
 
-Một ứng dụng gọi **GET /v1/orders?limit=3**, nhận ba đơn mới nhất rồi dùng liên kết trang kế tiếp. Trong lúc người dùng cuộn danh sách, một đơn mới được tạo, một đơn cũ bị xóa và trạng thái đơn khác thay đổi. Kết quả: cùng một đơn xuất hiện ở hai trang, một đơn bị bỏ sót hoặc client thấy tổng số bản ghi không khớp. Unit test với dữ liệu đứng yên vẫn xanh; lỗi chỉ lộ ra khi **tập dữ liệu thay đổi giữa hai HTTP request**.
+An application calls **GET /v1/orders?limit=3**, receives the three newest orders, and follows the next-page link. While the user scrolls, a new order is created, an old order is deleted, and another order's status changes. The result: the same order appears on two pages, another order is skipped, or the client observes a mismatched total count. Unit tests with static data still pass; the bug surfaces only when **the dataset mutates between two HTTP requests**.
 
-Bài thuộc chương **Kiểm thử** của module **INTEGRATION_API_REST**: thiết kế REST API theo resource, URI, HTTP status và hợp đồng dữ liệu, thực hành phân trang, cache, idempotency, phân quyền và kiểm thử bằng Java/Spring hoặc công nghệ tương đương. Ta sẽ xác định **loại ổn định mà API hứa**, chọn cơ chế phân trang phù hợp, rồi kiểm chứng nó bằng HTTP integration test, database thật và thao tác ghi xen kẽ.
+This lesson belongs to the **Testing** chapter of the **INTEGRATION_API_REST** module: designing REST APIs with resources, URIs, HTTP statuses, and data contracts, and practicing pagination, caching, idempotency, authorization, and testing with Java/Spring or equivalent stacks. We will define **the kind of stability the API promises**, choose an appropriate pagination mechanism, and verify it using HTTP integration tests, a real database, and interleaved writes.
 
-## 1. Kết quả học tập và định nghĩa “ổn định”
+## 1. Learning Outcomes and Defining “Stability”
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tái hiện **duplicate** và **missing item** của OFFSET/LIMIT khi có insert/delete ở vùng đã đọc.
-2. Thiết kế **total ordering** có tie-breaker và **keyset/cursor pagination** cho thứ tự nhiều cột.
-3. Phân biệt **phân trang deterministic**, **duyệt dữ liệu đang sống (live)** và **snapshot nhất quán xuyên nhiều request**.
-4. Kiểm chứng hành vi khi **sort key/filter membership thay đổi**, bản ghi bị xóa và read replica/cache chậm.
-5. Kiểm tra hợp đồng **nextCursor, Link, page size, status lỗi, expiry, binding với tenant/filters**.
-6. Viết test **MockMvc + PostgreSQL/Testcontainers**, test cạnh tranh có barrier và kiểm thử thuộc tính (property-based).
-7. Xác định invariant đủ mạnh để không tuyên bố sai rằng “cursor luôn bảo đảm không thiếu/không trùng” trong mọi trường hợp.
+1. Reproduce **duplicates** and **missing items** in OFFSET/LIMIT when inserts/deletes occur in the already-read region.
+2. Design **total ordering** with a tie-breaker and **keyset/cursor pagination** for multi-column sorting.
+3. Distinguish **deterministic pagination**, **live data traversal**, and **cross-request snapshot consistency**.
+4. Verify behavior when **sort keys or filter membership change**, records are deleted, or read replicas/caches lag.
+5. Test contracts for **nextCursor, Link, page size, error statuses, expiry, and binding to tenant/filters**.
+6. Write **MockMvc + PostgreSQL/Testcontainers** tests, barrier-synchronized concurrency tests, and property-based tests.
+7. Formulate strong invariants without falsely claiming that “cursors always guarantee zero gaps/duplicates” in all scenarios.
 
-Trong bài này, có ba mức yêu cầu khác nhau:
+In this lesson, there are three distinct guarantee levels:
 
-| Mức bảo đảm | Ý nghĩa | Cơ chế thường dùng |
+| Guarantee Level | Meaning | Common Mechanism |
 |---|---|---|
-| **Sắp xếp xác định** | Cùng tập dữ liệu tại một thời điểm cho thứ tự nhất quán, không phụ thuộc tie ngẫu nhiên | **ORDER BY** đầy đủ, có khóa duy nhất |
-| **Duyệt live ổn định tương đối** | Các trang tiếp nối theo một ranh giới khóa; insert ở đầu danh sách không làm dịch offset | **Keyset/cursor** với sort key bất biến |
-| **Snapshot consistency** | Duyệt chính xác tập bản ghi đủ điều kiện tại một mốc logic, kể cả khi dữ liệu về sau thay đổi | **Materialized snapshot**, versioned/temporal read hoặc cơ chế snapshot xuyên request |
+| **Deterministic ordering** | Same dataset at a single point in time yields a consistent order without arbitrary ties | Complete **ORDER BY** with a unique tie-breaker |
+| **Relatively stable live traversal** | Subsequent pages resume from a key boundary; inserts at the top do not shift offsets | **Keyset/cursor** with immutable sort keys |
+| **Snapshot consistency** | Traverses the exact qualifying set at a logical point in time even as live data later changes | **Materialized snapshot**, versioned/temporal reads, or cross-request snapshot |
 
-**Keyset tự nó không hứa snapshot**. Khi bản ghi bị xóa, không thể yêu cầu trang tiếp theo vẫn trả nguyên dữ liệu đã mất nếu không có bản sao lịch sử. Khi bản ghi đổi sort key hoặc đổi status, nó có thể chuyển qua ranh giới cursor. Vì vậy test phải xuất phát từ **hợp đồng sản phẩm**, không chỉ assert số phần tử mỗi trang.
+**Keysets alone do not promise snapshots.** When a record is deleted, subsequent pages cannot return lost data without historical copies. When a record changes its sort key or status, it can cross the cursor boundary. Therefore, tests must derive from the **product contract**, not merely assert item counts per page.
 
-### 1.1. Mẫu hợp đồng cần thống nhất trước khi viết test
+### 1.1. Contract Example to Agree Upon Before Testing
 
-Ví dụ API quản lý đơn hàng của một tenant, sắp xếp **createdAt DESC, id DESC**:
+Consider a tenant-scoped orders API sorted by **createdAt DESC, id DESC**:
 
 ~~~http
 GET /v1/orders?status=OPEN&limit=3 HTTP/1.1
@@ -54,23 +54,23 @@ Link: </v1/orders?status=OPEN&limit=3&cursor=opaque-signed-token>; rel="next"
 }
 ~~~
 
-Từ góc nhìn client, **nextCursor là opaque**: client gửi lại nguyên trạng, không tự parse hoặc tạo cursor mới. Header **Link** và JSON **nextCursor** phải chỉ cùng một bước kế tiếp, nếu API công bố cả hai. Response có thể không cung cấp **totalElements** vì tổng live có thể thay đổi giữa các request.
+From the client's perspective, **nextCursor is opaque**: clients pass it back verbatim without parsing or synthesizing new cursors. The **Link** header and JSON **nextCursor** must point to the exact same next step if the API exposes both. The response may omit **totalElements** because live totals fluctuate between requests.
 
-## 2. Chứng minh OFFSET/LIMIT có thể bỏ sót hoặc lặp
+## 2. Proving OFFSET/LIMIT Can Skip or Duplicate Items
 
-Ban đầu có sáu đơn theo thứ tự giảm dần:
+Initially there are six orders in descending order:
 
-| Thứ tự | 1 | 2 | 3 | 4 | 5 | 6 |
+| Position | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|---|---|
 | ID | A | B | C | D | E | F |
 
-Client lấy trang 1 với **LIMIT 3 OFFSET 0**, nhận **A, B, C**. Trước trang 2, một đơn **X** mới được chèn lên đầu:
+The client fetches page 1 with **LIMIT 3 OFFSET 0**, receiving **A, B, C**. Before page 2, a new order **X** is inserted at the top:
 
-| Thứ tự mới | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| New Position | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |---|---|---|---|---|---|---|---|
 | ID | X | A | B | C | D | E | F |
 
-Trang 2 dùng **LIMIT 3 OFFSET 3** sẽ nhận **C, D, E**. **C lặp lại**, F lùi sang trang sau. Nếu thay vào đó **B bị xóa** trước trang 2, thứ tự trở thành **A, C, D, E, F**; OFFSET 3 trả **E, F**, và **D bị bỏ sót** mặc dù vẫn còn trong dữ liệu.
+Page 2 with **LIMIT 3 OFFSET 3** returns **C, D, E**. **C is duplicated**, and F shifts to the next page. If instead **B is deleted** before page 2, the order becomes **A, C, D, E, F**; OFFSET 3 returns **E, F**, and **D is skipped** even though it still exists.
 
 ~~~sql
 SELECT id, created_at
@@ -80,47 +80,47 @@ SELECT id, created_at
  LIMIT 3 OFFSET 3;
 ~~~
 
-**ORDER BY đầy đủ vẫn không sửa được dịch chuyển vị trí do insert/delete**. Chỉ sửa lỗi không có tie-breaker; nó không cố định offset giữa các phiên bản của danh sách. Offset có ưu điểm hỗ trợ nhảy đến trang N và dễ diễn đạt, nên vẫn phù hợp với danh sách nhỏ, dữ liệu ít đổi hoặc UX chấp nhận sự thay đổi. Nhưng test phải phản ánh đúng giới hạn đó, không giả định snapshot.
+**A complete ORDER BY still does not fix position shifts caused by inserts/deletes.** It only fixes missing tie-breakers; it does not freeze offsets across versions of the list. Offsets have the advantage of jumping directly to page N and being simple to express, making them suitable for small lists, rarely changing data, or UX tolerant of drift. Tests must reflect those limits rather than assuming snapshot guarantees.
 
-### 2.1. Thiếu ORDER BY hoặc tie-breaker cũng gây lỗi khi dữ liệu đứng yên
+### 2.1. Missing ORDER BY or Tie-Breaker Fails Even on Static Data
 
 ~~~sql
--- Không đủ: nhiều đơn có cùng thời điểm tạo.
+-- Insufficient: multiple orders share the same creation timestamp.
 SELECT id FROM orders
  WHERE tenant_id = :tenant
  ORDER BY created_at DESC
  LIMIT :limit OFFSET :offset;
 
--- Tốt hơn: tie-breaker unique và ổn định.
+-- Better: unique, stable tie-breaker.
 SELECT id FROM orders
  WHERE tenant_id = :tenant
  ORDER BY created_at DESC, id DESC
  LIMIT :limit OFFSET :offset;
 ~~~
 
-Nếu hai row có **created_at** bằng nhau, DB có quyền trả chúng theo thứ tự khác giữa hai lần chạy khi không có tie-breaker. Chọn **id** nếu unique và có phép so sánh nhất quán trong database, không giả định UUID phản ánh thời gian tạo. Nếu dùng **score**, **priority** hoặc trường nullable, phải định nghĩa tiếp tie-breaker, **NULLS FIRST/LAST**, collation/case folding theo DB và kết quả expected trong test.
+When two rows share the same **created_at**, the DB may return them in different orders across runs without a tie-breaker. Use **id** when it is unique and consistently comparable in the database—do not assume UUIDs encode creation time. When sorting by **score**, **priority**, or nullable fields, explicitly define tie-breakers, **NULLS FIRST/LAST**, DB collation/case folding, and expected test outcomes.
 
-### 2.2. Test tối thiểu tái hiện offset drift
+### 2.2. Minimal Test Reproducing Offset Drift
 
 ~~~text
-Given: seed A,B,C,D,E,F, page size=3, thứ tự mới nhất trước.
+Given: seed A,B,C,D,E,F, page size=3, newest first.
 When:  GET page 1 -> [A,B,C].
-And:   transaction khác commit X ở đầu.
-And:   GET page 2 với OFFSET 3 -> [C,D,E].
-Then:  assert C bị trùng, chứng minh hợp đồng snapshot không được đáp ứng.
+And:   another transaction commits X at the top.
+And:   GET page 2 with OFFSET 3 -> [C,D,E].
+Then:  assert C is duplicated, proving snapshot semantics are not met.
 
 Given: reset seed A,B,C,D,E,F.
 When:  GET page 1 -> [A,B,C].
-And:   transaction khác DELETE B đã commit.
+And:   another transaction commits DELETE B.
 And:   GET page 2 OFFSET 3 -> [E,F].
-Then:  assert D bị bỏ sót.
+Then:  assert D is skipped.
 ~~~
 
-Đây là **negative/regression demonstration**, không phải một test kỳ vọng offset “luôn đúng”. Nếu quyết định tiếp tục dùng offset, test có thể ghi nhận hành vi hợp đồng được chấp nhận hoặc yêu cầu client dedupe/refresh; không che hiện tượng bằng cách kiểm tra mỗi trang có kích thước tối đa ba.
+This is a **negative/regression demonstration**, not a test expecting offset to “always work”. If you intentionally keep offset pagination, tests can document the accepted contract behavior or require client deduplication/refresh—never mask the phenomenon by asserting only that each page has at most three items.
 
-## 3. Keyset/cursor: ranh giới theo giá trị, không theo số dòng
+## 3. Keyset/Cursor: Boundary by Value, Not Row Position
 
-Với thứ tự **created_at DESC, id DESC**, cursor sau trang 1 ghi **khóa của phần tử cuối đã trả**, chẳng hạn **(2026-11-18T09:03:00Z, o-103)**. Trang sau lấy các row có cặp khóa **nhỏ hơn** cặp này:
+With order **created_at DESC, id DESC**, the cursor after page 1 records **the key tuple of the last returned item**, e.g., **(2026-11-18T09:03:00Z, o-103)**. The next page fetches rows whose key pair is **strictly less than** that pair:
 
 ~~~sql
 SELECT id, created_at, status
@@ -132,103 +132,103 @@ SELECT id, created_at, status
  LIMIT :page_size_plus_one;
 ~~~
 
-Cú pháp row-value comparison ở đây phù hợp với **PostgreSQL** và các cột **NOT NULL** có thứ tự so sánh được. Với database khác, chuyển thành điều kiện tương đương:
+Row-value comparison syntax here fits **PostgreSQL** and **NOT NULL** comparable columns. For other databases, rewrite as the equivalent predicate:
 
 ~~~sql
 AND (created_at < :last_created_at
      OR (created_at = :last_created_at AND id < :last_id))
 ~~~
 
-**Lấy limit + 1**, chỉ trả tối đa limit item và dùng dòng dư để xác định có trang kế tiếp. **nextCursor phải tạo từ phần tử cuối thật sự trả về**, không phải từ dòng “lookahead” thứ limit+1; nếu dùng lookahead làm ranh giới, client sẽ bỏ qua dòng đó. Trang cuối trả **nextCursor=null, hasMore=false**, không tiếp tục phát một token vô nghĩa.
+**Fetch limit + 1**, return at most limit items, and use the extra row solely to determine whether a next page exists. **nextCursor must be built from the actual last returned item**, not from the (limit+1)th “lookahead” row; using the lookahead row as the boundary skips that row on the next page. The final page returns **nextCursor=null, hasMore=false**, never emitting a pointless token.
 
-### 3.1. Vì sao keyset không lặp khi có insert ở đầu?
+### 3.1. Why Keysets Do Not Duplicate on Top Inserts
 
-Giả sử trang 1 nhận A, B, C; cursor ở C. Một row mới X có khóa lớn hơn A được chèn lên đầu. Trang sau vẫn dùng **khóa < C**, nên lấy D, E, F; **C không bị lặp** do thay đổi offset. Đây là bảo đảm hữu ích của keyset khi:
+Suppose page 1 receives A, B, C; the cursor marks C. A new row X with a key greater than A is inserted at the top. The next page still queries **key < C**, returning D, E, F; **C is never duplicated** due to offset shifts. This is a valuable keyset guarantee when:
 
-- **Sort key** không thay đổi sau khi row được tạo;
-- Mọi trang dùng **cùng filter và chiều sắp xếp**;
-- Mọi khóa tie-breaker là unique, có thứ tự toàn phần;
-- Phạm vi đọc nhất quán với policy và row không bị xóa/ẩn giữa các trang.
+- **Sort keys** remain immutable after row creation;
+- Every page uses the **same filter and sort direction**;
+- Tie-breaker keys are unique with a total ordering;
+- Read scope stays consistent with policy and rows are not deleted/hidden mid-traversal.
 
-Nếu mới chèn X vào đầu **sau trang 1**, X **không xuất hiện** trong chuỗi đang tiếp tục. Điều đó hợp lý với giao diện infinite scroll live: người dùng có thể **refresh từ đầu** để nhận dữ liệu mới. Không nên vừa đòi “không bao giờ thêm row mới” vừa dùng một live keyset không có snapshot contract.
+If X is inserted at the top **after page 1**, X **does not appear** in the ongoing traversal. That fits live infinite-scroll feeds: users can **refresh from the top** to see newer data. Do not simultaneously demand “never miss newly added rows” and use a live keyset without a snapshot contract.
 
-### 3.2. Cùng timestamp phải kiểm tra cả khóa phụ
+### 3.2. Equal Timestamps Must Test the Secondary Key
 
-Cho các row:
+Given these rows:
 
-| created_at | id | Thứ tự DESC |
+| created_at | id | DESC Order |
 |---|---|---|
 | 09:03:00Z | c3 | 1 |
 | 09:03:00Z | c2 | 2 |
 | 09:03:00Z | c1 | 3 |
 | 09:02:00Z | b9 | 4 |
 
-Với page size 2, trang 1 trả **c3, c2**, cursor **(09:03, c2)**. Trang 2 phải trả **c1, b9**. Nếu cursor chỉ lưu timestamp và query **created_at < 09:03**, **c1 bị bỏ sót**. Nếu dùng điều kiện **<= timestamp**, c3/c2 có thể lặp. Test tie timestamp là **ca bắt buộc**, không phải dữ liệu cạnh ít gặp: batch import và hệ DB có độ phân giải thời gian hữu hạn tạo tie thường xuyên.
+With page size 2, page 1 returns **c3, c2** and cursor **(09:03, c2)**. Page 2 must return **c1, b9**. If the cursor stores only the timestamp and queries **created_at < 09:03**, **c1 is skipped**. If it uses **<= timestamp**, c3/c2 can duplicate. Equal-timestamp tests are **mandatory**, not rare edge cases: batch imports and finite clock resolution create timestamp ties constantly.
 
-### 3.3. Keyset có giới hạn quan trọng khi dữ liệu thay đổi
+### 3.3. Keysets Have Crucial Limits Under Mutations
 
-Tạo dữ liệu theo sort key DESC: A=100, B=90, C=80, D=70, E=60. Client nhận trang đầu **A,B**; cursor là **90**.
+Consider data sorted DESC: A=100, B=90, C=80, D=70, E=60. Client receives page 1 **A,B**; cursor is **90**.
 
-| Biến động giữa các trang | Hệ quả với keyset live |
+| Mutation Between Pages | Effect on Live Keyset |
 |---|---|
-| Chèn X=110 (trước cursor) | X không được phát trong chuỗi cũ; không làm lặp B |
-| Chèn X=65 (sau cursor) | X **có thể được phát** dù không có lúc trang 1 |
-| Xóa D trước khi được đọc | D không xuất hiện, không thể bảo đảm đủ tập ban đầu |
-| Đổi A từ 100 xuống 50 | A có thể xuất hiện **lần nữa** ở trang sau |
-| Đổi D từ 70 lên 95 | D có thể **bị bỏ sót** vì nhảy qua ranh giới |
-| Đổi status của C sang CLOSED | C biến mất khỏi filter OPEN ở trang sau |
+| Insert X=110 (ahead of cursor) | X is omitted from the current chain; B is not duplicated |
+| Insert X=65 (behind cursor) | X **may appear** even though absent at page 1 |
+| Delete D before it is read | D disappears; cannot guarantee the initial set |
+| Update A from 100 down to 50 | A may appear **a second time** on a later page |
+| Update D from 70 up to 95 | D may **be skipped** after crossing the boundary |
+| Change C's status to CLOSED | C disappears from the OPEN filter on later pages |
 
-**Keyset không sửa được thay đổi thứ tự do update**. Với **created_at bất biến**, vẫn phải xét thay đổi filter như **status=OPEN**, xóa mềm, phân quyền hoặc visibility. Một test “không trùng/không thiếu trong mọi mutation” sẽ sai nếu API chỉ hứa duyệt live, không snapshot.
+**Keysets cannot prevent rank changes caused by updates.** Even with immutable **created_at**, filter changes like **status=OPEN**, soft deletes, authorization changes, or visibility shifts still matter. A test asserting “zero duplicates/zero skips under all mutations” is wrong if the API promises live traversal rather than snapshots.
 
-## 4. Live pagination, snapshot và watermark: chọn lời hứa đúng
+## 4. Live Pagination, Snapshots, and Watermarks: Choosing the Right Promise
 
-Hợp đồng **live keyset** có thể nói: “Mỗi trang là những row hiện đủ điều kiện ở thời điểm truy vấn, đứng sau khóa cuối đã trả; item mới nằm trước cursor sẽ cần refresh để thấy”. Hợp đồng này hữu ích cho feed/timeline và thường không cần khóa transaction qua nhiều request.
+A **live keyset** contract states: “Each page returns rows currently qualifying at query time after the last returned key; newer items ahead of the cursor require refreshing.” This suits feeds/timelines and avoids holding locks across requests.
 
-Hợp đồng **snapshot** mạnh hơn: “Client duyệt đúng tập item đủ điều kiện tại một mốc logic; không thiếu và không lặp kể cả khi dữ liệu live sau đó đổi”. Nếu tài nguyên có thể bị xóa hoặc filter thay đổi, để trả đúng **representation lúc snapshot**, backend cần lưu phiên bản lịch sử hoặc bản sao dữ liệu, không chỉ lưu các ID.
+A **snapshot** contract is stronger: “The client traverses the exact set of items qualifying at a logical point in time; nothing is skipped or duplicated even if live data later changes.” If resources can be deleted or filters change, returning the **representation at snapshot time** requires historical versions or copied snapshots, not just IDs.
 
 ~~~mermaid
 flowchart TD
     A["GET collection page 1"] --> B{"Contract?"}
-    B -->|Live| C["Sort key bất biến + keyset"]
-    C --> D["Tiếp tục trên dữ liệu hiện tại"]
-    B -->|Snapshot| E["Tạo snapshot ID / version / as-of"]
-    E --> F["Lưu membership hoặc query historical version"]
-    F --> G["Cursor gắn snapshot + tenant + filter"]
-    D --> H["Test thay đổi dữ liệu theo live semantics"]
-    G --> I["Test đủ tập snapshot kể cả khi live đổi"]
+    B -->|Live| C["Immutable sort key + keyset"]
+    C --> D["Continue over current live data"]
+    B -->|Snapshot| E["Create snapshot ID / version / as-of"]
+    E --> F["Persist membership or query historical version"]
+    F --> G["Bind cursor to snapshot + tenant + filter"]
+    D --> H["Test mutations per live semantics"]
+    G --> I["Test full snapshot set even as live changes"]
 ~~~
 
-### 4.1. Các phương án snapshot hợp lệ
+### 4.1. Valid Snapshot Strategies
 
-| Phương án | Thực hiện | Đánh đổi/test bắt buộc |
+| Strategy | Implementation | Trade-Offs / Required Tests |
 |---|---|---|
-| **Materialized ID list** | Trang 1 ghi danh sách ID đã sắp xếp vào store có TTL; các trang đọc theo vị trí trong danh sách | Bộ nhớ/storage, TTL, xử lý xóa/đổi quyền, dedupe |
-| **Snapshot chứa representation** | Lưu bản JSON/version của item tại mốc chụp | Tốn storage, phù hợp báo cáo/xuất dữ liệu cần tái lập |
-| **Temporal/as-of queries** | Mỗi trang truy vấn version dữ liệu tại một commit timestamp/version đáng tin | Schema lịch sử, index, retention, tính đúng commit order |
-| **Export job bất đồng bộ** | POST tạo job, 202 + Location; job tạo kết quả cố định rồi phân trang tải xuống | Chi phí tạo snapshot, lifecycle, quota và timeout |
-| **Transaction snapshot giữ xuyên request** | Giữ DB snapshot/transaction lâu | Thường không phù hợp REST internet: giữ connection, ảnh hưởng vacuum, timeout và scale |
+| **Materialized ID list** | Page 1 writes sorted IDs to a TTL store; pages slice by position | Memory/storage, TTL, handling deletes/revoked access, dedupe |
+| **Snapshot storing representations** | Stores JSON/versioned copies at capture time | Higher storage; fits reproducible reports/exports |
+| **Temporal/as-of queries** | Each page queries row versions at a trusted commit timestamp/version | Historical schema, indexing, retention, commit-order accuracy |
+| **Asynchronous export job** | POST creates job, 202 + Location; job builds fixed output for paginated download | Snapshot cost, lifecycle, quotas, and timeouts |
+| **Long-lived DB snapshot transaction** | Holds DB snapshot/transaction open | Usually unsuitable for internet REST: pins connections, hurts vacuum, timeouts, scale |
 
-**REPEATABLE READ trong một transaction** chỉ cố định snapshot trong **phạm vi transaction đó**. Mỗi HTTP GET riêng thường là một transaction mới, nên không thể gắn nhãn “snapshot stable” chỉ vì bật isolation REPEATABLE READ cho từng GET. Giữ transaction DB mở qua nhiều phút người dùng cuộn trang thường là thiết kế tốn tài nguyên và dễ lỗi.
+**REPEATABLE READ inside one transaction** freezes a snapshot only for **the lifetime of that transaction**. Each HTTP GET is normally a separate transaction, so enabling REPEATABLE READ per GET does not make an API “snapshot stable”. Keeping a DB transaction open across minutes of user scrolling is expensive and fragile.
 
-**Materialized ID list** cố định membership/order, nhưng nếu khi trả trang 2 bạn đọc JSON hiện tại từ bảng orders, nội dung đã đổi hoặc ID đã bị xóa. Nếu contract hứa cả **giá trị ở thời điểm chụp**, phải lưu version/representation hoặc dùng temporal query. Nếu chỉ hứa “danh sách ID ban đầu” thì cần chỉ rõ cách trả item đã xóa (tombstone, skip hay 410) trong hợp đồng.
+A **materialized ID list** fixes membership/order, yet reading current JSON from the orders table on page 2 can show modified values or missing deleted IDs. If the contract promises **values at capture time**, store versioned representations or use temporal queries. If it only promises the “initial ID list”, define explicitly how deleted items behave (tombstone, skip, or 410).
 
-### 4.2. High-watermark có ích nhưng không tự thành snapshot
+### 4.2. High-Watermarks Help but Do Not Automatically Equal Snapshots
 
-Với bảng **append-only**, sort key bất biến và cơ chế sequence phản ánh **commit/visibility order đáng tin**, có thể ghi nhận high-watermark ở trang 1, rồi giới hạn mọi trang sau bằng **sequence <= highWatermark** và keyset. Cơ chế này chặn record mới có sequence lớn hơn watermark đi vào chuỗi, kể cả khi backfill với created_at cũ.
+On **append-only** tables with immutable sort keys and a sequence reflecting **trusted commit/visibility order**, page 1 can record a high-watermark and bound subsequent pages by **sequence <= highWatermark** plus keyset. This blocks newly committed higher-sequence records from entering the traversal even when backfilled with older created_at timestamps.
 
-Nhưng cần rất thận trọng: **PostgreSQL sequence/IDENTITY cấp số trước COMMIT, không phải thứ tự COMMIT**. Một transaction giữ sequence 90 nhưng commit muộn sau khi trang 1 đã lấy highWatermark=100 có thể trở nên nhìn thấy về sau dù sequence <=100. Do đó **MAX(id), MAX(created_at) hoặc MAX(sequence)** không tự cho snapshot bảo đảm chặt chẽ. Để đúng snapshot phải có **commit-order watermark được chứng minh**, materialization hoặc lịch sử dữ liệu phù hợp.
+Be very careful: **PostgreSQL sequences/IDENTITY allocate numbers before COMMIT, not in COMMIT order.** A transaction holding sequence 90 that commits after page 1 read highWatermark=100 can become visible later even though sequence <= 100. Hence **MAX(id), MAX(created_at), or MAX(sequence)** does not automatically yield a strict snapshot. True snapshots require a **proven commit-order watermark**, materialization, or historical versioning.
 
-Ngay cả một upper bound hợp lệ cũng **không giải quyết delete/update** của row cũ. Tránh viết trong tài liệu rằng chỉ cần **created_at <= thời gian trang 1** là mọi trang sau chính xác: backdated insert, precision của timestamp, đồng hồ nhiều node và commit muộn có thể phá giả định.
+Even a valid upper bound **does not solve deletes or updates** of older rows. Never document that **created_at <= page-1 timestamp** alone guarantees exact subsequent pages: backdated inserts, timestamp precision, multi-node clocks, and late commits all break that assumption.
 
-### 4.3. Read replica, cache và pagination
+### 4.3. Read Replicas, Caching, and Pagination
 
-Một chuỗi trang đọc qua các **read replica khác nhau** có thể nhìn thấy các thời điểm replication khác nhau. Ví dụ trang 2 ở replica lag không thấy dữ liệu mà trang 1 đã thấy ở primary; cache của trang đầu có thể cũ trong khi trang sau mới. Nếu contract yêu cầu **monotonic read/read-your-writes**, cần định tuyến phù hợp, version/LSN token hoặc chờ replica đạt mốc, không dùng **Thread.sleep(500)** để hy vọng replica đã bắt kịp.
+Paginating across **different read replicas** can expose different replication points. Page 2 on a lagging replica might miss rows already seen on page 1 from the primary; a cached page 1 might be stale relative to page 2. If the contract promises **monotonic reads / read-your-writes**, use appropriate routing, version/LSN tokens, or replica catch-up waits—never **Thread.sleep(500)** hoping replication caught up.
 
-Cache key phải gồm tenant/identity scope, filter, sort và cursor theo chính sách; không cache công khai collection riêng của user. Với danh sách thay đổi nhanh và chứa dữ liệu nhạy cảm, bắt đầu bằng **Cache-Control: private, no-store** để dễ xác định hành vi, rồi thêm cache có kiểm soát nếu thật sự cần.
+Cache keys must include tenant/identity scope, filters, sorting, and cursor per policy; never publicly cache private user collections. For fast-changing lists with sensitive data, start with **Cache-Control: private, no-store** for predictable semantics, adding controlled caching only when genuinely justified.
 
-## 5. Cursor là hợp đồng HTTP và dữ liệu không đáng tin
+## 5. Cursors as HTTP Contracts and Untrusted Input
 
-Một cursor có thể chứa:
+A cursor payload might look like:
 
 ~~~json
 {
@@ -243,36 +243,36 @@ Một cursor có thể chứa:
 }
 ~~~
 
-JSON trên **chỉ minh họa payload trước khi ký**, không được đưa nguyên văn cho client rồi tin lại. Token bên ngoài có thể là **base64url(payload).base64url(HMAC)**, có version/kid để xoay khóa. Cursor là **input từ client**, có thể bị sửa, replay, chuyển cho người khác hoặc gửi vô hạn lần.
+The JSON above **illustrates the payload before signing**; never send plain JSON to clients and trust it back. External tokens can take the form **base64url(payload).base64url(HMAC)** with version/kid for key rotation. Cursors are **untrusted client input** that can be modified, replayed, shared, or submitted endlessly.
 
-Các yêu cầu:
+Requirements:
 
-- **Toàn vẹn:** xác minh MAC/chữ ký và giới hạn kích thước trước khi parse; không tin cặp khóa do client tự chọn.
-- **Binding:** ràng buộc cursor với **tenant/principal hoặc phạm vi dữ liệu**, status/filter/sort/page size, snapshot ID nếu có. Đổi filter khi đang theo cursor phải bị từ chối hoặc yêu cầu bắt đầu lại.
-- **Hạn sử dụng:** token hết hạn trả lỗi ổn định; nếu snapshot đã được dọn, **410 Gone** có thể phù hợp theo contract. Cursor không có snapshot cũng nên có TTL hợp lý để giới hạn việc giữ hợp đồng/version cũ.
-- **Bảo mật:** HMAC chỉ ngăn sửa, **không mã hóa payload**. Không đặt JWT, session ID, email, PII hoặc URL nội bộ vào cursor; nếu cần giữ bí mật payload, dùng opaque ID trỏ server-side state hoặc mã hóa có xác thực.
-- **Phân quyền:** dù MAC đúng, mỗi request vẫn phải xác thực và kiểm tra **tenant/owner/row visibility**. HMAC không phải authorization.
-- **Chống DOS:** giới hạn **limit**, độ dài cursor, số khóa query, token parsing, số request và thời gian query; sai token không được gây truy vấn full scan.
+- **Integrity:** verify MAC/signature and size limits before parsing; never trust client-selected keys.
+- **Binding:** bind the cursor to **tenant/principal or data scope**, status/filter/sort/page size, and snapshot ID if present. Changing filters mid-cursor must be rejected or require restarting.
+- **Expiration:** expired tokens return a stable error; if a snapshot was purged, **410 Gone** can fit the contract. Non-snapshot cursors should also carry a reasonable TTL to limit legacy contract/version retention.
+- **Confidentiality:** HMAC prevents tampering, **not reading**. Never embed JWTs, session IDs, emails, PII, or internal URLs in cursors; use opaque IDs pointing to server-side state or authenticated encryption if payload confidentiality is needed.
+- **Authorization:** even with a valid MAC, every request must authenticate and enforce **tenant/owner/row visibility**. HMAC is not authorization.
+- **DoS protection:** cap **limit**, cursor length, query key count, token parsing, request rates, and query duration; malformed tokens must never trigger full table scans.
 
-| Trường hợp | Kỳ vọng theo một hợp đồng minh họa |
+| Scenario | Expected Outcome in Illustrative Contract |
 |---|---|
-| limit = 0, âm, quá max hoặc filter không hợp lệ | **400 Bad Request** |
-| Cursor malformed, MAC sai, khác filter/sort/tenant | **400** hoặc **403** theo policy thống nhất; không tiết lộ tenant khác |
-| Snapshot ID hết hạn/không còn | **410 Gone** cùng mã **SNAPSHOT_EXPIRED** |
-| Chưa xác thực | **401 Unauthorized** |
-| Không có quyền đọc collection/resource | **403** hoặc **404** nếu cần che |
-| Không còn row sau cursor | **200**, items rỗng, hasMore=false, không có nextCursor |
-| Query upstream/DB tạm không khả dụng | **503** hoặc 5xx phù hợp, **không giả là trang rỗng** |
+| limit = 0, negative, above max, or invalid filter | **400 Bad Request** |
+| Malformed cursor, bad MAC, mismatched filter/sort/tenant | **400** or **403** per consistent policy; never leak another tenant |
+| Expired/missing snapshot ID | **410 Gone** with code **SNAPSHOT_EXPIRED** |
+| Unauthenticated | **401 Unauthorized** |
+| Unauthorized to read collection/resource | **403** or **404** if hiding existence |
+| No remaining rows after cursor | **200**, empty items, hasMore=false, no nextCursor |
+| Upstream/DB temporarily unavailable | **503** or appropriate 5xx, **never pretend an empty page** |
 
-**Cursor trống hoặc null** thường có nghĩa bắt đầu từ trang đầu; **cursor rỗng dạng chuỗi**, token thiếu thành phần hay base64 hỏng cần có policy rõ, không mặc định giải mã lỗi thành trang đầu. Header **Link rel="next"** và body nextCursor phải biến mất đồng thời ở trang cuối.
+**Absent or null cursor** typically means start from page 1; **empty string cursor**, missing token segments, or invalid base64 require explicit policies rather than silently falling back to page 1. The **Link rel="next"** header and body nextCursor must disappear together on the last page.
 
-## 6. Ví dụ Java/Spring: keyset với PostgreSQL
+## 6. Java/Spring Example: Keyset Pagination with PostgreSQL
 
-Tình huống: **GET /v1/orders?status=OPEN&limit=20&cursor=...** đọc đơn thuộc tenant của người dùng. Hợp đồng là **live pagination**, sort theo **created_at DESC, id DESC**; **created_at và id bất biến**. Vì status có thể đổi, API chỉ hứa mỗi trang phản ánh các đơn hiện đang OPEN và nằm sau cursor, **không** hứa duyệt đủ một snapshot status OPEN ban đầu.
+Scenario: **GET /v1/orders?status=OPEN&limit=20&cursor=...** reads orders in the user's tenant. The contract is **live pagination**, sorted by **created_at DESC, id DESC**; **created_at and id are immutable**. Because status can change, the API only promises each page reflects orders currently OPEN after the cursor—**not** a complete initial snapshot of OPEN orders.
 
-Ví dụ giả định **Spring Boot 3, Java 17, Spring MVC, Spring Security OAuth2 Resource Server, Spring JDBC và PostgreSQL**. Các đoạn code dùng DTO/interface có tên được chỉ rõ, có thể tích hợp vào project có migrations, JSON provider và JWT validator thực tế; đây không phải một dự án có thể chạy độc lập chỉ bằng copy/paste.
+Examples assume **Spring Boot 3, Java 17, Spring MVC, Spring Security OAuth2 Resource Server, Spring JDBC, and PostgreSQL**. Snippets reference named DTOs/interfaces ready to wire into a project with migrations, JSON providers, and real JWT validators; they are not a standalone copy-paste project.
 
-### 6.1. Schema và index phải tương ứng ORDER BY
+### 6.1. Schema and Index Must Match ORDER BY
 
 ~~~sql
 CREATE TABLE orders (
@@ -286,9 +286,9 @@ CREATE INDEX ix_orders_tenant_status_created_id
     ON orders (tenant_id, status, created_at DESC, id DESC);
 ~~~
 
-**Index** giúp DB truy xuất nhanh theo tenant/status và thứ tự; việc có index không tự biến hợp đồng live thành snapshot. Trường **created_at** phải được sinh theo policy nhất quán và không được update nếu dựa vào nó để bảo đảm ổn định keyset. Nếu cần sort theo **updated_at** thì phải chấp nhận rủi ro nhảy vị trí hoặc chọn snapshot/versioned data.
+**The index** lets the DB scan efficiently by tenant/status and order; having an index does not turn a live contract into a snapshot. **created_at** must be generated consistently and never updated if keyset stability relies on it. Sorting by **updated_at** requires accepting rank-shift risks or using snapshot/versioned data.
 
-### 6.2. Contract DTO và cursor state
+### 6.2. Contract DTOs and Cursor State
 
 ~~~java
 import java.time.Instant;
@@ -316,9 +316,9 @@ interface CursorCodec {
 }
 ~~~
 
-**CursorState** gồm cặp khóa **cuối cùng đã trả**, không phải số trang. Nếu API thêm sort khác, payload/validator cần version, sort identifier và kiểm tra tương ứng. Không đưa raw access token vào cursor hoặc dùng user input làm tenantId.
+**CursorState** holds the **last returned key tuple**, not a page number. If the API adds other sort orders, payloads and validators need versioning, sort identifiers, and matching validation. Never store raw access tokens in cursors or accept user input as tenantId.
 
-### 6.3. Service truy vấn bằng keyset, lấy dư một row
+### 6.3. Service Querying by Keyset and Fetching One Extra Row
 
 ~~~java
 import java.sql.ResultSet;
@@ -409,13 +409,13 @@ class OrderPageService {
 }
 ~~~
 
-Tại sao có **limit+1**? Nếu client xin 20 item, ta đọc tối đa 21. Chỉ khi row 21 tồn tại thì **hasMore=true**. Cặp khóa của **row thứ 20** mới được lưu vào nextCursor; row 21 phải được trả ở trang sau. Nếu chỉ query đúng limit, trang có đúng 20 item có thể là trang cuối nhưng server không biết và phát link next thừa.
+Why **limit+1**? When a client requests 20 items, we read up to 21. Only if row 21 exists is **hasMore=true**. The key pair of **row 20** goes into nextCursor; row 21 will be returned on the next page. Querying only limit rows cannot tell whether an exact 20-item page is the final page, leading to spurious next links.
 
-**Thời gian:** PostgreSQL lưu timestamptz với độ chính xác thực tế theo DB, nên cursor phải giữ chính xác **Instant đọc từ DB**; tránh tự làm tròn đến mili-giây rồi query lại gây duplicate/skip. OffsetDateTime được đổi về Instant UTC trong mã. Phần nối SQL chỉ thêm **đoạn SQL constant** theo trạng thái đã giải mã, không nối raw cursor/status vào câu lệnh; tất cả giá trị dữ liệu được bind parameter.
+**Timestamps:** PostgreSQL stores timestamptz at database precision, so cursors must preserve the exact **Instant read from the DB**; avoid rounding to milliseconds and re-querying, which causes duplicates/skips. OffsetDateTime converts to UTC Instant in the code. SQL construction appends only **constant SQL clauses** based on decoded state, never interpolating raw cursors/statuses; all data values use bound parameters.
 
-**Database dialect:** ví dụ dùng PostgreSQL row comparison trên UUID. Với DB khác, collation/null ordering khác hoặc driver không hỗ trợ tuple comparison, viết câu điều kiện OR tương đương và test trực tiếp trên engine production. Nếu lọc theo **owner_id** ngoài tenant, bắt buộc thêm vào mọi query và index phù hợp; **security filter chỉ là lớp đầu, SQL phải bảo vệ row-level visibility**.
+**Database dialects:** this example uses PostgreSQL tuple comparison on UUIDs. For other engines with different collation/null ordering or lacking tuple-comparison support, write the equivalent OR condition and test directly against the production engine. When filtering by **owner_id** in addition to tenant, include it in every query and matching index; **security filters are only the first layer—SQL must enforce row-level visibility**.
 
-### 6.4. Controller trả HTTP contract và Link
+### 6.4. Controller Returning HTTP Contract and Link
 
 ~~~java
 import org.springframework.http.CacheControl;
@@ -467,46 +467,46 @@ class OrderPageController {
 }
 ~~~
 
-Ví dụ dùng **relative Link URI** để không phải tin Host/X-Forwarded-Host do client khai. Nếu frontend cần absolute URI, dựng public origin từ cấu hình hoặc trusted proxy. API dùng JWT phải kiểm tra **issuer, audience, signature, lifetime, scope SCOPE_orders:read** trong Spring Security; người dùng vẫn phải được lọc tenant/owner ở truy vấn. Không dùng cursor do client đưa để thay actor đã xác thực.
+This example emits a **relative Link URI** to avoid trusting client-supplied Host/X-Forwarded-Host headers. If the frontend requires absolute URIs, construct the public origin from configuration or a trusted proxy. JWT APIs must validate **issuer, audience, signature, lifetime, and SCOPE_orders:read** in Spring Security; queries must still filter by tenant/owner. Never use a client-supplied cursor to replace the authenticated actor.
 
-**Đọc dữ liệu OPEN live:** một item chuyển CLOSED giữa hai page sẽ biến mất; đó là hành vi được phép theo contract này. Nếu sản phẩm đòi **tập OPEN chính xác tại lúc trang 1**, service trên phải được thay bằng **snapshot-backed query**, không chỉnh mỗi test để che sự khác biệt.
+**Reading live OPEN data:** an item transitioning to CLOSED between pages disappears; that is valid under this contract. If the product requires **the exact OPEN set as of page 1**, replace the service above with a **snapshot-backed query** instead of adjusting tests to hide the difference.
 
-## 7. Thiết kế bộ kiểm thử theo mức bảo đảm
+## 7. Designing a Test Suite Aligned with Guarantee Levels
 
-**Đơn vị kiểm thử quan trọng nhất là một chuỗi GET có hành động ghi xen giữa**, không phải hai assertion độc lập cho page 1 và page 2. Test phải kiểm tra cả **danh sách ID, thứ tự, điểm ranh giới, next link, dữ liệu thừa/thiếu** và **scope tenant**.
+**The most important unit of testing is a GET sequence with interleaved writes**, not two isolated assertions for page 1 and page 2. Tests must verify **ID lists, ordering, boundary points, next links, extra/missing rows**, and **tenant scope**.
 
-| Dữ liệu/tình huống | Cách tạo test | Kỳ vọng đúng với live keyset |
+| Data / Scenario | How to Construct the Test | Expected Behavior for Live Keyset |
 |---|---|---|
-| 0, 1, N-1, N, N+1 item | N là page size | Không mất item; next chỉ khi thực sự còn |
-| Trùng timestamp | 3+ row có cùng created_at | Tie-breaker id quyết định đúng thứ tự |
-| Insert ở đầu sau trang 1 | Commit row khóa lớn hơn cursor | Không lặp row đã nhận; row mới cần refresh |
-| Insert ở phía sau cursor | Backfill row khóa nhỏ hơn cursor | Có thể xuất hiện ở các trang sau theo live semantics |
-| Delete row **trước** cursor | Xóa row đã nhận | Không làm dịch hàng đợi như OFFSET |
-| Delete row **sau** cursor | Xóa row chưa nhận | Row bị xóa không xuất hiện; không hứa snapshot |
-| Update trường **không nằm trong sort/filter** | Đổi note của order | Không dịch vị trí; nội dung có thể mới |
-| Update trường sort hoặc status filter | Đổi created_at/status giữa các trang | Có thể skip/duplicate/ẩn row; phải có test chứng minh contract |
-| Client thay đổi filter, sort hoặc limit | Tái dùng cursor cũ | Từ chối hoặc bắt đầu chuỗi mới theo contract |
-| Gửi cursor của tenant khác | JWT tenant B với cursor tenant A | Không trả row tenant A, không rò internal IDs |
-| Cursor sửa byte, sai MAC, quá dài, hết hạn | Fuzz input | 400/410 thích hợp, không full scan/5xx |
-| Client gửi cùng cursor nhiều lần | Repeated GET | Ổn định khi DB không đổi; không tạo side effect |
-| GET qua read replica lag | Điều khiển visibility/version | Chính sách read-after-write/snapshot không bị vi phạm |
-| Đổi quyền sau khi lấy page 1 | Thu hồi scope/quyền resource | Trang tiếp bị chặn dù token cursor còn hợp lệ |
+| 0, 1, N-1, N, N+1 items | N is page size | No lost items; next only when more rows truly exist |
+| Equal timestamps | 3+ rows sharing created_at | Tie-breaker id dictates exact order |
+| Insert at top after page 1 | Commit row with key > cursor | No repeated already-seen rows; new row requires refresh |
+| Insert behind cursor | Backfill row with key < cursor | May appear on later pages per live semantics |
+| Delete row **before** cursor | Delete already-returned row | Does not shift queue like OFFSET |
+| Delete row **after** cursor | Delete unread row | Deleted row omitted; no snapshot promised |
+| Update field **outside sort/filter** | Edit order note | Position stays intact; content may reflect update |
+| Update sort field or status filter | Change created_at/status between pages | Rows may skip/duplicate/vanish; test must document contract |
+| Client changes filter, sort, or limit | Reuse old cursor | Rejected or restarts cleanly per contract |
+| Send another tenant's cursor | Tenant B JWT with tenant A cursor | Zero tenant A rows returned, no internal IDs leaked |
+| Tampered byte, bad MAC, oversized, expired | Fuzz input | Appropriate 400/410, no full scan/5xx |
+| Client replays same cursor repeatedly | Repeated GET | Deterministic when DB static; zero side effects |
+| GET across lagging read replica | Control visibility/version | Read-after-write/snapshot policy not violated |
+| Permissions revoked after page 1 | Revoke scope/resource permission | Next page blocked even if cursor token stays valid |
 
-**Kỳ vọng có điều kiện:** nếu không có mutation và danh sách input có khóa unique, duyệt toàn bộ bằng cursor phải trả **đúng tập ID, đúng thứ tự, mỗi ID một lần**. Nếu chỉ có insert **trước cursor**, tập row ban đầu còn tồn tại phía sau phải vẫn đọc được, không bị duplicate do dịch offset. Khi cho phép **delete, đổi sort key hoặc đổi filter membership**, không được assert tính đầy đủ của snapshot nếu contract là live.
+**Conditional expectations:** with zero mutations and unique keys, full cursor traversal must return **the exact ID set, in exact order, each ID once**. With inserts **only ahead of the cursor**, remaining older rows behind the cursor must still be read completely without offset-induced duplicates. When **deletes, sort-key edits, or filter-membership changes** occur, do not assert snapshot completeness if the contract is live.
 
-### 7.1. Phân cấp test để giảm false confidence
+### 7.1. Layering Tests to Reduce False Confidence
 
-- **Unit test** comparator, encode/decode cursor, validation, response mapping; có thể dùng fixed clock và fake codec.
-- **Service integration với PostgreSQL thật** kiểm tra tuple comparison, timestamp precision, index/collation, transaction visibility, insert/delete/update và SQL tenant filter.
-- **HTTP integration (MockMvc/WebTestClient)** kiểm tra JSON, headers, 401/403/400/410, paging links và parsing URL.
-- **Concurrency/fault tests** tạo commit xen giữa các page bằng connection khác, nhiều writers và replica/cache/gateway nếu dùng.
-- **Property-based/model test** sinh tập row/chuỗi thao tác, so thuật toán với mô hình expected tùy invariant.
+- **Unit tests** for comparators, cursor encoding/decoding, validation, and response mapping; fixed clocks and fake codecs are fine here.
+- **Service integration with real PostgreSQL** checking tuple comparison, timestamp precision, indexes/collation, transaction visibility, inserts/deletes/updates, and SQL tenant filtering.
+- **HTTP integration (MockMvc/WebTestClient)** checking JSON, headers, 401/403/400/410, paging links, and URL parsing.
+- **Concurrency/fault tests** committing interleaved writes from separate connections, multiple writers, and replicas/caches/gateways if used.
+- **Property-based/model tests** generating row sets and operation sequences, comparing algorithm output against an invariant-appropriate oracle.
 
-H2 hoặc một in-memory fake repository không chứng minh query PostgreSQL row comparison, độ chính xác timestamptz và isolation giống production. Dùng **Testcontainers PostgreSQL** hoặc một database test giống engine/phiên bản chính. **Không bọc toàn bộ integration test trong @Transactional** nếu muốn dữ liệu được nhìn thấy từ transaction/connection HTTP độc lập; cần seed bằng transaction đã commit.
+H2 or an in-memory fake repository does not prove PostgreSQL tuple comparisons, timestamptz precision, or production isolation. Use **Testcontainers PostgreSQL** or a test DB matching the primary engine/version. **Do not wrap the entire integration test in @Transactional** if HTTP transactions/connections must observe committed data; seed data with committed transactions.
 
-### 7.2. MockMvc test với mutation xen giữa hai trang
+### 7.2. MockMvc Test with Mutation Between Two Pages
 
-Đoạn dưới là cấu trúc test minh họa, giả định helper **seedFourOpenOrders, insertOpenOrder** ghi/commit vào PostgreSQL test, cùng JWT test principal đã được cấu hình khớp VerifiedActorResolver:
+The snippet below illustrates test structure, assuming helpers **seedFourOpenOrders and insertOpenOrder** commit directly to test PostgreSQL, and JWT test principals are wired to VerifiedActorResolver:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -537,7 +537,7 @@ class OrderPageHttpIT {
     void insertAheadDoesNotRepeatTheLastItem() throws Exception {
         UUID tenant = UUID.randomUUID();
         UUID[] original = seedFourOpenOrders(tenant);
-        // Fixture commit thứ tự A > B > C > D.
+        // Fixture commits order A > B > C > D.
 
         var auth = jwt()
                 .jwt(t -> t.subject("00000000-0000-0000-0000-000000000001")
@@ -578,30 +578,30 @@ class OrderPageHttpIT {
 }
 ~~~
 
-Đoạn test trên **không chạy độc lập** cho tới khi các fixture helper và project Spring/test database được cung cấp. Seed phải bảo đảm **thời gian của A/B/C/D đều nhỏ hơn 10:00Z** và sắp theo thứ tự được assert; mỗi row phải thuộc tenant riêng. Test không dùng **sleep()** để giả lập mutation: helper ghi transaction đã commit trước request tiếp theo, vì vậy thao tác xen giữa có thứ tự xác định.
+The snippet above **does not run standalone** until fixture helpers and the Spring/test-DB project are supplied. Seeding must ensure **timestamps of A/B/C/D are all earlier than 10:00Z** in asserted order, with each row scoped to its own tenant. The test uses no **sleep()** to fake mutations: the helper commits its transaction before the next request, making interleaving deterministic.
 
-**Spring Security test jwt()** dựng Authentication giả, **không kiểm tra chữ ký/issuer/audience của token thật**. Test resource server với JWT ký sai hoặc audience khác cần integration test riêng, không dùng fixture JWT làm bằng chứng crypto đã an toàn.
+**Spring Security test jwt()** synthesizes an Authentication **without checking real token signatures/issuers/audiences**. Resource-server tests with forged signatures or wrong audiences require separate integration tests rather than treating mock JWTs as cryptographic proof.
 
-### 7.3. Test boundary size và đồng timestamp
+### 7.3. Testing Boundary Sizes and Equal Timestamps
 
-Với **limit=2**, mỗi ca cần test cả body và Link:
+With **limit=2**, test both body and Link for every boundary:
 
 ~~~text
-0 row       -> items=[], nextCursor=null, hasMore=false
+0 rows      -> items=[], nextCursor=null, hasMore=false
 1 row       -> 1 item, nextCursor=null
 2 rows      -> 2 items, nextCursor=null
-3 rows      -> 2 items, nextCursor có giá trị, trang 2 đúng 1 item
+3 rows      -> 2 items, non-null nextCursor, page 2 has exactly 1 item
 
 Rows: (t,c3), (t,c2), (t,c1), (t-1s,b9)
 Page 1     -> c3,c2; cursor=(t,c2)
-Page 2     -> c1,b9; không lặp c2, không mất c1
+Page 2     -> c1,b9; no repeated c2, no skipped c1
 ~~~
 
-Thực hiện test trên PostgreSQL để kiểm tra **độ chính xác timestamp, UUID ordering và SQL tuple comparison**. Với trang có đúng limit row và không còn nữa, **không phát next**. Với row sau cursor bị xóa, trang cuối có thể trả ít hơn limit mà vẫn đúng live semantics.
+Run against PostgreSQL to verify **timestamp precision, UUID ordering, and SQL tuple comparisons**. When a page holds exact limit rows with nothing left, **emit no next link**. When rows after the cursor are deleted, the final page may return fewer than limit items while still honoring live semantics.
 
-## 8. Test bảo mật và độ bền của cursor
+## 8. Testing Cursor Security and Integrity
 
-Không nên lấy một cursor JSON base64 chưa ký rồi tin vào **tenantId, lastId, timestamp** do client cung cấp. Ví dụ sau minh họa lớp kiểm chứng **HMAC-SHA256** cho một payload được serialize bằng JSON; mã **chỉ chịu trách nhiệm bảo vệ byte**, còn **CursorCodec** phải parse schema, version, expiry, tenant, status, limit và sort theo allowlist.
+Never trust an unsigned base64 JSON cursor for **tenantId, lastId, or timestamp** sent by a client. The example below illustrates **HMAC-SHA256** verification for a serialized JSON payload; this class **handles byte integrity only**, while **CursorCodec** parses the schema and validates version, expiry, tenant, status, limit, and allowlisted sort.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -615,7 +615,7 @@ class InvalidCursor extends RuntimeException {}
 final class HmacCursorSigner {
     private final SecretKey key;
 
-    // SecretKey được cấp từ secret manager/config an toàn, không hardcode.
+    // SecretKey comes from a secret manager/safe config, never hardcoded.
     HmacCursorSigner(SecretKey key) {
         this.key = key;
     }
@@ -661,99 +661,99 @@ final class HmacCursorSigner {
 }
 ~~~
 
-Mẫu signer này cần được gắn với **CursorCodec** có parser JSON chặt chẽ: hạn chế field, từ chối version không hỗ trợ, so identity bằng claim đã xác minh, so filter/sort/limit của request, kiểm tra thời gian bằng **Clock** và ánh xạ **InvalidCursor → 400 Problem Details**. Nếu token snapshot hết hạn hoặc snapshot store đã xóa, **410** có thể phù hợp, nhưng phải phân biệt với MAC sai. Secret phải có cơ chế **rotation/kid và overlap có thời hạn**; HMAC **không che nội dung JSON**, nên tránh PII. Đừng log toàn token khi parser lỗi.
+Pair this signer with a strict JSON parser inside **CursorCodec**: restrict fields, reject unsupported versions, check identity against verified claims, match request filter/sort/limit, check time with an injected **Clock**, and map **InvalidCursor → 400 Problem Details**. If a snapshot expired or its store was purged, **410** may fit, distinct from a bad MAC. Secrets need **key rotation/kid with bounded overlap**; HMAC **does not hide JSON content**, so avoid PII. Never log full tokens on parser errors.
 
-### 8.1. Các tình huống tampering bắt buộc
+### 8.1. Mandatory Tampering Scenarios
 
-1. Lấy cursor của tenant A gửi với JWT tenant B: kết quả **không có dữ liệu A**, dù cả hai tenant có order ID giống dạng.
-2. Giữ cursor nhưng đổi **status=OPEN → CLOSED** hoặc **limit=20 → 100**: bị từ chối theo contract, không tái sử dụng cặp khóa cho truy vấn khác.
-3. Đổi một byte payload, bỏ dấu phân cách, base64 sai, chuỗi quá dài, signature rỗng: trả **400**, không 500 và không trả trang đầu.
-4. Tạo cursor quá hạn bằng fixed Clock: trả lỗi hết hạn đã công bố; không phải ngủ chờ 10 phút thật trong test.
-5. Revoke quyền đọc order giữa hai trang: **403/404** theo policy, không tiếp tục dùng token đã ký như “vé” thay cho quyền.
-6. Gửi rất nhiều cursor hỏng: request phải bị **rate limit**, giới hạn parse/size và không tạo truy vấn DB tốn kém.
+1. Send tenant A's cursor with tenant B's JWT: **zero tenant A rows** returned, even if order IDs look similar.
+2. Keep the cursor while changing **status=OPEN → CLOSED** or **limit=20 → 100**: rejected per contract, never reusing keys across queries.
+3. Flip one payload byte, drop the separator, send invalid base64, oversized string, or empty signature: return **400**, never 500 and never page 1.
+4. Create an expired cursor using a fixed Clock: return the documented expiration error without sleeping 10 real minutes in tests.
+5. Revoke order read permission between two pages: return **403/404** per policy, never treating a signed token as an authorization bypass ticket.
+6. Flood malformed cursors: requests must be **rate limited**, bounded in parse/size, and trigger zero expensive DB queries.
 
-Test thuần signer có thể dùng byte của payload trước/sau một ký tự và assert InvalidCursor. Test HTTP thì phải chứng minh status, Problem Details và **không có SQL query được thực thi** khi MAC sai (qua metric/spy repository); ngoài ra kiểm tra path/status/limit thực sự gắn với scope đã ký.
+Pure signer unit tests can mutate a single payload byte and assert InvalidCursor. HTTP tests must assert status, Problem Details, and **zero SQL queries executed** on bad MACs (via metrics/spy repository), plus confirm path/status/limit match the signed scope.
 
-## 9. Kiểm thử thay đổi đồng thời và oracle
+## 9. Testing Concurrent Mutations and Oracles
 
-Một test có **Thread.sleep** sau INSERT để đợi database “chắc đã cập nhật” là dễ flaky. Với integration test, dùng **CountDownLatch, CyclicBarrier hoặc CompletableFuture** để điều khiển thứ tự:
+A test with **Thread.sleep** after INSERT hoping the database “finished updating” is flaky. In integration tests, use **CountDownLatch, CyclicBarrier, or CompletableFuture** to control ordering:
 
 ~~~text
-Thread client:
-    GET page1 -> lưu IDs + nextCursor
+Client thread:
+    GET page1 -> record IDs + nextCursor
     signal page1Done
     wait mutationCommitted
     GET page2 -> assert contract
 
-Thread writer (transaction riêng):
+Writer thread (separate transaction):
     wait page1Done
-    INSERT/DELETE/UPDATE row đã chọn
+    INSERT/DELETE/UPDATE target row
     COMMIT
     signal mutationCommitted
 ~~~
 
-Mô hình này đảm bảo **mutation commit nằm giữa hai HTTP GET**. Các test khác phải tạo hai writer cạnh tranh với nhau: ví dụ writer A tạo row trước cursor, writer B xóa row sau cursor; test kết quả theo **thứ tự commit quan sát được**. Nếu muốn test một trang đang chạy đồng thời với transaction ghi, phải định nghĩa isolation của SELECT và dùng barrier ở điểm trước/sau commit, không kỳ vọng thứ tự thread scheduling ngẫu nhiên.
+This guarantees **the committed mutation lands strictly between the two HTTP GETs**. Other tests should run two competing writers—say writer A inserting ahead of the cursor while writer B deletes behind it—verifying results against **observed commit order**. To test a page executing concurrently with an in-flight write, define the SELECT isolation level and place barriers before/after commit rather than relying on random thread scheduling.
 
-### 9.1. Xây oracle đúng theo loại contract
+### 9.1. Building the Right Oracle for Each Contract Type
 
-**Không có mutation:** lấy danh sách ID từ query ORDER BY đầy đủ và so với kết quả nối tất cả các trang. Assert **set equality + ordered equality + không duplicate**; danh sách phải kết thúc, không loop vô hạn với cùng cursor.
+**No mutations:** fetch the full ID list from a complete ORDER BY query and compare against concatenated pages. Assert **set equality + ordered equality + zero duplicates**; traversal must terminate without looping on the same cursor.
 
-**Chỉ insert trước cursor:** bảo toàn thứ tự/độ đầy đủ của các row cũ còn eligible phía sau, không thấy lại row đã trả. Row mới ở đầu chỉ thấy khi refresh.
+**Inserts ahead of cursor only:** preserve order and completeness of surviving older rows behind the cursor without repeating already-returned rows. New rows at the top appear only on refresh.
 
-**Live có delete/status mutation:** oracle cần mô hình mỗi trang tại thời điểm truy vấn và cursor boundary; **không** assert set bằng snapshot ban đầu. Có thể chụp thứ tự event commit do test tạo, rồi tính expected SELECT trên trạng thái tương ứng tại từng trang.
+**Live with deletes/status mutations:** the oracle must model each page at query time with its cursor boundary; **do not** assert equality against the initial snapshot. Record the test's commit event sequence and compute expected SELECT results at each page's state.
 
-**Snapshot materialized:** oracle là **ID list và representation/version tại mốc chụp**. Sau khi insert/delete/update bảng live, mọi trang vẫn trả cùng set/order; nếu contract chỉ cố định ID list thì representation mới hoặc tombstone phải tuân theo chính sách riêng. Test snapshot TTL expiry, permission revocation, store outage, pagination đến hết và khi snapshot không còn.
+**Materialized snapshot:** the oracle is the **ID list and representation/version at capture time**. After live inserts/deletes/updates, every page still returns the original set/order; if only the ID list is frozen, missing items or tombstones follow their own contract. Test snapshot TTL expiry, permission revocation, store outages, full traversal, and vanished snapshots.
 
-### 9.2. Property-based/model-based testing
+### 9.2. Property-Based / Model-Based Testing
 
-Sinh ngẫu nhiên các row với **timestamp có thể trùng**, tenant/status xen kẽ, limit từ 1 đến max và chiều sắp xếp được công bố; sinh chuỗi event insert/delete/update và phân trang theo thứ tự được ghi. Các thuộc tính phù hợp:
+Randomly generate rows with **potential timestamp ties**, mixed tenants/statuses, limits from 1 to max, and published sort directions; generate sequences of insert/delete/update events and paginate along the recorded timeline. Suitable properties:
 
-- **No mutation:** đúng thứ tự total order và không thiếu/trùng.
-- **Cursor monotonicity:** mỗi item sau trang đầu có tuple khóa **nhỏ hơn** khóa cuối của trang trước, nếu sort và row keys bất biến.
-- **Tenant isolation:** không có item nào có tenant khác, dù cursor/ID bị thay.
-- **Pagination termination:** khi dữ liệu hữu hạn và không thêm vô hạn row phía sau, chuỗi trang kết thúc.
-- **Next-link coherence:** có row dư thì có next; không row dư thì không next; token giải mã đúng khóa item cuối.
-- **Snapshot set equality:** chỉ áp dụng nếu implementation thực sự hỗ trợ snapshot.
+- **No mutation:** exact total order and zero gaps/duplicates.
+- **Cursor monotonicity:** every item after page 1 has a key tuple **smaller than** the previous page's last key, when sort and row keys are immutable.
+- **Tenant isolation:** zero items from other tenants ever appear, even when cursors/IDs are tampered with.
+- **Pagination termination:** given finite data without unbounded appends behind the cursor, traversal terminates.
+- **Next-link coherence:** extra row present implies next exists; no extra row implies no next; decoded token matches last item's key.
+- **Snapshot set equality:** assert only when the implementation genuinely supports snapshots.
 
-Để test tái lập được, ghi **random seed, danh sách thao tác, thời điểm commit và policy version** khi thất bại. Tránh assertion dựa trên thời gian hệ thống hoặc thứ tự thread không được kiểm soát. Property-based test của comparator trên Java vẫn phải đi kèm **PostgreSQL integration** vì null/collation/precision có thể khác.
+Log **random seed, operation list, commit timestamps, and policy version** on failure so tests remain reproducible. Avoid assertions tied to wall-clock time or uncontrolled thread interleavings. Property-based tests of Java comparators still require **PostgreSQL integration** because null ordering, collation, and precision can differ.
 
-## 10. Hiệu năng, quan sát và tiêu chí go/no-go
+## 10. Performance, Observability, and Go/No-Go Criteria
 
-Keyset thường tránh phải bỏ qua hàng triệu row như OFFSET lớn, nhưng **không tự đảm bảo truy vấn nhanh**. Dùng **EXPLAIN (ANALYZE, BUFFERS)** trên dữ liệu mô phỏng production và kiểm tra index được dùng theo **tenant + filter + sort key**. Query có điều kiện kiểu “nếu cursor null thì bỏ qua” hoặc filter tùy chọn phức tạp có thể làm planner khó tối ưu; tách query branch theo trường hợp có cursor và đo cả hai.
+Keysets avoid skipping millions of rows like large OFFSETs, yet **do not automatically guarantee fast queries**. Run **EXPLAIN (ANALYZE, BUFFERS)** on production-like data and confirm index usage across **tenant + filter + sort key**. Queries using patterns like “ignore cursor when null” or complex optional filters can confuse planners; split query branches for with/without cursor and measure both.
 
-Theo dõi p95/p99 theo **page size, sort/filter, trạng thái có/không cursor**, DB rows scanned, cache hit, replica lag, tỷ lệ 400/410 cursor, số trang trung bình/client và tình huống client dùng cursor hết hạn. Metric label theo **route template và status**, không gắn cursor nguyên văn, raw orderId, userId hoặc JWT (cardinality và rò dữ liệu).
+Track p95/p99 by **page size, sort/filter, cursor presence**, DB rows scanned, cache hits, replica lag, 400/410 cursor rates, average pages per client, and expired-cursor occurrences. Label metrics by **route template and status**—never attach raw cursors, raw orderIds, userIds, or JWTs (cardinality explosion and data leaks).
 
-**Go/no-go cho thay OFFSET bằng keyset** phải dựa trên contract: giảm duplicate/skip khi insert/delete ở đầu, kết quả đúng với tie timestamp, không rò tenant, latency được cải thiện ở deep pages và có kế hoạch cho client cũ cần nhảy tới trang N. Keyset thường **không hỗ trợ “nhảy trực tiếp trang 527”** nếu không có index/anchor phụ. Nếu sản phẩm đòi snapshot thật, không tuyên bố đã đạt chỉ bằng đổi offset thành cursor.
+**Go/no-go for replacing OFFSET with keyset** must be grounded in the contract: fewer duplicates/skips on top inserts/deletes, accuracy on timestamp ties, zero tenant leaks, improved deep-page latency, and a migration plan for legacy clients needing jump-to-page-N. Keysets generally **do not support “jump straight to page 527”** without auxiliary indexes/anchors. If the product requires true snapshots, never claim completion merely by switching offset to cursor.
 
-## 11. Bài tập: kiểm thử danh sách đơn hàng đang thay đổi
+## 11. Exercise: Testing a Changing Orders List
 
-Một API dùng PostgreSQL cung cấp **GET /v1/orders?status=OPEN&limit=3&cursor=...**. Mỗi tenant có tối đa 100.000 đơn, nhiều đơn có timestamp bằng nhau. Khi client cuộn, nhân viên có thể đổi status sang CLOSED, worker có thể backfill đơn cũ, và một replica được dùng để phục vụ GET. Product owner đưa ra hai yêu cầu: màn hình quản lý cần **feed live không lặp do insert ở đầu**, còn tính năng xuất báo cáo cần **đúng toàn bộ danh sách tại thời điểm yêu cầu xuất**.
+An API backed by PostgreSQL exposes **GET /v1/orders?status=OPEN&limit=3&cursor=...**. Each tenant holds up to 100,000 orders, many sharing timestamps. While clients scroll, staff may flip statuses to CLOSED, workers may backfill older orders, and a read replica serves GETs. The product owner states two requirements: the management feed needs a **live feed without duplicates from top inserts**, while the report export needs **the exact full list at export request time**.
 
-Hãy hoàn thành:
+Complete the following:
 
-1. **Phân loại contract** của feed và export; giải thích vì sao không thể dùng một lời hứa “stable pagination” chung.
-2. Vẽ thứ tự **created_at DESC, id DESC**, thiết kế điều kiện SQL keyset và cursor gồm những field nào.
-3. Chứng minh bằng hai kịch bản OFFSET: **insert X vào đầu làm trùng C** và **delete B làm bỏ D** với page size 3.
-4. Với keyset, dự đoán kết quả khi **sort key của A giảm qua cursor** hoặc **status của D đổi CLOSED**; nêu test nào nên đậu và test nào không thể hứa.
-5. Thiết kế **snapshot-backed export** với job/operation ID, TTL, representation/version và cách xử lý quyền bị thu hồi khi client đang tải.
-6. Viết test **PostgreSQL/Testcontainers + MockMvc**, có ít nhất một case timestamp tie, một case INSERT đã commit giữa hai GET và một case cursor tenant khác.
-7. Test **limit=3** khi có 2, 3, 4 row; kiểm tra nextCursor, Link, số item và kết thúc chuỗi.
-8. Đặt **SLO và cảnh báo** cho deep-page latency, 410 snapshot expired, replica lag và SQL scan.
+1. **Classify the contracts** for feed vs export; explain why one generic “stable pagination” promise cannot serve both.
+2. Sketch the **created_at DESC, id DESC** ordering, write the SQL keyset predicate, and list cursor fields.
+3. Prove via two OFFSET scenarios: **inserting X at the top duplicates C** and **deleting B skips D** at page size 3.
+4. For keyset, predict outcomes when **A's sort key drops past the cursor** or **D's status changes to CLOSED**; state which tests must pass and which guarantees cannot be promised.
+5. Design a **snapshot-backed export** with job/operation IDs, TTL, representation/versioning, and handling revoked permissions mid-download.
+6. Write **PostgreSQL/Testcontainers + MockMvc** tests including at least one timestamp-tie case, one committed INSERT between two GETs, and one cross-tenant cursor case.
+7. Test **limit=3** with 2, 3, and 4 rows; check nextCursor, Link, item counts, and termination.
+8. Define **SLOs and alerts** for deep-page latency, 410 snapshot expired, replica lag, and SQL scans.
 
-**Đáp án định hướng:** feed dùng live keyset với sort key bất biến và yêu cầu client refresh để thấy item mới phía trước; export dùng snapshot/temporal version hoặc materialized representation có TTL. Với feed, đổi status có thể làm item biến mất mà không vi phạm hợp đồng; với export, thay đổi live **không được thay kết quả snapshot**. Tất cả trang vẫn phải kiểm tra tenant/quyền, không tin cursor dù đã ký. Trong test, đảm bảo mutation commit sau page 1 và trước page 2, không dựa vào sleep ngẫu nhiên.
+**Guidance answers:** the feed uses live keyset with immutable sort keys and asks clients to refresh for newer top items; the export uses snapshots/temporal versions or TTL-backed materialized representations. In the feed, status changes may drop items without breaking contract; in the export, live edits **must not alter snapshot results**. Every page still checks tenant/permissions rather than trusting signed cursors. In tests, ensure mutations commit strictly between page 1 and page 2 without relying on arbitrary sleeps.
 
-## 12. Checklist và tài liệu tham khảo
+## 12. Checklist and References
 
-- [ ] Hợp đồng phân biệt **deterministic order, live keyset và snapshot**; không dùng từ “ổn định” mơ hồ.
-- [ ] ORDER BY có **tie-breaker unique**, thứ tự/null/collation nhất quán với cursor predicate.
-- [ ] Trang sau dùng **khóa cuối đã trả**, lấy dư **limit+1** và không bỏ dòng lookahead.
-- [ ] Test **insert, delete, update sort key, update filter, equal timestamp** giữa các trang.
-- [ ] Kiểm tra **page rỗng/đúng N/N+1**, không có next ở trang cuối, Link và body đồng nhất.
-- [ ] Cursor có signature/MAC, TTL, version, tenant/filter/sort/size binding; quyền luôn được kiểm tra lại.
-- [ ] Snapshot thực sự cố định **membership và representation/version** nếu contract yêu cầu; high-watermark có bảo đảm commit-order được chứng minh.
-- [ ] Kiểm thử bằng DB production-compatible, mutation được commit từ connection khác, barrier/fixed clock và replica/cache khi có sử dụng.
-- [ ] Đo latency deep page, rows scanned, false 400/410, invalid cursor flood, tenant isolation và authorization change.
+- [ ] Contract distinguishes **deterministic order, live keyset, and snapshot**; avoids vague “stable” wording.
+- [ ] ORDER BY has a **unique tie-breaker**, with ordering/nulls/collation aligned with the cursor predicate.
+- [ ] Next page uses the **last returned key**, fetches **limit+1**, and never drops the lookahead row.
+- [ ] Tests cover **inserts, deletes, sort-key updates, filter updates, and equal timestamps** between pages.
+- [ ] Tests check **empty / exact N / N+1** pages, no next on final page, and consistent Link and body.
+- [ ] Cursors carry signature/MAC, TTL, version, and tenant/filter/sort/size binding; permissions are rechecked every call.
+- [ ] Snapshots genuinely pin **membership and representation/version** if required; high-watermarks have proven commit-order guarantees.
+- [ ] Tested on production-compatible DB with mutations committed from a separate connection, barriers/fixed clocks, and replica/cache scenarios if used.
+- [ ] Deep-page latency, rows scanned, false 400/410s, invalid-cursor floods, tenant isolation, and auth revocation are measured/tested.
 
-Tham khảo: **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 8288 Web Linking**, https://www.rfc-editor.org/rfc/rfc8288.html; **Spring MVC Testing (MockMvc)**, https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-framework.html; **Spring JDBC NamedParameterJdbcTemplate**, https://docs.spring.io/spring-framework/reference/data-access/jdbc/core.html; **PostgreSQL SELECT/ORDER BY**, https://www.postgresql.org/docs/current/sql-select.html; **PostgreSQL Transaction Isolation**, https://www.postgresql.org/docs/current/transaction-iso.html; **Testcontainers Java PostgreSQL**, https://java.testcontainers.org/modules/databases/postgres/.
+References: **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 8288 Web Linking**, https://www.rfc-editor.org/rfc/rfc8288.html; **Spring MVC Testing (MockMvc)**, https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-framework.html; **Spring JDBC NamedParameterJdbcTemplate**, https://docs.spring.io/spring-framework/reference/data-access/jdbc/core.html; **PostgreSQL SELECT/ORDER BY**, https://www.postgresql.org/docs/current/sql-select.html; **PostgreSQL Transaction Isolation**, https://www.postgresql.org/docs/current/transaction-iso.html; **Testcontainers Java PostgreSQL**, https://java.testcontainers.org/modules/databases/postgres/.
 
-**Kết luận:** Kiểm thử phân trang ổn định không chỉ là kiểm tra LIMIT và OFFSET; đó là kiểm tra **một lời hứa về thứ tự, phạm vi dữ liệu và thời điểm quan sát** khi có giao dịch ghi xen giữa. **Keyset giải quyết dịch chuyển offset và tie-breaker giải quyết thứ tự không xác định**, nhưng **snapshot thật mới bảo đảm tập dữ liệu tại một mốc bất biến**. Chọn contract trước, viết test theo đúng mức bảo đảm và luôn giữ phân quyền tenant cùng cursor integrity trên mọi trang.
+**Conclusion:** Testing stable pagination is not just checking LIMIT and OFFSET; it is verifying **a promise about order, data scope, and observation time** under concurrent writes. **Keysets solve offset shifts and tie-breakers solve nondeterministic ordering**, yet **only true snapshots guarantee an immutable dataset at a fixed point in time**. Choose the contract first, write tests matching its guarantee level, and enforce tenant authorization and cursor integrity on every single page.

@@ -1,85 +1,85 @@
-# Flow không được tìm thấy do đường dẫn hoặc định danh trong Spring Web Flow
+# Flow Not Found Due to Path or Identifier Issues in Spring Web Flow
 
-Một tình huống dễ gặp khi triển khai **Spring Web Flow (SWF)**: file XML của flow đã tồn tại, ứng dụng khởi động không báo lỗi rõ ràng, nhưng truy cập `/registration` lại nhận **404**. Ở trường hợp khác, trang đầu hiển thị bình thường, đến lúc bấm **Tiếp tục** mới xuất hiện lỗi “không tìm thấy flow” hoặc “không tìm thấy lần thực thi flow”. Hai biểu hiện này có thể giống nhau với người dùng nhưng nằm ở những lớp khác nhau của hệ thống.
+A common issue when deploying **Spring Web Flow (SWF)**: the flow XML file exists, the application starts without any obvious error, yet accessing `/registration` returns **404**. In another case, the first page renders normally, and only when clicking **Continue** does a "flow not found" or "flow execution not found" error appear. These two symptoms can look similar to the user, yet they occur at completely different layers of the system.
 
-Bài học thuộc chương **Chẩn đoán lỗi** trong `SPRING_WEB_FLOW`. Khi dùng Spring Web Flow để quản lý các hành trình nhiều bước bằng **state, event, transition và subflow**, việc nhận diện chính xác flow là bước đầu tiên trước khi bàn tới **form binding, validation, scope/phiên, tích hợp Spring MVC hoặc phục hồi lỗi**. Mục tiêu của bài là xác định *lỗi xảy ra tại bước nào*, tìm bằng chứng tương ứng và sửa đúng cấu hình hoặc đường dẫn.
+This lesson belongs to the **Troubleshooting** chapter of `SPRING_WEB_FLOW`. When using Spring Web Flow to manage multi-step journeys through **states, events, transitions, and subflows**, accurately resolving the flow is the first step before addressing **form binding, validation, scope/session, Spring MVC integration, or error recovery**. The goal of this lesson is to determine *which step failed*, gather the corresponding evidence, and fix the right configuration or path.
 
-## 1. Hiểu đường đi từ URL đến flow đang chạy
+## 1. Understanding the Path from URL to Running Flow
 
-Một request bắt đầu flow thường đi qua chuỗi:
+A request starting a flow typically travels through this chain:
 
 ```mermaid
 flowchart TD
-    A["Trình duyệt: GET /registration"] --> B["DispatcherServlet"]
-    B --> C{"FlowHandlerMapping\nnhận diện URL?"}
-    C -->|"Không"| D["HandlerMapping khác\nhoặc 404"]
-    C -->|"Có"| E["FlowHandlerAdapter"]
+    A["Browser: GET /registration"] --> B["DispatcherServlet"]
+    B --> C{"FlowHandlerMapping\nrecognizes URL?"}
+    C -->|"No"| D["Another HandlerMapping\nor 404"]
+    C -->|"Yes"| E["FlowHandlerAdapter"]
     E --> F["FlowExecutor"]
-    F --> G{"FlowDefinitionRegistry\ncó flow ID?"}
-    G -->|"Không"| H["Không tìm thấy định nghĩa flow"]
-    G -->|"Có"| I["Khởi tạo/tiếp tục execution"]
-    I --> J{"Execution key hợp lệ?\n(nếu đang resume)"}
-    J -->|"Không"| K["Không tìm thấy/không khôi phục\nđược execution"]
-    J -->|"Có hoặc launch mới"| L["Xử lý state/event\nvà render view"]
+    F --> G{"FlowDefinitionRegistry\nhas flow ID?"}
+    G -->|"No"| H["Flow definition not found"]
+    G -->|"Yes"| I["Launch/resume execution"]
+    I --> J{"Valid execution key?\n(if resuming)"}
+    J -->|"No"| K["Execution not found /\ncannot be restored"]
+    J -->|"Yes or new launch"| L["Process state/event\nand render view"]
 ```
 
-Các nút có trách nhiệm khác nhau:
+Each node has a distinct responsibility:
 
-| Thành phần | Chức năng | Khi xảy ra lỗi |
+| Component | Function | When an Error Occurs |
 |---|---|---|
-| `DispatcherServlet` | Nhận request thuộc ứng dụng Spring MVC | URL có thể không vào đúng servlet |
-| `FlowHandlerMapping` | Diễn giải URL thành flow ID và chọn flow handler | URL không khớp flow đã đăng ký |
-| `FlowDefinitionRegistry` | Lưu các flow definition cùng ID | Thiếu flow ID, đăng ký sai path, sai tên |
-| `FlowHandlerAdapter` | Nối handler của flow với executor | Handler được tìm nhưng không được xử lý đúng |
-| `FlowExecutor` | Bắt đầu hoặc tiếp tục một flow execution | Không tìm thấy execution, event không hợp lệ, lỗi action |
-| Execution repository | Lưu/khôi phục trạng thái một execution theo khóa | Key cũ, sai, hết hạn hoặc bị loại khỏi repository |
+| `DispatcherServlet` | Receives requests belonging to the Spring MVC application | The URL may not be hitting the right servlet |
+| `FlowHandlerMapping` | Interprets the URL into a flow ID and selects a flow handler | The URL does not match any registered flow |
+| `FlowDefinitionRegistry` | Stores flow definitions by ID | Missing flow ID, wrong path registered, wrong name |
+| `FlowHandlerAdapter` | Connects the flow handler to the executor | Handler is found but not handled properly |
+| `FlowExecutor` | Starts or resumes a flow execution | Execution not found, invalid event, action error |
+| Execution repository | Saves/restores an execution's state by key | Stale, wrong, expired, or evicted key |
 
-**Chẩn đoán phải bắt đầu từ biểu hiện quan sát được**, thay vì mặc định mọi trường hợp 404 hay mọi exception có chữ “flow” đều là do file XML bị thiếu.
+**Diagnosis must start from the observed symptom**, rather than assuming every 404 or every exception containing the word "flow" is caused by a missing XML file.
 
-## 2. Phân biệt bốn loại định danh thường bị nhầm
+## 2. Distinguishing Four Commonly Confused Identifiers
 
-Giả sử ứng dụng đăng ký flow có ID `registration`, với các state `contact`, `address` và `review`.
+Suppose the application registers a flow with ID `registration`, containing states `contact`, `address`, and `review`.
 
-| Khái niệm | Giá trị minh họa | Ý nghĩa |
+| Concept | Illustrative Value | Meaning |
 |---|---|---|
-| **Flow ID** | `registration` | Tên định nghĩa flow do registry biết |
-| **URL/lookup path** | `/registration` | Đường dẫn HTTP mà MVC/URL handler dùng để chọn flow |
-| **State ID** | `contact`, `review` | Vị trí hiện tại bên trong một flow |
-| **Execution key** | `execution=<opaque-key>` | Mã tham chiếu một lần chạy cụ thể của flow |
-| **Event ID** | `next`, `back`, `confirm` | Hành động yêu cầu một transition |
+| **Flow ID** | `registration` | The flow definition name known to the registry |
+| **URL/lookup path** | `/registration` | The HTTP path used by MVC/URL handler to select the flow |
+| **State ID** | `contact`, `review` | Current position inside a flow |
+| **Execution key** | `execution=<opaque-key>` | Reference key for a specific running instance of a flow |
+| **Event ID** | `next`, `back`, `confirm` | Action requesting a transition |
 
-Flow ID chỉ ra **mẫu hành trình**. Execution key trỏ tới **một hành trình đang diễn ra**. State ID và event ID thuộc logic bên trong flow.
+The Flow ID identifies the **journey template**. The execution key points to **an in-progress journey**. State IDs and event IDs belong to the logic inside the flow.
 
-Ví dụ, hai tab của cùng một người dùng có thể cùng dùng flow ID `registration` nhưng có hai execution khác nhau với dữ liệu bản nháp độc lập. Việc cố định `execution=e1s1` trong link hoặc form có thể khiến request tiếp theo trỏ vào execution không tồn tại. `e1s1` chỉ là dạng ví dụ, **không phải khóa nên tự tạo hoặc hardcode**.
+For example, two browser tabs for the same user can both use flow ID `registration` while having two separate executions with independent draft data. Hardcoding `execution=e1s1` in a link or form can cause the next request to point to a nonexistent execution. `e1s1` is only an example format, **not a key to fabricate or hardcode**.
 
-Một nhầm lẫn phổ biến khác là tưởng state `review` có URL công khai `/registration/review`. SWF thông thường quản lý state qua execution và event; chỉ riêng việc XML có `<view-state id="review">` **không tự sinh endpoint** `/registration/review`.
+Another common misconception is assuming that state `review` has a public URL `/registration/review`. SWF normally manages states via execution and events; merely having `<view-state id="review">` in XML **does not automatically expose an endpoint** `/registration/review`.
 
-## 3. Nhận diện các triệu chứng trước khi sửa
+## 3. Identifying Symptoms Before Making Fixes
 
-Không phải cùng một lỗi “flow không được tìm thấy” có cùng nguyên nhân.
+Not every "flow not found" error shares the same root cause.
 
-| Biểu hiện | Lớp nên kiểm tra đầu tiên | Khả năng thường gặp |
+| Symptom | Layer to Check First | Common Possibilities |
 |---|---|---|
-| GET điểm vào `/registration` trả 404 | MVC/FlowHandlerMapping | Sai URL, sai flow ID, registry không đăng ký, request không vào servlet |
-| GET một URL khác vẫn chạy MVC bình thường | Registry + mapping flow | Flow riêng bị thiếu hoặc bị đặt ID khác |
-| Có lỗi tra cứu flow definition | `FlowDefinitionRegistry` | ID của flow cha/subflow hoặc cấu hình registry không khớp |
-| Trang đầu mở được nhưng POST tiếp theo lỗi | Execution URL + repository + session | Execution key thiếu/cũ/sai, session thay đổi |
-| POST trả 403 trước khi vào flow | Spring Security/CSRF | Token hoặc quyền không hợp lệ |
-| URL được nhận diện nhưng trang trả 500 | Adapter/executor/action/view | Bean thiếu, exception, lỗi render hoặc cấu hình không tương thích |
-| POST hiển thị lại trang hiện tại mà không chuyển bước | Binding/validation/event | Gửi sai event ID hoặc không qua được validation |
-| Chỉ môi trường production lỗi | Context path, proxy, deployment | URL rewrite, thiếu query string, khác chữ hoa/thường, cấu hình môi trường |
+| GET entry point `/registration` returns 404 | MVC/FlowHandlerMapping | Wrong URL, wrong flow ID, unregistered flow, request never reached servlet |
+| GET another URL still works via MVC normally | Registry + flow mapping | Specific flow is missing or registered under a different ID |
+| Error looking up flow definition | `FlowDefinitionRegistry` | Parent flow/subflow ID or registry configuration mismatch |
+| First page opens, but subsequent POST fails | Execution URL + repository + session | Missing/stale/wrong execution key, session changed |
+| POST returns 403 before entering flow | Spring Security/CSRF | Invalid token or insufficient permissions |
+| URL is recognized, but page returns 500 | Adapter/executor/action/view | Missing bean, exception, rendering error, or incompatible configuration |
+| POST re-renders current page without advancing | Binding/validation/event | Wrong event ID submitted or validation failed |
+| Fails only in production | Context path, proxy, deployment | URL rewrite, stripped query string, case differences, environment config |
 
-**HTTP 404 không tự chứng minh rằng registry bị thiếu flow.** Một controller khác, security filter, reverse proxy hoặc view layer cũng có thể tham gia tạo phản hồi lỗi tùy cấu hình ứng dụng. Cần xem request thực tế và log tại lớp xử lý liên quan.
+**An HTTP 404 does not by itself prove the registry is missing the flow.** Another controller, security filter, reverse proxy, or view layer can also produce an error response depending on application configuration. Inspect the actual request and logs at the relevant processing layer.
 
-## 4. Kiểm tra registry: tệp XML có thật chưa đủ
+## 4. Checking the Registry: Having the XML File Is Not Enough
 
-Giả sử file định nghĩa tồn tại ở:
+Suppose the definition file exists at:
 
 ```text
 src/main/webapp/WEB-INF/flows/registration/registration.xml
 ```
 
-Một cấu hình Spring Web Flow 2.x sử dụng XML có thể đăng ký như sau:
+A Spring Web Flow 2.x configuration using XML might register it as follows:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -112,37 +112,37 @@ Một cấu hình Spring Web Flow 2.x sử dụng XML có thể đăng ký như 
 </beans>
 ```
 
-Trong ví dụ, `registration` mới là **ID được dùng để lookup**; đường dẫn `/WEB-INF/flows/registration/registration.xml` là nơi đọc **định nghĩa XML**. Không phải vì file nằm trong thư mục `registration` mà registry chắc chắn có ID `registration` nếu bạn đã cấu hình ID khác.
+In this example, `registration` is the **ID used for lookup**; `/WEB-INF/flows/registration/registration.xml` is where the **XML definition** is read from. Simply placing a file inside a `registration` folder does not guarantee the registry has ID `registration` if you configured a different ID.
 
-### Lỗi 4.1: ID đăng ký không trùng ID được yêu cầu
+### Error 4.1: Registered ID Does Not Match Requested ID
 
 ```xml
-<!-- ID thật được registry biết là register, không phải registration -->
+<!-- The actual ID known to the registry is register, not registration -->
 <webflow:flow-location
     id="register"
     path="/WEB-INF/flows/registration/registration.xml"/>
 ```
 
-Khi URL handler diễn giải request thành flow ID `registration`, lookup có thể thất bại mặc dù file XML tồn tại và đọc được.
+When the URL handler resolves the request to flow ID `registration`, the lookup fails even though the XML file exists and is readable.
 
-Có hai hướng sửa hợp lệ: đổi ID đăng ký về `registration` nếu đó là hợp đồng URL mong muốn, hoặc thay đổi điểm vào/URL handler để yêu cầu đúng ID `register`. Chọn một hợp đồng định danh rõ ràng; không đổi rải rác cả URL, file, state và bean theo phỏng đoán.
+There are two valid fixes: change the registered ID back to `registration` if that is the intended URL contract, or update the entry point/URL handler to request ID `register`. Choose one explicit naming contract; do not scatter speculative changes across URLs, files, states, and beans.
 
-### Lỗi 4.2: Đường dẫn tệp được khai báo sai
+### Error 4.2: Declared File Path Is Incorrect
 
 ```xml
-<!-- Ví dụ sai nếu file thực nằm ở WEB-INF/flows/registration/ -->
+<!-- Incorrect if the actual file is under WEB-INF/flows/registration/ -->
 <webflow:flow-location
     id="registration"
     path="/WEB-INF/flow/registration/registration.xml"/>
 ```
 
-`flow` và `flows` khác nhau. Cần đối chiếu **đường dẫn tệp thực tế trong gói triển khai**, không chỉ trong thư mục mã nguồn. Khi ứng dụng được đóng gói thành WAR/JAR, vị trí tài nguyên có thể khác tùy cách build, web application context và cơ chế resource loading.
+`flow` and `flows` are different. Always compare against **the actual file path inside the deployment package**, not just the source directory. When packaged as a WAR/JAR, resource locations can differ depending on the build setup, web application context, and resource loading mechanism.
 
-Dấu hiệu thường gặp là lỗi nạp/parse định nghĩa flow lúc khởi động hoặc lúc registry được dùng. Cần kiểm tra log liên quan resource, không chỉ HTTP status cuối cùng.
+A typical symptom is an error loading or parsing the flow definition at startup or when the registry is used. Check resource-related logs, not just the final HTTP status.
 
-### Lỗi 4.3: Dùng flow-location-pattern mà suy đoán nhầm ID
+### Error 4.3: Using flow-location-pattern and Guessing the Generated ID
 
-Đăng ký theo pattern thuận tiện khi có nhiều flow, nhưng quy tắc tạo ID từ tên và thư mục tùy thuộc cấu hình và cơ chế registry builder. Ví dụ:
+Pattern-based registration is convenient when there are many flows, but how IDs are derived from filenames and directories depends on configuration and the registry builder. For example:
 
 ```xml
 <webflow:flow-registry id="flowRegistry">
@@ -151,70 +151,70 @@ Dấu hiệu thường gặp là lỗi nạp/parse định nghĩa flow lúc kh�
 </webflow:flow-registry>
 ```
 
-Nếu tệp có tên `registration-flow.xml`, **không nên tự giả định** registry chắc chắn tạo ID `registration`. Với pattern, hãy xác nhận danh sách ID mà registry thực sự đăng ký; nếu muốn kiểm soát định danh và URL chính xác, một khai báo `<webflow:flow-location id="..." path="..."/>` tường minh thường dễ chẩn đoán hơn.
+If the file is named `registration-flow.xml`, **do not assume** the registry automatically generates ID `registration`. With patterns, verify the exact list of IDs actually registered by the registry; if you want strict control over identifiers and URLs, an explicit `<webflow:flow-location id="..." path="..."/>` declaration is usually easier to troubleshoot.
 
-### Lỗi 4.4: Flow không được nạp vào đúng Spring context
+### Error 4.4: Flow Loaded into the Wrong Spring Context
 
-Registry có thể được khai báo trong một file cấu hình nhưng file đó chưa được import, hoặc được nạp ở một context không được `DispatcherServlet` dùng để tra mapping/adapter. Khi đó sửa mỗi đường dẫn file flow không giải quyết được vấn đề.
+The registry may be declared in a configuration file that was never imported, or loaded into a context not used by `DispatcherServlet` for mapping/adapter resolution. In that case, editing the flow file path alone will not fix the problem.
 
-Hãy xác minh rằng ứng dụng thực sự tạo các bean `flowRegistry`, `flowExecutor`, `FlowHandlerMapping` và `FlowHandlerAdapter` trong cấu hình MVC hợp lệ. Với Spring Boot, **không nên mặc định** thư viện SWF tự động đăng ký mọi bean chỉ vì dependency có mặt; cách cấu hình phụ thuộc phiên bản và cơ chế tích hợp của ứng dụng.
+Verify that the application actually instantiates `flowRegistry`, `flowExecutor`, `FlowHandlerMapping`, and `FlowHandlerAdapter` within a valid MVC configuration. With Spring Boot, **do not assume** SWF automatically registers all beans just because the dependency is present; configuration depends on the version and the application's integration setup.
 
-## 5. Kiểm tra URL thực tế, context path và servlet mapping
+## 5. Checking Actual URL, Context Path, and Servlet Mapping
 
-Một URL nhìn trong trình duyệt có thể khác **lookup path** mà `FlowHandlerMapping` nhận được.
+The URL visible in the browser can differ from the **lookup path** received by `FlowHandlerMapping`.
 
-Xem các lớp đường dẫn:
+Consider the path layers:
 
 ```text
 https://example.test/app/registration?execution=<key>
                      └───┬───┘
                    context path /app
 
-Đường dẫn bên trong ứng dụng: /registration
-Phần tiếp tục execution: ?execution=<key>
+Path inside application: /registration
+Execution continuation part: ?execution=<key>
 ```
 
-Nếu deployment chạy dưới `/app`, gọi `https://example.test/registration` có thể không đến đúng ứng dụng. Ngược lại, nếu form nối `/app` hai lần, URL `/app/app/registration` cũng có thể không khớp flow.
+If the deployment runs under `/app`, requesting `https://example.test/registration` may never reach the application. Conversely, if a form prepends `/app` twice, `/app/app/registration` may also fail to match the flow.
 
-### Checklist về URL
+### URL Checklist
 
-1. Chép **nguyên URL thực tế** từ thanh địa chỉ hoặc Network tab của trình duyệt, gồm path, query string và phương thức HTTP.
-2. Xác nhận **context path** của ứng dụng và **servlet mapping** của `DispatcherServlet`.
-3. Xác nhận rewrite từ reverse proxy và phần path/query được chuyển vào ứng dụng.
-4. So khớp tên flow mà `FlowUrlHandler` diễn giải từ request với ID đã đăng ký.
-5. Kiểm tra chữ hoa/thường, dấu gạch ngang, dấu gạch dưới, dấu `/` cuối và mã hóa URL.
-6. Phân biệt điểm vào flow với URL trả về của form đang tiếp tục execution.
+1. Copy the **exact actual URL** from the browser address bar or Network tab, including path, query string, and HTTP method.
+2. Verify the application's **context path** and `DispatcherServlet`'s **servlet mapping**.
+3. Verify any rewrites from reverse proxies and what path/query reaches the application.
+4. Match the flow name resolved by `FlowUrlHandler` from the request against registered IDs.
+5. Check case sensitivity, hyphens, underscores, trailing `/`, and URL encoding.
+6. Distinguish the flow entry URL from the form submission URL continuing an execution.
 
-**Ví dụ các khác biệt có thể quan trọng:**
+**Examples of differences that can matter:**
 
-| URL nhận được | Flow ID dự kiến trong ví dụ | Điều cần xem |
+| Received URL | Expected Flow ID in Example | What to Check |
 |---|---|---|
-| `/registration` | `registration` | Đường dẫn bắt đầu hợp lệ nếu mapping đã cấu hình tương ứng |
-| `/Registration` | Không tự coi là `registration` | Case-sensitivity và quy tắc lookup |
-| `/registration/` | Tùy cấu hình | Slash cuối có được chuẩn hóa không? |
-| `/register` | Có thể là `register` | URL thực tế có trùng ID? |
-| `/registration/review` | Không tự suy ra state | Có mapping riêng được công bố không? |
-| `/app/registration` | Có thể là `registration` | `/app` là context path hay một phần route? |
-| `/registration?execution=...` | `registration` + execution key | Key và session có hợp lệ không? |
+| `/registration` | `registration` | Valid start path if mapping is configured accordingly |
+| `/Registration` | Do not assume `registration` | Case sensitivity and lookup rules |
+| `/registration/` | Depends on config | Is the trailing slash normalized? |
+| `/register` | Possibly `register` | Does the actual URL match the ID? |
+| `/registration/review` | Do not infer state automatically | Is a separate mapping published? |
+| `/app/registration` | Possibly `registration` | Is `/app` the context path or part of the route? |
+| `/registration?execution=...` | `registration` + execution key | Are the key and session valid? |
 
-Kết quả cụ thể phụ thuộc phiên bản Spring MVC/SWF, `FlowUrlHandler`, quy tắc path matching và cấu hình triển khai. Không nên ép tất cả URL trên thành một kết quả cố định khi chưa có bằng chứng từ hệ thống.
+Exact behavior depends on Spring MVC/SWF version, `FlowUrlHandler`, path-matching rules, and deployment configuration. Do not force all of the URLs above into a fixed assumption without evidence from the system.
 
-### FlowUrlHandler có vai trò gì?
+### What Role Does FlowUrlHandler Play?
 
-`FlowHandlerMapping` phối hợp với cơ chế `FlowUrlHandler` (thường dùng `DefaultFlowUrlHandler`) để diễn giải URL thành flow ID. Bộ xử lý URL còn liên quan đến việc tạo URL bắt đầu và **tiếp tục execution**.
+`FlowHandlerMapping` works with a `FlowUrlHandler` (commonly `DefaultFlowUrlHandler`) to interpret URLs into flow IDs. The URL handler is also involved in generating launch and **execution continuation** URLs.
 
-Nếu ứng dụng tùy biến URL, ví dụ công bố `/journeys/registration` nhưng flow ID là `registration`, cần có quy tắc thống nhất cho cả chiều:
+If an application customizes URLs—for instance, exposing `/journeys/registration` while the flow ID is `registration`—there must be a consistent rule in both directions:
 
-- **Nhận request:** `/journeys/registration` phải được phân giải thành flow ID `registration`.
-- **Tạo URL tiếp tục:** action của form phải quay về đúng route nhận diện được execution hiện tại.
+- **Receiving requests:** `/journeys/registration` must resolve to flow ID `registration`.
+- **Building continuation URLs:** the form's action must point back to the route that recognizes the current execution.
 
-Chỉ sửa một chiều có thể khiến GET mở được flow nhưng POST `next` bị 404. Khi chẩn đoán, đọc **action URL đã render**, không chỉ URL của request đầu tiên.
+Fixing only one direction can make GET open the flow while POST `next` returns 404. When troubleshooting, inspect the **rendered form action URL**, not only the initial request URL.
 
-## 6. Kiểm tra FlowHandlerMapping và thứ tự HandlerMapping
+## 6. Checking FlowHandlerMapping and HandlerMapping Order
 
-Spring MVC có thể có nhiều `HandlerMapping`: controller annotations, static resources và handler của SWF. `DispatcherServlet` xét chúng theo thứ tự cấu hình, thông thường `order` **nhỏ hơn được ưu tiên trước**.
+Spring MVC can have multiple `HandlerMapping` beans: annotated controllers, static resources, and SWF's handler. `DispatcherServlet` evaluates them in configured order, where a **lower `order` value takes precedence**.
 
-Một cấu hình tối thiểu ở phía SWF:
+A minimal SWF-side configuration:
 
 ```xml
 <bean class="org.springframework.webflow.mvc.servlet.FlowHandlerMapping">
@@ -227,19 +227,19 @@ Một cấu hình tối thiểu ở phía SWF:
 </bean>
 ```
 
-Các lỗi cần kiểm tra:
+Errors to check:
 
-- Chỉ có `FlowHandlerAdapter` mà thiếu `FlowHandlerMapping`: MVC không có cơ chế nhận diện URL là flow.
-- Mapping tham chiếu **registry khác** với registry dùng để tạo executor: mapping và executor có thể không thống nhất về danh sách flow.
-- Mapping/adapter được tạo trong context không thuộc cấu hình xử lý request của `DispatcherServlet`.
-- Có controller `@GetMapping("/registration")` và flow cũng sở hữu `/registration`: mapping của controller có thể được chọn trước tùy thứ tự.
-- Một route rộng của controller hoặc custom `HandlerMapping` che mất flow endpoint.
+- `FlowHandlerAdapter` is present without `FlowHandlerMapping`: MVC has no mechanism to recognize URLs as flows.
+- The mapping references a **different registry** than the one used to build the executor: mapping and executor may disagree on available flows.
+- Mapping/adapter beans are created in a context outside `DispatcherServlet`'s request-handling configuration.
+- Both a `@GetMapping("/registration")` controller and a flow own `/registration`: the controller mapping may win depending on order.
+- A broad controller route or custom `HandlerMapping` shadows the flow endpoint.
 
-Nếu request được một controller khác xử lý, có thể thấy response 200 hoặc 404 nhưng hoàn toàn **không có flow execution nào được bắt đầu**. Cần quan sát handler đã được MVC chọn, không chỉ nhìn response status.
+If a request is handled by another controller, you may see a 200 or 404 response with **no flow execution ever started**. Observe which handler MVC actually selected, not just the response status.
 
-### Tránh xung đột URL với controller
+### Avoiding URL Conflicts with Controllers
 
-Ví dụ:
+Example:
 
 ```java
 @Controller
@@ -251,28 +251,28 @@ class RegistrationLandingController {
 }
 ```
 
-Nếu flow có ID `registration` và cũng được công bố dưới URL này, hãy quyết định rõ endpoint thuộc **landing controller** hay **flow**. Có thể đặt landing tại `/registration-info` và giữ `/registration` là điểm bắt đầu flow, hoặc cấu hình URL flow khác một cách nhất quán.
+If the flow has ID `registration` and is also exposed at this URL, decide clearly whether the endpoint belongs to the **landing controller** or the **flow**. You can move the landing page to `/registration-info` and keep `/registration` as the flow entry point, or configure a different flow URL consistently.
 
-## 7. Không tìm thấy flow definition khác không tìm thấy execution
+## 7. Flow Definition Not Found vs. Execution Not Found
 
-Đây là ranh giới quan trọng nhất trong chẩn đoán.
+This is the most important diagnostic boundary.
 
-### 7.1. Không tìm thấy flow definition
+### 7.1. Flow Definition Not Found
 
-Registry không biết định nghĩa ứng với ID được yêu cầu. Tùy điểm gọi API/cấu hình, việc tra cứu có thể xuất hiện một exception kiểu **`NoSuchFlowDefinitionException`** hoặc lỗi nhận diện handler ở MVC.
+The registry has no definition matching the requested ID. Depending on the API call site or configuration, lookup may raise an exception like **`NoSuchFlowDefinitionException`** or fail handler resolution in MVC.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- ID được yêu cầu thực sự là gì?
-- Registry có ID đó không?
-- File XML của ID đó được nạp từ đâu?
-- Có sự khác nhau giữa flow cha, subflow và flow ID dùng trong URL không?
+- What ID was actually requested?
+- Does the registry contain that ID?
+- Where is that ID's XML file loaded from?
+- Is there a mismatch between parent flow, subflow, and the flow ID used in the URL?
 
-**Đừng sửa session hoặc execution key** khi vấn đề cốt lõi là registry không có định nghĩa flow.
+**Do not touch session or execution key settings** when the core problem is that the registry lacks the flow definition.
 
-### 7.2. Không tìm thấy hoặc không khôi phục được flow execution
+### 7.2. Flow Execution Not Found or Cannot Be Restored
 
-Định nghĩa có thể vẫn tồn tại, nhưng request gửi khóa tham chiếu tới một lần chạy không còn hợp lệ, chẳng hạn:
+The definition may exist, yet the request sends a key referencing an execution that is no longer valid, such as:
 
 ```http
 POST /registration?execution=<stale-or-invalid-key>
@@ -281,22 +281,22 @@ Content-Type: application/x-www-form-urlencoded
 _eventId_next=&email=lan@example.test
 ```
 
-Lỗi có thể xảy ra do session hết hạn, execution repository đã loại snapshot, khóa bị sửa, session cookie bị mất hoặc người dùng gửi lại URL cũ theo cách ứng dụng không hỗ trợ.
+This can occur because the session expired, the execution repository evicted the snapshot, the key was altered, the session cookie was lost, or the user resubmitted an old URL in a way the application does not support.
 
-Trường hợp này thuộc **khôi phục execution**, không phải đăng ký flow definition. Cần kiểm tra:
+This belongs to **execution restoration**, not flow definition registration. Check:
 
-- Session/cookie có được bảo toàn từ GET tới POST không?
-- Form có dùng **flow execution URL** do SWF tạo không?
-- Ứng dụng có dùng execution key mới sau mỗi bước không?
-- Repository cho phép lịch sử bao nhiêu snapshot/execution?
-- Có chính sách hết hạn/redirect về bước bắt đầu không?
-- Hệ thống chạy nhiều node có chia sẻ session hoặc định tuyến sticky session phù hợp không?
+- Are session/cookies preserved from GET to POST?
+- Does the form use the **flow execution URL** generated by SWF?
+- Does the application issue a new execution key after each step?
+- How many snapshots/executions does the repository retain in history?
+- Is there an expiration/redirect policy back to the start step?
+- In a multi-node environment, is session sharing or sticky-session routing configured properly?
 
-Không tự động khởi động flow mới để “giải cứu” một POST lỗi rồi âm thầm làm mất dữ liệu người dùng. Nếu cho khởi động lại, cần có thông báo rõ ràng và cơ chế khôi phục bản nháp nếu nghiệp vụ yêu cầu.
+Do not silently start a brand-new flow to "rescue" a failed POST and quietly discard the user's input. If restarting is allowed, display a clear message and provide draft recovery if the business requirements call for it.
 
-### 7.3. Subflow ID sai
+### 7.3. Wrong Subflow ID
 
-Flow cha có thể chứa:
+A parent flow might contain:
 
 ```xml
 <subflow-state id="verifyAddress" subflow="address-verification">
@@ -304,44 +304,44 @@ Flow cha có thể chứa:
 </subflow-state>
 ```
 
-`address-verification` là **ID của flow con** được tìm theo quy tắc registry của ứng dụng. Nếu registry chỉ có ID `addressVerification`, việc đi tới subflow mới phát sinh lỗi, mặc dù flow cha đã chạy qua nhiều màn hình trước đó.
+`address-verification` is the **subflow ID** resolved according to the application's registry rules. If the registry only has ID `addressVerification`, the error only appears upon entering the subflow, even though the parent flow already ran through several screens earlier.
 
-Cách xác minh:
+How to verify:
 
-1. Tìm `subflow="..."` trong **flow definition đang được kiểm tra**.
-2. Đối chiếu tên subflow với registry.
-3. Kiểm tra đường dẫn tài nguyên của flow con.
-4. Sau khi sửa ID, kiểm tra hợp đồng `input`/`output` của subflow và transition quay về flow cha.
+1. Find `subflow="..."` in the **flow definition under inspection**.
+2. Compare the subflow name against the registry.
+3. Check the subflow's resource path.
+4. After fixing the ID, verify the subflow's `input`/`output` contract and return transitions to the parent flow.
 
-Không đồng nhất `id="verifyAddress"` của **subflow-state** với `subflow="address-verification"`: một bên là tên state trong flow cha, một bên là định danh flow con.
+Do not confuse `id="verifyAddress"` on **`subflow-state`** with `subflow="address-verification"`: one is the state name in the parent flow, the other is the subflow identifier.
 
-## 8. Quy trình chẩn đoán 7 bước có thể lặp lại
+## 8. A Repeatable 7-Step Diagnostic Workflow
 
-Dùng cùng quy trình từ môi trường local đến staging/production, ưu tiên những kiểm tra có thể chứng minh hoặc bác bỏ giả thuyết nhanh.
+Use the same workflow from local to staging/production, prioritizing checks that quickly prove or disprove a hypothesis.
 
-### Bước 1: Xác định request lỗi đầu tiên
+### Step 1: Identify the First Failing Request
 
-Ghi lại URL đã gọi, HTTP method, status, redirect `Location` (nếu có) và hành động người dùng trước khi lỗi xảy ra. Tách **GET mở flow** và **POST tiếp tục flow** thành hai phép thử khác nhau. Không đăng log token, cookie hoặc execution key đầy đủ vào hệ thống chia sẻ.
+Record the called URL, HTTP method, status, redirect `Location` (if any), and user action right before the failure. Separate **GET to start the flow** from **POST to continue the flow** into two distinct tests. Do not log full tokens, cookies, or execution keys to shared systems.
 
-Ví dụ dùng `curl` để kiểm tra điểm vào công khai:
+Example using `curl` to check a public entry point:
 
 ```bash
 curl -i 'http://localhost:8080/my-app/registration'
 ```
 
-`/my-app` chỉ là context path minh họa. Nếu flow yêu cầu đăng nhập, kết quả có thể là redirect login hoặc 401/403 theo chính sách; cần hiểu điều đó trước khi quy kết là lỗi routing.
+`/my-app` is only an illustrative context path. If the flow requires authentication, the response may be a login redirect or 401/403 by policy; recognize that before calling it a routing error.
 
-### Bước 2: Xác nhận servlet đã nhận request
+### Step 2: Confirm the Servlet Received the Request
 
-Xem mapping của `DispatcherServlet`, context path, cổng/server và reverse proxy. Nếu request không vào đúng ứng dụng, thay đổi `flowRegistry` sẽ không tạo tác dụng.
+Check `DispatcherServlet` mapping, context path, server/port, and reverse proxy. If the request never reaches the right application, changing `flowRegistry` will have no effect.
 
-### Bước 3: Xác nhận flow ID được yêu cầu
+### Step 3: Confirm the Requested Flow ID
 
-Kiểm tra cách `FlowUrlHandler` nhận diện lookup path. Đối chiếu đúng ký tự, chữ hoa/thường và tiền tố URL; tránh suy flow ID từ tên thư mục một cách tự động.
+Check how `FlowUrlHandler` extracts the lookup path. Verify exact characters, case sensitivity, and URL prefixes; avoid assuming flow IDs derive automatically from directory names.
 
-### Bước 4: Xác nhận registry thực sự biết ID ấy
+### Step 4: Confirm the Registry Actually Knows That ID
 
-Soát cấu hình `flow-registry`, `flow-location`/`flow-location-pattern`, đường dẫn tài nguyên và log khi nạp flow. Với một ứng dụng cần kiểm tra chương trình, có thể dùng đoạn mã **minh họa API** sau trong một test được cấu hình đủ bean:
+Review `flow-registry`, `flow-location`/`flow-location-pattern`, resource paths, and flow-loading logs. For applications where programmatic verification is helpful, you can use the following **API illustration** inside a properly wired test:
 
 ```java
 @Autowired
@@ -357,33 +357,33 @@ void registrationFlowIsRegistered() {
 }
 ```
 
-Imports, phiên bản API, ngữ cảnh test và cách registry được tạo tùy dự án. Điều cần xác nhận là **registry thực tế** mà MVC đang dùng chứa ID `registration`, không phải một registry giả được tạo riêng trong test.
+Imports, API versions, test context, and how the registry is built depend on your project. What must be verified is that **the actual registry** used by MVC contains the ID `registration`, not a separate mock/test registry.
 
-### Bước 5: Xác nhận MVC chọn đúng FlowHandler
+### Step 5: Confirm MVC Selects the Right FlowHandler
 
-Dù registry có flow, `FlowHandlerMapping` vẫn phải có mặt và nhận được request. Bật log có giới hạn hoặc kiểm tra handler trong integration test để xác nhận request được route tới handler của SWF.
+Even if the registry has the flow, `FlowHandlerMapping` must still be present and receive the request. Enable targeted logging or inspect the resolved handler in an integration test to confirm the request routes to SWF's handler.
 
-Nếu request bị một controller khác nhận, sửa sự xung đột URL/mapping trước khi chẩn đoán action bên trong flow.
+If the request is claimed by another controller, resolve the URL/mapping conflict before diagnosing actions inside the flow.
 
-### Bước 6: Nếu GET thành công nhưng POST lỗi, kiểm tra execution
+### Step 6: If GET Succeeds but POST Fails, Check Execution
 
-Lấy action URL mới từ form HTML; giữ đúng session, cookie và CSRF; gửi event có tên hợp lệ. Không tái sử dụng execution key được sao chép từ ví dụ, test khác hoặc phiên trước.
+Extract the fresh action URL from the rendered HTML form; preserve session, cookies, and CSRF; submit a valid event name. Do not reuse execution keys copied from examples, other tests, or prior sessions.
 
-### Bước 7: Thử lại đúng thao tác rồi khóa lỗi bằng test
+### Step 7: Retry the Exact Action, Then Lock the Fix with Tests
 
-Sau khi thay đổi cấu hình, chạy lại request gây lỗi **và** một đường đi thành công qua nhiều state. Viết regression test cho URL, flow ID và event đã lỗi; kiểm tra cả URL controller lân cận để đảm bảo thay đổi không tạo xung đột mới.
+After changing configuration, re-run the failing request **and** a complete happy path across multiple states. Write a regression test covering the URL, flow ID, and event that failed; also check neighboring controller URLs to ensure the fix introduced no new conflicts.
 
 ```mermaid
 flowchart TD
-    A["Quan sát request lỗi"] --> B{"GET điểm vào đã vào DispatcherServlet?"}
-    B -->|"Không"| C["Sửa context path / servlet mapping / proxy"]
-    B -->|"Có"| D{"Flow ID có trong registry?"}
-    D -->|"Không"| E["Sửa ID / flow-location / resource path"]
-    D -->|"Có"| F{"MVC chọn FlowHandler?"}
-    F -->|"Không"| G["Sửa mapping, context hoặc thứ tự handler"]
-    F -->|"Có"| H{"Đang resume execution?"}
-    H -->|"Có"| I["Kiểm tra key, session, form action"]
-    H -->|"Không"| J["Kiểm tra executor, view, action"]
+    A["Observe failing request"] --> B{"Did entry GET reach DispatcherServlet?"}
+    B -->|"No"| C["Fix context path / servlet mapping / proxy"]
+    B -->|"Yes"| D{"Is Flow ID in registry?"}
+    D -->|"No"| E["Fix ID / flow-location / resource path"]
+    D -->|"Yes"| F{"Did MVC select FlowHandler?"}
+    F -->|"No"| G["Fix mapping, context, or handler order"]
+    F -->|"Yes"| H{"Resuming execution?"}
+    H -->|"Yes"| I["Check key, session, form action"]
+    H -->|"No"| J["Check executor, view, action"]
     I --> K["HTTP regression test"]
     J --> K
     C --> K
@@ -391,58 +391,58 @@ flowchart TD
     G --> K
 ```
 
-## 9. Sử dụng log và quan sát đúng lớp
+## 9. Using Logs and Observing the Right Layer
 
-Trong môi trường phát triển hoặc test, có thể tăng mức log tạm thời cho các nhóm:
+In development or test environments, you can temporarily raise log levels for these packages:
 
 ```properties
-# Ví dụ cấu hình logging trong ứng dụng Spring Boot.
+# Example logging configuration in a Spring Boot application.
 logging.level.org.springframework.web.servlet=DEBUG
 logging.level.org.springframework.webflow=DEBUG
 ```
 
-Khi cần xem sâu hơn, có thể tạm thời dùng `TRACE` cho logger hẹp liên quan đến mapping hoặc execution; chỉ bật trong môi trường có quyền truy cập giới hạn. **Không bật log thô toàn bộ request/response ở production** nếu có nguy cơ lộ cookie, CSRF token, execution key, form fields hoặc dữ liệu cá nhân.
+When deeper detail is needed, you can temporarily use `TRACE` on a narrow logger related to mapping or execution; enable it only in environments with restricted access. **Do not enable raw full-request/response logging in production** if it risks exposing cookies, CSRF tokens, execution keys, form fields, or personal data.
 
-Tìm bằng chứng theo lớp:
+Look for evidence by layer:
 
-| Nhóm log | Bằng chứng có ích |
+| Log Group | Useful Evidence |
 |---|---|
-| Servlet/MVC mapping | Path đã được DispatcherServlet nhận, handler nào được chọn |
-| SWF registry / flow builder | Tài nguyên definition được nạp, flow ID thực tế, lỗi parse |
-| SWF execution | Flow được launch hay resume, state/event nào được xử lý |
-| View rendering | View name/template được tìm thấy hay không |
-| Security filter | Request bị chặn vì authentication/authorization/CSRF |
-| Proxy/server | Rewrite URL, mất query string, route sai service/node |
+| Servlet/MVC mapping | Path received by `DispatcherServlet`, which handler was selected |
+| SWF registry / flow builder | Definition resource loaded, actual flow ID, parse errors |
+| SWF execution | Whether the flow launched or resumed, which state/event was processed |
+| View rendering | Whether the view name/template was found |
+| Security filter | Request blocked due to authentication/authorization/CSRF |
+| Proxy/server | URL rewrites, dropped query string, routed to wrong service/node |
 
-Nếu có stack trace, đọc **loại exception và phần nguyên nhân sâu nhất**. Một 500 do không tìm thấy bean trong action có thể xảy ra sau khi flow đã được nhận diện đúng; xử lý bằng cách đổi flow ID sẽ chỉ làm mất thêm thời gian.
+If there is a stack trace, read **the exception type and deepest cause**. A 500 caused by a missing bean inside an action can happen after the flow has already been resolved properly; changing the flow ID will only waste time.
 
-### Cẩn thận với log ở môi trường nhiều phiên
+### Be Careful with Logs in Multi-Session Environments
 
-Dùng correlation ID/request ID do ứng dụng phát hành để theo dõi một chuỗi request, kết hợp timestamp và flow ID. Chỉ log execution key dưới dạng rút gọn hoặc băm nếu thật sự cần và được chính sách bảo mật cho phép. Không dùng email người dùng làm correlation ID.
+Use an application-issued correlation ID/request ID to trace a request sequence, combined with timestamps and flow IDs. Log execution keys only in truncated or hashed form if strictly necessary and permitted by security policy. Do not use user email addresses as correlation IDs.
 
-## 10. Kiểm thử để bắt lỗi trước khi triển khai
+## 10. Testing to Catch Errors Before Deployment
 
-Có ít nhất ba ranh giới cần test:
+There are at least three boundaries worth testing:
 
-| Loại test | Kiểm tra | Không đủ để chứng minh |
+| Test Type | Verifies | Not Enough to Prove |
 |---|---|---|
-| Registry test | Flow ID có định nghĩa hợp lệ | MVC đã nhận diện URL |
-| Flow execution test | State/event/transition, flow scope, subflow | URL công khai, session, view render |
-| HTTP integration test | GET/POST qua MVC, handler, execution URL, security | Mọi nhánh nội bộ và toàn bộ hành vi trình duyệt |
+| Registry test | Flow ID has a valid definition | That MVC recognizes the URL |
+| Flow execution test | State/event/transition, flow scope, subflow | Public URL, session, view rendering |
+| HTTP integration test | GET/POST through MVC, handler, execution URL, security | Every internal branch and full browser behavior |
 
-### 10.1. Test registry
+### 10.1. Registry Test
 
-Bắt đầu bằng một assertion tra cứu ID thật như ví dụ ở bước 4. Nếu dùng pattern, kiểm tra ID được khai báo/đăng ký thực sự thay vì mặc định tên file sẽ được biến thành URL mong đợi.
+Start with an assertion that looks up the real ID as shown in Step 4. If using patterns, verify the IDs actually declared/registered rather than assuming filenames turn into the expected URLs.
 
-Test này giúp phát hiện sai ID và thiếu flow resource trước khi phải mở trình duyệt.
+This test catches wrong IDs and missing flow resources before opening a browser.
 
-### 10.2. Test flow engine
+### 10.2. Flow Engine Test
 
-Với bộ kiểm thử flow của SWF, có thể khởi động flow theo ID/definition đã cung cấp, phát event `next` và kiểm tra state. Điều này hữu ích cho logic điều hướng nhưng **không chạy qua `DispatcherServlet`**. Một test như vậy có thể PASS trong khi endpoint public vẫn trả 404 do thiếu `FlowHandlerMapping`.
+With SWF's flow test support, you can start a flow by its provided ID/definition, fire the `next` event, and assert the resulting state. This is valuable for navigation logic, but **does not go through `DispatcherServlet`**. Such a test can PASS while the public endpoint still returns 404 due to a missing `FlowHandlerMapping`.
 
-### 10.3. Test HTTP qua Spring MVC
+### 10.3. HTTP Testing Through Spring MVC
 
-Khung test dùng `MockMvc` khi dự án đã cấu hình SWF và MVC trong web application context:
+A test skeleton using `MockMvc` when the project has SWF and MVC configured in the web application context:
 
 ```java
 @SpringBootTest
@@ -457,82 +457,82 @@ class RegistrationEntryIT {
         MvcResult result = mvc.perform(get("/registration"))
                 .andReturn();
 
-        // Chỉ minh họa; dùng assertion đúng với contract
-        // của view/redirect và security ở dự án thực.
+        // Illustrative only; assert against the real view/redirect
+        // and security contract in your project.
         assertThat(result.getResponse().getStatus())
                 .isBetween(200, 399);
 
-        // Kiểm tra handler thực tế là handler của SWF
-        // hoặc kiểm tra view/form đặc trưng của flow.
+        // Verify the actual handler is an SWF handler
+        // or verify the flow-specific view/form.
         assertThat(result.getHandler()).isNotNull();
     }
 }
 ```
 
-Ví dụ này là **khung hướng dẫn**, không phải lớp test tự chạy độc lập; cần thêm imports, dependency và cấu hình Spring MVC/SWF phù hợp. Assertion handler **không null** chỉ chứng minh có handler, chưa chứng minh đúng **FlowHandler**. Một integration test hoàn chỉnh cần kiểm tra cụ thể handler của SWF hoặc response đặc trưng cho flow; đồng thời không được coi mọi 302 là thành công nếu đó là redirect tới trang đăng nhập ngoài dự kiến.
+This example is a **guiding skeleton**, not a standalone runnable test class; you must add imports, dependencies, and appropriate Spring MVC/SWF configuration. Asserting that the handler is **not null** only proves some handler matched, not that it was a **FlowHandler**. A complete integration test should verify SWF's handler specifically or check flow-specific response content; likewise, do not treat every 302 as success if it is an unexpected redirect to a login page.
 
-Nếu kiểm thử view JSP bằng `MockMvc`, cần biết MockMvc có thể trả **forward tới JSP** mà không thực thi JSP thành HTML hoàn chỉnh. Muốn kiểm tra HTML được render thật, có thể dùng servlet container test phù hợp.
+When testing JSP views with `MockMvc`, note that `MockMvc` may return a **forward to the JSP** without rendering the JSP into full HTML. To verify rendered HTML, use an appropriate servlet container test.
 
-### 10.4. Test GET → POST → Back
+### 10.4. Testing GET → POST → Back
 
-Một kịch bản end-to-end ở mức server:
+A server-level end-to-end scenario:
 
-1. GET `/registration` với session test, xác nhận flow bắt đầu đúng.
-2. Đọc form action URL hoặc execution key từ phản hồi.
-3. POST tới URL đó, giữ session/cookie và CSRF token nếu cần; gửi `_eventId_next` với field hợp lệ.
-4. Đọc lại phản hồi, xác nhận đã sang state mới, không chỉ kiểm tra HTTP 200.
-5. Bấm `_eventId_back`, xác nhận quay về state trước và giữ dữ liệu đã nhập.
-6. Bắt đầu một flow mới trong cùng session, xác nhận dữ liệu của hai execution không ghi đè.
+1. GET `/registration` with a test session and verify the flow starts properly.
+2. Read the form action URL or execution key from the response.
+3. POST to that URL, preserving session/cookies and CSRF token if required; send `_eventId_next` with valid fields.
+4. Inspect the response and confirm transition to the new state, not merely HTTP 200.
+5. Submit `_eventId_back`, confirming it returns to the previous state while preserving entered data.
+6. Start a second flow in the same session, confirming data from the two executions does not overwrite each other.
 
-Ở bước 3, URL của form phải lấy từ framework. Khi execution repository tạo snapshot key mới, test cần dùng URL trả về **của state mới**, không lặp lại một key cũ theo cách chưa được ứng dụng cho phép.
+In step 3, the form URL must come from the framework. When the execution repository issues a new snapshot key, the test must use the URL returned **by the new state**, rather than replaying an old key in a way the application does not allow.
 
-### 10.5. Các case regression quan trọng
+### 10.5. Key Regression Cases
 
-| ID | Tình huống | Kỳ vọng cần chứng minh |
+| ID | Scenario | Expectation to Prove |
 |---|---|---|
-| R01 | GET URL flow đã công bố | MVC nhận đúng flow, render/redirect theo contract |
-| R02 | GET ID flow không được đăng ký | Không nhầm sang flow khác; phản hồi theo contract |
-| R03 | Thay đổi flow-location thành path sai (test cấu hình) | Test registry phát hiện thất bại |
-| R04 | Có controller trùng URL với flow | Test nhận diện đúng handler đã chọn |
-| R05 | POST form dùng execution key đúng | Tiếp tục flow, không launch ngoài ý muốn |
-| R06 | POST với key không tồn tại/hết hạn | Hiển thị lỗi hoặc redirect an toàn |
-| R07 | POST thiếu CSRF | Bị chặn nếu security yêu cầu |
-| R08 | Chuyển vào subflow có ID tồn tại | Subflow khởi động, trả về flow cha đúng |
-| R09 | URL dưới context path của môi trường triển khai | Proxy/servlet phân giải chính xác |
-| R10 | Hai flow execution trong cùng session | Không lẫn dữ liệu |
-| R11 | URL static resource/controller lân cận | Không bị flow mapping chặn nhầm |
+| R01 | GET published flow URL | MVC selects the flow and renders/redirects per contract |
+| R02 | GET unregistered flow ID | Does not accidentally match another flow; responds per contract |
+| R03 | Change flow-location to wrong path (config test) | Registry test detects the failure |
+| R04 | Controller shares the same URL as a flow | Test verifies which handler is chosen |
+| R05 | POST form using valid execution key | Resumes flow without unintended new launch |
+| R06 | POST with nonexistent/expired key | Displays error or redirects safely |
+| R07 | POST missing CSRF | Blocked when security requires it |
+| R08 | Transition into subflow with valid ID | Subflow starts and returns properly to parent flow |
+| R09 | URL under deployment context path | Proxy/servlet resolves accurately |
+| R10 | Two flow executions in the same session | No data leakage between executions |
+| R11 | Static resource / neighboring controller URLs | Not mistakenly intercepted by flow mapping |
 
-Không cần lặp mọi ca ở mọi tầng. Các nhánh state nhiều tổ hợp nên thử sâu bằng flow test; các trường hợp URL, session, form action, security cần HTTP test.
+You do not need to repeat every case at every layer. Combinatorial state branches belong in flow tests; URLs, sessions, form actions, and security belong in HTTP tests.
 
-## 11. Những cách sửa dễ tạo thêm lỗi
+## 11. Fixes That Easily Introduce More Bugs
 
-### 11.1. Đổi tên file XML nhưng không đổi ID của registry
+### 11.1. Renaming the XML File Without Updating the Registry ID
 
-Tên tệp và flow ID có thể khác nhau. Nếu chỉ đổi file mà không sửa `path`, định nghĩa có thể không được nạp. Nếu đổi ID mà không cập nhật URL/subflow reference, request có thể không được nhận diện. Mỗi thay đổi cần đối chiếu từng quan hệ cụ thể.
+Filename and flow ID can differ. Renaming only the file without updating `path` can prevent the definition from loading. Changing the ID without updating URLs/subflow references can break request matching. Each change must be cross-checked against every relationship.
 
-### 11.2. Tạo thêm controller chuyển tiếp mọi URL về flow
+### 11.2. Adding a Catch-All Controller Forwarding Every URL to a Flow
 
-Một controller catch-all dễ che route khác, khiến lỗi mapping khó quan sát hơn và có thể gây vòng lặp redirect. Tốt hơn hãy cấu hình `FlowHandlerMapping` và `FlowUrlHandler` đúng, phân định rõ endpoint thuộc MVC controller hay flow.
+A catch-all controller easily shadows other routes, obscures mapping issues, and can trigger redirect loops. It is better to configure `FlowHandlerMapping` and `FlowUrlHandler` properly and separate MVC controller endpoints from flow endpoints cleanly.
 
-### 11.3. Giả lập execution key để POST cho “đúng”
+### 11.3. Faking an Execution Key to Make POST "Work"
 
-Không tự dựng `execution=e1s1` rồi dùng cho mọi phiên. Key có thể gắn với repository/session/snapshot và được thay đổi theo request. Khi test, lấy từ response; khi render form, dùng URL của SWF.
+Never fabricate `execution=e1s1` and reuse it across sessions. Keys can be tied to repositories/sessions/snapshots and change per request. In tests, extract them from responses; when rendering forms, use the URL generated by SWF.
 
-### 11.4. Mở flow mới khi một POST cũ thất bại mà không thông báo
+### 11.4. Silently Opening a New Flow When a Stale POST Fails
 
-Hành động này có thể khiến người dùng mất toàn bộ dữ liệu nháp đang nhập. Hãy xử lý timeout hoặc execution key không hợp lệ theo contract minh bạch: báo phiên đã hết hạn, đưa về điểm bắt đầu an toàn hoặc khôi phục bản nháp đã lưu bền vững nếu hệ thống thực sự hỗ trợ.
+Doing so can silently wipe out all draft data the user entered. Handle timeouts or invalid execution keys according to an explicit contract: inform the user the session expired, route back safely, or restore persisted draft data if the system actually supports it.
 
-### 11.5. Nới lỏng bảo mật vì POST trả 403
+### 11.5. Weakening Security Because POST Returned 403
 
-403 do CSRF/authorization không được khắc phục bằng cách tắt filter cho mọi endpoint. Kiểm tra đúng token, session, quyền truy cập và flow URL trước khi sửa chính sách.
+A 403 caused by CSRF or authorization should not be solved by disabling filters across endpoints. Check tokens, sessions, permissions, and flow URLs before altering security policy.
 
-### 11.6. Đánh đồng 404 với lỗi của flow engine
+### 11.6. Equating Every 404 with a Flow Engine Bug
 
-Khi `DispatcherServlet` chưa từng nhận request, flow definition có đúng đến đâu cũng không giải quyết được. Cần xác nhận từng lớp từ server/proxy tới Spring MVC, sau đó mới đi vào registry/executor.
+If `DispatcherServlet` never received the request, no amount of fixing the flow definition will help. Verify each layer from server/proxy to Spring MVC before moving into registry/executor diagnostics.
 
-## 12. Bài tập: chẩn đoán flow đặt lịch không mở được
+## 12. Exercise: Diagnosing an Appointment Flow That Won't Open
 
-Giả sử dự án dự định công bố flow **`appointment`** tại URL `/appointment`, nhưng cấu hình thực tế là:
+Suppose a project intends to expose the **`appointment`** flow at `/appointment`, but the actual configuration is:
 
 ```xml
 <webflow:flow-registry id="flowRegistry">
@@ -542,61 +542,60 @@ Giả sử dự án dự định công bố flow **`appointment`** tại URL `/a
 </webflow:flow-registry>
 ```
 
-Trong khi đó UI liên kết đến:
+Meanwhile, the UI links to:
 
 ```html
-<a href="/appointment">Đặt lịch</a>
+<a href="/appointment">Book Appointment</a>
 ```
 
-**Nhiệm vụ 1 – Xác định nguyên nhân:** Registry có ID `appointments` (số nhiều), nhưng URL được thiết kế để tìm ID `appointment` (số ít) theo quy tắc URL handler đang giả định. Hãy xác minh bằng registry test hoặc log mapping trước khi thay đổi.
+**Task 1 – Identify the root cause:** The registry has ID `appointments` (plural), whereas the URL is designed to resolve ID `appointment` (singular) under the assumed URL handler rules. Verify this using a registry test or mapping logs before making changes.
 
-**Nhiệm vụ 2 – Đề xuất sửa:** Nếu `/appointment` là hợp đồng URL mong muốn, có thể đổi `id="appointments"` thành `id="appointment"`. Giữ `path` nếu file XML đã đúng, và xem flow khác có tham chiếu ID cũ không.
+**Task 2 – Propose a fix:** If `/appointment` is the intended URL contract, change `id="appointments"` to `id="appointment"`. Keep `path` if the XML file path is already accurate, and check whether any other flow references the old ID.
 
-**Nhiệm vụ 3 – Kiểm thử:** Viết một test registry xác nhận ID `appointment` tồn tại, thêm HTTP test GET `/appointment`, kiểm tra request được xử lý bởi flow phù hợp và đi tiếp được qua event `next`.
+**Task 3 – Verify with tests:** Write a registry test confirming ID `appointment` exists, add an HTTP test for GET `/appointment`, verify the request is handled by the right flow, and confirm advancing via the `next` event works.
 
-**Nhiệm vụ 4 – Tạo thêm lỗi thứ hai:** Cho trang đầu mở được, sau đó sửa form thành:
+**Task 4 – Introduce a second failure:** Once the first page opens, change the form to:
 
 ```html
-<!-- Cố ý sai: không sử dụng execution URL hiện hành -->
+<!-- Intentionally wrong: does not use the current execution URL -->
 <form action="/appointment/review" method="post">
-    <button name="_eventId_next">Tiếp tục</button>
+    <button name="_eventId_next">Continue</button>
 </form>
 ```
 
-Dự đoán tác động: việc đăng ký flow ID `appointment` **không tự đăng ký URL `/appointment/review`**. Request có thể không tìm được handler flow hoặc được một handler khác xử lý, tùy ứng dụng. Sửa bằng cách dùng URL tiếp tục execution do SWF cung cấp.
+Predict the impact: registering flow ID `appointment` **does not automatically register `/appointment/review`**. The request may fail to find a flow handler or be handled by another handler, depending on the application. Fix it by using the execution continuation URL provided by SWF.
 
-**Nhiệm vụ 5 – Tạo lỗi subflow:** Trong flow `appointment`, tham chiếu `subflow="payment-check"` nhưng registry chỉ có `paymentReview`. Hãy xem vì sao bước đầu vẫn chạy được nhưng lỗi xuất hiện khi vào subflow; sửa ID tham chiếu theo registry hoặc khai báo flow con bằng ID hợp lệ.
+**Task 5 – Introduce a subflow error:** Inside the `appointment` flow, reference `subflow="payment-check"` while the registry only has `paymentReview`. Observe why the initial steps succeed and the error only occurs when entering the subflow; fix the referenced ID to match the registry or register the subflow under the expected ID.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Nếu XML flow nằm đúng thư mục nhưng GET trả 404, kiểm tra gì trước?** Kiểm tra URL thực, `DispatcherServlet`, `FlowHandlerMapping` và ID trong registry; sự tồn tại của file không đủ chứng minh mapping hợp lệ.
+**1. If the flow XML is in the right folder but GET returns 404, what should you check first?** Check the actual URL, `DispatcherServlet`, `FlowHandlerMapping`, and the ID in the registry; the mere existence of the file does not prove valid mapping.
 
-**2. `/appointment/review` có tự động chuyển tới state `review` không?** Không. State được SWF quản lý thông qua execution và event; URL public do cấu hình mapping quyết định.
+**2. Does `/appointment/review` automatically navigate to the `review` state?** No. States are managed by SWF through executions and events; public URLs are governed by mapping configuration.
 
-**3. Nếu GET chạy được nhưng POST với `execution` cũ thất bại, nên sửa flow ID không?** Chưa có căn cứ. Cần xem execution key, session và repository trước.
+**3. If GET succeeds but POST with an old `execution` fails, should you change the flow ID?** Not without evidence. Check the execution key, session, and repository first.
 
-**4. Vì sao cùng URL có thể bị controller nhận thay vì flow?** Vì có nhiều `HandlerMapping` và chúng được xét theo thứ tự; URL trùng khiến trách nhiệm xử lý không rõ.
+**4. Why can the same URL be handled by a controller instead of a flow?** Because multiple `HandlerMapping` beans exist and are evaluated in order; overlapping URLs make handler ownership ambiguous.
 
-**5. Có thể giải quyết mọi 403 bằng cách thay `FlowHandlerMapping` không?** Không. 403 thường thuộc chính sách bảo mật; cần kiểm tra authentication, authorization và CSRF.
+**5. Can every 403 be solved by changing `FlowHandlerMapping`?** No. A 403 usually stems from security policy; inspect authentication, authorization, and CSRF.
 
-**6. Flow cha chạy đúng nhưng tới `subflow-state` lại lỗi tìm flow thì sao?** Kiểm tra ID của flow con trong thuộc tính `subflow` và registry của ứng dụng.
+**6. What if the parent flow runs fine until entering a `subflow-state`, which then reports flow not found?** Check the subflow ID in the `subflow` attribute and verify it against the application's registry.
 
-## 13. Checklist khi xử lý sự cố flow không được tìm thấy
+## 13. Troubleshooting Checklist for Flow Not Found
 
-- [ ] Xác định request đầu tiên lỗi: GET bắt đầu hay POST tiếp tục.
-- [ ] Chụp lại đúng method, path, query và status; ẩn token/cookie nhạy cảm.
-- [ ] Kiểm tra request có đến `DispatcherServlet` không.
-- [ ] Xác nhận context path, servlet mapping, proxy rewrite và slash/case.
-- [ ] Kiểm tra `FlowUrlHandler` diễn giải đúng flow ID.
-- [ ] Registry thực sự chứa flow ID và nạp đúng file định nghĩa XML.
-- [ ] `FlowHandlerMapping` và `FlowHandlerAdapter` nằm trong context MVC hợp lệ.
-- [ ] Không có controller hoặc mapping khác chiếm endpoint ngoài dự định.
-- [ ] Không nhầm flow ID với state ID, event ID hoặc execution key.
-- [ ] Nếu là POST, action URL đến từ SWF và session/key/CSRF hợp lệ.
-- [ ] Nếu là subflow, thuộc tính `subflow` khớp ID của flow con được đăng ký.
-- [ ] Nếu lỗi chỉ xuất hiện ở production, kiểm tra artifact được đóng gói và cấu hình triển khai thực.
-- [ ] Có registry test + HTTP test cho đường đi từng lỗi từng gặp.
-- [ ] Sau sửa lỗi, xác minh flow đi qua các bước và không ảnh hưởng controller khác.
+- [ ] Identify the first failing request: initial GET or continuation POST.
+- [ ] Capture exact method, path, query, and status; redact sensitive tokens/cookies.
+- [ ] Verify the request reaches `DispatcherServlet`.
+- [ ] Confirm context path, servlet mapping, proxy rewrites, and slash/case handling.
+- [ ] Check that `FlowUrlHandler` resolves the right flow ID.
+- [ ] Verify the registry actually holds the flow ID and loads the right XML definition file.
+- [ ] Verify `FlowHandlerMapping` and `FlowHandlerAdapter` live in a valid MVC context.
+- [ ] Ensure no other controller or mapping unexpectedly claims the endpoint.
+- [ ] Do not confuse flow ID with state ID, event ID, or execution key.
+- [ ] If POST, confirm the action URL comes from SWF and session/key/CSRF are valid.
+- [ ] If subflow, confirm the `subflow` attribute matches a registered subflow ID.
+- [ ] If failing only in production, inspect the packaged artifact and actual deployment config.
+- [ ] Have a registry test + HTTP test covering the failure path.
+- [ ] After fixing, verify the flow progresses across steps without breaking other controllers.
 
-**Ghi nhớ:** “Không tìm thấy flow” có thể là lỗi **không nhận diện URL**, **không có flow definition trong registry** hoặc **không tìm thấy flow execution cần tiếp tục**. Ba trường hợp liên quan nhưng khác nhau về cách khắc phục. Chẩn đoán lần lượt từ request thực tế → MVC mapping → flow ID/registry → executor/repository → state/event giúp tìm đúng nguyên nhân và tránh những thay đổi cấu hình không cần thiết.
-
+**Takeaway:** "Flow not found" can mean **URL not recognized**, **flow definition missing from registry**, or **flow execution not found to resume**. All three are related yet require different fixes. Diagnosing sequentially from actual request → MVC mapping → flow ID/registry → executor/repository → state/event pinpoints the true cause and avoids unnecessary configuration changes.

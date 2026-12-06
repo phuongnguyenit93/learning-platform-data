@@ -1,84 +1,84 @@
-# Timeout khi gửi và kết quả không xác định sau mất kết nối
+# Send Timeouts and Uncertain Outcomes After Disconnection
 
-> **Chương:** Producer  
-> **Phạm vi:** Producer Java dùng JMS/Jakarta Messaging để gửi message vào Apache ActiveMQ Classic hoặc Apache Artemis. Bài tập trung vào **thời điểm broker đã nhận message nhưng producer chưa nhận được phản hồi**, cách đặt timeout, xử lý retry và bằng chứng kiểm thử. Ví dụ ứng dụng dùng Java 17 và `jakarta.jms`; cấu hình riêng cho Classic 6.x (OpenWire) và Artemis 2.x (Core).
+> **Chapter:** Producer  
+> **Scope:** Java producers using JMS/Jakarta Messaging to send messages to Apache ActiveMQ Classic or Apache Artemis. This lesson focuses on **when the broker has received a message but the producer has not received a response**, setting timeouts, handling retries, and verification evidence. Application examples use Java 17 and `jakarta.jms`; broker-specific configuration covers Classic 6.x (OpenWire) and Artemis 2.x (Core).
 
-## 1. Tình huống khó nhất: timeout nhưng message có thể đã được gửi
+## 1. The hardest scenario: a timeout where the message may have been sent
 
-Giả sử dịch vụ thanh toán gửi sự kiện `PaymentAuthorized` với khóa nghiệp vụ `payment-714`. Lệnh `producer.send(...)` bị timeout sau 5 giây. Có thể đã xảy ra **một trong hai diễn biến không thể phân biệt từ lỗi phía client**:
+Suppose the payment service emits a `PaymentAuthorized` event with business key `payment-714`. The `producer.send(...)` call times out after 5 seconds. One of **two events indistinguishable from the client-side error** may have occurred:
 
 ```text
-                       KỊCH BẢN A: CHƯA NHẬN
+                       SCENARIO A: NOT RECEIVED
 Producer                                       Broker
    | ---------- SEND(payment-714) ---X           |
    |                                            |
    | <--- timeout / connection lost             |
    |                                            |
-   | Không có message được nhận                  |
+   | No message was received                    |
 
-                       KỊCH BẢN B: ĐÃ NHẬN
+                       SCENARIO B: RECEIVED
 Producer                                       Broker
    | ---------- SEND(payment-714) ------------> |
-   |                                  Lưu/routing message
+   |                                  Store/route message
    |           X----------- CONFIRM ------------ |
    | <--- timeout / connection lost             |
    |                                            |
-   | Message đã được nhận, nhưng client không biết
+   | Message was received, but client does not know
 ```
 
-Ở kịch bản B, gửi lại với **một event ID khác** có thể tạo message trùng. Ở kịch bản A, không gửi lại có thể làm mất sự kiện. Vấn đề còn tồn tại với transaction: nếu mạng đứt trong khi `commit()` đang được xử lý, client có thể không biết transaction đã commit hay chưa.
+In Scenario B, resending with **a different event ID** can create duplicate messages. In Scenario A, failing to resend can lose the event. The problem also exists with transactions: if the network drops while `commit()` is in progress, the client may not know whether the transaction committed or not.
 
-**Nguyên tắc:** timeout đo **giới hạn chờ của phía gọi**, không xác nhận message bị hủy trên broker. `JMSException`/`JMSRuntimeException` khi gửi do mất mạng cũng **không tự chứng minh** “broker chưa nhận message”. Jakarta Messaging đặc tả rằng khi gửi gặp lỗi, trạng thái đã gửi thành công hay chưa có thể **không xác định**. <https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html>
+**Principle:** a timeout measures the **caller's waiting limit**, not a confirmation that the message was canceled on the broker. A `JMSException`/`JMSRuntimeException` during send due to a network drop also **does not prove** "the broker never received the message." The Jakarta Messaging specification states that when a send encounters an error, whether the send succeeded or not may be **indeterminate**. <https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html>
 
-Điều cần thiết kế là một kết quả nghiệp vụ thứ ba: **IN_DOUBT** (chưa biết chắc), thay vì ép mọi exception thành `FAILED`.
+What must be designed is a third business outcome: **IN_DOUBT** (uncertain), instead of forcing every exception into `FAILED`.
 
-## 2. Phân loại kết quả để tránh retry sai
+## 2. Classifying outcomes to avoid wrong retries
 
-| Thời điểm/quan sát | Trạng thái nên ghi nhận | Có thể khẳng định gì? | Cách xử lý |
+| Timing/observation | State to record | What can be claimed? | How to handle |
 |---|---|---|---|
-| Kiểm tra payload, cấu hình hoặc kết nối **thất bại trước khi gọi send** | `NOT_SUBMITTED` | Lần gọi này chưa gửi message | Sửa dữ liệu/credential/endpoint; retry theo loại lỗi |
-| `send` trả về thành công với **gửi đồng bộ được xác nhận bởi broker** | `BROKER_CONFIRMED` | Broker đã xác nhận theo mức bảo đảm của provider và chính sách durability | Ghi nhận đã publish; vẫn cần phân biệt với consumer xử lý xong |
-| `send` timeout, mất socket hoặc nhận lỗi vận chuyển **khi yêu cầu đang bay** | `IN_DOUBT` | Không biết chắc broker có nhận/lưu hay không | Giữ **cùng eventId**, tra cứu đối soát hoặc retry có chống trùng |
-| Gửi bất đồng bộ: phương thức `send` vừa return, callback chưa có | `PENDING_CONFIRMATION` | Chưa có xác nhận kết thúc gửi | Chờ callback trong giới hạn quản lý; không vội đánh dấu thành công |
-| Gửi bất đồng bộ: `CompletionListener.onCompletion` | `BROKER_CONFIRMED` theo hợp đồng provider | Tương đương mức bảo đảm của gửi đồng bộ theo đặc tả | Ghi nhận hoàn tất |
-| Gửi bất đồng bộ: `onException` hoặc timeout chờ callback | `IN_DOUBT` | Message có thể đã đi đến broker | Áp dụng đối soát/retry với ID ổn định |
-| `commit()` của producer transaction mất kết nối | `IN_DOUBT` | Có thể commit đã áp dụng nhưng response bị mất | Không coi rollback/retry là bằng chứng transaction trước chưa commit |
+| Payload validation, config, or connection **fails before calling send** | `NOT_SUBMITTED` | This call did not send the message | Fix data/credentials/endpoint; retry per error type |
+| `send` returns normally with **broker-confirmed synchronous send** | `BROKER_CONFIRMED` | Broker confirmed per provider guarantee level and durability policy | Mark published; still distinguish from consumer processing completion |
+| `send` times out, drops socket, or gets transport error **while in-flight** | `IN_DOUBT` | Cannot be sure whether the broker received/stored it | Keep the **same `eventId`**, reconcile or retry with deduplication |
+| Asynchronous send: `send` method returned, no callback yet | `PENDING_CONFIRMATION` | No send-completion confirmation yet | Wait for callback within bounded time; do not prematurely mark succeeded |
+| Asynchronous send: `CompletionListener.onCompletion` | `BROKER_CONFIRMED` per provider contract | Equivalent guarantee level to synchronous send per spec | Mark completed |
+| Asynchronous send: `onException` or callback wait timeout | `IN_DOUBT` | Message may have reached the broker | Reconcile/retry with stable ID |
+| Producer transaction `commit()` loses connection | `IN_DOUBT` | Commit may have been applied while response was lost | Do not treat rollback/retry as proof the previous transaction did not commit |
 
-Hai giới hạn cần nắm:
+Two boundaries to grasp:
 
-- **Gửi thành công ≠ nghiệp vụ đã xử lý thành công.** Xác nhận gửi chỉ nói về trách nhiệm broker đã nhận; nó không xác nhận consumer đã hoàn tất thanh toán. Bảo đảm durable còn tùy delivery mode, queue binding, journal và chính sách broker.
-- **JMSMessageID không thay cho eventId nghiệp vụ.** Provider sinh `JMSMessageID` khi gửi; tạo message mới ở lần retry có thể tạo một `JMSMessageID` mới, dù nó là cùng sự kiện. Hãy dùng `eventId` được tạo **một lần** tại nguồn dữ liệu và giữ nguyên qua các lần thử.
+- **Send succeeded ≠ business processing succeeded.** Send confirmation only concerns the broker's responsibility of acceptance; it does not confirm the consumer finished charging/settling. Durable guarantees also depend on delivery mode, queue bindings, journal, and broker policies.
+- **`JMSMessageID` does not substitute for business `eventId`.** The provider generates `JMSMessageID` at send time; creating a new message on retry can generate a new `JMSMessageID`, even though it is the same event. Use an `eventId` generated **once** at the data source and preserved across attempts.
 
-## 3. Vì sao “send timeout” không phải một loại timeout duy nhất?
+## 3. Why "send timeout" is not a single timeout
 
-Khi người vận hành nói “send treo”, cần tách được nguyên nhân:
+When operators say "send hung," separate the cause:
 
-| Lớp chờ | Ví dụ | Điều kiện dừng | Ý nghĩa khi vượt ngưỡng |
+| Wait layer | Examples | Stop condition | Meaning when threshold exceeded |
 |---|---|---|---|
-| **Kết nối ban đầu** | DNS, TCP, TLS, authentication | Timeout connect/handshake hoặc số lần thử | Nếu chưa gọi send thì chưa gửi message của lần thử đó |
-| **Chờ khôi phục kết nối** | Failover transport, reconnect Core | Reconnect attempts, retry interval, failover timeout | Có thể vẫn còn request cũ chưa rõ kết quả |
-| **Chờ broker phản hồi cho send** | Gửi persistent đồng bộ | Classic send/failover timeout, Artemis `callTimeout` | Có thể broker đã xử lý nhưng reply không tới |
-| **Broker backpressure/flow control** | Bộ nhớ/đĩa đầy, consumer chậm | Policy `BLOCK`/`FAIL` hoặc broker limit | Không đồng nghĩa broker chết hoặc socket mất |
-| **Chờ transaction commit** | `Session.commit()`, `JMSContext.commit()` | Timeout call/connection | Có thể xảy ra trạng thái **commit in-doubt** |
-| **Chờ callback gửi bất đồng bộ** | `CompletionListener` | Deadline do ứng dụng theo dõi | Send method trả về không có nghĩa callback đã xác nhận |
+| **Initial connection** | DNS, TCP, TLS, authentication | Connect/handshake timeout or attempt limit | If send has not been called yet, that attempt's message was not sent |
+| **Connection recovery wait** | Failover transport, Core reconnect | Reconnect attempts, retry interval, failover timeout | Earlier in-flight requests may still have unknown outcomes |
+| **Waiting for broker response to send** | Synchronous persistent send | Classic send/failover timeout, Artemis `callTimeout` | Broker may have processed it while reply never arrived |
+| **Broker backpressure/flow control** | Memory/disk full, slow consumers | `BLOCK`/`FAIL` policy or broker limits | Does not mean broker died or socket dropped |
+| **Waiting for transaction commit** | `Session.commit()`, `JMSContext.commit()` | Call/connection timeout | Can result in **commit in-doubt** state |
+| **Waiting for async send callback** | `CompletionListener` | Application-tracked deadline | Send method returning does not mean callback confirmed |
 
-Đừng dùng `setTimeToLive(5000)` làm timeout gửi: **TTL** là thời gian sống của message **sau khi gửi**, không phải giới hạn thời gian chờ `send`. Tương tự, `deliveryDelay` chỉ lập lịch phân phối, không giải quyết tính không xác định.
+Do not use `setTimeToLive(5000)` as a send timeout: **TTL** is the message's lifetime **after being sent**, not a wait limit for `send`. Likewise, `deliveryDelay` only schedules delivery; it does not resolve uncertainty.
 
-### Gửi đồng bộ và gửi bất đồng bộ khác nhau ở bằng chứng
+### Synchronous and asynchronous sends differ in evidence
 
-- **Classic:** Theo tài liệu, gửi `PERSISTENT` ngoài transaction mặc định đợi broker xác nhận; tùy chọn `useAsyncSend=true` có thể khiến `send` trả về trước khi biết message đã được broker nhận. Message persistent trong transaction chủ yếu được chốt tại `commit`.
-- **Artemis Core:** `blockOnDurableSend=true` (mặc định) khiến gửi durable ngoài transaction chờ phản hồi; `blockOnNonDurableSend=false` (mặc định) khiến gửi non-durable có thể không chờ. Nếu transaction đang mở, chính `commit` là ranh giới xác nhận chính.
-- **Jakarta Messaging asynchronous API:** `MessageProducer.send(..., CompletionListener)` tách việc gọi send và callback; callback `onCompletion` được yêu cầu có mức tin cậy tương đương gửi đồng bộ. Một lỗi khi gọi send hoặc callback `onException` **vẫn có thể không xác định trạng thái ở broker**. Không mặc định Classic hỗ trợ đầy đủ mọi tính năng gửi async theo JMS 2.0/3.1; kiểm tra bản client cụ thể trước khi sử dụng.
+- **Classic:** Per documentation, non-transacted `PERSISTENT` sends wait for broker confirmation by default; setting `useAsyncSend=true` can let `send` return before knowing whether the broker received the message. Persistent messages inside a transaction are primarily finalized at `commit`.
+- **Artemis Core:** `blockOnDurableSend=true` (default) makes non-transacted durable sends wait for a response; `blockOnNonDurableSend=false` (default) lets non-durable sends skip waiting. When a transaction is open, `commit` itself is the primary confirmation boundary.
+- **Jakarta Messaging asynchronous API:** `MessageProducer.send(..., CompletionListener)` decouples invoking send from the callback; `onCompletion` is required to provide reliability equivalent to synchronous send. An error during send or in `onException` **can still leave broker state indeterminate**. Do not assume Classic fully supports all JMS 2.0/3.1 async send features; verify your exact client version before using.
 
-Chọn hình thức gửi phải khớp yêu cầu dữ liệu. Với sự kiện nghiệp vụ không được mất, ưu tiên **gửi persistent có xác nhận** và một quy trình retry an toàn; chỉ bật async không xác nhận nếu đã định nghĩa rõ rủi ro mất message.
+Choose the send mode to match data requirements. For business events that must not be lost, prefer **confirmed persistent sends** and a safe retry workflow; only enable unconfirmed async sends if message-loss risk is explicitly defined.
 
-## 4. Cấu hình timeout và retry của ActiveMQ Classic
+## 4. Timeout and retry configuration in ActiveMQ Classic
 
-Ở Classic, hai nguồn chặn `send()` thường gặp là **failover transport đang chờ kết nối trở lại** và **producer flow control do broker thiếu tài nguyên**. Hai cơ chế có timeout khác nhau; cấu hình một bên không thay thế bên kia.
+In Classic, two common causes of a blocked `send()` are **failover transport waiting for reconnection** and **producer flow control due to broker resource exhaustion**. The two mechanisms have different timeouts; configuring one does not replace the other.
 
-### 4.1. Giới hạn lệnh gửi bị chặn khi failover
+### 4.1. Bounding sends blocked during failover
 
-Ví dụ URI cho Classic 6.x/Jakarta Messaging, dùng một broker lab:
+Example URI for Classic 6.x/Jakarta Messaging using a lab broker:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -90,31 +90,31 @@ ActiveMQConnectionFactory factory = new ActiveMQConnectionFactory(
     "&startupMaxReconnectAttempts=3" +
     "&initialReconnectDelay=500");
 
-// Chủ đích giữ gửi persistent đồng bộ khi chẩn đoán.
+// Intentionally keep synchronous persistent send while diagnosing.
 factory.setUseAsyncSend(false);
 factory.setAlwaysSyncSend(true);
 ```
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| `failover:(tcp://...)` | Tự kết nối lại sau mất transport OpenWire; một URI cũng hợp lệ |
-| `timeout=5000` | Giới hạn thời gian chờ của **send đang bị chặn bởi failover** (5.000 ms); timeout không đóng connection hoặc dừng quá trình reconnect |
-| `maxReconnectAttempts=3` | Giới hạn số lần thử kết nối lại sau khi đã từng kết nối thành công |
-| `startupMaxReconnectAttempts=3` | Giới hạn số lần thử ở giai đoạn chưa có kết nối ban đầu |
-| `initialReconnectDelay=500` | Khoảng nghỉ ban đầu trước khi thử reconnect |
-| `setUseAsyncSend(false)`, `setAlwaysSyncSend(true)` | Tránh tùy chọn gửi không chờ broker khi mục tiêu là kiểm chứng việc gửi persistent đã được xác nhận |
+| `failover:(tcp://...)` | Automatically reconnects after an OpenWire transport loss; a single URI is also valid |
+| `timeout=5000` | Caps wait time for a **send blocked by failover** (5,000 ms); timeout does not close the connection or stop reconnection |
+| `maxReconnectAttempts=3` | Limits reconnection attempts after an initial connection had succeeded |
+| `startupMaxReconnectAttempts=3` | Limits connection attempts before any initial connection succeeds |
+| `initialReconnectDelay=500` | Initial backoff before attempting reconnection |
+| `setUseAsyncSend(false)`, `setAlwaysSyncSend(true)` | Avoids non-blocking send options when the goal is verifying confirmed persistent sends |
 
-**Điểm dễ sai:** tài liệu Classic nói rõ `failover timeout` làm lệnh gửi hiện tại ném lỗi nhưng transport vẫn tiếp tục reconnect. Message của lần gửi đã lỗi **có thể được gửi lại ở thời điểm khác**; không được giả định provider đã thu hồi nó từ broker. Nếu cần giới hạn timeout khác cho thao tác send ở ActiveMQ Java client, `ActiveMQConnectionFactory.setSendTimeout(int)` là API đặc thù Classic, cần kiểm tra tương tác với failover và phiên bản thực tế. Hai timeout không tạo chứng nhận “không gửi trùng”.
+**Common pitfall:** Classic documentation explicitly states that `failover timeout` causes the current send call to throw an error while the transport continues reconnecting. The message from the failed send **may still be resent at another time**; never assume the provider withdrew it from the broker. If another send-operation timeout is needed in the ActiveMQ Java client, `ActiveMQConnectionFactory.setSendTimeout(int)` is a Classic-specific API whose interaction with failover and your exact version must be tested. Neither timeout guarantees "no duplicate sends."
 
-Không biến tất cả timeout thành một “thời gian kết nối tối đa” tổng thể. Thời gian DNS/TLS, broker backpressure, các nhánh reconnect và việc đóng connection có thể vẫn cần cơ chế giám sát riêng ở tầng dịch vụ.
+Do not collapse all timeouts into a single overall "max connection time." DNS/TLS time, broker backpressure, reconnect branches, and connection closing may still need separate service-level monitoring.
 
-### 4.2. Broker flow control: đợi có chỗ trống hay trả lỗi?
+### 4.2. Broker flow control: wait for space or fail fast?
 
-Khi `memoryUsage`, `storeUsage` hoặc `tempUsage` đạt giới hạn, Classic có thể chặn producer. Một tùy chọn trong `activemq.xml` là:
+When `memoryUsage`, `storeUsage`, or `tempUsage` hits its limit, Classic can block producers. An option in `activemq.xml` is:
 
 ```xml
-<!-- Trích cấu hình: chỉnh trong <systemUsage> đang tồn tại,
-     không tạo hai khối trùng nhau. -->
+<!-- Config snippet: edit inside existing <systemUsage>,
+     do not create two duplicate blocks. -->
 <systemUsage>
   <systemUsage sendFailIfNoSpaceAfterTimeout="3000">
     <memoryUsage>
@@ -124,13 +124,13 @@ Khi `memoryUsage`, `storeUsage` hoặc `tempUsage` đạt giới hạn, Classic 
 </systemUsage>
 ```
 
-`sendFailIfNoSpaceAfterTimeout=3000` đợi tối đa 3 giây vì thiếu tài nguyên, sau đó trả lỗi nếu vẫn không giải phóng đủ chỗ. `sendFailIfNoSpace=true` là biến thể có thể từ chối ngay. Khi cấu hình thật, **giữ lại** các thiết lập store/temp usage khác của broker và thử trên staging; ví dụ trên chỉ minh họa thuộc tính, không phải tệp `activemq.xml` hoàn chỉnh.
+`sendFailIfNoSpaceAfterTimeout=3000` waits up to 3 seconds for resources, then returns an error if enough space is still not freed. `sendFailIfNoSpace=true` is a variant that rejects immediately. In real configurations, **keep** the broker's other store/temp usage settings and test on staging; the snippet above only illustrates the attribute, not a full `activemq.xml`.
 
-Khi được broker trả lỗi tài nguyên rõ ràng, cần phân biệt với **mất xác nhận qua mạng**. Tuy vậy, logic chung của producer vẫn nên có eventId và khả năng gửi lại an toàn. Đừng tắt flow control để “khắc phục” send timeout rồi làm đầy disk.
+When the broker returns an explicit resource error, distinguish it from **losing confirmation over the network**. Even so, general producer logic should still include `eventId` and safe retry capability. Never disable flow control just to "fix" send timeouts and risk filling up the disk.
 
-## 5. Cấu hình timeout của Artemis Core client
+## 5. Timeout configuration for the Artemis Core client
 
-Artemis có nhóm thông số riêng cho blocking call, reconnection và gửi durable. Ví dụ cho Artemis 2.57.0 (một broker Core lab):
+Artemis has its own group of parameters for blocking calls, reconnection, and durable sends. Example for Artemis 2.57.0 (one Core lab broker):
 
 ```java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
@@ -144,20 +144,20 @@ ActiveMQConnectionFactory factory = new ActiveMQConnectionFactory(
     "&retryInterval=1000");
 ```
 
-| Tùy chọn | Ý nghĩa | Giới hạn cần hiểu |
+| Option | Meaning | Limit to understand |
 |---|---|---|
-| `callTimeout=5000` | 5 giây để chờ phản hồi cho một blocking Core call | Lỗi timeout không cho biết broker đã xử lý request chưa |
-| `callFailoverTimeout=5000` | Giới hạn chờ trong giai đoạn failover (khác `callTimeout` bình thường) | Mặc định có thể là đợi vô hạn khi đang failover; cần giới hạn theo SLA |
-| `blockOnDurableSend=true` | Chờ xác nhận cho non-transacted durable send | Không làm consumer hoàn tất nghiệp vụ; cần journal/binding durable phù hợp |
-| `reconnectAttempts=3`, `retryInterval=1000` | Số lần và khoảng cách thử lại kết nối | Tự reconnect không giải quyết việc ứng dụng không biết lần send trước đã nhận chưa |
+| `callTimeout=5000` | 5 seconds waiting for a response to a blocking Core call | A timeout error does not tell you whether the broker processed the request |
+| `callFailoverTimeout=5000` | Wait limit during failover (distinct from normal `callTimeout`) | Default may wait indefinitely during failover; bound it per SLA |
+| `blockOnDurableSend=true` | Wait for confirmation on non-transacted durable sends | Does not make the consumer finish business work; needs proper journal/durable binding |
+| `reconnectAttempts=3`, `retryInterval=1000` | Number of attempts and interval between reconnects | Auto-reconnect does not solve the application not knowing whether the previous send succeeded |
 
-Với Artemis Core, tính bền vững của một send persistent còn phụ thuộc cấu hình broker: `journal-sync-non-transactional=true` (mặc định) và có queue durable để lưu message. Với transaction, `journal-sync-transactional=true` liên quan xác nhận `commit` đã được ghi bền vững. Thay các tùy chọn này để giảm latency có thể làm yếu đảm bảo khi mất điện hoặc broker crash.
+With Artemis Core, durability of a persistent send also depends on broker settings: `journal-sync-non-transactional=true` (default) and a durable queue to hold the message. For transactions, `journal-sync-transactional=true` governs confirming that `commit` was durably written. Changing these options to reduce latency can weaken guarantees during power loss or broker crashes.
 
-Nếu cần tự động reattach session sau đứt mạng ngắn, Artemis có `confirmationWindowSize` để buffer/replay command theo protocol. **Đừng nhầm replay ở tầng Core với chống trùng nghiệp vụ**: sau broker restart, failover hoặc retry do ứng dụng, kết quả có thể vẫn in-doubt. Chiến lược eventId/idempotency vẫn cần có.
+For automatic session reattachment after brief network blips, Artemis provides `confirmationWindowSize` to buffer/replay protocol commands. **Do not confuse Core-layer replay with business deduplication**: after broker restarts, failovers, or application retries, outcomes can still be in-doubt. An `eventId`/idempotency strategy is still required.
 
-### Khi broker đầy ở Artemis
+### When the broker is full in Artemis
 
-Với `address-full-policy=BLOCK`, producer có thể bị chặn chờ giải phóng tài nguyên; `FAIL` từ chối với lỗi; `PAGE` ghi message ra paging store. Không được khẳng định mọi timeout là do network. Ví dụ **một entry** trong `broker.xml` dành riêng cho queue lab:
+With `address-full-policy=BLOCK`, producers may block waiting for resources to free; `FAIL` rejects with an error; `PAGE` writes messages to the paging store. Never assume every timeout is a network issue. Example of **one entry** in `broker.xml` dedicated to the lab queue:
 
 ```xml
 <address-setting match="orders.intake">
@@ -166,13 +166,13 @@ Với `address-full-policy=BLOCK`, producer có thể bị chặn chờ giải p
 </address-setting>
 ```
 
-Tích hợp entry này vào `<address-settings>` đã có, không thêm phần tử trùng. Giới hạn 1 MiB ở đây chỉ để thực hành backpressure; ở production cần tính cả message size, paging/đĩa và mức tiêu thụ thực tế. Với `BLOCK`, send có thể kéo dài; timeout phía client và metrics của broker cần được đọc cùng nhau.
+Integrate this entry into the existing `<address-settings>` without adding duplicate elements. The 1 MiB limit here is purely to exercise backpressure; in production, account for message sizes, paging/disk, and real consumption rates. With `BLOCK`, sends can stall; client timeouts and broker metrics must be read together.
 
-## 6. Mã Java: gửi có định danh ổn định và phân loại IN_DOUBT
+## 6. Java code: sending with a stable identifier and classifying IN_DOUBT
 
-Ví dụ dưới sử dụng giao diện `jakarta.jms`, nên có thể dùng cho hai provider nếu **chọn đúng dependency và cấu hình đồng bộ**. Message chứa `eventId` cố định; riêng Artemis có thể bật thêm tính năng dedup ở broker. Bài chủ động sử dụng `PERSISTENT` và synchronous send để việc `send` return có ý nghĩa xác nhận tốt nhất theo cấu hình đã chọn.
+The example below uses `jakarta.jms`, so it works for either provider when you **choose the matching dependency and synchronous config**. The message carries a fixed `eventId`; Artemis can additionally enable broker-side deduplication. The code intentionally uses `PERSISTENT` and synchronous sends so `send` returning carries the strongest confirmation meaning allowed by the chosen config.
 
-### 6.1. Dependency: chọn một provider cho mỗi ứng dụng
+### 6.1. Dependency: choose one provider per application
 
 **Classic 6.4.x (OpenWire):**
 
@@ -194,7 +194,7 @@ Ví dụ dưới sử dụng giao diện `jakarta.jms`, nên có thể dùng cho
 </dependency>
 ```
 
-Không nhét cả hai provider vào project chỉ để đổi kết nối bằng cách sửa URI. Hãy cấu hình factory ở lớp khởi động theo broker được triển khai, còn `SendOnce` chỉ phụ thuộc `ConnectionFactory` chuẩn.
+Do not put both providers into one project just to switch connections by editing a URI. Configure the factory at startup for the deployed broker, while `SendOnce` depends only on the standard `ConnectionFactory`.
 
 ### 6.2. `SendOnce.java`
 
@@ -229,7 +229,7 @@ public final class SendOnce {
             throw new IllegalArgumentException("Missing credentials");
         }
 
-        // Nếu tạo context thất bại ở đây thì send chưa được gọi.
+        // If creating context fails here, send has not been called.
         JMSContext ctx = factory.createContext(
             user, password, JMSContext.AUTO_ACKNOWLEDGE);
         try {
@@ -239,8 +239,8 @@ public final class SendOnce {
                 .setTimeToLive(0)
                 .setProperty("eventId", eventId);
 
-            // Chỉ có hiệu lực với Artemis hỗ trợ duplicate detection.
-            // Không tái sử dụng một eventId cho các sự kiện khác nhau.
+            // Effective only on Artemis supporting duplicate detection.
+            // Never reuse one eventId for different events.
             if (artemisCore) {
                 producer.setProperty("_AMQ_DUPL_ID", eventId);
             }
@@ -249,15 +249,15 @@ public final class SendOnce {
                 producer.send(destination, payload);
                 System.out.println("SEND_CONFIRMED eventId=" + eventId);
             } catch (JMSRuntimeException sendFailure) {
-                // Lỗi ở ranh giới send không chứng minh broker chưa nhận.
+                // Failure at the send boundary does not prove broker did not receive it.
                 throw new SendInDoubt(eventId, sendFailure);
             }
         } finally {
             try {
                 ctx.close();
             } catch (JMSRuntimeException closeFailure) {
-                // Lỗi cleanup sau SEND_CONFIRMED không đảo ngược send.
-                // Ở production: báo metrics/structured log và quản lý pool.
+                // Cleanup failure after SEND_CONFIRMED does not reverse the send.
+                // In production: emit metrics/structured log and manage pool.
                 System.err.println("WARN context close failed: " +
                     closeFailure.getClass().getSimpleName());
             }
@@ -266,30 +266,30 @@ public final class SendOnce {
 }
 ```
 
-**Ý nghĩa của mã:** `SendOnce` cố tình **không tự động gửi lại trong `catch`**. Khi có `SendInDoubt`, caller phải giữ sự kiện ở trạng thái chưa được xác nhận và tiếp tục theo chính sách retry đã xác định bên dưới. Không gửi message có payload mới chỉ vì thấy lần trước timeout.
+**Meaning of the code:** `SendOnce` deliberately **does not retry automatically inside `catch`**. Upon `SendInDoubt`, the caller must keep the event in an unconfirmed state and proceed according to the retry policy defined below. Never send a message with a new payload simply because the previous attempt timed out.
 
-Queue `orders.intake` phải tồn tại hoặc broker phải cho phép tạo destination; tài khoản phải có quyền gửi. Các dòng factory ở mục 4/5 là phần wiring cho `SendOnce.publish(...)`:
+Queue `orders.intake` must exist or the broker must allow destination creation; the account must have send permission. The factory lines in Sections 4/5 wire into `SendOnce.publish(...)`:
 
 ```java
-// Ở ứng dụng Classic (dùng factory Classic của mục 4):
+// In Classic app (using Classic factory from Section 4):
 SendOnce.publish(factory, user, password, eventId, payload, false);
 
-// Ở ứng dụng Artemis (dùng factory Artemis của mục 5):
+// In Artemis app (using Artemis factory from Section 5):
 SendOnce.publish(factory, user, password, eventId, payload, true);
-// Sau khi không còn JMSContext/Connection dùng nó, đóng Artemis factory.
+// Once no JMSContext/Connection uses it anymore, close the Artemis factory.
 ```
 
-Giá trị `eventId` phải được tạo từ **lúc sự kiện nghiệp vụ hình thành** và được lưu bền vững; ví dụ `order-123:PaymentAuthorized:v1`. Khi retry, truyền lại **cùng `eventId` và cùng nội dung logic**, kể cả khi tiến trình Java đã khởi động lại. Không lấy ngẫu nhiên `UUID.randomUUID()` bên trong mỗi lần thử gửi.
+The `eventId` value must be generated **when the business event is formed** and persisted durably—for example `order-123:PaymentAuthorized:v1`. On retry, pass **the exact same `eventId` and logical content**, even after the Java process restarts. Never call `UUID.randomUUID()` inside each send attempt.
 
-### 6.3. Nếu gửi trong transaction
+### 6.3. When sending inside a transaction
 
-Khi dùng `JMSContext.SESSION_TRANSACTED`, `send()` có thể chỉ đưa message vào transaction chưa commit. Điểm quyết định chuyển thành `BROKER_CONFIRMED` là **`commit()` thành công**, không phải `send()` thành công:
+When using `JMSContext.SESSION_TRANSACTED`, `send()` may only enlist the message in an uncommitted transaction. The decisive point transitioning to `BROKER_CONFIRMED` is **`commit()` succeeding**, not `send()` succeeding:
 
 ```java
 try (JMSContext ctx = factory.createContext(
         user, password, JMSContext.SESSION_TRANSACTED)) {
     Queue q = ctx.createQueue("orders.intake");
-    // Có thể thêm _AMQ_DUPL_ID vào JMSProducer nếu dùng Artemis.
+    // Can add _AMQ_DUPL_ID on JMSProducer if using Artemis.
 
     ctx.createProducer()
        .setDeliveryMode(DeliveryMode.PERSISTENT)
@@ -299,108 +299,108 @@ try (JMSContext ctx = factory.createContext(
         ctx.commit();
         System.out.println("COMMIT_CONFIRMED " + eventId);
     } catch (JMSRuntimeException commitFailure) {
-        // Commit có thể đã xảy ra nhưng broker reply bị mất.
+        // Commit may have succeeded while the broker reply was lost.
         throw new SendOnce.SendInDoubt(eventId, commitFailure);
     }
 }
 ```
 
-Không coi việc gọi `rollback()` sau một `commit()` timeout là bằng chứng broker đã rollback transaction trước đó. Với mất kết nối, một phiên session mới không thể “hoàn tác” giao dịch đã commit thành công trên broker cũ. Cần cùng một chiến lược đối soát và idempotency như với send không giao dịch.
+Do not treat calling `rollback()` after a `commit()` timeout as proof that the broker rolled back the earlier transaction. On a disconnect, a new session cannot "undo" a transaction already committed on the old broker. Apply the same reconciliation and idempotency strategy as for non-transacted sends.
 
-## 7. Retry an toàn: cùng eventId, giới hạn lần thử và chống trùng
+## 7. Safe retries: same eventId, bounded attempts, and deduplication
 
-### 7.1. Mẫu outbox cho producer có cơ sở dữ liệu
+### 7.1. Outbox pattern for database-backed producers
 
-Một giao dịch nghiệp vụ và việc gửi message vào broker thường là **hai hệ thống riêng**. Nếu ứng dụng lưu order vào DB rồi gửi message, ứng dụng có thể chết giữa hai bước. Mẫu **transactional outbox** giúp bảo đảm sự kiện không mất khỏi nguồn gửi:
+A business transaction and sending a message to a broker typically involve **two separate systems**. If the application saves an order to the DB and then sends the message, it can crash between the two steps. The **transactional outbox** pattern ensures events are not lost at the source:
 
 ```text
-Transaction DB:
+DB Transaction:
     UPDATE orders SET status = 'AUTHORIZED' WHERE id = ...
     INSERT INTO outbox(event_id, payload, state) VALUES (..., ..., 'PENDING')
 COMMIT DB
 
 Outbox relay:
-    đọc outbox PENDING/RETRY_DUE (có lease để tránh hai relay cùng gửi)
-    send(event_id không đổi)
-       -> xác nhận: đánh dấu SENT
-       -> timeout/in-doubt: ghi last_error, next_retry_at, giữ bản ghi
-    lần retry dùng lại event_id cũ và payload logic cũ
+    read PENDING/RETRY_DUE outbox rows (with lease so two relays do not double-send)
+    send(unchanged event_id)
+       -> confirmed: mark SENT
+       -> timeout/in-doubt: record last_error, next_retry_at, keep record
+    retries reuse old event_id and old logical payload
 ```
 
-Outbox bảo đảm dữ liệu cần publish đã tồn tại bền vững trong DB; nó **không tự mang lại exactly-once delivery**. Một relay có thể gửi thành công rồi chết trước khi cập nhật `SENT`, do đó cùng sự kiện vẫn có thể được gửi tiếp. Cần broker dedup hoặc consumer idempotent.
+An outbox ensures publishable data is durably stored in the DB; it **does not automatically deliver exactly-once**. A relay can send successfully and crash before updating `SENT`, so the same event can still be re-sent. You need broker deduplication or an idempotent consumer.
 
-### 7.2. Artemis: cơ chế `_AMQ_DUPL_ID`
+### 7.2. Artemis: the `_AMQ_DUPL_ID` mechanism
 
-Artemis cung cấp duplicate detection theo **address**. Nếu JMS message có property chuỗi `_AMQ_DUPL_ID` và giá trị đó còn trong cache của address, lần gửi lại có cùng ID sẽ **không được route thêm lần nữa**. Cấu hình trong phần `<core>` của `broker.xml`:
+Artemis provides per-**address** duplicate detection. If a JMS message carries string property `_AMQ_DUPL_ID` and that value is still in the address's cache, a resend with the same ID **will not be routed again**. Configuration inside the `<core>` section of `broker.xml`:
 
 ```xml
-<!-- Trích mục cần tích hợp vào broker.xml hiện có. -->
+<!-- Snippet to integrate into existing broker.xml. -->
 <id-cache-size>50000</id-cache-size>
 <persist-id-cache>true</persist-id-cache>
 ```
 
-Các giới hạn cần hiểu:
+Limits to understand:
 
-- Cache là **vòng tròn có giới hạn** theo address, ID cũ có thể bị đẩy ra nếu số lượng ID mới vượt kích thước. Một lần retry quá muộn khi ID đã bị thay thế vẫn có thể tạo bản trùng.
-- Cache có thể lưu bền vững (`persist-id-cache=true` mặc định), nhưng còn phụ thuộc cấu hình và bộ lưu trữ; không coi nó là kho idempotency vô hạn.
-- Hai sự kiện khác nhau **không được** dùng chung duplicate ID. Nếu gửi một batch transaction, phải thiết kế phạm vi ID phù hợp semantics transaction.
-- Đây là tính năng **Artemis broker**; đừng giả định property `_AMQ_DUPL_ID` sẽ cung cấp dedup tương đương khi chuyển sang Classic.
+- The cache is a **bounded circular buffer** per address; older IDs can be evicted once newer IDs exceed its size. A late retry after the ID has been evicted can still create a duplicate.
+- The cache can be persisted (`persist-id-cache=true` by default), though it still depends on configuration and storage; do not treat it as an infinite idempotency store.
+- Two distinct events **must never** share the same duplicate ID. If sending a batch transaction, design ID scope to fit transaction semantics.
+- This is an **Artemis broker** feature; do not assume `_AMQ_DUPL_ID` provides equivalent deduplication if migrating to Classic.
 
-### 7.3. Consumer vẫn phải idempotent
+### 7.3. Consumers must still be idempotent
 
-Ngay cả khi Artemis broker lọc trùng, xử lý ở consumer có thể bị lặp do redelivery/consumer crash. Một mẫu an toàn là lưu `eventId` vào bảng có **unique constraint** trong **cùng transaction cơ sở dữ liệu** với side effect:
+Even when an Artemis broker filters duplicates, consumer processing can repeat due to redeliveries or consumer crashes. A safe pattern stores `eventId` in a table with a **unique constraint** in the **same database transaction** as the side effect:
 
 ```sql
--- Ví dụ PostgreSQL: một event chỉ gây một thay đổi nghiệp vụ.
+-- PostgreSQL example: one event causes at most one business change.
 BEGIN;
 
 INSERT INTO processed_events(event_id)
 VALUES ('payment-714')
 ON CONFLICT (event_id) DO NOTHING;
 
--- Chỉ thực hiện UPDATE nghiệp vụ nếu INSERT ở trên thực sự thêm 1 dòng.
--- Sau đó COMMIT transaction DB.
+-- Perform the business UPDATE only if the INSERT above actually added 1 row.
+-- Then COMMIT the DB transaction.
 COMMIT;
 ```
 
-Đoạn SQL mô tả logic chứ chưa phải toàn bộ consumer. Trong mã thật, hãy kiểm tra `row count` của `INSERT`, thực hiện side effect chỉ khi mới thêm bản ghi, commit DB rồi mới acknowledge JMS. Nếu side effect là gọi API bên ngoài hoặc gửi tiền, cần idempotency key ở chính hệ thống đích; một unique constraint ở DB cục bộ không đủ để kiểm soát side effect ngoài transaction.
+This SQL sketches the logic, not a complete consumer. In real code, check the `INSERT` row count, apply the side effect only when a new row was inserted, commit the DB, and only then acknowledge JMS. If the side effect calls an external API or transfers money, you also need an idempotency key supported by that target system; a local DB unique constraint cannot control external non-transactional side effects.
 
-### 7.4. Chọn retry policy theo loại lỗi
+### 7.4. Choosing retry policy by error type
 
-| Loại kết quả | Quyết định | Vì sao |
+| Outcome type | Decision | Why |
 |---|---|---|
-| Sai payload/validation trước send | `REJECTED`, sửa dữ liệu | Lặp vô hạn không sửa được lỗi |
-| Không kết nối được broker trước khi gửi | Retry có backoff và giới hạn | Chưa có message của lần gọi, nhưng cần tránh bão kết nối |
-| `IN_DOUBT` do mất ACK hoặc timeout | Retry **cùng eventId** hoặc đối soát trước | Không bỏ sót sự kiện, tránh side effect trùng |
-| Broker hết tài nguyên/flow control | Backoff, giới hạn concurrency; cảnh báo capacity | Retry nóng làm tình trạng đầy nặng thêm |
-| Broker xác nhận gửi thành công | `SENT`, không tự retry | Phần consumer xử lý có vòng đời riêng |
-| Không đủ quyền `send` | Dừng retry và xử lý cấu hình/quyền | Retry không khắc phục authorization |
+| Invalid payload/validation before send | `REJECTED`, fix data | Infinite retries cannot fix bad data |
+| Cannot connect to broker before sending | Retry with backoff and cap | No message sent by this attempt, yet avoid connection storms |
+| `IN_DOUBT` due to lost ACK or timeout | Retry **same `eventId`** or reconcile first | Do not drop events, prevent duplicate side effects |
+| Broker out of resources/flow control | Backoff, bound concurrency; alert on capacity | Tight retries worsen fullness |
+| Broker confirms send succeeded | `SENT`, do not auto-retry | Consumer processing has its own lifecycle |
+| Insufficient `send` permissions | Stop retrying and fix config/permissions | Retrying does not fix authorization |
 
-Đặt **exponential backoff + jitter**, giới hạn tổng số lần hoặc tổng thời gian retry, và có hàng đợi/sổ theo dõi bản ghi cần xử lý thủ công. Retry vô hạn với `eventId` mới vừa tăng tải vừa làm trùng nghiệp vụ. Cần monitoring riêng cho số sự kiện `IN_DOUBT` theo thời gian.
+Configure **exponential backoff + jitter**, cap total attempts or total retry duration, and maintain a dead-letter/manual review table for stuck records. Unbounded retries with new `eventId`s both overload the system and duplicate business operations. Monitor `IN_DOUBT` event counts over time separately.
 
-## 8. Bài thực hành: chứng minh vì sao timeout có thể là “đã gửi”
+## 8. Hands-on lab: proving why a timeout can mean "already sent"
 
-### 8.1. Chuẩn bị
+### 8.1. Preparation
 
-- Broker Classic hoặc Artemis **riêng cho lab**, queue durable `orders.intake`, bật persistent storage và tạo tài khoản có quyền gửi/đọc.
-- Producer `SendOnce` ở mục 6, một consumer đơn giản in `eventId`, `JMSMessageID` và thời điểm nhận (không làm side effect thật).
-- Đường mạng có proxy có thể **cắt kết nối từ client đến broker** (ví dụ Toxiproxy hoặc firewall lab) và một cách quan sát queue qua JMX/management UI.
-- Dùng **một eventId cố định** `lab-send-001` và body cố định `order-created` qua các lần retry. Trong bài test nhiều kịch bản, dùng eventId khác nhau cho từng kịch bản để dữ liệu không lẫn nhau.
+- A **lab-only** Classic or Artemis broker, durable queue `orders.intake`, persistent storage enabled, and an account with send/read permissions.
+- Producer `SendOnce` from Section 6, and a simple consumer printing `eventId`, `JMSMessageID`, and receive timestamp (with no real side effects).
+- A network path with a proxy capable of **cutting client-to-broker connections** (e.g., Toxiproxy or a lab firewall) plus a way to inspect the queue via JMX/management UI.
+- Use **one fixed `eventId`** `lab-send-001` and a fixed body `order-created` across retries. When testing multiple scenarios, use a distinct `eventId` per scenario so results do not mix.
 
-### 8.2. Các lần chạy
+### 8.2. Test runs
 
-| Bài thử | Thời điểm can thiệp | Quan sát producer | Quan sát broker/consumer |
+| Test | Intervention timing | Producer observation | Broker/consumer observation |
 |---|---|---|---|
-| A. Bình thường | Không cắt kết nối | `SEND_CONFIRMED` | Message có `eventId` tương ứng |
-| B. Mất kết nối **trước send** | Ngắt broker trước khi tạo connection | Lỗi tạo context/kết nối | Không có message của lần chạy này |
-| C. Đứt mạng **trong khi send** | Dùng proxy cắt kết nối trong cửa sổ gửi/ACK | Có thể `SendInDoubt` | **Có thể 0 hoặc 1 message**; kết quả phụ thuộc thời điểm cắt |
-| D. Đứt sau broker đã nhận nhưng trước ACK đến client | Fault injection chặn đường trả ACK trong lab | Có thể timeout/`SendInDoubt` | Có thể tìm thấy message dù producer báo timeout |
-| E. Retry cùng `eventId` | Gửi lại message từ lần C/D | Có thể `SEND_CONFIRMED` | Artemis dedup có thể giữ 1 bản; Classic có thể có 2 bản, consumer phải dedup |
-| F. Broker backpressure | Giảm giới hạn lab, dừng consumer, làm đầy address | Send bị chậm hoặc timeout | Có `BLOCK`/usage metrics; không kết luận do đứt mạng |
+| A. Normal | Do not cut connection | `SEND_CONFIRMED` | Message with matching `eventId` |
+| B. Disconnect **before send** | Stop broker before creating context | Context/connection creation error | No message from this run |
+| C. Network drop **during send** | Use proxy to cut connection during send/ACK window | May throw `SendInDoubt` | **May be 0 or 1 message**; depends on exact cut timing |
+| D. Drop after broker received, before ACK reaches client | Fault injection blocks ACK return path in lab | May time out/`SendInDoubt` | Message may be found even though producer timed out |
+| E. Retry same `eventId` | Resend message from run C/D | May see `SEND_CONFIRMED` | Artemis dedup may keep 1 copy; Classic may have 2 copies, consumer must dedup |
+| F. Broker backpressure | Lower lab limits, stop consumer, fill address | Send slows down or times out | `BLOCK`/usage metrics appear; do not blame network drop |
 
-**Thực tế:** tạo đúng cửa sổ “broker đã lưu nhưng reply chưa về” rất khó bằng một lệnh `docker stop` đơn giản. Broker có thể chưa nhận request, đã nhận nhưng chưa ghi journal, hoặc đã xử lý và gửi reply. Dùng proxy/chaos tool để điều khiển lưu lượng, đối chiếu log và queue status, rồi chấp nhận cả hai kết quả hợp lệ ở bài thử C. **Không viết một assertion giả định cứ timeout là message không tồn tại.**
+**In practice:** hitting the exact window where "broker saved it, reply never returned" is hard with a blunt `docker stop`. The broker may not have received the request, received it without flushing to the journal, or processed it and sent a reply. Use a proxy/chaos tool to control traffic, correlate logs and queue status, and accept either valid outcome in Test C. **Never write an assertion assuming every timeout means the message does not exist.**
 
-### 8.3. Kết quả cần ghi
+### 8.3. Results to record
 
 ```text
 eventId:
@@ -415,41 +415,41 @@ Artemis duplicate-detection cache enabled?:
 retry count, final business outcome:
 ```
 
-Nếu consumer đã ack message, `QueueSize=0` **không chứng minh broker chưa từng nhận nó**; hãy dùng log, eventId ở consumer và dữ liệu quan sát enqueue để đối soát. `EnqueueCount` cũng có thể reset khi restart, vì vậy mỗi phép đo cần timestamp và broker instance cụ thể.
+If a consumer already acked the message, `QueueSize=0` **does not prove the broker never received it**; correlate logs, consumer `eventId` records, and enqueue counters. `EnqueueCount` can also reset on restart, so pair every measurement with timestamps and the exact broker instance.
 
-## 9. Những cách xử lý sai cần tránh
+## 9. Anti-patterns to avoid
 
-1. **`catch (JMSException) { producer.send(message); }` ngay lập tức** — không giữ ID ổn định, không backoff, không xét khả năng message đã nhận.
-2. **Mỗi lần thử tạo `eventId` mới** — biến retry thành các sự kiện khác nhau, vô hiệu hóa dedup theo khóa nghiệp vụ.
-3. **Coi timeout là broker rollback** — timeout không ra lệnh thu hồi message; với transaction in-doubt có thể đã commit.
-4. **Lấy `JMSMessageID` làm khóa idempotency** — giá trị này là định danh của JMS send, không ổn định qua lần tạo message mới.
-5. **Dùng `Future.get(timeout)` rồi coi tác vụ bị hủy** — timeout của thread gọi không bảo đảm ngắt được lệnh `send`; socket/producer vẫn có thể hoạt động. Không dùng việc interrupt thread làm cơ chế rollback JMS.
-6. **Bật async send chỉ để hết timeout** — có thể làm `send` return nhanh nhưng yếu đi bằng chứng broker nhận; lỗi có thể xuất hiện ở callback hoặc log.
-7. **Chuyển `address-full-policy` sang `DROP` hoặc tắt flow control để tránh chờ** — đổi sự chậm thành mất message, trái mục tiêu tin cậy.
-8. **Đánh dấu outbox `SENT` ngay trước send** — tiến trình chết giữa hai bước sẽ khiến sự kiện không còn cơ hội gửi.
+1. **Immediate `catch (JMSException) { producer.send(message); }`** — no stable ID, no backoff, ignores possibility of prior receipt.
+2. **Generating a new `eventId` on each attempt** — turns retries into distinct events, defeating business-key deduplication.
+3. **Treating a timeout as a broker rollback** — timeouts do not issue message cancellations; in-doubt transactions may have committed.
+4. **Using `JMSMessageID` as an idempotency key** — it identifies a JMS send, not stable across newly constructed messages.
+5. **Using `Future.get(timeout)` and assuming the work was canceled** — calling-thread timeout does not guarantee interrupting `send`; socket/producer work may continue. Never use thread interruption as a JMS rollback mechanism.
+6. **Enabling async sends just to stop timeouts** — makes `send` return faster while weakening broker-receipt evidence; failures surface later in callbacks or logs.
+7. **Switching `address-full-policy` to `DROP` or disabling flow control to avoid waiting** — trades latency for message loss, violating reliability goals.
+8. **Marking an outbox row `SENT` right before send** — crashing between the two steps leaves the event permanently unsent.
 
-## 10. Checklist vận hành cho một producer đáng tin cậy
+## 10. Operational checklist for a reliable producer
 
-| Câu kiểm tra | Điều kiện đạt |
+| Check | Passing criterion |
 |---|---|
-| Một sự kiện có ID nghiệp vụ bất biến? | `eventId` được lưu trước khi gửi và dùng lại qua mọi retry |
-| Biết chính xác mức xác nhận? | Chỉ đánh dấu thành công sau sync ACK/callback thành công hoặc `commit` thành công |
-| Timeout có được phân lớp? | Phân biệt connect/reconnect, send ACK, broker flow control và transaction |
-| Lỗi mất kết nối có trạng thái thứ ba? | Ghi nhận `IN_DOUBT`; không tự tuyên bố thất bại chắc chắn |
-| Retry có kỷ luật? | Backoff + jitter + giới hạn + cùng ID; không gây bão broker |
-| Có cơ chế chống trùng? | Artemis duplicate ID trong giới hạn cache **và/hoặc** idempotent consumer |
-| Đã thử fault injection đúng lúc? | Có bài thử mất ACK trả về, thấy timeout có thể đi cùng message đã tồn tại |
-| Quan sát được vấn đề production? | Metrics timeout/in-doubt/retry, broker flow control và số lần xử lý mỗi `eventId` |
+| Does each event have an immutable business ID? | `eventId` is persisted before sending and reused across all retries |
+| Is the confirmation level explicit? | Marked successful only after sync ACK/successful callback or successful `commit` |
+| Are timeouts layered cleanly? | Connect/reconnect, send ACK, broker flow control, and transactions distinguished |
+| Do disconnect errors have a third state? | `IN_DOUBT` recorded; never assume guaranteed failure |
+| Are retries disciplined? | Backoff + jitter + cap + same ID; no broker storms |
+| Is deduplication present? | Artemis duplicate ID within cache limits **and/or** idempotent consumer |
+| Was timed fault injection tested? | Test losing return ACK, confirming timeout can coexist with stored messages |
+| Are production issues observable? | Metrics for timeouts/in-doubt/retries, broker flow control, and processing count per `eventId` |
 
-Khi producer mất kết nối giữa lệnh gửi và phản hồi, **không có cách tổng quát để suy ra kết quả chỉ từ exception**. Thiết kế đúng là giữ trạng thái in-doubt, gắn định danh ổn định cho sự kiện, retry có kiểm soát và bảo đảm consumer xử lý idempotent. Các tham số timeout giúp hệ thống **không chờ vô hạn**, còn khả năng tránh mất/trùng phụ thuộc vào cơ chế xác nhận và xử lý nghiệp vụ sau timeout.
+When a producer loses connectivity between sending and receiving a reply, **there is no general way to deduce the outcome from the exception alone**. The right design preserves an in-doubt state, attaches a stable identifier to each event, retries in a controlled manner, and ensures idempotent consumer processing. Timeouts keep the system from **waiting forever**, while preventing loss and duplicates relies on confirmation mechanics and post-timeout business handling.
 
-## Tài liệu chính thức
+## Official documentation
 
-1. [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): send errors và kết quả có thể không xác định; `CompletionListener`.
-2. [ActiveMQ Classic — Failover Transport Reference](https://activemq.apache.org/components/classic/documentation/failover-transport-reference): `timeout`, reconnect và in-doubt commit.
-3. [ActiveMQ Classic — Async Sends](https://activemq.apache.org/components/classic/documentation/async-sends): xác nhận gửi persistent và tác động của `useAsyncSend`.
-4. [ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): `sendFailIfNoSpaceAfterTimeout`, giới hạn broker và producer bị chặn.
-5. [Apache Artemis — Guarantees of Sends and Commits](https://artemis.apache.org/components/artemis/documentation/latest/send-guarantees.html): `blockOnDurableSend`, journal sync và xác nhận gửi.
-6. [Apache Artemis — Core Client Failover](https://artemis.apache.org/components/artemis/documentation/latest/client-failover.html): reconnect, `confirmationWindowSize` và failover.
-7. [Apache Artemis — Duplicate Message Detection](https://artemis.apache.org/components/artemis/documentation/latest/duplicate-detection.html): `_AMQ_DUPL_ID`, cache theo address và giới hạn chống trùng.
-8. [Apache Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): `address-full-policy` và flow control.
+1. [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): send errors and indeterminate outcomes; `CompletionListener`.
+2. [ActiveMQ Classic — Failover Transport Reference](https://activemq.apache.org/components/classic/documentation/failover-transport-reference): `timeout`, reconnect, and in-doubt commits.
+3. [ActiveMQ Classic — Async Sends](https://activemq.apache.org/components/classic/documentation/async-sends): persistent send confirmation and impact of `useAsyncSend`.
+4. [ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): `sendFailIfNoSpaceAfterTimeout`, broker limits, and blocked producers.
+5. [Apache Artemis — Guarantees of Sends and Commits](https://artemis.apache.org/components/artemis/documentation/latest/send-guarantees.html): `blockOnDurableSend`, journal sync, and send confirmation.
+6. [Apache Artemis — Core Client Failover](https://artemis.apache.org/components/artemis/documentation/latest/client-failover.html): reconnect, `confirmationWindowSize`, and failover.
+7. [Apache Artemis — Duplicate Message Detection](https://artemis.apache.org/components/artemis/documentation/latest/duplicate-detection.html): `_AMQ_DUPL_ID`, per-address cache, and deduplication limits.
+8. [Apache Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): `address-full-policy` and flow control.

@@ -1,8 +1,8 @@
-# Cookie phiên, cookie tồn tại lâu dài, Max-Age và Expires
+# Session Cookies, Persistent Cookies, Max-Age, and Expires
 
-**Cookie phiên (*session cookie*)** và **cookie tồn tại lâu dài (*persistent cookie*)** khác nhau ở **thời hạn lưu trữ mà user agent áp dụng**, không phải ở việc cookie có dùng để đăng nhập hay không. Một cookie không có `Max-Age` hoặc `Expires` hữu hiệu được xem là cookie phiên, có vòng đời gắn với *browsing session* theo chính sách trình duyệt. Cookie có thời hạn hữu hiệu từ `Max-Age` hoặc `Expires` là cookie tồn tại lâu dài, nhưng vẫn có thể bị xóa trước hạn.
+**Session cookies** and **persistent cookies** differ in **the storage lifetime applied by the user agent**, not in whether a cookie is used for login. A cookie without a valid `Max-Age` or `Expires` is treated as a session cookie, whose lifecycle is tied to the *browsing session* per browser policy. A cookie with a valid lifetime from `Max-Age` or `Expires` is a persistent cookie, yet can still be deleted ahead of schedule.
 
-Ví dụ response từ `https://app.example.com`:
+Example response from `https://app.example.com`:
 
 ```http
 HTTP/1.1 200 OK
@@ -13,24 +13,24 @@ Cache-Control: private, no-store
 
 ```
 
-`theme` và `__Host-sid` ở ví dụ là **session cookies** vì không có Max-Age/Expires; `locale` yêu cầu tồn tại **2.592.000 giây, khoảng 30 ngày**. Tuy nhiên, **session cookie không chắc bị xóa khi đóng một tab**, và **persistent cookie không tự bảo đảm phiên đăng nhập sống đến ngày hết hạn**. Server có thể thu hồi SID hoặc áp dụng timeout riêng.
+`theme` and `__Host-sid` in this example are **session cookies** because they lack Max-Age/Expires; `locale` requests persisting for **2,592,000 seconds, roughly 30 days**. However, **a session cookie is not guaranteed to be deleted when closing a tab**, and **a persistent cookie does not guarantee a login session stays alive until its expiration date**. The server can revoke the SID or enforce its own timeouts.
 
-Bài thuộc chương **Cookie và trạng thái** trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Theo phạm vi module, bài đặt lifetime cookie trong hành trình HTTP request–response: URL, method, status code, headers, body, phiên bản giao thức, kết nối; từ đó phân tích cache, redirect, content negotiation và lỗi truyền tải.
+This lesson belongs to the **Cookies and State** chapter in the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. Following the module scope, the lesson places cookie lifetime within the HTTP request–response journey—URL, method, status code, headers, body, protocol versions, and connections—and from there analyzes caching, redirects, content negotiation, and transport errors.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện session cookie và persistent cookie trong `Set-Cookie`.
-2. Tính `Max-Age` đúng đơn vị **giây**, khác `Expires` là mốc tuyệt đối GMT.
-3. Giải thích **Max-Age ưu tiên Expires** khi cả hai hợp lệ, kể cả khi mâu thuẫn.
-4. Hiểu cookie bị xóa sớm, browser session restore, clock skew và expiry sau restart.
-5. Xóa, làm mới cookie với đúng tên, Domain, Path, prefix và partition scope khi có.
-6. Phân biệt cookie TTL với session idle/absolute timeout, token expiry và logout.
-7. Chẩn đoán lỗi expiry trong browser, cURL, Java HTTP client và server.
-8. Không dùng sự tồn tại cookie như bằng chứng caller còn quyền.
+1. Identify session cookies and persistent cookies in `Set-Cookie`.
+2. Calculate `Max-Age` in **seconds**, distinct from `Expires` as an absolute GMT timestamp.
+3. Explain **Max-Age taking precedence over Expires** when both are valid, even if they conflict.
+4. Understand early cookie deletion, browser session restore, clock skew, and post-restart expiration.
+5. Delete and refresh cookies with the right name, Domain, Path, prefix, and partition scope when present.
+6. Distinguish cookie TTL from session idle/absolute timeouts, token expiry, and logout.
+7. Diagnose expiry bugs in browsers, cURL, Java HTTP clients, and servers.
+8. Avoid using cookie existence as proof the caller still holds permissions.
 
-## 1. Hai đồng hồ độc lập: browser cookie và session server
+## 1. Two independent clocks: browser cookie and server session
 
-HTTP không tự định nghĩa một user session bắt buộc xuyên request. Browser có thể giữ cookie SID, còn backend giữ session state:
+HTTP does not automatically define a mandatory user session across requests. The browser can hold an SID cookie, while the backend holds session state:
 
 ```text
 Browser / Cookie jar
@@ -46,35 +46,35 @@ App server → Session store
              revoked=false
 ```
 
-Hai bộ đếm khác nhau:
+Two distinct timers:
 
-- **Cookie lifetime:** browser còn lưu và được phép gửi SID hay không.
-- **Server session lifetime:** backend còn công nhận SID, chưa hết hạn/thu hồi, có quyền truy cập resource hay không.
+- **Cookie lifetime:** whether the browser still stores and is allowed to send the SID.
+- **Server session lifetime:** whether the backend still recognizes the SID, it is unexpired/unrevoked, and the user has permission for the resource.
 
-| Tình trạng | Client gửi SID? | Backend có cấp quyền? |
+| Condition | Client Sends SID? | Does Backend Grant Access? |
 |---|---|---|
-| Cookie còn hạn, session hợp lệ | Có thể | Còn tùy authorization |
-| Cookie còn, session đã hết TTL | Có thể | Không |
-| Cookie còn, SID đã revoke | Có thể | Không |
-| Cookie bị xóa, session record còn | Thường không | Thiếu credential của phiên |
-| Cookie Path/Domain không khớp URL | Không gửi cookie đó | Thường cần credential khác |
-| Cookie còn, user thiếu quyền tài nguyên | Có thể | Không |
+| Cookie unexpired, session valid | Possibly | Still depends on authorization |
+| Cookie alive, session TTL expired | Possibly | No |
+| Cookie alive, SID revoked | Possibly | No |
+| Cookie deleted, session record remains | Typically no | Missing session credential |
+| Cookie Path/Domain mismatches URL | Does not send that cookie | Usually needs another credential |
+| Cookie alive, user lacks resource permission | Possibly | No |
 
-**TTL cookie khác TTL Redis/session database.** Một cookie còn 7 ngày không có nghĩa session server sẽ sống 7 ngày.
+**Cookie TTL differs from Redis/session database TTL.** A cookie valid for 7 days does not mean the server session lives 7 days.
 
-### 1.1. “Session” trong các ngữ cảnh khác nhau
+### 1.1. "Session" in different contexts
 
-| Tên gọi | Nghĩa | Có phụ thuộc Max-Age/Expires? |
+| Term | Meaning | Depends on Max-Age/Expires? |
 |---|---|---|
-| **Session cookie** | Cookie không có persistent expiry hữu hiệu | Có, đây là cách phân loại |
-| **Server-side authentication session** | Phiên xác thực gắn với một credential | Không trực tiếp; server tự quản TTL/expiry |
-| **TLS session** | Trạng thái bảo mật vận chuyển | Không |
-| **HTTP/2 connection/stream** | Trạng thái kết nối/truyền tải | Không |
-| **Checkout/business workflow** | Tiến trình nghiệp vụ lưu ở DB | Không trực tiếp |
+| **Session cookie** | Cookie without a valid persistent expiry | Yes, this is how it is classified |
+| **Server-side authentication session** | Authentication session tied to a credential | Not directly; server manages its own TTL/expiry |
+| **TLS session** | Transport security state | No |
+| **HTTP/2 connection/stream** | Connection/transport state | No |
+| **Checkout/business workflow** | Business process stored in DB | Not directly |
 
-Session cookie **không đồng nghĩa** session server, và TCP/TLS/QUIC connection **không là danh tính ứng dụng**.
+Session cookie **is not synonymous with** server session, and a TCP/TLS/QUIC connection **is not application identity**.
 
-## 2. Hai header: Set-Cookie tạo/chỉnh lifetime, Cookie chỉ gửi giá trị
+## 2. Two headers: Set-Cookie creates/updates lifetime, Cookie sends only values
 
 Response:
 
@@ -83,7 +83,7 @@ Set-Cookie: locale=vi; Path=/; Max-Age=3600; SameSite=Lax
 Set-Cookie: theme=dark; Path=/; Expires=Wed, 09 Jun 2027 10:18:14 GMT
 ```
 
-Request phù hợp về sau:
+Eligible subsequent request:
 
 ```http
 GET /settings HTTP/1.1
@@ -92,134 +92,134 @@ Cookie: locale=vi; theme=dark
 
 ```
 
-| Khía cạnh | `Set-Cookie` response | `Cookie` request |
+| Aspect | `Set-Cookie` response | `Cookie` request |
 |---|---|---|
-| Hướng | Server → client | Client → server |
-| Cấu trúc | Một cookie-pair và attributes | Nhiều cookie-pairs phù hợp |
-| Có `Max-Age`/`Expires`? | Có thể có | **Không** gửi lại như attributes |
-| Có `Path`/`Domain`? | Có thể có | **Không** gửi lại |
-| Tác dụng lifetime | Lưu, cập nhật, xóa cookie | Không tự làm mới cookie |
-| Có chứng minh login hợp lệ? | Không | Không; server phải xác minh |
+| Direction | Server → client | Client → server |
+| Structure | One cookie-pair and attributes | Multiple eligible cookie-pairs |
+| Has `Max-Age`/`Expires`? | May have them | **Not** sent back as attributes |
+| Has `Path`/`Domain`? | May have them | **Not** sent back |
+| Lifetime effect | Store, update, delete cookie | Does not auto-renew cookie |
+| Proves valid login? | No | No; server must verify |
 
-Browser dùng `Max-Age` và `Expires` để quyết định **có còn gửi cookie không**, nhưng request không mang thời hạn. Server không thể đọc `Cookie: locale=vi` rồi suy ra cookie được đặt hôm qua hay 10 giây trước.
+The browser uses `Max-Age` and `Expires` to decide **whether to keep sending a cookie**, yet requests carry no expiration metadata. The server cannot read `Cookie: locale=vi` and deduce whether the cookie was set yesterday or 10 seconds ago.
 
-### 2.1. Nhiều cookie phải là nhiều Set-Cookie fields
+### 2.1. Multiple cookies require multiple Set-Cookie fields
 
 ```http
 Set-Cookie: sid=opaque-id; Path=/; Secure; HttpOnly
 Set-Cookie: locale=vi; Path=/; Max-Age=3600
 ```
 
-Không gộp các `Set-Cookie` bằng dấu phẩy. Cú pháp `Expires=Wed, 09 Jun 2027 10:18:14 GMT` tự chứa dấu phẩy, nên `Set-Cookie` khác các HTTP list-valued headers thông thường.
+Never fold `Set-Cookie` headers with commas. The syntax `Expires=Wed, 09 Jun 2027 10:18:14 GMT` itself contains commas, making `Set-Cookie` distinct from ordinary comma-separated HTTP list headers.
 
-### 2.2. Cookie name/value không là metadata expiry
+### 2.2. Cookie name/value is not expiry metadata
 
-Nếu request mang:
+If a request carries:
 
 ```http
 Cookie: expiresAt=2099-01-01
 ```
 
-đó chỉ là một giá trị do client gửi, **không phải thuộc tính Expires** và không xác minh được server session. Tránh dùng cookie plaintext `role=admin` hoặc `loginUntil=...` để quyết định authorization.
+that is merely a client-sent value, **not an Expires attribute**, and cannot authenticate a server session. Avoid using plaintext cookies like `role=admin` or `loginUntil=...` to make authorization decisions.
 
-## 3. Session cookie: không có expiry hữu hiệu
+## 3. Session cookies: no valid persistent expiry
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: theme=dark; Path=/; SameSite=Lax
 ```
 
-Không có `Max-Age` hoặc `Expires`, cookie được xử lý theo vòng đời browsing session của user agent. **Không có TTL mặc định 30 phút được HTTP quy định**, cũng không có yêu cầu “đóng một tab là cookie biến mất”.
+Without `Max-Age` or `Expires`, the cookie follows the user agent's browsing-session lifecycle. **HTTP does not mandate a default 30-minute TTL**, nor is there any rule that "closing one tab makes the cookie vanish."
 
-Session cookie có thể được đặt cho SID:
+A session cookie can be set for an SID:
 
 ```http
 Set-Cookie: __Host-sid=unguessable-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Đây vẫn là session cookie về mặt **lưu trữ trình duyệt**, dù backend có thể áp dụng idle timeout 20 phút hoặc absolute timeout 8 giờ.
+This remains a session cookie in terms of **browser storage**, even though the backend may enforce a 20-minute idle timeout or an 8-hour absolute timeout.
 
-### 3.1. Browser đóng, crash và session restore
+### 3.1. Browser closing, crashes, and session restore
 
-Browser có thể có tùy chọn khôi phục cửa sổ/tabs sau restart hoặc crash. Một số trình duyệt **khôi phục cả session cookies** nhằm tiếp tục browsing session. Vậy nên:
+Browsers often provide an option to restore windows/tabs after restarts or crashes. Some browsers **restore session cookies too** to resume the browsing session. Thus:
 
-- Đóng tab không cam kết xóa cookie.
-- Đóng toàn bộ browser cũng không phải bảo đảm xóa SID ngay trong mọi cấu hình.
-- Người dùng có thể xóa cookie trước khi browser định xóa.
-- Private/incognito contexts có chính sách lưu trữ và kết thúc riêng.
+- Closing a tab does not guarantee deleting the cookie.
+- Closing the entire browser does not guarantee immediate SID deletion under every configuration.
+- Users may clear cookies before the browser would remove them.
+- Private/incognito contexts have their own storage and termination policies.
 
-**Không dùng session cookie làm cơ chế logout duy nhất hoặc security timeout duy nhất.** Server phải kiểm tra SID expiry/revocation độc lập.
+**Never rely on session cookies as your sole logout mechanism or sole security timeout.** The server must check SID expiry/revocation independently.
 
-### 3.2. Session cookie không tự an toàn hơn
+### 3.2. Session cookies are not automatically safer
 
-`Session cookie` là phân loại lifetime, không phải thuộc tính bảo mật. Không có `Secure` thì cookie có thể bị gửi qua HTTP không bảo mật; không có `HttpOnly` thì JavaScript ở origin có thể đọc khi đủ điều kiện. Với SID, cần thiết kế security riêng.
+`Session cookie` is a lifetime classification, not a security attribute. Without `Secure`, the cookie can go over insecure HTTP; without `HttpOnly`, origin JavaScript can read it when eligible. SIDs require dedicated security design.
 
-## 4. Persistent cookie: thời hạn hữu hiệu không phải bảo đảm sống mãi
+## 4. Persistent cookies: a valid expiry is no guarantee of living forever
 
-Hai cách tạo:
+Two ways to create one:
 
 ```http
 Set-Cookie: locale=vi; Path=/; Max-Age=2592000; SameSite=Lax
 Set-Cookie: theme=dark; Path=/; Expires=Wed, 09 Jun 2027 10:18:14 GMT
 ```
 
-- `locale` có thời hạn tương đối khoảng **30 ngày** từ lúc xử lý Set-Cookie.
-- `theme` có hạn theo một **thời điểm tuyệt đối**.
+- `locale` has a relative lifetime of roughly **30 days** from when Set-Cookie is processed.
+- `theme` expires at an **absolute timestamp**.
 
-Persistent cookie có thể bị xóa **sớm hơn** vì: người dùng xóa site data, browser profile/private mode, chính sách chống theo dõi, giới hạn số lượng/kích thước cookies, cài đặt bảo mật, cookie được set lại hoặc xóa, cookie jar bị thu hồi và các rule của user agent.
+Persistent cookies can be deleted **sooner** due to: users clearing site data, browser profiles/private mode, anti-tracking policies, cookie count/size limits, security settings, re-setting or deleting the cookie, cookie jar eviction, and user agent rules.
 
-**Persistent cookie không đồng nghĩa “Remember me” hay một đăng nhập dài hạn.** Một cookie `theme=dark` có thể kéo dài nhiều tháng mà hoàn toàn không xác thực user. Một SID persistent có thể bị backend revoke ngay.
+**A persistent cookie is not synonymous with "Remember me" or a long-lived login.** A `theme=dark` cookie can persist for months without authenticating any user. A persistent SID can be revoked immediately by the backend.
 
-## 5. Max-Age: thời hạn tương đối với đơn vị giây
+## 5. Max-Age: relative lifetime in seconds
 
-Cú pháp:
+Syntax:
 
 ```http
 Set-Cookie: name=value; Path=/; Max-Age=<seconds>
 ```
 
-Các ví dụ:
+Examples:
 
-| Max-Age | Thời gian yêu cầu |
+| Max-Age | Requested Duration |
 |---|---|
-| `10` | Khoảng 10 giây |
-| `30` | Khoảng 30 giây |
-| `60` | Khoảng 1 phút |
-| `1800` | Khoảng 30 phút |
-| `3600` | Khoảng 1 giờ |
-| `86400` | Khoảng 1 ngày |
-| `604800` | Khoảng 7 ngày |
-| `2592000` | Khoảng 30 ngày |
-| `31536000` | Khoảng 365 ngày, không phải chính xác “một năm lịch” |
-| `0` | Hết hạn ngay; thường dùng xóa cookie |
-| `-1` | Hết hạn ngay theo quy tắc |
+| `10` | Roughly 10 seconds |
+| `30` | Roughly 30 seconds |
+| `60` | Roughly 1 minute |
+| `1800` | Roughly 30 minutes |
+| `3600` | Roughly 1 hour |
+| `86400` | Roughly 1 day |
+| `604800` | Roughly 7 days |
+| `2592000` | Roughly 30 days |
+| `31536000` | Roughly 365 days, not strictly "one calendar year" |
+| `0` | Expires immediately; commonly used to delete cookies |
+| `-1` | Expires immediately per rules |
 
-### 5.1. Max-Age là giây, không phải milliseconds
+### 5.1. Max-Age is in seconds, not milliseconds
 
-Sai nếu muốn 30 giây:
+Wrong if intending 30 seconds:
 
 ```http
 Set-Cookie: challenge=1; Max-Age=30000
 ```
 
-`30000` là **30.000 giây**, khoảng 8 giờ 20 phút. Đúng:
+`30000` is **30,000 seconds**, about 8 hours and 20 minutes. Correct:
 
 ```http
 Set-Cookie: challenge=1; Path=/; Max-Age=30
 ```
 
-JavaScript `Date.now()` tính milliseconds, nhưng `Max-Age` là seconds. Đừng copy phép tính từ JS mà không đổi đơn vị.
+JavaScript `Date.now()` uses milliseconds, whereas `Max-Age` uses seconds. Never copy calculations from JS without converting units.
 
-### 5.2. GET request không tự kéo dài Max-Age
+### 5.2. GET requests do not automatically extend Max-Age
 
-Ví dụ 10:00 browser nhận:
+For example, at 10:00 the browser receives:
 
 ```http
 Set-Cookie: locale=vi; Path=/; Max-Age=600
 ```
 
-Cookie yêu cầu hết hạn khoảng **10:10**. Nếu người dùng gửi GET vào 10:05:
+The cookie asks to expire around **10:10**. If the user sends GET at 10:05:
 
 ```http
 GET /help HTTP/1.1
@@ -228,9 +228,9 @@ Cookie: locale=vi
 
 ```
 
-cookie **không tự được gia hạn** đến 10:15. Server muốn refresh cookie thì phải trả một `Set-Cookie` mới.
+the cookie **is not automatically extended** to 10:15. If the server wants to refresh the cookie, it must return a new `Set-Cookie`.
 
-### 5.3. Refresh có thể gia hạn lifetime
+### 5.3. Refreshing can extend lifetime
 
 ```http
 HTTP/1.1 200 OK
@@ -238,25 +238,25 @@ Set-Cookie: locale=vi; Path=/; Max-Age=600
 
 ```
 
-Nếu response này được browser chấp nhận cập nhật cookie hiện có, thời hạn được tính lại. Không có chuẩn yêu cầu mọi response tự refresh. Việc “sliding cookie” là một chính sách ứng dụng riêng, có thể tạo overhead và thay đổi cache behavior.
+If the browser accepts this response to update the existing cookie, the deadline is recalculated. No standard requires every response to auto-refresh. "Sliding cookies" are an application policy that adds overhead and affects caching behavior.
 
-### 5.4. Giá trị âm, 0 và giá trị không hợp lệ
+### 5.4. Negative values, 0, and invalid values
 
-`Max-Age=0` hoặc số âm thể hiện hết hạn ngay. `Max-Age=1.5` không phải số nguyên hợp lệ; trình duyệt có thể bỏ qua thuộc tính sai, dùng Expires hợp lệ nếu có, hoặc xử lý cookie như session nếu không có expiry khác.
+`Max-Age=0` or negative integers indicate immediate expiration. `Max-Age=1.5` is not a valid integer; browsers may ignore the malformed attribute, fall back to a valid Expires if present, or treat the cookie as a session cookie if no other expiry exists.
 
-Không dựa vào các giá trị cực lớn, overflow, dấu hoặc khoảng trắng bất thường để bảo đảm cookie tồn tại trong nhiều thập kỷ. User agent có thể giới hạn lifetime.
+Do not rely on huge numbers, overflow, signs, or odd whitespace to keep a cookie alive for decades. User agents may cap lifetimes.
 
-## 6. Expires: thời điểm tuyệt đối
+## 6. Expires: absolute timestamp
 
 ```http
 Set-Cookie: theme=dark; Path=/; Expires=Wed, 09 Jun 2027 10:18:14 GMT
 ```
 
-`Expires` thể hiện một mốc thời gian theo định dạng ngày cookie/HTTP tương thích, thường viết GMT. Nó **không biểu diễn khoảng giây**. Khi đến hoặc quá mốc đó, cookie không nên còn được chọn gửi.
+`Expires` specifies a point in time in compatible HTTP/cookie date format, normally written in GMT. It **does not represent a span of seconds**. Once that timestamp is reached or passed, the cookie should no longer be selected for sending.
 
-### 6.1. Đồng hồ server và client không giống nhau
+### 6.1. Server and client clocks differ
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -265,153 +265,153 @@ Set-Cookie: theme=dark; Path=/; Expires=Wed, 09 Jun 2027 11:00:00 GMT
 
 ```
 
-Server muốn cookie hết hạn sau khoảng 1 giờ theo đồng hồ của mình. Tuy nhiên, client có thể có clock skew. Một số browser sử dụng `Date` để bù sai lệch khi tính expiry, nhưng **đây không phải bảo đảm mọi user agent/HTTP library xử lý giống nhau**. Khi cần thể hiện một duration, `Max-Age` thường rõ hơn.
+The server intends the cookie to expire roughly 1 hour later by its clock. However, clients may have clock skew. Some browsers use `Date` to compensate when computing expiry, yet **this is not guaranteed across all user agents/HTTP libraries**. When expressing a duration, `Max-Age` is usually clearer.
 
-### 6.2. Expires trong quá khứ
+### 6.2. Expires in the past
 
 ```http
 Set-Cookie: theme=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT
 ```
 
-Yêu cầu xóa cookie có cùng scope. Với trình duyệt hỗ trợ, `Max-Age=0` thường dễ dùng hơn. Có thể kết hợp với Expires trong quá khứ để hỗ trợ một số client cũ.
+Requests deleting a cookie with the matching scope. For modern browsers, `Max-Age=0` is typically cleaner. It can be combined with a past Expires to support certain legacy clients.
 
-### 6.3. Expires dùng GMT, không phải timezone trên UI
+### 6.3. Expires uses GMT, not UI timezone
 
-Dù người dùng ở Việt Nam hoặc múi giờ khác, mốc `Expires` vẫn được biểu diễn theo GMT/UTC. Không tự thay ký hiệu `GMT` thành timezone địa phương khi phát header.
+Even if the user is in Vietnam or another time zone, the `Expires` timestamp is expressed in GMT/UTC. Never replace `GMT` with a local time zone label when emitting the header.
 
-### 6.4. Date header khác Expires
+### 6.4. The Date header differs from Expires
 
-`Date` là timestamp của HTTP message; `Expires` trong `Set-Cookie` là expiry của cookie; **`Expires` response header độc lập** lại liên quan cache freshness HTTP ở những điều kiện nhất định. Ba ý nghĩa không được trộn lẫn.
+`Date` is the HTTP message timestamp; `Expires` inside `Set-Cookie` is the cookie's expiry; an **independent `Expires` response header** relates to HTTP cache freshness under certain conditions. Never mix up the three meanings.
 
-## 7. Khi có Max-Age và Expires: ưu tiên Max-Age
+## 7. When both Max-Age and Expires are present: Max-Age wins
 
 ```http
 Set-Cookie: locale=vi; Path=/; Max-Age=3600; Expires=Wed, 09 Jun 2027 10:18:14 GMT
 ```
 
-Khi `Max-Age` **hợp lệ**, browser áp dụng thời hạn theo Max-Age. `Expires` không được cộng thêm hay chọn làm mốc xa hơn.
+When `Max-Age` is **valid**, the browser applies lifetime using Max-Age. `Expires` is neither added onto it nor picked as a later date.
 
-| Thuộc tính trong một Set-Cookie | Kết quả dự kiến |
+| Attributes in One Set-Cookie | Expected Outcome |
 |---|---|
-| `Max-Age=3600; Expires=Wed, 09 Jun 2027 10:18:14 GMT` | Khoảng 1 giờ |
-| `Max-Age=0; Expires=Wed, 09 Jun 2027 10:18:14 GMT` | Xóa ngay, dù Expires ở tương lai |
-| `Max-Age=120; Expires=Thu, 01 Jan 1970 00:00:00 GMT` | Khoảng 120 giây |
-| Chỉ `Expires=Wed, 09 Jun 2027 10:18:14 GMT` | Đến mốc tuyệt đối |
-| Không có thuộc tính expiry hữu hiệu | Session cookie |
+| `Max-Age=3600; Expires=Wed, 09 Jun 2027 10:18:14 GMT` | Roughly 1 hour |
+| `Max-Age=0; Expires=Wed, 09 Jun 2027 10:18:14 GMT` | Deleted immediately, even though Expires is in the future |
+| `Max-Age=120; Expires=Thu, 01 Jan 1970 00:00:00 GMT` | Roughly 120 seconds |
+| Only `Expires=Wed, 09 Jun 2027 10:18:14 GMT` | Until the absolute timestamp |
+| No valid expiry attribute | Session cookie |
 
-### 7.1. Khi nào gửi cả hai?
+### 7.1. When should both be sent?
 
-Server có thể phát `Max-Age` cùng `Expires` cho mục tiêu tương thích với các client cũ. Nên làm hai giá trị **nhất quán với cùng ý định** và kiểm thử client sử dụng. **Không dùng Expires để “ghi đè” Max-Age hợp lệ**.
+A server can emit `Max-Age` alongside `Expires` for compatibility with older clients. Keep both values **consistent with the same intent** and test target clients. **Never use Expires to "override" a valid Max-Age.**
 
-### 7.2. Không tính thành Max-Age cộng Expires
+### 7.2. Do not calculate as Max-Age plus Expires
 
-`Max-Age=3600; Expires=...` không có nghĩa “đến ngày Expires rồi cộng thêm 1 giờ”, cũng không có nghĩa browser chọn giá trị lớn hơn. Chỉ là hai cách diễn tả expiry với một thứ tự ưu tiên rõ.
+`Max-Age=3600; Expires=...` does not mean "take Expires date and add 1 hour," nor does it mean the browser picks the larger value. They are simply two ways to express expiry with a strict precedence rule.
 
-## 8. Sơ đồ xử lý lifetime
+## 8. Lifetime processing diagram
 
 ```mermaid
 flowchart TD
-    A["Response Set-Cookie"] --> B{"Cookie hợp lệ/được user agent chấp nhận?"}
-    B -->|Không| X["Không lưu"]
-    B -->|Có| C{"Max-Age hợp lệ?"}
-    C -->|Có| D{"Max-Age lớn hơn 0?"}
-    D -->|Không| X
-    D -->|Có| E["Lưu với expiry tương đối"]
-    C -->|Không| F{"Expires hợp lệ?"}
-    F -->|Có| G{"Expires còn ở tương lai?"}
-    G -->|Không| X
-    G -->|Có| H["Lưu với expiry tuyệt đối"]
-    F -->|Không| I["Cookie phiên theo browser"]
+    A["Response Set-Cookie"] --> B{"Cookie valid/accepted by user agent?"}
+    B -->|No| X["Do not store"]
+    B -->|Yes| C{"Valid Max-Age?"}
+    C -->|Yes| D{"Max-Age greater than 0?"}
+    D -->|No| X
+    D -->|Yes| E["Store with relative expiry"]
+    C -->|No| F{"Valid Expires?"}
+    F -->|Yes| G{"Expires in the future?"}
+    G -->|No| X
+    G -->|Yes| H["Store with absolute expiry"]
+    F -->|No| I["Browser session cookie"]
     E --> J["Cookie jar"]
     H --> J
     I --> J
-    J --> K{"Chưa hết hạn và URL/policy phù hợp?"}
-    K -->|Có| L["Request Cookie: name=value"]
-    K -->|Không| M["Không gửi"]
-    L --> N{"Response Set-Cookie mới?"}
-    N -->|Có| A
+    J --> K{"Unexpired and URL/policy match?"}
+    K -->|Yes| L["Request Cookie: name=value"]
+    K -->|No| M["Do not send"]
+    L --> N{"New Set-Cookie response?"}
+    N -->|Yes| A
 ```
 
-Sơ đồ chỉ minh họa quyết định lifetime; Domain, Path, Secure, SameSite, partition, storage eviction và chính sách privacy còn quyết định cookie có được lưu/gửi hay không.
+This diagram illustrates only the lifetime decision; Domain, Path, Secure, SameSite, partitioning, storage eviction, and privacy policies also govern whether a cookie is stored or sent.
 
-## 9. Browser restart, private mode và quota
+## 9. Browser restarts, private mode, and quotas
 
-| Tình huống | Session cookie | Persistent cookie |
+| Scenario | Session Cookie | Persistent Cookie |
 |---|---|---|
-| Đóng một tab | Không chắc bị xóa | Thường có thể còn |
-| Đóng browser, mở lại | Phụ thuộc session restore/policy | Có thể còn nếu chưa hết hạn |
-| Browser crash rồi khôi phục | Có thể được khôi phục | Có thể còn |
-| Xóa cookies/site data | Có thể mất | Có thể mất |
-| Chế độ private/incognito kết thúc | Theo policy chế độ riêng tư | Theo policy chế độ riêng tư |
-| Server invalidate SID | Cookie có thể vẫn hiện trong jar | Cookie có thể vẫn hiện trong jar |
-| Cookie vượt quota | Có thể bị evict | Có thể bị evict |
+| Closing one tab | Not guaranteed to be deleted | Usually remains |
+| Closing browser, reopening | Depends on session restore/policy | Can remain if unexpired |
+| Browser crashes and restores | Can be restored | Can remain |
+| Clearing cookies/site data | Can be lost | Can be lost |
+| Private/incognito session ends | Follows private-mode policy | Follows private-mode policy |
+| Server invalidates SID | Cookie may still appear in jar | Cookie may still appear in jar |
+| Cookies exceed quota | Can be evicted | Can be evicted |
 
-Không hứa “cookie phiên biến mất khi đóng Chrome” hoặc “Max-Age=365 ngày chắc tồn tại 365 ngày”. User agent có quyền xóa sớm, hạn chế persistent duration hay thay đổi policy theo version.
+Never promise "session cookies disappear when Chrome closes" or "Max-Age=365 days is guaranteed to last 365 days." User agents reserve the right to delete early, cap persistent durations, or change policies across versions.
 
-### 9.1. Partitioning và third-party restrictions
+### 9.1. Partitioning and third-party restrictions
 
-Một số browser hỗ trợ partitioned cookies (`Partitioned`) và chính sách chặn third-party cookies. Vì thế **có Expires/Max-Age hợp lệ chưa chắc cookie được lưu hoặc gửi trong cross-site iframe**. Kiểm tra context, site, Secure, SameSite, partition key và browser policy riêng.
+Some browsers support partitioned cookies (`Partitioned`) and third-party cookie blocking policies. Therefore, **having a valid Expires/Max-Age does not guarantee a cookie will be stored or sent inside a cross-site iframe**. Check context, site, Secure, SameSite, partition key, and browser-specific policies.
 
-### 9.2. Cookie expiry không phải cơ chế kết thúc giao dịch
+### 9.2. Cookie expiry is not a transaction termination mechanism
 
-Một checkout đang dở có thể nằm trong database lâu hơn cookie. Nếu browser mất SID, ứng dụng có thể yêu cầu login lại rồi khôi phục draft theo user ID, tùy policy. Không lưu toàn bộ workflow quan trọng chỉ trong cookie rồi kỳ vọng browser bảo đảm lifetime.
+An in-progress checkout can live in the database longer than a cookie. If the browser loses its SID, the app can ask the user to log in again and recover the draft by user ID, depending on policy. Never store an entire critical workflow solely in a cookie expecting the browser to guarantee its lifetime.
 
 
-## 10. Xóa cookie: Max-Age=0 không đủ nếu sai phạm vi
+## 10. Deleting cookies: Max-Age=0 fails if scope is wrong
 
-Để yêu cầu xóa một cookie, server có thể phát:
+To request deleting a cookie, the server can emit:
 
 ```http
 Set-Cookie: locale=; Path=/; Max-Age=0; SameSite=Lax
 ```
 
-Hoặc kết hợp expiry quá khứ cho một số client cũ:
+Or combine with a past expiry for older clients:
 
 ```http
 Set-Cookie: locale=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT
 ```
 
-**Đặt giá trị rỗng mà không có expiry không bảo đảm xóa**. `Set-Cookie: locale=; Path=/` có thể tạo hoặc cập nhật một cookie mang giá trị rỗng.
+**Setting an empty value without an expiry does not guarantee deletion.** `Set-Cookie: locale=; Path=/` can create or update a cookie holding an empty string.
 
-### 10.1. Tên, Domain, Path phải phù hợp
+### 10.1. Name, Domain, and Path must match
 
-Cookie cũ:
+Old cookie:
 
 ```http
 Set-Cookie: draft=abc; Path=/checkout; Max-Age=3600; Secure
 ```
 
-Lệnh này **không nhất thiết** xóa bản `Path=/checkout`:
+This command **does not necessarily** delete the `Path=/checkout` cookie:
 
 ```http
 Set-Cookie: draft=; Path=/; Max-Age=0; Secure
 ```
 
-Phải dùng scope phù hợp:
+You must use the matching scope:
 
 ```http
 Set-Cookie: draft=; Path=/checkout; Max-Age=0; Secure
 ```
 
-Tương tự với cookie `Domain=example.com`: phải xác định domain scope đã lưu trước khi xóa. Với partitioned cookies, xét thêm partition key và context.
+Similarly for `Domain=example.com` cookies: match the stored domain scope when deleting. For partitioned cookies, also consider the partition key and context.
 
-### 10.2. Xóa __Host- vẫn phải tuân ràng buộc prefix
+### 10.2. Deleting __Host- must still satisfy prefix constraints
 
-Đã đặt:
+Previously set:
 
 ```http
 Set-Cookie: __Host-sid=opaque-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Yêu cầu xóa:
+Deletion request:
 
 ```http
 Set-Cookie: __Host-sid=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0
 ```
 
-Browser hỗ trợ `__Host-` yêu cầu cookie từ secure origin, có Secure, Path=/ và **không có Domain**, kể cả khi xóa. Nếu lệnh xóa vi phạm, browser có thể từ chối.
+Browsers supporting `__Host-` require the cookie from a secure origin, with Secure, Path=/, and **no Domain**, even when deleting. If the deletion violates those rules, the browser can reject it.
 
-### 10.3. Xóa cookie không đồng nghĩa thu hồi session
+### 10.3. Deleting a cookie does not equal revoking a session
 
 ```mermaid
 sequenceDiagram
@@ -420,69 +420,69 @@ sequenceDiagram
     participant S as Session Store
     B->>A: POST /logout + Cookie sid
     A->>S: Invalidate SID
-    S-->>A: Không còn hợp lệ
+    S-->>A: No longer valid
     A-->>B: 303 + Set-Cookie sid=; Max-Age=0
-    B->>A: GET /account, không còn SID cũ
-    A-->>B: 401 hoặc redirect /login
+    B->>A: GET /account, old SID gone
+    A-->>B: 401 or redirect /login
 ```
 
-Nếu SID cũ đã bị lộ, một client khác có thể thử sử dụng nó dù browser user đã xóa cookie. **Server phải revoke/expire credential**, không chỉ rely vào Max-Age=0.
+If an old SID was leaked, another client can still try using it even after the user's browser deleted the cookie. **The server must revoke/expire the credential**, not rely solely on Max-Age=0.
 
-## 11. Gia hạn cookie khác gia hạn phiên server
+## 11. Renewing a cookie differs from extending a server session
 
-Có ba hành động khác nhau:
+There are three distinct actions:
 
-1. **Renew cookie:** server trả lại `Set-Cookie` với Max-Age/Expires mới.
-2. **Gia hạn TTL session store:** server kéo dài expiry record backend theo policy.
-3. **Rotate session/token:** phát credential mới và thay thế/thu hồi credential cũ.
+1. **Renewing the cookie:** the server returns `Set-Cookie` again with a fresh Max-Age/Expires.
+2. **Extending the session store TTL:** the server pushes back the backend record's expiry per policy.
+3. **Rotating the session/token:** issuing a new credential and replacing/revoking the old one.
 
-Chỉ thấy một request `Cookie: sid=...` **không tự chứng minh** bất kỳ hành động nào ở trên đã xảy ra.
+Seeing a request with `Cookie: sid=...` **does not prove** any of the above occurred.
 
-### 11.1. Ví dụ sliding idle timeout
+### 11.1. Sliding idle timeout example
 
 ```text
 10:00  Login
-       Browser nhận sid=S1; Max-Age=1800
-       Server tạo session idle deadline 10:30
+       Browser receives sid=S1; Max-Age=1800
+       Server sets session idle deadline 10:30
 
 10:15  GET /account + sid=S1
-       Server kiểm tra session
-       Theo policy: gia hạn server deadline tới 10:45
-       Có thể trả Set-Cookie sid=S1; Max-Age=1800
+       Server validates session
+       Per policy: extends server deadline to 10:45
+       May return Set-Cookie sid=S1; Max-Age=1800
 
 10:35  GET /account + sid=S1
-       Chỉ thành công nếu cookie và server session vẫn hợp lệ
+       Succeeds only if both cookie and server session remain valid
 ```
 
-Nếu chỉ refresh session store mà **không** refresh cookie, browser có thể hết cookie trước. Nếu chỉ refresh cookie mà session store đã hết TTL, browser sẽ gửi SID nhưng nhận `401`.
+If you refresh only the session store without refreshing the cookie, the browser cookie may expire early. If you refresh only the cookie while the session store TTL expires, the browser will send the SID and receive `401`.
 
-### 11.2. Idle và absolute timeout
+### 11.2. Idle and absolute timeouts
 
-- **Idle timeout:** hết hạn sau một khoảng không có hoạt động được xác định.
-- **Absolute timeout:** hết hạn sau khoảng cố định từ login/creation, không phụ thuộc user activity.
-- **Revocation:** vô hiệu hóa trước timeout bình thường.
-- **Cookie expiry:** có thể làm browser ngừng gửi credential mà server vẫn còn record.
+- **Idle timeout:** expires after a defined period of inactivity.
+- **Absolute timeout:** expires after a fixed duration from login/creation, regardless of user activity.
+- **Revocation:** invalidated prior to normal timeout.
+- **Cookie expiry:** causes the browser to stop sending the credential even if the server record still exists.
 
-Một hệ thống có thể dùng cookie Max-Age 7 ngày nhưng server absolute timeout 12 giờ và idle timeout 30 phút. User quay lại sau 2 ngày có thể vẫn còn cookie, nhưng backend yêu cầu login mới.
+A system might set cookie Max-Age to 7 days while enforcing a 12-hour server absolute timeout and 30-minute idle timeout. A user returning after 2 days may still have the cookie, yet the backend requires a fresh login.
 
-### 11.3. Cẩn trọng với tự động refresh trên mọi response
+### 11.3. Caution with auto-refreshing on every response
 
-Refresh Set-Cookie ở mọi request có thể tạo overhead, biến động expiry do nhiều tab cạnh tranh, khó xử lý cache và khiến session sống vô hạn nếu thiếu absolute timeout. Hãy có ngưỡng refresh và kiểm tra server-side policy rõ ràng.
+Refreshing Set-Cookie on every request adds overhead, causes competing expiry updates across tabs, complicates caching, and can let sessions live forever if an absolute timeout is missing. Use a refresh threshold and explicit server-side policy checks.
 
-## 12. Remember me: không chỉ tăng Max-Age cho SID
+## 12. Remember me: more than just increasing SID Max-Age
 
-Một checkbox “Ghi nhớ đăng nhập” thường giúp **khôi phục khả năng xác thực khi user quay lại**, nhưng không nên triển khai bằng cách tin:
+A "Remember me" checkbox restores **authentication capability when the user returns**, yet must never be implemented by trusting:
 
 ```http
 Set-Cookie: userId=u42; Max-Age=31536000
 ```
 
-Vì caller có thể gửi `Cookie: userId=u43`. User ID tự khai không phải credential an toàn.
+Because a caller can send `Cookie: userId=u43`. A self-asserted user ID is not a safe credential.
 
-Một thiết kế khả thi có hai lớp:
+A viable two-layer design has:
 
-- **Short-lived session SID:** session đã xác thực, có timeout/authorization theo policy.
-- **Remember-me credential riêng:** token khó đoán, giới hạn thời hạn và scope, được backend xác minh, rotate/revoke khi cần.
+- **Short-lived session SID:** authenticated session with policy-driven timeouts/authorization.
+- **Separate remember-me credential:** unguessable token with bounded lifetime and scope, verified by the backend, rotated/revoked as needed.
 
 ```mermaid
 sequenceDiagram
@@ -492,88 +492,88 @@ sequenceDiagram
     B->>A: GET /account + remember-token
     A->>S: Check token expiry/revocation/device policy
     S-->>A: Valid or invalid
-    alt Valid, policy cho phép
-        A->>S: Rotate remember token, tạo session mới
-        A-->>B: Set-Cookie session SID mới
+    alt Valid and policy permits
+        A->>S: Rotate remember token, create new session
+        A-->>B: Set-Cookie new session SID
     else Invalid
-        A-->>B: 401 hoặc redirect /login
+        A-->>B: 401 or redirect /login
     end
 ```
 
-Đây là một **mẫu kiến trúc**, không phải hành vi tự sinh từ Max-Age. Với giao dịch nhạy cảm, hệ thống có thể yêu cầu MFA/reauthentication ngay cả khi remember-me hợp lệ.
+This is an **architectural pattern**, not behavior automatically generated by Max-Age. For sensitive transactions, the system may demand MFA/reauthentication even when remember-me is valid.
 
-### 12.1. Yêu cầu bảo mật remember-me token
+### 12.1. Remember-me token security requirements
 
-- CSPRNG để tạo token khó đoán; không dùng user ID tuần tự.
-- Secure, HttpOnly, SameSite và host-only/`__Host-` khi phù hợp.
-- Check expiry ở backend, không chỉ trong cookie.
-- Rotate/revoke khi logout, đổi password, nghi ngờ compromise theo policy.
-- Giới hạn thiết bị và cung cấp tùy chọn đăng xuất mọi phiên.
-- Không log token thật; không đưa token trong URL query.
-- Không kéo dài thời hạn vô hạn chỉ vì background polling.
+- CSPRNG to generate unpredictable tokens; never use sequential user IDs.
+- Secure, HttpOnly, SameSite, and host-only/`__Host-` where appropriate.
+- Check expiry on the backend, not solely in the cookie.
+- Rotate/revoke on logout, password change, or suspected compromise per policy.
+- Limit devices and provide a "log out all sessions" option.
+- Never log real tokens; never put tokens in URL queries.
+- Never extend lifetimes indefinitely just because of background polling.
 
-## 13. JWT exp, session TTL và cookie expiry là ba đồng hồ
+## 13. JWT exp, session TTL, and cookie expiry are three clocks
 
-Một cookie có thể chứa signed token, nhưng token có expiry riêng:
+A cookie can hold a signed token, yet the token has its own expiry:
 
-| Dữ liệu | Lifetime/validation |
+| Item | Lifetime/Validation |
 |---|---|
-| `Set-Cookie: auth=token; Max-Age=86400` | Browser cố lưu cookie khoảng một ngày |
-| JWT có `exp` lúc 12:00 | Server từ chối token sau mốc exp theo validation |
-| Server-side revocation list | Có thể thu hồi trước expiry của cả hai |
-| `Authorization: Bearer ...` | Client gửi token không dùng Cookie; expiry do server/token validation |
+| `Set-Cookie: auth=token; Max-Age=86400` | Browser tries to store cookie for ~1 day |
+| JWT with `exp` at 12:00 | Server rejects token after exp per validation |
+| Server-side revocation list | Can revoke earlier than both expiries |
+| `Authorization: Bearer ...` | Client sends token without Cookie; expiry enforced by server/token validation |
 
-Nếu cookie còn 1 ngày nhưng JWT hết hạn sau 15 phút, browser vẫn có thể gửi **token đã hết hạn**: server phải từ chối. Ngược lại, token còn hiệu lực nhưng browser xóa cookie thì client không gửi token qua cookie nữa.
+If the cookie lasts 1 day while the JWT expires in 15 minutes, the browser can still send the **expired token**: the server must reject it. Conversely, if the token is still valid yet the browser deleted the cookie, the client stops sending the token via cookie.
 
-**Signed không đồng nghĩa encrypted.** Payload JWT thông thường có thể đọc được, không nên chứa password/secret/PII không cần thiết.
+**Signed does not mean encrypted.** Standard JWT payloads are readable and should not hold passwords/secrets/unnecessary PII.
 
-## 14. Secure, HttpOnly, SameSite và lifetime độc lập
+## 14. Secure, HttpOnly, SameSite, and independent lifetime
 
 ```http
 Set-Cookie: __Host-sid=opaque-id; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=1800
 ```
 
-| Thuộc tính | Bảo vệ/điều khiển | Không làm được |
+| Attribute | Protects / Controls | Cannot Do |
 |---|---|---|
-| `Max-Age=1800` | Thời hạn cookie khoảng 30 phút | Không xác thực SID |
-| `Secure` | Hạn chế gửi qua kênh không bảo mật | Không mã hóa cookie khi lưu trên ổ đĩa |
-| `HttpOnly` | Hạn chế JavaScript đọc bằng document.cookie | Không ngăn XSS thực hiện request |
-| `SameSite=Lax` | Hạn chế một số cross-site contexts | Không thay CSRF protection |
-| Không có `Domain` | Host-only scope | Không thay authorization |
-| `Path=/` | Giới hạn request path phù hợp | Không phải security boundary |
-| Prefix `__Host-` | Buộc Secure, Path=/, không Domain ở browser hỗ trợ | Không chứng minh session còn hạn |
+| `Max-Age=1800` | Cookie lifetime roughly 30 minutes | Does not authenticate SID |
+| `Secure` | Restricts sending over insecure channels | Does not encrypt cookie on disk |
+| `HttpOnly` | Restricts JavaScript reading via document.cookie | Does not stop XSS from making requests |
+| `SameSite=Lax` | Restricts some cross-site contexts | Does not replace CSRF protection |
+| No `Domain` | Host-only scope | Does not replace authorization |
+| `Path=/` | Limits eligible request paths | Is not a security boundary |
+| `__Host-` prefix | Forces Secure, Path=/, no Domain in supporting browsers | Does not prove session is still valid |
 
-Một cookie phiên không tự bảo mật; một cookie persistent có Secure/HttpOnly cũng không tránh được session hijacking nếu SID bị lộ ở server logs.
+A session cookie is not automatically secure; a persistent cookie with Secure/HttpOnly is also vulnerable to session hijacking if the SID leaks into server logs.
 
-### 14.1. SameSite=Lax vẫn có thể mang cookie trên top-level GET
+### 14.1. SameSite=Lax can still carry cookies on top-level GETs
 
-Browser có thể gửi cookie Lax khi user click cross-site link dẫn tới một top-level GET theo các điều kiện. Nếu `GET /orders/42/cancel` hủy đơn, đó là lỗi **GET có side effect** và có thể tạo CSRF exposure. Method GET/HEAD cần giữ safe; thao tác thay đổi phải dùng method/CSRF/authorization phù hợp.
+Browsers can send Lax cookies when a user clicks a cross-site link leading to a top-level GET under certain conditions. If `GET /orders/42/cancel` cancels an order, that is a **GET with side effects** bug creating CSRF exposure. GET/HEAD must stay safe; state-changing operations must use proper unsafe methods, CSRF checks, and authorization.
 
-### 14.2. Cửa sổ rủi ro của persistent credential
+### 14.2. Exposure window of persistent credentials
 
-Cookie mang SID/token dài hạn làm tăng thời gian credential có thể bị tái sử dụng nếu lộ. Đừng đánh đồng persistent preference cookie `theme` với persistent authentication cookie. Bảo vệ credential theo mức nhạy cảm, không chỉ theo tên thuộc tính.
+Cookies carrying long-lived SIDs/tokens widen the time window during which a leaked credential can be reused. Do not equate a persistent `theme` preference cookie with a persistent authentication cookie. Protect credentials according to sensitivity, not just attribute names.
 
-## 15. Cookie còn hạn nhưng Domain/Path không khớp
+## 15. Cookie is unexpired yet Domain/Path do not match
 
-Giả sử response từ `app.example.com/auth/login`:
+Suppose a response from `app.example.com/auth/login` sets:
 
 ```http
 Set-Cookie: sid=opaque-id; Max-Age=3600; Secure
 ```
 
-Không có Path, browser tính **default-path** dựa trên request URL, thường là `/auth`. Do đó request `GET /account` **không gửi** SID dù cookie còn 1 giờ.
+Without Path, the browser computes **default-path** from the request URL, typically `/auth`. Consequently, `GET /account` **does not send** the SID even though the cookie has 1 hour left.
 
-Các điều kiện độc lập:
+Independent conditions:
 
-- **Domain/host-only:** cookie của app không tự gửi tới api subdomain.
-- **Path:** `Path=/docs` khớp `/docs` và `/docs/help`, không khớp `/docs2`.
-- **Secure:** cookie Secure không gửi qua HTTP không bảo mật thông thường.
-- **SameSite/partition:** có thể chặn cookie trong cross-site contexts.
-- **Credentials mode:** browser fetch cross-origin cần cấu hình phù hợp.
+- **Domain/host-only:** app cookies do not automatically go to the api subdomain.
+- **Path:** `Path=/docs` matches `/docs` and `/docs/help`, not `/docs2`.
+- **Secure:** Secure cookies are not sent over plain insecure HTTP.
+- **SameSite/partition:** can block cookies in cross-site contexts.
+- **Credentials mode:** cross-origin browser fetch needs compatible configuration.
 
-Cookie `Max-Age=31536000` **không mở rộng host/path scope**.
+A cookie with `Max-Age=31536000` **does not expand host/path scope**.
 
-## 16. Redirect sau login và Set-Cookie trên 303
+## 16. Redirects after login and Set-Cookie on 303
 
 ```http
 HTTP/1.1 303 See Other
@@ -583,20 +583,20 @@ Cache-Control: no-store
 
 ```
 
-Browser có thể chấp nhận `Set-Cookie` ở response 303 rồi GET `/account`. Không cần đợi response `200`. Cookie lifetime vẫn theo attributes đã nhận.
+The browser can accept `Set-Cookie` on the 303 response and then GET `/account`. No separate `200` response is needed first. Cookie lifetime still follows the received attributes.
 
-Nếu response từ `auth.example.com` có host-only cookie rồi redirect `Location: https://app.example.com/account`, browser **không tự gửi** auth cookie sang app. Cần flow xác thực hợp lệ tạo session riêng ở app, không đưa SID vào query để lách.
+If a response from `auth.example.com` sets a host-only cookie and redirects `Location: https://app.example.com/account`, the browser **does not automatically send** the auth cookie to app. A valid auth flow must establish a separate session on app, never putting the SID in a query string as a workaround.
 
-| Redirect status | Hành vi method quan trọng |
+| Redirect Status | Important Method Behavior |
 |---|---|
-| `301`/`302` | Có quy tắc tương thích lịch sử với POST |
-| **`303`** | Thường dùng GET xem kết quả sau POST |
-| **`307`** | Giữ method khi follow |
-| **`308`** | Giữ method, chuyển lâu dài |
+| `301`/`302` | Legacy compatibility rules with POST |
+| **`303`** | Commonly uses GET to view result after POST |
+| **`307`** | Preserves method when following |
+| **`308`** | Preserves method, permanent move |
 
-Request sau redirect chọn cookie **lại từ đầu theo URL đích**, không sao chép tất cả cookies từ request cũ.
+The request after a redirect selects cookies **afresh for the target URI**, rather than copying all cookies from the prior request.
 
-## 17. Max-Age cookie khác max-age của HTTP cache
+## 17. Cookie Max-Age differs from HTTP cache max-age
 
 ```http
 HTTP/1.1 200 OK
@@ -604,15 +604,15 @@ Content-Type: text/html; charset=utf-8
 Cache-Control: private, max-age=600
 Set-Cookie: locale=vi; Path=/; Max-Age=2592000
 
-<html><body>Trang chủ</body></html>
+<html><body>Home</body></html>
 ```
 
-- **`Set-Cookie: Max-Age=2592000`:** cookie yêu cầu khoảng 30 ngày.
-- **`Cache-Control: max-age=600`:** freshness của HTTP response khoảng 10 phút khi áp dụng theo quy tắc cache.
+- **`Set-Cookie: Max-Age=2592000`:** cookie asks to last ~30 days.
+- **`Cache-Control: max-age=600`:** HTTP response freshness is ~10 minutes under cache rules.
 
-Hai đồng hồ **không cộng dồn hoặc gia hạn lẫn nhau**.
+These two clocks **do not add together or extend each other**.
 
-### 17.1. Response Expires khác cookie Expires
+### 17.1. Response Expires differs from cookie Expires
 
 ```http
 HTTP/1.1 200 OK
@@ -622,11 +622,11 @@ Set-Cookie: theme=dark; Expires=Wed, 09 Jun 2027 12:00:00 GMT; Path=/
 <html><body>Demo</body></html>
 ```
 
-`Expires` ở cấp response liên quan cache freshness; `Expires` trong `Set-Cookie` liên quan cookie lifetime. Không dùng cái này để tính cái kia.
+Response-level `Expires` governs cache freshness; `Expires` inside `Set-Cookie` governs cookie lifetime. Never use one to compute the other.
 
-### 17.2. Set-Cookie không tự cấm mọi cache
+### 17.2. Set-Cookie does not automatically forbid all caching
 
-Response có Set-Cookie không mặc định uncacheable tuyệt đối. Với dữ liệu nhạy cảm:
+A response with Set-Cookie is not unconditionally uncacheable by default. For sensitive data:
 
 ```http
 HTTP/1.1 200 OK
@@ -636,17 +636,17 @@ Cache-Control: private, no-store
 {"userId":"u42","plan":"standard"}
 ```
 
-`private` hạn chế shared cache; `no-store` yêu cầu không lưu response/request trong HTTP cache. Một GET có header Cookie cũng không tự làm mọi shared cache bỏ qua; cần Cache-Control, Vary, cache key và cấu hình CDN đúng.
+`private` restricts shared caches; `no-store` tells HTTP caches not to store the request/response. A GET with a Cookie header also does not automatically cause every shared cache to bypass caching; proper Cache-Control, Vary, cache keys, and CDN settings are required.
 
-## 18. Cookie locale trong content negotiation
+## 18. Locale cookies in content negotiation
 
-Một preference persistent:
+A persistent preference:
 
 ```http
 Set-Cookie: locale=vi; Domain=example.com; Path=/; Max-Age=2592000
 ```
 
-Request tới `docs.example.com` nếu scope và browser policy cho phép:
+Request to `docs.example.com` if scope and browser policies allow:
 
 ```http
 GET /help HTTP/1.1
@@ -657,7 +657,7 @@ Cookie: locale=vi
 
 ```
 
-Server có thể ưu tiên cookie locale hoặc Accept-Language theo **API contract**, không có quy tắc mọi server phải ưu tiên cookie.
+The server can prioritize the locale cookie or Accept-Language per **API contract**; no rule requires every server to prioritize cookies.
 
 ```http
 HTTP/1.1 200 OK
@@ -666,15 +666,15 @@ Content-Language: vi
 Vary: Accept-Language, Cookie
 Cache-Control: private, max-age=60
 
-<html><body>Hướng dẫn</body></html>
+<html><body>Guide</body></html>
 ```
 
-Cookie có Max-Age dài nhưng đặt **host-only tại app** không tự đi tới docs. Domain/Path và lifetime là các điều kiện khác nhau. Vary: Cookie có thể tạo nhiều cache variants; với tài liệu công khai, cân nhắc URI ngôn ngữ riêng.
+A cookie with a long Max-Age set **host-only on app** will not automatically go to docs. Domain/Path and lifetime are separate conditions. `Vary: Cookie` can produce many cache variants; for public documentation, consider language-specific URIs.
 
 
-## 19. Fetch/CORS: cookie chưa hết hạn vẫn có thể không được gửi
+## 19. Fetch/CORS: an unexpired cookie can still be withheld
 
-Frontend ở `https://app.example.com` gọi API `https://api.example.com`:
+Frontend at `https://app.example.com` calls API `https://api.example.com`:
 
 ```javascript
 const response = await fetch("https://api.example.com/account", {
@@ -684,13 +684,13 @@ const response = await fetch("https://api.example.com/account", {
 });
 
 if (response.status === 401) {
-  // User cần xác thực lại hoặc session đã hết hạn phía server.
+  // User needs to re-authenticate or server-side session expired.
 }
 ```
 
-`credentials: "include"` cho phép browser xem xét credentials trên cross-origin request nhưng **không bỏ qua** Domain/Path/Secure/SameSite/expiry, partition hoặc browser privacy policies.
+`credentials: "include"` lets the browser consider credentials on cross-origin requests, yet **does not override** Domain/Path/Secure/SameSite/expiry, partitioning, or browser privacy policies.
 
-Server cần CORS đúng để frontend được **đọc credentialed response**, ví dụ:
+The server needs proper CORS to let the frontend **read credentialed responses**, e.g.:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -698,29 +698,29 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Không dùng `Access-Control-Allow-Origin: *` để script đọc credentialed response theo CORS thông thường. CORS thành công không chứng minh session còn hạn hay caller có quyền; API phải xác thực và ủy quyền từng request.
+Never use `Access-Control-Allow-Origin: *` to let scripts read credentialed responses under standard CORS. Successful CORS does not prove the session is unexpired or the caller has permission; the API must authenticate and authorize every request.
 
-### 19.1. Same-site khác same-origin
+### 19.1. Same-site vs same-origin
 
-Hai HTTPS subdomains có thể same-site nhưng cross-origin. Cookie host-only do `app.example.com` phát **không tự đi tới `api.example.com`**; một cookie host-only do chính `api.example.com` phát có thể đi tới API nếu credentials mode/policy cho phép.
+Two HTTPS subdomains can be same-site yet cross-origin. A host-only cookie issued by `app.example.com` **does not automatically travel to `api.example.com`**; a host-only cookie issued by `api.example.com` itself can travel to the API if credentials mode/policies allow.
 
-### 19.2. Browser Fetch không cho script đọc Set-Cookie
+### 19.2. Browser Fetch blocks scripts from reading Set-Cookie
 
-`Set-Cookie` là forbidden response header đối với frontend JavaScript; `response.headers.get("Set-Cookie")` thường trả `null` trong browser dù cookie có thể được xử lý. Dùng DevTools Network/Storage để quan sát lifetime, không cố expose session credential qua JS.
+`Set-Cookie` is a forbidden response header for frontend JavaScript; `response.headers.get("Set-Cookie")` normally returns `null` in browsers even when the cookie was processed. Use DevTools Network/Storage to inspect lifetimes instead of trying to expose session credentials via JS.
 
-### 19.3. CORS error có thể đến sau khi server xử lý POST
+### 19.3. A CORS error can arrive after the server processed the POST
 
-Nếu browser gửi POST thành công nhưng không được đọc response do CORS, JavaScript có thể thấy lỗi dù origin đã commit. **Đừng tự retry giao dịch chỉ vì frontend không nhận response**. Đối soát operation và dùng idempotency key khi API hỗ trợ.
+If the browser successfully sent the POST yet was blocked from reading the response due to CORS, JavaScript sees an error even though the origin committed. **Never automatically retry transactions just because the frontend missed the response.** Reconcile the operation and use idempotency keys when the API supports them.
 
-## 20. HTTP/1.1, HTTP/2 và HTTP/3 không làm Max-Age gắn với socket
+## 20. HTTP/1.1, HTTP/2, and HTTP/3 do not bind Max-Age to a socket
 
-| Phiên bản | Cách truyền | Quan hệ với cookie |
+| Version | Transport Style | Relation to Cookies |
 |---|---|---|
 | HTTP/1.1 | Request line, headers, optional body; keep-alive | Set-Cookie response, Cookie request |
-| HTTP/2 | Pseudo-headers và nhiều streams trên TCP | Cookie lifetime do client quản lý, không phụ thuộc stream |
-| HTTP/3 | HTTP streams trên QUIC | Cùng ngữ nghĩa cookie, không phụ thuộc QUIC connection |
+| HTTP/2 | Pseudo-headers and multiple streams over TCP | Cookie lifetime managed by client, independent of stream |
+| HTTP/3 | HTTP streams over QUIC | Same cookie semantics, independent of QUIC connection |
 
-Diễn giải một GET HTTP/2:
+Representation of an HTTP/2 GET:
 
 ```text
 :method = GET
@@ -730,19 +730,19 @@ Diễn giải một GET HTTP/2:
 cookie = __Host-sid=opaque-id
 ```
 
-Kết nối mới không tự xóa cookie; kết nối tái sử dụng không tự kéo dài cookie. HTTP/2 có cơ chế truyền Cookie fields hỗ trợ nén và quy tắc ghép liên giao thức, nhưng **không được gộp nhiều response Set-Cookie bằng dấu phẩy**.
+A new connection does not delete cookies; a reused connection does not extend cookies. HTTP/2 has compression-friendly mechanisms for splitting Cookie fields and cross-protocol joining rules, yet **multiple Set-Cookie response headers must never be folded with commas**.
 
-### 20.1. HTTP status và lỗi transport
+### 20.1. HTTP status codes and transport errors
 
-- `401 Unauthorized`: credential thiếu/không hợp lệ hoặc cần xác thực, **không nhất thiết cookie đã hết hạn**.
-- `403 Forbidden`: caller không được phép thao tác theo authorization/policy.
-- `419` ở một số framework là **status ứng dụng không chuẩn**, không phải mã chuẩn chung của HTTP để biểu thị session timeout.
-- `502`/`504`: lỗi gateway/upstream; không tự chứng minh cookie expiry.
-- DNS/TLS/TCP/QUIC exception trước response: **không có status HTTP** để đọc.
+- `401 Unauthorized`: missing/invalid credential or authentication needed, **not necessarily an expired cookie**.
+- `403 Forbidden`: caller is denied by authorization/policy.
+- `419` in some frameworks is a **non-standard application status**, not a universal HTTP standard code for session timeout.
+- `502`/`504`: gateway/upstream errors; do not themselves prove cookie expiry.
+- DNS/TLS/TCP/QUIC exceptions before a response: **no HTTP status** to read.
 
-Client cần xem đủ URL, method, status, headers và body để phân loại lỗi thay vì quy mọi `401` cho `Max-Age`.
+Clients must inspect full URL, method, status, headers, and body to classify failures rather than blaming every `401` on `Max-Age`.
 
-### 20.2. Cookie không chống POST tạo trùng sau timeout
+### 20.2. Cookies do not prevent duplicate POSTs after timeouts
 
 ```mermaid
 sequenceDiagram
@@ -751,31 +751,31 @@ sequenceDiagram
     participant D as Database
     C->>S: POST /orders + Cookie sid
     S->>D: Commit Order O-101
-    D-->>S: Thành công
-    S--xC: Response bị mất
-    Note over C: Chưa biết giao dịch đã commit hay chưa
-    C->>S: Retry POST với cùng Cookie sid
-    S->>D: Có thể tạo Order O-102
+    D-->>S: Success
+    S--xC: Response lost
+    Note over C: Unknown whether transaction committed
+    C->>S: Retry POST with same Cookie sid
+    S->>D: May create Order O-102
 ```
 
-SID đại diện caller/session, **không phải một operation ID**. Nếu API hỗ trợ `Idempotency-Key`, client cần dùng đúng hợp đồng và server phải lưu/đối soát kết quả. Cookie persistent hay session đều không tự bảo đảm idempotence.
+An SID represents the caller/session, **not an operation ID**. If an API supports `Idempotency-Key`, clients must follow the contract and the server must store/reconcile results. Neither persistent nor session cookies guarantee idempotence.
 
-## 21. Thực hành cURL: quan sát Set-Cookie và cookie jar
+## 21. Practicing with cURL: observing Set-Cookie and cookie jars
 
-Các URL `https://app.example.com` chỉ là cú pháp minh họa; endpoint không được khẳng định tồn tại. **Chỉ thử trên hệ thống lab được phép**. Cookie jar có thể chứa SID thật, cần giới hạn quyền file và không đưa lên Git/ticket/chat.
+URLs like `https://app.example.com` are illustrative syntax only; endpoints are not guaranteed to exist. **Test only on authorized lab systems.** Cookie jars can contain real SIDs; restrict file permissions and keep them out of Git/tickets/chat.
 
-### 21.1. Quan sát response Set-Cookie
+### 21.1. Observing Set-Cookie responses
 
 ```bash
 curl -i 'https://app.example.com/login'
 ```
 
-`-i` in status/headers/body. Xác định cookie nào không có Max-Age/Expires (session), cookie nào persistent, và có attributes bảo mật không. GET login có thể không đặt cookie, tùy API.
+`-i` prints status/headers/body. Identify which cookies lack Max-Age/Expires (session), which are persistent, and whether security attributes are present. GET login might not set cookies, depending on the API.
 
-### 21.2. Login và ghi jar
+### 21.2. Logging in and writing the jar
 
 ```bash
-# Credentials chỉ là dữ liệu giả cho lab.
+# Credentials are synthetic lab data only.
 curl -i \
   --cookie-jar cookies-lab.txt \
   -H 'Content-Type: application/json' \
@@ -783,9 +783,9 @@ curl -i \
   'https://app.example.com/login'
 ```
 
-`--data-binary` thường gửi POST; `--cookie-jar` ghi cookie được chấp nhận vào file. **Password thật trên dòng lệnh có thể lộ qua shell history/process list**; trong production cần phương thức nhập secret an toàn.
+`--data-binary` usually sends POST; `--cookie-jar` writes accepted cookies to the file. **Real passwords on the command line can leak via shell history/process lists**; production requires safe secret input methods.
 
-### 21.3. Gửi lại cookie jar
+### 21.3. Resending the cookie jar
 
 ```bash
 curl -i \
@@ -793,9 +793,9 @@ curl -i \
   'https://app.example.com/account'
 ```
 
-`--cookie` đọc jar để client chọn cookie theo URL/scope. Nếu không có cookie trong request, kiểm tra cookie đã được nhận/lưu chưa, expiry, Domain/Path và HTTPS.
+`--cookie` reads the jar so the client selects cookies by URL/scope. If the request omits expected cookies, check whether the cookie was accepted/stored, its expiry, Domain/Path, and HTTPS.
 
-### 21.4. Cập nhật jar sau mỗi response
+### 21.4. Updating the jar after each response
 
 ```bash
 curl -i \
@@ -804,9 +804,9 @@ curl -i \
   'https://app.example.com/account'
 ```
 
-Client có thể nhận Set-Cookie mới để refresh lifetime. Nếu chỉ dùng `--cookie` mà không chỉ định jar output trong các lần sau, file jar có thể không phản ánh các cập nhật mới sau response.
+The client may receive a new Set-Cookie refreshing lifetime. If you use `--cookie` without specifying jar output on later calls, the jar file will not reflect updates from the response.
 
-### 21.5. Dùng verbose với sự thận trọng
+### 21.5. Use verbose mode cautiously
 
 ```bash
 curl -v --max-time 10 \
@@ -814,17 +814,17 @@ curl -v --max-time 10 \
   'https://app.example.com/account'
 ```
 
-`-v` có thể in request/response headers bao gồm SID, do đó **không chia sẻ log thô**. Trước khi gửi bug report, che Cookie/Set-Cookie/Authorization values.
+`-v` can print request/response headers including the SID, so **never share raw logs**. Before filing a bug report, mask Cookie/Set-Cookie/Authorization values.
 
-### 21.6. cURL không phải browser
+### 21.6. cURL is not a browser
 
-cURL cookie jar không nhất thiết mô phỏng SameSite, session restore, partitioned cookies, third-party blocking hoặc browser privacy settings. Một lệnh cURL hoạt động không có nghĩa cookie tồn tại/gửi hệt như trong iframe của Chrome/Safari/Firefox.
+cURL's cookie jar does not necessarily simulate SameSite, session restore, partitioned cookies, third-party blocking, or browser privacy settings. A working cURL command does not mean cookies persist/send identically inside an iframe in Chrome/Safari/Firefox.
 
-Dấu `\` nối dòng ở ví dụ là cú pháp shell Unix; trong Windows PowerShell 5.1, dùng `curl.exe` nếu cần gọi cURL thật thay vì alias.
+`\` line continuations in examples are Unix shell syntax; in Windows PowerShell 5.1, use `curl.exe` when invoking real cURL instead of the alias.
 
-## 22. Java 11+ HttpClient và CookieManager
+## 22. Java 11+ HttpClient and CookieManager
 
-`java.net.http.HttpClient` có thể dùng `CookieManager` để lưu cookie nhận từ `Set-Cookie` và gắn `Cookie` vào request sau. Ví dụ:
+`java.net.http.HttpClient` can use `CookieManager` to store cookies received from `Set-Cookie` and attach `Cookie` to subsequent requests. Example:
 
 ```java
 import java.io.IOException;
@@ -864,7 +864,7 @@ public class CookieLifetimeClient {
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 
         System.out.println("Login status: " + loginResponse.statusCode());
-        // Không log Set-Cookie, session ID hay password.
+        // Never log Set-Cookie, session IDs, or passwords.
 
         if (loginResponse.statusCode() != 200
                 && loginResponse.statusCode() != 204
@@ -886,30 +886,30 @@ public class CookieLifetimeClient {
         System.out.println("Account status: " + result.statusCode());
 
         if (result.statusCode() == 401) {
-            System.out.println("Session thiếu, hết hạn hoặc không hợp lệ.");
+            System.out.println("Session missing, expired, or invalid.");
         } else if (result.statusCode() == 403) {
-            System.out.println("Caller thiếu quyền.");
+            System.out.println("Caller lacks permission.");
         } else if (result.statusCode() == 200) {
-            System.out.println("GET thành công theo hợp đồng.");
+            System.out.println("GET succeeded per contract.");
         }
     }
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `CookieManager` là cookie jar của Java client; app không nên tự copy nguyên `Set-Cookie` sang `Cookie`.
-2. `.cookieHandler(jar)` giúp nhiều requests dùng cùng jar; không cần cùng TCP connection.
-3. `Redirect.NEVER` cho phép quan sát status redirect thay vì tự follow sang host khác.
-4. `401`/`403` phải được phân biệt với lỗi cookie đã hết Max-Age.
-5. `IOException`/`InterruptedException` có thể xảy ra khi chưa có HTTP status; không tự gán chúng thành `500`.
-6. **Java CookieManager không phải browser** và không hứa tái hiện session restore, SameSite, CORS, third-party blocking, partitioned cookie hay giới hạn lifetime của browser cụ thể.
+1. `CookieManager` is the Java client's cookie jar; the app should not manually copy raw `Set-Cookie` into `Cookie`.
+2. `.cookieHandler(jar)` lets multiple requests share the same jar without needing the same TCP connection.
+3. `Redirect.NEVER` lets you observe redirect statuses rather than auto-following to another host.
+4. `401`/`403` must be distinguished from a cookie whose Max-Age expired.
+5. `IOException`/`InterruptedException` can occur before any HTTP status arrives; never map them to `500`.
+6. **Java CookieManager is not a browser** and does not promise replicating session restore, SameSite, CORS, third-party blocking, partitioned cookies, or browser-specific lifetime caps.
 
-Đoạn code minh họa trên host giả định, không phải lời hứa endpoint tồn tại hay chương trình production đầy đủ.
+The snippet illustrates against a hypothetical host, not guaranteeing endpoints exist or providing a full production program.
 
-### 22.1. Java HttpCookie có MaxAge theo giây
+### 22.1. Java HttpCookie uses MaxAge in seconds
 
-Trong Java standard library, `java.net.HttpCookie` có `setMaxAge(long)` và `getMaxAge()` để làm việc với tuổi cookie theo **giây**. Một đoạn đơn giản không phụ thuộc HTTP server:
+In the Java standard library, `java.net.HttpCookie` has `setMaxAge(long)` and `getMaxAge()` working with cookie age in **seconds**. A simple standalone snippet:
 
 ```java
 import java.net.HttpCookie;
@@ -918,24 +918,24 @@ public class CookieAgeExample {
     public static void main(String[] args) {
         HttpCookie c = new HttpCookie("locale", "vi");
         c.setMaxAge(3600L);
-        System.out.println(c.getMaxAge()); // 3600 (giây)
-        System.out.println(c.hasExpired()); // phụ thuộc thời điểm kiểm tra
+        System.out.println(c.getMaxAge()); // 3600 (seconds)
+        System.out.println(c.hasExpired()); // depends on check time
 
         c.setMaxAge(0L);
-        System.out.println(c.hasExpired()); // true: yêu cầu hết hạn ngay
+        System.out.println(c.hasExpired()); // true: requests immediate expiration
     }
 }
 ```
 
-Không nhầm API `HttpCookie.setMaxAge` với những cấu hình framework nhận milliseconds hoặc duration object. **Luôn kiểm tra đơn vị của API đang dùng**.
+Do not confuse `HttpCookie.setMaxAge` with framework configurations accepting milliseconds or duration objects. **Always verify the units of the API you use.**
 
-### 22.2. CookieStore tự quản lý expiry là một phần, không phải authentication
+### 22.2. CookieStore managing expiry is only one part, not authentication
 
-Đọc được cookie trong Java jar không chứng minh SID được server chấp nhận. Phía server vẫn kiểm tra token/session store và quyền tài nguyên; còn Java jar chỉ quản lý dữ liệu client theo logic của nó.
+Finding a cookie in the Java jar does not prove the server accepts the SID. The server still validates the token/session store and resource permissions, while the Java jar merely manages client-side data per its logic.
 
-## 23. Jakarta Servlet: cookie phiên và cookie persistent
+## 23. Jakarta Servlet: session cookies and persistent cookies
 
-Ví dụ một servlet helper đặt **preference** dưới `Path=/`:
+Example servlet helper setting a **preference** under `Path=/`:
 
 ```java
 import jakarta.servlet.http.Cookie;
@@ -946,7 +946,7 @@ public class PreferenceCookies {
         Cookie cookie = new Cookie("theme", "dark");
         cookie.setPath("/");
         cookie.setSecure(true);
-        // Không gọi setMaxAge: giữ mặc định session cookie.
+        // Do not call setMaxAge: keeps default session cookie.
         response.addCookie(cookie);
     }
 
@@ -954,7 +954,7 @@ public class PreferenceCookies {
         Cookie cookie = new Cookie("locale", "vi");
         cookie.setPath("/");
         cookie.setSecure(true);
-        cookie.setMaxAge(2592000); // Giây: 30 ngày.
+        cookie.setMaxAge(2592000); // Seconds: 30 days.
         cookie.setAttribute("SameSite", "Lax"); // Servlet 6.0+
         response.addCookie(cookie);
     }
@@ -963,236 +963,236 @@ public class PreferenceCookies {
         Cookie cookie = new Cookie("locale", "");
         cookie.setPath("/");
         cookie.setSecure(true);
-        cookie.setMaxAge(0); // Yêu cầu xóa với scope tương ứng.
+        cookie.setMaxAge(0); // Requests deletion with matching scope.
         response.addCookie(cookie);
     }
 }
 ```
 
-**Lưu ý:** `Cookie.setMaxAge(int)` của Servlet dùng **giây**; giá trị âm theo API có ý nghĩa session cookie, còn `0` biểu thị xóa ngay. Đây là API Servlet, không đồng nghĩa cần gửi `Max-Age=-1` trong HTTP Set-Cookie để tạo session cookie.
+**Note:** Servlet's `Cookie.setMaxAge(int)` takes **seconds**; a negative value in this API means a session cookie, while `0` means delete immediately. That is the Servlet API, not meaning you should emit `Max-Age=-1` in HTTP Set-Cookie to create a session cookie.
 
-### 23.1. Session ID nên do container/framework quản lý
+### 23.1. Session IDs should be managed by the container/framework
 
-Một `HttpSession` thường được container quản lý qua session cookie như `JSESSIONID`. Hãy cấu hình `Secure`, `HttpOnly`, `SameSite`, `Path`, host-only/Domain scope theo phiên bản container/framework; rotate SID khi login, timeout/revoke ở backend.
+An `HttpSession` is normally managed by the container via a session cookie such as `JSESSIONID`. Configure `Secure`, `HttpOnly`, `SameSite`, `Path`, and host-only/Domain scope per container/framework version; rotate the SID on login and enforce timeouts/revocation in the backend.
 
-**Không tự đặt một cookie `JSESSIONID` thủ công xung đột với container** hoặc suy rằng một cookie `JSESSIONID` persistent tự cho server session sống đến cùng ngày.
+**Never manually set a `JSESSIONID` cookie conflicting with the container** or assume a persistent `JSESSIONID` cookie keeps the server session alive until that date.
 
-### 23.2. Logout phải xử lý hai nơi
+### 23.2. Logout must handle both sides
 
-Invalidate `HttpSession`/server session ở backend và trả lệnh xóa cookie phù hợp ở response. Với cookies của container, cách xóa và Path/Domain phụ thuộc cấu hình thực tế; không giả định mỗi framework cùng dùng một Path.
+Invalidate `HttpSession`/server session on the backend and return an appropriate cookie-deletion command in the response. For container cookies, how deletion works and which Path/Domain are used depend on actual configuration; never assume every framework uses the same Path.
 
-## 24. Kiểm tra trong browser DevTools
+## 24. Inspecting in browser DevTools
 
-Một quy trình kiểm tra lifetime an toàn:
+A safe lifetime inspection workflow:
 
-1. Mở **Network**, chọn request/response có `Set-Cookie`; ghi nhận URL, status, response Date nếu có.
-2. Đọc riêng từng `Set-Cookie`: name, Domain, Path, Max-Age, Expires, Secure, HttpOnly, SameSite.
-3. Vào **Application/Storage → Cookies** hoặc UI tương ứng; kiểm tra giá trị Expiration/Session, chú ý tùy browser cách hiển thị khác nhau.
-4. Ghi thời điểm nhận Set-Cookie, so sánh với Max-Age hoặc Expires; không tự suy từ thời điểm hiển thị theo timezone.
-5. Reload sau một khoảng test ngắn và kiểm tra request `Cookie` có cặp mong đợi không.
-6. Kiểm tra login GET sau redirect tới host/path nào, tránh nhầm mất cookie do scope.
-7. Nếu vẫn có cookie nhưng server trả `401`, kiểm tra backend TTL/revocation; nếu `403`, kiểm tra quyền.
-8. Nếu cookie có mà JS `document.cookie` không thấy, xác minh `HttpOnly`; không bỏ bảo vệ chỉ để debug.
-9. Nếu browser không lưu, xem blocked reason (Secure/SameSite/third-party/privacy/quota).
-10. Không chụp/đưa SID thật vào ticket hoặc chat; dùng request ID và metadata đã được làm sạch.
+1. Open **Network**, select the request/response with `Set-Cookie`; record URL, status, and response Date if present.
+2. Read each `Set-Cookie` individually: name, Domain, Path, Max-Age, Expires, Secure, HttpOnly, SameSite.
+3. Go to **Application/Storage → Cookies** or the equivalent UI; check Expiration/Session values, noting that browsers display them differently.
+4. Record the timestamp when Set-Cookie arrived and compare against Max-Age or Expires; never misread displayed local timezones.
+5. Reload after a short test interval and verify whether the request `Cookie` carries the expected pair.
+6. Check which host/path the post-login GET hits to avoid mistaking scope mismatches for expiry.
+7. If the cookie is still present yet the server returns `401`, check backend TTL/revocation; if `403`, check permissions.
+8. If the cookie exists yet JS `document.cookie` omits it, confirm `HttpOnly`; never remove protection just to debug.
+9. If the browser did not store it, inspect blocked reasons (Secure/SameSite/third-party/privacy/quota).
+10. Never screenshot or paste real SIDs into tickets or chat; use request IDs and sanitized metadata.
 
-### 24.1. Thí nghiệm hai cookie không cần login
+### 24.1. Two-cookie experiment without login
 
-Dùng hai response test trên một hệ thống lab:
+Use two test responses on a lab system:
 
 ```http
 Set-Cookie: transient=1; Path=/; Max-Age=10
 Set-Cookie: persistent=1; Path=/; Max-Age=120
 ```
 
-Ngay sau response, request có thể gửi cả hai. Sau khoảng 11 giây, nếu không có Set-Cookie gia hạn và browser không có policy khác, cookie `transient` không nên được gửi, trong khi `persistent` có thể còn. Thử reload ở thời điểm khác nhau và so với Network request Cookie, không dùng riêng document.cookie nếu cookie có HttpOnly.
+Immediately after the response, requests can send both. After roughly 11 seconds, assuming no refreshing Set-Cookie and no interfering browser policy, `transient` should no longer be sent while `persistent` can remain. Test reloading at different times and check Network request Cookie rather than relying on document.cookie if HttpOnly is used.
 
-### 24.2. Thí nghiệm mâu thuẫn Expires/Max-Age
+### 24.2. Conflicting Expires/Max-Age experiment
 
 ```http
 Set-Cookie: precedence=1; Path=/; Max-Age=15; Expires=Wed, 09 Jun 2027 10:18:14 GMT
 ```
 
-Trong một môi trường phù hợp và khi nhận cookie trước mốc tuyệt đối, sau khoảng hơn 15 giây cookie không nên tiếp tục gửi do **Max-Age được ưu tiên**. Nếu browser có giới hạn khác, cần ghi rõ điều kiện; không suy mọi client có hành vi tuyệt đối giống nhau.
+In a compliant environment when received prior to the absolute timestamp, after just over 15 seconds the cookie should stop being sent because **Max-Age takes precedence**. If a browser applies a different cap, document the exact conditions; never assume every client behaves identically.
 
-## 25. Bảng chẩn đoán lỗi lifetime
+## 25. Lifetime troubleshooting table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Cookie biến mất ngay sau Set-Cookie | `Max-Age=0`/âm, Expires quá khứ, browser chặn | Kiểm tra response thực và blocked reason |
-| Cookie sống 8 giờ thay vì 30 giây | Max-Age bị tính theo milliseconds | Đổi sang giây |
-| Cookie sống khoảng 1 giờ dù Expires năm sau | Max-Age ưu tiên Expires | Đọc cả hai attributes |
-| Cookie không mất khi đóng tab | Browsing session chưa kết thúc | Đừng dùng đóng tab làm logout |
-| Cookie vẫn còn sau browser restart | Session restore hoặc persistent cookie | Kiểm tra expiry/policy và server validation |
-| Persistent cookie mất sớm | User/site data cleanup, privacy caps, eviction | Kiểm tra browser version/storage policy |
-| Cookie còn nhưng `401` sau 30 phút | Server idle timeout | Kiểm tra session store/backend TTL |
-| Cookie còn nhưng `401` sau logout | SID đã revoke ở backend | Đây có thể là hành vi đúng |
-| Cookie hết hạn nhưng Redis session còn | Hai TTL không được đồng bộ | Thiết kế cleanup/expiry độc lập |
-| GET hoạt động rồi đột ngột `401` | Cookie hết hạn hoặc token exp, revoke | Phân loại bằng request Cookie và backend logs |
-| Sau redirect sang app thiếu SID | Cookie host-only của auth host | Cần app session/SSO đúng |
-| Cookie còn nhưng GET /cart thiếu | Path/Domain không khớp | Kiểm tra scope, default-path |
-| Xóa cookie không hết | Xóa sai Domain/Path/partition | Xóa scope đã đặt, kiểm tra prefix |
-| Cookie `__Host-sid` không xóa được | Response xóa thiếu Secure/Path=/ | Giữ prefix constraints |
-| Cookie từ browser khác cURL | Privacy/SameSite/partition differences | Kiểm thử browser thật |
-| Cookie persistent gây quá nhiều header | Lưu state lớn hoặc số lượng nhiều | Giảm cookie payload/count |
-| Proxy trả `431` | Request header quá lớn | Giảm cookie và scope |
-| Account của user A xuất hiện cho B | Shared cache sai policy/key | Private/no-store, CDN config, authorization |
-| `504` sau thanh toán | Gateway timeout, origin có thể đã xử lý | Đối soát operation trước retry |
-| Browser JS không thấy Set-Cookie | Forbidden response header | Xem Network/Storage thay vì Fetch headers |
-| `419` trên framework | Status tùy ứng dụng, có thể liên quan CSRF/session | Đọc contract framework, không coi là mã chuẩn chung |
-| Expires hiển thị lệch giờ địa phương | UI timezone khác GMT | Quy đổi đúng timezone và clock |
+| Cookie disappears immediately after Set-Cookie | `Max-Age=0`/negative, past Expires, browser blocked | Check actual response and blocked reason |
+| Cookie lasts 8 hours instead of 30 seconds | Max-Age supplied in milliseconds | Convert to seconds |
+| Cookie lasts ~1 hour despite Expires next year | Max-Age overrides Expires | Read both attributes |
+| Cookie survives closing a tab | Browsing session has not ended | Never rely on closing a tab as logout |
+| Cookie remains after browser restart | Session restore or persistent cookie | Check expiry/policy and server validation |
+| Persistent cookie disappears early | User/site data cleanup, privacy caps, eviction | Check browser version/storage policy |
+| Cookie still present yet `401` after 30 minutes | Server idle timeout | Check session store/backend TTL |
+| Cookie still present yet `401` after logout | SID revoked on backend | This may be correct behavior |
+| Cookie expired yet Redis session remains | Two TTLs out of sync | Design independent cleanup/expiry |
+| GET works then suddenly `401` | Cookie expired or token exp/revoked | Classify via request Cookie and backend logs |
+| SID missing after redirect to app | Host-only cookie of auth host | Needs proper app session/SSO |
+| Cookie alive yet GET /cart lacks it | Path/Domain mismatch | Check scope, default-path |
+| Cookie fails to clear completely | Deleted with wrong Domain/Path/partition | Delete original scope, check prefix |
+| Cookie `__Host-sid` fails to delete | Delete response lacks Secure/Path=/ | Keep prefix constraints |
+| Browser cookie differs from cURL | Privacy/SameSite/partition differences | Test in real browser |
+| Persistent cookies bloat headers | Storing large state or too many cookies | Shrink cookie payload/count |
+| Proxy returns `431` | Request headers too large | Reduce cookies and scope |
+| User A's account appears to B | Wrong shared cache policy/key | Private/no-store, CDN config, authorization |
+| `504` after payment | Gateway timeout, origin may have processed | Reconcile operation before retrying |
+| Browser JS cannot see Set-Cookie | Forbidden response header | Inspect Network/Storage instead of Fetch headers |
+| `419` on framework | Application-specific status, often CSRF/session | Read framework contract, do not treat as standard HTTP code |
+| Expires shows offset local time | UI timezone differs from GMT | Convert timezones and clock skew accurately |
 
-### 25.1. Checklist debug theo đúng lớp
+### 25.1. Layer-by-layer debugging checklist
 
-1. **URL nào phát Set-Cookie?** Host, Path, HTTPS, redirect?
-2. **Cookie được set loại gì?** Session hay persistent? Max-Age/Expires hợp lệ?
-3. **Nếu có cả hai:** Max-Age có ưu tiên không? Có bằng 0/âm không?
-4. **Kiểm tra đơn vị:** seconds hay milliseconds?
-5. **Cookie đã được lưu?** Browser blocked reason/quotas/session restore?
-6. **Request sau có Cookie?** Domain/Path/Secure/SameSite/partition/credentials?
-7. **Nếu cookie còn và được gửi:** server session/token còn hiệu lực hay đã revoke?
-8. **Nếu logout:** server đã invalidate/revoke và browser đã xóa đúng scope?
-9. **Nếu sai giữa nhiều tabs/devices:** có refresh, rotation hoặc race không?
-10. **Nếu response stale:** xem HTTP Cache-Control/Expires, không trộn với cookie lifetime.
-11. **Nếu cross-origin:** CORS preflight, actual request, credentials mode và privacy?
-12. **Nếu lỗi mạng:** đã có HTTP status chưa? Không suy từ timeout ra cookie expiration.
-13. **Không log credential:** chỉ dùng cookie name, metadata và request ID đã làm sạch.
+1. **Which URL issued Set-Cookie?** Host, Path, HTTPS, redirects?
+2. **What type was set?** Session or persistent? Valid Max-Age/Expires?
+3. **If both present:** does Max-Age take precedence? Is it 0/negative?
+4. **Check units:** seconds or milliseconds?
+5. **Was the cookie stored?** Browser blocked reason/quotas/session restore?
+6. **Does the next request carry Cookie?** Domain/Path/Secure/SameSite/partition/credentials?
+7. **If the cookie is alive and sent:** is the server session/token valid or revoked?
+8. **If logout:** did the server invalidate/revoke and the browser delete the right scope?
+9. **If inconsistent across tabs/devices:** any refresh, rotation, or race condition?
+10. **If stale response:** check HTTP Cache-Control/Expires; do not mix with cookie lifetime.
+11. **If cross-origin:** CORS preflight, actual request, credentials mode, and privacy?
+12. **If network failure:** was an HTTP status received? Never infer cookie expiration from a timeout.
+13. **Never log credentials:** use only cookie names, metadata, and sanitized request IDs.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-check questions
 
-**Câu 1.** `Set-Cookie: theme=dark; Path=/` là session cookie hay persistent cookie?
+**Q1.** Is `Set-Cookie: theme=dark; Path=/` a session cookie or a persistent cookie?
 
-*Đáp án:* Session cookie vì không có Max-Age/Expires hữu hiệu.
+*Answer:* Session cookie, because it has no valid Max-Age/Expires.
 
-**Câu 2.** `Set-Cookie: locale=vi; Max-Age=3600` có lifetime yêu cầu bao lâu?
+**Q2.** What is the requested lifetime of `Set-Cookie: locale=vi; Max-Age=3600`?
 
-*Đáp án:* Khoảng 1 giờ, vì Max-Age tính theo giây.
+*Answer:* Roughly 1 hour, since Max-Age is measured in seconds.
 
-**Câu 3.** Max-Age trong HTTP là milliseconds hay seconds?
+**Q3.** Is Max-Age in HTTP measured in milliseconds or seconds?
 
-*Đáp án:* Seconds. `Max-Age=30000` không phải 30 giây mà là 30.000 giây.
+*Answer:* Seconds. `Max-Age=30000` is not 30 seconds, it is 30,000 seconds.
 
-**Câu 4.** `Max-Age=0` có nghĩa cookie phiên không?
+**Q4.** Does `Max-Age=0` mean a session cookie?
 
-*Đáp án:* Không. Nó biểu thị hết hạn/xóa ngay.
+*Answer:* No. It means expire/delete immediately.
 
-**Câu 5.** `Max-Age=-1` có nghĩa 1 giây trước rồi giữ cookie không?
+**Q5.** Does `Max-Age=-1` mean keep the cookie for 1 second ago?
 
-*Đáp án:* Không. Giá trị âm biểu thị hết hạn ngay theo quy tắc.
+*Answer:* No. Negative values signify immediate expiration per rules.
 
-**Câu 6.** `Expires=Wed, 09 Jun 2027 10:18:14 GMT` là duration hay timestamp?
+**Q6.** Is `Expires=Wed, 09 Jun 2027 10:18:14 GMT` a duration or a timestamp?
 
-*Đáp án:* Timestamp tuyệt đối theo GMT.
+*Answer:* An absolute timestamp in GMT.
 
-**Câu 7.** Nếu cùng có `Max-Age=60` và Expires rất xa tương lai, cookie giữ bao lâu?
+**Q7.** If both `Max-Age=60` and an Expires far in the future are present, how long is the cookie kept?
 
-*Đáp án:* Khoảng 60 giây; Max-Age hợp lệ được ưu tiên.
+*Answer:* Roughly 60 seconds; valid Max-Age takes precedence.
 
-**Câu 8.** Nếu `Max-Age=0` và Expires năm sau thì sao?
+**Q8.** What if `Max-Age=0` and Expires is next year?
 
-*Đáp án:* Yêu cầu xóa ngay, vì Max-Age ưu tiên.
+*Answer:* Requests immediate deletion, because Max-Age takes precedence.
 
-**Câu 9.** Một session cookie có chắc bị xóa ngay khi user đóng một tab không?
+**Q9.** Is a session cookie guaranteed to be deleted immediately when the user closes one tab?
 
-*Đáp án:* Không. Browser có browsing session/session restore và policy riêng.
+*Answer:* No. Browsers have browsing sessions/session restore and their own policies.
 
-**Câu 10.** Cookie persistent có chắc còn đến ngày Expires không?
+**Q10.** Is a persistent cookie guaranteed to survive until its Expires date?
 
-*Đáp án:* Không. User agent/user có thể xóa sớm hoặc giới hạn thời hạn.
+*Answer:* No. User agents or users can delete it early or cap its lifetime.
 
-**Câu 11.** GET request mang Cookie có tự kéo dài Max-Age không?
+**Q11.** Does a GET request carrying Cookie automatically extend Max-Age?
 
-*Đáp án:* Không. Cần Set-Cookie response mới để renew cookie.
+*Answer:* No. A new Set-Cookie response is needed to renew the cookie.
 
-**Câu 12.** Cookie SID còn hạn nhưng server session hết TTL, có được cấp quyền không?
+**Q12.** The SID cookie is unexpired yet the server session TTL expired; should access be granted?
 
-*Đáp án:* Không. Backend cần xác minh phiên còn hiệu lực.
+*Answer:* No. The backend must verify an active session.
 
-**Câu 13.** Server session còn hạn nhưng browser đã xóa cookie SID, request sau có tự được nhận diện không?
+**Q13.** The server session is unexpired yet the browser deleted the SID cookie; will the next request be recognized automatically?
 
-*Đáp án:* Không mặc định. Request thiếu SID, cần credential/flow phù hợp.
+*Answer:* Not by default. The request lacks the SID and requires an appropriate credential/flow.
 
-**Câu 14.** `Cookie: expiresAt=2099-01-01` có bắt server chấp nhận đăng nhập đến 2099 không?
+**Q14.** Does `Cookie: expiresAt=2099-01-01` force the server to keep the login valid until 2099?
 
-*Đáp án:* Không. Đây là dữ liệu client, không phải expiry được xác minh.
+*Answer:* No. That is client data, not a verified expiry.
 
-**Câu 15.** Xóa cookie bằng giá trị rỗng mà không có Max-Age/Expires có chắc xóa không?
+**Q15.** Is deleting a cookie by setting an empty value without Max-Age/Expires guaranteed to remove it?
 
-*Đáp án:* Không. Có thể tạo cookie giá trị rỗng.
+*Answer:* No. It may create a cookie with an empty value.
 
-**Câu 16.** Xóa `draft` ở Path=/ có chắc xóa bản `draft` Path=/checkout không?
+**Q16.** Does deleting `draft` at Path=/ guarantee deleting a `draft` cookie at Path=/checkout?
 
-*Đáp án:* Không. Cần đúng cookie identity/scope.
+*Answer:* No. The exact cookie identity/scope is required.
 
-**Câu 17.** Xóa SID ở browser có làm SID cũ bị lộ không thể dùng ở client khác chưa?
+**Q17.** Does deleting the SID in the browser prevent an exposed old SID from being used on another client?
 
-*Đáp án:* Không. Cần revoke session/token ở backend.
+*Answer:* No. The session/token must be revoked on the backend.
 
-**Câu 18.** Có Max-Age 30 ngày, backend có được áp dụng idle timeout 30 phút không?
+**Q18.** With a 30-day Max-Age, can the backend enforce a 30-minute idle timeout?
 
-*Đáp án:* Có. Hai cơ chế thời hạn độc lập.
+*Answer:* Yes. The two timeout mechanisms are independent.
 
-**Câu 19.** JWT `exp` đã qua nhưng cookie chứa JWT còn, server có nhận token không?
+**Q19.** The JWT `exp` has passed yet the cookie holding the JWT has not; should the server accept the token?
 
-*Đáp án:* Không nên. Token validation phải từ chối khi hết hạn.
+*Answer:* No. Token validation must reject expired tokens.
 
-**Câu 20.** SameSite=Lax có ngăn mọi cross-site GET mang cookie không?
+**Q20.** Does SameSite=Lax stop every cross-site GET from carrying cookies?
 
-*Đáp án:* Không. Một số top-level navigations dùng safe method có thể được gửi cookie.
+*Answer:* No. Certain top-level navigations using safe methods can carry the cookie.
 
-**Câu 21.** Cookie host-only từ app.example.com có được gửi tới api.example.com nếu chưa hết hạn không?
+**Q21.** Can an unexpired host-only cookie from `app.example.com` be sent to `api.example.com`?
 
-*Đáp án:* Không. Domain/host scope vẫn phải khớp.
+*Answer:* No. Domain/host scope still must match.
 
-**Câu 22.** Response 303 có Set-Cookie thì browser có thể xử lý nó không?
+**Q22.** If a 303 response has Set-Cookie, can the browser process it?
 
-*Đáp án:* Có, theo cookie policy; request redirect mới lại chọn Cookie theo URL đích.
+*Answer:* Yes, per cookie policy; the redirected request then re-selects Cookies for the target URL.
 
-**Câu 23.** `Cache-Control: max-age=60` có tự đặt lifetime cookie 60 giây không?
+**Q23.** Does `Cache-Control: max-age=60` automatically set a cookie lifetime of 60 seconds?
 
-*Đáp án:* Không. Đó là freshness của HTTP response cache, khác Set-Cookie Max-Age.
+*Answer:* No. That is HTTP response cache freshness, separate from Set-Cookie Max-Age.
 
-**Câu 24.** Response `Expires` có đồng nghĩa với cookie Expires không?
+**Q24.** Is response `Expires` synonymous with cookie Expires?
 
-*Đáp án:* Không. Một trường điều khiển cache, một attribute điều khiển cookie.
+*Answer:* No. One field controls caching, while the attribute controls the cookie.
 
-**Câu 25.** `credentials: "include"` có bắt browser gửi cookie hết hạn không?
+**Q25.** Does `credentials: "include"` force browsers to send expired cookies?
 
-*Đáp án:* Không. Cookie expiry và các policy khác vẫn áp dụng.
+*Answer:* No. Cookie expiry and other policies still apply.
 
-**Câu 26.** cURL gửi cookie được có chứng minh browser third-party iframe cũng gửi không?
+**Q26.** Does cURL sending a cookie prove a browser third-party iframe will also send it?
 
-*Đáp án:* Không. Browser có chính sách SameSite/third-party/partitioning riêng.
+*Answer:* No. Browsers have their own SameSite/third-party/partitioning policies.
 
-**Câu 27.** HTTP/3 QUIC connection còn mở có kéo dài Max-Age không?
+**Q27.** Does keeping an HTTP/3 QUIC connection open extend Max-Age?
 
-*Đáp án:* Không. Cookie lifetime do user agent và Set-Cookie quyết định.
+*Answer:* No. Cookie lifetime is determined by the user agent and Set-Cookie.
 
-**Câu 28.** POST timeout, client gửi lại với cùng cookie có chắc không tạo đơn trùng không?
+**Q28.** On a POST timeout, does retrying with the same cookie guarantee no duplicate order is created?
 
-*Đáp án:* Không. Cookie không phải idempotency key/operation ID.
+*Answer:* No. Cookies are not idempotency keys/operation IDs.
 
-## 27. Ghi nhớ để áp dụng
+## 27. Key takeaways
 
-**Cookie phiên** là cookie không có persistent expiry hữu hiệu; **cookie tồn tại lâu dài** có thời hạn từ Max-Age hoặc Expires. `Max-Age` dùng **giây tương đối**, `Expires` dùng **mốc GMT tuyệt đối**. Khi cùng có hai thuộc tính và Max-Age hợp lệ, **Max-Age được ưu tiên**. `Max-Age=0` hoặc âm yêu cầu hết hạn ngay; để xóa đúng phải xét name, Domain, Path và partition context khi có.
+**Session cookies** have no valid persistent expiry; **persistent cookies** have a lifetime from Max-Age or Expires. `Max-Age` uses **relative seconds**, while `Expires` uses an **absolute GMT timestamp**. When both are present and Max-Age is valid, **Max-Age takes precedence**. `Max-Age=0` or negative integers request immediate expiration; proper deletion must match name, Domain, Path, and partition context when present.
 
-**Cookie lifetime không phải lifetime đăng nhập.** Browser có thể giữ session cookie sau session restore, xóa persistent cookie sớm, hoặc còn cookie trong khi backend đã revoke SID. Hãy kiểm tra server-side session/token expiry, idle/absolute timeouts, rotation và authorization; logout cần thu hồi credential và xóa cookie phù hợp.
+**Cookie lifetime is not login lifetime.** Browsers may keep session cookies via session restore, delete persistent cookies early, or retain cookies after the backend revoked the SID. Verify server-side session/token expiry, idle/absolute timeouts, rotation, and authorization; logout must revoke credentials and delete matching cookies.
 
-**Set-Cookie đi trong response, Cookie đi trong request**; request Cookie không tự làm mới lifetime. `Secure`, `HttpOnly`, `SameSite`, host-only/Domain, Path, partition và credentials mode quyết định bảo mật/phạm vi nhưng **không thay expiry hoặc quyền**. HTTP cache `max-age` và response `Expires` là những cơ chế khác với cookie `Max-Age`/`Expires`.
+**Set-Cookie travels in responses, Cookie travels in requests**; request Cookie does not auto-refresh lifetime. `Secure`, `HttpOnly`, `SameSite`, host-only/Domain, Path, partitioning, and credentials mode govern security/scope yet **do not replace expiry or permissions**. HTTP cache `max-age` and response `Expires` are separate mechanisms from cookie `Max-Age`/`Expires`.
 
-Khi debug, theo dõi **URL + method + status + Set-Cookie response + cookie jar + Cookie request + server session store**, xét redirect, CORS, cache, content negotiation và lỗi transport. HTTP/1.1/2/3 khác framing nhưng không tự quyết định user session hay làm cookie sống lâu hơn.
+When debugging, trace **URL + method + status + Set-Cookie response + cookie jar + Cookie request + server session store**, checking redirects, CORS, caching, content negotiation, and transport errors. HTTP/1.1/2/3 differ in framing yet do not manage user sessions or keep cookies alive longer.
 
-### Tài liệu chuẩn và nguồn tham khảo
+### Standards and reference materials
 
-- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265.html): cookie lifecycle, Expires, Max-Age, lưu trữ, domain/path và header Cookie.
-- [RFC 6265 — mục 5.2.1 Expires Attribute](https://www.rfc-editor.org/rfc/rfc6265.html#section-5.2.1): parsing Expires.
-- [RFC 6265 — mục 5.2.2 Max-Age Attribute](https://www.rfc-editor.org/rfc/rfc6265.html#section-5.2.2): parsing Max-Age và giá trị số nguyên.
-- [RFC 6265 — mục 5.3 Storage Model](https://www.rfc-editor.org/rfc/rfc6265.html#section-5.3): expiry, persistent flag và lưu trữ của user agent.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): request-response, methods, status, redirects và headers.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): Cache-Control, freshness và Expires response.
+- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265.html): cookie lifecycle, Expires, Max-Age, storage, domain/path, and Cookie header.
+- [RFC 6265 — Section 5.2.1 Expires Attribute](https://www.rfc-editor.org/rfc/rfc6265.html#section-5.2.1): parsing Expires.
+- [RFC 6265 — Section 5.2.2 Max-Age Attribute](https://www.rfc-editor.org/rfc/rfc6265.html#section-5.2.2): parsing Max-Age and integer values.
+- [RFC 6265 — Section 5.3 Storage Model](https://www.rfc-editor.org/rfc/rfc6265.html#section-5.3): expiry, persistent flag, and user agent storage.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): request-response, methods, status, redirects, and headers.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): Cache-Control, freshness, and response Expires.
 - [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): Expires/Max-Age precedence, Session cookies, browser restrictions.
-- [MDN — Using HTTP cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies): session/persistent cookie, session restore và privacy.
-- [Fetch Standard](https://fetch.spec.whatwg.org/): credentials mode, CORS và forbidden response headers.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): server session lifecycle, timeout, rotation và cookie flags.
-- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): chống CSRF với cookie-based authentication.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): các phiên bản truyền cùng semantics HTTP.
+- [MDN — Using HTTP cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies): session/persistent cookies, session restore, and privacy.
+- [Fetch Standard](https://fetch.spec.whatwg.org/): credentials mode, CORS, and forbidden response headers.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): server session lifecycle, timeouts, rotation, and cookie flags.
+- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): defending against CSRF with cookie-based authentication.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): transport versions sharing HTTP semantics.

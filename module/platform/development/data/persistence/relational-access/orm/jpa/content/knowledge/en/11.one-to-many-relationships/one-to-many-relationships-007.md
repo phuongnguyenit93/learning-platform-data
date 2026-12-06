@@ -1,64 +1,64 @@
-# Quản lý tập con lớn mà không tải toàn bộ vào bộ nhớ
+# Managing Large Child Collections Without Loading Everything into Memory
 
-Trong hệ thống sử dụng JPA, quan hệ một-nhiều (`@OneToMany`) giúp diễn tả một entity cha sở hữu hoặc liên kết tới nhiều entity con: `PurchaseOrder` có nhiều `OrderLine`, `Customer` có nhiều `ActivityLog`, `Project` có nhiều `Task`. Cách ánh xạ này rất thuận tiện khi số phần tử nhỏ, nhưng trở thành vấn đề khi một cha có **hàng chục nghìn, hàng trăm nghìn hoặc hàng triệu bản ghi con**.
+In JPA-based systems, one-to-many (`@OneToMany`) relationships model a parent entity owning or linking to many child entities: `PurchaseOrder` has many `OrderLine`s, `Customer` has many `ActivityLog`s, `Project` has many `Task`s. This mapping is very convenient when the element count is small, but becomes problematic when one parent has **tens of thousands, hundreds of thousands, or millions of child records**.
 
-Ví dụ, nghiệp vụ chỉ muốn hiển thị 30 dòng hàng mới nhất, đếm số dòng đang chờ xử lý hoặc hủy các dòng đã hết hạn. Nếu ta gọi `order.getLines()` rồi lặp qua toàn bộ collection bằng Java, provider có thể phải đọc lượng lớn dữ liệu từ cơ sở dữ liệu, khởi tạo hàng loạt entity và giữ chúng trong persistence context. Kết quả là tăng RAM, chi phí truy vấn, thời gian phản hồi và rủi ro `OutOfMemoryError`.
+For instance, business logic may only need to display the 30 newest order lines, count pending lines, or cancel expired lines. If you call `order.getLines()` and iterate over the entire collection in Java, the provider may have to read massive volumes of data from the database, instantiate huge numbers of entities, and hold them in the persistence context. The result is increased RAM consumption, query cost, response latency, and risk of `OutOfMemoryError`.
 
-**Nguyên tắc trung tâm của bài:** Khi tập con rất lớn, hãy coi association một-nhiều là một **mối liên hệ trong mô hình dữ liệu**, không phải yêu cầu phải đưa toàn bộ collection vào Java. Nhiều thao tác nên được thực hiện bằng **truy vấn có điều kiện, phân trang, projection, cập nhật/xóa theo lô hoặc xử lý theo từng phần nhỏ ở phía database**.
+**Core principle of this lesson:** When a child collection is very large, treat the one-to-many association as a **link in the data model**, not a requirement to bring the entire collection into Java. Many operations should be executed using **filtered queries, pagination, projections, bulk updates/deletes, or small database-side batches**.
 
-Bài học trình bày cách thiết kế quan hệ, đọc theo trang, đếm/kiểm tra tồn tại, thêm/sửa/xóa bản ghi con, làm việc với transaction và persistence context, cùng các đánh đổi về tính nhất quán, cascade, orphan removal và hiệu năng.
+This lesson covers designing mappings, paginated reads, counting/existence checks, adding/updating/deleting child records, working with transactions and persistence contexts, along with trade-offs regarding consistency, cascading, orphan removal, and performance.
 
-## 1. Bài toán: một cha có tập con cực lớn
+## 1. The Problem: One Parent with a Huge Child Collection
 
-Giả sử một `PurchaseOrder` có hàng trăm nghìn `OrderLine` do dữ liệu nhập từ hệ thống đối tác. Một endpoint quản trị cần:
+Suppose a `PurchaseOrder` has hundreds of thousands of `OrderLine`s imported from a partner system. An admin endpoint needs to:
 
-1. Lấy 50 dòng đầu tiên còn trạng thái `NEW` để duyệt.
-2. Kiểm tra đơn có còn dòng chưa xử lý hay không.
-3. Cập nhật trạng thái của những dòng thỏa điều kiện.
-4. Xóa các dòng `CANCELLED` cũ theo chính sách lưu trữ.
-5. Nhập thêm một lượng lớn dòng từ file.
+1. Fetch the first 50 lines still in `NEW` status for review.
+2. Check whether the order still has any unprocessed lines.
+3. Update the status of lines matching a condition.
+4. Delete old `CANCELLED` lines per retention policy.
+5. Import a large batch of lines from a file.
 
-Nếu triển khai kiểu “tải tất cả rồi xử lý”:
+If implemented with a "load everything then process" style:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 
 for (OrderLine line : order.getLines()) {
     if (line.getStatus() == LineStatus.NEW) {
-        // Xử lý từng dòng...
+        // Process each line...
     }
 }
 ```
 
-Provider có thể cần nạp **toàn bộ collection** trước khi vòng lặp có dữ liệu. Nếu có 500.000 dòng, chi phí không chỉ là đọc 500.000 hàng SQL: còn là cấp phát object Java, trạng thái entity managed, snapshot/dirty checking, có thể là các association khác và việc giữ đối tượng trong bộ nhớ cho tới khi persistence context được giải phóng.
+The provider may need to load the **entire collection** before the loop gets data. With 500,000 lines, the cost is not merely reading 500,000 SQL rows: it also includes Java object allocations, managed entity state, snapshots/dirty checking, potentially other associations, and holding objects in memory until the persistence context is released.
 
-Trong khi đó, câu hỏi nghiệp vụ chỉ cần một tập nhỏ hoặc một phép tính tổng hợp.
+Meanwhile, the business query only needs a small subset or an aggregate calculation.
 
-### So sánh hai hướng xử lý
+### Comparing Two Approaches
 
 ```mermaid
 flowchart TB
-    R["Yêu cầu: xử lý các dòng NEW"]
-    A["Tải order.getLines()"]
-    B["Khởi tạo toàn bộ entity con"]
-    C["Lọc bằng Java"]
-    D["RAM lớn, quản lý state nhiều"]
-    E["JPQL truy vấn OrderLine trực tiếp"]
+    R["Requirement: process NEW lines"]
+    A["Load order.getLines()"]
+    B["Instantiate all child entities"]
+    C["Filter in Java"]
+    D["High RAM, heavy state management"]
+    E["JPQL querying OrderLine directly"]
     F["WHERE orderId + status + LIMIT/page"]
-    G["Chỉ lấy dữ liệu cần dùng"]
-    H["Ít entity / DTO hơn trong RAM"]
+    G["Fetch only needed data"]
+    H["Fewer entities / DTOs in RAM"]
 
     R --> A --> B --> C --> D
     R --> E --> F --> G --> H
 ```
 
-Hướng phía dưới thường phù hợp hơn khi số lượng entity con lớn: **đẩy điều kiện lọc và giới hạn kết quả xuống database**.
+The lower path is usually far more suitable when child entity counts are large: **push filter predicates and result limits down to the database**.
 
-## 2. Thiết kế mapping hỗ trợ truy vấn trực tiếp từ phía con
+## 2. Designing Mappings That Support Querying Directly from the Child Side
 
-Trong quan hệ một-nhiều hai hướng, phía `@ManyToOne` thường là **owning side** của foreign key. Điều này rất hữu ích: ta có thể tìm các bản ghi con theo ID của cha mà **không cần tải collection của cha**.
+In a bidirectional one-to-many relationship, the `@ManyToOne` side is usually the **owning side** of the foreign key. This is very useful: you can look up child records by the parent's ID **without loading the parent's collection**.
 
-### 2.1. Entity cha
+### 2.1. Parent Entity
 
 ```java
 package example.domain;
@@ -96,11 +96,11 @@ public class PurchaseOrder {
 }
 ```
 
-Ở ví dụ này, **`PurchaseOrder` không khai báo field `List<OrderLine>`**. Đây là lựa chọn có chủ đích. JPA không yêu cầu quan hệ phải có điều hướng hai chiều: chỉ riêng `OrderLine.purchaseOrder` với `@ManyToOne` đã đủ để biểu diễn foreign key và truy vấn các dòng theo cha.
+In this example, **`PurchaseOrder` does not declare a `List<OrderLine>` field**. This is an intentional choice. JPA does not require relationships to have bidirectional navigation: `OrderLine.purchaseOrder` with `@ManyToOne` alone suffices to represent the foreign key and query lines by parent.
 
-Nếu nghiệp vụ cần điều hướng từ cha sang con trong một số trường hợp, ta có thể khai báo thêm `@OneToMany`. Nhưng với collection cực lớn, **không có getter `getLines()`** đôi khi là API an toàn hơn: code khác không vô tình gọi một phương thức có thể kích hoạt việc nạp hàng trăm nghìn entity.
+If business logic needs parent-to-child navigation in certain cases, you can also declare `@OneToMany`. Yet with extremely large collections, **not exposing a `getLines()` getter** is sometimes a safer API: other code cannot accidentally invoke a method that triggers loading hundreds of thousands of entities.
 
-### 2.2. Entity con
+### 2.2. Child Entity
 
 ```java
 package example.domain;
@@ -193,7 +193,7 @@ public enum LineStatus {
 }
 ```
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ```text
 purchase_orders                 order_lines
@@ -206,46 +206,46 @@ purchase_orders                 order_lines
                                | version                      |
                                +------------------------------+
 
-Một PurchaseOrder: 0..N OrderLine.
-Mỗi OrderLine: đúng một PurchaseOrder.
+One PurchaseOrder: 0..N OrderLines.
+Each OrderLine: exactly one PurchaseOrder.
 ```
 
-Trong mô hình này, `OrderLine.purchaseOrder` là nguồn giá trị khóa ngoại `order_lines.order_id`. Có thể truy vấn trực tiếp bảng `order_lines` theo `purchaseOrder.id` mà không lấy toàn bộ các dòng vào bộ nhớ.
+In this model, `OrderLine.purchaseOrder` is the source of the `order_lines.order_id` foreign key value. You can query the `order_lines` table directly by `purchaseOrder.id` without pulling all lines into memory.
 
-### 2.3. Có thể giữ `@OneToMany` ở cha không?
+### 2.3. Can You Still Keep `@OneToMany` on the Parent?
 
-Có. Nếu cần API điều hướng cho tập nhỏ hoặc nghiệp vụ aggregate:
+Yes. If you need a navigation API for small sets or aggregate business logic:
 
 ```java
 @OneToMany(mappedBy = "purchaseOrder", fetch = FetchType.LAZY)
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Trong đó:
+Here:
 
-- `mappedBy = "purchaseOrder"` trỏ tới tên thuộc tính Java ở entity con.
-- `OrderLine.purchaseOrder` vẫn là **owning side** của foreign key.
-- `FetchType.LAZY` là chiến lược mặc định của `@OneToMany` theo JPA, nhưng viết rõ giúp truyền đạt ý đồ.
-- Annotation không làm cho một danh sách hàng triệu phần tử trở nên rẻ khi thực sự truy cập hoặc duyệt nó.
+- `mappedBy = "purchaseOrder"` points to the Java attribute name on the child entity.
+- `OrderLine.purchaseOrder` remains the **owning side** of the foreign key.
+- `FetchType.LAZY` is the JPA default for `@OneToMany`, though writing it explicitly communicates intent.
+- The annotation does not make a million-element list cheap once actually accessed or iterated.
 
-Đối với tập rất lớn, nên **hạn chế công khai collection**, hoặc không khai báo chiều từ cha đến con nếu không cần. Phần lớn thao tác có thể được đặt trong repository/service truy vấn trực tiếp `OrderLine`.
+For very large sets, **avoid exposing the collection publicly**, or omit the parent-to-child direction if unnecessary. Most operations can live in repositories/services querying `OrderLine` directly.
 
-## 3. Vì sao `LAZY` chưa đủ để xử lý collection lớn?
+## 3. Why `LAZY` Alone Is Not Enough for Large Collections
 
-`FetchType.LAZY` nghĩa là provider có thể trì hoãn tải dữ liệu quan hệ đến khi cần. Nó không có nghĩa rằng collection sẽ tự phân trang, và cũng không có nghĩa chỉ những phần tử lọc bằng Java mới được đọc.
+`FetchType.LAZY` means the provider can defer loading related data until needed. It does not mean the collection will auto-paginate, nor that only Java-filtered elements will be read.
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 List<OrderLine> lines = order.getLines();
 
 for (OrderLine line : lines) {
-    // Duyệt dữ liệu. Collection có thể bị khởi tạo toàn bộ.
+    // Iterate data. The entire collection may be initialized.
 }
 ```
 
-Ngay cả khi khởi tạo `order` chỉ tốn một truy vấn, vòng lặp có thể khiến provider tải **tất cả** các dòng của order. Các phép toán tưởng đơn giản cũng cần thận trọng:
+Even though loading `order` cost only one query, the loop can trigger loading **all** lines of the order. Seemingly simple operations also warrant caution:
 
 ```java
 int total = order.getLines().size();
@@ -253,19 +253,19 @@ boolean hasAny = !order.getLines().isEmpty();
 OrderLine first = order.getLines().get(0);
 ```
 
-Với một collection JPA thông thường, các thao tác này có thể kích hoạt initialization. Một số provider hỗ trợ cơ chế **extra-lazy** để thực hiện `size()` hoặc kiểm tra phần tử bằng SQL riêng, nhưng đó là tối ưu **provider-specific** và không phải hợp đồng portable của JPA cho mọi collection.
+With a standard JPA collection, these calls can trigger initialization. Some providers support **extra-lazy** mechanisms to execute `size()` or element checks via separate SQL, but that is a **provider-specific** optimization and not a portable JPA contract for every collection.
 
-Nếu chỉ cần số lượng hoặc một phần tử, hãy viết **truy vấn count/existence/limited result**. Không dựa vào hành vi ngầm của collection wrapper.
+If you only need a count or a single element, write a **count/existence/limited-result query**. Do not rely on hidden behavior of a collection wrapper.
 
-### LAZY có ngăn lỗi nạp dữ liệu ngoài transaction không?
+### Does `LAZY` Prevent Errors Outside a Transaction?
 
-Không. Lazy association cần persistence context/session có khả năng tải dữ liệu. Nếu entity đã detached và collection chưa được khởi tạo, truy cập nó có thể thất bại (ví dụ `LazyInitializationException` trong Hibernate).
+No. A lazy association needs an active persistence context/session capable of loading data. If an entity is detached and its collection was not initialized, accessing it can fail (e.g., `LazyInitializationException` in Hibernate).
 
-Không nên giải quyết lỗi bằng cách chuyển collection rất lớn thành `EAGER`. Làm vậy có thể khiến mỗi lần tải entity cha vô tình kéo theo toàn bộ tập con và làm vấn đề hiệu năng nghiêm trọng hơn.
+Do not solve this error by turning a huge collection into `EAGER`. Doing so can cause every parent load to pull the entire child set and make performance far worse.
 
-## 4. Truy vấn trực tiếp các bản ghi con, không đi qua collection
+## 4. Querying Child Records Directly Without Going Through the Collection
 
-Giả sử ứng dụng cần lấy các dòng trạng thái `NEW` của một order, sắp theo ID.
+Suppose the application needs `NEW` lines of an order, sorted by ID.
 
 ```java
 List<OrderLine> lines = em.createQuery(
@@ -281,27 +281,27 @@ List<OrderLine> lines = em.createQuery(
     .getResultList();
 ```
 
-Lợi ích:
+Benefits:
 
-1. `WHERE` giới hạn đúng một owner và trạng thái cần xem.
-2. `ORDER BY` thiết lập thứ tự xác định.
-3. `setMaxResults(50)` giới hạn số entity được đưa về cho mỗi yêu cầu.
-4. Không phải thực thi `order.getLines()`.
-5. Database có thể sử dụng index trên `(order_id, status, id)`.
+1. `WHERE` restricts to the exact owner and status needed.
+2. `ORDER BY` establishes deterministic ordering.
+3. `setMaxResults(50)` limits how many entities are brought back per request.
+4. Avoids executing `order.getLines()`.
+5. The database can utilize an index on `(order_id, status, id)`.
 
-JPA provider sẽ sinh SQL phù hợp với database. Với chỉ số thích hợp, database có thể tìm trực tiếp tập con cần thiết thay vì trả toàn bộ các dòng.
+The JPA provider generates database-appropriate SQL. With suitable indexes, the database can locate just the needed subset instead of returning all rows.
 
-### 4.1. Truy vấn theo ID cha có làm JPA tải cha không?
+### 4.1. Does Querying by Parent ID Load the Parent?
 
-Thông thường không cần tải entity `PurchaseOrder` để truy vấn các dòng:
+Normally there is no need to load the `PurchaseOrder` entity to query its lines:
 
 ```java
 where l.purchaseOrder.id = :orderId
 ```
 
-Đây là đường dẫn JPQL từ association tới ID. Provider có thể sử dụng foreign key hoặc tạo SQL phù hợp từ mapping. SQL cụ thể phụ thuộc provider, nhưng **mã không gọi `em.find(PurchaseOrder.class, orderId)` chỉ để lấy collection**.
+This is a JPQL path from association to ID. The provider can use the foreign key or generate matching SQL from the mapping. Exact SQL depends on the provider, yet **the code does not call `em.find(PurchaseOrder.class, orderId)` just to read the collection**.
 
-Ta cũng có thể truyền entity tham chiếu:
+You can also pass an entity reference:
 
 ```java
 PurchaseOrder ref = em.getReference(PurchaseOrder.class, orderId);
@@ -317,11 +317,11 @@ List<OrderLine> lines = em.createQuery(
     .getResultList();
 ```
 
-`getReference` thường cho phép lấy reference dựa trên ID mà chưa cần tải toàn bộ dữ liệu của cha; provider có thể trì hoãn việc truy cập DB. Nếu ID không tồn tại, hành vi báo lỗi có thể xuất hiện khi tham chiếu được sử dụng theo quy tắc JPA. Với API chỉ cần lọc theo khóa, cách truyền `orderId` thường đơn giản hơn.
+`getReference` typically obtains a reference by ID without immediately loading all parent data; the provider may defer database access. If the ID does not exist, error behavior may surface when the reference is used per JPA rules. For APIs that only filter by key, passing `orderId` is usually simpler.
 
-### 4.2. Đừng lọc bằng Java sau khi tải toàn bộ
+### 4.2. Do Not Filter in Java After Loading Everything
 
-Không nên:
+Avoid:
 
 ```java
 List<OrderLine> selected = order.getLines().stream()
@@ -330,13 +330,13 @@ List<OrderLine> selected = order.getLines().stream()
     .toList();
 ```
 
-`limit(50)` trong Java Stream chạy **sau khi collection cung cấp phần tử**. Nó không buộc JPA chỉ đọc 50 row từ database. Cách này vừa có nguy cơ khởi tạo toàn bộ collection, vừa làm mất khả năng dùng index và optimizer SQL để lọc.
+`limit(50)` in a Java Stream runs **after the collection supplies elements**. It does not instruct JPA to read only 50 rows from the database. This risks initializing the whole collection and loses SQL index and optimizer filtering.
 
-Trong JPA, hãy đưa `status` và giới hạn kết quả vào JPQL trước khi thực thi truy vấn.
+In JPA, put `status` and result limits into JPQL before executing the query.
 
-## 5. Phân trang bằng `setFirstResult` và `setMaxResults`
+## 5. Pagination with `setFirstResult` and `setMaxResults`
 
-Đối với trang danh sách quản trị, ta thường cần page number và page size.
+For admin list pages, we typically need a page number and page size.
 
 ```java
 public List<OrderLine> findPage(
@@ -370,35 +370,35 @@ public List<OrderLine> findPage(
 }
 ```
 
-**Lưu ý về thứ tự:** Phân trang cần một `ORDER BY` ổn định. Nếu chỉ sort theo `status` hay `createdAt` mà nhiều dòng có cùng giá trị, kết quả giữa các trang có thể không nhất quán. Nên bổ sung một khóa phân biệt duy nhất, ví dụ `order by l.createdAt, l.id`.
+**Note on ordering:** Pagination requires a stable `ORDER BY`. If you sort only by `status` or `createdAt` where multiple rows share the same value, results across pages can be inconsistent. Add a unique tie-breaker key, such as `order by l.createdAt, l.id`.
 
-### 5.1. Ưu điểm của offset pagination
+### 5.1. Advantages of Offset Pagination
 
-- Dễ hiểu: trang 0, trang 1, trang 2.
-- Dễ tích hợp với bảng dữ liệu có nút chuyển trang.
-- JPA cung cấp API chuẩn, không phụ thuộc SQL `LIMIT`/`OFFSET` riêng từng database.
-- Phù hợp khi truy cập các trang đầu và số lượng dữ liệu chưa quá lớn.
+- Easy to understand: page 0, page 1, page 2.
+- Easy to integrate with UI data tables with page buttons.
+- JPA provides a standard API, independent of database-specific SQL `LIMIT`/`OFFSET` syntax.
+- Suitable when accessing early pages and data volume is moderate.
 
-### 5.2. Hạn chế khi trang rất sâu
+### 5.2. Limitations on Very Deep Pages
 
-Nếu người dùng yêu cầu offset 400.000 và lấy 50 dòng, database có thể phải duyệt hoặc sắp xếp một lượng lớn row trước khi bỏ qua 400.000 dòng đầu. `setMaxResults(50)` giới hạn **dữ liệu trả về**, không bảo đảm chi phí tìm trang thứ 8.001 chỉ bằng chi phí tìm 50 bản ghi.
+If a user requests offset 400,000 and 50 rows, the database may have to scan or sort a huge number of rows before skipping the first 400,000. `setMaxResults(50)` limits **returned data**, not the cost of reaching page 8,001 compared to fetching 50 records.
 
-Ngoài ra, khi có bản ghi được chèn/xóa trước offset giữa hai lần truy vấn, các trang có thể trùng hoặc bỏ sót dữ liệu:
+Furthermore, when rows are inserted or deleted before the offset between queries, pages can duplicate or skip records:
 
 ```text
-Lúc T1: trang 1 = IDs 1 .. 50
-Giữa T1 và T2: có bản ghi mới được chèn trước vị trí 50
-Lúc T2: trang 2 bắt đầu từ offset 50
-           -> có thể lặp lại ID đã ở trang 1
+At T1: page 1 = IDs 1 .. 50
+Between T1 and T2: a new record is inserted before position 50
+At T2: page 2 starts at offset 50
+           -> may repeat an ID already seen on page 1
 ```
 
-Đối với luồng **xử lý tuần tự một tập cực lớn**, phân trang theo khóa (keyset/cursor pagination) thường phù hợp hơn.
+For flows **sequentially processing a very large set**, key-based pagination (keyset/cursor pagination) is usually more suitable.
 
-## 6. Keyset pagination: tiếp tục sau khóa cuối cùng
+## 6. Keyset Pagination: Continuing After the Last Key
 
-Thay vì nói “bỏ qua 100.000 dòng”, keyset pagination nói “lấy những dòng có ID lớn hơn ID cuối đã xử lý”.
+Instead of saying "skip 100,000 rows," keyset pagination says "fetch rows with ID greater than the last processed ID."
 
-Trang đầu:
+First page:
 
 ```java
 List<OrderLine> page = em.createQuery(
@@ -414,7 +414,7 @@ List<OrderLine> page = em.createQuery(
     .getResultList();
 ```
 
-Trang kế tiếp:
+Next page:
 
 ```java
 Long lastSeenId = page.get(page.size() - 1).getId();
@@ -434,14 +434,14 @@ List<OrderLine> nextPage = em.createQuery(
     .getResultList();
 ```
 
-Trong code production, chỉ đọc `page.get(page.size() - 1)` khi list không rỗng. Khi kết quả rỗng, vòng xử lý kết thúc.
+In production code, read `page.get(page.size() - 1)` only when the list is non-empty. When the result is empty, the processing loop ends.
 
-### 6.1. Lặp qua các trang theo khóa
+### 6.1. Iterating Pages by Key
 
-Ví dụ:
+Example:
 
 ```java
-long cursor = 0L; // Ví dụ này giả định các ID dương.
+long cursor = 0L; // This example assumes positive IDs.
 final int pageSize = 100;
 
 while (true) {
@@ -463,27 +463,27 @@ while (true) {
         break;
     }
 
-    // Chuyển danh sách ID của trang tới một nghiệp vụ xử lý phù hợp.
+    // Pass this page's ID list to an appropriate business handler.
     processIds(ids);
 
     cursor = ids.get(ids.size() - 1);
 }
 ```
 
-`processIds` ở đây là hàm nghiệp vụ cần được định nghĩa theo bài toán. Ví dụ chỉ minh họa **đọc từng tập ID**, không mặc định hàm này có transaction, idempotency hoặc chính sách retry. Trong hệ thống thực, cần giới hạn transaction, quản lý checkpoint và trạng thái xử lý giữa các batch.
+`processIds` here is a business method to be defined for your problem. The example only illustrates **reading batches of IDs**, and does not assume `processIds` handles transactions, idempotency, or retry policies. In a real system, bound transactions, manage checkpoints, and track processing state across batches.
 
-Lợi thế của keyset:
+Advantages of keyset:
 
-- Database có thể dùng index để tìm row có `id > cursor`.
-- Không cần bỏ qua hàng trăm nghìn row để đến trang rất sâu.
-- Tránh nhiều vấn đề trùng/bỏ sót do thay đổi vị trí offset.
-- Cursor có thể lưu làm checkpoint sau khi xử lý thành công.
+- The database can use an index to seek rows with `id > cursor`.
+- No need to skip hundreds of thousands of rows to reach deep pages.
+- Avoids many duplication/omission issues caused by shifting offsets.
+- The cursor can be persisted as a checkpoint after successful processing.
 
-Nhưng keyset **không tự tạo snapshot bất biến**. Nếu bản ghi được thêm với khóa nhỏ hơn cursor, nó sẽ không xuất hiện trong lượt quét hiện tại. Nếu trường lọc `status` thay đổi khi xử lý, tập được quét cũng có thể thay đổi. Cần xác định ngữ nghĩa “quét mọi hàng tồn tại tại thời điểm bắt đầu” hay “quét mọi hàng khớp điều kiện vào thời điểm từng trang” để chọn transaction isolation/snapshot/checkpoint phù hợp.
+However, keyset **does not automatically create an immutable snapshot**. If a record is inserted with a key smaller than `cursor`, it will not appear in the current scan. If the filtered `status` field changes during processing, the scanned set may also shift. Decide whether the semantics are "scan all rows existing at start time" or "scan rows matching conditions at each page's moment" to pick proper transaction isolation/snapshots/checkpoints.
 
-### 6.2. Keyset khi sắp theo nhiều cột
+### 6.2. Keyset When Sorting by Multiple Columns
 
-Nếu sort theo `createdAt ASC, id ASC`, chỉ lưu `lastId` là không đủ. Cursor phải chứa **cả hai giá trị**:
+If sorting by `createdAt ASC, id ASC`, storing only `lastId` is insufficient. The cursor must include **both values**:
 
 ```java
 List<OrderLine> page = em.createQuery(
@@ -502,13 +502,13 @@ List<OrderLine> page = em.createQuery(
     .getResultList();
 ```
 
-Đoạn này giả định entity có thuộc tính `createdAt` và cursor đến từ phần tử cuối của trang trước. Khi bắt đầu, có thể dùng truy vấn không có điều kiện cursor. Thứ tự `(createdAt, id)` cần ổn định, các giá trị nullable phải có chính sách sắp xếp rõ ràng, và index tương ứng có thể rất hữu ích.
+This snippet assumes the entity has a `createdAt` attribute and the cursor comes from the last item of the previous page. Initially, you can run the query without the cursor predicate. The `(createdAt, id)` ordering must be stable, nullable values need explicit sort rules, and a matching index can be very helpful.
 
-## 7. Chỉ lấy dữ liệu cần hiển thị bằng DTO projection
+## 7. Fetching Only Needed Display Data with DTO Projections
 
-Ngay cả khi phân trang 50 dòng, truy vấn `select l from OrderLine l` vẫn tạo ra các entity managed. Nếu endpoint chỉ cần hiển thị ID, SKU, số lượng và trạng thái, ta có thể dùng **constructor projection**.
+Even when paginating 50 rows, `select l from OrderLine l` still creates managed entities. If an endpoint only needs to display ID, SKU, quantity, and status, you can use a **constructor projection**.
 
-DTO immutable:
+Immutable DTO:
 
 ```java
 package example.api;
@@ -523,7 +523,7 @@ public record OrderLineRow(
 ) {}
 ```
 
-Truy vấn:
+Query:
 
 ```java
 List<OrderLineRow> rows = em.createQuery(
@@ -539,16 +539,16 @@ List<OrderLineRow> rows = em.createQuery(
     .getResultList();
 ```
 
-Lợi ích:
+Benefits:
 
-- Chỉ các thuộc tính cần hiển thị được đưa vào constructor DTO.
-- Không tạo managed `OrderLine` cho mỗi kết quả; persistence context không phải theo dõi thay đổi của các DTO này.
-- Không vô tình truy cập association lazy trong tầng serializer.
-- Kết quả phù hợp để trả qua REST API hoặc hiển thị bảng dữ liệu.
+- Only the properties needed for display are passed to the DTO constructor.
+- No managed `OrderLine` is created per result; the persistence context does not have to track changes for these DTOs.
+- No accidental lazy association access in the serialization layer.
+- Results are ready to return via REST API or render in a data table.
 
-DTO không có identity/lifecycle JPA và việc sửa DTO **không** làm database cập nhật. Khi cần thay đổi một dòng, hãy gọi một command/service riêng nhận ID và các dữ liệu cần thiết.
+DTOs have no JPA identity/lifecycle, and modifying a DTO **does not** update the database. When a line needs to be modified, invoke a dedicated command/service taking the ID and necessary inputs.
 
-Nếu cần trả dữ liệu tổng hợp, hãy dùng phép tính ở DB:
+When aggregate summaries are needed, perform calculations in the DB:
 
 ```java
 List<Object[]> totals = em.createQuery(
@@ -562,11 +562,11 @@ List<Object[]> totals = em.createQuery(
     .getResultList();
 ```
 
-Không cần tải hàng trăm nghìn dòng chỉ để tính nhóm trạng thái.
+There is no need to load hundreds of thousands of lines just to compute status breakdowns.
 
-## 8. Đếm phần tử bằng `COUNT`, không dùng `collection.size()`
+## 8. Counting Elements with `COUNT`, Not `collection.size()`
 
-Muốn biết đơn có bao nhiêu dòng:
+To find how many lines an order has:
 
 ```java
 Long count = em.createQuery(
@@ -578,7 +578,7 @@ Long count = em.createQuery(
     .getSingleResult();
 ```
 
-Muốn đếm riêng các dòng đang chờ:
+To count only pending lines:
 
 ```java
 Long pending = em.createQuery(
@@ -592,11 +592,11 @@ Long pending = em.createQuery(
     .getSingleResult();
 ```
 
-Với dữ liệu lớn, kết quả `COUNT` vẫn có chi phí database: tùy điều kiện và hệ quản trị, nó có thể phải quét nhiều index entries hoặc hàng. Nhưng nó thường tiết kiệm hơn nhiều so với việc tải toàn bộ entity về Java rồi gọi `size()`.
+With large data, `COUNT` still carries database cost: depending on predicates and the database engine, it may scan many index entries or rows. Yet it is far cheaper than loading all entities into Java and calling `size()`.
 
-**Phân biệt “đếm chính xác” và “cần biết có ít nhất một phần tử”:** nếu chỉ cần kiểm tra tồn tại, không nhất thiết trả giá cho việc đếm toàn bộ.
+**Distinguish "exact count" from "knowing at least one element exists":** if you only need an existence check, you do not have to pay for counting everything.
 
-### 8.1. Kiểm tra tồn tại bằng truy vấn giới hạn một kết quả
+### 8.1. Checking Existence with a Single-Result Query
 
 ```java
 boolean hasNewLine = !em.createQuery(
@@ -612,15 +612,15 @@ boolean hasNewLine = !em.createQuery(
     .isEmpty();
 ```
 
-Cách này trả về tối đa một ID, không tải collection và không bắt buộc database hoàn tất phép đếm tất cả phần tử khớp điều kiện.
+This returns at most one ID, loads no collection, and does not force the database to count every matching element.
 
-Trong JPQL có toán tử `EXISTS` cho subquery, cũng hữu ích khi kiểm tra một điều kiện tồn tại phức tạp liên quan đến entity khác. Nhưng đối với câu hỏi đơn giản “có ít nhất một child không?”, truy vấn giới hạn một kết quả là phương án dễ đọc.
+JPQL has an `EXISTS` operator for subqueries, which is also useful for complex existence checks involving other entities. For the simple question "is there at least one child?", a query limited to one result is easy to read.
 
-### 8.2. Phân trang có cần `COUNT` mỗi lần không?
+### 8.2. Does Pagination Need `COUNT` Every Time?
 
-UI có thể muốn hiển thị “trang 3 trên tổng 11.242 trang”, khi đó phải có tổng số lượng chính xác hoặc ước lượng. Nhưng một danh sách kiểu “Load more” thường chỉ cần biết **có trang tiếp theo không**.
+A UI might want to show "page 3 of 11,242," which requires an exact or estimated total count. However, a "Load more" list usually only needs to know **whether there is a next page**.
 
-Ví dụ, muốn hiển thị 50 phần tử, truy vấn 51:
+For instance, to display 50 items, query 51:
 
 ```java
 List<OrderLineRow> fetched = query
@@ -633,11 +633,11 @@ List<OrderLineRow> visible = fetched.subList(
 );
 ```
 
-Trong ví dụ này, `query` đã được tạo từ câu JPQL projection có điều kiện/sort thích hợp. Cách lấy **pageSize + 1** giúp biết còn hàng tiếp theo trong thời điểm truy vấn mà không cần `COUNT(*)` trên toàn tập. Tính nhất quán giữa các lần gọi vẫn phụ thuộc biến động dữ liệu.
+In this example, `query` was built from a projection JPQL query with suitable filters/sorting. Fetching **`pageSize + 1`** reveals whether another row exists at query time without running `COUNT(*)` across the entire set. Consistency across calls still depends on data changes.
 
-## 9. Cập nhật một phần tử: tìm trực tiếp theo khóa con
+## 9. Updating a Single Element: Look Up Directly by Child Key
 
-Nếu người dùng muốn đánh dấu một dòng đã đóng gói, không cần lấy `PurchaseOrder` và duyệt `order.getLines()` để tìm ID tương ứng.
+If a user wants to mark a line as packed, there is no need to load `PurchaseOrder` and iterate `order.getLines()` to find the ID.
 
 ```java
 OrderLine line = em.find(OrderLine.class, lineId);
@@ -653,13 +653,13 @@ if (!line.getPurchaseOrder().getId().equals(orderId)) {
 line.markPacked();
 ```
 
-Đoạn này giả định entity có getter `getPurchaseOrder()`; getter đó có thể được thêm vào `OrderLine` như một method chỉ đọc. Khi thao tác bên trong transaction và entity đang managed, provider phát hiện thay đổi ở `status` và cập nhật theo cơ chế dirty checking.
+This assumes the entity has a `getPurchaseOrder()` getter; that getter can be added to `OrderLine` as a read-only method. Inside a transaction on a managed entity, the provider detects the change to `status` and updates it via dirty checking.
 
-Nếu chính sách phân quyền, tenant hoặc ownership quan trọng, kiểm tra `line.purchaseOrder.id == orderId` phải được thực hiện đáng tin cậy ở tầng nghiệp vụ, không chỉ ở giao diện.
+If authorization, tenant isolation, or ownership policies matter, enforce `line.purchaseOrder.id == orderId` reliably in the business layer, not only in the UI.
 
-### 9.1. Truy vấn child có điều kiện owner giúp tránh tải nhầm
+### 9.1. Querying the Child with an Owner Filter Avoids Wrong Loads
 
-Có thể lấy đúng một dòng ngay từ JPQL:
+You can fetch the exact line directly in JPQL:
 
 ```java
 List<OrderLine> found = em.createQuery(
@@ -680,36 +680,36 @@ if (found.isEmpty()) {
 found.get(0).markPacked();
 ```
 
-Cách này đưa điều kiện thuộc về đơn hàng xuống truy vấn và lấy tối đa một entity, rất phù hợp với command thao tác riêng lẻ.
+This pushes the order-ownership predicate into the query and fetches at most one entity, fitting single-item command operations very well.
 
-### 9.2. Optimistic locking
+### 9.2. Optimistic Locking
 
-`OrderLine` ví dụ có field:
+Our `OrderLine` example has the field:
 
 ```java
 @Version
 private long version;
 ```
 
-Với cập nhật qua managed entity thông thường, provider có thể dùng version trong điều kiện `UPDATE` để phát hiện cập nhật đồng thời và báo lỗi optimistic locking theo ngữ nghĩa JPA.
+With standard managed-entity updates, the provider can include `version` in the `UPDATE` predicate to detect concurrent updates and throw an optimistic locking error per JPA semantics.
 
-Ví dụ:
+Example:
 
 ```text
-T1 tải OrderLine #500, version=3
-T2 tải OrderLine #500, version=3
-T1 sửa status và commit -> version=4
-T2 commit thay đổi dựa trên version=3
-  -> provider có thể báo OptimisticLockException
+T1 loads OrderLine #500, version=3
+T2 loads OrderLine #500, version=3
+T1 updates status and commits -> version=4
+T2 commits change based on version=3
+  -> provider may throw OptimisticLockException
 ```
 
-Đây là lợi thế của việc sửa một entity managed có transaction, nhưng chiến lược cập nhật theo lô ở phần tiếp theo có semantics khác.
+This is an advantage of modifying a managed entity within a transaction, whereas the bulk update strategy in the next section has different semantics.
 
-## 10. Cập nhật hàng loạt bằng JPQL bulk `UPDATE`
+## 10. Bulk Updates via JPQL Bulk `UPDATE`
 
-Nếu muốn đổi trạng thái **50.000 dòng** từ `NEW` sang `CANCELLED`, ta không nhất thiết phải tải 50.000 `OrderLine` vào persistence context rồi gọi setter trên từng dòng.
+If you need to transition **50,000 lines** from `NEW` to `CANCELLED`, you do not have to load 50,000 `OrderLine`s into the persistence context and invoke setters on each.
 
-JPQL hỗ trợ **bulk update**:
+JPQL supports **bulk updates**:
 
 ```java
 int affected = em.createQuery(
@@ -726,20 +726,20 @@ int affected = em.createQuery(
 System.out.println("Updated rows: " + affected);
 ```
 
-Phải gọi trong **transaction** thích hợp. `executeUpdate()` trả về số entity bị tác động theo semantics của JPA; đây không phải danh sách entity managed.
+This must run inside an appropriate **transaction**. `executeUpdate()` returns the number of affected entities per JPA semantics; it does not return a list of managed entities.
 
-Ưu điểm của bulk update:
+Advantages of bulk updates:
 
-- Database thực hiện thay đổi bằng SQL thay vì ứng dụng đọc và sửa từng object.
-- Không cần khởi tạo một Java entity cho mỗi row.
-- Có thể áp dụng điều kiện WHERE hiệu quả với index phù hợp.
-- Giảm đáng kể chi phí Java heap và dirty checking.
+- The database performs the change in SQL instead of the application reading and modifying individual objects.
+- No Java entity needs to be instantiated per row.
+- `WHERE` predicates can be executed efficiently with suitable indexes.
+- Dramatically reduces Java heap and dirty-checking overhead.
 
-Nhưng đây là lựa chọn có **đánh đổi về vòng đời entity**.
+However, this choice involves **entity lifecycle trade-offs**.
 
-### 10.1. Bulk update bỏ qua persistence context
+### 10.1. Bulk Updates Bypass the Persistence Context
 
-Giả sử trong cùng `EntityManager`:
+Suppose within the same `EntityManager`:
 
 ```java
 OrderLine managed = em.find(OrderLine.class, lineId);
@@ -752,22 +752,22 @@ em.createQuery(
     .setParameter("id", lineId)
     .executeUpdate();
 
-// managed.getStatus() có thể vẫn là giá trị cũ trong RAM.
+// managed.getStatus() may still hold the old value in RAM.
 ```
 
-Bulk JPQL đi trực tiếp tới database và **không đồng bộ các instance đã managed** trong persistence context. Vì vậy, sau khi bulk update, Java object đang giữ có thể trở nên **stale**. Nếu sau đó code tiếp tục sửa entity stale, còn có nguy cơ ghi đè kết quả bulk update.
+Bulk JPQL goes straight to the database and **does not synchronize already managed instances** in the persistence context. Hence, after a bulk update, held Java objects can become **stale**. If subsequent code continues mutating stale entities, it even risks overwriting the bulk update's result.
 
-Một số cách tổ chức:
+Ways to structure this:
 
-1. Thực hiện bulk update trong transaction/persistence context riêng, không trộn với thao tác trên các entity đang managed liên quan.
-2. Nếu context hiện tại có thay đổi chưa flush, cân nhắc `flush()` **trước** bulk operation.
-3. Sau bulk operation, nếu cần làm việc với dữ liệu mới, dùng `clear()` hoặc `refresh(entity)` thích hợp; `clear()` detach **mọi** entity đang managed, không chỉ những dòng vừa update.
-4. Khi dùng shared second-level cache/query cache, hiểu cơ chế invalidation của provider; không giả định bulk operation làm mọi cache của ứng dụng tự đồng bộ tức thời.
+1. Execute bulk updates in a separate transaction/persistence context without mixing with operations on related managed entities.
+2. If the current context has unflushed changes, consider calling `flush()` **before** the bulk operation.
+3. After the bulk operation, if working with fresh data, use `clear()` or `refresh(entity)` appropriately; `clear()` detaches **all** managed entities, not only the updated rows.
+4. When using a shared second-level cache/query cache, understand your provider's invalidation behavior; do not assume bulk operations keep all application caches immediately synchronized.
 
-Một quy trình có chủ đích:
+An intentional workflow:
 
 ```java
-em.flush(); // Hoàn tất các thay đổi đang chờ cần giữ.
+em.flush(); // Complete pending changes that must be preserved.
 
 int count = em.createQuery(
         "update OrderLine l " +
@@ -778,31 +778,31 @@ int count = em.createQuery(
     .setParameter("orderId", orderId)
     .executeUpdate();
 
-em.clear(); // Mọi managed entity đều detached; đọc lại khi cần.
+em.clear(); // All managed entities are detached; re-read as needed.
 ```
 
-Không nên chèn `clear()` vào một service dài mà các bước sau vẫn kỳ vọng các reference entity đang managed; hãy thiết kế transaction boundary và trạng thái đối tượng tương ứng.
+Do not insert `clear()` into the middle of a long service method where later steps expect earlier entity references to remain managed; design transaction boundaries and object states accordingly.
 
-### 10.2. Bulk update không tự áp dụng version checking
+### 10.2. Bulk Updates Do Not Automatically Apply Version Checking
 
-Khác với cập nhật qua dirty checking của managed entity, JPQL bulk update **không tự sử dụng cơ chế optimistic locking version của từng entity** theo cách cập nhật từng object bình thường.
+Unlike updates through managed-entity dirty checking, JPQL bulk updates **do not automatically apply per-entity optimistic locking version checks** the way normal object updates do.
 
-Nếu logic cần kiểm soát cạnh tranh theo version, hãy:
+If logic requires version-based concurrency control:
 
-- Dùng cập nhật managed entity với `@Version` cho số lượng nhỏ hoặc khi bắt buộc chạy business method.
-- Thiết kế bulk update có điều kiện đủ chặt, có thể bao gồm version/điều kiện trạng thái nếu thích hợp.
-- Xem xét cách cập nhật version một cách có chủ đích để các transaction dùng managed entity phát hiện thay đổi.
-- Kiểm tra số row bị ảnh hưởng và có chính sách retry/báo xung đột.
+- Use managed-entity updates with `@Version` for small counts or when business methods must run.
+- Write strict conditions on the bulk update, including version/status predicates if suitable.
+- Consider explicitly incrementing version columns so transactions using managed entities detect the change.
+- Check the affected row count and implement retry/conflict handling.
 
-Không dùng bulk update để bỏ qua những invariant quan trọng nằm trong Java business method.
+Do not use bulk updates to bypass critical invariants enforced inside Java business methods.
 
-### 10.3. Bulk update không tự kích hoạt entity callbacks như cập nhật từng entity
+### 10.3. Bulk Updates Do Not Trigger Entity Callbacks Like Per-Entity Updates
 
-JPQL bulk `UPDATE` không thực hiện vòng đời entity theo kiểu load rồi sửa, nên các callback như `@PreUpdate` và logic dirty checking trên từng instance không được áp dụng như một thay đổi entity bình thường. Nếu nghiệp vụ cần tạo audit log, phát event hoặc cập nhật bảng khác cho từng dòng, hãy thiết kế cơ chế tương ứng ở database/batch workflow thay vì giả định callbacks sẽ chạy.
+JPQL bulk `UPDATE` does not follow the load-and-mutate entity lifecycle, so callbacks like `@PreUpdate` and per-instance dirty-checking logic are not applied as with normal entity modifications. If business rules require audit logs, event emission, or updating secondary tables per row, design an appropriate database/batch workflow instead of assuming callbacks will fire.
 
-## 11. Xóa hàng loạt bằng JPQL bulk `DELETE`
+## 11. Bulk Deletes via JPQL Bulk `DELETE`
 
-Muốn xóa các dòng `CANCELLED` thuộc một đơn hàng mà không tải collection:
+To delete `CANCELLED` lines of an order without loading the collection:
 
 ```java
 int deleted = em.createQuery(
@@ -815,47 +815,47 @@ int deleted = em.createQuery(
     .executeUpdate();
 ```
 
-JPQL bulk delete có khả năng xử lý nhiều row trong database mà không khởi tạo entity cho từng row. Tuy nhiên, **không thể coi nó tương đương `em.remove(line)` được gọi hàng nghìn lần**.
+JPQL bulk delete can process many database rows without instantiating entities for each row. However, **it cannot be treated as equivalent to calling `em.remove(line)` thousands of times**.
 
-### 11.1. Khác biệt giữa bulk delete và remove entity
+### 11.1. Differences Between Bulk Delete and Entity Remove
 
-| Tính năng | `em.remove(line)` | JPQL `delete from OrderLine ...` |
+| Feature | `em.remove(line)` | JPQL `delete from OrderLine ...` |
 |---|---|---|
-| Cần entity managed | Có | Không |
-| Có thể xóa trực tiếp nhiều row theo WHERE | Không trực tiếp | Có |
-| Entity lifecycle callbacks `@PreRemove` | Theo vòng đời entity thông thường | Không chạy theo từng entity như `remove` |
-| JPA cascade remove | Áp dụng theo association được cấu hình | Không tự cascade qua object graph |
-| `orphanRemoval` | Có thể tham gia khi tháo liên kết phù hợp | Không tự chạy semantics orphan removal trên từng object |
-| Persistence context | Cập nhật trạng thái managed entity | Các instance managed có thể trở nên stale |
-| Chi phí Java object cho nhiều row | Có thể rất lớn | Thường thấp hơn |
+| Requires managed entity | Yes | No |
+| Can delete many rows directly via WHERE | Not directly | Yes |
+| Entity lifecycle callbacks `@PreRemove` | Per normal entity lifecycle | Does not run per entity like `remove` |
+| JPA remove cascade | Applies per configured associations | Does not cascade across object graph |
+| `orphanRemoval` | Can participate upon valid link removal | Does not run per-object orphan removal semantics |
+| Persistence context | Updates managed entity state | Managed instances may become stale |
+| Java object cost for many rows | Can be very high | Usually much lower |
 
-Nếu `OrderLine` còn được bảng `shipment_items` hoặc `audit_entries` tham chiếu bằng foreign key, bulk delete có thể gặp **foreign-key constraint violation**. Cần xác định:
+If `OrderLine` is referenced via foreign key by tables like `shipment_items` or `audit_entries`, bulk delete can fail with a **foreign-key constraint violation**. Determine:
 
-- Có phải xóa các hàng phụ thuộc trước không?
-- Database có cơ chế `ON DELETE CASCADE` đã được thiết kế chủ đích không?
-- Audit/history có được phép xóa hay phải lưu lại?
-- Có cần callback hoặc domain event cho từng dòng không?
+- Must dependent rows be deleted first?
+- Does the database have an intentionally designed `ON DELETE CASCADE` mechanism?
+- Is audit/history allowed to be deleted or must it be retained?
+- Are per-row callbacks or domain events required?
 
-Đừng bật bulk delete chỉ vì nó nhanh, rồi vô tình bỏ qua quy tắc vòng đời dữ liệu.
+Do not turn on bulk delete solely for speed and accidentally bypass data lifecycle rules.
 
-### 11.2. Xóa toàn bộ tập con bằng cách `order.getLines().clear()`
+### 11.2. Clearing the Entire Child Set via `order.getLines().clear()`
 
-Không nên coi đây là cách xóa tối ưu khi collection có hàng triệu phần tử:
+Do not treat this as an optimal delete strategy when a collection has millions of items:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 order.getLines().clear();
 ```
 
-Nếu mapping có `orphanRemoval = true`, provider có thể phải xử lý rất nhiều entity và thay đổi collection; chi phí có thể lớn và phụ thuộc provider. Nếu không có orphan removal/cascade thích hợp, việc chỉ làm trống collection inverse còn có thể **không xóa các child rows** vì foreign key được quản lý ở phía `@ManyToOne`.
+If the mapping has `orphanRemoval = true`, the provider may have to process huge numbers of entities and collection changes; the cost can be massive and provider-dependent. Without appropriate orphan removal/cascade, simply clearing an inverse collection may **not even delete the child rows** since the foreign key is managed on the `@ManyToOne` side.
 
-Với tác vụ xóa hàng loạt có điều kiện rõ, hãy cân nhắc bulk delete hoặc quy trình xóa thành nhiều batch nhỏ, dựa trên những quy tắc dữ liệu bắt buộc phải giữ.
+For bulk delete tasks with clear conditions, consider bulk delete or small batched deletion workflows, honoring required data rules.
 
-### 11.3. Xóa theo từng batch giới hạn
+### 11.3. Deleting in Bounded Batches
 
-Một lệnh `DELETE` ảnh hưởng vài triệu hàng có thể làm transaction dài, giữ khóa lâu, tạo lượng log lớn và gây áp lực lên database. Thay vì chạy tất cả trong một transaction khổng lồ, có thể **chọn tối đa N ID rồi xóa các ID đó** trong một transaction ngắn.
+A single `DELETE` affecting millions of rows can create long transactions, hold locks for extended periods, generate huge transaction logs, and strain the database. Instead of running everything in one giant transaction, you can **select up to N IDs and delete those IDs** in a short transaction.
 
-Ví dụ service EJB; mỗi lời gọi vào business method đi qua container có transaction thích hợp:
+EJB service example; each business method call passes through the container with an appropriate transaction:
 
 ```java
 package example.service;
@@ -901,15 +901,15 @@ public class LineCleanupService {
 }
 ```
 
-Ở ví dụ này `OrderLine` cần import từ `example.domain.OrderLine` nếu được tham chiếu trực tiếp trong code Java; JPQL dùng tên entity `OrderLine` nên service có thể chỉ cần các import đã nêu. Service giả định JTA persistence unit `shopPU` và transaction mặc định của stateless EJB.
+In this example `OrderLine` would need to be imported from `example.domain.OrderLine` if referenced directly in Java code; JPQL uses the entity name `OrderLine` so the service may only need the listed imports. The service assumes a JTA persistence unit `shopPU` and default stateless EJB transaction semantics.
 
-Client hoặc tác vụ nền **đi qua container** gọi `deleteNextCancelledBatch(...)` nhiều lần cho tới khi trả 0, với mỗi lời gọi là một transaction riêng phù hợp. Không nên gộp vòng lặp gọi nhiều lần vào một transaction bao ngoài nếu mục tiêu là chia nhỏ transaction.
+The client or background job calls `deleteNextCancelledBatch(...)` **through the container** repeatedly until it returns 0, with each call acting as its own separate transaction. Do not wrap the loop in an outer enclosing transaction if the goal is to split transactions.
 
-Ưu điểm: mỗi transaction chọn và xóa tối đa một tập nhỏ ID, không tải managed entity. Đánh đổi: có thể phải truy vấn nhiều lần; cần xử lý trường hợp nhiều worker cùng chọn ID, retry khi tranh chấp và idempotency theo thiết kế. Nếu cần xử lý đúng một lần và lưu checkpoint lâu dài, bổ sung cơ chế claim/job queue hoặc phân chia phạm vi ID.
+Pros: each transaction selects and deletes at most a small ID batch without loading managed entities. Trade-offs: requires multiple round-trips; must handle multiple workers picking the same IDs, contention retries, and idempotency per design. If exactly-once handling and durable checkpoints are needed, add a claim/job-queue mechanism or ID range partitioning.
 
-## 12. Thêm hàng loạt con mà không duy trì collection khổng lồ
+## 12. Bulk-Adding Children Without Maintaining a Huge Collection
 
-Đối với chức năng import 100.000 dòng vào một order, không cần:
+To import 100,000 lines into an order, you do not need:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
@@ -919,9 +919,9 @@ for (ImportRow row : allRows) {
 }
 ```
 
-Ở đây, `allRows` có thể đã là một list rất lớn, và collection `order.getLines()` có thể bị khởi tạo hoặc phát triển lớn trong RAM. Nếu mapping có cascade, provider còn phải quản lý nhiều entity qua object graph.
+Here, `allRows` may already be a huge list, and `order.getLines()` can be initialized or grow huge in RAM. If the mapping cascades, the provider must also manage many entities through the object graph.
 
-### 12.1. Persist từng child với reference tới cha
+### 12.1. Persist Each Child with a Reference to the Parent
 
 ```java
 PurchaseOrder orderRef =
@@ -935,19 +935,19 @@ for (ImportRow row : importRows) {
 }
 ```
 
-Trong đó `ImportRow` là DTO của dữ liệu nhập, có thể khai báo như:
+Where `ImportRow` is an input DTO, which could be declared as:
 
 ```java
 public record ImportRow(String sku, int quantity) {}
 ```
 
-`importRows` nên là nguồn đọc theo luồng hoặc iterator/page có kích thước giới hạn, không nhất thiết là một `List` chứa tất cả dữ liệu import. `getReference` giúp biểu diễn quan hệ khóa ngoại tới cha mà không cần tải collection của cha.
+`importRows` should be a streamed source or bounded iterator/page, not necessarily an in-memory `List` holding all import data. `getReference` expresses the foreign key link to the parent without loading the parent's collection.
 
-### 12.2. `flush()` và `clear()` theo lô
+### 12.2. Batched `flush()` and `clear()`
 
-Ngay cả khi không tải collection của cha, mỗi lần `em.persist(line)` vẫn đưa một entity mới vào persistence context. Nếu cứ persist hàng trăm nghìn dòng trong một transaction mà không giải phóng context, heap vẫn có thể tăng lớn.
+Even without loading the parent's collection, each `em.persist(line)` still puts a new entity into the persistence context. Persisting hundreds of thousands of lines inside one transaction without releasing the context can still bloat the heap.
 
-Ví dụ logic batch:
+Batch logic example:
 
 ```java
 int batchSize = 500;
@@ -966,34 +966,34 @@ for (ImportRow row : importRows) {
         em.flush();
         em.clear();
 
-        // clear() đã detach cả orderRef.
+        // clear() also detached orderRef.
         orderRef = em.getReference(PurchaseOrder.class, orderId);
     }
 }
 
-em.flush(); // Đồng bộ phần batch cuối còn trong context.
+em.flush(); // Sync remaining final batch in context.
 ```
 
-Giải thích:
+Explanation:
 
-- `flush()` yêu cầu provider gửi các thao tác pending đến database trong transaction.
-- `clear()` detach tất cả managed entity trong persistence context, giảm lượng state mà provider cần theo dõi.
-- Sau `clear()`, cả reference tới order cũng không còn managed; lấy reference mới giúp các batch tiếp theo sử dụng association trong context hiện tại.
-- `flush()` **không phải commit**. Nếu toàn bộ đoạn code nằm trong một transaction duy nhất, transaction đó vẫn có thể rất dài, giữ nhiều khóa hoặc transaction log dù Java heap đã giảm.
+- `flush()` asks the provider to send pending operations to the database within the transaction.
+- `clear()` detaches all managed entities in the persistence context, reducing state tracked by the provider.
+- After `clear()`, the reference to the order is no longer managed either; obtaining a fresh reference lets subsequent batches use the association within the current context.
+- `flush()` **is not commit**. If the entire snippet runs inside one transaction, that transaction can still be very long, hold many locks, or bloat transaction logs even though Java heap stays bounded.
 
-Với khối lượng cực lớn, nên cân nhắc **nhiều transaction nhỏ**: mỗi transaction đọc N bản ghi import, persist N entity, commit rồi xử lý batch tiếp theo. Cách này đòi hỏi chính sách lỗi từng batch, trạng thái tiến độ và khả năng chạy lại sau khi dừng. Nếu cần tính nguyên tử “hoặc toàn bộ import thành công, hoặc không gì được lưu”, chia transaction sẽ thay đổi semantics nghiệp vụ; phải thiết kế staging table hoặc cơ chế bù phù hợp.
+For massive volumes, consider **multiple small transactions**: each transaction reads N import records, persists N entities, commits, and proceeds to the next batch. This requires per-batch error handling, progress tracking, and restartability. If "all-or-nothing atomicity" is required across the whole import, splitting transactions changes business semantics; design staging tables or compensating mechanisms accordingly.
 
-### 12.3. Chú ý `GenerationType.IDENTITY` và JDBC batching
+### 12.3. Watch `GenerationType.IDENTITY` and JDBC Batching
 
-Kỹ thuật persist theo batch có lợi cho memory, nhưng không có nghĩa provider chắc chắn gửi `INSERT` dạng JDBC batch. Khi khóa chính dùng `GenerationType.IDENTITY`, provider có thể cần thực hiện từng `INSERT` sớm để lấy ID từ database, làm giảm khả năng batch insert.
+Batched `persist` helps memory, yet does not guarantee the provider sends `INSERT`s as JDBC batches. When primary keys use `GenerationType.IDENTITY`, the provider may need to execute each `INSERT` early to obtain the database-generated ID, limiting insert batching.
 
-Với database hỗ trợ sequence, `GenerationType.SEQUENCE` kết hợp cơ chế allocation/optimizer thích hợp có thể hỗ trợ throughput tốt hơn. Cấu hình như `hibernate.jdbc.batch_size` hoặc `hibernate.order_inserts` là **tính năng riêng Hibernate**, không phải annotation chuẩn JPA, và hiệu quả thực tế phụ thuộc provider/driver/database.
+On databases supporting sequences, `GenerationType.SEQUENCE` paired with an appropriate allocation/optimizer can yield better throughput. Settings like `hibernate.jdbc.batch_size` or `hibernate.order_inserts` are **Hibernate-specific features**, not standard JPA annotations, and real gains depend on provider, driver, and database.
 
-Nếu tốc độ import rất cao là yêu cầu chủ đạo, bulk insert bằng SQL/JDBC hoặc staging table có thể phù hợp hơn ORM từng entity. Khi đó ứng dụng phải tự bảo đảm constraints, transaction, audit và tính nhất quán với persistence context.
+If extreme import speed is the primary requirement, SQL/JDBC bulk inserts or staging tables may suit better than entity-by-entity ORM. In that case, the application must handle constraints, transactions, auditing, and persistence context consistency itself.
 
-## 13. Streaming kết quả: có chắc tiết kiệm bộ nhớ không?
+## 13. Streaming Results: Does It Guarantee Memory Savings?
 
-JPA cung cấp `Query.getResultStream()`, vì vậy ta có thể gặp mã:
+JPA provides `Query.getResultStream()`, so you may encounter code like:
 
 ```java
 try (var stream = em.createQuery(
@@ -1009,26 +1009,26 @@ try (var stream = em.createQuery(
 }
 ```
 
-Tuy nhiên, **`getResultStream()` không phải lời hứa portable rằng database sẽ cấp một cursor đọc dần với lượng RAM cố định**. Tùy provider, driver và cấu hình fetch size, truy vấn có thể đã materialize phần lớn kết quả; và dù JDBC đọc theo cursor, mỗi entity `OrderLine` được quản lý vẫn có thể tích lũy trong persistence context.
+However, **`getResultStream()` is not a portable guarantee that the database opens a cursor streaming rows in constant RAM**. Depending on provider, driver, and fetch-size settings, the query may still materialize most results; and even when JDBC reads via a cursor, each managed `OrderLine` entity still accumulates in the persistence context.
 
-Để streaming thực sự hiệu quả, cần xét:
+For streaming to actually be efficient, verify:
 
-- Provider có trả kết quả bằng JDBC cursor/scrollable result hay không.
-- JDBC driver và database hỗ trợ fetch size/cursor như thế nào.
-- Transaction, connection và resource còn mở bao lâu.
-- Cách đóng stream/result/connection khi kết thúc hoặc lỗi.
-- Persistence context có được giải phóng hợp lý hay cứ giữ mọi entity managed.
-- Truy vấn có đòi hỏi sort rất lớn ở database không.
+- Whether the provider returns results via a JDBC cursor/scrollable result.
+- How the JDBC driver and database support fetch size/cursors.
+- How long transactions, connections, and resources remain open.
+- How streams/results/connections are closed on completion or error.
+- Whether the persistence context is periodically cleared or retains every managed entity.
+- Whether the query forces a massive sort in the database.
 
-**Phương án portable, dễ kiểm soát hơn:** truy vấn từng trang bằng `setMaxResults`, xử lý xong trang rồi kết thúc transaction/`clear()` đúng cách, tiếp tục bằng keyset cursor. Nếu cần scroll cursor cho tập cực lớn với hiệu năng cao, có thể dùng API riêng provider hoặc JDBC và kiểm chứng vòng đời tài nguyên, không mặc định dựa vào JPA Stream là đủ.
+**More portable and controllable option:** query page by page using `setMaxResults`, finish processing the page, end the transaction / `clear()` properly, and advance via keyset cursor. If high-throughput scrolling cursors are needed for huge sets, use provider-specific APIs or JDBC and verify resource lifecycles rather than assuming JPA `Stream` alone suffices.
 
-### Không nên giữ HTTP request mở để đọc hàng triệu entity
+### Do Not Keep an HTTP Request Open to Read Millions of Entities
 
-Một request đồng bộ kéo dài nhiều phút vừa giữ connection/transaction lâu, vừa khó retry khi client ngắt kết nối. Đối với export hoặc xử lý khối lượng lớn, có thể dùng job được quản lý, batch processing, phân trang và checkpoint. Mục tiêu không chỉ là tránh `OutOfMemoryError` mà còn là giới hạn thời gian giữ tài nguyên CSDL.
+A synchronous request lasting minutes holds database connections/transactions open too long and is hard to retry if the client disconnects. For large exports or bulk processing, use managed jobs, batch processing, pagination, and checkpoints. The goal is not just avoiding `OutOfMemoryError`, but also bounding how long DB resources are held.
 
-## 14. Tránh `JOIN FETCH` collection khi phân trang cha
+## 14. Avoid Collection `JOIN FETCH` When Paginating Parents
 
-JPA cho phép fetch join để tải quan hệ trong một truy vấn:
+JPA allows fetch joins to load relationships in a single query:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1041,14 +1041,14 @@ List<PurchaseOrder> orders = em.createQuery(
     .getResultList();
 ```
 
-Đoạn này giả định `PurchaseOrder` có `@OneToMany List<OrderLine> lines`. Nó có thể **không phù hợp** để phân trang 20 order khi mỗi order có hàng trăm nghìn dòng:
+This assumes `PurchaseOrder` has `@OneToMany List<OrderLine> lines`. It can be **unsuitable** for paginating 20 orders when each order has hundreds of thousands of lines:
 
-- SQL join nhân bản row cha theo số row con.
-- Giới hạn 20 SQL rows không nhất thiết bằng 20 entity cha đầy đủ.
-- Provider có thể phải phân trang trong bộ nhớ, phát cảnh báo hoặc từ chối cách dùng, tùy phiên bản/cấu hình.
-- Có thể kéo rất nhiều dòng con vào persistence context chỉ để xem danh sách cha.
+- The SQL join multiplies parent rows by the number of child rows.
+- A limit of 20 SQL rows does not equal 20 complete parent entities.
+- The provider may have to paginate in memory, emit warnings, or reject the query depending on version/configuration.
+- It can pull huge numbers of child rows into the persistence context just to list parents.
 
-Khi cần trang cha, nên **phân trang cha trước**:
+When paginating parents, **paginate parents first**:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1059,7 +1059,7 @@ List<PurchaseOrder> orders = em.createQuery(
     .getResultList();
 ```
 
-Sau đó chỉ tải **tập con thực sự cần thiết** cho các cha được chọn, có thể bằng truy vấn child riêng, projection hoặc tập hợp các ID cha:
+Then load only the **child subset actually needed** for the chosen parents, using a dedicated child query, projection, or parent ID set:
 
 ```java
 List<Long> orderIds = orders.stream()
@@ -1080,15 +1080,15 @@ if (!orderIds.isEmpty()) {
 }
 ```
 
-**Cảnh báo:** truy vấn cuối vẫn có thể trả về *tất cả* child thuộc 20 cha. Nếu mỗi cha có rất nhiều child, phải thêm **giới hạn theo từng cha** hoặc chỉ truy vấn aggregate/preview theo yêu cầu. `setMaxResults(50)` trên một truy vấn chung chỉ giới hạn 50 row của **toàn bộ nhóm cha**, không phải 50 row **cho mỗi cha**.
+**Warning:** the last query can still return *all* children belonging to those 20 parents. If each parent has huge child counts, you must add a **per-parent limit** or query only aggregates/previews as required. `setMaxResults(50)` on a combined query only limits 50 rows across **the entire group of parents**, not 50 rows **per parent**.
 
-Muốn “50 dòng mới nhất của mỗi trong 20 order”, thường cần thiết kế truy vấn dùng window function (`ROW_NUMBER() OVER (PARTITION BY order_id ...)`), lateral join hoặc cơ chế phù hợp từng database, hay tạo 20 truy vấn có giới hạn tùy quy mô và caching. Không giả định JPQL thuần hỗ trợ cú pháp window function giống nhau trên mọi phiên bản/provider.
+To fetch "the 50 newest lines for each of 20 orders," you normally need window functions (`ROW_NUMBER() OVER (PARTITION BY order_id ...)`), lateral joins, or database-specific queries, or 20 bounded queries depending on scale and caching. Do not assume plain JPQL supports window function syntax identically across all versions/providers.
 
-## 15. Mapping collection với `@OrderBy` và `@OrderColumn`
+## 15. Mapping Collections with `@OrderBy` and `@OrderColumn`
 
-Ở tập con rất lớn, cách định nghĩa thứ tự cũng ảnh hưởng hiệu năng.
+On very large child sets, how ordering is defined also impacts performance.
 
-### `@OrderBy`: sắp xếp khi tải
+### `@OrderBy`: Sorting on Load
 
 ```java
 @OneToMany(mappedBy = "purchaseOrder")
@@ -1096,9 +1096,9 @@ Muốn “50 dòng mới nhất của mỗi trong 20 order”, thường cần t
 private List<OrderLine> lines;
 ```
 
-`@OrderBy` yêu cầu kết quả collection được sắp xếp theo thuộc tính entity khi collection được tải. Nó **không cung cấp phân trang cho collection**. Khi gọi `getLines()`, collection vẫn có thể phải tải toàn bộ với `ORDER BY`.
+`@OrderBy` requests the collection results be sorted by an entity attribute when loaded. It **does not provide collection pagination**. Calling `getLines()` may still load everything with `ORDER BY`.
 
-### `@OrderColumn`: lưu chỉ số vị trí
+### `@OrderColumn`: Persisting Positional Index
 
 ```java
 @OneToMany
@@ -1107,13 +1107,13 @@ private List<OrderLine> lines;
 private List<OrderLine> lines;
 ```
 
-`@OrderColumn` lưu thứ tự phần tử trong một cột của bảng quan hệ. Thay đổi vị trí, thêm/xóa ở giữa một danh sách rất lớn có thể đòi hỏi cập nhật nhiều chỉ số vị trí. Với các tập con cực lớn, lựa chọn `@OrderColumn` cần cân nhắc chi phí reorder và concurrency.
+`@OrderColumn` stores element order in a relational table column. Reordering, inserting, or deleting in the middle of a very large list may require updating many position index values. With massive child sets, choosing `@OrderColumn` must weigh reorder and concurrency costs.
 
-Nếu nghiệp vụ cần sắp xếp dòng hàng, có thể mô hình hóa `displayPosition` như một thuộc tính thường và truy vấn có điều kiện, thay vì buộc JPA duy trì toàn bộ list index qua collection Java. Tuy nhiên, việc bảo đảm thứ tự duy nhất/tránh va chạm khi chèn đồng thời vẫn cần thiết kế DB và transaction.
+If business logic needs order lines sorted, you can model `displayPosition` as an ordinary attribute and query with predicates instead of forcing JPA to maintain full list indices via a Java collection. Still, ensuring unique ordering and preventing collisions under concurrent inserts requires proper DB and transaction design.
 
-## 16. Cascade và orphan removal khi số lượng con lớn
+## 16. Cascade and `orphanRemoval` When Child Counts Are Large
 
-Một mapping aggregate phổ biến:
+A common aggregate mapping:
 
 ```java
 @OneToMany(
@@ -1124,7 +1124,7 @@ Một mapping aggregate phổ biến:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Khi số child nhỏ và có vòng đời phụ thuộc chặt chẽ, cấu hình này rất tiện. Nhưng với hàng trăm nghìn child, cần hiểu các thao tác sau **có thể rất đắt**:
+When child counts are small and lifecycles are tightly bound, this setup is very handy. With hundreds of thousands of children, understand that these calls **can be very expensive**:
 
 ```java
 em.remove(order);
@@ -1132,63 +1132,63 @@ order.getLines().clear();
 order.getLines().remove(line);
 ```
 
-Lý do:
+Reasons:
 
-- `CascadeType.REMOVE` có thể buộc provider xử lý trạng thái và việc xóa của nhiều entity con.
-- `orphanRemoval` diễn đạt lifecycle semantics cho phần tử bị tách khỏi quan hệ; provider cần biết những phần tử bị loại bỏ.
-- Xóa parent khi child còn tồn tại có thể liên quan nhiều statement, callback, locking và kiểm tra FK.
-- Dù provider có tối ưu, không nên dựa vào đó như một phép xóa nhiều triệu hàng với chi phí O(1).
+- `CascadeType.REMOVE` may force the provider to manage state and deletion of many child entities.
+- `orphanRemoval` expresses lifecycle semantics for items detached from the relationship; the provider must track which items were removed.
+- Deleting a parent while children exist can involve many statements, callbacks, locks, and FK checks.
+- Regardless of provider optimizations, do not treat it as an O(1) deletion of millions of rows.
 
-### 16.1. Lựa chọn phù hợp theo nghiệp vụ
+### 16.1. Choosing According to Business Needs
 
-| Nhu cầu | Hướng xử lý thường phù hợp |
+| Requirement | Usually Suitable Approach |
 |---|---|
-| Aggregate có vài dòng con, cần invariant khi sửa | Collection + cascade/orphanRemoval có kiểm soát |
-| Owner có hàng trăm nghìn child, chủ yếu tìm kiếm theo điều kiện | Child repository truy vấn trực tiếp, association `@ManyToOne` |
-| Xóa một child cụ thể và phải chạy lifecycle callback | Tìm child theo ID rồi `em.remove(child)` trong transaction |
-| Xóa nhiều child và callbacks không bắt buộc | JPQL bulk delete hoặc SQL batch có điều kiện |
-| Xóa parent với nhiều child và muốn DB thực hiện cascade | Thiết kế FK `ON DELETE CASCADE` theo DB, hiểu khác biệt với JPA persistence context |
-| Xóa theo chính sách lưu trữ/audit | Job theo batch, checkpoint và cơ chế lưu lịch sử |
+| Small aggregate with a few lines needing invariants on edit | Collection + controlled cascade/orphanRemoval |
+| Owner with hundreds of thousands of children, mostly searched by predicate | Direct child repository queries, `@ManyToOne` association |
+| Delete one specific child and must run lifecycle callbacks | Load child by ID and `em.remove(child)` in transaction |
+| Delete many children where callbacks are not mandatory | Filtered JPQL bulk delete or SQL batch |
+| Delete parent with many children letting DB cascade | DB `ON DELETE CASCADE` FK design, understanding JPA context differences |
+| Purge by retention/audit policy | Batched job, checkpoints, and history retention mechanism |
 
-Không nên mặc định rằng “xóa cha thì xóa con” đồng nghĩa nên bật `CascadeType.REMOVE` trên collection khổng lồ. Nếu đây là nghiệp vụ lưu trữ và dọn dẹp dữ liệu, có thể tách thành workflow cleanup có kiểm soát.
+Do not assume "deleting parent deletes children" means enabling `CascadeType.REMOVE` on a massive collection. If this is a data retention and cleanup operation, separate it into a controlled cleanup workflow.
 
-### 16.2. Xóa cha có cần dọn con trước?
+### 16.2. Does Deleting a Parent Require Cleaning Up Children First?
 
-Nếu bảng `order_lines` có FK tới `purchase_orders` và không có `ON DELETE CASCADE`, database thường không cho xóa một order còn child rows.
+If `order_lines` has an FK to `purchase_orders` without `ON DELETE CASCADE`, the database normally prevents deleting an order that still has child rows.
 
-Một thiết kế workflow:
+A workflow design:
 
-1. Đánh dấu order ở trạng thái `DELETING` hoặc đóng nhận dòng mới.
-2. Dừng hoặc điều phối các luồng đang thêm child.
-3. Xóa child theo batch/điều kiện.
-4. Kiểm tra còn child và các bảng phụ thuộc khác hay không.
-5. Xóa parent trong transaction cuối thích hợp.
+1. Mark the order as `DELETING` or close it to new lines.
+2. Stop or coordinate flows adding new children.
+3. Delete children in batches/by predicate.
+4. Check whether any children or other dependent tables remain.
+5. Delete the parent in an appropriate final transaction.
 
-Với nhiều transaction, có thời điểm parent vẫn tồn tại nhưng một phần child đã bị xóa. Nghiệp vụ phải cho phép trạng thái trung gian đó hoặc dùng cơ chế khác (partition/drop, database cascade trong một transaction, staging/archive).
+Across multiple transactions, there is a window where the parent still exists while some children are already deleted. Business rules must tolerate that intermediate state or use another mechanism (partition drop, database cascade in one transaction, staging/archiving).
 
-## 17. Batch processing và giới hạn persistence context
+## 17. Batch Processing and Persistence Context Limits
 
-Quản lý một tập lớn thường đòi hỏi **hai giới hạn độc lập**:
+Managing a large set typically requires **two independent bounds**:
 
-1. **Giới hạn số bản ghi trong Java/persistence context:** page size, projection, `flush()/clear()`.
-2. **Giới hạn transaction và khóa database:** commit theo batch, thời gian timeout, retry, độ lớn transaction log.
+1. **Record limit in Java/persistence context:** page size, projections, `flush()/clear()`.
+2. **Transaction and database lock bounds:** batched commits, timeouts, retries, transaction log size.
 
-Chỉ giảm một trong hai chưa đủ.
+Reducing only one of the two is insufficient.
 
-### 17.1. Vì sao `clear()` cần cân nhắc?
+### 17.1. Why Does `clear()` Require Caution?
 
-`em.clear()` detach mọi entity trong persistence context, gồm parent và những entity khác không liên quan:
+`em.clear()` detaches every entity in the persistence context, including the parent and other unrelated entities:
 
 ```java
 em.flush();
 em.clear();
 ```
 
-Nếu trước đó có một entity `Customer` đang managed và sau `clear` code tiếp tục gán thuộc tính lên nó, provider sẽ không tự dirty-check entity đó nữa. Vì vậy, phương án an toàn là thiết kế **mỗi batch có EntityManager/transaction riêng** hoặc bảo đảm code không giữ tham chiếu managed qua `clear`.
+If a `Customer` entity was previously managed and code continues modifying its fields after `clear()`, the provider will no longer dirty-check it automatically. Therefore, a safe pattern is giving **each batch its own EntityManager/transaction** or ensuring code does not retain managed references across `clear()`.
 
-### 17.2. Checkpoint cho job dài
+### 17.2. Checkpoints for Long-Running Jobs
 
-Giả sử job cần xử lý 3 triệu dòng trong nhiều giờ. Thay vì “đang ở trang offset 52.000”, có thể lưu:
+Suppose a job must process 3 million rows over several hours. Instead of "currently on offset page 52,000," you can persist:
 
 ```text
 job_id       = cleanup-2026-11
@@ -1198,24 +1198,24 @@ state        = RUNNING
 updated_at   = 2026-11-15T09:00:00Z
 ```
 
-Mỗi transaction xử lý tối đa N ID, commit dữ liệu và checkpoint theo cách bảo đảm nhất quán. Sau sự cố, job tiếp tục theo `last_seen_id`. Nếu thao tác có thể thực thi lại, thiết kế nên **idempotent**: chạy lại một batch không tạo tác dụng phụ hai lần.
+Each transaction processes at most N IDs, committing data and the checkpoint consistently. After a crash, the job resumes from `last_seen_id`. If operations can replay, design them to be **idempotent**: re-running a batch causes no duplicate side effects.
 
-Không chỉ ghi checkpoint vào RAM hoặc log console nếu cần khôi phục sau crash. Ngoài ra, nếu cập nhật trạng thái của child khiến nó không còn khớp điều kiện query, hãy xét cách đó tương tác với cursor và điều kiện phân trang.
+Do not store checkpoints solely in RAM or console logs if crash recovery is needed. Also, if updating a child's status removes it from the query predicate, analyze how that interacts with the cursor and pagination criteria.
 
-### 17.3. Không chạy nhiều worker trên cùng tập mà không phối hợp
+### 17.3. Do Not Run Multiple Workers on the Same Set Without Coordination
 
-Nếu hai worker đều lấy “100 dòng `NEW` đầu tiên” rồi xử lý, chúng có thể cùng nhận cùng ID. Khi cần song song hóa:
+If two workers both fetch "the first 100 `NEW` lines" and process them, they may grab the same IDs. When parallelizing:
 
-- Chia phạm vi ID hoặc phân vùng theo một khóa ổn định.
-- Có cơ chế claim/lease/status chuyển đổi trong transaction.
-- Dùng optimistic/pessimistic locking, điều kiện update hoặc chiến lược queue phù hợp.
-- Kiểm tra affected row count trước khi coi một bản ghi đã được nhận xử lý.
+- Partition ID ranges or shard by a stable key.
+- Use a transactional claim/lease/status-transition mechanism.
+- Use optimistic/pessimistic locking, conditional updates, or a queue strategy.
+- Check affected row counts before treating a record as claimed.
 
-Các tính năng SQL như `FOR UPDATE SKIP LOCKED` có thể hữu ích trên một số database, nhưng không phải một cú pháp JPQL portable cho mọi provider.
+SQL features like `FOR UPDATE SKIP LOCKED` can help on some databases, though it is not portable JPQL syntax across all providers.
 
-## 18. Index, execution plan và cách chọn kích thước trang
+## 18. Indexes, Execution Plans, and Choosing Page Size
 
-Muốn truy vấn:
+To query:
 
 ```sql
 SELECT id, sku, quantity, status
@@ -1227,41 +1227,41 @@ ORDER BY id
 FETCH FIRST 100 ROWS ONLY;
 ```
 
-Đây là SQL **minh họa**; cú pháp giới hạn số row thay đổi theo database. Một index có thể phù hợp:
+This is **illustrative** SQL; row-limit syntax varies across databases. A suitable index could be:
 
 ```sql
 CREATE INDEX idx_order_lines_order_status_id
     ON order_lines(order_id, status, id);
 ```
 
-Index này hỗ trợ điều kiện bằng nhau trên `order_id`, `status` và tìm tiếp theo `id > cursor`. Một truy vấn khác như “50 dòng gần nhất theo `created_at`” có thể cần index `(order_id, created_at, id)`.
+This index supports equality predicates on `order_id` and `status` and seeking `id > cursor`. Another query such as "50 most recent lines by `created_at`" might need an index on `(order_id, created_at, id)`.
 
-### 18.1. Không có index nào tối ưu mọi truy vấn
+### 18.1. No Single Index Is Optimal for Every Query
 
-Việc dùng index phụ thuộc:
+Index effectiveness depends on:
 
-- Mức chọn lọc của `order_id` và `status`.
-- Thứ tự cột trong index.
-- Thứ tự sắp xếp và điều kiện keyset.
-- Tỷ lệ đọc/ghi, chi phí cập nhật index mỗi lần INSERT/UPDATE/DELETE.
-- Execution plan, thống kê và cơ chế lưu trữ của database.
+- Selectivity of `order_id` and `status`.
+- Column order in the index.
+- Sort order and keyset predicates.
+- Read/write ratio and index maintenance cost on every `INSERT`/`UPDATE`/`DELETE`.
+- Database execution plans, statistics, and storage engine behavior.
 
-Ví dụ, một index chỉ trên `status` thường không giúp nhiều nếu phần lớn dòng cùng có trạng thái `NEW`. Nhưng index kết hợp `order_id` và `id` có thể hiệu quả khi truy vấn một owner trong tập dữ liệu nhiều owner.
+For example, an index solely on `status` rarely helps much if most rows share status `NEW`. However, a composite index combining `order_id` and `id` can be very effective when querying one owner across a multi-owner dataset.
 
-### 18.2. Chọn page size
+### 18.2. Choosing Page Size
 
-`pageSize = 10` làm phát sinh nhiều round trip; `pageSize = 10000` có thể đưa quá nhiều dữ liệu vào heap hoặc kéo dài transaction. Kích thước thích hợp phụ thuộc kích thước mỗi row, số quan hệ, latency DB, throughput, thời gian xử lý một phần tử và yêu cầu UI.
+`pageSize = 10` creates many round-trips; `pageSize = 10000` can pull too much data into heap or prolong transactions. The right size depends on row width, relationship count, DB latency, throughput, per-item processing time, and UI requirements.
 
-Điều quan trọng hơn con số cố định:
+More important than any magic number:
 
-- Đặt **giới hạn trên** ở API để client không yêu cầu một trang vài triệu phần tử.
-- Dùng projection khi không cần entity managed.
-- Đo latency, số lượng SQL, số row thực sự đọc và heap.
-- Với batch job, tách page size khỏi kích thước transaction nếu cần.
+- Enforce an **upper bound** in the API so clients cannot request a multi-million-row page.
+- Use projections when managed entities are unnecessary.
+- Measure latency, SQL query counts, actual rows read, and heap usage.
+- In batch jobs, decouple page size from transaction size if needed.
 
-## 19. Spring Data JPA: `Page`, `Slice` và method query
+## 19. Spring Data JPA: `Page`, `Slice`, and Query Methods
 
-Nếu ứng dụng dùng Spring Data JPA, có thể diễn đạt truy vấn tập con dưới dạng repository method.
+If the application uses Spring Data JPA, subset queries can be expressed as repository methods.
 
 ```java
 public interface OrderLineRepository
@@ -1290,7 +1290,7 @@ public interface OrderLineRepository
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 Pageable pageable = PageRequest.of(
@@ -1301,18 +1301,18 @@ Slice<OrderLine> slice =
     repository.findByPurchaseOrderId(orderId, pageable);
 ```
 
-**Khác biệt cần biết:**
+**Important differences:**
 
-- `Page<T>` thường cung cấp tổng số phần tử/trang, nên có thể phát sinh một **count query** bổ sung khi framework cần tổng số.
-- `Slice<T>` chủ yếu quan tâm còn trang tiếp theo hay không; thường phù hợp với UX “load more” và có thể tránh phép đếm tổng.
-- Derived query method, paging và count/exists chỉ là API thuận tiện; database vẫn cần index và query plan phù hợp.
-- Spring Data `Pageable` mặc định thường dựa trên offset; không vì dùng `Slice` mà tự động trở thành keyset pagination.
+- `Page<T>` typically provides total element/page counts, so it may emit an extra **count query** when the framework needs totals.
+- `Slice<T>` mainly cares whether a next page exists; it suits "load more" UX and can avoid total counting.
+- Derived query methods, paging, and count/exists are just convenient APIs; the database still needs proper indexes and query plans.
+- Spring Data's default `Pageable` is usually offset-based; using `Slice` does not automatically turn it into keyset pagination.
 
-Muốn dùng keyset hoặc projection chuyên biệt, có thể viết JPQL repository method, sử dụng các API phù hợp với phiên bản Spring Data hoặc tự quản lý cursor.
+To use keyset pagination or specialized projections, write JPQL repository methods, use APIs suited to your Spring Data version, or manage cursors explicitly.
 
-### Spring Data bulk update
+### Spring Data Bulk Updates
 
-Một repository có thể dùng:
+A repository can use:
 
 ```java
 @Modifying
@@ -1329,48 +1329,48 @@ int updateStatus(
 );
 ```
 
-Phương thức cần được gọi trong transaction phù hợp, ví dụ từ service `@Transactional`. Các tùy chọn `flushAutomatically`/`clearAutomatically` của `@Modifying` có thể giúp xử lý persistence context, nhưng phải hiểu rằng clear detach cả các entity đang được theo dõi. Đây là cơ chế **Spring Data**, không phải annotation chuẩn JPA.
+The method must run inside an appropriate transaction, such as from a `@Transactional` service. `@Modifying` options `flushAutomatically`/`clearAutomatically` can help manage the persistence context, while remembering that clearing detaches all tracked entities. This is a **Spring Data** mechanism, not a standard JPA annotation.
 
-## 20. Khi nào phải xử lý từng entity, dù tập rất lớn?
+## 20. When Must You Process Entity by Entity, Even on Huge Sets?
 
-Bulk SQL/JPQL rất mạnh nhưng không thay thế mọi nghiệp vụ. Có trường hợp bắt buộc chạy qua từng entity:
+Bulk SQL/JPQL is powerful but does not replace all business workflows. Some scenarios require running through individual entities:
 
-- Mỗi lần đổi trạng thái phải kiểm tra invariant phức tạp bằng business method.
-- Mỗi entity cần phát domain event hoặc audit theo vòng đời.
-- Cần optimistic locking trên từng row.
-- Mỗi item có thao tác với dịch vụ ngoài database.
-- Phụ thuộc cascade/orphanRemoval/callback mà bulk update/delete không thực thi.
+- Every status transition must validate complex invariants via business methods.
+- Each entity must emit a domain event or lifecycle audit trail.
+- Per-row optimistic locking is required.
+- Each item interacts with an external non-database service.
+- Depends on cascade/`orphanRemoval`/callbacks that bulk updates/deletes do not run.
 
-Khi đó, nên xử lý **theo trang nhỏ hoặc theo ID**, với transaction/EntityManager scope được giới hạn:
+In such cases, process **in small pages or by ID batches**, with bounded transaction/`EntityManager` scopes:
 
 ```text
-Lấy tối đa 200 ID
+Fetch up to 200 IDs
       |
       v
-Mở transaction cho batch
+Open transaction for batch
       |
       v
-Tải lần lượt entity cần xử lý
+Load entities to process
       |
       v
-Gọi business method + kiểm tra version
+Call business method + check version
       |
       v
 Flush / commit batch
       |
       v
-Ghi checkpoint, tiếp tục batch sau
+Record checkpoint, continue next batch
 ```
 
-Nếu cần gọi dịch vụ mạng bên ngoài, không nên giữ DB transaction mở trong khi chờ mọi request HTTP. Có thể dùng outbox/event queue hoặc quy trình đồng bộ có retry, đặt checkpoint và trạng thái xử lý ở database.
+If external network calls are required, do not keep DB transactions open while waiting for HTTP requests. Use an outbox/event queue or retryable synchronization workflow storing checkpoints and processing states in the database.
 
-### Tránh quy trình “load ID một lần rồi giữ cả triệu ID”
+### Avoid "Load All IDs Once and Hold Millions of IDs"
 
-Ngay cả truy vấn `select l.id` cũng có thể chiếm bộ nhớ lớn nếu trả về 5 triệu `Long` cùng lúc. Khi muốn giới hạn memory, **trang hóa cả truy vấn ID**, không chỉ trang hóa truy vấn entity.
+Even `select l.id` can consume huge memory if returning 5 million `Long` values at once. When bounding memory, **paginate the ID query too**, not just the entity query.
 
-### Tránh xử lý qua collection trên entity cha
+### Avoid Processing via the Parent Entity's Collection
 
-Một phương thức:
+A loop like:
 
 ```java
 for (OrderLine line : order.getLines()) {
@@ -1378,39 +1378,39 @@ for (OrderLine line : order.getLines()) {
 }
 ```
 
-có thể phù hợp nếu số dòng của mỗi đơn được giới hạn chặt (ví dụ 10–50). Nhưng khi một owner có thể có hàng trăm nghìn dòng, không nên dùng nó như API mặc định cho “xử lý tất cả”; cần thiết kế batch job hoặc bulk update rõ ràng.
+may fit when line counts per order are tightly capped (e.g., 10–50). However, when an owner can hold hundreds of thousands of lines, do not use it as the default "process all" API; design an explicit batch job or bulk update.
 
-## 21. Tính nhất quán của màn hình và báo cáo khi dữ liệu thay đổi
+## 21. Consistency of Screens and Reports While Data Changes
 
-Khi tập con lớn, việc người dùng xem từng trang diễn ra qua **nhiều transaction hoặc nhiều HTTP request**. Giữa hai trang, dữ liệu có thể thay đổi:
+With large child sets, viewing pages spans **multiple transactions or multiple HTTP requests**. Between two pages, data can change:
 
 ```text
-Request 1: xem các dòng NEW, ID 1..50
-Trong khi đó: worker chuyển một số dòng NEW -> PACKED
-Request 2: xem trang tiếp
+Request 1: view NEW lines, ID 1..50
+Meanwhile: worker transitions some lines NEW -> PACKED
+Request 2: view next page
 ```
 
-Nếu dùng offset, những dòng vừa rời khỏi điều kiện `NEW` làm thay đổi vị trí các bản ghi còn lại. Nếu dùng keyset, có thể tránh việc lặp lại ID đã qua cursor, nhưng không bảo đảm nhìn thấy một ảnh chụp thống nhất ở một thời điểm.
+With offsets, rows leaving the `NEW` predicate shift positions of remaining records. With keyset, you avoid repeating IDs already past the cursor, yet do not guarantee seeing a consistent point-in-time snapshot.
 
-### Các lựa chọn nhất quán
+### Consistency Options
 
-| Nhu cầu | Cách tiếp cận |
+| Need | Approach |
 |---|---|
-| Danh sách UI có thể thay đổi liên tục | Chấp nhận eventual consistency giữa các trang, dùng keyset cursor |
-| Báo cáo phải phản ánh đúng một thời điểm | Cân nhắc transaction isolation/snapshot hoặc xuất báo cáo từ bản snapshot dữ liệu |
-| Job cần xử lý mỗi row tối đa một lần | Claim trạng thái, checkpoint và cơ chế idempotency |
-| Cần đảm bảo không mất nhiệm vụ khi crash | Ghi trạng thái job trong database/queue có giao dịch phù hợp |
-| Cần duy trì thứ tự nghiệp vụ | Dùng khóa/sort ổn định và quy tắc xử lý đồng thời rõ ràng |
+| UI list may change continuously | Accept eventual consistency across pages, use keyset cursor |
+| Report must reflect an exact point in time | Consider transaction isolation/snapshots or report from a data snapshot |
+| Job must process each row at most once | State claiming, checkpoints, and idempotency mechanisms |
+| Must ensure no tasks are lost on crash | Persist job state in database/transactional queue |
+| Must maintain business ordering | Use stable locks/sorting and explicit concurrency rules |
 
-Nếu transaction chạy quá lâu để giữ snapshot, database có thể chịu áp lực MVCC/undo/locking. Cần cân nhắc giữa tính nhất quán mạnh, thời gian chạy và khả năng chia nhỏ công việc.
+Holding a transaction open too long for a snapshot can put MVCC/undo/locking pressure on the database. Balance strong consistency, runtime, and chunking work.
 
-## 22. Tình huống end-to-end: trang quản trị dòng đơn hàng lớn
+## 22. End-to-End Scenario: Large Order-Line Admin Page
 
-Giả sử mỗi `PurchaseOrder` có thể chứa 200.000 `OrderLine`. Màn hình quản trị có ba chức năng: xem dòng đang chờ, đếm số dòng chờ và đánh dấu tất cả dòng chờ thành đã hủy.
+Suppose each `PurchaseOrder` can contain 200,000 `OrderLine`s. The admin screen has three features: view pending lines, count pending lines, and mark all pending lines as cancelled.
 
-### 22.1. Xem 50 dòng đầu tiên
+### 22.1. Viewing the First 50 Lines
 
-Service trả **DTO**:
+Service returns **DTOs**:
 
 ```java
 public List<OrderLineRow> findNewLines(long orderId, long afterId) {
@@ -1432,9 +1432,9 @@ public List<OrderLineRow> findNewLines(long orderId, long afterId) {
 }
 ```
 
-Ví dụ này giả định ID dương và `afterId = 0` cho trang đầu. API thực tế có thể dùng cursor tùy chọn, không nên buộc mọi loại ID phải bắt đầu từ 0.
+This example assumes positive IDs and `afterId = 0` for the first page. Real APIs can use an optional cursor instead of forcing every ID scheme to start above 0.
 
-### 22.2. Đếm số dòng đang chờ
+### 22.2. Counting Pending Lines
 
 ```java
 public long countNewLines(long orderId) {
@@ -1450,7 +1450,7 @@ public long countNewLines(long orderId) {
 }
 ```
 
-### 22.3. Đánh dấu tất cả dòng chờ là hủy
+### 22.3. Marking All Pending Lines as Cancelled
 
 ```java
 public int cancelAllNewLines(long orderId) {
@@ -1467,42 +1467,42 @@ public int cancelAllNewLines(long orderId) {
 }
 ```
 
-Đoạn này cần transaction. Nếu nghiệp vụ yêu cầu audit từng dòng, optimistic locking hoặc phát event, bulk update đơn thuần **không tương đương** với việc gọi `line.markCancelled()` cho từng managed entity; nên dùng workflow batch có giới hạn hoặc SQL/audit mechanism tương ứng.
+This requires a transaction. If business rules require per-line auditing, optimistic locking, or event emission, a plain bulk update **is not equivalent** to calling `line.markCancelled()` on each managed entity; use a bounded batch workflow or matching SQL/audit mechanism.
 
-### 22.4. Index hỗ trợ các truy vấn
+### 22.4. Index Supporting the Queries
 
 ```sql
 CREATE INDEX idx_order_lines_order_status_id
 ON order_lines(order_id, status, id);
 ```
 
-Index này được chọn theo điều kiện lọc và thứ tự trong các truy vấn phía trên. Cần xác nhận bằng execution plan của database và cân nhắc chi phí duy trì index khi status thay đổi thường xuyên.
+This index matches the filter predicates and ordering in the queries above. Verify via the database's execution plan and weigh index maintenance overhead if `status` changes frequently.
 
-### 22.5. Điều không xuất hiện trong thiết kế
+### 22.5. What Is Absent from the Design
 
-Cả ba chức năng không gọi `order.getLines()`. Việc bảng có 200.000, 2 triệu hoặc 20 triệu dòng con thay đổi áp lực lên database và index, nhưng không buộc Java heap phải chứa tất cả 20 triệu entity để xử lý một yêu cầu nhỏ.
+None of the three features calls `order.getLines()`. Whether the table has 200,000, 2 million, or 20 million child rows affects database and index load, yet never forces the Java heap to hold all 20 million entities just to fulfill a small request.
 
-## 23. Lỗi thường gặp
+## 23. Common Errors
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely Cause | How to Handle |
 |---|---|---|
-| RAM tăng mạnh khi mở trang chi tiết cha | Serializer hoặc service truy cập `getLines()` | Trả DTO, query child theo page; tránh serialize entity graph trực tiếp |
-| `OutOfMemoryError` khi import | Persist quá nhiều entity trong một context hoặc input đã được đọc hết vào list | Đọc đầu vào theo luồng, flush/clear theo batch, chia transaction |
-| Query có `LAZY` nhưng vẫn nạp hàng nghìn child | Code đã duyệt hoặc khởi tạo collection | Truy vấn trực tiếp entity con bằng JPQL |
-| `getLines().size()` rất chậm | Collection bị khởi tạo hoặc phải đọc rất nhiều row | `COUNT` JPQL; nếu chỉ cần tồn tại dùng `setMaxResults(1)` |
-| Trang càng sâu càng chậm | Offset pagination phải bỏ qua nhiều hàng | Keyset pagination và index thích hợp |
-| Trang có dòng trùng/bị bỏ sót | Dữ liệu thay đổi giữa các request, offset thay đổi | Dùng cursor/keyset hoặc snapshot semantics |
-| `JOIN FETCH` + pagination trả sai/kém hiệu năng | SQL join nhân bản row cha hoặc provider phân trang trong RAM | Trang hóa cha trước, lấy child giới hạn riêng |
-| Bulk update xong đọc entity thấy trạng thái cũ | Bulk operation bỏ qua persistence context | Quản lý flush/clear/refresh và transaction scope |
-| Bulk delete gặp lỗi foreign key | Có bảng khác tham chiếu child, JPA cascade không chạy | Thiết kế thứ tự xóa/DB cascade phù hợp |
-| Xóa cha mất nhiều thời gian | Cascade remove qua collection cực lớn | Đánh giá workflow cleanup hoặc database strategy |
-| `@OrderColumn` reorder quá chậm | Chèn/xóa phần tử ở giữa list kéo theo cập nhật vị trí | Mô hình thứ tự/ID độc lập và thao tác theo DB |
-| `getResultStream()` vẫn tốn nhiều RAM | Driver/provider materialize kết quả hoặc context tích lũy entity | Pagination/keyset, DTO hoặc streaming API đã kiểm chứng |
-| Worker xử lý cùng một child nhiều lần | Không có claim/lock/checkpoint | Chia partition hoặc claim theo transaction, retry/idempotency |
-| Cập nhật theo bulk không kiểm tra version | Bulk update không tự áp dụng `@Version` từng row | Thiết kế cơ chế concurrency riêng hoặc xử lý entity theo batch |
-| Câu `COUNT(*)` gây chậm | Dữ liệu rất lớn hoặc thiếu index phù hợp | Kiểm tra plan, chỉ count khi cần, cân nhắc thống kê/counter do ứng dụng duy trì |
+| RAM spikes when opening parent detail page | Serializer or service accesses `getLines()` | Return DTOs, query children by page; avoid serializing entity graphs directly |
+| `OutOfMemoryError` during import | Persisting too many entities in one context or reading entire input into a list | Stream input, `flush`/`clear` in batches, split transactions |
+| Mapping is `LAZY` yet loads thousands of children | Code iterated or initialized the collection | Query child entity directly with JPQL |
+| `getLines().size()` is very slow | Collection gets initialized or reads many rows | JPQL `COUNT`; if only existence is needed, use `setMaxResults(1)` |
+| Deeper pages get progressively slower | Offset pagination skips many rows | Keyset pagination and suitable indexes |
+| Pages have duplicate/skipped rows | Data changed between requests shifting offsets | Use cursor/keyset or snapshot semantics |
+| `JOIN FETCH` + pagination returns wrong/slow results | SQL join duplicates parent rows or provider paginates in RAM | Paginate parents first, fetch bounded children separately |
+| Reading stale entity state right after bulk update | Bulk operation bypasses persistence context | Manage `flush`/`clear`/`refresh` and transaction scope |
+| Bulk delete fails with foreign key error | Another table references child; JPA cascade didn't run | Design delete order / DB cascade appropriately |
+| Deleting parent takes very long | Remove cascade across massive collection | Evaluate cleanup workflow or database strategy |
+| `@OrderColumn` reordering is too slow | Inserting/deleting mid-list updates many positions | Independent order/ID modeling and DB operations |
+| `getResultStream()` still consumes high RAM | Driver/provider materializes results or context accumulates entities | Pagination/keyset, DTOs, or verified streaming API |
+| Multiple workers process same child repeatedly | Missing claim/lock/checkpoint | Partition or claim transactionally, retry/idempotency |
+| Bulk updates skip version checks | Bulk update does not apply per-row `@Version` automatically | Custom concurrency control or batched entity processing |
+| `COUNT(*)` query is slow | Huge dataset or missing suitable index | Check plan, count only when needed, consider app-maintained stats/counters |
 
-### 23.1. Sai: giới hạn Java Stream tưởng như giới hạn SQL
+### 23.1. Wrong: Treating Java Stream Limits as SQL Limits
 
 ```java
 order.getLines().stream()
@@ -1511,9 +1511,9 @@ order.getLines().stream()
     .toList();
 ```
 
-Điều kiện lọc và giới hạn phải nằm trong **truy vấn database**, không nằm sau khi collection đã cung cấp phần tử.
+Filtering and limits must reside in the **database query**, not after a collection supplies elements.
 
-### 23.2. Sai: trả thẳng entity cha chứa collection cho REST API
+### 23.2. Wrong: Returning a Parent Entity Containing a Collection Directly from a REST API
 
 ```java
 @GET
@@ -1522,9 +1522,9 @@ public PurchaseOrder getOrder(long orderId) {
 }
 ```
 
-Serializer có thể đi qua getter collection, kích hoạt lazy loading, lặp tham chiếu hai chiều hoặc gây lỗi khi persistence context đã đóng. Trả DTO của cha, cùng một endpoint phân trang child riêng khi cần.
+Serializers can traverse collection getters, trigger lazy loading, hit bidirectional cycles, or fail after the persistence context closes. Return a parent DTO, plus a separate paginated endpoint for children when needed.
 
-### 23.3. Sai: giữ mọi entity managed dù đã phân trang
+### 23.3. Wrong: Keeping Every Entity Managed Despite Paginating
 
 ```java
 for (int page = 0; page < 10000; page++) {
@@ -1533,99 +1533,99 @@ for (int page = 0; page < 10000; page++) {
 }
 ```
 
-Nếu mọi trang dùng **cùng một persistence context dài hạn** và không có chiến lược giải phóng, số managed entity có thể vẫn tăng theo tổng số trang đã tải. Dùng transaction/context theo batch hoặc `clear` có chủ đích; nếu chỉ đọc, DTO projection thường giảm áp lực hơn.
+If every page uses the **same long-lived persistence context** without a release strategy, the managed entity count still grows across all loaded pages. Use per-batch transactions/contexts or deliberate `clear`; for read-only work, DTO projections ease pressure further.
 
-### 23.4. Sai: xóa child trực tiếp rồi kỳ vọng inverse collection đã cập nhật
+### 23.4. Wrong: Deleting a Child Directly and Expecting the Inverse Collection to Update
 
-Nếu trong cùng persistence context đã khởi tạo `order.getLines()`, sau `em.remove(line)` hoặc bulk delete, danh sách Java đang giữ **không nhất thiết tự khớp ngay với database**. Khi cần nhất quán trong memory, duy trì association đúng hướng hoặc đọc lại sau khi giải phóng/refresh context phù hợp. Không dùng một collection đã tải từ trước làm nguồn sự thật sau bulk operation.
+If `order.getLines()` was already initialized in the same persistence context, after `em.remove(line)` or bulk delete, the held Java list **does not necessarily match the database immediately**. If in-memory consistency is required, maintain associations properly or re-read after clearing/refreshing the context appropriately. Do not treat a previously loaded collection as truth after bulk operations.
 
-## 24. Lựa chọn nhanh theo nhu cầu
+## 24. Quick Choices by Need
 
-| Nhu cầu | Phương án ưu tiên | Lưu ý |
+| Need | Preferred Approach | Notes |
 |---|---|---|
-| Hiển thị 20–100 child của một parent | JPQL truy vấn child + `setMaxResults` + DTO | Index theo FK/sort |
-| Chuyển trang đầu, giữa danh sách | Offset pagination | Nên có tie-breaker ID |
-| Quét hàng triệu child tuần tự | Keyset pagination | Cursor, checkpoint, biến động dữ liệu |
-| Hiển thị tổng số child | JPQL `COUNT` | Có thể tốn DB scan, tránh gọi vô cớ |
-| Chỉ kiểm tra có child không | Truy vấn ID giới hạn một row | Tránh tải collection/`COUNT` toàn bộ |
-| Sửa một child cần invariant/version | `find` theo child ID + business method | Transaction, `@Version` |
-| Đổi trạng thái nhiều child đơn giản | JPQL bulk `UPDATE` | Bỏ qua lifecycle callbacks/context/version mặc định |
-| Xóa nhiều child | JPQL bulk `DELETE` hoặc batch ID | FK, audit, transaction size |
-| Import lượng lớn child | `persist` child + `flush/clear` theo batch | Context, generator, JDBC batching |
-| Xóa parent có nhiều con | Workflow hoặc DB strategy theo nghiệp vụ | Cascade/orphan removal và FK |
-| Đọc stream cực lớn | Pagination/keyset, hoặc cursor đã kiểm chứng | Provider/driver/resource scope |
-| Tải cha + vài con của mỗi cha | Query chuyên biệt theo owner và giới hạn từng nhóm | Không fetch join collection vô hạn |
+| Display 20–100 children of one parent | JPQL querying child + `setMaxResults` + DTO | Index by FK/sort |
+| Jump to first/middle pages | Offset pagination | Include tie-breaker ID |
+| Sequentially scan millions of children | Keyset pagination | Cursor, checkpoint, data drift |
+| Display total child count | JPQL `COUNT` | May scan DB; avoid calling needlessly |
+| Check only whether children exist | ID query limited to one row | Avoids loading collection / full `COUNT` |
+| Edit one child needing invariants/version | `find` by child ID + business method | Transaction, `@Version` |
+| Simple status change on many children | JPQL bulk `UPDATE` | Bypasses lifecycle callbacks/context/version by default |
+| Delete many children | JPQL bulk `DELETE` or ID batches | FKs, audit, transaction size |
+| Import large volume of children | `persist` child + batched `flush/clear` | Context, generator, JDBC batching |
+| Delete parent with many children | Workflow or DB strategy per business rules | Cascade/orphan removal and FKs |
+| Stream massive datasets | Pagination/keyset, or verified cursor | Provider/driver/resource scope |
+| Load parents + a few children per parent | Owner-scoped query with per-group limits | Avoid unbounded collection fetch joins |
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**1. `FetchType.LAZY` có bảo đảm `order.getLines().size()` không tải toàn bộ collection?**
+**1. Does `FetchType.LAZY` guarantee `order.getLines().size()` won't load the entire collection?**
 
-Không. Lazy trì hoãn tải, không tự chuyển các phép toán trên collection thành những truy vấn tổng hợp tối ưu theo hợp đồng portable của JPA. Dùng JPQL `COUNT` khi cần số lượng.
+No. Lazy defers loading; it does not portably turn collection operations into optimized aggregate queries in JPA. Use JPQL `COUNT` when counts are needed.
 
-**2. Có bắt buộc entity cha phải có `@OneToMany List<OrderLine>` không?**
+**2. Is the parent entity required to have `@OneToMany List<OrderLine>`?**
 
-Không. Chỉ cần phía `OrderLine.purchaseOrder` với `@ManyToOne` và FK tương ứng cũng đủ để JPA biểu diễn association và query child trực tiếp. Chiều từ cha sang con là tùy nhu cầu mô hình.
+No. Having `OrderLine.purchaseOrder` with `@ManyToOne` and the corresponding FK is sufficient for JPA to represent the association and query children directly. The parent-to-child direction depends on modeling needs.
 
-**3. Vì sao dùng Java Stream với `filter` và `limit` chưa giải quyết được tải tập con lớn?**
+**3. Why doesn't Java Stream with `filter` and `limit` solve loading large child sets?**
 
-Vì điều kiện chạy ở Java sau khi collection đưa ra các phần tử; provider vẫn có thể phải khởi tạo toàn bộ collection.
+Because predicates run in Java after the collection provides elements; the provider may still initialize the entire collection.
 
-**4. `setMaxResults(50)` có giới hạn số row database phải kiểm tra không?**
+**4. Does `setMaxResults(50)` limit the number of rows the database must examine?**
 
-Nó giới hạn số kết quả trả về, nhưng database có thể vẫn cần quét/sắp xếp nhiều row nếu thiếu index hoặc truy vấn sử dụng offset rất sâu.
+It limits the number of returned results, yet the database may still scan/sort many rows if indexes are missing or deep offsets are used.
 
-**5. Keyset pagination khác offset pagination thế nào?**
+**5. How does keyset pagination differ from offset pagination?**
 
-Keyset dựa trên khóa cuối đã xem, ví dụ `id > :cursor`. Offset yêu cầu bỏ qua N bản ghi trước trang, thường tốn hơn cho trang sâu và dễ gặp dịch chuyển vị trí khi dữ liệu thay đổi.
+Keyset relies on the last seen key, e.g., `id > :cursor`. Offset skips N records before the page, which is generally costlier for deep pages and prone to positional drift as data changes.
 
-**6. Khi nào nên dùng DTO projection?**
+**6. When should you use DTO projections?**
 
-Khi chỉ đọc một số cột để hiển thị/tra cứu và không cần entity managed. DTO giúp tránh chi phí theo dõi trạng thái và nhiều sự cố khi serialize entity graph.
+When reading only selected columns for display/lookup without needing managed entities. DTOs avoid state-tracking overhead and many serialization pitfalls of entity graphs.
 
-**7. JPQL bulk `UPDATE` có gọi `@PreUpdate` cho từng entity không?**
+**7. Does JPQL bulk `UPDATE` invoke `@PreUpdate` on each entity?**
 
-Không theo semantics cập nhật từng managed entity. Bulk update đi trực tiếp tới database và bỏ qua đồng bộ từng entity trong persistence context.
+Not under managed-entity update semantics. Bulk updates go directly to the database and bypass synchronizing individual entities in the persistence context.
 
-**8. Sau JPQL bulk `DELETE`, các object `OrderLine` đã managed có còn nhất quán không?**
+**8. After a JPQL bulk `DELETE`, are already managed `OrderLine` objects still consistent?**
 
-Không nhất thiết. Bulk delete không cập nhật trạng thái mọi managed instance; cần quản lý context và đọc lại khi cần.
+Not necessarily. Bulk delete does not update every managed instance's state; manage the context and reload when needed.
 
-**9. Vì sao `em.flush(); em.clear();` hữu ích khi import nhiều child?**
+**9. Why is `em.flush(); em.clear();` helpful when importing many children?**
 
-`flush` đồng bộ pending operations trong transaction, `clear` detach managed entities giúp giới hạn state trong persistence context. Nó không tự chia transaction hoặc commit.
+`flush` synchronizes pending operations inside the transaction, and `clear` detaches managed entities to bound persistence context state. It does not itself split transactions or commit.
 
-**10. `getResultStream()` có bảo đảm memory cố định không?**
+**10. Does `getResultStream()` guarantee constant memory usage?**
 
-Không. Khả năng đọc dần phụ thuộc provider, JDBC driver, fetch size và vòng đời persistence context. Pagination/keyset thường dễ kiểm soát hơn.
+No. Incremental streaming depends on the provider, JDBC driver, fetch size, and persistence context lifecycle. Pagination/keyset is usually easier to control.
 
-**11. Vì sao không nên phân trang parent cùng `JOIN FETCH` một collection rất lớn?**
+**11. Why shouldn't you paginate parents together with `JOIN FETCH` on a huge collection?**
 
-Join nhân bản row parent theo số child; provider có thể phân trang trong bộ nhớ hoặc làm sai kỳ vọng về số parent mỗi trang. Nên phân trang parent riêng rồi truy vấn child cần thiết.
+The join multiplies parent rows by child counts; the provider may paginate in memory or violate expected parents per page. Paginate parents separately, then query needed children.
 
-**12. Nếu entity con cần `@PreRemove` để ghi audit, có thể thay hoàn toàn `em.remove` bằng bulk delete không?**
+**12. If a child entity needs `@PreRemove` for audit logging, can `em.remove` be completely replaced by bulk delete?**
 
-Không. Bulk delete không chạy lifecycle callback của từng entity như remove thông thường; phải dùng workflow đáp ứng yêu cầu audit hoặc cơ chế database/event riêng.
+No. Bulk delete does not run per-entity lifecycle callbacks like normal remove; use a workflow meeting audit requirements or a separate database/event mechanism.
 
-**13. Vì sao bảng `order_lines` nên có index `(order_id, status, id)` trong ví dụ?**
+**13. Why should `order_lines` have an `(order_id, status, id)` index in the example?**
 
-Nó phù hợp với các query lọc `order_id`, `status` và tiếp tục theo `id` có thứ tự. Nhưng vẫn phải xem execution plan thực tế và chi phí ghi.
+It matches queries filtering `order_id`, `status`, and continuing orderly by `id`. Still verify actual execution plans and write costs.
 
-**14. `orphanRemoval = true` có đồng nghĩa xóa một triệu child luôn rẻ không?**
+**14. Does `orphanRemoval = true` mean deleting a million children is always cheap?**
 
-Không. Nó diễn đạt vòng đời phụ thuộc, không phải bảo đảm về chi phí hoặc SQL bulk. Trường hợp khối lượng lớn cần kế hoạch xóa chuyên biệt.
+No. It expresses dependent lifecycle semantics, not a cost or bulk-SQL guarantee. High-volume deletions need a dedicated deletion plan.
 
-## 26. Kết luận
+## 26. Conclusion
 
-Một quan hệ **`@OneToMany` có rất nhiều bản ghi con** không buộc ứng dụng phải giữ một Java collection tương ứng trong bộ nhớ. Trong JPA, cách tổ chức bền vững là để database xử lý phần việc nó làm tốt: **lọc, đếm, sắp xếp, giới hạn, cập nhật và xóa theo điều kiện**; ứng dụng chỉ nhận lượng dữ liệu đủ cho một bước nghiệp vụ.
+A **`@OneToMany` relationship with huge numbers of child records** does not force the application to hold a matching Java collection in memory. In JPA, the sustainable approach is letting the database do what it excels at: **filtering, counting, sorting, limiting, updating, and deleting by predicate**; the application pulls only enough data for a single business step.
 
-Các nguyên tắc áp dụng:
+Guiding principles:
 
-1. **Truy vấn trực tiếp phía con** theo foreign key; không bắt đầu từ `order.getLines()` cho mọi nhu cầu.
-2. **Phân trang và giới hạn kết quả** ở database; dùng keyset/cursor khi phải quét nhiều trang sâu.
-3. **Dùng DTO projection** khi chỉ đọc; dùng entity managed khi cần business method, dirty checking hoặc optimistic locking.
-4. **Dùng bulk update/delete có chủ đích**, nhớ rằng chúng không áp dụng đầy đủ lifecycle callback, cascade và synchronization của managed entity.
-5. **Giới hạn cả persistence context và transaction**, qua `flush/clear`, commit theo batch, checkpoint và idempotency.
-6. **Thiết kế index, cardinality và ràng buộc database** đúng với các truy vấn và hành vi xóa thực tế.
-7. **Đo SQL và tài nguyên** khi tối ưu: `LAZY` hoặc `getResultStream()` một mình không phải cơ chế bảo đảm tiết kiệm bộ nhớ.
+1. **Query the child side directly** by foreign key; do not start from `order.getLines()` for every task.
+2. **Paginate and limit results** in the database; use keyset/cursors when scanning deep pages.
+3. **Use DTO projections** for read-only views; use managed entities when business methods, dirty checking, or optimistic locking are needed.
+4. **Use bulk updates/deletes purposefully**, remembering they bypass full lifecycle callbacks, cascades, and managed-entity synchronization.
+5. **Bound both the persistence context and transactions**, via `flush`/`clear`, batched commits, checkpoints, and idempotency.
+6. **Design indexes, cardinality, and database constraints** aligned with real queries and deletion behavior.
+7. **Measure SQL and resources** when optimizing: `LAZY` or `getResultStream()` alone does not guarantee memory efficiency.
 
-Khi phân biệt rõ **mối quan hệ dữ liệu** với **collection Java được nạp vào RAM**, JPA có thể xử lý những tập con rất lớn mà vẫn giữ code nghiệp vụ rõ ràng, có khả năng mở rộng và dễ kiểm soát chi phí vận hành.
+By separating the **data relationship** from **Java collections loaded into RAM**, JPA can handle huge child sets while keeping business code clear, scalable, and operationally predictable.

@@ -1,72 +1,72 @@
-# Tách trạng thái biểu mẫu khỏi dữ liệu đã lưu trong Spring Web Flow
+# Separating Form State from Persisted Data in Spring Web Flow
 
-Trong ứng dụng có nhiều màn hình nhập liệu, người dùng thường sửa dữ liệu qua một vài bước, quay lại điều chỉnh, kiểm tra bản xem trước rồi mới bấm **Lưu** hoặc **Xác nhận**. Các thao tác trước bước cuối là **trạng thái đang chỉnh sửa**, chưa nhất thiết là dữ liệu nghiệp vụ đã được chấp nhận và lưu trong cơ sở dữ liệu.
+In applications with multi-screen data entry, users often edit data across several steps, go back to adjust values, inspect a preview, and only then click **Save** or **Confirm**. Operations before the final step represent **in-progress editing state**, not necessarily business data that has been accepted and persisted in the database.
 
-Với **Spring Web Flow** (`SPRING_WEB_FLOW`), một `flow execution` có thể giữ trạng thái biểu mẫu qua nhiều `view-state`, nhận `event`, thực hiện `transition` và gọi `subflow` khi cần. Tuy nhiên, việc Web Flow giữ được dữ liệu giữa các request không đồng nghĩa với việc dữ liệu đã được commit trong database. Đây là điểm cốt lõi của chương **Dữ liệu và giao dịch**: cần **tách form model của hành trình khỏi thực thể dữ liệu đã lưu**, đồng thời đặt việc cập nhật thật sự vào ranh giới giao dịch rõ ràng.
+With **Spring Web Flow** (`SPRING_WEB_FLOW`), a `flow execution` can hold form state across multiple `view-state`s, receive `event`s, perform `transition`s, and invoke `subflow`s when needed. However, the fact that Web Flow preserves data between requests does not mean the data has been committed to the database. This is the core point of the **Data and Transactions** chapter: you must **separate the journey's form model from the persisted data entity**, while placing actual updates inside a clear transaction boundary.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt dữ liệu từ trình duyệt, form model của flow, đối tượng nghiệp vụ và bản ghi đã commit.
-- Thiết kế `view-state` bind vào DTO/form model thay vì bind trực tiếp vào JPA entity đang quản lý.
-- Tải dữ liệu ban đầu khi launch, giữ thay đổi tạm trong `flowScope`, và chỉ ghi database ở hành động lưu được xác nhận.
-- Đặt `@Transactional` ở service, kiểm tra quyền, validation, phiên bản dữ liệu và xử lý rollback.
-- Phân biệt dữ liệu flow được lưu/khôi phục với transaction database, nhất là khi người dùng quay lại, mở nhiều tab hoặc gặp xung đột cập nhật.
+- Distinguish between browser request data, flow form models, business objects, and committed records.
+- Design a `view-state` to bind to a DTO/form model instead of binding directly to a managed JPA entity.
+- Load initial data on launch, keep temporary changes in `flowScope`, and write to the database only on a confirmed save action.
+- Place `@Transactional` on the service, verify permissions, validation, and data version, and handle rollbacks.
+- Distinguish persisted/restored flow data from database transactions, especially when users navigate back, open multiple tabs, or encounter update conflicts.
 
-## 1. Ba dạng trạng thái cần tách biệt
+## 1. Three forms of state to keep separate
 
-Hãy xét luồng chỉnh sửa một đơn hàng gồm ba màn hình: sửa người nhận, xem lại thông tin, xác nhận lưu. Tại thời điểm người dùng đổi tên người nhận từ “An” thành “Bình”, hệ thống có thể đang tồn tại ba trạng thái khác nhau:
+Consider an edit flow for an order with three screens: editing the recipient, reviewing the information, and confirming save. At the moment the user changes the recipient name from "An" to "Bình", three different states may exist in the system:
 
-| Loại trạng thái | Nơi tồn tại chủ yếu | Ví dụ | Có phải dữ liệu đã commit? |
+| State type | Primary location | Example | Is it committed data? |
 | --- | --- | --- | --- |
-| Dữ liệu request | Tham số HTTP hoặc nội dung POST từ trình duyệt | `recipient=Bình` | **Chưa**; đầu vào vẫn phải bind và kiểm tra |
-| Dữ liệu biểu mẫu của flow | `OrderEditForm` trong `flowScope` hoặc scope phù hợp | `form.recipient = "Bình"` | **Chưa**; đây là bản người dùng đang sửa |
-| Dữ liệu nghiệp vụ đã lưu | Database thông qua repository/service | `orders.recipient = "An"` | **Có**; đây là trạng thái đã ghi nhận trước đó |
+| Request data | HTTP parameters or POST body from the browser | `recipient=Bình` | **No**; input still must be bound and validated |
+| Flow form data | `OrderEditForm` in `flowScope` or an appropriate scope | `form.recipient = "Bình"` | **No**; this is the copy the user is currently editing |
+| Persisted business data | Database via repository/service | `orders.recipient = "An"` | **Yes**; this is the previously recorded state |
 
-Nếu người dùng bấm **Hủy**, dữ liệu trong form có thể bị bỏ mà database vẫn giữ “An”. Nếu bấm **Lưu**, service nhận dữ liệu đã được kiểm tra, cập nhật bản ghi trong một transaction và commit. Chỉ sau khi commit thành công, giá trị đã lưu mới trở thành “Bình”.
+If the user clicks **Cancel**, the data in the form can be discarded while the database still retains "An". If the user clicks **Save**, the service receives the validated data, updates the record within a transaction, and commits. Only after the commit succeeds does the persisted value become "Bình".
 
 ```mermaid
 flowchart TD
-    A["Database: đơn hàng đã lưu"] -->|Tải bản sao để sửa| B["OrderEditForm trong flowScope"]
-    B --> C["View-state: nhập người nhận"]
+    A["Database: persisted order"] -->|Load copy for editing| B["OrderEditForm in flowScope"]
+    B --> C["View-state: enter recipient"]
     C -->|POST + event next| D["Bind / validate form"]
-    D --> E["View-state: xem lại"]
+    D --> E["View-state: review"]
     E -->|back| C
-    E -->|cancel| F["Kết thúc, không ghi database"]
+    E -->|cancel| F["End without writing to database"]
     E -->|save| G["Service @Transactional"]
-    G --> H["Kiểm tra quyền + quy tắc nghiệp vụ"]
-    H --> I["Kiểm tra version / xung đột"]
-    I --> J["Cập nhật JPA entity đã quản lý"]
+    G --> H["Check permissions + business rules"]
+    H --> I["Check version / conflicts"]
+    I --> J["Update managed JPA entity"]
     J --> K["Flush / commit"]
-    K --> L["Kết thúc thành công"]
+    K --> L["End successfully"]
 ```
 
-**Nguyên tắc:** `flowScope` là nơi giữ **trạng thái hội thoại của người dùng**; database là nơi giữ **sự thật nghiệp vụ đã commit**. Hai nguồn này có thể khác nhau trong suốt hành trình chỉnh sửa, và đó là hành vi mong muốn.
+**Principle:** `flowScope` holds the **user's conversational state**; the database holds the **committed business truth**. These two sources can differ throughout the editing journey, and that is the intended behavior.
 
-## 2. Vì sao không bind form trực tiếp vào JPA entity?
+## 2. Why not bind forms directly to a JPA entity?
 
-Một cách viết có vẻ nhanh là tải `Order` từ repository, đặt nguyên entity vào flow scope rồi dùng `model="order"` để Spring Web Flow bind các field từ request. Cách này gây nhiều rủi ro:
+A seemingly quick approach is to load `Order` from a repository, place the entire entity into flow scope, and use `model="order"` so Spring Web Flow binds fields from the request. This causes several risks:
 
-1. **Ghi nhầm dữ liệu quá sớm:** nếu entity còn được quản lý trong persistence context, chỉnh thuộc tính có thể được cơ chế dirty checking ghi xuống database tại một lần flush/commit không như người dùng mong đợi.
-2. **Mass assignment:** nếu binding không giới hạn thuộc tính, request có thể cố gắng gán trường nhạy cảm như `status`, `totalPrice`, `ownerId` hoặc `approved`, dù giao diện không hiển thị các trường đó.
-3. **Entity bị detached:** transaction đọc dữ liệu thường kết thúc trước request kế tiếp; entity giữ trong flow có thể không còn được quản lý, các lazy association có thể không truy cập được.
-4. **Khó khôi phục execution:** tùy repository, Web Flow phải lưu/snapshot/serialize trạng thái. Proxy ORM, object graph lớn và quan hệ vòng có thể làm tăng chi phí hoặc gây lỗi.
-5. **Dữ liệu cũ và ghi đè:** người khác có thể sửa bản ghi trong lúc người dùng đang đứng ở form. Nếu lưu toàn bộ entity cũ, nguy cơ ghi đè các thay đổi mới là rất lớn.
-6. **Hủy không còn ý nghĩa rõ ràng:** nếu mọi chỉnh sửa đã ảnh hưởng entity được quản lý, thao tác “Hủy” trên giao diện có thể không thực sự hủy cập nhật.
+1. **Premature writes:** if the entity remains managed in a persistence context, modifying properties may cause dirty checking to write to the database at an unexpected flush/commit.
+2. **Mass assignment:** if binding does not restrict properties, a request can attempt to assign sensitive fields such as `status`, `totalPrice`, `ownerId`, or `approved`, even if the UI does not display them.
+3. **Detached entities:** the read transaction usually ends before the next request; an entity kept in the flow may no longer be managed, and lazy associations may not be accessible.
+4. **Difficulty restoring executions:** depending on the repository, Web Flow must store/snapshot/serialize state. ORM proxies, large object graphs, and circular relationships can increase overhead or cause errors.
+5. **Stale data and overwrites:** someone else might modify the record while the user is on the form. Saving the entire stale entity carries a high risk of overwriting newer changes.
+6. **Cancel loses clear meaning:** if every edit already affects a managed entity, clicking "Cancel" on the UI may not truly cancel the update.
 
-Giải pháp cơ bản là tạo **form object/DTO độc lập** chứa đúng những trường người dùng được chỉnh sửa. Khi bắt đầu flow, service chuyển dữ liệu đã lưu thành form model. Khi xác nhận, service tải lại entity mới nhất trong một transaction, kiểm tra điều kiện rồi **chỉ chép những field cho phép** từ form sang entity.
+The fundamental solution is to create an **independent form object/DTO** containing only the fields the user is allowed to edit. When the flow starts, the service converts persisted data into the form model. Upon confirmation, the service reloads the latest entity inside a transaction, checks conditions, and **copies only the allowed fields** from the form to the entity.
 
-`OrderEditForm` và `Order` có thể có một số thuộc tính trùng tên, nhưng đảm nhiệm hai trách nhiệm khác nhau:
+`OrderEditForm` and `Order` may share some property names, but they carry two different responsibilities:
 
-- `OrderEditForm`: lưu giá trị nhập tạm, hiển thị lỗi validation, cho phép quay lại và sửa.
-- `Order` (JPA entity): mô tả bản ghi có quan hệ, ràng buộc và vòng đời persistence do tầng dữ liệu quản lý.
+- `OrderEditForm`: stores temporary input values, displays validation errors, and allows going back and editing.
+- `Order` (JPA entity): describes a record with relationships, constraints, and persistence lifecycle managed by the data layer.
 
-Tách biệt này cũng áp dụng khi không dùng JPA: form model không nên kiêm luôn DTO cập nhật trực tiếp của một API hoặc bản ghi domain nếu chưa được kiểm tra ở ranh giới nghiệp vụ.
+This separation also applies when not using JPA: a form model should not double as a direct update DTO for an API or domain record unless validated at the business boundary.
 
-## 3. Thiết kế một flow chỉnh sửa đơn hàng
+## 3. Designing an order editing flow
 
-Giả sử màn hình `/orders/edit?orderId=42` cho phép sửa **người nhận** và **ghi chú** của đơn hàng. Người dùng có thể chuyển từ màn `edit` sang `review`, quay lại hoặc hủy. Chỉ event `save` mới gọi service ghi database.
+Suppose the screen `/orders/edit?orderId=42` allows editing an order's **recipient** and **note**. The user can move from the `edit` screen to `review`, go back, or cancel. Only the `save` event invokes the service to write to the database.
 
-### 3.1. Form model dành riêng cho quá trình chỉnh sửa
+### 3.1. Form model dedicated to the editing process
 
 ```java
 package com.example.orders;
@@ -79,7 +79,7 @@ public class OrderEditForm implements Serializable {
     private String recipient;
     private String note;
 
-    // Phiên bản đã đọc khi mở form; không bind từ request.
+    // Version read when opening the form; not bound from the request.
     private Long loadedVersion;
 
     public String getRecipient() { return recipient; }
@@ -95,7 +95,7 @@ public class OrderEditForm implements Serializable {
 }
 ```
 
-`loadedVersion` là thông tin nội bộ dùng phát hiện xung đột dữ liệu. Đây không phải field người dùng được sửa. Có thể thay bằng một object snapshot bất biến do server giữ, nhưng dù dùng thiết kế nào cũng phải hạn chế binding từ request và xác thực đầu vào ở service.
+`loadedVersion` is internal metadata used to detect data conflicts. It is not a user-editable field. It can be replaced by an immutable snapshot object held by the server, but regardless of the design, you must restrict request binding and verify input in the service.
 
 ### 3.2. Flow definition
 
@@ -139,54 +139,54 @@ public class OrderEditForm implements Serializable {
 </flow>
 ```
 
-Đây là ví dụ cấu trúc dành cho một ứng dụng có bean `orderService`. Nó cần được tích hợp với cấu hình Web Flow/Spring MVC, view và cơ chế validation/exception handling thực tế. Các phương thức `loadEditForm` và `saveChanges` là phương thức **do ứng dụng triển khai**, không phải API của Spring Web Flow.
+This is a structural example for an application with an `orderService` bean. It needs to be integrated with actual Web Flow/Spring MVC configuration, views, and validation/exception handling mechanisms. The `loadEditForm` and `saveChanges` methods are **application-implemented** methods, not Spring Web Flow APIs.
 
-Trong ví dụ:
+In the example:
 
-| Thành phần | Chức năng |
+| Component | Function |
 | --- | --- |
-| `<input name="orderId" ... />` | Xác định bản ghi cần sửa khi bắt đầu flow |
-| `<on-start>` | Tạo bản sao dữ liệu thành `OrderEditForm` và giữ trong `flowScope` |
-| `model="orderForm"` | Sử dụng form object để bind dữ liệu tại view-state `edit` |
-| `<binder>` | Giới hạn các thuộc tính được phép nhận từ request |
-| Event `next` | Chuyển sang bước xem lại, chưa commit thay đổi |
-| Event `back` | Quay lại sửa dữ liệu trong cùng flow execution |
-| Event `cancel` | Kết thúc mà không gọi service cập nhật đơn |
-| `action-state persistEdit` | Gọi service lưu dữ liệu rồi chuyển tới trạng thái hoàn tất nếu thành công |
+| `<input name="orderId" ... />` | Identifies the record to edit when starting the flow |
+| `<on-start>` | Creates a copy of the data as `OrderEditForm` and keeps it in `flowScope` |
+| `model="orderForm"` | Uses the form object to bind data at the `edit` view-state |
+| `<binder>` | Restricts the properties allowed to be received from the request |
+| Event `next` | Moves to the review step without committing changes |
+| Event `back` | Returns to editing data within the same flow execution |
+| Event `cancel` | Ends without calling the order update service |
+| `action-state persistEdit` | Calls the service to save data, then transitions to the completion state if successful |
 
-Với `<transition on="cancel" bind="false" />`, người dùng có thể hủy mà không cần bind/validate dữ liệu form vừa nhập. Các event thông thường ở `view-state` có thể kích hoạt binding và validation theo cấu hình. Nếu validation không đạt, flow có thể giữ người dùng ở màn hình để sửa lỗi; không được coi dữ liệu đó là đã lưu.
+With `<transition on="cancel" bind="false" />`, the user can cancel without binding/validating the newly entered form data. Normal events on a `view-state` can trigger binding and validation as configured. If validation fails, the flow can keep the user on the screen to fix errors; that data must not be considered saved.
 
-### 3.3. Form gửi event về đúng execution
+### 3.3. Form submitting events to the right execution
 
-Ví dụ JSP với Spring form tags:
+JSP example with Spring form tags:
 
 ```jsp
 <form:form modelAttribute="orderForm"
            method="post" action="${flowExecutionUrl}">
-    <label for="recipient">Người nhận</label>
+    <label for="recipient">Recipient</label>
     <form:input path="recipient" id="recipient" />
     <form:errors path="recipient" />
 
-    <label for="note">Ghi chú</label>
+    <label for="note">Note</label>
     <form:textarea path="note" id="note" />
     <form:errors path="note" />
 
     <button type="submit" name="_eventId_next" value="1">
-        Xem lại
+        Review
     </button>
     <button type="submit" name="_eventId_cancel" value="1">
-        Hủy
+        Cancel
     </button>
 </form:form>
 ```
 
-Ví dụ giả định trang đã khai báo tag library `form` của Spring và cấu hình hiển thị lỗi. `${flowExecutionUrl}` là URL tiếp tục lượt Web Flow hiện tại; các nút `_eventId_next`, `_eventId_cancel` cung cấp event cho state machine. Nếu ứng dụng dùng Spring Security, form POST phải kèm CSRF token theo cơ chế đang bật. **Không** đưa `loadedVersion`, `ownerId` hoặc trạng thái phê duyệt vào các input có thể bind chỉ vì các thuộc tính đó tồn tại trong form/entity.
+This example assumes the page has declared Spring's `form` tag library and configured error display. `${flowExecutionUrl}` is the URL to continue the current Web Flow execution; the `_eventId_next` and `_eventId_cancel` buttons supply events to the state machine. If the application uses Spring Security, the POST form must include a CSRF token according to the enabled mechanism. Do **not** put `loadedVersion`, `ownerId`, or approval status into bindable inputs just because those properties exist on the form/entity.
 
-Trong thực tế, màn `review` cần hiển thị các giá trị một cách an toàn, có escaping phù hợp, và event `save` cũng phải được gửi qua URL tiếp tục đúng execution.
+In practice, the `review` screen must display values safely with proper escaping, and the `save` event must also be submitted via the continuation URL of the correct execution.
 
-## 4. Service quyết định lúc nào dữ liệu thực sự được lưu
+## 4. The service decides when data is actually persisted
 
-Ranh giới transaction nên nằm ở service nghiệp vụ thay vì kéo dài qua nhiều request của wizard. Phía Web Flow điều phối các state/event; phía service quyết định được phép cập nhật cái gì và cập nhật như thế nào.
+The transaction boundary should reside in the business service rather than spanning multiple wizard requests. Web Flow orchestrates states/events; the service decides what may be updated and how.
 
 ```java
 @Service
@@ -218,29 +218,29 @@ public class OrderService {
             throw new StaleOrderEditException(orderId);
         }
 
-        // Chỉ chép các thuộc tính mà nghiệp vụ cho phép sửa.
+        // Copy only the properties permitted by business rules.
         order.setRecipient(form.getRecipient().trim());
         order.setNote(form.getNote());
 
-        // Với JPA entity đang được quản lý, dirty checking theo
-        // transaction sẽ đồng bộ thay đổi lúc flush/commit.
+        // For a managed JPA entity, transaction-scoped dirty checking
+        // synchronizes changes at flush/commit time.
     }
 
     private Order findEditableOrderForCurrentUser(Long id) {
-        // Ví dụ: truy vấn bản ghi và kiểm tra chủ sở hữu/quyền sửa.
-        // Ném ngoại lệ khi không có quyền hoặc bản ghi không tồn tại.
-        throw new UnsupportedOperationException("Triển khai trong ứng dụng");
+        // Example: query the record and check owner/edit permission.
+        // Throw an exception when unauthorized or record does not exist.
+        throw new UnsupportedOperationException("Implement in application");
     }
 
     private void validateEditedFields(OrderEditForm form) {
-        // Ví dụ: bắt buộc người nhận, giới hạn độ dài ghi chú,
-        // kiểm tra trạng thái đơn còn cho phép chỉnh sửa.
-        throw new UnsupportedOperationException("Triển khai trong ứng dụng");
+        // Example: require recipient, limit note length,
+        // check whether order status still allows editing.
+        throw new UnsupportedOperationException("Implement in application");
     }
 }
 ```
 
-Đây là **phác thảo service** để minh họa ranh giới và các kiểm tra. Hai phương thức private có thân placeholder bắt buộc được triển khai trước khi chạy; `OrderRepository`, `Order`, `StaleOrderEditException` cũng là các kiểu của ứng dụng. Một thực thể có thể dùng JPA `@Version` để kiểm soát optimistic locking:
+This is a **service sketch** illustrating the boundaries and checks. The two private methods with placeholder bodies must be implemented before running; `OrderRepository`, `Order`, and `StaleOrderEditException` are also application types. An entity can use JPA `@Version` to control optimistic locking:
 
 ```java
 @Entity
@@ -254,52 +254,52 @@ public class Order {
     private String recipient;
     private String note;
 
-    // Getter, setter và các quy tắc miền liên quan.
+    // Getters, setters, and related domain rules.
 }
 ```
 
-Ý nghĩa của hai thao tác service:
+Meaning of the two service operations:
 
-**`loadEditForm`:** mở transaction chỉ đọc, lấy thông tin được phép xem, chuyển nó thành DTO rồi kết thúc transaction. Sau đó form thuộc Web Flow, độc lập với `EntityManager` vừa dùng để đọc.
+**`loadEditForm`:** opens a read-only transaction, retrieves viewable information, converts it into a DTO, and ends the transaction. Afterwards, the form belongs to Web Flow, independent of the `EntityManager` just used to read it.
 
-**`saveChanges`:** bắt đầu transaction ghi, tải lại entity từ database trong ngữ cảnh hiện tại, kiểm tra quyền, trạng thái nghiệp vụ và phiên bản, sau đó cập nhật các field được phép sửa. Khi transaction commit thành công, dữ liệu mới được ghi nhận. Trong JPA, transaction commit thường kéo theo flush; lỗi do constraint hay optimistic lock cũng có thể bộc lộ ở thời điểm flush/commit.
+**`saveChanges`:** starts a write transaction, reloads the entity from the database in the current context, checks permissions, business state, and version, and then updates the permitted fields. When the transaction commits successfully, the new data is recorded. In JPA, a transaction commit typically triggers a flush; errors caused by constraints or optimistic locking may also surface at flush/commit time.
 
-Với ứng dụng cần bắt lỗi ghi dữ liệu **trước khi phương thức trả về**, có thể chủ động `flush` trong transaction khi phù hợp. Không nên suy ra rằng một lời gọi setter hoặc `save(...)` đồng nghĩa database đã commit thành công. Ở Spring, `@Transactional` có hiệu lực khi lời gọi đi qua proxy/transaction interceptor đúng cách; gọi nội bộ một method `@Transactional` bằng `this.method()` có thể không kích hoạt advice như mong muốn.
+For applications that need to catch write errors **before the method returns**, you can explicitly `flush` within the transaction when appropriate. Do not assume that calling a setter or `save(...)` means the database has already committed successfully. In Spring, `@Transactional` takes effect when the call goes through the proxy/transaction interceptor properly; calling an `@Transactional` method internally via `this.method()` may not activate the advice as intended.
 
-## 5. Không mở một database transaction cho toàn bộ wizard
+## 5. Do not keep a database transaction open across the whole wizard
 
-Một hành trình web có thể kéo dài vài phút, thậm chí lâu hơn vì người dùng dừng lại để nhập dữ liệu. Giữ transaction hoặc database connection mở xuyên suốt các thời điểm chờ người dùng thường gây vấn đề:
+A web journey can last several minutes, or even longer if the user pauses to enter data. Keeping a transaction or database connection open across user wait times typically causes problems:
 
-- Khóa và tài nguyên database bị giữ quá lâu.
-- Transaction có thể timeout.
-- Persistence context tích lũy dữ liệu cũ.
-- Khi một request thất bại hoặc người dùng đóng tab, việc quản lý rollback trở nên phức tạp.
+- Database locks and resources are held for too long.
+- Transactions may time out.
+- The persistence context accumulates stale data.
+- When a request fails or the user closes the tab, managing rollback becomes complicated.
 
-Hãy phân biệt các vòng đời:
+Distinguish the lifecycles:
 
-| Vòng đời | Đơn vị | Thời lượng điển hình |
+| Lifecycle | Unit | Typical duration |
 | --- | --- | --- |
-| HTTP request | Một lần GET/POST | Ngắn, kết thúc khi phản hồi |
-| Flow execution | Một lượt chạy state machine | Nhiều request, có thể qua nhiều bước |
-| Flow scope | Dữ liệu thuộc một phiên flow | Tồn tại trong quá trình flow session hoạt động |
-| Persistence context của JPA | Các entity được quản lý tại một thời điểm | Phụ thuộc cấu hình ORM/transaction |
-| Database transaction | Đơn vị đọc/ghi có commit/rollback | Thường ngắn, bao quanh một thao tác service |
+| HTTP request | A single GET/POST | Short, ends with the response |
+| Flow execution | A single run of the state machine | Multiple requests, potentially across multiple steps |
+| Flow scope | Data belonging to a flow session | Exists while the flow session is active |
+| JPA persistence context | Entities managed at a given time | Depends on ORM/transaction configuration |
+| Database transaction | Read/write unit with commit/rollback | Usually short, wrapping a single service operation |
 
-Các tính năng lưu/khôi phục `flow execution` của Spring Web Flow không biến toàn bộ wizard thành **một database transaction duy nhất**. Nếu ứng dụng sử dụng một cơ chế flow-managed persistence context, vẫn cần hiểu chính xác cách context được mở/đóng và khi nào transaction ghi được commit. Đừng đồng nhất “entity còn có trong flow” với “entity luôn ở trong transaction” hoặc “đã ghi dữ liệu”.
+Spring Web Flow's `flow execution` save/restore features do not turn the entire wizard into **a single database transaction**. Even if an application uses a flow-managed persistence context mechanism, you still must understand exactly how the context is opened/closed and when the write transaction commits. Do not equate "the entity is still in the flow" with "the entity is always in a transaction" or "the data has been persisted".
 
-## 6. Validation có hai tầng khác nhau
+## 6. Validation has two distinct layers
 
-Validation trên biểu mẫu giúp người dùng sửa lỗi ngay tại view-state, nhưng chỉ vậy chưa đủ để bảo vệ database.
+Form validation helps users fix errors directly at the view-state, but on its own it is not enough to protect the database.
 
-### 6.1. Binding và validation tại view-state
+### 6.1. Binding and validation at the view-state
 
-Ở view-state `edit`, `model="orderForm"` cùng `<binder>` xác định đối tượng nhận dữ liệu và danh sách thuộc tính được phép bind. Có thể kết hợp Bean Validation hoặc validation theo cơ chế Web Flow của dự án để hiển thị lỗi như:
+At the `edit` view-state, `model="orderForm"` together with `<binder>` specifies the target object receiving data and the list of bindable properties. You can combine Bean Validation or your project's Web Flow validation mechanism to display errors such as:
 
-- Người nhận không được để trống.
-- Ghi chú không vượt quá số ký tự.
-- Chuỗi không hợp lệ về định dạng.
+- Recipient must not be blank.
+- Note exceeds maximum character count.
+- String has an invalid format.
 
-Ví dụ các constraint trên form:
+Example constraints on the form:
 
 ```java
 public class OrderEditForm implements java.io.Serializable {
@@ -312,37 +312,37 @@ public class OrderEditForm implements java.io.Serializable {
 
     private Long loadedVersion;
 
-    // Getter và setter tương ứng.
+    // Corresponding getters and setters.
 }
 ```
 
-Đây là **biến thể minh họa** của `OrderEditForm` (không đặt trùng một class trong cùng dự án). Annotation ở ví dụ dùng namespace Jakarta Validation; với phiên bản Spring/Bean Validation cũ hơn, dự án có thể sử dụng `javax.validation`. Cần cấu hình validator tương thích để validation thực sự chạy theo lifecycle của `view-state`; chỉ thêm annotation chưa đủ bảo đảm mọi đường cập nhật đều được kiểm tra.
+This is an **illustrative variant** of `OrderEditForm` (do not place two classes with the same name in the same project). The annotations in the example use the Jakarta Validation namespace; for older Spring/Bean Validation versions, a project may use `javax.validation`. A compatible validator must be configured so validation actually runs during the `view-state` lifecycle; merely adding annotations does not guarantee every update path is checked.
 
-### 6.2. Kiểm tra lại tại service khi lưu
+### 6.2. Re-validating in the service when saving
 
-Service phải xác minh các điều kiện mà người dùng không thể tự quyết định:
+The service must verify conditions that the user cannot decide for themselves:
 
-- Người dùng hiện tại có quyền chỉnh sửa **đúng** đơn hàng này hay không.
-- Đơn hàng còn ở trạng thái cho phép sửa không.
-- Dữ liệu được gửi có thỏa quy tắc nghiệp vụ ở thời điểm ghi không.
-- Phiên bản bản ghi có còn khớp với lúc tải form không.
-- Các trường không được phép cập nhật (giá, chủ sở hữu, trạng thái thanh toán...) có được giữ nguyên không.
+- Whether the current user has permission to edit **this exact** order.
+- Whether the order is still in a state that permits editing.
+- Whether the submitted data satisfies business rules at write time.
+- Whether the record version still matches what was loaded when the form opened.
+- Whether non-updatable fields (price, owner, payment status...) remain intact.
 
-**Lý do:** người dùng có thể chỉnh sửa request, gọi service bằng một đường khác hoặc dữ liệu đã thay đổi trong lúc form còn mở. Kiểm tra ở giao diện không thay thế kiểm tra tại ranh giới transaction. Hơn nữa, các bản ghi liên quan có thể thay đổi giữa lúc tải form và lúc bấm Lưu.
+**Reason:** a user can tamper with a request, invoke the service via another path, or data may have changed while the form was open. UI checks do not replace checks at the transaction boundary. Moreover, related records may change between loading the form and clicking Save.
 
-## 7. Phát hiện xung đột với optimistic locking
+## 7. Detecting conflicts with optimistic locking
 
-Giả sử Alice và Bob đều mở đơn hàng phiên bản `v5`:
+Suppose Alice and Bob both open order version `v5`:
 
-1. Alice mở form: `loadedVersion = 5`.
-2. Bob sửa đơn rồi lưu: database chuyển thành `v6`.
-3. Alice bấm Lưu với dữ liệu lấy từ `v5`.
+1. Alice opens the form: `loadedVersion = 5`.
+2. Bob edits the order and saves: the database moves to `v6`.
+3. Alice clicks Save with data taken from `v5`.
 
-Nếu cập nhật không kiểm tra xung đột, thay đổi mới của Bob có thể bị ghi đè. Có hai lớp bảo vệ bổ trợ:
+If the update does not check for conflicts, Bob's newer change could be overwritten. There are two complementary layers of protection:
 
-**Kiểm tra phiên bản đã đọc:** khi lưu, service so `form.loadedVersion` với `order.version` mới tải từ database. Nếu khác, dừng và báo có thay đổi đồng thời.
+**Checking the read version:** on save, the service compares `form.loadedVersion` with `order.version` freshly loaded from the database. If they differ, stop and report a concurrent modification.
 
-**JPA `@Version`:** nếu một transaction khác sửa entity sau khi service đã tải nó, cơ chế optimistic locking của JPA vẫn phát hiện xung đột trong quá trình cập nhật/flush/commit. Vì vậy, kiểm tra thủ công tại thời điểm đầu transaction **không thay thế** `@Version`.
+**JPA `@Version`:** if another transaction modifies the entity after the service has loaded it, JPA's optimistic locking mechanism still detects the conflict during update/flush/commit. Therefore, a manual check at the start of the transaction **does not replace** `@Version`.
 
 ```mermaid
 sequenceDiagram
@@ -350,132 +350,132 @@ sequenceDiagram
     actor Bob
     participant Flow as OrderEditForm
     participant DB as Database
-    Alice->>DB: Đọc Order version=5
-    DB-->>Flow: Tạo form loadedVersion=5
-    Bob->>DB: Cập nhật Order v5 → v6
-    Alice->>Flow: Sửa form và bấm Lưu
-    Flow->>DB: Service đọc phiên bản hiện tại
+    Alice->>DB: Read Order version=5
+    DB-->>Flow: Create form loadedVersion=5
+    Bob->>DB: Update Order v5 → v6
+    Alice->>Flow: Edit form and click Save
+    Flow->>DB: Service reads current version
     DB-->>Flow: version=6
-    Flow-->>Alice: Báo xung đột, yêu cầu xem lại
+    Flow-->>Alice: Report conflict, ask to review
 ```
 
-Khi có xung đột, **không** âm thầm chép toàn bộ form cũ lên bản ghi mới. Có thể hiển thị dữ liệu mới nhất, các thay đổi người dùng đang giữ và lựa chọn tải lại/áp dụng lại có kiểm soát. Đặc biệt với giá, tồn kho, thanh toán hay quyền truy cập, hệ thống phải dùng thông tin hiện tại và thực hiện lại kiểm tra nghiệp vụ.
+When a conflict occurs, do **not** silently copy the entire old form over the new record. You can display the latest data, the changes the user currently holds, and options to reload/re-apply in a controlled way. Especially for pricing, inventory, payments, or access permissions, the system must use current information and re-run business checks.
 
-Ngoại lệ optimistic locking hoặc lỗi commit thường không tự biến thành event `on="conflict"` trong Web Flow. Ứng dụng cần quy ước rõ nơi bắt/ánh xạ ngoại lệ, tạo outcome điều hướng hoặc dùng cơ chế exception handling phù hợp. Tránh bắt tất cả lỗi kỹ thuật rồi trả về “Lưu thành công” để người dùng thoát flow.
+Optimistic locking exceptions or commit failures generally do not automatically turn into an `on="conflict"` event in Web Flow. The application needs clear conventions for where exceptions are caught/mapped, returning a navigation outcome or using an appropriate exception-handling mechanism. Avoid catching all technical errors and returning "Saved successfully" to let the user exit the flow.
 
-## 8. Hủy, quay lại và nhiều tab: các ca buộc phải tách trạng thái
+## 8. Cancel, back, and multiple tabs: cases that force state separation
 
-### 8.1. Người dùng bấm Hủy
+### 8.1. User clicks Cancel
 
-Nếu mọi chỉnh sửa chỉ nằm trong `OrderEditForm`, event `cancel` chỉ cần kết thúc flow hoặc đưa người dùng về danh sách. Transaction ghi chưa xảy ra, vì vậy không cần cố “rollback” một chuỗi thao tác nhập form đã tồn tại qua nhiều request.
+If all edits live solely in `OrderEditForm`, the `cancel` event simply ends the flow or returns the user to a list. No write transaction has occurred, so there is no need to try to "roll back" a sequence of form inputs spanning multiple requests.
 
-Trường hợp nghiệp vụ chủ động lưu **draft xuống database** ở mỗi bước là một thiết kế khác: draft cũng là dữ liệu đã lưu, nhưng phải có trạng thái nghiệp vụ rõ ràng, cơ chế version, TTL/dọn dẹp, phân quyền và hành vi khi hủy. Không được gọi draft đã commit là dữ liệu “chưa lưu” chỉ vì chưa bấm nút cuối cùng.
+Proactively saving a **draft to the database** at each step is a different design: a draft is also persisted data, and must have a clear business status, versioning, TTL/cleanup, authorization, and cancellation behavior. You must not call a committed draft "unsaved data" merely because the final button has not been clicked.
 
-### 8.2. Người dùng bấm Quay lại
+### 8.2. User clicks Back
 
-Event `back` chuyển về `edit`; `flowScope.orderForm` vẫn giữ các giá trị vừa nhập. Nếu vào lại view-state làm chạy `<on-entry>`, tránh đặt action **tải form từ database rồi ghi đè tất cả thuộc tính** ở đây, vì nó sẽ xóa lựa chọn vừa chỉnh sửa. Dữ liệu gốc thường nên tải một lần trong `<on-start>`, còn danh mục hỗ trợ hiển thị có thể tải lại theo nhu cầu.
+The `back` event transitions back to `edit`; `flowScope.orderForm` still holds the values just entered. If re-entering the view-state triggers `<on-entry>`, avoid placing an action there that **reloads the form from the database and overwrites all properties**, because that will erase the user's recent edits. Original data should usually be loaded once in `<on-start>`, while supporting lookup lists for display can be reloaded as needed.
 
-### 8.3. Người dùng mở hai tab
+### 8.3. User opens two tabs
 
-Hai lần launch cùng flow có thể tạo hai execution độc lập, mỗi execution có form và bản version của riêng mình. Khi cả hai cùng sửa một đơn, optimistic locking giúp phát hiện cập nhật đồng thời. Nếu sao chép URL có **cùng execution key** sang hai tab, hai tab có thể thao tác trên **cùng một execution** với lịch sử/snapshot khác nhau; điều này đòi hỏi kiểm tra cơ chế repository, browser history và khả năng resume phù hợp.
+Launching the same flow twice can create two independent executions, each with its own form and version. When both edit the same order, optimistic locking helps detect concurrent updates. If a URL containing the **same execution key** is copied across two tabs, both tabs may operate on the **same execution** with differing history/snapshots; this requires verifying repository mechanisms, browser history, and appropriate resume behavior.
 
-Không lưu một form chung dưới khóa `session.setAttribute("orderForm", ...)` cho mọi tab chỉ vì cùng một người dùng: dữ liệu giữa hai lượt chỉnh sửa có thể ghi đè nhau. `flowScope` gắn với từng flow session phù hợp hơn với trường hợp một wizard riêng biệt.
+Do not store a shared form under `session.setAttribute("orderForm", ...)` across all tabs just because it is the same user: data between two edit sessions can overwrite each other. `flowScope`, which is tied to an individual flow session, fits a separate wizard much better.
 
-### 8.4. Session hoặc execution hết hạn
+### 8.4. Session or execution expiration
 
-Form trong flow scope có thể không còn khôi phục được nếu execution đã hết hạn hoặc khóa không hợp lệ. Ứng dụng cần cung cấp đường bắt đầu lại hoặc khôi phục draft **nếu đã có cơ chế lưu draft riêng**. Không giả định browser còn hiển thị dữ liệu nghĩa là server vẫn giữ form, và không tự động chốt đơn bằng một execution key không còn hợp lệ.
+A form in flow scope may no longer be recoverable if the execution has expired or the key is invalid. The application should provide a path to restart or recover a draft **if a dedicated draft-saving mechanism exists**. Do not assume that because the browser still displays data, the server still holds the form, and do not automatically finalize an order using an invalid execution key.
 
-## 9. Đặt trách nhiệm ở đúng tầng
+## 9. Placing responsibilities in the right layer
 
-Sự phân chia sau giúp ứng dụng dễ kiểm thử và giảm coupling:
+The following separation makes the application easier to test and reduces coupling:
 
-| Tầng | Trách nhiệm chính | Không nên làm |
+| Layer | Primary responsibility | What it should not do |
 | --- | --- | --- |
-| View (JSP/Thymeleaf...) | Hiển thị model và lỗi, phát event qua execution URL | Quyết định quyền cập nhật, tự xây SQL, lộ dữ liệu nhạy cảm |
-| Flow definition | Quản lý state, transition, scope và thời điểm gọi action | Giữ logic nghiệp vụ phức tạp trong expression dài |
-| Form/DTO | Giữ các trường có thể chỉnh sửa, constraint trình bày | Đại diện trực tiếp cho entity được JPA quản lý lâu dài |
-| Application/domain service | Kiểm tra quyền, validation nghiệp vụ, xử lý transaction, optimistic locking | Tin rằng request luôn hợp lệ vì đã qua view-state |
-| Repository/ORM | Tải, cập nhật và quản lý entity/database trong transaction | Dựa vào flow scope để giữ persistence context sống qua nhiều request |
+| View (JSP/Thymeleaf...) | Display model and errors, fire events via execution URL | Decide update permissions, build SQL, leak sensitive data |
+| Flow definition | Manage states, transitions, scopes, and when actions are called | Keep complex business logic inside long expressions |
+| Form/DTO | Hold editable fields and presentation constraints | Directly represent a long-lived JPA-managed entity |
+| Application/domain service | Check permissions, business validation, handle transactions, optimistic locking | Trust that a request is always valid just because it passed a view-state |
+| Repository/ORM | Load, update, and manage entities/database inside a transaction | Rely on flow scope to keep a persistence context alive across multiple requests |
 
-Một lưu đồ đơn giản cho hành động `save`:
+A simple flow diagram for the `save` action:
 
 ```text
 Event save
   → action-state persistEdit
     → service @Transactional
-      → tải entity hiện tại
-      → xác thực quyền/trạng thái/version
-      → áp dụng field cho phép
+      → load current entity
+      → validate permissions/status/version
+      → apply allowed fields
       → flush/commit
-        → thành công: đi đến saved
-        → thất bại: xử lý lỗi, bảo toàn dữ liệu form nếu có thể
+        → success: transition to saved
+        → failure: handle error, preserve form data if possible
 ```
 
-Đối với nghiệp vụ có tác dụng phụ không thể đảo ngược như thu tiền hoặc gửi email, giao dịch database và lời gọi bên ngoài có thể không cùng ranh giới commit. Cần thiết kế idempotency, outbox hoặc cơ chế bảo đảm phù hợp ở tầng nghiệp vụ. Đây là lý do event `save` nên gọi một service có hợp đồng rõ ràng thay vì phân tán nhiều side effect vào `<on-entry>`, `<on-render>` hay các trang.
+For business operations with irreversible side effects such as charging payments or sending emails, the database transaction and external calls may not share the same commit boundary. You need idempotency, an outbox, or an appropriate guarantee mechanism at the business layer. This is why the `save` event should call a service with a clear contract rather than scattering side effects across `<on-entry>`, `<on-render>`, or views.
 
-## 10. Kiểm thử sự tách biệt giữa form và database
+## 10. Testing the separation between form and database
 
-Kiểm thử tốt cần quan sát cả **state của flow** lẫn **trạng thái database**, thay vì chỉ kiểm tra thông báo hiển thị.
+Good tests must observe both **flow state** and **database state**, rather than only checking displayed messages.
 
-| Ca kiểm thử | Thao tác | Kỳ vọng |
+| Test case | Action | Expectation |
 | --- | --- | --- |
-| Khởi chạy | Mở `edit` với `orderId=42` hợp lệ | Form nhận dữ liệu ban đầu; chưa có transaction ghi thay đổi |
-| Sửa rồi xem lại | Sửa `recipient`, phát event `next` | `review` hiển thị dữ liệu đã sửa; database giữ giá trị cũ |
-| Quay lại | Từ `review` phát `back` | `edit` vẫn có giá trị đang sửa, không bị nạp đè |
-| Hủy | Phát event `cancel` | Execution kết thúc theo thiết kế; database không đổi |
-| Lưu hợp lệ | Phát event `save` | Service cập nhật đúng các field cho phép, commit; trạng thái sau lưu hiển thị chính xác |
-| Input không hợp lệ | Gửi `recipient` rỗng/quá dài | Binding/validation/service từ chối, không ghi database |
-| Thử mass assignment | Chèn `ownerId` hoặc `status` vào POST | Binder/service không cập nhật trường ngoài danh sách cho phép |
-| Không đủ quyền | Đổi `orderId` sang đơn của người khác | Service từ chối, không tiết lộ và không sửa dữ liệu |
-| Xung đột phiên bản | Người khác lưu sau khi form mở | Có báo xung đột; dữ liệu mới không bị ghi đè |
-| Lỗi khi commit | Vi phạm constraint hoặc lỗi database | Không báo thành công; transaction rollback theo cấu hình |
-| Hai execution song song | Mở hai tab riêng sửa hai đơn | Form độc lập, không bị trộn dữ liệu |
-| Execution cũ | Submit bằng key đã hết hạn | Xử lý lỗi resume, không thực hiện cập nhật trái ngữ cảnh |
+| Launch | Open `edit` with valid `orderId=42` | Form receives initial data; no write transaction occurs |
+| Edit then review | Edit `recipient`, fire event `next` | `review` displays edited data; database retains old value |
+| Go back | From `review` fire `back` | `edit` still holds the edited values without being overwritten |
+| Cancel | Fire event `cancel` | Execution ends as designed; database unchanged |
+| Valid save | Fire event `save` | Service updates only permitted fields, commits; post-save state displays accurately |
+| Invalid input | Submit empty/overly long `recipient` | Binding/validation/service rejects, does not write to database |
+| Mass assignment attempt | Inject `ownerId` or `status` in POST | Binder/service does not update fields outside the allowlist |
+| Insufficient permission | Change `orderId` to another user's order | Service rejects, neither exposes nor modifies data |
+| Version conflict | Another user saves after the form opens | Conflict is reported; newer data is not overwritten |
+| Commit failure | Constraint violation or database error | Does not report success; transaction rolls back as configured |
+| Two parallel executions | Open two separate tabs editing two orders | Forms are independent, no data mixing |
+| Stale execution | Submit with an expired key | Resume error handled, no out-of-context update performed |
 
-Để kiểm thử:
+How to test:
 
-1. **Unit test service:** mock repository hoặc dùng entity/test fixture để xác nhận chỉ các field cho phép thay đổi; kiểm tra version và quyền.
-2. **Integration test với database:** kiểm tra transaction commit/rollback và cơ chế `@Version` bằng những transaction cạnh tranh có kiểm soát.
-3. **Flow test:** launch, phát `next`, `back`, `cancel`, `save`; xác nhận state hiện tại và nội dung `flowScope.orderForm`.
-4. **Spring MVC/Web Flow integration test:** xác nhận execution URL, CSRF, binding, validation và thông điệp lỗi theo cấu hình thật.
+1. **Service unit tests:** mock repositories or use entities/test fixtures to verify only allowed fields change; verify version and permission checks.
+2. **Database integration tests:** verify transaction commit/rollback and `@Version` behavior using controlled concurrent transactions.
+3. **Flow tests:** launch, fire `next`, `back`, `cancel`, `save`; verify current state and contents of `flowScope.orderForm`.
+4. **Spring MVC/Web Flow integration tests:** verify execution URL, CSRF, binding, validation, and error messages under real configuration.
 
-Lưu ý: nếu test method tự được bọc trong một transaction và tự rollback, cần chú ý thời điểm flush/commit để không vô tình bỏ sót các lỗi chỉ xuất hiện khi commit thực tế.
+Note: if a test method itself is wrapped in a transaction and automatically rolls back, pay attention to flush/commit timing so you do not inadvertently miss errors that only appear during an actual commit.
 
-## 11. Những sai lầm thường gặp và cách sửa
+## 11. Common mistakes and fixes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đặt JPA entity trong `flowScope` rồi bind mọi thuộc tính | Mass assignment, detached entity, trạng thái khó đoán | Sử dụng DTO/form model riêng và binder giới hạn field |
-| Gọi `repository.save` mỗi khi sang màn hình mới | Chưa xác nhận đã ghi database | Đặt ghi dữ liệu ở action `save` hoặc định nghĩa rõ draft |
-| Nạp lại form trong `<on-entry>` mỗi lần quay lại | Mất dữ liệu người dùng vừa sửa | Chỉ load gốc khi launch, giữ form xuyên bước |
-| Chỉ kiểm tra `@NotBlank` trong view | Bỏ qua kiểm tra quyền và trạng thái nghiệp vụ | Service kiểm tra lại toàn bộ điều kiện trước commit |
-| Không kiểm tra version | Có thể ghi đè thay đổi đồng thời | Dùng `loadedVersion` và `@Version` phù hợp |
-| Giữ transaction mở khi chờ người dùng | Khóa dài, timeout, khó rollback | Transaction ngắn theo thao tác service |
-| Coi lưu execution là lưu dữ liệu nghiệp vụ | Người dùng hiểu nhầm đã commit | Phân biệt flow repository và database |
-| Coi việc mở tab mới là tiếp tục execution cũ | Dễ mất hoặc trộn dữ liệu | Mỗi flow có execution key riêng, kiểm tra concurrency |
+| Putting a JPA entity in `flowScope` and binding all properties | Mass assignment, detached entities, unpredictable state | Use a separate DTO/form model and a binder restricting fields |
+| Calling `repository.save` on every screen transition | Writes to database before confirmation | Place persistence in the `save` action or explicitly model a draft |
+| Reloading the form in `<on-entry>` every time the user returns | Loses data the user just edited | Load original data only on launch, preserve form across steps |
+| Checking only `@NotBlank` in the view | Bypasses authorization and business state checks | Re-verify all conditions in the service before commit |
+| Skipping version checks | May overwrite concurrent changes | Use `loadedVersion` and `@Version` appropriately |
+| Keeping a transaction open while waiting for the user | Long locks, timeouts, difficult rollbacks | Short transactions scoped to service operations |
+| Treating execution persistence as business data persistence | Users mistakenly think data is committed | Distinguish flow repository from database |
+| Treating opening a new tab as continuing the old execution | Easy to lose or mix data | Give each flow its own execution key, check concurrency |
 
-## 12. Bài tập thực hành
+## 12. Hands-on exercise
 
-Xây dựng flow `profileUpdate` gồm ba state `editContact`, `review`, `saved`. Người dùng có thể sửa tên hiển thị và số điện thoại, quay lại, hủy hoặc lưu:
+Build a `profileUpdate` flow consisting of three states: `editContact`, `review`, `saved`. Users can edit their display name and phone number, go back, cancel, or save:
 
-1. Tạo `ProfileEditForm` chứa `displayName`, `phone`, `loadedVersion`; không dùng `UserEntity` làm model của `view-state`.
-2. Trong `<on-start>`, nhận `userId`, xác thực người dùng hiện tại có quyền và tạo form model trong `flowScope`.
-3. Giới hạn binder chỉ nhận `displayName`, `phone`; cấu hình validation hiển thị lỗi trên view.
-4. Dùng event `next` và `back` để đi giữa hai màn hình mà không ghi database.
-5. Dùng event `cancel` kết thúc flow; xác nhận database giữ dữ liệu cũ.
-6. Khi `save`, gọi service `@Transactional`, nạp lại entity, kiểm tra quyền/version, cập nhật field được phép và commit.
-7. Mô phỏng hai tab cùng sửa một hồ sơ: một tab lưu trước, tab còn lại phải nhận thông báo xung đột.
-8. Viết test chứng minh một POST cố thêm thuộc tính `role=ADMIN` không thể thay đổi quyền của tài khoản.
+1. Create `ProfileEditForm` containing `displayName`, `phone`, `loadedVersion`; do not use `UserEntity` as the `view-state` model.
+2. In `<on-start>`, receive `userId`, verify the current user has permission, and create the form model in `flowScope`.
+3. Restrict the binder to accept only `displayName` and `phone`; configure validation to display errors on the view.
+4. Use `next` and `back` events to move between the two screens without writing to the database.
+5. Use the `cancel` event to end the flow; verify the database retains old data.
+6. On `save`, call an `@Transactional` service, reload the entity, verify permissions/version, update permitted fields, and commit.
+7. Simulate two tabs editing the same profile: one tab saves first, and the other tab must receive a conflict notification.
+8. Write a test proving that a POST attempting to add `role=ADMIN` cannot alter the account's role.
 
-**Câu hỏi tự đánh giá:**
+**Self-check questions:**
 
-- Vì sao `flowScope.orderForm.recipient = "Bình"` chưa đồng nghĩa database đã lưu “Bình”?
-- Nếu người dùng bấm Hủy, khi nào cần rollback transaction và khi nào chỉ cần bỏ form?
-- `@Version` có tác dụng gì nếu một người khác lưu trong thời gian form đang mở?
-- Vì sao validator của form không thay thế kiểm tra quyền trong service?
-- Nếu form có `loadedVersion`, vì sao vẫn cần hạn chế binder và kiểm tra version tại transaction ghi?
-- Một Web Flow execution tồn tại qua nhiều request có đồng nghĩa một database transaction cũng tồn tại lâu như vậy không?
+- Why does `flowScope.orderForm.recipient = "Bình"` not mean the database has persisted "Bình"?
+- If the user clicks Cancel, when is a transaction rollback needed and when is simply discarding the form enough?
+- What effect does `@Version` have if another person saves while the form is open?
+- Why does a form validator not replace permission checks in the service?
+- If the form has `loadedVersion`, why is it still necessary to restrict the binder and check the version in the write transaction?
+- Does a Web Flow execution spanning multiple requests mean a database transaction also stays open that long?
 
-## Ghi nhớ
+## Key takeaways
 
-Trong Spring Web Flow, **trạng thái biểu mẫu là bản nháp của một hành trình**, còn **dữ liệu đã lưu là kết quả của một thao tác nghiệp vụ được commit**. Hãy để form model/DTO tồn tại trong scope phù hợp qua các state, bind các field có chủ đích, và chỉ gọi service ghi dữ liệu tại event xác nhận. Service phải tải lại entity hiện tại, kiểm tra quyền, validation nghiệp vụ và xung đột phiên bản trong transaction ngắn. Thiết kế này giúp nút Hủy thực sự có ý nghĩa, việc quay lại không làm mất dữ liệu, nhiều tab ít gây ghi đè hơn và các lỗi transaction được xử lý tại đúng ranh giới.
+In Spring Web Flow, **form state is a journey's working draft**, whereas **persisted data is the result of a committed business operation**. Let the form model/DTO live in the appropriate scope across states, bind fields intentionally, and call the persistence service only on the confirmation event. The service must reload the current entity, verify permissions, business validation, and version conflicts inside a short transaction. This design makes the Cancel button truly meaningful, keeps Back navigation from losing data, reduces overwrites across multiple tabs, and handles transaction errors at the right boundary.

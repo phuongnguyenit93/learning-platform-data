@@ -1,33 +1,33 @@
-# Sử dụng $$ để trì hoãn nội suy cho tiến trình bên trong container
+# Using $$ to Defer Interpolation for Processes Inside the Container
 
-Trong chương **Nội suy cấu hình** thuộc module **DEVOPS_DOCKER_COMPOSE**, có một lỗi thường gặp: người học viết `${VAR}` trong `command` hoặc `healthcheck` với ý định để shell **bên trong container** đọc biến, nhưng Docker Compose đã nội suy biểu thức từ môi trường **máy chạy Compose CLI** trước khi container được tạo. Nếu biến chỉ tồn tại trong container, kết quả có thể bị rỗng, khác giá trị mong muốn hoặc xuất hiện cảnh báo “variable is not set”.
+In the **Configuration Interpolation** chapter of the **DEVOPS_DOCKER_COMPOSE** module, there is a common mistake: learners write `${VAR}` in `command` or `healthcheck` intending for the shell **inside the container** to read the variable, but Docker Compose already interpolated the expression from the environment of the **host running the Compose CLI** before the container was created. If the variable only exists inside the container, the result can be empty, differ from the intended value, or trigger a "variable is not set" warning.
 
-Cách xử lý là dùng **`$$` để giữ lại một dấu `$` nguyên văn** trong giá trị Compose. Chẳng hạn `$${RUNTIME_NAME}` được Compose chuyển thành `${RUNTIME_NAME}`, rồi shell hoặc tiến trình có hỗ trợ mở rộng biến trong container mới diễn giải nó. Đây là kỹ năng cần thiết khi dựng stack nhiều service, network, volume, biến môi trường, secrets và healthcheck cho môi trường dev/kiểm thử tích hợp có thể tái tạo.
+The fix is to use **`$$` to preserve a literal `$` sign** in Compose values. For example, `$${RUNTIME_NAME}` is converted by Compose into `${RUNTIME_NAME}`, and then a shell or process inside the container that supports variable expansion interprets it. This is an essential skill when building stacks with multiple services, networks, volumes, environment variables, secrets, and healthchecks for reproducible dev/integration-testing environments.
 
-Mục tiêu học tập: phân biệt các tầng nội suy, áp dụng `$$` cho command và healthcheck, biết lúc nào shell thực sự chạy, phân biệt `.env` với `env_file` và xử lý lỗi mất giá trị biến.
+Learning objectives: distinguish interpolation layers, apply `$$` to commands and healthchecks, recognize when a shell actually runs, distinguish `.env` from `env_file`, and troubleshoot missing variable values.
 
-## 1. Hai tầng xử lý: Compose CLI và tiến trình container
+## 1. Two Processing Layers: Compose CLI and Container Process
 
-Có hai thời điểm cần tách biệt:
+Two stages must be kept separate:
 
-1. **Compose CLI đọc cấu hình:** sử dụng biến từ shell, `.env` hoặc `--env-file` để nội suy các giá trị YAML dạng `$VAR` hoặc `${VAR}`. Kết quả được gửi tới Docker Engine.
-2. **Tiến trình container chạy:** Docker cấp biến môi trường đã cấu hình cho container. Nếu chạy một shell như `/bin/sh -c` hoặc healthcheck `CMD-SHELL`, shell có thể mở rộng `$VAR` từ **environment của container**.
+1. **Compose CLI reads configuration:** uses variables from the shell, `.env`, or `--env-file` to interpolate YAML values written as `$VAR` or `${VAR}`. The result is sent to Docker Engine.
+2. **Container process runs:** Docker passes the configured environment variables into the container. If a shell such as `/bin/sh -c` or a `CMD-SHELL` healthcheck runs, that shell can expand `$VAR` from the **container's environment**.
 
 ```mermaid
 flowchart TD
-    A["compose.yaml: ${VAR} hoặc $${VAR}"] --> B["Compose CLI"]
-    E["Shell host, .env, --env-file"] --> B
-    B -->|"${VAR}: nội suy tại Compose"| C["Cấu hình gửi Docker Engine"]
-    B -->|"$${VAR}: giữ dấu $ cho runtime"| C
-    C --> D["Container nhận command và environment"]
-    D --> F{"Có chạy shell không?"}
-    F -->|"Có: sh -c / CMD-SHELL"| G["Shell mở rộng ${VAR}"]
-    F -->|"Không"| H["Ứng dụng nhận biểu thức nguyên văn"]
+    A["compose.yaml: ${VAR} or $${VAR}"] --> B["Compose CLI"]
+    E["Host shell, .env, --env-file"] --> B
+    B -->|"${VAR}: interpolated by Compose"| C["Config sent to Docker Engine"]
+    B -->|"$${VAR}: keeps $ for runtime"| C
+    C --> D["Container receives command and environment"]
+    D --> F{"Is a shell running?"}
+    F -->|"Yes: sh -c / CMD-SHELL"| G["Shell expands ${VAR}"]
+    F -->|"No"| H["App receives literal expression"]
 ```
 
-**Điểm mấu chốt:** `$$` chỉ ngăn Compose nội suy dấu `$`. Nó **không tự thay thế biến**, cũng không tự yêu cầu Docker chạy shell. Câu lệnh hoặc ứng dụng nhận chuỗi còn dấu `$` phải có cơ chế diễn giải phù hợp.
+**Key point:** `$$` only stops Compose from interpolating `$`. It **does not substitute variables itself**, nor does it tell Docker to run a shell. Whichever command or application receives the string containing `$` must have an appropriate mechanism to evaluate it.
 
-### Ví dụ ngắn nhất
+### Minimal Example
 
 ```yaml
 services:
@@ -38,39 +38,39 @@ services:
     command: ["/bin/sh", "-c", 'echo "$${RUNTIME_NAME}"']
 ```
 
-Chuỗi lệnh đi qua hai bước:
+The command string passes through two steps:
 
-| Giai đoạn | Giá trị |
+| Stage | Value |
 |---|---|
-| Trong `compose.yaml` | `echo "$${RUNTIME_NAME}"` |
-| Sau bước escape của Compose | `echo "${RUNTIME_NAME}"` |
-| Biến môi trường trong container | `RUNTIME_NAME=worker-inside` |
-| Output của shell trong container | `worker-inside` |
+| In `compose.yaml` | `echo "$${RUNTIME_NAME}"` |
+| After Compose unescaping | `echo "${RUNTIME_NAME}"` |
+| Environment variable in container | `RUNTIME_NAME=worker-inside` |
+| Shell output inside container | `worker-inside` |
 
-Nếu thay bằng `echo "${RUNTIME_NAME}"`, Compose cố tìm `RUNTIME_NAME` **trước** khi container chạy. Khi host không có biến đó, Compose có thể cảnh báo rồi dùng giá trị rỗng, dù `environment` của service có biến cùng tên.
+If you replaced it with `echo "${RUNTIME_NAME}"`, Compose tries to find `RUNTIME_NAME` **before** the container runs. When the host lacks that variable, Compose may warn and substitute an empty value, even though the service's `environment` defines a variable of the same name.
 
-## 2. Cú pháp cần nhớ
+## 2. Syntax to Remember
 
-| Giá trị viết trong Compose | Kết quả hoặc tầng xử lý | Ý nghĩa |
+| Value written in Compose | Result or processing layer | Meaning |
 |---|---|---|
-| `${MODE}` | Compose nội suy ngay | Lấy `MODE` từ nguồn biến Compose CLI. |
-| `${MODE:-dev}` | Compose nội suy ngay | `dev` nếu MODE chưa đặt hoặc rỗng. |
-| `${MODE-dev}` | Compose nội suy ngay | `dev` chỉ khi MODE chưa đặt. |
-| `$${MODE}` | Compose truyền `${MODE}` | Giữ cho shell/ứng dụng runtime diễn giải. |
-| `$$MODE` | Compose truyền `$MODE` | Giữ dạng biến ngắn cho runtime. |
-| `$${MODE:-dev}` | Compose truyền `${MODE:-dev}` | Fallback được xử lý bởi shell runtime nếu có. |
-| `$${MODE:?missing}` | Compose truyền `${MODE:?missing}` | Để shell runtime báo lỗi nếu MODE thiếu hoặc rỗng. |
-| `$$$$` | Compose truyền `$$` | Nếu truyền tới shell, `$$` thường mở rộng thành PID của shell. |
+| `${MODE}` | Compose interpolates immediately | Reads `MODE` from Compose CLI variable sources. |
+| `${MODE:-dev}` | Compose interpolates immediately | `dev` if `MODE` is unset or empty. |
+| `${MODE-dev}` | Compose interpolates immediately | `dev` only if `MODE` is unset. |
+| `$${MODE}` | Compose passes `${MODE}` | Preserved for runtime shell/app to evaluate. |
+| `$$MODE` | Compose passes `$MODE` | Preserved in short variable form for runtime. |
+| `$${MODE:-dev}` | Compose passes `${MODE:-dev}` | Fallback evaluated by runtime shell if supported. |
+| `$${MODE:?missing}` | Compose passes `${MODE:?missing}` | Lets runtime shell fail if `MODE` is missing or empty. |
+| `$$$$` | Compose passes `$$` | If passed to a shell, `$$` typically expands to the shell's PID. |
 
-Trong cú pháp kiểu POSIX shell, dấu hai chấm của `:-` và `:?` còn xét trường hợp biến **có đặt nhưng rỗng**. Dạng `-` hoặc `?` không có dấu hai chấm có quy tắc khác. Khi học, hãy xác định **tầng nào** xử lý fallback, vì cùng một biểu thức có thể cho kết quả khác nhau giữa host và container.
+In POSIX-style shell syntax, the colon in `:-` and `:?` also checks the **set-but-empty** case. The `-` and `?` forms without a colon follow different rules. When learning, always identify **which layer** handles the fallback, because the same expression can yield different results on the host vs. inside the container.
 
-## 3. Stack thực hành: PostgreSQL + worker
+## 3. Hands-On Stack: PostgreSQL + Worker
 
-Ví dụ gồm PostgreSQL (`db`) và một worker Alpine. `db` có **named volume**, network, secret dạng file và healthcheck; `worker` có environment và command chạy `/bin/sh -c`. Worker chỉ minh họa nội suy và chờ database healthy, **không truy vấn database**.
+This example consists of PostgreSQL (`db`) and an Alpine `worker`. `db` uses a **named volume**, network, file-based secret, and healthcheck; `worker` has `environment` and a command running `/bin/sh -c`. The worker only demonstrates interpolation and waiting for the database to become healthy—it **does not query the database**.
 
-### 3.1. Cấu hình compose.yaml
+### 3.1. Configuring `compose.yaml`
 
-Tạo thư mục `dollar-escape-lab` cùng file `compose.yaml`:
+Create directory `dollar-escape-lab` with `compose.yaml`:
 
 ```yaml
 name: dollar-escape-lab
@@ -132,31 +132,31 @@ networks:
   backend:
 ```
 
-Tạo file `secrets/db_password.txt` với **một mật khẩu mạnh trên một dòng** và giữ file này ngoài Git. Compose mount secret từ file; cơ chế này **không tự mã hóa nội dung secret đang lưu trên host**. PostgreSQL đọc giá trị qua `POSTGRES_PASSWORD_FILE`, tránh đưa mật khẩu vào YAML và log.
+Create `secrets/db_password.txt` with **a strong single-line password** and keep this file out of Git. Compose mounts the secret from the file; this mechanism **does not automatically encrypt the secret contents stored on the host**. PostgreSQL reads the value via `POSTGRES_PASSWORD_FILE`, avoiding putting the password in YAML and logs.
 
-Tạo file `.env` cạnh `compose.yaml`:
+Create `.env` next to `compose.yaml`:
 
 ```dotenv
 APP_MODE=training
 ```
 
-`APP_MODE: "${APP_MODE:-dev}"` được Compose nội suy từ nguồn phía CLI, cho kết quả `training` khi không có biến ưu tiên cao hơn. Ngược lại, `RUNTIME_ONLY` được cấp trong môi trường container, và `$${RUNTIME_ONLY}` giữ biểu thức đến lúc shell chạy.
+`APP_MODE: "${APP_MODE:-dev}"` is interpolated by Compose from CLI sources, yielding `training` when no higher-priority variable exists. Conversely, `RUNTIME_ONLY` is supplied in the container environment, and `$${RUNTIME_ONLY}` preserves the expression until the shell runs.
 
-### 3.2. Đối chiếu từng giá trị
+### 3.2. Comparing Each Value
 
-| Cấu hình | Thời điểm | Kết quả |
+| Configuration | When processed | Result |
 |---|---|---|
-| `APP_MODE: "${APP_MODE:-dev}"` | Compose đọc file | Container nhận `APP_MODE=training`. |
-| `RUNTIME_ONLY: from-container` | Docker tạo container | Container nhận `RUNTIME_ONLY=from-container`. |
-| `echo "APP_MODE=$${APP_MODE}"` | Shell runtime | Log `APP_MODE=training`. |
-| `echo "RUNTIME_ONLY=$${RUNTIME_ONLY}"` | Shell runtime | Log `RUNTIME_ONLY=from-container`. |
-| `RAW_TEXT: "$${RUNTIME_ONLY}"` | Compose chỉ bỏ escape | Environment `RAW_TEXT` giữ **chuỗi** `${RUNTIME_ONLY}`. |
-| `echo "RAW_TEXT=$${RAW_TEXT}"` | Shell mở rộng `RAW_TEXT` một lần | Log `RAW_TEXT=${RUNTIME_ONLY}`. |
-| `pg_isready -U "$${POSTGRES_USER}"` | Shell của healthcheck | Sử dụng `POSTGRES_USER` trong container `db`. |
+| `APP_MODE: "${APP_MODE:-dev}"` | Compose reads file | Container receives `APP_MODE=training`. |
+| `RUNTIME_ONLY: from-container` | Docker creates container | Container receives `RUNTIME_ONLY=from-container`. |
+| `echo "APP_MODE=$${APP_MODE}"` | Runtime shell | Logs `APP_MODE=training`. |
+| `echo "RUNTIME_ONLY=$${RUNTIME_ONLY}"` | Runtime shell | Logs `RUNTIME_ONLY=from-container`. |
+| `RAW_TEXT: "$${RUNTIME_ONLY}"` | Compose only unescapes | Environment `RAW_TEXT` holds literal **string** `${RUNTIME_ONLY}`. |
+| `echo "RAW_TEXT=$${RAW_TEXT}"` | Shell expands `RAW_TEXT` once | Logs `RAW_TEXT=${RUNTIME_ONLY}`. |
+| `pg_isready -U "$${POSTGRES_USER}"` | Healthcheck shell | Uses `POSTGRES_USER` inside `db` container. |
 
-Đặc biệt, khi shell mở rộng `RAW_TEXT`, kết quả là chuỗi `${RUNTIME_ONLY}`. Shell **không tự chạy thêm một lượt nội suy** để biến chuỗi đó thành `from-container`. Không dùng `eval` để cố mở rộng dữ liệu cấu hình không tin cậy.
+Notably, when the shell expands `RAW_TEXT`, the result is the string `${RUNTIME_ONLY}`. The shell **does not run a second pass** to turn that string into `from-container`. Never use `eval` to try expanding untrusted configuration data.
 
-### 3.3. Chạy và kiểm tra kết quả
+### 3.3. Run and Verify Output
 
 ```bash
 docker compose version
@@ -167,7 +167,7 @@ docker compose ps --all
 docker compose logs --tail=30 worker
 ```
 
-Với `APP_MODE=training` và các container khởi động thành công, log worker có thể hiển thị:
+With `APP_MODE=training` and containers started successfully, worker logs should display:
 
 ```text
 APP_MODE=training
@@ -176,7 +176,7 @@ RAW_TEXT=${RUNTIME_ONLY}
 DB_HOST=db
 ```
 
-Kiểm tra các giá trị **không nhạy cảm** bằng `printenv`:
+Inspect **non-sensitive** values using `printenv`:
 
 ```bash
 docker compose exec worker printenv APP_MODE
@@ -184,22 +184,22 @@ docker compose exec worker printenv RUNTIME_ONLY
 docker compose exec worker printenv RAW_TEXT
 ```
 
-`RAW_TEXT` sẽ là `${RUNTIME_ONLY}` nguyên văn. Có thể dùng `docker compose config` để quan sát cấu hình đã xử lý nhưng cần tránh chia sẻ output nếu cấu hình có password/token trong `environment`. Cách trình bày dấu `$` khi Compose xuất lại YAML có thể khác nguồn; log và `printenv` cho thấy kết quả runtime rõ hơn.
+`RAW_TEXT` will be literally `${RUNTIME_ONLY}`. You can use `docker compose config` to inspect the processed configuration, but avoid sharing output if the configuration has passwords/tokens in `environment`. How `$` is formatted when Compose re-exports YAML can differ from the source; logs and `printenv` show runtime behavior more clearly.
 
-Sau thử nghiệm, chạy:
+After testing, run:
 
 ```bash
 docker compose down
 ```
 
-Lệnh này dừng/xóa container và network do Compose quản lý nhưng **giữ named volume `db_data` theo mặc định**. Không dùng `down --volumes` khi cần giữ dữ liệu PostgreSQL.
+This command stops/removes containers and networks managed by Compose while **preserving the named volume `db_data` by default**. Do not use `down --volumes` when you need to keep PostgreSQL data.
 
 
-## 4. Hai vị trí thường cần $$: command và healthcheck
+## 4. Two Places That Commonly Need `$$`: `command` and `healthcheck`
 
-### 4.1. command chỉ mở rộng biến khi có shell hoặc ứng dụng hỗ trợ
+### 4.1. `command` Only Expands Variables When a Shell or Supporting App Runs
 
-Với service được cấp biến `TASK_LABEL=job-123`, so sánh:
+With a service given `TASK_LABEL=job-123`, compare:
 
 ```yaml
 services:
@@ -210,9 +210,9 @@ services:
     command: ["/bin/sh", "-c", 'echo "Job: $${TASK_LABEL}"']
 ```
 
-Ở đây `/bin/sh -c` nhận `echo "Job: ${TASK_LABEL}"` sau khi Compose xử lý `$$`. Shell mở rộng biến nên in `Job: job-123`.
+Here `/bin/sh -c` receives `echo "Job: ${TASK_LABEL}"` after Compose processes `$$`. The shell expands the variable and prints `Job: job-123`.
 
-Nếu viết:
+If written as:
 
 ```yaml
 services:
@@ -223,13 +223,13 @@ services:
     command: ["echo", "Job: $${TASK_LABEL}"]
 ```
 
-`echo` được chạy trực tiếp và nhận đối số chứa `${TASK_LABEL}`. **Không có shell** nên không có bước mở rộng biến kiểu shell; output sẽ chứa văn bản `${TASK_LABEL}`. Ứng dụng khác có thể có quy tắc nội suy riêng, nhưng đó là hành vi của ứng dụng, **không phải** của `$$`.
+`echo` runs directly and receives an argument containing `${TASK_LABEL}`. **There is no shell**, so no shell variable expansion happens; output will contain the literal text `${TASK_LABEL}`. Another application might have its own interpolation rules, but that is application behavior—**not** `$$` behavior.
 
-Ngay cả khi dùng dạng `command: echo "Job: $${TASK_LABEL}"` là một chuỗi trong Compose, **Compose không tự biến chuỗi đó thành lệnh shell** như `CMD` dạng shell của Dockerfile. Khi thật sự cần cú pháp shell như dấu `$`, pipe, redirect hoặc vòng lặp, hãy chỉ rõ `/bin/sh -c` (hay shell thực sự có trong image).
+Even if you write `command: echo "Job: $${TASK_LABEL}"` as a single string in Compose, **Compose does not automatically wrap that string in a shell** the way Dockerfile's shell-form `CMD` does. Whenever you genuinely need shell syntax such as `$`, pipes, redirects, or loops, specify `/bin/sh -c` (or whichever shell actually exists in the image) explicitly.
 
-### 4.2. CMD-SHELL của healthcheck mở rộng biến ở runtime
+### 4.2. Healthcheck `CMD-SHELL` Expands Variables at Runtime
 
-Trong ví dụ PostgreSQL:
+In the PostgreSQL example:
 
 ```yaml
 healthcheck:
@@ -239,22 +239,22 @@ healthcheck:
   retries: 12
 ```
 
-Compose bỏ escape trước khi Docker tạo container. Khi Docker Engine chạy healthcheck, `CMD-SHELL` dùng shell của image PostgreSQL, nhận các biến đã khai báo trong `environment` và mở rộng chúng. Việc này tránh lệ thuộc vào biến `POSTGRES_USER`, `POSTGRES_DB` của **host**.
+Compose unescapes before Docker creates the container. When Docker Engine runs the healthcheck, `CMD-SHELL` uses the PostgreSQL image's shell, receives variables declared in `environment`, and expands them. This avoids depending on `POSTGRES_USER` and `POSTGRES_DB` from the **host**.
 
-Dạng khác:
+Alternative form:
 
 ```yaml
 healthcheck:
   test: ["CMD", "pg_isready", "-U", "demo", "-d", "demo"]
 ```
 
-`CMD` gọi chương trình trực tiếp với đối số cố định, không cần shell. Nếu đặt `$${POSTGRES_USER}` vào đối số của `CMD`, không có shell để mở rộng biến trừ khi chính chương trình thực hiện điều đó.
+`CMD` invokes the executable directly with static arguments, without a shell. If you put `$${POSTGRES_USER}` in `CMD` arguments, there is no shell to expand the variable unless the executable itself does so.
 
-**Lưu ý nghiệp vụ:** `pg_isready` cho biết PostgreSQL có nhận kết nối; không chứng minh rằng mọi truy vấn/migration đã thành công. Healthcheck kết hợp `depends_on: condition: service_healthy` có thể hỗ trợ startup, nhưng ứng dụng vẫn nên có retry/backoff nếu database mất kết nối khi đang chạy.
+**Operational note:** `pg_isready` reports whether PostgreSQL is accepting connections; it does not prove all queries/migrations have completed. A healthcheck paired with `depends_on: condition: service_healthy` helps during startup, though the application should still implement retries/backoff if the database drops connections later.
 
-### 4.3. Biến mặc định ở Compose và ở runtime
+### 4.3. Default Variables in Compose vs. at Runtime
 
-So sánh hai biểu thức:
+Compare two expressions:
 
 ```yaml
 services:
@@ -268,19 +268,19 @@ services:
       - 'echo "mode=$${APP_MODE:-runtime-default}"'
 ```
 
-`${APP_MODE:-dev}` lấy giá trị ở **nguồn nội suy Compose**. Sau đó `$${APP_MODE:-runtime-default}` được giữ để **shell container** áp dụng fallback nếu lúc chạy `APP_MODE` không tồn tại hoặc rỗng. Trong cấu hình này, Compose đã cấp `APP_MODE` nên runtime thường in chính giá trị được cấp. Nếu shell container thiếu biến, fallback runtime mới được áp dụng.
+`${APP_MODE:-dev}` takes a value from **Compose interpolation sources**. Then `$${APP_MODE:-runtime-default}` is kept for the **container shell** to apply a fallback if `APP_MODE` is missing or empty at runtime. In this configuration, Compose already provided `APP_MODE`, so runtime normally prints that provided value. Only if the container shell lacked the variable would the runtime fallback apply.
 
-## 5. .env, env_file, environment và secrets có vai trò riêng
+## 5. `.env`, `env_file`, `environment`, and `secrets` Each Have Distinct Roles
 
-| Cơ chế | Được dùng khi nào? | Quan hệ với `$$` |
+| Mechanism | When is it used? | Relationship to `$$` |
 |---|---|---|
-| Biến từ shell gọi `docker compose` | Đầu vào nội suy của Compose CLI | `${VAR}` có thể lấy giá trị host; `$${VAR}` hoãn nội suy. |
-| `.env` và `--env-file` (ở mức CLI) | Cung cấp biến cho Compose nội suy | Không mặc nhiên truyền mọi biến trong file vào container. |
-| `environment:` trong một service | Docker cấp biến cho container khi tạo | `$${VAR}` trong `sh -c` đọc biến đã được cấp. |
-| `env_file:` của service | Nạp biến từ file cho **environment container** | Không tự trở thành nguồn nội suy cho các trường khác của file Compose. |
-| `secrets:` | Mount dữ liệu nhạy cảm tới container dưới dạng file theo cấu hình | Không tự chuyển nội dung secret thành shell variable; ứng dụng cần đọc file hoặc hỗ trợ `*_FILE`. |
+| Variables from shell invoking `docker compose` | Compose CLI interpolation input | `${VAR}` can pull host values; `$${VAR}` defers interpolation. |
+| `.env` and `--env-file` (at CLI level) | Supplies variables for Compose interpolation | Does not implicitly pass every file variable into containers. |
+| `environment:` in a service | Docker passes variables to the container on creation | `$${VAR}` inside `sh -c` reads those passed variables. |
+| `env_file:` on a service | Loads variables from a file for the **container environment** | Does not automatically become an interpolation source for other Compose file fields. |
+| `secrets:` | Mounts sensitive data into the container as files per config | Does not automatically turn secret content into shell variables; the app must read the file or support `*_FILE`. |
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -297,47 +297,47 @@ File `app.env`:
 DISPLAY_NAME=from-service-env-file
 ```
 
-Trong container, shell in `Label=from-service-env-file`. Nhưng nếu trong Compose bạn viết `Label=${DISPLAY_NAME}` (thiếu dấu `$` escape), Compose sẽ tìm biến trong **môi trường nội suy của CLI**, không tự lấy giá trị từ mục `env_file: ./app.env` để nội suy toàn bộ YAML.
+Inside the container, the shell prints `Label=from-service-env-file`. But if in Compose you wrote `Label=${DISPLAY_NAME}` (missing the `$` escape), Compose would look up the variable in the **CLI interpolation environment**, not automatically pull `env_file: ./app.env` to interpolate the rest of the YAML.
 
-Nếu muốn chủ động đưa `app.env` vào nguồn biến của Compose CLI, có thể gọi lệnh có `--env-file`:
+If you intentionally want to pass `app.env` into Compose CLI's variable sources, you can invoke the command with `--env-file`:
 
 ```bash
 docker compose --env-file app.env config --quiet
 ```
 
-Tùy chọn CLI đó và trường `env_file:` trong service giải quyết **hai nhiệm vụ khác nhau**.
+That CLI flag and the `env_file:` field inside a service solve **two different tasks**.
 
-Đừng dùng `echo "$${DB_PASSWORD}"` để debug môi trường thật: điều đó có thể ghi mật khẩu vào log. Với `POSTGRES_PASSWORD_FILE`, kiểm tra đường dẫn secret, quyền đọc và log khởi tạo database thay vì in nội dung bí mật. File `.env` cũng không phải công cụ quản lý secrets an toàn theo mặc định.
+Do not use `echo "$${DB_PASSWORD}"` to debug real environments: it can write passwords into logs. With `POSTGRES_PASSWORD_FILE`, inspect secret paths, file permissions, and database initialization logs instead of printing secret contents. `.env` files are also not a secure secrets manager by default.
 
-## 6. Những bẫy phổ biến với $$
+## 6. Common Pitfalls with `$$`
 
-### Bẫy A — Nháy đơn của YAML không chặn nội suy Compose
+### Pitfall A — YAML Single Quotes Do Not Block Compose Interpolation
 
 ```yaml
 command: ["/bin/sh", "-c", 'echo "${RUNTIME_ONLY}"']
 ```
 
-Dấu nháy đơn ở đây bao quanh một **giá trị YAML**. Compose vẫn có thể nội suy `${RUNTIME_ONLY}` trong giá trị đó. Nếu cần runtime mới xử lý, dùng `$${RUNTIME_ONLY}`.
+Single quotes here enclose a **YAML value**. Compose can still interpolate `${RUNTIME_ONLY}` inside that value. If runtime should process it instead, use `$${RUNTIME_ONLY}`.
 
-Khác với ví dụ trên, dấu nháy đơn trong **file `.env`** có quy tắc đọc giá trị riêng; giá trị single-quoted ở `.env` thông thường được coi là literal. Không nên suy quy tắc của `.env` sang `compose.yaml`.
+Unlike the example above, single quotes inside a **`.env` file** follow separate parsing rules; single-quoted values in `.env` are normally treated as literal. Do not generalize `.env` rules to `compose.yaml`.
 
-### Bẫy B — Nháy đơn ở **shell** lại ngăn mở rộng biến
+### Pitfall B — **Shell** Single Quotes Prevent Variable Expansion
 
 ```yaml
 command: ["/bin/sh", "-c", "echo '$${RUNTIME_ONLY}'"]
 ```
 
-Sau Compose, shell nhận `echo '${RUNTIME_ONLY}'`. Nháy đơn của shell giữ nguyên nội dung, nên output là **`${RUNTIME_ONLY}`** chứ không phải giá trị của biến.
+After Compose, the shell receives `echo '${RUNTIME_ONLY}'`. Shell single quotes keep content literal, so the output is **`${RUNTIME_ONLY}`** rather than the variable's value.
 
-Để shell mở rộng, sử dụng nháy kép **ở bên trong câu lệnh shell**:
+For the shell to expand it, use double quotes **inside the shell command**:
 
 ```yaml
 command: ["/bin/sh", "-c", 'echo "$${RUNTIME_ONLY}"']
 ```
 
-### Bẫy C — Nhầm $$ của Compose với $$ của shell
+### Pitfall C — Confusing Compose `$$` with Shell `$$`
 
-Trong POSIX shell, `$$` thường biểu thị PID của shell hiện tại. Trong giá trị Compose, `$$` chỉ có nghĩa **escape một dấu đô la**. Để shell nhận **hai dấu đô la** và tự mở rộng thành PID, phải viết **bốn dấu đô la trong Compose**:
+In a POSIX shell, `$$` typically denotes the current shell's PID. In Compose values, `$$` simply means **escape one dollar sign**. For the shell to receive **two dollar signs** and expand them to its PID, you must write **four dollar signs in Compose**:
 
 ```yaml
 services:
@@ -346,9 +346,9 @@ services:
     command: ["/bin/sh", "-c", 'echo "shell pid=$$$$"']
 ```
 
-Compose gửi `echo "shell pid=$$"` tới shell; shell mới diễn giải `$$` thành PID. Đây là một ví dụ về hai tầng xử lý, không phải lệnh Compose cấp phát PID.
+Compose passes `echo "shell pid=$$"` to the shell; the shell then expands `$$` into the PID. This is an example of two-layer processing, not Compose allocating a PID.
 
-### Bẫy D — Environment chứa biến không được mở rộng đệ quy
+### Pitfall D — Environment Variables Are Not Recursively Expanded
 
 ```yaml
 environment:
@@ -356,13 +356,13 @@ environment:
   PATTERN: "$${USER_LABEL}"
 ```
 
-`PATTERN` chứa chuỗi nguyên văn **`${USER_LABEL}`**, không phải `alice`. Trong command `echo "$${PATTERN}"`, shell mở rộng `PATTERN` thành văn bản `${USER_LABEL}` nhưng không tự xử lý tiếp văn bản đó lần hai.
+`PATTERN` holds the literal string **`${USER_LABEL}`**, not `alice`. In `echo "$${PATTERN}"`, the shell expands `PATTERN` to the text `${USER_LABEL}` and does not evaluate that text a second time.
 
-Nếu cần in `alice`, tham chiếu trực tiếp tới `$${USER_LABEL}` ở câu lệnh shell. Tránh dùng `eval` để “mở rộng lại” dữ liệu không tin cậy vì có thể làm thay đổi ý nghĩa lệnh và gây lỗi bảo mật.
+If you want to print `alice`, reference `$${USER_LABEL}` directly in the shell command. Avoid using `eval` to "re-expand" untrusted data, as it can alter command semantics and introduce security vulnerabilities.
 
-### Bẫy E — Dùng $$ ở giá trị phải có sẵn trước khi khởi tạo container
+### Pitfall E — Using `$$` Where Values Must Exist Before Container Creation
 
-Image tag và cổng host phải được Compose/Docker xác định **trước** khi shell trong container chạy:
+Image tags and host ports must be known by Compose/Docker **before** any shell inside the container runs:
 
 ```yaml
 services:
@@ -372,20 +372,20 @@ services:
       - "127.0.0.1:${WEB_PORT:-8088}:80"
 ```
 
-Không dùng `$${WEB_PORT}` để mong shell runtime điền cổng host; Compose cần giá trị port hợp lệ ngay tại thời điểm tạo container. `$$` chỉ hữu ích khi giá trị sẽ được một tiến trình runtime xử lý.
+Do not write `$${WEB_PORT}` expecting a runtime shell to fill in the host port; Compose needs valid port values at container creation time. `$$` is only useful when a runtime process will evaluate the resulting value.
 
-## 7. Quy trình chẩn đoán lỗi nội suy
+## 7. Diagnostic Workflow for Interpolation Issues
 
-Khi một biến trở thành chuỗi rỗng hoặc in ra văn bản `${VAR}` ngoài ý muốn, kiểm tra theo trình tự:
+When a variable unexpectedly becomes an empty string or prints literal `${VAR}`, check in order:
 
-1. **Tầng nào cần giá trị này?** Image, port mapping thường cần Compose; câu lệnh `sh -c`/`CMD-SHELL` có thể cần environment trong container.
-2. **Compose có thấy biến trên host không?** Kiểm tra shell, `.env`, `--env-file` và các giá trị fallback. Đừng nhầm `env_file:` của service với nguồn nội suy Compose.
-3. **Container có được cấp biến không?** Dùng `docker compose exec SERVICE printenv VARIABLE` với biến không nhạy cảm hoặc kiểm tra cấu hình runtime.
-4. **Có shell thực sự đang chạy không?** `/bin/sh -c` có mở rộng biến; chạy chương trình trực tiếp thì không mặc định có mở rộng của shell.
-5. **Có dấu nháy của shell chặn nội suy không?** Nháy đơn ở shell làm cho `$VAR` thành literal; nháy đơn bao quanh scalar YAML không thay thế `$$`.
-6. **Container có được tạo lại sau khi sửa Compose không?** `docker compose restart` thường giữ cấu hình container cũ; dùng `docker compose up -d` để Compose áp dụng thay đổi khi cần.
+1. **Which layer needs this value?** Images and port mappings normally need Compose; `sh -c`/`CMD-SHELL` commands may need container environment variables.
+2. **Does Compose see the variable on the host?** Check shell, `.env`, `--env-file`, and fallback values. Do not confuse service `env_file:` with Compose interpolation sources.
+3. **Was the variable passed to the container?** Run `docker compose exec SERVICE printenv VARIABLE` for non-sensitive variables or check runtime config.
+4. **Is a shell actually running?** `/bin/sh -c` expands variables; running an executable directly has no shell expansion by default.
+5. **Are shell quotes blocking expansion?** Shell single quotes make `$VAR` literal; single quotes around a YAML scalar do not replace `$$`.
+6. **Was the container recreated after editing Compose?** `docker compose restart` usually keeps the old container configuration; use `docker compose up -d` to apply changes when needed.
 
-Một số lệnh kiểm tra không cần tiết lộ password:
+Inspection commands that avoid exposing passwords:
 
 ```bash
 docker compose config --quiet
@@ -396,26 +396,26 @@ docker compose logs --tail=50 worker
 docker compose logs --tail=50 db
 ```
 
-Nếu `worker` chưa chạy, `db` có thể chưa đạt trạng thái healthy; kiểm tra secret file, quyền trên volume và log của PostgreSQL. Nếu `config` cảnh báo biến chưa đặt đúng tại chỗ bạn muốn shell runtime đọc, khả năng cao bạn quên thêm một dấu `$` trong `$${VAR}`.
+If `worker` has not started, `db` may not be healthy yet; check the secret file, volume permissions, and PostgreSQL logs. If `config` warns about an unset variable right where you meant the runtime shell to read it, you likely forgot the extra `$` in `$${VAR}`.
 
-## 8. Bài thực hành tự kiểm tra
+## 8. Self-Check Practice Exercises
 
-**Bài 1 — Nhận diện hai tầng.** Giải thích vì sao `APP_MODE: "${APP_MODE:-dev}"` được Compose nội suy, còn `echo "$${APP_MODE}"` được shell container mở rộng. Nếu host có `APP_MODE=ci` và `.env` có `APP_MODE=training`, log sẽ nhận giá trị nào?
+**Exercise 1 — Identify the two layers.** Explain why `APP_MODE: "${APP_MODE:-dev}"` is interpolated by Compose while `echo "$${APP_MODE}"` is expanded by the container shell. If the host has `APP_MODE=ci` and `.env` has `APP_MODE=training`, which value will appear in logs?
 
-**Bài 2 — Quên escape.** Trong `worker`, thay `echo "$${RUNTIME_ONLY}"` bằng `echo "${RUNTIME_ONLY}"`. Nếu host không đặt `RUNTIME_ONLY`, dự đoán cảnh báo của Compose và output. Khôi phục đúng cú pháp, chạy `docker compose up -d` và kiểm tra lại.
+**Exercise 2 — Missing escape.** In `worker`, replace `echo "$${RUNTIME_ONLY}"` with `echo "${RUNTIME_ONLY}"`. If the host has no `RUNTIME_ONLY` set, predict Compose's warning and output. Restore the proper syntax, run `docker compose up -d`, and verify again.
 
-**Bài 3 — Fallback runtime.** Thêm dòng `echo "MODE=$${MISSING_MODE:-runtime-default}"` trong command `sh -c`. Vì sao shell có thể in `runtime-default` dù `.env` không có `MISSING_MODE`? Nếu bỏ một dấu `$`, fallback sẽ được áp dụng ở tầng nào?
+**Exercise 3 — Runtime fallback.** Add `echo "MODE=$${MISSING_MODE:-runtime-default}"` to the `sh -c` command. Why can the shell print `runtime-default` even though `.env` lacks `MISSING_MODE`? If you remove one `$`, at which layer will the fallback apply?
 
-**Bài 4 — CMD-SHELL và CMD.** So sánh healthcheck `["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}"']` với `CMD` có đối số trực tiếp. Vì sao `CMD` không tự mở rộng biến theo cú pháp shell?
+**Exercise 4 — `CMD-SHELL` vs. `CMD`.** Compare healthcheck `["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}"']` with `CMD` using direct arguments. Why does `CMD` not automatically perform shell variable expansion?
 
-**Bài 5 — Chuỗi giữ nguyên.** Với `RAW_TEXT: "$${RUNTIME_ONLY}"`, tại sao `printenv RAW_TEXT` cho ra `${RUNTIME_ONLY}`, và `echo "$${RAW_TEXT}"` trong Compose không cho ra `from-container`?
+**Exercise 5 — Preserved string.** With `RAW_TEXT: "$${RUNTIME_ONLY}"`, why does `printenv RAW_TEXT` yield `${RUNTIME_ONLY}`, and why does `echo "$${RAW_TEXT}"` in Compose not yield `from-container`?
 
-**Bài 6 — Vòng đời dữ liệu.** Sau khi kiểm tra log, chạy `docker compose down` rồi `docker compose up -d`. Vì sao named volume PostgreSQL còn tồn tại? Khi nào `down --volumes` có thể gây mất dữ liệu kiểm thử?
+**Exercise 6 — Data lifecycle.** After checking logs, run `docker compose down` followed by `docker compose up -d`. Why does the PostgreSQL named volume still exist? When can `down --volumes` cause loss of test data?
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- **`${VAR}`** trong giá trị Compose được nội suy từ nguồn biến của **Compose CLI** trước khi tạo container.
-- **`$${VAR}`/`$$VAR`** giúp giữ lại biểu thức chứa dấu `$` cho runtime; `$$` tự nó **không mở rộng** biến.
-- **`sh -c` và `CMD-SHELL`** có thể mở rộng biến ở container. Lệnh chạy trực tiếp không tự có hành vi này.
-- **`.env`/`--env-file`** chủ yếu cung cấp biến nội suy cho Compose; **`environment`/`env_file`** cấp biến cho container.
-- Khi debug, xác định **nguồn biến, tầng xử lý, dấu nháy và tiến trình nhận lệnh**; không in secrets ra log và dùng `up -d` để áp dụng cấu hình mới khi cần.
+- **`${VAR}`** in Compose values is interpolated from **Compose CLI** variable sources before container creation.
+- **`$${VAR}`/`$$VAR`** preserves an expression containing `$` for runtime; `$$` itself **does not expand** variables.
+- **`sh -c` and `CMD-SHELL`** can expand variables inside the container. Commands invoked directly do not automatically do this.
+- **`.env`/`--env-file`** primarily supply interpolation variables to Compose; **`environment`/`env_file`** supply variables to containers.
+- When debugging, identify the **variable source, processing layer, quoting, and receiving process**; never print secrets to logs, and use `up -d` to apply updated configurations when needed.

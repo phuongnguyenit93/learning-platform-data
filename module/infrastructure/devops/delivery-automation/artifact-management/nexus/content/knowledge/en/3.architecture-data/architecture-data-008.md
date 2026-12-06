@@ -1,98 +1,98 @@
-# Xác định ranh giới trách nhiệm giữa Nexus, công cụ build và CI
+# Defining the Responsibility Boundaries Between Nexus, Build Tools, and CI
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sonatype Nexus Repository, công cụ build và nền tảng CI cùng tham gia vào quá trình phát hành phần mềm, nhưng có **ba phạm vi trách nhiệm khác nhau**:
+Sonatype Nexus Repository, build tools, and CI platforms all participate in software delivery, yet they hold **three distinct scopes of responsibility**:
 
-- **Nexus Repository** lưu trữ, làm proxy/cache, phân quyền, giữ metadata, quản lý vòng đời và phân phối artifact/dependency qua các repository.
-- **Công cụ build/package manager** (Maven, Gradle, npm, Docker/BuildKit...) đọc cấu hình dự án, resolve dependency, biên dịch, kiểm thử, đóng gói và tạo ra nội dung để phát hành.
-- **CI (Continuous Integration)** quyết định **khi nào, ở đâu, với điều kiện gì** các thao tác build, test, scan, publish được gọi; cấp cấu hình/secret an toàn, thu thập kết quả và điều phối workflow.
+- **Nexus Repository** stores, proxies/caches, authorizes, maintains metadata, manages lifecycle, and distributes artifacts/dependencies through repositories.
+- **Build tools / package managers** (Maven, Gradle, npm, Docker/BuildKit, etc.) read project configuration, resolve dependencies, compile, test, package, and generate publishable outputs.
+- **CI (Continuous Integration)** decides **when, where, and under what conditions** build, test, scan, and publish actions run; supplies configuration/secrets securely, collects outputs, and orchestrates workflows.
 
-Bài học trong chương **Kiến trúc và dữ liệu** giúp bạn thiết kế đường đi artifact giữa hosted/proxy/group, phân chia quyền sở hữu giữa DevOps, developer và nhóm release, đồng thời xác định đúng nơi xử lý khi pipeline gặp lỗi.
+This lesson in the **Architecture and Data** chapter helps you design artifact flows across hosted/proxy/group repositories, divide ownership among DevOps, developers, and release teams, and pinpoint where to troubleshoot when pipelines fail.
 
-Sau bài này, bạn có thể vẽ luồng dependency và artifact trong Maven/npm/Docker, xây ma trận trách nhiệm, thiết kế ranh giới quyền truy cập/retention/backup và giải thích được vì sao “build thành công” chưa có nghĩa “artifact đã được lưu vào Nexus” hoặc “đã được triển khai”.
+After this lesson, you will be able to diagram dependency and artifact flows in Maven/npm/Docker, construct a responsibility matrix, design access/retention/backup boundaries, and explain why “build succeeded” does not yet mean “the artifact was stored in Nexus” or “deployed.”
 
-## 1. Toàn cảnh kiến trúc
+## 1. Architectural Big Picture
 
-Giả sử một nhóm có ứng dụng Java: mã nguồn và cấu hình build ở Git; GitLab CI hoặc GitHub Actions chạy Maven; Maven đọc dependency từ Nexus; bản JAR đã qua kiểm thử được publish tới Nexus; một job CD lấy bản này để triển khai.
+Suppose a team has a Java application: source code and build config live in Git; GitLab CI or GitHub Actions runs Maven; Maven reads dependencies from Nexus; the tested JAR is published to Nexus; a CD job pulls that release to deploy.
 
 ~~~mermaid
 flowchart TD
     Git["Git: source, POM, Dockerfile, pipeline config"] -->|Commit/PR/tag| CI["CI: trigger, runner, gate"]
-    CI -->|Chạy lệnh và cấp credential| Build["Maven / npm / Docker"]
-    Build -->|Resolve| Group["Nexus group: endpoint đọc"]
-    Group --> Hosted["Hosted: gói nội bộ"]
-    Group --> Proxy["Proxy: cache dependency ngoài"]
-    Proxy <-->|Upstream request| Public["Registry công cộng"]
+    CI -->|Runs commands and provides credentials| Build["Maven / npm / Docker"]
+    Build -->|Resolve| Group["Nexus group: read endpoint"]
+    Group --> Hosted["Hosted: internal packages"]
+    Group --> Proxy["Proxy: external dependency cache"]
+    Proxy <-->|Upstream request| Public["Public registries"]
     Build -->|Test/package| Artifact["JAR, npm package, image"]
-    Artifact -->|Publish vào hosted| Release["Nexus hosted: bản phát hành"]
-    CI -->|Điều kiện deploy đã đạt| CD["CD: chọn release/rollout"]
-    CD -->|Lấy bản theo version/digest| Release
+    Artifact -->|Publish to hosted| Release["Nexus hosted: releases"]
+    CI -->|Deploy gates passed| CD["CD: select release/rollout"]
+    CD -->|Fetch by version/digest| Release
     CD --> Runtime["Kubernetes / VM / runtime"]
 ~~~
 
-**Nguyên tắc:** Build tool *tạo* và *sử dụng* artifact; Nexus *giữ và phân phối* artifact; CI *điều phối việc tạo, kiểm thử và công bố* artifact. Với CD, việc triển khai và rollback là công việc của quy trình triển khai và nền tảng đích, không phải hành vi tự động của Nexus.
+**Principle:** Build tools *produce* and *consume* artifacts; Nexus *retains and distributes* artifacts; CI *orchestrates creation, testing, and publication* of artifacts. For CD, deployment and rollback belong to the deployment workflow and target platform, not automatic Nexus behavior.
 
-### Một gói có thể là artifact và dependency
+### One Package Can Be Both an Artifact and a Dependency
 
-JAR `com.example:payments-core:1.2.0` được pipeline nhóm A upload vào hosted là **artifact đầu ra** của A. Khi nhóm B thêm tọa độ này vào POM, cùng file đó là **dependency đầu vào** của B. Nexus lưu và cung cấp một gói; thuật ngữ artifact/dependency tùy cách mỗi pipeline sử dụng.
+The JAR `com.example:payments-core:1.2.0` uploaded by Team A’s pipeline to hosted is A’s **output artifact**. When Team B adds those coordinates to its POM, the exact same file is B’s **input dependency**. Nexus stores and serves one package; the term artifact vs. dependency depends on each pipeline’s perspective.
 
-Nexus cũng không thay Git. Mã nguồn, lịch sử commit và review ở SCM; Nexus giữ các gói, image, metadata của repository theo format. CI có thể giữ artifact **tạm thời** giữa các job, nhưng kho artifact phát hành dùng chung có các yêu cầu riêng về truy xuất, phân quyền, retention và khôi phục.
+Nexus also does not replace Git. Source code, commit history, and reviews live in SCM; Nexus holds packages, images, and repository metadata per format. CI may store artifacts **temporarily** between jobs, whereas a shared release artifact repository has dedicated requirements for traceability, access control, retention, and recovery.
 
-## 2. Bảng phân định trách nhiệm
+## 2. Responsibility Matrix
 
-| Nhiệm vụ | Nexus Repository | Build tool / package manager | CI / CD |
+| Task | Nexus Repository | Build tool / package manager | CI / CD |
 |---|---|---|---|
-| Chọn dependency và version | Cung cấp dữ liệu qua repository | **Đọc manifest/lockfile, quyết định gói cần tải** | Checkout đúng commit và truyền cấu hình client |
-| Resolve/download package | **Trả dữ liệu từ hosted, proxy/cache, group**; áp quyền truy cập | **Phát sinh yêu cầu tải, kiểm tra phiên bản/metadata** | Cung cấp mạng, runner, URL, secret đọc |
-| Compile, lint, test | Không thực hiện build | **Thực thi** lifecycle, script hoặc Docker build | **Khởi chạy, xét pass/fail**, lưu test report |
-| Tạo artifact | Không biên dịch mã nguồn | **Đóng gói JAR/WAR, npm tgz, OCI image...** | Chọn toolchain, tham số, thời điểm |
-| Publish bản phát hành | **Xác thực và lưu** artifact vào hosted | **Upload** bằng plugin hoặc client phù hợp | **Áp gate:** branch/tag/approval và credential ghi |
-| Quản lý hosted/proxy/group | **Cấu hình và vận hành repository** | Sử dụng đúng endpoint | Phân phối config chuẩn tới runner |
-| Repository authorization | **Thực thi role/privilege** | Đưa token khi kết nối | **Cấp secret đúng job và scope** |
-| Security policy | Có thể kiểm soát nội dung theo tính năng và tích hợp được triển khai | Tạo SBOM, checksum, chữ ký hoặc chạy scan theo công cụ | **Chặn bước tiếp theo khi policy/test không đạt** |
-| Retention và cleanup | **Thực thi** chính sách dọn dữ liệu và quản lý blob | Không phải nơi giữ lịch sử release | Có thể gọi tác vụ theo quy trình được phê duyệt |
-| Backup/restore Nexus | Dữ liệu metadata, database, blob store cần được bảo vệ | Không sở hữu bản sao authoritative của kho | Có thể điều phối job; **đội vận hành Nexus** chịu trách nhiệm chiến lược và diễn tập |
-| Deploy/rollback | Cung cấp artifact phiên bản cụ thể | Có thể sinh manifest/cấu hình | **CD quyết định** môi trường, rollout, rollback và trạng thái triển khai |
+| Select dependencies and versions | Supplies data via repositories | **Reads manifests/lockfiles, decides packages to fetch** | Checks out exact commit and passes client config |
+| Resolve/download packages | **Serves data from hosted, proxy/cache, group**; enforces permissions | **Issues download requests, checks versions/metadata** | Provides network, runner, URLs, read secrets |
+| Compile, lint, test | Does not perform builds | **Executes** lifecycle, scripts, or Docker builds | **Triggers, evaluates pass/fail**, archives test reports |
+| Create artifacts | Does not compile source code | **Packages JAR/WAR, npm tgz, OCI images...** | Selects toolchain, parameters, timing |
+| Publish releases | **Authenticates and stores** artifacts in hosted | **Uploads** via appropriate plugin or client | **Enforces gates:** branch/tag/approval and write credentials |
+| Manage hosted/proxy/group | **Configures and operates repositories** | Uses the right endpoints | Distributes standard configs to runners |
+| Repository authorization | **Enforces roles/privileges** | Sends token on connection | **Injects secrets to right jobs and scopes** |
+| Security policy | Can control content per enabled features and integrations | Generates SBOMs, checksums, signatures, or runs scanner tools | **Blocks downstream steps when policy/tests fail** |
+| Retention and cleanup | **Executes** cleanup policies and manages blobs | Not a store for release history | May invoke tasks per approved workflow |
+| Nexus backup/restore | Metadata, databases, blob stores must be protected | Does not hold authoritative repository copies | May schedule jobs; **Nexus ops team** owns strategy and drills |
+| Deploy/rollback | Serves specific artifact versions | Can generate manifests/configs | **CD governs** environments, rollout, rollback, and deployment state |
 
-Đây là ranh giới giữa **thành phần kỹ thuật**. Trong tổ chức, nhóm Platform/DevOps thường sở hữu Nexus và runner, developer sở hữu build script, nhóm phát hành/SRE sở hữu policy deploy. Tên đội có thể thay đổi; điều quan trọng là một tác vụ có người chịu trách nhiệm và hợp đồng đầu vào/đầu ra rõ ràng.
+These are boundaries between **technical components**. In organizations, Platform/DevOps teams often own Nexus and runners, developers own build scripts, and release/SRE teams own deploy policies. Team names vary; what matters is having clear ownership and well-defined input/output contracts for every task.
 
-## 3. Ranh giới hosted, proxy và group
+## 3. Hosted, Proxy, and Group Boundaries
 
-Ba loại repository ảnh hưởng trực tiếp đến cách build tool tương tác với Nexus:
+The three repository types directly shape how build tools interact with Nexus:
 
-| Loại | Nexus chịu trách nhiệm | Build tool/CI cần làm gì? |
+| Type | Nexus responsibility | What must build tools/CI do? |
 |---|---|---|
-| **Hosted** | Lưu artifact được nội bộ publish, cung cấp URL đọc/ghi theo privilege | Build tool đóng gói rồi upload; CI giới hạn job được quyền ghi |
-| **Proxy** | Kết nối registry ngoài, quản lý cache, trả metadata và gói theo cấu hình | Resolver yêu cầu dependency qua URL proxy/group; dự án khai báo phiên bản |
-| **Group** | Tổng hợp các member theo format, cấp một URL đọc và thứ tự ưu tiên | Client dùng endpoint đọc thống nhất; không mặc định publish vào group |
+| **Hosted** | Stores internally published artifacts, provides read/write URLs per privileges | Build tool packages and uploads; CI restricts which jobs hold write access |
+| **Proxy** | Connects to external registries, manages cache, serves metadata and packages per config | Resolver requests dependencies via proxy/group URL; project declares versions |
+| **Group** | Aggregates members per format, provides single read URL and priority order | Clients use unified read endpoint; do not publish to groups by default |
 
-Ví dụ đường đọc Maven: `https://nexus.example.org/repository/maven-public/` là group gồm `maven-releases`, `maven-snapshots` nếu phù hợp và `maven-central-proxy`. Đường ghi Maven release đi tới `https://nexus.example.org/repository/maven-releases/` là hosted.
+Maven read path example: `https://nexus.example.org/repository/maven-public/` is a group combining `maven-releases`, `maven-snapshots` if applicable, and `maven-central-proxy`. Maven release writes go to hosted `https://nexus.example.org/repository/maven-releases/`.
 
-Một lỗi thiết kế thường gặp là coi group như “thư mục chứa gói”. Group là **điểm truy cập tổng hợp**; dữ liệu thật nằm ở member hosted/proxy. Thứ tự member và nguồn upstream cần được kiểm soát để hạn chế lấy nhầm package trùng tọa độ hoặc dependency confusion.
+A common design mistake is treating a group like a “folder containing packages.” A group is an **aggregated access point**; real data resides in hosted/proxy members. Member ordering and upstream sources must be governed to reduce pulling colliding coordinates or falling victim to dependency confusion.
 
-Nexus có thể định tuyến Docker/OCI qua registry hostname, cổng và TLS connector riêng; **không tự suy ra endpoint Docker** từ cấu trúc URL Maven/npm. Từng format và khả năng publish qua group có đặc thù triển khai, phải kiểm tra tính năng thực tế thay vì áp một cấu hình cho mọi client.
+Nexus may route Docker/OCI through dedicated registry hostnames, ports, and TLS connectors; **do not infer Docker endpoints** from Maven/npm URL structures. Each format and group-write capability has deployment-specific behavior that must be verified rather than applying one configuration across all clients.
 
-### Trách nhiệm khi upstream lỗi
+### Responsibility When Upstream Fails
 
-Nếu Maven yêu cầu một package nhưng upstream bị gián đoạn, Nexus proxy có thể phục vụ nội dung đang có trong cache theo trạng thái cache/chính sách. Nếu gói chưa có, việc resolve có thể thất bại. Nexus không thể tạo dependency không tồn tại. CI nên có timeout/retry có giới hạn; đội Platform theo dõi upstream, DNS, TLS, cache và năng lực Nexus; nhóm dự án kiểm tra tọa độ gói, version và các lựa chọn dependency.
+If Maven requests a package during an upstream outage, the Nexus proxy can serve cached content depending on cache state and policies. If the package is not cached, resolution may fail. Nexus cannot fabricate missing dependencies. CI should apply bounded timeouts/retries; Platform monitors upstream, DNS, TLS, cache, and Nexus health; project teams verify package coordinates, versions, and dependency choices.
 
-## 4. Vòng đời artifact: ai sở hữu từng bước?
+## 4. Artifact Lifecycle: Who Owns Each Step?
 
-### Bước 1 — Khai báo và khóa đầu vào
+### Step 1 — Declare and Lock Inputs
 
-Developer định nghĩa dependency và version trong `pom.xml`, `build.gradle`, `package.json`/`package-lock.json`, Dockerfile hoặc manifest tương ứng. Build tool giải quyết dependency theo các khai báo đó và cấu hình repository. Nexus **không quyết định sửa version để build pass**.
+Developers declare dependencies and versions in `pom.xml`, `build.gradle`, `package.json`/`package-lock.json`, Dockerfiles, or corresponding manifests. Build tools resolve dependencies using those declarations and repository configuration. Nexus **does not alter versions to make a build pass**.
 
-Ví dụ npm dùng `npm ci` để cài theo lockfile; Nexus npm proxy/group cung cấp các package được yêu cầu. Với Maven, `groupId:artifactId:version` và dependency graph do Maven giải. Với Docker, base image có thể được pin bằng tag hoặc digest, còn registry trả đúng manifest/layer phù hợp.
+For instance, npm uses `npm ci` to install from lockfiles; Nexus npm proxy/group supplies requested packages. For Maven, `groupId:artifactId:version` and dependency graphs are resolved by Maven. For Docker, base images can be pinned by tag or digest, while the registry returns matching manifests/layers.
 
-Nếu cần build tái lập, phải kiểm soát **dependency version, lockfile, toolchain, base image, tham số build và môi trường**. Lưu JAR trong Nexus giúp tái sử dụng bản đã build, nhưng không tự biến mọi lần build lại thành kết quả byte-for-byte giống nhau.
+If reproducible builds are required, control **dependency versions, lockfiles, toolchains, base images, build flags, and environments**. Storing a JAR in Nexus lets you reuse a built artifact, yet does not automatically make fresh rebuilds byte-for-byte identical.
 
-### Bước 2 — Chạy build và kiểm thử
+### Step 2 — Run Build and Tests
 
-CI nhận sự kiện commit/PR/tag, checkout revision, chọn runner/container, truyền Java/Node version và thực hiện lệnh:
+CI receives commit/PR/tag events, checks out the revision, selects runners/containers, supplies Java/Node versions, and runs commands:
 
 ~~~bash
-# Ví dụ lệnh riêng theo dự án
+# Project-specific command examples
 mvn -B -ntp verify
 npm ci
 npm test
@@ -100,33 +100,33 @@ npm run build
 docker build -t registry.example.org/team/payments:1.4.0 .
 ~~~
 
-Các lệnh này chỉ là **ví dụ cho từng workflow**, không phải một script áp dụng tuần tự cho mọi dự án. Maven/npm/Docker làm công việc build; CI đọc exit code, xuất log và test report, quyết định có cho bước sau chạy hay không.
+These commands are **per-workflow examples**, not a sequential script for every project. Maven/npm/Docker execute the build; CI inspects exit codes, collects logs and test reports, and decides whether subsequent stages run.
 
-Nexus không sở hữu unit test, không thay thế máy runner và không tự kích hoạt pipeline theo commit Git. Nếu compile hoặc test fail sau khi tải dependency thành công, nên kiểm tra mã nguồn, lệnh build và môi trường runner trước tiên.
+Nexus does not own unit tests, replace build runners, or trigger pipelines on Git commits. If compilation or tests fail after dependencies download cleanly, inspect source code, build commands, and runner environments first.
 
-### Bước 3 — Publish bằng danh tính riêng
+### Step 3 — Publish Using a Dedicated Identity
 
-CI xác định điều kiện publish, chẳng hạn chỉ job chạy trên release tag được bảo vệ mới có quyền ghi vào `maven-releases`. Maven Deploy Plugin, `npm publish` hoặc `docker push` là client gửi nội dung tới Nexus; Nexus kiểm tra quyền và lưu dữ liệu.
+CI enforces publish conditions—such as allowing writes to `maven-releases` only from jobs on protected release tags. Maven Deploy Plugin, `npm publish`, or `docker push` act as clients uploading content to Nexus; Nexus checks authorization and persists data.
 
-Nên dùng hai danh tính riêng: **read-only** cho PR/build và **publish-only vào hosted cụ thể** cho release. Không đặt admin token Nexus trong mọi runner. Token nên được lấy từ secret store, không in vào log, không commit vào Git và được xoay vòng khi cần.
+Use two separate identities: **read-only** for PRs/builds and **publish-only to specific hosted repos** for releases. Never put a Nexus admin token inside all runners. Tokens should be fetched from a secret store, masked from logs, never committed to Git, and rotated periodically.
 
-Bản release cần có định danh rõ ràng: version cố định với Maven/npm, image digest với OCI. Nếu cho phép ghi đè cùng tên/phiên bản, một job cũ có thể khiến production tải nội dung mới mà vẫn mang nhãn cũ; nên bật chính sách tránh overwrite khi format và repository hỗ trợ.
+Releases need unambiguous identifiers: immutable versions for Maven/npm, image digests for OCI. Allowing overwrites under the same name/version lets an old job cause production to pull new content under an old label; enable overwrite protection where format and repository support it.
 
-### Bước 4 — Kiểm chứng, phân phối và triển khai
+### Step 4 — Verify, Distribute, and Deploy
 
-CI có thể ghi nhận build ID, commit SHA, test report, checksum, SBOM, chữ ký/attestation khi công cụ của tổ chức hỗ trợ. Nexus lưu và phân phối những artifact/metadata được publish; việc **xác minh chữ ký và provenance** phải được thực hiện ở các bước tiêu thụ theo chính sách. Có package trong repository **không đồng nghĩa đã vượt kiểm tra bảo mật**.
+CI can record build IDs, commit SHAs, test reports, checksums, SBOMs, and signatures/attestations where supported by organizational tooling. Nexus stores and distributes published artifacts/metadata; **verifying signatures and provenance** must occur at consumption stages per policy. Having a package in a repository **does not mean it passed security checks**.
 
-CD nhận định danh artifact đã chấp thuận, truy xuất từ Nexus và triển khai đến Kubernetes/VM. Nguyên tắc **build once, deploy many** khuyến khích triển khai cùng một binary/image đã kiểm thử qua staging và production. CD sở hữu approval, rollout, health check, rollback; Nexus chỉ phục vụ artifact.
+CD receives approved artifact identifiers, pulls from Nexus, and deploys to Kubernetes/VMs. The **build once, deploy many** principle promotes deploying the exact tested binary/image across staging and production. CD owns approvals, rollouts, health checks, and rollbacks; Nexus simply serves artifacts.
 
-## 5. Ví dụ Maven: endpoint đọc khác endpoint ghi
+## 5. Maven Example: Read Endpoint Differs from Write Endpoint
 
-### POM xác định nơi publish
+### POM Defines Where to Publish
 
-Trong dự án Maven, khai báo `distributionManagement` cho bản release:
+In a Maven project, declare `distributionManagement` for releases:
 
 ~~~xml
 <project>
-  <!-- groupId, artifactId, version và cấu hình build khác -->
+  <!-- groupId, artifactId, version, and other build settings -->
   <distributionManagement>
     <repository>
       <id>nexus-releases</id>
@@ -136,9 +136,9 @@ Trong dự án Maven, khai báo `distributionManagement` cho bản release:
 </project>
 ~~~
 
-Nếu phát hành snapshot, cấu hình thêm `snapshotRepository` vào hosted snapshot và cấp quyền tương ứng. Không đưa password/token vào POM.
+If releasing snapshots, also configure `snapshotRepository` pointing to snapshot hosted and grant matching privileges. Never put passwords/tokens in `pom.xml`.
 
-### Runner có settings.xml riêng
+### Runner Uses Dedicated `settings.xml`
 
 ~~~xml
 <settings>
@@ -159,31 +159,31 @@ Nếu phát hành snapshot, cấu hình thêm `snapshotRepository` vào hosted s
 </settings>
 ~~~
 
-`NEXUS_USER` và `NEXUS_TOKEN` là biến do CI cấp từ secret; `id` trong `servers` phải khớp `distributionManagement.repository.id` khi publish. Ở job chỉ kiểm thử, có thể dùng settings không chứa credential ghi. Cần xác minh mirror với các plugin/dependency repository đặc biệt của dự án.
+`NEXUS_USER` and `NEXUS_TOKEN` are supplied by CI from secrets; `id` under `servers` must match `distributionManagement.repository.id` when publishing. Test-only jobs can use settings without write credentials. Verify mirror behavior with any project-specific plugin or dependency repositories.
 
-**Luồng PR:**
-
-~~~text
-CI nhận PR → checkout commit → tạo settings đọc
-→ chạy mvn -B -ntp -s settings.xml verify
-→ thu test report → kết luận pass/fail
-~~~
-
-**Luồng phát hành:**
+**PR flow:**
 
 ~~~text
-CI nhận tag được bảo vệ → checkout revision đã chấp thuận
-→ cấp credential ghi chỉ cho maven-releases
-→ chạy mvn -B -ntp -s settings.xml deploy
-→ kiểm tra tọa độ bản release và log upload
-→ ghi nhận commit/version/checksum, thu hồi credential tạm
+CI receives PR → checkout commit → generate read settings
+→ run mvn -B -ntp -s settings.xml verify
+→ collect test reports → determine pass/fail
 ~~~
 
-`mvn verify` **không có nhiệm vụ upload release**; `mvn deploy` thực hiện lifecycle cần thiết và gọi plugin publish. Nếu tách `verify` và `deploy` thành các job khác nhau, lưu ý `deploy` có thể chạy lại các pha build: phải quyết định rõ chiến lược giữ đúng artifact đã kiểm thử (chẳng hạn upload/promotion artifact đã tạo) thay vì vô tình biên dịch ra bản khác.
+**Release flow:**
 
-## 6. Ví dụ npm và Docker
+~~~text
+CI receives protected tag → checkout approved revision
+→ inject write credentials scoped only to maven-releases
+→ run mvn -B -ntp -s settings.xml deploy
+→ verify release coordinates and upload logs
+→ record commit/version/checksum, revoke temporary credentials
+~~~
 
-### npm — cài qua group, publish vào hosted
+`mvn verify` **is not responsible for uploading releases**; `mvn deploy` executes the required lifecycle and invokes the publish plugin. If separating `verify` and `deploy` into distinct jobs, note that `deploy` may rerun build phases: define an explicit strategy to preserve the already-tested artifact (such as promoting/uploading the built artifact) instead of accidentally recompiling a different build.
+
+## 6. npm and Docker Examples
+
+### npm — Install via Group, Publish to Hosted
 
 ~~~bash
 npm config set registry https://nexus.example.org/repository/npm-all/
@@ -192,11 +192,11 @@ npm test
 npm run build
 ~~~
 
-Dự án sở hữu `package.json`, lockfile và `version`. CI chạy build, còn Nexus cung cấp npm group/cache. Khi publish package nội bộ, cấu hình riêng URL của **npm hosted** và token write; không giả định group nhận upload. Xem lại thứ tự cấu hình `.npmrc`, registry scope và quyền truy cập; không đưa token vào `.npmrc` lưu cùng source code.
+The project owns `package.json`, lockfile, and `version`. CI runs the build, while Nexus provides the npm group/cache. When publishing internal packages, configure the **npm hosted** URL and write token separately; do not assume a group accepts uploads. Review `.npmrc` precedence, scoped registries, and permissions; never commit tokens into `.npmrc` stored with source code.
 
-### Docker — build và push image
+### Docker — Build and Push Images
 
-Giả sử `registry.example.org` đã được cấu hình làm Docker hosted endpoint của Nexus với TLS hợp lệ:
+Assuming `registry.example.org` is configured as Nexus’s Docker hosted endpoint with valid TLS:
 
 ~~~bash
 docker build -t registry.example.org/team/payments:1.4.0 .
@@ -206,102 +206,102 @@ printf '%s' "$NEXUS_DOCKER_TOKEN" |
 docker push registry.example.org/team/payments:1.4.0
 ~~~
 
-Docker/BuildKit tạo image và thực hiện push; Nexus nhận manifest/layer; CI giới hạn lệnh push ở release job được bảo vệ; CD triển khai image. Ghi **digest** sau push và dùng digest khi triển khai để tránh thay đổi đích của tag. Với base image bên ngoài, cần thiết kế luồng proxy/cache registry phù hợp và kiểm soát quyền truy cập Internet.
+Docker/BuildKit builds and pushes the image; Nexus receives manifests/layers; CI restricts push commands to protected release jobs; CD deploys the image. Record the **digest** after push and deploy by digest to avoid mutable tag drift. For external base images, design appropriate proxy/cache registry flows and control outbound Internet access.
 
-## 7. Ranh giới bảo mật, retention và khôi phục
+## 7. Security, Retention, and Recovery Boundaries
 
-### Ai bảo vệ cái gì?
+### Who Protects What?
 
-| Mục tiêu | Chủ trì | Ví dụ biện pháp |
+| Objective | Owner | Example measures |
 |---|---|---|
-| Quyền đọc/ghi repository | Quản trị Nexus + quản trị danh tính | RBAC, service account, privilege trên hosted/group |
-| Job nào được cấp token ghi | CI/Release owner | Protected tag, approval, secret scoped |
-| Dependency an toàn và được cấp phép | Security/Platform + developer | Scan, policy gate, Firewall/IQ theo quyền và cấu hình |
-| Độ tin cậy của artifact | Developer/Build + Security | Kiểm thử, checksum, ký, attestation, SBOM |
-| Lưu giữ/khôi phục repository | Platform/Nexus owner + release owner | Retention, backup DB và blob nhất quán, diễn tập restore |
-| Truy xuất release trong production | CD/Release owner | Pin version/digest, audit triển khai, rollback |
+| Repository read/write permissions | Nexus admin + identity admin | RBAC, service accounts, privileges on hosted/group |
+| Which jobs receive write tokens | CI/Release owner | Protected tags, approvals, scoped secrets |
+| Safe, licensed dependencies | Security/Platform + developers | Scanning, policy gates, Firewall/IQ per license and config |
+| Artifact trustworthiness | Developer/Build + Security | Testing, checksums, signing, attestations, SBOMs |
+| Repository retention/recovery | Platform/Nexus owner + release owner | Retention, consistent DB and blob backups, restore drills |
+| Release traceability in production | CD/Release owner | Pin versions/digests, deployment audits, rollbacks |
 
-**Nexus không mặc định quét và chặn mọi package nguy hiểm.** Chức năng policy intake/quarantine cần tính năng và tích hợp tương ứng (chẳng hạn Repository Firewall/IQ, tùy edition), được cấu hình trên đúng repository. CI có thể chạy scan riêng và dừng workflow nếu kết quả không đạt; developer vẫn phải sửa dependency hoặc xử lý ngoại lệ theo quy trình.
+**Nexus does not scan and block all risky packages by default.** Policy intake/quarantine requires corresponding features and integrations (such as Repository Firewall/IQ, edition-dependent), configured on the right repositories. CI can run standalone scans and halt workflows on failures; developers still fix dependencies or process exceptions through governance workflows.
 
-**Cache build khác cache repository.** Runner có thể cache `~/.m2`, npm cache hoặc Docker layers để tăng tốc một job; Nexus proxy/cache gói ở điểm phân phối trung tâm. Cache của runner có thể bị xóa khi runner mới được tạo, trong khi Nexus vẫn giữ metadata/content theo chính sách. Không coi runner cache là backup Nexus.
+**Build cache differs from repository cache.** Runners may cache `~/.m2`, npm caches, or Docker layers to speed up single jobs; Nexus proxy/caches packages at a central distribution point. Runner caches can disappear when ephemeral runners recycle, while Nexus retains metadata/content per policy. Never treat runner caches as Nexus backups.
 
-**HA khác backup.** Nếu Nexus có nhiều node hoặc replication, xóa nhầm, lỗi metadata hay corruption vẫn có thể tác động toàn hệ thống. Backup phải bao gồm metadata/database và blob nhất quán, có tài liệu khôi phục, kiểm thử RPO/RTO và chính sách lưu giữ release phục vụ rollback. CI có thể lên lịch tác vụ, nhưng đội vận hành Nexus chịu trách nhiệm kết quả restore.
+**HA differs from backup.** Even with multiple Nexus nodes or replication, accidental deletions, metadata errors, or corruption can affect the entire system. Backups must cover consistent metadata/databases and blobs, include recovery runbooks, test RPO/RTO, and align release retention with rollback needs. CI may schedule jobs, yet Nexus operations owns restore outcomes.
 
-**Cleanup cần gắn với vòng đời phát hành.** Đội Nexus quản lý cleanup policy và storage, nhưng nhóm ứng dụng phải định nghĩa bản nào vẫn dùng cho production, rollback hoặc tuân thủ. Một job xóa mọi artifact “cũ hơn 30 ngày” có thể làm CD không còn bản để rollback; cần rà soát yêu cầu retention với release owner trước khi bật tác vụ.
+**Cleanup must align with release lifecycles.** The Nexus team manages cleanup policies and storage, while application teams define which versions remain active in production, needed for rollback, or kept for compliance. A job deleting everything “older than 30 days” can strip CD of rollback targets; review retention requirements with release owners before enabling cleanup tasks.
 
-## 8. Tìm đúng nơi xử lý khi pipeline lỗi
+## 8. Finding the Right Place to Fix Pipeline Failures
 
-Khi pipeline thất bại, hãy tìm **ranh giới đầu tiên không đạt**. Cùng một HTTP status có nhiều nguyên nhân; bảng là định hướng điều tra, không thay log.
+When a pipeline fails, locate the **first failing boundary**. A single HTTP status can have multiple causes; the table guides investigation rather than replacing logs.
 
-| Triệu chứng | Kiểm tra trước | Nhóm/thành phần chủ trì |
+| Symptom | Check first | Owning team/component |
 |---|---|---|
-| Dependency không tồn tại | Tên/version, manifest/lockfile, group member/order, upstream | Developer + Nexus |
-| `401 Unauthorized` | CI cấp token chưa, token hết hạn, cấu hình client, URL endpoint | CI/Secret owner + Nexus |
-| `403 Forbidden` lúc publish | Role/privilege write trên hosted, loại repo, publish gate | Nexus + Release |
-| `404 Not Found` khi tải | Tọa độ gói, path, group member, proxy upstream, quyền | Developer + Nexus |
-| `5xx` hoặc timeout | Nexus health, DB/blob, network/DNS/TLS, upstream rate limit | Platform/Nexus + Network |
-| Compile/test fail sau khi tải gói thành công | Log compiler/test, toolchain, cấu hình build, runner | Developer / Build |
-| CI xanh nhưng không thấy JAR trên Nexus | Đã chạy `deploy` chưa, URL hosted và log publish? | CI + Build + Nexus |
-| Image đã push nhưng runtime vẫn chạy bản cũ | CD manifest, version/tag/digest, trạng thái rollout | CD/Runtime owner |
-| Hết dung lượng Nexus hoặc dữ liệu cache lớn | Blob stores, cleanup tasks, retention, mức sử dụng proxy | Platform/Nexus |
-| Không thể rollback vì thiếu artifact | Bản có còn ở repository, cleanup, backup, release retention | Release + Nexus |
+| Dependency does not exist | Name/version, manifest/lockfile, group members/order, upstream | Developer + Nexus |
+| `401 Unauthorized` | Did CI inject token, token expired, client config, endpoint URL | CI/Secret owner + Nexus |
+| `403 Forbidden` on publish | Write role/privilege on hosted, repo type, publish gate | Nexus + Release |
+| `404 Not Found` on download | Package coordinates, path, group members, proxy upstream, permissions | Developer + Nexus |
+| `5xx` or timeout | Nexus health, DB/blob, network/DNS/TLS, upstream rate limits | Platform/Nexus + Network |
+| Compile/test fails after successful package download | Compiler/test logs, toolchain, build config, runner | Developer / Build |
+| CI green yet no JAR in Nexus | Did `deploy` run, hosted URL, and publish logs? | CI + Build + Nexus |
+| Image pushed yet runtime keeps running old version | CD manifest, version/tag/digest, rollout status | CD/Runtime owner |
+| Nexus out of disk or huge cache | Blob stores, cleanup tasks, retention, proxy usage | Platform/Nexus |
+| Cannot roll back due to missing artifact | Is version still in repository, cleanup, backup, release retention | Release + Nexus |
 
-**Tình huống A:** Pipeline Maven báo `401` ở bước resolve dependency, chưa tới `compile`. Hãy kiểm tra `settings.xml`, mirror, quyền đọc và token, sau đó đối chiếu log Nexus. Sửa unit test hoặc tăng CPU runner không giải quyết được bước xác thực.
+**Scenario A:** A Maven pipeline reports `401` during dependency resolution, before reaching `compile`. Inspect `settings.xml`, mirrors, read permissions, and tokens, then check Nexus logs. Fixing unit tests or adding runner CPU will not resolve authentication.
 
-**Tình huống B:** `mvn verify` thành công nhưng Nexus không có JAR mới. Đây có thể là behavior đúng vì chỉ chạy verify. Cần xác nhận CI có bước publish, `distributionManagement` trỏ đúng hosted, và credential publish đủ quyền.
+**Scenario B:** `mvn verify` passes yet Nexus has no new JAR. That may be expected behavior if only `verify` ran. Confirm whether CI runs a publish step, `distributionManagement` points to hosted, and publish credentials have sufficient permissions.
 
-**Tình huống C:** Docker push thành công, Kubernetes không cập nhật image. Kiểm tra CD rollout, image reference/digest, cấu hình manifest và trạng thái runtime. Nexus lưu image thành công chưa đồng nghĩa hệ thống đã deploy.
+**Scenario C:** Docker push succeeds, yet Kubernetes does not update the image. Inspect CD rollout, image reference/digest, manifest config, and runtime status. Nexus successfully storing an image does not mean the system deployed it.
 
-### Thu thập bằng chứng theo một quy trình
+### Collecting Evidence Consistently
 
-1. Ghi **commit SHA, job ID, version/digest, timestamp**, tên repository và bước pipeline thất bại.
-2. Trích log phù hợp (resolver, build/test, upload, CD), che token/password trước khi chia sẻ.
-3. Kiểm tra endpoint và danh tính tương ứng, không dùng admin token để thử thay cho service account.
-4. Đối chiếu CI log với Nexus access/server log và tình trạng upstream khi cần.
-5. Xác định owner xử lý, lưu nguyên nhân gốc và bổ sung cảnh báo hoặc runbook sau khi khắc phục.
+1. Record **commit SHA, job ID, version/digest, timestamp**, repository name, and failing pipeline stage.
+2. Extract relevant logs (resolver, build/test, upload, CD), redacting tokens/passwords before sharing.
+3. Test the exact endpoint and service identity rather than testing with an admin token.
+4. Correlate CI logs with Nexus access/server logs and upstream status when needed.
+5. Assign the remediation owner, document root cause, and add alerts or runbooks afterward.
 
-## 9. Hợp đồng tích hợp và checklist triển khai
+## 9. Integration Contract and Deployment Checklist
 
-Một thiết kế có thể vận hành cần ghi rõ **interface contract** giữa các thành phần:
+An operable design should explicitly document **interface contracts** between components:
 
-| Ranh giới | Thông tin cần thống nhất |
+| Boundary | Details to agree upon |
 |---|---|
-| Build → Nexus đọc | Group/registry URL, format, mirror/`.npmrc`, TLS, credential, retry/timeout |
-| Build → Nexus ghi | Hosted URL, version/digest, điều kiện overwrite, role publish và checksum |
-| CI → Build | Runner image/toolchain, câu lệnh, network, cache, secret, test/artifact output |
-| CI → Release/CD | Branch/tag được bảo vệ, approval, artifact ID/digest, SBOM/provenance, rollback |
-| Platform → Các nhóm sử dụng | Repository owner, SLO, dung lượng, retention, backup/restore và kênh incident |
+| Build → Nexus read | Group/registry URLs, format, mirrors/`.npmrc`, TLS, credentials, retry/timeout |
+| Build → Nexus write | Hosted URLs, versions/digests, overwrite rules, publish roles, and checksums |
+| CI → Build | Runner image/toolchain, commands, networking, caches, secrets, test/artifact outputs |
+| CI → Release/CD | Protected branches/tags, approvals, artifact IDs/digests, SBOM/provenance, rollback |
+| Platform → Consumer teams | Repository owners, SLOs, capacity, retention, backup/restore, and incident channels |
 
-Checklist trước khi mở pipeline production:
+Checklist before opening a production pipeline:
 
-- [ ] Hosted/proxy/group đúng format và nguồn, thứ tự member đã được xem xét.
-- [ ] Runner và developer lấy package qua endpoint kiểm soát, không vô tình bypass Nexus.
-- [ ] PR job chỉ có quyền đọc; job publish chỉ có quyền ghi đúng hosted đích và chỉ chạy với release đủ điều kiện.
-- [ ] Build script, lockfile và toolchain có owner rõ ràng; artifact được định danh bằng version/digest.
-- [ ] Build/test/report và scan/policy gate được thực thi, có quy trình xử lý gói bị chặn.
-- [ ] CD chỉ triển khai bản đã chấp thuận, có thể lặp lại và rollback.
-- [ ] Đã kiểm thử cleanup, backup/restore, giám sát dung lượng và xử lý upstream lỗi.
-- [ ] Runbook ghi đúng đội chịu trách nhiệm ở từng điểm giao: Git, CI, build, Nexus và CD.
+- [ ] Hosted/proxy/group match formats and sources; member order has been reviewed.
+- [ ] Runners and developers fetch packages through controlled endpoints without accidentally bypassing Nexus.
+- [ ] PR jobs hold read-only access; publish jobs write only to designated hosted repos and only on eligible releases.
+- [ ] Build scripts, lockfiles, and toolchains have clear owners; artifacts are identified by version/digest.
+- [ ] Builds/tests/reports and scan/policy gates run with defined handling for blocked packages.
+- [ ] CD deploys only approved releases, reproducibly and with rollback capability.
+- [ ] Cleanup, backup/restore, capacity monitoring, and upstream failure handling have been tested.
+- [ ] Runbooks name the responsible team at every handoff: Git, CI, build, Nexus, and CD.
 
-## 10. Bài tập thực hành
+## 10. Hands-On Exercise
 
-Giả sử **dịch vụ A** được build bằng Maven và publish JAR nội bộ. **Dịch vụ B** dùng JAR của A làm dependency rồi tạo Docker image. Công ty muốn build CI không truy cập registry công cộng trực tiếp.
+Suppose **Service A** is built with Maven and publishes an internal JAR. **Service B** depends on A’s JAR and builds a Docker image. The company wants CI builds to avoid direct access to public registries.
 
-Hãy làm các bước:
+Complete these steps:
 
-1. Vẽ đường đọc Maven của A/B qua group (hosted + proxy), đường publish JAR A vào Maven hosted và đường push image B vào Docker hosted.
-2. Định nghĩa vai trò owner cho POM, Dockerfile, pipeline, repository member, retention, backup và approval release.
-3. Viết ma trận quyền cho runner PR, runner tích hợp và runner release: ai được đọc, ai được publish, ai có quyền admin?
-4. Chọn thông tin CI phải bàn giao cho CD để triển khai đúng image sau 30 ngày, kể cả khi tag `latest` đã thay đổi.
-5. Pipeline B báo không resolve được JAR A dù JAR hiện trong hosted. Nêu thứ tự kiểm tra: tọa độ/version, group member, mirror, quyền đọc, log resolver và log Nexus.
+1. Diagram Maven reads for A/B via group (hosted + proxy), publishing A’s JAR to Maven hosted, and pushing B’s image to Docker hosted.
+2. Define owners for POM, Dockerfile, pipeline, repository members, retention, backup, and release approvals.
+3. Draft a permission matrix for PR runners, integration runners, and release runners: who reads, who publishes, and who holds admin access?
+4. Choose which metadata CI must hand off to CD so the exact image can still be deployed 30 days later even after the `latest` tag moves.
+5. Service B’s pipeline fails to resolve A’s JAR even though the JAR appears in hosted. List the investigation order: coordinates/version, group members, mirror, read permissions, resolver logs, and Nexus logs.
 
-**Đáp án định hướng:** ứng dụng sở hữu dependency và build config; Nexus sở hữu hosted/proxy/group, quyền/retention/backup; CI sở hữu điều kiện chạy và credential; CD phải nhận định danh image theo digest hoặc một cơ chế artifact bất biến đã chấp thuận. Nếu B không resolve JAR A, kiểm tra cả **nơi JAR được publish** và **endpoint mà B dùng để đọc**, vì chúng có thể là hai repository/URL khác nhau.
+**Suggested solution:** application teams own dependencies and build configs; Nexus owns hosted/proxy/group, permissions/retention/backups; CI owns run conditions and credentials; CD must receive the image identified by digest or an approved immutable artifact mechanism. If B cannot resolve A’s JAR, inspect both **where the JAR was published** and **the endpoint B reads from**, since they may be two different repositories/URLs.
 
-## Tài liệu tham khảo
+## References
 
-- [Sonatype Nexus Repository — tài liệu chính thức](https://help.sonatype.com/en/sonatype-nexus-repository.html): quản trị repository, format, quyền và vận hành.
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): `verify` và `deploy`.
-- [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): mirror và server credential.
-- [npm CLI — npm ci](https://docs.npmjs.com/cli/commands/npm-ci): sử dụng lockfile trong CI.
-- [Docker — Image digests](https://docs.docker.com/dhi/core-concepts/digests/): định danh image theo digest.
-- [SLSA — Supply-chain Levels for Software Artifacts](https://slsa.dev/): provenance và bảo đảm nguồn gốc artifact.
+- [Sonatype Nexus Repository — Official Documentation](https://help.sonatype.com/en/sonatype-nexus-repository.html): repository administration, formats, permissions, and operations.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): `verify` and `deploy`.
+- [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): mirrors and server credentials.
+- [npm CLI — npm ci](https://docs.npmjs.com/cli/commands/npm-ci): using lockfiles in CI.
+- [Docker — Image digests](https://docs.docker.com/dhi/core-concepts/digests/): identifying images by digest.
+- [SLSA — Supply-chain Levels for Software Artifacts](https://slsa.dev/): provenance and artifact origin assurance.

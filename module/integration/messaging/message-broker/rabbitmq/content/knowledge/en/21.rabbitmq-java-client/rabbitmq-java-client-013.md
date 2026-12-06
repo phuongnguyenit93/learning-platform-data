@@ -1,98 +1,98 @@
-# Đóng tài nguyên, xử lý ngoại lệ và dừng ứng dụng đúng thứ tự trong RabbitMQ Java Client
+# Closing Resources, Handling Exceptions, and Shutting Down Applications in the Right Order in the RabbitMQ Java Client
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Context
 
-Trong chương **RabbitMQ Java Client** thuộc module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**, chúng ta đã dùng Java hoặc Spring AMQP để kết nối RabbitMQ, định tuyến qua exchange/binding/queue, xuất bản với publisher confirms và nhận message bằng consumer acknowledgements. Khi ứng dụng hoạt động lâu dài, câu hỏi quan trọng tiếp theo là: **làm thế nào dừng ứng dụng mà không bỏ dở message hoặc đóng nhầm tài nguyên đang được sử dụng?**
+In the **RabbitMQ Java Client** chapter of the **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ** module, we have used Java or Spring AMQP to connect to RabbitMQ, route through exchanges/bindings/queues, publish with publisher confirms, and receive messages via consumer acknowledgements. When an application runs long-term, the next critical question is: **how do you stop the application without dropping in-flight messages or closing resources that are still in use?**
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định quan hệ sở hữu giữa `ConnectionFactory`, `Connection`, `Channel`, consumer, callback và worker pool.
-- Phân biệt đóng bình thường, mất mạng, lỗi protocol, lỗi xử lý nghiệp vụ và tín hiệu dừng tiến trình.
-- Giải thích tại sao cần **dừng tiếp nhận việc mới → xử lý hết việc đang chạy → giải quyết ack/nack và publisher confirms → đóng channel → đóng connection**.
-- Sử dụng `basicCancel(consumerTag)`, `addShutdownListener(...)`, `try-with-resources` và JVM shutdown hook đúng mục đích.
-- Triển khai một consumer Java có **graceful shutdown với thời hạn**, đồng thời hiểu những giới hạn khi xử lý lâu, callback bất đồng bộ hoặc mất kết nối.
-- Tổ chức cleanup trong Spring AMQP, nơi lifecycle của connection/channel thường do container quản lý.
-- Kiểm thử SIGTERM, timeout, mất kết nối, message chưa ack, publisher chưa confirm và cơ chế chống xử lý trùng.
+- Identify ownership relationships among `ConnectionFactory`, `Connection`, `Channel`, consumers, callbacks, and worker pools.
+- Distinguish normal shutdown, network loss, protocol errors, business processing errors, and process termination signals.
+- Explain why you must **stop accepting new work → finish in-flight work → settle acks/nacks and publisher confirms → close channels → close connection**.
+- Use `basicCancel(consumerTag)`, `addShutdownListener(...)`, `try-with-resources`, and JVM shutdown hooks for their intended purposes.
+- Implement a Java consumer with **time-bounded graceful shutdown**, while understanding limitations with long-running handlers, asynchronous callbacks, or disconnects.
+- Organize cleanup in Spring AMQP, where connection/channel lifecycles are usually managed by the container.
+- Test SIGTERM, timeouts, disconnects, unacknowledged messages, unconfirmed publishes, and duplicate-processing prevention.
 
-**Tình huống:** Dịch vụ `order-worker` nhận sự kiện thanh toán từ `orders.work`. Khi deploy phiên bản mới, hệ thống điều phối (Docker/Kubernetes/systemd) yêu cầu tiến trình cũ dừng. Nếu ứng dụng đóng connection trước khi xử lý xong, message chưa ack sẽ có thể được giao lại; nếu ack trước khi DB commit, ứng dụng có thể bỏ sót nghiệp vụ. Ta cần điều phối cả **vòng đời tài nguyên** lẫn **vòng đời một message**.
+**Scenario:** Service `order-worker` consumes payment events from `orders.work`. During a new deployment, the orchestrator (Docker/Kubernetes/systemd) asks the old process to stop. If the application closes the connection before finishing work, unacknowledged messages may be redelivered; if it acks before DB commit, business work can be lost. We must coordinate both **resource lifecycle** and **single-message lifecycle**.
 
-> **Phạm vi API:** Ví dụ chính sử dụng thư viện `com.rabbitmq:amqp-client` và giao thức **AMQP 0-9-1**. RabbitMQ **Stream Java Client** dùng `Environment`/`Producer`/`Consumer` và tracking offset riêng, không dùng `Channel.basicAck`. Đây là hai cách kết nối khác nhau.
+> **API scope:** The main examples use `com.rabbitmq:amqp-client` and the **AMQP 0-9-1** protocol. The RabbitMQ **Stream Java Client** uses `Environment`/`Producer`/`Consumer` with separate offset tracking and does not use `Channel.basicAck`. Those are two different connection models.
 
-## 2. Mối quan hệ giữa các tài nguyên
+## 2. Relationships Among Resources
 
 ```text
 JVM: order-worker
 │
-├── ConnectionFactory  (cấu hình, có thể tạo nhiều connection)
+├── ConnectionFactory  (configuration; can create multiple connections)
 │
-└── Connection         (kết nối AMQP/TCP lâu dài)
+└── Connection         (long-lived AMQP/TCP connection)
     │
-    ├── Channel consume
+    ├── Consume channel
     │   └── Consumer + DeliverCallback
-    │       └── Xử lý nghiệp vụ / DB
+    │       └── Business processing / DB
     │
-    ├── Channel publish
+    ├── Publish channel
     │   └── Outstanding publisher confirms
     │
-    └── Dispatcher / threads nội bộ của Java Client
+    └── Dispatcher / internal Java Client threads
        
-    Worker pool của ứng dụng ──> các tác vụ đang chạy
+    Application worker pool ──> running tasks
 ```
 
-| Tài nguyên | Tạo như thế nào? | Vòng đời nên có | Khi kết thúc |
+| Resource | How Is It Created? | Expected Lifecycle | On Shutdown |
 | --- | --- | --- | --- |
-| `ConnectionFactory` | `new ConnectionFactory()` | Cấu hình trước khi mở connection | Không có `close()` như connection |
-| `Connection` | `factory.newConnection(...)` | Dùng lâu dài, chia sẻ cho nhiều channel khi phù hợp | `connection.close()` sau khi các channel không còn việc |
-| `Channel` | `connection.createChannel()` | Dùng lâu dài, thường theo producer hoặc consumer | `channel.close()` khi đã hoàn tất công việc liên quan |
-| Consumer subscription | `channel.basicConsume(...)` | Nhận message trong suốt thời gian service hoạt động | `channel.basicCancel(consumerTag)` để ngừng đăng ký |
-| In-flight delivery | Broker giao, chưa được xác nhận | Đến khi xử lý xong và ack/nack/reject | Không tự biến mất khi gọi `basicCancel` |
-| Publisher in-flight | Publish nhưng chưa có confirm | Đến khi xác nhận hoặc được ghi lại để retry an toàn | Chờ confirm với timeout trước khi đóng channel publish |
-| Worker pool | `Executors.newFixedThreadPool(...)` | Xử lý tác vụ nền có giới hạn | Ngừng nhận task mới, chờ hoàn tất, cuối cùng đóng/cưỡng bức khi hết hạn |
+| `ConnectionFactory` | `new ConnectionFactory()` | Configured before opening connections | Has no `close()` like a connection |
+| `Connection` | `factory.newConnection(...)` | Long-lived; shared across multiple channels when appropriate | `connection.close()` after channels have no remaining work |
+| `Channel` | `connection.createChannel()` | Long-lived; typically per producer or consumer | `channel.close()` once related work is complete |
+| Consumer subscription | `channel.basicConsume(...)` | Receives messages throughout service lifetime | `channel.basicCancel(consumerTag)` to unsubscribe |
+| In-flight delivery | Delivered by broker, unacknowledged | Until processing finishes and ack/nack/reject is sent | Does not disappear automatically when `basicCancel` is called |
+| In-flight publish | Published, no confirm yet | Until confirmed or persisted for safe retry | Wait for confirms with timeout before closing publish channel |
+| Worker pool | `Executors.newFixedThreadPool(...)` | Bounded background execution | Stop accepting new tasks, await completion, then close/force-stop on timeout |
 
-Connection/channel được RabbitMQ thiết kế để **tái sử dụng**, vì tạo một TCP connection hoặc channel mới cho từng message gây tốn chi phí và làm khó quản lý lỗi. Đóng một `Connection` cũng làm các channel thuộc nó ngừng hoạt động, nhưng chủ động giải quyết công việc và đóng các channel trước sẽ dễ kiểm soát hơn.
+RabbitMQ connections and channels are designed to be **reused**, because opening a new TCP connection or channel per message is costly and complicates error handling. Closing a `Connection` also closes its dependent channels, yet proactively settling work and closing channels first makes cleanup easier to observe and control.
 
-### 2.1. Thứ tự đóng: có quan hệ phụ thuộc
+### 2.1. Closing Order Has Dependencies
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu dừng: SIGTERM / stop"] --> B["Đánh dấu stopping, ngừng nhận request và publish mới"]
-    B --> C["basicCancel: ngừng consumer nhận delivery mới"]
-    C --> D["Chờ các callback / worker đang xử lý"]
-    D --> E{"Hết thời hạn graceful?"}
-    E -- "Chưa" --> F["DB commit thành công -> basicAck; lỗi -> nack/reject theo chính sách"]
-    F --> G["Chờ publisher confirms còn outstanding"]
-    E -- "Rồi" --> H["Ghi log phần chưa hoàn tất; đóng channel để broker xử lý unacked"]
-    G --> I["Đóng các channel"]
+    A["Receive stop request: SIGTERM / stop"] --> B["Mark stopping, stop new requests and new publishes"]
+    B --> C["basicCancel: stop consumer from receiving new deliveries"]
+    C --> D["Wait for in-flight callbacks / workers"]
+    D --> E{"Graceful deadline expired?"}
+    E -- "No" --> F["DB commit succeeded -> basicAck; error -> nack/reject per policy"]
+    F --> G["Wait for outstanding publisher confirms"]
+    E -- "Yes" --> H["Log unfinished work; close channel so broker handles unacked"]
+    G --> I["Close channels"]
     H --> I
-    I --> J["Đóng connection"]
-    J --> K["Giải phóng DB/worker pool và hoàn tất tiến trình"]
+    I --> J["Close connection"]
+    J --> K["Release DB/worker pools and exit process"]
 ```
 
-Đây là **luồng mục tiêu**, không phải lời bảo đảm mọi lệnh sẽ hoàn thành. Mất mạng có thể xảy ra tại bất kỳ bước nào. Vì vậy hệ thống phải cho phép **redelivery và idempotency**.
+This is the **target flow**, not a guarantee that every command completes. Network outages can occur at any step. Therefore, the system must tolerate **redelivery and idempotency**.
 
-## 3. Vì sao không đóng connection ngay khi nhận SIGTERM?
+## 3. Why Not Close the Connection Immediately on SIGTERM?
 
-Khi dùng manual ack (`autoAck=false`), broker còn giữ các delivery chưa ack trong trạng thái **unacknowledged**. Nếu channel hoặc connection bị đóng trước khi ack hoàn tất, RabbitMQ có thể requeue những delivery chưa được xác nhận cho consumer khác hoặc lần chạy tiếp theo.
+With manual ack (`autoAck=false`), the broker keeps unacknowledged deliveries in the **unacknowledged** state. If the channel or connection closes before acking finishes, RabbitMQ can requeue unacknowledged deliveries for other consumers or subsequent runs.
 
-Ví dụ:
+Example:
 
 ```text
-10:00:00.000  Consumer nhận event e-91 (deliveryTag=37)
-10:00:00.050  DB bắt đầu ghi trạng thái thanh toán
-10:00:00.060  SIGTERM đến
-10:00:00.070  Code gọi connection.close() ngay
-10:00:00.500  DB commit xong, nhưng channel đã đóng
-10:00:00.600  Event e-91 có thể được giao lại
+10:00:00.000  Consumer receives event e-91 (deliveryTag=37)
+10:00:00.050  DB starts writing payment state
+10:00:00.060  SIGTERM arrives
+10:00:00.070  Code calls connection.close() immediately
+10:00:00.500  DB commit finishes, but channel is already closed
+10:00:00.600  Event e-91 may be redelivered
 ```
 
-Việc giao lại **không nhất thiết là lỗi**: broker đang bảo vệ message chưa ack. Nhưng nếu xử lý DB không idempotent, event có thể bị áp dụng hai lần. Nếu đảo lại và ack **trước** DB commit, nguy cơ khác xuất hiện: message có thể bị coi là hoàn tất nhưng DB chưa lưu.
+Redelivery **is not necessarily a bug**: the broker is protecting unacknowledged messages. However, if DB processing is not idempotent, the event may be applied twice. Reversing the order and acking **before** DB commit introduces another risk: the message may be considered finished even if the DB never saved it.
 
-Hai yêu cầu độc lập cần cùng đáp ứng:
+Two independent requirements must both be met:
 
-1. **Đóng có thứ tự** để giảm lượng công việc dang dở khi rollout.
-2. **Idempotent** để kết quả vẫn đúng khi lỗi xảy ra giữa DB commit và RabbitMQ nhận ack.
+1. **Ordered shutdown** to minimize unfinished work during rollouts.
+2. **Idempotency** so outcomes stay correct if a failure occurs between DB commit and RabbitMQ receiving the ack.
 
-### 3.1. `basicCancel` chỉ ngừng đăng ký, không xóa message đang xử lý
+### 3.1. `basicCancel` Only Unsubscribes; It Does Not Clear In-Progress Messages
 
 ```java
 String consumerTag = channel.basicConsume(
@@ -102,46 +102,46 @@ String consumerTag = channel.basicConsume(
     cancelCallback
 );
 
-// Khi bắt đầu dừng:
+// When starting shutdown:
 channel.basicCancel(consumerTag);
 ```
 
-Lệnh `basicCancel` yêu cầu broker ngừng gửi **delivery mới** cho consumer tương ứng. Các delivery đang in-flight, đã được broker gửi hoặc đang nằm trong callback/dispatcher, **vẫn phải được xử lý**. Cancel không tự ack, nack, loại bỏ hoặc requeue các delivery đó. Nếu muốn broker trả lại phần chưa xác nhận, ứng dụng phải xử lý chúng theo chính sách hoặc đóng channel.
+`basicCancel` instructs the broker to stop sending **new deliveries** to that consumer. Deliveries already in flight—already sent by the broker or queued in callbacks/dispatcher—**must still be processed**. Cancelling does not automatically ack, nack, drop, or requeue them. If you want the broker to reclaim unacknowledged items, the application must process them per policy or close the channel.
 
-Vì tồn tại các callback đã xếp hàng, việc thấy số tác vụ đang chạy bằng 0 **ngay lúc gọi cancel** chưa chắc có nghĩa tất cả callback cũ đã được dispatch. Với consumer kiểu `DefaultConsumer`, có thể đợi callback `handleCancelOk`, sau đó chờ xử lý in-flight. Cần giữ riêng bộ đếm công việc nếu callback đẩy tác vụ sang thread pool.
+Because queued callbacks may exist, observing zero running tasks **right when calling cancel** does not prove all prior callbacks have already been dispatched. With `DefaultConsumer`, you can wait for `handleCancelOk` and then await in-flight work. Maintain a separate work counter if callbacks offload tasks to a thread pool.
 
-### 3.2. Đóng channel trước connection
+### 3.2. Close Channels Before the Connection
 
-Sau khi ngừng nhận việc và giải quyết những delivery đang xử lý:
+After stopping new work and settling in-flight deliveries:
 
 ```java
 channel.close();
 connection.close();
 ```
 
-Đây là thứ tự thông thường trong RabbitMQ Java Client. Khi đóng connection, thư viện sẽ đóng các channel liên quan, nên không nhất thiết cần đóng thủ công từng channel để giải phóng socket. Tuy nhiên, đóng từng channel **sau khi drain** giúp quan sát và xử lý lỗi cleanup rõ ràng.
+This is the standard order in the RabbitMQ Java Client. Closing a connection causes the library to close associated channels, so manually closing every channel is not strictly required to free the socket. However, closing channels **after draining** makes cleanup errors clear and observable.
 
-**Không** tạo kết nối/channel mới chỉ để gửi ack cho delivery cũ: `deliveryTag` thuộc về **channel đã nhận delivery**, không thể ack qua channel khác.
+**Never** open a new connection/channel just to send an ack for an old delivery: `deliveryTag` belongs to **the channel that received the delivery** and cannot be acked on another channel.
 
-## 4. Xử lý ngoại lệ theo đúng loại lỗi
+## 4. Handling Exceptions by Error Type
 
-Dừng ứng dụng và phục hồi kết nối là hai đường đi khác nhau. Cách phản ứng phụ thuộc **loại lỗi**:
+Shutting down an application and recovering a connection are two separate paths. The reaction depends on the **error type**:
 
-| Lỗi/tình huống | Dấu hiệu | Hướng xử lý |
+| Error / Situation | Signal | How to Handle |
 | --- | --- | --- |
-| Payload không hợp lệ | Validation thất bại cố định | `basicReject(tag, false)` hoặc `basicNack(tag, false, false)` với DLX/DLQ đã cấu hình |
-| Lỗi tạm thời của DB/API | Timeout, dịch vụ phụ thuộc chưa sẵn sàng | Retry có giới hạn/backoff; chỉ ack sau thành công |
-| Lỗi protocol ở channel | `PRECONDITION_FAILED`, `unknown delivery tag`, khai báo queue sai thuộc tính | Sửa cấu hình/code; channel bị đóng, không giả định tự phục hồi |
-| Mất mạng/heartbeat | Shutdown signal của connection, I/O exception | Automatic connection recovery nếu được bật, xử lý redelivery |
-| Kết nối lần đầu thất bại | `newConnection()` ném exception | Retry startup có giới hạn ở tầng ứng dụng; auto recovery không chạy cho lần kết nối đầu |
-| SIGTERM/deploy | Yêu cầu dừng có chủ đích | Ngừng nhận, drain, đóng đúng thứ tự; không khởi động lại consumer trong shutdown |
-| `basicAck` lỗi khi kết nối rớt | Không chắc broker đã nhận ack chưa | Không gửi ack/nack lại tùy tiện với tag cũ; dựa vào redelivery + idempotency |
-| Worker quá chậm | In-flight không giảm trước deadline | Ghi log/metric, đóng channel khi hết ngân sách dừng; chuẩn bị xử lý lại |
+| Invalid payload | Permanent validation failure | `basicReject(tag, false)` or `basicNack(tag, false, false)` with DLX/DLQ configured |
+| Transient DB/API failure | Timeout, downstream unavailable | Bounded retry with backoff; ack only after success |
+| Channel protocol error | `PRECONDITION_FAILED`, `unknown delivery tag`, mismatched queue declaration | Fix configuration/code; channel closes, do not expect auto-recovery |
+| Network/heartbeat loss | Connection shutdown signal, I/O exception | Automatic connection recovery if enabled; handle redelivery |
+| Initial connection failure | `newConnection()` throws exception | Bounded startup retry at application layer; auto recovery does not run on initial connect |
+| SIGTERM / deploy | Intentional stop request | Stop receiving, drain, close in order; do not restart consumers during shutdown |
+| `basicAck` fails on disconnect | Uncertain whether broker received ack | Do not blindly re-ack/nack old tag; rely on redelivery + idempotency |
+| Slow worker | In-flight count does not drop before deadline | Log/emit metric, close channel when shutdown budget expires; prepare for redelivery |
 
-Phân biệt **exception của nghiệp vụ** với **exception của lệnh ack**. Một mẫu dễ mắc lỗi:
+Separate **business exceptions** from **ack command exceptions**. An error-prone pattern:
 
 ```java
-// KHÔNG NÊN: catch cả lỗi của basicAck rồi cố basicNack cùng tag.
+// DO NOT DO THIS: catching basicAck errors and then trying basicNack with the same tag.
 try {
     saveToDatabase(message);
     channel.basicAck(deliveryTag, false);
@@ -150,9 +150,9 @@ try {
 }
 ```
 
-Nếu DB đã commit và `basicAck` gặp lỗi I/O, việc nack tiếp có thể vô nghĩa hoặc khiến logic trạng thái delivery rối hơn. Nên chỉ bắt exception của phần nghiệp vụ để quyết định ack/nack, sau đó gửi **một quyết định terminal** cho delivery; lỗi gửi quyết định phải được ghi nhận và xử lý theo trạng thái connection/channel.
+If the DB already committed and `basicAck` encountered an I/O error, calling nack afterward is pointless or further confuses delivery state. Catch only business exceptions to decide ack/nack, then issue **one terminal decision** per delivery; failures while sending that decision must be logged and handled according to connection/channel state.
 
-### 4.1. `ShutdownListener` và `ShutdownSignalException`
+### 4.1. `ShutdownListener` and `ShutdownSignalException`
 
 ```java
 connection.addShutdownListener(cause -> {
@@ -173,43 +173,43 @@ channel.addShutdownListener(cause -> {
 });
 ```
 
-`ShutdownSignalException` cung cấp:
+`ShutdownSignalException` provides:
 
-- `isInitiatedByApplication()`: shutdown do ứng dụng chủ động yêu cầu hay không.
-- `isHardError()`: lỗi cấp connection (**hard**) hay cấp channel (**soft**).
-- `getReason()`: nguyên nhân theo khung AMQP nếu có, ví dụ `AMQP.Channel.Close`; có thể không có trong lỗi mạng.
-- `getCause()`: exception nền nếu shutdown bắt nguồn từ lỗi thư viện/I/O.
+- `isInitiatedByApplication()`: whether the application requested the shutdown.
+- `isHardError()`: connection-level error (**hard**) vs. channel-level error (**soft**).
+- `getReason()`: AMQP close frame reason if available, such as `AMQP.Channel.Close`; may be absent on network errors.
+- `getCause()`: underlying exception if shutdown stemmed from a library/I/O failure.
 
-**Listener là nơi ghi log/cập nhật trạng thái**, không phải nơi chạy các thao tác cleanup nặng hoặc blocking không giới hạn trên thread callback. Sau khi channel đóng vì protocol exception, `isOpen()` trả về false; gọi tiếp `basicAck` không sửa được lỗi.
+**Listeners are for logging/updating status**, not for running heavy cleanup or unbounded blocking operations on callback threads. Once a channel closes due to a protocol exception, `isOpen()` returns false; calling `basicAck` again will not repair it.
 
-### 4.2. `isOpen()` không loại bỏ race condition
+### 4.2. `isOpen()` Does Not Eliminate Race Conditions
 
 ```java
 if (channel.isOpen()) {
-    channel.basicAck(tag, false); // channel có thể đóng sau bước kiểm tra
+    channel.basicAck(tag, false); // channel may close right after the check
 }
 ```
 
-`isOpen()` là quan sát tại một thời điểm, **không đảm bảo channel còn mở** tại lệnh kế tiếp. Vẫn phải xử lý exception và thiết kế ứng dụng chịu được delivery được giao lại. Điều này đặc biệt quan trọng khi thread khác đang thực hiện shutdown.
+`isOpen()` is a point-in-time observation and **does not guarantee the channel stays open** for the next call. You must still handle exceptions and design the application to tolerate redelivered messages. This is especially critical when another thread is performing shutdown.
 
-### 4.3. Automatic recovery: khi nào chạy, khi nào không?
+### 4.3. Automatic Recovery: When It Runs and When It Does Not
 
-RabbitMQ Java Client hỗ trợ **automatic connection recovery** cho lỗi mạng/heartbeat (được bật mặc định từ Java client 4.0). Cơ chế này có thể kết nối lại, mở lại channel và khôi phục consumer/topology theo cấu hình.
+The RabbitMQ Java Client supports **automatic connection recovery** for network/heartbeat failures (enabled by default since Java client 4.0). It can reconnect, reopen channels, and restore configured consumers/topology.
 
-Nhưng có các giới hạn:
+However, it has limits:
 
-- Ứng dụng **chủ động gọi `connection.close()`** không kích hoạt automatic recovery. Đó là hành vi mong muốn khi dừng thật.
-- **Lỗi cấp channel** do vi phạm giao thức thường không kích hoạt automatic connection recovery. Cần sửa lỗi nguyên nhân và quản lý channel/consumer.
-- **Kết nối đầu tiên thất bại** không được automatic recovery tự chạy lại; ứng dụng phải retry startup nếu cần.
-- Java client quản lý việc dịch delivery tag sau recovery và bỏ qua ack với stale tag; điều đó **không chứng minh message đã được ack**. Ứng dụng vẫn phải xử lý redelivery.
-- Nếu dùng topology recovery, tránh tự tái khai báo/đăng ký consumer trùng với consumer mà client đang phục hồi.
-- Với graceful stop, **đừng dựa vào auto recovery** để tái mở tài nguyên bạn vừa chủ động đóng.
+- Application-initiated **`connection.close()`** does not trigger automatic recovery. That is the desired behavior for real shutdowns.
+- **Channel-level errors** from protocol violations usually do not trigger automatic connection recovery. Fix the underlying bug and manage channels/consumers.
+- **Failed initial connections** are not retried by automatic recovery; the application must retry startup if needed.
+- The Java client handles delivery-tag translation after recovery and drops acks with stale tags; that **does not prove the message was acked**. Applications must still handle redelivery.
+- When using topology recovery, avoid redeclaring/re-registering duplicate consumers alongside client-managed recovery.
+- During graceful stop, **never rely on auto recovery** to reopen resources you intentionally closed.
 
-## 5. Ví dụ Java hoàn chỉnh: consumer có graceful shutdown
+## 5. Complete Java Example: Consumer with Graceful Shutdown
 
-Ví dụ này dùng **Java 11+**, dependency `com.rabbitmq:amqp-client`, RabbitMQ đang chạy tại `localhost:5672` và **queue bền vững `orders.work` đã tồn tại**. Phần xử lý DB chỉ là stub để người học thay bằng transaction thật.
+This example uses **Java 11+**, dependency `com.rabbitmq:amqp-client`, RabbitMQ running at `localhost:5672`, and **an existing durable queue `orders.work`**. DB processing is a stub for learners to replace with a real transaction.
 
-Thiết kế deliberately đơn giản: **một channel, một consumer và callback xử lý đồng bộ**. Nhờ vậy, việc chờ `handleCancelOk` rồi chờ bộ đếm callback về 0 có ý nghĩa rõ ràng. Với handler đẩy task sang executor, bộ đếm phải tính cả task bên ngoài callback.
+The design is deliberately simple: **one channel, one consumer, and a synchronous callback**. That makes waiting for `handleCancelOk` and then waiting for the callback counter to hit 0 straightforward. For handlers offloading tasks to an executor, the counter must include tasks outside the callback.
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -250,7 +250,7 @@ public final class GracefulOrderConsumer {
         ConnectionFactory factory = new ConnectionFactory();
         factory.setHost("localhost");
         factory.setAutomaticRecoveryEnabled(true);
-        factory.setChannelRpcTimeout(5_000); // Giới hạn thời gian RPC
+        factory.setChannelRpcTimeout(5_000); // Bound RPC duration
 
         Connection connection = factory.newConnection("order-worker");
         Channel channel = null;
@@ -265,10 +265,10 @@ public final class GracefulOrderConsumer {
                     () -> app.stopGracefully(Duration.ofSeconds(20)),
                     "rabbitmq-graceful-stop"));
 
-            // Server lâu dài: giữ main thread, shutdown hook được gọi khi JVM dừng.
+            // Long-running server: keep main thread alive; shutdown hook runs on JVM stop.
             new CountDownLatch(1).await();
         } catch (Exception startupError) {
-            // Nếu khởi tạo thất bại, cleanup tài nguyên đã mở.
+            // If initialization fails, clean up already opened resources.
             closeQuietly(channel, "channel");
             closeQuietly(connection, "connection");
             throw startupError;
@@ -276,8 +276,8 @@ public final class GracefulOrderConsumer {
     }
 
     private void start() throws IOException {
-        channel.queueDeclarePassive(QUEUE); // Yêu cầu queue tồn tại sẵn
-        channel.basicQos(10);                 // Prefetch có giới hạn
+        channel.queueDeclarePassive(QUEUE); // Require queue to exist beforehand
+        channel.basicQos(10);                 // Bounded prefetch
 
         channel.addShutdownListener(reason -> {
             if (!reason.isInitiatedByApplication()) {
@@ -295,20 +295,20 @@ public final class GracefulOrderConsumer {
                 long deliveryTag = envelope.getDeliveryTag();
 
                 try {
-                    // Chỉ catch lỗi nghiệp vụ; lỗi ack/nack sẽ đi ra ngoài.
+                    // Catch only business errors; ack/nack errors propagate out.
                     try {
                         processAndCommit(body);
                     } catch (InvalidMessageException invalid) {
-                        // Production: bảo đảm DLX/DLQ đã cấu hình trước.
+                        // Production: ensure DLX/DLQ is configured beforehand.
                         channel.basicReject(deliveryTag, false);
                         return;
                     } catch (RuntimeException transientFailure) {
-                        // Demo: requeue; production cần retry có backoff và giới hạn.
+                        // Demo: requeue; production requires backoff retries and limits.
                         channel.basicNack(deliveryTag, false, true);
                         return;
                     }
 
-                    // DB đã commit thành công -> ack TRÊN CHÍNH channel nhận.
+                    // DB commit succeeded -> ack ON THE EXACT receiving channel.
                     channel.basicAck(deliveryTag, false);
                     System.out.println("ACK tag=" + deliveryTag);
 
@@ -323,7 +323,7 @@ public final class GracefulOrderConsumer {
 
             @Override
             public void handleCancelOk(String tag) {
-                // Broker đã chấp nhận yêu cầu ngừng consumer.
+                // Broker accepted request to stop consumer.
                 cancelObserved.countDown();
             }
 
@@ -351,26 +351,26 @@ public final class GracefulOrderConsumer {
             throw new InvalidMessageException("Empty event");
         }
 
-        // DEMO: thay bằng transaction DB idempotent theo eventId.
-        // Hàm này chỉ được trả về sau khi commit thành công.
+        // DEMO: replace with an idempotent DB transaction by eventId.
+        // This method must return only after commit succeeds.
         System.out.println("Processed: " + event);
     }
 
     private void stopGracefully(Duration budget) {
         if (!stopping.compareAndSet(false, true)) {
-            return; // Chỉ thực hiện shutdown một lần
+            return; // Execute shutdown only once
         }
 
         long deadline = System.nanoTime() + budget.toNanos();
         boolean cancelled = false;
 
         try {
-            // 1. Chặn delivery mới, vẫn để callback cũ hoàn tất.
+            // 1. Block new deliveries while allowing in-flight callbacks to finish.
             if (consumerTag != null && channel.isOpen()) {
                 channel.basicCancel(consumerTag);
 
-                // Với consumer đồng bộ trên một channel, cancel callback
-                // giúp tránh quan sát inFlight=0 trước khi callback cũ chạy.
+                // With a single synchronous consumer on one channel, cancel callback
+                // prevents observing inFlight=0 before an already-dispatched callback runs.
                 cancelled = cancelObserved.await(
                         remainingNanos(deadline), TimeUnit.NANOSECONDS);
 
@@ -379,7 +379,7 @@ public final class GracefulOrderConsumer {
                 }
             }
 
-            // 2. Chờ callback đang chạy trong ngân sách còn lại.
+            // 2. Wait for running callbacks within remaining budget.
             synchronized (drainMonitor) {
                 while (inFlight.get() > 0) {
                     long left = remainingNanos(deadline);
@@ -406,8 +406,8 @@ public final class GracefulOrderConsumer {
         } catch (IOException | RuntimeException failure) {
             System.err.println("Unable to cancel consumer: " + failure);
         } finally {
-            // 3. Dù cancel/drain lỗi, vẫn giải phóng tài nguyên.
-            // Channel.close sẽ khiến các delivery chưa ack được broker xử lý.
+            // 3. Even if cancel/drain fails, release resources.
+            // Channel.close lets the broker handle unacknowledged deliveries.
             closeQuietly(channel, "channel");
             closeQuietly(connection, "connection");
         }
@@ -436,43 +436,43 @@ public final class GracefulOrderConsumer {
 }
 ```
 
-### 5.1. Vì sao ví dụ không đóng connection trong callback?
+### 5.1. Why Does the Example Not Close the Connection Inside the Callback?
 
-`handleDelivery(...)` được gọi khi client dispatch một message. Nếu callback gọi `connection.close()`, nó có thể kết thúc mọi channel chung connection (kể cả publisher và consumer khác), làm các callback còn lại không kịp xử lý. Vòng đời connection nên do thành phần **quản lý ứng dụng** quyết định.
+`handleDelivery(...)` runs when the client dispatches a message. If the callback calls `connection.close()`, it can terminate every channel sharing that connection (including publishers and other consumers), preventing remaining callbacks from finishing. Connection lifecycle should be decided by the **application lifecycle manager**.
 
-Trong ví dụ, shutdown hook ở một thread riêng yêu cầu ngừng consumer, chờ việc đang chạy, rồi đóng tài nguyên. `handleDelivery` chỉ xử lý đúng message hiện tại.
+In the example, a shutdown hook on a separate thread requests stopping the consumer, waits for active work, and then closes resources. `handleDelivery` handles only the current message.
 
-### 5.2. Vì sao đợi `handleCancelOk`?
+### 5.2. Why Wait for `handleCancelOk`?
 
-Giả sử ngay khi gửi `basicCancel`, biến `inFlight` đang bằng 0 nhưng client đã nhận một delivery và callback chưa được gọi. Kiểm tra `inFlight==0` tức thì có thể dẫn đến đóng channel quá sớm. Với **một consumer đồng bộ trên một channel** và callback được Java Client dispatch có thứ tự, callback xác nhận hủy là một mốc hữu ích để chờ các delivery trước đó đi qua dispatcher.
+Suppose right when `basicCancel` is sent, `inFlight` is 0 yet the client already received a delivery whose callback has not yet started. Checking `inFlight==0` immediately could close the channel too early. With **a single synchronous consumer on one channel** where callbacks are dispatched in order by the Java Client, the cancel confirmation callback is a useful synchronization point to wait for earlier deliveries to pass through the dispatcher.
 
-Các giả định của ví dụ là:
+The assumptions in this example are:
 
-- Chỉ một consumer dùng channel này.
-- `handleDelivery` hoàn thành công việc ngay trong callback, không đẩy task ra ngoài rồi trả về.
-- `cancelObserved` phải hoàn tất hoặc hết timeout trước khi kết luận drain.
-- Trong lỗi mạng, callback cancel có thể không đến; sau timeout cần đóng channel và dựa vào redelivery.
+- Only one consumer uses this channel.
+- `handleDelivery` completes work directly in the callback without offloading to another thread and returning early.
+- `cancelObserved` must complete or time out before concluding drain.
+- During network failures, the cancel callback may never arrive; after timeout, close the channel and rely on redelivery.
 
-Nếu muốn xử lý bất đồng bộ hoặc nhiều consumer trên cùng channel, phải thiết kế thêm cơ chế quiescence/bộ đếm **tất cả** công việc được giao và quản lý thứ tự callback, không sao chép nguyên xi bộ đếm của ví dụ.
+If processing asynchronously or sharing a channel across multiple consumers, design quiescence/counting covering **all** dispatched work and callback ordering rather than copying this example's counter verbatim.
 
-### 5.3. Vì sao cần hạn mức thời gian?
+### 5.3. Why Is a Time Limit Needed?
 
-Một task có thể bị treo ở DB hoặc API bên ngoài. Kubernetes thường gửi SIGTERM, đợi một **grace period** rồi gửi SIGKILL. Nếu luôn chờ vô hạn, tiến trình có thể bị kill trước khi chạy cleanup.
+A task may hang on a DB or external API. Kubernetes typically sends SIGTERM, waits a **grace period**, and then sends SIGKILL. Waiting indefinitely can cause the process to be killed before cleanup runs.
 
-Mẫu điều hành:
+Operational pattern:
 
-- Đặt `drainTimeout` nhỏ hơn **ngân sách shutdown thực tế**, dành phần thời gian cuối cho đóng channel/connection và ghi log.
-- Đặt timeout riêng cho DB, HTTP client, RPC và publisher confirms, vì timeout drain bên ngoài **không tự hủy** một thao tác blocking vô hạn.
-- Nếu vượt hạn, log những công việc chưa hoàn thành, đóng channel để broker có thể giao lại message chưa ack; chấp nhận duplicate và xử lý idempotent.
-- Đừng dùng `System.exit()` ngay trong shutdown hook hoặc buộc tắt thread xử lý giữa transaction trừ khi đã cân nhắc dữ liệu dang dở.
+- Set `drainTimeout` smaller than the **actual shutdown budget**, reserving the final slice for closing channels/connections and flushing logs.
+- Set explicit timeouts on DB, HTTP clients, RPC, and publisher confirms, because an external drain timeout **does not automatically cancel** an infinitely blocking call.
+- When exceeding the budget, log incomplete work and close the channel so the broker can redeliver unacked messages; tolerate duplicates with idempotent processing.
+- Avoid calling `System.exit()` directly inside a shutdown hook or killing processing threads mid-transaction unless unfinished data effects have been accounted for.
 
-> **Giới hạn của ví dụ:** `closeQuietly()` không làm các lệnh close có timeout vô hạn trở nên có hạn; trong production cần cấu hình timeout thích hợp và kiểm soát thời lượng của từng bước. Mẫu có một callback đồng bộ để trình bày nguyên tắc; không phải một framework quản lý lifecycle đầy đủ.
+> **Limitations of the example:** `closeQuietly()` does not make close commands with unbounded waits time-bounded; in production, configure appropriate timeouts and control the duration of every step. The sample uses a synchronous callback to illustrate principles, not a complete lifecycle management framework.
 
-## 6. Với producer: chờ publisher confirms trước khi đóng channel
+## 6. For Producers: Wait for Publisher Confirms Before Closing Channels
 
-Một producer có thể đã gọi `basicPublish` nhưng message vẫn đang trên đường tới broker hoặc chưa có publisher confirm. Đóng channel/connection ngay khiến kết quả gửi **không rõ ràng** và có thể làm mất những publish chưa đến broker.
+A producer may have called `basicPublish` while the message is still in transit to the broker or awaiting publisher confirm. Closing the channel/connection immediately leaves the send outcome **ambiguous** and can lose publishes that never reached the broker.
 
-Với một **tác vụ xuất bản ngắn**, `try-with-resources` giúp cleanup theo thứ tự ngược khi khai báo (channel rồi connection):
+For a **short-lived publish job**, `try-with-resources` cleans up in reverse declaration order (channel first, then connection):
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -488,94 +488,94 @@ public class PublishAndClose {
         try (Connection conn = factory.newConnection("batch-publisher");
              Channel pub = conn.createChannel()) {
 
-            pub.confirmSelect(); // bật publisher confirms
+            pub.confirmSelect(); // enable publisher confirms
 
             byte[] body = "OrderPaid:O-101"
                     .getBytes(StandardCharsets.UTF_8);
 
             pub.basicPublish("", "orders.work", null, body);
 
-            // Có thời hạn, và chỉ thoát thành công khi publish được confirm.
+            // Time-bounded, and exits cleanly only when publishes are confirmed.
             pub.waitForConfirmsOrDie(5_000);
 
-        } // pub.close() trước, conn.close() sau
+        } // pub.close() first, conn.close() second
     }
 }
 ```
 
-**Chú ý:**
+**Notes:**
 
-- `waitForConfirmsOrDie(5_000)` chỉ xác nhận phía broker theo cơ chế publisher confirm; **không** đồng nghĩa một consumer đã xử lý nghiệp vụ.
-- Nếu bị timeout, mất mạng hoặc confirm thất bại, trạng thái publish có thể **không chắc chắn**; không tự động kết luận message chắc chắn chưa được ghi. Cần cơ chế retry an toàn/idempotent và outbox khi nghiệp vụ đòi hỏi.
-- Khi dùng consumer và producer cùng một tiến trình, dừng **nguồn tạo publish mới**, đợi các publish đang gửi được confirm, rồi mới đóng publisher channel.
-- Không dùng cùng một `Channel` từ nhiều publisher thread tùy tiện; tránh lỗi interleaving frame/confirm và dùng channel riêng hoặc cơ chế đồng bộ phù hợp.
-- Với ứng dụng lâu dài, `try-with-resources` bao quanh **toàn bộ lifespan** của component, không bao quanh từng message.
+- `waitForConfirmsOrDie(5_000)` confirms only broker receipt under publisher confirm semantics; it does **not** mean a consumer finished business processing.
+- On timeout, network loss, or confirm failure, publish state may be **uncertain**; never assume the message was definitely not written. Use safe/idempotent retries and an outbox when business requirements demand it.
+- When running both consumer and producer in one process, stop **sources generating new publishes**, wait for in-flight publishes to confirm, and then close the publisher channel.
+- Do not share a single `Channel` across multiple publisher threads carelessly; avoid frame/confirm interleaving errors by using per-thread channels or proper synchronization.
+- For long-running applications, wrap the **entire component lifespan** with `try-with-resources` (or lifecycle hooks), not each individual message.
 
-### 6.1. Dừng ứng dụng có cả producer lẫn consumer
+### 6.1. Stopping an Application with Both Producer and Consumer
 
-Giả sử consumer đọc `payments.in` rồi tạo kết quả vào `orders.out`. Quy trình đóng cần chú ý phụ thuộc:
+Suppose a consumer reads `payments.in` and publishes results to `orders.out`. Shutdown must respect dependencies:
 
-1. Ngừng nhận HTTP request hoặc tác vụ mới sẽ tiếp tục publish.
-2. Ngừng consumer nhận delivery mới, nhưng để những delivery đang chạy hoàn tất.
-3. Với message đang xử lý, publish kết quả, chờ confirm của publisher nếu luồng nghiệp vụ yêu cầu, rồi ack input sau khi điều kiện an toàn được đáp ứng.
-4. Đợi tất cả in-flight publish còn lại hoặc lưu chúng vào outbox bền vững.
-5. Đóng consumer channel và publisher channel, rồi đóng connection.
-6. Đóng những nguồn lực ngoài RabbitMQ khi không còn task nào dùng chúng.
+1. Stop accepting new HTTP requests or tasks that trigger further publishes.
+2. Stop the consumer from receiving new deliveries while letting in-flight deliveries finish.
+3. For in-flight messages, publish outputs, await publisher confirms if required by the business flow, and then ack the input once safety conditions are met.
+4. Wait for all remaining in-flight publishes or persist them to a durable outbox.
+5. Close consumer channels and publisher channels, then close the connection.
+6. Close non-RabbitMQ resources once no tasks use them anymore.
 
-Không có transaction phân tán tự động giữa ack input, publish output và commit DB chỉ nhờ chờ publisher confirm. **Outbox/inbox hoặc idempotency** vẫn cần nếu muốn có thể phục hồi đúng sau khi crash.
+Waiting for publisher confirms does not automatically create an atomic distributed transaction spanning input ack, output publish, and DB commit. **Outbox/inbox or idempotency** is still required to recover cleanly after crashes.
 
-## 7. Worker pool và callback bất đồng bộ: cần drain gì?
+## 7. Worker Pools and Asynchronous Callbacks: What Must Be Drained?
 
-Với callback đồng bộ, Java Client dispatch message đến `handleDelivery` và callback thực hiện hết việc trước khi trả về. Với `ExecutorService`, callback thường chỉ **submit** công việc rồi kết thúc:
+With synchronous callbacks, the Java Client dispatches a message to `handleDelivery` and the callback completes all work before returning. With an `ExecutorService`, callbacks often only **submit** work and return immediately:
 
 ```java
-// SAI khi dùng manual ack: ack trước khi task nền commit.
+// WRONG with manual ack: acking before background task commits.
 DeliverCallback callback = (tag, delivery) -> {
     executor.submit(() -> saveToDatabase(delivery.getBody()));
     channel.basicAck(delivery.getEnvelope().getDeliveryTag(), false);
 };
 ```
 
-Ở đây `inFlight` chỉ đếm thời gian callback thì **không đủ**. Phải đếm cả **tác vụ đã submit nhưng chưa hoàn thành**, không ack trước khi task thành công và không đóng channel khi vẫn có tác vụ sẽ cần ack.
+Here, an `inFlight` counter tracking only callback execution **is not enough**. You must count **submitted-but-unfinished tasks**, never ack before a task succeeds, and never close the channel while tasks still need to ack.
 
-### 7.1. Nguyên tắc drain với executor
+### 7.1. Draining Principles with an Executor
 
 ```text
-Ngừng nhận delivery mới
+Stop receiving new deliveries
      |
-Chờ cancel-ok và các callback đã xếp hàng
+Await cancel-ok and already-queued callbacks
      |
-Ngừng submit task mới (sau khi callback cũ đã bàn giao xong)
+Stop submitting new tasks (after old callbacks finish handing off)
      |
-executor.shutdown()   // không nhận task mới, để task hiện tại chạy tiếp
+executor.shutdown()   // accept no new tasks, let running tasks proceed
      |
 awaitTermination(timeout)
      |     \
-     |      \-- timeout --> ghi nhận chưa hoàn thành, đóng channel
+     |      \-- timeout --> log unfinished tasks, close channel
      |
-Đối chiếu danh sách task đã thành công/thất bại
+Reconcile list of succeeded/failed tasks
      |
-Gửi terminal ack/nack tương ứng trên ĐÚNG channel nhận
+Send corresponding terminal ack/nack on the EXACT receiving channel
      |
-Đóng channel -> connection
+Close channel -> connection
 ```
 
-Một cơ chế thực tế thường giữ **hàng đợi kết quả ack theo channel**, để các worker hoàn thành báo cho một luồng điều phối gửi `basicAck(tag,false)`, `basicNack` hoặc `basicReject`. Không ack dồn `multiple=true` nếu các worker hoàn thành khác thứ tự; có thể xác nhận nhầm message chưa được xử lý.
+A practical mechanism maintains a **per-channel ack result queue** so completed workers notify a coordinator thread that issues `basicAck(tag, false)`, `basicNack`, or `basicReject`. Never batch-ack with `multiple=true` if workers can finish out of order; that could acknowledge messages not yet processed.
 
-`ExecutorService.shutdown()` không tương đương với đóng channel. `shutdownNow()` cũng không chắc có thể ngắt tác vụ đang blocking ở DB và không tự giải quyết delivery tag. Khi timeout, đóng channel sẽ cho phép RabbitMQ xử lý lại những delivery chưa ack. Phải chống duplicate bằng khóa nghiệp vụ, ví dụ `eventId`.
+`ExecutorService.shutdown()` is not equivalent to closing a channel. `shutdownNow()` may not interrupt blocking DB calls and does not settle delivery tags. On timeout, closing the channel lets RabbitMQ reclaim unacknowledged deliveries. Prevent duplicates via business keys such as `eventId`.
 
-### 7.2. Lưu ý về thread và channel
+### 7.2. Notes on Threads and Channels
 
-- Consumer callback của Java Client thường chạy trong **dispatcher thread** khác thread tạo channel. Gọi `basicAck` bằng channel của chính consumer trong callback là phù hợp.
-- Không mở **channel mới chỉ để ack** từ một worker: delivery tag chỉ hợp lệ trên channel đã nhận.
-- Nếu worker khác thread cần ack, giữ đúng channel, dùng `multiple=false` và kiểm soát tương tranh/các điểm đóng channel; tránh chia sẻ channel cho các thao tác publish không được đồng bộ.
-- Không gọi các thao tác RPC blocking trong listener của lifecycle nếu điều đó có thể khóa dispatcher hoặc làm deadlock.
+- Java Client consumer callbacks typically run on a **dispatcher thread** different from the channel-creating thread. Calling `basicAck` on the consumer's channel inside the callback is appropriate.
+- Never open a **new channel just to ack** from a worker: delivery tags are valid only on the receiving channel.
+- If a worker on another thread must ack, retain the exact channel, use `multiple=false`, and synchronize/coordinate concurrency and channel close points; avoid sharing a channel for unsynchronized publishes.
+- Never run blocking RPC operations inside lifecycle listeners if doing so could stall the dispatcher or deadlock.
 
-## 8. Spring AMQP: để container quản lý lifecycle
+## 8. Spring AMQP: Let the Container Manage the Lifecycle
 
-Trong Spring AMQP, `SimpleRabbitListenerContainerFactory`, `SimpleMessageListenerContainer` hoặc `DirectMessageListenerContainer` thường chịu trách nhiệm đăng ký consumer, quản lý connection/channel và hủy consumer khi ứng dụng dừng. Trong Spring Boot, lifecycle của bean, listener container và application context được framework phối hợp.
+In Spring AMQP, `SimpleRabbitListenerContainerFactory`, `SimpleMessageListenerContainer`, or `DirectMessageListenerContainer` typically handles consumer registration, connection/channel management, and consumer cancellation on shutdown. In Spring Boot, bean, listener container, and application context lifecycles are coordinated by the framework.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -594,7 +594,7 @@ public class PaymentListener {
         try {
             updateDatabaseIdempotently(message.getBody());
         } catch (RuntimeException businessFailure) {
-            channel.basicNack(tag, false, true); // sản xuất: retry giới hạn
+            channel.basicNack(tag, false, true); // production: bounded retry
             return;
         }
 
@@ -602,91 +602,91 @@ public class PaymentListener {
     }
 
     private void updateDatabaseIdempotently(byte[] body) {
-        // Ghi DB và chống trùng, chỉ return khi transaction thành công.
+        // Write to DB with deduplication; return only after transaction commits.
     }
 }
 ```
 
-`manualFactory` trong ví dụ là tên **factory do ứng dụng cấu hình với `AcknowledgeMode.MANUAL`**. Chỉ truyền `Channel` được framework cung cấp trong listener vào lệnh ack; không gọi `connection.close()` hoặc `channel.close()` ngay trong listener để “dọn dẹp”.
+`manualFactory` in the example refers to a **factory configured by the application with `AcknowledgeMode.MANUAL`**. Pass only the framework-provided `Channel` into ack calls inside the listener; never call `connection.close()` or `channel.close()` inside a listener to "clean up".
 
-Khi dừng Spring Boot, xem xét:
+When shutting down Spring Boot, consider:
 
-- Cấu hình graceful shutdown của ứng dụng và thời gian chờ listener container.
-- Giới hạn thời gian thực thi DB/API để các listener đang chạy có cơ hội hoàn tất.
-- Theo dõi số message unacked và lỗi trong callback.
-- Để container **stop/destroy** theo lifecycle đã cấu hình, tránh vừa tự `basicCancel`/`close` vừa để container lặp lại cleanup.
-- Nếu nghiệp vụ còn publish, phối hợp thời gian đóng publisher/connection factory với consumer drain.
+- Configuring application graceful shutdown and listener container wait timeouts.
+- Bounding DB/API execution time so running listeners have a chance to finish.
+- Monitoring unacknowledged messages and callback errors.
+- Letting the container **stop/destroy** per its configured lifecycle instead of manually calling `basicCancel`/`close` and having the container duplicate cleanup.
+- If the service also publishes, coordinate publisher/connection factory shutdown timing with consumer draining.
 
-**Lưu ý:** Các thuộc tính, callback và cách phối hợp listener container cụ thể phụ thuộc phiên bản Spring AMQP/Spring Boot. Kiểm tra tài liệu phiên bản đang dùng trước khi thay đổi cấu hình production.
+**Note:** Specific properties, callbacks, and listener container coordination details depend on the Spring AMQP/Spring Boot version. Consult documentation for your exact version before changing production settings.
 
-## 9. Shutdown hook, container runtime và ngân sách triển khai
+## 9. Shutdown Hooks, Container Runtimes, and Deployment Budgets
 
-### 9.1. JVM shutdown hook nên làm gì?
+### 9.1. What Should a JVM Shutdown Hook Do?
 
 ```java
 Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-    // 1. Ngừng nhận yêu cầu tạo công việc mới.
-    // 2. Ngừng consumer và đợi các tác vụ đang chạy có giới hạn thời gian.
-    // 3. Hoàn tất ack/nack, publisher confirms còn chờ.
-    // 4. Đóng channel, connection, rồi các tài nguyên liên quan.
+    // 1. Stop accepting requests that create new work.
+    // 2. Stop consumers and wait for running tasks with a time limit.
+    // 3. Complete pending acks/nacks and publisher confirms.
+    // 4. Close channels, connection, then related resources.
 }, "app-shutdown-hook"));
 ```
 
-Hook chạy khi JVM shutdown bình thường, ví dụ khi tiến trình nhận SIGTERM (trong cấu hình JVM thông thường). **Không** dựa vào hook nếu tiến trình bị `SIGKILL`, JVM bị crash nặng hoặc máy mất điện. Không chạy mã không giới hạn thời gian trong hook; hệ điều phối có thể cưỡng bức kết thúc.
+Hooks run on normal JVM shutdown, such as when the process receives SIGTERM (under typical JVM settings). Do **not** rely on hooks if the process receives `SIGKILL`, the JVM crashes fatally, or power is lost. Avoid unbounded waits inside hooks; orchestrators can forcibly terminate the process.
 
-Không đặt nhiều hook độc lập cùng đóng một connection mà không có điều phối: JVM không bảo đảm thứ tự thực thi các shutdown hook. Tốt nhất giao nhiệm vụ đóng RabbitMQ cho **một coordinator**, có cơ chế idempotent như `AtomicBoolean stopping`.
+Do not register multiple independent hooks closing the same connection without coordination: the JVM makes no guarantee on shutdown hook execution order. Delegate RabbitMQ shutdown to **a single coordinator** with an idempotent guard such as `AtomicBoolean stopping`.
 
-### 9.2. Kubernetes/Docker cần thời gian drain thật
+### 9.2. Kubernetes/Docker Need Real Drain Time
 
-Giả sử cấu hình:
+Suppose the configuration is:
 
 ```yaml
-# Ví dụ triển khai; điều chỉnh theo thời lượng xử lý thực tế.
+# Deployment example; tune to actual processing durations.
 spec:
   terminationGracePeriodSeconds: 40
 ```
 
-Một ngân sách minh họa:
+An illustrative budget:
 
-| Bước | Ngân sách |
+| Step | Budget |
 | --- | ---: |
-| Ngừng nhận request mới / đổi readiness | 3 giây |
-| Hủy consumer và drain in-flight | 25 giây |
-| Chờ publisher confirms còn lại | 5 giây |
-| Đóng channel, connection, flush log | 5 giây |
-| Phần dự phòng | 2 giây |
+| Stop accepting new requests / update readiness | 3 seconds |
+| Cancel consumer and drain in-flight | 25 seconds |
+| Await remaining publisher confirms | 5 seconds |
+| Close channel, connection, flush logs | 5 seconds |
+| Safety buffer | 2 seconds |
 
-Các con số chỉ là **ví dụ**, không phải mặc định của RabbitMQ/Kubernetes. Thực tế phải đo độ trễ p99 của message, timeout các hệ thống phụ thuộc và khoảng thời gian container nhận SIGTERM trước SIGKILL.
+These numbers are **examples**, not RabbitMQ/Kubernetes defaults. In reality, measure p99 message latency, downstream timeouts, and the window between SIGTERM and SIGKILL.
 
-Một điểm hay bị bỏ sót: readiness/liveness probe, HTTP server và RabbitMQ consumer có thể có vòng đời khác nhau. Thay readiness sang “not ready” trước sẽ giảm tác vụ mới đi vào ứng dụng, nhưng **không** tự hủy subscription AMQP; vẫn cần `basicCancel`/container stop.
+An often-overlooked point: readiness/liveness probes, HTTP servers, and RabbitMQ consumers can have separate lifecycles. Flipping readiness to "not ready" reduces incoming HTTP work, yet **does not** automatically cancel AMQP subscriptions; you still need `basicCancel`/container stop.
 
-## 10. Kiểm thử các trường hợp dừng và lỗi
+## 10. Testing Shutdown and Failure Scenarios
 
-| Kịch bản | Cách mô phỏng | Quan sát mong đợi |
+| Scenario | How to Simulate | Expected Observation |
 | --- | --- | --- |
-| Dừng khi idle | Không có message đang xử lý, gửi SIGTERM | Consumer hủy, channel và connection đóng, tiến trình thoát |
-| Dừng khi một message đang xử lý | DB xử lý mất vài giây rồi SIGTERM | Callback hoàn thành, ack hợp lệ, sau đó close |
-| Hết timeout drain | DB treo quá thời hạn | Ghi log timeout, close channel; message chưa ack có thể redeliver |
-| Mất mạng giữa DB commit và ack | Ngắt connection sau commit | Message có thể giao lại; `eventId` chống cập nhật trùng |
-| Lỗi protocol tại channel | Ack sai channel hoặc double ack trong test cô lập | Channel shutdown với reason; automatic connection recovery không tự sửa bug |
-| Kết nối startup lỗi | Broker chưa mở cổng khi app start | `newConnection()` lỗi; ứng dụng retry startup theo chính sách |
-| Producer chưa confirm | Publish rồi ngắt mạng trước confirm | Kết quả publish không chắc chắn; cơ chế outbox/retry an toàn |
-| Nhiều worker async | Một task chậm, một task nhanh | Không ack task chậm trước khi hoàn tất; drain tính mọi task |
-| Cancel khi vẫn còn unacked | `basicCancel`, kiểm tra RabbitMQ UI | Unacked vẫn tồn tại; cancel không tự requeue |
-| Dừng cưỡng bức | SIGKILL khi DB đang xử lý | Hook không chạy; broker phục hồi unacked sau khi phát hiện mất kết nối |
+| Stop while idle | No messages processing, send SIGTERM | Consumer cancelled, channel and connection closed, process exits |
+| Stop while one message is processing | DB takes a few seconds, then SIGTERM | Callback completes, valid ack sent, then close |
+| Drain timeout exceeded | DB hangs beyond budget | Timeout logged, channel closed; unacked message may redeliver |
+| Network drops between DB commit and ack | Cut connection after commit | Message may redeliver; `eventId` prevents duplicate update |
+| Channel protocol error | Ack wrong channel or double ack in isolated test | Channel shuts down with reason; automatic recovery does not fix the bug |
+| Startup connection failure | Broker port closed when app starts | `newConnection()` fails; app retries startup per policy |
+| Unconfirmed producer | Publish then cut network before confirm | Publish outcome uncertain; outbox/retry safely handles it |
+| Multiple async workers | One slow task, one fast task | Do not ack slow task before completion; drain tracks all tasks |
+| Cancel with unacked still open | `basicCancel`, inspect RabbitMQ UI | Unacked still exists; cancel does not automatically requeue |
+| Forced termination | SIGKILL while DB is processing | Hook does not run; broker reclaims unacked after detecting disconnect |
 
-### 10.1. Các metric nên theo dõi
+### 10.1. Metrics to Monitor
 
-- **`messages_unacknowledged`** theo queue: số delivery chưa hoàn tất.
-- **Ready** và số consumer: có consumer còn đăng ký hay không, backlog có tích tụ không.
-- **Thời gian drain** và số task còn in-flight ở thời điểm timeout.
-- **Số publisher confirms còn chờ** và số publish thất bại/không rõ kết quả.
-- **Connection/channel closures** phân loại ứng dụng chủ động hay bất thường.
-- **Retry/redelivery, DLQ size, DB latency**, số sự kiện trùng và số lần shutdown vượt deadline.
+- **`messages_unacknowledged`** per queue: unfinished deliveries.
+- **Ready** and consumer counts: whether consumers remain subscribed and whether backlog accumulates.
+- **Drain duration** and tasks still in-flight at timeout.
+- **Outstanding publisher confirms** and failed/unknown publish counts.
+- **Connection/channel closures** categorized as application-initiated vs. abnormal.
+- **Retries/redeliveries, DLQ size, DB latency**, duplicate event counts, and shutdown deadline breaches.
 
-Ghi log có correlation ID/`eventId` cùng tên connection, consumer tag và delivery tag; **không lưu delivery tag như định danh nghiệp vụ bền vững** vì tag chỉ thuộc channel/lần giao.
+Log correlation ID/`eventId` alongside connection name, consumer tag, and delivery tag; **never store delivery tags as durable business IDs**, because tags are scoped to a channel and delivery attempt.
 
-### 10.2. Ví dụ log khi dừng an toàn
+### 10.2. Sample Safe Shutdown Logs
 
 ```text
 2026-11-28T13:50:00+07:00 INFO  shutdown requested reason=SIGTERM
@@ -699,52 +699,52 @@ Ghi log có correlation ID/`eventId` cùng tên connection, consumer tag và del
 2026-11-28T13:50:04+07:00 INFO  connection closed
 ```
 
-`ack sent` là ghi nhận **lệnh gửi ack** ở phía client, không có callback xác nhận thành công riêng cho mỗi consumer ack theo AMQP 0-9-1. Nếu rớt mạng ngay sau thời điểm ghi log này, broker có thể chưa nhận ack. Vẫn cần idempotency.
+`ack sent` records **sending the ack command** on the client side; AMQP 0-9-1 provides no separate success callback per consumer ack. If the network drops immediately after this log line, the broker may not have received the ack. Idempotency is still required.
 
-## 11. Sai lầm thường gặp và cách sửa
+## 11. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đóng `connection` ngay trong `handleDelivery` | Các channel khác bị ảnh hưởng, unacked có thể redeliver | Cleanup ở lifecycle coordinator |
-| Chỉ gọi `basicCancel` rồi kết luận queue đã sạch | Message đang in-flight vẫn tồn tại | Đợi cancel-ok, drain và giải quyết ack/nack |
-| Ack trước khi DB commit | Có thể mất xử lý nếu DB lỗi | Ack sau commit, dùng idempotent DB |
-| Chỉ đếm callback khi sử dụng executor | Task nền vẫn chạy dù counter bằng 0 | Đếm mọi task queued/running đến khi hoàn tất |
-| Chỉ kiểm tra `channel.isOpen()` | Channel có thể đóng ngay sau kiểm tra | Bắt exception, xử lý redelivery |
-| Chia sẻ channel không kiểm soát giữa publisher threads | Rủi ro concurrent protocol operations | Channel riêng cho từng publisher worker hoặc đồng bộ |
-| Đóng channel rồi mới chờ publisher confirms | Mất khả năng biết kết quả publish | Chờ confirms trong khi channel còn hoạt động |
-| `basicAck(tag, true)` từ nhiều worker | Ack nhầm delivery chưa hoàn thành | `multiple=false` hoặc tracking dải đã hoàn thành liên tục |
-| Retry ngay vô hạn bằng `basicNack(..., true)` | Requeue loop tốn CPU/network | Retry có delay/giới hạn và DLQ |
-| Tin automatic recovery xử lý mọi loại lỗi | Lỗi startup/channel không tự phục hồi | Phân loại lỗi và có phương án riêng |
-| Gọi `System.exit` trước khi hook cleanup xong | Có thể không hoàn tất thủ tục dừng | Một coordinator, ngân sách shutdown đủ rõ ràng |
-| Các hook chạy song song đều close cùng connection | Race và log lỗi khó phân tích | Centralize shutdown, idempotent guard |
+| Closing `connection` directly inside `handleDelivery` | Affects other channels; unacked may redeliver | Perform cleanup in a lifecycle coordinator |
+| Calling `basicCancel` and assuming the queue is clear | In-flight messages still exist | Wait for cancel-ok, drain, and settle acks/nacks |
+| Acking before DB commit | Can lose processing if DB fails | Ack after commit; use idempotent DB writes |
+| Counting only callbacks when using an executor | Background tasks continue even when counter hits 0 | Track all queued/running tasks until completion |
+| Relying solely on `channel.isOpen()` | Channel can close right after check | Catch exceptions and handle redelivery |
+| Uncontrolled channel sharing across publisher threads | Risk of concurrent protocol operation errors | Separate channel per publisher worker or synchronize |
+| Closing channel before awaiting publisher confirms | Lose visibility into publish outcomes | Wait for confirms while channel stays open |
+| Calling `basicAck(tag, true)` from multiple workers | Accidentally acks unfinished deliveries | Use `multiple=false` or track contiguous completed ranges |
+| Retrying infinitely with `basicNack(..., true)` | Requeue loop wastes CPU/network | Delayed/bounded retries and DLQ |
+| Expecting automatic recovery to fix all error types | Startup/channel errors do not auto-recover | Classify errors and build dedicated handling |
+| Calling `System.exit` before cleanup hooks finish | Shutdown steps may be cut short | Single coordinator, explicit shutdown budget |
+| Parallel hooks closing the same connection | Races and hard-to-diagnose error logs | Centralize shutdown with an idempotent guard |
 
-## 12. Tự kiểm tra kiến thức
+## 12. Self-Check Questions
 
-1. **Consumer đã nhận 10 delivery, sau đó gọi `basicCancel`. Mười delivery có tự về queue không?** Không. Chúng vẫn in-flight và cần ack/nack/reject; đóng channel sẽ khiến phần chưa ack được broker xử lý lại.
-2. **Tại sao phải chờ publisher confirm trước khi đóng channel publish?** Vì `basicPublish` không đồng nghĩa broker đã xác nhận; đóng sớm khiến trạng thái publish không rõ.
-3. **Trong `try (Connection conn=...; Channel ch=...)`, cái nào đóng trước?** `ch` trước, rồi `conn` theo thứ tự ngược khai báo.
-4. **`ShutdownSignalException.isHardError()` dùng để phân biệt gì?** Lỗi cấp connection với lỗi cấp channel.
-5. **`isOpen() == true` có bảo đảm `basicAck` kế tiếp sẽ chạy thành công?** Không; channel có thể đóng giữa hai thao tác.
-6. **Kết nối ban đầu thất bại, automatic recovery có chạy không?** Không; ứng dụng tự xử lý retry startup.
-7. **Bị SIGKILL, shutdown hook có chắc chạy không?** Không.
-8. **Callback submit task rồi trả về; có thể lấy số callback active bằng 0 làm điều kiện đóng?** Không; phải tính cả task nền đang chờ/chạy.
-9. **DB đã commit nhưng ack mất mạng, lần sau làm gì?** Message có thể redeliver; kiểm tra `eventId`, bỏ qua cập nhật trùng rồi ack lần giao mới.
-10. **Spring AMQP listener có nên tự đóng `Channel` được truyền vào không?** Không; để listener container quản lý tài nguyên, chỉ xác nhận message đúng channel theo chế độ ack.
+1. **A consumer received 10 deliveries and then called `basicCancel`. Do the 10 deliveries automatically return to the queue?** No. They remain in-flight and require ack/nack/reject; closing the channel lets the broker reclaim unacked ones.
+2. **Why wait for publisher confirms before closing a publish channel?** Because `basicPublish` does not mean the broker confirmed receipt; closing early leaves publish status indeterminate.
+3. **In `try (Connection conn=...; Channel ch=...)`, which closes first?** `ch` first, then `conn`, in reverse declaration order.
+4. **What does `ShutdownSignalException.isHardError()` distinguish?** Connection-level errors vs. channel-level errors.
+5. **Does `isOpen() == true` guarantee the next `basicAck` succeeds?** No; the channel can close between the two operations.
+6. **If the initial connection fails, does automatic recovery run?** No; the application handles startup retries itself.
+7. **On `SIGKILL`, is the shutdown hook guaranteed to run?** No.
+8. **A callback submits a task and returns; can you use active callback count == 0 as the close condition?** No; you must also account for queued/running background tasks.
+9. **DB committed yet ack was lost over the network; what happens next?** The message may redeliver; check `eventId`, skip duplicate mutation, and ack the new delivery.
+10. **Should a Spring AMQP listener manually close the passed-in `Channel`?** No; let the listener container manage resource lifecycles and only acknowledge messages on the right channel per ack mode.
 
-## 13. Ghi nhớ khi áp dụng vào production
+## 13. Key Takeaways for Production
 
-- **Ngừng tạo việc mới, hủy subscription, drain in-flight, resolve ack/nack và publisher confirms, sau đó mới đóng channel rồi connection.**
-- `basicCancel` **không** tự ack, nack hoặc requeue các delivery đang in-flight.
-- Đặt timeout cho bước drain và cho các lời gọi DB/API; khi quá hạn, chuẩn bị cho **redelivery**.
-- Tách rõ **lỗi nghiệp vụ, lỗi channel/protocol, lỗi connection/mạng và yêu cầu stop chủ động**.
-- Dùng shutdown listener để biết nguyên nhân, automatic recovery cho lỗi mạng phù hợp, **idempotency** để chịu được trạng thái ack không chắc chắn.
-- Với Spring AMQP, để container quản lý connection/channel lifecycle; phối hợp thời hạn dừng với listener và publisher.
-- Khi triển khai trên container/orchestrator, kiểm thử cả **graceful SIGTERM** lẫn **forced termination**.
+- **Stop creating new work, cancel subscriptions, drain in-flight items, resolve ack/nack and publisher confirms, and only then close channels and connections.**
+- `basicCancel` **does not** automatically ack, nack, or requeue in-flight deliveries.
+- Bound drain steps and DB/API calls with timeouts; when budgets expire, prepare for **redelivery**.
+- Clearly separate **business errors, channel/protocol errors, network/connection errors, and intentional stop requests**.
+- Use shutdown listeners to identify causes, automatic recovery for eligible network failures, and **idempotency** to tolerate uncertain ack states.
+- With Spring AMQP, let the container manage connection/channel lifecycles; coordinate shutdown budgets across listeners and publishers.
+- When deploying on containers/orchestrators, test both **graceful SIGTERM** and **forced termination**.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): connection/channel lifespan, `basicCancel`, shutdown protocol, recovery và exception handler.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): cancel consumer, in-flight deliveries, requeue và acknowledgement timeout.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): manual ack, redelivery, publisher confirms và giới hạn giao dịch.
-- [RabbitMQ — Consumer Cancel Notification](https://www.rabbitmq.com/docs/consumer-cancel): broker-initiated cancel, callback và race khi hủy consumer.
-- [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): channel lifecycle, protocol exceptions và tài nguyên.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): connection/channel lifespan, `basicCancel`, shutdown protocol, recovery, and exception handlers.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): cancelling consumers, in-flight deliveries, requeue, and acknowledgement timeouts.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): manual ack, redelivery, publisher confirms, and transaction boundaries.
+- [RabbitMQ — Consumer Cancel Notification](https://www.rabbitmq.com/docs/consumer-cancel): broker-initiated cancellation, callbacks, and cancel races.
+- [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): channel lifecycle, protocol exceptions, and resources.

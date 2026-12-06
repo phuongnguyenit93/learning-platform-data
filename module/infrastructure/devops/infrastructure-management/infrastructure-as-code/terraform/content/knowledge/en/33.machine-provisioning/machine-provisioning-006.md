@@ -1,20 +1,20 @@
-# Phân biệt local-exec, remote-exec và khối connection
+# Distinguishing `local-exec`, `remote-exec`, and the `connection` Block
 
-## Vì sao cần phân biệt?
+## Why Distinguish Them?
 
-Trong Terraform, resource mô tả hạ tầng cần tồn tại, còn provisioner cho phép chạy một lệnh hoặc script tại một thời điểm trong vòng đời resource. Ba thành phần thường đi cùng nhau là `local-exec`, `remote-exec` và khối `connection`, nhưng chúng đảm nhiệm ba vai trò khác nhau:
+In Terraform, resources describe infrastructure that should exist, while provisioners allow running a command or script at a point in a resource's lifecycle. Three components often appear together—`local-exec`, `remote-exec`, and the `connection` block—yet they serve three distinct roles:
 
-- `local-exec` chạy lệnh trên máy đang thực thi Terraform, chẳng hạn máy lập trình viên hoặc runner của pipeline CI/CD.
-- `remote-exec` kết nối đến máy đích rồi chạy lệnh trên chính máy đó.
-- `connection` khai báo cách Terraform kết nối đến máy đích, thường qua SSH hoặc WinRM. Khối này cung cấp thông tin kết nối cho provisioner cần truy cập từ xa; bản thân nó không chạy lệnh.
+- `local-exec` runs commands on the machine executing Terraform, such as a developer workstation or a CI/CD pipeline runner.
+- `remote-exec` connects to the target machine and executes commands on that machine itself.
+- `connection` declares how Terraform connects to the target machine, typically via SSH or WinRM. This block supplies connection details to provisioners that require remote access; it does not execute commands itself.
 
-Điểm quyết định khi chọn provisioner là vị trí cần thực thi lệnh. Từ “local” luôn được hiểu theo góc nhìn của tiến trình Terraform, không nhất thiết là máy tính cá nhân của người viết cấu hình.
+The deciding factor when choosing a provisioner is where the command must execute. The term "local" is always interpreted from the perspective of the Terraform process, not necessarily the configuration author's personal computer.
 
-## `local-exec`: chạy trên máy thực thi Terraform
+## `local-exec`: Running on the Machine Executing Terraform
 
-`local-exec` khởi chạy một tiến trình trên máy đang chạy lệnh `terraform apply` hoặc thao tác vòng đời tương ứng. Nó phù hợp với công việc cần thực hiện trong môi trường điều khiển, ví dụ ghi lại địa chỉ máy vừa tạo, gọi một script nội bộ hoặc gửi thông tin sang một hệ thống khác.
+`local-exec` spawns a process on the machine currently running `terraform apply` or the corresponding lifecycle operation. It suits work that needs to happen in the control environment, such as recording a newly created machine's address, invoking an internal script, or sending data to another system.
 
-Ví dụ sau ghi địa chỉ IP của máy ảo vào một file trên máy chạy Terraform:
+The following example writes the VM's IP address to a file on the machine running Terraform:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -33,20 +33,20 @@ resource "aws_instance" "app" {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `command` là lệnh shell được thực thi tại máy chạy Terraform.
-- `interpreter` chỉ định chương trình dùng để chạy lệnh. Ví dụ trên dành cho môi trường có `/bin/sh`; runner Windows cần interpreter và cú pháp lệnh phù hợp với Windows.
-- `working_dir` đặt thư mục làm việc cho tiến trình. `path.module` trỏ đến thư mục chứa module hiện tại.
-- `environment` truyền các biến môi trường vào tiến trình con. `self.public_ip` lấy thuộc tính của chính instance đang được cấu hình.
+- `command` is the shell command executed on the machine running Terraform.
+- `interpreter` specifies the program used to run the command. The example above targets an environment with `/bin/sh`; a Windows runner requires a Windows-compatible interpreter and command syntax.
+- `working_dir` sets the working directory for the process. `path.module` points to the directory containing the current module.
+- `environment` passes environment variables into the child process. `self.public_ip` reads an attribute of the instance being configured.
 
-Lệnh trên không tự kết nối đến instance. Nếu script cần gọi API hoặc truy cập máy đích, máy chạy Terraform phải có mạng, công cụ và thông tin xác thực phù hợp. Vì vậy, `local-exec` thường thích hợp cho tác vụ điều phối ở phía pipeline hơn là cài đặt phần mềm bên trong máy ảo.
+The command above does not automatically connect to the instance. If the script needs to call an API or reach the target machine, the machine running Terraform must have appropriate network connectivity, tools, and credentials. Consequently, `local-exec` is generally better suited for pipeline-side orchestration tasks than for installing software inside the VM.
 
-## `remote-exec`: chạy trên máy đích
+## `remote-exec`: Running on the Target Machine
 
-`remote-exec` thực thi lệnh trên máy mà Terraform đang tạo hoặc quản lý. Terraform cần có đường kết nối đến máy đó, xác thực được và có quyền chạy các lệnh yêu cầu.
+`remote-exec` executes commands on the machine that Terraform is creating or managing. Terraform must have a network path to that machine, authenticate successfully, and have permissions to run the requested commands.
 
-Ví dụ sau dùng SSH để tạo một thư mục và một file đánh dấu trên máy Linux:
+The following example uses SSH to create a directory and a marker file on a Linux machine:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -70,35 +70,35 @@ resource "aws_instance" "app" {
 }
 ```
 
-Terraform tạo instance, chờ kết nối SSH sẵn sàng trong khoảng thời gian cho phép, sau đó gửi và thực thi các lệnh trong `inline` trên máy đích. Trong ví dụ, khối `connection` được đặt ở cấp resource nên có thể dùng chung cho các provisioner cần kết nối từ xa trong resource đó. Có thể đặt `connection` bên trong một provisioner nếu muốn cấu hình kết nối chỉ áp dụng cho provisioner ấy.
+Terraform creates the instance, waits for the SSH connection to become ready within the allowed timeout, and then sends and runs the commands in `inline` on the target machine. In this example, the `connection` block is placed at the resource level so it can be shared by any provisioners requiring remote access inside that resource. You can place `connection` inside a specific provisioner if you want connection settings to apply only to that provisioner.
 
-`remote-exec` có ba cách cung cấp nội dung lệnh:
+`remote-exec` offers three ways to supply command content:
 
-| Thuộc tính | Cách sử dụng |
+| Attribute | Usage |
 |---|---|
-| `inline` | Danh sách các lệnh dạng chuỗi để chạy trên máy đích. |
-| `script` | Đường dẫn đến một script cục bộ; Terraform chuyển script đến máy đích rồi thực thi. |
-| `scripts` | Danh sách đường dẫn đến nhiều script cục bộ để chuyển và thực thi trên máy đích. |
+| `inline` | A list of command strings to run on the target machine. |
+| `script` | Path to a local script; Terraform transfers the script to the target machine and executes it. |
+| `scripts` | A list of paths to multiple local scripts to transfer and execute on the target machine. |
 
-Chỉ dùng một trong ba thuộc tính này trong cùng một cấu hình `remote-exec`. Với `script` và `scripts`, đường dẫn được đọc từ môi trường chạy Terraform, còn nội dung script được thực thi ở máy đích. Cần bảo đảm máy đích có shell, trình thông dịch và quyền cần thiết cho script.
+Use only one of these three attributes in a single `remote-exec` configuration. With `script` and `scripts`, paths are read from the Terraform execution environment while script contents execute on the target machine. Ensure the target machine has the required shell, interpreter, and permissions for the scripts.
 
-## Khối `connection`: khai báo cách truy cập máy đích
+## The `connection` Block: Declaring How to Reach the Target Machine
 
-Khối `connection` mô tả thông tin mà Terraform cần để mở kết nối tới máy từ xa. Nó không tạo máy, không mở cổng mạng, không cài SSH server và cũng không thay thế cấu hình firewall. Những điều kiện đó phải được chuẩn bị bởi cấu hình hạ tầng hoặc môi trường mạng.
+The `connection` block describes the information Terraform needs to open a connection to a remote machine. It does not create the machine, open network ports, install an SSH server, or replace firewall configuration. Those prerequisites must be prepared by infrastructure or network configuration.
 
-Các thuộc tính thường gặp gồm:
+Common attributes include:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `type` | Loại kết nối: `ssh` hoặc `winrm`. SSH là giá trị mặc định nếu không chỉ định. |
-| `host` | Địa chỉ máy đích mà Terraform sẽ truy cập. |
-| `user` | Tài khoản đăng nhập trên máy đích. |
-| `private_key` | Khóa riêng dùng để xác thực SSH. |
-| `password` | Mật khẩu xác thực, thường dùng với WinRM hoặc cấu hình phù hợp. |
-| `port` | Cổng kết nối; nếu bỏ qua, Terraform dùng cổng mặc định của giao thức. |
-| `timeout` | Thời gian tối đa chờ thiết lập kết nối. |
+| `type` | Connection type: `ssh` or `winrm`. SSH is the default if omitted. |
+| `host` | Target machine address that Terraform will connect to. |
+| `user` | Login account on the target machine. |
+| `private_key` | Private key used for SSH authentication. |
+| `password` | Authentication password, commonly used with WinRM or matching setups. |
+| `port` | Connection port; if omitted, Terraform uses the protocol's default port. |
+| `timeout` | Maximum time to wait while establishing the connection. |
 
-Với máy Linux, cấu hình thường dùng SSH và khóa riêng. Với máy Windows, có thể dùng WinRM cùng tài khoản và thông tin xác thực tương ứng. Ví dụ WinRM rút gọn:
+For Linux machines, configurations typically use SSH with a private key. For Windows machines, WinRM can be used with the corresponding account and credentials. Condensed WinRM example:
 
 ```hcl
 connection {
@@ -111,41 +111,41 @@ connection {
 }
 ```
 
-Giá trị `host` phải có thể truy cập từ máy chạy Terraform. Nếu runner nằm ngoài mạng riêng, dùng `self.private_ip` sẽ không tự làm cho địa chỉ đó có thể truy cập. Khi dùng IP riêng, runner cần nằm trong cùng mạng hoặc có VPN, peering, bastion hay tuyến mạng phù hợp. Với SSH, cần cho phép lưu lượng đến cổng SSH và bảo đảm dịch vụ SSH đang hoạt động; với WinRM, cần cấu hình dịch vụ và firewall cho cổng WinRM đã chọn.
+The `host` value must be reachable from the machine running Terraform. If the runner is outside a private network, using `self.private_ip` does not magically make that address reachable. When using a private IP, the runner must be in the same network or have a VPN, peering, bastion, or appropriate network route. For SSH, traffic to the SSH port must be allowed and the SSH service must be running; for WinRM, the WinRM service and firewall must be configured for the chosen port.
 
-Trong provisioner gắn với resource, `self` đại diện cho instance của resource đó. Vì vậy, dùng `self.public_ip` hoặc `self.private_ip` trong `host` giúp tham chiếu thuộc tính máy đang được tạo mà không tạo phụ thuộc vòng bằng cách tham chiếu lại resource qua địa chỉ đầy đủ của nó.
+Inside a resource-attached provisioner, `self` represents the instance of that resource. Thus, using `self.public_ip` or `self.private_ip` in `host` references the attribute of the machine being created without introducing a circular dependency by referring back to the resource via its full address.
 
-## So sánh ba thành phần
+## Comparing the Three Components
 
-| Thành phần | Lệnh chạy ở đâu? | Có cần kết nối tới máy đích? | Ví dụ sử dụng |
+| Component | Where Do Commands Run? | Requires Connecting to Target Machine? | Usage Example |
 |---|---|---|---|
-| `local-exec` | Máy chạy Terraform | Không, trừ khi chính lệnh cục bộ cần truy cập mạng | Ghi inventory, gọi script hoặc công cụ của pipeline |
-| `remote-exec` | Máy đích được quản lý | Có | Chạy lệnh khởi tạo đơn giản trên máy Linux hoặc Windows |
-| `connection` | Không chạy lệnh | Khai báo cách tạo kết nối | Cung cấp host, giao thức, tài khoản và thông tin xác thực cho `remote-exec` |
+| `local-exec` | Machine running Terraform | No, unless the local command itself accesses the network | Writing inventory, invoking pipeline scripts or tools |
+| `remote-exec` | Managed target machine | Yes | Running simple initialization commands on Linux or Windows machines |
+| `connection` | Does not run commands | Declares how to establish a connection | Providing host, protocol, account, and credentials for `remote-exec` |
 
-Một resource có thể có cả `local-exec` và `remote-exec`. Khi đó, mỗi provisioner vẫn chạy ở môi trường riêng của nó. Khối `connection` chỉ phục vụ provisioner cần kết nối từ xa; `local-exec` không sử dụng kết nối này.
+A single resource can contain both `local-exec` and `remote-exec`. Each provisioner still runs in its own environment. The `connection` block serves only provisioners requiring remote connectivity; `local-exec` does not use this connection.
 
-## Thời điểm thực thi và cách xử lý lỗi
+## Execution Timing and Error Handling
 
-Provisioner mặc định chạy trong quá trình tạo resource, sau khi Terraform đã yêu cầu provider tạo resource. `terraform plan` lập kế hoạch thay đổi và không thực thi các lệnh provisioner; các lệnh được chạy khi áp dụng kế hoạch bằng `terraform apply`. Provisioner cũng có thể được cấu hình để chạy khi hủy resource bằng `when = destroy`, nhưng tác vụ dọn dẹp quan trọng không nên phụ thuộc duy nhất vào một lệnh provisioner.
+By default, provisioners run during resource creation after Terraform has asked the provider to create the resource. `terraform plan` plans changes and does not execute provisioner commands; commands execute when applying the plan via `terraform apply`. Provisioners can also be configured to run on resource destruction using `when = destroy`, though critical cleanup tasks should not depend solely on a provisioner command.
 
-Nếu provisioner lúc tạo resource thất bại, hành vi mặc định là báo lỗi và đánh dấu resource ở trạng thái tainted. Terraform có thể đề xuất hủy và tạo lại resource ở lần apply sau để tránh coi một máy đã cấu hình dở là hoàn tất. Thuộc tính `on_failure = continue` cho phép tiếp tục dù provisioner báo lỗi, nhưng cần cân nhắc kỹ vì resource có thể tồn tại trong trạng thái chưa sẵn sàng. Chỉ dùng lựa chọn này khi quy trình phía sau có cách phát hiện và xử lý trạng thái chưa hoàn chỉnh.
+If a creation-time provisioner fails, the default behavior is to report an error and mark the resource as tainted. Terraform may propose destroying and recreating the resource on the next apply to avoid treating a half-configured machine as complete. The `on_failure = continue` attribute allows execution to proceed despite a provisioner error, but this requires careful consideration since the resource may exist in an unready state. Only use this option when downstream workflows can detect and handle incomplete states.
 
-Provisioner không phải cơ chế duy trì cấu hình liên tục. Terraform không theo dõi đầy đủ mọi thay đổi do câu lệnh shell tạo ra bên trong máy. Việc sửa một lệnh trong cấu hình cũng không đồng nghĩa lệnh sẽ tự chạy lại trên một resource đang tồn tại. Nếu cần cấu hình máy lặp lại, có thể kiểm tra và hội tụ trạng thái, hãy cân nhắc cloud-init hoặc `user_data`, tạo image đã cài sẵn bằng công cụ như Packer, hay dùng công cụ quản lý cấu hình chuyên dụng.
+Provisioners are not a continuous configuration maintenance mechanism. Terraform does not fully track every change made by shell commands inside a machine. Modifying a command in configuration also does not guarantee the command will automatically re-run on an existing resource. When you need repeatable, inspectable, and convergent machine configuration, consider cloud-init or `user_data`, pre-built images using tools like Packer, or dedicated configuration management tools.
 
-## Chọn cách dùng phù hợp
+## Choosing the Right Approach
 
-Hãy chọn `local-exec` khi tác vụ thuộc về máy điều khiển hoặc runner, chẳng hạn tạo bản ghi triển khai hay gọi một công cụ cục bộ. Chọn `remote-exec` khi cần chạy một số lệnh trên máy đích sau khi máy được tạo và đã có thể truy cập. Khai báo `connection` khi provisioner cần giao thức, địa chỉ và thông tin xác thực để truy cập máy từ xa.
+Choose `local-exec` when the task belongs to the control machine or runner, such as creating a deployment record or invoking a local tool. Choose `remote-exec` when you need to run a few commands on the target machine after it is created and reachable. Declare `connection` when a provisioner requires a protocol, address, and credentials to access a remote machine.
 
-Trước khi dùng provisioner, nên kiểm tra xem provider đã có resource hoặc thuộc tính chuyên dụng cho tác vụ đó chưa. Những thay đổi có thể mô tả trực tiếp bằng resource Terraform thường dễ lập kế hoạch, cập nhật và hủy hơn. Nếu phải dùng provisioner, hãy giữ lệnh ngắn, có thể chạy lặp an toàn, kiểm soát mã thoát và ghi rõ điều kiện mạng cần thiết.
+Before using a provisioner, check whether the provider already offers a dedicated resource or attribute for the task. Changes that can be described directly with Terraform resources are generally easier to plan, update, and destroy. When a provisioner is necessary, keep commands short, safe to re-run, verify exit codes, and document required network conditions.
 
-Thông tin xác thực cần được quản lý như bí mật: không ghi mật khẩu hoặc khóa riêng trực tiếp vào cấu hình, không commit file khóa vào repository và hạn chế đưa bí mật vào log của pipeline. Có thể lấy giá trị từ hệ thống quản lý bí mật hoặc cơ chế xác thực của môi trường chạy; đồng thời giới hạn quyền của tài khoản dùng để kết nối.
+Credentials must be managed as secrets: never hardcode passwords or private keys in configuration, never commit key files to repositories, and avoid exposing secrets in pipeline logs. Retrieve values from a secret management system or execution environment authentication mechanism, and limit the permissions of the account used to connect.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Một pipeline chạy `terraform apply` cần ghi IP của máy mới tạo vào file trên runner. Nên dùng provisioner nào? Vì sao?
-2. Một máy Linux cần chạy lệnh `install` sau khi được tạo. Ngoài `remote-exec`, những điều kiện nào phải sẵn sàng để lệnh chạy được?
-3. Nếu `host = self.private_ip`, cần kiểm tra điều gì về vị trí mạng của runner?
-4. Vì sao thay đổi một câu lệnh trong `remote-exec` không bảo đảm lệnh được chạy lại trên máy đã tồn tại?
+1. A pipeline running `terraform apply` needs to write the IP of a newly created machine into a file on the runner. Which provisioner should be used, and why?
+2. A Linux machine needs to run an `install` command after creation. Beyond `remote-exec`, what prerequisites must be ready for the command to succeed?
+3. If `host = self.private_ip`, what must be checked regarding the runner's network location?
+4. Why does editing a command inside `remote-exec` not guarantee the command will re-run on an existing machine?
 
-Nếu trả lời được các câu hỏi này, người học đã phân biệt được nơi thực thi lệnh, vai trò của cấu hình kết nối và giới hạn của provisioner trong vòng đời Terraform.
+If you can answer these questions, you have distinguished where commands execute, the role of connection configuration, and the limits of provisioners in the Terraform lifecycle.

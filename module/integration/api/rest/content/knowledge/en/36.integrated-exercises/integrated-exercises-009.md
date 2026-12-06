@@ -1,25 +1,25 @@
-# Tạo job bất đồng bộ, theo dõi trạng thái và tải kết quả
+# Creating Asynchronous Jobs, Tracking Status, and Downloading Results
 
-Một API xuất lịch sử đơn hàng có thể cần vài phút để tổng hợp hàng trăm nghìn bản ghi. Nếu **POST /v1/report-jobs** giữ kết nối HTTP mở tới khi xuất xong, client/proxy dễ timeout; người dùng bấm thử lại tạo thêm tác vụ, hệ thống tiêu tốn nhiều CPU và có nguy cơ tải nhầm dữ liệu của tenant khác. Bài thực hành này xây một **REST API nhận job bền vững, cho phép theo dõi trạng thái và chỉ tải kết quả sau khi sẵn sàng**.
+An order history export API may take several minutes to aggregate hundreds of thousands of records. If **POST /v1/report-jobs** keeps the HTTP connection open until export finishes, clients/proxies easily time out; users click retry creating duplicate tasks, the system burns CPU, and there is risk of downloading another tenant's data. This exercise builds a **REST API that accepts durable jobs, exposes status tracking, and allows downloading results only once ready**.
 
-Đây là bài thuộc chương **Thực hành tổng hợp** của module **INTEGRATION_API_REST**. Nó kết hợp thiết kế resource/URI, method và HTTP status, hợp đồng JSON, phân trang dữ liệu nguồn, idempotency, cache, OpenAPI, OAuth2/JWT, phân quyền, Problem Details, observability và kiểm thử bằng **Java 17+, Spring Boot 3+, PostgreSQL** (hoặc công nghệ tương đương). Các mã nguồn là **mẫu triển khai có những thành phần cần tích hợp**, không phải một project tự chạy khi sao chép từng khối riêng lẻ.
+This exercise belongs to the **Integrated Exercises** chapter of module **INTEGRATION_API_REST**. It combines resource/URI design, HTTP methods and status codes, JSON contracts, source data pagination, idempotency, caching, OpenAPI, OAuth2/JWT, authorization, Problem Details, observability, and testing using **Java 17+, Spring Boot 3+, PostgreSQL** (or an equivalent stack). The code snippets are **implementation patterns with components requiring integration**, not a standalone runnable project when copied piecemeal.
 
-## 1. Kết quả cần đạt và ranh giới bài tập
+## 1. Expected Outcomes and Exercise Boundaries
 
-Sau khi hoàn thành, người học cần tạo được một luồng end-to-end:
+Upon completion, learners should be able to build an end-to-end flow:
 
-1. Client gửi **POST /v1/report-jobs** kèm tiêu chí lọc và **Idempotency-Key**; server ghi job vào DB trước khi trả **202 Accepted**.
-2. Client gọi **GET /v1/report-jobs/{jobId}** để xem **QUEUED → RUNNING → SUCCEEDED** hoặc **FAILED/CANCELLED**, có thời gian và tiến độ hợp lý.
-3. Worker claim job từ DB, đọc dữ liệu theo từng lô, sinh tệp **CSV** có giới hạn và lưu vào private object storage; xử lý crash/retry không phát nhiều kết quả sai.
-4. Khi SUCCEEDED, client dùng **GET /v1/report-jobs/{jobId}/result** để tải tệp, không đoán URL object storage.
-5. API enforce **tenant/owner/scope**, phân biệt **401/403/404/409/410/429/5xx**, có TTL, deadline, retry/backoff, idempotency và cancellation theo chính sách.
-6. Tài liệu hóa OpenAPI, chạy kiểm thử REST + DB + worker + object storage, tái hiện **timeout, crash sau upload, retry cùng key và truy cập xuyên tenant**.
+1. Client sends **POST /v1/report-jobs** with filter criteria and **Idempotency-Key**; server persists the job in the DB before returning **202 Accepted**.
+2. Client calls **GET /v1/report-jobs/{jobId}** to track **QUEUED → RUNNING → SUCCEEDED** or **FAILED/CANCELLED**, with reasonable timestamps and progress.
+3. Worker claims a job from the DB, reads source data in batches, generates a bounded **CSV** file, and stores it in private object storage; handles crashes/retries without publishing corrupt results.
+4. Once SUCCEEDED, client uses **GET /v1/report-jobs/{jobId}/result** to download the file without guessing object storage URLs.
+5. API enforces **tenant/owner/scope**, distinguishes **401/403/404/409/410/429/5xx**, and implements TTL, deadlines, retry/backoff, idempotency, and cancellation per policy.
+6. Document in OpenAPI, run REST + DB + worker + object storage tests, and reproduce **timeouts, crash after upload, retries with the same key, and cross-tenant access attempts**.
 
-### 1.1. Tình huống nghiệp vụ và dữ liệu đầu vào
+### 1.1. Business Scenario and Input Data
 
-Đối tượng cần xuất là **đơn hàng trong tenant của người gọi**, từ thời điểm bắt đầu đến kết thúc, và một status tùy chọn. Tệp kết quả có tối đa **100.000 dòng** và tối đa **50 MiB** (giá trị bài tập; có thể thay bằng quota do hệ thống thật công bố). Mỗi tenant có tối đa **3 job đang QUEUED/RUNNING**, job phải kết thúc hoặc timeout trong **15 phút**. Tệp thành công có **TTL 24 giờ**; metadata job lưu lâu hơn theo policy audit. Không triển khai thao tác thanh toán hoặc side effect tài chính.
+The export target is **orders within the caller's tenant**, from a start time to an end time, with an optional status. Output files are capped at **100,000 rows** and **50 MiB** (exercise limits; replace with published system quotas in production). Each tenant may have at most **3 active QUEUED/RUNNING jobs**, and jobs must finish or time out within **15 minutes**. Successful files have a **24-hour TTL**; job metadata is retained longer per audit policy. No payment or financial side effects are implemented.
 
-Request mẫu:
+Sample request:
 
 ~~~http
 POST /v1/report-jobs HTTP/1.1
@@ -37,36 +37,36 @@ Accept: application/json
 }
 ~~~
 
-**Phạm vi:** một REST API, một database transaction manager, worker riêng và private object storage giả lập hoặc thật. Không cần thiết kế hệ distributed workflow engine tổng quát. Với các yêu cầu nặng hơn, có thể chuyển sang broker/outbox nhưng phải giữ nguyên hợp đồng client.
+**Scope:** one REST API, one database transaction manager, a separate worker, and a mocked or real private object store. No need to design a general-purpose distributed workflow engine. For heavier workloads, a broker/outbox can be swapped in while preserving the same client contract.
 
-### 1.2. Sản phẩm người học phải nộp
+### 1.2. Deliverables Learners Must Submit
 
-| Deliverable | Bằng chứng kiểm chứng |
+| Deliverable | Verification evidence |
 |---|---|
 | **API contract** | OpenAPI, request/response examples, status/error matrix |
-| **Schema & migrations** | Jobs, idempotency records hoặc khóa duy nhất, lease/fencing, result metadata |
-| **REST controller/service** | POST 202, GET status 200, GET result 200 hoặc lỗi phù hợp |
-| **Worker và storage adapter** | Claim, heartbeat/deadline, stream CSV, publish result có thể retry |
-| **Security** | JWT validation, scope, row-level tenant/owner isolation, signed download policy |
+| **Schema & migrations** | Jobs, idempotency records or unique constraints, lease/fencing, result metadata |
+| **REST controller/service** | POST 202, GET status 200, GET result 200 or appropriate errors |
+| **Worker and storage adapter** | Claim, heartbeat/deadline, CSV streaming, retry-safe result publishing |
+| **Security** | JWT validation, scopes, row-level tenant/owner isolation, signed download policy |
 | **Testing** | MockMvc/WebTestClient, PostgreSQL/Testcontainers, storage fake, fault injection |
-| **Vận hành** | Metrics, trace/log correlation, cleanup TTL, runbook cho stuck jobs |
+| **Operations** | Metrics, trace/log correlation, TTL cleanup, runbook for stuck jobs |
 
-**Tiêu chí quan trọng:** 202 không phải bằng chứng báo cáo đã xuất xong; job phải được **persist bền vững** trước khi API công nhận “Accepted”. Số lần client gửi HTTP có thể lớn hơn một, nhưng **một logical request với cùng idempotency key/payload chỉ tạo một job**.
+**Key criterion:** `202` is not proof the report has finished exporting; the job must be **durably persisted** before the API reports "Accepted." A client may send multiple HTTP attempts, yet **one logical request with the same idempotency key/payload creates only one job**.
 
-## 2. Thiết kế tài nguyên và HTTP contract trước khi viết Java
+## 2. Designing Resources and HTTP Contract Before Writing Java
 
-Ta dùng resource **report-job**, không coi việc chạy ngầm là một thread duy nhất của request HTTP. URI công khai:
+We model a **report-job** resource rather than treating background work as an HTTP request thread. Public URIs:
 
-| Method + URI | Ý nghĩa | Thành công thường thấy |
+| Method + URI | Meaning | Typical success |
 |---|---|---|
-| **POST /v1/report-jobs** | Tạo yêu cầu xuất báo cáo bền vững | **202 Accepted**, Location tới job |
-| **GET /v1/report-jobs/{id}** | Đọc trạng thái/tiến độ hiện tại | **200 OK**, JSON state |
-| **GET /v1/report-jobs/{id}/result** | Tải tệp khi SUCCEEDED | **200 OK**, text/csv hoặc redirect có điều kiện |
-| **DELETE /v1/report-jobs/{id}** | Yêu cầu hủy (mở rộng tùy chọn) | **202 Accepted** nếu cancellation chưa hoàn tất |
+| **POST /v1/report-jobs** | Create a durable report export request | **202 Accepted**, Location to the job |
+| **GET /v1/report-jobs/{id}** | Read current status/progress | **200 OK**, JSON state |
+| **GET /v1/report-jobs/{id}/result** | Download file when SUCCEEDED | **200 OK**, text/csv or conditional redirect |
+| **DELETE /v1/report-jobs/{id}** | Request cancellation (optional extension) | **202 Accepted** if cancellation is not yet complete |
 
-Đừng dùng GET để **khởi động** job hay DELETE để xóa file ngay khi worker chưa ngừng an toàn. Endpoint **GET result** chỉ cung cấp biểu diễn đã hoàn tất; nếu chưa xong, có thể trả **409 Conflict** với mã ổn định **RESULT_NOT_READY** và link status, thay vì trả 200 chứa tệp trống. Khi TTL đã hết, **410 Gone** có thể dùng nếu resource/result đã từng tồn tại và policy muốn công bố sự hết hạn; với resource không thuộc quyền truy cập vẫn phải áp chính sách **404/403 không tiết lộ thông tin**.
+Do not use GET to **start** a job or DELETE to immediately delete files before the worker has safely stopped. **GET result** only serves completed representations; if not ready yet, return **409 Conflict** with stable code **RESULT_NOT_READY** and a link to status rather than returning 200 with an empty file. Once TTL expires, **410 Gone** can be used when a resource/result once existed and policy chooses to disclose expiration; for unauthorized resources, still enforce **non-disclosing 404/403 policies**.
 
-### 2.1. Tạo job: 202 + Location + Retry-After
+### 2.1. Creating a Job: `202` + `Location` + `Retry-After`
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -89,9 +89,9 @@ Content-Type: application/json
 }
 ~~~
 
-**202 nghĩa là request đã được nhận để xử lý, chưa hứa outcome.** Trong bài tập, việc nhận bền vững được chứng minh bằng **DB commit của job record**, không chỉ đặt Runnable vào bộ nhớ. **Location** trỏ tới job status resource; nó **không phải** URI tệp kết quả chưa có. **Retry-After: 3** là khuyến nghị thời gian polling tính bằng giây, **không** phải lời cam kết job sẽ hoàn thành trong 3 giây.
+**202 means the request was accepted for processing, without promising the outcome.** In this exercise, durable acceptance is proven by **DB commit of the job record**, not merely placing a `Runnable` in memory. **Location** points to the job status resource; it is **not** the URI of a non-existent result file. **Retry-After: 3** is a polling delay hint in seconds, **not** a promise that the job will finish in 3 seconds.
 
-### 2.2. Theo dõi: 200 và trạng thái có thể kiểm chứng
+### 2.2. Tracking: `200` and Verifiable State
 
 ~~~http
 GET /v1/report-jobs/572aa218-a183-4a15-820c-d18a65451a10 HTTP/1.1
@@ -118,7 +118,7 @@ Content-Type: application/json
 }
 ~~~
 
-Một job hoàn tất thành công:
+A successfully completed job:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -140,9 +140,9 @@ Content-Type: application/json
 }
 ~~~
 
-**progress.total=null** có nghĩa tổng số dòng chưa được biết đáng tin, không phải 0. Khi total biết được, phần trăm có thể được tính; không đoán **progress=100%** từ số byte upload trước khi DB commit trạng thái SUCCEEDED. Trạng thái SUCCEEDED chỉ được công bố **sau khi tệp cuối đã tồn tại và metadata tải đã được commit**.
+**progress.total=null** means the total row count is not reliably known yet, not zero. When total is known, percentage can be derived; never report **progress=100%** from uploaded bytes before DB commit of `SUCCEEDED`. `SUCCEEDED` may be exposed **only after the final object exists and download metadata has committed**.
 
-### 2.3. Tải kết quả: 200 với header an toàn
+### 2.3. Downloading Results: `200` with Safe Headers
 
 ~~~http
 GET /v1/report-jobs/572aa218-a183-4a15-820c-d18a65451a10/result HTTP/1.1
@@ -161,21 +161,21 @@ order_id,created_at,status,total
 o-001,2026-11-03T10:01:00Z,PAID,125000
 ~~~
 
-Ở bài tập, **GET result** được proxy/stream từ private object storage sau khi đã kiểm quyền, không trả nội dung file nhạy cảm trong status JSON. API cần **phát Content-Length khi biết**, hỗ trợ streaming/backpressure để không nạp toàn bộ tệp vào heap; nếu dùng **Range/206 Partial Content**, phải triển khai đúng validators/byte ranges chứ không tự quảng bá hỗ trợ. **CSV phải phòng formula injection** khi người dùng mở bằng spreadsheet: xử lý các trường bắt đầu bằng ký tự công thức theo policy mà không làm mất tính toàn vẹn dữ liệu gốc; mô tả format/escaping chính xác cho client.
+In this exercise, **GET result** streams/proxies from private object storage after authorization checks, rather than embedding sensitive file contents inside status JSON. The API should **emit `Content-Length` when known** and use streaming/backpressure so the entire file is never buffered on the heap; if supporting **Range/206 Partial Content**, implement validators and byte ranges properly instead of falsely advertising support. **CSV must guard against formula injection** when opened in spreadsheets: handle cells starting with formula characters per policy without corrupting data integrity, and document the exact escaping format for clients.
 
-### 2.4. Hợp đồng lỗi và retry
+### 2.4. Error and Retry Contract
 
-| Trường hợp | HTTP | Response/điều client nên làm |
+| Case | HTTP | Response / what client should do |
 |---|---|---|
-| JSON sai schema, from ≥ to, phạm vi quá rộng | **400 Bad Request** | Problem Details với code hợp lệ |
-| Không có hoặc sai access token | **401 Unauthorized** | WWW-Authenticate; lấy token đúng issuer/audience |
-| Token hợp lệ nhưng thiếu scope | **403 Forbidden** | Không retry cùng token vô hạn |
-| Job không tồn tại hoặc thuộc tenant khác | **404 Not Found** theo policy | Không tiết lộ tồn tại job tenant khác |
-| Cùng Idempotency-Key, payload khác | **409 Conflict** | Sửa client key; không tạo job mới |
-| GET result trước SUCCEEDED | **409 Conflict** | RESULT_NOT_READY; poll status |
-| Vượt quota job/RPS đã công bố | **429 Too Many Requests** | Retry-After/backoff có giới hạn |
-| Job đã bị dọn theo TTL | **410 Gone** nếu policy cho phép | Tạo job mới nếu còn nhu cầu |
-| Worker/dependency tạm hỏng | **503/5xx** khi HTTP không phục vụ được | Không kết luận job đã mất; tra status trước khi POST lại |
+| Invalid JSON schema, from ≥ to, overly wide range | **400 Bad Request** | Problem Details with valid code |
+| Missing or invalid access token | **401 Unauthorized** | WWW-Authenticate; obtain token with proper issuer/audience |
+| Valid token missing scope | **403 Forbidden** | Do not retry indefinitely with same token |
+| Job does not exist or belongs to another tenant | **404 Not Found** per policy | Do not reveal existence of another tenant's job |
+| Same Idempotency-Key, different payload | **409 Conflict** | Fix client key; do not create a new job |
+| GET result before SUCCEEDED | **409 Conflict** | RESULT_NOT_READY; poll status |
+| Exceeds published job/RPS quota | **429 Too Many Requests** | Retry-After / bounded backoff |
+| Job purged after TTL | **410 Gone** if policy permits | Submit a new job if still needed |
+| Worker/dependency temporarily down | **503/5xx** when HTTP cannot serve | Do not assume job was lost; query status before re-POSTing |
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -191,9 +191,9 @@ Cache-Control: no-store
 }
 ~~~
 
-Không trả **500** chỉ vì job business FAILED: **GET status vẫn 200** với trạng thái FAILED và mã lỗi an toàn. 500/503 thể hiện **dịch vụ đọc/trả HTTP đang hỏng**. Với job lỗi cuối cùng, trạng thái có thể là FAILED với errorCode như **DATA_SOURCE_UNAVAILABLE** và thông điệp không chứa SQL/stack trace; retry bằng job mới chỉ khi contract cho phép.
+Never return **500** simply because the business job ended in `FAILED`: **GET status still returns 200** with state `FAILED` and a safe error code. `500/503` indicates the **HTTP status/read service itself is failing**. For a terminally failed job, status can report `FAILED` with an errorCode like **DATA_SOURCE_UNAVAILABLE** and a message free of SQL or stack traces; create a new job to retry only when allowed by contract.
 
-## 3. Máy trạng thái: không đoán job đã chạy đến đâu
+## 3. State Machine: Never Guess How Far a Job Has Run
 
 ~~~mermaid
 stateDiagram-v2
@@ -210,26 +210,26 @@ stateDiagram-v2
     CANCELLED --> EXPIRED: Retention policy
 ~~~
 
-**Máy trạng thái là hợp đồng công khai**, không chỉ tên enum nội bộ. Đối với version đầu, có thể yêu cầu **QUEUED/RUNNING/SUCCEEDED/FAILED/EXPIRED**; cancellation là mở rộng. Khi cancel và finalize đua nhau, thao tác nào **commit chuyển trạng thái trước** sẽ thắng: nếu finalize đã ghi SUCCEEDED, yêu cầu hủy đến sau không chuyển nó về CANCEL_REQUESTED; nếu cancel đã ghi CANCEL_REQUESTED, finalize chỉ cho phép state RUNNING sẽ bị từ chối. Cần **compare-and-set/fencing** trong DB, không hứa hủy chắc chắn nếu job đã xong.
+**The state machine is a public contract**, not just internal enum names. Version 1 may require **QUEUED/RUNNING/SUCCEEDED/FAILED/EXPIRED**, with cancellation as an extension. When cancel and finalize race, whichever operation **commits the state transition first** wins: if finalize already wrote `SUCCEEDED`, a late cancel request cannot revert it to `CANCEL_REQUESTED`; if cancel already wrote `CANCEL_REQUESTED`, a finalize requiring state `RUNNING` is rejected. Use **compare-and-set/fencing** in the DB, and never promise guaranteed cancellation if a job may already be completing.
 
-### 3.1. Invariant của job
+### 3.1. Job Invariants
 
-| Invariant | Ý nghĩa và cách thực thi |
+| Invariant | Meaning and enforcement |
 |---|---|
-| **Một job / một logical submit** | Unique theo tenant, actor, idempotency key và fingerprint |
-| **Chỉ worker sở hữu lease được finalize** | Lease token/generation + conditional UPDATE |
-| **SUCCEEDED có tệp tải được** | Chỉ set SUCCEEDED sau khi storage xác nhận object và hash/metadata khớp |
-| **FAILED/CANCELLED không có public result** | GET result trả lỗi phù hợp; object tạm không được công bố |
-| **Tiến độ không vượt thực tế** | processed ≥ 0; không phát 100% trước finalize |
-| **Mọi read/write đều kiểm tenant** | Không dùng riêng UUID khó đoán như quyền truy cập |
-| **Deadline/TTL có nghĩa rõ** | Job execution timeout khác result retention |
-| **Không có side effect tài chính** | Retry có thể xử lý lại thao tác đọc/xuất, không charge customer |
+| **One job / one logical submit** | Unique per tenant, actor, idempotency key, and fingerprint |
+| **Only the lease-holding worker may finalize** | Lease token/generation + conditional UPDATE |
+| **SUCCEEDED implies a downloadable file** | Set SUCCEEDED only after storage confirms object and hash/metadata match |
+| **FAILED/CANCELLED have no public result** | GET result returns an error; temp objects never exposed |
+| **Progress never exceeds reality** | processed ≥ 0; never report 100% before finalize |
+| **Every read/write checks tenant** | Never treat an unguessable UUID alone as authorization |
+| **Deadline/TTL have clear meanings** | Job execution timeout differs from result retention |
+| **No financial side effects** | Retries may re-run read/export operations without charging customers |
 
-**Worker at-least-once** là mặc định thực tế: một job có thể được chạy lại sau crash. **Exactly-once execution** là mục tiêu khó nếu tính cả object storage/network; nên bảo đảm **một kết quả logic được công bố** bằng idempotent output path, fencing và DB state, chấp nhận upload tạm trùng rồi dọn.
+**At-least-once worker execution** is the practical default: a job may re-run after a crash. **Exactly-once execution** is hard across object storage and networks; instead guarantee **one logically published outcome** via idempotent output paths, fencing, and DB state, tolerating duplicate staging uploads that get cleaned up.
 
-### 3.2. Điều kiện chuyển trạng thái và mã lỗi
+### 3.2. Transition Conditions and Error Codes
 
-Nếu input sai **trước khi nhận job**, POST trả 400 và không tạo row. Nếu data source lỗi **sau khi job được nhận**, job chuyển **FAILED** khi hết retry; API status vẫn 200 với error.code đã được allowlist. Không để exception nội bộ biến thành payload có SQL/password:
+If input is invalid **before job acceptance**, POST returns `400` and inserts no row. If the data source fails **after job acceptance**, the job moves to `FAILED` once retries are exhausted; the status API still returns `200` with an allowlisted `error.code`. Never leak internal exceptions containing SQL or passwords into payloads:
 
 ~~~json
 {
@@ -244,13 +244,13 @@ Nếu input sai **trước khi nhận job**, POST trả 400 và không tạo row
 }
 ~~~
 
-**retryable=false** mô tả **job hiện tại đã kết thúc**, không có nghĩa tạo logical job mới luôn bị cấm. Client cần xem policy. Timeout HTTP khi POST chưa có response thì **retry cùng key**, không coi job mất.
+**retryable=false** describes **the current job instance having terminated**, not necessarily that submitting a new logical job is forbidden. Clients should consult the policy. On an HTTP timeout during POST with no response, **retry with the same key** rather than assuming the job was lost.
 
-## 4. Mô hình dữ liệu bền vững, idempotency và lease
+## 4. Durable Data Model, Idempotency, and Leases
 
-Chọn PostgreSQL để có transaction, row locks, unique constraints và conditional updates. Đơn giản hóa bằng bảng report_jobs chứa idempotency key; trong hệ thống nhiều operation types có thể tách bảng idempotent_operations. Dữ liệu orders ở schema nghiệp vụ riêng; worker chỉ đọc theo quyền và filter của tenant.
+Choose PostgreSQL for transactions, row locks, unique constraints, and conditional updates. For simplicity, the `report_jobs` table holds the idempotency key directly; systems with many operation types can use a separate `idempotent_operations` table. Order data lives in a separate business schema; the worker reads only within the job's tenant permissions and filters.
 
-### 4.1. Schema minh họa
+### 4.1. Illustrative Schema
 
 ~~~sql
 CREATE TABLE report_jobs (
@@ -292,11 +292,11 @@ CREATE INDEX ix_report_jobs_actor
     ON report_jobs(tenant_id, actor_id, created_at DESC);
 ~~~
 
-Đây là **DDL chạy trong migration**, không chạy ở mỗi request. Cần thêm constraint về state/result tương ứng, retention/audit, tránh để JSON yêu cầu chứa credential. **request_hash** phải là fingerprint của **request chuẩn hóa**, gồm format, thời gian/filter và version hợp đồng; tránh coi khác thứ tự trường JSON là payload khác.
+This is **DDL run during migrations**, never on individual requests. Add state/result consistency constraints, retention/audit controls, and ensure request JSON contains no credentials. **`request_hash`** must fingerprint the **canonicalized request**, covering format, time/filter bounds, and contract version—avoiding false payload conflicts from JSON key reordering.
 
-**Không nhầm expires_at với deadline_at:** deadline giới hạn xử lý; expires_at quy định thời điểm kết quả không còn tải được. Metadata có thể giữ thêm để audit, nhưng không trả object key khi tệp đã xóa.
+**Do not confuse `expires_at` with `deadline_at`:** deadline bounds execution time; `expires_at` defines when the result is no longer downloadable. Metadata may outlive the file for audits, yet never return an object key after the file has been deleted.
 
-### 4.2. Chấp nhận job: commit rồi mới trả 202
+### 4.2. Accepting Jobs: Commit Before Returning `202`
 
 ~~~mermaid
 sequenceDiagram
@@ -313,29 +313,29 @@ sequenceDiagram
     A-->>C: 202 + Location /v1/report-jobs/{id}
     W->>D: Claim durable QUEUED job
     D-->>W: Lease generation, job filter
-    Note over C,W: 202 không hứa worker đã bắt đầu
+    Note over C,W: 202 does not promise worker has started
 ~~~
 
-Các bước server:
+Server steps:
 
-1. Xác thực token và kiểm **reports:export**; lấy tenantId/actorId từ principal đã kiểm chứng.
-2. Validate filter, định dạng, khoảng thời gian, quota và fingerprint. Không chấp nhận tenantId từ body làm quyền truy cập.
-3. Trong transaction, **tạo job QUEUED** có unique key và lưu payload canonical.
-4. Nếu key tồn tại, đọc row đã commit bằng transaction riêng, so fingerprint: **cùng payload → job cũ**, **khác payload → 409**; không tạo job thứ hai.
-5. Dựng 202 **sau khi transaction commit được xác nhận**. Nếu HTTP mất sau commit, client retry **cùng key** và nhận cùng ID.
+1. Authenticate token and check **reports:export**; derive `tenantId`/`actorId` from the verified principal.
+2. Validate filters, format, time range, quota, and fingerprint. Never accept `tenantId` from the body as access authority.
+3. Inside a transaction, **insert a `QUEUED` job** with the unique key and canonical payload.
+4. If the key exists, read the committed row in a separate transaction and compare fingerprints: **same payload → return existing job**, **different payload → 409**; never create a second job.
+5. Build `202` **after transaction commit is confirmed**. If HTTP drops after commit, the client retries with the **same key** and receives the same ID.
 
-**Race:** SELECT trước rồi INSERT không chống hai request đồng thời; unique constraint là rào chắn cuối cùng. Nếu INSERT thua unique ở commit, kết thúc transaction lỗi rồi tra record đã commit bằng transaction đọc mới. Nếu COMMIT không xác định vì đứt kết nối DB, phải đối soát theo idempotency key thay vì khẳng định job chưa tạo.
+**Race:** `SELECT` then `INSERT` does not prevent concurrent duplicates; the unique constraint is the final barrier. If `INSERT` fails a unique check at commit, finish the failed transaction and query the committed row in a fresh read transaction. If `COMMIT` outcome is unknown due to a dropped DB connection, reconcile via the idempotency key rather than assuming no job was created.
 
-### 4.3. Quota đồng thời không thể đếm ngoài transaction
+### 4.3. Concurrent Quotas Cannot Be Counted Outside Transactions
 
-Cách sai: SELECT count theo tenant thấy 2, hai request cùng insert, tổng thành 4 dù max=3. Cần **atomic reservation**: lock hàng tenant_report_budget và cập nhật counter khi nhận/release job trong cùng transaction, hoặc thiết kế constraint/serialization tương đương. Worker crash và retry cần đối soát **không decrement hai lần**. **Idempotency replay** không giữ slot quota mới.
+Wrong approach: `SELECT count` for tenant sees 2, two requests both insert, totaling 4 despite max=3. Use **atomic reservation**: lock the `tenant_report_budget` row and update the counter on accept/release in the same transaction, or use equivalent serialization/constraints. Worker crashes and retries must reconcile so slots are **never decremented twice**. **Idempotency replays** must not consume a new quota slot.
 
-**429** mô tả rate/quota theo chính sách; khi DB lỗi không xác định quota, đừng trả 429 như thể caller lạm dụng. Có thể trả 503 và không commit nhận job khi không reserve được capacity.
+**429** denotes policy rate/quota limits; if DB errors prevent checking quota, do not return 429 as if the caller abused the API. Return `503` without committing a job when capacity cannot be reserved.
 
-### 4.4. Claim job an toàn khi nhiều worker
+### 4.4. Safe Job Claiming Across Multiple Workers
 
 ~~~sql
--- PostgreSQL, thực thi trong một transaction ngắn.
+-- PostgreSQL, executed in a short transaction.
 WITH candidate AS (
   SELECT id
     FROM report_jobs
@@ -359,14 +359,14 @@ UPDATE report_jobs j
 RETURNING j.*;
 ~~~
 
-**FOR UPDATE SKIP LOCKED** giúp worker cạnh tranh không claim cùng row đã khóa. Transaction claim phải **COMMIT ngay**, không giữ DB transaction xuyên việc xuất CSV/upload. **lease_generation** là fencing token tăng qua mỗi lần claim: worker cũ không được finalize sau khi lease đã trao cho worker mới.
+**FOR UPDATE SKIP LOCKED** ensures competing workers do not claim the same locked row. The claim transaction must **COMMIT immediately**—never hold a DB transaction open across CSV generation and uploads. **`lease_generation`** is a monotonically increasing fencing token per claim: stale workers cannot finalize after a lease has passed to a new worker.
 
-Worker chỉ update progress/heartbeat/finalize khi **id, lease_owner, lease_generation, state** khớp. Sweeper chuyển **RUNNING có lease hết hạn** về QUEUED nếu còn deadline/attempt budget, hoặc FAILED khi vượt giới hạn. Heartbeat không được gia hạn vượt deadline tuyệt đối.
+Workers only update progress/heartbeat/finalize when **id, lease_owner, lease_generation, and state** match. A sweeper moves **expired-lease RUNNING jobs** back to `QUEUED` if deadline/attempt budgets remain, or to `FAILED` if limits are exceeded. Heartbeats must never extend `leased_until` past the absolute deadline.
 
-### 4.5. Heartbeat và finalize có fencing
+### 4.5. Heartbeats and Fenced Finalization
 
 ~~~sql
--- Gia hạn lease khi worker vẫn sở hữu thế hệ hiện tại.
+-- Renew lease while worker still holds the current generation.
 UPDATE report_jobs
    SET leased_until = LEAST(
          now() + interval '30 seconds', deadline_at),
@@ -378,9 +378,9 @@ UPDATE report_jobs
    AND lease_generation = :generation
    AND leased_until > now()
    AND deadline_at > now();
--- affected_rows=0: dừng xử lý, không công bố result.
+-- affected_rows=0: stop processing, do not publish result.
 
--- Chỉ sau khi object upload đã hoàn tất và checksum được kiểm tra:
+-- Only after object upload completes and checksum is verified:
 UPDATE report_jobs
    SET state = 'SUCCEEDED',
        result_object_key = :key,
@@ -397,16 +397,16 @@ UPDATE report_jobs
    AND lease_generation = :generation
    AND leased_until > now()
    AND deadline_at > now();
--- affected_rows=0: worker đã mất lease, không được finalize.
+-- affected_rows=0: worker lost lease, must not finalize.
 ~~~
 
-**Cửa sổ lỗi:** storage PUT thành công nhưng DB finalize thất bại. Khi retry, worker có thể upload lại tệp tạm và chỉ một bản được **DB tham chiếu sau finalize**. Dùng object key gắn **job ID + generation + attempt** để worker cũ không ghi đè bản mới; dọn orphan objects định kỳ. Không giả vờ blob store và DB có chung ACID transaction.
+**Failure window:** storage PUT succeeds, then DB finalize fails. On retry, the worker can upload a temporary file again, and only one object becomes **DB-referenced upon finalize**. Include **job ID + generation + attempt** in object keys so an old worker cannot overwrite a newer attempt's blob; sweep orphan objects periodically. Never pretend blob storage and the DB share an ACID transaction.
 
-## 5. Thực hành Java/Spring: controller mỏng, service có ranh giới commit
+## 5. Java/Spring Practice: Thin Controllers, Transaction-Bounded Services
 
-Thiết kế ba lớp: **controller** nhận HTTP và principal; **application service** kiểm quyền/quota, tạo/đọc job trong transaction; **worker** xử lý ngoài HTTP request. Các đoạn Java dưới đây giả định Java 17+, Spring Boot 3 và Spring Security OAuth2 Resource Server; chúng dùng interface cho những thành phần cần tích hợp, không phải project độc lập.
+Three-layer design: **controller** receives HTTP and principal; **application service** checks permissions/quotas and creates/reads jobs transactionally; **worker** executes outside HTTP requests. The Java snippets below assume Java 17+, Spring Boot 3, and Spring Security OAuth2 Resource Server; they define interfaces for integration points rather than forming a standalone project.
 
-### 5.1. DTO và chủ thể xác thực
+### 5.1. DTOs and Authenticated Actor
 
 ~~~java
 import java.time.Instant;
@@ -435,9 +435,9 @@ interface ActorResolver {
 }
 ~~~
 
-**Không lấy tenant ID từ body.** Scope reports:export là điều kiện cần, không có nghĩa được xuất dữ liệu tenant khác. Nếu hệ thống có service principal không đại diện userId, mô hình actor phải bổ sung type/delegation thay vì ép client ID thành user ID.
+**Never read tenant ID from the request body.** Having `reports:export` scope is necessary, not permission to export another tenant's data. If the system supports service principals without a `userId`, extend the actor model with principal type/delegation rather than stuffing `clientId` into `userId`.
 
-### 5.2. Controller: 202 sau service commit, status là nguồn sự thật
+### 5.2. Controller: `202` After Service Commit, Status as Source of Truth
 
 ~~~java
 import java.net.URI;
@@ -509,9 +509,9 @@ class ReportJobController {
 }
 ~~~
 
-**DELETE là phần mở rộng:** khi cancel RUNNING, service chỉ nhận yêu cầu hủy và worker phải hợp tác xử lý; 202 không có nghĩa đã dừng. Nếu không triển khai cancel, bỏ method và cập nhật OpenAPI. Controller **không tạo new Thread hoặc CompletableFuture trong request để thay bền vững**, và không trả 202 trước khi service transaction COMMIT. Cần exception handler RFC 9457 cùng input validation và idempotency key format checks.
+**DELETE is an extension:** when cancelling a `RUNNING` job, the service only records the cancellation request and the worker cooperates to stop; `202` does not mean it has already stopped. If not implementing cancellation, omit the method and update OpenAPI. The controller **must never spawn a `new Thread` or `CompletableFuture` inside the request instead of durable persistence**, nor return `202` before the service transaction COMMITs. Include an RFC 9457 exception handler along with input validation and idempotency key format checks.
 
-### 5.3. Service ranh giới giao dịch và replay
+### 5.3. Service Transaction Boundaries and Replay
 
 ~~~java
 import java.time.Clock;
@@ -581,9 +581,9 @@ class ReportJobApplicationService implements ReportJobUseCases {
 }
 ~~~
 
-**Chú ý:** implementation createOrReplay phải so fingerprint **trước khi reserve quota**; reserve và INSERT của job mới cùng transaction. Nếu quota bị reserve trước khi replay, người dùng gửi lại POST sẽ bị trừ hai lần. Nếu unique violation ở COMMIT, không đọc tiếp trong transaction đã rollback-only; kết thúc rồi tra lại theo key ở transaction mới. Fingerprint cần canonical JSON, filter đã chuẩn hóa và version hợp đồng.
+**Note:** `createOrReplay` must compare fingerprints **before reserving quota**; reservation and `INSERT` of a new job happen in the same transaction. If quota is reserved before checking replay, retried POSTs double-charge quota. On a unique violation at COMMIT, do not issue further reads in the rollback-only transaction; exit and look up by key in a fresh transaction. Fingerprinting requires canonical JSON, normalized filters, and a contract version.
 
-### 5.4. Download: tách authorization khỏi truyền bytes
+### 5.4. Download: Separating Authorization from Byte Streaming
 
 ~~~java
 import java.io.InputStream;
@@ -644,15 +644,15 @@ class ReportDownloadController {
 }
 ~~~
 
-**Rủi ro tải tệp:** nếu storage lỗi khi stream bắt đầu, headers/status có thể đã gửi và server không thể đổi 200 sang 503; client nhận dữ liệu dở. Cần kiểm tra object/metadata trước khi trả response, phát checksum/Content-Length đúng, quan sát streaming errors, giới hạn số download song song và cấu hình bounded async executor. Một GET tải lại là an toàn nếu result immutable và chưa hết TTL.
+**Download risks:** if storage fails once streaming begins, headers and `200` may already be committed and the server cannot switch to `503`; the client receives truncated data. Verify object existence/metadata before returning the response, emit accurate checksums/`Content-Length`, monitor streaming failures, bound concurrent downloads, and configure a bounded async executor. Re-downloading via GET is safe while the result is immutable and within TTL.
 
-**Signed URL** (nếu dùng thay stream) phải có TTL ngắn, giới hạn object/method; không public bucket ACL. URL ký sẵn cũng là bearer credential, có thể lộ qua log/history/referrer; chỉ cấp sau khi kiểm tenant/owner và ghi nhận hạn chế về thu hồi, CDN caching, download audit.
+**Signed URLs** (if used instead of streaming) must have short TTLs and restrict object/method; never make bucket ACLs public. A presigned URL is also a bearer credential that can leak in logs/history/referrers; issue it only after tenant/owner checks and note trade-offs around revocation, CDN caching, and download auditing.
 
-## 6. Worker thực thi, giới hạn tài nguyên và phục hồi
+## 6. Worker Execution, Resource Limits, and Recovery
 
-Worker không chạy trực tiếp trong HTTP controller. Có thể dùng **Spring @Scheduled**, một consumer message broker, hoặc job worker framework. Với bài học này dùng PostgreSQL queue có lease; mỗi worker nhận tối đa một số job đồng thời đã cấu hình, không tạo thread vô hạn. Claim và finalize là **các transaction ngắn**, còn việc tạo tệp nằm ngoài transaction.
+Workers never run inside HTTP controllers. You can use **Spring `@Scheduled`**, a message broker consumer, or a job worker framework. This exercise uses a PostgreSQL lease queue; each worker caps its concurrency rather than spawning unbounded threads. Claim and finalize are **short transactions**, while CSV generation and upload execute outside transactions.
 
-### 6.1. Bộ điều phối worker có thể dừng/khôi phục
+### 6.1. Stoppable and Recoverable Worker Coordinator
 
 ~~~java
 import java.util.Optional;
@@ -722,28 +722,28 @@ class ReportWorker {
 class LostJobLease extends RuntimeException {}
 ~~~
 
-Đây là **bộ khung**, không phải đầy đủ implementation: cần bật scheduling, định nghĩa schema/repository, storage adapter, logger/metrics, bounded executor và **heartbeat định kỳ độc lập với số dòng**. Nếu datasource bị treo 45 giây giữa hai lần gọi report(), lease 30 giây có thể hết dù worker chưa lỗi; production phải có watchdog/heartbeat với deadline và kiểm tra cancellation giữa các batch.
+This is a **skeleton**, not a full implementation: enable scheduling, implement schema/repositories, storage adapters, logging/metrics, bounded executors, and **periodic heartbeats independent of row count**. If the data source stalls for 45 seconds between `report()` calls, a 30-second lease expires even though the worker hasn't crashed; production workers need a heartbeat watchdog respecting the absolute deadline and checking cancellation between batches.
 
-**@Scheduled fixedDelay ở ví dụ chỉ có một tác vụ mỗi lần gọi** khi dùng scheduler mặc định; scale-out bằng nhiều worker replicas hoặc cấu hình concurrency có giới hạn. Không xử lý 100.000 bản ghi trong một DB transaction lock row job; claim → COMMIT → xử lý → finalize. RecordFailure cũng phải kiểm lease token và không làm worker cũ chuyển một job đã SUCCEEDED sang FAILED.
+**`@Scheduled fixedDelay` in the example runs one task per invocation** on the default scheduler; scale out across worker replicas or configure bounded concurrency. Never process 100,000 rows while holding a single DB transaction locking the job row; claim → COMMIT → process → finalize. `recordFailure` must also verify the lease token so an old worker cannot turn an already-`SUCCEEDED` job into `FAILED`.
 
-### 6.2. Giới hạn thời gian, retry và cancellation
+### 6.2. Timeouts, Retries, and Cancellation
 
-- **Retryable errors:** timeout khi đọc orders, storage tạm không phản hồi, lỗi kết nối ngắn; delay theo exponential backoff có jitter, giới hạn attempts và deadline. Không retry liên tục một tệp 50 MiB khiến storage nghẽn.
-- **Terminal errors:** input không còn phù hợp business rules, vượt row/file limits, dữ liệu không được phép xuất; ghi error code an toàn và FAILED nếu policy không cho chạy lại.
-- **Deadline:** khi now vượt deadline_at, sweeper kết thúc job theo policy **FAILED** với code TIMEOUT; worker mất lease không được finalize dù upload vừa thành công.
-- **Cancellation:** thao tác DELETE chỉ ghi **CANCEL_REQUESTED** nếu RUNNING; worker kiểm token/cancel flag giữa các batch. Nếu CANCEL_REQUESTED thắng trước finalize, worker phải dừng và dọn tệp tạm; nếu finalize thắng trước, DELETE không thể khẳng định “đã hủy”.
-- **Quota:** slot QUEUED/RUNNING phải được release đúng một lần bằng transaction khi job rời state active; không decrement hai lần ở race giữa sweeper và worker.
+- **Retryable errors:** order-read timeouts, temporary storage unavailability, transient connection drops; back off exponentially with jitter, bounded attempts, and deadline. Avoid endlessly retrying 50 MiB uploads that saturate storage.
+- **Terminal errors:** inputs violating business rules, exceeded row/file limits, unauthorized export data; record a safe error code and mark `FAILED` if policy forbids retries.
+- **Deadline:** once `now` passes `deadline_at`, the sweeper terminates the job as **FAILED** with code `TIMEOUT`; a worker that lost its lease cannot finalize even if its upload just finished.
+- **Cancellation:** `DELETE` records **CANCEL_REQUESTED** if `RUNNING`; the worker checks the token/cancel flag between batches. If `CANCEL_REQUESTED` wins before finalize, the worker stops and cleans temp files; if finalize wins first, `DELETE` must not falsely claim "cancelled."
+- **Quota:** the active `QUEUED/RUNNING` slot must be released exactly once transactionally when leaving active states; prevent double decrements in races between sweeper and worker.
 
-Nếu dùng broker thay DB polling, ghi **job + outbox event** trong một DB transaction; dispatcher publish có retry; consumer idempotent dựa trên **job ID/lease generation**. Không ghi job vào DB rồi gửi message một cách không nguyên tử mà vẫn hứa không bao giờ mất event.
+If using a broker instead of DB polling, write **job + outbox event** in one DB transaction; a dispatcher publishes with retries; consumers are idempotent on **job ID/lease generation**. Never write a job to the DB and send a broker message non-atomically while promising zero lost events.
 
-### 6.3. Mốc nhất quán của dữ liệu được xuất
+### 6.3. Consistency Point of Exported Data
 
-**Một chuỗi SELECT phân trang trên dữ liệu live có thể lặp/bỏ sót hàng** khi order được thêm/xóa/đổi sort/filter trong quá trình xuất. Với báo cáo cần tái lập, chọn mốc:
+**Sequential paginated SELECTs over live data can duplicate or miss rows** as orders are inserted, deleted, or change sort/filter fields during export. For reproducible reports, pick a consistency boundary:
 
-1. **As-of worker materialization**: worker tạo một **snapshot các row/giá trị** ở thời điểm bắt đầu xuất, sau đó tuần tự tạo CSV từ snapshot này; đây là chính sách bài tập đề xuất.
-2. **As-of request acceptance**: mạnh hơn; nếu nghiệp vụ yêu cầu chính xác dữ liệu tại lúc POST được nhận, phải có temporal/versioned data hoặc snapshot được ghi trong transaction tiếp nhận, không chỉ ghi thời gian from/to.
+1. **As-of worker materialization**: the worker captures a **snapshot of rows/values** when export starts, then sequentially builds CSV from that snapshot; this is the recommended policy for this exercise.
+2. **As-of request acceptance**: stronger; if business requires exact data as of when `POST` arrived, use temporal/versioned data or capture the snapshot inside the acceptance transaction rather than merely filtering `from/to` timestamps.
 
-Một cách materialize bounded dataset dưới PostgreSQL là thực hiện **INSERT ... SELECT** trong một statement/transaction, sao chép các trường cần export vào bảng staging theo job:
+One way to materialize a bounded dataset in PostgreSQL is a single-statement/transaction **INSERT ... SELECT** copying export columns into a job-scoped staging table:
 
 ~~~sql
 CREATE TABLE report_snapshot_rows (
@@ -754,8 +754,8 @@ CREATE TABLE report_snapshot_rows (
     PRIMARY KEY (job_id, row_number)
 );
 
--- Chạy ở transaction riêng khi worker materialize.
--- Câu INSERT...SELECT nhìn một statement snapshot nhất quán.
+-- Executed in a separate transaction during worker materialization.
+-- A single INSERT...SELECT observes a consistent statement snapshot.
 INSERT INTO report_snapshot_rows
        (job_id, row_number, order_id, exported_record)
 SELECT :job_id,
@@ -772,27 +772,27 @@ SELECT :job_id,
    AND (:status IS NULL OR o.status = :status);
 ~~~
 
-Đây là **định hướng**: production cần phân vùng/cleanup snapshot rows, enforce row limit **trước hoặc trong quá trình materialize** và kiểm soát chi phí transaction, storage, index. **Sao chép exported_record** cố định cả membership và các giá trị tại snapshot; nếu chỉ lưu order IDs rồi đọc lại từ orders, row bị xóa/đổi status sẽ làm kết quả không còn snapshot. Với dữ liệu nhiều triệu hàng, thiết kế **versioned/as-of data source** hoặc export engine hỗ trợ snapshot phù hợp thay cho transaction lớn.
+This is a **directional pattern**: production needs partitioning/cleanup of snapshot rows, enforcing row limits **before or during materialization**, and managing transaction, storage, and index costs. **Copying `exported_record`** freezes both membership and values as of the snapshot; storing only order IDs and joining live `orders` later causes deleted/changed rows to break snapshot consistency. For multi-million-row datasets, use a **versioned/as-of data source** or snapshot-capable export engine instead of a massive transaction.
 
-**Read consistency quan trọng:** nếu chụp từ read replica đang lag thì snapshot phản ánh trạng thái của replica, không nhất thiết dữ liệu vừa commit trên primary. Công bố nguồn và freshness policy. Với CSV tăng dần, không ghi một file đang upload dở vào public result; object chỉ được công bố sau finalize.
+**Read consistency matters:** capturing from a lagging read replica reflects replica state, not necessarily recent primary commits. Publish your source and freshness policy. When writing CSV incrementally, never write an incomplete upload into the public result path; publish the object only at finalization.
 
-### 6.4. Tạo CSV mà không gây OOM hoặc formula injection
+### 6.4. Generating CSV Without OOM or Formula Injection
 
-CSV cần ghi header/row bằng UTF-8 stream; escape dấu phẩy, CR, LF và dấu nháy kép theo CSV convention. Nếu giá trị được mở bằng Excel/Sheets, các cell bắt đầu bằng **=, +, -, @, tab hoặc ký tự điều khiển** có thể bị diễn giải thành công thức sau khi import. Chọn policy: prefix escape cho field không tin cậy khi dành cho spreadsheet, hoặc cung cấp file dữ liệu máy đọc được kèm cảnh báo; **biến đổi để an toàn có thể thay nghĩa dữ liệu gốc**, vì vậy phải công bố và kiểm thử.
+Stream headers and rows in UTF-8; escape commas, CR, LF, and double quotes per CSV conventions. If opened in Excel/Sheets, cells starting with **=, +, -, @, tab, or control characters** can be interpreted as formulas upon import. Pick a policy: prefix-escape untrusted fields when targeting spreadsheets, or deliver raw machine-readable CSV with documented warnings; **modifying values for safety can alter original data meaning**, so document and test your choice.
 
-Giới hạn **max rows, max output bytes, execution deadline và streaming batch size**; nếu vượt giới hạn, chuyển FAILED với code REPORT_TOO_LARGE, không trả CSV đã cắt mà gắn SUCCEEDED. Hash SHA-256 và byteSize phải được tính trên **bytes cuối cùng** sau khi encode. Tệp nên có Content-Disposition filename đã cố định/escape an toàn, không lấy raw tên người dùng để tránh response splitting hoặc path traversal.
+Enforce **max rows, max output bytes, execution deadline, and streaming batch size**; if exceeded, fail with `FAILED` (`REPORT_TOO_LARGE`) instead of marking a truncated CSV as `SUCCEEDED`. Compute SHA-256 and `byteSize` over the **final encoded bytes**. Set a fixed/safely escaped `Content-Disposition` filename—never raw user input, preventing response splitting or path traversal.
 
-### 6.5. Dọn TTL, tránh xóa trước khi hết hạn
+### 6.5. TTL Cleanup Without Deleting Active Results
 
-Sweeper quét SUCCEEDED có **expires_at ≤ now()**, đánh dấu EXPIRED bằng update có điều kiện, sau đó xóa object được tham chiếu theo cơ chế retry idempotent. Nếu xóa object trước khi thay state và worker khác đang phục vụ GET, client có thể thấy 200 nhưng file mất. Cần policy nhất quán cho **download đang hoạt động**: giới hạn TTL, ngăn bắt đầu download mới khi hết hạn; một lần download đã bắt đầu trước expiry có thể được hoàn tất theo lựa chọn hệ thống. Với object storage có lifecycle tự động, bảo đảm TTL thực tế không **ngắn hơn** thời hạn mà API đã công bố.
+A sweeper scans `SUCCEEDED` jobs with **expires_at ≤ now()**, conditionally transitions them to `EXPIRED`, and deletes referenced objects with idempotent retries. Deleting objects before updating state risks a concurrent `GET` returning `200` for a vanished file. Define a consistent policy for **in-flight downloads**: enforce TTL, block new downloads once expired, and optionally allow already-started downloads to finish. If object storage enforces lifecycle rules automatically, ensure storage TTL is never **shorter** than the API's advertised expiration.
 
-Không lưu signed URL dài hạn trong DB, không làm cache public kết quả riêng tư. Metadata audit có thể giữ lâu hơn file theo retention/compliance; trạng thái hết hạn và response **410** không được tiết lộ tên/tenant khác khi caller không có quyền.
+Never store long-lived signed URLs in the DB or publicly cache private results. Audit metadata may outlive the file per retention/compliance; expired states and **`410`** responses must never disclose other tenants' names or metadata to unauthorized callers.
 
-## 7. Bảo mật, quota và observability xuyên vòng đời job
+## 7. Security, Quotas, and Observability Across the Job Lifecycle
 
-**Không có “quyền một lần” chỉ vì client đã được phép tạo job.** Mọi GET status, GET result và DELETE cancellation cần xác thực lại và kiểm **tenant/owner/role** hiện thời. Nếu quyền export bị thu hồi sau khi job đã tạo, chính sách hợp lý là chặn tải (hoặc hủy job) theo yêu cầu compliance, không coi URI/jobId là bearer token.
+**Permission is never "granted once" just because the client created the job.** Every status GET, result GET, and cancellation DELETE must re-authenticate and check current **tenant/owner/role**. If export permissions are revoked after job creation, blocking downloads (or cancelling the job) per compliance rules is appropriate—never treat a URI/`jobId` as a bearer token.
 
-### 7.1. Route và domain authorization
+### 7.1. Route and Domain Authorization
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -824,29 +824,29 @@ class ReportApiSecurity {
 }
 ~~~
 
-Trong ví dụ, POST cần **reports:export**, còn status/download cần **reports:read**. Vì vậy test principal phải có **cả hai** nếu muốn hoàn thành toàn bộ quickstart; docs/issuer cần hỗ trợ cấp scopes này. Việc tắt CSRF chỉ phù hợp **bearer-only API không xác thực write bằng cookie**. Nếu BFF/session cookie được dùng, giữ CSRF protection. JWT resource server phải validate **signature, issuer, audience, exp/nbf, scopes và accepted algorithms**; security filter không thay truy vấn job có điều kiện tenant/owner. Lỗi authentication dùng **401 + WWW-Authenticate**, thiếu scope dùng 403, job không nhìn thấy có thể dùng 404.
+In this example, POST needs **reports:export**, while status/download needs **reports:read**. Test principals must carry **both** to run the full quickstart; docs/issuers must provision these scopes. Disabling CSRF is safe only for **stateless bearer-token APIs that do not authenticate writes via cookies**. Keep CSRF protection if using a BFF/session cookie. The JWT resource server must validate **signatures, issuer, audience, exp/nbf, scopes, and accepted algorithms**; security filters do not replace tenant/owner predicates on job queries. Auth failures return **401 + WWW-Authenticate**, missing scopes return `403`, and invisible jobs return `404`.
 
-**Giới hạn tài nguyên:** gateway rate limit theo verified principal, service giữ quota per-tenant có transaction, worker giới hạn concurrency, result download có bandwidth/egress limits. Một request idempotency replay không làm tăng slot quota. Không cho caller nhập object key hoặc đường dẫn lưu file để tránh **path traversal/SSRF**.
+**Resource limits:** gateway rate limits per verified principal, service enforces transactional per-tenant quotas, workers cap concurrency, and result downloads cap bandwidth/egress. An idempotency replay must not consume an extra quota slot. Never let callers specify object keys or file paths to avoid **path traversal/SSRF**.
 
-### 7.2. Metrics và trace ID giúp debug
+### 7.2. Metrics and Trace IDs for Debugging
 
-| Metric hoặc log event | Ý nghĩa |
+| Metric or log event | Meaning |
 |---|---|
-| **report_jobs_submitted_total** | Logical job được commit, không phải số lần HTTP POST |
-| **report_jobs_in_state{state}** | Số job theo trạng thái có cardinality hữu hạn |
-| **report_job_execution_seconds** | Histogram thời gian chạy thành công/thất bại |
-| **report_job_retries_total{reason}** | Attempt phải retry; reason dùng allowlist |
-| **report_jobs_lease_expired_total** | Worker chết/chậm heartbeat hoặc mất quyền sở hữu |
-| **report_result_bytes_total** | Tổng byte được xuất/tải, phục vụ capacity plan |
-| **report_expired_objects_pending** | Độ trễ cleanup sau TTL |
+| **report_jobs_submitted_total** | Committed logical jobs, not HTTP POST count |
+| **report_jobs_in_state{state}** | Job count per state (bounded cardinality) |
+| **report_job_execution_seconds** | Execution duration histogram for succeeded/failed jobs |
+| **report_job_retries_total{reason}** | Retried attempts; reason from an allowlist |
+| **report_jobs_lease_expired_total** | Crashed/slow workers losing lease ownership |
+| **report_result_bytes_total** | Total exported/downloaded bytes for capacity planning |
+| **report_expired_objects_pending** | Cleanup lag past TTL |
 
-Log nên có **traceId, requestId, jobId (hạn chế truy cập), generation, safe error code**, deadline và trạng thái chuyển tiếp. **Không gắn jobId, tenantId, userId, idempotency key, CSV row hoặc object key** làm metric labels; tránh cardinality cao và rò dữ liệu. Với job xử lý ngoài HTTP context, worker phải liên kết bằng **jobId/operationId được lưu** hoặc trace link mới, không giả định trace span từ request POST sống suốt 15 phút.
+Logs should include **traceId, requestId, jobId (access-restricted), generation, safe error code**, deadline, and state transitions. **Never use jobId, tenantId, userId, idempotency key, CSV rows, or object keys** as metric labels; avoid cardinality explosions and data leaks. For work outside HTTP context, link worker logs/traces via stored **jobId/operationId** or trace links rather than assuming a POST span stays active for 15 minutes.
 
-Alert hữu ích: số RUNNING có lease hết hạn tăng, hàng QUEUED chờ quá SLA, ratio FAILED tăng, storage 5xx kéo dài hoặc cleanup lag lớn. Runbook: đối chiếu DB state/generation, queue age, object manifest; **không đánh dấu SUCCEEDED bằng tay** nếu chưa xác minh file, hash và quyền tải.
+Useful alerts: rising `RUNNING` jobs with expired leases, `QUEUED` wait exceeding SLA, rising `FAILED` ratio, sustained storage 5xx, or growing cleanup lag. Runbook: inspect DB state/generation, queue age, and object manifest; **never manually mark a job SUCCEEDED** without verifying the file, hash, and download permissions.
 
-## 8. OpenAPI trích đoạn và quickstart kiểm thử hợp đồng
+## 8. OpenAPI Excerpt and Contract-Testing Quickstart
 
-Một mô tả OpenAPI cần ghi rõ **202 chỉ tiếp nhận**, status/result URLs, scopes, header idempotency, errors, caching và TTL. Ví dụ rút gọn, dùng URL **example.test chỉ để minh họa**, chưa phải spec đủ schema cho production:
+An OpenAPI specification must clarify **202 is acceptance only**, status/result URLs, scopes, idempotency header, errors, caching, and TTL. Condensed example using **example.test strictly for illustration**, not a production-complete schema spec:
 
 ~~~yaml
 openapi: 3.1.0
@@ -943,50 +943,50 @@ paths:
         '410': { description: Result expired }
 ~~~
 
-**Lỗ hổng cố ý cần bổ sung khi nộp bài:** với HTTP Bearer scheme thuần, security requirement **không biểu diễn OAuth2 scopes** trong OpenAPI. Khi publish, dùng **OAuth2/OIDC securitySchemes** và khai báo **reports:export/reports:read** theo từng operation nếu cần machine-readable scopes; hoặc mô tả quyền trong prose khi scheme không hỗ trợ scope. Bổ sung **JobView/result schema, Problem Details, Content-Disposition, Cache-Control, 401 challenge, DELETE cancellation, request limits** và errors đầy đủ trước khi coi spec hoàn chỉnh.
+**Intentional gaps to complete upon submission:** with a plain HTTP Bearer scheme, security requirements **cannot express OAuth2 scopes** in OpenAPI. When publishing, use **OAuth2/OIDC securitySchemes** and declare **reports:export/reports:read** per operation if machine-readable scopes are needed, or document scopes in prose when the scheme does not support them. Add full **JobView/result schemas, Problem Details, Content-Disposition, Cache-Control, 401 challenges, DELETE cancellation, request limits**, and errors before considering the spec complete.
 
-### 8.1. Quickstart bằng HTTP
+### 8.1. HTTP Quickstart
 
-1. Lấy **access token có đúng issuer/audience và reports:export + reports:read**, không dùng ID token hoặc token môi trường khác.
-2. Gửi POST có **Idempotency-Key** ổn định; kiểm tra **202, Location và body QUEUED**.
-3. GET đúng Location theo **Retry-After và exponential backoff với jitter**, có deadline phía client. Trong khi QUEUED/RUNNING, không tạo POST mới.
-4. Khi SUCCEEDED, GET result.href để nhận **text/csv**, xác minh byte size/checksum nếu được công bố. Khi FAILED, hiển thị safe error code; nếu EXPIRED, yêu cầu tạo job mới.
-5. Sau timeout khi POST hoặc GET result, **không phỏng đoán kết quả**; retry cùng key hoặc đọc status theo operation ID đã biết.
+1. Obtain an **access token with the right issuer/audience and `reports:export` + `reports:read`**, never an ID token or token from another environment.
+2. Send POST with a stable **Idempotency-Key**; verify **202, Location, and QUEUED body**.
+3. Poll the `Location` URI respecting **Retry-After and exponential backoff with jitter**, bounded by a client deadline. While QUEUED/RUNNING, do not send a new POST.
+4. Once SUCCEEDED, GET `result.href` for **text/csv**, verifying byte size/checksum if published. On FAILED, surface the safe error code; on EXPIRED, prompt to submit a new job.
+5. After an HTTP timeout on POST or GET result, **never guess the outcome**; retry with the same key or check status via the known operation ID.
 
-Đừng **poll 10 lần/giây** vì một client có thể tạo ra hàng trăm request trong vài phút. API nên rate-limit GET status khi cần và tài liệu hóa Retry-After; client phải dừng khi deadline hết, bị 401/403/404 không recoverable hoặc job terminal, không polling vô hạn.
+Never **poll 10 times/second**, as a single client can generate hundreds of requests in minutes. The API should rate-limit status GETs as needed and document `Retry-After`; clients must stop when deadlines expire, on unrecoverable 401/403/404, or on terminal job states—never poll forever.
 
-## 9. Kiểm thử: những lỗi bắt buộc phải tái hiện
+## 9. Testing: Failures You Must Reproduce
 
-Không đủ nếu unit test chỉ chứng minh DTO được serialize. Cần **HTTP contract tests**, **integration tests với PostgreSQL thật hoặc Testcontainers**, worker/storage fake, và **fault injection tại các mốc transaction/upload**. Không chạy Gradle/Java trong bước biên soạn tài liệu này; các test là yêu cầu người học thực hiện trong project của họ.
+Unit tests proving DTO serialization alone are insufficient. You need **HTTP contract tests**, **integration tests with real PostgreSQL or Testcontainers**, worker/storage fakes, and **fault injection at transaction/upload boundaries**. No Gradle/Java commands were executed while authoring this guide; these tests are for learners to implement and run in their own projects.
 
-### 9.1. Ma trận test end-to-end
+### 9.1. End-to-End Test Matrix
 
-| Case | Setup/action | Assertion cần có |
+| Case | Setup / action | Required assertions |
 |---|---|---|
-| **1. Happy path** | POST hợp lệ → worker chạy → GET status → GET result | 202, 200 state SUCCEEDED, 200 CSV có đúng row và checksum |
-| **2. Replay** | POST cùng actor/key/payload hai lần | Cùng job ID; 1 row job, chỉ reserve quota một lần |
-| **3. Key conflict** | Cùng key nhưng khác date/status/format | 409; không sửa job gốc |
-| **4. Parallel submit** | Hai POST cùng key chạy đồng thời | Unique constraint chỉ cho một logical job |
-| **5. Worker race** | Hai worker claim một QUEUED job | Chỉ một claim thành công; generation tăng đúng |
-| **6. Crash sau claim** | Worker tắt khi RUNNING | Sau lease expiry job được reclaim nếu còn deadline |
-| **7. Crash sau upload** | Tệp được PUT, fail trước finalize | Không có SUCCEEDED giả; retry publish bản hợp lệ, orphan được dọn |
-| **8. Stale worker** | Lease generation=1 hết, generation=2 được claim | Gen=1 không heartbeat/finalize được |
-| **9. Hết attempts/deadline** | Repeated transient failures | Job FAILED có error code an toàn, không treo RUNNING |
-| **10. Polling** | GET khi QUEUED/RUNNING/SUCCEEDED | 200 states, Retry-After khi thích hợp, result link chỉ khi ready |
-| **11. Download chưa sẵn** | GET /result khi QUEUED | 409 RESULT_NOT_READY, không có CSV partial |
-| **12. Cross-tenant** | JWT tenant B dùng ID tenant A | 404/403 theo policy, không lộ object key hay metadata A |
-| **13. Scope/credential** | Thiếu token, sai aud, thiếu reports:read | 401/403, backend vẫn kiểm tenant/owner |
-| **14. TTL** | Fake clock vượt expiresAt, sweeper chạy | GET result 410 theo policy, object bị xóa an toàn |
-| **15. Cancellation race** | DELETE khi worker gần finalize | Một terminal state hợp lệ, không công bố file bị hủy |
-| **16. Report consistency** | Ghi thêm/xóa orders khi worker export | CSV khớp snapshot policy, không lặp/thiếu row |
-| **17. CSV an toàn** | Text có comma/newline/quotes/formula-like prefix | CSV escaping đúng và policy spreadsheet injection được áp dụng |
-| **18. Limits** | >100k rows, >50MiB, >3 active jobs | FAILED/429 đúng contract, không OOM và không leak slot |
+| **1. Happy path** | Valid POST → worker runs → GET status → GET result | 202, 200 state SUCCEEDED, 200 CSV with exact rows and checksum |
+| **2. Replay** | POST same actor/key/payload twice | Same job ID; 1 job row, quota reserved only once |
+| **3. Key conflict** | Same key with different date/status/format | 409; original job untouched |
+| **4. Parallel submit** | Two concurrent POSTs with same key | Unique constraint permits only one logical job |
+| **5. Worker race** | Two workers claim one QUEUED job | Only one claim succeeds; generation increments properly |
+| **6. Crash after claim** | Kill worker while RUNNING | After lease expiry, job is reclaimed if deadline remains |
+| **7. Crash after upload** | File PUT succeeds, fails before finalize | No false SUCCEEDED; retry publishes valid object, orphan cleaned |
+| **8. Stale worker** | Lease generation=1 expires, generation=2 claimed | Gen=1 cannot heartbeat or finalize |
+| **9. Exhausted attempts/deadline** | Repeated transient failures | Job FAILED with safe error code, not stuck RUNNING |
+| **10. Polling** | GET while QUEUED/RUNNING/SUCCEEDED | 200 states, Retry-After when active, result link only when ready |
+| **11. Download before ready** | GET /result while QUEUED | 409 RESULT_NOT_READY, no partial CSV |
+| **12. Cross-tenant** | Tenant B JWT accesses Tenant A's ID | 404/403 per policy, no object key or A metadata leaked |
+| **13. Scope/credential** | Missing token, wrong aud, missing reports:read | 401/403; backend still checks tenant/owner |
+| **14. TTL** | Fake clock past expiresAt, sweeper runs | GET result 410 per policy, object safely deleted |
+| **15. Cancellation race** | DELETE as worker nears finalize | One valid terminal state, never exposes cancelled file |
+| **16. Report consistency** | Insert/delete orders during export | CSV matches snapshot policy, no duplicated/skipped rows |
+| **17. Safe CSV** | Text with commas/newlines/quotes/formula-like prefixes | Proper CSV escaping and spreadsheet-injection policy applied |
+| **18. Limits** | >100k rows, >50MiB, >3 active jobs | FAILED/429 per contract, no OOM, no leaked quota slots |
 
-**Các bước test phải quan sát trạng thái DB và object storage**, không chỉ mock rằng service trả SUCCEEDED. Khi một lỗi được tạo sau DB commit nhưng trước HTTP response, client thấy timeout vẫn phải có thể **retry cùng key** để tìm job cũ. Với concurrency, dùng **barrier/transaction độc lập**, không dùng Thread.sleep để đoán khi nào đã commit.
+**Tests must inspect database and object storage state**, not merely mock a service returning `SUCCEEDED`. When a fault is injected after DB commit but before the HTTP response, the timed-out client must still be able to **retry with the same key** and find the existing job. For concurrency, use **barriers/independent transactions**, never `Thread.sleep` to guess when a commit happened.
 
-### 9.2. Test HTTP với MockMvc
+### 9.2. HTTP Testing with MockMvc
 
-Test skeleton dưới đây giả định project đã cấu hình JWT mock principal, job repository thực/fixture và một test database. Với Spring Security test hỗ trợ postprocessor jwt(), cần xây principal phù hợp ActorResolver:
+The test skeleton below assumes the project has configured mock JWT principals, a real/fixture job repository, and a test database. Spring Security Test's `jwt()` post-processor must build a principal compatible with `ActorResolver`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1034,7 +1034,7 @@ class ReportJobContractIT {
 
         String location = result.getResponse().getHeader("Location");
         assertNotNull(location);
-        // Đọc bằng token có reports:read, không ngầm dùng write scope.
+        // Read using token with reports:read, not implicitly reusing write scope.
         mvc.perform(get(location).with(jwt()
             .jwt(t -> t.subject(user.toString())
                 .claim("tenant_id", tenant.toString()))
@@ -1045,9 +1045,9 @@ class ReportJobContractIT {
 }
 ~~~
 
-Đây là **test skeleton**: repository, JWT actor mapping, transaction manager, DB migration/fixture và job runner cần được dựng trong project thật. **Không đặt @Transactional trên toàn test** rồi kết luận job đã commit từ cùng connection; phải đọc bằng transaction khác sau khi nhận 202. **Mock JWT không xác minh chữ ký/issuer/audience thật**; cần test resource server riêng với token có chữ ký sai, issuer sandbox ở production, token hết hạn hoặc aud khác.
+This is a **test skeleton**: repositories, JWT actor mapping, transaction manager, DB migrations/fixtures, and job runner must be wired in a real project. **Never put `@Transactional` on the whole test** and conclude the job committed from the same connection; read from a separate transaction after receiving `202`. **Mock JWTs do not validate real signatures/issuers/audiences**; add dedicated resource-server tests using invalid signatures, sandbox issuers in production, expired tokens, or mismatched audiences.
 
-### 9.3. Fault-injection sequence giúp tái lập
+### 9.3. Reproducible Fault-Injection Sequences
 
 ~~~text
 CASE: Crash after upload
@@ -1068,77 +1068,77 @@ CASE: Retry POST after lost response
   3. Assert same jobId, one quota slot, no duplicate row.
 ~~~
 
-Đối với report snapshot, nếu retry tạo **snapshot mới theo thời điểm thực thi khác**, nội dung CSV có thể khác giữa attempts. Phải giữ/cố định **snapshot ID + dữ liệu/version** khi đã materialize thành công; hoặc công bố rõ contract chỉ bảo đảm **một bản final consistent ở attempt thành công**. Không nói kết quả “as-of POST request” nếu không có nguồn versioned data đáp ứng được.
+For report snapshots, if a retry builds a **fresh snapshot at a later execution time**, CSV contents could differ between attempts. Preserve/pin the **snapshot ID + data/version** once materialized, or explicitly document in the contract that **one final consistent copy at the winning attempt** is guaranteed. Never claim "as-of POST request" results without a versioned data source capable of delivering it.
 
-## 10. Runbook, theo dõi và khả năng triển khai
+## 10. Runbook, Monitoring, and Operability
 
-Khi số job QUEUED tăng hoặc người dùng nói “job stuck”, không thay đổi trạng thái thủ công trước khi có bằng chứng:
+When `QUEUED` jobs pile up or users report "job stuck," never mutate state manually before gathering evidence:
 
-1. **Tìm job trong phạm vi được phép:** trạng thái, attempt, lease_generation, deadline, last heartbeat, processed_rows; không gửi raw CSV/credential lên kênh support.
-2. **Phân biệt nguyên nhân:** no workers, DB pool cạn, job vượt quota, source read chậm, object storage 5xx, orphan upload hoặc lease bị worker khác giành lại.
-3. **Kiểm tra quãng thời gian sự cố:** queue age p95/p99, worker CPU/memory, object bytes/error, DB lock, số generation thay đổi và thời điểm deploy.
-4. **Mitigation an toàn:** tăng worker trong budget tài nguyên, giảm concurrency nếu DB nghẽn, retry bằng lease hợp lệ, tạm dừng job mới nếu quota hạ tầng cạn. Không tắt tenant filter, không bỏ checksum và không reset generation để ép finalize.
-5. **Đối soát:** SUCCEEDED luôn có object tải được; FAILED/CANCELLED không có result công khai, active quota slots không bị kẹt, orphan objects được dọn.
-6. **Đóng sự cố:** chạy lại test happy path + crash + cross-tenant, theo dõi queue age/FAILED rate, cập nhật runbook và cảnh báo.
+1. **Inspect the job within permitted scope:** state, attempt, `lease_generation`, deadline, last heartbeat, `processed_rows`; never post raw CSVs or credentials in support channels.
+2. **Isolate the cause:** no workers running, exhausted DB pool, quota-throttled jobs, slow source reads, object storage 5xx, orphan uploads, or lease reclaimed by another worker.
+3. **Check the incident window:** queue age p95/p99, worker CPU/memory, object bytes/errors, DB locks, generation churn, and deploy timestamps.
+4. **Safe mitigation:** scale workers within resource budgets, reduce concurrency if DB is saturated, retry via valid leases, pause new jobs if infrastructure quota is exhausted. Never disable tenant filters, skip checksums, or reset generation to force finalization.
+5. **Reconcile:** every `SUCCEEDED` job has a downloadable object; `FAILED/CANCELLED` expose no public results; active quota slots are not leaked; orphan objects are cleaned up.
+6. **Close the incident:** re-run happy-path + crash + cross-tenant tests, monitor queue age/`FAILED` rate, and update runbooks and alerts.
 
-**Vận hành retention:** document TTL cho metadata và file riêng, cron/sweeper chạy với quyền least privilege, object lifecycle không xóa sớm hơn API TTL. Cân nhắc giới hạn downloads, access audit và chi phí egress. Tách secret management của DB/storage/JWT issuer; không dùng bucket public chỉ để đơn giản hóa bài demo.
+**Retention operations:** document separate TTLs for metadata and files, run cron/sweepers with least privilege, and ensure object lifecycle never deletes earlier than the API TTL. Consider download rate limits, access auditing, and egress costs. Separate secrets management across DB/storage/JWT issuers; never use public buckets just to simplify a demo.
 
-## 11. Đề bài tổng hợp có thể chấm và mở rộng
+## 11. Gradable Capstone Assignment and Extensions
 
-**Đề bài:** xây dịch vụ **Report Export Jobs** theo các mục 1–10. Cho một bảng orders chứa dữ liệu của hai tenant, nhiều thời điểm và status. Hệ thống chạy **hai API replicas và hai worker replicas** để chứng minh idempotency/lease không phụ thuộc RAM của một instance. Dùng PostgreSQL (Testcontainers cho integration test), private filesystem/object-store test adapter, Spring MVC và OAuth2 Resource Server mock JWT ở HTTP test; có ít nhất một test xác minh token thực ở trust boundary.
+**Assignment:** build the **Report Export Jobs** service per sections 1–10. Seed an `orders` table with data for two tenants, multiple timestamps, and statuses. Run **two API replicas and two worker replicas** to prove idempotency and leases do not depend on single-instance RAM. Use PostgreSQL (Testcontainers for integration tests), a private filesystem/object-store test adapter, Spring MVC, and OAuth2 Resource Server mock JWTs for HTTP tests, plus at least one test verifying a real token at the trust boundary.
 
-### 11.1. Các mốc triển khai đề xuất
+### 11.1. Suggested Implementation Milestones
 
-| Mốc | Yêu cầu hoàn thành | Cách kiểm tra |
+| Milestone | Completion requirements | How to verify |
 |---|---|---|
-| **A — Contract** | OpenAPI cho POST/status/result, state machine, errors và scopes | Lint spec và review HTTP examples |
-| **B — Durable acceptance** | POST 202 sau COMMIT; idempotency + quota nguyên tử | Hai POST cùng key, crash sau COMMIT |
-| **C — Worker** | Claim lease, progress, retry có giới hạn, finalize có fencing | Hai worker cạnh tranh, lease expiry và stale finalize |
-| **D — Result** | Snapshot hợp đồng rõ, CSV streaming, private object + checksum | Tệp đúng dòng, tải khi SUCCEEDED, chưa ready 409 |
-| **E — Security** | Tenant isolation, scope read/export, safe errors và TTL | JWT tenant B/role viewer không thấy result tenant A |
-| **F — Operations** | Metrics, cancellation (tùy chọn), sweeper, runbook | Stuck job + expired object drill |
+| **A — Contract** | OpenAPI for POST/status/result, state machine, errors, and scopes | Lint spec and review HTTP examples |
+| **B — Durable acceptance** | POST 202 after COMMIT; atomic idempotency + quota | Two POSTs with same key, crash after COMMIT |
+| **C — Worker** | Claim lease, progress, bounded retries, fenced finalize | Competing workers, lease expiry, stale finalize |
+| **D — Result** | Clear snapshot contract, CSV streaming, private object + checksum | Accurate rows, download on SUCCEEDED, 409 before ready |
+| **E — Security** | Tenant isolation, read/export scopes, safe errors, TTL | Tenant B JWT/viewer role cannot access Tenant A's result |
+| **F — Operations** | Metrics, cancellation (optional), sweeper, runbook | Stuck job + expired object drills |
 
-**Mốc tối thiểu bắt buộc:** A–E. Cancellation và signed URL có thể xem là mở rộng nếu thời gian hạn chế, nhưng vẫn phải mô tả rõ xử lý TTL và job stuck. Không dùng một demo luôn chuyển state thành SUCCEEDED ngay trong controller để giả kiểm thử.
+**Minimum mandatory milestones:** A–E. Cancellation and signed URLs can be treated as extensions if time is limited, yet TTL handling and stuck-job recovery must still be documented. Never build a mock demo that immediately flips state to `SUCCEEDED` inside the controller to fake tests.
 
-### 11.2. Thang đánh giá 100 điểm
+### 11.2. 100-Point Grading Rubric
 
-| Hạng mục | Điểm | Tiêu chí |
+| Category | Points | Criteria |
 |---|---:|---|
-| REST/OpenAPI contract | 20 | 202+Location, 200 status/result, Retry-After, lỗi đúng, examples nhất quán |
-| Transaction/idempotency/quota | 20 | Job durable, replay same key, conflict payload khác, concurrency đúng |
-| Worker/recovery | 20 | Claim atomic, lease fencing, retry/deadline và không công bố partial |
-| Storage và consistency | 15 | Private file, hash/bytes/TTL, snapshot policy, CSV escaping |
-| Authentication/authorization | 15 | JWT/scope, tenant/owner, negative tests, không lộ dữ liệu |
-| Testing/observability/runbook | 10 | Integration/fault matrix, metrics và quy trình vận hành |
+| REST/OpenAPI contract | 20 | 202+Location, 200 status/result, Retry-After, proper errors, consistent examples |
+| Transactions/idempotency/quota | 20 | Durable job, same-key replay, payload mismatch conflict, proper concurrency |
+| Worker/recovery | 20 | Atomic claim, lease fencing, retry/deadline, never publishes partial data |
+| Storage and consistency | 15 | Private files, hash/bytes/TTL, snapshot policy, CSV escaping |
+| Authentication/authorization | 15 | JWT/scopes, tenant/owner checks, negative tests, zero data leakage |
+| Testing/observability/runbook | 10 | Integration/fault matrix, metrics, and operational procedures |
 
-**Fail ngay cả khi tổng điểm cao** nếu một trong những lỗi sau còn tồn tại: cho phép tenant A tải tệp của tenant B; trả SUCCEEDED khi file chưa tồn tại; hai POST cùng key tạo side effect trùng; upload tệp lên public bucket không được kiểm soát; đọc dữ liệu từ tenant khác vào CSV; hoặc tắt JWT validation để test “chạy xanh”.
+**Automatic failure regardless of score** if any of these remain: tenant A can download tenant B's file; returning `SUCCEEDED` when no file exists; two POSTs with the same key produce duplicate side effects; uploading files to an uncontrolled public bucket; exporting another tenant's rows into the CSV; or disabling JWT validation to make tests pass.
 
-### 11.3. Câu hỏi tự kiểm tra sau khi nộp
+### 11.3. Self-Check Questions After Submission
 
-1. Client gửi POST, DB COMMIT xong nhưng proxy trả 504. **Client cần làm gì?** — Retry cùng key hoặc tra operation đã biết; 504 không chứng minh job chưa tạo.
-2. Worker ghi tệp vào storage thành công, rồi mất điện trước khi DB SUCCEEDED. **Tệp có nên tải được?** — Không, chưa có kết quả đã publish và được phân quyền; retry/sweeper xử lý object tạm.
-3. Worker A giữ generation 1, lease hết và B claim generation 2. A hoàn thành trước B. **Ai được finalize?** — Chỉ worker còn giữ lease/generation hiện hành theo CAS và deadline.
-4. Status JSON nói progress 100% nhưng upload còn dở. **Hợp đồng đã đúng chưa?** — Chưa, 100% phải phản ánh mức được công bố; final readiness chỉ khi object cuối tồn tại + DB commit.
-5. Tenant khác biết UUID job của bạn. **Có tải CSV được không?** — Không; mỗi GET kiểm actor, tenant, scope và policy, không tin UUID như credential.
-6. Report đang đọc orders theo offset, order mới xuất hiện giữa các trang. **Điều gì xảy ra?** — Có thể lặp/bỏ sót; cần snapshot materialization hoặc versioned read, không đơn thuần tăng page size.
-7. Result hết TTL trong lúc client đang tải. **Cần định nghĩa gì?** — Quy tắc giữa download đã bắt đầu và download mới, object lifecycle và status 410.
-8. Kết quả job FAILED, GET status trả 500. **Sai ở đâu?** — Job đã kết thúc business FAILED nhưng HTTP status resource vẫn có thể đọc 200; 500 nói service đọc trạng thái hỏng.
+1. Client sends POST, DB COMMITs, then the proxy returns 504. **What must the client do?** — Retry with the same key or query the known operation; 504 does not prove the job wasn't created.
+2. Worker writes the file to storage, then loses power before DB `SUCCEEDED`. **Should the file be downloadable?** — No, there is no published authorized result yet; retries/sweepers handle temp objects.
+3. Worker A holds generation 1, its lease expires, and B claims generation 2. A finishes before B. **Who may finalize?** — Only the worker holding the current lease/generation under CAS and within the deadline.
+4. Status JSON reports progress 100% while upload is still in flight. **Is the contract right?** — No, 100% must reflect published readiness; final readiness requires the final object + DB commit.
+5. Another tenant guesses your job UUID. **Can they download the CSV?** — No; every GET checks actor, tenant, scope, and policy, never trusting UUIDs as credentials.
+6. A report reads orders using offset pagination while new orders arrive between pages. **What happens?** — Rows can be duplicated or skipped; use snapshot materialization or versioned reads rather than merely increasing page size.
+7. A result hits its TTL while a client is mid-download. **What must be defined?** — Rules distinguishing in-flight downloads from new downloads, object lifecycle, and 410 responses.
+8. A job ends in `FAILED`, and GET status returns `500`. **What is wrong?** — Business failure of the job still leaves the status resource readable at `200`; `500` indicates the status service itself broke.
 
-## 12. Checklist cuối bài và tài liệu tham khảo
+## 12. Final Checklist and References
 
-- [ ] Tạo một **job resource bền vững**, chỉ trả 202 sau DB COMMIT.
-- [ ] **Idempotency-Key** scope theo tenant/actor; fingerprint so payload; unique constraint bảo vệ race.
-- [ ] Quota tenant dùng **atomic reservation**, replay không chiếm thêm slot.
-- [ ] GET status phản ánh state machine, Retry-After và deadline; lỗi có **Problem Details**.
-- [ ] Worker claim với **FOR UPDATE SKIP LOCKED** hoặc cơ chế tương đương; lease và fencing chống stale finalize.
-- [ ] Worker không giữ transaction DB suốt upload; retry/backoff/deadline/cancel được quy định.
-- [ ] Tệp cuối chỉ được công bố khi **upload + checksum + DB finalize** thành công.
-- [ ] CSV có giới hạn row/bytes, escaping, formula-injection policy và snapshot consistency rõ ràng.
-- [ ] Status/result/cancel đều kiểm **JWT issuer/audience/scope và tenant/owner**.
-- [ ] GET result không lộ object key; private storage, no-store, TTL và content headers đúng.
-- [ ] Test crash/retry/parallel claims, cross-tenant, timeout sau commit, cleanup và expired result.
-- [ ] Có metrics/trace/runbook cho queue age, lease expired, FAILED và storage errors.
+- [ ] Create a **durable job resource**, returning `202` only after DB COMMIT.
+- [ ] Scope **Idempotency-Key** by tenant/actor; fingerprint payloads; protect races with unique constraints.
+- [ ] Enforce tenant quotas via **atomic reservation**; replays never consume extra slots.
+- [ ] GET status reflects the state machine, `Retry-After`, and deadline; errors use **Problem Details**.
+- [ ] Worker claims via **FOR UPDATE SKIP LOCKED** or equivalent; leases and fencing prevent stale finalization.
+- [ ] Worker never holds DB transactions open across uploads; retry/backoff/deadline/cancel are defined.
+- [ ] Final file is exposed only after **upload + checksum + DB finalize** succeed.
+- [ ] CSV enforces row/byte limits, escaping, formula-injection policy, and clear snapshot consistency.
+- [ ] Status/result/cancel all check **JWT issuer/audience/scope and tenant/owner**.
+- [ ] GET result never leaks object keys; private storage, `no-store`, TTL, and content headers are correct.
+- [ ] Test crashes/retries/parallel claims, cross-tenant access, post-commit timeouts, cleanup, and expired results.
+- [ ] Provide metrics/traces/runbooks for queue age, expired leases, `FAILED` jobs, and storage errors.
 
-Tham khảo: **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **OpenAPI Specification 3.1**, https://spec.openapis.org/oas/v3.1.0.html; **Spring MVC**, https://docs.spring.io/spring-framework/reference/web/webmvc.html; **Spring Security OAuth2 Resource Server**, https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html; **Spring Transaction Management**, https://docs.spring.io/spring-framework/reference/data-access/transaction.html; **PostgreSQL SELECT FOR UPDATE SKIP LOCKED**, https://www.postgresql.org/docs/current/sql-select.html; **Testcontainers PostgreSQL**, https://java.testcontainers.org/modules/databases/postgres/; **Transactional Outbox Pattern**, https://microservices.io/patterns/data/transactional-outbox.html.
+References: **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **OpenAPI Specification 3.1**, https://spec.openapis.org/oas/v3.1.0.html; **Spring MVC**, https://docs.spring.io/spring-framework/reference/web/webmvc.html; **Spring Security OAuth2 Resource Server**, https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html; **Spring Transaction Management**, https://docs.spring.io/spring-framework/reference/data-access/transaction.html; **PostgreSQL SELECT FOR UPDATE SKIP LOCKED**, https://www.postgresql.org/docs/current/sql-select.html; **Testcontainers PostgreSQL**, https://java.testcontainers.org/modules/databases/postgres/; **Transactional Outbox Pattern**, https://microservices.io/patterns/data/transactional-outbox.html.
 
-**Kết luận:** Thiết kế REST job bất đồng bộ đúng không dừng ở việc trả 202 rồi chạy một thread. Hệ thống phải có **job record đã commit**, **idempotency và quota an toàn**, **worker lease/fencing**, **trạng thái trung thực**, **kết quả chỉ tải sau khi publish**, **tenant authorization** và **khả năng khôi phục sau crash**. Khi các điều kiện này được chứng minh bằng HTTP, database, storage và fault tests, người dùng mới có thể tạo job, theo dõi và tải báo cáo một cách đáng tin cậy.
+**Conclusion:** Designing asynchronous REST jobs properly goes beyond returning `202` and spawning a thread. The system needs **committed job records**, **safe idempotency and quotas**, **worker leases/fencing**, **honest status reporting**, **results downloadable only after publication**, **tenant authorization**, and **crash recovery**. Only when these properties are proven through HTTP, database, storage, and fault tests can users reliably submit jobs, track progress, and download reports.

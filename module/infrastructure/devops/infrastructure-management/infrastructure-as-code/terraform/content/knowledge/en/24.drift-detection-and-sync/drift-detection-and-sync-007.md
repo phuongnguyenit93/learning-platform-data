@@ -1,61 +1,61 @@
-# Phân biệt ignore_changes với cơ chế phát hiện drift
+# Distinguishing ignore_changes from Drift Detection Mechanisms
 
-`ignore_changes` và phát hiện drift giải quyết hai vấn đề khác nhau trong Terraform. `ignore_changes` là quy tắc ở cấp resource để Terraform bỏ qua một số khác biệt thuộc tính khi lập kế hoạch cập nhật. Phát hiện drift là quá trình so sánh cấu hình và state với trạng thái thực tế mà provider đọc được trên nền tảng.
+`ignore_changes` and drift detection solve two different problems in Terraform. `ignore_changes` is a resource-level rule telling Terraform to ignore certain attribute differences when planning updates. Drift detection is the process of comparing configuration and state against the actual state read by the provider on the platform.
 
-Khi một hệ thống bên ngoài được giao quản lý một thuộc tính, `ignore_changes` có thể ngăn Terraform liên tục ghi đè giá trị đó. Tuy nhiên, nó không phải công cụ phát hiện drift, không ngăn provider refresh và cũng không tạo ra cơ chế kiểm kê toàn bộ hạ tầng. Muốn quản lý thay đổi ngoài Terraform, nhóm cần xác định owner của từng thuộc tính, chọn chế độ plan phù hợp và có quy trình xử lý sai lệch.
+When an external system is designated to manage an attribute, `ignore_changes` can prevent Terraform from continuously overwriting that value. However, it is not a drift detection tool, does not prevent provider refresh, and does not create an inventory mechanism for the whole infrastructure. To manage changes outside Terraform, teams must define attribute owners, choose the right plan modes, and maintain a workflow for handling discrepancies.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích drift là gì và vì sao Terraform cần refresh trạng thái từ provider.
-- Mô tả chính xác `lifecycle.ignore_changes` tác động đến quá trình lập kế hoạch như thế nào.
-- Phân biệt bỏ qua thay đổi thuộc tính với phát hiện và đồng bộ drift.
-- Sử dụng `terraform plan`, `terraform plan -refresh-only` và `terraform apply -refresh-only` đúng mục đích.
-- Nhận biết giới hạn của drift detection đối với resource chưa nằm trong state.
-- Chọn thuộc tính phù hợp để ignore khi có hệ thống bên ngoài được giao quyền quản lý.
-- Phân biệt drift cần chấp nhận, drift cần khôi phục và drift cần điều tra.
-- Thiết kế quy trình CI định kỳ phát hiện drift và thông báo an toàn.
-- Tránh dùng `ignore_changes` để che lỗi cấu hình hoặc thay thế kiểm soát bảo mật.
+- Explain what drift is and why Terraform needs to refresh state from providers.
+- Accurately describe how `lifecycle.ignore_changes` affects the planning process.
+- Distinguish ignoring attribute changes from detecting and synchronizing drift.
+- Use `terraform plan`, `terraform plan -refresh-only`, and `terraform apply -refresh-only` for their intended purposes.
+- Recognize limitations of drift detection for resources not yet in state.
+- Choose appropriate attributes to ignore when an external system is granted management authority.
+- Distinguish drift to accept, drift to restore, and drift to investigate.
+- Design a periodic CI workflow to detect drift and notify safely.
+- Avoid using `ignore_changes` to mask configuration errors or replace security controls.
 
-## 2. Drift trong Terraform là gì?
+## 2. What is drift in Terraform?
 
-### 2.1. Ba nguồn thông tin Terraform đối chiếu
+### 2.1. Three sources of information Terraform compares
 
-Khi lập kế hoạch, Terraform kết hợp:
+When planning, Terraform combines:
 
-1. **Configuration:** trạng thái mong muốn được khai báo trong các file `.tf` và input variables.
-2. **State:** binding và thuộc tính gần nhất Terraform đã ghi nhận cho các resource instance.
-3. **Remote object:** trạng thái thực tế mà provider đọc được từ cloud API hoặc dịch vụ đích.
+1. **Configuration:** desired state declared in `.tf` files and input variables.
+2. **State:** the most recent bindings and attributes Terraform recorded for resource instances.
+3. **Remote object:** actual state read by the provider from cloud APIs or the target service.
 
-Drift xuất hiện khi trạng thái thực tế khác với trạng thái mà Terraform dự kiến dựa trên cấu hình và state, thường do thay đổi ngoài một lần apply Terraform.
+Drift occurs when actual state differs from what Terraform expects based on configuration and state, typically due to changes outside a Terraform apply.
 
-Ví dụ, HCL khai báo security group chỉ cho phép HTTPS, nhưng một người dùng thêm rule mở cổng SSH trực tiếp trên cloud console. Khi provider refresh, Terraform có thể phát hiện rule thực tế khác cấu hình và plan đề xuất loại bỏ rule ngoài dự kiến.
+For example, HCL declares a security group allowing only HTTPS, yet a user adds a rule opening SSH directly in the cloud console. When the provider refreshes, Terraform can detect that the actual rule differs from configuration and plan to remove the unexpected rule.
 
-### 2.2. Drift có thể đến từ đâu?
+### 2.2. Where can drift come from?
 
-- Người vận hành sửa tài nguyên trực tiếp trên cloud console hoặc CLI.
-- Một pipeline khác hoặc công cụ IaC khác thay đổi cùng đối tượng.
-- Autoscaling controller điều chỉnh capacity theo tải.
-- Kubernetes operator hoặc hệ thống tự động cập nhật một số thuộc tính.
-- Dịch vụ nền tảng chuẩn hóa hoặc thay đổi thuộc tính qua API.
-- Thay đổi khẩn cấp được thực hiện ngoài quy trình Terraform.
+- Operators modifying resources directly in the cloud console or CLI.
+- Another pipeline or IaC tool altering the same object.
+- An autoscaling controller adjusting capacity based on load.
+- A Kubernetes operator or automation system updating specific attributes.
+- A platform service normalizing or altering attributes via API.
+- Emergency changes executed outside the Terraform workflow.
 
-Không phải mọi thay đổi ngoài Terraform đều là sai. Có thay đổi được chủ động giao cho một controller hoặc nhóm khác quản lý; cũng có thay đổi ngoài ý muốn cần được điều tra và khôi phục.
+Not every change outside Terraform is wrong. Some changes are intentionally delegated to another controller or team; others are unintended modifications needing investigation and restoration.
 
-### 2.3. Terraform phát hiện drift trong phạm vi nào?
+### 2.3. Within what scope does Terraform detect drift?
 
-Terraform chủ yếu refresh những resource instance đã được ghi nhận trong state hiện tại và có thể đọc qua provider. Nó không tự động quét toàn bộ tài khoản cloud để tìm mọi tài nguyên chưa được quản lý.
+Terraform primarily refreshes resource instances already recorded in the current state and readable through providers. It does not automatically scan the entire cloud account to find every unmanaged resource.
 
-Một resource được tạo thủ công nhưng chưa import vào state sẽ không tự xuất hiện trong plan của root module chỉ vì nó tồn tại trên cloud. Muốn phát hiện tài nguyên ngoài state, cần inventory, cloud asset discovery, policy scanner hoặc quy trình import/adoption riêng.
+A resource created manually without being imported into state will not automatically appear in a root module's plan just because it exists in the cloud. To discover resources outside state, you need inventory, cloud asset discovery, policy scanners, or separate import/adoption workflows.
 
-Khả năng phát hiện còn phụ thuộc provider có đọc được thuộc tính hay không, quyền API được cấp, schema của resource và cách dịch vụ trả dữ liệu.
+Detection capability also depends on whether the provider reads the attribute, granted API permissions, resource schema, and how the service returns data.
 
-## 3. `lifecycle.ignore_changes` là gì?
+## 3. What is `lifecycle.ignore_changes`?
 
-### 3.1. Quy tắc bỏ qua một số thuộc tính khi update
+### 3.1. Rule to ignore specific attributes on update
 
-`ignore_changes` là lifecycle meta-argument được khai báo bên trong resource block. Nó yêu cầu Terraform bỏ qua thay đổi ở các thuộc tính được chỉ định khi lập kế hoạch cập nhật resource.
+`ignore_changes` is a lifecycle meta-argument declared inside a resource block. It instructs Terraform to ignore changes in specified attributes when planning updates to the resource.
 
 ```hcl
 variable "ami_id" {
@@ -84,31 +84,31 @@ resource "aws_instance" "application" {
 }
 ```
 
-Ví dụ này cho phép hệ thống quét bảo mật cập nhật tag `LastScannedAt` mà Terraform không cố ghi lại giá trị cũ trong các lần update tiếp theo. Các thuộc tính khác như `instance_type` hoặc tag `Owner` vẫn được Terraform quản lý bình thường.
+This example allows a security scanner to update the `LastScannedAt` tag without Terraform trying to write back the old value on subsequent updates. Other attributes such as `instance_type` or the `Owner` tag remain managed by Terraform as usual.
 
-### 3.2. Ignore không có nghĩa là thuộc tính không được dùng khi tạo
+### 3.2. Ignoring does not mean the attribute is unused on creation
 
-Các giá trị trong cấu hình vẫn được dùng khi Terraform tạo resource lần đầu. `ignore_changes` chủ yếu điều chỉnh cách Terraform xử lý khác biệt trong các lần cập nhật sau đó.
+Values in the configuration are still used when Terraform creates the resource initially. `ignore_changes` primarily alters how Terraform handles differences during subsequent updates.
 
-Ví dụ, nếu `desired_capacity` được khai báo là `2` và resource được tạo mới, Terraform dùng giá trị đó. Sau khi autoscaling controller tăng capacity lên `5`, `ignore_changes = [desired_capacity]` có thể ngăn Terraform hạ nó về `2` trong một update plan.
+For example, if `desired_capacity` is declared as `2` and the resource is newly created, Terraform uses that value. After the autoscaling controller increases capacity to `5`, `ignore_changes = [desired_capacity]` can prevent Terraform from lowering it back to `2` in an update plan.
 
-### 3.3. Ignore không tắt refresh
+### 3.3. Ignoring does not disable refresh
 
-`ignore_changes` không yêu cầu provider ngừng đọc resource và không tắt refresh. Terraform vẫn cần đọc trạng thái từ xa để làm việc với state và các thuộc tính khác.
+`ignore_changes` does not tell the provider to stop reading the resource and does not turn off refresh. Terraform still needs to read remote status to work with state and other attributes.
 
-Điểm khác biệt nằm ở bước xử lý diff: với thuộc tính được ignore, Terraform không đề xuất điều chỉnh nó về giá trị trong cấu hình theo cách thông thường. Vì vậy, một normal plan có thể không hiển thị hành động sửa thuộc tính đó dù remote value đã khác HCL.
+The difference lies in diff handling: for an ignored attribute, Terraform does not propose adjusting it back to the configuration value in the normal way. Thus, a normal plan may not show an action modifying that attribute even though the remote value differs from HCL.
 
-Khi cần kiểm toán giá trị thực tế của thuộc tính đang ignore, không nên kết luận “không có drift” chỉ từ normal plan. Hãy xem refresh-only plan, state sau khi refresh, dữ liệu provider/API và audit log phù hợp.
+When auditing the actual value of an ignored attribute, do not conclude "no drift" from a normal plan alone. Inspect a refresh-only plan, state after refresh, provider/API data, and appropriate audit logs.
 
-### 3.4. Ignore không thay đổi quyền sở hữu hạ tầng
+### 3.4. Ignoring does not change infrastructure ownership
 
-`ignore_changes` không cấp quyền cho controller bên ngoài, không kiểm tra danh tính người thay đổi và không ghi lại lý do thay đổi. Nhóm cần xác định rõ hệ thống nào được phép cập nhật thuộc tính đó và ai chịu trách nhiệm kiểm soát.
+`ignore_changes` does not grant permissions to an external controller, does not verify the actor's identity, and does not record why changes occurred. Teams must explicitly define which system is allowed to update that attribute and who is accountable for oversight.
 
-Nếu không có owner bên ngoài được xác định, ignore một thuộc tính có thể khiến thay đổi sai tồn tại lâu hơn mà không được cảnh báo.
+Without a defined external owner, ignoring an attribute can allow bad changes to persist longer without alerts.
 
-## 4. Cú pháp ignore_changes
+## 4. `ignore_changes` syntax
 
-### 4.1. Ignore một thuộc tính
+### 4.1. Ignoring a single attribute
 
 ```hcl
 lifecycle {
@@ -116,9 +116,9 @@ lifecycle {
 }
 ```
 
-Phù hợp khi một controller được giao quản lý capacity nhưng Terraform vẫn quản lý các thuộc tính khác của resource.
+Appropriate when a controller is assigned to manage capacity while Terraform continues managing the resource's other attributes.
 
-### 4.2. Ignore một phần thuộc tính dạng map
+### 4.2. Ignoring part of a map attribute
 
 ```hcl
 lifecycle {
@@ -129,9 +129,9 @@ lifecycle {
 }
 ```
 
-Khai báo theo key giúp giới hạn phạm vi bỏ qua. Cú pháp và khả năng cập nhật từng phần tử phụ thuộc cấu trúc thuộc tính của resource/provider; hãy xác nhận đường dẫn thuộc tính hợp lệ trong schema.
+Key-level declarations narrow the ignore scope. Syntax and per-element update capabilities depend on the resource/provider's attribute structure; confirm valid attribute paths in the schema.
 
-### 4.3. Ignore toàn bộ một thuộc tính
+### 4.3. Ignoring an entire attribute
 
 ```hcl
 lifecycle {
@@ -139,7 +139,7 @@ lifecycle {
 }
 ```
 
-Khai báo này rộng hơn ignore một key cụ thể: các thay đổi trong map `tags` đều bị bỏ qua khi lập kế hoạch update. Nếu Terraform còn cần quản lý các tag khác, dùng đường dẫn cụ thể để tránh bỏ qua ngoài ý muốn.
+This declaration is broader than ignoring a single key: all changes in the `tags` map are ignored during update planning. If Terraform still needs to manage other tags, use specific paths to avoid unintended omissions.
 
 ### 4.4. `ignore_changes = all`
 
@@ -149,23 +149,23 @@ lifecycle {
 }
 ```
 
-`all` yêu cầu Terraform bỏ qua mọi thay đổi thuộc tính khi update resource. Terraform vẫn có thể tạo hoặc destroy resource theo cấu hình và state, nhưng sẽ không đề xuất update thuộc tính của resource đó.
+`all` tells Terraform to ignore all attribute changes when updating the resource. Terraform can still create or destroy the resource per configuration and state, but will not propose attribute updates on that resource.
 
-Đây là lựa chọn rất rộng và thường làm suy yếu mục đích quản lý cấu hình bằng Terraform. Chỉ dùng khi có lý do đặc biệt, owner bên ngoài rõ ràng và quy trình kiểm soát riêng.
+This is a very broad choice and typically weakens the purpose of managing configuration with Terraform. Use it only with special justification, a clear external owner, and dedicated oversight controls.
 
-### 4.5. Ignore chỉ áp dụng trong resource có lifecycle
+### 4.5. Ignore applies only within a resource's lifecycle
 
-`ignore_changes` là lifecycle meta-argument của managed resource. Nó không phải cờ toàn cục, không áp dụng trực tiếp cho data source và không thay thế validation, policy hoặc quyền IAM.
+`ignore_changes` is a lifecycle meta-argument on managed resources. It is not a global flag, does not apply directly to data sources, and does not replace validation, policies, or IAM permissions.
 
-## 5. Ví dụ: autoscaling controller quản lý desired capacity
+## 5. Example: autoscaling controller managing desired capacity
 
-### 5.1. Vấn đề nếu không ignore
+### 5.1. Problem without ignoring
 
-Giả sử Terraform tạo Auto Scaling Group với capacity ban đầu là `2`. Autoscaling policy tăng số instance lên `5` khi tải cao. Nếu HCL vẫn khai báo `desired_capacity = 2` và Terraform tiếp tục quản lý thuộc tính đó, normal plan có thể đề xuất hạ capacity về `2`.
+Suppose Terraform creates an Auto Scaling Group with an initial capacity of `2`. An autoscaling policy raises instance count to `5` under high load. If HCL still declares `desired_capacity = 2` and Terraform continues managing that attribute, a normal plan may propose reducing capacity back to `2`.
 
-Điều này tạo ra cuộc tranh chấp giữa Terraform và autoscaling controller: một bên điều chỉnh theo cấu hình, bên kia điều chỉnh theo tải thực tế.
+This creates contention between Terraform and the autoscaling controller: one adjusts based on static configuration, the other based on real load.
 
-### 5.2. Giao ownership của một thuộc tính cho controller
+### 5.2. Delegating ownership of one attribute to a controller
 
 ```hcl
 resource "aws_autoscaling_group" "application" {
@@ -181,18 +181,18 @@ resource "aws_autoscaling_group" "application" {
 }
 ```
 
-Trong mô hình này:
+In this model:
 
-- Terraform quản lý tên nhóm, min/max size, subnet và các thuộc tính khác.
-- Autoscaling controller được giao quyền điều chỉnh desired capacity.
-- Giá trị `2` vẫn được dùng khi tạo resource lần đầu.
-- Sau khi controller thay đổi capacity, Terraform không cố ép nó về `2` trong normal update plan.
+- Terraform manages the group name, min/max size, subnets, and other attributes.
+- The autoscaling controller is granted authority to adjust `desired_capacity`.
+- The value `2` is still used when initially creating the resource.
+- After the controller changes capacity, Terraform does not force it back to `2` in normal update plans.
 
-Trước khi áp dụng, cần xác nhận controller thật sự quản lý capacity và policy của nó không vượt qua giới hạn an toàn. Nếu nhóm muốn Terraform kiểm soát capacity trở lại, cần bỏ ignore theo kế hoạch và review plan trước khi apply.
+Before adopting this, confirm the controller genuinely manages capacity and its policy cannot exceed safe bounds. If the team wants Terraform to regain control of capacity, remove the ignore in a planned change and review the plan before applying.
 
-## 6. Ví dụ: controller cập nhật một số tag
+## 6. Example: controller updating specific tags
 
-### 6.1. Chỉ bỏ qua tag được giao cho hệ thống ngoài
+### 6.1. Ignore only tags assigned to external systems
 
 ```hcl
 variable "application_name" {
@@ -225,290 +225,290 @@ resource "aws_instance" "application" {
 }
 ```
 
-Hệ thống scan có thể cập nhật `LastScannedAt`; Terraform tiếp tục quản lý `Name` và `Owner`. Nếu dùng `ignore_changes = [tags]`, Terraform sẽ bỏ qua thay đổi của cả map, kể cả các tag mà nhóm muốn quản lý.
+The scanning system can update `LastScannedAt`; Terraform continues managing `Name` and `Owner`. Using `ignore_changes = [tags]` would make Terraform ignore changes across the entire map, including tags the team wants to manage.
 
-### 6.2. Quy định ownership theo từng key
+### 6.2. Defining ownership per key
 
-Với tags dùng chung, nên lập bảng ai quản lý từng key:
+For shared tags, establish a table showing who manages each key:
 
-| Tag key | Owner | Cách xử lý trong Terraform |
+| Tag key | Owner | Handling in Terraform |
 |---|---|---|
-| `Name` | Platform team | Terraform quản lý |
-| `Owner` | Platform team | Terraform quản lý |
-| `CostCenter` | Finance/platform | Terraform quản lý theo input đã duyệt |
-| `LastScannedAt` | Security scanner | Có thể ignore key này |
-| `PatchWindow` | Operations controller | Chỉ ignore nếu controller được giao quyền rõ ràng |
+| `Name` | Platform team | Managed by Terraform |
+| `Owner` | Platform team | Managed by Terraform |
+| `CostCenter` | Finance/platform | Managed by Terraform per approved input |
+| `LastScannedAt` | Security scanner | Can ignore this key |
+| `PatchWindow` | Operations controller | Ignore only if controller has explicit authority |
 
-Không ignore một key chỉ vì nó thường xuyên thay đổi. Trước hết xác định nguồn thay đổi có hợp lệ và có audit trail hay không.
+Do not ignore a key merely because it changes frequently. First verify whether the source of change is legitimate and has an audit trail.
 
-## 7. Cơ chế phát hiện drift bằng Terraform plan
+## 7. Drift detection mechanisms using Terraform plan
 
-### 7.1. Normal plan mặc định refresh state
+### 7.1. Normal plan refreshes state by default
 
 ```bash
 terraform plan
 ```
 
-Normal plan mặc định refresh các resource đã được quản lý trước khi so sánh với cấu hình. Terraform dùng dữ liệu provider đọc được để tính hành động cần thiết nhằm đưa hệ thống về trạng thái mong muốn.
+A normal plan refreshes managed resources by default before comparing against configuration. Terraform uses provider-read data to calculate actions needed to bring the system to the desired state.
 
-Nếu có drift ở thuộc tính Terraform quản lý, plan có thể hiển thị update hoặc replacement. Ví dụ một security group rule bị mở rộng ngoài Terraform có thể được plan đề xuất thu hẹp lại theo HCL.
+If drift occurs on an attribute managed by Terraform, the plan can show an update or replacement. For instance, a security group rule widened outside Terraform can be proposed by the plan to be narrowed back per HCL.
 
-### 7.2. Normal plan với saved plan
+### 7.2. Normal plan with a saved plan
 
 ```bash
 terraform plan -out=review.tfplan
 terraform show review.tfplan
 ```
 
-Saved plan giúp reviewer xem lại kế hoạch cụ thể trước khi apply. Plan file có thể chứa dữ liệu nhạy cảm; lưu trong artifact có giới hạn quyền truy cập và thời gian lưu, không commit vào Git hoặc đính kèm công khai.
+Saved plans let reviewers examine the exact plan before applying. Plan files can contain sensitive data; store them in artifacts with restricted access and retention limits, and never commit them to Git or attach them publicly.
 
-### 7.3. `-refresh=false` không phù hợp cho drift detection
+### 7.3. `-refresh=false` is unsuitable for drift detection
 
 ```bash
 terraform plan -refresh=false
 ```
 
-Tùy chọn này bỏ qua bước refresh từ provider. Plan dựa trên state hiện có và có thể không nhận ra thay đổi ngoài Terraform kể từ lần state được cập nhật gần nhất.
+This option skips the refresh step from the provider. The plan relies on existing state and may miss changes made outside Terraform since the last state update.
 
-Không dùng `-refresh=false` trong job định kỳ phát hiện drift. Nó có thể hữu ích trong một số tình huống chẩn đoán hoặc giảm truy vấn API có chủ đích, nhưng kết quả không đại diện cho trạng thái remote mới nhất.
+Do not use `-refresh=false` in scheduled drift detection jobs. It can be useful in certain diagnostic scenarios or intentional API query reductions, but results do not represent the latest remote state.
 
-## 8. Refresh-only mode để xem thay đổi remote
+## 8. Refresh-only mode to inspect remote changes
 
-### 8.1. Tạo refresh-only plan
+### 8.1. Creating a refresh-only plan
 
 ```bash
 terraform plan -refresh-only
 ```
 
-Refresh-only mode tập trung vào việc cập nhật state theo trạng thái thực tế mà provider đọc được. Plan mô tả các thay đổi state dự kiến, không đề xuất chỉnh sửa tài nguyên remote để khớp HCL.
+Refresh-only mode focuses on updating state to match the actual state read by the provider. The plan describes proposed state updates and does not propose modifying remote resources to match HCL.
 
-Chế độ này hữu ích khi nhóm muốn xem drift đã xảy ra và quyết định có chấp nhận trạng thái remote mới làm baseline state hay không.
+This mode is useful when teams want to inspect drift that occurred and decide whether to accept the new remote state as the state baseline.
 
-### 8.2. Refresh-only plan không sửa cloud resource
+### 8.2. Refresh-only plan does not modify cloud resources
 
-`terraform plan -refresh-only` chỉ lập kế hoạch. Nó không tự thay đổi hạ tầng và cũng không tự ghi state mới lên backend.
+`terraform plan -refresh-only` only creates a plan. It neither alters infrastructure nor writes new state to the backend.
 
-Đọc plan trước khi chấp thuận. Một thay đổi remote có thể là hotfix hợp lệ, nhưng cũng có thể là mở rộng quyền truy cập hoặc xóa thuộc tính bảo vệ.
+Read the plan before approving. A remote change could be a valid hotfix, or it could be broadened access permissions or removed protective settings.
 
-### 8.3. Áp dụng refresh-only để cập nhật state
+### 8.3. Applying refresh-only to update state
 
 ```bash
 terraform apply -refresh-only
 ```
 
-Khi được phê duyệt, lệnh này ghi nhận trạng thái remote đã refresh vào state mà không thay đổi resource trên nền tảng. Nó cập nhật baseline mà Terraform sẽ dùng cho các lần plan tiếp theo.
+Once approved, this command records the refreshed remote status into state without modifying platform resources. It updates the baseline Terraform will use for subsequent plans.
 
-Không dùng refresh-only apply chỉ để làm biến mất diff. Trước hết phải phân loại drift và quyết định có chấp nhận thay đổi ngoài Terraform hay không.
+Do not use refresh-only apply just to make diffs vanish. First classify the drift and decide whether to accept the out-of-band change.
 
-### 8.4. Sau khi refresh state
+### 8.4. After refreshing state
 
 ```bash
 terraform state show aws_instance.application
 terraform plan
 ```
 
-`state show` giúp kiểm tra các thuộc tính đã được ghi nhận. Normal plan tiếp theo cho biết cấu hình hiện tại còn khác state/remote ở những điểm Terraform đang quản lý hay không.
+`state show` inspects the recorded attributes. A subsequent normal plan shows whether the current configuration still differs from state/remote on points Terraform manages.
 
-Nếu cấu hình HCL vẫn khai báo một giá trị khác với remote, normal plan có thể đề xuất đưa tài nguyên về HCL. Nếu thuộc tính đang được ignore, normal plan có thể tiếp tục bỏ qua diff đó theo lifecycle rule.
+If HCL configuration still declares a value different from remote, a normal plan may propose bringing the resource back to HCL. If the attribute is ignored, a normal plan may continue skipping that diff per the lifecycle rule.
 
-### 8.5. Phân biệt refresh-only với apply thông thường
+### 8.5. Distinguishing refresh-only from normal apply
 
-| Lệnh | Mục đích | Có sửa remote resource? | Có ghi state khi apply? |
+| Command | Purpose | Modifies remote resources? | Writes state on apply? |
 |---|---|---|---|
-| `terraform plan` | Tính thay đổi để khớp HCL | Không trong bước plan | Không |
-| `terraform apply` | Thực hiện kế hoạch thay đổi hạ tầng | Có thể có | Có |
-| `terraform plan -refresh-only` | Xem thay đổi remote sẽ cập nhật vào state | Không | Không, vì chỉ plan |
-| `terraform apply -refresh-only` | Chấp nhận refresh và cập nhật state | Không | Có |
+| `terraform plan` | Compute changes to match HCL | No during plan step | No |
+| `terraform apply` | Execute plan changing infrastructure | Potentially | Yes |
+| `terraform plan -refresh-only` | View remote changes that would update state | No | No, plan only |
+| `terraform apply -refresh-only` | Accept refresh and update state | No | Yes |
 
-## 9. Mối quan hệ giữa ignore_changes và drift detection
+## 9. Relationship between ignore_changes and drift detection
 
-### 9.1. Hai cơ chế giải quyết hai mục tiêu khác nhau
+### 9.1. Two mechanisms addressing two different goals
 
-| Cơ chế | Mục tiêu | Kết quả chính |
+| Mechanism | Goal | Primary outcome |
 |---|---|---|
-| `ignore_changes` | Không để Terraform ghi đè các thuộc tính được giao cho owner khác | Bỏ qua một số diff khi lập kế hoạch update |
-| Normal `terraform plan` | Tính hành động để đưa resource về cấu hình | Có thể đề xuất sửa drift ở thuộc tính Terraform quản lý |
-| `terraform plan -refresh-only` | Quan sát thay đổi remote và tác động lên state | Đề xuất cập nhật state theo remote |
-| Cloud audit/inventory | Theo dõi hoạt động và tài nguyên trong phạm vi nền tảng | Có thể phát hiện cả thay đổi hoặc resource ngoài Terraform |
+| `ignore_changes` | Prevent Terraform from overwriting attributes delegated to another owner | Ignores specific diffs when planning updates |
+| Normal `terraform plan` | Compute actions to bring resources to configuration | Can propose fixing drift on Terraform-managed attributes |
+| `terraform plan -refresh-only` | Observe remote changes and impact on state | Proposes updating state to match remote |
+| Cloud audit/inventory | Track activities and resources across the platform | Can detect changes or resources outside Terraform |
 
-`ignore_changes` không thay thế drift detection. Drift detection cũng không tự quyết định thuộc tính nào nên được Terraform hay controller khác sở hữu.
+`ignore_changes` does not replace drift detection. Nor does drift detection automatically decide which attributes should be owned by Terraform versus another controller.
 
-### 9.2. Thuộc tính bị ignore có thể không xuất hiện như update trong normal plan
+### 9.2. Ignored attributes may not appear as updates in a normal plan
 
-Giả sử `desired_capacity` được ignore và controller thay đổi từ `2` lên `5`. Normal plan có thể không đề xuất hạ về `2`, vì Terraform đã được cấu hình bỏ qua thuộc tính đó.
+Suppose `desired_capacity` is ignored and the controller raises it from `2` to `5`. A normal plan may not propose lowering capacity back to `2`, because Terraform is configured to ignore that attribute.
 
-Điều này là hành vi được yêu cầu, không phải bằng chứng remote value vẫn bằng `2`. Khi cần audit capacity thực tế, xem thông tin provider/API, refresh-only plan/state và metric của autoscaling controller.
+This is the requested behavior, not proof that the remote value is still `2`. When auditing actual capacity, inspect provider/API info, refresh-only plan/state, and autoscaling controller metrics.
 
-### 9.3. Không dùng refresh-only như cơ chế tự chấp thuận mọi drift
+### 9.3. Do not use refresh-only as a mechanism to auto-accept all drift
 
-Refresh-only apply cập nhật baseline state theo remote. Nếu thay đổi ngoài Terraform là trái phép hoặc sai cấu hình, chấp nhận nó vào state có thể khiến Terraform ngừng đề xuất khôi phục về giá trị cũ trong một số trường hợp.
+A refresh-only apply updates the state baseline to match remote. If a change outside Terraform is unauthorized or misconfigured, accepting it into state can stop Terraform from proposing restoration to the old value in some cases.
 
-Trước khi apply refresh-only, xác định ai thay đổi, thay đổi có được duyệt không, thuộc tính nào bị ảnh hưởng và HCL có cần cập nhật hay không.
+Before applying refresh-only, determine who made the change, whether it is approved, which attributes are affected, and whether HCL needs updating.
 
-### 9.4. Ignore không làm mất trách nhiệm audit
+### 9.4. Ignoring does not remove audit responsibility
 
-Khi dùng ignore, nhóm vẫn cần biết controller đã thay đổi thuộc tính nào, vào thời điểm nào và có nằm trong giới hạn cho phép không. Có thể dùng audit logs, metrics, policy engine hoặc inventory report để quan sát những giá trị mà normal plan không đưa thành update.
+When using ignore, teams still need to know which attributes the controller modified, when, and whether values stayed within permitted bounds. Use audit logs, metrics, policy engines, or inventory reports to observe values that normal plans omit from updates.
 
-## 10. Quy trình phân loại và xử lý drift
+## 10. Drift classification and handling workflow
 
-### 10.1. Phân loại theo quyền sở hữu
+### 10.1. Classifying by ownership
 
-| Loại drift | Ví dụ | Hướng xử lý |
+| Drift type | Example | Handling direction |
 |---|---|---|
-| Thay đổi hợp lệ do owner ngoài quản lý | Autoscaler tăng desired capacity | Xác nhận owner, giữ ignore có phạm vi hẹp và audit giá trị |
-| Thay đổi hợp lệ cần Terraform tiếp nhận | Nhóm vận hành thay đổi retention đã được phê duyệt | Cập nhật HCL/input, review plan rồi triển khai theo quy trình |
-| Thay đổi ngoài ý muốn | Security group mở cổng trái policy | Điều tra, sửa HCL nếu cần và apply để khôi phục |
-| Thay đổi chưa rõ nguồn | Tag hoặc IAM policy đổi không có ticket | Giữ nguyên hiện trạng, kiểm tra audit log và owner trước khi đồng bộ |
-| Resource không có trong state | Một VM được tạo thủ công | Đánh giá inventory, import hoặc decommission theo ownership |
+| Valid change managed by external owner | Autoscaler increases desired capacity | Confirm owner, keep narrow ignore, and audit values |
+| Valid change for Terraform to adopt | Operations changed approved retention | Update HCL/inputs, review plan, and deploy per process |
+| Unintended change | Security group opened port violating policy | Investigate, fix HCL if needed, and apply to restore |
+| Unattributed change | Tag or IAM policy changed without a ticket | Leave current state, check audit logs and owner before syncing |
+| Resource absent from state | A VM was created manually | Assess inventory, import, or decommission based on ownership |
 
-### 10.2. Nếu cấu hình Terraform vẫn là nguồn chuẩn
+### 10.2. When Terraform configuration remains the standard
 
-Khi remote value thay đổi ngoài ý muốn, normal plan thường đề xuất đưa resource về cấu hình HCL. Review hành động, đánh giá tác động rồi apply theo phê duyệt.
+When remote values change unexpectedly, a normal plan typically proposes returning the resource to HCL configuration. Review actions, assess impact, and apply per approval.
 
-Không chạy apply tự động cho mọi drift nếu thay đổi có thể xóa dữ liệu, thay network route, mở rộng IAM hoặc gây downtime.
+Do not run automatic applies for every drift if changes could delete data, alter network routes, expand IAM, or cause downtime.
 
-### 10.3. Nếu thay đổi ngoài Terraform là hợp lệ
+### 10.3. When the external change is legitimate
 
-Nếu nhóm quyết định giữ remote value mới, có thể cập nhật HCL để phản ánh giá trị đó rồi review plan. Khi mục tiêu là ghi nhận remote state mới mà chưa muốn thay đổi resource, refresh-only plan/apply có thể là một phần của quy trình chấp nhận drift.
+If the team decides to keep the new remote value, update HCL to reflect it and review the plan. When the goal is recording new remote state without modifying resources yet, refresh-only plan/apply can be part of the drift adoption workflow.
 
-Không dùng `ignore_changes` như cách nhanh nhất để chấp nhận một thay đổi chưa rõ owner. Nếu Terraform vẫn là owner của thuộc tính, cập nhật cấu hình thường giữ được source of truth rõ ràng hơn.
+Do not use `ignore_changes` as a shortcut to accept a change with an unclear owner. If Terraform remains the owner of the attribute, updating configuration preserves a clearer source of truth.
 
-### 10.4. Nếu controller ngoài được giao quyền
+### 10.4. When an external controller is granted authority
 
-Khai báo ignore chính xác thuộc tính do controller quản lý, ghi rõ tên controller và trách nhiệm của nó trong README/runbook. Giữ Terraform quản lý các thuộc tính còn lại.
+Declare ignore on the exact attributes managed by the controller, and document the controller name and responsibilities in the README/runbook. Keep Terraform managing the remaining attributes.
 
-Theo dõi controller bằng metric, event hoặc audit log. Khi controller ngừng hoạt động hoặc quyền ownership thay đổi, rà soát và bỏ ignore theo một pull request có plan review.
+Monitor the controller via metrics, events, or audit logs. When the controller is retired or ownership shifts, review and remove the ignore via a pull request with plan review.
 
-### 10.5. Nếu thay đổi là sự cố bảo mật
+### 10.5. When the change is a security incident
 
-Drift liên quan IAM, network exposure, encryption, public access hoặc logging có thể là dấu hiệu sự cố. Thực hiện quy trình incident response và thu thập audit evidence trước khi thay đổi lại tài nguyên.
+Drift involving IAM, network exposure, encryption, public access, or logging can signal an incident. Follow incident response procedures and collect audit evidence before altering the resource again.
 
-Không refresh-only apply hoặc thêm ignore chỉ để làm sạch plan trong khi chưa xác định được nguyên nhân.
+Do not apply refresh-only or add ignore just to clean up the plan before determining the cause.
 
-## 11. Thiết kế ignore_changes có trách nhiệm
+## 11. Designing ignore_changes responsibly
 
-### 11.1. Ghi rõ owner và lý do
+### 11.1. Document owner and rationale
 
-Mỗi ignore rule nên có thể trả lời:
+Every ignore rule should be able to answer:
 
-- Hệ thống hoặc nhóm nào được phép thay đổi thuộc tính?
-- Vì sao Terraform không nên ghi đè giá trị đó?
-- Controller có giới hạn và audit log nào?
-- Nhóm nào chịu trách nhiệm kiểm tra giá trị thực tế?
-- Khi nào cần bỏ ignore và chuyển ownership về Terraform?
+- Which system or team is allowed to modify the attribute?
+- Why should Terraform not overwrite that value?
+- What limits and audit logs does the controller have?
+- Which team is accountable for inspecting actual values?
+- When should the ignore be removed and ownership returned to Terraform?
 
-Có thể ghi chú ngay trong HCL:
+You can add comments directly in HCL:
 
 ```hcl
 lifecycle {
-  # Capacity được Application Auto Scaling điều chỉnh theo metric.
-  # Terraform vẫn quản lý min_size và max_size.
+  # Capacity is adjusted by Application Auto Scaling based on metrics.
+  # Terraform still manages min_size and max_size.
   ignore_changes = [desired_capacity]
 }
 ```
 
-### 11.2. Giữ phạm vi ignore nhỏ nhất
+### 11.2. Keep ignore scope minimal
 
-Ưu tiên ignore một thuộc tính hoặc một key cụ thể thay vì toàn bộ map hay `all`. Phạm vi càng rộng thì càng nhiều thay đổi có thể bị ẩn khỏi normal plan.
+Prefer ignoring a single attribute or a specific key instead of an entire map or `all`. The broader the scope, the more changes can be hidden from normal plans.
 
-Ví dụ, nếu security scanner chỉ thay `LastScannedAt`, đừng ignore toàn bộ `tags`. Nếu autoscaler chỉ thay desired capacity, vẫn giữ Terraform quản lý min/max size và các thuộc tính khác.
+For example, if a security scanner only edits `LastScannedAt`, do not ignore all of `tags`. If an autoscaler only changes `desired_capacity`, keep Terraform managing `min_size`/`max_size` and other attributes.
 
-### 11.3. Không ignore thuộc tính quan trọng chỉ để tránh diff
+### 11.3. Do not ignore critical attributes just to avoid diffs
 
-Không thêm ignore cho các thuộc tính như IAM policy, security group ingress, encryption, public access, backup retention hoặc deletion protection chỉ vì chúng thường xuyên tạo plan diff.
+Do not add ignore to attributes such as IAM policies, security group ingress, encryption, public access, backup retention, or deletion protection simply because they frequently generate plan diffs.
 
-Với thuộc tính quan trọng, xác định nguyên nhân drift và owner. Ignore có thể khiến thay đổi trái phép hoặc suy giảm bảo mật không được sửa trong normal plan.
+For critical attributes, determine the drift cause and owner. Ignoring them can prevent unauthorized changes or security degradations from being fixed in a normal plan.
 
-### 11.4. Không xem ignore là cơ chế đồng bộ
+### 11.4. Do not treat ignore as a synchronization mechanism
 
-`ignore_changes` không đẩy giá trị Terraform sang controller và cũng không đồng bộ controller về Terraform. Nó chỉ thay đổi cách Terraform xử lý các diff được chỉ định.
+`ignore_changes` does not push Terraform values to the controller nor sync controller state back to Terraform. It only alters how Terraform handles the specified diffs.
 
-Nếu hai hệ thống cùng ghi một thuộc tính mà không có ownership rõ, sẽ có nguy cơ ghi đè lẫn nhau hoặc tạo trạng thái khó dự đoán.
+If two systems both write to an attribute without clear ownership, there is a risk of mutual overwriting or unpredictable state.
 
-## 12. Drift detection định kỳ trong CI
+## 12. Periodic drift detection in CI
 
 ### 12.1. Scheduled normal plan
 
-Một job định kỳ có thể chạy normal plan để phát hiện những thay đổi Terraform cần sửa theo HCL:
+A periodic job can run a normal plan to detect changes Terraform needs to fix per HCL:
 
 ```bash
 terraform init -lockfile=readonly
 terraform plan -detailed-exitcode
 ```
 
-Với `-detailed-exitcode`, kết quả thường là:
+With `-detailed-exitcode`, typical outcomes are:
 
-| Exit code | Ý nghĩa |
+| Exit code | Meaning |
 |---|---|
-| `0` | Plan thành công và không có thay đổi được đề xuất |
-| `1` | Lỗi khi tạo plan |
-| `2` | Plan thành công và có thay đổi được đề xuất |
+| `0` | Plan succeeded with no proposed changes |
+| `1` | Error while generating plan |
+| `2` | Plan succeeded with proposed changes |
 
-Exit code `2` cần được xử lý theo policy của pipeline, không nhất thiết là job lỗi kỹ thuật. CI có thể gửi thông báo cho owner và lưu plan artifact an toàn.
+Exit code `2` must be handled according to pipeline policy, not necessarily as a technical job failure. CI can notify owners and store plan artifacts securely.
 
 ### 12.2. Scheduled refresh-only plan
 
-Để audit thay đổi remote được provider đọc và tác động dự kiến lên state, có thể chạy:
+To audit remote changes read by the provider and expected impact on state, you can run:
 
 ```bash
 terraform init -lockfile=readonly
 terraform plan -refresh-only -detailed-exitcode
 ```
 
-Job này chỉ tạo plan. Không tự động apply refresh-only hoặc normal plan trừ khi tổ chức có quy trình chấp thuận rõ ràng cho từng loại drift.
+This job only creates a plan. Do not auto-apply refresh-only or normal plans unless the organization has an explicit approval workflow for each type of drift.
 
-### 12.3. Quyền của CI
+### 12.3. CI permissions
 
-Job drift detection cần quyền đọc state và đọc resource từ provider. Không cấp quyền ghi cloud API nếu job chỉ lập plan và không cần apply.
+Drift detection jobs need permission to read state and read resources from providers. Do not grant cloud API write permissions if the job only generates plans and never applies.
 
-Backend có thể cần quyền tạo/giải phóng lock hoặc đọc metadata theo cơ chế riêng. Cấp quyền tối thiểu theo root module/workspace và không dùng một credential toàn quyền cho mọi môi trường.
+The backend may need permissions to acquire/release locks or read metadata per its mechanism. Grant least-privilege permissions per root module/workspace and avoid using one all-powerful credential across environments.
 
-### 12.4. Bảo vệ plan và log
+### 12.4. Protecting plans and logs
 
-Plan file, `terraform show -json` và state output có thể chứa giá trị nhạy cảm. CI cần:
+Plan files, `terraform show -json`, and state outputs can contain sensitive values. CI must:
 
-- Hạn chế người được tải artifact.
-- Giới hạn thời gian lưu.
-- Không in secret hoặc toàn bộ state vào log.
-- Không commit plan/state vào repository.
-- Gắn artifact với commit, root module, backend/workspace và thời điểm tạo.
-- Tạo plan mới nếu state hoặc cấu hình thay đổi trước khi apply.
+- Restrict who can download artifacts.
+- Limit retention periods.
+- Avoid printing secrets or full state to logs.
+- Never commit plans/state to repositories.
+- Tag artifacts with commit, root module, backend/workspace, and creation timestamp.
+- Generate a fresh plan if state or configuration changes before apply.
 
-### 12.5. Không tự động sửa mọi drift
+### 12.5. Do not auto-fix all drift
 
-Phát hiện drift và remediation là hai bước riêng. Một job có thể phát hiện plan khác rỗng rồi tạo ticket hoặc thông báo owner. Người chịu trách nhiệm cần phân loại trước khi quyết định sửa HCL, apply, refresh-only apply hoặc điều tra incident.
+Drift detection and remediation are two separate steps. A job can detect a non-empty plan and then open a ticket or alert owners. Accountable reviewers must classify it before deciding to edit HCL, apply, apply refresh-only, or investigate an incident.
 
-## 13. Những giới hạn và bẫy thường gặp
+## 13. Common limitations and pitfalls
 
-| Hiểu nhầm hoặc lỗi | Hệ quả | Cách xử lý |
+| Misconception or mistake | Consequence | Remedy |
 |---|---|---|
-| Nghĩ ignore_changes phát hiện drift | Normal plan có thể bỏ qua update ở thuộc tính được ignore | Dùng refresh-only và nguồn audit/provider để kiểm tra |
-| Nghĩ ignore_changes ngăn provider refresh | Bỏ qua khả năng quan sát trạng thái remote | Phân biệt refresh với xử lý diff |
-| Dùng `ignore_changes = all` cho tiện | Terraform không còn đề xuất update thuộc tính resource | Chỉ dùng khi có mô hình ownership đặc biệt và guardrail riêng |
-| Ignore toàn bộ tags | Bỏ qua cả tag Terraform cần quản lý | Ignore từng key được giao cho controller |
-| Dùng `-refresh=false` trong drift job | Không đọc thay đổi remote mới | Bật refresh mặc định hoặc dùng refresh-only |
-| Apply refresh-only không review | Chấp nhận thay đổi ngoài ý muốn vào state | Phân loại owner và tác động trước khi cập nhật state |
-| Nghĩ plan quét toàn bộ cloud account | Bỏ sót resource chưa nằm trong state | Kết hợp inventory/discovery và quy trình import |
-| Ignore IAM hoặc network diff chưa rõ nguyên nhân | Có thể che thay đổi trái phép | Điều tra audit logs và policy trước khi quyết định |
-| Dùng sensitive để bảo vệ state | Giá trị vẫn có thể nằm trong state/plan | Bảo vệ backend, artifact và quyền truy cập |
-| Cho rằng exit code 2 là lỗi plan | CI báo lỗi sai hoặc bỏ qua drift | Xử lý `-detailed-exitcode` theo từng mã |
+| Thinking ignore_changes detects drift | Normal plan may skip updates on ignored attributes | Use refresh-only and audit/provider sources to inspect |
+| Thinking ignore_changes prevents provider refresh | Overlooks ability to observe remote state | Distinguish refresh from diff handling |
+| Using `ignore_changes = all` for convenience | Terraform stops proposing resource attribute updates | Use only with a specialized ownership model and dedicated guardrails |
+| Ignoring all tags | Skips tags Terraform needs to manage | Ignore individual keys delegated to controllers |
+| Using `-refresh=false` in drift jobs | Fails to read fresh remote changes | Keep default refresh enabled or use refresh-only |
+| Applying refresh-only without review | Accepts unintended changes into state | Classify owner and impact before updating state |
+| Thinking plan scans the entire cloud account | Misses resources not yet in state | Combine inventory/discovery with import workflows |
+| Ignoring uninvestigated IAM or network diffs | May conceal unauthorized changes | Investigate audit logs and policies before deciding |
+| Relying on `sensitive` to protect state | Values can still reside in state/plans | Protect backends, artifacts, and access permissions |
+| Treating exit code 2 as a plan error | CI misfires errors or ignores drift | Handle `-detailed-exitcode` per exit code |
 
-## 14. Quy trình vận hành phát hiện và xử lý drift
+## 14. Operational workflow for detecting and handling drift
 
-1. Xác định đúng root module, backend và workspace.
-2. Xác nhận provider identity và quyền đọc resource.
-3. Chạy normal plan để xem thay đổi Terraform muốn thực hiện theo HCL.
-4. Chạy refresh-only plan khi cần xem trạng thái remote và thay đổi state dự kiến.
-5. Đối chiếu resource address, thuộc tính, remote ID và nguồn thay đổi.
-6. Xác định owner của từng thuộc tính: Terraform, controller hay nhóm vận hành.
-7. Phân loại drift là hợp lệ, cần adopt, cần revert, chưa rõ nguồn hoặc sự cố bảo mật.
-8. Chọn remediation: cập nhật HCL, apply plan, refresh-only apply, ignore có phạm vi hẹp hoặc quy trình import/ownership.
-9. Review plan mới và xác minh tác động trước khi ghi state hoặc thay đổi hạ tầng.
-10. Cập nhật tài liệu ownership, audit trail và CI alert để tránh lặp lại.
+1. Identify the exact root module, backend, and workspace.
+2. Verify provider identity and resource read permissions.
+3. Run a normal plan to see changes Terraform wants to make per HCL.
+4. Run a refresh-only plan when needing to view remote status and proposed state updates.
+5. Cross-check resource address, attributes, remote ID, and change source.
+6. Determine the owner of each attribute: Terraform, controller, or operations team.
+7. Classify drift as valid, requiring adoption, requiring reversion, unclear source, or security incident.
+8. Select remediation: update HCL, apply plan, refresh-only apply, narrowly scoped ignore, or import/ownership workflow.
+9. Review a fresh plan and verify impact before writing state or modifying infrastructure.
+10. Update ownership docs, audit trails, and CI alerts to prevent recurrence.
 
-## 15. Ví dụ tổng hợp: thuộc tính được controller quản lý và drift khác
+## 15. Combined example: controller-managed attribute and other drift
 
-Giả sử một Auto Scaling Group có desired capacity do autoscaler quản lý, còn min/max size do Terraform quản lý:
+Suppose an Auto Scaling Group has `desired_capacity` managed by an autoscaler, while `min_size`/`max_size` are managed by Terraform:
 
 ```hcl
 variable "private_subnet_ids" {
@@ -528,43 +528,43 @@ resource "aws_autoscaling_group" "application" {
 }
 ```
 
-Autoscaler tăng desired capacity lên `5`. Đây là thay đổi được giao cho controller; normal plan không nên hạ capacity về `2` chỉ vì HCL còn giá trị ban đầu. Nhóm vẫn cần theo dõi capacity thực tế qua metrics và refresh/audit.
+The autoscaler raises `desired_capacity` to `5`. This is a change delegated to the controller; a normal plan should not drop capacity back to `2` just because HCL holds the initial value. The team still needs to monitor actual capacity via metrics and refresh/audit.
 
-Trong khi đó, một người dùng sửa `max_size` từ `10` xuống `50` trực tiếp trên cloud. Vì `max_size` không được ignore, normal plan có thể đề xuất đưa nó về `10`. Nhóm cần điều tra thay đổi và quyết định khôi phục hoặc cập nhật HCL nếu thay đổi được phê duyệt.
+Meanwhile, a user edits `max_size` from `10` to `50` directly in the cloud. Because `max_size` is not ignored, a normal plan can propose bringing it back to `10`. The team must investigate that change and decide whether to restore or update HCL if approved.
 
-Ví dụ cho thấy cùng một resource có thể có thuộc tính được giao cho controller và thuộc tính vẫn do Terraform sở hữu. Quy tắc ignore cần phản ánh chính xác ranh giới đó.
+This example shows that a single resource can have attributes delegated to a controller alongside attributes still owned by Terraform. Ignore rules must accurately reflect that boundary.
 
-## 16. Checklist review ignore_changes và drift process
+## 16. Checklist for reviewing ignore_changes and drift process
 
-- [ ] Đã xác định thuộc tính nào có thể thay đổi ngoài Terraform.
-- [ ] Có owner cụ thể cho mỗi thuộc tính được ignore.
-- [ ] Lý do ignore được ghi chú trong HCL hoặc tài liệu module.
-- [ ] Ignore chỉ bao phủ thuộc tính/key cần thiết.
-- [ ] Không dùng `all` nếu không có lý do và guardrail đặc biệt.
-- [ ] Các thuộc tính bảo mật quan trọng vẫn được Terraform hoặc policy owner kiểm soát.
-- [ ] Nhóm hiểu ignore không tắt refresh và không phải drift detector.
-- [ ] Drift job dùng refresh, không dùng `-refresh=false`.
-- [ ] Refresh-only plan được review trước khi apply.
-- [ ] CI xử lý đúng exit code 0, 1 và 2.
-- [ ] Plan/state artifact và log được bảo vệ.
-- [ ] Drift được phân loại theo owner trước remediation.
-- [ ] Resource ngoài state được phát hiện bằng inventory/discovery phù hợp.
-- [ ] Có audit log hoặc metric cho controller bên ngoài.
-- [ ] Có kế hoạch bỏ ignore khi ownership quay về Terraform.
+- [ ] Identified which attributes may change outside Terraform.
+- [ ] Assigned a specific owner for every ignored attribute.
+- [ ] Rationale for ignoring is documented in HCL or module documentation.
+- [ ] Ignore covers only necessary attributes/keys.
+- [ ] `all` is not used without special justification and guardrails.
+- [ ] Critical security attributes remain controlled by Terraform or policy owners.
+- [ ] Team understands ignore does not disable refresh and is not a drift detector.
+- [ ] Drift jobs use refresh, not `-refresh=false`.
+- [ ] Refresh-only plans are reviewed before applying.
+- [ ] CI handles exit codes 0, 1, and 2 properly.
+- [ ] Plan/state artifacts and logs are protected.
+- [ ] Drift is classified by owner before remediation.
+- [ ] Resources outside state are detected via appropriate inventory/discovery.
+- [ ] Audit logs or metrics exist for external controllers.
+- [ ] A plan exists to remove ignore if ownership returns to Terraform.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-assessment questions
 
-1. Drift là gì và Terraform đối chiếu những nguồn thông tin nào?
-2. `ignore_changes` tác động ở giai đoạn nào của quá trình lập kế hoạch?
-3. Vì sao giá trị trong ignore_changes vẫn được dùng khi tạo resource lần đầu?
-4. Ignore một key của map khác gì ignore toàn bộ map?
-5. `ignore_changes = all` có ngăn Terraform tạo hoặc destroy resource không?
-6. Vì sao ignore_changes không phải cơ chế phát hiện drift?
-7. Normal plan và refresh-only plan khác nhau như thế nào?
-8. `terraform apply -refresh-only` thay đổi state hay remote resource?
-9. Vì sao `-refresh=false` không phù hợp cho drift detection định kỳ?
-10. Terraform có tự phát hiện resource chưa được import vào state không?
-11. Khi nào nên chấp nhận drift, cập nhật HCL, khôi phục cấu hình hoặc dùng ignore?
-12. Vì sao CI drift detection không nên tự động apply mọi thay đổi?
+1. What is drift, and which sources of information does Terraform compare?
+2. At which stage of the planning process does `ignore_changes` take effect?
+3. Why are values listed in `ignore_changes` still used when creating a resource initially?
+4. How does ignoring a map key differ from ignoring the entire map?
+5. Does `ignore_changes = all` prevent Terraform from creating or destroying a resource?
+6. Why is `ignore_changes` not a drift detection mechanism?
+7. How do a normal plan and a refresh-only plan differ?
+8. Does `terraform apply -refresh-only` modify state or remote resources?
+9. Why is `-refresh=false` unsuitable for periodic drift detection?
+10. Does Terraform automatically detect resources not yet imported into state?
+11. When should you accept drift, update HCL, restore configuration, or use ignore?
+12. Why should CI drift detection not auto-apply every change?
 
-Người học sẵn sàng quản lý drift khi có thể phân biệt thuộc tính Terraform sở hữu với thuộc tính được giao cho controller, dùng normal/refresh-only plan đúng mục đích và xử lý từng sai lệch theo owner, mức độ rủi ro và bằng chứng vận hành.
+Learners are ready to manage drift when they can distinguish Terraform-owned attributes from controller-delegated attributes, use normal/refresh-only plans properly, and handle each discrepancy based on owner, risk level, and operational evidence.

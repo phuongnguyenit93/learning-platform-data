@@ -1,127 +1,126 @@
-# Thực hiện có thứ tự hoặc không có thứ tự theo khả năng của kho
+# Executing Ordered or Unordered Batches Based on Store Capabilities
 
-## 1. Bài toán: cùng 1.000 thao tác, hai cách thực thi có thể cho kết quả khác nhau
+## 1. Problem: Same 1,000 Operations, Two Execution Modes Yield Different Outcomes
 
-Một dịch vụ Java đồng bộ 1.000 đơn hàng từ hệ nguồn vào MongoDB. Trong dữ liệu có một đơn trùng khóa duy nhất, nhưng những đơn khác hoàn toàn hợp lệ. Nếu hệ dùng **bulk có thứ tự**, lỗi ở dòng thứ 17 có thể làm các dòng sau chưa được thử thực thi. Nếu dùng **bulk không có thứ tự**, kho có thể tiếp tục thực hiện những dòng còn lại, song thứ tự hoàn thành không được dùng làm bảo đảm nghiệp vụ.
+A Java service syncs 1,000 orders from a source system into MongoDB. The dataset contains one order with a duplicate unique key, while all others are completely valid. If the system uses an **ordered bulk**, the error at row 17 may leave subsequent rows unattempted. If it uses an **unordered bulk**, the store can continue executing the remaining rows, yet completion order cannot be relied upon as a business guarantee.
 
-Ví dụ khác: hệ cần trừ tồn kho **trước** khi đánh dấu đơn `SHIPPED`. Nếu hai thao tác phụ thuộc nhau mà bị đưa vào một batch “unordered”, có thể tạo trạng thái sai. Ngược lại, buộc tất cả thao tác độc lập chạy tuần tự trên một luồng làm giảm throughput không cần thiết.
+Another example: the system must deduct inventory **before** marking an order `SHIPPED`. Placing two dependent operations inside an "unordered" batch can produce an invalid state. Conversely, forcing all independent operations to run sequentially on a single thread needlessly degrades throughput.
 
-Điều quan trọng không phải chọn `ordered=true` hay `false` theo thói quen, mà là **xác định kho có hỗ trợ kiểu thực thi ấy không, đơn vị nào phải giữ thứ tự, lỗi có dừng phần còn lại không và những gì đã ghi có được rollback không**.
+What matters is not choosing `ordered=true` or `false` out of habit, but **determining whether the store supports that execution mode, which unit must stay ordered, whether errors halt remaining items, and whether already-written items roll back**.
 
-Bài thuộc chương **Thao tác hàng loạt**, dịch vụ **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Phạm vi module là cách ứng dụng Java làm việc với các mô hình NoSQL document, key–value, wide-column và graph, sử dụng MongoDB, Redis, Cassandra, Neo4j; đồng thời phân tích chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Vì vậy bài đi sâu vào ý nghĩa **ordered/unordered**, lấy MongoDB Bulk Write làm ví dụ có cờ tường minh, rồi đối chiếu Redis, Cassandra, Neo4j và các kho bổ sung theo khả năng thật của chúng.
+This lesson belongs to the **Batch Operations** chapter of **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. The module's scope is how Java applications work with NoSQL document, key–value, wide-column, and graph models using MongoDB, Redis, Cassandra, and Neo4j, while analyzing indexes, consistency, transactions, scaling, and error handling. Accordingly, this lesson examines **ordered/unordered** semantics in depth, using MongoDB Bulk Write as the example with an explicit flag, then contrasting Redis, Cassandra, Neo4j, and additional stores according to their actual capabilities.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **thứ tự gửi**, **thứ tự thực thi**, **thứ tự quan sát**, **atomicity**, **isolation** và **parallelism**.
-2. Chọn ordered khi thao tác có phụ thuộc hoặc cần *stop-on-error*; chọn unordered khi các thao tác độc lập và chấp nhận *partial success*.
-3. Dùng `MongoCollection.bulkWrite` với `BulkWriteOptions.ordered(true/false)` trong Java Sync Driver.
-4. Giải thích vì sao Redis pipeline, Redis transaction, Cassandra `BATCH`, Neo4j `UNWIND` và DynamoDB `BatchWriteItem` **không tương đương** cờ ordered của MongoDB.
-5. Đọc lỗi từng phần, xác định thao tác đã được áp dụng, retry có giới hạn và chống duplicate.
-6. Thiết kế batch/chunk size theo dung lượng, thời gian thực thi, giới hạn driver/server và key distribution.
-7. Đo throughput, p95/p99, retry amplification, lỗi, write concern và tình trạng nóng một partition.
+1. Distinguish **submission order**, **execution order**, **observation order**, **atomicity**, **isolation**, and **parallelism**.
+2. Choose ordered when operations have dependencies or need *stop-on-error*; choose unordered when operations are independent and accept *partial success*.
+3. Use `MongoCollection.bulkWrite` with `BulkWriteOptions.ordered(true/false)` in the Java Sync Driver.
+4. Explain why Redis pipelines, Redis transactions, Cassandra `BATCH`, Neo4j `UNWIND`, and DynamoDB `BatchWriteItem` **are not equivalent** to MongoDB's `ordered` flag.
+5. Read partial errors, identify applied operations, perform bounded retries, and prevent duplicates.
+6. Size batches/chunks by payload volume, execution duration, driver/server limits, and key distribution.
+7. Measure throughput, p95/p99, retry amplification, errors, write concern, and single-partition hotspots.
 
-## 2. Các từ “theo thứ tự” dễ bị hiểu nhầm
+## 2. "Ordered" Phrases That Are Easily Misunderstood
 
-### 2.1. Sáu thuộc tính độc lập
+### 2.1. Six Independent Properties
 
-| Thuộc tính | Câu hỏi | Điều **không** được suy ra |
+| Property | Question | What must **not** be inferred |
 |---|---|---|
-| **Submission order** | Java tạo/gửi request A trước B? | A chắc chắn commit trước B |
-| **Execution order** | Kho có xử lý theo trình tự A rồi B không? | Các write là một giao dịch nguyên tử |
-| **Failure policy** | Gặp lỗi A có dừng thử B không? | Những write trước A được rollback |
-| **Atomicity** | Tập thao tác có all-or-nothing không? | Kết quả các lần đọc khác luôn là một snapshot |
-| **Isolation** | Transaction khác có nhìn thấy trạng thái trung gian không? | Driver tự xử lý retry, duplicate an toàn |
-| **Parallelism** | Có được chạy các thao tác trên nhiều shard/node/connection không? | Throughput chắc chắn tăng hoặc thứ tự được giữ |
+| **Submission order** | Did Java build/send request A before B? | A is guaranteed to commit before B |
+| **Execution order** | Does the store process A then B sequentially? | The writes form an atomic transaction |
+| **Failure policy** | Does failing A stop attempting B? | Writes before A are rolled back |
+| **Atomicity** | Is the set of operations all-or-nothing? | Concurrent reads always see a single snapshot |
+| **Isolation** | Do other transactions see intermediate states? | Driver handles retries/duplicates safely on its own |
+| **Parallelism** | Can operations run across shards/nodes/connections? | Throughput definitely rises or order is preserved |
 
-**Ordered** thường nói về *trình tự và cách xử lý lỗi trong một batch*, chứ không phải từ đồng nghĩa của ACID transaction. **Unordered** nói rằng caller không dựa vào trật tự các thao tác trong batch, không có nghĩa server nhất thiết thực hiện chúng song song.
+**Ordered** typically describes *sequence and error-handling behavior within a batch*, not a synonym for an ACID transaction. **Unordered** states that the caller does not rely on the ordering of operations inside the batch; it does not mean the server necessarily executes them in parallel.
 
-### 2.2. Sơ đồ quyết định theo quan hệ phụ thuộc
+### 2.2. Dependency-Based Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Danh sách thao tác"]
-    B{"Có phụ thuộc về\nthứ tự/kết quả?"}
-    C["Tách theo aggregate/key,\nthiết kế ranh giới transaction"]
-    D{"Từng thao tác có thể\nđược thử độc lập?"}
-    E["Cân nhắc unordered\nnếu kho hỗ trợ"]
-    F["Ordered hoặc điều phối\nnhiều giai đoạn rõ ràng"]
-    G["Đọc kết quả từng item\n+ retry/idempotency"]
+    A["List of operations"]
+    B{"Any ordering or\noutcome dependency?"}
+    C["Split by aggregate/key,\ndesign transaction boundaries"]
+    D{"Can each operation be\nattempted independently?"}
+    E["Consider unordered\nif store supports it"]
+    F["Ordered or explicit\nmulti-stage orchestration"]
+    G["Read per-item outcomes\n+ retry/idempotency"]
     A --> B
-    B -->|"Có"| C --> F --> G
-    B -->|"Không"| D
-    D -->|"Có"| E --> G
-    D -->|"Không"| F
+    B -->|"Yes"| C --> F --> G
+    B -->|"No"| D
+    D -->|"Yes"| E --> G
+    D -->|"No"| F
 ~~~
 
-Đối với thao tác có quan hệ phụ thuộc, một cờ ordered đơn lẻ vẫn có thể **không đủ**. Nếu “ghi đơn và ghi ledger thanh toán” phải nguyên tử, cần transaction/conditional write đúng kho; ordered chỉ làm việc thứ hai đến sau việc thứ nhất, chứ không tự rollback việc thứ nhất khi việc thứ hai lỗi.
+For dependent operations, a single `ordered` flag may still be **insufficient**. If "writing an order and writing a payment ledger" must be atomic, you need a store-appropriate transaction/conditional write; ordering only puts the second step after the first without automatically rolling back the first when the second fails.
 
-### 2.3. Hai nhóm ví dụ
+### 2.3. Two Example Groups
 
-**Độc lập:**
+**Independent:**
 
 ~~~text
 insert Customer C-100
 insert Customer C-101
 insert Customer C-102
 
-Các ID khác nhau, không có yêu cầu một bản phải tồn tại
-trước bản khác. Một bản trùng khóa không nhất thiết phải
-chặn việc nhập các bản còn lại.
+Different IDs, no requirement that one exists before another.
+One duplicate key need not block importing the remaining records.
 ~~~
 
-**Phụ thuộc:**
+**Dependent:**
 
 ~~~text
-1) Claim inventory của SKU X theo điều kiện available >= 1.
-2) Nếu bước 1 thành công, đổi trạng thái đơn O-108 sang RESERVED.
-3) Chỉ sau commit hợp lệ mới phát sự kiện OrderReserved.
+1) Claim inventory for SKU X under condition available >= 1.
+2) If step 1 succeeds, transition order O-108 to RESERVED.
+3) Only after valid commit, emit OrderReserved event.
 ~~~
 
-Không đưa cả ba vào unordered rồi kỳ vọng business workflow tự đúng. Dù ordered có bảo đảm trình tự, vẫn cần **atomic transaction hoặc saga/compensation/outbox** khi hoạt động trải qua nhiều bản ghi hay nhiều kho.
+Never throw all three into an unordered batch hoping the business workflow turns out right. Even if ordering preserves sequence, you still need an **atomic transaction or saga/compensation/outbox** when actions span multiple records or stores.
 
-## 3. Ma trận khả năng theo từng kho
+## 3. Store-by-Store Capability Matrix
 
-| Kho / API | Có lựa chọn ordered vs unordered tường minh? | Mô hình thực thi chính | Partial failures / rollback |
+| Store / API | Explicit ordered vs. unordered option? | Primary execution model | Partial failures / rollback |
 |---|---|---|---|
-| **MongoDB `bulkWrite`** | **Có:** `BulkWriteOptions.ordered(boolean)` | Ordered cố gắng theo thứ tự và dừng ở write error; unordered không ràng buộc thứ tự, có thể tiếp tục | Nhiều write có thể đã áp dụng trước lỗi; **không tự all-or-nothing** |
-| **Redis pipeline** | **Không có cờ tương đương** | Commands được gửi theo thứ tự trên cùng connection; không chờ response giữa từng lệnh | Không atomic; lỗi một command không rollback các lệnh khác |
-| **Redis `MULTI/EXEC`** | Không có cờ unordered | Commands được xếp và thực thi theo thứ tự trong một transaction block | Không interleave với commands khác trong lúc EXEC; **không rollback** các command đã chạy nếu command kế tiếp lỗi thời gian thực thi |
-| **Cassandra CQL `BATCH`** | **Không có** cờ ordered/unordered | Gom mutations có ngữ nghĩa batch của Cassandra, **không bảo đảm thứ tự câu lệnh** | Logged batch giúp eventual completion của mutations; không phải transaction isolation đa partition |
-| **Neo4j transaction / `UNWIND`** | Không có cờ MongoDB-style | Nhiều Cypher statements có thể nằm trong một transaction; `UNWIND` không bảo đảm row order | Một transaction có atomic commit; chia thành nhiều transaction có partial success giữa chunks |
-| **DynamoDB `BatchWriteItem`** | Không có | Nhiều Put/Delete requests, có thể không xử lý hết trong một lần | Trả `UnprocessedItems`; không atomic cho toàn batch, không conditional update |
-| **Elasticsearch/OpenSearch `_bulk`** | Không có cờ ordered/unordered kiểu MongoDB | Nhiều actions được phân phối theo index/shards; ứng dụng phải xét từng outcome | Bulk không all-or-nothing, có lỗi từng item; không dùng làm transaction đa document |
+| **MongoDB `bulkWrite`** | **Yes:** `BulkWriteOptions.ordered(boolean)` | Ordered attempts sequentially and stops on write error; unordered drops order constraint and may continue | Multiple writes may apply before an error; **not automatically all-or-nothing** |
+| **Redis pipeline** | **No equivalent flag** | Commands are sent sequentially on the same connection without waiting for per-command responses | Not atomic; one command error does not roll back others |
+| **Redis `MULTI/EXEC`** | No unordered flag | Commands are queued and executed sequentially inside a transaction block | No interleaving with other commands during `EXEC`; **does not roll back** prior commands if a subsequent command errors at runtime |
+| **Cassandra CQL `BATCH`** | **No** ordered/unordered flag | Groups mutations under Cassandra batch semantics; **does not guarantee statement execution order** | Logged batch aids eventual completion of mutations; not multi-partition transaction isolation |
+| **Neo4j transaction / `UNWIND`** | No MongoDB-style flag | Multiple Cypher statements can share one transaction; `UNWIND` does not guarantee row order | Single transaction commits atomically; splitting into multiple transactions yields partial success across chunks |
+| **DynamoDB `BatchWriteItem`** | No | Multiple Put/Delete requests; may not all process in one call | Returns `UnprocessedItems`; not batch-atomic, no conditional updates |
+| **Elasticsearch/OpenSearch `_bulk`** | No MongoDB-style ordered/unordered flag | Multiple actions routed across index/shards; application inspects each outcome | Bulk is not all-or-nothing; per-item errors occur; not a multi-document transaction |
 
-Các API, giới hạn và cách triển khai cụ thể tùy phiên bản. **Chỉ MongoDB ví dụ ở đây có cờ trực tiếp với tên `ordered`**. Không chuyển một cách máy móc `ordered=false` thành “bật concurrency” cho Cassandra/Redis/Neo4j, vì mỗi sản phẩm có cơ chế riêng.
+Exact APIs, limits, and implementations depend on version. **Only the MongoDB example here exposes a direct flag named `ordered`.** Never mechanically translate `ordered=false` into "turn on concurrency" for Cassandra/Redis/Neo4j, as each product has distinct mechanisms.
 
-## 4. MongoDB: `ordered=true` và `ordered=false` nghĩa là gì?
+## 4. MongoDB: What Do `ordered=true` and `ordered=false` Mean?
 
-### 4.1. Ordered bulk: dừng khi gặp write error
+### 4.1. Ordered Bulk: Stop on Write Error
 
-Giả sử có unique index trên `(tenantId, externalId)`:
+Suppose there is a unique index on `(tenantId, externalId)`:
 
 ~~~text
-Operations (mảng do Java gửi):
+Operations (array sent by Java):
   0: Insert A -> OK
   1: Insert B -> OK
   2: Insert A -> DUPLICATE KEY
-  3: Insert C -> chưa thử trong ordered bulk
-  4: Insert D -> chưa thử trong ordered bulk
+  3: Insert C -> not attempted in ordered bulk
+  4: Insert D -> not attempted in ordered bulk
 ~~~
 
-Với `ordered(true)` (đây là mặc định thông dụng của `bulkWrite`):
+With `ordered(true)` (the common default for `bulkWrite`):
 
-- MongoDB thực thi theo thứ tự thao tác trong batch; khi gặp write error, **dừng xử lý những thao tác sau đó** trong lệnh bulk tương ứng.
-- Các thay đổi A, B **đã thành công không tự bị rollback**.
-- Caller nhận lỗi, phải đọc chỉ số operation lỗi và kết quả thành công để xử lý.
-- Nếu trước lỗi có network timeout và không nhận được response đầy đủ, không thể kết luận chính xác bản nào đã được áp dụng chỉ từ exception chung.
+- MongoDB executes operations in batch order; upon hitting a write error, it **stops processing subsequent operations** in that bulk command.
+- Already-succeeded changes A and B **are not automatically rolled back**.
+- The caller receives an error and must inspect the failing operation index and succeeded results.
+- If a network timeout occurs before receiving a complete response, you cannot conclude exactly which records applied solely from a generic exception.
 
-Không định nghĩa “ordered là transaction”; chỉ khi chủ động sử dụng transaction được kho hỗ trợ và phạm vi hợp lệ mới có atomicity của transaction.
+Never define "ordered as a transaction"; transaction atomicity exists only when explicitly using a store-supported transaction in a valid scope.
 
-### 4.2. Unordered bulk: cố gắng xử lý các thao tác độc lập
+### 4.2. Unordered Bulk: Attempt to Process Independent Operations
 
-Với `ordered(false)`, MongoDB được phép **sắp xếp lại và/hoặc chạy các thao tác không theo thứ tự đầu vào** theo điều kiện triển khai; lỗi một thao tác không đương nhiên chặn mọi thao tác khác:
+With `ordered(false)`, MongoDB is allowed to **reorder and/or execute operations out of input order** per deployment conditions; an error on one operation does not automatically block others:
 
 ~~~text
 Operations:
@@ -136,30 +135,30 @@ Possible result:
   2: failed duplicate key
 ~~~
 
-Đây là **một kết quả có thể xảy ra**, không phải một thứ tự execution được bảo đảm. Không khẳng định mọi hệ thống/shard sẽ chạy song song hoặc sẽ luôn trả bốn kết quả thành công trong mọi loại lỗi. Lỗi network, write concern hoặc failover có thể khiến outcome chưa rõ, và một unordered bulk vẫn có thể bị giới hạn bởi hạ tầng.
+This is **one possible outcome**, not a guaranteed execution order. Never claim every deployment/shard will run in parallel or always return four successes across every failure mode. Network, write concern, or failover errors can still leave outcomes unknown, and an unordered bulk remains bounded by infrastructure.
 
-### 4.3. Ordered / unordered khác gì transaction?
+### 4.3. How Do Ordered / Unordered Differ from a Transaction?
 
-| Trường hợp | Khi operation thứ ba lỗi | Hai operation đầu? | Operation bốn? |
+| Case | When the 3rd operation errors | First two operations? | Fourth operation? |
 |---|---|---|---|
-| Ordered bulk ngoài transaction | Dừng tại lỗi | Đã áp dụng nếu ack thành công | Thường không được thử |
-| Unordered bulk ngoài transaction | Ghi nhận item lỗi | Có thể thành công | Có thể tiếp tục và thành công |
-| Các thao tác trong transaction | Transaction phải xử lý lỗi/abort theo semantics transaction | Không thể xem là commit độc lập khi transaction abort | Phụ thuộc luồng xử lý và transaction; phải commit thành công mới tuyên bố all-or-nothing |
+| Ordered bulk outside transaction | Stops at error | Applied if ACKed cleanly | Usually not attempted |
+| Unordered bulk outside transaction | Records failing item | May succeed | May continue and succeed |
+| Operations inside a transaction | Transaction must handle error/abort per transaction semantics | Cannot be treated as independently committed if transaction aborts | Depends on execution flow and transaction; must commit successfully to claim all-or-nothing |
 
-Một số lời gọi bulk trong transaction có quy tắc lỗi khác ngoài transaction; **không dùng `ordered(false)` để hy vọng vẫn giữ các ghi thành công sau lỗi rồi commit transaction có conflict**. Nếu ứng dụng cần all-or-nothing, thiết kế transaction rõ ràng và kiểm soát lỗi/commit theo driver/server.
+Certain bulk calls inside transactions follow different error rules than outside; **never use `ordered(false)` hoping to keep successful writes after an error and still commit a conflicted transaction**. If the application requires all-or-nothing, design explicit transactions and check errors/commits per driver/server rules.
 
-### 4.4. Thứ tự trong cùng document còn quan trọng hơn trong cùng batch
+### 4.4. Ordering on the Same Document Matters More Than Ordering in a Batch
 
-Giả sử:
+Suppose:
 
 ~~~text
 0: Update Order O-108, status = PAID
 1: Update Order O-108, status = SHIPPED
 ~~~
 
-Nếu hai thao tác này nằm trong unordered bulk, đừng dựa vào thứ tự liệt kê để quyết định trạng thái cuối. Ngay cả với ordered bulk, logic “đơn được ship” vẫn phải có **precondition và version**: khi nhiều processes cập nhật cùng order, một batch trong một process không khóa các processes khác.
+If both operations sit in an unordered bulk, never rely on list order to determine final state. Even with an ordered bulk, "order is shipped" logic still needs **preconditions and versions**: when multiple processes update the same order, a batch in one process does not lock other processes out.
 
-Thiết kế đúng hơn:
+Better design:
 
 ~~~text
 Update Order WHERE _id = O-108
@@ -168,27 +167,27 @@ Update Order WHERE _id = O-108
 SET status = SHIPPED, version = 18
 ~~~
 
-Điều kiện trên được kiểm tra **nguyên tử trong thao tác cập nhật document** (theo khả năng MongoDB); nếu không match, đó là conflict/business precondition failure, không tự coi là cần retry vô hạn.
+The predicate above is evaluated **atomically within the document update** (per MongoDB's guarantees); if it fails to match, it is a conflict/business precondition failure, not automatically an error to retry forever.
 
-### 4.5. Batches lớn có thể được driver chia thành nhiều lệnh server
+### 4.5. Large Batches May Be Split by the Driver into Multiple Server Commands
 
-MongoDB có giới hạn về số thao tác và kích thước message/document. Driver có thể tự **tách bulk lớn thành các batch được gửi tới server** theo giới hạn được server quảng bá. Do đó không nên tính toán “một lần gọi `bulkWrite` = một transaction hoặc một mạng packet”.
+MongoDB imposes limits on operation count and message/document size. The driver may automatically **split a large bulk into multiple batches sent to the server** according to server-advertised limits. Therefore never assume "one `bulkWrite` call = one transaction or one network packet."
 
-Ứng dụng vẫn nên chủ động chia theo:
+The application should still proactively split by:
 
-- Số operations.
-- Tổng bytes/payload và kích thước document.
-- Budget thời gian và áp lực memory.
-- Logical partition/tenant hoặc workload class.
-- Khả năng retry/reconcile một phần.
+- Operation count.
+- Total bytes/payload and document size.
+- Time budget and memory pressure.
+- Logical partition/tenant or workload class.
+- Partial retry/reconciliation capability.
 
-Tách batch không có nghĩa mất hết semantics `ordered` mà driver cam kết, nhưng làm lộ rõ lý do phải tránh mọi giả định về “tất cả cùng một gói và all-or-nothing”.
+Driver batch splitting does not necessarily drop the `ordered` semantics promised by the driver, yet it clearly shows why all assumptions of "one single all-or-nothing packet" must be avoided.
 
-## 5. Java MongoDB Sync Driver: tạo ordered và unordered bulk
+## 5. Java MongoDB Sync Driver: Building Ordered and Unordered Bulks
 
-### 5.1. Dữ liệu, index và một batch minh họa
+### 5.1. Data, Index, and an Illustrative Batch
 
-Giả sử collection `customers` có unique index `(tenantId, externalId)`. Đây là ràng buộc để hai lần nhập cùng một customer external ID không sinh hai documents cùng khóa nghiệp vụ.
+Suppose the `customers` collection has a unique index `(tenantId, externalId)`. This constraint ensures importing the same customer external ID twice never produces two documents with the same business key.
 
 ~~~javascript
 db.customers.createIndex(
@@ -197,7 +196,7 @@ db.customers.createIndex(
 );
 ~~~
 
-Ví dụ Java sử dụng các lớp `com.mongodb.client.*` và `com.mongodb.client.model.*` của MongoDB Java Sync Driver:
+Java example using `com.mongodb.client.*` and `com.mongodb.client.model.*` from the MongoDB Java Sync Driver:
 
 ~~~java
 import com.mongodb.MongoBulkWriteException;
@@ -251,24 +250,24 @@ public final class CustomerBulkExample {
             System.out.println(
                     "Acknowledged inserted count: " +
                     partial.getInsertedCount());
-            // Một số lỗi/đường thất bại còn có write concern
-            // error hoặc unknown outcome; không chỉ nhìn count.
+            // Some errors/failure paths also involve write concern
+            // errors or unknown outcomes; do not look only at count.
         }
     }
 }
 ~~~
 
-**Kết quả mong đợi trên collection test sạch:**
+**Expected outcome on a clean test collection:**
 
-- Với `ordered(true)`, các insert A và B có thể được ghi; insert A lần hai gặp duplicate key; C và D không được thử sau lỗi theo ordered bulk.
-- Với `ordered(false)`, driver/server có thể thử C và D dù insert A thứ hai lỗi; không dựa vào thứ tự thứ tự hoàn thành.
-- Nếu collection đã có A/B trước khi chạy, kết quả sẽ khác. Ví dụ này chỉ dùng cho một **test fixture cô lập**, không chạy lặp trên production rồi kỳ vọng cùng inserted count.
+- With `ordered(true)`, inserts A and B can succeed; the second insert A hits duplicate key; C and D are not attempted after the error per ordered bulk semantics.
+- With `ordered(false)`, the driver/server may still attempt C and D despite the second insert A failing; do not rely on completion order.
+- If the collection already contained A/B before running, results will differ. This example is only for an **isolated test fixture**, not for repeated runs in production expecting the same inserted count.
 
-**Lưu ý về write concern:** Kết quả acknowledged write từ API còn phụ thuộc `WriteConcern` của client/collection/session. Nếu sử dụng unacknowledged writes, không thể lấy chi tiết thành công/lỗi như ví dụ. Trên production cần chọn write concern/durability phù hợp yêu cầu nghiệp vụ, thay vì giảm độ bền chỉ để làm benchmark đẹp.
+**Write concern note:** Acknowledged write results from the API also depend on the client/collection/session `WriteConcern`. If unacknowledged writes are used, per-operation success/error details cannot be retrieved as shown. In production, choose write concern/durability matching business requirements rather than lowering durability just for prettier benchmarks.
 
-### 5.2. Chỉ số lỗi tham chiếu danh sách operations của lệnh gọi
+### 5.2. Error Index References the Call's Operations List
 
-`BulkWriteError.getIndex()` giúp biết **operation index trong batch mà driver báo**. Nếu ứng dụng đã tự chia 10.000 rows thành chunks 500:
+`BulkWriteError.getIndex()` identifies **the operation index within the batch reported by the driver**. If the application split 10,000 rows into 500-item chunks:
 
 ~~~text
 Logical input positions: 1000..1499
@@ -276,14 +275,14 @@ Local chunk indexes:       0..499
 
 Error local index 17
    -> original position 1017
-   (nếu chính sách mapping giữ nguyên thứ tự input)
+   (if the mapping policy preserved input order)
 ~~~
 
-Không đưa `error.getIndex()` trực tiếp thành “row number toàn import” nếu trước đó đã sort, deduplicate, filter hoặc chunk. Tạo bảng mapping từ mỗi `WriteModel` sang **stable operation ID** và nguồn tương ứng.
+Never treat `error.getIndex()` directly as the "global import row number" if sorting, deduplication, filtering, or chunking happened beforehand. Maintain a mapping from each `WriteModel` to its **stable operation ID** and corresponding source.
 
-### 5.3. Xử lý kết quả không phải chỉ đếm số lỗi
+### 5.3. Result Handling Is More Than Counting Errors
 
-Một structured result hữu ích:
+A useful structured result:
 
 ~~~text
 BatchId: customers-import-2026-11-29-03
@@ -291,7 +290,7 @@ Attempt: 1
 Mode: unordered
 
 Succeeded:
-  confirmed operation IDs (khi có thể xác định)
+  confirmed operation IDs (when determinable)
 
 Failed permanent:
   duplicate unique key / invalid schema
@@ -304,11 +303,11 @@ Unknown:
   cannot be determined from response alone
 ~~~
 
-**Không thể luôn suy ra chính xác mọi operation succeeded chỉ từ counts.** Trong lỗi toàn mạng hoặc ack bị mất, cần truy vấn trạng thái cuối theo business ID, version hoặc idempotency marker. Với những thao tác như `$inc`, truy vấn giá trị cuối đôi khi vẫn không cho biết một retry nào đã đóng góp vào đó; cần ledger/event ID.
+**You cannot always deduce every succeeded operation from counts alone.** On whole-network failures or lost ACKs, query final state by business ID, version, or idempotency marker. For operations such as `$inc`, even querying final value does not tell whether a retry already contributed to it; you need a ledger/event ID.
 
-### 5.4. `ordered(false)` không phù hợp khi cùng key bị cập nhật nhiều lần
+### 5.4. `ordered(false)` Is Unsuitable When the Same Key Is Updated Multiple Times
 
-Sai về semantics:
+Semantically wrong:
 
 ~~~java
 var operations = List.<WriteModel<Document>>of(
@@ -326,9 +325,9 @@ collection.bulkWrite(
         new BulkWriteOptions().ordered(false));
 ~~~
 
-Ngay cả khi các operations có thứ tự trong Java `List`, unordered bulk **không cam kết** tình trạng cuối là `SHIPPED`. Nếu hai updates thực sự là một luồng chuyển trạng thái, chọn một conditional transition, transaction hoặc tổ chức thành các giai đoạn mà thứ tự có ý nghĩa và được đảm bảo.
+Even though the operations are ordered in the Java `List`, unordered bulk **does not promise** the final state is `SHIPPED`. If two updates truly form a state transition flow, pick a conditional transition, a transaction, or organize into phases where order is meaningful and enforced.
 
-### 5.5. Một mẫu conditional update theo version
+### 5.5. A Versioned Conditional Update Pattern
 
 ~~~java
 import com.mongodb.client.model.Filters;
@@ -347,88 +346,88 @@ WriteModel<Document> transition = new UpdateOneModel<>(
                 Updates.set("version", 18)));
 ~~~
 
-Nếu có nhiều workers, **một update document** với filter version/status là điểm kiểm soát cạnh tranh thích hợp. Nhưng nếu batch có thêm một thao tác phụ thuộc vào kết quả update này, đừng cho thao tác thứ hai chạy vô điều kiện: một `UpdateOneModel` không match không nhất thiết là *write error*, và ordered bulk vẫn có thể chuyển sang operation kế tiếp. Cần đọc matched count hoặc đưa cả điều kiện vào transaction/workflow.
+When multiple workers exist, **a single document update** filtering on version/status is an appropriate concurrency control point. However, if the batch contains another operation depending on this update's outcome, never let the second operation run unconditionally: a non-matching `UpdateOneModel` is not necessarily a *write error*, so an ordered bulk will still proceed to the next operation. Read the matched count or place both conditions in a transaction/workflow.
 
-## 6. Ordered bulk không tự xử lý phụ thuộc nghiệp vụ
+## 6. Ordered Bulk Does Not Handle Business Dependencies Automatically
 
-### 6.1. “Thứ tự” không có nghĩa “điều kiện thành công”
+### 6.1. "Order" Does Not Mean "Condition Succeeded"
 
-Xét:
+Consider:
 
 ~~~text
 Operation 0: Update inventory, WHERE stock >= 1
 Operation 1: Mark order RESERVED
 ~~~
 
-Operation 0 **không match** vì stock đã bằng 0. MongoDB có thể xem đây là một lệnh update chạy thành công nhưng `matchedCount=0`, **không phải lỗi**. Với ordered bulk, operation 1 vẫn có thể tiếp tục.
+Operation 0 **fails to match** because stock is 0. MongoDB may treat this as a successfully executed update with `matchedCount=0`, **not an error**. In an ordered bulk, operation 1 will still execute.
 
-Vì vậy:
+Therefore:
 
-- Nếu business step B chỉ được thực hiện **khi A thực sự thay đổi đúng item**, hãy kiểm tra kết quả A hoặc dùng transaction với điều kiện đã đánh giá.
-- Nếu A, B nằm trên hai documents cần atomic consistency, xem xét transaction đúng phạm vi và chính sách retry/commit.
-- Nếu A và B thuộc hai kho khác nhau (ví dụ MongoDB và Redis), cờ ordered của MongoDB không thể điều phối transaction xuyên kho.
+- If business step B may run **only when A actually modified the target item**, check A's outcome or use a transaction with evaluated conditions.
+- If A and B reside on two documents needing atomic consistency, use an appropriately scoped transaction and retry/commit policy.
+- If A and B belong to two different stores (e.g., MongoDB and Redis), MongoDB's `ordered` flag cannot coordinate cross-store transactions.
 
-### 6.2. Chia batch theo các bước có dependency rõ
+### 6.2. Split Batches Along Explicit Dependency Steps
 
-Một phương án orchestrate:
+An orchestration approach:
 
 ~~~mermaid
 flowchart TD
-    I["Các đơn cần nhập"]
-    V["Validate và chuẩn hóa keys"]
-    A["Giai đoạn 1:\nInsert/update metadata độc lập"]
-    C{"Đã xác minh\nkết quả từng ID?"}
-    R["Repair/retry có giới hạn"]
-    B["Giai đoạn 2:\nChuyển state có điều kiện"]
+    I["Orders to import"]
+    V["Validate and normalize keys"]
+    A["Phase 1:\nIndependent metadata insert/update"]
+    C{"Verified per-ID\nresults?"}
+    R["Bounded repair/retry"]
+    B["Phase 2:\nConditional state transitions"]
     O["Outbox event / checkpoint"]
     I --> V --> A --> C
-    C -->|"Chưa"| R --> C
-    C -->|"Rồi"| B --> O
+    C -->|"Not yet"| R --> C
+    C -->|"Yes"| B --> O
 ~~~
 
-Giai đoạn 1 có thể dùng unordered khi các items độc lập. Giai đoạn 2 phải thực hiện trên những IDs được xác nhận hợp lệ, với conditional transitions. Sơ đồ này minh họa ranh giới **theo kết quả**, không nói rằng hai giai đoạn là một transaction ACID xuyên mọi documents.
+Phase 1 can use unordered execution when items are independent. Phase 2 executes only on IDs verified valid, using conditional transitions. This diagram illustrates **outcome-gated boundaries**, not an ACID transaction spanning all documents across both phases.
 
-### 6.3. Không lẫn “dừng ở lỗi đầu tiên” với “fail-fast validation”
+### 6.3. Do Not Confuse "Stop at First Error" with "Fail-Fast Validation"
 
-Nếu batch có một trường email thiếu định dạng, việc chờ MongoDB gửi/ghi rồi nhận write error là quá muộn đối với dữ liệu đầu vào không hợp lệ. Nên:
+If a batch has a malformed email field, waiting for MongoDB to send/write and return a write error is far too late for invalid input data. Instead:
 
-1. Validate cấu trúc/schema và giới hạn payload trong Java trước khi gửi.
-2. Dùng server-side validation và unique constraints làm lớp bảo vệ cuối.
-3. Chọn ordered/unordered dựa trên dependency/failure policy **sau khi dữ liệu đã đủ điều kiện**.
+1. Validate structure/schema and payload limits in Java before sending.
+2. Rely on server-side validation and unique constraints as the final defense.
+3. Choose ordered/unordered based on dependency/failure policy **after data is already qualified**.
 
-Prevalidation không loại được race như duplicate key do concurrent writer; vì vậy vẫn phải xử lý write errors thực tế.
+Prevalidation cannot eliminate races such as duplicate keys from concurrent writers; real write errors must still be handled.
 
-## 7. Khi nào chọn ordered, unordered cho MongoDB?
+## 7. When to Choose Ordered vs. Unordered in MongoDB
 
-| Tiêu chí | Nghiêng về ordered | Nghiêng về unordered |
+| Criterion | Favors ordered | Favors unordered |
 |---|---|---|
-| Thao tác có phụ thuộc giữa các bước | Có, nhưng nên kiểm tra transaction/precondition | Không |
-| Cần dừng ở lỗi write đầu tiên | Có | Không |
-| Các records độc lập, muốn xử lý tối đa dù có record lỗi | Không phải ưu tiên | Có |
-| Một error phải abort toàn batch theo nghiệp vụ | Ordered **chưa đủ**, cần transaction | Không |
-| Cùng một document xuất hiện nhiều update liên tiếp | Có thể cần thứ tự **và** OCC | Không nên dựa vào thứ tự |
-| Import dữ liệu hỗn hợp, cần báo cáo lỗi từng row | Có thể chọn nếu yêu cầu fail-fast | Thường phù hợp nếu đủ khả năng reconcile |
-| Hệ sharded và có nhiều keys độc lập | Ordered có thể hạn chế concurrency | Unordered có thể cho phép song song tốt hơn, **phải đo** |
-| Retry sau timeout | Cả hai cần idempotency và unknown-outcome handling | Cả hai cần idempotency và unknown-outcome handling |
+| Operations have step dependencies | Yes, though check transactions/preconditions | No |
+| Must stop at first write error | Yes | No |
+| Independent records; maximize progress despite bad rows | Not the priority | Yes |
+| One error must abort the entire batch per business rules | Ordered **is not enough**; need a transaction | No |
+| Same document receives multiple consecutive updates | May need order **and** OCC | Do not rely on order |
+| Mixed data import needing per-row error reports | Acceptable if fail-fast desired | Usually suitable if reconciliation is in place |
+| Sharded deployment with many independent keys | Ordered may limit concurrency | Unordered may allow better parallelism, **must measure** |
+| Retry after timeout | Both need idempotency and unknown-outcome handling | Both need idempotency and unknown-outcome handling |
 
-**Quy tắc thực hành:** Đừng chọn unordered chỉ vì nghe “nhanh hơn”. Hãy chứng minh các thao tác độc lập, chuẩn bị xử lý partial failure, đo throughput thực và đảm bảo các business invariants không phụ thuộc thứ tự.
+**Practical rule:** Never pick unordered just because you heard it is "faster." Prove operations are independent, prepare for partial failure handling, measure actual throughput, and ensure business invariants do not depend on order.
 
-## 8. Redis pipeline: gom round-trips, không phải cờ unordered
+## 8. Redis Pipeline: Batching Round-Trips, Not an Unordered Flag
 
-### 8.1. Pipeline là gì?
+### 8.1. What Is Pipelining?
 
-Trong Redis, **pipelining** cho phép client gửi nhiều commands mà **không cần đợi response của từng command trước khi gửi command kế tiếp**. Mục tiêu chính là giảm round-trips và cải thiện throughput khi mạng có latency.
+In Redis, **pipelining** lets the client send multiple commands **without waiting for each command's response before sending the next**. Its main goal is reducing round-trips and improving throughput over high-latency networks.
 
 ~~~mermaid
 sequenceDiagram
     participant J as Java client
     participant R as Redis
-    Note over J,R: Không pipeline (minh họa tuần tự)
+    Note over J,R: Without pipeline (sequential illustration)
     J->>R: SET k1 v1
     R-->>J: OK
     J->>R: SET k2 v2
     R-->>J: OK
-    Note over J,R: Pipeline (gửi nhiều trước khi chờ)
+    Note over J,R: Pipeline (send multiple before waiting)
     J->>R: SET k1 v1
     J->>R: SET k2 v2
     J->>R: SET k3 v3
@@ -437,11 +436,11 @@ sequenceDiagram
     R-->>J: OK for k3
 ~~~
 
-Redis xử lý commands từ **cùng kết nối** theo thứ tự nhận trên kết nối đó; tuy nhiên **các commands từ clients khác có thể chen giữa** khi không nằm trong transaction/script bảo đảm atomicity phù hợp. Pipeline không có nghĩa “thực thi mọi lệnh đồng thời”; bản chất là giảm thời gian chờ mạng và gửi nhiều requests liên tục.
+Redis processes commands from the **same connection** in arrival order on that connection; however, **commands from other clients can interleave** when not inside a transaction/script providing appropriate atomicity. Pipelining does not mean "execute every command concurrently"; its essence is eliminating network wait gaps and streaming requests continuously.
 
-### 8.2. Ví dụ Java dùng Lettuce async commands
+### 8.2. Java Example Using Lettuce Async Commands
 
-Lettuce hỗ trợ cách gửi lệnh bất đồng bộ qua `StatefulRedisConnection`. Đoạn minh họa gửi ba `SET` cho những cache keys độc lập trước khi đợi futures:
+Lettuce supports asynchronous command dispatch via `StatefulRedisConnection`. This snippet sends three `SET`s for independent cache keys before awaiting futures:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -461,8 +460,8 @@ public final class RedisPipelineExample {
     public void cacheIndependentValues() throws Exception {
         try (StatefulRedisConnection<String, String> connection =
                      redisClient.connect()) {
-            // Kết nối dành riêng cho batch: không chia sẻ với
-            // các request khác trong khi tạm tắt auto flush.
+            // Connection dedicated to this batch: never share with
+            // other requests while auto-flush is temporarily disabled.
             connection.setAutoFlushCommands(false);
             try {
                 var commands = connection.async();
@@ -489,11 +488,11 @@ public final class RedisPipelineExample {
 }
 ~~~
 
-**Giới hạn:** `RedisClient` do ứng dụng sở hữu và đóng khi shutdown, không tạo per batch. Kết nối trong ví dụ mở riêng để bảo đảm thay đổi `autoFlushCommands` không ảnh hưởng luồng khác. Trong hệ tải cao nên dùng connection/pool strategy phù hợp, giới hạn futures, queue bytes và latency; không mở một connection mới cho mỗi command hoặc giữ unbounded pending commands.
+**Limitations:** `RedisClient` is owned by the application and closed on shutdown, not created per batch. The connection here is opened exclusively so toggling `autoFlushCommands` does not affect other threads. Under high load, use an appropriate connection/pool strategy, bound futures, queue bytes, and latency; never open a new connection per command or hold unbounded pending commands.
 
-Nếu một `future.get` timeout, không được suy rằng `SET` không chạy trên Redis. Command có thể đã thực thi nhưng phản hồi mất/chậm. Retry `SET key sameValue` có thể chấp nhận cho cache độc lập, nhưng retry `INCR`/`LPUSH` không có idempotency có thể làm tăng/đẩy hai lần.
+If a `future.get` times out, never assume `SET` did not run on Redis. The command may have executed while the response was lost/delayed. Retrying `SET key sameValue` may be fine for independent cache entries, whereas retrying `INCR`/`LPUSH` without idempotency can increment/push twice.
 
-### 8.3. Lỗi một lệnh không rollback các lệnh khác
+### 8.3. One Command Error Does Not Roll Back Others
 
 ~~~text
 Pipeline:
@@ -502,21 +501,21 @@ Pipeline:
   SET cache:t1:c "C"        -> OK
 ~~~
 
-Lỗi `INCR` không mặc định rollback các `SET`; caller phải đọc kết quả **từng command/future**. Không tính pipeline là một transaction, và không kết luận mọi command thành công vì toàn bộ bytes đã được ghi vào socket.
+The `INCR` error does not automatically roll back the `SET`s; the caller must inspect **every command/future result**. Never treat a pipeline as a transaction, and never assume all commands succeeded simply because all bytes were written to the socket.
 
-### 8.4. Redis Cluster và nhiều keys
+### 8.4. Redis Cluster and Multiple Keys
 
-Trong Redis Cluster:
+In Redis Cluster:
 
-- Các commands có thể cần gửi tới **khác nodes/slots** theo key; client phải route đúng và quản lý lỗi MOVED/ASK theo thư viện.
-- Một transaction hoặc Lua script liên quan nhiều keys thường phải thỏa **cùng hash slot**; không suy rằng chỉ cần pipeline là có thể atomic multi-key cross-slot.
-- Dùng hash tags như `order:{t1:o108}:state` và `order:{t1:o108}:ledger` nếu một nhóm keys cần cùng slot, nhưng cần cân bằng tải: quá nhiều keys dồn vào một tag có thể gây hot slot.
+- Commands may need routing to **different nodes/slots** by key; the client must route properly and handle `MOVED`/`ASK` errors per library semantics.
+- A transaction or Lua script touching multiple keys generally requires **the same hash slot**; never assume pipelining grants cross-slot multi-key atomicity.
+- Use hash tags like `order:{t1:o108}:state` and `order:{t1:o108}:ledger` when a group of keys must share a slot, while balancing load: stuffing too many keys under one tag creates a hot slot.
 
-Một pipeline gửi 1.000 commands trên nhiều slots không tương đương “một batch có thứ tự toàn cluster”. Chọn cơ chế có thể đo và nhận lỗi từng key theo khả năng client/Redis deployment.
+A pipeline sending 1,000 commands across multiple slots is not equivalent to "one cluster-wide ordered batch." Choose mechanisms that measure and handle per-key errors per client/Redis deployment capabilities.
 
-## 9. Redis `MULTI/EXEC`, `WATCH` và Lua: ba ý nghĩa khác pipeline
+## 9. Redis `MULTI/EXEC`, `WATCH`, and Lua: Three Meanings Distinct from Pipelining
 
-### 9.1. Một transaction block
+### 9.1. A Transaction Block
 
 ~~~redis
 MULTI
@@ -525,11 +524,11 @@ INCR order:{t1:o108}:version
 EXEC
 ~~~
 
-Redis xếp các commands trong `MULTI` rồi thực thi khi `EXEC`, không để commands của clients khác interleave **trong lúc chạy transaction block đó** trên server theo semantics Redis. Tuy nhiên Redis transaction không cung cấp cơ chế rollback toàn bộ các thay đổi **đã thực hiện** nếu một command mắc lỗi khi thực thi; cần phân biệt lỗi lúc queue và lỗi lúc EXEC.
+Redis queues commands inside `MULTI` and executes them on `EXEC`, preventing other clients' commands from interleaving **while that transaction block runs** on the server per Redis semantics. However, Redis transactions do not roll back **already-executed** changes if a command fails at runtime; distinguish queueing errors from `EXEC`-time errors.
 
-Vì vậy `MULTI/EXEC` có bảo đảm atomic execution khác pipeline, nhưng không đồng nghĩa ACID transaction quan hệ có rollback trên mọi lỗi.
+Thus `MULTI/EXEC` offers different atomic execution guarantees than pipelining, yet does not equate to a relational ACID transaction with rollback on all errors.
 
-### 9.2. `WATCH` dùng optimistic locking
+### 9.2. `WATCH` for Optimistic Locking
 
 ~~~redis
 WATCH order:{t1:o108}:version
@@ -540,27 +539,27 @@ INCR order:{t1:o108}:version
 EXEC
 ~~~
 
-Đây là **minh họa trình tự**, chưa bao gồm Java logic kiểm tra version đã đọc. `WATCH` giúp phát hiện key bị client khác thay đổi trước EXEC; khi transaction không thực hiện vì watched key đổi, ứng dụng phải đọc lại và xác minh business precondition trước khi retry. Nếu nghiệp vụ cần kiểm tra nhiều trường/keys nguyên tử, có thể dùng Lua script/Redis Functions đúng phạm vi slot và giới hạn thời gian thực thi.
+This is a **sequence illustration**, omitting the Java logic checking the read version. `WATCH` detects if another client modifies the key before `EXEC`; when the transaction aborts because a watched key changed, the application must re-read and re-verify business preconditions before retrying. If business logic must atomically inspect multiple fields/keys, consider a Lua script/Redis Function scoped to one slot and bounded execution time.
 
-### 9.3. Lua script có thể nguyên tử, nhưng không sửa mọi bài toán
+### 9.3. Lua Scripts Can Be Atomic, Yet Do Not Solve Everything
 
-Một script Redis được thực thi nguyên tử đối với những commands khác trong phạm vi engine, phù hợp check-and-set đơn giản. Nhưng script dài chặn server và có giới hạn Redis Cluster về slot. Nó cũng không thể commit atomically cùng MongoDB/Cassandra/Neo4j.
+A Redis script executes atomically with respect to other commands within the engine's scope, making it suitable for simple check-and-set. However, long scripts block the server and face Redis Cluster slot constraints. Nor can they commit atomically alongside MongoDB/Cassandra/Neo4j.
 
-Đừng thay một transaction nghiệp vụ bằng việc “pipeline rồi chạy một Lua script khác để xác nhận” nếu giữa hai bước có window race. Thiết kế phải xác định **điểm linearization/claim thật** và cách phát lại an toàn.
+Never replace a business transaction with "pipeline then run another Lua script to confirm" if a race window exists between the two steps. Design must identify **the real linearization/claim point** and safe replay behavior.
 
-## 10. Cassandra CQL `BATCH` không cam kết thứ tự operations
+## 10. Cassandra CQL `BATCH` Does Not Promise Operation Ordering
 
-### 10.1. Ba kiểu batch có mục đích khác nhau
+### 10.1. Three Batch Types Serve Different Purposes
 
-| Kiểu | Mục đích chính | Lưu ý |
+| Type | Primary purpose | Note |
 |---|---|---|
-| **`LOGGED BATCH`** | Batch log giúp các mutations được áp dụng cuối cùng, kể cả sau một số lỗi coordinator | Có overhead; không cung cấp isolation transaction đa partition |
-| **`UNLOGGED BATCH`** | Gom mutations mà không có batch log đa-partition | Hợp lý cho nhiều mutations trên **cùng partition**; nếu trải nhiều partitions không được đảm bảo như logged batch khi có sự cố |
-| **`COUNTER BATCH`** | Thao tác counter theo quy tắc Cassandra | Không trộn counter với non-counter writes; không giải quyết idempotency của counter replay |
+| **`LOGGED BATCH`** | Batch log helps mutations apply eventually, even after certain coordinator failures | Incurs overhead; provides no multi-partition transaction isolation |
+| **`UNLOGGED BATCH`** | Groups mutations without a multi-partition batch log | Reasonable for multiple mutations in **the same partition**; across partitions it lacks logged-batch recovery guarantees on failure |
+| **`COUNTER BATCH`** | Counter operations per Cassandra rules | Do not mix counter and non-counter writes; does not solve counter replay idempotency |
 
-**Không dùng Cassandra batch như một mẹo tăng hiệu năng** cho hàng trăm partitions không liên quan. Cassandra có kiến trúc phân tán theo partition; gom các writes khác partition vào một `BATCH` có thể làm tăng coordinator work, batch log và timeout, trong khi các asynchronous writes riêng có concurrency được kiểm soát có thể tốt hơn.
+**Never use Cassandra batching as a performance trick** across hundreds of unrelated partitions. Cassandra distributes by partition; packing cross-partition writes into one `BATCH` increases coordinator work, batch logging, and timeouts, whereas separate async writes with controlled concurrency often perform better.
 
-### 10.2. CQL minh họa cùng partition
+### 10.2. Same-Partition CQL Example
 
 ~~~sql
 CREATE TABLE device_events (
@@ -577,7 +576,7 @@ CREATE TABLE device_events (
 ) WITH CLUSTERING ORDER BY (observed_at DESC);
 ~~~
 
-Giả sử hai insert cùng partition:
+Suppose two inserts target the same partition:
 
 ~~~sql
 BEGIN UNLOGGED BATCH
@@ -595,9 +594,9 @@ BEGIN UNLOGGED BATCH
 APPLY BATCH;
 ~~~
 
-Các dòng trên minh họa cú pháp, không mang nghĩa “insert e1 rồi mới insert e2” ở một thứ tự quan sát nghiệp vụ. Trong Cassandra, thứ tự hiển thị lúc đọc đến từ **clustering key `observed_at`**, không phải thứ tự hai statements trong batch. Để phân biệt hai events cùng timestamp, schema thực nên cân nhắc thêm `event_id` vào clustering key hoặc một định danh/timeuuid ổn định phù hợp yêu cầu; không âm thầm ghi đè một row vì trùng toàn primary key.
+These lines illustrate syntax, not "insert e1 first, then e2" in a business observation order. In Cassandra, read order comes from the **clustering key `observed_at`**, not the textual order of the two statements in the batch. To distinguish two events at the same timestamp, a real schema should consider adding `event_id` or a stable identifier/`timeuuid` to the clustering key per requirements, rather than silently overwriting a row on matching primary key.
 
-### 10.3. Không có ordered(false) tương đương MongoDB
+### 10.3. No MongoDB-Style `ordered(false)` Equivalent
 
 ~~~text
 BEGIN BATCH
@@ -606,9 +605,9 @@ BEGIN BATCH
 APPLY BATCH
 ~~~
 
-Không được suy luận rằng A commit trước B, cũng không suy rằng B chỉ chạy nếu A đã thỏa điều kiện. Với concurrent writes tới cùng cell, timestamp/tombstone reconciliation của Cassandra ảnh hưởng winner, không phải thứ tự câu lệnh trong batch. Logged batch có thể giúp những mutations đã chấp nhận được hoàn tất cuối cùng, nhưng **một reader ở partition A có thể quan sát thay đổi trước reader ở partition B**.
+Never infer that A commits before B, nor that B runs only if A succeeded. Under concurrent writes to the same cell, Cassandra's timestamp/tombstone reconciliation decides the winner—not statement position inside the batch. A logged batch can ensure accepted mutations eventually complete, yet **a reader on partition A can observe changes before a reader on partition B**.
 
-Đối với workflow đòi “chỉ làm B nếu A thành công”, cân nhắc **LWT/conditional statement** ở ranh giới partition phù hợp hoặc tách business state machine; không dùng Cassandra batch để giả làm transaction chuỗi nhiều bước.
+For workflows requiring "do B only if A succeeded," consider **LWT/conditional statements** within an appropriate partition boundary or a multi-step business state machine; never use Cassandra batches to simulate multi-step sequential transactions.
 
 ### 10.4. Java Cassandra Driver 4.x
 
@@ -648,33 +647,33 @@ public final class CassandraSinglePartitionBatch {
                 .build();
 
         ResultSet result = session.execute(batch);
-        // Không giải mã result như một danh sách row-status
-        // theo thứ tự như MongoBulkWriteException.
+        // Do not decode result as an ordered list of
+        // per-row statuses like MongoBulkWriteException.
     }
 }
 ~~~
 
-`CqlSession` thường được tạo một lần và chia sẻ theo lifecycle ứng dụng. Prepared statement tái sử dụng, batch có kích thước bounded. Test này dùng single partition; không khuyến khích đưa hàng nghìn partitions vào cùng `LOGGED BATCH` chỉ vì “đúng một lời gọi Java”.
+`CqlSession` is normally created once and shared over the application lifecycle. Prepared statements are reused and batches are bounded. This test uses a single partition; packing thousands of partitions into a single `LOGGED BATCH` just for "one Java call" is discouraged.
 
-### 10.5. Cassandra failure semantics khác partial errors của MongoDB
+### 10.5. Cassandra Failure Semantics Differ from MongoDB Partial Errors
 
-Với logged batch, coordinator có thể dùng batch log để hoàn thành writes, kể cả caller nhận timeout; việc một request thất bại ở client **không chứng minh** không mutation nào đã được ghi. Với unlogged cross-partition writes, partial application có thể còn rõ hơn.
+With logged batches, the coordinator can use the batch log to finish writes even when the caller receives a timeout; a client-side failure **does not prove** zero mutations were written. With unlogged cross-partition writes, partial application can be even more pronounced.
 
-Do đó cơ chế recovery gồm:
+Recovery therefore relies on:
 
 - Stable event/row IDs.
-- Idempotent write model hoặc dedup tùy nghiệp vụ.
-- Read-back ở consistency level phù hợp khi cần quyết định.
-- Không replay counter increments mù quáng.
-- Theo dõi batch size, warnings, coordinator load và timeouts.
+- Idempotent write models or business-appropriate deduplication.
+- Readback at an adequate consistency level when decisions require it.
+- Never blindly replaying counter increments.
+- Monitoring batch size, warnings, coordinator load, and timeouts.
 
-**Kết luận về Cassandra:** Quyết định không phải ordered hay unordered; nó là **batch cùng partition vs cross-partition, logged vs unlogged vs counter**, và **workflow nào thật sự cần điều kiện/giao dịch**.
+**Cassandra takeaway:** The choice is not ordered vs. unordered; it is **same-partition vs. cross-partition batching, logged vs. unlogged vs. counter**, and **which workflows truly need conditional/transactional semantics**.
 
-## 11. Neo4j: `UNWIND` cho dữ liệu hàng loạt và ranh giới transaction
+## 11. Neo4j: `UNWIND` for Bulk Data and Transaction Boundaries
 
-### 11.1. `UNWIND` không bảo đảm thứ tự row
+### 11.1. `UNWIND` Does Not Guarantee Row Order
 
-Một truy vấn nạp nhiều order nodes:
+A query loading multiple order nodes:
 
 ~~~cypher
 UNWIND $rows AS row
@@ -686,16 +685,16 @@ SET o.status = row.status
 RETURN count(o) AS processed;
 ~~~
 
-`UNWIND` mở rộng danh sách tham số thành các rows. Theo semantics Cypher, **thứ tự rows do UNWIND trả ra không được bảo đảm**; đừng dựa vào vị trí thứ 1/2/3 của Java list để quyết định state nào được ghi cuối cùng khi có nhiều rows trùng ID.
+`UNWIND` expands a parameter list into rows. Under Cypher semantics, **row order produced by `UNWIND` is not guaranteed**; never rely on positions 1/2/3 in a Java list to decide which state lands last when multiple rows share an ID.
 
-Trước khi nạp:
+Before loading:
 
-- Chuẩn hóa dữ liệu và **deduplicate theo business key** nếu chỉ cần snapshot mới nhất.
-- Dùng một **source revision** để tránh trạng thái cũ ghi sau trạng thái mới khi nhiều writers cùng chạy.
-- Định nghĩa uniqueness constraint; `MERGE` không tự thay thế thiết kế constraint dưới concurrency.
-- Nếu phải xử lý nhiều bước có phụ thuộc, tách các statements/transactions theo nghiệp vụ; không biến thứ tự trong `UNWIND` thành một protocol.
+- Normalize data and **deduplicate by business key** if only the latest snapshot is needed.
+- Use a **source revision** so stale states never overwrite newer states under concurrent writers.
+- Define uniqueness constraints; `MERGE` does not replace constraint design under concurrency.
+- If dependent steps must run sequentially, separate statements/transactions per business logic rather than turning `UNWIND` order into a protocol.
 
-### 11.2. Java Neo4j Driver: managed write transaction
+### 11.2. Java Neo4j Driver: Managed Write Transaction
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -747,53 +746,53 @@ public final class Neo4jOrderBatch {
 }
 ~~~
 
-Giả định `rows` đã được validate và không có hai revisions của cùng order; method trên minh họa batching, **không đủ an toàn** cho event stream đến sai thứ tự vì `SET` không kiểm tra revision. Khi dùng cho projection từ MongoDB/Cassandra, phải thêm arbitration/versioning phù hợp, test concurrent writes và tránh lộ dữ liệu chéo tenant.
+Assuming `rows` is validated and does not contain two revisions of the same order; this method illustrates batching, **not safety** for out-of-order event streams because `SET` checks no revision. When projecting from MongoDB/Cassandra, add proper arbitration/versioning, test concurrent writes, and prevent cross-tenant leaks.
 
-### 11.3. Transaction giúp atomic commit, không bảo đảm Java callback chạy đúng một lần
+### 11.3. Transactions Give Atomic Commit, Not Exactly-Once Java Callback Execution
 
-`session.executeWrite(...)` là một **managed transaction**; driver có thể retry callback khi gặp một số lỗi tạm thời. Nếu callback làm:
+`session.executeWrite(...)` is a **managed transaction**; the driver may retry the callback on certain transient errors. If the callback does:
 
 ~~~text
 UNWIND ... MERGE nodes ...
-Gửi email cho từng node ngay trong callback
+Send email for every node right inside the callback
 ~~~
 
-thì khi retry, email có thể gửi lặp; Neo4j rollback transaction không rollback email/HTTP calls. Giữ callback thuần về transaction và dữ liệu cục bộ, đưa side effects bên ngoài sang outbox/worker idempotent.
+then on retry, emails can be sent twice; rolling back the Neo4j transaction does not roll back email/HTTP calls. Keep the callback purely transactional over local DB data, moving external side effects to an outbox/idempotent worker.
 
-### 11.4. Chia một truy vấn thành nhiều transactions
+### 11.4. Splitting One Query into Multiple Transactions
 
-Neo4j/Cypher có kỹ thuật subqueries `CALL { ... } IN TRANSACTIONS` để xử lý một tập lớn theo chunks tùy phiên bản. Điều đó thay đổi ranh giới:
+Neo4j/Cypher offers `CALL { ... } IN TRANSACTIONS` subqueries to process large datasets in chunks depending on version. That shifts the boundary:
 
 ~~~text
 Chunk 1: commit
 Chunk 2: commit
 Chunk 3: error
-Chunk 4: có thể không được chạy tùy error policy
+Chunk 4: may not run depending on error policy
 ~~~
 
-Những chunks đã commit **không tự rollback** khi chunk sau thất bại. Ngoài ra cách gọi `IN TRANSACTIONS` có yêu cầu về **implicit transaction/auto-commit context** theo Neo4j và phiên bản; không bọc nó tùy tiện trong `executeWrite` đã mở managed transaction rồi hy vọng driver xử lý.
+Committed chunks **do not automatically roll back** when a later chunk fails. Moreover, `IN TRANSACTIONS` requires an **implicit/auto-commit transaction context** per Neo4j version rules; never wrap it inside `executeWrite`'s managed transaction expecting the driver to cope.
 
-**Kết luận về Neo4j:** Lựa chọn quan trọng là **một transaction có atomicity hay nhiều transaction chunks có partial success**, không phải một cờ ordered/unordered. Khi muốn thứ tự trình bày dữ liệu ở câu truy vấn, dùng `ORDER BY` đúng chỗ; thứ tự đó cũng không thay một business state machine có điều kiện.
+**Neo4j takeaway:** The crucial choice is **one atomic transaction vs. multiple transaction chunks with partial success**, not an ordered/unordered flag. When presentation order is desired in queries, use `ORDER BY` properly; that ordering also does not replace a conditional business state machine.
 
-## 12. DynamoDB: `BatchWriteItem` không có lựa chọn ordered
+## 12. DynamoDB: `BatchWriteItem` Has No Ordered Option
 
-### 12.1. Hợp đồng API
+### 12.1. API Contract
 
-`BatchWriteItem` có thể gom **PutRequest và DeleteRequest** trên một hoặc nhiều tables, với giới hạn phổ biến **tối đa 25 write requests** và **tổng request payload tối đa 16 MB**; mỗi item DynamoDB phải đáp ứng giới hạn kích thước item (thông dụng tối đa 400 KB).
+`BatchWriteItem` can combine **`PutRequest` and `DeleteRequest`** across one or more tables, with common limits of **at most 25 write requests** and **at most 16 MB total request payload**; each DynamoDB item must respect the item size limit (commonly 400 KB max).
 
-**Không hỗ trợ:**
+**Not supported:**
 
-- Thực thi có thứ tự theo danh sách các requests.
-- `UpdateItem` trong batch.
-- Conditional expressions cho từng Put/Delete trong `BatchWriteItem`.
-- Atomicity của **toàn batch**.
-- Hai operations tác động vào **cùng item** trong cùng `BatchWriteItem` request.
+- Ordered execution across the request list.
+- `UpdateItem` inside the batch.
+- Per-Put/Delete conditional expressions inside `BatchWriteItem`.
+- Atomicity of **the entire batch**.
+- Two operations targeting **the same item** inside the same `BatchWriteItem` request.
 
-Nếu một số write không được xử lý do capacity hoặc giới hạn nội bộ, API có thể trả chúng trong `UnprocessedItems` để ứng dụng **retry có backoff**. Các writes khác có thể đã thành công.
+If some writes are not processed due to capacity or internal limits, the API can return them in `UnprocessedItems` for the application to **retry with backoff**. Other writes may have already succeeded.
 
-### 12.2. Java AWS SDK v2: xử lý `UnprocessedItems`
+### 12.2. Java AWS SDK v2: Handling `UnprocessedItems`
 
-Ví dụ import các `PutRequest` cho những items có **base primary key khác nhau**, sử dụng AWS SDK for Java 2.x:
+Example importing `PutRequest`s for items with **distinct base primary keys** using AWS SDK for Java 2.x:
 
 ~~~java
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -862,47 +861,47 @@ public final class DynamoDbBatchWriter {
 }
 ~~~
 
-**Quan trọng:**
+**Important:**
 
-- Đây chỉ là mẫu retry **những items được trả về là unprocessed** sau response thành công; không tự động xử lý unknown outcome khi toàn bộ HTTP request timeout.
-- 8 attempts, delay và 2 items chỉ là ví dụ; production cần deadline tổng, metrics, cancellation và giới hạn request sizes.
-- DynamoDB SDK có retry policy riêng đối với request-level errors; cần tính cả retries của SDK và retries `UnprocessedItems` để không tạo bão retries.
-- Code giả định bảng `Orders` có **partition key tên `PK`** và các giá trị phù hợp schema, không giả định bảng có sort key bắt buộc. Nếu bảng thực dùng `PK+SK`, phải gửi cả hai.
-- `PutRequest` với cùng key có thể **thay thế item hiện hành**. Nếu hệ nhận event revision cũ sau mới, retry PutItem này không bảo vệ trạng thái mới; cần `UpdateItem` có condition hoặc transaction phù hợp.
+- This only demonstrates retrying **items returned as unprocessed** after a successful response; it does not handle unknown outcomes when the entire HTTP request times out.
+- 8 attempts, delays, and 2 items are illustrative only; production needs an overall deadline, metrics, cancellation, and request size limits.
+- The DynamoDB SDK has its own retry policy for request-level errors; account for both SDK retries and `UnprocessedItems` retries to avoid retry storms.
+- The code assumes the `Orders` table has a **partition key named `PK`** and schema-valid values, without assuming a mandatory sort key. If the real table uses `PK+SK`, send both.
+- A `PutRequest` with the same key **replaces the existing item**. If an older revision event arrives after a newer one, retrying this `PutItem` will not protect newer state; use a conditional `UpdateItem` or appropriate transaction.
 
-### 12.3. `BatchGetItem` cũng không trả kết quả theo thứ tự yêu cầu
+### 12.3. `BatchGetItem` Also Does Not Return Results in Request Order
 
-`BatchGetItem` có thể yêu cầu tối đa 100 items và tổng kích thước response theo giới hạn dịch vụ (thông dụng 16 MB), có thể trả `UnprocessedKeys`. Các items trả về **không có bảo đảm giữ nguyên thứ tự mảng keys đầu vào**; một key không tồn tại có thể không được trả.
+`BatchGetItem` can request up to 100 items within service response-size limits (commonly 16 MB) and can return `UnprocessedKeys`. Returned items **have no guarantee of preserving input key array order**; nonexistent keys may be omitted.
 
-Nếu caller yêu cầu:
+If the caller requests:
 
 ~~~text
 Request IDs: [O-108, O-109, O-110]
 Returned items: [O-110, O-108]
 ~~~
 
-thì ứng dụng phải ghép theo primary key, không dùng `items.get(0)` tương ứng `requestIds.get(0)`. Đồng thời retry `UnprocessedKeys` có backoff và xử lý quyền/độ mới theo từng table.
+then the application must match by primary key rather than assuming `items.get(0)` corresponds to `requestIds.get(0)`. Also retry `UnprocessedKeys` with backoff and respect per-table permissions/consistency.
 
-### 12.4. `TransactWriteItems` cho atomicity, không phải ordered batch
+### 12.4. `TransactWriteItems` for Atomicity, Not Ordered Batching
 
-Khi một workflow cần **all-or-nothing** qua một tập items trong giới hạn DynamoDB, có thể xem xét `TransactWriteItems` với conditional actions. Nó có hạn mức riêng (thường tối đa **100 actions**, **4 MB tổng dữ liệu**, không được có nhiều actions cùng một item). Một transaction có atomicity của những actions theo semantics DynamoDB, **không có nghĩa business có thể yêu cầu đọc kết quả action trước ngay trong cùng transaction để quyết định action tiếp**.
+When a workflow needs **all-or-nothing** across a set of items within DynamoDB limits, consider `TransactWriteItems` with conditional actions. It has its own quotas (commonly up to **100 actions**, **4 MB total data**, no multiple actions on the same item). A transaction gives atomicity over those actions per DynamoDB semantics—**it does not mean business logic can read the result of an earlier action inside the same transaction to decide the next action**.
 
-So sánh:
+Comparison:
 
-| Nhu cầu | API thường cân nhắc |
+| Need | API to consider |
 |---|---|
-| Nạp nhiều items độc lập, chấp nhận partial success | `BatchWriteItem` |
-| Ghi theo version, update có điều kiện | `UpdateItem` với `ConditionExpression` |
-| Nhiều items phải commit nguyên tử trong hạn mức | `TransactWriteItems` |
-| Đọc nhiều items theo keys | `BatchGetItem` và map theo key |
+| Load many independent items, tolerating partial success | `BatchWriteItem` |
+| Versioned write, conditional update | `UpdateItem` with `ConditionExpression` |
+| Multiple items must commit atomically within quotas | `TransactWriteItems` |
+| Read multiple items by keys | `BatchGetItem` and map by key |
 
-Không dùng `BatchWriteItem` để thực thi tính duy nhất email hoặc các state transitions cần CAS; nó không hỗ trợ conditional check từng row.
+Never use `BatchWriteItem` to enforce email uniqueness or CAS state transitions; it lacks per-row conditional checks.
 
-## 13. Elasticsearch/OpenSearch Bulk: mỗi action có kết quả riêng
+## 13. Elasticsearch/OpenSearch Bulk: Each Action Has Its Own Outcome
 
-### 13.1. Một request chứa nhiều actions
+### 13.1. One Request Contains Multiple Actions
 
-Bulk API của search stores có thể dùng NDJSON, mỗi action metadata trên một dòng và payload trên dòng tiếp theo khi thao tác yêu cầu:
+Search store Bulk APIs can use NDJSON, with each action's metadata on one line and its payload on the next when required:
 
 ~~~http
 POST /_bulk
@@ -914,11 +913,11 @@ Content-Type: application/x-ndjson
 {"tenantId":"t1","orderId":"O-102","status":"SHIPPED","sourceRevision":19}
 ~~~
 
-Payload NDJSON thực cần có **newline cuối** và không bao mỗi object trong một JSON array. Tránh tạo một bulk request cực lớn; đo số actions và bytes, đặc biệt khi documents có fields lớn/embeddings.
+Valid NDJSON payloads require a **trailing newline** and must not wrap objects in a JSON array. Avoid creating huge bulk requests; measure action counts and bytes, especially for documents with large fields/embeddings.
 
-### 13.2. HTTP 200 vẫn có thể chứa lỗi từng item
+### 13.2. HTTP 200 Can Still Contain Per-Item Errors
 
-Ví dụ kết quả **minh họa**, không phải response nguyên vẹn mọi metadata:
+**Illustrative** result snippet, not an exact full-metadata response:
 
 ~~~json
 {
@@ -941,41 +940,41 @@ Ví dụ kết quả **minh họa**, không phải response nguyên vẹn mọi 
 }
 ~~~
 
-HTTP status của toàn bulk request không đủ để đánh dấu batch hoàn tất; phải đọc `errors` và **từng `items[]`**. Một item 429 có thể retry với backoff; một item sai mapping cần sửa/quarantine; item 409 theo version source cần phân loại stale/duplicate/concurrent thay vì replay vô hạn.
+The whole-bulk HTTP status is not enough to mark the batch complete; inspect `errors` and **every element of `items[]`**. A 429 item can retry with backoff; a mapping-error item needs fixing/quarantine; a 409 source-version conflict must be classified as stale/duplicate/concurrent rather than replayed endlessly.
 
-### 13.3. Không sử dụng thứ tự actions để đồng bộ một document có nhiều revisions
+### 13.3. Never Use Action Ordering to Sync Multiple Revisions of One Document
 
 ~~~text
 Bulk A: Order O-108, sourceRevision 41
 Bulk B: Order O-108, sourceRevision 42
 
-Bulk B đến trước Bulk A trên mạng.
-Nếu không có version guard, rev 41 có thể ghi đè rev 42.
+Bulk B arrives before Bulk A on the network.
+Without a version guard, rev 41 can overwrite rev 42.
 ~~~
 
-Thứ tự xếp actions trong một HTTP body không tạo một giao dịch có thứ tự nghiệp vụ **xuyên các requests, shards và concurrent workers**. Khi search index là projection, dùng source revision/external version hoặc OCC guard phù hợp. Nếu trong cùng batch có nhiều versions của một document, nên coalesce về snapshot mới nhất trước khi gửi, khi event semantics cho phép.
+Action placement inside one HTTP body creates no global business ordering **across requests, shards, and concurrent workers**. When a search index is a projection, use source revisions/external versions or an appropriate OCC guard. If multiple versions of the same document appear in one batch, coalesce to the latest snapshot before sending when event semantics allow.
 
-### 13.4. Refresh và index visibility khác write success
+### 13.4. Refresh and Index Visibility Differ from Write Success
 
-Một bulk operation có thể được engine xác nhận trước khi `_search` nhìn thấy dữ liệu mới vì gần thời gian thực (NRT). `refresh=wait_for` có thể giúp một số use case cần chờ visibility theo semantics engine, nhưng làm tăng latency và không giải quyết consumer lag/transaction xuyên kho. Không gọi refresh trên từng item trong bulk khi không có yêu cầu/benchmark rõ.
+A bulk operation may be acknowledged by the engine before `_search` sees the new data due to near-real-time (NRT) visibility. `refresh=wait_for` can help use cases needing visibility per engine semantics, yet adds latency and does not solve consumer lag/cross-store transactions. Never invoke refresh per item in a bulk without a clear requirement/benchmark.
 
-### 13.5. Tóm tắt đối chiếu
+### 13.5. Comparison Summary
 
 | Search Bulk | MongoDB unordered bulk |
 |---|---|
-Phân phối actions theo index/shard, item results | Cho phép reorder/continue theo ordered=false |
-Không atomic toàn bulk | Không atomic toàn bulk ngoài transaction |
-HTTP 200 có thể chứa per-item errors | Có thể ném bulk exception với error indexes |
-Index visibility còn phụ thuộc refresh | Đọc theo MongoDB read concern và consistency contract |
-Version/source checkpoint cần thiết khi replay | Idempotency/version cũng cần thiết nếu retry |
+| Distributes actions across indexes/shards, returns item results | Allows reordering/continuing under `ordered=false` |
+| Not atomic across the bulk | Not atomic across the bulk outside a transaction |
+| HTTP 200 may contain per-item errors | May throw bulk exception with error indices |
+| Index visibility also depends on refresh | Reads follow MongoDB read concern and consistency contract |
+| Version/source checkpoint needed on replay | Idempotency/versioning also needed on retry |
 
-Chọn adapter và cách đọc response đúng sản phẩm/version. **Không** xây một abstraction “generic unordered bulk” rồi giả định mọi kho có cùng semantics, error codes hoặc khả năng rollback.
+Choose the adapter and response parsing tailored to your product/version. **Never** build a "generic unordered bulk" abstraction assuming all stores share the same semantics, error codes, or rollback abilities.
 
-## 14. Mô hình kết quả batch: thành công, thất bại, chưa rõ
+## 14. Batch Result Model: Succeeded, Failed, Unknown
 
-### 14.1. Không dùng chỉ một cờ `success` cho toàn batch
+### 14.1. Never Use One `success` Flag for the Whole Batch
 
-Một batch chứa 1.000 operations có thể có:
+A 1,000-operation batch might result in:
 
 ~~~text
 850 operations ACK_SUCCESS
@@ -984,43 +983,43 @@ Một batch chứa 1.000 operations có thể có:
  50 operations UNKNOWN (timeout/lost ACK)
 ~~~
 
-Đây là một phân loại ví dụ; số liệu không được suy ra từ một exception tổng quát nếu driver không cung cấp chi tiết. Định nghĩa kết quả ứng dụng nên theo **stable operation ID**:
+This is an example breakdown; numbers must never be guessed from a generic exception if the driver gives no details. Application outcomes should be tracked by **stable operation ID**:
 
-| Trạng thái | Ý nghĩa | Quy tắc tiếp |
+| Status | Meaning | Next rule |
 |---|---|---|
-| `CONFIRMED_APPLIED` | Server đã xác nhận mutation theo durability/consistency contract | Đánh dấu hoàn tất; không tự phát lại |
-| `CONFIRMED_NOOP` | Điều kiện không match/duplicate an toàn theo hợp đồng | Phân loại business outcome hoặc replay |
-| `PERMANENT_FAILURE` | Schema/permission/invalid operation không thể sửa bằng retry y hệt | Quarantine, sửa input/schema, thông báo |
-| `TRANSIENT_FAILURE` | Có lỗi retryable được xác định; outcome tùy API | Retry có hạn mức sau khi xét idempotency |
-| `UNKNOWN_OUTCOME` | Request có thể đã được áp dụng nhưng ACK mất | Reconcile/đọc theo business key trước khi retry không-idempotent |
-| `NOT_ATTEMPTED` | Ordered bulk đã dừng trước thao tác này | Có thể thử sau khi xử lý lỗi trước, nếu dependency cho phép |
+| `CONFIRMED_APPLIED` | Server confirmed mutation per durability/consistency contract | Mark done; do not resend |
+| `CONFIRMED_NOOP` | Condition unmatched/safe duplicate per contract | Classify business outcome or replay |
+| `PERMANENT_FAILURE` | Schema/permission/invalid op unfixable by identical retry | Quarantine, fix input/schema, notify |
+| `TRANSIENT_FAILURE` | Confirmed retryable error; outcome depends on API | Bounded retry after checking idempotency |
+| `UNKNOWN_OUTCOME` | Request may have applied yet ACK was lost | Reconcile/read by business key before non-idempotent retry |
+| `NOT_ATTEMPTED` | Ordered bulk stopped before this operation | May try after resolving earlier error if dependencies permit |
 
-Đặc biệt, `NOT_ATTEMPTED` và `UNKNOWN_OUTCOME` khác hẳn nhau. Đơn A chưa được gửi có thể retry lần đầu; đơn B có thể đã được ghi và cần tránh tạo tác động thứ hai.
+In particular, `NOT_ATTEMPTED` and `UNKNOWN_OUTCOME` are completely different. Order A never sent can be tried for the first time; order B may have already written and must avoid duplicate effects.
 
-### 14.2. Lỗi per-operation khác lỗi toàn request
+### 14.2. Per-Operation Errors vs. Whole-Request Errors
 
 ~~~mermaid
 flowchart TD
-    S["Gửi batch"]
-    Q{"Có response\nđầy đủ từ server?"}
-    R["Phân tích từng item\nsuccess/error/unprocessed"]
-    X["Unknown request outcome\nreconcile theo operation ID"]
-    T{"Có thao tác\ncần retry?"}
+    S["Send batch"]
+    Q{"Complete server\nresponse?"}
+    R["Parse per-item\nsuccess/error/unprocessed"]
+    X["Unknown request outcome\nreconcile by operation ID"]
+    T{"Any operations\nneed retry?"}
     B["Bounded retry + backoff"]
     P["Quarantine permanent failures"]
-    DONE["Checkpoint các operations\nđã được xác minh"]
+    DONE["Checkpoint verified\noperations"]
     S --> Q
-    Q -->|"Có"| R --> T
-    Q -->|"Không"| X --> T
-    T -->|"Có"| B --> R
-    T -->|"Không"| P --> DONE
+    Q -->|"Yes"| R --> T
+    Q -->|"No"| X --> T
+    T -->|"Yes"| B --> R
+    T -->|"No"| P --> DONE
 ~~~
 
-Sơ đồ là protocol tổng quát, **không** bắt mọi kho hỗ trợ cùng cách lấy per-item result. Với Cassandra logged batch hoặc network timeout, có thể chỉ xác nhận được outcome sau khi đọc/truy vết dữ liệu hoặc checkpoint; với MongoDB BulkWriteException có thể có error indexes; với DynamoDB có `UnprocessedItems`; với search Bulk có `items[]`.
+This diagram is a general protocol and **does not** force every store to expose per-item results the same way. With Cassandra logged batches or network timeouts, outcomes may only be confirmed after data readback/tracing or checkpoints; with MongoDB `BulkWriteException`, error indices exist; with DynamoDB, `UnprocessedItems`; with search Bulk, `items[]`.
 
-### 14.3. Error map phải giữ liên kết với dữ liệu nguồn
+### 14.3. Error Maps Must Stay Linked to Source Data
 
-Một cấu trúc import hữu ích:
+A useful import model:
 
 ~~~java
 public record BatchOperationRef(
@@ -1047,34 +1046,34 @@ public record OperationOutcome(
 ) {}
 ~~~
 
-Trong Java, nếu các `public` types ở mức top-level, tách ra các file Java riêng hoặc đặt nested trong class; đoạn này là **mô hình hợp đồng**. `reasonCode` nên là mã đã chuẩn hóa, **không** phải nguyên raw exception chứa PII/secrets. Không dùng `originalRow` một mình làm idempotency key nếu import có thể chạy lại từ đầu với thứ tự hàng thay đổi.
+In Java, if `public` types are top-level, place them in separate `.java` files or nest them inside a class; this snippet is a **contract model**. `reasonCode` should be a normalized code, **never** a raw exception containing PII/secrets. Never use `originalRow` alone as an idempotency key if imports can rerun with reordered rows.
 
-### 14.4. Bao nhiêu operations thực sự đã được áp dụng?
+### 14.4. How Many Operations Actually Applied?
 
-Với unordered MongoDB bulk có duplicate key:
+With an unordered MongoDB bulk hitting a duplicate key:
 
-- Error index chỉ ra operation thất bại đã được ghi nhận.
-- Inserted/modified/upserted counts cung cấp tổng hợp.
-- Có thể có operations hợp lệ không thay đổi dữ liệu (update filter không match) mà không phải exception.
-- Có write concern errors hoặc timeout không có mapping từng item chính xác.
+- Error indices show failed operations that were recorded.
+- Inserted/modified/upserted counts give aggregates.
+- Valid operations may have changed zero documents (update filter did not match) without throwing.
+- Write concern errors or timeouts lack exact per-item mappings.
 
-Vì thế không khẳng định **“batch có 100 operations và 2 errors nên chắc chắn 98 operations đã tạo dữ liệu”**. Phải phân biệt matched/modified/upserted, idempotent no-op và unknown outcomes.
+Therefore never claim **"the batch had 100 operations and 2 errors, so 98 operations definitely wrote data."** Distinguish matched/modified/upserted, idempotent no-ops, and unknown outcomes.
 
-## 15. Idempotency và retry: đúng một lần là trách nhiệm thiết kế
+## 15. Idempotency and Retries: Exactly-Once Is a Design Responsibility
 
-### 15.1. Năm kiểu thao tác có hành vi replay khác nhau
+### 15.1. Five Operation Types with Different Replay Behaviors
 
-| Thao tác | Retry cùng payload | Nguy cơ |
+| Operation | Retrying same payload | Risk |
 |---|---|---|
-| `SET key = stableValue` | Thường idempotent nếu không có writer mới chen vào | Stale write có thể ghi lùi |
-| `INSERT unique business ID` | Retry có thể gặp duplicate; có thể coi là replay **sau khi xác minh** | Payload trùng ID nhưng khác nội dung |
-| `UPSERT full snapshot revision N` | An toàn khi có guard từ source revision | Unconditional upsert có thể ghi đè revision N+1 |
-| `INCR counter` hoặc `$inc` | Không idempotent | Một event replay có thể tăng hai lần |
-| `APPEND/LPUSH event` | Không idempotent nếu không dedup | Danh sách/event bị chèn trùng |
+| `SET key = stableValue` | Often idempotent if no newer writer intervenes | Stale write can regress state |
+| `INSERT unique business ID` | Retry may hit duplicate; may treat as replay **after verification** | Duplicate ID with different content |
+| `UPSERT full snapshot revision N` | Safe when guarded by source revision | Unconditional upsert can overwrite revision N+1 |
+| `INCR counter` or `$inc` | Not idempotent | Replay can increment twice |
+| `APPEND/LPUSH event` | Not idempotent without dedup | Duplicate entries pushed into list/stream |
 
-“Idempotent” không chỉ là chạy hai lần mà không ném exception. Cần xét **tính đúng của trạng thái khi có concurrent writers và một retry muộn**. Một unconditional `SET status=PAID` dù lặp cùng giá trị vẫn có thể ghi lùi `SHIPPED` thành `PAID`.
+"Idempotent" means more than running twice without throwing an exception. Evaluate **state correctness under concurrent writers and late retries**. Even an unconditional `SET status=PAID` repeated with the exact same value can overwrite `SHIPPED` back to `PAID`.
 
-### 15.2. Phân biệt event ID và aggregate revision
+### 15.2. Distinguish Event ID from Aggregate Revision
 
 ~~~json
 {
@@ -1087,43 +1086,43 @@ Vì thế không khẳng định **“batch có 100 operations và 2 errors nên
 }
 ~~~
 
-- **`eventId`** để nhận diện cùng một event được giao nhiều lần.
-- **`aggregateId`** để đặt khóa document/partition.
-- **`sourceRevision`** để phân xử phiên bản cũ/mới của **cùng aggregate**.
-- **Operation type** để biết upsert/delete/delta, vì mỗi loại có retry semantics khác.
+- **`eventId`** identifies the same event delivered multiple times.
+- **`aggregateId`** keys the document/partition.
+- **`sourceRevision`** arbitrates older vs. newer versions of the **same aggregate**.
+- **Operation type** distinguishes upsert/delete/delta, as each has different retry semantics.
 
-Đối với full-state snapshots, consumer có thể skip revision cũ sau khi xem revision đã áp dụng. Đối với delta như `IncrementViewCount`, việc bỏ qua các revisions trung gian có thể gây mất dữ liệu; cần xử lý đủ event sequence và dedup event IDs.
+For full-state snapshots, consumers can skip older revisions once a newer one is applied. For deltas like `IncrementViewCount`, skipping intermediate revisions causes data loss; process the full event sequence and deduplicate event IDs.
 
-### 15.3. Một kịch bản unknown outcome
+### 15.3. An Unknown-Outcome Scenario
 
 ~~~mermaid
 sequenceDiagram
     participant J as Java importer
     participant DB as NoSQL store
     J->>DB: Apply batch rows 1..100
-    DB-->>DB: Commit một số rows
-    Note over DB,J: Response bị mất do mạng
-    J->>J: Outcome chưa rõ
-    J->>DB: Reconcile theo stable IDs + versions
+    DB-->>DB: Commit some rows
+    Note over DB,J: Response lost on network
+    J->>J: Outcome uncertain
+    J->>DB: Reconcile by stable IDs + versions
     DB-->>J: Current state
-    J->>DB: Chỉ retry những thao tác an toàn/còn thiếu
+    J->>DB: Retry only safe/missing operations
 ~~~
 
-Không bật retry vô hạn với lỗi timeout, nhất là khi trong batch có increment, set membership hoặc external side effects. Nếu có **request ID/ledger** lưu trong cùng atomic scope với mutation, có thể phân biệt một attempt trước đã được áp dụng.
+Never enable unbounded retries on timeouts, especially if the batch contains increments, set mutations, or external side effects. If a **request ID/ledger** is stored inside the same atomic scope as the mutation, you can determine whether a prior attempt already applied.
 
-### 15.4. Khi nào duplicate key là thành công?
+### 15.4. When Is a Duplicate Key a Success?
 
-Ví dụ import event `evt-a13` vào collection có unique index trên `eventId`:
+Suppose event `evt-a13` is imported into a collection with a unique index on `eventId`:
 
-- Nếu key đã có và payload fingerprint **giống** event hiện tại → duplicate có thể là replay, đánh dấu idempotent success.
-- Nếu key đã có nhưng payload **khác** → integrity conflict, cần quarantine và điều tra producer.
-- Nếu key trùng vì dữ liệu người dùng khác chủ thể → conflict/vi phạm uniqueness, **không** tự coi là thành công.
+- If the key already exists and the payload fingerprint **matches** the current event → duplicate may be a replay; mark idempotent success.
+- If the key already exists yet the payload **differs** → integrity conflict; quarantine and investigate the producer.
+- If the key collides across different owners/users → conflict/uniqueness violation; **never** automatically treat as success.
 
-Không bắt mọi MongoDB error code 11000 rồi đánh dấu `SUCCESS`. Unique constraint nào đang bị vi phạm và bản ghi hiện có có cùng nghĩa nghiệp vụ hay không mới quyết định.
+Never catch every MongoDB error code 11000 and mark `SUCCESS`. Which unique constraint was violated and whether the existing record shares the same business meaning decide the outcome.
 
-### 15.5. Retry budget và exponential backoff có jitter
+### 15.5. Retry Budget and Exponential Backoff with Jitter
 
-Một policy tham khảo:
+A reference policy:
 
 ~~~text
 maxAttempts = 5
@@ -1142,21 +1141,21 @@ Stop:
     interrupted/cancelled work
 ~~~
 
-Các con số chỉ minh họa. Một SDK có retry policy riêng nên tổng số attempts ở application và driver có thể nhân lên ngoài dự kiến. Nên giám sát tổng attempts/thao tác và áp dụng deadline xuyên suốt.
+Numbers are illustrative. Since SDKs often have their own retry policies, total attempts across application and driver can multiply unexpectedly. Monitor total attempts/operation and enforce a single end-to-end deadline.
 
-## 16. Phân nhóm theo aggregate: giữ thứ tự cục bộ, tận dụng song song toàn cục
+## 16. Grouping by Aggregate: Local Order, Global Parallelism
 
-### 16.1. Không cần tuần tự hóa cả thế giới
+### 16.1. No Need to Serialize the Entire World
 
-Giả sử các mutations:
+Suppose incoming mutations are:
 
 ~~~text
-Order O-108: rev 41 -> 42 -> 43  (phụ thuộc)
-Order O-109: rev 11 -> 12       (phụ thuộc)
-Order O-110: rev 3              (độc lập)
+Order O-108: rev 41 -> 42 -> 43  (dependent)
+Order O-109: rev 11 -> 12       (dependent)
+Order O-110: rev 3              (independent)
 ~~~
 
-Có thể xử lý **tuần tự từng order**, đồng thời xử lý nhiều orders trên các workers khác nhau. Đó là **per-key ordering + cross-key concurrency**, thường hiệu quả hơn một hàng đợi toàn cục.
+You can process **each order sequentially** while running multiple orders across different workers. That is **per-key ordering + cross-key concurrency**, usually far more effective than a global queue.
 
 ~~~mermaid
 flowchart TD
@@ -1172,16 +1171,16 @@ flowchart TD
     P --> C --> STORE
 ~~~
 
-Điều kiện:
+Requirements:
 
-- **Định danh aggregate** phải có tenant/domain để không gộp nhầm các orders ở hai tenants.
-- Trong **mỗi group**, sắp theo source revision nếu phù hợp event semantics.
-- Không giả định việc chia nhóm ở một batch đủ ngăn race giữa **nhiều process hoặc batches**; kho vẫn cần version/condition guard.
-- Không gom vô hạn event vào memory khi một aggregate bị quá nóng.
+- **Aggregate identity** must include tenant/domain so orders from two tenants are never merged.
+- Within **each group**, sort by source revision when appropriate for event semantics.
+- Never assume grouping inside one batch prevents races across **multiple processes or batches**; the store still needs version/condition guards.
+- Never accumulate unbounded events in memory when one aggregate becomes super hot.
 
-### 16.2. Java 17: planner cho batch đầu vào đã giới hạn
+### 16.2. Java 17: Planner for a Bounded Input Batch
 
-Code minh họa sử dụng một sink có trách nhiệm áp dụng mutation theo version. Nó cố ý **không gọi một API DB cụ thể** vì MongoDB, Cassandra và Redis khác transaction/ordering semantics.
+This illustration delegates to a sink responsible for applying mutations by version. It deliberately **calls no specific DB API** because MongoDB, Cassandra, and Redis have different transaction/ordering semantics.
 
 ~~~java
 import java.util.ArrayList;
@@ -1213,7 +1212,7 @@ public final class PerAggregateBatchPlanner {
             List<Mutation> input,
             VersionedSink sink
     ) throws Exception {
-        // Chỉ minh họa input đã bounded và được validate.
+        // Illustrates bounded and validated input only.
         if (input.size() > 2_000) {
             throw new IllegalArgumentException(
                     "Too many mutations for one planner batch");
@@ -1256,18 +1255,18 @@ public final class PerAggregateBatchPlanner {
 }
 ~~~
 
-**Phạm vi và hạn chế:**
+**Scope and limitations:**
 
-1. `VersionedSink` phải thực hiện **source revision guard / idempotency** trong kho. Planner chỉ sắp xếp **trong một lời gọi**, không bảo vệ khi tiến trình khác ghi cùng aggregate.
-2. `invokeAll` tạo jobs cho số groups có thể lớn; code đặt giới hạn 2.000 mutations để minh họa. Production dùng bounded queue, backpressure và worker lifecycle ở application scope, không tạo pool mới cho mỗi HTTP request.
-3. `result.get()` có thể ném `ExecutionException` nhưng các jobs khác có thể **đã ghi thành công**; không được báo cả batch rollback.
-4. Sắp theo revision phù hợp **snapshot/state events**; với các delta events, gaps hoặc business transitions có thứ tự khác nhau, phải kiểm tra đầy đủ sequence và preconditions.
-5. Nếu duplicate revision có payload khác, cần integrity check; sắp xếp không giải quyết data conflict.
-6. Nếu thread bị interrupt/cancel, application cần chiến lược đóng/cancel jobs và reconcile kết quả đã chạy; ví dụ chỉ trình bày ý tưởng planner.
+1. `VersionedSink` must enforce **source revision guards / idempotency** in the store. The planner only orders **within one call**, offering no protection if another process writes to the same aggregate.
+2. `invokeAll` spawns jobs for potentially many groups; the code caps at 2,000 mutations for illustration. Production uses bounded queues, backpressure, and application-scoped worker lifecycles rather than creating a new thread pool per HTTP request.
+3. `result.get()` can throw `ExecutionException`, yet other jobs may have **already written successfully**; never report the entire batch rolled back.
+4. Sorting by revision fits **snapshot/state events**; for delta events, gaps, or ordered state transitions, validate full sequences and preconditions.
+5. If duplicate revisions carry different payloads, integrity checks are needed; sorting does not resolve data conflicts.
+6. If interrupted/canceled, the app needs a shutdown/cancel strategy and reconciliation of already-executed work; this example only shows the planner concept.
 
-### 16.3. Có nên gom mọi updates của cùng key thành một operation?
+### 16.3. Should Multiple Updates to the Same Key Coalesce into One Operation?
 
-Với full snapshots:
+With full snapshots:
 
 ~~~text
 O-108 rev41 = PENDING
@@ -1275,32 +1274,32 @@ O-108 rev42 = PAID
 O-108 rev43 = SHIPPED
 ~~~
 
-Nếu chỉ cần **current search projection**, có thể coalesce thành rev43 trước khi ghi (với điều kiện snapshot 43 chứa toàn bộ thông tin cần). Nhưng nếu mỗi event mang **side effect cần ghi vào ledger**, bỏ rev41/rev42 sẽ sai. **Coalescing là quyết định theo semantics event**, không phải tối ưu batch áp dụng cho mọi loại dữ liệu.
+If only the **current search projection** is needed, you can coalesce to rev 43 before writing (provided snapshot 43 carries all needed fields). Yet if each event carries a **side effect to record in a ledger**, dropping rev 41/rev 42 is wrong. **Coalescing is a decision governed by event semantics**, not a universal batch optimization.
 
-## 17. Batch/chunk sizing và backpressure
+## 17. Batch/Chunk Sizing and Backpressure
 
-### 17.1. Một batch quá nhỏ hay quá lớn đều gây vấn đề
+### 17.1. Batches That Are Too Small or Too Large Both Cause Trouble
 
-| Kích cỡ | Ưu điểm | Rủi ro |
+| Size | Advantages | Risks |
 |---|---|---|
-| Rất nhỏ (1–5) | Dễ retry, ít memory, latency từng operation thấp | Nhiều round trips, overhead cao |
-| Vừa (vài chục–vài trăm) | Cân bằng throughput và lỗi từng phần | Cần tune theo item size, driver và SLO |
-| Rất lớn (hàng nghìn/hàng chục nghìn) | Giảm overhead trong vài workload | Memory, server batch limits, hot shards, long latency, retry amplification |
+| Very small (1–5) | Easy retries, low memory, low per-op latency | Many round trips, high overhead |
+| Moderate (tens–hundreds) | Balances throughput and partial error scope | Must tune for item size, driver, and SLO |
+| Very large (thousands/tens of thousands) | Reduces overhead in some workloads | Memory, server batch limits, hot shards, long latency, retry amplification |
 
-Không có một `batchSize=500` đúng cho MongoDB, Cassandra, Redis, DynamoDB và Elasticsearch. DynamoDB `BatchWriteItem` đã có giới hạn 25 requests, trong khi MongoDB driver có cách tự split, Neo4j query có memory/transaction impact khác và Cassandra khuyến cáo tránh cross-partition batches lớn.
+There is no single `batchSize=500` right for MongoDB, Cassandra, Redis, DynamoDB, and Elasticsearch. DynamoDB `BatchWriteItem` caps at 25 requests, while the MongoDB driver splits on its own, Neo4j queries have distinct memory/lock impact, and Cassandra warns against large cross-partition batches.
 
-### 17.2. Byte size quan trọng hơn chỉ đếm rows
+### 17.2. Byte Size Matters More Than Row Count Alone
 
 ~~~text
-Batch A: 100 documents × 0,5 KB ≈ 50 KB
+Batch A: 100 documents × 0.5 KB ≈ 50 KB
 Batch B: 100 documents × 250 KB ≈ 25 MB
 ~~~
 
-Cùng 100 operations nhưng khác nhau hàng trăm lần về bytes, network, serialization, memory và timeouts. Một bulk request giới hạn **bytes và operations**; nếu một item riêng lẻ vượt giới hạn của kho, giảm chunk size không làm item đó hợp lệ.
+Both have 100 operations yet differ by hundreds of times in bytes, network, serialization, memory, and timeouts. Bulk requests should cap **both bytes and operation count**; if an individual item exceeds a store's limit, shrinking chunk size will not make it valid.
 
-### 17.3. Adaptive chunk size phải có giới hạn
+### 17.3. Adaptive Chunk Sizing Must Have Bounds
 
-Một chiến lược:
+One strategy:
 
 ~~~text
 start target = 100 operations / bounded bytes
@@ -1315,9 +1314,9 @@ never exceed:
     end-to-end deadline
 ~~~
 
-Tăng chunk size chỉ khi đã phân biệt **throttling do capacity** với **schema error**. Một record sai mapping không thể được sửa bằng cách giảm kích thước batch rồi retry vô hạn.
+Increase chunk size only after distinguishing **capacity throttling** from **schema errors**. A mapping error cannot be fixed by shrinking batch size and retrying forever.
 
-### 17.4. Backpressure nên nằm ở producer và consumer
+### 17.4. Backpressure Belongs at Both Producer and Consumer
 
 ~~~mermaid
 flowchart LR
@@ -1331,34 +1330,34 @@ flowchart LR
     W -.->|"slow down"| Q
 ~~~
 
-Nếu producer sinh 50.000 events/s nhưng kho chỉ xử lý 20.000/s, **không** dùng queue vô hạn để “chờ kho nhanh trở lại”. Phải giới hạn backlog/memory, điều chỉnh throughput, bền vững hóa message hoặc đặt policy shed/degrade có chủ đích.
+If a producer generates 50,000 events/s while the store handles 20,000/s, **never** use an unbounded queue to "wait for the store to catch up." Bound backlog/memory, pace throughput, persist messages durably, or apply deliberate shedding/degradation policies.
 
-### 17.5. Fairness giữa tenants và key groups
+### 17.5. Fairness Across Tenants and Key Groups
 
-Một tenant rất lớn có thể chiếm hết workers; một key nóng có thể tạo contention/lock. Có thể áp:
+One huge tenant can starve other workers; a hot key can cause lock/partition contention. Apply:
 
-- Concurrency budget theo tenant/operation class.
-- Per-key in-flight limit cho các nguồn có ordering.
-- Cơ chế worker queue công bằng (weighted fair scheduling).
-- Batching theo shard/partition khi access pattern phù hợp.
-- Metrics về queue age và starvation theo bucket, không dùng tenant ID nhạy cảm làm tag cardinality vô hạn.
+- Per-tenant/operation-class concurrency budgets.
+- Per-key in-flight limits for ordered sources.
+- Fair worker queueing (weighted fair scheduling).
+- Per-shard/partition batching when access patterns fit.
+- Queue age and starvation metrics per bucket, without using sensitive tenant IDs as unbounded-cardinality tags.
 
-Không ép mọi writes của một tenant vào một partition để giữ thứ tự khi lượng dữ liệu không giới hạn; thay vào đó xác định **aggregate nhỏ nhất thực sự cần ordering**.
+Never force all writes for a tenant into one partition for ordering when volume is unbounded; instead identify **the smallest aggregate actually needing ordering**.
 
-## 18. Ranh giới giao dịch khi batch trải qua nhiều kho
+## 18. Transaction Boundaries When a Batch Spans Multiple Stores
 
-### 18.1. Một lệnh MongoDB không điều phối Redis hay Neo4j
+### 18.1. A MongoDB Command Does Not Coordinate Redis or Neo4j
 
-Giả sử import order làm:
+Suppose an order import does:
 
 ~~~text
-1. MongoDB: ghi Order O-108
+1. MongoDB: write Order O-108
 2. Redis: invalidate cached order
-3. Neo4j: MERGE node và relationship Order -> Customer
-4. Search index: cập nhật document để tìm kiếm
+3. Neo4j: MERGE Order -> Customer node and relationship
+4. Search index: update searchable document
 ~~~
 
-Không có cờ `ordered=true` của MongoDB bảo đảm cả bốn bước là một distributed transaction. Một kịch bản:
+No MongoDB `ordered=true` flag makes all four steps a distributed transaction. One scenario:
 
 ~~~text
 MongoDB: COMMITTED
@@ -1367,9 +1366,9 @@ Neo4j: unavailable
 Search: not updated
 ~~~
 
-Với mô hình projection/eventual consistency, đây có thể là một trạng thái **tạm thời** hợp lệ nếu có workflow ghi nhận, replay và kiểm tra độ trễ; không được báo “toàn bộ đã thành công” chỉ vì MongoDB bulk trả acknowledgement.
+Under a projection/eventual-consistency model, this can be a valid **transient** state if a workflow records, replays, and monitors lag; never report "everything succeeded" simply because MongoDB bulk returned an acknowledgment.
 
-### 18.2. Outbox và các consumers độc lập
+### 18.2. Outbox and Independent Consumers
 
 ~~~mermaid
 flowchart LR
@@ -1386,30 +1385,30 @@ flowchart LR
     BUS --> SR
 ~~~
 
-Mỗi consumer:
+Each consumer:
 
-1. Nhận event có stable `eventId`, `aggregateId` và `sourceRevision`.
-2. Áp dụng thay đổi theo khả năng của kho (batch, conditional update, transaction).
-3. Xác minh kết quả hoặc ghi lỗi/quarantine.
-4. Chỉ checkpoint event khi đã hoàn tất theo policy.
-5. Chấp nhận replay do crash giữa write và checkpoint.
+1. Receives events carrying stable `eventId`, `aggregateId`, and `sourceRevision`.
+2. Applies changes per the store's capabilities (batch, conditional update, transaction).
+3. Verifies outcomes or records error/quarantine.
+4. Checkpoints the event only after completing per policy.
+5. Tolerates replays from crashes between write and checkpoint.
 
-Điều phối có thể gom nhiều events thành một batch để giảm round trips, nhưng không được **xóa mất ranh giới xác nhận từng event**.
+Coordination may group multiple events into a batch to cut round trips, yet must never **erase per-event confirmation boundaries**.
 
-### 18.3. Một transactional outbox không tự có global ordering
+### 18.3. A Transactional Outbox Does Not Automatically Provide Global Ordering
 
-Đơn O-108 rev 41 và O-109 rev 7 có thể ở hai log partitions khác nhau; không cần định nghĩa thứ tự toàn cầu giữa chúng. Ngược lại, với O-108 rev 41 rồi 42, nếu workflow cần replay đúng sequence thì:
+Order O-108 rev 41 and O-109 rev 7 may live in two separate log partitions; no global ordering between them is needed. Conversely, for O-108 rev 41 then 42, if the workflow needs ordered replay:
 
-- Nguồn phải phát hành revision có trật tự/kiểm soát cạnh tranh.
-- Partition/queue routing phải hỗ trợ ordering theo aggregate khi cần.
-- Consumer phải giữ version guard vì retries/parallel workers vẫn có thể làm completion đảo thứ tự.
-- Delta events phải giải quyết gaps; full-state snapshots có thể coalesce khi hợp đồng cho phép.
+- The source must issue ordered revisions/concurrency control.
+- Partition/queue routing must preserve per-aggregate ordering where needed.
+- Consumers must keep version guards because retries/parallel workers can still reorder completions.
+- Delta events must resolve gaps; full-state snapshots may coalesce when contract allows.
 
-Đừng dùng một kho duy nhất để “thực hiện theo thứ tự toàn cục” cho mọi entities rồi gây nút thắt mà nghiệp vụ không yêu cầu.
+Never force one single store to "globally serialize" all entities and create a bottleneck business does not need.
 
-### 18.4. Saga/compensation có thay được atomicity không?
+### 18.4. Can Saga/Compensation Replace Atomicity?
 
-Với nghiệp vụ nhiều dịch vụ không hỗ trợ atomic transaction chung, saga có thể:
+For multi-service business flows lacking a shared atomic transaction, a saga can do:
 
 ~~~text
 Reserve inventory (idempotent command)
@@ -1420,106 +1419,106 @@ If payment fails:
   -> Release inventory (compensation)
 ~~~
 
-Compensation không phải phép hoàn tác thời gian: người dùng có thể đã thấy trạng thái trung gian, message có thể bị replay, thao tác release cũng có thể lỗi. Cần IDs, trạng thái, retry, timeouts và reconciliation cho từng bước. Batch ordered chỉ là một phương tiện chuyển nhiều writes, không thay được business saga.
+Compensation is not time travel: users may have seen intermediate states, messages can replay, and the release itself can fail. Each step needs IDs, state, retries, timeouts, and reconciliation. An ordered batch is merely a transport for multiple writes, not a replacement for a business saga.
 
-## 19. Write concern, consistency và transaction: quyết định độc lập
+## 19. Write Concern, Consistency, and Transactions: Independent Decisions
 
-### 19.1. Khi nào có thể coi operation là đã được ghi?
+### 19.1. When Can an Operation Be Considered Written?
 
-Mỗi kho có API/consistency contract riêng:
+Each store has its own API/consistency contract:
 
-| Kho | Cần hiểu khi nhận phản hồi |
+| Store | What to verify upon receiving a response |
 |---|---|
-| MongoDB | `WriteConcern`: mức acknowledgement và durability/replication; tùy read concern khi đọc xác nhận |
-| Redis | Command reply và persistence/replication policy; không đồng nghĩa đã bền vững trên mọi replica |
-| Cassandra | Chọn consistency level cho write/read; coordinator timeout có thể xảy ra sau khi một số replicas đã nhận |
-| Neo4j | Transaction commit và bookmarks khi cần đọc theo causal dependency |
-| DynamoDB | Write response, conditional success, eventual GSI propagation; strong read có phạm vi hỗ trợ |
-| Search store | Bulk item result, refresh visibility và replication/durability policy của engine |
+| MongoDB | `WriteConcern`: acknowledgment and durability/replication level; read concern when reading back to verify |
+| Redis | Command reply and persistence/replication policy; does not imply durability across all replicas |
+| Cassandra | Chosen write/read consistency levels; coordinator timeouts can occur after some replicas received the write |
+| Neo4j | Transaction commit and bookmarks when causal read-your-writes dependency is needed |
+| DynamoDB | Write response, conditional success, eventual GSI propagation; strong reads have scoped support |
+| Search store | Bulk item result, refresh visibility, and engine replication/durability policy |
 
-Chỉ số `CONFIRMED_APPLIED` phải được định nghĩa theo **mức đảm bảo thực sự đã yêu cầu**. Một Redis `SET` reply `OK` không tự tương đương với MongoDB majority acknowledged write, hay Neo4j managed transaction commit.
+`CONFIRMED_APPLIED` must be defined according to **the exact guarantees requested**. A Redis `SET` `OK` reply does not automatically equate to a MongoDB majority-acknowledged write or a Neo4j managed transaction commit.
 
-### 19.2. Readback cũng cần nhất quán đủ mạnh
+### 19.2. Readback Also Needs Sufficiently Strong Consistency
 
-Khi một batch timeout, đội có thể quyết định đọc lại để biết rows nào tồn tại. Nhưng:
+When a batch times out, teams may read back to see which rows exist. However:
 
-- MongoDB đọc qua secondary với read preference/concern không phù hợp có thể thấy dữ liệu trễ.
-- Cassandra read CL thấp có thể không quan sát một vài replicas đã nhận write, hoặc thấy dữ liệu theo reconciliation semantics.
-- DynamoDB đọc GSI ngay có thể thiếu item dù base table đã ghi thành công.
-- Search query có thể chưa refresh, trong khi realtime get có semantics khác.
+- MongoDB reading from secondaries with mismatched read preference/concern can see stale data.
+- Cassandra low read CL may miss replicas that already received the write, or return reconciled views.
+- DynamoDB reading a GSI immediately may miss an item already written to the base table.
+- Search queries may lag before refresh, while realtime `get` has different semantics.
 
-Do đó **reconciliation read phải dùng nguồn và consistency mode phù hợp**, không lấy một query rỗng ở projection eventually consistent làm bằng chứng lệnh đã rollback.
+Therefore **reconciliation reads must use an appropriate source and consistency mode**, never treating an empty eventually-consistent projection query as proof the write rolled back.
 
-### 19.3. Atomicity scope phải được viết rõ
+### 19.3. Atomicity Scope Must Be Explicitly Documented
 
 ~~~text
 Atomic item:
-    một document hoặc một item được cập nhật có điều kiện.
+    one document or one item conditionally updated.
 
 Atomic transaction:
-    một nhóm thao tác trong một transaction được kho hỗ trợ.
+    a group of operations inside one store-supported transaction.
 
 Batch request:
-    nhiều thao tác vận chuyển/thực hiện bằng một lời gọi API,
-    có thể partial success.
+    multiple operations transported/executed in one API call,
+    with possible partial success.
 
 Cross-store workflow:
-    nhiều bước eventual, outbox/saga/reconciliation.
+    multi-step eventual flow using outbox/saga/reconciliation.
 ~~~
 
-Đặt một nhãn `batchId` chung không nâng batch request thành transaction. Nếu audit yêu cầu tất cả thay đổi xuất hiện như một quyết định duy nhất, phải xác định cơ chế commit/visibility phù hợp với mọi bên quan sát.
+Attaching a shared `batchId` label does not promote a batch request into a transaction. If auditing demands all changes appear as one single decision, choose a commit/visibility mechanism covering all observers.
 
-### 19.4. Bài toán trạng thái không match
+### 19.4. The Unmatched State Problem
 
-Một conditional update:
+A conditional update:
 
 ~~~text
 WHERE id=O-108 AND version=42
 SET version=43, status=SHIPPED
 ~~~
 
-Nếu phiên bản hiện tại đã là 43, lệnh có thể **không match**. Đây thường là một business outcome:
+If the current version is already 43, the command **fails to match**. This is typically a business outcome:
 
-- Có thể là retry của cùng transition → kiểm tra payload/request ID.
-- Có thể là một writer khác đã chuyển sang trạng thái hợp lệ khác → conflict.
-- Có thể input dùng stale version → yêu cầu reload/đối soát.
+- Could be a retry of the same transition → verify payload/request ID.
+- Could be another writer having moved to a different valid state → conflict.
+- Could be input carrying a stale version → reload/reconcile.
 
-Không tự retry bằng cách đọc version mới rồi nâng lên một đơn vị nếu điều kiện nghiệp vụ gốc đã hết đúng. Ordered/unordered không thay thế logic version transition.
+Never blindly retry by reading the new version and bumping it by one if the original business condition is no longer true. Ordered/unordered cannot replace version transition logic.
 
-## 20. Phân loại lỗi và chính sách xử lý không đồng nhất
+## 20. Error Classification and Heterogeneous Handling Policies
 
-### 20.1. Lỗi nào nên thử lại?
+### 20.1. Which Errors Should Be Retried?
 
-| Loại lỗi | Ví dụ | Hành động |
+| Error type | Example | Action |
 |---|---|---|
-| Input không hợp lệ | Schema/type/required field thiếu | Quarantine, sửa producer; không retry y hệt |
-| Unique/key conflict | Mongo duplicate key, DynamoDB condition failed | Kiểm tra duplicate thật hay replay, không retry mù |
-| Data-version conflict | Search 409, CAS stale version | Re-read canonical/latest, phân xử theo revision |
-| Throttling/overload | Redis resource pressure, Dynamo `UnprocessedItems`, search 429 | Backoff/jitter, giảm concurrency/batch size |
-| Network timeout | Mất ACK sau khi server có thể đã ghi | UNKNOWN, reconcile trước khi replay không idempotent |
-| Authentication/authorization | IAM/ACL/role sai | Fail/quarantine, sửa quyền; không retry vô hạn |
-| Query/transaction too large | Vượt giới hạn bytes/ops/chunk | Chia nhỏ nếu semantics cho phép |
-| Infrastructure failover | Leader/coordinator/primary chuyển | Retry đúng SDK policy và điều kiện idempotency |
-| Cancellation | Client/job bị dừng | Stop, propagate interrupt, checkpoint những gì xác minh được |
+| Invalid input | Missing schema/type/required field | Quarantine, fix producer; do not retry identically |
+| Unique/key conflict | Mongo duplicate key, DynamoDB condition failed | Distinguish true duplicate vs. replay; do not blindly retry |
+| Data-version conflict | Search 409, CAS stale version | Re-read canonical/latest, arbitrate by revision |
+| Throttling/overload | Redis memory/resource pressure, Dynamo `UnprocessedItems`, search 429 | Backoff/jitter, reduce concurrency/batch size |
+| Network timeout | Lost ACK after server may have written | `UNKNOWN`, reconcile before non-idempotent replay |
+| Authentication/authorization | Wrong IAM/ACL/role | Fail/quarantine, fix permissions; do not retry endlessly |
+| Query/transaction too large | Exceeds bytes/ops/chunk limits | Split smaller if semantics allow |
+| Infrastructure failover | Leader/coordinator/primary switch | Retry per SDK policy and idempotency preconditions |
+| Cancellation | Client/job stopped | Stop, propagate interrupt, checkpoint verified items |
 
-### 20.2. Không dùng exception class làm business state hoàn chỉnh
+### 20.2. Never Treat an Exception Class as a Complete Business State
 
-Một bulk exception có thể chứa:
+A bulk exception can carry:
 
 ~~~text
-write error ở row 17
+write error at row 17
 write concern error
 partial success count
 network stack trace
 ~~~
 
-Chỉ bắt `RuntimeException` rồi trả `FAILED_ALL` có thể dẫn tới mất những records đã ghi hoặc replay trùng. Ngược lại, chỉ đọc error row 17 rồi coi mọi rows khác đã ghi cũng sai khi có unknown outcomes.
+Catching `RuntimeException` and returning `FAILED_ALL` risks losing committed records or causing duplicate replays. Conversely, inspecting only row 17's error and assuming all other rows succeeded is wrong when unknown outcomes exist.
 
-Mỗi adapter phải chuyển response của **chính kho** về mô hình outcome được định nghĩa cẩn thận, có trường `UNKNOWN` khi thiếu chứng cứ.
+Every adapter must translate **its own store's** response into a carefully defined outcome model with `UNKNOWN` whenever proof is absent.
 
-### 20.3. Bulk retry không đồng nhất với HTTP retry
+### 20.3. Bulk Retries Differ from Simple HTTP Retries
 
-Với DynamoDB:
+For DynamoDB:
 
 ~~~text
 HTTP request succeeds:
@@ -1527,7 +1526,7 @@ HTTP request succeeds:
   -> retry ONLY A, B.
 ~~~
 
-Với search Bulk:
+For search Bulk:
 
 ~~~text
 HTTP 200; body.items:
@@ -1536,7 +1535,7 @@ HTTP 200; body.items:
   C: 400 mapping -> quarantine
 ~~~
 
-Với MongoDB ordered bulk:
+For MongoDB ordered bulk:
 
 ~~~text
 Write error at op 2:
@@ -1545,19 +1544,19 @@ Write error at op 2:
   -> resolve op 2, decide if/when to resume tail.
 ~~~
 
-Với Cassandra batch timeout:
+For Cassandra batch timeout:
 
 ~~~text
 No per-statement row-success list guaranteed.
-  -> reconcile theo keys/revisions và consistency policy,
-     không dựa vào một count kiểu Mongo.
+  -> reconcile by keys/revisions and consistency policy,
+     never rely on a Mongo-like count.
 ~~~
 
-Đừng áp dụng một generic loop “retry toàn danh sách đến khi không exception” cho mọi driver.
+Never apply one generic loop "retry the whole list until no exception" across all drivers.
 
-### 20.4. Đường lỗi phải có khả năng tiếp tục công việc sau restart
+### 20.4. Error Paths Must Be Resumable After Restart
 
-Với import dài hàng triệu records, trạng thái không thể chỉ nằm trong Java memory. Một bản checkpoint có thể ghi:
+For multi-million-record imports, state cannot live solely in Java memory. A checkpoint record might store:
 
 ~~~json
 {
@@ -1570,15 +1569,15 @@ Với import dài hàng triệu records, trạng thái không thể chỉ nằm 
 }
 ~~~
 
-**Chú ý:** `lastDurableCheckpoint` chỉ được nâng tới một vị trí mà mọi thao tác cần thiết trước đó đã hoàn thành/quarantine đúng policy. Nếu batch có các operations xử lý ngoài thứ tự, phải theo dõi **tập acked IDs hoặc contiguous ack frontier**, không commit cursor dựa trên operation hoàn tất có offset cao nhất.
+**Note:** `lastDurableCheckpoint` may only advance to a position where every prior required operation is completed/quarantined per policy. When operations in a batch finish out of order, track **acked IDs or a contiguous ack frontier** rather than committing the cursor from the highest finished offset.
 
-Ví dụ offsets 100, 101, 102, 103: 100/101/103 đã hoàn tất nhưng 102 đang retry. Checkpoint an toàn theo contiguous prefix vẫn là 101 (hoặc cùng ý nghĩa “vị trí kế tiếp 102”), **không phải 103**. Nếu commit 103, crash có thể mất operation 102.
+For example, offsets 100, 101, 102, 103: 100/101/103 succeeded while 102 is retrying. The safe contiguous-prefix checkpoint remains 101 (or equivalently "next position 102"), **not 103**. Committing 103 risks losing operation 102 on crash.
 
-## 21. Benchmark: unordered có thực sự nhanh hơn ordered?
+## 21. Benchmarking: Is Unordered Actually Faster Than Ordered?
 
-### 21.1. Định nghĩa câu hỏi đo trước
+### 21.1. Define the Measurement Question First
 
-Giả sử nhóm kỹ thuật đang cân nhắc:
+Suppose the engineering team evaluates:
 
 ~~~text
 MongoDB BulkWriteOptions.ordered(true)
@@ -1586,51 +1585,51 @@ MongoDB BulkWriteOptions.ordered(true)
 MongoDB BulkWriteOptions.ordered(false)
 
 Dataset:
-    5 triệu documents, kích thước khác nhau
-    4 tenants, một tenant chiếm 60% traffic
-    2% duplicate key trong import
+    5 million documents, varying sizes
+    4 tenants, one tenant accounts for 60% of traffic
+    2% duplicate keys in import
 
 Workload:
     insert-only, update-only, mixed insert/update
-    500/2.000/5.000 ops mỗi chunk (chỉ thử nếu phù hợp giới hạn)
+    500/2,000/5,000 ops per chunk (test only if within limits)
     8/32/64 concurrent tasks
 
 Metrics:
     ops/s confirmed
     p95/p99 batch latency
-    retries, errors, throttle, CPU, RAM, I/O
+    retries, errors, throttling, CPU, RAM, I/O
     durability/read-after-write correctness
 ~~~
 
-Đây là **kịch bản thử nghiệm đề xuất**, không phải kết quả hiệu năng hay khuyến nghị dùng chunk 5.000 cho mọi hệ. Bắt đầu bằng tải an toàn trong staging, điều chỉnh theo giới hạn request/bytes của server, network và tài nguyên.
+This is a **proposed test scenario**, not performance results or a recommendation to use 5,000-op chunks everywhere. Start with safe load in staging and adjust to server request/byte limits, network, and resources.
 
-### 21.2. Những biến phải giữ tương đương
+### 21.2. Variables That Must Remain Equal
 
-Khi so:
+When comparing:
 
-1. Cùng số lượng documents, sizes, key distribution, unique indexes và validation.
-2. Cùng write concern/read concern, cùng driver version, topology và connection pool.
-3. Cùng retry budget và cách tính successful operations.
-4. Cùng tỷ lệ errors/duplicates (hoặc thử riêng case không lỗi).
-5. Cùng cơ chế query/transaction nếu workflow thật sử dụng.
-6. Cùng loại client host/zone/network, đo thời gian end-to-end ở Java.
-7. Cùng cách xử lý partial outcomes và data reconciliation, không “bỏ qua lỗi” cho một ứng viên.
+1. Same document count, sizes, key distribution, unique indexes, and validation.
+2. Same write concern/read concern, driver version, topology, and connection pool.
+3. Same retry budget and definition of successful operations.
+4. Same error/duplicate ratio (or test zero-error case separately).
+5. Same query/transaction mechanisms if used in real workflows.
+6. Same client host/zone/network type, measuring end-to-end time in Java.
+7. Same partial-outcome handling and data reconciliation, never "ignoring errors" for one candidate.
 
-Nếu đổi từ ordered sang unordered rồi đồng thời giảm write concern, tăng số connections và bỏ kiểm tra lỗi, benchmark **không chứng minh** việc unordered là nguồn cải thiện.
+If you switch from ordered to unordered while also weakening write concern, adding connections, and skipping error checks, the benchmark **does not prove** unordered caused the improvement.
 
-### 21.3. Bảng kết quả minh họa giả định
+### 21.3. Hypothetical Illustrative Results Table
 
-| Chế độ | Ops/s confirmed | p95 batch | Duplicate errors | Unknown outcomes |
+| Mode | Confirmed ops/s | p95 batch | Duplicate errors | Unknown outcomes |
 |---|---:|---:|---:|---:|
-| Ordered, batch 250 | 8.000 | 180 ms | 2% operations | 0,1% attempts |
-| Unordered, batch 250 | 11.500 | 155 ms | 2% operations | 0,1% attempts |
-| Unordered, batch 2.000 | 10.900 | 710 ms | 2% operations | 0,5% attempts |
+| Ordered, batch 250 | 8,000 | 180 ms | 2% operations | 0.1% attempts |
+| Unordered, batch 250 | 11,500 | 155 ms | 2% operations | 0.1% attempts |
+| Unordered, batch 2,000 | 10,900 | 710 ms | 2% operations | 0.5% attempts |
 
-**Tất cả số liệu trong bảng là giả định để luyện diễn giải**, không có nghĩa MongoDB luôn nhanh hơn 43,75% khi dùng unordered. Ở batch 2.000, throughput có thể giảm vì memory/latency/retries dù giảm round trips. Đánh giá bằng công việc **được xác nhận hoàn thành đúng** trên mỗi giây, không chỉ số requests gửi đi.
+**All numbers in this table are hypothetical for interpretation practice**, and do not mean MongoDB is always 43.75% faster with unordered. At batch 2,000, throughput can drop due to memory/latency/retries despite fewer round trips. Evaluate by **work confirmed validly completed per second**, not merely requests sent.
 
-### 21.4. Cẩn trọng với coordinated omission
+### 21.4. Beware of Coordinated Omission
 
-Một công cụ benchmark có 20 threads, mỗi thread chỉ gửi request mới khi request cũ xong sẽ tự giảm tốc độ phát request khi DB chậm, có thể làm p99 trông đẹp hơn tải production thực. Nên đo theo arrival rate/queue wait phù hợp, phân biệt:
+A benchmark harness with 20 threads where each thread only sends a new request after the previous one completes will automatically slow down request generation when the DB stalls, making p99 look cleaner than real production load. Measure with proper arrival rates/queue waits, separating:
 
 ~~~text
 request accepted at API
@@ -1641,99 +1640,99 @@ time mapping error/result
 time until offset/checkpoint committed
 ~~~
 
-Nếu phần lớn thời gian nằm ở queue/serialization, thay đổi `ordered` có thể không giải quyết nút thắt.
+If most time sits in queueing/serialization, flipping `ordered` may not solve the bottleneck.
 
-### 21.5. Ước lượng retry amplification
+### 21.5. Estimating Retry Amplification
 
-Giả sử 1.000 operations được thử, 10% phải gửi lại, trong đó 20 attempts có unknown outcome:
+Suppose 1,000 operations are attempted, 10% require retrying, and 20 attempts yield unknown outcomes:
 
 ~~~text
-Total operation attempts >= 1.000 + 100
+Total operation attempts >= 1,000 + 100
 
 Useful throughput =
-  số operation IDs được confirmed thành công / thời gian
+  number of operation IDs confirmed succeeded / time
 
 Attempt throughput =
-  số attempts (gồm retries) / thời gian
+  number of attempts (including retries) / time
 ~~~
 
-Hai chỉ số khác nhau; chỉ số attempts/s cao có thể che việc hệ đang “quay vòng retry” mà không tiến triển. Một worker không giới hạn attempts có thể gây overload dây chuyền dù mỗi request riêng lẻ ngắn.
+These are two distinct metrics; high attempts/s can mask a system spinning in "retry loops" without forward progress. A worker without attempt caps can cause cascading overload even when individual requests are brief.
 
-## 22. Kiểm thử khả năng thực thi và kết quả từng phần
+## 22. Testing Execution Modes and Partial Outcomes
 
-### 22.1. Ma trận kiểm thử theo kho
+### 22.1. Store-by-Store Test Matrix
 
-| Kho / trường hợp | Cách tạo | Điều cần xác minh |
+| Store / case | How to construct | What to verify |
 |---|---|---|
-| Mongo ordered duplicate | Insert A, B, duplicate A, C | Dừng tại write error; C chưa thử; A/B không rollback |
-| Mongo unordered duplicate | Cùng input ở test fixture sạch | C được thử khi phù hợp, duplicate được báo theo index |
-| Mongo partial update no match | Filter version sai | Không phải write error; matched count khác yêu cầu nghiệp vụ |
-| Mongo unknown outcome | Mất ACK sau khi một số ops đã ghi | Reconcile theo IDs/versions, không replay không an toàn |
-| Mongo sharded independent keys | Inputs phân bố nhiều shards | So throughput/partial error, không khẳng định order ngoài contract |
-| Redis pipeline one command error | `SET`, `INCR` sai type, `SET` | Error một future không rollback các futures khác |
-| Redis MULTI runtime error | Một command bị WRONGTYPE khi EXEC | Commands trước đã áp dụng, không có rollback truyền thống |
-| Redis WATCH conflict | Hai clients sửa cùng watched key | Transaction của một client không được apply; retry có guard |
-| Redis Cluster cross-slot | Multi-key operation khác slots | Phân loại lỗi/routing; không coi pipeline là multi-key tx |
-| Cassandra same-partition unlogged | Hai rows khác clustering keys | Ghi đúng rows, không dùng statement order làm thứ tự lịch sử |
-| Cassandra logged multi-partition | Coordinator fail/timeout | Reconcile eventual completion, không hứa multi-partition isolation |
-| Cassandra counter replay | Retry cùng increment sau ACK mất | Phát hiện nguy cơ double count, không tự retry mù |
-| Neo4j `UNWIND` duplicate key | Hai rows cùng order ID | Không dựa vào vị trí row để xác định trạng thái cuối |
-| Neo4j managed transaction retry | Inject retryable error | Callback không gửi side effects ngoài Neo4j |
-| Neo4j chunked transactions | Fail chunk thứ ba | Hai chunks đầu có thể đã commit; restart/replay đúng |
-| Dynamo BatchWrite throttled | Một số items Unprocessed | Chỉ retry UnprocessedItems, backoff/jitter |
-| Dynamo BatchGet ordering | Xin IDs A,B,C, trả C,A | Ghép theo primary keys, không theo vị trí response |
-| Dynamo unconditional Put stale | Upsert rev 41 sau rev 42 | Không dùng BatchWrite cho workflow cần guard phiên bản |
-| Search Bulk mixed response | Một success, một 429, một 400 | Xử lý item statuses dù HTTP response 200 |
-| Search Bulk version conflict | Rev mới đến trước rev cũ | Không ghi lùi source revision |
-| All stores timeout | Disconnect sau server commit | UNKNOWN xử lý đúng, không báo failed-all |
+| Mongo ordered duplicate | Insert A, B, duplicate A, C | Stops at write error; C unattempted; A/B not rolled back |
+| Mongo unordered duplicate | Same input in clean test fixture | C attempted where appropriate; duplicate reported by index |
+| Mongo partial update no match | Wrong version filter | Not a write error; matched count differs from business requirement |
+| Mongo unknown outcome | Drop ACK after some ops wrote | Reconcile by IDs/versions; no unsafe replay |
+| Mongo sharded independent keys | Inputs spread across shards | Compare throughput/partial errors; no cross-shard order claims |
+| Redis pipeline one command error | `SET`, wrong-type `INCR`, `SET` | Error in one future does not roll back other futures |
+| Redis `MULTI` runtime error | One command hits `WRONGTYPE` at `EXEC` | Prior commands applied; no traditional rollback |
+| Redis `WATCH` conflict | Two clients modify same watched key | One client's transaction does not apply; retry guarded |
+| Redis Cluster cross-slot | Multi-key op spanning slots | Classify error/routing; never treat pipeline as multi-key tx |
+| Cassandra same-partition unlogged | Two rows with different clustering keys | Writes exact rows; statement order not used as history order |
+| Cassandra logged multi-partition | Coordinator failure/timeout | Reconcile eventual completion; no multi-partition isolation promise |
+| Cassandra counter replay | Retry same increment after lost ACK | Detects double-count risk; never blindly retry |
+| Neo4j `UNWIND` duplicate key | Two rows sharing order ID | Never rely on row position to determine final state |
+| Neo4j managed tx retry | Inject retryable error | Callback produces no external side effects outside Neo4j |
+| Neo4j chunked transactions | Fail 3rd chunk | First two chunks may already commit; clean restart/replay |
+| Dynamo BatchWrite throttled | Some items Unprocessed | Retry only `UnprocessedItems` with backoff/jitter |
+| Dynamo BatchGet ordering | Request IDs A,B,C, receive C,A | Match by primary keys, not response position |
+| Dynamo unconditional Put stale | Upsert rev 41 after rev 42 | Never use `BatchWrite` for version-guarded workflows |
+| Search Bulk mixed response | One success, one 429, one 400 | Handle item statuses despite HTTP 200 |
+| Search Bulk version conflict | Newer rev arrives before older rev | Does not regress source revision |
+| All stores timeout | Disconnect after server commit | `UNKNOWN` handled properly, not reported failed-all |
 
-### 22.2. Kiểm tra các invariants thay vì chỉ status codes
+### 22.2. Verify Invariants Instead of Only Status Codes
 
-Một test có ý nghĩa:
+Meaningful test assertions:
 
 ~~~text
 Invariant #1:
   no two order docs share a tenant+business ID.
 
 Invariant #2:
-  sourceRevision của projection không đi lùi.
+  projection sourceRevision never regresses.
 
 Invariant #3:
-  một eventId không đóng góp counter hai lần.
+  an eventId never increments a counter twice.
 
 Invariant #4:
-  unauthorized tenant không đọc/ghi batch của tenant khác.
+  unauthorized tenant cannot read/write another tenant's batch.
 
 Invariant #5:
-  một operation được checkpoint chỉ sau khi
-  outcome đã được xác nhận hoặc xử lý vĩnh viễn.
+  an operation is checkpointed only after its
+  outcome is confirmed or permanently handled.
 ~~~
 
-Đo outcome ở **trạng thái cuối/quan sát được** sau khi workload ngừng, không chỉ assert rằng Java method không ném exception.
+Verify outcomes against **final observable state** after workload finishes, rather than merely asserting the Java method did not throw.
 
-### 22.3. Test sau crash cần dữ liệu tồn tại qua restart
+### 22.3. Post-Crash Tests Must Persist State Across Restarts
 
 ~~~text
 Given:
-  Batch rows 1..100 với operation IDs cố định
+  Batch rows 1..100 with fixed operation IDs
 
 When:
-  Server nhận writes; Java worker bị kill
-  trước khi checkpoint offset
-  Worker restart và replay cùng batch
+  Server accepts writes; Java worker is killed
+  before checkpointing offset
+  Worker restarts and replays the same batch
 
 Then:
-  Không mất các rows chưa apply
-  Không nhân đôi side effects
-  Checkpoint chỉ tiến qua contiguous confirmed prefix
-  Bad records được quarantine, không vô hạn retries
+  Unapplied rows are not lost
+  Side effects are not duplicated
+  Checkpoint advances only across contiguous confirmed prefix
+  Bad records are quarantined, no infinite retries
 ~~~
 
-Một test chỉ gọi cùng method hai lần trong cùng Java process chưa thể chứng minh recovery an toàn sau mất ACK/crash.
+Calling the same method twice inside one Java process does not prove crash recovery after lost ACKs or process kills.
 
-## 23. Unit test cho phân loại replay theo revision
+## 23. Unit Test for Revision-Based Replay Classification
 
-### 23.1. Hàm thuần dùng chung cho cả ordered và unordered consumers
+### 23.1. Pure Decision Function Shared by Ordered and Unordered Consumers
 
 ~~~java
 public final class MutationRevisionPolicy {
@@ -1768,7 +1767,7 @@ public final class MutationRevisionPolicy {
 }
 ~~~
 
-### 23.2. JUnit 5 kiểm tra ba tình huống
+### 23.2. JUnit 5 Covering Three Cases
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1806,181 +1805,181 @@ public class MutationRevisionPolicyTest {
 }
 ~~~
 
-**Hạn chế:** Đây chỉ là unit test của *quy tắc quyết định*. Nó không đảm bảo atomicity khi hai Java workers đồng thời đọc `appliedRevision=41` rồi đều muốn ghi. Adapter phải đưa guard vào đúng operation/server transaction được kho hỗ trợ, hoặc bảo đảm một writer duy nhất với recovery contract phù hợp. Với delta events, snapshot revision policy chưa đủ.
+**Limitation:** This is only a unit test of the *decision rule*. It does not provide atomicity when two Java workers concurrently read `appliedRevision=41` and both attempt to write. The adapter must embed the guard into an operation/server transaction supported by the store, or enforce a single writer with a suitable recovery contract. For delta events, a snapshot revision policy alone is insufficient.
 
-### 23.3. Integration test phải thử việc đổi thứ tự thực tế
+### 23.3. Integration Tests Must Exercise Actual Reordering
 
-Không nên chỉ mock một method `bulkWrite(ordered(false))` rồi assert đúng option. Test integration phải:
+Do not merely mock `bulkWrite(ordered(false))` and assert the option flag. Integration tests should:
 
-1. Dùng dữ liệu có ràng buộc unique/conditional write thật.
-2. Chạy độc lập ordered và unordered trên fixtures sạch.
-3. Nạp lỗi ở vị trí đầu/giữa/cuối.
-4. Chạy nhiều batches và workers đồng thời trên cùng aggregate.
-5. Xác minh response/errors và trạng thái cuối theo business ID.
-6. Tạo network failure sau khi server đã áp dụng một phần nếu môi trường thử có khả năng.
-7. Kiểm tra cache/search projections khi event replay sau crash.
+1. Use data with real unique constraints/conditional writes.
+2. Run ordered and unordered independently on clean fixtures.
+3. Inject errors at the beginning/middle/end.
+4. Run multiple batches and concurrent workers on the same aggregate.
+5. Verify responses/errors and final state by business ID.
+6. Simulate network failures after partial server application if the test harness supports it.
+7. Verify cache/search projections on event replay after crash.
 
-**Không dùng tốc độ test trên một máy dev làm bằng chứng throughput production**. Topology, write concern, CL, shard distribution, disk và network ảnh hưởng mạnh đến kết quả.
+**Never treat test speeds on a dev laptop as proof of production throughput.** Topology, write concern, CL, shard distribution, disk, and network heavily influence real behavior.
 
-## 24. Runbook sự cố: import báo lỗi giữa chừng
+## 24. Incident Runbook: Import Fails Mid-Way
 
-### 24.1. Triệu chứng
+### 24.1. Symptoms
 
 ~~~text
 Job: import-customers-2026-11-29-03
-Input: 10.000 rows
+Input: 10,000 rows
 Batch mode: unordered MongoDB bulk
 App log:
     "failed at row 341"
     "network timeout at chunk 4"
     "retry scheduled"
 
-Operator hỏi:
-    Đã import bao nhiêu khách hàng?
-    Có khách nào bị trùng?
-    Có thể chạy lại job không?
+Operator asks:
+    How many customers were imported?
+    Were any customers duplicated?
+    Can we rerun the job?
 ~~~
 
-Nếu chỉ nhìn `failed at row 341`, không thể trả lời ba câu hỏi. Một chunk có thể đã áp dụng nhiều operations rồi mới mất ACK. Chạy lại toàn job bằng insert không có idempotency có thể tạo duplicate errors hoặc bản ghi trùng tùy unique constraints.
+Looking only at `failed at row 341` cannot answer these three questions. A chunk may have applied several operations before losing its ACK. Rerunning the whole job with non-idempotent inserts can trigger duplicate errors or duplicate records depending on unique constraints.
 
-### 24.2. Các bước điều tra
+### 24.2. Investigation Steps
 
-1. **Dừng tăng tải**: tạm dừng producer hoặc giảm concurrency nếu đang có retry storm.
-2. **Ghi lại định danh**: job ID, chunk ID, operation IDs, index mapping, write concern và thời gian xảy ra lỗi.
-3. **Phân loại server result**: nếu có `MongoBulkWriteException`, đọc write errors, error indexes, partial counts và write concern errors; phân biệt với timeout hoàn toàn.
-4. **Kiểm tra checkpoint**: offset cao nhất **liên tiếp** đã xác minh, không dùng maximum processed offset.
-5. **Đọc dữ liệu nguồn/đích theo stable business IDs**, với consistency đủ mạnh để reconcile.
-6. **Phân loại**: đã áp dụng, duplicate identical, conflict, chưa áp dụng, unknown, permanent schema failures.
-7. **Tái xử lý có chọn lọc**: retry các operations an toàn, giữ nguyên request/event IDs và version.
-8. **Quarantine bad records**: thông báo row/source key, không ghi raw PII vào logs.
-9. **Đối soát cuối**: so số records unique, revisions, totals và lỗi còn tồn tại với input contract.
-10. **Khôi phục bình thường**: mở lại producer ở mức concurrency có kiểm soát và theo dõi error/lag.
+1. **Halt load growth:** pause producers or reduce concurrency if a retry storm is active.
+2. **Capture identifiers:** job ID, chunk ID, operation IDs, index mapping, write concern, and failure timestamp.
+3. **Classify server results:** if `MongoBulkWriteException` occurred, inspect write errors, error indexes, partial counts, and write concern errors; separate from total timeouts.
+4. **Check checkpoints:** highest **contiguous** verified offset, not max processed offset.
+5. **Read source/destination by stable business IDs**, using consistency strong enough for reconciliation.
+6. **Classify:** applied, identical duplicate, conflict, unapplied, unknown, permanent schema failures.
+7. **Reprocess selectively:** retry safe operations while preserving original request/event IDs and versions.
+8. **Quarantine bad records:** report row/source key without logging raw PII.
+9. **Final reconciliation:** compare unique record counts, revisions, totals, and remaining errors against the input contract.
+10. **Resume normal operation:** reopen producers at controlled concurrency and monitor errors/lag.
 
-### 24.3. Những hành động nguy hiểm
+### 24.3. Dangerous Actions
 
-Tránh:
+Avoid:
 
 ~~~text
-DELETE toàn collection rồi import lại vì một chunk lỗi.
-Retry toàn bộ batch có INCR/counter không-idempotent.
-Thay ordered=true bằng unordered=false rồi coi lỗi hết.
-Thêm sleep 10 giây và gọi tất cả batch là thành công.
-Bỏ qua 409/duplicate key mà không xem payload hiện có.
-Checkpoint offset cao hơn dù có event thấp hơn chưa apply.
-Tăng 10 lần số workers khi DB đang throttling.
+DELETE the entire collection and re-import because one chunk failed.
+Retry the entire batch containing non-idempotent INCR/counters.
+Swap ordered=true to unordered=false and assume errors vanish.
+Add sleep 10 seconds and declare the whole batch succeeded.
+Ignore 409/duplicate key without inspecting existing payloads.
+Advance checkpoint past a higher offset when an earlier event is unapplied.
+Scale workers 10x while the DB is throttling.
 ~~~
 
-Một runbook đúng phải **bảo toàn trạng thái đã thành công** và ngăn các thao tác khác viết chồng một cách mất kiểm soát.
+A sound runbook **preserves succeeded state** and prevents other writers from blindly overwriting it.
 
-### 24.4. Sau sự cố: đánh giá root cause bằng số liệu
+### 24.4. Post-Incident: Root Cause Analysis with Metrics
 
-| Câu hỏi | Nguồn bằng chứng |
+| Question | Evidence source |
 |---|---|
-| Lỗi đầu tiên ở client hay server? | Driver/server logs, correlation ID, error code |
-| Bị giới hạn CPU/IO/pool hay hot key? | Metrics latency, queue age, server resource |
-| Có data skew theo tenant/key không? | Key distribution theo bucket được phép |
-| Có retry amplification không? | Attempts/operation IDs, retry reason |
-| Có write concern/consistency yếu hơn yêu cầu? | Client config và readback consistency |
-| Thao tác nào không idempotent? | Operation types, event IDs, state transitions |
-| Có mất events vì commit checkpoint sai? | Offset frontier, DLQ, source outbox |
-| Chọn ordered/unordered có phù hợp? | Dependency graph, benchmark và lỗi thực |
+| Did the first error happen at client or server? | Driver/server logs, correlation ID, error code |
+| Was it CPU/IO/pool-bound or a hot key? | Latency metrics, queue age, server resource metrics |
+| Was there data skew by tenant/key? | Key distribution across permitted buckets |
+| Was there retry amplification? | Attempts per operation ID, retry reason |
+| Was write concern/consistency weaker than required? | Client config and readback consistency |
+| Which operations were non-idempotent? | Operation types, event IDs, state transitions |
+| Were events lost due to bad checkpoint commits? | Offset frontier, DLQ, source outbox |
+| Was ordered/unordered choice appropriate? | Dependency graph, benchmarks, and actual errors |
 
-Không dùng `p95` hoặc log lỗi riêng lẻ để khẳng định đã tìm ra nguyên nhân: cần kết hợp các bằng chứng trên.
+Never rely on `p95` or isolated error logs alone to declare root cause; combine the evidence above.
 
-## 25. Sáu tình huống chọn kiểu thực thi
+## 25. Six Scenarios for Choosing Execution Mode
 
-### 25.1. Case A — Nạp 500.000 khách hàng độc lập
+### 25.1. Case A — Importing 500,000 Independent Customers
 
-**Yêu cầu:** mỗi customer có `(tenantId,externalId)` duy nhất. Một số rows có thể trùng do file nguồn. Import được phép hoàn tất phần hợp lệ và xuất báo cáo rows lỗi.
+**Requirement:** each customer has a unique `(tenantId,externalId)`. Some rows may duplicate due to the source file. Imports may complete valid rows and emit a report of failing rows.
 
-**Phương án:** MongoDB unordered bulk theo chunks giới hạn, unique index, stable IDs, ánh xạ error index → original row; retry only unknown/retryable operations có reconcile.
+**Approach:** MongoDB unordered bulk in bounded chunks, unique index, stable IDs, error index → original row mapping; retry only unknown/retryable operations with reconciliation.
 
-**Vì sao:** Không cần người thứ 1 tồn tại trước người thứ 2; duplicate key một row không nên chặn tất cả rows hợp lệ.
+**Why:** customer #1 need not exist before customer #2; one duplicate key must not block all valid rows.
 
-**Không được quên:** Unordered không sửa input validation, không tạo transaction; phải kiểm tra write concern và mọi permanent errors.
+**Must not forget:** unordered does not replace input validation or create a transaction; verify write concern and all permanent errors.
 
-### 25.2. Case B — Chuyển đơn qua các trạng thái
+### 25.2. Case B — Transitioning Orders Through States
 
-**Yêu cầu:** `NEW → PAID → SHIPPED` với xác nhận thanh toán và hàng tồn kho.
+**Requirement:** `NEW → PAID → SHIPPED` with payment and inventory confirmation.
 
-**Phương án:** State transitions bằng điều kiện status/version ở nơi có thẩm quyền; chỉ thực hiện bước tiếp sau khi điều kiện trước được xác nhận. Nếu nhiều documents phải atomic, dùng transaction theo khả năng kho hoặc saga/outbox.
+**Approach:** state transitions guarded by status/version at the authoritative store; execute the next step only after the previous precondition is confirmed. If multiple documents must be atomic, use a store-supported transaction or saga/outbox.
 
-**Vì sao:** Ordered bulk của MongoDB chỉ xác định thứ tự thao tác đã gửi, không tự bảo đảm update thứ nhất matched hoặc transaction nhiều dịch vụ. Unordered còn không bảo đảm thứ tự state writes.
+**Why:** MongoDB ordered bulk only orders sent operations, without guaranteeing the first update matched or forming a cross-service transaction. Unordered fails to guarantee write order altogether.
 
-### 25.3. Case C — Ghi 20.000 điểm telemetry mỗi giây
+### 25.3. Case C — Writing 20,000 Telemetry Points per Second
 
-**Yêu cầu:** lưu time-series theo device/time, các điểm độc lập, cần chống duplicates và duy trì time ordering khi đọc.
+**Requirement:** store time-series by device/time with independent points, deduplication, and time-ordered reads.
 
-**Phương án:** Trong Cassandra, partition/bucket theo device/time; sử dụng writes có concurrency giới hạn, có thể unlogged batch cho **cùng partition** khi hợp lý, không logged batch lớn trải nhiều partitions chỉ để “tăng tốc”.
+**Approach:** in Cassandra, partition/bucket by device/time; use bounded-concurrency writes, optionally unlogged batches for the **same partition** when appropriate, never huge cross-partition logged batches just to "speed up."
 
-**Vì sao:** Thứ tự đọc được xác định bằng clustering key, không phải thứ tự gửi statements; at-least-once ingestion cần stable event IDs/duplicate policy.
+**Why:** read order comes from the clustering key, not statement submission order; at-least-once ingestion needs stable event IDs/duplicate policies.
 
-### 25.4. Case D — Cập nhật Redis cache cho 1.000 IDs
+### 25.4. Case D — Refreshing Redis Cache for 1,000 IDs
 
-**Yêu cầu:** cache keys độc lập, chấp nhận từng key được cập nhật khác thời điểm.
+**Requirement:** independent cache keys, tolerating keys updating at slightly different moments.
 
-**Phương án:** Redis pipeline/bounded asynchronous commands với kết quả từng future và TTL/invalidations phù hợp.
+**Approach:** Redis pipeline/bounded async commands with per-future results and appropriate TTLs/invalidations.
 
-**Vì sao:** Giảm round-trips; không cần transaction/ordered flag. Nếu một key bị lỗi, các key khác không nên tự rollback.
+**Why:** cuts round-trips without needing transactions or an `ordered` flag. If one key fails, the others should not roll back.
 
-**Chú ý:** Nếu 1.000 keys thực sự là một invariant cần atomic update, pipeline **không** đáp ứng; Redis transaction/script chỉ phù hợp trong giới hạn một server/slot và semantics được hỗ trợ.
+**Note:** if the 1,000 keys truly share an atomic invariant, pipelining **cannot** satisfy it; Redis transactions/scripts work only within single-server/slot limits and supported semantics.
 
-### 25.5. Case E — Nạp 10.000 quan hệ Neo4j
+### 25.5. Case E — Loading 10,000 Neo4j Relationships
 
-**Yêu cầu:** tạo edges độc lập giữa nodes đã có, có uniqueness/tenant policy.
+**Requirement:** create independent edges between existing nodes, respecting uniqueness/tenant policies.
 
-**Phương án:** Batch `UNWIND` ở kích thước phù hợp, `MERGE` và constraints; dùng managed transaction theo chunk khi cần atomicity từng chunk, hoặc chunked transactions khi chấp nhận partial commits.
+**Approach:** appropriately sized `UNWIND` batches, `MERGE`, and constraints; use managed transactions per chunk when per-chunk atomicity is needed, or chunked transactions when partial commits are acceptable.
 
-**Vì sao:** Neo4j không có MongoDB ordered flag; `UNWIND` không hứa row order. Nếu tạo quan hệ phụ thuộc một node chưa được tạo, chia rõ pha tạo nodes và pha tạo edges, kiểm tra kết quả pha trước.
+**Why:** Neo4j has no MongoDB `ordered` flag; `UNWIND` does not promise row order. If edge creation depends on a node not yet created, separate the node-creation phase and edge-creation phase, checking the earlier phase's results.
 
-### 25.6. Case F — Đồng bộ search index từ MongoDB outbox
+### 25.6. Case F — Syncing a Search Index from MongoDB Outbox
 
-**Yêu cầu:** mỗi document tìm kiếm phản ánh revision mới nhất, event có thể đến lặp/sai thứ tự.
+**Requirement:** each search document reflects the latest revision; events may arrive duplicated or out of order.
 
-**Phương án:** Search Bulk cho nhiều documents, xử lý item results; source revision guard và checkpoint theo event. Coalesce full snapshots theo document nếu nghiệp vụ cho phép.
+**Approach:** Search Bulk for multiple documents, inspect item results, enforce source revision guards, and checkpoint per event. Coalesce full snapshots per document if business semantics permit.
 
-**Vì sao:** Bulk không tạo thứ tự toàn cục giữa concurrent requests; một bulk cũ hoàn tất sau bulk mới có thể ghi lùi nếu không có arbitration. HTTP 200 của Bulk không chứng minh tất cả actions đã thành công.
+**Why:** Bulk creates no global ordering across concurrent requests; an older bulk finishing after a newer one will regress state without arbitration. Bulk HTTP 200 does not prove every action succeeded.
 
-## 26. Những anti-pattern cần tránh
+## 26. Anti-Patterns to Avoid
 
-| Anti-pattern | Hậu quả | Thay thế |
+| Anti-pattern | Consequence | Replacement |
 |---|---|---|
-| Đồng nhất ordered với transaction | Partial writes bị coi đã rollback | Tách order semantics và transaction scope |
-| Dùng unordered cho hai updates cùng document có dependency | Trạng thái cuối không xác định | Conditional update/version hoặc phases |
-| Dùng ordered nhưng không kiểm tra matched count | Bước sau chạy khi bước trước không match | Xác minh business preconditions, không chỉ write errors |
-| Dùng batch để né unique constraint | Duplicate dưới concurrency | Business key + unique/conditional guard |
-| Retry toàn batch khi một row sai schema | Hot loop, tốn tài nguyên | Per-item errors, quarantine và selective retry |
-| Retry `$inc`/`INCR` sau timeout không có dedup | Counter tăng hai lần | Event ID ledger/conditional workflow |
-| Dùng Cassandra logged batch cho hàng trăm partitions | Coordinator/batch log overload | Writes độc lập bounded hoặc thiết kế lại partition |
-| Coi CQL `BATCH` là thứ tự statements | Last-wins behavior sai | Clustering keys và source revision |
-| Coi Redis pipeline là atomic | Partial state giữa commands | `MULTI/EXEC`/script hoặc workflow phù hợp |
-| Coi Redis `MULTI/EXEC` có rollback khi command runtime lỗi | Trạng thái không như kỳ vọng | Validate types/invariants, error handling |
-| Coi `UNWIND` giữ nguyên input order | Không dự đoán được row side effects | Version guard/transaction và query order đúng |
-| Gửi `CALL ... IN TRANSACTIONS` trong managed transaction | Sai API transaction context | Chọn implicit/chunking đúng theo Neo4j version |
-| Dynamo BatchWriteItem dùng cho conditional updates | Không có per-item conditions | `UpdateItem` hoặc `TransactWriteItems` |
-| Dynamo BatchGetItem map theo vị trí trả về | Gán nhầm dữ liệu cho ID | Match theo primary keys |
-| Bulk HTTP 200 coi mọi item thành công | Mất một phần dữ liệu | Đọc `items[]`/`UnprocessedItems` |
-| Không giữ operation IDs sau chunking | Không biết row nào lỗi | Stable operation ID và mapping local→global |
-| Thấy timeout liền coi failed-all | Replay trùng/mất dữ liệu | UNKNOWN + reconciliation |
-| Checkpoint max finished offset | Mất holes chưa xử lý | Contiguous ack frontier |
-| “Tăng batch size để tăng tốc vô hạn” | Memory, tail latency, retries tăng | Giới hạn theo bytes, ops, SLO, benchmark |
-| Đưa raw PII vào error logs/metrics | Lộ dữ liệu | Structured error codes, redaction và audit |
+| Equating ordered with transaction | Partial writes assumed rolled back | Separate order semantics from transaction scope |
+| Using unordered for two dependent updates on the same document | Undetermined final state | Conditional update/version or separate phases |
+| Using ordered without checking matched count | Next step runs even when earlier step matched nothing | Verify business preconditions, not only write errors |
+| Using batching to bypass unique constraints | Duplicates under concurrency | Business key + unique/conditional guard |
+| Retrying the entire batch on one bad schema row | Hot loop, wasted resources | Per-item errors, quarantine, selective retry |
+| Retrying `$inc`/`INCR` after timeout without dedup | Double-incremented counter | Event ID ledger/conditional workflow |
+| Using Cassandra logged batch across hundreds of partitions | Coordinator/batchlog overload | Bounded independent writes or partition redesign |
+| Treating CQL `BATCH` as statement execution order | Broken last-wins behavior | Clustering keys and source revisions |
+| Treating Redis pipeline as atomic | Partial state across commands | `MULTI/EXEC`/script or suitable workflow |
+| Assuming Redis `MULTI/EXEC` rolls back on command runtime error | Unexpected persistent state | Validate types/invariants and handle errors |
+| Assuming `UNWIND` preserves input order | Unpredictable row side effects | Version guards/transactions and proper query ordering |
+| Running `CALL ... IN TRANSACTIONS` inside a managed transaction | Invalid API transaction context | Use implicit/chunking mode per Neo4j version |
+| Using Dynamo `BatchWriteItem` for conditional updates | No per-item conditions | `UpdateItem` or `TransactWriteItems` |
+| Mapping Dynamo `BatchGetItem` by response position | Mismatched data assigned to IDs | Match by primary keys |
+| Treating Bulk HTTP 200 as all items succeeded | Silent partial data loss | Inspect `items[]`/`UnprocessedItems` |
+| Dropping operation IDs after chunking | Cannot identify which source row failed | Stable operation IDs and local→global mapping |
+| Treating timeout as failed-all | Duplicate replays/data loss | `UNKNOWN` + reconciliation |
+| Checkpointing max finished offset | Skips unprocessed holes | Contiguous ACK frontier |
+| "Increase batch size indefinitely for speed" | Memory, tail latency, retry spikes | Bound by bytes, ops, SLO, benchmarks |
+| Putting raw PII in error logs/metrics | Data exposure | Structured error codes, redaction, audit |
 
-## 27. Bài tập thực hành và đáp án định hướng
+## 27. Practice Exercises and Guiding Answers
 
-### Bài tập 1 — Lỗi ở thao tác thứ ba
+### Exercise 1 — Error at the Third Operation
 
-MongoDB batch có năm inserts A, B, duplicate A, C, D. Unique index ngăn A trùng. Với `ordered(true)`, hai thao tác sau duplicate có được thực hiện không? Các inserts trước lỗi có bị rollback không?
+A MongoDB batch has five inserts: A, B, duplicate A, C, D. A unique index forbids duplicate A. With `ordered(true)`, are the two operations after the duplicate executed? Are inserts prior to the error rolled back?
 
-**Đáp án:** Ordered bulk dừng ở write error, C và D không được thử trong lệnh đang xử lý; A và B đã acknowledged trước lỗi **không tự rollback**. Đây không phải transaction.
+**Answer:** Ordered bulk stops on a write error, so C and D are not attempted in that command; A and B acknowledged before the error **do not roll back automatically**. This is not a transaction.
 
-### Bài tập 2 — Đổi sang unordered có được “đúng hơn”?
+### Exercise 2 — Does Switching to Unordered Make It "More Correct"?
 
-Cùng input trên, ứng dụng muốn nhập tối đa các rows hợp lệ và báo cáo duplicate. Có thể dùng `ordered(false)` không?
+Given the same input, the application wants to import as many valid rows as possible and report the duplicate. Can `ordered(false)` be used?
 
-**Đáp án:** Có nếu các inserts độc lập, unique constraint đúng và xử lý partial results. Phải đọc errors theo operation index, không dựa vào thứ tự hoàn thành; retry có idempotency.
+**Answer:** Yes, if inserts are independent, the unique constraint is enforced, and partial results are handled. Errors must be read by operation index without relying on completion order, and retries must be idempotent.
 
-### Bài tập 3 — Ordered nhưng operation đầu không match
+### Exercise 3 — Ordered, Yet the First Operation Does Not Match
 
 Operations:
 
@@ -1990,178 +1989,178 @@ Operations:
 1: Insert ShippingNotification record
 ~~~
 
-Hiện tại order có `version=6`, vì vậy update không match. Ordered có tự dừng trước insert notification không?
+The order is currently at `version=6`, so the update matches nothing. Does `ordered` automatically halt before inserting the notification?
 
-**Đáp án:** Không nhất thiết; update với `matchedCount=0` có thể là thao tác hợp lệ, không phải write error. Phải kiểm tra precondition/result hoặc dùng transaction/workflow có điều kiện, không rely vào ordered flag.
+**Answer:** Not necessarily; an update with `matchedCount=0` can be a valid command rather than a write error. Check preconditions/results or use a conditional transaction/workflow rather than relying on the `ordered` flag.
 
-### Bài tập 4 — Hai updates trên cùng key
+### Exercise 4 — Two Updates on the Same Key
 
-Java list gồm `SET status=PAID` rồi `SET status=SHIPPED` trong unordered MongoDB bulk. Kết quả cuối được bảo đảm là SHIPPED?
+A Java list has `SET status=PAID` followed by `SET status=SHIPPED` in an unordered MongoDB bulk. Is the final result guaranteed to be `SHIPPED`?
 
-**Đáp án:** Không. Unordered không bảo đảm thứ tự thao tác; cả với ordered cũng cần chống writers khác ghi chen. Chọn một state transition CAS/version hoặc phối hợp nhiều phases đúng.
+**Answer:** No. Unordered gives no operation ordering guarantee; even with ordered, you still must guard against other writers interleaving. Use a CAS/versioned state transition or coordinate across proper phases.
 
-### Bài tập 5 — Redis pipeline và atomicity
+### Exercise 5 — Redis Pipeline and Atomicity
 
-Pipeline có `SET a=1`, `INCR b` (b là string không numeric) và `SET c=3`. Lỗi `INCR` có rollback hai SET không?
+A pipeline contains `SET a=1`, `INCR b` (where `b` holds a non-numeric string), and `SET c=3`. Does the `INCR` error roll back both `SET`s?
 
-**Đáp án:** Không. Pipeline không có atomic transaction/rollback; đọc future/reply từng command. Nếu có invariant multi-key, xem xét transaction/script và giới hạn Redis Cluster.
+**Answer:** No. Pipelines lack atomic transactions/rollback; read each command's future/reply. For multi-key invariants, consider transactions/scripts within Redis Cluster limits.
 
-### Bài tập 6 — Redis MULTI/EXEC có rollback mọi lỗi không?
+### Exercise 6 — Does Redis `MULTI/EXEC` Roll Back All Errors?
 
-Một command trong `EXEC` bị WRONGTYPE nhưng command trước đã chạy. Redis có tự undo command trước không?
+A command inside `EXEC` fails with `WRONGTYPE`, while an earlier command ran. Does Redis undo the earlier command?
 
-**Đáp án:** Không có rollback transaction truyền thống cho lỗi runtime từng command. Redis ngăn interleaving commands ngoài transaction trong khi EXEC, nhưng điều đó khác với rollback-on-error.
+**Answer:** No traditional transactional rollback exists for per-command runtime errors. Redis prevents interleaving by external commands during `EXEC`, which is different from rollback-on-error.
 
-### Bài tập 7 — Cassandra BATCH giữ thứ tự input?
+### Exercise 7 — Does Cassandra `BATCH` Preserve Input Order?
 
-Hai inserts cùng partition có observedAt khác nhau gửi qua một CQL `UNLOGGED BATCH`. Reader thấy chúng theo thứ tự câu lệnh trong batch hay theo clustering key?
+Two inserts into the same partition with different `observedAt` values are sent in one CQL `UNLOGGED BATCH`. Do readers observe them in batch statement order or clustering key order?
 
-**Đáp án:** Theo mô hình partition/clustering key và query ordering. Không được suy ra thứ tự thực hiện từng statement từ vị trí trong CQL BATCH.
+**Answer:** By partition/clustering key model and query ordering. Never infer per-statement execution order from position inside a CQL `BATCH`.
 
-### Bài tập 8 — Logged batch xuyên partitions
+### Exercise 8 — Cross-Partition Logged Batch
 
-Một đội gom 400 writes trên 400 partitions vào Cassandra `LOGGED BATCH` chỉ vì muốn tăng throughput. Có phù hợp không?
+A team packs 400 writes across 400 partitions into a Cassandra `LOGGED BATCH` solely to raise throughput. Is this appropriate?
 
-**Đáp án:** Thường không. Batch log/coordinator overhead có thể làm chậm và gây timeout; nhiều writes độc lập với bounded concurrency thường phù hợp hơn. Logged batch là cơ chế bảo đảm eventual application của mutations, không phải bulk throughput trick hoặc multi-partition isolation.
+**Answer:** Generally no. Batch log/coordinator overhead can slow execution and cause timeouts; independent writes with bounded concurrency usually fit better. Logged batches ensure eventual mutation application, not bulk throughput tricks or multi-partition isolation.
 
-### Bài tập 9 — Neo4j UNWIND có thứ tự không?
+### Exercise 9 — Is Neo4j `UNWIND` Ordered?
 
-Danh sách rows chứa order O-108 revision 10, 11. Query `UNWIND` rồi `SET o.status=row.status`. Có bảo đảm revision 11 thắng?
+A list of rows contains order O-108 revisions 10 and 11. The query runs `UNWIND` and `SET o.status=row.status`. Is revision 11 guaranteed to win?
 
-**Đáp án:** Không; row order của UNWIND không được bảo đảm. Coalesce snapshots trước khi batch hoặc áp source revision guard/conditional workflow, giữ uniqueness constraint.
+**Answer:** No; `UNWIND` row order is unguaranteed. Coalesce snapshots prior to batching or enforce source revision guards/conditional workflows alongside uniqueness constraints.
 
-### Bài tập 10 — DynamoDB UnprocessedItems
+### Exercise 10 — DynamoDB `UnprocessedItems`
 
-`BatchWriteItem` gửi 25 operations; response có 18 đã xử lý và 7 trong `UnprocessedItems`. Retry cả 25?
+`BatchWriteItem` sends 25 operations; the response shows 18 processed and 7 in `UnprocessedItems`. Should all 25 be retried?
 
-**Đáp án:** Chỉ retry những requests trong `UnprocessedItems` theo backoff/jitter. Nếu toàn request timeout không có response, outcome chưa rõ và cần xem tính idempotent/version của operations trước khi phát lại.
+**Answer:** Retry only the requests in `UnprocessedItems` with backoff/jitter. If the whole request timed out with no response, the outcome is unknown and requires checking operation idempotency/versioning before replaying.
 
-### Bài tập 11 — BatchGetItem có trả theo vị trí không?
+### Exercise 11 — Does `BatchGetItem` Return Positionally?
 
-Input keys là A, B, C nhưng response trả C, A. Ứng dụng gắn response item 0 cho request A có đúng?
+Input keys are A, B, C, while the response returns C, A. Is assigning response item 0 to request A right?
 
-**Đáp án:** Sai. DynamoDB không bảo đảm thứ tự response; map theo full primary key và xử lý B có thể không tồn tại hoặc chưa được xử lý (kiểm tra UnprocessedKeys).
+**Answer:** Wrong. DynamoDB does not guarantee response ordering; map by full primary key and check whether B does not exist or remained unprocessed (`UnprocessedKeys`).
 
-### Bài tập 12 — Elasticsearch Bulk trả HTTP 200
+### Exercise 12 — Elasticsearch Bulk Returns HTTP 200
 
-Bulk response `errors=true`, một action 429 và một action 400 mapping error. Có được checkpoint toàn bộ batch không?
+A bulk response has `errors=true`, one 429 action, and one 400 mapping error. May the whole batch be checkpointed?
 
-**Đáp án:** Không. Retry action 429 có backoff và version guard; action mapping error cần quarantine/fix; chỉ đánh dấu event tương ứng đã hoàn tất theo policy, không làm mất dữ liệu chưa apply.
+**Answer:** No. Retry the 429 action with backoff and version guard; quarantine/fix the mapping error; mark only qualifying events complete per policy without dropping unapplied records.
 
-### Bài tập 13 — Checkpoint có lỗ hổng
+### Exercise 13 — Checkpoint with a Hole
 
-Events offset 100, 101, 102, 103 được xử lý unordered. Offset 102 đang retry, các offset còn lại thành công. Có thể commit 103 không?
+Events at offsets 100, 101, 102, 103 are processed unordered. Offset 102 is retrying while the others succeeded. Can 103 be committed?
 
-**Đáp án:** Không nếu checkpoint là một contiguous prefix. Được phép tiến qua 101, giữ 102 pending. Có thể lưu detailed ack bitmap/ledger và chỉ nâng frontier khi lỗ hổng được xử lý.
+**Answer:** No if the checkpoint is a contiguous prefix. You may advance to 101, keeping 102 pending. You may persist a detailed ack bitmap/ledger and advance the frontier only once the hole resolves.
 
-### Bài tập 14 — Một source revision mới và backfill cũ
+### Exercise 14 — Newer Source Revision vs. Older Backfill
 
-Consumer đã ghi Order rev 51 vào search. Job backfill ghi rev 49 tới cùng document sau đó. Có nên bật ordered mode ở importer?
+A consumer already wrote Order rev 51 to search. A backfill job later sends rev 49 for the same document. Does turning on ordered mode in the importer help?
 
-**Đáp án:** Không đủ; đó có thể là hai requests/processes khác nhau. Cần version arbitration theo sourceRevision/external version/OCC trên search store hoặc protocol reconcile đúng.
+**Answer:** Not enough; these can be two separate requests/processes. Enforce version arbitration by `sourceRevision`/external version/OCC on the search store or a proper reconciliation protocol.
 
-### Bài tập 15 — Counter bị tăng gấp đôi
+### Exercise 15 — Double-Incremented Counter
 
-Một Redis `INCR purchases:t1:o108` đã chạy, nhưng Java mất response và retry. Counter tăng hai. Cách xử lý?
+A Redis `INCR purchases:t1:o108` ran, yet Java lost the response and retried. The counter incremented twice. How to prevent this?
 
-**Đáp án:** Không retry không-idempotent `INCR` khi không có dedup/ledger. Có thể lưu event ID cùng counter update theo atomic Redis script/transaction phù hợp cùng slot, hoặc tính lại counter từ authoritative events nếu thiết kế cho phép.
+**Answer:** Never retry non-idempotent `INCR` without dedup/ledger. Store the event ID alongside the counter update in an atomic same-slot Redis script/transaction, or recompute the counter from authoritative events if the design permits.
 
-### Bài tập 16 — Pool nhỏ, batch quá lớn
+### Exercise 16 — Small Pool, Huge Batch
 
-Mỗi worker gửi một batch 10.000 documents, giữ connection 5 giây; 50 workers cùng chạy và p99 API tăng. Có nên tăng pool 20 lên 1.000?
+Each worker sends a 10,000-document batch holding a connection for 5 seconds; 50 workers run concurrently and API p99 spikes. Should the pool be raised from 20 to 1,000?
 
-**Đáp án:** Không mặc định. Đo bytes, server capacity, hot key, queue wait và mutation latency; giảm batch/concurrency, kiểm tra bottleneck trước. Tăng pool không bảo đảm throughput và có thể làm overload server.
+**Answer:** Not by default. Measure bytes, server capacity, hot keys, queue wait, and mutation latency; shrink batch/concurrency and diagnose the bottleneck first. Expanding the pool does not guarantee throughput and can overload the server.
 
-### Bài tập 17 — Cần all-or-nothing 12 records
+### Exercise 17 — Requiring All-or-Nothing for 12 Records
 
-Ứng dụng muốn tạo 12 records hoặc không tạo cái nào. Kho có API batch write unordered nhưng không có transaction. Có được cam kết all-or-nothing?
+An app wants to create 12 records or none. The store has an unordered batch write API yet no transactions. Can all-or-nothing be promised?
 
-**Đáp án:** Không. Cần transaction được kho hỗ trợ với ranh giới/hạn mức phù hợp, hoặc thay business workflow bằng saga/compensation có state và reconciliation; không dùng tên batch để chứng minh atomicity.
+**Answer:** No. You need a store-supported transaction within valid limits/scope, or to redesign the business workflow as a stateful saga/compensation with reconciliation; never cite the word batch to claim atomicity.
 
-### Bài tập 18 — Sự kiện delta và coalescing
+### Exercise 18 — Delta Events and Coalescing
 
-Ba events cùng counter: `+1`, `+1`, `-1`. Có thể giữ event cuối `-1` khi gom batch cho một key không?
+Three events hit the same counter: `+1`, `+1`, `-1`. Can you keep only the final `-1` event when batching by key?
 
-**Đáp án:** Không, vì đây là **delta operations**, bỏ các events trước làm mất ý nghĩa. Chỉ coalesce dễ dàng khi các events là **full snapshots** và có sourceRevision phù hợp; delta cần fold toàn bộ (dedup đúng) hoặc chuyển sang snapshot canonical state.
+**Answer:** No, because these are **delta operations**—dropping earlier events corrupts the total. Coalescing works cleanly only for **full snapshots** with `sourceRevision`; deltas must fold all events (properly deduplicated) or move to canonical snapshot state.
 
-### Bài tập 19 — Chọn order scope
+### Exercise 19 — Choosing Ordering Scope
 
-Một stream có 10.000 customers, mỗi customer có các events tăng revision. Nên giữ thứ tự toàn stream hay theo customer?
+A stream has 10,000 customers, each with increasing revision events. Should you enforce ordering across the entire stream or per customer?
 
-**Đáp án:** Nếu các customers độc lập, giữ **per-customer ordering** và cho phép concurrency giữa customers. Tuy nhiên vẫn cần source revision guards để chống race giữa nhiều workers/batches.
+**Answer:** If customers are independent, preserve **per-customer ordering** and allow cross-customer concurrency. Still enforce source revision guards to prevent races across workers/batches.
 
-### Bài tập 20 — Unknown outcome sau network timeout
+### Exercise 20 — Unknown Outcome After Network Timeout
 
-Client ném timeout ngay sau khi gửi batch có 200 inserts. Có thể kết luận cả 200 failed rồi gửi lại ngay với IDs mới?
+A client throws a timeout right after sending a batch of 200 inserts. Can all 200 be treated as failed and immediately resent with fresh IDs?
 
-**Đáp án:** Không. Server có thể đã áp dụng một phần hoặc toàn bộ. IDs mới sẽ tạo trùng; phải giữ stable operation/business IDs, đọc lại theo consistency phù hợp rồi retry phần còn thiếu/được phép.
+**Answer:** No. The server may have applied part or all of them. Fresh IDs will create duplicates; keep stable operation/business IDs, read back at sufficient consistency, and retry only missing/eligible items.
 
-## 28. Checklist production trước khi chọn ordered/unordered
+## 28. Production Checklist Before Choosing Ordered/Unordered
 
-1. **Đề bài:** Đã mô tả các operations và hỏi rõ có dependency/order/fail-fast không?
-2. **Kho:** API có cờ ordered thực sự hay chỉ có pipeline/transaction/batch khác semantics?
-3. **Đơn vị thứ tự:** Cần toàn job, từng tenant, từng aggregate hay từng document?
-4. **Independent keys:** Các operations khác nhau có thật sự độc lập, không tranh cùng unique index/lock?
-5. **Atomicity:** Có yêu cầu all-or-nothing không? Nếu có, transaction scope nào hỗ trợ?
-6. **Condition:** Một update không match có được xem là failure nghiệp vụ không? Có đọc matched/modified results?
-7. **Retry semantics:** Put/upsert/increment/append/delete có idempotent theo design không?
-8. **Stable IDs:** Mỗi operation/event có ID, source revision và fingerprint phù hợp?
-9. **Version guard:** Backfill, retry và concurrent writers có thể làm dữ liệu lùi không?
-10. **Partial outcomes:** Adapter có phân loại success/permanent/retryable/unknown/not-attempted?
-11. **Error mapping:** Có giữ ánh xạ error index ↔ original input operation sau chunk/sort/filter?
-12. **Batch limits:** Có kiểm soát cả operations, bytes, item size, deadline và topology limits?
-13. **Connection lifecycle:** Driver/pool dùng chung, session/cursor/transaction ngắn hạn đúng theo SDK?
-14. **Backpressure:** Queue/concurrency/batch size hữu hạn; không retry storm khi server throttle?
-15. **Checkpoint:** Chỉ commit contiguous acknowledged frontier hoặc ledger đầy đủ, không bỏ holes?
-16. **Transactions:** Có phân biệt ordered batch với transaction, Cassandra logged batch với isolation?
-17. **Redis:** Pipeline có kết quả từng command, MULTI/EXEC/script được dùng đúng phạm vi slot?
-18. **MongoDB:** `ordered=true/false` được chọn có lý do, đã test duplicate errors và stop policy?
-19. **Cassandra:** Không dùng logged batch cross-partition cho throughput; counter replay được xử lý?
-20. **Neo4j:** Không dựa UNWIND order, có uniqueness/transaction/version semantics?
-21. **DynamoDB:** BatchWrite UnprocessedItems được retry; không yêu cầu Update/Condition trong batch?
-22. **Search:** Bulk đọc per-item errors, source revision và refresh semantics đúng?
-23. **Consistency:** Readback dùng source và consistency mode phù hợp, không coi GSI/search lag là rollback?
-24. **Security:** Tenant/ACL filter ở mỗi mutation, error logs không có secrets/PII?
-25. **Observability:** Có useful ops/s, batch latency, retries, error type, queue lag và unknown outcomes?
-26. **Fault testing:** Đã test lỗi giữa batch, lost ACK, crash/replay, hot key, failover và timeout?
-27. **Recovery:** Có runbook, DLQ/quarantine, stable checkpoints, reconciliation và restart an toàn?
-28. **Benchmark:** Đã chứng minh throughput/p95/p99 tại dữ liệu thực và write concern đúng, không chỉ giảm round trips?
+1. **Problem:** Have operations been listed and dependency/ordering/fail-fast needs explicitly asked?
+2. **Store:** Does the API expose a true `ordered` flag or merely pipelines/transactions/batches with different semantics?
+3. **Ordering unit:** Is ordering needed job-wide, per tenant, per aggregate, or per document?
+4. **Independent keys:** Are different operations truly independent, sharing no unique index/lock contention?
+5. **Atomicity:** Is all-or-nothing required? If so, which transaction scope supports it?
+6. **Condition:** Is an unmatched update considered a business failure? Are matched/modified counts inspected?
+7. **Retry semantics:** Are put/upsert/increment/append/delete idempotent by design?
+8. **Stable IDs:** Does each operation/event have an ID, source revision, and fingerprint?
+9. **Version guard:** Could backfill, retries, or concurrent writers regress data?
+10. **Partial outcomes:** Does the adapter classify success/permanent/retryable/unknown/not-attempted?
+11. **Error mapping:** Is `error index ↔ original input operation` preserved across chunking/sorting/filtering?
+12. **Batch limits:** Are operation count, bytes, item size, deadlines, and topology limits controlled?
+13. **Connection lifecycle:** Are driver/pool shared, and sessions/cursors/transactions short-lived per SDK rules?
+14. **Backpressure:** Are queues/concurrency/batch sizes bounded to prevent retry storms on server throttling?
+15. **Checkpoints:** Do checkpoints commit only the contiguous acknowledged frontier or complete ledger without skipping holes?
+16. **Transactions:** Are ordered batches distinguished from transactions, and Cassandra logged batches from isolation?
+17. **Redis:** Do pipelines read per-command replies, and `MULTI/EXEC`/scripts respect slot boundaries?
+18. **MongoDB:** Is `ordered=true/false` deliberately justified, with duplicate errors and stop policies tested?
+19. **Cassandra:** Are cross-partition logged batches avoided for throughput, and counter replays addressed?
+20. **Neo4j:** Is `UNWIND` order never relied upon, with uniqueness/transaction/version semantics set?
+21. **DynamoDB:** Are `BatchWrite` `UnprocessedItems` retried selectively without expecting per-row Updates/Conditions?
+22. **Search:** Does Bulk read per-item errors, source revisions, and proper refresh semantics?
+23. **Consistency:** Do readbacks use appropriate sources and consistency modes rather than treating GSI/search lag as rollback?
+24. **Security:** Are tenant/ACL checks applied per mutation and secrets/PII scrubbed from error logs?
+25. **Observability:** Are useful ops/s, batch latency, retries, error types, queue lag, and unknown outcomes tracked?
+26. **Fault testing:** Have mid-batch errors, lost ACKs, crashes/replays, hot keys, failovers, and timeouts been tested?
+27. **Recovery:** Are runbooks, DLQ/quarantine, stable checkpoints, reconciliation, and safe restarts ready?
+28. **Benchmarks:** Have throughput and p95/p99 been proven on realistic data and real write concerns, not merely fewer round trips?
 
-## 29. Tài liệu chính thức để đối chiếu khi triển khai
+## 29. Official References for Implementation Verification
 
-Các giới hạn và kiểu API thay đổi theo phiên bản driver, dịch vụ và topology. Khi triển khai, đối chiếu tài liệu của **chính phiên bản đang chạy**:
+Limits and API details change across driver, service, and topology versions. During implementation, consult the docs for the **exact running version**:
 
-- [MongoDB Java Sync Driver — Bulk Operations](https://www.mongodb.com/docs/drivers/java/sync/current/crud/bulk/) — `bulkWrite`, `WriteModel`, `ordered` và báo lỗi.
-- [MongoDB Manual — Bulk Write Operations](https://www.mongodb.com/docs/manual/core/bulk-write-operations/) — thứ tự thực thi, xử lý lỗi và đặc tính server.
-- [Redis Pipelining](https://redis.io/docs/latest/develop/using-commands/pipelining/) — gửi nhiều commands không chờ round-trip.
-- [Redis Transactions](https://redis.io/docs/latest/develop/using-commands/transactions/) — `MULTI/EXEC`, `WATCH` và error handling.
-- [Apache Cassandra Documentation](https://cassandra.apache.org/doc/latest/) — CQL `BATCH`, logged/unlogged/counter, consistency và hạn mức.
-- [Neo4j Cypher UNWIND](https://neo4j.com/docs/cypher-manual/current/clauses/unwind/) — thứ tự row không được bảo đảm.
-- [Neo4j Java Driver Transactions](https://neo4j.com/docs/java-manual/current/transactions/) — managed/explicit/implicit transaction scopes và retries.
-- [AWS DynamoDB BatchWriteItem API](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchWriteItem.html) — Put/Delete limits, `UnprocessedItems` và atomicity.
-- [AWS DynamoDB BatchGetItem API](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchGetItem.html) — keys, limits và thứ tự kết quả.
-- [AWS DynamoDB TransactWriteItems API](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItems.html) — ranh giới transaction và điều kiện.
-- [Elasticsearch Bulk API](https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-bulk.html) — action responses, errors, refresh và indexing.
-- [OpenSearch Bulk API](https://docs.opensearch.org/latest/api-reference/document-apis/bulk/) — phiên bản OpenSearch tương ứng.
+- [MongoDB Java Sync Driver — Bulk Operations](https://www.mongodb.com/docs/drivers/java/sync/current/crud/bulk/) — `bulkWrite`, `WriteModel`, `ordered`, and error reporting.
+- [MongoDB Manual — Bulk Write Operations](https://www.mongodb.com/docs/manual/core/bulk-write-operations/) — execution order, error handling, and server behavior.
+- [Redis Pipelining](https://redis.io/docs/latest/develop/using-commands/pipelining/) — sending multiple commands without waiting per round-trip.
+- [Redis Transactions](https://redis.io/docs/latest/develop/using-commands/transactions/) — `MULTI/EXEC`, `WATCH`, and error handling.
+- [Apache Cassandra Documentation](https://cassandra.apache.org/doc/latest/) — CQL `BATCH`, logged/unlogged/counter, consistency, and thresholds.
+- [Neo4j Cypher UNWIND](https://neo4j.com/docs/cypher-manual/current/clauses/unwind/) — unguaranteed row ordering.
+- [Neo4j Java Driver Transactions](https://neo4j.com/docs/java-manual/current/transactions/) — managed/explicit/implicit transaction scopes and retries.
+- [AWS DynamoDB BatchWriteItem API](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchWriteItem.html) — Put/Delete limits, `UnprocessedItems`, and atomicity.
+- [AWS DynamoDB BatchGetItem API](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchGetItem.html) — keys, limits, and result ordering.
+- [AWS DynamoDB TransactWriteItems API](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItems.html) — transaction boundaries and conditions.
+- [Elasticsearch Bulk API](https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-bulk.html) — action responses, errors, refresh, and indexing.
+- [OpenSearch Bulk API](https://docs.opensearch.org/latest/api-reference/document-apis/bulk/) — corresponding OpenSearch specification.
 
-Các đường dẫn là nguồn tham khảo; tính đúng của code và quota phải được kiểm tra bằng dependency và môi trường chạy thực tế. Không coi tài liệu của MongoDB 8.x, Elasticsearch 8.x hoặc một driver hiện hành là hợp đồng tự động đúng cho mọi phiên bản cũ.
+Links are reference material; code correctness and quotas must be verified against actual dependencies and runtime environments. Never treat MongoDB 8.x, Elasticsearch 8.x, or current driver docs as automatically holding for older versions.
 
-## 30. Kết luận: bảo đảm cần được mô tả trước khi tối ưu bulk throughput
+## 30. Conclusion: Guarantees Must Be Stated Before Optimizing Bulk Throughput
 
-**MongoDB Bulk Write** cung cấp lựa chọn ordered/unordered trực tiếp: ordered dừng ở write error và giữ trật tự operations, unordered có thể tiếp tục khi một operation lỗi và không bảo đảm thứ tự thực thi; **cả hai đều không tự là transaction toàn batch**. Với **Redis**, pipeline giảm network round-trips nhưng không atomic, `MULTI/EXEC` có ngữ nghĩa giao dịch riêng. Với **Cassandra**, `BATCH` phục vụ gom mutations/độ bền eventual của logged batches, không phải ràng buộc thứ tự statements hoặc cách tăng tốc cross-partition writes. Với **Neo4j**, `UNWIND` không hứa row ordering và transaction boundary quyết định atomicity. Với **DynamoDB** và **search Bulk**, partial outcomes phải được xử lý theo `UnprocessedItems` hoặc per-item results thay vì suy từ status của cả request.
+**MongoDB Bulk Write** provides explicit ordered/unordered choices: ordered stops on write errors and follows operation order, while unordered can continue past an error with no guaranteed execution order; **neither is a whole-batch transaction**. With **Redis**, pipelining cuts network round-trips yet is not atomic, and `MULTI/EXEC` carries its own transaction semantics. With **Cassandra**, `BATCH` serves mutation grouping and eventual durability of logged batches, not statement order enforcement or cross-partition write acceleration. With **Neo4j**, `UNWIND` promises no row ordering and transaction boundaries govern atomicity. With **DynamoDB** and **search Bulk**, partial outcomes must be processed via `UnprocessedItems` or per-item results rather than guessed from request-level status.
 
-Trình tự ra quyết định hợp lý:
+A sound decision sequence:
 
 ~~~text
-1. Phân loại operations: độc lập hay phụ thuộc?
-2. Viết rõ atomicity/ordering/consistency mà nghiệp vụ cần.
-3. Chọn API thực sự cung cấp bảo đảm đó trong kho đang dùng.
-4. Nếu độc lập, thử unordered/bounded parallelism khi có hỗ trợ.
-5. Nếu phụ thuộc, giữ order theo aggregate hoặc dùng transaction/CAS.
-6. Thiết kế stable IDs, idempotency và source-version guard.
-7. Chấp nhận partial failures và UNKNOWN, có retry/reconciliation.
-8. Chỉ checkpoint những gì đã được xác nhận đúng.
-9. Đo useful throughput, p95/p99, cost và failure recovery.
+1. Classify operations: independent or dependent?
+2. Write down the atomicity/ordering/consistency the business needs.
+3. Choose an API that genuinely provides that guarantee in your store.
+4. If independent, test unordered/bounded parallelism where supported.
+5. If dependent, preserve per-aggregate order or use transactions/CAS.
+6. Design stable IDs, idempotency, and source-version guards.
+7. Embrace partial failures and UNKNOWN with retries/reconciliation.
+8. Checkpoint only what is validly confirmed.
+9. Measure useful throughput, p95/p99, cost, and failure recovery.
 ~~~
 
-**Mục tiêu cuối cùng không phải đưa thật nhiều writes vào một request**, mà là làm cho hệ Java **ghi đúng, không mất cập nhật, không nhân đôi tác động, khôi phục được khi có lỗi**, đồng thời tận dụng concurrency ở nơi các thao tác thực sự độc lập.
+**The ultimate goal is not packing as many writes as possible into one request**, but enabling the Java system to **write accurately, never lose updates, never duplicate effects, and recover cleanly on errors**, while harnessing concurrency wherever operations are genuinely independent.

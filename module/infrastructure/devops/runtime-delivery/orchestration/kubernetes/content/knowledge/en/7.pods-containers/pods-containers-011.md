@@ -1,27 +1,27 @@
-# Downward API để cung cấp metadata cùng thông tin tài nguyên cho container
+# Downward API to Expose Metadata and Resource Information to Containers
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Kubernetes, ứng dụng chạy trong container đôi khi cần biết chính **Pod đang chứa mình**: tên Pod để gắn vào log, namespace để phân biệt môi trường, nhãn phiên bản để mô tả release, hoặc CPU/memory request và limit để tự điều chỉnh một số tham số vận hành. Nếu phải viết cứng tất cả giá trị này vào image, mỗi lần tạo Pod mới hoặc đổi môi trường lại cần chỉnh cấu hình.
+In Kubernetes, an application running inside a container sometimes needs to know about the **Pod hosting it**: the Pod name to attach to logs, the namespace to distinguish environments, a version label to tag releases, or CPU/memory requests and limits to tune runtime parameters. If all these values had to be hard-coded into the image, every new Pod or environment change would require changing static config.
 
-**Downward API** cung cấp một cơ chế đưa **một tập thông tin của Pod và tài nguyên container** vào bên trong container bằng **biến môi trường** hoặc **tệp được mount từ volume**, mà ứng dụng không phải tự gọi Kubernetes API server để đọc các thông tin ấy.
+The **Downward API** provides a mechanism to inject **a set of Pod metadata and container resource values** into a container via **environment variables** or **volume-mounted files**, without requiring the application to call the Kubernetes API server directly.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Downward API là gì, ai cung cấp dữ liệu và vì sao nó phù hợp với tư duy trạng thái mong muốn của Kubernetes.
-- Dùng `env.valueFrom.fieldRef` để truyền tên, namespace, UID, địa chỉ IP, Node và một label/annotation cụ thể.
-- Dùng `env.valueFrom.resourceFieldRef` để đưa CPU/memory requests và limits vào container theo đơn vị thích hợp.
-- Khai báo volume `downwardAPI` để cung cấp metadata dưới dạng tệp; biết khi nào cần `containerName` trong `resourceFieldRef`.
-- Phân biệt biến môi trường được xác định khi container khởi chạy và tệp metadata có thể được kubelet cập nhật theo thời gian.
-- Chỉ ra giới hạn về các trường được hỗ trợ, quyền truy cập, bí mật, độ trễ cập nhật và tình huống Pod có nhiều container.
-- Thực hành triển khai Pod, quan sát giá trị, sửa label/annotation và chẩn đoán tình huống sai lệch.
-- Áp dụng Downward API an toàn khi triển khai, cập nhật, giám sát và xử lý sự cố workload trên cluster.
+- Explain what the Downward API is, what component supplies the data, and why it fits Kubernetes's desired-state model.
+- Use `env.valueFrom.fieldRef` to pass Pod name, namespace, UID, IP address, Node name, and specific labels/annotations.
+- Use `env.valueFrom.resourceFieldRef` to expose CPU/memory requests and limits to containers in chosen units.
+- Declare a `downwardAPI` volume to expose metadata as files, and know when `containerName` is required in `resourceFieldRef`.
+- Distinguish environment variables resolved at container startup from metadata files that kubelet can update over time.
+- Identify limits regarding supported fields, permissions, secrets, update latency, and multi-container Pods.
+- Practice deploying a Pod, inspecting values, editing labels/annotations, and diagnosing mismatches.
+- Apply the Downward API safely when deploying, updating, monitoring, and troubleshooting workloads on a cluster.
 
-**Phạm vi:** Bài nằm trong chương *Pod và container* của module Kubernetes. Downward API là kiến thức nền gắn với Pod, Deployment, Service, networking, scheduling, tài nguyên, RBAC và autoscaling; nó không thay thế API đầy đủ, hệ thống cấu hình ứng dụng hoặc cơ chế giám sát.
+**Scope:** This lesson sits in the *Pods and Containers* chapter of the Kubernetes module. The Downward API is foundational alongside Pods, Deployments, Services, networking, storage, scheduling, resources, RBAC, and autoscaling; it does not replace the full Kubernetes API, application configuration systems, or monitoring stacks.
 
-## 1. Bài toán: ứng dụng muốn biết môi trường chạy của chính mình
+## 1. The Problem: An Application Wants to Know Its Own Runtime Context
 
-Giả sử Deployment `orders-api` có ba Pod:
+Suppose Deployment `orders-api` runs three Pods:
 
 ```text
 orders-api-7f6c8dfc76-bq4m2
@@ -29,76 +29,76 @@ orders-api-7f6c8dfc76-j9r7x
 orders-api-7f6c8dfc76-pn82v
 ```
 
-Ba Pod cùng chạy image ứng dụng nhưng có **tên Pod, UID, IP và có thể Node khác nhau**. Khi thu thập log, nhóm vận hành muốn biết bản ghi đến từ Pod nào. Đồng thời, ứng dụng có thể dùng `app.kubernetes.io/version` để ghi phiên bản release vào thông tin chẩn đoán, hoặc đọc memory limit để chọn cấu hình cache.
+All three Pods run the same application image yet have **different Pod names, UIDs, IPs, and potentially Nodes**. When collecting logs, operations wants to identify which Pod emitted each record. Meanwhile, the app may read `app.kubernetes.io/version` to include release info in diagnostics, or read its memory limit to size a cache.
 
-Cách dễ nghĩ đến là đặt các giá trị ở file cấu hình hoặc trong image, nhưng có vấn đề:
+An intuitive idea is baking those values into config files or the image, yet problems arise:
 
-1. Tên/UID/IP Pod chỉ được xác định khi Pod được tạo hoặc được cấp phát tài nguyên.
-2. Node chạy Pod do scheduler lựa chọn, không thể chắc chắn từ lúc build image.
-3. Dùng cùng một image cho dev, staging và production là cách phát hành dễ tái tạo hơn so với build lại image cho mỗi môi trường.
-4. Mỗi container của một Pod có thể có **requests/limits khác nhau**, nên không nên giả định một giá trị chung cho toàn Pod.
+1. Pod name/UID/IP are only known when the Pod is created or allocated network resources.
+2. The Node running a Pod is chosen by the scheduler, impossible to know at image build time.
+3. Reusing the exact same image across dev, staging, and production makes releases far more reproducible than rebuilding per environment.
+4. Each container in a Pod can have **different requests/limits**, so assuming one Pod-wide value is incorrect.
 
-Downward API giải quyết **việc chuyển các trường hỗ trợ từ thông tin mà Kubernetes đã biết vào container**. Nó không tự khám phá database, không cấp bí mật và không biến một container thành Kubernetes API client.
+The Downward API solves **passing supported fields that Kubernetes already knows into the container**. It does not discover databases, supply secrets, or turn a container into a Kubernetes API client.
 
-## 2. Downward API nằm ở đâu trong kiến trúc cluster?
+## 2. Where Does the Downward API Sit in Cluster Architecture?
 
-Downward API là khả năng của Kubernetes để **phơi bày một số trường của đối tượng Pod hoặc thông tin tài nguyên của container cho chính container đó**. Trước khi chạy container, kubelet trên Node tiếp nhận PodSpec đã được API server chấp nhận, cùng các dữ liệu liên quan. Kubelet phối hợp runtime tạo môi trường container, đưa giá trị Downward API vào biến môi trường hoặc duy trì tệp trong volume.
+The Downward API is Kubernetes's capability to **expose select Pod object fields or container resource specs to that container itself**. Before starting a container, kubelet on the Node receives the PodSpec accepted by the API server along with relevant runtime info. Kubelet coordinates with the runtime to set up the container environment, injecting Downward API values into environment variables or maintaining files in a volume.
 
 ```mermaid
 flowchart LR
-    U["Manifest Pod / Deployment<br/>fieldRef, resourceFieldRef,<br/>downwardAPI volume"] --> A["kube-apiserver<br/>Lưu PodSpec và metadata"]
-    A --> S["Scheduler chọn Node<br/>nếu Pod chưa được gán"]
-    S --> K["kubelet trên Node<br/>Đồng bộ PodSpec"]
-    K --> E["Biến môi trường<br/>được thiết lập khi tạo container"]
-    K --> V["Downward API volume<br/>các tệp metadata/tài nguyên"]
-    E --> C["Ứng dụng trong container"]
+    U["Pod / Deployment Manifest<br/>fieldRef, resourceFieldRef,<br/>downwardAPI volume"] --> A["kube-apiserver<br/>Stores PodSpec and metadata"]
+    A --> S["Scheduler picks Node<br/>if Pod unbound"]
+    S --> K["kubelet on Node<br/>Syncs PodSpec"]
+    K --> E["Environment variables<br/>set at container creation"]
+    K --> V["Downward API volume<br/>metadata/resource files"]
+    E --> C["Application in container"]
     V --> C
-    K --> R["Container runtime qua CRI"]
+    K --> R["Container runtime via CRI"]
     R --> C
 ```
 
-Sơ đồ minh họa luồng logic; thực tế API server, scheduler, kubelet và runtime hoạt động bất đồng bộ. Điều quan trọng:
+This diagram illustrates logical flow; in reality the API server, scheduler, kubelet, and runtime operate asynchronously. Key points:
 
-- **API server** lưu Pod object và metadata; không trực tiếp điền biến môi trường vào tiến trình trong container.
-- **Scheduler** gán Node cho Pod khi cần; ví dụ `spec.nodeName` trở nên có ý nghĩa sau bước scheduling.
-- **Kubelet** trên Node là thành phần đưa các giá trị Downward API vào môi trường/container volume và quản lý cập nhật volume tương ứng.
-- **Ứng dụng** đọc biến môi trường hoặc tệp bình thường, không cần credential gọi Kubernetes API để lấy tập dữ liệu Downward API này.
+- **API server** stores the Pod object and metadata; it does not inject environment variables directly into running processes.
+- **Scheduler** assigns a Node to the Pod when needed; for example, `spec.nodeName` becomes meaningful after scheduling.
+- **Kubelet** on the Node injects Downward API values into container environments/volumes and handles corresponding volume updates.
+- **The application** reads standard environment variables or files without needing credentials to call the Kubernetes API for this subset of data.
 
-### 2.1. Vì sao gọi là “downward”?
+### 2.1. Why Is It Called "Downward"?
 
-Theo cách nhìn của Pod:
+From the Pod's perspective:
 
 ```text
-Kubernetes API / Pod metadata và PodSpec
+Kubernetes API / Pod metadata and PodSpec
                  |
                  | Downward API
                  v
-      Container của chính Pod đó
+      Container inside that Pod
                  |
                  v
-     Biến môi trường hoặc tệp
+     Environment variables or files
 ```
 
-Dữ liệu đi từ lớp điều phối **xuống** tiến trình ứng dụng. Nó khác hướng ứng dụng gọi **lên** Kubernetes API bằng client library, HTTP hoặc `kubectl` để xem các đối tượng trong cluster.
+Data flows **downward** from the orchestration layer to the application process. This contrasts with an application calling **upward** to the Kubernetes API via client libraries, HTTP, or `kubectl` to query cluster objects.
 
-### 2.2. Downward API không phải một Service API mới
+### 2.2. The Downward API Is Not a New Network Service
 
-Không cần tạo một Service tên “downward-api”, không cần cài một Deployment bổ sung và không cần mở cổng HTTP để dùng các trường hỗ trợ. Bạn khai báo trực tiếp trong **PodSpec**.
+You do not create a Service named "downward-api", install an extra Deployment, or open an HTTP port to use supported fields. You declare them directly inside the **PodSpec**.
 
-Người dùng thường tiếp cận Downward API qua hai dạng:
+Users typically consume the Downward API in two forms:
 
-| Dạng | Chỗ khai báo | Ứng dụng đọc bằng gì? | Tính chất chính |
+| Form | Where Declared | How App Reads It | Key Characteristics |
 |---|---|---|---|
-| **Environment variables** | `containers[].env[].valueFrom.fieldRef` hoặc `resourceFieldRef` | Biến môi trường của process | Giá trị được xác định khi container khởi chạy; không cập nhật động trong tiến trình đang chạy |
-| **Downward API volume** | `spec.volumes[].downwardAPI.items` và `containers[].volumeMounts` | Tệp trong filesystem container | Một số tệp phản ánh thay đổi metadata theo vòng đồng bộ kubelet; không phải cập nhật tức thời |
+| **Environment variables** | `containers[].env[].valueFrom.fieldRef` or `resourceFieldRef` | Process environment variables | Resolved when container starts; does not update dynamically in a running process |
+| **Downward API volume** | `spec.volumes[].downwardAPI.items` and `containers[].volumeMounts` | Files in container filesystem | Certain files reflect metadata changes on kubelet sync cycles; not instantaneous |
 
-Chọn dạng nào dựa trên cách ứng dụng tiêu thụ dữ liệu và yêu cầu cập nhật của dữ liệu đó, không dựa vào việc cách nào “hiện đại” hơn.
+Pick the form based on how the application consumes config and whether values change dynamically, not on which form looks "newer."
 
-## 3. Hai kiểu tham chiếu dữ liệu: fieldRef và resourceFieldRef
+## 3. Two Reference Types: fieldRef and resourceFieldRef
 
-### 3.1. fieldRef: đọc trường thuộc Pod
+### 3.1. fieldRef: Reading Pod Fields
 
-`fieldRef` chỉ đến một trường được hỗ trợ từ Pod object. Ví dụ:
+`fieldRef` points to a supported field on the Pod object. Example:
 
 ```yaml
 env:
@@ -116,28 +116,28 @@ env:
         fieldPath: spec.nodeName
 ```
 
-Khi container được tạo, Kubernetes điền giá trị tương ứng vào `POD_NAME`, `POD_NAMESPACE` và `NODE_NAME`. Các giá trị này là **chuỗi** trong môi trường process.
+When the container is created, Kubernetes populates `POD_NAME`, `POD_NAMESPACE`, and `NODE_NAME`. These values appear as **strings** in the process environment.
 
-Một số trường phổ biến có thể lấy bằng `fieldRef` trong **biến môi trường**:
+Common fields accessible via `fieldRef` in **environment variables**:
 
-| fieldPath | Ý nghĩa | Trường hợp sử dụng |
+| fieldPath | Meaning | Typical Use Case |
 |---|---|---|
-| `metadata.name` | Tên Pod | Log, correlation, hiển thị instance |
-| `metadata.namespace` | Namespace của Pod | Phân nhóm môi trường/quy trình |
-| `metadata.uid` | UID của Pod | Nhận diện một vòng đời Pod cụ thể |
-| `metadata.labels['app.kubernetes.io/name']` | Giá trị một label cụ thể | Nhận diện ứng dụng |
-| `metadata.annotations['example.com/revision']` | Giá trị một annotation cụ thể | Tham chiếu revision, thông tin không bí mật |
-| `spec.nodeName` | Node được gán cho Pod | Chẩn đoán phân bố workload |
-| `spec.serviceAccountName` | Tên ServiceAccount của Pod | Quan sát cấu hình danh tính Pod |
-| `status.hostIP` | Địa chỉ IP của Node theo trạng thái Pod | Trường hợp cần quan sát host IP |
-| `status.podIP` | Địa chỉ IP Pod được cấp | Log/chẩn đoán kết nối nội bộ |
-| `status.podIPs` | Danh sách địa chỉ IP Pod, khi được hỗ trợ | Môi trường có nhiều địa chỉ IP |
+| `metadata.name` | Pod name | Logging, correlation, instance display |
+| `metadata.namespace` | Pod namespace | Environment/workflow grouping |
+| `metadata.uid` | Pod UID | Identifying a specific Pod incarnation |
+| `metadata.labels['app.kubernetes.io/name']` | Value of a specific label | App identification |
+| `metadata.annotations['example.com/revision']` | Value of a specific annotation | Revision reference, non-secret metadata |
+| `spec.nodeName` | Node assigned to Pod | Workload placement diagnostics |
+| `spec.serviceAccountName` | Pod's ServiceAccount name | Inspecting Pod identity config |
+| `status.hostIP` | Node IP per Pod status | Observing host IP when needed |
+| `status.podIP` | Assigned Pod IP address | Internal connectivity logs/diagnostics |
+| `status.podIPs` | List of Pod IP addresses, where supported | Multi-IP / dual-stack environments |
 
-Danh sách này mô tả các trường thông dụng, không có nghĩa mọi trường từ `status` hay `spec` đều truy cập được. Các trường IP phụ thuộc quá trình gán mạng và phiên bản/cấu hình cluster. Nếu không có giá trị hợp lệ tại thời điểm xử lý, không được giả định kết quả luôn là một IP sẵn sàng.
+This list covers common fields, not every `status` or `spec` field. IP fields depend on network assignment timing and cluster version/config. Never assume an IP field is always populated and ready at an arbitrary moment.
 
-**Lưu ý cú pháp:** khi chọn một label hoặc annotation đơn lẻ, sử dụng dạng `metadata.labels['<key>']` hoặc `metadata.annotations['<key>']` trong `fieldPath`. Dấu ngoặc vuông và dấu nháy đơn là một phần của đường dẫn trường.
+**Syntax note:** when selecting an individual label or annotation, use `metadata.labels['<key>']` or `metadata.annotations['<key>']` in `fieldPath`. The square brackets and single quotes are part of the field path syntax.
 
-Ví dụ:
+Example:
 
 ```yaml
 env:
@@ -151,11 +151,11 @@ env:
         fieldPath: metadata.annotations['example.com/revision']
 ```
 
-Muốn đọc **toàn bộ** label và annotation dưới dạng tệp, bạn có thể sử dụng Downward API volume; không nên suy ra `fieldPath: metadata.labels` hợp lệ ở mọi ngữ cảnh.
+To read **all** labels and annotations as files, use a Downward API volume; do not assume `fieldPath: metadata.labels` is valid in every env context.
 
-### 3.2. resourceFieldRef: đọc tài nguyên của container
+### 3.2. resourceFieldRef: Reading Container Resources
 
-`resourceFieldRef` tham chiếu các giá trị **requests/limits** được khai báo cho container, chẳng hạn CPU và memory:
+`resourceFieldRef` references **declared requests/limits** for a container, such as CPU and memory:
 
 ```yaml
 resources:
@@ -178,52 +178,52 @@ env:
         divisor: 1Mi
 ```
 
-Với cấu hình trên, `CPU_REQUEST_MILLICORES` thường có chuỗi `"100"`, còn `MEMORY_LIMIT_MIB` có chuỗi `"256"`. Không nên hiểu các giá trị này là metric **CPU/RAM đang được sử dụng**.
+With this setup, `CPU_REQUEST_MILLICORES` typically resolves to `"100"`, and `MEMORY_LIMIT_MIB` to `"256"`. Do not mistake these values for **real-time CPU/RAM usage metrics**.
 
-Các loại resource thường dùng trong ví dụ:
+Common resource fields in examples:
 
-| Resource field | Mô tả | Ví dụ giá trị manifest |
+| Resource Field | Description | Example Manifest Value |
 |---|---|---|
-| `requests.cpu` | CPU được container yêu cầu phục vụ scheduling/quản trị tài nguyên | `100m` |
-| `limits.cpu` | Giới hạn CPU của container | `500m` |
+| `requests.cpu` | CPU requested by container for scheduling/resource management | `100m` |
+| `limits.cpu` | Container CPU limit | `500m` |
 | `requests.memory` | Memory request | `64Mi` |
 | `limits.memory` | Memory limit | `256Mi` |
-| `requests.ephemeral-storage` | Yêu cầu ephemeral storage, khi được cấu hình/hỗ trợ | `128Mi` |
-| `limits.ephemeral-storage` | Giới hạn ephemeral storage, khi được cấu hình/hỗ trợ | `1Gi` |
+| `requests.ephemeral-storage` | Ephemeral storage request, where configured/supported | `128Mi` |
+| `limits.ephemeral-storage` | Ephemeral storage limit, where configured/supported | `1Gi` |
 
-Kubernetes có thể hỗ trợ những resource khác như huge pages tùy ngữ cảnh và phiên bản; khi dùng trường ít phổ biến, cần kiểm tra schema/API hỗ trợ tại cluster đích. Trong bài lab, ta dùng các trường CPU/memory rõ ràng để dễ kiểm chứng.
+Kubernetes may support additional resources like huge pages depending on context and version; verify schema/API support on the target cluster for less common fields. In the lab, we use clear CPU/memory fields for easy verification.
 
-### 3.3. divisor là gì?
+### 3.3. What Is `divisor`?
 
-`divisor` xác định **đơn vị biểu diễn** giá trị tài nguyên đưa vào biến/tệp:
+`divisor` sets the **unit of representation** for resource values passed into the variable/file:
 
-| Cấu hình | Giá trị gốc | divisor | Giá trị chuỗi dự kiến |
+| Setting | Original Value | divisor | Expected String Value |
 |---|---:|---:|---:|
 | `requests.cpu` | `100m` | `1m` | `"100"` |
 | `limits.cpu` | `500m` | `1m` | `"500"` |
 | `requests.memory` | `64Mi` | `1Mi` | `"64"` |
 | `limits.memory` | `256Mi` | `1Mi` | `"256"` |
 
-CPU có thể được diễn đạt theo core hoặc millicore; memory thường dùng byte, Ki, Mi, Gi. Hãy **đặt tên biến chứa đơn vị** (ví dụ `CPU_LIMIT_MILLICORES`, `MEMORY_LIMIT_MIB`) để tránh ứng dụng hiểu sai.
+CPU can be expressed in cores or millicores; memory typically uses bytes, Ki, Mi, or Gi. Always **include the unit in variable names** (e.g., `CPU_LIMIT_MILLICORES`, `MEMORY_LIMIT_MIB`) so applications do not misinterpret numbers.
 
-Kết quả thực tế có quy tắc chuyển đổi và làm tròn theo Kubernetes; nếu dùng divisor không chia hết hay tài nguyên quá nhỏ, tránh viết logic phụ thuộc vào số thập phân mà bạn tự giả định. Khi cần điều khiển độ song song hoặc cache, ứng dụng nên parse chuỗi và có giá trị fallback hợp lý.
+Actual values follow Kubernetes conversion and rounding rules; if using an indivisible divisor or tiny values, avoid logic assuming unrounded decimals. When tuning concurrency or caches, parse strings defensively with sensible fallbacks.
 
-### 3.4. Vì sao không nên dựa vào request/limit mặc định?
+### 3.4. Why Should You Not Rely on Defaulted Requests/Limits?
 
-Namespace có thể áp dụng `LimitRange` để mặc định request/limit; PodSpec có thể được admission biến đổi trước khi Pod chạy. Một số trường hợp không khai báo limit nhưng truy xuất bằng Downward API có thể đưa ra giá trị mặc định từ tài nguyên khả dụng của Node thay vì “không giới hạn”.
+A namespace may apply a `LimitRange` to default requests/limits, or admission controllers may mutate the PodSpec before launch. Sometimes omitting a limit yet reading it via the Downward API yields a default derived from Node allocatable capacity rather than "unlimited."
 
-Vì thế, nếu logic ứng dụng cần một con số tài nguyên, hãy **khai báo requests/limits chủ đích**, kiểm tra Pod thực sau admission và không dùng Downward API làm cách duy nhất đánh giá khả năng sử dụng CPU/RAM. Việc một con số có thể đọc được không bảo đảm Node không gặp áp lực hoặc ứng dụng có quyền sử dụng tương đương ở mọi thời điểm.
+Therefore, if application logic depends on a resource number, **explicitly declare requests/limits**, inspect the real post-admission Pod, and never treat the Downward API as the sole way to gauge available CPU/RAM. Reading a number does not guarantee the Node is free of pressure or that the app has full claim to that capacity at every instant.
 
-## 4. Cách 1 — Truyền Downward API qua biến môi trường
+## 4. Method 1 — Passing Downward API Data via Environment Variables
 
-Giả sử một worker cần đưa các trường sau vào log:
+Suppose a worker wants to include these fields in logs:
 
 ```text
 pod=orders-api-... namespace=orders-staging
 node=worker-a version=2.4.1 cpu_request_m=100
 ```
 
-Ta có thể định nghĩa trong phần `spec.containers[].env`:
+Declare under `spec.containers[].env`:
 
 ```yaml
 env:
@@ -258,9 +258,9 @@ env:
         divisor: 1m
 ```
 
-### 4.1. Ứng dụng dùng thế nào?
+### 4.1. How Does the Application Consume Them?
 
-Tại container Linux, biến môi trường có thể được đọc trong shell:
+Inside a Linux container, environment variables can be read in shell:
 
 ```sh
 printf 'pod=%s namespace=%s uid=%s\n' \
@@ -270,7 +270,7 @@ printf 'node=%s ip=%s appVersion=%s\n' \
 printf 'cpuRequestMillicores=%s\n' "$CPU_REQUEST_MILLICORES"
 ```
 
-Trong Java:
+In Java:
 
 ```java
 String podName = System.getenv("POD_NAME");
@@ -278,43 +278,43 @@ String namespace = System.getenv("POD_NAMESPACE");
 String appVersion = System.getenv("APP_VERSION");
 String cpuRequest = System.getenv("CPU_REQUEST_MILLICORES");
 
-// Không giả định giá trị luôn tồn tại hoặc hợp lệ.
-int cpuRequestMillicores = 100; // Fallback có chủ đích
+// Do not assume values are always present or valid.
+int cpuRequestMillicores = 100; // Intentional fallback
 if (cpuRequest != null && !cpuRequest.isBlank()) {
     try {
         cpuRequestMillicores = Integer.parseInt(cpuRequest);
     } catch (NumberFormatException ignored) {
-        // Ghi log cảnh báo phù hợp và tiếp tục với fallback.
+        // Log an appropriate warning and proceed with fallback.
     }
 }
 ```
 
-Mã chỉ minh họa cách truy xuất cấu hình; trong ứng dụng thực nên đưa các biến vào đối tượng cấu hình có validation, không in thông tin nhạy cảm ra log.
+The snippet illustrates reading configuration; in production apps, bind values into validated configuration objects and never log sensitive data.
 
-### 4.2. Dễ tích hợp nhưng không thay đổi khi process đang chạy
+### 4.2. Easy to Integrate, Yet Static While the Process Runs
 
-Khi label `app.kubernetes.io/version` của Pod thay đổi từ `1.0.0` sang `1.0.1`, biến `APP_VERSION` **trong container đang chạy không được Kubernetes cập nhật tức thời**. Process giữ snapshot môi trường lúc khởi động.
+When a Pod's `app.kubernetes.io/version` label changes from `1.0.0` to `1.0.1`, `APP_VERSION` **inside the running container is not updated immediately** by Kubernetes. The process keeps its startup environment snapshot.
 
-Nếu container được tạo lại/restart, kubelet có thể xây dựng lại môi trường dựa trên thông tin hiện hành; nhưng **không nên thiết kế hệ thống mong chờ phải restart chỉ để đọc một label thay đổi liên tục**. Khi cần phản ánh metadata mới trong ứng dụng đang chạy, xem Downward API volume và chiến lược đọc lại tệp.
+If the container restarts, kubelet may rebuild the environment from current metadata; however, **never design a system expecting restarts just to pick up a changing label**. When a running application needs to observe updated metadata, use a Downward API volume and file-reload logic.
 
-### 4.3. Không phải mọi trường thuộc Pod đều được hỗ trợ
+### 4.3. Not Every Pod Field Is Supported
 
-Đây không phải bộ máy truy vấn JSONPath tự do. Ví dụ, bạn không thể mặc định đặt:
+This is not an arbitrary JSONPath query engine. For example, you cannot assume these work:
 
 ```yaml
-# KHÔNG dùng các fieldPath tùy ý như ví dụ này:
+# Do NOT use arbitrary fieldPaths like these:
 fieldPath: status.phase
-# Hoặc:
+# Or:
 fieldPath: spec.containers[0].image
 ```
 
-Các đường dẫn trên không phải tập trường Downward API thông dụng được bảo đảm hỗ trợ. Nếu muốn quan sát trạng thái Pod, hình ảnh container đang chạy hoặc tài nguyên của **Pod khác**, hãy sử dụng Kubernetes API, giám sát hoặc cơ chế cấu hình phù hợp, với quyền hạn tương ứng.
+Those paths are not in the standard guaranteed Downward API field set. If you need to observe Pod phases, running container images, or resources of **other Pods**, use the Kubernetes API, monitoring tools, or suitable configuration mechanisms with proper authorization.
 
-## 5. Cách 2 — Truyền Downward API qua tệp trong volume
+## 5. Method 2 — Passing Downward API Data via Volume Files
 
-Ứng dụng có thể đọc một hoặc nhiều tệp tại đường dẫn mount, ví dụ `/etc/podinfo/name`, `/etc/podinfo/labels` hoặc `/etc/podinfo/memory-limit-mib`.
+Applications can read one or more files at a mount path, e.g., `/etc/podinfo/name`, `/etc/podinfo/labels`, or `/etc/podinfo/memory-limit-mib`.
 
-Một cấu hình đơn giản:
+A simple configuration:
 
 ```yaml
 spec:
@@ -341,11 +341,11 @@ spec:
               fieldPath: metadata.annotations
 ```
 
-Đoạn trên chỉ là phần `spec` của Pod minh họa, không phải manifest hoàn chỉnh. Các mục `path` xác định tên tệp **bên trong volume**, không phải đường dẫn tùy ý tới filesystem Node.
+This snippet shows only an illustrative Pod `spec`, not a full manifest. `path` entries specify filenames **inside the volume**, not arbitrary paths on the Node filesystem.
 
-### 5.1. Dữ liệu label và annotation được biểu diễn ra sao?
+### 5.1. How Are Labels and Annotations Formatted?
 
-Tệp `labels` thường trình bày các cặp label theo kiểu từng dòng, chẳng hạn:
+The `labels` file typically presents label pairs line by line, such as:
 
 ```text
 app.kubernetes.io/name="metadata-reader"
@@ -353,40 +353,40 @@ app.kubernetes.io/version="1.0.0"
 example.com/environment="lab"
 ```
 
-Đây là **ví dụ dạng nội dung**, không phải YAML hoặc JSON. Thứ tự dòng/label không nên được coi là hợp đồng API ổn định. Nếu ứng dụng đọc, cần parse theo định dạng thực tế và tránh dựa vào dòng số 1, dòng số 2.
+This is an **example content format**, not YAML or JSON. Line/label ordering should not be treated as a stable API contract. Applications reading it should parse according to the actual format rather than hard-coding line numbers.
 
-Tệp `annotations` tương tự chứa thông tin annotation. Tránh đưa bí mật vào annotation và giả định chúng được che giấu: ứng dụng có quyền đọc mount sẽ thấy nội dung.
+The `annotations` file similarly contains annotation entries. Never place secrets inside annotations assuming they are hidden: any container allowed to mount the volume sees them.
 
-### 5.2. Tệp metadata có thể được cập nhật
+### 5.2. Metadata Files Can Be Updated
 
-Khác với biến môi trường, nội dung tệp của Downward API volume cho những trường như **labels/annotations** có thể được kubelet làm mới sau khi metadata Pod thay đổi. Việc cập nhật **không đồng bộ, không tức thời**; ứng dụng cần đọc lại tệp hoặc theo dõi thay đổi theo cách phù hợp.
+Unlike environment variables, file contents in a Downward API volume for fields like **labels/annotations** can be refreshed by kubelet after Pod metadata changes. Updates are **asynchronous and not instantaneous**; applications must re-read files or watch for changes appropriately.
 
-Ví dụ:
+Example:
 
 ```text
 T0: label app.kubernetes.io/version = 1.0.0
-    -> /etc/podinfo/labels phản ánh 1.0.0
+    -> /etc/podinfo/labels reflects 1.0.0
 
-T1: API server nhận thay đổi label thành 1.0.1
+T1: API server accepts label change to 1.0.1
 
-T2: kubelet quan sát và đồng bộ lại volume
-    -> /etc/podinfo/labels phản ánh 1.0.1
+T2: kubelet observes and resyncs volume
+    -> /etc/podinfo/labels reflects 1.0.1
 
-Trong container còn đang chạy:
-    Biến môi trường APP_VERSION có thể vẫn là 1.0.0
+Inside the still-running container:
+    Environment variable APP_VERSION may still be 1.0.0
 ```
 
-Không có SLA “phải cập nhật đúng sau một giây” mặc định; độ trễ phụ thuộc vòng đồng bộ/cơ chế theo dõi của kubelet và điều kiện Node.
+There is no default "must update in exactly one second" SLA; latency depends on kubelet's sync/watch loop and Node conditions.
 
-### 5.3. Bẫy subPath: không nhận cập nhật Downward API volume
+### 5.3. `subPath` Trap: Blocks Downward API Volume Updates
 
-Nếu mount **một tệp** từ Downward API volume bằng `subPath`, container thường **không nhận các cập nhật tệp** mà kubelet công bố sau này. Vì vậy, với dữ liệu bạn muốn đọc lại khi label/annotation đổi, nên mount **thư mục volume** như `/etc/podinfo` thay vì dùng `subPath` tới một file.
+If you mount **a single file** from a Downward API volume using `subPath`, the container typically **will not receive subsequent file updates** published by kubelet. Therefore, for data you want to re-read when labels/annotations change, mount the **volume directory** such as `/etc/podinfo` instead of using `subPath` on a single file.
 
-Thêm một lưu ý triển khai: Kubernetes có thể làm mới nội dung volume bằng cách thay đổi liên kết/tệp được quản lý. Nếu ứng dụng mở file descriptor một lần rồi giữ mãi, nó có thể tiếp tục đọc dữ liệu cũ; cách đơn giản là **mở lại đường dẫn tệp mỗi lần đọc**.
+One more implementation detail: Kubernetes may refresh volume contents by swapping symlinks/managed files. If an application opens a file descriptor once and holds it open forever, it may keep reading stale data; the simple fix is **re-opening the file path on each read**.
 
-### 5.4. resourceFieldRef trong volume cần xác định container nào
+### 5.4. `resourceFieldRef` in a Volume Must Specify Which Container
 
-Pod có thể có nhiều container với requests/limits khác nhau. Khi khai báo `resourceFieldRef` trong item của downwardAPI volume, bạn phải xác định **containerName** để kubelet biết cần lấy tài nguyên của container nào:
+A Pod can have multiple containers with different requests/limits. When declaring `resourceFieldRef` inside a `downwardAPI` volume item, you must specify **`containerName`** so kubelet knows which container's resources to read:
 
 ```yaml
 volumes:
@@ -405,70 +405,70 @@ volumes:
             divisor: 1Mi
 ```
 
-Ngược lại, khi đặt `resourceFieldRef` trong `env` của **một container**, kubelet có thể suy ra chính container chứa biến đó nếu không chỉ định `containerName`. Luôn kiểm tra tên thực tế trong `spec.containers[].name`; tên sai có thể khiến Pod bị từ chối hoặc không thiết lập môi trường đúng.
+Conversely, when placing `resourceFieldRef` inside `env` of **a specific container**, kubelet infers that container if `containerName` is omitted. Always double-check actual names in `spec.containers[].name`; a wrong name can cause Pod rejection or incorrect environment setup.
 
-Về bản chất, Downward API đưa **resource specification** vào ứng dụng. Nếu cluster hỗ trợ in-place Pod resize, hành vi cập nhật giá trị tài nguyên sau resize cần được kiểm tra theo tính năng/phiên bản và cơ chế env/volume; đừng coi mọi giá trị đã tiêm vào process đều tự thay đổi.
+Fundamentally, the Downward API exposes the **resource specification** to the app. If a cluster supports in-place Pod resize, whether injected resource values update after a resize depends on the feature/version and env/volume mechanics; do not assume every value injected into a process automatically changes live.
 
-## 6. So sánh hai phương thức trong những tình huống thực tế
+## 6. Comparing Both Methods in Practical Scenarios
 
-| Câu hỏi | Environment variables | Downward API volume |
+| Question | Environment Variables | Downward API Volume |
 |---|---|---|
-| Có cần sửa code để gọi API server? | Không | Không |
-| Cần khai báo ở đâu? | `containers[].env[]` | `volumes[].downwardAPI.items[]` và `volumeMounts[]` |
-| Đọc trong shell/Java | `$POD_NAME`, `System.getenv` | Đọc tệp tại mount path |
-| Truy cập một label cụ thể | `fieldRef` với `metadata.labels['key']` | Thường xuất toàn bộ `metadata.labels` vào tệp |
-| Truy cập resource của container | `resourceFieldRef` trong container | `resourceFieldRef` kèm `containerName` |
-| Phản ánh label/annotation được sửa khi container còn chạy | **Không**, env là snapshot tại lúc khởi chạy | **Có thể**, kubelet cập nhật tệp theo chu kỳ/cơ chế đồng bộ |
-| Rủi ro ứng dụng giữ giá trị cũ | Tiến trình không tự thay đổi env | Có nếu dùng `subPath` hoặc không mở lại tệp |
-| Có phải cơ chế lưu bí mật? | Không | Không |
-| Có tự nhận quyền Kubernetes API? | Không | Không |
+| Need code changes to call API server? | No | No |
+| Where declared? | `containers[].env[]` | `volumes[].downwardAPI.items[]` and `volumeMounts[]` |
+| How read in shell/Java? | `$POD_NAME`, `System.getenv` | Read files at mount path |
+| Accessing one specific label | `fieldRef` with `metadata.labels['key']` | Usually exports all `metadata.labels` into a file |
+| Accessing container resources | `resourceFieldRef` inside container | `resourceFieldRef` with `containerName` |
+| Reflects label/annotation edits while running? | **No**, env is a startup snapshot | **Yes**, kubelet updates files on sync cycles |
+| Risk of app holding stale values | Processes do not auto-refresh env | Yes if using `subPath` or not re-opening files |
+| Is it a secret storage mechanism? | No | No |
+| Does it grant Kubernetes API permissions? | No | No |
 
-**Gợi ý lựa chọn:** Pod name, namespace hoặc Node name thường phù hợp với biến môi trường vì ít thay đổi trong vòng đời Pod. Label/annotation cần quan sát thay đổi khi container còn chạy phù hợp hơn với volume. Với logic sử dụng CPU/memory, cần phân biệt thông số request/limit với mức sử dụng thực tế.
+**Selection guideline:** Pod name, namespace, or Node name usually fit environment variables because they rarely change within a Pod's lifetime. Labels/annotations that must be observed dynamically while the container runs fit volumes better. For CPU/memory logic, distinguish specified requests/limits from real-time usage.
 
-## 7. Bài thực hành hoàn chỉnh: Pod tự đọc metadata và tài nguyên
+## 7. Complete Hands-On Lab: A Pod Reading Its Own Metadata and Resources
 
-Ta sẽ tạo một Pod độc lập tên `metadata-reader` trong Namespace `downward-demo`. Container BusyBox duy trì tiến trình để dễ `kubectl exec`. Các trường sẽ được truyền bằng **cả hai cách** để so sánh sau khi sửa metadata.
+We will create a standalone Pod `metadata-reader` in Namespace `downward-demo`. A BusyBox container stays running for easy `kubectl exec`. Fields are exposed via **both methods** to compare after modifying metadata.
 
-### 7.1. Điều kiện và an toàn trước khi chạy
+### 7.1. Prerequisites and Safety Before Running
 
-Chỉ dùng một **cluster lab** bạn sở hữu, ví dụ kind; cần:
+Use only a **lab cluster** you own, such as kind; you need:
 
-- `kubectl`, `kind` và một container engine phù hợp nếu muốn tạo cluster local.
-- Quyền tạo Namespace và Pod trong cluster lab.
-- Node có đủ CPU/RAM cho Pod nhỏ và registry có image `busybox:1.36`.
-- Xác nhận Kubernetes context trước khi tạo/xóa đối tượng.
+- `kubectl`, `kind`, and a suitable container engine if creating a local cluster.
+- Permissions to create Namespaces and Pods in the lab cluster.
+- Nodes with enough CPU/RAM for a small Pod and registry access to `busybox:1.36`.
+- Verified Kubernetes context before creating/deleting objects.
 
-Ví dụ dùng cluster kind tên `downward-lab`, tương ứng context thường là `kind-downward-lab`. Nếu đã có lab riêng, đổi **toàn bộ** tên context trong lệnh cho phù hợp; không chạy vào cluster production.
+Examples assume a kind cluster named `downward-lab`, whose context is typically `kind-downward-lab`. If using your own lab, update **every** context flag in commands accordingly; never run on a production cluster.
 
 ```bash
 kubectl version --client
 kind version
 kind get clusters
 
-# Chỉ tạo nếu chưa có cluster tên downward-lab do người khác sử dụng
+# Create only if no cluster named downward-lab is already used by others
 kind create cluster --name downward-lab
 
 kubectl --context kind-downward-lab cluster-info
 kubectl --context kind-downward-lab get nodes -o wide
 ```
 
-Kiểm tra namespace dự kiến:
+Check the planned namespace:
 
 ```bash
 kubectl --context kind-downward-lab get namespace downward-demo
 ```
 
-Nếu báo NotFound và cluster thực sự là lab của bạn, tạo:
+If it returns NotFound and this is genuinely your lab cluster, create it:
 
 ```bash
 kubectl --context kind-downward-lab create namespace downward-demo
 ```
 
-Nếu namespace đã tồn tại và có tài nguyên không thuộc bạn, hãy chọn một tên riêng khác và thay lại manifest/lệnh; không ghi đè để “chạy được bài”.
+If the namespace already exists and holds resources not owned by you, pick a distinct personal name and update the manifest/commands consistently; never overwrite just to "make the exercise run."
 
 ### 7.2. Manifest `pod-downward.yaml`
 
-Lưu toàn bộ nội dung sau:
+Save the entire contents below:
 
 ```yaml
 apiVersion: v1
@@ -484,7 +484,7 @@ metadata:
   annotations:
     example.com/revision: release-001
 spec:
-  # Pod không cần gọi Kubernetes API để dùng Downward API.
+  # Pod does not need to call the Kubernetes API to use Downward API.
   automountServiceAccountToken: false
   restartPolicy: Always
   containers:
@@ -593,42 +593,42 @@ spec:
               divisor: 1Mi
 ```
 
-### 7.3. Giải thích các lựa chọn trong manifest
+### 7.3. Explaining Choices in the Manifest
 
-| Đoạn khai báo | Ý nghĩa |
+| Declaration | Meaning |
 |---|---|
-| `metadata.labels` | Đặt thông tin ứng dụng, phiên bản, môi trường và nhóm sở hữu |
-| `metadata.annotations` | Ghi revision không bí mật |
-| `automountServiceAccountToken: false` | Không tự mount token ServiceAccount vào Pod; chứng minh việc đọc Downward API không đòi token truy cập API |
-| `fieldRef.metadata.*` | Tiêm metadata của Pod vào biến môi trường |
-| `fieldRef.spec.nodeName/status.podIP` | Tiêm thông tin gán Node/địa chỉ Pod theo những trường được hỗ trợ |
-| `resourceFieldRef` trong `env` | Đọc requests/limits của **container app** |
-| `downwardAPI.items[].fieldRef` | Ghi các trường Pod hỗ trợ thành tệp |
-| `downwardAPI.items[].resourceFieldRef.containerName: app` | Chỉ rõ container có resource cần đưa ra tệp |
-| `volumeMounts.readOnly: true` | Ứng dụng chỉ đọc tệp Downward API được kubelet quản lý |
+| `metadata.labels` | Sets app name, version, environment, and owning team |
+| `metadata.annotations` | Records non-secret revision |
+| `automountServiceAccountToken: false` | Disables auto-mounting ServiceAccount token; proves reading Downward API needs no API token |
+| `fieldRef.metadata.*` | Injects Pod metadata into environment variables |
+| `fieldRef.spec.nodeName/status.podIP` | Injects Node placement / Pod IP via supported fields |
+| `resourceFieldRef` in `env` | Reads requests/limits of **container `app`** |
+| `downwardAPI.items[].fieldRef` | Writes supported Pod fields as files |
+| `downwardAPI.items[].resourceFieldRef.containerName: app` | Identifies which container's resources to export to files |
+| `volumeMounts.readOnly: true` | App only reads Downward API files managed by kubelet |
 
-Hai chi tiết cần nhớ:
+Two details to remember:
 
-1. `SERVICE_ACCOUNT_NAME` có thể cho biết tên ServiceAccount, **không cấp token hay quyền API**. Trên Pod này ta còn tắt automount token để minh họa ranh giới.
-2. `example.com` chỉ là prefix của ví dụ. Khi triển khai trong doanh nghiệp, dùng prefix/nhãn theo chuẩn metadata của nhóm. Không đặt dữ liệu nhạy cảm vào labels/annotations.
+1. `SERVICE_ACCOUNT_NAME` exposes the ServiceAccount name **without granting tokens or API permissions**. Here we even turned off token automounting to illustrate the boundary.
+2. `example.com` is purely an example prefix. In enterprise deployments, follow your team's metadata prefix/labeling standards. Never place sensitive data into labels/annotations.
 
-### 7.4. Kiểm tra server-side trước khi áp dụng
+### 7.4. Server-Side Validation Before Applying
 
-Namespace đã tồn tại; hãy xem trước:
+The namespace already exists; preview first:
 
 ```bash
-# Kiểm tra và xem object do server xử lý, chưa lưu Pod
+# Validate and inspect server-processed object without saving the Pod
 kubectl --context kind-downward-lab -n downward-demo \
   apply --dry-run=server -f pod-downward.yaml -o yaml
 
-# Xem sự khác biệt với đối tượng hiện hành
+# View diff against existing objects
 kubectl --context kind-downward-lab -n downward-demo \
   diff -f pod-downward.yaml
 ```
 
-`kubectl diff` thường trả exit code 1 khi có thay đổi và lớn hơn 1 khi gặp lỗi. Nếu dry-run báo `Invalid`, `Forbidden`, sai fieldPath hoặc resource không hỗ trợ, **dừng lại** và sửa trước khi apply. Không dùng `--validate=false` để lách lỗi học thuật.
+`kubectl diff` normally exits 1 when changes exist and >1 on errors. If dry-run reports `Invalid`, `Forbidden`, invalid `fieldPath`, or unsupported resources, **stop** and fix before applying. Never pass `--validate=false` to bypass real schema errors.
 
-Áp dụng:
+Apply:
 
 ```bash
 kubectl --context kind-downward-lab -n downward-demo \
@@ -644,9 +644,9 @@ kubectl --context kind-downward-lab -n downward-demo \
   describe pod metadata-reader
 ```
 
-Nếu Pod `Pending` hoặc `ImagePullBackOff`, kiểm tra Events, scheduling và registry; đó là lỗi chạy workload, không đủ căn cứ nói Downward API hỏng.
+If the Pod stays `Pending` or `ImagePullBackOff`, check Events, scheduling, and registry; those are workload startup errors, not grounds to claim the Downward API is broken.
 
-### 7.5. Đọc biến môi trường
+### 7.5. Inspect Environment Variables
 
 ```bash
 kubectl --context kind-downward-lab -n downward-demo \
@@ -661,18 +661,18 @@ kubectl --context kind-downward-lab -n downward-demo \
    "$CPU_REQUEST_MILLICORES" "$CPU_LIMIT_MILLICORES" "$MEMORY_REQUEST_MIB" "$MEMORY_LIMIT_MIB"'
 ```
 
-Kết quả dự kiến khi cluster chạy bình thường:
+Expected output on a healthy cluster:
 
 ```text
-pod=metadata-reader namespace=downward-demo uid=<UID-duoc-cap>
-node=<ten-Node> podIP=<dia-chi-IP> serviceAccount=default
+pod=metadata-reader namespace=downward-demo uid=<assigned-UID>
+node=<Node-name> podIP=<IP-address> serviceAccount=default
 version=1.0.0 revision=release-001
 cpuReqM=100 cpuLimitM=500 memReqMiB=32 memLimitMiB=128
 ```
 
-Tên Node, UID và IP phụ thuộc cluster; không cần chúng giống ví dụ. CPU/memory dùng các số đã khai báo cùng divisor; đây **không phải số đo CPU/RAM ứng dụng đang tiêu thụ**.
+Node name, UID, and IP depend on your cluster; they do not need to match literally. CPU/memory values reflect declared specs with divisors; they are **not measurements of current CPU/RAM consumption**.
 
-### 7.6. Đọc các tệp Downward API volume
+### 7.6. Inspect Downward API Volume Files
 
 ```bash
 kubectl --context kind-downward-lab -n downward-demo \
@@ -687,11 +687,11 @@ kubectl --context kind-downward-lab -n downward-demo \
    cat /etc/podinfo/memory-request-mib; echo'
 ```
 
-Bạn sẽ thấy tên Pod/namespace, danh sách label và annotation dưới dạng tệp, cùng giá trị tài nguyên. Đừng kỳ vọng tệp `labels` chỉ chứa bốn nhãn bạn gắn: các hệ thống/công cụ điều khiển có thể bổ sung metadata được phép khác theo cấu hình cluster.
+You will see Pod/namespace names, label and annotation lists as files, and resource values. Do not expect `labels` to contain only the four labels you added: controllers or cluster components may attach additional permitted metadata per cluster config.
 
-### 7.7. Thay đổi label/annotation và so sánh hai cách đọc
+### 7.7. Modify Labels/Annotations and Compare Both Methods
 
-**Đây là bước thay đổi metadata trên chính Pod lab độc lập**, không tác động Pod production. Chỉ chạy khi bạn sở hữu Pod `metadata-reader`:
+**This step mutates metadata directly on the standalone lab Pod**, never on production Pods. Run only if you own `metadata-reader`:
 
 ```bash
 kubectl --context kind-downward-lab -n downward-demo \
@@ -704,7 +704,7 @@ kubectl --context kind-downward-lab -n downward-demo \
   get pod metadata-reader --show-labels
 ```
 
-Đối chiếu:
+Compare:
 
 ```bash
 kubectl --context kind-downward-lab -n downward-demo \
@@ -714,34 +714,34 @@ kubectl --context kind-downward-lab -n downward-demo \
    echo "--- annotations file ---"; cat /etc/podinfo/annotations'
 ```
 
-**Dự kiến:** biến môi trường trong tiến trình vẫn có giá trị ban đầu (`1.0.0` và `release-001`). Các tệp `labels` và `annotations` **sẽ phản ánh** giá trị mới sau khi kubelet đồng bộ; không bảo đảm chúng đổi ngay lập tức sau câu lệnh `label`/`annotate`.
+**Expectation:** environment variables inside the process keep their initial values (`1.0.0` and `release-001`). The `labels` and `annotations` files **will reflect** the new values after kubelet syncs; they are not guaranteed to change instantaneously right after `label`/`annotate`.
 
-Nếu vừa sửa xong mà tệp còn giá trị cũ, hãy đọc lại sau một khoảng thời gian hoặc kiểm tra tình trạng kubelet/Node; đừng kết luận hỏng ngay sau một lần đọc. Với lab này, chúng ta mount cả thư mục `/etc/podinfo`, **không dùng subPath**, để tránh chặn cập nhật.
+If files still show old values immediately after editing, wait briefly and re-read or check kubelet/Node health rather than concluding it failed after one read. In this lab, we mounted the entire `/etc/podinfo` directory, **not `subPath`**, to avoid blocking updates.
 
-### 7.8. Dọn dẹp an toàn
+### 7.8. Safe Cleanup
 
-Chỉ xóa Namespace và cluster kind khi chắc chắn chúng được tạo riêng cho bài học:
+Delete the Namespace and kind cluster only when certain they were created solely for this lesson:
 
 ```bash
 kubectl --context kind-downward-lab cluster-info
 kubectl --context kind-downward-lab -n downward-demo get pods
 
-# Xóa đúng Pod thí nghiệm
+# Delete only the test Pod
 kubectl --context kind-downward-lab -n downward-demo \
   delete pod metadata-reader
 
-# Chỉ xóa namespace nếu nó chứa tài nguyên thí nghiệm của bạn
+# Delete the namespace only if it holds only your test resources
 kubectl --context kind-downward-lab delete namespace downward-demo
 
-# Chỉ xóa cluster khi không còn workload/dữ liệu cần giữ
+# Delete the cluster only if no workloads/data need to be kept
 kind delete cluster --name downward-lab
 ```
 
-`kind delete cluster` xóa **toàn bộ** cluster local tương ứng, không chỉ Pod trong lab. Không áp dụng lệnh này vào cluster dùng chung và không xóa Namespace có tài nguyên của nhóm khác.
+`kind delete cluster` removes the **entire** corresponding local cluster, not just the lab Pod. Never run it on shared clusters or delete Namespaces containing other teams' resources.
 
-## 8. Dùng Downward API trong Deployment và nhiều container
+## 8. Using the Downward API in Deployments and Multi-Container Pods
 
-Lab sử dụng một Pod độc lập để dễ quan sát. Trong hệ thống thật, workload thường được quản lý bởi Deployment, StatefulSet, DaemonSet hoặc Job. Khi đó, Downward API phải được khai báo ở **Pod template**:
+The lab used a standalone Pod for clarity. In real systems, workloads are normally managed by Deployments, StatefulSets, DaemonSets, or Jobs. In those cases, declare Downward API in the **Pod template**:
 
 ```yaml
 apiVersion: apps/v1
@@ -785,21 +785,21 @@ spec:
               memory: 256Mi
 ```
 
-Image `example.invalid` chỉ là placeholder, không chạy được. Trong Deployment, hai Pod cùng template có **version label giống nhau** nhưng tên/UID khác nhau; Downward API cho phép mỗi container nhận metadata của đúng Pod chứa nó.
+Image `example.invalid` is purely a placeholder and cannot be pulled. In a Deployment, two Pods sharing a template have the **same version label** yet distinct names/UIDs; the Downward API lets each container receive the metadata of its own Pod.
 
-### 8.1. Khi scale Deployment
+### 8.1. When Scaling a Deployment
 
-Nếu tăng `replicas` từ 2 lên 4, controller tạo Pod mới, scheduler gán Node, kubelet tại Node của từng Pod thực hiện injection. Không cần build lại image cho mỗi Pod. Ngược lại, **các Pod đang chạy không tự đổi tên hoặc UID** khi số replica tăng.
+Increasing `replicas` from 2 to 4 causes the controller to create new Pods, the scheduler to assign Nodes, and kubelet on each Pod's Node to inject values. You never rebuild images per Pod. Conversely, **already-running Pods do not change their names or UIDs** when replica count rises.
 
-### 8.2. Khi rollout phiên bản mới
+### 8.2. When Rolling Out a New Version
 
-Nếu cập nhật `template.metadata.labels.app.kubernetes.io/version` từ `2.4.1` lên `2.4.2` cùng image mới, Deployment có thể tạo ReplicaSet/Pod mới. Pod mới nhận VERSION mới lúc khởi chạy; Pod cũ vẫn giữ môi trường cũ cho đến khi được thay thế theo chiến lược rollout.
+Updating `template.metadata.labels.app.kubernetes.io/version` from `2.4.1` to `2.4.2` alongside a new image causes the Deployment to create a new ReplicaSet/Pods. New Pods receive the new VERSION at startup; old Pods retain old environments until replaced according to the rollout strategy.
 
-Không thay version label của một Pod cũ chỉ để làm dashboard trông giống bản mới; version label không chứng minh binary/image thật đã đổi. Kiểm tra image digest, Pod template, rollout status và metric ứng dụng.
+Never edit the version label on an old Pod just to make dashboards look updated; a version label does not prove the underlying binary/image changed. Verify image digests, Pod templates, rollout status, and application metrics.
 
-### 8.3. Pod có hai container
+### 8.3. Multi-Container Pods
 
-Pod có thể có container ứng dụng và sidecar:
+A Pod may contain both an app container and a sidecar:
 
 ```text
 Pod orders-api-xxxx
@@ -811,7 +811,7 @@ Pod orders-api-xxxx
         limits.memory = 128Mi
 ```
 
-Nếu trong phần `env` của `api` đặt:
+If inside `api`'s `env` you write:
 
 ```yaml
 valueFrom:
@@ -820,38 +820,38 @@ valueFrom:
     divisor: 1m
 ```
 
-thì mặc định tham chiếu container **api**, không phải tổng requests CPU của cả Pod. Khi cần resource của `sidecar` trong downwardAPI volume, dùng `containerName: sidecar`. Không nên dùng các giá trị của một container để suy ra quota/tài nguyên của cả Pod.
+by default it references container **`api`**, not the combined CPU requests of the whole Pod. To read `sidecar`'s resources inside a `downwardAPI` volume, specify `containerName: sidecar`. Do not infer Pod-wide quotas/resources from a single container's values.
 
-## 9. Downward API khác ConfigMap, Secret và Kubernetes API ra sao?
+## 9. How Does the Downward API Differ From ConfigMap, Secret, and Kubernetes API?
 
-Ba cơ chế thường bị nhầm vì đều có thể tạo biến môi trường hoặc tệp trong container.
+These mechanisms are often confused because all can produce environment variables or files inside containers.
 
-| Cơ chế | Dữ liệu đến từ đâu? | Ví dụ | Cần chú ý |
+| Mechanism | Where Data Comes From? | Examples | Important Notes |
 |---|---|---|---|
-| **Downward API** | Trường Pod metadata, một số trạng thái Pod và requests/limits container được hỗ trợ | Tên Pod, namespace, label phiên bản, CPU limit | Không truy vấn tùy ý cả cluster, không dành cho secret |
-| **ConfigMap** | Đối tượng chứa cấu hình **không bí mật** do người vận hành tạo | URL dịch vụ, feature flag không nhạy cảm, tham số app | Biến môi trường không tự đổi; volume cũng có đặc điểm đồng bộ/subPath |
-| **Secret** | Đối tượng chứa dữ liệu nhạy cảm hoặc vật liệu xác thực | Token ứng dụng, chứng chỉ, password | Cần RBAC, encryption-at-rest/secret manager và nguyên tắc ít quyền; base64 không phải mã hóa |
-| **Kubernetes API client** | Đối tượng mà API/RBAC cho phép truy cập | Đọc trạng thái một Deployment khác, watch Pod trong namespace | Cần xác thực/phân quyền và thiết kế tránh lộ credential |
-| **Metrics API/observability** | Metric vận hành và dữ liệu đo lường | CPU/RAM đang dùng, request latency, error rate | Khác với requests/limits được khai báo |
+| **Downward API** | Supported Pod metadata, select Pod status fields, and container requests/limits | Pod name, namespace, version label, CPU limit | Cannot query arbitrary cluster objects; not for secrets |
+| **ConfigMap** | **Non-secret** configuration object created by operators | Service URLs, non-sensitive feature flags, app params | Env vars do not auto-update; volumes have sync/`subPath` behavior |
+| **Secret** | Sensitive data or authentication material | App tokens, certificates, passwords | Needs RBAC, encryption-at-rest/secret manager, least privilege; base64 is not encryption |
+| **Kubernetes API client** | Objects allowed by API/RBAC | Reading another Deployment's status, watching Pods in a namespace | Needs auth/RBAC and careful design to avoid credential exposure |
+| **Metrics API / observability** | Operational metrics and telemetry measurements | Current CPU/RAM usage, request latency, error rates | Different from declared requests/limits |
 
-Ví dụ cùng `env.valueFrom` nhưng **nguồn dữ liệu khác**:
+Example sharing `env.valueFrom` yet using **different data sources**:
 
 ```yaml
 env:
-  # Downward API: metadata của Pod hiện tại
+  # Downward API: current Pod metadata
   - name: POD_NAME
     valueFrom:
       fieldRef:
         fieldPath: metadata.name
 
-  # ConfigMap: key của đối tượng configmap
+  # ConfigMap: key from a ConfigMap object
   - name: FEATURE_MODE
     valueFrom:
       configMapKeyRef:
         name: app-config
         key: feature-mode
 
-  # Secret: key của đối tượng secret
+  # Secret: key from a Secret object
   - name: API_TOKEN
     valueFrom:
       secretKeyRef:
@@ -859,28 +859,28 @@ env:
         key: api-token
 ```
 
-Đoạn này chỉ là trích `env`; các object `app-config` và `app-secret` phải tồn tại để dùng được. **Không đưa token vào label/annotation rồi lấy bằng Downward API.**
+This is only an `env` snippet; `app-config` and `app-secret` must exist to work. **Never put tokens into labels/annotations and read them via the Downward API.**
 
-### 9.1. Downward API có cần ServiceAccount token không?
+### 9.1. Does the Downward API Need a ServiceAccount Token?
 
-**Không** đối với cơ chế fieldRef/resourceFieldRef/volume trong bài. Kubelet nhận PodSpec và cung cấp dữ liệu cho container qua môi trường chạy. Một ứng dụng có thể dùng:
+**No** for the `fieldRef`/`resourceFieldRef`/volume mechanisms in this lesson. Kubelet receives the PodSpec and provides the data through the container runtime environment. An application can set:
 
 ```yaml
 spec:
   automountServiceAccountToken: false
 ```
 
-mà vẫn đọc Downward API. Việc tắt automount token giúp tránh cấp không cần thiết một loại credential có thể được dùng gọi Kubernetes API. Tuy vậy, quyền và cách inject credential còn phụ thuộc chính sách/khối lượng công việc cụ thể; không coi một trường đó là biện pháp bảo mật duy nhất.
+and still read the Downward API. Disabling token automounting avoids unnecessarily granting a credential capable of calling the Kubernetes API. Still, permissions and credential injection depend on specific policies and workloads; do not treat one setting as the sole security measure.
 
-### 9.2. Dùng Downward API có phá nguyên tắc image bất biến?
+### 9.2. Does Using the Downward API Break Immutable Images?
 
-Không. Container image vẫn được build độc lập, còn metadata/tài nguyên được đưa vào ở **thời điểm chạy Pod**. Cách tiếp cận này hỗ trợ dùng cùng image cho nhiều Pod/môi trường, miễn là ứng dụng xử lý cấu hình đầu vào đúng và kiểm soát những thông tin không tin cậy.
+No. Container images remain built independently, while metadata/resources are injected at **Pod runtime**. This pattern supports deploying the same image across multiple Pods/environments, provided the application validates inputs properly and guards against untrusted data.
 
-## 10. Ứng dụng thực tế: logging, metrics và cấu hình theo tài nguyên
+## 10. Practical Uses: Logging, Metrics, and Resource-Aware Configuration
 
-### 10.1. Gắn thông tin Pod vào log
+### 10.1. Attaching Pod Metadata to Logs
 
-Ví dụ một hệ thống log structured cần các trường:
+For example, a structured logging system needs fields like:
 
 ```json
 {
@@ -892,89 +892,89 @@ Ví dụ một hệ thống log structured cần các trường:
 }
 ```
 
-Ứng dụng có thể đọc `POD_NAME`, `POD_NAMESPACE` và `APP_VERSION` một lần khi khởi động. Khi truy tìm lỗi, kỹ sư đối chiếu Pod với `kubectl get pods -o wide` và rollout history.
+The application can read `POD_NAME`, `POD_NAMESPACE`, and `APP_VERSION` once at startup. When tracing errors, engineers correlate the Pod with `kubectl get pods -o wide` and rollout history.
 
-**Lưu ý:** nhiều agent log/metrics đã tự gắn Kubernetes metadata bằng cơ chế discovery của chúng. Không nhất thiết thêm tất cả biến Downward API vào ứng dụng nếu hạ tầng quan sát đã cung cấp trường tương ứng.
+**Note:** many log/metrics agents already attach Kubernetes metadata automatically via their own discovery. You do not necessarily need to add every Downward API variable to apps if your observability infrastructure already enriches records with those fields.
 
-### 10.2. Giới hạn worker concurrency theo tài nguyên
+### 10.2. Tuning Worker Concurrency From Resources
 
-Một JVM service có thể dùng `CPU_LIMIT_MILLICORES` để xác định mức mặc định cho số worker:
+A JVM service might use `CPU_LIMIT_MILLICORES` to pick a default worker pool size:
 
 ```text
 CPU_LIMIT_MILLICORES="500"
-=> CPU quota đã khai báo tương đương 0,5 core
-=> Ứng dụng chọn số luồng/concurrency phù hợp
+=> Declared CPU quota equals 0.5 cores
+=> Application selects appropriate thread/concurrency count
 ```
 
-Không nên dùng công thức ngây thơ “0,5 core nghĩa là chỉ được 0,5 thread”. Thread count cần xét I/O, blocking, runtime JVM, CPU throttling, CPU request/limit và đặc tính tải. Downward API chỉ là **một đầu vào cấu hình**, không thay profiling và thử tải.
+Avoid naive formulas like "0.5 cores means only 0.5 threads." Thread counts must account for I/O, blocking, JVM runtime behavior, CPU throttling, CPU requests/limits, and load profile. The Downward API is just **one configuration input**, not a substitute for profiling and load testing.
 
-### 10.3. Phân biệt requests, limits và usage
+### 10.3. Distinguishing Requests, Limits, and Usage
 
 ```text
-requests.memory = 32Mi     --> scheduler/quản trị tài nguyên
-limits.memory   = 128Mi    --> ngưỡng giới hạn đã khai báo
-memory usage    = 70Mi     --> số đo runtime tại một thời điểm
+requests.memory = 32Mi     --> scheduler/resource allocation
+limits.memory   = 128Mi    --> declared upper bound
+memory usage    = 70Mi     --> runtime measurement at a point in time
 ```
 
-Downward API đưa được **requests/limits**, không tự cung cấp **memory usage=70Mi**. Nếu cần mức sử dụng thực tế, dùng metric/agent thích hợp, ví dụ `kubectl top pods` khi Metrics Server được cài và hoạt động. Nếu cần hiểu memory thực tế của process, ứng dụng/JVM cần công cụ đo và observability riêng.
+The Downward API exposes **requests/limits**, not **`memory usage=70Mi`**. For real-time usage, use appropriate metrics/agents such as `kubectl top pods` when Metrics Server is installed and running. To understand internal process memory, apps/JVMs need dedicated profiling and observability tools.
 
-### 10.4. Dùng metadata để kiểm soát tính đúng đắn
+### 10.4. Using Metadata for Correctness Checks
 
-Một ứng dụng có thể in phiên bản label vào endpoint `/info` để vận hành nhận biết bản đang chạy. Tuy nhiên:
+An app may print its version label on an `/info` endpoint so operators can identify the running release. However:
 
-- Label là dữ liệu được gắn bởi manifest/automation, **không phải chữ ký của binary**.
-- Một label `environment=prod` không phải bằng chứng Pod đang ở cluster production.
-- Pod name/IP là thông tin vị trí thực thi, không nên dùng làm định danh người dùng hay khóa phân quyền.
-- Không tin các giá trị metadata chưa được kiểm soát để quyết định quyền truy cập hoặc lọc dữ liệu nhạy cảm.
+- Labels are metadata applied by manifests/automation, **not cryptographic signatures of binaries**.
+- A label `environment=prod` does not prove a Pod is actually in a production cluster.
+- Pod name/IP describe execution location, not user identity or authorization keys.
+- Never trust unverified metadata values to make access-control decisions or filter sensitive data.
 
-Nếu muốn xác thực software supply chain, cần dùng kiểm tra image digest/signature, build provenance và chính sách admission tương ứng.
+To verify software supply chain integrity, use image digests/signatures, build provenance, and matching admission policies.
 
-## 11. Hạn chế, các góc cạnh và sai lầm thường gặp
+## 11. Limitations, Edge Cases, and Common Mistakes
 
-### 11.1. Danh sách trường được hỗ trợ có giới hạn
+### 11.1. Supported Field List Is Bounded
 
-Không phải mọi trường có trong `kubectl get pod -o yaml` đều hợp lệ với `fieldRef` hoặc `downwardAPI volume`. Đặc biệt, volume và environment variables **không có cùng tập trường**. Ví dụ, toàn bộ `metadata.labels` thường được đưa ra qua volume, còn muốn đọc một label bằng env cần dùng `metadata.labels['key']`.
+Not every field seen in `kubectl get pod -o yaml` is valid in `fieldRef` or a `downwardAPI` volume. In particular, volumes and environment variables **do not support the exact same field set**. For instance, all of `metadata.labels` can normally be exported via a volume, whereas reading one label into `env` requires `metadata.labels['key']`.
 
-Nếu `kubectl apply --dry-run=server` báo fieldPath không hợp lệ, hãy xem schema/tài liệu của Kubernetes cho **phiên bản cluster**. Không tự đoán thêm JSONPath tùy ý.
+If `kubectl apply --dry-run=server` rejects a `fieldPath`, consult Kubernetes documentation/schema for your **cluster version**. Do not guess arbitrary JSONPaths.
 
-### 11.2. Biến môi trường không tự đồng bộ sau khi Pod metadata đổi
+### 11.2. Environment Variables Do Not Sync After Pod Metadata Changes
 
-Việc `kubectl label pod ... --overwrite` có thể sửa metadata ngay trên API, nhưng container đang chạy vẫn giữ giá trị env cũ. Dùng volume nếu cần đọc thay đổi metadata, và tổ chức ứng dụng đọc lại file.
+Running `kubectl label pod ... --overwrite` updates metadata immediately in the API, yet running containers keep old env values. Use volumes when dynamic metadata updates are required, and design the app to re-read the files.
 
-### 11.3. Downward API volume không bảo đảm cập nhật tức thời
+### 11.3. Downward API Volumes Do Not Guarantee Instant Updates
 
-Kubelet cần nhận biết thay đổi và cập nhật tệp. Node tạm mất kết nối, ứng dụng giữ file descriptor cũ hoặc mount qua `subPath` có thể làm dữ liệu trong process không giống thông tin mới nhất ở API server.
+Kubelet must observe changes and update files. Temporary node disconnects, apps holding open file descriptors, or mounting via `subPath` can keep a process seeing stale data compared to the API server.
 
-**Không dùng dữ liệu này làm cơ chế nhất quán mạnh** giữa các Pod hoặc làm khóa điều khiển giao dịch.
+**Do not use this data as a strong consistency mechanism** across Pods or as a distributed lock for transactions.
 
-### 11.4. Chỉ đọc metadata của Pod hiện tại
+### 11.4. Reads Metadata Only of the Current Pod
 
-Downward API không liệt kê Pod khác, không chọn Service endpoint, không cho biết Deployment có đủ replica hay cluster có Node nào mới. Với yêu cầu đó, cần cơ chế Kubernetes API/metrics có quyền phù hợp.
+The Downward API does not list other Pods, select Service endpoints, tell you whether a Deployment has enough replicas, or detect new Nodes in the cluster. Those needs require properly authorized Kubernetes API/metrics clients.
 
-### 11.5. fieldRef không có nghĩa Secret hoặc ConfigMap
+### 11.5. `fieldRef` Does Not Mean Secret or ConfigMap
 
-`fieldRef` đọc Pod fields hỗ trợ. Muốn lấy cấu hình một key trong ConfigMap dùng `configMapKeyRef`; Secret dùng `secretKeyRef`; resource của container dùng `resourceFieldRef`. Nhầm các đối tượng này dẫn đến lỗi validation hoặc cấu hình không đúng.
+`fieldRef` reads supported Pod fields. ConfigMap keys use `configMapKeyRef`; Secret keys use `secretKeyRef`; container resources use `resourceFieldRef`. Mixing them up causes validation errors or misconfiguration.
 
-### 11.6. Chú ý Pod nhiều container
+### 11.6. Watch Out for Multi-Container Pods
 
-Mỗi container có thể có `env` riêng và requests/limits riêng. `resourceFieldRef` trong volume cần `containerName`; nếu bỏ hoặc trỏ sai tên, giá trị có thể không được xử lý. Một volume chung có thể được mount ở nhiều container, nên chỉ chia sẻ những thông tin không nhạy cảm và đúng nhu cầu.
+Each container can have its own `env` and its own requests/limits. `resourceFieldRef` in a volume requires `containerName`; omitting or mistyping it can prevent values from populating. A shared volume can be mounted into multiple containers, so share only non-sensitive, genuinely needed info.
 
-### 11.7. Không nhầm giá trị chuỗi với số
+### 11.7. Do Not Confuse String Values With Units
 
-Biến môi trường luôn được ứng dụng đọc ở dạng chuỗi. `"500"` millicore khác `"500"` CPU core. Tương tự `"128"` MiB khác `"128"` byte. Đặt tên biến kèm đơn vị, parse có validation và đừng cho rằng mọi resource đều được khai báo.
+Environment variables are always read by apps as strings. `"500"` millicores differs from `"500"` CPU cores; `"128"` MiB differs from `"128"` bytes. Name variables with explicit units, validate during parsing, and never assume every resource field is always set.
 
-### 11.8. Không phụ thuộc vào Pod IP như một địa chỉ dịch vụ ổn định
+### 11.8. Do Not Rely on Pod IP as a Stable Service Address
 
-`status.podIP` có thể hữu ích cho log/chẩn đoán, nhưng Pod bị xóa/tạo mới có thể nhận IP khác. Để các dịch vụ gọi nhau, ưu tiên **Service DNS** thay vì truyền Pod IP qua Downward API để làm địa chỉ cố định.
+`status.podIP` can help in logs/diagnostics, yet deleted/recreated Pods can receive different IPs. For inter-service calls, prefer **Service DNS** instead of passing Pod IPs through the Downward API as fixed endpoints.
 
-## 12. Chẩn đoán lỗi Downward API theo tầng
+## 12. Layered Troubleshooting for the Downward API
 
-Khi một biến môi trường không có giá trị như kỳ vọng, đừng sửa ứng dụng trước khi biết Pod thực tế đã nhận spec gì.
+When an environment variable has an unexpected value, do not modify application code before inspecting what spec the Pod actually received.
 
-### 12.1. Quy trình kiểm tra nhanh
+### 12.1. Quick Inspection Workflow
 
 ```bash
-# Thay context, namespace và tên Pod bằng đích đã xác minh
+# Replace context, namespace, and Pod name with verified targets
 kubectl --context kind-downward-lab -n downward-demo \
   get pod metadata-reader -o yaml
 
@@ -992,112 +992,112 @@ kubectl --context kind-downward-lab -n downward-demo \
   'echo "$POD_NAME"; echo "$APP_VERSION"; ls -l /etc/podinfo; cat /etc/podinfo/labels'
 ```
 
-Xác minh thứ tự:
+Verify in order:
 
-1. **Đúng cluster/namespace/Pod?** `kubectl config current-context` chưa đủ nếu lệnh có `--context` khác; đọc đúng đích.
-2. **PodSpec có khai báo env/volume như mong muốn không?** Xem `spec.containers[].env`, `volumeMounts` và `volumes`.
-3. **Metadata hiện tại có trường/label/annotation cần đọc không?** Xem `metadata.labels`, `metadata.annotations`.
-4. **Đúng tên container và requests/limits?** Với resourceFieldRef, kiểm tra `containerName` trong volume và `resources` trong container.
-5. **Container đã khởi chạy chưa?** Nếu image pull/runtime lỗi, không thể exec để xem env.
-6. **Ứng dụng đọc snapshot hay tệp cập nhật?** Phân biệt env cũ với file mới, `subPath` và cách mở lại tệp.
+1. **Right cluster/namespace/Pod?** `kubectl config current-context` is not enough if commands pass `--context`; verify the exact target.
+2. **Does PodSpec declare the expected env/volumes?** Check `spec.containers[].env`, `volumeMounts`, and `volumes`.
+3. **Does current metadata hold the target fields/labels/annotations?** Check `metadata.labels` and `metadata.annotations`.
+4. **Right `containerName` and requests/limits?** For `resourceFieldRef`, verify `containerName` in volumes and `resources` on the container.
+5. **Has the container started?** If image pull or runtime fails, `exec` cannot inspect env.
+6. **Is the app reading a snapshot or an updated file?** Distinguish stale env from refreshed files, `subPath`, and file-reopening logic.
 
-### 12.2. Bảng triệu chứng
+### 12.2. Symptom Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/xử lý |
+| Symptom | Common Causes | Inspection / Resolution |
 |---|---|---|
-| `kubectl apply` báo fieldPath không hợp lệ | Đường dẫn không hỗ trợ trong env hoặc volume | Đối chiếu tập trường; dùng đúng `metadata.labels['key']` |
-| Env version rỗng/khác ý định | Label chưa tồn tại khi container tạo, sai key hoặc sai template | Kiểm tra `metadata.labels`, Pod template, có cần tạo container mới không |
-| Env version cũ dù label Pod đã đổi | Env là snapshot tại lúc container khởi chạy | Dùng volume nếu cần cập nhật động; không giả định env tự thay đổi |
-| Tệp `labels` chưa đổi ngay | Kubelet chưa đồng bộ, Node tạm lỗi hoặc app giữ descriptor cũ | Đọc lại sau, kiểm tra Node/kubelet và cách app đọc tệp |
-| Mount qua `subPath` mãi giữ giá trị cũ | Bản mount đơn lẻ không nhận cập nhật mới | Mount thư mục downwardAPI và đọc lại file bằng path |
-| `cpu limit` có giá trị bất ngờ | Divisor sai, LimitRange/defaulting, nhầm request với limit | Kiểm tra `resources` trên Pod thực và đơn vị `m` |
-| Tệp resource không tạo được | `containerName` thiếu/sai, resourcePath không phù hợp | Chỉ đúng container và `resource`/`divisor` |
-| `kubectl exec` thất bại | Container chưa chạy, Pod sai tên hoặc thiếu quyền `pods/exec` | `describe pod`, Events, RBAC; không coi là Downward API lỗi |
-| Ứng dụng dùng Pod IP cũ sau Pod thay thế | Giá trị được tiêm cho Pod trước, Pod mới có IP mới | Tra Service DNS/Pod hiện hành, tránh lưu Pod IP làm địa chỉ bền |
-| Java không đọc được tệp | Sai mountPath, quyền file, image không có file reader | Kiểm tra `volumeMounts`, mode và đường dẫn trong container |
+| `kubectl apply` rejects `fieldPath` | Unsupported path in env or volume | Check supported fields; use `metadata.labels['key']` syntax |
+| Version env empty/unexpected | Label absent at container creation, wrong key, or wrong template | Check `metadata.labels`, Pod template, and whether a new container is needed |
+| Version env stale after Pod label edit | Env is a snapshot at container startup | Use volume for dynamic updates; do not expect env to auto-change |
+| `labels` file not updated immediately | Kubelet hasn't synced yet, Node glitch, or app holds open descriptor | Re-read later; inspect Node/kubelet and app file reading |
+| Mounted via `subPath` always stays stale | Single-file `subPath` mounts do not receive updates | Mount the `downwardAPI` directory and re-read by path |
+| Unexpected `cpu limit` value | Wrong `divisor`, `LimitRange`/defaulting, confusing request vs. limit | Check actual Pod `resources` and unit `m` |
+| Resource file not created | Missing/wrong `containerName`, invalid `resourcePath` | Specify exact container and `resource`/`divisor` |
+| `kubectl exec` fails | Container not running, wrong Pod name, or missing `pods/exec` RBAC | `describe pod`, Events, RBAC; do not blame Downward API |
+| App uses old Pod IP after Pod replacement | Value was injected for old Pod; new Pod has a new IP | Use Service DNS / current Pod; avoid storing Pod IP as durable address |
+| Java cannot read file | Wrong `mountPath`, file permissions, image lacks reader | Check `volumeMounts`, mode bits, and paths inside container |
 
-### 12.3. Phân biệt ba tình huống quan trọng
+### 12.3. Three Key Scenarios to Distinguish
 
-**Tình huống A — Pod metadata bị thay đổi nhưng env không đổi.** Đây là hành vi bình thường: process không được Kubernetes đổi environment “nóng”. Nếu app cần biết label mới, đọc lại downwardAPI volume; nếu không, xem đây là metadata bất biến về mặt cấu hình ứng dụng.
+**Scenario A — Pod metadata changed, yet env stayed unchanged.** This is normal behavior: Kubernetes does not hot-patch a running process's environment. If the app needs updated labels, re-read the `downwardAPI` volume; otherwise treat env as immutable startup config.
 
-**Tình huống B — CPU request được đưa vào nhưng Node hết CPU.** Downward API cho biết request đã khai báo, không đưa ra snapshot khả năng CPU còn lại. Scheduling, CPU throttling và giám sát CPU thực tế là những cơ chế khác.
+**Scenario B — CPU request injected, yet Node runs out of CPU.** The Downward API reports the declared request, not remaining Node CPU headroom. Scheduling, CPU throttling, and real CPU monitoring are separate mechanisms.
 
-**Tình huống C — File label không xuất hiện.** Kiểm tra khai báo `volumes[].downwardAPI.items`, `volumeMounts.mountPath`, tên volume và tình trạng tạo container. Lỗi `FailedMount` hoặc `CreateContainerConfigError` thường cần xem Events và PodSpec, không cần cài thêm Service tên “Downward API”.
+**Scenario C — Label file does not appear.** Check `volumes[].downwardAPI.items`, `volumeMounts.mountPath`, volume names, and container startup status. `FailedMount` or `CreateContainerConfigError` requires checking Events and PodSpec, not installing a "Downward API" Service.
 
-## 13. Vận hành an toàn, bảo mật và kiểm soát thay đổi
+## 13. Safe Operations, Security, and Change Control
 
-Downward API giúp giảm nhu cầu cấp quyền truy cập API cho ứng dụng, nhưng không bảo đảm tính bảo mật khi metadata chứa dữ liệu sai phạm vi.
+The Downward API reduces the need to grant apps API permissions, yet does not protect secrets placed in the wrong metadata scope.
 
-Một số nguyên tắc:
+Key principles:
 
-1. **Không đặt secret trong label hoặc annotation.** Downward API có thể làm các metadata đó hiển thị ngay trong container, log hoặc hệ thống quan sát. Dùng Secret/secret manager theo chính sách.
-2. **Chỉ tiêm trường thực sự cần.** Pod IP, Node name, UID và owner label có thể là thông tin chẩn đoán hữu ích nhưng không phải lúc nào ứng dụng cũng cần biết hoặc log ra ngoài.
-3. **Không dùng metadata làm cơ chế ủy quyền.** Label `example.com/environment=prod` hay tên ServiceAccount chỉ là thông tin; quyền thật phụ thuộc RBAC và hạ tầng nhận dạng.
-4. **Quản lý nguồn khai báo.** Trường dùng bởi Downward API nên được cấu hình trong manifest/Helm/Kustomize/GitOps có review, không vá thủ công ở production rồi quên cập nhật source of truth.
-5. **Đánh giá thay đổi Pod template.** Bổ sung/sửa `env`, `volumes` hoặc `volumeMounts` trong Deployment có thể tạo rollout Pod mới; cần kiểm tra readiness, tài nguyên, PodDisruptionBudget và rollback.
-6. **Kiểm tra field support theo cluster.** Không suy rằng cùng một trường hoạt động trên mọi phiên bản Kubernetes. Server-side dry-run và kiểm thử lab giúp phát hiện khác biệt sớm.
-7. **Đừng dùng env/volume làm hệ thống metric hoặc watch API.** Với dữ liệu trạng thái thay đổi liên tục, dùng observability hoặc client Kubernetes đã được phân quyền chính xác khi thực sự cần.
-8. **Đọc lại sau khi áp dụng.** Chỉ khi Pod Ready, file có nội dung phù hợp, resource số liệu được hiểu đúng và ứng dụng vận hành ổn định mới coi use case hoàn tất.
+1. **Never put secrets into labels or annotations.** The Downward API can expose them inside containers, logs, or observability tools. Use Secrets / secret managers per policy.
+2. **Inject only fields genuinely needed.** Pod IP, Node name, UID, and owner labels can aid diagnostics, yet apps do not always need to know or emit all of them externally.
+3. **Never use metadata for authorization.** Labels like `example.com/environment=prod` or a ServiceAccount name are purely descriptive; real authorization relies on RBAC and identity infrastructure.
+4. **Manage declarative sources.** Downward API fields belong in reviewed manifests/Helm/Kustomize/GitOps rather than hot-patched in production out of sync with the source of truth.
+5. **Evaluate Pod template edits.** Adding/changing `env`, `volumes`, or `volumeMounts` in a Deployment triggers new Pod rollouts; check readiness, resources, PodDisruptionBudgets, and rollback plans.
+6. **Verify field support per cluster.** Never assume every field works identically across all Kubernetes versions. Server-side dry-runs and lab tests catch differences early.
+7. **Do not treat env/volumes as a metrics or watch API.** For rapidly changing state, use observability tools or properly authorized Kubernetes clients when truly needed.
+8. **Verify after applying.** Consider the use case complete only once Pods are Ready, files hold expected content, resource units are handled accurately, and the application runs stably.
 
-### Downward API và RBAC
+### Downward API and RBAC
 
-Việc truy cập metadata của Pod qua Downward API **không đòi ứng dụng được cấp quyền `get pods`**. Đây là lợi ích lớn khi muốn bổ sung Pod name, namespace vào log mà không cần mount token API. Tuy nhiên, người/vận hành muốn đọc trực tiếp Pod manifest bằng `kubectl` vẫn cần quyền RBAC phù hợp; hai quyền truy cập không tương đương.
+Accessing Pod metadata via the Downward API **does not require granting the app `get pods` RBAC**. That is a major advantage when adding Pod names/namespaces to logs without mounting API tokens. However, human operators inspecting Pod manifests with `kubectl` still need proper RBAC; those two access paths are distinct.
 
-### Downward API và việc phát hành ứng dụng
+### Downward API and Application Releases
 
-Trong CI/CD, một bộ kiểm tra hợp lý:
+In CI/CD, a sensible validation flow looks like:
 
 ```text
 1. Review Pod template, fieldPath, resourcePath, divisor
-2. Kiểm tra namespace/cluster và quyền triển khai
-3. Server-side dry-run ở cluster đích
-4. Diff manifest và xem tác động đến Pod template
-5. Apply theo quy trình đã duyệt
-6. Kiểm tra rollout, Pod Ready, env/file ở môi trường thử nghiệm
-7. Kiểm tra log/metric nghiệp vụ và cách xử lý restart/rollback
+2. Verify target namespace/cluster and deployment permissions
+3. Run server-side dry-run against target cluster
+4. Diff manifest and inspect Pod template impact
+5. Apply via approved workflow
+6. Verify rollout, Pod Ready, env/files in test environment
+7. Verify business logs/metrics and restart/rollback handling
 ```
 
-Trong quá trình rollout, Pod cũ và Pod mới có thể có metadata/version khác nhau. Đây là điều bình thường; nếu ứng dụng gắn nhãn log theo version, bạn cần giải thích được vì sao một thời điểm có nhiều version trong cluster.
+During a rollout, old and new Pods can carry different metadata/versions concurrently. That is expected; when tagging logs by version, understand why multiple versions appear simultaneously in the cluster.
 
-## 14. Tình huống tổng hợp: API tự báo thông tin Pod và điều chỉnh cấu hình
+## 14. Integrated Scenario: API Reporting Pod Info and Tuning Configuration
 
-Một nhóm triển khai `payments-api` với:
+A team deploys `payments-api` with:
 
-- Ba replica qua Deployment.
-- Mỗi container có CPU request `250m`, CPU limit `1000m`, memory limit `512Mi`.
-- Label phiên bản `app.kubernetes.io/version: "3.2.0"`.
-- Annotation revision của build đã qua kiểm tra.
-- Ứng dụng ghi Pod name, namespace và version vào log, dùng memory limit làm đầu vào để chọn cấu hình cache.
+- Three replicas via a Deployment.
+- Per-container CPU request `250m`, CPU limit `1000m`, memory limit `512Mi`.
+- Version label `app.kubernetes.io/version: "3.2.0"`.
+- Build revision annotation from verified CI.
+- App logs Pod name, namespace, and version, and uses memory limit as an input for sizing caches.
 
-**Thiết kế nên chọn:**
+**Recommended design:**
 
-| Dữ liệu | Cách đưa vào | Lý do |
+| Data | Injection Method | Reason |
 |---|---|---|
-| Tên Pod và Namespace | `fieldRef` env | Ít thay đổi trong vòng đời Pod |
-| Version của Pod mới | `metadata.labels['app.kubernetes.io/version']` env | Snapshot theo lần khởi chạy, phù hợp gắn release |
-| Build revision | `metadata.annotations['example.com/revision']` env hoặc volume | Phục vụ thông tin chẩn đoán không nhạy cảm |
-| Memory limit của container | `resourceFieldRef limits.memory` với `divisor: 1Mi` | Biết giá trị limit đã khai báo, tránh nhầm đơn vị |
-| Mức sử dụng memory thực tế | Metrics/observability riêng | Downward API không trả metric usage |
-| Tập backend Service hiện hành | Service DNS/API hoặc hệ thống discovery phù hợp | Downward API chỉ phản ánh Pod hiện tại |
+| Pod name and Namespace | `fieldRef` env | Rarely changes during Pod lifetime |
+| New Pod's version | `metadata.labels['app.kubernetes.io/version']` env | Startup snapshot matching the release |
+| Build revision | `metadata.annotations['example.com/revision']` env or volume | Non-sensitive diagnostic info |
+| Container memory limit | `resourceFieldRef limits.memory` with `divisor: 1Mi` | Exposes declared limit without unit confusion |
+| Actual memory usage | Dedicated metrics/observability | Downward API does not return usage metrics |
+| Current Service backends | Service DNS/API or service discovery | Downward API reflects only the current Pod |
 
-Trong lần rollout lên `3.2.1`:
+During a rollout to `3.2.1`:
 
-1. Deployment controller tạo Pod theo template mới.
-2. Scheduler lựa chọn Node; kubelet chuẩn bị env và volume từ Pod mới.
-3. Mỗi Pod mới có `POD_NAME`/`POD_UID` riêng; `APP_VERSION` là `3.2.1` theo label template.
-4. Các Pod cũ tiếp tục có thông tin bản `3.2.0` cho đến khi bị thay thế.
-5. Readiness và Service endpoint quyết định Pod nào nhận lưu lượng. Downward API **không tự điều khiển rollout hoặc đổi endpoint**.
-6. Nhóm vận hành đọc log theo version/Pod để tìm lỗi; nếu phát hành thất bại, xử lý ứng dụng, image hoặc rollback theo quy trình, không gắn lại label giả để che lỗi.
+1. The Deployment controller creates Pods from the updated template.
+2. Scheduler chooses Nodes; kubelet prepares env and volumes for the new Pods.
+3. Each new Pod has its own `POD_NAME`/`POD_UID`, and `APP_VERSION` equals `3.2.1` from the template label.
+4. Old Pods keep `3.2.0` metadata until replaced.
+5. Readiness and Service endpoints decide which Pods receive traffic. The Downward API **never drives rollouts or changes endpoints itself**.
+6. Operations reads logs by version/Pod to investigate issues; if a release fails, fix the app, image, or roll back properly instead of relabeling old Pods to mask failures.
 
-Tình huống này kết nối Downward API với logging, Deployment, scheduling, resource management và quan sát hệ thống mà không mở thêm quyền API không cần thiết cho ứng dụng.
+This scenario integrates the Downward API with logging, Deployments, scheduling, resource management, and observability without giving the app unnecessary Kubernetes API permissions.
 
-## 15. Bài tập thực hành và tự kiểm tra
+## 15. Practice Exercises and Self-Check
 
-### Bài 1 — Chọn fieldRef đúng
+### Exercise 1 — Choosing the Right `fieldRef`
 
-Hãy viết các biến môi trường sau cho container:
+Write container environment variables for:
 
-| Biến | Nguồn cần lấy |
+| Variable | Source to Read |
 |---|---|
 | `POD_NAME` | `metadata.name` |
 | `POD_NAMESPACE` | `metadata.namespace` |
@@ -1106,11 +1106,11 @@ Hãy viết các biến môi trường sau cho container:
 | `APP_NAME` | `metadata.labels['app.kubernetes.io/name']` |
 | `REVISION` | `metadata.annotations['example.com/revision']` |
 
-Giải thích tại sao không cần tạo ConfigMap riêng chứa Pod UID, và vì sao không nên lưu Pod IP làm endpoint cố định cho Service.
+Explain why a separate ConfigMap holding Pod UIDs is unnecessary, and why Pod IP should not be saved as a fixed Service endpoint.
 
-### Bài 2 — Quy đổi tài nguyên
+### Exercise 2 — Resource Unit Conversion
 
-Container có:
+A container has:
 
 ```yaml
 resources:
@@ -1122,39 +1122,39 @@ resources:
     memory: 1Gi
 ```
 
-Dự đoán giá trị nếu khai báo Downward API:
+Predict the Downward API string values:
 
-| resource | divisor | Giá trị chuỗi dự kiến |
+| resource | divisor | Expected String Value |
 |---|---|---|
 | `requests.cpu` | `1m` | `"250"` |
 | `limits.cpu` | `1m` | `"2000"` |
 | `requests.memory` | `1Mi` | `"128"` |
 | `limits.memory` | `1Mi` | `"1024"` |
 
-Giải thích vì sao `"2000"` ở dòng limits CPU **không có nghĩa là 2000 core**. Nếu ứng dụng muốn tính số luồng, còn phải cân nhắc những yếu tố nào?
+Explain why `"2000"` on CPU limits **does not mean 2000 cores**. If the app computes thread counts, what other factors must it consider?
 
-### Bài 3 — Env hay volume?
+### Exercise 3 — Env or Volume?
 
-Bạn có một Pod đang chạy, label `example.com/owner-team` thay đổi từ `team-a` sang `team-b`. Ứng dụng cần cập nhật thông tin người chịu trách nhiệm để hiển thị trên trang nội bộ mà **không restart**.
+On a running Pod, label `example.com/owner-team` changes from `team-a` to `team-b`. The application must display the updated owner on an internal page **without restarting**.
 
-Hãy chọn cách truyền thông tin phù hợp; phân tích độ trễ cập nhật, subPath và cách ứng dụng mở lại tệp. Nếu chỉ có biến môi trường, điều gì sẽ xảy ra?
+Choose the right injection method; analyze update latency, `subPath`, and file-reopening behavior. What would happen if only environment variables were used?
 
-### Bài 4 — Hai container
+### Exercise 4 — Two Containers
 
-Trong cùng một Pod:
+In the same Pod:
 
 ```text
 api:     limits.memory = 512Mi
 sidecar: limits.memory = 128Mi
 ```
 
-Hãy viết downwardAPI volume items tạo hai tệp `api-memory-mib` và `sidecar-memory-mib`, mỗi tệp chứa giá trị limit tính theo MiB. Trong trường `resourceFieldRef`, bạn phải chỉ rõ thành phần nào để không nhầm hai container?
+Write `downwardAPI` volume items creating `api-memory-mib` and `sidecar-memory-mib`, each containing the limit in MiB. Inside `resourceFieldRef`, which field must be specified so the two containers aren't confused?
 
-**Gợi ý:** dùng `containerName: api` và `containerName: sidecar` cùng `resource: limits.memory`, `divisor: 1Mi`.
+**Hint:** use `containerName: api` and `containerName: sidecar` with `resource: limits.memory` and `divisor: 1Mi`.
 
-### Bài 5 — Tìm lỗi cấu hình
+### Exercise 5 — Finding a Configuration Bug
 
-Bạn được giao một PodSpec có:
+You receive a PodSpec containing:
 
 ```yaml
 env:
@@ -1164,39 +1164,39 @@ env:
         fieldPath: metadata.labels
 ```
 
-Hãy giải thích vì sao không nên giả định đây là fieldRef env hợp lệ, và đưa ra hai phương án đúng:
+Explain why you should not assume this is a valid env `fieldRef`, and give two valid fixes:
 
-1. Nếu cần **một label**, sử dụng `metadata.labels['<key>']`.
-2. Nếu cần **toàn bộ labels**, dùng Downward API volume với `fieldPath: metadata.labels`.
+1. If needing **one label**, use `metadata.labels['<key>']`.
+2. If needing **all labels**, use a Downward API volume with `fieldPath: metadata.labels`.
 
-### Bài 6 — Đánh giá một incident
+### Exercise 6 — Assessing an Incident
 
-Khi rollout, ứng dụng báo `MEMORY_LIMIT_MIB=128` nhưng biểu đồ cho thấy mức dùng memory đạt 110 MiB, còn Pod bị `OOMKilled` sau một đợt tải. Bạn sẽ kiểm tra gì?
+During a rollout, the app logs `MEMORY_LIMIT_MIB=128`, graphs show memory usage reaching 110 MiB, and the Pod gets `OOMKilled` under a load spike. What should you inspect?
 
-**Gợi ý:** Downward API báo limit đã khai báo, không có nghĩa ứng dụng có sẵn 128 MiB bộ nhớ trống. Kiểm tra memory usage, OOM events, limits/requests, memory spike và cách runtime/kernel áp giới hạn.
+**Hint:** Downward API reports the declared limit, not that 128 MiB of free memory is available to app code alone. Inspect memory usage, OOM events, limits/requests, memory spikes, and how runtime/kernel enforcement works.
 
-### Câu hỏi ghi nhớ
+### Review Questions
 
-1. Downward API giải quyết bài toán gì, và thành phần nào trên Node cung cấp các giá trị cho container?
-2. Khác biệt giữa `fieldRef` và `resourceFieldRef` là gì?
-3. Vì sao `metadata.labels['app.kubernetes.io/version']` phù hợp với env, còn `metadata.labels` nguyên tập thường được đưa ra qua volume?
-4. `spec.nodeName`, `status.podIP` có phải những giá trị ổn định xuyên nhiều Pod của một Deployment không?
-5. Khi Pod label đổi, biến môi trường trong container đang chạy có tự đổi không?
-6. Vì sao Downward API volume mount qua `subPath` có thể không nhận cập nhật?
-7. Tại sao volume resourceFieldRef cần `containerName`?
-8. CPU request khác CPU usage và CPU limit ở những điểm nào?
-9. Downward API có thay thế Secret hoặc quyền truy cập Kubernetes API không?
-10. Dùng Downward API có bắt buộc tự mount ServiceAccount token không?
-11. Tại sao nên khai báo `divisor` và đặt tên biến kèm đơn vị?
-12. Khi `kubectl apply` manifest thành công nhưng container chưa khởi chạy, nên kiểm tra những tầng nào trước khi kết luận Downward API lỗi?
+1. What problem does the Downward API solve, and which Node component supplies values to containers?
+2. What is the difference between `fieldRef` and `resourceFieldRef`?
+3. Why does `metadata.labels['app.kubernetes.io/version']` fit env vars while the entire `metadata.labels` map is normally exposed via a volume?
+4. Are `spec.nodeName` and `status.podIP` stable across multiple Pods of a Deployment?
+5. When a Pod label changes, do environment variables inside running containers update automatically?
+6. Why can mounting a Downward API volume via `subPath` miss updates?
+7. Why does a volume `resourceFieldRef` require `containerName`?
+8. How do CPU request, CPU usage, and CPU limit differ?
+9. Does the Downward API replace Secrets or Kubernetes API authorization?
+10. Does using the Downward API require auto-mounting a ServiceAccount token?
+11. Why should you declare `divisor` and include units in variable names?
+12. When `kubectl apply` succeeds yet the container has not started, which layers should you inspect before blaming the Downward API?
 
-## 16. Tổng kết
+## 16. Summary
 
-**Downward API** là cách Kubernetes cung cấp một tập metadata của **Pod hiện tại** và thông tin **requests/limits của container** cho tiến trình ứng dụng mà không cần ứng dụng tự gọi API server. Bạn có thể dùng:
+The **Downward API** is Kubernetes's mechanism for supplying select metadata of the **current Pod** and **container requests/limits** to application processes without requiring the app to call the API server directly. You can use:
 
-- **Biến môi trường:** `env.valueFrom.fieldRef` cho Pod name, namespace, UID, label/annotation đơn lẻ, một số trường spec/status; `resourceFieldRef` cho requests/limits. Giá trị env là snapshot khi container được khởi chạy.
-- **Downward API volume:** `volumes[].downwardAPI.items` để cung cấp trường được hỗ trợ thành tệp. Với metadata như labels/annotations, kubelet có thể cập nhật tệp sau khi Pod thay đổi; ứng dụng cần đọc lại và tránh `subPath` nếu muốn cập nhật.
+- **Environment variables:** `env.valueFrom.fieldRef` for Pod name, namespace, UID, single labels/annotations, and select spec/status fields; `resourceFieldRef` for requests/limits. Env values are snapshots taken at container creation.
+- **Downward API volumes:** `volumes[].downwardAPI.items` to expose supported fields as files. For metadata like labels/annotations, kubelet can update files after Pod changes; apps must re-read files and avoid `subPath` when updates are needed.
 
-Downward API **không phải** hệ thống Secret, API truy vấn toàn cluster hay nguồn CPU/RAM usage. Hãy dùng nó cho log, định danh workload, thông tin release và một số cấu hình thích ứng với tài nguyên **đã khai báo**, đồng thời áp dụng RBAC, probe, observability và kiểm soát rollout phù hợp.
+The Downward API **is not** a Secret system, a cluster-wide query API, or a CPU/RAM usage source. Use it for logging, workload identification, release metadata, and configuration tuned to **declared** resources, alongside proper RBAC, probes, observability, and rollout controls.
 
-Khi hiểu rõ nguồn dữ liệu, thời điểm cập nhật và giới hạn của Downward API, bạn có thể phát hành cùng một image trên nhiều Pod/môi trường, quan sát workload chính xác hơn và vận hành Kubernetes an toàn theo nguyên tắc trạng thái mong muốn.
+By understanding its data sources, update timing, and boundaries, you can deploy a single image cleanly across Pods and environments, observe workloads more accurately, and operate Kubernetes safely according to desired state.

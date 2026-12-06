@@ -1,12 +1,12 @@
-# Quản lý phụ thuộc SAAJ, JAXB và triển khai Jakarta XML cần thiết
+# Managing SAAJ, JAXB, and Required Jakarta XML Implementations
 
-Khởi tạo một dự án SOAP với Spring Web Services (Spring-WS) không chỉ là thêm một dependency “SOAP”. Một ứng dụng thường cần nhiều lớp thư viện khác nhau: **Spring-WS** nhận và gửi thông điệp SOAP, **SAAJ** cung cấp mô hình SOAP Envelope/Body/Header ở mức thông điệp, **JAXB** chuyển đổi giữa XML và đối tượng Java, còn **JAXP** phân tích và xác thực XML theo XSD. Mỗi lớp có thể gồm **API** và một **triển khai runtime** riêng. Nếu thiếu hoặc phối hợp sai phiên bản, dự án có thể biên dịch thành công nhưng thất bại ngay khi chạy.
+Initializing a SOAP project with Spring Web Services (Spring-WS) is not just adding a single "SOAP" dependency. An application typically needs several library layers: **Spring-WS** receives and sends SOAP messages, **SAAJ** provides the SOAP Envelope/Body/Header message model, **JAXB** converts between XML and Java objects, and **JAXP** parses and validates XML against XSDs. Each layer may consist of an **API** and a separate **runtime implementation**. If missing or mismatched in version, the project can compile cleanly yet fail immediately at runtime.
 
-Bài thuộc chương **Khởi tạo dự án** của module **SPRING_WEB_SERVICES**. Mục tiêu là dựng nền tảng phụ thuộc ổn định cho phát triển dịch vụ SOAP **contract-first**: thiết kế XSD/WSDL, sinh và ánh xạ JAXB, xây dựng endpoint cùng SOAP client, xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích với các hệ thống doanh nghiệp. Ví dụ ưu tiên dòng **Spring Framework 6 / Spring-WS 4 / Spring Boot 3** với **Jakarta XML** trên Java 17 trở lên; dự án sử dụng thế hệ khác phải lựa chọn dependency tương ứng, không chép nguyên phiên bản một cách máy móc.
+This lesson belongs to the **Project Initialization** chapter of the **SPRING_WEB_SERVICES** module. The goal is to build a stable dependency foundation for **contract-first** SOAP development: designing XSD/WSDL, generating and mapping JAXB, building endpoints and SOAP clients, handling SOAP Faults, interceptors, XML security, WS-Security, certificates, and interoperability testing with enterprise systems. Examples prioritize the **Spring Framework 6 / Spring-WS 4 / Spring Boot 3** line with **Jakarta XML** on Java 17 or higher; projects using a different generation must choose corresponding dependencies rather than copying version numbers blindly.
 
-## 1. Nhìn tổng thể các lớp công nghệ
+## 1. Big Picture of the Technology Layers
 
-Một yêu cầu SOAP document/literal điển hình đi qua các lớp sau:
+A typical document/literal SOAP request flows through these layers:
 
 ```mermaid
 flowchart TD
@@ -16,109 +16,109 @@ flowchart TD
     D --> E["JAXB API + runtime: XML ↔ Java"]
     E --> F["XSD validation + business logic"]
     F --> G["JAXB marshal response"]
-    G --> H["Spring-WS / SAAJ gửi SOAP response"]
+    G --> H["Spring-WS / SAAJ sends SOAP response"]
     I["WS-Security / XML Signature / certificate"] -.-> C
     I -.-> D
 ```
 
-Sơ đồ mô tả trách nhiệm, không quy định thứ tự tuyệt đối của mọi interceptor; xác thực schema, chữ ký và các xử lý bảo mật có thể chạy ở những điểm khác nhau theo cấu hình. Các thư viện thường gặp:
+The diagram depicts responsibilities rather than prescribing an absolute interceptor order; schema validation, signatures, and security processing can run at different stages depending on configuration. Common libraries include:
 
-| Thành phần | Nhiệm vụ | API/package hoặc artifact điển hình |
+| Component | Responsibility | Typical API/Package or Artifact |
 | --- | --- | --- |
-| Spring Web Services | SOAP server/client, dispatch endpoint, interceptor, message factory | `org.springframework.ws:spring-ws-core`, thường qua Spring Boot starter |
-| SAAJ API | Tạo và truy cập SOAP Envelope, Header, Body, Attachment | `jakarta.xml.soap:jakarta.xml.soap-api`; package `jakarta.xml.soap` |
-| SAAJ implementation | Thực sự tạo `SOAPMessage`, cung cấp provider/factory | `com.sun.xml.messaging.saaj:saaj-impl` |
-| Jakarta XML Binding API (JAXB) | `JAXBContext`, `Marshaller`, `Unmarshaller`, annotation ánh xạ XML | `jakarta.xml.bind:jakarta.xml.bind-api`; package `jakarta.xml.bind` |
-| JAXB runtime provider | Triển khai marshal/unmarshal, metadata và runtime model | `org.glassfish.jaxb:jaxb-runtime` |
-| Jakarta Activation | Kiểu dữ liệu/handler cho content, attachment khi thư viện yêu cầu | `jakarta.activation:jakarta.activation-api` và provider tương thích nếu cần |
-| JAXP / DOM / SAX / StAX | Parser, Transformer, XSD validation trong Java SE | `javax.xml.parsers`, `javax.xml.transform`, `javax.xml.validation`, `javax.xml.stream` |
-| Spring XML Object Mapping | `Jaxb2Marshaller` để Spring-WS tích hợp JAXB | `org.springframework:spring-oxm` (thường đi qua starter) |
-| WS-Security (tùy chọn) | Chữ ký, mã hóa, token và chính sách bảo mật message | `org.springframework.ws:spring-ws-security` cùng các thành phần WSS4J phù hợp |
+| Spring Web Services | SOAP server/client, endpoint dispatch, interceptors, message factory | `org.springframework.ws:spring-ws-core`, usually via Spring Boot starter |
+| SAAJ API | Creates and accesses SOAP Envelope, Header, Body, Attachments | `jakarta.xml.soap:jakarta.xml.soap-api`; package `jakarta.xml.soap` |
+| SAAJ implementation | Actually creates `SOAPMessage`, supplies provider/factory | `com.sun.xml.messaging.saaj:saaj-impl` |
+| Jakarta XML Binding API (JAXB) | `JAXBContext`, `Marshaller`, `Unmarshaller`, XML mapping annotations | `jakarta.xml.bind:jakarta.xml.bind-api`; package `jakarta.xml.bind` |
+| JAXB runtime provider | Executes marshalling/unmarshalling, metadata, and runtime model | `org.glassfish.jaxb:jaxb-runtime` |
+| Jakarta Activation | Data types/handlers for content and attachments when required by libraries | `jakarta.activation:jakarta.activation-api` and compatible provider if needed |
+| JAXP / DOM / SAX / StAX | Parsers, Transformers, XSD validation in Java SE | `javax.xml.parsers`, `javax.xml.transform`, `javax.xml.validation`, `javax.xml.stream` |
+| Spring XML Object Mapping | `Jaxb2Marshaller` for Spring-WS JAXB integration | `org.springframework:spring-oxm` (usually brought in via starter) |
+| WS-Security (optional) | Signatures, encryption, tokens, and message-level security policies | `org.springframework.ws:spring-ws-security` with compatible WSS4J artifacts |
 
-**API khác implementation.** API quy định giao diện mà mã nguồn gọi; runtime provider chứa phần thực thi. Ví dụ có `jakarta.xml.bind.JAXBContext` trong compile classpath chưa chứng minh JVM đã có provider để tạo một `JAXBContext` lúc chạy. Tương tự, chỉ có `jakarta.xml.soap.MessageFactory` không có nghĩa `MessageFactory.newInstance()` sẽ tìm được SAAJ implementation.
+**API is not implementation.** The API defines the interface your code calls; the runtime provider contains the execution engine. Having `jakarta.xml.bind.JAXBContext` on the compile classpath does not prove the JVM has a provider to instantiate `JAXBContext` at runtime. Likewise, merely having `jakarta.xml.soap.MessageFactory` does not guarantee `MessageFactory.newInstance()` will find an SAAJ implementation.
 
-Spring Boot starter có thể đã kéo một số thành phần trên bằng dependency bắc cầu (*transitive dependency*). Vì vậy bảng là **bản đồ trách nhiệm**, không phải danh sách bắt buộc phải khai báo lại toàn bộ trong mọi dự án.
+Spring Boot starters may already pull in several of these via transitive dependencies. Therefore, this table is a **responsibility map**, not a checklist requiring explicit re-declaration of every row in every project.
 
-## 2. Vì sao phải quản lý Java, Spring và Jakarta đồng bộ?
+## 2. Why Manage Java, Spring, and Jakarta Together?
 
-### 2.1. Java 8 khác Java 11 trở lên
+### 2.1. Java 8 Differs from Java 11 and Higher
 
-Trong môi trường Java trước đây, nhiều API Java EE như JAXB hoặc SOAP with Attachments API được đóng gói cùng JDK. Từ **JDK 11**, các module Java EE/CORBA cũ, trong đó có JAXB và phần API SOAP liên quan, đã bị loại khỏi JDK. Một ứng dụng chuyển từ Java 8 lên Java 17 không thể mặc định tìm thấy `javax.xml.bind.JAXBContext` hay `javax.xml.soap.MessageFactory` chỉ bằng việc nâng JDK.
+In earlier Java environments, many Java EE APIs such as JAXB and SOAP with Attachments API were bundled with the JDK. Starting in **JDK 11**, legacy Java EE/CORBA modules—including JAXB and related SOAP APIs—were removed from the JDK. An application upgrading from Java 8 to Java 17 cannot expect to find `javax.xml.bind.JAXBContext` or `javax.xml.soap.MessageFactory` out of the box simply by upgrading the JDK.
 
-Điều đó không có nghĩa toàn bộ namespace `javax.xml.*` đã biến mất. Các API XML thuộc **Java SE**, như `javax.xml.parsers.DocumentBuilderFactory`, `javax.xml.transform.TransformerFactory` và `javax.xml.validation.SchemaFactory`, vẫn được hỗ trợ. Cần xem từng package thuộc nền tảng nào trước khi thay import.
+That does not mean the entire `javax.xml.*` namespace vanished. XML APIs belonging to **Java SE**, such as `javax.xml.parsers.DocumentBuilderFactory`, `javax.xml.transform.TransformerFactory`, and `javax.xml.validation.SchemaFactory`, remain supported. Check which platform each package belongs to before changing imports.
 
-### 2.2. Chuyển đổi `javax` sang `jakarta`
+### 2.2. Transitioning `javax` to `jakarta`
 
-Hệ Jakarta EE mới chuyển tên package của nhiều API Java EE:
+The modern Jakarta EE ecosystem renamed packages for many Java EE APIs:
 
-| Trước đây (thế hệ Java EE/JAXB 2.x) | Jakarta hiện đại | Ghi chú |
+| Previous (Java EE / JAXB 2.x era) | Modern Jakarta | Notes |
 | --- | --- | --- |
-| `javax.xml.bind.JAXBContext` | `jakarta.xml.bind.JAXBContext` | JAXB 3.x trở lên sử dụng namespace Jakarta |
-| `javax.xml.bind.annotation.XmlRootElement` | `jakarta.xml.bind.annotation.XmlRootElement` | Lớp JAXB sinh từ XSD phải khớp runtime |
-| `javax.xml.soap.SOAPMessage` | `jakarta.xml.soap.SOAPMessage` | SAAJ/Jakarta SOAP 2.x trở lên |
-| `javax.activation.DataHandler` | `jakarta.activation.DataHandler` | Phụ thuộc liên quan nội dung/attachment |
-| `javax.xml.validation.SchemaFactory` | **Vẫn là** `javax.xml.validation.SchemaFactory` | API thuộc Java SE; không đổi sang Jakarta |
-| `javax.xml.namespace.QName` | **Vẫn là** `javax.xml.namespace.QName` | API thuộc Java SE |
+| `javax.xml.bind.JAXBContext` | `jakarta.xml.bind.JAXBContext` | JAXB 3.x+ uses the Jakarta namespace |
+| `javax.xml.bind.annotation.XmlRootElement` | `jakarta.xml.bind.annotation.XmlRootElement` | XSD-generated JAXB classes must match runtime |
+| `javax.xml.soap.SOAPMessage` | `jakarta.xml.soap.SOAPMessage` | SAAJ/Jakarta SOAP 2.x+ |
+| `javax.activation.DataHandler` | `jakarta.activation.DataHandler` | Content/attachment-related dependency |
+| `javax.xml.validation.SchemaFactory` | **Remains** `javax.xml.validation.SchemaFactory` | Java SE API; do not switch to Jakarta |
+| `javax.xml.namespace.QName` | **Remains** `javax.xml.namespace.QName` | Java SE API |
 
-Nên chọn **một hệ sinh thái nhất quán** theo framework đã dùng. Với Spring Boot 3 / Spring Framework 6 / Spring-WS 4, mã JAXB và SAAJ dùng các package `jakarta.xml.bind.*` và `jakarta.xml.soap.*`. Với một dự án Spring cũ dùng `javax.*`, việc thêm một API `jakarta.*` mới không tự chuyển toàn bộ các lớp và provider sang Jakarta.
+Choose **one consistent ecosystem** aligned with your framework. With Spring Boot 3 / Spring Framework 6 / Spring-WS 4, JAXB and SAAJ code use `jakarta.xml.bind.*` and `jakarta.xml.soap.*`. For an older Spring project using `javax.*`, adding a newer `jakarta.*` API does not automatically migrate existing classes and providers to Jakarta.
 
-Một dấu hiệu xung đột là lớp được sinh có `javax.xml.bind.annotation.XmlRootElement` nhưng `Jaxb2Marshaller` chạy trên hệ Jakarta, hoặc runtime báo không thấy implementation/provider phù hợp. **Hai annotation ở hai package không phải cùng kiểu** dù tên lớp giống nhau. Để chuyển hệ, cần đồng bộ framework, thư viện, generator và mã nguồn được sinh.
+A telltale conflict sign is generated classes carrying `javax.xml.bind.annotation.XmlRootElement` while `Jaxb2Marshaller` runs on Jakarta, or runtime errors reporting no suitable implementation/provider found. **Two annotations in different packages are not the same type** even if their simple class names match. To switch generations, align the framework, libraries, generator, and generated sources together.
 
-### 2.3. Ma trận quyết định trước khi khai báo dependency
+### 2.3. Decision Matrix Before Declaring Dependencies
 
-| Dự án | Hướng chọn |
+| Project Profile | Direction to Choose |
 | --- | --- |
-| Spring Boot 3.x + Spring Framework 6 + Spring-WS 4.x | Dùng các API và runtime Jakarta tương thích; Java 17 là nền tảng phổ biến |
-| Spring Boot/Spring Framework thế hệ dùng `javax.*` | Giữ JAXB/SAAJ `javax` phù hợp nếu chưa có kế hoạch nâng cấp tổng thể |
-| Dự án Spring Boot phiên bản mới hơn | Kiểm tra BOM, Java baseline, Spring-WS và các thành phần Jakarta do phiên bản Boot đó hỗ trợ |
-| Client SOAP kết nối dịch vụ RPC/encoded cũ | Kiểm tra stack client có hỗ trợ binding; chỉ thêm SAAJ/JAXB không bảo đảm RPC/encoded tương thích |
-| Ứng dụng chỉ cần XML thuần/XSD validation | Có thể chỉ cần JAXP; không nhất thiết cần toàn bộ Spring-WS/SAAJ |
+| Spring Boot 3.x + Spring Framework 6 + Spring-WS 4.x | Use compatible Jakarta APIs and runtimes; Java 17 is a common baseline |
+| Spring Boot/Spring Framework generation using `javax.*` | Keep aligned `javax` JAXB/SAAJ if there is no full upgrade plan yet |
+| Newer Spring Boot release project | Verify BOM, Java baseline, Spring-WS, and Jakarta components supported by that Boot release |
+| SOAP client calling legacy RPC/encoded services | Check client stack binding support; adding SAAJ/JAXB alone does not guarantee RPC/encoded compatibility |
+| App only needs plain XML/XSD validation | JAXP alone may suffice; full Spring-WS/SAAJ may be unnecessary |
 
-**Không hard-code một tập số phiên bản “mới nhất” ở nhiều nơi.** Chọn phiên bản nền tảng Spring Boot và Java được dự án hỗ trợ, để BOM/dependency management điều phối phần lớn phiên bản, sau đó chỉ override có chủ đích khi có lý do và kiểm thử tương thích.
+**Do not hardcode a set of "latest" version numbers in multiple places.** Pick the project-supported Spring Boot and Java platform versions, let BOM/dependency management coordinate most versions, and only add targeted overrides with documented justification and compatibility tests.
 
-## 3. Bắt đầu từ Spring Boot starter
+## 3. Starting from the Spring Boot Starter
 
-Với ứng dụng Spring Boot dùng Spring-WS, điểm khởi đầu thường là:
+For Spring Boot apps using Spring-WS, the typical starting point is:
 
 ```text
 org.springframework.boot:spring-boot-starter-web-services
 ```
 
-Starter giúp tập hợp các dependency phổ biến để chạy SOAP server/client với Spring-WS. Tuy nhiên, **không suy luận mọi bản starter đều có đủ mọi API, provider, công cụ sinh JAXB hoặc WS-Security**. Cần kiểm tra dependency graph thực tế của dự án và xem thành phần nào được tải vào **runtime classpath**.
+The starter gathers common dependencies for running a Spring-WS SOAP server/client. However, **do not assume every starter version includes every API, provider, JAXB generator, or WS-Security module**. Inspect the project's actual dependency graph and verify what lands on the **runtime classpath**.
 
 ### 3.1. Gradle (Groovy DSL)
 
-Ví dụ dưới giả định dự án **đã áp dụng Spring Boot plugin và dependency management/BOM** theo phiên bản nền tảng đã chọn:
+The example below assumes the project **already applies the Spring Boot plugin and BOM/dependency management** for the chosen platform version:
 
 ```groovy
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-web-services'
 
-    // Cần khi mã nguồn sử dụng trực tiếp Jakarta JAXB API/annotation.
+    // Needed when source code directly uses Jakarta JAXB APIs/annotations.
     implementation 'jakarta.xml.bind:jakarta.xml.bind-api'
 
-    // Runtime provider để JAXB marshal/unmarshal.
+    // Runtime provider for JAXB marshalling/unmarshalling.
     runtimeOnly 'org.glassfish.jaxb:jaxb-runtime'
 
-    // Cần khi dùng trực tiếp SAAJ API hoặc starter chưa cung cấp nó.
+    // Needed when directly using SAAJ APIs or when the starter omits them.
     implementation 'jakarta.xml.soap:jakarta.xml.soap-api'
 
-    // Runtime provider cho SOAP MessageFactory.
+    // Runtime provider for SOAP MessageFactory.
     runtimeOnly 'com.sun.xml.messaging.saaj:saaj-impl'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
 }
 ```
 
-Các dòng bổ sung ngoài starter là **minh họa để chỉ rõ vai trò**, không nhất thiết phải giữ nguyên tất cả nếu đã có cùng phiên bản thích hợp qua dependency bắc cầu. Ví dụ `runtimeOnly` phù hợp khi mã ứng dụng không import trực tiếp lớp triển khai provider; thư viện triển khai chỉ cần ở runtime.
+The extra lines beyond the starter are **illustrative to clarify roles**, and do not all need to be kept if identical compatible versions already arrive transitively. For example, `runtimeOnly` fits when application code never imports provider implementation classes directly; the implementation jar is needed only at runtime.
 
-Các tọa độ không ghi version trong ví dụ chỉ dùng được khi **BOM đang quản lý phiên bản của chúng**. Nếu BOM không quản lý một artifact, Gradle sẽ cần version rõ ràng qua version catalog/constraint/dependency declaration của dự án. Không dùng một version không tương thích chỉ để hết lỗi resolve dependency.
+Versionless coordinates in this snippet work only when the **BOM manages their versions**. If the BOM does not manage an artifact, Gradle requires an explicit version via version catalog, constraints, or dependency declarations. Never pick an incompatible version merely to silence dependency resolution errors.
 
-Nếu chỉ viết một SOAP client bằng `WebServiceTemplate`, starter vẫn có thể phù hợp; không cần thêm JAX-WS client stack một cách mặc định.
+If you are only writing a SOAP client with `WebServiceTemplate`, the starter can still fit; there is no need to add a JAX-WS client stack by default.
 
 ### 3.2. Maven
 
-Ví dụ tương đương cho dự án **đã dùng Spring Boot parent hoặc đã import Spring Boot BOM**:
+Equivalent example for a project **using the Spring Boot parent or importing the Spring Boot BOM**:
 
 ```xml
 <dependencies>
@@ -155,24 +155,24 @@ Ví dụ tương đương cho dự án **đã dùng Spring Boot parent hoặc đ
 </dependencies>
 ```
 
-Đây là **đoạn dependency**, chưa phải `pom.xml` đầy đủ: project cần khai báo parent hoặc BOM và cấu hình Java/build plugin. Nếu dependency management không cung cấp phiên bản cho một artifact, Maven sẽ yêu cầu bổ sung `version` thích hợp trong quản lý phụ thuộc. Không vừa quản lý toàn bộ bằng BOM vừa gắn các version tùy tiện cho JAXB/SAAJ theo từng dependency.
+This is a **dependencies snippet**, not a complete `pom.xml`: the project must declare its parent or BOM and configure Java/build plugins. If dependency management does not supply a version for an artifact, Maven will require an appropriate `version` in dependency management. Do not simultaneously manage everything via BOM while pinning arbitrary per-dependency versions on JAXB/SAAJ.
 
-### 3.3. Dependency scopes ảnh hưởng tới runtime
+### 3.3. Dependency Scopes Affecting Runtime
 
-| Maven | Gradle thường tương ứng | Khi nào dùng |
+| Maven | Typical Gradle Equivalent | When to Use |
 | --- | --- | --- |
-| `compile` (mặc định) | `implementation` | API được mã ứng dụng import, cần khi biên dịch và chạy |
-| `runtime` | `runtimeOnly` | Provider implementation chỉ được phát hiện lúc chạy |
-| `test` | `testImplementation` / `testRuntimeOnly` | Mock server, assertions, công cụ test |
-| `provided` | `compileOnly` (tùy đóng gói) | Thư viện do container cung cấp; phải xác nhận runtime thật sự có |
+| `compile` (default) | `implementation` | APIs imported by application code, needed at compile and runtime |
+| `runtime` | `runtimeOnly` | Provider implementations discovered dynamically at runtime |
+| `test` | `testImplementation` / `testRuntimeOnly` | Mock servers, assertions, testing utilities |
+| `provided` | `compileOnly` (depends on packaging) | Container-supplied libraries; verify runtime actually provides them |
 
-Đặc biệt thận trọng với `provided` hoặc `compileOnly` cho SAAJ/JAXB trong ứng dụng chạy JDK 17: **JDK không tự cung cấp các Java EE provider cũ**. Nếu nhầm scope, `compile` vẫn có thể PASS nhưng gọi SOAP hay marshal XML khi chạy sẽ lỗi.
+Exercise special caution with `provided` or `compileOnly` for SAAJ/JAXB in JDK 17 applications: **the JDK does not supply legacy Java EE providers**. With the wrong scope, `compile` can PASS while SOAP calls or XML marshalling fail at runtime.
 
-## 4. JAXB: API, runtime, annotation và công cụ sinh mã
+## 4. JAXB: API, Runtime, Annotations, and Code Generation Tools
 
-### 4.1. JAXB thực hiện công việc gì?
+### 4.1. What Does JAXB Do?
 
-Với hợp đồng XSD:
+Given an XSD contract:
 
 ```xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -188,7 +188,7 @@ Với hợp đồng XSD:
 </xs:schema>
 ```
 
-Lớp Java tương ứng có thể sinh từ XSD bằng công cụ JAXB/XJC hoặc được viết để minh họa:
+The matching Java class can be generated from the XSD using JAXB/XJC tools or written for illustration:
 
 ```java
 import jakarta.xml.bind.annotation.XmlAccessType;
@@ -223,9 +223,9 @@ public class PingRequest {
 }
 ```
 
-Ví dụ dùng `@XmlRootElement`, `@XmlType` và `@XmlElement` từ **Jakarta JAXB** để tạo đúng QName và thứ tự trường. Trong sản phẩm contract-first, ưu tiên **XSD là nguồn sự thật**, sau đó sinh mã để giảm nguy cơ Java model và schema lệch nhau. Tên class, package và annotation thực tế phụ thuộc binding/generator đã chọn.
+The example uses `@XmlRootElement`, `@XmlType`, and `@XmlElement` from **Jakarta JAXB** to produce the exact QName and field order. In contract-first projects, keep **XSD as the source of truth** and generate code to reduce drift between Java models and schemas. Actual class names, packages, and annotations depend on the chosen bindings/generator.
 
-Chạy thử JAXB tại runtime:
+Testing JAXB at runtime:
 
 ```java
 import jakarta.xml.bind.JAXBContext;
@@ -255,22 +255,22 @@ public class JaxbSmoke {
 }
 ```
 
-Nếu chương trình compile được nhưng thất bại ở `JAXBContext.newInstance(...)` với thông báo không tìm thấy JAXB implementation/provider, hãy kiểm tra `jaxb-runtime` trong runtime classpath và các version Jakarta JAXB. Một lỗi do QName/annotation có thể chỉ xuất hiện khi marshal hoặc unmarshal chứ không xuất hiện lúc tạo context.
+If the program compiles yet fails at `JAXBContext.newInstance(...)` reporting no JAXB implementation/provider found, inspect `jaxb-runtime` on the runtime classpath and Jakarta JAXB versions. An error caused by QNames/annotations may surface only during marshalling or unmarshalling rather than context creation.
 
-### 4.2. JAXB code generation là thành phần riêng
+### 4.2. JAXB Code Generation Is a Separate Component
 
-**JAXB runtime** và **XJC code generator** là hai vai trò khác nhau:
+**JAXB runtime** and **XJC code generator** play two distinct roles:
 
-- `jaxb-runtime` cần khi ứng dụng đang chạy để chuyển đổi đối tượng/XML.
-- XJC hoặc một Maven/Gradle JAXB plugin sinh mã nguồn Java từ XSD **trong build**.
+- `jaxb-runtime` is required while the application runs to convert objects/XML.
+- XJC or a Maven/Gradle JAXB plugin generates Java source files from XSD **during the build**.
 
-Plugin sinh mã phải khớp hệ namespace với ứng dụng: XJC thế hệ JAXB 2.x thường sinh import `javax.xml.bind.*`; công cụ sinh mã Jakarta phù hợp phải tạo `jakarta.xml.bind.*`. Đừng thêm plugin JAXB 2.x vào dự án Spring Boot 3 rồi âm thầm dùng lớp generated `javax.*` với JAXB runtime Jakarta.
+The generation plugin must match the application's namespace generation: JAXB 2.x-era XJC usually emits `javax.xml.bind.*` imports; a Jakarta-compatible generator must emit `jakarta.xml.bind.*`. Never drop a JAXB 2.x plugin into a Spring Boot 3 project and silently pair `javax.*` generated classes with a Jakarta JAXB runtime.
 
-Quy trình contract-first điển hình:
+Typical contract-first workflow:
 
 ```mermaid
 flowchart LR
-    X["orders.xsd (hợp đồng nguồn)"] --> G["XJC / JAXB build plugin"]
+    X["orders.xsd (source contract)"] --> G["XJC / JAXB build plugin"]
     G --> J["generated Java classes: jakarta.xml.bind"]
     J --> R["JAXB runtime + Spring OXM"]
     R --> W["Spring-WS endpoint / WebServiceTemplate"]
@@ -278,11 +278,11 @@ flowchart LR
     V --> W
 ```
 
-Nên cấu hình generated sources trong build, không sửa trực tiếp mã được sinh; khi đổi schema, sinh lại và kiểm thử tính tương thích request/response. Version của plugin generator, API, runtime và Java baseline phải được kiểm tra như một nhóm.
+Configure generated sources inside the build and avoid hand-editing generated code; when schemas change, regenerate and verify request/response compatibility. Generator plugin, API, runtime, and Java baseline versions must be validated together as a group.
 
 ### 4.3. Spring OXM: `Jaxb2Marshaller`
 
-Spring-WS thường tích hợp JAXB qua `Jaxb2Marshaller` trong Spring OXM. Ví dụ:
+Spring-WS typically integrates JAXB via `Jaxb2Marshaller` in Spring OXM. Example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -298,8 +298,8 @@ public class SoapClientConfiguration {
         Jaxb2Marshaller marshaller = new Jaxb2Marshaller();
         marshaller.setClassesToBeBound(PingRequest.class);
 
-        // Không cho phép DTD/thực thể ngoài trong unmarshal từ XML
-        // không tin cậy; vẫn kiểm tra cấu hình parser thực tế.
+        // Disallow DTDs/external entities when unmarshalling untrusted XML;
+        // still verify actual parser configuration.
         marshaller.setSupportDtd(false);
         marshaller.setProcessExternalEntities(false);
         return marshaller;
@@ -316,15 +316,15 @@ public class SoapClientConfiguration {
 }
 ```
 
-`setClassesToBeBound` thuận tiện cho một số lớp có `@XmlRootElement`. Với mã generated từ schema lớn, có thể cấu hình `setContextPath` cho package chứa mô hình JAXB phù hợp (ví dụ có `ObjectFactory` hoặc `jaxb.index`). Chọn một cách tương ứng với tổ chức classes; đừng khai báo một package không tồn tại rồi kết luận provider thiếu.
+`setClassesToBeBound` is convenient for a handful of `@XmlRootElement` classes. For code generated from larger schemas, configure `setContextPath` pointing to the package containing JAXB model metadata (such as `ObjectFactory` or `jaxb.index`). Choose the option matching your class layout; never specify a nonexistent package and assume the provider is missing.
 
-**JAXB mapping khác XSD validation.** Khả năng marshal/unmarshal được một XML không chứng minh XML đó tuân thủ đầy đủ `minOccurs`, `xs:choice`, `xs:sequence` hoặc các facet của XSD. Cần bật validation tường minh tại biên SOAP hoặc trên marshaller/unmarshaller khi hợp đồng yêu cầu.
+**JAXB mapping is not XSD validation.** Being able to marshal/unmarshal an XML document does not prove it satisfies `minOccurs`, `xs:choice`, `xs:sequence`, or XSD facets. Enable explicit validation at the SOAP boundary or on the marshaller/unmarshaller when the contract requires it.
 
-## 5. SAAJ: API và implementation cho SOAP Envelope
+## 5. SAAJ: API and Implementation for SOAP Envelopes
 
-**SAAJ** (*SOAP with Attachments API for Java*) cung cấp các loại như `SOAPMessage`, `SOAPEnvelope`, `SOAPHeader`, `SOAPBody`, `SOAPPart` và `AttachmentPart`. SAAJ khác JAXB: JAXB ánh xạ dữ liệu ứng dụng thành XML, còn SAAJ thao tác với thông điệp SOAP hoàn chỉnh có Header và Body.
+**SAAJ** (*SOAP with Attachments API for Java*) provides types such as `SOAPMessage`, `SOAPEnvelope`, `SOAPHeader`, `SOAPBody`, `SOAPPart`, and `AttachmentPart`. SAAJ differs from JAXB: JAXB maps application data to XML, whereas SAAJ manipulates complete SOAP messages with Headers and Bodies.
 
-### 5.1. Kiểm tra provider bằng smoke test
+### 5.1. Verifying the Provider with a Smoke Test
 
 ```java
 import jakarta.xml.soap.MessageFactory;
@@ -351,9 +351,9 @@ public class SaajSmoke {
 }
 ```
 
-Nếu chương trình thất bại **ngay tại `MessageFactory.newInstance()`**, khả năng thường gặp là không có SAAJ provider hoặc provider không tương thích với API đang dùng. Kiểm tra `jakarta.xml.soap-api` và `saaj-impl` ở runtime, đồng thời xem có vô tình kéo một implementation chỉ dành cho `javax.xml.soap` hay không.
+If the program fails **immediately at `MessageFactory.newInstance()`**, the usual cause is a missing SAAJ provider or a provider incompatible with the API in use. Check `jakarta.xml.soap-api` and `saaj-impl` at runtime, and confirm no `javax.xml.soap`-only implementation was pulled in accidentally.
 
-Với SOAP 1.2, có thể yêu cầu protocol phù hợp:
+For SOAP 1.2, request the matching protocol:
 
 ```java
 import jakarta.xml.soap.MessageFactory;
@@ -363,11 +363,11 @@ MessageFactory soap12Factory =
         MessageFactory.newInstance(SOAPConstants.SOAP_1_2_PROTOCOL);
 ```
 
-Điều này chỉ tạo message factory theo SOAP 1.2 nếu provider hỗ trợ. Muốn client/server giao tiếp thành công, **WSDL binding, SOAP Envelope namespace, HTTP Content-Type và policy** cũng phải khớp SOAP version. Không chỉ đổi factory rồi giữ nguyên message SOAP 1.1.
+This creates a SOAP 1.2 message factory only if the provider supports it. For client/server communication to succeed, **WSDL binding, SOAP Envelope namespace, HTTP Content-Type, and policy** must all match the SOAP version. Never swap the factory alone while leaving SOAP 1.1 messages unchanged.
 
-### 5.2. SAAJ trong Spring-WS
+### 5.2. SAAJ in Spring-WS
 
-Spring-WS cung cấp `SaajSoapMessageFactory` để dùng SAAJ làm `WebServiceMessageFactory`. Nếu auto-configuration đã tạo factory phù hợp, không cần định nghĩa bean thứ hai. Khi cần điều khiển SOAP version tường minh:
+Spring-WS provides `SaajSoapMessageFactory` to use SAAJ as the `WebServiceMessageFactory`. If auto-configuration already creates an appropriate factory, there is no need to define a second bean. When explicit SOAP version control is required:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -386,62 +386,62 @@ public class SoapMessageConfiguration {
 }
 ```
 
-Ví dụ này minh họa cấu hình có chủ đích cho SOAP 1.1; việc Spring-WS dùng factory nào còn phụ thuộc ứng dụng và các bean hiện có. Khi sử dụng trong Spring, vòng đời bean sẽ gọi bước khởi tạo phù hợp theo contract của factory. Không đặt SOAP version khác với WSDL đã công bố.
+This example illustrates deliberate configuration for SOAP 1.1; which factory Spring-WS uses depends on the application and existing beans. When managed by Spring, the bean lifecycle invokes the factory's initialization steps per contract. Never configure a SOAP version different from the published WSDL.
 
-### 5.3. Attachment, Activation và các triển khai liên quan
+### 5.3. Attachments, Activation, and Related Implementations
 
-Khi gửi tài liệu đính kèm hoặc xử lý nội dung nhị phân, SAAJ có thể sử dụng Jakarta Activation. Một dependency có thể kéo `jakarta.activation-api` và implementation phù hợp theo dạng bắc cầu. Nếu chức năng attachment cần `DataHandler` hoặc provider nội dung, hãy kiểm tra cả runtime classpath; tùy framework có thể cần bổ sung implementation Jakarta Activation như một dependency runtime tương thích.
+When sending attachments or binary payloads, SAAJ can rely on Jakarta Activation. A dependency may pull `jakarta.activation-api` and a matching implementation transitively. If attachment features require `DataHandler` or content providers, inspect the runtime classpath as well; depending on your framework, you may need to add a compatible Jakarta Activation runtime implementation explicitly.
 
-SOAP attachments truyền bằng MIME và các chuẩn liên quan, khác với việc chèn Base64 vào text của một phần tử XML. Trong WS-Security, phạm vi ký/mã hóa attachment là câu chuyện riêng; không giả định rằng ký SOAP Body sẽ tự bảo vệ mọi attachment.
+SOAP attachments use MIME and related standards, which is distinct from embedding Base64 inside an XML element's text. Under WS-Security, signing/encrypting attachments is a separate concern; never assume signing the SOAP Body automatically protects every attachment.
 
-## 6. Phân biệt SAAJ, JAXB, JAXP và JAX-WS để tránh phụ thuộc thừa
+## 6. Distinguishing SAAJ, JAXB, JAXP, and JAX-WS to Avoid Extra Dependencies
 
-Các tên đều chứa “XML” hoặc “SOAP” nhưng phục vụ các tầng khác nhau:
+These names all mention "XML" or "SOAP", yet they serve different layers:
 
-| Công nghệ | Điều nó cung cấp | Có cần riêng trong Spring-WS? |
+| Technology | What It Provides | Separately Needed in Spring-WS? |
 | --- | --- | --- |
-| **SAAJ** | Mô hình và tạo SOAP message, header/body, attachment | Cần khi ứng dụng dùng SAAJ-based message factory; provider phải hiện diện |
-| **JAXB/Jakarta XML Binding** | Marshal/unmarshal Java object ↔ XML | Cần khi chọn JAXB làm công cụ ánh xạ payload |
-| **JAXP** | Parser DOM/SAX, Transformer, XSD validation | Nhiều API thuộc Java SE; dùng để xử lý XML/schema |
-| **JAX-WS/Jakarta XML Web Services** | API lập trình web service theo mô hình JAX-WS như `@WebService` và proxy/stub | **Không bắt buộc** cho Spring-WS `@Endpoint` hoặc `WebServiceTemplate` |
-| **WSS4J / Spring-WS security** | WS-Security header, signature, encryption, token | Chỉ thêm khi dùng WS-Security theo hợp đồng |
+| **SAAJ** | Models and builds SOAP messages, headers/bodies, attachments | Needed when using SAAJ-based message factories; provider must be present |
+| **JAXB/Jakarta XML Binding** | Marshals/unmarshals Java objects ↔ XML | Needed when choosing JAXB for payload mapping |
+| **JAXP** | DOM/SAX parsers, Transformers, XSD validation | Many APIs are in Java SE; used for XML/schema processing |
+| **JAX-WS/Jakarta XML Web Services** | Web service programming APIs like `@WebService` and proxies/stubs | **Not required** for Spring-WS `@Endpoint` or `WebServiceTemplate` |
+| **WSS4J / Spring-WS security** | WS-Security headers, signatures, encryption, tokens | Add only when WS-Security is required by contract |
 
-Spring-WS dùng `@Endpoint` và thường định tuyến theo `@PayloadRoot`; đây không phải cùng mô hình annotation với JAX-WS `@WebService`. Không thêm cả JAX-WS runtime, SOAP client generator và framework khác chỉ để giải quyết lỗi JAXB provider, bởi các thư viện này có thể mang transitive dependencies không cùng phiên bản.
+Spring-WS uses `@Endpoint` and routes typically via `@PayloadRoot`; it is not the same annotation model as JAX-WS `@WebService`. Do not add an entire JAX-WS runtime, SOAP client generator, and competing framework just to fix a JAXB provider error, as those libraries can introduce mismatched transitive dependency versions.
 
-## 7. Khởi tạo dịch vụ SOAP contract-first theo một luồng nhất quán
+## 7. Initializing a Contract-First SOAP Service in a Consistent Flow
 
-Giả sử cần dịch vụ `SubmitOrder` dựa trên XSD và WSDL document/literal. Cấu trúc làm việc có thể theo thứ tự:
+Suppose you need a `SubmitOrder` service based on XSD and document/literal WSDL. Your workflow can follow this order:
 
 ```mermaid
 flowchart TD
-    A["Chọn JDK + Spring Boot/WS Jakarta"] --> B["Starter + BOM"]
-    B --> C["XSD/WSDL contract-first"]
-    C --> D["XJC sinh lớp Jakarta JAXB"]
+    A["Choose JDK + Spring Boot/WS Jakarta"] --> B["Starter + BOM"]
+    B --> C["Contract-first XSD/WSDL"]
+    C --> D["XJC generates Jakarta JAXB classes"]
     D --> E["Jaxb2Marshaller + SaajSoapMessageFactory"]
     E --> F["Spring-WS @Endpoint / WebServiceTemplate"]
     F --> G["XSD validation + SOAP Fault"]
-    G --> H["WS-Security/TLS nếu hợp đồng yêu cầu"]
+    G --> H["WS-Security/TLS if contract requires"]
     H --> I["Contract/integration tests"]
 ```
 
-### 7.1. Các bước thực hiện
+### 7.1. Execution Steps
 
-1. **Chọn cặp framework và Java:** xác định Java baseline của Spring Boot và phiên bản Spring-WS được hỗ trợ. Với Boot 3/Spring-WS 4, chọn nguồn mã và thư viện Jakarta.
-2. **Bật dependency management tập trung:** dùng Spring Boot parent/BOM hoặc version catalog phù hợp; thống nhất version compile, runtime và code generator.
-3. **Thêm starter web services:** kiểm tra `spring-ws-core`, JAXB/SAAJ API/provider trong đồ thị runtime thay vì khai báo trùng theo suy đoán.
-4. **Lưu XSD/WSDL làm nguồn hợp đồng:** khai báo `targetNamespace`, request/response elements, document/literal binding và địa chỉ endpoint thích hợp.
-5. **Sinh JAXB class từ XSD:** bảo đảm code generator tạo `jakarta.xml.bind.*` đối với stack Jakarta.
-6. **Cấu hình JAXB marshaller:** trỏ tới đúng lớp/package generated, kiểm tra QName và chính sách xử lý DTD/external entity.
-7. **Cấu hình SAAJ factory nếu cần:** dùng SOAP version phù hợp WSDL; kiểm tra provider runtime.
-8. **Triển khai endpoint và client:** dùng `@Endpoint`, `@PayloadRoot` và `WebServiceTemplate`; không tự đóng SOAP Envelope thủ công khi framework đã quản lý.
-9. **Thêm XSD validation và Fault mapping:** kiểm tra payload sai hợp đồng và lỗi nghiệp vụ với SOAP Fault có chủ đích.
-10. **Thêm bảo mật phù hợp:** TLS/chứng chỉ cho kết nối, WS-Security cho bảo vệ message nếu có yêu cầu; kiểm thử trust và signature độc lập.
+1. **Choose framework and Java pair:** determine Spring Boot's Java baseline and supported Spring-WS version. With Boot 3/Spring-WS 4, choose Jakarta code and libraries.
+2. **Enable centralized dependency management:** use the Spring Boot parent/BOM or a suitable version catalog; align compile, runtime, and codegen versions.
+3. **Add the Web Services starter:** inspect `spring-ws-core` and JAXB/SAAJ API/providers in the runtime graph rather than duplicating declarations by guesswork.
+4. **Store XSD/WSDL as contract sources:** define `targetNamespace`, request/response elements, document/literal binding, and appropriate endpoint address.
+5. **Generate JAXB classes from XSD:** ensure the code generator emits `jakarta.xml.bind.*` for Jakarta stacks.
+6. **Configure JAXB marshaller:** point to generated classes/packages, verify QNames, and set DTD/external entity policies.
+7. **Configure SAAJ factory if needed:** match the WSDL's SOAP version; verify the runtime provider.
+8. **Implement endpoint and client:** use `@Endpoint`, `@PayloadRoot`, and `WebServiceTemplate`; avoid building SOAP Envelopes manually when the framework manages them.
+9. **Add XSD validation and Fault mapping:** handle contract-invalid payloads and business errors with deliberate SOAP Faults.
+10. **Add appropriate security:** TLS/certificates for transport, WS-Security for message protection if required; test trust and signatures independently.
 
-Khi làm contract-first, việc chạy được starter **chưa đủ** để chứng minh WSDL/XSD và JAXB khớp nhau; nên xác minh payload qua round-trip, schema validation và test client/server thực tế.
+In contract-first work, getting the starter to boot is **not enough** to prove WSDL/XSD and JAXB match; verify payloads via round-trips, schema validation, and real client/server tests.
 
-### 7.2. Spring-WS endpoint tối giản
+### 7.2. Minimal Spring-WS Endpoint
 
-Với lớp `PingRequest` ở mục 4, một endpoint có thể nhận request theo QName:
+With `PingRequest` from section 4, an endpoint can accept requests by QName:
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -463,11 +463,11 @@ public class PingEndpoint {
 }
 ```
 
-Ví dụ này **cần bổ sung** phần tử `PingResponse` vào XSD và sinh lớp `PingResponse` tương ứng nếu muốn chạy; `Jaxb2Marshaller` ở mục 4 cũng phải bind lớp response. Đây là ví dụ định tuyến endpoint, không phải toàn bộ một service độc lập. Cần có servlet mapping, WSDL công bố, schema và cấu hình marshaller phù hợp.
+This example **requires adding** a `PingResponse` element to the XSD and generating the corresponding `PingResponse` class to run; `Jaxb2Marshaller` in section 4 must also bind the response class. This illustrates endpoint routing, not a complete standalone service. Servlet mapping, WSDL exposure, schemas, and marshaller setup are still required.
 
-### 7.3. Khi nào cần một dependency WS-Security riêng?
+### 7.3. When Do You Need a Separate WS-Security Dependency?
 
-Spring-WS core không tự xử lý mọi yêu cầu chữ ký hay encryption chỉ nhờ SAAJ/JAXB. Nếu hợp đồng yêu cầu WS-Security, cần mô-đun bảo mật Spring-WS và thư viện WSS4J tương thích (cùng keystore/truststore, cấu hình khóa và policy), ví dụ:
+Spring-WS core does not handle all signature or encryption needs via SAAJ/JAXB alone. If the contract requires WS-Security, add the Spring-WS security module and compatible WSS4J libraries (along with keystore/truststore, key config, and policies), for example:
 
 ```groovy
 dependencies {
@@ -475,34 +475,34 @@ dependencies {
 }
 ```
 
-Dòng này cũng giả định dependency management hoặc version catalog cung cấp version tương thích. Thêm module mới chỉ là điều kiện về thư viện; phải cấu hình interceptor, cryptographic provider, chứng chỉ, alias, chính sách chữ ký/mã hóa và kiểm thử thực tế. TLS bảo vệ kênh kết nối, còn WS-Security bảo vệ các phần của SOAP message ở tầng thông điệp; hai lớp có phạm vi khác nhau.
+This line also assumes dependency management or a version catalog supplies a compatible version. Adding the module satisfies only the library requirement; you must still configure interceptors, cryptographic providers, certificates, aliases, signing/encryption policies, and run real tests. TLS protects the transport channel, while WS-Security protects parts of the SOAP message at the message layer; the two layers have distinct scopes.
 
-## 8. Chẩn đoán lỗi dependency ở lúc chạy
+## 8. Diagnosing Dependency Errors at Runtime
 
-Một số lỗi thường xuất hiện khi khởi tạo:
+Several errors frequently appear during initialization:
 
-| Triệu chứng / ví dụ thông điệp | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom / Sample Message | Possible Cause | Where to Check |
 | --- | --- | --- |
-| `ClassNotFoundException: jakarta.xml.bind.JAXBContext` | Không có JAXB API Jakarta ở classpath phù hợp | Kiểm tra dependency API và cấu hình module/classpath |
-| `JAXBException: Implementation of Jakarta XML Binding-API has not been found` | Có API nhưng không có runtime provider hoặc provider không được phát hiện | Kiểm tra `jaxb-runtime`, ServiceLoader, scope và version |
-| `ClassNotFoundException: javax.xml.bind.JAXBContext` | Thư viện hoặc generated code còn dùng namespace cũ | Đồng bộ stack Jakarta hoặc giữ stack cũ nhất quán |
-| `SOAPException: Unable to create SAAJ meta-factory` | SAAJ API không thấy provider, provider sai thế hệ hoặc classloader | Kiểm tra `saaj-impl` ở runtime và loại bỏ xung đột `javax/jakarta` |
-| `NoClassDefFoundError: jakarta/activation/...` | Thiếu API/provider Activation cần cho dependency/attachment | Xem dependency tree và bổ sung triển khai tương thích |
-| `NoSuchMethodError` / `LinkageError` trong JAXB/SAAJ | Phiên bản thư viện bắc cầu không tương thích | Kiểm tra version được chọn bởi Maven/Gradle, tránh override tùy tiện |
-| `IllegalAnnotationsException` hoặc lỗi JAXB model | Class/annotation không phù hợp JAXB mapping | Xem annotation, `@XmlRootElement`, ctor mặc định và mã generated |
-| Unmarshal nhận sai QName hoặc trả lỗi phần tử mong đợi | Namespace/XSD/WSDL hoặc lớp generated lệch phiên bản | So sánh targetNamespace, localPart, elementFormDefault, schema |
-| Endpoint nhận được SOAP nhưng không xác thực được payload | Validation chưa bật hoặc đang dùng XSD sai | Kiểm tra `PayloadValidatingInterceptor` và nguồn XSD |
-| SOAP Fault khi gửi SOAP 1.2 tới endpoint SOAP 1.1 | SOAP version và binding khác nhau | Kiểm tra MessageFactory, WSDL, Envelope và HTTP media type |
+| `ClassNotFoundException: jakarta.xml.bind.JAXBContext` | Jakarta JAXB API missing from appropriate classpath | Inspect API dependency and module/classpath configuration |
+| `JAXBException: Implementation of Jakarta XML Binding-API has not been found` | API present but runtime provider missing or undiscoverable | Check `jaxb-runtime`, ServiceLoader, scope, and version |
+| `ClassNotFoundException: javax.xml.bind.JAXBContext` | Library or generated code still uses legacy namespace | Align on Jakarta stack or keep legacy stack consistent |
+| `SOAPException: Unable to create SAAJ meta-factory` | SAAJ API cannot find provider, wrong generation, or classloader issue | Verify `saaj-impl` at runtime and remove `javax/jakarta` conflicts |
+| `NoClassDefFoundError: jakarta/activation/...` | Missing Activation API/provider required by dependencies/attachments | Check dependency tree and add compatible implementation |
+| `NoSuchMethodError` / `LinkageError` in JAXB/SAAJ | Incompatible transitive library versions | Inspect resolved versions in Maven/Gradle; avoid arbitrary overrides |
+| `IllegalAnnotationsException` or JAXB model errors | Classes/annotations incompatible with JAXB mapping | Inspect annotations, `@XmlRootElement`, default constructor, generated code |
+| Unmarshal hits wrong QName or expects missing element | Namespace/XSD/WSDL or generated classes out of sync | Compare `targetNamespace`, `localPart`, `elementFormDefault`, schema |
+| Endpoint receives SOAP yet skips payload validation | Validation disabled or pointed at wrong XSD | Check `PayloadValidatingInterceptor` and XSD resource |
+| SOAP Fault when sending SOAP 1.2 to SOAP 1.1 endpoint | Mismatched SOAP version and binding | Inspect `MessageFactory`, WSDL, Envelope, and HTTP media type |
 
-Tên thông điệp lỗi thực tế tùy phiên bản API/provider và thời điểm phát hiện lỗi. Chẩn đoán nên bắt đầu từ **exception cause cuối cùng** và đồ thị dependency đã resolve, không chỉ nhìn exception của Spring ở tầng trên.
+Exact error message wording varies with API/provider versions and failure stage. Start diagnosis from the **root cause exception** and the resolved dependency graph rather than stopping at top-level Spring exceptions.
 
-### 8.1. Kiểm tra bằng Maven
+### 8.1. Inspecting with Maven
 
 ```bash
 mvn dependency:tree
 ```
 
-Có thể lọc tọa độ cần xem:
+Filter specific coordinates to inspect:
 
 ```bash
 mvn dependency:tree -Dincludes=jakarta.xml.bind:jakarta.xml.bind-api
@@ -510,9 +510,9 @@ mvn dependency:tree -Dincludes=org.glassfish.jaxb:jaxb-runtime
 mvn dependency:tree -Dincludes=com.sun.xml.messaging.saaj:saaj-impl
 ```
 
-Trên một số phiên bản Maven/dependency plugin, cú pháp lọc hoặc hiển thị các đường phụ thuộc có thể khác; xem `mvn dependency:tree` đầy đủ nếu kết quả lọc không cho thấy quan hệ cần tìm.
+Across different Maven/dependency plugin versions, filter syntax or path output may differ; run full `mvn dependency:tree` if filtered output hides the relationship you need.
 
-### 8.2. Kiểm tra bằng Gradle
+### 8.2. Inspecting with Gradle
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -520,115 +520,115 @@ Trên một số phiên bản Maven/dependency plugin, cú pháp lọc hoặc hi
 ./gradlew dependencyInsight --dependency saaj-impl --configuration runtimeClasspath
 ```
 
-Trên Windows, thay `./gradlew` bằng `gradlew.bat` hoặc `.\gradlew.bat` tùy shell. Cần xem **runtimeClasspath**, vì provider có thể tồn tại ở compileClasspath/testRuntimeClasspath nhưng không có khi chạy ứng dụng đóng gói.
+On Windows, replace `./gradlew` with `gradlew.bat` or `.\gradlew.bat` depending on your shell. Inspect **`runtimeClasspath`**, because a provider might exist on `compileClasspath`/`testRuntimeClasspath` yet be missing from the packaged application.
 
-Trong kết quả, xác định:
+In the output, verify:
 
-- Có **một phiên bản tương thích** của mỗi API/provider quan trọng, không bị chọn version ngoài dự kiến.
-- Những thư viện dùng `javax.xml.bind` hay `javax.xml.soap` cũ có đi vào cùng classpath với Jakarta stack không.
-- Provider có được đóng gói vào JAR/container thực chạy không; `runtimeOnly` và `runtime` không có tác dụng nếu khâu đóng gói loại bỏ chúng.
-- Các dependency không cần thiết (ví dụ thêm cả hai SOAP stack để “chữa lỗi”) có làm kéo theo thư viện xung đột không.
+- Exactly **one compatible version** of each critical API/provider is selected, with no unexpected version bumps.
+- No legacy `javax.xml.bind` or `javax.xml.soap` libraries enter the classpath alongside the Jakarta stack.
+- Providers are actually packaged into the runnable JAR/container; `runtimeOnly` and `runtime` mean little if packaging strips them.
+- Unnecessary dependencies (e.g., adding two SOAP stacks as a "workaround") are not pulling in conflicting libraries.
 
-### 8.3. Thử ngay một bước tối giản trước khi viết SOAP endpoint
+### 8.3. Run a Minimal Check Before Writing SOAP Endpoints
 
-Nên có ba bài kiểm tra độc lập:
+Keep three independent smoke tests:
 
-1. **SAAJ smoke:** tạo `MessageFactory` và `SOAPMessage`; nếu không được, sửa provider/runtime trước.
-2. **JAXB smoke:** tạo `JAXBContext`, marshal/unmarshal lớp `@XmlRootElement`; nếu không được, sửa JAXB API/provider/annotation.
-3. **Spring-WS smoke:** khởi động context, gọi endpoint với payload SOAP hợp lệ; nếu không được, kiểm tra bean, servlet mapping, QName và validation.
+1. **SAAJ smoke:** instantiate `MessageFactory` and `SOAPMessage`; if this fails, fix providers/runtime first.
+2. **JAXB smoke:** instantiate `JAXBContext`, marshal/unmarshal an `@XmlRootElement` class; if this fails, fix JAXB API/provider/annotations.
+3. **Spring-WS smoke:** boot the context and invoke the endpoint with a valid SOAP payload; if this fails, check beans, servlet mapping, QNames, and validation.
 
-Tách ba bước giúp nhanh chóng phân biệt lỗi **dependency**, lỗi **XML schema/binding** và lỗi **ứng dụng/endpoint**.
+Separating these three steps quickly distinguishes **dependency errors**, **XML schema/binding errors**, and **application/endpoint errors**.
 
-## 9. An toàn XML và tương thích không thể chỉ giải quyết bằng dependency
+## 9. XML Safety and Compatibility Cannot Be Solved by Dependencies Alone
 
-XML parser có thể gặp DTD, external entity, schema import/include hoặc nội dung không tin cậy. **XXE** xảy ra khi cấu hình parser cho phép giải quyết tài nguyên ngoài theo cách không an toàn. Khi xử lý XML do người dùng hoặc đối tác gửi:
+XML parsers can encounter DTDs, external entities, schema imports/includes, or untrusted payloads. **XXE** occurs when parser configuration resolves external resources unsafely. When processing XML sent by users or partners:
 
-- Dùng cấu hình parser/JAXB không cho phép DTD và external entity khi không có nhu cầu; kiểm tra hành vi của parser provider đang dùng.
-- Áp dụng giới hạn kích thước message, số lượng phần tử, độ sâu XML và tài nguyên xử lý theo môi trường; validation không tự bảo vệ khỏi mọi payload tiêu thụ tài nguyên.
-- Với XSD/WSDL nhập từ địa chỉ ngoài, kiểm soát nguồn và quyền truy cập tài nguyên schema. Cơ chế load schema ở build khác với xử lý payload không tin cậy ở runtime.
-- Với WS-Security, kiểm tra chữ ký và vùng dữ liệu được ký theo cấu hình có thể chống các dạng tấn công sửa Body/Header; bản thân việc thêm WSS4J dependency không đủ.
-- Với TLS và chứng chỉ, xác thực hostname, chain/truststore và tính hợp lệ của chứng chỉ; không vô hiệu hóa kiểm tra chứng chỉ để qua được test.
+- Configure parsers/JAXB to disallow DTDs and external entities when unneeded; verify actual behavior of your parser provider.
+- Enforce message size limits, element counts, XML depth, and environment resource caps; validation alone does not protect against all resource-exhaustion payloads.
+- For XSD/WSDL importing external locations, strictly control schema sources and access permissions. Build-time schema loading differs from runtime untrusted payload handling.
+- With WS-Security, verify signatures and signed target elements as configured to resist Body/Header wrapping attacks; adding the WSS4J dependency alone is not enough.
+- With TLS and certificates, verify hostnames, chains/truststores, and certificate validity; never disable certificate checks just to make tests pass.
 
-**Namespace của Java SE không đồng nghĩa với API cũ cần loại bỏ.** `javax.xml.validation.SchemaFactory` có thể được dùng để xác thực XSD trong một dự án Jakarta SOAP; điều quan trọng là cấu hình tính năng bảo mật và nguồn schema đúng.
+**A Java SE namespace does not mean a legacy API to delete.** `javax.xml.validation.SchemaFactory` is valid for XSD validation inside a Jakarta SOAP project; what matters is configuring secure processing features and trusted schema sources.
 
-Khả năng tương thích SOAP còn phụ thuộc WSDL binding (`document/literal`, `rpc/literal`), SOAP version, `SOAPAction`, QName, thứ tự phần tử, SOAP Fault, policy WS-Security, chứng chỉ và cách client mã hóa message. Không có tổ hợp dependency nào bảo đảm tương thích nếu các bên không cùng hợp đồng trên đường truyền.
+SOAP interoperability also depends on WSDL bindings (`document/literal`, `rpc/literal`), SOAP version, `SOAPAction`, QNames, element ordering, SOAP Faults, WS-Security policies, certificates, and client message encoding. No dependency combination guarantees compatibility if both parties do not honor the same wire contract.
 
-## 10. Ma trận kiểm thử cho cấu hình phụ thuộc
+## 10. Test Matrix for Dependency Configuration
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Build với Java baseline đã chọn | Compile thành công, không lẫn import `javax`/`jakarta` ngoài dự kiến |
-| Khởi tạo `jakarta.xml.soap.MessageFactory` | Provider SAAJ được tìm thấy và tạo SOAPMessage |
-| Khởi tạo `jakarta.xml.bind.JAXBContext` | Provider JAXB được tìm thấy |
-| Marshal `PingRequest` | XML có đúng QName namespace và element order |
-| Unmarshal XML hợp lệ | Chuyển thành object, giá trị đầy đủ |
-| Gửi XML vi phạm `xs:sequence` | XSD validation từ chối theo cấu hình |
-| SOAP 1.1/1.2 theo WSDL | Envelope và Content-Type phù hợp phiên bản |
-| Build một JAR/container triển khai | Runtime classpath thật có JAXB/SAAJ provider |
-| Tạo client từ lớp JAXB generated | Không lỗi namespace hoặc API thế hệ khác |
-| Client gọi endpoint Spring-WS | Request và response đúng wire format |
-| Endpoint nhận request sai QName | Mapping/validation báo lỗi phù hợp |
-| SOAP Fault | Client nhận được Fault theo SOAP version đang dùng |
-| WSDL/XSD thay đổi phiên bản | Regenerate JAXB và contract test chứng minh tương thích |
-| SOAP attachment nếu dùng | Provider MIME/Activation hoạt động, dữ liệu không lỗi |
-| WS-Security nếu dùng | Ký/xác minh, mã hóa/giải mã, chứng chỉ và trust đúng |
-| XML không tin cậy | Không giải quyết external entity ngoài chính sách cho phép |
+| Build with chosen Java baseline | Compiles cleanly with no unintended `javax`/`jakarta` import mix |
+| Instantiate `jakarta.xml.soap.MessageFactory` | SAAJ provider found and creates `SOAPMessage` |
+| Instantiate `jakarta.xml.bind.JAXBContext` | JAXB provider found |
+| Marshal `PingRequest` | XML has correct QName namespace and element order |
+| Unmarshal valid XML | Converts to object with complete values |
+| Send XML violating `xs:sequence` | XSD validation rejects as configured |
+| SOAP 1.1/1.2 per WSDL | Envelope and Content-Type match version |
+| Build deployable JAR/container | Real runtime classpath contains JAXB/SAAJ providers |
+| Build client from generated JAXB classes | No namespace or generational API errors |
+| Client calls Spring-WS endpoint | Request and response conform to wire format |
+| Endpoint receives wrong QName request | Mapping/validation reports appropriate error |
+| SOAP Fault | Client receives Fault matching active SOAP version |
+| WSDL/XSD version change | Regenerate JAXB and contract tests prove compatibility |
+| SOAP attachments if used | MIME/Activation provider works without data corruption |
+| WS-Security if used | Signing/verification, encryption/decryption, certificates, and trust succeed |
+| Untrusted XML | External entities disallowed outside permitted policy |
 
-Với Spring-WS có thể dùng `MockWebServiceClient` cho endpoint và `MockWebServiceServer` cho `WebServiceTemplate`, kết hợp validate XSD và smoke test trực tiếp với provider. Unit test dùng mock **không thay thế** test runtime thật trong image/container và kết nối SOAP với đối tác.
+With Spring-WS, use `MockWebServiceClient` for endpoints and `MockWebServiceServer` for `WebServiceTemplate`, combined with XSD validation and direct provider smoke tests. Mock-based unit tests **do not replace** real runtime testing inside the target image/container and live SOAP exchanges with partners.
 
-## 11. Các sai lầm phổ biến
+## 11. Common Misconceptions
 
-**“Có `jakarta.xml.bind-api` là đã dùng được JAXB.”** Chưa chắc. API không chứa toàn bộ implementation; cần provider runtime phù hợp hoặc đã được starter bổ sung.
+**"Having `jakarta.xml.bind-api` means JAXB works."** Not necessarily. The API does not contain the full implementation; a compatible runtime provider is required (either explicitly or supplied by the starter).
 
-**“JDK 17 tự có SAAJ và JAXB như Java 8.”** Không. Các module Java EE cũ đã bị gỡ khỏi JDK từ Java 11; phải quản lý phụ thuộc đúng.
+**"JDK 17 includes SAAJ and JAXB like Java 8 did."** No. Legacy Java EE modules were removed from the JDK in Java 11; dependencies must be explicitly managed.
 
-**“Thấy package `javax.xml.validation` là phải đổi thành `jakarta.xml.validation`.”** Sai. JAXP và XML validation thuộc Java SE vẫn sử dụng `javax.xml.*`.
+**"Seeing `javax.xml.validation` means changing it to `jakarta.xml.validation`."** False. JAXP and XML validation belong to Java SE and continue using `javax.xml.*`.
 
-**“Dùng cả JAXB `javax` và `jakarta` trong cùng generated model sẽ linh hoạt hơn.”** Thường gây bất tương thích API/annotation. Hãy đồng bộ framework, generator và runtime.
+**"Using both `javax` and `jakarta` JAXB in the same generated model adds flexibility."** It usually causes API/annotation incompatibilities. Align the framework, generator, and runtime.
 
-**“Dự án có SAAJ thì không cần JAXB.”** SAAJ quản lý cấu trúc SOAP; JAXB ánh xạ payload. Có thể xử lý XML bằng API khác, nhưng SAAJ không tự cung cấp mapping Java object của JAXB.
+**"If a project has SAAJ, it does not need JAXB."** SAAJ manages SOAP envelopes; JAXB maps payloads. You can handle XML with other APIs, yet SAAJ does not supply JAXB's Java object mapping.
 
-**“Dùng Spring-WS bắt buộc thêm JAX-WS runtime.”** Không. Spring-WS có mô hình endpoint và client riêng.
+**"Using Spring-WS requires adding a JAX-WS runtime."** No. Spring-WS has its own endpoint and client programming model.
 
-**“Cài `spring-ws-security` nghĩa là đã bật bảo mật.”** Chưa đủ. Cần interceptor, chính sách, khóa/chứng chỉ và kiểm thử chữ ký/mã hóa thực tế.
+**"Adding `spring-ws-security` turns security on."** Insufficient. You still need interceptors, policies, keys/certificates, and real signature/encryption tests.
 
-**“BOM sẽ luôn quản lý mọi thư viện thêm vào.”** Không đảm bảo. Kiểm tra resolved version; nếu một artifact ngoài BOM, khai báo version/constraint tương thích tại một nơi tập trung.
+**"The BOM always manages every added library."** Not guaranteed. Inspect resolved versions; if an artifact sits outside the BOM, declare a compatible version/constraint centrally.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1.** Một ứng dụng Spring Boot 3 trên Java 17 import `jakarta.xml.bind.JAXBContext` và biên dịch thành công, nhưng chạy báo không tìm thấy JAXB implementation. Bạn kiểm tra gì trước?
+**Q1.** A Spring Boot 3 app on Java 17 imports `jakarta.xml.bind.JAXBContext` and compiles cleanly, yet fails at runtime reporting no JAXB implementation found. What do you inspect first?
 
-**Đáp án:** Kiểm tra `jaxb-runtime` trong runtime classpath và version API/provider, sau đó xác minh cách đóng gói JAR/container và ServiceLoader/provider. Không sửa XSD trước khi giải quyết lỗi provider.
+**Answer:** Check `jaxb-runtime` on the runtime classpath and API/provider versions, then verify JAR/container packaging and ServiceLoader/provider registration. Do not alter the XSD before resolving the provider error.
 
-**Câu 2.** Vì sao `javax.xml.parsers.DocumentBuilderFactory` vẫn xuất hiện trong ứng dụng Spring-WS dùng Jakarta?
+**Q2.** Why does `javax.xml.parsers.DocumentBuilderFactory` still appear in a Jakarta-based Spring-WS application?
 
-**Đáp án:** Vì JAXP parser thuộc Java SE và giữ namespace `javax.xml.parsers`. Cuộc chuyển đổi Jakarta XML Binding/SOAP không đổi mọi Java XML package.
+**Answer:** Because JAXP parsers belong to Java SE and retain the `javax.xml.parsers` namespace. The Jakarta XML Binding/SOAP transition did not rename Java SE XML packages.
 
-**Câu 3.** Lớp JAXB generated có import `javax.xml.bind.annotation.XmlType` nhưng runtime chỉ có Jakarta JAXB 4. Sửa như thế nào?
+**Q3.** Generated JAXB classes import `javax.xml.bind.annotation.XmlType`, while the runtime only provides Jakarta JAXB 4. How do you fix this?
 
-**Đáp án:** Chọn công cụ sinh mã JAXB/Jakarta phù hợp, sinh lại lớp từ XSD và dùng API/runtime Jakarta nhất quán. Không chỉ đổi một import bằng tay nếu generated code còn nhiều annotation và adapter khác.
+**Answer:** Select a compatible Jakarta JAXB codegen tool, regenerate classes from the XSD, and use Jakarta APIs/runtimes consistently. Do not hand-edit one import if generated code uses other legacy annotations and adapters.
 
-**Câu 4.** Cùng một dự án dùng SAAJ để tạo Envelope và JAXB để marshal Body. Có phải thêm JAX-WS chỉ vì cả hai đều liên quan SOAP?
+**Q4.** A single project uses SAAJ to build Envelopes and JAXB to marshal Bodies. Must you add JAX-WS simply because both involve SOAP?
 
-**Đáp án:** Không. Spring-WS + SAAJ/JAXB đủ cho mô hình endpoint và client đã chọn; JAX-WS chỉ cần nếu nghiệp vụ/công cụ triển khai dựa riêng vào mô hình JAX-WS.
+**Answer:** No. Spring-WS + SAAJ/JAXB suffice for the chosen endpoint and client model; JAX-WS is needed only if business requirements or tooling specifically require the JAX-WS model.
 
-**Câu 5.** Ứng dụng chạy được SOAP nhưng gửi request sai thứ tự phần tử vẫn không báo lỗi. Đây có chắc là thiếu JAXB provider?
+**Q5.** The app runs SOAP requests, yet sending a request with out-of-order elements raises no error. Is this definitely a missing JAXB provider?
 
-**Đáp án:** Không. Nếu JAXB đã marshal/unmarshal được, nhiều khả năng cần kiểm tra **XSD validation** và bản schema đã cấu hình, vì unmarshal không bắt buộc xác thực đầy đủ mọi ràng buộc XSD.
+**Answer:** No. If JAXB already marshals/unmarshals, you likely need to check **XSD validation** and the configured schema, as unmarshalling does not enforce every XSD constraint by default.
 
-**Câu 6.** Chỉ thêm `spring-ws-security` có bảo đảm thông điệp được ký và chứng chỉ được xác minh không?
+**Q6.** Does adding `spring-ws-security` alone guarantee messages are signed and certificates are verified?
 
-**Đáp án:** Không. Phải cấu hình interceptor, key/trust material, chính sách ký, vị trí phần tử được ký và quy trình xác minh; sau đó kiểm thử các trường hợp chữ ký/chứng chỉ sai.
+**Answer:** No. You must configure interceptors, key/trust material, signing policies, target signed parts, and verification logic, then test invalid signature/certificate cases.
 
-**Câu 7.** Một SOAP client hoạt động trong IDE nhưng lỗi `ClassNotFoundException` sau khi chạy JAR triển khai. Cần xem ở đâu?
+**Q7.** A SOAP client works in the IDE but throws `ClassNotFoundException` when running the packaged JAR. Where should you look?
 
-**Đáp án:** Kiểm tra runtime scope, dependency graph và nội dung gói triển khai; provider có thể chỉ tồn tại trong IDE hoặc test classpath và bị thiếu khi đóng gói.
+**Answer:** Check runtime scopes, the dependency graph, and packaged artifact contents; the provider may exist only on the IDE or test classpath and be omitted during packaging.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **SAAJ, JAXB, JAXP và Spring-WS có trách nhiệm khác nhau**: SOAP message, XML/object mapping, XML parsing/validation và orchestration endpoint/client.
-- **API không mặc định bao gồm runtime provider.** Kiểm tra riêng `jakarta.xml.soap-api` ↔ `saaj-impl` và `jakarta.xml.bind-api` ↔ `jaxb-runtime`.
-- **Chọn nhất quán hệ `javax` hoặc `jakarta` theo phiên bản framework**; các package JAXP/Java SE như `javax.xml.validation` vẫn giữ nguyên.
-- **BOM là điểm điều phối version**; kiểm tra dependency tree và runtime classpath, không suy đoán transitive dependencies của starter.
-- **XJC sinh mã và JAXB runtime là hai giai đoạn riêng**. Mã generated, annotation, API và runtime phải cùng hệ.
-- **Chạy smoke test provider trước, rồi mới test SOAP/XSD/WS-Security** để phân biệt lỗi dependency với lỗi hợp đồng và bảo mật.
+- **SAAJ, JAXB, JAXP, and Spring-WS have distinct responsibilities**: SOAP messages, XML/object mapping, XML parsing/validation, and endpoint/client orchestration.
+- **APIs do not automatically include runtime providers.** Separately verify `jakarta.xml.soap-api` ↔ `saaj-impl` and `jakarta.xml.bind-api` ↔ `jaxb-runtime`.
+- **Stick consistently to either `javax` or `jakarta` per framework version**; Java SE/JAXP packages such as `javax.xml.validation` remain unchanged.
+- **The BOM coordinates versions**; inspect the dependency tree and `runtimeClasspath` rather than guessing starter transitive dependencies.
+- **XJC code generation and JAXB runtime are two distinct phases.** Generated code, annotations, API, and runtime must share the same generation.
+- **Run provider smoke tests first, then test SOAP/XSD/WS-Security** to separate dependency errors from contract and security bugs.

@@ -1,66 +1,66 @@
-# Cấu hình mirror trong settings.xml để tải qua Nexus
+# Configuring a Mirror in settings.xml to Download via Nexus
 
-> **Chương:** Maven client. **Học phần:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS` — vận hành Sonatype Nexus Repository để quản lý và phân phối artifact qua hosted/proxy/group repository, tích hợp Maven, npm, Docker, CI/CD, kiểm soát quyền, lưu trữ và xử lý sự cố.
+> **Chapter:** Maven client. **Module:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS` — operating Sonatype Nexus Repository to manage and distribute artifacts across hosted/proxy/group repositories, integrating Maven, npm, Docker, CI/CD, access control, storage, and troubleshooting.
 
-## 1. Bài toán và mục tiêu học tập
+## 1. Problem Statement and Learning Objectives
 
-Một doanh nghiệp có hàng chục dịch vụ Java. Các dịch vụ dùng thư viện nội bộ `com.acme:pricing-core:1.4.2` và dependency từ Maven Central. Nếu mỗi laptop hoặc runner CI truy cập trực tiếp nhiều repository trên Internet, công ty sẽ khó kiểm soát nguồn tải, caching, quyền truy cập và khả năng tái lập build khi upstream gặp sự cố.
+An enterprise has dozens of Java services. The services use an internal library `com.acme:pricing-core:1.4.2` and dependencies from Maven Central. If every laptop or CI runner accesses multiple repositories on the Internet directly, the company will struggle to control download sources, caching, access permissions, and build reproducibility when upstream has an outage.
 
-**Mục tiêu:** sử dụng **Maven mirror** trong `settings.xml` để các yêu cầu tải dependency và build plugin đi qua một endpoint đọc của **Sonatype Nexus Repository**. Nexus phục vụ thư viện nội bộ từ hosted repository và cache thư viện công cộng qua proxy repository, sau đó gom các nguồn trong một Maven group repository. Maven client chỉ cần cấu hình địa chỉ group và thông tin xác thực nếu cần.
+**Objective:** use a **Maven mirror** in `settings.xml` so that requests to download dependencies and build plugins go through a single read endpoint of **Sonatype Nexus Repository**. Nexus serves internal libraries from a hosted repository and caches public libraries via a proxy repository, then combines the sources in a Maven group repository. The Maven client only needs to configure the group address and authentication credentials if required.
 
-Sau bài học, người học cần:
+After this lesson, learners should be able to:
 
-1. Xác định đúng `settings.xml` được Maven sử dụng và vị trí cấu hình `<mirrors>`.
-2. Hiểu `id`, `url`, `mirrorOf`, pattern `central`, `*`, `external:*` và ngoại lệ.
-3. Gắn tài khoản đọc với **ID của mirror** qua `<servers>` mà không nhúng token vào source code.
-4. Kiểm tra resolution của dependency thông thường, snapshot và Maven plugin.
-5. Phân biệt mirror để **tải** với `distributionManagement` để **publish**, xử lý lỗi 401/403/404, TLS và cache.
+1. Identify the exact `settings.xml` used by Maven and where `<mirrors>` is configured.
+2. Understand `id`, `url`, `mirrorOf`, patterns `central`, `*`, `external:*`, and exclusions.
+3. Bind a read account to the **mirror ID** via `<servers>` without embedding tokens in source code.
+4. Verify resolution of regular dependencies, snapshots, and Maven plugins.
+5. Distinguish a mirror for **downloading** from `distributionManagement` for **publishing**, and troubleshoot 401/403/404, TLS, and cache errors.
 
-Các tên như `nexus.example.internal` và `com.acme` chỉ là ví dụ; thay bằng domain, repository và tài khoản thực tế. Tất cả endpoint minh họa dùng HTTPS.
+Names such as `nexus.example.internal` and `com.acme` are examples only; replace them with actual domains, repositories, and accounts. All illustrated endpoints use HTTPS.
 
-## 2. Maven tìm dependency ở đâu khi có Nexus?
+## 2. Where Does Maven Look for Dependencies When Using Nexus?
 
-Maven đọc dependency từ `pom.xml`, POM cha và dependency bắc cầu; đồng thời xem các repository trong cấu hình Maven, profile và Super POM. Maven có danh sách repository dành cho **dependency** và danh sách `pluginRepositories` dành cho **plugin**. Mirror thay **đích truy xuất** của repository gốc theo quy tắc khai báo trong `settings.xml`.
+Maven reads dependencies from `pom.xml`, parent POMs, and transitive dependencies; it also checks repositories in Maven configuration, profiles, and the Super POM. Maven maintains a repository list for **dependencies** and a `pluginRepositories` list for **plugins**. A mirror replaces the **retrieval destination** of an original repository according to rules declared in `settings.xml`.
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| Maven client | Phân giải dependency/plugin và cache cục bộ | `mvn -B verify`, `~/.m2/repository` |
-| Maven mirror | Chuyển các request tới URL thay thế | `mirrorOf=external:*` |
-| Nexus hosted | Lưu artifact do tổ chức phát hành | `maven-releases`, `maven-snapshots` |
-| Nexus proxy | Cache và lấy artifact từ upstream được phép | `maven-central-proxy` |
-| Nexus group | Endpoint đọc hợp nhất hosted/proxy cùng định dạng | `maven-public` |
+| Maven client | Resolves dependencies/plugins and caches locally | `mvn -B verify`, `~/.m2/repository` |
+| Maven mirror | Redirects requests to an alternate URL | `mirrorOf=external:*` |
+| Nexus hosted | Stores artifacts published by the organization | `maven-releases`, `maven-snapshots` |
+| Nexus proxy | Caches and fetches artifacts from an allowed upstream | `maven-central-proxy` |
+| Nexus group | Unified read endpoint combining hosted/proxy of the same format | `maven-public` |
 
 ```mermaid
 flowchart LR
-    A["pom.xml + plugin resolution"] --> M["Maven chọn repository"]
+    A["pom.xml + plugin resolution"] --> M["Maven selects repository"]
     M --> F["settings.xml: mirrorOf"]
     F --> G["Nexus maven-public (group)"]
     G --> H["maven-releases (hosted)"]
-    G --> S["maven-snapshots (hosted, nếu cần)"]
+    G --> S["maven-snapshots (hosted, if needed)"]
     G --> P["maven-central-proxy (proxy/cache)"]
     P --> U["Maven Central (upstream)"]
 ```
 
-Trước khi cấu hình client, người vận hành phải xác nhận trong Nexus có `maven-public` chứa ít nhất `maven-releases` và `maven-central-proxy`. Nếu dự án cần snapshot, thêm `maven-snapshots` khi chính sách cho phép. Nếu có dependency vendor nằm ngoài Maven Central, cấu hình thêm proxy phù hợp và cho vào group (hoặc dùng ngoại lệ mirror có kiểm soát).
+Before configuring the client, the operator must confirm that Nexus has `maven-public` containing at least `maven-releases` and `maven-central-proxy`. If the project requires snapshots, add `maven-snapshots` when policy permits. If there are vendor dependencies outside Maven Central, configure an appropriate proxy and add it to the group (or use a controlled mirror exclusion).
 
-**Mirror không tự làm Nexus có đủ dữ liệu.** Khi group thiếu nguồn upstream, Maven vẫn có thể nhận lỗi `404`. Group Maven cũng không gộp npm hoặc Docker vì mỗi format dùng giao thức riêng.
+**A mirror does not automatically ensure Nexus has all data.** When the group lacks an upstream source, Maven can still receive a `404` error. A Maven group also does not aggregate npm or Docker because each format uses its own protocol.
 
-## 3. Vị trí và độ ưu tiên của settings.xml
+## 3. Location and Precedence of settings.xml
 
-| Tệp | Đường dẫn phổ biến | Phạm vi |
+| File | Common Path | Scope |
 | --- | --- | --- |
-| User settings | Linux/macOS: `~/.m2/settings.xml`; Windows: `%USERPROFILE%\.m2\settings.xml` | User đang chạy Maven |
-| Global settings | `${maven.home}/conf/settings.xml` | Bản cài Maven trên máy |
-| User settings chỉ định khi chạy | `mvn -s /path/to/settings.xml ...` | Lần chạy hiện tại |
-| Global settings chỉ định khi chạy | `mvn -gs /path/to/global-settings.xml ...` | Lần chạy hiện tại |
+| User settings | Linux/macOS: `~/.m2/settings.xml`; Windows: `%USERPROFILE%\.m2\settings.xml` | Current user running Maven |
+| Global settings | `${maven.home}/conf/settings.xml` | Maven installation on the machine |
+| User settings specified at runtime | `mvn -s /path/to/settings.xml ...` | Current run |
+| Global settings specified at runtime | `mvn -gs /path/to/global-settings.xml ...` | Current run |
 
-Maven gộp global và user settings, với **user settings ưu tiên hơn** khi cấu hình trùng. Đối với runner CI, `HOME` có thể khác laptop developer; nên dùng `-s` để chỉ định chính xác settings được cấp cho job. Maven 4 còn có project settings trong `.mvn/settings.xml` nhưng giới hạn các mục cá nhân/credential; không đưa thông tin đăng nhập vào file theo dự án.
+Maven merges global and user settings, with **user settings taking precedence** when configurations overlap. On CI runners, `HOME` may differ from a developer's laptop; use `-s` to specify the exact settings provided for the job. Maven 4 also supports project settings in `.mvn/settings.xml` but restricts personal/credential entries; do not place credentials in a per-project file.
 
-Sử dụng `mvn -version` để xác định phiên bản Maven/JVM trước khi giải thích hành vi. Bản Maven có thể có thay đổi về chính sách HTTP và cơ chế bảo vệ credential.
+Use `mvn -version` to determine the Maven/JVM version before explaining behavior. Maven versions may have changes regarding HTTP policies and credential protection mechanisms.
 
-## 4. Cấu hình mirror tối thiểu, đầy đủ
+## 4. Minimal, Complete Mirror Configuration
 
-Ví dụ sau là **toàn bộ file `settings.xml` hợp lệ** nếu Nexus cho phép đọc anonymous. Khi cần đăng nhập, sử dụng biến thể ở phần 5:
+The following example is a **complete valid `settings.xml` file** if Nexus allows anonymous reads. When login is required, use the variant in section 5:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -77,31 +77,31 @@ Ví dụ sau là **toàn bộ file `settings.xml` hợp lệ** nếu Nexus cho p
 </settings>
 ```
 
-- `<id>nexus-maven-public</id>` là **ID mirror**; phải duy nhất và thường được dùng để tra credential trong `<servers>`.
-- `<url>` là endpoint **Maven group** có thật trong Nexus, không phải link tới giao diện quản trị hoặc REST API.
-- `<mirrorOf>external:*</mirrorOf>` bảo Maven dùng mirror này thay cho repository bên ngoài, ngoại trừ các repository local kiểu `file:` hoặc `localhost`.
-- `<name>` giúp nhận diện; không tham gia thuật toán phân giải.
+- `<id>nexus-maven-public</id>` is the **mirror ID**; it must be unique and is typically used to look up credentials in `<servers>`.
+- `<url>` is the actual **Maven group** endpoint in Nexus, not a link to the admin UI or REST API.
+- `<mirrorOf>external:*</mirrorOf>` tells Maven to use this mirror instead of external repositories, excluding local repositories such as `file:` or `localhost`.
+- `<name>` aids identification; it does not participate in the resolution algorithm.
 
-### 4.1. Hiểu các biểu thức mirrorOf
+### 4.1. Understanding mirrorOf Expressions
 
-| `mirrorOf` | Repository được thay thế | Khi dùng |
+| `mirrorOf` | Repositories Replaced | When to Use |
 | --- | --- | --- |
-| `central` | Repository có **ID chính xác** là `central` | Chỉ chuyển Maven Central; repository khác vẫn có thể truy cập trực tiếp |
-| `*` | Tất cả repository mà Maven đang phân giải | Khi muốn mọi yêu cầu qua một group đủ nguồn, kể cả repository local |
-| `external:*` | Mọi repository ngoại trừ `file:` và localhost | Phổ biến để duy trì repository phục vụ integration test |
-| `external:http:*` | Repository HTTP bên ngoài localhost | Chủ yếu dùng để định tuyến/chặn HTTP, **không bắt mọi HTTPS** |
-| `*,!my-local-repo` | Mọi repository trừ ID `my-local-repo` | Cần một ngoại lệ rõ ràng |
-| `central,vendor-public` | Hai repository có ID liệt kê | Chỉ mirror nhóm ID đã xác định |
+| `central` | Repository with the **exact ID** `central` | Redirects only Maven Central; other repositories may still be accessed directly |
+| `*` | All repositories Maven resolves | When all requests should go through one comprehensive group, including local repositories |
+| `external:*` | All repositories except `file:` and localhost | Common for keeping repositories used by integration tests |
+| `external:http:*` | HTTP repositories outside localhost | Mainly used to route/block HTTP, **does not match all HTTPS** |
+| `*,!my-local-repo` | All repositories except ID `my-local-repo` | When an explicit exclusion is needed |
+| `central,vendor-public` | The two listed repository IDs | Mirror only an explicit set of IDs |
 
-**Quan trọng:** `mirrorOf` so với **repository ID**, không so hostname hay URL. Vì vậy `mirrorOf=central` không có nghĩa là “mirror mọi repository trên Internet”. Khi POM/parent POM khai báo thêm ID `vendor-repository`, Maven sẽ không chuyển repository đó sang Nexus trừ khi pattern khớp.
+**Important:** `mirrorOf` matches against the **repository ID**, not the hostname or URL. Therefore, `mirrorOf=central` does not mean "mirror every repository on the Internet." When a POM or parent POM declares an additional ID `vendor-repository`, Maven will not route that repository to Nexus unless the pattern matches.
 
-Không để khoảng trắng tùy tiện trong danh sách phân cách bằng dấu phẩy: dùng `*,!my-local-repo`; cách viết `!my-local-repo, *` có thể không match như mong muốn.
+Do not leave arbitrary whitespace in comma-separated lists: use `*,!my-local-repo`; writing `!my-local-repo, *` may not match as intended.
 
-### 4.2. Nhiều mirror không phải danh sách fallback
+### 4.2. Multiple Mirrors Are Not a Fallback List
 
-Maven chọn **một mirror phù hợp cho mỗi repository**: ưu tiên `mirrorOf` khớp chính xác repository ID, sau đó chọn mirror đầu tiên khớp biểu thức wildcard/loại trừ. Nó không coi các mirror như các endpoint để tự động thử lần lượt khi server đầu lỗi.
+Maven selects **one matching mirror per repository**: prioritizing a `mirrorOf` that matches the repository ID exactly, then picking the first mirror matching a wildcard/exclusion expression. It does not treat mirrors as endpoints to automatically try sequentially when the first server fails.
 
-Ví dụ chỉ cho repository vendor được đi qua proxy riêng:
+Example routing only a vendor repository through a dedicated proxy:
 
 ```xml
 <mirrors>
@@ -118,11 +118,11 @@ Ví dụ chỉ cho repository vendor được đi qua proxy riêng:
 </mirrors>
 ```
 
-Repository ID `vendor-special` đi tới `nexus-vendor`, các repository bên ngoài còn lại đi tới `nexus-maven-public`. Ưu tiên cấu hình nhiều nguồn ở **Nexus group** thay vì bổ sung vô số mirror trên từng client.
+The repository ID `vendor-special` goes to `nexus-vendor`, and the remaining external repositories go to `nexus-maven-public`. Prefer configuring multiple sources in a **Nexus group** instead of adding countless mirrors on each client.
 
-## 5. Xác thực: server.id phải khớp với mirror.id
+## 5. Authentication: server.id Must Match mirror.id
 
-Nếu Nexus yêu cầu đăng nhập để tải dependency, cấu hình `<servers>`. Đây là ví dụ **file hoàn chỉnh** với credential được CI cấp qua biến môi trường:
+If Nexus requires login to download dependencies, configure `<servers>`. Here is a **complete file** example with credentials provided by CI via environment variables:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -146,38 +146,38 @@ Nếu Nexus yêu cầu đăng nhập để tải dependency, cấu hình `<serve
 </settings>
 ```
 
-Maven nội suy environment bằng `${env.NAME}`. CI phải thực sự cấp `NEXUS_READ_USER` và `NEXUS_READ_TOKEN` từ secret manager. Không commit mật khẩu, token thật hoặc user settings có secret vào Git, cũng không in credential vào log.
+Maven interpolates environment variables using `${env.NAME}`. CI must actually supply `NEXUS_READ_USER` and `NEXUS_READ_TOKEN` from a secret manager. Do not commit real passwords, tokens, or user settings containing secrets to Git, and do not print credentials to logs.
 
-| Định danh | Ví dụ | Chức năng |
+| Identifier | Example | Function |
 | --- | --- | --- |
-| ID repository gốc | `central` | `mirrorOf` so khớp ID này |
-| ID mirror | `nexus-maven-public` | Được Maven chọn làm đích tải |
-| `server.id` | `nexus-maven-public` | **Phải khớp mirror ID** khi truy cập mirror có auth |
-| Tên Nexus repository | `maven-public` | Nằm trong URL; không bắt buộc trùng mirror ID |
-| ID để publish | `nexus-maven-releases-publish` | Phải khớp `distributionManagement.repository.id` cho deploy |
+| Original repository ID | `central` | `mirrorOf` matches this ID |
+| Mirror ID | `nexus-maven-public` | Chosen by Maven as the download destination |
+| `server.id` | `nexus-maven-public` | **Must match the mirror ID** when accessing an authenticated mirror |
+| Nexus repository name | `maven-public` | Appears in the URL; does not have to match the mirror ID |
+| Publish ID | `nexus-maven-releases-publish` | Must match `distributionManagement.repository.id` for deploy |
 
-Với Maven 3.x, dùng `<server><id>` trùng `<mirror><id>` khi tải qua mirror; đặt `server.id=central` sẽ **không** tự gửi credential đến mirror có ID `nexus-maven-public`. Các Maven đời mới bổ sung kiểm soát origin gửi credential, nhưng ID vẫn là cơ sở cấu hình cần kiểm chứng.
+With Maven 3.x, use `<server><id>` matching `<mirror><id>` when downloading via a mirror; setting `server.id=central` will **not** automatically send credentials to the mirror with ID `nexus-maven-public`. Newer Maven versions add origin controls for sending credentials, but the ID remains the configuration baseline to verify.
 
-Tài khoản đọc nên chỉ có quyền read/browse cần thiết trên group/repository tương ứng. Tài khoản publish phải riêng và chỉ có quyền add/edit ở hosted theo định dạng. Không cấp tài khoản `admin` cho tất cả pipeline để giải quyết lỗi quyền.
+The read account should only have the required read/browse permissions on the corresponding group/repository. The publish account must be separate and only have add/edit permissions on the hosted repository for that format. Do not grant an `admin` account to all pipelines to resolve permission errors.
 
-### Khi doanh nghiệp có HTTP forward proxy
+### When the Enterprise Uses an HTTP Forward Proxy
 
-`<proxies>` trong Maven settings dùng để cấu hình **forward proxy mạng của Maven client**, khác với **Nexus proxy repository** cache artifact. Nếu máy CI phải đi qua corporate forward proxy, kiểm tra `nonProxyHosts`/quy tắc bypass cho Nexus nội bộ và chứng chỉ TLS. Không cấu hình `<proxies>` trỏ vào URL `/repository/maven-public/`: đây là Maven artifact repository, không phải forward proxy.
+`<proxies>` in Maven settings configures the **network forward proxy of the Maven client**, which is different from a **Nexus proxy repository** that caches artifacts. If a CI machine must go through a corporate forward proxy, check `nonProxyHosts`/bypass rules for internal Nexus and TLS certificates. Do not configure `<proxies>` pointing to the `/repository/maven-public/` URL: that is a Maven artifact repository, not a forward proxy.
 
-## 6. Snapshot, release và Maven plugin
+## 6. Snapshots, Releases, and Maven Plugins
 
-### 6.1. Mirror không bật snapshot tự động
+### 6.1. A Mirror Does Not Automatically Enable Snapshots
 
-`mirrorOf=external:*` chỉ thay đổi endpoint dùng để tải; nó không tự thêm repository snapshot vào Nexus group hoặc bật `<snapshots><enabled>true</enabled></snapshots>` trong các repository mà Maven xem xét.
+`mirrorOf=external:*` only changes the endpoint used for downloading; it does not automatically add a snapshot repository to the Nexus group or enable `<snapshots><enabled>true</enabled></snapshots>` in the repositories Maven evaluates.
 
-Muốn consumer dùng `com.acme:pricing-core:1.5.0-SNAPSHOT`, phải có:
+For a consumer to use `com.acme:pricing-core:1.5.0-SNAPSHOT`, you must have:
 
-1. Hosted `maven-snapshots` lưu bản SNAPSHOT, áp dụng version policy phù hợp.
-2. Group `maven-public` chứa `maven-snapshots` nếu đó là endpoint đọc của consumer.
-3. Cấu hình Maven cho phép tìm snapshot ở repository thích hợp, ví dụ thông qua active profile ở settings hoặc POM theo chính sách.
-4. Quyền read và credential phù hợp; nếu plugin là snapshot thì kiểm tra `pluginRepositories` riêng.
+1. A hosted `maven-snapshots` repository storing SNAPSHOT builds, with an appropriate version policy applied.
+2. Group `maven-public` containing `maven-snapshots` if that is the consumer's read endpoint.
+3. Maven configuration allowing snapshot lookup in the appropriate repository, for example via an active profile in settings or POM per policy.
+4. Appropriate read permissions and credentials; if a plugin is a snapshot, check `pluginRepositories` separately.
 
-Ví dụ đoạn profile **bổ sung vào bên trong root `<settings>`** để bật snapshot khi tổ chức cho phép:
+Example profile snippet **added inside the root `<settings>`** to enable snapshots when permitted by the organization:
 
 ```xml
 <profiles>
@@ -198,40 +198,40 @@ Ví dụ đoạn profile **bổ sung vào bên trong root `<settings>`** để b
 </activeProfiles>
 ```
 
-Nếu mirror `external:*` còn hoạt động, Maven vẫn có thể mirror repository ID `company-snapshots` đến cùng URL `maven-public`. Ý nghĩa chính của profile là **cho Maven biết snapshot được phép phân giải**; nguồn thực tế ở Nexus phải sẵn sàng. Chỉ bật ở môi trường/workflow cần snapshot, tránh kéo bản chưa ổn định vào release production.
+If the `external:*` mirror is active, Maven can still mirror repository ID `company-snapshots` to the same `maven-public` URL. The primary purpose of the profile is to **inform Maven that snapshots are permitted to resolve**; the actual source in Nexus must be ready. Enable it only in environments/workflows that need snapshots, avoiding pulling unstable builds into production releases.
 
-### 6.2. Dependency của plugin cũng phải tải được
+### 6.2. Plugin Dependencies Must Also Be Downloadable
 
-Maven phân giải `maven-compiler-plugin`, `maven-surefire-plugin`, `maven-deploy-plugin` và dependency của chúng. Plugin resolution sử dụng danh sách **plugin repositories**, khác với repository thông thường; wildcard mirror thường được áp dụng cho cả hai.
+Maven resolves `maven-compiler-plugin`, `maven-surefire-plugin`, `maven-deploy-plugin`, and their dependencies. Plugin resolution uses the **plugin repositories** list, which is separate from regular repositories; a wildcard mirror typically applies to both.
 
-Nếu một plugin chỉ có ở repository vendor chưa được thêm vào Nexus group, build có thể lỗi ở `compile` hoặc `test` dù tải dependency chính thành công. Khi làm PoC, thử độc lập: artifact Maven public, release nội bộ, snapshot (nếu có), plugin công cộng và plugin nội bộ/vendored. Đừng “sửa” bằng cách thêm URL tải Internet trực tiếp vào POM nếu mục tiêu là kiểm soát tập trung.
+If a plugin exists only in a vendor repository not yet added to the Nexus group, the build can fail at `compile` or `test` even though main dependencies download successfully. During a PoC, test independently: public Maven artifacts, internal releases, snapshots (if used), public plugins, and internal/vendored plugins. Do not "fix" this by adding direct Internet download URLs to the POM if the goal is centralized control.
 
-## 7. Kiểm chứng Maven thực sự đi qua Nexus
+## 7. Verifying Maven Actually Routes Through Nexus
 
-### 7.1. Kiểm tra cấu hình và chạy với local cache riêng
+### 7.1. Checking Configuration and Running with an Isolated Local Cache
 
-Chạy bằng **đúng OS user** của developer hoặc runner CI:
+Run as the **exact OS user** of the developer or CI runner:
 
 ```bash
 mvn -version
 
-# Kiểm tra effective settings; rà soát dữ liệu nhạy cảm trước khi chia sẻ log.
+# Check effective settings; review for sensitive data before sharing logs.
 mvn -B -s ./ci-settings.xml help:effective-settings
 
-# Chạy trên Linux với local Maven cache riêng để tránh cache cũ che lỗi.
+# Run on Linux with a separate local Maven cache to prevent stale cache from masking errors.
 mvn -B -s ./ci-settings.xml \
   -Dmaven.repo.local=/tmp/nexus-maven-verify \
   dependency:resolve
 
-# Thử build thật, bao gồm plugin resolution.
+# Run a real build, including plugin resolution.
 mvn -B -s ./ci-settings.xml \
   -Dmaven.repo.local=/tmp/nexus-maven-verify \
   verify
 ```
 
-`/tmp/nexus-maven-verify` là đường dẫn ví dụ cho lab Linux; trên Windows dùng thư mục lab có quyền ghi. Bản thân `help:effective-settings` cũng là plugin và có thể cần được tải qua mirror lần đầu. Không chia sẻ nguyên xi effective settings hoặc `-X` debug log khi có secret; cần lọc/masking và giữ log nội bộ theo chính sách.
+`/tmp/nexus-maven-verify` is an example path for a Linux lab; on Windows use a writable lab directory. `help:effective-settings` itself is a plugin and may need to be downloaded through the mirror the first time. Do not share raw effective settings or `-X` debug logs containing secrets; filter/mask them and keep logs internal per policy.
 
-Thông báo Maven có thể giống:
+Maven messages may look like:
 
 ```text
 Using mirror nexus-maven-public
@@ -239,21 +239,21 @@ Using mirror nexus-maven-public
   for central (https://repo.maven.apache.org/maven2/).
 ```
 
-Định dạng log và verbosity phụ thuộc Maven version. Để xác minh chắc hơn, đối chiếu request log ở Nexus, thành phần được cache tại proxy và mạng từ runner. **Build thành công với cache cũ trong `~/.m2/repository` không chứng minh request đã đi qua Nexus.** Không cần xóa cache Maven dùng chung; dùng thư mục cache riêng để thử.
+Log formatting and verbosity depend on the Maven version. To verify more reliably, cross-check request logs in Nexus, components cached in the proxy, and network traffic from the runner. **A successful build with an existing cache in `~/.m2/repository` does not prove requests went through Nexus.** There is no need to delete the shared Maven cache; use a separate cache directory for testing.
 
-### 7.2. Hiểu cache và chế độ offline
+### 7.2. Understanding Cache and Offline Mode
 
-Maven có **local cache** trên client (`~/.m2/repository` hoặc đường dẫn `maven.repo.local`); Nexus proxy có **cache server-side**. Hai cache độc lập:
+Maven has a **local cache** on the client (`~/.m2/repository` or the `maven.repo.local` path); the Nexus proxy has a **server-side cache**. The two caches are independent:
 
-- Maven local cache có đủ dependency/plugin thì có thể build mà không liên lạc Nexus.
-- Nexus có artifact trong proxy cache thì có thể trả khi upstream tạm mất kết nối, tùy chính sách và trạng thái metadata.
-- Artifact chưa cache, metadata mới hoặc policy hết hạn có thể cần upstream.
+- If the Maven local cache has all dependencies/plugins, it can build without contacting Nexus.
+- If Nexus has the artifact in its proxy cache, it can serve it when upstream is temporarily unreachable, depending on policy and metadata state.
+- Uncached artifacts, new metadata, or expired policies may require upstream access.
 
-`mvn -U` yêu cầu kiểm tra cập nhật snapshot và cached failures theo hành vi của Maven; lệnh này không giải quyết sai mirror URL, TLS hay RBAC. `mvn -o verify` sử dụng local Maven cache của client; thành công offline không chứng minh server Nexus đã cache toàn bộ dependencies. Trong quá trình thử, ghi rõ bạn đang kiểm tra **cache ở tầng nào**.
+`mvn -U` forces checking for snapshot updates and cached failures according to Maven behavior; this flag does not fix an incorrect mirror URL, TLS, or RBAC. `mvn -o verify` uses the client's local Maven cache; offline success does not prove the Nexus server has cached all dependencies. During testing, explicitly record **which cache tier** you are testing.
 
-## 8. Mirror dùng để tải; publish dùng distributionManagement
+## 8. Mirror Is for Downloading; Publishing Uses distributionManagement
 
-Nhóm phát triển phát hành `pricing-core:1.4.2` vào **Maven hosted**. Trong `pom.xml` của producer:
+The development team publishes `pricing-core:1.4.2` to a **Maven hosted** repository. In the producer's `pom.xml`:
 
 ```xml
 <distributionManagement>
@@ -268,7 +268,7 @@ Nhóm phát triển phát hành `pricing-core:1.4.2` vào **Maven hosted**. Tron
 </distributionManagement>
 ```
 
-Trong `<servers>` của settings dùng cho producer, khai báo **credential ghi** theo `id` của đích deploy:
+In `<servers>` of the settings used by the producer, declare **write credentials** matching the deploy target `id`:
 
 ```xml
 <server>
@@ -278,85 +278,85 @@ Trong `<servers>` của settings dùng cho producer, khai báo **credential ghi*
 </server>
 ```
 
-Đoạn `<server>` này phải nằm bên trong `<servers>`, có thể cùng file với credential đọc nếu pipeline cần cả hai. `mvn -B deploy` sử dụng `distributionManagement` để ghi vào **hosted**, còn mirror được dùng khi Maven resolve dependency/plugin. **Không hiểu `mirrorOf=*` là “maven deploy sẽ publish vào maven-public group”.** Tách tài khoản read và publisher theo nguyên tắc quyền tối thiểu.
+This `<server>` block must reside inside `<servers>`, and can be in the same file as the read credentials if the pipeline needs both. `mvn -B deploy` uses `distributionManagement` to write to **hosted**, whereas the mirror is used when Maven resolves dependencies/plugins. **Do not assume `mirrorOf=*` means "maven deploy will publish to the maven-public group."** Separate read and publisher accounts following the principle of least privilege.
 
-## 9. Đưa mirror vào pipeline CI/CD
+## 9. Integrating the Mirror into a CI/CD Pipeline
 
-Một job chạy Maven cần settings được quản lý tập trung, đường mạng đến Nexus và secret được inject an toàn. Ví dụ lệnh:
+A Maven job needs centrally managed settings, a network path to Nexus, and securely injected secrets. Example command:
 
 ```bash
-# Runner nhận ci-settings.xml từ cấu hình được quản lý;
-# NEXUS_READ_USER/NEXUS_READ_TOKEN do CI secret manager cấp.
+# Runner receives ci-settings.xml from managed configuration;
+# NEXUS_READ_USER/NEXUS_READ_TOKEN are supplied by the CI secret manager.
 mvn -B -ntp \
   -s /workspace/ci-settings.xml \
   -Dmaven.repo.local=/workspace/.m2-cache \
   clean verify
 ```
 
-Ở đây `-B` tắt tương tác, `-ntp` giảm log progress và `-s` chỉ định đúng settings. Đường dẫn `/workspace` là ví dụ cho Linux CI, không phải quy định. Maven cache dùng chung có thể khiến build nhanh nhưng cũng che giấu lỗi cấu hình; trong PoC nên thử runner mới/cache mới ít nhất một lần. Không chạy các test bằng cách xóa `~/.m2` của mọi user.
+Here `-B` disables interactive mode, `-ntp` reduces progress logs, and `-s` specifies the exact settings file. The `/workspace` path is a Linux CI example, not a requirement. A shared Maven cache can speed up builds but can also hide configuration errors; during a PoC, test with a fresh runner/fresh cache at least once. Do not run tests by deleting `~/.m2` for all users.
 
-Các nguyên tắc cần giữ:
+Principles to maintain:
 
-1. **HTTPS và CA:** JVM phải tin CA của Nexus; cấu hình truststore đúng thay vì bỏ xác minh SSL.
-2. **Secret:** token được cấp bởi CI vault/secret manager, không in trong console hoặc lưu mã nguồn.
-3. **RBAC:** consumer đọc group, publisher ghi hosted đúng phạm vi, administrator có tài khoản riêng.
-4. **Nguồn dependency:** group chứa đúng các upstream được phê duyệt; không cấu hình fallback trực tiếp Internet để vượt policy.
-5. **Tái lập:** hạn chế dynamic versions; ghi version, commit, checksum, build ID, plugin version khi cần kiểm toán.
-6. **Quan sát:** theo dõi 401/403/404, thời gian build, traffic/cache hit, lỗi upstream và dung lượng Nexus.
+1. **HTTPS and CA:** The JVM must trust Nexus's CA; configure the truststore properly instead of disabling SSL verification.
+2. **Secrets:** Tokens are supplied by the CI vault/secret manager, never printed to the console or stored in source code.
+3. **RBAC:** Consumers read the group, publishers write to the properly scoped hosted repo, and administrators have separate accounts.
+4. **Dependency sources:** The group contains only approved upstreams; do not configure direct Internet fallback to bypass policy.
+5. **Reproducibility:** Restrict dynamic versions; record version, commit, checksum, build ID, and plugin versions for auditing.
+6. **Observability:** Monitor 401/403/404 responses, build duration, traffic/cache hits, upstream errors, and Nexus storage capacity.
 
-## 10. Xử lý các lỗi thường gặp
+## 10. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh và sửa |
+| Symptom | Common Cause | Verification and Fix |
 | --- | --- | --- |
-| Maven vẫn tải trực tiếp từ Internet | Sai settings user, `-s` không được truyền, `mirrorOf=central` bỏ sót repo khác | Kiểm tra Maven config thực tế, mirror ID/matching, log và request đến Nexus |
-| `401 Unauthorized` | Token không được cấp hoặc `server.id` không trùng **mirror ID** | Kiểm tra `<mirror><id>` và `<server><id>`, secret injection và auth realm |
-| `403 Forbidden` | Có xác thực nhưng thiếu quyền read | Kiểm tra role/quyền repository-view ở group và phạm vi artifact |
-| `404 Not Found` cho artifact nội bộ | Sai tọa độ/version, hosted chưa được thêm vào group hoặc chưa publish | Kiểm tra `pom.xml`, Nexus Browse, group members, release policy |
-| `404` hoặc metadata public không cập nhật | Proxy URL/upstream sai, negative cache hoặc TTL | Kiểm tra proxy config, logs/upstream và invalidate cache đúng mục tiêu |
-| SNAPSHOT không tải được | Maven chưa cho phép snapshot, group không có hosted snapshot | Kiểm tra profile `snapshots.enabled` và cấu hình member |
-| Plugin lỗi dù dependency bình thường | Thiếu plugin repository/proxy, plugin artifact chưa cache | Kiểm tra `pluginRepositories`, mirror, group và chạy `verify` với cache sạch |
-| `PKIX path building failed` | JVM không tin CA, chain thiếu hoặc hostname không khớp | Kiểm tra TLS certificate/SAN/truststore; không tắt SSL verification |
-| `Blocked mirror for repositories` | HTTP blocker của Maven hoặc mirror `blocked` | Đổi endpoint sang HTTPS, kiểm tra effective settings và policy HTTP |
-| Timeout hoặc DNS lỗi | Runner không tới Nexus, reverse proxy, firewall, DNS sai | Thử DNS/TLS/connectivity từ chính runner |
-| Build vẫn thành công khi Nexus lỗi | Tất cả artifact/plugin đã nằm trong local cache | Thử cache riêng mới, đối chiếu request log của Nexus |
-| `mvn -U` vẫn lỗi | Lỗi URL, permission, TLS hoặc group, không phải stale metadata | Sửa nguyên nhân; `-U` không thay thế cấu hình hợp lệ |
+| Maven still downloads directly from the Internet | Wrong user settings, `-s` not passed, `mirrorOf=central` misses other repos | Check effective Maven config, mirror ID/matching, logs, and requests reaching Nexus |
+| `401 Unauthorized` | Token not injected or `server.id` does not match **mirror ID** | Check `<mirror><id>` and `<server><id>`, secret injection, and auth realm |
+| `403 Forbidden` | Authenticated but missing read permission | Check repository-view role/privileges on the group and artifact scope |
+| `404 Not Found` for internal artifact | Wrong coordinates/version, hosted not added to group, or not published | Check `pom.xml`, Nexus Browse, group members, release policy |
+| `404` or public metadata not updating | Wrong proxy URL/upstream, negative cache, or TTL | Check proxy config, logs/upstream, and perform targeted cache invalidation |
+| SNAPSHOT fails to download | Maven has not enabled snapshots, group lacks snapshot hosted repo | Check profile `snapshots.enabled` and member configuration |
+| Plugin fails even though dependencies work | Missing plugin repository/proxy, plugin artifact uncached | Check `pluginRepositories`, mirror, group, and run `verify` with clean cache |
+| `PKIX path building failed` | JVM does not trust CA, incomplete chain, or hostname mismatch | Check TLS certificate/SAN/truststore; do not disable SSL verification |
+| `Blocked mirror for repositories` | Maven HTTP blocker or `blocked` mirror | Switch endpoint to HTTPS, check effective settings and HTTP policy |
+| Timeout or DNS error | Runner cannot reach Nexus, reverse proxy, firewall, wrong DNS | Test DNS/TLS/connectivity from the runner itself |
+| Build still succeeds when Nexus is down | All artifacts/plugins are already in the local cache | Test with a new isolated cache, cross-check Nexus request logs |
+| `mvn -U` still fails | URL, permission, TLS, or group error, not stale metadata | Fix the root cause; `-U` does not replace valid configuration |
 
-Điều tra theo thứ tự **Maven settings → mạng/TLS client → Nexus auth/RBAC → group members/proxy/hosted → cache và blob store**. Tránh chữa lỗi bằng cách cấp quyền admin cho CI, bật anonymous read toàn hệ thống, vô hiệu hóa HTTPS hoặc xóa thủ công toàn bộ cache/blob.
+Investigate in the order **Maven settings → client network/TLS → Nexus auth/RBAC → group members/proxy/hosted → cache and blob store**. Avoid fixing errors by granting admin rights to CI, enabling anonymous read system-wide, disabling HTTPS, or manually deleting the entire cache/blob store.
 
-## 11. Bài thực hành có tiêu chí nghiệm thu
+## 11. Lab Exercise with Acceptance Criteria
 
-**Bối cảnh lab:** Nexus đã có `maven-public` chứa `maven-releases` và `maven-central-proxy`, một thư viện nội bộ `com.acme:pricing-core:1.4.2` đã publish, một dự án Maven phụ thuộc vào thư viện nội bộ lẫn thư viện public, một tài khoản `ci-reader` chỉ đọc group.
+**Lab context:** Nexus already has `maven-public` containing `maven-releases` and `maven-central-proxy`, an internal library `com.acme:pricing-core:1.4.2` is published, a Maven project depends on both internal and public libraries, and a `ci-reader` account has read-only access to the group.
 
-**Thực hiện theo thứ tự:**
+**Execute in order:**
 
-1. Xác định Maven version, `settings.xml` dùng thật, URL group, members và quyền read.
-2. Viết `settings.xml` dùng `mirrorOf=external:*`, `id=nexus-maven-public` và `server.id` trùng mirror ID nếu cần auth.
-3. Chạy `help:effective-settings` với đầu ra được kiểm soát; đối chiếu mirror ID/URL.
-4. Chạy `dependency:resolve` với cache trống, xác nhận dependency nội bộ và public đi qua Nexus.
-5. Chạy `verify` để tải plugin và plugin dependency; xác minh luồng qua request logs.
-6. Thử `mirrorOf=central` rồi so với `external:*` ở dự án có repository vendor; ghi lại nguồn nào không bị mirror.
-7. Nếu tổ chức dùng snapshot, cấu hình profile cho phép snapshot và thêm hosted vào group, sau đó thử artifact snapshot.
-8. Kiểm tra consumer không thể publish vào hosted bằng credential đọc; lưu log đã loại bỏ token.
+1. Identify the Maven version, actual `settings.xml` used, group URL, members, and read permissions.
+2. Write `settings.xml` using `mirrorOf=external:*`, `id=nexus-maven-public`, and `server.id` matching the mirror ID if auth is required.
+3. Run `help:effective-settings` with controlled output; verify mirror ID/URL.
+4. Run `dependency:resolve` with an empty cache, confirming internal and public dependencies route through Nexus.
+5. Run `verify` to download plugins and plugin dependencies; verify the flow via request logs.
+6. Test `mirrorOf=central` and compare against `external:*` on a project with a vendor repository; record which sources are not mirrored.
+7. If the organization uses snapshots, configure a profile enabling snapshots and add the snapshot hosted repo to the group, then test a snapshot artifact.
+8. Verify that a consumer cannot publish to the hosted repo using read credentials; save redacted logs with tokens removed.
 
-| Mã | Điều kiện PASS | Bằng chứng |
+| Code | PASS Condition | Evidence |
 | --- | --- | --- |
-| `MAV-01` | Maven đọc đúng settings được chỉ định | `mvn -version`, effective settings được kiểm tra |
-| `MAV-02` | Mirror pattern, URL, ID đúng | `<mirrors>` và log chọn mirror |
-| `MAV-03` | Credential dùng mirror ID và chỉ có quyền read | `<servers>`, RBAC, log auth đã lọc |
-| `MAV-04` | Dependency nội bộ và public tải qua Nexus | Runner cache mới, log Nexus, checksum |
-| `MAV-05` | Build plugin phân giải thành công | `mvn verify` hoàn tất |
-| `MAV-06` | Tách được tải với publish | Credential đọc không deploy được lên hosted |
-| `MAV-07` | Snapshot hoạt động đúng nếu cần | Policy/profile/group member và kết quả build |
-| `MAV-08` | Có kết quả quan sát và hướng xử lý sự cố | Log, bảng kiểm và kết luận ngắn |
+| `MAV-01` | Maven reads the specified settings | `mvn -version`, inspected effective settings |
+| `MAV-02` | Mirror pattern, URL, and ID are correct | `<mirrors>` and mirror selection log |
+| `MAV-03` | Credentials use mirror ID and have read-only access | `<servers>`, RBAC, filtered auth log |
+| `MAV-04` | Internal and public dependencies download via Nexus | Fresh runner cache, Nexus logs, checksum |
+| `MAV-05` | Build plugins resolve successfully | `mvn verify` completes |
+| `MAV-06` | Download and publish are separated | Read credentials cannot deploy to hosted |
+| `MAV-07` | Snapshots work properly if required | Policy/profile/group member and build result |
+| `MAV-08` | Observability and troubleshooting results documented | Logs, checklist, and brief conclusion |
 
-**Câu hỏi tự kiểm tra:** Vì sao `mirrorOf=central` chưa chắc chặn mọi tải trực tiếp ra Internet? `<server><id>` phải khớp `central` hay `nexus-maven-public` khi tải qua mirror? Mirror có làm `mvn deploy` ghi vào group không? Vì sao build thành công với local cache cũ không chứng minh đã đi qua Nexus? Tại sao snapshot vừa cần cấu hình Maven vừa cần group chứa hosted?
+**Self-check questions:** Why does `mirrorOf=central` not necessarily block all direct Internet downloads? Should `<server><id>` match `central` or `nexus-maven-public` when downloading via a mirror? Does a mirror make `mvn deploy` write to the group? Why does a successful build with an old local cache not prove traffic went through Nexus? Why do snapshots require both Maven configuration and the group containing the hosted repo?
 
-Người học đạt yêu cầu khi từ một local cache mới có thể **tải thư viện nội bộ, phụ thuộc công cộng và plugin qua Nexus**, đồng thời chứng minh quyền read, routing và tài liệu cấu hình đúng.
+Learners pass when, starting from a fresh local cache, they can **download internal libraries, public dependencies, and plugins via Nexus**, while proving correct read permissions, routing, and configuration documentation.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official References
 
-- [Apache Maven — Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings.html): pattern `mirrorOf`, loại trừ và thứ tự chọn mirror.
-- [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): vị trí user/global settings, credential, mirrors, profiles.
-- [Apache Maven — Settings Descriptor](https://maven.apache.org/ref/3-LATEST/maven-settings/settings.html): schema và thuộc tính của các thẻ cấu hình.
-- [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): tích hợp Maven với Nexus, mirror, hosted/proxy/group và deploy.
-- [Sonatype Support — Repository: Troubleshooting Artifact Download Failures](https://support.sonatype.com/hc/en-us/articles/23865666617747-Repository-Troubleshooting-Artifact-Download-Failures): lỗi tải dependency, release/snapshot, repository configuration.
+- [Apache Maven — Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings.html): `mirrorOf` patterns, exclusions, and mirror selection order.
+- [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): user/global settings locations, credentials, mirrors, profiles.
+- [Apache Maven — Settings Descriptor](https://maven.apache.org/ref/3-LATEST/maven-settings/settings.html): schema and attributes of configuration elements.
+- [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): integrating Maven with Nexus, mirrors, hosted/proxy/group, and deploy.
+- [Sonatype Support — Repository: Troubleshooting Artifact Download Failures](https://support.sonatype.com/hc/en-us/articles/23865666617747-Repository-Troubleshooting-Artifact-Download-Failures): dependency download errors, release/snapshot, repository configuration.

@@ -1,76 +1,76 @@
-# Nhận diện khác biệt giữa triển khai dịch vụ nhận HTTP và consumer hàng đợi
+# Identifying Differences Between Deploying HTTP Services and Queue Consumers
 
-> **Chương: Hàng đợi và tác vụ nền.** Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này phân biệt hai loại workload khi phát hành: **dịch vụ nhận request HTTP** và **consumer lấy message từ hàng đợi để xử lý nền**. Chúng có thể dùng cùng Deployment strategy, nhưng cơ chế phân phối công việc, shutdown, xác nhận xử lý và rollback khác nhau.
+> **Chapter: Queues and Background Jobs.** In module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resource, and risk requirements; practice traffic shifting, health checks, release observability, data compatibility assurance, and rollback on Kubernetes or cloud platforms. This lesson distinguishes two workload types during release: **HTTP request-serving services** and **consumers that pull messages from queues for background processing**. They may share the same Deployment strategy, but their work distribution, shutdown, completion acknowledgement, and rollback mechanisms differ.
 
-## 1. Hai loại workload, hai cách nhận công việc
+## 1. Two workload types, two ways of receiving work
 
-### Dịch vụ nhận HTTP
+### HTTP services
 
-Một HTTP service thường nhận request từ load balancer, Ingress, API gateway hoặc client trực tiếp. Router chọn một instance đủ điều kiện, instance xử lý request và trả response trong thời gian kết nối. Khi rollout, mục tiêu là:
+An HTTP service typically receives requests from a load balancer, Ingress, API gateway, or direct client. The router selects an eligible instance, which processes the request and returns a response over the connection. During a rollout, the goals are:
 
-- Ngừng gửi request mới tới instance sắp dừng.
-- Cho request và kết nối đang chạy hoàn tất hoặc đóng theo deadline.
-- Đưa instance mới vào routing sau khi startup và readiness đạt.
-- Giữ error rate, latency và capacity trong SLO.
+- Stop sending new requests to instances about to terminate.
+- Allow in-flight requests and connections to finish or close by a deadline.
+- Add new instances to routing after startup and readiness pass.
+- Keep error rate, latency, and capacity within SLOs.
 
-### Consumer hàng đợi
+### Queue consumers
 
-Queue consumer chủ động kết nối tới broker, nhận message, xử lý rồi xác nhận (acknowledge/commit) để broker biết message đã được xử lý theo semantics của hệ thống. Broker hoặc consumer group quyết định message/partition được giao cho worker nào. Khi rollout, mục tiêu là:
+A queue consumer actively connects to a broker, receives messages, processes them, and sends an acknowledgement (acknowledge/commit) so the broker knows the message has been processed according to system semantics. The broker or consumer group decides which worker is assigned which messages/partitions. During a rollout, the goals are:
 
-- Ngừng lấy message mới từ consumer sắp dừng.
-- Hoàn tất, checkpoint hoặc để message được giao lại an toàn.
-- Chỉ ack/commit khi kết quả đã được ghi bền vững theo hợp đồng.
-- Tránh mất message, xử lý trùng ngoài kiểm soát hoặc làm sai thứ tự.
-- Giữ queue lag và thời gian hoàn tất công việc trong ngưỡng.
+- Stop taking new messages from consumers about to terminate.
+- Finish, checkpoint, or allow messages to be safely redelivered.
+- Ack/commit only after results have been durably persisted according to the contract.
+- Prevent message loss, uncontrolled duplicate processing, or ordering violations.
+- Keep queue lag and job completion time within thresholds.
 
-Điểm khác biệt cốt lõi: HTTP thường được điều phối bằng routing tới backend; queue consumer nhận công việc thông qua cơ chế delivery, acknowledgement, offset và partition của broker. Đổi Service selector hoặc readiness của Pod không tự dừng consumer đang poll queue.
+Key difference: HTTP is typically coordinated by routing requests to backends; queue consumers receive work through broker delivery, acknowledgement, offset, and partition mechanisms. Changing a Service selector or Pod readiness does not automatically stop a consumer polling a queue.
 
-## 2. So sánh trực tiếp HTTP service và queue consumer
+## 2. Direct comparison of HTTP services and queue consumers
 
-| Tiêu chí | HTTP service | Queue consumer |
+| Criterion | HTTP service | Queue consumer |
 | --- | --- | --- |
-| Nguồn công việc | Client/gateway gửi request | Broker giao message hoặc consumer poll |
-| Cơ chế phân phối | Load balancer, Ingress, Service mesh, client routing | Queue, subscription, consumer group, partition |
-| Đơn vị được điều phối | Request hoặc connection tùy tầng | Message, batch, partition hoặc lease |
-| Tín hiệu sẵn sàng | Readiness để router chọn backend | Ứng dụng sẵn sàng kết nối và nhận message; broker không tự hiểu Kubernetes readiness |
-| Ngừng nhận việc mới | Rút endpoint/route, đóng listener hoặc ngừng accept | Pause/stop polling, cancel subscription hoặc ngừng fetch |
-| Công việc đang chạy | In-flight HTTP request/stream | In-flight message, batch, partition task |
-| Xác nhận hoàn tất | Trả response; client có thể retry nếu timeout | Ack, commit offset hoặc xóa message khỏi queue |
-| Khi process chết giữa xử lý | Client có thể timeout và gửi lại | Broker thường redeliver hoặc consumer đọc lại tùy cơ chế ack/offset |
-| Nguy cơ trùng | Retry request sau timeout | Redelivery, rebalance, retry và commit/ack không đúng thời điểm |
-| Thứ tự | Thường không có thứ tự toàn cục giữa request | Có thể có thứ tự theo queue/partition/key, tùy broker |
-| Metric chính | RPS, 4xx/5xx, latency, active connections | Queue lag, oldest message age, in-flight, ack rate, retry, DLQ |
+| Work source | Client/gateway sends requests | Broker pushes messages or consumer polls |
+| Distribution mechanism | Load balancer, Ingress, Service mesh, client routing | Queue, subscription, consumer group, partition |
+| Scheduled unit | Request or connection depending on layer | Message, batch, partition, or lease |
+| Readiness signal | Readiness for router backend selection | Application ready to connect and receive messages; broker does not natively understand Kubernetes readiness |
+| Stop accepting new work | Remove endpoint/route, close listener, or stop accepting | Pause/stop polling, cancel subscription, or stop fetching |
+| In-flight work | In-flight HTTP request/stream | In-flight message, batch, or partition task |
+| Completion confirmation | Return response; client may retry on timeout | Ack, commit offset, or delete message from queue |
+| Process crash mid-processing | Client may time out and resend | Broker typically redelivers or consumer rereads depending on ack/offset mechanism |
+| Duplication risk | Request retries after timeout | Redelivery, rebalance, retry, and mistimed commit/ack |
+| Ordering | Usually no global ordering across requests | May have ordering per queue/partition/key, depending on broker |
+| Key metrics | RPS, 4xx/5xx, latency, active connections | Queue lag, oldest message age, in-flight, ack rate, retry, DLQ |
 | Autoscaling | RPS, concurrency, CPU, latency | Queue depth/lag, oldest age, processing rate, partition count |
-| Rollback | Chuyển route về phiên bản ổn định | Cần tương thích message, dữ liệu đã commit và side effect đã thực hiện |
+| Rollback | Shift route back to stable version | Requires compatibility with messages, committed data, and executed side effects |
 
-## 3. Vì sao readiness của Pod không đủ để điều khiển consumer?
+## 3. Why Pod readiness alone is insufficient to control consumers
 
-Với HTTP service, readiness probe thường phản ánh việc Pod có nên nhận request mới qua Kubernetes Service hay không. Khi readiness thất bại, EndpointSlice được cập nhật và các proxy có thể ngừng chọn Pod sau thời gian lan truyền.
+For an HTTP service, the readiness probe typically reflects whether a Pod should receive new requests via a Kubernetes Service. When readiness fails, the EndpointSlice is updated, and proxies stop selecting the Pod after propagation delay.
 
-Với queue consumer, broker thường duy trì kết nối và subscription riêng. Nếu readiness chuyển sang false nhưng ứng dụng vẫn tiếp tục poll hoặc broker vẫn gửi message trên connection hiện có, consumer vẫn nhận việc. Kubernetes không tự gọi lệnh pause consumer chỉ vì readiness probe thất bại.
+For a queue consumer, the broker typically maintains separate connections and subscriptions. If readiness turns false while the application keeps polling or the broker keeps pushing messages over an existing connection, the consumer still receives work. Kubernetes does not automatically issue a pause consumer command just because a readiness probe fails.
 
-Một worker có thể dùng readiness để báo trạng thái với Deployment controller hoặc hệ thống quan sát, nhưng phải có logic ứng dụng nối trạng thái đó với broker:
+A worker can use readiness to report status to the Deployment controller or observability systems, but application logic must tie that status to the broker:
 
-1. Chuyển worker sang drain mode.
-2. Ngừng poll/fetch hoặc gửi lệnh pause subscription/partition.
-3. Chờ hoặc xử lý in-flight message.
-4. Ack/commit theo đúng semantics.
-5. Đóng connection và kết thúc process.
+1. Transition the worker into drain mode.
+2. Stop polling/fetching or issue a pause subscription/partition command.
+3. Wait for or process in-flight messages.
+4. Ack/commit according to proper semantics.
+5. Close connections and exit the process.
 
-Readiness của worker nên biểu diễn khả năng nhận thêm công việc, còn liveness biểu diễn process có còn khỏe hay không. Khi worker đang drain bình thường, liveness thường vẫn phải thành công; nếu liveness fail vì worker không còn nhận message, kubelet có thể restart worker giữa lúc xử lý.
+Worker readiness should represent the ability to accept more work, while liveness represents whether the process is still healthy. When a worker is draining normally, liveness should usually still succeed; if liveness fails because the worker stops accepting messages, kubelet may restart the worker mid-processing.
 
-## 4. Shutdown an toàn của HTTP service
+## 4. Safe shutdown of an HTTP service
 
-Một HTTP service thường cần phối hợp:
+An HTTP service typically needs to coordinate:
 
-1. Chuyển readiness sang false để ngừng chọn Pod cho request mới.
-2. Chờ EndpointSlice, Ingress, service mesh hoặc load balancer cập nhật.
-3. Ngừng accept connection/request mới.
-4. Hoàn tất request đang chạy trong deadline.
-5. Gửi tín hiệu đóng phù hợp với giao thức: đóng keep-alive, HTTP/2 GOAWAY, graceful stop cho gRPC hoặc close frame cho WebSocket.
-6. Đóng connection pool và tài nguyên; kết thúc trước khi hết termination grace period.
+1. Switch readiness to false to stop Pod selection for new requests.
+2. Wait for EndpointSlice, Ingress, service mesh, or load balancer updates.
+3. Stop accepting new connections/requests.
+4. Complete in-flight requests within a deadline.
+5. Send protocol-appropriate close signals: close keep-alive, HTTP/2 GOAWAY, graceful stop for gRPC, or close frames for WebSockets.
+6. Close connection pools and resources; exit before the termination grace period expires.
 
-Ví dụ Kubernetes:
+Kubernetes example:
 
 ```yaml
 apiVersion: apps/v1
@@ -115,188 +115,188 @@ spec:
                 port: http
 ```
 
-Manifest là ví dụ; `/internal/drain` phải do ứng dụng triển khai và bảo vệ. Handler chuyển readiness sang false, ngừng nhận request mới và đợi request hiện tại theo deadline. `preStop` dùng một phần của `terminationGracePeriodSeconds`, không phải thời gian cộng thêm. Cần căn chỉnh thời gian hook, propagation và graceful shutdown với timeout của load balancer.
+The manifest is an example; `/internal/drain` must be implemented and protected by the application. The handler flips readiness to false, stops accepting new requests, and waits for current requests up to a deadline. `preStop` consumes part of `terminationGracePeriodSeconds`, not extra time added on top. Hook timing, propagation, and graceful shutdown must be aligned with load balancer timeouts.
 
-## 5. Shutdown an toàn của queue consumer
+## 5. Safe shutdown of a queue consumer
 
-Consumer cần một quy trình drain theo semantics của broker và ứng dụng. Mẫu tổng quát:
+A consumer needs a drain procedure tailored to broker and application semantics. General pattern:
 
 ```text
-Nhận SIGTERM / yêu cầu drain
+Receive SIGTERM / drain request
           |
           v
-Đặt trạng thái DRAINING
+Set state to DRAINING
           |
           v
-Ngừng poll / fetch / nhận delivery mới
+Stop polling / fetching / receiving new deliveries
           |
           v
-Đếm và chờ in-flight message
+Count and wait for in-flight messages
           |
           v
-Xử lý xong và ghi kết quả bền vững?
+Processing complete and results durably persisted?
        /                  \
-     Có                    Không / hết deadline
+     Yes                  No / deadline expired
       |                              |
       v                              v
-Ack / commit đúng          Không ack hoặc không commit
-thứ tự và semantics        phần chưa hoàn tất
+Ack / commit in proper         Do not ack or commit
+order and semantics            incomplete work
       |                              |
       +---------------+--------------+
                       |
                       v
-Đóng consumer, connection và process
+Close consumer, connections, and process
 ```
 
-Các bước cần chú ý:
+Key steps to note:
 
-- Dừng nhận message mới trước khi bắt đầu chờ in-flight.
-- Không ack trước khi dữ liệu/kết quả đã commit bền vững.
-- Nếu hết deadline, để message chưa hoàn tất được redeliver hoặc đọc lại.
-- Dùng idempotency key để một message được giao lại không tạo side effect trùng.
-- Ghi nhận message đang xử lý, thời gian drain và lý do force shutdown.
-- Không để process bị SIGKILL trước khi hoàn tất hoặc bàn giao trạng thái an toàn.
+- Stop receiving new messages before waiting on in-flight work.
+- Do not ack before data/results are durably committed.
+- On deadline expiration, allow unfinished messages to be redelivered or reread.
+- Use an idempotency key so redelivered messages do not create duplicate side effects.
+- Record in-flight messages, drain duration, and reasons for forced shutdown.
+- Prevent the process from being killed via SIGKILL before finishing or handing off state safely.
 
-### 5.1. Ack sau khi xử lý hay ack trước?
+### 5.1. Ack after processing or ack before?
 
-Với broker hỗ trợ acknowledgement thủ công, mô hình thường an toàn hơn là xử lý và commit kết quả trước, sau đó mới ack. Nếu process chết sau khi commit kết quả nhưng trước ack, message có thể được giao lại; idempotency giúp xử lý lần hai mà không nhân đôi side effect.
+With brokers supporting manual acknowledgement, the safer pattern is usually to process and commit results first, then ack. If the process crashes after committing results but before acking, the message may be redelivered; idempotency ensures the second execution does not duplicate side effects.
 
-Nếu ack trước khi ghi kết quả, process có thể chết sau ack nhưng trước khi commit, khiến broker coi message đã xong trong khi nghiệp vụ chưa được lưu. Điều này tạo nguy cơ mất công việc.
+If you ack before persisting results, the process can crash after acking but before committing, causing the broker to consider the message done while business state was never saved. This creates a risk of lost work.
 
-Không có một bảo đảm exactly-once tổng quát chỉ nhờ broker. Cần xem xét transaction, outbox/inbox, idempotency, deduplication và semantics của hệ thống đích.
+There is no universal exactly-once guarantee from the broker alone. You must account for transactions, outbox/inbox, idempotency, deduplication, and target system semantics.
 
-## 6. Khác biệt theo loại broker
+## 6. Differences by broker type
 
-Không thể dùng cùng một shutdown handler cho mọi broker. Cần hiểu cách broker giao việc và xác nhận tiến độ.
+The same shutdown handler cannot be used across all brokers. You must understand how each broker dispatches work and confirms progress.
 
-### 6.1. RabbitMQ và queue acknowledgement
+### 6.1. RabbitMQ and queue acknowledgement
 
-Với RabbitMQ, consumer nhận delivery và gửi acknowledgement sau khi xử lý. Khi shutdown:
+With RabbitMQ, a consumer receives deliveries and sends acknowledgements after processing. During shutdown:
 
-- Ngừng consumer subscription/cancel consumer để broker không giao thêm message mới cho consumer đó.
-- Xử lý các delivery đang in-flight.
-- Ack message đã hoàn tất; nack/requeue hoặc để connection đóng làm message chưa ack được requeue theo cấu hình.
-- Đóng channel/connection sạch.
-- Kiểm soát prefetch để giới hạn số message in-flight trên mỗi consumer.
+- Cancel the consumer subscription so the broker stops delivering new messages to that consumer.
+- Process in-flight deliveries.
+- Ack completed messages; nack/requeue or close the connection so unacked messages are requeued per configuration.
+- Cleanly close channels/connections.
+- Control prefetch to cap the number of in-flight messages per consumer.
 
-Nếu dùng auto-ack, broker có thể coi message đã được giao là hoàn tất trước khi ứng dụng xử lý xong; process chết có thể làm mất message. Với công việc quan trọng, cần hiểu rõ trade-off và thường cân nhắc manual acknowledgement.
+If auto-ack is used, the broker may treat a delivered message as complete before the application finishes processing it; a process crash can lose messages. For critical work, understand the trade-offs and generally consider manual acknowledgement.
 
-### 6.2. Apache Kafka và consumer group
+### 6.2. Apache Kafka and consumer groups
 
-Kafka consumer đọc record theo partition và quản lý offset. Khi rollout:
+Kafka consumers read records by partition and manage offsets. During rollout:
 
-- Các instance trong cùng consumer group chia nhau partition.
-- Khi member rời/được thêm, group có thể rebalance và partition được gán lại.
-- Consumer cần dừng poll mới, xử lý record đang chạy và commit offset phù hợp trước khi rời group.
-- Với xử lý bất đồng bộ, không commit offset vượt qua record chưa hoàn tất ở partition đó.
-- Rebalance có thể làm record được xử lý lại nếu offset chưa commit; handler cần idempotent.
+- Instances in the same consumer group share partitions.
+- When members leave/join, the group may rebalance and reassign partitions.
+- The consumer must stop polling for new records, process in-flight records, and commit appropriate offsets before leaving the group.
+- With asynchronous processing, never commit an offset past an unfinished record in that partition.
+- Rebalances can cause records to be reprocessed if offsets are uncommitted; handlers must be idempotent.
 
-Kafka không ack từng message theo cùng cách RabbitMQ. Offset commit biểu diễn vị trí consumer đã xác nhận xử lý. Với một partition, nếu record offset 101 chưa hoàn tất mà consumer commit offset 105, lần đọc lại có thể bỏ qua record chưa xử lý. Phải quản lý thứ tự hoàn tất và commit offset an toàn.
+Kafka does not ack individual messages the same way RabbitMQ does. Offset commits represent the position a consumer has confirmed as processed. For a given partition, if record offset 101 is not yet finished and the consumer commits offset 105, subsequent reads may skip the unfinished record. Completion order and safe offset commits must be managed explicitly.
 
-Nếu dùng consumer group ID khác cho phiên bản mới, group mới thường đọc lại toàn bộ luồng theo offset riêng, không phải chỉ nhận một phần message. Đây là điểm quan trọng khi thiết kế Canary consumer.
+If a different consumer group ID is used for the new version, the new group typically reads the entire stream with its own offsets, rather than receiving only a fraction of messages. This is a critical point when designing canary consumers.
 
-### 6.3. Amazon SQS và visibility timeout
+### 6.3. Amazon SQS and visibility timeout
 
-Với SQS, message được ẩn trong visibility timeout sau khi consumer nhận. Nếu xử lý xong, consumer xóa message; nếu không xóa trước khi timeout, message có thể xuất hiện lại và được consumer khác nhận.
+With SQS, a message is hidden during its visibility timeout after a consumer receives it. Once processed, the consumer deletes the message; if not deleted before the timeout expires, the message may reappear and be received by another consumer.
 
-Khi shutdown:
+During shutdown:
 
-- Ngừng nhận message mới.
-- Đợi in-flight message hoàn tất trong deadline.
-- Xóa message sau khi kết quả đã được commit.
-- Nếu thời gian xử lý dài, gia hạn visibility timeout theo heartbeat và giới hạn hợp lý.
-- Nếu shutdown trước khi hoàn tất, không xóa message; để message được giao lại.
+- Stop receiving new messages.
+- Wait for in-flight messages to finish within the deadline.
+- Delete messages only after results are committed.
+- For long processing times, extend the visibility timeout via heartbeats up to a reasonable limit.
+- If shutting down before completion, do not delete the message; allow it to be redelivered.
 
-Visibility timeout quá ngắn gây redelivery khi worker vẫn đang xử lý. Quá dài làm phục hồi chậm khi worker chết. Cần căn chỉnh với thời gian xử lý thực tế và cơ chế gia hạn.
+A visibility timeout that is too short causes redeliveries while the worker is still processing. Too long delays recovery when a worker dies. Calibrate it against actual processing duration and renewal mechanisms.
 
-## 7. Triển khai HTTP service và consumer bằng các chiến lược khác nhau
+## 7. Deploying HTTP services and consumers across different strategies
 
-Các chiến lược Recreate, Rolling Update, Blue-Green và Canary đều có thể dùng cho cả hai loại workload, nhưng cách điều khiển khác nhau.
+Recreate, Rolling Update, Blue-Green, and Canary can all be used for both workload types, though control mechanisms differ.
 
-| Chiến lược | HTTP service | Queue consumer |
+| Strategy | HTTP service | Queue consumer |
 | --- | --- | --- |
-| Recreate | Dừng instance cũ rồi khởi chạy bản mới; có thể gây gián đoạn nếu không có replica khác | Dừng consumer cũ rồi chạy consumer mới; queue tiếp tục giữ message nhưng backlog tăng trong lúc không có worker |
-| Rolling Update | Thay Pod từng bước; readiness và connection draining bảo vệ request | Consumer cũ/mới có thể cùng chạy; cần tương thích message, group rebalance và xử lý in-flight |
-| Blue-Green | Hai pool cùng chạy; router chuyển request sang Green | Hai pool worker không được tự động xử lý cùng một luồng độc lập nếu tạo duplicate; cần kiểm soát group/queue, lease hoặc dừng pool cũ trước |
-| Canary | Chia một phần request/user sang phiên bản mới | Không thể mặc định chia 5% message bằng HTTP weight; phải thiết kế routing theo key/partition/queue hoặc shadow consumer an toàn |
+| Recreate | Stop old instances then start new ones; may cause outage if no other replicas exist | Stop old consumers then start new ones; queue retains messages, but backlog grows while no workers run |
+| Rolling Update | Replace Pods incrementally; readiness and connection draining protect requests | Old/new consumers may run concurrently; requires message compatibility, group rebalance handling, and in-flight care |
+| Blue-Green | Two pools run concurrently; router shifts requests to Green | Two worker pools must not independently process the same stream if duplicates occur; must control group/queue, leases, or stop old pool first |
+| Canary | Route a percentage of requests/users to new version | Cannot default to splitting 5% of messages by HTTP weight; must design routing by key/partition/queue or safe shadow consumers |
 
 ### 7.1. Recreate
 
-**HTTP:** nếu chỉ có một replica, thời gian giữa lúc dừng bản cũ và bản mới Ready có thể gây downtime. Nếu có nhiều replica khác ở phía sau Service, dịch vụ có thể tiếp tục phục vụ nhưng capacity giảm.
+**HTTP:** if there is only one replica, the gap between stopping the old version and the new version becoming Ready causes downtime. If other replicas sit behind a Service, the service stays up with reduced capacity.
 
-**Consumer:** queue giữ message trong khi không có consumer, vì vậy thường không mất message chỉ vì worker dừng, nếu broker được cấu hình bền vững và producer có cơ chế publish phù hợp. Tuy nhiên, queue lag/oldest message age tăng; các deadline nghiệp vụ có thể bị trễ. Khi khởi động lại, worker mới phải xử lý backlog và có thể cần tăng concurrency có kiểm soát.
+**Consumer:** the queue holds messages while no consumers are running, so stopping workers generally does not lose messages if the broker is durably configured and producers publish properly. However, queue lag and oldest message age increase; business deadlines may slip. Upon restart, new workers must clear the backlog and may need controlled concurrency scaling.
 
 ### 7.2. Rolling Update
 
-**HTTP:** Kubernetes có thể tạo Pod mới trước khi xóa Pod cũ. Readiness quyết định Pod mới có được đưa vào endpoint hay không; Pod cũ cần drain request trước khi kết thúc.
+**HTTP:** Kubernetes can create new Pods before deleting old ones. Readiness determines whether new Pods enter endpoints; old Pods must drain requests before terminating.
 
-**Consumer:** Pod mới có thể tham gia consumer group trong khi Pod cũ vẫn hoạt động. Broker có thể phân phối lại partition hoặc delivery. Cần bảo đảm phiên bản cũ và mới cùng hiểu message schema trong khoảng overlap; giới hạn số consumer mới để không gây rebalance liên tục hoặc vượt capacity database.
+**Consumer:** new Pods may join the consumer group while old Pods are still active. The broker may redistribute partitions or deliveries. Ensure old and new versions both understand the message schema during the overlap window; limit the number of new consumers to avoid continuous rebalances or database capacity exhaustion.
 
-Với Kafka, scale/rollout member của cùng group thường kích hoạt rebalance. Với RabbitMQ, nhiều consumer cùng queue sẽ cạnh tranh nhận delivery; prefetch và ack quyết định lượng message mỗi worker giữ. Không thể lấy `maxUnavailable: 0` của Deployment làm bảo đảm không mất message hoặc không duplicate.
+With Kafka, scaling/rolling members of the same group typically triggers a rebalance. With RabbitMQ, multiple consumers on the same queue compete for deliveries; prefetch and ack control how many messages each worker holds. A Deployment's `maxUnavailable: 0` cannot guarantee zero message loss or zero duplicates.
 
 ### 7.3. Blue-Green
 
-**HTTP:** Blue phục vụ request, Green được kiểm thử rồi router chuyển traffic. Rollback có thể đổi router về Blue nếu Blue còn tương thích với dữ liệu hiện tại.
+**HTTP:** Blue serves requests, Green is tested, and the router shifts traffic. Rollback can point the router back to Blue if Blue remains compatible with current data.
 
-**Consumer:** cần xác định cách Green nhận message. Nếu Blue và Green dùng cùng queue hoặc cùng Kafka consumer group, chúng có thể cùng chia việc trong giai đoạn overlap. Nếu Green dùng consumer group riêng trên cùng Kafka topic, Green có thể đọc lại toàn bộ stream và thực hiện side effect lần nữa. Nếu cả hai cùng bind một queue theo kiểu fanout, một message có thể được nhân bản tới cả hai queue.
+**Consumer:** you must define how Green receives messages. If Blue and Green share the same queue or Kafka consumer group, they may share work during overlap. If Green uses a separate consumer group on the same Kafka topic, Green may reread the entire stream and re-execute side effects. If both bind queues in a fan-out topology, a single message may be duplicated into both queues.
 
-Muốn cutover có kiểm soát, có thể:
+For a controlled cutover, you can:
 
-1. Chặn nhận message mới ở Blue.
-2. Chờ in-flight xử lý xong và commit/ack.
-3. Xác minh offset/queue state và dữ liệu.
-4. Cho Green bắt đầu consume.
-5. Theo dõi lag, duplicate, lỗi schema và business outcome.
+1. Stop Blue from accepting new messages.
+2. Wait for in-flight work to finish and commit/ack.
+3. Verify offset/queue state and data.
+4. Start Green consumption.
+5. Monitor lag, duplicates, schema errors, and business outcomes.
 
-Nếu cần Blue và Green cùng chạy, phải thiết kế semantics rõ ràng: cùng một logical consumer group để chia partition, lease/fencing cho job độc quyền hoặc shadow read-only không tạo side effect.
+If Blue and Green must run concurrently, design explicit semantics: a shared logical consumer group splitting partitions, leases/fencing for exclusive jobs, or read-only shadow consumers producing no side effects.
 
 ### 7.4. Canary
 
-**HTTP:** gateway/service mesh có thể route một tỷ lệ request tới Canary; response Canary được trả cho những request đó.
+**HTTP:** a gateway/service mesh can route a percentage of requests to Canary; Canary responses are returned for those requests.
 
-**Consumer:** broker thường phân phối theo message, partition hoặc competing consumer, không phải theo tỷ lệ HTTP request. Với Kafka, một canary group riêng thường đọc toàn bộ topic độc lập; nó không tự nhận 5% record. Với RabbitMQ, thêm consumer vào cùng queue cũng không bảo đảm chính xác 5% message vì prefetch, tốc độ xử lý và dispatch ảnh hưởng phân phối.
+**Consumer:** brokers typically distribute by message, partition, or competing consumer rather than HTTP request percentages. With Kafka, a separate canary group normally reads the entire topic independently; it does not automatically receive 5% of records. With RabbitMQ, adding a consumer to the same queue does not guarantee exactly 5% of messages because prefetch, processing speed, and dispatch affect distribution.
 
-Các cách thiết kế Canary consumer:
+Ways to design a canary consumer:
 
-- Route một tập key/tenant/partition xác định tới consumer mới.
-- Tạo queue/topic riêng cho nhóm message thử nghiệm.
-- Dùng deterministic sampling theo message key và bảo đảm message chỉ được một phiên bản xử lý nghiệp vụ.
-- Chạy shadow consumer đọc bản sao, không commit side effect vào hệ thống thật.
+- Route a defined set of keys/tenants/partitions to the new consumer.
+- Create a dedicated queue/topic for an experimental message cohort.
+- Use deterministic sampling by message key and ensure only one version executes business side effects.
+- Run a shadow consumer reading copies without committing side effects to production systems.
 
-Phải đảm bảo thứ tự theo key, không để cùng một aggregate bị xử lý đồng thời bởi hai version trái contract. Nếu sample message được nhân bản, consumer shadow phải read-only hoặc dùng sink riêng.
+Ensure ordering by key so the same aggregate is not processed concurrently by two versions with incompatible contracts. If sampled messages are duplicated, shadow consumers must be read-only or use an isolated sink.
 
-## 8. Tương thích message trong thời gian rollout
+## 8. Message compatibility during rollout
 
-Consumer rollout thường có mixed-version window: producer mới và cũ, consumer mới và cũ có thể cùng hoạt động. Hãy lập ma trận:
+Consumer rollouts often have a mixed-version window: old and new producers, and old and new consumers may run simultaneously. Build a compatibility matrix:
 
-| Producer | Consumer cũ | Consumer mới | Điều kiện |
+| Producer | Old consumer | New consumer | Condition |
 | --- | --- | --- | --- |
-| Producer v1 | Supported | Supported | Consumer mới đọc được message v1 |
-| Producer v2 additive | Supported nếu tolerant reader | Supported | Consumer cũ bỏ qua field mới an toàn |
-| Producer v2 đổi semantics | Không mặc định supported | Supported | Cần versioned event, adapter hoặc chuyển đổi |
+| Producer v1 | Supported | Supported | New consumer can read v1 messages |
+| Producer v2 additive | Supported if tolerant reader | Supported | Old consumer safely ignores new fields |
+| Producer v2 semantic change | Not supported by default | Supported | Requires versioned events, adapters, or transformation |
 
-Các nguyên tắc:
+Principles:
 
-- Thêm field optional trước; không đổi semantics âm thầm.
-- Giữ consumer đọc được message cũ trong thời gian queue/retry/DLQ còn chứa chúng.
-- Version hóa event khi thay đổi contract.
-- Dùng schema registry hoặc contract test nếu hệ thống hỗ trợ.
-- Chỉ xóa parser cũ sau khi message cũ đã hết retention hoặc được chuyển đổi có kiểm chứng.
-- Giữ idempotency và ordering semantics qua phiên bản.
+- Add optional fields first; never silently alter semantics.
+- Keep consumers capable of reading old messages while queues/retries/DLQs still contain them.
+- Version events when contracts change.
+- Use a schema registry or contract tests if supported.
+- Remove old parsers only after old messages exceed retention or have been verified migrated.
+- Preserve idempotency and ordering semantics across versions.
 
-### 8.1. Expand-contract cho event schema
+### 8.1. Expand-contract for event schemas
 
-1. **Expand:** consumer mới hiểu schema cũ và mới; producer chưa phát field bắt buộc mới.
-2. **Migrate:** triển khai consumer mới trên các group/region; kiểm tra message v1/v2.
-3. **Switch producer:** bắt đầu phát schema mới theo policy.
-4. **Observe:** theo dõi lỗi parse, DLQ, lag và consumer version.
-5. **Contract:** chỉ bỏ parser/field cũ khi không còn message hoặc consumer phụ thuộc.
+1. **Expand:** new consumers understand both old and new schemas; producers do not emit newly required fields yet.
+2. **Migrate:** deploy new consumers across groups/regions; validate v1/v2 messages.
+3. **Switch producer:** start emitting the new schema per policy.
+4. **Observe:** monitor parse errors, DLQ, lag, and consumer versions.
+5. **Contract:** remove old parsers/fields only when no messages or consumers still depend on them.
 
-Không gộp thay đổi phá hủy schema với rollout consumer đầu tiên nếu còn worker cũ hoặc message đang nằm trong queue.
+Do not bundle breaking schema changes with the initial consumer rollout while old workers or queued old messages still exist.
 
-## 9. Kubernetes Deployment mẫu cho queue consumer
+## 9. Sample Kubernetes Deployment for a queue consumer
 
-Ví dụ dưới đây thể hiện worker có thời gian graceful shutdown, readiness/liveness riêng và giới hạn tài nguyên. Ứng dụng phải tự triển khai drain logic với broker client.
+The example below illustrates a worker with graceful shutdown timing, separate readiness/liveness probes, and resource limits. The application must implement drain logic against the broker client itself.
 
 ```yaml
 apiVersion: apps/v1
@@ -360,9 +360,9 @@ spec:
               memory: 512Mi
 ```
 
-Các lệnh healthcheck chỉ là ví dụ. `ready-to-consume` nên báo false khi worker chưa khởi tạo broker client hoặc đang drain, nhưng readiness false không tự pause broker delivery. Ứng dụng phải thực hiện pause/cancel subscription trong shutdown handler. Nếu dùng `preStop`, hook phải gọi drain endpoint/command có kiểm soát; không dùng sleep đơn thuần để thay thế logic consumer.
+Healthcheck commands are illustrative. `ready-to-consume` should return false before the broker client initializes or while draining, though false readiness does not automatically pause broker deliveries. The application must pause/cancel subscriptions in its shutdown handler. If using `preStop`, the hook must invoke a controlled drain endpoint/command; do not use a bare sleep to replace consumer logic.
 
-### 9.1. Pseudocode graceful shutdown
+### 9.1. Graceful shutdown pseudocode
 
 ```typescript
 let draining = false;
@@ -389,21 +389,21 @@ async function onSigterm() {
 }
 ```
 
-Đây là pseudocode mô tả thứ tự, không phải API chung cho mọi broker. Kafka cần quản lý offset theo partition và record hoàn tất liên tục; RabbitMQ cần ack/nack từng delivery; SQS cần delete hoặc để visibility timeout hết hạn. Hàm `leaveUnfinishedForRedelivery` phải được hiện thực theo broker, không phải lệnh chuẩn.
+This pseudocode illustrates ordering, not a universal API across all brokers. Kafka requires managing offsets continuously per partition and completed record; RabbitMQ requires ack/nack per delivery; SQS requires deleting messages or letting visibility timeouts expire. `leaveUnfinishedForRedelivery` must be implemented per broker rather than treated as a standard call.
 
-## 10. Ack, offset, retry và idempotency
+## 10. Ack, offset, retry, and idempotency
 
-### 10.1. At-most-once, at-least-once và effectively-once
+### 10.1. At-most-once, at-least-once, and effectively-once
 
-| Semantics | Đặc điểm | Rủi ro |
+| Semantics | Characteristics | Risks |
 | --- | --- | --- |
-| At-most-once | Message có thể không được xử lý lại sau khi xác nhận | Có thể mất công việc nếu xác nhận quá sớm |
-| At-least-once | Message chưa xác nhận có thể được giao lại | Có thể xử lý trùng |
-| Exactly-once/effectively-once | Phạm vi bảo đảm phụ thuộc broker, transaction và hệ thống đích | Không thể suy ra chỉ từ cấu hình consumer; side effect ngoài transaction vẫn cần idempotency |
+| At-most-once | Messages may not be reprocessed after confirmation | Risk of losing work if confirmed too early |
+| At-least-once | Unconfirmed messages may be redelivered | Risk of duplicate processing |
+| Exactly-once/effectively-once | Guarantee scope depends on broker, transactions, and target systems | Cannot be inferred solely from consumer config; external side effects still require idempotency |
 
-Trong nhiều hệ thống nghiệp vụ, at-least-once kết hợp idempotent handler là lựa chọn thực tế. Handler lưu idempotency key hoặc event ID cùng với kết quả nghiệp vụ trong transaction phù hợp.
+In many business systems, at-least-once combined with idempotent handlers is the practical choice. Handlers persist an idempotency key or event ID alongside business results in an appropriate transaction.
 
-### 10.2. Ví dụ inbox/deduplication
+### 10.2. Inbox/deduplication example
 
 ```sql
 BEGIN;
@@ -412,216 +412,216 @@ INSERT INTO processed_messages (message_id, processed_at)
 VALUES ('evt-1001', CURRENT_TIMESTAMP)
 ON CONFLICT (message_id) DO NOTHING;
 
--- Chỉ thực hiện cập nhật nghiệp vụ nếu message_id mới được ghi nhận.
--- Lưu dedup marker và kết quả nghiệp vụ trong cùng transaction.
+-- Execute business updates only if the new message_id was recorded.
+-- Persist the dedup marker and business results in the same transaction.
 
 COMMIT;
 ```
 
-Đây là mẫu minh họa; cần kiểm tra kết quả insert để biết message đã được xử lý trước đó hay chưa. Nếu side effect là gọi payment/email bên ngoài database, transaction SQL không thể tự rollback cuộc gọi đó. Dùng outbox, idempotency key của đối tác và reconciliation.
+This pattern is illustrative; inspect the insert result to determine whether the message was previously processed. If a side effect involves calling a payment/email API outside the database, a SQL transaction cannot roll back that external call. Use an outbox, partner idempotency keys, and reconciliation.
 
-### 10.3. Retry và dead-letter queue
+### 10.3. Retries and dead-letter queues
 
-Một message lỗi không nên retry vô hạn với tốc độ cao:
+A failing message must not be retried infinitely at high speed:
 
-- Dùng retry có backoff và jitter.
-- Phân biệt lỗi tạm thời với lỗi dữ liệu không thể xử lý.
-- Giới hạn số lần retry hoặc thời gian retry.
-- Chuyển message quá số lần sang DLQ/quarantine.
-- Ghi nguyên nhân, message ID, schema version và consumer version.
-- Có quy trình sửa dữ liệu/replay an toàn.
+- Use retries with backoff and jitter.
+- Distinguish transient errors from unprocessable data errors.
+- Cap retry attempts or total retry duration.
+- Route messages exceeding limits to a DLQ/quarantine.
+- Log the reason, message ID, schema version, and consumer version.
+- Maintain a safe data-fix/replay procedure.
 
-Trong rollout, DLQ tăng đột biến có thể chỉ ra consumer mới không hiểu message cũ. Đừng xóa DLQ để làm sạch dashboard; cần giữ bằng chứng và xử lý nguyên nhân.
+During rollout, a spike in DLQ entries may indicate the new consumer cannot parse old messages. Do not purge the DLQ to clean up dashboards; preserve evidence and fix the root cause.
 
-## 11. Tác động của Rolling Update tới consumer capacity
+## 11. Impact of Rolling Updates on consumer capacity
 
-Với HTTP service, `maxSurge: 1` có thể tạm tạo thêm một Pod để giữ capacity. Với consumer, thêm một Pod có thể làm tăng số consumer cạnh tranh nhận message, gây:
+For an HTTP service, `maxSurge: 1` temporarily creates an extra Pod to preserve capacity. For a consumer, adding a Pod increases the number of consumers competing for messages, causing:
 
-- Consumer group rebalance (Kafka).
-- Thay đổi phân phối delivery và số message in-flight.
-- Tăng database connection và downstream concurrency.
-- Đổi thứ tự hoàn tất nếu cùng key được xử lý song song không đúng cách.
-- Tăng tải đột ngột khi backlog lớn.
+- Consumer group rebalances (Kafka).
+- Shifted delivery distribution and in-flight message counts.
+- Higher database connections and downstream concurrency.
+- Altered completion ordering if the same key is processed concurrently in an unsafe way.
+- Sudden load spikes when backlogs are large.
 
-Ngược lại, `maxUnavailable: 0` không có nghĩa consumer capacity luôn được giữ nguyên. Một Pod mới có thể Ready nhưng chưa nhận partition; Pod cũ có thể mất partition trong rebalance; worker mới có thể chưa warm cache hoặc mở đủ connection.
+Conversely, `maxUnavailable: 0` does not mean consumer capacity is always preserved. A new Pod may be Ready without having been assigned partitions yet; old Pods may lose partitions during rebalances; new workers may have cold caches or uninitialized connection pools.
 
-Trước rollout, tính:
+Before rollout, calculate:
 
-- Tổng consumer và concurrency tối đa.
-- Số partition/queue và phân bố key.
-- Database connection pool theo Pod.
-- Downstream rate limit.
-- Queue lag và thời gian drain.
-- Khả năng xử lý backlog sau khi rollout xong.
+- Total consumers and maximum concurrency.
+- Partition/queue counts and key distribution.
+- Database connection pool sizes per Pod.
+- Downstream rate limits.
+- Queue lag and drain duration.
+- Backlog processing capacity after the rollout finishes.
 
-### 11.1. Partition giới hạn mức song song của Kafka
+### 11.1. Partitions limit Kafka parallelism
 
-Trong Kafka, số consumer active trong một group không thể vượt số partition mà vẫn có partition cho mỗi consumer; consumer dư có thể idle. Tăng replicas không luôn tăng throughput. Nếu cần tăng parallelism, phải xem xét partition count, key distribution và ordering guarantee trước khi thay đổi.
+In Kafka, the number of active consumers in a group cannot exceed the number of partitions and still give each consumer a partition; excess consumers sit idle. Increasing replicas does not always increase throughput. To increase parallelism, evaluate partition counts, key distribution, and ordering guarantees before making changes.
 
-Thêm partition có thể thay đổi cách key được ánh xạ trong một số cấu hình partitioner, vì vậy phải đánh giá thứ tự và stateful processing trước khi mở rộng.
+Adding partitions can alter how keys map in certain partitioner configurations, so assess ordering and stateful processing before expanding.
 
-### 11.2. Autoscaling theo backlog
+### 11.2. Backlog-based autoscaling
 
-Queue consumer có thể scale theo queue depth, lag hoặc oldest message age. KEDA có thể dùng scaler tương ứng với broker. Tuy nhiên:
+Queue consumers can scale on queue depth, lag, or oldest message age. KEDA can apply the corresponding broker scaler. However:
 
-- Không scale vượt quá partition hoặc giới hạn downstream.
-- Có cooldown để tránh dao động replicas.
-- Tránh scale down khi có nhiều message in-flight.
-- Khi rollout, phối hợp autoscaler với Deployment controller để không tạo rebalance liên tục.
-- Đặt giới hạn concurrency và connection theo Pod.
+- Do not scale beyond partition counts or downstream limits.
+- Configure cooldown periods to prevent replica flapping.
+- Avoid scaling down while many messages are in flight.
+- During rollouts, coordinate autoscalers with Deployment controllers to avoid continuous rebalances.
+- Cap concurrency and connections per Pod.
 
-## 12. Blue-Green và Canary cho consumer: các bẫy thường gặp
+## 12. Blue-Green and Canary for consumers: common pitfalls
 
-### 12.1. Hai consumer group độc lập không phải là chia tải
+### 12.1. Two independent consumer groups do not split load
 
-Với Kafka, nếu Blue và Green dùng hai group ID riêng trên cùng topic, mỗi group có thể đọc toàn bộ stream độc lập. Nếu cả hai ghi vào cùng database hoặc gọi cùng API, side effect có thể bị nhân đôi.
+With Kafka, if Blue and Green use two distinct group IDs on the same topic, each group may independently read the entire stream. If both write to the same database or call the same APIs, side effects may be duplicated.
 
-Với RabbitMQ, hai queue bind cùng exchange có thể nhận hai bản message; hai consumer cùng một queue thường cạnh tranh chia delivery. Đây là semantics khác nhau và phải phân biệt.
+With RabbitMQ, two queues bound to the same exchange can receive two copies of every message; two consumers on the same queue typically compete for deliveries. These are distinct semantics that must be differentiated.
 
-### 12.2. Canary không mặc định là 5% message
+### 12.2. Canary does not default to 5% of messages
 
-Không nên chỉ thêm một consumer mới rồi gọi đó là Canary 5%. Phân phối message phụ thuộc broker, partition, prefetch, tốc độ xử lý và assignment. Nếu muốn kiểm soát phần trăm:
+Do not simply add one new consumer and call it a 5% Canary. Message distribution depends on the broker, partitions, prefetch, processing speed, and assignments. To control percentages:
 
-- Chia theo key/tenant/partition đã xác định.
-- Route message mới của nhóm thử nghiệm tới queue/topic riêng.
-- Dùng deterministic sampling ở producer hoặc router và bảo đảm chỉ một consumer tạo side effect.
-- Dùng shadow copy để so sánh nhưng không commit nghiệp vụ.
+- Split by defined keys, tenants, or partitions.
+- Route new messages for the test cohort to a dedicated queue/topic.
+- Use deterministic sampling at the producer or router and ensure only one consumer executes side effects.
+- Use shadow copies for comparison without committing business changes.
 
-Phải kiểm tra message ordering và các message liên quan cùng aggregate có đi qua cùng phiên bản hay không.
+Verify message ordering and whether related messages for the same aggregate pass through the same version.
 
-### 12.3. Shadow consumer
+### 12.3. Shadow consumers
 
-Shadow consumer có thể đọc bản sao message để kiểm tra parser, schema, latency và logic. Tuy nhiên:
+A shadow consumer can read message copies to verify parsers, schemas, latency, and logic. However:
 
-- Không ack/commit trên luồng production theo cách làm mất message của consumer chính.
-- Không ghi database nghiệp vụ hoặc gọi external side effect.
-- Dùng group/subscription và sink riêng theo semantics broker.
-- Gắn nhãn shadow để loại khỏi business metric.
-- Giới hạn tải để không ảnh hưởng consumer chính.
+- Do not ack/commit on the production stream in a way that drops messages for the primary consumer.
+- Do not write to production business databases or trigger external side effects.
+- Use separate groups/subscriptions and sinks per broker semantics.
+- Label shadow telemetry to exclude it from business metrics.
+- Bound load so it does not impact primary consumers.
 
-Với Kafka, một shadow group riêng có thể đọc stream độc lập; với RabbitMQ, cần queue riêng nhận bản copy nếu muốn cả primary và shadow đều nhận cùng message. Thiết kế này phải tính retention, throughput và quyền dữ liệu.
+With Kafka, a separate shadow group can read the stream independently; with RabbitMQ, a dedicated queue receiving copies is needed so both primary and shadow receive the same messages. This design must account for retention, throughput, and data permissions.
 
-## 13. Rollback HTTP service và consumer khác nhau thế nào?
+## 13. How HTTP service and consumer rollbacks differ
 
-| Tình huống | HTTP service | Queue consumer |
+| Scenario | HTTP service | Queue consumer |
 | --- | --- | --- |
-| Bản mới lỗi trước khi nhận traffic | Không route tới bản mới, giữ Stable | Không cho consumer mới nhận message hoặc dừng subscription |
-| Bản mới lỗi khi đang xử lý | Route request mới về Stable, drain request cũ | Dừng nhận message mới; xử lý hoặc để redelivery các message chưa hoàn tất |
-| Đã tạo side effect | Kiểm tra request retry và giao dịch đã commit | Kiểm tra message đã ack/commit, side effect đã tạo và duplicate |
-| Rollback binary | Đổi route/image về phiên bản cũ | Chỉ chạy consumer cũ nếu nó đọc được message hiện có và dữ liệu mới |
-| Queue/backlog | Không có queue backlog trực tiếp từ request, trừ hệ thống async phía sau | Backlog có thể tăng trong thời gian dừng; cần tính SLA và capacity xử lý lại |
-| Schema mới | Blue phải đọc được dữ liệu do Green ghi | Consumer cũ phải hiểu message và record do consumer mới tạo |
+| New version fails before taking traffic | Do not route to new version; keep Stable | Prevent new consumer from taking messages or stop subscription |
+| New version fails mid-processing | Route new requests back to Stable; drain old requests | Stop accepting new messages; complete or let unfinished messages redeliver |
+| Side effects already executed | Inspect retried requests and committed transactions | Inspect acked/committed messages, executed side effects, and duplicates |
+| Binary rollback | Revert route/image to old version | Run old consumer only if it can read existing messages and new data |
+| Queue/backlog | No direct request queue backlog unless async downstream exists | Backlog may grow during downtime; plan SLA and catch-up capacity |
+| New schema | Blue must read data written by Green | Old consumer must understand messages and records created by new consumer |
 
-### 13.1. Quy trình rollback consumer
+### 13.1. Consumer rollback procedure
 
-1. Dừng promotion và ngừng nhận message mới ở consumer lỗi.
-2. Xác định broker semantics: ack, offset, visibility timeout, partition và redelivery.
-3. Chờ in-flight hoàn tất; phần chưa hoàn tất phải được giao lại hoặc giữ ở trạng thái có thể tiếp tục.
-4. Kiểm tra message đã ack/commit và side effect đã thực hiện.
-5. Xác nhận consumer cũ đọc được schema, trạng thái và message hiện tại.
-6. Khởi chạy consumer cũ trong cùng logical subscription/group theo kế hoạch.
-7. Theo dõi lag, redelivery, DLQ, duplicate và business invariant.
-8. Reconcile giao dịch đã xử lý một phần; không chỉ đổi image rồi kết thúc incident.
+1. Halt promotion and stop faulty consumers from accepting new messages.
+2. Verify broker semantics: ack, offset, visibility timeout, partitions, and redelivery.
+3. Wait for in-flight work to finish; unfinished items must be redelivered or left in a resumable state.
+4. Audit acked/committed messages and executed side effects.
+5. Confirm old consumers can read current schemas, state, and queued messages.
+6. Start old consumers within the planned logical subscription/group.
+7. Monitor lag, redelivery, DLQ, duplicates, and business invariants.
+8. Reconcile partially processed transactions; never just swap the image and close the incident.
 
-Nếu phiên bản mới đã phát message mà consumer cũ không hiểu, có thể phải forward-fix, adapter hoặc chuyển đổi message. Rollback binary đơn thuần không đủ.
+If the new version has already emitted messages the old consumer cannot understand, you may need a forward-fix, adapter, or message conversion. A simple binary rollback is not enough.
 
-## 14. Observability riêng cho từng loại workload
+## 14. Workload-specific observability
 
 ### 14.1. HTTP service
 
-- Request rate theo version/region.
-- 4xx/5xx, timeout, reset và retry.
+- Request rate by version/region.
+- 4xx/5xx, timeouts, resets, and retries.
 - p50/p95/p99 latency.
-- Active connections và in-flight requests.
+- Active connections and in-flight requests.
 - Pod readiness/restarts, CPU/memory/throttling.
-- Load balancer target health và route weight.
+- Load balancer target health and route weights.
 
 ### 14.2. Queue consumer
 
-- Queue depth và oldest message age.
-- Consumer lag/offset lag theo group và partition.
-- Messages received, processed, acked/committed.
-- In-flight count và processing duration.
-- Retry count, redelivery, nack và DLQ.
-- Rebalance count/duration và partition assignment.
-- Visibility timeout expiry hoặc unacked delivery.
-- Duplicate/idempotency hit và business processing failure.
-- Consumer version, group ID, queue/topic và schema version.
+- Queue depth and oldest message age.
+- Consumer lag/offset lag by group and partition.
+- Messages received, processed, and acked/committed.
+- In-flight counts and processing duration.
+- Retry counts, redeliveries, nacks, and DLQ counts.
+- Rebalance counts/duration and partition assignments.
+- Visibility timeout expiries or unacked deliveries.
+- Duplicate/idempotency hits and business processing failures.
+- Consumer version, group ID, queue/topic, and schema version.
 
-Metric phải gắn release/version và consumer group. Không gộp các group hoặc partition vào một con số khiến một partition bị kẹt bị che khuất.
+Metrics must carry release/version and consumer group labels. Do not aggregate groups or partitions into a single number that hides a stuck partition.
 
-### 14.3. Promotion gate cho consumer
+### 14.3. Consumer promotion gates
 
-Trước khi tăng replicas hoặc đưa phiên bản mới vào xử lý toàn bộ message, kiểm tra:
+Before scaling up replicas or letting a new version handle all messages, verify:
 
-- Parse/contract test đạt với message cũ và mới.
-- Processing success rate không giảm.
-- Oldest message age và lag không tăng ngoài ngưỡng.
-- DLQ/retry không tăng bất thường.
-- Idempotency và ordering được giữ.
-- Database/downstream đủ capacity.
-- Shutdown/rebalance test không mất message.
-- Rollback consumer cũ đã được thử với dữ liệu hiện tại.
+- Parse/contract tests pass for old and new messages.
+- Processing success rate has not degraded.
+- Oldest message age and lag stay within thresholds.
+- DLQ/retries show no abnormal spikes.
+- Idempotency and ordering remain intact.
+- Databases/downstreams have sufficient capacity.
+- Shutdown/rebalance tests show zero message loss.
+- Rollback to old consumers has been tested against current data.
 
-## 15. Bài thực hành: rollout consumer hóa đơn
+## 15. Practice exercise: rolling out an invoice consumer
 
-### Bối cảnh
+### Context
 
-Hệ thống có `invoice-api` nhận HTTP và `invoice-consumer` xử lý message `InvoiceRequested`. Phiên bản consumer v2.8 thay đổi cách tính thuế và thêm field `tax_region`. Queue giữ message 7 ngày; một số message lỗi có thể replay từ DLQ sau 30 ngày. Consumer chạy 4 replicas trên Kubernetes.
+The system has `invoice-api` serving HTTP and `invoice-consumer` processing `InvoiceRequested` messages. Consumer v2.8 changes tax calculation logic and adds a `tax_region` field. The queue retains messages for 7 days; certain failed messages can be replayed from the DLQ after 30 days. The consumer runs 4 replicas on Kubernetes.
 
-Nhóm dự kiến dùng Rolling Update:
+The team plans a Rolling Update with:
 
 - `maxSurge: 1`
 - `maxUnavailable: 0`
 - `terminationGracePeriodSeconds: 120`
-- Thời gian xử lý p99 của message là 45 giây.
-- Có một số message batch mất tới 80 giây.
+- p99 message processing time of 45 seconds.
+- Some batch messages taking up to 80 seconds.
 
-### Nhiệm vụ
+### Tasks
 
-1. Giải thích vì sao readiness false không tự ngừng consumer poll message.
-2. Thiết kế trình tự SIGTERM: stop intake, drain, ack/commit và close.
-3. Xác định timeout/grace period cần dựa trên trường hợp message batch 80 giây.
-4. Kiểm tra khả năng consumer v2.7 đọc message có `tax_region` và record do v2.8 ghi.
-5. Giải thích cách Kafka consumer group rebalance khác RabbitMQ competing consumers.
-6. Đề xuất cách Canary consumer nhận một nhóm message có kiểm soát.
-7. Đặt metric và điều kiện abort/rollback.
+1. Explain why readiness false does not automatically stop the consumer from polling messages.
+2. Design the SIGTERM sequence: stop intake, drain, ack/commit, and close.
+3. Determine the timeout/grace period needed given the 80-second batch messages.
+4. Check whether consumer v2.7 can read messages containing `tax_region` and records written by v2.8.
+5. Explain how Kafka consumer group rebalances differ from RabbitMQ competing consumers.
+6. Propose a way for a canary consumer to receive a controlled subset of messages.
+7. Define metrics and abort/rollback conditions.
 
-### Gợi ý lời giải
+### Solution hints
 
-Readiness chỉ tác động tới Kubernetes endpoint và trạng thái rollout; ứng dụng phải tự pause/cancel subscription hoặc dừng poll. Khi SIGTERM, worker chuyển DRAINING, ngừng lấy message mới, đợi tối đa theo deadline, chỉ ack/commit message đã hoàn tất và để message chưa hoàn tất được redeliver/đọc lại. Grace period phải lớn hơn thời gian drain lớn nhất được cho phép cộng cleanup và biên an toàn; p99 45 giây không đủ đại diện nếu batch hợp lệ có thể kéo dài 80 giây.
+Readiness only affects Kubernetes endpoints and rollout status; the application itself must pause/cancel subscriptions or stop polling. On SIGTERM, the worker enters DRAINING, stops fetching new messages, waits up to a deadline, acks/commits only completed messages, and leaves incomplete messages for redelivery/rereading. The grace period must exceed the maximum allowed drain time plus cleanup and safety margin; a 45-second p99 is insufficient if valid batches run for 80 seconds.
 
-Trước rollout, consumer v2.7 phải được kiểm tra với message mới và dữ liệu v2.8 đã ghi. Nếu không hiểu `tax_region` hoặc semantics mới, rollback consumer cũ có thể thất bại; cần expand-contract, mapping tương thích hoặc forward-fix. Với Kafka, cùng group ID chia partition và rebalance khi member thay đổi; group ID khác có thể đọc lại toàn bộ stream. Với RabbitMQ, consumer cùng queue cạnh tranh delivery, còn queue riêng nhận bản copy có thể tạo hai luồng xử lý. Canary phải phân nhóm message theo key/tenant/partition hoặc dùng shadow read-only; không giả định thêm Pod tương đương 5% message.
+Before rollout, consumer v2.7 must be tested against new messages and data written by v2.8. If it cannot parse `tax_region` or new semantics, rolling back to the old consumer may fail; use expand-contract, compatibility mapping, or a forward-fix. With Kafka, sharing a group ID splits partitions and triggers rebalances when members change; a different group ID can reread the entire stream. With RabbitMQ, consumers on the same queue compete for deliveries, while a separate queue receives copies and can create dual processing streams. Canary consumers must partition messages by key/tenant/partition or run as read-only shadows; never assume adding a Pod equals 5% of messages.
 
-Abort nếu processing failure, DLQ, lag, duplicate hoặc data invariant vượt hard threshold. Khi rollback, kiểm tra offset/ack và side effect trước khi khởi động consumer cũ.
+Abort if processing failures, DLQ, lag, duplicates, or data invariants breach hard thresholds. During rollback, audit offsets/acks and side effects before starting the old consumer.
 
-## 16. Checklist trước khi triển khai HTTP service
+## 16. Pre-deployment checklist for HTTP services
 
-- [ ] Readiness phản ánh khả năng nhận request mới.
-- [ ] Ứng dụng xử lý SIGTERM và graceful shutdown.
-- [ ] Request/connection draining được kiểm tra qua Ingress/LB/service mesh.
-- [ ] HTTP keep-alive, HTTP/2, gRPC và WebSocket có chính sách đóng phù hợp.
-- [ ] maxSurge/maxUnavailable phù hợp capacity.
-- [ ] Error rate, latency, active connections và target health có dashboard.
-- [ ] Phiên bản cũ có thể đọc dữ liệu mới trong rollback window.
+- [ ] Readiness reflects capacity to accept new requests.
+- [ ] Application handles SIGTERM and graceful shutdown.
+- [ ] Request/connection draining is verified through Ingress/LB/service mesh.
+- [ ] HTTP keep-alive, HTTP/2, gRPC, and WebSockets have proper close policies.
+- [ ] maxSurge/maxUnavailable match capacity.
+- [ ] Error rate, latency, active connections, and target health have dashboards.
+- [ ] Old version can read new data within the rollback window.
 
-## 17. Checklist trước khi triển khai queue consumer
+## 17. Pre-deployment checklist for queue consumers
 
-- [ ] Xác định broker và semantics ack/offset/visibility timeout.
-- [ ] Có drain mode dừng poll/fetch/consumer subscription.
-- [ ] In-flight message được hoàn tất hoặc để redelivery an toàn.
-- [ ] Ack/commit chỉ sau khi kết quả bền vững.
-- [ ] Idempotency/deduplication bảo vệ side effect khi message được giao lại.
-- [ ] Kafka offset commit không vượt qua record chưa hoàn tất.
-- [ ] Rebalance, prefetch, partition và concurrency đã được kiểm thử.
-- [ ] Consumer cũ và mới tương thích message/schema trong giai đoạn overlap.
-- [ ] Canary/Blue-Green không vô tình tạo consumer group hoặc queue độc lập xử lý trùng.
-- [ ] Queue lag, oldest age, retry, redelivery, DLQ và duplicate được giám sát.
-- [ ] Grace period đủ cho message/batch dài nhất được cho phép.
-- [ ] Rollback đã kiểm tra message đã ack/commit và dữ liệu do phiên bản mới tạo.
+- [ ] Broker and ack/offset/visibility timeout semantics are identified.
+- [ ] Drain mode stops polling/fetching/consumer subscriptions.
+- [ ] In-flight messages finish or are safely left for redelivery.
+- [ ] Ack/commit occurs only after durable persistence.
+- [ ] Idempotency/deduplication protects side effects upon redelivery.
+- [ ] Kafka offset commits never advance past unfinished records.
+- [ ] Rebalance, prefetch, partitions, and concurrency have been tested.
+- [ ] Old and new consumers maintain message/schema compatibility during overlap.
+- [ ] Canary/Blue-Green setups do not accidentally create duplicate-processing consumer groups or queues.
+- [ ] Queue lag, oldest age, retries, redeliveries, DLQ, and duplicates are monitored.
+- [ ] Grace period covers the longest permitted message/batch.
+- [ ] Rollback checks acked/committed messages and data created by the new version.
 
-## Ghi nhớ
+## Key takeaways
 
-HTTP service nhận request từ router; queue consumer nhận message từ broker. Vì vậy, triển khai HTTP tập trung vào readiness, routing và connection draining; triển khai consumer tập trung vào stop intake, in-flight message, ack/offset, redelivery, idempotency và rebalance.
+HTTP services receive requests from routers; queue consumers pull messages from brokers. Therefore, HTTP deployments focus on readiness, routing, and connection draining; consumer deployments focus on stopping intake, in-flight messages, acks/offsets, redelivery, idempotency, and rebalances.
 
-Rolling Update có thể làm nhiều phiên bản consumer cùng hoạt động; điều đó chỉ an toàn khi message schema và dữ liệu tương thích. Canary cho consumer không tự động là một tỷ lệ message như weighted HTTP routing. Blue-Green worker cần kiểm soát consumer group/queue để tránh xử lý trùng. Trước khi rollback, phải biết message nào đã commit, side effect nào đã xảy ra và phiên bản cũ có thể xử lý trạng thái hiện tại hay không.
+Rolling Updates can leave multiple consumer versions running simultaneously; this is safe only when message schemas and data remain compatible. A consumer canary is not automatically a message percentage like weighted HTTP routing. Blue-Green workers require explicit consumer group/queue ownership to prevent duplicate processing. Before rolling back, know which messages were committed, which side effects occurred, and whether the old version can handle current state.

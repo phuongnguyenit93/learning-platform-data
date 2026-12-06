@@ -1,31 +1,31 @@
-# Đối chiếu hành vi khi dùng JPA thuần và tích hợp Spring
+# Comparing Behavior Between Plain JPA and Spring Integration
 
-**Jakarta Persistence (JPA)** là đặc tả về cách ánh xạ entity, quản lý persistence context, thao tác truy vấn và đồng bộ dữ liệu với cơ sở dữ liệu. **Spring Data JPA** và **Spring ORM** cung cấp những lớp tích hợp giúp tạo repository, tiêm `EntityManager`, tổ chức giao dịch, dịch exception và cấu hình hạ tầng thuận tiện hơn.
+**Jakarta Persistence (JPA)** is the specification defining entity mapping, persistence context management, querying, and database synchronization. **Spring Data JPA** and **Spring ORM** provide integration layers that streamline repository creation, `EntityManager` injection, transaction management, exception translation, and infrastructure configuration.
 
-Một nhầm lẫn phổ biến là coi “JPA thuần” và “Spring Data JPA” như **hai cơ chế persistence khác nhau**. Trong nhiều dự án, cả hai đều sử dụng **cùng JPA provider** (ví dụ Hibernate), cùng JDBC driver và cùng database. Điều thay đổi chủ yếu là **ai tạo/đóng EntityManager, ai bắt đầu/commit transaction, cách gọi repository và cách exceptions đi qua các lớp framework**.
+A common misconception treats "plain JPA" and "Spring Data JPA" as **two completely different persistence engines**. In most projects, both use the **exact same JPA provider** (such as Hibernate), the same JDBC driver, and the same database. What changes is primarily **who creates/closes the `EntityManager`, who begins/commits transactions, how repositories are invoked, and how exceptions travel through framework layers**.
 
-Bài học thuộc chủ đề **Data Persistence Relational Access ORM JPA**, chương **Thực hành tổng hợp**, với đề mục trực tiếp **“Đối chiếu hành vi khi dùng JPA thuần và tích hợp Spring”**.
+This lesson belongs to **Data Persistence Relational Access ORM JPA**, chapter **Integrated Practice**, directly titled **"Comparing Behavior Between Plain JPA and Spring Integration"**.
 
-Sau bài, bạn sẽ biết cách:
+After this lesson, you will know how to:
 
-1. Dựng cùng một mô hình entity cho JPA `RESOURCE_LOCAL` và Spring Boot + Spring Data JPA.
-2. Phân biệt `EntityManagerFactory`, `EntityManager`, Spring-managed proxy và transaction-bound persistence context.
-3. Viết một nghiệp vụ theo hai cách nhưng giữ cùng bất biến dữ liệu.
-4. So sánh `persist`, `merge`, `remove`, dirty checking với `JpaRepository.save`, `saveAndFlush`, `delete`.
-5. Phân biệt flush và commit khi tự quản lý transaction hoặc dùng `@Transactional`.
-6. Hiểu rollback rules, propagation, self-invocation, `readOnly`, OSIV và lazy loading.
-7. So sánh exception chuẩn JPA/provider với exception translation của Spring.
-8. Kiểm thử bằng cùng database/schema, tránh những “khác biệt” thực ra do DDL/transaction test setup.
-9. Đối chiếu SQL, concurrency, locks, versioning, performance, connection pool và caching.
-10. Chọn API phù hợp mà không phụ thuộc quá mức vào hành vi riêng của framework.
+1. Build an identical entity model for plain JPA `RESOURCE_LOCAL` and Spring Boot + Spring Data JPA.
+2. Distinguish `EntityManagerFactory`, `EntityManager`, Spring-managed proxies, and transaction-bound persistence contexts.
+3. Implement one business use case in both styles while upholding identical data invariants.
+4. Compare `persist`, `merge`, `remove`, and dirty checking against `JpaRepository.save`, `saveAndFlush`, and `delete`.
+5. Distinguish `flush` and `commit` when managing transactions manually vs. via `@Transactional`.
+6. Understand rollback rules, propagation, self-invocation, `readOnly`, OSIV, and lazy loading.
+7. Compare standard JPA/provider exceptions against Spring's exception translation.
+8. Test against the same database and schema, avoiding "differences" actually caused by DDL or test transaction setups.
+9. Compare SQL, concurrency, locks, versioning, performance, connection pools, and caching.
+10. Pick the right API without over-relying on framework quirks.
 
-**Ý chính:** *Spring không thay đổi các bảo đảm cốt lõi của JPA. Spring tổ chức và tự động hóa vòng đời resource, giao dịch và repository; muốn so sánh công bằng phải giữ nguyên entity mapping, provider, database và ranh giới transaction.*
+**Key idea:** *Spring does not alter JPA's core guarantees. Spring orchestrates and automates resource lifecycles, transactions, and repositories; any fair comparison must hold entity mappings, provider, database, and transaction boundaries constant.*
 
 ---
 
-## 1. Sơ đồ hai hướng triển khai
+## 1. Diagram of Both Deployment Approaches
 
-### 1.1. JPA thuần — application-managed `RESOURCE_LOCAL`
+### 1.1. Plain JPA — Application-Managed `RESOURCE_LOCAL`
 
 ```text
 Application service
@@ -48,7 +48,7 @@ JPA provider (Hibernate, EclipseLink, ...)
 JDBC/DataSource -> Database
 ```
 
-Ứng dụng tự quyết định khi nào tạo và đóng `EntityManager`, bắt đầu/rollback/commit giao dịch, và xử lý lỗi.
+The application explicitly controls when to create and close each `EntityManager`, start/roll back/commit transactions, and handle errors.
 
 ### 1.2. Spring Boot + Spring ORM + Spring Data JPA
 
@@ -80,11 +80,11 @@ EntityManager proxy    implementation
        JPA provider -> JDBC -> DB
 ```
 
-Trong setup thông dụng, `JpaRepository` cũng dùng một `EntityManager` của JPA provider. Spring transaction manager điều phối transaction và persistence context; ứng dụng **không nên tự close** EntityManager được Spring quản lý.
+In typical setups, `JpaRepository` delegates to the JPA provider's `EntityManager` under the hood. Spring's transaction manager coordinates transactions and persistence contexts; application code **must never manually close** a Spring-managed `EntityManager`.
 
-### 1.3. Có thể dùng Spring mà không dùng Spring Data JPA
+### 1.3. Using Spring Without Spring Data JPA
 
-Bạn có thể dùng:
+You can write:
 
 ```java
 @Repository
@@ -95,27 +95,27 @@ public class InventoryDao {
 }
 ```
 
-và gọi trực tiếp JPA `find`, `persist`, `merge`, JPQL, Criteria API. Đây vẫn là **JPA**, nhưng được Spring quản lý resource/transaction.
+and invoke JPA `find`, `persist`, `merge`, JPQL, and Criteria API directly. That is still **pure JPA**, with Spring managing resources and transactions.
 
-Do đó nên so sánh ba lớp, không chỉ hai:
+Thus it makes sense to compare three tiers, not merely two:
 
-| Cách triển khai | API thao tác chính | Ai quản lý transaction/resource? |
+| Approach | Primary Data API | Who Manages Transactions / Resources? |
 | --- | --- | --- |
-| JPA thuần RESOURCE_LOCAL | `EntityManager` | Code ứng dụng |
+| Plain JPA `RESOURCE_LOCAL` | `EntityManager` | Application code |
 | Spring ORM + JPA | `EntityManager` | Spring transaction manager |
-| Spring Data JPA | Repository + JPA | Spring Data/Spring transaction manager |
+| Spring Data JPA | Repository + JPA | Spring Data / Spring transaction manager |
 
-### 1.4. “JPA thuần” không có nghĩa không được dùng container
+### 1.4. "Plain JPA" Does Not Forbid Containers
 
-Trong Jakarta EE, JPA có thể dùng **container-managed EntityManager** và JTA transaction. Bài dùng **Java SE + RESOURCE_LOCAL** làm phương án thuần để so sánh với Spring thông dụng. Không khẳng định mọi ứng dụng không có Spring đều tự quản lý transaction như Java SE.
+In Jakarta EE, JPA often runs with a **container-managed `EntityManager`** and JTA transactions. This guide uses **Java SE + `RESOURCE_LOCAL`** as the baseline plain-JPA setup to contrast against Spring—without claiming every non-Spring application manages transactions manually like Java SE.
 
 ---
 
-# Phần I — Một mô hình dữ liệu, hai cách dùng
+# Part I — One Data Model, Two Ways to Drive It
 
-## 2. Use case: giữ hàng trong tồn kho
+## 2. Use Case: Inventory Reservation
 
-Giả sử API nhận lệnh giữ một lượng hàng:
+Suppose an API receives a command to reserve stock:
 
 ```text
 requestId = "req-001"
@@ -123,7 +123,7 @@ sku       = "SKU-RED"
 quantity  = 3
 ```
 
-Dữ liệu ban đầu:
+Initial state:
 
 ```text
 inventory_items
@@ -132,7 +132,7 @@ sku       | available | version
 SKU-RED   | 100       | 0
 ```
 
-Sau lần giữ thành công:
+After a successful reservation:
 
 ```text
 inventory_items
@@ -146,23 +146,23 @@ request_id | sku       | quantity
 req-001    | SKU-RED   | 3
 ```
 
-Yêu cầu:
+Requirements:
 
-- Không cho lượng tồn kho âm.
-- Không ghi movement nếu không giảm được tồn kho.
-- Không giảm tồn kho hai lần khi request được gửi lại với cùng `requestId`.
-- Không ghi duplicate `requestId`.
-- Hai giao dịch cạnh tranh không được ghi đè sai số tồn.
-- Thao tác chỉ thành công khi transaction commit thành công.
-- Client không được tự chọn tenant/warehouse trái quyền nếu ứng dụng đa tenant (ví dụ đơn giản ở đây chưa có tenant).
+- Inventory must never drop below zero.
+- Never insert a movement record if stock cannot be deducted.
+- Never deduct stock twice when a request is retried with the same `requestId`.
+- Never write duplicate `requestId` rows.
+- Concurrent transactions must never silently overwrite available inventory.
+- Operations succeed only once the database transaction commits.
+- Clients must not pick arbitrary tenants/warehouses in multi-tenant apps (kept single-tenant here for clarity).
 
-### 2.1. Vì sao chọn use case này?
+### 2.1. Why Choose This Use Case?
 
-Nó buộc chúng ta kiểm tra **entity lifecycle, transaction atomicity, idempotency, concurrency và exception handling**, thay vì chỉ kiểm tra một lời gọi `findById`.
+It forces us to exercise **entity lifecycles, transaction atomicity, idempotency, concurrency, and exception handling** instead of a trivial `findById` lookup.
 
 ---
 
-## 3. Schema PostgreSQL dùng chung
+## 3. Shared PostgreSQL Schema
 
 ```sql
 CREATE TABLE inventory_items (
@@ -186,21 +186,21 @@ CREATE TABLE stock_movements (
 );
 ```
 
-Các ví dụ sau giả định schema trên do migration có kiểm soát tạo ra.
+The examples assume controlled migrations created this schema.
 
-**Lưu ý:** Cột `version` cần giá trị hợp lệ khi chèn fixture; JPA provider thường quản lý initial version cho entity có `@Version` nhưng cách cụ thể có thể khác theo provider và strategy. Nếu chèn fixture bằng SQL trực tiếp, phải điền `version` thích hợp.
+**Note:** `version` needs a valid initial value when inserting fixtures; JPA providers manage initial versions automatically for `@Version` entities (exact values vary by provider/strategy). When seeding via raw SQL, populate `version` explicitly.
 
-### 3.1. Không để mỗi framework tự sinh một schema khác
+### 3.1. Never Let Each Framework Generate a Different Schema
 
-Nếu JPA thuần dùng Hibernate auto-create còn Spring dùng Flyway, một test khác nhau có thể xuất phát từ **DDL**, không phải do hai API persistence.
+If plain JPA runs Hibernate auto-create while Spring runs Flyway, apparent behavioral discrepancies in tests may stem purely from **DDL differences**, not from the persistence APIs.
 
-### 3.2. UNIQUE giúp idempotency có hiệu lực giữa replicas
+### 3.2. `UNIQUE` Enforces Idempotency Across Replicas
 
-`request_id` là primary key để ngăn việc cùng một request tạo hai movement rows. Đây là database invariant, không phải đặc điểm riêng của Spring hoặc JPA thuần.
+`request_id` serves as the primary key so repeated requests cannot insert duplicate movement rows. That is a database invariant—not a feature unique to Spring or plain JPA.
 
 ---
 
-## 4. Entity `InventoryItem` dùng chung
+## 4. Shared `InventoryItem` Entity
 
 ```java
 package com.example.inventory.domain;
@@ -272,15 +272,15 @@ public class InventoryItem {
 }
 ```
 
-Không phụ thuộc Spring: entity chỉ dùng annotations `jakarta.persistence`.
+Zero Spring dependencies: uses strictly `jakarta.persistence` annotations.
 
-### 4.1. `@Version` có nghĩa gì?
+### 4.1. What Does `@Version` Mean?
 
-Khi hai transactions cùng đọc một version và cùng update entity, JPA provider hỗ trợ optimistic locking theo version. Một transaction có thể bị optimistic conflict thay vì ghi đè silently.
+When two transactions read the same version and attempt updates, the JPA provider provides optimistic locking via version checks—raising an optimistic conflict rather than letting one overwrite the other silently.
 
-### 4.2. Dirty checking không phụ thuộc Spring Data repository
+### 4.2. Dirty Checking Does Not Depend on Spring Data Repositories
 
-Khi entity được quản lý trong persistence context và có transaction thích hợp:
+When an entity is managed inside a persistence context and active transaction:
 
 ```java
 InventoryItem item =
@@ -289,15 +289,15 @@ InventoryItem item =
 item.reserve(3);
 ```
 
-JPA provider có thể phát hiện thay đổi và UPDATE khi flush. Không cần gọi `em.merge(item)` hoặc repository `save(item)` chỉ để bật dirty checking cho **managed entity**.
+the JPA provider detects the change and issues `UPDATE` at flush. Calling `em.merge(item)` or `repository.save(item)` is unnecessary simply to enable dirty checking on an already **managed entity**.
 
-### 4.3. Một Java object không nhất thiết là managed
+### 4.3. A Java Object Is Not Necessarily Managed
 
-Entity vừa tạo bằng `new`, hoặc đã bị detach/đóng EM, không được dirty-check tự động trong context mới. Đây là JPA entity state semantics ở cả hai cách triển khai.
+An entity instantiated with `new`, detached, or left after its EM closed is not automatically dirty-checked in a fresh context. That JPA entity lifecycle rule applies equally across both setups.
 
 ---
 
-## 5. Entity `StockMovement` dùng chung
+## 5. Shared `StockMovement` Entity
 
 ```java
 package com.example.inventory.domain;
@@ -365,19 +365,19 @@ public class StockMovement {
 }
 ```
 
-`StockMovement` có **assigned ID** (`requestId`), không dùng generated ID. Điều này giúp so sánh rõ `persist` và Spring Data `save` vì cách framework xác định entity mới có thể ảnh hưởng đường gọi `persist`/`merge`.
+`StockMovement` uses an **assigned ID** (`requestId`) rather than a generated ID. That highlights an important contrast between `persist` and Spring Data `save`, because newness detection alters whether Spring Data invokes `persist` or `merge`.
 
-### 5.1. Không dựa vào Java `equals/hashCode` để chống duplicate request
+### 5.1. Never Rely on Java `equals/hashCode` Alone to Block Duplicates
 
-Hai JVM instances có thể nhận cùng request ID. Database primary key mới là hàng rào cuối cho uniqueness.
+Two JVM instances can receive the same `requestId` simultaneously. The database primary key is the final uniqueness barrier.
 
-### 5.2. Foreign key chưa có multi-tenant policy
+### 5.2. Foreign Keys Need Multi-Tenant Policies in Production
 
-Trong hệ thống đa tenant, `sku`/`requestId` nên có scope và authorization thích hợp, có thể cần composite key/tenant-aware constraints. Example đơn giản không thay quy tắc phân quyền production.
+In multi-tenant systems, scope `sku` and `requestId` appropriately with composite keys/constraints and authorization checks rather than leaving global flat keys.
 
 ---
 
-## 6. Command và result không phụ thuộc framework
+## 6. Framework-Agnostic Command and Result
 
 ```java
 package com.example.inventory.application;
@@ -402,7 +402,7 @@ public record ReservationResult(
 }
 ```
 
-Validation nghiệp vụ:
+Domain validation:
 
 ```java
 public static void validate(ReserveCommand command) {
@@ -419,15 +419,15 @@ public static void validate(ReserveCommand command) {
 }
 ```
 
-Hai cách triển khai sẽ cùng áp dụng hợp đồng này; nếu một cách bỏ validation thì đó là **khác biệt code ứng dụng**, không phải khác biệt giữa JPA và Spring.
+Both implementations enforce this exact contract; omitting validation in one would be an **application code difference**, not a JPA-vs-Spring difference.
 
 ---
 
-# Phần II — JPA thuần RESOURCE_LOCAL
+# Part II — Plain JPA `RESOURCE_LOCAL`
 
 ## 7. Bootstrapping `EntityManagerFactory`
 
-Trong Java SE, ứng dụng có thể tạo factory:
+In Java SE, bootstrap the factory explicitly:
 
 ```java
 Map<String, Object> settings = new HashMap<>();
@@ -456,7 +456,7 @@ EntityManagerFactory emf =
     );
 ```
 
-Các imports:
+Imports:
 
 ```java
 import jakarta.persistence.EntityManagerFactory;
@@ -465,7 +465,7 @@ import java.util.HashMap;
 import java.util.Map;
 ```
 
-`config` là application configuration abstraction, không phải API JPA. Production secrets phải đến từ nguồn bảo mật, không commit password vào Java source.
+`config` represents your configuration provider. Keep production credentials in secure runtime storage, never hard-coded in Java source.
 
 ### 7.1. `persistence.xml`
 
@@ -497,18 +497,18 @@ File `META-INF/persistence.xml`:
 </persistence>
 ```
 
-Cần JPA provider, JDBC driver và Jakarta APIs tương thích trong runtime.
+Ensure compatible JPA provider, JDBC driver, and Jakarta APIs on the runtime classpath.
 
-### 7.2. Factory và manager có vòng đời khác nhau
+### 7.2. Factory vs. Manager Lifecycles
 
-- `EntityManagerFactory` thường được tạo một lần cho một persistence unit và có thể share.
-- `EntityManager` đại diện cho một persistence context; **không thread-safe**.
-- `emf.close()` khi ứng dụng shutdown.
-- Mỗi `EntityManager` do ứng dụng tự tạo phải được close đúng lúc.
+- `EntityManagerFactory` is normally created once per persistence unit and shared safely across threads.
+- `EntityManager` represents one persistence context and is **not thread-safe**.
+- Call `emf.close()` at shutdown.
+- Close every application-created `EntityManager` reliably.
 
-### 7.3. RESOURCE_LOCAL transaction
+### 7.3. `RESOURCE_LOCAL` Transactions
 
-Trong cấu hình này, ứng dụng dùng:
+Use:
 
 ```java
 EntityTransaction transaction =
@@ -519,11 +519,11 @@ transaction.begin();
 transaction.commit();
 ```
 
-Không dùng `EntityTransaction` cho một JTA container-managed EntityManager chỉ vì thấy API tương tự. JTA và RESOURCE_LOCAL là hai transaction management models khác nhau.
+Never call `getTransaction()` on a JTA container-managed `EntityManager`; JTA and `RESOURCE_LOCAL` are separate transaction models.
 
 ---
 
-## 8. JPA thuần: một unit of work đầy đủ
+## 8. Plain JPA: A Complete Unit of Work
 
 ```java
 package com.example.inventory.application;
@@ -644,45 +644,45 @@ public final class PureJpaReservationService {
 }
 ```
 
-### 8.1. Điều gì do JPA đảm bảo?
+### 8.1. What Does JPA Guarantee?
 
-- `find` tìm entity theo primary key.
-- Managed entity được theo dõi thay đổi.
-- `persist` đưa new entity vào persistence lifecycle.
-- `flush` đồng bộ pending changes theo transaction.
-- `commit` hoàn tất transaction nếu thành công.
-- Optimistic locking thông qua `@Version` theo JPA semantics.
-- Exceptions có thể phát sinh ở `persist`, `flush` hoặc `commit`.
+- `find` locates entities by primary key.
+- Managed entities track modifications.
+- `persist` enters a new entity into the persistence lifecycle.
+- `flush` syncs pending SQL within the transaction.
+- `commit` finalizes the transaction on success.
+- Optimistic locking via `@Version` follows JPA semantics.
+- Exceptions may surface at `persist`, `flush`, or `commit`.
 
-### 8.2. Điều gì do code ứng dụng đảm nhiệm?
+### 8.2. What Does Application Code Own?
 
-- Tạo `EntityManager`.
-- Mở transaction.
-- Xác định scope một unit of work.
-- Rollback/cleanup sau lỗi.
-- Đóng EM.
-- Điều phối retry bên ngoài transaction.
-- Chọn response và phân loại business errors.
+- Creating the `EntityManager`.
+- Starting the transaction.
+- Defining unit-of-work boundaries.
+- Rolling back and cleaning up on failure.
+- Closing the EM.
+- Coordinating retries outside failed transactions.
+- Mapping responses and classifying domain errors.
 
-### 8.3. Vì sao flush không thay commit?
+### 8.3. Why Doesn't `flush` Replace `commit`?
 
 ```java
 em.flush();
 ```
 
-giúp phát hiện một số lỗi trước khi ra khỏi service, nhưng dữ liệu vẫn chưa committed cho đến khi transaction thành công.
+catches database constraint errors early before returning, yet nothing persists durably until `commit()` succeeds.
 
-### 8.4. Lưu ý concurrent requests cùng request ID
+### 8.4. Concurrent Requests Sharing the Same `requestId`
 
-Code đã đọc `StockMovement` trước khi insert; hai threads có thể đều thấy “not found”. **Primary key constraint** là hàng rào cuối. Khi một transaction gặp unique violation, cần rollback/close EM rồi đọc lại bằng transaction mới và đối chiếu payload, không tiếp tục dùng cùng context lỗi.
+Two threads calling `em.find(StockMovement.class, requestId)` concurrently can both observe "not found". The **primary key constraint** stops the duplicate insert. When a unique violation fires, roll back and close the EM, open a fresh transaction to reload the committed movement, and validate payload equivalence—never keep using the faulted context.
 
-### 8.5. Commit outcome unknown
+### 8.5. Unknown Commit Outcome
 
-Nếu mất kết nối tại commit, response có thể lỗi dù DB đã commit. Cả phương án thuần và Spring đều cần idempotency/reconciliation; framework không tự biết ý định nghiệp vụ.
+If the connection breaks during `commit()`, callers cannot tell whether the transaction committed or rolled back. Both plain JPA and Spring require idempotency keys and reconciliation; frameworks cannot guess business intent after network loss.
 
 ---
 
-## 9. JPA thuần: thao tác đọc
+## 9. Plain JPA: Read Operations
 
 ```java
 public int currentStock(String sku) {
@@ -706,31 +706,31 @@ public int currentStock(String sku) {
 }
 ```
 
-Đối với một số read operations thuần RESOURCE_LOCAL, provider có thể cho phép đọc ngoài transaction theo JPA/environment rules; **không dùng ví dụ này để suy rằng mọi loại lazy loading, query lock hoặc consistency requirement đều hoạt động giống nhau ngoài transaction**.
+For simple `RESOURCE_LOCAL` reads, providers may permit reads outside explicit transactions—but **never conclude lazy loading, lock modes, or multi-read consistency work identically outside transactions**.
 
-### 9.1. Khi cần snapshot/locking rõ
+### 9.1. When Explicit Snapshots or Locks Are Needed
 
-Dùng transaction phù hợp. Đặc biệt `LockModeType.PESSIMISTIC_WRITE` có transaction requirements và database-specific lock semantics.
+Always wrap them in an explicit transaction. In particular, `LockModeType.PESSIMISTIC_WRITE` requires an active transaction and follows DB locking semantics.
 
-### 9.2. Trả DTO trước khi đóng context
+### 9.2. Map DTOs Before Closing the Context
 
-Nếu return entity rồi controller truy cập lazy association sau khi EM đã close, có thể gặp lazy-load exception. Mapping thành DTO ngay trong scope EM là cách rõ ràng.
+Returning entities and traversing lazy associations after `em.close()` throws `LazyInitializationException`. Project or map into DTOs cleanly inside the EM boundary.
 
 ---
 
-# Phần III — Spring ORM dùng trực tiếp EntityManager
+# Part III — Spring ORM Using `EntityManager` Directly
 
-## 10. Spring Boot configuration
+## 10. Spring Boot Configuration
 
-Với Spring Boot và `spring-boot-starter-data-jpa`, thường có auto-configuration cho:
+Spring Boot with `spring-boot-starter-data-jpa` auto-configures:
 
-- `DataSource`/connection pool.
+- `DataSource` and connection pool.
 - Hibernate/JPA provider.
 - `EntityManagerFactory`.
-- `JpaTransactionManager` hoặc transaction management phù hợp.
+- `JpaTransactionManager` (or matching transaction manager).
 - Repository infrastructure.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -746,21 +746,21 @@ spring:
       ddl-auto: validate
 ```
 
-Cấu hình trên chỉ minh họa: secrets phải được cấp bảo mật ở runtime, DB migration phải được chạy riêng, pool size cần đo workload.
+Illustrative config only: load secrets securely at runtime, run migrations separately, and size pools from measured load.
 
-### 10.1. Không coi autoconfiguration là một JPA API chuẩn
+### 10.1. Auto-Configuration Is Not a JPA Standard API
 
-Các thuộc tính `spring.datasource.*` và `spring.jpa.*` thuộc Spring Boot. Thuần Jakarta Persistence không bắt buộc hiểu các properties này.
+`spring.datasource.*` and `spring.jpa.*` belong to Spring Boot; plain Jakarta Persistence knows nothing about them.
 
-### 10.2. Provider vẫn là Hibernate
+### 10.2. The Provider Is Still Hibernate
 
-Nếu cả hai hướng dùng Hibernate giống phiên bản/dialect và mapping như nhau, JPA entity state và SQL generation về cơ bản dựa trên cùng provider. Sự khác nhau lớn thường đến từ boundary/configuration, không phải cách SQL “được viết bởi Spring”.
+When both approaches run the same Hibernate version, SQL dialect, and entity mappings, entity state management and SQL generation come from the exact same provider. Major differences stem from transaction boundaries and configuration—not because "Spring writes different SQL".
 
 ---
 
-## 11. Spring-managed EntityManager
+## 11. Spring-Managed `EntityManager`
 
-Ví dụ:
+Example:
 
 ```java
 @Repository
@@ -782,39 +782,39 @@ public class StockMovementDao {
 }
 ```
 
-`@PersistenceContext` đến từ Jakarta Persistence. Trong Spring, đối tượng inject thường là **shared EntityManager proxy** điều phối sang actual EM gắn với transaction đang hoạt động.
+`@PersistenceContext` is standard Jakarta Persistence. In Spring, the injected reference is typically a **shared `EntityManager` proxy** routing calls to the real `EntityManager` bound to the active transaction.
 
-### 11.1. Không tự close injected EntityManager
+### 11.1. Never Close an Injected `EntityManager`
 
-Sai:
+Wrong:
 
 ```java
 em.close();
 ```
 
-trong một DAO được Spring quản lý.
+inside a Spring-managed DAO.
 
-Spring chịu trách nhiệm lifecycle của transaction-bound EM. Tự close proxy hoặc giữ actual EM vượt scope có thể gây lỗi và phá transaction management.
+Spring owns the lifecycle of the transaction-bound EM; calling `close()` manually or retaining underlying EM references breaks Spring's transaction coordination.
 
-### 11.2. Một proxy không đồng nghĩa một persistence context toàn ứng dụng
+### 11.2. One Proxy Does Not Mean One App-Wide Persistence Context
 
-Bean DAO có thể là singleton chứa một proxy EM, nhưng mỗi transaction dùng underlying context phù hợp. Không coi mọi request trên singleton DAO cùng chia sẻ một L1 cache.
+A singleton DAO holds one EM proxy, yet every transaction binds to its own underlying persistence context. Never think requests on a singleton DAO share one global L1 cache.
 
-### 11.3. Không gọi getTransaction trong Spring JPA managed context
+### 11.3. Never Call `getTransaction()` in a Spring-Managed Context
 
-Sai về mô hình thông thường:
+Wrong:
 
 ```java
 em.getTransaction().begin();
 ```
 
-trong service đã có `@Transactional`.
+inside a `@Transactional` service.
 
-Spring transaction manager chịu trách nhiệm begin/commit/rollback, thường không cho phép application tùy tiện điều khiển `EntityTransaction` trên shared EM proxy.
+Spring's transaction manager owns begin/commit/rollback and normally rejects manual `EntityTransaction` calls on shared EM proxies.
 
 ---
 
-## 12. Spring service cùng nghiệp vụ với JPA thuần
+## 12. Spring Service Implementing the Identical Use Case
 
 ```java
 package com.example.inventory.application;
@@ -913,9 +913,9 @@ public class SpringJpaReservationService {
 }
 ```
 
-### 12.1. Khác biệt chính với phương án thuần
+### 12.1. Core Differences from Plain JPA
 
-Không có:
+No manual boilerplate for:
 
 ```java
 emf.createEntityManager();
@@ -924,27 +924,27 @@ em.getTransaction().commit();
 em.close();
 ```
 
-Spring interceptor/transaction manager sẽ quản lý những bước tương ứng tại boundary `@Transactional`.
+Spring's transaction interceptor and manager orchestrate those steps at the `@Transactional` boundary.
 
-### 12.2. Không cần `em.flush()` để “lưu dữ liệu”
+### 12.2. Calling `em.flush()` Is Not Required Just to Persist
 
-Với managed item, Hibernate dirty checking và pending INSERT sẽ được đồng bộ trong transaction khi thích hợp, thường trước commit. Có thể gọi `flush()` nếu cần phát hiện constraint error trước một bước phụ thuộc, nhưng **flush không commit**.
+Hibernate dirty checking and pending `INSERT`s sync automatically before commit. Call `flush()` only when needing constraint errors early before subsequent steps—and remember **flush still does not commit**.
 
-### 12.3. Service return không nhất thiết là commit hoàn tất
+### 12.3. Returning from the Service Does Not Mean Commit Already Succeeded
 
-Trong proxy-based `@Transactional`, transaction interceptor thường **commit sau khi method body trả về nhưng trước khi caller nhận kết quả bình thường**. Vì vậy exception ở commit có thể được ném ở ngoài body method.
+With proxy-based `@Transactional`, commit executes **after the method body returns and before the caller receives the return value**. Commit-time exceptions throw outside the method body.
 
-Không catch toàn bộ commit failures bằng `try/catch` **bên trong** `reserve` rồi mong xử lý xong, vì commit có thể xảy ra sau khi method body kết thúc.
+Never put a `try/catch` **inside** `reserve` expecting to catch commit errors cleanly.
 
-### 12.4. Thiếu transaction là khác biệt quan trọng
+### 12.4. Missing `@Transactional` Is a Major Pitfall
 
-Nếu bỏ `@Transactional`, một số read methods vẫn chạy, nhưng write dirty checking hoặc `persist` có thể ném `TransactionRequiredException`/không được commit theo cách mong muốn. Cần đặt transaction ở **service unit-of-work boundary**, không dựa vào các transaction nhỏ tình cờ của repository.
+Omitting `@Transactional` may let reads run, yet breaks dirty checking and `persist` (`TransactionRequiredException` or uncoordinated commits). Keep transactions at the **service unit-of-work boundary**, not accidental tiny repository transactions.
 
 ---
 
-## 13. Spring Data JPA với JpaRepository
+## 13. Spring Data JPA with `JpaRepository`
 
-Repository:
+Repositories:
 
 ```java
 package com.example.inventory.repository;
@@ -968,7 +968,7 @@ public interface StockMovementRepository
 }
 ```
 
-Một service:
+Service:
 
 ```java
 @Service
@@ -1030,47 +1030,47 @@ public class SpringDataReservationService {
 }
 ```
 
-`validate`/`ensureSamePayload` là cùng các helpers ở service trước; trong project thật có thể đưa vào domain/application utility chung.
+`validate` and `ensureSamePayload` match the helpers above; production code can extract them to shared domain/application utilities.
 
-### 13.1. `save` không phải tên chuẩn của EntityManager
+### 13.1. `save` Is Not a Standard `EntityManager` Method
 
-Jakarta Persistence có `persist`, `merge`, `remove`, không có `EntityManager.save`.
+Jakarta Persistence defines `persist`, `merge`, and `remove`—not `EntityManager.save`.
 
-`JpaRepository.save` do Spring Data JPA định nghĩa, và implementation có thể chọn `persist` hoặc `merge` dựa trên cách xác định entity mới.
+`JpaRepository.save` belongs to Spring Data JPA and picks `persist` or `merge` based on entity newness detection.
 
-### 13.2. Assigned ID là tình huống cần chú ý
+### 13.2. Watch Out for Assigned IDs
 
-`StockMovement` có `requestId` được gán trước khi lưu. Một implementation Spring Data có thể xem entity có non-null ID là **không mới** và gọi `merge`, thay vì `persist` như code Spring ORM thuần. Điều này có thể tạo thêm SELECT hoặc hành vi khác về returned managed instance.
+`StockMovement` assigns `requestId` upfront in its constructor. Spring Data's default null-ID check may classify a non-null ID as **not new** and call `merge` instead of `persist`—potentially triggering an extra `SELECT` and returning a distinct managed copy.
 
-Muốn kiểm soát chính xác newness, có thể dùng `Persistable<ID>` hoặc một custom repository/DAO gọi `em.persist` rõ ràng, nhưng phải triển khai lifecycle flag đúng — không tự trả `isNew=true` mãi mãi.
+To control newness explicitly, implement `Persistable<ID>` carefully (handling lifecycle flags accurately—never hard-code `isNew = true` permanently) or call `em.persist` in a custom repository/DAO.
 
-### 13.3. Business outcome nên giống nhau
+### 13.3. Business Outcomes Should Remain Identical
 
-Ngay cả khi implementation dùng `merge` thay `persist`, nếu thiết kế đúng, database phải giữ cùng business invariant: một movement mỗi request ID và stock không âm. Những khác biệt về SQL count/performance thuộc provider/implementation cần đo riêng.
+Even if `save` invokes `merge` instead of `persist`, database invariants must match: one movement per `requestId` and non-negative inventory. Profile SQL counts separately when tuning performance.
 
 ---
 
-# Phần IV — `persist`, `merge`, `save` và dirty checking
+# Part IV — `persist`, `merge`, `save`, and Dirty Checking
 
-## 14. Đối chiếu lời gọi
+## 14. Method Comparison
 
-| Nhu cầu | JPA thuần | Spring ORM + JPA | Spring Data JPA |
+| Need | Plain JPA | Spring ORM + JPA | Spring Data JPA |
 | --- | --- | --- | --- |
-| Tìm theo khóa | `em.find(Entity.class,id)` | `em.find(...)` | `repository.findById(id)` |
+| Find by ID | `em.find(Entity.class,id)` | `em.find(...)` | `repository.findById(id)` |
 | New entity | `em.persist(entity)` | `em.persist(entity)` | `repository.save(entity)` |
-| Detached entity | `em.merge(entity)` | `em.merge(entity)` | `repository.save(entity)` |
-| Xóa managed entity | `em.remove(entity)` | `em.remove(entity)` | `repository.delete(entity)` |
-| Query JPQL | `em.createQuery(...)` | `em.createQuery(...)` | `@Query` hoặc custom repository |
+| Detached entity | `em.merge(entity)` | `merge(entity)` | `repository.save(entity)` |
+| Delete managed entity | `em.remove(entity)` | `em.remove(entity)` | `repository.delete(entity)` |
+| JPQL query | `em.createQuery(...)` | `em.createQuery(...)` | `@Query` or custom repository |
 | Flush | `em.flush()` | `em.flush()` | `repository.flush()` |
-| Save + flush | `persist/merge` rồi `flush` | tương tự | `saveAndFlush(entity)` |
+| Save + flush | `persist/merge` then `flush` | same | `saveAndFlush(entity)` |
 | Commit | `EntityTransaction.commit()` | transaction interceptor | transaction interceptor |
-| Read-only query | JPA query/DTO | `@Transactional(readOnly=true)` + JPA | repository/service read methods |
+| Read-only query | JPA query / DTO | `@Transactional(readOnly=true)` + JPA | repository/service reads |
 
-**Bảng này so sánh mục đích sử dụng, không khẳng định `save` luôn đồng nghĩa `persist` hoặc `merge` trong mọi tình huống.**
+**This table compares usage intent—never claiming `save` universally equals `persist` or `merge` in every case.**
 
 ---
 
-## 15. `persist` và `merge` khác nhau bản chất
+## 15. `persist` and `merge` Differ Fundamentally
 
 ### 15.1. `persist`
 
@@ -1078,7 +1078,7 @@ Ngay cả khi implementation dùng `merge` thay `persist`, nếu thiết kế đ
 em.persist(newEntity);
 ```
 
-Là lời gọi lifecycle cho new entity. Entity trở thành managed theo JPA semantics.
+Transitions a new entity into managed state per JPA lifecycle rules.
 
 ### 15.2. `merge`
 
@@ -1087,7 +1087,7 @@ InventoryItem managed =
     em.merge(detached);
 ```
 
-Tạo/trả về managed representation của state từ object truyền vào, theo JPA merge semantics. **Object detached ban đầu không tự trở thành managed.**
+Copies state from the passed detached argument into a managed instance and returns that managed reference. **The original detached argument remains detached.**
 
 ```java
 InventoryItem managed = em.merge(detached);
@@ -1095,54 +1095,54 @@ InventoryItem managed = em.merge(detached);
 assertNotSame(detached, managed);
 ```
 
-Đây là hình dung thường gặp với detached instance; không nên assert object identity khác nhau cho **mọi** input (ví dụ input đã managed có thể được trả chính nó).
+Commonly true when merging detached inputs (never assert inequality for *every* input, since merging an already-managed instance returns itself).
 
-### 15.3. Không gọi merge vô điều kiện với managed entity
+### 15.3. Never Call `merge` Blindly on Managed Entities
 
 ```java
 InventoryItem item = em.find(InventoryItem.class, sku);
 item.reserve(2);
 ```
 
-Với active transaction/context, dirty checking đủ để đồng bộ. `em.merge(item)` không phải thao tác bắt buộc.
+Inside an active transaction/context, dirty checking syncs changes cleanly—`em.merge(item)` is unnecessary.
 
-### 15.4. `JpaRepository.save` trả kết quả cần chú ý
+### 15.4. Always Capture the Return Value of `JpaRepository.save`
 
 ```java
 InventoryItem saved =
     repository.save(detached);
 ```
 
-Nếu Spring Data chọn merge, `saved` có thể là managed copy trong transaction, không phải `detached` input. Không tiếp tục sửa input detached rồi mặc định thay đổi sẽ được lưu.
+When `save` calls `merge`, `saved` is the managed copy inside the transaction while `detached` stays detached. Never keep editing `detached` assuming changes will persist.
 
-### 15.5. `saveAll` không bảo đảm JDBC batching
+### 15.5. `saveAll` Does Not Guarantee JDBC Batching
 
-`saveAll` xử lý nhiều entities qua repository API; batching phụ thuộc Hibernate settings, SQL shapes, identifier strategy, driver và transaction. Cũng như JPA thuần, `saveAll` không tự tạo một transaction nghiệp vụ cho toàn use case nếu service boundaries bị chia sai.
+`saveAll` loops across repository persistence; real JDBC batching depends on Hibernate batch settings, SQL shapes, ID generation strategies, driver support, and transaction boundaries. Like plain JPA, `saveAll` never repairs poorly scoped service transactions.
 
 ---
 
-## 16. Spring Data xác định entity “mới” như thế nào?
+## 16. How Does Spring Data Decide Whether an Entity Is "New"?
 
-Một cách thường gặp của Spring Data JPA là kiểm tra:
+Spring Data JPA typically evaluates:
 
-1. Version field non-primitive/nullability thích hợp, nếu có.
-2. Identifier null/non-null theo strategy.
-3. `Persistable.isNew()` hoặc custom EntityInformation nếu được cấu hình.
+1. Version attribute nullability (if non-primitive `@Version` is present).
+2. Identifier nullability per strategy.
+3. `Persistable.isNew()` or a custom `EntityInformation` if configured.
 
-Các quy tắc cụ thể có thể thay theo Spring Data version và mapping.
+Exact rules vary across Spring Data versions and mappings.
 
-### 16.1. Trường hợp manually assigned ID
+### 16.1. Manually Assigned IDs
 
 ```java
 @Id
 private String requestId;
 ```
 
-`requestId` không null ngay từ constructor. Spring Data có thể **không** nhận diện entity là new theo default ID-null check.
+`requestId` is non-null right out of the constructor, so Spring Data's default null-ID check treats it as **not new**.
 
-### 16.2. Dùng `Persistable<String>` khi cần
+### 16.2. Implementing `Persistable<String>` When Needed
 
-Một chiến lược minh họa:
+Illustrative sketch:
 
 ```java
 @Entity
@@ -1172,21 +1172,21 @@ class StockMovement implements Persistable<String> {
 }
 ```
 
-Đây là sketch phải tích hợp đầy đủ với entity/mapping/constructors; annotations `@Transient`, `@PostLoad`, `@PostPersist` là Jakarta Persistence, `Persistable` là Spring Data. Không copy nửa sketch vào production mà không xử lý serialization/detachment, constructors và lifecycle tests.
+Integrate this carefully with entity constructors, `@Transient`, `@PostLoad`, `@PostPersist` (Jakarta Persistence), serialization/detachment edge cases, and lifecycle tests before using in production.
 
-### 16.3. Nếu cần portable JPA API
+### 16.3. When Pure JPA Portability Is Cleaner
 
-Custom repository gọi `em.persist(newMovement)` trực tiếp là phương án rõ nếu operation luôn là create và business đã kiểm tra idempotency key.
+A custom repository/DAO calling `em.persist(newMovement)` directly is explicit whenever an operation always creates new rows guarded by idempotency keys.
 
-### 16.4. Không dùng `save` như UPSERT portable
+### 16.4. Never Treat `save` as a Portable UPSERT
 
-`JpaRepository.save` không phải một database `INSERT ... ON CONFLICT DO UPDATE` chuẩn; nó có thể chọn merge, thực hiện SELECT và vẫn gặp unique violation khi concurrent transactions. UPSERT là một cơ chế SQL/database-specific khác.
+`JpaRepository.save` is not an atomic SQL `INSERT ... ON CONFLICT DO UPDATE`; under concurrency, `merge` runs a `SELECT` and can still hit unique constraint violations. Real UPSERTs require DBMS-specific SQL.
 
 ---
 
-## 17. Dirty checking: không cần gọi save trên managed entity
+## 17. Dirty Checking: No Need to Call `save` on Managed Entities
 
-Trong Spring:
+In Spring:
 
 ```java
 @Transactional
@@ -1196,14 +1196,14 @@ public void reserveOne(String sku) {
 
     item.reserve(1);
 
-    // Trong transaction, entity managed.
-    // Không bắt buộc items.save(item).
+    // Managed inside the transaction.
+    // items.save(item) is not required.
 }
 ```
 
-Điều này dựa trên dirty checking của JPA provider, không phải phép màu riêng của Spring Data.
+This relies on standard JPA provider dirty checking—not Spring Data magic.
 
-### 17.1. Bị tách khỏi transaction thì khác
+### 17.1. Outside a Transaction Is Different
 
 ```java
 InventoryItem detached =
@@ -1212,21 +1212,21 @@ InventoryItem detached =
 detached.reserve(1);
 ```
 
-Nếu repository method đã trả và không có outer transaction, EntityManager sử dụng cho method có thể đã kết thúc. Object `detached` không còn được dirty check tự động.
+Without an outer service transaction, the repository method's short persistence context closes before `findById` returns—leaving `detached` untracked with zero dirty checking.
 
-Đừng suy rằng `JpaRepository.findById` làm object managed vĩnh viễn.
+Never assume `JpaRepository.findById` keeps entities managed permanently.
 
-### 17.2. OSIV có thể khiến tình huống khó nhìn hơn
+### 17.2. OSIV Can Obscure This Boundary
 
-Khi Open Session in View bật, persistence context có thể còn trong web request dù service transaction đã kết thúc. Đọc lazy associations có thể thành công nhưng không chứng minh field mutation ngoài transaction sẽ được tự động commit đúng business semantics.
+When Open Session in View is enabled, a read context lingers across the HTTP request after the service exits. Lazy reads may appear to succeed while outside-transaction mutations still violate intended commit semantics.
 
 ---
 
-# Phần V — Transaction boundaries và propagation
+# Part V — Transaction Boundaries and Propagation
 
-## 18. Ai begin, commit, rollback?
+## 18. Who Begins, Commits, and Rolls Back?
 
-### 18.1. RESOURCE_LOCAL
+### 18.1. `RESOURCE_LOCAL`
 
 ```java
 em.getTransaction().begin();
@@ -1251,31 +1251,31 @@ public void doWork() {
 }
 ```
 
-Spring transaction interceptor quản lý boundary khi method được gọi qua proxy/transaction infrastructure đúng cách.
+Spring's transaction interceptor opens and closes boundaries cleanly when called through a properly configured proxy.
 
-### 18.3. Bảng đối chiếu
+### 18.3. Side-by-Side Comparison
 
-| Sự kiện | RESOURCE_LOCAL JPA | Spring @Transactional |
+| Phase | `RESOURCE_LOCAL` JPA | Spring `@Transactional` |
 | --- | --- | --- |
-| Trước unit of work | `createEntityManager()` | Tiêm EM proxy/repository |
-| Mở transaction | `.begin()` | Interceptor bắt đầu/join |
-| Thao tác | `em.find/persist...` | `em.*` hoặc repository |
-| Flush | Manual/automatic theo JPA | JPA flush theo transaction/provider |
-| Commit | `.commit()` rõ | Interceptor commit khi thoát thành công |
-| Runtime exception | Application rollback | Mặc định rollback nếu exception thoát |
-| Checked exception | Application quyết định | Default không rollback, tùy policy |
-| Close EM | Application close | Framework xử lý |
-| Retry | Transaction/context mới thủ công | Outer coordinator/new transaction |
+| Before unit of work | `createEntityManager()` | Inject EM proxy / repository |
+| Begin transaction | `.begin()` | Interceptor starts or joins |
+| Operations | `em.find/persist...` | `em.*` or repository calls |
+| Flush | Manual / auto per JPA | JPA flush per transaction / provider |
+| Commit | Explicit `.commit()` | Interceptor commits on normal exit |
+| Runtime exception | Application rolls back | Default rolls back when escaping proxy |
+| Checked exception | Application decides | Default commits unless `rollbackFor` |
+| Close EM | Application closes | Framework handles cleanup |
+| Retry | Manual fresh transaction & context | Outer coordinator / fresh transaction |
 
-**Không có nghĩa Spring có giao dịch mạnh hơn**. Nếu cả hai dùng cùng database và transaction design, ACID guarantees thuộc database/transaction infrastructure tương ứng.
+**Spring does not create stronger database transactions.** Given the same database and transaction layout, ACID guarantees come from the underlying DB and transaction infrastructure.
 
 ---
 
-## 19. Spring rollback rules
+## 19. Spring Rollback Rules
 
-Spring `@Transactional` mặc định thường rollback khi unchecked `RuntimeException`/`Error` thoát khỏi transactional invocation, nhưng **không tự rollback cho mọi checked exception**.
+Spring `@Transactional` defaults to rolling back on escaping unchecked `RuntimeException` and `Error`, while **committing on checked exceptions** by default.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -1285,7 +1285,7 @@ public void process() throws IOException {
 }
 ```
 
-Nếu dùng default rollback rules, checked exception này có thể khiến DB transaction **commit** dù method ném lỗi. Cần quyết định theo nghiệp vụ:
+Under default rules, throwing checked `IOException` **commits** `updateDatabase()`! Configure explicitly when business rules require rollback:
 
 ```java
 @Transactional(rollbackFor = IOException.class)
@@ -1295,11 +1295,11 @@ public void process() throws IOException {
 }
 ```
 
-### 19.1. JPA thuần do application quyết định
+### 19.1. Plain JPA Leaves Rollback Explicit
 
-Ở RESOURCE_LOCAL, catch/rollback/commit code quyết định; không có Spring default rollback rule.
+In `RESOURCE_LOCAL`, your `try/catch` controls rollback directly—there is no Spring checked-vs-unchecked default.
 
-### 19.2. Exception bị catch và không propagate
+### 19.2. Swallowing Exceptions Mid-Transaction
 
 ```java
 @Transactional
@@ -1312,19 +1312,19 @@ public void process() {
 }
 ```
 
-Nếu transaction đã bị marked rollback-only bởi provider/transaction manager, method return bình thường vẫn có thể dẫn đến rollback và `UnexpectedRollbackException`.
+If an inner JPA/transactional call marked the transaction rollback-only, returning normally still triggers rollback plus `UnexpectedRollbackException`.
 
-Đừng coi việc catch exception là “hủy bỏ” trạng thái lỗi của JPA transaction.
+Never treat catching an exception as healing a broken JPA transaction.
 
-### 19.3. Business validation exception
+### 19.3. Domain Validation Exceptions
 
-Nếu `InsufficientStockException` kế thừa `RuntimeException`, default Spring có thể rollback. Nếu bạn muốn một loại checked business exception vẫn rollback, khai báo policy cụ thể. Với JPA thuần, catch/rollback logic phải tương ứng.
+If `InsufficientStockException` extends `RuntimeException`, Spring rolls back by default; if checked, add `rollbackFor`. In plain JPA, align `catch` clauses identically.
 
 ---
 
-## 20. `Propagation.REQUIRED` và `REQUIRES_NEW`
+## 20. `Propagation.REQUIRED` and `REQUIRES_NEW`
 
-Một service:
+Service example:
 
 ```java
 @Transactional
@@ -1333,9 +1333,9 @@ public void outer() {
 }
 ```
 
-`serviceB.updateItem()` nếu `@Transactional` với propagation `REQUIRED` thường join outer transaction khi được gọi qua proxy.
+With default `REQUIRED`, calling `serviceB.updateItem()` through a Spring proxy joins `outer()`'s transaction.
 
-### 20.1. REQUIRED
+### 20.1. `REQUIRED`
 
 ```text
 Outer TX begins
@@ -1345,7 +1345,7 @@ Outer TX begins
 Outer commits or rolls back entire unit
 ```
 
-### 20.2. REQUIRES_NEW
+### 20.2. `REQUIRES_NEW`
 
 ```text
 Outer TX begins
@@ -1358,21 +1358,21 @@ Outer TX begins
 Outer finishes
 ```
 
-Một inner `REQUIRES_NEW` có thể commit độc lập dù outer rollback sau đó. Điều này thay đổi **atomicity** của business workflow.
+An inner `REQUIRES_NEW` transaction can commit even if the outer transaction subsequently rolls back—changing workflow **atomicity**.
 
-### 20.3. Không có `REQUIRES_NEW` trong EntityTransaction API
+### 20.3. No `REQUIRES_NEW` in `EntityTransaction`
 
-JPA thuần RESOURCE_LOCAL không cung cấp một phương thức `Propagation.REQUIRES_NEW`. Có thể tạo **một EntityManager/connection và transaction khác** theo thiết kế, nhưng không phải tự động tương đương với các propagation rules của Spring, đặc biệt khi có outer transactions/locks/resource constraints.
+Plain JPA `RESOURCE_LOCAL` has no `Propagation.REQUIRES_NEW` annotation. Opening a second `EntityManager`/connection/transaction mimics suspending only superficially and lacks Spring's resource-binding infrastructure.
 
-### 20.4. Cẩn thận connection pool
+### 20.4. Watch Connection Pool Exhaustion
 
-`REQUIRES_NEW` có thể cần connection khác khi outer transaction đang giữ resources. Pool quá nhỏ dễ deadlock/resource starvation nếu dùng lồng nhiều mức.
+`REQUIRES_NEW` acquires a second physical connection while the outer transaction still holds its connection. Small pools can deadlock on pool acquisition under nested `REQUIRES_NEW`.
 
 ---
 
-## 21. Spring self-invocation và proxy boundary
+## 21. Spring Self-Invocation and Proxy Boundaries
 
-Một ví dụ sai:
+Faulty code:
 
 ```java
 @Service
@@ -1391,26 +1391,26 @@ class ExampleService {
 }
 ```
 
-Trong Spring proxy-based transaction management, lời gọi `this.writeInNewTransaction()` thường **không đi qua proxy**, nên transaction advice trên method đích có thể không được áp.
+In Spring proxy-based AOP, `this.writeInNewTransaction()` **bypasses the proxy completely**, ignoring `@Transactional`.
 
-### 21.1. Giải pháp
+### 21.1. Fixes
 
-- Tách transactional method sang Spring bean khác.
-- Gọi qua proxy hợp lệ nếu thiết kế cho phép.
-- Dùng `TransactionTemplate`.
-- Dùng transaction management mode khác có chủ ý (ví dụ AspectJ mode nếu cấu hình đúng).
+- Extract the transactional method into a separate Spring bean.
+- Invoke through an injected proxy where appropriate.
+- Use `TransactionTemplate`.
+- Switch deliberately to AspectJ weaving if project architecture uses it.
 
-### 21.2. Không chỉ đặt annotation rồi giả định có transaction
+### 21.2. Never Judge Transactions by Annotations Alone
 
-Test transaction thực bằng DB state sau commit/rollback, không chỉ kiểm tra method có `@Transactional`.
+Verify real commit/rollback database outcomes in tests rather than merely checking `@Transactional` presence.
 
-### 21.3. Private methods cũng không nên là transaction boundary proxy
+### 21.3. Keep `@Transactional` on Public Service Boundaries
 
-Ở proxy-based approach, annotations trên private helper thường không tạo independent transaction advice như người mới mong đợi. Public service boundary dễ reasoning hơn.
+Annotations on private methods do not activate Spring AOP proxies. Keep transaction entry points on public bean methods.
 
 ---
 
-## 22. `@Transactional(readOnly = true)` là gợi ý/điều phối
+## 22. `@Transactional(readOnly = true)` Is a Hint and Coordination Flag
 
 ```java
 @Transactional(readOnly = true)
@@ -1424,27 +1424,25 @@ public StockDto getStock(String sku) {
 }
 ```
 
-### 22.1. Không phải bảo đảm DB sẽ chặn mọi UPDATE
+### 22.1. Not a Guarantee That DB Blocks All `UPDATE`s
 
-`readOnly=true` của Spring có thể ảnh hưởng transaction definition/provider flush behavior và connection flags tùy manager/driver/database. **Không dùng như một cơ chế authorization hoặc ràng buộc portable cấm writes**.
+`readOnly=true` adjusts Spring transaction definitions, provider flush hints, and JDBC connection flags depending on driver/DBMS—**never rely on it as security authorization or portable write prevention**. Use read-only DB roles/grants where strict enforcement is required.
 
-Nếu cần chặn writes tuyệt đối, cấp read-only DB role và quyền tối thiểu.
+### 22.2. Dirty-Checking Optimizations Are Provider-Specific
 
-### 22.2. Dirty checking optimization là provider-specific
+Hibernate can switch flush modes or skip dirty-checking snapshots in read-only transactions depending on version/config—not a universal JPA guarantee.
 
-Hibernate có thể tối ưu flush/dirty checking cho read-only transactional context theo phiên bản/config. Không lấy đây làm chuẩn JPA.
+### 22.3. Read Consistency Still Needs Proper Isolation
 
-### 22.3. Dù readOnly, vẫn cần transaction khi nhất quán dữ liệu quan trọng
-
-Một DTO read có thể chạy trong transaction để kiểm soát consistency/fetching; `readOnly` không phải cam kết snapshot isolation.
+Even read-only DTO endpoints run inside transactions to coordinate fetch consistency; remember `readOnly=true` alone does not enforce snapshot isolation.
 
 ---
 
-# Phần VI — Persistence context và lazy loading
+# Part VI — Persistence Context and Lazy Loading
 
-## 23. Identity map giống nhau ở hai hướng
+## 23. Identity Map Is Identical in Both Styles
 
-Trong một `EntityManager`:
+Within one `EntityManager`:
 
 ```java
 InventoryItem a =
@@ -1456,80 +1454,78 @@ InventoryItem b =
 assertSame(a, b);
 ```
 
-JPA định nghĩa identity của managed entity trong persistence context. Cùng entity identity trong một context thường tương ứng cùng managed Java instance.
+JPA ensures one Java instance per entity identity inside a persistence context.
 
-### 23.1. Thuần JPA
+### 23.1. Plain JPA
 
-Application quyết định EM scope.
+Application code explicitly scopes the `EntityManager`.
 
 ### 23.2. Spring
 
-Transaction manager và Spring proxy quyết định underlying EM scope theo transaction/request configuration.
+Spring's transaction manager and proxies scope the underlying `EntityManager` per transaction/request.
 
-### 23.3. Transaction khác, Java object khác
+### 23.3. Different Transactions Mean Different Java Instances
 
-Không assert cùng Java reference sau hai transactions độc lập. Cùng DB row có thể được load thành hai instances khác nhau.
+Never assert `==` identity across two separate transactions—even for the same DB row.
 
 ---
 
 ## 24. `flush`, `clear`, `detach`, `refresh`
 
-| API JPA | Ý nghĩa | Spring thay đổi semantics? |
+| JPA API | Meaning | Does Spring Alter Semantics? |
 | --- | --- | --- |
-| `em.flush()` | Đồng bộ pending changes | Không |
-| `em.clear()` | Detach toàn bộ managed entities | Không |
-| `em.detach(entity)` | Detach một entity | Không |
-| `em.refresh(entity)` | Reload state từ DB trong context | Không |
-| `em.contains(entity)` | Kiểm tra managed membership | Không |
-| `em.close()` | Đóng application-managed EM | Spring quản lý injected EM lifecycle |
-| `em.merge(detached)` | Copy state sang managed instance | Không |
+| `em.flush()` | Sync pending changes to DB | No |
+| `em.clear()` | Detach all managed entities | No |
+| `em.detach(entity)` | Detach a single entity | No |
+| `em.refresh(entity)` | Reload state from DB in context | No |
+| `em.contains(entity)` | Check managed membership | No |
+| `em.close()` | Close application-managed EM | Spring owns injected EM lifecycle |
+| `em.merge(detached)` | Copy detached state to managed copy | No |
 
-Điểm khác biệt thực tế là **ai được phép/được yêu cầu gọi** `close()` và transaction boundaries của những API này.
+The real difference lies in **who owns `close()`** and how transaction boundaries frame these calls.
 
-### 24.1. Lỗi khi dùng `clear()` trong service
+### 24.1. Pitfall of `clear()` Inside Services
 
-`clear()` detach mọi managed entities của transaction hiện tại. Với Spring, một repository khác cùng transaction có thể bất ngờ mất managed state nếu bạn clear context giữa chừng.
+Calling `clear()` detaches every managed entity in the current transaction—potentially surprising another DAO/repository sharing that Spring transaction mid-flight.
 
-### 24.2. Flush không tự giải phóng L1
+### 24.2. `flush` Does Not Free L1 Memory
 
-Nếu nhập hàng loạt, có thể cần `flush/clear` theo chunk để giới hạn memory. Cả JPA thuần và Spring đều phải hiểu vấn đề này, không tự biến `saveAll` thành memory-safe stream.
+Batch imports require periodic `flush()` + `clear()` to bound L1 heap growth—true in both plain JPA and Spring Data (`saveAll` does not stream memory automatically).
 
 ---
 
-## 25. Lazy loading sau khi transaction kết thúc
+## 25. Lazy Loading After the Transaction Ends
 
-Giả sử thêm association:
+Suppose we add:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Warehouse warehouse;
 ```
 
-Nếu controller trả entity rồi JSON serializer truy cập:
+If a controller returns the entity and the JSON serializer reads:
 
 ```java
 item.getWarehouse().getName()
 ```
 
-ngoài usable persistence context, Hibernate có thể ném `LazyInitializationException`.
+outside an active persistence context, Hibernate throws `LazyInitializationException`.
 
-### 25.1. JPA thuần
+### 25.1. Plain JPA
 
-Một EM đã close không thể lazy-load ngoài context; cần load các dữ liệu cần thiết trước close, dùng join fetch, entity graph hoặc DTO projection.
+Once closed, the EM cannot lazy-load; fetch needed relations upfront via join fetch, entity graphs, or DTO projections.
 
-### 25.2. Spring với OSIV
+### 25.2. Spring with OSIV
 
-Open Session in View có thể giữ persistence context đến hết web request và khiến lazy loading tại controller/serializer **tình cờ chạy được**.
+Open Session in View keeps a persistence context alive across web rendering, making serializer lazy loads **accidentally work** at significant cost:
 
-Nhưng điều đó có tradeoffs:
+- Queries firing outside service transactions.
+- N+1 selects triggered during JSON serialization.
+- Prolonged connection/session hold times.
+- Hidden data access in the presentation layer.
+- Harder snapshot consistency reasoning.
 
-- Query phát sinh ngoài service transaction.
-- N+1 queries từ serializer.
-- Kéo dài resource lifetime.
-- Hidden data access trong presentation layer.
-- Khó quản lý database consistency.
-
-### 25.3. Cách rõ ràng: DTO bên trong service transaction
+### 25.3. Clean Solution: Return DTOs from the Service Transaction
 
 ```java
 @Transactional(readOnly = true)
@@ -1559,15 +1555,15 @@ public record StockDto(
 }
 ```
 
-Không nên trả entity cho API rồi phụ thuộc OSIV để load associations ngoài service.
+Never return entities from APIs and lean on OSIV to mask missing fetch plans.
 
 ---
 
-# Phần VII — Query API, repository và exception translation
+# Part VII — Query APIs, Repositories, and Exception Translation
 
-## 26. JPQL và Criteria vẫn là JPA
+## 26. JPQL and Criteria Are Still Standard JPA
 
-### 26.1. JPA thuần
+### 26.1. Plain JPA
 
 ```java
 Long lowStockCount = em.createQuery(
@@ -1589,9 +1585,9 @@ Long lowStockCount = em.createQuery(
 private EntityManager em;
 ```
 
-Gọi chính JPQL ở trên. Cú pháp query không đổi vì Spring không tạo một ngôn ngữ JPQL khác.
+Runs the exact same JPQL query—Spring introduces no alternate JPQL syntax.
 
-### 26.3. Spring Data repository method
+### 26.3. Spring Data Repository Method
 
 ```java
 public interface InventoryItemRepository
@@ -1603,7 +1599,7 @@ public interface InventoryItemRepository
 }
 ```
 
-Spring Data sinh query từ method name theo convention.
+Spring Data derives the query from method naming conventions.
 
 ### 26.4. `@Query`
 
@@ -1621,13 +1617,13 @@ List<InventoryItem> lowStock(
 );
 ```
 
-Cần import `org.springframework.data.jpa.repository.Query` và `org.springframework.data.repository.query.Param`.
+Import `org.springframework.data.jpa.repository.Query` and `org.springframework.data.repository.query.Param`.
 
-**Các giá trị không tin cậy vẫn phải được bind**, dù dùng JPA thuần, Spring ORM hay Spring Data. Không ghép raw input vào JPQL/native SQL.
+**Untrusted values must always be bound via parameters**, across plain JPA, Spring ORM, and Spring Data alike—never concatenate raw user strings into JPQL or native SQL.
 
 ---
 
-## 27. So sánh `find` và `findById`
+## 27. Comparing `find` and `findById`
 
 JPA:
 
@@ -1636,7 +1632,7 @@ InventoryItem item =
     em.find(InventoryItem.class, sku);
 ```
 
-Có thể trả `null` nếu không tìm thấy.
+Returns `null` if absent.
 
 Spring Data:
 
@@ -1645,25 +1641,25 @@ Optional<InventoryItem> item =
     inventoryRepository.findById(sku);
 ```
 
-Trả `Optional`.
+Returns `Optional`.
 
-### 27.1. Optional là API-level convenience
+### 27.1. `Optional` Is an API Convenience Only
 
-Điều này không đổi entity identity, managed state hoặc transaction semantics của JPA.
+Entity identity, managed state, and transaction semantics remain identical.
 
 ### 27.2. `getReference` / `getReferenceById`
 
-Cả hai có thể lấy một reference/proxy chưa fully initialized, tùy provider. Không dùng chúng như một check “row chắc chắn tồn tại” khi chưa truy cập/verify dữ liệu.
+Both return lazy proxy references that may defer loading—never treat them as proving a row exists without touching data or verifying.
 
-### 27.3. `findAll` có thể không phù hợp bảng lớn
+### 27.3. `findAll()` Is Dangerous on Large Tables
 
-Spring Data `findAll()` không tự biến full-table load thành streaming paginated query. Với datasets lớn, dùng `Pageable`, projections, keyset pagination hoặc batch processing có giới hạn.
+`findAll()` loads entire tables into memory. Use `Pageable`, DTO projections, keyset pagination, or chunked streams on large tables.
 
 ---
 
-## 28. Exception JPA so với Spring translation
+## 28. JPA Exceptions vs. Spring Translation
 
-JPA và provider có thể phát:
+JPA and providers emit:
 
 ```java
 jakarta.persistence.PersistenceException
@@ -1672,9 +1668,9 @@ jakarta.persistence.OptimisticLockException
 jakarta.persistence.TransactionRequiredException
 ```
 
-Hibernate có các exceptions riêng như SQL grammar/constraint errors. JDBC có `SQLException`.
+Hibernate adds SQL grammar/constraint wrappers; JDBC throws `SQLException`.
 
-Spring có hệ phân loại:
+Spring translates into its `DataAccessException` hierarchy:
 
 ```java
 org.springframework.dao.DataAccessException
@@ -1683,59 +1679,56 @@ org.springframework.dao.OptimisticLockingFailureException
 org.springframework.dao.DataAccessResourceFailureException
 ```
 
-### 28.1. Spring `@Repository` và translation
+### 28.1. Spring `@Repository` and Translation
 
-Spring có persistence exception translation cho beans đúng loại/cấu hình, và Spring Data repositories thường được translation theo infrastructure của Spring.
+Spring enables persistence exception translation for properly configured `@Repository` beans and Spring Data repositories.
 
-**Không khẳng định mọi exception trong bất kỳ method @Service nào tự động biến thành `DataAccessException`**. Translation phụ thuộc interception/path/provider.
+**Never assume arbitrary exceptions in any `@Service` automatically convert to `DataAccessException`**—translation depends on interception paths and AOP proxies.
 
-### 28.2. Phân biệt lỗi theo cause và transaction phase
+### 28.2. Classify by Root Cause and Transaction Phase
 
-Một `DataIntegrityViolationException` có thể là UNIQUE, FK, CHECK hoặc NOT NULL. Một `PersistenceException` có thể bọc JDBC connection failure. Cần xác định root cause/SQLSTATE khi cần policy retry hoặc trả API error cụ thể.
+A `DataIntegrityViolationException` may come from a `UNIQUE`, `FK`, `CHECK`, or `NOT NULL` violation; a `PersistenceException` may wrap a JDBC network drop. Inspect root causes and SQLStates when deciding retries or API responses.
 
-### 28.3. Vị trí lỗi commit
+### 28.3. Where Commit Errors Surface
 
-JPA thuần:
+Plain JPA:
 
 ```java
 em.getTransaction().commit();
 ```
 
-là dòng code của application nên có thể bao trong `try/catch`.
+sits right inside your code so `try/catch` intercepts it directly.
 
 Spring:
 
 ```java
 @Transactional
 public void method() {
-    // Method body kết thúc
+    // Method body ends
 }
 ```
 
-Commit có thể xảy ra trong interceptor sau method body; caller nhận exception ngoài service method. Đặt exception translation/error handling ở boundary phù hợp.
+commits inside the outer interceptor after `method()` exits, throwing commit exceptions directly to callers. Place retry and error-mapping handlers outside `@Transactional` boundaries.
 
 ---
 
-# Phần VIII — Cùng một transaction hay nhiều transactions?
+# Part VIII — Single Transaction vs. Multiple Transactions?
 
-## 29. Repository transaction nhỏ không thay service transaction lớn
+## 29. Tiny Repository Transactions Cannot Replace Service Transactions
 
-Giả sử:
+Suppose:
 
 ```java
 items.save(item);
 movements.save(movement);
 ```
 
-Nếu không có outer service transaction và mỗi operation tham gia transaction riêng, có thể xảy ra:
+Without an outer service transaction, each call can run in its own transaction:
+1. `items.save(item)` commits.
+2. `movements.save(movement)` fails.
+3. Stock deducted while zero movement exists—breaking atomicity.
 
-1. `items.save(item)` commit.
-2. `movements.save(movement)` thất bại.
-3. Stock thay đổi nhưng movement không tồn tại.
-
-Điều này phá atomicity.
-
-### 29.1. Bao toàn bộ business operation
+### 29.1. Wrap the Complete Business Operation
 
 ```java
 @Transactional
@@ -1745,85 +1738,83 @@ public void reserve(...) {
 }
 ```
 
-Trong setup đúng, cả hai tham gia cùng service transaction.
+Both writes share one atomic service transaction.
 
-### 29.2. Không mặc định mọi repository method được transaction giống nhau
+### 29.2. Don't Assume Every Repository Method Shares Identical Defaults
 
-Spring Data `SimpleJpaRepository` có defaults cho các CRUD methods, nhưng declared query methods có thể cần explicit transaction configuration. Đừng thay service transaction boundary bằng suy luận mơ hồ về annotation mặc định của repository.
+`SimpleJpaRepository` configures CRUD defaults, while custom query methods require thoughtful transaction boundaries. Always place `@Transactional` on the orchestrating service.
 
-### 29.3. `saveAndFlush` không commit outer transaction
+### 29.3. `saveAndFlush` Does Not Commit the Outer Transaction
 
 ```java
 movements.saveAndFlush(movement);
 ```
 
-có thể giúp phát hiện UNIQUE conflict trước khi service method trả, nhưng nếu outer transaction rollback thì dữ liệu vẫn không committed.
+surfaces `UNIQUE` constraint errors early while still rolling back cleanly if the outer transaction aborts.
 
 ---
 
-## 30. Isolation, optimistic locking và concurrency giống nhau về cốt lõi
+## 30. Isolation, Optimistic Locking, and Concurrency Share the Same Foundation
 
-Với `@Version`, cả hai cách triển khai cần phát hiện lost update.
-
-Kịch bản:
+With `@Version`, both approaches catch lost updates identically:
 
 ```text
-TX A đọc SKU-RED version=3, available=100
-TX B đọc SKU-RED version=3, available=100
+TX A reads SKU-RED version=3, available=100
+TX B reads SKU-RED version=3, available=100
 
-TX A giảm 2 -> commit version=4
-TX B giảm 5 -> cố commit, version không còn là 3
+TX A deducts 2 -> commits version=4
+TX B deducts 5 -> attempts commit with stale version 3
 ```
 
-Một transaction có thể bị optimistic locking conflict.
+One transaction hits an optimistic locking conflict.
 
-### 30.1. JPA thuần
+### 30.1. Plain JPA
 
-Exception có thể đến tại flush hoặc commit; application rollback/close và quyết định retry.
+Fails at `flush` or `commit`; code rolls back, closes the EM, and coordinates retries.
 
 ### 30.2. Spring
 
-Exception có thể được translation thành `OptimisticLockingFailureException` hoặc subtype/cause chain phù hợp; transaction manager rollback theo policy.
+Translates into `OptimisticLockingFailureException` (or subclass/cause chain) while the transaction manager rolls back cleanly.
 
-### 30.3. Retry phải làm lại toàn unit of work
+### 30.3. Retries Must Re-Run the Entire Unit of Work
 
-Không retry cùng `EntityManager`/managed object đã lỗi. Mở transaction/context mới, load version mới và kiểm tra business invariant trước khi ghi.
+Never reuse a faulted `EntityManager` or stale entity. Open a fresh transaction/context, reload current version, and recheck business invariants.
 
-### 30.4. `@Transactional(isolation=...)` là Spring abstraction
+### 30.4. `@Transactional(isolation=...)` Is a Spring Abstraction
 
-Spring có thuộc tính isolation khi transaction được **tạo mới** theo transaction manager/DB capabilities. JPA `EntityTransaction` không định nghĩa cùng annotation/API isolation levels. Với JPA thuần, isolation thường được điều khiển bằng DataSource/JDBC/database configuration.
+Spring applies configured isolation when opening a **new** transaction if supported by the transaction manager and DBMS. Plain JPA `EntityTransaction` lacks annotation isolation settings; configure isolation via DataSource, JDBC, or DBMS settings.
 
-### 30.5. DB quyết định nhiều behavior
+### 30.5. The Database Determines Isolation Behavior
 
-Dirty reads, nonrepeatable reads, phantoms, deadlocks và serializable failures phụ thuộc database/transaction configuration, không phải bản chất “có Spring thì isolation tốt hơn”.
-
----
-
-# Phần IX — Kiểm thử so sánh công bằng
-
-## 31. Nguyên tắc thử nghiệm
-
-Muốn đối chiếu hai cách triển khai, giữ cố định:
-
-- **Cùng entity classes**.
-- **Cùng JPA provider và phiên bản**.
-- **Cùng PostgreSQL version/driver**.
-- **Cùng schema/migrations**.
-- **Cùng dữ liệu fixture**.
-- **Cùng transaction isolation/propagation mục tiêu**.
-- **Cùng use case/invariants**.
-- **Cùng clock/UUID generation policy**.
-- **Cùng cấu hình JDBC batching/fetch/caches** khi so sánh hiệu năng.
-- **Cùng cách đọc lại committed state**.
-- **Cùng logic retry/idempotency** nếu kiểm thử lỗi.
-
-Nếu một bên có OSIV, một bên không; một bên auto-generates schema, một bên dùng Flyway; hoặc một bên commit từng method, bên kia có transaction lớn, kết quả khác không chứng minh bản chất JPA khác Spring.
+Dirty reads, nonrepeatable reads, phantoms, deadlocks, and serialization errors depend on database configuration—not "Spring automatically gives stronger isolation".
 
 ---
 
-## 32. JPA thuần: test `RESOURCE_LOCAL` có commit thật
+# Part IX — Conducting a Fair Comparison Test
 
-Một test với JUnit 5:
+## 31. Experimental Control Rules
+
+To compare both implementations fairly, keep constant:
+
+- **Identical entity classes.**
+- **Identical JPA provider and version.**
+- **Identical PostgreSQL version and JDBC driver.**
+- **Identical schemas and migrations.**
+- **Identical test fixtures.**
+- **Identical target transaction isolation and propagation.**
+- **Identical domain logic and invariants.**
+- **Identical `Clock` / UUID generation.**
+- **Identical JDBC batching, fetch, and cache settings** when benchmarking.
+- **Identical fresh-context read-back verification.**
+- **Identical retry and idempotency logic** under failure tests.
+
+Differences caused by OSIV vs. no OSIV, Flyway vs. auto-DDL, or per-method vs. service transactions reveal configuration drift—not intrinsic differences between JPA and Spring.
+
+---
+
+## 32. Plain JPA: Integration Test with Real `RESOURCE_LOCAL` Commits
+
+JUnit 5 test:
 
 ```java
 @Test
@@ -1872,7 +1863,7 @@ void pureJpaReservationCommitsAtomically() {
 }
 ```
 
-`EntityManagerScope` trong ví dụ là test utility cần định nghĩa, ví dụ:
+Define `EntityManagerScope`:
 
 ```java
 public final class EntityManagerScope
@@ -1896,19 +1887,19 @@ public final class EntityManagerScope
 }
 ```
 
-`inTransaction` là helper RESOURCE_LOCAL tạo EM, begin, commit, rollback/close tương tự service trước.
+`inTransaction` wraps `createEntityManager`, `begin`, `commit`, rollback, and `close` cleanly.
 
-### 32.1. Đây là test integration, không phải unit test mock
+### 32.1. True Integration Test
 
-Nó cần một `EntityManagerFactory` và database thực.
+Requires a real `EntityManagerFactory` and real database rather than mocks.
 
-### 32.2. EntityManager mới để verify
+### 32.2. Always Verify via a Fresh `EntityManager`
 
-Không dùng entity instance cũ hoặc context của transaction vừa ghi. Khi test success, phải thấy committed rows bằng EM mới.
+Never assert on instances left in the writing context; prove durability by reading from a brand-new `EntityManager`.
 
 ---
 
-## 33. Spring Data `@DataJpaTest`: bẫy rollback mặc định
+## 33. Spring Data `@DataJpaTest`: The Default Rollback Trap
 
 ```java
 @DataJpaTest
@@ -1930,34 +1921,34 @@ class InventoryRepositoryTest {
 }
 ```
 
-Spring Boot `@DataJpaTest` **thường chạy mỗi test trong transaction và rollback khi test kết thúc**.
+Spring Boot's `@DataJpaTest` **runs each test inside a transaction that rolls back at test exit**.
 
-### 33.1. Điều bài test chứng minh
+### 33.1. What This Proves
 
-Repository có thể persist/load entity **trong transaction thử nghiệm**.
+Repositories can save and read back **within the test's ambient transaction**.
 
-### 33.2. Điều bài test không tự chứng minh
+### 33.2. What This Does Not Prove
 
-Nó không chứng minh dữ liệu được commit và transaction khác thấy row; cũng không chứng minh service `@Transactional` boundary ngoài test chạy đúng.
+Does not prove data ever committed visibly to other transactions, nor does it prove service-layer `@Transactional` boundaries behave properly in production.
 
-### 33.3. Dùng `flush` và `clear` trong test
+### 33.3. `flush` and `clear` Inside Rollback Tests
 
 ```java
 testEntityManager.flush();
 testEntityManager.clear();
 ```
 
-giúp đọc lại qua persistence context sạch trong cùng test transaction, nhưng **không biến dữ liệu thành committed state**.
+forces SQL emission and fresh L1 reading inside the test transaction without committing anything.
 
-### 33.4. Nếu test unique/constraint ở commit
+### 33.4. Deferred / Commit-Time Constraints
 
-Một constraint deferred hoặc lỗi xảy ra khi commit có thể không xuất hiện chỉ bởi `flush`. Cần test transaction boundary thật.
+Constraints evaluated at commit will never fail inside `flush()` alone; verify them across real transaction commit boundaries.
 
 ---
 
-## 34. Spring service: test commit thật
+## 34. Spring Service: Testing Real Commits
 
-Ví dụ cấu trúc với Spring Boot:
+Spring Boot integration test structure:
 
 ```java
 @SpringBootTest
@@ -2025,47 +2016,47 @@ class SpringReservationIT {
 }
 ```
 
-### 34.1. Không đặt outer test @Transactional cho test này
+### 34.1. Never Put `@Transactional` on This Test Class/Method
 
-Nếu test class/method có outer transactional test boundary, service có thể join transaction đó và chưa commit khi assertions chạy. Muốn xác minh commit thật, test phải tổ chức boundary độc lập.
+An ambient rollback-only test transaction swallows service commits and hides uncommitted state until assertions pass falsely. Keep test boundaries independent.
 
-### 34.2. Testcontainers/database thật
+### 34.2. Use Testcontainers / Real Databases
 
-Spring Boot test nên dùng cùng PostgreSQL migrations/schema, không mặc định H2 chỉ vì `@DataJpaTest` auto-config.
+Verify against real PostgreSQL migrations and schemas rather than trusting H2 defaults.
 
-### 34.3. So sánh cùng command/invariant
+### 34.3. Identical Business Outcomes
 
-Nếu test JPA thuần và Spring dùng cùng fixture/clock/DB version, cả hai phải cho kết quả business tương đương.
-
----
-
-## 35. Test rollback khi movement INSERT lỗi
-
-Thiết kế test:
-
-1. Tạo stock item `available=10`, commit.
-2. Tạo movement có `requestId=REQ-1`, commit.
-3. Gọi lệnh mới **cùng** `REQ-1` nhưng payload khác, hoặc tạo race duplicate theo một fixture có kiểm soát.
-4. Application phải từ chối lệnh, stock vẫn là 10 sau commit/rollback.
-5. Đọc lại bằng context mới.
-
-### 35.1. Phân biệt business validation và DB conflict
-
-Nếu service detect existing movement rồi ném `IllegalStateException`, test chỉ chứng minh validation path. Muốn test **UNIQUE constraint** ở DB, cần concurrent attempts hoặc native SQL/controlled insert path gây duplicate thực.
-
-### 35.2. Exception timing khác giữa hai hướng
-
-JPA thuần có thể thấy lỗi ở `em.flush()` hoặc `commit()`; Spring có thể báo từ repository `save`, explicit flush hoặc transaction interceptor commit. Test không nên assert lỗi phải xảy ra ở cùng một dòng nếu mục tiêu là portability.
-
-### 35.3. Kết quả DB phải atomic
-
-Dù exception nằm ở API nào, không được có movement mới mà stock thiếu cập nhật hoặc stock giảm nhưng movement không được lưu, nếu cả hai thuộc một transaction được rollback.
+Under shared fixtures, clocks, and databases, plain JPA and Spring implementations produce equivalent business outcomes.
 
 ---
 
-## 36. Test managed identity và dirty checking
+## 35. Testing Rollback When `StockMovement` Insert Fails
 
-Ở cả hai hướng, trong một transaction:
+Test design:
+
+1. Seed `InventoryItem` with `available=10` and commit.
+2. Seed `StockMovement` with `requestId=REQ-1` and commit.
+3. Submit a conflicting command with **the same** `REQ-1` and altered payload (or force a concurrent duplicate insert).
+4. Expect rejection, leaving `available=10` untouched after rollback.
+5. Verify via fresh context read-back.
+
+### 35.1. Distinguish Validation Rejections from DB Unique Constraints
+
+Pre-checking `find` throws `IllegalStateException`; to test the DB `UNIQUE` constraint directly, coordinate concurrent threads or direct duplicate inserts.
+
+### 35.2. Exception Timing Differs Cleanly
+
+Plain JPA may fail at `em.flush()` or `commit()`; Spring may throw from `save`, explicit flush, or the commit interceptor. Assert atomicity and error semantics rather than exact stack frame lines for portability.
+
+### 35.3. Database Outcome Must Stay Atomic
+
+Neither implementation may ever leave a partial state where inventory dropped without a movement row or vice versa.
+
+---
+
+## 36. Testing Managed Identity and Dirty Checking
+
+Inside one transaction in either approach:
 
 ```java
 InventoryItem first =
@@ -2079,23 +2070,23 @@ assertSame(first, second);
 first.reserve(1);
 ```
 
-Sau commit, mở EM mới và assert số tồn giảm 1.
+Commit, open a fresh EM, and verify stock dropped by 1.
 
-### 36.1. Cần cùng underlying context
+### 36.1. Requires Sharing One Underlying Context
 
-Với Spring, gọi repository trong một service `@Transactional` để các lời gọi dùng cùng transaction-bound EM. Nếu mỗi method ngoài transaction tạo context khác nhau, `assertSame` có thể không đúng.
+In Spring, run both repository calls inside one `@Transactional` service so both hit the same transaction-bound persistence context; non-transactional repository calls get separate short-lived contexts where `assertSame` will fail.
 
-### 36.2. Không lấy query count làm JPA contract
+### 36.2. Never Treat Exact SQL Counts as a Portable Contract
 
-Provider có thể cache/fetch khác nhau. JPA identity map semantics không hứa số SQL statements chính xác.
+L1/L2 caching and fetch strategies vary across providers; identity semantics do not prescribe exact SQL query counts.
 
 ---
 
-## 37. Test `persist` so với `save` trên assigned ID
+## 37. Testing `persist` vs. `save` on Assigned IDs
 
-Một thí nghiệm riêng:
+Experiment:
 
-**JPA thuần:**
+**Plain JPA:**
 
 ```java
 em.persist(
@@ -2117,563 +2108,563 @@ movements.save(
 );
 ```
 
-### 37.1. Cùng committed rows
+### 37.1. Identical Committed Rows
 
-Nếu schema và data hợp lệ, cả hai có thể lưu movement như kỳ vọng.
+When schemas and data match, both persist identical `StockMovement` rows.
 
-### 37.2. SQL thực thi có thể khác
+### 37.2. Executed SQL May Differ
 
-`save` có thể chọn `merge` dựa trên newness detection của assigned identifier. Khi muốn kết luận có SELECT trước INSERT, dùng SQL/JDBC instrumentation và ghi rõ Spring Data/Hibernate version; không biến một log cụ thể thành lời hứa vĩnh viễn của Spring Data.
+Because `requestId` is assigned upfront, `save` may choose `merge` and emit a pre-`SELECT` before `INSERT`. Measure via SQL/JDBC logs against your specific Spring Data and Hibernate versions rather than assuming universal behavior.
 
-### 37.3. Test object identity sau merge
+### 37.3. Verify Returned Instance Identity After `merge`
 
-Nếu `save` dùng merge, entity trả về có thể là instance khác. Không tiếp tục sửa tham số đầu vào detached rồi nghĩ Spring luôn lưu các thay đổi.
+When `save` uses `merge`, the returned entity may be a different instance than the passed argument—never keep editing the old detached object.
 
 ---
 
-## 38. Test optimistic locking với hai transactions
+## 38. Testing Optimistic Locking Across Two Transactions
 
-Dùng hai EntityManagers độc lập hoặc hai Spring threads/transaction boundaries đúng:
+Use two independent EntityManagers (plain JPA) or two separate Spring threads/transactions:
 
 ```text
 TX A reads SKU-RED version 0
 TX B reads SKU-RED version 0
-TX A reserve 1, commits
-TX B reserve 2, attempts commit
+TX A reserves 1, commits
+TX B reserves 2, attempts commit
 ```
 
-Expected: provider phát hiện conflict theo `@Version`, không silently commit cả hai trên stale version.
+Expected: `@Version` catches the conflict rather than committing both stale edits.
 
-### 38.1. JPA thuần
+### 38.1. Plain JPA
 
-Hai EM được tạo riêng, begin transactions riêng; có cleanup/rollback nếu conflict.
+Open two EMs with separate `EntityTransaction`s; roll back and close on failure.
 
 ### 38.2. Spring
 
-Hai @Transactional service invocations độc lập trong hai threads hoặc test dùng `TransactionTemplate` với boundaries rõ, không cùng outer test transaction.
+Invoke `@Transactional` services across two threads or isolated `TransactionTemplate` blocks—never share one outer test transaction.
 
-### 38.3. Không dựa vào thread scheduling ngẫu nhiên
+### 38.3. Avoid Scheduler Guesswork
 
-Dùng `CountDownLatch`/barriers để bảo đảm cả hai transactions đã đọc version cũ trước khi một bên commit. Test có timeout để tránh treo.
+Use `CountDownLatch` barriers with timeouts to ensure both read version 0 before A commits.
 
-### 38.4. Assert actual DB state
+### 38.4. Assert Committed DB State
 
-Đọc bằng fresh context; số tồn cuối phải phản ánh một commit hợp lệ hoặc business retry theo policy.
+Read back via a fresh context to verify only valid committed updates or proper domain retries took effect.
 
 ---
 
-# Phần X — Thực hành kiểm thử đồng nhất
+# Part X — Standardized Comparison Testing
 
-## 39. Các tình huống cần so sánh
+## 39. Scenarios to Compare
 
-| Hành vi | JPA thuần | Spring ORM/JPA | Kỳ vọng business |
+| Behavior | Plain JPA | Spring ORM / JPA | Business Expectation |
 | --- | --- | --- | --- |
-| New entity persist | `em.persist` | `em.persist` hoặc `save` | Row tồn tại sau commit |
-| Managed update | Dirty checking | Dirty checking | UPDATE đúng giá trị |
-| Detached update | `em.merge` | `merge`/repository.save | Managed copy đúng |
-| Rollback khi lỗi | Code rollback | Interceptor rollback theo rules | DB không có partial commit |
-| Checked exception | Code quyết định | `rollbackFor` nếu cần | Theo hợp đồng |
-| Duplicate key | DB constraint | DB constraint + translation | Không tạo duplicate |
-| Optimistic conflict | JPA exception | JPA/Spring translated exception | Không lost update |
-| Lazy outside scope | Context closed | OSIV có thể ảnh hưởng | DTO không cần lazy ở API |
-| Flush | `em.flush` | `em.flush`/repo.flush | Chưa commit |
-| Commit | Explicit | At proxy boundary | Dữ liệu visible sau success |
-| Retry | App orchestration | `RetryTemplate`/outer coordinator | New transaction, idempotent |
-| Repository convenience | DAO/custom code | JpaRepository | Không đổi JPA invariants |
-| SQL batching | Provider config | Provider config | Đo thực tế |
-| Exception handling | JPA/provider/JDBC | DataAccessException translation | Phân loại đúng lỗi |
-| Test fixture | Explicit transactions | Spring test transactions | Đọc committed state độc lập |
+| Persist new entity | `em.persist` | `em.persist` or `save` | Row exists post-commit |
+| Managed update | Dirty checking | Dirty checking | Accurate `UPDATE` |
+| Detached update | `em.merge` | `merge` / `repository.save` | Managed copy reflects edits |
+| Rollback on failure | Manual rollback | Interceptor per rollback rules | Zero partial DB writes |
+| Checked exception | Code decides | `rollbackFor` if required | Matches contract |
+| Duplicate key | DB constraint | DB constraint + translation | Blocks duplicates |
+| Optimistic conflict | JPA exception | Translated Spring exception | Zero lost updates |
+| Lazy outside scope | Context closed | OSIV may mask | API maps DTOs upfront |
+| Flush | `em.flush` | `em.flush` / `repo.flush` | Not committed yet |
+| Commit | Explicit | Proxy exit | Visible post-commit |
+| Retry | App coordinator | `RetryTemplate` / outer coordinator | Fresh TX, idempotent |
+| Repository helpers | Custom DAO code | `JpaRepository` | Identical JPA invariants |
+| SQL batching | Provider config | Provider config | Measure empirically |
+| Exception handling | JPA/provider/JDBC | `DataAccessException` translation | Classified accurately |
+| Test fixtures | Explicit TX | Spring test TX | Fresh commit read-back |
 
 ---
 
-## 40. Không so sánh performance qua một request tùy ý
+## 40. Never Benchmark Frameworks from One Arbitrary Request
 
-Một câu hỏi phổ biến:
+People frequently ask:
 
-> “Spring Data JPA chậm hơn JPA thuần bao nhiêu?”
+> "How much slower is Spring Data JPA than plain JPA?"
 
-Không có một hệ số chung. Overhead có thể đến từ:
+There is no single multiplier. Differences come from:
 
-- Repository method dispatch/proxy.
-- EntityManager factory bootstrap.
-- Connection acquisition.
-- Query construction.
-- Hibernate flush/dirty checking.
-- SQL plan/index/DB latency.
-- Fetch plan/N+1.
+- Repository proxy dispatch.
+- `EntityManagerFactory` bootstrap.
+- Connection pool acquisition.
+- Dynamic query generation.
+- Hibernate flush and dirty checking.
+- SQL execution plans, indexes, and DB I/O.
+- Fetch plans and N+1 queries.
 - Network round trips.
-- Transaction boundaries.
-- Session-per-request/OSIV.
-- Batch size/generator strategy.
-- SQL logging/instrumentation.
-- Hikari connection pool tuning.
+- Transaction scope boundaries.
+- Session-per-request / OSIV overhead.
+- Batch sizes and ID generation.
+- Logging and instrumentation.
+- HikariCP tuning.
 
-### 40.1. Cần đo ở đúng cấp
+### 40.1. Measure at the Right Granularity
 
-Đo end-to-end latency (p50/p95), DB round trips, SQL executions, rows read/written, heap allocations, connection occupancy và transaction duration.
+Track end-to-end p50/p95 latency, DB round trips, SQL executions, rows scanned/written, heap allocations, pool occupancy, and transaction durations.
 
-### 40.2. Warm-up và schema
+### 40.2. Match Warm-Up and Schemas
 
-Benchmark chạy trên hai configs khác nhau về DDL/index/driver/pool size không có ý nghĩa so sánh overhead framework.
+Comparing mismatched DDL, indexes, drivers, or pool sizes proves nothing about framework overhead.
 
-### 40.3. `saveAll` không chứng minh batching
+### 40.3. `saveAll` Does Not Guarantee Batching
 
-Spring Data `saveAll` chỉ cung cấp API tập hợp; JDBC batching là optimization của provider/driver.
+`saveAll` is merely a collection convenience; JDBC batching comes from Hibernate and driver settings.
 
-### 40.4. Một method call không luôn tương đương một SQL
+### 40.4. One Java Call Does Not Equal One SQL Query
 
-Một `save` có thể dẫn tới SELECT/INSERT/UPDATE tùy state/newness, một `find` có thể hit L1, một `persist` có thể delay INSERT. Cần đo SQL thực chứ không đếm Java calls.
-
----
-
-# Phần XI — Khi nào dùng mỗi cách?
-
-## 41. JPA thuần RESOURCE_LOCAL phù hợp khi nào?
-
-Có thể phù hợp:
-
-- Java SE/CLI/batch nhỏ không dùng Spring.
-- Cần full control về EntityManager lifecycle.
-- Một công cụ migration/import riêng biệt.
-- Test tối giản JPA provider độc lập framework.
-- Môi trường đã có transaction orchestration riêng.
-
-Tradeoffs:
-
-- Nhiều code begin/commit/rollback/close.
-- Dễ quên cleanup.
-- Khó giữ transaction boundaries nhất quán khi nhiều services gọi nhau.
-- Cần tự cấu hình DataSource/pool/observability.
-- Dễ tạo mỗi method một transaction quá nhỏ nếu không thiết kế tốt.
-
-### 41.1. Thuần JPA không đồng nghĩa kém an toàn hoặc kém hiệu năng
-
-Với cùng provider/DB/schema/transactions, các bảo đảm entity mapping và ACID không kém chỉ vì không dùng Spring.
+`save` can emit `SELECT` + `INSERT`/`UPDATE`, `find` can hit L1 cache cleanly, and `persist` can defer `INSERT` until flush. Always count actual SQL rather than Java calls.
 
 ---
 
-## 42. Spring ORM + EntityManager phù hợp khi nào?
+# Part XI — Choosing When to Use Each Style
 
-Phù hợp khi:
+## 41. When Plain JPA `RESOURCE_LOCAL` Fits
 
-- Đang dùng Spring DI/transactions.
-- Cần JPA query/Criteria API linh hoạt.
-- Có custom aggregate operations.
-- Muốn chủ động `persist`, `merge`, `remove` semantics.
-- Không muốn tự quản lý EntityManager lifetime.
+Good fit for:
 
-Tradeoffs:
+- Standalone Java SE tools, CLIs, or small batch jobs without Spring.
+- Direct fine-grained control over `EntityManager` lifecycles.
+- Dedicated data migration or import utilities.
+- Minimal framework-free provider reproduction tests.
+- Systems with existing custom transaction orchestration.
 
-- Cần hiểu proxy và transaction boundaries.
-- Có thể bị self-invocation.
-- Dễ lạm dụng OSIV.
-- Annotation `@Transactional` không thay được tư duy về isolation/idempotency.
-- Exception translation phụ thuộc cách cấu hình bean/path.
+Trade-offs:
 
----
+- Boilerplate begin/commit/rollback/close blocks.
+- Easy to leak EMs or forget rollbacks.
+- Harder to compose transactions cleanly across services.
+- Manual DataSource/pool/metrics setup.
+- Risk of fragmenting transactions across tiny methods.
 
-## 43. Spring Data JPA phù hợp khi nào?
+### 41.1. Plain JPA Is Not Less Safe or Slower
 
-Phù hợp khi:
-
-- Có nhiều CRUD/query methods chuẩn.
-- Muốn type-safe repository interfaces.
-- Sử dụng paging/sorting/projections.
-- Tích hợp Spring Boot/transactions.
-- Giảm code boilerplate cho truy cập dữ liệu.
-
-Tradeoffs:
-
-- Cần hiểu `save` có thể gọi persist/merge.
-- Assigned IDs và newness detection.
-- Query derivation có thể tạo SQL không tối ưu cho một số workloads.
-- Repository methods không thay service transaction boundary.
-- Có thể dùng sai `findAll`/paging, gây memory/DB load.
-- Không tự loại N+1, cache stale, concurrent writes hay idempotency problems.
-
-**Chọn công cụ để giảm code không cần thiết; không chọn để né hiểu JPA.**
+Given identical provider, schema, DB, and transactions, data integrity and SQL match Spring.
 
 ---
 
-# Phần XII — Lỗi thường gặp
+## 42. When Spring ORM + `EntityManager` Fits
 
-## 44. “Spring Data JPA không còn là JPA”
+Good fit for:
 
-Sai. Spring Data JPA sử dụng JPA provider, EntityManager, entity mappings và transaction integration để triển khai repositories.
+- Spring DI and declarative `@Transactional` services.
+- Dynamic JPQL and Criteria queries.
+- Custom aggregate persistence workflows.
+- Explicit `persist`, `merge`, and `remove` semantics.
+- Avoiding manual `EntityManager` cleanup boilerplate.
 
-## 45. “`save()` luôn INSERT”
+Trade-offs:
 
-Sai. `save` có thể dùng persist hoặc merge tùy entity newness. Với assigned ID phải cẩn thận.
-
-## 46. “`save()` luôn UPDATE nếu ID khác null”
-
-Không luôn. `merge` có thể tạo bản ghi mới nếu entity chưa tồn tại theo mapping/DB state. Không coi đây là UPSERT atomic portable.
-
-## 47. “Managed entity phải gọi `save` sau setter”
-
-Không bắt buộc trong active JPA transaction; dirty checking đồng bộ thay đổi. Điều kiện là entity thực sự managed và transaction đúng.
-
-## 48. “Spring tự commit ngay khi `saveAndFlush`”
-
-Sai. Flush khác commit. Outer transaction có thể rollback.
-
-## 49. “Có `@Transactional` thì nested method luôn có transaction riêng”
-
-Sai. `REQUIRED` thường join existing transaction; `REQUIRES_NEW` cần đi qua proxy/manager phù hợp.
-
-## 50. “`this.methodWithTransactional()` kích hoạt proxy”
-
-Trong proxy-based Spring, self-invocation có thể bypass advice.
-
-## 51. “Mọi checked exception đều rollback với Spring”
-
-Không phải default rollback rules. Dùng `rollbackFor` khi business cần.
-
-## 52. “`readOnly=true` là DB-level security guarantee”
-
-Không. Đây chủ yếu là transaction hint/optimization có behavior tùy manager/provider/DB. Muốn security cần DB grants.
-
-## 53. “Spring @PersistenceContext EM là một EM singleton thật”
-
-Không. Thường là proxy điều phối đến transaction-bound actual EM.
-
-## 54. “Cần close EM được Spring inject”
-
-Không. Spring quản lý; tự close có thể sai lifecycle.
-
-## 55. “Open Session in View giải quyết toàn bộ lazy loading”
-
-Không. Nó có thể che việc fetch sai chỗ và dẫn tới N+1/consistency problems.
-
-## 56. “@DataJpaTest xanh nghĩa là dữ liệu đã commit”
-
-Không. Test thường rollback; cần kiểm tra ranh giới transaction thật khi quan sát committed state.
-
-## 57. “JPA thuần và Spring có SQL khác thì do Spring đổi JPQL”
-
-Không nhất thiết. Có thể do `save` chọn merge, config provider, schema, flush mode, transaction/fetch plan, cache hoặc session boundaries khác nhau.
-
-## 58. “Spring tự sửa optimistic locking conflict”
-
-Không. Provider/DB phát hiện conflict; application quyết định retry/merge nghiệp vụ trong transaction mới.
-
-## 59. “Một exception từ `commit()` chứng minh rollback”
-
-Không luôn, nhất là khi mất xác nhận commit qua network. Cần idempotency/reconciliation cho writes có rủi ro lặp.
-
-## 60. “Chuyển framework là đủ để hết N+1”
-
-Không. Cần fetch plans, projections, batching và đo SQL.
+- Must understand AOP proxy boundaries.
+- Watch out for self-invocation.
+- Avoid abusing OSIV.
+- `@Transactional` never replaces isolation or idempotency design.
+- Exception translation relies on proper bean/proxy wiring.
 
 ---
 
-# Phần XIII — Bài tập tổng hợp
+## 43. When Spring Data JPA Fits
 
-## 61. Bộ bài tập có lời giải
+Good fit for:
 
-### Bài 1. Entity có cần extends `JpaRepository` không?
+- Standard CRUD and common repository queries.
+- Clean type-safe repository interfaces.
+- Built-in pagination, sorting, and DTO projections.
+- Seamless Spring Boot + transaction integration.
+- Cutting boilerplate data-access code.
 
-**Lời giải:** Không. Entity là `@Entity`; repository interface riêng extends `JpaRepository<InventoryItem,String>`.
+Trade-offs:
 
-### Bài 2. JPA thuần ai close EntityManager?
+- Must understand how `save` picks `persist` vs. `merge`.
+- Assigned IDs require intentional newness strategies.
+- Derived query names can generate suboptimal SQL.
+- Repository methods never replace service transaction boundaries.
+- Careless `findAll` / unpaged queries overload DB and heap.
+- Does not magically prevent N+1, stale caches, races, or missing idempotency.
 
-**Lời giải:** Code tạo EM phải close theo lifecycle, kể cả khi exception.
-
-### Bài 3. Spring @PersistenceContext có cần gọi `em.close()` không?
-
-**Lời giải:** Không trong setup container/Spring-managed thông thường; framework chịu trách nhiệm.
-
-### Bài 4. Hai lần find cùng ID trong cùng persistence context?
-
-**Lời giải:** Managed identity map bảo đảm một representation trong context; đừng suy SQL count.
-
-### Bài 5. Hai lần find ở hai transactions độc lập?
-
-**Lời giải:** Có thể là hai Java instances khác nhau dù cùng row.
-
-### Bài 6. Update field managed entity không gọi save?
-
-**Lời giải:** Dirty checking của JPA có thể đồng bộ khi flush/commit.
-
-### Bài 7. Update detached entity không merge?
-
-**Lời giải:** Thay đổi không tự được đồng bộ trong context mới; cần load managed entity rồi sửa hoặc merge đúng cách.
-
-### Bài 8. `em.merge(detached)` trả object nào?
-
-**Lời giải:** Trả managed representation; detached input không tự trở thành managed.
-
-### Bài 9. `JpaRepository.save(new StockMovement(requestId))` tạo SELECT?
-
-**Lời giải:** Có thể, vì assigned ID làm newness detection chọn merge. Cần đo trên Spring Data/provider version thực.
-
-### Bài 10. `saveAll` tự JDBC batch?
-
-**Lời giải:** Không có bảo đảm; tùy provider/driver/mapping/transaction.
-
-### Bài 11. JPA thuần `flush()` rồi rollback?
-
-**Lời giải:** SQL đã flush không đồng nghĩa committed; rollback undo transaction theo DB semantics.
-
-### Bài 12. Spring `saveAndFlush()` trong outer transaction?
-
-**Lời giải:** Vẫn thuộc outer transaction, chưa tự commit.
-
-### Bài 13. Checked IOException trong `@Transactional` method?
-
-**Lời giải:** Default Spring rollback có thể không áp; dùng `rollbackFor` nếu cần.
-
-### Bài 14. Ném unchecked exception từ service?
-
-**Lời giải:** Spring thường rollback theo default khi exception thoát qua transactional interceptor; JPA thuần cần catch/rollback code.
-
-### Bài 15. Catch exception rồi return bình thường?
-
-**Lời giải:** Transaction có thể đã rollback-only. Đừng tiếp tục dùng failed context.
-
-### Bài 16. `REQUIRES_NEW` có luôn cùng transaction outer?
-
-**Lời giải:** Không; nó tạo independent transaction khi được áp đúng; có thể commit dù outer rollback.
-
-### Bài 17. `this.requiresNewMethod()`?
-
-**Lời giải:** Có thể bypass Spring proxy, không có transaction advice như mong muốn.
-
-### Bài 18. `@Transactional(readOnly=true)` có ngăn SQL UPDATE chắc chắn?
-
-**Lời giải:** Không portable như authorization enforcement; dùng DB read-only permissions nếu yêu cầu.
-
-### Bài 19. Controller lazy-load sau service transaction?
-
-**Lời giải:** Có thể lỗi nếu context đóng; OSIV có thể che vấn đề. Nên fetch/map DTO trong transaction.
-
-### Bài 20. Spring Data repository không có outer transaction, save hai bảng?
-
-**Lời giải:** Có thể tạo nhiều transactions, không atomic. Đặt business transaction ở service.
-
-### Bài 21. Optimistic conflict giữa hai updates?
-
-**Lời giải:** JPA `@Version` semantics giống nhau; exception wrapper/boundary có thể khác.
-
-### Bài 22. `@DataJpaTest` persistAndFlush rồi query thấy row?
-
-**Lời giải:** Có thể chỉ là row uncommitted trong test transaction. Không tự chứng minh commit.
-
-### Bài 23. Test Spring và JPA thuần khác DB engine?
-
-**Lời giải:** Không so sánh công bằng. Cần cùng schema/provider/driver/database.
-
-### Bài 24. H2 cho nullable UNIQUE kết quả khác PostgreSQL?
-
-**Lời giải:** Đây là khác biệt DB semantics, không phải “Spring vs JPA”.
-
-### Bài 25. JPA thuần bật Hibernate SQL logs, Spring không bật?
-
-**Lời giải:** Không so SQL count trực tiếp khi instrumentation khác nhau; cấu hình thống nhất.
-
-### Bài 26. Repository `findAll()` load triệu rows?
-
-**Lời giải:** Dùng pagination/streaming/projection và giới hạn fetch. Framework không tự đảm bảo memory-safe.
-
-### Bài 27. `@Repository` có thể dịch mọi exception ở mọi nơi?
-
-**Lời giải:** Translation phụ thuộc bean/path/interceptor. Không suy rộng cho mọi exception từ bất kỳ code nào.
-
-### Bài 28. API trả HTTP 500 sau mất kết nối lúc commit?
-
-**Lời giải:** Outcome có thể unknown; dùng requestId/idempotency và đối soát.
-
-### Bài 29. Cùng requestId được gửi bởi hai threads?
-
-**Lời giải:** Pre-check chưa đủ; DB primary key ngăn duplicate, application xử lý conflict/retry đúng.
-
-### Bài 30. Application restart làm mất idempotency Set?
-
-**Lời giải:** Dùng durable DB record/unique constraint hoặc store bền vững khác.
-
-### Bài 31. Có thể dùng Spring ORM nhưng bỏ Spring Data repositories?
-
-**Lời giải:** Có. `@PersistenceContext` + `EntityManager` trong Spring-managed transactions.
-
-### Bài 32. JPA thuần trong Jakarta EE có thể dùng JTA?
-
-**Lời giải:** Có, khi container-managed. Bài dùng RESOURCE_LOCAL làm một trường hợp so sánh cụ thể.
-
-### Bài 33. TransactionTemplate có giải quyết self-invocation không?
-
-**Lời giải:** Nó có thể tạo transaction programmatically theo cấu hình và tránh phụ thuộc method proxy, nhưng vẫn cần xác định propagation/outer boundary.
-
-### Bài 34. SQL khác vì `save` gọi merge thay persist?
-
-**Lời giải:** Có thể; tìm hiểu entity newness, assigned IDs, provider SQL logs/JDBC metrics.
-
-### Bài 35. Đọc lại sau commit bằng cùng EM?
-
-**Lời giải:** Có thể bị L1 cache che state; dùng fresh EM/transaction để xác minh committed state.
-
-### Bài 36. Cấu hình Spring `ddl-auto=update` trong production?
-
-**Lời giải:** Không nên mặc định dùng thay migration có kiểm soát; cần Flyway/Liquibase và test DDL thực.
-
-### Bài 37. Mục tiêu chuyển từ JPA thuần sang Spring là đổi schema?
-
-**Lời giải:** Không. Nên giữ entity/schema/domain contract, thay hạ tầng orchestration có kiểm soát.
-
-### Bài 38. N+1 vẫn xảy ra sau migration sang Spring Data?
-
-**Lời giải:** Có thể; cần fetch joins/EntityGraph/projections và kiểm thử SQL.
-
-### Bài 39. Service trả detached entity rồi sửa field?
-
-**Lời giải:** Không có dirty checking ngoài context; cần explicit application operation với new transaction.
-
-### Bài 40. Khi nào chọn custom DAO thay JpaRepository?
-
-**Lời giải:** Khi cần kiểm soát rõ persist/merge, dynamic query phức tạp, batch/native SQL hoặc performance requirements; vẫn có thể dùng Spring transaction infrastructure.
+**Adopt tools to eliminate boilerplate—never to avoid learning JPA fundamentals.**
 
 ---
 
-## 62. Checklist đối chiếu hai triển khai
+# Part XII — Common Misconceptions
 
-### Cấu hình
+## 44. "Spring Data JPA Isn't Real JPA"
 
-1. Cả hai dùng cùng entity classes?
-2. Cùng JPA provider/version/dialect?
-3. Cùng database engine/version/JDBC driver?
-4. Cùng migrations/DDL/indexes/constraints?
-5. Cùng datasource pool và connection limits khi benchmark?
-6. Cùng second-level/query cache settings?
-7. Cùng JDBC batching và ID generation?
-8. Cùng clock/timezone behavior?
+False. Spring Data JPA runs directly atop your JPA provider, `EntityManager`, entity mappings, and transaction manager.
 
-### Entity và API
+## 45. "`save()` Always Issues an INSERT"
 
-9. Đã phân biệt `persist` và `merge`?
-10. Có biết `JpaRepository.save` dùng newness detection?
-11. Assigned IDs có strategy phù hợp?
-12. Có tránh merge managed entity vô ích?
-13. Có phân biệt managed/detached objects?
-14. Có giữ domain invariants trong cả hai implementations?
-15. Có dùng bound parameters khi query?
-16. Có kiểm tra lazy fetching/DTO mapping?
+False. `save()` picks `persist` or `merge` based on entity newness—assigned IDs often trigger `merge`.
 
-### Transaction
+## 46. "`save()` Always Issues an UPDATE When ID Is Non-Null"
 
-17. RESOURCE_LOCAL có begin/commit/rollback/close?
-18. Spring service `@Transactional` có đi qua proxy?
-19. Có tránh self-invocation cho transactional boundaries?
-20. Có hiểu default rollback rules cho checked exception?
-21. Có hiểu REQUIRED/REQUIRES_NEW và atomicity?
-22. Có phân biệt flush và commit?
-23. Có đảm bảo nhiều repository calls thuộc cùng business transaction?
-24. Có tránh retry bên trong transaction đã lỗi?
-25. Có idempotency khi commit ACK thất lạc?
+Not always. `merge` inserts a new row if no matching row exists in the database—never treat it as an atomic portable UPSERT.
 
-### Kiểm thử
+## 47. "Managed Entities Require Calling `save()` After Every Setter"
 
-26. Có test JPA thuần và Spring với same DB fixture?
-27. Có dùng fresh EM sau commit để verify?
-28. Có biết `@DataJpaTest` rollback mặc định?
-29. Có test actual transaction boundary của service?
-30. Có test optimistic concurrency?
-31. Có test duplicate requestId/UNIQUE?
-32. Có test rollback khi movement insert lỗi?
-33. Có test lazy loading sau service boundary?
-34. Có phân biệt JPA/provider exceptions với Spring translation?
-35. Có test `save` assigned ID semantics?
-36. Có so sánh SQL trên cùng provider/configuration?
-37. Có đo latency/DB round trips thay vì suy từ Java calls?
-38. Có tránh test xanh do L1 cache?
-39. Có test error ở commit, không chỉ ở persist?
-40. Có mô tả những điểm vendor-specific chưa thể kết luận?
+Unnecessary inside an active JPA transaction—dirty checking synchronizes edits automatically on flush/commit.
+
+## 48. "Spring Auto-Commits Inside `saveAndFlush()`"
+
+False. Flushing is not committing; outer transactions can still roll back.
+
+## 49. "Adding `@Transactional` Gives Nested Methods Independent Transactions"
+
+False. Default `REQUIRED` joins existing outer transactions; `REQUIRES_NEW` needs proper proxy invocation.
+
+## 50. "`this.transactionalMethod()` Goes Through the Proxy"
+
+In proxy-based Spring, self-invocation bypasses transaction interceptors.
+
+## 51. "Spring Rolls Back on All Checked Exceptions"
+
+False under defaults; configure `rollbackFor` when domain rules require rollback on checked exceptions.
+
+## 52. "`readOnly=true` Is a Database Security Lock"
+
+False. It is a transaction optimization hint; enforce real write restrictions via DB roles/grants.
+
+## 53. "Spring's `@PersistenceContext` Injects One Global Singleton `EntityManager`"
+
+False. It injects a thread-safe proxy routing each call to the active transaction's bound `EntityManager`.
+
+## 54. "Code Should Call `em.close()` on Injected Spring EMs"
+
+False. Spring owns that lifecycle—calling `close()` corrupts transaction management.
+
+## 55. "OSIV Cures All Lazy-Loading Bugs"
+
+False. It masks missing fetch plans behind presentation-layer N+1 selects and consistency quirks.
+
+## 56. "A Green `@DataJpaTest` Proves Production Commits Work"
+
+False. `@DataJpaTest` rolls back by default, leaving commit boundaries untested.
+
+## 57. "Different SQL Between Plain JPA and Spring Means Spring Rewrites JPQL"
+
+Not usually. Differences come from `save` calling `merge`, provider configs, flush modes, schemas, fetch plans, caching, or session scope.
+
+## 58. "Spring Automatically Fixes Optimistic Locking Conflicts"
+
+False. Providers detect conflicts and abort; application code must design retries or conflict UX.
+
+## 59. "An Exception from `commit()` Proves Rollback Happened"
+
+Not on connection drops mid-commit; design idempotency keys and reconciliation.
+
+## 60. "Switching Frameworks Eliminates N+1"
+
+False. Solving N+1 requires fetch plans, projections, batching, and SQL profiling.
 
 ---
 
-## 63. Sơ đồ lựa chọn cách triển khai
+# Part XIII — Comprehensive Practice Exercises
+
+## 61. Exercises with Solutions
+
+### Exercise 1. Should Entities Extend `JpaRepository`?
+
+**Solution:** No. Entities are `@Entity` classes; define separate repository interfaces extending `JpaRepository<InventoryItem, String>`.
+
+### Exercise 2. In Plain JPA, Who Closes `EntityManager`?
+
+**Solution:** The application code that created it, unconditionally inside `finally` even on failure.
+
+### Exercise 3. With Spring `@PersistenceContext`, Should You Call `em.close()`?
+
+**Solution:** No; Spring's container infrastructure manages its lifecycle.
+
+### Exercise 4. Two `find()` Calls for the Same ID Inside One Persistence Context?
+
+**Solution:** The L1 identity map returns the exact same managed Java instance (never infer exact SQL counts from this alone).
+
+### Exercise 5. Two `find()` Calls Across Two Independent Transactions?
+
+**Solution:** Typically two separate Java object instances backed by the same DB row.
+
+### Exercise 6. Mutating a Managed Entity Without Calling `save()`?
+
+**Solution:** JPA dirty checking synchronizes changes automatically at flush/commit.
+
+### Exercise 7. Mutating a Detached Entity Without Calling `merge()`?
+
+**Solution:** Changes are untracked in any new context; reload a managed copy or merge properly.
+
+### Exercise 8. Which Object Does `em.merge(detached)` Return?
+
+**Solution:** It returns the managed instance; the passed-in `detached` input stays detached.
+
+### Exercise 9. Can `JpaRepository.save(new StockMovement(requestId))` Trigger an Extra `SELECT`?
+
+**Solution:** Yes—because the pre-assigned ID looks non-new under default rules, causing `save` to call `merge`. Profile SQL against your version.
+
+### Exercise 10. Does `saveAll` Guarantee JDBC Batching?
+
+**Solution:** No; batching depends on Hibernate settings, ID strategies, drivers, and transaction scope.
+
+### Exercise 11. In Plain JPA, Calling `flush()` Followed by `rollback()`?
+
+**Solution:** Flushed SQL is never durable—rollback undoes all changes within the transaction.
+
+### Exercise 12. Calling Spring `saveAndFlush()` Inside an Outer Transaction?
+
+**Solution:** Remains inside the outer transaction and rolls back if the outer transaction aborts.
+
+### Exercise 13. Throwing Checked `IOException` Inside `@Transactional`?
+
+**Solution:** Default Spring rules commit on checked exceptions; add `rollbackFor = IOException.class` if rollback is required.
+
+### Exercise 14. Throwing an Unchecked Exception from a Service?
+
+**Solution:** Spring rolls back automatically when exiting the proxy; plain JPA requires explicit catch/rollback code.
+
+### Exercise 15. Catching an Exception Inside `@Transactional` and Returning Normally?
+
+**Solution:** If the transaction was marked rollback-only, returning triggers `UnexpectedRollbackException`. Never keep reusing a faulted context.
+
+### Exercise 16. Does `REQUIRES_NEW` Always Run Inside the Outer Transaction?
+
+**Solution:** No; when properly invoked through a proxy, it suspends the outer transaction and commits/rolls back independently.
+
+### Exercise 17. Calling `this.requiresNewMethod()` Inside the Same Bean?
+
+**Solution:** Bypasses the Spring proxy, ignoring `@Transactional`.
+
+### Exercise 18. Does `@Transactional(readOnly=true)` Portably Block SQL `UPDATE`s?
+
+**Solution:** Not as a security boundary; enforce strict read-only guarantees using database roles and permissions.
+
+### Exercise 19. Controller Lazy-Loading After Service Transaction Exit?
+
+**Solution:** Throws `LazyInitializationException` once closed (unless OSIV masks it); map DTOs inside the service transaction.
+
+### Exercise 20. Saving to Two Repositories Without an Outer Service Transaction?
+
+**Solution:** Risks splitting across two separate transactions and losing atomicity; always wrap business units of work in a service `@Transactional`.
+
+### Exercise 21. Optimistic Conflicts Across Two Concurrent Updates?
+
+**Solution:** JPA `@Version` semantics behave identically; only exception wrappers and boundary timing differ.
+
+### Exercise 22. Querying Newly Saved Data After `persistAndFlush` in `@DataJpaTest`?
+
+**Solution:** Only sees uncommitted changes inside the test's rollback transaction—does not prove real commits.
+
+### Exercise 23. Comparing Spring on PostgreSQL vs. Plain JPA on H2?
+
+**Solution:** Unfair comparison; lock down identical DB engines, drivers, migrations, and providers.
+
+### Exercise 24. H2 Allowing Nulls in `UNIQUE` Differently from PostgreSQL?
+
+**Solution:** Database engine semantic difference—not Spring vs. JPA.
+
+### Exercise 25. Plain JPA Logs SQL While Spring Suppresses Logs?
+
+**Solution:** Instrumentation skew; align logging configs before comparing.
+
+### Exercise 26. Calling `findAll()` on a Million-Row Table?
+
+**Solution:** Use pagination, projections, or bounded streaming—frameworks never make unbounded `findAll()` memory-safe.
+
+### Exercise 27. Does `@Repository` Translate Every Exception Everywhere?
+
+**Solution:** Only along properly proxied repository paths; never assume universal translation everywhere.
+
+### Exercise 28. API Returns HTTP 500 After Connection Loss at `COMMIT`?
+
+**Solution:** Commit outcome is unknown; reconcile via durable `requestId` / idempotency keys.
+
+### Exercise 29. Two Concurrent Threads Send Identical `requestId`?
+
+**Solution:** Pre-read checks cannot race-guard alone; DB primary keys enforce uniqueness while apps handle the conflict cleanly.
+
+### Exercise 30. In-Memory `Set` Losing Idempotency Keys After Restart?
+
+**Solution:** Persist idempotency state durably in the DB with unique constraints.
+
+### Exercise 31. Can You Use Spring ORM Without Spring Data Repositories?
+
+**Solution:** Yes—inject `@PersistenceContext EntityManager` inside Spring-managed transactional services.
+
+### Exercise 32. Can Plain JPA Use JTA in Jakarta EE?
+
+**Solution:** Yes, when container-managed; this lab used `RESOURCE_LOCAL` as a concrete Java SE baseline.
+
+### Exercise 33. Does `TransactionTemplate` Avoid Self-Invocation Pitfalls?
+
+**Solution:** Yes—it manages transactions programmatically without relying on AOP method proxies, though propagation rules still matter.
+
+### Exercise 34. Different SQL Because `save` Chose `merge` Over `persist`?
+
+**Solution:** Quite common with assigned IDs; inspect newness detection and SQL/JDBC instrumentation.
+
+### Exercise 35. Verifying Commits Using the Writing `EntityManager`?
+
+**Solution:** L1 cache hides real DB state; always verify with a fresh EM and transaction.
+
+### Exercise 36. Setting `ddl-auto=update` in Production?
+
+**Solution:** Avoid in production; manage schemas via Flyway/Liquibase migrations and real DDL tests.
+
+### Exercise 37. Does Migrating from Plain JPA to Spring Mean Rewriting Schemas?
+
+**Solution:** No—keep entities, schemas, and domain invariants stable while swapping orchestration infrastructure.
+
+### Exercise 38. Can N+1 Persist After Adopting Spring Data JPA?
+
+**Solution:** Yes; still apply fetch joins, `EntityGraph`, DTO projections, and SQL verification.
+
+### Exercise 39. Modifying Fields on a Detached Entity Returned by a Service?
+
+**Solution:** Zero automatic persistence outside transactions; invoke explicit write commands in fresh transactions.
+
+### Exercise 40. When Should You Choose a Custom DAO Over `JpaRepository`?
+
+**Solution:** When needing explicit `persist`/`merge` control, complex dynamic Criteria/JPQL, batching, or native SQL tuning—still paired cleanly with Spring transactions.
+
+---
+
+## 62. Side-by-Side Comparison Checklist
+
+### Configuration
+
+1. Both use identical entity classes?
+2. Identical JPA provider, version, and dialect?
+3. Identical database engine, version, and JDBC driver?
+4. Identical migrations, DDL, indexes, and constraints?
+5. Identical connection pools and pool caps when benchmarking?
+6. Identical L2 and query cache configurations?
+7. Identical JDBC batching and ID generation settings?
+8. Identical clock and timezone settings?
+
+### Entities and APIs
+
+9. Clear distinction between `persist` and `merge`?
+10. Awareness of `JpaRepository.save` newness detection?
+11. Assigned-ID strategy properly handled?
+12. Avoided redundant `merge` on already-managed entities?
+13. Clear distinction between managed and detached instances?
+14. Identical domain invariants across both implementations?
+15. All parameters bound safely in queries?
+16. Verified lazy loading and DTO projections?
+
+### Transactions
+
+17. `RESOURCE_LOCAL` handles begin/commit/rollback/close reliably?
+18. Spring `@Transactional` services invoked through proxies?
+19. Self-invocation pitfalls avoided?
+20. Checked-exception rollback rules explicitly aligned?
+21. `REQUIRED` vs. `REQUIRES_NEW` and atomicity verified?
+22. Clear separation between `flush` and `commit`?
+23. Multi-repository operations grouped inside service transactions?
+24. No retries inside already-faulted transactions?
+25. Idempotency designed for lost commit acknowledgments?
+
+### Testing
+
+26. Both plain JPA and Spring tested against identical DB fixtures?
+27. Fresh EM read-back used post-commit to confirm durability?
+28. Aware of `@DataJpaTest` default rollback?
+29. Real service transaction boundaries tested?
+30. Optimistic concurrency tested across two transactions?
+31. Duplicate `requestId` / `UNIQUE` races tested?
+32. Rollback tested when secondary inserts fail?
+33. Post-service lazy loading verified safely?
+34. JPA exceptions vs. Spring translation cleanly distinguished?
+35. Assigned-ID `save` semantics tested?
+36. SQL compared under identical provider configs?
+37. Latency and DB round trips measured rather than guessing from Java calls?
+38. Verified green tests aren't artifacts of warm L1 caches?
+39. Tested commit-time failures, not merely `persist`-time failures?
+40. Documented provider/vendor-specific caveats explicitly?
+
+---
+
+## 63. Implementation Selection Flow
 
 ```text
                       JPA application
                              |
                              v
-                   Cần Spring platform?
+                  Need Spring platform?
                       /           \
-                    Không          Có
+                     No           Yes
                      |             |
                      v             v
-           Java SE / Jakarta   Spring transaction
-           EE integration      infrastructure
+          Java SE / Jakarta   Spring transaction
+          EE integration      infrastructure
                      |             |
                      |             v
-                     |       CRUD/query conventions
-                     |       có phù hợp không?
+                     |       Do CRUD/query conventions
+                     |       fit the workload?
                      |           /        \
-                     |         Có         Không
+                     |         Yes         No
                      |          |           |
                      |          v           v
-                     |      Spring Data    Spring ORM
-                     |      JpaRepository  EntityManager DAO
+                     |     Spring Data    Spring ORM
+                     |     JpaRepository  EntityManager DAO
                      |          |           |
                      +----------+-----------+
                                 |
                                 v
-                     Same JPA provider/entity
+                    Same JPA provider/entities
                                 |
                                 v
-                    Transaction boundary đúng
+                   Proper transaction boundaries
                                 |
                                 v
-                    Commit + fresh EM verification
+                  Commit + fresh EM verification
                                 |
                                 v
-                  Business invariant được giữ
+                   Business invariants upheld
 ```
 
-**Quyết định dùng framework không được thay thế việc hiểu JPA.** Một ứng dụng Spring được thiết kế sai transaction/relationship vẫn có thể làm mất dữ liệu như một ứng dụng JPA thuần được thiết kế sai.
+**Picking a framework never replaces understanding JPA.** A poorly scoped Spring application loses or corrupts data just as easily as poorly written plain JPA.
 
 ---
 
-## 64. Tổng kết
+## 64. Conclusion
 
-Khi đối chiếu JPA thuần và tích hợp Spring, điều quan trọng là tách ba lớp:
+When comparing plain JPA against Spring integration, keep three distinct layers clearly separated:
 
-**Lớp JPA chuẩn:**
+**Standard JPA Layer:**
 
-- Entity state và persistence context.
-- `persist`, `merge`, `remove`, `find`, JPQL/Criteria.
-- Dirty checking, flush, versioning.
-- Mapping relationship, cascade, orphan removal.
-- Transaction integration semantics theo môi trường.
+- Entity lifecycle states and persistence contexts.
+- `persist`, `merge`, `remove`, `find`, JPQL, and Criteria API.
+- Dirty checking, flushing, and optimistic versioning.
+- Relationship mappings, cascades, and orphan removal.
+- Environment-appropriate transaction integration semantics.
 
-**Lớp provider/database:**
+**Provider / Database Layer:**
 
-- SQL generation, batching, fetch strategies.
-- JDBC/driver behavior.
-- Constraints, locks, isolation.
-- Cache implementation và SQL timings.
+- SQL generation, batching, and fetch strategies.
+- JDBC and driver behaviors.
+- Database constraints, locks, and isolation semantics.
+- Cache internals and physical query timings.
 
-**Lớp Spring:**
+**Spring Layer:**
 
-- DI/configuration/auto-configuration.
-- Transaction interceptors, `@Transactional`, propagation/rollback rules.
-- Shared EntityManager proxy và lifecycle.
-- Spring Data repositories, `save` newness detection, paging/query derivation.
-- Exception translation, integration testing utilities.
+- DI, auto-configuration, and environment wiring.
+- Transaction interceptors, `@Transactional`, propagation, and rollback rules.
+- Shared `EntityManager` proxies and lifecycle coordination.
+- Spring Data repositories, `save` newness detection, pagination, and derived queries.
+- Exception translation and integration test utilities.
 
-Những nguyên tắc thực hành quan trọng nhất:
+Key practical principles:
 
-1. **Spring Data JPA vẫn dùng JPA**, không phải một ORM đặc tả khác.
-2. **JPA thuần RESOURCE_LOCAL tự quản lý EM/transaction; Spring thường quản lý chúng qua transaction infrastructure.**
-3. **Entity mới dùng `persist`, detached dùng `merge` theo ngữ nghĩa JPA; repository `save` chọn đường phù hợp theo newness detection.**
-4. **Managed entity được dirty-check**, không bắt buộc gọi repository `save` sau mọi setter.
-5. **`flush()` và `saveAndFlush()` không phải commit.**
-6. **`@Transactional` có proxy boundary, propagation và rollback rules**, phải hiểu trước khi dùng.
-7. **Spring `readOnly=true` và OSIV không thay domain consistency, security hoặc fetch planning.**
-8. **EntityManager proxy không phải một persistence context toàn cục**; không close injected EM thủ công.
-9. **Mọi writes cùng một nghiệp vụ phải nằm trong transaction boundary thích hợp.**
-10. **Kiểm thử commit thật với EntityManager mới**, nhất là khi Spring tests mặc định rollback.
-11. **Đối chiếu trên cùng provider/driver/DB/schema**, tránh quy lỗi configuration khác nhau cho framework.
-12. **Khi gặp concurrency hoặc connection failure, cả hai cần rollback/discard context và idempotent retry/reconciliation phù hợp.**
-13. **Tối ưu hiệu năng phải dựa trên số đo** về SQL, round trips và transaction duration, không phải tên API.
-14. **Chọn công cụ theo nhu cầu**, dùng JPA thuần cho những chương trình cần control tối giản, Spring ORM cho custom JPA operations, Spring Data JPA cho repository convenience.
+1. **Spring Data JPA still runs on JPA**—it is not a separate ORM specification.
+2. **Plain JPA `RESOURCE_LOCAL` manages EMs and transactions manually; Spring automates both via transaction infrastructure.**
+3. **New entities go through `persist`, detached copies through `merge` per JPA semantics; `save` chooses dynamically via newness detection.**
+4. **Managed entities are dirty-checked automatically**—calling `save` after every setter is not required.
+5. **`flush()` and `saveAndFlush()` never commit.**
+6. **`@Transactional` enforces proxy boundaries, propagation, and rollback rules** you must understand upfront.
+7. **Spring `readOnly=true` and OSIV never replace consistency rules, security checks, or fetch planning.**
+8. **An injected `EntityManager` proxy is not a global persistence context**—never manually close it.
+9. **Keep all writes belonging to one business operation inside one service transaction boundary.**
+10. **Verify real commits using fresh `EntityManager`s**, especially given `@DataJpaTest`'s rollback defaults.
+11. **Compare across identical providers, drivers, DBs, and schemas**, avoiding false blame from mismatched settings.
+12. **On concurrency conflicts or network drops, both models require rollback/context disposal plus idempotent retries/reconciliation.**
+13. **Optimize from measurements** of SQL, round trips, and transaction duration rather than API branding.
+14. **Pick tools deliberately**: plain JPA for minimal standalone control, Spring ORM for custom JPA control inside Spring, Spring Data JPA for clean CRUD/query productivity.
 
-**JPA quyết định ngữ nghĩa persistence; Spring giúp tổ chức việc sử dụng JPA trong ứng dụng. Khi entity mapping, transaction boundaries, database và nghiệp vụ giống nhau, cả hai phải giữ cùng dữ liệu đúng — và mọi khác biệt cần được giải thích ở đúng tầng của hệ thống.**
+**JPA defines persistence semantics; Spring organizes how applications wire and drive JPA. When mappings, transaction boundaries, databases, and domain logic align, both uphold identical invariants—and any behavioral difference traces cleanly back to its exact layer.**

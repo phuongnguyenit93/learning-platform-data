@@ -1,21 +1,21 @@
-# Khi nào cần chuyển bảng liên kết thành entity riêng
+# When to Promote a Join Table to a Separate Entity
 
-> **Chủ đề:** Data Persistence – Relational Access, ORM, JPA  
-> **Nhóm kiến thức:** Quan hệ nhiều-nhiều
+> **Topic:** Data Persistence – Relational Access, ORM, JPA  
+> **Knowledge group:** Many-to-Many Relationships
 
-Quan hệ **nhiều–nhiều (many-to-many)** xuất hiện rất thường xuyên trong ứng dụng: một sinh viên đăng ký nhiều khóa học và một khóa học có nhiều sinh viên; một sản phẩm gắn nhiều nhãn và một nhãn được gắn vào nhiều sản phẩm; một người dùng có nhiều vai trò và một vai trò được cấp cho nhiều người dùng.
+**Many-to-many** relationships appear very frequently in applications: a student enrolls in many courses and a course has many students; a product carries many tags and a tag is attached to many products; a user has many roles and a role is granted to many users.
 
-Trong cơ sở dữ liệu quan hệ, quan hệ này thường được biểu diễn bằng **bảng liên kết (join table)** chứa ít nhất hai khóa ngoại. JPA hỗ trợ ánh xạ trực tiếp qua **@ManyToMany**. Cách ấy gọn nếu mỗi cặp chỉ diễn đạt một sự thật đơn giản: “có liên kết hay không”.
+In a relational database, this relationship is usually represented by a **join table** containing at least two foreign keys. JPA supports direct mapping via **@ManyToMany**. That approach is concise when each pair merely expresses a simple fact: "whether a link exists or not".
 
-Nhưng khi liên kết bắt đầu có **thời điểm hình thành, trạng thái, vai trò, người phê duyệt, thứ tự, số lượng, thời gian hiệu lực, quy tắc nghiệp vụ hay vòng đời riêng**, bảng nối không còn là chi tiết kỹ thuật thuần túy. Nó đang biểu diễn **một sự kiện/đối tượng nghiệp vụ có dữ liệu**, và nhiều trường hợp nên được nâng thành **entity riêng**, thường gọi là **association entity**, **link entity**, **join entity** hoặc **entity đại diện quan hệ**.
+However, once a link begins to carry a **creation timestamp, status, role, approver, ordering, quantity, validity period, business rules, or its own lifecycle**, the join table is no longer a pure technical detail. It represents **a business event/object with its own data**, and in many cases should be promoted into a **separate entity**, commonly called an **association entity**, **link entity**, or **join entity**.
 
-Ví dụ thay vì:
+For example, instead of:
 
 ~~~text
 Student  * ─── @ManyToMany ─── *  Course
 ~~~
 
-ta thiết kế:
+we design:
 
 ~~~text
 Student  1 ─── * Enrollment * ─── 1  Course
@@ -25,11 +25,11 @@ Student  1 ─── * Enrollment * ─── 1  Course
                  └── version
 ~~~
 
-Bài học này giúp xác định **thời điểm chuyển đổi**, thiết kế ánh xạ với **hai @ManyToOne**, lựa chọn khóa chính, xử lý ràng buộc và concurrency, thiết kế API domain, truy vấn, migration và kiểm thử. Trọng tâm không phải cứ thấy bảng nối là lập thêm class, mà là chọn mô hình phản ánh đúng **ý nghĩa nghiệp vụ và vòng đời dữ liệu**.
+This lesson helps determine **when to convert**, design mappings with **two @ManyToOne** associations, choose a primary key, handle constraints and concurrency, design domain APIs, write queries, plan migrations, and test. The focus is not on adding a class every time you see a join table, but on choosing a model that accurately reflects **business semantics and data lifecycles**.
 
-## 1. Bảng liên kết cơ bản và ánh xạ @ManyToMany
+## 1. Basic join table and @ManyToMany mapping
 
-Giả sử có hai bảng:
+Suppose there are two tables:
 
 ~~~sql
 CREATE TABLE students (
@@ -49,21 +49,21 @@ CREATE TABLE student_courses (
 );
 ~~~
 
-Đây là minh họa cú pháp PostgreSQL. Hai cột **student_id** và **course_id** vừa là khóa ngoại vừa tạo **khóa chính tổng hợp** trên bảng nối, nhờ đó một cặp sinh viên–khóa học không được ghi trùng.
+This illustrates PostgreSQL syntax. The two columns **student_id** and **course_id** act as both foreign keys and the **composite primary key** on the join table, preventing duplicate student–course pairs from being recorded.
 
-Dữ liệu có thể như sau:
+Data may look like this:
 
-| student_id | course_id | Ý nghĩa |
+| student_id | course_id | Meaning |
 |---:|---:|---|
-| 1 | 100 | Sinh viên 1 tham gia khóa 100 |
-| 1 | 101 | Sinh viên 1 tham gia khóa 101 |
-| 2 | 100 | Sinh viên 2 tham gia khóa 100 |
+| 1 | 100 | Student 1 joins course 100 |
+| 1 | 101 | Student 1 joins course 101 |
+| 2 | 100 | Student 2 joins course 100 |
 
-Bảng nối này không có cột mô tả bản thân việc đăng ký. Ứng dụng chỉ cần thêm hoặc bỏ liên kết.
+This join table has no columns describing the enrollment itself. The application only needs to add or remove links.
 
-### 1.1. Mapping trực tiếp
+### 1.1. Direct mapping
 
-Phía sở hữu bảng nối:
+Join-table owning side:
 
 ~~~java
 @Entity
@@ -104,7 +104,7 @@ public class Student {
 }
 ~~~
 
-Phía đối ứng:
+Inverse side:
 
 ~~~java
 @Entity
@@ -133,69 +133,69 @@ public class Course {
 }
 ~~~
 
-Các ví dụ dạng rút gọn giả định các import **jakarta.persistence.\***, **java.util.\*** và **java.util.Objects** phù hợp. Với Set chứa entity, cần thiết kế **equals/hashCode** nhất quán theo vòng đời và ID; dùng khóa sinh sau khi đưa entity vào HashSet mà hashCode thay đổi có thể gây lỗi **contains/remove**. Ví dụ chỉ minh họa cấu trúc many-to-many và helper, không phải lựa chọn equality áp dụng máy móc cho mọi domain.
+The condensed examples assume appropriate **jakarta.persistence.\***, **java.util.\***, and **java.util.Objects** imports. With Sets holding entities, **equals/hashCode** must be designed consistently with lifecycle and IDs; using a generated key whose hashCode changes after placing an entity in a HashSet can break **contains/remove**. The example only illustrates many-to-many structure and helpers, not a rigid equality template for every domain.
 
-**@JoinTable** xác định bảng nối; **joinColumns** mô tả cột FK phía Student đang khai báo; **inverseJoinColumns** mô tả cột FK phía Course. **Course.students** có **mappedBy = "courses"** nên không tạo bảng nối thứ hai.
+**@JoinTable** specifies the join table; **joinColumns** describes the FK column on the declaring Student side; **inverseJoinColumns** describes the FK column on the Course side. **Course.students** has **mappedBy = "courses"**, so no second join table is created.
 
-Khi có quan hệ mới, provider có thể ghi:
+When a new relationship is added, the provider can write:
 
 ~~~sql
 INSERT INTO student_courses (student_id, course_id)
 VALUES (1, 100);
 ~~~
 
-Khi hủy liên kết:
+When unlinking:
 
 ~~~sql
 DELETE FROM student_courses
 WHERE student_id = 1 AND course_id = 100;
 ~~~
 
-Không cần tạo hoặc xóa Student và Course khi chỉ thay đổi bản ghi bảng nối.
+Neither Student nor Course needs to be created or deleted when only updating join table records.
 
-### 1.2. Ưu điểm và giới hạn
+### 1.2. Pros and limitations
 
-Ưu điểm:
+Pros:
 
-- Model ngắn gọn khi quan hệ chỉ cần tính **có/không**.
-- Code dễ đọc với các thao tác **addCourse/removeCourse**.
-- JPA tự quản lý các hàng của bảng nối.
-- Không cần repository, ID hay entity lifecycle riêng cho từng liên kết.
-- Phù hợp các quan hệ như **Product–Tag**, **Article–Keyword** khi không có metadata và không cần xử lý từng link như một đối tượng nghiệp vụ.
+- Concise model when the relationship only needs **yes/no** presence.
+- Readable code with **addCourse/removeCourse** operations.
+- JPA manages join table rows automatically.
+- No separate repository, ID, or entity lifecycle needed per link.
+- Fits relationships like **Product–Tag** or **Article–Keyword** when there is no metadata and no need to treat each link as a business object.
 
-Giới hạn:
+Limitations:
 
-- Không có object JPA riêng để gán các field **registeredAt**, **status**, **approvalBy**, **validUntil** trên từng cặp.
-- Không có nơi tự nhiên để đặt **@Version**, validation và business method **withdraw/approve/renew** cho một liên kết cụ thể.
-- Khó truy vấn và phân trang **các liên kết cùng metadata** như “đăng ký còn hiệu lực, theo thời gian đăng ký mới nhất”.
-- Nếu quan hệ cần lịch sử, nhiều lần đăng ký, soft delete hoặc sự kiện thay đổi, Set thuần túy thường không phản ánh được mô hình.
-- Cascade của @ManyToMany dễ bị hiểu sai: **xóa link** khác hoàn toàn với **xóa Student/Course**.
+- No dedicated JPA object to store fields like **registeredAt**, **status**, **approvalBy**, or **validUntil** on each pair.
+- No natural place to put **@Version**, validation, or business methods like **withdraw/approve/renew** for a specific link.
+- Hard to query and paginate **links with metadata** such as "active enrollments ordered by latest enrollment time".
+- If the relationship requires history, multiple enrollments, soft deletes, or change events, a pure Set usually fails to capture the model.
+- Cascades on `@ManyToMany` are easy to misunderstand: **deleting a link** is completely different from **deleting Student/Course**.
 
-Tóm lại, **@ManyToMany phù hợp nhất khi bảng nối thực sự chỉ là một liên kết đơn giản**.
+In short, **@ManyToMany fits best when the join table is truly just a simple link**.
 
-## 2. Dấu hiệu bảng nối đã trở thành một khái niệm nghiệp vụ
+## 2. Signs that a join table has become a business concept
 
-Không có một quy tắc “thêm đúng bao nhiêu cột thì phải tạo entity”. Điều quan trọng là **ý nghĩa và hành vi của mối quan hệ**.
+There is no rule like "create an entity once you add N columns". What matters is **the meaning and behavior of the relationship**.
 
-| Dấu hiệu | Ví dụ | Vì sao nghiêng về association entity? |
+| Sign | Example | Why lean toward an association entity? |
 |---|---|---|
-| Có thuộc tính của chính liên kết | registeredAt, quantity, grade, unitPrice | Không thể đặt những thuộc tính ấy đúng nghĩa lên Student hay Course |
-| Có trạng thái và chuyển trạng thái | PENDING → APPROVED → EXPIRED | Link có lifecycle và quy tắc riêng |
-| Có người tạo/phê duyệt hoặc nguồn gốc | assignedBy, approvedBy, sourceSystem | Cần truy vấn và kiểm toán từng lần liên kết |
-| Có khoảng thời gian hiệu lực | validFrom, validTo | “Đã từng có” khác với “đang có hiệu lực” |
-| Có soft delete hoặc lưu lịch sử | withdrawnAt, cancelledAt | Xóa link vật lý làm mất thông tin |
-| Có định danh riêng | enrollmentId xuất hiện trong API | Link cần được tham chiếu, sửa và audit độc lập |
-| Có optimistic locking | @Version trên Enrollment | Hai giao dịch có thể tranh chấp cập nhật cùng liên kết |
-| Có validation/constraint riêng | amount > 0, thời gian hợp lệ | Quy tắc thuộc về relationship |
-| Có tần suất query/filter trực tiếp | Đăng ký trong tháng, theo status | Repository của link rõ ràng hơn duyệt collection |
-| Có quan hệ tiếp tới entity khác | Enrollment → Payment | Link là điểm trung tâm của các association khác |
-| Phải có nhiều bản ghi cho cùng cặp | Nhiều lần học lại, phiên bản phân quyền | Một cặp ID duy nhất không còn biểu diễn hết lịch sử |
+| Has attributes belonging to the link itself | registeredAt, quantity, grade, unitPrice | Cannot properly place those attributes on Student or Course |
+| Has status and state transitions | PENDING → APPROVED → EXPIRED | The link has its own lifecycle and rules |
+| Has creator/approver or origin | assignedBy, approvedBy, sourceSystem | Need to query and audit each linking event |
+| Has validity periods | validFrom, validTo | "Previously existed" differs from "currently active" |
+| Has soft deletes or history | withdrawnAt, cancelledAt | Physically deleting links loses information |
+| Has its own identifier | enrollmentId appears in APIs | Links must be referenced, updated, and audited independently |
+| Requires optimistic locking | @Version on Enrollment | Two transactions can contend updating the same link |
+| Has dedicated validation/constraints | amount > 0, valid time range | Rules belong to the relationship |
+| Queried/filtered directly and often | Enrollments this month, by status | A link repository is clearer than iterating collections |
+| Connects onward to other entities | Enrollment → Payment | The link is a central hub for other associations |
+| Multiple records required for the same pair | Retakes, permission assignment versions | A single unique ID pair can no longer represent full history |
 
-**Câu hỏi cốt lõi:** nếu bỏ Student và Course ra khỏi câu chuyện, liệu có thể nói một câu có ý nghĩa nghiệp vụ về **Enrollment** không? Ví dụ “đăng ký số 456 được phê duyệt lúc 09:00, sau đó rút vào ngày 10” cho thấy Enrollment là một đối tượng cần quản lý, không chỉ một dấu tick giữa hai collection.
+**Core question:** if you take Student and Course out of the sentence, can you state something meaningful in the domain about **Enrollment**? For example, "enrollment #456 was approved at 09:00, then withdrawn on the 10th" shows Enrollment is a managed object, not just a checkmark between two collections.
 
-### 2.1. Thuộc tính thuộc về mối quan hệ, không thuộc hai đầu
+### 2.1. Attributes belong to the relationship, not either endpoint
 
-Giả sử Course có thuộc tính **title**, Student có **fullName**. Nhưng **grade** là điểm của **Student A trong Course X**:
+Suppose Course has **title** and Student has **fullName**. Yet **grade** is the score of **Student A in Course X**:
 
 ~~~text
 Student A ── Course X: grade = 8.5
@@ -203,37 +203,37 @@ Student A ── Course Y: grade = 9.0
 Student B ── Course X: grade = 7.0
 ~~~
 
-Đặt **grade** lên Student là sai vì một sinh viên có nhiều điểm; đặt lên Course cũng sai vì một khóa có nhiều sinh viên. Thuộc tính phải nằm ở **Enrollment**, tức bản ghi cho từng cặp.
+Putting **grade** on Student is wrong because one student has many grades; putting it on Course is also wrong because one course has many students. The attribute belongs on **Enrollment**, the per-pair record.
 
-Tương tự:
+Similarly:
 
-- **OrderItem.quantity** mô tả số lượng của một sản phẩm trong một đơn hàng.
-- **ProjectMembership.role** mô tả vai trò của người dùng trong một dự án.
-- **UserRoleAssignment.grantedBy** mô tả ai cấp vai trò cho một người dùng.
-- **SubscriptionPlanChange.effectiveAt** mô tả thời điểm một quan hệ đăng ký gói có hiệu lực.
+- **OrderItem.quantity** describes the quantity of a product in an order.
+- **ProjectMembership.role** describes a user's role in a project.
+- **UserRoleAssignment.grantedBy** describes who granted a role to a user.
+- **SubscriptionPlanChange.effectiveAt** describes when a plan subscription relationship takes effect.
 
-### 2.2. Không nhất thiết phải có cột phụ mới nên tạo entity
+### 2.2. Extra columns are not strictly required to justify an entity
 
-Đôi khi bảng nối chỉ chứa hai FK, nhưng domain đã đối xử với liên kết như một resource có lifecycle, event, approval hoặc quyền truy cập riêng. Ví dụ API trả **membershipId** để người quản lý duyệt một yêu cầu tham gia. Trong trường hợp đó, dùng entity riêng từ sớm có thể hợp lý dù hiện tại chưa có nhiều cột nghiệp vụ.
+Sometimes a join table only contains two FKs, yet the domain treats the link as a resource with its own lifecycle, events, approvals, or access control. For example, an API returns **membershipId** so managers can approve a join request. In that case, using a separate entity early can make sense even before adding many business columns.
 
-Ngược lại, chỉ có cột **created_at** để phục vụ một công việc thống kê đơn giản chưa đủ kết luận bắt buộc đổi mọi @ManyToMany. Hãy cân nhắc nhu cầu thao tác, kiểm thử, query, transaction và độ phức tạp tổng thể. Tuy nhiên khi metadata phải **được JPA đọc/ghi như một phần nghiệp vụ**, association entity thường là cách rõ ràng và bền vững nhất.
+Conversely, merely having a **created_at** column for a simple reporting job is not enough reason to blindly rewrite every `@ManyToMany`. Weigh operation needs, testing, queries, transactions, and overall complexity. However, once metadata must **be read/written by JPA as part of business logic**, an association entity is usually the clearest and most sustainable approach.
 
-### 2.3. Khi không nên chuyển
+### 2.3. When not to convert
 
-Giữ **@ManyToMany** nếu các điều kiện sau đều đúng:
+Keep **@ManyToMany** if all of the following hold:
 
-1. Liên kết chỉ có nghĩa **A gắn với B hay không**.
-2. Không cần lưu thời điểm, trạng thái, người tạo, metadata theo từng link.
-3. Không có lifecycle, domain event hay ID riêng cho từng liên kết.
-4. Không cần query/link repository phức tạp.
-5. Xóa link thực sự có nghĩa là bỏ liên kết, không có yêu cầu lịch sử.
-6. Kích thước collection và fetch plan vẫn được kiểm soát.
+1. The link simply means **whether A is attached to B**.
+2. No per-link timestamps, statuses, creators, or metadata need to be stored.
+3. No per-link lifecycle, domain events, or dedicated ID exist.
+4. No complex link queries/repositories are needed.
+5. Deleting a link genuinely means removing the association, with no history requirement.
+6. Collection sizes and fetch plans remain well controlled.
 
-Ví dụ đơn giản: một bài viết được gắn các nhãn; người dùng chỉ thêm/bỏ nhãn và không cần thông tin ai gắn nhãn lúc nào. Entity liên kết riêng ở đây có thể chỉ làm tăng số class và logic không cần thiết.
+Simple example: an article is tagged with labels; users just add/remove labels and nobody tracks who tagged what or when. A separate link entity here might only add unnecessary classes and logic.
 
-## 3. Sự thay đổi quan trọng: @ManyToMany thành hai @ManyToOne
+## 3. The key transformation: `@ManyToMany` into two `@ManyToOne`s
 
-Mô hình mới:
+New model:
 
 ~~~mermaid
 erDiagram
@@ -258,7 +258,7 @@ erDiagram
     }
 ~~~
 
-Ở JPA:
+In JPA:
 
 ~~~text
 Student                 Enrollment                      Course
@@ -269,28 +269,28 @@ enrollments --------->  student: @ManyToOne             enrollments
                         status, registeredAt, ...
 ~~~
 
-Thay vì một association **@ManyToMany**, giờ ta có:
+Instead of one **@ManyToMany** association, we now have:
 
-- **Enrollment.student**: **@ManyToOne**, sở hữu khóa ngoại **student_id**.
-- **Enrollment.course**: **@ManyToOne**, sở hữu khóa ngoại **course_id**.
-- **Student.enrollments**: **@OneToMany(mappedBy = "student")**, nếu cần duyệt ngược.
-- **Course.enrollments**: **@OneToMany(mappedBy = "course")**, nếu cần duyệt ngược.
+- **Enrollment.student**: **@ManyToOne**, owning the **student_id** foreign key.
+- **Enrollment.course**: **@ManyToOne**, owning the **course_id** foreign key.
+- **Student.enrollments**: **@OneToMany(mappedBy = "student")**, if reverse traversal is needed.
+- **Course.enrollments**: **@OneToMany(mappedBy = "course")**, if reverse traversal is needed.
 
-**Enrollment là entity**, có ID, trạng thái managed/detached, có thể được persist, query, update, remove và version theo các quy tắc JPA. Hai collection ngược là **tùy chọn**, không phải điều kiện bắt buộc để lưu Enrollment.
+**Enrollment is an entity**, with an ID and managed/detached state, and can be persisted, queried, updated, removed, and versioned under JPA rules. Both reverse collections are **optional**, not prerequisites for saving Enrollment.
 
-Một điểm đáng chú ý: bảng vật lý vẫn có thể là bảng **student_courses** hiện có. Việc chuyển mô hình object không bắt buộc đổi tên bảng; điều thay đổi là **bảng nối được ánh xạ như entity**, có metadata riêng và các quan hệ nhiều–một rõ ràng.
+One noteworthy point: the physical table can still be the existing **student_courses** table. Shifting the object model does not force renaming the table; what changes is that **the join table is mapped as an entity**, with its own metadata and explicit many-to-one relationships.
 
-## 4. Thiết kế schema cho Enrollment
+## 4. Schema design for Enrollment
 
-Giả sử nghiệp vụ quy định:
+Suppose business rules dictate:
 
-- Một sinh viên có tối đa **một bản ghi Enrollment cho một Course**.
-- Đăng ký có trạng thái **ACTIVE** hoặc **WITHDRAWN**.
-- Khi rút, hệ thống **giữ bản ghi** để tra cứu lịch sử; không xóa vật lý.
-- Mỗi Enrollment lưu ngày đăng ký, ngày rút và version để phát hiện cập nhật cạnh tranh.
-- Một sinh viên đã rút có thể được kích hoạt lại theo quy trình riêng; không tạo hàng thứ hai cho cùng cặp.
+- A student has at most **one Enrollment record for a given Course**.
+- Enrollments have status **ACTIVE** or **WITHDRAWN**.
+- When withdrawing, the system **retains the record** for historical lookup; no physical delete.
+- Each Enrollment stores registration timestamp, withdrawal timestamp, and version to detect concurrent updates.
+- A withdrawn student can be reactivated via a dedicated workflow; no second row is created for the same pair.
 
-Schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE enrollments (
@@ -331,26 +331,26 @@ CREATE INDEX idx_enrollments_student_registered
     ON enrollments(student_id, registered_at);
 ~~~
 
-**PRIMARY KEY(id)** định danh mỗi bản ghi link. **UNIQUE(student_id, course_id)** bảo vệ bất biến “một cặp chỉ có một Enrollment”. Chúng là **hai ràng buộc khác nhau**:
+**PRIMARY KEY(id)** identifies each link record. **UNIQUE(student_id, course_id)** enforces the invariant "one pair has at most one Enrollment". They are **two distinct constraints**:
 
-- ID thuận tiện cho URL, API, audit và các bảng tham chiếu Enrollment.
-- Unique pair ngăn hai request đồng thời tạo hai Enrollment cho cùng Student và Course.
+- ID is convenient for URLs, APIs, audits, and tables referencing Enrollment.
+- The pair unique constraint prevents two concurrent requests from creating two Enrollments for the same Student and Course.
 
-**Foreign key** bảo vệ tham chiếu; **CHECK** bảo vệ trạng thái và sự phù hợp của withdrawnAt. Nếu hệ thống hiện đã có bảng **student_courses** với PK tổng hợp, có thể dùng composite ID thay vì thêm id; phần khóa chính sẽ so sánh hai lựa chọn.
+**Foreign keys** protect referential integrity; **CHECK** constraints enforce valid statuses and consistency with `withdrawnAt`. If the existing system already has a **student_courses** table with a composite PK, a composite ID can be used instead of adding `id`; the primary key section compares both options.
 
-### 4.1. Lưu ý khi chọn trạng thái và thời gian
+### 4.1. Notes on choosing status and timestamps
 
-Ví dụ sử dụng ứng dụng làm nguồn đặt **registeredAt** và **withdrawnAt**. Vì vậy JPA cho phép INSERT các cột đó; thời gian được tạo trong service từ một **Clock** hoặc nguồn đồng hồ rõ ràng.
+The example uses the application as the source setting **registeredAt** and **withdrawnAt**. Hence JPA allows INSERTing those columns; timestamps are created in the service from an explicit **Clock** or time source.
 
-Nếu muốn database tự đặt timestamp bằng DEFAULT hoặc trigger, mapping JPA và cách lấy lại DB-generated value cần được thiết kế khác. Không chỉ đặt **insertable=false** khi DB chưa có DEFAULT, vì INSERT có thể vi phạm NOT NULL.
+If you want the database to set timestamps via DEFAULT or triggers, the JPA mapping and retrieval of DB-generated values must be designed differently. Do not simply set **insertable=false** when the DB lacks a DEFAULT, because INSERT will violate NOT NULL.
 
-Không cần mọi quan hệ đều có **withdrawn_at**. Nếu nghiệp vụ xóa liên kết vật lý, có thể bỏ status và timestamp; tuy nhiên khi đã quyết định lưu lịch sử, thao tác **withdraw** nên đổi trạng thái, không xóa row.
+Not every relationship needs **withdrawn_at**. If the business physically deletes links, status and withdrawal timestamps can be omitted; however, once history retention is chosen, **withdraw** should change status rather than delete the row.
 
-## 5. Ví dụ JPA hoàn chỉnh với khóa chính surrogate
+## 5. Complete JPA example with surrogate primary key
 
-Trong ví dụ này dùng **Jakarta Persistence**, package **jakarta.persistence** và Java hỗ trợ **Instant**. Một Enrollment gồm hai @ManyToOne và dữ liệu riêng; mã dưới đây sử dụng quan hệ hai chiều để minh họa cách quản lý collections nhất quán.
+This example uses **Jakarta Persistence**, package **jakarta.persistence**, and Java supporting **Instant**. An Enrollment consists of two `@ManyToOne` associations and its own data; the code below uses bidirectional relationships to illustrate keeping collections consistent.
 
-### 5.1. Entity Student
+### 5.1. `Student` entity
 
 ~~~java
 package com.example.school;
@@ -377,7 +377,7 @@ public class Student {
 
     public Student(String fullName) {
         if (fullName == null || fullName.isBlank()) {
-            throw new IllegalArgumentException("Tên sinh viên không được trống");
+            throw new IllegalArgumentException("Student name must not be blank");
         }
         this.fullName = fullName;
     }
@@ -389,7 +389,7 @@ public class Student {
         return Collections.unmodifiableList(enrollments);
     }
 
-    // Phương thức package-private, chỉ dùng để đồng bộ graph.
+    // Package-private method, used only for graph synchronization.
     void attachEnrollment(Enrollment enrollment) {
         for (Enrollment current : enrollments) {
             if (current == enrollment) {
@@ -401,9 +401,9 @@ public class Student {
 }
 ~~~
 
-**Student.enrollments** là inverse side, nên không tự quyết định cột **student_id**. Ví dụ không bật cascade remove hoặc orphanRemoval ở đây vì Enrollment có trạng thái lịch sử riêng; xóa Student hoặc xóa một phần tử khỏi List không được mặc nhiên xóa lịch sử đăng ký.
+**Student.enrollments** is the inverse side, so it does not control the **student_id** column. The example does not enable cascade remove or orphanRemoval here because Enrollment carries its own historical state; deleting a Student or removing an element from the List must not implicitly erase enrollment history.
 
-### 5.2. Entity Course
+### 5.2. `Course` entity
 
 ~~~java
 package com.example.school;
@@ -430,7 +430,7 @@ public class Course {
 
     public Course(String title) {
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Tên khóa học không được trống");
+            throw new IllegalArgumentException("Course title must not be blank");
         }
         this.title = title;
     }
@@ -453,9 +453,9 @@ public class Course {
 }
 ~~~
 
-Nếu số Enrollment cho một Course có thể rất lớn, có thể **không khai báo Course.enrollments** và thay bằng repository query theo courseId. Quan hệ hai chiều là lựa chọn thiết kế truy cập object graph, không bắt buộc khi dùng association entity.
+If the number of Enrollments for a Course can be very large, you can **omit `Course.enrollments`** and replace it with repository queries by `courseId`. Bidirectional relationships are an object-graph access design choice, not mandatory when using an association entity.
 
-### 5.3. Enum trạng thái
+### 5.3. Status enum
 
 ~~~java
 package com.example.school;
@@ -466,9 +466,9 @@ public enum EnrollmentStatus {
 }
 ~~~
 
-Cần quy định trạng thái mới và migration CHECK tương ứng khi mở rộng sang **PENDING**, **APPROVED**, **COMPLETED** hoặc các trạng thái khác. Không thêm trạng thái ở Java mà quên cập nhật constraint DB và logic chuyển trạng thái.
+Define new statuses and corresponding CHECK migrations when expanding to **PENDING**, **APPROVED**, **COMPLETED**, or other states. Do not add a status in Java while forgetting to update the DB constraint and transition logic.
 
-### 5.4. Enrollment là entity thực thụ
+### 5.4. `Enrollment` as a full-fledged entity
 
 ~~~java
 package com.example.school;
@@ -525,7 +525,7 @@ public class Enrollment {
             Student student, Course course, Instant now) {
         Enrollment enrollment = new Enrollment(student, course, now);
 
-        // Giữ hai collection đối ứng nhất quán trong cùng object graph.
+        // Keep both inverse collections consistent in the same object graph.
         student.attachEnrollment(enrollment);
         course.attachEnrollment(enrollment);
 
@@ -535,11 +535,11 @@ public class Enrollment {
     public void withdraw(Instant now) {
         Objects.requireNonNull(now, "now");
         if (status != EnrollmentStatus.ACTIVE) {
-            throw new IllegalStateException("Chỉ đăng ký ACTIVE mới được rút");
+            throw new IllegalStateException("Only ACTIVE enrollments can be withdrawn");
         }
         if (now.isBefore(registeredAt)) {
             throw new IllegalArgumentException(
-                "Thời điểm rút không thể trước thời điểm đăng ký");
+                "Withdrawal time cannot precede registration time");
         }
         this.status = EnrollmentStatus.WITHDRAWN;
         this.withdrawnAt = now;
@@ -555,19 +555,19 @@ public class Enrollment {
 }
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-- **Enrollment** có **@Id**, nên có thể gọi **em.find(Enrollment.class, enrollmentId)** hoặc tạo repository riêng.
-- **Enrollment.student** và **Enrollment.course** đều là **owning sides** của hai FK; hai collection phía Student/Course chỉ là inverse sides.
-- **updatable=false** trên join columns biểu diễn rằng **không chuyển Enrollment hiện có sang Student/Course khác bằng mapping này**. Nó không thay thế policy hoặc trigger ở DB, cũng không ngăn mọi native SQL.
-- **status, registeredAt, withdrawnAt** là thông tin thuộc đúng **bản ghi Enrollment**, không phải hai entity đầu mút.
-- **@Version** giúp phát hiện hai transaction tranh chấp cập nhật trạng thái cùng một Enrollment.
-- **UniqueConstraint** trong @Table là mapping metadata có thể hỗ trợ schema generation; migration phải bảo đảm **UNIQUE thật** tồn tại trong DB sản xuất.
-- Static factory **register** điều phối object graph, nhưng **không persist**, **không commit**, và **không tự kiểm tra duplicate trong database**.
-- Không expose setter công khai cho Student/Course từ Enrollment; nếu muốn “chuyển khóa”, nghiệp vụ thường nên hủy đăng ký cũ và đăng ký khóa mới thay vì sửa liên kết đã có lịch sử.
-- Nếu sau này cần **đăng ký lại** cùng một cặp, phải định nghĩa rõ chuyện **reactivate** bản ghi cũ hay tạo **attempt/version** mới; đây là thay đổi nghiệp vụ đi kèm thay đổi unique constraint, không chỉ sửa method.
+- **Enrollment** has **@Id**, so you can call **em.find(Enrollment.class, enrollmentId)** or create a dedicated repository.
+- **Enrollment.student** and **Enrollment.course** are both **owning sides** of the two FKs; the two collections on Student/Course are only inverse sides.
+- **updatable=false** on join columns expresses that **an existing Enrollment is not moved to another Student/Course via this mapping**. It does not replace DB policies or triggers, nor does it block native SQL.
+- **status, registeredAt, withdrawnAt** belong properly to the **Enrollment record**, not either endpoint entity.
+- **@Version** helps detect two transactions contending to update the status of the same Enrollment.
+- **UniqueConstraint** in `@Table` is mapping metadata that can assist schema generation; migrations must ensure a **real UNIQUE constraint** exists in the production DB.
+- The static factory **register** coordinates the object graph, yet **does not persist**, **does not commit**, and **does not check database duplicates on its own**.
+- Do not expose public setters for Student/Course on Enrollment; to "switch courses", the business should normally withdraw the old enrollment and create a new enrollment rather than mutating a link that already has history.
+- If **re-enrolling** the same pair is needed later, define clearly whether to **reactivate** the old record or create a new **attempt/version**; that is a business change accompanied by a unique-constraint change, not merely editing a method.
 
-### 5.5. Sử dụng EntityManager trong một transaction
+### 5.5. Using EntityManager inside a transaction
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
@@ -580,7 +580,7 @@ try {
 
     if (student == null || course == null) {
         throw new IllegalArgumentException(
-            "Sinh viên hoặc khóa học không tồn tại");
+            "Student or course does not exist");
     }
 
     Enrollment enrollment = Enrollment.register(
@@ -596,11 +596,11 @@ try {
 }
 ~~~
 
-Đây là ví dụ cho **EntityManager resource-local**. Với Spring hoặc JTA, transaction được điều phối bằng transaction manager; không gọi **getTransaction()** trên EntityManager được container quản lý theo JTA.
+This example is for a **resource-local EntityManager**. With Spring or JTA, transactions are coordinated by the transaction manager; do not call **getTransaction()** on a container-managed JTA EntityManager.
 
-**Không cần cascade từ Enrollment sang Student/Course**: cả hai entity đầu mút đã tồn tại, được load vào cùng persistence context. Việc persist Enrollment tạo hàng ở bảng **enrollments**, còn Student và Course không bị INSERT lại.
+**No cascade is needed from Enrollment to Student/Course**: both endpoint entities already exist and were loaded into the same persistence context. Persisting Enrollment creates a row in **enrollments**, while Student and Course are not re-INSERTed.
 
-SQL có thể có dạng:
+SQL may look like:
 
 ~~~sql
 INSERT INTO enrollments (
@@ -610,7 +610,7 @@ INSERT INTO enrollments (
 );
 ~~~
 
-Câu SQL chỉ minh họa: chi tiết version, cột và thời điểm INSERT tùy provider/chiến lược ID. Khi đổi trạng thái trên Enrollment managed rồi flush, có thể có:
+The SQL statement is illustrative: version details, columns, and INSERT timing vary by provider/ID strategy. When changing status on a managed Enrollment and flushing, you may see:
 
 ~~~sql
 UPDATE enrollments
@@ -621,41 +621,41 @@ WHERE id = ?
   AND version = ?;
 ~~~
 
-Đây là ví dụ của dirty checking và optimistic locking trên **entity liên kết**, thay vì thao tác add/remove trên Set<Course>.
+This demonstrates dirty checking and optimistic locking on the **association entity**, rather than add/remove operations on `Set<Course>`.
 
-## 6. Vòng đời: tạo, thay đổi trạng thái, xóa và tái đăng ký
+## 6. Lifecycle: creation, state transitions, deletion, and re-enrollment
 
-Khi một join table trở thành entity, câu hỏi không còn đơn giản là “có link hay không?” mà là “**link đang ở trạng thái nào?**”.
+Once a join table becomes an entity, the question is no longer simply "is there a link?" but "**what state is the link in?**".
 
-Một luồng đăng ký:
+An enrollment flow:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> ACTIVE: register
     ACTIVE --> WITHDRAWN: withdraw
-    WITHDRAWN --> [*]: lưu lịch sử
+    WITHDRAWN --> [*]: keep history
 ~~~
 
-Trong ví dụ, **WITHDRAWN không có nghĩa DELETE**. Hàng Enrollment vẫn tồn tại, nên có thể tra cứu đăng ký đã rút. Điều này đặc biệt hữu ích cho các miền liên quan đến học phí, quyền truy cập, báo cáo hoặc tuân thủ.
+In the example, **WITHDRAWN does not mean DELETE**. The Enrollment row stays intact so withdrawn enrollments can be queried. This is especially useful in domains involving tuition, access rights, reporting, or compliance.
 
-### 6.1. Tại sao không xóa liên kết khi cần lịch sử?
+### 6.1. Why not delete links when history is needed?
 
-Với @ManyToMany thuần:
+With pure `@ManyToMany`:
 
 ~~~java
 student.getCourses().remove(course);
 ~~~
 
-thường diễn đạt **DELETE hàng join table**. Nếu bảng nối không có thông tin phụ, điều này phù hợp.
+normally expresses **DELETE the join table row**. If the join table holds no extra information, that fits.
 
-Nhưng khi Enrollment lưu **registeredAt**, **withdrawnAt** và **status**, xóa row có thể làm mất bằng chứng đăng ký từng tồn tại. Vì thế thay bằng:
+However, when Enrollment stores **registeredAt**, **withdrawnAt**, and **status**, deleting the row destroys evidence that the enrollment ever existed. Therefore replace it with:
 
 ~~~java
 Enrollment enrollment = em.find(Enrollment.class, enrollmentId);
 enrollment.withdraw(Instant.now());
 ~~~
 
-Có thể xuất hiện nhiều trạng thái hơn tùy nghiệp vụ:
+More statuses may appear depending on the business:
 
 ~~~text
 REQUESTED → APPROVED → ACTIVE → COMPLETED
@@ -663,57 +663,57 @@ REQUESTED → APPROVED → ACTIVE → COMPLETED
     └→ REJECTED └→ CANCELLED └→ WITHDRAWN
 ~~~
 
-Mỗi bước nên có **method nghiệp vụ**, quyền thực hiện và quy tắc chuyển trạng thái rõ ràng, thay vì setter status tự do.
+Each step should have explicit **business methods**, authorization, and state transition rules, rather than an unrestricted status setter.
 
-### 6.2. Có nên dùng orphanRemoval?
+### 6.2. Should `orphanRemoval` be used?
 
-Với **Student.enrollments**:
+On **Student.enrollments**:
 
 ~~~java
 @OneToMany(mappedBy = "student", orphanRemoval = true)
 private List<Enrollment> enrollments;
 ~~~
 
-Nếu xóa một Enrollment khỏi collection, provider có thể xóa entity con theo semantics orphanRemoval. Điều này **không phù hợp** với thiết kế phải giữ lịch sử rút đăng ký.
+If an Enrollment is removed from the collection, the provider can delete the child entity under orphanRemoval semantics. This is **unsuitable** for a design that must preserve withdrawal history.
 
-Nếu Enrollment thật sự là thành phần chỉ tồn tại khi liên kết còn hiệu lực, không có lịch sử và phải xóa vật lý khi bỏ link, **orphanRemoval=true** có thể hợp lý. Cần chọn dựa vào **vòng đời nghiệp vụ**, không chọn chỉ vì muốn đỡ gọi repository.delete.
+If Enrollment truly is a component that exists only while the link is active, has no history, and must be physically deleted when unlinked, **orphanRemoval=true** may make sense. Choose based on **business lifecycle**, not just to save a `repository.delete` call.
 
-### 6.3. Cascade REMOVE nguy hiểm ở quan hệ đầu mút độc lập
+### 6.3. Cascade REMOVE is dangerous on independent-endpoint relationships
 
-Không đặt một cách máy móc:
+Do not mechanically place:
 
 ~~~java
 @ManyToOne(cascade = CascadeType.REMOVE)
 private Course course;
 ~~~
 
-trên Enrollment. Nếu xóa Enrollment, việc cascade REMOVE sang Course có thể xóa một khóa học mà nhiều Enrollment khác cũng tham chiếu.
+on Enrollment. If Enrollment is deleted, cascading REMOVE to Course could delete a course referenced by many other Enrollments.
 
-Ngược lại, cũng cần thận trọng với:
+Conversely, also be careful with:
 
 ~~~java
 @OneToMany(mappedBy = "student", cascade = CascadeType.ALL)
 private List<Enrollment> enrollments;
 ~~~
 
-**CascadeType.ALL bao gồm REMOVE**: xóa Student có thể lan xóa tất cả Enrollment. Nếu Enrollment phải được giữ vì lịch sử, luật hoặc audit, không thể sử dụng cấu hình này một cách vô điều kiện; cần chiến lược đóng tài khoản, ẩn dữ liệu, lưu lịch sử hoặc retention policy riêng.
+**CascadeType.ALL includes REMOVE**: deleting a Student could cascade-delete all Enrollments. If Enrollments must be preserved for history, legal, or audit reasons, this configuration cannot be used unconditionally; you need a dedicated account-closing, anonymization, archiving, or retention policy.
 
-### 6.4. Tham chiếu entity cũ sau khi xóa
+### 6.4. Stale entity references after deletion
 
-Entity liên kết đã **removed** không nên được giữ trong collection và tiếp tục dùng như thể managed bình thường. Nếu thật sự DELETE một Enrollment, code cần chủ động đồng bộ hai collection ngược trong bộ nhớ hoặc reload/clear context theo thiết kế. Với ví dụ **withdraw** chỉ đổi trạng thái, Enrollment vẫn tồn tại trong các collection, nên không có lý do tự động xóa khỏi Student.enrollments hay Course.enrollments.
+A **removed** link entity must not be kept in collections and reused as if still managed. If an Enrollment is genuinely DELETED, code must actively synchronize both inverse collections in memory or reload/clear the context per design. In the **withdraw** example that only changes status, the Enrollment still exists in the collections, so there is no reason to automatically remove it from `Student.enrollments` or `Course.enrollments`.
 
-## 7. Khóa chính nào cho entity liên kết?
+## 7. Which primary key for an association entity?
 
-Hai lựa chọn thông dụng:
+Two common options:
 
-1. **Surrogate key**: một cột **id** riêng của Enrollment, cùng **UNIQUE(student_id, course_id)** khi nghiệp vụ yêu cầu.
-2. **Composite key**: **(student_id, course_id)** là khóa chính, ánh xạ bằng **@EmbeddedId + @MapsId**.
+1. **Surrogate key**: a dedicated **id** column on Enrollment, plus **UNIQUE(student_id, course_id)** when business rules require it.
+2. **Composite key**: **(student_id, course_id)** as the primary key, mapped with **@EmbeddedId + @MapsId**.
 
-Không có lựa chọn luôn tốt nhất; chúng phù hợp các ngữ cảnh khác nhau.
+Neither option is always best; they fit different contexts.
 
-### 7.1. Surrogate ID: đơn giản khi link có vòng đời và reference riêng
+### 7.1. Surrogate ID: simple when links have their own lifecycle and references
 
-Ví dụ đã sử dụng:
+Example used earlier:
 
 ~~~java
 @Id
@@ -729,18 +729,18 @@ private Student student;
 private Course course;
 ~~~
 
-Ưu điểm:
+Pros:
 
-- URL và API có thể dùng **/enrollments/{id}**.
-- Dễ tham chiếu một enrollment từ **Payment**, **Certificate**, **AuditEvent** hoặc bảng khác.
-- Có thể thêm version, status, lịch sử và các thuộc tính mới mà identity không phụ thuộc trực tiếp hai FK.
-- Dễ mở rộng tới nhiều lần đăng ký với cùng cặp nếu domain bổ sung **attemptNo** hoặc thay đổi unique constraint.
+- URLs and APIs can use **/enrollments/{id}**.
+- Easy to reference an enrollment from **Payment**, **Certificate**, **AuditEvent**, or other tables.
+- Easy to add version, status, history, and new attributes without identity depending directly on the two FKs.
+- Easy to extend to multiple enrollments per pair if the domain adds **attemptNo** or changes unique constraints.
 
-Tuy nhiên **có id riêng không làm cặp FK tự duy nhất**. Cần UNIQUE thật trong DB nếu một Student chỉ được có một Enrollment với cùng Course.
+However, **having a separate id does not make the FK pair unique automatically**. A real UNIQUE constraint in the DB is needed if a Student may have only one Enrollment per Course.
 
-### 7.2. Composite ID: cặp FK chính là định danh
+### 7.2. Composite ID: the FK pair itself is the identifier
 
-Nếu mỗi cặp Student–Course chỉ được xuất hiện một lần và không cần enrollment ID riêng, có thể dùng **EnrollmentId**:
+If each Student–Course pair can appear at most once and no separate enrollment ID is needed, **EnrollmentId** can be used:
 
 ~~~java
 package com.example.school;
@@ -783,7 +783,7 @@ public class EnrollmentId implements Serializable {
 }
 ~~~
 
-Một **entity thay thế** dùng composite ID:
+An **alternative entity** using composite ID:
 
 ~~~java
 @Entity
@@ -811,7 +811,7 @@ public class EnrollmentWithCompositeKey {
     public EnrollmentWithCompositeKey(Student student, Course course) {
         if (student.getId() == null || course.getId() == null) {
             throw new IllegalArgumentException(
-                "Các entity đầu mút phải có ID để tạo composite key");
+                "Endpoint entities must have IDs to build the composite key");
         }
         this.student = student;
         this.course = course;
@@ -823,7 +823,7 @@ public class EnrollmentWithCompositeKey {
 }
 ~~~
 
-Đây là **phương án thay thế độc lập**, không phải thêm class này đồng thời vào persistence unit đang mapping cùng bảng **enrollments** bằng entity surrogate và kỳ vọng dùng lẫn hai mô hình trong một ví dụ. Nếu dùng composite schema, bảng có thể khai báo:
+This is an **independent alternative**, not a class to add concurrently to a persistence unit already mapping the same **enrollments** table with a surrogate entity while expecting to mix both models in one example. If using a composite schema, the table can be declared as:
 
 ~~~sql
 CREATE TABLE enrollments (
@@ -834,30 +834,30 @@ CREATE TABLE enrollments (
 );
 ~~~
 
-**@MapsId("studentId")** nối association Student với thành phần **studentId** của @EmbeddedId; **@MapsId("courseId")** làm điều tương tự cho Course. Đây là cách biểu diễn derived identity chuẩn JPA, không cần tạo hai mapping scalar FK cạnh tranh ghi cột và sửa lỗi bằng **insertable=false/updatable=false** tùy tiện.
+**@MapsId("studentId")** connects the Student association with the **studentId** component of `@EmbeddedId`; **@MapsId("courseId")** does the same for Course. This is the standard JPA way to express derived identity, avoiding creating two competing scalar FK mappings and patching conflicts with arbitrary **insertable=false/updatable=false**.
 
-Lưu ý cách tạo ID trong ví dụ yêu cầu Student và Course đã có ID, chẳng hạn đã được persisted. Trong các mô hình tạo nhiều object mới cùng lúc, thứ tự persist và chiến lược ID phải được thiết kế tương ứng.
+Note that the ID creation in the example requires Student and Course to already have IDs, e.g., already persisted. In models creating multiple new objects simultaneously, persist ordering and ID strategies must be designed accordingly.
 
-### 7.3. So sánh thực dụng
+### 7.3. Pragmatic comparison
 
-| Tiêu chí | Surrogate ID + unique pair | Composite ID bằng hai FK |
+| Criterion | Surrogate ID + pair unique | Composite ID from two FKs |
 |---|---|---|
-| Identity của link | Một cột id riêng | Chính cặp student_id/course_id |
-| API/repository | findById(Long) đơn giản | findById(EnrollmentId) |
-| Bảo vệ trùng cặp | Cần thêm UNIQUE | PRIMARY KEY cặp đã bảo vệ |
-| FK từ bảng khác trỏ đến link | Thường đơn giản bằng enrollment_id | Phải mang hai cột FK hoặc phương án riêng |
-| Đổi một đầu liên kết | Nên là thao tác nghiệp vụ rõ; ID kỹ thuật vẫn giữ | Đổi FK đồng nghĩa đổi identity, không phù hợp update tại chỗ |
-| Nhiều lần cho cùng cặp | Có thể mở rộng mô hình với attemptNo | Cần mở rộng composite key |
-| Độ phức tạp equals/hashCode | Vẫn phải có chiến lược entity equality nếu dùng Set | Embeddable ID cần equals/hashCode theo cặp |
-| Phù hợp | Link có lifecycle và identity rõ ràng | Link duy nhất theo hai FK, không cần ID riêng |
+| Link identity | A dedicated `id` column | The `student_id`/`course_id` pair itself |
+| API/repository | Simple `findById(Long)` | `findById(EnrollmentId)` |
+| Duplicate-pair protection | Requires adding UNIQUE | Pair PRIMARY KEY already protects |
+| FKs from other tables to the link | Usually simple via `enrollment_id` | Must carry two FK columns or separate approach |
+| Changing one link endpoint | Should be a clear business op; technical ID stays | Changing FK means changing identity; unfit for in-place update |
+| Multiple times for same pair | Can extend model with `attemptNo` | Must extend composite key |
+| `equals/hashCode` complexity | Still need entity equality strategy if using `Set` | Embeddable ID needs `equals/hashCode` on pair |
+| Suitable when | Link has clear lifecycle and identity | Link is unique per two FKs, no separate ID needed |
 
-**Lựa chọn gợi ý:** nếu Enrollment là resource có lịch sử, cần tham chiếu từ nơi khác hoặc có khả năng đăng ký nhiều lần, surrogate key thường dễ tiến hóa. Nếu cặp ID là định danh ổn định, duy nhất và đủ cho mọi thao tác, composite ID có thể phản ánh model tự nhiên hơn.
+**Recommended choice:** if Enrollment is a resource with history, needs to be referenced elsewhere, or may allow re-enrollments, a surrogate key usually evolves more easily. If the ID pair is a stable, unique identifier sufficient for all operations, a composite ID can reflect the model more naturally.
 
-## 8. Một cặp có thể xuất hiện nhiều lần: tránh unique constraint sai nghiệp vụ
+## 8. One pair can appear multiple times: avoid domain-wrong unique constraints
 
-Hãy phân biệt hai yêu cầu:
+Distinguish two requirements:
 
-**Yêu cầu A: Một Student–Course chỉ có một Enrollment từng tồn tại.**
+**Requirement A: One Student–Course pair has at most one Enrollment ever.**
 
 ~~~text
 student_id = 1
@@ -865,9 +865,9 @@ course_id  = 100
 status     = WITHDRAWN
 ~~~
 
-Đăng ký lại sẽ **reactivate** cùng record hoặc bị từ chối. **UNIQUE(student_id, course_id)** phù hợp.
+Re-enrolling will **reactivate** the same record or be rejected. **UNIQUE(student_id, course_id)** fits.
 
-**Yêu cầu B: Một sinh viên được học lại cùng khóa nhiều đợt.**
+**Requirement B: A student can retake the same course across multiple terms.**
 
 ~~~text
 student_id course_id attempt_no status
@@ -876,7 +876,7 @@ student_id course_id attempt_no status
 1          100       3          ACTIVE
 ~~~
 
-Khi ấy **UNIQUE(student_id, course_id)** là **quá chặt**. Một thiết kế khác:
+Then **UNIQUE(student_id, course_id)** is **too strict**. An alternative design:
 
 ~~~sql
 CREATE TABLE enrollment_attempts (
@@ -892,7 +892,7 @@ CREATE TABLE enrollment_attempts (
 );
 ~~~
 
-Nếu nghiệp vụ còn quy định **tối đa một attempt ACTIVE tại một thời điểm**, có thể dùng một **partial unique index** đặc thù PostgreSQL:
+If the business also mandates **at most one ACTIVE attempt at a time**, a PostgreSQL-specific **partial unique index** can be used:
 
 ~~~sql
 CREATE UNIQUE INDEX uk_one_active_enrollment_per_pair
@@ -900,15 +900,15 @@ ON enrollment_attempts(student_id, course_id)
 WHERE status = 'ACTIVE';
 ~~~
 
-DBMS khác có cơ chế index/constraint khác; không coi partial unique index là cú pháp SQL/JPA portable. Với ứng dụng dùng nhiều loại database, cần thiết kế phương án tương ứng và test concurrency.
+Other DBMSs have different index/constraint mechanisms; do not treat partial unique indexes as portable SQL/JPA syntax. For multi-database applications, design an equivalent mechanism and test concurrency.
 
-Điểm cần học: **identity và uniqueness là hai quyết định nghiệp vụ**, không phải chỉ chọn annotation cho đẹp. Trước khi viết entity, hãy trả lời “được phép tồn tại bao nhiêu bản ghi link cho cùng cặp, trong những điều kiện nào?”.
+Lesson to learn: **identity and uniqueness are business decisions**, not just picking pretty annotations. Before writing an entity, answer "how many link records are allowed for the same pair, under what conditions?".
 
-## 9. Service/repository khi association entity là nguồn sự thật
+## 9. Service/repository when the association entity is the source of truth
 
-Đây là một lý do quan trọng để tạo entity: liên kết có thể được tìm, validate và thay đổi bằng repository chuyên biệt.
+This is a major reason to create an entity: links can be queried, validated, and modified using a dedicated repository.
 
-### 9.1. Spring Data JPA repository
+### 9.1. Spring Data JPA repositories
 
 ~~~java
 package com.example.school;
@@ -935,9 +935,9 @@ public interface EnrollmentRepository
 }
 ~~~
 
-Spring Data diễn giải đường dẫn **Student.id** và **Course.id** từ tên method. Repository chỉ là phần API truy cập dữ liệu; ràng buộc duy nhất ở database vẫn cần thiết để giải quyết request đồng thời.
+Spring Data resolves the **Student.id** and **Course.id** paths from the method names. The repository is only the data-access API; the database unique constraint is still necessary to handle concurrent requests.
 
-### 9.2. Service tạo Enrollment
+### 9.2. Service creating Enrollment
 
 ~~~java
 package com.example.school;
@@ -969,16 +969,16 @@ public class EnrollmentService {
     public Long register(long studentId, long courseId) {
         Student student = students.findById(studentId)
             .orElseThrow(() ->
-                new IllegalArgumentException("Sinh viên không tồn tại"));
+                new IllegalArgumentException("Student does not exist"));
 
         Course course = courses.findById(courseId)
             .orElseThrow(() ->
-                new IllegalArgumentException("Khóa học không tồn tại"));
+                new IllegalArgumentException("Course does not exist"));
 
-        // Thông báo lỗi sớm, KHÔNG phải biện pháp chống race condition.
+        // Early error message, NOT a race-condition defense.
         if (enrollments.existsByStudent_IdAndCourse_Id(
                 studentId, courseId)) {
-            throw new IllegalStateException("Đã có đăng ký cho cặp này");
+            throw new IllegalStateException("Enrollment already exists for this pair");
         }
 
         Enrollment enrollment = Enrollment.register(
@@ -992,15 +992,15 @@ public class EnrollmentService {
     public void withdraw(long enrollmentId) {
         Enrollment enrollment = enrollments.findById(enrollmentId)
             .orElseThrow(() ->
-                new IllegalArgumentException("Đăng ký không tồn tại"));
+                new IllegalArgumentException("Enrollment does not exist"));
 
         enrollment.withdraw(Instant.now(clock));
-        // Managed entity: dirty checking sẽ cập nhật ở flush/commit.
+        // Managed entity: dirty checking will update on flush/commit.
     }
 }
 ~~~
 
-Ví dụ yêu cầu ứng dụng định nghĩa bean **Clock**:
+The example expects the application to define a **Clock** bean:
 
 ~~~java
 @Bean
@@ -1009,13 +1009,13 @@ public Clock applicationClock() {
 }
 ~~~
 
-Trong môi trường thực, có thể dùng **Clock.fixed(...)** khi test để dữ liệu thời gian xác định. Class dịch vụ trên là mẫu minh họa, chưa bao gồm xác thực quyền, capacity Course, policy đóng đăng ký, idempotency key của request hoặc cách dịch lỗi DB thành HTTP response.
+In real environments, **Clock.fixed(...)** can be used in tests for deterministic time data. The service class above is an illustrative template and does not include authorization checks, Course capacity, registration deadline policies, request idempotency keys, or translating DB errors into HTTP responses.
 
-**saveAndFlush()** gửi SQL trước khi thoát method, hữu ích khi cần quan sát một số lỗi sớm. Nó **không đồng nghĩa transaction đã commit** và không bảo đảm tất cả constraint đều được kiểm tra trước commit (DB có thể có deferred constraints). Exception phải được xử lý ở ranh giới transaction/service thích hợp.
+**saveAndFlush()** sends SQL before exiting the method, useful when wanting to observe some errors early. It **does not mean the transaction has committed** and does not guarantee all constraints are checked prior to commit (DBs may have deferred constraints). Exceptions must be handled at the appropriate transaction/service boundary.
 
-### 9.3. Hai request đăng ký cùng lúc
+### 9.3. Two concurrent registration requests
 
-Một cách kiểm tra không đủ:
+An insufficient check:
 
 ~~~java
 if (!enrollments.existsByStudent_IdAndCourse_Id(studentId, courseId)) {
@@ -1028,68 +1028,68 @@ Race condition:
 ~~~text
 T1: EXISTS(1, 100) -> false
 T2: EXISTS(1, 100) -> false
-T1: INSERT enrollment(1, 100) -> thành công
+T1: INSERT enrollment(1, 100) -> succeeds
 T2: INSERT enrollment(1, 100) -> UNIQUE violation
 ~~~
 
-**UNIQUE constraint** trên cặp là lớp bảo vệ cuối cùng. Ứng dụng cần dịch lỗi trùng cặp (nếu đã rõ nguyên nhân) thành phản hồi phù hợp, ví dụ “đăng ký này đã tồn tại”, hoặc biến thao tác thành idempotent theo contract API. Đừng dựa vào một tên exception duy nhất: JPA provider và Spring có thể bọc exception theo nhiều lớp, như **PersistenceException**, **DataIntegrityViolationException**, và chi tiết constraint cần được xác định.
+The **UNIQUE constraint** on the pair is the final line of defense. The application should translate duplicate-pair errors (once root cause is confirmed) into an appropriate response, such as "this enrollment already exists", or make the operation idempotent per the API contract. Do not rely on a single exception class name: JPA providers and Spring can wrap exceptions across layers, such as **PersistenceException** and **DataIntegrityViolationException**, and specific constraint details must be inspected.
 
-### 9.4. Quyền nghiệp vụ không nằm trong @ManyToOne
+### 9.4. Business rules do not live inside `@ManyToOne`
 
-Với Enrollment, service có thể phải kiểm tra:
+With Enrollment, the service may need to check:
 
-- Student đang hoạt động và được phép học Course đó?
-- Course còn chỗ và còn thời gian nhận đăng ký?
-- Student đã hoàn thành prerequisite?
-- Người gọi có quyền đăng ký cho Student khác?
-- Payment có phải thành công trước khi trạng thái chuyển ACTIVE?
-- Có chính sách không thể rút sau thời hạn?
-- Nếu Course bị đóng, Enrollment đang ACTIVE xử lý thế nào?
+- Is Student active and eligible to take that Course?
+- Does Course still have seats and is registration open?
+- Has Student completed prerequisites?
+- Is the caller authorized to enroll on behalf of another Student?
+- Must Payment succeed before status becomes ACTIVE?
+- Is there a policy disallowing withdrawal after a deadline?
+- If Course is cancelled, how are ACTIVE Enrollments handled?
 
-Những câu hỏi này thuộc domain/application service và transaction, không thể giải quyết chỉ bằng annotation quan hệ.
+These questions belong in the domain/application service and transaction, and cannot be solved by relationship annotations alone.
 
-## 10. Quy tắc điều phối hai phía trong mô hình association entity
+## 10. Bidirectional coordination rules in the association entity model
 
-Sau khi chuyển sang Enrollment, ta không còn thao tác:
+After switching to Enrollment, we no longer execute:
 
 ~~~java
 student.getCourses().add(course);
 ~~~
 
-thay vào đó:
+instead:
 
 ~~~java
 Enrollment enrollment =
     Enrollment.register(student, course, Instant.now(clock));
 ~~~
 
-Vì **Enrollment.student** và **Enrollment.course** là hai owning sides, chính hai thuộc tính đó quyết định hai FK trong SQL. Collections **Student.enrollments** và **Course.enrollments** là các phía đối ứng giúp duyệt dữ liệu trong bộ nhớ.
+Because **Enrollment.student** and **Enrollment.course** are the two owning sides, those two attributes govern both FKs in SQL. Collections **Student.enrollments** and **Course.enrollments** are the inverse sides helping traverse data in memory.
 
-Static factory ở phần 5 đã:
+The static factory in section 5:
 
-1. Kiểm tra Student và Course khác null.
-2. Tạo Enrollment với hai reference và metadata.
-3. Thêm Enrollment vào Student.enrollments.
-4. Thêm Enrollment vào Course.enrollments.
-5. Trả về Enrollment cho service persist.
+1. Checks that Student and Course are non-null.
+2. Creates Enrollment with both references and metadata.
+3. Adds Enrollment to `Student.enrollments`.
+4. Adds Enrollment to `Course.enrollments`.
+5. Returns Enrollment for the service to persist.
 
-Nếu không cần duyệt collection trên hai entity đầu mút, có thể lược bỏ collections và helper tương ứng để giảm coupling và tránh tải nhiều dữ liệu.
+If traversing collections on both endpoint entities is unnecessary, omit those collections and corresponding helpers to reduce coupling and avoid loading excessive data.
 
-### 10.1. Không sửa association qua public setter tùy ý
+### 10.1. Do not mutate associations through arbitrary public setters
 
-Ví dụ thiếu an toàn:
+Unsafe example:
 
 ~~~java
 enrollment.setStudent(anotherStudent);
 ~~~
 
-Một Enrollment đã có trạng thái, thời gian, payment hoặc history sẽ đổi nghĩa nếu chuyển Student. Điều đó có thể làm audit mất tính chính xác. Với model này, hai FK được xem là cố định sau khi tạo; muốn Student khác đăng ký thì tạo **Enrollment mới**.
+An Enrollment that already has status, timestamps, payments, or history changes meaning if reassigned to another Student. That can compromise audit accuracy. In this model, both FKs are treated as immutable after creation; to enroll another Student, create a **new Enrollment**.
 
-**updatable=false** trên @JoinColumn giúp provider không đưa cột FK vào UPDATE từ mapping thông thường. Tuy nhiên nó không phải cơ chế DB bất biến: native SQL hoặc ứng dụng khác có thể sửa cột nếu có quyền. Nếu bất biến phải được giữ trước mọi nguồn ghi, cân nhắc trigger, policy, quyền truy cập hoặc quy trình quản trị tương ứng.
+**updatable=false** on `@JoinColumn` prevents the provider from including FK columns in ordinary mapping UPDATEs. However, it is not a DB-level immutability enforcement: native SQL or other applications can still modify columns if permitted. If immutability must hold across all write paths, consider triggers, policies, access permissions, or administrative procedures.
 
-### 10.2. Tại sao không giữ hai mapping song song cùng ghi bảng?
+### 10.2. Why not keep two parallel mappings writing to the same table?
 
-Một thiết kế nguy hiểm:
+A dangerous design:
 
 ~~~java
 // Student:
@@ -1102,19 +1102,19 @@ private Set<Course> courses;
 private List<Enrollment> enrollments;
 ~~~
 
-Nếu cả hai cùng được cho phép thay đổi, ORM có **hai con đường ghi cùng một bảng** nhưng semantics không giống nhau. Thao tác trên Set<Course> có thể INSERT/DELETE link mà không đặt các cột bắt buộc **status, registered_at**, còn thao tác trên Enrollment thực hiện lifecycle riêng. Dễ sinh inconsistency và SQL chồng chéo.
+If both are allowed to mutate, the ORM has **two write paths targeting the same table** with mismatched semantics. Operations on `Set<Course>` can INSERT/DELETE links without setting mandatory columns **status, registered_at**, while Enrollment operations follow their own lifecycle. This easily causes inconsistency and overlapping SQL.
 
-Sau khi chuyển model, nên chọn **Enrollment là nguồn ghi chính**, bỏ direct @ManyToMany hoặc cố tình giới hạn mapping chỉ đọc với lý do rất rõ (và hiểu các giới hạn provider). Với nghiệp vụ thông thường, thay bằng query/projection hoặc method đọc **student.getEnrollments()** là cách nhất quán hơn.
+After converting models, choose **Enrollment as the primary write source**, remove direct `@ManyToMany`, or intentionally restrict a mapping to read-only only with a very clear reason (while understanding provider limitations). For typical business logic, replacing it with queries/projections or reading **student.getEnrollments()** is more consistent.
 
-### 10.3. Không chuyển nguyên entity detached vào graph managed
+### 10.3. Do not pass detached entities straight into a managed graph
 
-Nếu API nhận Student ID và Course ID, service nên nạp hai entity trong cùng transaction như phần 9. Không tạo Student “giả” chỉ có ID rồi tự gán vào Enrollment mà không hiểu trạng thái entity/reference. Có thể dùng **EntityManager.getReference(...)** để tham chiếu hiệu quả khi thích hợp, nhưng một ID không tồn tại có thể chỉ gây lỗi lúc truy cập hoặc khi FK được kiểm tra; getReference không tự xác nhận tồn tại.
+If an API receives Student ID and Course ID, the service should load both entities in the same transaction as in section 9. Do not instantiate a "dummy" Student with only an ID and assign it to Enrollment without understanding entity/reference state. You may use **EntityManager.getReference(...)** for efficient references when appropriate, yet a non-existent ID may fail only upon property access or FK check; `getReference` does not validate existence eagerly.
 
-## 11. Query trực tiếp bảng liên kết trở nên rõ ràng hơn
+## 11. Querying the link table directly becomes clearer
 
-Khi Enrollment là entity, bạn có thể lọc và sắp xếp theo status, registeredAt, withdrawnAt bằng JPQL mà không phải thao tác trên collection Course.
+When Enrollment is an entity, you can filter and sort by status, registeredAt, and withdrawnAt using JPQL without manipulating a Course collection.
 
-### 11.1. Đăng ký đang hoạt động của một Student
+### 11.1. Active enrollments of a Student
 
 ~~~java
 List<Enrollment> active = em.createQuery(
@@ -1133,9 +1133,9 @@ List<Enrollment> active = em.createQuery(
 .getResultList();
 ~~~
 
-**join fetch e.course** tải quan hệ to-one Course khi lấy Enrollment, hữu ích nếu ngay sau đó cần course.title. Nó khác với fetch join một collection lớn, vốn có nguy cơ nhân nhiều dòng và khó phân trang.
+**join fetch e.course** loads the to-one Course relationship alongside Enrollment, useful if `course.title` is needed immediately afterward. Unlike fetch-joining a large collection, it does not risk multiplying rows and breaking pagination.
 
-### 11.2. Tìm toàn bộ sinh viên đăng ký một khóa học
+### 11.2. Finding all students enrolled in a course
 
 ~~~java
 List<Enrollment> records = em.createQuery(
@@ -1154,11 +1154,11 @@ List<Enrollment> records = em.createQuery(
 .getResultList();
 ~~~
 
-Trong mô hình @ManyToMany thuần, bạn có thể lấy Course.students nhưng không lọc trực tiếp theo metadata của từng liên kết vì không có entity trung gian. Với Enrollment, status là thuộc tính first-class.
+In a pure `@ManyToMany` model, you could read `Course.students`, yet could not filter directly on per-link metadata because no intermediate entity existed. With Enrollment, status is a first-class attribute.
 
-### 11.3. Trả projection DTO cho API
+### 11.3. Returning DTO projections for APIs
 
-Giả sử có DTO:
+Suppose there is a DTO:
 
 ~~~java
 package com.example.school.dto;
@@ -1198,11 +1198,11 @@ List<EnrollmentRow> rows = em.createQuery(
 .getResultList();
 ~~~
 
-Cách này chỉ chọn các cột cần hiển thị, tránh phụ thuộc việc serialize một object graph JPA có lazy associations và vòng tham chiếu. Khi cần phân trang, thêm thứ tự ổn định (ví dụ registeredAt rồi id) để hạn chế thứ tự không xác định với các bản ghi cùng timestamp.
+This selects only the columns needed for display, avoiding serializing a JPA object graph with lazy associations and circular references. When paginating, add a deterministic tie-breaker (such as `registeredAt` then `id`) to avoid nondeterministic ordering for records sharing the same timestamp.
 
-### 11.4. Thống kê
+### 11.4. Aggregation
 
-Đếm số đăng ký ACTIVE của một Course:
+Counting ACTIVE enrollments for a Course:
 
 ~~~java
 Long count = em.createQuery(
@@ -1219,11 +1219,11 @@ Long count = em.createQuery(
 .getSingleResult();
 ~~~
 
-Nếu chỉ cần count, **không load Course.enrollments.size()** khi collection rất lớn, trừ khi hiểu rõ provider và cache. Query COUNT có thể tận dụng index và không cần dựng nhiều entity.
+If only the count is needed, **do not load `Course.enrollments.size()`** when the collection is very large, unless you thoroughly understand provider behavior and caching. A COUNT query can leverage indexes without instantiating entities.
 
-### 11.5. Index cho bảng liên kết có metadata
+### 11.5. Indexes for link tables with metadata
 
-Tùy truy vấn:
+Depending on queries:
 
 ~~~sql
 CREATE INDEX idx_enrollments_student_status
@@ -1233,11 +1233,11 @@ CREATE INDEX idx_enrollments_course_registered
     ON enrollments(course_id, registered_at);
 ~~~
 
-Không thêm mọi index có thể nghĩ ra; mỗi index tăng chi phí ghi và lưu trữ. Chọn dựa trên workload, cardinality, EXPLAIN và đặc điểm DB. Một bảng join entity lớn có thể cần partitioning hoặc chiến lược archive khi lịch sử tăng nhanh; đó là quyết định vận hành, không phải thuộc tính riêng của JPA.
+Do not add every imaginable index; each index increases write and storage costs. Choose based on workload, cardinality, EXPLAIN plans, and DB characteristics. A large join-entity table may require partitioning or an archiving strategy as history grows; that is an operational decision, not a JPA-specific feature.
 
-## 12. Độ lớn của collection và tránh N+1
+## 12. Collection size and avoiding N+1
 
-Association entity có thể làm cấu trúc Java sâu hơn:
+An association entity can make the Java structure deeper:
 
 ~~~text
 Course
@@ -1247,9 +1247,9 @@ Course
        └── ...
 ~~~
 
-Nếu Course có hàng triệu Enrollment, việc tải toàn bộ collection để kiểm tra một sinh viên đã đăng ký hay chưa là không hợp lý. Dùng query theo cặp ID hoặc repository **existsByStudent_IdAndCourse_Id** sẽ hiệu quả hơn.
+If a Course has millions of Enrollments, loading the entire collection just to check whether one student is enrolled makes no sense. Querying by ID pair or using repository **existsByStudent_IdAndCourse_Id** is far more efficient.
 
-Ví dụ code dễ sinh N+1:
+Example code prone to N+1:
 
 ~~~java
 List<Enrollment> enrollments = repository.findAll();
@@ -1259,60 +1259,60 @@ for (Enrollment e : enrollments) {
 }
 ~~~
 
-Nếu **student** là LAZY, khi duyệt mỗi Enrollment có thể phát query riêng để load Student. Giải pháp theo use case gồm:
+If **student** is LAZY, iterating over each Enrollment can trigger a separate query to load each Student. Solutions based on the use case include:
 
-- **join fetch** có kiểm soát cho quan hệ **to-one** cần dùng;
-- DTO projection chọn cột cần thiết;
-- batch fetching/entity graph nếu provider và query phù hợp;
-- pagination hoặc keyset pagination khi số bản ghi lớn;
-- tránh serialize entity graph trực tiếp ra API.
+- Controlled **join fetch** for required **to-one** relationships;
+- DTO projections selecting needed columns;
+- Batch fetching/entity graphs if suited to the provider and query;
+- Pagination or keyset pagination when record counts are large;
+- Avoiding serializing entity graphs directly to APIs.
 
-Với association entity, khả năng filter trực tiếp Enrollment thường giúp **tránh load các collection many-to-many khổng lồ**. Đây là một lợi ích kiến trúc đáng kể khi domain phát triển.
+With an association entity, filtering Enrollment directly often helps **avoid loading huge many-to-many collections**. This is a significant architectural benefit as the domain grows.
 
-## 13. Đồng thời, transaction và @Version trên link entity
+## 13. Concurrency, transactions, and `@Version` on link entities
 
-Khi nhiều request cùng sửa một Enrollment, cần phân biệt **hai loại xung đột**:
+When multiple requests concurrently modify an Enrollment, distinguish **two types of conflicts**:
 
-1. **Duplicate insert**: hai request cùng tạo link cho một cặp Student–Course.
-2. **Lost update/transition conflict**: hai request sửa trạng thái của **cùng Enrollment**.
+1. **Duplicate insert**: two requests concurrently create a link for the same Student–Course pair.
+2. **Lost update/transition conflict**: two requests modify the state of the **same Enrollment**.
 
 ### 13.1. Duplicate insert
 
-Đã phân tích ở phần 9: **UNIQUE(student_id, course_id)** là lớp bảo vệ quyết định. Một check tồn tại trước khi insert chỉ hỗ trợ trải nghiệm lỗi, không loại bỏ race condition.
+Analyzed in section 9: **UNIQUE(student_id, course_id)** is the decisive safeguard. An existence check prior to insert only improves error messaging and does not eliminate race conditions.
 
-### 13.2. Cập nhật trạng thái cùng lúc
+### 13.2. Concurrent state updates
 
-Ví dụ:
+Example:
 
 ~~~text
 T1: load Enrollment #50, status ACTIVE, version 3
 T2: load Enrollment #50, status ACTIVE, version 3
 T1: withdraw → WITHDRAWN, version 4, commit
-T2: một thao tác khác dựa trên version 3 → UPDATE
+T2: another operation based on version 3 → UPDATE
 ~~~
 
-Với **@Version**, provider có thể thêm điều kiện version vào UPDATE và báo **OptimisticLockException** nếu bản ghi đã đổi. Khi gặp lỗi, transaction thường phải rollback; ứng dụng có thể báo xung đột hoặc retry **toàn bộ thao tác trong transaction mới** sau khi đọc lại trạng thái.
+With **@Version**, the provider can include the version condition in the UPDATE and throw **OptimisticLockException** if the row changed. Upon error, the transaction normally must roll back; the application can report a conflict or retry **the entire operation in a fresh transaction** after re-reading state.
 
-### 13.3. Giới hạn số chỗ học
+### 13.3. Seat capacity limits
 
-Giả sử Course có capacity = 30. Nếu có 29 Enrollment ACTIVE và hai request mới cùng đăng ký:
+Suppose Course has capacity = 30. If 29 Enrollments are ACTIVE and two new requests register simultaneously:
 
 ~~~text
 T1: COUNT(ACTIVE) = 29
 T2: COUNT(ACTIVE) = 29
 T1: INSERT Enrollment(student A, course X)
 T2: INSERT Enrollment(student B, course X)
-Kết quả: 31 ACTIVE nếu không có bảo vệ khác
+Result: 31 ACTIVE if no other protection exists
 ~~~
 
-Unique pair không giúp vì hai Student khác nhau; **@Version trên từng Enrollment cũng không giúp**, vì đó là hai entity mới khác nhau. Cần thiết kế concurrency ở **Course/capacity aggregate**:
+Pair uniqueness does not help because the two Students differ; **@Version on each Enrollment does not help either**, because they are two distinct new entities. Concurrency must be designed on the **Course/capacity aggregate**:
 
-- Lock Course row bằng **PESSIMISTIC_WRITE** khi kiểm tra và đặt chỗ;
-- Hoặc giữ bộ đếm và cập nhật bằng câu SQL nguyên tử có điều kiện;
-- Hoặc dùng isolation/constraint phù hợp với RDBMS và điều kiện đồng thời;
-- Kết hợp timeout, retry và idempotency theo nghiệp vụ.
+- Lock the Course row with **PESSIMISTIC_WRITE** when checking and reserving a seat;
+- Or maintain a counter and update via a conditional atomic SQL statement;
+- Or use isolation/constraints suited to the RDBMS and concurrency conditions;
+- Combine with timeouts, retries, and idempotency per business rules.
 
-Ví dụ ý tưởng cập nhật nguyên tử bằng SQL:
+Conceptual atomic SQL update example:
 
 ~~~sql
 UPDATE courses
@@ -1321,17 +1321,17 @@ WHERE id = :course_id
   AND reserved_seats < capacity;
 ~~~
 
-Chỉ khi số hàng cập nhật bằng 1 mới tiếp tục tạo Enrollment, trong **cùng database transaction**. Cột reserved_seats và capacity phải được tạo thêm nếu chọn thiết kế này; đồng bộ hủy đăng ký và xử lý rollback là trách nhiệm của service. Không dùng đoạn SQL này như giải pháp đầy đủ nếu thiếu đồng bộ và transaction.
+Only if affected row count equals 1 do you proceed to create Enrollment, within the **same database transaction**. The `reserved_seats` and `capacity` columns must be added if choosing this design; synchronizing withdrawals and handling rollbacks is the service's responsibility. Do not use this SQL snippet as a complete solution without proper synchronization and transactions.
 
-### 13.4. Transaction không kéo dài đến HTTP response
+### 13.4. Transactions must not outlive or ignore HTTP responses
 
-Tạo Enrollment phải được commit thành công trước khi xác nhận đăng ký cuối cùng với người dùng. Một phương thức đã gọi **save** chưa đồng nghĩa thành công nếu lỗi constraint có thể xuất hiện ở flush/commit. Với hệ thống thanh toán hay gửi email, cần tránh phát side effect không thể rollback trước khi transaction commit; có thể dùng transactional outbox hoặc cơ chế sự kiện sau commit được thiết kế rõ.
+Creating Enrollment must commit successfully before confirming final registration to the user. Calling **save** does not yet guarantee success if constraint errors surface at flush/commit. With payment processing or email sending, avoid emitting un-rollbackable side effects before the transaction commits; use a transactional outbox or properly designed post-commit event mechanisms.
 
-## 14. Association entity có thể tham chiếu tới entity khác
+## 14. Association entities can be referenced by other entities
 
-Một mốc quan trọng: sau khi Enrollment có ID, các module khác có thể tham chiếu trực tiếp đến nó.
+An important milestone: once Enrollment has an ID, other modules can reference it directly.
 
-Ví dụ:
+Example:
 
 ~~~text
 Student ─── Enrollment ─── Course
@@ -1341,7 +1341,7 @@ Student ─── Enrollment ─── Course
               └── ApprovalDecision
 ~~~
 
-**Payment** có thể chứa:
+**Payment** can contain:
 
 ~~~java
 @Entity
@@ -1362,13 +1362,13 @@ public class Payment {
 }
 ~~~
 
-Với @ManyToMany thuần, không có Enrollment entity để Payment trỏ tới. Việc buộc Payment lưu cả studentId + courseId là khả thi nhưng dễ phát sinh nhiều khóa ngoại tổng hợp, logic truy vấn và ràng buộc phức tạp. Một surrogate ID của Enrollment có thể đơn giản hóa tham chiếu.
+With pure `@ManyToMany`, there is no Enrollment entity for Payment to point to. Forcing Payment to store both `studentId` and `courseId` is feasible, yet easily spawns composite foreign keys, complex query logic, and complicated constraints. A surrogate ID on Enrollment simplifies referencing.
 
-Tuy nhiên nếu payment cần theo **lần học lại** chứ không chỉ theo cặp Student–Course, phải giải quyết identity attempt ngay từ model trước khi thêm Payment. Không dùng ID kỹ thuật để che đi sự thiếu rõ ràng của nghiệp vụ.
+However, if payment needs to be per **retake attempt** rather than just per Student–Course pair, solve the attempt identity in the model first before adding Payment. Never use a technical ID to mask ambiguity in the business domain.
 
-## 15. Tình huống thực tế khác: User–Project và role của từng thành viên
+## 15. Another real-world scenario: User–Project and per-member roles
 
-Giả sử mỗi người dùng có thể tham gia nhiều dự án, và một dự án có nhiều người dùng. Lúc đầu bảng chỉ có:
+Suppose each user can join many projects, and a project has many users. Initially the table only had:
 
 ~~~sql
 CREATE TABLE project_users (
@@ -1378,15 +1378,15 @@ CREATE TABLE project_users (
 );
 ~~~
 
-Sau một thời gian, nghiệp vụ yêu cầu:
+After a while, business requirements demand:
 
-- Người dùng có role **OWNER**, **EDITOR**, **VIEWER** khác nhau trên từng dự án.
-- Một owner có thể mời người khác và phải lưu **invited_by**.
-- Lời mời có trạng thái **PENDING**, **ACCEPTED**, **REVOKED**.
-- Cần biết thời điểm tham gia hoặc bị thu hồi.
-- Cần query “ai có quyền EDITOR trong Project X” và log thay đổi quyền.
+- Users have different roles **OWNER**, **EDITOR**, **VIEWER** per project.
+- An owner can invite others and **invited_by** must be recorded.
+- Invitations have status **PENDING**, **ACCEPTED**, **REVOKED**.
+- Need to know when a member joined or was revoked.
+- Need queries like "who has EDITOR permission in Project X" and permission-change logs.
 
-Một entity **ProjectMembership** phản ánh domain tốt hơn:
+A **ProjectMembership** entity reflects the domain better:
 
 ~~~java
 @Entity
@@ -1430,40 +1430,40 @@ public class ProjectMembership {
 
     protected ProjectMembership() { }
 
-    // Factory invite(), accept(), revoke(), changeRole()...
+    // Factories invite(), accept(), revoke(), changeRole()...
 }
 ~~~
 
-Các class **Project**, **User**, enum **ProjectRole** và **MembershipState** được giả định tồn tại. Ví dụ nhằm cho thấy chỗ đặt metadata/association trên link, không phải toàn bộ implementation authorization.
+The classes **Project**, **User**, and enums **ProjectRole** and **MembershipState** are assumed to exist. The example illustrates where to place link metadata/associations, not a complete authorization implementation.
 
-Đây cũng là bài toán bảo mật: quyền người dùng **không thể chỉ đọc từ một Set<Project>**; cần kiểm tra **role**, **state**, phạm vi hiệu lực và giao dịch hiện tại. Nếu một user có thể được cấp nhiều role trong cùng project, unique pair sẽ quá chặt; model có thể cần **(project_id, user_id, role)** hoặc membership + bảng role assignment tùy chính sách.
+This is also a security concern: user permissions **cannot simply be read from a `Set<Project>`**; you must verify **role**, **state**, effective scope, and the current transaction. If a user can be granted multiple roles within the same project, a pair unique constraint is too strict; the model may need **(project_id, user_id, role)** or membership plus a role-assignment table depending on policy.
 
-## 16. Ví dụ khác: Order–Product không chỉ là many-to-many
+## 16. Another example: Order–Product is not just many-to-many
 
-Đơn hàng và sản phẩm thường được nghĩ là hai bên quan hệ nhiều–nhiều:
+Orders and products are often thought of as two sides of a many-to-many relationship:
 
 ~~~text
-Order A có Product X, Product Y
-Product X xuất hiện trong Order A, Order B
+Order A has Product X, Product Y
+Product X appears in Order A, Order B
 ~~~
 
-Nhưng một cặp Order–Product còn cần:
+Yet an Order–Product pair also requires:
 
 - **quantity**;
-- **unitPriceAtPurchase** (giá chốt tại thời điểm mua, không phải giá hiện tại của Product);
+- **unitPriceAtPurchase** (price locked at purchase time, not the current Product price);
 - **discount**;
 - **tax**;
 - **lineTotal**;
-- thông tin trả hàng hoặc thực hiện đơn.
+- return or fulfillment information.
 
-Vì vậy nên có **OrderLine** như entity (hoặc cấu trúc phù hợp), không đặt trực tiếp:
+Therefore there should be an **OrderLine** entity (or suitable structure), rather than placing directly:
 
 ~~~java
 @ManyToMany
 private Set<Product> products;
 ~~~
 
-mà mô hình:
+instead modeling:
 
 ~~~text
 Order 1 ─── * OrderLine * ─── 1 Product
@@ -1472,7 +1472,7 @@ Order 1 ─── * OrderLine * ─── 1 Product
                    └── discount
 ~~~
 
-Trên **OrderLine**, hai owning associations có thể là:
+On **OrderLine**, the two owning associations can be:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -1484,44 +1484,44 @@ private PurchaseOrder order;
 private Product product;
 ~~~
 
-Điểm đặc biệt: **OrderLine** thường được sở hữu về vòng đời bởi Order, nhưng Product độc lập và dùng chung nhiều Order. Vì vậy có thể có **cascade/orphanRemoval từ Order sang OrderLine**, nhưng **không cascade REMOVE từ OrderLine sang Product**.
+Notably, **OrderLine** is typically lifecycle-owned by Order, while Product is independent and shared across many Orders. Thus there can be **cascade/orphanRemoval from Order to OrderLine**, yet **no cascade REMOVE from OrderLine to Product**.
 
-Ngoài ra, một đơn hàng **có thể chứa cùng Product trên nhiều dòng** nếu khác promotion, giá, batch hoặc cấu hình; trong trường hợp đó **UNIQUE(order_id, product_id)** có thể không phù hợp. Định danh và constraint phải đi theo nghiệp vụ thực sự, không theo giả định “một cặp chỉ một lần”.
+Furthermore, an order **may contain the same Product on multiple lines** if promotions, prices, batches, or configurations differ; in that case **UNIQUE(order_id, product_id)** would be inappropriate. Identity and constraints must follow real business rules, not an assumption of "one pair at most once".
 
-## 17. Migration từ @ManyToMany sang association entity
+## 17. Migrating from `@ManyToMany` to an association entity
 
-Nếu ứng dụng đã chạy production với bảng **student_courses** chứa hai FK, chuyển sang Enrollment là **thay đổi mô hình và có thể là thay đổi schema**. Không nên chỉ xóa annotation cũ, thêm entity mới rồi hy vọng dữ liệu cũ tự có status/registeredAt hợp lệ.
+If an application is already running in production with a **student_courses** table holding two FKs, switching to Enrollment is a **model change and potentially a schema change**. Do not simply delete the old annotation, add the new entity, and hope legacy data magically gains valid status/registeredAt values.
 
-### 17.1. Xác định dữ liệu đã có
+### 17.1. Inspecting existing data
 
-Kiểm tra:
+Check:
 
-- Bảng nối tên gì, FK nào và primary/unique key nào?
-- Có cặp trùng không? Có row orphan do thiếu FK không?
-- Những bản ghi cũ có lịch sử ngày đăng ký thật không?
-- Có ứng dụng/batch job nào khác đang INSERT/DELETE bảng nối không?
-- API cũ có dùng hành vi xóa link vật lý không?
-- Có FK của bảng khác tham chiếu bảng nối qua composite key không?
-- Có deployment cuốn chiếu, nhiều instance chạy song song version cũ và mới không?
+- What is the join table name, which FKs exist, and what is the primary/unique key?
+- Are there duplicate pairs? Are there orphan rows due to missing FKs?
+- Do old records have real historical enrollment dates?
+- Are other applications/batch jobs INSERTing/DELETEing the join table?
+- Did the old API physically delete links?
+- Do FKs from other tables reference the join table via a composite key?
+- Is there a rolling deployment with old and new instances running side by side?
 
-Nếu không có timestamp lịch sử, không được gán một thời điểm rồi gọi đó là **thời điểm đăng ký thật**. Có thể sử dụng **migratedAt** hoặc timestamp backfill được đánh dấu nguồn gốc phù hợp với yêu cầu dữ liệu.
+If historical timestamps do not exist, do not fabricate a timestamp and call it **the real enrollment time**. You can use **migratedAt** or a backfill timestamp labeled with its provenance as data requirements permit.
 
-### 17.2. Chiến lược thay đổi ít rủi ro
+### 17.2. Low-risk change strategy
 
-Một lộ trình thường là **expand → backfill → switch → contract**:
+A common roadmap is **expand → backfill → switch → contract**:
 
-1. **Expand schema:** bổ sung metadata/ID/constraint theo cách tương thích với đường ghi cũ.
-2. **Backfill dữ liệu cũ:** status, timestamp và ID hợp lệ; xử lý dữ liệu trùng hoặc sai FK.
-3. **Deploy code mới:** mapping Enrollment và repository thay thế @ManyToMany; cập nhật API/service đồng thời.
-4. **Chuyển nguồn ghi:** bảo đảm mọi đường ghi link đi qua Enrollment, không còn đường @ManyToMany cũ cạnh tranh.
-5. **Kiểm chứng dữ liệu:** số lượng link cũ so với số Enrollment, trạng thái và constraints.
-6. **Contract:** chỉ sau khi mọi instance/job đã nâng cấp mới bỏ schema/phần tương thích không còn cần thiết.
+1. **Expand schema:** add metadata/ID/constraints in a manner compatible with old write paths.
+2. **Backfill old data:** valid status, timestamps, and IDs; resolve duplicate rows or broken FKs.
+3. **Deploy new code:** Enrollment mapping and repositories replace `@ManyToMany`; update APIs/services concurrently.
+4. **Switch write source:** ensure all link write paths go through Enrollment, with no competing old `@ManyToMany` path left.
+5. **Verify data:** old link counts vs. Enrollment counts, statuses, and constraints.
+6. **Contract:** only after every instance/job is upgraded do you remove compatibility schema/parts no longer needed.
 
-Đây là lộ trình khái niệm, không phải script migration có thể chạy nguyên xi cho mọi hệ thống.
+This is a conceptual roadmap, not a copy-paste migration script for every system.
 
-### 17.3. Ví dụ mở rộng bảng đang tồn tại
+### 17.3. Example extending an existing table
 
-Nếu muốn giữ tên bảng **student_courses** và bảng cũ có composite PK, một hướng minh họa PostgreSQL là bổ sung metadata:
+If keeping the **student_courses** table name and the old table has a composite PK, a PostgreSQL illustration adding metadata is:
 
 ~~~sql
 ALTER TABLE student_courses
@@ -1537,82 +1537,82 @@ ALTER TABLE student_courses
     ADD COLUMN version BIGINT NOT NULL DEFAULT 0;
 ~~~
 
-Cần **backfill registered_at** bằng một nguồn đáng tin cậy hoặc ghi rõ timestamp migration có tính ước định, rồi thêm NOT NULL sau khi dữ liệu hợp lệ.
+You must **backfill `registered_at`** from a reliable source or record an explicitly estimated migration timestamp, then add NOT NULL once data is valid.
 
-Nếu chọn composite ID, có thể **giữ composite PK**, không cần thêm id. Nếu chọn surrogate ID, việc thêm cột id, bảo đảm unique/not-null, chuyển primary key và giữ unique pair phải được lên kế hoạch riêng, đặc biệt khi bảng nối hiện có được các FK khác tham chiếu. Ví dụ thao tác schema:
+If choosing a composite ID, you can **keep the composite PK** without adding `id`. If choosing a surrogate ID, adding the `id` column, ensuring unique/not-null, switching the primary key, and preserving the unique pair must be planned carefully, especially if existing FKs reference the join table. Example schema step:
 
 ~~~sql
--- Minh họa một bước mở rộng cho hướng surrogate ID.
+-- Illustrating an expand step toward a surrogate ID.
 ALTER TABLE student_courses
     ADD COLUMN id BIGINT GENERATED BY DEFAULT AS IDENTITY;
 ~~~
 
-**Chỉ thêm cột chưa hoàn tất migration sang @Id(id)**. Cần xác định tất cả ID đã được backfill, unique/not-null, đổi primary key khi phù hợp, giữ UNIQUE(student_id, course_id), rà soát FK phụ thuộc, và test JPA mapping với schema cuối cùng. Không dùng **hibernate.hbm2ddl.auto=create** trên database cần giữ dữ liệu.
+**Merely adding a column does not complete a migration to `@Id(id)`.** Verify all IDs are backfilled, unique/not-null, switch the primary key when appropriate, keep `UNIQUE(student_id, course_id)`, review dependent FKs, and test the JPA mapping against the final schema. Never use **hibernate.hbm2ddl.auto=create** on a database whose data must be preserved.
 
-### 17.4. Không để hai phiên bản ghi cùng bảng theo semantics khác nhau
+### 17.4. Never let two versions write the same table with different semantics
 
-Trong giai đoạn rolling deployment:
+During a rolling deployment:
 
 ~~~text
-Version cũ: student.getCourses().add(course)
+Old version: student.getCourses().add(course)
     → INSERT student_courses(student_id, course_id)
 
-Version mới: enrollments.save(new Enrollment(...))
+New version: enrollments.save(new Enrollment(...))
     → INSERT student_courses(student_id, course_id, status, registered_at, ...)
 ~~~
 
-Nếu metadata mới là NOT NULL không có default, version cũ có thể bị lỗi. Nếu version cũ DELETE link trong khi version mới coi WITHDRAWN là trạng thái lịch sử, dữ liệu có thể bị xóa bất ngờ. Cần quyết định cơ chế tương thích/điều phối rollout hoặc cửa sổ chuyển đổi, không giả định hai phiên bản tự tương thích chỉ vì chung bảng.
+If new metadata columns are NOT NULL without defaults, the old version will fail. If the old version DELETEs links while the new version treats WITHDRAWN as historical state, data can disappear unexpectedly. Decide on compatibility mechanisms, rollout coordination, or cutover windows—never assume two versions are automatically compatible merely because they share a table.
 
-### 17.5. Chuyển API và query
+### 17.5. Migrating APIs and queries
 
-Trước đây:
+Previously:
 
 ~~~java
 student.getCourses().add(course);
 student.getCourses().remove(course);
 ~~~
 
-Sau đó:
+Afterward:
 
 ~~~java
 Long enrollmentId = enrollmentService.register(studentId, courseId);
 enrollmentService.withdraw(enrollmentId);
 ~~~
 
-Các query cũ dạng **JOIN student.courses** cần được đổi thành **JOIN Student.enrollments e JOIN e.course c**, hoặc query trực tiếp Enrollment. Các phép đếm phải quyết định **đếm tất cả bản ghi hay chỉ ACTIVE**. Đây là sự thay đổi semantics quan trọng, không chỉ đổi tên field.
+Old queries like **JOIN student.courses** must change to **JOIN Student.enrollments e JOIN e.course c**, or query Enrollment directly. Counts must decide whether to **count all records or only ACTIVE ones**. This is an important semantic shift, not just renaming fields.
 
-## 18. Những lỗi thường gặp
+## 18. Common mistakes
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Không thể lưu registeredAt cho từng link | Vẫn dùng @ManyToMany Set<Course> thuần túy | Chuyển sang Enrollment entity |
-| Hai request đăng ký trùng | Chỉ kiểm tra exists trước INSERT | UNIQUE thực ở DB và xử lý race |
-| Xóa Student làm xóa Course | Cascade REMOVE/ALL sai trên association đầu mút độc lập | Không cascade REMOVE qua @ManyToMany hoặc Enrollment.course |
-| Rút đăng ký làm mất lịch sử | Xóa hàng liên kết thay vì đổi trạng thái | Dùng Enrollment.withdraw(), giữ row |
-| Một Student/Course có hai Enrollment dù có ID riêng | Quên UNIQUE trên cặp khi nghiệp vụ yêu cầu | Đặt constraint và migration |
-| Không đăng ký học lại được | UNIQUE pair không cho nhiều attempt | Thiết kế attempt/version hoặc reactivation |
-| Hai mapping cùng ghi bảng enrollments | @ManyToMany cũ và Enrollment mới cùng tồn tại | Một nguồn ghi, chuyển đổi API/query |
-| SQL INSERT link thiếu status | Đường ghi @ManyToMany cũ không biết metadata | Migrate đường ghi, chuẩn bị schema tương thích |
-| Enrollment có Student null | Chưa set owning side hoặc dùng DTO/entity graph sai | Factory/constructor bắt buộc hai đầu, FK NOT NULL |
-| Đổi Student trên Enrollment nhưng DB không đổi | updatable=false trên FK; hoặc lifecycle không cho thay | Không mutate đầu mút; tạo liên kết mới theo nghiệp vụ |
-| @ManyToOne mặc định EAGER gây nhiều query | Không chỉ rõ fetch hoặc query thiếu kế hoạch | LAZY + fetch plan/projection |
-| Query Count tải cả collection | Duyệt Course.enrollments.size() | Repository COUNT query |
-| Enrollment bị DELETE khi remove khỏi list | orphanRemoval=true trên collection | Chọn lifecycle đúng; soft delete/status khi cần lịch sử |
-| Một cặp bị tính hai lần khi join | JPQL join nhiều collection gây duplicate rows | Dùng DTO, DISTINCT phù hợp, thiết kế query |
-| @EmbeddedId không tìm được Enrollment | equals/hashCode hoặc @MapsId sai | Mapping key đầy đủ, đúng tên thuộc tính ID |
-| Lỗi stale update | Hai transaction sửa cùng Enrollment | @Version, xử lý optimistic conflict |
-| Vượt capacity dù mỗi Enrollment duy nhất | Unique pair không bảo vệ giới hạn trên cả Course | Lock/counter/transaction phù hợp |
-| Test qua trong RAM nhưng thiếu hàng DB | Chưa persist Enrollment hoặc rollback test | Integration test flush/clear/reload |
-| Mất dữ liệu cũ khi đổi schema | Dùng create/drop hoặc migration không backfill | Migration an toàn, backup, kiểm chứng |
-| API JSON đệ quy giữa Student–Enrollment–Course | Serialize entity graph hai chiều | Dùng DTO/projection |
+| Cannot store `registeredAt` per link | Still using pure `@ManyToMany Set<Course>` | Switch to `Enrollment` entity |
+| Two concurrent requests create duplicate enrollments | Only checked `exists` before INSERT | Real DB UNIQUE and race handling |
+| Deleting Student deletes Course | Wrong cascade REMOVE/ALL on independent-endpoint association | Never cascade REMOVE across `@ManyToMany` or `Enrollment.course` |
+| Withdrawing loses history | Deleting link row instead of changing status | Use `Enrollment.withdraw()`, keep row |
+| Same Student/Course has two Enrollments despite dedicated ID | Forgot pair UNIQUE when business requires it | Add constraint and migration |
+| Cannot re-enroll for retakes | Pair UNIQUE disallows multiple attempts | Design attempt/version or reactivation |
+| Two mappings write to `enrollments` table | Old `@ManyToMany` and new `Enrollment` coexist | Single write source; migrate APIs/queries |
+| Link SQL INSERT lacks status | Old `@ManyToMany` write path unaware of metadata | Migrate write path, prepare compatible schema |
+| Enrollment has null Student | Owning side not set or bad DTO/entity graph | Mandatory two-ended factory/constructor, FK NOT NULL |
+| Changing Student on Enrollment fails to update DB | `updatable=false` on FK; or lifecycle disallows change | Do not mutate endpoints; create new link per business rules |
+| `@ManyToOne` default EAGER triggers extra queries | Fetch unspecified or poorly planned query | LAZY + fetch plan/projection |
+| Count query loads entire collection | Iterating `Course.enrollments.size()` | Repository COUNT query |
+| Enrollment gets DELETED when removed from list | `orphanRemoval=true` on collection | Choose proper lifecycle; soft delete/status when history is needed |
+| Same pair counted twice on join | JPQL joining multiple collections produces duplicate rows | Use DTOs, proper DISTINCT, sound query design |
+| `@EmbeddedId` fails to find Enrollment | Wrong `equals/hashCode` or `@MapsId` | Map keys completely, exact ID attribute names |
+| Stale update errors | Two transactions edit the same Enrollment | `@Version`, handle optimistic conflict |
+| Capacity exceeded despite unique Enrollments | Pair unique does not protect Course-wide seat limit | Appropriate locking/counter/transaction |
+| Tests pass in RAM yet DB rows are missing | Enrollment not persisted or test rolled back | Integration test with flush/clear/reload |
+| Old data lost during schema change | Using create/drop or migration without backfill | Safe migration, backups, verification |
+| Recursive JSON API across Student–Enrollment–Course | Serializing bidirectional entity graph | Use DTOs/projections |
 
-## 19. Kiểm thử association entity
+## 19. Testing an association entity
 
-Cần test cả **domain behavior**, **mapping**, **schema constraints** và **concurrency**.
+Test **domain behavior**, **mapping**, **schema constraints**, and **concurrency**.
 
-### 19.1. Tạo mới và đọc lại
+### 19.1. Creating and reading back
 
-Ví dụ JUnit trong transaction với EntityManager đã được cấu hình:
+JUnit example inside a transaction with a configured EntityManager:
 
 ~~~java
 @Test
@@ -1643,9 +1643,9 @@ void persistsEnrollmentWithMetadata() {
 }
 ~~~
 
-**flush + clear** buộc provider đọc lại trạng thái từ DB, thay vì chỉ kiểm tra object còn trong persistence context. Nếu test transaction chưa commit, đây vẫn là kiểm tra trong cùng transaction; xác minh visibility ngoài transaction cần test commit/transaction khác.
+**flush + clear** forces the provider to reload state from the DB rather than checking an object still in the persistence context. If the test transaction has not committed yet, this still checks within the same transaction; verifying cross-transaction visibility requires separate commit/transaction tests.
 
-### 19.2. Chuyển trạng thái
+### 19.2. State transition
 
 ~~~java
 @Test
@@ -1667,7 +1667,7 @@ void withdrawPreservesEnrollmentRow() {
     em.clear();
 
     Enrollment loaded = em.find(Enrollment.class, enrollmentId);
-    assertNotNull(loaded); // Không bị DELETE.
+    assertNotNull(loaded); // Not DELETED.
     assertEquals(EnrollmentStatus.WITHDRAWN, loaded.getStatus());
     assertEquals(withdrawnAt, loaded.getWithdrawnAt());
 }
@@ -1675,86 +1675,86 @@ void withdrawPreservesEnrollmentRow() {
 
 ### 19.3. Duplicate pair
 
-Tạo hai Enrollment cho cùng Student/Course trong hai transaction hoặc hai object trong một transaction; kỳ vọng database **UNIQUE** từ chối bản ghi trùng. Không chỉ test kết quả của **existsBy...** rồi kết luận đã chống được race condition.
+Create two Enrollments for the same Student/Course in two transactions or two objects in one transaction; expect database **UNIQUE** to reject the duplicate record. Do not merely test the result of **existsBy...** and conclude race conditions are prevented.
 
-Lưu ý với constraint SQL và JPA exception: lỗi có thể xuất hiện lúc **flush hoặc commit**. Khi dùng test framework tự rollback cuối test, hãy cố ý **flush** hoặc điều khiển transaction để lỗi thực sự phát sinh tại bước mong đợi.
+Note regarding SQL constraints and JPA exceptions: errors may surface at **flush or commit**. When using a test framework that rolls back automatically at the end of a test, deliberately **flush** or manage transactions so errors actually occur at the expected step.
 
 ### 19.4. Optimistic locking
 
-Hai transaction đọc cùng Enrollment với version ban đầu, sau đó cùng thực hiện cập nhật. Kỳ vọng transaction thứ hai phát hiện conflict nếu transaction thứ nhất đã commit phiên bản mới trước thời điểm update của transaction thứ hai. Với Spring, lỗi có thể được dịch thành các exception concurrency của framework.
+Two transactions read the same Enrollment at an initial version, then both perform updates. Expect the second transaction to detect a conflict if the first committed a new version before the second's update. With Spring, errors may be translated into framework concurrency exceptions.
 
-### 19.5. Tập ca kiểm thử khuyến nghị
+### 19.5. Recommended test suite
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 |---|---|
-| Persist Enrollment mới | Một hàng link với hai FK và metadata chính xác |
-| Gọi factory register | Hai collections đối ứng nhất quán trong RAM nếu được mapping |
-| Load lại sau clear | Student/Course/status/timestamp phản ánh database |
-| Hai Enrollment trùng cặp | UNIQUE pair từ chối bản ghi thứ hai |
-| Rút đăng ký | Status đổi, withdrawnAt có giá trị, Enrollment còn tồn tại |
-| Rút hai lần | Domain method từ chối hoặc idempotent theo contract đã chọn |
-| Dữ liệu status sai | CHECK/validation phù hợp ngăn giá trị bất hợp lệ |
-| Xóa Enrollment | Không xóa Student hay Course vì cascade sai |
-| Query ACTIVE | Bỏ qua Enrollment WITHDRAWN |
-| Pagination nhiều liên kết | Không tải cả graph, không N+1 ngoài ý muốn |
-| Hai request cùng UPDATE | @Version phát hiện ghi đè khi thích hợp |
-| Hai request tranh slot cuối | Cơ chế khóa/counter giữ capacity |
-| Migration từ join table | Giữ đủ số link và nguồn metadata có thể giải thích |
-| API DTO | Không đệ quy JSON, không lộ entity lazy ngoài dự kiến |
+| Persist new Enrollment | One link row with two FKs and accurate metadata |
+| Call `register` factory | Both inverse collections consistent in RAM if mapped |
+| Reload after clear | Student/Course/status/timestamp reflect database |
+| Two Enrollments with duplicate pair | Pair UNIQUE rejects the second record |
+| Withdraw | Status changes, `withdrawnAt` populated, Enrollment persists |
+| Withdraw twice | Domain method rejects or is idempotent per chosen contract |
+| Invalid status data | Appropriate CHECK/validation rejects invalid value |
+| Delete Enrollment | Does not delete Student or Course via bad cascade |
+| Query ACTIVE | Excludes WITHDRAWN Enrollments |
+| Paginate many links | Does not load full graph, no unintended N+1 |
+| Two concurrent UPDATEs | `@Version` detects overwrite when appropriate |
+| Two requests compete for last seat | Locking/counter enforces capacity |
+| Migration from join table | Preserves link count and explainable metadata provenance |
+| API DTO | No JSON recursion, no unintended lazy-entity exposure |
 
-## 20. Bài tập thực hành
+## 20. Practice exercises
 
-### Bài 1: Khi nào giữ @ManyToMany?
+### Exercise 1: When to keep `@ManyToMany`?
 
-Một trang tin có Article–Tag. Bảng nối chỉ gồm article_id và tag_id; người dùng có thể thêm/bỏ Tag. Không lưu ai gắn, thời điểm gắn, trạng thái hay lịch sử.
+A news site has Article–Tag. The join table has only `article_id` and `tag_id`; users can add/remove Tags. It does not store who tagged, when, status, or history.
 
-**Câu hỏi:** Có cần ArticleTag entity riêng không? Hãy nêu ít nhất ba lý do giữ @ManyToMany hoặc chuyển sang entity.
+**Question:** Is a separate `ArticleTag` entity needed? Give at least three reasons to keep `@ManyToMany` or switch to an entity.
 
-**Định hướng:** giữ @ManyToMany là lựa chọn hợp lý nếu chỉ biểu diễn tính có/không của link và không có lifecycle; entity riêng vẫn có thể được cân nhắc nếu yêu cầu sắp tới như moderation, vị trí hiển thị, timestamp hay audit theo từng link.
+**Guidance:** keeping `@ManyToMany` is a reasonable choice if only representing link presence/absence with no lifecycle; a separate entity can still be considered if upcoming requirements include moderation, display position, timestamps, or per-link audit.
 
-### Bài 2: Tìm nơi đặt thuộc tính
+### Exercise 2: Finding where to put attributes
 
-Mô hình User–Project cần các field: **role**, **joinedAt**, **invitedBy**, **membershipStatus**.
+A User–Project model needs fields: **role**, **joinedAt**, **invitedBy**, **membershipStatus**.
 
-Hãy giải thích vì sao không đặt role của user trong Project vào User.role hoặc Project.role. Phác thảo entity ProjectMembership với hai @ManyToOne, các field metadata, unique constraint và phương thức accept/revoke.
+Explain why a user's role in a Project is not placed on `User.role` or `Project.role`. Sketch a `ProjectMembership` entity with two `@ManyToOne` associations, metadata fields, unique constraint, and `accept`/`revoke` methods.
 
-### Bài 3: Hai @ManyToOne thay cho một @ManyToMany
+### Exercise 3: Two `@ManyToOne`s replacing one `@ManyToMany`
 
-Cho:
+Given:
 
 ~~~java
 @ManyToMany
 private Set<Course> courses;
 ~~~
 
-Hãy thiết kế:
+Design:
  
 ~~~text
 Student 1 ── * Enrollment * ── 1 Course
 ~~~
 
-và viết tên của bốn thuộc tính có thể có:
+and write the names of the four possible attributes:
 
-- Enrollment.student;
-- Enrollment.course;
-- Student.enrollments;
-- Course.enrollments.
+- `Enrollment.student`;
+- `Enrollment.course`;
+- `Student.enrollments`;
+- `Course.enrollments`.
 
-Xác định owning sides, mappedBy trên hai collection và vị trí FK của bảng Enrollment. Hãy chỉ ra rằng hai inverse collections là tùy chọn nếu không cần duyệt ngược.
+Identify the owning sides, `mappedBy` on the two collections, and the FK columns on the Enrollment table. Point out that the two inverse collections are optional if reverse traversal is not needed.
 
-### Bài 4: Chọn khóa chính
+### Exercise 4: Choosing a primary key
 
-Một bảng Enrollment phải được tham chiếu từ Payment; mỗi sinh viên có thể học lại một Course nhiều đợt. Hãy so sánh:
+An Enrollment table must be referenced from Payment; each student can retake a Course across multiple terms. Compare:
 
-1. PK composite (student_id, course_id);
-2. surrogate id và unique(student_id, course_id);
-3. surrogate id cùng unique(student_id, course_id, attempt_no).
+1. Composite PK `(student_id, course_id)`;
+2. Surrogate `id` and `unique(student_id, course_id)`;
+3. Surrogate `id` plus `unique(student_id, course_id, attempt_no)`.
 
-Mô hình nào phản ánh yêu cầu nhiều lần học lại? Nếu chỉ được phép một attempt ACTIVE, bạn sẽ bảo vệ điều đó ở DB như thế nào với PostgreSQL?
+Which model captures the multiple-retakes requirement? If only one ACTIVE attempt is allowed, how would you enforce that in the DB with PostgreSQL?
 
-### Bài 5: Tại sao kiểm tra trước không đủ?
+### Exercise 5: Why pre-checks are insufficient?
 
-Hai request đều chạy:
+Two requests both execute:
 
 ~~~java
 if (!enrollments.existsByStudent_IdAndCourse_Id(sid, cid)) {
@@ -1762,72 +1762,72 @@ if (!enrollments.existsByStudent_IdAndCourse_Id(sid, cid)) {
 }
 ~~~
 
-Hãy diễn tả timeline khiến cả hai request thấy false. Constraint nào phải đặt tại database? Lỗi cần xử lý ở flush hay commit? Sau khi một request thất bại, có nên tiếp tục dùng transaction đã bị lỗi không?
+Describe the timeline causing both requests to see `false`. Which constraint must be placed in the database? Must the error be handled at flush or commit? After one request fails, should you continue using the failed transaction?
 
-### Bài 6: Xác định vòng đời và cascade
+### Exercise 6: Determining lifecycle and cascade
 
-Mô hình Order–OrderLine–Product có:
-- OrderLine.quantity và unitPrice;
-- Product được dùng bởi hàng nghìn Order;
-- Xóa một Line khỏi Order nghĩa là bỏ một mặt hàng trong đơn.
+An Order–OrderLine–Product model has:
+- `OrderLine.quantity` and `unitPrice`;
+- `Product` used by thousands of Orders;
+- Removing a Line from an Order means removing an item from that order.
 
-Hãy chọn cascade và orphanRemoval từ Order → OrderLine, và giải thích vì sao **không cascade REMOVE** từ OrderLine → Product. Điều này liên quan thế nào đến việc “bảng nối” đã trở thành domain entity?
+Choose cascade and `orphanRemoval` from Order → OrderLine, and explain why **not to cascade REMOVE** from OrderLine → Product. How does this relate to the "join table" having become a domain entity?
 
-### Bài 7: JPQL báo cáo
+### Exercise 7: Reporting JPQL
 
-Viết JPQL lấy danh sách **Enrollment ACTIVE** thuộc Course ID X, kèm tên Student, thời điểm đăng ký, sắp xếp mới nhất trước. Hãy chọn **query entity + join fetch** hoặc **constructor projection**, giải thích vì sao không nên load cả Course.enrollments rồi lọc trong Java nếu bảng lớn.
+Write JPQL retrieving the list of **ACTIVE Enrollments** for Course ID X, including Student name and enrollment time, ordered newest first. Choose between **entity query + join fetch** or **constructor projection**, and explain why you should not load all of `Course.enrollments` and filter in Java if the table is large.
 
-### Bài 8: Migration an toàn
+### Exercise 8: Safe migration
 
-Hệ thống có bảng student_courses(student_id, course_id) với composite PK và nhiều dữ liệu production. Cần bổ sung status, registeredAt và API quản lý Enrollment.
+The system has `student_courses(student_id, course_id)` with a composite PK and lots of production data. You need to add `status`, `registeredAt`, and an API to manage Enrollment.
 
-Hãy viết kế hoạch **expand/backfill/switch/contract**:
-- cách bảo toàn cặp ID cũ;
-- nguồn đặt thời gian cho bản ghi cũ;
-- tránh xóa link khi user withdraw;
-- cách xử lý version cũ vẫn dùng @ManyToMany;
-- test sau migration trước khi cắt đường ghi cũ.
+Write an **expand/backfill/switch/contract** plan covering:
+- how to preserve legacy ID pairs;
+- source for timestamps on legacy records;
+- avoiding link deletion when users withdraw;
+- how to handle old versions still using `@ManyToMany`;
+- post-migration testing before cutting off the old write path.
 
-### Bài 9: Phát hiện sai khác giữa unique và capacity
+### Exercise 9: Spotting the difference between uniqueness and capacity
 
-Course có 30 chỗ; 29 Enrollment ACTIVE. Hai Student khác nhau đăng ký cùng lúc, mỗi cặp đều unique. Vì sao UNIQUE(student_id, course_id) không ngăn vượt capacity? Đề xuất một chiến lược concurrency dùng lock Course hoặc UPDATE đếm chỗ có điều kiện trong một transaction.
+A Course has 30 seats; 29 Enrollments are ACTIVE. Two different Students register simultaneously, each pair being unique. Why does `UNIQUE(student_id, course_id)` not prevent exceeding capacity? Propose a concurrency strategy using Course locking or a conditional seat-counting UPDATE inside one transaction.
 
-### Bài 10: Giải thích một quyết định thiết kế
+### Exercise 10: Explaining a design decision
 
-Một hệ thống cấp vai trò cho người dùng có bảng user_roles(user_id, role_id) và dự kiến cần expiresAt, grantedBy, revokedAt. Một developer đề xuất giữ @ManyToMany rồi tạo thêm entity UserRoleAssignment cùng mapping vào bảng ấy.
+A user role-assignment system has `user_roles(user_id, role_id)` and expects to need `expiresAt`, `grantedBy`, and `revokedAt`. A developer proposes keeping `@ManyToMany` and also creating a `UserRoleAssignment` entity mapped to the same table.
 
-Hãy chỉ ra nguy cơ **hai đường ghi cùng bảng** và đề xuất cách chọn một nguồn sự thật. Những đường API/repository/query nào phải cập nhật?
+Point out the risk of **two write paths targeting the same table** and propose how to pick a single source of truth. Which API/repository/query paths must be updated?
 
-## 21. Cách đưa ra quyết định trong dự án
+## 21. Making decisions in a project
 
-Khi đối mặt một quan hệ nhiều–nhiều, có thể đi lần lượt:
+When facing a many-to-many relationship, walk through in order:
 
-1. **Xác định bản chất link:** liên kết đơn giản hay một khái niệm nghiệp vụ với lifecycle?
-2. **Kiểm kê thuộc tính của link:** thời gian, trạng thái, quyền, số lượng, giá, thứ tự, người tạo, metadata.
-3. **Xác định identity và cardinality theo thời gian:** một cặp có thể có một hàng, nhiều attempt, hoặc nhiều hàng có các khoảng hiệu lực khác nhau?
-4. **Chọn mapping:** @ManyToMany trực tiếp nếu link thuần túy; association entity với hai @ManyToOne nếu link có semantics riêng.
-5. **Chọn khóa chính:** surrogate ID hay composite ID; đừng quên unique constraints độc lập với ID.
-6. **Xác định lifecycle:** xóa link vật lý, soft delete, state transition, lưu lịch sử hay audit event?
-7. **Đặt quyền sở hữu:** hai FK thuộc association entity; inverse @OneToMany chỉ khi thực sự cần; chọn cascade hợp lý.
-8. **Thiết kế API/service:** đăng ký, hủy, phê duyệt, thay vai trò, gia hạn; không để setter hoặc sửa collection tùy ý phá invariant.
-9. **Bảo vệ dữ liệu tại DB:** FK, NOT NULL, UNIQUE, CHECK, index, version/concurrency phù hợp.
-10. **Dự kiến query:** filter status/time, pagination, projection và fetch strategy; không tải toàn bộ object graph khi chỉ cần vài hàng.
-11. **Lập kế hoạch migration:** nếu đã dùng @ManyToMany production, bảo toàn dữ liệu và tránh hai đường ghi cạnh tranh.
-12. **Kiểm thử:** domain transition, round-trip flush/clear, constraints, concurrency và dữ liệu lịch sử.
+1. **Identify link nature:** simple link or a business concept with a lifecycle?
+2. **Inventory link attributes:** timestamps, status, permissions, quantity, price, ordering, creator, metadata.
+3. **Determine identity and temporal cardinality:** can a pair have one row, multiple attempts, or multiple rows with different validity ranges?
+4. **Choose mapping:** direct `@ManyToMany` if pure link; association entity with two `@ManyToOne`s if the link has its own semantics.
+5. **Choose primary key:** surrogate ID or composite ID; do not forget unique constraints independent of the ID.
+6. **Define lifecycle:** physical link delete, soft delete, state transitions, history retention, or audit events?
+7. **Assign ownership:** both FKs belong to the association entity; inverse `@OneToMany` only when genuinely needed; choose cascades wisely.
+8. **Design API/service:** register, cancel, approve, change role, renew; do not let arbitrary setters or collection edits break invariants.
+9. **Protect data in DB:** FK, NOT NULL, UNIQUE, CHECK, indexes, version/concurrency as needed.
+10. **Plan queries:** filter by status/time, pagination, projections, and fetch strategies; never load the full object graph when only a few rows are needed.
+11. **Plan migration:** if already using `@ManyToMany` in production, preserve data and avoid competing write paths.
+12. **Test:** domain transitions, flush/clear round-trips, constraints, concurrency, and historical data.
 
-Một phép nhớ nhanh:
+A quick mnemonic:
 
 ~~~text
 @ManyToMany:
     Student.courses ↔ Course.students
-    Join table chỉ biểu diễn có / không có liên kết.
+    Join table only represents presence / absence of a link.
 
 Association entity:
     Student ── Enrollment ── Course
-    Enrollment có thuộc tính, identity và lifecycle riêng.
-    Hai FK được ánh xạ bởi hai @ManyToOne.
-    Có thể dùng @OneToMany(mappedBy = ...) để duyệt ngược.
-    UNIQUE, FK, CHECK và transaction bảo vệ dữ liệu thực.
+    Enrollment has its own attributes, identity, and lifecycle.
+    Two FKs are mapped by two @ManyToOne associations.
+    Can use @OneToMany(mappedBy = ...) for reverse traversal.
+    UNIQUE, FK, CHECK, and transactions protect real data.
 ~~~
 
-**Kết luận:** cần chuyển bảng liên kết thành entity riêng khi **mối liên kết đã trở thành một phần của domain với dữ liệu, trạng thái, hành vi, lịch sử hoặc định danh riêng**. @ManyToMany giúp mô hình gọn cho các cặp quan hệ thuần túy; association entity giúp biểu diễn Enrollment, Membership, OrderLine và những liên kết nghiệp vụ phức tạp một cách chính xác. Quyết định đúng không chỉ nằm ở annotation JPA mà còn ở **khóa chính, ràng buộc database, vòng đời, transaction, query và kế hoạch phát triển dữ liệu lâu dài**.
+**Conclusion:** promote a join table to a separate entity when **the link itself has become part of the domain with its own data, status, behavior, history, or identity**. `@ManyToMany` keeps models concise for pure relationship pairs; association entities accurately represent `Enrollment`, `Membership`, `OrderLine`, and complex business links. The right decision lies not only in JPA annotations, but in **primary keys, database constraints, lifecycles, transactions, queries, and long-term data evolution**.

@@ -1,75 +1,75 @@
-# Commit offset khi bỏ qua, chuyển lỗi hoặc xử lý một phần lô
+# Offset Commits When Skipping, Failing Over, or Partially Processing a Batch
 
-## Mục tiêu
+## Objectives
 
-Consumer không phải lúc nào cũng xử lý thành công mọi record đã poll. Có record lỗi tạm thời cần retry, record không hợp lệ cần chuyển sang dead-letter topic (DLT), record được phép bỏ qua sau khi ghi nhận, hoặc một batch chỉ xử lý thành công một phần. Trong các trường hợp này, commit offset sai có thể làm mất record chưa xử lý; không commit đúng lúc có thể khiến record đã xử lý bị đọc lại.
+Consumers do not always process every polled record successfully. Some records hit transient errors needing retries, some are invalid and must move to a dead-letter topic (DLT), some can be intentionally skipped after auditing, and some batches succeed only partially. In these scenarios, committing the wrong offset can drop unprocessed records, while failing to commit at the right boundary can cause already processed records to be re-read.
 
-Nguyên tắc cốt lõi là Kafka lưu **vị trí tiếp theo cần đọc** cho từng partition. Ứng dụng chỉ được commit qua một record khi đã có quyết định xử lý cuối cùng cho record đó và mọi record đứng trước nó trong cùng partition đã hoàn tất. Với xử lý một phần batch, cần theo dõi riêng từng partition thay vì commit offset lớn nhất của toàn batch.
+The core rule is that Kafka stores the **next position to read** for each partition. An application may only commit past a record once a final processing decision has been reached for that record and every preceding record in the same partition has completed. For partial batch processing, progress must be tracked independently per partition rather than committing a single highest offset across the entire batch.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt retry, skip có chủ đích, recover/DLT và xử lý một phần batch.
-- Giải thích vì sao committed offset là next offset chứ không phải offset của record cuối cùng.
-- Commit an toàn khi một record bị bỏ qua hoặc chuyển sang DLT.
-- Theo dõi contiguous completed offset theo từng partition khi xử lý song song.
-- Chọn `AckMode` và error handler phù hợp trong Spring Kafka.
-- Xử lý batch listener thất bại tại một record cụ thể.
-- Thiết kế DLT publication, audit và offset commit để tránh mất hoặc nhân đôi dữ liệu.
-- Kiểm thử các cửa sổ lỗi giữa xử lý nghiệp vụ và commit offset.
+- Distinguish retries, intentional skips, DLT recovery, and partial batch processing.
+- Explain why the committed offset is the next offset rather than the last processed record's offset.
+- Commit safely when a record is skipped or moved to a DLT.
+- Track contiguous completed offsets per partition under parallel processing.
+- Choose suitable `AckMode` settings and error handlers in Spring Kafka.
+- Handle batch listener failures at a specific record.
+- Design DLT publication, auditing, and offset commits to prevent data loss or duplication.
+- Test failure windows between business processing and offset commits.
 
-## 1. Offset commit lưu vị trí tiếp theo cần đọc
+## 1. Offset Commits Store the Next Position to Read
 
-Giả sử consumer xử lý partition `orders-0` và nhận các record có offset 40, 41, 42. Sau khi xử lý thành công record 40, vị trí tiếp theo cần đọc là 41. Vì vậy ứng dụng commit `OffsetAndMetadata(41)`, không commit 40.
+Suppose a consumer reads partition `orders-0` and receives offsets 40, 41, and 42. After successfully processing record 40, the next position to read is 41. Therefore, the application commits `OffsetAndMetadata(41)`, not 40.
 
-| Record đã xử lý xong | Offset cần commit | Ý nghĩa sau restart |
+| Completed Record | Offset to Commit | Behavior After Restart |
 |---:|---:|---|
-| 40 | 41 | Đọc tiếp từ record 41 |
-| 41 | 42 | Đọc tiếp từ record 42 |
-| 42 | 43 | Đọc tiếp từ record 43 |
+| 40 | 41 | Resumes reading from record 41 |
+| 41 | 42 | Resumes reading from record 42 |
+| 42 | 43 | Resumes reading from record 43 |
 
-Commit offset 42 sau khi mới xử lý record 41 là đúng. Commit offset 41 sau khi xử lý record 41 sẽ khiến record 41 được đọc lại. Commit offset 43 trước khi record 42 hoàn tất có thể làm record 42 bị bỏ qua sau restart.
+Committing offset 42 after completing record 41 is correct. Committing offset 41 after completing record 41 causes record 41 to be re-read. Committing offset 43 before record 42 finishes can skip record 42 after a restart.
 
 ```mermaid
 flowchart LR
     A[Offset 40] --> B[Offset 41] --> C[Offset 42] --> D[Offset 43]
-    B -. Commit 41 sau khi xử lý 40 .-> E[Next position = 41]
-    C -. Commit 42 sau khi xử lý 41 .-> F[Next position = 42]
+    B -. Commit 41 after processing 40 .-> E[Next position = 41]
+    C -. Commit 42 after processing 41 .-> F[Next position = 42]
 ```
 
-Offset là vị trí trong log, không phải số lượng record ứng dụng nhìn thấy. Với `read_committed`, aborted records và control records có thể tạo khoảng trống. Khi xử lý tuần tự một record, `record.offset() + 1` là vị trí sau record đó. Khi xử lý toàn bộ poll result của một partition, `consumer.position(partition)` có thể phản ánh next position sau cả những offset bị lọc; chỉ dùng nó nếu toàn bộ record hiển thị trước vị trí đó đã có kết quả xử lý an toàn.
+Offsets represent log positions, not the count of records seen by the application. Under `read_committed`, aborted records and control records can create gaps. When processing one record sequentially, `record.offset() + 1` is the position following that record. When processing an entire poll result for a partition, `consumer.position(partition)` reflects the next position even past filtered offsets; use it only once every visible record prior to that position has reached a safe final outcome.
 
-## 2. Phân loại quyết định xử lý lỗi
+## 2. Classifying Error-Handling Decisions
 
-Trước khi commit, consumer cần xác định record thuộc trường hợp nào. Không nên gom mọi exception vào một nhánh `catch` rồi bỏ qua.
+Before committing, the consumer must determine which outcome applies to each record. Never lump every exception into a single `catch` block and skip it.
 
-| Kết quả | Hành động | Có được tiến offset qua record? |
+| Outcome | Action | May Offset Advance Past Record? |
 |---|---|---|
-| Xử lý thành công | Ghi nhận kết quả nghiệp vụ | Có |
-| Lỗi tạm thời | Retry theo backoff hoặc để record được đọc lại | Chưa, cho tới khi xử lý thành công hoặc có quyết định recover cuối cùng |
-| Lỗi dữ liệu không thể sửa tự động | Ghi DLT kèm payload và exception metadata | Chỉ sau khi DLT được ghi thành công và chính sách recover cho phép |
-| Bỏ qua có chủ đích | Ghi audit/metric và áp dụng skip policy | Có, sau khi quyết định bỏ qua được ghi nhận bền vững nếu nghiệp vụ yêu cầu |
-| Xử lý một phần batch | Commit prefix đã hoàn tất theo từng partition | Chỉ qua phần liên tục đã hoàn tất |
-| Lỗi không xác định kết quả | Đối soát hoặc retry idempotent | Không tự ý commit để che lỗi |
+| Processing succeeded | Persist business outcome | Yes |
+| Transient error | Retry with backoff or leave record for re-delivery | Not until processing succeeds or a final recovery decision is made |
+| Unrecoverable data error | Publish to DLT with payload and exception metadata | Only after DLT write succeeds and recovery policy permits |
+| Intentional skip | Record audit/metrics and apply skip policy | Yes, once the skip decision is durably audited if business requires |
+| Partial batch completion | Commit completed prefix per partition | Only past the contiguous completed prefix |
+| Ambiguous outcome | Reconcile or perform idempotent retry | Never commit blindly to hide errors |
 
-### 2.1. Retry không đồng nghĩa skip
+### 2.1. Retrying Does Not Mean Skipping
 
-Lỗi timeout database hoặc broker tạm thời thường cần retry. Nếu commit offset ngay sau lỗi, record sẽ bị bỏ qua vĩnh viễn trong group đó. Nếu không commit, record có thể được đọc lại sau restart/rebalance.
+Transient database timeouts or broker disconnects usually call for retries. Committing offsets right after a failure skips the record permanently for that consumer group. Leaving it uncommitted lets the record be re-read after restart or rebalance.
 
-Retry có giới hạn cần có backoff, số lần thử hoặc deadline, metric và chính sách cuối cùng. Sau khi hết retry, ứng dụng phải quyết định dừng partition, chuyển DLT hoặc bỏ qua theo nghiệp vụ. Không nên tự động skip chỉ để consumer lag giảm.
+Bounded retries require backoff, attempt or deadline caps, metrics, and a terminal policy. Once retries exhaust, the application must decide to halt the partition, move to a DLT, or skip per business rules. Never automatically skip merely to lower consumer lag.
 
-### 2.2. Skip là quyết định nghiệp vụ có audit
+### 2.2. Skipping Is an Audited Business Decision
 
-Skip chỉ phù hợp khi record được xác định không cần xử lý hoặc đã được xử lý thay thế. Ví dụ event trùng đã có event ID trong inbox, hoặc record bị loại theo quy tắc lọc được phê duyệt.
+Skipping is only valid when a record is confirmed unnecessary or already superseded—for instance, a duplicate event whose event ID already exists in an inbox, or a record filtered under an approved business rule.
 
-Với record sai schema hoặc dữ liệu không hợp lệ, thường nên chuyển DLT để có thể điều tra và sửa sau. Nếu skip, hãy ghi ít nhất topic, partition, offset, key, event ID, lý do và thời điểm. Nếu audit là yêu cầu nghiệp vụ, lưu audit bền vững trước khi commit offset.
+For schema-invalid or corrupt data records, route to a DLT so they can be investigated and fixed later. When skipping, log at least topic, partition, offset, key, event ID, reason, and timestamp. If auditing is a business requirement, persist the audit record durably before committing the offset.
 
-## 3. Commit khi bỏ qua một record
+## 3. Committing When Skipping a Record
 
-Giả sử partition `orders-0` có offset 40, 41, 42. Record 40 xử lý thành công, record 41 được xác định là duplicate theo event ID và được phép skip, record 42 tiếp tục xử lý thành công.
+Suppose partition `orders-0` contains offsets 40, 41, and 42. Record 40 succeeds, record 41 is identified as a duplicate by event ID and allowed to skip, and record 42 succeeds.
 
-Nếu skip 41 sau khi đã ghi nhận quyết định, consumer có thể tiến offset qua 41. Nhưng không được commit 43 trước khi record 42 hoàn tất. Nếu batch đang xử lý tuần tự, có thể commit theo từng record hoặc commit một lần sau khi cả ba record đã có kết quả cuối cùng.
+Once record 41 is skipped after recording the decision, the consumer may advance past 41. However, do not commit 43 before record 42 finishes. In a sequential batch loop, you can commit per record or commit once after all three records reach final outcomes.
 
-### 3.1. Ví dụ Java: skip có audit rồi commit
+### 3.1. Java Example: Audited Skip Followed by Commit
 
 ```java
 ConsumerRecord<String, String> record = records.iterator().next();
@@ -91,41 +91,41 @@ try {
 }
 ```
 
-Ví dụ giả định chỉ có một record đang xử lý trong partition đó và `auditSkippedEvent()` đã ghi nhận thành công. Nếu consumer đã poll thêm record phía sau, commit `record.offset() + 1` vẫn giữ vị trí tại record kế tiếp; không được commit `consumer.position(tp)` nếu các record sau còn pending.
+This example assumes a single record is being processed on that partition and `auditSkippedEvent()` completed durably. If the consumer already polled later records, committing `record.offset() + 1` still keeps the position at the next record; never commit `consumer.position(tp)` while later records remain pending.
 
-Nếu audit ghi vào database hoặc hệ thống ngoài Kafka, commit offset và audit không tự động nằm trong cùng transaction. Crash sau audit nhưng trước commit có thể làm record được đọc lại; audit nên idempotent theo event ID hoặc topic-partition-offset.
+If audits are written to a database or external system outside Kafka, the offset commit and audit do not automatically share a transaction. Crashing after the audit but before committing causes the record to be re-read; keep audits idempotent by event ID or topic-partition-offset.
 
-### 3.2. Không dùng `seek()` thay cho commit
+### 3.2. Never Use `seek()` Instead of Commit
 
-`consumer.seek(tp, offset)` chỉ thay đổi vị trí đọc trong phiên consumer hiện tại. Nó không ghi committed offset cho group. Khi consumer restart hoặc rebalance, group có thể quay lại committed offset cũ.
+`consumer.seek(tp, offset)` only changes the read cursor within the current consumer session. It does not persist committed offsets for the consumer group. Upon restart or rebalance, the group can revert to the old committed offset.
 
-Để skip bền vững, cần commit next offset theo chính sách. Nếu vừa `seek()` vừa commit, hãy chắc chắn vị trí seek và committed offset nhất quán. API consumer chỉ được gọi trên owner/poll thread.
+For durable skips, commit the next offset per policy. If combining `seek()` and commits, ensure the seek position and committed offset align. Consumer APIs must only be called on the owning/poll thread.
 
-## 4. Commit khi chuyển record sang Dead Letter Topic
+## 4. Committing When Routing Records to a Dead Letter Topic
 
-DLT giữ record không xử lý được để điều tra hoặc re-drive sau khi sửa lỗi. Một DLT record nên có đủ thông tin để truy vết nguồn:
+A DLT retains unprocessable records for investigation or redrive after fixing the cause. A DLT record should contain sufficient traceability:
 
-- Payload và key gốc.
-- Original topic, partition và offset.
-- Event ID và timestamp gốc nếu có.
-- Exception class, message và thời điểm lỗi.
-- Số lần delivery/retry và consumer group.
-- Correlation ID hoặc trace ID.
+- Original payload and key.
+- Original topic, partition, and offset.
+- Event ID and original timestamp if present.
+- Exception class, message, and failure timestamp.
+- Delivery/retry count and consumer group.
+- Correlation ID or trace ID.
 
-Quy tắc quan trọng: **chỉ tiến input offset sau khi việc publish DLT đã được xác nhận thành công**. Nếu DLT publish thất bại, không được coi record đã recover.
+Crucial rule: **advance the input offset only after the DLT publish is confirmed successful**. If DLT publishing fails, never consider the record recovered.
 
-### 4.1. Cửa sổ lỗi khi DLT và offset commit tách rời
+### 4.1. Failure Window When DLT Publish and Offset Commit Are Separate
 
-Nếu publish DLT và commit input offset là hai thao tác độc lập, có thể xảy ra:
+If publishing to the DLT and committing the input offset are two separate operations, two failure modes arise:
 
-1. DLT publish thành công, process crash trước khi commit input offset: record nguồn được đọc lại và có thể tạo thêm một DLT record.
-2. Commit input offset trước, DLT publish thất bại: record nguồn bị bỏ qua nhưng không có bản sao trong DLT.
+1. DLT publish succeeds, process crashes before input offset commit: the source record is re-read and can create another DLT entry.
+2. Input offset commits first, DLT publish fails: the source record is skipped with no copy in the DLT.
 
-Thứ tự an toàn cho at-least-once là publish DLT thành công trước, sau đó mới commit input offset. Cách này có thể tạo duplicate ở DLT trong cửa sổ crash đầu tiên, nên DLT consumer hoặc quy trình vận hành cần deduplicate theo source topic-partition-offset hoặc event ID.
+The safe order for at-least-once guarantees is confirming the DLT publish first, then committing the input offset. This accepts potential DLT duplicates in the first crash window, so DLT consumers or operational processes must deduplicate by source topic-partition-offset or event ID.
 
-Nếu cả DLT record và input offset đều nằm trong Kafka, có thể dùng Kafka transaction để publish DLT và gửi input offset vào cùng transaction. Khi transaction commit, cả hai cùng có hiệu lực; khi abort, cả hai cùng không được commit. Consumer đọc DLT nên dùng `read_committed` nếu DLT được ghi transactional.
+When both the DLT record and input offset live in Kafka, a Kafka transaction can publish to the DLT and commit input offsets atomically. When the transaction commits, both take effect together; on abort, neither commits. DLT consumers should use `read_committed` when DLTs are written transactionally.
 
-### 4.2. Ví dụ Java: publish DLT trước rồi commit
+### 4.2. Java Example: Publish to DLT First, Then Commit
 
 ```java
 ProducerRecord<String, String> dltRecord = new ProducerRecord<>(
@@ -139,7 +139,7 @@ dltRecord.headers().add("original-offset",
 dltRecord.headers().add("error-class",
         exception.getClass().getName().getBytes(StandardCharsets.UTF_8));
 
-// Chờ broker xác nhận DLT publish theo acks đã cấu hình.
+// Wait for broker acknowledgment per configured acks before committing.
 dltProducer.send(dltRecord).get();
 
 TopicPartition tp = new TopicPartition(record.topic(), record.partition());
@@ -147,11 +147,11 @@ consumer.commitSync(Map.of(
         tp, new OffsetAndMetadata(record.offset() + 1)));
 ```
 
-Đây là skeleton cho trường hợp xử lý tuần tự, một record tại một thời điểm. Cần xử lý `InterruptedException`, `ExecutionException`, timeout và shutdown đúng cách. Nếu `send().get()` lỗi, không commit input offset. Nếu DLT đã được broker ghi nhưng response bị mất, retry có thể tạo DLT duplicate; giữ source identity để deduplicate.
+This skeleton handles sequential single-record processing. Production code must properly handle `InterruptedException`, `ExecutionException`, timeouts, and shutdown. If `send().get()` fails, never commit the input offset. If the broker appended the DLT record yet the response was lost, retries can create DLT duplicates; retain source identity for deduplication.
 
-### 4.3. Atomic DLT và offset bằng Kafka transaction
+### 4.3. Atomic DLT and Offsets with Kafka Transactions
 
-Khi yêu cầu không có cửa sổ giữa publish DLT và commit input offset, dùng transactional producer:
+When no gap between DLT publishing and input offset commit is acceptable, use a transactional producer:
 
 ```java
 dltProducer.beginTransaction();
@@ -169,23 +169,23 @@ try {
 }
 ```
 
-Ví dụ cần producer đã `initTransactions()`, `transactional.id` duy nhất cho instance đang chạy, consumer tắt auto commit và consumer group metadata hợp lệ. Transaction chỉ bao phủ Kafka DLT record và Kafka offset; nó không bao gồm audit/database/API ngoài Kafka. DLT consumer nên dùng `isolation.level=read_committed` để không nhìn thấy DLT record của transaction bị abort.
+This requires a producer initialized via `initTransactions()`, a unique `transactional.id` per active instance, disabled consumer auto-commit, and valid consumer group metadata. Transactions cover only Kafka DLT records and Kafka offsets; they do not cover external audits, databases, or APIs. DLT consumers should configure `isolation.level=read_committed` to ignore records from aborted transactions.
 
-## 5. Commit khi xử lý một phần batch
+## 5. Committing During Partial Batch Processing
 
-Một lần `poll()` có thể trả record từ nhiều partition. Batch không phải một dãy offset toàn cục; mỗi partition có vị trí độc lập.
+A single `poll()` can return records from multiple partitions. A batch does not share a single global offset sequence; each partition tracks its own position independently.
 
-Ví dụ poll trả:
+Suppose a poll returns:
 
-| Partition | Record theo thứ tự | Kết quả xử lý |
+| Partition | Records in Order | Processing Result |
 |---|---|---|
-| `orders-0` | 40, 41, 42 | 40 thành công, 41 lỗi, 42 chưa xử lý |
-| `orders-1` | 70, 71 | 70 và 71 thành công |
+| `orders-0` | 40, 41, 42 | 40 succeeded, 41 failed, 42 unprocessed |
+| `orders-1` | 70, 71 | 70 and 71 succeeded |
 
-Commit an toàn:
+Safe commits:
 
-- `orders-0`: commit offset 41, tức vị trí record lỗi 41 sẽ được đọc lại. Không commit 43 vì record 41/42 chưa hoàn tất.
-- `orders-1`: commit offset 72 vì cả hai record đã hoàn tất.
+- `orders-0`: commit offset 41 so failing record 41 is re-read. Never commit 43 because records 41 and 42 are unfinished.
+- `orders-1`: commit offset 72 because both records completed.
 
 ```mermaid
 flowchart TD
@@ -200,45 +200,45 @@ flowchart TD
     end
 ```
 
-### 5.1. Ví dụ commit map theo partition
+### 5.1. Example: Per-Partition Offset Commit Map
 
 ```java
 Map<TopicPartition, OffsetAndMetadata> safeOffsets = new HashMap<>();
 
-// Partition 0: record 40 thành công; record 41 lỗi.
+// Partition 0: record 40 succeeded; record 41 failed.
 safeOffsets.put(new TopicPartition("orders", 0),
         new OffsetAndMetadata(41));
 
-// Partition 1: record 70 và 71 đều thành công.
+// Partition 1: records 70 and 71 both succeeded.
 safeOffsets.put(new TopicPartition("orders", 1),
         new OffsetAndMetadata(72));
 
 consumer.commitSync(safeOffsets);
 ```
 
-Không gọi `consumer.commitSync()` không tham số sau khi chỉ xử lý một phần batch. Lệnh đó commit vị trí hiện tại của consumer, có thể đã tiến qua cả những record chưa xử lý xong. Hãy commit map offset đã tính theo kết quả thực tế.
+Never call zero-argument `consumer.commitSync()` after partially processing a batch. It commits the consumer's current fetch position, which may already sit past unfinished records. Always commit an explicit offset map computed from actual outcomes.
 
-### 5.2. Xử lý song song: chỉ commit contiguous prefix
+### 5.2. Parallel Processing: Commit Only the Contiguous Prefix
 
-Nếu worker xử lý record song song, offset 42 có thể hoàn tất trước offset 41. Không được commit 43 khi 41 còn pending. Mỗi partition cần một completion tracker giữ thứ tự các record đã dispatch:
+When worker threads process records concurrently, offset 42 can finish before offset 41. Never commit 43 while 41 remains pending. Each partition needs a completion tracker preserving the order of dispatched records:
 
-| Offset | Trạng thái | Commit candidate |
+| Offset | Status | Commit Candidate |
 |---:|---|---|
-| 40 | Hoàn tất | Có thể tiến qua 40 |
-| 41 | Đang xử lý | Dừng tại 41 |
-| 42 | Hoàn tất | Chưa thể tiến qua 41 |
+| 40 | Completed | Can advance past 40 |
+| 41 | In progress | Stops at 41 |
+| 42 | Completed | Cannot advance past 41 yet |
 
-Khi 41 hoàn tất hoặc được recover/skip có chủ đích, tracker mới có thể tiến qua 41 và 42. Commit candidate là next offset sau record cuối cùng của prefix liên tục đã có kết quả cuối cùng.
+Once 41 completes or is intentionally recovered/skipped, the tracker can advance past 41 and 42. The commit candidate is the next offset after the last record of the contiguous prefix that has reached a final outcome.
 
-Không giả định offset phải liên tiếp từng số nguyên khi `read_committed` có thể bỏ qua aborted/control records. Tracker nên giữ thứ tự record đã giao cho ứng dụng theo partition và xác định prefix hoàn tất trong thứ tự đó.
+Do not assume offsets must increment by consecutive integers when `read_committed` skips aborted or control records. Track records in the order delivered to the application per partition and identify the completed prefix within that sequence.
 
-### 5.3. Không để record phía sau vượt qua lỗi nếu ordering quan trọng
+### 5.3. Do Not Let Later Records Overtake Failures When Ordering Matters
 
-Ngay cả khi commit offset an toàn, worker có thể đã thực hiện side effect của offset 42 trước offset 41. Completion tracker chỉ bảo vệ commit; nó không tự giữ thứ tự nghiệp vụ. Nếu thứ tự trong partition quan trọng, xử lý tuần tự theo partition hoặc dùng serial executor cho mỗi partition. Chỉ song song giữa các partition hoặc key mà nghiệp vụ cho phép độc lập.
+Even with safe offset commits, a worker might already apply side effects for offset 42 ahead of offset 41. A completion tracker protects offset commits; it does not enforce business ordering. When per-partition ordering matters, process sequentially per partition or use a serial executor per partition. Run concurrently only across partitions or keys allowed to execute independently.
 
-## 6. Java Consumer: xử lý lỗi và commit rõ ràng
+## 6. Java Consumer: Explicit Error Handling and Commits
 
-Ví dụ sau minh họa xử lý tuần tự từng record với ba quyết định: thành công, duplicate được skip sau audit, hoặc lỗi khác được ném lên để retry/stop. Consumer tắt auto commit và commit next offset sau kết quả cuối cùng.
+The following example processes records sequentially with three outcomes: success, duplicate skipped after audit, or another error thrown for retry/stop. Auto-commit is disabled and the next offset commits after a final outcome.
 
 ```java
 Properties props = new Properties();
@@ -262,10 +262,10 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
                 process(record);
             } catch (DuplicateEventException duplicate) {
                 auditSkip(record, duplicate);
-                // Skip là kết quả cuối cùng đã được audit.
+                // Skip is a final audited outcome.
             } catch (PermanentDataException invalid) {
                 publishToDltAndWait(record, invalid);
-                // Chỉ tiếp tục nếu DLT publish đã được xác nhận.
+                // Proceed only after DLT publish is acknowledged.
             }
 
             TopicPartition tp = new TopicPartition(
@@ -277,27 +277,27 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
 }
 ```
 
-Ví dụ giả định vòng lặp xử lý theo thứ tự và không có worker xử lý song song trên cùng partition. `process()` ném lỗi tạm thời hoặc lỗi không được phân loại thì exception thoát ra; offset của record đó chưa được commit. Nếu muốn tiếp tục poll sau lỗi, phải có retry/DLT policy rõ ràng và bảo đảm không commit vượt qua record thất bại.
+This example assumes sequential processing without concurrent workers on the same partition. If `process()` throws a transient or unclassified exception, it escapes and the record's offset stays uncommitted. To keep polling after errors, establish clear retry/DLT policies and ensure offsets never advance past failing records.
 
-Trong ứng dụng có batch nhiều partition, commit từng record như ví dụ có thể tạo nhiều request. Có thể tích lũy safe offset map và commit theo batch sau khi mọi record trong prefix tương ứng hoàn tất.
+In high-throughput multi-partition batches, committing after every record adds round-trip overhead. Accumulate a safe offset map and commit per batch after each partition's prefix completes.
 
-## 7. Spring Kafka: AckMode và commit offset
+## 7. Spring Kafka: `AckMode` and Offset Commits
 
-Spring Kafka listener container quản lý poll loop và commit offset theo `AckMode`. Cần chọn mode phù hợp với mức độ kiểm soát cần thiết.
+Spring Kafka listener containers manage the poll loop and offset commits according to `AckMode`. Select the mode matching the required level of control.
 
-| AckMode | Thời điểm commit (khi auto commit tắt) | Phù hợp |
+| AckMode | Commit Timing (When Auto-Commit Disabled) | Best Fit |
 |---|---|---|
-| `RECORD` | Sau khi listener xử lý thành công từng record | Record listener xử lý tuần tự |
-| `BATCH` | Sau khi tất cả record trong poll batch được xử lý thành công | Batch listener hoặc xử lý batch nguyên khối |
-| `TIME` | Khi hết khoảng thời gian cấu hình và batch xử lý đã hoàn tất | Cần gom commit theo thời gian |
-| `COUNT` | Khi đạt số record cấu hình và batch xử lý đã hoàn tất | Cần gom commit theo số lượng |
-| `COUNT_TIME` | Khi đạt count hoặc time và batch đã hoàn tất | Kết hợp hai điều kiện |
-| `MANUAL` | Listener gọi acknowledge; container commit theo semantics manual sau batch | Muốn ứng dụng quyết định thời điểm acknowledge |
-| `MANUAL_IMMEDIATE` | Commit ngay khi acknowledge được gọi trên consumer thread; nếu gọi từ thread khác, hành vi phụ thuộc container và cần kiểm tra version | Cần điều khiển commit tường minh |
+| `RECORD` | After the listener processes each record cleanly | Sequential record listeners |
+| `BATCH` | After all records in the polled batch succeed | Batch listeners or atomic batch processing |
+| `TIME` | When configured interval elapses and batch completes | Time-based commit batching |
+| `COUNT` | When configured record count is reached and batch completes | Count-based commit batching |
+| `COUNT_TIME` | When either count or time triggers and batch completes | Combining both conditions |
+| `MANUAL` | Listener calls acknowledge; container commits per manual semantics after batch | Application controls acknowledgment timing |
+| `MANUAL_IMMEDIATE` | Commits immediately when acknowledge is called on consumer thread; calling from other threads varies by container version | Explicit commit control |
 
-`AckMode` không thay thế error handler. Nếu listener ném exception, container/error handler quyết định retry, recover, seek và commit như thế nào. Không được giả định exception bị bắt và log trong listener sẽ khiến container tự biết record thất bại.
+`AckMode` does not replace an error handler. When a listener throws an exception, the container and error handler decide how retries, recovery, seeks, and commits behave. Never assume catching and logging an exception inside the listener lets the container know the record failed.
 
-### 7.1. Cấu hình record listener
+### 7.1. Record Listener Configuration
 
 ```yaml
 spring:
@@ -308,9 +308,9 @@ spring:
       ack-mode: record
 ```
 
-Với `RECORD`, listener trả về bình thường thì container có thể commit record theo container semantics. Nếu listener ném exception, error handler sẽ quyết định retry hoặc recover; không tự commit record lỗi trước khi recovery hoàn tất.
+With `RECORD`, returning normally lets the container commit per container semantics. Throwing an exception delegates retry or recovery to the error handler without committing the failed record until recovery succeeds.
 
-### 7.2. Manual acknowledgment
+### 7.2. Manual Acknowledgment
 
 ```java
 @KafkaListener(topics = "orders", groupId = "orders-worker")
@@ -329,15 +329,15 @@ public void onMessage(ConsumerRecord<String, String> record,
 }
 ```
 
-Chỉ acknowledge sau khi xử lý, audit skip hoặc publish DLT thành công. Nếu publish DLT thất bại, để exception đi ra để error handler retry hoặc dừng theo policy; không acknowledge record đó.
+Acknowledge only after successful processing, audited skip, or confirmed DLT publish. If DLT publishing fails, allow the exception to propagate so the error handler retries or halts per policy; do not acknowledge that record.
 
-Ví dụ cần cấu hình `AckMode.MANUAL` hoặc `MANUAL_IMMEDIATE` và hiểu commit timing tương ứng. Không gọi `acknowledge()` sau khi bắt mọi exception chung; làm vậy biến lỗi chưa xử lý thành skip.
+This pattern requires configuring `AckMode.MANUAL` or `MANUAL_IMMEDIATE` and understanding their commit timing. Never call `acknowledge()` after catching generic exceptions; doing so turns unhandled errors into silent skips.
 
-## 8. Spring Kafka: DefaultErrorHandler và DeadLetterPublishingRecoverer
+## 8. Spring Kafka: `DefaultErrorHandler` and `DeadLetterPublishingRecoverer`
 
-Với record listener, `DefaultErrorHandler` hỗ trợ retry có backoff rồi gọi recoverer khi hết retry. `DeadLetterPublishingRecoverer` có thể publish record lỗi sang DLT. Cần cấu hình producer/template, topic đích và xử lý lỗi publish DLT.
+For record listeners, `DefaultErrorHandler` provides backoff retries and invokes a recoverer upon exhaustion. `DeadLetterPublishingRecoverer` publishes failing records to a DLT. Configure the producer/template, destination topics, and DLT publish error handling.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration:
 
 ```java
 @Bean
@@ -357,23 +357,23 @@ DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<Object, Object> template) {
 }
 ```
 
-Trong ví dụ, `FixedBackOff(1000, 2)` cấu hình hai lần retry sau lần giao đầu, mỗi lần cách nhau một giây. Exception không retryable được chuyển thẳng tới recovery. Topic DLT cần tồn tại hoặc được tạo theo chính sách provisioning; `DeadLetterPublishingRecoverer` mặc định thường định tuyến tới tên topic có hậu tố `.DLT` và giữ partition tương ứng nếu topic đích đủ partition. Hãy cấu hình destination resolver rõ ràng nếu naming/partition strategy khác.
+Here, `FixedBackOff(1000, 2)` configures two retries after the initial attempt, spaced one second apart. Non-retryable exceptions go straight to recovery. Ensure DLT topics exist or are provisioned; by default `DeadLetterPublishingRecoverer` targets `<topic>.DLT` on the matching partition if enough partitions exist. Configure an explicit destination resolver if naming or partitioning differs.
 
-Không được xem việc recoverer được gọi là bằng chứng DLT đã publish nếu send thất bại. Kiểm tra kết quả gửi và cấu hình `failIfSendResultIsError` phù hợp phiên bản Spring Kafka đang dùng để lỗi publish được truyền lại thay vì bị coi là recover thành công.
+Do not treat merely invoking the recoverer as proof of DLT publication if sending fails. Verify send outcomes and configure `failIfSendResultIsError` per your Spring Kafka version so send failures propagate instead of being treated as recovered.
 
-### 8.1. Commit sau recovery
+### 8.1. Committing After Recovery
 
-Với record listener, container/error handler có thể commit offset sau khi record được recover thành công. Nếu dùng `MANUAL_IMMEDIATE`, cần cấu hình `commitRecovered` theo yêu cầu và đúng điều kiện của phiên bản Spring Kafka. `ackAfterHandle` cũng ảnh hưởng việc container commit sau khi error handler xử lý xong.
+For record listeners, the container/error handler can commit offsets once a record recovers cleanly. With `MANUAL_IMMEDIATE`, configure `commitRecovered` as needed and in line with your Spring Kafka version. `ackAfterHandle` also influences whether the container commits after the error handler completes.
 
-Không bật các cờ này theo mẫu copy-paste mà chưa kiểm tra AckMode, transactional/non-transactional container và version. Điều quan trọng là thứ tự: recovery phải hoàn tất trước khi input offset được xác nhận.
+Never copy-paste these flags without checking `AckMode`, transactional vs. non-transactional containers, and framework version. The critical ordering invariant remains: recovery must complete before the input offset is acknowledged.
 
-## 9. Batch listener: xử lý thất bại tại một phần tử
+## 9. Batch Listeners: Handling Failure at a Single Element
 
-Batch listener nhận nhiều record trong một lần gọi. Nếu một record ở giữa batch lỗi, container cần biết record nào thất bại để quyết định commit phần trước và retry phần còn lại.
+Batch listeners receive multiple records per call. If a record mid-batch fails, the container needs to know which record failed to commit the preceding slice and retry the remainder.
 
-Spring Kafka hỗ trợ `BatchListenerFailedException` để listener chỉ rõ index hoặc record thất bại. Với `DefaultErrorHandler`, các record trước vị trí lỗi có thể được commit, record lỗi và phần còn lại được seek/retry theo policy. Nếu recoverer chuyển record lỗi sang DLT thành công, container có thể tiếp tục theo semantics của handler.
+Spring Kafka supports `BatchListenerFailedException` so the listener can indicate the failing index or record. With `DefaultErrorHandler`, records before the failure index can be committed while the failing record and following records are sought/retried per policy. If the recoverer successfully routes the failing record to a DLT, the container can advance per handler semantics.
 
-Ví dụ listener:
+Listener example:
 
 ```java
 @KafkaListener(topics = "orders", groupId = "orders-batch")
@@ -384,7 +384,7 @@ public void onBatch(List<ConsumerRecord<String, String>> records) {
             process(record);
         } catch (Exception ex) {
             throw new BatchListenerFailedException(
-                    "Không xử lý được record tại index " + index,
+                    "Unable to process record at index " + index,
                     ex,
                     index);
         }
@@ -392,34 +392,34 @@ public void onBatch(List<ConsumerRecord<String, String>> records) {
 }
 ```
 
-Constructor overload của `BatchListenerFailedException` có thể khác theo phiên bản Spring Kafka; dùng overload nhận index hoặc record theo API của dependency. Không bắt exception rồi tiếp tục vòng lặp nếu chưa có chính sách cho record lỗi.
+`BatchListenerFailedException` constructor overloads can differ across Spring Kafka versions; use the overload accepting index or record matching your dependency API. Never catch an exception and continue the loop without an explicit policy for the failed record.
 
-### 9.1. Commit phần trước, retry phần lỗi và phía sau
+### 9.1. Commit Preceding Slice, Retry Failed and Later Records
 
-Giả sử batch của partition `orders-0` gồm offset 100, 101, 102, 103 và offset 102 lỗi:
+Suppose a batch from partition `orders-0` contains offsets 100, 101, 102, and 103, and offset 102 fails:
 
-| Offset | Kết quả | Hành vi |
+| Offset | Outcome | Behavior |
 |---:|---|---|
-| 100 | Thành công | Có thể commit qua record này |
-| 101 | Thành công | Có thể commit qua record này |
-| 102 | Lỗi | Retry hoặc recover theo error handler |
-| 103 | Chưa xử lý | Chờ sau khi record lỗi được giải quyết |
+| 100 | Succeeded | Safe to commit past this record |
+| 101 | Succeeded | Safe to commit past this record |
+| 102 | Failed | Retry or recover via error handler |
+| 103 | Unprocessed | Wait until failing record is resolved |
 
-Sau khi hai record đầu hoàn tất, next offset an toàn là 102. Không commit 104. Nếu 102 được recover thành công và 103 xử lý thành công, offset có thể tiến tiếp.
+After the first two records finish, the safe next offset is 102. Never commit 104. Once 102 recovers and 103 succeeds, offsets can advance.
 
-Nếu batch có nhiều partition, việc commit phần trước được tính riêng cho mỗi partition. Không lấy index trong list làm offset vì index là vị trí trong batch, còn offset là vị trí trong partition log.
+If a batch spans multiple partitions, the preceding commit slice is calculated independently per partition. Never equate a list index with a Kafka offset—an index is a position in the batch, whereas an offset is a position in a partition log.
 
-### 9.2. Khi listener không xác định index lỗi
+### 9.2. When a Batch Listener Fails Without Identifying the Index
 
-Nếu listener ném exception thông thường mà không chỉ ra record lỗi, container không thể biết chính xác phần nào đã hoàn tất. Với batch listener, fallback có thể retry toàn bộ batch. Điều này có thể khiến các record đã xử lý trước đó được gọi lại; nghiệp vụ cần idempotent.
+If a listener throws an ordinary exception without pinpointing the failing record, the container cannot tell what succeeded. For batch listeners, fallback behavior may retry the entire batch. Earlier successful records can then be re-invoked, requiring idempotent business logic.
 
-Nếu batch được xử lý song song, index lỗi đơn lẻ không đủ để mô tả mọi completion. Hãy dùng completion tracker theo partition hoặc chuyển sang mô hình record listener/worker có offset management rõ ràng.
+If the batch is processed concurrently, a single failing index cannot describe scattered completions. Use a per-partition completion tracker or switch to a record listener/worker architecture with explicit offset tracking.
 
-## 10. Partial batch acknowledgment
+## 10. Partial Batch Acknowledgment
 
-Từ Spring Kafka 3.0.10, batch listener có thể dùng `Acknowledgment.acknowledge(index)` để xác nhận một prefix của batch. Cơ chế này yêu cầu `AckMode.MANUAL_IMMEDIATE`, phải gọi trên listener thread và index phải nằm trong batch, tăng đơn điệu qua các lần acknowledge. Kiểm tra tài liệu của đúng phiên bản trước khi dùng.
+Starting in Spring Kafka 3.0.10, batch listeners can call `Acknowledgment.acknowledge(index)` to acknowledge a prefix of a batch. This requires `AckMode.MANUAL_IMMEDIATE`, must be called on the listener thread, and requires indices within the batch to increase monotonically across calls. Consult documentation for your exact version before adopting it.
 
-Cấu hình listener container tương ứng, ví dụ với Spring Boot:
+Matching listener container setup, e.g., in Spring Boot:
 
 ```yaml
 spring:
@@ -429,10 +429,10 @@ spring:
       ack-mode: manual_immediate
 ```
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
-// Cấu hình container: AckMode.MANUAL_IMMEDIATE
+// Container configured with: AckMode.MANUAL_IMMEDIATE
 @KafkaListener(topics = "orders", groupId = "orders-batch")
 public void onBatch(List<ConsumerRecord<String, String>> records,
                     Acknowledgment ack) {
@@ -440,22 +440,22 @@ public void onBatch(List<ConsumerRecord<String, String>> records,
         process(records.get(i));
 
         if (i == 4 && i < records.size() - 1) {
-            // Xác nhận prefix từ đầu batch tới index 4.
+            // Acknowledge prefix from start of batch up to index 4.
             ack.acknowledge(i);
         }
     }
-    // Xác nhận phần còn lại; index này luôn lớn hơn partial index nếu đã gọi.
+    // Acknowledge remainder; this index is always greater if partial ack ran.
     ack.acknowledge(records.size() - 1);
 }
 ```
 
-Partial acknowledgment xác nhận prefix của batch theo API container, không phải một cách tùy ý commit các index bất kỳ. Nếu phần sau lỗi, phần prefix đã acknowledge có thể không được đọc lại; phần chưa acknowledge cần được retry theo container semantics.
+Partial acknowledgment commits a batch prefix via container API—it does not allow committing arbitrary non-contiguous indices. If a later slice fails, the acknowledged prefix may not be re-read; unacknowledged records retry per container semantics.
 
-Không nhầm `acknowledge(index)` với việc worker tùy ý báo hoàn tất out-of-order. Nếu bật `asyncAcks` để acknowledge ngoài thứ tự, container sẽ trì hoãn commit cho đến khi các gap được lấp đầy và có thể pause consumer; không thể kết hợp tùy tiện với `nack()`. Kiểm tra phiên bản Spring Kafka trước khi dùng async acknowledgment.
+Do not confuse `acknowledge(index)` with arbitrary out-of-order worker completions. Enabling `asyncAcks` for out-of-order acknowledgments causes the container to defer commits until gaps fill and may pause the consumer; it cannot be freely combined with `nack()`. Verify Spring Kafka version details before enabling async acknowledgments.
 
-## 11. Xử lý một phần batch bằng Java Consumer thuần
+## 11. Partial Batch Processing with Plain Java Consumer
 
-Với Kafka Java client, ứng dụng tự chịu trách nhiệm theo dõi offset an toàn. Ví dụ poll trả record từ hai partition:
+With the plain Kafka Java client, the application tracks safe offsets directly. Example poll handling records from two partitions:
 
 ```java
 Map<TopicPartition, Long> nextOffsets = new HashMap<>();
@@ -474,7 +474,7 @@ for (TopicPartition tp : records.partitions()) {
             publishToDltAndWait(record, invalid);
             nextOffsets.put(tp, record.offset() + 1);
         } catch (Exception retryable) {
-            // Không commit qua record lỗi hoặc record phía sau trong partition.
+            // Do not commit past the failing record or later records in this partition.
             partitionBlocked.put(tp, true);
         }
     }
@@ -489,119 +489,119 @@ if (!commitMap.isEmpty()) {
 }
 ```
 
-Đây là skeleton cho xử lý tuần tự theo từng partition trong batch. Khi một record lỗi retryable, vòng lặp bỏ qua các record sau của partition đó và không cập nhật commit candidate nữa. Partition khác vẫn có thể tiếp tục xử lý.
+This skeleton handles sequential per-partition processing within a batch. Once a retryable failure hits, the loop skips later records on that partition and stops advancing its commit candidate, while other partitions keep progressing.
 
-Nếu dùng `read_committed` và poll đã đi qua aborted/control offsets, `record.offset()+1` sau record cuối cùng đã xử lý có thể chưa phản ánh hết vị trí hiện tại nếu có offset bị lọc sau record đó. Trong trường hợp commit toàn bộ record trả về của partition, có thể dùng `consumer.position(tp)` sau khi toàn bộ record hiển thị của partition đã có kết quả cuối cùng. Khi partition bị block giữa batch, commit next offset của record lỗi để lần sau đọc lại từ đó; không dùng position cuối poll vì có thể nhảy qua record chưa xử lý.
+Under `read_committed`, if a poll traverses aborted or control offsets, `record.offset() + 1` after the last processed record might not reflect the current position past filtered trailing offsets. When committing an entire partition poll result where every visible record reached a final outcome, `consumer.position(tp)` can be used. When a partition stalls mid-batch, commit the next offset of the failing record so it re-reads from there; never use the final poll position or you will skip unprocessed records.
 
-## 12. Commit thất bại và kết quả không xác định
+## 12. Commit Failures and Ambiguous Outcomes
 
-`commitSync()` có thể ném exception hoặc timeout. Có trường hợp broker đã lưu commit nhưng response không tới client. Vì vậy ứng dụng có thể không biết chắc commit đã thành công hay chưa.
+`commitSync()` can throw exceptions or time out. Sometimes the broker persisted the commit yet the response never reached the client, leaving the application unsure whether the commit succeeded.
 
-Hãy thiết kế xử lý theo at-least-once:
+Design for at-least-once processing:
 
-- Side effect của consumer idempotent theo event ID hoặc business key.
-- Không đánh dấu record thành công trước khi side effect bền vững hoàn tất.
-- Nếu commit không xác định, chấp nhận record có thể được đọc lại.
-- Ghi log topic, partition, offset, group ID và event ID để đối soát.
-- Không commit một offset cao hơn chỉ để tránh đọc lại nếu còn record chưa xử lý.
+- Make consumer side effects idempotent by event ID or business key.
+- Never mark a record done before durable side effects finish.
+- When a commit outcome is ambiguous, tolerate record re-delivery.
+- Log topic, partition, offset, group ID, and event ID for reconciliation.
+- Never commit a higher offset solely to prevent re-reads while records remain unprocessed.
 
-`commitAsync()` không chặn thread chờ phản hồi và có thể cải thiện throughput, nhưng callback cần quan sát lỗi. Tránh gửi nhiều commit async out-of-order khiến commit cũ hoàn tất sau commit mới và ghi lùi offset; nếu cần bảo đảm thứ tự commit, serialize commit hoặc dùng `commitSync()` tại ranh giới an toàn.
+`commitAsync()` avoids blocking on responses and can improve throughput, but callbacks must monitor failures. Avoid firing overlapping out-of-order async commits where an older commit completes after a newer one and regresses the offset; if strict commit order is needed, serialize commits or use `commitSync()` at safe boundaries.
 
-## 13. Kiểm thử các cửa sổ lỗi
+## 13. Testing Failure Windows
 
-Một bài kiểm thử hữu ích cần chủ động dừng consumer ở những thời điểm khác nhau:
+Thorough testing should intentionally stop consumers at different points:
 
-| Điểm crash | Trạng thái sau restart | Kỳ vọng an toàn |
+| Crash Point | State After Restart | Safe Expectation |
 |---|---|---|
-| Trước khi xử lý record | Offset chưa commit | Record được đọc lại |
-| Sau side effect, trước commit | Side effect có thể đã xảy ra | Record được đọc lại; idempotency ngăn tác động trùng |
-| Sau khi publish DLT, trước commit input | DLT có thể đã có record | Input được đọc lại; DLT có thể duplicate, dedupe theo source identity |
-| Sau commit input, trước khi DLT publish | Không an toàn nếu thứ tự sai | Có thể mất record khỏi luồng chính và không có DLT; không commit trước publish |
-| Sau transaction DLT + offset commit | Cả hai commit hoặc abort | Không có cửa sổ tách rời trong Kafka transaction |
-| Khi batch xử lý được một phần | Prefix đã commit, phần sau chưa commit | Restart đọc từ offset lỗi trở đi |
+| Before processing record | Offset uncommitted | Record is re-read |
+| After side effect, before commit | Side effect may have occurred | Record is re-read; idempotency prevents duplicate impact |
+| After DLT publish, before input commit | DLT may already contain record | Input re-reads; DLT may get a duplicate, dedupe via source identity |
+| After input commit, before DLT publish | Unsafe if ordering inverted | Record can be lost from main flow and absent from DLT; never commit before publish |
+| Using transactional DLT + offset commit | Both commit or both abort | No split window within the Kafka transaction |
+| Partial batch failure | Prefix committed, remainder uncommitted | Restart resumes at failing offset |
 
-### 13.1. Lab thực hành
+### 13.1. Hands-On Lab
 
-1. Tạo topic `orders-lab` với hai partition và gửi ít nhất 10 record cho mỗi partition.
-2. Chạy consumer với `enable.auto.commit=false`, in topic/partition/offset.
-3. Cấu hình một key hoặc payload gây `PermanentDataException` tại offset giữa batch.
-4. Thử policy DLT: publish record lỗi sang `orders-lab.DLT`, chờ xác nhận rồi commit next offset.
-5. Kill consumer ngay sau khi DLT publish nhưng trước commit; restart và quan sát DLT có thể chứa duplicate.
-6. Bổ sung dedup key từ original topic-partition-offset hoặc event ID, chạy lại và xác nhận không tạo side effect lần nữa.
-7. Thử một record lỗi retryable ở partition 0 và record tốt ở partition 1; xác nhận partition 1 vẫn có thể commit độc lập trong khi partition 0 dừng tại offset lỗi.
-8. Với Spring batch listener, ném `BatchListenerFailedException` tại index giữa batch và quan sát phần trước được commit, phần lỗi được retry/recover.
+1. Create topic `orders-lab` with two partitions and send at least 10 records per partition.
+2. Run a consumer with `enable.auto.commit=false`, printing topic/partition/offset.
+3. Configure a key or payload that triggers `PermanentDataException` at a mid-batch offset.
+4. Test the DLT policy: publish the failing record to `orders-lab.DLT`, await acknowledgment, then commit the next offset.
+5. Kill the consumer right after DLT publish yet before commit; restart and observe potential DLT duplicates.
+6. Add a dedup key from original topic-partition-offset or event ID, rerun, and verify side effects do not repeat.
+7. Inject a retryable failure on partition 0 alongside valid records on partition 1; confirm partition 1 commits independently while partition 0 stops at the failing offset.
+8. With a Spring batch listener, throw `BatchListenerFailedException` at a mid-batch index and observe the preceding slice committing while the failure retries/recovers.
 
-Ghi lại committed offset trước và sau mỗi lần chạy bằng `kafka-consumer-groups.sh --describe --group <group-id>`. Đối chiếu log DLT với original topic-partition-offset để xác minh không bỏ sót và hiểu rõ cửa sổ duplicate.
+Check committed offsets before and after each run using `kafka-consumer-groups.sh --describe --group <group-id>`. Cross-check DLT logs against original topic-partition-offset to confirm zero missing records and verify duplicate windows.
 
-## 14. Monitoring và troubleshooting
+## 14. Monitoring and Troubleshooting
 
-| Chỉ số/dấu hiệu | Ý nghĩa | Hành động |
+| Metric/Symptom | Meaning | Action |
 |---|---|---|
-| Commit failure rate tăng | Coordinator, network hoặc rebalance có vấn đề | Kiểm tra group state, generation và broker/network |
-| DLT publish error | Topic/ACL/broker/serializer hoặc producer lỗi | Không commit input; sửa DLT path và retry |
-| DLT duplicate tăng | Crash sau publish trước commit hoặc retry send không idempotent | Deduplicate theo event ID/source identity |
-| Consumer lag đứng tại một offset | Poison record hoặc partition bị block | Xem exception, retry policy và DLT recoverer |
-| Lag giảm nhưng dữ liệu thiếu | Commit có thể tiến trước khi xử lý hoàn tất | Kiểm tra commit map và side effect log |
-| Batch listener xử lý lại nhiều record | Không xác định index lỗi hoặc retry toàn batch | Dùng `BatchListenerFailedException` hoặc xử lý idempotent |
-| Offset nhảy qua record lỗi | Commit dùng position cuối poll thay vì contiguous prefix | Tính next offset an toàn theo từng partition |
-| Duplicate side effect sau restart | Crash sau side effect trước commit | Inbox/deduplication và transaction DB phù hợp |
-| Commit async ghi lùi offset | Nhiều commit callback hoàn tất không theo thứ tự | Serialize commit hoặc dùng commitSync ở ranh giới |
+| Rising commit failure rate | Coordinator, network, or rebalance issues | Check group state, generation, and broker/network health |
+| DLT publish errors | Topic/ACL/broker/serializer or producer issues | Do not commit input; repair DLT path and retry |
+| Rising DLT duplicates | Crash after publish before commit, or non-idempotent send retries | Deduplicate via event ID/source identity |
+| Consumer lag stuck at one offset | Poison record or blocked partition | Inspect exception, retry policy, and DLT recoverer |
+| Lag drops while data is missing | Commits may advance before processing finishes | Audit commit maps and side-effect logs |
+| Batch listener reprocesses many records | Failing index not reported or whole batch retried | Use `BatchListenerFailedException` or idempotent handling |
+| Offset jumps over failing records | Commit used poll end position instead of contiguous prefix | Compute safe next offset per partition |
+| Duplicate side effects after restart | Crash after side effect before commit | Use inbox/deduplication and appropriate DB transactions |
+| Async commit rolls offset backward | Concurrent commit callbacks finish out of order | Serialize commits or use `commitSync` at boundaries |
 
-Các metric cần theo dõi gồm commit latency/error, retry count, DLT send success/error, recovered record count, batch size, per-partition lag, processing latency, in-flight count và số record bị skip có audit.
+Track commit latency/errors, retry counts, DLT send success/errors, recovered record counts, batch sizes, per-partition lag, processing latency, in-flight counts, and audited skip counts.
 
-## 15. Các sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Commit offset bằng offset record vừa xử lý | Record đó bị đọc lại | Commit `record.offset() + 1` |
-| Commit sau khi bắt mọi exception | Record lỗi bị bỏ qua âm thầm | Phân loại exception và chỉ commit sau kết quả cuối cùng |
-| Commit trước khi DLT publish | Record có thể mất khỏi cả luồng chính và DLT | Publish DLT thành công trước, hoặc dùng Kafka transaction |
-| DLT publish rồi crash trước commit | DLT duplicate | Dedupe theo source topic-partition-offset/event ID |
-| Dùng `commitSync()` không tham số sau partial batch | Commit có thể vượt qua record chưa xử lý | Commit explicit offset map theo từng partition |
-| Commit offset lớn nhất hoàn tất trong worker pool | Bỏ qua record trước còn pending | Commit contiguous completed prefix |
-| Dùng batch index làm Kafka offset | Commit sai partition position | Dùng record offset và TopicPartition |
-| Bắt lỗi trong Spring listener rồi return bình thường | Container có thể xem record là xử lý thành công | Chỉ return khi đã xử lý/recover; lỗi chưa xong phải throw |
-| Nghĩ AckMode tự retry | AckMode chỉ quyết định commit timing | Cấu hình error handler/backoff/recoverer riêng |
-| Xử lý song song rồi chỉ dùng completion tracker | Commit an toàn nhưng side effect vẫn đảo thứ tự | Serial executor theo partition khi ordering quan trọng |
+| Committing the processed record's own offset | That record gets re-read | Commit `record.offset() + 1` |
+| Committing after catching every exception | Failing records get silently skipped | Classify exceptions and commit only after final outcomes |
+| Committing before DLT publish | Records can be lost from both main stream and DLT | Confirm DLT publish first, or use Kafka transactions |
+| Crashing after DLT publish before commit | Duplicate in DLT | Deduplicate by source topic-partition-offset/event ID |
+| Calling zero-arg `commitSync()` after partial batch | May commit past unprocessed records | Commit an explicit per-partition offset map |
+| Committing highest completed offset in a worker pool | Skips earlier pending records | Commit only the contiguous completed prefix |
+| Using batch list index as Kafka offset | Commits wrong partition position | Use record offset and `TopicPartition` |
+| Catching errors in Spring listener and returning normally | Container assumes record succeeded | Return only once processed/recovered; rethrow unfinished failures |
+| Assuming `AckMode` handles retries | `AckMode` only governs commit timing | Configure error handlers/backoff/recoverers separately |
+| Parallelizing with only a completion tracker | Offsets stay safe, yet side effects reorder | Use a serial executor per partition when ordering matters |
 
-## 16. Checklist thiết kế commit và recovery
+## 16. Commit and Recovery Design Checklist
 
-- [ ] `enable.auto.commit=false` khi ứng dụng cần kiểm soát offset theo kết quả xử lý.
-- [ ] Commit next offset, không commit offset của record cuối cùng.
-- [ ] Mọi commit map được tính riêng theo `TopicPartition`.
-- [ ] Retryable error không làm tiến offset qua record lỗi.
-- [ ] Skip có lý do, audit và idempotency nếu cần.
-- [ ] DLT publish được xác nhận thành công trước khi commit input offset.
-- [ ] Có deduplication cho DLT duplicate trong cửa sổ crash.
-- [ ] Kafka transaction được cân nhắc khi DLT record và input offset cần atomic.
-- [ ] Batch listener chỉ commit prefix đã hoàn tất; biết rõ index/record lỗi.
-- [ ] Worker pool dùng contiguous completion tracker và backpressure.
-- [ ] Ordering side effect theo partition được giữ nếu nghiệp vụ yêu cầu.
-- [ ] Spring Kafka AckMode, DefaultErrorHandler và recoverer tương thích phiên bản.
-- [ ] Có metric cho retry, DLT, skip, commit và per-partition lag.
-- [ ] Đã kiểm thử crash ở các điểm giữa side effect, DLT publish và offset commit.
+- [ ] `enable.auto.commit=false` when the application controls offsets by processing outcomes.
+- [ ] Commit the next offset, not the offset of the last processed record.
+- [ ] All commit maps are computed independently per `TopicPartition`.
+- [ ] Retryable errors never advance offsets past the failing record.
+- [ ] Skips carry reasons, audits, and idempotency as needed.
+- [ ] DLT publishes are confirmed successful before committing input offsets.
+- [ ] Deduplication handles DLT duplicates across crash windows.
+- [ ] Kafka transactions are evaluated when DLT records and input offsets must be atomic.
+- [ ] Batch listeners commit only completed prefixes and report failing indices/records.
+- [ ] Worker pools use contiguous completion trackers and backpressure.
+- [ ] Per-partition side-effect ordering is preserved when business logic requires it.
+- [ ] Spring Kafka `AckMode`, `DefaultErrorHandler`, and recoverers align with framework version.
+- [ ] Metrics cover retries, DLTs, skips, commits, and per-partition lag.
+- [ ] Crashes are tested between side effects, DLT publishes, and offset commits.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao Kafka commit next offset thay vì offset của record cuối cùng đã xử lý?
-2. Nếu record offset 41 được skip sau khi audit, vị trí tiếp theo cần commit là bao nhiêu?
-3. Vì sao phải publish DLT thành công trước khi commit input offset?
-4. Crash sau DLT publish nhưng trước input commit có thể tạo kết quả gì?
-5. Khi nào Kafka transaction giúp atomic hóa DLT publish và input offset?
-6. Với batch có offset 40, 41, 42 và record 41 lỗi, next offset an toàn là bao nhiêu?
-7. Vì sao phải commit offset riêng cho từng partition?
-8. Completion tracker bảo vệ điều gì và không bảo vệ điều gì về ordering?
-9. `AckMode.RECORD` khác `BATCH` như thế nào?
-10. `BatchListenerFailedException` giúp container xử lý partial batch ra sao?
-11. Vì sao không nên bắt exception rồi return bình thường từ listener?
-12. Khi nào `consumer.position(tp)` phù hợp để commit và khi nào có thể làm mất record?
+1. Why does Kafka commit the next offset instead of the last processed record's offset?
+2. If offset 41 is skipped after auditing, what next offset should be committed?
+3. Why must DLT publishing succeed before committing the input offset?
+4. What can happen after a crash between DLT publish and input offset commit?
+5. When do Kafka transactions make DLT publish and input offset commits atomic?
+6. For a batch with offsets 40, 41, and 42 where 41 fails, what is the safe next offset?
+7. Why must offsets be committed independently per partition?
+8. What does a completion tracker protect, and what does it not protect regarding ordering?
+9. How does `AckMode.RECORD` differ from `AckMode.BATCH`?
+10. How does `BatchListenerFailedException` help a container handle partial batches?
+11. Why should a listener not catch exceptions and return normally?
+12. When is `consumer.position(tp)` safe to commit, and when can it lose records?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka — Consumer API](https://kafka.apache.org/documentation/#consumerapi): `commitSync`, `commitAsync`, `seek`, position và offset management.
-- [Apache Kafka — Consumer Configurations](https://kafka.apache.org/documentation/#consumerconfigs): `enable.auto.commit`, auto commit interval và consumer settings.
-- [Apache Kafka — Transactions](https://kafka.apache.org/documentation/#transactions): transactional producer và atomic commit input offsets cùng output records.
-- [Spring for Apache Kafka — Annotation Error Handling](https://docs.spring.io/spring-kafka/reference/kafka/annotation-error-handling.html): `DefaultErrorHandler`, recoverer, retry và batch listener failures.
-- [Spring for Apache Kafka — Message Listener Containers](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/message-listener-container.html): AckMode, manual acknowledgment và listener container commit behavior.
+- [Apache Kafka — Consumer API](https://kafka.apache.org/documentation/#consumerapi): `commitSync`, `commitAsync`, `seek`, position, and offset management.
+- [Apache Kafka — Consumer Configurations](https://kafka.apache.org/documentation/#consumerconfigs): `enable.auto.commit`, auto-commit interval, and consumer settings.
+- [Apache Kafka — Transactions](https://kafka.apache.org/documentation/#transactions): transactional producers and atomic commits of input offsets with output records.
+- [Spring for Apache Kafka — Annotation Error Handling](https://docs.spring.io/spring-kafka/reference/kafka/annotation-error-handling.html): `DefaultErrorHandler`, recoverers, retries, and batch listener failures.
+- [Spring for Apache Kafka — Message Listener Containers](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/message-listener-container.html): `AckMode`, manual acknowledgment, and listener container commit behavior.
 
-> Offset chỉ được tiến qua record khi record đó đã có kết quả cuối cùng: thành công, được recover hoặc được skip theo policy. Với batch và worker song song, commit theo contiguous prefix của từng partition; với DLT, bảo đảm bản sao lỗi được ghi thành công trước khi xác nhận input.
+> An offset may only advance past a record once that record has reached a final outcome: succeeded, recovered, or skipped per policy. For batches and parallel workers, commit per-partition contiguous prefixes; for DLTs, ensure failing copies are durably written before acknowledging input records.

@@ -1,196 +1,196 @@
-# Phân loại lỗi có thể thử lại, phải hủy hoặc phải đóng producer
+# Classifying Retriable, Abortable, and Fatal Producer Errors
 
-Kafka transactional producer có thể gặp lỗi khi khởi tạo transaction, gửi record, gửi offset consumer hoặc hoàn tất transaction. Cách xử lý phụ thuộc vào **loại exception và thao tác đang thực hiện**. Có lỗi chỉ cần thử lại đúng thao tác; có lỗi khiến transaction hiện tại không thể commit và phải abort; cũng có lỗi làm producer rơi vào trạng thái fatal, buộc phải đóng producer.
+A Kafka transactional producer can encounter errors when initializing transactions, sending records, sending consumer offsets, or finishing a transaction. How you handle an error depends on the **exception type and the operation being performed**. Some errors only require retrying the exact operation; some make the current transaction uncommittable and require aborting; and others put the producer into a fatal state, forcing you to close the producer.
 
-Nếu phân loại sai, ứng dụng có thể commit một transaction không còn hợp lệ, abort một transaction mà commit đang hoàn tất, hoặc tiếp tục dùng producer đã bị fencing. Bài này xây dựng cách nhận diện ba nhóm lỗi, giải thích vòng đời transactional producer và đưa ra mẫu xử lý bằng Kafka Java client và Spring Kafka.
+Misclassifying errors can cause an application to commit an invalid transaction, abort a transaction whose commit is actually completing, or continue using a fenced producer. This lesson establishes how to recognize the three error categories, explains the transactional producer lifecycle, and provides handling patterns in the Kafka Java client and Spring Kafka.
 
-## 1. Transactional producer có những trạng thái nào?
+## 1. What states does a transactional producer have?
 
-Khi cấu hình **transactional.id**, Kafka producer sử dụng idempotence và cơ chế transaction. Một producer có thể mở tối đa một transaction tại một thời điểm.
+When **transactional.id** is configured, the Kafka producer uses idempotence and the transaction mechanism. One producer can have at most one open transaction at a time.
 
-transactional.id nên ổn định cho cùng một logical producer qua các lần restart và duy nhất giữa các producer đang hoạt động đồng thời. initTransactions() khôi phục trạng thái transaction của phiên trước dùng cùng ID: transaction còn mở của phiên đã chết sẽ được abort, còn transaction đang trong giai đoạn hoàn tất sẽ được chờ giải quyết. Hàm này cũng lấy producer ID và epoch cho phiên hiện tại.
+`transactional.id` should remain stable for the same logical producer across restarts and unique among concurrently active producers. `initTransactions()` recovers transaction state from a previous session using the same ID: open transactions from a dead session are aborted, while transactions in the completion phase are awaited for resolution. This method also retrieves the producer ID and epoch for the current session.
 
-Vòng đời cơ bản:
+Basic lifecycle:
 
-1. Tạo producer với transactional.id.
-2. Gọi initTransactions() đúng một lần trước các thao tác transaction.
-3. Gọi beginTransaction() để bắt đầu một transaction.
-4. Gửi các record; Kafka client tự retry các request có thể retry trong giới hạn cấu hình.
-5. Nếu xử lý consume-transform-produce, gửi offset đầu vào bằng sendOffsetsToTransaction().
-6. Gọi commitTransaction() để commit toàn bộ hoặc abortTransaction() để hủy toàn bộ.
+1. Create the producer with `transactional.id`.
+2. Call `initTransactions()` exactly once before transaction operations.
+3. Call `beginTransaction()` to start a transaction.
+4. Send records; the Kafka client automatically retries retriable requests within configured limits.
+5. For consume-transform-produce flows, send input offsets via `sendOffsetsToTransaction()`.
+6. Call `commitTransaction()` to commit everything or `abortTransaction()` to cancel everything.
 
 ~~~mermaid
 flowchart TD
-    A["Tạo producer<br/>transactional.id"] --> B["initTransactions()"]
+    A["Create producer<br/>transactional.id"] --> B["initTransactions()"]
     B --> C["beginTransaction()"]
     C --> D["send records / offsets"]
-    D --> E{"Kết quả và trạng thái lỗi"}
-    E -->|"Có thể retry"| F["Thử lại đúng thao tác"]
+    D --> E{"Outcome and error state"}
+    E -->|"Retriable"| F["Retry the exact operation"]
     F --> D
     E -->|"Transaction abortable"| G["abortTransaction()"]
-    G --> H["Bắt đầu transaction mới"]
-    E -->|"Lỗi fatal / bị fencing"| I["close producer"]
-    E -->|"Mọi thao tác thành công"| J["commitTransaction()"]
+    G --> H["Begin a new transaction"]
+    E -->|"Fatal error / fenced"| I["close producer"]
+    E -->|"All operations succeeded"| J["commitTransaction()"]
     J --> K["Transaction committed"]
 ~~~
 
-Kafka có transaction coordinator để quản lý trạng thái transaction. Coordinator ghi nhận producer ID/epoch, các partition tham gia và quyết định commit hoặc abort. Khi hoàn tất, Kafka ghi transaction marker vào các partition liên quan. Consumer dùng isolation.level=read_committed chỉ đọc dữ liệu thuộc transaction đã commit; dữ liệu của transaction bị abort không được trả cho consumer này.
+Kafka has a transaction coordinator to manage transaction state. The coordinator records the producer ID/epoch, participating partitions, and the commit or abort decision. Upon completion, Kafka writes transaction markers to relevant partitions. Consumers using `isolation.level=read_committed` only read data belonging to committed transactions; data from aborted transactions is not returned to these consumers.
 
-## 2. Ba nhóm hành động cần phân biệt
+## 2. Three action categories to distinguish
 
-| Nhóm | Trạng thái | Hành động đúng |
+| Category | State | Correct action |
 |---|---|---|
-| Retryable | Thao tác có thể hoàn tất nếu thử lại; producer vẫn có thể tiếp tục theo API contract | Retry đúng thao tác đang dở |
-| Abortable | Transaction hiện tại không thể commit, nhưng producer có thể dùng cho transaction mới sau khi abort | Gọi abortTransaction(), sau đó mới bắt đầu transaction khác |
-| Fatal | Producer đã bị fencing hoặc ở trạng thái không thể phục hồi | Đóng producer; tạo instance mới sau khi xử lý nguyên nhân |
+| Retryable | Operation can succeed if retried; producer can still continue per API contract | Retry the exact operation in progress |
+| Abortable | Current transaction cannot commit, yet producer can be used for a new transaction after aborting | Call `abortTransaction()`, then start another transaction |
+| Fatal | Producer has been fenced or is in an unrecoverable state | Close the producer; create a new instance after resolving the root cause |
 
-Không phân loại chỉ dựa trên tên lớp cha KafkaException. Lớp này có thể bao bọc lỗi fatal, abortable hoặc lỗi ngoài dự kiến. Cần xét exception cụ thể, nguyên nhân gốc và API vừa gọi.
+Do not classify solely by the parent class name `KafkaException`. That class can wrap fatal errors, abortable errors, or unexpected errors. Examine the specific exception, root cause, and the API just called.
 
-## 3. Lỗi có thể thử lại
+## 3. Retriable errors
 
-Lỗi retryable thường do coordinator tạm thời không sẵn sàng, network timeout hoặc request chưa nhận được phản hồi. Khi API cho phép retry, hãy thử lại **chính thao tác đã thất bại**.
+Retriable errors usually stem from a temporarily unavailable coordinator, network timeouts, or requests that have not yet received a response. When the API allows retrying, retry **the exact operation that failed**.
 
-Ví dụ:
+Examples:
 
-- Kafka client tự retry các lỗi request có thể retry trong lúc gửi record.
-- Ở tầng request, các lỗi như NetworkException, NotCoordinatorException hoặc CoordinatorNotAvailableException thường có thể hồi phục sau khi client kết nối lại hoặc refresh coordinator metadata.
-- initTransactions() có thể được gọi lại nếu lần khởi tạo bị timeout hoặc thread bị interrupt trước khi khởi tạo thành công.
-- commitTransaction() có thể được thử lại khi nhận TimeoutException hoặc InterruptException.
-- abortTransaction() cũng có thể được thử lại nếu bị timeout hoặc interrupt.
+- The Kafka client automatically retries retriable request errors while sending records.
+- At the request layer, errors like `NetworkException`, `NotCoordinatorException`, or `CoordinatorNotAvailableException` can often recover once the client reconnects or refreshes coordinator metadata.
+- `initTransactions()` can be called again if initialization timed out or the thread was interrupted before initialization succeeded.
+- `commitTransaction()` can be retried upon receiving `TimeoutException` or `InterruptException`.
+- `abortTransaction()` can also be retried if it hits a timeout or interrupt.
 
-### Điểm đặc biệt của commitTransaction()
+### Special behavior of commitTransaction()
 
-Nếu commitTransaction() timeout, producer không thể biết chắc coordinator đã nhận và hoàn tất yêu cầu commit hay chưa. Request có thể đã đến broker nhưng response không về kịp. Vì vậy:
+If `commitTransaction()` times out, the producer cannot be sure whether the coordinator received and completed the commit request. The request may have reached the broker while the response did not return in time. Therefore:
 
-- Có thể retry commitTransaction() để nhận kết quả cuối.
-- Không gọi abortTransaction() trong lúc commit có thể đang hoàn tất.
-- Không bắt đầu transaction mới trên cùng producer khi kết quả commit chưa được giải quyết.
-- Nếu ứng dụng quyết định không retry, hãy đóng producer.
+- You can retry `commitTransaction()` to receive the final outcome.
+- Do not call `abortTransaction()` while the commit may be completing.
+- Do not start a new transaction on the same producer while the commit outcome remains unresolved.
+- If the application decides not to retry, close the producer.
 
-Đây là quy tắc quan trọng: **commit timeout không đồng nghĩa transaction đã abort**.
+This is a critical rule: **a commit timeout does not mean the transaction aborted**.
 
-### Timeout khi abortTransaction()
+### Timeout during abortTransaction()
 
-abortTransaction() cũng có thể timeout sau khi yêu cầu đã đến broker. Nếu muốn tiếp tục dùng producer, retry chính abortTransaction() để hoàn tất thao tác abort. Không chuyển sang commitTransaction() vì abort có thể đang hoàn tất ở coordinator. Nếu không retry, đóng producer.
+`abortTransaction()` can also time out after the request has reached the broker. If you want to keep using the producer, retry `abortTransaction()` itself to finish the abort operation. Do not switch to `commitTransaction()` because the abort may be completing at the coordinator. If you do not retry, close the producer.
 
-### Retry ở đâu?
+### Where to retry?
 
-| Thao tác | Lỗi thường gặp | Hành động |
+| Operation | Common errors | Action |
 |---|---|---|
-| initTransactions() | TimeoutException, InterruptException | Retry khởi tạo; sau khi đã khởi tạo thành công thì không gọi lại trong vòng đời producer đó |
-| Gửi record | Lỗi network/request tạm thời | Kafka client tự retry; nếu send cuối cùng thất bại không thể phục hồi trong transaction, xử lý theo nhóm abort/fatal |
-| sendOffsetsToTransaction() | Timeout khi resolve metadata/gửi offset | Xử lý theo contract của API và trạng thái transaction; không tự commit offset riêng |
-| commitTransaction() | TimeoutException, InterruptException | Retry cùng commit; không abort hoặc bắt đầu transaction mới |
-| abortTransaction() | TimeoutException, InterruptException | Retry cùng abort; không chuyển sang commit |
+| `initTransactions()` | `TimeoutException`, `InterruptException` | Retry initialization; once initialization succeeds, do not call it again during that producer's lifecycle |
+| Sending records | Transient network/request errors | Kafka client retries automatically; if a send ultimately fails unrecoverably inside a transaction, handle under abort/fatal |
+| `sendOffsetsToTransaction()` | Timeout resolving metadata/sending offsets | Handle according to API contract and transaction state; do not commit offsets separately |
+| `commitTransaction()` | `TimeoutException`, `InterruptException` | Retry the same commit; do not abort or start a new transaction |
+| `abortTransaction()` | `TimeoutException`, `InterruptException` | Retry the same abort; do not switch to commit |
 
-Không tạo vòng lặp retry vô hạn cho mọi exception. Retry phải có deadline và logging. Nếu thao tác không thể được xác nhận trong giới hạn vận hành, đóng producer theo contract của API rồi khôi phục bằng một producer mới có cùng transactional.id khi phù hợp.
+Do not build infinite retry loops for every exception. Retries must have deadlines and logging. If an operation cannot be confirmed within operational limits, close the producer per the API contract and recover with a new producer using the same `transactional.id` when appropriate.
 
-## 4. Lỗi buộc phải abort transaction
+## 4. Errors that require aborting the transaction
 
-Abortable error làm transaction hiện tại không thể commit, nhưng producer chưa rơi vào trạng thái fatal. Ứng dụng phải hủy transaction đang mở trước khi bắt đầu transaction khác.
+An abortable error makes the current transaction uncommittable, while the producer has not entered a fatal state. The application must cancel the open transaction before starting another transaction.
 
-Các trường hợp thường gặp:
+Common cases:
 
-- Một lần send() trong transaction kết thúc với lỗi không thể phục hồi; commitTransaction() sẽ báo lỗi của lần gửi thất bại và không commit transaction.
-- sendOffsetsToTransaction() ném CommitFailedException, ví dụ consumer đã bị loại khỏi group trước khi offset được thêm vào transaction.
-- Nghiệp vụ phát hiện dữ liệu không hợp lệ hoặc điều kiện business không đạt, và toàn bộ batch hiện tại phải được hủy để không phát một phần output.
-- Kafka client báo transaction đang ở trạng thái abortable.
+- A `send()` in the transaction finishes with an unrecoverable error; `commitTransaction()` reports the error of that failed send and does not commit the transaction.
+- `sendOffsetsToTransaction()` throws `CommitFailedException`, for example because the consumer was removed from the group before offsets were added to the transaction.
+- Business logic detects invalid data or an unmet business condition, and the entire current batch must be canceled to avoid emitting partial output.
+- The Kafka client indicates the transaction is in an abortable state.
 
-Khi abort thành công:
+When abort succeeds:
 
-- Các record đã ghi trong transaction được đánh dấu aborted.
-- Consumer read_committed không nhìn thấy các record thuộc transaction đó.
-- Offset gửi trong transaction cũng không được commit.
-- Ứng dụng có thể bắt đầu transaction mới trên producer còn hợp lệ.
+- Records already written in the transaction are marked aborted.
+- `read_committed` consumers do not see records belonging to that transaction.
+- Offsets sent in the transaction are also not committed.
+- The application can begin a new transaction on the still-valid producer.
 
-Với transactional producer, KafkaProducer không bắt buộc ứng dụng phải gắn callback hoặc gọi get() trên Future chỉ để phát hiện lỗi send. Nếu một send trong transaction thất bại với lỗi không thể phục hồi, commitTransaction() sẽ báo lỗi đó và transaction không được commit. Callback vẫn hữu ích cho telemetry, nhưng exception ném ra từ callback không làm transaction tự abort.
+With a transactional producer, `KafkaProducer` does not require the application to attach callbacks or call `get()` on every `Future` solely to detect send failures. If a send inside the transaction fails unrecoverably, `commitTransaction()` reports that error and the transaction does not commit. Callbacks remain useful for telemetry, but exceptions thrown from a callback do not automatically abort the transaction.
 
-### Ví dụ: một record trong batch gửi thất bại
+### Example: one record in a batch fails to send
 
-Giả sử transaction gửi ba record A, B, C. A và B đã được broker append nhưng C gặp lỗi không thể phục hồi. Khi commit, producer báo transaction không thể commit. Ứng dụng cần abort để A và B cũng không trở thành output đã commit. Nếu chỉ bỏ qua C rồi tiếp tục transaction, downstream có thể nhìn thấy một phần batch và vi phạm tính nguyên tử.
+Suppose a transaction sends three records A, B, C. A and B were appended by the broker, yet C hits an unrecoverable error. On commit, the producer reports that the transaction cannot commit. The application must abort so A and B do not become committed output either. If you simply skipped C and continued the transaction, downstream consumers could see a partial batch and violate atomicity.
 
-### Abort rồi retry transaction mới
+### Abort then retry a new transaction
 
-Sau khi abort thành công, có thể chạy lại toàn bộ đơn vị nghiệp vụ nếu:
+After a successful abort, you can rerun the entire unit of business work if:
 
-- Dữ liệu đầu vào vẫn còn và có thể đọc lại.
-- Side effect ngoài Kafka chưa xảy ra hoặc đã được bảo vệ bằng idempotency.
-- Nguyên nhân lỗi có khả năng hồi phục.
-- Retry có giới hạn và backoff.
+- The input data still exists and can be re-read.
+- Side effects outside Kafka have not occurred or are protected by idempotency.
+- The root cause of the error is recoverable.
+- Retries are bounded and use backoff.
 
-Không tự động retry vô hạn lỗi schema, authorization, record quá lớn hoặc lỗi logic. Những lỗi này cần sửa dữ liệu/cấu hình hoặc đưa sự kiện vào quy trình xử lý riêng.
+Do not automatically retry schema errors, authorization errors, oversized records, or logic bugs indefinitely. Those errors require fixing data/configuration or routing the event to a separate handling path.
 
-## 5. Lỗi fatal: phải đóng producer
+## 5. Fatal errors: must close the producer
 
-Fatal error khiến transactional producer không thể tiếp tục hoạt động. Gọi abortTransaction() cũng không khôi phục được producer nếu nó đã bị fencing hoặc ở trạng thái fatal.
+Fatal errors render the transactional producer unable to continue operating. Calling `abortTransaction()` will not recover the producer if it has already been fenced or is in a fatal state.
 
-Các exception điển hình:
+Typical exceptions:
 
-| Exception | Ý nghĩa | Hành động |
+| Exception | Meaning | Action |
 |---|---|---|
-| ProducerFencedException | Một producer khác dùng cùng transactional.id đã chiếm quyền; instance hiện tại là zombie | Đóng producer hiện tại |
-| InvalidProducerEpochException | Producer gửi với epoch cũ | Đóng producer |
-| OutOfOrderSequenceException | Sequence number không còn hợp lệ theo trạng thái producer/broker | Đóng producer |
-| UnsupportedVersionException | Broker không hỗ trợ API/protocol transaction cần dùng | Đóng producer và xử lý tương thích phiên bản |
-| AuthorizationException trong thao tác transaction | Principal không có quyền transactional ID hoặc quyền cần thiết | Đóng producer; sửa ACL trước khi tạo lại |
-| FencedInstanceIdException khi gửi offset kèm group metadata | Consumer instance bị fencing do định danh group/member không hợp lệ hoặc trùng | Đóng producer/luồng hiện tại và sửa membership |
+| `ProducerFencedException` | Another producer using the same `transactional.id` took over; current instance is a zombie | Close the current producer |
+| `InvalidProducerEpochException` | Producer sent with an old epoch | Close the producer |
+| `OutOfOrderSequenceException` | Sequence number is no longer valid per producer/broker state | Close the producer |
+| `UnsupportedVersionException` | Broker does not support the required transaction API/protocol | Close the producer and address version compatibility |
+| `AuthorizationException` in transaction operations | Principal lacks permission on the transactional ID or required resources | Close the producer; fix ACLs before recreating |
+| `FencedInstanceIdException` when sending offsets with group metadata | Consumer instance was fenced due to invalid or duplicate group/member identity | Close current producer/flow and fix membership |
 
-Khi producer fatal, các lần gọi API tiếp theo có thể tiếp tục ném KafkaException bọc cùng lỗi gốc. Không dùng lại instance này.
+Once a producer is fatal, subsequent API calls may keep throwing `KafkaException` wrapping the same root error. Do not reuse that instance.
 
-### Producer fencing và transactional.id
+### Producer fencing and transactional.id
 
-transactional.id cần:
+`transactional.id` must be:
 
-- Ổn định cho cùng một logical producer qua các lần restart để Kafka có thể khôi phục transaction cũ.
-- Duy nhất giữa các producer đang hoạt động đồng thời.
-- Không được chia sẻ vô tình giữa nhiều replica độc lập.
+- Stable for the same logical producer across restarts so Kafka can recover old transactions.
+- Unique across concurrently active producers.
+- Not accidentally shared across multiple independent replicas.
 
-Khi instance mới khởi động với cùng transactional.id, initTransactions() lấy producer ID/epoch mới và fence instance cũ. Đây là cơ chế ngăn zombie producer tiếp tục ghi dữ liệu.
+When a new instance starts with the same `transactional.id`, `initTransactions()` obtains a new producer ID/epoch and fences the old instance. This prevents a zombie producer from continuing to write data.
 
-Nếu hai replica cùng dùng một ID và liên tục khởi động, chúng có thể fence lẫn nhau, gây lỗi ProducerFencedException lặp lại. Cần sửa cách cấp ID; không giải quyết bằng cách tăng retries.
+If two replicas use the same ID and keep restarting, they can fence each other, causing repeated `ProducerFencedException` errors. Fix how IDs are assigned; do not solve this by increasing retries.
 
-## 6. Lỗi dữ liệu và lỗi trạng thái ứng dụng
+## 6. Data errors and application state errors
 
-Không phải exception nào cũng thuộc ba nhóm lỗi broker:
+Not every exception falls into the three broker error categories:
 
-| Lỗi | Nguyên nhân | Hướng xử lý |
+| Error | Cause | How to handle |
 |---|---|---|
-| SerializationException | Object không serialize được hoặc serializer/schema sai | Sửa payload/serializer; nếu transaction đã gửi record khác và cần atomicity, abort transaction |
-| RecordTooLargeException | Record vượt giới hạn cấu hình | Giảm payload hoặc điều chỉnh giới hạn có kiểm soát; không retry nguyên trạng |
-| IllegalStateException | Gọi API sai vòng đời, ví dụ commit khi chưa begin hoặc begin khi transaction trước chưa kết thúc | Sửa logic ứng dụng; không retry mù |
-| CommitFailedException | Consumer không còn quyền commit offset cho group, thường do rebalance/fencing | Abort transaction chứa output và xử lý lại input theo group state |
-| TimeoutException ở commit/abort | Không nhận được xác nhận đúng hạn; thao tác có thể đã đến broker | Retry đúng thao tác hiện tại; không đổi commit thành abort hoặc ngược lại |
+| `SerializationException` | Object cannot be serialized or serializer/schema is wrong | Fix payload/serializer; if the transaction already sent other records and needs atomicity, abort the transaction |
+| `RecordTooLargeException` | Record exceeds configured limit | Reduce payload or adjust limits in a controlled manner; do not retry as-is |
+| `IllegalStateException` | Calling APIs in the wrong lifecycle order, e.g., committing before begin or beginning before previous transaction finished | Fix application logic; do not blindly retry |
+| `CommitFailedException` | Consumer lost permission to commit offsets for the group, usually due to rebalance/fencing | Abort the transaction holding output and reprocess input per group state |
+| `TimeoutException` on commit/abort | Did not receive acknowledgment in time; operation may have reached broker | Retry the exact current operation; do not turn commit into abort or vice versa |
 
-KafkaException là lớp tổng quát. Hãy kiểm tra cause chain và trạng thái producer; đừng coi mọi KafkaException là lỗi abortable. Fatal exceptions phải được bắt riêng trước khi xử lý nhóm abortable.
+`KafkaException` is a general base class. Inspect the cause chain and producer state; do not treat every `KafkaException` as abortable. Fatal exceptions must be caught explicitly before handling the abortable group.
 
-## 7. Trình tự quyết định khi gặp exception
+## 7. Decision sequence when encountering an exception
 
 ~~~mermaid
 flowchart TD
-    A["Exception từ producer API"] --> B{"Fatal exception?"}
-    B -->|"Có"| C["close producer<br/>Không tái sử dụng"]
-    B -->|"Không"| D{"API cho phép retry cùng thao tác?"}
-    D -->|"Có"| E["Retry chính thao tác đó<br/>theo deadline"]
-    E --> F{"Đã có kết quả?"}
-    F -->|"Có"| G["Tiếp tục theo kết quả"]
-    F -->|"Không"| H["Đóng producer<br/>và khôi phục có kiểm soát"]
-    D -->|"Không"| I{"Transaction abortable?"}
-    I -->|"Có"| J["abortTransaction()"]
-    J --> K["Chỉ sau abort thành công<br/>mới begin transaction mới"]
-    I -->|"Không / chưa rõ"| L["Dừng luồng, phân tích<br/>exception và API contract"]
+    A["Exception from producer API"] --> B{"Fatal exception?"}
+    B -->|"Yes"| C["close producer<br/>Do not reuse"]
+    B -->|"No"| D{"Does API allow retrying the same operation?"}
+    D -->|"Yes"| E["Retry that exact operation<br/>within deadline"]
+    E --> F{"Outcome obtained?"}
+    F -->|"Yes"| G["Proceed according to outcome"]
+    F -->|"No"| H["Close producer<br/>and recover in controlled way"]
+    D -->|"No"| I{"Is transaction abortable?"}
+    I -->|"Yes"| J["abortTransaction()"]
+    J --> K["Only after abort succeeds<br/>begin a new transaction"]
+    I -->|"No / unclear"| L["Stop flow, inspect<br/>exception and API contract"]
 ~~~
 
-Thứ tự kiểm tra:
+Check order:
 
-1. Kiểm tra exception cụ thể có thuộc nhóm fatal không.
-2. Xác định exception phát sinh từ initTransactions, send, sendOffsetsToTransaction, commitTransaction hay abortTransaction.
-3. Nếu API quy định có thể retry, retry đúng thao tác đó.
-4. Nếu transaction ở trạng thái abortable, abort và chỉ bắt đầu transaction mới sau khi abort được xác nhận.
-5. Nếu fatal hoặc kết quả không thể giải quyết an toàn, đóng producer và khôi phục theo transactional.id.
+1. Check whether the specific exception belongs to the fatal group.
+2. Identify whether the exception came from `initTransactions`, `send`, `sendOffsetsToTransaction`, `commitTransaction`, or `abortTransaction`.
+3. If the API specifies it can be retried, retry that exact operation.
+4. If the transaction is in an abortable state, abort and only start a new transaction after the abort is confirmed.
+5. If fatal or the outcome cannot be safely resolved, close the producer and recover by `transactional.id`.
 
-## 8. Ví dụ Java Kafka Producer
+## 8. Java Kafka Producer example
 
-Ví dụ dưới đây minh họa cấu hình producer và phân nhánh lỗi. Phần retry thao tác commit/abort được tách riêng vì timeout ở hai thao tác này không cho phép đổi sang thao tác đối nghịch.
+The example below illustrates producer configuration and error branching. Retrying commit/abort operations is separated because timeouts on those two operations do not permit switching to the opposite operation.
 
 ~~~java
 import java.time.Duration;
@@ -238,10 +238,10 @@ try {
         | UnsupportedVersionException
         | AuthorizationException fatal
     ) {
-        // Producer không thể phục hồi; finally sẽ đóng producer.
+        // Producer cannot recover; finally will close the producer.
         throw fatal;
     } catch (KafkaException abortableOrUnexpected) {
-        // KafkaException có thể bọc cả lỗi fatal; phải phân loại cause/state.
+        // KafkaException may wrap fatal errors; classify cause/state.
         if (!isAbortableTransactionError(abortableOrUnexpected)) {
             throw abortableOrUnexpected;
         }
@@ -252,8 +252,8 @@ try {
     try {
         commitWithRetry(producer, 3);
     } catch (TimeoutException | InterruptException unresolved) {
-        // Commit chưa được xác nhận sau số lần retry cho phép.
-        // finally sẽ đóng producer; tuyệt đối không abort transaction ở đây.
+        // Commit was not confirmed within allowed retries.
+        // finally will close the producer; never abort transaction here.
         throw unresolved;
     } catch (
         ProducerFencedException
@@ -276,9 +276,9 @@ try {
 }
 ~~~
 
-Trong mẫu này, isAbortableTransactionError là hàm phân loại do ứng dụng triển khai theo exception cause và trạng thái transaction của phiên bản Kafka client. Lỗi fatal được truyền ra và producer được đóng ở finally. Timeout sau retry commit được xử lý riêng, không đi vào nhánh abort. Nếu lỗi không thuộc nhóm abortable hoặc fatal, cần kiểm tra cause chain và API contract trước khi chọn hành động.
+In this pattern, `isAbortableTransactionError` is a classifier implemented by the application according to the exception cause and transaction state of your Kafka client version. Fatal errors propagate out and the producer is closed in `finally`. Timeouts after commit retries are handled separately without entering the abort branch. If an error falls outside abortable or fatal, inspect the cause chain and API contract before choosing an action.
 
-### Mẫu xử lý timeout của commit
+### Pattern for handling commit timeouts
 
 ~~~java
 void commitWithRetry(
@@ -290,10 +290,10 @@ void commitWithRetry(
             producer.commitTransaction();
             return;
         } catch (TimeoutException | InterruptException retryable) {
-            // Retry chính commitTransaction().
-            // Không gọi abortTransaction() hoặc beginTransaction() tại đây.
+            // Retry commitTransaction() itself.
+            // Do not call abortTransaction() or beginTransaction() here.
             if (attempt == maxAttempts) {
-                // Kết quả commit chưa được xác nhận: caller phải đóng producer.
+                // Commit outcome unconfirmed: caller must close the producer.
                 throw retryable;
             }
             backoffBeforeRetry(attempt);
@@ -302,11 +302,11 @@ void commitWithRetry(
 }
 ~~~
 
-backoffBeforeRetry là hàm hỗ trợ do ứng dụng cung cấp. Nếu hết số lần thử mà vẫn chưa nhận được kết quả, caller phải đóng producer; không abort transaction hoặc bắt đầu transaction khác. Với abortTransaction(), áp dụng cùng nguyên tắc nhưng retry chính abortTransaction().
+`backoffBeforeRetry` is an application-provided helper. If attempts are exhausted without a result, the caller must close the producer; do not abort the transaction or start another transaction. For `abortTransaction()`, apply the same principle, retrying `abortTransaction()` itself.
 
-## 9. Consume-transform-produce và lỗi khi gửi offset
+## 9. Consume-transform-produce and offset send errors
 
-Trong luồng consumer đọc input rồi producer ghi output, offset input phải được gửi vào cùng transaction:
+In a flow where a consumer reads input and a producer writes output, input offsets must be sent into the same transaction:
 
 ~~~java
 try {
@@ -327,8 +327,8 @@ try {
     producer.commitTransaction();
 } catch (org.apache.kafka.clients.consumer.CommitFailedException
          groupCommitFailed) {
-    // Consumer đã mất quyền commit offset (ví dụ bị rebalance).
-    // Phải abort output của transaction hiện tại.
+    // Consumer lost permission to commit offsets (e.g., due to rebalance).
+    // Must abort the current transaction's output.
     producer.abortTransaction();
     throw groupCommitFailed;
 } catch (
@@ -338,21 +338,21 @@ try {
     | org.apache.kafka.common.errors.UnsupportedVersionException
     | org.apache.kafka.common.errors.AuthorizationException fatal
 ) {
-    // Đây là lỗi fatal: đóng producer, không gọi abort để phục hồi.
+    // Fatal error: close producer, do not call abort to recover.
     producer.close();
     throw fatal;
 }
 ~~~
 
-offsetsAfter(records) phải chứa offset tiếp theo N+1 theo từng partition và chỉ bao gồm tiến độ đã xử lý liên tục. Consumer cần enable.auto.commit=false và không tự commit offset bằng commitSync()/commitAsync() trong mô hình này.
+`offsetsAfter(records)` must contain the next offset N+1 per partition and include only contiguously processed progress. The consumer must set `enable.auto.commit=false` and not commit offsets via `commitSync()`/`commitAsync()` in this model.
 
-Nếu consumer đã bị kick khỏi group, CommitFailedException cho biết offset không thể được commit. Abort transaction để output chưa trở thành dữ liệu committed; sau đó để consumer group/rebalance điều phối việc đọc lại.
+If the consumer was kicked out of the group, `CommitFailedException` indicates offsets cannot be committed. Abort the transaction so output does not become committed data; then let consumer group/rebalance coordinate re-reading.
 
-Nếu sendOffsetsToTransaction() ném TimeoutException, không được tự commit offset bằng consumer.commitSync(). Hãy xử lý theo API contract của phiên bản client, giữ nguyên transaction context cho đến khi xác định được kết quả; nếu không thể giải quyết an toàn, đóng producer và để group/transaction recovery xử lý lần khởi động tiếp theo.
+If `sendOffsetsToTransaction()` throws `TimeoutException`, do not commit offsets via `consumer.commitSync()`. Handle it according to your client version's API contract, keeping the transaction context intact until the outcome is determined; if it cannot be safely resolved, close the producer and let group/transaction recovery handle the next startup.
 
-## 10. Cấu hình transactional.id và transaction timeout
+## 10. Configuring transactional.id and transaction timeout
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~properties
 bootstrap.servers=localhost:9092
@@ -362,17 +362,17 @@ acks=all
 enable.idempotence=true
 ~~~
 
-Khi cấu hình transactional.id, idempotence được bật tự động cùng các cấu hình phụ thuộc. transaction.timeout.ms giới hạn thời gian broker cho phép transaction chưa hoàn tất. Broker có transaction.max.timeout.ms để giới hạn giá trị tối đa client có thể yêu cầu.
+When `transactional.id` is configured, idempotence is enabled automatically along with dependent settings. `transaction.timeout.ms` limits how long the broker allows an unfinished transaction to stay open. Brokers have `transaction.max.timeout.ms` to limit the maximum value clients can request.
 
-Không tăng transaction timeout chỉ để che giấu transaction bị treo. Transaction mở quá lâu giữ trạng thái pending và có thể làm consumer read_committed phải chờ last stable offset tiến lên.
+Do not increase transaction timeout just to mask hung transactions. Transactions kept open too long remain pending and can force `read_committed` consumers to wait for the last stable offset to advance.
 
-Độ bền của topic tham gia transaction cũng quan trọng. Nên chọn replication factor và min.insync.replicas phù hợp với yêu cầu durability, đồng thời cấu hình producer acks=all.
+Durability of participating topics is also important. Choose `replication factor` and `min.insync.replicas` appropriate for durability requirements, along with producer `acks=all`.
 
-## 11. Cấu hình Spring Boot và Spring Kafka
+## 11. Configuring Spring Boot and Spring Kafka
 
-Spring Kafka hỗ trợ transaction thông qua DefaultKafkaProducerFactory, KafkaTransactionManager, transactional listener container và KafkaTemplate.
+Spring Kafka supports transactions via `DefaultKafkaProducerFactory`, `KafkaTransactionManager`, transactional listener containers, and `KafkaTemplate`.
 
-Với Spring Boot:
+With Spring Boot:
 
 ~~~yaml
 spring:
@@ -389,11 +389,11 @@ spring:
         isolation.level: read_committed
 ~~~
 
-INSTANCE_ID phải khác nhau giữa các application instance đang chạy đồng thời. Producer factory tạo transactional producer từ prefix và suffix; prefix trùng giữa các replica có thể gây fencing.
+`INSTANCE_ID` must differ across concurrently running application instances. The producer factory creates transactional producers from the prefix and a suffix; duplicate prefixes across replicas can cause fencing.
 
-Spring Boot có thể tự cấu hình KafkaTransactionManager khi có spring.kafka.producer.transaction-id-prefix. Với cấu hình thủ công, KafkaTransactionManager và KafkaTemplate phải dùng cùng một ProducerFactory có hỗ trợ transaction.
+Spring Boot can auto-configure `KafkaTransactionManager` when `spring.kafka.producer.transaction-id-prefix` is present. With manual configuration, `KafkaTransactionManager` and `KafkaTemplate` must share the same transaction-capable `ProducerFactory`.
 
-### Transaction cục bộ với KafkaTemplate
+### Local transaction with KafkaTemplate
 
 ~~~java
 import org.springframework.kafka.core.KafkaTemplate;
@@ -418,13 +418,13 @@ public class OrderPublisher {
 }
 ~~~
 
-Nếu callback kết thúc bình thường, Spring commit transaction. Nếu exception thoát khỏi callback, transaction bị rollback. Không bắt exception rồi trả về bình thường nếu nghiệp vụ yêu cầu abort; việc đó có thể khiến framework coi callback đã thành công và commit.
+If the callback ends normally, Spring commits the transaction. If an exception escapes the callback, the transaction is rolled back. Do not catch an exception and return normally if business logic requires an abort; doing so causes the framework to treat the callback as successful and commit.
 
-### Transaction trong listener container
+### Transactions in listener containers
 
-Khi listener container được cấu hình với KafkaTransactionManager, container bắt đầu transaction trước khi gọi listener. Nếu listener xử lý thành công, container gửi offset vào transaction rồi commit. Nếu listener ném exception, transaction rollback và record được đưa lại theo cơ chế của container/AfterRollbackProcessor.
+When a listener container is configured with `KafkaTransactionManager`, the container starts a transaction before invoking the listener. If the listener succeeds, the container sends offsets into the transaction and commits. If the listener throws an exception, the transaction rolls back and records are handled according to the container/`AfterRollbackProcessor` mechanism.
 
-Ví dụ:
+Example:
 
 ~~~java
 @KafkaListener(
@@ -436,48 +436,48 @@ public void onOrder(String event) {
 }
 ~~~
 
-Để đoạn listener tham gia Kafka transaction, listener container phải được cấu hình dùng KafkaTransactionManager và KafkaTemplate phải dùng cùng transactional producer factory tương ứng. Chỉ thêm @KafkaListener không tự bật transaction.
+For the listener snippet to participate in a Kafka transaction, the listener container must be configured to use `KafkaTransactionManager` and `KafkaTemplate` must use the corresponding transactional producer factory. Simply adding `@KafkaListener` does not enable transactions.
 
-## 12. Transaction Kafka và transaction database
+## 12. Kafka transactions and database transactions
 
-Kafka transaction chỉ nguyên tử trong phạm vi Kafka. Nếu ứng dụng đồng thời cập nhật database, hai transaction không tự trở thành một distributed transaction.
+Kafka transactions are only atomic within Kafka. If an application simultaneously updates a database, the two transactions do not automatically become a distributed transaction.
 
-Spring có thể đồng bộ transaction manager Kafka với transaction manager database, nhưng commit của hai hệ thống vẫn có thứ tự và có thể gặp lỗi ở transaction thứ hai sau khi transaction thứ nhất đã commit. Ví dụ database commit xong nhưng Kafka commit thất bại; ứng dụng cần chiến lược bù hoặc outbox/inbox để khôi phục.
+Spring can synchronize a Kafka transaction manager with a database transaction manager, yet commits of the two systems still occur sequentially and the second transaction can fail after the first has already committed. For example, the database commits and then Kafka fails to commit; the application needs a compensation strategy or outbox/inbox to recover.
 
-Nếu cần bảo đảm nghiệp vụ database không lặp khi Kafka giao lại record, dùng inbox/idempotent write trong cùng database transaction. Nếu cần phát sự kiện Kafka cùng thay đổi database, cân nhắc Transactional Outbox. Không coi @Transactional kết hợp nhiều transaction manager là bằng chứng hai hệ thống commit nguyên tử tuyệt đối.
+To ensure database business logic is not duplicated when Kafka redelivers records, use inbox/idempotent writes inside the same database transaction. To emit Kafka events alongside database changes, consider the Transactional Outbox. Do not treat `@Transactional` combined with multiple transaction managers as proof that two systems commit with absolute atomicity.
 
-## 13. Theo dõi và chẩn đoán
+## 13. Monitoring and diagnostics
 
-Nên theo dõi:
+Monitor:
 
-- Số transaction bắt đầu, commit và abort.
-- Tỷ lệ transaction abort và nguyên nhân.
-- Số lỗi producer fencing, invalid epoch, out-of-order sequence.
-- Lỗi coordinator, request timeout và thời gian commit/abort.
-- Transaction mở quá lâu hoặc vượt transaction.timeout.ms.
-- transactional.id trùng giữa các instance.
-- Consumer lag và last stable offset khi dùng read_committed.
-- ACL đối với transactional ID, topic và consumer group.
+- Number of transactions started, committed, and aborted.
+- Transaction abort rate and causes.
+- Producer fencing, invalid epoch, and out-of-order sequence errors.
+- Coordinator errors, request timeouts, and commit/abort durations.
+- Transactions open too long or exceeding `transaction.timeout.ms`.
+- Duplicate `transactional.id` across instances.
+- Consumer lag and last stable offset when using `read_committed`.
+- ACLs for transactional IDs, topics, and consumer groups.
 
-Khi thấy ProducerFencedException, kiểm tra trước tiên có hai producer đang chạy cùng transactional.id hay không. Khi thấy CommitFailedException trong sendOffsetsToTransaction, kiểm tra rebalance và quyền sở hữu partition. Khi thấy timeout ở commit/abort, xác định chính xác thao tác đang dở trước khi quyết định retry hoặc đóng producer.
+When seeing `ProducerFencedException`, first check whether two producers are running with the same `transactional.id`. When seeing `CommitFailedException` in `sendOffsetsToTransaction`, check rebalances and partition ownership. When seeing timeouts on commit/abort, identify the exact operation in progress before deciding to retry or close the producer.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-check exercises
 
-1. Một commitTransaction() ném TimeoutException. Vì sao không được lập tức gọi abortTransaction()?
-2. Một sendOffsetsToTransaction() ném CommitFailedException vì consumer bị kick khỏi group. Cần làm gì với transaction hiện tại?
-3. Vì sao ProducerFencedException yêu cầu đóng producer?
-4. Hai replica dùng cùng transactional.id có thể gây ra hiện tượng gì?
-5. Sau khi abortTransaction() timeout, thao tác nào có thể được thử lại?
-6. Vì sao KafkaException không đủ để kết luận lỗi thuộc nhóm abortable?
-7. Spring Boot dùng transaction-id-prefix như thế nào để tạo transactional producer cho nhiều instance?
+1. A `commitTransaction()` throws `TimeoutException`. Why must you not immediately call `abortTransaction()`?
+2. A `sendOffsetsToTransaction()` throws `CommitFailedException` because the consumer was kicked from the group. What must you do with the current transaction?
+3. Why does `ProducerFencedException` require closing the producer?
+4. What symptom can two replicas using the same `transactional.id` cause?
+5. After `abortTransaction()` times out, which operation can be retried?
+6. Why is `KafkaException` insufficient on its own to conclude an error is abortable?
+7. How does Spring Boot use `transaction-id-prefix` to create transactional producers for multiple instances?
 
-## Kết luận
+## Conclusion
 
-Lỗi transactional producer phải được xử lý theo exception cụ thể và thao tác đang thực hiện. Retryable error yêu cầu thử lại đúng API call; abortable error yêu cầu abort transaction hiện tại trước khi bắt đầu transaction mới; fatal error như producer fencing, invalid epoch, out-of-order sequence, unsupported version hoặc authorization phải đóng producer.
+Transactional producer errors must be handled according to the specific exception and the operation in progress. Retryable errors require retrying the exact API call; abortable errors require aborting the current transaction before beginning a new one; fatal errors such as producer fencing, invalid epoch, out-of-order sequence, unsupported version, or authorization require closing the producer.
 
-Đặc biệt, timeout ở commitTransaction() hoặc abortTransaction() có thể xảy ra sau khi request đã đến broker. Hãy retry cùng thao tác; không chuyển commit thành abort hoặc ngược lại. Thiết kế transactional.id ổn định nhưng duy nhất, cấu hình transaction timeout hợp lý và theo dõi coordinator/fencing giúp producer phục hồi an toàn khi cluster hoặc ứng dụng gặp lỗi.
+In particular, timeouts on `commitTransaction()` or `abortTransaction()` can occur after the request has reached the broker. Retry the same operation; do not turn commit into abort or vice versa. Designing a stable yet unique `transactional.id`, configuring a sensible transaction timeout, and monitoring coordinator/fencing help producers recover safely when the cluster or application fails.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka 4.4 – KafkaProducer Java API](https://kafka.apache.org/44/javadoc/org/apache/kafka/clients/producer/KafkaProducer.html)
 - [Spring for Apache Kafka – Transactions](https://docs.spring.io/spring-kafka/reference/kafka/transactions.html)

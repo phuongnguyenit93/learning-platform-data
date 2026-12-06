@@ -1,190 +1,190 @@
-# Phân biệt mô hình cài đặt thông thường và mô hình sẵn sàng cao
+# Distinguishing Standard and High-Availability Installation Models
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể so sánh cài đặt Argo CD non-HA và HA, giải thích vì sao số replica chưa đủ chứng minh sẵn sàng cao, nhận diện phụ thuộc và failure domain, đồng thời xác định bằng chứng cần có trước khi coi một cài đặt đáp ứng mục tiêu vận hành.
+After this lesson, you will be able to compare non-HA and HA Argo CD installations, explain why replica counts alone do not prove high availability, identify dependencies and failure domains, and define the evidence needed before considering an installation fit for operational goals.
 
-Bài thuộc chương **Cài đặt** của module `DEVOPS_ARGO_CD`. Cả hai mô hình đều phục vụ GitOps: đọc cấu hình mong muốn, đối soát với Kubernetes và phân phối ứng dụng. Khác biệt nằm ở khả năng duy trì hoặc khôi phục chức năng khi thành phần gặp sự cố và ở mức đầu tư vận hành cần thiết.
+This lesson belongs to the **Installation** chapter of the `DEVOPS_ARGO_CD` module. Both models serve GitOps: reading desired configuration, reconciling against Kubernetes, and delivering applications. The difference lies in maintaining or recovering functionality when components fail and in the required operational investment.
 
-## 1. Non-HA và HA khác nhau ở mục tiêu chịu lỗi
+## 1. Non-HA and HA Differ in Fault-Tolerance Goals
 
-**Non-HA** là cách cài thông thường cho môi trường học, đánh giá hoặc thử nghiệm, không có đầy đủ bố trí dự phòng cho các thành phần cần thiết. Khi một thành phần đơn lẻ ngừng hoạt động, chức năng phụ thuộc vào nó có thể phải chờ Kubernetes khởi động lại hoặc bố trí Pod thay thế.
+**Non-HA** is the standard setup for learning, evaluation, or testing without full redundancy arrangements for required components. When a single component stops working, functionality depending on it may have to wait for Kubernetes to restart it or schedule a replacement Pod.
 
-**High Availability — HA** hướng tới duy trì chức năng hoặc giảm thời gian gián đoạn khi một phần hệ thống hỏng. Argo CD có bộ manifest HA với các thành phần được điều chỉnh cho khả năng sẵn sàng và nhiều replica ở nơi được hỗ trợ. Tài liệu khuyến nghị HA cho production và non-HA cho đánh giá, demo, thử nghiệm. [Các kiểu cài đặt Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/installation/).
+**High Availability — HA** aims to preserve functionality or reduce downtime when part of the system fails. Argo CD provides HA manifests with components tuned for availability and multiple replicas where supported. Documentation recommends HA for production and non-HA for evaluation, demos, and testing. [Argo CD Installation Types](https://argo-cd.readthedocs.io/en/stable/operator-manual/installation/).
 
-| Khía cạnh | Cài đặt thông thường non-HA | Cài đặt HA |
+| Aspect | Standard Non-HA Installation | HA Installation |
 | --- | --- | --- |
-| Mục tiêu ban đầu | Đơn giản, thuận tiện học và đánh giá | Giảm gián đoạn trong phạm vi lỗi đã thiết kế |
-| Số bản sao | Ít hơn, có các thành phần đơn lẻ | Tăng dự phòng cho thành phần hỗ trợ |
-| Bố trí Pod | Có thể tập trung trên ít node | Cần xét phân tán theo failure domain |
-| Cache và phụ thuộc | Cấu hình đơn giản hơn | Cần mô hình failover và phụ thuộc phù hợp |
-| Tài nguyên | Thường thấp hơn | Cần thêm tài nguyên và dung lượng dự phòng |
-| Kiểm chứng | Cài được và thực hiện chức năng | Còn phải kiểm chứng hành vi khi có lỗi |
+| Initial goal | Simple, convenient for learning and evaluation | Reduce disruption within designed failure scope |
+| Replica counts | Lower, with single-instance components | Increased redundancy for supported components |
+| Pod placement | May cluster on few nodes | Requires distribution across failure domains |
+| Cache and dependencies | Simpler configuration | Requires appropriate failover model and dependencies |
+| Resources | Usually lower | Requires additional resources and spare capacity |
+| Verification | Installs and performs functions | Must also verify behavior under failure |
 
-HA luôn có phạm vi: chịu được mất một Pod, một node hay một zone là những yêu cầu khác nhau. Cụm từ “đã cài HA” cần gắn với một tập kịch bản đã kiểm tra, thay vì chỉ tên file manifest.
+HA always has a scope: surviving the loss of one Pod, one node, or one zone are different requirements. The phrase "HA installed" should be tied to a tested set of scenarios rather than just a manifest filename.
 
-## 2. Đừng nhập nhiều lựa chọn cài đặt thành một
+## 2. Do Not Collapse Multiple Installation Choices into One
 
-Argo CD có nhiều trục lựa chọn độc lập:
+Argo CD has several independent decision axes:
 
-| Trục lựa chọn | Câu hỏi |
+| Decision Axis | Question |
 | --- | --- |
-| Non-HA hay HA | Mức dự phòng và chịu lỗi của lớp CD là gì? |
-| Multi-tenant hay Core | Cần đầy đủ API/UI và các chức năng sử dụng nào? |
-| Cluster scoped hay namespace scoped | Quyền của instance trong cluster cài đặt được tổ chức thế nào? |
-| YAML, Kustomize hay Helm | Cấu hình cài đặt được đóng gói và quản lý bằng công cụ nào? |
-| Một instance hay nhiều instance | Phạm vi quản lý được chia theo đội, môi trường hoặc vùng ra sao? |
+| Non-HA vs. HA | What is the redundancy and fault-tolerance level of the CD layer? |
+| Multi-tenant vs. Core | Are full API/UI and related features required? |
+| Cluster-scoped vs. namespace-scoped | How are instance permissions organized inside the install cluster? |
+| YAML, Kustomize, or Helm | Which tool packages and manages the installation config? |
+| Single instance vs. multi-instance | How is management scope split across teams, environments, or regions? |
 
-Chọn Helm không tự làm hệ thống thành HA. Chọn namespace riêng cũng không tạo dự phòng. Core là kiểu cài ít thành phần, không bao gồm API server/UI theo mô hình đầy đủ; nó không phải từ đồng nghĩa của cài đặt tiêu chuẩn non-HA. [Installation](https://argo-cd.readthedocs.io/en/stable/operator-manual/installation/).
+Choosing Helm does not automatically make the system HA. Picking a separate namespace does not create redundancy either. Core is a reduced-component installation excluding the full API server/UI model; it is not a synonym for a standard non-HA installation. [Installation](https://argo-cd.readthedocs.io/en/stable/operator-manual/installation/).
 
-Trong một release Argo CD, các đường dẫn bundle thường được phân biệt như sau:
+Within an Argo CD release, bundle paths are commonly distinguished as:
 
 ```text
-manifests/install.yaml               → bundle tiêu chuẩn non-HA
-manifests/ha/install.yaml            → bundle HA tương ứng
-manifests/namespace-install.yaml     → phạm vi quyền theo namespace
-manifests/ha/namespace-install.yaml  → biến thể HA theo phạm vi đó
+manifests/install.yaml               → standard non-HA bundle
+manifests/ha/install.yaml            → corresponding HA bundle
+manifests/namespace-install.yaml     → namespace-scoped permissions
+manifests/ha/namespace-install.yaml  → HA variant with that scope
 ```
 
-Phải đọc bundle tại đúng release và các tùy chỉnh đang dùng để biết thành phần, quyền và số replica thực tế. Đường dẫn là cách nhận diện loại bundle, không phải khuyến nghị cài mọi bundle cùng lúc.
+You must inspect the bundle at the exact release and your customizations to know the actual components, permissions, and replica counts. Paths identify bundle types, not a recommendation to install every bundle together.
 
-## 3. Những chức năng nào cần sẵn sàng?
+## 3. Which Functions Need to Remain Available?
 
-Argo CD không chỉ có một màn hình web. Có ít nhất những luồng chức năng cần đánh giá:
+Argo CD is more than a web UI. At least the following functional flows must be evaluated:
 
-1. Người dùng hoặc automation truy cập API, xác thực và gửi thao tác.
-2. Hệ thống lấy source và tạo manifest mong muốn.
-3. Controller quan sát cluster, so sánh và xử lý sync.
-4. ApplicationSet tiếp tục sinh hoặc cập nhật tập Application khi có thay đổi.
-5. Hệ thống lưu và đọc được cấu hình cần thiết.
+1. Users or automation access the API, authenticate, and send actions.
+2. The system fetches sources and renders desired manifests.
+3. The controller observes clusters, diffs, and handles syncs.
+4. ApplicationSet continues generating or updating Applications on changes.
+5. The system stores and reads required configuration.
 
 ```mermaid
 flowchart LR
-    U[Người dùng và automation] --> IN[Đường truy cập API]
-    IN --> S[API server: replica được hỗ trợ]
-    S --> K[Kubernetes API của cluster quản lý]
-    C[Application controller theo topology được cấu hình] --> K
-    C --> R[Repo-server: replica được hỗ trợ]
-    R --> G[Git, chart và dependency]
-    C --> T[Kubernetes API các cluster đích]
-    S --> CACHE[Redis/cache và mô hình failover]
+    U[Users and automation] --> IN[API access path]
+    IN --> S[API server: supported replicas]
+    S --> K[Management cluster Kubernetes API]
+    C[Application controller per configured topology] --> K
+    C --> R[Repo-server: supported replicas]
+    R --> G[Git, charts, and dependencies]
+    C --> T[Destination cluster Kubernetes APIs]
+    S --> CACHE[Redis/cache and failover model]
     C --> CACHE
     R --> CACHE
 ```
 
-Sơ đồ mô tả các lớp phụ thuộc, không phải số replica mặc định của mọi bản cài. Một UI còn truy cập được chưa chứng minh repo-server đang tạo manifest hoặc controller đang đối soát bình thường. Ngược lại, API/UI lỗi không nhất thiết có nghĩa mọi controller đã ngừng hoạt động.
+This diagram illustrates dependency layers, not default replica counts for all installs. An accessible UI does not prove repo-server is generating manifests or controller is reconciling normally. Conversely, an API/UI outage does not necessarily mean all controllers have stopped operating.
 
-Để đánh giá HA, cần đo các luồng thực tế như đọc Application, render một thay đổi và triển khai workload thử nghiệm, đồng thời quan sát thời gian chúng phục hồi sau lỗi.
+To evaluate HA, measure real flows such as reading Applications, rendering a change, and deploying a test workload while observing recovery times after faults.
 
-## 4. Mỗi thành phần có cách mở rộng và chịu lỗi riêng
+## 4. Each Component Scales and Tolerates Faults Differently
 
-### API server
+### API Server
 
-API server phục vụ UI/CLI/API và các thao tác quản lý. Nhiều replica có thể giúp duy trì endpoint khi một Pod không sẵn sàng, nếu Service, ingress/load balancer, readiness và quá trình nâng cấp được cấu hình phù hợp.
+The API server serves the UI/CLI/API and management actions. Multiple replicas can keep the endpoint available when one Pod is unready, provided the Service, ingress/load balancer, readiness checks, and upgrade settings are configured properly.
 
-Chỉ thêm replica nhưng đường truy cập vẫn đi qua một điểm lỗi đơn thì khả năng sử dụng từ bên ngoài vẫn có thể gián đoạn.
+Adding replicas while traffic still routes through a single point of failure means external usability can still be interrupted.
 
-### Repository server
+### Repository Server
 
-Repo-server truy cập nguồn và sinh manifest. Nhiều replica có thể phục vụ nhu cầu render và giảm phụ thuộc vào một Pod. Tuy nhiên, tất cả cùng phụ thuộc vào một máy chủ Git đang hỏng thì thêm replica không giải quyết được lỗi nguồn.
+Repo-server accesses sources and generates manifests. Multiple replicas serve rendering demand and reduce reliance on one Pod. However, if all depend on a single failing Git server, adding replicas will not fix the source outage.
 
-Cache local có thể phải được làm nóng lại khi Pod mới xuất hiện. Cần đo thời gian render và tải Git sau sự cố, không chỉ thời gian Pod chuyển sang Ready.
+Local caches may need warming when a new Pod appears. Measure rendering time and Git load after failures, not just time until the Pod turns Ready.
 
-### Application controller
+### Application Controller
 
-Application controller quản lý vòng đối soát. Việc tăng replica thường liên quan đến **sharding**: phân chia cluster hoặc phần công việc theo cấu hình được hỗ trợ. Không nên coi mọi replica là bản dự phòng đồng thời xử lý cùng một tập tài nguyên.
+The application controller manages the reconciliation loop. Increasing replicas typically involves **sharding**: partitioning clusters or work across supported configurations. Do not assume every replica acts as a hot standby concurrently processing the exact same resource set.
 
-Với cơ chế sharding tĩnh được tài liệu mô tả, số replica và cấu hình liên quan phải nhất quán. Khi một shard không phục vụ, các cluster thuộc shard đó có thể bị trì hoãn cho tới khi cơ chế khôi phục tương ứng hoàn tất. [Mở rộng các thành phần Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/).
+With documented static sharding, replica counts and related configs must stay consistent. When one shard becomes unavailable, clusters assigned to it may be delayed until the corresponding recovery completes. [Scaling Argo CD Components](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/).
 
-Một số phiên bản còn có cơ chế phân phối cluster động với trạng thái tính năng và điều kiện bật riêng. Phải kiểm tra tài liệu đúng phiên bản; không mặc định đổi số replica là mọi cơ chế phân phối và failover đều đã hoạt động. [Dynamic Cluster Distribution](https://argo-cd.readthedocs.io/en/stable/operator-manual/dynamic-cluster-distribution/).
+Some versions also offer dynamic cluster distribution with specific feature statuses and activation criteria. Check documentation for your exact version; do not assume changing replica counts automatically activates all distribution and failover mechanisms. [Dynamic Cluster Distribution](https://argo-cd.readthedocs.io/en/stable/operator-manual/dynamic-cluster-distribution/).
 
-### Identity và controller bổ sung
+### Identity and Additional Controllers
 
-Không áp dụng máy móc `replicas: 3` cho mọi Deployment. Các thành phần có trạng thái trong bộ nhớ hoặc yêu cầu phối hợp riêng có thể không phù hợp cách đó. Ví dụ, tài liệu HA lưu ý hạn chế khi tăng replica Dex do cơ sở dữ liệu trong bộ nhớ. [Lưu ý theo thành phần](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/).
+Do not blindly apply `replicas: 3` to every Deployment. Components with in-memory state or specific coordination requirements may not fit that pattern. For instance, HA docs note limits on scaling Dex replicas due to its in-memory database. [Component Notes](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/).
 
-Nếu tăng replica ApplicationSet controller hoặc thành phần bổ sung khác, cần dùng cơ chế phối hợp được phiên bản đó hỗ trợ và kiểm chứng đúng chức năng, thay vì chỉ kiểm tra số Pod.
+If scaling the ApplicationSet controller or other add-on components, use the coordination mechanism supported by that version and verify behavior functionally rather than counting Pods.
 
-## 5. Redis là cache, còn dữ liệu quản lý ở đâu?
+## 5. Redis Is a Cache—Where Does Management Data Live?
 
-Argo CD lưu cấu hình dưới dạng đối tượng Kubernetes, như Application, AppProject, Secret và ConfigMap. Những đối tượng này được lưu qua Kubernetes API và hệ thống lưu trữ của cluster. Redis đóng vai trò cache có thể được dựng lại; nó không thay thế nguồn cấu hình và dữ liệu Kubernetes. [Trạng thái và cache trong Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/).
+Argo CD stores configurations as Kubernetes objects such as Application, AppProject, Secret, and ConfigMap. These objects are persisted via the Kubernetes API and the cluster's backing store. Redis serves as a rebuildable cache; it does not replace configuration sources and Kubernetes data. [State and Cache in Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/).
 
-| Loại dữ liệu | Ý nghĩa khi thiết kế khôi phục |
+| Data Category | Implication for Recovery Design |
 | --- | --- |
-| Manifest/configuration trong Git | Tái tạo phần trạng thái mong muốn đã được lưu và kiểm soát phiên bản |
-| Application, AppProject, cấu hình Argo CD | Cần được quản lý và khôi phục bằng quy trình phù hợp |
-| Credential/trust cần thiết | Cần cơ chế quản lý, cấp lại hoặc khôi phục an toàn |
-| Redis/cache | Có thể tái dựng, nhưng quá trình làm nóng có thể tăng tải và độ trễ |
-| Dữ liệu ứng dụng | Phải có chiến lược riêng ngoài việc khôi phục Argo CD |
+| Manifests/configs in Git | Recreates stored, version-controlled desired state |
+| Application, AppProject, Argo CD configs | Must be managed and restored via proper workflows |
+| Required credentials/trust | Needs secure management, reissue, or restoration mechanism |
+| Redis/cache | Rebuildable, though cache warming may increase load and latency |
+| Application data | Requires its own protection strategy outside Argo CD recovery |
 
-Cài Redis HA giúp giảm một số rủi ro của lớp cache theo topology được cấu hình. Nó không bảo vệ khỏi mất dữ liệu etcd của cluster quản lý hoặc xóa nhầm Application có tác động đến workload.
+Installing Redis HA reduces certain cache-layer risks per its configured topology. It does not protect against losing management cluster etcd data or accidentally deleting an Application with workload impact.
 
-Tương tự, Git còn nguyên không bảo đảm khôi phục được ngay một instance nếu credential, cấu hình xác thực hoặc các đầu vào cần thiết chưa được quản lý. Cần xem yêu cầu backup/restore riêng. [Disaster Recovery](https://argo-cd.readthedocs.io/en/stable/operator-manual/disaster_recovery/).
+Similarly, intact Git repositories do not guarantee immediate restoration of an instance if credentials, auth configs, or required inputs were not managed. Review dedicated backup/restore requirements. [Disaster Recovery](https://argo-cd.readthedocs.io/en/stable/operator-manual/disaster_recovery/).
 
-## 6. Failure domain: ba Pod có thể cùng hỏng
+## 6. Failure Domains: Three Pods Can Fail Together
 
-Failure domain là phạm vi có thể chịu một lỗi chung, ví dụ node, máy host vật lý, rack hoặc zone.
+A failure domain is a scope subject to a shared fault, such as a node, physical host, rack, or zone.
 
 ```text
-Ba replica trên một node:
-  mất node → có thể mất cả ba replica
+Three replicas on one node:
+  lose node → may lose all three replicas
 
-Replica trên nhiều node nhưng cùng host vật lý:
-  mất host → có thể mất toàn bộ node giả lập
+Replicas across multiple nodes on the same physical host:
+  lose host → may lose all virtualized nodes
 
-Replica phân tán theo zone phù hợp:
-  có cơ hội tiếp tục phục vụ khi một zone lỗi,
-  nếu các phụ thuộc và dung lượng còn lại cũng đáp ứng
+Replicas spread across appropriate zones:
+  chance to keep serving when one zone fails,
+  if dependencies and remaining capacity also suffice
 ```
 
-Kubernetes có các cơ chế như pod anti-affinity và topology spread constraints để tác động cách phân bố Pod. Cấu hình còn phụ thuộc label topology, selector và tài nguyên node. [Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/).
+Kubernetes provides mechanisms such as pod anti-affinity and topology spread constraints to influence Pod placement. Configuration also depends on topology labels, selectors, and node resources. [Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/).
 
-Bộ manifest HA Argo CD tiêu chuẩn có yêu cầu ít nhất ba node khác nhau do anti-affinity. Cần đối chiếu với release/bundle sử dụng. Nếu một lab một node áp dụng nguyên cấu hình đó, Pod Pending có thể là hệ quả đúng của ràng buộc lập lịch. [Yêu cầu topology HA](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/).
+Standard Argo CD HA manifests require at least three distinct nodes due to anti-affinity rules. Verify against your release/bundle. If a single-node lab applies that config verbatim, Pending Pods may be the intended outcome of scheduling constraints. [HA Topology Requirements](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/).
 
-Chuyển required anti-affinity thành preferred có thể giúp Pod chạy trong lab hạn chế tài nguyên, nhưng đồng thời thay đổi mức bảo vệ. Từ việc mọi Pod đã Running không thể kết luận lab đó chịu được lỗi node như topology ban đầu.
+Relaxing required anti-affinity to preferred allows Pods to run in resource-constrained labs, while changing the protection level. Seeing all Pods Running does not mean that lab survives node loss like the original topology.
 
-Ba node kind chạy trên cùng laptop là môi trường tốt để học cách scheduler phân bố Pod, nhưng không cung cấp ba failure domain vật lý độc lập khi laptop tắt.
+Three kind nodes running on one laptop are great for learning scheduler Pod placement, but do not provide three independent physical failure domains when the laptop powers off.
 
-## 7. PDB, readiness và nâng cấp không thay thế nhau
+## 7. PDBs, Readiness, and Upgrades Do Not Replace Each Other
 
-Một số cơ chế thường cùng xuất hiện trong thiết kế HA nhưng có vai trò khác:
+Several mechanisms commonly appear together in HA designs but serve different roles:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 | --- | --- |
-| Readiness probe | Cho biết Pod có sẵn sàng nhận traffic hoặc công việc theo kiểm tra được định nghĩa |
-| Replica | Cung cấp nhiều bản chạy cho thành phần hỗ trợ |
-| Anti-affinity/spread | Phân tán các bản chạy trên topology |
-| PodDisruptionBudget | Hạn chế một số gián đoạn tự nguyện qua Eviction API |
-| Chiến lược rollout | Điều khiển thay thế Pod khi cập nhật workload của chính Argo CD |
-| Resource requests và dung lượng dư | Giúp Pod được lập lịch và còn khả năng phục vụ khi mất một phần tài nguyên |
+| Readiness probe | Indicates whether a Pod is ready for traffic or work per defined checks |
+| Replicas | Provides multiple running instances for supported components |
+| Anti-affinity/spread | Distributes instances across topology |
+| PodDisruptionBudget | Limits certain voluntary disruptions via the Eviction API |
+| Rollout strategy | Controls Pod replacement when updating Argo CD's own workloads |
+| Resource requests and spare capacity | Enables scheduling and preserves serving capacity under partial resource loss |
 
-PDB không ngăn sự cố phần cứng hoặc mọi cách xóa Pod. Rolling update của Deployment/StatefulSet còn chịu cấu hình riêng, không chỉ PDB. [Disruptions trong Kubernetes](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/).
+PDBs do not prevent hardware failures or every form of Pod deletion. Deployment/StatefulSet rolling updates also follow their own settings, not just PDBs. [Disruptions in Kubernetes](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/).
 
-Ví dụ, đặt `minAvailable` cao hơn khả năng lập lịch thực tế có thể làm drain bị chặn. Ngược lại, PDB rộng không sửa được readiness check quá yếu khiến Pod chưa phục vụ đúng vẫn được coi là sẵn sàng.
+For example, setting `minAvailable` higher than real scheduling capacity can block node drains. Conversely, a generous PDB cannot fix a weak readiness check that marks an unready Pod as ready.
 
-Trong nâng cấp Argo CD, cần kiểm tra phiên bản, thay đổi API/CRD, tùy chỉnh và thứ tự phù hợp. Nhiều replica có thể giảm một số gián đoạn của lần cập nhật Pod, nhưng không bảo đảm cấu hình hoặc phiên bản mới không có lỗi.
+During Argo CD upgrades, verify versions, API/CRD changes, customizations, and ordering. Multiple replicas can reduce some disruption during Pod updates, but do not guarantee the new config or release is bug-free.
 
-## 8. HA, khả năng mở rộng và disaster recovery là ba mục tiêu
+## 8. HA, Scalability, and Disaster Recovery Are Three Goals
 
-| Mục tiêu | Câu hỏi đánh giá |
+| Goal | Assessment Question |
 | --- | --- |
-| Sẵn sàng cao | Một phần hệ thống hỏng thì chức năng tiếp tục hoặc phục hồi trong bao lâu? |
-| Khả năng mở rộng | Hệ thống xử lý được thêm bao nhiêu Application, cluster và yêu cầu render? |
-| Disaster recovery | Sau sự cố lớn hoặc mất trạng thái, có thể tái tạo hệ thống và dữ liệu thế nào? |
+| High Availability | When part of the system fails, do functions continue or how fast do they recover? |
+| Scalability | How many more Applications, clusters, and render requests can the system handle? |
+| Disaster Recovery | After a major outage or state loss, how can the system and data be recreated? |
 
-Một controller được tăng CPU có thể xử lý tải tốt hơn nhưng vẫn chỉ có một Pod. Hai repo-server có thể giúp chịu lỗi Pod nhưng vẫn không đáp ứng tải khi cả hai thiếu tài nguyên. Một bộ backup tốt có thể khôi phục hệ thống sau sự cố mà không làm endpoint sẵn sàng trong lúc sự cố xảy ra.
+A controller given more CPU may handle higher load yet remain a single Pod. Two repo-servers may survive a Pod fault yet fail under load if both lack resources. A strong backup set can restore the system after an outage without keeping endpoints live during the outage.
 
-Khi đặt mục tiêu, nên ghi rõ:
+When setting goals, explicitly state:
 
-- Chức năng nào cần phục vụ: API, reconcile, sync hay toàn bộ luồng phát hành?
-- Kịch bản lỗi nào được tính: Pod, node, zone hay toàn cluster?
-- Thời gian gián đoạn có thể chấp nhận là bao lâu?
-- Trạng thái nào được phép mất và khôi phục từ đâu?
+- Which functions must stay up: API, reconciliation, sync, or the entire delivery pipeline?
+- Which failure scenarios are in scope: Pod, node, zone, or full cluster?
+- What duration of interruption is acceptable?
+- Which state may be lost and where is it restored from?
 
-RTO là mục tiêu thời gian khôi phục; RPO liên quan mức mất dữ liệu có thể chấp nhận theo thời gian. Đây là mục tiêu phải được thiết kế và kiểm chứng trong môi trường cụ thể, không phải giá trị tự có chỉ vì chọn bundle HA.
+RTO is the recovery time objective; RPO relates to acceptable data loss over time. These are targets to be designed and tested in a concrete environment, not automatic guarantees from selecting an HA bundle.
 
-## 9. Quan sát bản cài thực tế
+## 9. Observing the Actual Installation
 
-Các lệnh sau giúp đọc cấu hình sau khi cài, giả định namespace là `argocd` và `kubectl` đã trỏ đúng cluster quản lý:
+The commands below inspect a post-install setup, assuming namespace `argocd` and `kubectl` pointing to the management cluster:
 
 ```bash
 kubectl -n argocd get deployments,statefulsets
@@ -194,9 +194,9 @@ kubectl get nodes -L topology.kubernetes.io/zone
 kubectl -n argocd get events --sort-by=.lastTimestamp
 ```
 
-Không chỉ đếm replicas mong muốn; cần kiểm tra số bản Ready/Available và nơi chúng đang chạy. Nếu Pod Pending, đọc điều kiện scheduler để phân biệt thiếu tài nguyên với anti-affinity, taint hoặc ràng buộc topology.
+Do not just count desired replicas; check Ready/Available counts and where Pods are scheduled. If a Pod is Pending, inspect scheduler conditions to distinguish resource exhaustion from anti-affinity, taints, or topology constraints.
 
-Có thể xem workload quan trọng theo tên của bản cài:
+Inspect key workloads using your installation's actual names:
 
 ```bash
 kubectl -n argocd get deployment argocd-server -o yaml
@@ -204,77 +204,77 @@ kubectl -n argocd get deployment argocd-repo-server -o yaml
 kubectl -n argocd get statefulset argocd-application-controller -o yaml
 ```
 
-Tên và loại workload có thể khác theo release, chart và tính năng đã bật. Các ví dụ giúp định hướng kiểm tra, không thay thế việc đọc kết quả `get deployments,statefulsets` của hệ thống thật.
+Workload names and kinds may vary by release, chart, and enabled features. These examples guide inspection and do not replace checking `get deployments,statefulsets` on the real system.
 
-Nên đối chiếu ba lớp:
+Cross-check three layers:
 
 ```text
-Cấu hình được quản lý trong Git/chart/overlay
+Configuration managed in Git/chart/overlay
                     ↓
-Workload và policy thực tế trong Kubernetes
+Actual workloads and policies in Kubernetes
                     ↓
-Hành vi quan sát được khi bình thường và khi có lỗi
+Observed behavior under normal and failure conditions
 ```
 
-Nếu chỉnh replica trực tiếp nhưng cấu hình cài Argo CD được GitOps quản lý, thay đổi có thể bị đưa về nguồn khai báo. Các điều chỉnh HA cần được lưu đúng nơi quản lý lâu dài.
+If replicas are edited directly while Argo CD's installation is GitOps-managed, changes may be reverted to the declared source. HA adjustments must live in the proper long-term source of truth.
 
-## 10. Kiểm chứng HA bằng kịch bản có mục tiêu
+## 10. Verifying HA with Targeted Scenarios
 
-Trong sandbox hoặc môi trường kiểm thử được chuẩn bị, xây dựng một bài kiểm chứng cho từng kịch bản. Không cần bắt đầu bằng một thử nghiệm lỗi diện rộng.
+In a sandbox or prepared test environment, design one verification test per scenario. You do not need to start with a broad fault injection.
 
-| Kịch bản | Điều cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| Một API server replica không phục vụ | Endpoint ngoài còn đọc Application và xử lý yêu cầu không? |
-| Một repo-server replica mất | Render mới có tiếp tục được và độ trễ thay đổi thế nào? |
-| Một controller shard bị gián đoạn | Application/cluster thuộc shard đó phục hồi đối soát khi nào? |
-| Một node không còn khả dụng | Pod còn lại có được phân tán và đủ tài nguyên không? |
-| Cache chuyển trạng thái/failover | API, reconcile và tải làm nóng cache có nằm trong mục tiêu không? |
-| Git hoặc identity provider gián đoạn | Những chức năng nào bị ảnh hưởng và quy trình khôi phục là gì? |
+| One API server replica unavailable | Can external endpoints still read Applications and handle requests? |
+| One repo-server replica lost | Do new renders proceed and how does latency change? |
+| One controller shard disrupted | When do Applications/clusters on that shard resume reconciliation? |
+| One node becomes unavailable | Are remaining Pods spread out with sufficient resources? |
+| Cache failover/transition | Are API, reconciliation, and cache warming load within targets? |
+| Git or identity provider disruption | Which functions are impacted and what is the recovery workflow? |
 
-Mỗi bài kiểm chứng cần có trạng thái ban đầu, phạm vi tác động, tiêu chí thành công và cách đưa môi trường về bình thường. Ghi lại thời điểm lỗi bắt đầu, thời điểm chức năng phục hồi và các tín hiệu như lỗi API, thời gian render hoặc hàng đợi reconcile.
+Each test needs a baseline state, blast radius, success criteria, and cleanup procedure. Record fault start time, functional recovery time, and signals such as API errors, render duration, or reconciliation queue depth.
 
-Một kiểm tra chỉ dùng port-forward tới một Pod không đại diện đầy đủ cho đường truy cập load balancer mà người dùng production sử dụng. Cũng không thể kết luận HA chỉ bằng việc Pod bị xóa rồi Kubernetes tạo Pod mới; cần đo chức năng trong khoảng giữa hai thời điểm.
+A check using port-forward to a single Pod does not fully represent the load balancer path production users hit. Nor does Kubernetes recreating a deleted Pod alone prove HA; measure functional availability during the interval between deletion and readiness.
 
-## 11. Lựa chọn và chuyển từ non-HA sang HA
+## 11. Choosing and Migrating from Non-HA to HA
 
-Với mục tiêu học Application, diff, sync, drift và cấu trúc Git, non-HA thường giúp giữ lab dễ quan sát. Khi đánh giá khả năng chịu lỗi hoặc chuẩn bị vận hành production, hãy chuyển sang topology có đủ node và phụ thuộc phù hợp để kiểm chứng HA.
+When learning Applications, diffs, syncs, drift, and Git layout, non-HA keeps the lab easy to inspect. When evaluating fault tolerance or preparing production operations, switch to a topology with enough nodes and proper dependencies to validate HA.
 
-Một lộ trình chuyển đổi có thể gồm:
+A transition path may include:
 
-1. Chọn cùng một release và xác định rõ phương thức quản lý cài đặt.
-2. Lưu các tùy chỉnh hiện có: quyền, SSO, ingress, repo/plugin và tham số.
-3. So sánh bộ manifest hoặc chart values dự định dùng, gồm Redis và các workload controller.
-4. Chuẩn bị topology, tài nguyên, chính sách lập lịch và đường truy cập.
-5. Lập kế hoạch thay đổi, khôi phục và backup cần thiết.
-6. Triển khai trong môi trường kiểm thử rồi xác nhận cả chức năng và kịch bản lỗi.
-7. Giữ cấu hình cuối cùng trong nguồn quản lý để tái tạo và review.
+1. Keep the same release and clarify the installation management method.
+2. Preserve existing customizations: permissions, SSO, ingress, repos/plugins, and parameters.
+3. Compare target manifests or chart values, including Redis and controller workloads.
+4. Prepare topology, resources, scheduling policies, and access paths.
+5. Plan changes, rollbacks, and required backups.
+6. Deploy to a test environment and verify both normal functions and failure scenarios.
+7. Commit final configuration to the managed source for reproducibility and review.
 
-Không nên cài một release mới, đổi phương thức cài và thay toàn bộ topology cùng lúc nếu mục tiêu chỉ là đánh giá một thay đổi HA; chia thay đổi giúp hiểu nguyên nhân khi có vấn đề. Đây là khuyến nghị thiết kế quy trình dựa trên khả năng quan sát, không phải giới hạn của Argo CD.
+Avoid upgrading to a new release, changing install methods, and altering the entire topology simultaneously if the goal is solely to evaluate an HA change; splitting changes makes root-cause analysis clearer. This is a workflow design recommendation for observability, not an Argo CD limitation.
 
-## 12. Những kết luận dễ sai
+## 12. Common Misconceptions
 
-| Kết luận | Cách hiểu cần sửa |
+| Claim | Needed Correction |
 | --- | --- |
-| Ba replica nghĩa là chịu được mất node | Còn phụ thuộc nơi đặt Pod và các thành phần khác |
-| API còn truy cập được nghĩa là CD hoạt động đầy đủ | Cần kiểm tra render, reconcile và sync |
-| HA của Argo CD làm ứng dụng tự thành HA | Workload cần topology, replica và phụ thuộc riêng |
-| Redis HA là backup cấu hình Argo CD | Cache và trạng thái bền vững có vai trò khác nhau |
-| Tăng mọi controller replica như nhau là đủ | Cần cơ chế phối hợp/sharding của từng thành phần |
-| Bundle HA bảo vệ khỏi xóa nhầm Git | Thay đổi hợp lệ về quyền vẫn có thể được đồng bộ |
-| GitOps thay thế disaster recovery | Cần quản lý trạng thái, credential và dữ liệu ngoài Git |
+| Three replicas means surviving node loss | Also depends on Pod placement and other components |
+| API reachable means CD is fully operational | Must verify rendering, reconciliation, and sync |
+| Argo CD HA makes applications automatically HA | Workloads need their own topology, replicas, and dependencies |
+| Redis HA is an Argo CD config backup | Cache and persistent state play different roles |
+| Scaling all controller replicas identically suffices | Each component requires its coordination/sharding model |
+| HA bundle protects against accidental Git deletion | Authorized Git changes will still be synced |
+| GitOps replaces disaster recovery | Must still manage state, credentials, and off-Git data |
 
-## 13. Bài tập phân tích
+## 13. Analysis Exercise
 
-Một nhóm cài ba replica API server và hai repo-server trên một node duy nhất; controller vẫn có một Pod; Redis dùng cấu hình đơn; Git chạy trên cùng máy host. Nhóm gọi đây là “Argo CD HA”.
+A team deploys three API server replicas and two repo-servers onto a single node; the controller still has one Pod; Redis uses a standalone config; Git runs on the same host machine. The team calls this "Argo CD HA."
 
-Hãy phân tích:
+Analyze:
 
-1. Những lỗi Pod nào có thể được giảm tác động?
-2. Khi node hoặc host hỏng, các replica còn ý nghĩa dự phòng không?
-3. Nếu Git ngừng hoạt động, thêm repo-server có giải quyết được không?
-4. Khi controller dừng, UI còn sống có bảo đảm sync tiếp tục không?
-5. Cần thu thập bằng chứng nào trước khi tuyên bố chịu được mất một node?
+1. Which Pod failures can have reduced impact?
+2. When the node or host fails, do those replicas still provide redundancy?
+3. If Git goes down, does adding repo-servers solve it?
+4. When the controller stops, does a live UI guarantee syncs continue?
+5. What evidence must be gathered before claiming tolerance for a single-node loss?
 
-Gợi ý: xem từng chức năng và phụ thuộc; replica cùng failure domain có thể mất đồng thời; controller và API là hai đường chức năng; kiểm chứng cần topology thực tế, dung lượng còn lại và thời gian phục hồi của các luồng CD.
+Hint: examine each function and dependency; replicas in the same failure domain can be lost together; controller and API are separate functional paths; verification requires real topology, spare capacity, and recovery times of CD flows.
 
-Hãy chọn mô hình dựa trên **mục tiêu chịu lỗi, topology, phụ thuộc và bằng chứng kiểm thử**. Đây là cách biến một lựa chọn cài đặt thành thiết kế vận hành có thể giải thích và kiểm chứng được.
+Choose a model based on **fault-tolerance goals, topology, dependencies, and test evidence**. This turns an installation choice into an operational design that can be explained and verified.

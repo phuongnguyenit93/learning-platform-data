@@ -1,56 +1,56 @@
-# Chạy RabbitMQ Testcontainers trong kiểm thử Java, Spring Boot
+# Running RabbitMQ Testcontainers in Java and Spring Boot Tests
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một ứng dụng dùng RabbitMQ có thể vượt qua hàng trăm unit test nhưng vẫn lỗi khi chạy thật: exchange chưa được khai báo, binding sai, consumer không ACK, message bị return, queue có tham số không tương thích hoặc cấu hình kết nối Spring Boot dùng nhầm broker. Những tình huống này khó kiểm chứng đầy đủ bằng mock `RabbitTemplate`.
+An application using RabbitMQ can pass hundreds of unit tests and still fail in real execution: undeclared exchanges, wrong bindings, consumers not ACKing, returned messages, incompatible queue arguments, or Spring Boot connection config pointing to the wrong broker. These scenarios are difficult to verify completely by mocking `RabbitTemplate`.
 
-**Testcontainers for Java** cho phép JUnit khởi động một RabbitMQ broker thật trong container có vòng đời gắn với bài test. Spring Boot sau đó kết nối đến host/port động của container và thực hiện thao tác publish, route, consume như trong môi trường chạy thực tế.
+**Testcontainers for Java** allows JUnit to start a real RabbitMQ broker in a container whose lifecycle is tied to the test. Spring Boot then connects to the container's dynamic host/port and performs publish, route, and consume operations just as in a real runtime environment.
 
-Sau bài học trong chương **Kiểm thử**, bạn sẽ biết:
+After this lesson in the **Testing** chapter, you will know how to:
 
-1. Chuẩn bị container runtime và dependencies Testcontainers cho Java/JUnit 5.
-2. Dùng `RabbitMQContainer` tạo broker tạm thời; lấy host, mapped AMQP port và thông tin xác thực đúng.
-3. Kiểm thử RabbitMQ Java Client thuần với exchange, queue, binding và publisher confirms.
-4. Tích hợp Spring Boot bằng `@DynamicPropertySource` hoặc `@ServiceConnection`.
-5. Viết integration test xác minh một message đi qua `RabbitTemplate` và topology RabbitMQ thật.
-6. Mở rộng kiểm thử cho `@RabbitListener`, publisher returns, consumer ack, retry, dead-letter và quorum queue.
-7. Tránh test không ổn định (flaky) do thời gian chờ, trạng thái dùng chung, thứ tự khởi động và môi trường CI.
+1. Set up a container runtime and Testcontainers dependencies for Java/JUnit 5.
+2. Use `RabbitMQContainer` to create an ephemeral broker; obtain the correct host, mapped AMQP port, and credentials.
+3. Test raw RabbitMQ Java Client with exchanges, queues, bindings, and publisher confirms.
+4. Integrate Spring Boot using `@DynamicPropertySource` or `@ServiceConnection`.
+5. Write integration tests verifying a message passes through `RabbitTemplate` and real RabbitMQ topology.
+6. Extend testing to `@RabbitListener`, publisher returns, consumer ACK, retry, dead-lettering, and quorum queues.
+7. Avoid flaky tests caused by wait times, shared state, startup ordering, and CI environments.
 
-> **Phạm vi:** RabbitMQ **AMQP 0-9-1** với Java Client và Spring AMQP. Nếu dùng Spring Boot 4.2+, starter classic RabbitMQ là `spring-boot-starter-rabbitmq`; trên Spring Boot 3.x/4.0–4.1 là `spring-boot-starter-amqp`. Không nhầm API AMQP 0-9-1 với RabbitMQ Streams native client.
+> **Scope:** RabbitMQ **AMQP 0-9-1** with Java Client and Spring AMQP. If using Spring Boot 4.2+, the classic RabbitMQ starter is `spring-boot-starter-rabbitmq`; on Spring Boot 3.x/4.0–4.1 it is `spring-boot-starter-amqp`. Do not confuse AMQP 0-9-1 APIs with the native RabbitMQ Streams client.
 
-## 1. Vì sao không chỉ dùng unit test?
+## 1. Why Not Rely Solely on Unit Tests?
 
-| Cấp kiểm thử | Công cụ thường dùng | Phát hiện được gì? | Giới hạn |
+| Test level | Typical tools | What can it detect? | Limitations |
 | --- | --- | --- | --- |
-| Unit test | JUnit + Mockito | Quyết định nghiệp vụ, mapping payload, phân loại exception, cách gọi `RabbitTemplate` | Mock không chạy exchange/queue/binding thật |
-| Integration test | **Testcontainers RabbitMQ** + JUnit | Kết nối AMQP, routing, topology, publisher confirm/return, listener, DLQ | Chậm hơn unit test, cần container runtime |
-| Component test | Spring Boot + RabbitMQ + DB containers | Transaction/outbox, idempotency, database và broker phối hợp | Tốn tài nguyên và cần kiểm soát trạng thái |
-| End-to-end | Hệ thống nhiều dịch vụ ở môi trường test | Contract và workflow tổng thể | Khó tìm nguyên nhân, tốn thời gian |
+| Unit test | JUnit + Mockito | Business decisions, payload mapping, exception classification, how `RabbitTemplate` is called | Mocks do not run real exchanges/queues/bindings |
+| Integration test | **Testcontainers RabbitMQ** + JUnit | AMQP connection, routing, topology, publisher confirm/return, listener, DLQ | Slower than unit tests, requires container runtime |
+| Component test | Spring Boot + RabbitMQ + DB containers | Transactions/outbox, idempotency, database and broker coordination | Resource-heavy and requires state control |
+| End-to-end | Multi-service system in test environment | Contracts and overall workflow | Harder root-cause diagnosis, time-consuming |
 
-Ví dụ `verify(rabbitTemplate).convertAndSend(...)` chỉ cho thấy **Java đã gọi method**. Nó không chứng minh `orders.events` tồn tại, binding `orders.created` đúng, queue có nhận payload, hay consumer đã ACK. Integration test với broker thật lấp khoảng trống này.
+For example, `verify(rabbitTemplate).convertAndSend(...)` only shows **Java called the method**. It does not prove `orders.events` exists, that the `orders.created` binding is correct, that the queue received the payload, or that the consumer ACKed. Integration tests with a real broker fill this gap.
 
 ```mermaid
 flowchart LR
     T["JUnit 5 integration test"] --> TC["RabbitMQContainer<br/>Testcontainers"]
-    TC --> R[("RabbitMQ broker<br/>trong container")]
+    TC --> R[("RabbitMQ broker<br/>in container")]
     T --> S["Spring Boot Context<br/>RabbitTemplate / RabbitListener"]
     S <-->|"AMQP 0-9-1"| R
-    T --> A["Assert message / state<br/>trên broker hoặc ứng dụng"]
+    T --> A["Assert message / state<br/>on broker or application"]
 ```
 
-Testcontainers tạo môi trường **gần thực tế hơn mock**, nhưng **không chứng minh production cluster có cùng tính chất**. Một container RabbitMQ đơn lẻ không mô phỏng đầy đủ quorum queue với nhiều node, partition mạng phức tạp, TLS policy, giới hạn tài nguyên hoặc hành vi failover của cluster.
+Testcontainers provides a **more realistic environment than mocks**, but **does not prove a production cluster has the same properties**. A single RabbitMQ container does not fully simulate multi-node quorum queues, complex network partitions, TLS policies, resource limits, or cluster failover behavior.
 
-## 2. Điều kiện chạy Testcontainers
+## 2. Prerequisites for Running Testcontainers
 
-Máy phát triển hoặc CI cần:
+Developer machines or CI need:
 
-- **JDK phù hợp với nhánh Spring Boot**, công cụ Maven/Gradle và JUnit Jupiter.
-- **Docker Engine** hoặc container runtime được Testcontainers hỗ trợ, đang hoạt động và có quyền truy cập từ tiến trình test.
-- Khả năng tải image RabbitMQ từ registry được phép; CI nội bộ có thể dùng registry mirror được phê duyệt.
-- CPU, RAM và dung lượng đĩa đủ cho RabbitMQ và những container phụ thuộc khác.
-- Kết nối mạng đến **host và mapped port** mà Testcontainers cung cấp; không giả định luôn là `localhost:5672`.
+- **JDK compatible with the Spring Boot branch**, Maven/Gradle build tool, and JUnit Jupiter.
+- **Docker Engine** or a container runtime supported by Testcontainers, running and accessible from the test process.
+- Ability to pull the RabbitMQ image from an allowed registry; internal CI may use an approved registry mirror.
+- Enough CPU, RAM, and disk space for RabbitMQ and other dependent containers.
+- Network connectivity to the **host and mapped port** provided by Testcontainers; never assume `localhost:5672`.
 
-Kiểm tra Docker trước khi chạy test:
+Check Docker before running tests:
 
 ```bash
 docker info
@@ -58,9 +58,9 @@ docker version
 docker pull rabbitmq:4.1-management
 ```
 
-Image `rabbitmq:4.1-management` chỉ là lựa chọn minh họa cho lab. Trong dự án thực, hãy cố định **tag patch hoặc image digest** được kiểm thử và được phép sử dụng, để môi trường CI không thay đổi bất ngờ giữa các lần chạy. Không dùng `rabbitmq:latest` trong kiểm thử cần tái lập.
+The `rabbitmq:4.1-management` image is just an illustrative choice for the lab. In real projects, pin a **patch tag or image digest** that is tested and approved, so the CI environment does not unexpectedly change between runs. Do not use `rabbitmq:latest` in tests requiring reproducibility.
 
-**Port mapping:** RabbitMQ trong container lắng nghe cổng AMQP `5672`. Testcontainers thường map sang **cổng ngẫu nhiên trên host**. Hãy dùng:
+**Port mapping:** RabbitMQ inside the container listens on AMQP port `5672`. Testcontainers normally maps it to a **random host port**. Use:
 
 ```java
 String host = rabbit.getHost();
@@ -69,13 +69,13 @@ String username = rabbit.getAdminUsername();
 String password = rabbit.getAdminPassword();
 ```
 
-Không hardcode `localhost:5672` hoặc tự đặt `withFixedExposedPort(...)` chỉ để test chạy được. Cổng cố định dễ xung đột khi hai pipeline CI chạy đồng thời. `getHost()` cũng không nhất thiết trả `localhost` trong mọi môi trường Docker.
+Do not hardcode `localhost:5672` or manually call `withFixedExposedPort(...)` just to make a test pass. Fixed ports easily conflict when two CI pipelines run concurrently. `getHost()` also does not necessarily return `localhost` in every Docker environment.
 
-## 3. Chọn đúng phiên bản Testcontainers và Spring Boot
+## 3. Choosing Compatible Testcontainers and Spring Boot Versions
 
-### Thay đổi quan trọng ở Testcontainers Java 2.x
+### Important Changes in Testcontainers Java 2.x
 
-Từ Testcontainers Java **2.0**, các module được đổi tên artifact và nhiều container class được chuyển package:
+Starting from Testcontainers Java **2.0**, module artifacts were renamed and several container classes moved packages:
 
 | Testcontainers 1.x | Testcontainers 2.x |
 | --- | --- |
@@ -83,11 +83,11 @@ Từ Testcontainers Java **2.0**, các module được đổi tên artifact và 
 | `org.testcontainers:junit-jupiter` | **`org.testcontainers:testcontainers-junit-jupiter`** |
 | `org.testcontainers.containers.RabbitMQContainer` | **`org.testcontainers.rabbitmq.RabbitMQContainer`** |
 
-Nếu copy một bài viết Testcontainers 1.x vào build dùng 2.x, thường gặp lỗi `Cannot resolve symbol RabbitMQContainer` hoặc không resolve được artifact. **Ví dụ chính của bài dùng Testcontainers Java 2.0.5 và package mới**; phiên bản này chỉ để cố định ví dụ, không phải khẳng định phiên bản mới nhất của mọi thời điểm.
+If you copy a Testcontainers 1.x snippet into a 2.x build, you often hit `Cannot resolve symbol RabbitMQContainer` or fail to resolve the artifact. **The main examples in this lesson use Testcontainers Java 2.0.5 and the new package**; this version is only to pin the example, not a claim that it is the latest version at all times.
 
-Tài liệu chính thức: [Testcontainers Java RabbitMQ module](https://java.testcontainers.org/modules/rabbitmq/) và [Testcontainers 2.0 release notes](https://github.com/testcontainers/testcontainers-java/releases).
+Official documentation: [Testcontainers Java RabbitMQ module](https://java.testcontainers.org/modules/rabbitmq/) and [Testcontainers 2.0 release notes](https://github.com/testcontainers/testcontainers-java/releases).
 
-### Maven — ví dụ Spring Boot 4.2.0 + Testcontainers 2.0.5
+### Maven — Spring Boot 4.2.0 + Testcontainers 2.0.5 Example
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -113,7 +113,7 @@ Tài liệu chính thức: [Testcontainers Java RabbitMQ module](https://java.te
 
     <dependencyManagement>
         <dependencies>
-            <!-- Dùng cùng version cho tất cả Testcontainers 2.x module. -->
+            <!-- Use the same version for all Testcontainers 2.x modules. -->
             <dependency>
                 <groupId>org.testcontainers</groupId>
                 <artifactId>testcontainers-bom</artifactId>
@@ -155,16 +155,16 @@ Tài liệu chính thức: [Testcontainers Java RabbitMQ module](https://java.te
 </project>
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `spring-boot-starter-rabbitmq` đưa `RabbitTemplate`, Spring AMQP và RabbitMQ Java Client vào ứng dụng test.
-- `spring-boot-starter-test` cung cấp JUnit Jupiter và hỗ trợ test của Spring Boot.
-- `spring-boot-testcontainers` chỉ cần khi dùng những tính năng tích hợp của Spring Boot như **`@ServiceConnection`**; nếu chỉ dùng `@DynamicPropertySource` thì có thể bỏ dependency này.
-- `testcontainers-junit-jupiter` quản lý vòng đời container bằng `@Testcontainers` / `@Container`.
-- `testcontainers-rabbitmq` cung cấp class `RabbitMQContainer`.
-- BOM 2.0.5 bảo đảm các module Testcontainers cùng version. Nếu Spring Boot BOM đang quản lý bộ Testcontainers phù hợp và bạn chọn dùng phiên bản đó, không cần import BOM riêng; **không trộn module Testcontainers 1.x và 2.x**.
+- `spring-boot-starter-rabbitmq` brings `RabbitTemplate`, Spring AMQP, and RabbitMQ Java Client into the test application.
+- `spring-boot-starter-test` provides JUnit Jupiter and Spring Boot test support.
+- `spring-boot-testcontainers` is only needed when using Spring Boot integration features like **`@ServiceConnection`**; if using only `@DynamicPropertySource`, this dependency can be omitted.
+- `testcontainers-junit-jupiter` manages container lifecycle via `@Testcontainers` / `@Container`.
+- `testcontainers-rabbitmq` provides the `RabbitMQContainer` class.
+- BOM 2.0.5 ensures all Testcontainers modules share the same version. If the Spring Boot BOM already manages a suitable Testcontainers version and you choose to use that version, there is no need to import a separate BOM; **do not mix Testcontainers 1.x and 2.x modules**.
 
-Trên Spring Boot **3.x hoặc 4.0–4.1**, thay starter bằng `spring-boot-starter-amqp` và chọn bộ Testcontainers tương thích với BOM/nhánh đang dùng. Nếu dùng Testcontainers 1.x, cả **artifact** và **import package** phải theo bảng ở trên. Không chỉ thay số version mà bỏ qua thay đổi package.
+On Spring Boot **3.x or 4.0–4.1**, replace the starter with `spring-boot-starter-amqp` and select the Testcontainers set compatible with the BOM/branch in use. If using Testcontainers 1.x, both **artifact** and **package import** must follow the table above. Do not just change the version number while ignoring the package rename.
 
 ### Gradle Groovy DSL
 
@@ -204,13 +204,13 @@ tasks.named('test') {
 }
 ```
 
-Với Gradle native BOM, có thể thay `dependencyManagement` bằng `testImplementation platform('org.testcontainers:testcontainers-bom:2.0.5')` và khai báo version Spring Boot phù hợp. Chọn **một** cơ chế quản lý dependencies và xác minh cây phụ thuộc thực tế trước khi chạy test.
+With Gradle's native BOM support, you can replace `dependencyManagement` with `testImplementation platform('org.testcontainers:testcontainers-bom:2.0.5')` and declare the appropriate Spring Boot version. Pick **one** dependency management mechanism and verify the actual dependency tree before running tests.
 
-## 4. Test RabbitMQ bằng Java Client thuần và JUnit 5
+## 4. Testing RabbitMQ with Pure Java Client and JUnit 5
 
-Ví dụ này không cần Spring Context. Nó chứng minh Java Client có thể kết nối với broker container, declare topology, publish và nhận một message thật.
+This example does not need a Spring Context. It proves that the Java Client can connect to the broker container, declare topology, publish, and receive a real message.
 
-Tạo file `src/test/java/com/example/RabbitJavaClientTest.java`:
+Create `src/test/java/com/example/RabbitJavaClientTest.java`:
 
 ```java
 package com.example;
@@ -233,7 +233,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 @Testcontainers
 class RabbitJavaClientTest {
 
-    // static: một broker cho các test method của class.
+    // static: one broker for the test methods of this class.
     @Container
     static final RabbitMQContainer RABBIT =
             new RabbitMQContainer("rabbitmq:4.1-management");
@@ -255,13 +255,13 @@ class RabbitJavaClientTest {
             channel.exchangeDeclare(
                     exchange, BuiltinExchangeType.DIRECT, false);
 
-            // Queue server-named, exclusive, auto-delete:
-            // không để lại state dùng chung giữa các test.
+            // Server-named, exclusive, auto-delete queue:
+            // leaves no shared state between tests.
             String queue = channel.queueDeclare(
                     "", false, true, true, null).getQueue();
             channel.queueBind(queue, exchange, key);
 
-            String payload = "Đơn hàng đã tạo: DH-42";
+            String payload = "Order created: DH-42";
             channel.confirmSelect();
             channel.basicPublish(
                     exchange,
@@ -270,8 +270,8 @@ class RabbitJavaClientTest {
                     null,
                     payload.getBytes(StandardCharsets.UTF_8));
 
-            // Confirm ACK là kết quả publisher;
-            // assertion basicGet mới kiểm tra queue có message.
+            // Confirm ACK is a publisher result;
+            // the basicGet assertion checks that the queue has the message.
             channel.waitForConfirmsOrDie(5_000);
 
             GetResponse delivery = channel.basicGet(queue, true);
@@ -285,19 +285,19 @@ class RabbitJavaClientTest {
 }
 ```
 
-### Diễn giải vòng đời
+### Lifecycle Explanation
 
-`@Testcontainers` kích hoạt JUnit 5 extension của Testcontainers; `@Container` trên field **static** khiến broker được khởi động một lần cho các test method của class rồi dừng sau class. Nếu field không static, container được khởi động/dừng theo từng test method. Không gọi thêm `RABBIT.start()` bên trong method khi extension đã quản lý.
+`@Testcontainers` activates Testcontainers' JUnit 5 extension; `@Container` on a **static** field causes the broker to start once for all test methods in the class and stop after the class completes. If the field is non-static, the container starts/stops per test method. Do not additionally call `RABBIT.start()` inside a method when the extension already manages it.
 
-`queueDeclare("", false, true, true, null)` tạo queue tên do broker sinh, không durable, exclusive theo connection và auto-delete. Điều này giúp test cô lập và không làm lẫn trạng thái từ những bài test khác. `basicGet(queue, true)` dùng broker auto-ack để lấy message trong demo; đây **không phải** ví dụ kiểm thử consumer manual ack.
+`queueDeclare("", false, true, true, null)` creates a server-named, non-durable, connection-exclusive, auto-delete queue. This keeps tests isolated and prevents leaking state from other tests. `basicGet(queue, true)` uses broker auto-ack to fetch the message in this demo; this is **not** an example for testing manual consumer ACKs.
 
-**Assertion quan trọng:** `waitForConfirmsOrDie` xác nhận phía publisher; `basicGet` xác nhận message thực tế đã được route tới queue đích. Publisher ACK một mình **không chứng minh routing thành công** khi mandatory publish không route được.
+**Important assertion:** `waitForConfirmsOrDie` confirms on the publisher side; `basicGet` confirms the message actually routed to the destination queue. Publisher ACK alone **does not prove successful routing** when a mandatory publish fails to route.
 
-## 5. Spring Boot + @DynamicPropertySource
+## 5. Spring Boot + `@DynamicPropertySource`
 
-`@DynamicPropertySource` cho phép cung cấp host/port/credential do Testcontainers cấp ngay khi Spring Boot tạo ApplicationContext. Đây là lựa chọn rõ ràng và hoạt động với nhiều phiên bản Spring Boot có hỗ trợ annotation này.
+`@DynamicPropertySource` supplies the host/port/credentials provided by Testcontainers right as Spring Boot creates the `ApplicationContext`. This is a clear choice and works across many Spring Boot versions that support this annotation.
 
-### 5.1. Ứng dụng Spring Boot tối thiểu
+### 5.1. Minimal Spring Boot Application
 
 ```java
 package com.example.messaging;
@@ -313,11 +313,11 @@ public class RabbitExampleApplication {
 }
 ```
 
-Chỉ để test, dùng một exchange, queue và binding riêng. Không để test khai báo trùng tên queue production trên broker bên ngoài.
+For testing only, use dedicated exchanges, queues, and bindings. Do not let tests declare production queue names on an external broker.
 
-### 5.2. Test Spring Boot với topology thật
+### 5.2. Spring Boot Test with Real Topology
 
-Tạo `src/test/java/com/example/messaging/RabbitRoundTripTest.java`:
+Create `src/test/java/com/example/messaging/RabbitRoundTripTest.java`:
 
 ```java
 package com.example.messaging;
@@ -383,8 +383,8 @@ class RabbitRoundTripTest {
 
     @BeforeEach
     void declareAndPurge() {
-        // Khai báo các bean topology trước assertion để không phụ thuộc
-        // thời điểm auto-declaration của RabbitAdmin.
+        // Declare topology beans before assertions so the test does not depend
+        // on RabbitAdmin auto-declaration timing.
         amqpAdmin.declareExchange(itOrderExchange);
         amqpAdmin.declareQueue(itOrdersQueue);
         amqpAdmin.declareBinding(itOrdersBinding);
@@ -401,8 +401,8 @@ class RabbitRoundTripTest {
         rabbitTemplate.convertAndSend(
                 EXCHANGE, ROUTING_KEY, payload);
 
-        // receiveAndConvert dùng blocking receive tối đa 5 giây,
-        // không sleep cố định và không hardcode cổng.
+        // receiveAndConvert uses blocking receive up to 5 seconds,
+        // without fixed sleep or hardcoded ports.
         Object result = rabbitTemplate.receiveAndConvert(
                 QUEUE, 5_000);
 
@@ -432,23 +432,23 @@ class RabbitRoundTripTest {
 }
 ```
 
-**Vì sao cách này kiểm thử tốt?** Spring tạo `RabbitTemplate` và `AmqpAdmin` (thường được triển khai bởi `RabbitAdmin`) trên **broker thật trong container**. `TestTopology` định nghĩa tài nguyên bằng các bean Spring AMQP; phần `@BeforeEach` khai báo chúng tường minh theo thứ tự exchange → queue → binding rồi kiểm tra message đi qua đúng topology đó. Cách làm này cũng giúp bài test dễ phân tích nếu ứng dụng thay đổi cấu hình tự động khai báo topology.
+**Why is this a good testing approach?** Spring creates `RabbitTemplate` and `AmqpAdmin` (typically implemented by `RabbitAdmin`) against the **real broker in the container**. `TestTopology` defines resources via Spring AMQP beans; `@BeforeEach` declares them explicitly in order exchange → queue → binding and then verifies a message traverses that exact topology. This approach also makes the test easier to analyze if the application changes auto-declaration settings.
 
-`@DynamicPropertySource` được chạy trước khi ApplicationContext kết nối RabbitMQ, cung cấp giá trị động **không cần sửa `application.yml` của production**. Các property chỉ áp dụng trong test context, nhưng nếu bạn có nhiều class test dùng chung context cache và các container có vòng đời khác nhau, phải lưu ý tái sử dụng kết nối đã trỏ đến container cũ.
+`@DynamicPropertySource` runs before the `ApplicationContext` connects to RabbitMQ, supplying dynamic values **without modifying production `application.yml`**. The properties apply only to the test context, though if multiple test classes share the context cache while containers have differing lifecycles, you must watch out for reusing connections pointing to an old container.
 
-### Test điều gì và chưa test điều gì?
+### What Is Tested and What Is Not?
 
-Test trên chứng minh:
+The test above proves:
 
-- Spring Boot kết nối đến broker được khởi động bởi Testcontainers.
-- Exchange, queue, binding và định tuyến AMQP hoạt động.
-- `RabbitTemplate` publish và đọc được payload đúng từ queue.
+- Spring Boot connects to the broker started by Testcontainers.
+- Exchange, queue, binding, and AMQP routing work.
+- `RabbitTemplate` publishes and reads the expected payload from the queue.
 
-Nó **chưa kiểm tra** `@RabbitListener`, manual ACK, redelivery, DLX, quorum queue hay tính nhất quán với database. Những kiểm thử này cần thêm test riêng, không suy ra từ một round-trip thành công.
+It **does not test** `@RabbitListener`, manual ACK, redelivery, DLX, quorum queues, or database consistency. Those require separate tests and cannot be inferred from one successful round-trip.
 
-## 6. Spring Boot + @ServiceConnection
+## 6. Spring Boot + `@ServiceConnection`
 
-Từ Spring Boot 3.1, **`@ServiceConnection`** giúp Spring Boot tự tạo bean thông tin kết nối tương ứng với loại Testcontainer. Khi dùng `RabbitMQContainer` và module `spring-boot-testcontainers`, không cần tự đăng ký bốn property host, port, username, password.
+Since Spring Boot 3.1, **`@ServiceConnection`** lets Spring Boot automatically create connection-details beans matching the Testcontainer type. When using `RabbitMQContainer` and the `spring-boot-testcontainers` module, there is no need to manually register the four host, port, username, and password properties.
 
 ```java
 package com.example.messaging;
@@ -503,26 +503,26 @@ class RabbitServiceConnectionTest {
 }
 ```
 
-`@ServiceConnection` được xử lý bởi các `ContainerConnectionDetailsFactory` của Spring Boot và **thông tin kết nối từ container được ưu tiên hơn các property tương ứng**. Cần khai báo `spring-boot-testcontainers` trong test dependencies; chỉ có Testcontainers RabbitMQ module thì annotation này chưa đủ để Spring Boot tự tạo connection details.
+`@ServiceConnection` is processed by Spring Boot's `ContainerConnectionDetailsFactory` implementations, and **connection details from the container take precedence over corresponding properties**. You must declare `spring-boot-testcontainers` in test dependencies; the Testcontainers RabbitMQ module alone is not enough for Spring Boot to generate connection details automatically.
 
-Trong Spring Boot 4.2, `RabbitMQContainer` còn có thể được xem là nguồn cho các loại connection details khác, nhưng **RabbitMQ Streams** phải được lựa chọn rõ khi cần. Bài này sử dụng `RabbitTemplate` classic AMQP 0-9-1, không tự đổi sang giao thức stream.
+In Spring Boot 4.2, `RabbitMQContainer` can also serve as the source for other types of connection details, but **RabbitMQ Streams** must be explicitly selected when needed. This lesson uses `RabbitTemplate` classic AMQP 0-9-1 and does not switch to the stream protocol.
 
-### Nên chọn @ServiceConnection hay @DynamicPropertySource?
+### Should You Choose `@ServiceConnection` or `@DynamicPropertySource`?
 
-| Trường hợp | Lựa chọn phù hợp |
+| Scenario | Appropriate choice |
 | --- | --- |
-| Spring Boot đã nhận diện đúng container, muốn cấu hình gọn | `@ServiceConnection` |
-| Cần map nhiều property tùy chỉnh hoặc không có connection details factory | `@DynamicPropertySource` |
-| Dự án Spring Boot chưa có cơ chế service connection | `@DynamicPropertySource` |
-| Có nhiều bean connection factory/custom routing tự xây | Xem cấu hình thực tế, kiểm tra connection details hoặc đưa property thủ công |
+| Spring Boot recognizes the container properly and you want concise configuration | `@ServiceConnection` |
+| Need to map many custom properties or lack a connection details factory | `@DynamicPropertySource` |
+| Older Spring Boot project without service connection support | `@DynamicPropertySource` |
+| Custom-built multiple connection factories/routing beans | Inspect actual configuration, check connection details or provide properties manually |
 
-**Không cần khai báo cả hai cho cùng kết nối**. Nếu khai báo hai cách với giá trị khác nhau, việc connection details ưu tiên hơn property có thể khiến test trỏ tới một broker khác với suy nghĩ của người viết.
+**Do not declare both for the same connection**. If both are declared with different values, connection details taking precedence over properties can cause the test to point to a different broker than the author intended.
 
-## 7. Kiểm thử @RabbitListener bất đồng bộ một cách xác định
+## 7. Deterministically Testing Asynchronous `@RabbitListener`
 
-Test `receiveAndConvert` ở trên dùng một thao tác đọc đồng bộ. Nếu production code dùng `@RabbitListener`, hãy thử đúng listener nhưng **không gọi `Thread.sleep(1000)` rồi hy vọng callback đã chạy**.
+The `receiveAndConvert` test above uses a synchronous read operation. If production code uses `@RabbitListener`, test the actual listener, but **do not call `Thread.sleep(1000)` and hope the callback has already executed**.
 
-Một kỹ thuật kiểm thử là dùng `BlockingQueue` làm probe riêng cho test, hoặc sử dụng Awaitility để chờ điều kiện trong timeout tối đa. Ví dụ:
+One testing technique is using a `BlockingQueue` as a test-only probe, or using Awaitility to wait for a condition within a maximum timeout. For example:
 
 ```java
 package com.example.messaging;
@@ -535,7 +535,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class OrderEventProbe {
-    // Demo test probe, không phải queue xử lý nghiệp vụ.
+    // Demo test probe, not a business processing queue.
     private final BlockingQueue<String> observed =
             new LinkedBlockingQueue<>();
 
@@ -550,7 +550,7 @@ public class OrderEventProbe {
 }
 ```
 
-Trong test, cần khai báo queue `it.listener.orders.q` và binding hoặc dùng default exchange, đồng thời đưa bean `OrderEventProbe` vào Spring test context. Sau đó:
+In the test, declare the queue `it.listener.orders.q` and binding or use the default exchange, and include the `OrderEventProbe` bean in the Spring test context. Then:
 
 ```java
 template.convertAndSend(
@@ -561,23 +561,23 @@ String received = probe.observations().poll(
 assertEquals("OrderCreated:DH-43", received);
 ```
 
-**Lưu ý:** Đây là **hai đoạn ghép vào một integration test có cấu hình topology**, không phải hai class có thể chạy độc lập mà không khai báo queue. Probe nên được đặt trong **test source** hoặc dùng `@TestConfiguration`; không mang trạng thái `BlockingQueue` của test sang ứng dụng production.
+**Note:** These are **two snippets combined into an integration test with topology configured**, not two standalone classes that run without declaring the queue. The probe should live in **test sources** or use `@TestConfiguration`; do not carry test `BlockingQueue` state into the production application.
 
-`poll(timeout)` giúp test kết thúc ngay khi callback tới và đưa ra fail rõ khi quá thời gian. `Thread.sleep` cố định vừa chậm vừa flaky trên máy CI tải cao.
+`poll(timeout)` lets the test finish immediately when the callback arrives and gives a clear failure on timeout. Fixed `Thread.sleep` is both slow and flaky on heavily loaded CI machines.
 
-### Listener startup và tranh chấp consumer
+### Listener Startup and Consumer Contention
 
-Nếu một test vừa sử dụng `@RabbitListener` vừa gọi `receiveAndConvert` trên **cùng queue**, hai consumer sẽ cạnh tranh lấy message; kết quả test không ổn định. Hãy tạo **queue riêng cho probe**, hoặc tắt auto-startup của listener khác trong test đang kiểm tra queue bằng `basicGet`/`receiveAndConvert`.
+If a test both uses `@RabbitListener` and calls `receiveAndConvert` on the **same queue**, two consumers will compete for messages; test results will be unstable. Create a **dedicated queue for the probe**, or disable auto-startup on other listeners during tests that inspect a queue with `basicGet`/`receiveAndConvert`.
 
-Trước khi assert “listener đã nhận”, hãy bảo đảm container sẵn sàng, topology đã được khai báo và listener đã start. Có thể kiểm tra trạng thái `RabbitListenerEndpointRegistry` khi cần, hoặc viết test theo cơ chế polling/await chứ không mặc định một delay cố định là đủ.
+Before asserting "the listener received", ensure the container is ready, topology has been declared, and the listener has started. You can check `RabbitListenerEndpointRegistry` state when needed, or write tests using polling/await rather than assuming a fixed delay is enough.
 
-## 8. Những phép thử độ tin cậy cần broker thật
+## 8. Reliability Tests That Need a Real Broker
 
-Testcontainers đặc biệt hữu ích khi kiểm thử những tính năng liên quan **routing, acknowledgement, retry, dead-letter, quorum queue và giới hạn tải**.
+Testcontainers is especially useful for testing features related to **routing, acknowledgement, retry, dead-lettering, quorum queues, and load limits**.
 
-### 8.1. Publisher confirms và returns
+### 8.1. Publisher Confirms and Returns
 
-Với Spring Boot, bật trong cấu hình test:
+With Spring Boot, enable in test configuration:
 
 ```yaml
 spring:
@@ -588,22 +588,22 @@ spring:
       mandatory: true
 ```
 
-Các test nên xác nhận:
+Tests should verify:
 
-1. Routing key hợp lệ → publisher nhận confirm **ACK** và message thực sự vào queue.
-2. Routing key không khớp, `mandatory=true` → broker gửi **basic.return** (ví dụ `NO_ROUTE`); publisher vẫn có thể nhận confirm ACK.
-3. Exchange không tồn tại → đây thường là lỗi channel/AMQP protocol, **không** phải basic.return do thiếu queue.
-4. Confirm timeout → trạng thái kết quả publish **không xác định**, không tự xem là broker chưa nhận.
+1. Valid routing key → publisher receives confirm **ACK** and the message actually enters the queue.
+2. Unmatched routing key, `mandatory=true` → broker sends **`basic.return`** (e.g., `NO_ROUTE`); publisher may still receive confirm ACK.
+3. Non-existent exchange → this is typically a channel/AMQP protocol error, **not** a `basic.return` due to a missing queue.
+4. Confirm timeout → publish outcome state is **unknown**, do not assume the broker did not receive it.
 
-Dùng `CorrelationData.getFuture()` và `getReturn()` để tương quan theo từng attempt. Không dùng assertion `confirm.isAck()` đơn độc làm bằng chứng queue đã nhận message. Một integration test chỉ dùng mock `ConfirmCallback` không xác nhận được routing thực tế.
+Use `CorrelationData.getFuture()` and `getReturn()` to correlate per attempt. Do not use `confirm.isAck()` alone as proof the queue received the message. An integration test using only a mock `ConfirmCallback` cannot verify real routing.
 
-### 8.2. Manual ack và redelivery
+### 8.2. Manual ACK and Redelivery
 
-Tạo một test consumer có `AcknowledgeMode.MANUAL`, nhận `Channel` và delivery tag, **không ack** rồi đóng connection trong môi trường lab. Sau khi tạo consumer mới, kiểm tra message có thể redeliver. Với mỗi delivery, ACK phải dùng **đúng channel** và delivery tag của lần đó.
+Create a test consumer with `AcknowledgeMode.MANUAL`, receive the `Channel` and delivery tag, **do not ACK**, and close the connection in the lab environment. After creating a new consumer, check that the message can be redelivered. For each delivery, ACK must use the **exact channel** and delivery tag of that delivery.
 
-Đừng dùng delivery tag làm ID nghiệp vụ, vì nó chỉ tồn tại trong phạm vi channel; sau reconnect tag có thể thay đổi. Kiểm tra idempotency bằng một **event ID bền vững** và store riêng, không suy ra consumer chưa xử lý từ `redelivered`.
+Do not use the delivery tag as a business ID, because it only exists within the scope of a channel; after reconnect, the tag may change. Verify idempotency with a **durable event ID** and a separate store, rather than inferring from `redelivered` whether the consumer processed it.
 
-### 8.3. Nack → dead-letter queue
+### 8.3. NACK → Dead-Letter Queue
 
 ```text
 it.orders.q
@@ -615,59 +615,59 @@ it.orders.dlx
 it.orders.dlq
 ```
 
-Test cần khai báo **cả DLX, DLQ và binding**, gửi một message, consumer `nack` với `requeue=false`, rồi assert message có trong DLQ. Nếu không có DLX/binding phù hợp, message bị reject có thể biến mất, khiến test tạo cảm giác “nack thành công” nhưng không kiểm tra hậu quả nghiệp vụ.
+The test must declare **both DLX, DLQ, and binding**, send a message, have the consumer `nack` with `requeue=false`, and then assert the message is in the DLQ. Without the proper DLX/binding, a rejected message can vanish, giving the false impression that "nack succeeded" without verifying business consequences.
 
-Nếu thử retry với `requeue=true`, nên giới hạn số lần và deadline. Requeue có thể tạo vòng lặp redelivery rất nhanh; Testcontainers không tự chặn vòng lặp retry.
+If testing retries with `requeue=true`, limit the attempt count and deadline. Requeue can create a very fast redelivery loop; Testcontainers does not automatically stop retry loops.
 
-### 8.4. Quorum queue và failover
+### 8.4. Quorum Queues and Failover
 
-Có thể dùng container RabbitMQ để kiểm thử **queue arguments** như `x-queue-type=quorum`, khả năng khai báo và ACK/reject. Nhưng **một RabbitMQContainer đơn node không chứng minh failover Raft/quorum khi mất node**. Cần môi trường nhiều broker node với cluster được cấu hình và các kịch bản lỗi riêng nếu muốn kiểm thử leader election, majority availability hay replication.
+You can use a RabbitMQ container to test **queue arguments** like `x-queue-type=quorum`, declaration capability, and ACK/reject. However, **a single-node `RabbitMQContainer` does not prove Raft/quorum failover on node loss**. A multi-broker-node environment with a configured cluster and dedicated failure scenarios is needed to test leader election, majority availability, or replication.
 
-Không tự lấy một queue classic đã có rồi redeclare thành quorum trong test: broker có thể trả `PRECONDITION_FAILED` vì type không tương thích. Sử dụng tên queue mới hoặc môi trường sạch cho mỗi thay đổi bất biến.
+Do not take an existing classic queue and redeclare it as quorum in a test: the broker may return `PRECONDITION_FAILED` due to incompatible type. Use a new queue name or a clean environment for every immutable property change.
 
-### 8.5. Outbox và duplicate handling
+### 8.5. Outbox and Duplicate Handling
 
-Nếu nghiệp vụ dùng DB + RabbitMQ, có thể bổ sung một Testcontainer database để xác minh:
+If the business flow uses DB + RabbitMQ, you can add a database Testcontainer to verify:
 
-- Một transaction ghi business record **và outbox** cùng commit/rollback.
-- Publisher worker đọc outbox, gửi message và đánh dấu thành công sau correlated confirms.
-- Khi ACK của publisher mất hoặc consumer ACK thất lạc, cùng event ID có thể xuất hiện thêm lần nữa.
-- Consumer dùng **unique constraint/inbox** để không thực hiện side effect lần hai.
+- One transaction writes the business record **and outbox** together on commit/rollback.
+- The publisher worker reads the outbox, sends the message, and marks success after correlated confirms.
+- When a publisher ACK is lost or a consumer ACK is dropped, the same event ID may appear again.
+- The consumer uses a **unique constraint/inbox** so side effects do not happen a second time.
 
-Không dùng `Thread.sleep` để đoán thời điểm worker hoàn tất; chờ một điều kiện database/broker cụ thể với timeout và mô phỏng lỗi rõ ràng.
+Do not use `Thread.sleep` to guess when the worker finishes; wait for a specific database/broker condition with a timeout and simulate faults explicitly.
 
-## 9. Quản lý vòng đời container và cô lập dữ liệu kiểm thử
+## 9. Managing Container Lifecycle and Isolating Test Data
 
-Testcontainers có hai vòng đời thường gặp:
+Testcontainers has two common lifecycles:
 
 ```text
 @Container static RabbitMQContainer:
-  - khởi động một lần cho test class
-  - dùng chung trong các test method của class
-  - dừng khi test class kết thúc
+  - starts once per test class
+  - shared across test methods in the class
+  - stops when the test class finishes
 
 @Container RabbitMQContainer (instance field):
-  - khởi động/dừng cho từng test method
-  - cô lập tốt hơn nhưng thường chậm hơn
+  - starts/stops for each test method
+  - better isolation but usually slower
 ```
 
-**Không giả định container riêng nghĩa là test luôn độc lập.** Các test trong cùng class có thể cùng dùng exchange/queue và làm thay đổi backlog. Giải pháp:
+**Do not assume a dedicated container means tests are always isolated.** Tests in the same class can share exchanges/queues and alter backlog. Solutions:
 
-- Tạo tên queue/consumer test riêng hoặc dùng server-named queue.
-- Xóa/purge có chủ đích **trước mỗi test**, chỉ trong broker test.
-- Không chạy song song các test thay đổi cùng một queue, đặc biệt khi dùng một static container.
-- Đảm bảo queue được tạo trước khi publish và subscriber đã bind trước khi yêu cầu dữ liệu không được mất.
-- Dùng `@AfterEach`/`finally` cho tài nguyên tạo thủ công, tránh phụ thuộc duy nhất vào thứ tự test.
+- Use dedicated test queue/consumer names or server-named queues.
+- Intentionally delete/purge **before each test**, strictly inside test brokers.
+- Do not run tests in parallel that mutate the same queue, especially when sharing one static container.
+- Ensure queues are created before publishing and subscribers are bound before data must not be lost.
+- Use `@AfterEach`/`finally` for manually created resources rather than relying solely on test execution order.
 
-### Cảnh báo về Spring ApplicationContext cache
+### Warning About Spring `ApplicationContext` Caching
 
-Spring Test có thể **cache ApplicationContext** giữa nhiều test class. Với `@Container static`, JUnit dừng container khi class test kết thúc, trong khi một context được cache có thể vẫn chứa connection factory trỏ đến container đã dừng. Test sau có thể thất bại ngẫu nhiên do tái sử dụng context cũ.
+Spring Test can **cache the `ApplicationContext`** across multiple test classes. With `@Container static`, JUnit stops the container when the test class ends, while a cached context may still hold a connection factory pointing to the stopped container. Subsequent tests may fail intermittently from reusing the stale context.
 
-Tài liệu Spring Boot khuyến nghị cân nhắc **container được quản lý như Spring bean** hoặc dùng `@ImportTestcontainers` khi muốn container và ApplicationContext có vòng đời tương thích. `@DirtiesContext` cũng có thể dùng để chủ động bỏ cache ở ranh giới test, nhưng làm tăng chi phí khởi tạo context; không dùng như cách chữa chung cho mọi lỗi.
+Spring Boot documentation recommends considering **containers managed as Spring beans** or using `@ImportTestcontainers` when container and `ApplicationContext` lifecycles should align. `@DirtiesContext` can also be used to explicitly evict the cache at test boundaries, though it increases context initialization cost; do not use it as a catch-all cure for every bug.
 
-## 10. Chạy test bằng Maven, Gradle và CI
+## 10. Running Tests with Maven, Gradle, and CI
 
-Với tên file kết thúc bằng `Test.java`, Maven Surefire thông thường sẽ chạy trong pha `test`:
+For filenames ending in `Test.java`, Maven Surefire normally runs them during the `test` phase:
 
 ```bash
 ./mvnw test
@@ -675,124 +675,124 @@ Với tên file kết thúc bằng `Test.java`, Maven Surefire thông thường 
 ./mvnw -Dtest=RabbitRoundTripTest test
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew test
 ./gradlew test --tests '*RabbitRoundTripTest'
 ```
 
-Trên Windows PowerShell, dùng `.\mvnw.cmd` hoặc `.\gradlew.bat`. Nếu đặt tên `*IT.java` theo convention của **Maven Failsafe**, cần cấu hình Failsafe và chạy pha `integration-test`/`verify`; đừng ngạc nhiên khi `mvn test` không chạy class có tên `*IT` theo cấu hình mặc định.
+On Windows PowerShell, use `.\mvnw.cmd` or `.\gradlew.bat`. If naming files `*IT.java` following the **Maven Failsafe** convention, configure Failsafe and run the `integration-test`/`verify` phases; do not be surprised when `mvn test` skips `*IT` classes under default settings.
 
-### Những yêu cầu của pipeline CI
+### CI Pipeline Requirements
 
-- Runner phải có container runtime được Testcontainers hỗ trợ và quyền truy cập runtime socket/API tương ứng.
-- Cho phép pull image RabbitMQ đã chốt version; sử dụng registry mirror khi policy yêu cầu.
-- Cấp đủ dung lượng và thời gian cho startup broker, đặc biệt với runner cold cache.
-- Không chạy tất cả integration tests với shared queue hoặc fixed host port trong parallel build.
-- Không tắt cơ chế cleanup container chỉ vì muốn test nhanh hơn. Cấu hình reuse container là tính năng dành cho trường hợp có chủ đích và cần đánh giá mức độ cô lập.
-- Thu thập log RabbitMQ/test khi lỗi để phân biệt “container không start” với lỗi nghiệp vụ.
-- Không lưu password hoặc payload nhạy cảm vào CI logs; tài khoản mặc định của container là dữ liệu lab, không phải cấu hình production.
+- Runners must have a container runtime supported by Testcontainers and permission to access the corresponding runtime socket/API.
+- Allow pulling the pinned RabbitMQ image version; use a registry mirror when required by policy.
+- Allocate enough disk space and time for broker startup, especially on cold-cache runners.
+- Do not run all integration tests with shared queues or fixed host ports in parallel builds.
+- Do not disable container cleanup just to make tests faster. Container reuse configuration is an intentional feature requiring an isolation assessment.
+- Collect RabbitMQ/test logs on failure to distinguish "container failed to start" from business errors.
+- Do not store passwords or sensitive payloads in CI logs; container default credentials are lab data, not production config.
 
-Ví dụ workflow mô tả ở mức khái niệm:
+Conceptual workflow example:
 
 ```text
 CI runner
   1. Checkout source
-  2. Thiết lập JDK và cache Maven/Gradle
-  3. Xác minh Docker/container runtime sẵn sàng
-  4. Chạy unit test
-  5. Chạy integration test RabbitMQ Testcontainers
-  6. Thu test reports và broker logs khi lỗi
-  7. Dọn container theo lifecycle của Testcontainers
+  2. Set up JDK and Maven/Gradle cache
+  3. Verify Docker/container runtime is ready
+  4. Run unit tests
+  5. Run RabbitMQ Testcontainers integration tests
+  6. Collect test reports and broker logs on failure
+  7. Clean up containers per Testcontainers lifecycle
 ```
 
-Không cần chạy `docker compose up` một broker dùng chung chỉ để phục vụ từng integration test nhỏ; Testcontainers đã quản lý môi trường theo đúng phiên chạy test. Với bài kiểm thử cluster nhiều node hoặc đặc thù hạ tầng, Docker Compose/CI environment riêng có thể cần thiết.
+There is no need to run `docker compose up` for a shared broker just to serve small individual integration tests; Testcontainers manages the environment per test run. For multi-node cluster tests or infrastructure-specific setups, Docker Compose or a dedicated CI environment may be needed.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `Could not find a valid Docker environment` | Docker runtime chưa chạy, thiếu quyền hoặc CI thiếu socket/API | Kiểm tra Docker info, quyền runner và cấu hình Testcontainers |
-| `Cannot resolve org.testcontainers.rabbitmq.RabbitMQContainer` | Dùng artifact `rabbitmq` của 1.x hoặc chưa thêm module 2.x | Dùng `testcontainers-rabbitmq` cùng BOM Testcontainers 2.x |
-| Import cũ `org.testcontainers.containers.RabbitMQContainer` báo deprecated | Dùng class kiểu 1.x trong project 2.x | Đổi sang `org.testcontainers.rabbitmq.RabbitMQContainer` |
-| `Connection refused localhost:5672` | Hardcode port hoặc Spring config vẫn trỏ RabbitMQ bên ngoài | Lấy `getHost()`/`getAmqpPort()`; `@DynamicPropertySource` hoặc `@ServiceConnection` |
-| Test lúc chạy được lúc không | `sleep` cố định, queue dùng chung, test song song, context cache | Chờ điều kiện cụ thể, cô lập queue, quản lý vòng đời |
-| Spring Boot context không có `RabbitTemplate` trên Boot 4.2 | Dùng nhầm `spring-boot-starter-amqp` generic AMQP 1.0 | Dùng `spring-boot-starter-rabbitmq` cho AMQP 0-9-1 |
-| `@ServiceConnection` không áp dụng | Thiếu `spring-boot-testcontainers`, kiểu container không được nhận diện | Thêm test dependency, kiểm tra class loại container hoặc dùng `@DynamicPropertySource` |
-| `PRECONDITION_FAILED` khi declare queue | Test dùng tên queue cũ với tham số bất biến khác | Dùng queue riêng, môi trường sạch và không đổi queue type bằng redeclare |
-| Confirm ACK nhưng test không nhận message | Sai routing key/binding hoặc chưa khai báo queue | Assert queue thật, kiểm tra returns khi mandatory |
-| DLQ vẫn rỗng sau NACK | Không có DLX/DLQ/binding, dùng nhầm `requeue=true` | Kiểm tra topology và tham số reject/nack |
-| Test thứ hai lỗi sau khi test thứ nhất kết thúc | Spring cached context còn kết nối container đã dừng | Điều chỉnh Spring-managed container/lifecycle hoặc xử lý cache rõ ràng |
-| CI hết thời gian hoặc image pull chậm | Không cache image, registry bị giới hạn hoặc thiếu tài nguyên | Cố định image, dùng mirror hợp lệ và đo startup time |
+| `Could not find a valid Docker environment` | Docker runtime not running, missing permissions, or CI lacks socket/API | Check `docker info`, runner permissions, and Testcontainers config |
+| `Cannot resolve org.testcontainers.rabbitmq.RabbitMQContainer` | Using 1.x `rabbitmq` artifact or missing 2.x module | Use `testcontainers-rabbitmq` with Testcontainers 2.x BOM |
+| Old import `org.testcontainers.containers.RabbitMQContainer` marked deprecated | Using 1.x class style in a 2.x project | Switch to `org.testcontainers.rabbitmq.RabbitMQContainer` |
+| `Connection refused localhost:5672` | Hardcoded port or Spring config still pointing to external RabbitMQ | Read `getHost()`/`getAmqpPort()`; `@DynamicPropertySource` or `@ServiceConnection` |
+| Flaky tests | Fixed `sleep`, shared queues, parallel tests, context cache | Wait for specific conditions, isolate queues, manage lifecycle |
+| Spring Boot context lacks `RabbitTemplate` on Boot 4.2 | Mistakenly used generic AMQP 1.0 `spring-boot-starter-amqp` | Use `spring-boot-starter-rabbitmq` for AMQP 0-9-1 |
+| `@ServiceConnection` not applied | Missing `spring-boot-testcontainers`, unrecognized container type | Add test dependency, check container class type, or use `@DynamicPropertySource` |
+| `PRECONDITION_FAILED` when declaring queue | Test reuses old queue name with different immutable arguments | Use dedicated queue, clean environment, and do not change queue type by redeclare |
+| Confirm ACK but test receives no message | Wrong routing key/binding or queue not declared | Assert real queue, check returns with mandatory |
+| DLQ stays empty after NACK | Missing DLX/DLQ/binding, mistakenly used `requeue=true` | Check topology and reject/nack parameters |
+| Second test fails after first test completes | Spring cached context still connects to stopped container | Align Spring-managed container/lifecycle or handle caching explicitly |
+| CI timeouts or slow image pulls | No image cache, throttled registry, or insufficient resources | Pin image, use approved mirror, and measure startup time |
 
-### Không lạm dụng timeout
+### Do Not Abuse Timeouts
 
-Nếu test cần tăng timeout từ 5 giây lên 120 giây để “thỉnh thoảng qua”, trước hết hãy kiểm tra:
+If a test requires bumping timeout from 5 seconds to 120 seconds so it "occasionally passes", first check:
 
-1. Broker container đã thực sự ready?
-2. Queue/binding đã được declare trước khi publish?
-3. Có consumer khác tranh chấp message không?
-4. Test có tạo message không định tuyến được nhưng vẫn nhận publisher confirm ACK?
-5. Có pending delivery `unacked` giữ prefetch đầy không?
-6. Có context cache đang trỏ đến container đã dừng không?
+1. Is the broker container actually ready?
+2. Were the queue/binding declared before publishing?
+3. Is another consumer competing for messages?
+4. Did the test produce an unroutable message that still received a publisher confirm ACK?
+5. Are pending `unacked` deliveries saturating prefetch?
+6. Is a cached context pointing to a stopped container?
 
-Chỉ tăng timeout sau khi hiểu nguyên nhân và xác định SLA thực tế của CI.
+Only increase timeouts after understanding the root cause and determining realistic CI SLAs.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercises
 
-**Bài 1 — Java Client:** Dùng `RabbitJavaClientTest` ở mục 4, thay payload thành tiếng Việt có dấu và xác minh byte UTF-8 đọc lại chính xác.
+**Exercise 1 — Java Client:** Use `RabbitJavaClientTest` from section 4, change the payload to Vietnamese text with diacritics, and verify UTF-8 bytes read back accurately.
 
-**Bài 2 — Port mapping:** In `getHost()`, `getAmqpPort()` và so sánh với port `5672` trong container. Giải thích vì sao hardcode localhost:5672 sẽ gây lỗi trên CI.
+**Exercise 2 — Port mapping:** Print `getHost()`, `getAmqpPort()`, and compare with container port `5672`. Explain why hardcoding `localhost:5672` causes CI failures.
 
-**Bài 3 — Spring Boot properties:** Chạy `RabbitRoundTripTest` bằng `@DynamicPropertySource`. Tắt phần đăng ký properties trong môi trường lab rồi quan sát lỗi kết nối hoặc việc app trỏ tới broker khác.
+**Exercise 3 — Spring Boot properties:** Run `RabbitRoundTripTest` with `@DynamicPropertySource`. Turn off property registration in a lab environment and observe connection errors or the app pointing to a different broker.
 
-**Bài 4 — Service connection:** Viết lại test bằng `@ServiceConnection` và `spring-boot-testcontainers`. Xác minh không cần hardcode host, port, username, password.
+**Exercise 4 — Service connection:** Rewrite the test using `@ServiceConnection` and `spring-boot-testcontainers`. Verify host, port, username, and password need not be hardcoded.
 
-**Bài 5 — Routing failure:** Thử publish routing key không có binding với `mandatory=true` và publisher returns. Kiểm tra confirm ACK có thể xuất hiện song song với return.
+**Exercise 5 — Routing failure:** Try publishing an unbound routing key with `mandatory=true` and publisher returns. Verify confirm ACK can arrive alongside a return.
 
-**Bài 6 — Listener bất đồng bộ:** Gắn `@RabbitListener` với một queue riêng và sử dụng `BlockingQueue.poll(timeout)` để assert callback thay vì `Thread.sleep`.
+**Exercise 6 — Asynchronous listener:** Attach `@RabbitListener` to a dedicated queue and use `BlockingQueue.poll(timeout)` to assert the callback instead of `Thread.sleep`.
 
-**Bài 7 — Dead-letter:** Khai báo DLX/DLQ trong container, cố ý `basicNack(tag, false, false)` và xác minh nội dung message chuyển sang DLQ.
+**Exercise 7 — Dead-letter:** Declare DLX/DLQ inside the container, intentionally call `basicNack(tag, false, false)`, and verify the message content moves to the DLQ.
 
-**Bài 8 — Consumer ACK:** Mô phỏng consumer chết trước ack, tạo consumer mới và kiểm tra redelivery. Thêm event ID để kiểm chứng idempotent processing.
+**Exercise 8 — Consumer ACK:** Simulate a consumer dying before ACK, create a new consumer, and check redelivery. Add an event ID to verify idempotent processing.
 
-**Bài 9 — Cấu hình quorum:** Khai báo queue quorum mới trong RabbitMQContainer, chứng minh khai báo thành công; giải thích tại sao test này chưa chứng minh cluster failover.
+**Exercise 9 — Quorum configuration:** Declare a new quorum queue inside `RabbitMQContainer` and prove declaration succeeds; explain why this test does not yet prove cluster failover.
 
-**Bài 10 — CI và song song:** Cho hai test class dùng tên queue giống nhau trong broker được chia sẻ để nhận diện test flaky; sửa bằng tên queue riêng hoặc cấu hình dọn state đúng, và nêu giới hạn của JUnit extension khi chạy test song song.
+**Exercise 10 — CI and parallelism:** Have two test classes use the same queue name on a shared broker to observe test flakiness; fix using separate queue names or proper state cleanup, and note the limitations of the JUnit extension when running tests in parallel.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- [ ] Container runtime đáp ứng yêu cầu và JUnit 5 khởi động/dừng RabbitMQContainer tự động.
-- [ ] Dependency Testcontainers và package import khớp version 1.x hoặc 2.x, không trộn.
-- [ ] Test dùng host/port do container cấp; không hardcode `localhost:5672`.
-- [ ] Spring Boot kết nối được bằng `@DynamicPropertySource` hoặc `@ServiceConnection`.
-- [ ] Integration test assert được message đã route đến queue thật.
-- [ ] Kiểm thử được ít nhất một tình huống lỗi routing hoặc DLX.
-- [ ] Các assertion bất đồng bộ dùng deadline/bounded wait, không dựa vào `Thread.sleep` cố định.
-- [ ] Test không can thiệp vào broker production, queue của test khác hoặc context cache không tương thích.
-- [ ] CI lưu lại test reports/log có thể phân tích khi thất bại.
+- [ ] Container runtime meets requirements and JUnit 5 starts/stops `RabbitMQContainer` automatically.
+- [ ] Testcontainers dependencies and package imports match 1.x or 2.x without mixing.
+- [ ] Tests use container-provided host/port; never hardcode `localhost:5672`.
+- [ ] Spring Boot connects via `@DynamicPropertySource` or `@ServiceConnection`.
+- [ ] Integration tests assert messages actually routed to a real queue.
+- [ ] Tested at least one routing failure or DLX scenario.
+- [ ] Asynchronous assertions use deadlines/bounded waits, not fixed `Thread.sleep`.
+- [ ] Tests do not interfere with production brokers, other tests' queues, or incompatible context caches.
+- [ ] CI archives test reports/logs analyzable on failure.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao unit test với Mockito không thay thế được RabbitMQ Testcontainers trong việc kiểm tra routing?
-2. `RabbitMQContainer.getAmqpPort()` giải quyết vấn đề gì so với port `5672` cố định?
-3. Testcontainers Java 2.x đổi artifact/module và package `RabbitMQContainer` thế nào so với 1.x?
-4. `@Container` trên field static và instance khác nhau về vòng đời ra sao?
-5. Khi nào dùng `@ServiceConnection` thay vì `@DynamicPropertySource`?
-6. Vì sao publisher confirm ACK chưa đủ để khẳng định message đã vào queue mong đợi?
-7. Nếu consumer có `@RabbitListener`, vì sao test không nên đồng thời `receiveAndConvert` cùng queue?
-8. Làm sao xác minh dead-letter thực sự xảy ra sau `basicNack(..., requeue=false)`?
-9. Spring ApplicationContext cache có thể gây lỗi gì với container bị dừng sau mỗi test class?
-10. Một RabbitMQContainer đơn node có đủ chứng minh quorum failover và HA cluster không? Vì sao?
+1. Why can't Mockito unit tests replace RabbitMQ Testcontainers for testing routing?
+2. What problem does `RabbitMQContainer.getAmqpPort()` solve compared to a fixed port `5672`?
+3. How does Testcontainers Java 2.x change the artifact/module and `RabbitMQContainer` package compared to 1.x?
+4. How do `@Container` on a static field versus an instance field differ in lifecycle?
+5. When should `@ServiceConnection` be used instead of `@DynamicPropertySource`?
+6. Why is publisher confirm ACK insufficient to affirm a message entered the expected queue?
+7. If a consumer has `@RabbitListener`, why shouldn't a test simultaneously call `receiveAndConvert` on the same queue?
+8. How do you verify dead-lettering actually occurred after `basicNack(..., requeue=false)`?
+9. What error can Spring `ApplicationContext` caching cause when a container is stopped after each test class?
+10. Is a single-node `RabbitMQContainer` sufficient to prove quorum failover and cluster HA? Why?
 
-## Tài liệu tham khảo
+## References
 
 - [Testcontainers for Java — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/)
 - [Testcontainers for Java — JUnit 5 Integration](https://java.testcontainers.org/test_framework_integration/junit_5/)
 - [Testcontainers for Java — Quickstart](https://java.testcontainers.org/quickstart/junit_5_quickstart/)
 - [Testcontainers Java — Release Notes, 2.x module/package migration](https://github.com/testcontainers/testcontainers-java/releases)
-- [Spring Boot — Testcontainers, @ServiceConnection và container lifecycle](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html)
+- [Spring Boot — Testcontainers, @ServiceConnection and container lifecycle](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html)
 - [Spring Framework — DynamicPropertySource](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html)
 - [Spring Boot — AMQP 0-9-1 Integration](https://docs.spring.io/spring-boot/reference/messaging/amqp.html)
 - [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms)

@@ -1,15 +1,15 @@
-# Trả DTO có phân trang mà không tải thừa đồ thị entity
+# Returning Paginated DTOs Without Over-Fetching the Entity Graph
 
-Một API danh sách đơn hàng thường chỉ cần hiển thị **mã đơn, khách hàng, trạng thái, thời điểm tạo và tổng tiền**. Nhưng nếu lấy danh sách `PurchaseOrder` entities rồi để JSON serializer hoặc một vòng lặp mapping tự truy cập `order.getCustomer()`, `order.getLines()` và `line.getProduct()`, ứng dụng rất dễ sinh **N+1 queries**, nạp hàng nghìn objects không cần thiết và làm hỏng phân trang khi dùng `JOIN FETCH` một collection.
+An order listing API typically only needs to display the **order number, customer, status, creation timestamp, and total amount**. However, if you fetch a list of `PurchaseOrder` entities and let the JSON serializer or a mapping loop access `order.getCustomer()`, `order.getLines()`, and `line.getProduct()`, the application easily triggers **N+1 queries**, hydrates thousands of unnecessary objects, and breaks pagination when `JOIN FETCH` is applied to a collection.
 
-Mục tiêu của bài thực hành này là xây dựng một endpoint **trả về DTO có phân trang thực sự ở database**, không kéo theo toàn bộ entity graph:
+The goal of this hands-on practice is to build an endpoint that **returns truly database-paginated DTOs** without dragging in the entire entity graph:
 
 ```http
 GET /api/orders?status=SUBMITTED&page=0&size=20
 Authorization: Bearer <token>
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -17,7 +17,7 @@ Response minh họa:
     {
       "id": 801,
       "orderNumber": "SO-2026-0801",
-      "customerName": "Công ty Minh An",
+      "customerName": "Minh An Company",
       "status": "SUBMITTED",
       "createdAt": "2026-11-10T08:30:00Z",
       "totalAmount": 1250000.00
@@ -25,7 +25,7 @@ Response minh họa:
     {
       "id": 799,
       "orderNumber": "SO-2026-0799",
-      "customerName": "Cửa hàng Hòa Bình",
+      "customerName": "Hoa Binh Store",
       "status": "SUBMITTED",
       "createdAt": "2026-11-09T14:10:00Z",
       "totalAmount": 850000.00
@@ -39,19 +39,19 @@ Response minh họa:
 }
 ```
 
-Đây là dữ liệu ví dụ; số lượng và giá trị không đến từ database thực tế.
+These are sample values; counts and amounts do not come from an actual database.
 
-Ta sẽ đi từ một triển khai sai đến JPQL constructor projection, Spring Data JPA `Page`/`Slice`, xử lý quan hệ một-nhiều bằng truy vấn hai bước, tổng hợp dữ liệu, phân trang bằng cursor, kiểm thử số SQL và các ràng buộc bảo mật.
+We will progress from a flawed implementation to JPQL constructor projections, Spring Data JPA `Page`/`Slice`, handling to-many associations via two-step queries, data aggregation, cursor pagination, SQL count testing, and security constraints.
 
-> **Nguyên tắc cốt lõi:** Với endpoint đọc danh sách, hãy **chọn đúng cột, đúng số dòng và đúng quan hệ mà giao diện cần**, thay vì tải managed entities rồi cắt bớt dữ liệu trong Java. Phân trang phải áp dụng trên **bản ghi gốc (root rows)** trước khi mở rộng collection.
+> **Core Principle:** For list read endpoints, **select the exact columns, exact row count, and exact relationships the UI needs**, instead of loading managed entities and trimming data in Java. Pagination must operate on **root rows** before expanding collections.
 
-Bài thuộc chương **Thực hành tổng hợp** của module **Data Persistence Relational Access ORM JPA**. Các ví dụ sử dụng Jakarta Persistence, JPQL, Java records, Spring Data JPA và PostgreSQL khi cần kiểm thử; những phần provider-specific như cấu hình Hibernate được chỉ rõ.
+This guide belongs to the **Integrated Practice** chapter of the **Data Persistence Relational Access ORM JPA** module. Examples use Jakarta Persistence, JPQL, Java records, Spring Data JPA, and PostgreSQL for integration tests; provider-specific parts such as Hibernate configuration are explicitly noted.
 
 ---
 
-## 1. Bài toán và tiêu chí hoàn thành
+## 1. Problem Statement and Completion Criteria
 
-Giả sử hệ thống bán hàng có ba loại dữ liệu:
+Suppose a sales system has three kinds of data:
 
 ```text
 Customer
@@ -74,46 +74,46 @@ Product
   id, sku, name, description, images, ...
 ```
 
-Mỗi đơn hàng có một khách hàng và có thể có nhiều dòng hàng. Một customer có thể có rất nhiều orders. Một product có thể có nhiều thông tin mô tả, hình ảnh và thuộc tính.
+Each order belongs to one customer and may have many order lines. A customer may have very many orders. A product may carry extensive descriptions, images, and attributes.
 
-**Màn hình danh sách** chỉ cần:
+The **listing screen** needs only:
 
-| Trường DTO | Nguồn dữ liệu | Cần tải toàn entity? |
+| DTO Field | Data Source | Load Full Entity? |
 | --- | --- | --- |
-| `id` | `PurchaseOrder.id` | Không |
-| `orderNumber` | `PurchaseOrder.orderNumber` | Không |
-| `customerName` | `Customer.name` | Không |
-| `status` | `PurchaseOrder.status` | Không |
-| `createdAt` | `PurchaseOrder.createdAt` | Không |
-| `totalAmount` | `PurchaseOrder.totalAmount` | Không |
-| `totalElements` | `COUNT` query | Không |
+| `id` | `PurchaseOrder.id` | No |
+| `orderNumber` | `PurchaseOrder.orderNumber` | No |
+| `customerName` | `Customer.name` | No |
+| `status` | `PurchaseOrder.status` | No |
+| `createdAt` | `PurchaseOrder.createdAt` | No |
+| `totalAmount` | `PurchaseOrder.totalAmount` | No |
+| `totalElements` | `COUNT` query | No |
 
-Không cần tải `Customer.email`, `Customer.address`, `OrderLine` hay `Product` cho danh sách cơ bản.
+There is no need to load `Customer.email`, `Customer.address`, `OrderLine`, or `Product` for the basic list.
 
-### 1.1. Các tiêu chí kỹ thuật
+### 1.1. Technical Criteria
 
-1. Database giới hạn đúng `size` root orders mỗi trang.
-2. Query không phát sinh N+1 khi page size tăng.
-3. Trả DTO với tập fields ổn định; không serialize entity/proxy.
-4. Lọc dữ liệu theo tenant đã được xác thực.
-5. Sort có thứ tự ổn định, không chỉ dựa một cột có thể trùng.
-6. `totalElements` và nội dung trang dùng cùng điều kiện lọc.
-7. Không sử dụng collection fetch join trực tiếp trên pageable query.
-8. Pagination không phụ thuộc việc giữ `EntityManager` mở tới lúc serialize JSON.
-9. Với trang rỗng, xử lý kết quả đúng và tránh query `IN ()` bất hợp lệ.
-10. Có tests xác nhận kết quả và số SQL không tăng tuyến tính theo số phần tử.
+1. The database limits to at most `size` root orders per page.
+2. Queries do not trigger N+1 selects as page size grows.
+3. Return DTOs with a stable field set; never serialize entities or proxies.
+4. Filter data by the authenticated tenant.
+5. Deterministic sorting rather than relying solely on a column that can tie.
+6. `totalElements` and page content apply identical filtering conditions.
+7. Never place a collection fetch join directly on a pageable query.
+8. Pagination does not rely on keeping `EntityManager` open until JSON serialization.
+9. Handle empty pages cleanly and avoid invalid `IN ()` queries.
+10. Include tests verifying correctness and ensuring SQL count does not grow linearly with item count.
 
-### 1.2. Cần phân biệt hai yêu cầu
+### 1.2. Distinguish Two Requirements
 
-**Danh sách đơn giản**: tổng tiền đã được lưu trong `PurchaseOrder.totalAmount`, nên chỉ cần query DTO và query COUNT.
+**Simple list**: total amount is already stored in `PurchaseOrder.totalAmount`, so only a DTO query and a COUNT query are needed.
 
-**Danh sách cần dữ liệu tổng hợp từ lines**: ví dụ số dòng hàng hoặc số lượng sản phẩm; phải bổ sung aggregate query cho **chính những order IDs nằm trong trang**, không fetch tất cả lines của mọi đơn trước khi chia trang.
+**List needing aggregated line metrics**: e.g., line count or total item quantity; add an aggregate query scoped strictly to **the order IDs on that page**, rather than fetching every line of every order before paging.
 
-Ta sẽ giải quyết cả hai trường hợp.
+We will solve both cases.
 
-## 2. Mapping entity minh họa
+## 2. Illustrative Entity Mappings
 
-Các class sau trình bày những phần liên quan đến bài thực hành. Trong dự án thật còn cần constructors, domain methods, validation và migrations tương ứng.
+The following classes show the parts relevant to this lab. Production code also requires appropriate constructors, domain methods, validation, and migrations.
 
 ### 2.1. Customer
 
@@ -234,7 +234,7 @@ public class OrderLine {
 }
 ```
 
-`OrderStatus` là enum nghiệp vụ, ví dụ:
+`OrderStatus` is a domain enum, for example:
 
 ```java
 public enum OrderStatus {
@@ -245,21 +245,21 @@ public enum OrderStatus {
 }
 ```
 
-### 2.4. Vì sao quan hệ nên để LAZY?
+### 2.4. Why Should Associations Default to LAZY?
 
-`@ManyToOne` mặc định thường là EAGER theo đặc tả JPA; ta chọn rõ `fetch = FetchType.LAZY` để không áp dụng eager fetching cho mọi use case. `@OneToMany` mặc định LAZY, nhưng ta cũng khai báo rõ để diễn đạt chủ đích.
+`@ManyToOne` defaults to EAGER per the JPA spec; we explicitly specify `fetch = FetchType.LAZY` so eager fetching is not imposed on every use case. `@OneToMany` defaults to LAZY, and we state it explicitly as well to make intent clear.
 
-**Lưu ý:** LAZY không phải cam kết provider luôn chỉ dùng proxy hay luôn tránh mọi secondary SQL. Query, enhancement, provider và cách truy cập entity vẫn quyết định SQL thực tế. LAZY là một cơ chế để không mặc định tải đồ thị lớn, không phải giải pháp cho mọi N+1.
+**Note:** LAZY does not guarantee that a provider only creates a proxy or avoids every secondary SQL statement. Queries, bytecode enhancement, provider behavior, and entity access still determine the actual SQL executed. LAZY is a way to avoid loading a huge graph by default—not a cure-all for N+1 queries.
 
-### 2.5. Vì sao không đặt EAGER cho toàn bộ associations?
+### 2.5. Why Not Make All Associations EAGER?
 
-Nếu entity dùng chung cho màn hình danh sách, màn hình chi tiết, job báo cáo và transaction ghi, EAGER toàn cục có thể kéo thông tin không cần thiết tới mọi nơi, hoặc khiến provider sinh secondary selects.
+When an entity is shared across list views, detail screens, reporting jobs, and write transactions, global EAGER fetching pulls unnecessary data everywhere or causes the provider to issue secondary selects.
 
-**Fetch plan nên phụ thuộc use case**, không phụ thuộc mong muốn tránh một lazy-loading exception ở lớp API.
+**Fetch plans should follow the use case**, not the desire to silence a lazy-loading exception in the API layer.
 
-## 3. Thiết kế DTO là hợp đồng API
+## 3. Designing DTOs as the API Contract
 
-Ta dùng Java record:
+We use a Java record:
 
 ```java
 package com.example.shop.api;
@@ -278,9 +278,9 @@ public record OrderListItem(
 ) {}
 ```
 
-### 3.1. Vì sao DTO không chứa entity?
+### 3.1. Why Shouldn't a DTO Contain Entities?
 
-Sai:
+Wrong:
 
 ```java
 public record OrderListItem(
@@ -290,27 +290,27 @@ public record OrderListItem(
 ) {}
 ```
 
-Dù tên class là DTO, nó vẫn có thể kéo theo JPA managed entities, lazy proxies và serialization side effects.
+Even though the class is named a DTO, it still drags in JPA managed entities, lazy proxies, and serialization side effects.
 
-Đúng hơn là các trường scalar hoặc value objects được chọn có chủ đích.
+Instead, select intentional scalar fields or value objects.
 
-### 3.2. Có thể dùng nested DTO không?
+### 3.2. Can Nested DTOs Be Used?
 
-Có, ví dụ `CustomerSnippet(Long id, String name)`. Nhưng nếu yêu cầu chỉ hiển thị tên khách hàng, một scalar field thường đơn giản hơn.
+Yes—for instance, `CustomerSnippet(Long id, String name)`. But when the screen only displays the customer's name, a flat scalar field is usually simpler.
 
-### 3.3. Entity khác DTO về lifecycle
+### 3.3. Entities Differ from DTOs in Lifecycle
 
-Entity managed có persistence identity, dirty checking, lazy loading, cascade, versioning. DTO chỉ mang dữ liệu cho use case. DTO trả từ một constructor projection **không phải managed PurchaseOrder hoặc Customer**.
+Managed entities carry persistence identity, dirty checking, lazy loading, cascading, and versioning. DTOs simply carry data for a specific use case. A DTO returned by a constructor projection is **not a managed PurchaseOrder or Customer**.
 
-Điều này giúp giảm chi phí materialization và loại bỏ rủi ro serializer vô tình kích hoạt LAZY loading.
+This reduces object materialization cost and eliminates the risk of a serializer accidentally triggering LAZY loading.
 
-### 3.4. Tổng tiền nên lấy từ đâu?
+### 3.4. Where Should the Total Amount Come From?
 
-Ở ví dụ chính, `totalAmount` được lưu trên Order và được cập nhật nhất quán theo domain workflow. Đây là một **denormalized value có chủ đích**. Nếu business luôn phải tính từ OrderLines mới nhất, cần query aggregate hoặc consistency strategy khác — không mặc định tin tổng tiền lưu sẵn.
+In the main example, `totalAmount` is persisted on the Order and maintained consistently by domain workflows. This is an **intentional denormalized value**. If business rules require dynamically computing totals from the latest OrderLines, use an aggregate query or another consistency strategy—never blindly trust a stale cached total.
 
-## 4. Anti-pattern: tải entity rồi map trong Java
+## 4. Anti-Pattern: Loading Entities and Mapping in Java
 
-Một triển khai ban đầu:
+A naive initial implementation:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -339,41 +339,41 @@ List<OrderListItem> result = orders.stream()
     .toList();
 ```
 
-Đoạn trên cần entity getters và một transaction/context còn hoạt động để đọc LAZY relationships.
+This requires entity getters and an active transaction/context to resolve LAZY associations.
 
-### 4.1. Vì sao xuất hiện N+1?
+### 4.1. Why Does N+1 Happen?
 
-Giả sử có 20 orders thuộc 20 khách hàng khác nhau và L1/L2 cache lạnh.
+Suppose there are 20 orders belonging to 20 distinct customers and L1/L2 caches are cold.
 
 ```text
 1 SELECT purchase_orders (20 orders)
     +
 20 SELECT customers WHERE id = ?
     =
-21 SELECTs (minh họa)
+21 SELECTs (illustrative)
 ```
 
-Đây là một khả năng phổ biến, không phải số SQL cố định trong mọi provider. Nếu nhiều Orders dùng chung Customer, hoặc cache chứa Customer, số SELECT có thể thấp hơn. Nhưng pattern vẫn nguy hiểm khi số distinct target entities tăng.
+This is a common outcome, not a fixed SQL count across every provider. If several Orders share a Customer, or the cache already holds Customers, fewer SELECTs occur. Still, the pattern scales badly as distinct target entities increase.
 
-### 4.2. Nếu mapper còn truy cập lines?
+### 4.2. What If the Mapper Also Accesses Lines?
 
 ```java
 o.getLines().size()
 ```
 
-Có thể kích hoạt thêm collection SELECTs. Nếu còn lặp `line.getProduct()`, số SQL có thể tăng tiếp.
+This can trigger additional collection SELECTs. If the loop also reads `line.getProduct()`, SQL counts climb even further.
 
-### 4.3. Bẫy Open Session in View
+### 4.3. The Open Session in View Trap
 
-Nếu Spring Boot giữ persistence context mở tới serialization layer, việc trả entity trực tiếp có thể “chạy được” vì serializer nạp associations sau service. Đây không phải giải pháp hiệu năng; SQL trở nên khó kiểm soát và phụ thuộc JSON graph.
+If Spring Boot keeps the persistence context open until the serialization layer, returning entities directly may appear to "work" because the serializer initializes associations after the service exits. That is not a performance solution; SQL becomes unpredictable and tightly coupled to JSON serialization structure.
 
-### 4.4. Bẫy `@Transactional(readOnly=true)`
+### 4.4. The `@Transactional(readOnly=true)` Trap
 
-Read-only transaction không biến entity query thành projection. Nó có thể điều chỉnh một số hành vi transaction/ORM tùy framework/provider, nhưng không tự bỏ các cột hay associations thừa.
+A read-only transaction does not turn an entity query into a projection. It may adjust certain transaction/ORM hints depending on framework/provider, but it never drops unused columns or associations on its own.
 
-### 4.5. Bẫy cắt trang trong Java
+### 4.5. The Slicing-in-Java Trap
 
-Sai:
+Wrong:
 
 ```java
 List<PurchaseOrder> all = repository.findAll();
@@ -382,11 +382,11 @@ List<PurchaseOrder> pageItems =
     all.subList(from, to);
 ```
 
-Database vẫn trả tất cả rows và provider có thể hydrate rất nhiều managed entities trước khi Java cắt danh sách.
+The database still sends every row and the provider hydrates huge numbers of managed entities before Java slices the list.
 
-## 5. Hướng chính: JPQL constructor projection
+## 5. Primary Approach: JPQL Constructor Projection
 
-JPQL hỗ trợ `SELECT NEW` để tạo DTO trực tiếp từ các expressions trong query.
+JPQL supports `SELECT NEW` to instantiate DTOs directly from query expressions.
 
 ```java
 List<OrderListItem> rows = em.createQuery(
@@ -414,35 +414,35 @@ List<OrderListItem> rows = em.createQuery(
 .getResultList();
 ```
 
-### 5.1. Những gì được lấy?
+### 5.1. What Gets Fetched?
 
-Chỉ các expressions trong constructor projection: sáu cột logic dùng tạo DTO.
+Only the expressions inside the constructor projection: six logical columns used to instantiate the DTO.
 
-Trong đa số tình huống, provider không cần hydrate `PurchaseOrder`, `Customer` hoặc `OrderLine` thành managed entities chỉ để tạo các scalar DTO đó.
+In most cases, the provider does not need to hydrate `PurchaseOrder`, `Customer`, or `OrderLine` into managed entities merely to populate scalar DTOs.
 
-### 5.2. Vì sao dùng JOIN thay JOIN FETCH?
+### 5.2. Why Use JOIN Instead of JOIN FETCH?
 
-`JOIN o.customer c` cho phép lấy `c.name` như một scalar trong projection.
+`JOIN o.customer c` lets the query read `c.name` as a scalar inside the projection.
 
-`JOIN FETCH` có mục tiêu nạp association của **entity owner** vào persistence context; khi chỉ trả DTO, không cần yêu cầu fetch cả Customer entity.
+`JOIN FETCH` is meant to populate an association on a **selected owner entity** inside the persistence context; when returning only a DTO, fetching the full Customer entity is unnecessary.
 
-### 5.3. Tên class phải đầy đủ
+### 5.3. Class Name Must Be Fully Qualified
 
-JPQL constructor expression dùng tên class đầy đủ:
+JPQL constructor expressions require the fully qualified class name:
 
 ```jpql
 new com.example.shop.api.OrderListItem(...)
 ```
 
-Constructor (với record là canonical constructor) phải khớp số lượng/thứ tự/kiểu đối số.
+The constructor (for a record, its canonical constructor) must match the argument count, order, and types.
 
-### 5.4. Số SQL
+### 5.4. SQL Count
 
-Với danh sách cơ bản, query trên thường được provider chuyển thành một SELECT có JOIN và pagination. Điều này không bảo đảm mọi execution plan giống nhau giữa các DBMS, nhưng thiết kế không có đường truy cập Customer LAZY sau khi query đã trả DTO.
+For a basic listing, the query above typically compiles into a single SELECT with a JOIN and pagination. While execution plans vary across DBMSs, the design leaves zero code paths for lazy-loading Customer after the DTOs are returned.
 
-### 5.5. Một lỗi rất hay gặp
+### 5.5. A Very Common Mistake
 
-Không làm:
+Do not write:
 
 ```java
 SELECT o, c.name
@@ -450,50 +450,50 @@ FROM PurchaseOrder o
 JOIN o.customer c
 ```
 
-rồi gọi kết quả là “không tải entity”, vì `o` trong select list vẫn là một entity result. Nếu chỉ cần id và number, chọn `o.id` và `o.orderNumber`.
+and claim it "avoids loading entities", because `o` in the select list is still an entity result. If you only need ID and number, select `o.id` and `o.orderNumber`.
 
-## 6. Phân trang phải có thứ tự ổn định
+## 6. Pagination Must Have a Deterministic Order
 
-Một query phân trang không có `ORDER BY` thường không đảm bảo page boundaries ổn định.
+A paginated query without `ORDER BY` generally provides no stable page boundaries.
 
-### 6.1. Chỉ sort theo createdAt chưa đủ
+### 6.1. Sorting Only by createdAt Is Not Enough
 
-Hai orders có thể được tạo trong cùng millisecond:
+Two orders can be created within the same millisecond:
 
 ```text
 Order#801 createdAt=2026-11-10T08:30:00Z
 Order#802 createdAt=2026-11-10T08:30:00Z
 ```
 
-Nếu query chỉ:
+If the query only specifies:
 
 ```jpql
 ORDER BY o.createdAt DESC
 ```
 
-thứ tự giữa các rows có cùng timestamp không được xác định hoàn toàn.
+the ordering among rows sharing the same timestamp is indeterminate.
 
-### 6.2. Dùng tie-breaker có tính duy nhất
+### 6.2. Add a Unique Tie-Breaker
 
 ```jpql
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-`id` giúp xác định thứ tự cho hai Orders cùng `createdAt`.
+`id` deterministically orders Orders sharing the same `createdAt`.
 
-### 6.3. Thứ tự ổn định không ngăn dữ liệu thay đổi đồng thời
+### 6.3. Deterministic Ordering Does Not Prevent Concurrent Data Drift
 
-Một row mới được INSERT trước khi client lấy page 2 có thể đẩy offset của các rows cũ sang trang khác. Tie-breaker giúp deterministic ordering trong cùng trạng thái dữ liệu, **không cung cấp snapshot xuyên nhiều HTTP requests**.
+A new row INSERTed before the client requests page 2 can shift older rows across page boundaries. A tie-breaker guarantees deterministic ordering within a fixed dataset, **not snapshot isolation across multiple HTTP requests**.
 
-### 6.4. Sort phải phù hợp index và use case
+### 6.4. Sorting Must Fit Indexes and Use Cases
 
-Sort mặc định thường đặt theo `createdAt DESC, id DESC`; nếu business yêu cầu order khác, repository phải có strategy và index phù hợp, không thêm bất kỳ raw sort expression nào từ client.
+Default ordering is commonly `createdAt DESC, id DESC`; if business rules require other sort keys, the repository must define explicit strategies and matching indexes—never splice raw client sort strings into the query.
 
-## 7. Count query: phần bắt buộc khi trả Page có tổng
+## 7. Count Query: Mandatory When Returning a Page with Totals
 
-Một `Page` đầy đủ có thể cần `totalElements`, `totalPages` và `hasNext`.
+A complete `Page` typically needs `totalElements`, `totalPages`, and `hasNext`.
 
-Count:
+Count query:
 
 ```java
 Long total = em.createQuery(
@@ -510,9 +510,9 @@ Long total = em.createQuery(
 .getSingleResult();
 ```
 
-### 7.1. Không dùng FETCH JOIN trong count query
+### 7.1. Never Use FETCH JOIN in a Count Query
 
-Sai về ý đồ:
+Semantically invalid:
 
 ```jpql
 SELECT COUNT(o)
@@ -520,22 +520,22 @@ FROM PurchaseOrder o
 JOIN FETCH o.customer
 ```
 
-Fetch join dùng để tải association của selected entity owner, không phải tính row count. Một provider có thể từ chối hoặc xử lý không đúng ý.
+Fetch join populates associations on selected owner entities, not row counts. Providers may reject the query or misbehave.
 
-### 7.2. Count phải có cùng predicates
+### 7.2. Count Must Apply the Exact Same Predicates
 
-Nếu content query lọc:
+If the content query filters by:
 
 ```jpql
 WHERE o.tenantId = :tenantId
   AND o.status = :status
 ```
 
-mà count chỉ lọc `status`, response có thể tiết lộ tổng đơn của các tenants khác và pagination metadata bị sai.
+while count filters only by `status`, the response can leak total orders across other tenants and return wrong pagination metadata.
 
-### 7.3. COUNT khác số dòng sau JOIN to-many
+### 7.3. COUNT Differs from Row Count After a To-Many JOIN
 
-Ví dụ:
+Example:
 
 ```jpql
 SELECT COUNT(o)
@@ -544,19 +544,19 @@ JOIN o.lines l
 WHERE l.product.id = :productId
 ```
 
-Nếu mỗi Order có nhiều matching lines, `COUNT(o)` có thể đếm một Order nhiều lần. Khi điều kiện cần số Orders duy nhất, cân nhắc `COUNT(DISTINCT o.id)` hoặc `EXISTS` theo semantics và JPQL provider support.
+If an Order has multiple matching lines, `COUNT(o)` may count that Order multiple times. When the goal is distinct matching Orders, consider `COUNT(DISTINCT o.id)` or `EXISTS` according to semantics and JPQL provider support.
 
-### 7.4. COUNT có thể đắt
+### 7.4. COUNT Can Be Expensive
 
-Với bảng rất lớn và nhiều filters, COUNT đôi khi chiếm phần đáng kể latency. Nếu giao diện chỉ cần nút “Trang tiếp theo”, có thể trả **Slice** thay vì Page và bỏ query COUNT.
+On huge tables with selective filters, COUNT can dominate query latency. If the UI only needs a "Next Page" button, return a **Slice** instead of a Page and skip the COUNT query.
 
-### 7.5. COUNT và content có thể không cùng snapshot
+### 7.5. COUNT and Content Might Not Share One Snapshot
 
-Ở isolation như `READ COMMITTED`, hai SELECT trong cùng transaction vẫn có thể quan sát trạng thái committed khác nhau nếu writers đồng thời thay đổi dữ liệu. Nếu nghiệp vụ cần snapshot consistency nghiêm ngặt, phải thiết kế transaction/isolation hoặc cursor snapshot policy tương ứng.
+Under isolation levels like `READ COMMITTED`, two SELECTs inside the same transaction can observe different committed states if concurrent writers modify rows. If business rules require strict snapshot consistency, design transaction isolation or cursor snapshot policies accordingly.
 
-## 8. Triển khai repository JPA thuần: DTO và count
+## 8. Plain JPA Repository Implementation: DTO and Count
 
-Một phiên bản đầy đủ của page result không phụ thuộc Spring Data:
+A complete page response independent of Spring Data:
 
 ```java
 package com.example.shop.api;
@@ -704,37 +704,37 @@ public class OrderListQuery {
 }
 ```
 
-### 8.1. Những quyết định trong code
+### 8.1. Design Choices in This Code
 
-- `tenantId` đến từ nguồn tin cậy.
-- `page` và `size` được chặn giới hạn.
-- Offset dùng `long` để tính trước, sau đó mới cast sang `int` cho JPA `setFirstResult`.
-- Query string chỉ nối một predicate cố định do code chọn; không nối raw input từ request.
-- Constructor projection không trả entities.
-- Page order có tie-breaker `id`.
-- Count dùng cùng status predicate.
-- Tổng số trang tính bằng số học nguyên, không cần chuyển sang floating point.
-- DTO list được copy bất biến ở response boundary.
+- `tenantId` comes from a trusted source.
+- `page` and `size` are bounded.
+- Offset is computed in `long` first before casting to `int` for JPA `setFirstResult`.
+- The query string concatenates only a code-controlled fixed predicate; raw request input is never concatenated.
+- Constructor projection returns no entities.
+- Page ordering includes the `id` tie-breaker.
+- Count applies the identical status predicate.
+- Total pages is computed with integer arithmetic without floating-point conversion.
+- The DTO list is defensively copied immutably at the response boundary.
 
-### 8.2. Vì sao không tính total bằng items.size()?
+### 8.2. Why Not Compute Total from `items.size()`?
 
-`items.size()` chỉ là số kết quả của **trang hiện tại**, không phải tổng rows thỏa filter.
+`items.size()` is only the number of records on the **current page**, not the total rows matching the filter.
 
-### 8.3. Vì sao không truyền toàn bộ request sort vào JPQL?
+### 8.3. Why Not Pass Raw Request Sort Strings Straight into JPQL?
 
-Giá trị sort từ client là input không tin cậy; cần allowlist field names và directions. Bind parameter không thể thay cho một tên cột trong ORDER BY.
+Client sort strings are untrusted input; allowlist property names and directions. Bound parameters cannot substitute for column identifiers in ORDER BY.
 
-### 8.4. Khi page vượt quá cuối danh sách
+### 8.4. When Page Exceeds the End of the List
 
-Content query có thể trả `[]` nhưng count vẫn cho biết `totalElements`. Đây là một response hợp lệ; một API có thể chọn trả empty page hoặc một HTTP status khác theo contract.
+The content query returns `[]`, while count still reports `totalElements`. Returning an empty page (or a contract-defined status) is valid behavior.
 
-### 8.5. Khi COUNT quá lớn
+### 8.5. When COUNT Is Very Large
 
-`COUNT` trả `Long` ở JPA. Trong API contract ta dùng `long` thay vì `int` để tránh tràn số với dataset lớn.
+`COUNT` returns `Long` in JPA. In our API contract, we use `long` rather than `int` to avoid overflow on large datasets.
 
-## 9. Đặt transaction và authorization đúng tầng
+## 9. Placing Transactions and Authorization in the Right Layer
 
-Một service:
+A service class:
 
 ```java
 @Service
@@ -766,33 +766,33 @@ public class ListOrdersService {
 }
 ```
 
-`OrderListRepository` và `CurrentActor` là các interfaces/ports minh họa; adapter có thể gọi `OrderListQuery` ở phần trước.
+`OrderListRepository` and `CurrentActor` are illustrative interfaces/ports; the adapter delegates to `OrderListQuery` from the previous section.
 
-### 9.1. Tenant ID từ đâu?
+### 9.1. Where Does Tenant ID Come From?
 
-Không dùng:
+Never write:
 
 ```java
 repository.findPage(request.tenantId(), ...);
 ```
 
-nếu client có thể thay tenant tùy ý. Tenant phải được xác định từ authentication/session/membership đã được kiểm tra theo security policy.
+if clients can manipulate tenant arbitrarily. Tenant must be resolved from verified authentication/session/membership per security policy.
 
-### 9.2. Tenant filter không thay mọi phân quyền
+### 9.2. Tenant Filters Do Not Replace Fine-Grained Authorization
 
-Một user thuộc tenant A chưa chắc được xem mọi Order của tenant A. Nếu quyền dựa trên owner/team/department, query cần thêm scope tương ứng.
+A user in tenant A is not necessarily authorized to view every Order in tenant A. If permissions depend on owner, team, or department, add those scope predicates to the query as well.
 
-### 9.3. readOnly không đồng nghĩa có một snapshot duy nhất
+### 9.3. `readOnly` Does Not Imply a Single Frozen Snapshot
 
-`@Transactional(readOnly = true)` của Spring thường là một hint đến transaction manager/provider. Nó không tự đảm bảo snapshot giống nhau qua COUNT và content ở mọi DB isolation.
+Spring's `@Transactional(readOnly = true)` is typically a hint to the transaction manager and persistence provider. It does not guarantee identical snapshots across COUNT and content queries under all database isolation levels.
 
-### 9.4. Vì sao không return entity qua controller?
+### 9.4. Why Never Return Entities Through the Controller?
 
-DTO đã được tạo trong transaction và không chứa LAZY proxies, nên serialization ngoài transaction không phát sinh SQL mới hoặc `LazyInitializationException` do đọc associations của entity.
+Because DTOs are materialized inside the transaction without LAZY proxies, serializing them outside the transaction triggers neither extra SQL nor `LazyInitializationException`.
 
-## 10. Spring Data JPA: Page<DTO> từ repository
+## 10. Spring Data JPA: Returning `Page<DTO>` from a Repository
 
-Nếu dự án dùng Spring Data JPA, có thể viết interface:
+When using Spring Data JPA, you can declare:
 
 ```java
 package com.example.shop.persistence;
@@ -840,11 +840,11 @@ public interface PurchaseOrderRepository
 }
 ```
 
-### 10.1. Vai trò của Pageable
+### 10.1. Role of Pageable
 
-`Pageable` mang page number, page size và sort. Spring Data có thể thêm pagination/sort vào query theo cơ chế của version đang chạy.
+`Pageable` carries page number, page size, and sort specification. Spring Data applies pagination and sorting to the query according to the active version's mechanism.
 
-### 10.2. Dùng PageRequest có sort ổn định
+### 10.2. Using PageRequest with Deterministic Sort
 
 ```java
 Pageable pageable = PageRequest.of(
@@ -864,19 +864,19 @@ Page<OrderListItem> result =
     );
 ```
 
-Các property names trong `Sort` phải là entity/query properties được hỗ trợ. Khi dùng projection/joins/phức tạp hơn, kiểm tra SQL/order expressions thực tế với Spring Data JPA version đích.
+Property names in `Sort` must be supported entity/query attributes. With more complex projections or joins, inspect the generated SQL and ORDER BY expressions under your target Spring Data JPA version.
 
-### 10.3. Vì sao khai báo countQuery riêng?
+### 10.3. Why Declare an Explicit countQuery?
 
-Vì count của một projection có JOIN, DISTINCT hoặc GROUP BY phức tạp không nên được giả định là có thể sinh đúng tự động. Count query riêng thể hiện rõ semantics và tránh fetch join trong count path.
+Because you should never assume the count query for a projection with JOINs, DISTINCT, or complex GROUP BY clauses can always be auto-derived accurately. An explicit count query states semantics clearly and keeps fetch joins out of the count path.
 
-### 10.4. Page có chắc luôn chạy đúng hai SQL không?
+### 10.4. Does Page Always Run Exactly Two SQL Queries?
 
-Không. Spring Data có thể áp dụng các tối ưu cho count query ở một số trường hợp. Số SQL còn phụ thuộc provider, transaction/cache và code ngoài query. Trong test, đừng hard-code “luôn đúng hai” khi framework có quyền bỏ count query nếu đã biết tổng từ một trang chưa đầy.
+No. Spring Data can skip the count query in certain cases (for example, when total can be inferred from a partially filled page). Actual SQL counts also depend on the provider, transaction/cache state, and surrounding code. Avoid brittle tests hard-coding "always 2 SQL queries" when the framework intentionally optimizes counts.
 
-### 10.5. Không trả Page thẳng ra public API nếu cần contract ổn định
+### 10.5. Avoid Returning `Page` Directly in Public APIs Requiring Stable Contracts
 
-JSON serialization của `PageImpl` có thể thay đổi theo Spring Data version/cấu hình. Với public API cần ổn định, map `Page<OrderListItem>` sang một response DTO tự định nghĩa.
+JSON serialization of `PageImpl` can vary across Spring Data versions and configuration. For public APIs needing stable contracts, map `Page<OrderListItem>` into a dedicated response DTO:
 
 ```java
 OrderPageResponse response = new OrderPageResponse(
@@ -889,17 +889,17 @@ OrderPageResponse response = new OrderPageResponse(
 );
 ```
 
-`Page.getTotalPages()` trả `int`; khi dùng custom response với `long totalPages`, Java sẽ chuyển từ `int` lên `long`. Với datasets ngoài giới hạn tính toán framework, phải xác định API contract thích hợp.
+`Page.getTotalPages()` returns `int`; when populating a custom response with `long totalPages`, Java widens `int` to `long`. For datasets exceeding framework integer bounds, define the API contract accordingly.
 
-## 11. Không để Sort từ client trở thành JPQL tùy ý
+## 11. Never Let Client-Supplied Sort Strings Become Arbitrary JPQL
 
-Một HTTP request có thể gửi:
+An HTTP request might pass:
 
 ```http
 GET /api/orders?sort=customerName,desc
 ```
 
-Nhưng không nên lấy string chưa kiểm soát rồi nối thẳng:
+Never take an unchecked string and concatenate it directly:
 
 ```java
 String jpql =
@@ -908,7 +908,7 @@ String jpql =
 
 ### 11.1. Allowlist
 
-Ví dụ thiết kế input:
+Example input model:
 
 ```java
 public enum OrderSortKey {
@@ -928,27 +928,27 @@ String expression = switch (key) {
 };
 ```
 
-Dùng direction được parse thành enum `ASC`/`DESC` hoặc boolean, không đưa raw SQL fragment từ client vào query.
+Parse direction into an `ASC`/`DESC` enum or boolean; never pass raw SQL fragments from the client into the query.
 
-### 11.2. Query parameter không thay tên cột
+### 11.2. Query Parameters Cannot Replace Column Names
 
 ```jpql
 ORDER BY :sortField
 ```
 
-`:sortField` đại diện một giá trị, không phải identifier. Đây không phải cách hợp lệ để dynamic sort theo một field.
+`:sortField` binds a literal value, not an identifier. It is not a valid mechanism for dynamic column sorting.
 
-### 11.3. Tie-breaker luôn được thêm
+### 11.3. Always Append a Tie-Breaker
 
-Nếu client sort theo `totalAmount DESC`, nên thêm `o.id DESC` (hoặc một unique tie-breaker phù hợp) để pagination deterministically ordered.
+If a client sorts by `totalAmount DESC`, append `o.id DESC` (or another unique tie-breaker) to keep pagination deterministic.
 
-### 11.4. Sort qua relation có thể tạo JOIN
+### 11.4. Sorting Across Associations Can Trigger JOINs
 
-Sort theo `customer.name` có thể làm query phức tạp hơn và thay execution plan. Khi có optional relation, inner join/left join semantics cũng ảnh hưởng số root orders được giữ lại.
+Sorting by `customer.name` increases query complexity and alters the execution plan. For optional associations, inner vs. left join semantics also affect how many root orders remain.
 
-## 12. Quan hệ to-one: JOIN lấy scalar thay vì nạp Customer
+## 12. To-One Relationships: JOIN for Scalars Instead of Hydrating Customer
 
-Trong bài toán chính, `PurchaseOrder.customer` là `@ManyToOne`.
+In our core scenario, `PurchaseOrder.customer` is `@ManyToOne`.
 
 ```jpql
 SELECT new com.example.shop.api.OrderListItem(
@@ -959,34 +959,34 @@ FROM PurchaseOrder o
 JOIN o.customer c
 ```
 
-### 12.1. Vì sao JOIN thường không nhân số root rows ở to-one?
+### 12.1. Why Doesn't a To-One JOIN Usually Multiply Root Rows?
 
-Mỗi Order trỏ một Customer; thông thường JOIN từ Order sang đúng một Customer không làm nhân bản Orders như to-many. Vì vậy nó tương đối phù hợp khi phân trang roots.
+Each Order points to one Customer; normally joining from an Order to its single Customer does not multiply Orders the way a to-many join does. Thus it fits root-level pagination well.
 
-Tuy nhiên vẫn phải xét dữ liệu, join conditions, multi-tenancy và relationship cardinality thực.
+Still, verify actual data integrity, join predicates, multi-tenancy, and true cardinality.
 
-### 12.2. LEFT JOIN khi Customer optional
+### 12.2. Use LEFT JOIN When Customer Is Optional
 
-Nếu business cho phép `customer` null:
+If business rules allow null `customer`:
 
 ```jpql
 FROM PurchaseOrder o
 LEFT JOIN o.customer c
 ```
 
-thì `c.name` sẽ null khi không có Customer. Inner join sẽ loại Orders thiếu Customer khỏi result. Count query cũng phải có semantics phù hợp.
+then `c.name` is null when no Customer exists. An inner join would drop customerless Orders from results. The count query must match the same semantics.
 
-### 12.3. Không chọn toàn bộ Customer rồi chỉ dùng tên
+### 12.3. Don't Select the Entire Customer Only to Read Its Name
 
-`SELECT o, c` hoặc entity graph fetch Customer làm nhiều dữ liệu được hydrate hơn khi endpoint chỉ cần `c.name`.
+`SELECT o, c` or entity graphs fetching Customer hydrate far more data than necessary when the endpoint only needs `c.name`.
 
-### 12.4. JOIN không tự thay authorization
+### 12.4. JOIN Does Not Replace Authorization
 
-Nếu ứng dụng multi-tenant, vẫn cần predicates tenant/permission; FK tồn tại không đồng nghĩa mọi Customer được phép hiển thị.
+In multi-tenant applications, keep tenant/permission predicates intact; the presence of a foreign key does not guarantee every referenced Customer is authorized for display.
 
-## 13. Quan hệ to-many là vấn đề khó hơn
+## 13. To-Many Relationships Are Harder
 
-Giả sử một Order có 10 OrderLines. Nếu JOIN:
+Suppose an Order has 10 OrderLines. If you join:
 
 ```jpql
 SELECT o
@@ -995,9 +995,9 @@ JOIN o.lines l
 ORDER BY o.id
 ```
 
-root Order có thể xuất hiện thành nhiều result rows ở mức relational query.
+the root Order repeats across multiple relational result rows.
 
-### 13.1. Row multiplication
+### 13.1. Row Multiplication
 
 ```text
 Order A:  4 lines
@@ -1010,14 +1010,14 @@ Relational JOIN:
   C
 
 17 SQL rows
-chỉ có 3 distinct Orders
+only 3 distinct Orders
 ```
 
-Nếu áp LIMIT 10 trực tiếp vào SQL rows, ta không có 10 distinct Orders. Nó có thể cắt giữa các lines của Order B.
+Applying SQL `LIMIT 10` directly operates on SQL rows—you do not get 10 distinct Orders. It can slice right in the middle of Order B's lines.
 
-### 13.2. To-many JOIN FETCH với pagination
+### 13.2. To-Many JOIN FETCH with Pagination
 
-Một query rất dễ gây sự cố:
+An error-prone query:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1034,31 +1034,31 @@ List<PurchaseOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-JPA không cung cấp bảo đảm portable rằng collection fetch join có thể được phân trang root entities đúng theo cách mong muốn. Provider có thể cảnh báo, phân trang trong memory, từ chối query hoặc dùng chiến lược khác.
+JPA offers no portable guarantee that a collection fetch join will paginate root entities as intended. Providers may emit warnings, paginate in memory (loading far more data than expected), reject the query, or behave unexpectedly.
 
-### 13.3. Vì sao DISTINCT không đủ?
+### 13.3. Why Is DISTINCT Not Enough?
 
-`DISTINCT` trên JPA result không tự loại chi phí nhân SQL rows do collection JOIN. SQL vẫn có thể trả một lượng dữ liệu lớn trước khi provider khử trùng entity results.
+`DISTINCT` on the JPA query does not eliminate the SQL row-multiplication cost caused by the collection JOIN. The database still sends redundant rows before the provider deduplicates entity references.
 
-### 13.4. Nguy cơ về bộ nhớ
+### 13.4. Memory Risk
 
-Nếu lấy 20 Orders nhưng mỗi Order có 500 Lines, physical result có thể rất lớn; khi provider phải áp pagination trong Java, nó có thể tải nhiều Orders/Lines hơn đáng kể so với số cần hiển thị.
+Fetching 20 Orders where each has 500 Lines produces a huge physical result set; if the provider falls back to in-memory pagination, it may load vastly more Orders and Lines than will ever be displayed.
 
-### 13.5. Cấu hình fail-fast của Hibernate
+### 13.5. Hibernate Fail-Fast Setting
 
-Hibernate có setting:
+Hibernate provides:
 
 ```properties
 hibernate.query.fail_on_pagination_over_collection_fetch=true
 ```
 
-Những phiên bản Hibernate hỗ trợ setting này có thể ném lỗi khi phát hiện collection fetch join kết hợp limit/offset không phù hợp, thay vì âm thầm pagination trong memory.
+Hibernate versions supporting this setting throw an exception upon detecting a collection fetch join paired with limit/offset, instead of silently paginating in memory.
 
-Đây là **Hibernate-specific configuration**, không phải JPA standard. Nó giúp phát hiện anti-pattern, không làm query sai thành đúng.
+This is a **Hibernate-specific configuration**, not part of the JPA standard. It catches the anti-pattern rather than making the broken query valid.
 
-## 14. Cách xử lý to-many: page roots trước, tải dữ liệu phụ sau
+## 14. Handling To-Many Associations: Page Roots First, Load Child Data Second
 
-Khi DTO cần thêm thông tin từ OrderLines, dùng một chiến lược nhiều bước:
+When a DTO requires information from OrderLines, use a multi-step strategy:
 
 ```text
 Filter and order PurchaseOrders
@@ -1079,24 +1079,24 @@ Assemble DTOs in original page order
 Return Page/Response
 ```
 
-Ý tưởng: **không nhân root rows trước khi áp phân trang**.
+Core idea: **never multiply root rows prior to applying pagination**.
 
-### 14.1. Ba câu SQL logic
+### 14.1. Three Logical SQL Statements
 
-- Query A: lấy `20 Order IDs` theo filter và sort.
-- Query B: lấy các fields của đúng 20 Orders.
-- Query C: aggregate `OrderLines` có `order_id IN :pageIds`.
-- Query COUNT nếu client thật sự cần tổng elements.
+- Query A: retrieve `20 Order IDs` matching filters and ordering.
+- Query B: retrieve base fields for those exact 20 Orders.
+- Query C: aggregate `OrderLines` where `order_id IN :pageIds`.
+- COUNT query if the client genuinely requires `totalElements`.
 
-Số SQL thường là một hằng số nhỏ theo page, thay vì `1 + N`, nhưng thời gian còn phụ thuộc số lines/data/indexes.
+The SQL statement count stays a small constant per page instead of `1 + N`, though total execution time still depends on line volume, data distribution, and indexes.
 
-### 14.2. Không nên dùng hai bước khi chưa cần
+### 14.2. Don't Use Two Steps When Unnecessary
 
-Nếu màn hình chỉ cần các cột sẵn trên Order và Customer, **một constructor projection trực tiếp** là đơn giản hơn. Dùng nhiều bước khi có nhu cầu tổng hợp/to-many/sort shape khiến query một bước không phù hợp.
+If the screen needs only columns on Order and Customer, a **single direct constructor projection** is simpler. Reserve multi-step queries for aggregations, to-many previews, or sorting shapes that cannot be done safely in one step.
 
-## 15. Thực hành hai bước: page IDs
+## 15. Two-Step Hands-On: Paging IDs
 
-Query IDs:
+ID query:
 
 ```java
 List<Long> pageIds = em.createQuery(
@@ -1116,9 +1116,9 @@ List<Long> pageIds = em.createQuery(
 .getResultList();
 ```
 
-Trước khi nhân `page * size` trong code production cần validate range và tránh integer overflow như ở repository mẫu.
+Before multiplying `page * size` in production code, validate bounds and guard against integer overflow as shown earlier.
 
-### 15.1. Trang rỗng
+### 15.1. Empty Pages
 
 ```java
 if (pageIds.isEmpty()) {
@@ -1127,27 +1127,27 @@ if (pageIds.isEmpty()) {
 }
 ```
 
-Đặc biệt không thực thi:
+Specifically, never execute:
 
 ```jpql
 WHERE o.id IN :ids
 ```
 
-với list rỗng nếu provider/DBMS có thể tạo `IN ()` không hợp lệ. Return sớm và xác định COUNT có cần chạy hay không.
+with an empty list, as providers/DBMSs may produce invalid `IN ()` SQL. Return early and decide whether COUNT still needs to run.
 
-### 15.2. Query IDs chỉ phải làm một việc
+### 15.2. The ID Query Should Have One Job
 
-Nó áp điều kiện lọc và sort để lấy root Orders. Đừng `JOIN FETCH o.lines` trong query ID page.
+It applies filters and sorting to select root Order IDs. Never add `JOIN FETCH o.lines` to the ID paging query.
 
-### 15.3. Index phù hợp
+### 15.3. Suitable Index
 
-Với query lọc `tenant_id` và `status`, sắp `created_at DESC, id DESC`, một index phù hợp có thể giúp DB tìm nhanh page IDs. Không tạo index tùy tiện trước khi đo execution plan.
+For queries filtering by `tenant_id` and `status` and ordering by `created_at DESC, id DESC`, an aligned index lets the DB fetch page IDs quickly. Never create indexes blindly before inspecting the execution plan.
 
-### 15.4. Tenant condition vẫn cần ở bước 2
+### 15.4. Keep the Tenant Predicate in Step 2
 
-Dù `pageIds` đến từ query đã lọc, lệnh đọc chi tiết nên giữ tenant predicate như defense in depth; không dùng `id` bất kỳ do client gửi mà bỏ scope.
+Even though `pageIds` came from an already filtered query, retain the tenant predicate on detail queries as defense in depth; never pass arbitrary client-supplied IDs without tenant scoping.
 
-## 16. Tải các fields của đúng những IDs trong trang
+## 16. Loading Fields Strictly for Page IDs
 
 ```java
 List<OrderListItem> details = em.createQuery(
@@ -1172,17 +1172,17 @@ List<OrderListItem> details = em.createQuery(
 .getResultList();
 ```
 
-### 16.1. IN không bảo đảm thứ tự
+### 16.1. `IN` Does Not Guarantee Order
 
-Một query `WHERE o.id IN :pageIds` **không tự trả rows theo thứ tự của list pageIds**. Nếu làm:
+A `WHERE o.id IN :pageIds` query **does not automatically return rows in the order of `pageIds`**. Doing:
 
 ```java
 return details;
 ```
 
-có thể gây thứ tự DTO sai so với page query.
+can break the order established by the paging query.
 
-### 16.2. Khôi phục thứ tự từ pageIds
+### 16.2. Restoring Order from `pageIds`
 
 ```java
 Map<Long, OrderListItem> byId =
@@ -1199,25 +1199,25 @@ List<OrderListItem> ordered = pageIds.stream()
     .toList();
 ```
 
-Đoạn code cần imports `Map`, `Collectors`, `Function` và `Objects`. Với application có policy nhất quán nghiêm ngặt, một ID biến mất giữa hai queries không nên bị lặng lẽ lọc; cần xử lý theo transaction/snapshot semantics, ví dụ phát hiện mismatch và retry/fail theo contract.
+This snippet requires imports for `Map`, `Collectors`, `Function`, and `Objects`. In applications with strict consistency rules, an ID vanishing between queries should not be silently filtered out; handle mismatches via transaction/snapshot semantics (such as failing or retrying per contract).
 
-### 16.3. Nếu có hai DTO cho cùng ID?
+### 16.3. What If Two DTOs Have the Same ID?
 
-Query to-one không nên tạo nhiều DTO cho cùng Order nếu mapping/cardinality đúng. Nếu duplicate xuất hiện, `toMap` mặc định sẽ ném lỗi — tín hiệu hữu ích cho thấy query shape có vấn đề. Không mặc định merge duplicates bằng cách chọn arbitrary record.
+A to-one query should never yield multiple DTOs for the same Order if mappings and cardinality are sound. If duplicates occur, `toMap` fails fast by default—a helpful signal that the query shape is wrong. Never silently merge duplicates by picking an arbitrary entry.
 
-### 16.4. Tránh query IN quá lớn
+### 16.4. Avoid Oversized `IN` Lists
 
-Với page size tối đa 100, danh sách IDs thường tương đối nhỏ. Nếu page size lên hàng chục nghìn, DBMS có giới hạn parameter/IN expressions và plan considerations; giải pháp không phải cứ tăng size vô hạn.
+With page sizes capped at 100, the ID list stays small. If page size climbs into tens of thousands, DBMS parameter/IN-list limits and planner behavior degrade; the fix is capping page size, not stretching `IN` limits indefinitely.
 
-## 17. Aggregate OrderLines của page mà không nạp entities
+## 17. Aggregating Page OrderLines Without Hydrating Entities
 
-Giả sử DTO cần thêm:
+Suppose the DTO needs additional summary fields:
 
-- `lineCount`: số dòng hàng.
-- `totalQuantity`: tổng số lượng.
-- `calculatedSubtotal`: tổng `quantity × unitPrice`.
+- `lineCount`: number of lines.
+- `totalQuantity`: sum of quantities.
+- `calculatedSubtotal`: sum of `quantity × unitPrice`.
 
-Tạo một projection:
+Create a projection:
 
 ```java
 package com.example.shop.api;
@@ -1253,15 +1253,15 @@ List<OrderLineAggregate> aggregates = em.createQuery(
 .getResultList();
 ```
 
-### 17.1. Giới hạn của ví dụ về numeric types
+### 17.1. Caveats Around Numeric Types
 
-Theo quy tắc JPQL aggregate, kiểu của `COUNT` là `Long`; `SUM` có những quy tắc kiểu dựa trên kiểu numeric expression. Với `int quantity`, `SUM(quantity)` thường được định kiểu `Long` theo đặc tả; với biểu thức chứa `BigDecimal`, cần xác nhận projection constructor/SQL numeric result tương thích trên provider/DBMS mục tiêu.
+By JPQL aggregate typing rules, `COUNT` yields `Long`; `SUM` return types follow the numeric type of the argument expression. For `int quantity`, `SUM(quantity)` typically produces `Long` per specification; for expressions involving `BigDecimal`, verify constructor parameter compatibility and SQL numeric precision on your target provider and DBMS.
 
-Nếu nghiệp vụ liên quan tiền và thuế, phải kiểm tra **rounding, scale, currency, discounts** và semantics của aggregate. Không coi biểu thức `SUM(quantity * unitPrice)` là tổng tiền thanh toán trong mọi mô hình.
+In monetary and tax domains, check **rounding, scale, currency, and discounts** alongside aggregate semantics. Never treat `SUM(quantity * unitPrice)` as the final payable order total across all business models.
 
-### 17.2. Không có lines thì sao?
+### 17.2. What About Orders with Zero Lines?
 
-Query `GROUP BY l.order.id` **không có row cho Order không có lines**. Cần mapping default hợp lệ ở assembly layer:
+A `GROUP BY l.order.id` query **produces no row for an Order that has zero lines**. Provide clean defaults in the assembly layer:
 
 ```java
 OrderLineAggregate empty = new OrderLineAggregate(
@@ -1272,17 +1272,17 @@ OrderLineAggregate empty = new OrderLineAggregate(
 );
 ```
 
-Không giả định aggregate query luôn trả một row có count zero cho mọi Order.
+Never assume an aggregate query always outputs a zero-count row for every Order.
 
-### 17.3. Không nạp OrderLine entities
+### 17.3. No OrderLine Entities Hydrated
 
-Projection sử dụng các expressions `l.order.id`, `COUNT` và `SUM`. Provider/DB có thể tính aggregate mà không hydrate từng OrderLine thành managed entity trong JVM.
+The projection computes `l.order.id`, `COUNT`, and `SUM` directly. The provider/DB evaluates aggregates without instantiating each OrderLine as a managed entity in the JVM.
 
-Đó là lợi ích lớn khi một page gồm 20 Orders nhưng mỗi Order có hàng trăm hoặc hàng nghìn lines.
+This pays off enormously when a page of 20 Orders has hundreds or thousands of lines each.
 
-### 17.4. Khi aggregate phải lọc tenant
+### 17.4. Scoping Aggregates by Tenant
 
-Nếu order IDs là generated từ query trusted, vẫn có thể tăng defense in depth:
+Even when order IDs come from a trusted query, strengthen defense in depth:
 
 ```jpql
 FROM OrderLine l
@@ -1291,11 +1291,11 @@ WHERE o.tenantId = :tenantId
   AND o.id IN :pageIds
 ```
 
-Query này bảo đảm scope rõ, hỗ trợ review bảo mật và bảo vệ khi code thay nguồn page IDs về sau.
+This keeps tenant scope explicit, simplifies security reviews, and protects against future refactoring of how `pageIds` are sourced.
 
-## 18. Ghép aggregate vào DTO trả về
+## 18. Merging Aggregates into Returned DTOs
 
-DTO chi tiết thêm aggregate:
+Detailed DTO with stats:
 
 ```java
 public record OrderListWithStats(
@@ -1311,7 +1311,7 @@ public record OrderListWithStats(
 ) {}
 ```
 
-Sau khi đã có `details` và `aggregates`:
+Once `details` and `aggregates` are loaded:
 
 ```java
 Map<Long, OrderListItem> detailById =
@@ -1369,25 +1369,25 @@ List<OrderListWithStats> items =
         .toList();
 ```
 
-### 18.1. Thứ tự được giữ nguyên
+### 18.1. Ordering Is Preserved
 
-Duyệt `pageIds` là cách rõ nhất để giữ đúng thứ tự của query phân trang, bất kể thứ tự các rows trong `details` hoặc `aggregates`.
+Iterating over `pageIds` guarantees exact preservation of the paginated sort order regardless of how rows came back in `details` or `aggregates`.
 
-### 18.2. Chi phí Java
+### 18.2. Java Overhead
 
-Với page size hợp lý, tạo hai maps và 20 DTOs là chi phí nhỏ so với tải hàng nghìn OrderLine managed entities, nhưng vẫn cần đo nếu có đặc điểm workload khác.
+At reasonable page sizes, allocating two small maps and 20 DTOs is negligible compared to loading thousands of managed OrderLine entities, though you should still profile for unusual workloads.
 
-### 18.3. Tách tổng tiền lưu và subtotal tính lại
+### 18.3. Keep Stored Total Distinct from Recalculated Subtotal
 
-`totalAmount` có thể gồm thuế, shipping, discount, voucher. `calculatedSubtotal` chỉ là tổng đơn giá × số lượng. Đặt tên rõ và không dùng thay lẫn nhau.
+`totalAmount` may include taxes, shipping, discounts, and vouchers. `calculatedSubtotal` is strictly unit price × quantity. Name fields unambiguously and never interchange them.
 
-### 18.4. Cùng snapshot chưa?
+### 18.4. Same Snapshot?
 
-Các query IDs/details/aggregates chạy tuần tự có thể thấy dữ liệu thay đổi giữa chúng nếu isolation cho phép. Có yêu cầu nhất quán mạnh thì phải dùng transaction/snapshot hoặc mô hình tiền tính/cursor phù hợp.
+Running IDs, details, and aggregates sequentially can observe concurrent changes between queries if the isolation level permits it. If strict consistency is mandatory, apply snapshot isolation, atomic aggregation, or materialized snapshots.
 
-## 19. Có thể lấy COUNT và aggregate trong một query không?
+## 19. Can COUNT and Aggregates Be Fetched in One Query?
 
-Đôi khi có thể dùng `GROUP BY` và projections phức tạp để tính số dòng trên từng Order:
+Sometimes `GROUP BY` and projections can count lines per Order:
 
 ```jpql
 SELECT
@@ -1399,35 +1399,35 @@ WHERE o.tenantId = :tenantId
 GROUP BY o.id
 ```
 
-Nhưng câu hỏi quan trọng là **pagination áp lên tập Orders sau grouping hay áp lên SQL rows trước grouping?**
+Yet the critical question is: **does pagination apply to Orders after grouping, or to SQL rows before grouping?**
 
-### 19.1. Grouping có thể tạo query phức tạp
+### 19.1. Grouping Can Complicate Queries
 
-Khi muốn cùng lúc chọn nhiều fields trên Order, Customer và aggregate lines, có thể phải GROUP BY nhiều expressions theo quy tắc JPQL và DBMS. Execution plan có thể tốn kém so với page root IDs trước.
+Selecting multiple columns from Order, Customer, and aggregated lines simultaneously can require listing many columns in GROUP BY per JPQL/DBMS rules. The resulting execution plan can be heavier than paging root IDs first.
 
-### 19.2. COUNT cho Page khác COUNT(lines)
+### 19.2. Page COUNT Differs from `COUNT(lines)`
 
-- `COUNT(o)`: tổng Orders phù hợp filter.
-- `COUNT(l)`: số OrderLines.
-- `COUNT(DISTINCT o.id)`: số root Orders distinct trong query có to-many join.
+- `COUNT(o)`: total Orders matching filters.
+- `COUNT(l)`: count of OrderLines.
+- `COUNT(DISTINCT o.id)`: distinct root Orders in a query with a to-many join.
 
-Nhầm các số đếm này gây phân trang sai.
+Confusing these produces broken pagination totals.
 
-### 19.3. Một SQL không luôn nhanh hơn nhiều SQL
+### 19.3. Fewer SQL Statements Is Not Always Faster
 
-Một query join/group khổng lồ có thể trả nhiều rows trung gian, tiêu thụ CPU/IO và memory hơn ba queries nhỏ với page IDs. Đo execution plan, rows scanned và end-to-end latency trước khi tối ưu chỉ theo số statement.
+One huge join/group query can scan vast intermediate rows and burn more CPU/IO/memory than three small queries scoped to page IDs. Measure execution plans, rows scanned, and end-to-end latency rather than optimizing purely for statement count.
 
-### 19.4. Khi nào query aggregation trực tiếp hợp lý?
+### 19.4. When Does Direct Aggregate Querying Make Sense?
 
-Nếu DB có index tốt, root page nhỏ và aggregate được tối ưu tốt, một query có GROUP BY và pagination đúng semantics có thể hiệu quả. Nhưng cần chứng minh tính đúng của root paging dưới query plan/provider thay vì viết theo cảm tính.
+With supportive indexes, small root result sets, and well-tuned aggregates, a single GROUP BY query with proper root-level paging semantics can perform nicely. Still, prove root-level pagination correctness under the real execution plan and provider rather than guessing.
 
-## 20. Nếu cần vài OrderLines đại diện cho mỗi Order
+## 20. When You Need a Few Representative OrderLines per Order
 
-Màn hình danh sách đôi khi cần “3 sản phẩm đầu tiên” cho mỗi Order.
+List views sometimes want "the first 3 products" for each Order.
 
-### 20.1. Không tải toàn bộ lines chỉ để lấy 3
+### 20.1. Do Not Load Every Line Just to Take 3
 
-Sai:
+Wrong:
 
 ```java
 order.getLines().stream()
@@ -1435,37 +1435,37 @@ order.getLines().stream()
     .toList();
 ```
 
-Nếu collection lazy được initialize đầy đủ, DB/ORM có thể tải tất cả lines rồi Java mới chọn 3.
+Initializing a lazy collection loads all lines before Java takes 3.
 
-### 20.2. Hai hướng thực tế
+### 20.2. Two Practical Approaches
 
-- **Denormalize preview** có chính sách cập nhật/consistency rõ.
-- **Query per-page preview rows** bằng SQL có window function `ROW_NUMBER() OVER (PARTITION BY order_id ...)` hoặc một chiến lược chuyên biệt được DB/provider hỗ trợ.
+- **Denormalized preview** with clear update/consistency policies.
+- **Per-page preview query** using SQL window functions like `ROW_NUMBER() OVER (PARTITION BY order_id ...)` or a targeted DB/provider strategy.
 
-### 20.3. Vì sao phải phân biệt portable và provider-specific?
+### 20.3. Distinguish Portable JPQL from Provider-Specific Features
 
-JPQL tiêu chuẩn ở một phiên bản nhất định có thể không biểu đạt thuận tiện “top K child rows per parent”. Dùng native SQL/window function PostgreSQL hoặc Hibernate extension có thể phù hợp, nhưng phải cô lập ở read repository và kiểm thử trên DBMS thực tế.
+Standard JPQL in a given version may lack clean syntax for "top K children per parent". Native SQL with PostgreSQL window functions or Hibernate extensions can fit well when encapsulated inside a dedicated read repository and tested on the actual DBMS.
 
-### 20.4. Chọn đúng thứ tự child
+### 20.4. Define Child Ordering Explicitly
 
-“Ba dòng đầu” phải có thứ tự xác định, ví dụ `line.position ASC, line.id ASC`, không dùng thứ tự tự nhiên của bảng.
+"First three lines" must have a deterministic sort order, such as `line.position ASC, line.id ASC`, never arbitrary table storage order.
 
-### 20.5. Không dùng pagination toàn cục thay top K mỗi parent
+### 20.5. Never Use Global Pagination Instead of Top-K Per Parent
 
-`setMaxResults(3)` trên query `WHERE order_id IN :pageIds` chỉ trả ba lines **cho tất cả Orders cộng lại**, không phải ba lines **cho mỗi Order**.
+Calling `setMaxResults(3)` on `WHERE order_id IN :pageIds` returns only three lines **total across all Orders combined**, not three lines **per Order**.
 
-## 21. Page so với Slice: khi nào bỏ COUNT?
+## 21. Page vs. Slice: When to Skip COUNT
 
-Spring Data cung cấp hai ý tưởng:
+Spring Data models two concepts:
 
-- **Page**: content và metadata tổng elements/pages.
-- **Slice**: content và dấu hiệu có trang tiếp theo, không bắt buộc biết tổng số rows.
+- **Page**: content plus total element/page metadata.
+- **Slice**: content plus a flag indicating whether a next page exists, without needing total row counts.
 
-### 21.1. Khi UI chỉ cần Next/Previous
+### 21.1. When the UI Only Needs Next/Previous
 
-Một cursor/feed hoặc màn hình “Xem thêm” thường không cần `totalElements`.
+Feeds or "Load more" interfaces rarely need `totalElements`.
 
-Ta có thể lấy `size + 1` rows:
+Fetch `size + 1` rows:
 
 ```java
 List<OrderListItem> candidates = em.createQuery(
@@ -1495,40 +1495,40 @@ List<OrderListItem> current =
     );
 ```
 
-Ở production cần validate `size` để `size + 1` không overflow và kiểm tra offset range như phần trước.
+In production, validate `size` so `size + 1` cannot overflow, and validate offset bounds as shown earlier.
 
-### 21.2. Lợi ích
+### 21.2. Benefits
 
-Có thể tránh COUNT query trong request nếu chỉ cần `hasNext`, đặc biệt với bảng/filters lớn.
+Eliminates the COUNT query per request when only `hasNext` is needed—especially impactful on large tables and complex filters.
 
-### 21.3. Giới hạn
+### 21.3. Limitations
 
-Không thể hiển thị “Trang 3 trên 142” nếu không biết total. Số `hasNext` chỉ có ý nghĩa tương ứng với trạng thái dữ liệu/query tại lúc đọc.
+You cannot display "Page 3 of 142" without knowing the total. `hasNext` reflects only the state observed when the query ran.
 
-### 21.4. Có Slice là không cần pagination đúng?
+### 21.4. Does Using Slice Remove Other Pagination Rules?
 
-Vẫn phải có sort ổn định, database limit, tenant filter và xử lý concurrency.
+No—you still need deterministic sorting, database limits, tenant scoping, and concurrency awareness.
 
 ### 21.5. Spring Data Slice
 
-Một repository có thể trả `Slice<OrderListItem>` với `Pageable` trong những trường hợp framework hỗ trợ. Cần kiểm tra SQL thực tế và count behavior theo Spring Data version; nếu query phức tạp, tự viết size+1 là một lựa chọn minh bạch.
+A repository method can return `Slice<OrderListItem>` with `Pageable` where supported by the framework. Verify actual SQL and count behavior in your Spring Data version; for complex queries, writing `size + 1` explicitly is transparent and predictable.
 
-## 22. Offset pagination và hạn chế ở trang sâu
+## 22. Offset Pagination and Deep-Page Limitations
 
 ```java
 .setFirstResult(page * size)
 .setMaxResults(size)
 ```
 
-là API JPA chuẩn. Provider/dialect dịch sang SQL pagination phù hợp DBMS.
+is standard JPA API. The provider/dialect translates it to DBMS-specific SQL pagination.
 
-### 22.1. Deep offset
+### 22.1. Deep Offsets
 
-Ở page 100.000, database có thể phải quét/bỏ qua rất nhiều rows trước khi trả 20 rows. Dù không tải entities thừa trong JVM, database vẫn chịu chi phí.
+At page 100,000, the database must process and discard vast numbers of rows before returning 20. Even without hydrating extra entities in the JVM, the database absorbs that scan cost.
 
-### 22.2. Drift khi đồng thời INSERT/DELETE
+### 22.2. Drift Under Concurrent INSERT/DELETE
 
-Ví dụ:
+Example:
 
 ```text
 Page 0:
@@ -1540,39 +1540,39 @@ Page 1 with OFFSET 3:
   [98, 97, 96]
 ```
 
-Order#98 bị lặp giữa hai pages. Đây là đặc điểm thường gặp của offset pagination trên tập dữ liệu thay đổi.
+Order#98 appears twice across pages. This is inherent to offset pagination over mutating datasets.
 
-### 22.3. Khi nào offset đủ tốt?
+### 22.3. When Is Offset Good Enough?
 
-- Backoffice có vài nghìn rows.
-- Users thường chỉ xem vài trang đầu.
-- Cần nhảy tới trang số cụ thể.
-- Data volatility và consistency requirements không quá khắt khe.
+- Backoffice screens with modest row counts.
+- Users mostly inspect the first few pages.
+- Direct jumping to page N is required.
+- Data churn and strict consistency constraints are mild.
 
-### 22.4. Khi nào cân nhắc keyset/cursor?
+### 22.4. When to Consider Keyset/Cursor Pagination?
 
-- Feed hoạt động liên tục.
-- Dữ liệu rất lớn.
-- Deep paging chậm.
-- UI thường chỉ Next/Previous.
-- Muốn tránh một số hiện tượng drift do insert ở đầu danh sách.
+- Continuously active feeds.
+- Very large datasets.
+- Slow deep paging.
+- Next/Previous UI navigation.
+- Avoiding page drift from new inserts at the head of the list.
 
-## 23. Keyset pagination với createdAt + id
+## 23. Keyset Pagination with `createdAt` + `id`
 
-Với thứ tự:
+With ordering:
 
 ```jpql
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-client có thể gửi cursor là pair của row cuối trang trước:
+the client passes the cursor pair from the last row of the previous page:
 
 ```text
 lastCreatedAt = 2026-11-10T08:30:00Z
 lastId        = 801
 ```
 
-Query trang tiếp theo:
+Next-page query:
 
 ```java
 List<OrderListItem> next = em.createQuery(
@@ -1608,46 +1608,46 @@ List<OrderListItem> next = em.createQuery(
 .getResultList();
 ```
 
-### 23.1. Vì sao có hai thành phần cursor?
+### 23.1. Why Two Cursor Fields?
 
-Nếu chỉ so sánh `createdAt`, những Orders có cùng timestamp có thể bị mất hoặc lặp. `id` làm tie-breaker.
+Comparing `createdAt` alone risks skipping or repeating Orders that share an identical timestamp. `id` breaks ties.
 
-### 23.2. Cursor có cần bảo vệ không?
+### 23.2. Should Cursors Be Protected?
 
-Nếu cursor được đưa qua HTTP, nên dùng định dạng opaque/có xác thực theo security policy, tránh client sửa arbitrary values hoặc làm lộ internal metadata. Cursor có thể gắn tenant/filter/sort hoặc server phải xác minh chúng khi nhận.
+When exposed over HTTP, encode cursors in an opaque or authenticated format per security policy to prevent tampering or leaking internal metadata. Bind tenant/filter/sort context on the server or validate on receipt.
 
-### 23.3. Null và mutable sort keys
+### 23.3. Nulls and Mutable Sort Keys
 
-Ví dụ giả định `createdAt` không null và không thay đổi. Nếu sort field nullable hoặc thay đổi liên tục, predicate keyset và consistency phải được thiết kế thêm.
+This example assumes `createdAt` is non-null and immutable. If sort keys are nullable or frequently updated, keyset predicates and consistency handling need extra care.
 
-### 23.4. Keyset có giải quyết mọi concurrency không?
+### 23.4. Does Keyset Solve All Concurrency Anomalies?
 
-Không. Nếu giá trị sort của record đang xem thay đổi, hoặc authorization filter đổi giữa requests, vẫn có thể có biến động. Keyset chủ yếu tránh chi phí OFFSET sâu và một số trường hợp dịch chuyển trang do inserts trước cursor.
+No. If a viewed record's sort value mutates or authorization visibility changes between requests, shifts can still occur. Keyset primarily avoids deep OFFSET scan costs and head-insertion drift.
 
-### 23.5. Index
+### 23.5. Indexes
 
-Một composite index tương thích filter/sort giúp keyset hiệu quả. Cursor query trên dữ liệu lớn vẫn cần `EXPLAIN` và benchmark.
+A composite index aligned with filters and sort keys makes keyset efficient. Still verify large-dataset cursor queries using `EXPLAIN` and benchmarks.
 
-## 24. Tối ưu chỉ bắt đầu sau khi đo
+## 24. Optimization Starts Only After Measuring
 
-Một query ít SQL không đồng nghĩa nhanh nhất. Cần đo:
+Fewer SQL statements does not automatically mean faster execution. Measure:
 
-| Metric | Giải thích |
+| Metric | Explanation |
 | --- | --- |
-| JDBC SQL executions/request | Phát hiện N+1, extra SQL |
-| Query latency p50/p95/p99 | Trải nghiệm người dùng và tail latency |
-| Rows returned từ DB | Phát hiện JOIN multiplication |
-| Bytes transferred | Payload SQL lớn |
-| Entity load/collection load counts | Hydration ORM không cần thiết |
-| Heap allocation và GC | Tải graph quá lớn |
-| Database CPU/IO/locks | Chi phí bị đẩy xuống DB |
+| JDBC SQL executions/request | Detects N+1 and stray SQL |
+| Query latency p50/p95/p99 | User experience and tail latency |
+| Rows returned from DB | Detects JOIN row multiplication |
+| Bytes transferred | Heavy SQL result payloads |
+| Entity load / collection load counts | Unnecessary ORM hydration |
+| Heap allocation and GC | Oversized graph materialization |
+| Database CPU/IO/locks | Work offloaded onto the DB |
 | Connection acquisition wait | Pool contention |
-| COUNT query duration | Có nên dùng Slice thay Page? |
-| Cache hits/misses | Cold vs warm behavior |
+| COUNT query duration | Signals whether Slice fits better than Page |
+| Cache hits/misses | Cold vs. warm cache behavior |
 
-### 24.1. Baseline minh họa
+### 24.1. Illustrative Baseline
 
-Một hệ thống có thể ghi:
+A system might observe:
 
 ```text
 page size=20
@@ -1665,23 +1665,23 @@ New DTO projection:
   total ~2 queries
 ```
 
-Đây là **mô hình minh họa**, không phải số đo có sẵn. Thực tế phụ thuộc provider, cache, filter và cách framework xử lý COUNT.
+This is an **illustrative model**, not guaranteed metrics. Real counts depend on provider, caches, filters, and how the framework optimizes COUNT.
 
-### 24.2. Đừng chỉ đo global Hibernate Statistics
+### 24.2. Don't Rely Solely on Global Hibernate Statistics
 
-`SessionFactory.getStatistics()` có counters, nhưng chúng thường toàn cục. Trong concurrent test/load, chúng có thể cộng hoạt động của nhiều requests và không ánh xạ chính xác từng request.
+`SessionFactory.getStatistics()` tracks useful counters, yet they are global. Under concurrent requests or parallel tests, counters aggregate across threads rather than isolating a single call.
 
-### 24.3. JDBC prepare count khác execute count
+### 24.3. JDBC Prepare Count Differs from Execute Count
 
-`getPrepareStatementCount()` không phải bằng chứng tuyệt đối về số lần `executeQuery/executeUpdate/executeBatch`, vì statement reuse và batching làm các metrics khác nhau.
+`getPrepareStatementCount()` is not definitive proof of `executeQuery/executeUpdate/executeBatch` calls, because statement reuse and batching cause counts to diverge.
 
-### 24.4. Đo end-to-end
+### 24.4. Measure End-to-End
 
-Nếu chỉ đo `getResultList()` mà quên JSON serialization hoặc mapping LAZY sau query, có thể bỏ sót phần lớn chi phí ở triển khai cũ.
+Measuring only `getResultList()` while ignoring JSON serialization or post-query LAZY mapping misses most of the cost in naive implementations.
 
-## 25. Dùng index phù hợp filter + order
+## 25. Indexing Aligned with Filters and Ordering
 
-Với query:
+For the query:
 
 ```sql
 SELECT ...
@@ -1693,7 +1693,7 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT 20 OFFSET 0;
 ```
 
-Một candidate index PostgreSQL:
+A candidate PostgreSQL index:
 
 ```sql
 CREATE INDEX idx_orders_tenant_status_created_id
@@ -1705,29 +1705,29 @@ ON purchase_orders (
 );
 ```
 
-### 25.1. Đây là candidate, không phải khẳng định tối ưu tuyệt đối
+### 25.1. This Is a Candidate, Not a Universal Guarantee
 
-Index phụ thuộc selectivity, filter combinations, data distribution, DBMS và query plan. Nếu có nhiều queries không filter status, có thể cần chiến lược index khác.
+Index effectiveness depends on selectivity, filter combinations, data skew, DBMS, and planner choices. If many queries omit status, a different index layout may be warranted.
 
-### 25.2. COUNT cũng cần chú ý
+### 25.2. Watch COUNT Cost Too
 
-COUNT theo tenant/status vẫn có thể tốn thời gian trên bảng lớn; index không biến mọi COUNT thành phép toán O(1).
+Counting by tenant/status on huge tables still takes work; an index does not turn every COUNT into O(1).
 
-### 25.3. Composite index và keyset
+### 25.3. Composite Indexes and Keysets
 
-Index theo tenant/status/created_at/id có thể hỗ trợ cả offset nhỏ và keyset theo createdAt/id, nếu optimizer thấy phù hợp.
+An index on `(tenant_id, status, created_at DESC, id DESC)` can serve both shallow offsets and `createdAt/id` keysets when the optimizer deems it selective.
 
-### 25.4. Đánh đổi write overhead
+### 25.4. Write Overhead Trade-Off
 
-Index cần storage và làm INSERT/UPDATE/DELETE tốn thêm công. Đừng tạo nhiều index trùng lặp chỉ để chạy một test nhanh hơn.
+Indexes consume storage and add cost to INSERT/UPDATE/DELETE statements. Avoid creating redundant indexes just to speed up one narrow test.
 
-### 25.5. Dùng plan thật
+### 25.5. Inspect Actual Execution Plans
 
-`EXPLAIN (ANALYZE, BUFFERS)` trên PostgreSQL hoặc công cụ tương ứng của DBMS giúp xác nhận rows scan, index usage, sort và I/O. Dataset test vài chục rows không thể đại diện kết quả production-scale.
+Use `EXPLAIN (ANALYZE, BUFFERS)` in PostgreSQL (or your DBMS equivalent) to inspect scanned rows, index usage, sort nodes, and I/O. Test fixtures with a few dozen rows never reflect production-scale plans.
 
-## 26. Filter động và count consistency
+## 26. Dynamic Filters and Count Consistency
 
-API có thể cần:
+An API may filter by:
 
 ```text
 status
@@ -1738,19 +1738,19 @@ minTotal
 maxTotal
 ```
 
-### 26.1. Không nối raw input vào JPQL
+### 26.1. Never Concatenate Raw Input into JPQL
 
-Sai:
+Wrong:
 
 ```java
 "WHERE o.status = '" + request.status() + "'"
 ```
 
-Đúng: build query structure từ allowlisted fields và bind values bằng `setParameter()`.
+Right: assemble query structure from allowlisted expressions and bind values via `setParameter()`.
 
-### 26.2. Criteria API là lựa chọn chuẩn cho filter động
+### 26.2. Criteria API Is Standard for Dynamic Filtering
 
-`CriteriaBuilder`, `CriteriaQuery` và `Predicate` giúp build conditions programmatically.
+`CriteriaBuilder`, `CriteriaQuery`, and `Predicate` construct dynamic conditions programmatically.
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1793,23 +1793,23 @@ cq.orderBy(
 );
 ```
 
-Đoạn này là fragment, cần tạo `TypedQuery`, thêm pagination và count query riêng. Nó dùng API chuẩn JPA; static metamodel có thể thay string property names để giảm lỗi rename.
+This fragment still needs `TypedQuery`, pagination bounds, and a separate count query. It uses standard JPA APIs; static metamodel attributes can replace string property names to prevent refactoring typos.
 
-### 26.3. Count dùng cùng predicates về mặt logic
+### 26.3. Keep Count Predicates Logically Identical
 
-Có thể dùng cùng filter model để tạo hai Criteria queries, nhưng không nên tái sử dụng các `Predicate`/`Root` objects gắn với một `CriteriaQuery` khác một cách tùy tiện. Xây predicates từ cùng filter specification cho từng query root.
+Share the same filter model to construct both Criteria queries, never reusing `Predicate`/`Root` objects bound to another `CriteriaQuery`. Rebuild predicates per query root from the same filter rules.
 
-### 26.4. COUNT và LEFT JOIN khi filter optional relation
+### 26.4. COUNT and LEFT JOIN on Optional Associations
 
-Nếu content query cho phép Customer null bằng LEFT JOIN nhưng count query dùng INNER JOIN, tổng có thể lệch. Cần rà soát semantics joins.
+If the content query uses LEFT JOIN to retain null Customers while the count query uses INNER JOIN, totals diverge. Audit join semantics carefully.
 
-### 26.5. Filter dữ liệu nhạy cảm
+### 26.5. Apply Sensitivity Scoping Everywhere
 
-Tenant/authorization predicates phải áp cho mọi query, kể cả count, summary aggregation, search và export.
+Tenant and authorization predicates must govern every query: content, counts, line aggregates, searches, and exports.
 
-## 27. DTO projection so với EntityGraph
+## 27. DTO Projections vs. EntityGraph
 
-`EntityGraph` là cơ chế JPA chuẩn để xác định attributes cần nạp ở một entity query.
+`EntityGraph` is the standard JPA mechanism for specifying attributes to fetch on entity queries.
 
 ```java
 EntityGraph<PurchaseOrder> graph =
@@ -1823,32 +1823,32 @@ query.setHint(
 );
 ```
 
-### 27.1. Khi nào EntityGraph hữu ích?
+### 27.1. When Is EntityGraph Helpful?
 
-Khi use case thực sự cần managed `PurchaseOrder` và Customer entity để thực hiện domain operation hoặc return graph trong transaction có kiểm soát.
+When a use case genuinely requires managed `PurchaseOrder` and Customer entities to invoke domain logic or navigate a controlled graph inside a transaction.
 
-### 27.2. Khi nào DTO projection tốt hơn?
+### 27.2. When Is a DTO Projection Better?
 
-Khi endpoint chỉ cần vài scalar columns và không thay đổi entities. Không cần hydrate entire Order + Customer rồi map ngược về DTO.
+When an endpoint only reads scalar columns without mutating entities. Why hydrate entire Order and Customer entities just to copy six fields into a DTO?
 
-### 27.3. EntityGraph không tự làm pagination collection an toàn
+### 27.3. EntityGraph Does Not Make Collection Pagination Safe
 
-Nếu graph chứa `lines` to-many, provider có thể thực hiện collection fetching theo chiến lược gây row multiplication hoặc extra selects. EntityGraph **không phải magic fix** cho mọi pageable query.
+If an entity graph includes to-many `lines`, providers still risk row multiplication or secondary queries. `EntityGraph` is **not a magic fix** for pageable collection queries.
 
-### 27.4. Fetch join và projection giải quyết hai nhu cầu khác nhau
+### 27.4. Fetch Joins and Projections Solve Different Problems
 
-| Nhu cầu | Hướng chính |
+| Need | Preferred Approach |
 | --- | --- |
-| List UI chỉ cần scalar fields | DTO projection |
-| Load Order aggregate để chỉnh sửa | Entity query với fetch plan thích hợp |
-| N+1 to-one nhưng vẫn cần managed entities | `JOIN FETCH` / `EntityGraph` |
-| Page roots và cần aggregate lines | Page IDs + aggregate query |
-| Page roots và cần preview top-K lines | Chuyên biệt per-page child query/native SQL |
-| Scrolling feed | Keyset/cursor + DTO |
+| List UI needing scalar columns | DTO projection |
+| Load Order aggregate for editing | Entity query with scoped fetch plan |
+| To-one N+1 while needing managed entities | `JOIN FETCH` / `EntityGraph` |
+| Paginate roots and aggregate lines | Page IDs + aggregate query |
+| Paginate roots and preview top-K lines | Dedicated per-page child query / native SQL |
+| Infinite scrolling feed | Keyset/cursor + DTO |
 
-## 28. Một endpoint REST hoàn chỉnh theo hướng DTO
+## 28. A Complete DTO-Oriented REST Endpoint
 
-Thiết kế controller đơn giản (Spring MVC):
+Simple Spring MVC controller:
 
 ```java
 @RestController
@@ -1877,37 +1877,37 @@ public class OrderListController {
 }
 ```
 
-`OrderListService` là application service được implement theo chiến lược ở phần trước, resolve trusted actor/tenant và gọi repository.
+`OrderListService` is the application service resolving the trusted actor/tenant and delegating to the repository.
 
-### 28.1. Controller không nhận tenantId trực tiếp
+### 28.1. Controller Does Not Accept `tenantId` Directly
 
-Nếu tenant dựa vào authentication, không để `tenantId` từ query/body thay source tin cậy.
+When tenancy comes from authentication, never let query/body `tenantId` override the trusted context.
 
-### 28.2. Validate request trước DB
+### 28.2. Validate Requests Before Touching the DB
 
-- Page không âm.
-- Size trong khoảng cho phép (ví dụ 1–100).
-- Status thuộc enum được hỗ trợ.
-- Sort/filter là allowlisted.
-- Deep offsets có policy rõ (có thể chuyển keyset).
+- Non-negative page.
+- Bounded page size (e.g., 1–100).
+- Valid enum status.
+- Allowlisted sort and filters.
+- Clear deep-offset policy (or switch to keyset).
 
-### 28.3. Response DTO không chứa lazy proxies
+### 28.3. Response DTOs Hold Zero Lazy Proxies
 
-Vì service trả `OrderPageResponse` từ scalar DTOs, serialization không cần mở persistence context.
+Because the service returns `OrderPageResponse` built from scalar DTOs, serialization requires no open persistence context.
 
-### 28.4. Cần error handling theo API contract
+### 28.4. API-Contract Error Handling
 
-Invalid page/size/sort nên trả 400 hoặc 422 theo API policy; không trả raw persistence exception hoặc SQL stacktrace cho client.
+Invalid page/size/sort should return 400 or 422 per API conventions—never leak raw persistence exceptions or SQL stack traces.
 
-### 28.5. Kiểm soát kích thước JSON
+### 28.5. Control JSON Payload Size
 
-Dù chỉ có scalar fields, page size lớn vẫn tăng response bytes và serializer CPU. Giới hạn size là một phần bảo vệ tài nguyên hệ thống.
+Even with scalar DTOs, massive page sizes inflate payload bytes and serializer CPU. Bounding page size protects system stability.
 
-## 29. Kiểm thử tích hợp: phát hiện N+1 thực sự
+## 29. Integration Testing: Catching Real N+1 Behavior
 
-Một test đơn giản chỉ tạo 2 Orders có thể không phát hiện vấn đề. Dataset nên đủ nhiều và cố tình có **nhiều Customers khác nhau**.
+A tiny test seeding 2 Orders may mask N+1 completely. Seed enough records with **many distinct Customers**.
 
-### 29.1. Fixture đại diện
+### 29.1. Representative Fixture
 
 ```text
 Tenant A:
@@ -1922,11 +1922,11 @@ Tenant B:
   Orders with overlapping order numbers
 ```
 
-Số fixtures là minh họa; điều quan trọng là có đủ distinct associations để lộ SQL pattern.
+These counts are illustrative; the essential factor is sufficient distinct associations to expose SQL scaling patterns.
 
-### 29.2. Test query result
+### 29.2. Verifying Query Results
 
-Ví dụ với JUnit và transactional `EntityManager`:
+Example with JUnit and a transactional `EntityManager`:
 
 ```java
 @Test
@@ -1959,11 +1959,11 @@ void returnsDtoWithoutEntityGraph() {
 }
 ```
 
-Test còn cần import và bootstrap fixtures phù hợp. Nếu test dùng L2 cache, làm rõ cache state; `clear` chỉ xóa L1.
+Add appropriate imports and fixture setup. If L2 cache is enabled, account for cache state; `clear()` resets only L1.
 
-### 29.3. SQL budget test
+### 29.3. SQL Budget Tests
 
-Dùng JDBC/DataSource proxy hoặc tracing per-test để đo executions ở phạm vi service call:
+Use a JDBC/DataSource proxy or per-test tracing to count executions across a service invocation:
 
 ```text
 start SQL counter
@@ -1976,21 +1976,21 @@ call listOrders(size=50)
 record SQL executions
 ```
 
-**Mục tiêu:** số SQL không tăng tuyến tính theo số Orders chỉ vì mapper truy cập Customer hoặc Lines.
+**Target:** SQL execution count does not scale linearly with Order count due to lazy Customer or Line loading.
 
-### 29.4. Không hard-code số statement khi framework tối ưu count
+### 29.4. Avoid Brittle Exact-Statement-Count Assertions When Frameworks Optimize Counts
 
-Với Spring Data Page, count query có thể được bỏ qua trong trường hợp suy được total từ content. Một test quá cứng nhắc “phải chính xác 2 SQL” dễ vỡ khi framework thay đổi dù code vẫn đúng.
+With Spring Data `Page`, the count query may be skipped when total elements can be inferred from content. Hard-coding "must execute exactly 2 SQLs" creates brittle tests across valid framework optimizations.
 
-### 29.5. Dùng công cụ đúng để đếm
+### 29.5. Use the Right Measurement Tool
 
-Hibernate Statistics có counters về prepared statements/entity loads, nhưng để đo chính xác JDBC execute count, công cụ JDBC instrumentation thường phù hợp hơn. Global statistics có thể bị nhiễu nếu chạy test song song.
+Hibernate Statistics tracks prepared statements and entity loads, but for exact JDBC execute counts, JDBC DataSource instrumentation is more accurate. Global statistics suffer cross-talk under parallel test execution.
 
-## 30. Kiểm thử phân trang đúng root rows
+## 30. Testing True Root-Row Pagination
 
-### 30.1. Không trùng IDs giữa trang ổn định
+### 30.1. Non-Overlapping IDs Across Stable Pages
 
-Với fixtures không thay đổi trong lúc test:
+On an unmodified fixture:
 
 ```java
 OrderPageResponse page0 =
@@ -2012,33 +2012,33 @@ assertTrue(
 );
 ```
 
-Khi dữ liệu có concurrent inserts, offset paging có thể làm lặp; fixture test này phải **ổn định** để kiểm tra sort/pagination logic.
+Concurrent inserts can shift offset pages in real workloads; keep this fixture **static** to verify sort and pagination correctness.
 
-### 30.2. Tie-breaker test
+### 30.2. Tie-Breaker Tests
 
-Tạo nhiều Orders cùng createdAt nhưng ID khác nhau. Kỳ vọng mỗi page có thứ tự `id DESC` trong nhóm timestamp bằng nhau.
+Seed multiple Orders with identical `createdAt` and distinct IDs. Verify pages sort ties consistently by `id DESC`.
 
-### 30.3. TotalElements test
+### 30.3. TotalElements Verification
 
-Xác nhận:
+Verify:
 
-- `totalElements` phản ánh toàn bộ rows phù hợp tenant/status.
+- `totalElements` reflects all records matching tenant/status.
 - `items.size() <= size`.
-- `totalPages` được tính đúng.
-- Trang cuối có `hasNext=false`.
-- Trang vượt cuối trả empty content.
+- `totalPages` is computed accurately.
+- Final page sets `hasNext=false`.
+- Pages past the end return empty content.
 
-### 30.4. Tenant isolation test
+### 30.4. Tenant Isolation Tests
 
-Actor tenant-A không được thấy Orders tenant-B, kể cả chúng có cùng status/orderNumber. Count cũng không được tính tenant-B.
+A tenant-A actor must never see tenant-B Orders even with matching status or order numbers. Counts must exclude tenant-B as well.
 
-### 30.5. Optional filter test
+### 30.5. Optional Filter Tests
 
-Test `status=null` trả nhiều statuses nhưng vẫn giới hạn tenant và sort đúng.
+Verify `status=null` returns multiple statuses while keeping tenant isolation and sorting intact.
 
-## 31. Kiểm thử kỹ thuật để chứng minh không hydrate thừa
+## 31. Technical Checks Proving No Unnecessary Entity Hydration
 
-Ngoài SQL count, có thể xem entity/collection load counters nếu dùng Hibernate:
+Beyond SQL counts, inspect Hibernate's entity/collection load counters if using Hibernate:
 
 ```java
 SessionFactory sessionFactory =
@@ -2048,29 +2048,29 @@ Statistics statistics =
     sessionFactory.getStatistics();
 ```
 
-Đây là Hibernate API, không phải JPA standard.
+This is Hibernate API, not standard JPA.
 
-### 31.1. Điều gì cần quan sát?
+### 31.1. What to Watch For?
 
-Với scalar constructor projection, ta không muốn số `PurchaseOrder`/`OrderLine` managed entity loads tăng chỉ vì build list DTO.
+With scalar constructor projections, `PurchaseOrder` and `OrderLine` managed entity load counts must not climb merely from building the list DTOs.
 
-Nhưng counters có phạm vi toàn cục; phải cô lập test và xem version/provider behavior.
+Remember counters are global; isolate tests and check provider version behavior.
 
-### 31.2. Query trả DTO không bảo đảm zero DB work
+### 31.2. Returning DTOs Does Not Guarantee Zero DB Overhead
 
-DTO projection giảm hydration, không xóa chi phí JOIN, sorting, COUNT hoặc disk I/O. Một query vẫn có thể chậm nếu thiếu index hoặc filter kém.
+DTO projections eliminate ORM hydration, not JOIN, sort, COUNT, or disk I/O costs. Queries can still run slowly without proper indexes or selective filters.
 
-### 31.3. Memory measurements
+### 31.3. Memory Measurements
 
-Nếu endpoint cũ hydrate 20 Orders × 500 Lines, application có thể tạo hàng nghìn entity/collection objects. Projection trả vài chục scalar DTOs thường giảm allocation đáng kể; đo heap/GC để xác nhận.
+Hydrating 20 Orders × 500 Lines allocates thousands of entities and collections. Projecting 20 scalar DTOs cuts allocation sharply; verify via heap/GC profiling.
 
-### 31.4. Serialization test
+### 31.4. Post-Transaction Serialization Test
 
-Sau khi service trả DTO, đóng transaction/context rồi serialize response. Không được có lazy loading SQL ngoài service, và JSON phải khớp API contract.
+Return DTOs from the service, close the transaction and persistence context, then serialize to JSON. Zero extra lazy SQL may run outside the service, and JSON must satisfy the API contract.
 
-## 32. Test với PostgreSQL container và migrations thật
+## 32. Testing Against Real PostgreSQL Containers and Migrations
 
-Khi production dùng PostgreSQL, JPA integration tests nên kiểm chứng trên PostgreSQL thật nếu query phụ thuộc SQL dialect, indexes, data types hoặc transaction semantics.
+When production runs PostgreSQL, run JPA integration tests on real PostgreSQL whenever queries depend on dialect behavior, indexes, column types, or transaction semantics.
 
 ```text
 JUnit 5 / Spring @DataJpaTest
@@ -2091,29 +2091,29 @@ DTO pagination queries
 SQL count + correctness assertions
 ```
 
-### 32.1. Tránh H2 che khác biệt
+### 32.1. Avoid Masking Differences with H2
 
-H2 compatibility mode không đảm bảo hành vi pagination, sort/collation, index plan và locking giống PostgreSQL.
+H2 compatibility mode does not faithfully reproduce PostgreSQL pagination plans, collation sorting, index behavior, or locking.
 
-### 32.2. Migrations là schema owner
+### 32.2. Let Migrations Own the Schema
 
-Nếu production dùng Flyway, test nên chạy migrations thật và không để Hibernate tự `drop-and-create` tables trước test.
+When production uses Flyway, run real migrations in tests rather than letting Hibernate auto-run `drop-and-create`.
 
-### 32.3. Dữ liệu số và ngày giờ
+### 32.3. Numeric Precision and Timestamps
 
-Test `BigDecimal` precision/scale, `Instant` timestamps và order sorting với giá trị biên. Đừng chỉ dùng vài bản ghi có timestamps cách xa nhau.
+Test `BigDecimal` precision/scale, `Instant` timestamps, and boundary ties rather than seeding only records spaced far apart.
 
-### 32.4. Tách correctness và performance
+### 32.4. Separate Correctness from Scale Benchmarks
 
-Một PostgreSQL container với vài chục Orders xác nhận query hoạt động đúng; nó không chứng minh p95 production với hàng triệu rows.
+A PostgreSQL container with dozens of Orders verifies functional correctness, not production p95 latency across millions of rows.
 
-## 33. Query COUNT và nội dung trong transaction thực
+## 33. COUNT and Content Queries in Real Transactions
 
-Một `Page` gồm content query và count query.
+A `Page` executes both a content query and a count query.
 
-### 33.1. Khả năng inconsistent metadata
+### 33.1. Potential Metadata Skew
 
-Giả sử:
+Consider:
 
 ```text
 T1: SELECT content -> 20 rows
@@ -2121,150 +2121,150 @@ T2: INSERT Order and COMMIT
 T1: SELECT COUNT -> total increased
 ```
 
-Ở một số isolation levels, content và count có thể phản ánh hai committed states khác nhau.
+Under standard isolation levels, content and count can observe two slightly different committed states.
 
-### 33.2. Khi nào chấp nhận?
+### 33.2. When Is That Acceptable?
 
-Danh sách backoffice thông thường có thể chấp nhận metadata hơi thay đổi trong khi có writes, miễn API không hứa snapshot mạnh.
+Ordinary backoffice lists typically tolerate mild metadata drift during concurrent writes unless the API promises strict snapshots.
 
-### 33.3. Khi nào cần chính sách mạnh hơn?
+### 33.3. When Are Stronger Guarantees Required?
 
-- Báo cáo tài chính đối chiếu.
-- Xuất dữ liệu cần snapshot nhất quán.
-- Workflow phê duyệt dựa số lượng/tổng tuyệt đối.
-- API cursor cần duy trì view nhất quán trong một đợt xử lý.
+- Financial reconciliation reports.
+- Exports requiring consistent point-in-time snapshots.
+- Approval workflows tied to exact totals/counts.
+- Batch cursor feeds requiring a stable view.
 
-Khi đó có thể cần snapshot isolation, transaction design, query aggregates atomically hoặc materialized snapshot.
+Use snapshot isolation, specialized transaction design, atomic aggregates, or materialized snapshots in those cases.
 
-### 33.4. Read-only transaction không tự sửa mọi consistency issue
+### 33.4. Read-Only Transactions Do Not Fix Every Consistency Anomaly
 
-`@Transactional(readOnly=true)` không đồng nghĩa Serializable isolation. Phải định nghĩa requirement và test trên DBMS cụ thể.
+`@Transactional(readOnly=true)` does not equal Serializable isolation. Specify requirements explicitly and verify on the target DBMS.
 
-## 34. Những lỗi phổ biến nhất
+## 34. Top 30 Common Mistakes
 
-### Lỗi 1 — Trả Page<PurchaseOrder> rồi serialize
+### Mistake 1 — Returning and Serializing `Page<PurchaseOrder>`
 
-Có thể lộ fields không mong muốn, lazy proxies và N+1.
+Exposes unintended fields, triggers lazy proxies, and invites N+1 queries.
 
-### Lỗi 2 — Chỉ thêm @JsonIgnore cho lines
+### Mistake 2 — Adding Only `@JsonIgnore` on `lines`
 
-Có thể giảm JSON field nhưng không bảo đảm provider không eager-fetch hoặc mapper không truy cập association ở nơi khác.
+Hides the JSON property without preventing eager fetches or other mappers from traversing associations.
 
-### Lỗi 3 — Dùng EAGER để tránh LazyInitializationException
+### Mistake 3 — Switching Associations to EAGER to Fix `LazyInitializationException`
 
-Có thể làm nặng mọi use case và không đảm bảo tránh secondary selects.
+Bloats unrelated use cases and still may trigger secondary selects.
 
-### Lỗi 4 — `JOIN FETCH o.lines` kết hợp `Pageable`
+### Mistake 4 — Pairing `JOIN FETCH o.lines` with `Pageable`
 
-Có nguy cơ pagination trong memory hoặc root-row limit sai.
+Risks in-memory pagination or distorted root-row limits.
 
-### Lỗi 5 — Tin rằng DISTINCT luôn sửa pagination collection
+### Mistake 5 — Assuming `DISTINCT` Fixes Collection Pagination
 
-Không loại chi phí SQL row multiplication hoặc behavior provider-specific.
+Does not eliminate SQL row multiplication or provider-specific quirks.
 
-### Lỗi 6 — Dùng `findAll()` rồi `subList()`
+### Mistake 6 — Calling `findAll()` Followed by `subList()`
 
-Đã tải mọi root rows vào JVM.
+Pulls every root row into JVM memory.
 
-### Lỗi 7 — Map Customer.name qua LAZY getter trong vòng lặp
+### Mistake 7 — Calling Lazy `getCustomer().getName()` in a Loop
 
-Có thể tạo N+1 queries.
+Generates N+1 queries.
 
-### Lỗi 8 — Dùng DTO nhưng field DTO chứa entity
+### Mistake 8 — Putting Entities Inside DTO Fields
 
-Vẫn có thể tải đồ thị object lớn.
+Still materializes full entity graphs and lazy proxies.
 
-### Lỗi 9 — Query constructor expression chọn `o` entity
+### Mistake 9 — Selecting Entity `o` Inside a Projection
 
-Chưa tránh entity hydration.
+Fails to eliminate entity hydration.
 
-### Lỗi 10 — Không ORDER BY khi phân trang
+### Mistake 10 — Paginating Without `ORDER BY`
 
-Page boundaries không xác định.
+Leaves page boundaries nondeterministic.
 
-### Lỗi 11 — ORDER BY một cột không duy nhất
+### Mistake 11 — Ordering by a Non-Unique Column Alone
 
-Có thể lặp/bỏ row giữa pages ngay cả khi dataset không thay đổi, do ties.
+Can skip or duplicate tied rows across pages even on static data.
 
-### Lỗi 12 — Query COUNT quên tenant predicate
+### Mistake 12 — Omitting Tenant Predicates from the COUNT Query
 
-Sai metadata và có thể lộ thông tin tenant khác.
+Corrupts counts and leaks cross-tenant totals.
 
-### Lỗi 13 — Count trên to-many JOIN không DISTINCT
+### Mistake 13 — Counting Over a To-Many JOIN Without `DISTINCT`
 
-Một Order có thể bị đếm nhiều lần.
+Counts a single Order multiple times.
 
-### Lỗi 14 — Thực thi `IN :ids` với list rỗng
+### Mistake 14 — Executing `IN :ids` with an Empty List
 
-Có thể sinh SQL không hợp lệ hoặc behavior provider-specific.
+Can emit invalid SQL or trigger provider-specific failures.
 
-### Lỗi 15 — Giả định thứ tự `WHERE id IN :ids` theo thứ tự ids
+### Mistake 15 — Assuming `WHERE id IN :ids` Preserves Input List Order
 
-Không được bảo đảm; phải reorder kết quả.
+Unordered by SQL; must reorder explicitly.
 
-### Lỗi 16 — Tải toàn bộ OrderLines chỉ để tính COUNT/SUM
+### Mistake 16 — Loading All OrderLines Only to Compute COUNT/SUM
 
-Có thể dùng database aggregate query.
+Should run an aggregate query in the database.
 
-### Lỗi 17 — Tính `getLines().size()` trước khi page root IDs
+### Mistake 17 — Calling `getLines().size()` Before Paging Root IDs
 
-Dễ gây collection load cho rất nhiều Orders.
+Triggers massive collection loading across many Orders.
 
-### Lỗi 18 — Dùng COUNT khi UI chỉ cần hasNext
+### Mistake 18 — Running COUNT When the UI Only Needs `hasNext`
 
-Thêm query tốn kém không cần thiết; cân nhắc Slice.
+Wastes an expensive query; consider `Slice`.
 
-### Lỗi 19 — Trang sâu bằng OFFSET mà không đo
+### Mistake 19 — Deep OFFSET Paging Without Profiling
 
-DB có thể quét lượng lớn rows; cân nhắc keyset.
+Forces the DB to scan and discard huge row ranges; evaluate keyset.
 
-### Lỗi 20 — Cursor chỉ chứa createdAt mà không có ID tie-breaker
+### Mistake 20 — Cursors Carrying `createdAt` Without an ID Tie-Breaker
 
-Có thể bỏ qua Orders có cùng timestamp.
+Skips rows sharing equal timestamps.
 
-### Lỗi 21 — Cho client gửi raw ORDER BY expression
+### Mistake 21 — Splicing Raw Client `ORDER BY` Strings
 
-Injection và query behavior ngoài kiểm soát.
+Opens injection risks and unpredictable queries.
 
-### Lỗi 22 — Không giới hạn page size
+### Mistake 22 — Uncapped Page Size
 
-Client có thể yêu cầu hàng trăm nghìn DTOs và làm quá tải DB/API.
+Allows clients to request hundreds of thousands of DTOs and overwhelm DB/API.
 
-### Lỗi 23 — Chỉ đo SQL count
+### Mistake 23 — Measuring Only SQL Statement Count
 
-Một query JOIN lớn có thể đắt hơn vài queries nhỏ.
+One bloated JOIN query can perform worse than a few targeted queries.
 
-### Lỗi 24 — Đếm `getPrepareStatementCount()` là exact JDBC executions
+### Mistake 24 — Treating `getPrepareStatementCount()` as Exact JDBC Executions
 
-Prepared statements và execute calls khác nhau.
+Prepared counts and actual executions diverge under reuse and batching.
 
-### Lỗi 25 — Query result đúng trên dataset quá nhỏ
+### Mistake 25 — Testing Only on Tiny Datasets
 
-N+1 có thể chưa lộ vì mọi orders dùng chung một Customer hoặc cache đã ấm.
+Masks N+1 when all test orders share one customer or stay warm in L1 cache.
 
-### Lỗi 26 — Chỉ test trang đầu
+### Mistake 26 — Testing Only Page 0
 
-Không thấy duplicate/order drift, trang cuối hoặc empty page.
+Misses duplicate drift, final-page math, and empty pages.
 
-### Lỗi 27 — Coi @Transactional(readOnly=true) là tối ưu projection
+### Mistake 27 — Assuming `@Transactional(readOnly=true)` Creates Projections
 
-Read-only không tự chọn ít cột hơn.
+Read-only hints never restrict selected columns.
 
-### Lỗi 28 — Coi EntityGraph là cơ chế pagination to-many tự an toàn
+### Mistake 28 — Assuming EntityGraph Makes To-Many Pagination Safe
 
-Không có cam kết đó.
+No such guarantee exists.
 
-### Lỗi 29 — Tự tính `page * size` bằng int không kiểm tra
+### Mistake 29 — Computing `page * size` in Unchecked `int` Arithmetic
 
-Có thể overflow thành offset âm/sai.
+Can overflow into negative or wrong offsets.
 
-### Lỗi 30 — Trả PageImpl trực tiếp rồi coi JSON contract bất biến
+### Mistake 30 — Exposing Spring Data `PageImpl` Directly as a Fixed JSON Contract
 
-Serialization shape có thể chịu ảnh hưởng Spring Data version/config.
+JSON shape can shift across Spring Data versions and configuration.
 
-## 35. Thực hành theo từng bước
+## 35. Step-by-Step Practice Guide
 
-### Bước 1 — Đặt hợp đồng response
+### Step 1 — Define the Response Contract
 
 ```text
 GET /api/orders
@@ -2281,55 +2281,55 @@ Response:
   page, size, totalElements, totalPages, hasNext
 ```
 
-Không cho response chứa JPA entities.
+Ensure zero JPA entities appear in the response.
 
-### Bước 2 — Tạo entity mapping tối thiểu
+### Step 2 — Minimal Entity Mapping
 
-- `@ManyToOne(fetch=LAZY)` đến Customer.
-- `@OneToMany(fetch=LAZY)` đến OrderLine.
-- Không thêm EAGER chỉ để phục vụ list.
-- Giữ `totalAmount` theo domain consistency policy.
+- `@ManyToOne(fetch=LAZY)` to Customer.
+- `@OneToMany(fetch=LAZY)` to OrderLine.
+- Never add EAGER solely for the listing view.
+- Maintain `totalAmount` per domain consistency rules.
 
-### Bước 3 — Viết JPQL constructor query
+### Step 3 — Write the JPQL Constructor Query
 
-Chọn đúng sáu fields cần cho `OrderListItem`, JOIN Customer để lấy tên.
+Select only the six fields needed for `OrderListItem`, joining Customer for its name.
 
-### Bước 4 — Viết count query riêng
+### Step 4 — Write a Dedicated Count Query
 
-Dùng cùng tenant/status filters và không có collection fetch join.
+Share identical tenant/status predicates and omit collection fetch joins.
 
-### Bước 5 — Giới hạn size và offset
+### Step 5 — Bound Size and Offset
 
-Giới hạn page size, tính offset không overflow và luôn ORDER BY tie-breaker.
+Cap page size, compute offset overflow-safely, and sort with a unique tie-breaker.
 
-### Bước 6 — Tạo fixtures đặc biệt
+### Step 6 — Seed Edge-Case Fixtures
 
-- 100 Customers distinct.
+- 100 distinct Customers.
 - 200 Orders.
-- Nhiều Orders cùng timestamp.
-- Một số Orders không có lines.
-- Một số Orders có hàng trăm lines.
-- Tenant B có Orders khác.
+- Multiple Orders sharing identical timestamps.
+- Some Orders with zero lines.
+- Some Orders with hundreds of lines.
+- Separate Orders in Tenant B.
 
-### Bước 7 — Kiểm thử correctness
+### Step 7 — Verify Functional Correctness
 
-Assert DTO fields, order, page metadata, last page, empty page, tenant isolation.
+Assert DTO values, ordering, page metadata, final page, empty page, and tenant isolation.
 
-### Bước 8 — Kiểm thử N+1
+### Step 8 — Test Against N+1 Scaling
 
-Đo SQL executions khi page size từ 1 lên 50. SQL count không được tăng tuyến tính vì Customer/Line loading.
+Measure SQL executions as page size scales from 1 to 50. SQL counts must remain flat rather than growing linearly with Customers or Lines.
 
-### Bước 9 — Bổ sung nhu cầu tổng hợp
+### Step 9 — Add Line Aggregates Safely
 
-Nếu UI muốn line count/subtotal, thêm page-ID + aggregate query; không thay bằng `JOIN FETCH` collection + pageable.
+If UI requires line counts or subtotals, add page-ID paging followed by a grouped aggregate query—never switch to collection `JOIN FETCH` with `Pageable`.
 
-### Bước 10 — Đo và xem DB plan
+### Step 10 — Measure Latency and Inspect Execution Plans
 
-Ghi p95, COUNT duration, rows returned, entity loads và EXPLAIN theo dataset representative.
+Record p95 latency, COUNT duration, rows returned, entity load counts, and EXPLAIN output on representative datasets.
 
-## 36. Bài tập thực hành
+## 36. Practice Exercises
 
-### Bài 1 — Nhận diện N+1
+### Exercise 1 — Spot the N+1
 
 ```java
 orders.stream()
@@ -2337,19 +2337,19 @@ orders.stream()
     .toList();
 ```
 
-**Câu hỏi:** Nếu Customer là LAZY và có 50 distinct Customers?
+**Question:** What happens if Customer is LAZY across 50 distinct Customers?
 
-**Đáp án:** Có nguy cơ 1 query Orders + khoảng 50 secondary Customer selects khi cache lạnh. Dùng projection `JOIN o.customer c` lấy `c.name`.
+**Answer:** Likely 1 Orders query plus ~50 secondary Customer selects on cold caches. Use a constructor projection with `JOIN o.customer c` selecting `c.name`.
 
-### Bài 2 — DTO có entity ẩn
+### Exercise 2 — Hidden Entity Inside DTO
 
 ```java
 record OrderDto(Long id, Customer customer) {}
 ```
 
-**Đáp án:** Chưa loại entity graph. Trả `customerName`/`customerId` scalars hoặc nested DTO không chứa JPA entity.
+**Answer:** Still couples to the entity graph. Return scalar `customerName`/`customerId` or a non-entity nested DTO.
 
-### Bài 3 — JOIN FETCH lines
+### Exercise 3 — JOIN FETCH Lines
 
 ```jpql
 SELECT DISTINCT o
@@ -2357,257 +2357,257 @@ FROM PurchaseOrder o
 LEFT JOIN FETCH o.lines
 ```
 
-kèm `setMaxResults(20)`.
+with `setMaxResults(20)`.
 
-**Đáp án:** Không đảm bảo portable database-level paging cho 20 distinct roots; cần page IDs trước hoặc thiết kế projection/aggregate.
+**Answer:** Lacks portable DB-level paging for 20 distinct roots; page IDs first or switch to projection/aggregate queries.
 
-### Bài 4 — COUNT khác filter
+### Exercise 4 — Mismatched COUNT Filters
 
-Content lọc `tenant=A AND status=SUBMITTED` nhưng count chỉ `status=SUBMITTED`.
+Content filters `tenant=A AND status=SUBMITTED` while count filters only `status=SUBMITTED`.
 
-**Đáp án:** Count sai và có thể lộ dữ liệu. Dùng cùng predicates.
+**Answer:** Corrupts totals and leaks cross-tenant counts. Share predicates.
 
-### Bài 5 — Trang trống
+### Exercise 5 — Empty Page
 
-`pageIds=[]` rồi chạy query `WHERE id IN :pageIds`.
+`pageIds=[]` followed by `WHERE id IN :pageIds`.
 
-**Đáp án:** Return sớm theo contract; đừng phụ thuộc behavior của empty IN list.
+**Answer:** Short-circuit early per contract; never rely on empty IN-list behavior.
 
-### Bài 6 — Reorder
+### Exercise 6 — Reordering Results
 
-Query ID page trả `[9,7,4]`, query details trả `[4,9,7]`.
+ID page query returns `[9,7,4]`, detail query returns `[4,9,7]`.
 
-**Đáp án:** Build map by ID và duyệt page IDs để giữ thứ tự ban đầu.
+**Answer:** Index details into a Map by ID and iterate over `pageIds` to restore original order.
 
-### Bài 7 — COUNT lines
+### Exercise 7 — Counting Lines Instead of Orders
 
-Order A có 4 lines, Order B có 2 lines. Query COUNT(o) với JOIN lines trả 6.
+Order A has 4 lines, Order B has 2 lines. `COUNT(o)` over `JOIN lines` returns 6.
 
-**Đáp án:** Đang đếm join rows; cần count distinct roots/EXISTS hoặc thay query shape.
+**Answer:** Counts joined rows; use distinct root counting, `EXISTS`, or restructure the query.
 
-### Bài 8 — Sum không có lines
+### Exercise 8 — Aggregating Zero-Line Orders
 
-Aggregate query không trả record cho Order C có 0 lines.
+Aggregate query omits Order C because it has 0 lines.
 
-**Đáp án:** Dùng default count 0/subtotal 0 khi không có aggregate group.
+**Answer:** Default missing map entries to count 0 / subtotal 0 during DTO assembly.
 
-### Bài 9 — Sort tie
+### Exercise 9 — Sort Ties
 
-Hai Orders cùng createdAt; query chỉ sort createdAt.
+Two Orders share `createdAt`; query sorts only by `createdAt`.
 
-**Đáp án:** Thêm unique tie-breaker `id`.
+**Answer:** Append a unique tie-breaker `id`.
 
-### Bài 10 — Deep page
+### Exercise 10 — Deep Pages
 
-`page=100000`, `size=50` trên bảng rất lớn.
+`page=100000`, `size=50` on a huge table.
 
-**Đáp án:** OFFSET có thể chậm. Đo và cân nhắc keyset pagination.
+**Answer:** OFFSET degrades. Benchmark and evaluate keyset pagination.
 
-### Bài 11 — Cursor không đầy đủ
+### Exercise 11 — Incomplete Cursor
 
-Cursor chỉ lưu timestamp, các records khác cùng timestamp bị bỏ.
+Cursor stores only timestamp; other records sharing the same timestamp get skipped.
 
-**Đáp án:** Dùng composite cursor (createdAt, id) theo sort.
+**Answer:** Use a composite cursor `(createdAt, id)` aligned with the sort order.
 
-### Bài 12 — Count quá tốn
+### Exercise 12 — Expensive Count
 
-UI chỉ có “Xem thêm”, không hiển thị tổng pages.
+UI displays only "Load more" without total page numbers.
 
-**Đáp án:** Dùng size+1/Slice; bỏ count query nếu API contract cho phép.
+**Answer:** Use `size + 1` / `Slice`; drop the count query if allowed by the API contract.
 
-### Bài 13 — Client sort SQL
+### Exercise 13 — Client Sort SQL
 
 `sort=createdAt DESC; DROP TABLE ...`.
 
-**Đáp án:** Không nối raw string vào JPQL/SQL; allowlist property/direction.
+**Answer:** Never concatenate raw strings into JPQL/SQL; allowlist properties and directions.
 
-### Bài 14 — Tenant từ request
+### Exercise 14 — Tenant from Request
 
-Client gửi `tenantId=B` trong query param nhưng đang đăng nhập ở A.
+Client passes `tenantId=B` in query parameters while authenticated under A.
 
-**Đáp án:** Không dùng làm trusted tenant scope; xác định từ authenticated principal/membership.
+**Answer:** Never trust client tenant params; derive scope strictly from authenticated principal/membership.
 
-### Bài 15 — Read-only transaction
+### Exercise 15 — Read-Only Transaction
 
-Service dùng `@Transactional(readOnly=true)` nhưng trả `List<PurchaseOrder>`.
+Service uses `@Transactional(readOnly=true)` yet returns `List<PurchaseOrder>`.
 
-**Đáp án:** Vẫn trả managed entities; read-only không tự trở thành DTO projection.
+**Answer:** Still returns managed entities; read-only does not convert queries into DTO projections.
 
-### Bài 16 — L2 cache
+### Exercise 16 — L2 Cache Interference
 
-Test SQL count tăng bất thường giữa hai lần chạy có cache khác nhau.
+SQL counts vary wildly between two runs with differing cache warmth.
 
-**Đáp án:** Cần kiểm soát cold/warm cache và đo executions đúng scope.
+**Answer:** Isolate cold vs. warm cache states and scope execution counters carefully.
 
-### Bài 17 — Trang cuối
+### Exercise 17 — Final Page Math
 
 Total=41, size=20.
 
-**Đáp án:** Có 3 pages; page 2 chứa 1 row và `hasNext=false`.
+**Answer:** 3 pages; page 2 has 1 row and `hasNext=false`.
 
-### Bài 18 — Offset overflow
+### Exercise 18 — Offset Overflow
 
-`page` và `size` đều lớn; `page * size` trong int thành số âm.
+Large `page` and `size` cause `page * size` in `int` to wrap negative.
 
-**Đáp án:** Tính bằng long, validate range rồi mới cast.
+**Answer:** Compute in `long`, validate bounds, then cast.
 
-### Bài 19 — Row count vs SQL count
+### Exercise 19 — Row Count vs. SQL Count
 
-Một query trả 50.000 join rows để dựng 20 Orders; query khác dùng 3 SQL trả 1.000 rows.
+One query returns 50,000 joined rows for 20 Orders; an alternative runs 3 SQLs returning 1,000 rows total.
 
-**Đáp án:** Nhiều SQL hơn có thể nhanh hơn và tốn ít RAM; đo rows, bytes, latency, DB work.
+**Answer:** Multiple targeted SQLs can beat one bloated join in speed and RAM; measure rows, bytes, latency, and DB load.
 
-### Bài 20 — Kiểm thử production-like
+### Exercise 20 — Production-Like Testing
 
-Test H2 pass nhưng PostgreSQL có khác biệt ORDER BY/collation.
+Tests pass on H2 while PostgreSQL behaves differently on ORDER BY/collation.
 
-**Đáp án:** Chạy integration test trên DBMS đích, migrations thật và dataset đủ đại diện.
+**Answer:** Run integration tests on the target DBMS with real migrations and representative datasets.
 
-## 37. Câu hỏi tự kiểm tra
+## 37. Self-Check Questions
 
-**1. DTO projection là gì?**
+**1. What is a DTO projection?**
 
-Query trực tiếp chọn expressions cần thiết để tạo DTO, thay vì nạp managed entities rồi map.
+A query selecting only the expressions needed to instantiate a DTO directly, avoiding loading and mapping managed entities.
 
-**2. JPQL hỗ trợ constructor projection không?**
+**2. Does JPQL support constructor projections?**
 
-Có, qua `SELECT NEW fully.qualified.Dto(...)`.
+Yes, via `SELECT NEW fully.qualified.Dto(...)`.
 
-**3. DTO từ constructor projection có được JPA dirty-check như entity không?**
+**3. Are DTOs from constructor projections dirty-checked by JPA like entities?**
 
-Không như managed entity.
+No, not like managed entities.
 
-**4. Vì sao có thể xuất hiện N+1 khi map `getCustomer().getName()`?**
+**4. Why can mapping `getCustomer().getName()` cause N+1 queries?**
 
-Vì association LAZY chưa load có thể phát một secondary query cho từng Customer chưa có trong cache/context.
+Because accessing an uninitialized LAZY association can fire a secondary SELECT for each Customer not already cached in the context.
 
-**5. Khi list chỉ cần Customer.name, dùng JOIN hay JOIN FETCH?**
+**5. When a list only needs `Customer.name`, use JOIN or JOIN FETCH?**
 
-JOIN chọn scalar `c.name` trong DTO là hướng phù hợp; không cần fetch toàn Customer entity.
+Use JOIN to project scalar `c.name` into the DTO; there is no need to fetch the full Customer entity.
 
-**6. @ManyToOne mặc định có thể EAGER không?**
+**6. Can `@ManyToOne` default to EAGER?**
 
-Có; khai báo fetch plan rõ theo use case để tránh vô tình over-fetch.
+Yes; declare fetch plans explicitly per association and use case to prevent accidental over-fetching.
 
-**7. Vì sao không trả entity trực tiếp từ REST?**
+**7. Why shouldn't REST endpoints return entities directly?**
 
-Có thể lộ fields, lazy proxy/N+1, vòng quan hệ và phụ thuộc serialization vào persistence context.
+Risks exposing internal fields, triggering lazy proxies/N+1, circular serialization graphs, and coupling JSON rendering to an open persistence context.
 
-**8. setFirstResult và setMaxResults thuộc API nào?**
+**8. Which API defines `setFirstResult` and `setMaxResults`?**
 
-Jakarta Persistence/JPA query API chuẩn.
+Standard Jakarta Persistence / JPA Query API.
 
-**9. ORDER BY có cần thiết với pagination không?**
+**9. Is `ORDER BY` required for pagination?**
 
-Có, nếu muốn thứ tự deterministic.
+Yes, whenever deterministic page boundaries are required.
 
-**10. Vì sao thêm id làm tie-breaker?**
+**10. Why add `id` as a tie-breaker?**
 
-Vì createdAt/totalAmount có thể trùng giữa nhiều records.
+Because columns like `createdAt` or `totalAmount` can have duplicate values across records.
 
-**11. Page khác Slice thế nào?**
+**11. How does `Page` differ from `Slice`?**
 
-Page có metadata tổng; Slice chỉ cần biết có trang tiếp theo.
+`Page` carries total count metadata; `Slice` reports only whether another page follows.
 
-**12. COUNT query có thể được bỏ qua khi nào?**
+**12. When can the COUNT query be omitted?**
 
-Khi UI/API không cần total và có thể dùng size+1/Slice; hoặc framework tối ưu theo ngữ cảnh.
+When UI/API needs no total count (using `size+1`/`Slice`), or when the framework infers totals safely from a partial final page.
 
-**13. Count query có cần tenant filter không?**
+**13. Does the count query need the tenant filter?**
 
-Có, để đúng semantics và không lộ metadata ngoài scope.
+Yes—for accurate counts and to prevent cross-tenant metadata leakage.
 
-**14. Collection fetch join với pagination nguy hiểm vì sao?**
+**14. Why is collection fetch joining dangerous with pagination?**
 
-To-many JOIN nhân SQL rows, có thể khiến paging sai hoặc provider paging trong memory.
+To-many JOINs multiply SQL rows, distorting page limits or forcing providers to paginate in memory.
 
-**15. SELECT DISTINCT tự sửa mọi rủi ro collection fetch join pagination không?**
+**15. Does `SELECT DISTINCT` automatically fix all collection fetch-join pagination issues?**
 
-Không.
+No.
 
-**16. Cách an toàn khi cần số lines trên một page Orders?**
+**16. What is a safe pattern when you need line counts on a page of Orders?**
 
-Page root IDs trước rồi aggregate OrderLines cho `IN :pageIds`.
+Paginate root IDs first, then aggregate OrderLines via `IN :pageIds`.
 
-**17. Query `IN :ids` có bảo toàn thứ tự list ids không?**
+**17. Does `IN :ids` preserve the order of the ID list?**
 
-Không; reorder ở Java hoặc áp order phù hợp.
+No; reorder in Java or sort appropriately.
 
-**18. Khi page IDs rỗng, nên làm gì?**
+**18. What should happen when page IDs are empty?**
 
-Trả empty result theo contract, tránh empty IN query.
+Return an empty result per contract and avoid executing an empty IN query.
 
-**19. COUNT(l) và COUNT(o) giống nhau không?**
+**19. Are `COUNT(l)` and `COUNT(o)` equivalent?**
 
-Không; chúng đếm các đối tượng/query rows khác nhau.
+No; they count distinct targets/rows.
 
-**20. GROUP BY trả row cho Order không có Line không?**
+**20. Does `GROUP BY` over `OrderLine` return a row for an Order with zero lines?**
 
-Không trong query bắt đầu từ OrderLine; cần default khi assemble.
+No; supply zero defaults during DTO assembly.
 
-**21. Vì sao `SUM(quantity * unitPrice)` cần kiểm tra?**
+**21. Why must `SUM(quantity * unitPrice)` be verified carefully?**
 
-Numeric typing, scale, rounding và business total semantics có thể khác.
+Numeric type coercion, scale, rounding, and domain total rules (tax/shipping/discounts) may differ.
 
-**22. Có nên dùng `Page<Entity>` rồi Jackson bỏ field?**
+**22. Should you return `Page<Entity>` and suppress fields with `@JsonIgnore`?**
 
-Không nếu mục tiêu là tránh entity hydration và uncontrolled lazy loads.
+No, if the objective is eliminating entity hydration and uncontrolled lazy loading.
 
-**23. EntityGraph có luôn tốt hơn projection không?**
+**23. Is `EntityGraph` always better than projections?**
 
-Không; nó dùng cho controlled entity fetch, projection phù hợp scalar list.
+No; `EntityGraph` serves controlled entity loading, whereas projections fit scalar read views.
 
-**24. @Transactional(readOnly=true) có tự tránh N+1 không?**
+**24. Does `@Transactional(readOnly=true)` prevent N+1 queries?**
 
-Không.
+No.
 
-**25. Offset sâu có thể chậm vì sao?**
+**25. Why can deep offsets perform poorly?**
 
-DB cần xử lý/bỏ qua nhiều rows trước khi trả page.
+The DB must process and skip vast numbers of leading rows before emitting the page.
 
-**26. Keyset cursor cần những trường nào với sort createdAt DESC, id DESC?**
+**26. Which fields belong in a keyset cursor for `createdAt DESC, id DESC`?**
 
-Thường cần cả createdAt và id để tạo predicate tiếp theo.
+Both `createdAt` and `id` to form the continuation predicate cleanly.
 
-**27. Keyset có đảm bảo snapshot bất biến giữa requests không?**
+**27. Does keyset pagination guarantee an immutable snapshot across requests?**
 
-Không tự động.
+Not automatically.
 
-**28. Dynamic sort từ client nên xử lý thế nào?**
+**28. How should dynamic client sorting be handled?**
 
-Allowlist fields/directions, không nối raw identifiers.
+Allowlist properties and directions; never concatenate raw identifiers.
 
-**29. Index nào đáng thử cho tenant/status + createdAt/id sort?**
+**29. Which index is worth testing for tenant/status + `createdAt/id` sorting?**
 
-Một composite index theo các predicates và order keys, nhưng cần EXPLAIN/benchmark trước khi kết luận.
+A composite index covering filter predicates and sort columns, validated via `EXPLAIN` and benchmarks.
 
-**30. SQL count ít có luôn là nhanh nhất không?**
+**30. Is minimizing SQL query count always fastest?**
 
-Không; rows/bytes, DB plan, CPU/IO và memory cũng quan trọng.
+No; transferred rows/bytes, DB execution plans, CPU/IO, and memory matter equally.
 
-**31. Vì sao SQL tests cần nhiều distinct Customers?**
+**31. Why do SQL tests need many distinct Customers?**
 
-Để N+1 không bị che bởi identity map hoặc nhiều Orders cùng tham chiếu một Customer.
+So identity maps or repeated Customers do not mask N+1 queries.
 
-**32. Vì sao cần kiểm soát L1/L2 cache trong performance test?**
+**32. Why control L1/L2 caches in performance tests?**
 
-Cache hits thay đổi SQL count và latency.
+Cache hits distort both SQL counts and latency measurements.
 
-**33. Với Spring Data Page, có nên assert luôn đúng hai SQL không?**
+**33. For Spring Data `Page`, should tests hard-assert always running exactly 2 SQL queries?**
 
-Không nhất thiết; framework có thể tối ưu count, provider/caches cũng ảnh hưởng.
+Not necessarily; frameworks optimize counts when total can be deduced, and caches/providers affect execution counts.
 
-**34. Count và content trong cùng read-only transaction có chắc cùng snapshot không?**
+**34. Do count and content inside a read-only transaction always observe the same snapshot?**
 
-Không ở mọi isolation level.
+Not across every isolation level.
 
-**35. Bài học quan trọng nhất khi làm pageable DTO?**
+**35. What is the single biggest takeaway for paginated DTOs?**
 
-Page root records ở DB, chỉ chọn fields cần thiết, tách to-many aggregation/fetch khỏi root paging, bảo đảm scope/order/count và kiểm thử SQL behavior thực tế.
+Paginate root records in the DB, project only needed columns, decouple to-many aggregation/fetching from root paging, enforce scope/sort/count consistency, and test real SQL behavior.
 
-## 38. Kịch bản tổng hợp: từ API chậm đến API ổn định
+## 38. Integrated Scenario: From Slow Endpoint to Stable API
 
-Một hệ thống thương mại có:
+Consider an e-commerce platform with:
 
 ```text
 1,000,000 PurchaseOrders
@@ -2617,9 +2617,9 @@ PostgreSQL + Hibernate
 Spring Boot REST API
 ```
 
-Màn hình “Đơn đã nộp” hiển thị 20 Orders/trang và có bộ lọc status.
+The "Submitted Orders" screen renders 20 Orders per page with a status filter.
 
-### 38.1. Triển khai ban đầu
+### 38.1. Initial Implementation
 
 ```java
 Page<PurchaseOrder> entities =
@@ -2635,111 +2635,111 @@ return entities.map(order -> new OrderListItem(
 ));
 ```
 
-Các vấn đề:
+Problems:
 
-- Query không lọc tenant/status đúng use case nếu dùng `findAll`.
-- Lazy Customer getters có thể tạo N+1.
-- Entities chứa nhiều state không cần thiết.
-- Serializer/mapping phụ thuộc transaction/context.
-- Nếu thêm `getLines()` để tính tổng, collection loads tăng.
+- `findAll` omits tenant/status filtering.
+- Lazy Customer getters trigger N+1 selects.
+- Loaded entities retain unneeded state.
+- Serialization/mapping couples to an active transaction/context.
+- Adding `getLines()` for totals triggers additional collection loads.
 
-### 38.2. Bước sửa đầu tiên
+### 38.2. First Fix
 
-Dùng JPQL constructor projection với `JOIN o.customer c`, tenant/status predicates, `ORDER BY createdAt DESC, id DESC`, `Pageable` và count query riêng.
+Switch to a JPQL constructor projection with `JOIN o.customer c`, tenant/status predicates, `ORDER BY createdAt DESC, id DESC`, `Pageable`, and a dedicated count query.
 
-### 38.3. Bước sửa thứ hai nếu UI muốn lineCount
+### 38.3. Second Fix When UI Adds `lineCount`
 
-Đừng chuyển sang `JOIN FETCH o.lines`. Dùng page IDs rồi aggregate lines theo IDs. Reorder và assemble DTO.
+Do not switch to `JOIN FETCH o.lines`. Paginate root IDs first, then aggregate lines for those IDs, reorder, and assemble the DTOs.
 
-### 38.4. Bước sửa thứ ba khi user cuộn rất sâu
+### 38.4. Third Fix for Deep Scrolling
 
-Kiểm tra p95 và execution plan của deep offset; nếu cần, chuyển endpoint dạng feed sang keyset/cursor.
+Measure p95 latency and execution plans under deep offsets; migrate feed-like views to keyset/cursor pagination if needed.
 
-### 38.5. Bộ kiểm thử hồi quy
+### 38.5. Regression Test Suite
 
-- Đúng tenant/status.
-- Không duplicate root IDs trên fixture ổn định.
-- Tie-breakers và last page đúng.
-- Số SQL không tăng theo N Customers/Lines.
-- Count query không leak tenant-B.
-- Aggregates đúng với Orders có 0 hoặc nhiều Lines.
-- SQL trên PostgreSQL migrations thật.
-- JSON serialize không đòi mở EntityManager.
-- Optional relations/NULL/BigDecimal có test riêng.
-- Trang lớn bị giới hạn.
-- Concurrent inserts được mô tả rõ trong API semantics.
+- Correct tenant/status scoping.
+- Zero duplicate root IDs across static pages.
+- Tie-breakers and final-page accuracy.
+- Flat SQL counts as Customers/Lines scale.
+- Count query never leaks tenant-B totals.
+- Aggregates match Orders with 0 or many Lines.
+- SQL verified against real PostgreSQL migrations.
+- JSON serializes cleanly with `EntityManager` closed.
+- Dedicated tests for optional associations, NULLs, and `BigDecimal`.
+- Oversized pages rejected.
+- Concurrent insert behavior documented in API semantics.
 
-### 38.6. Quyết định tối ưu cần dựa dữ liệu
+### 38.6. Data-Driven Optimization
 
-Có thể projection đã đáp ứng SLO. Nếu không, xem indexing, COUNT cost, filter selectivity, DB load và request concurrency. Đừng bật tất cả Hibernate fetch/batch/cache settings cùng lúc rồi không biết yếu tố nào giúp.
+The projection alone may already meet your SLO. If not, examine indexing, COUNT cost, filter selectivity, DB load, and concurrency. Never flip every Hibernate fetch, batch, and cache knob at once and lose track of what actually helped.
 
-## 39. Tóm tắt quy trình lựa chọn
+## 39. Decision Flow Summary
 
 ```text
-Màn hình cần những field nào?
+Which fields does the screen need?
                |
                v
-Chỉ scalar/to-one fields?
+Only scalar / to-one fields?
        /                     \
-     Có                       Không
-      |                         |
-      v                         v
-JPQL constructor DTO       Cần to-many data?
-with JOIN to-one                |
-      |                  +------+------+
-      v                  |             |
-Database LIMIT/OFFSET   Aggregate      Preview rows
-+ stable ORDER BY          |             |
-      |                    v             v
-      |                Page IDs      Page IDs +
-      |                 first        top-K child
-      |                    |         query strategy
-      |                    v             |
-      |             GROUP BY page IDs    |
-      +--------------------+-------------+
-                           |
-                           v
-                  Assemble scalar DTOs
-                           |
-                           v
-                 Need totalElements?
-                      /         \
-                    Yes          No
-                     |            |
-                     v            v
-                 COUNT query     size+1 Slice
-                      \           /
-                       v         v
-                   Observe SQL/count
-                       |
-                       v
-             Test tenant, order, pages,
-             rows, SQL budget and latency
+     Yes                      No
+      |                        |
+      v                        v
+JPQL constructor DTO      Need to-many data?
+with JOIN to-one                 |
+      |                  +-------+------+
+      v                  |              |
+DB LIMIT/OFFSET       Aggregate     Preview rows
++ stable ORDER BY        |              |
+      |                  v              v
+      |             Page IDs        Page IDs +
+      |              first          top-K child
+      |                  |          query strategy
+      |                  v              |
+      |          GROUP BY page IDs      |
+      +------------------+--------------+
+                         |
+                         v
+                Assemble scalar DTOs
+                         |
+                         v
+               Need totalElements?
+                    /        \
+                  Yes         No
+                   |           |
+                   v           v
+              COUNT query   size+1 Slice
+                   \          /
+                    v        v
+                 Observe SQL/count
+                        |
+                        v
+            Test tenant, sort order, pages,
+            rows, SQL budget, and latency
 ```
 
-## 40. Kết luận
+## 40. Conclusion
 
-Trả DTO có phân trang mà không tải thừa đồ thị entity là một **kỹ thuật thiết kế read path**, không chỉ là đổi kiểu trả về từ `List<Entity>` sang `List<Dto>`.
+Returning paginated DTOs without over-fetching entity graphs is a **read-path architectural technique**, not merely swapping return types from `List<Entity>` to `List<Dto>`.
 
-Một implementation tốt thường đáp ứng những nguyên tắc:
+A solid implementation upholds these principles:
 
-1. **Phân biệt use case danh sách với use case chỉnh sửa aggregate**; danh sách nên trả scalar DTOs khi chỉ cần dữ liệu hiển thị.
-2. **Dùng JPQL constructor projection** hoặc một projection mechanism phù hợp để chọn đúng columns.
-3. **JOIN to-one để lấy fields cần thiết**, không fetch toàn bộ Customer entity nếu chỉ cần tên.
-4. **Page root rows ở database**, có `setFirstResult`/`setMaxResults` hoặc `Pageable` và thứ tự ổn định.
-5. **Không dùng pageable collection fetch join như cách giải N+1**, vì row multiplication và in-memory pagination risks.
-6. **Khi cần thông tin to-many, page IDs trước rồi aggregate/fetch đúng page IDs**, không load hàng nghìn children chỉ để tính vài chỉ số.
-7. **Giữ thứ tự ban đầu** khi truy vấn details bằng `IN :ids`.
-8. **Count query phải phản ánh cùng filters và authorization scope**; tránh fetch join và tránh đếm join rows thành root count.
-9. **Dùng Slice hoặc keyset** khi không cần COUNT hoặc deep offsets quá đắt.
-10. **Giới hạn page size, validate sort/filter, bind parameters và lấy tenant từ nguồn tin cậy**.
-11. **Không dựa vào Open Session in View hoặc read-only annotation** để sửa over-fetching.
-12. **Đo JDBC executions, rows, entity loads và latency**, không chỉ nhìn số SQL.
-13. **Test trên database/migrations phù hợp** với production khi cần đúng SQL dialect/constraint.
-14. **Kiểm thử các trường hợp âm**: trang trống, page vượt cuối, ties, null relation, 0 lines, duplicate child rows, tenant isolation và concurrency.
-15. **Đặt DTO làm API contract rõ ràng**, không để entity proxy hoặc serialized `PageImpl` quyết định bất ngờ định dạng response.
+1. **Separate listing read use cases from aggregate-editing use cases**; return scalar DTOs whenever views only display data.
+2. **Use JPQL constructor projections** (or an equivalent projection mechanism) to fetch strictly required columns.
+3. **JOIN to-one associations for needed scalars** rather than hydrating whole Customer entities just for a name.
+4. **Paginate root rows in the database** via `setFirstResult`/`setMaxResults` or `Pageable` with deterministic ordering.
+5. **Never pair pageable collection fetch joins to patch N+1**, avoiding row multiplication and in-memory pagination hazards.
+6. **When to-many data is needed, page root IDs first and aggregate/fetch strictly for those IDs**, avoiding loading thousands of child entities for a few metrics.
+7. **Restore original page order** when querying details with `IN :ids`.
+8. **Enforce identical filters and authorization scope in the count query**; avoid fetch joins and avoid counting multiplied join rows as roots.
+9. **Use Slice or keyset pagination** when totals are unnecessary or deep offsets degrade.
+10. **Cap page sizes, validate sorts/filters, bind parameters, and source tenant IDs from trusted contexts**.
+11. **Never lean on Open Session in View or read-only hints** to mask over-fetching.
+12. **Measure JDBC executions, returned rows, entity loads, and end-to-end latency**, not SQL statement counts alone.
+13. **Test against production-equivalent DBMSs and migrations** whenever SQL dialect or constraints matter.
+14. **Cover negative and edge cases**: empty pages, out-of-range pages, timestamp ties, null associations, 0 lines, duplicate child rows, tenant isolation, and concurrency.
+15. **Make DTOs an explicit API contract**, never letting entity proxies or serialized `PageImpl` internals dictate your wire format.
 
-Công thức dễ nhớ cho endpoint danh sách là:
+A concise formula for read-list endpoints:
 
 ```text
 Filter safely
@@ -2752,4 +2752,4 @@ Filter safely
     -> Measure and regression-test SQL
 ```
 
-Kết quả mong đợi không chỉ là “trang có 20 dòng”, mà là **database chỉ xử lý phạm vi dữ liệu cần thiết, ORM không hydrate đồ thị không dùng tới, response không kích hoạt truy vấn ẩn và phân trang vẫn chính xác khi entity relationships trở nên phức tạp**.
+The desired outcome is not merely "a page of 20 items", but ensuring **the database processes only the necessary slice, the ORM hydrates zero unused graphs, responses trigger no hidden queries, and pagination stays accurate as entity relationships grow complex**.

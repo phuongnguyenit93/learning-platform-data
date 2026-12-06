@@ -1,41 +1,41 @@
-# Xác minh dữ liệu sau khi đồng bộ mà không chỉ đọc từ ngữ cảnh cũ
+# Verifying Data After Synchronization Without Reading Only From the Old Context
 
-## 1. Vấn đề: đọc lại entity nhưng chưa chắc đã đọc database
+## 1. The problem: re-reading an entity does not guarantee reading the database
 
-Trong Jakarta Persistence (JPA), sau khi gọi `persist()`, sửa thuộc tính của một entity managed hoặc gọi `flush()`, lập trình viên thường muốn kiểm tra dữ liệu đã được lưu chính xác hay chưa. Một cách kiểm tra dễ nghĩ tới là gọi `EntityManager.find()` ngay sau đó:
+In Jakarta Persistence (JPA), after calling `persist()`, modifying an attribute on a managed entity, or calling `flush()`, developers often want to verify that the data was saved accurately. An intuitive check is calling `EntityManager.find()` right afterward:
 
 ```java
 Product product = em.find(Product.class, productId);
-product.rename("Bàn phím cơ");
+product.rename("Mechanical Keyboard");
 
 em.flush();
 
 Product check = em.find(Product.class, productId);
-System.out.println(check.getName()); // "Bàn phím cơ"
+System.out.println(check.getName()); // "Mechanical Keyboard"
 ```
 
-Nhìn thấy chuỗi mới **không đủ để khẳng định vừa có một lượt đọc mới từ database**. Trong cùng một persistence context, `find()` có thể trả về **chính instance managed** đã được sửa trong bộ nhớ. Câu `SELECT` thứ hai thậm chí có thể không xuất hiện.
+Seeing the new string **is not enough to conclude a fresh database read occurred**. Within the same persistence context, `find()` can return **the exact same managed instance** modified in memory. A second `SELECT` statement might not even be emitted.
 
-Đây là điểm xuất phát của bài học trong chương **Đồng bộ và flush**:
+This is the starting point for this lesson in the **Synchronization and Flush** chapter:
 
-> **Đồng bộ thay đổi qua `flush` và xác minh dữ liệu bằng một lượt đọc thực sự độc lập là hai việc khác nhau.**
+> **Synchronizing changes via `flush` and verifying data with a truly independent read are two different things.**
 
-Nếu chỉ hỏi lại đối tượng đang được context theo dõi, ta có thể đang xác nhận **giá trị trong bộ nhớ Java**, chứ chưa xác nhận rằng câu SQL đã chạy, trigger đã áp dụng, transaction đã commit, hoặc một client khác có thể đọc kết quả.
+If you only ask the object already tracked by the context, you may merely be verifying **the value in Java memory**, rather than confirming that SQL executed, triggers applied, the transaction committed, or another client can read the result.
 
-Bài này trình bày cách phân biệt các mức xác minh; cách sử dụng `refresh`, `clear`, `detach`, một `EntityManager` mới và truy vấn SQL trực tiếp; cùng những giới hạn do transaction isolation, cache, bulk query và cơ chế đọc từ database gây ra.
+This lesson explains how to distinguish verification levels; how to use `refresh`, `clear`, `detach`, a new `EntityManager`, and direct SQL queries; plus limitations imposed by transaction isolation, caching, bulk queries, and database read mechanics.
 
-## 2. Mô hình tư duy: ba lớp dữ liệu
+## 2. Mental model: three layers of data
 
-Xét ba lớp trạng thái liên quan:
+Consider three related layers of state:
 
 ```text
                  Java application
             +-------------------------+
-            | Entity object đang dùng |
+            | Entity object in use    |
             | product.name = "New"    |
             +-----------+-------------+
                         |
-                        | managed bởi EntityManager
+                        | managed by EntityManager
                         v
             +-------------------------+
             |  Persistence context    |
@@ -51,89 +51,89 @@ Xét ba lớp trạng thái liên quan:
             | default, constraint     |
             +-----------+-------------+
                         |
-                        | commit => transaction khác có thể thấy
+                        | commit => visible to other transactions
                         v
             +-------------------------+
-            | Lượt đọc độc lập sau    |
-            | commit (context mới)    |
+            | Independent read after  |
+            | commit (new context)    |
             +-------------------------+
 ```
 
-Ba mệnh đề có thể **khác nhau về thời điểm và kết quả**:
+Three statements can **differ in timing and outcome**:
 
-1. **Entity object mang giá trị mới**: đã gọi setter hoặc thao tác Java khác.
-2. **Database đã nhận SQL trong transaction hiện tại**: thay đổi đã được flush thành các thao tác cơ sở dữ liệu, nhưng có thể chưa commit.
-3. **Một transaction độc lập sau commit thấy kết quả mới**: kết quả đã được xác nhận trong database nguồn và có thể được đọc theo quy tắc isolation/cache tương ứng.
+1. **The entity object holds the new value**: a setter or Java operation ran.
+2. **The database received SQL in the current transaction**: changes were flushed into database operations, yet may still be uncommitted.
+3. **An independent post-commit transaction sees the new result**: the outcome is confirmed in the source database and readable per isolation/caching rules.
 
-Phương thức `flush()` chủ yếu liên quan mệnh đề 2. Một lượt `find()` trên entity managed trong cùng context chủ yếu có thể xác nhận mệnh đề 1. Để xác nhận mệnh đề 3, cần một **ranh giới transaction và đọc lại đủ độc lập**.
+`flush()` mainly relates to statement 2. A `find()` on a managed entity in the same context can merely confirm statement 1. To verify statement 3, you need a **sufficiently independent transaction boundary and re-read**.
 
-### 2.1. Persistence context là identity map
+### 2.1. Persistence context as an identity map
 
-Trong một persistence context, JPA duy trì tính đồng nhất đối với cùng một entity identity. Ví dụ:
+Within a single persistence context, JPA maintains object identity for the same entity identity. Example:
 
 ```java
 Product first = em.find(Product.class, 7L);
 Product second = em.find(Product.class, 7L);
 
-System.out.println(first == second); // true khi tìm thấy entity.
+System.out.println(first == second); // true when entity is found.
 ```
 
-Hai biến có thể trỏ tới một Java object. Dù database có hàng `products.id = 7`, lần `find` thứ hai thường không cần SELECT vì context đã quản lý instance này.
+Both variables can point to the exact same Java object. Even though the database has row `products.id = 7`, the second `find` generally needs no SELECT because the context already manages this instance.
 
-`EntityManager.contains(first)` có thể trả về `true`, nhưng cũng chỉ cho biết instance đang managed, **không xác nhận dữ liệu đã commit**.
+`EntityManager.contains(first)` may return `true`, yet that only indicates the instance is managed—**it does not verify data committed**.
 
-### 2.2. Flush không phải làm mới trạng thái
+### 2.2. Flush is not state refresh
 
-`em.flush()` yêu cầu provider đồng bộ các thao tác pending sang database trong phạm vi transaction. Nó **không** làm mới toàn bộ entity graph từ database, không xóa persistence context và không buộc mọi lần `find` tiếp theo phải truy vấn lại SQL.
+`em.flush()` asks the provider to synchronize pending operations to the database within the transaction. It **does not** refresh the entire entity graph from the database, does not clear the persistence context, and does not force subsequent `find` calls to re-query SQL.
 
-Tương tự, gọi `em.flush()` sau khi đổi `name` không tự chứng minh rằng giá trị của cột do trigger tính toán đã được phản ánh vào mọi field Java ngay lập tức.
+Similarly, calling `em.flush()` after changing `name` does not prove that a column computed by a trigger is immediately reflected in every Java field.
 
-### 2.3. Commit không tự động làm mất context trong mọi cấu hình
+### 2.3. Commit does not automatically clear the context in all configurations
 
-Với **application-managed EntityManager** còn mở, persistence context có thể tiếp tục tồn tại qua nhiều transaction. Với **transaction-scoped persistence context** do container/framework quản lý, context thường gắn với transaction; nhưng không nên đồng nhất hai mô hình.
+With an open **application-managed EntityManager**, the persistence context can span multiple transactions. With a container/framework-managed **transaction-scoped persistence context**, the context is typically bound to the transaction; do not conflate the two models.
 
-Vì vậy, ngay cả “đã commit rồi gọi `find` trên cùng một `EntityManager`” cũng không phải công thức xác minh bằng một context mới trong mọi trường hợp.
+Therefore, even "committed and then called `find` on the same `EntityManager`" is not a universal recipe for verifying with a fresh context across all setups.
 
-## 3. `flush()` thực hiện những gì?
+## 3. What does `flush()` accomplish?
 
-### 3.1. Đồng bộ pending changes
+### 3.1. Synchronizing pending changes
 
-Các thao tác thường tạo công việc chờ đồng bộ:
+Operations that typically create pending work:
 
 ```java
-em.persist(newProduct);       // Entity mới được quản lý.
-managedProduct.changePrice(...); // Dirty checking cho entity managed.
-em.remove(oldProduct);        // Entity được đánh dấu xóa.
+em.persist(newProduct);          // New entity becomes managed.
+managedProduct.changePrice(...); // Dirty checking for managed entity.
+em.remove(oldProduct);           // Entity marked for deletion.
 ```
 
-Khi flush, provider có thể phát `INSERT`, `UPDATE`, `DELETE` theo metadata ánh xạ và các quan hệ liên quan:
+At flush, the provider can issue `INSERT`, `UPDATE`, `DELETE` per mapping metadata and related associations:
 
 ```java
 em.flush();
 ```
 
-Giả sử không có lỗi, những thao tác đã được gửi đến database trong transaction đang hoạt động theo semantics JPA. **Chưa có nghĩa transaction đã commit**: rollback vẫn có thể hủy các thay đổi đó.
+Assuming no errors, those operations have been sent to the database within the active transaction per JPA semantics. **That does not mean the transaction committed**: rollback can still undo those changes.
 
-### 3.2. Vì sao `flush` có thể làm lỗi lộ ra sớm?
+### 3.2. Why can `flush` surface errors early?
 
-Các lỗi schema/constraint có thể xuất hiện khi SQL được gửi:
+Schema/constraint errors can surface when SQL is sent:
 
-- Cột `NOT NULL` thiếu giá trị.
-- Foreign key trỏ tới hàng không tồn tại.
-- Unique constraint bị vi phạm.
-- Check constraint từ chối số lượng hoặc giá trị không hợp lệ.
-- Optimistic locking phát hiện phiên bản đã thay đổi.
-- Trigger hoặc function tại database ném lỗi.
+- `NOT NULL` column missing a value.
+- Foreign key pointing to a nonexistent row.
+- Unique constraint violated.
+- Check constraint rejecting negative quantities or invalid values.
+- Optimistic locking detecting a modified version.
+- Database trigger or function throwing an error.
 
-Nhưng việc `flush` chạy thành công cũng **không bảo đảm mọi điều kiện của commit thành công**. Constraint deferred có thể chỉ bị kiểm tra tại commit; serialization conflicts, commit-time checks hoặc lỗi kết nối vẫn có thể xuất hiện sau đó.
+Yet a successful `flush` still **does not guarantee all commit conditions succeed**. Deferred constraints may only be checked at commit; serialization conflicts, commit-time checks, or connection errors can still arise afterward.
 
-### 3.3. Khi nào JPA tự flush?
+### 3.3. When does JPA auto-flush?
 
-`FlushModeType.AUTO` là lựa chọn mặc định thường dùng. Provider phải đảm bảo ngữ nghĩa phù hợp đối với các query chịu ảnh hưởng bởi những thay đổi pending; nó có thể flush trước một truy vấn. Với `FlushModeType.COMMIT`, tác động của thay đổi chưa flush lên các query trước commit có giới hạn và không nên dựa vào kết quả query để suy ra toàn bộ pending changes đã đồng bộ.
+`FlushModeType.AUTO` is the common default. The provider must guarantee appropriate semantics for queries affected by pending changes; it may flush before a query. With `FlushModeType.COMMIT`, the effect of unflushed changes on pre-commit queries has limits and should not be used to infer all pending changes are synchronized.
 
-Không nên viết bài kiểm tra dựa vào giả định “JPQL query chắc chắn sẽ flush đúng lúc mình cần” nếu mục tiêu là xác minh thao tác đồng bộ. Trong bài kiểm tra, khi cần kiểm soát điểm đồng bộ, **gọi `em.flush()` tường minh**.
+Do not write tests assuming "a JPQL query will definitely flush right when I need it" if the goal is verifying synchronization operations. In tests, when you must control synchronization checkpoints, **call `em.flush()` explicitly**.
 
-### 3.4. Ví dụ phân biệt flush và commit
+### 3.4. Example distinguishing flush and commit
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -142,19 +142,19 @@ tx.begin();
 Product product = em.find(Product.class, 7L);
 product.changePrice(new BigDecimal("159000.00"));
 
-em.flush(); // SQL UPDATE có thể đã chạy trong transaction.
+em.flush(); // SQL UPDATE may have run inside transaction.
 
 System.out.println(em.contains(product)); // true.
 System.out.println(product.getPrice());    // 159000.00
 
-tx.rollback(); // Hủy SQL UPDATE chưa commit.
+tx.rollback(); // Cancels uncommitted SQL UPDATE.
 ```
 
-Sau rollback, object Java có thể vẫn mang giá mới; không nên tin rằng nó tự quay về giá cũ. Muốn kiểm tra database sau rollback, cần một lượt đọc phù hợp trong context/transaction mới.
+After rollback, the Java object may still hold the new price; do not expect it to automatically revert to the old price. To inspect the database after rollback, perform an appropriate read in a fresh context/transaction.
 
-## 4. Ví dụ nền tảng: Product và database
+## 4. Baseline example: Product and database
 
-Ta dùng entity `Product` để tập trung vào cách đọc lại. Ví dụ sử dụng Jakarta Persistence và `BigDecimal`, không phụ thuộc một framework cụ thể.
+We use the `Product` entity to focus on re-reading. Examples use Jakarta Persistence and `BigDecimal`, without coupling to a specific framework.
 
 ### 4.1. Entity
 
@@ -225,16 +225,16 @@ public class Product {
 
     public void changePrice(BigDecimal nextPrice) {
         if (nextPrice == null || nextPrice.signum() < 0) {
-            throw new IllegalArgumentException("Giá không được âm");
+            throw new IllegalArgumentException("Price cannot be negative");
         }
         this.price = nextPrice;
     }
 }
 ```
 
-### 4.2. Schema tương ứng
+### 4.2. Corresponding schema
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE products (
@@ -247,7 +247,7 @@ CREATE TABLE products (
 );
 ```
 
-Giả sử bản ghi `id = 7` có `name = 'Keyboard'` và `unit_price = 120000.00`. Lệnh đổi tên mong muốn:
+Suppose record `id = 7` has `name = 'Keyboard'` and `unit_price = 120000.00`. Desired rename command:
 
 ```sql
 UPDATE products
@@ -257,9 +257,9 @@ WHERE id = 7
   AND row_version = :previousVersion;
 ```
 
-Đây là **SQL minh họa semantics version check**, không phải cam kết câu SQL do mọi provider sinh ra. Không tự thay `row_version` bằng SQL như vậy khi JPA đang quản lý entity và bạn không có chủ đích điều phối version.
+This is **SQL illustrating version-check semantics**, not a promise of the exact SQL every provider generates. Never modify `row_version` directly via SQL like this while JPA manages the entity unless you intentionally coordinate versions.
 
-### 4.3. Cách “kiểm tra” dễ gây hiểu nhầm
+### 4.3. A misleading "verification" pattern
 
 ```java
 Product product = em.find(Product.class, 7L);
@@ -269,36 +269,36 @@ em.flush();
 
 Product reloaded = em.find(Product.class, 7L);
 
-System.out.println(product == reloaded); // true trong cùng context.
-System.out.println(reloaded.getName());   // Giá trị vừa sửa.
+System.out.println(product == reloaded); // true in the same context.
+System.out.println(reloaded.getName());   // Value just modified.
 ```
 
-Kết quả `true` ở phép so sánh tham chiếu chỉ ra đây thường **không phải một lượt tải mới**. Nó không thể dùng như bằng chứng độc lập rằng database trả về chuỗi mới sau một truy vấn SQL.
+`true` on reference comparison indicates this is usually **not a fresh load**. It cannot serve as independent proof that the database returned the new string after an SQL query.
 
-Cũng không nên chỉ đổi `find` sang `getReference`: một reference managed vẫn thuộc cùng persistence context và có thể không thực hiện SELECT.
+Also do not merely switch `find` to `getReference`: a managed reference still belongs to the same persistence context and may not execute SELECT.
 
-## 5. Các mức xác minh và câu hỏi tương ứng
+## 5. Verification levels and corresponding questions
 
-Trước khi chọn kỹ thuật, hãy hỏi **mình cần xác minh điều gì**.
+Before picking a technique, ask **what you need to verify**.
 
-| Mục tiêu | Bước phù hợp | Kết luận có thể đưa ra |
+| Goal | Appropriate step | Valid conclusion |
 |---|---|---|
-| Object đang giữ giá dự kiến? | Đọc getter Java | Chỉ xác minh trạng thái object hiện tại |
-| Object có đang managed? | `em.contains(entity)` | Chỉ xác minh quản lý trong context |
-| SQL pending đã được đưa đến database trong transaction? | `em.flush()` và xử lý lỗi | Đồng bộ đã được yêu cầu/thực hiện nếu thành công, chưa có commit |
-| DB hiện trả về giá gì trong cùng transaction? | `refresh`, clear rồi find, scalar native SQL/JDBC phù hợp | Dữ liệu quan sát theo **transaction hiện tại** |
-| Thay đổi đã commit và context khác đọc thấy? | Commit thành công, mở transaction/context mới, tải lại | Xác minh trạng thái đã commit theo isolation/cache |
-| Giá trị thực sự tại bảng nguồn, không qua L1/L2 ORM? | SQL scalar/JDBC trên nguồn chính trong transaction đọc phù hợp | Xác minh kết quả SQL database theo mức nhìn thấy |
-| Replica hoặc dịch vụ khác đã nhìn thấy? | Đọc từ **đúng** replica/consumer, theo consistency model | Xác minh sự lan truyền tới đối tượng đọc đó |
-| Dữ liệu đã bền vững qua sự cố hệ thống? | Cơ chế durability/backup/replication được cấu hình và kiểm thử | Vượt phạm vi chỉ một lần `find` của JPA |
+| Does the object hold the expected value? | Read Java getter | Verifies current object state only |
+| Is the object managed? | `em.contains(entity)` | Verifies context management only |
+| Was pending SQL sent to DB in transaction? | `em.flush()` + error handling | Synchronization requested/executed if successful, no commit yet |
+| What value does DB return in same transaction? | `refresh`, clear then find, scalar native SQL/JDBC as appropriate | Observed data within **current transaction** |
+| Did change commit and does another context see it? | Commit successfully, open new transaction/context, reload | Verifies committed state per isolation/cache |
+| True value in primary table, bypassing ORM L1/L2? | Scalar SQL/JDBC against primary in appropriate read tx | Verifies DB SQL outcome per visibility |
+| Has a replica or external service seen it? | Read from **that** replica/consumer per consistency model | Verifies propagation to that reader |
+| Is data durable across system crashes? | Configured/tested durability/backup/replication mechanisms | Beyond the scope of a single JPA `find` |
 
-Bài này tập trung bốn mức đầu tiên liên quan JPA và điểm phân biệt quan trọng giữa **đọc trong transaction ghi** và **đọc sau commit ở transaction khác**.
+This lesson focuses on the first four JPA-related levels and the key distinction between **reading inside the write transaction** and **reading post-commit in another transaction**.
 
-## 6. `EntityManager.refresh()`: yêu cầu đọc lại managed entity
+## 6. `EntityManager.refresh()`: requesting re-read of a managed entity
 
-### 6.1. Cách sử dụng
+### 6.1. Usage
 
-`refresh` yêu cầu provider đồng bộ trạng thái một **managed entity** với dữ liệu trong database, theo phạm vi và cách quản lý của JPA:
+`refresh` asks the provider to synchronize the state of a **managed entity** with database data within JPA's management scope:
 
 ```java
 Product product = em.find(Product.class, 7L);
@@ -311,24 +311,24 @@ em.refresh(product);
 System.out.println(product.getName());
 ```
 
-Sau `flush` rồi `refresh`, giá trị của `product` được đọc lại theo tình trạng database **mà transaction hiện tại có thể thấy**. Điều này hữu ích khi database tự tính hoặc chỉnh giá trị.
+After `flush` then `refresh`, `product`'s values are re-read from the database state **visible to the current transaction**. This is useful when the database computes or adjusts values itself.
 
-`refresh` **không tạo một Product mới để trả về**: phương thức trả về `void` và cập nhật trạng thái của managed instance đang dùng.
+`refresh` **does not return a new Product**: it returns `void` and updates the state of the managed instance in place.
 
-### 6.2. Vì sao nên flush trước refresh khi muốn xác minh thay đổi?
+### 6.2. Why flush before refresh when verifying changes?
 
-Nếu trước `refresh` còn pending changes chưa được đồng bộ, refresh có thể **ghi đè thay đổi trong bộ nhớ** bằng giá trị từ database. Vì vậy:
+If unflushed pending changes exist before `refresh`, refreshing can **overwrite in-memory changes** with values from the database. Therefore:
 
 ```java
 Product product = em.find(Product.class, 7L);
 product.rename("New");
 
-// Không nên dùng như một quy trình "lưu rồi kiểm tra" đáng tin:
+// Do not use as a reliable "save then check" workflow:
 // em.refresh(product);
-// Có thể mất thay đổi rename chưa flush.
+// May discard the unflushed rename change.
 ```
 
-Nếu ý định là “ghi thay đổi, rồi đọc giá trị database xử lý”, trình tự phù hợp thường là:
+If the intent is "write changes, then read back database-processed values", the right sequence is usually:
 
 ```java
 product.rename("New");
@@ -336,24 +336,24 @@ em.flush();
 em.refresh(product);
 ```
 
-Cần transaction thích hợp, cùng các ràng buộc của `refresh`. Không dùng `refresh` như công cụ sửa tất cả lỗi trạng thái object sau rollback hoặc lỗi flush.
+An appropriate transaction is required, along with `refresh`'s constraints. Do not use `refresh` as a fix-all for broken object state after rollback or flush failures.
 
-### 6.3. Các giới hạn của refresh
+### 6.3. Limitations of refresh
 
-- Đối số phải là entity hợp lệ và đang managed; `refresh` trên detached entity không phải cách gắn lại object.
-- Provider đọc lại theo transaction hiện tại; không đồng nghĩa commit thành công.
-- Có thể phát sinh SELECT và chi phí tải association tùy fetch plan/cascade `REFRESH`.
-- Những giá trị chưa flush có thể bị mất nếu refresh trực tiếp.
-- Với optimistic locking, refresh phải tuân thủ quy tắc version/lock của provider và transaction.
-- Database bên ngoài có thể sửa cùng hàng ở transaction khác, nhưng transaction hiện tại **không nhất thiết nhìn thấy** những sửa đổi đó do isolation/snapshot.
+- Argument must be a valid managed entity; `refresh` on a detached entity is not a re-attachment API.
+- The provider re-reads within the current transaction; it does not imply a successful commit.
+- Can trigger SELECTs and association loading overhead depending on fetch plan and `REFRESH` cascade.
+- Unflushed values can be lost if refreshed directly.
+- With optimistic locking, refresh must obey provider and transaction version/lock rules.
+- External transactions may modify the same row, yet the current transaction **does not necessarily see** those edits due to isolation/snapshots.
 
-Nếu chỉ cần kiểm tra vài cột, truy vấn SQL scalar hoặc projection được thiết kế phù hợp có thể ít tốn kém hơn refresh cả entity graph.
+If you only need to check a couple of columns, a well-designed scalar SQL query or projection may cost less than refreshing an entire entity graph.
 
-## 7. `EntityManager.clear()`: bỏ context cũ trước khi tìm lại
+## 7. `EntityManager.clear()`: discarding old context before re-finding
 
-### 7.1. Vì sao clear giúp tránh kết quả từ L1 cache?
+### 7.1. Why does clear avoid L1 cache results?
 
-`em.clear()` tách tất cả entity đang managed khỏi persistence context. Lần `find` tiếp theo không thể trả về instance cũ từ identity map của context đó.
+`em.clear()` detaches all managed entities from the persistence context. The next `find` cannot return the old instance from that context's identity map.
 
 ```java
 Product product = em.find(Product.class, 7L);
@@ -364,40 +364,40 @@ em.clear();
 
 Product fresh = em.find(Product.class, 7L);
 
-System.out.println(product == fresh); // false theo luồng thông thường.
+System.out.println(product == fresh); // false under normal flow.
 System.out.println(fresh.getName());
 ```
 
-Đây là cách hữu ích để kiểm tra mapping và trạng thái đã đồng bộ **trong cùng transaction** mà không vô tình đọc lại managed instance cũ.
+This is a useful way to verify mappings and synchronized state **within the same transaction** without accidentally getting back the old managed instance.
 
-### 7.2. Hai cảnh báo quan trọng
+### 7.2. Two important warnings
 
-**Thứ nhất, `clear` không phải `flush`:**
+**First, `clear` is not `flush`:**
 
 ```java
 Product product = em.find(Product.class, 7L);
 product.rename("New");
 
-em.clear(); // Thay đổi chưa flush có thể bị bỏ.
+em.clear(); // Unflushed change may be discarded.
 
 Product fresh = em.find(Product.class, 7L);
 ```
 
-Nếu chưa flush, `clear` có thể làm mất pending changes. Khi mục tiêu là xác minh dữ liệu sau đồng bộ, cần `flush` **trước** `clear`.
+Without flushing, `clear` can drop pending changes. When verifying post-sync data, **`flush` before `clear`**.
 
-**Thứ hai, `clear` tách toàn bộ entity** trong context, không chỉ Product được kiểm tra. Mọi reference cũ sẽ không còn được dirty checking theo dõi. Một service dài đang dùng nhiều entity có thể không muốn `clear` giữa chừng.
+**Second, `clear` detaches every entity** in the context, not just the Product under test. All old references stop being tracked by dirty checking. A long service working with multiple entities may not want a mid-flow `clear`.
 
-### 7.3. Clear không bảo đảm bỏ shared cache
+### 7.3. Clear does not guarantee bypassing shared cache
 
-`clear` loại bỏ managed instances khỏi **persistence context cấp 1 (L1)**. Nếu JPA provider bật **shared second-level cache (L2)**, lần `find` sau `clear` có thể nhận dữ liệu từ cache chia sẻ thay vì đọc SQL trực tiếp.
+`clear` removes managed instances from the **level-1 (L1) persistence context**. If the JPA provider enables a **shared second-level cache (L2)**, a `find` after `clear` may still be served from the shared cache instead of running a direct SQL read.
 
-Nếu mục tiêu chỉ là **tránh đọc object đang managed cũ**, `clear` đã có tác dụng. Nếu mục tiêu là **xác minh chính hàng database bằng một SELECT thực**, cần cân nhắc bypass L2 hoặc dùng SQL/JDBC và một transaction rõ ràng.
+If the goal is simply **avoiding reading the old managed object**, `clear` suffices. If the goal is **verifying the actual database row via a real SELECT**, consider bypassing L2 or using SQL/JDBC in an explicit transaction.
 
-## 8. `detach(entity)`: kiểm tra lại một entity mà không clear mọi thứ
+## 8. `detach(entity)`: re-checking one entity without clearing everything
 
-### 8.1. Tách có chọn lọc
+### 8.1. Selective detachment
 
-`detach` chỉ tách instance được chỉ định khỏi context hiện tại, và có thể tác động thêm theo cascade `DETACH`:
+`detach` removes only the specified instance from the current context, and may propagate per `DETACH` cascade:
 
 ```java
 Product product = em.find(Product.class, 7L);
@@ -412,27 +412,27 @@ System.out.println(em.contains(product));     // false.
 System.out.println(em.contains(loadedAgain)); // true.
 ```
 
-Lần `find` sau detach không thể trả lại `product` cũ như một managed instance từ L1. Tuy nhiên, shared cache hoặc persistence-provider optimizations vẫn có thể ảnh hưởng việc có SQL đọc mới hay không.
+A `find` after detach cannot return the old `product` as a managed instance from L1. However, shared caches or persistence-provider optimizations can still affect whether a new SQL read occurs.
 
-### 8.2. Khi nào detach phù hợp?
+### 8.2. When is detach appropriate?
 
-- Chỉ muốn loại một entity khỏi context, không làm thay đổi những entity khác.
-- Cần so sánh một snapshot detached với một bản được tải lại.
-- Không muốn clear toàn bộ context trong use case dài.
+- Only wanting to evict one entity from the context without disturbing other entities.
+- Needing to compare a detached snapshot against a reloaded copy.
+- Not wanting to clear the whole context inside a long use case.
 
-Nhưng `detach` không tự flush. Đừng quên đồng bộ pending changes trước khi detach nếu muốn chúng được ghi. Sau detach, sửa object cũ không được context tự theo dõi.
+Yet `detach` does not auto-flush. Remember to synchronize pending changes before detaching if you want them written. After detach, edits on the old object are not tracked by the context.
 
-### 8.3. Không gọi `merge` chỉ để “đọc mới”
+### 8.3. Do not call `merge` just to "read fresh"
 
-`merge(detached)` sao chép trạng thái của đối số detached vào managed instance; nó không phải thao tác kiểm chứng giá trị mới nhất từ database. Một detached instance chứa giá trị cũ có thể **ghi đè** trạng thái mới hơn khi merge, tùy version và concurrency controls.
+`merge(detached)` copies state from the detached argument into a managed instance; it is not an operation to verify the latest value from the database. A detached instance carrying stale values can **overwrite** newer state on merge, depending on versions and concurrency controls.
 
-Khi mục tiêu là **đọc lại** chứ không phải **áp dụng thay đổi**, ưu tiên `find` trong context phù hợp, `refresh` với managed instance, hoặc truy vấn đọc rõ nghĩa.
+When the goal is **re-reading** rather than **applying changes**, prefer `find` in an appropriate context, `refresh` on a managed instance, or explicit read queries.
 
-## 9. EntityManager mới sau commit: kiểm tra ranh giới quan trọng nhất
+## 9. A new EntityManager after commit: verifying the most important boundary
 
-### 9.1. Vì sao một context khác hữu ích?
+### 9.1. Why is a separate context useful?
 
-Một `EntityManager` mới có persistence context cấp 1 khác. Nếu tạo nó **sau khi transaction ghi đã commit**, ta có thể kiểm tra cách một transaction đọc mới quan sát thay đổi.
+A new `EntityManager` has a separate L1 persistence context. Creating it **after the write transaction commits** lets you observe how a fresh read transaction sees the change.
 
 ```text
 EntityManager A                       EntityManager B
@@ -443,19 +443,19 @@ modify name
 flush SQL UPDATE
 commit TX A
 close A
-                                     create B
-                                     begin TX B (nếu cần)
-                                     find Product #7
-                                     assert database-visible state
-                                     end TX B
-                                     close B
+                                      create B
+                                      begin TX B (if needed)
+                                      find Product #7
+                                      assert database-visible state
+                                      end TX B
+                                      close B
 ```
 
-Cách này mạnh hơn việc gọi lại `find` trong context cũ, bởi nó tránh tính đồng nhất của instance managed trước đó.
+This is stronger than calling `find` again in the old context because it eliminates prior managed-instance identity.
 
-### 9.2. Ví dụ Java SE đầy đủ
+### 9.2. Complete Java SE example
 
-Giả sử có `EntityManagerFactory emf` đã cấu hình persistence unit và Product #7 đang tồn tại:
+Assume a configured `EntityManagerFactory emf` and an existing Product #7:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -469,20 +469,20 @@ public class ProductUpdateVerification {
     public static void updateAndVerify(
             EntityManagerFactory emf, Long id) {
 
-        // Pha 1: ghi và commit.
+        // Phase 1: write and commit.
         EntityManager writer = emf.createEntityManager();
         try {
             writer.getTransaction().begin();
 
             Product product = writer.find(Product.class, id);
             if (product == null) {
-                throw new IllegalArgumentException("Không có Product");
+                throw new IllegalArgumentException("Product not found");
             }
 
             product.rename("Mechanical Keyboard");
             product.changePrice(new BigDecimal("159000.00"));
 
-            writer.flush(); // Đồng bộ để phát hiện lỗi sớm.
+            writer.flush(); // Sync to catch errors early.
             writer.getTransaction().commit();
         } catch (RuntimeException ex) {
             if (writer.getTransaction().isActive()) {
@@ -493,7 +493,7 @@ public class ProductUpdateVerification {
             writer.close();
         }
 
-        // Pha 2: đọc độc lập sau commit.
+        // Phase 2: independent read after commit.
         EntityManager reader = emf.createEntityManager();
         try {
             reader.getTransaction().begin();
@@ -501,19 +501,19 @@ public class ProductUpdateVerification {
             Product reloaded = reader.find(Product.class, id);
             if (reloaded == null) {
                 throw new AssertionError(
-                    "Product đã biến mất sau commit");
+                    "Product disappeared after commit");
             }
 
             if (!Objects.equals(
                     "Mechanical Keyboard", reloaded.getName())) {
                 throw new AssertionError(
-                    "Tên đọc lại không đúng dữ liệu mong đợi");
+                    "Reloaded name does not match expected data");
             }
 
             if (reloaded.getPrice().compareTo(
                     new BigDecimal("159000.00")) != 0) {
                 throw new AssertionError(
-                    "Đơn giá đọc lại không đúng");
+                    "Reloaded unit price does not match");
             }
 
             reader.getTransaction().commit();
@@ -529,37 +529,37 @@ public class ProductUpdateVerification {
 }
 ```
 
-Ở pha 1, `flush` giúp phát hiện lỗi sớm, còn **`commit`** mới xác nhận transaction. Ở pha 2, `reader` được tạo sau khi writer đóng và có một context riêng. Ví dụ tạo transaction đọc để ranh giới quan sát rõ ràng trong `RESOURCE_LOCAL`.
+In Phase 1, `flush` helps detect errors early, while **`commit`** confirms the transaction. In Phase 2, `reader` is created after `writer` closes and owns a separate context. The example opens a read transaction to make the observation boundary explicit in `RESOURCE_LOCAL`.
 
-**Lưu ý về L2 cache:** một `reader` mới không tự chứng minh nó luôn thực hiện SELECT từ bảng. Nếu provider bật shared cache, dữ liệu có thể được phục vụ qua L2. Để kiểm tra **dữ liệu SQL thật**, có thể thêm chính sách bypass cache hoặc truy vấn scalar/JDBC như phần sau.
+**Note on L2 cache:** a new `reader` does not itself prove a table SELECT always runs. If the provider enables a shared cache, data may be served from L2. To verify **real SQL table data**, add a cache-bypass policy or run a scalar/JDBC query as shown next.
 
-### 9.3. Vì sao không chỉ tạo EntityManager mới trước commit?
+### 9.3. Why not simply create a new EntityManager before commit?
 
-Một `EntityManager` mới có L1 context khác, nhưng nếu đọc khi writer chưa commit, nó có thể:
+A new `EntityManager` has a separate L1 context, yet if it reads before `writer` commits, it may:
 
-- Không thấy thay đổi vì isolation như `READ COMMITTED`.
-- Bị chặn bởi lock, tùy DB và truy vấn.
-- Nhìn thấy dữ liệu theo snapshot cũ trong một transaction đã bắt đầu trước đó.
-- Trong môi trường chia sẻ cùng transaction JTA, nhận một góc nhìn khác với mong đợi “transaction độc lập”.
+- Not see the change due to isolation such as `READ COMMITTED`.
+- Block on locks, depending on DB and query.
+- Read stale data from an older snapshot in an already-started transaction.
+- In environments sharing the same JTA transaction, get a different view than an "independent transaction".
 
-Vì vậy, nếu mục tiêu là xác minh **một người đọc độc lập thấy dữ liệu sau commit**, phải làm rõ ranh giới giao dịch: **writer commit thành công trước, reader bắt đầu transaction mới sau đó**.
+Therefore, if the goal is verifying **an independent reader sees data after commit**, keep the transaction order strict: **writer commits successfully first, reader begins a new transaction afterward**.
 
-## 10. Bypass shared cache khi cần nhìn database
+## 10. Bypassing shared cache when you need to inspect the database
 
-### 10.1. L1 và L2 là hai cơ chế khác nhau
+### 10.1. L1 and L2 are two different mechanisms
 
-| Cache | Phạm vi | Tại sao ảnh hưởng xác minh |
+| Cache | Scope | Why it affects verification |
 |---|---|---|
-| L1 / persistence context | Một context | `find` có thể trả cùng managed instance đã đổi |
-| L2 / shared cache | Chia sẻ giữa nhiều context, nếu bật | Context mới vẫn có thể nhận dữ liệu cache thay vì SELECT |
-| Query cache của provider | Thường là tính năng không chuẩn JPA | Một số query có thể được phục vụ theo cơ chế riêng |
-| Cache phía ứng dụng/CDN/replica | Ngoài persistence context | API có thể đọc khác với database nguồn |
+| L1 / persistence context | Single context | `find` can return the same modified managed instance |
+| L2 / shared cache | Shared across contexts, if enabled | New context can still receive cached data instead of SELECT |
+| Provider query cache | Usually non-standard JPA feature | Certain queries may be served via proprietary caching |
+| App / CDN / replica cache | Outside persistence context | API may read differently from primary database |
 
-`clear()` hoặc `detach()` xử lý L1 theo phạm vi tương ứng. Nó **không tự xóa mọi cấp cache**.
+`clear()` or `detach()` handles L1 within its scope. They **do not automatically clear all cache levels**.
 
 ### 10.2. `CacheRetrieveMode.BYPASS`
 
-JPA cung cấp hint chuẩn để yêu cầu bỏ qua retrieval từ shared cache:
+JPA provides a standard hint requesting shared-cache retrieval bypass:
 
 ```java
 import jakarta.persistence.CacheRetrieveMode;
@@ -576,27 +576,27 @@ Product product = reader.find(
 );
 ```
 
-Đoạn này nên chạy trên **context mới hoặc context không đang quản lý Product cùng identity**. Nếu entity đã managed trong L1, một hint bypass L2 không tự biến `find` thành thao tác reload từ database.
+Run this on a **new context or a context not already managing that Product identity**. If the entity is already managed in L1, an L2-bypass hint does not automatically turn `find` into a database reload.
 
-`CacheRetrieveMode.BYPASS` chủ yếu điều khiển shared cache; các tính năng query cache hoặc provider extensions có thể yêu cầu cấu hình riêng. Nếu mục tiêu kiểm tra table row bằng SQL, dùng scalar native query/JDBC thường trực tiếp hơn.
+`CacheRetrieveMode.BYPASS` primarily controls the shared entity cache; query caches or provider extensions may require separate configuration. When verifying a table row via SQL, scalar native queries or JDBC are usually more direct.
 
-### 10.3. Evict cache có phù hợp không?
+### 10.3. Is evicting the cache appropriate?
 
-`EntityManagerFactory.getCache()` cung cấp API quản lý shared cache ở phạm vi phù hợp:
+`EntityManagerFactory.getCache()` offers an API to manage the shared cache appropriately:
 
 ```java
 emf.getCache().evict(Product.class, id);
 ```
 
-Nhưng **evict là hành động thay đổi trạng thái cache dùng chung**, không nên thực hiện bừa bãi chỉ để một bài test chạy qua. Nó có thể ảnh hưởng request khác hoặc che giấu bug cache invalidation thật sự.
+However, **evicting mutates shared cache state**, and should not be done recklessly just to make a test pass. It can affect other requests or mask genuine cache-invalidation bugs.
 
-Trong môi trường kiểm thử, dùng bypass hint hoặc một truy vấn database riêng thường rõ mục tiêu hơn. Nếu ứng dụng thật gặp stale data do L2, cần xem lại chiến lược cache, invalidation và đường cập nhật ngoài ORM thay vì evict mọi thứ như biện pháp lâu dài.
+In test environments, using a bypass hint or a dedicated database query is usually more targeted. If a production app hits stale L2 data, review caching strategy, invalidation, and non-ORM update paths instead of evicting everything as a permanent workaround.
 
-## 11. Truy vấn SQL trực tiếp để kiểm tra hàng thực tế
+## 11. Direct SQL queries to inspect the actual row
 
-### 11.1. Native scalar query trong cùng transaction
+### 11.1. Native scalar query in the same transaction
 
-Nếu chỉ cần một cột, thay vì yêu cầu JPA trả về một entity managed, có thể dùng native query trả về scalar:
+If you only need one column, instead of asking JPA to return a managed entity, use a native query returning a scalar:
 
 ```java
 Product product = em.find(Product.class, id);
@@ -613,18 +613,18 @@ Object dbValue = em.createNativeQuery(
 System.out.println(dbValue);
 ```
 
-Vì query trả về giá trị scalar chứ không ánh xạ lại thành entity managed, nó có thể kiểm tra giá trị SQL mà **transaction hiện tại** nhìn thấy, thay vì chỉ đọc `product.getName()`.
+Because the query returns a scalar value rather than mapping back to a managed entity, it inspects the SQL value seen by **the current transaction**, instead of merely reading `product.getName()`.
 
-Cần vẫn nhớ:
+Keep in mind:
 
-- Đây là **đọc trong transaction hiện tại**, không chứng minh dữ liệu đã commit.
-- Một số query provider có thể flush tự động trước truy vấn; vì muốn kiểm soát điểm xác minh, ta đã gọi `flush`.
-- SQL native và parameter binding phải phù hợp với database/provider.
-- Nếu trigger tác động sau commit hoặc logic ghi async, query này không nhất thiết thấy tác động cuối cùng.
+- This is a **read within the current transaction**, not proof data has committed.
+- Some providers may auto-flush before the query; to control the verification point, we called `flush`.
+- Native SQL and parameter binding must match the database/provider.
+- If a trigger applies post-commit or async logic writes later, this query will not necessarily see the final effect.
 
-### 11.2. Truy vấn bằng JDBC ở một transaction đọc độc lập
+### 11.2. Querying via JDBC in an independent read transaction
 
-Với yêu cầu xác minh vật lý tại database nguồn, một connection JDBC mới có thể kiểm tra trực tiếp sau writer commit:
+For physical verification on the primary database, a new JDBC connection can check directly after writer commit:
 
 ```java
 import javax.sql.DataSource;
@@ -660,32 +660,32 @@ public final class ProductSqlVerifier {
 }
 ```
 
-Khi gọi từ một quy trình xác minh, hãy đảm bảo transaction ghi đã **commit**, connection đọc không bị buộc vào transaction ghi cũ, và `DataSource` thực sự trỏ tới **database nguồn cần kiểm tra**.
+When invoked from a verification step, ensure the write transaction has **committed**, the read connection is not enlisted in the old write transaction, and `DataSource` points to the **actual source database under inspection**.
 
-Không nên tự mở JDBC connection riêng giữa một transaction chưa commit rồi thấy dữ liệu cũ và kết luận ORM không hoạt động. Theo `READ COMMITTED` thông thường, một transaction khác không thấy dữ liệu chưa commit.
+Do not open a separate JDBC connection mid-uncommitted transaction, see old data, and conclude the ORM is broken. Under standard `READ COMMITTED`, another transaction cannot see uncommitted data.
 
-### 11.3. JDBC cùng connection với ORM và JDBC connection mới khác nhau
+### 11.3. JDBC sharing the ORM connection vs. a new JDBC connection
 
-- **Cùng connection/transaction ghi**: có thể thấy thay đổi của chính transaction; vẫn chưa chứng minh commit.
-- **Connection mới/transaction mới sau commit**: phù hợp kiểm tra dữ liệu đã được công bố cho reader độc lập.
-- **Connection trên replica**: có thể bị replication lag, nên kết quả khác nguồn chính trong một khoảng thời gian.
+- **Same connection/write transaction**: can see this transaction's own changes; still does not prove commit.
+- **New connection/new transaction after commit**: suitable for verifying data published to independent readers.
+- **Connection to a replica**: may suffer replication lag, yielding results different from the primary for a window of time.
 
-Khi so sánh, phải nêu rõ đang dùng **connection nào, transaction nào và DB instance nào**. Không dùng khái niệm “query SQL trực tiếp” như một bảo đảm tuyệt đối nếu chưa chỉ ra ngữ cảnh đọc.
+When comparing, specify **which connection, which transaction, and which DB instance** is used. Do not treat "direct SQL query" as an absolute proof without specifying the read context.
 
-## 12. Database trigger, default và cột do server quản lý
+## 12. Database triggers, defaults, and server-managed columns
 
-Một lý do quan trọng để đọc lại sau flush là database có thể thay đổi dữ liệu **khác với giá trị Java gửi xuống**.
+An important reason to re-read after flush is that the database can alter values **differently from what Java sent**.
 
-### 12.1. Ví dụ cột được tính bởi trigger
+### 12.1. Example column computed by a trigger
 
-Giả sử bảng `products` có cột `normalized_sku` do database cập nhật từ `sku`:
+Suppose `products` has a `normalized_sku` column updated by the database from `sku`:
 
 ```sql
 ALTER TABLE products
 ADD COLUMN normalized_sku VARCHAR(255);
 ```
 
-Có thể có trigger ở database tự chuẩn hóa giá trị SKU. Entity chỉ đọc cột này:
+A database trigger may normalize the SKU value automatically. The entity only reads this column:
 
 ```java
 @Column(
@@ -700,11 +700,11 @@ public String getNormalizedSku() {
 }
 ```
 
-Ví dụ `Product` mới có `sku = "  KEYBOARD-01  "`. Database trigger có thể ghi `normalized_sku = "KEYBOARD-01"` khi INSERT.
+For instance, a new `Product` has `sku = "  KEYBOARD-01  "`. The database trigger writes `normalized_sku = "KEYBOARD-01"` on INSERT.
 
-Nếu JPA chưa đọc lại giá trị DB tính, `product.getNormalizedSku()` có thể vẫn là `null` sau `persist`/`flush`, dù hàng SQL đã có giá trị do trigger.
+If JPA has not re-read the DB-computed value, `product.getNormalizedSku()` may still be `null` after `persist`/`flush`, even though the SQL row already holds the trigger-generated value.
 
-Một hướng đọc lại trong **transaction hiện tại**:
+One way to re-read inside the **current transaction**:
 
 ```java
 em.persist(product);
@@ -714,17 +714,17 @@ em.refresh(product);
 String normalized = product.getNormalizedSku();
 ```
 
-Nếu cần xác nhận giá trị **đã commit**, dùng context/SQL đọc mới **sau commit**. Trong một số provider có annotation/hint cho trường generated để tự lấy dữ liệu từ DB; đó là tính năng cần hiểu theo provider, không phải lý do bỏ kiểm tra.
+To verify the **committed** value, use a fresh read context/SQL **after commit**. Some providers offer annotations/hints for generated fields to retrieve values from the DB automatically; understand those per provider rather than skipping verification.
 
-### 12.2. `@Column(insertable=false, updatable=false)` không tự chạy SELECT
+### 12.2. `@Column(insertable=false, updatable=false)` does not automatically run SELECT
 
-Hai thuộc tính `insertable=false` và `updatable=false` hướng dẫn ORM không đưa cột đó vào câu INSERT/UPDATE tương ứng. Chúng **không** tự bảo đảm rằng sau flush Java field đã mang giá trị trigger/default.
+`insertable=false` and `updatable=false` instruct the ORM to omit the column from INSERT/UPDATE statements respectively. They **do not** guarantee that after flush the Java field holds the trigger/default value.
 
-Nếu cột được tạo bởi database default, generated column hoặc trigger, cần một cơ chế đọc lại phù hợp khi ứng dụng cần giá trị ngay.
+If a column is populated by a database default, generated column, or trigger, use an appropriate readback mechanism when the application needs the value immediately.
 
-### 12.3. Trigger có thể thay nhiều hàng/bảng
+### 12.3. Triggers can modify multiple rows/tables
 
-Một trigger INSERT OrderLine có thể cập nhật tổng tiền ở `orders` hoặc ghi một audit row. `flush` trên OrderLine không tự làm managed `Order` trong persistence context trở nên mới nhất:
+An OrderLine INSERT trigger might update a total on `orders` or insert an audit row. Calling `flush` on OrderLine does not automatically make a managed `Order` in the persistence context up to date:
 
 ```java
 Order order = em.find(Order.class, orderId);
@@ -732,22 +732,22 @@ Order order = em.find(Order.class, orderId);
 em.persist(newLine);
 em.flush();
 
-// order.getTotal() có thể vẫn giữ snapshot cũ.
+// order.getTotal() may still hold the old snapshot.
 ```
 
-Có thể `refresh(order)` nếu Order managed và muốn đọc tổng tiền mới trong cùng transaction; hoặc dùng SQL scalar. Để kiểm tra bảng audit sau commit, dùng transaction/context độc lập. Những thay đổi từ DB không đi qua dirty checking của entity đang quản lý có thể làm context mang trạng thái cũ.
+You can `refresh(order)` if Order is managed and you want to read the new total inside the same transaction, or use scalar SQL. To inspect the audit table after commit, use an independent transaction/context. DB modifications bypassing managed-entity dirty checking can leave the context holding stale state.
 
-### 12.4. Version và trigger không được quản lý tùy tiện song song
+### 12.4. Versions and triggers must not be managed concurrently at random
 
-Nếu dùng `@Version`, hãy để JPA quản lý version theo metadata của nó. Nếu trigger database cũng tự tăng cùng cột mà ORM không biết, optimistic locking có thể gặp sai lệch.
+When using `@Version`, let JPA manage the version per its metadata. If a database trigger also increments the same column unbeknownst to the ORM, optimistic locking will drift and fail.
 
-Khi kết hợp ORM và DB-owned columns, phải quyết định **nguồn quyền ghi** cho từng cột, đồng bộ schema, trigger và mapping. Không sửa version bằng SQL ngoài ORM mà không có chiến lược quản lý nhất quán.
+When combining ORMs and DB-owned columns, assign a clear **source of write authority** for each column and keep schema, triggers, and mappings aligned. Do not mutate version columns via SQL outside the ORM without a coordinated versioning strategy.
 
-## 13. Xác minh thao tác INSERT, UPDATE và DELETE
+## 13. Verifying INSERT, UPDATE, and DELETE operations
 
-Không phải phép xác minh nào cũng giống nhau.
+Not all verifications look the same.
 
-### 13.1. INSERT: ID được cấp không chứng minh commit
+### 13.1. INSERT: an allocated ID does not prove commit
 
 ```java
 Product product = new Product(
@@ -761,17 +761,17 @@ em.persist(product);
 Long id = product.getId();
 ```
 
-Với `IDENTITY`, provider có thể cần INSERT sớm để lấy ID; với `SEQUENCE`, ID có thể được cấp trước khi INSERT hàng. **`id != null` không chứng minh đã commit**.
+With `IDENTITY`, the provider may need an early INSERT to obtain the ID; with `SEQUENCE`, the ID can be allocated prior to inserting the row. **`id != null` does not prove commit**.
 
-Một quy trình kiểm chứng INSERT:
+An INSERT verification flow:
 
-1. Tạo entity mới và `persist`.
-2. `flush` để đưa pending INSERT/constraint tới database trong transaction.
-3. Commit thành công.
-4. Mở context/transaction đọc mới.
-5. Tìm ID và xác nhận các cột bắt buộc, hoặc đọc scalar bằng SQL trên database nguồn.
+1. Create the new entity and call `persist`.
+2. `flush` to push pending INSERT/constraints to the database inside the transaction.
+3. Commit successfully.
+4. Open a fresh read context/transaction.
+5. Look up by ID and verify required columns, or read scalars via SQL on the source database.
 
-### 13.2. UPDATE: getter không chứng minh SQL UPDATE
+### 13.2. UPDATE: getters do not prove SQL UPDATE
 
 ```java
 Product managed = em.find(Product.class, id);
@@ -780,40 +780,40 @@ managed.rename("Keyboard V2");
 System.out.println(managed.getName()); // "Keyboard V2"
 ```
 
-Giá trị trên chỉ được gán trong bộ nhớ. Muốn kiểm chứng sau cập nhật, cần flush/commit và đọc mới, hoặc dùng `refresh`/SQL để kiểm tra góc nhìn transaction hiện tại.
+That value was only assigned in memory. To verify after updating, flush/commit and re-read fresh, or use `refresh`/SQL to inspect the current transaction's view.
 
-Một tình huống đặc biệt: thay một thuộc tính thành **cùng giá trị cũ** có thể không phát SQL UPDATE do dirty checking. Vì vậy, “đã gọi setter” không bảo đảm “phải có SQL UPDATE”.
+A special case: changing an attribute to **the exact same old value** may emit no SQL UPDATE due to dirty checking. Thus, "a setter ran" does not guarantee "an SQL UPDATE must occur".
 
-### 13.3. DELETE: context có thể biết entity removed trước khi database xóa
+### 13.3. DELETE: context knows an entity is removed before DB commits deletion
 
 ```java
 Product product = em.find(Product.class, id);
 em.remove(product);
 
-// Product đang được đánh dấu removed.
-// Chưa chắc DELETE đã phát hoặc commit.
+// Product is marked removed.
+// DELETE is not guaranteed to have fired or committed yet.
 ```
 
-`EntityManager.contains(product)` với removed state không phải bằng chứng hàng đã bị xóa vật lý. Để kiểm chứng DELETE, commit rồi dùng một context mới:
+`EntityManager.contains(product)` in removed state is not proof that the row was physically deleted. To verify DELETE, commit and use a fresh context:
 
 ```java
 Product found = reader.find(Product.class, id);
 if (found != null) {
-    throw new AssertionError("Product vẫn tồn tại sau DELETE");
+    throw new AssertionError("Product still exists after DELETE");
 }
 ```
 
-Một lượt kiểm tra SQL `SELECT COUNT(*)` trên bảng nguồn sau commit có thể giúp phân biệt cache/provider behavior nếu cần.
+An SQL `SELECT COUNT(*)` check on the primary table after commit helps distinguish cache/provider behavior if needed.
 
-### 13.4. Xóa association khác xóa entity
+### 13.4. Deleting an association differs from deleting an entity
 
-Với `@ManyToMany`, gỡ một phần tử thường xóa **hàng trong join table**, không xóa entity đích. Muốn kiểm tra thao tác đó, hãy đọc **đúng bảng liên kết**, không chỉ kiểm tra `Product` có còn tồn tại hay không.
+With `@ManyToMany`, removing an element usually deletes a **row in the join table**, not the target entity. To verify that operation, inspect **the join table itself**, not just whether `Product` still exists.
 
-Với `orphanRemoval=true`, gỡ child có thể dẫn tới DELETE entity con. Bài kiểm tra phải xác định đúng kỳ vọng theo lifecycle mapping: unlink hay delete, và đọc đúng bảng sau commit.
+With `orphanRemoval=true`, removing a child can lead to DELETing the child entity. Verification tests must align expectations with lifecycle mapping—unlink vs. delete—and inspect the right table post-commit.
 
-## 14. JPQL bulk UPDATE/DELETE và native SQL: context có thể stale
+## 14. JPQL bulk UPDATE/DELETE and native SQL: context can become stale
 
-### 14.1. Bulk update bỏ qua state đồng bộ của từng managed entity
+### 14.1. Bulk updates bypass per-entity managed synchronization
 
 ```java
 Product product = em.find(Product.class, id);
@@ -821,24 +821,24 @@ Product product = em.find(Product.class, id);
 em.createQuery(
         "update Product p set p.name = :name where p.id = :id"
     )
-    .setParameter("name", "Tên được sửa bằng bulk JPQL")
+    .setParameter("name", "Updated via bulk JPQL")
     .setParameter("id", id)
     .executeUpdate();
 
 System.out.println(product.getName());
 ```
 
-JPQL bulk update làm việc trực tiếp qua query ở database và **không tự sửa mọi managed instance hiện có**. `product.getName()` có thể mang giá trị cũ; `em.contains(product)` vẫn có thể true.
+JPQL bulk updates execute directly via database query and **do not automatically update existing managed instances**. `product.getName()` can still return the old value; `em.contains(product)` remains true.
 
-Ngay cả gọi:
+Even calling:
 
 ```java
 Product again = em.find(Product.class, id);
 ```
 
-cũng có thể trả lại chính `product` cũ từ L1. Đây là một trong những trường hợp cần **`refresh`, `clear` hoặc context mới** để đọc lại.
+can return the exact same stale `product` from L1. This is one of the primary cases requiring **`refresh`, `clear`, or a fresh context** to re-read.
 
-### 14.2. Bulk DELETE và entity đã tải
+### 14.2. Bulk DELETE and already-loaded entities
 
 ```java
 Product product = em.find(Product.class, id);
@@ -850,13 +850,13 @@ em.createQuery(
     .executeUpdate();
 ```
 
-Đối tượng `product` đang managed có thể vẫn ở persistence context dù hàng database đã bị xóa bởi bulk query. Lần đọc lại trong cùng context có thể gây nhầm. Sau transaction thành công, kiểm tra bằng context mới và, nếu cần, SQL độc lập.
+The managed `product` object can remain in the persistence context even though the database row was deleted by the bulk query. Reading again in the same context can mislead. After the transaction succeeds, verify with a fresh context and, if needed, independent SQL.
 
-Bulk JPQL thường không áp dụng lifecycle callbacks/cascade REMOVE cho từng entity như `em.remove()`. Vì vậy, khi kiểm tra cần phân biệt **kết quả DML trong database** với **trạng thái object graph trong ORM**.
+Bulk JPQL generally does not apply per-entity lifecycle callbacks or `REMOVE` cascades like `em.remove()`. Therefore, when verifying, distinguish **DML effects in the database** from **object graph state in the ORM**.
 
-### 14.3. SQL ngoài JPA còn gây stale mạnh hơn
+### 14.3. External SQL outside JPA causes even stronger staleness
 
-Nếu một job, trigger, stored procedure hoặc một ứng dụng khác cập nhật bảng mà persistence context đang quản lý, JPA không nhất thiết biết thay đổi đó.
+If a job, trigger, stored procedure, or another application updates a table managed by a persistence context, JPA does not necessarily know about the change.
 
 ```text
 EM1 loads Product#7 name="Old"
@@ -868,54 +868,54 @@ EM1 still has Product#7 name="Old"
 EM1.find(Product#7) may return "Old"
 ```
 
-Đọc mới từ một transaction/context riêng là cách kiểm chứng phù hợp hơn; với transaction isolation có snapshot, context cũ cũng có thể không thấy thay đổi của transaction khác dù đã gọi một SQL SELECT mới.
+Reading fresh from a separate transaction/context is the proper check; under snapshot isolation, an old context might not see another transaction's changes even if it ran a new SQL SELECT.
 
-## 15. Transaction isolation: vì sao một SELECT mới vẫn chưa chắc là “giá trị mới nhất”?
+## 15. Transaction isolation: why can a new SELECT still miss "the latest value"?
 
 ### 15.1. `READ COMMITTED`
 
-Nhiều database dùng isolation `READ COMMITTED` trong các tình huống phổ biến. Một SELECT trong transaction này nhìn thấy dữ liệu đã commit phù hợp với thời điểm truy vấn của nó, cùng những thay đổi của chính transaction.
+Many databases use `READ COMMITTED` isolation in common setups. A SELECT in such a transaction sees committed data as of the query's start time, plus the transaction's own changes.
 
-Ví dụ:
+Example:
 
 ```text
 TX A: UPDATE products SET name='New' WHERE id=7
-TX A: flush; chưa commit
+TX A: flushes; not yet committed
 
 TX B: SELECT name FROM products WHERE id=7
-      thường vẫn thấy 'Old' ở READ COMMITTED
+      typically still sees 'Old' under READ COMMITTED
 
-TX A: commit
+TX A: commits
 
 TX C: SELECT name FROM products WHERE id=7
-      có thể thấy 'New' nếu không có cập nhật khác/caches bất thường
+      may see 'New' barring other updates/unusual caches
 ```
 
-Vì vậy, mở `EntityManager` mới nhưng **đọc trước khi TX A commit** không kiểm chứng việc thay đổi đã được công bố cho reader khác.
+Thus, opening a new `EntityManager` but **reading before TX A commits** does not verify that changes were published to other readers.
 
-### 15.2. `REPEATABLE READ` và snapshot cũ
+### 15.2. `REPEATABLE READ` and stale snapshots
 
-Trong nhiều hệ quản trị dùng snapshot isolation hoặc repeatable read, một transaction đọc đã bắt đầu từ trước có thể tiếp tục nhìn thấy snapshot cũ, ngay cả khi transaction ghi khác đã commit.
+In many DBMSs using snapshot isolation or repeatable read, a read transaction that started earlier continues seeing its old snapshot, even after another write transaction commits.
 
 ```text
-TX Reader: bắt đầu, snapshot thấy name="Old"
-TX Writer: đổi name="New" và commit
-TX Reader: chạy SELECT mới nhưng vẫn có thể thấy "Old"
+TX Reader: starts, snapshot sees name="Old"
+TX Writer: changes name="New" and commits
+TX Reader: runs a new SELECT yet may still see "Old"
 ```
 
-Vì thế khi cần xác minh “sau commit một reader mới thấy gì”, nên **bắt đầu transaction đọc sau commit**, không chỉ gọi lại SELECT trong transaction đọc lâu đời.
+Hence, when verifying "what does a new reader see after commit", **begin the read transaction after commit**, rather than re-running SELECT in a long-lived read transaction.
 
-Các chi tiết phụ thuộc DB, isolation level và câu query. Không có một quy tắc chung “mọi SELECT sau commit luôn thấy giá trị mới” nếu reader còn dùng snapshot cũ hoặc nguồn dữ liệu bị lag.
+Exact details depend on DB, isolation level, and query. There is no universal rule that "every SELECT after commit always sees the new value" if the reader uses an old snapshot or reads from a lagging source.
 
-### 15.3. Uncommitted read không phải mục tiêu kiểm thử thông thường
+### 15.3. Uncommitted reads are not normal verification targets
 
-Một số mức isolation có thể cho phép dirty reads. Nhưng kiểm chứng dữ liệu “đã lưu thành công” thường nên tập trung vào **committed state**, thay vì nhìn thấy một update có thể rollback.
+Some isolation levels allow dirty reads. However, verifying data "saved successfully" should focus on **committed state**, rather than observing an update that might still roll back.
 
-Hãy xác định yêu cầu hệ thống về tính nhất quán và tách bài kiểm tra “flush đã đưa SQL tới DB trong transaction” khỏi bài kiểm tra “commit đã thành công”.
+Clarify your system's consistency expectations and separate testing "flush pushed SQL to DB inside the transaction" from testing "commit succeeded".
 
-## 16. Khi đọc từ replica, cache bên ngoài hoặc hệ thống khác
+## 16. Reading from replicas, external caches, or other systems
 
-Trong kiến trúc có primary database và read replica:
+In architectures with a primary database and read replicas:
 
 ```text
 Application write
@@ -928,36 +928,36 @@ Primary DB --- commit
 Read replica --- may lag
        |
        v
-GET /product/7 (route to replica)
+GET /product/7 (routed to replica)
 ```
 
-Một transaction mới đọc từ primary ngay sau commit có thể thấy dữ liệu mới, trong khi GET endpoint đi qua replica vẫn trả dữ liệu cũ trong một khoảng thời gian.
+A fresh transaction reading from the primary right after commit sees new data, while a `GET` endpoint routed to a replica may still return old data briefly.
 
-Khi xác minh, phải chọn **đúng mục tiêu**:
+When verifying, choose the **right target**:
 
-- Kiểm chứng JPA mapping và transaction commit: đọc từ primary.
-- Kiểm chứng hành vi API “read your writes”: đọc qua đúng luồng API/routing có chính sách consistency phù hợp.
-- Kiểm chứng eventual consistency: dùng cơ chế quan sát/retry có giới hạn, không giả định có kết quả tức thì.
+- Verifying JPA mapping and transaction commit: read from primary.
+- Verifying "read your writes" API behavior: read through the actual API/routing path configured with appropriate consistency policies.
+- Verifying eventual consistency: use bounded observation/retry mechanisms rather than assuming instant propagation.
 
-Tương tự, cache cấp ứng dụng, HTTP cache hoặc search index bất đồng bộ có thể chưa được cập nhật ngay. `em.flush()` không điều khiển việc cập nhật một search index hoặc replica ngoài transaction.
+Similarly, application-level caches, HTTP caches, or asynchronous search indexes may not update immediately. `em.flush()` does not control updating an external search index or replica outside the transaction.
 
-Nếu hệ thống có retry xác minh, cần timeout, backoff và tiêu chí thất bại rõ ràng; không dùng vòng lặp chờ vô hạn trong transaction ghi.
+If verification retries are used, enforce timeouts, backoff, and clear failure criteria; never run unbounded polling loops inside a write transaction.
 
-## 17. Spring Data JPA: tránh kiểm tra qua repository trong cùng context
+## 17. Spring Data JPA: avoid verifying via repository inside the same context
 
-### 17.1. `saveAndFlush()` chưa phải commit
+### 17.1. `saveAndFlush()` is not commit yet
 
-Trong Spring Data JPA có:
+In Spring Data JPA:
 
 ```java
 Product saved = productRepository.saveAndFlush(product);
 ```
 
-`saveAndFlush` yêu cầu lưu và flush theo semantics repository/JPA, nhưng **không bảo đảm transaction bên ngoài đã commit**. Nếu method đang chạy trong `@Transactional` của service, transaction có thể kết thúc sau khi method service trả về.
+`saveAndFlush` saves and requests a flush per repository/JPA semantics, yet **does not guarantee the enclosing transaction has committed**. If the method runs inside a service `@Transactional`, the transaction may end only after the service method returns.
 
-Không nên suy ra gọi `saveAndFlush` rồi `findById` trong cùng transaction là phép đọc độc lập.
+Do not treat calling `saveAndFlush` followed by `findById` in the same transaction as an independent read.
 
-### 17.2. `findById` có thể sử dụng persistence context đang có
+### 17.2. `findById` may reuse the active persistence context
 
 ```java
 @Transactional
@@ -968,11 +968,11 @@ public void updateProduct(Long id) {
 
     Product checked = repository.findById(id).orElseThrow();
 
-    // checked có thể chính là instance managed product.
+    // checked may be the exact same managed product instance.
 }
 ```
 
-Không có gì bảo đảm câu `findById` thứ hai phát một SELECT mới. Nếu muốn kiểm tra đúng database state trong transaction:
+There is no guarantee the second `findById` issues a fresh SELECT. To check database state inside the transaction:
 
 ```java
 @Transactional
@@ -981,19 +981,19 @@ public void updateAndCheckInSameTransaction(Long id) {
     product.rename("New");
 
     em.flush();
-    em.refresh(product); // DB-visible state của transaction này.
+    em.refresh(product); // DB-visible state for this transaction.
 
     if (!"New".equals(product.getName())) {
-        throw new IllegalStateException("Không đúng kết quả mong đợi");
+        throw new IllegalStateException("Unexpected result");
     }
 }
 ```
 
-Nhưng đây vẫn **chưa phải kiểm tra sau commit từ reader độc lập**.
+Still, this is **not yet a post-commit check from an independent reader**.
 
-### 17.3. Hai transaction riêng trong kiểm thử Spring
+### 17.3. Two separate transactions in Spring tests
 
-Một ví dụ không đặt `@Transactional` trên **toàn test method**, dùng `TransactionTemplate` thực hiện transaction ghi rồi transaction đọc:
+An example without putting `@Transactional` on the **entire test method**, using `TransactionTemplate` for a write transaction followed by a read transaction:
 
 ```java
 @SpringBootTest
@@ -1010,7 +1010,7 @@ class ProductPersistenceIT {
         Long id = transactionTemplate.execute(status -> {
             Product p = em.find(Product.class, 7L);
             if (p == null) {
-                throw new IllegalStateException("Thiếu dữ liệu mẫu");
+                throw new IllegalStateException("Missing seed data");
             }
 
             p.rename("Mechanical Keyboard");
@@ -1019,7 +1019,7 @@ class ProductPersistenceIT {
             return p.getId();
         });
 
-        // TransactionTemplate đã kết thúc transaction ghi ở trên.
+        // TransactionTemplate has ended the write transaction above.
         transactionTemplate.executeWithoutResult(status -> {
             Product actual = em.find(Product.class, id);
 
@@ -1030,13 +1030,13 @@ class ProductPersistenceIT {
 }
 ```
 
-Cần các import JUnit, Spring Test, transaction và JPA phù hợp; ví dụ giả định Product #7 đã được seed trong database test. Với transaction-scoped persistence context đúng cấu hình, hai lời gọi `TransactionTemplate` tách thành hai transaction và context được quản lý theo ranh giới đó.
+Appropriate JUnit, Spring Test, transaction, and JPA imports are needed; the example assumes Product #7 is seeded in the test database. With a properly configured transaction-scoped persistence context, the two `TransactionTemplate` calls run in separate transactions with corresponding context boundaries.
 
-Để kiểm chứng mạnh hơn khi có shared cache hoặc Open EntityManager in View, hãy bypass shared cache và/hoặc dùng SQL/JDBC từ một connection đọc mới. Không giả định mọi thiết lập Spring Test đều tự động mở context mới chỉ vì gọi thêm một repository method.
+For stronger verification when shared caches or Open EntityManager in View are active, bypass the shared cache and/or use SQL/JDBC from a new read connection. Do not assume every Spring Test setup automatically opens a fresh context merely because another repository method is called.
 
-### 17.4. `@DataJpaTest` và rollback mặc định
+### 17.4. `@DataJpaTest` and default rollback
 
-Nhiều kiểm thử `@DataJpaTest` chạy trong transaction được rollback sau test. Ví dụ:
+Many `@DataJpaTest` tests execute inside a transaction rolled back after the test. Example:
 
 ```java
 @DataJpaTest
@@ -1066,30 +1066,30 @@ class ProductRepositoryTest {
 }
 ```
 
-Bài test này hữu ích để kiểm tra mapping và **đọc lại sau flush trong transaction test**, nhưng không chứng minh rằng dữ liệu còn tồn tại sau một commit thật. Cuối bài test, transaction có thể rollback theo cơ chế của Spring Test.
+This test is useful for verifying mappings and **re-reading after flush inside the test transaction**, though it does not prove data survives a real commit. At the end of the test, the transaction may roll back per Spring Test defaults.
 
-Khi cần kiểm tra commit thật, hãy tạo ranh giới transaction rõ ràng theo Spring Test utilities hoặc thực hiện integration test có transaction ghi/đọc độc lập. **Đừng gọi assert sau `clear` là “đã xác minh sau commit” nếu transaction chưa commit.**
+When testing a real commit, establish explicit transaction boundaries with Spring Test utilities or write an integration test with independent write/read transactions. **Never call assertions after `clear` "verified after commit" if the transaction has not committed.**
 
-### 17.5. `@Transactional` và self-invocation
+### 17.5. `@Transactional` and self-invocation
 
-Trong các ứng dụng dùng proxy-based transaction interception, lời gọi từ một method sang method khác **trên chính object `this`** có thể không đi qua Spring proxy. Vì vậy, đặt `@Transactional(propagation=REQUIRES_NEW)` lên một method rồi gọi `this.verify()` không bảo đảm mở transaction mới như mong đợi.
+In applications using proxy-based transaction interception, calling a method **on `this`** from another method in the same object can bypass the Spring proxy. Thus, annotating a method with `@Transactional(propagation=REQUIRES_NEW)` and calling `this.verify()` does not guarantee opening a new transaction.
 
-Nếu thiết kế cần một reader transaction độc lập, dùng service/proxy phù hợp hoặc `TransactionTemplate`; đồng thời chú ý transaction ghi phải commit trước khi reader bắt đầu. Không mở reader `REQUIRES_NEW` bên trong writer chưa commit rồi kỳ vọng thấy dữ liệu chưa được commit.
+When a design requires an independent reader transaction, call through an appropriate service/proxy or `TransactionTemplate`; also ensure the writer transaction commits before the reader begins. Never open a `REQUIRES_NEW` reader inside an uncommitted writer expecting it to see uncommitted data.
 
-## 18. Kỹ thuật kiểm thử chống “false positive”
+## 18. Testing techniques to prevent "false positives"
 
-Một **false positive** là test báo thành công dù không kiểm chứng được điều nó tuyên bố. Với JPA, có vài mẫu rất thường gặp.
+A **false positive** is a test that passes without actually proving what it claims to test. In JPA, several patterns occur frequently.
 
-### 18.1. Chỉ assert trên object vừa sửa
+### 18.1. Asserting only on the object just modified
 
 ```java
 product.rename("New");
 assertEquals("New", product.getName());
 ```
 
-Đây là kiểm thử setter/logic Java, **không phải persistence test**.
+This tests a Java setter/logic, **not persistence**.
 
-### 18.2. Flush rồi query trong context cũ
+### 18.2. Flushing then querying in the old context
 
 ```java
 product.rename("New");
@@ -1101,9 +1101,9 @@ assertEquals(
 );
 ```
 
-Có thể chỉ đang đọc lại cùng managed instance. Nếu mục tiêu kiểm tra mapping/SQL, cần thêm `refresh`, clear/detach hoặc một đường đọc DB độc lập phù hợp.
+This may simply read back the same managed instance. If the goal is testing mapping/SQL, add `refresh`, clear/detach, or an appropriate independent DB read path.
 
-### 18.3. Clear trước flush
+### 18.3. Clearing before flushing
 
 ```java
 product.rename("New");
@@ -1112,18 +1112,18 @@ em.clear();
 Product reloaded = em.find(Product.class, product.getId());
 ```
 
-Đây là một phép thử khác: nó có thể chứng minh pending changes chưa được lưu và bị bỏ, không phải chứng minh persistence hoạt động đúng. Muốn kiểm tra sau đồng bộ thì **flush trước clear**.
+This tests something else: it can demonstrate that unsaved pending changes are discarded, not that persistence works. To verify after synchronization, **flush before clear**.
 
-### 18.4. Chỉ kiểm tra ID được tạo
+### 18.4. Checking only that an ID was generated
 
 ```java
 em.persist(product);
 assertNotNull(product.getId());
 ```
 
-Với generator, ID có thể có trước INSERT/commit. Muốn kiểm tra dữ liệu đã được ghi và thấy sau commit, cần đọc từ transaction độc lập.
+Depending on the generator, an ID can exist before INSERT/commit. To verify data was written and visible after commit, read from an independent transaction.
 
-### 18.5. Test cùng transaction bị rollback
+### 18.5. Testing in the same rolled-back transaction
 
 ```java
 @Test
@@ -1131,34 +1131,34 @@ Với generator, ID có thể có trước INSERT/commit. Muốn kiểm tra dữ
 void myTest() {
     repository.save(product);
     repository.flush();
-    // ... assert bằng findById trong cùng transaction ...
+    // ... assert via findById in the same transaction ...
 }
 ```
 
-Test có thể đúng về flush và mapping trong transaction, nhưng **không phải bằng chứng dữ liệu đã commit** nếu framework rollback ở cuối.
+The test may verify flush and mapping inside the transaction, yet **is not proof that data committed** if the framework rolls back at the end.
 
-### 18.6. Dùng cache-bypass hint mà entity vẫn đang managed
+### 18.6. Using a cache-bypass hint while the entity is still managed
 
 ```java
 Product product = em.find(Product.class, id);
 
-// Dù gọi find với hint bypass L2,
-// persistence context vẫn đang giữ product.
+// Even when calling find with an L2-bypass hint,
+// the persistence context still holds product.
 ```
 
-Bypass shared cache không phải lệnh reset L1. Nếu yêu cầu một đối tượng mới từ SQL, hãy xử lý identity map trước, hoặc dùng `refresh`/SQL scalar.
+Bypassing the shared cache does not reset L1. If a fresh object from SQL is required, handle the identity map first, or use `refresh`/scalar SQL.
 
-### 18.7. Đọc từ một replica có độ trễ
+### 18.7. Reading from a lagging replica
 
-Nếu test kiểm tra replica ngay sau commit primary và thất bại, chưa đủ kết luận writer không persist. Cần phân biệt DB source, replication lag và kỳ vọng consistency.
+If a test checks a replica immediately after primary commit and fails, you cannot immediately conclude the writer failed to persist. Distinguish the DB source, replication lag, and consistency expectations.
 
-## 19. Chiến lược xác minh theo nhu cầu thực tế
+## 19. Choosing a verification strategy for real needs
 
-Có thể chọn một trong ba cấp độ sau, theo mức bảo đảm cần thiết.
+Pick one of three levels depending on the level of assurance needed.
 
-### Cấp A — Xác minh đồng bộ trong transaction
+### Level A — Verifying synchronization inside a transaction
 
-Mục tiêu: biết thao tác ORM có thể đẩy SQL xuống DB và giá trị DB trong transaction phù hợp.
+Goal: know the ORM operation pushed SQL to the DB and the DB value inside the transaction matches expectations.
 
 ```java
 managedProduct.rename("New");
@@ -1168,11 +1168,11 @@ em.refresh(managedProduct);
 assertEquals("New", managedProduct.getName());
 ```
 
-**Phù hợp:** kiểm thử mapping trigger/default, kiểm thử quy tắc nghiệp vụ khi cần đọc kết quả DB ngay trong transaction. **Không đủ:** chứng minh transaction đã commit và reader mới nhìn thấy.
+**Suitable for:** testing trigger/default mappings and business rules needing DB-processed values mid-transaction. **Insufficient for:** proving the transaction committed and new readers see it.
 
-### Cấp B — Xác minh sau commit bằng context mới
+### Level B — Verifying post-commit with a fresh context
 
-Mục tiêu: chứng minh dữ liệu vừa được commit có thể được đọc từ một persistence context/transaction đọc mới.
+Goal: prove newly committed data can be read from a new persistence context/read transaction.
 
 ```java
 writerTx.begin();
@@ -1190,13 +1190,13 @@ assertEquals("New", actual.getName());
 readerTx.commit();
 ```
 
-Đoạn này chỉ minh họa trình tự; mã thực tế cần try/catch/finally để rollback/close đầy đủ. Với L2, cân nhắc bypass retrieval hoặc SQL khi muốn bằng chứng từ bảng nguồn.
+This snippet illustrates the sequence; real code needs full `try/catch/finally` for rollback and close. With L2 enabled, consider retrieval bypass or SQL when proof from the source table is needed.
 
-**Phù hợp:** integration test cho JPA write/read, xác nhận ranh giới commit.
+**Suitable for:** JPA write/read integration tests and verifying commit boundaries.
 
-### Cấp C — Xác minh độc lập ở tầng SQL
+### Level C — Independent verification at the SQL layer
 
-Mục tiêu: kiểm tra chính cột trong database nguồn sau commit, tránh các managed entity/cache ORM.
+Goal: inspect exact columns in the source database post-commit, avoiding ORM managed entities/caches.
 
 ```sql
 SELECT id, sku, name, unit_price, row_version
@@ -1204,137 +1204,137 @@ FROM products
 WHERE id = :id;
 ```
 
-Gọi qua JDBC/driver trên connection đọc mới sau commit, hoặc native scalar query với isolation và cache tương ứng.
+Execute via JDBC/driver on a new post-commit read connection, or a native scalar query with appropriate isolation and caching.
 
-**Phù hợp:** đối chiếu trigger, constraint, bulk SQL, migration, cache invalidation và vấn đề dữ liệu khó giải thích. **Giới hạn:** vẫn cần biết connection có trỏ tới primary hay replica, có dùng snapshot cũ hay không.
+**Suitable for:** cross-checking triggers, constraints, bulk SQL, migrations, cache invalidation, and hard-to-explain data anomalies. **Limitation:** still confirm whether the connection targets the primary or a replica, and whether an old snapshot is active.
 
-### Bảng lựa chọn
+### Selection table
 
-| Vấn đề cần giải quyết | Cách xác minh nên bắt đầu |
+| Issue to investigate | Verification approach to start with |
 |---|---|
-| Đã gọi setter nhưng DB không đổi | Kiểm tra managed state/transaction, `flush`, quan sát SQL |
-| Giá trị do trigger cập nhật không hiện trên entity | `flush` + `refresh` hoặc SQL scalar |
-| `find` trả dữ liệu cũ sau bulk JPQL | `clear` rồi đọc lại, hoặc `refresh`/SQL |
-| Muốn biết INSERT đã commit | Commit writer, dùng transaction/context mới tìm lại |
-| Muốn biết DELETE xóa đúng hàng | Commit, SELECT/COUNT theo ID từ reader độc lập |
-| API GET vẫn thấy cũ sau update | Kiểm tra transaction boundary, L1/L2, cache/API, replica |
-| `@DataJpaTest` xanh nhưng production không lưu | Kiểm tra rollback mặc định và ranh giới commit thật |
-| Đọc SQL trong TX B không thấy UPDATE TX A chưa commit | Đúng với isolation thông thường; đọc lại sau commit |
-| Có lỗi optimistic locking dù getter đúng | Kiểm tra `@Version`, SQL UPDATE và transaction |
-| Có lệch dữ liệu giữa ORM và JDBC | So sánh cùng DB, cùng thời điểm, isolation, trigger, cache |
+| Called setter yet DB didn't change | Check managed state/transaction, `flush`, inspect SQL |
+| Trigger-updated value missing on entity | `flush` + `refresh` or scalar SQL |
+| `find` returns stale data after bulk JPQL | `clear` then re-read, or `refresh`/SQL |
+| Want to know whether INSERT committed | Commit writer, query with new transaction/context |
+| Want to know whether DELETE removed row | Commit, `SELECT`/`COUNT` by ID from independent reader |
+| GET API still sees stale data after update | Check transaction boundary, L1/L2, app/API caches, replicas |
+| `@DataJpaTest` green yet production doesn't save | Check default rollback and real commit boundaries |
+| SQL read in TX B misses uncommitted UPDATE in TX A | Normal for common isolation; re-read after commit |
+| Optimistic locking failure despite valid getters | Inspect `@Version`, UPDATE SQL, and transactions |
+| Data mismatch between ORM and JDBC | Compare same DB, timing, isolation, triggers, and caches |
 
-## 20. Một quy trình kiểm tra có hệ thống
+## 20. Systematic verification checklist
 
-Khi cần xác minh dữ liệu sau đồng bộ mà không bị persistence context cũ đánh lừa, đi theo trình tự:
+When verifying synchronized data without being misled by an old persistence context, follow these steps:
 
-1. **Nêu kỳ vọng cụ thể:** bản ghi nào, cột nào, giá trị nào, bảng entity hay bảng liên kết?
-2. **Xác định trạng thái entity:** new, managed, detached hay removed; object nào đang nằm trong context?
-3. **Xác định transaction ghi:** có active transaction không, có dùng rollback mặc định hay không?
-4. **Đồng bộ tường minh khi cần:** gọi `flush` trước khi muốn đọc kết quả DB trong transaction.
-5. **Kiểm tra lỗi:** chú ý constraint, optimistic locking và lỗi hoãn tới commit.
-6. **Chọn ranh giới đọc:** trong cùng transaction để kiểm tra flush, hoặc sau commit để kiểm tra committed state.
-7. **Tránh L1 của writer:** dùng `refresh`, `clear`/`detach`, hoặc context mới theo mục tiêu.
-8. **Nhận diện shared cache:** nếu cần SQL thật, bypass L2 hoặc dùng scalar SQL/JDBC.
-9. **Xác định connection và DB instance:** primary, replica hay test DB khác? Có transaction/snapshot cũ không?
-10. **Đọc đúng dữ liệu:** so sánh cột được DB tính, foreign key, row count, version, hoặc trạng thái join table.
-11. **Đối chiếu kết quả sau commit:** nếu cần bảo đảm cho reader khác, commit xong mới tạo transaction đọc mới.
-12. **Giữ test độc lập:** dọn dữ liệu, khôi phục transaction và đóng `EntityManager`/connection phù hợp.
+1. **State the exact expectation:** which record, column, value, entity table, or join table?
+2. **Determine entity state:** new, managed, detached, or removed; which objects sit in the context?
+3. **Determine write transaction:** is a transaction active, and does it roll back by default?
+4. **Synchronize explicitly when needed:** call `flush` before reading DB state inside the transaction.
+5. **Check for errors:** watch constraints, optimistic locking, and commit-deferred errors.
+6. **Pick the read boundary:** same transaction to verify flush, or post-commit to verify committed state.
+7. **Avoid writer L1:** use `refresh`, `clear`/`detach`, or a fresh context as appropriate.
+8. **Account for shared cache:** if raw SQL proof is required, bypass L2 or use scalar SQL/JDBC.
+9. **Identify connection and DB instance:** primary, replica, or different test DB? Is an old transaction/snapshot active?
+10. **Read the right data:** compare DB-computed columns, foreign keys, row counts, versions, or join table rows.
+11. **Verify post-commit outcomes:** when assuring visibility to other readers, commit first before starting the new read transaction.
+12. **Keep tests isolated:** clean up data, restore transaction state, and close `EntityManager`/connections properly.
 
-**Không nên dùng một dấu hiệu đơn lẻ** như ID khác null, `contains=true`, getter đúng, hay `flush()` không ném lỗi để kết luận toàn bộ persistence workflow đã thành công.
+**Do not rely on a single signal**—such as non-null ID, `contains=true`, matching getter, or error-free `flush()`—to conclude the entire persistence workflow succeeded.
 
-## 21. Những hiểu lầm thường gặp
+## 21. Common misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate understanding |
 |---|---|
-| “`flush()` là commit.” | Flush đồng bộ SQL trong transaction; commit mới hoàn tất transaction. |
-| “`find()` ngay sau flush chắc chắn SELECT từ DB.” | Có thể trả cùng managed instance từ L1. |
-| “`clear()` luôn an toàn.” | Clear tách tất cả entity và có thể bỏ pending changes chưa flush. |
-| “`refresh()` có thể dùng với mọi object detached.” | Refresh yêu cầu managed entity hợp lệ. |
-| “`refresh()` không bao giờ mất thay đổi.” | Pending in-memory modifications có thể bị ghi đè. |
-| “Tạo `EntityManager` mới chắc chắn không dùng cache.” | L2/shared cache có thể vẫn hoạt động. |
-| “Bypass L2 sẽ bỏ qua cả L1.” | Identity map của persistence context vẫn có ưu tiên với entity đã managed. |
-| “Có generated ID là đã INSERT và commit.” | ID có thể được cấp trước insert hoặc trước commit. |
-| “Commit thành công thì reader đang dùng snapshot cũ phải thấy mới.” | Isolation/snapshot có thể giữ dữ liệu cũ trong transaction đọc. |
-| “Native query luôn là phép thử sau commit.” | Native SQL trong writer transaction vẫn chỉ kiểm tra góc nhìn chưa commit. |
-| “`@DataJpaTest` có flush nên dữ liệu còn sau test.” | Test transaction thường rollback. |
-| “Bulk UPDATE tự cập nhật mọi entity managed.” | Bulk DML có thể làm context stale. |
-| “Trigger sửa cột thì JPA field tự cập nhật sau flush.” | Có thể cần refresh/readback hoặc provider-specific generated-field support. |
-| “Replica đọc cũ nghĩa là writer không commit.” | Có thể là replication lag hoặc cache. |
-| “`contains=true` nghĩa là giá trị DB mới nhất.” | Contains chỉ xác minh trạng thái managed. |
-| “Không có exception ở flush nghĩa là sẽ commit thành công.” | Lỗi có thể phát sinh tại commit hoặc do constraint deferred. |
-| “Đọc lại API mà thấy đúng thì đủ chứng minh mọi nguồn dữ liệu đồng bộ.” | Cần biết API đang đọc cache, primary, replica hay read model khác. |
+| "`flush()` is commit." | Flush synchronizes SQL inside a transaction; commit completes the transaction. |
+| "`find()` right after flush definitely SELECTs from DB." | It can return the same managed instance from L1. |
+| "`clear()` is always safe." | Clear detaches all entities and can discard unflushed pending changes. |
+| "`refresh()` works on any detached object." | Refresh requires a valid managed entity. |
+| "`refresh()` never discards changes." | Pending in-memory modifications can be overwritten. |
+| "Creating a new `EntityManager` guarantees no cache is used." | L2/shared cache can still serve results. |
+| "Bypassing L2 bypasses L1 too." | The persistence context's identity map still takes precedence for already-managed entities. |
+| "Having a generated ID means INSERTed and committed." | IDs can be allocated before insert or before commit. |
+| "Once commit succeeds, a reader using an old snapshot must see the new data." | Isolation/snapshots can keep reading old data in that existing transaction. |
+| "Native queries are always post-commit checks." | Native SQL inside the writer transaction still only inspects uncommitted views. |
+| "`@DataJpaTest` flushed, so data persists after the test." | Test transactions typically roll back. |
+| "Bulk UPDATE updates every managed entity automatically." | Bulk DML can leave the context stale. |
+| "When a trigger edits a column, the JPA field updates after flush." | Refresh/readback or provider-specific generated-field support may be required. |
+| "Replica reading stale data means writer didn't commit." | Could be replication lag or caching. |
+| "`contains=true` means the latest DB value." | `contains` only checks managed status. |
+| "No exception at flush means commit will succeed." | Errors can still arise at commit or from deferred constraints. |
+| "Reading the API and seeing the right value proves all data stores synced." | Must know whether the API reads from cache, primary, replica, or another read model. |
 
-## 22. Bài thực hành
+## 22. Practice exercises
 
-### Bài 1 — Chứng minh L1 trả cùng instance
+### Exercise 1 — Proving L1 returns the same instance
 
-Tạo Product có ID 7. Trong một `EntityManager` và transaction, gọi `find` hai lần. Kiểm tra `first == second` và dùng log SQL quan sát số câu SELECT thực tế.
+Create a Product with ID 7. Within one `EntityManager` and transaction, call `find` twice. Verify `first == second` and inspect SQL logs to count actual SELECT statements.
 
-Sửa tên trên `first` rồi gọi `find` lần thứ ba. Giải thích vì sao nhận tên mới chưa phải bằng chứng có SELECT mới.
+Edit the name on `first` and call `find` a third time. Explain why seeing the new name is not proof of a new SELECT.
 
-### Bài 2 — Phân biệt flush và rollback
+### Exercise 2 — Distinguishing flush and rollback
 
-Tải Product managed, đổi `unitPrice`, gọi `flush` rồi rollback. Mở một `EntityManager` mới và đọc lại giá.
+Load a managed Product, change `unitPrice`, call `flush`, then roll back. Open a new `EntityManager` and read the price back.
 
-Giải thích vì sao giá trong object Java sau rollback có thể vẫn là giá mới nhưng database không giữ thay đổi.
+Explain why the Java object's price after rollback may still reflect the new value even though the database did not retain the change.
 
-### Bài 3 — `refresh` sau khi database tự chuẩn hóa
+### Exercise 3 — `refresh` after database normalization
 
-Thêm cột `normalized_sku` và trigger/default thích hợp trong database thử nghiệm. Persist Product với `sku` chưa chuẩn hóa, flush rồi kiểm tra field read-only trước và sau `refresh`.
+Add a `normalized_sku` column and suitable trigger/default in a test database. Persist a Product with an unnormalized `sku`, flush, and inspect the read-only field before and after `refresh`.
 
-Mục tiêu: phân biệt dữ liệu Java gửi xuống với dữ liệu database thực sự lưu.
+Goal: distinguish Java-sent data from what the database actually stores.
 
-### Bài 4 — `clear` trước và sau flush
+### Exercise 4 — `clear` before and after flush
 
-Lần A: sửa entity managed, gọi `clear` trước `flush` rồi tìm lại ID. Lần B: làm lại từ đầu, gọi `flush` trước `clear`.
+Run A: edit a managed entity, call `clear` before `flush`, then find by ID again. Run B: start fresh, call `flush` before `clear`.
 
-So sánh kết quả và xác định vì sao clear không phải thao tác ghi.
+Compare results and explain why `clear` is not a write operation.
 
-### Bài 5 — Commit rồi kiểm tra bằng EntityManager mới
+### Exercise 5 — Commit then verify with a new EntityManager
 
-Mở writer `EntityManager`, tạo hoặc sửa Product, flush và commit. Đóng writer. Mở reader `EntityManager` mới, bắt đầu transaction đọc, tìm lại Product và so sánh các cột.
+Open a writer `EntityManager`, create or modify a Product, flush, and commit. Close writer. Open a new reader `EntityManager`, start a read transaction, find the Product, and compare all columns.
 
-Cần kiểm tra đúng cả giá trị tiền `BigDecimal`, không dùng `double` để so sánh chính xác.
+Verify exact `BigDecimal` currency values properly without using `double` for exact comparisons.
 
-### Bài 6 — SQL scalar và JPA entity khác nhau
+### Exercise 6 — Scalar SQL and JPA entities differ
 
-Trong cùng transaction, sau một bulk JPQL UPDATE, so sánh:
+Within the same transaction, after a bulk JPQL UPDATE, compare:
 
 - `managedProduct.getName()`.
 - `em.find(Product.class, id).getName()`.
 - Native scalar query `SELECT name FROM products WHERE id = ?`.
-- Giá trị sau `em.refresh(managedProduct)`.
+- Value after `em.refresh(managedProduct)`.
 
-Giải thích vì sao hai phép đầu có thể stale, trong khi scalar SQL cho thấy trạng thái khác theo transaction.
+Explain why the first two can be stale while scalar SQL reveals the updated transaction state.
 
-### Bài 7 — Kiểm tra DELETE và join table
+### Exercise 7 — Verifying DELETE and join tables
 
-Tạo Student–Course qua bảng `student_courses`. Gỡ Course khỏi collection của Student, flush và commit. Trong transaction mới, kiểm tra hàng liên kết biến mất nhưng Student và Course vẫn tồn tại.
+Create Student–Course via `student_courses`. Remove a Course from Student's collection, flush, and commit. In a new transaction, verify the link row disappeared while Student and Course still exist.
 
-Câu hỏi: vì sao kiểm tra `Course` còn tồn tại không đủ để chứng minh đã gỡ đúng liên kết?
+Question: why is checking that `Course` still exists insufficient to prove the link was properly removed?
 
-### Bài 8 — Kiểm thử Spring rollback
+### Exercise 8 — Testing Spring rollback
 
-Tạo một `@DataJpaTest` có `persistAndFlush` và `clear`. Xác nhận query lại trong test thấy bản ghi. Sau đó thiết kế một integration test khác có ranh giới commit thật và transaction đọc mới.
+Write a `@DataJpaTest` with `persistAndFlush` and `clear`. Verify querying back inside the test finds the record. Then design a separate integration test with real commit boundaries and a new read transaction.
 
-Giải thích hai test chứng minh những điều gì khác nhau.
+Explain what each of the two tests proves differently.
 
-### Bài 9 — Shared cache
+### Exercise 9 — Shared cache
 
-Bật L2 cache trong một môi trường thử nghiệm có kiểm soát. Commit thay đổi bằng một đường cập nhật có thể không thông báo ORM (ví dụ SQL bên ngoài), rồi đọc bằng `EntityManager` mới. So sánh kết quả với retrieval hint `CacheRetrieveMode.BYPASS` và JDBC trực tiếp.
+Enable L2 cache in a controlled test environment. Commit a change via an update path that may not notify the ORM (e.g., external SQL), then read with a new `EntityManager`. Compare results against `CacheRetrieveMode.BYPASS` and direct JDBC.
 
-Mục tiêu: tách stale L1, stale L2 và sự thật tại database nguồn.
+Goal: separate stale L1, stale L2, and source-database truth.
 
-### Bài 10 — Snapshot và replica
+### Exercise 10 — Snapshots and replicas
 
-Thiết kế kịch bản có reader transaction bắt đầu trước khi writer commit. Trên database sử dụng snapshot isolation/repeatable read, quan sát reader cũ so với reader mới bắt đầu sau commit.
+Design a scenario where a reader transaction begins before a writer commits. On a database using snapshot isolation/repeatable read, compare the old reader against a new reader started after commit.
 
-Nếu môi trường có read replica, thử so sánh primary và replica, ghi nhận độ trễ thay vì kết luận mọi khác biệt là lỗi flush.
+If the environment includes a read replica, compare primary vs. replica and record lag rather than assuming every discrepancy is a flush bug.
 
-## 23. Ghi nhớ cốt lõi
+## 23. Core takeaways
 
-**`flush` đồng bộ các thay đổi của persistence context với database trong transaction, nhưng không đồng nghĩa commit.** Sau flush, gọi `find` hoặc đọc getter của entity đang managed có thể chỉ trả lại đối tượng cũ trong L1 cache, tạo một cảm giác xác minh thành công mà chưa thực sự đọc lại SQL.
+**`flush` synchronizes persistence context changes with the database inside a transaction, without implying commit.** After flush, calling `find` or reading getters on a managed entity may merely return the existing object in the L1 cache, creating an illusion of verification without actually re-reading SQL.
 
-Muốn biết **database hiện phản ánh gì trong transaction**, có thể dùng `flush` rồi `refresh`, `clear`/`detach` kết hợp đọc lại, hoặc SQL scalar phù hợp. Muốn biết **dữ liệu đã commit và reader độc lập thấy gì**, hãy commit thành công rồi mở transaction/context đọc mới; nếu yêu cầu nhìn chính hàng vật lý, cân nhắc shared cache và dùng JDBC/SQL trên đúng database nguồn.
+To know **what the database currently reflects inside the transaction**, use `flush` followed by `refresh`, `clear`/`detach` paired with re-reading, or appropriate scalar SQL. To know **whether data committed and is visible to independent readers**, commit successfully and open a fresh read transaction/context; when physical table verification is needed, account for shared caches and query via JDBC/SQL against the right source database.
 
-Cuối cùng, không có một thao tác duy nhất giải quyết mọi mức xác minh. Hãy nêu rõ **đang kiểm tra in-memory state, flushed state hay committed state**, xác định đúng **persistence context, transaction, isolation và database instance** rồi mới diễn giải kết quả. Đó là cách tránh false positive và chứng minh dữ liệu thực sự được đồng bộ theo đúng yêu cầu.
+Finally, no single operation satisfies every level of verification. Explicitly state **whether you are checking in-memory state, flushed state, or committed state**, verify the **persistence context, transaction, isolation, and database instance**, and then interpret the results. That is how you avoid false positives and prove data was genuinely synchronized as required.

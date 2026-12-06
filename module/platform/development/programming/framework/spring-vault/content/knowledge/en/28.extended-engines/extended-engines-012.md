@@ -1,94 +1,94 @@
-# Lựa chọn abstraction chuyên biệt hoặc yêu cầu HTTP có kiểm soát
+# Choosing Dedicated Abstractions or Controlled HTTP Requests
 
-**Chương:** Engine mở rộng  
+**Chapter:** Extended Engines  
 **Module:** SPRING_VAULT
 
-## 1. Bài toán: khi nào dùng API chuyên biệt của Spring Vault?
+## 1. The Problem: When Should You Use Spring Vault's Dedicated APIs?
 
-Một ứng dụng Java tích hợp HashiCorp Vault thường bắt đầu bằng `VaultTemplate` hoặc giao diện `VaultOperations`. Khi thao tác với **KV secrets**, **Transit encryption**, **PKI**, token, response wrapping hay một số engine khác, Spring Vault cung cấp các **abstraction chuyên biệt**: giao diện Java nắm được những khái niệm và cấu trúc dữ liệu của engine. Tuy nhiên, Vault có nhiều secrets engine và endpoint mới hơn khả năng bao phủ của phiên bản Spring Vault đang chạy. Khi đó, ứng dụng có thể cần gọi **HTTP API một cách có kiểm soát**.
+A Java application integrating with HashiCorp Vault typically starts with `VaultTemplate` or the `VaultOperations` interface. When working with **KV secrets**, **Transit encryption**, **PKI**, tokens, response wrapping, and several other engines, Spring Vault offers **dedicated abstractions**: Java interfaces that understand each engine's concepts and data structures. However, Vault has more secrets engines and newer endpoints than any running version of Spring Vault covers. In those situations, the application may need to call the **HTTP API in a controlled way**.
 
-Câu hỏi thiết kế không chỉ là *làm sao gửi được request đến Vault?* mà là:
+The design question is not merely *how do we send a request to Vault?*, but rather:
 
-- Làm sao bảo đảm đúng **mount path**, HTTP method, phiên bản API và cấu trúc request/response?
-- Có thể tái sử dụng việc **xác thực workload**, quản lý token/session và TLS sẵn có trong Spring Vault không?
-- Ai chịu trách nhiệm ánh xạ JSON, kiểm tra dữ liệu, xử lý lỗi và quản lý **lease**?
-- Làm sao giữ quyền Vault ACL ở mức tối thiểu khi hỗ trợ thêm một engine hoặc endpoint?
-- Làm sao kiểm thử phần tích hợp mà không phụ thuộc hoàn toàn vào một hệ Vault production?
+- How do we ensure the exact **mount path**, HTTP method, API version, and request/response structure?
+- Can we reuse Spring Vault's existing **workload authentication**, token/session management, and TLS setup?
+- Who is responsible for JSON mapping, data validation, error handling, and **lease** management?
+- How do we keep Vault ACLs minimal when adding support for another engine or endpoint?
+- How do we test the integration without depending completely on a production Vault cluster?
 
-Bài này giúp chọn và triển khai hợp lý giữa **abstraction chuyên biệt** và **yêu cầu HTTP có kiểm soát** trong chương *Engine mở rộng*, đồng thời liên hệ các chủ đề của SPRING_VAULT: truy cập `VaultTemplate`, xác thực theo workload, KV, token/lease, Transit, PKI, lỗi, giám sát và kiểm thử tích hợp.
+This lesson helps you choose and implement cleanly between **dedicated abstractions** and **controlled HTTP requests** in the *Extended Engines* chapter, connecting across SPRING_VAULT topics: `VaultTemplate` access, workload auth, KV, tokens/leases, Transit, PKI, errors, monitoring, and integration testing.
 
-**Sau bài học, bạn sẽ:**
+**After this lesson, you will:**
 
-1. Nhận biết nhóm API chuyên biệt Spring Vault đã cung cấp.
-2. Đưa ra quyết định dựa trên khả năng API, phiên bản, quyền và yêu cầu vận hành.
-3. Viết mã đọc secret qua `VaultKeyValueOperations` và qua `VaultOperations.read` đúng ngữ nghĩa.
-4. Dùng `VaultOperations.doWithSession` khi phải điều khiển HTTP method/header hoặc endpoint đặc thù.
-5. Xây dựng một adapter Java nhỏ, kiểm soát path/response, TTL, retry, log và quyền truy cập.
+1. Recognize the groups of dedicated APIs Spring Vault already provides.
+2. Make decisions based on API coverage, versions, permissions, and operational needs.
+3. Write code to read secrets via `VaultKeyValueOperations` and via `VaultOperations.read` with proper semantics.
+4. Use `VaultOperations.doWithSession` when you need control over HTTP methods/headers or specialized endpoints.
+5. Build a small Java adapter that governs paths/responses, TTLs, retries, logs, and access permissions.
 
-## 2. Ba cấp độ truy cập Vault trong ứng dụng Java
+## 2. Three Levels of Vault Access in a Java Application
 
-| Cấp độ | API chính | Phù hợp với | Điều ứng dụng phải kiểm soát |
+| Level | Primary API | Best Suited For | What the Application Must Control |
 | --- | --- | --- | --- |
-| **Chuyên biệt theo engine** | `opsForKeyValue`, `opsForVersionedKeyValue`, `opsForTransit`, `opsForPki`, `opsForWrapping`... | Thao tác được thư viện mô hình hóa rõ ràng | Chọn đúng mount/phiên bản và xử lý giá trị nghiệp vụ |
-| **VaultOperations tổng quát** | `read(path)`, `write(path, body)`, `list(path)`, `delete(path)` | Endpoint có HTTP contract khớp thao tác chung | Path chính xác, hình dạng JSON, dữ liệu/metadata, side effect |
-| **HTTP callback được quản lý** | `doWithSession(callback)`, `doWithVault(callback)` + `RestOperations` | Cần verb, header, query, status hoặc kiểu response riêng | Toàn bộ HTTP contract, headers, auth context, URL, mapping, timeout và lỗi |
+| **Engine-dedicated** | `opsForKeyValue`, `opsForVersionedKeyValue`, `opsForTransit`, `opsForPki`, `opsForWrapping`... | Operations explicitly modeled by the library | Selecting the right mount/version and handling domain values |
+| **Generic `VaultOperations`** | `read(path)`, `write(path, body)`, `list(path)`, `delete(path)` | Endpoints whose HTTP contract matches generic ops | Exact path, JSON shape, data/metadata, side effects |
+| **Managed HTTP callback** | `doWithSession(callback)`, `doWithVault(callback)` + `RestOperations` | Needing custom verbs, headers, query params, status codes, or response types | Entire HTTP contract, headers, auth context, URL, mapping, timeouts, and errors |
 
-**Thứ tự lựa chọn thông dụng:** kiểm tra xem Spring Vault **đã có API phù hợp hay chưa**; nếu có, sử dụng nó. Nếu chưa, đánh giá `VaultOperations.read/write/list/delete`; nếu những phương thức này không thể biểu diễn đúng verb, header, query hoặc response, dùng `doWithSession` với `RestOperations`. Không nhất thiết phải tạo một `RestTemplate` riêng hoặc tự nhét Vault token vào header cho mọi trường hợp.
+**Standard selection order:** check whether Spring Vault **already has a suitable API**; if yes, use it. If not, evaluate `VaultOperations.read/write/list/delete`; if those methods cannot express the required verb, headers, query params, or response, use `doWithSession` with `RestOperations`. You rarely need to build a standalone `RestTemplate` or manually inject Vault tokens into headers.
 
 ```mermaid
 flowchart TD
-    A["Cần gọi endpoint Vault"] --> B{"Spring Vault có<br/>abstraction hỗ trợ?"}
-    B -->|"Có"| C["Dùng opsFor..."]
-    B -->|"Chưa"| D{"read / write / list / delete<br/>diễn đạt đúng contract?"}
-    D -->|"Có"| E["Dùng VaultOperations chung"]
-    D -->|"Chưa"| F["Dùng doWithSession + RestOperations<br/>định nghĩa verb/header/query/response"]
-    C --> G["Kiểm tra mount, ACL, version,<br/>TTL/lease và dữ liệu"]
+    A["Need to call a Vault endpoint"] --> B{"Does Spring Vault have<br/>a supporting abstraction?"}
+    B -->|"Yes"| C["Use opsFor..."]
+    B -->|"Not yet"| D{"Do read / write / list / delete<br/>express the contract?"}
+    D -->|"Yes"| E["Use generic VaultOperations"]
+    D -->|"No"| F["Use doWithSession + RestOperations<br/>to define verb/header/query/response"]
+    C --> G["Verify mount, ACL, version,<br/>TTL/lease, and payload"]
     E --> G
     F --> G
-    G --> H["Adapter Java nhỏ +<br/>integration test với Vault"]
+    G --> H["Small Java adapter +<br/>Vault integration tests"]
 ```
 
-**Ranh giới cần nhớ:** Abstraction chuyên biệt giúp giảm những lỗi giao thức; nó không tự cấp Vault policy, không tự bật engine, không làm secret an toàn nếu ứng dụng ghi log dữ liệu nhạy cảm và không tự giải quyết toàn bộ vòng đời lease/certificate.
+**Boundaries to remember:** Dedicated abstractions reduce protocol mistakes; they do not grant Vault policies, enable engines, keep secrets safe if the app logs sensitive values, or solve the entire lease/certificate lifecycle by themselves.
 
-## 3. Những abstraction chuyên biệt thường dùng
+## 3. Commonly Used Dedicated Abstractions
 
-Từ bean `VaultOperations` (thường được triển khai bằng `VaultTemplate`), các nhóm API tiêu biểu là:
+From a `VaultOperations` bean (typically implemented by `VaultTemplate`), representative API groups include:
 
-| Nhu cầu | Giao diện/lời gọi | Ghi chú |
+| Need | Interface / Call | Notes |
 | --- | --- | --- |
-| KV v1/v2, đọc và ghi secret theo path tương đối | `opsForKeyValue("secret", KeyValueBackend.KV_2)` | Tự xử lý những tiền tố nội bộ như `data/` hay `metadata/` theo API KV; phải chỉ đúng phiên bản engine |
-| KV v2 cần version, CAS và quản lý phiên bản | `opsForVersionedKeyValue("secret")` | Hữu ích khi ghi đồng thời hoặc cần làm việc chính xác với version |
-| Mã hóa/giải mã và thao tác khóa Transit | `opsForTransit("transit")` | Ánh xạ byte/plaintext, ciphertext và ngữ nghĩa Transit |
-| Cấp/ký chứng thư PKI, đọc CRL, thu hồi cert | `opsForPki("pki")` | Các method cụ thể phụ thuộc phiên bản Spring Vault |
-| Lookup, unwrap, rewrap | `opsForWrapping()` | Cơ chế wrapping token của Vault |
-| Thao tác token Vault | `opsForToken()` | Phân biệt quyền token và vòng đời secret |
-| Thao tác hệ thống/engine administration | `opsForSys()` | Nhiều thao tác cần đặc quyền operator |
-| Transform secrets engine | `opsForTransform("transform")` | Phụ thuộc khả năng/phiên bản và giấy phép Vault được triển khai |
+| KV v1/v2, reading and writing secrets by relative path | `opsForKeyValue("secret", KeyValueBackend.KV_2)` | Handles internal prefixes like `data/` or `metadata/` per KV API; must specify the right engine version |
+| KV v2 requiring versions, CAS, and version management | `opsForVersionedKeyValue("secret")` | Useful for concurrent writes or working explicitly with versions |
+| Transit encryption/decryption and key operations | `opsForTransit("transit")` | Maps bytes/plaintext, ciphertext, and Transit semantics |
+| PKI cert issuance/signing, reading CRLs, revoking certs | `opsForPki("pki")` | Exact methods depend on Spring Vault version |
+| Lookup, unwrap, rewrap | `opsForWrapping()` | Vault response-wrapping token mechanisms |
+| Vault token operations | `opsForToken()` | Distinguish token permissions from secret lifecycles |
+| System operations / engine administration | `opsForSys()` | Many operations require operator privileges |
+| Transform secrets engine | `opsForTransform("transform")` | Depends on deployed Vault capabilities/version and license |
 
-Tên hàm chính xác và phạm vi thao tác phải đối chiếu theo **phiên bản thư viện đã khóa trong dự án**. Ví dụ, `opsForKeyValue("secret", KV_2)` được hỗ trợ lâu dài; biến thể tự động nhận biết KV backend `opsForKeyValue("secret")` chỉ xuất hiện trong Spring Vault mới hơn. Không viết ví dụ dùng API của Spring Vault 4.1 rồi giả định tất cả dự án dùng Spring Vault 3.x đều biên dịch được.
+Exact method names and operation scopes must be checked against your **project's pinned library version**. For example, `opsForKeyValue("secret", KV_2)` has long-standing support, whereas auto-detecting `opsForKeyValue("secret")` appeared only in newer Spring Vault releases. Never write examples using Spring Vault 4.1 APIs and assume all Spring Vault 3.x projects can compile them.
 
-**Không có một `opsFor...` chung cho mọi engine.** Chẳng hạn, khi dùng database credentials, AWS/GCP secrets, RabbitMQ, LDAP hoặc tính năng mới của PKI/identity chưa được mô hình hóa trong phiên bản Spring Vault hiện tại, ta thường cần `VaultOperations` tổng quát hoặc callback HTTP. Đó là điểm mở rộng có chủ đích.
+**There is no universal `opsFor...` for every engine.** For instance, when working with database credentials, AWS/GCP secrets, RabbitMQ, LDAP, or new PKI/identity features not yet modeled in your Spring Vault version, you typically need generic `VaultOperations` or an HTTP callback. That extension point is intentional.
 
-## 4. Quy tắc quyết định: dựa trên contract, không chỉ dựa vào tên engine
+## 4. Decision Rules: Base It on the Contract, Not Just the Engine Name
 
-Một quyết định nên xem xét ít nhất sáu chiều:
+Decisions should weigh at least six dimensions:
 
-| Tiêu chí | Ưu tiên abstraction chuyên biệt khi... | Cân nhắc HTTP có kiểm soát khi... |
+| Criterion | Prefer Dedicated Abstraction When... | Consider Controlled HTTP When... |
 | --- | --- | --- |
-| **Bao phủ tính năng** | Có method thể hiện đúng hành động và tham số | Endpoint mới/chuyên biệt chưa có method |
-| **Kiểu dữ liệu** | Thư viện có value object như `CertificateBundle`, `Versioned` hoặc `VaultResponseSupport` phù hợp | Response đặc biệt, header, kiểu bytes, hoặc nested JSON cần custom mapping |
-| **HTTP method** | Method thư viện đã hiểu verb và đường dẫn | Cần `PATCH`, custom verb/header/query, hoặc đọc status code cụ thể |
-| **Phiên bản Vault/Spring Vault** | Hai phiên bản tương thích theo tài liệu | Vault mới hơn thư viện hoặc tính năng đang triển khai theo API mới |
-| **Vận hành** | Cần cơ chế đã có của thư viện, ví dụ version/CAS, byte encoding, lease integration | Tính năng bổ sung nhưng có hợp đồng HTTP đủ ổn định để tự bảo trì |
-| **Bảo trì và kiểm thử** | Ít mã hạ tầng hơn, ít nơi tạo lỗi serialization | Chấp nhận sở hữu adapter, kiểm thử contract và cập nhật khi API thay đổi |
+| **Feature coverage** | A method accurately expresses the action and parameters | A new/specialized endpoint lacks a library method |
+| **Data types** | Library value objects like `CertificateBundle`, `Versioned`, or `VaultResponseSupport` fit well | Custom responses, headers, byte payloads, or nested JSON require custom mapping |
+| **HTTP method** | Library method already handles the verb and path | `PATCH`, custom verbs/headers/queries, or explicit status-code inspection is required |
+| **Vault / Spring Vault version** | Both versions are documented compatible | Vault is newer than the library or uses newer API features |
+| **Operations** | You need built-in library mechanics such as version/CAS, byte encoding, or lease integration | Extra feature has a stable HTTP contract you can maintain |
+| **Maintenance & testing** | Less infrastructure code and fewer serialization pitfalls | You accept owning the adapter, contract tests, and updates when the API evolves |
 
-Không nên quyết định rằng “engine mới → tạo HTTP client mới”. **`VaultOperations` vẫn có thể dùng chung Vault endpoint, session manager, hệ thống xác thực workload và cấu hình TLS**; nhờ đó tránh lặp logic xử lý token và các header nhạy cảm ở nhiều nơi.
+Never conclude "new engine → create a new HTTP client." **`VaultOperations` still shares the Vault endpoint, session manager, workload authentication, and TLS configuration**, avoiding duplicated token and sensitive-header logic across multiple places.
 
-Cũng không nên nhầm “dùng Spring Vault” với “không thể gọi HTTP trực tiếp”: `doWithSession` chính là cơ chế được Spring Vault cung cấp để sử dụng `RestOperations` trong session đã xác thực khi thực hiện thao tác chưa được abstraction mô hình hóa.
+Also never confuse "using Spring Vault" with "unable to make direct HTTP calls": `doWithSession` is specifically provided by Spring Vault to use `RestOperations` inside an authenticated session for unmodeled operations.
 
-## 5. Ví dụ 1 — KV v2: dùng abstraction để tránh lỗi API path
+## 5. Example 1 — KV v2: Using an Abstraction to Avoid API Path Bugs
 
-Giả sử Vault có mount **`secret` là KV v2** và một secret tại đường dẫn logic `apps/orders`. Yêu cầu nghiệp vụ là lấy trường `api_key`. Sử dụng interface chuyên biệt:
+Suppose Vault has a **KV v2 mount named `secret`** and a secret at logical path `apps/orders`. The requirement is to retrieve the `api_key` field. Using the dedicated interface:
 
 ```java
 import java.util.Map;
@@ -129,9 +129,9 @@ public class OrdersSecretReader {
 }
 ```
 
-Điểm cần hiểu: đối với `VaultKeyValueOperations`, `"apps/orders"` là **đường dẫn tương đối bên trong mount `secret`**. Thư viện tự chọn API route phù hợp với KV v2, ví dụ `GET /v1/secret/data/apps/orders`. Ứng dụng không phải tự thêm `data/` hoặc tự gỡ lớp `data.data` của phản hồi JSON.
+Key point: for `VaultKeyValueOperations`, `"apps/orders"` is the **relative path inside the `secret` mount**. The library selects the right KV v2 API route, such as `GET /v1/secret/data/apps/orders`. The application does not prepend `data/` or unwrap the extra `data.data` layer of the JSON response.
 
-Nếu ứng dụng dùng trực tiếp `VaultOperations.read("secret/data/apps/orders")`, phản hồi HTTP KV v2 có dạng:
+If the application instead calls `VaultOperations.read("secret/data/apps/orders")` directly, the KV v2 HTTP response looks like:
 
 ```json
 {
@@ -149,33 +149,33 @@ Nếu ứng dụng dùng trực tiếp `VaultOperations.read("secret/data/apps/o
 }
 ```
 
-Do đó, với `VaultOperations.read` tổng quát, `response.getData()` chứa **map bao ngoài** có key `data` trỏ tới secret và key `metadata` trỏ tới metadata version. Nếu người viết mã lấy `getData().get("api_key")` thì kết quả sẽ là `null`. Đó là một lỗi thực tế mà abstraction chuyên biệt ngăn chặn.
+Thus, with generic `VaultOperations.read`, `response.getData()` holds the **outer wrapper map** with a `data` key pointing to the secret and a `metadata` key pointing to version metadata. Calling `getData().get("api_key")` returns `null`. That is a real-world bug prevented by the dedicated abstraction.
 
-So sánh đường dẫn nếu mount là `secret`:
+Path comparison for mount `secret`:
 
-| Ý định | Gọi qua abstraction KV | Gọi trực tiếp trên VaultOperations/HTTP |
+| Intent | Via KV Abstraction | Direct via `VaultOperations` / HTTP |
 | --- | --- | --- |
-| Đọc KV v1 tại `apps/orders` | `opsForKeyValue("secret", KV_1).get("apps/orders")` | `GET secret/apps/orders` |
-| Đọc KV v2 | `opsForKeyValue("secret", KV_2).get("apps/orders")` | `GET secret/data/apps/orders` |
-| Ghi KV v2 | `kv.put("apps/orders", payload)` | `POST secret/data/apps/orders` với JSON có `data` |
-| Liệt kê thư mục KV v2 | `kv.list("apps")` | `LIST secret/metadata/apps` |
-| Đọc metadata KV v2 chi tiết | `opsForVersionedKeyValue(...)` nếu API cung cấp thao tác cần dùng | `GET secret/metadata/apps/orders` nếu endpoint chưa được abstraction phù hợp bao phủ |
+| Read KV v1 at `apps/orders` | `opsForKeyValue("secret", KV_1).get("apps/orders")` | `GET secret/apps/orders` |
+| Read KV v2 | `opsForKeyValue("secret", KV_2).get("apps/orders")` | `GET secret/data/apps/orders` |
+| Write KV v2 | `kv.put("apps/orders", payload)` | `POST secret/data/apps/orders` with JSON containing `data` |
+| List KV v2 folder | `kv.list("apps")` | `LIST secret/metadata/apps` |
+| Read detailed KV v2 metadata | `opsForVersionedKeyValue(...)` if the API covers needed ops | `GET secret/metadata/apps/orders` if not covered by an abstraction |
 
-**Không tự thêm `/v1`** vào tham số `path` của `VaultOperations` thông thường: Spring Vault đã dùng Vault endpoint với tiền tố API phù hợp. Cũng không dùng sai phiên bản: KV v1 và KV v2 có path, quyền và hình dạng JSON khác nhau.
+**Do not prepend `/v1`** to standard `VaultOperations` `path` arguments: Spring Vault already applies the configured Vault endpoint and API prefix. Also never pick the wrong backend version: KV v1 and KV v2 differ in paths, permissions, and JSON structure.
 
-Khi có yêu cầu **CAS (compare-and-set) khi ghi đồng thời**, sử dụng `VaultVersionedKeyValueOperations` thay vì tự chế thuật toán đọc version → ghi không có điều kiện. Cơ chế CAS của Vault giúp ngăn một bản ghi mới vô tình ghi đè dữ liệu do tác vụ khác cập nhật.
+When requiring **CAS (compare-and-set) for concurrent writes**, use `VaultVersionedKeyValueOperations` instead of hand-rolling a non-atomic read-version-then-write loop. Vault's CAS mechanism prevents one writer from silently overwriting updates made by another task.
 
-## 6. Ví dụ 2 — Engine chưa có abstraction phù hợp: đọc database credentials
+## 6. Example 2 — Engine Without a Dedicated Abstraction: Reading Database Credentials
 
-Giả sử Vault đã có database secrets engine tại mount `database` và role `reporting-readonly` do operator cấu hình. API Vault thường cung cấp endpoint:
+Suppose Vault has the Database secrets engine at mount `database` and an operator-configured role `reporting-readonly`. The Vault API provides:
 
 ```http
 GET /v1/database/creds/reporting-readonly
 ```
 
-Mỗi lần gọi có thể **phát hành một bộ thông tin đăng nhập động mới**, kèm lease. Đây là một API GET nhưng **không phải thao tác đọc thuần túy, idempotent theo nghĩa nghiệp vụ**. Không retry vô hạn chỉ vì method HTTP là GET.
+Each call can **issue a fresh set of dynamic credentials** along with a lease. This is a GET API, yet it is **not a pure, business-idempotent read operation**. Never retry infinitely simply because the HTTP verb is GET.
 
-Với Spring Vault, `VaultOperations.read` đủ để gọi endpoint này:
+With Spring Vault, `VaultOperations.read` suffices to call this endpoint:
 
 ```java
 import java.util.Map;
@@ -224,7 +224,7 @@ public class DatabaseCredentialsGateway {
             response.isRenewable());
     }
 
-    // Dùng Java 17+; hạn chế để record bị serialize/log tự động.
+    // Requires Java 17+; avoid automatic record serialization/logging.
     public record IssuedCredentials(
         String username,
         String password,
@@ -235,7 +235,7 @@ public class DatabaseCredentialsGateway {
 }
 ```
 
-Phản hồi gốc của Vault có thể bao gồm:
+The raw Vault response may look like:
 
 ```json
 {
@@ -249,13 +249,13 @@ Phản hồi gốc của Vault có thể bao gồm:
 }
 ```
 
-Ví dụ là **dữ liệu minh họa**; giá trị thật phụ thuộc plugin database và role. `VaultResponse.getData()` cho phép lấy `username`/`password`, còn `getLeaseId()`, `getLeaseDuration()` (đơn vị giây) và `isRenewable()` đọc **metadata lease** ở lớp ngoài JSON. Phản hồi không có lease hợp lệ cần được xử lý theo contract của backend, không tạo một `lease_id` giả.
+These are **illustrative values**; real values depend on the database plugin and role. `VaultResponse.getData()` gives `username`/`password`, while `getLeaseId()`, `getLeaseDuration()` (in seconds), and `isRenewable()` read the **lease metadata** at the outer JSON level. Responses lacking a valid lease must be handled per backend contract rather than fabricating a dummy `lease_id`.
 
-**Hệ quả vận hành:** dữ liệu trả về từ `read` tổng quát không có nghĩa Spring Vault tự quản lý việc renew/rotate kết nối DB. Ứng dụng phải thiết kế vòng đời credential: lấy lúc cần, làm mới trước expiry, cập nhật pool an toàn, xử lý khi revoked; có thể tích hợp các thành phần lease của Spring Vault (ví dụ `SecretLeaseContainer`) khi phù hợp. Đừng cache credential động vô thời hạn hoặc tạo một bộ credential mới ở mỗi request HTTP vào ứng dụng.
+**Operational consequence:** fetching via generic `read` does not mean Spring Vault automatically renews or rotates DB connections. The application must manage the credential lifecycle: fetch when needed, refresh before expiry, safely update pools, and handle revocation; Spring Vault lease components (such as `SecretLeaseContainer`) can be integrated where appropriate. Never cache dynamic credentials indefinitely or mint a fresh credential set on every incoming HTTP request.
 
-### Kiểm soát ACL ở endpoint
+### Controlling Endpoint ACLs
 
-Workload chỉ cần đọc credential của role được phép:
+The workload only needs to read credentials for its permitted role:
 
 ```hcl
 path "database/creds/reporting-readonly" {
@@ -263,18 +263,18 @@ path "database/creds/reporting-readonly" {
 }
 ```
 
-Token này không cần quyền trên `database/config/*`, `database/roles/*` hay `database/rotate-root/*`. Những endpoint cấu hình và thao tác quản trị database là việc của operator. Đọc được credential cũng không làm ứng dụng trở thành quản trị viên Vault.
+This token needs no permissions on `database/config/*`, `database/roles/*`, or `database/rotate-root/*`. Configuration endpoints and database admin actions belong to operators. Being able to read credentials does not make the application a Vault administrator.
 
-## 7. Ví dụ 3 — Khi cần HTTP header cụ thể: doWithSession
+## 7. Example 3 — When a Specific HTTP Header Is Needed: doWithSession
 
-Giả sử một dịch vụ **cấp phát AppRole SecretID** cần yêu cầu Vault **response wrapping** ngay trên request phát hành. Cần gửi header `X-Vault-Wrap-TTL: 5m` cùng `POST` đến:
+Suppose a service **issuing an AppRole SecretID** must instruct Vault to apply **response wrapping** directly on the issuance call. It must send the `X-Vault-Wrap-TTL: 5m` header with a `POST` to:
 
 ```http
 POST /v1/auth/approle/role/orders-api/secret-id
 X-Vault-Wrap-TTL: 5m
 ```
 
-Chỉ gọi `vault.write("auth/approle/role/orders-api/secret-id", ...)` không cho phép chỉ rõ header riêng trên từng request. Đây là trường hợp hợp lý để dùng **`doWithSession`**, đưa `RestOperations` thực hiện yêu cầu HTTP đã xác thực.
+Calling `vault.write("auth/approle/role/orders-api/secret-id", ...)` alone does not let you specify per-request custom headers. This is an ideal case for **`doWithSession`**, using `RestOperations` to execute an authenticated HTTP call.
 
 ```java
 import java.util.Map;
@@ -324,65 +324,65 @@ public class WrappedSecretIdIssuer {
                     "Missing wrapping token in Vault response");
             }
 
-            // Chỉ chuyển token qua kênh bootstrap được bảo vệ.
-            // Không ghi log token, SecretID hoặc toàn bộ body.
+            // Deliver the token only through a protected bootstrap channel.
+            // Never log the token, SecretID, or full response body.
             return token;
         });
     }
 }
 ```
 
-**Giải thích các điểm chính:**
+**Key points explained:**
 
-- `doWithSession` sử dụng client `RestOperations` trong **session đã xác thực**, phù hợp cho endpoint yêu cầu token. Cấu hình xác thực phải tồn tại trước khi gọi; không tự thêm `X-Vault-Token` bằng chuỗi hardcode.
-- Path `auth/approle/role/orders-api/secret-id` là **đường dẫn cố định**, tương đối với Vault API endpoint. Không ghép path từ input HTTP của người dùng.
-- `X-Vault-Wrap-TTL` khiến phản hồi gốc được wrap theo cơ chế Vault nếu request thành công và được hỗ trợ. Bên phát chỉ nhận `wrap_info.token`; **SecretID thật** được người nhận unwrap đúng một lần.
-- `getWrapInfo()` được kiểm tra bắt buộc. Nếu không có wrapping token, ứng dụng **không** tiếp tục như thể secret đã được bàn giao an toàn.
-- Quyền phát hành SecretID và quyền unwrap là hai trách nhiệm khác nhau; người có wrapping token không tự động được quyền tạo SecretID mới hoặc đọc KV.
-- Nếu client bị timeout sau khi Vault xử lý `POST`, không thể giả định retry là an toàn: lần gọi lại có thể tạo **SecretID mới** và bỏ lại bản cũ.
+- `doWithSession` invokes `RestOperations` inside an **authenticated session**, suitable for endpoints requiring a token. Authentication config must already exist prior to calling; never inject a hardcoded `X-Vault-Token` header.
+- Path `auth/approle/role/orders-api/secret-id` is a **fixed path**, relative to the Vault API endpoint. Never assemble paths from user HTTP inputs.
+- `X-Vault-Wrap-TTL` wraps the original response via Vault's wrapping mechanism when the call succeeds and wrapping is supported. The issuer receives only `wrap_info.token`; the **real SecretID** is unwrapped exactly once by the intended consumer.
+- `getWrapInfo()` is strictly validated. Without a wrapping token, the application must **not** proceed as though the secret was safely handed off.
+- Permission to issue a SecretID and permission to unwrap it are separate responsibilities; holding a wrapping token does not automatically grant permission to create new SecretIDs or read KV.
+- If the client times out after Vault processed the `POST`, retrying cannot be assumed safe: a retry could create a **second SecretID** and leave the first one orphaned.
 
-**Đây là ví dụ dùng HTTP callback để đáp ứng yêu cầu đặc biệt của endpoint, không phải hướng dẫn nhúng credential vào mã nguồn.** Bản triển khai phải xác minh chính sách auth, wrapping TTL, channel bàn giao, giới hạn request và hậu quả retry.
+**This illustrates using an HTTP callback to meet a special endpoint requirement, not a recommendation to embed credentials in source code.** Production deployments must verify auth policies, wrapping TTLs, delivery channels, request bounds, and retry consequences.
 
-## 8. Các phương thức VaultOperations tổng quát có gì và thiếu gì?
+## 8. What Generic VaultOperations Methods Offer and What They Lack
 
-API tổng quát có thể đáp ứng nhiều endpoint khác nhau:
+Generic APIs can serve many different endpoints:
 
-| Lời gọi | Hành vi thường gặp | Điều cần kiểm tra |
+| Call | Typical Behavior | What to Check |
 | --- | --- | --- |
-| `vault.read("path")` | GET; nhận `VaultResponse` hoặc `null` nếu không có dữ liệu | GET vẫn có thể sinh secret động; mapping `data` và lease tùy engine |
-| `vault.write("path", body)` | POST với JSON body; có thể trả `null` | POST có thể thực hiện rotate, issue, revoke hoặc thao tác có side effect |
-| `vault.list("path")` | LIST; trả danh sách hoặc `null` | Engine có thể dùng path list riêng và cần capability `list` |
-| `vault.delete("path")` | DELETE | Ý nghĩa xóa phụ thuộc backend, đặc biệt KV v2 soft delete vs destroy |
-| `vault.doWithSession(callback)` | Gọi REST trong session đã xác thực | Chủ động chọn verb, header, query, kiểu body và xử lý status |
-| `vault.doWithVault(callback)` | Gọi REST **không dựa vào session xác thực** | Chỉ dùng cho endpoint cho phép, ví dụ public health theo cấu hình |
+| `vault.read("path")` | GET; returns `VaultResponse` or `null` if absent | GET can still generate dynamic secrets; `data` and lease mapping vary by engine |
+| `vault.write("path", body)` | POST with JSON body; may return `null` | POST can trigger rotation, issuance, revocation, or other side effects |
+| `vault.list("path")` | LIST; returns list or `null` | Engine may use a dedicated list path and require the `list` capability |
+| `vault.delete("path")` | DELETE | Deletion semantics depend on backend, especially KV v2 soft delete vs destroy |
+| `vault.doWithSession(callback)` | REST call inside an authenticated session | Explicitly control verb, headers, query params, body type, and status handling |
+| `vault.doWithVault(callback)` | REST call **without an authenticated session** | Only for endpoints permitting unauthenticated calls, e.g., configured public health |
 
-Những API như `read`/`write` không tự hiểu rằng `database/creds` cấp credential động, `pki/issue` trả certificate hoặc `transit/encrypt` nhận Base64 plaintext. Chúng chỉ điều phối request và ánh xạ phản hồi chung. Với engine có abstraction chuyên biệt, nên ưu tiên kiểu dữ liệu và phép biến đổi mà thư viện đã cài đặt.
+Methods like `read`/`write` do not inherently know that `database/creds` issues dynamic credentials, `pki/issue` returns certificates, or `transit/encrypt` expects Base64 plaintext. They merely dispatch requests and map generic responses. Whenever an engine has a dedicated abstraction, prefer the types and transformations built into the library.
 
-**Một vài bẫy dễ gặp:**
+**Common traps:**
 
-1. **Đường dẫn lệch một cấp:** `secret/apps/a` là đường dẫn KV v1, trong khi KV v2 cần `secret/data/apps/a` để đọc/ghi dữ liệu và `secret/metadata/apps` khi list.
-2. **JSON thiếu lớp lồng:** ghi KV v2 trực tiếp mà gửi `{"password":"..."}` thay vì `{"data":{"password":"..."}}` sẽ sai contract.
-3. **Xóa không đúng ý nghĩa:** `DELETE secret/data/a` đánh dấu xóa phiên bản KV v2 theo semantics endpoint; `DELETE secret/metadata/a` có ý nghĩa xóa metadata và toàn bộ version. Không coi mọi `delete` là cùng một hành động.
-4. **Trả `null`:** một số thao tác ghi/đọc không có body hoặc path không tồn tại. Kiểm tra contract trước khi coi `null` là lỗi hoặc là thành công.
-5. **Tưởng GET luôn có thể retry:** `database/creds/:role` cấp credential động; mỗi retry có thể làm phát sinh thêm credential.
-6. **Dùng token sai vai trò:** token ứng dụng đọc secret không đồng nghĩa với quyền cấu hình engine, tạo role, revoke lease của tác vụ khác hay rotate root password.
-7. **Bỏ qua phiên bản SDK:** `readRequired` và `invoke` là tiện ích có ở Spring Vault mới hơn, không mặc định có ở tất cả phiên bản 3.x.
+1. **Path off by one level:** `secret/apps/a` is a KV v1 path, whereas KV v2 requires `secret/data/apps/a` to read/write data and `secret/metadata/apps` to list.
+2. **Missing nested JSON layer:** writing KV v2 directly with `{"password":"..."}` instead of `{"data":{"password":"..."}}` breaks the contract.
+3. **Wrong deletion semantics:** `DELETE secret/data/a` marks a KV v2 version as soft-deleted per endpoint semantics; `DELETE secret/metadata/a` permanently deletes metadata and all versions. Never treat every `delete` as identical.
+4. **Returning `null`:** some write/read calls return no body or represent a missing path. Verify the contract before treating `null` as failure or success.
+5. **Assuming GET is always retryable:** `database/creds/:role` issues dynamic credentials; every retry can create an extra credential.
+6. **Using a token with the wrong role:** an application token that reads secrets must not hold permissions to configure engines, create roles, revoke other workloads' leases, or rotate root passwords.
+7. **Ignoring SDK version:** helpers like `readRequired` and `invoke` exist in newer Spring Vault releases and are not present in all 3.x versions.
 
-### Khi cần phiên bản, CAS hoặc ngữ nghĩa đặc thù
+### When Versions, CAS, or Domain Semantics Are Needed
 
-Với KV v2, `opsForVersionedKeyValue(...)` mô hình hóa version và compare-and-set tốt hơn `write` chung. Với Transit, `opsForTransit(...)` tránh phải tự encode/decode plaintext/ciphertext quanh HTTP. Với PKI, `opsForPki(...)` trả `CertificateBundle`/`Certificate` giúp phân biệt luồng nhận private key và ký CSR. Với wrapping, `opsForWrapping()` thể hiện rõ `lookup`, `unwrap` và `rewrap` để không nhầm token một lần với token đăng nhập thường.
+For KV v2, `opsForVersionedKeyValue(...)` models versioning and compare-and-set better than generic `write`. For Transit, `opsForTransit(...)` avoids manually encoding/decoding plaintext/ciphertext around HTTP. For PKI, `opsForPki(...)` returns `CertificateBundle`/`Certificate`, distinguishing private-key generation from CSR signing. For wrapping, `opsForWrapping()` explicitly separates `lookup`, `unwrap`, and `rewrap` so single-use tokens are never confused with normal login tokens.
 
-Dùng API chuyên biệt là một cách để **đưa đúng mô hình nghiệp vụ vào chữ ký phương thức**, giảm việc các lớp khác vô tình phụ thuộc vào JSON thô của Vault.
+Using dedicated APIs is a way to **encode the right domain model in method signatures**, preventing upper layers from accidentally coupling to raw Vault JSON.
 
-## 9. Ranh giới của HTTP có kiểm soát: endpoint, auth và dữ liệu
+## 9. Boundaries of Controlled HTTP: Endpoints, Auth, and Data
 
-Một HTTP callback được xem là **có kiểm soát** khi thỏa các yêu cầu tối thiểu sau.
+An HTTP callback is considered **controlled** only when it satisfies these minimum requirements.
 
-### 9.1. Không cho đầu vào chưa tin cậy quyết định URL hoặc mount
+### 9.1. Never Let Untrusted Input Dictate URLs or Mounts
 
-Trong adapter Java, dùng **allowlist** mount, role và operation theo cấu hình đã được kiểm tra. Không cho người dùng API công khai truyền một đường dẫn tùy ý như `"sys/mounts"`, `"auth/token/create"` hoặc URL bên ngoài vào `vault.read(path)`/`rest.exchange(path, ...)`.
+In Java adapters, **allowlist** mounts, roles, and operations from verified configuration. Never let public API callers pass an arbitrary path like `"sys/mounts"`, `"auth/token/create"`, or an external URL into `vault.read(path)`/`rest.exchange(path, ...)`.
 
-Ví dụ an toàn hơn cho lựa chọn role:
+Safer example for role selection:
 
 ```java
 public enum CredentialProfile {
@@ -400,45 +400,45 @@ public String credsPath(CredentialProfile profile) {
 }
 ```
 
-Tên role/mount vẫn phải được cấu hình đúng ở Vault và cấp quyền ACL tương ứng. Khi xử lý segment động thật sự cần thiết, validate định dạng tên hợp lệ và mã hóa URI đúng cách; không ghép nguyên input vào đường dẫn HTTP. Một số phiên bản client hỗ trợ URL đầy đủ ngay cả với session đã xác thực; điều đó có thể đưa header xác thực đến đích ngoài ý muốn nếu ứng dụng cho phép URL tùy ý.
+Role/mount names must still be properly configured in Vault with matching ACLs. When dynamic path segments are genuinely needed, validate their format and URI-encode properly; never concatenate raw user input into HTTP paths. Some client versions accept full URLs even inside an authenticated session, which could leak auth headers to an unintended destination if arbitrary URLs are allowed.
 
-### 9.2. Phân biệt thông tin xác thực của workload với tham số API
+### 9.2. Distinguishing Workload Credentials from API Parameters
 
-- **Authentication:** Vault token/AppRole/Kubernetes authentication được quản lý bởi Spring Vault `ClientAuthentication` và `SessionManager` (hoặc giải pháp tích hợp tương đương).
-- **Authorization:** Vault ACL kiểm tra capability `read`/`update`/`list`/`delete` trên đúng **API path**.
-- **Domain constraints:** Role của database, PKI hoặc một engine khác tiếp tục áp quy tắc của nó; ACL đúng chưa bảo đảm payload được chấp nhận.
-- **Request data:** Tên key, TTL, input PEM/CSR, ciphertext, role-specific fields là dữ liệu nghiệp vụ; phải validate độc lập.
+- **Authentication:** Vault token/AppRole/Kubernetes authentication is managed by Spring Vault's `ClientAuthentication` and `SessionManager` (or an equivalent integration).
+- **Authorization:** Vault ACLs check `read`/`update`/`list`/`delete` capabilities on the exact **API path**.
+- **Domain constraints:** Database, PKI, or other engine roles still enforce their own rules; a passing ACL check does not guarantee payload acceptance.
+- **Request data:** key names, TTLs, PEM/CSR inputs, ciphertexts, and role-specific fields are domain inputs that must be validated independently.
 
-Không xây dựng `RestTemplate` toàn cục rồi thêm token tùy ý vào mỗi request. Nếu có callback `doWithSession`, cho Spring Vault quản lý session/token và giữ logic endpoint ở một adapter riêng. Nếu dùng `doWithVault` cho endpoint không cần session, đừng giả định nó sẽ tự có token hoặc quyền bảo vệ giống `doWithSession`.
+Never construct a global `RestTemplate` and inject tokens manually on every request. With `doWithSession`, let Spring Vault manage sessions/tokens while isolating endpoint logic inside a dedicated adapter. If using `doWithVault` for unauthenticated endpoints, never assume it automatically carries a token or session protections like `doWithSession`.
 
-### 9.3. Xác minh cả request và response
+### 9.3. Validating Both Request and Response
 
-Một adapter HTTP phải định nghĩa **hợp đồng đầy đủ**:
+An HTTP adapter must define a **complete contract**:
 
-| Thuộc tính | Điều nên định nghĩa rõ |
+| Property | What to Define Explicitly |
 | --- | --- |
-| Mount + path | Ví dụ `database/creds/reporting-readonly`, không trộn với path KV |
-| HTTP verb | GET/POST/PATCH/DELETE/LIST đúng tài liệu |
-| Header | Content-Type, `X-Vault-Wrap-TTL` hoặc header engine đặc thù |
-| Body | Kiểu dữ liệu, trường bắt buộc, kiểu Base64/PEM/nested JSON |
-| Response | Có `data` hay `auth`? Có `lease_id`, `wrap_info`, error array? |
-| Success | HTTP code và điều kiện có payload thực sự, tránh xem `null` thành secret |
-| Failure | 403, 404, 400, network timeout; trạng thái thao tác sau lỗi |
-| Audit | Correlation/request ID, operation name, không đưa secret vào log |
+| Mount + path | E.g., `database/creds/reporting-readonly`, never mixed with KV paths |
+| HTTP verb | GET/POST/PATCH/DELETE/LIST per documentation |
+| Headers | Content-Type, `X-Vault-Wrap-TTL`, or engine-specific headers |
+| Body | Data types, required fields, Base64/PEM/nested JSON format |
+| Response | `data` or `auth`? `lease_id`, `wrap_info`, error array? |
+| Success | HTTP status code and payload conditions; avoid treating `null` as a secret |
+| Failure | 403, 404, 400, network timeout; post-failure operation state |
+| Audit | Correlation/request ID, operation name; never put secrets in logs |
 
-Đặc biệt, **không log toàn bộ `VaultResponse`**: nó có thể chứa mật khẩu DB, private key, token, plaintext đã decrypt hoặc wrapped token. Một object DTO có `toString()` sinh tự động cũng có thể lộ password khi vô tình được log; ví dụ `record` phía trên cần được xử lý theo nguyên tắc này.
+Above all, **never log the entire `VaultResponse`**: it can contain DB passwords, private keys, tokens, decrypted plaintexts, or wrapped tokens. A DTO with an auto-generated `toString()` can also expose passwords if logged inadvertently; `record` types like the example above must follow this rule.
 
-## 10. Sơ đồ quyền, mount path và HTTP contract
+## 10. Permission Map, Mount Paths, and HTTP Contract
 
-Giả sử có ba workload khác nhau:
+Suppose there are three distinct workloads:
 
-| Workload | API cần dùng | Capability trên Vault policy | Điều không cần |
+| Workload | Required API | Vault Policy Capability | What Is Not Needed |
 | --- | --- | --- | --- |
-| `orders-service` | `secret/data/apps/orders` (KV v2) | `read` | Không cần quyền `secret/metadata/*` nếu không list |
-| `reports-service` | `database/creds/reporting-readonly` | `read` | Không cần `database/config/*` hoặc rotate-root |
-| `bootstrap-issuer` | `auth/approle/role/orders-api/secret-id` | `update` | Không cần quyền quản trị AppRole role hoặc `sys/mounts` |
+| `orders-service` | `secret/data/apps/orders` (KV v2) | `read` | No `secret/metadata/*` if not listing |
+| `reports-service` | `database/creds/reporting-readonly` | `read` | No `database/config/*` or `rotate-root` |
+| `bootstrap-issuer` | `auth/approle/role/orders-api/secret-id` | `update` | No AppRole role admin or `sys/mounts` |
 
-Policy minh họa dành riêng cho `reports-service`:
+Illustrative dedicated policy for `reports-service`:
 
 ```hcl
 path "database/creds/reporting-readonly" {
@@ -446,7 +446,7 @@ path "database/creds/reporting-readonly" {
 }
 ```
 
-Policy riêng cho `orders-service` nếu chỉ đọc KV v2:
+Dedicated policy for `orders-service` if only reading KV v2:
 
 ```hcl
 path "secret/data/apps/orders" {
@@ -454,7 +454,7 @@ path "secret/data/apps/orders" {
 }
 ```
 
-Policy riêng cho `bootstrap-issuer`:
+Dedicated policy for `bootstrap-issuer`:
 
 ```hcl
 path "auth/approle/role/orders-api/secret-id" {
@@ -462,36 +462,36 @@ path "auth/approle/role/orders-api/secret-id" {
 }
 ```
 
-Không gom tất cả quyền trên vào một token dùng chung nếu các workload có trách nhiệm khác nhau. Mọi request qua abstraction hay HTTP đều được Vault xét theo **token thực tế**, **mount path thực tế** và **capability** tương ứng. Việc chuyển từ `opsFor...` sang `doWithSession` **không vượt qua** ACL.
+Do not merge all of these permissions into one shared token if the workloads have separate responsibilities. Every request—whether via an abstraction or raw HTTP—is evaluated by Vault against the **actual token**, **actual mount path**, and corresponding **capability**. Moving from `opsFor...` to `doWithSession` **never bypasses** ACLs.
 
-Đối với Vault Enterprise namespaces, cần bảo đảm namespace được cấu hình nhất quán ở client/transport và chính sách môi trường; không tự lắp header namespace từ đầu vào chưa tin cậy.
+For Vault Enterprise namespaces, ensure the namespace is configured consistently at the client/transport layer and in environment policies; never construct namespace headers from untrusted inputs.
 
-## 11. Xử lý lỗi và retry: HTTP đúng vẫn có thể sai nghiệp vụ
+## 11. Error Handling and Retries: Valid HTTP Can Still Be Wrong Semantically
 
-### 11.1. Phân loại lỗi
+### 11.1. Error Classification
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hành động |
+| Symptom | Causes to Check | Action |
 | --- | --- | --- |
-| `403 permission denied` | Workload token thiếu quyền, token hết hạn, namespace/mount sai | Xác minh identity, policy, path; không tự mở rộng wildcard |
-| `404 not found` | Role/secret không tồn tại, sai route KV v2, LIST rỗng | Kiểm tra API path, mount, mode engine; 404 không luôn là lỗi mạng |
-| `400 bad request` | Body sai schema, tham số/TTL vượt giới hạn role | Validate JSON, tên trường, kiểu dữ liệu và policy engine |
-| `405 method not allowed` | Sai HTTP method | Đối chiếu tài liệu endpoint; không đổi verb theo phỏng đoán |
-| `429` hoặc lỗi quá tải | Vault/proxy đang giới hạn hoặc quá tải | Backoff có giới hạn, theo dõi rate và tránh tăng tải đột ngột |
-| `5xx`/timeout | Vault cluster, network, proxy, TLS hoặc backend lỗi | Xác minh trạng thái thực và khả năng thao tác đã xảy ra trước retry |
-| Body rỗng/thiếu `data` | Một số thao tác thành công không trả body; hoặc lỗi mapping | Đọc contract cho endpoint, kiểm tra response trước khi truy cập |
-| Credential ngừng hoạt động dù read thành công | Lease hết, bị revoke, DB pool giữ credential cũ | Thiết kế refresh/rotate/reconnect, đo thời điểm lease |
+| `403 permission denied` | Workload token lacks permissions, expired token, wrong namespace/mount | Verify identity, policy, and path; never widen to wildcards |
+| `404 not found` | Role/secret absent, wrong KV v2 route, empty LIST | Verify API path, mount, and engine mode; 404 is not always a network issue |
+| `400 bad request` | Schema mismatch, parameters/TTL exceed role bounds | Validate JSON, field names, data types, and engine policy |
+| `405 method not allowed` | Wrong HTTP method | Check endpoint docs; do not guess verbs |
+| `429` or overload errors | Vault/proxy rate limiting or overload | Bounded backoff, monitor rates, avoid sudden load spikes |
+| `5xx`/timeout | Vault cluster, network, proxy, TLS, or backend failure | Verify actual state and whether the operation executed before retrying |
+| Empty body / missing `data` | Some successful operations return no body, or mapping bug | Check endpoint contract and inspect response before accessing fields |
+| Credential stops working despite successful read | Lease expired/revoked, or DB pool retained stale credentials | Design refresh/rotate/reconnect; track lease timing |
 
-**Không retry một cách mù quáng.** `GET /database/creds/:role` có thể tạo credential mới; `POST /pki/issue/:role` cấp chứng thư mới; `POST /auth/approle/role/.../secret-id` tạo SecretID mới; `POST /transit/encrypt/:key` có thể trả ciphertext khác nhau do tính ngẫu nhiên. HTTP timeout sau khi Vault đã thực hiện thành công làm trạng thái client trở nên **không xác định**. Cần xác định hướng khôi phục theo từng loại thao tác, không chỉ theo HTTP verb.
+**Never retry blindly.** `GET /database/creds/:role` can create a new credential; `POST /pki/issue/:role` issues a new certificate; `POST /auth/approle/role/.../secret-id` creates a new SecretID; `POST /transit/encrypt/:key` can return different ciphertexts due to randomness. An HTTP timeout after Vault has already executed leaves client state **indeterminate**. Choose recovery strategies per operation semantics rather than solely by HTTP verb.
 
-### 11.2. Trả lỗi ra tầng nghiệp vụ
+### 11.2. Surfacing Errors to the Business Layer
 
-Một adapter hợp lý không trả nguyên `HttpStatusCodeException`, URL/path nhạy cảm hay nguyên body lỗi chứa secret ra API public. Nó có thể ánh xạ các trường hợp sang mã lỗi nội bộ như `VAULT_PERMISSION_DENIED`, `SECRET_NOT_FOUND`, `INVALID_ENGINE_RESPONSE` hoặc `VAULT_UNAVAILABLE`, rồi chỉ công khai thông tin an toàn. Không nuốt lỗi 403 thành “giá trị không có”: hai trường hợp có ý nghĩa vận hành và bảo mật rất khác nhau.
+A well-designed adapter never leaks raw `HttpStatusCodeException`, sensitive URLs/paths, or raw secret-bearing error bodies to public APIs. It maps cases to internal error codes such as `VAULT_PERMISSION_DENIED`, `SECRET_NOT_FOUND`, `INVALID_ENGINE_RESPONSE`, or `VAULT_UNAVAILABLE`, exposing only safe information. Never swallow a 403 as "value not found": the two have vastly different operational and security implications.
 
-Thêm timeouts trên Vault client, connection pooling có kiểm soát, backoff/circuit breaker theo loại yêu cầu và correlation ID. Các thông số này nên thống nhất trong cấu hình truy cập Vault của ứng dụng thay vì mỗi adapter tạo client riêng với chính sách khác nhau.
+Add Vault client timeouts, controlled connection pooling, per-operation backoff/circuit breakers, and correlation IDs. Standardize these settings across the application's Vault configuration rather than letting each adapter spin up separate clients with inconsistent policies.
 
-## 12. Tổ chức mã nguồn: adapter nhỏ, kiểu dữ liệu rõ
+## 12. Code Organization: Small Adapters, Clear Types
 
-Một cấu trúc thực tế là đặt logic Vault trong các adapter riêng theo chức năng:
+A practical structure isolates Vault logic inside focused functional adapters:
 
 ```text
 application/
@@ -506,43 +506,43 @@ infrastructure/
     VaultApiErrorMapper.java
 ```
 
-Các tên file chỉ minh họa cách tổ chức, không yêu cầu dự án phải có đúng cấu trúc này. Tầng nghiệp vụ nhận kiểu dữ liệu như `IssuedCredentials`, không cần biết engine path hoặc JSON có bao nhiêu lớp. Adapter chịu trách nhiệm:
+These filenames only illustrate organization; projects do not need this exact layout. Business layers receive domain types like `IssuedCredentials` without knowing engine paths or JSON nesting depths. Each adapter owns:
 
-- Cố định endpoint và policy tương ứng với mục tiêu nghiệp vụ.
-- Dùng abstraction có sẵn nếu có; chỉ dùng HTTP callback cho phần thật sự cần.
-- Kiểm tra `null`, trường bắt buộc, schema và lease/wrapping metadata.
-- Phân loại lỗi và thiết kế retry/timeout theo hành vi endpoint.
-- Không đẩy secret vào log, metrics, exception hoặc serialized DTO không cần thiết.
-- Đặt giới hạn rõ khi đổi mount, engine version hoặc nâng Spring Vault.
+- Pinning endpoints and policies matching the business goal.
+- Using built-in abstractions when available; reserving HTTP callbacks for cases that truly need them.
+- Validating `null`, required fields, schemas, and lease/wrapping metadata.
+- Classifying errors and designing retry/timeout behavior per endpoint semantics.
+- Keeping secrets out of logs, metrics, exceptions, and unnecessary serialized DTOs.
+- Defining clear boundaries when mounts, engine versions, or Spring Vault versions change.
 
-Ví dụ khi bổ sung engine mới, hãy tạo **một adapter có contract ổn định** thay vì rải các lời gọi `vault.read("engine/...")` trong controller, scheduler, listener và repository. Khi thư viện Spring Vault về sau có abstraction chuyên biệt cho engine đó, bạn chỉ cần thay phần adapter, kiểm thử lại contract và giữ nguyên API tầng nghiệp vụ.
+For instance, when adding a new engine, create **one adapter with a stable contract** rather than scattering `vault.read("engine/...")` across controllers, schedulers, listeners, and repositories. Later, when Spring Vault introduces a dedicated abstraction for that engine, you only replace the adapter internals, re-run contract tests, and keep the business-layer API intact.
 
-## 13. Kiểm thử tích hợp: chứng minh đã chọn đúng phương án
+## 13. Integration Testing: Proving You Chose the Right Approach
 
-Nên kiểm thử ở hai mức:
+Test at two levels:
 
-**Unit test của adapter Java** dùng mock `VaultOperations`/`VaultKeyValueOperations` để kiểm tra đường dẫn được xây dựng, mapping và trường hợp `null`/field sai. Tránh bài test chỉ xác nhận mock được gọi mà không kiểm tra ý nghĩa nghiệp vụ. Ví dụ: từ JSON `data.username/password` phải tạo `IssuedCredentials`, thiếu password phải bị từ chối, không log secret.
+**Unit tests for Java adapters** mock `VaultOperations`/`VaultKeyValueOperations` to test path construction, mapping, and `null`/malformed-field handling. Avoid tests that only verify a mock was invoked without checking domain behavior. For example: from `data.username/password` JSON, produce `IssuedCredentials`; missing password must be rejected; secrets must never be logged.
 
-**Integration test với Vault riêng** (Vault dev, Testcontainers hoặc môi trường test do tổ chức quản lý) cần có engine, role, policy và auth thật. Kiểm tra path/version, quyền, response, lease và lỗi theo endpoint.
+**Integration tests against a dedicated Vault** (Vault dev, Testcontainers, or an org-managed test environment) require real engines, roles, policies, and auth. Verify paths/versions, permissions, responses, leases, and errors per endpoint.
 
-Ma trận test được gợi ý:
+Suggested test matrix:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 | --- | --- |
-| `opsForKeyValue("secret", KV_2).get("apps/orders")` với mount KV v2 thật | Lấy đúng map secret, không còn lớp `data.data` |
-| `vault.read("database/creds/reporting-readonly")` với role database test | Có username/password và lease metadata phù hợp |
-| Token không có `read` trên `database/creds/...` | Vault từ chối truy cập; adapter không biến thành “secret chưa tạo” |
-| Gọi sai route KV v2 `secret/apps/orders` | Có lỗi/missing; test giúp bắt lỗi path |
-| Request wrap có `X-Vault-Wrap-TTL` | Trả `wrap_info.token`, không trả SecretID trực tiếp |
-| Tắt header wrapping trong request khi bắt buộc | Adapter/policy phát hiện luồng không đáp ứng yêu cầu |
-| Response không có `data.password` | Adapter báo lỗi schema, không trả credential thiếu dữ liệu |
-| Hết lease hoặc credential bị revoke | Ứng dụng refresh và thay kết nối DB theo quy trình |
-| Timeout sau lời gọi cấp credential | Không retry không giới hạn; xử lý trạng thái có thể đã cấp |
-| Đổi cấu hình mount hoặc nâng Vault/Spring Vault | Regression test xác nhận đường dẫn, phương thức và DTO vẫn đúng |
+| `opsForKeyValue("secret", KV_2).get("apps/orders")` against real KV v2 mount | Returns secret map directly, without `data.data` wrapper |
+| `vault.read("database/creds/reporting-readonly")` with test DB role | Returns username/password and valid lease metadata |
+| Token lacks `read` on `database/creds/...` | Vault denies access; adapter does not mask it as "secret missing" |
+| Calling wrong KV v2 route `secret/apps/orders` | Error/missing; test catches path mistake |
+| Wrap request with `X-Vault-Wrap-TTL` | Returns `wrap_info.token`, not the SecretID directly |
+| Omitting required wrapping header in request | Adapter/policy catches flow violating requirement |
+| Response missing `data.password` | Adapter throws schema error instead of returning incomplete credentials |
+| Lease expires or credential revoked | App refreshes and swaps DB connections per procedure |
+| Timeout after credential issuance call | No unbounded retries; handles potentially issued state safely |
+| Mount config change or Vault/Spring Vault upgrade | Regression test confirms paths, methods, and DTOs remain valid |
 
-### Ví dụ unit test có ý nghĩa
+### Example of a Meaningful Unit Test
 
-Giả sử tách logic ánh xạ riêng để kiểm tra không phụ thuộc vào Vault thật:
+Suppose mapping logic is isolated so it can be tested without a live Vault:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -564,7 +564,7 @@ class VaultCredentialMappingTest {
 
         assertEquals("report-u", data.get("username"));
         assertFalse(data.get("password") instanceof String);
-        // Adapter thực tế phải từ chối phản hồi thiếu password.
+        // Real adapter must reject responses missing password.
     }
 
     @Test
@@ -581,71 +581,71 @@ class VaultCredentialMappingTest {
 }
 ```
 
-Các test trên chỉ minh họa **cấu trúc response và metadata**; test adapter thật cần gọi phương thức ánh xạ của adapter và assert ngoại lệ/DTO tương ứng. Sử dụng dummy password, không đưa secret thật vào code kiểm thử.
+These tests only illustrate **response and metadata structure**; real adapter tests must invoke the adapter's mapping method and assert the expected exceptions or DTOs. Use dummy passwords and never place real secrets in test code.
 
-Không cần chạy các thao tác admin hoặc rotate trên Vault dùng chung để “thử cho biết”. Các bài test có tác động như issue cert, tạo SecretID, revoke hoặc rotate phải thực hiện trong môi trường test cô lập, có cleanup và quyền rõ ràng.
+Never run admin or rotation operations on a shared Vault just to "try things out." Side-effecting tests such as cert issuance, SecretID creation, revocation, or rotation must run in isolated test environments with cleanup and scoped permissions.
 
-## 14. Tình huống quyết định và lời giải
+## 14. Decision Scenarios and Solutions
 
-### Tình huống A — Đọc dữ liệu ứng dụng từ KV v2
+### Scenario A — Reading Application Data from KV v2
 
-Yêu cầu: đọc `secret/apps/orders` từ Vault KV version 2, chỉ cần giá trị secret.  
-**Chọn:** `opsForKeyValue("secret", KV_2).get("apps/orders")`.  
-**Vì sao:** thư viện xử lý route `data/` và nested response; ít rủi ro sai schema.
+Requirement: read `secret/apps/orders` from Vault KV version 2, needing only secret values.  
+**Choice:** `opsForKeyValue("secret", KV_2).get("apps/orders")`.  
+**Why:** the library handles the `data/` route and nested response; minimal risk of schema mistakes.
 
-### Tình huống B — Cập nhật KV v2 có bảo vệ ghi đồng thời
+### Scenario B — Updating KV v2 with Concurrent Write Protection
 
-Yêu cầu: chỉ cập nhật nếu version chưa thay đổi.  
-**Chọn:** `opsForVersionedKeyValue("secret")` và tính năng CAS được API phiên bản đang dùng hỗ trợ.  
-**Vì sao:** không nên triển khai thủ công một vòng đọc version và ghi không có CAS.
+Requirement: update only if the version has not changed.  
+**Choice:** `opsForVersionedKeyValue("secret")` and the CAS support provided by your API version.  
+**Why:** avoid manually building a non-atomic read-version-then-write sequence without CAS.
 
-### Tình huống C — Lấy database credentials động
+### Scenario C — Fetching Dynamic Database Credentials
 
-Yêu cầu: lấy username/password do database engine phát hành theo role `reporting-readonly`.  
-**Chọn:** `vault.read("database/creds/reporting-readonly")` trong adapter.  
-**Vì sao:** endpoint GET và `VaultResponse` đủ biểu diễn contract; cần bổ sung xử lý lease.
+Requirement: retrieve username/password issued by the database engine for role `reporting-readonly`.  
+**Choice:** `vault.read("database/creds/reporting-readonly")` inside an adapter.  
+**Why:** the GET endpoint and `VaultResponse` sufficiently express the contract; add lease lifecycle handling.
 
-### Tình huống D — Request phải có header X-Vault-Wrap-TTL
+### Scenario D — Request Requires the `X-Vault-Wrap-TTL` Header
 
-Yêu cầu: sinh AppRole SecretID nhưng trả wrapping token.  
-**Chọn:** `vault.doWithSession(rest -> ...)` với `POST` và header `X-Vault-Wrap-TTL`.  
-**Vì sao:** header theo request là phần thiết yếu của contract mà `write(path, body)` không diễn tả.
+Requirement: generate an AppRole SecretID while returning a wrapping token.  
+**Choice:** `vault.doWithSession(rest -> ...)` with `POST` and the `X-Vault-Wrap-TTL` header.  
+**Why:** the per-request header is essential to the contract and cannot be expressed by `write(path, body)`.
 
-### Tình huống E — Mã hóa dữ liệu qua Transit
+### Scenario E — Encrypting Data via Transit
 
-Yêu cầu: mã hóa byte và nhận ciphertext theo định dạng Vault.  
-**Chọn:** `opsForTransit("transit")`.  
-**Vì sao:** có abstraction về byte, Base64 theo HTTP API và ciphertext, hạn chế tự xử lý mã hóa biểu diễn.
+Requirement: encrypt bytes and receive Vault-formatted ciphertext.  
+**Choice:** `opsForTransit("transit")`.  
+**Why:** provides abstractions for bytes, Base64 over HTTP, and ciphertexts, avoiding manual encoding boilerplate.
 
-### Tình huống F — Endpoint phiên bản Vault mới chưa có trong Spring Vault
+### Scenario F — New Vault Server Endpoint Not Yet in Spring Vault
 
-Yêu cầu: gọi API đặc thù mới, ví dụ một operation của engine/issuer không xuất hiện ở interface hiện dùng.  
-**Chọn:** xác nhận contract HTTP theo phiên bản Vault, thử `read/write` nếu đủ, nếu thiếu dùng `doWithSession`. Đặt trong adapter riêng, kiểm soát path/header/response và test tương thích.  
-**Vì sao:** tránh mở rộng quyền hoặc tạo hạ tầng client trùng lặp chỉ để gọi một endpoint.
+Requirement: call a newly introduced API, e.g., a new engine/issuer operation absent from current interfaces.  
+**Choice:** verify the HTTP contract for your Vault version, try `read/write` if sufficient, and otherwise use `doWithSession`. Place it in a dedicated adapter controlling path/headers/response, with compatibility tests.  
+**Why:** avoids widening permissions or duplicating client infrastructure just to call one endpoint.
 
-## 15. Những câu hỏi kiểm tra kiến thức
+## 15. Knowledge Check Questions
 
-1. `opsForKeyValue("secret", KV_2).get("a")` khác `vault.read("secret/data/a")` về phần công việc ứng dụng phải tự xử lý như thế nào?
-2. Tại sao không nên tạo một `RestTemplate` mới và hardcode token cho mỗi engine mở rộng?
-3. `doWithSession` và `doWithVault` khác nhau ở ngữ cảnh xác thực ra sao?
-4. Vì sao `vault.read("database/creds/role")` không luôn là thao tác idempotent dù được gửi bằng GET?
-5. Khi nào cần `VaultVersionedKeyValueOperations` thay vì `VaultKeyValueOperations`?
-6. Nếu một request cần `X-Vault-Wrap-TTL` nhưng phản hồi không có `wrap_info.token`, adapter phải làm gì?
-7. Quyền `read` trên `secret/data/apps/a` có cho phép `list` tại `secret/metadata/apps` không?
-8. Tại sao không đưa path trực tiếp từ tham số người dùng vào `doWithSession`?
-9. Tại sao việc Vault trả `lease_id` không đồng nghĩa ứng dụng đã tự gia hạn credential?
-10. Khi bị timeout sau lệnh tạo credential động, vì sao retry tự động có thể tạo nhiều credential?
+1. How does `opsForKeyValue("secret", KV_2).get("a")` differ from `vault.read("secret/data/a")` in terms of work the application must handle itself?
+2. Why should you avoid creating a new `RestTemplate` and hardcoding a token for every extended engine?
+3. How do `doWithSession` and `doWithVault` differ in authentication context?
+4. Why is `vault.read("database/creds/role")` not always idempotent despite using HTTP GET?
+5. When should you use `VaultVersionedKeyValueOperations` instead of `VaultKeyValueOperations`?
+6. If a request requires `X-Vault-Wrap-TTL` yet the response lacks `wrap_info.token`, what must the adapter do?
+7. Does `read` permission on `secret/data/apps/a` grant `list` on `secret/metadata/apps`?
+8. Why must you never pass a path directly from user parameters into `doWithSession`?
+9. Why does Vault returning a `lease_id` not mean the application automatically renews credentials?
+10. When a timeout occurs after a dynamic credential issuance call, why can automatic retries create multiple credentials?
 
-**Gợi ý:** (1) abstraction KV xử lý route/JSON, raw đọc thêm lớp `data.data`; (2) dễ lộ token và cấu hình TLS/timeout phân tán; (3) callback authenticated so với callback không phụ thuộc session; (4) engine có thể cấp credential mới mỗi lần; (5) khi cần version/CAS; (6) từ chối luồng, không coi secret đã được wrap; (7) không, phải có capability `list` trên metadata path; (8) nguy cơ truy cập ngoài phạm vi, lộ token; (9) adapter phải quản lý vòng đời lease hoặc tích hợp lease manager; (10) request đầu có thể thành công trước khi client thấy timeout.
+**Hints:** (1) KV abstraction handles routing/JSON, while raw requires unwrapping `data.data`; (2) risks leaking tokens and scattering TLS/timeout config; (3) authenticated callback vs session-independent callback; (4) the engine may issue new credentials on every call; (5) when version/CAS is required; (6) reject the flow instead of treating the secret as wrapped; (7) no, `list` capability on the metadata path is required; (8) risk of out-of-scope access and token leakage; (9) the adapter must manage lease lifecycles or integrate a lease manager; (10) the first request may have succeeded on Vault before the client timed out.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — VaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html): `opsFor...`, `read`, `write`, `list`, `delete`, `doWithSession` và `doWithVault`; kiểm tra khác biệt theo phiên bản.
-- [Spring Vault — VaultKeyValueOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html): thao tác KV theo version và path tương đối.
-- [Spring Vault — VaultVersionedKeyValueOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultVersionedKeyValueOperations.html): thao tác KV v2 theo version/CAS.
-- [Spring Vault — Introduction to VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html): callback API và cách dùng `RestOperations` cho endpoint chưa có method chuyên biệt.
-- [Spring Vault — VaultResponse API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultResponse.html): `data`, `lease_id`, `lease_duration`, `renewable` và `wrap_info`.
-- [HashiCorp Vault — HTTP API](https://developer.hashicorp.com/vault/api-docs): xác định đúng HTTP method, request, response và lỗi theo engine.
-- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `data/`, `metadata/`, version/CAS và permission.
-- [HashiCorp Vault — Database secrets engine API](https://developer.hashicorp.com/vault/api-docs/secret/databases): endpoint phát hành credential động và cấu hình role.
-- [HashiCorp Vault — Response Wrapping](https://developer.hashicorp.com/vault/docs/concepts/response-wrapping): header `X-Vault-Wrap-TTL` và wrapping token.
+- [Spring Vault — VaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html): `opsFor...`, `read`, `write`, `list`, `delete`, `doWithSession`, and `doWithVault`; check version differences.
+- [Spring Vault — VaultKeyValueOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html): versioned KV operations with relative paths.
+- [Spring Vault — VaultVersionedKeyValueOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultVersionedKeyValueOperations.html): KV v2 operations with version/CAS support.
+- [Spring Vault — Introduction to VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html): callback API and using `RestOperations` for endpoints without dedicated methods.
+- [Spring Vault — VaultResponse API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultResponse.html): `data`, `lease_id`, `lease_duration`, `renewable`, and `wrap_info`.
+- [HashiCorp Vault — HTTP API](https://developer.hashicorp.com/vault/api-docs): identifying exact HTTP methods, requests, responses, and errors per engine.
+- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `data/`, `metadata/`, versioning/CAS, and permissions.
+- [HashiCorp Vault — Database secrets engine API](https://developer.hashicorp.com/vault/api-docs/secret/databases): dynamic credential issuance endpoints and role config.
+- [HashiCorp Vault — Response Wrapping](https://developer.hashicorp.com/vault/docs/concepts/response-wrapping): `X-Vault-Wrap-TTL` header and wrapping tokens.

@@ -1,32 +1,32 @@
-# Cấu trúc metadata và spec của tài nguyên Application
+# Metadata and Spec Structure of the Application Resource
 
-`Application` là tài nguyên Kubernetes mà Argo CD dùng để khai báo một đơn vị phân phối: lấy manifest từ đâu, áp dụng đến đâu, thuộc phạm vi quản trị nào và đồng bộ theo chính sách nào. Đọc được cấu trúc này giúp bạn kiểm tra một ứng dụng trước khi triển khai, chuyển cấu hình từ UI/CLI sang Git và tìm đúng chỗ khi cấu hình bị từ chối.
+`Application` is the Kubernetes resource that Argo CD uses to declare a delivery unit: where to pull manifests from, where to apply them, which governance scope it belongs to, and which policy governs synchronization. Being able to read this structure helps you inspect an application before deploying it, move configuration from the UI/CLI into Git, and pinpoint the exact cause when a configuration is rejected.
 
-Trong bài này, bạn sẽ đọc một Application dùng một nguồn Git, phân biệt metadata của Application với metadata của workload, rồi kiểm tra cấu hình qua API Kubernetes và Argo CD. Các ví dụ dành cho cluster lab; URL repository mẫu cần được thay bằng repository thực tế của bạn.
+In this lesson, you will read an Application that uses a single Git source, distinguish Application metadata from workload metadata, and inspect the configuration through the Kubernetes and Argo CD APIs. The examples are intended for a lab cluster; sample repository URLs must be replaced with your actual repository.
 
-## 1. Application nằm ở đâu trong mô hình Kubernetes?
+## 1. Where Does Application Fit in the Kubernetes Model?
 
-Application là một custom resource. Cài Argo CD cung cấp CRD tương ứng để Kubernetes API biết kiểu tài nguyên này; application controller mới thực hiện hành vi đối chiếu và đồng bộ. Chỉ có CRD mà không có controller hoạt động thì việc lưu được object chưa tạo ra vòng lặp phân phối.
+Application is a custom resource. Installing Argo CD provides the corresponding CRD so the Kubernetes API recognizes this resource type; the application controller is what performs the reconciliation and synchronization behavior. Having only the CRD without an active controller means storing the object does not yet create a delivery loop.
 
-Giống nhiều object Kubernetes khác, manifest có các phần chính:
+Like many other Kubernetes objects, the manifest has the following main sections:
 
-| Phần | Câu hỏi cần trả lời |
+| Section | Question to answer |
 | --- | --- |
-| `apiVersion` | Object dùng nhóm và phiên bản API nào? |
-| `kind` | Đây là loại tài nguyên gì? |
-| `metadata` | Object mang tên gì, tồn tại ở namespace nào, có nhãn và chỉ dẫn nào? |
-| `spec` | Người quản lý muốn Argo CD cấu hình ứng dụng thế nào? |
-| `status` trên object đang chạy | Controller đang quan sát được gì? |
+| `apiVersion` | Which API group and version does the object use? |
+| `kind` | What type of resource is this? |
+| `metadata` | What is the object's name, which namespace does it live in, and what labels and annotations does it have? |
+| `spec` | How does the administrator want Argo CD to configure the application? |
+| `status` on a running object | What is the controller currently observing? |
 
-`spec` thể hiện ý định cấu hình, còn `status` phản ánh trạng thái được hệ thống quan sát. Không sửa `status.sync.status` thành `Synced` để triển khai ứng dụng; cần sửa nguồn cấu hình hoặc giải quyết nguyên nhân khiến controller chưa đạt trạng thái mong muốn. Quy ước spec/status thuộc mô hình object của Kubernetes. [Objects in Kubernetes](https://kubernetes.io/docs/concepts/overview/working-with-objects/)
+`spec` expresses the intended configuration, while `status` reflects the state observed by the system. Do not edit `status.sync.status` to `Synced` in order to deploy an application; fix the configuration source or resolve the reason why the controller has not reached the desired state. The spec/status convention belongs to the Kubernetes object model. [Objects in Kubernetes](https://kubernetes.io/docs/concepts/overview/working-with-objects/)
 
-Đặc biệt, `spec` của Application **không phải** `spec` của Deployment. `replicas`, `containers`, image hay readiness probe nằm trong manifest workload hoặc đầu vào Helm/Kustomize tạo ra workload. Application chủ yếu chỉ tới nguồn và cấu hình quá trình phân phối các tài nguyên đó.
+In particular, an Application's `spec` is **not** a Deployment's `spec`. `replicas`, `containers`, images, or readiness probes belong in the workload manifests or the Helm/Kustomize inputs that generate the workload. Application primarily points to the source and configures the delivery process for those resources.
 
-## 2. Một manifest để đọc từ trên xuống
+## 2. A Manifest to Read Top to Bottom
 
-Giả sử repository của bạn có thư mục `apps/first-web` chứa manifest Kubernetes thuần, không có manifest Namespace và các tài nguyên namespaced chưa khai báo `metadata.namespace`. Nhánh `main` đã được đẩy lên remote. Argo CD được cài trong namespace `argocd`, quản lý cluster lab tại chỗ và project `default` hiện cho phép nguồn, đích cùng các loại tài nguyên cần dùng.
+Suppose your repository has an `apps/first-web` directory containing plain Kubernetes manifests, without a Namespace manifest and with namespaced resources that do not declare `metadata.namespace`. The `main` branch has already been pushed to the remote. Argo CD is installed in the `argocd` namespace, manages the local lab cluster, and the `default` project currently permits the required source, destination, and resource types.
 
-Lưu cấu hình sau thành `application.yaml`, sau khi thay URL repository:
+Save the following configuration as `application.yaml`, after replacing the repository URL:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -38,7 +38,7 @@ metadata:
     training.example.com/team: platform
     training.example.com/environment: lab
   annotations:
-    training.example.com/purpose: "Thực hành đọc cấu trúc Application"
+    training.example.com/purpose: "Practice reading Application structure"
 spec:
   project: default
   source:
@@ -53,58 +53,58 @@ spec:
       - CreateNamespace=true
 ```
 
-Tên miền trong các key `training.example.com/...` là prefix minh họa để tổ chức nhãn riêng. URL có `your-org` là chỗ giữ chỗ, không phải repository mà bài học bảo đảm tồn tại. Ví dụ không khai báo automated sync: bạn có thể quan sát cấu hình và diff trước khi thực hiện sync thủ công.
+The domain in the `training.example.com/...` keys is an illustrative prefix for organizing custom labels. A URL containing `your-org` is a placeholder, not a repository guaranteed by the lesson to exist. The example does not declare automated sync: you can inspect the configuration and diff before performing a manual sync.
 
-Đọc cấu trúc theo một câu liền mạch: “Application `first-web` lưu tại `argocd`, thuộc project `default`, lấy thư mục `apps/first-web` trên nhánh `main` của repository, đưa workload tới namespace `gitops-demo` trên cluster tại chỗ, và được phép tạo namespace đích khi sync.” Cấu trúc trường được mô tả tại [Application Specification Reference](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+Read the structure as one continuous sentence: "The `first-web` Application stored in `argocd`, belonging to the `default` project, pulls the `apps/first-web` directory on the `main` branch of the repository, delivers the workload to the `gitops-demo` namespace on the local cluster, and is allowed to create the destination namespace during sync." The field structure is described in the [Application Specification Reference](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-## 3. `apiVersion`, `kind` và danh tính trong metadata
+## 3. `apiVersion`, `kind`, and Identity in Metadata
 
-### 3.1. Phiên bản API khác phiên bản phần mềm
+### 3.1. API Version Differs from Software Version
 
-`argoproj.io/v1alpha1` xác định API dùng để biểu diễn Application. Nó không nói rằng bạn đang chạy Argo CD phiên bản `1.x`, cũng không phải phiên bản Kubernetes của cluster. Khi nâng cấp Argo CD, phải xem schema CRD và hướng dẫn phiên bản tương ứng; không tự đổi `apiVersion` theo số phiên bản phần mềm.
+`argoproj.io/v1alpha1` identifies the API used to represent an Application. It does not mean you are running Argo CD version `1.x`, nor is it the Kubernetes version of the cluster. When upgrading Argo CD, review the corresponding CRD schema and version guide; do not arbitrarily change `apiVersion` to match the software version number.
 
-`kind: Application` phải khớp tài nguyên bạn muốn tạo. Một file trông giống Application nhưng ghi `kind: Deployment` sẽ được Kubernetes diễn giải theo một loại khác và không có các trường như `spec.source` của Argo CD.
+`kind: Application` must match the resource you want to create. A file that looks like an Application but specifies `kind: Deployment` will be interpreted by Kubernetes as a different resource type and will not have Argo CD fields such as `spec.source`.
 
-### 3.2. `metadata.name` đặt tên cho Application
+### 3.2. `metadata.name` Names the Application
 
-Trong ví dụ, danh tính bạn dùng để tìm object là Application tên `first-web` trong namespace `argocd`. Tên này giúp gọi đúng ứng dụng trong UI/CLI, nhưng không tự bắt mọi Deployment hay Service bên trong có cùng tên. Một Application có thể quản lý nhiều object với nhiều tên khác nhau.
+In the example, the identity you use to look up the object is the Application named `first-web` in the `argocd` namespace. This name lets you reference the application accurately in the UI/CLI, but it does not automatically force every Deployment or Service inside to share the same name. A single Application can manage many objects with different names.
 
-Đổi tên trong file rồi apply không phải thao tác đổi tên object đang có; đó có thể tạo Application thứ hai. Nếu cả hai chỉ vào cùng manifest và đích, bạn có thể tạo xung đột quản lý tài nguyên. Trước khi đổi tên, phải có kế hoạch chuyển quyền quản lý và kiểm tra cách tài nguyên được theo dõi.
+Changing the name in the file and applying it is not a rename operation on the existing object; it may create a second Application. If both point to the same manifests and destination, you can create a resource management conflict. Before renaming, plan how management ownership will be transferred and check how resources are tracked.
 
-### 3.3. Hai namespace phục vụ hai vai trò
+### 3.3. Two Namespaces Serving Two Roles
 
-| Vị trí | Ý nghĩa trong ví dụ |
+| Location | Meaning in the example |
 | --- | --- |
-| `metadata.namespace: argocd` | Nơi lưu object Application trên cluster chứa control plane Argo CD |
-| `spec.destination.namespace: gitops-demo` | Namespace đích cho workload được triển khai trên cluster đã chọn |
+| `metadata.namespace: argocd` | Where the Application object is stored on the cluster hosting the Argo CD control plane |
+| `spec.destination.namespace: gitops-demo` | Destination namespace for the workload deployed on the selected cluster |
 
-Hai namespace có thể nằm trên hai cluster khác nhau khi Argo CD quản lý cluster từ xa. Bạn chạy `kubectl -n argocd get application first-web` trên cluster chứa Argo CD để xem Application; còn kiểm tra Pod phải dùng context của cluster đích và namespace workload.
+The two namespaces can reside on two different clusters when Argo CD manages remote clusters. You run `kubectl -n argocd get application first-web` on the cluster hosting Argo CD to view the Application; to inspect Pods, use the destination cluster's context and the workload namespace.
 
-Argo CD có hỗ trợ Application ngoài namespace control plane khi được cấu hình. Tính năng này cần bật namespace cho các thành phần liên quan, quyền Kubernetes phù hợp và `sourceNamespaces` của AppProject cho phép namespace Application. Chỉ đổi `metadata.namespace` sang namespace của nhóm chưa đủ. `sourceNamespaces` ở đây nói về **nơi chứa Application**, không phải thư mục nguồn Git hay namespace workload. [Applications in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/)
+Argo CD supports Applications outside the control plane namespace when configured. This feature requires enabling namespaces for the relevant components, appropriate Kubernetes permissions, and the AppProject's `sourceNamespaces` allowing the Application's namespace. Simply changing `metadata.namespace` to a team namespace is not enough. Here, `sourceNamespaces` refers to **where the Application lives**, not the Git source directory or the workload namespace. [Applications in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/)
 
-## 4. Labels, annotations và finalizers
+## 4. Labels, Annotations, and Finalizers
 
-### 4.1. Labels giúp chọn và nhóm Application
+### 4.1. Labels Help Select and Group Applications
 
-Các nhãn trong ví dụ cho phép tìm Application thuộc một nhóm hoặc môi trường:
+The labels in the example allow finding Applications belonging to a team or environment:
 
 ```bash
 kubectl -n argocd get applications.argoproj.io -l training.example.com/environment=lab
 ```
 
-Label là dữ liệu dạng key/value có thể dùng trong selector. Đặt nhãn trên Application chỉ gắn nhãn cho object Application; nó không tự lan xuống Deployment, Pod hay Service mà nguồn tạo ra. Nếu cần nhãn trên workload, hãy khai báo ở manifest workload hoặc cấu hình bộ render tương ứng. [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/)
+Labels are key/value data that can be used in selectors. Setting a label on an Application only attaches the label to the Application object; it does not automatically propagate down to the Deployment, Pod, or Service generated by the source. If labels are needed on the workload, declare them in the workload manifests or the corresponding renderer configuration. [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/)
 
-Ví dụ nhãn team có thể giúp lọc danh sách, nhưng không thay thế quyền trong AppProject hay RBAC. Người dùng tự đổi `training.example.com/team` không vì vậy có quyền triển khai tới namespace của nhóm khác.
+For example, a team label can help filter lists, but it does not replace permissions in AppProject or RBAC. A user changing `training.example.com/team` on their own does not thereby gain permission to deploy to another team's namespace.
 
-### 4.2. Annotations lưu thông tin hoặc chỉ dẫn có ý nghĩa cụ thể
+### 4.2. Annotations Store Information or Directives with Specific Meaning
 
-Annotation `training.example.com/purpose` trong ví dụ ghi chú mục đích. Kubernetes cho phép dùng annotations để gắn thông tin bổ sung; các công cụ có thể đọc những key mà chúng quy định. Một annotation tự đặt sẽ không tự tạo hành vi mới trong Argo CD. [Annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/)
+The `training.example.com/purpose` annotation in the example notes the purpose. Kubernetes allows annotations to attach supplementary metadata; tools can read keys that they define. A custom annotation will not automatically create new behavior in Argo CD. [Annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/)
 
-Cần xem annotation nằm trên Application hay trên resource con. Cùng ý định “đặt thứ tự” hoặc “thay đổi sync” nhưng đặt sai object có thể không tác động tới tài nguyên bạn muốn. Hãy tra đúng tài liệu cho từng key thay vì sao chép toàn bộ annotations của một object đang chạy.
+Check whether an annotation sits on the Application or on a child resource. With the same intent of "setting order" or "changing sync," placing it on the wrong object may fail to affect the resource you want. Look up the documentation for each specific key instead of copying all annotations from a running object.
 
-### 4.3. Finalizer liên quan tới xóa cả tài nguyên được quản lý
+### 4.3. Finalizers Relate to Deleting Managed Resources Together
 
-Một cấu hình bạn có thể gặp là:
+A configuration you may encounter is:
 
 ```yaml
 metadata:
@@ -114,47 +114,47 @@ metadata:
     - resources-finalizer.argocd.argoproj.io
 ```
 
-Finalizer này cho phép Argo CD xử lý xóa dây chuyền tài nguyên ứng dụng khi Application bị xóa. Biến thể có hậu tố `/background` dùng chế độ background. Finalizer không có nghĩa là tự bật prune khi một file workload bị bỏ khỏi Git; hai cơ chế xảy ra ở hai tình huống khác nhau. CLI/UI cũng có lựa chọn cascade nên phải xem thao tác xóa cụ thể. [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/)
+This finalizer allows Argo CD to perform cascading deletion of application resources when the Application is deleted. The variant with the `/background` suffix uses background deletion mode. Having the finalizer does not mean auto-pruning is enabled when a workload file is removed from Git; the two mechanisms apply in different scenarios. The CLI/UI also offer cascade options, so inspect the specific delete operation. [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/)
 
-Manifest lab chưa thêm finalizer để phần đọc cấu trúc không ngầm lựa chọn chính sách xóa. Khi review một Application thực tế, luôn đọc trường này cùng quy trình vòng đời của ứng dụng và tài nguyên có dữ liệu.
+The lab manifest omits the finalizer so that reading the structure does not implicitly choose a deletion policy. When reviewing a real Application, always read this field alongside the application lifecycle process and stateful resources.
 
-## 5. `spec.project`: gắn Application vào phạm vi quản trị
+## 5. `spec.project`: Binding the Application to a Governance Scope
 
-`project: default` tham chiếu đến một AppProject đã tồn tại. Nó không tạo project mới và không chọn một namespace mang tên `default`.
+`project: default` references an existing AppProject. It does not create a new project and does not select a namespace named `default`.
 
-AppProject giới hạn các repository nguồn, cluster/namespace đích và loại tài nguyên được phép triển khai; project còn có thể định nghĩa role cho quyền ứng dụng. Bản cài đặt ban đầu có project `default` với quyền rộng, nhưng quản trị viên có thể đã thay đổi nó. Vì vậy không suy ra rằng mọi Application dùng `default` đều được phép triển khai. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
+An AppProject restricts allowed source repositories, destination clusters/namespaces, and deployable resource types; a project can also define roles for application permissions. A fresh installation includes a `default` project with broad permissions, but administrators may have modified it. Therefore, do not assume every Application using `default` is permitted to deploy. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
 
-Trong lab, dùng project sẵn có giúp tập trung đọc Application. Với nhóm làm việc thực tế, nên dùng project có nguồn và đích cụ thể. Cấu hình ứng dụng chỉ hợp lệ về cú pháp chưa đủ: repository cần được cho phép, destination cần được cho phép, danh tính của Argo CD trên cluster đích cần quyền Kubernetes, và người thao tác cần quyền thực hiện hành động trong Argo CD.
+In the lab, using the existing project keeps the focus on reading the Application. For real teams, use projects with specific sources and destinations. Syntactically valid Application configuration is not enough: the repository must be allowed, the destination must be allowed, Argo CD's identity on the destination cluster needs Kubernetes permissions, and the operator needs permission to perform the action in Argo CD.
 
-Một cách review hữu ích là đọc `project`, `source.repoURL` và `destination` cùng lúc. Nếu đổi source sang repository mới hoặc chuyển destination, hãy xem project có cho phép tổ hợp mới đó trước khi thử sync.
+A helpful review habit is to read `project`, `source.repoURL`, and `destination` together. If you switch the source to a new repository or change the destination, check whether the project allows the new combination before attempting to sync.
 
-## 6. `spec.source`: mô tả đầu vào tạo manifest
+## 6. `spec.source`: Describing Manifest Inputs
 
-### 6.1. Bộ ba repository, revision và path
+### 6.1. The Trio of Repository, Revision, and Path
 
-Trong một nguồn Git:
+In a Git source:
 
-| Trường | Cách đọc |
+| Field | How to read |
 | --- | --- |
-| `repoURL` | Repository chứa cấu hình ứng dụng |
-| `targetRevision` | Ref hoặc revision Git cần lấy |
-| `path` | Thư mục tính từ gốc repository ở revision đó |
+| `repoURL` | Repository containing the application configuration |
+| `targetRevision` | Git ref or revision to fetch |
+| `path` | Directory relative to the repository root at that revision |
 
-`path: apps/first-web` không phải đường dẫn trên laptop, thư mục của Pod hay tên namespace. Nếu thư mục có trên máy nhưng chưa được commit và push tới revision đã chọn, repo-server chưa thể đọc được nó từ remote.
+`path: apps/first-web` is not a path on your laptop, a directory inside a Pod, or a namespace name. If the directory exists locally on your machine but has not been committed and pushed to the selected revision, repo-server cannot read it from the remote yet.
 
-URL nguồn không phải chỗ nhúng password hoặc token. Với repository cần xác thực, cấu hình kết nối và credentials theo cơ chế repository của Argo CD. Khai báo Application chỉ tới một URL không tự cấp quyền đọc URL đó. [Declarative Setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/)
+The source URL is not a place to embed passwords or tokens. For repositories requiring authentication, configure connections and credentials through Argo CD's repository mechanism. Simply pointing an Application to a URL does not grant read access to that URL. [Declarative Setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/)
 
-### 6.2. Revision theo nhánh và revision cố định
+### 6.2. Branch Tracking vs. Fixed Revisions
 
-`targetRevision: main` theo dõi một nhánh có thể tiến tới commit mới. Tag tham chiếu một tên phiên bản, nhưng khả năng di chuyển tag còn phụ thuộc chính sách repository. Commit SHA xác định trực tiếp commit cần dùng. Những lựa chọn này tác động tới cách bạn xét duyệt thay đổi và truy vết bản triển khai. [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/)
+`targetRevision: main` tracks a branch that can advance to new commits. A tag references a version name, though whether a tag can move depends on repository policy. A commit SHA directly identifies the exact commit to use. These choices affect how you review changes and trace deployments. [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/)
 
-Ví dụ, đội lab chọn `main` để thấy commit mới sau khi push. Một môi trường cần kiểm soát đợt phát hành có thể cập nhật Application qua pull request sang SHA cụ thể. Dù chọn kiểu nào, luôn ghi lại revision thực tế khi kiểm chứng một lần triển khai; tên nhánh một mình chưa mô tả duy nhất nội dung ở mọi thời điểm.
+For example, a lab team picks `main` to see new commits after pushing. An environment requiring controlled releases might update the Application via pull request to a specific SHA. Whichever type is chosen, always record the actual resolved revision when verifying a deployment; a branch name alone does not uniquely describe the content at all points in time.
 
-### 6.3. Nguồn Git có thể cần bộ render khác nhau
+### 6.3. Git Sources May Need Different Renderers
 
-Argo CD có thể phát hiện công cụ dựa trên nội dung thư mục, chẳng hạn Helm chart có `Chart.yaml`, Kustomize có file kustomization, hoặc thư mục manifest thuần. Cấu hình công cụ tường minh phải phù hợp với loại nguồn. Không thêm cả `helm`, `kustomize` và `directory` như các công tắc phải bật đồng thời. [Tool Detection](https://argo-cd.readthedocs.io/en/stable/user-guide/tool_detection/)
+Argo CD can detect tools based on directory contents, such as a Helm chart having `Chart.yaml`, Kustomize having a kustomization file, or a plain manifest directory. Explicit tool configuration must match the source type. Do not add `helm`, `kustomize`, and `directory` together like switches that must all be turned on at once. [Tool Detection](https://argo-cd.readthedocs.io/en/stable/user-guide/tool_detection/)
 
-Đối với directory thuần, cấu hình thêm có thể là:
+For a plain directory, additional configuration can look like:
 
 ```yaml
 source:
@@ -165,39 +165,39 @@ source:
     recurse: true
 ```
 
-Đây là phần `source` để thay cho phần tương ứng trong ví dụ, không phải một Application hoàn chỉnh. `recurse` yêu cầu đọc các thư mục con; không nên bật ở gốc repository chứa nhiều ứng dụng hay các file YAML phục vụ mục đích khác. Directory source còn hỗ trợ lọc include/exclude. [Directory](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/)
+This is a `source` block to replace the corresponding section in the example, not a complete Application. `recurse` instructs Argo CD to read subdirectories; do not enable it at the root of a repository containing multiple applications or YAML files meant for other purposes. Directory sources also support include/exclude filtering. [Directory](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/)
 
-### 6.4. Nhìn ra cấu trúc Helm và Kustomize
+### 6.4. Recognizing Helm and Kustomize Structure
 
-Với chart nằm trong Git, `path` chỉ tới thư mục chart và `source.helm` chứa cấu hình render. Với chart lấy trực tiếp từ Helm repository, dùng `chart` để chọn chart; `targetRevision` mang ý nghĩa phiên bản chart, và không dùng Git path để chọn chart. Argo CD sử dụng Helm để tạo manifest, còn vòng đời triển khai do Argo CD quản lý. [Helm](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/)
+For a chart stored in Git, `path` points to the chart directory and `source.helm` holds the rendering configuration. For a chart fetched directly from a Helm repository, use `chart` to select the chart; `targetRevision` means the chart version, and no Git path is used to select the chart. Argo CD uses Helm to render manifests, while Argo CD manages the deployment lifecycle. [Helm](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/)
 
-Với Kustomize, `path` thường chỉ tới overlay của môi trường. `source.kustomize` chứa các tùy chỉnh được Argo CD hỗ trợ; chính file kustomization trong nguồn vẫn là đầu vào quan trọng. Chẳng hạn `source.kustomize.namespace` là đầu vào cho quá trình biến đổi namespace và cần được đọc cùng namespace đích. [Kustomize](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/)
+For Kustomize, `path` typically points to an environment overlay. `source.kustomize` contains customizations supported by Argo CD; the kustomization file inside the source itself remains a key input. For example, `source.kustomize.namespace` is an input to namespace transformation and must be read alongside the destination namespace. [Kustomize](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/)
 
-Điểm cần giữ khi đọc Application: các trường con của source thay đổi **cách tạo manifest**. Kết quả render mới là cấu hình tài nguyên mà Argo CD đối chiếu với cluster.
+Key takeaway when reading an Application: child fields under source change **how manifests are generated**. The rendered output is the resource configuration that Argo CD compares against the cluster.
 
-### 6.5. `source` số ít và `sources` số nhiều
+### 6.5. Singular `source` vs. Plural `sources`
 
-Application nhiều nguồn dùng `spec.sources`, là một danh sách các nguồn được kết hợp. Khi `sources` được khai báo, trường `source` số ít bị bỏ qua; đừng để cả hai rồi giả định chúng được cộng lại. Đây là cách kết hợp đầu vào cho một ứng dụng, không phải cách gom mọi ứng dụng độc lập vào một Application. [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/)
+Multi-source Applications use `spec.sources`, which is a list of sources to combine. When `sources` is declared, the singular `source` field is ignored; do not specify both assuming they will be merged. This is a way to combine inputs for a single application, not a way to bundle unrelated applications into one Application. [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/)
 
-Ví dụ hiện tại chỉ dùng `source`. Nếu sau này dùng chart từ một nơi và values từ Git khác, phải review đủ từng nguồn, revision và cơ chế tham chiếu values thay vì chỉ nhìn URL đầu tiên.
+The current example only uses `source`. If you later use a chart from one place and values from another Git repository, review every source, revision, and values reference mechanism rather than looking only at the first URL.
 
-## 7. `spec.destination`: chọn cluster và namespace đích
+## 7. `spec.destination`: Selecting the Target Cluster and Namespace
 
-`destination.server` là địa chỉ Kubernetes API dùng để xác định cluster đã được Argo CD biết tới. Giá trị `https://kubernetes.default.svc` chọn cluster tại chỗ theo cấu hình thông thường. Nó không phải địa chỉ UI Argo CD, không phải URL Service của ứng dụng và không phải địa chỉ Git.
+`destination.server` is the Kubernetes API address used to identify a cluster registered in Argo CD. The value `https://kubernetes.default.svc` selects the local cluster under standard setups. It is not the Argo CD UI address, not the application's Service URL, and not a Git address.
 
-Có thể chọn bằng tên cluster đã đăng ký qua `destination.name` thay cho `server`. Hai cách là lựa chọn thay thế; không khai báo cả hai để mong Argo CD kiểm tra chéo tên và URL. Kiểu dữ liệu chính thức mô tả destination cùng các trường cấu hình Application. [Application API types](https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.3/pkg/apis/application/v1alpha1/types.go)
+You can select a cluster by its registered name via `destination.name` instead of `server`. The two are mutually exclusive alternatives; do not declare both expecting Argo CD to cross-check the name and URL. The official API types describe destination along with all Application configuration fields. [Application API types](https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.3/pkg/apis/application/v1alpha1/types.go)
 
-`destination.namespace` cung cấp namespace cho tài nguyên namespaced chưa có `metadata.namespace` trong manifest. Nó không tự ghi đè một namespace đã hiện diện, và không biến tài nguyên cluster-scoped như ClusterRole thành tài nguyên namespaced. Với Helm/Kustomize, phải kiểm tra đầu ra render vì bộ render có thể đã đặt namespace.
+`destination.namespace` supplies the namespace for namespaced resources that lack `metadata.namespace` in their manifests. It does not automatically overwrite an already-present namespace, and it does not turn cluster-scoped resources like ClusterRole into namespaced resources. With Helm/Kustomize, inspect the rendered output because the renderer may already set namespaces.
 
-Trong ví dụ, `CreateNamespace=true` yêu cầu tạo namespace đích nếu chưa tồn tại khi sync. Namespace cần được ghi rõ trong `destination.namespace`; Argo CD vẫn cần quyền thực hiện thao tác đó. Một lựa chọn khác là cấp namespace trước qua quy trình nền tảng hoặc quản lý manifest Namespace riêng. Không suy ra “đã ghi destination namespace” đồng nghĩa namespace đã tồn tại ngay khi lưu Application. [Create Namespace](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#create-namespace)
+In the example, `CreateNamespace=true` requests creating the destination namespace during sync if it does not yet exist. The namespace must be specified in `destination.namespace`; Argo CD still needs permission to perform that action. Another option is pre-provisioning namespaces via a platform process or managing a separate Namespace manifest. Do not assume that "specifying destination namespace" means the namespace already exists as soon as the Application is saved. [Create Namespace](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#create-namespace)
 
-Chuyển `destination` không phải thủ tục di chuyển dữ liệu. Ví dụ đổi `gitops-demo` sang `gitops-prod` không tự chuyển PVC, dữ liệu database, cấu hình DNS và luồng truy cập; đó là thay đổi đích cần được thiết kế như một đợt triển khai riêng.
+Changing `destination` is not a data migration procedure. For example, changing `gitops-demo` to `gitops-prod` does not move PVCs, database data, DNS records, or traffic routing; that is a destination change that must be designed as a separate deployment.
 
-## 8. `spec.syncPolicy`: chính sách nằm cạnh nguồn và đích
+## 8. `spec.syncPolicy`: Policies Alongside Source and Destination
 
-Trong manifest lab, `syncPolicy` chỉ có `syncOptions`; thiếu `automated` nghĩa là không bật automated sync. Controller vẫn có thể đọc nguồn, so sánh và báo khác biệt. Việc quan sát không đòi hỏi luôn bật quyền tự áp dụng thay đổi.
+In the lab manifest, `syncPolicy` only has `syncOptions`; omitting `automated` means automated sync is not enabled. The controller can still read the source, compare states, and report differences. Observation does not require enabling automatic change application.
 
-Một cấu hình automated thường gặp có dạng:
+A common automated configuration looks like:
 
 ```yaml
 syncPolicy:
@@ -209,25 +209,25 @@ syncPolicy:
     - CreateNamespace=true
 ```
 
-Đoạn này minh họa cấu trúc, không phải yêu cầu thay cấu hình lab ngay. `enabled` bật/tắt automated sync; `prune` liên quan việc xóa tài nguyên không còn được khai báo trong nguồn; `selfHeal` cho phép tự xử lý drift chỉ phát sinh phía cluster theo cơ chế automated sync. Các lựa chọn không đồng nghĩa với nhau. Đặc biệt, `automated: {}` có thể bật tự đồng bộ, nên không thêm object rỗng như một chỗ giữ chỗ vô hại. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
+This snippet illustrates the structure, not an instruction to change the lab configuration immediately. `enabled` turns automated sync on/off; `prune` controls deleting resources no longer declared in the source; `selfHeal` allows automatically remediating cluster-side drift under the automated sync mechanism. These options are not synonymous. Notably, `automated: {}` can enable auto-sync, so do not add an empty object as a harmless placeholder. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
 
-`syncOptions` là danh sách chuỗi `TênTùyChọn=giáTrị`, khác kiểu với các boolean bên trong `automated`. Những trường như retry hoặc ignoreDifferences cũng có vị trí và ý nghĩa riêng; hãy thêm khi có yêu cầu đã hiểu, thay vì sao chép mọi tùy chọn từ một manifest tham khảo.
+`syncOptions` is a list of `OptionName=value` strings, distinct in type from the booleans inside `automated`. Fields such as `retry` or `ignoreDifferences` also have their own placement and meaning; add them when you have a clear requirement rather than copying every option from a reference manifest.
 
-## 9. Manifest khai báo khác bản xuất object đang chạy
+## 9. Declarative Manifests Differ from Running Object Exports
 
-Khi lấy Application bằng `kubectl ... -o yaml`, bạn thường thấy thêm `uid`, `resourceVersion`, `creationTimestamp`, `managedFields` và `status`. Đây không phải bộ trường cần chép nguyên vào file khai báo trong Git.
+When fetching an Application with `kubectl ... -o yaml`, you normally see extra fields such as `uid`, `resourceVersion`, `creationTimestamp`, `managedFields`, and `status`. This is not a set of fields to copy verbatim into your declarative file in Git.
 
-Một bản khai báo nên tập trung vào danh tính, metadata do bạn quản lý và spec mong muốn. Nếu xuất từ cluster để bắt đầu quản lý bằng Git, phải loại các trường runtime phù hợp và xác định ai đang quản lý từng phần. Với Application được ApplicationSet sinh ra, thay đổi spec trực tiếp còn có thể bị controller ApplicationSet đưa về template; nguồn sửa đúng thường là cấu hình sinh Application.
+A declarative manifest should focus on identity, metadata you manage, and the desired spec. If exporting from a cluster to begin managing in Git, strip the appropriate runtime fields and determine who manages each part. For an Application generated by an ApplicationSet, direct spec edits can also be reverted to the template by the ApplicationSet controller; the proper place to edit is usually the configuration generating the Application.
 
-`status` có thể cho biết trạng thái sync, health, conditions, danh sách tài nguyên và kết quả operation. Các thông tin này giúp giải thích chuyện gì đang xảy ra, không phải đầu vào để yêu cầu ứng dụng healthy. Một Application vừa lưu thành công có thể vẫn báo lỗi nguồn hoặc chưa có workload do chưa sync.
+`status` can show sync status, health, conditions, resource lists, and operation results. This information helps explain what is happening, not serve as input to force an application healthy. A newly saved Application may still report a source error or have no workloads yet because it has not been synced.
 
-Vì vậy cần đọc theo hai lượt: trước hết xem metadata/spec có đúng ý định, sau đó xem status có xác nhận controller đã xử lý được ý định ấy hay chỉ ra lỗi cần giải quyết.
+Therefore, read in two passes: first check whether metadata/spec match the intent, then check whether status confirms the controller processed that intent or points to an error that needs fixing.
 
-## 10. Bài thực hành kiểm tra cấu trúc
+## 10. Hands-On Practice: Inspecting the Structure
 
-### 10.1. Chuẩn bị đúng context và schema
+### 10.1. Prepare the Right Context and Schema
 
-Các lệnh Kubernetes dưới đây chạy với context của **cluster cài Argo CD**. Cần có quyền xem CRD, xem/tạo Application trong namespace lab và tài khoản Argo CD có quyền đọc ứng dụng.
+The Kubernetes commands below run against the **cluster where Argo CD is installed**. You need permission to view CRDs, view/create Applications in the lab namespace, and an Argo CD account with permission to read applications.
 
 ```bash
 kubectl config current-context
@@ -236,11 +236,11 @@ kubectl explain application.spec --api-version=argoproj.io/v1alpha1
 kubectl explain application.spec.source --api-version=argoproj.io/v1alpha1
 ```
 
-Lệnh `explain` đọc schema mà API server đang công bố, nên hữu ích khi tài liệu bạn xem mới hơn CRD đã cài. Nếu API không nhận Application hoặc thiếu trường cần dùng, cần kiểm tra bộ cài và CRD của phiên bản đang vận hành trước.
+`explain` reads the schema advertised by the API server, which is useful when the documentation you are reading is newer than the installed CRD. If the API does not recognize Application or lacks expected fields, check the installation and CRD of the running version first.
 
-### 10.2. Kiểm tra rồi lưu Application
+### 10.2. Validate and Save the Application
 
-Sau khi thay URL, xác nhận project và repository đã sẵn sàng, chạy:
+After replacing the URL and confirming the project and repository are ready, run:
 
 ```bash
 kubectl apply --dry-run=server -f application.yaml
@@ -248,33 +248,33 @@ kubectl apply -f application.yaml
 kubectl -n argocd get application first-web -o yaml
 ```
 
-Server dry-run kiểm tra request với API server và các bước kiểm tra áp dụng tương ứng, nhưng không chạy toàn bộ vòng đối soát của Argo CD. Nó không chứng minh repository đọc được, path render được, quyền đích đủ hay workload hoạt động. Bước apply thật trong ví dụ chỉ lưu cấu hình manual Application, chưa phải lệnh sync workload.
+Server dry-run validates the request against the API server and corresponding admission/validation checks, but does not run Argo CD's full reconciliation loop. It does not prove the repository is readable, the path renders cleanly, destination permissions are sufficient, or the workload works. The real apply step in the example only saves a manual Application configuration; it is not yet a workload sync command.
 
-### 10.3. Đọc lại qua Argo CD
+### 10.3. Read Back Through Argo CD
 
-Với CLI đã đăng nhập đúng server:
+With the CLI logged in to the right server:
 
 ```bash
 argocd app get first-web --app-namespace argocd --refresh
 argocd app get first-web --app-namespace argocd -o yaml
 ```
 
-`--refresh` yêu cầu làm mới việc quan sát; định dạng YAML giúp thấy đầy đủ các trường của Application. Đối chiếu project, repo, revision, path, destination và policy với file đã review. Sau đó đọc conditions cùng sync/health để hiểu kết quả xử lý. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/)
+`--refresh` requests refreshing the observation; YAML format displays all fields of the Application. Cross-check project, repo, revision, path, destination, and policy against the reviewed file. Then read conditions along with sync/health to understand the processing result. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/)
 
-Nếu workload chưa tồn tại, `OutOfSync` trước lần sync đầu tiên có thể phù hợp với ý định manual. Nếu có lỗi repository, project hoặc render, cần giải quyết lỗi trước. Chỉ sau khi đã review manifest sinh ra và diff, bạn mới tiếp tục bước sync theo quy trình triển khai của lab.
+If the workload does not exist yet, `OutOfSync` before the first sync can match the manual intent. If there is a repository, project, or render error, resolve the error first. Only after reviewing the generated manifests and diff should you proceed to the sync step according to the lab deployment procedure.
 
-## 11. Những nhầm lẫn cần nhận ra khi review
+## 11. Common Misconceptions to Spot During Review
 
-| Nhận định trong buổi review | Cách kiểm tra lại |
+| Claim in a review session | How to verify |
 | --- | --- |
-| “Namespace là `argocd` nên Pod cũng ở đó” | Đọc riêng metadata namespace và destination namespace |
-| “Đặt tên Application `first-web` sẽ tạo Deployment cùng tên” | Xem tên trong manifest workload hoặc đầu ra render |
-| “Repository có trên máy nên Argo CD đọc được” | Kiểm tra URL remote, revision đã push, path và quyền truy cập |
-| “Project đúng tên là đã có toàn bộ quyền” | Xem giới hạn AppProject, quyền người dùng và quyền cluster đích |
-| “Đã thêm labels vào Application là Pod có labels” | Kiểm tra metadata của workload được render |
-| “Chỉ khai báo `destination.namespace` là tạo namespace” | Xem namespace có sẵn, manifest Namespace hoặc sync option phù hợp |
-| “Apply Application trả thành công tức là đã chạy ứng dụng” | Đọc conditions, operation, sync, health rồi kiểm tra workload |
-| “Thêm `source` bên cạnh `sources` để bổ sung một nguồn” | Chọn đúng mô hình nguồn; không trông đợi hai trường được cộng |
-| “Đổi destination sẽ tự chuyển ứng dụng và dữ liệu” | Lập kế hoạch triển khai ở đích mới cùng xử lý dữ liệu, tài nguyên cũ |
+| "The namespace is `argocd`, so the Pods are there too" | Read metadata namespace and destination namespace separately |
+| "Naming the Application `first-web` creates a Deployment with the same name" | Check the names in the workload manifests or rendered output |
+| "The repository is on my machine, so Argo CD can read it" | Check the remote URL, pushed revision, path, and access credentials |
+| "Having the right project name means all permissions are granted" | Check AppProject restrictions, user permissions, and destination cluster permissions |
+| "Adding labels to the Application gives the Pods those labels" | Inspect the metadata of the rendered workload |
+| "Just declaring `destination.namespace` creates the namespace" | Check whether the namespace exists, has a Namespace manifest, or uses an appropriate sync option |
+| "Applying the Application succeeded, so the app is running" | Read conditions, operation, sync, health, then inspect the workload |
+| "Adding `source` alongside `sources` adds one more source" | Choose the proper source model; do not expect the two fields to be combined |
+| "Changing destination automatically moves the app and data" | Plan deployment at the new destination along with handling data and old resources |
 
-Để tự kiểm tra, hãy trả lời bốn câu với chính file lab: object Application được lưu ở đâu; manifest lấy từ vị trí nào của revision nào; workload được gửi tới cluster/namespace nào; ai hoặc cơ chế nào được phép khởi động sync? Sau đó chỉ ra phần nào phải sửa nếu muốn đổi image và phần nào phải sửa nếu muốn đổi repository. Khi trả lời được bằng các trường cụ thể, bạn đã có nền tảng để đọc và review các Application dùng Helm, Kustomize hoặc nhiều nguồn phức tạp hơn.
+To self-check, answer four questions using your lab file: where is the Application object stored; from which location and revision are manifests pulled; to which cluster/namespace is the workload sent; and who or what mechanism is allowed to initiate sync? Then point out which part must change to update an image and which part must change to switch repositories. When you can answer using the exact fields, you have the foundation to read and review more complex Applications using Helm, Kustomize, or multiple sources.

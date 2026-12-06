@@ -1,95 +1,95 @@
-# Quản lý ngoại lệ, thay đổi tiêu chuẩn và kế hoạch ngừng tính năng
+# Managing Exceptions, Standard Changes, and Feature Deprecation Plans
 
-Một nền tảng nội bộ chỉ có thể tự phục vụ an toàn khi các đội biết tiêu chuẩn nào đang áp dụng, cách xin ngoại lệ và điều gì sẽ xảy ra khi tiêu chuẩn hoặc tính năng thay đổi. Nếu không có quy trình rõ ràng, Software Catalog dễ chứa metadata thiếu nhất quán, Software Templates tạo ra các service theo nhiều cách khác nhau, TechDocs hướng dẫn theo chuẩn cũ và plugin tích hợp có thể tiếp tục dùng API đã ngừng hỗ trợ.
+An internal platform can only support safe self-service when teams know which standards apply, how to request exceptions, and what happens when standards or capabilities change. Without clear workflows, the Software Catalog quickly accumulates inconsistent metadata, Software Templates scaffold services in divergent ways, TechDocs points to outdated guidelines, and integrated plugins may continue calling deprecated APIs.
 
-Quản trị nền tảng (platform governance) tạo ra cách ra quyết định có thể kiểm chứng cho những thay đổi đó. Mục tiêu là giữ một baseline đủ nhất quán để portal dễ vận hành, đồng thời cho phép đội sản phẩm xử lý trường hợp đặc thù bằng ngoại lệ có phạm vi, người chịu trách nhiệm và ngày hết hạn. Tiêu chuẩn phải có vòng đời; tính năng cũ phải có lộ trình chuyển đổi và điều kiện ngừng rõ ràng.
+Platform governance establishes verifiable decision-making for those changes. The goal is to maintain a consistent baseline that makes the portal operable, while allowing product teams to handle edge cases through scoped exceptions with accountable owners and expiration dates. Standards must have lifecycles; legacy capabilities must have clear migration paths and retirement criteria.
 
-Trong Backstage, Software Catalog giúp xác định service, owner, system và lifecycle; Software Templates có thể tạo cấu hình tuân thủ ngay từ đầu; TechDocs lưu tiêu chuẩn, hướng dẫn và runbook; plugin có thể trình bày trạng thái hoặc kết nối tới hệ thống phê duyệt. Backstage cung cấp nền tảng để xây dựng trải nghiệm này, còn quy trình phê duyệt ngoại lệ, change control và deprecation cần được thiết kế theo chính sách của tổ chức hoặc tích hợp qua plugin/workflow riêng.
+In Backstage, the Software Catalog identifies services, owners, systems, and lifecycles; Software Templates scaffold compliant configurations from day one; TechDocs stores standards, guides, and runbooks; and plugins can display compliance status or connect to approval systems. Backstage provides the foundation for this experience, while exception approval workflows, change control, and deprecations must be designed around organizational policies or integrated via dedicated plugins and workflows.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xây dựng vòng đời tiêu chuẩn kỹ thuật từ đề xuất tới ngừng áp dụng.
-- Phân biệt ngoại lệ, deviation, risk acceptance và emergency override.
-- Đánh giá ngoại lệ theo phạm vi, rủi ro, compensating controls và thời hạn.
-- Thiết kế luồng phê duyệt có owner, người chịu trách nhiệm rủi ro và audit trail.
-- Quản lý thay đổi tiêu chuẩn với RFC, impact analysis, versioning và migration plan.
-- Công bố tiêu chuẩn và trạng thái tuân thủ qua Software Catalog, TechDocs và portal plugin.
-- Cập nhật Software Templates để tạo service mới theo chuẩn hiện hành.
-- Lập kế hoạch deprecation cho API, plugin, template, action, annotation, workflow và tiêu chuẩn cũ.
-- Đo adoption, exception debt, migration progress và tác động tới developer experience.
-- Tổ chức review, communication, rollback và cleanup theo một quy trình có thể lặp lại.
+- Build a technical standard lifecycle from proposal to retirement.
+- Distinguish exceptions, deviations, waivers, risk acceptance, and emergency overrides.
+- Evaluate exceptions by scope, risk, compensating controls, and expiration.
+- Design approval workflows with owners, risk acceptors, and audit trails.
+- Manage standard changes using RFCs, impact analysis, versioning, and migration plans.
+- Publish standards and compliance status via Software Catalog, TechDocs, and portal plugins.
+- Update Software Templates to generate new services matching current standards.
+- Plan deprecations for legacy APIs, plugins, templates, actions, annotations, workflows, and standards.
+- Measure adoption, exception debt, migration progress, and developer experience impact.
+- Run reviews, communications, rollbacks, and cleanup through a repeatable process.
 
-## 1. Phạm vi và nguyên tắc quản trị
+## 1. Governance Scope and Principles
 
-Quản trị nền tảng không chỉ là viết một tài liệu quy định. Một tiêu chuẩn chỉ có hiệu lực khi người dùng biết nó tồn tại, hiểu cách áp dụng, có công cụ để làm đúng và có quy trình xử lý khi không thể tuân thủ.
+Platform governance is more than writing a policy document. A standard takes effect only when users know it exists, understand how to apply it, have tooling to do the right thing, and have a clear process when compliance is temporarily impossible.
 
-### 1.1. Ba loại quyết định
+### 1.1. Three Types of Decisions
 
-| Loại quyết định | Câu hỏi cần trả lời | Ví dụ |
+| Decision type | Question to answer | Example |
 |---|---|---|
-| Tiêu chuẩn (standard) | Điều gì phải đúng cho mọi workload thuộc phạm vi? | Service production phải khai báo owner và có health endpoint |
-| Ngoại lệ (exception) | Trường hợp nào được phép khác tiêu chuẩn, trong bao lâu và ai nhận rủi ro? | Workload legacy chưa thể chuyển sang identity federation |
-| Ngừng tính năng (deprecation/retirement) | Khi nào một capability cũ không còn được khuyến nghị hoặc không còn được hỗ trợ? | Template v1 ngừng nhận dự án mới sau ngày công bố |
+| Standard | What must be true for every in-scope workload? | Production services must declare an owner and expose a health endpoint |
+| Exception | Which case may deviate from the standard, for how long, and who accepts the risk? | A legacy workload cannot yet migrate to identity federation |
+| Deprecation/retirement | When is a legacy capability no longer recommended or supported? | Template v1 stops accepting new projects after the announced date |
 
-Ba quyết định liên quan nhưng không thay thế nhau. Ngoại lệ không phải cách âm thầm sửa tiêu chuẩn; deprecation không tự động thu hồi ngoại lệ; thay đổi tiêu chuẩn không có nghĩa mọi service hiện hữu phải migrate ngay trong cùng một ngày.
+These three decisions relate to one another without replacing each other. An exception is not a silent way to rewrite a standard; deprecation does not automatically revoke active exceptions; changing a standard does not mean every existing service must migrate overnight.
 
-### 1.2. Nguyên tắc nền tảng
+### 1.2. Foundational Principles
 
-1. **Rõ phạm vi:** tiêu chuẩn nêu đối tượng áp dụng, environment, loại workload và các trường hợp không thuộc phạm vi.
-2. **Có lý do:** mỗi yêu cầu gắn với mục tiêu như bảo mật, độ tin cậy, khả năng vận hành, chi phí hoặc trải nghiệm phát triển.
-3. **Có owner:** mỗi tiêu chuẩn, ngoại lệ và tính năng có người chịu trách nhiệm.
-4. **Có bằng chứng:** tuân thủ được xác minh bằng metadata, cấu hình, pipeline hoặc kiểm tra vận hành.
-5. **Ngoại lệ có hạn:** ngoại lệ có ngày hết hạn và kế hoạch thoát.
-6. **Thay đổi có lộ trình:** tiêu chuẩn mới có đánh giá tác động, migration guidance và thời gian chuyển tiếp.
-7. **Ngừng có trách nhiệm:** deprecation đi kèm thông báo, lựa chọn thay thế, hỗ trợ và điều kiện removal.
-8. **Tự động hóa vừa đủ:** tự động hóa kiểm tra lặp lại được; không biến mọi quyết định ngữ cảnh thành một rule cứng thiếu khả năng giải thích.
-9. **Không che giấu rủi ro:** dashboard phải phân biệt compliant, exception-approved, overdue và unknown.
-10. **Review theo dữ liệu:** định kỳ xem lại tiêu chuẩn có còn giải quyết đúng vấn đề và có tạo gánh nặng không cần thiết không.
+1. **Clear scope:** standards specify target workloads, environments, and exclusions.
+2. **Clear rationale:** every requirement links to an objective such as security, reliability, operability, cost, or developer experience.
+3. **Clear ownership:** every standard, exception, and capability has an accountable owner.
+4. **Verifiable evidence:** compliance is proven via metadata, configurations, pipelines, or operational checks.
+5. **Time-bound exceptions:** exceptions carry expiration dates and exit plans.
+6. **Phased standard changes:** new standards include impact assessments, migration guides, and transition windows.
+7. **Responsible retirement:** deprecations include advance notice, replacements, support, and removal criteria.
+8. **Balanced automation:** automate repeatable checks; avoid turning every contextual decision into an unexplainable rigid rule.
+9. **Never mask risk:** dashboards must separate `compliant`, `exception-approved`, `overdue`, and `unknown`.
+10. **Evidence-based reviews:** periodically review whether standards still solve the right problem without creating undue burden.
 
-### 1.3. Quản trị không đồng nghĩa với tập trung mọi quyết định
+### 1.3. Governance Does Not Mean Centralizing Every Decision
 
-Platform team nên sở hữu baseline, công cụ và quy trình. Service owner chịu trách nhiệm áp dụng tiêu chuẩn trong service của mình. Security, architecture, SRE hoặc data governance tham gia khi ngoại lệ chạm tới lĩnh vực họ quản lý. Quyết định cần được đưa tới đúng người có chuyên môn và quyền chấp nhận rủi ro.
+The platform team should own the baseline, tooling, and workflow. Service owners are accountable for applying standards within their services. Security, architecture, SRE, or data governance participate when exceptions touch their domains. Decisions must reach the people with the right expertise and authority to accept risk.
 
-## 2. Mô hình vai trò và trách nhiệm
+## 2. Roles and Responsibilities Model
 
-Một quy trình không rõ vai trò thường tạo ra hai vấn đề: yêu cầu bị treo vì không ai có quyền quyết định, hoặc người thực hiện tự phê duyệt ngoại lệ cho chính mình. Xác định trách nhiệm trước khi đưa workflow vào portal.
+An unclear process creates two failures: requests stall because nobody holds decision authority, or practitioners self-approve their own exceptions. Define responsibilities before exposing workflows in the portal.
 
-### 2.1. Vai trò cốt lõi
+### 2.1. Core Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Platform owner | Sở hữu roadmap, baseline và trải nghiệm self-service |
-| Standard owner | Viết, duy trì, giải thích và đề xuất thay đổi một tiêu chuẩn |
-| Service owner | Đảm bảo service tuân thủ, cập nhật metadata và thực hiện migration |
-| Exception requester | Mô tả deviation, lý do, phạm vi, thời hạn và biện pháp giảm thiểu |
-| Risk owner | Chấp nhận phần rủi ro còn lại trong phạm vi được ủy quyền |
-| Security/architecture reviewer | Đánh giá chuyên môn theo domain |
-| Change approver | Phê duyệt thay đổi có ảnh hưởng rộng hoặc production |
-| Deprecation owner | Điều phối thông báo, migration, support và removal |
-| Portal maintainer | Duy trì Catalog, Template, TechDocs và plugin/workflow hiển thị governance |
+| Platform owner | Owns roadmap, baseline, and self-service experience |
+| Standard owner | Authors, maintains, clarifies, and proposes updates to a standard |
+| Service owner | Ensures service compliance, updates metadata, executes migrations |
+| Exception requester | Documents deviation, rationale, scope, duration, and mitigations |
+| Risk owner | Accepts residual risk within delegated authority |
+| Security/architecture reviewer | Provides domain-specific technical review |
+| Change approver | Approves broad-impact or production changes |
+| Deprecation owner | Coordinates notices, migrations, support, and removal |
+| Portal maintainer | Maintains Catalog, Templates, TechDocs, and governance-surfacing plugins/workflows |
 
-Một người có thể đảm nhiệm nhiều vai trò ở đội nhỏ, nhưng requester không nên tự phê duyệt ngoại lệ rủi ro cao cho workload của mình. Với quyết định ảnh hưởng bảo mật hoặc dữ liệu nhạy cảm, người có thẩm quyền chấp nhận rủi ro phải được chỉ định rõ.
+One person may wear multiple hats in small teams, yet a requester must never self-approve high-risk exceptions for their own workload. For decisions impacting security or sensitive data, risk-acceptance authority must be explicitly assigned.
 
-### 2.2. Ma trận trách nhiệm mẫu
+### 2.2. Sample Responsibility Matrix
 
-| Hoạt động | Platform | Service owner | Security/Architecture | Change approver |
+| Activity | Platform | Service owner | Security/Architecture | Change approver |
 |---|---|---|---|---|
-| Đề xuất tiêu chuẩn | R/A | C | C | I |
-| Đánh giá tác động | R | C | C | A với thay đổi lớn |
-| Áp dụng tiêu chuẩn | C | R/A | C | I |
-| Yêu cầu ngoại lệ | C | R | C | I |
-| Đánh giá rủi ro | C | R | R/C | A theo risk tier |
-| Phê duyệt ngoại lệ | C | C | C | A hoặc risk owner được ủy quyền |
-| Công bố deprecation | R | C | C | A nếu ảnh hưởng rộng |
-| Migrate và remove | C | R/A | C | I |
+| Propose standard | R/A | C | C | I |
+| Impact analysis | R | C | C | A for major changes |
+| Apply standard | C | R/A | C | I |
+| Request exception | C | R | C | I |
+| Risk assessment | C | R | R/C | A per risk tier |
+| Approve exception | C | C | C | A or delegated risk owner |
+| Announce deprecation | R | C | C | A if broad impact |
+| Migrate and remove | C | R/A | C | I |
 
-R = Responsible, A = Accountable, C = Consulted, I = Informed. Ma trận này là ví dụ; tổ chức phải xác định một Accountable cho từng quyết định.
+R = Responsible, A = Accountable, C = Consulted, I = Informed. This matrix is illustrative; organizations must assign one Accountable owner per decision.
 
-### 2.3. Ownership trong Backstage Catalog
+### 2.3. Ownership in the Backstage Catalog
 
-Mỗi component/service cần owner có thể liên hệ và một lifecycle hợp lệ. Owner có thể là group hoặc user tùy mô hình identity. Dùng entity reference nhất quán để portal có thể hiển thị ownership, liên kết tài liệu và định tuyến yêu cầu.
+Every component/service needs a reachable owner and a valid lifecycle. Owners can be groups or users depending on the identity model. Use consistent entity references so the portal can display ownership, link docs, and route requests.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -108,82 +108,82 @@ spec:
   system: developer-experience
 ~~~
 
-Các annotation có prefix governance.example.com là metadata minh họa do tổ chức tự định nghĩa; Backstage không tự diễn giải chúng thành workflow ngoại lệ. Plugin hoặc automation cần đọc và kiểm tra các giá trị đó. Không dùng annotation để chứa nội dung nhạy cảm hoặc toàn bộ hồ sơ rủi ro; lưu bản ghi chính thức ở hệ thống có quyền truy cập và audit phù hợp.
+Annotations prefixed with `governance.example.com` are illustrative organization-defined metadata; Backstage does not automatically interpret them as an exception workflow. Plugins or automation must read and validate those values. Never place sensitive content or full risk dossiers inside annotations; keep official records in a system with proper access control and auditing.
 
-## 3. Vòng đời của một tiêu chuẩn
+## 3. Lifecycle of a Standard
 
-Tiêu chuẩn cần trạng thái và lịch sử phiên bản để developer biết tài liệu nào đang có hiệu lực.
+Standards need states and version histories so developers know which document is currently in force.
 
-### 3.1. Các trạng thái đề xuất
+### 3.1. Suggested States
 
-| Trạng thái | Ý nghĩa | Điều kiện chuyển tiếp |
+| State | Meaning | Transition condition |
 |---|---|---|
-| Draft | Đang soạn | Có owner và vấn đề cần giải quyết |
-| Proposed | Đã gửi review | Có phạm vi, rationale và impact analysis |
-| Accepted | Đã được chấp thuận | Review/approval hoàn tất |
-| Active | Đang áp dụng | Có ngày hiệu lực và cách kiểm tra |
-| Deprecated | Không khuyến nghị cho trường hợp mới | Có thông báo, replacement và deadline |
-| Retired | Không còn áp dụng hoặc hỗ trợ | Đã xử lý workload/consumer còn lại |
-| Superseded | Được thay bởi standard khác | Có liên kết tới tiêu chuẩn thay thế |
+| Draft | Being authored | Has an owner and problem statement |
+| Proposed | Submitted for review | Includes scope, rationale, and impact analysis |
+| Accepted | Approved | Reviews/approvals completed |
+| Active | Currently enforced | Has effective date and verification checks |
+| Deprecated | Discouraged for new workloads | Has notice, replacement, and deadline |
+| Retired | No longer applied or supported | Remaining workloads/consumers resolved |
+| Superseded | Replaced by another standard | Links to replacement standard |
 
-Không nên dùng một field status duy nhất cho mọi ý nghĩa. Trạng thái phê duyệt, trạng thái hiệu lực và trạng thái migration có thể là ba chiều khác nhau. Ví dụ, một standard version có thể đã Accepted nhưng ngày effective còn ở tương lai.
+Avoid overloading a single status field with every meaning. Approval status, effective status, and migration status may be three separate dimensions. For example, a standard version may be `Accepted` while its effective date remains in the future.
 
-### 3.2. Nội dung tối thiểu của standard
+### 3.2. Minimum Standard Content
 
-Một tiêu chuẩn tốt nên có:
+A well-written standard should contain:
 
-- ID ổn định và title.
+- Stable ID and title.
 - Owner/team.
-- Mục đích và rủi ro cần giảm.
-- Phạm vi áp dụng và các trường hợp loại trừ.
-- Yêu cầu bắt buộc (MUST), khuyến nghị (SHOULD) và tùy chọn (MAY).
-- Ví dụ cấu hình hợp lệ và không hợp lệ.
-- Cách kiểm tra tuân thủ.
-- Cách xin ngoại lệ.
-- Version, ngày công bố và ngày hiệu lực.
-- Tiêu chuẩn trước đó và tài liệu thay thế nếu có.
-- Change log và lịch review tiếp theo.
+- Purpose and risk mitigated.
+- Applicable scope and exclusions.
+- Mandatory (MUST), recommended (SHOULD), and optional (MAY) requirements.
+- Compliant and non-compliant configuration examples.
+- Compliance verification method.
+- Exception request process.
+- Version, publish date, and effective date.
+- Previous standard and replacement links if applicable.
+- Changelog and next review schedule.
 
-### 3.3. Phân biệt MUST, SHOULD và MAY
+### 3.3. Distinguishing MUST, SHOULD, and MAY
 
-- **MUST:** yêu cầu bắt buộc để đạt baseline; vi phạm cần remediation hoặc exception được duyệt.
-- **SHOULD:** mặc định nên làm; có thể chọn cách khác nếu giải thích trade-off.
-- **MAY:** lựa chọn được hỗ trợ, không phải điều kiện tuân thủ.
+- **MUST:** mandatory baseline requirement; violations require remediation or an approved exception.
+- **SHOULD:** recommended default; alternatives allowed when trade-offs are documented.
+- **MAY:** supported option, not a compliance requirement.
 
-Không viết mọi điều thành MUST. Nếu tất cả đều bắt buộc, standard sẽ khó thích ứng và exception queue sẽ trở thành nơi xử lý mọi khác biệt nhỏ.
+Avoid marking every line as MUST. When everything is mandatory, standards become rigid and the exception queue turns into a bottleneck for minor variations.
 
 ### 3.4. Versioning
 
-Dùng version rõ ràng cho tiêu chuẩn có contract hoặc kiểm tra tự động:
+Use clear versioning for standards tied to contracts or automated checks:
 
-- Patch: sửa lỗi diễn đạt, ví dụ hoặc link mà không thay đổi yêu cầu.
-- Minor: thêm hướng dẫn hoặc yêu cầu tương thích, không phá vỡ cách tuân thủ hiện tại.
-- Major: thay đổi yêu cầu, phạm vi hoặc bằng chứng khiến workload hiện tại phải migrate.
+- Patch: wording, example, or link fixes without changing requirements.
+- Minor: additional guidance or backward-compatible requirements that do not break current compliance.
+- Major: changes to requirements, scope, or evidence forcing existing workloads to migrate.
 
-Đây là quy ước versioning gợi ý, không phải SemVer bắt buộc cho mọi tài liệu. Mỗi lần thay đổi phải ghi rõ liệu compliance check có thay đổi hay không.
+This is a suggested versioning convention, not mandatory SemVer for every doc. Every change must clearly state whether compliance checks changed.
 
-## 4. Xây dựng danh mục tiêu chuẩn trong Backstage
+## 4. Building a Standards Catalog in Backstage
 
-Backstage Software Catalog là nơi khám phá component và ownership; TechDocs là nơi lưu hướng dẫn; Templates giúp tạo ra cấu hình đúng ngay từ đầu. Kết hợp chúng để giảm khoảng cách giữa chính sách và thao tác thực tế.
+The Backstage Software Catalog surfaces components and ownership; TechDocs houses guides; Templates scaffold compliant configs upfront. Combining them narrows the gap between policy and daily execution.
 
-### 4.1. Cấu trúc danh mục
+### 4.1. Catalog Structure
 
-Có thể tổ chức tài liệu governance theo nhóm:
+Organize governance documentation into categories:
 
-| Nhóm | Nội dung |
+| Category | Content |
 |---|---|
-| Security baseline | Identity, secret, dependency, vulnerability và access |
-| Service baseline | Owner, lifecycle, health, logging, SLO và runbook |
-| Delivery baseline | CI/CD, artifact provenance, rollout và rollback |
-| Documentation baseline | TechDocs, ownership docs và operational runbook |
-| Data baseline | Classification, retention, migration và access |
-| Plugin/integration baseline | API contract, credentials, permission và support |
+| Security baseline | Identity, secrets, dependencies, vulnerabilities, and access |
+| Service baseline | Owner, lifecycle, health, logging, SLOs, and runbooks |
+| Delivery baseline | CI/CD, artifact provenance, rollouts, and rollbacks |
+| Documentation baseline | TechDocs, ownership docs, and operational runbooks |
+| Data baseline | Classification, retention, migrations, and access |
+| Plugin/integration baseline | API contracts, credentials, permissions, and support |
 
-### 4.2. Liên kết standard với Catalog entity
+### 4.2. Linking Standards to Catalog Entities
 
-Dùng annotation hoặc link metadata để trỏ từ Component tới standard set, exception record và remediation guide. Giữ Catalog entity gọn; nội dung đầy đủ nằm trong TechDocs hoặc hệ thống governance có phân quyền.
+Use annotations or link metadata to point from Components to standard sets, exception records, and remediation guides. Keep Catalog entities concise; store detailed content in TechDocs or an access-controlled governance system.
 
-Ví dụ annotation:
+Example annotations:
 
 ~~~yaml
 metadata:
@@ -194,187 +194,187 @@ metadata:
     governance.example.com/exception-record: https://governance.example.com/exceptions/EXC-1042
 ~~~
 
-Đường dẫn trên là ví dụ. Không đưa URL nội bộ chưa được kiểm soát vào entity nếu người dùng ngoài phạm vi được phép có thể đọc được.
+URLs above are examples. Never expose unrestricted internal URLs on entities if unauthorized portal users could read sensitive details.
 
-### 4.3. Software Templates tạo baseline đúng
+### 4.3. Software Templates Generating Compliant Baselines
 
-Template nên:
+Templates should:
 
-- Tạo catalog-info.yaml có owner, system và lifecycle.
-- Thêm TechDocs cấu trúc cơ bản.
-- Thêm CI pipeline và security scanning phù hợp.
-- Tạo health endpoint, logging và telemetry mặc định.
-- Thêm CODEOWNERS hoặc cơ chế review.
-- Khởi tạo các annotation/link governance cần thiết.
-- Gắn tài liệu cách xin exception khi template không phù hợp.
+- Generate `catalog-info.yaml` with owner, system, and lifecycle.
+- Add basic TechDocs structure.
+- Include appropriate CI pipelines and security scanning.
+- Provide default health endpoints, logging, and telemetry.
+- Add `CODEOWNERS` or review rules.
+- Initialize required governance annotations/links.
+- Document how to request exceptions when the template does not fit.
 
-Template không nên nhúng một bản copy tiêu chuẩn tĩnh vào mọi repository rồi để chúng lỗi thời. Dùng versioned template, reference tới standard hiện hành và cơ chế kiểm tra drift.
+Templates should not copy static standard documents into every repository only to go stale. Use versioned templates, references to current standards, and drift checks.
 
-### 4.4. TechDocs làm nguồn hướng dẫn
+### 4.4. TechDocs as the Guidance Source
 
-Mỗi standard cần trang TechDocs dễ tìm với:
+Each standard needs a discoverable TechDocs page containing:
 
-- Mục tiêu, phạm vi và phiên bản.
-- Hướng dẫn tuân thủ theo từng loại service.
-- Ví dụ cấu hình.
-- Lệnh hoặc pipeline check.
-- Cách xử lý false positive.
-- Luồng exception.
-- Change log và lịch deprecation.
+- Objective, scope, and version.
+- Compliance guides by service type.
+- Configuration examples.
+- Validation commands or pipeline checks.
+- How to handle false positives.
+- Exception workflow.
+- Changelog and deprecation schedule.
 
-Nếu TechDocs build từ repository, bảo đảm navigation, owner và link tới nguồn chính thức luôn đúng. Khi tiêu chuẩn thay đổi, cập nhật ví dụ/template/check cùng đợt để tránh documentation drift.
+When TechDocs builds from a repository, ensure navigation, owners, and links to authoritative sources remain accurate. Whenever a standard changes, update examples, templates, and checks together to avoid documentation drift.
 
-### 4.5. Plugin governance
+### 4.5. Governance Plugins
 
-Một plugin riêng có thể hiển thị:
+A dedicated plugin can display:
 
-- Standard set và version áp dụng cho component.
-- Compliance state và thời điểm kiểm tra.
-- Exception đang hiệu lực, owner và expiry.
-- Các finding cần remediation.
-- Deprecation notice liên quan component.
-- Nút tạo request hoặc liên kết tới workflow phê duyệt.
+- Applicable standard set and version for a component.
+- Compliance state and last check timestamp.
+- Active exceptions, owners, and expiries.
+- Findings needing remediation.
+- Deprecation notices affecting the component.
+- Buttons to initiate requests or link to approval workflows.
 
-Plugin nên lấy trạng thái từ nguồn dữ liệu chính thức qua API có authentication/authorization. Không biến frontend state thành nguồn quyết định hoặc cho phép sửa risk approval chỉ bằng một request không được xác thực.
+Plugins must fetch status from authoritative sources via authenticated/authorized APIs. Never make frontend state authoritative or allow risk approvals to be modified via unauthenticated requests.
 
-## 5. Quản lý ngoại lệ
+## 5. Managing Exceptions
 
-Ngoại lệ là quyết định có kiểm soát cho phép một workload không đáp ứng một hoặc nhiều yêu cầu trong một khoảng thời gian. Ngoại lệ không phải là miễn trừ vô thời hạn và cũng không xóa trách nhiệm của service owner.
+An exception is a governed decision allowing a workload to deviate from one or more requirements for a bounded time. Exceptions are neither indefinite waivers nor releases of service-owner accountability.
 
-### 5.1. Khi nào nên xin exception?
+### 5.1. When Should an Exception Be Requested?
 
-Một số trường hợp hợp lý:
+Reasonable cases include:
 
-- Workload legacy không thể đáp ứng chuẩn mới trước deadline vì phụ thuộc vendor.
-- Ràng buộc pháp lý hoặc data residency yêu cầu cách triển khai khác.
-- Thiết bị/edge environment không hỗ trợ baseline chung.
-- Migration có nguy cơ downtime vượt change window.
-- Một control thay thế cung cấp mức bảo vệ tương đương hoặc tốt hơn.
+- A legacy workload cannot meet a new standard before the deadline due to vendor dependencies.
+- Regulatory or data-residency constraints mandate a different setup.
+- Edge/device environments do not support the shared baseline.
+- Migration carries downtime risks exceeding allowed change windows.
+- An alternative control provides equivalent or stronger protection.
 
-Không dùng exception để né công việc bảo trì thông thường, thiếu owner, bỏ qua review hoặc tránh khắc phục một lỗi đã biết mà không có kế hoạch.
+Never use exceptions to avoid routine maintenance, cover missing owners, skip reviews, or ignore known defects without a plan.
 
-### 5.2. Thông tin bắt buộc trong request
+### 5.2. Required Request Fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Exception ID | Định danh duy nhất |
-| Requester và service owner | Người yêu cầu và người chịu trách nhiệm |
-| Catalog entity refs | Service/component bị ảnh hưởng |
-| Standard ID/version | Yêu cầu nào không thể đáp ứng |
-| Deviation | Mô tả chính xác điều khác biệt |
-| Business/technical rationale | Vì sao cần ngoại lệ |
-| Scope | Environment, region, data class, endpoint hoặc workload |
-| Risk assessment | Threat, likelihood, impact và residual risk |
-| Compensating controls | Biện pháp thay thế đang áp dụng |
-| Expiry date | Ngày hết hiệu lực |
-| Remediation plan | Các bước và milestone để thoát ngoại lệ |
-| Evidence | Logs, scan, architecture review hoặc test |
-| Approvers | Người đánh giá và người chấp nhận rủi ro |
+| Exception ID | Unique identifier |
+| Requester and service owner | Requesting person and accountable team |
+| Catalog entity refs | Impacted services/components |
+| Standard ID/version | Specific requirement not met |
+| Deviation | Exact description of the difference |
+| Business/technical rationale | Why the exception is needed |
+| Scope | Environment, region, data class, endpoint, or workload |
+| Risk assessment | Threats, likelihood, impact, and residual risk |
+| Compensating controls | Mitigating measures currently in place |
+| Expiry date | Expiration date |
+| Remediation plan | Steps and milestones to exit the exception |
+| Evidence | Logs, scans, architecture reviews, or tests |
+| Approvers | Reviewers and risk acceptors |
 
-Request không có scope hoặc expiry chưa đủ điều kiện để duyệt.
+Requests missing scope or expiry are ineligible for approval.
 
-### 5.3. Đánh giá rủi ro
+### 5.3. Risk Assessment
 
-Có thể dùng ma trận đơn giản:
+Use a clear matrix:
 
-| Mức | Đặc điểm | Phê duyệt gợi ý |
+| Tier | Characteristics | Suggested approval |
 |---|---|---|
-| Low | Tác động nhỏ, không ảnh hưởng dữ liệu nhạy cảm hoặc security boundary | Standard owner |
-| Medium | Ảnh hưởng một service hoặc control vận hành, có compensating control rõ | Platform owner và service owner |
-| High | Có thể ảnh hưởng production availability, integrity hoặc access boundary | Domain risk owner/Security và change approver |
-| Critical | Có nguy cơ nghiêm trọng tới dữ liệu, tenant isolation, compliance hoặc toàn nền tảng | Quy trình risk acceptance cấp cao; có thể từ chối |
+| Low | Minor impact, no effect on sensitive data or security boundaries | Standard owner |
+| Medium | Affects one service or operational control, clear compensating controls | Platform owner and service owner |
+| High | May impact production availability, integrity, or access boundaries | Domain risk owner/Security and change approver |
+| Critical | Severe risk to data, tenant isolation, compliance, or platform | Executive risk acceptance process; may be rejected |
 
-Mức rủi ro không nên chỉ tính bằng một phép nhân likelihood × impact rồi tự động phê duyệt. Cần xét threat scenario, phạm vi phơi nhiễm, khả năng phát hiện, khả năng khôi phục và mức độ hiệu quả của compensating controls.
+Risk tiers should not be calculated merely by multiplying likelihood × impact and auto-approving. Evaluate threat scenarios, exposure scope, detection capability, recovery capability, and compensating control effectiveness.
 
-### 5.4. Compensating controls
+### 5.4. Compensating Controls
 
-Nếu service chưa thể đáp ứng standard, có thể áp dụng biện pháp giảm rủi ro tạm thời:
+When a service cannot yet meet a standard, apply temporary risk-reducing measures:
 
-- Network segmentation hoặc allowlist.
-- Giới hạn quyền bằng least privilege.
-- Tăng logging/alerting và review truy cập.
-- Giảm data sensitivity hoặc loại bỏ dữ liệu không cần thiết.
-- Rate limit và quota.
-- Backup/restore test bổ sung.
-- Manual approval cho thao tác đặc quyền.
-- Isolate workload khỏi public ingress.
+- Network segmentation or allowlists.
+- Tightened least-privilege permissions.
+- Increased logging/alerting and access reviews.
+- Reduced data sensitivity or stripped unnecessary data.
+- Rate limits and quotas.
+- Additional backup/restore testing.
+- Manual approvals for privileged operations.
+- Isolating workloads from public ingress.
 
-Compensating control cần có owner, cách kiểm chứng và thời hạn. Một câu như “theo dõi chặt hơn” không phải control có thể audit nếu không chỉ ra metric, alert, người trực và ngưỡng phản ứng.
+Compensating controls need owners, verification methods, and expiries. A statement like "monitor more closely" is not an auditable control unless it names specific metrics, alerts, responders, and thresholds.
 
-### 5.5. Quy trình phê duyệt
+### 5.5. Approval Workflow
 
-1. Service owner tạo request và liên kết Catalog entity.
-2. Standard owner xác minh đúng yêu cầu và phiên bản.
-3. Reviewer chuyên môn đánh giá threat, impact và compensating control.
-4. Risk owner quyết định accept, reject hoặc yêu cầu thêm bằng chứng.
-5. Nếu được duyệt, ghi expiry, remediation milestone và review date.
-6. Công bố trạng thái trong portal theo quyền truy cập.
-7. Nhắc owner trước expiry.
-8. Khi hết hạn, đóng, gia hạn có review mới hoặc chuyển sang escalation.
+1. Service owner creates a request linked to Catalog entities.
+2. Standard owner verifies the exact requirement and version.
+3. Domain reviewers assess threats, impacts, and compensating controls.
+4. Risk owner decides to accept, reject, or request more evidence.
+5. If approved, record expiry, remediation milestones, and review dates.
+6. Publish status in the portal respecting access permissions.
+7. Notify owners ahead of expiration.
+8. Upon expiry, close, renew with fresh review, or escalate.
 
-Người phê duyệt phải có thẩm quyền theo loại rủi ro. Việc một request được tạo hoặc gắn nhãn Approved trong Catalog không tự chứng minh rằng phê duyệt hợp lệ đã xảy ra.
+Approvers must hold authority matching the risk tier. Creating a request or tagging `Approved` in the Catalog does not prove valid approval occurred.
 
-### 5.6. Trạng thái exception
+### 5.6. Exception States
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| Draft | Đang chuẩn bị |
-| Submitted | Đã gửi |
-| In review | Đang đánh giá |
-| Approved | Đã duyệt và có expiry |
-| Rejected | Bị từ chối |
-| Remediation | Đang thực hiện kế hoạch thoát |
-| Expired | Đã quá hạn |
-| Closed | Đã đáp ứng standard hoặc không còn áp dụng |
-| Revoked | Bị thu hồi trước hạn |
+| Draft | Being prepared |
+| Submitted | Submitted |
+| In review | Under evaluation |
+| Approved | Approved with an expiry |
+| Rejected | Denied |
+| Remediation | Executing exit plan |
+| Expired | Past expiration date |
+| Closed | Standard met or no longer applicable |
+| Revoked | Revoked prior to expiry |
 
-Approved không đồng nghĩa permanent. Một exception không có expiry là dữ liệu governance không hợp lệ.
+`Approved` never means permanent. An exception without an expiry is invalid governance data.
 
-### 5.7. Gia hạn
+### 5.7. Renewals
 
-Gia hạn là một quyết định mới, không phải thao tác kéo dài ngày cũ một cách tự động. Requester cần:
+A renewal is a fresh decision, not an automatic extension of an old date. Requesters must:
 
-- Cập nhật tình trạng remediation và lý do chưa hoàn tất.
-- Nêu rủi ro mới phát sinh.
-- Chứng minh compensating controls vẫn hoạt động.
-- Đề xuất expiry mới và milestone cụ thể.
-- Có approver phù hợp với risk tier hiện tại.
+- Update remediation status and explain delays.
+- Identify newly emerged risks.
+- Prove compensating controls remain active.
+- Propose a new expiry and concrete milestones.
+- Obtain approval matching the current risk tier.
 
-Nếu ngoại lệ liên tục được gia hạn, standard owner nên xem lại tính khả thi của tiêu chuẩn hoặc đầu tư một migration path dùng chung. Không biến ngoại lệ thành một tiêu chuẩn ngầm.
+If exceptions are repeatedly renewed, the standard owner should re-evaluate standard feasibility or invest in a shared migration path. Never let exceptions become a shadow standard.
 
-### 5.8. Phân biệt deviation, exception, waiver và risk acceptance
+### 5.8. Distinguishing Deviation, Exception, Waiver, and Risk Acceptance
 
-Các tổ chức có thể dùng từ ngữ khác nhau, nhưng workflow cần phân biệt sự kiện vi phạm với quyết định cho phép và quyết định nhận rủi ro:
+Organizations may vary terminology, yet workflows must separate observed violations from permission grants and risk decisions:
 
-| Khái niệm | Ý nghĩa | Có cho phép tiếp tục không? |
+| Concept | Meaning | Permits continuing? |
 |---|---|---|
-| Deviation | Thực tế workload khác yêu cầu của standard | Không tự tạo quyền miễn trừ |
-| Exception | Quyết định có thời hạn cho phép deviation trong scope đã duyệt | Có, trong đúng scope và thời hạn |
-| Waiver | Hồ sơ miễn trừ chính thức theo policy của tổ chức; thường ghi requirement được miễn và điều kiện | Chỉ khi người có thẩm quyền phê duyệt |
-| Risk acceptance | Quyết định của risk owner chấp nhận residual risk sau khi xem controls | Chấp nhận rủi ro không tự thay thế các approval hoặc nghĩa vụ pháp lý khác |
-| Emergency override | Biện pháp tạm thời để xử lý incident hoặc giảm tác động ngay | Chỉ trong phạm vi emergency policy, phải có expiry và hậu kiểm |
+| Deviation | Actual workload differs from standard requirements | Does not grant exemption on its own |
+| Exception | Time-bound decision permitting deviation within approved scope | Yes, strictly within scope and duration |
+| Waiver | Formal exemption record per organizational policy; usually states exempted requirement and conditions | Only when approved by authorized authority |
+| Risk acceptance | Risk owner's decision accepting residual risk after reviewing controls | Risk acceptance alone does not replace other approvals or legal obligations |
+| Emergency override | Temporary measure to resolve an incident or mitigate immediate impact | Only under emergency policy, with expiry and post-review |
 
-Một deviation được phát hiện bởi scanner chưa phải exception. Một risk owner nói rằng họ chấp nhận rủi ro cũng chưa đủ nếu standard yêu cầu approval của security hoặc regulator. Waiver và exception có thể là hai tên cho cùng một workflow trong một tổ chức; điều quan trọng là định nghĩa rõ authority, scope, expiry và audit.
+A scanner-detected deviation is not an exception. A risk owner stating they accept a risk is also insufficient if the standard mandates security or regulatory sign-off. Waivers and exceptions may share one workflow in an organization; what matters is clearly defining authority, scope, expiry, and auditing.
 
-### 5.9. Emergency exception và override
+### 5.9. Emergency Exceptions and Overrides
 
-Emergency override dùng khi cần hành động trước quy trình review thông thường, ví dụ tạm cho phép một integration hoạt động để phục hồi dịch vụ hoặc tạm cô lập một control gây false positive nghiêm trọng. Đây không phải con đường rút ngắn tùy tiện cho mọi request.
+Emergency overrides apply when action is needed ahead of normal reviews—such as temporarily permitting an integration to restore service or isolating a check causing severe false positives. They are never arbitrary shortcuts for routine requests.
 
-Quy trình tối thiểu:
+Minimum process:
 
-1. Người có quyền emergency ghi incident ID, lý do, scope và hành động cần thực hiện.
-2. Chọn thời hạn ngắn nhất phù hợp với việc khống chế incident; không để override không có expiry.
-3. Áp dụng compensating control và theo dõi liên tục trong thời gian override.
-4. Ghi actor, timestamp, before/after state và evidence vào audit log.
-5. Thông báo risk owner và standard owner theo emergency policy.
-6. Hậu kiểm sau incident: xác định residual risk, quyết định revoke/convert thành exception chính thức hoặc đóng.
-7. Nếu cần tiếp tục sau thời hạn emergency, tạo exception thông thường với review và approval đầy đủ.
+1. Authorized emergency responder logs incident ID, rationale, scope, and action needed.
+2. Choose the shortest duration needed to contain the incident; never leave overrides without expiries.
+3. Apply compensating controls and monitor continuously during the override.
+4. Log actor, timestamp, before/after state, and evidence in the audit log.
+5. Notify risk owner and standard owner per emergency policy.
+6. Conduct post-incident review: assess residual risk, revoke/convert to a formal exception, or close.
+7. If continuation is needed past the emergency window, file a standard exception with full review and approval.
 
-Nếu không thể ghi nhận trên portal trong lúc incident, lưu evidence ở incident system đã được phê duyệt và đồng bộ lại khi hệ thống phục hồi. Không xem một thay đổi thủ công không có audit là emergency override hợp lệ.
+If the portal is unreachable during an incident, record evidence in an approved incident system and sync back upon recovery. Never treat unaudited manual changes as valid emergency overrides.
 
-## 6. Ví dụ bản ghi ngoại lệ
+## 6. Sample Exception Record
 
-Ví dụ dưới đây mô tả một service legacy chưa thể chuyển identity provider trong thời hạn hiện tại:
+The example below models a legacy service unable to migrate identity providers within the current deadline:
 
 ~~~yaml
 apiVersion: governance.example.com/v1
@@ -420,262 +420,262 @@ spec:
   expiresAt: 2027-03-01
 ~~~
 
-Schema trên là ví dụ khái niệm để thiết kế API hoặc workflow; Backstage không tự nhận kind StandardException này nếu chưa cài catalog processor/plugin và schema tương ứng. Các URL evidence là ví dụ. Hệ thống thực tế cần xác thực quyền đọc, kiểm tra entity reference và audit mọi thay đổi.
+This schema is conceptual for designing APIs or workflows; Backstage will not natively recognize `StandardException` without custom catalog processors/plugins and schemas. Evidence URLs are examples. Real systems must enforce read permissions, validate entity references, and audit all changes.
 
-## 7. Thay đổi tiêu chuẩn kỹ thuật
+## 7. Changing Technical Standards
 
-Tiêu chuẩn cần thay đổi khi threat model, cloud service, framework, luật, chi phí hoặc cách vận hành thay đổi. Nhưng một thay đổi có thể ảnh hưởng hàng trăm component. Cần quy trình RFC để biết ai bị ảnh hưởng và họ cần làm gì.
+Standards evolve with threat models, cloud services, frameworks, regulations, costs, or operational practices. Yet a single change can impact hundreds of components. An RFC process identifies who is impacted and what actions they must take.
 
-### 7.1. Khi nào cần RFC?
+### 7.1. When Is an RFC Required?
 
-- Thay đổi MUST/SHOULD.
-- Thay đổi baseline security hoặc identity.
-- Thay đổi yêu cầu CI/CD, artifact signing hoặc deployment.
-- Thay đổi metadata bắt buộc trong Catalog.
-- Thay đổi cấu trúc Software Template hoặc quy trình bootstrap.
-- Ngừng API/plugin/action hoặc công cụ được nhiều đội sử dụng.
-- Thay đổi tạo migration workload hoặc downtime đáng kể.
+- Changes to MUST/SHOULD requirements.
+- Changes to security or identity baselines.
+- Changes to CI/CD, artifact signing, or deployment requirements.
+- Changes to mandatory Catalog metadata.
+- Changes to Software Template structures or bootstrap workflows.
+- Deprecating widely used APIs/plugins/actions or tools.
+- Changes introducing significant migration work or downtime.
 
-Sửa lỗi chính tả hoặc link không thay đổi contract có thể dùng editorial change đơn giản, nhưng vẫn nên ghi changelog.
+Typo fixes or link updates that leave contracts intact can use lightweight editorial changes, though still logged in changelogs.
 
-### 7.2. Cấu trúc RFC
+### 7.2. RFC Structure
 
-Một RFC nên nêu:
+An RFC should state:
 
-1. Problem statement và evidence.
-2. Mục tiêu, non-goals và nguyên tắc.
-3. Standard hiện tại và giới hạn của nó.
-4. Proposed change và lựa chọn đã cân nhắc.
-5. Security, privacy, reliability, cost và developer experience impact.
-6. Danh sách component/team bị ảnh hưởng.
-7. Compatibility và migration strategy.
-8. Tooling/Template/TechDocs/plugin changes.
-9. Rollout, rollback và success criteria.
-10. Owner, approver, timeline và communication plan.
+1. Problem statement and evidence.
+2. Goals, non-goals, and principles.
+3. Current standard and its limitations.
+4. Proposed change and considered alternatives.
+5. Security, privacy, reliability, cost, and developer experience impact.
+6. List of impacted components/teams.
+7. Compatibility and migration strategy.
+8. Tooling/Template/TechDocs/plugin updates.
+9. Rollout, rollback, and success criteria.
+10. Owners, approvers, timeline, and communication plan.
 
-### 7.3. Impact analysis từ Catalog
+### 7.3. Impact Analysis from the Catalog
 
-Software Catalog có thể giúp tìm các component có owner, system, lifecycle, tags và annotation liên quan. Trước khi đổi standard:
+The Software Catalog helps locate components by owner, system, lifecycle, tags, and annotations. Before changing a standard:
 
-- Xác định entity nào thuộc phạm vi.
-- Tìm owner và group chịu trách nhiệm.
-- Phân biệt production, experimental, deprecated và archived.
-- Xác định template hoặc plugin nào tạo ra pattern cũ.
-- Kiểm tra dependency hoặc integration dùng contract sắp thay đổi.
-- Ghi nhận component thiếu metadata; đây là unknown, không mặc định compliant.
+- Identify in-scope entities.
+- Find accountable owners and groups.
+- Separate `production`, `experimental`, `deprecated`, and `archived`.
+- Identify templates or plugins that generated legacy patterns.
+- Check dependencies or integrations relying on the changing contract.
+- Flag components missing metadata as `unknown`, not implicitly compliant.
 
-Catalog phản ánh dữ liệu đã ingest. Nếu metadata không đầy đủ hoặc entity chưa được đăng ký, impact analysis có thể thiếu. Bổ sung inventory từ CI, cloud account hoặc runtime telemetry nếu cần.
+The Catalog reflects ingested data. When metadata is incomplete or entities are unregistered, impact analysis may miss targets. Supplement inventories from CI, cloud accounts, or runtime telemetry as needed.
 
-### 7.4. Compatibility assessment
+### 7.4. Compatibility Assessment
 
-Đánh giá thay đổi theo các lớp:
+Evaluate changes across layers:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| Catalog | Entity schema, owner, lifecycle hoặc annotation có thay đổi không? |
-| Template | Template cũ còn tạo output hợp lệ không? |
-| TechDocs | Navigation, plugin hoặc build requirement có đổi không? |
-| Plugin/API | Endpoint, permission, event hoặc data contract có breaking không? |
-| Identity | Group mapping, token claim hoặc role binding có đổi không? |
-| CI/CD | Pipeline, secret, runner hoặc artifact policy có đổi không? |
-| Runtime | Resource, probe, network hoặc deployment config có đổi không? |
-| Data | Schema, retention, encryption hoặc migration có ảnh hưởng không? |
+| Catalog | Do entity schemas, owners, lifecycles, or annotations change? |
+| Template | Do older templates still produce valid outputs? |
+| TechDocs | Do navigation, plugins, or build requirements change? |
+| Plugin/API | Are endpoints, permissions, events, or data contracts breaking? |
+| Identity | Do group mappings, token claims, or role bindings change? |
+| CI/CD | Do pipelines, secrets, runners, or artifact policies change? |
+| Runtime | Do resources, probes, networks, or deployment configs change? |
+| Data | Are schemas, retention, encryption, or migrations affected? |
 
-### 7.5. Phân loại thay đổi
+### 7.5. Change Classification
 
-| Loại | Ví dụ | Cách xử lý |
+| Type | Example | Handling |
 |---|---|---|
-| Editorial | Sửa diễn đạt/link | Review nhẹ, ghi changelog |
-| Non-breaking | Thêm hướng dẫn hoặc kiểm tra optional | Công bố và cập nhật tooling |
-| Breaking | Thay required metadata hoặc auth contract | RFC, migration window, compatibility bridge |
-| Security emergency | Thu hồi một integration dễ bị khai thác | Emergency change, containment, post-review |
+| Editorial | Wording/link fixes | Light review, log in changelog |
+| Non-breaking | Adding guidance or optional checks | Announce and update tooling |
+| Breaking | Changing required metadata or auth contracts | RFC, migration window, compatibility bridge |
+| Security emergency | Revoking an exploitable integration | Emergency change, containment, post-review |
 
-### 7.6. Thời gian chuyển tiếp
+### 7.6. Transition Windows
 
-Đặt deadline theo khả năng migrate thực tế, không chọn một khoảng thời gian giống nhau cho mọi service. Xem xét:
+Set deadlines based on realistic migration capacity rather than applying identical timelines to every service. Consider:
 
-- Số component bị ảnh hưởng và số team.
-- Release cadence và change freeze.
-- Độ phức tạp của migration.
-- Tác động tới customer/data.
-- Hỗ trợ từ platform team.
-- Khả năng tự động hóa và rollback.
+- Number of impacted components and teams.
+- Release cadences and change freezes.
+- Migration complexity.
+- Customer/data impact.
+- Platform team support capacity.
+- Automation and rollback feasibility.
 
-Trong giai đoạn chuyển tiếp, có thể chấp nhận cả standard version cũ và mới nếu có deadline và trạng thái rõ. Không nên duy trì hai baseline vô thời hạn.
+During transition windows, both old and new standard versions may be accepted under explicit deadlines and statuses. Never maintain two baselines indefinitely.
 
-## 8. Quy trình thay đổi tiêu chuẩn từ đề xuất tới áp dụng
+## 8. Standard Change Process from Proposal to Enforcement
 
-### 8.1. Đề xuất và review
+### 8.1. Proposal and Review
 
-1. Standard owner tạo RFC.
-2. Xác định mục tiêu và evidence.
-3. Query Catalog để lập danh sách component/team bị ảnh hưởng.
-4. Mời Security, SRE, Architecture và service owner liên quan review.
-5. Ghi ý kiến, quyết định và trade-off.
-6. Chọn effective date, migration window và deprecation date.
+1. Standard owner creates an RFC.
+2. Define objectives and evidence.
+3. Query the Catalog to list impacted components/teams.
+4. Invite Security, SRE, Architecture, and relevant service owners to review.
+5. Document feedback, decisions, and trade-offs.
+6. Set effective dates, migration windows, and deprecation dates.
 
-### 8.2. Chuẩn bị công cụ
+### 8.2. Tooling Preparation
 
-Trước khi standard mới có hiệu lực:
+Before the new standard takes effect:
 
-- Cập nhật Software Template để tạo cấu hình mới đúng chuẩn.
-- Cập nhật TechDocs, runbook và example repo.
-- Cập nhật policy/check trong CI hoặc catalog validation.
-- Cập nhật plugin hiển thị trạng thái và hướng dẫn remediation.
-- Tạo dashboard adoption và exception.
-- Kiểm thử rule với cả compliant, non-compliant và false-positive case.
+- Update Software Templates to generate compliant new configs.
+- Update TechDocs, runbooks, and example repos.
+- Update CI or catalog validation policies/checks.
+- Update plugins displaying compliance status and remediation guidance.
+- Build adoption and exception dashboards.
+- Test rules against compliant, non-compliant, and false-positive cases.
 
-Không bật enforcement trên toàn fleet trước khi test rule và chuẩn bị quy trình xử lý finding.
+Never enable fleet-wide enforcement before testing rules and preparing finding-resolution workflows.
 
-### 8.3. Rollout theo wave
+### 8.3. Wave-Based Rollout
 
-Một cách triển khai:
+Suggested rollout sequence:
 
 1. Internal platform services.
-2. Pilot teams đại diện cho nhiều loại workload.
-3. Các service mới tạo từ Template.
-4. Production services có migration đơn giản.
+2. Pilot teams representing diverse workloads.
+3. Newly scaffolded services from Templates.
+4. Production services with straightforward migrations.
 5. Legacy/regulated/high-dependency services.
 
-Mỗi wave cần owner, completion criteria và cách escalation. Wave sau chỉ bắt đầu khi tooling, docs và support đủ đáp ứng.
+Each wave needs an owner, completion criteria, and escalation paths. Proceed to the next wave only when tooling, docs, and support can keep up.
 
-### 8.4. Enforcement theo mức độ
+### 8.4. Progressive Enforcement
 
-| Giai đoạn | Cách kiểm soát |
+| Stage | Control mechanism |
 |---|---|
-| Informational | Hiển thị trạng thái và hướng dẫn |
-| Advisory | Cảnh báo trong portal/CI nhưng chưa block |
-| Required for new services | Chặn tạo mới nếu thiếu điều kiện |
-| Required at release | Pipeline không promote nếu finding chưa xử lý |
-| Runtime enforcement | Policy ngăn cấu hình/hành vi không an toàn |
+| Informational | Display status and guidance |
+| Advisory | Warn in portal/CI without blocking |
+| Required for new services | Block new creation if unmet |
+| Required at release | Pipeline blocks promotion on open findings |
+| Runtime enforcement | Policy blocks unsafe configurations/behaviors |
 
-Chọn mức enforcement theo rủi ro. Một policy bảo mật nghiêm trọng có thể cần block sớm; một thay đổi documentation thường chỉ cần advisory. Với exception được duyệt, enforcement phải kiểm tra exception hợp lệ, scope và expiry thay vì bỏ qua toàn bộ control.
+Match enforcement strictness to risk. Critical security policies may require early blocking; documentation updates often stay advisory. For approved exceptions, enforcement must verify validity, scope, and expiry rather than disabling the entire control.
 
-### 8.5. Đánh giá sau triển khai
+### 8.5. Post-Implementation Evaluation
 
-Sau effective date, xem:
+After the effective date, track:
 
-- Bao nhiêu component đã migrate.
-- Finding nào false positive.
-- Bao nhiêu exception mới được tạo.
-- Thời gian xử lý remediation.
+- How many components migrated.
+- Which findings were false positives.
+- How many new exceptions were filed.
+- Remediation turnaround time.
 - Template adoption.
-- Tác động tới lead time và failure rate.
-- Số team cần hỗ trợ ngoài dự kiến.
+- Impact on lead times and failure rates.
+- Unplanned support load across teams.
 
-Nếu standard làm giảm an toàn hoặc tạo gánh nặng không tương xứng, standard owner cần sửa hoặc thu hồi thay đổi theo quy trình.
+If a standard reduces safety or imposes disproportionate toil, the standard owner must revise or roll back the change through governance.
 
-## 9. Kế hoạch deprecation và retirement
+## 9. Deprecation and Retirement Plans
 
-Deprecation là thông báo một capability không còn được khuyến nghị hoặc sẽ kết thúc hỗ trợ. Retirement/removal là thời điểm capability thực sự bị ngừng. Hai mốc này cần tách biệt để consumer có thời gian migrate.
+Deprecation announces that a capability is no longer recommended or will lose support. Retirement/removal is when the capability actually shuts down. Separate these two milestones so consumers have time to migrate.
 
-### 9.1. Những thứ có thể deprecate trong Backstage ecosystem
+### 9.1. Items Subject to Deprecation in the Backstage Ecosystem
 
-- API/backend plugin hoặc extension point.
-- Software Template và template action.
-- Catalog annotation hoặc entity field do tổ chức tự định nghĩa.
-- TechDocs plugin, generator hoặc publishing workflow.
-- CI action, pipeline template hoặc container base image.
-- Identity provider integration hoặc permission policy.
-- Standard version hoặc quy trình cũ.
-- Scheduled task, data source hoặc external integration.
+- APIs/backend plugins or extension points.
+- Software Templates and template actions.
+- Custom organization-defined Catalog annotations or entity fields.
+- TechDocs plugins, generators, or publishing workflows.
+- CI actions, pipeline templates, or container base images.
+- Identity provider integrations or permission policies.
+- Legacy standard versions or workflows.
+- Scheduled tasks, data sources, or external integrations.
 
-### 9.2. Metadata của deprecation notice
+### 9.2. Deprecation Notice Metadata
 
-Mỗi notice cần:
+Every notice requires:
 
-- Deprecation ID và capability bị ảnh hưởng.
-- Owner và lý do.
-- Ngày công bố.
-- Ngày ngừng khuyến nghị.
-- Ngày ngừng hỗ trợ (nếu khác).
-- Ngày removal dự kiến.
-- Replacement và migration guide.
-- Consumer/component bị ảnh hưởng.
-- Compatibility bridge nếu có.
-- Kênh hỗ trợ và escalation.
+- Deprecation ID and affected capability.
+- Owner and rationale.
+- Announcement date.
+- Date discouraged from new use.
+- End-of-support date (if different).
+- Target removal date.
+- Replacement and migration guide.
+- Affected consumers/components.
+- Compatibility bridge if provided.
+- Support channel and escalation.
 
-### 9.3. Các giai đoạn deprecation
+### 9.3. Deprecation Stages
 
-| Giai đoạn | Hành động |
+| Stage | Action |
 |---|---|
-| Announced | Công bố lý do, phạm vi, replacement và timeline |
-| Migration available | Cung cấp tool, docs, template và hỗ trợ |
-| Deprecated | Không khuyến nghị dùng cho workload mới; cảnh báo consumer hiện hữu |
-| Sunset scheduled | Công bố ngày ngừng hỗ trợ và điều kiện removal |
-| Read-only/frozen | Không nhận feature mới; chỉ xử lý bug/security theo policy |
-| Retired | Ngừng phục vụ hoặc xóa capability |
-| Archived | Lưu tài liệu, decision và artifact cần audit |
+| Announced | Publish rationale, scope, replacement, and timeline |
+| Migration available | Provide tools, docs, templates, and support |
+| Deprecated | Discourage for new workloads; warn existing consumers |
+| Sunset scheduled | Publish support-end date and removal criteria |
+| Read-only/frozen | No new features; bug/security fixes only per policy |
+| Retired | Shut down or delete capability |
+| Archived | Preserve docs, decisions, and artifacts needed for audits |
 
-Không xóa một API hoặc Template ngay khi gắn nhãn deprecated. Phải biết consumer nào còn sử dụng và có lộ trình thay thế.
+Never delete an API or Template immediately upon marking it deprecated. Identify active consumers and ensure migration paths exist.
 
-### 9.4. Đo adoption và usage
+### 9.4. Measuring Adoption and Usage
 
-Không chỉ đếm số repository. Cần biết:
+Do not merely count repositories. Verify:
 
-- Template được dùng bao nhiêu lần trong khoảng thời gian.
-- API/plugin có request traffic không.
-- Action còn xuất hiện trong Scaffolder template nào.
-- Annotation còn tồn tại trong Catalog entity nào.
-- TechDocs version cũ còn được publish hoặc link tới không.
-- Service owner đã acknowledge notice chưa.
-- Migration đã hoàn tất ở production chưa.
+- How frequently the template ran over a time window.
+- Whether the API/plugin receives request traffic.
+- Which Scaffolder templates still reference the action.
+- Which Catalog entities still carry the annotation.
+- Whether older TechDocs versions are still built or linked.
+- Whether service owners acknowledged the notice.
+- Whether migrations completed in production.
 
-Kết hợp static search, Catalog inventory, CI scan, runtime telemetry và log. Không dùng một nguồn dữ liệu duy nhất nếu nó không bao phủ tất cả consumer.
+Combine static search, Catalog inventories, CI scans, runtime telemetry, and logs. Never rely on a single data source if it misses consumers.
 
-### 9.5. Không còn usage chưa đủ để remove
+### 9.5. Zero Observed Usage Is Not Enough to Remove
 
-Một capability có thể ít được dùng nhưng vẫn cần cho một workflow định kỳ hoặc disaster recovery. Trước removal, xác minh:
+A capability may show low traffic yet remain essential for periodic workflows or disaster recovery. Before removal, confirm:
 
-- Đã qua ít nhất một chu kỳ sử dụng quan trọng.
-- Không còn consumer ẩn hoặc batch job.
-- Owner đã xác nhận.
-- Backup/export hoặc archive đã hoàn tất.
-- Security/legal retention được đáp ứng.
-- Rollback hoặc restore plan đã được cân nhắc.
+- At least one critical business cycle has elapsed.
+- No hidden consumers or batch jobs remain.
+- Owners confirmed readiness.
+- Backups/exports or archives are complete.
+- Security/legal retention obligations are met.
+- Rollback or restore plans are considered.
 
-## 10. Kế hoạch ngừng một Software Template hoặc plugin
+## 10. Plan for Retiring a Software Template or Plugin
 
-Ví dụ tổ chức có Template v1 tạo service thiếu owner và không có TechDocs. Template v2 bổ sung metadata, CI và tài liệu vận hành.
+Suppose Template v1 created services lacking owners and TechDocs. Template v2 adds metadata, CI, and operational docs.
 
-### 10.1. Giai đoạn thông báo
+### 10.1. Announcement Phase
 
-1. Đánh dấu Template v1 deprecated trong danh mục/template docs.
-2. Đặt v2 làm lựa chọn mặc định cho project mới.
-3. Gửi notice tới owner của repository tạo từ v1 nếu có inventory.
-4. Công bố migration guide và office hours.
-5. Đặt ngày ngừng nhận project mới.
+1. Mark Template v1 deprecated in the catalog/template docs.
+2. Make v2 the default option for new projects.
+3. Notify owners of repositories scaffolded from v1 if inventory exists.
+4. Publish migration guides and host office hours.
+5. Set a cutoff date for accepting new projects.
 
-### 10.2. Giai đoạn migrate
+### 10.2. Migration Phase
 
-- Cập nhật catalog-info.yaml với owner/system/lifecycle.
-- Bổ sung TechDocs và runbook.
-- Cập nhật pipeline theo template mới.
-- Thay action hoặc dependency đã bị deprecate.
-- Chạy compliance check và sửa finding.
-- Ghi nhận component đã migrate trong Catalog/governance service.
+- Update `catalog-info.yaml` with owner/system/lifecycle.
+- Add TechDocs and runbooks.
+- Align pipelines with the new template.
+- Replace deprecated actions or dependencies.
+- Run compliance checks and resolve findings.
+- Mark migrated components in the Catalog/governance service.
 
-### 10.3. Giai đoạn sunset
+### 10.3. Sunset Phase
 
-- Chặn tạo repository mới từ Template v1.
-- Giữ template read-only hoặc archived trong khoảng hỗ trợ đã công bố.
-- Theo dõi consumer còn lại và exception.
-- Xác minh không còn pipeline phụ thuộc action cũ.
-- Remove Template v1 sau khi đạt điều kiện.
+- Block creating new repositories from Template v1.
+- Keep the template read-only or archived through the published support window.
+- Track remaining consumers and exceptions.
+- Verify no pipelines depend on legacy actions.
+- Remove Template v1 once exit criteria are satisfied.
 
-### 10.4. Plugin/API removal
+### 10.4. Plugin/API Removal
 
-Với plugin hoặc API:
+For plugins or APIs:
 
-- Xác định route, permission, config key và data store bị ảnh hưởng.
-- Kiểm tra frontend và backend consumer.
-- Cung cấp API version mới hoặc adapter nếu cần.
-- Log usage theo client/consumer ở mức privacy phù hợp.
-- Tạo migration guide và contract test.
-- Dừng nhận consumer mới trước removal.
-- Lưu dữ liệu cần audit trước khi drop schema hoặc archive.
+- Identify impacted routes, permissions, config keys, and data stores.
+- Check frontend and backend consumers.
+- Provide new API versions or adapters if necessary.
+- Log client/consumer usage at privacy-safe granularity.
+- Publish migration guides and contract tests.
+- Stop onboarding new consumers before removal.
+- Archive audit-required data before dropping schemas or archiving repos.
 
-## 11. Ví dụ bản ghi deprecation
+## 11. Sample Deprecation Record
 
 ~~~yaml
 apiVersion: governance.example.com/v1
@@ -706,144 +706,144 @@ spec:
     - no-template-v1-consumers
 ~~~
 
-Đây là cấu trúc minh họa. Tổ chức cần định nghĩa schema, workflow và quyền ghi tương ứng. Ngày tháng trong ví dụ chỉ minh họa một timeline; thời hạn thật phải được phê duyệt và truyền thông trước.
+This structure is illustrative. Organizations must define schemas, workflows, and write permissions. Dates are sample timeline placeholders; real deadlines require approval and advance communication.
 
-## 12. Đưa governance vào trải nghiệm self-service
+## 12. Embedding Governance into the Self-Service Experience
 
-Developer không nên phải đọc nhiều tài liệu rồi tự đoán bước tiếp theo. Portal có thể biến tiêu chuẩn thành một luồng hành động có hướng dẫn.
+Developers should not have to read scattered docs to guess their next step. The portal can turn standards into guided actions.
 
-### 12.1. Trên trang Component
+### 12.1. On the Component Page
 
-Hiển thị:
+Display:
 
-- Owner, system, lifecycle và TechDocs.
-- Standard set/version áp dụng.
-- Compliance state: compliant, finding, approved exception hoặc unknown.
-- Finding cần xử lý và hướng dẫn.
-- Exception ID, expiry và remediation milestone.
-- Deprecation notice liên quan.
+- Owner, system, lifecycle, and TechDocs.
+- Applicable standard set/version.
+- Compliance state: compliant, finding, approved exception, or unknown.
+- Actionable findings and instructions.
+- Exception ID, expiry, and remediation milestones.
+- Relevant deprecation notices.
 
-Unknown phải hiển thị rõ. Thiếu dữ liệu không được tự động coi là compliant.
+Unknown states must be surfaced explicitly. Missing data must never default to compliant.
 
-### 12.2. Trong Software Template
+### 12.2. Inside Software Templates
 
-Template có thể:
+Templates can:
 
-- Yêu cầu owner/team và system.
-- Sinh catalog-info theo schema.
-- Thêm TechDocs và CI mặc định.
-- Gắn baseline version.
-- Chạy validation trước khi publish repository.
-- Tạo issue hoặc task remediation khi thiếu thông tin.
+- Require owner/team and system.
+- Generate schema-compliant `catalog-info`.
+- Include TechDocs and CI by default.
+- Pin baseline versions.
+- Run validation before publishing repositories.
+- Open issues or remediation tasks when fields are missing.
 
-Không tự động tạo exception chỉ vì người dùng bỏ trống một trường. Nếu Template không thể đáp ứng standard, hãy yêu cầu user chọn lý do và mở workflow exception có review.
+Never auto-create an exception merely because a user left a field blank. If a Template cannot satisfy a standard, prompt the user to state a reason and open a reviewed exception workflow.
 
-### 12.3. Trong TechDocs
+### 12.3. Inside TechDocs
 
-Tài liệu nên có:
+Documentation should provide:
 
-- Standard hiện hành và version.
-- Ví dụ áp dụng.
-- Những thay đổi gần đây.
-- Các standard đã deprecated.
-- Link tới exception request.
-- Link tới migration guide và support channel.
+- Current standards and versions.
+- Adoption examples.
+- Recent changes.
+- Deprecated standards.
+- Links to exception requests.
+- Links to migration guides and support channels.
 
-### 12.4. Trong plugin governance
+### 12.4. Inside Governance Plugins
 
-Plugin có thể hiển thị trạng thái và khởi tạo request, nhưng nguồn quyết định phải là backend service có authentication, authorization và audit. Backend cần kiểm tra:
+Plugins can render statuses and trigger requests, while the authoritative decision engine must reside in a backend service enforcing authentication, authorization, and auditing. The backend must verify:
 
-- Người gửi có quyền trên component/exception không.
-- Standard ID/version có tồn tại và đang hiệu lực không.
-- Expiry có nằm trong policy cho phép không.
-- Approver có đúng risk role không.
-- Evidence URL có thể truy cập theo policy không.
-- Transition có hợp lệ với trạng thái hiện tại không.
+- Whether the requester has permissions on the component/exception.
+- Whether the standard ID/version exists and is active.
+- Whether the proposed expiry falls within policy limits.
+- Whether the approver holds the right risk role.
+- Whether evidence URLs comply with access policies.
+- Whether the state transition is valid from the current state.
 
-### 12.5. Permission và identity
+### 12.5. Permissions and Identity
 
-Dùng identity của Backstage để xác định user/group, nhưng phải map role tới quyền governance một cách rõ ràng. Không suy ra quyền phê duyệt chỉ từ việc user là owner của component. Owner có thể yêu cầu ngoại lệ nhưng người chấp nhận risk có thể là role khác.
+Use Backstage identity to resolve users/groups, while explicitly mapping roles to governance permissions. Never infer approval authority merely because a user owns a component. An owner may request an exception while risk acceptance belongs to a different role.
 
-Khi group membership thay đổi, quyền cần được cập nhật theo source of truth. Audit log nên lưu actor, role/claim đã dùng, thời điểm và decision để truy vết sau này.
+When group memberships change, permissions must update from the source of truth. Audit logs should record actor, role/claim used, timestamp, and decision for traceability.
 
-## 13. Tự động hóa compliance và drift detection
+## 13. Automating Compliance and Drift Detection
 
-Governance hiệu quả cần kiểm tra thường xuyên và phản hồi có thể hành động.
+Effective governance requires routine checks and actionable feedback.
 
-### 13.1. Các lớp kiểm tra
+### 13.1. Check Layers
 
-| Lớp | Ví dụ | Khi chạy |
+| Layer | Example | Execution timing |
 |---|---|---|
-| Template validation | Owner, lifecycle, TechDocs skeleton | Khi tạo service |
-| Repository CI | catalog-info schema, required files, security config | Pull request |
-| Catalog processor | Entity validity và relation | Ingestion/refresh |
-| Runtime inventory | Image, deployment, network, identity | Theo lịch hoặc event |
-| Governance service | Exception validity, expiry, standard version | Theo lịch và khi mở portal |
-| Release gate | Finding nghiêm trọng, exception hết hạn | Trước production promotion |
+| Template validation | Owner, lifecycle, TechDocs skeleton | During service creation |
+| Repository CI | `catalog-info` schema, required files, security config | Pull requests |
+| Catalog processor | Entity validity and relations | Ingestion/refresh |
+| Runtime inventory | Images, deployments, networks, identities | Scheduled or event-driven |
+| Governance service | Exception validity, expiry, standard version | Scheduled and on portal view |
+| Release gate | Critical findings, expired exceptions | Before production promotion |
 
-### 13.2. Finding có thể hành động
+### 13.2. Actionable Findings
 
-Một finding nên có:
+Each finding should carry:
 
-- Rule ID và standard version.
+- Rule ID and standard version.
 - Component entity reference.
 - Severity/risk.
-- Bằng chứng và thời điểm kiểm tra.
-- Hướng dẫn sửa.
+- Evidence and check timestamp.
+- Remediation instructions.
 - Owner.
-- Due date hoặc policy SLA.
-- Exception link nếu có.
+- Due date or policy SLA.
+- Exception link if applicable.
 
-Tránh hiển thị lỗi chung chung như “not compliant” mà không có evidence và remediation.
+Avoid generic messages like "not compliant" lacking evidence and remediation steps.
 
-### 13.3. Drift detection
+### 13.3. Drift Detection
 
-Một service có thể tuân thủ lúc tạo nhưng drift sau đó vì config thủ công, pipeline cũ hoặc plugin integration. Kết hợp:
+A service may comply at creation yet drift later due to manual config edits, outdated pipelines, or plugin changes. Combine:
 
-- Git repository scan.
+- Git repository scans.
 - Catalog entity metadata.
-- Runtime/cloud inventory.
-- CI policy result.
-- Secret/identity configuration state.
-- Version và artifact provenance.
+- Runtime/cloud inventories.
+- CI policy results.
+- Secret/identity config states.
+- Versions and artifact provenance.
 
-Mỗi nguồn cần freshness timestamp. Dữ liệu stale hoặc collector lỗi phải được thể hiện là unknown, không phải pass.
+Every source needs a freshness timestamp. Stale data or collector failures must render as `unknown`, never `pass`.
 
-### 13.4. Không block mọi thứ ngay từ đầu
+### 13.4. Do Not Block Everything Immediately
 
-Trước khi bật hard enforcement:
+Before enabling hard enforcement:
 
-1. Chạy ở audit-only mode.
-2. Đo false positive và coverage.
-3. Sửa rule hoặc docs.
-4. Thông báo team bị ảnh hưởng.
-5. Bắt đầu enforcement cho service mới.
-6. Mở rộng tới production sau migration window.
+1. Run in audit-only mode.
+2. Measure false positives and coverage.
+3. Refine rules or documentation.
+4. Notify affected teams.
+5. Enforce on new services first.
+6. Expand to production after the migration window.
 
-Với critical security control, có thể cần enforcement sớm hơn, nhưng vẫn phải có quy trình emergency exception và người trực xử lý false positive.
+Critical security controls may require earlier enforcement, while still maintaining an emergency exception path and an on-call responder for false positives.
 
-## 14. Theo dõi exception debt và adoption
+## 14. Tracking Exception Debt and Adoption
 
-Ngoại lệ là một loại nợ quản trị. Nếu số lượng hoặc tuổi ngoại lệ tăng, có thể tiêu chuẩn không thực tế, tooling thiếu hoặc các đội không có nguồn lực migration.
+Exceptions represent a form of governance debt. Rising exception counts or ages signal unrealistic standards, missing tooling, or teams lacking migration bandwidth.
 
-### 14.1. Metric gợi ý
+### 14.1. Suggested Metrics
 
-| Metric | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Active exceptions | Số ngoại lệ còn hiệu lực |
-| Expired exceptions | Số ngoại lệ quá hạn chưa đóng |
-| Exception age | Tuổi ngoại lệ từ ngày duyệt |
-| Renewal rate | Tỷ lệ ngoại lệ được gia hạn |
-| High-risk exception count | Ngoại lệ rủi ro cao còn mở |
-| Remediation completion | Milestone đã hoàn tất |
-| Standard adoption | Tỷ lệ component trong scope đã đạt |
-| Unknown coverage | Tỷ lệ component chưa đủ dữ liệu đánh giá |
-| Template adoption | Tỷ lệ service mới dùng template hiện hành |
-| Deprecation migration | Tỷ lệ consumer đã chuyển khỏi capability cũ |
+| Active exceptions | Count of currently valid exceptions |
+| Expired exceptions | Count of overdue unclosed exceptions |
+| Exception age | Age since approval date |
+| Renewal rate | Percentage of exceptions renewed |
+| High-risk exception count | Open high-risk exceptions |
+| Remediation completion | Completed milestones |
+| Standard adoption | Percentage of in-scope components passing |
+| Unknown coverage | Percentage of components lacking evaluation data |
+| Template adoption | Percentage of new services using current templates |
+| Deprecation migration | Percentage of consumers off legacy capabilities |
 
-### 14.2. Phân tích theo owner và standard
+### 14.2. Slicing by Owner and Standard
 
-Nhóm exception theo:
+Group exceptions by:
 
 - Standard ID/version.
 - Service owner/team.
@@ -852,258 +852,258 @@ Nhóm exception theo:
 - Reason category.
 - Expiry bucket.
 
-Nếu nhiều team cùng xin một ngoại lệ cho cùng một standard, có thể cần sửa standard hoặc cung cấp platform capability hỗ trợ. Nếu chỉ một service liên tục gia hạn, cần xem lại remediation plan và ownership.
+If multiple teams request exceptions for the same standard, revisit the standard or provide platform tooling support. If one service repeatedly renews, review its remediation plan and ownership.
 
-### 14.3. Tránh KPI sai
+### 14.3. Avoiding Wrong KPIs
 
-Không đặt mục tiêu “zero exception” bằng mọi giá. Điều đó có thể khiến team che giấu deviation hoặc không báo cáo rủi ro. Mục tiêu tốt hơn là exception có owner, thời hạn, risk acceptance hợp lệ, compensating control được xác minh và remediation tiến triển.
+Never set a "zero exceptions" mandate at all costs. That encourages teams to conceal deviations or under-report risks. Better goals ensure exceptions have owners, expiries, valid risk acceptance, verified compensating controls, and progressing remediation.
 
-Tương tự, không đo thành công deprecation chỉ bằng số capability đã xóa. Đo số consumer đã migrate, lỗi sau migration và mức độ sử dụng replacement.
+Similarly, never measure deprecation success solely by deleted capabilities. Track migrated consumers, post-migration errors, and adoption of the replacement.
 
-## 15. Audit, security và data protection
+## 15. Auditing, Security, and Data Protection
 
-Governance record có thể chứa thông tin về lỗ hổng, kiến trúc, dependency, data classification hoặc kiểm soát bảo mật. Phải bảo vệ cả dữ liệu lẫn quyền thay đổi trạng thái.
+Governance records can reveal vulnerabilities, architecture details, dependencies, data classifications, or security controls. Protect both the data and state-transition permissions.
 
-### 15.1. Audit event
+### 15.1. Audit Events
 
-Ghi nhận:
+Record:
 
-- Actor và identity/group context.
-- Hành động và object ID.
-- Giá trị trước/sau hoặc diff.
-- Thời điểm và request/correlation ID.
-- Lý do/ticket.
-- Reviewer/approver và quyết định.
-- Evidence reference.
+- Actor and identity/group context.
+- Action and object ID.
+- Before/after values or diffs.
+- Timestamp and request/correlation ID.
+- Rationale/ticket.
+- Reviewer/approver and decision.
+- Evidence references.
 - Config/schema version.
 
-Audit log nên append-only hoặc có cơ chế bảo vệ tính toàn vẹn. Không để requester xóa dấu vết của một exception đã bị từ chối.
+Audit logs should be append-only or integrity-protected. Never let a requester erase the record of a rejected exception.
 
-### 15.2. Bảo vệ evidence
+### 15.2. Protecting Evidence
 
-- Không lưu password, token hoặc private key trong exception record.
-- Che dữ liệu cá nhân và customer data không cần thiết.
-- Dùng link tới evidence repository có RBAC.
-- Đặt retention theo policy.
-- Ghi ai đã xem hoặc export hồ sơ nhạy cảm nếu yêu cầu.
-- Không công khai finding bảo mật chi tiết trên trang Catalog cho mọi người dùng.
+- Never store passwords, tokens, or private keys inside exception records.
+- Mask personal data and unnecessary customer data.
+- Link to RBAC-protected evidence repositories.
+- Apply retention per policy.
+- Log who viewed or exported sensitive dossiers when required.
+- Never expose detailed security findings across the Catalog to every user.
 
-### 15.3. Separation of duties
+### 15.3. Separation of Duties
 
-Với rủi ro cao:
+For high-risk cases:
 
-- Requester không tự approve.
-- Service owner xác nhận kế hoạch remediation.
-- Risk owner chấp nhận residual risk.
-- Security/architecture reviewer cung cấp đánh giá chuyên môn.
-- Change approver xác nhận rollout có kiểm soát.
+- Requesters never self-approve.
+- Service owners confirm remediation plans.
+- Risk owners accept residual risk.
+- Security/architecture reviewers provide expert assessments.
+- Change approvers verify controlled rollouts.
 
-Emergency action có thể cần quyết định nhanh, nhưng phải audit và review lại sau incident.
+Emergency actions may require fast decisions, yet must be audited and reviewed post-incident.
 
-## 16. Runbook: tiêu chuẩn mới ảnh hưởng nhiều service
+## 16. Runbook: New Standard Impacting Multiple Services
 
-### 16.1. Trước khi công bố
+### 16.1. Before Publishing
 
-1. Pin standard ID/version và owner.
-2. Viết RFC với rationale, scope và compatibility.
-3. Query Catalog và các nguồn inventory khác.
-4. Phân loại component theo mức độ ảnh hưởng.
-5. Kiểm tra Template, TechDocs, plugin và CI policy.
-6. Xác định ngày hiệu lực, deadline và exception process.
-7. Chuẩn bị migration guide, support channel và dashboard.
-8. Kiểm thử rule trên sample compliant/non-compliant/unknown.
+1. Pin standard ID/version and owner.
+2. Author RFC covering rationale, scope, and compatibility.
+3. Query the Catalog and supplemental inventories.
+4. Categorize components by impact level.
+5. Inspect Templates, TechDocs, plugins, and CI policies.
+6. Set effective dates, deadlines, and exception workflows.
+7. Prepare migration guides, support channels, and dashboards.
+8. Test rules on compliant, non-compliant, and unknown fixtures.
 
-### 16.2. Khi công bố
+### 16.2. At Publication
 
-1. Publish standard và changelog.
-2. Đặt version mới trong portal.
-3. Thông báo tới owner/group bị ảnh hưởng.
-4. Bật informational/advisory checks.
-5. Tổ chức Q&A/office hours nếu thay đổi rộng.
-6. Theo dõi request exception và false positive.
+1. Publish the standard and changelog.
+2. Set the new version in the portal.
+3. Notify affected owners/groups.
+4. Enable informational/advisory checks.
+5. Host Q&A/office hours for wide-reaching changes.
+6. Monitor exception requests and false positives.
 
-### 16.3. Trong migration window
+### 16.3. During the Migration Window
 
-1. Theo dõi adoption và remediation milestone.
-2. Hỗ trợ service owner có dependency khó migrate.
-3. Review exception theo risk tier.
-4. Cập nhật template/docs khi phát hiện vấn đề.
-5. Không gia hạn hàng loạt nếu chưa review.
-6. Chuẩn bị enforcement cho wave tiếp theo.
+1. Track adoption and remediation milestones.
+2. Support service owners facing tough dependency migrations.
+3. Review exceptions according to risk tier.
+4. Update templates/docs as issues surface.
+5. Never bulk-renew without individual reviews.
+6. Prepare enforcement for the next wave.
 
-### 16.4. Sau effective date
+### 16.4. After the Effective Date
 
-1. Xác minh compliance theo dữ liệu mới nhất.
-2. Escalate expired exception và finding nghiêm trọng.
-3. Đánh giá SLO/developer experience.
-4. Đóng RFC với kết quả và follow-up.
-5. Đặt lịch review tiêu chuẩn.
+1. Verify compliance against latest data.
+2. Escalate expired exceptions and critical findings.
+3. Evaluate SLOs/developer experience.
+4. Close the RFC with outcomes and follow-ups.
+5. Schedule periodic standard reviews.
 
-## 17. Runbook: deprecate một capability
+## 17. Runbook: Deprecating a Capability
 
-1. Xác định owner và lý do ngừng.
-2. Xác định replacement đã sẵn sàng.
-3. Thu thập consumer từ Catalog, source scan và runtime telemetry.
-4. Phân loại consumer theo mức độ quan trọng.
-5. Công bố timeline và migration guide.
-6. Ngừng nhận consumer mới.
-7. Cung cấp adapter/tooling nếu cần.
-8. Theo dõi migration progress và hỗ trợ owner bị chặn.
-9. Xác minh không còn usage qua một chu kỳ quan trọng.
-10. Lưu/export dữ liệu cần audit.
-11. Remove capability theo change window.
-12. Theo dõi lỗi sau removal và giữ rollback option nếu khả thi.
-13. Archive docs, changelog và decision record.
+1. Confirm owner and rationale for retirement.
+2. Confirm replacement is ready.
+3. Identify consumers via Catalog, source scans, and runtime telemetry.
+4. Classify consumers by criticality.
+5. Publish timeline and migration guide.
+6. Stop onboarding new consumers.
+7. Provide adapters/tooling if needed.
+8. Monitor migration progress and unblock owners.
+9. Confirm zero usage across a critical cycle.
+10. Archive/export audit-required data.
+11. Remove capability within a change window.
+12. Monitor post-removal errors and keep rollback options if feasible.
+13. Archive docs, changelogs, and decision records.
 
-Nếu phát hiện consumer chưa biết trước removal, dừng bước destructive, đánh giá impact và cập nhật inventory. Không bỏ qua consumer chỉ vì không có owner trong Catalog.
+If an unknown consumer surfaces prior to removal, halt destructive steps, assess impact, and update the inventory. Never ignore a consumer simply because it lacks a Catalog owner.
 
-## 18. Ví dụ workflow từ request tới quyết định
+## 18. Example Workflow from Request to Decision
 
-Một service muốn giữ credential tĩnh thêm 60 ngày vì nhà cung cấp chưa hỗ trợ workload identity.
+A service wants to retain static credentials for 60 more days because a vendor does not yet support workload identity.
 
-**Bước 1 — Request:** service owner tạo exception cho standard SEC-IDENTITY-004, scope chỉ production region A, nêu ngày kết thúc và migration milestone.
+**Step 1 — Request:** the service owner submits an exception for standard `SEC-IDENTITY-004`, scoped strictly to production region A, with an end date and migration milestones.
 
-**Bước 2 — Review:** security reviewer đánh giá credential exposure, rotation và network path; standard owner xác minh requirement đúng version.
+**Step 2 — Review:** the security reviewer evaluates credential exposure, rotation, and network paths; the standard owner verifies the requirement version.
 
-**Bước 3 — Decision:** risk owner có thể duyệt 30 ngày trước, yêu cầu allowlist, secret manager, rotation 7 ngày và alert khi credential được dùng từ source lạ. Mốc 60 ngày phải được đánh giá lại, không tự động chấp thuận.
+**Step 3 — Decision:** the risk owner may approve 30 days initially, requiring an allowlist, secret manager, 7-day rotation, and alerts on unexpected source usage. The 60-day mark must undergo re-evaluation rather than automatic approval.
 
-**Bước 4 — Portal:** Catalog entity liên kết tới exception ID; governance plugin hiển thị approved, expiry và owner. TechDocs mô tả cách migrate.
+**Step 4 — Portal:** the Catalog entity links to the exception ID; the governance plugin shows `approved`, expiry, and owner. TechDocs describes migration steps.
 
-**Bước 5 — Review:** automation nhắc trước expiry; service owner cập nhật milestone. Nếu migration xong, đóng exception và cập nhật compliance. Nếu chưa xong, tạo renewal request có risk review mới.
+**Step 5 — Review:** automation alerts prior to expiry; the service owner updates milestones. Once migration finishes, close the exception and update compliance. If unfinished, submit a renewal with a fresh risk review.
 
-**Bước 6 — Audit:** decision log lưu actor, approver, scope, controls, evidence và ngày hết hạn.
+**Step 6 — Audit:** the decision log retains actor, approver, scope, controls, evidence, and expiry.
 
-Workflow minh họa cách kết hợp Catalog, TechDocs và plugin; phần approval backend phải được triển khai và bảo vệ riêng.
+This workflow demonstrates combining Catalog, TechDocs, and plugins; the approval backend must be built and secured separately.
 
-## 19. Bài thực hành: thay đổi standard và retire Template v1
+## 19. Lab Exercise: Updating a Standard and Retiring Template v1
 
-Thực hiện trong môi trường Backstage lab hoặc repository thử nghiệm. Không thay đổi production policy hoặc xóa template đang được sử dụng nếu chưa có change approval.
+Perform this in a Backstage lab or test repository. Never alter production policies or delete active templates without change approval.
 
-### Bối cảnh
+### Scenario
 
-Platform team quyết định cập nhật service baseline:
+The Platform team decides to update the service baseline:
 
-- Mọi production Component phải có owner hợp lệ.
-- Component active phải có TechDocs hoặc operational documentation link.
-- Service phải khai báo lifecycle và system.
-- Template v1 sẽ được thay bằng Template v2 có các trường và file mặc định này.
+- Every production Component must have a valid owner.
+- Active Components must have TechDocs or an operational documentation link.
+- Services must declare lifecycle and system.
+- Template v1 will be replaced by Template v2 providing these defaults and files.
 
-### Phần A — Tạo standard
+### Part A — Create the Standard
 
-1. Viết standard ID, version, owner, rationale và scope.
-2. Định nghĩa MUST/SHOULD/MAY.
-3. Viết ví dụ catalog-info.yaml đạt và không đạt.
-4. Định nghĩa cách kiểm tra owner, lifecycle, system và TechDocs.
-5. Định nghĩa exception fields, risk tier và expiry.
+1. Write standard ID, version, owner, rationale, and scope.
+2. Define MUST/SHOULD/MAY requirements.
+3. Provide passing and failing `catalog-info.yaml` examples.
+4. Define checks for owner, lifecycle, system, and TechDocs.
+5. Define exception fields, risk tiers, and expiries.
 
-### Phần B — Impact analysis
+### Part B — Impact Analysis
 
-1. Tìm các Component trong Catalog thiếu owner hoặc TechDocs.
-2. Phân nhóm production, experimental và archived.
-3. Ghi owner/team của từng nhóm.
-4. Xác định Template nào tạo entity cũ.
-5. Ghi component thiếu dữ liệu inventory là unknown.
+1. Find Catalog Components missing owners or TechDocs.
+2. Group into `production`, `experimental`, and `archived`.
+3. Record owning teams for each group.
+4. Identify which Templates generated legacy entities.
+5. Mark components missing inventory data as `unknown`.
 
-### Phần C — Exception workflow
+### Part C — Exception Workflow
 
-1. Tạo request cho một service legacy.
-2. Ghi scope, risk, compensating controls và expiry.
-3. Chọn reviewer và risk owner phù hợp.
-4. Mô phỏng approve/reject/renew/expire.
-5. Kiểm tra portal chỉ hiển thị dữ liệu theo quyền.
+1. Submit a request for one legacy service.
+2. Specify scope, risk, compensating controls, and expiry.
+3. Assign appropriate reviewers and risk owners.
+4. Simulate approve/reject/renew/expire transitions.
+5. Verify the portal enforces access permissions on displayed data.
 
-### Phần D — Template deprecation
+### Part D — Template Deprecation
 
-1. Đánh dấu Template v1 deprecated và công bố replacement v2.
-2. Cập nhật v2 để tạo owner, system, lifecycle và TechDocs.
-3. Viết migration guide cho repository cũ.
-4. Thêm validation trong CI hoặc workflow.
-5. Theo dõi consumer còn dùng v1.
-6. Xác định điều kiện chặn project mới và ngày removal.
+1. Mark Template v1 deprecated and announce replacement v2.
+2. Update v2 to scaffold owner, system, lifecycle, and TechDocs.
+3. Write a migration guide for legacy repositories.
+4. Add validation in CI or workflows.
+5. Track remaining consumers using v1.
+6. Define cutoff criteria for new projects and the removal date.
 
-### Phần E — Change rollout
+### Part E — Change Rollout
 
-1. Viết RFC và impact analysis.
-2. Chạy policy ở audit-only mode.
-3. Sửa false positive.
-4. Thử trên internal service.
-5. Mở rộng tới pilot team.
-6. Đo adoption, exception debt và lead time.
-7. Ghi quyết định promote, hold hoặc rollback.
+1. Write an RFC and impact analysis.
+2. Run the policy in audit-only mode.
+3. Fix false positives.
+4. Test on internal services.
+5. Expand to pilot teams.
+6. Measure adoption, exception debt, and lead time.
+7. Record the decision to promote, hold, or roll back.
 
 ### Deliverables
 
-- Standard document có ID/version/owner/scope.
-- RFC và impact analysis.
-- Một exception record hoàn chỉnh.
-- Catalog entity có metadata/link governance.
-- Template v2 và migration guide.
-- Deprecation notice cho Template v1.
-- Dashboard hoặc bảng theo dõi adoption/exception.
-- Decision log và runbook.
+- Standard document with ID/version/owner/scope.
+- RFC and impact analysis.
+- One complete exception record.
+- Catalog entity with governance metadata/links.
+- Template v2 and migration guide.
+- Deprecation notice for Template v1.
+- Adoption/exception tracking dashboard or table.
+- Decision log and runbooks.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Tiêu chuẩn phân biệt rõ MUST/SHOULD/MAY và có cách kiểm chứng.
-- Exception có scope, expiry, risk owner và compensating control.
-- Người yêu cầu không tự phê duyệt rủi ro cao.
-- Catalog entity liên kết được tới tiêu chuẩn và exception record.
-- Template mới tạo metadata và docs đúng baseline.
-- Deprecation có replacement, consumer inventory và timeline.
-- Enforcement phân giai đoạn, xử lý unknown/false positive.
-- Có audit trail và cách đóng/renew/revoke exception.
+- Standard clearly distinguishes MUST/SHOULD/MAY with verifiable checks.
+- Exception specifies scope, expiry, risk owner, and compensating controls.
+- Requesters do not self-approve high-risk exceptions.
+- Catalog entities link to standards and exception records.
+- New template generates baseline-compliant metadata and docs.
+- Deprecation includes replacement, consumer inventory, and timeline.
+- Enforcement is phased and handles unknown/false positives.
+- Audit trails and close/renew/revoke flows exist.
 
-## 20. Checklist quản trị nền tảng
+## 20. Platform Governance Checklist
 
-### Tiêu chuẩn
+### Standards
 
-- [ ] Có ID, owner, version và mục đích.
-- [ ] Phạm vi và loại workload được mô tả.
-- [ ] MUST/SHOULD/MAY dùng nhất quán.
-- [ ] Có ví dụ, validator và cách remediation.
-- [ ] Có quy trình exception và lịch review.
-- [ ] Template, TechDocs và CI dùng cùng version.
+- [ ] Has ID, owner, version, and purpose.
+- [ ] Scope and workload types described.
+- [ ] MUST/SHOULD/MAY applied consistently.
+- [ ] Examples, validators, and remediation documented.
+- [ ] Exception workflow and review cadence exist.
+- [ ] Templates, TechDocs, and CI reference the same version.
 
-### Ngoại lệ
+### Exceptions
 
-- [ ] Request có service owner và Catalog entity.
-- [ ] Standard ID/version và deviation chính xác.
-- [ ] Scope, rationale và risk assessment đầy đủ.
-- [ ] Compensating controls có owner và evidence.
-- [ ] Risk owner/approver đúng thẩm quyền.
-- [ ] Có expiry, milestone và reminder.
-- [ ] Renewal được review lại.
-- [ ] Expired/revoked/closed được phản ánh trong portal.
+- [ ] Request specifies service owner and Catalog entity.
+- [ ] Standard ID/version and deviation are accurate.
+- [ ] Scope, rationale, and risk assessment are complete.
+- [ ] Compensating controls have owners and evidence.
+- [ ] Risk owner/approvers hold proper authority.
+- [ ] Expiry, milestones, and reminders are set.
+- [ ] Renewals undergo fresh review.
+- [ ] Expired/revoked/closed states reflect accurately in the portal.
 
-### Thay đổi tiêu chuẩn
+### Standard Changes
 
-- [ ] RFC có problem statement và impact analysis.
-- [ ] Consumer được tìm từ Catalog và nguồn inventory bổ sung.
-- [ ] Compatibility và migration strategy được kiểm thử.
-- [ ] Template, plugin, TechDocs và policy đã cập nhật.
-- [ ] Effective date và migration window được công bố.
-- [ ] Enforcement tăng dần theo risk.
-- [ ] Có rollback và post-change review.
+- [ ] RFC includes problem statement and impact analysis.
+- [ ] Consumers discovered via Catalog and supplemental inventories.
+- [ ] Compatibility and migration strategies tested.
+- [ ] Templates, plugins, TechDocs, and policies updated.
+- [ ] Effective date and migration window announced.
+- [ ] Enforcement scales progressively by risk.
+- [ ] Rollback and post-change reviews exist.
 
 ### Deprecation
 
-- [ ] Có owner, lý do, replacement và timeline.
-- [ ] Consumer inventory đủ tin cậy.
-- [ ] Migration guide và support channel sẵn sàng.
-- [ ] Ngừng nhận consumer mới trước removal.
-- [ ] Usage được kiểm tra qua chu kỳ quan trọng.
-- [ ] Data/evidence cần giữ đã được archive.
-- [ ] Removal có change approval và verification.
+- [ ] Owner, rationale, replacement, and timeline documented.
+- [ ] Consumer inventory is trustworthy.
+- [ ] Migration guide and support channel ready.
+- [ ] New consumer onboarding blocked prior to removal.
+- [ ] Usage verified across critical business cycles.
+- [ ] Audit-required data/evidence archived.
+- [ ] Removal has change approval and verification.
 
-### Portal và bảo mật
+### Portal and Security
 
-- [ ] Catalog ownership và lifecycle hợp lệ.
-- [ ] TechDocs hiển thị tiêu chuẩn hiện hành.
-- [ ] Template tạo cấu hình đúng mặc định.
-- [ ] Governance plugin lấy dữ liệu từ backend có auth.
-- [ ] Permission phân tách requester, reviewer và risk owner.
-- [ ] Audit log bảo vệ được tính toàn vẹn.
-- [ ] Unknown/stale data không bị coi là compliant.
-- [ ] Evidence và exception record không lộ secret/PII.
+- [ ] Catalog ownership and lifecycles are valid.
+- [ ] TechDocs displays active standards.
+- [ ] Templates generate compliant defaults.
+- [ ] Governance plugins fetch data from authenticated backends.
+- [ ] Permissions separate requesters, reviewers, and risk owners.
+- [ ] Audit logs protect integrity.
+- [ ] Unknown/stale data is never treated as compliant.
+- [ ] Evidence and exception records do not leak secrets/PII.
 
-**Nguyên tắc vận hành:** tiêu chuẩn cần owner, version và cách kiểm chứng; ngoại lệ cần scope, compensating control, người chấp nhận rủi ro và ngày hết hạn; thay đổi tiêu chuẩn cần RFC và migration window; deprecation cần consumer inventory, replacement và điều kiện removal. Backstage giúp đưa những quyết định này tới đúng service owner qua Catalog, Templates, TechDocs và plugin, còn tính hợp lệ của quyết định phải được bảo vệ ở backend workflow và hệ thống audit.
+**Operating principle:** standards require owners, versions, and verifiable checks; exceptions require scope, compensating controls, a risk acceptor, and an expiration date; standard changes require RFCs and migration windows; deprecations require consumer inventories, replacements, and removal criteria. Backstage surfaces these decisions to the right service owners through Catalog, Templates, TechDocs, and plugins, while decision integrity must be protected in backend workflows and audit systems.

@@ -1,41 +1,41 @@
-# HTTP đồng bộ ở cấp tương tác và bất đồng bộ ở cấp chương trình
+# HTTP: Synchronous at the Interaction Level and Asynchronous at the Program Level
 
-## 1. Bức tranh tổng thể: có request–response, tại sao chương trình vẫn chạy bất đồng bộ?
+## 1. The Big Picture: With Request–Response, Why Does Code Still Run Asynchronously?
 
-Hãy hình dung khách hàng mở trang sản phẩm. Ứng dụng cần gọi `GET /v1/products/P-42`, nhận giá và số lượng tồn kho rồi mới hiển thị đúng thông tin. Xét về **phụ thuộc nghiệp vụ**, việc hiển thị cần kết quả của lời gọi: request được gửi đi, response được nhận, client diễn giải kết quả.
+Imagine a customer opening a product page. The application needs to call `GET /v1/products/P-42`, receive the price and inventory quantity, and only then display the accurate details. In terms of **business dependency**, rendering needs the call's result: the request is sent, the response is received, and the client interprets the result.
 
-Tuy nhiên, ứng dụng không nhất thiết phải **giữ một thread đứng chờ** từ khi gửi request đến khi có kết quả. Java có thể dùng `HttpClient.sendAsync()` trả `CompletableFuture`; JavaScript có thể dùng `fetch()` trả `Promise`. Trong thời gian chờ mạng, chương trình có thể tiếp nhận sự kiện khác, thực hiện công việc khác hoặc xử lý những request khác.
+However, the application does not have to **keep a thread blocked waiting** from sending the request until receiving the result. Java can use `HttpClient.sendAsync()` returning a `CompletableFuture`; JavaScript can use `fetch()` returning a `Promise`. While waiting on the network, the program can accept other events, do other work, or process other requests.
 
-Đó là hai khía cạnh khác nhau:
+Those are two distinct dimensions:
 
-- **Ở cấp tương tác HTTP:** một request được ghép với response thuộc về request đó; nhiều thao tác cần response để quyết định bước nghiệp vụ kế tiếp. Ta thường mô tả đây là kiểu *hỏi–đáp* hoặc tương tác đồng bộ về mặt phụ thuộc kết quả.
-- **Ở cấp chương trình:** bên gửi có thể chờ bằng lời gọi **blocking/synchronous** hoặc sử dụng **non-blocking/asynchronous API**, callback, future, promise hay event loop.
+- **At the HTTP interaction level:** a request is paired with the response belonging to that request; many operations need the response to decide the next business step. We commonly describe this as *question–answer* or synchronous interaction in terms of result dependency.
+- **At the program level:** the caller can wait via a **blocking/synchronous** call or use **non-blocking/asynchronous APIs**, callbacks, futures, promises, or an event loop.
 
-> **Không nên kết luận rằng “HTTP là giao thức blocking”.** HTTP định nghĩa ngữ nghĩa request–response, không bắt buộc thread của client phải chặn, và cũng hỗ trợ nhiều lượt tương tác đồng thời, streaming và các kiểu sử dụng bất đồng bộ. Cụm “HTTP đồng bộ ở cấp tương tác” ở đây chỉ sự phụ thuộc hỏi–đáp **trong một lời gọi thông thường**, không phải một giới hạn tuyệt đối của giao thức.
+> **Do not conclude that "HTTP is a blocking protocol".** HTTP defines request–response semantics, does not force client threads to block, and also supports multiple concurrent interactions, streaming, and asynchronous usage patterns. The phrase "HTTP is synchronous at the interaction level" here refers to the question–answer dependency **within a typical call**, not an absolute limitation of the protocol.
 
-Bài thuộc chủ đề **Bức tranh tổng thể** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Ta dùng URL, method, status code, header, body, kết nối và phiên bản HTTP để giải thích hành trình request–response; sau đó liên hệ cache, redirect, content negotiation và lỗi truyền tải với cách lập trình đồng bộ/bất đồng bộ.
+This lesson belongs to the **Big Picture** topic of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. We use URL, method, status code, headers, body, connections, and HTTP versions to explain the request–response journey, then connect caching, redirects, content negotiation, and transport errors to synchronous/asynchronous programming.
 
-## 2. Tách bốn câu hỏi thường bị trộn lẫn
+## 2. Separating Four Frequently Mixed Questions
 
-| Câu hỏi | Tầng xem xét | Ví dụ | Không có nghĩa là… |
+| Question | Layer considered | Example | What it does NOT mean… |
 |---|---|---|---|
-| Client có cần kết quả của request để đi tiếp không? | **Luồng nghiệp vụ/tương tác** | Chờ kết quả kiểm tra đơn hàng trước khi hiện thông báo | Thread phải đứng chờ suốt thời gian đó |
-| Lời gọi API có chặn thread hiện tại không? | **API lập trình** | Java `send()` chặn thread; `sendAsync()` trả future | Server bắt buộc xử lý đồng bộ hay bất đồng bộ |
-| Server hoàn tất công việc ngay trong lượt gọi không? | **Cách xử lý nghiệp vụ phía server** | `201 Created` sau khi tạo đơn; `202 Accepted` khi đưa tác vụ vào hàng đợi | Client đã hay chưa dùng `await` |
-| Có bao nhiêu request được truyền cùng lúc? | **Giao thức/kết nối** | HTTP/2 có nhiều stream trên một kết nối | Nhiều request là một giao dịch nghiệp vụ |
+| Does the client need the request result to continue? | **Business/interaction flow** | Waiting for order check result before showing notice | That a thread must block for that entire duration |
+| Does the API call block the current thread? | **Programming API** | Java `send()` blocks the thread; `sendAsync()` returns a future | That the server must process synchronously or asynchronously |
+| Does the server finish the work immediately during the call? | **Server-side business processing** | `201 Created` after creating an order; `202 Accepted` when enqueuing a job | Whether the client used `await` or not |
+| How many requests are transmitted at the same time? | **Protocol/connection** | HTTP/2 has multiple streams on one connection | That multiple requests are one business transaction |
 
-Những trường hợp sau đều có thể xảy ra:
+All of the following cases can happen:
 
-1. Client gọi `send()` **blocking**, server xử lý ngay và trả `200`.
-2. Client gọi `sendAsync()` **non-blocking**, server vẫn xử lý ngay và trả `200`.
-3. Client gọi `send()` **blocking** để nhận `202` trong thời gian ngắn; công việc vẫn chạy nền ở server.
-4. Client gọi `sendAsync()` để nhận `202`; sau đó tiếp tục hỏi trạng thái bằng các request khác.
+1. Client calls **blocking** `send()`, server processes immediately and returns `200`.
+2. Client calls **non-blocking** `sendAsync()`, server still processes immediately and returns `200`.
+3. Client calls **blocking** `send()` to receive `202` quickly; work still runs in the background on the server.
+4. Client calls `sendAsync()` to receive `202`; afterward, it keeps querying status with other requests.
 
-Vì thế, **async trong mã client** và **async trong xử lý nghiệp vụ server** là hai lựa chọn **độc lập**.
+Therefore, **async in client code** and **async in server business processing** are two **independent** choices.
 
-## 3. Đọc một lời gọi HTTP ở cấp tương tác
+## 3. Reading an HTTP Call at the Interaction Level
 
-Giả sử ứng dụng Java hoặc web đọc thông tin sản phẩm từ API giả định `https://api.shop.example`:
+Suppose a Java or web app reads product info from the hypothetical API `https://api.shop.example`:
 
 ```http
 GET /v1/products/P-42?currency=VND HTTP/1.1
@@ -44,7 +44,7 @@ Accept: application/json
 
 ```
 
-Server có thể trả:
+The server may return:
 
 ```http
 HTTP/1.1 200 OK
@@ -55,77 +55,77 @@ ETag: "p42-v8"
 {"id":"P-42","price":120000,"currency":"VND","available":3}
 ```
 
-Những thành phần này có ý nghĩa không phụ thuộc cách client chờ:
+These components carry meaning independent of how the client waits:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `GET` | Yêu cầu lấy representation của tài nguyên; method an toàn (*safe*) và idempotent theo ngữ nghĩa HTTP |
-| `/v1/products/P-42?currency=VND` | Path xác định sản phẩm và query lựa chọn đơn vị giá theo hợp đồng |
-| `Host` | Host đích ở HTTP/1.1 |
-| `Accept: application/json` | Client muốn nhận representation JSON |
-| `200 OK` | Server báo request đọc được xử lý thành công theo HTTP |
-| `Content-Type` | Body response chứa JSON |
-| `Cache-Control`/`ETag` | Chính sách tái sử dụng và validator của representation |
-| JSON body | Dữ liệu nghiệp vụ mà ứng dụng phải parse/kiểm tra |
+| `GET` | Requests retrieving a resource representation; a *safe* and idempotent method per HTTP semantics |
+| `/v1/products/P-42?currency=VND` | Path identifies the product and query selects the currency unit per contract |
+| `Host` | Target host in HTTP/1.1 |
+| `Accept: application/json` | Client wants to receive a JSON representation |
+| `200 OK` | Server reports the read request succeeded per HTTP |
+| `Content-Type` | Response body contains JSON |
+| `Cache-Control`/`ETag` | Reuse policy and validator of the representation |
+| JSON body | Business data that the application must parse/validate |
 
-Các ví dụ văn bản HTTP/1.1 được **rút gọn**: thông điệp gửi thật phải có cách xác định độ dài và kết thúc body hợp lệ. Trên HTTP/2 và HTTP/3, các trường ngữ nghĩa tương đương được mã hóa thành frame/pseudo-header thay vì gửi request/status line dạng văn bản như trên.
+The HTTP/1.1 text examples are **abbreviated**: real transmitted messages must have a valid way to determine length and terminate the body. Over HTTP/2 and HTTP/3, equivalent semantic fields are encoded as frames/pseudo-headers rather than sending text request/status lines like the above.
 
-**Lưu ý:** giá và tồn kho có thể thay đổi giữa hai request. Cùng URL, method và `Accept` không buộc server trả cùng JSON mọi lần. Stateless HTTP không hứa rằng server sẽ nhớ client từng nhận một mức giá cụ thể.
+**Note:** price and inventory can change between two requests. The same URL, method, and `Accept` do not force the server to return the exact same JSON every time. Stateless HTTP does not promise the server remembers that a client previously received a specific price.
 
-## 4. Hai trục thời gian: “chờ kết quả” và “chặn thread”
+## 4. Two Timelines: "Waiting for the Result" and "Blocking a Thread"
 
-Xét một request mất một khoảng thời gian để mạng và server xử lý. Trên trục tương tác, cả hai cách lập trình đều có request được gửi và response quay lại:
+Consider a request that takes some time for the network and server to process. On the interaction axis, both programming styles have a request sent and a response returning:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant A as Thread gọi send()
+    participant A as Thread calling send()
     participant H as HTTP stack
     participant S as Server
     A->>H: send(request)
     H->>S: HTTP GET
-    Note over A: Thread gọi bị chặn trong lúc chờ
+    Note over A: Calling thread is blocked while waiting
     S-->>H: HTTP 200 + JSON
-    H-->>A: Trả HttpResponse
-    Note over A: Chạy câu lệnh tiếp theo
+    H-->>A: Return HttpResponse
+    Note over A: Run next statement
 ```
 
-Ở cách bất đồng bộ:
+In the asynchronous style:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant A as Thread khởi tạo
+    participant A as Initiating thread
     participant H as HTTP stack
     participant S as Server
     participant K as Completion callback
     A->>H: sendAsync(request)
-    H-->>A: Trả CompletableFuture ngay
-    Note over A: Có thể làm việc khác
+    H-->>A: Return CompletableFuture immediately
+    Note over A: Can do other work
     H->>S: HTTP GET
     S-->>H: HTTP 200 + JSON
-    H->>K: Hoàn tất future / gọi callback
-    Note over K: Xử lý status và body
+    H->>K: Complete future / invoke callback
+    Note over K: Process status and body
 ```
 
-Ở cả hai sơ đồ, **server vẫn có thể thực hiện cùng một nghiệp vụ và trả cùng một response**. Khác biệt chủ yếu là cách client sử dụng tài nguyên thực thi trong lúc request đang tiến hành. Callback không nhất thiết chạy trên thread ban đầu; code phải lưu ý mô hình luồng và cập nhật UI đúng cách.
+In both diagrams, **the server can still execute the exact same business logic and return the exact same response**. The primary difference is how the client uses execution resources while the request is in flight. Callbacks do not necessarily run on the initial thread; code must account for the threading model and update UI properly.
 
-### Bảng so sánh
+### Comparison Table
 
-| Đặc điểm | Blocking | Non-blocking/asynchronous |
+| Characteristic | Blocking | Non-blocking/asynchronous |
 |---|---|---|
-| Gọi HTTP từ mã Java | `client.send(request, handler)` | `client.sendAsync(request, handler)` |
-| Kết quả tại thời điểm gọi | Phương thức chờ và trả `HttpResponse` hoặc ném lỗi | Trả `CompletableFuture<HttpResponse<...>>` trước khi exchange hoàn tất |
-| Thread thực hiện lời gọi | Bị chặn trong thời gian chờ lời gọi | Có thể tiếp tục công việc sau khi khởi tạo |
-| Cách nhận kết quả | Dòng lệnh sau `send()` | Callback/continuation hoặc chờ future sau đó |
-| Dùng cho | Luồng ngắn, code tuần tự đơn giản, môi trường chấp nhận chờ | Nhiều I/O đồng thời, mô hình callback/reactive, tránh giữ thread chỉ để chờ |
-| Tính đúng của HTTP | Không đổi | Không đổi |
+| Calling HTTP from Java code | `client.send(request, handler)` | `client.sendAsync(request, handler)` |
+| Return value at call time | Method waits and returns `HttpResponse` or throws error | Returns `CompletableFuture<HttpResponse<...>>` before exchange finishes |
+| Calling thread | Blocked while waiting for the call | Can continue work after initiating |
+| How result is received | Line after `send()` | Callback/continuation or awaiting the future later |
+| Used for | Short flows, simple sequential code, environments where waiting is acceptable | High-concurrency I/O, callback/reactive models, avoiding holding threads just to wait |
+| HTTP correctness | Unchanged | Unchanged |
 
-**Async không tự làm server nhanh hơn.** Nó có thể giúp ứng dụng sử dụng thread hiệu quả hơn và tổ chức concurrency tốt hơn, nhưng độ trễ mạng, thời gian truy vấn và thời gian xử lý phía server vẫn tồn tại.
+**Async does not inherently make the server faster.** It can help the application use threads more efficiently and organize concurrency better, yet network latency, query time, and server processing time still exist.
 
-## 5. Ví dụ Java: `HttpClient.send()` chờ một response
+## 5. Java Example: `HttpClient.send()` Waits for a Response
 
-Từ Java 11, `java.net.http.HttpClient` cho phép gửi request đồng bộ hoặc bất đồng bộ. Đoạn mã sau chỉ dùng thư viện chuẩn:
+Since Java 11, `java.net.http.HttpClient` supports sending requests synchronously or asynchronously. The snippet below uses only the standard library:
 
 ```java
 import java.net.URI;
@@ -148,33 +148,33 @@ public class BlockingProductRequest {
             .GET()
             .build();
 
-        System.out.println("1. Trước khi gửi");
+        System.out.println("1. Before sending");
         HttpResponse<String> response = client.send(
             request, HttpResponse.BodyHandlers.ofString());
-        System.out.println("2. Đã nhận response: HTTP " + response.statusCode());
+        System.out.println("2. Response received: HTTP " + response.statusCode());
 
         if (response.statusCode() == 200) {
             System.out.println("Body: " + response.body());
         } else {
-            System.out.println("Xử lý lỗi theo hợp đồng API");
+            System.out.println("Handle error per API contract");
         }
     }
 }
 ```
 
-Ở ví dụ này, luồng thực thi `main` chờ `send()` kết thúc trước khi in dòng thứ hai. Với `BodyHandlers.ofString()`, Java nhận và tạo body dạng chuỗi trước khi trả `HttpResponse<String>` cho lời gọi.
+In this example, the `main` execution thread waits for `send()` to finish before printing the second line. With `BodyHandlers.ofString()`, Java receives and builds the string body before returning `HttpResponse<String>` to the caller.
 
-Phân biệt:
+Distinguish:
 
-- Server trả `404`/`503`: thông thường `send()` **vẫn trả** `HttpResponse` có `statusCode()` tương ứng.
-- DNS, TLS, ngắt kết nối, timeout hoặc hủy lời gọi: có thể **ném exception**, không có response HTTP để đọc.
-- `request.timeout(...)` giới hạn thời gian thực thi lời gọi theo API, nhưng timeout **không chứng minh** server chưa xử lý request.
+- Server returns `404`/`503`: normally `send()` **still returns** an `HttpResponse` with the corresponding `statusCode()`.
+- DNS, TLS, connection drop, timeout, or cancellation: may **throw an exception**, with no HTTP response to read.
+- `request.timeout(...)` limits call execution duration at the API level, yet a timeout **does not prove** the server did not process the request.
 
-Đây là một đoạn mã chạy với Java 11+, nhưng tên miền `api.shop.example` là địa chỉ dành cho minh họa, **không phải một API hoạt động thật**. Khi triển khai thực tế cần cấu hình endpoint được cấp phép, xử lý ngoại lệ và parse/validate schema JSON.
+This snippet runs with Java 11+, though the `api.shop.example` domain is reserved for illustration, **not a live API**. Real implementations must configure authorized endpoints, handle exceptions, and parse/validate the JSON schema.
 
-## 6. Ví dụ Java: `sendAsync()` trả future, không chặn ngay thread gọi
+## 6. Java Example: `sendAsync()` Returns a Future Without Immediately Blocking the Calling Thread
 
-Với cùng URL và cùng method, ta đổi cách viết mã:
+With the same URL and method, we change how the code is written:
 
 ```java
 import java.net.URI;
@@ -204,60 +204,60 @@ public class AsyncProductRequest {
                 }
             })
             .exceptionally(error -> {
-                System.err.println("Không hoàn tất request: " + error);
+                System.err.println("Could not complete request: " + error);
                 return null;
             });
 
-        System.out.println("Có thể xử lý công việc khác trong lúc chờ HTTP");
-        completed.join(); // Chỉ để chương trình CLI chưa kết thúc trước callback.
+        System.out.println("Can handle other work while waiting for HTTP");
+        completed.join(); // Only to prevent CLI program from exiting before callback.
     }
 }
 ```
 
-Phân tích:
+Breakdown:
 
-1. `sendAsync()` bắt đầu một HTTP exchange và trả `CompletableFuture`.
-2. `thenAccept(...)` chạy khi future có response thành công ở cấp lời gọi API, **kể cả status HTTP là `404`**, nên callback vẫn phải kiểm tra status.
-3. `exceptionally(...)` xử lý việc future hoàn tất ngoại lệ, ví dụ mất kết nối hoặc timeout.
-4. `completed.join()` ở cuối **có chặn thread `main`**; chỉ được dùng ở đây để giữ chương trình dòng lệnh đủ lâu cho ví dụ. Nếu gọi `join()` ngay sau `sendAsync()` trong một luồng yêu cầu phải non-blocking, có thể làm mất lợi ích non-blocking của thiết kế.
+1. `sendAsync()` starts an HTTP exchange and returns a `CompletableFuture`.
+2. `thenAccept(...)` runs when the future completes with a response at the API call level, **even if the HTTP status is `404`**, so the callback must still check the status.
+3. `exceptionally(...)` handles the future completing exceptionally, e.g., connection loss or timeout.
+4. `completed.join()` at the end **does block the `main` thread**; it is used here only to keep the CLI program alive long enough for the example. Calling `join()` right after `sendAsync()` in a flow that must be non-blocking defeats the non-blocking benefit of the design.
 
-**Khi dùng callback, không giả định callback chạy trên thread UI hoặc trên thread đã khởi tạo request.** Với GUI, cần đưa việc cập nhật giao diện về đúng thread theo quy tắc framework; với ứng dụng server cần tránh chặn event-loop bằng I/O đồng bộ trong callback.
+**When using callbacks, do not assume the callback runs on the UI thread or on the thread that initiated the request.** For GUIs, dispatch UI updates onto the proper thread per framework rules; for server apps, avoid blocking the event loop with synchronous I/O inside callbacks.
 
-Một `CompletableFuture` cũng không phải “kết quả đã sẵn có”: nó đại diện cho **kết quả sẽ có hoặc lỗi sẽ được ghi nhận**. Code có thể kết hợp nhiều future hoặc đăng ký công việc tiếp nối mà chưa cần chờ ngay.
+A `CompletableFuture` is also not "an already available result": it represents **a result that will become available or an error that will be recorded**. Code can combine multiple futures or register continuation work without waiting immediately.
 
-## 7. Hai request độc lập: tuần tự và song song
+## 7. Two Independent Requests: Sequential vs. Parallel
 
-Một trang cần thông tin sản phẩm và phí vận chuyển. Nếu hai lời gọi **không phụ thuộc dữ liệu của nhau**, gửi tuần tự có thể kéo dài tổng thời gian chờ:
-
-```mermaid
-sequenceDiagram
-    participant C as Client tuần tự
-    participant P as API sản phẩm
-    participant F as API phí vận chuyển
-    C->>P: GET /products/P-42
-    P-->>C: 200 + sản phẩm
-    C->>F: GET /shipping/quote
-    F-->>C: 200 + phí
-    Note over C: Bây giờ mới có cả hai kết quả
-```
-
-Với cách khởi tạo song song:
+A page needs product details and shipping fees. If the two calls **do not depend on each other's data**, sending them sequentially can lengthen total wait time:
 
 ```mermaid
 sequenceDiagram
-    participant C as Client bất đồng bộ
-    participant P as API sản phẩm
-    participant F as API phí vận chuyển
+    participant C as Sequential client
+    participant P as Product API
+    participant F as Shipping quote API
     C->>P: GET /products/P-42
+    P-->>C: 200 + product
     C->>F: GET /shipping/quote
-    F-->>C: 200 + phí
-    P-->>C: 200 + sản phẩm
-    Note over C: Ghép cả hai response khi đã hoàn tất
+    F-->>C: 200 + fee
+    Note over C: Only now are both results available
 ```
 
-Đối với hai I/O độc lập, tổng thời gian chờ song song có thể gần với thời gian của lời gọi chậm nhất thay vì cộng hai thời gian. Đây chỉ là **lợi ích tiềm năng**: kết nối, giới hạn server, băng thông, connection pool và tải thực tế có thể làm kết quả khác đi. Nếu lời gọi B cần ID được sinh ra từ A, không thể gửi B trước khi nhận A.
+With parallel initiation:
 
-Trong Java, có thể kết hợp hai future:
+```mermaid
+sequenceDiagram
+    participant C as Async client
+    participant P as Product API
+    participant F as Shipping quote API
+    C->>P: GET /products/P-42
+    C->>F: GET /shipping/quote
+    F-->>C: 200 + fee
+    P-->>C: 200 + product
+    Note over C: Combine both responses once completed
+```
+
+For two independent I/O calls, total parallel wait time can be close to the slowest call's duration instead of adding the two durations. This is only a **potential benefit**: connections, server limits, bandwidth, connection pools, and actual load can change the outcome. If call B needs an ID generated by A, you cannot send B before receiving A.
+
+In Java, two futures can be combined:
 
 ```java
 var productFuture = client.sendAsync(
@@ -269,7 +269,7 @@ var combined = productFuture.thenCombine(shippingFuture,
     (productResponse, shippingResponse) -> {
         if (productResponse.statusCode() != 200 ||
             shippingResponse.statusCode() != 200) {
-            throw new IllegalStateException("Một API trả lỗi HTTP");
+            throw new IllegalStateException("One API returned an HTTP error");
         }
         return productResponse.body() + "\n" + shippingResponse.body();
     });
@@ -277,11 +277,11 @@ var combined = productFuture.thenCombine(shippingFuture,
 combined.thenAccept(System.out::println);
 ```
 
-Đoạn mã là **mảnh ghép minh họa**, giả sử đã có `client`, `productRequest` và `shippingRequest`. Nó tập trung vào `thenCombine`, chưa có exception handler cuối chuỗi, giới hạn đồng thời hay parse dữ liệu. Khi một request lỗi, cần thiết kế hành vi giảm cấp, thông báo một phần kết quả hoặc thất bại toàn bộ tùy nghiệp vụ.
+This snippet is an **illustrative fragment**, assuming `client`, `productRequest`, and `shippingRequest` already exist. It focuses on `thenCombine`, omitting end-of-chain exception handlers, concurrency limits, or data parsing. When one request fails, design degradation behavior, partial results, or full failure according to business needs.
 
-## 8. JavaScript `fetch()` và `async/await`: cú pháp tuần tự, thực thi không khóa giao diện
+## 8. JavaScript `fetch()` and `async/await`: Sequential Syntax, Non-Blocking UI Execution
 
-Trong browser, `fetch()` trả một `Promise<Response>`. Lời gọi sau diễn đạt dễ đọc nhờ `await`:
+In the browser, `fetch()` returns a `Promise<Response>`. The call below reads cleanly thanks to `await`:
 
 ```javascript
 async function loadProduct() {
@@ -311,14 +311,14 @@ async function showProduct() {
 }
 ```
 
-Giải thích hai mức “chờ”:
+Explaining the two levels of "waiting":
 
-- `await fetch(...)` **tạm dừng phần tiếp theo của async function đó**, không khóa toàn bộ event loop của browser. Browser vẫn có thể xử lý sự kiện và vẽ giao diện.
-- Khi Promise của `fetch` hoàn tất thành công, client nhận đối tượng `Response`; body có thể vẫn cần đọc. `await response.json()` tiếp tục chờ bất đồng bộ để đọc và parse JSON.
-- `fetch()` **không tự reject chỉ vì HTTP `404` hoặc `503`**; phải kiểm tra `response.ok` hoặc `status`. Mất kết nối, một số lỗi bảo mật/CORS hoặc yêu cầu bị hủy có thể khiến Promise reject.
-- Cú pháp `await` trông giống mã tuần tự nhưng cơ chế chờ khác lời gọi chặn thread như Java `send()`.
+- `await fetch(...)` **suspends the remainder of that async function**, without blocking the browser's entire event loop. The browser can still handle events and paint the UI.
+- When `fetch`'s Promise fulfills, the client receives a `Response` object; the body may still need to be read. `await response.json()` continues waiting asynchronously to read and parse JSON.
+- `fetch()` **does not automatically reject merely because of HTTP `404` or `503`**; you must check `response.ok` or `status`. Dropped connections, certain security/CORS errors, or aborted requests can cause the Promise to reject.
+- `await` syntax looks like sequential code, yet its waiting mechanism differs from thread-blocking calls like Java's `send()`.
 
-Nếu hai lời gọi độc lập, browser có thể dùng `Promise.all(...)`:
+If two calls are independent, the browser can use `Promise.all(...)`:
 
 ```javascript
 const [productResponse, shippingResponse] = await Promise.all([
@@ -327,7 +327,7 @@ const [productResponse, shippingResponse] = await Promise.all([
 ]);
 
 if (!productResponse.ok || !shippingResponse.ok) {
-  throw new Error("Ít nhất một request trả lỗi HTTP");
+  throw new Error("At least one request returned an HTTP error");
 }
 const [product, shipping] = await Promise.all([
   productResponse.json(),
@@ -335,13 +335,13 @@ const [product, shipping] = await Promise.all([
 ]);
 ```
 
-Đây là ví dụ đặt trong một `async function`. `Promise.all` reject nếu một Promise reject, nhưng **không tự hủy các request khác**; đối với lỗi status HTTP, các Promise `fetch` vẫn có thể resolve và code phải kiểm tra status như trên.
+This example sits inside an `async function`. `Promise.all` rejects if one Promise rejects, yet **does not automatically abort the other requests**; for HTTP status errors, `fetch` Promises still resolve and code must check statuses as shown above.
 
-## 9. Cách server xử lý: đồng bộ trong nghiệp vụ không đồng nghĩa phải chặn thread
+## 9. How the Server Processes: Business Synchrony Does Not Require Thread Blocking
 
-Ở phía server, có ít nhất hai cách hoàn thành một lời gọi đọc sản phẩm:
+On the server side, there are at least two ways to complete a product-read call:
 
-**Xử lý trực tiếp rồi trả kết quả:**
+**Process directly and return the result:**
 
 ```mermaid
 sequenceDiagram
@@ -349,27 +349,27 @@ sequenceDiagram
     participant S as Server
     participant D as Database
     C->>S: GET /products/P-42
-    S->>D: Đọc dữ liệu sản phẩm
-    D-->>S: Trả bản ghi
+    S->>D: Read product data
+    D-->>S: Return record
     S-->>C: 200 OK + JSON
 ```
 
-Server có thể viết controller với code blocking hoặc dùng các API non-blocking để chờ database. Cả hai vẫn trả `200` sau khi có dữ liệu. **API async phía server giúp tránh giữ một số thread chỉ để chờ I/O**, nhưng không thay đổi status, JSON hoặc hợp đồng API mà client nhìn thấy.
+The server can write a controller with blocking code or use non-blocking APIs to wait on the database. Both still return `200` once data is available. **Server-side async APIs avoid holding threads idle just waiting for I/O**, yet do not change the status, JSON, or API contract observed by the client.
 
-Trong ứng dụng Java, có thể gặp:
+In Java applications, you may encounter:
 
-| Mô hình server | Cách thường dùng | Cần chú ý |
+| Server model | Common usage | Things to watch |
 |---|---|---|
-| Thread-per-request và I/O blocking | Servlet hoặc controller gọi JDBC blocking | Dễ theo dõi theo luồng; phải quản lý số thread và giới hạn tài nguyên |
-| Xử lý request async | Servlet async, `DeferredResult`, `CompletableFuture` | Tách lifetime request khỏi việc một thread đứng chờ, nhưng vẫn phải hoàn tất response đúng lúc |
-| Reactive/non-blocking | Reactor/Netty, Spring WebFlux khi dùng stack phù hợp | Tránh blocking trên event-loop; cần thiết kế backpressure và xử lý lỗi |
-| Virtual threads (Java hiện đại) | Code blocking theo luồng ảo | Có thể đơn giản hóa code chờ I/O với số lượng lớn tác vụ, nhưng không làm database hay mạng nhanh hơn |
+| Thread-per-request with blocking I/O | Servlet or controller calling blocking JDBC | Easy to follow per thread; must manage thread counts and resource limits |
+| Async request processing | Async Servlet, `DeferredResult`, `CompletableFuture` | Decouples request lifetime from holding one thread waiting, yet must still complete the response on time |
+| Reactive/non-blocking | Reactor/Netty, Spring WebFlux when using a compatible stack | Avoid blocking on the event loop; must design backpressure and error handling |
+| Virtual threads (modern Java) | Blocking-style code on virtual threads | Can simplify I/O-waiting code at high concurrency, yet does not make the database or network faster |
 
-**Bất đồng bộ không phải công cụ tăng tốc công việc CPU-bound**. Một phép tính nặng vẫn tiêu tốn CPU; async chủ yếu hữu ích khi công việc phải **chờ I/O** hoặc khi cần tổ chức nhiều tác vụ độc lập. Nếu gọi JDBC blocking trên event-loop vốn kỳ vọng non-blocking, độ trễ của toàn bộ hệ thống có thể tăng dù controller khai báo kiểu reactive.
+**Asynchrony is not a tool to speed up CPU-bound work**. Heavy computation still consumes CPU; async is primarily useful when work must **wait for I/O** or when organizing multiple independent tasks. Calling blocking JDBC on an event loop expecting non-blocking code can increase latency across the entire system even if the controller is declared reactive.
 
-## 10. Tác vụ dài: `202 Accepted` là bất đồng bộ ở cấp nghiệp vụ
+## 10. Long-Running Tasks: `202 Accepted` Is Asynchrony at the Business Level
 
-Hãy chuyển từ tra cứu sản phẩm sang **xuất báo cáo**. Báo cáo có thể mất hàng phút. Nếu client cần một HTTP response trong thời gian ngắn, server có thể nhận yêu cầu, tạo một công việc nền, rồi trả ngay:
+Let's switch from product lookup to **report export**. A report may take minutes. If the client needs an HTTP response within a short time, the server can accept the request, create a background job, and immediately return:
 
 ```http
 POST /v1/reports HTTP/1.1
@@ -389,7 +389,7 @@ Cache-Control: no-store
 {"jobId":"J-42","status":"queued"}
 ```
 
-Client có thể hỏi tiếp bằng **một request mới**:
+The client can query next using **a new request**:
 
 ```http
 GET /v1/jobs/J-42 HTTP/1.1
@@ -405,72 +405,72 @@ Content-Type: application/json
 {"jobId":"J-42","status":"running"}
 ```
 
-Sau đó, cùng endpoint có thể trả `status=completed` cùng URI kết quả. Đây là **polling**: nhiều request–response độc lập được dùng để quan sát một tác vụ kéo dài. Việc dùng `Location` và schema `jobId` ở response `202` là **hợp đồng API giả định**, không phải bảo đảm rằng mọi `202` đều phải có những trường đó.
+Later, the same endpoint can return `status=completed` along with a result URI. This is **polling**: multiple independent request–response calls used to observe a long-running task. Using `Location` and the `jobId` schema in the `202` response is a **hypothetical API contract**, not a guarantee that every `202` must contain those fields.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as Client
-    participant A as API báo cáo
-    participant Q as Hàng đợi / worker
+    participant A as Report API
+    participant Q as Queue / worker
     C->>A: POST /reports
-    A->>Q: Ghi nhận job J-42
+    A->>Q: Record job J-42
     A-->>C: 202 Accepted + jobId
-    Note over Q: Xử lý nền
+    Note over Q: Background processing
     C->>A: GET /jobs/J-42
     A-->>C: 200 + running
-    Q-->>A: Job hoàn tất
+    Q-->>A: Job completed
     C->>A: GET /jobs/J-42
-    A-->>C: 200 + completed và URI kết quả
+    A-->>C: 200 + completed and result URI
 ```
 
-**`202 Accepted` chỉ cho biết request đã được chấp nhận để xử lý, chưa bảo đảm báo cáo sẽ thành công.** API cần định nghĩa các trạng thái `queued`, `running`, `completed`, `failed`; chính sách hết hạn và cách lấy kết quả. Polling phải có khoảng cách hợp lý, giới hạn thời gian và tôn trọng `Retry-After` khi server cung cấp.
+**`202 Accepted` only indicates the request was accepted for processing, not that the report will succeed.** The API needs to define states such as `queued`, `running`, `completed`, `failed`, expiration policies, and how to fetch results. Polling must use a reasonable interval, a time limit, and respect `Retry-After` when provided by the server.
 
-### Hai loại “async” khi gặp `202`
+### Two Kinds of "Async" When Encountering `202`
 
-- Client có thể **blocking** chờ response `202` bằng Java `send()`; server vẫn chạy job nền.
-- Client có thể **non-blocking** dùng `sendAsync()` nhận `202`; server cũng chạy job nền.
-- Sau khi nhận `202`, cả hai kiểu client cần cách theo dõi trạng thái công việc **nếu nghiệp vụ cần biết kết quả cuối**.
+- A client can **block** waiting for the `202` response using Java `send()`; the server still runs the job in the background.
+- A client can go **non-blocking** using `sendAsync()` to receive `202`; the server also runs the job in the background.
+- After receiving `202`, both kinds of clients need a way to track job status **if the business process needs the final outcome**.
 
-Nhìn riêng vào method Java hoặc riêng vào status HTTP là **không đủ** để kết luận toàn bộ quy trình đang đồng bộ hay bất đồng bộ.
+Looking solely at the Java method or solely at the HTTP status is **insufficient** to determine whether the entire workflow is synchronous or asynchronous.
 
-## 11. Polling, webhook, SSE và WebSocket: các lựa chọn nhận kết quả sau
+## 11. Polling, Webhooks, SSE, and WebSockets: Options for Receiving Later Results
 
-Không phải công việc dài nào cũng nên yêu cầu client hỏi liên tục. Một số phương án:
+Not every long task should require the client to ask repeatedly. Several options:
 
-| Cơ chế | Ai chủ động truyền thông tin sau khi tạo job? | Phù hợp khi | Điểm cần cân nhắc |
+| Mechanism | Who initiates sending info after job creation? | Suitable when | Considerations |
 |---|---|---|---|
-| **Polling** | Client gửi `GET` định kỳ | API đơn giản, ít công việc dài | Độ trễ phát hiện kết quả và số request dư |
-| **Long polling** | Client gửi request, server trì hoãn response cho tới khi có cập nhật hoặc timeout | Muốn giảm số lần hỏi khi ít sự kiện | Quản lý nhiều request tồn tại lâu, giới hạn timeout |
-| **Webhook** | Server gọi HTTP endpoint do bên nhận đăng ký khi có sự kiện | Tích hợp backend-to-backend | Xác thực webhook, retry, xử lý trùng, thứ tự sự kiện |
-| **Server-Sent Events (SSE)** | Server đẩy các event theo một HTTP response streaming | Cập nhật một chiều server → browser | Kết nối dài, proxy timeout, resume, buffer và hạ tầng |
-| **WebSocket** | Hai phía trao đổi thông điệp trên kết nối WebSocket | Tương tác hai chiều liên tục | Kết nối dài, xác thực, heartbeats, scale và delivery semantics |
+| **Polling** | Client sends `GET` periodically | Simple APIs, few long tasks | Result detection delay and extra requests |
+| **Long polling** | Client sends request, server delays response until an update or timeout | Wanting fewer polls when events are sparse | Managing many long-lived requests, timeout limits |
+| **Webhook** | Server calls a receiver-registered HTTP endpoint when an event occurs | Backend-to-backend integration | Webhook verification, retries, deduplication, event ordering |
+| **Server-Sent Events (SSE)** | Server pushes events over a streaming HTTP response | One-way server → browser updates | Long-lived connections, proxy timeouts, resume, buffering, infrastructure |
+| **WebSocket** | Both sides exchange messages over a WebSocket connection | Continuous two-way interaction | Long-lived connections, auth, heartbeats, scaling, delivery semantics |
 
-SSE dùng luồng response HTTP theo media type `text/event-stream`; có thể gửi nhiều sự kiện trong **một response streaming**. WebSocket là giao thức trao đổi riêng sau khi thiết lập qua cơ chế phù hợp, không đơn giản là một JSON HTTP response có nhiều body.
+SSE uses an HTTP response stream with media type `text/event-stream`; it can send multiple events inside **one streaming response**. WebSocket is a separate exchange protocol after setup via the appropriate handshake mechanism, not simply a JSON HTTP response with multiple bodies.
 
-Các lựa chọn này cho thấy: **HTTP không bị giới hạn ở việc gửi một request rồi buộc thread phải chặn đến khi nhận toàn bộ JSON**. Với streaming, client có thể xử lý từng phần body trước khi response kết thúc. Với webhook, mỗi thông báo callback lại là một request–response riêng trong đó vai trò client/server có thể đảo chiều.
+These options show: **HTTP is not restricted to sending a request and forcing a thread to block until receiving an entire JSON**. With streaming, clients can process body chunks before the response ends. With webhooks, each callback notification is itself a separate request–response where client/server roles may reverse.
 
-## 12. HTTP/1.1, HTTP/2, HTTP/3 và concurrency ở tầng truyền tải
+## 12. HTTP/1.1, HTTP/2, HTTP/3, and Transport-Layer Concurrency
 
-Phiên bản HTTP thay đổi cách biểu diễn và truyền thông điệp, **không ép chương trình phải dùng blocking hoặc async**.
+The HTTP version changes how messages are represented and transported, **without forcing programs to use blocking or async**.
 
-| Phiên bản | Cách truyền tải thường gặp | Hệ quả với request đồng thời |
+| Version | Common transport | Consequence for concurrent requests |
 |---|---|---|
-| **HTTP/1.1** | Thông điệp văn bản trên TCP, HTTPS thêm TLS; kết nối có thể tái sử dụng | Nhiều client thường mở nhiều kết nối để tạo concurrency; pipelining có hạn chế và ít được dùng |
-| **HTTP/2** | Frame nhị phân, các stream được multiplex trên một TCP connection | Nhiều request–response có thể đang diễn ra đồng thời, mỗi stream có ID riêng |
-| **HTTP/3** | QUIC trên UDP với TLS 1.3 tích hợp, nhiều stream | Mất gói ở một stream không buộc các stream khác chờ retransmission theo cơ chế head-of-line blocking của TCP |
+| **HTTP/1.1** | Text messages over TCP, HTTPS adds TLS; connections can be reused | Many clients open multiple connections for concurrency; pipelining has limitations and is rarely used |
+| **HTTP/2** | Binary frames, streams multiplexed on one TCP connection | Multiple request–responses can be in flight concurrently, each stream having its own ID |
+| **HTTP/3** | QUIC over UDP with built-in TLS 1.3, multiple streams | Packet loss on one stream does not force other streams to wait for retransmission as in TCP head-of-line blocking |
 
-**Một kết nối không phải một request**. Với HTTP/2, client có thể đang đợi response A nhưng cũng đã gửi request B trên cùng kết nối; response của hai stream có thể tiến triển xen kẽ. Với HTTP/1.1, một thư viện cũng có thể đạt concurrency bằng nhiều kết nối.
+**One connection is not one request**. With HTTP/2, a client may be waiting for response A while also having sent request B on the same connection; responses for the two streams can interleave. With HTTP/1.1, a library can also achieve concurrency via multiple connections.
 
-Khi bạn dùng Java `sendAsync()` hoặc JavaScript `Promise.all`, HTTP client thực tế có thể tái sử dụng kết nối, tạo thêm kết nối hay multiplex tùy phiên bản và chính sách. **Không đồng nhất “async” với “HTTP/2”**: Java `sendAsync()` có thể chạy trên HTTP/1.1 và HTTP/2; HTTP/2 có thể được sử dụng bởi chương trình đang gọi `send()` blocking.
+When you use Java `sendAsync()` or JavaScript `Promise.all`, the underlying HTTP client may reuse connections, open more connections, or multiplex depending on version and policy. **Do not equate "async" with "HTTP/2"**: Java `sendAsync()` can run over HTTP/1.1 and HTTP/2; HTTP/2 can be used by a program calling blocking `send()`.
 
-### Giới hạn thực tế của concurrency
+### Practical Limits of Concurrency
 
-Không gửi vô hạn request chỉ vì API cho phép async. Hạn chế có thể đến từ pool kết nối, giới hạn stream, thread/event-loop, CPU, database, rate limit và downstream. Nên có giới hạn đồng thời, hàng đợi hợp lý, backpressure hoặc semaphore tùy mô hình, đồng thời đo độ trễ và tỷ lệ lỗi dưới tải thực.
+Do not fire unlimited requests simply because an API is async. Bottlenecks can arise from connection pools, stream limits, threads/event loops, CPU, databases, rate limits, and downstream services. Apply concurrency limits, sensible queues, backpressure, or semaphores depending on the model, while measuring latency and error rates under real load.
 
-## 13. Cache và redirect: một thao tác của client không phải một lần tới origin
+## 13. Caching and Redirects: One Client Operation Is Not Always One Trip to Origin
 
-Khi client gọi `GET`, browser, proxy hoặc CDN có thể có bản dữ liệu sẵn. Response:
+When a client calls `GET`, the browser, proxy, or CDN may already hold a cached copy. Response:
 
 ```http
 HTTP/1.1 200 OK
@@ -481,7 +481,7 @@ ETag: "p42-v8"
 {"id":"P-42","price":120000,"currency":"VND","available":3}
 ```
 
-Nếu bản cache còn fresh, lời gọi API ở cấp chương trình có thể hoàn tất mà không cần gửi một request mới đến origin. Khi cần xác thực lại, client/cache có thể gửi:
+If the cached copy is fresh, the program-level API call may complete without sending a new request to origin. When needing revalidation, the client/cache can send:
 
 ```http
 GET /v1/products/P-42?currency=VND HTTP/1.1
@@ -490,9 +490,9 @@ If-None-Match: "p42-v8"
 
 ```
 
-Với representation còn khớp, server có thể trả `304 Not Modified`, không có response body; cache dùng lại bản lưu. `no-cache` cho phép lưu nhưng yêu cầu xác thực lại trước khi tái sử dụng, còn `no-store` yêu cầu không lưu. Việc cache cung cấp dữ liệu không làm thay đổi tính blocking hay non-blocking của API lập trình.
+If the matching representation still aligns, the server can return `304 Not Modified`, with no response body; the cache reuses its stored copy. `no-cache` allows storing yet requires revalidating before reuse, whereas `no-store` forbids storing. Having a cache serve data does not alter whether the programming API is blocking or non-blocking.
 
-Một redirect cũng có thể khiến thư viện thực hiện **hơn một HTTP request** cho một lần gọi ở cấp chương trình:
+A redirect can also cause the library to perform **more than one HTTP request** for a single program-level call:
 
 ```http
 HTTP/1.1 307 Temporary Redirect
@@ -500,13 +500,13 @@ Location: https://api.shop.example/v2/products/P-42
 
 ```
 
-`307` và `308` giữ method/body khi client theo chuyển hướng; `303` thường hướng client dùng `GET`; `304` không phải redirect. Khi xử lý redirect với credential hoặc `POST`, phải hiểu thư viện có tự theo `Location`, có giữ method/body, có gửi header nhạy cảm sang origin khác và có nguy cơ xử lý trùng hay không.
+`307` and `308` preserve method/body when the client follows the redirect; `303` typically directs the client to use `GET`; `304` is not a redirect. When handling redirects with credentials or `POST`, understand whether the library automatically follows `Location`, preserves method/body, sends sensitive headers to another origin, and risks duplicate processing.
 
-**Không suy ra độ trễ của một `sendAsync()` chỉ là thời gian xử lý endpoint cuối**: nó có thể gồm DNS, kết nối, TLS, gateway, redirect, cache validation và đọc response body.
+**Do not infer that the latency of a `sendAsync()` call is solely the final endpoint's processing time**: it can include DNS, connection setup, TLS, gateway, redirects, cache revalidation, and reading the response body.
 
-## 14. Content negotiation và body: nhận response chưa chắc đã xử lý xong dữ liệu
+## 14. Content Negotiation and Body: Receiving a Response Does Not Mean Data Processing Is Done
 
-Request có thể gửi:
+A request can send:
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -517,33 +517,33 @@ Accept-Encoding: gzip, br
 
 ```
 
-Server có thể chọn representation JSON theo ngôn ngữ, có thể nén body, rồi khai báo `Content-Type`, `Content-Language`, `Content-Encoding` và `Vary` phù hợp. Client cần phân biệt:
+The server can pick a localized JSON representation, optionally compress the body, and declare appropriate `Content-Type`, `Content-Language`, `Content-Encoding`, and `Vary` headers. Clients must distinguish:
 
-- **`Accept`:** media type client chấp nhận trong response.
-- **`Content-Type`:** media type body của chính thông điệp được gửi.
-- **`Accept-Encoding`/`Content-Encoding`:** content coding chấp nhận được/đã áp dụng, chẳng hạn nén.
-- **`Vary`:** cho cache biết những request headers làm thay đổi cách chọn representation.
+- **`Accept`:** media types the client accepts in the response.
+- **`Content-Type`:** media type of the body in the message currently being sent.
+- **`Accept-Encoding`/`Content-Encoding`:** acceptable/applied content codings, such as compression.
+- **`Vary`:** tells caches which request headers affect representation selection.
 
-Khi dùng `fetch()`, nhận `Response` sau `await fetch(...)` **không có nghĩa body đã được parse**; `await response.json()` là bước tiếp theo có thể thất bại do body rỗng, không phải JSON hoặc bị ngắt trong khi đọc. Trong Java, `BodyHandlers.ofString()` tạo chuỗi body theo cơ chế đã chọn; sử dụng `BodyHandlers.ofInputStream()` hoặc handler streaming đòi ứng dụng tự quản lý việc đọc và đóng stream đúng cách.
+When using `fetch()`, receiving `Response` after `await fetch(...)` **does not mean the body has been parsed**; `await response.json()` is a subsequent step that can fail due to an empty body, non-JSON content, or interruption while reading. In Java, `BodyHandlers.ofString()` builds a string body per the chosen handler; using `BodyHandlers.ofInputStream()` or streaming handlers requires the app to manage reading and closing streams properly.
 
-Một response `204 No Content` không có body; `304 Not Modified` cũng không có body. Client không nên gọi parse JSON cho hai status này. Nếu media type client yêu cầu không có representation phù hợp, `406 Not Acceptable` có thể được trả; nếu request body dùng media type server không hỗ trợ, có thể nhận `415 Unsupported Media Type`.
+A `204 No Content` response has no body; `304 Not Modified` also has no body. Clients should not invoke JSON parsing for these two statuses. If the requested media type has no matching representation, `406 Not Acceptable` may be returned; if the request body uses a media type the server does not support, `415 Unsupported Media Type` may be received.
 
-## 15. Timeout: chờ bất đồng bộ không xóa rủi ro của mạng
+## 15. Timeouts: Waiting Asynchronously Does Not Remove Network Risks
 
-Lời gọi blocking lẫn async đều có thể gặp:
+Both blocking and async calls can encounter:
 
-| Sự cố | Có HTTP response không? | Cần xử lý |
+| Incident | Is there an HTTP response? | Needed handling |
 |---|---|---|
-| DNS không phân giải hoặc TLS handshake thất bại | Thường **không** | Xử lý lỗi kết nối/bảo mật; không tự gán status HTTP |
-| Client hết thời gian chờ trước khi nhận response | Có thể **không** | Không biết chắc server đã xử lý đến đâu |
-| Server trả `404` hoặc `409` | **Có** | Đọc status và schema lỗi nghiệp vụ |
-| Server/gateway trả `503` | **Có** | Tạm không sẵn sàng; cân nhắc chính sách thử lại |
-| Gateway trả `504 Gateway Timeout` | **Có** | Gateway hết thời gian chờ upstream; trạng thái nghiệp vụ upstream có thể mơ hồ |
-| Body bị ngắt trong lúc đang đọc | Có thể đã nhận headers, nhưng body không hoàn chỉnh | Xử lý lỗi đọc/parse; không coi dữ liệu thiếu là kết quả hợp lệ |
+| Unresolvable DNS or failed TLS handshake | Usually **no** | Handle connection/security error; do not assign a synthetic HTTP status |
+| Client times out before receiving response | Possibly **no** | Uncertain how far the server processed the request |
+| Server returns `404` or `409` | **Yes** | Read status and business error schema |
+| Server/gateway returns `503` | **Yes** | Temporarily unavailable; evaluate retry policy |
+| Gateway returns `504 Gateway Timeout` | **Yes** | Gateway timed out waiting for upstream; upstream business state may be ambiguous |
+| Body truncated while reading | Headers may have arrived, yet body is incomplete | Handle read/parse error; do not treat partial data as valid |
 
-**Timeout phía client không phải HTTP status code.** Java có thể nhận exception, JavaScript Promise có thể reject; trong trường hợp đó không nhất thiết tồn tại `Response`/`HttpResponse`. Một thư viện hủy request cũng không đảm bảo đã hủy được thao tác ở server.
+**A client-side timeout is not an HTTP status code.** Java may throw an exception and a JavaScript Promise may reject; in that case no `Response`/`HttpResponse` necessarily exists. Canceling a request in a library also does not guarantee the operation on the server was canceled.
 
-### JavaScript hủy chờ bằng `AbortController`
+### Canceling a Wait in JavaScript with `AbortController`
 
 ```javascript
 async function loadProductWithTimeout() {
@@ -562,11 +562,11 @@ async function loadProductWithTimeout() {
 }
 ```
 
-Ví dụ trên dùng bộ hẹn giờ 5 giây để gọi `controller.abort()` nếu thao tác chưa hoàn tất, rồi dọn bộ hẹn giờ ở `finally`. Trong môi trường hỗ trợ, `AbortSignal.timeout(5000)` cũng là một lựa chọn ngắn gọn. Đây là giới hạn chờ phía client, **không phải status HTTP**; việc abort hoặc bỏ đợi không chứng minh server chưa thay đổi dữ liệu.
+The example above uses a 5-second timer to call `controller.abort()` if the operation has not finished, and clears the timer in `finally`. In supported environments, `AbortSignal.timeout(5000)` is also a concise option. This is a client-side wait limit, **not an HTTP status**; aborting or giving up waiting does not prove the server has not modified data.
 
-## 16. Retry và idempotency: async không làm POST an toàn hơn
+## 16. Retries and Idempotency: Async Does Not Make POST Safer
 
-Giả sử khách mua hai cuốn sổ:
+Suppose a customer buys two notebooks:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -578,7 +578,7 @@ Idempotency-Key: order-intent-501
 {"sku":"P-42","quantity":2}
 ```
 
-Server đã tạo đơn `O-501`, nhưng response `201 Created` bị mất:
+The server created order `O-501`, but the `201 Created` response was lost:
 
 ```mermaid
 sequenceDiagram
@@ -586,159 +586,159 @@ sequenceDiagram
     participant C as Client
     participant S as Order API
     C->>S: POST /v1/orders + Idempotency-Key
-    Note over S: Đã ghi đơn O-501
-    S--xC: Response 201 bị mất
-    Note over C: Future thất bại / await ném lỗi / send timeout
-    C->>S: Tra cứu trạng thái theo ID/khóa nếu API hỗ trợ
-    S-->>C: Trả kết quả đã có
+    Note over S: Recorded order O-501
+    S--xC: 201 response lost
+    Note over C: Future fails / await throws / send times out
+    C->>S: Query status by ID/key if API supports it
+    S-->>C: Return existing result
 ```
 
-Điều **không thay đổi** dù client dùng blocking, future hay Promise: nó **không thể chắc chắn** request đã hay chưa được thực thi chỉ từ việc không nhận được response. Gửi lại `POST` có thể tạo hai đơn nếu server không có cơ chế khử trùng lặp.
+What **does not change** whether the client uses blocking calls, futures, or Promises: it **cannot be sure** whether the request executed solely from not receiving a response. Resending `POST` can create two orders if the server lacks deduplication.
 
-Các nguyên tắc:
+Principles:
 
-1. `GET`, `HEAD`, `PUT`, `DELETE` có ngữ nghĩa idempotent ở cấp method HTTP; `POST` và `PATCH` **không được bảo đảm idempotent mặc định**.
-2. `Idempotency-Key` trong ví dụ là quy ước **theo hợp đồng API**. Chỉ có hiệu lực khi server thực sự lưu/đối chiếu khóa và payload, quy định phạm vi cũng như thời gian hiệu lực.
-3. Với thao tác thay đổi trạng thái, ưu tiên **tra cứu trạng thái** hoặc dùng chính sách gửi lại an toàn đã được server công bố.
-4. Khi retry, giới hạn số lần, dùng backoff/jitter và tôn trọng `Retry-After` nếu phù hợp để tránh dồn tải.
-5. Không dùng lại cùng idempotency key cho **hai ý định đặt hàng khác nhau**.
+1. `GET`, `HEAD`, `PUT`, and `DELETE` have idempotent semantics at the HTTP method level; `POST` and `PATCH` **are not guaranteed idempotent by default**.
+2. `Idempotency-Key` in the example is an **API-contract** convention. It is effective only when the server actually stores/matches the key and payload, defining scope and expiration.
+3. For state-changing operations, prefer **status lookup** or a safe retry policy published by the server.
+4. When retrying, cap attempts, use backoff/jitter, and respect `Retry-After` if applicable to avoid overloading.
+5. Never reuse the same idempotency key for **two different ordering intents**.
 
-Async giúp tổ chức công việc trong lúc chờ; nó **không tự cung cấp exactly-once semantics** cho đặt hàng, thanh toán hay giữ chỗ.
+Async helps organize work while waiting; it **does not inherently provide exactly-once semantics** for ordering, payments, or reservations.
 
-## 17. Lần theo hành trình với Developer Tools, curl và log
+## 17. Tracing the Journey with Developer Tools, curl, and Logs
 
-### Quan sát browser
+### Browser Inspection
 
-Trong Developer Tools → **Network**, hãy mở trang sản phẩm và xem:
+In Developer Tools → **Network**, open the product page and check:
 
-1. **Request URL/Method:** `GET /v1/products/P-42` hoặc `POST /v1/orders` có thực sự được gửi?
-2. **Timing:** chờ kết nối, gửi request, đợi response, tải body; có cache hit hay request chậm bất thường không?
-3. **Status:** `200`/`201`/`202` hay `4xx/5xx`; có mất kết nối trước khi có status?
+1. **Request URL/Method:** were `GET /v1/products/P-42` or `POST /v1/orders` actually sent?
+2. **Timing:** connection wait, request send, response wait, content download; are there cache hits or unusually slow requests?
+3. **Status:** `200`/`201`/`202` or `4xx/5xx`; did the connection drop before a status arrived?
 4. **Headers:** `Accept`, `Content-Type`, `Cache-Control`, `Location`, `ETag`, `Vary`, `Retry-After`.
-5. **Payload/Response:** body đã gửi và body đã nhận có đúng schema không?
-6. **Waterfall:** hai request đang chờ nhau vì code tuần tự hay thực sự chạy đồng thời?
+5. **Payload/Response:** do the sent body and received body match the schema?
+6. **Waterfall:** are two requests waiting on each other due to sequential code or actually running concurrently?
 
-Chỉ quan sát waterfall **chưa đủ chứng minh** server dùng thread blocking hay reactive: những lựa chọn đó nằm bên trong server. Cần log/metrics/tracing phía server để phân tích.
+Inspecting the waterfall alone **is insufficient to prove** whether the server uses blocking threads or reactive code: those choices sit inside the server. Server-side logs/metrics/tracing are needed for analysis.
 
-### Quan sát bằng curl
+### Inspection with curl
 
-Các lệnh chỉ minh họa; `api.shop.example` không phải API hoạt động:
+Commands are illustrative only; `api.shop.example` is not a live API:
 
 ```bash
 curl -i 'https://api.shop.example/v1/products/P-42' \
   -H 'Accept: application/json'
 ```
 
-`-i` cho thấy response status, headers và body. Muốn xem kết nối và thời gian:
+`-i` shows response status, headers, and body. To inspect connections and timing:
 
 ```bash
 curl -v 'https://api.shop.example/v1/products/P-42'
 ```
 
-`-v` có thể hiển thị thông tin về TLS, phiên bản HTTP và header. Khi dùng token/cookie thật, **che thông tin bí mật** trước khi chia sẻ output.
+`-v` can display TLS details, HTTP version, and headers. When using real tokens/cookies, **mask secrets** before sharing output.
 
-Đối với tác vụ nền:
+For background jobs:
 
 ```bash
 curl -i 'https://api.shop.example/v1/jobs/J-42' \
   -H 'Accept: application/json'
 ```
 
-Hãy so sánh `status` của công việc trong **JSON body** với `status code` của HTTP. Một request `GET /jobs/J-42` có thể trả HTTP `200` nhưng body nói `"status":"running"`. HTTP request đã thành công; công việc nghiệp vụ **chưa hoàn tất**.
+Compare the job `status` inside the **JSON body** with the HTTP `status code`. A `GET /jobs/J-42` request can return HTTP `200` while the body says `"status":"running"`. The HTTP request succeeded; the business job **has not finished**.
 
-### Log và tracing trong ứng dụng async
+### Logging and Tracing in Async Applications
 
-Một request của người dùng có thể mở ra nhiều request phụ. Sử dụng request ID/trace context (ví dụ `traceparent` theo hệ sinh thái đang dùng) để liên kết các sự kiện khởi tạo, gửi, nhận response và xử lý callback. Khi code chạy qua nhiều thread hoặc callback, ngữ cảnh log dựa vào `ThreadLocal` không phải lúc nào cũng tự đi theo: cần cơ chế truyền context phù hợp.
+A single user request can spawn many sub-requests. Use request IDs/trace context (e.g., `traceparent` per your ecosystem) to correlate initiating, sending, receiving responses, and callback handling events. When code executes across threads or callbacks, `ThreadLocal`-based logging context does not always propagate automatically: proper context propagation is needed.
 
-Không ghi nguyên Bearer token, cookie, mật khẩu hoặc dữ liệu thanh toán vào log. Khi đo độ trễ, tách thời gian queue, kết nối/TLS, chờ upstream, đọc body và xử lý ứng dụng để tìm đúng nút thắt.
+Never write raw Bearer tokens, cookies, passwords, or payment data into logs. When measuring latency, break out queue time, connection/TLS, upstream wait, body reading, and application processing to find the true bottleneck.
 
-## 18. Chọn mô hình theo yêu cầu, không chỉ theo từ “async”
+## 18. Choosing a Model by Requirement, Not Just the Word "Async"
 
-| Nhu cầu | Cách triển khai nên cân nhắc | Giải thích |
+| Need | Implementation approach to consider | Explanation |
 |---|---|---|
-| Công cụ CLI gọi một API rồi in kết quả | Blocking `send()` có thể đủ | Dễ đọc, ít công việc đồng thời |
-| Backend cần gọi nhiều dịch vụ độc lập | `sendAsync()`, future composition hoặc mô hình non-blocking phù hợp | Có thể giảm thời gian chờ tuần tự và số thread đứng chờ |
-| Frontend không được đứng giao diện khi gọi API | `fetch()` + `async/await` | Đợi bất đồng bộ trong handler, vẫn xử lý sự kiện khác |
-| Server trả kết quả nhanh cho tác vụ xử lý nặng/lâu | `202 Accepted` + job ID + polling/webhook | Tách lifetime tác vụ khỏi một HTTP request |
-| Cập nhật tiến độ liên tục từ server | SSE hoặc streaming; WebSocket nếu cần hai chiều | Xem xét thời gian giữ kết nối và hạ tầng |
-| API có thao tác ghi không thể tạo trùng | Chống lặp và xác minh kết quả ở server | Không giải quyết được chỉ bằng cách chuyển sang async |
-| Hệ thống chịu tải cao | Giới hạn concurrency, timeout, backpressure, đo tải | Async không cho phép tài nguyên vô hạn |
+| CLI tool calling one API and printing output | Blocking `send()` may suffice | Easy to read, low concurrency |
+| Backend needing to call multiple independent services | `sendAsync()`, future composition, or suitable non-blocking model | Can reduce sequential wait time and idle waiting threads |
+| Frontend must not freeze UI during API calls | `fetch()` + `async/await` | Waits asynchronously inside handler, keeping other events responsive |
+| Server returning quickly for heavy/long tasks | `202 Accepted` + job ID + polling/webhook | Decouples task lifetime from a single HTTP request |
+| Continuous progress updates from server | SSE or streaming; WebSocket if two-way needed | Account for connection duration and infrastructure |
+| API with writes that must not duplicate | Server-side deduplication and result verification | Cannot be solved merely by switching to async |
+| High-load system | Concurrency limits, timeouts, backpressure, load testing | Async does not grant infinite resources |
 
-Một lựa chọn kỹ thuật tốt cần trả lời **ai chờ kết quả**, **thread nào đang chờ**, **server đã hoàn tất nghiệp vụ hay mới tiếp nhận** và **nếu mất response thì xử lý như thế nào**.
+A sound engineering choice must answer **who waits for the result**, **which thread is waiting**, **whether the server completed the business action or merely accepted it**, and **what happens if the response is lost**.
 
-## 19. Bài tập tình huống có đáp án gợi ý
+## 19. Scenario Exercises with Suggested Answers
 
-### Bài 1 — Java blocking hay tương tác đồng bộ?
+### Exercise 1 — Java Blocking or Synchronous Interaction?
 
-Java gọi `HttpClient.sendAsync()` rồi đăng ký `thenAccept(...)` để cập nhật cache nội bộ khi nhận `200`. HTTP còn là request–response không?
+Java calls `HttpClient.sendAsync()` and registers `thenAccept(...)` to update an internal cache upon receiving `200`. Is HTTP still request–response?
 
-**Gợi ý:** Có. Lượt HTTP vẫn gồm request và response; khác biệt là thread gọi không phải chờ bằng `send()`. Callback xử lý kết quả sau khi future hoàn tất.
+**Hint:** Yes. The HTTP exchange still consists of a request and response; the difference is that the calling thread does not wait via `send()`. The callback processes the result once the future completes.
 
-### Bài 2 — đặt `join()` ngay sau `sendAsync()`
+### Exercise 2 — Putting `join()` Right After `sendAsync()`
 
-Một lập trình viên viết `client.sendAsync(...).join()` trong hàm cần xử lý hàng nghìn request đồng thời và nói “đã async hoàn toàn”.
+A developer writes `client.sendAsync(...).join()` inside a function handling thousands of concurrent requests and says "it's completely async".
 
-**Gợi ý:** Chưa hẳn. `sendAsync()` trả future, nhưng `join()` chặn thread gọi cho tới khi future hoàn tất. Cần cân nhắc continuation/composition hoặc mô hình chờ phù hợp.
+**Hint:** Not really. `sendAsync()` returns a future, yet `join()` blocks the calling thread until the future completes. Consider continuation/composition or an appropriate waiting model.
 
-### Bài 3 — `await` có khóa browser không?
+### Exercise 3 — Does `await` Freeze the Browser?
 
-Một handler gọi `await fetch(...)` để tải sản phẩm. Browser có thể tiếp tục nhận click và render trong lúc chờ không?
+A handler calls `await fetch(...)` to load a product. Can the browser continue accepting clicks and rendering while waiting?
 
-**Gợi ý:** Có, miễn không có công việc CPU đồng bộ nặng chiếm event loop. `await` tạm dừng phần còn lại của async function, không khóa toàn bộ browser.
+**Hint:** Yes, provided no heavy synchronous CPU work occupies the event loop. `await` pauses the remainder of the async function, not the entire browser.
 
-### Bài 4 — `202 Accepted`
+### Exercise 4 — `202 Accepted`
 
-Client dùng Java `send()` nhận `202` và `jobId=J-42`. Báo cáo đã sẵn sàng tải chưa?
+A client using Java `send()` receives `202` and `jobId=J-42`. Is the report ready to download?
 
-**Gợi ý:** Chưa chắc. `202` chỉ nói server đã chấp nhận xử lý; cần tra cứu trạng thái hoặc nhận callback theo hợp đồng. Client dùng blocking API không làm job nền trở thành xử lý đồng bộ.
+**Hint:** Not necessarily. `202` only says the server accepted processing; you must query status or receive a callback per contract. Using a blocking client API does not make a background job synchronous.
 
-### Bài 5 — hai lời gọi chạy song song
+### Exercise 5 — Two Parallel Calls
 
-Client cần giá sản phẩm và phí vận chuyển. Nếu phí phụ thuộc vào trọng lượng chỉ có trong response sản phẩm, có thể gửi cả hai request đồng thời không?
+A client needs product price and shipping fee. If the fee depends on weight that is only in the product response, can both requests be sent simultaneously?
 
-**Gợi ý:** Không thể gửi request tính phí **đúng dữ liệu** trước khi biết trọng lượng, trừ khi client đã có thông tin đáng tin cậy từ nguồn khác. Phải xét phụ thuộc nghiệp vụ chứ không chỉ công cụ `Promise.all`.
+**Hint:** You cannot send the shipping-fee calculation request **with accurate data** before knowing the weight, unless the client already has reliable info from another source. Account for business dependencies, not just `Promise.all`.
 
-### Bài 6 — có HTTP response không?
+### Exercise 6 — Is There an HTTP Response?
 
-Lời gọi `sendAsync()` hoàn tất ngoại lệ vì TLS certificate không hợp lệ. Chương trình có thể xử lý `statusCode()==500` không?
+A `sendAsync()` call completes exceptionally due to an invalid TLS certificate. Can the program handle `statusCode()==500`?
 
-**Gợi ý:** Không, vì có thể chưa hình thành HTTP response. Cần xử lý exception TLS/kết nối. `500` chỉ tồn tại khi server đã gửi HTTP response có status đó.
+**Hint:** No, because no HTTP response may have been formed. Handle the TLS/connection exception. `500` exists only when the server sent an HTTP response with that status.
 
-### Bài 7 — `fetch()` và `404`
+### Exercise 7 — `fetch()` and `404`
 
-Browser dùng `fetch()` và server trả `404 Not Found`. Promise có mặc định reject vì `404` không?
+The browser uses `fetch()` and the server returns `404 Not Found`. Does the Promise reject by default on `404`?
 
-**Gợi ý:** Không. `fetch()` thường resolve thành `Response` khi đã nhận HTTP response. Code phải kiểm tra `response.ok` hoặc `response.status`.
+**Hint:** No. `fetch()` normally resolves to a `Response` whenever an HTTP response is received. Code must check `response.ok` or `response.status`.
 
-### Bài 8 — mất response khi tạo đơn
+### Exercise 8 — Lost Response on Order Creation
 
-Client dùng `sendAsync()` tạo đơn, server đã ghi đơn nhưng response `201` bị mất. Có thể đổi sang `send()` để hết rủi ro tạo trùng không?
+A client uses `sendAsync()` to create an order; the server recorded the order, yet the `201` response was lost. Would switching to `send()` eliminate duplicate-order risk?
 
-**Gợi ý:** Không. Blocking hay non-blocking không thay đổi sự mơ hồ khi mất response. Phải có cơ chế tra cứu trạng thái hoặc idempotency ở server.
+**Hint:** No. Blocking or non-blocking does not change the ambiguity of a lost response. There must be status lookup or idempotency on the server.
 
-### Bài 9 — multiplexing
+### Exercise 9 — Multiplexing
 
-Hai request HTTP/2 chạy đồng thời trên cùng một TCP connection. Điều đó có nghĩa hai request là một giao dịch nghiệp vụ hay cùng một response không?
+Two HTTP/2 requests run concurrently on the same TCP connection. Does that mean the two requests are one business transaction or one response?
 
-**Gợi ý:** Không. Chúng là các stream/request–response riêng. HTTP/2 multiplexing thuộc tầng truyền tải thông điệp, không tự tạo transaction.
+**Hint:** No. They are separate streams/request–responses. HTTP/2 multiplexing belongs to the message transport layer and does not create a transaction.
 
-### Bài 10 — cache và `304`
+### Exercise 10 — Caching and `304`
 
-Ứng dụng nhận lại dữ liệu đã cache sau một lần kiểm tra `If-None-Match`, còn origin trả `304` không body. Client có nên cố parse JSON từ body `304` không?
+The app receives cached data after an `If-None-Match` check, while origin returned `304` with no body. Should the client try to parse JSON from the `304` body?
 
-**Gợi ý:** Không. `304` xác thực bản cache đã có, không mang body mới. Browser/HTTP cache có thể xử lý lớp này trước khi trả representation cho ứng dụng.
+**Hint:** No. `304` revalidates the existing cached copy and carries no new body. The browser/HTTP cache can handle this layer before returning the representation to the app.
 
-## 20. Checklist trước khi chọn blocking, non-blocking hoặc job nền
+## 20. Checklist Before Choosing Blocking, Non-Blocking, or Background Jobs
 
-1. **Xác định bước phụ thuộc kết quả:** người dùng cần response ngay hay có thể nhận mã tác vụ để kiểm tra sau?
-2. **Xác định thread và event loop:** lời gọi hiện tại có chặn thread không? Có đang gọi `join()`, JDBC blocking hay code CPU nặng ở nơi phải non-blocking không?
-3. **Phân tích concurrency:** những API nào độc lập để gọi song song, API nào phải thực hiện theo thứ tự?
-4. **Đọc hợp đồng HTTP:** method, URL, `Accept`/`Content-Type`, status, body và mã lỗi đã được xử lý đúng chưa?
-5. **Kiểm tra response dài/streaming:** body đến một lần, theo từng chunk hay là event stream? Có giới hạn bộ nhớ và thời gian không?
-6. **Chọn giao thức/kết nối phù hợp:** HTTP/1.1–3 có ảnh hưởng tới multiplexing, pool và timeout nhưng không tự quyết định mô hình lập trình?
-7. **Xử lý cache/redirect:** response có thể đến từ cache hoặc qua nhiều URL; credential và method/body có được bảo vệ khi redirect không?
-8. **Phân biệt lỗi HTTP và lỗi truyền tải:** có status `4xx/5xx` hay hoàn toàn không có response?
-9. **Thiết kế retry an toàn:** `POST` tạo đơn có khóa chống lặp, trạng thái để tra cứu và giới hạn retry không?
-10. **Đảm bảo quan sát được:** có trace/request ID, timing, giới hạn concurrency và log đã che bí mật không?
+1. **Identify result-dependent steps:** does the user need the response immediately or can they receive a job ID to check later?
+2. **Identify threads and event loops:** does the current call block a thread? Are `join()`, blocking JDBC, or heavy CPU work called where non-blocking is required?
+3. **Analyze concurrency:** which APIs are independent to call in parallel, and which must execute sequentially?
+4. **Read the HTTP contract:** are method, URL, `Accept`/`Content-Type`, status, body, and error codes handled properly?
+5. **Check long/streaming responses:** does the body arrive at once, in chunks, or as an event stream? Are memory and time bounded?
+6. **Pick suitable protocol/connections:** how do HTTP/1.1–3 affect multiplexing, pooling, and timeouts without dictating the programming model?
+7. **Handle caching/redirects:** can responses come from cache or traverse multiple URLs; are credentials and method/body protected on redirect?
+8. **Separate HTTP errors and transport errors:** is there a `4xx/5xx` status or completely no response?
+9. **Design safe retries:** does order-creation `POST` have a deduplication key, status lookup, and retry cap?
+10. **Ensure observability:** are trace/request IDs, timings, concurrency limits, and secret-masked logs in place?
 
-**Điểm cần ghi nhớ:** request–response của HTTP mô tả **mối quan hệ giữa thông điệp yêu cầu và thông điệp phản hồi**; còn blocking/non-blocking mô tả **cách chương trình tổ chức việc chờ và xử lý kết quả**. Java `sendAsync()`, JavaScript `fetch()` hay HTTP/2 multiplexing không tự biến một nghiệp vụ thành job nền. Ngược lại, HTTP `202 Accepted` có thể tách công việc dài khỏi thời gian chờ request, bất kể client dùng `send()` hay `sendAsync()`. Hiểu rõ các lớp này giúp xây dựng tích hợp HTTP có độ trễ hợp lý, sử dụng tài nguyên hiệu quả, đọc đúng status/header/body và an toàn trước cache, redirect, timeout cùng các lần retry.
+**Key takeaway:** HTTP request–response describes **the relationship between a request message and a response message**, whereas blocking/non-blocking describes **how a program organizes waiting for and processing results**. Java `sendAsync()`, JavaScript `fetch()`, or HTTP/2 multiplexing do not turn a business action into a background job. Conversely, HTTP `202 Accepted` can decouple long work from request wait time regardless of whether the client uses `send()` or `sendAsync()`. Understanding these layers clearly helps you build HTTP integrations with reasonable latency, efficient resource usage, accurate status/header/body reading, and safety across caching, redirects, timeouts, and retries.

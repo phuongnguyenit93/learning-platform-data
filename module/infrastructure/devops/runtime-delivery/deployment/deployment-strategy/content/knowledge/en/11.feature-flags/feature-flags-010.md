@@ -1,130 +1,130 @@
-# Đặt người sở hữu, thời hạn và kế hoạch loại bỏ cờ không còn dùng
+# Assigning Owners, Expiration Dates, and Retirement Plans for Unused Flags
 
-## 1. Vì sao feature flag cần người sở hữu và ngày kết thúc?
+## 1. Why Do Feature Flags Need Owners and End Dates?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, bạn học cách so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Feature flag (cờ tính năng) giúp tách việc triển khai code khỏi thời điểm bật hành vi mới. Nhóm có thể deploy code trước, bật tính năng cho một cohort sau, tăng dần mức tiếp xúc hoặc tắt nhanh khi có sự cố.
+In module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, you learn to compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; and practice traffic shifting, health checks, release observation, data compatibility, and rollbacks on Kubernetes or the cloud. Feature flags decouple code deployment from when new behavior turns on. Teams can deploy code first, enable features for a cohort later, ramp exposure gradually, or shut them off rapidly during an incident.
 
-Nhưng mỗi cờ được thêm vào cũng tạo thêm một nhánh logic, cấu hình và trạng thái cần kiểm thử. Nếu không có người chịu trách nhiệm và thời hạn, cờ tạm thời có thể tồn tại nhiều năm. Những cờ cũ làm tăng số tổ hợp hành vi, che khuất code không còn chạy, gây khác biệt giữa môi trường và khiến rollback khó dự đoán.
+Yet every added flag introduces another logic branch, configuration entry, and state needing tests. Without accountable owners and deadlines, temporary flags linger for years. Stale flags multiply behavior combinations, obscure dead code, cause drift across environments, and make rollbacks unpredictable.
 
-Vì vậy, mỗi feature flag cần được quản lý như một thay đổi có vòng đời: **có mục đích, có owner, có ngày hết hạn hoặc ngày rà soát, có tiêu chí tắt, có kế hoạch xóa code và có bằng chứng hoàn tất**.
+Therefore, govern every feature flag as a lifecycle-managed change: **defined purpose, named owner, expiration or review date, shutoff criteria, code removal plan, and completion evidence**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân loại cờ theo mục đích và mức độ rủi ro.
-- Gán owner chịu trách nhiệm kỹ thuật và owner nghiệp vụ phù hợp.
-- Đặt ngày hết hạn, ngày review và điều kiện loại bỏ ngay từ lúc tạo cờ.
-- Lập kế hoạch chuyển cờ qua các trạng thái từ tạo mới đến xóa sạch.
-- Xác định cách kiểm thử, quan sát, rollback và dọn dẹp cấu hình sau khi cờ hết tác dụng.
-- Thiết lập quy trình rà soát cờ cũ để tránh tích lũy technical debt.
+- Classify flags by purpose and risk level.
+- Assign appropriate technical and business owners.
+- Set expiration dates, review dates, and removal conditions when creating flags.
+- Plan transitions from initial creation through complete removal.
+- Define testing, observability, rollback, and configuration cleanup once a flag serves its purpose.
+- Establish periodic stale-flag reviews to curb technical debt.
 
-## 2. Phân biệt các loại feature flag
+## 2. Distinguishing Feature Flag Types
 
-Không phải cờ nào cũng có cùng thời hạn. Cần phân loại để đặt mức kiểm soát và lịch dọn dẹp phù hợp.
+Not every flag has the same lifespan. Classify flags to enforce proportional governance and cleanup schedules.
 
-| Loại cờ | Mục đích | Thời gian tồn tại thường gặp | Rủi ro nếu để lâu |
+| Flag Type | Purpose | Typical Lifespan | Risk If Left Too Long |
 | --- | --- | --- | --- |
-| Release flag | Deploy code trước, bật hành vi sau | Ngắn hạn, thường theo một release hoặc vài sprint | Nhánh code cũ/mới cùng tồn tại, tăng tổ hợp test |
-| Experiment flag | Chia nhóm để đo tác động của biến thể | Theo thời gian thí nghiệm đã đăng ký | Kết quả phân tích sai nếu cohort/assignment thay đổi; nhánh thử nghiệm bị bỏ quên |
-| Operational / kill switch | Tắt nhanh tính năng hoặc giảm tải khi sự cố | Có thể dài hạn nếu là cơ chế vận hành quan trọng; cần review định kỳ | Cờ không hoạt động khi khẩn cấp, hành vi fallback không được thử |
-| Permission / entitlement flag | Điều khiển quyền hoặc gói dịch vụ | Có thể dài hạn, cần quản trị như policy | Cấu hình flag bị dùng thay cho hệ thống phân quyền chuẩn |
-| Migration flag | Điều khiển đọc/ghi giữa schema hoặc backend cũ/mới | Có thời hạn theo kế hoạch migration | Dual path và dữ liệu hai định dạng tồn tại ngoài dự kiến |
-| Configuration flag | Điều chỉnh hành vi hoặc ngưỡng runtime | Có thể dài hạn nếu có owner và quy trình | Giá trị cấu hình không rõ nguồn, không có kiểm soát thay đổi |
+| Release flag | Deploy code early, enable behavior later | Short-lived, typically one release or a few sprints | Old/new branches coexist, multiplying test combinations |
+| Experiment flag | Split cohorts to measure variant impact | Tied to registered experiment duration | Skewed analytics if cohorts/assignments drift; abandoned test branches |
+| Operational / kill switch | Quickly shut off a feature or shed load in incidents | Can be long-lived if critical ops control; needs periodic reviews | Switch fails during emergency because fallback went untested |
+| Permission / entitlement flag | Gate entitlements or service tiers | Can be long-lived; govern like policy | Flag configuration misused as a substitute for proper authorization |
+| Migration flag | Control reads/writes between old/new schemas or backends | Bounded by migration timeline | Dual paths and split data formats persist unexpectedly |
+| Configuration flag | Tune runtime behavior or thresholds | Can be long-lived with owner and change control | Config values lose clear origin and change governance |
 
-Release, experiment và migration flag thường là cờ tạm thời, cần có expiry cụ thể. Kill switch hoặc permission flag có thể cần tồn tại lâu hơn, nhưng phải có owner, tài liệu hành vi, kiểm thử định kỳ và lịch review. Không dùng nhãn “permanent” để miễn trừ quản trị.
+Release, experiment, and migration flags are temporary and require concrete expirations. Kill switches or permission flags may live longer, provided they retain owners, behavior docs, periodic drills, and review cadences. Never slap a "permanent" label on a flag to bypass governance.
 
-## 3. Xác định người sở hữu
+## 3. Assigning Accountable Owners
 
-Một cờ không có owner sẽ dễ bị bỏ quên khi người tạo chuyển nhóm hoặc rời dự án. Owner phải là người hoặc nhóm có trách nhiệm duy trì quyết định về hành vi của cờ và đưa nó đến trạng thái cuối cùng.
+An unowned flag quickly becomes orphaned when its creator switches teams or leaves. Ownership must belong to a person or team responsible for maintaining decisions about the flag's behavior until final resolution.
 
-### 3.1. Các vai trò cần phân biệt
+### 3.1. Roles to Distinguish
 
-- **Flag owner:** chịu trách nhiệm chính về mục đích, trạng thái, ngày hết hạn, review và kế hoạch loại bỏ. Thường là tech lead, service owner hoặc người phụ trách tính năng.
-- **Business owner / product owner:** xác nhận ý nghĩa nghiệp vụ, cohort, kết quả thí nghiệm và thời điểm tính năng được bật rộng hoặc kết thúc.
-- **Operational owner:** xác nhận cách sử dụng cờ trong sự cố, kill switch, cảnh báo, runbook và kiểm thử fallback.
-- **Code owner:** chịu trách nhiệm sửa và xóa nhánh code, test, cấu hình cùng các phụ thuộc kỹ thuật.
+- **Flag owner:** primarily responsible for purpose, state, expiration, reviews, and removal plan—usually the tech lead, service owner, or feature lead.
+- **Business owner / product owner:** validates business semantics, cohorts, experiment outcomes, and when to expand or retire.
+- **Operational owner:** owns incident usage, kill switch operation, alerts, runbooks, and fallback testing.
+- **Code owner:** removes code branches, tests, configs, and technical dependencies during cleanup.
 
-Với nhóm nhỏ, một người có thể đảm nhiệm nhiều vai trò. Tuy nhiên, hồ sơ vẫn phải chỉ rõ ai chịu trách nhiệm cuối cùng. Không nên chỉ ghi tên người tạo flag; người tạo có thể không còn phụ trách service sau vài tháng.
+In small teams, one person may hold multiple roles. Still, the record must name who carries ultimate accountability. Avoid recording only "whoever clicked Create"; that person may no longer maintain the service months later.
 
-### 3.2. Trách nhiệm tối thiểu của flag owner
+### 3.2. Minimum Responsibilities of a Flag Owner
 
-Flag owner phải:
+A flag owner must:
 
-1. Giải thích cờ dùng để làm gì và hành vi mặc định là gì.
-2. Xác định cờ ảnh hưởng service, route, tenant, client hoặc dữ liệu nào.
-3. Chọn loại cờ, ngày hết hạn và ngày review.
-4. Xác nhận tiêu chí bật rộng, tắt hoặc rollback.
-5. Theo dõi trạng thái và xử lý cảnh báo cờ sắp hết hạn.
-6. Phối hợp xóa code/config khi cờ không còn cần thiết.
-7. Cập nhật hồ sơ, liên kết PR và bằng chứng kiểm tra sau khi cleanup.
+1. Explain what the flag controls and its default behavior.
+2. Identify affected services, routes, tenants, clients, and data.
+3. Choose flag type, expiration date, and review date.
+4. Confirm expansion, disable, and rollback criteria.
+5. Monitor flag status and act on approaching-expiry alerts.
+6. Coordinate code/config deletion once the flag is obsolete.
+7. Update records, link cleanup PRs, and attach verification evidence.
 
-Nếu owner không còn phụ trách, phải chuyển ownership cho một người/nhóm mới trước khi đóng ticket hoặc thay đổi quyền truy cập. Một flag có owner là nhóm vẫn cần một người liên hệ rõ ràng.
+If an owner leaves the team, transfer ownership to a new person/team before closing handoff tickets or revoking access. Even when a team owns a flag, list an explicit point of contact.
 
-## 4. Đặt thời hạn và lịch rà soát ngay khi tạo cờ
+## 4. Setting Expiration Dates and Review Schedules at Creation
 
-Ngày hết hạn (expiry date) là mốc mà owner phải đưa ra quyết định kết thúc cờ hoặc xin gia hạn có lý do. Ngày review có thể sớm hơn expiry để nhóm đủ thời gian chuẩn bị cleanup.
+An **expiry date** is the milestone by which the owner must either retire the flag or submit a justified extension. Set a **review date** ahead of expiry so the team has time to schedule cleanup.
 
-Ví dụ chính sách tham khảo:
+Illustrative reference policy:
 
-| Loại cờ | Thời hạn mặc định gợi ý | Rà soát |
+| Flag Type | Suggested Default Lifetime | Review Cadence |
 | --- | --- | --- |
-| Release flag | 14–30 ngày sau khi bắt đầu rollout | Mỗi tuần cho đến khi xóa |
-| Experiment flag | Kết thúc khi đủ mẫu hoặc hết thời gian thí nghiệm đã đăng ký | Theo mốc phân tích đã thống nhất |
-| Migration flag | Hết giai đoạn migration và xác nhận dữ liệu tương thích | Mỗi tuần trong thời gian dual path |
-| Operational kill switch | Không nhất thiết có expiry ngắn | Ít nhất mỗi quý và sau mỗi lần kích hoạt |
-| Permission/entitlement flag | Theo chính sách quyền và hợp đồng dịch vụ | Theo chu kỳ review access/policy |
-| Configuration flag | Theo vòng đời cấu hình | Mỗi quý hoặc khi service thay đổi lớn |
+| Release flag | 14–30 days after rollout starts | Weekly until removed |
+| Experiment flag | Ends upon sufficient sample or registered experiment end | At agreed analysis milestones |
+| Migration flag | End of migration plus data compatibility sign-off | Weekly during dual-path window |
+| Operational kill switch | No short hard expiry required | At least quarterly and after every activation |
+| Permission/entitlement flag | Tied to entitlement and contract policies | Matches access/policy review cycle |
+| Configuration flag | Tied to config lifecycle | Quarterly or on major service changes |
 
-Các mốc trên là gợi ý để xây dựng chính sách nội bộ, không phải chuẩn chung bắt buộc. Tổ chức cần điều chỉnh theo chu kỳ release, mức độ quan trọng, yêu cầu pháp lý và khả năng vận hành.
+These timelines are starting guidelines for internal policy, not rigid universal rules. Tailor them to your release cadence, criticality, compliance obligations, and operational capacity.
 
-### 4.1. Chọn expiry có thể hành động
+### 4.1. Choose Actionable Expirations
 
-Không đặt ngày hết hạn chung chung như “sau này”, “khi ổn định” hoặc “cuối năm”. Hãy gắn expiry với một điều kiện và thời điểm cụ thể:
+Never set vague expirations like "later," "once stable," or "end of year." Anchor expirations to concrete milestones and dates:
 
-- Ngày rollout dự kiến hoàn tất cộng thêm cửa sổ quan sát.
-- Ngày kết thúc experiment đã đăng ký.
-- Ngày migration contract được phép chạy sau khi đã xác nhận không còn client cũ.
-- Ngày review kill switch và diễn tập fallback tiếp theo.
+- Expected rollout completion date plus observation window.
+- Registered experiment end date.
+- Scheduled migration contract date once old clients are gone.
+- Next scheduled kill-switch review and fallback drill date.
 
-Nếu điều kiện phụ thuộc một sự kiện chưa có ngày chắc chắn, đặt ngày review gần nhất và một expiry dự phòng. Owner phải cập nhật lại khi lịch release thay đổi.
+If a milestone depends on an uncertain date, set a near-term review date and a fallback expiration date. Update them whenever the release schedule shifts.
 
-### 4.2. Gia hạn cần có lý do
+### 4.2. Extensions Require Justification
 
-Gia hạn không nên chỉ là đổi ngày để tắt cảnh báo. Yêu cầu owner ghi:
+Extending an expiration should never mean bumping a date just to silence alerts. Require the owner to document:
 
-- Lý do chưa thể xóa hoặc bật rộng.
-- Rủi ro của việc giữ cờ và nhánh code hiện tại.
-- Công việc còn lại, owner thực hiện và ngày hoàn tất mới.
-- Bằng chứng cần đạt trước khi đóng cờ.
-- Người phê duyệt nếu cờ có rủi ro cao hoặc đã quá hạn nhiều lần.
+- Why the flag cannot yet be removed or fully enabled.
+- Risks of keeping the flag and coexisting code branches.
+- Remaining work, responsible owner, and revised completion date.
+- Exit criteria required before retiring the flag.
+- Approver sign-off for high-risk or repeatedly extended flags.
 
-Nếu một cờ liên tục được gia hạn, cần xem lại thiết kế. Có thể cờ đang điều khiển một policy dài hạn, một migration chưa có chủ sở hữu hoặc một tính năng chưa có quyết định sản phẩm.
+If a flag keeps getting extended, revisit its design. It may actually represent a long-term policy, an unowned migration, or an undecided product feature.
 
-## 5. Metadata tối thiểu của một feature flag
+## 5. Minimum Metadata for a Feature Flag
 
-Hồ sơ flag cần đủ thông tin để người khác hiểu mục đích và xử lý khi owner vắng mặt.
+Flag records should carry enough detail for someone else to understand intent and act if the owner is unavailable.
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| `key` | Tên duy nhất, ổn định và có quy ước đặt tên |
-| `description` | Hành vi được điều khiển và lý do tồn tại |
-| `type` | release, experiment, operational, permission, migration hoặc configuration |
-| `owner` | Cá nhân/nhóm chịu trách nhiệm chính, kèm kênh liên hệ nội bộ |
-| `business_owner` | Người xác nhận kết quả nghiệp vụ nếu khác flag owner |
-| `created_at` | Thời điểm tạo |
-| `review_at` | Ngày phải rà soát |
-| `expires_at` | Ngày hết hạn hoặc mốc phải đưa ra quyết định |
-| `default_value` | Hành vi khi flag provider không truy cập được hoặc chưa có cấu hình |
-| `scope` | Service, môi trường, route, tenant, cohort hoặc client bị ảnh hưởng |
-| `success_criteria` | Điều kiện bật rộng hoặc kết thúc experiment |
-| `rollback_plan` | Cách tắt/khôi phục và điều kiện kích hoạt |
-| `cleanup_plan` | Code, test, config, dashboard và resource phải xóa |
-| `ticket` | Liên kết công việc/decision record |
+| `key` | Unique, stable name following naming conventions |
+| `description` | Controlled behavior and rationale |
+| `type` | `release`, `experiment`, `operational`, `permission`, `migration`, or `configuration` |
+| `owner` | Accountable individual/team plus internal contact channel |
+| `business_owner` | Business decision-maker if different from flag owner |
+| `created_at` | Creation timestamp |
+| `review_at` | Mandatory review date |
+| `expires_at` | Expiration or decision deadline |
+| `default_value` | Behavior when flag provider is unreachable or unconfigured |
+| `scope` | Affected services, environments, routes, tenants, cohorts, or clients |
+| `success_criteria` | Criteria for rollout expansion or experiment conclusion |
+| `rollback_plan` | Shutoff/recovery steps and trigger conditions |
+| `cleanup_plan` | Code, tests, configs, dashboards, and resources to delete |
+| `ticket` | Linked work item or decision record |
 
-Ví dụ record YAML minh họa:
+Illustrative YAML record:
 
 ```yaml
 key: checkout.new-shipping-pricing
-description: "Dùng thuật toán tính phí vận chuyển mới cho checkout"
+description: "Use new shipping fee calculation algorithm for checkout"
 type: release
 owner: checkout-service-team
 business_owner: commerce-product-owner
@@ -137,110 +137,110 @@ scope:
   environments: [staging, production]
   cohort: internal-then-progressive
 success_criteria:
-  - "Tỷ lệ tính phí đúng đạt yêu cầu"
-  - "Không vi phạm SLO thanh toán hoặc checkout"
-rollback_plan: "Tắt flag, giữ thuật toán cũ; kiểm tra giao dịch đã tạo"
-cleanup_plan: "Xóa nhánh cũ, flag config, test obsolete và dashboard tạm"
+  - "Fee calculation accuracy meets target"
+  - "Zero payment or checkout SLO violations"
+rollback_plan: "Disable flag, keep legacy algorithm; inspect created transactions"
+cleanup_plan: "Remove old branch, flag config, obsolete tests, and temporary dashboards"
 ticket: CHG-12345
 ```
 
-Ví dụ trên là metadata minh họa, không phải schema bắt buộc của một flag provider. Tên trường, định dạng ngày và cách lưu owner cần thống nhất với công cụ nội bộ. Không lưu secret hoặc thông tin nhạy cảm trong description/metadata.
+This is illustrative metadata, not a mandatory provider schema. Align field names, date formats, and owner conventions with internal tooling. Never store secrets or sensitive details inside descriptions or metadata.
 
-## 6. Vòng đời của feature flag
+## 6. Feature Flag Lifecycle
 
-Một vòng đời đơn giản có thể mô tả bằng các trạng thái:
+A straightforward lifecycle can be modeled with these states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Proposed
-    Proposed --> Active: Owner, expiry, plan đã có
-    Active --> RollingOut: Bắt đầu bật theo cohort
-    RollingOut --> Active: Hold để quan sát hoặc điều chỉnh
-    RollingOut --> Completed: Đạt tiêu chí bật rộng
-    RollingOut --> Disabled: Rollback / dừng thử nghiệm
-    Completed --> Cleanup: Chốt hành vi cuối và tạo PR xóa cờ
-    Disabled --> Cleanup: Xác nhận nhánh cờ không còn cần
-    Cleanup --> Removed: Code, config, test và dashboard đã dọn
+    Proposed --> Active: Owner, expiry, and plan defined
+    Active --> RollingOut: Begin cohort enablement
+    RollingOut --> Active: Hold to observe or adjust
+    RollingOut --> Completed: Broad rollout criteria met
+    RollingOut --> Disabled: Rollback / halt experiment
+    Completed --> Cleanup: Lock final behavior and open removal PR
+    Disabled --> Cleanup: Confirm flag branch no longer needed
+    Cleanup --> Removed: Code, config, tests, and dashboards cleaned
     Removed --> [*]
 ```
 
-### Proposed — đề xuất
+### Proposed
 
-Ghi mục đích, loại cờ, owner, phạm vi, default, expiry, tiêu chí thành công và rollback. Không tạo cờ mà chưa biết ai sẽ đóng nó.
+Document purpose, flag type, owner, scope, default, expiry, success criteria, and rollback plan. Never create a flag without knowing who will close it.
 
-### Active — đang tồn tại
+### Active
 
-Cờ đã được tạo trong provider/config và code đã đọc cờ. Owner kiểm tra flag được cấu hình đúng ở từng môi trường, có metric/trace cần thiết và fallback phù hợp khi provider lỗi.
+The flag exists in the provider/config and code reads it. The owner verifies proper per-environment configuration, required metrics/traces, and provider-failure fallbacks.
 
-### RollingOut — đang mở dần
+### RollingOut
 
-Thay đổi tỷ lệ hoặc cohort theo kế hoạch. Ghi lại thời điểm, tỷ lệ, guardrail, quyết định promote/hold/rollback. Không để nhiều người thay đổi targeting đồng thời mà không có audit.
+Adjust percentages or cohorts per plan. Log timestamps, percentages, guardrails, and promote/hold/rollback decisions. Prevent concurrent targeting edits without auditing.
 
-### Completed — hành vi cuối đã được chọn
+### Completed
 
-Tính năng đã bật rộng hoặc experiment đã kết thúc. Owner xác định giá trị cuối cùng của cờ và tạo công việc xóa nhánh không còn cần thiết. “Bật 100%” chưa đồng nghĩa flag đã được cleanup.
+The feature is broadly enabled or the experiment finished. The owner locks in the final flag value and opens cleanup work to strip obsolete branches. "100% enabled" does not mean the flag is cleaned up.
 
-### Disabled — tính năng đã tắt
+### Disabled
 
-Cờ đã được tắt do rollback hoặc kết thúc. Cần xác nhận hành vi mặc định hoạt động đúng, dữ liệu và side effect đã được xử lý. Cờ tắt vẫn có thể còn code, config và nhánh test cần dọn.
+The flag was shut off due to rollback or cancellation. Confirm default behavior works properly and reconcile created data and side effects. Disabled flags still leave code, configs, and test branches behind to remove.
 
-### Cleanup / Removed — dọn dẹp và xóa
+### Cleanup / Removed
 
-Xóa điều kiện flag khỏi code, xóa cấu hình và targeting khỏi provider, bỏ test chỉ dành cho nhánh cũ, cập nhật dashboard/alert và tài liệu. Sau khi xác minh không còn tham chiếu, đánh dấu Removed và lưu bằng chứng.
+Remove flag conditionals from code, delete configs and targeting from the provider, drop legacy-only tests, and update dashboards/alerts and docs. After confirming zero remaining references, mark `Removed` and save evidence.
 
-## 7. Lập kế hoạch loại bỏ ngay từ lúc tạo cờ
+## 7. Planning Removal From the Moment You Create a Flag
 
-Một cleanup plan tốt xác định trước các phần sẽ phải thay đổi khi cờ hết tác dụng. Tối thiểu cần xem xét:
+A strong cleanup plan identifies every artifact requiring updates once the flag ends. Check at least:
 
-1. **Code:** nhánh `if/else`, helper, wrapper, fallback implementation và dependency chỉ phục vụ hành vi cũ.
-2. **Tests:** test của nhánh cũ, test matrix, fixture và mock không còn cần thiết; giữ lại test cho hành vi cuối cùng.
-3. **Flag provider/config:** targeting rule, segment, percentage rollout, environment value, SDK key reference và metadata.
-4. **Data/schema:** field, enum, cache key, event version hoặc migration tạm thời liên quan đến nhánh cũ.
-5. **Observability:** dashboard, alert, metric label, log filter và trace attribute chỉ phục vụ cờ.
-6. **Documentation/runbook:** hướng dẫn bật/tắt cờ, change record, troubleshooting và sơ đồ kiến trúc.
-7. **Automation:** pipeline condition, scheduled job, script và policy kiểm tra flag stale.
+1. **Code:** `if/else` conditionals, helpers, wrappers, fallback implementations, and dependencies serving only the obsolete branch.
+2. **Tests:** legacy-branch tests, test matrices, fixtures, and obsolete mocks; retain tests covering the final behavior.
+3. **Flag provider/config:** targeting rules, segments, percentage allocations, environment values, SDK key references, and metadata.
+4. **Data/schema:** temporary fields, enums, cache keys, event versions, or migrations tied to the old branch.
+5. **Observability:** dashboards, alerts, metric labels, log filters, and trace attributes created solely for the flag.
+6. **Documentation/runbooks:** toggle instructions, change records, troubleshooting guides, and architecture diagrams.
+7. **Automation:** pipeline conditions, scheduled jobs, scripts, and stale-flag scanners.
 
-Không xóa dashboard hoặc metric quan trọng nếu chúng còn dùng cho vận hành lâu dài. Cleanup nghĩa là bỏ phần chỉ phục vụ cờ đã kết thúc và giữ lại tín hiệu cần thiết để theo dõi service.
+Never delete core operational dashboards or metrics still needed long-term. Cleanup means stripping artifacts tied strictly to the retired toggle while preserving signals needed to monitor the service.
 
-### 7.1. Xác định giá trị cuối cùng
+### 7.1. Determining the Final Value
 
-Trước khi xóa cờ, phải quyết định nhánh nào trở thành hành vi chính:
+Before deleting a flag, lock in which branch becomes permanent behavior:
 
-- Nếu rollout thành công: giữ nhánh mới, xóa nhánh cũ.
-- Nếu experiment kết thúc và chọn biến thể A: giữ A, xóa B và assignment logic.
-- Nếu rollback và hủy tính năng: giữ hành vi an toàn cũ, xóa code mới chưa phát hành nếu không còn kế hoạch dùng.
-- Nếu cờ là kill switch dài hạn: giữ cờ nhưng chuyển sang nhóm operational flags, đặt owner, review và test định kỳ; không xóa chỉ vì đã lâu.
+- Successful rollout: keep the new branch, delete the old branch.
+- Concluded experiment picking variant A: keep A, delete B and assignment logic.
+- Rolled-back and cancelled feature: keep safe legacy behavior, delete unreleased new code if no longer planned.
+- Long-term kill switch: keep the flag under operational flags with owner, reviews, and periodic drills; do not delete purely due to age.
 
-### 7.2. Không xóa cờ trước khi hết nhu cầu rollback
+### 7.2. Never Delete a Flag Before the Rollback Window Closes
 
-Nếu xóa cờ ngay sau khi bật 100%, nhóm có thể mất cách tắt nhanh khi lỗi trễ xuất hiện. Xác định cửa sổ quan sát sau rollout, bao gồm tác vụ batch, queue, đối soát và client cũ. Chỉ cleanup khi:
+Deleting a flag immediately upon hitting 100% strips your ability to shut off late-surfacing bugs quickly. Define a post-rollout observation window covering batch jobs, queues, reconciliations, and older clients. Proceed to cleanup only when:
 
-- Không còn guardrail xấu và các chỉ báo nghiệp vụ đã ổn định.
-- Đã qua chu kỳ quan sát cần thiết.
-- Không còn yêu cầu quay về nhánh cũ bằng flag.
-- Dữ liệu/schema tương thích với hành vi cuối.
-- Owner và reviewer đồng ý chuyển sang cleanup.
+- Guardrails are clean and business indicators have stabilized.
+- The required observation cycle has elapsed.
+- Flag-based reversion to the old branch is no longer required.
+- Data/schemas are compatible with the final behavior.
+- Owner and reviewers approve moving to cleanup.
 
-## 8. Quy trình cleanup an toàn
+## 8. Safe Cleanup Workflow
 
-Một quy trình có thể áp dụng cho release flag:
+A workflow for release flags:
 
-1. **Xác nhận trạng thái cuối:** kiểm tra flag đã bật 100% hoặc đã tắt theo quyết định; targeting không còn thay đổi.
-2. **Kiểm tra phụ thuộc:** tìm mọi nơi đọc key, SDK wrapper, config, test, dashboard, pipeline và job.
-3. **Chọn nhánh giữ lại:** quyết định hành vi mới hay cũ là mặc định sau cleanup.
-4. **Sửa code:** thay điều kiện flag bằng hành vi cuối; xóa nhánh không còn dùng và helper liên quan.
-5. **Cập nhật test:** bỏ tổ hợp test cũ không còn khả thi; giữ unit/integration/contract test cho hành vi cuối.
-6. **Kiểm tra data compatibility:** xác nhận schema, cache, event và client không còn cần nhánh cũ; migration contract thực hiện riêng nếu cần.
-7. **Xóa cấu hình flag:** xóa key, targeting, segment và environment value khỏi provider sau khi code không còn đọc.
-8. **Dọn observability/tài liệu:** bỏ dashboard/alert tạm, cập nhật runbook và decision record.
-9. **Kiểm chứng:** build/test, tìm kiếm tham chiếu còn sót, kiểm tra log runtime và xác nhận provider không còn lượt đọc key.
-10. **Đóng hồ sơ:** ghi PR, thời điểm xóa, người xác nhận và bằng chứng cleanup; chuyển flag sang Removed.
+1. **Confirm final state:** verify the flag has stabilized at 100% ON or OFF per decision; targeting is frozen.
+2. **Audit dependencies:** search everywhere reading the key—SDK wrappers, configs, tests, dashboards, pipelines, and jobs.
+3. **Pick the retained branch:** decide whether new or old behavior becomes permanent.
+4. **Refactor code:** replace the flag conditional with the winning branch; delete dead paths and helpers.
+5. **Update tests:** prune impossible combinations; keep unit/integration/contract tests for final behavior.
+6. **Verify data compatibility:** confirm schemas, caches, events, and clients no longer need the old branch; run contract migrations separately if needed.
+7. **Delete flag config:** remove key, targeting, segments, and environment values from the provider after code stops reading it.
+8. **Clean observability/docs:** remove temporary dashboards/alerts, update runbooks and decision records.
+9. **Verify:** build/test, grep for leftover references, inspect runtime logs, and confirm the provider records zero key reads.
+10. **Close record:** link PR, deletion timestamp, verifier, and cleanup evidence; transition flag to `Removed`.
 
-Thứ tự code/config cần tuân theo cơ chế provider và cách triển khai. Thông thường, deploy code đã bỏ tham chiếu trước, xác nhận runtime không còn đọc flag, rồi mới xóa key trong provider. Nếu xóa key trước trong khi code vẫn đọc, SDK có thể trả default hoặc fallback không mong muốn.
+Order of code vs. config deletion must match your provider and rollout mechanics. Typically, deploy code with the flag reference removed first, verify runtime instances no longer read it, and then delete the key in the provider. Deleting the provider key while running code still reads it can cause SDKs to emit unexpected defaults or fallbacks.
 
-## 9. Ví dụ trước và sau khi loại bỏ cờ
+## 9. Before and After Cleanup Example
 
-Trước cleanup:
+Before cleanup:
 
 ```typescript
 function calculateShipping(order: Order, flags: FlagClient): Money {
@@ -252,7 +252,7 @@ function calculateShipping(order: Order, flags: FlagClient): Money {
 }
 ```
 
-Sau khi rollout thành công, hành vi mới được chọn làm mặc định:
+After successful rollout, the new behavior becomes permanent:
 
 ```typescript
 function calculateShipping(order: Order): Money {
@@ -260,9 +260,9 @@ function calculateShipping(order: Order): Money {
 }
 ```
 
-Cleanup cần xem cả nơi gọi `calculateShipping`, unit test của thuật toán cũ, fixture, mock flag client, dashboard theo flag và cấu hình provider. Không chỉ xóa một dòng `if` rồi tuyên bố hoàn tất.
+Cleanup must inspect callers of `calculateShipping`, unit tests for the legacy algorithm, fixtures, flag client mocks, flag-segmented dashboards, and provider configs. Never delete a single `if` statement and declare cleanup finished.
 
-Nếu flag là kill switch được giữ lâu dài, có thể giữ cấu trúc flag nhưng phải làm rõ default và fallback:
+If retaining a long-term kill switch, keep the flag check while making defaults and fallbacks crystal clear:
 
 ```typescript
 function enableNewCheckout(flags: FlagClient): boolean {
@@ -271,122 +271,122 @@ function enableNewCheckout(flags: FlagClient): boolean {
 }
 ```
 
-Ví dụ này chỉ minh họa ý tưởng. Trong code thực tế, tên flag nên diễn đạt rõ trạng thái bật/tắt, tránh phủ định kép như `kill-switch-disabled`; cần chọn một quy ước boolean dễ hiểu và test rõ cả hai nhánh. Một kill switch dài hạn phải có runbook, metric cho biết trạng thái hiện tại và bài diễn tập để chứng minh nó hoạt động.
+This snippet illustrates intent only. In real code, pick flag names that express enabled/disabled clearly and avoid double negatives like `kill-switch-disabled`; standardize boolean conventions and test both branches thoroughly. Long-lived kill switches require runbooks, state metrics, and drills proving they work.
 
-## 10. Quản lý cờ theo môi trường và targeting
+## 10. Managing Flags Across Environments and Targeting
 
-Một flag có thể có giá trị khác nhau ở development, staging và production. Cần quản lý sự khác biệt đó có chủ đích:
+A flag can hold different values across development, staging, and production. Manage those differences deliberately:
 
-- Ghi default value trong code và xác định hành vi khi provider timeout, không kết nối hoặc trả về giá trị không hợp lệ.
-- Đồng bộ key và metadata giữa môi trường; targeting production phải được audit.
-- Không dùng cùng một key cho hai mục đích khác nhau hoặc tái sử dụng key cũ sau khi xóa.
-- Giới hạn ai có quyền thay đổi targeting, đặc biệt với permission/entitlement và kill switch.
-- Lưu lịch sử thay đổi, người thay đổi, thời điểm, giá trị trước/sau và lý do.
-- Kiểm tra cache/config propagation để biết thay đổi flag có hiệu lực sau bao lâu.
+- Declare code defaults and define behavior when the provider times out, disconnects, or returns invalid values.
+- Synchronize keys and metadata across environments; audit production targeting changes.
+- Never reuse one key for two unrelated purposes or recycle a deleted key name.
+- Restrict who can edit targeting, especially on permission/entitlement flags and kill switches.
+- Log change history: actor, timestamp, before/after values, and reason.
+- Verify cache/config propagation timing so you know how fast edits take effect.
 
-Nếu provider không truy cập được, ứng dụng phải có fallback phù hợp với mức rủi ro. Với tính năng thanh toán hoặc quyền truy cập, lựa chọn fail-open/fail-closed cần được quyết định rõ theo yêu cầu nghiệp vụ và bảo mật; không có một mặc định an toàn cho mọi loại cờ.
+If the provider becomes unreachable, the app needs risk-appropriate fallbacks. For payments or access checks, choose fail-open vs. fail-closed intentionally per business and security requirements; no universal safe default fits every flag.
 
-## 11. Phát hiện cờ quá hạn hoặc không còn được sử dụng
+## 11. Detecting Expired or Unused Flags
 
-Nhóm có thể kết hợp metadata provider, tìm kiếm code và telemetry để tìm cờ stale.
+Combine provider metadata, code search, and telemetry to spot stale flags.
 
-Các dấu hiệu cần rà soát:
+Signals to review:
 
-- `expires_at` đã qua nhưng flag vẫn active.
-- Owner không còn tồn tại hoặc không phản hồi.
-- Flag luôn bật 100% trong thời gian dài nhưng code vẫn giữ cả hai nhánh.
-- Flag luôn tắt và không có kế hoạch phát hành lại.
-- Không có evaluation event hoặc lượt đọc trong thời gian dài.
-- Flag không còn nằm trong release plan, experiment hoặc migration hiện hành.
-- Nhiều cờ chồng lấn điều khiển cùng một hành vi.
-- Key tồn tại trong provider nhưng không còn tham chiếu trong repository.
+- `expires_at` passed while the flag remains active.
+- Owner no longer exists or stops responding.
+- Flag stays 100% ON for a long stretch while code still maintains both branches.
+- Flag stays OFF indefinitely with no release plans.
+- Zero evaluation events or reads over an extended window.
+- Flag is absent from active release plans, experiments, or migrations.
+- Overlapping flags control the same behavior.
+- Key exists in the provider with zero codebase references.
 
-Không tự động xóa chỉ dựa trên việc không thấy lượt đọc. Cờ có thể chỉ được evaluate theo một route ít dùng, trong job theo lịch hoặc khi có sự cố. Kiểm tra code, lịch chạy và runbook trước khi kết luận.
+Never auto-delete a flag purely from zero evaluation counts. It may guard a rarely used route, a scheduled batch job, or an emergency incident path. Inspect code, schedules, and runbooks before deciding.
 
-### 11.1. Báo cáo cờ stale
+### 11.1. Stale Flag Report
 
-Một báo cáo định kỳ có thể gồm:
+A periodic report might look like:
 
-| Flag | Owner | Type | Expiry | Lần review gần nhất | Dấu hiệu | Hành động |
+| Flag | Owner | Type | Expiry | Last Review | Signal | Action |
 | --- | --- | --- | --- | --- | --- | --- |
-| `checkout.new-shipping-pricing` | checkout team | release | Quá hạn 10 ngày | 2 tuần trước | Bật 100%, vẫn có nhánh cũ | Tạo cleanup PR |
-| `search.rank-experiment` | search team | experiment | Quá hạn 3 ngày | Hôm qua | Experiment đã kết thúc | Chốt biến thể và xóa assignment |
-| `payments.safe-mode` | payments on-call | operational | Không expiry ngắn | Tháng này | Kill switch đang được dùng | Giữ lại, diễn tập định kỳ |
-| `orders.new-schema-write` | orders team | migration | Còn 7 ngày | Hôm nay | Dual-write vẫn bật | Xác minh backfill và lập contract plan |
+| `checkout.new-shipping-pricing` | checkout team | release | 10 days overdue | 2 weeks ago | 100% ON, legacy branch remains | Open cleanup PR |
+| `search.rank-experiment` | search team | experiment | 3 days overdue | Yesterday | Experiment ended | Lock winner and remove assignment |
+| `payments.safe-mode` | payments on-call | operational | No short expiry | This month | Active kill switch | Retain, run periodic drills |
+| `orders.new-schema-write` | orders team | migration | 7 days left | Today | Dual-write still active | Verify backfill and draft contract plan |
 
-Bảng chỉ minh họa cách báo cáo. Trạng thái “quá hạn” nên tạo task cho owner và cảnh báo theo chính sách; không nhất thiết tự động tắt flag vì có thể gây thay đổi hành vi production.
+This table illustrates reporting only. "Overdue" status should trigger owner tasks and policy alerts—not blind automated shutoffs that could unexpectedly alter production behavior.
 
-## 12. Tự động hóa governance mà không tự ý thay đổi production
+## 12. Automating Governance Without Silently Altering Production
 
-Có thể tự động hóa các bước kiểm tra và nhắc việc:
+Automate checks and reminders:
 
-- Khi tạo flag, yêu cầu metadata owner, type, expiry, review date, default và cleanup plan.
-- CI kiểm tra flag mới có metadata đầy đủ và tên key theo quy ước.
-- Scheduled report liệt kê cờ sắp hết hạn, quá hạn, thiếu owner hoặc không có review.
-- Static search/AST scan phát hiện key trong code nhưng không có metadata, hoặc metadata không còn tham chiếu.
-- Pull request cleanup yêu cầu reviewer là owner/service owner.
-- Sau deploy, kiểm tra runtime evaluation và provider usage trước khi xóa key.
+- Require owner, type, expiry, review date, default, and cleanup plan at creation.
+- Run CI checks ensuring new flags carry complete metadata and compliant key naming.
+- Generate scheduled reports listing flags nearing expiry, overdue, unowned, or unreviewed.
+- Run static/AST scans flagging keys in code missing metadata, or metadata with zero code references.
+- Require owner/service-owner review on cleanup pull requests.
+- Post-deploy, verify runtime evaluations and provider usage drop to zero before deleting the key.
 
-Tự động hóa nên ưu tiên phát hiện và tạo cảnh báo/ticket. Không tự động tắt hoặc xóa một flag production chỉ vì expiry đã qua, trừ khi tổ chức có policy cụ thể, đã đánh giá rủi ro và có cơ chế khôi phục. Ngày hết hạn là mốc bắt buộc review, không phải bằng chứng rằng hành vi có thể bị thay đổi không cần kiểm tra.
+Automation should detect issues and file alerts/tickets. Never auto-disable or delete a production flag purely because its expiry passed—unless your organization enforces an explicit policy with risk review and recovery paths. Expiration dates mandate human review, not unverified production mutations.
 
-## 13. Bài thực hành: dọn feature flag checkout
+## 13. Lab: Cleaning Up Checkout Feature Flags
 
-Một service `checkout-api` có ba flag:
+A `checkout-api` service has three flags:
 
-| Flag | Trạng thái | Owner hiện tại | Tình huống |
+| Flag | Current State | Current Owner | Situation |
 | --- | --- | --- | --- |
-| `checkout.new-shipping-pricing` | Bật 100% production trong 21 ngày | Kỹ sư đã chuyển nhóm | Rollout thành công, nhánh tính phí cũ vẫn còn |
-| `checkout.payment-safe-mode` | Tắt ở production, bật trong staging | Payments on-call | Kill switch dùng khi payment provider gặp sự cố |
-| `checkout.tax-experiment` | 50/50 | Product analyst | Experiment đã đủ mẫu nhưng chưa có quyết định chọn biến thể |
+| `checkout.new-shipping-pricing` | 100% ON in production for 21 days | Original engineer switched teams | Rollout succeeded; legacy pricing branch still in code |
+| `checkout.payment-safe-mode` | OFF in production, ON in staging | Payments on-call | Kill switch used during payment provider outages |
+| `checkout.tax-experiment` | 50/50 split | Product analyst | Experiment reached sample size, winner not yet chosen |
 
-Hãy thực hiện:
+Tasks:
 
-1. Xác định flag nào có thể chuyển sang cleanup, flag nào cần giữ và flag nào phải chờ quyết định.
-2. Chỉ định owner mới cho `checkout.new-shipping-pricing` và người xác nhận kết quả nghiệp vụ.
-3. Đặt review/expiry cho từng flag theo loại và rủi ro.
-4. Lập danh sách code, test, config, dashboard và tài liệu cần xóa cho release flag.
-5. Xác định các bài test cần giữ lại sau khi bỏ nhánh tính phí cũ.
-6. Với kill switch, viết cách diễn tập và metric chứng minh fallback hoạt động.
-7. Với experiment, ghi rõ người có quyền chốt biến thể và bằng chứng thống kê cần xem trước cleanup.
-8. Tạo báo cáo stale flag và quy trình gia hạn có lý do.
+1. Determine which flag is ready for cleanup, which stays, and which awaits a decision.
+2. Assign a new owner and business verifier for `checkout.new-shipping-pricing`.
+3. Set review/expiry schedules per flag type and risk.
+4. List code, tests, configs, dashboards, and docs to remove for the release flag.
+5. Identify tests to keep after deleting the legacy pricing branch.
+6. For the kill switch, describe drills and metrics proving the fallback works.
+7. For the experiment, specify who picks the winning variant and what statistical evidence is needed before cleanup.
+8. Draft a stale-flag report and a justified extension procedure.
 
-### Hướng xử lý tham khảo
+### Reference Approach
 
-`checkout.new-shipping-pricing` đã bật 100% trong 21 ngày nhưng owner cũ đã chuyển nhóm. Trước tiên chuyển ownership cho checkout service team và product owner xác nhận hành vi mới là mặc định. Kiểm tra dữ liệu, SLO, rollback window và các client cũ; sau đó tạo PR xóa nhánh cũ, test obsolete và cấu hình flag. Deploy code không còn đọc key, xác nhận runtime/provider không còn evaluation, rồi xóa key và cập nhật hồ sơ.
+`checkout.new-shipping-pricing` has been at 100% for 21 days while its original owner moved teams. First transfer ownership to the checkout service team and have the product owner confirm new behavior as permanent. Verify data, SLOs, rollback window, and older clients; then open a PR removing the legacy branch, obsolete tests, and flag config. Deploy code with the key removed, verify zero evaluations at runtime/provider, then delete the provider key and update records.
 
-`checkout.payment-safe-mode` là operational kill switch, nên giữ lại nếu còn cần cho vận hành. Gán owner payments on-call, mô tả trigger, default/fallback, quyền thay đổi, dashboard và lịch diễn tập. Không xóa chỉ vì flag hiện đang tắt.
+`checkout.payment-safe-mode` is an operational kill switch and should be kept if operationally needed. Confirm `payments on-call` ownership and document triggers, defaults/fallbacks, change permissions, dashboards, and drill cadence. Never delete a kill switch simply because it currently sits OFF.
 
-`checkout.tax-experiment` chưa được cleanup trước khi product analyst hoặc product owner chốt biến thể. Cần kiểm tra assignment, sample size, metric mục tiêu, guardrail và kết quả thống kê. Sau khi chọn biến thể, xóa nhánh không được chọn và assignment logic; lưu decision record để giải thích lựa chọn.
+`checkout.tax-experiment` cannot be cleaned up until the product analyst or product owner locks the winning variant. Review assignment stability, sample size, primary metrics, guardrails, and statistical results. Once a variant is chosen, delete the losing branch and assignment code, and archive a decision record explaining the choice.
 
-## 14. Checklist quản trị feature flag
+## 14. Feature Flag Governance Checklist
 
-### Khi tạo cờ
+### At Creation
 
-- [ ] Có mục đích rõ ràng và loại cờ.
-- [ ] Có flag owner và business/operational owner khi cần.
-- [ ] Có default value và hành vi khi provider lỗi.
-- [ ] Có scope theo service, môi trường, cohort hoặc client.
-- [ ] Có ngày review và expiry cụ thể.
-- [ ] Có success criteria, rollback plan và cleanup plan.
-- [ ] Có ticket/decision record và kiểm soát quyền thay đổi.
+- [ ] Clear purpose and flag type defined.
+- [ ] Flag owner and business/operational owner assigned as needed.
+- [ ] Default value and provider-failure behavior specified.
+- [ ] Scope defined by service, environment, cohort, or client.
+- [ ] Concrete review and expiry dates set.
+- [ ] Success criteria, rollback plan, and cleanup plan documented.
+- [ ] Ticket/decision record linked and change permissions enforced.
 
-### Khi rollout hoặc sử dụng
+### During Rollout or Active Use
 
-- [ ] Targeting thay đổi có audit và người chịu trách nhiệm.
-- [ ] Dashboard tách metric theo trạng thái flag/cohort phù hợp.
-- [ ] Có thể tắt hoặc giảm exposure theo runbook.
-- [ ] Owner rà soát đúng lịch và xử lý cờ sắp hết hạn.
-- [ ] Dữ liệu/schema/client tương thích trong thời gian hai nhánh cùng tồn tại.
+- [ ] Targeting changes audited with accountable actors.
+- [ ] Dashboards separate metrics by flag state/cohort appropriately.
+- [ ] Exposure can be reduced or shut off per runbook.
+- [ ] Owners review on schedule and act on approaching expirations.
+- [ ] Data/schemas/clients stay compatible while both branches coexist.
 
-### Khi loại bỏ
+### At Retirement
 
-- [ ] Đã chốt hành vi cuối cùng và hết nhu cầu rollback qua flag.
-- [ ] Đã kiểm tra mọi tham chiếu code, test, config, job và pipeline.
-- [ ] Đã xóa nhánh không còn dùng và cập nhật test.
-- [ ] Đã kiểm tra schema, cache, event và client compatibility.
-- [ ] Đã deploy code không còn đọc flag trước khi xóa key provider theo quy trình.
-- [ ] Đã dọn targeting, segment, dashboard/alert tạm và tài liệu cũ.
-- [ ] Đã xác minh không còn evaluation/reference và lưu bằng chứng cleanup.
-- [ ] Đã chuyển trạng thái hồ sơ sang Removed và đóng ticket.
+- [ ] Final behavior locked in and flag rollback window closed.
+- [ ] All code, test, config, job, and pipeline references audited.
+- [ ] Unused branches deleted and tests updated.
+- [ ] Schema, cache, event, and client compatibility verified.
+- [ ] Code with flag reads removed deployed prior to deleting provider key per procedure.
+- [ ] Targeting, segments, temporary dashboards/alerts, and stale docs cleaned up.
+- [ ] Zero evaluations/references verified and cleanup evidence saved.
+- [ ] Record transitioned to `Removed` and ticket closed.
 
-Feature flag giúp triển khai linh hoạt khi có owner và vòng đời rõ ràng. Mỗi cờ cần một người chịu trách nhiệm, một ngày phải rà soát, một điều kiện kết thúc và kế hoạch loại bỏ cụ thể. Khi rollout hoàn tất, hãy chốt hành vi cuối, xóa nhánh code không còn dùng, cập nhật test và cấu hình, rồi xác minh không còn tham chiếu trước khi đóng hồ sơ. Chỉ giữ lâu dài những cờ có giá trị vận hành hoặc policy rõ ràng, có owner và được kiểm tra định kỳ.
+Feature flags deliver agility when backed by explicit owners and lifecycles. Every flag needs an accountable person, a scheduled review date, exit criteria, and a concrete removal plan. Once rollout completes, lock in final behavior, delete dead branches, update tests and configs, and confirm zero remaining references before closing the record. Keep flags long-term only when they serve clear operational or policy roles with active owners and periodic verification.

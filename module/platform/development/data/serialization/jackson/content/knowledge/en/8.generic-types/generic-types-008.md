@@ -1,18 +1,18 @@
-# Xử lý khóa Map không phải String
+# Handling Non-String Map Keys
 
-Trong Java, `Map<K, V>` cho phép kiểu khóa `K` là nhiều loại dữ liệu: `Integer`, `Long`, enum, `UUID` hoặc một class do ứng dụng tự định nghĩa. Tuy nhiên, JSON object chỉ cho phép tên thuộc tính là chuỗi. Vì vậy, khi Jackson chuyển một `Map` thành JSON object, khóa Java phải được chuyển thành tên field JSON; khi đọc lại, Jackson phải chuyển tên field đó về kiểu khóa mà ứng dụng yêu cầu.
+In Java, `Map<K, V>` allows the key type `K` to be many kinds of data: `Integer`, `Long`, enums, `UUID`, or an application-defined class. However, JSON objects only allow property names to be strings. Therefore, when Jackson converts a `Map` into a JSON object, Java keys must be converted into JSON field names; when reading back, Jackson must convert those field names back into the key type requested by the application.
 
-Jackson xử lý việc này bằng **key serializer** và **key deserializer**. Chúng có vai trò riêng với serializer/deserializer của giá trị trong map:
+Jackson handles this using **key serializers** and **key deserializers**. They have separate roles from the serializers/deserializers for map values:
 
-- Key serializer chuyển khóa Java thành tên field JSON dạng `String`.
-- Key deserializer chuyển tên field JSON dạng `String` thành khóa Java.
-- Value serializer/deserializer xử lý giá trị `V` của từng entry.
+- A key serializer converts a Java key into a JSON `String` field name.
+- A key deserializer converts a JSON `String` field name into a Java key.
+- A value serializer/deserializer processes the value `V` of each entry.
 
-Với kiểu khóa phổ biến, Jackson thường đã có cách chuyển đổi mặc định. Với khóa là object nghiệp vụ hoặc có định dạng đặc biệt, ứng dụng cần định nghĩa cách mã hóa và giải mã rõ ràng.
+For common key types, Jackson usually already provides default conversions. For keys that are domain objects or have special formats, the application needs to define explicit encoding and decoding rules.
 
-## 1. Vì sao khóa Map phải được chuyển thành String?
+## 1. Why Must Map Keys Be Converted to String?
 
-JSON object có dạng:
+A JSON object has the form:
 
 ```json
 {
@@ -22,9 +22,9 @@ JSON object có dạng:
 }
 ```
 
-Tên của mỗi thành viên object (`name`, `active`, `age`) đều là chuỗi. JSON không có cú pháp object member name mang trực tiếp kiểu number, enum hay object Java.
+The name of every object member (`name`, `active`, `age`) is a string. JSON has no syntax for object member names directly carrying Java number, enum, or object types.
 
-Do đó, một map Java như sau:
+Consequently, a Java map like this:
 
 ```java
 Map<Integer, String> labels = new LinkedHashMap<>();
@@ -32,7 +32,7 @@ labels.put(10, "Ten");
 labels.put(20, "Twenty");
 ```
 
-có thể được Jackson ghi thành JSON object:
+can be written by Jackson as the JSON object:
 
 ```json
 {
@@ -41,15 +41,15 @@ có thể được Jackson ghi thành JSON object:
 }
 ```
 
-Các khóa `10` và `20` đã trở thành tên field JSON là `"10"` và `"20"`. Giá trị vẫn là string như ban đầu. Khi đọc JSON, nếu kiểu đích là `Map<Integer, String>`, Jackson có thể dùng key deserializer dành cho `Integer` để chuyển các tên field trở lại thành khóa số nguyên.
+The keys `10` and `20` have become JSON field names `"10"` and `"20"`. The values remain strings as originally stored. When reading the JSON, if the target type is `Map<Integer, String>`, Jackson can use the key deserializer for `Integer` to convert the field names back into integer keys.
 
-Điều quan trọng là phải phân biệt khóa và giá trị. Key serializer không ghi một JSON number token cho khóa; nó ghi **field name**. Value serializer mới ghi token tương ứng với kiểu giá trị như string, number, object hoặc array.
+It is important to distinguish keys from values. A key serializer does not write a JSON number token for the key; it writes a **field name**. The value serializer writes the token corresponding to the value type, such as string, number, object, or array.
 
-## 2. Sử dụng kiểu khóa phổ biến có sẵn
+## 2. Using Built-in Common Key Types
 
-Jackson cung cấp xử lý khóa mặc định cho nhiều kiểu phổ biến. Ví dụ thường gặp gồm chuỗi, các kiểu số, boolean, enum và một số kiểu JDK như UUID. Các module mở rộng cũng có thể bổ sung key serializer/deserializer cho kiểu dữ liệu riêng của chúng.
+Jackson provides default key handling for many common types. Frequent examples include strings, numeric types, booleans, enums, and certain JDK types such as UUID. Extension modules can also add key serializers/deserializers for their own data types.
 
-### 2.1. Khóa Integer
+### 2.1. Integer Keys
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -67,9 +67,9 @@ Map<Integer, String> restored = mapper.readValue(
 );
 ```
 
-Khi deserialize, kiểu đích `Map<Integer, String>` cung cấp thông tin để Jackson chọn key deserializer cho `Integer`. Nếu đọc thành raw `Map.class`, Jackson không có thông tin kiểu khóa mong muốn và các tên field thường được giữ dưới dạng `String`.
+During deserialization, the target type `Map<Integer, String>` tells Jackson to select the key deserializer for `Integer`. If read into a raw `Map.class`, Jackson lacks information about the desired key type and field names are usually kept as `String`.
 
-### 2.2. Khóa enum
+### 2.2. Enum Keys
 
 ```java
 enum OrderStatus {
@@ -90,11 +90,11 @@ Map<OrderStatus, Integer> restored = mapper.readValue(
 );
 ```
 
-Jackson có thể biểu diễn khóa enum bằng tên dạng chuỗi và khôi phục khóa khi biết kiểu đích là `OrderStatus`. Nếu hợp đồng dữ liệu dùng một mã enum tùy chỉnh thay cho tên hằng, hãy cấu hình key serializer/deserializer rõ ràng và kiểm tra cả hai chiều. Không nên mặc định rằng mọi annotation hoặc feature dành cho enum value sẽ tác động hoàn toàn giống nhau lên enum map key.
+Jackson can represent enum keys using their string names and restore keys when the target type is known to be `OrderStatus`. If the data contract uses a custom enum code instead of the constant name, configure an explicit key serializer/deserializer and test both directions. Do not assume every annotation or feature intended for enum values affects enum map keys in the exact same way.
 
-### 2.3. Khóa UUID
+### 2.3. UUID Keys
 
-UUID thường được biểu diễn bằng chuỗi chuẩn, ví dụ `"550e8400-e29b-41d4-a716-446655440000"`. Với kiểu đích `Map<UUID, V>`, Jackson có thể sử dụng hỗ trợ key conversion tương ứng:
+UUIDs are typically represented as standard strings, e.g. `"550e8400-e29b-41d4-a716-446655440000"`. With target type `Map<UUID, V>`, Jackson can use the corresponding key conversion support:
 
 ```java
 Map<UUID, String> sessions = new LinkedHashMap<>();
@@ -111,13 +111,13 @@ Map<UUID, String> restored = mapper.readValue(
 );
 ```
 
-Khi dùng kiểu từ module bên ngoài hoặc một phiên bản Jackson khác, hãy xác nhận module tương ứng đã được đăng ký và key codec cần thiết có sẵn. Nếu không có hỗ trợ mặc định, hãy đăng ký key deserializer/serializer riêng.
+When using types from external modules or a different Jackson version, verify that the corresponding module is registered and the required key codec is available. If no default support exists, register a custom key deserializer/serializer.
 
-## 3. Kiểu đích generic vẫn rất quan trọng
+## 3. Generic Target Types Still Matter Greatly
 
-Khóa và giá trị của map đều có thể là kiểu generic. Khi đọc JSON, Jackson cần biết cả `K` và `V` để chọn đúng key deserializer và value deserializer.
+Both map keys and map values can be generic or typed parameters. When reading JSON, Jackson needs to know both `K` and `V` to pick the right key deserializer and value deserializer.
 
-Ví dụ:
+For example:
 
 ```java
 ObjectReader reader = mapper.readerFor(
@@ -127,12 +127,12 @@ ObjectReader reader = mapper.readerFor(
 Map<Integer, User> users = reader.readValue(json);
 ```
 
-Trong trường hợp này:
+In this case:
 
-- Tên field JSON được chuyển thành `Integer`.
-- Giá trị object JSON của mỗi field được deserialize thành `User`.
+- JSON field names are converted to `Integer`.
+- Each field's JSON object value is deserialized into `User`.
 
-Nếu cấu trúc kiểu được xây dựng ở runtime, có thể dùng `JavaType`:
+If the type structure is built at runtime, you can use `JavaType`:
 
 ```java
 JavaType mapType = mapper.getTypeFactory().constructMapType(
@@ -145,33 +145,33 @@ ObjectReader reader = mapper.readerFor(mapType);
 Map<Integer, User> users = reader.readValue(json);
 ```
 
-Không dùng `Map.class` khi ứng dụng cần giữ kiểu khóa hoặc giá trị cụ thể. Java type erasure làm mất thông tin generic nếu chỉ truyền raw class.
+Do not use `Map.class` when the application needs to preserve concrete key or value types. Java type erasure discards generic information if only a raw class is passed.
 
-## 4. Cơ chế key serializer và key deserializer
+## 4. How Key Serializers and Key Deserializers Work
 
-Jackson xử lý map key bằng API riêng vì khóa JSON nằm ở vị trí field name, không phải value token.
+Jackson handles map keys with a dedicated API because JSON keys sit in the field-name position rather than as value tokens.
 
-| Thành phần | API | Nhiệm vụ |
+| Component | API | Responsibility |
 |---|---|---|
-| Key serializer | `JsonSerializer<K>` đăng ký như key serializer | Ghi khóa thành tên field bằng `JsonGenerator.writeFieldName(...)` |
-| Key deserializer | `KeyDeserializer` | Nhận tên field JSON dạng `String` và tạo khóa Java |
-| Value serializer | `JsonSerializer<V>` | Ghi giá trị map thành JSON token/object/array |
-| Value deserializer | `JsonDeserializer<V>` hoặc cơ chế mặc định | Đọc giá trị map thành kiểu `V` |
+| Key serializer | `JsonSerializer<K>` registered as a key serializer | Writes the key as a field name via `JsonGenerator.writeFieldName(...)` |
+| Key deserializer | `KeyDeserializer` | Receives the JSON field name as `String` and creates the Java key |
+| Value serializer | `JsonSerializer<V>` | Writes the map value as a JSON token/object/array |
+| Value deserializer | `JsonDeserializer<V>` or default mechanism | Reads the map value into type `V` |
 
-Một custom key serializer vẫn kế thừa `JsonSerializer`, nhưng được đăng ký ở vị trí key. Trong phương thức `serialize`, nó phải ghi field name phù hợp. Không gọi `writeStartObject()` hoặc ghi một object JSON độc lập cho khóa, vì vị trí đó trong JSON object chỉ chấp nhận tên field.
+A custom key serializer still extends `JsonSerializer`, but is registered in the key slot. Inside `serialize`, it must write an appropriate field name. Do not call `writeStartObject()` or write an independent JSON object for the key, because that position in a JSON object only accepts a field name.
 
-## 5. Tạo key serializer cho kiểu khóa nghiệp vụ
+## 5. Creating a Key Serializer for a Domain Key Type
 
-Giả sử hệ thống quản lý số lượng sản phẩm theo mã SKU và mã kho. Một khóa Java có hai thành phần:
+Suppose a system tracks product quantities by SKU and warehouse ID. A Java key has two components:
 
 ```java
 public record ProductKey(String sku, int warehouseId) {
 }
 ```
 
-Nếu dùng `ProductKey` làm khóa map, JSON object không thể chứa trực tiếp một object Java làm tên field. Ứng dụng cần một chuỗi đại diện duy nhất cho cặp `sku` và `warehouseId`.
+If `ProductKey` is used as a map key, a JSON object cannot directly contain a Java object as a field name. The application needs a unique string representation for the `sku` and `warehouseId` pair.
 
-Trong ví dụ này, ta mã hóa SKU bằng Base64 URL-safe rồi nối với mã kho bằng dấu chấm. Alphabet Base64 URL-safe không chứa dấu chấm, nên dấu phân cách không bị nhầm với dữ liệu SKU.
+In this example, we encode the SKU using URL-safe Base64 and join it with the warehouse ID using a dot. The URL-safe Base64 alphabet does not contain dots, so the separator cannot be confused with SKU data.
 
 ```java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -201,13 +201,13 @@ public final class ProductKeyKeySerializer
 }
 ```
 
-Ví dụ, `ProductKey("SKU/RED|2026", 7)` được chuyển thành một tên field dạng `U0tVL1JF RHwyMDI2.7` theo phép mã hóa Base64 URL-safe (giá trị thực tế không có dấu cách). Phần SKU có thể chứa dấu phân cách thông thường mà không làm hỏng cấu trúc chuỗi khóa.
+For example, `ProductKey("SKU/RED|2026", 7)` is converted into a field name like `U0tVL1JF RHwyMDI2.7` under URL-safe Base64 encoding (without spaces in the actual value). The SKU part can contain common delimiters without breaking the key string structure.
 
-Key serializer không quyết định cách serialize giá trị map. Nếu map là `Map<ProductKey, Integer>`, serializer cho khóa tạo field name còn serializer cho `Integer` ghi số lượng thành JSON number.
+The key serializer does not decide how map values are serialized. If the map is `Map<ProductKey, Integer>`, the key serializer produces the field name while the serializer for `Integer` writes the quantity as a JSON number.
 
-## 6. Tạo key deserializer để khôi phục kiểu khóa
+## 6. Creating a Key Deserializer to Restore the Key Type
 
-Khi đọc JSON object, parser cung cấp tên field dưới dạng chuỗi. Key deserializer nhận chuỗi đó và chuyển thành `ProductKey`:
+When reading a JSON object, the parser supplies field names as strings. The key deserializer receives that string and converts it back into `ProductKey`:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationContext;
@@ -255,13 +255,13 @@ public final class ProductKeyKeyDeserializer extends KeyDeserializer {
 }
 ```
 
-Deserializer kiểm tra dấu phân cách, giải mã SKU và chuyển phần cuối thành số nguyên. Nếu chuỗi không đúng định dạng, nó ném lỗi ánh xạ khóa có ngữ cảnh thay vì trả về một object khóa không hợp lệ.
+The deserializer checks the separator, decodes the SKU, and parses the trailing part into an integer. If the string is malformed, it throws a contextual key-mapping exception rather than returning an invalid key object.
 
-Định dạng khóa là một phần của JSON contract. Nếu ứng dụng thay đổi cách mã hóa từ `Base64URL(SKU).warehouseId` sang một định dạng khác, các JSON đã lưu hoặc đang được hệ thống khác gửi đến cũng cần được xử lý tương thích. Với dữ liệu lâu dài, hãy cân nhắc version hóa định dạng hoặc duy trì khả năng đọc định dạng cũ trong giai đoạn chuyển đổi.
+The key format is part of the JSON contract. If the application changes the encoding from `Base64URL(SKU).warehouseId` to another format, stored JSON or payloads sent by other systems must also be handled compatibly. For long-lived data, consider versioning the format or maintaining support for reading the old format during transition periods.
 
-## 7. Đăng ký key codec bằng SimpleModule
+## 7. Registering Key Codecs with SimpleModule
 
-Có thể đăng ký key serializer và key deserializer ở cấp module để nhiều map cùng kiểu khóa sử dụng một quy tắc thống nhất:
+You can register key serializers and key deserializers at the module level so that all maps using the same key type follow one consistent rule:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -281,7 +281,7 @@ ObjectMapper mapper = new ObjectMapper()
         .registerModule(productKeyModule);
 ```
 
-Sau khi đăng ký module, có thể serialize và deserialize map:
+After registering the module, you can serialize and deserialize the map:
 
 ```java
 Map<ProductKey, Integer> stock = new LinkedHashMap<>();
@@ -296,7 +296,7 @@ Map<ProductKey, Integer> restored = mapper.readValue(
 );
 ```
 
-Luồng xử lý:
+Processing flow:
 
 ```text
 Serialize
@@ -325,11 +325,11 @@ Deserialize
 Map<ProductKey, Integer>
 ```
 
-Để round-trip thành công, kiểu đích khi deserialize phải chứa `ProductKey`. Nếu đọc cùng JSON thành `Map<String, Integer>`, Jackson sẽ giữ tên field dưới dạng `String` và không gọi key deserializer cho `ProductKey`.
+For a successful round-trip, the deserialization target type must include `ProductKey`. If you read the same JSON into `Map<String, Integer>`, Jackson keeps the field names as `String` and does not invoke the key deserializer for `ProductKey`.
 
-## 8. Đăng ký codec ngay trên thuộc tính Map
+## 8. Registering Codecs Directly on a Map Property
 
-Nếu một kiểu khóa chỉ được sử dụng trong một property, có thể cấu hình trực tiếp trên property bằng annotation:
+If a key type is used only on one property, you can configure it directly on the property with annotations:
 
 ```java
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -350,28 +350,28 @@ public class InventorySnapshot {
 }
 ```
 
-`keyUsing` chỉ định codec dành cho khóa map. Nó khác `using`, vốn chỉ định serializer/deserializer cho giá trị của property. Nếu map có kiểu `Map<ProductKey, Integer>`, `keyUsing` xử lý `ProductKey`, còn Jackson vẫn dùng serializer/deserializer thông thường cho `Integer`.
+`keyUsing` specifies the codec for map keys. It differs from `using`, which specifies the serializer/deserializer for the property's value. If the map is `Map<ProductKey, Integer>`, `keyUsing` handles `ProductKey`, while Jackson still uses the standard serializer/deserializer for `Integer`.
 
-Chọn một nơi quản lý codec phù hợp:
+Choose an appropriate place to manage codecs:
 
-- Đăng ký bằng `SimpleModule` khi quy tắc khóa là chính sách chung cho kiểu `ProductKey` trong ứng dụng.
-- Dùng `keyUsing` trên property khi một map cụ thể cần quy tắc riêng.
+- Register with `SimpleModule` when the key rule is a general policy for `ProductKey` across the application.
+- Use `keyUsing` on a property when one specific map requires a custom rule.
 
-Khi dùng cả module registration và property annotation, cần hiểu annotation có thể cung cấp cấu hình riêng cho property. Tránh cấu hình trùng lặp nếu không có lý do rõ ràng, vì người đọc sẽ khó biết codec nào đang điều khiển kết quả.
+When combining module registration and property annotations, be aware that annotations can supply property-specific configuration. Avoid duplicate configuration without a clear reason, as it makes it harder for readers to tell which codec controls the outcome.
 
-## 9. Khóa không phải String có thể bị mất thông tin hoặc va chạm
+## 9. Non-String Keys Can Lose Information or Collide
 
-Việc chuyển khóa Java thành tên field JSON là một phép mã hóa. Muốn round-trip, phép mã hóa phải có khả năng phân biệt và giải mã.
+Converting Java keys into JSON field names is an encoding step. To round-trip cleanly, the encoding must be distinguishable and decodable.
 
-### 9.1. Không dựa vào toString() nếu không có hợp đồng rõ ràng
+### 9.1. Do Not Rely on toString() Without a Clear Contract
 
-Một class có thể kế thừa `Object.toString()`, trả về chuỗi chứa tên class và hash code. Chuỗi đó không phải định dạng ổn định để lưu trữ, trao đổi hoặc khôi phục object. Ngay cả khi đã override `toString()`, nó vẫn có thể chỉ phục vụ log và không bảo đảm duy nhất hoặc parse ngược được.
+A class might inherit `Object.toString()`, which returns a string containing the class name and hash code. That string is not a stable format for storing, exchanging, or restoring objects. Even if `toString()` is overridden, it may only serve logging and not guarantee uniqueness or reversible parsing.
 
-Ví dụ hai khóa khác nhau có thể cùng được chuyển thành chuỗi `"unknown"` nếu serializer tùy tiện dùng `toString()`. Khi đó, JSON object có thể chứa hai field cùng tên; parser hoặc consumer có thể giữ giá trị sau cùng và làm mất entry trước.
+For example, two distinct keys could both turn into the string `"unknown"` if a serializer carelessly calls `toString()`. The resulting JSON object could contain two fields with the same name; parsers or consumers might keep only the last value and silently drop the earlier entry.
 
-### 9.2. Kiểm tra va chạm sau khi mã hóa
+### 9.2. Check for Collisions After Encoding
 
-Với `Map<Object, String>`, Java có thể phân biệt `Integer.valueOf(1)` và `"1"` vì chúng không bằng nhau. Nhưng nếu cả hai đều được chuyển thành tên field JSON `"1"`, kết quả JSON có hai member cùng tên:
+With `Map<Object, String>`, Java distinguishes `Integer.valueOf(1)` and `"1"` because they are not equal. However, if both are converted into the JSON field name `"1"`, the JSON output has two members with the same name:
 
 ```json
 {
@@ -380,26 +380,26 @@ Với `Map<Object, String>`, Java có thể phân biệt `Integer.valueOf(1)` v�
 }
 ```
 
-JSON object không nên dựa vào duplicate member name. Các parser có thể xử lý khác nhau; nhiều cấu hình sẽ giữ một giá trị và làm mất giá trị còn lại. Vì vậy, key serializer cần bảo đảm các khóa khác nhau trong map được mã hóa thành field name khác nhau.
+JSON objects should not rely on duplicate member names. Parsers can handle them differently; many configurations keep one value and lose the other. Therefore, a key serializer must ensure distinct keys in the map encode into distinct field names.
 
-### 9.3. Định dạng phải ổn định
+### 9.3. The Format Must Be Stable
 
-Nếu khóa có ngày, số thập phân hoặc chuỗi phụ thuộc locale, không dùng format theo locale mặc định của máy. Ví dụ, cùng một ngày có thể được biểu diễn khác nhau theo `dd/MM/yyyy` hoặc `MM/dd/yyyy`; dấu thập phân cũng có thể khác theo locale.
+If a key contains dates, decimals, or locale-dependent strings, do not use the machine's default locale format. For example, the same date could be formatted differently as `dd/MM/yyyy` or `MM/dd/yyyy`; decimal separators can also vary by locale.
 
-Hãy chọn định dạng cố định, quy tắc escape rõ ràng và cách parse đối xứng. Với khóa ghép nhiều thành phần, cần một dấu phân cách không thể xuất hiện trong dữ liệu hoặc phải có cơ chế escape/encoding để không gây nhập nhằng.
+Pick a fixed format, clear escaping rules, and symmetric parsing logic. For composite keys with multiple parts, choose a delimiter that cannot appear in the data or use an escaping/encoding scheme to avoid ambiguity.
 
-## 10. Khi nào không nên dùng Map key làm JSON object field?
+## 10. When Should You Not Use Map Keys as JSON Object Fields?
 
-Custom key serializer phù hợp khi khóa có thể được biểu diễn thành một chuỗi ngắn, ổn định và có thể khôi phục. Nhưng nếu khóa là một object phức tạp có nhiều trường, việc nén object đó thành tên field thường làm JSON khó đọc và khó mở rộng.
+A custom key serializer is suitable when a key can be represented as a short, stable, reversible string. However, if the key is a complex object with many fields, cramming that object into a field name often makes the JSON hard to read and hard to extend.
 
-Ví dụ khóa có cấu trúc:
+Example structured key:
 
 ```java
 public record ProductKey(String sku, int warehouseId) {
 }
 ```
 
-Nếu cần thể hiện rõ cấu trúc khóa trong JSON, có thể đổi hợp đồng dữ liệu thành danh sách entry:
+If you need to express the key structure explicitly in JSON, you can change the data contract to a list of entries:
 
 ```java
 public record InventoryEntry(ProductKey key, int quantity) {
@@ -409,7 +409,7 @@ public record InventoryDocument(List<InventoryEntry> entries) {
 }
 ```
 
-JSON khi đó có dạng:
+The JSON then looks like:
 
 ```json
 {
@@ -432,9 +432,9 @@ JSON khi đó có dạng:
 }
 ```
 
-Mô hình này biểu diễn khóa như một object JSON bình thường, không cần biến nó thành tên field. Nó cũng dễ bổ sung thuộc tính cho entry như `unit`, `updatedAt` hoặc `source`.
+This model represents the key as a normal JSON object without turning it into a field name. It also makes it easy to add attributes to each entry, such as `unit`, `updatedAt`, or `source`.
 
-Sau khi deserialize danh sách entry, ứng dụng có thể tạo lại map ở tầng nghiệp vụ:
+After deserializing the entry list, the application can rebuild the map in the business layer:
 
 ```java
 Map<ProductKey, Integer> stock = document.entries().stream()
@@ -444,11 +444,11 @@ Map<ProductKey, Integer> stock = document.entries().stream()
         ));
 ```
 
-Nếu dữ liệu có thể chứa nhiều entry cùng `ProductKey`, cần định nghĩa chính sách xử lý trùng trước khi dùng `toMap`, ví dụ từ chối dữ liệu, giữ giá trị đầu tiên, giữ giá trị cuối cùng hoặc cộng số lượng. Không nên để hành vi duplicate key được quyết định ngẫu nhiên bởi cấu trúc collection.
+If the data can contain multiple entries with the same `ProductKey`, define a duplicate-handling policy before calling `toMap`—for example, reject the data, keep the first value, keep the last value, or sum quantities. Do not let duplicate-key behavior be determined accidentally by the collection structure.
 
-## 11. Xử lý lỗi khi đọc khóa Map
+## 11. Error Handling When Reading Map Keys
 
-Key deserializer nhận chuỗi field name. Nếu chuỗi không đúng định dạng, quá trình deserialize có thể thất bại với lỗi ánh xạ khóa. Ví dụ JSON:
+The key deserializer receives the field name string. If the string is malformed, deserialization can fail with a key-mapping error. JSON example:
 
 ```json
 {
@@ -456,12 +456,12 @@ Key deserializer nhận chuỗi field name. Nếu chuỗi không đúng định 
 }
 ```
 
-Nếu key deserializer mong đợi phần cuối là số nguyên nhưng nhận `invalid`, nó nên ném lỗi có thông tin về kiểu khóa và giá trị không hợp lệ. Không nên trả về `null` hoặc một khóa mặc định vì điều đó có thể khiến dữ liệu sai được chấp nhận âm thầm.
+If the key deserializer expects the trailing part to be an integer and receives `invalid`, it should throw an error containing the key type and the invalid value. Do not return `null` or a default key, as that could silently accept bad data.
 
-Ở tầng ứng dụng, có thể bắt `JsonProcessingException` hoặc ngoại lệ Jackson phù hợp để chuyển thành lỗi request/import dễ hiểu. Log nên ghi đủ ngữ cảnh để truy nguyên, nhưng tránh ghi toàn bộ payload nếu payload chứa thông tin nhạy cảm.
+At the application layer, you can catch `JsonProcessingException` or the appropriate Jackson exception and translate it into a clear request/import error. Logs should capture enough context for tracing, while avoiding logging entire payloads if payloads contain sensitive information.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-JSON object chỉ có tên field dạng string, vì vậy khóa `Map` không phải `String` cần được Jackson chuyển đổi thông qua key serializer và key deserializer. Jackson hỗ trợ nhiều kiểu khóa phổ biến; kiểu khóa nghiệp vụ cần codec riêng, đăng ký bằng `SimpleModule` hoặc khai báo trên property với `keyUsing`.
+JSON objects only have string field names, so non-`String` `Map` keys must be converted by Jackson via key serializers and key deserializers. Jackson supports many common key types; domain key types require custom codecs registered via `SimpleModule` or declared on properties with `keyUsing`.
 
-Để round-trip chính xác, phải cung cấp kiểu đích generic đầy đủ như `Map<ProductKey, Integer>`, thiết kế định dạng khóa duy nhất và ổn định, đồng thời kiểm tra chuỗi khóa không bị va chạm. Nếu khóa là object có cấu trúc phong phú, biểu diễn map thành danh sách entry thường là hợp đồng JSON dễ hiểu và dễ mở rộng hơn.
+For accurate round-tripping, supply the complete generic target type such as `Map<ProductKey, Integer>`, design a unique and stable key format, and ensure encoded key strings do not collide. If a key is a richly structured object, representing the map as a list of entries is often a clearer and more extensible JSON contract.

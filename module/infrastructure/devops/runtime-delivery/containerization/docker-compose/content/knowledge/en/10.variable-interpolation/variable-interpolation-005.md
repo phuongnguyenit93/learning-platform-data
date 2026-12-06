@@ -1,47 +1,47 @@
-# Phân biệt biến không được đặt với biến có giá trị rỗng
+# Distinguishing Unset Variables from Set-but-Empty Variables
 
-## 1. Hai trạng thái dễ nhầm trong Docker Compose
+## 1. Two Easily Confused States in Docker Compose
 
-Trong **DEVOPS_DOCKER_COMPOSE**, người vận hành thường dùng biến để tái sử dụng một file Compose cho máy phát triển, job kiểm thử tích hợp và máy chủ triển khai. Các biến này có thể chọn cổng, tên image, chế độ chạy, đường dẫn volume hoặc thông số kết nối dịch vụ. Tuy nhiên, một biến **không được đặt** (*unset*) khác với một biến **đã được đặt nhưng chứa chuỗi rỗng** (*set to empty string*).
+In **DEVOPS_DOCKER_COMPOSE**, operators often use variables to reuse a single Compose file across developer machines, integration-test jobs, and deployment hosts. These variables can select ports, image names, run modes, volume paths, or service connection parameters. However, an **unset** variable is different from a variable that is **set to an empty string**.
 
-Xét ba trường hợp đối với biến `APP_MODE`:
+Consider three cases for the variable `APP_MODE`:
 
-| Trạng thái | Ví dụ nguồn đầu vào | Ý nghĩa |
+| State | Example input source | Meaning |
 | --- | --- | --- |
-| **Không được đặt (unset)** | Không có dòng `APP_MODE` trong env file và không có biến tương ứng trong shell | Không có giá trị nào được cung cấp |
-| **Đã đặt nhưng rỗng (set, empty)** | `APP_MODE=` hoặc `APP_MODE=""` trong file môi trường | Biến tồn tại với giá trị là chuỗi có độ dài **0** |
-| **Đã đặt và có nội dung (set, non-empty)** | `APP_MODE=production` | Biến tồn tại và chứa chuỗi `production` |
+| **Unset** | No `APP_MODE` line in the env file and no corresponding variable in the shell | No value has been provided |
+| **Set, empty** | `APP_MODE=` or `APP_MODE=""` in the environment file | Variable exists with a string of length **0** |
+| **Set, non-empty** | `APP_MODE=production` | Variable exists and contains the string `production` |
 
-Thêm một tình huống quan trọng: `APP_MODE=" "` (một dấu cách trong cặp dấu nháy) là giá trị **có nội dung** dài một ký tự; nó không phải chuỗi rỗng. Việc ứng dụng có tự trim khoảng trắng hay không là câu chuyện riêng.
+One more important case: `APP_MODE=" "` (a space inside quotes) is a **non-empty** value of length one; it is not an empty string. Whether the application trims whitespace on its own is a separate matter.
 
-Compose dùng các toán tử nội suy `${VAR}`, `${VAR:-default}`, `${VAR-default}`, `${VAR:?error}` và `${VAR?error}`. **Dấu hai chấm trong toán tử quyết định liệu giá trị rỗng có bị xem như thiếu hay không.**
+Compose uses the interpolation operators `${VAR}`, `${VAR:-default}`, `${VAR-default}`, `${VAR:?error}`, and `${VAR?error}`. **The colon in the operator determines whether an empty value is treated as missing.**
 
-Đây là trọng tâm của bài thuộc chương **Nội suy cấu hình**. Sau khi học, bạn có thể dự đoán chính xác kết quả Compose khi biến unset hoặc rỗng, kiểm tra bằng `docker compose config`, phân biệt nội suy Compose với biến thực sự bên trong container, và tránh cấu hình sai dẫn đến lỗi cổng, image, secrets hoặc healthcheck.
+This is the core focus of this lesson in the **Configuration Interpolation** chapter. After studying it, you will be able to accurately predict Compose's result when a variable is unset or empty, verify with `docker compose config`, distinguish Compose interpolation from actual variables inside containers, and avoid misconfigurations that cause port, image, secret, or healthcheck failures.
 
-## 2. Bảng quy tắc cần nhớ
+## 2. Rule Table to Remember
 
-Giả sử tên biến là `VAR` và giá trị thay thế minh họa là `fallback`.
+Suppose the variable name is `VAR` and the sample replacement value is `fallback`.
 
-| Biểu thức trong Compose | `VAR` không được đặt | `VAR=` (rỗng) | `VAR=hello` |
+| Expression in Compose | `VAR` unset | `VAR=` (empty) | `VAR=hello` |
 | --- | --- | --- | --- |
-| `${VAR}` | Chuỗi rỗng; Compose thường cảnh báo biến chưa được đặt | Chuỗi rỗng, không phải thiếu biến | `hello` |
+| `${VAR}` | Empty string; Compose usually warns that the variable is unset | Empty string, not a missing variable | `hello` |
 | `${VAR:-fallback}` | `fallback` | **`fallback`** | `hello` |
-| `${VAR-fallback}` | `fallback` | **Chuỗi rỗng** | `hello` |
-| `${VAR:?message}` | **Báo lỗi** | **Báo lỗi** | `hello` |
-| `${VAR?message}` | **Báo lỗi** | **Chuỗi rỗng** | `hello` |
-| `${VAR:+present}` | Chuỗi rỗng | Chuỗi rỗng | `present` |
-| `${VAR+present}` | Chuỗi rỗng | `present` | `present` |
+| `${VAR-fallback}` | `fallback` | **Empty string** | `hello` |
+| `${VAR:?message}` | **Error** | **Error** | `hello` |
+| `${VAR?message}` | **Error** | **Empty string** | `hello` |
+| `${VAR:+present}` | Empty string | Empty string | `present` |
+| `${VAR+present}` | Empty string | `present` | `present` |
 
-Hai cặp quan trọng nhất:
+The two most important pairs:
 
-- **`:-` so với `-`:** `:-` dùng giá trị dự phòng khi biến **unset hoặc rỗng**; `-` chỉ dùng dự phòng khi biến **unset**.
-- **`:?` so với `?`:** `:?` bắt buộc biến **được đặt và không rỗng**; `?` chỉ bắt buộc biến **đã được đặt**, cho phép chuỗi rỗng.
+- **`:-` vs. `-`:** `:-` uses the fallback when the variable is **unset or empty**; `-` uses the fallback only when the variable is **unset**.
+- **`:?` vs. `?`:** `:?` requires the variable to be **set and non-empty**; `?` only requires the variable to be **set**, allowing an empty string.
 
-Hai cặp `:+` và `+` là toán tử thay thế có điều kiện: `:+` chỉ thay khi biến **đã đặt và không rỗng**, còn `+` thay bất cứ khi nào biến **đã đặt**, kể cả rỗng. Các toán tử này hữu ích cho cấu hình nâng cao, nhưng nhiều bài toán chỉ cần `:-` hoặc `:?`.
+The `:+` and `+` pair are conditional replacement operators: `:+` replaces only when the variable is **set and non-empty**, while `+` replaces whenever the variable is **set**, even if empty. These operators are useful for advanced configurations, though many tasks only need `:-` or `:?`.
 
-### Vì sao `${VAR}` không đủ để bắt buộc giá trị?
+### Why Is `${VAR}` Not Enough to Require a Value?
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -51,68 +51,68 @@ services:
       API_ENDPOINT: "${API_ENDPOINT}"
 ```
 
-Nếu `API_ENDPOINT` chưa được cung cấp, Compose thường đưa ra cảnh báo rồi thay nó bằng chuỗi rỗng khi nội suy. File cấu hình vẫn có thể qua bước kiểm tra cú pháp, nhưng ứng dụng nhận endpoint rỗng và lỗi khi kết nối.
+If `API_ENDPOINT` has not been provided, Compose typically emits a warning and replaces it with an empty string during interpolation. The config file may still pass syntax validation, yet the application receives an empty endpoint and fails on connection.
 
-Nếu endpoint là tham số **bắt buộc và không được rỗng**, dùng:
+If the endpoint is a **mandatory, non-empty** parameter, use:
 
 ```yaml
 environment:
-  API_ENDPOINT: "${API_ENDPOINT:?Phai_cung_cap_API_ENDPOINT}"
+  API_ENDPOINT: "${API_ENDPOINT:?API_ENDPOINT_must_be_provided}"
 ```
 
-Khi chưa cung cấp biến hoặc biến rỗng, `docker compose config` sẽ báo lỗi sớm, trước khi bạn tạo container.
+When the variable is missing or empty, `docker compose config` fails early, before you create containers.
 
-## 3. File `.env` và biến shell: nguồn giá trị để nội suy
+## 3. `.env` Files and Shell Variables: Sources for Interpolation Values
 
-Compose nội suy biểu thức `${VAR}` từ các nguồn biến môi trường mà **CLI Compose** nhìn thấy. Thông thường gồm biến ở shell, file `.env` được tự nạp hoặc file chỉ định bằng `--env-file`. Nguồn nào có ưu tiên cao hơn ảnh hưởng đến cả việc biến có được coi là unset hay không.
+Compose interpolates `${VAR}` expressions from environment variable sources visible to the **Compose CLI**. Typically these include shell variables, automatically loaded `.env` files, or files specified with `--env-file`. Which source has higher priority also affects whether a variable is considered unset.
 
-### 3.1. Biến shell có thể ghi đè giá trị từ env file
+### 3.1. Shell Variables Can Override Env File Values
 
-Giả sử có file `.env.lab`:
+Suppose `.env.lab` contains:
 
 ```dotenv
 APP_MODE=production
 ```
 
-Ở terminal bash/zsh, nếu chạy:
+In a bash/zsh terminal, if you run:
 
 ```bash
 APP_MODE= docker compose --env-file .env.lab config
 ```
 
-thì `APP_MODE` của **lần gọi Compose đó** đã được shell đặt thành chuỗi rỗng. Giá trị rỗng từ shell có thể ưu tiên hơn `production` trong `.env.lab`. Do đó, với `${APP_MODE-development}`, Compose cho ra **rỗng** chứ không cho `development`; với `${APP_MODE:-development}`, kết quả vẫn là `development`.
+then `APP_MODE` for **that Compose invocation** has been set by the shell to an empty string. The empty value from the shell can take precedence over `production` in `.env.lab`. Consequently, with `${APP_MODE-development}`, Compose produces **empty** rather than `development`; with `${APP_MODE:-development}`, the result remains `development`.
 
-Điều này giải thích tình huống một cấu hình chạy đúng trên laptop nhưng khác trên CI: pipeline có thể khai báo biến môi trường với giá trị rỗng, khiến Compose không xem biến ấy là *unset*. Khi kiểm tra sự cố, đừng chỉ mở file `.env`; hãy kiểm tra **nguồn biến thực tế** của tiến trình gọi Compose.
+This explains why a configuration works on a laptop but behaves differently in CI: a pipeline may declare an environment variable with an empty value, causing Compose not to treat that variable as *unset*. When troubleshooting, do not just open `.env`; check the **actual variable sources** of the process invoking Compose.
 
-### 3.2. `--env-file` là đầu vào cho nội suy, không tự tiêm mọi biến vào container
+### 3.2. `--env-file` Is Input for Interpolation, Not Automatic Injection into Every Container
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose --env-file env.empty -f compose.yaml config
 ```
 
-File `env.empty` cung cấp biến cho Compose xử lý các biểu thức `${...}`. Nếu một biến chỉ nằm trong env file đầu vào nhưng **không được tham chiếu** bởi `environment`, `env_file` của service hoặc cơ chế tương ứng, nó không tự động trở thành biến môi trường trong tất cả container.
+`env.empty` supplies variables for Compose to resolve `${...}` expressions. If a variable only sits in the input env file and is **not referenced** by `environment`, a service's `env_file`, or an equivalent mechanism, it does not automatically become an environment variable in all containers.
 
-Phân biệt rõ ba vai trò:
+Clearly distinguish three roles:
 
-| Nơi xuất hiện | Tác dụng |
+| Where it appears | Effect |
 | --- | --- |
-| Biến shell, `.env` mặc định hoặc `--env-file` của CLI | Nguồn biến cho **nội suy cấu hình Compose** |
-| `environment:` ở một service | Khai báo trực tiếp biến môi trường được gửi vào **container** |
-| `env_file:` ở một service | Đọc file chứa biến để cấp vào **container của service đó** |
+| Shell variables, default `.env`, or CLI `--env-file` | Variable source for **Compose configuration interpolation** |
+| `environment:` on a service | Explicitly declares environment variables sent into the **container** |
+| `env_file:` on a service | Reads a file of variables to pass into **that service's container** |
 
-Tên gần giống nhau khiến người mới học thường nhầm `--env-file` với `env_file:`. Chúng không có cùng chức năng.
+Similar names often cause beginners to confuse `--env-file` with `env_file:`. They do not perform the same function.
 
-> Trong bài này, để xem rõ ranh giới unset/rỗng, bạn sẽ dùng các file `env.unset`, `env.empty` và `env.value` với `--env-file`. Nếu shell đang có biến `DEMO_VALUE`, hãy bỏ biến đó khỏi môi trường shell trong lúc làm lab để các file quyết định kết quả. Lệnh cho từng hệ shell được nêu ở phần thực hành.
+> In this lesson, to clearly observe the boundary between unset and empty, you will use `env.unset`, `env.empty`, and `env.value` with `--env-file`. If your shell already has `DEMO_VALUE` set, remove it from the shell environment during the lab so the files determine the result. Commands for each shell are listed in the hands-on section.
 
-## 4. Lab quan sát trực tiếp ba trạng thái bằng `docker compose config`
+## 4. Lab: Directly Observing the Three States with `docker compose config`
 
-### 4.1. Chuẩn bị
+### 4.1. Preparation
 
-Yêu cầu Docker Compose V2 và một thư mục thực hành mới, ví dụ `interpolation-lab/`. Bước kiểm tra `config` **không cần tạo container** và thường có thể thực hiện ngay cả khi chưa pull image.
+Requires Docker Compose V2 and a fresh practice directory, e.g., `interpolation-lab/`. The `config` verification step **does not need to create containers** and can usually run even before pulling images.
 
-Tạo **bốn file** trong cùng thư mục:
+Create **four files** in the same directory:
 
 **`compose.yaml`:**
 
@@ -142,7 +142,7 @@ services:
 **`env.unset`:**
 
 ```dotenv
-# Khong dinh nghia DEMO_VALUE
+# DEMO_VALUE is not defined
 ```
 
 **`env.empty`:**
@@ -157,31 +157,31 @@ DEMO_VALUE=
 DEMO_VALUE=hello
 ```
 
-File `env.unset` chỉ chứa comment và **không có biến `DEMO_VALUE`**. File `env.empty` có dòng khai báo biến với giá trị rỗng. File `env.value` khai báo biến có nội dung.
+`env.unset` contains only a comment and **does not define `DEMO_VALUE`**. `env.empty` has a declaration line with an empty value. `env.value` declares the variable with content.
 
-Tại sao lệnh `command` chứa `"$$PLAIN"` thay vì `"$PLAIN"`? Trong file Compose, `$$` là cách **escape ký tự `$`** để Compose để lại dấu `$` cho shell **bên trong container**. Nếu chỉ viết `$PLAIN`, Compose có thể thử nội suy `PLAIN` từ shell/env file của **host** quá sớm, dẫn đến kết quả khác ý muốn.
+Why does `command` contain `"$$PLAIN"` instead of `"$PLAIN"`? In a Compose file, `$$` is how you **escape the `$` character** so Compose leaves `$` for the shell **inside the container**. Writing only `$PLAIN` lets Compose attempt to interpolate `PLAIN` from the **host** shell/env file too early, producing unintended results.
 
-### 4.2. Bảo đảm shell không ghi đè dữ liệu lab
+### 4.2. Ensure the Shell Does Not Override Lab Data
 
-Nếu đang dùng **bash/zsh**, chạy:
+If using **bash/zsh**, run:
 
 ```bash
 unset DEMO_VALUE
 ```
 
-Nếu đang dùng **Windows PowerShell** trong một terminal chuyên cho lab và không cần giữ giá trị hiện tại:
+If using **Windows PowerShell** in a dedicated lab terminal and you do not need to preserve any current value:
 
 ```powershell
 Remove-Item Env:DEMO_VALUE -ErrorAction SilentlyContinue
 ```
 
-Các thao tác trên chỉ liên quan biến của **phiên shell hiện tại**. Nếu có giá trị quan trọng đang dùng cho công việc khác, hãy lưu lại trước rồi khôi phục sau khi thực hành.
+These operations only affect variables in the **current shell session**. If an important value is in use for other work, save it first and restore it after practicing.
 
-Không đặt thêm biến `DEMO_VALUE` trong môi trường mà Compose được gọi. Đặc biệt, nếu terminal đã có biến rỗng, nó **vẫn là biến đã được đặt** và có thể ghi đè file môi trường.
+Do not set any extra `DEMO_VALUE` variable in the environment where Compose is called. In particular, if the terminal already holds an empty variable, it **is still a set variable** and can override the environment file.
 
-### 4.3. So sánh cấu hình đã nội suy
+### 4.3. Compare Interpolated Configurations
 
-Chạy lần lượt:
+Run sequentially:
 
 ```bash
 docker compose --env-file env.unset -p interp-unset -f compose.yaml config
@@ -189,23 +189,23 @@ docker compose --env-file env.empty -p interp-empty -f compose.yaml config
 docker compose --env-file env.value -p interp-value -f compose.yaml config
 ```
 
-Trong output, tìm mục `services.probe.environment`. Tên project khác nhau chỉ để dễ phân biệt nếu bạn muốn chạy container sau đó; **`-p` không quyết định giá trị `DEMO_VALUE`**. Khi không đặt `DEMO_VALUE` từ shell, kết quả mong đợi:
+In the output, locate `services.probe.environment`. Different project names are only for distinguishing containers if you run them afterward; **`-p` does not determine the value of `DEMO_VALUE`**. With `DEMO_VALUE` unset in the shell, the expected results are:
 
-| Biến được truyền cho `probe` | `env.unset` | `env.empty` | `env.value` |
+| Variable passed to `probe` | `env.unset` | `env.empty` | `env.value` |
 | --- | --- | --- | --- |
-| `PLAIN` = `${DEMO_VALUE}` | `""` (kèm cảnh báo unset) | `""` | `"hello"` |
+| `PLAIN` = `${DEMO_VALUE}` | `""` (with unset warning) | `""` | `"hello"` |
 | `COLON_DEFAULT` = `${DEMO_VALUE:-fallback}` | `"fallback"` | `"fallback"` | `"hello"` |
 | `DASH_DEFAULT` = `${DEMO_VALUE-fallback}` | `"fallback"` | **`""`** | `"hello"` |
 | `COLON_PLUS` = `${DEMO_VALUE:+present}` | `""` | `""` | `"present"` |
-| `PLUS` = `${DEMO_VALUE+present}` | `""` | `"present"` | `"present"` |
+| `PLUS` = `${DEMO_VALUE+present}` | `""` | **`"present"`** | `"present"` |
 
-**Hãy chú ý hai ô bôi đậm.** Nếu biến **có tồn tại nhưng rỗng**, toán tử `-` giữ nguyên giá trị rỗng, còn toán tử `+` coi biến là *đã đặt*. Đây là phép thử trực tiếp chứng minh empty khác unset.
+**Pay attention to the two bolded cells.** When a variable **exists but is empty**, `-` preserves the empty value, while `+` treats the variable as *set*. This is a direct test proving empty differs from unset.
 
-Trong case unset, Compose có thể cảnh báo kiểu *The "DEMO_VALUE" variable is not set. Defaulting to a blank string* vì biểu thức `${DEMO_VALUE}` không kèm default. Cảnh báo không đồng nghĩa file `compose.yaml` sai cú pháp; nhưng với biến quan trọng, nên chọn toán tử thể hiện đúng chính sách thay vì bỏ qua cảnh báo.
+In the unset case, Compose may emit a warning like *The "DEMO_VALUE" variable is not set. Defaulting to a blank string* because `${DEMO_VALUE}` has no default. A warning does not mean `compose.yaml` has a syntax error; however, for important variables, choose an operator that expresses the intended policy instead of ignoring warnings.
 
-### 4.4. Chạy container để quan sát giá trị runtime
+### 4.4. Run Containers to Observe Runtime Values
 
-Nếu Docker Engine hoạt động và tải được image `busybox:1.36`, có thể chạy từng trường hợp:
+If Docker Engine is running and can pull `busybox:1.36`, you can run each case:
 
 ```bash
 docker compose --env-file env.unset -p interp-unset -f compose.yaml run --rm --no-deps probe
@@ -213,7 +213,7 @@ docker compose --env-file env.empty -p interp-empty -f compose.yaml run --rm --n
 docker compose --env-file env.value -p interp-value -f compose.yaml run --rm --no-deps probe
 ```
 
-Lệnh `run --rm` tạo **container one-off** cho service `probe`, in 5 dòng rồi xóa container này khi kết thúc. Bạn sẽ thấy kết quả giữa hai dấu `<...>`, ví dụ với `env.empty`:
+`run --rm` creates a **one-off container** for service `probe`, prints 5 lines, and deletes the container when finished. You will see output inside `<...>`, for example with `env.empty`:
 
 ```text
 PLAIN=<>
@@ -223,9 +223,9 @@ COLON_PLUS=<>
 PLUS=<present>
 ```
 
-Ở `env.unset`, giá trị `PLUS` là rỗng; ở `env.value`, `PLAIN`, `COLON_DEFAULT` và `DASH_DEFAULT` đều là `hello`, hai biến còn lại là `present`.
+For `env.unset`, `PLUS` is empty; for `env.value`, `PLAIN`, `COLON_DEFAULT`, and `DASH_DEFAULT` are all `hello`, and the remaining two variables are `present`.
 
-Việc chạy `run` có thể để lại network/tài nguyên project tùy trạng thái Compose. Sau lab, nếu đã thực sự chạy container, có thể dọn đúng từng project:
+Running `run` may leave behind project networks/resources depending on Compose state. After the lab, if you actually ran containers, clean up each project properly:
 
 ```bash
 docker compose --env-file env.unset -p interp-unset -f compose.yaml down
@@ -233,60 +233,60 @@ docker compose --env-file env.empty -p interp-empty -f compose.yaml down
 docker compose --env-file env.value -p interp-value -f compose.yaml down
 ```
 
-Lab không khai báo named volume và không chứa dữ liệu cần giữ; không cần `down --volumes`. Trong hệ thống thật, xóa volume của database có thể làm mất dữ liệu.
+The lab declares no named volumes and holds no data to keep; `down --volumes` is unnecessary. In real systems, deleting a database volume can cause data loss.
 
-## 5. Kiểm tra biến bắt buộc với `:?` và `?`
+## 5. Checking Required Variables with `:?` and `?`
 
-Các toán tử lỗi sẽ khiến `docker compose config` dừng trước khi container được tạo nếu đầu vào không đạt điều kiện.
+Error operators cause `docker compose config` to stop before containers are created if inputs fail the condition.
 
-### 5.1. Bắt buộc phải có giá trị **không rỗng**
+### 5.1. Requiring a **Non-Empty** Value
 
-Ví dụ một endpoint phải thực sự có nội dung:
-
-```yaml
-services:
-  app:
-    image: busybox:1.36
-    environment:
-      API_BASE_URL: "${API_BASE_URL:?API_BASE_URL_bat_buoc_khong_duoc_rong}"
-```
-
-Với `API_BASE_URL` unset **hoặc** `API_BASE_URL=`, Compose báo lỗi. Chỉ khi đặt giá trị có nội dung, ví dụ `https://api.example.test`, việc nội suy mới thành công. Đây là lựa chọn hợp lý cho địa chỉ dịch vụ bắt buộc, tên image triển khai, cổng quan trọng hoặc biến mà giá trị rỗng chắc chắn không hợp lệ.
-
-### 5.2. Bắt buộc **đã khai báo**, nhưng cho phép rỗng
-
-Ví dụ một trường có thể được cố ý để trống nhằm tắt một tính năng:
+Example of an endpoint that must actually contain text:
 
 ```yaml
 services:
   app:
     image: busybox:1.36
     environment:
-      OPTIONAL_LABEL: "${OPTIONAL_LABEL?Phai_khai_bao_OPTIONAL_LABEL}"
+      API_BASE_URL: "${API_BASE_URL:?API_BASE_URL_must_not_be_empty}"
 ```
 
-- **Không có** `OPTIONAL_LABEL`: `config` lỗi.
-- Có `OPTIONAL_LABEL=`: `config` thành công và đưa chuỗi rỗng vào môi trường container.
-- Có `OPTIONAL_LABEL=internal`: `config` thành công với giá trị `internal`.
+With `API_BASE_URL` unset **or** `API_BASE_URL=`, Compose errors. Only when a non-empty value such as `https://api.example.test` is set does interpolation succeed. This is a sound choice for mandatory service addresses, deployment image names, critical ports, or variables where an empty value is definitely invalid.
 
-`?` phù hợp khi **việc người vận hành xác nhận một lựa chọn** quan trọng hơn việc lựa chọn đó phải có văn bản. Ngược lại, với credentials, chuỗi rỗng thường không thể dùng, nên `:?` có ý nghĩa hơn ở mức kiểm tra đầu vào; tuy nhiên ngay cả việc bắt buộc cung cấp secret cũng **không tự bảo đảm bí mật được lưu/truyền an toàn**.
+### 5.2. Requiring **Declaration**, While Allowing Empty
 
-### 5.3. Không ghi toán tử yêu cầu trong lab chung
+Example of a field that may be intentionally left blank to disable a feature:
 
-Nếu bạn thêm `${DEMO_VALUE:?required}` vào `compose.yaml` của phần 4, cả trường hợp unset và empty sẽ **bị chặn** tại `config`; khi đó không còn quan sát được các cột của bảng. Hãy thực hành `:?` và `?` bằng **ví dụ riêng** hoặc sửa rồi hoàn nguyên file lab để chủ động kiểm thử từng trường hợp.
+```yaml
+services:
+  app:
+    image: busybox:1.36
+    environment:
+      OPTIONAL_LABEL: "${OPTIONAL_LABEL?Must_declare_OPTIONAL_LABEL}"
+```
 
-## 6. Biến của Compose khác với biến bên trong container
+- **Without** `OPTIONAL_LABEL`: `config` fails.
+- With `OPTIONAL_LABEL=`: `config` succeeds and passes an empty string into the container environment.
+- With `OPTIONAL_LABEL=internal`: `config` succeeds with the value `internal`.
 
-Một lỗi thường gặp là kết luận: “Tôi đặt biến trong file `.env`, vậy container chắc chắn nhận được biến đó.” Kết luận ấy thiếu bước quan trọng: biến phải được đưa vào container qua cấu hình thích hợp.
+`?` is appropriate when **the operator confirming a choice** matters more than whether that choice contains text. By contrast, for credentials, an empty string is rarely usable, so `:?` makes more sense as an input check; however, even requiring a secret does **not automatically ensure the secret is stored/transmitted securely**.
 
-Giả sử file `.env`:
+### 5.3. Do Not Add Error Operators to the Shared Lab
+
+If you add `${DEMO_VALUE:?required}` into `compose.yaml` from section 4, both the unset and empty cases will be **blocked** at `config`; you would no longer be able to observe the table columns. Practice `:?` and `?` using a **separate example**, or edit and revert the lab file to intentionally test each case.
+
+## 6. Compose Variables vs. Variables Inside Containers
+
+A common mistake is concluding: "I put the variable in `.env`, so the container is guaranteed to receive it." That conclusion misses a vital step: the variable must be passed into the container via appropriate configuration.
+
+Suppose `.env` has:
 
 ```dotenv
 DATABASE_HOST=db
 OPTIONAL_HEADER=
 ```
 
-Và Compose file:
+And the Compose file has:
 
 ```yaml
 services:
@@ -294,13 +294,13 @@ services:
     image: busybox:1.36
     command: ["sh", "-c", "sleep 3600"]
     environment:
-      DATABASE_HOST: "${DATABASE_HOST:?Phai_dat_DATABASE_HOST}"
+      DATABASE_HOST: "${DATABASE_HOST:?Must_set_DATABASE_HOST}"
       OPTIONAL_HEADER: "${OPTIONAL_HEADER-__NOT_SET__}"
 ```
 
-Trong container `app`, `DATABASE_HOST` được truyền với giá trị `db` và `OPTIONAL_HEADER` được truyền với chuỗi rỗng. Nếu bạn **xóa hẳn `OPTIONAL_HEADER` khỏi file `.env`**, biến này nhận chuỗi sentinel `__NOT_SET__` từ biểu thức `-`. Như vậy, runtime có thể phân biệt ý định “không khai báo” với “khai báo rỗng” nhờ cấu hình đầu vào.
+Inside container `app`, `DATABASE_HOST` is passed with value `db`, and `OPTIONAL_HEADER` is passed as an empty string. If you **completely delete `OPTIONAL_HEADER` from `.env`**, it receives the sentinel string `__NOT_SET__` from the `-` expression. Thus, runtime code can distinguish "not declared" from "declared empty" through input configuration.
 
-Đối chiếu các dạng khai báo container environment:
+Compare forms of declaring container environment variables:
 
 ```yaml
 services:
@@ -309,14 +309,14 @@ services:
     environment:
       EXPLICIT_EMPTY: ""
       FROM_INTERPOLATION: "${OPTIONAL_HEADER-__NOT_SET__}"
-      RESOLVE_FROM_ENV:           # giá trị null, cần nguồn phù hợp
+      RESOLVE_FROM_ENV:           # null value, requires an eligible source
 ```
 
-- `EXPLICIT_EMPTY: ""`: đưa **chuỗi rỗng** vào container.
-- `FROM_INTERPOLATION`: đưa giá trị đã được Compose nội suy vào container.
-- `RESOLVE_FROM_ENV:` không ghi giá trị cụ thể; Compose thử phân giải từ môi trường phù hợp. Nếu không phân giải được, biến này có thể **không được đặt** trong container, thay vì nhận chuỗi rỗng bắt buộc.
+- `EXPLICIT_EMPTY: ""`: passes an **empty string** into the container.
+- `FROM_INTERPOLATION`: passes the value interpolated by Compose into the container.
+- `RESOLVE_FROM_ENV:` gives no explicit value; Compose attempts to resolve it from an eligible environment source. If it cannot be resolved, this variable may **not be set** in the container at all, rather than forcibly receiving an empty string.
 
-Với cú pháp danh sách:
+With list syntax:
 
 ```yaml
 environment:
@@ -324,11 +324,11 @@ environment:
   - RESOLVE_FROM_ENV
 ```
 
-`EXPLICIT_EMPTY=` cũng là **set empty**. Dạng chỉ có tên `RESOLVE_FROM_ENV` phụ thuộc khả năng phân giải từ nguồn biến; nếu không tìm được thì biến không được đưa vào container. Điều này khác với ghi `RESOLVE_FROM_ENV: "${RESOLVE_FROM_ENV}"`, bởi nội suy trực tiếp của biến unset thường cho chuỗi rỗng và cảnh báo.
+`EXPLICIT_EMPTY=` is also **set empty**. The name-only form `RESOLVE_FROM_ENV` depends on resolution from variable sources; if not found, the variable is not passed into the container. This differs from writing `RESOLVE_FROM_ENV: "${RESOLVE_FROM_ENV}"`, since direct interpolation of an unset variable usually yields an empty string and a warning.
 
-### `env_file:` ở service có quy tắc ưu tiên riêng
+### Service `env_file:` Has Its Own Precedence Rules
 
-Giả sử:
+Suppose:
 
 ```yaml
 services:
@@ -340,13 +340,13 @@ services:
       FEATURE_FLAG: ""
 ```
 
-Nếu `app.env` chứa `FEATURE_FLAG=true` thì `environment.FEATURE_FLAG: ""` **ghi đè** giá trị đó bằng rỗng trong container. Trường `environment:` có độ ưu tiên cao hơn `env_file:` ở service, kể cả khi giá trị được khai báo là rỗng. Khi chẩn đoán, phải kiểm tra **giá trị cuối cùng thực sự truyền vào container**, không chỉ đọc một file môi trường.
+If `app.env` contains `FEATURE_FLAG=true`, then `environment.FEATURE_FLAG: ""` **overrides** that value with an empty string in the container. The `environment:` field takes higher priority than service `env_file:`, even when declared as empty. When diagnosing, verify the **final value actually passed into the container**, not just one environment file.
 
-## 7. Dấu `$$` và thời điểm biến được thay thế
+## 7. `$$` and When Variables Are Substituted
 
-Compose có thể nội suy ký hiệu `${VAR}` hoặc `$VAR` trong nội dung YAML ở thời điểm **xử lý cấu hình**. Một shell chạy bên trong container lại có thể mở rộng `$VAR` trong **thời gian chạy**. Nếu viết script/healthcheck mà không phân biệt hai thời điểm, bạn dễ kiểm tra nhầm biến của host.
+Compose interpolates `${VAR}` or `$VAR` notation in YAML content at **configuration processing** time. A shell running inside a container can expand `$VAR` at **runtime**. Writing scripts/healthchecks without distinguishing these two moments easily leads to checking a host variable by mistake.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -361,9 +361,9 @@ services:
         printf 'container APP_MODE=<%s>\n' "$$APP_MODE"
 ```
 
-Trong `environment`, `${APP_MODE:-development}` được **Compose** giải quyết trước khi tạo container. Trong `command`, `$$APP_MODE` được Compose chuyển thành dạng chứa ký tự `$` để shell **bên trong container** đọc biến runtime.
+In `environment`, `${APP_MODE:-development}` is resolved by **Compose** before creating the container. In `command`, `$$APP_MODE` is converted by Compose into a form containing `$` so the shell **inside the container** reads the runtime variable.
 
-Ví dụ healthcheck:
+Healthcheck example:
 
 ```yaml
 healthcheck:
@@ -373,13 +373,13 @@ healthcheck:
   retries: 3
 ```
 
-Nếu bạn cố ý muốn kiểm tra biến runtime ở trong container, `$$APP_MODE` là cách diễn đạt phù hợp. Tuy nhiên healthcheck chỉ kiểm tra biến không rỗng; với ứng dụng thật, phải kiểm tra khả năng phục vụ hoặc điều kiện sẵn sàng cần thiết. `depends_on: condition: service_healthy` giúp phối hợp khởi động service phụ thuộc, nhưng **không thay thế timeout/retry khi kết nối hỏng về sau**.
+If you intentionally want to check a runtime variable inside the container, `$$APP_MODE` is the right way to express it. However, that healthcheck only checks whether the variable is non-empty; for real applications, check actual serving capability or required readiness conditions. `depends_on: condition: service_healthy` helps coordinate dependent service startup, but **does not replace timeouts/retries if connections break later**.
 
-## 8. Mẫu áp dụng đúng trong dev, test và triển khai một máy chủ
+## 8. Proper Patterns for Dev, Test, and Single-Host Deployment
 
-### 8.1. Dev: cho phép mặc định nếu biến thiếu hoặc rỗng
+### 8.1. Dev: Allow Defaults When Missing or Empty
 
-Trong môi trường phát triển, bạn có thể muốn cổng mặc định khi chưa cấu hình hoặc ai đó để trống:
+In development, you often want a default port when unconfigured or left blank:
 
 ```yaml
 services:
@@ -389,15 +389,15 @@ services:
       - "127.0.0.1:${WEB_PORT:-8080}:80"
 ```
 
-- `WEB_PORT` unset → dùng `8080`.
-- `WEB_PORT=` → **vẫn dùng `8080`**.
-- `WEB_PORT=8085` → dùng `8085`.
+- `WEB_PORT` unset → uses `8080`.
+- `WEB_PORT=` → **still uses `8080`**.
+- `WEB_PORT=8085` → uses `8085`.
 
-Đây là trường hợp `:-` phù hợp vì host port rỗng thường không có ý nghĩa như một lựa chọn hợp lệ. Giá trị cổng còn phải nằm trong phạm vi hợp lệ và không xung đột với tiến trình đang bind cùng địa chỉ/cổng trên host.
+This is where `:-` fits because an empty host port usually makes no sense as a valid option. Port values must also be in valid range and not conflict with processes already bound to the same host address/port.
 
-### 8.2. CI: phân biệt “không truyền” với “cố ý tắt”
+### 8.2. CI: Distinguish "Not Passed" from "Intentionally Disabled"
 
-Giả sử kiểm thử tích hợp có tùy chọn tên tenant:
+Suppose integration tests have an optional tenant name:
 
 ```yaml
 services:
@@ -407,53 +407,53 @@ services:
       TENANT_LABEL: "${TENANT_LABEL-default-tenant}"
 ```
 
-Với `TENANT_LABEL` unset, test dùng `default-tenant`. Với `TENANT_LABEL=`, container nhận **chuỗi rỗng**, có thể biểu thị một trường hợp test đặc biệt “không tenant”. Dùng `-` giữ được sự khác nhau đó; nếu dùng `:-`, cả hai trường hợp bị gom vào cùng một giá trị mặc định và có thể làm mất testcase.
+With `TENANT_LABEL` unset, tests use `default-tenant`. With `TENANT_LABEL=`, the container receives an **empty string**, which can represent a special "no-tenant" test case. Using `-` preserves that distinction; using `:-` merges both cases into the same default and can drop a test case.
 
-Trong CI song song, ngoài cách nội suy, cần project name riêng cho từng job (ví dụ `-p ci-4821`), network/volume không dùng chung ngoài ý muốn và lấy exit code của service test để quyết định pass/fail. Phân biệt unset/empty là một phần của **tái lập đầu vào**, không phải bảo đảm toàn bộ tính cô lập.
+In parallel CI, besides interpolation, you need a separate project name per job (e.g., `-p ci-4821`), unintendedly shared networks/volumes avoided, and exit codes from the test service to determine pass/fail. Distinguishing unset/empty is one part of **reproducible inputs**, not a guarantee of full isolation.
 
-### 8.3. Triển khai một máy chủ: báo lỗi sớm khi thiếu giá trị thiết yếu
+### 8.3. Single-Host Deployment: Fail Early When Essential Values Are Missing
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
   api:
-    image: "${APP_IMAGE:?APP_IMAGE_khong_duoc_thieu_hoac_rong}"
+    image: "${APP_IMAGE:?APP_IMAGE_cannot_be_missing_or_empty}"
     environment:
-      DATABASE_HOST: "${DATABASE_HOST:?Phai_dat_DATABASE_HOST}"
+      DATABASE_HOST: "${DATABASE_HOST:?Must_set_DATABASE_HOST}"
       FEATURE_BANNER: "${FEATURE_BANNER-}"
     restart: unless-stopped
 ```
 
-Ở đây:
+Here:
 
-- `APP_IMAGE` và `DATABASE_HOST` phải được đặt **không rỗng**; không nên âm thầm triển khai image không xác định hoặc kết nối endpoint trống.
-- `FEATURE_BANNER` có thể hợp lệ khi rỗng. Dùng `${FEATURE_BANNER-}` để biến unset hoặc empty đều cho kết quả rỗng trong ví dụ này; nếu bạn cần phân biệt, hãy dùng sentinel hoặc toán tử lỗi thích hợp.
-- Việc biến có nội dung **không bảo đảm nội dung hợp lệ**. Ví dụ `APP_IMAGE=foo` vẫn có thể tham chiếu image sai, `DATABASE_HOST=wrong-host` vẫn gây lỗi DNS. Cần kiểm tra image, network, healthcheck và smoke test sau khi `up`.
+- `APP_IMAGE` and `DATABASE_HOST` must be set **non-empty**; do not silently deploy an undefined image or connect to a blank endpoint.
+- `FEATURE_BANNER` can validly be empty. Using `${FEATURE_BANNER-}` makes both unset and empty yield an empty string in this example; if you need to distinguish them, use a sentinel or an appropriate error operator.
+- Having a non-empty variable **does not guarantee valid content**. For example, `APP_IMAGE=foo` can still reference the wrong image, and `DATABASE_HOST=wrong-host` will still fail DNS. Verify images, networks, healthchecks, and smoke tests after `up`.
 
-### 8.4. Secrets: rỗng chưa chắc được phép, không nên vô tình in ra log
+### 8.4. Secrets: Empty May Not Be Allowed, and Do Not Accidentally Log Them
 
-Với password hoặc token, `${SECRET:?required}` giúp phát hiện unset/empty khi Compose nội suy, nhưng biến môi trường trong container và output `docker compose config` có thể làm lộ giá trị. Với môi trường thật, cân nhắc cơ chế quản lý secret phù hợp, giới hạn quyền đọc và cách ứng dụng nạp secret từ file/secret store; tránh commit hoặc in password lên CI log.
+For passwords or tokens, `${SECRET:?required}` catches unset/empty during Compose interpolation, yet container environment variables and `docker compose config` output can expose values. In real environments, consider proper secret management, restricted read permissions, and loading secrets from files/secret stores; avoid committing or printing passwords to CI logs.
 
-Trong Compose, một service có thể nhận secret từ file qua `secrets:` nếu image/ứng dụng được viết để đọc đường dẫn đó. Nhưng **nguồn secret là file plaintext trên host không tự trở nên mã hóa** chỉ vì khai báo `secrets:`. Khi secret được thay đổi trong lúc ứng dụng chạy, cần thiết kế cách reload/restart phù hợp; việc sửa file nguồn không mặc nhiên cập nhật giá trị mà mọi tiến trình đang sử dụng.
+In Compose, a service can receive a secret from a file via `secrets:` if the image/application is written to read that path. However, **a plaintext secret source file on the host does not become encrypted** merely because `secrets:` is declared. When a secret rotates while the application runs, design an appropriate reload/restart workflow; editing the source file does not implicitly update values held by all running processes.
 
-## 9. Các bẫy khi dùng nhiều file Compose và cấu hình phức tạp
+## 9. Pitfalls with Multiple Compose Files and Complex Configs
 
-### 9.1. Nội suy áp dụng trước khi ghép các file
+### 9.1. Interpolation Applies Before Merging Files
 
-Khi dùng nhiều file:
+When using multiple files:
 
 ```bash
 docker compose -f compose.yaml -f compose.override.yaml config
 ```
 
-Compose xử lý nội suy **trong từng file trước khi merge**. Vì vậy, nếu file nền có `${FOO}` unset và file override sau đó thay cả giá trị đó bằng cấu hình khác, cảnh báo nội suy của file nền vẫn có thể xuất hiện. Không nên suy luận “file override đã đặt giá trị nên file trước không bao giờ được nội suy”.
+Compose processes interpolation **inside each file before merging**. Thus, if the base file has an unset `${FOO}` and a later override file replaces that entire field with another value, the unset interpolation warning from the base file may still appear. Do not assume "the override file set the value, so the earlier file will never be interpolated."
 
-Khi debug, dùng **đúng thứ tự các file `-f`** và đúng môi trường biến như lệnh `up`. `docker compose config` là cách quan sát **mô hình hiệu lực sau nội suy và merge**.
+When debugging, use the **exact order of `-f` files** and the exact variable environment as `up`. `docker compose config` is how you inspect the **effective model after interpolation and merging**.
 
-### 9.2. Nội suy ở value, không mặc nhiên ở key của YAML
+### 9.2. Interpolation Applies to Values, Not Implicitly to YAML Keys
 
-Giả sử bạn muốn tạo nhãn có key động; key của YAML map không mặc nhiên được nội suy như value. Theo hướng dẫn Compose, với những trường như `labels` hoặc `environment` có thể dùng cú pháp danh sách `KEY=VALUE` để nội suy vào phần key:
+Suppose you want to generate labels with dynamic keys; YAML map keys are not implicitly interpolated like values. Per Compose guidance, for fields like `labels` or `environment`, you can use `KEY=VALUE` list syntax to interpolate into the key portion:
 
 ```yaml
 services:
@@ -463,20 +463,20 @@ services:
       - "com.example.mode.${LABEL_SUFFIX:-dev}=enabled"
 ```
 
-Nội suy trên **chuỗi value dạng danh sách** ở đây xử lý `LABEL_SUFFIX` để tạo nhãn. Chỉ làm điều này khi thật sự cần key động; key tĩnh dễ đọc và dễ kiểm tra hơn.
+Interpolation on the **list string value** here resolves `LABEL_SUFFIX` to produce the label. Do this only when dynamic keys are truly needed; static keys are easier to read and audit.
 
-### 9.3. Chuỗi rỗng khác chuỗi có khoảng trắng và khác YAML null
+### 9.3. Empty String vs. Whitespace String vs. YAML Null
 
-| Cách viết | Ý nghĩa thường gặp |
+| Notation | Common meaning |
 | --- | --- |
-| `DEMO_VALUE=` trong env file | Biến được đặt với chuỗi rỗng |
-| `DEMO_VALUE=""` trong env file | Biến được đặt với chuỗi rỗng |
-| `DEMO_VALUE=' '` trong env file | Biến chứa một dấu cách |
-| Không có dòng `DEMO_VALUE` và shell cũng không đặt | Biến unset |
-| `environment: {DEMO_VALUE: ""}` | Đưa chuỗi rỗng vào container |
-| `environment: {DEMO_VALUE: null}` | Yêu cầu phân giải từ môi trường; có thể bỏ biến khỏi container nếu không tìm được |
+| `DEMO_VALUE=` in env file | Variable is set to an empty string |
+| `DEMO_VALUE=""` in env file | Variable is set to an empty string |
+| `DEMO_VALUE=' '` in env file | Variable contains a single space |
+| No `DEMO_VALUE` line and unset in shell | Variable is unset |
+| `environment: {DEMO_VALUE: ""}` | Passes an empty string into the container |
+| `environment: {DEMO_VALUE: null}` | Requests resolution from environment; may omit variable from container if not found |
 
-YAML `null` không giống chuỗi `"null"`, và chuỗi rỗng không giống chuỗi có dấu cách. Nên trích dẫn giá trị nội suy trong Compose YAML khi cần giữ kiểu chuỗi rõ ràng:
+YAML `null` is not the string `"null"`, and an empty string is not a space string. Quote interpolated values in Compose YAML when you need to preserve string types clearly:
 
 ```yaml
 environment:
@@ -484,125 +484,125 @@ environment:
   RETRY_COUNT: "${RETRY_COUNT:-3}"
 ```
 
-Với môi trường container, những giá trị trên được truyền dưới dạng chuỗi; chương trình phải tự diễn giải `"false"` hoặc `"3"` theo kiểu nghiệp vụ của nó. Không được suy ra rằng biến `ENABLE_FEATURE=false` tự động thành boolean trong mọi ứng dụng.
+For container environments, these values are passed as strings; the program must interpret `"false"` or `"3"` according to its own logic. Do not assume `ENABLE_FEATURE=false` automatically becomes a boolean in every application.
 
-### 9.4. Thay biến sau khi container đã chạy
+### 9.4. Changing Variables After Containers Are Already Running
 
-Bạn sửa `DEMO_VALUE=hello` thành `DEMO_VALUE=` rồi chỉ chạy:
+You change `DEMO_VALUE=hello` to `DEMO_VALUE=` and only run:
 
 ```bash
 docker compose restart app
 ```
 
-Lệnh `restart` khởi động lại **container hiện tại**, không phải cơ chế áp dụng toàn bộ cấu hình mới đã được nội suy. Nếu giá trị thực tế được truyền qua `environment` của service đã thay đổi, thường phải chạy:
+`restart` restarts the **existing container**; it is not a mechanism for applying all newly interpolated configuration. If the actual values passed via a service's `environment` changed, you usually must run:
 
 ```bash
 docker compose config
 docker compose up -d
 ```
 
-Compose sẽ đối chiếu cấu hình mới và tạo lại container cần thiết khi có thay đổi. Tên project, bộ file `-f` và nguồn biến phải nhất quán giữa hai lần chạy. Với dữ liệu PostgreSQL lưu trên named volume, việc thay `POSTGRES_PASSWORD` sau khi database đã khởi tạo **không đồng nghĩa** mật khẩu của user trong database tự thay đổi; cần quy trình thay credentials ở chính database. Volume giữ dữ liệu qua lần tạo lại container, nhưng cũng phải được backup/restore có kiểm chứng.
+Compose compares the new configuration and recreates affected containers when changes require it. Project name, `-f` file set, and variable sources must stay consistent across runs. For PostgreSQL data stored in a named volume, changing `POSTGRES_PASSWORD` after the database has initialized **does not automatically** change the database user's password; you need a database-level credential update procedure. Volumes preserve data across container recreations, though they also require verified backup/restore procedures.
 
-## 10. Chẩn đoán nhanh theo triệu chứng
+## 10. Quick Symptom-Based Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách xác minh và sửa |
+| Symptom | Possible cause | How to verify and fix |
 | --- | --- | --- |
-| `${VAR:-default}` luôn cho `default` dù env file có `VAR=` | `:-` xem **empty** như thiếu | Dùng `-` nếu chủ ý giữ empty, hoặc cấp giá trị không rỗng |
-| `${VAR-default}` ra chuỗi rỗng, không dùng `default` | `VAR` thực tế đã được đặt nhưng rỗng | Kiểm tra shell và env file; dùng `:-` nếu empty phải fallback |
-| `${VAR:?required}` làm `config` lỗi dù có dòng `VAR=` | `:?` bắt buộc không rỗng | Cấp giá trị hoặc dùng `?` nếu trường hợp empty hợp lệ |
-| `${VAR?required}` vẫn qua với `VAR=` | `?` chỉ kiểm tra biến đã tồn tại | Đổi sang `:?` nếu muốn từ chối empty |
-| `${VAR}` không báo lỗi nhưng app nhận endpoint trống | Biến unset được nội suy thành rỗng, có thể kèm warning | Dùng `:?` cho endpoint bắt buộc |
-| Đổi `.env` nhưng `config` vẫn hiện giá trị cũ | Shell có biến cùng tên ưu tiên cao hơn | Kiểm tra biến shell, `--env-file`, đúng thư mục project |
-| `config` đúng nhưng container không có biến | Chỉ đặt biến ở nguồn **nội suy**, chưa khai báo truyền vào service | Xem `environment`/`env_file`; kiểm tra `exec` hoặc inspect có chọn lọc |
-| Biến trong container là rỗng dù `app.env` có giá trị | `environment: VAR: ""` ghi đè `env_file:` | Xem cấu hình service hiệu lực và cách ghi đè |
-| Trong `command`, giá trị biến bị lấy từ host thay vì container | Viết `$VAR` thay vì `$$VAR` trong YAML | Escape `$$` để shell container tự mở rộng |
-| Đổi env file rồi `restart` nhưng app vẫn dùng giá trị trước | Container chưa được tạo lại với environment mới | Xem `config` và chạy `up -d` đúng project |
-| Host port không hợp lệ khi `PORT=` | Dùng `${PORT-default}` nên giá trị rỗng vẫn được giữ | Dùng `${PORT:-8080}` hoặc `${PORT:?required}` |
-| Cấu hình lộ token trong log CI | In toàn bộ `config` hoặc environment có secret thật | Giảm output, dùng cơ chế secret an toàn và hạn chế quyền truy cập |
+| `${VAR:-default}` always gives `default` despite `VAR=` in env file | `:-` treats **empty** as missing | Use `-` if intentionally keeping empty, or supply a non-empty value |
+| `${VAR-default}` yields empty string instead of `default` | `VAR` is actually set to empty | Check shell and env file; use `:-` if empty should fall back |
+| `${VAR:?required}` fails `config` despite `VAR=` line | `:?` requires non-empty | Provide a value or use `?` if empty is valid |
+| `${VAR?required}` still passes with `VAR=` | `?` only checks existence | Switch to `:?` if you want to reject empty |
+| `${VAR}` gives no error yet app gets blank endpoint | Unset variable interpolated to empty, possibly with a warning | Use `:?` for mandatory endpoints |
+| Edited `.env` yet `config` shows old value | Shell has a higher-priority variable with the same name | Check shell variables, `--env-file`, and correct project directory |
+| `config` looks right yet container lacks variable | Variable placed only in **interpolation** source, not passed to service | Check `environment`/`env_file`; verify with `exec` or selective inspect |
+| Container variable is empty despite value in `app.env` | `environment: VAR: ""` overrides `env_file:` | Inspect effective service config and overrides |
+| In `command`, variable value came from host instead of container | Wrote `$VAR` instead of `$$VAR` in YAML | Escape with `$$` so container shell expands it |
+| Updated env file and ran `restart`, app still uses previous value | Container was not recreated with new environment | Check `config` and run `up -d` on the right project |
+| Invalid host port when `PORT=` | Used `${PORT-default}`, preserving empty value | Use `${PORT:-8080}` or `${PORT:?required}` |
+| Config leaks token in CI logs | Printed full `config` or environment containing real secret | Reduce output, use secure secret mechanisms, and restrict access |
 
-### Lệnh xem cấu hình không tạo container
+### Commands to Inspect Configuration Without Creating Containers
 
 ```bash
-# In mô hình Compose cuối cùng sau nội suy
+# Print final Compose model after interpolation
 docker compose --env-file env.empty -f compose.yaml config
 
-# Chỉ kiểm tra tính hợp lệ, không in toàn bộ kết quả
+# Validate only, without printing full output
 docker compose --env-file env.empty -f compose.yaml config --quiet
 
-# Xem trợ giúp phiên bản Compose đang dùng
+# Check installed Compose version and help
 docker compose version
 docker compose config --help
 ```
 
-Một số bản Compose hỗ trợ `docker compose config --environment` để hiện tập giá trị dùng nội suy. Tùy phiên bản, hãy xem `--help` và **không in các biến nhạy cảm** trong môi trường làm việc thật. Đối với lab chỉ có giá trị giả, lệnh `config` hiển thị cấu hình cuối cùng đủ để kiểm tra khác biệt unset/empty.
+Some Compose versions support `docker compose config --environment` to display the set of values used for interpolation. Depending on your version, check `--help` and **never print sensitive variables** in real working environments. For the lab containing only dummy values, `config` shows enough of the final configuration to verify unset vs. empty differences.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-### Bài 1. Đọc đúng toán tử
+### Exercise 1. Read the Operators Correctly
 
-Cho `RETRY_LIMIT=` trong env file. Dự đoán kết quả:
+Given `RETRY_LIMIT=` in an env file, predict the results:
 
 1. `${RETRY_LIMIT:-5}`
 2. `${RETRY_LIMIT-5}`
 3. `${RETRY_LIMIT:?must_set}`
 4. `${RETRY_LIMIT?must_set}`
 
-**Đáp án:** (1) `5`; (2) chuỗi rỗng; (3) báo lỗi; (4) chuỗi rỗng. Đây là giá trị **đã được đặt nhưng rỗng**.
+**Answer:** (1) `5`; (2) empty string; (3) error; (4) empty string. This is a **set-but-empty** value.
 
-### Bài 2. Biến không tồn tại
+### Exercise 2. Non-Existent Variable
 
-Trong cả shell và env file không có `IMAGE_TAG`. Dự đoán `${IMAGE_TAG}`, `${IMAGE_TAG-latest}` và `${IMAGE_TAG?missing}`.
+Neither the shell nor env file defines `IMAGE_TAG`. Predict `${IMAGE_TAG}`, `${IMAGE_TAG-latest}`, and `${IMAGE_TAG?missing}`.
 
-**Đáp án:** `${IMAGE_TAG}` trở thành chuỗi rỗng (thường có cảnh báo), `${IMAGE_TAG-latest}` thành `latest`, còn `${IMAGE_TAG?missing}` báo lỗi vì biến chưa được đặt.
+**Answer:** `${IMAGE_TAG}` becomes an empty string (usually with a warning), `${IMAGE_TAG-latest}` becomes `latest`, and `${IMAGE_TAG?missing}` errors because the variable is unset.
 
-### Bài 3. Shell và env file
+### Exercise 3. Shell and Env File
 
-File `.env.test` có `APP_MODE=production` nhưng command gọi Compose trên bash là:
+`.env.test` has `APP_MODE=production`, but the Compose command in bash is:
 
 ```bash
 APP_MODE= docker compose --env-file .env.test config
 ```
 
-Lúc nội suy, `APP_MODE` là unset, empty hay `production`?
+At interpolation time, is `APP_MODE` unset, empty, or `production`?
 
-**Đáp án:** **Empty**. Shell đã đặt `APP_MODE` thành chuỗi rỗng cho lệnh này và giá trị shell ưu tiên hơn file. Với `${APP_MODE:-dev}` ta thu `dev`; với `${APP_MODE-dev}` ta thu chuỗi rỗng.
+**Answer:** **Empty**. The shell set `APP_MODE` to an empty string for this command, and shell values take precedence over files. With `${APP_MODE:-dev}` you get `dev`; with `${APP_MODE-dev}` you get an empty string.
 
-### Bài 4. Phân biệt đầu vào Compose và environment container
+### Exercise 4. Distinguish Compose Inputs from Container Environment
 
-File `--env-file` chứa `DB_HOST=db`. Compose file có service `api` nhưng không có `environment` hoặc `env_file`. Có chắc `DB_HOST` nằm trong container không?
+An `--env-file` contains `DB_HOST=db`. The Compose file has service `api` with no `environment` or `env_file`. Is `DB_HOST` guaranteed to be inside the container?
 
-**Đáp án:** **Không**. `--env-file` cho CLI Compose biết giá trị khi nội suy; nó không tự truyền mọi biến vào container. Cần cấu hình `environment: DB_HOST: "${DB_HOST}"` hoặc `env_file:` phù hợp ở cấp service.
+**Answer:** **No**. `--env-file` gives the Compose CLI values for interpolation; it does not automatically inject all variables into containers. You need `environment: DB_HOST: "${DB_HOST}"` or an appropriate service `env_file:`.
 
-### Bài 5. Runtime shell và escape
+### Exercise 5. Runtime Shell and Escaping
 
-Trong Compose, `command: ["sh", "-c", "echo $APP_MODE"]` sẽ để shell của container luôn mở rộng `APP_MODE` chứ?
+In Compose, will `command: ["sh", "-c", "echo $APP_MODE"]` always let the container shell expand `APP_MODE`?
 
-**Đáp án:** **Không chắc**. Compose có thể nội suy `$APP_MODE` từ môi trường host trước. Viết `"echo $$APP_MODE"` để giữ dấu `$` đến khi shell **trong container** thực thi; và bảo đảm biến `APP_MODE` được truyền vào container.
+**Answer:** **Not necessarily**. Compose may interpolate `$APP_MODE` from the host environment beforehand. Write `"echo $$APP_MODE"` to preserve the `$` until the shell **inside the container** executes; and ensure `APP_MODE` is passed into the container.
 
-### Bài 6. CI phân biệt hai trường hợp test
+### Exercise 6. CI Distinguishing Two Test Cases
 
-Bạn muốn `REGION` **unset** thì dùng `global`, nhưng `REGION=` nghĩa là một testcase “không gắn vùng” và phải giữ rỗng. Nên dùng toán tử nào?
+You want `REGION` **unset** to use `global`, while `REGION=` means a "regionless" test case that must stay empty. Which operator should you use?
 
-**Đáp án:** `${REGION-global}`. Dùng `:-` sẽ biến cả unset và empty thành `global`, làm mất phân biệt testcase.
+**Answer:** `${REGION-global}`. Using `:-` would turn both unset and empty into `global`, losing the test-case distinction.
 
-### Bài 7. Triển khai một máy chủ
+### Exercise 7. Single-Host Deployment
 
-Ứng dụng có `APP_IMAGE` và `DATABASE_HOST` bắt buộc. Có nên dùng `${APP_IMAGE-default}` và `${DATABASE_HOST}` không?
+An application has mandatory `APP_IMAGE` and `DATABASE_HOST`. Should you use `${APP_IMAGE-default}` and `${DATABASE_HOST}`?
 
-**Đáp án:** Nếu hai giá trị không được rỗng, hãy dùng `${APP_IMAGE:?required}` và `${DATABASE_HOST:?required}` để lỗi sớm. Sau đó vẫn phải kiểm tra image có thật, kết nối network, healthcheck, secrets và dữ liệu volume; toán tử nội suy không thay thế kiểm thử triển khai.
+**Answer:** If neither value may be empty, use `${APP_IMAGE:?required}` and `${DATABASE_HOST:?required}` to fail early. Afterward, you still need to verify that the image exists, network connectivity works, healthchecks pass, secrets are handled properly, and volume data is intact; interpolation operators do not replace deployment testing.
 
-## 12. Checklist trước khi áp dụng biến trong Compose
+## 12. Checklist Before Applying Variables in Compose
 
-- [ ] Tôi xác định biến đang **unset**, **đã đặt rỗng** hay **đã đặt có nội dung**.
-- [ ] Tôi dùng `:-` khi cả unset và empty đều cần fallback; dùng `-` khi chỉ unset mới fallback.
-- [ ] Tôi dùng `:?` khi bắt buộc không rỗng; dùng `?` khi chỉ bắt buộc đã khai báo.
-- [ ] Tôi hiểu `:+` và `+` khác nhau khi biến được đặt nhưng rỗng.
-- [ ] Tôi đã kiểm tra biến shell có ghi đè `.env`/`--env-file` của lab không.
-- [ ] Tôi phân biệt biến để **Compose nội suy** với biến thật được **truyền vào container** qua `environment`/`env_file`.
-- [ ] Tôi dùng `$$` nếu muốn shell bên trong container mở rộng biến lúc runtime.
-- [ ] Tôi đã dùng `docker compose config` với đúng project, file và env source để nhìn cấu hình cuối cùng.
-- [ ] Tôi không giả định `restart` áp dụng environment mới; biết khi nào cần `up -d` để tạo lại container.
-- [ ] Tôi bảo vệ secrets trong env file và output cấu hình; không đưa credentials thật vào Git hoặc log.
-- [ ] Tôi không nhầm cập nhật env/image với thay đổi dữ liệu bền vững trong named volume.
+- [ ] I have determined whether the variable is **unset**, **set empty**, or **set non-empty**.
+- [ ] I use `:-` when both unset and empty need a fallback; I use `-` when only unset should fall back.
+- [ ] I use `:?` when non-empty is mandatory; I use `?` when only declaration is mandatory.
+- [ ] I understand how `:+` and `+` differ when a variable is set but empty.
+- [ ] I have checked whether shell variables override the lab's `.env`/`--env-file`.
+- [ ] I distinguish variables for **Compose interpolation** from actual variables **passed into containers** via `environment`/`env_file`.
+- [ ] I use `$$` when I want the shell inside the container to expand a variable at runtime.
+- [ ] I used `docker compose config` with the exact project, files, and env source to inspect the final configuration.
+- [ ] I do not assume `restart` applies a new environment; I know when `up -d` is needed to recreate containers.
+- [ ] I protect secrets in env files and configuration output; I never put real credentials into Git or logs.
+- [ ] I do not confuse updating env/images with altering persistent data in named volumes.
 
-**Ghi nhớ:** *Unset* nghĩa là biến chưa được cung cấp; *empty* nghĩa là biến đã được cung cấp nhưng bằng `""`. Trong Compose, **`:-` và `:?` đối xử với empty như thiếu**, còn **`-` và `?` phân biệt empty với unset**. Hãy dùng `docker compose config` với đầu vào kiểm soát được để xác minh trước khi chạy stack, nhất là khi cấu hình cổng, image, phụ thuộc, secrets hoặc điều kiện kiểm thử tích hợp.
+**Key takeaway:** *Unset* means the variable was never supplied; *empty* means it was supplied as `""`. In Compose, **`:-` and `:?` treat empty as missing**, whereas **`-` and `?` distinguish empty from unset**. Always use `docker compose config` with controlled inputs to verify before running a stack, especially when configuring ports, images, dependencies, secrets, or integration-test conditions.

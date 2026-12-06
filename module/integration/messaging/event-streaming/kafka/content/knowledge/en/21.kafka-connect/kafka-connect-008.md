@@ -1,39 +1,39 @@
-# Single Message Transform và predicate
+# Single Message Transforms and Predicates
 
-## Mục tiêu
+## Objectives
 
-Kafka Connect đưa dữ liệu giữa Kafka và các hệ thống khác thông qua source connector và sink connector. Trong nhiều pipeline, dữ liệu chỉ cần một số thay đổi nhỏ trước khi ghi vào Kafka hoặc trước khi chuyển tới hệ thống đích: thêm metadata, đổi tên field, chọn lại key, làm phẳng cấu trúc, đổi tên topic hoặc bỏ record không cần thiết. **Single Message Transform (SMT)** cho phép thực hiện những thay đổi đó ngay trong Kafka Connect mà không phải viết một stream processor riêng.
+Kafka Connect moves data between Kafka and external systems via source connectors and sink connectors. In many pipelines, data only needs small modifications before being written to Kafka or before being forwarded to a destination system: adding metadata, renaming fields, re-selecting keys, flattening structures, renaming topics, or dropping unneeded records. **Single Message Transforms (SMTs)** allow performing those modifications directly inside Kafka Connect without writing a separate stream processor.
 
-Predicate giúp chỉ áp dụng một SMT khi record thỏa điều kiện, ví dụ chỉ mask dữ liệu của topic `customers`, chỉ thêm header cho record có value hoặc chỉ bỏ tombstone. Kết hợp transform và predicate đúng cách giúp cấu hình connector gọn, có thể tái sử dụng và dễ kiểm soát hơn.
+Predicates apply an SMT only when a record matches a condition—for example, masking data only for the `customers` topic, adding headers only to records with a value, or skipping tombstones. Combining transforms and predicates properly keeps connector configs concise, reusable, and easier to control.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích SMT chạy ở đâu trong source connector và sink connector.
-- Phân biệt SMT với converter, serializer và Kafka Streams.
-- Xây dựng chuỗi SMT theo đúng thứ tự xử lý.
-- Chọn transform cho key, value, header hoặc topic.
-- Cấu hình predicate và `negate` để giới hạn phạm vi transform.
-- Xử lý schema-aware record, schemaless data, null value và tombstone.
-- Kiểm thử cấu hình SMT trước khi triển khai connector.
-- Nhận biết khi nào nên chuyển logic sang Kafka Streams hoặc ứng dụng riêng.
+- Explain where SMTs run in source connectors and sink connectors.
+- Distinguish SMTs from converters, serializers, and Kafka Streams.
+- Build an SMT chain in the proper execution order.
+- Select transforms for keys, values, headers, or topics.
+- Configure predicates and `negate` to scope transforms.
+- Handle schema-aware records, schemaless data, null values, and tombstones.
+- Test SMT configurations before deploying connectors.
+- Recognize when logic should move to Kafka Streams or a dedicated application.
 
-## 1. SMT là gì?
+## 1. What is an SMT?
 
-SMT là thao tác biến đổi một Kafka Connect record tại một thời điểm. Mỗi transform nhận một record và trả về record đã thay đổi hoặc `null` để loại bỏ record. SMT thường được cấu hình trực tiếp trong connector bằng các thuộc tính `transforms` và `transforms.<alias>.*`.
+An SMT is an operation that transforms one Kafka Connect record at a time. Each transform takes a record and returns a modified record, or `null` to drop the record. SMTs are usually configured directly on the connector using `transforms` and `transforms.<alias>.*` properties.
 
-SMT có thể thay đổi:
+An SMT can modify:
 
-- Key hoặc value của record.
-- Schema và dữ liệu trong key/value.
+- The key or value of a record.
+- The schema and data within the key/value.
 - Kafka headers.
-- Topic name, partition hoặc timestamp metadata của record.
-- Quyết định giữ hay bỏ record.
+- Topic name, partition, or timestamp metadata of a record.
+- Whether to keep or drop the record.
 
-SMT phù hợp với biến đổi nhỏ, không cần trạng thái giữa nhiều record. Ví dụ đổi tên field `customer_name` thành `name`, thêm field `source_system`, mask trường `email`, hoặc route record từ topic `orders.raw` sang `orders.normalized`.
+SMTs fit small, stateless transformations across individual records. Examples include renaming `customer_name` to `name`, adding a `source_system` field, masking an `email` field, or routing records from `orders.raw` to `orders.normalized`.
 
-### 1.1. SMT nằm ở đâu trong pipeline?
+### 1.1. Where do SMTs sit in the pipeline?
 
-Source connector tạo `SourceRecord`; Kafka Connect áp dụng chuỗi SMT trước khi converter chuyển record sang wire format và producer gửi vào Kafka. Sink connector nhận record từ Kafka; converter chuyển byte thành Connect data model, SMT được áp dụng, sau đó sink task nhận record đã biến đổi.
+A source connector produces a `SourceRecord`; Kafka Connect applies the SMT chain before the converter translates the record to wire format and the producer sends it to Kafka. A sink connector receives records from Kafka; the converter turns bytes into the Connect data model, SMTs are applied, and then the sink task receives the transformed record.
 
 ```mermaid
 flowchart LR
@@ -54,34 +54,34 @@ flowchart LR
     end
 ```
 
-SMT chạy trong Kafka Connect worker, trong luồng xử lý của connector task. Vì vậy transform nặng CPU hoặc cấu hình sai có thể làm giảm throughput của task. SMT không phải một service độc lập và không tạo thêm consumer group riêng.
+SMTs execute inside the Kafka Connect worker, on the connector task's processing thread. Therefore, CPU-heavy or misconfigured transforms can lower task throughput. An SMT is not an independent service and does not create a separate consumer group.
 
-### 1.2. Source SMT và sink SMT khác nhau thế nào?
+### 1.2. How do source SMTs and sink SMTs differ?
 
-| Vị trí | Record đi vào transform | Kết quả được dùng ở đâu? | Ví dụ |
+| Position | Input record to transform | Where result is used | Examples |
 |---|---|---|---|
-| Source SMT | Record do source task tạo | Trước khi record được ghi vào Kafka | Thêm `source_system`, đổi topic, loại field nhạy cảm trước khi publish |
-| Sink SMT | Record đã đọc từ Kafka và được converter giải mã | Trước khi record được chuyển tới sink task | Đổi tên field theo schema database, lọc record, chọn key/value cho sink |
+| Source SMT | Record created by source task | Before record is written to Kafka | Add `source_system`, rename topic, drop sensitive fields before publishing |
+| Sink SMT | Record read from Kafka and decoded by converter | Before record is passed to sink task | Rename fields to match DB schema, filter records, extract key/value for sink |
 
-Source SMT không sửa dữ liệu đã tồn tại trong Kafka. Sink SMT không ghi ngược record đã biến đổi vào topic nguồn; nó chỉ thay đổi record được chuyển cho sink connector. Muốn lưu bản đã biến đổi vào một topic khác, cần source pipeline, Kafka Streams hoặc connector/ứng dụng có hành vi publish rõ ràng.
+Source SMTs do not retroactively alter data already in Kafka. Sink SMTs do not write transformed records back into the source topic; they only alter the record handed to the sink connector. To persist transformed records into another topic, use a source pipeline, Kafka Streams, or a connector/application with explicit publishing behavior.
 
-## 2. Phân biệt SMT, converter và Kafka Streams
+## 2. Distinguishing SMT, converter, and Kafka Streams
 
-Ba cơ chế này thường bị nhầm vì đều có thể thay đổi cách dữ liệu được biểu diễn.
+These three mechanisms are often confused because all three can change how data is represented.
 
-| Cơ chế | Nhiệm vụ chính | Phạm vi xử lý |
+| Mechanism | Primary responsibility | Processing scope |
 |---|---|---|
-| Converter | Chuyển đổi giữa Kafka Connect data model và byte format trong Kafka | Serialization/deserialization của record |
-| SMT | Biến đổi một Connect record trong connector pipeline | Một record mỗi lần, không giữ state giữa record |
-| Kafka Streams | Xây dựng xử lý stream như filter, join, aggregate, window, state store | Luồng record, có thể stateful và kết hợp nhiều topic |
+| Converter | Translates between Kafka Connect data model and Kafka byte format | Record serialization/deserialization |
+| SMT | Transforms a Connect record within the connector pipeline | One record at a time, stateless across records |
+| Kafka Streams | Implements stream processing such as filter, join, aggregate, window, state store | Record streams, stateful and multi-topic capable |
 
-Converter như `JsonConverter`, `AvroConverter` hoặc `ProtobufConverter` quyết định cách record được encode/decode. SMT nhận Connect `Schema` và `Struct` hoặc dữ liệu schemaless như `Map`, không trực tiếp thao tác byte payload theo wire format.
+Converters such as `JsonConverter`, `AvroConverter`, or `ProtobufConverter` define how records are encoded/decoded. SMTs receive Connect `Schema` and `Struct`, or schemaless data like `Map`; they do not directly manipulate wire-format byte payloads.
 
-SMT phù hợp với thay đổi cục bộ, đơn giản. Nếu cần join hai topic, aggregate theo key, window theo thời gian, enrichment từ state hoặc logic có nhiều nhánh, nên dùng Kafka Streams hoặc ứng dụng xử lý riêng.
+SMTs fit local, simple changes. If you need to join two topics, aggregate by key, window over time, enrich from state, or execute multi-branch logic, use Kafka Streams or a dedicated processing application.
 
-## 3. Cấu hình chuỗi SMT
+## 3. Configuring an SMT chain
 
-Connector khai báo danh sách alias trong thuộc tính `transforms`. Mỗi alias có một cấu hình `type` và các thuộc tính riêng.
+A connector declares a list of aliases in the `transforms` property. Each alias has a `type` and its own configuration properties.
 
 ```properties
 transforms=AddSource,MaskEmail,RouteOrders
@@ -98,13 +98,13 @@ transforms.RouteOrders.regex=^orders\.raw$
 transforms.RouteOrders.replacement=orders.normalized
 ```
 
-Thứ tự alias trong `transforms` là thứ tự áp dụng. Trong ví dụ, `InsertField` chạy trước, `MaskField` chạy tiếp theo, cuối cùng `RegexRouter` đổi topic. Nếu transform trước thay đổi cấu trúc record, transform sau sẽ nhìn thấy cấu trúc mới.
+The order of aliases in `transforms` is the execution order. In the example, `InsertField` runs first, `MaskField` runs next, and finally `RegexRouter` renames the topic. If an earlier transform alters record structure, subsequent transforms see the new structure.
 
-Alias chỉ là tên do người cấu hình chọn; `AddSource`, `MaskEmail` hay `RouteOrders` không phải tên class Java. `type` mới xác định SMT implementation.
+Aliases are arbitrary names chosen by the configurator; `AddSource`, `MaskEmail`, and `RouteOrders` are not Java class names. `type` identifies the SMT implementation.
 
-### 3.1. Ví dụ cấu hình connector qua REST API
+### 3.1. Connector configuration example via REST API
 
-Kafka Connect REST API nhận connector config dưới dạng JSON. Giá trị trong `config` thường là string, kể cả danh sách hoặc số:
+The Kafka Connect REST API accepts connector configs as JSON. Values inside `config` are typically strings, including lists and numbers:
 
 ```http
 POST /connectors
@@ -129,59 +129,59 @@ Content-Type: application/json
 }
 ```
 
-Thay `connector.class`, topic và các thuộc tính riêng bằng connector thực tế. Khi dùng REST API, endpoint, authentication và TLS phải phù hợp cấu hình Connect cluster. Không đưa password/token vào file config được commit; dùng ConfigProvider hoặc secret management được triển khai cho Connect worker.
+Replace `connector.class`, topic, and plugin-specific properties with those of an actual connector. When using the REST API, endpoints, authentication, and TLS must match the Connect cluster configuration. Never put passwords/tokens in committed config files; use a `ConfigProvider` or secret management deployed for Connect workers.
 
-### 3.2. Quy tắc đặt alias
+### 3.2. Alias naming rules
 
-- Dùng tên thể hiện mục đích: `MaskPII`, `AddSource`, `RouteOrders`.
-- Không dùng dấu chấm trong alias vì dấu chấm phân tách thuộc tính cấu hình.
-- Mỗi alias xuất hiện đúng một lần trong danh sách `transforms`.
-- Mọi alias phải có `transforms.<alias>.type` hợp lệ.
-- Kiểm tra chính tả của alias trong `predicate` và các thuộc tính liên quan.
+- Use descriptive names expressing intent: `MaskPII`, `AddSource`, `RouteOrders`.
+- Do not use dots inside aliases because dots separate configuration properties.
+- Each alias appears once in the `transforms` list.
+- Every alias must have a valid `transforms.<alias>.type`.
+- Verify spelling of aliases in `predicate` and related properties.
 
-## 4. Các SMT dựng sẵn thường dùng
+## 4. Common built-in SMTs
 
-Kafka Connect cung cấp nhiều SMT trong package `org.apache.kafka.connect.transforms`. Tên class và các biến thể `$Key`/`$Value` cần được viết đúng.
+Kafka Connect includes many SMTs in the `org.apache.kafka.connect.transforms` package. Class names and `$Key`/`$Value` variants must be spelled accurately.
 
-| SMT | Tác dụng | Trường hợp sử dụng |
+| SMT | Effect | Use case |
 |---|---|---|
-| `InsertField` | Thêm field lấy từ topic/partition/offset/timestamp hoặc giá trị tĩnh | Bổ sung nguồn và metadata vào value |
-| `ReplaceField` | Chọn, loại bỏ hoặc đổi tên field | Chuẩn hóa schema cho hệ thống đích |
-| `MaskField` | Thay giá trị field được chọn bằng giá trị mask phù hợp | Giảm lộ dữ liệu nhạy cảm trong pipeline |
-| `ExtractField` | Lấy một field làm key hoặc value mới | Bỏ lớp envelope hoặc chọn một thuộc tính |
-| `ValueToKey` | Tạo key từ một hoặc nhiều field trong value | Chọn business key cho partitioning |
-| `HoistField` | Bọc toàn bộ key/value vào một field | Tạo envelope đơn giản |
-| `Flatten` | Làm phẳng cấu trúc lồng nhau | Phù hợp sink có giới hạn nested field |
-| `Cast` | Đổi kiểu một hoặc nhiều field | Chuẩn hóa kiểu dữ liệu |
-| `RegexRouter` | Đổi topic bằng biểu thức chính quy | Route topic theo quy tắc tên |
-| `TimestampRouter` | Tạo topic đích dựa trên timestamp | Chia dữ liệu theo ngày/tháng |
-| `SetSchemaMetadata` | Đặt tên hoặc version cho schema | Chuẩn hóa schema metadata |
-| `InsertHeader` | Thêm header với giá trị cấu hình tĩnh | Bổ sung metadata transport |
-| `HeaderFrom` | Copy/move field từ key/value sang header hoặc ngược lại theo cấu hình hỗ trợ | Chuyển metadata giữa payload và header |
-| `Filter` | Loại bỏ record khi transform được áp dụng | Bỏ record theo predicate |
+| `InsertField` | Adds a field from topic/partition/offset/timestamp or static value | Adds source and metadata into value |
+| `ReplaceField` | Selects, excludes, or renames fields | Standardizes schema for destination system |
+| `MaskField` | Replaces selected field values with an appropriate mask value | Reduces sensitive data exposure in pipeline |
+| `ExtractField` | Extracts one field as the new key or value | Unwraps an envelope or picks a single attribute |
+| `ValueToKey` | Builds key from one or more value fields | Selects business key for partitioning |
+| `HoistField` | Wraps entire key/value into a field | Creates a simple envelope |
+| `Flatten` | Flattens nested structures | Fits sinks with nested-field limitations |
+| `Cast` | Changes type of one or more fields | Standardizes data types |
+| `RegexRouter` | Changes topic using a regular expression | Routes topics by naming rules |
+| `TimestampRouter` | Generates target topic from timestamp | Splits data by day/month |
+| `SetSchemaMetadata` | Sets schema name or version | Standardizes schema metadata |
+| `InsertHeader` | Adds header with static configured value | Adds transport metadata |
+| `HeaderFrom` | Copies/moves fields between key/value and headers per supported config | Moves metadata between payload and headers |
+| `Filter` | Drops record when transform is applied | Discards records matching a predicate |
 
-Các SMT trên là transform theo từng record. Cần đọc tài liệu phiên bản Kafka Connect đang chạy để xác nhận thuộc tính, hỗ trợ schema và hành vi null của từng transform.
+These SMTs transform per record. Read the documentation for your running Kafka Connect version to confirm properties, schema support, and null behavior for each transform.
 
-## 5. Chọn biến thể `$Key` và `$Value`
+## 5. Choosing `$Key` and `$Value` variants
 
-Một số SMT có biến thể để thao tác với key hoặc value:
+Several SMTs provide variants to operate on keys or values:
 
 ```properties
 transforms.RenameValue.type=org.apache.kafka.connect.transforms.ReplaceField$Value
 transforms.RenameKey.type=org.apache.kafka.connect.transforms.ReplaceField$Key
 ```
 
-- `$Key` biến đổi key của record.
-- `$Value` biến đổi value của record.
-- Một số SMT thao tác với topic hoặc headers nên không có hậu tố này, ví dụ `RegexRouter`, `TimestampRouter`, `InsertHeader`, `Filter`.
+- `$Key` transforms the record's key.
+- `$Value` transforms the record's value.
+- Some SMTs operate on topics or headers and have no suffix, such as `RegexRouter`, `TimestampRouter`, `InsertHeader`, and `Filter`.
 
-Nếu cấu hình nhầm `$Key` thành `$Value`, connector có thể báo lỗi kiểu dữ liệu hoặc biến đổi sai phần record. Hãy xác định rõ record key/value trước khi chọn SMT.
+Configuring `$Key` instead of `$Value` by mistake can cause type errors or transform the wrong part of the record. Always inspect the record key/value structure before choosing an SMT.
 
-## 6. Thêm metadata với `InsertField`
+## 6. Adding metadata with `InsertField`
 
-`InsertField` thêm field vào key hoặc value. Các nguồn giá trị thường dùng gồm giá trị tĩnh và metadata của Kafka Connect record.
+`InsertField` adds fields to the key or value. Common value sources include static values and Kafka Connect record metadata.
 
-Ví dụ thêm tên hệ thống nguồn và topic nguồn vào value:
+Example adding source system name and source topic to the value:
 
 ```properties
 transforms=AddMetadata
@@ -191,7 +191,7 @@ transforms.AddMetadata.static.value=crm
 transforms.AddMetadata.topic.field=source_topic
 ```
 
-Record sau transform có thể có dạng:
+The transformed record might look like:
 
 ```json
 {
@@ -202,17 +202,17 @@ Record sau transform có thể có dạng:
 }
 ```
 
-Field mới cần không xung đột với field hiện có. Nếu schema được bật, transform phải cập nhật schema tương ứng. Nếu source value có thể null, cần dùng predicate hoặc thiết kế pipeline để không gọi transform trên tombstone.
+New fields must not collide with existing fields. If schemas are enabled, the transform updates the schema accordingly. If source values can be null, use a predicate or design the pipeline so the transform is not invoked on tombstones.
 
-## 7. Chọn field với `ReplaceField`
+## 7. Selecting fields with `ReplaceField`
 
-`ReplaceField` hỗ trợ các thao tác chính:
+`ReplaceField` supports three main operations:
 
-- `include`: chỉ giữ những field được liệt kê.
-- `exclude`: loại bỏ field được liệt kê.
-- `renames`: đổi tên field theo cặp `old:new`.
+- `include`: keeps only the listed fields.
+- `exclude`: drops the listed fields.
+- `renames`: renames fields via `old:new` pairs.
 
-Ví dụ loại bỏ thông tin nội bộ và đổi tên field:
+Example dropping internal fields and renaming fields:
 
 ```properties
 transforms=NormalizeCustomer
@@ -221,11 +221,11 @@ transforms.NormalizeCustomer.exclude=internalNote,debugToken
 transforms.NormalizeCustomer.renames=customer_name:name,created_on:createdAt
 ```
 
-Nếu dùng `include`, hãy xác nhận tất cả field cần cho sink đều được giữ lại. Khi rename, cập nhật schema và consumer contract liên quan. Không xóa field chỉ vì sink hiện tại không dùng nếu topic còn consumer khác phụ thuộc vào field đó.
+If using `include`, confirm every field required by the sink is kept. When renaming, update schemas and related consumer contracts. Do not drop a field just because the current sink does not use it if other consumers on the topic depend on that field.
 
-## 8. Mask dữ liệu với `MaskField`
+## 8. Masking data with `MaskField`
 
-`MaskField` thay giá trị các field được chọn bằng giá trị mặc định hoặc giá trị thay thế phù hợp kiểu dữ liệu. Nếu replacement mặc định là `null`, field trong schema phải cho phép null; với field bắt buộc, hãy chọn replacement hợp lệ theo kiểu dữ liệu. Nó hữu ích để giảm lộ dữ liệu trong một pipeline, nhưng không phải giải pháp bảo mật tổng thể.
+`MaskField` replaces selected field values with a default or type-appropriate replacement value. If the default replacement is `null`, the field in the schema must allow null; for required fields, configure a valid type-matching replacement. It helps reduce data exposure in a pipeline, though it is not a complete security solution.
 
 ```properties
 transforms=MaskPII
@@ -233,23 +233,23 @@ transforms.MaskPII.type=org.apache.kafka.connect.transforms.MaskField$Value
 transforms.MaskPII.fields=email,phoneNumber
 ```
 
-Ví dụ trước/sau:
+Before/after example:
 
 ```json
-// Trước
+// Before
 {"customerId":"CUS-01","email":"an@example.com","phoneNumber":"0900000000"}
 
-// Sau (minh họa; giá trị mask phụ thuộc kiểu dữ liệu và cấu hình)
+// After (illustrative; mask value depends on data type and configuration)
 {"customerId":"CUS-01","email":null,"phoneNumber":null}
 ```
 
-Hãy kiểm tra hành vi mask đối với string, numeric, boolean, optional field và schema. Ví dụ JSON phía trên chỉ minh họa trường optional có thể nhận `null`; với schema bắt buộc, cấu hình replacement đúng kiểu thay vì để null. Nếu cần che một phần chuỗi theo quy tắc nghiệp vụ, SMT dựng sẵn có thể không đủ; dùng SMT tùy chỉnh hoặc xử lý trước khi dữ liệu vào Kafka.
+Check masking behavior for strings, numbers, booleans, optional fields, and schemas. The JSON example above illustrates optional fields accepting `null`; with required fields in a schema, configure a type-matching replacement rather than null. If you need partial string masking per business rules, built-in SMTs may be insufficient; use a custom SMT or process data before it enters Kafka.
 
-Không dựa vào sink SMT để bảo vệ dữ liệu đã được ghi vào Kafka. Nếu dữ liệu nhạy cảm đã xuất hiện trong topic nguồn, consumer khác vẫn có thể đọc được. Hãy áp dụng data minimization và ACL ở source boundary.
+Do not rely on sink SMTs to protect data already written to Kafka. If sensitive data is already present in the source topic, other consumers can still read it. Enforce data minimization and ACLs at the source boundary.
 
-## 9. Tạo key với `ValueToKey` và `ExtractField`
+## 9. Building keys with `ValueToKey` and `ExtractField`
 
-`ValueToKey` lấy một hoặc nhiều field từ value để tạo key. Việc chọn key ảnh hưởng partition routing và ordering.
+`ValueToKey` takes one or more fields from the value to build the key. Key selection affects partition routing and ordering.
 
 ```properties
 transforms=CreateCustomerKey,KeepCustomerId
@@ -260,15 +260,15 @@ transforms.KeepCustomerId.type=org.apache.kafka.connect.transforms.ExtractField$
 transforms.KeepCustomerId.field=customerId
 ```
 
-Sau `ValueToKey`, key là một Connect Struct/Map chứa `customerId`. `ExtractField$Key` tiếp tục lấy riêng giá trị `customerId` làm key đơn giản. Nếu chỉ cần một key field và serializer hỗ trợ cấu trúc tương ứng, có thể dừng sau transform đầu; chuỗi hai bước giúp key trở thành scalar.
+After `ValueToKey`, the key is a Connect `Struct`/`Map` containing `customerId`. `ExtractField$Key` then extracts the `customerId` value itself as a simple key. If only one key field is needed and the serializer supports the struct, you can stop after the first transform; chaining both steps makes the key a scalar.
 
-Chỉ chọn key có ý nghĩa ổn định, thường là aggregate/business ID. Không dùng field có thể thay đổi theo thời gian nếu cần giữ các event của cùng đối tượng trên một partition.
+Choose only stable, meaningful keys—typically aggregate/business IDs. Do not use fields that change over time if events for the same entity must stay on the same partition.
 
-## 10. Thay đổi cấu trúc với `HoistField` và `Flatten`
+## 10. Changing structure with `HoistField` and `Flatten`
 
 ### 10.1. `HoistField`
 
-`HoistField` bọc toàn bộ key/value hiện tại vào một field mới. Ví dụ:
+`HoistField` wraps the entire current key/value inside a new field. Example:
 
 ```properties
 transforms=WrapPayload
@@ -276,13 +276,13 @@ transforms.WrapPayload.type=org.apache.kafka.connect.transforms.HoistField$Value
 transforms.WrapPayload.field=payload
 ```
 
-Value trước:
+Value before:
 
 ```json
 {"orderId":"ORD-1001","status":"CREATED"}
 ```
 
-Value sau:
+Value after:
 
 ```json
 {"payload":{"orderId":"ORD-1001","status":"CREATED"}}
@@ -290,7 +290,7 @@ Value sau:
 
 ### 10.2. `Flatten`
 
-`Flatten` biến cấu trúc lồng nhau thành các field phẳng. Có thể cấu hình delimiter:
+`Flatten` turns nested structures into flat fields. A delimiter can be configured:
 
 ```properties
 transforms=FlattenOrder
@@ -298,7 +298,7 @@ transforms.FlattenOrder.type=org.apache.kafka.connect.transforms.Flatten$Value
 transforms.FlattenOrder.delimiter=__
 ```
 
-Value trước:
+Value before:
 
 ```json
 {
@@ -307,7 +307,7 @@ Value trước:
 }
 ```
 
-Value sau (minh họa):
+Value after (illustrative):
 
 ```json
 {
@@ -317,11 +317,11 @@ Value sau (minh họa):
 }
 ```
 
-Flatten có thể tạo tên field trùng nhau nếu cấu trúc nguồn không được thiết kế tốt. Chọn delimiter không xung đột với tên field hiện có và kiểm tra schema/column mapping của sink.
+Flattening can cause colliding field names if the source structure is poorly designed. Choose a delimiter that does not clash with existing field names and verify the sink's schema/column mapping.
 
-## 11. Đổi kiểu dữ liệu với `Cast`
+## 11. Changing data types with `Cast`
 
-`Cast` đổi kiểu một hoặc nhiều field. Cấu hình `spec` khai báo field và kiểu đích:
+`Cast` converts one or more fields to new types. The `spec` property declares fields and target types:
 
 ```properties
 transforms=CastAmounts
@@ -329,15 +329,15 @@ transforms.CastAmounts.type=org.apache.kafka.connect.transforms.Cast$Value
 transforms.CastAmounts.spec=quantity:int32,totalAmount:int64
 ```
 
-Các kiểu đích được hỗ trợ gồm các kiểu primitive mà Connect data model định nghĩa như `int8`, `int16`, `int32`, `int64`, `float32`, `float64`, `boolean` và `string` (phụ thuộc transform/phiên bản). Hãy kiểm tra kiểu nguồn, giá trị null và khả năng overflow hoặc parse failure.
+Supported target types include primitive types defined by the Connect data model such as `int8`, `int16`, `int32`, `int64`, `float32`, `float64`, `boolean`, and `string` (depending on the transform/version). Check source types, null values, and overflow or parse failure risks.
 
-Không dùng cast để thay đổi semantics. Ví dụ đổi `amount` từ VND sang USD không phải phép đổi kiểu; cần quy đổi nghiệp vụ có tỷ giá và metadata riêng.
+Do not use `Cast` to change semantics. For example, converting `amount` from VND to USD is not a type cast; it requires business currency conversion with exchange rates and separate metadata.
 
-## 12. Đổi topic với `RegexRouter` và `TimestampRouter`
+## 12. Changing topics with `RegexRouter` and `TimestampRouter`
 
 ### 12.1. `RegexRouter`
 
-`RegexRouter` dùng Java regular expression để thay đổi topic name:
+`RegexRouter` uses Java regular expressions to modify the topic name:
 
 ```properties
 transforms=RouteByPrefix
@@ -346,13 +346,13 @@ transforms.RouteByPrefix.regex=^sales\.(.*)$
 transforms.RouteByPrefix.replacement=archive.$1
 ```
 
-Ví dụ `sales.orders` được chuyển thành `archive.orders`. SMT này thay topic metadata của record; nó không copy record sang topic đích bằng một producer độc lập. Kafka Connect sẽ publish record source đã transform tới topic mới hoặc sink task nhận record với topic đã đổi.
+For example, `sales.orders` becomes `archive.orders`. This SMT alters the record's topic metadata; it does not copy records to a destination topic with a separate producer. Kafka Connect publishes the transformed source record to the new topic, or the sink task receives the record with the altered topic.
 
-Khi route sang topic mới, bảo đảm topic đích đã tồn tại hoặc broker cho phép auto-create theo chính sách. Kiểm tra ACL và retention của topic đích. Regex không match thì topic được giữ nguyên.
+When routing to a new topic, ensure the target topic exists or broker auto-create is permitted by policy. Verify target topic ACLs and retention. If the regex does not match, the topic remains unchanged.
 
 ### 12.2. `TimestampRouter`
 
-`TimestampRouter` tạo tên topic dựa trên timestamp của record:
+`TimestampRouter` generates topic names based on the record's timestamp:
 
 ```properties
 transforms=RouteByDay
@@ -361,19 +361,19 @@ transforms.RouteByDay.topic.format=events-${timestamp}
 transforms.RouteByDay.timestamp.format=yyyyMMdd
 ```
 
-Ví dụ record có timestamp thuộc ngày 2026-11-20 có thể được route tới `events-20261120`. Kết quả phụ thuộc timestamp của record và format được cấu hình. Nếu timestamp null hoặc không đúng kỳ vọng, cần xác định hành vi và policy cho connector cụ thể.
+For example, a record with a timestamp on 2026-11-20 can be routed to `events-20261120`. The outcome depends on the record timestamp and configured format. If timestamps can be null or unexpected, define the behavior and policy for that connector.
 
-Chia topic theo ngày có thể làm tăng nhanh số topic và partition. Cần tính retention, metadata overhead, ACL, topic provisioning và cách consumer subscribe (ví dụ pattern) trước khi chọn chiến lược này.
+Splitting topics by day can rapidly multiply topic and partition counts. Account for retention, metadata overhead, ACLs, topic provisioning, and how consumers subscribe (e.g., patterns) before picking this strategy.
 
-Nếu format phụ thuộc timezone, đồng bộ timezone của Connect worker và ghi rõ quy ước UTC/local time trong contract. Không để các worker có timezone khác nhau tạo tên topic khác nhau cho cùng một thời điểm.
+If formatting depends on timezone, synchronize Connect worker timezones and explicitly document UTC/local time conventions in the contract. Do not let workers with different timezones generate different topic names for the same instant.
 
-## 13. Header: `InsertHeader` và `HeaderFrom`
+## 13. Headers: `InsertHeader` and `HeaderFrom`
 
-Headers phù hợp với metadata transport như correlation ID, content type hoặc nguồn gốc record. Không nên chuyển payload lớn hoặc thông tin bí mật vào header.
+Headers suit transport metadata such as correlation IDs, content types, or record provenance. Avoid putting large payloads or secrets into headers.
 
 ### 13.1. `InsertHeader`
 
-Thêm header với giá trị cấu hình:
+Adds a header with a configured value:
 
 ```properties
 transforms=AddEnvironment
@@ -382,11 +382,11 @@ transforms.AddEnvironment.header=environment
 transforms.AddEnvironment.value=staging
 ```
 
-Header `environment=staging` được thêm vào record. Đây là giá trị tĩnh trong config, không tự suy ra môi trường runtime nếu không được cấu hình tương ứng.
+The header `environment=staging` is added to the record. This is a static config value, not automatically inferred from the runtime environment unless configured accordingly.
 
 ### 13.2. `HeaderFrom`
 
-`HeaderFrom` copy hoặc move field giữa key/value và headers theo cấu hình `fields`, `headers` và `operation`. Ví dụ đưa field `correlationId` trong value vào header:
+`HeaderFrom` copies or moves fields between key/value and headers according to `fields`, `headers`, and `operation`. Example moving/copying `correlationId` from the value into a header:
 
 ```properties
 transforms=CopyCorrelation
@@ -396,25 +396,25 @@ transforms.CopyCorrelation.headers=correlation-id
 transforms.CopyCorrelation.operation=copy
 ```
 
-`copy` giữ field trong value và tạo header; `move` chuyển field theo semantics của transform. Khi move, consumer downstream có thể không còn thấy field trong payload. Kiểm tra mapping khi nhiều field được cấu hình và khi schema bật.
+`copy` keeps the field in the value and creates the header; `move` transfers the field per transform semantics. When using `move`, downstream consumers will no longer see the field in the payload. Check mapping behavior when configuring multiple fields and when schemas are enabled.
 
-## 14. Predicate là gì?
+## 14. What is a predicate?
 
-Predicate là điều kiện boolean trên một Connect record. Predicate không tự biến đổi record; nó quyết định một SMT có được áp dụng hay không.
+A predicate is a boolean condition evaluated on a Connect record. Predicates do not transform records themselves; they decide whether an SMT is applied.
 
-Kafka Connect cung cấp một số predicate dựng sẵn, thường dùng gồm:
+Kafka Connect includes several built-in predicates, commonly:
 
-| Predicate | Điều kiện match | Ví dụ |
+| Predicate | Match condition | Example |
 |---|---|---|
-| `TopicNameMatches` | Tên topic khớp regex | Chỉ áp dụng transform cho `customers.*` |
-| `HasHeaderKey` | Record có header key được chỉ định | Chỉ xử lý record mang header `pii` |
-| `RecordIsTombstone` | Value của record là null | Nhận diện tombstone trong compacted topic |
+| `TopicNameMatches` | Topic name matches regex | Apply transform only to `customers.*` |
+| `HasHeaderKey` | Record has the specified header key | Process only records carrying header `pii` |
+| `RecordIsTombstone` | Record value is null | Identify tombstones in compacted topics |
 
-Predicate được khai báo bằng alias trong `predicates`, rồi gắn vào transform qua `transforms.<alias>.predicate`. `transforms.<alias>.negate=true` đảo điều kiện match cho transform đó.
+Predicates are declared by alias in `predicates`, then attached to a transform via `transforms.<alias>.predicate`. `transforms.<alias>.negate=true` inverts the match condition for that transform.
 
-### 14.1. Cấu hình predicate theo topic
+### 14.1. Configuring a topic predicate
 
-Ví dụ chỉ mask email khi record đến từ topic `customers.raw`:
+Example masking email only when records come from `customers.raw`:
 
 ```properties
 predicates=IsCustomerTopic
@@ -427,22 +427,22 @@ transforms.MaskEmail.fields=email
 transforms.MaskEmail.predicate=IsCustomerTopic
 ```
 
-Record từ topic khác không match predicate nên `MaskEmail` không chạy. Predicate chỉ kiểm tra topic name; nó không kiểm tra field `customerId` hoặc nội dung payload.
+Records from other topics do not match the predicate, so `MaskEmail` does not run. The predicate checks only the topic name; it does not inspect `customerId` or payload contents.
 
-### 14.2. Đảo điều kiện bằng `negate`
+### 14.2. Inverting conditions with `negate`
 
-Nếu muốn mask ở tất cả topic trừ `customers.raw`, dùng:
+To mask across all topics except `customers.raw`, use:
 
 ```properties
 transforms.MaskEmail.predicate=IsCustomerTopic
 transforms.MaskEmail.negate=true
 ```
 
-Khi predicate match, `negate=true` làm transform bị bỏ qua; khi predicate không match, transform được áp dụng. `negate` thuộc cấu hình của transform, không phải cấu hình predicate dùng chung. Một predicate có thể được tái sử dụng bởi nhiều SMT với `negate` khác nhau.
+When the predicate matches, `negate=true` causes the transform to be skipped; when the predicate does not match, the transform runs. `negate` belongs to the transform configuration, not the shared predicate configuration. One predicate can be reused by multiple SMTs with different `negate` settings.
 
-### 14.3. Predicate theo header
+### 14.3. Header predicate
 
-Ví dụ chỉ route record có header `route-to-archive`:
+Example routing only records that carry the `route-to-archive` header:
 
 ```properties
 predicates=MarkedForArchive
@@ -456,11 +456,11 @@ transforms.ArchiveRoute.replacement=orders.archive
 transforms.ArchiveRoute.predicate=MarkedForArchive
 ```
 
-Predicate `HasHeaderKey` chỉ kiểm tra sự hiện diện của header, không xác thực giá trị header. Nếu quyết định routing ảnh hưởng bảo mật hoặc tenant isolation, cần xác thực giá trị và nguồn tạo header ở tầng phù hợp; predicate dựng sẵn có thể không đủ.
+`HasHeaderKey` only checks whether the header key is present, not the header's value. If routing decisions affect security or tenant isolation, validate header values and origins at an appropriate layer; built-in predicates alone may be insufficient.
 
-### 14.4. Predicate tombstone
+### 14.4. Tombstone predicate
 
-Trong compacted topic, tombstone là record có key nhưng value null. Có thể dùng `RecordIsTombstone` để chỉ áp dụng transform với tombstone hoặc dùng `negate` để bỏ qua tombstone khi transform không hỗ trợ null value.
+In compacted topics, a tombstone is a record with a key and a null value. Use `RecordIsTombstone` to apply a transform only to tombstones, or combine with `negate` to skip tombstones when a transform does not handle null values.
 
 ```properties
 predicates=IsTombstone
@@ -474,11 +474,11 @@ transforms.SomeTransform.predicate=IsTombstone
 transforms.SomeTransform.negate=true
 ```
 
-Ví dụ trên áp dụng `InsertHeader` cho record không phải tombstone. Tombstone được giữ nguyên, tránh vô tình biến value null thành value khác làm thay đổi semantics xóa key của compacted topic.
+The example above applies `InsertHeader` only to non-tombstone records. Tombstones are preserved intact, avoiding accidentally altering null values or breaking key-deletion semantics in compacted topics.
 
-### 14.5. Bỏ record bằng `Filter`
+### 14.5. Dropping records with `Filter`
 
-`Filter` trả về `null` khi transform được áp dụng, vì vậy record bị loại khỏi connector pipeline. Gắn predicate để chỉ bỏ record cần loại:
+`Filter` returns `null` when applied, dropping the record from the connector pipeline. Attach a predicate to drop only targeted records:
 
 ```properties
 predicates=IsInternalTopic
@@ -490,19 +490,19 @@ transforms.DropInternal.type=org.apache.kafka.connect.transforms.Filter
 transforms.DropInternal.predicate=IsInternalTopic
 ```
 
-Trong ví dụ, record từ topic có tên bắt đầu bằng `internal.` bị loại tại vị trí SMT này. Với source connector, record bị loại sẽ không được ghi vào Kafka; với sink connector, record không được chuyển tới sink task. Nếu dùng `negate=true`, transform Filter chạy trên record không match predicate và có thể loại gần như toàn bộ dữ liệu ngoài phạm vi đã chọn. Hãy test cả match và non-match trước khi triển khai.
+In this example, records from topics starting with `internal.` are dropped at this SMT position. For a source connector, dropped records are not written to Kafka; for a sink connector, records are not delivered to the sink task. If using `negate=true`, `Filter` runs on records *not* matching the predicate and could drop almost all data outside the selected scope. Test both matching and non-matching cases before deploying.
 
-## 15. Kết hợp nhiều predicate và transform
+## 15. Combining multiple predicates and transforms
 
-Mỗi SMT có thể gắn một predicate. Nếu cần logic điều kiện phức tạp như `topic=A AND header=B AND value.field=C`, có thể:
+Each SMT can attach one predicate. If you need compound conditional logic like `topic=A AND header=B AND value.field=C`, you can:
 
-- Dùng nhiều transform theo chuỗi, mỗi transform có predicate riêng.
-- Dùng SMT tùy chỉnh có predicate logic chuyên biệt.
-- Đưa logic phức tạp sang Kafka Streams hoặc ứng dụng xử lý riêng.
+- Chain multiple transforms, each with its own predicate.
+- Write a custom SMT with specialized predicate logic.
+- Move complex logic into Kafka Streams or a dedicated application.
 
-Không giả định có thể viết biểu thức boolean tùy ý trong thuộc tính `predicate`. Predicate dựng sẵn là các điều kiện đơn giản theo loại đã hỗ trợ. Nếu cần AND/OR/NOT phức tạp, hãy thiết kế rõ cách kết hợp và kiểm thử từng nhánh.
+Do not assume you can write arbitrary boolean expressions inside the `predicate` property. Built-in predicates are simple conditions of supported types. If complex AND/OR/NOT logic is needed, design the combinations explicitly and test every branch.
 
-Ví dụ chain:
+Example chain:
 
 ```properties
 predicates=IsOrderTopic,HasTenantHeader
@@ -528,38 +528,38 @@ transforms.RouteArchive.replacement=orders.archive
 transforms.RouteArchive.predicate=IsOrderTopic
 ```
 
-Trong ví dụ, mỗi transform có điều kiện riêng. `AddSource` chỉ chạy với topic bắt đầu bằng `orders.`; `MaskPII` chỉ chạy nếu có header `tenant-id`; `RouteArchive` chạy với topic match `IsOrderTopic`, còn regex neo chỉ đổi tên `orders.history`. Vì `RouteArchive` nằm sau `AddSource` và `MaskPII`, điều kiện của nó được đánh giá trên record tại thời điểm transform đó chạy. Khi một transform trước đổi topic hoặc headers, predicate sau có thể quan sát giá trị đã thay đổi.
+In the example, each transform has its own condition. `AddSource` runs only for topics starting with `orders.`; `MaskPII` runs only if header `tenant-id` is present; `RouteArchive` runs on topics matching `IsOrderTopic`, and its anchored regex only renames `orders.history`. Because `RouteArchive` comes after `AddSource` and `MaskPII`, its condition is evaluated against the record at the moment that transform executes. If an earlier transform alters the topic or headers, later predicates observe the modified values.
 
-## 16. Schema-aware và schemaless record
+## 16. Schema-aware and schemaless records
 
-Kafka Connect internal data model biểu diễn record bằng schema và value. Value có thể là `Struct` có schema hoặc dữ liệu schemaless như `Map` tùy converter và connector.
+Kafka Connect's internal data model represents records using a schema and a value. Depending on converters and connectors, the value can be a schemed `Struct` or schemaless data like a `Map`.
 
-SMT phải tương thích với dạng dữ liệu thực tế:
+SMTs must match the actual data representation:
 
-- `Struct` có schema: transform thường cập nhật cả schema và value.
-- `Map` schemaless: transform thao tác trên map; không có schema để kiểm tra kiểu ở runtime.
-- Primitive/scalar: chỉ các SMT hỗ trợ kiểu tương ứng mới áp dụng được.
-- `null` value: có thể là tombstone, không tương đương object rỗng.
+- Schemed `Struct`: transforms typically update both schema and value.
+- Schemaless `Map`: transforms manipulate the map; there is no schema for runtime type checking.
+- Primitive/scalar: only SMTs supporting that type can apply.
+- `null` value: may be a tombstone, not equivalent to an empty object.
 
-Nếu converter dùng `schemas.enable=true` với JSON, value thường có schema/payload envelope theo Connect JSON format. Nếu dùng `schemas.enable=false`, record thường được biểu diễn schemaless. Cấu hình SMT phù hợp với `Struct` có thể không chạy với `Map`, và ngược lại.
+If the converter uses `schemas.enable=true` with JSON, values typically carry the schema/payload envelope in Connect JSON format. If using `schemas.enable=false`, records are usually represented schemaless. An SMT configuration built for `Struct` may fail on `Map`, and vice versa.
 
-### 16.1. Kiểm tra schema trước và sau transform
+### 16.1. Checking schemas before and after transforms
 
-Khi thêm/xóa/đổi tên field, cần kiểm tra:
+When adding/removing/renaming fields, verify:
 
-- Schema mới có field đúng tên và đúng kiểu không?
-- Optional/default có được giữ đúng không?
-- Field bị xóa có còn được sink mapping tham chiếu không?
-- Avro/Protobuf converter có yêu cầu schema evolution/Registry compatibility không?
-- Consumer downstream có đang phụ thuộc vào schema cũ không?
+- Does the new schema have fields with the expected names and types?
+- Are optional/default attributes preserved properly?
+- Is a removed field still referenced by the sink mapping?
+- Do Avro/Protobuf converters require schema evolution / Registry compatibility?
+- Do downstream consumers still depend on the old schema?
 
-SMT thay đổi Connect schema của record trong pipeline; nó không tự đăng ký schema mới vào mọi Schema Registry hay bảo đảm compatibility với consumer ngoài connector. Serializer/converter và schema management vẫn cần được cấu hình đúng.
+An SMT alters the record's Connect schema inside the pipeline; it does not automatically register new schemas in every Schema Registry or guarantee compatibility with external consumers. Serializers/converters and schema management must still be configured properly.
 
-## 17. Null value, tombstone và predicate an toàn
+## 17. Null values, tombstones, and safe predicates
 
-Tombstone là record có key và value null, thường dùng để xóa key khỏi compacted topic. Không nên biến tombstone thành object rỗng hoặc thêm value nếu mục tiêu là giữ semantics xóa.
+A tombstone is a record with a key and a null value, typically used to delete keys from compacted topics. Never turn a tombstone into an empty object or insert values when the goal is to preserve deletion semantics.
 
-Một số SMT yêu cầu value không null. Nếu record có thể là tombstone, hãy dùng `RecordIsTombstone` để bỏ qua transform không tương thích:
+Some SMTs require non-null values. If records can be tombstones, use `RecordIsTombstone` to skip incompatible transforms:
 
 ```properties
 predicates=IsTombstone
@@ -572,15 +572,15 @@ transforms.FlattenValue.predicate=IsTombstone
 transforms.FlattenValue.negate=true
 ```
 
-Predicate match tombstone, `negate=true` khiến `FlattenValue` chỉ chạy trên record không phải tombstone. Tombstone đi qua chuỗi mà không bị biến đổi bởi Flatten.
+The predicate matches tombstones, and `negate=true` ensures `FlattenValue` runs only on non-tombstone records. Tombstones pass through the chain untouched by Flatten.
 
-Nếu connector hoặc transform tùy chỉnh không giữ nguyên null semantics, compacted sink có thể không xóa dữ liệu như mong đợi. Hãy test cả record thường và tombstone.
+If a connector or custom transform fails to preserve null semantics, compacted sinks may fail to delete data as expected. Test both regular records and tombstones.
 
-## 18. SMT tùy chỉnh
+## 18. Custom SMTs
 
-Khi transform dựng sẵn không đáp ứng nhu cầu, có thể viết SMT Java bằng Kafka Connect API. Một SMT thường triển khai `Transformation<R extends ConnectRecord<R>>`, cung cấp `configure()`, `apply()`, `config()` và `close()`.
+When built-in transforms do not meet requirements, you can write a custom Java SMT using the Kafka Connect API. An SMT typically implements `Transformation<R extends ConnectRecord<R>>`, providing `configure()`, `apply()`, `config()`, and `close()`.
 
-Ví dụ skeleton chỉ thêm header:
+Skeleton example adding a header:
 
 ```java
 import java.util.Map;
@@ -625,7 +625,7 @@ public class AddSourceHeader<R extends ConnectRecord<R>>
 
     @Override
     public void close() {
-        // Giải phóng tài nguyên nếu transform có mở tài nguyên riêng.
+        // Release resources if the transform opened any.
     }
 
     @Override
@@ -635,32 +635,32 @@ public class AddSourceHeader<R extends ConnectRecord<R>>
 }
 ```
 
-Đây là skeleton minh họa; class production cần kiểm tra config không null/rỗng, quyết định policy khi header đã tồn tại và kiểm thử schema/header behavior trên phiên bản Kafka Connect mục tiêu. Ví dụ tạo `ConnectHeaders` mới và `newRecord()` để không sửa trực tiếp headers của record đầu vào. Có thể dùng generic wrapper hoặc các lớp riêng cho key/value tùy transform. Đóng gói plugin thành JAR và cài vào plugin path của mọi worker trong Connect cluster; sau đó restart/roll worker theo quy trình triển khai.
+This is an illustrative skeleton; production classes must validate configs are non-null/non-empty, decide policy when headers already exist, and test schema/header behavior on the target Kafka Connect version. The example constructs a new `ConnectHeaders` and calls `newRecord()` to avoid mutating the input record's headers in place. Generic wrappers or separate key/value classes can be used depending on the transform. Package the plugin as a JAR, install it in the plugin path of every worker in the Connect cluster, and perform a rolling restart per deployment procedure.
 
-SMT tùy chỉnh phải nhẹ, thread-safe theo cách Kafka Connect sử dụng instance và không giữ state nghiệp vụ giữa record. Nếu cần cache, network call hoặc stateful processing, cân nhắc service riêng/Kafka Streams.
+Custom SMTs must be lightweight, thread-safe in the way Kafka Connect uses instances, and hold no business state across records. If caching, network calls, or stateful processing are required, consider a separate service or Kafka Streams.
 
-## 19. Hiệu năng và vận hành
+## 19. Performance and operations
 
-SMT chạy đồng bộ trong connector task, nên chi phí của mỗi transform cộng vào latency và CPU của pipeline. Một chain dài với regex phức tạp, parse JSON nhiều lần hoặc thao tác nặng có thể làm task tụt throughput.
+SMTs execute synchronously inside connector tasks, so the cost of each transform adds to pipeline latency and CPU usage. A long chain with complex regexes, repeated JSON parsing, or heavy operations can degrade task throughput.
 
-Khuyến nghị:
+Recommendations:
 
-- Chỉ cấu hình transform thực sự cần thiết.
-- Đặt thứ tự để không parse/biến đổi cùng dữ liệu nhiều lần.
-- Tránh regex quá rộng hoặc có backtracking lớn.
-- Không gọi HTTP/database từ SMT.
-- Dùng predicate để tránh áp dụng transform không cần thiết cho mọi record.
-- Kiểm tra payload lớn, schema phức tạp và tombstone.
-- Theo dõi task error, throughput, batch size, record processing latency và worker CPU/GC.
-- Đảm bảo mọi worker có cùng plugin JAR và version nếu dùng SMT tùy chỉnh.
+- Configure only transforms that are genuinely needed.
+- Order transforms so the same data is not parsed or transformed multiple times.
+- Avoid overly broad regexes or catastrophic backtracking.
+- Never make HTTP or database calls from an SMT.
+- Use predicates to avoid running unnecessary transforms on every record.
+- Test large payloads, complex schemas, and tombstones.
+- Monitor task errors, throughput, batch sizes, record processing latency, and worker CPU/GC.
+- Ensure every worker has the same plugin JAR and version when using custom SMTs.
 
-Predicate giảm số lần chạy transform khi không match, nhưng predicate cũng cần được đánh giá cho mỗi record. Đừng tạo hàng chục predicate phức tạp nếu một routing/stream processing stage rõ ràng hơn.
+Predicates skip running a transform on non-matching records, though the predicate itself is still evaluated per record. Do not build dozens of intricate predicates if an explicit routing or stream processing stage is clearer.
 
-## 20. Thực hành: chuẩn hóa và route record theo điều kiện
+## 20. Hands-on: normalizing and routing records conditionally
 
-Lab dùng source connector giả lập hoặc connector JDBC/HTTP trong môi trường thử nghiệm. Mục tiêu là thêm metadata, mask field nhạy cảm, chỉ áp dụng trên topic khách hàng và đổi topic đầu ra.
+The lab uses a mock source connector or a JDBC/HTTP connector in a test environment. The goal is to add metadata, mask sensitive fields, apply only to the customer topic, and change the output topic.
 
-### 20.1. Cấu hình source connector
+### 20.1. Source connector configuration
 
 ```properties
 name=customers-source
@@ -689,111 +689,111 @@ transforms.RouteCustomers.replacement=customers.normalized
 transforms.RouteCustomers.predicate=CustomerTopic
 ```
 
-`org.example.CustomersSourceConnector` là placeholder; thay bằng connector có thật trong lab. Xác nhận connector hỗ trợ source record có schema/value tương thích với các SMT.
+`org.example.CustomersSourceConnector` is a placeholder; substitute a real connector in the lab. Confirm the connector emits source records with schemas/values compatible with the SMTs.
 
-### 20.2. Kiểm tra output
+### 20.2. Verifying output
 
-Đọc topic `customers.normalized` và xác nhận:
+Read the `customers.normalized` topic and verify:
 
-- Record được route từ `customers.raw`.
-- Field `source_system` có giá trị `crm`.
-- `email` và `phone` đã được mask theo cấu hình.
-- Record không match predicate không bị thay đổi bởi `MaskPII`.
-- Key, timestamp và headers không bị thay đổi ngoài dự kiến.
+- Records were routed from `customers.raw`.
+- Field `source_system` has value `crm`.
+- `email` and `phone` have been masked as configured.
+- Records not matching the predicate were not altered by `MaskPII`.
+- Keys, timestamps, and headers were not altered unexpectedly.
 
-### 20.3. Thử predicate phủ định
+### 20.3. Testing negated predicates
 
-Đổi:
+Change:
 
 ```properties
 transforms.MaskPII.negate=true
 ```
 
-Chạy thử trên connector test có thể phát record từ cả `customers.raw` và một topic khác. Quan sát transform chỉ chạy trên record không match `CustomerTopic`. Nếu connector chỉ phát `customers.raw`, predicate luôn match và `negate=true` sẽ khiến `MaskPII` không chạy trên record nào. Ghi rõ đây là kiểm thử hành vi đảo điều kiện, không phải policy bảo mật production.
+Test on a connector capable of emitting records from both `customers.raw` and another topic. Observe that the transform runs only on records not matching `CustomerTopic`. If the connector only emits `customers.raw`, the predicate always matches and `negate=true` prevents `MaskPII` from running on any record. Note clearly that this tests condition inversion, not a production security policy.
 
-### 20.4. Thử tombstone
+### 20.4. Testing tombstones
 
-Gửi record có key `CUS-01` và value null vào compacted topic. Xác nhận transform value đã được predicate bỏ qua và tombstone vẫn giữ null value. Nếu dùng console producer, chọn cách gửi null value đúng với phiên bản CLI; kiểm tra record thực tế bằng consumer phù hợp.
+Send a record with key `CUS-01` and a null value into a compacted topic. Confirm the value transform was skipped by the predicate and the tombstone retained its null value. If using a console producer, use the proper flags for sending null values in your CLI version; verify the actual record using an appropriate consumer.
 
-## 21. Kiểm tra cấu hình và troubleshooting
+## 21. Checking configurations and troubleshooting
 
-Kafka Connect cung cấp REST API để xem trạng thái connector/task và cấu hình:
+Kafka Connect provides a REST API to inspect connector/task status and configurations:
 
 ```bash
 curl http://localhost:8083/connectors/customers-source/config
 curl http://localhost:8083/connectors/customers-source/status
 ```
 
-Các lỗi thường gặp:
+Common errors:
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Connector không khởi động, báo class not found | SMT plugin không có trên worker/plugin path hoặc sai `type` | Kiểm tra class name, JAR và plugin discovery trên mọi worker |
-| `Invalid value` hoặc lỗi cấu hình | Sai thuộc tính, alias hoặc kiểu giá trị | Đối chiếu config reference đúng phiên bản Kafka |
-| Transform không chạy | Predicate không match, alias predicate sai hoặc `negate` đảo điều kiện | Kiểm tra topic/header/value tại thời điểm transform được áp dụng |
-| Transform chạy trên topic không mong muốn | Regex quá rộng hoặc không neo đầu/cuối | Dùng `^`/`$` và test với tên topic thực tế |
-| `DataException` khi đổi field | Record schema/value không đúng kiểu SMT yêu cầu | Kiểm tra converter, schema, Struct/Map và null value |
-| Sink không nhận field sau rename | SMT đã loại/đổi field mà mapping sink vẫn dùng tên cũ | Cập nhật sink mapping và contract |
-| Tombstone biến mất hoặc bị thay đổi | Transform không xử lý null đúng cách | Dùng `RecordIsTombstone` predicate và test compacted semantics |
-| Throughput giảm sau khi thêm SMT | Chain nặng hoặc regex/serialization tốn CPU | Đo từng transform, bỏ bước thừa hoặc chuyển logic sang stream processor |
-| Một worker chạy được, worker khác lỗi | Plugin JAR/version không đồng nhất | Đồng bộ plugin path và restart/roll worker |
-| Topic đích không tồn tại hoặc không ghi được | Thiếu provisioning/ACL hoặc auto-create bị tắt | Tạo topic, cấp quyền và kiểm tra routing |
+| Connector fails to start, class not found | SMT plugin missing on worker/plugin path or wrong `type` | Check class name, JARs, and plugin discovery on every worker |
+| `Invalid value` or config error | Wrong property, alias, or value type | Check config reference for your exact Kafka version |
+| Transform does not run | Predicate does not match, wrong predicate alias, or `negate` inverted condition | Check topic/header/value at the moment the transform executes |
+| Transform runs on unintended topics | Regex too broad or missing start/end anchors | Use `^`/`$` and test against actual topic names |
+| `DataException` when modifying fields | Record schema/value does not match SMT expectations | Check converters, schemas, `Struct`/`Map`, and null values |
+| Sink misses field after rename | SMT removed/renamed a field still referenced by sink mapping | Update sink mapping and contract |
+| Tombstone disappears or is altered | Transform fails to handle null properly | Use `RecordIsTombstone` predicate and test compaction semantics |
+| Throughput drops after adding SMT | Heavy chain or CPU-intensive regex/serialization | Measure each transform, remove redundant steps, or move logic to a stream processor |
+| One worker works, another fails | Inconsistent plugin JARs/versions | Synchronize plugin path and rolling-restart workers |
+| Target topic missing or unwritable | Missing provisioning/ACL or auto-create disabled | Create topic, grant permissions, and check routing |
 
-Khi điều tra, xem connector config, connector/task status, worker logs và sample record trước/sau transform. Không đưa payload nhạy cảm vào log khi debug.
+When investigating, inspect the connector config, connector/task status, worker logs, and sample records before/after transforms. Do not log sensitive payloads while debugging.
 
-## 22. Khi nào SMT không còn phù hợp?
+## 22. When are SMTs no longer appropriate?
 
-Chuyển logic sang Kafka Streams hoặc ứng dụng riêng nếu cần:
+Move logic to Kafka Streams or a dedicated application when you need:
 
-- Join nhiều topic hoặc enrichment từ bảng tham chiếu.
-- Aggregate, window hoặc state store.
-- Stateful deduplication dựa trên thời gian.
-- Business rule có nhiều nhánh và cần version/test độc lập.
-- Gọi service ngoài hoặc thực hiện workflow có retry riêng.
-- Tính toán nặng hoặc cần scale/monitor độc lập với connector task.
-- Cần phát nhiều output record từ một input theo logic phức tạp.
+- Joining multiple topics or enriching from reference tables.
+- Aggregations, windows, or state stores.
+- Stateful time-based deduplication.
+- Multi-branch business rules needing independent versioning and testing.
+- Calling external services or executing workflows with separate retries.
+- Heavy computation or scaling/monitoring independent of connector tasks.
+- Emitting multiple output records from one input based on complex logic.
 
-SMT tốt nhất khi phép biến đổi ngắn, cục bộ, xác định và dễ cấu hình. Giữ SMT nhỏ giúp connector dễ vận hành và tránh biến connector config thành một ứng dụng nghiệp vụ ẩn.
+SMTs work best when transformations are short, local, deterministic, and simple to configure. Keeping SMTs small keeps connectors operable and prevents connector configs from turning into hidden business applications.
 
-## 23. Checklist production
+## 23. Production checklist
 
-- [ ] Đã xác định SMT chạy ở source hay sink boundary.
-- [ ] Đã phân biệt converter với SMT và chọn đúng data model.
-- [ ] Danh sách `transforms` đúng thứ tự và alias không trùng.
-- [ ] Mỗi alias có `type` và các thuộc tính bắt buộc hợp lệ.
-- [ ] Dùng `$Key`/`$Value` đúng phần record cần biến đổi.
-- [ ] Predicate alias được khai báo trong `predicates` và tham chiếu đúng.
-- [ ] Đã kiểm tra `negate` trên cả trường hợp match và non-match.
-- [ ] Regex đã được neo và kiểm thử với topic thực tế.
-- [ ] Schema-aware và schemaless record đều được kiểm tra nếu pipeline hỗ trợ cả hai.
-- [ ] Null value/tombstone được giữ đúng semantics.
-- [ ] Field nhạy cảm được xử lý ở đúng boundary; sink SMT không thay thế ACL/data minimization ở source.
-- [ ] Topic đích có retention, partition và ACL phù hợp.
-- [ ] Plugin JAR của SMT tùy chỉnh được cài đồng nhất trên mọi worker.
-- [ ] Có test record trước/sau transform và giám sát task error/throughput.
-- [ ] Logic stateful hoặc phức tạp đã được chuyển sang Kafka Streams/ứng dụng phù hợp.
+- [ ] Identified whether SMTs run at the source or sink boundary.
+- [ ] Distinguished converters from SMTs and selected the right data model.
+- [ ] `transforms` list is in the right order with unique aliases.
+- [ ] Every alias has a valid `type` and required properties.
+- [ ] Used `$Key`/`$Value` matching the record part to transform.
+- [ ] Predicate aliases are declared in `predicates` and referenced accurately.
+- [ ] Tested `negate` on both matching and non-matching cases.
+- [ ] Regexes are anchored and tested against real topic names.
+- [ ] Both schema-aware and schemaless records verified if the pipeline supports both.
+- [ ] Null values/tombstones preserve proper semantics.
+- [ ] Sensitive fields are handled at the right boundary; sink SMTs do not replace source ACLs/data minimization.
+- [ ] Target topics have appropriate retention, partitions, and ACLs.
+- [ ] Custom SMT plugin JARs are installed uniformly on every worker.
+- [ ] Pre/post-transform record tests exist and task errors/throughput are monitored.
+- [ ] Stateful or complex logic has been moved to Kafka Streams or an appropriate application.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-check questions
 
-1. SMT chạy ở đâu trong source connector và sink connector?
-2. Vì sao converter không thay thế SMT?
-3. Thứ tự khai báo trong `transforms` ảnh hưởng kết quả thế nào?
-4. Khi nào dùng `ReplaceField$Value` và khi nào dùng `ExtractField$Key`?
-5. `ValueToKey` giúp thay đổi partition routing ra sao?
-6. `RegexRouter` khác việc copy record sang topic mới bằng producer như thế nào?
-7. Predicate có tự biến đổi record không?
-8. `negate=true` thay đổi điều kiện áp dụng transform như thế nào?
-9. Khi nào nên dùng `RecordIsTombstone`?
-10. Vì sao sink SMT không đủ để bảo vệ PII đã được ghi vào topic nguồn?
-11. Schema-aware record khác schemaless record ở điểm nào khi chạy SMT?
-12. Khi nào nên chuyển logic từ SMT sang Kafka Streams?
+1. Where do SMTs execute in a source connector and in a sink connector?
+2. Why does a converter not replace an SMT?
+3. How does the declaration order in `transforms` affect the output?
+4. When do you use `ReplaceField$Value` versus `ExtractField$Key`?
+5. How does `ValueToKey` alter partition routing?
+6. How does `RegexRouter` differ from copying records to a new topic with a producer?
+7. Do predicates modify records themselves?
+8. How does `negate=true` alter when a transform applies?
+9. When should `RecordIsTombstone` be used?
+10. Why are sink SMTs insufficient to protect PII already written into a source topic?
+11. How do schema-aware records differ from schemaless records when running SMTs?
+12. When should logic be moved from SMTs to Kafka Streams?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka — Kafka Connect: Transformations](https://kafka.apache.org/documentation/#connect_transforms): danh sách SMT dựng sẵn, cấu hình transform và predicate.
-- [Apache Kafka — Kafka Connect User Guide](https://kafka.apache.org/documentation/#connect): source/sink connector, converter, worker và REST API.
-- [Apache Kafka — Connect Data API](https://kafka.apache.org/documentation/#connect_development): ConnectRecord, Schema, Struct và Transformation API.
-- [Confluent — Single Message Transforms](https://docs.confluent.io/platform/current/connect/transforms/overview.html): cách dùng SMT, source/sink transforms và cấu hình.
-- [Confluent — Predicates](https://docs.confluent.io/platform/current/connect/transforms/predicates.html): predicate dựng sẵn, điều kiện áp dụng và negate.
+- [Apache Kafka — Kafka Connect: Transformations](https://kafka.apache.org/documentation/#connect_transforms): list of built-in SMTs, transform configurations, and predicates.
+- [Apache Kafka — Kafka Connect User Guide](https://kafka.apache.org/documentation/#connect): source/sink connectors, converters, workers, and REST API.
+- [Apache Kafka — Connect Data API](https://kafka.apache.org/documentation/#connect_development): `ConnectRecord`, `Schema`, `Struct`, and `Transformation` API.
+- [Confluent — Single Message Transforms](https://docs.confluent.io/platform/current/connect/transforms/overview.html): using SMTs, source/sink transforms, and configs.
+- [Confluent — Predicates](https://docs.confluent.io/platform/current/connect/transforms/predicates.html): built-in predicates, application conditions, and negate.
 
-> SMT xử lý một record tại connector boundary; predicate quyết định record nào cần chạy transform. Giữ chain ngắn, thứ tự rõ, bảo vệ tombstone/schema và kiểm thử cả nhánh match lẫn non-match trước khi triển khai.
+> SMTs process one record at the connector boundary; predicates decide which records trigger a transform. Keep chains short, order explicit, protect tombstones/schemas, and test both matching and non-matching branches before deployment.

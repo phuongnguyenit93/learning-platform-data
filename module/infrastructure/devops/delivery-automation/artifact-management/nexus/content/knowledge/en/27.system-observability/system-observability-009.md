@@ -1,98 +1,98 @@
-# Xây dựng cảnh báo và hướng dẫn điều tra theo ảnh hưởng đến pipeline
+# Building Alerts and Investigation Guides by Pipeline Impact
 
-> **Chương:** Quan sát hệ thống  
+> **Chapter:** System Observability  
 > **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS  
-> **Phạm vi:** Thiết kế observability và cảnh báo cho Sonatype Nexus Repository theo mức ảnh hưởng đến build/release pipeline; kết hợp health/status API, Prometheus metrics, request/outbound/audit/task logs, tín hiệu hệ điều hành, SLI/SLO, alert routing, runbook và điều tra sự cố.
+> **Scope:** Design observability and alerting for Sonatype Nexus Repository by impact on build/release pipelines; combining health/status APIs, Prometheus metrics, request/outbound/audit/task logs, OS signals, SLIs/SLOs, alert routing, runbooks, and incident investigation.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Xác định các pipeline quan trọng và mức độ phụ thuộc của chúng vào Nexus.
-2. Phân biệt health check, metrics, logs và audit events.
-3. Dùng status API và Prometheus endpoint đúng theo phiên bản Nexus.
-4. Theo dõi request latency, error rate, throughput, task, proxy, database, JVM, disk và blob store.
-5. Chuyển tín hiệu kỹ thuật thành SLI/SLO phản ánh khả năng resolve, publish và release.
-6. Xây dựng alert có severity, ngưỡng, thời gian duy trì và owner phù hợp.
-7. Phân biệt lỗi Nexus với lỗi runner, DNS/TLS, credential, upstream và CI configuration.
-8. Điều tra theo timestamp, repository, principal, endpoint và pipeline run.
-9. Viết runbook có bước triage, xác định blast radius, containment, recovery và escalation.
-10. Đánh giá alert bằng fault-injection/lab và giảm false positive, alert fatigue.
+1. Identify critical pipelines and their degree of dependency on Nexus.
+2. Distinguish between health checks, metrics, logs, and audit events.
+3. Use status APIs and Prometheus endpoints appropriate to the Nexus version.
+4. Monitor request latency, error rate, throughput, tasks, proxies, database, JVM, disk, and blob stores.
+5. Translate technical signals into SLIs/SLOs reflecting resolve, publish, and release capability.
+6. Build alerts with appropriate severity, thresholds, sustained durations, and owners.
+7. Distinguish Nexus errors from runner, DNS/TLS, credential, upstream, and CI configuration errors.
+8. Investigate by timestamp, repository, principal, endpoint, and pipeline run.
+9. Author runbooks covering triage, blast radius determination, containment, recovery, and escalation.
+10. Validate alerts via fault injection/labs and reduce false positives and alert fatigue.
 
-**Nguyên tắc:** cảnh báo cần trả lời được pipeline nào đang bị ảnh hưởng, hành động nào thất bại, phạm vi nào bị tác động và người trực cần làm gì tiếp theo. CPU cao hoặc một lần HTTP 500 là tín hiệu để điều tra; chúng chưa tự chứng minh release pipeline đã ngừng hoạt động.
+**Principle:** alerts must answer which pipelines are impacted, which actions are failing, what scope is affected, and what the on-call engineer should do next. High CPU or a single HTTP 500 is a signal to investigate; on its own, it does not prove release pipelines are down.
 
-## 2. Bắt đầu từ pipeline và dịch vụ quan trọng
+## 2. Start From Critical Pipelines and Services
 
-Không nên bắt đầu bằng việc bật mọi metric rồi tạo alert cho từng chỉ số. Hãy lập bản đồ workload dùng Nexus và xác định mục tiêu vận hành.
+Do not start by enabling every metric and creating an alert for every indicator. Map the workloads using Nexus and define operational objectives first.
 
-### 2.1. Phân loại pipeline
+### 2.1. Classifying pipelines
 
-| Workload | Hành động với Nexus | Mức ảnh hưởng khi lỗi |
+| Workload | Action against Nexus | Impact when failing |
 |---|---|---|
-| Pull dependency trong CI | Resolve Maven/npm/PyPI/NuGet từ group/proxy | Build mới có thể fail hoặc chậm |
-| Pull base image | Docker/OCI manifest và layer download | Build image/deploy bị chặn |
-| Publish snapshot/candidate | Upload vào hosted candidate | CI có thể tiếp tục test nhưng không tạo candidate |
-| Publish release | Upload vào release hosted | Release bị chặn; có thể ảnh hưởng deadline |
-| Deploy production | Resolve package/image/chart đã duyệt | Deployment/rollback bị ảnh hưởng |
-| Developer workstation | Download dependency/package | Năng suất phát triển giảm |
-| Repository administration | REST API cấu hình, cleanup, security | Thay đổi vận hành hoặc policy có thể thất bại |
+| Dependency pulls in CI | Resolve Maven/npm/PyPI/NuGet from group/proxy | New builds may fail or slow down |
+| Base image pulls | Docker/OCI manifest and layer downloads | Image builds/deploys are blocked |
+| Snapshot/candidate publishing | Upload to hosted candidate | CI can still test, but cannot produce candidates |
+| Release publishing | Upload to hosted release | Releases are blocked; may impact deadlines |
+| Production deployment | Resolve approved packages/images/charts | Deployments/rollbacks are impacted |
+| Developer workstations | Download dependencies/packages | Developer productivity drops |
+| Repository administration | Configuration, cleanup, security REST APIs | Operational or policy changes may fail |
 
-Tạo service catalog tối thiểu:
-- Repository/group endpoint nào được pipeline sử dụng.
-- Owner ứng dụng và team platform trực.
-- Loại workload: read, write, proxy fetch, promotion.
-- Mức độ quan trọng và giờ release.
-- Recovery target và fallback được phép.
-- Alert channel và escalation path.
+Build a minimal service catalog:
+- Which repository/group endpoints each pipeline uses.
+- Application owner and on-call platform team.
+- Workload type: read, write, proxy fetch, promotion.
+- Criticality and release hours.
+- Recovery targets and approved fallbacks.
+- Alert channels and escalation paths.
 
-### 2.2. Xác định blast radius
+### 2.2. Determining blast radius
 
-Khi một group hoặc hosted repository lỗi, xác định:
-1. Chỉ một format bị lỗi hay mọi format?
-2. Chỉ một repository/namespace hay toàn instance?
-3. Chỉ remote proxy không lấy được artifact mới hay cả cached artifact cũng không tải được?
-4. Read có hoạt động nhưng write/publish bị frozen hoặc hết dung lượng không?
-5. Một node gặp lỗi hay tất cả node?
-6. Pipeline nào đang chạy hoặc chờ release?
-7. Có ảnh hưởng rollback/production deployment không?
+When a group or hosted repository fails, determine:
+1. Is only one format failing or all formats?
+2. Is only one repository/namespace affected or the entire instance?
+3. Are only remote proxies failing to fetch new artifacts, or are cached artifacts also failing to download?
+4. Do reads work while writes/publishes are frozen or out of capacity?
+5. Is one node failing or all nodes?
+6. Which pipelines are currently running or waiting to release?
+7. Are rollbacks or production deployments impacted?
 
-Alert nên gắn labels có ích như environment, nexus_instance, repository, format, operation, severity và owner. Tránh labels có cardinality cao như request URL đầy đủ, asset path hoặc user ID nếu metric backend không được thiết kế cho chúng; chi tiết đó phù hợp logs/traces.
+Alerts should include useful labels such as `environment`, `nexus_instance`, `repository`, `format`, `operation`, `severity`, and `owner`. Avoid high-cardinality labels like full request URLs, asset paths, or user IDs unless your metric backend is designed for them; those details belong in logs/traces.
 
-## 3. Quan sát health, metrics, logs và audit
+## 3. Observing Health, Metrics, Logs, and Audits
 
-Bốn loại dữ liệu trả lời các câu hỏi khác nhau:
+Four data types answer different questions:
 
-| Loại dữ liệu | Câu hỏi | Ví dụ |
+| Data type | Question | Examples |
 |---|---|---|
-| Health/status | Service có sẵn sàng phục vụ read/write không? | status, writable, status/check |
-| Metrics | Mức sử dụng, latency, error hoặc resource đang biến đổi ra sao? | Prometheus scrape, JVM, request metrics |
-| Logs | Request hoặc hoạt động cụ thể nào đã gây lỗi? | request.log, nexus.log, outbound-request.log, task logs |
-| Audit | Ai đã thay đổi security/repository/policy và khi nào? | audit.log, configuration events |
+| Health/status | Is the service ready to serve reads/writes? | `status`, `writable`, `status/check` |
+| Metrics | How are usage, latency, errors, or resources changing? | Prometheus scrapes, JVM, request metrics |
+| Logs | Which specific request or activity caused an error? | `request.log`, `nexus.log`, `outbound-request.log`, task logs |
+| Audit | Who changed security/repositories/policies and when? | `audit.log`, configuration events |
 
-Không dùng một tín hiệu thay thế cho tất cả. Readiness 503 cho biết trạng thái, nhưng không cho biết component nào làm một Maven job fail. Metric error rate chỉ ra xu hướng, nhưng cần request log/pipeline run để tìm nguyên nhân. Audit log giúp xác định thay đổi gần thời điểm incident.
+Do not substitute one signal for all others. A 503 readiness status signals state, but does not identify which component caused a Maven job to fail. Error rate metrics show trends, but request logs/pipeline runs are needed to find the root cause. Audit logs help identify changes near the incident timestamp.
 
-## 4. Status API và health checks
+## 4. Status API and Health Checks
 
-Nexus Repository 3 có các status endpoint với ý nghĩa khác nhau. Theo tài liệu Sonatype:
+Nexus Repository 3 provides status endpoints with distinct meanings. According to Sonatype documentation:
 
-| Endpoint | Ý nghĩa | Authentication và response |
+| Endpoint | Meaning | Authentication and response |
 |---|---|---|
-| /service/rest/v1/status | Sẵn sàng cho read operation? | Không cần auth; 200 thành công, 503 thất bại |
-| /service/rest/v1/status/writable | Sẵn sàng cho write operation? Ví dụ instance không bị frozen | Không cần auth; 200 thành công, 503 thất bại |
-| /service/rest/v1/status/check | Chạy các system status checks | Cần admin hoặc nx-metrics-all; có thể trả 200 dù một hay nhiều check thất bại |
+| `/service/rest/v1/status` | Ready for read operations? | No auth required; 200 success, 503 failure |
+| `/service/rest/v1/status/writable` | Ready for write operations? E.g., instance not frozen | No auth required; 200 success, 503 failure |
+| `/service/rest/v1/status/check` | Executes system status checks | Requires admin or `nx-metrics-all`; may return 200 even if one or more checks fail |
 
-Endpoint status/check cần parse nội dung response và từng check result. Chỉ kiểm tra HTTP 200 có thể bỏ sót trạng thái lỗi nội bộ. /service/metrics/healthcheck là API cũ đã deprecated từ 3.29.0; tài liệu Sonatype chỉ ra /service/rest/v1/status/check là lựa chọn thay thế. [Sonatype — System Status and Metrics REST API](https://support.sonatype.com/hc/en-us/articles/226254487-System-Status-and-Metrics-REST-API-for-Sonatype-Nexus-Repository)
+For `status/check`, you must parse the response body and each individual check result. Checking only HTTP 200 can miss internal failures. `/service/metrics/healthcheck` is a legacy API deprecated since 3.29.0; Sonatype documentation points to `/service/rest/v1/status/check` as its replacement. [Sonatype — System Status and Metrics REST API](https://support.sonatype.com/hc/en-us/articles/226254487-System-Status-and-Metrics-REST-API-for-Sonatype-Nexus-Repository)
 
-### 4.1. Phân biệt readiness và liveness
+### 4.1. Distinguishing readiness and liveness
 
-- **Liveness:** process/HTTP connector còn phản hồi hay không?
-- **Read readiness:** instance có thể phục vụ thao tác đọc?
-- **Write readiness:** instance có thể nhận thao tác ghi?
-- **System checks:** các thành phần nội bộ được health check báo cáo ra sao?
+- **Liveness:** is the process/HTTP connector still responding?
+- **Read readiness:** can the instance serve read operations?
+- **Write readiness:** can the instance accept write operations?
+- **System checks:** what do internal health check components report?
 
-Nếu CI chỉ tải artifact, read readiness quan trọng. Nếu release job upload, write readiness cũng quan trọng. Một instance có thể trả UI nhưng write bị khóa; vì vậy health check đơn giản không chứng minh publish đang hoạt động.
+If CI only downloads artifacts, read readiness matters most. If release jobs upload, write readiness also matters. An instance may serve the UI while writes are locked; simple health checks do not prove publishing works.
 
-### 4.2. Ví dụ kiểm tra status
+### 4.2. Status check example
 
 ```bash
 NEXUS_URL="https://nexus.example.com"
@@ -104,34 +104,34 @@ curl --fail --silent --show-error \
   "$NEXUS_URL/service/rest/v1/status/writable"
 ```
 
-Hai endpoint status này không cần authentication theo tài liệu Sonatype. Không đưa cùng kết luận cho status/check; endpoint đó cần identity có quyền metrics. Trong môi trường có reverse proxy/load balancer, kiểm tra qua public endpoint và trực tiếp từng backend khi điều tra để phân biệt lỗi edge với lỗi node.
+These two status endpoints do not require authentication per Sonatype documentation. Do not assume the same for `status/check`; that endpoint requires an identity with metrics privileges. Behind reverse proxies/load balancers, check both the public endpoint and direct backends during investigations to distinguish edge errors from node errors.
 
-### 4.3. Không đánh đồng health endpoint với user journey
+### 4.3. Do not equate health endpoints with user journeys
 
-Một health endpoint trả 200 vẫn có thể có các vấn đề:
-- Repository path cụ thể trả 401/403 vì credential/privilege.
-- Proxy upstream lỗi nhưng cached content vẫn phục vụ.
-- Upload bị chặn do write policy hoặc thiếu dung lượng.
-- Docker registry path sai hoặc manifest không có.
-- TLS certificate lỗi trên một hostname riêng.
-- Một repository hoặc format bị hỏng trong khi instance vẫn sống.
+Even when a health endpoint returns 200, problems can still exist:
+- Specific repository paths return 401/403 due to credentials/privileges.
+- Proxy upstreams fail while cached content still serves.
+- Uploads are blocked by write policies or lack of disk space.
+- Docker registry paths are wrong or manifests are missing.
+- TLS certificates fail on a specific hostname.
+- One repository or format is broken while the instance stays up.
 
-Do đó cần synthetic check có kiểm soát cho từng luồng quan trọng, ví dụ tải một artifact canary đã biết hoặc publish vào repository test bằng account monitor giới hạn quyền. Synthetic write phải có cleanup và không dùng release credential.
+Therefore, implement controlled synthetic checks for each critical flow—such as downloading a known canary artifact or publishing to a test repository using a limited monitor account. Synthetic writes must clean up afterward and never use release credentials.
 
-## 5. Prometheus metrics
+## 5. Prometheus Metrics
 
-Nexus Repository có thể xuất metrics định dạng Prometheus. Prometheus scrape endpoint và gửi dữ liệu sang Grafana hoặc hệ thống quan sát tương thích.
+Nexus Repository can export metrics in Prometheus format. Prometheus scrapes the endpoint and sends data to Grafana or compatible observability systems.
 
-**Khác biệt phiên bản:**
-- Trước Nexus 3.81: /service/metrics/prometheus.
-- Nexus 3.81 trở lên: /service/rest/metrics/prometheus.
-- Endpoint yêu cầu authentication với privilege nx-metrics-all (hoặc administrator theo tài liệu).
+**Version differences:**
+- Before Nexus 3.81: `/service/metrics/prometheus`.
+- Nexus 3.81 and later: `/service/rest/metrics/prometheus`.
+- The endpoint requires authentication with the `nx-metrics-all` privilege (or administrator per documentation).
 
-Phải xác minh phiên bản instance trước khi cấu hình scrape. [Sonatype — Prometheus](https://help.sonatype.com/en/prometheus.html)
+Verify your instance version before configuring scrapes. [Sonatype — Prometheus](https://help.sonatype.com/en/prometheus.html)
 
-### 5.1. Prometheus scrape mẫu
+### 5.1. Sample Prometheus scrape
 
-Ví dụ cấu hình minh họa cho Nexus 3.81+:
+Illustrative configuration example for Nexus 3.81+:
 
 ```yaml
 scrape_configs:
@@ -151,155 +151,155 @@ scrape_configs:
           service: artifact-repository
 ```
 
-Cần bảo đảm:
-- Scrape dùng HTTPS và certificate được xác minh.
-- Account scrape chỉ có quyền metrics cần thiết.
-- Credential nằm trong secret file/secret manager, không commit trong YAML.
-- Không cấp account scrape quyền publish, delete hoặc repository administration.
-- Prometheus target health được theo dõi; scrape thất bại là alert riêng.
-- Với HA, xác định cách scrape mỗi node/cluster endpoint phù hợp kiến trúc.
+Ensure:
+- Scraping uses HTTPS and verifies certificates.
+- The scrape account holds only the required metrics permissions.
+- Credentials live in a secret file/secret manager, never committed in YAML.
+- The scrape account is never granted publish, delete, or repository administration rights.
+- Prometheus target health is monitored; scrape failures have their own alert.
+- In HA, determine how to scrape each node/cluster endpoint matching your architecture.
 
-Không sao chép ví dụ scheme HTTP hoặc admin credential vào production. Cấu hình cụ thể tùy topology TLS và Prometheus version.
+Do not copy HTTP-scheme or admin-credential examples into production. Exact configuration depends on TLS topology and Prometheus version.
 
-### 5.2. Metrics nào nên theo dõi?
+### 5.2. Which metrics should be monitored?
 
-Tên metric chính xác và tập metrics thay đổi theo Nexus version, edition và runtime. Khám phá metric thực tế từ endpoint trước khi viết PromQL; không bịa metric name. Nhóm tín hiệu nên đánh giá:
+Exact metric names and metric sets vary by Nexus version, edition, and runtime. Inspect live metrics from the endpoint before writing PromQL; never invent metric names. Signal groups to evaluate:
 
-| Nhóm | Điều cần theo dõi | Liên hệ pipeline |
+| Group | What to monitor | Pipeline tie-in |
 |---|---|---|
-| JVM/process | Heap usage, GC pause/time, thread count, process uptime | Request chậm, timeout, process restart |
-| HTTP/request | Request rate, response status, latency nếu có metric | Download/upload bị chậm hoặc lỗi |
-| Repository | Activity/error theo repository/format nếu có metric | Một format/group gặp lỗi riêng |
-| Proxy/upstream | Outbound failure, remote latency, cache behavior nếu có metric/log | Dependency mới không resolve |
-| Database | Connection, query/pool pressure nếu quan sát được | Search, publish hoặc UI chậm |
-| Blob store/disk | Capacity, free bytes, I/O, growth rate | Upload fail, read/download bị ảnh hưởng |
-| Task | Task duration/failure/backlog | Cleanup, rebuild index hoặc maintenance không hoàn tất |
-| Scrape pipeline | Target up, scrape duration, sample availability | Dashboard có thể mất dữ liệu dù Nexus vẫn sống |
+| JVM/process | Heap usage, GC pauses/time, thread count, process uptime | Slow requests, timeouts, process restarts |
+| HTTP/request | Request rate, response statuses, latency if exposed | Slow or failing downloads/uploads |
+| Repository | Activity/errors by repository/format if exposed | Single format/group failing |
+| Proxy/upstream | Outbound failures, remote latency, cache behavior if in metrics/logs | New dependencies fail to resolve |
+| Database | Connections, query/pool pressure if observable | Slow search, publish, or UI |
+| Blob store/disk | Capacity, free bytes, I/O, growth rate | Failed uploads, degraded reads/downloads |
+| Tasks | Task duration/failures/backlog | Cleanup, reindex, or maintenance incomplete |
+| Scrape pipeline | Target up, scrape duration, sample availability | Dashboards losing data while Nexus stays up |
 
-### 5.3. Đặt ngưỡng theo baseline
+### 5.3. Setting thresholds by baseline
 
-Không áp dụng một con số CPU/heap/latency cho mọi Nexus. Xác định:
-- Baseline giờ thấp tải và giờ CI/release cao điểm.
-- Số pipeline đồng thời và artifact size.
-- P95/P99 latency theo từng operation/read/write nếu có dữ liệu.
-- Tỷ lệ request lỗi và số pipeline job bị ảnh hưởng.
-- Disk growth rate, Blob Store capacity và thời gian còn lại ước tính.
-- Task runtime và lịch task cạnh tranh với giờ build.
-- Alert window đủ dài để loại spike ngắn nhưng đủ nhanh để bảo vệ release.
+Do not apply one CPU/heap/latency number to every Nexus instance. Determine:
+- Off-peak baselines vs. peak CI/release hours.
+- Concurrent pipeline counts and artifact sizes.
+- P95/P99 latency per read/write operation where data exists.
+- Request error rates and number of impacted pipeline jobs.
+- Disk growth rates, Blob Store capacity, and estimated time remaining.
+- Task runtimes and schedules overlapping build hours.
+- Alert windows long enough to filter short spikes yet fast enough to protect releases.
 
-Ngưỡng trong ví dụ chỉ là starting point cho lab, phải chỉnh bằng SLO và dữ liệu vận hành thực tế.
+Thresholds in examples are lab starting points and must be tuned using SLOs and real operational data.
 
-## 6. Logs quan trọng trong Nexus
+## 6. Key Logs in Nexus
 
-Các log thường nằm dưới $data-dir/log/. Theo Sonatype:
+Logs typically reside under `$data-dir/log/`. According to Sonatype:
 
-| File | Nội dung hữu ích | Câu hỏi điều tra |
+| File | Useful contents | Investigation question |
 |---|---|---|
-| nexus.log | Startup/shutdown, hoạt động, warning/error và debug | Nexus gặp exception hoặc dependency nội bộ nào? |
-| request.log | Timestamp, client IP, user ID đã xác thực, user-agent, status, bytes sent, response time | Pipeline nào gọi endpoint nào và nhận lỗi gì? |
-| outbound-request.log | Request từ Nexus tới remote: user, method, URL, status, bytes, response time | Proxy/upstream nào đang lỗi/chậm? |
-| jvm.log | JVM stdout/stderr, thread dump khi được capture | Thread/GC/process có dấu hiệu bất thường? |
-| log/audit/audit.log | Login, thay đổi privilege/config, thao tác nhạy cảm | Ai thay đổi repository/security/policy? |
-| tasks/*.log | Output chi tiết của từng task | Cleanup/reindex/maintenance task fail ở bước nào? |
+| `nexus.log` | Startup/shutdown, activity, warnings/errors, and debug | What internal exception or dependency error did Nexus hit? |
+| `request.log` | Timestamp, client IP, authenticated user ID, user-agent, status, bytes sent, response time | Which pipeline called which endpoint and what error did it get? |
+| `outbound-request.log` | Requests from Nexus to remotes: user, method, URL, status, bytes, response time | Which proxy/upstream is failing or slow? |
+| `jvm.log` | JVM stdout/stderr, thread dumps when captured | Are threads/GC/process showing abnormal signs? |
+| `log/audit/audit.log` | Logins, privilege/config changes, sensitive actions | Who changed a repository/security/policy? |
+| `tasks/*.log` | Detailed output of each task | At which step did a cleanup/reindex/maintenance task fail? |
 
-Sonatype mô tả request và outbound logs được rotate daily; outbound-request log giữ 90 ngày mặc định; task logs mặc định rotate/nén và giữ lịch sử 90 ngày. Cần xác minh retention thực tế và đưa log sang hệ thống tập trung nếu cần thời gian lưu dài hơn. [Sonatype — Logging](https://help.sonatype.com/en/logging.html)
+Sonatype states request and outbound logs rotate daily; outbound-request logs retain 90 days by default; task logs rotate/compress by default and keep 90 days of history. Verify actual retention and ship logs to a centralized platform if longer retention is needed. [Sonatype — Logging](https://help.sonatype.com/en/logging.html)
 
-### 6.1. Correlate pipeline với request log
+### 6.1. Correlating pipelines with request logs
 
-Một incident thường không có cùng một request ID xuyên suốt SCM, runner, reverse proxy và Nexus. Tạo correlation key trong CI:
+An incident rarely shares a single request ID across SCM, runner, reverse proxy, and Nexus. Create correlation keys in CI:
 - Pipeline/job run ID.
-- Commit SHA hoặc release version.
+- Commit SHA or release version.
 - Repository URL/format.
 - Artifact coordinates/path/digest.
-- Job start/end timestamp, timezone.
-- Runner identity và source IP.
-- Nexus principal/service account (không ghi token).
+- Job start/end timestamp and timezone.
+- Runner identity and source IP.
+- Nexus principal/service account (never log tokens).
 
-Ghi các giá trị này vào job summary. Khi điều tra, dùng timestamp và endpoint để lọc request.log/outbound-request.log; so với runner log và nexus.log trong cùng khoảng thời gian.
+Write these values into job summaries. During investigations, filter `request.log`/`outbound-request.log` by timestamp and endpoint, and compare with runner logs and `nexus.log` over the same timeframe.
 
-### 6.2. Audit log dùng khi nào?
+### 6.2. When is the audit log useful?
 
-Audit log giúp điều tra:
-- Role/privilege thay đổi.
-- Repository hoặc cleanup policy được tạo/sửa/xóa.
-- User/realm/certificate thay đổi.
-- Component/asset được thêm/xóa.
-- Task được tạo, schedule, start, finish hoặc fail nếu audit event được ghi.
+The audit log helps investigate:
+- Role/privilege changes.
+- Repository or cleanup policy creation/edits/deletions.
+- User/realm/certificate changes.
+- Component/asset additions/deletions.
+- Task creation, scheduling, starting, finishing, or failing when audited.
 
-Sonatype mô tả audit log tại $data-dir/log/audit/audit.log, log dạng JSON từng event và mặc định rotate daily, lưu tối đa 90 ngày. Không dùng audit log thay request log: audit mô tả thay đổi/hành động được audit; request log ghi HTTP request và response. [Sonatype — Auditing](https://help.sonatype.com/en/auditing.html)
+Sonatype places the audit log at `$data-dir/log/audit/audit.log`, formatted as one JSON event per line, rotating daily and retaining up to 90 days by default. Do not replace `request.log` with `audit.log`: audit records audited changes/actions, whereas request logs record HTTP requests and responses. [Sonatype — Auditing](https://help.sonatype.com/en/auditing.html)
 
-### 6.3. Log Viewer và HA
+### 6.3. Log Viewer and HA
 
-Trong triển khai thông thường, administrator có thể dùng Settings → Logs/Log Viewer để xem log. Sonatype nêu Log Viewer cần privilege nx-all; trong HA deployment, Log Viewer không có trong UI và log được lưu riêng ở từng node. Khi điều tra HA, phải tập hợp log từ node có request hoặc node tạo lỗi; không giả định xem một node sẽ thấy mọi event. [Sonatype — Logging](https://help.sonatype.com/en/logging.html)
+In standard deployments, administrators can view logs via Settings → Logs/Log Viewer. Sonatype states Log Viewer requires the `nx-all` privilege; in HA deployments, Log Viewer is absent from the UI and logs are stored per node. When investigating HA, gather logs from the node receiving requests or generating errors; never assume checking one node reveals every event. [Sonatype — Logging](https://help.sonatype.com/en/logging.html)
 
-Không bật DEBUG/TRACE toàn cục kéo dài. Verbose logging có thể làm log tăng nhanh và ảnh hưởng performance; tăng level có mục tiêu trong thời gian điều tra, ghi lại thay đổi và trả logger về mức bình thường sau đó. Lưu ý audit event được ghi ở INFO; nếu ROOT logger đặt WARN/ERROR, audit event có thể không được ghi như mong đợi.
+Do not leave global DEBUG/TRACE enabled long-term. Verbose logging rapidly inflates log size and hurts performance; raise levels selectively during investigations, document changes, and revert afterward. Note that audit events log at INFO; if the ROOT logger is set to WARN/ERROR, audit events may fail to be recorded as expected.
 
-## 7. Thiết kế SLI/SLO theo pipeline
+## 7. Designing SLIs/SLOs by Pipeline
 
-Định nghĩa SLI từ hành động mà người dùng/pipeline cần hoàn thành, không chỉ từ máy chủ.
+Define SLIs around actions users/pipelines must complete, not solely around server internals.
 
-### 7.1. SLI đề xuất
+### 7.1. Recommended SLIs
 
-| SLI | Công thức/đo lường | Phạm vi |
+| SLI | Formula/measurement | Scope |
 |---|---|---|
-| Read availability | Successful canary downloads / total canary download attempts | Repository group quan trọng |
+| Read availability | Successful canary downloads / total canary download attempts | Critical group repositories |
 | Write availability | Successful canary uploads / total canary upload attempts | Candidate/test hosted |
-| Resolve latency | Thời gian từ client request đến tải artifact thành công | Maven/npm/Docker/Helm |
-| Publish latency | Thời gian upload và verify/readback thành công | Release pipeline |
-| Proxy fetch success | Tỷ lệ fetch upstream thành công khi cần content chưa cache | Mỗi proxy/remote |
-| Pipeline dependency success | Job resolve dependency thành công / tổng job có bước resolve | Theo team/project |
-| Release publish success | Release publish/promote thành công / tổng release attempts hợp lệ | Production |
-| Repository capacity headroom | Free capacity hoặc estimated days to full | Blob Store/disk |
+| Resolve latency | Time from client request to successful artifact download | Maven/npm/Docker/Helm |
+| Publish latency | Time to upload and verify/read back successfully | Release pipelines |
+| Proxy fetch success | Upstream fetch success rate when uncached content is needed | Per proxy/remote |
+| Pipeline dependency success | Jobs resolving dependencies successfully / total jobs with resolve steps | By team/project |
+| Release publish success | Successful release publishes/promotions / total valid release attempts | Production |
+| Repository capacity headroom | Free capacity or estimated days to full | Blob Store/disk |
 
-Không tính vào SLI outage do client sai credential, sai path hoặc source build lỗi nếu mục tiêu SLI là availability của Nexus. Nhưng cần metric riêng để theo dõi 401/403 và pipeline configuration issues; nhóm này vẫn gây gián đoạn delivery dù không phải service outage.
+Exclude client-side wrong credentials, wrong paths, or broken source builds from SLIs if the goal is measuring Nexus availability. However, track 401/403s and pipeline config issues separately; they still disrupt delivery even though they are not service outages.
 
-### 7.2. Ví dụ SLO
+### 7.2. Example SLOs
 
-Ví dụ giả định để nhóm thảo luận:
-- Read canary availability: 99.9% theo tháng cho group dùng bởi production build.
-- Write canary availability: 99.5% theo tháng cho candidate/release workflow.
-- Resolve P95: dưới 2 giây cho artifact canary nhỏ trong điều kiện baseline đã đo.
-- Không có disk/blob store nào vượt ngưỡng critical đã thống nhất.
-- Release critical không bị mất do retention/cleanup policy.
+Hypothetical examples for team discussion:
+- Read canary availability: 99.9% monthly for groups serving production builds.
+- Write canary availability: 99.5% monthly for candidate/release workflows.
+- Resolve P95: under 2 seconds for small canary artifacts under baselined conditions.
+- Zero disks/blob stores exceeding agreed critical thresholds.
+- Zero critical releases lost to retention/cleanup policies.
 
-Các con số phải được đo và phê duyệt theo nhu cầu tổ chức. Không áp dụng cùng SLO cho public upstream proxy, internal release hosted và sandbox repository.
+Targets must be measured and approved per organizational needs. Do not apply identical SLOs to public upstream proxies, internal release hosted repositories, and sandbox repositories.
 
-### 7.3. Error budget và alert
+### 7.3. Error budgets and alerts
 
-Khi SLO còn nhiều error budget, xử lý theo backlog thông thường. Khi budget burn nhanh hoặc release pipeline bị chặn diện rộng, alert page on-call và ưu tiên khôi phục. Với outage ngắn hoặc một job đơn lẻ, tạo ticket/notification thay vì page toàn đội.
+When SLO error budgets are healthy, handle issues through normal backlog workflows. When burn rate spikes or release pipelines are broadly blocked, page on-call and prioritize recovery. For brief glitches or isolated jobs, file tickets/notifications instead of paging the whole team.
 
-Một alert hữu ích cần severity và owner; điều kiện/threshold; window và thời gian duy trì; repository/format/environment bị ảnh hưởng; runbook link; dashboard/query liên quan; hành động an toàn đầu tiên.
+An effective alert includes severity and owner; condition/threshold; window and sustained duration; affected repository/format/environment; runbook link; related dashboard/query; and safe first action.
 
-## 8. Ma trận alert theo ảnh hưởng pipeline
+## 8. Alert Matrix by Pipeline Impact
 
-| Alert | Điều kiện minh họa | Severity | Ảnh hưởng |
+| Alert | Illustrative condition | Severity | Impact |
 |---|---|---|---|
-| Nexus read unavailable | Readiness 503 liên tục hoặc canary read fail trên nhiều repo | Critical | CI/CD không resolve dependency |
-| Nexus write unavailable | Writable status fail hoặc canary upload fail | Critical khi release window | Candidate/release publish bị chặn |
-| Elevated 5xx | Tỷ lệ 5xx tăng so baseline trong 5–10 phút và có pipeline failure | High | Nhiều job fail/timeout |
-| Dependency latency | P95 resolve tăng vượt SLO trong 10 phút | High/Warning | Build kéo dài, queue tăng |
-| Proxy upstream failure | Outbound 5xx/timeout tăng và cache miss dẫn tới resolve fail | High theo remote quan trọng | Dependency mới không tải |
-| Disk/blob capacity | Headroom thấp hoặc dự báo đầy trước lần kiểm tra tiếp | Critical/High | Upload fail hoặc service bất ổn |
-| Database/connection pressure | Pool gần cạn hoặc DB latency vượt baseline | High | Search/publish/request chậm |
-| JVM pressure | Heap/GC liên tục cao cùng latency/error tăng | High | Timeout, 5xx hoặc restart |
-| Task failure | Cleanup/rebuild/index task fail nhiều lần | Warning/High theo task | Capacity/index/maintenance không đúng |
-| Scrape target down | Prometheus không scrape được trong vài chu kỳ | Warning/High nếu mất observability | Mất tín hiệu, chưa chắc Nexus down |
-| Audit/security change | Admin role, realm, repository hoặc certificate thay đổi ngoài change window | High/Security | Trust boundary có thể bị thay đổi |
+| Nexus read unavailable | Continuous readiness 503 or canary read fails across repos | Critical | CI/CD cannot resolve dependencies |
+| Nexus write unavailable | Writable status fails or canary upload fails | Critical during release windows | Candidate/release publishing blocked |
+| Elevated 5xx | 5xx rate rises vs. baseline for 5–10m with pipeline failures | High | Many jobs fail/time out |
+| Dependency latency | Resolve P95 exceeds SLO for 10m | High/Warning | Builds lengthen, queues grow |
+| Proxy upstream failure | Outbound 5xx/timeouts rise and cache misses cause resolve failures | High per critical remote | New dependencies cannot download |
+| Disk/blob capacity | Low headroom or projected full before next check | Critical/High | Upload failures or service instability |
+| Database/connection pressure | Pool near exhaustion or DB latency exceeds baseline | High | Slow search/publish/requests |
+| JVM pressure | Sustained high heap/GC alongside rising latency/errors | High | Timeouts, 5xx, or restarts |
+| Task failure | Repeated cleanup/rebuild/index task failures | Warning/High by task | Incorrect capacity/index/maintenance state |
+| Scrape target down | Prometheus fails to scrape for multiple cycles | Warning/High if blind | Loss of observability, not necessarily Nexus down |
+| Audit/security change | Admin roles, realms, repositories, or certs changed outside change window | High/Security | Trust boundary may be altered |
 
-Threshold như 5–10 phút là điểm bắt đầu để hiệu chỉnh, không phải ngưỡng chuẩn do Sonatype quy định. Với release window hoặc disk forecast có thể cần alert nhanh hơn; với maintenance task ít quan trọng có thể ticket sau nhiều lần fail.
+Thresholds like 5–10 minutes are starting calibration points, not Sonatype-mandated standards. Release windows or disk forecasts may warrant faster alerts; minor maintenance tasks may warrant tickets after multiple failures.
 
-### 8.1. Severity gắn với impact
+### 8.1. Aligning severity with impact
 
-- **Critical/Page:** nhiều pipeline quan trọng không resolve/publish; production deployment/rollback bị chặn; Nexus không read/write ready; capacity sắp hết.
-- **High/Page hoặc urgent ticket:** một format/repository quan trọng lỗi, proxy upstream thiết yếu không fetch được artifact mới, p95 vượt SLO kéo dài.
-- **Warning/Ticket:** task maintenance thất bại nhưng chưa gây tác động trực tiếp; capacity còn headroom; latency lệch baseline nhẹ.
-- **Info:** deployment/restart có kế hoạch, task hoàn tất, thay đổi đã duyệt.
+- **Critical/Page:** multiple critical pipelines cannot resolve/publish; production deployments/rollbacks blocked; Nexus not read/write ready; capacity nearly exhausted.
+- **High/Page or urgent ticket:** one critical format/repository failing, essential proxy upstream unable to fetch new artifacts, sustained P95 SLO breach.
+- **Warning/Ticket:** maintenance task failed without immediate consumer impact; capacity still has headroom; minor latency drift from baseline.
+- **Info:** planned deployments/restarts, task completions, approved changes.
 
-Không page chỉ vì CPU tăng khi tất cả pipeline vẫn khỏe. Kết hợp symptom user-facing và cause metric để tránh alert chỉ dựa vào resource.
+Do not page solely on rising CPU while all pipelines remain healthy. Pair user-facing symptom metrics with cause metrics to avoid purely resource-driven paging.
 
-## 9. Quy tắc alert ví dụ cho Prometheus
+## 9. Example Prometheus Alert Rules
 
-Đây là PromQL minh họa sử dụng metric giả định nexus_canary_request_success do blackbox/synthetic exporter nội bộ tạo; metric này không phải metric mặc định của Nexus. Tạo canary exporter/job của tổ chức và thay tên metric/labels theo triển khai.
+Below is illustrative PromQL using a hypothetical metric `nexus_canary_request_success` generated by an internal blackbox/synthetic exporter; this is not a built-in Nexus metric. Build your organization's canary exporter/job and substitute actual metric names/labels.
 
 ```yaml
 groups:
@@ -338,150 +338,150 @@ groups:
           description: "Check writable status, hosted repository permissions and capacity."
 ```
 
-Với Nexus-exported metrics, mở endpoint của đúng instance để xem tên metric có sẵn. Không copy query dựa trên metric name chưa xác minh. Một số metric có thể được export dưới dạng JVM/system data; pipeline-level synthetic result thường cần exporter/CI event metrics riêng.
+For Nexus-exported metrics, inspect your exact instance endpoint to see available metric names. Never copy queries relying on unverified metric names. Some metrics appear as JVM/system data; pipeline-level synthetic checks typically require dedicated exporter/CI event metrics.
 
-### 9.1. Không tạo alert từ metric không có
+### 9.1. Do not alert on non-existent metrics
 
-Trước khi viết rule:
-1. Scrape metrics endpoint.
-2. Xem danh sách series thực tế.
-3. Xác định type: counter, gauge, histogram/summary.
-4. Kiểm tra label và cardinality.
-5. Viết query thử trên dashboard.
-6. So kết quả với logs và pipeline data.
-7. Test alert bằng tình huống lab.
-8. Lưu rule version control và review.
+Before writing a rule:
+1. Scrape the metrics endpoint.
+2. Inspect the live series list.
+3. Confirm types: counter, gauge, histogram/summary.
+4. Check labels and cardinality.
+5. Test queries on a dashboard.
+6. Cross-check results with logs and pipeline data.
+7. Validate the alert in a lab scenario.
+8. Store rules under version control with review.
 
-Đối với counter, dùng rate()/increase() phù hợp reset; không so counter tích lũy trực tiếp với threshold tức thời. Với histogram, dùng bucket và quantile đúng theo exposition. Nếu Nexus không xuất metric mong muốn, bổ sung synthetic monitor hoặc log-based metric, không giả vờ metric đó tồn tại.
+For counters, use `rate()`/`increase()` properly across resets; never compare cumulative counters directly against instantaneous thresholds. For histograms, use buckets and quantiles per exposition format. If Nexus does not expose a desired metric, add synthetic monitors or log-based metrics rather than assuming the metric exists.
 
-## 10. Điều tra theo triệu chứng pipeline
+## 10. Investigating by Pipeline Symptom
 
-### 10.1. CI không resolve dependency
+### 10.1. CI cannot resolve dependencies
 
-**Triệu chứng:** Maven/npm/Docker/Helm job timeout, 5xx hoặc không tải được artifact.
+**Symptom:** Maven/npm/Docker/Helm jobs time out, hit 5xx, or fail to download artifacts.
 
-Trình tự:
-1. Xác định một job hay nhiều project cùng lỗi.
-2. Lấy repository URL, format, coordinates/tag/digest, thời điểm và runner IP.
-3. Kiểm tra public/group endpoint từ đúng runner.
-4. Gọi read status API và canary read.
-5. Kiểm tra request.log theo thời gian, client, user-agent, path và response code.
-6. Nếu request tới proxy, kiểm tra outbound-request.log để xem remote URL, response, latency và bytes.
-7. Kiểm tra proxy repository remote URL, trạng thái auto-block và cache.
-8. Xác định lỗi DNS/TLS/proxy/auth hay Nexus server.
-9. Khi remote upstream lỗi nhưng cached artifact còn dùng được, thông báo giới hạn: version chưa cache có thể thất bại, artifact cache hit vẫn có thể hoạt động.
-10. Ghi repository/namespace/consumer bị ảnh hưởng và cập nhật incident channel.
+Sequence:
+1. Determine whether one job or multiple projects are failing.
+2. Capture repository URL, format, coordinates/tag/digest, timestamp, and runner IP.
+3. Test the public/group endpoint from that exact runner.
+4. Query the read status API and run a read canary.
+5. Inspect `request.log` by timestamp, client, user-agent, path, and response code.
+6. If routed to a proxy, check `outbound-request.log` for remote URL, response, latency, and bytes.
+7. Check proxy repository remote URL, auto-block status, and cache.
+8. Distinguish DNS/TLS/proxy/auth errors from Nexus server errors.
+9. When remote upstream fails while cached artifacts still work, communicate the scope: uncached versions may fail, cache-hit artifacts still serve.
+10. Document affected repositories/namespaces/consumers and update the incident channel.
 
-Không flush toàn bộ cache hoặc đổi remote URL trong lúc chưa có evidence. Thay đổi đó có thể làm blast radius lớn hơn hoặc xóa dấu vết điều tra.
+Do not flush the entire cache or change remote URLs without evidence. Such changes can widen the blast radius or destroy investigation clues.
 
-### 10.2. CI publish bị 401/403/409
+### 10.2. CI publish hits 401/403/409
 
-**Triệu chứng:** download hoạt động nhưng deploy fail.
+**Symptom:** downloads succeed while deploys fail.
 
-Kiểm tra:
-- 401: credential thiếu/sai/hết hạn, realm hoặc client auth config.
-- 403: principal hợp lệ nhưng thiếu add/edit privilege, content selector hoặc policy chặn.
-- 409: redeploy/version conflict hoặc trạng thái component không cho phép.
-- Repository URL có đúng hosted release/candidate không?
-- Pipeline có đang dùng reader token thay publisher token không?
-- Credential đã rotate nhưng runner vẫn dùng secret cũ?
-- Version/redeploy policy có cấm overwrite?
-- TLS có thành công hay lỗi nằm trước HTTP authorization?
+Check:
+- 401: missing/wrong/expired credentials, realms, or client auth config.
+- 403: valid principal lacking add/edit privileges, content selectors, or blocked by policy.
+- 409: redeploy/version conflict or disallowed component state.
+- Is the repository URL pointing to the right hosted release/candidate repo?
+- Is the pipeline using a reader token instead of a publisher token?
+- Were credentials rotated while the runner still uses old secrets?
+- Does the version/redeploy policy forbid overwrites?
+- Did TLS succeed or fail prior to HTTP authorization?
 
-Dùng audit.log để tìm role/permission change hoặc publisher event; dùng request.log để xem status/path/principal. Không giải quyết mọi 403 bằng cách cấp admin.
+Use `audit.log` to check role/permission changes or publisher events; use `request.log` to inspect statuses/paths/principals. Never solve every 403 by granting admin.
 
-### 10.3. Upload rất chậm hoặc timeout
+### 10.3. Uploads are very slow or time out
 
-Tách upload path:
+Split the upload path:
 - Runner → reverse proxy/load balancer.
 - Reverse proxy → Nexus HTTP connector.
 - Nexus → blob store.
 - Nexus → database metadata.
 
-Kiểm tra:
-1. Request latency/bytes sent trong request log.
-2. 413/502/504 ở reverse proxy.
-3. Nexus log có write/timeout exception không?
-4. Disk free, I/O latency và blob store health.
-5. Database pool/latency và task đang chạy.
-6. Artifact lớn hay mọi upload đều chậm?
-7. Một node hay mọi node?
-8. Có GC pause/thread saturation cùng thời điểm không?
+Check:
+1. Request latency/bytes sent in `request.log`.
+2. 413/502/504 at the reverse proxy.
+3. Write/timeout exceptions in `nexus.log`.
+4. Free disk, I/O latency, and blob store health.
+5. Database pool/latency and concurrent running tasks.
+6. Are only large artifacts slow or all uploads?
+7. One node or all nodes?
+8. Are GC pauses/thread saturation occurring simultaneously?
 
-Không tăng timeout vô hạn trước khi xác định tầng chậm. Timeout lớn hơn có thể giữ connection lâu và làm backlog nặng thêm.
+Do not raise timeouts indefinitely before finding the slow layer. Longer timeouts hold connections open longer and worsen backlogs.
 
-### 10.4. Proxy không tải dependency mới
+### 10.4. Proxy fails to download new dependencies
 
-Kiểm tra:
-- Remote URL/DNS/TLS/credential.
-- outbound-request.log để phân biệt response 401/403/404/429/5xx.
-- HTTP proxy và TLS inspection CA.
+Check:
+- Remote URL/DNS/TLS/credentials.
+- `outbound-request.log` to distinguish 401/403/404/429/5xx responses.
+- HTTP proxy and TLS inspection CA.
 - Proxy auto-block state.
-- Negative cache/metadata cache theo format.
-- Upstream có package/version không?
-- Component đã cache nhưng metadata/manifest không cập nhật?
-- Network egress từ chính Nexus host.
+- Format-specific negative cache/metadata cache.
+- Does the package/version exist upstream?
+- Is the component cached while metadata/manifests fail to refresh?
+- Network egress from the Nexus host itself.
 
-Cached artifact và cold cache là hai tình huống khác nhau. Một pipeline chỉ dùng dependency cũ có thể xanh trong lúc dependency mới không thể fetch; synthetic test nên có cold-cache canary hoặc một artifact remote được chọn an toàn.
+Cached artifacts and cold cache are two different scenarios. A pipeline relying only on older dependencies can stay green while new dependencies fail to fetch; synthetic tests should include a cold-cache canary or a safely chosen remote artifact.
 
-### 10.5. Pipeline lỗi sau cleanup/retention
+### 10.5. Pipelines fail after cleanup/retention
 
-Kiểm tra:
-- Cleanup policy nào gắn với repository?
-- Task nào chạy, start/finish/fail lúc nào?
-- Preview criteria và thời điểm preview.
-- Artifact bị xóa là component hay một asset?
-- Release/rollback inventory có đang tham chiếu version?
-- Có Trash entitlement/restore window cho loại delete đó không?
-- Cleanup-driven delete có nằm trong Trash không? Không giả định có.
-- Có replica/consumer cache còn giữ bytes không?
+Check:
+- Which cleanup policies are attached to the repository?
+- Which tasks ran, and when did they start/finish/fail?
+- Preview criteria and when preview was run.
+- Was a component deleted or a single asset?
+- Are release/rollback inventories referencing that version?
+- Is there a Trash entitlement/restore window for that deletion type?
+- Do cleanup-driven deletions go to Trash? Do not assume they do.
+- Do replicas/consumer caches still hold the bytes?
 
-Dùng tasks/*.log, audit.log, nexus.log và release manifest. Nếu artifact bị xóa nhầm, ưu tiên restore/republish từ nguồn chuẩn theo policy; không thao tác trực tiếp database/blob store.
+Inspect `tasks/*.log`, `audit.log`, `nexus.log`, and release manifests. If artifacts were deleted by mistake, prioritize restoring/republishing from authoritative sources per policy; never manipulate the database/blob store directly.
 
-### 10.6. Dashboard mất metrics
+### 10.6. Dashboards lose metrics
 
-Phân biệt:
-- Nexus target down.
-- Scrape account bị revoke/401.
-- Metrics path sai do version < hoặc >= 3.81.
-- TLS CA/hostname lỗi từ Prometheus.
-- Network policy/firewall chặn scraper.
+Distinguish:
+- Nexus target is down.
+- Scrape account revoked/401.
+- Wrong metrics path for `<` or `>=` 3.81.
+- TLS CA/hostname failure from Prometheus.
+- Network policy/firewall blocking the scraper.
 - Prometheus scrape timeout.
-- Metric series đổi tên sau upgrade.
+- Metric series renamed after upgrade.
 
-Kiểm tra Prometheus target status trước khi kết luận Nexus outage. /status và canary request vẫn có thể hoạt động trong khi scrape bị lỗi.
+Check Prometheus target status before declaring a Nexus outage. `/status` and canary requests can remain healthy while scrapes fail.
 
-## 11. Runbook: từ alert tới recovery
+## 11. Runbook: From Alert to Recovery
 
-Một runbook phải giúp người trực bắt đầu trong vài phút mà không cần nhớ tất cả kiến trúc.
+A runbook should let on-call engineers begin acting within minutes without memorizing the entire architecture.
 
-### 11.1. Header của runbook
+### 11.1. Runbook header
 
 - Service: Nexus Repository.
 - Environment/instance/node.
-- Service owner và on-call contact.
+- Service owner and on-call contacts.
 - Critical repositories/formats.
-- CI projects/workflows phụ thuộc.
-- Dashboard, alert và log search link.
-- Health/metrics endpoint theo version.
-- Change/incident channel.
-- Backup/restore/recovery runbook.
+- Dependent CI projects/workflows.
+- Dashboard, alert, and log search links.
+- Version-appropriate health/metrics endpoints.
+- Change/incident channels.
+- Backup/restore/recovery runbooks.
 - Escalation: network, database, storage, SCM/CI, security.
 
-### 11.2. Triage 10 phút đầu
+### 11.2. First 10 minutes of triage
 
-1. Xác nhận alert là real hay monitor path lỗi.
-2. Kiểm tra /status và /status/writable.
-3. Xác định read hay write đang lỗi.
-4. Chạy canary read/write an toàn.
-5. Xác định project/repository/format và số pipeline fail.
-6. Kiểm tra 5xx/latency trong request log/dashboard.
-7. Kiểm tra outbound errors nếu proxy-related.
-8. Kiểm tra disk/blob/database/JVM và task failure.
-9. Kiểm tra change/audit gần thời điểm bắt đầu.
-10. Ghi blast radius, mitigation và escalation cần thiết.
+1. Confirm whether the alert is real or a monitoring path failure.
+2. Check `/status` and `/status/writable`.
+3. Determine whether reads or writes are failing.
+4. Run safe read/write canaries.
+5. Identify affected projects/repositories/formats and failing pipeline counts.
+6. Check 5xx/latency in request logs/dashboards.
+7. Check outbound errors if proxy-related.
+8. Check disk/blob/database/JVM and task failures.
+9. Check recent changes/audits around the start time.
+10. Document blast radius, mitigation, and required escalation.
 
-Không chạy canary write lên release repository production. Dùng dedicated test hosted repository, object/version duy nhất và cleanup policy thích hợp.
+Never run write canaries against production release repositories. Use a dedicated test hosted repository, unique time/run-based object/version IDs, and an appropriate cleanup policy.
 
 ### 11.3. Decision tree
 
@@ -506,133 +506,133 @@ flowchart TD
 
 ### 11.4. Recovery verification
 
-Không đóng incident chỉ vì alert chuyển xanh:
-- Chạy read canary từ runner/region đại diện.
-- Chạy write canary trong test hosted nếu write path liên quan.
-- Chạy một pipeline thực tế hoặc replay job an toàn.
-- Đọc artifact vừa publish lại, so digest/checksum.
-- Kiểm tra proxy cold-cache và warm-cache nếu upstream bị lỗi.
-- Xác nhận backlog/retry không tạo publish trùng.
-- Theo dõi error rate/latency trong thời gian hậu phục hồi.
-- Ghi nguyên nhân, thay đổi, evidence và follow-up action.
+Do not close an incident merely because an alert turns green:
+- Run a read canary from a representative runner/region.
+- Run a write canary in test hosted if the write path was impacted.
+- Run a real pipeline or safely replay a job.
+- Read back the newly published artifact and compare digests/checksums.
+- Verify proxy cold-cache and warm-cache paths if upstream was impacted.
+- Confirm backlogs/retries do not create duplicate publishes.
+- Monitor error rates/latency during the post-recovery window.
+- Record root cause, changes, evidence, and follow-up actions.
 
-## 12. Các dashboard nên có
+## 12. Dashboards You Should Have
 
-### 12.1. Dashboard điều hành
+### 12.1. Executive/Operations dashboard
 
-- Readiness/status của từng instance/node.
+- Readiness/status per instance/node.
 - Prometheus target up.
-- Request rate, response codes và latency.
-- Synthetic read/write canary theo group/repository quan trọng.
-- P50/P95/P99 theo operation nếu log/metrics cho phép.
-- Pipeline failure count và queue/wait time.
-- Top repository/format theo volume và error.
-- Blob Store/disk capacity và growth forecast.
+- Request rate, response codes, and latency.
+- Synthetic read/write canaries for critical groups/repositories.
+- P50/P95/P99 per operation if supported by logs/metrics.
+- Pipeline failure counts and queue/wait times.
+- Top repositories/formats by volume and errors.
+- Blob Store/disk capacity and growth forecasts.
 
-### 12.2. Dashboard điều tra
+### 12.2. Investigation dashboard
 
-- Outbound remote response code/latency.
-- 401/403/409/429/5xx theo endpoint.
-- Task success/failure/duration.
+- Outbound remote response codes/latency.
+- 401/403/409/429/5xx by endpoint.
+- Task successes/failures/durations.
 - Database connections/latency.
-- JVM heap, GC pause, threads.
-- Audit changes theo thời gian.
-- Node-level differences trong HA.
-- Release/publish events theo principal/repository.
-- Retention/cleanup task timeline.
+- JVM heap, GC pauses, threads.
+- Audit changes over time.
+- Node-level differences in HA.
+- Release/publish events by principal/repository.
+- Retention/cleanup task timelines.
 
-Dashboard vận hành nên dùng panel có owner, legend dễ hiểu, unit rõ (ms, bytes, percent, req/s) và khoảng thời gian mặc định phù hợp. Tránh nhồi mọi metric vào một dashboard duy nhất.
+Operational dashboards should include owners, clear legends, explicit units (ms, bytes, percent, req/s), and sensible default time ranges. Avoid cramming every metric onto a single dashboard.
 
-## 13. HA, node và log aggregation
+## 13. HA, Nodes, and Log Aggregation
 
-Trong HA hoặc môi trường nhiều node:
-- Scrape từng node nếu metric là node-local; thêm cluster/service view nếu có endpoint chung.
-- Giữ label node/instance để phát hiện một node lệch.
-- Thu log từ tất cả node và giữ timestamp/timezone đồng nhất.
-- Correlate nodeId trong audit event.
-- Kiểm tra load balancer health và backend pool.
-- Kiểm tra traffic distribution.
-- Không giả định Log Viewer UI tập hợp log của tất cả node; tài liệu Sonatype nói HA log nằm riêng từng node và Log Viewer không khả dụng trong UI.
-- Kiểm tra database và blob store chung vì một backend có thể ảnh hưởng nhiều node.
+In HA or multi-node environments:
+- Scrape each node if metrics are node-local; add a cluster/service view if a shared endpoint exists.
+- Preserve `node`/`instance` labels to spot a drifting node.
+- Collect logs from all nodes and keep timestamps/timezones aligned.
+- Correlate `nodeId` in audit events.
+- Monitor load balancer health and backend pools.
+- Monitor traffic distribution.
+- Do not assume the Log Viewer UI aggregates logs across all nodes; Sonatype states HA logs live separately on each node and Log Viewer is unavailable in the UI.
+- Monitor shared databases and blob stores, as a single backend can affect multiple nodes.
 
-Nếu chỉ monitor load balancer, lỗi riêng một node có thể bị che bởi node còn khỏe. Nếu chỉ monitor từng node, alert có thể quá nhiều dù service tổng thể đáp ứng SLO; dùng cả node-level và user-path synthetic.
+Monitoring only the load balancer lets healthy nodes mask a failing node. Monitoring only individual nodes can trigger noisy alerts even when the overall service meets SLO; combine node-level checks with user-path synthetics.
 
-## 14. Vận hành alert không gây alert fatigue
+## 14. Operating Alerts Without Alert Fatigue
 
-### 14.1. Grouping và deduplication
+### 14.1. Grouping and deduplication
 
-Group alert theo instance + environment + repository/format. Nếu một outage làm hàng trăm pipeline fail cùng lúc, phát một incident parent có danh sách affected jobs thay vì page một lần cho mỗi request.
+Group alerts by `instance` + `environment` + `repository`/`format`. If an outage breaks hundreds of pipelines at once, emit one parent incident listing affected jobs rather than paging once per request.
 
-Deduplicate theo nguyên nhân chung:
+Deduplicate by shared root cause:
 - Reverse proxy outage.
 - Nexus instance not ready.
 - Shared database failure.
 - Blob store/disk full.
 - Upstream registry down.
 
-### 14.2. Maintenance và suppression
+### 14.2. Maintenance and suppression
 
-- Silence alert trong maintenance window có phê duyệt và thời hạn.
-- Không silence security/audit alert quan trọng chỉ vì đang deploy.
-- Suppress downstream symptom khi root-cause alert đang active nhưng vẫn giữ dashboard.
-- Tự động kết thúc silence khi hết window.
-- Ghi change ID vào annotation.
+- Silence alerts during approved, time-bounded maintenance windows.
+- Never silence critical security/audit alerts simply because a deployment is underway.
+- Suppress downstream symptoms while a root-cause alert is active, while keeping dashboards visible.
+- Automatically expire silences when the window closes.
+- Record change IDs in annotations.
 
-### 14.3. Review alert
+### 14.3. Alert reviews
 
-Hàng tháng hoặc sau incident:
-- Alert nào không dẫn đến hành động?
-- False positive nào lặp lại?
-- Alert nào phát hiện quá muộn?
-- Có pipeline failure không được alert?
-- SLO/error budget có phù hợp không?
-- Runbook có bước lỗi thời sau upgrade?
-- Threshold/canary có cần thay?
-- Owner/on-call contact có đúng?
+Monthly or after incidents:
+- Which alerts led to no action?
+- Which false positives keep recurring?
+- Which alerts fired too late?
+- Were there pipeline failures with no alert?
+- Are SLOs/error budgets still appropriate?
+- Are runbook steps outdated after upgrades?
+- Do thresholds/canaries need adjustment?
+- Are owners/on-call contacts accurate?
 
-## 15. Lab: tạo alert gắn với pipeline canary
+## 15. Lab: Creating Alerts Tied to Pipeline Canaries
 
-**Bối cảnh:** một Nexus lab cung cấp Maven group, Docker group, Maven release hosted và Raw test hosted. Prometheus scrape metrics; synthetic job kiểm tra read/write.
+**Scenario:** a Nexus lab serves a Maven group, a Docker group, a Maven release hosted repository, and a Raw test hosted repository. Prometheus scrapes metrics; synthetic jobs verify reads/writes.
 
-### Phần A — chuẩn bị
+### Part A — preparation
 
-1. Ghi Nexus version/edition và topology.
-2. Kiểm tra status/readiness endpoint.
-3. Xác định Prometheus metrics path đúng version.
-4. Tạo account scrape chỉ có nx-metrics-all.
-5. Cấu hình Prometheus HTTPS scrape và xác minh target UP.
-6. Thu thập baseline trong giờ idle và giờ CI.
-7. Xác định log path và retention đang cấu hình.
+1. Record Nexus version/edition and topology.
+2. Check status/readiness endpoints.
+3. Identify the version-appropriate Prometheus metrics path.
+4. Create a scrape account with only `nx-metrics-all`.
+5. Configure Prometheus HTTPS scraping and confirm the target is UP.
+6. Collect baselines during idle and CI hours.
+7. Identify configured log paths and retention.
 
-### Phần B — read/write canary
+### Part B — read/write canaries
 
-1. Chọn một artifact nhỏ và ổn định cho read canary.
-2. Viết synthetic job kiểm tra tải bằng read-only identity.
-3. Tạo dedicated test hosted repository cho write canary.
-4. Publish một object có ID duy nhất theo thời gian/run ID.
-5. Readback và so SHA-256.
-6. Cleanup object bằng role test giới hạn; không dùng release hosted.
+1. Choose a small, stable artifact for the read canary.
+2. Write a synthetic download job using a read-only identity.
+3. Create a dedicated test hosted repository for the write canary.
+4. Publish an object with a unique timestamp/run-ID identifier.
+5. Read back and compare SHA-256.
+6. Clean up objects with a restricted test role; do not use release hosted.
 
-### Phần C — alert
+### Part C — alerts
 
-1. Tạo alert read canary fail kéo dài.
-2. Tạo alert write canary fail.
-3. Tạo alert cho Prometheus scrape target down.
-4. Thêm dashboard status, latency, 5xx, task, disk và pipeline failures.
-5. Viết runbook với owner và escalation.
-6. Gửi test alert vào kênh lab và xác nhận deduplication.
+1. Create a sustained read canary failure alert.
+2. Create a write canary failure alert.
+3. Create an alert for Prometheus scrape target down.
+4. Add dashboard panels for status, latency, 5xx, tasks, disk, and pipeline failures.
+5. Write a runbook with owner and escalation.
+6. Send a test alert to the lab channel and verify deduplication.
 
-### Phần D — fault injection có kiểm soát
+### Part D — controlled fault injection
 
-Trong lab:
-1. Chặn network từ synthetic runner tới Nexus để test read alert.
-2. Dùng credential test sai để xác minh monitor phân loại 401/403.
-3. Tắt outbound access tới mock upstream để quan sát proxy/cold-cache symptom.
-4. Giới hạn disk ở môi trường lab nếu có sandbox an toàn; không tác động host production.
-5. Tạo task lab fail có kiểm soát để kiểm tra task log alert.
-6. Khôi phục từng phụ thuộc và xác nhận canary/pipeline xanh trở lại.
+In the lab:
+1. Block network access from the synthetic runner to Nexus to test the read alert.
+2. Use wrong test credentials to verify monitoring classifies 401/403.
+3. Disable outbound access to a mock upstream to observe proxy/cold-cache symptoms.
+4. Constrain disk in the lab if a safe sandbox exists; never touch production hosts.
+5. Trigger a controlled lab task failure to test task log alerts.
+6. Restore each dependency and verify canaries/pipelines turn green again.
 
-### Bảng kết quả lab
+### Lab Results Sheet
 
 ```text
 Nexus version / edition: _________________________________
@@ -656,36 +656,36 @@ Runbook owner / escalation: ______________________________
 Recovery verification: ___________________________________
 ```
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao alert nên bắt đầu từ pipeline impact?
-2. Readiness khác liveness và write readiness ở điểm nào?
-3. Vì sao /status/check có thể trả HTTP 200 nhưng có check thất bại?
-4. Prometheus endpoint thay đổi ra sao từ Nexus 3.81?
-5. Vì sao scrape account chỉ nên có quyền metrics?
-6. request.log khác outbound-request.log thế nào?
-7. Audit log hữu ích trong tình huống nào?
-8. Vì sao không thể dùng CPU cao làm proxy duy nhất cho pipeline outage?
-9. SLI read availability nên được đo bằng cách nào?
-10. Vì sao read canary không thay write canary?
-11. Khi Maven resolve fail, cần phân biệt cached và cold-cache thế nào?
-12. 401, 403, 409 và 5xx gợi ý các hướng điều tra nào?
-13. Vì sao không cấp admin để chữa mọi lỗi publish?
-14. Trong HA, vì sao cần log/metric từng node?
-15. Cleanup task fail có thể ảnh hưởng capacity ra sao?
-16. Vì sao preview hoặc metric thiếu không nên được coi là không có vấn đề?
-17. Một runbook tốt cần có thông tin nào trước incident?
-18. Điều kiện nào phải đạt trước khi đóng incident?
+1. Why should alerting start from pipeline impact?
+2. How does readiness differ from liveness and write readiness?
+3. Why can `/status/check` return HTTP 200 while having failed checks?
+4. How did the Prometheus endpoint change in Nexus 3.81?
+5. Why should the scrape account only have metrics privileges?
+6. How does `request.log` differ from `outbound-request.log`?
+7. In what scenarios is the audit log useful?
+8. Why can high CPU not serve as the sole proxy for pipeline outages?
+9. How should the read availability SLI be measured?
+10. Why does a read canary not replace a write canary?
+11. When Maven resolution fails, how do you distinguish cached vs. cold-cache cases?
+12. What investigation paths do 401, 403, 409, and 5xx suggest?
+13. Why should you not grant admin to fix every publish error?
+14. In HA, why are per-node logs/metrics needed?
+15. How can failed cleanup tasks affect capacity?
+16. Why should missing previews or missing metrics not be treated as "no problem"?
+17. What information does a good runbook need before an incident?
+18. What conditions must be met before closing an incident?
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-1. [Sonatype — Prometheus](https://help.sonatype.com/en/prometheus.html) — metrics endpoint, thay đổi path từ Nexus 3.81 và privilege nx-metrics-all.
-2. [Sonatype Support — System Status and Metrics REST API](https://support.sonatype.com/hc/en-us/articles/226254487-System-Status-and-Metrics-REST-API-for-Sonatype-Nexus-Repository) — status, writable, checks, metrics và version availability.
-3. [Sonatype — Logging](https://help.sonatype.com/en/logging.html) — nexus.log, request.log, outbound-request.log, audit/task logs, rotation và Log Viewer.
-4. [Sonatype — Auditing](https://help.sonatype.com/en/auditing.html) — audit event, attributes, event types và retention.
-5. [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html) — task lifecycle và task logs.
-6. [Prometheus — Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/) — scrape jobs, authentication, labels và alerting.
-7. [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/) — rule expressions, duration, labels và annotations.
-8. [Google SRE Book — Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/) — golden signals và monitoring theo user impact.
+1. [Sonatype — Prometheus](https://help.sonatype.com/en/prometheus.html) — metrics endpoints, path changes in Nexus 3.81, and the `nx-metrics-all` privilege.
+2. [Sonatype Support — System Status and Metrics REST API](https://support.sonatype.com/hc/en-us/articles/226254487-System-Status-and-Metrics-REST-API-for-Sonatype-Nexus-Repository) — status, writable, checks, metrics, and version availability.
+3. [Sonatype — Logging](https://help.sonatype.com/en/logging.html) — `nexus.log`, `request.log`, `outbound-request.log`, audit/task logs, rotation, and Log Viewer.
+4. [Sonatype — Auditing](https://help.sonatype.com/en/auditing.html) — audit events, attributes, event types, and retention.
+5. [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html) — task lifecycle and task logs.
+6. [Prometheus — Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/) — scrape jobs, authentication, labels, and alerting.
+7. [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/) — rule expressions, duration, labels, and annotations.
+8. [Google SRE Book — Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/) — golden signals and monitoring by user impact.
 
-> **Tiêu chí hoàn thành:** người học theo dõi được read/write readiness, Prometheus và log của Nexus theo đúng version; định nghĩa SLI/SLO gắn với resolve/publish pipeline; tạo alert có severity, owner, runbook và blast radius; correlate pipeline run với request/outbound/audit/task logs; điều tra từ symptom tới dependency root cause; xác nhận recovery bằng canary/readback/pipeline replay an toàn.
+> **Completion criteria:** learners can monitor read/write readiness, Prometheus, and Nexus logs for their exact version; define SLIs/SLOs tied to resolve/publish pipelines; create alerts with severity, owners, runbooks, and blast radius; correlate pipeline runs with request/outbound/audit/task logs; investigate from symptoms to dependency root causes; and verify recovery via safe canaries/readbacks/pipeline replays.

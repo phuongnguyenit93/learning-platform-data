@@ -1,113 +1,113 @@
-# Vai trò SQL mapper và mức kiểm soát câu lệnh SQL
+# The Role of a SQL Mapper and Level of Control Over SQL Statements
 
-## 1. Vấn đề cần hiểu khi lựa chọn MyBatis
+## 1. The Problem to Understand When Choosing MyBatis
 
-Trong ứng dụng Java làm việc với cơ sở dữ liệu quan hệ, có hai việc liên quan nhưng khác nhau: xác định dữ liệu cần lấy hoặc thay đổi bằng SQL, và chuyển dữ liệu qua lại giữa JDBC với đối tượng Java. MyBatis là một SQL mapper: nó hỗ trợ công việc truyền tham số, thực thi câu lệnh và ánh xạ kết quả, trong khi lập trình viên chủ động viết phần SQL chính.
+In a Java application working with a relational database, there are two related but distinct tasks: specifying the data to retrieve or modify with SQL, and transferring data back and forth between JDBC and Java objects. MyBatis is a SQL mapper: it assists with parameter binding, statement execution, and result mapping, while the developer actively writes the core SQL.
 
-Ví dụ, chức năng tra cứu đơn hàng cần trả về mã đơn, trạng thái và tổng tiền. Nhóm phát triển muốn biết chính xác truy vấn đọc bảng nào, chọn cột nào, dùng điều kiện nào và sắp xếp ra sao. Đồng thời, nhóm không muốn mỗi phương thức đều lặp lại việc tạo `PreparedStatement`, gọi `setLong`, duyệt `ResultSet` và gán từng thuộc tính.
+For example, an order lookup feature needs to return the order code, status, and total amount. The development team wants to know exactly which table the query reads, which columns it selects, which conditions it applies, and how it sorts. At the same time, the team does not want every method to repeat creating a `PreparedStatement`, calling `setLong`, iterating over a `ResultSet`, and assigning each property.
 
-MyBatis đứng ở điểm giao của hai nhu cầu đó. Nó không loại bỏ SQL khỏi ứng dụng; nó tạo một cách tổ chức và thực thi SQL có ánh xạ rõ ràng với mã Java.
+MyBatis sits at the intersection of those two needs. It does not remove SQL from the application; it provides a way to organize and execute SQL with explicit mappings to Java code.
 
-Sau bài này, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Giải thích SQL mapper làm gì trong luồng Java → JDBC → cơ sở dữ liệu.
-- Phân biệt quyền kiểm soát SQL với quyền quyết định kế hoạch thực thi của hệ quản trị.
-- Đọc một Mapper và chỉ ra câu lệnh, tham số, kiểu kết quả, cùng ranh giới giao dịch.
-- Nhận diện trách nhiệm mà ứng dụng vẫn phải đảm nhận khi sử dụng MyBatis.
+- Explain what a SQL mapper does in the Java → JDBC → database flow.
+- Distinguish control over SQL from the DBMS's authority over choosing the execution plan.
+- Read a Mapper and identify the statement, parameters, result type, and transaction boundaries.
+- Recognize the responsibilities the application must still assume when using MyBatis.
 
-## 2. SQL mapper ánh xạ những gì?
+## 2. What Does a SQL Mapper Map?
 
-Từ “mapper” trong MyBatis không chỉ mang nghĩa đổi một hàng dữ liệu thành một đối tượng. Có ba mối liên hệ chính.
+The word "mapper" in MyBatis means more than turning a single data row into an object. There are three primary relationships.
 
-| Mối liên hệ | Ví dụ | Vai trò của MyBatis |
+| Relationship | Example | Role of MyBatis |
 |---|---|---|
-| Phương thức Java ↔ câu lệnh SQL | `findById(101L)` ↔ một câu `SELECT` | Tìm mapped statement dựa vào interface và tên phương thức |
-| Tham số Java ↔ tham số JDBC | `id` ↔ giá trị gắn vào `WHERE order_id = ?` | Đọc giá trị và dùng cơ chế binding của JDBC |
-| Cột kết quả ↔ thuộc tính Java | `total_amount` ↔ `totalAmount` | Đọc giá trị từ `ResultSet` và tạo/điền đối tượng theo cấu hình ánh xạ |
+| Java method ↔ SQL statement | `findById(101L)` ↔ a `SELECT` statement | Looks up the mapped statement based on the interface and method name |
+| Java parameter ↔ JDBC parameter | `id` ↔ value bound to `WHERE order_id = ?` | Reads the value and uses JDBC's binding mechanism |
+| Result column ↔ Java property | `total_amount` ↔ `totalAmount` | Reads values from `ResultSet` and creates/populates objects per mapping configuration |
 
-**Mapped statement** là định nghĩa một thao tác SQL trong MyBatis. Nó bao gồm mã định danh, nội dung SQL và các thông tin như ánh xạ kết quả, tùy chọn thực thi. Một phương thức Mapper thường gọi một mapped statement tương ứng.
+**Mapped statement** is the definition of a SQL operation in MyBatis. It includes an identifier, SQL content, and metadata such as result mapping and execution options. A Mapper method typically invokes a corresponding mapped statement.
 
-**Mapper interface** là interface Java mà ứng dụng dùng để gọi thao tác dữ liệu. MyBatis có thể tạo đối tượng proxy triển khai interface này. Lập trình viên thường không viết lớp triển khai chứa toàn bộ JDBC thủ công.
+**Mapper interface** is the Java interface the application uses to invoke data operations. MyBatis can generate a proxy object implementing this interface. Developers generally do not write an implementation class containing raw JDBC boilerplate.
 
-**`SqlSession`** là API làm việc với MyBatis trong cách sử dụng trực tiếp: lấy Mapper, thực thi thao tác, commit hoặc rollback. Trong môi trường Spring, việc quản lý session và giao dịch thường được tích hợp với cơ chế của Spring; không nên áp dụng máy móc cách quản lý session thủ công vào một luồng đã do Spring quản lý.
+**`SqlSession`** is the API for working with MyBatis in direct usage: obtaining Mappers, executing operations, committing, or rolling back. In a Spring environment, session and transaction management are typically integrated with Spring's mechanisms; manual session management should not be mechanically applied to a flow already managed by Spring.
 
-**`resultMap`** mô tả cách chuyển dữ liệu kết quả sang đối tượng Java. Nó đặc biệt hữu ích khi tên cột khác tên thuộc tính, có dữ liệu lồng nhau hoặc cần quy tắc ánh xạ cụ thể.
+**`resultMap`** describes how to convert result data into Java objects. It is especially useful when column names differ from property names, when nested data is present, or when specific mapping rules are needed.
 
-Những thành phần này tạo ra một hợp đồng dữ liệu: phương thức nhận gì, SQL dùng những giá trị nào và kết quả được biểu diễn bằng kiểu Java nào.
+Together, these components form a data contract: what the method accepts, which values the SQL uses, and which Java type represents the result.
 
-## 3. MyBatis nằm ở đâu trong luồng truy cập dữ liệu?
+## 3. Where Does MyBatis Sit in the Data Access Flow?
 
 ```mermaid
 sequenceDiagram
-    participant S as Service Java
+    participant S as Java Service
     participant M as Mapper proxy / MyBatis
     participant J as JDBC driver
-    participant D as Cơ sở dữ liệu
+    participant D as Database
     S->>M: findById(101)
-    M->>M: Chọn statement, tạo SQL, ánh xạ tham số
-    M->>J: PreparedStatement và giá trị tham số
-    J->>D: Thực thi truy vấn
-    D-->>J: Các hàng kết quả
+    M->>M: Select statement, build SQL, map parameters
+    M->>J: PreparedStatement and parameter values
+    J->>D: Execute query
+    D-->>J: Result rows
     J-->>M: ResultSet
-    M->>M: Ánh xạ cột thành OrderSummary
-    M-->>S: OrderSummary hoặc null
+    M->>M: Map columns to OrderSummary
+    M-->>S: OrderSummary or null
 ```
 
-Đây là luồng đọc thông thường khi truy vấn thực sự đi xuống cơ sở dữ liệu. Cache có thể làm một số lần đọc được phục vụ từ dữ liệu đã lưu; batch có thể trì hoãn một số thao tác ghi tới lúc flush. Vì vậy, không nên đồng nhất mỗi lời gọi Mapper với một lần giao tiếp mạng ngay lập tức.
+This is the typical read flow when a query actually goes down to the database. Caching can serve some reads from stored data; batching can defer some writes until flush. Therefore, you should not equate every Mapper call with an immediate network round trip.
 
-Ở mức JDBC, MyBatis vẫn dựa trên connection, statement và result set. Quyền truy cập dữ liệu, khả năng SQL, isolation, khóa và xử lý truy vấn vẫn phụ thuộc cơ sở dữ liệu cùng cấu hình kết nối.
+At the JDBC level, MyBatis still relies on connections, statements, and result sets. Data access permissions, SQL capabilities, isolation, locking, and query processing still depend on the database and connection configuration.
 
-Một lời gọi Java ngắn không có nghĩa công việc ở cơ sở dữ liệu cũng nhẹ. Phương thức `findAll()` có thể gây đọc hàng triệu hàng; phương thức trả một danh sách đối tượng có quan hệ lồng nhau có thể gây nhiều truy vấn nếu được cấu hình bằng các lần chọn bổ sung.
+A short Java call does not mean the work at the database is light. A `findAll()` method may scan millions of rows; a method returning a list of objects with nested relationships may trigger multiple queries if configured with nested selects.
 
-## 4. “Kiểm soát SQL” cụ thể đến mức nào?
+## 4. How Specific Is "Controlling SQL"?
 
-### 4.1. Những phần lập trình viên chủ động quyết định
+### 4.1. What the Developer Actively Decides
 
-Với MyBatis, lập trình viên thông thường viết hoặc cấu tạo nội dung SQL dùng để truy cập dữ liệu. Các lựa chọn nằm trong phạm vi này gồm:
+With MyBatis, the developer typically writes or constructs the SQL content used for data access. Choices within this scope include:
 
-- Bảng, cột, alias và biểu thức cần truy vấn.
-- Kiểu `JOIN`, điều kiện nối và điều kiện lọc.
-- Cách tổng hợp bằng `GROUP BY`, `HAVING`, hàm tổng hợp hoặc hàm cửa sổ.
-- Thứ tự kết quả và cách phân trang phù hợp với hệ quản trị.
-- Phạm vi cập nhật, cột cần thay đổi và điều kiện bảo vệ thao tác ghi.
-- Cách biểu diễn một truy vấn bằng SQL cố định hoặc các nhánh SQL động.
-- Các đặc tính SQL riêng của hệ quản trị khi ứng dụng cần dùng chúng.
+- Tables, columns, aliases, and expressions to query.
+- `JOIN` types, join conditions, and filter predicates.
+- Aggregation via `GROUP BY`, `HAVING`, aggregate functions, or window functions.
+- Result ordering and pagination suited to the DBMS.
+- Update scope, columns to modify, and guard conditions for write operations.
+- Representing a query with static SQL or dynamic SQL branches.
+- DBMS-specific SQL features when the application needs them.
 
-Ví dụ, nếu chỉ cần mã đơn và tổng tiền, bạn có thể chỉ chọn hai cột đó. MyBatis không buộc phải đọc mọi cột của một bảng hoặc tạo một đối tượng đại diện đầy đủ cho toàn bộ thực thể nghiệp vụ.
+For example, if you only need the order code and total amount, you can select only those two columns. MyBatis does not force you to read every column of a table or construct an object representing the entire business entity.
 
-### 4.2. Những phần MyBatis thực hiện theo cấu hình
+### 4.2. What MyBatis Performs According to Configuration
 
-MyBatis giúp kết nối SQL với chương trình Java:
+MyBatis connects SQL to the Java program:
 
-- Định vị câu lệnh được gọi từ Mapper.
-- Tạo nội dung SQL cuối cùng từ câu lệnh và nhánh động.
-- Gắn giá trị tham số, thường qua `PreparedStatement`.
-- Chuyển kiểu dữ liệu thông qua TypeHandler.
-- Ánh xạ kết quả về đối tượng, danh sách hoặc kiểu giá trị phù hợp.
-- Phối hợp cơ chế executor, cache và batch khi được cấu hình.
+- Locating the statement invoked from the Mapper.
+- Producing the final SQL content from the statement and dynamic branches.
+- Binding parameter values, usually via `PreparedStatement`.
+- Converting data types through TypeHandlers.
+- Mapping results back to objects, lists, or appropriate value types.
+- Coordinating executors, caches, and batching when configured.
 
-Đó là tự động hóa cơ chế truy cập dữ liệu, không phải tự quyết định toàn bộ nghiệp vụ hay tự thiết kế truy vấn tối ưu.
+That is automation of the data access mechanics, not deciding business logic or automatically designing optimal queries.
 
-### 4.3. Những phần cơ sở dữ liệu vẫn quyết định
+### 4.3. What the Database Still Decides
 
-Viết rõ SQL không đồng nghĩa ép được cơ sở dữ liệu thực thi theo một thuật toán cố định. Bộ tối ưu truy vấn có thể lựa chọn thứ tự join, kiểu scan và cách dùng index dựa trên SQL, index, thống kê và dữ liệu thực tế.
+Writing explicit SQL does not mean forcing the database to execute with a fixed algorithm. The query optimizer may choose join order, scan type, and index usage based on the SQL, indexes, statistics, and actual data.
 
-| Bạn kiểm soát trực tiếp | Bạn cần kiểm chứng ở cơ sở dữ liệu |
+| What you control directly | What you need to verify at the database |
 |---|---|
-| Có điều kiện `customer_id = ?` trong SQL | Điều kiện đó có dùng index trong tình huống thực tế không |
-| Có `ORDER BY order_id` | Cơ sở dữ liệu có phải sort thêm không |
-| Chỉ chọn bốn cột | Tổng lượng dữ liệu và chi phí truy vấn thực tế là bao nhiêu |
-| Gọi một statement có `JOIN` | Kế hoạch join và số hàng trung gian có phù hợp không |
+| Having `customer_id = ?` in SQL | Whether that predicate actually uses an index in real scenarios |
+| Having `ORDER BY order_id` | Whether the database has to perform an extra sort |
+| Selecting only four columns | What the total data volume and actual query cost are |
+| Calling a statement with a `JOIN` | Whether the join plan and intermediate row count are appropriate |
 
-Quyền chủ động viết SQL tạo điều kiện để phân tích và tối ưu. Nó không phải cam kết hiệu năng. Muốn đánh giá hiệu năng, vẫn cần quan sát SQL thực thi, tham số đại diện, kế hoạch truy vấn và tải thực tế.
+Control over writing SQL enables analysis and optimization. It is not a guarantee of performance. To evaluate performance, you still need to inspect the executed SQL, representative parameters, query execution plan, and actual load.
 
-Plugin hoặc interceptor cũng có thể chỉnh sửa hành vi thực thi, chẳng hạn thêm phân trang hay điều kiện dữ liệu. Khi dùng chúng, cần xem SQL cuối cùng thực sự được gửi tới JDBC, thay vì chỉ dựa vào đoạn SQL trong Mapper.
+Plugins or interceptors can also modify execution behavior, such as adding pagination or data filters. When using them, inspect the final SQL actually sent to JDBC rather than relying solely on the SQL snippet in the Mapper.
 
-## 5. Một ví dụ xuyên suốt: đọc thông tin đơn hàng
+## 5. End-to-End Example: Reading Order Information
 
-Ví dụ sau dùng cú pháp PostgreSQL và cách dùng MyBatis trực tiếp, chưa có Spring. Mục đích là làm rõ hợp đồng giữa SQL và Java; đây không phải cấu hình triển khai hoàn chỉnh. Để chạy cần thư viện MyBatis, JDBC driver PostgreSQL, cơ sở dữ liệu có dữ liệu mẫu và các lớp/resource đặt đúng vị trí classpath. Phiên bản thư viện cần theo cấu hình của dự án.
+The following example uses PostgreSQL syntax and direct MyBatis usage, without Spring. The goal is to clarify the contract between SQL and Java; this is not a complete deployment configuration. Running it requires the MyBatis library, the PostgreSQL JDBC driver, a database with sample data, and classes/resources placed in the proper classpath locations. Library versions should follow the project configuration.
 
-### 5.1. Dữ liệu nguồn
+### 5.1. Source Data
 
 ```sql
 CREATE TABLE purchase_order (
@@ -126,9 +126,9 @@ INSERT INTO purchase_order (
     (103, 8, 'ORD-103', 'PAID', 400000.00);
 ```
 
-Ứng dụng cần tìm một đơn bằng khóa chính và chỉ lấy bốn cột để hiển thị. `customer_id` có trong bảng nhưng không cần nằm trong đối tượng kết quả của thao tác này.
+The application needs to look up an order by primary key and retrieve only four columns for display. `customer_id` exists in the table but does not need to appear in the result object for this operation.
 
-### 5.2. Kiểu Java biểu diễn kết quả
+### 5.2. Java Type Representing the Result
 
 ```java
 package vn.learning.mybatis;
@@ -159,9 +159,9 @@ public class OrderSummary {
 }
 ```
 
-`BigDecimal` phù hợp với giá trị tiền cần biểu diễn thập phân chính xác trong ví dụ. `OrderSummary` là mô hình kết quả của truy vấn; nó không phải bản sao bắt buộc của toàn bộ bảng.
+`BigDecimal` fits monetary values requiring exact decimal representation in the example. `OrderSummary` is the query's result model; it is not a mandatory mirror of the entire table.
 
-### 5.3. Mapper interface
+### 5.3. Mapper Interface
 
 ```java
 package vn.learning.mybatis;
@@ -173,11 +173,11 @@ public interface OrderMapper {
 }
 ```
 
-`@Param("id")` đặt tên tham số dùng trong SQL. Khi một phương thức có nhiều tham số, đặt tên rõ ràng giúp câu lệnh dễ đọc và không phụ thuộc việc suy luận tên tham số từ thông tin biên dịch.
+`@Param("id")` names the parameter used in SQL. When a method has multiple parameters, explicit naming keeps the statement readable and avoids relying on parameter name inference from compiler metadata.
 
-### 5.4. SQL và ánh xạ tường minh
+### 5.4. Explicit SQL and Mapping
 
-Đặt resource XML tại `vn/learning/mybatis/OrderMapper.xml`:
+Place the XML resource at `vn/learning/mybatis/OrderMapper.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -202,21 +202,21 @@ public interface OrderMapper {
 </mapper>
 ```
 
-Các mối liên hệ cần đọc được trong đoạn XML:
+Relationships to read in the XML snippet:
 
-1. `namespace` trùng tên đầy đủ của Mapper interface.
-2. `id="findById"` trùng tên phương thức cần gọi. Trong ví dụ này, mã định danh statement là `vn.learning.mybatis.OrderMapper.findById`.
-3. `#{id}` lấy tham số mang tên `id`.
-4. `resultMap="orderSummaryMap"` chọn quy tắc chuyển cột sang thuộc tính.
-5. `autoMapping="false"` làm rõ rằng ví dụ dùng những ánh xạ được khai báo, không dựa vào việc tự đoán tên cột.
+1. `namespace` matches the fully qualified name of the Mapper interface.
+2. `id="findById"` matches the method name to invoke. In this example, the statement identifier is `vn.learning.mybatis.OrderMapper.findById`.
+3. `#{id}` reads the parameter named `id`.
+4. `resultMap="orderSummaryMap"` selects the column-to-property conversion rules.
+5. `autoMapping="false"` makes it clear that the example uses only declared mappings, without relying on guessing column names.
 
-Phần tử `<id>` nhận diện trường định danh trong ánh xạ; nó không tạo khóa chính hay ràng buộc duy nhất trong cơ sở dữ liệu. Chính `PRIMARY KEY` trong DDL mới bảo đảm `order_id` không trùng.
+The `<id>` element identifies the identifier field in the mapping; it does not create a primary key or unique constraint in the database. `PRIMARY KEY` in the DDL is what guarantees `order_id` does not duplicate.
 
-Ở đây dùng `resultMap` vì `order_code` cần ánh xạ sang `code`, còn `total_amount` sang `totalAmount`. Với truy vấn đơn giản, có thể dùng alias và `resultType` phù hợp. Không nên cho rằng mọi tên cột dạng snake_case luôn tự chuyển thành camelCase nếu chưa cấu hình quy tắc tương ứng.
+Here `resultMap` is used because `order_code` needs to map to `code` and `total_amount` to `totalAmount`. For simple queries, aliases and `resultType` can be used appropriately. You should not assume every snake_case column name automatically converts to camelCase unless the corresponding rule is configured.
 
-### 5.5. Kết nối SQL với một session
+### 5.5. Connecting SQL with a Session
 
-Đặt resource `mybatis-config.xml` trên classpath:
+Place the `mybatis-config.xml` resource on the classpath:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -241,9 +241,9 @@ Phần tử `<id>` nhận diện trường định danh trong ánh xạ; nó kh�
 </configuration>
 ```
 
-Các `${jdbc...}` ở đây là biến thuộc tính cấu hình được cấp lúc dựng factory. Chúng không phải vị trí nhận chuỗi tùy ý từ người dùng để ghép vào SQL. `UNPOOLED` được dùng để giữ ví dụ ngắn; cấu hình connection pool của ứng dụng thực tế cần được lựa chọn riêng.
+The `${jdbc...}` placeholders here are configuration property variables supplied when building the factory. They are not slots for arbitrary user strings concatenated into SQL. `UNPOOLED` is used to keep the example short; a production application's connection pool configuration must be chosen separately.
 
-Đoạn gọi sau giả định ba biến môi trường `JDBC_URL`, `JDBC_USERNAME`, `JDBC_PASSWORD` đã được thiết lập phù hợp với cơ sở dữ liệu mẫu:
+The calling code below assumes three environment variables `JDBC_URL`, `JDBC_USERNAME`, and `JDBC_PASSWORD` are configured to match the sample database:
 
 ```java
 package vn.learning.mybatis;
@@ -271,7 +271,7 @@ public class ReadOrderExample {
             OrderMapper mapper = session.getMapper(OrderMapper.class);
             OrderSummary order = mapper.findById(101L);
             if (order == null) {
-                System.out.println("Không tìm thấy đơn hàng");
+                System.out.println("Order not found");
             } else {
                 System.out.println(order.getCode() + ": " + order.getTotalAmount());
             }
@@ -281,22 +281,22 @@ public class ReadOrderExample {
     private static String requiredEnv(String name) {
         String value = System.getenv(name);
         if (value == null || value.isEmpty()) {
-            throw new IllegalStateException("Thiếu biến môi trường: " + name);
+            throw new IllegalStateException("Missing environment variable: " + name);
         }
         return value;
     }
 }
 ```
 
-Với dữ liệu mẫu, đơn `101` được ánh xạ thành đối tượng có `code` là `ORD-101`, `status` là `PAID` và `totalAmount` tương ứng `250000.00`.
+With the sample data, order `101` maps to an object with `code` equal to `ORD-101`, `status` equal to `PAID`, and `totalAmount` equal to `250000.00`.
 
-`SqlSessionFactory` thường được dựng một lần cho cấu hình ứng dụng rồi tái sử dụng. `SqlSession` trực tiếp không dùng chung giữa nhiều luồng; hãy giới hạn vòng đời theo đơn vị công việc và đóng sau khi dùng. Đoạn `try` với resource ở trên bảo đảm session được đóng cả khi có lỗi.
+`SqlSessionFactory` is typically built once per application configuration and reused. A direct `SqlSession` is not shared across multiple threads; limit its lifecycle to a unit of work and close it after use. The `try`-with-resources block above ensures the session is closed even if an error occurs.
 
-Vì `findById` trả một đối tượng đơn, không có hàng phù hợp thì kết quả là `null`; nếu SQL trả nhiều hàng cho một phép chọn đơn như vậy, MyBatis báo lỗi thay vì tự chọn tùy ý một hàng. Trong ví dụ, điều kiện theo khóa chính bảo đảm nhiều nhất một hàng.
+Because `findById` returns a single object, no matching row yields `null`; if the SQL returns multiple rows for such a single-row select, MyBatis throws an error instead of arbitrarily picking one row. In the example, the primary key condition guarantees at most one row.
 
-### 5.6. SQL thực thi và dữ liệu tham số là hai phần khác nhau
+### 5.6. Executed SQL and Parameter Data Are Two Separate Parts
 
-Về ý nghĩa JDBC, câu truy vấn là:
+At the JDBC level, the query is:
 
 ```sql
 SELECT order_id, order_code, status, total_amount
@@ -304,15 +304,15 @@ FROM purchase_order
 WHERE order_id = ?
 ```
 
-Giá trị `101` được binding riêng vào placeholder. Việc log hiển thị SQL và tham số trên một hay nhiều dòng không làm thay đổi nguyên tắc này.
+The value `101` is bound separately to the placeholder. Whether logs display the SQL and parameters on one line or multiple lines does not change this principle.
 
-Bạn đã chủ động chọn bảng, cột và điều kiện. MyBatis hỗ trợ việc đưa `101L` xuống JDBC và chuyển hàng dữ liệu về `OrderSummary`.
+You actively chose the table, columns, and condition. MyBatis assists by sending `101L` down to JDBC and converting the data row into `OrderSummary`.
 
-## 6. SQL động vẫn là SQL do ứng dụng chịu trách nhiệm
+## 6. Dynamic SQL Is Still SQL Owned by the Application
 
-SQL động hữu ích khi người dùng có thể lọc theo trạng thái hoặc bỏ qua bộ lọc đó. Lập trình viên định nghĩa các nhánh hợp lệ; MyBatis đánh giá điều kiện để tạo câu lệnh tương ứng.
+Dynamic SQL is useful when the user can filter by status or omit that filter. The developer defines the valid branches; MyBatis evaluates the conditions to produce the corresponding statement.
 
-Thêm phương thức sau vào `OrderMapper` của ví dụ; bổ sung import `java.util.List`:
+Add the following method to the example's `OrderMapper`; also add `import java.util.List;`:
 
 ```java
 List<OrderSummary> search(
@@ -323,7 +323,7 @@ List<OrderSummary> search(
 );
 ```
 
-Thêm statement này bên trong phần tử `<mapper>` hiện có, để tái sử dụng `orderSummaryMap`:
+Add this statement inside the existing `<mapper>` element to reuse `orderSummaryMap`:
 
 ```xml
 <select id="search" resultMap="orderSummaryMap">
@@ -340,44 +340,44 @@ Thêm statement này bên trong phần tử `<mapper>` hiện có, để tái s�
 </select>
 ```
 
-Với dữ liệu mẫu:
+With the sample data:
 
-- `search(7L, null, 20, 0)` trả hai đơn `101`, `102`.
-- `search(7L, "PAID", 20, 0)` chỉ trả đơn `101`.
-- `search(7L, "NEW", 20, 0)` chỉ trả đơn `102`.
+- `search(7L, null, 20, 0)` returns two orders `101`, `102`.
+- `search(7L, "PAID", 20, 0)` returns only order `101`.
+- `search(7L, "NEW", 20, 0)` returns only order `102`.
 
-`<where>` hỗ trợ ghép mệnh đề `WHERE` và xử lý tiền tố `AND`/`OR` dư khi cần. Nó không xác nhận rằng điều kiện nghiệp vụ đã đầy đủ. Trong ví dụ, điều kiện khách hàng luôn tồn tại; việc bỏ trạng thái không biến truy vấn thành đọc mọi khách hàng.
+`<where>` helps assemble the `WHERE` clause and strips leading `AND`/`OR` prefixes when needed. It does not verify that business conditions are complete. In the example, the customer condition is always present; omitting the status does not turn the query into reading all customers.
 
-Lớp gọi vẫn cần kiểm tra `limit > 0`, giới hạn kích thước trang tối đa và yêu cầu `offset >= 0`. Nếu API chỉ cho phép khách hàng xem đơn của chính họ, `customerId` phải được xác định hoặc kiểm tra từ ngữ cảnh đã xác thực; chỉ có `@Param` và placeholder không tạo ra phân quyền.
+The calling layer still needs to validate `limit > 0`, cap maximum page size, and require `offset >= 0`. If the API only allows customers to view their own orders, `customerId` must be derived or verified from the authenticated context; `@Param` and placeholders alone do not enforce authorization.
 
-`ORDER BY order_id ASC` làm thứ tự xác định trên khóa duy nhất. Tuy vậy, dữ liệu thay đổi giữa hai lần đọc vẫn có thể ảnh hưởng phân trang bằng offset. Với dữ liệu lớn hoặc yêu cầu nhất quán khác, cần cân nhắc cách phân trang và giao dịch phù hợp. MyBatis không tự quyết định những lựa chọn đó.
+`ORDER BY order_id ASC` makes ordering deterministic on a unique key. Nevertheless, data changing between two reads can still affect offset-based pagination. For large datasets or different consistency requirements, appropriate pagination and transaction strategies must be considered. MyBatis does not make those choices for you.
 
-Cú pháp `LIMIT ... OFFSET ...` ở ví dụ là một quyết định SQL theo hệ quản trị. MyBatis không tự dịch câu lệnh này sang mọi dialect khác.
+The `LIMIT ... OFFSET ...` syntax in the example is a DBMS-specific SQL decision. MyBatis does not automatically translate this statement across all dialects.
 
-## 7. Kiểm soát SQL đi kèm trách nhiệm binding an toàn
+## 7. SQL Control Comes with Safe Binding Responsibility
 
-### 7.1. Dùng `#{}` cho giá trị dữ liệu
+### 7.1. Use `#{}` for Data Values
 
 ```xml
 WHERE status = #{status}
 ```
 
-Với cách thực thi prepared statement thông thường, `#{status}` tạo một tham số JDBC. Chuỗi do người dùng cung cấp được xử lý như giá trị, không trở thành một mảnh cú pháp SQL.
+Under normal prepared statement execution, `#{status}` creates a JDBC parameter. A user-supplied string is treated as a value, not as a fragment of SQL syntax.
 
-Trong khi đó:
+Meanwhile:
 
 ```xml
-<!-- Không nhận trực tiếp status từ đầu vào người dùng theo cách này. -->
+<!-- Do not accept status directly from user input this way. -->
 WHERE status = '${status}'
 ```
 
-`${status}` thay thế nội dung chuỗi vào câu lệnh trước khi thực thi. Nó không tự escape để biến đầu vào thành giá trị an toàn. Nếu chuỗi đến từ đầu vào không tin cậy, cách viết này có thể làm thay đổi cấu trúc truy vấn và tạo SQL injection.
+`${status}` substitutes the string content directly into the statement before execution. It does not automatically escape input to make it a safe value. If the string comes from untrusted input, writing it this way can alter the query structure and create SQL injection.
 
-### 7.2. Placeholder không thay thế được tên cột hoặc từ khóa SQL
+### 7.2. Placeholders Cannot Replace Column Names or SQL Keywords
 
-Không nên viết `ORDER BY #{sortColumn}` rồi mong cơ sở dữ liệu dùng tên cột từ tham số. Placeholder biểu diễn giá trị, không phải một định danh SQL như tên cột.
+You should not write `ORDER BY #{sortColumn}` and expect the database to use a column name from the parameter. A placeholder represents a value, not a SQL identifier such as a column name.
 
-Khi cần sắp xếp động, hãy ánh xạ lựa chọn đầu vào sang các mảnh SQL cố định. Ví dụ, với một statement có tham số `sortBy`, có thể dùng:
+When dynamic sorting is needed, map the input choice to fixed SQL fragments. For instance, with a statement having a `sortBy` parameter, you can use:
 
 ```xml
 <choose>
@@ -390,25 +390,25 @@ Khi cần sắp xếp động, hãy ánh xạ lựa chọn đầu vào sang các
 </choose>
 ```
 
-Nếu áp dụng vào `search`, thêm `@Param("sortBy") String sortBy` vào chữ ký phương thức và thay mệnh đề `ORDER BY` cũ bằng khối trên. Không đặt hai mệnh đề `ORDER BY` liên tiếp.
+If applied to `search`, add `@Param("sortBy") String sortBy` to the method signature and replace the old `ORDER BY` clause with the block above. Do not place two consecutive `ORDER BY` clauses.
 
-Trong cách này, chuỗi đầu vào chỉ chọn giữa các nhánh đã được lập trình viên cho phép. Nó không được chèn nguyên văn vào SQL. Đây là ví dụ cho thấy “chủ động viết SQL” bao gồm việc giới hạn những câu lệnh ứng dụng được phép tạo.
+In this approach, the input string only selects among branches allowed by the developer. It is not inserted verbatim into SQL. This illustrates that "actively writing SQL" includes restricting which statements the application is permitted to construct.
 
-Binding còn khác với kiểm tra nghiệp vụ: `#{limit}` giúp truyền giá trị theo cơ chế JDBC, nhưng không ngăn người dùng yêu cầu một triệu bản ghi. Các ràng buộc nghiệp vụ vẫn phải được kiểm tra ở nơi phù hợp.
+Binding also differs from business validation: `#{limit}` passes a value via JDBC mechanics, but it does not stop a user from requesting one million records. Business constraints must still be checked at the appropriate layer.
 
-## 8. Đặt MyBatis cạnh JDBC và ORM để hiểu đúng vai trò
+## 8. Placing MyBatis Alongside JDBC and ORM to Understand Its Role
 
-Đối chiếu dưới đây nói về cách sử dụng điển hình. Một ORM vẫn có thể cho phép native SQL; MyBatis cũng có thể kết hợp với công cụ sinh SQL hoặc provider. Cần đánh giá cách dự án thực sự sử dụng công cụ, không chỉ tên thư viện.
+The comparison below refers to typical usage. An ORM can still allow native SQL; MyBatis can also be combined with SQL builders or providers. You should evaluate how a project actually uses a tool, not just the library name.
 
-| Khía cạnh | JDBC trực tiếp | MyBatis theo cách dùng trong bài | ORM với cơ chế quản lý thực thể |
+| Aspect | Raw JDBC | MyBatis as used in this lesson | ORM with entity management |
 |---|---|---|---|
-| Nguồn SQL chủ đạo | Lập trình viên viết | Lập trình viên viết trong XML, annotation hoặc provider | Thường sinh từ ánh xạ thực thể và API truy vấn; có thể có SQL riêng |
-| Binding và đọc kết quả | Thường tự viết hoặc dùng tiện ích bổ trợ | Framework thực hiện theo tham số và ánh xạ | Framework thực hiện theo ánh xạ và mô hình quản lý |
-| Mô hình trả về | Tự chọn và tự ánh xạ | Có thể là DTO, giá trị, đối tượng hoặc danh sách | Thường gắn với thực thể; cũng hỗ trợ projection/DTO |
-| Thay đổi một đối tượng sau khi đọc | Không tự ghi xuống DB | Không tự ghi xuống DB | Có thể được phát hiện và đồng bộ nếu thực thể đang được quản lý |
-| Điều chỉnh SQL theo hệ quản trị | Tự đảm nhận | Tự đảm nhận phần SQL đã viết | Một phần do ORM/dialect hỗ trợ; SQL riêng vẫn cần xem xét |
+| Primary SQL source | Written by developer | Written by developer in XML, annotations, or providers | Usually generated from entity mappings and query APIs; custom SQL remains possible |
+| Binding and result reading | Usually written manually or via helper utilities | Performed by framework per parameters and mappings | Performed by framework per mappings and management model |
+| Return model | Manually chosen and mapped | Can be DTOs, values, objects, or lists | Usually tied to entities; also supports projections/DTOs |
+| Modifying an object after reading | Not automatically persisted to DB | Not automatically persisted to DB | Can be detected and synchronized if the entity is managed |
+| DBMS SQL adaptation | Handled manually | Handled manually for written SQL | Partly handled by ORM/dialect; native SQL still requires review |
 
-Khác biệt quan trọng là MyBatis không cung cấp cơ chế quản lý vòng đời thực thể và tự phát hiện thay đổi giống một persistence context của ORM. Ví dụ:
+An important difference is that MyBatis does not provide entity lifecycle management and automatic change detection like an ORM persistence context. For example:
 
 ```java
 OrderSummary order = mapper.findById(101L);
@@ -417,23 +417,23 @@ if (order != null) {
 }
 ```
 
-Đoạn trên chỉ thay đổi đối tượng Java trong bộ nhớ. Nó không tự tạo câu `UPDATE`. Muốn ghi xuống cơ sở dữ liệu, ứng dụng phải gọi thao tác ghi phù hợp và hoàn tất giao dịch.
+The snippet above only modifies the Java object in memory. It does not automatically generate an `UPDATE` statement. To write to the database, the application must invoke the appropriate write operation and complete the transaction.
 
-Tương tự, khai báo quan hệ trong `resultMap` là mô tả cách dựng kết quả. Nó không tự biến việc sửa một danh sách con thành chuỗi thao tác insert/update/delete theo mô hình cascade của ORM.
+Similarly, declaring relationships in `resultMap` describes how to assemble results. It does not automatically turn modifying a child list into a cascade of insert/update/delete operations like an ORM.
 
-Do đó, một tiêu chí lựa chọn thực tế là: nhóm có muốn chủ động sở hữu và bảo trì SQL cho từng nhu cầu truy cập dữ liệu không? Nếu có, MyBatis cung cấp cơ chế giúp thực hiện điều đó có tổ chức. Nếu phần lớn công việc dựa trên quản lý thực thể và đồng bộ thay đổi, cần đánh giá nhu cầu đó riêng trước khi chọn công cụ.
+Therefore, a practical selection criterion is: does the team want to actively own and maintain SQL for each data access need? If yes, MyBatis provides mechanisms to do so in an organized way. If most of the work relies on entity management and change synchronization, that need should be evaluated separately before choosing a tool.
 
-## 9. Câu lệnh SQL không tự xác định toàn bộ giao dịch
+## 9. A SQL Statement Does Not Define the Entire Transaction
 
-Một câu `UPDATE` được viết đúng chưa đủ để bảo đảm toàn bộ nghiệp vụ đúng. Xét yêu cầu chỉ chuyển đơn từ `NEW` sang `PAID`.
+A properly written `UPDATE` statement is not enough to guarantee the entire business operation is correct. Consider the requirement to transition an order only from `NEW` to `PAID`.
 
-Thêm vào Mapper:
+Add to the Mapper:
 
 ```java
 int markPaid(@Param("id") long id);
 ```
 
-Thêm statement vào cùng XML:
+Add the statement to the same XML:
 
 ```xml
 <update id="markPaid">
@@ -444,9 +444,9 @@ Thêm statement vào cùng XML:
 </update>
 ```
 
-Điều kiện `status = 'NEW'` nằm ngay trong thao tác cập nhật, giúp tránh việc kiểm tra trạng thái ở Java rồi cập nhật vô điều kiện sau đó. Đây là quyền kiểm soát SQL có ý nghĩa trực tiếp với tính đúng đắn nghiệp vụ.
+The `status = 'NEW'` condition sits directly in the update operation, avoiding checking the status in Java and then updating unconditionally afterward. This is SQL control with direct impact on business correctness.
 
-Với cấu hình JDBC trực tiếp trong ví dụ, có thể gọi:
+With the direct JDBC setup in the example, you can invoke:
 
 ```java
 try (SqlSession session = factory.openSession(false)) {
@@ -454,7 +454,7 @@ try (SqlSession session = factory.openSession(false)) {
         OrderMapper mapper = session.getMapper(OrderMapper.class);
         int changed = mapper.markPaid(102L);
         if (changed != 1) {
-            throw new IllegalStateException("Không thể chuyển đơn sang PAID");
+            throw new IllegalStateException("Cannot transition order to PAID");
         }
         session.commit();
     } catch (RuntimeException ex) {
@@ -464,82 +464,82 @@ try (SqlSession session = factory.openSession(false)) {
 }
 ```
 
-Biến `factory` là `SqlSessionFactory` đã được dựng ở ví dụ trước. Với executor thông thường và dữ liệu mẫu, lần chuyển hợp lệ của đơn `102` cập nhật một hàng. Kết quả bằng `0` có thể do không tồn tại đơn hoặc trạng thái không còn là `NEW`; không thể chỉ nhìn số hàng để biết chắc nguyên nhân nào xảy ra.
+The `factory` variable is the `SqlSessionFactory` built in the previous example. With a regular executor and the sample data, a valid transition of order `102` updates one row. A result of `0` may mean the order does not exist or its status is no longer `NEW`; looking only at the row count cannot tell for sure which cause occurred.
 
-Nếu chuyển sang batch executor, không được giữ nguyên giả định rằng giá trị trả về ngay từ từng lời gọi Mapper là số hàng đã thực thi cuối cùng. Việc đánh giá kết quả phải xét thời điểm flush batch và kết quả thực thi thực tế.
+If switching to a batch executor, do not keep the assumption that the immediate return value from each Mapper call is the final executed row count. Evaluating results must take batch flush timing and actual execution outcomes into account.
 
-Nếu nghiệp vụ còn ghi thanh toán và lịch sử, ứng dụng phải xác định các thao tác cần cùng giao dịch. Giao dịch bao trùm những gì, dùng isolation nào và xử lý xung đột ra sao là quyết định của thiết kế ứng dụng cùng cơ sở dữ liệu.
+If the business operation also records payment and history, the application must determine which operations belong in the same transaction. What the transaction spans, which isolation level is used, and how conflicts are handled are decisions of application and database design.
 
-Khi tích hợp Spring Boot với quản lý giao dịch của Spring, ranh giới thường được đặt tại lớp service, chẳng hạn qua `@Transactional` với cấu hình phù hợp. Khi đó cần dùng cơ chế session được tích hợp, không tự mở thêm session rồi commit độc lập trong cùng luồng nghiệp vụ.
+When integrating Spring Boot with Spring transaction management, boundaries are typically placed at the service layer, such as via `@Transactional` with proper configuration. In that setup, use the integrated session mechanism rather than opening another session manually and committing independently within the same business flow.
 
-## 10. Những gì MyBatis hỗ trợ nhưng không tự giải quyết
+## 10. What MyBatis Supports but Does Not Solve Automatically
 
-### Ánh xạ kiểu dữ liệu
+### Data Type Mapping
 
-TypeHandler nối kiểu Java với kiểu JDBC, chẳng hạn đọc/ghi giá trị thập phân hoặc kiểu miền riêng. TypeHandler không thay thế điều kiện SQL hay kiểm tra hợp lệ của nghiệp vụ. Ánh xạ sai kiểu vẫn có thể gây lỗi hoặc mất ý nghĩa dữ liệu.
+TypeHandlers connect Java types with JDBC types, such as reading/writing decimal values or custom domain types. TypeHandlers do not replace SQL conditions or business validation. Mismatched type mappings can still cause errors or loss of data semantics.
 
-### Quan hệ và số lượng truy vấn
+### Relationships and Query Counts
 
-Một đối tượng kết quả có danh sách con có thể được dựng từ một truy vấn join hoặc từ các truy vấn bổ sung. Nếu chọn truy vấn bổ sung cho mỗi hàng cha, tổng số lần truy cập có thể tăng theo số hàng cha, thường được gọi là vấn đề N+1. Một phương thức Mapper trả về “đủ dữ liệu” không bảo đảm chỉ có một truy vấn phía dưới.
+A result object with a child list can be built from a join query or from additional queries. If additional queries are used per parent row, the total number of database accesses can grow with the number of parent rows, commonly called the N+1 problem. A Mapper method returning "all needed data" does not guarantee only one query ran underneath.
 
-### Cache và dữ liệu thay đổi
+### Caching and Data Changes
 
-MyBatis có cơ chế cache ở phạm vi session và có thể cấu hình cache cấp hai. Phạm vi, cấu hình, thao tác ghi và cách dữ liệu bị thay đổi ảnh hưởng kết quả đọc. Không nên bật cache rồi mặc định mọi thay đổi từ ứng dụng khác đều được phản ánh ngay. Ngược lại, thấy một lời gọi Mapper cũng chưa đủ để kết luận cơ sở dữ liệu đã được truy vấn lại.
+MyBatis has a session-scoped cache and configurable second-level caching. Scope, configuration, write operations, and how data is modified affect read results. Do not enable caching and assume all changes from other applications are reflected immediately. Conversely, seeing a Mapper call is not enough to conclude the database was queried again.
 
-### Batch và thời điểm thực thi
+### Batching and Execution Timing
 
-Batch giảm một phần chi phí cho nhiều thao tác phù hợp nhưng thay đổi thời điểm gửi lệnh và nhận lỗi. Nó không tự tạo chính sách giao dịch an toàn, không biến một tập thao tác sai thành thao tác đúng và không bảo đảm luôn nhanh hơn trong mọi trường hợp.
+Batching reduces some overhead for many suitable operations, but changes when statements are sent and when errors are received. It does not automatically create a safe transaction policy, does not turn an invalid set of operations into valid ones, and is not guaranteed to be faster in every scenario.
 
-### Tích hợp framework
+### Framework Integration
 
-Spring Boot có thể hỗ trợ cấu hình datasource, phát hiện Mapper và phối hợp giao dịch. Những tiện ích đó không làm SQL trở thành độc lập với schema. Đổi tên cột, thay kiểu dữ liệu hoặc đổi hệ quản trị vẫn có thể đòi hỏi sửa câu lệnh, ánh xạ và kiểm thử.
+Spring Boot can help configure data sources, discover Mappers, and coordinate transactions. Those conveniences do not make SQL schema-independent. Renaming columns, changing data types, or switching DBMS can still require updating statements, mappings, and tests.
 
-### Tối ưu và kiểm thử
+### Optimization and Testing
 
-MyBatis không tự thêm index cần thiết hoặc tự chứng minh một truy vấn đúng. Nhóm phát triển vẫn cần kiểm tra dữ liệu rỗng, giá trị `null`, nhiều hàng, lỗi ràng buộc, kết quả cập nhật, rollback và kế hoạch truy vấn theo ngữ cảnh thực tế.
+MyBatis does not automatically add needed indexes or prove a query correct. The development team still needs to test empty data, `null` values, multiple rows, constraint violations, update outcomes, rollbacks, and query plans in real contexts.
 
-## 11. Tình huống nào thể hiện rõ giá trị của SQL mapper?
+## 11. Scenarios Where a SQL Mapper Clearly Shows Its Value
 
-### Màn hình báo cáo có SQL đặc thù
+### Reporting Screens with Specific SQL
 
-Một báo cáo doanh thu có thể cần join nhiều bảng, lọc theo nghiệp vụ và tính tổng theo nhóm. Nhóm muốn review chính câu SQL cùng kế hoạch thực thi. MyBatis giúp gắn truy vấn đó với một DTO chuyên cho báo cáo, không buộc DTO phải mô phỏng toàn bộ quan hệ của các bảng nguồn.
+A revenue report may need to join multiple tables, filter by business rules, and aggregate by group. The team wants to review the exact SQL along with its execution plan. MyBatis helps bind that query to a dedicated reporting DTO without forcing the DTO to model all relationships of the source tables.
 
-### Làm việc với schema đã tồn tại
+### Working with an Existing Schema
 
-Hệ thống có tên cột và cấu trúc bảng do lịch sử phát triển để lại. `resultMap` giúp tách tên cột khỏi tên thuộc tính Java. Tuy nhiên, đây là ánh xạ tường minh cần bảo trì: khi schema thay đổi, hợp đồng ánh xạ phải được kiểm tra lại.
+Systems often have column names and table structures inherited from historical development. `resultMap` helps decouple column names from Java property names. However, this is an explicit mapping that requires maintenance: when the schema changes, the mapping contract must be re-verified.
 
-### Thao tác ghi có điều kiện cụ thể
+### Conditional Write Operations
 
-Một thao tác cần cập nhật khi phiên bản hoặc trạng thái còn phù hợp. SQL viết rõ điều kiện có thể biểu diễn quy tắc ngay tại câu lệnh. Ứng dụng vẫn phải xử lý trường hợp không cập nhật được hàng nào và quyết định cách phản hồi hay thử lại.
+An operation needs to update only when a version or status still matches. Explicit SQL can express that rule right in the statement. The application still has to handle the case where zero rows are updated and decide how to respond or retry.
 
-Trong cả ba tình huống, lợi ích đến từ việc kiểm soát câu lệnh đồng thời giảm phần JDBC lặp lại. Chi phí tương ứng là phải tổ chức, review, kiểm thử và bảo trì SQL như một phần quan trọng của mã nguồn.
+In all three scenarios, the value comes from controlling the statements while cutting repetitive JDBC code. The corresponding cost is having to organize, review, test, and maintain SQL as a key part of the codebase.
 
-## 12. Các ngộ nhận dễ dẫn đến thiết kế sai
+## 12. Misconceptions That Easily Lead to Poor Design
 
-| Ngộ nhận | Cách hiểu chính xác hơn |
+| Misconception | More accurate understanding |
 |---|---|
-| “Dùng Mapper thì không cần học SQL.” | SQL là phần lập trình viên chủ động thiết kế; MyBatis giúp thực thi và ánh xạ. |
-| “MyBatis chỉ đổi tên cột thành tên thuộc tính.” | Nó còn nối phương thức với statement, xử lý tham số và phối hợp thực thi qua JDBC. |
-| “Có thể đưa mọi thứ vào `#{}`.” | Binding dành cho giá trị; tên bảng, tên cột và từ khóa cần được cấu tạo từ lựa chọn SQL được kiểm soát. |
-| “SQL viết tay chắc chắn nhanh hơn ORM.” | Hiệu năng phụ thuộc câu lệnh, kế hoạch, số lần truy cập, dữ liệu và nhiều yếu tố vận hành. |
-| “SQL động tự tránh được truy vấn thiếu điều kiện.” | Các nhánh có thể tạo SQL quá rộng nếu người viết không bảo vệ điều kiện bắt buộc. |
-| “Sửa thuộc tính rồi commit là cập nhật DB.” | Cần một thao tác ghi tường minh; commit không tự sinh `UPDATE` từ thay đổi POJO. |
-| “Một Mapper method luôn bằng một lần đi DB.” | Cache, ánh xạ bằng truy vấn bổ sung và batch có thể làm mối quan hệ đó khác đi. |
-| “Framework lo giao dịch nên service không cần thiết kế ranh giới.” | Framework thực thi theo cấu hình; ứng dụng phải xác định các thao tác cần nguyên tử. |
+| "Using Mappers means no need to learn SQL." | SQL is the part the developer actively designs; MyBatis assists with execution and mapping. |
+| "MyBatis only turns column names into property names." | It also binds methods to statements, handles parameters, and coordinates execution via JDBC. |
+| "Everything can be passed into `#{}`." | Binding is for values; table names, column names, and keywords must be built from controlled SQL choices. |
+| "Hand-written SQL is definitely faster than ORM." | Performance depends on statements, plans, round trips, data, and many operational factors. |
+| "Dynamic SQL automatically prevents missing-condition queries." | Branches can still produce overly broad SQL if the author does not guard mandatory conditions. |
+| "Changing a property then committing updates the DB." | An explicit write operation is required; commit does not generate an `UPDATE` from POJO changes. |
+| "One Mapper method always equals one DB round trip." | Caching, nested-select mappings, and batching can make that relationship different. |
+| "The framework handles transactions so the service doesn't need boundary design." | The framework executes per configuration; the application must determine which operations must be atomic. |
 
-## 13. Tự kiểm tra cách đọc một Mapper
+## 13. Self-Check on How to Read a Mapper
 
-Khi gặp một phương thức truy cập dữ liệu, hãy lần theo những câu hỏi sau:
+When encountering a data access method, trace the following questions:
 
-1. Statement nào được gọi, nằm trong namespace nào?
-2. Những phần SQL nào cố định, những nhánh nào phụ thuộc tham số?
-3. Giá trị đầu vào được binding hay chèn chuỗi trực tiếp?
-4. Kết quả gồm những cột nào và chúng được ánh xạ sang kiểu Java nào?
-5. Trường hợp không có dữ liệu, nhiều dữ liệu hoặc không cập nhật được hàng nào được xử lý ra sao?
-6. Một lời gọi có thể tạo thêm truy vấn, dùng cache hoặc chờ flush batch không?
-7. Ai mở/đóng session và ai chịu trách nhiệm commit/rollback?
-8. Cần quan sát hoặc kiểm thử gì để biết SQL đúng và đáp ứng hiệu năng?
+1. Which statement is invoked, and in which namespace does it reside?
+2. Which parts of the SQL are fixed, and which branches depend on parameters?
+3. Are input values bound or interpolated as raw text?
+4. Which columns are in the result, and which Java types do they map to?
+5. How are empty results, multiple rows, or zero updated rows handled?
+6. Could one call trigger additional queries, use a cache, or wait for a batch flush?
+7. Who opens/closes the session, and who is responsible for commit/rollback?
+8. What needs to be observed or tested to know the SQL is correct and meets performance goals?
 
-Áp dụng vào `findById` của bài: statement có mã định danh rõ ràng, SQL chọn bốn cột theo khóa chính, `id` được binding, `resultMap` tạo `OrderSummary`, không tìm thấy thì trả `null`, và session do khối `try` quản lý. Phần SQL cùng schema cho biết ý định truy vấn; kế hoạch thực thi và dữ liệu thực tế mới cho biết chi phí của nó.
+Applying this to the lesson's `findById`: the statement has a clear identifier, the SQL selects four columns by primary key, `id` is bound, `resultMap` builds `OrderSummary`, not found returns `null`, and the session is managed by the `try` block. The SQL together with the schema shows the query's intent; the execution plan and real data reveal its cost.
 
-Đó là năng lực cốt lõi khi làm việc với MyBatis: đọc liền mạch hợp đồng giữa phương thức Java, tham số, câu SQL, dữ liệu trả về và đơn vị công việc chứa thao tác ấy.
+That is the core skill when working with MyBatis: seamlessly reading the contract across the Java method, parameters, SQL statement, returned data, and the unit of work containing the operation.

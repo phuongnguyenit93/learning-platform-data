@@ -1,33 +1,33 @@
-# Sử dụng Kubernetes plugin để quan sát workload liên quan entity
+# Using the Kubernetes Plugin to Observe Entity-Related Workloads
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** thành trải nghiệm tự phục vụ cho lập trình viên. Catalog cho biết service nào tồn tại, ai sở hữu và phụ thuộc vào hệ thống nào; Kubernetes plugin nối thông tin đó với workload đang chạy trong cluster để service owner quan sát trạng thái triển khai ngay tại trang entity.
+In the **DEVOPS_BACKSTAGE** module, Backstage brings together the **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** into a self-service developer experience. The Catalog shows which services exist, who owns them, and which systems they depend on; the Kubernetes plugin bridges that information to workloads running in clusters so service owners can observe deployment status directly from the entity page.
 
-Kubernetes plugin được thiết kế theo nhu cầu của service owner. Từ trang Component, developer có thể xem Deployment, ReplicaSet, Pod, Service, Ingress, Job, CronJob và thông tin sức khỏe mà backend thu thập được. Plugin hỗ trợ phát hiện lỗi và drill down tới workload; nó không thay thế Kubernetes Dashboard, kubectl hay hệ thống giám sát chuyên sâu.
+The Kubernetes plugin is designed around the needs of service owners. From a Component page, developers can inspect Deployments, ReplicaSets, Pods, Services, Ingresses, Jobs, CronJobs, and health information collected by the backend. The plugin aids fault detection and workload drill-down; it does not replace the Kubernetes Dashboard, `kubectl`, or dedicated observability systems.
 
-Bài học giúp người học:
+This lesson helps learners:
 
-- Cài đặt Kubernetes frontend và backend plugin.
-- Kết nối Backstage tới một hoặc nhiều Kubernetes cluster.
-- Chọn cluster locator và service locator phù hợp.
-- Liên kết Catalog entity với workload bằng Kubernetes label và annotation.
-- Dùng annotation kubernetes-id, namespace, label selector và cluster selector.
-- Cấu hình authentication, TLS và RBAC theo nguyên tắc least privilege.
-- Phân biệt server-side và client-side authentication.
-- Mở rộng khả năng quan sát với custom resources và dashboard links.
-- Chẩn đoán khi Kubernetes tab không xuất hiện hoặc không có workload.
+- Install the Kubernetes frontend and backend plugins.
+- Connect Backstage to one or more Kubernetes clusters.
+- Choose suitable cluster locators and service locators.
+- Link Catalog entities to workloads using Kubernetes labels and annotations.
+- Use `kubernetes-id`, namespace, label selector, and cluster selector annotations.
+- Configure authentication, TLS, and RBAC according to the principle of least privilege.
+- Distinguish between server-side and client-side authentication.
+- Extend observability with custom resources and dashboard links.
+- Diagnose why the Kubernetes tab fails to appear or returns no workloads.
 
-## 2. Kubernetes plugin trong kiến trúc Backstage
+## 2. The Kubernetes Plugin in Backstage Architecture
 
-Tính năng Kubernetes gồm hai plugin phối hợp:
+The Kubernetes feature consists of two collaborating plugins:
 
-| Thành phần | Package | Trách nhiệm |
+| Component | Package | Responsibility |
 | --- | --- | --- |
-| Frontend | `@backstage/plugin-kubernetes` | Hiển thị Kubernetes tab và thông tin workload trên trang entity |
-| Backend | `@backstage/plugin-kubernetes-backend` | Kết nối Kubernetes API, xác thực, tìm cluster và thu thập object |
+| Frontend | `@backstage/plugin-kubernetes` | Renders the Kubernetes tab and workload info on entity pages |
+| Backend | `@backstage/plugin-kubernetes-backend` | Connects to Kubernetes APIs, authenticates, locates clusters, and gathers objects |
 
-Frontend gửi yêu cầu tới backend Kubernetes. Backend dùng **cluster locator** để tìm cluster, **service locator** để xác định cluster phù hợp với entity, rồi truy vấn Kubernetes API theo selector/namespace đã khai báo.
+The frontend sends requests to the Kubernetes backend. The backend uses a **cluster locator** to find clusters, a **service locator** to identify which clusters apply to the entity, and then queries the Kubernetes API using the declared selectors/namespaces.
 
 ~~~mermaid
 flowchart TD
@@ -43,26 +43,26 @@ flowchart TD
   Workloads --> Backend --> Frontend
 ~~~
 
-Hai câu hỏi cần giải quyết độc lập:
+Two questions must be solved independently:
 
-1. **Backstage kết nối được cluster nào?** Đây là trách nhiệm của cluster locator.
-2. **Entity này chạy trên cluster nào và object nào thuộc về nó?** Đây là trách nhiệm của service locator kết hợp annotation/label selector và quan hệ Catalog.
+1. **Which clusters can Backstage connect to?** This is the responsibility of the cluster locator.
+2. **Which cluster does this entity run on, and which objects belong to it?** This is the responsibility of the service locator combined with annotations/label selectors and Catalog relations.
 
-Kết nối được cluster chưa có nghĩa là mọi entity sẽ tự động tìm thấy workload. Khai báo annotation đúng cũng không đủ nếu backend chưa có network route, credential hoặc quyền RBAC để gọi Kubernetes API.
+Connecting to a cluster does not guarantee every entity will automatically discover its workloads. Nor is setting the right annotation sufficient if the backend lacks a network route, credentials, or RBAC permissions to call the Kubernetes API.
 
-## 3. Cài đặt frontend và backend
+## 3. Installing Frontend and Backend
 
-### 3.1. Frontend plugin
+### 3.1. Frontend Plugin
 
-Từ thư mục gốc Backstage:
+From the Backstage root directory:
 
 ~~~sh
 yarn --cwd packages/app add @backstage/plugin-kubernetes
 ~~~
 
-Với frontend system mới, plugin được tự động phát hiện qua feature discovery và thêm Kubernetes tab vào entity page khi entity có Kubernetes data. Ứng dụng dùng frontend system cũ cần đăng ký route/component theo hướng dẫn của phiên bản đó.
+With the new frontend system, the plugin is automatically discovered via feature discovery and adds the Kubernetes tab to entity pages when the entity has Kubernetes data. Apps using the legacy frontend system need to register routes/components following that version's instructions.
 
-Có thể giới hạn entity hiển thị Kubernetes tab:
+You can restrict which entities display the Kubernetes tab:
 
 ~~~yaml
 app:
@@ -74,41 +74,41 @@ app:
               $exists: true
 ~~~
 
-Filter này chỉ kiểm soát entity nào hiển thị extension. Nó không cấp quyền truy cập Kubernetes và không thay thế RBAC ở cluster.
+This filter only controls which entities show the extension. It does not grant Kubernetes access and does not replace cluster RBAC.
 
-### 3.2. Backend plugin
+### 3.2. Backend Plugin
 
 ~~~sh
 yarn --cwd packages/backend add @backstage/plugin-kubernetes-backend
 ~~~
 
-Đăng ký trong `packages/backend/src/index.ts`:
+Register it in `packages/backend/src/index.ts`:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
 
 const backend = createBackend();
-// Các backend plugin khác
+// Other backend plugins
 backend.add(import('@backstage/plugin-kubernetes-backend'));
 backend.start();
 ~~~
 
-Frontend và backend đều cần được cài. Nếu chỉ có frontend, tab có thể xuất hiện nhưng không thể lấy dữ liệu từ Kubernetes API.
+Both frontend and backend must be installed. With only the frontend, the tab may appear, but it cannot fetch data from the Kubernetes API.
 
-## 4. Liên kết workload với Catalog entity
+## 4. Linking Workloads to a Catalog Entity
 
-Kubernetes plugin không tự suy luận một Deployment thuộc Component nào chỉ từ tên ứng dụng. Cần tạo quy ước liên kết ổn định giữa metadata của Catalog entity và label trên Kubernetes object.
+The Kubernetes plugin does not infer which Deployment belongs to a Component solely from the application name. You must establish a stable linking convention between Catalog entity metadata and labels on Kubernetes objects.
 
-Hai cách chính:
+Two primary approaches:
 
-- Dùng annotation `backstage.io/kubernetes-id` trên entity và label cùng tên trên Kubernetes object.
-- Dùng annotation `backstage.io/kubernetes-label-selector` để chỉ định Kubernetes label selector query.
+- Use the `backstage.io/kubernetes-id` annotation on the entity and a label with the same name on Kubernetes objects.
+- Use the `backstage.io/kubernetes-label-selector` annotation to specify a Kubernetes label selector query.
 
-Label selector có độ ưu tiên cao hơn annotation/service ID. Nếu khai báo selector, plugin dùng selector đó để tìm object.
+The label selector takes precedence over the ID annotation/service ID. If a selector is declared, the plugin uses that selector to find objects.
 
-### 4.1. Dùng kubernetes-id
+### 4.1. Using `kubernetes-id`
 
-Ví dụ entity `payments-api`:
+Example `payments-api` entity:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -117,7 +117,7 @@ metadata:
   name: payments-api
   namespace: commerce
   title: Payments API
-  description: API xử lý giao dịch thanh toán
+  description: API for payment transaction processing
   annotations:
     backstage.io/kubernetes-id: payments-api
     backstage.io/kubernetes-namespace: commerce-prod
@@ -127,7 +127,7 @@ spec:
   owner: group:commerce/payments-team
 ~~~
 
-Kubernetes object cần mang label có cùng giá trị:
+Kubernetes objects must carry a label with the matching value:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -156,11 +156,11 @@ spec:
             - containerPort: 8080
 ~~~
 
-Các object liên quan khác như Service, Ingress, ReplicaSet, Pod, HPA và Job cũng cần label phù hợp. Label phải được áp dụng nhất quán vào object metadata; Pod thường được sinh từ template trong Deployment/StatefulSet/DaemonSet.
+Other related objects such as Services, Ingresses, ReplicaSets, Pods, HPAs, and Jobs also need matching labels. Labels must be applied consistently to object metadata; Pods usually inherit them from the template inside a Deployment, StatefulSet, or DaemonSet.
 
-### 4.2. Namespace annotation
+### 4.2. Namespace Annotation
 
-`backstage.io/kubernetes-namespace` giới hạn namespace mà plugin dùng để tìm workload:
+`backstage.io/kubernetes-namespace` restricts the namespace the plugin searches for workloads:
 
 ~~~yaml
 metadata:
@@ -169,11 +169,11 @@ metadata:
     backstage.io/kubernetes-namespace: commerce-prod
 ~~~
 
-Namespace trong annotation là Kubernetes namespace, không phải Catalog namespace. Ví dụ entity có Catalog namespace `commerce` nhưng workload chạy trong namespace `commerce-prod`. Trong môi trường nhiều team, nên khai báo namespace rõ ràng để tránh trùng label và giảm phạm vi tìm kiếm.
+The namespace in the annotation is a Kubernetes namespace, not a Catalog namespace. For example, an entity might have Catalog namespace `commerce` while its workload runs in Kubernetes namespace `commerce-prod`. In multi-team environments, always declare the namespace explicitly to avoid label collisions and narrow the search scope.
 
-### 4.3. Custom label selector
+### 4.3. Custom Label Selector
 
-Khi một service có nhiều workload hoặc cần ghép theo nhiều label, khai báo selector:
+When a service has multiple workloads or must match multiple labels, declare a selector:
 
 ~~~yaml
 metadata:
@@ -192,19 +192,19 @@ metadata:
     component: payment-processing
 ~~~
 
-Selector dùng cú pháp Kubernetes label selector, tương tự:
+The selector uses Kubernetes label selector syntax, equivalent to:
 
 ~~~sh
 kubectl get pods -n commerce-prod --selector='app=payments-api,environment=production'
 ~~~
 
-Có thể dùng biểu thức `app in (payments-api,payments-worker)`, `environment=production` hoặc `tier!=batch`. Hãy kiểm tra selector bằng kubectl trước khi đưa vào `catalog-info.yaml`.
+Expressions like `app in (payments-api,payments-worker)`, `environment=production`, or `tier!=batch` can be used. Test selectors with `kubectl` before putting them into `catalog-info.yaml`.
 
-Khi entity có cả `backstage.io/kubernetes-id` và `backstage.io/kubernetes-label-selector`, selector được ưu tiên. Không giả định plugin kết hợp cả hai điều kiện theo kiểu AND.
+When an entity has both `backstage.io/kubernetes-id` and `backstage.io/kubernetes-label-selector`, the selector takes precedence. Do not assume the plugin combines both conditions with an AND.
 
-### 4.4. Cluster selection annotation
+### 4.4. Cluster Selection Annotation
 
-`backstage.io/kubernetes-cluster` chỉ áp dụng khi `serviceLocatorMethod` là `singleTenant`:
+`backstage.io/kubernetes-cluster` applies only when `serviceLocatorMethod` is `singleTenant`:
 
 ~~~yaml
 metadata:
@@ -213,17 +213,17 @@ metadata:
     backstage.io/kubernetes-cluster: prod-asia
 ~~~
 
-Giá trị `prod-asia` phải khớp với `name` của cluster trong cấu hình hoặc cluster supplier. Nếu không khai báo annotation, hành vi mặc định của singleTenant là tìm trên các cluster đã được cấu hình.
+The value `prod-asia` must match the cluster's `name` in the configuration or cluster supplier. If omitted, the default behavior of `singleTenant` searches across all configured clusters.
 
-## 5. Chọn service locator
+## 5. Choosing a Service Locator
 
-`kubernetes.serviceLocatorMethod` quyết định cách xác định cluster mà entity đang chạy:
+`kubernetes.serviceLocatorMethod` determines how Backstage identifies which cluster an entity runs on:
 
-| Locator | Giả định | Trường hợp phù hợp |
+| Locator | Assumption | Best suited for |
 | --- | --- | --- |
-| `multiTenant` | Mỗi Component có thể chạy trên tất cả cluster đã khai báo | Service được triển khai trên nhiều vùng/môi trường |
-| `singleTenant` | Mỗi Component chạy trên một cluster trong danh sách | Mỗi service gắn với một cluster cụ thể |
-| `catalogRelation` | Component chạy trên cluster Resource mà nó có quan hệ phụ thuộc | Cluster được quản lý như entity trong Catalog |
+| `multiTenant` | Every Component may run across all declared clusters | Services deployed across multiple regions/environments |
+| `singleTenant` | Each Component runs on one cluster from the list | Each service is tied to a specific cluster |
+| `catalogRelation` | Component runs on the cluster Resource it depends on | Clusters are managed as entities in the Catalog |
 
 ### 5.1. Multi-tenant
 
@@ -233,7 +233,7 @@ kubernetes:
     type: 'multiTenant'
 ~~~
 
-Backend xem tất cả cluster được cung cấp là nơi entity có thể chạy, sau đó tìm object theo selector/namespace trên từng cluster.
+The backend treats all supplied clusters as places where the entity might run, then searches each cluster for objects matching the selector/namespace.
 
 ### 5.2. Single-tenant
 
@@ -243,11 +243,11 @@ kubernetes:
     type: 'singleTenant'
 ~~~
 
-Mỗi entity được gắn với một cluster thông qua annotation `backstage.io/kubernetes-cluster`. Cách này giới hạn việc tìm kiếm trên cluster cụ thể.
+Each entity is bound to a single cluster via the `backstage.io/kubernetes-cluster` annotation. This limits searches to that specific cluster.
 
-### 5.3. Catalog relation
+### 5.3. Catalog Relation
 
-Với `catalogRelation`, cluster được mô hình hóa thành Resource trong Catalog. Component khai báo `dependsOn` tới Resource tương ứng:
+With `catalogRelation`, clusters are modeled as Resources in the Catalog. The Component declares `dependsOn` pointing to the corresponding Resource:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -285,23 +285,23 @@ spec:
     - resource:commerce/prod-asia
 ~~~
 
-Cluster Resource phải có `spec.type: kubernetes-cluster` và annotation cần thiết để backend kết nối. `dependsOn` dùng entity reference đầy đủ khi Resource không thuộc namespace `default`.
+The cluster Resource must have `spec.type: kubernetes-cluster` and the annotations required for the backend to connect. `dependsOn` uses a full entity reference when the Resource is not in the `default` namespace.
 
-Cluster locator kiểu `catalog` có thể kết hợp quy trình tự động ingest cluster như GKE Entity Provider hoặc AWS EKS cluster processor.
+The `catalog` cluster locator can be paired with automated cluster ingestion pipelines such as a GKE Entity Provider or AWS EKS cluster processor.
 
-## 6. Cấu hình cluster locator
+## 6. Configuring a Cluster Locator
 
-`kubernetes.clusterLocatorMethods` xác định nơi lấy cluster configuration:
+`kubernetes.clusterLocatorMethods` specifies where cluster configurations come from:
 
-- `config`: đọc danh sách cluster từ `app-config.yaml`.
-- `catalog`: đọc Resource loại `kubernetes-cluster` trong Catalog.
-- `gke`: khám phá cluster GKE trong Google Cloud project.
-- `localKubectlProxy`: dùng tiến trình `kubectl proxy` cục bộ, chỉ dành cho development.
-- Custom `KubernetesClustersSupplier`: tích hợp nguồn cluster riêng.
+- `config`: reads the cluster list from `app-config.yaml`.
+- `catalog`: reads `kubernetes-cluster` Resources from the Catalog.
+- `gke`: discovers GKE clusters in a Google Cloud project.
+- `localKubectlProxy`: uses a local `kubectl proxy` process, for development only.
+- Custom `KubernetesClustersSupplier`: integrates a custom cluster inventory source.
 
-### 6.1. Config locator
+### 6.1. Config Locator
 
-Ví dụ development với cluster local:
+Development example with a local cluster:
 
 ~~~yaml
 kubernetes:
@@ -320,36 +320,36 @@ kubernetes:
           skipMetricsLookup: true
 ~~~
 
-Đây là cấu hình minh họa. API server URL, CA và token phải lấy từ cluster thật. Trong production, tránh dùng token dài hạn nếu không có quy trình rotation phù hợp; ưu tiên provider/workload identity và RBAC giới hạn.
+This is an illustrative configuration. API server URLs, CA data, and tokens must come from an actual cluster. In production, avoid long-lived static tokens without proper rotation procedures; prefer provider/workload identities and scoped RBAC.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `name` | Tên duy nhất trong danh sách cluster |
-| `title` | Tên thân thiện hiển thị cho người dùng |
-| `url` | Base URL của Kubernetes control plane |
-| `authProvider` | Chiến lược xác thực tới cluster |
-| `caData` | CA certificate bundle dạng base64 PEM |
-| `caFile` | Đường dẫn file CA trên máy chạy Backstage |
-| `skipTLSVerify` | Bỏ qua xác minh TLS; mặc định `false` |
-| `skipMetricsLookup` | Bỏ truy vấn CPU/memory metrics của Pod; mặc định `false` |
-| `dashboardUrl` | URL dashboard ngoài, nếu cần |
-| `customResources` | CRD bổ sung cần truy vấn cho cluster |
+| `name` | Unique name in the cluster list |
+| `title` | User-friendly display name |
+| `url` | Base URL of the Kubernetes control plane |
+| `authProvider` | Authentication strategy for the cluster |
+| `caData` | Base64-encoded PEM CA certificate bundle |
+| `caFile` | Path to a CA file on the host running Backstage |
+| `skipTLSVerify` | Skips TLS verification; defaults to `false` |
+| `skipMetricsLookup` | Skips Pod CPU/memory metrics lookup; defaults to `false` |
+| `dashboardUrl` | External dashboard URL, if needed |
+| `customResources` | Additional CRDs to query for the cluster |
 
-Nếu cấu hình cluster trong `app-config.yaml` thay đổi, backend cần restart để nạp lại danh sách config locator.
+If cluster configurations in `app-config.yaml` change, the backend must be restarted to reload the config locator list.
 
-### 6.2. Catalog locator
+### 6.2. Catalog Locator
 
-Catalog locator tìm Resource có `spec.type: kubernetes-cluster`. Resource cần có:
+The Catalog locator looks for Resources with `spec.type: kubernetes-cluster`. The Resource needs:
 
-- `kubernetes.io/api-server`: URL API server.
-- `kubernetes.io/api-server-certificate-authority`: CA bundle PEM được base64.
-- `kubernetes.io/auth-provider`: provider dùng để xác thực.
+- `kubernetes.io/api-server`: API server URL.
+- `kubernetes.io/api-server-certificate-authority`: base64-encoded PEM CA bundle.
+- `kubernetes.io/auth-provider`: provider used for authentication.
 
-Catalog locator chỉ chuyển annotation `kubernetes.io/*` vào auth metadata; không cho phép lưu `serviceAccountToken` hoặc credential nhạy cảm trên entity.
+The Catalog locator only forwards `kubernetes.io/*` annotations into auth metadata; it does not allow storing `serviceAccountToken` or sensitive credentials on the entity.
 
-Catalog-sourced API server URL phải dùng HTTPS và không được trỏ tới địa chỉ private, link-local, loopback hoặc cloud metadata. Đây là biện pháp bảo vệ backend khỏi URL nguy hiểm/SSRF. Cấu hình `dangerouslyAllowClusterUrls` chỉ nên dùng cho host local được tin cậy trong môi trường phát triển; không bật rộng trong production.
+Catalog-sourced API server URLs must use HTTPS and must not point to private, link-local, loopback, or cloud metadata addresses. This protects the backend against dangerous URLs/SSRF. `dangerouslyAllowClusterUrls` should only be used for trusted local hosts in development environments; do not enable it broadly in production.
 
-### 6.3. GKE locator
+### 6.3. GKE Locator
 
 ~~~yaml
 kubernetes:
@@ -363,52 +363,52 @@ kubernetes:
       exposeDashboard: true
 ~~~
 
-`region` có thể bỏ để khám phá tất cả region trong project. `authProvider` mặc định dùng Google OAuth token của user đã đăng nhập; `googleServiceAccount` dùng Application Default Credentials của backend. Dùng workload identity/service account runtime khi có thể, tránh commit service account JSON key.
+`region` can be omitted to discover all regions in the project. The default `authProvider` uses the signed-in user's Google OAuth token; `googleServiceAccount` uses the backend's Application Default Credentials. Use workload identity or runtime service accounts when possible, and avoid committing service account JSON keys.
 
-### 6.4. Local kubectl proxy
+### 6.4. Local kubectl Proxy
 
-`localKubectlProxy` giả định có tiến trình `kubectl proxy` chạy trên port mặc định 8001. Phương thức này chỉ dành cho local development, không dùng trong production.
+`localKubectlProxy` assumes a `kubectl proxy` process is running on the default port 8001. This method is for local development only, never for production.
 
-### 6.5. Tiếp tục khi một cluster locator lỗi
+### 6.5. Continuing When a Cluster Locator Fails
 
 ~~~yaml
 kubernetes:
   clusterLocatorContinueOnError: true
 ~~~
 
-Mặc định là `false`: một cluster locator lỗi có thể khiến toàn bộ request lấy cluster thất bại. Khi bật `true`, backend log lỗi của locator gặp sự cố và tiếp tục trả cluster từ các locator còn lại. Dùng khi chấp nhận kết quả một phần và có giám sát.
+The default is `false`: a failing cluster locator can fail the entire cluster lookup request. When `true`, the backend logs the failing locator's error and continues returning clusters from the remaining locators. Use when partial results are acceptable and errors are monitored.
 
-## 7. Authentication: quyền backend hay quyền từng người dùng?
+## 7. Authentication: Backend Permissions or Per-User Permissions?
 
-Kubernetes authentication provider của plugin là cơ chế riêng, không đồng nhất với Backstage application auth provider. Có hai nhóm chiến lược.
+The Kubernetes plugin's authentication providers are a separate mechanism from Backstage application login auth providers. There are two strategy groups.
 
-### 7.1. Server-side providers
+### 7.1. Server-side Providers
 
-Các provider server-side gồm `aws`, `azure`, `googleServiceAccount`, `localKubectlProxy` và `serviceAccount`.
+Server-side providers include `aws`, `azure`, `googleServiceAccount`, `localKubectlProxy`, and `serviceAccount`.
 
-Backend dùng credential của ứng dụng để gọi Kubernetes API. Do đó, mọi người dùng đăng nhập vào Backstage sẽ nhìn thấy cùng phạm vi dữ liệu mà credential backend được phép đọc, kể cả guest user nếu portal cho phép guest.
+The backend uses application credentials to call the Kubernetes API. Consequently, every user signed into Backstage—including guest users if guest access is enabled—sees the same scope of data that the backend credential is allowed to read.
 
-Mô hình này phù hợp khi dùng identity dịch vụ read-only giới hạn và muốn hiển thị cùng góc nhìn vận hành cho developer. Rủi ro chính: nếu backend service account có quyền rộng, mọi người dùng portal có thể gián tiếp nhìn thấy dữ liệu đó. RBAC của backend identity phải được giới hạn theo chính sách dữ liệu người dùng được phép xem.
+This model fits when using a tightly scoped read-only service identity to give developers a shared operational view. The main risk: if the backend service account has broad permissions, all portal users can indirectly see that data. The backend identity's RBAC must be constrained to the data access policy intended for portal users.
 
-### 7.2. Client-side providers
+### 7.2. Client-side Providers
 
-Các provider client-side gồm `aks`, `google` và `oidc`. Mỗi người dùng xác thực với cluster bằng credential của chính họ và chỉ xem được object mà Kubernetes RBAC của họ cho phép. Nếu user chưa được cluster authorize, cluster có thể xuất hiện nhưng không trả resource và có thể báo 401/403.
+Client-side providers include `aks`, `google`, and `oidc`. Each user authenticates to the cluster with their own credentials and can only view objects allowed by their Kubernetes RBAC. If a user is not authorized on the cluster, the cluster may still appear without returning resources and may report 401/403.
 
-Mô hình này phù hợp khi developer có danh tính riêng ở AKS/GKE/OIDC hoặc quyền xem workload khác nhau theo user/team/cluster.
+This model fits when developers have individual identities in AKS/GKE/OIDC or when workload visibility varies by user, team, or cluster.
 
-| Tiêu chí | Server-side | Client-side |
+| Criterion | Server-side | Client-side |
 | --- | --- | --- |
-| Credential | Backend service identity | User identity |
-| Quyền Kubernetes | Chung cho người dùng portal | Theo user đăng nhập |
-| Quản lý secret | Tập trung ở backend | Theo auth flow của từng user |
-| Trải nghiệm | Ít bước xác thực cho developer | Có thể cần đăng nhập/ủy quyền với cluster |
-| Rủi ro | Backend quyền rộng làm lộ dữ liệu cho nhiều user | Phức tạp hơn về SSO, token và quyền user |
+| Credentials | Backend service identity | User identity |
+| Kubernetes permissions | Shared across portal users | Per signed-in user |
+| Secret management | Centralized on the backend | Follows each user's auth flow |
+| User experience | Fewer auth prompts for developers | May require signing in/authorizing with the cluster |
+| Risk | Over-privileged backend exposes data to many users | Higher complexity for SSO, tokens, and user RBAC |
 
-Đừng chọn server-side chỉ vì cấu hình nhanh. Hãy xác định rõ người dùng nào được xem log, ConfigMap, namespace và workload trước khi cấp credential cho backend.
+Do not choose server-side solely for quick setup. Determine clearly which users are allowed to view logs, ConfigMaps, namespaces, and workloads before issuing backend credentials.
 
-## 8. RBAC tối thiểu cho quan sát workload
+## 8. Least-Privilege RBAC for Observing Workloads
 
-Kubernetes backend cần quyền đọc các resource mà plugin truy vấn. Có thể triển khai ClusterRole theo nhóm API để dễ review:
+The Kubernetes backend needs read permissions for the resources the plugin queries. You can organize a ClusterRole by API group for easier review:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -451,7 +451,7 @@ rules:
     verbs: ['get', 'list']
 ~~~
 
-Bind ClusterRole cho service account:
+Bind the ClusterRole to the service account:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -468,21 +468,21 @@ roleRef:
   name: backstage-kubernetes-read-only
 ~~~
 
-Nếu không dùng CPU/memory metrics, bỏ rule `metrics.k8s.io` và đặt `skipMetricsLookup: true`. API group và resource thực tế phải khớp với loại object mà plugin và phiên bản cluster đang truy vấn.
+If CPU/memory metrics are not used, omit the `metrics.k8s.io` rule and set `skipMetricsLookup: true`. Actual API groups and resources must match what your plugin and cluster version query.
 
-Không cấp `create`, `update`, `patch` hoặc `delete` nếu chỉ cần quan sát. Không cấp quyền đọc `secrets` mặc định; Kubernetes plugin chỉ thêm loại này khi được cấu hình rõ, và Secret thường chứa credential nhạy cảm.
+Do not grant `create`, `update`, `patch`, or `delete` if only observation is required. Do not grant read access to `secrets` by default; the Kubernetes plugin only fetches Secrets when explicitly configured, and Secrets often contain sensitive credentials.
 
-Tùy chọn `frontend.podDelete.enabled` có thể hiện thao tác xóa Pod, nhưng mặc định tắt. Chỉ bật nếu tổ chức có quy trình cho phép, người dùng được authorize rõ ràng và RBAC có quyền xóa phù hợp. Với mục tiêu quan sát workload, giữ thao tác xóa tắt.
+The `frontend.podDelete.enabled` option can expose Pod deletion actions, but it is disabled by default. Enable it only if your organization has an approved workflow, users are explicitly authorized, and RBAC grants appropriate delete permissions. For workload observation, keep deletion disabled.
 
-## 9. Metrics, custom resources và dashboard links
+## 9. Metrics, Custom Resources, and Dashboard Links
 
-### 9.1. CPU và memory metrics
+### 9.1. CPU and Memory Metrics
 
-Plugin có thể truy vấn metrics của Pod nếu cluster cung cấp Metrics API. Backend identity cần quyền đọc `pods` trong API group `metrics.k8s.io`. Nếu Metrics Server/API chưa sẵn sàng hoặc không muốn truy vấn metrics, đặt `skipMetricsLookup: true`.
+The plugin can query Pod metrics if the cluster provides the Metrics API. The backend identity needs read permission on `pods` in the `metrics.k8s.io` API group. If Metrics Server/API is unavailable or you prefer not to query metrics, set `skipMetricsLookup: true`.
 
-### 9.2. Custom resources
+### 9.2. Custom Resources
 
-Plugin có thể được cấu hình để lấy Custom Resource Definition. Ví dụ theo dõi Argo Rollouts:
+The plugin can be configured to fetch Custom Resource Definitions. Example for tracking Argo Rollouts:
 
 ~~~yaml
 kubernetes:
@@ -492,19 +492,19 @@ kubernetes:
       plural: 'rollouts'
 ~~~
 
-Cấu hình theo cluster cũng được hỗ trợ. Cấu hình theo cluster có thể ghi đè `kubernetes.customResources` ở cấp cao hơn. API group, version và plural phải khớp CRD đã cài; identity cũng cần quyền get/list/watch tương ứng.
+Per-cluster configuration is also supported. Cluster-level config can override the top-level `kubernetes.customResources`. The API group, version, and plural must match the installed CRD; the identity also needs corresponding `get`/`list`/`watch` permissions.
 
-### 9.3. Dashboard links
+### 9.3. Dashboard Links
 
-Có thể cấu hình dashboard app để tạo link mở object trong giao diện quản trị Kubernetes. Các giá trị được hỗ trợ gồm `aks`, `eks`, `gke`, `headlamp`, `openshift`, `rancher` và `standard`. Không phải mọi formatter đều được triển khai đầy đủ ở mọi phiên bản.
+You can configure a dashboard app to generate links that open objects in a Kubernetes management UI. Supported values include `aks`, `eks`, `gke`, `headlamp`, `openshift`, `rancher`, and `standard`. Not every formatter is fully implemented in every version.
 
-Ví dụ GKE cần `projectId`, `region` và `clusterName` trong `dashboardParameters`; GKE locator có thể tự cung cấp các giá trị khi bật `exposeDashboard`.
+For example, GKE requires `projectId`, `region`, and `clusterName` in `dashboardParameters`; the GKE locator can populate these automatically when `exposeDashboard` is enabled.
 
-Dashboard link là lối đi tới công cụ vận hành khác, không phải bằng chứng rằng người dùng có quyền ở dashboard đó. Quyền của dashboard vẫn do hệ thống đích kiểm soát.
+A dashboard link is a shortcut to another operational tool, not proof that the user has permissions in that dashboard. Dashboard access remains controlled by the target system.
 
-## 10. Proxy và nhiều cluster
+## 10. Proxy and Multiple Clusters
 
-Kubernetes backend cung cấp proxy API tại `/api/kubernetes/proxy`. Proxy middleware được cache theo cluster để tránh tạo lại instance ở mỗi request:
+The Kubernetes backend provides a proxy API at `/api/kubernetes/proxy`. Proxy middleware is cached per cluster to avoid recreating instances on every request:
 
 ~~~yaml
 kubernetes:
@@ -515,15 +515,15 @@ kubernetes:
         milliseconds: 60000
 ~~~
 
-Mặc định cache có tối đa 100 middleware instance và TTL 60.000 milliseconds. Cluster lấy từ `app-config.yaml` được nạp lúc backend khởi động; thay đổi cấu hình này cần restart backend. Nguồn cluster động như Catalog có thể cập nhật khi supplier trả về detail mới.
+By default, the cache holds up to 100 middleware instances with a TTL of 60,000 milliseconds. Clusters sourced from `app-config.yaml` are loaded at backend startup; changing them requires a backend restart. Dynamic cluster sources like the Catalog can update when the supplier returns new details.
 
-Với nhiều cluster, đặt tên duy nhất và dễ nhận biết, ví dụ `dev-asia`, `staging-eu`, `prod-asia`. Chọn locator dựa trên topology triển khai; tránh query mọi cluster nếu mỗi Component chỉ thuộc một cluster.
+With multiple clusters, assign unique, recognizable names such as `dev-asia`, `staging-eu`, `prod-asia`. Choose a locator matching your deployment topology; avoid querying every cluster if each Component runs on only one cluster.
 
-## 11. Ví dụ end-to-end: Payments API trên production cluster
+## 11. End-to-End Example: Payments API on a Production Cluster
 
-Giả sử Component `payments-api` chạy trong namespace `commerce-prod` trên cluster `prod-asia`.
+Suppose Component `payments-api` runs in namespace `commerce-prod` on cluster `prod-asia`.
 
-### 11.1. Kubernetes Deployment và Service
+### 11.1. Kubernetes Deployment and Service
 
 ~~~yaml
 apiVersion: apps/v1
@@ -574,7 +574,7 @@ spec:
       targetPort: http
 ~~~
 
-### 11.2. Catalog entity
+### 11.2. Catalog Entity
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -583,7 +583,7 @@ metadata:
   name: payments-api
   namespace: commerce
   title: Payments API
-  description: API xử lý giao dịch thanh toán
+  description: API for payment transaction processing
   annotations:
     backstage.io/kubernetes-id: payments-api
     backstage.io/kubernetes-namespace: commerce-prod
@@ -594,7 +594,7 @@ spec:
   owner: group:commerce/payments-team
 ~~~
 
-### 11.3. Cluster config
+### 11.3. Cluster Config
 
 ~~~yaml
 kubernetes:
@@ -613,42 +613,42 @@ kubernetes:
           skipMetricsLookup: false
 ~~~
 
-Sau khi cài plugin, cấu hình cluster, cấp quyền và ingest entity:
+After installing the plugins, configuring the cluster, granting permissions, and ingesting the entity:
 
-1. Mở Catalog entity `component:commerce/payments-api`.
-2. Kubernetes tab xuất hiện khi plugin tìm thấy Kubernetes data cho entity.
-3. Plugin dùng cluster `prod-asia` do `singleTenant` locator xác định.
-4. Backend dùng `backstage.io/kubernetes-id` và namespace để tìm resource.
-5. Deployment, Service, ReplicaSet và Pod mang label phù hợp được liên kết với Component.
-6. Người dùng xem trạng thái workload, lỗi và thông tin drill-down theo dữ liệu mà identity của họ được phép đọc.
+1. Open Catalog entity `component:commerce/payments-api`.
+2. The Kubernetes tab appears once the plugin finds Kubernetes data for the entity.
+3. The plugin targets cluster `prod-asia` as resolved by the `singleTenant` locator.
+4. The backend uses `backstage.io/kubernetes-id` and the namespace to query resources.
+5. Deployments, Services, ReplicaSets, and Pods carrying matching labels are associated with the Component.
+6. Users view workload statuses, errors, and drill-down details based on what their identity is permitted to read.
 
 ## 12. Troubleshooting
 
-### 12.1. Kubernetes tab không xuất hiện
+### 12.1. Kubernetes Tab Does Not Appear
 
-Kiểm tra frontend package, backend package, annotation của entity, entity filter của extension và cluster locator.
+Check the frontend package, backend package, entity annotations, extension entity filter, and cluster locator.
 
-### 12.2. Tab xuất hiện nhưng không có resource
+### 12.2. Tab Appears but Shows No Resources
 
-- `backstage.io/kubernetes-id` có khớp label trên Kubernetes object không?
-- `backstage.io/kubernetes-label-selector` có ghi đè ID selector không?
-- Namespace annotation có đúng Kubernetes namespace không?
-- Cluster locator/service locator có chọn đúng cluster không?
-- Resource có thực sự tồn tại trong cluster không?
-- Backend identity có quyền `get`, `list`, `watch` object không?
-- API server URL, CA và authentication có hợp lệ không?
+- Does `backstage.io/kubernetes-id` match the label on Kubernetes objects?
+- Is `backstage.io/kubernetes-label-selector` overriding the ID selector?
+- Is the namespace annotation set to the right Kubernetes namespace?
+- Did the cluster locator/service locator select the right cluster?
+- Do the resources actually exist in the cluster?
+- Does the backend identity have `get`, `list`, `watch` permissions on the objects?
+- Are the API server URL, CA, and authentication valid?
 
-### 12.3. Kiểm tra selector bằng kubectl
+### 12.3. Testing Selectors with `kubectl`
 
 ~~~sh
 kubectl get deployments,pods,services -n commerce-prod --selector='app=payments-api,environment=production'
 ~~~
 
-Nếu lệnh không trả object, sửa label/selector trước khi debug Backstage. Nếu kubectl trả object nhưng plugin không thấy, kiểm tra namespace, cluster locator, RBAC và backend log.
+If this command returns no objects, fix the labels or selector before debugging Backstage. If `kubectl` returns objects but the plugin does not, inspect namespace, cluster locator, RBAC, and backend logs.
 
-### 12.4. Kiểm tra Kubernetes backend API
+### 12.4. Testing the Kubernetes Backend API
 
-Có thể kiểm tra endpoint backend theo route của Kubernetes plugin:
+You can test the backend endpoint via the Kubernetes plugin's route:
 
 ~~~sh
 curl --request POST 'http://localhost:7007/api/kubernetes/services/payments-api' \
@@ -663,70 +663,70 @@ curl --request POST 'http://localhost:7007/api/kubernetes/services/payments-api'
   }'
 ~~~
 
-Đường dẫn/port cần khớp backend URL của ứng dụng. Response thành công có `items`, cluster name, danh sách resource và `errors`. Nếu `items` rỗng, xem lại selector, namespace và cluster locator. Nếu có `errors`, dùng nội dung lỗi để kiểm tra quyền, TLS hoặc authentication.
+The path and port must match your application's backend URL. A successful response includes `items`, cluster name, resource lists, and `errors`. If `items` is empty, recheck the selector, namespace, and cluster locator. If `errors` is populated, use the error details to inspect permissions, TLS, or authentication.
 
-### 12.5. Các lỗi thường gặp
+### 12.5. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| 401 từ Kubernetes API | Token hết hạn hoặc provider chưa được cấu hình | Kiểm tra OIDC/provider và token flow |
-| 403 Forbidden | Kubernetes RBAC thiếu quyền | Cấp đúng get/list/watch cho resource cần đọc |
-| x509 certificate error | CA bundle sai hoặc API server cert không khớp | Cập nhật caData/caFile; giữ TLS verification bật |
-| Cluster không xuất hiện | Cluster locator không tìm thấy hoặc Catalog Resource thiếu annotation | Kiểm tra locator, Resource type và metadata |
-| Một locator lỗi làm hỏng toàn bộ cluster list | clusterLocatorContinueOnError mặc định false | Xem xét bật true nếu chấp nhận partial result |
-| Tab không có workload | Label không khớp hoặc sai namespace | So sánh Catalog annotation với object labels |
-| Workload ở cluster khác không hiện | Sai serviceLocatorMethod hoặc cluster annotation | Kiểm tra multi/single/catalogRelation |
-| Metrics CPU/memory không có | Metrics API không bật hoặc thiếu RBAC | Kiểm tra Metrics Server và metrics.k8s.io; hoặc skip metrics |
-| GKE cluster không được tìm thấy | Project/region/credential không đúng | Kiểm tra GKE locator và Google credentials |
-| Local proxy không kết nối | kubectl proxy không chạy ở port 8001 | Khởi chạy proxy cho local development |
-| Cluster Catalog bị bỏ qua | URL không HTTPS hoặc bị chặn vì private/loopback | Dùng locator phù hợp; chỉ allowlist host local trong dev |
+| 401 from Kubernetes API | Expired token or unconfigured provider | Check OIDC/provider and token flow |
+| 403 Forbidden | Kubernetes RBAC missing permissions | Grant proper `get`/`list`/`watch` on needed resources |
+| x509 certificate error | Wrong CA bundle or mismatched API server cert | Update `caData`/`caFile`; keep TLS verification enabled |
+| Cluster does not appear | Cluster locator did not find it or Catalog Resource missing annotations | Check locator, Resource type, and metadata |
+| One failing locator breaks entire cluster list | `clusterLocatorContinueOnError` defaults to `false` | Consider setting `true` if partial results are acceptable |
+| Tab has no workloads | Label mismatch or wrong namespace | Compare Catalog annotations with object labels |
+| Workloads in another cluster missing | Wrong `serviceLocatorMethod` or cluster annotation | Check `multiTenant`/`singleTenant`/`catalogRelation` |
+| CPU/memory metrics missing | Metrics API disabled or missing RBAC | Check Metrics Server and `metrics.k8s.io` permissions, or skip metrics |
+| GKE cluster not found | Incorrect project/region/credentials | Check GKE locator and Google credentials |
+| Local proxy fails to connect | `kubectl proxy` not running on port 8001 | Start the proxy for local development |
+| Catalog cluster ignored | Non-HTTPS URL or blocked as private/loopback | Use appropriate locator; allowlist local hosts only in dev |
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-**Tình huống:** Platform Engineering quản lý hai cluster `staging-asia` và `prod-asia`. Component `payments-api` chạy ở cả hai cluster, còn `batch-reconciler` chỉ chạy ở production. Developer cần xem Deployment, Pod, Service và HPA từ Catalog entity.
+**Scenario:** Platform Engineering manages two clusters, `staging-asia` and `prod-asia`. Component `payments-api` runs on both clusters, while `batch-reconciler` runs only on production. Developers need to view Deployments, Pods, Services, and HPAs from the Catalog entity.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Cài Kubernetes frontend và backend plugin.
-2. Cấu hình hai cluster bằng config locator với TLS verification.
-3. Chọn multiTenant cho payments-api và giải thích vì sao batch-reconciler có thể cần singleTenant hoặc catalogRelation.
-4. Gắn kubernetes-id và namespace vào Catalog entity.
-5. Thêm label tương ứng vào Deployment, Pod template, Service và HPA.
-6. Tạo một entity dùng custom label selector với environment=production.
-7. Cấu hình auth provider phù hợp; phân biệt server-side và client-side access.
-8. Tạo ClusterRole/Binding chỉ có quyền đọc resource cần thiết.
-9. Bật metrics khi cluster có Metrics API và RBAC phù hợp.
-10. Thêm Argo Rollouts custom resource nếu cluster cài CRD.
-11. Kiểm tra dữ liệu qua Kubernetes tab và backend API.
-12. Tạo tình huống selector sai, thiếu RBAC và CA không hợp lệ để thực hành troubleshooting.
+1. Install the Kubernetes frontend and backend plugins.
+2. Configure both clusters using the config locator with TLS verification enabled.
+3. Choose `multiTenant` for `payments-api` and explain why `batch-reconciler` may need `singleTenant` or `catalogRelation`.
+4. Add `kubernetes-id` and namespace to the Catalog entities.
+5. Add matching labels to Deployments, Pod templates, Services, and HPAs.
+6. Create an entity using a custom label selector with `environment=production`.
+7. Configure an appropriate auth provider; distinguish between server-side and client-side access.
+8. Create a ClusterRole/Binding granting read-only access solely to required resources.
+9. Enable metrics when the cluster has the Metrics API and appropriate RBAC.
+10. Add the Argo Rollouts custom resource if the cluster has the CRD installed.
+11. Verify data via the Kubernetes tab and the backend API.
+12. Simulate a wrong selector, missing RBAC, and invalid CA to practice troubleshooting.
 
-**Tiêu chí hoàn thành:** Mỗi entity chỉ hiển thị workload thuộc service/namespace/cluster đã khai báo; quyền backend hoặc user được giới hạn đúng; TLS verification bật; không lưu credential trong Catalog annotation; người học giải thích được cách tìm nguyên nhân khi không thấy resource.
+**Completion criteria:** each entity displays only workloads belonging to its declared service, namespace, and cluster; backend or user permissions are properly scoped; TLS verification is enabled; no credentials are stored in Catalog annotations; and learners can explain how to diagnose missing resources.
 
-## 14. Checklist trước production
+## 14. Pre-Production Checklist
 
-- [ ] Frontend và backend Kubernetes plugin đã được cài.
-- [ ] Cluster locator chỉ kết nối các cluster được phê duyệt.
-- [ ] Service locator phản ánh đúng topology triển khai.
-- [ ] Entity có kubernetes-id hoặc label selector hợp lệ.
-- [ ] Namespace và cluster selector được khai báo đúng khi cần.
-- [ ] Kubernetes object có label nhất quán với Catalog entity.
-- [ ] dependsOn đúng nếu dùng catalogRelation.
-- [ ] API server URL và CA được xác minh.
-- [ ] skipTLSVerify giữ false trong production.
-- [ ] Credential nằm trong secret manager/workload identity, không nằm trong Catalog annotation.
-- [ ] Authentication model phù hợp: quyền chung server-side hay quyền từng user client-side.
-- [ ] RBAC chỉ có quyền cần thiết; không cấp write/delete cho mục tiêu quan sát.
-- [ ] Không bật Secret object hoặc Pod delete nếu chưa có nhu cầu và policy rõ ràng.
-- [ ] Metrics API và quyền metrics được cấu hình khi cần.
-- [ ] Custom resource được khai báo đúng group/version/plural và RBAC.
-- [ ] Cluster locator lỗi, proxy cache và log được giám sát.
-- [ ] Có runbook troubleshooting selector, RBAC, auth và TLS.
+- [ ] Frontend and backend Kubernetes plugins are installed.
+- [ ] Cluster locator connects only to approved clusters.
+- [ ] Service locator accurately reflects deployment topology.
+- [ ] Entities have a valid `kubernetes-id` or label selector.
+- [ ] Namespace and cluster selectors are declared properly when needed.
+- [ ] Kubernetes objects carry labels consistent with Catalog entities.
+- [ ] `dependsOn` is accurate if using `catalogRelation`.
+- [ ] API server URLs and CAs are verified.
+- [ ] `skipTLSVerify` remains `false` in production.
+- [ ] Credentials live in a secret manager or workload identity, not in Catalog annotations.
+- [ ] Authentication model is appropriate: shared server-side access vs. per-user client-side access.
+- [ ] RBAC grants only required permissions; no write/delete access for observation.
+- [ ] Secret objects and Pod deletion are disabled unless there is a clear requirement and policy.
+- [ ] Metrics API and metrics permissions are configured when needed.
+- [ ] Custom resources declare exact group/version/plural and matching RBAC.
+- [ ] Cluster locator errors, proxy cache, and logs are monitored.
+- [ ] Runbook exists for troubleshooting selectors, RBAC, auth, and TLS.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Kubernetes plugin nối **Catalog entity** với workload đang chạy thông qua cluster locator, service locator và Kubernetes label/annotation. `backstage.io/kubernetes-id` là cách liên kết phổ biến; `backstage.io/kubernetes-label-selector` cho phép truy vấn linh hoạt hơn và được ưu tiên khi cả hai cùng tồn tại. Cluster locator xác định backend có thể kết nối cluster nào; service locator quyết định entity cần tìm ở cluster nào. Authentication và RBAC xác định dữ liệu thực sự được đọc: server-side dùng chung quyền của backend, client-side dùng quyền từng user. Với DEVOPS_BACKSTAGE, cấu hình label nhất quán, TLS bật, credential an toàn và RBAC read-only giúp service owner quan sát workload ngay từ Catalog mà vẫn giữ ranh giới bảo mật của Kubernetes.
+The Kubernetes plugin connects **Catalog entities** to running workloads via cluster locators, service locators, and Kubernetes labels/annotations. `backstage.io/kubernetes-id` is the common linking mechanism; `backstage.io/kubernetes-label-selector` offers more flexible queries and takes precedence when both are present. The cluster locator defines which clusters the backend can reach; the service locator determines which clusters to search for an entity. Authentication and RBAC govern what data is actually readable: server-side shares the backend's permissions, while client-side enforces per-user permissions. For DEVOPS_BACKSTAGE, consistent labeling, enabled TLS, secure credentials, and read-only RBAC give service owners workload visibility directly from the Catalog while preserving Kubernetes security boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Kubernetes Overview](https://backstage.io/docs/features/kubernetes/)
 - [Backstage — Kubernetes Installation](https://backstage.io/docs/features/kubernetes/installation/)

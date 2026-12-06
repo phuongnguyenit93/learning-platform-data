@@ -1,8 +1,8 @@
-# Xử lý lỗi validation và trạng thái giao dịch
+# Handling Validation Errors and Transaction State
 
-Trong ứng dụng Java sử dụng **Jakarta Persistence (JPA)**, dữ liệu có thể được kiểm tra ở nhiều lớp: khi nhận HTTP request, khi service thực hiện quy tắc nghiệp vụ, khi JPA đồng bộ entity xuống database và khi cơ sở dữ liệu áp dụng các ràng buộc như `NOT NULL`, `UNIQUE`, `CHECK`, foreign key. Khi một phép kiểm tra thất bại, câu hỏi không chỉ là **“trả lỗi nào cho người dùng?”** mà còn là **“transaction đã ghi gì, còn có thể commit không, và cần rollback tại đâu?”**.
+In Java applications using **Jakarta Persistence (JPA)**, data can be validated at multiple layers: when receiving an HTTP request, when a service enforces business rules, when JPA synchronizes entities to the database, and when the database enforces constraints like `NOT NULL`, `UNIQUE`, `CHECK`, and foreign keys. When a check fails, the question is not just **"which error do we return to the user?"**—it is also **"what has the transaction written, can it still commit, and where must it roll back?"**.
 
-Ví dụ một API tạo đơn hàng:
+Consider an order creation API:
 
 ```text
 POST /api/orders
@@ -20,32 +20,32 @@ EntityManager.persist(order)
 Flush / Bean Validation / SQL constraints
        |
        v
-Commit hoặc rollback
+Commit or rollback
        |
        v
 HTTP response
 ```
 
-Nếu trường `quantity` không hợp lệ ngay tại controller, request có thể bị từ chối **trước khi mở transaction ghi**. Nhưng nếu validation thất bại ở thời điểm `flush()`, transaction JPA đã ở trạng thái có thể phải rollback; bắt exception rồi cố lưu tiếp trên cùng persistence context là cách xử lý nguy hiểm. Nếu database từ chối một khóa ngoại hoặc giá trị unique trùng nhau, lỗi cũng có thể xuất hiện **muộn hơn dòng `persist()`**, thậm chí khi commit.
+If `quantity` is invalid at the controller, the request can be rejected **before opening a write transaction**. Yet if validation fails during `flush()`, the JPA transaction may already be marked for rollback; catching the exception and trying to keep saving on the same persistence context is dangerous. If the database rejects a foreign key or duplicate unique value, the error can also appear **later than `persist()`**, even at commit.
 
-Bài học này giải thích **xử lý lỗi validation và trạng thái giao dịch** trong chương **Kiểm tra dữ liệu** thuộc module **Data Persistence Relational Access ORM JPA**: cách phân lớp validation, cách JPA tích hợp Jakarta Bean Validation, vị trí phát sinh lỗi và exception wrapping, ý nghĩa của rollback-only, cách viết transaction an toàn với JPA và Spring, cách trả HTTP error, xử lý retry, bulk operations, các tình huống đồng thời và kiểm thử.
+This lesson explains **handling validation errors and transaction state** in the **Data Validation** chapter of **Data Persistence Relational Access ORM JPA**: validation layering, JPA integration with Jakarta Bean Validation, where errors arise and exception wrapping, `rollback-only` semantics, writing safe transactions in JPA and Spring, returning HTTP errors, retries, bulk operations, concurrency scenarios, and testing.
 
-## 1. Bốn lớp kiểm tra dữ liệu và trách nhiệm của chúng
+## 1. Four Data Validation Layers and Their Responsibilities
 
-Một hệ thống bền vững thường không đặt mọi validation vào duy nhất một annotation.
+A resilient system does not put all validation into a single annotation.
 
-| Lớp | Kiểm tra gì? | Thời điểm thường gặp | Ví dụ |
+| Layer | What Does It Check? | Typical Timing | Example |
 |---|---|---|---|
-| **Request validation** | Hình dạng, kiểu dữ liệu, giới hạn và field hợp lệ của request | Khi deserialize/validate ở API boundary | `@NotBlank`, `@Size`, `@Positive` trên DTO |
-| **Business/domain validation** | Quy tắc phụ thuộc trạng thái, quyền, workflow hoặc nhiều entity | Trong service/domain command | Đơn SHIPPED không được quay lại DRAFT |
-| **JPA entity validation** | Jakarta Bean Validation constraints gắn trên entity, theo lifecycle groups | Trước INSERT/UPDATE/REMOVE lifecycle events phù hợp khi persistence provider tích hợp validation | Entity `@NotNull`, `@DecimalMin` |
-| **Database constraints** | Bảo toàn tính toàn vẹn khi bất kỳ writer nào ghi DB | Khi DB thực thi SQL, hoặc tại commit nếu constraint deferred | `UNIQUE`, `FOREIGN KEY`, `CHECK`, `NOT NULL` |
+| **Request validation** | Request shape, data types, bounds, field validity | During deserialization/validation at API boundary | `@NotBlank`, `@Size`, `@Positive` on DTO |
+| **Business/domain validation** | Rules depending on state, permissions, workflows, or multiple entities | Inside service/domain commands | `SHIPPED` orders cannot revert to `DRAFT` |
+| **JPA entity validation** | Jakarta Bean Validation constraints on entities per lifecycle groups | Before matching INSERT/UPDATE/REMOVE lifecycle events when provider integrates validation | Entity `@NotNull`, `@DecimalMin` |
+| **Database constraints** | Preserves integrity regardless of which writer writes to the DB | When DB executes SQL, or at commit if deferred | `UNIQUE`, `FOREIGN KEY`, `CHECK`, `NOT NULL` |
 
-Những tầng này **bổ sung** chứ không thay thế nhau. DTO validation có thể từ chối request sớm với thông điệp thân thiện; database constraint bảo vệ race và những writers không đi qua API; JPA entity validation giúp bảo vệ persistent entity state khi các operations chạy qua lifecycle tích hợp.
+These layers **complement** rather than replace each other. DTO validation rejects invalid requests early with friendly messages; database constraints protect against races and writers outside the API; JPA entity validation protects persistent entity state when operations pass through integrated lifecycles.
 
-### 1.1. Ba lỗi có cùng ý nghĩa với người dùng nhưng khác nguồn
+### 1.1. Three Errors with the Same User Meaning Yet Different Sources
 
-Giả sử người dùng gửi số lượng `-5`:
+Suppose a user submits quantity `-5`:
 
 ```java
 public record CreateItemRequest(
@@ -53,41 +53,41 @@ public record CreateItemRequest(
 ) {}
 ```
 
-Nếu controller dùng `@Valid`, validation của DTO có thể dừng request ngay.
+If the controller uses `@Valid`, DTO validation stops the request immediately.
 
-Nhưng một background job có thể tạo:
+Yet a background job might construct:
 
 ```java
 OrderItem item = new OrderItem(-5);
 em.persist(item);
 ```
 
-Lúc đó Bean Validation tích hợp với JPA có thể phát hiện `@Positive` trên entity ở lifecycle event.
+There, Bean Validation integrated with JPA detects `@Positive` on the entity at the lifecycle event.
 
-Nếu một JDBC job khác bỏ qua cả DTO lẫn JPA, database `CHECK (quantity > 0)` mới là lớp cuối cùng ngăn dữ liệu sai — nếu schema có constraint tương ứng.
+If another JDBC job bypasses both DTO and JPA, database `CHECK (quantity > 0)` is the final barrier stopping corrupt data—if the schema defines that constraint.
 
-### 1.2. Có phải cứ có `@NotNull` trên entity là DB chắc chắn có `NOT NULL`?
+### 1.2. Does `@NotNull` on an Entity Guarantee `NOT NULL` in the DB?
 
-Không nên suy ra điều đó. Việc generator sinh DDL từ validation metadata phụ thuộc provider/configuration/schema-generation mode. Khi production sử dụng migrations, cần **quy định ràng buộc database riêng** và xác nhận chúng hiện diện thực sự.
+Never assume that. Whether DDL generators emit DDL from validation metadata depends on provider, configuration, and schema-generation mode. When production relies on migrations, **define database constraints explicitly** and verify they are actually present.
 
-### 1.3. Khi nào cần database constraint dù đã validate?
+### 1.3. When Are Database Constraints Needed Despite Validation?
 
-Ví dụ uniqueness của mã sản phẩm:
+Example: product code uniqueness:
 
 ```text
-T1 kiểm tra mã SKU-101 chưa tồn tại
-T2 kiểm tra mã SKU-101 chưa tồn tại
-T1 INSERT SKU-101
-T2 INSERT SKU-101
+T1 checks SKU-101 does not exist
+T2 checks SKU-101 does not exist
+T1 INSERTS SKU-101
+T2 INSERTS SKU-101
 ```
 
-Cả hai lượt pre-check có thể đều “đúng” tại thời điểm đọc. Chỉ một **UNIQUE constraint thực thi tại DB** (hoặc một cơ chế đồng bộ equivalent được thiết kế đúng) mới bảo vệ tính duy nhất trước race như vậy.
+Both pre-checks were "true" at read time. Only an **enforced `UNIQUE` constraint in the DB** (or a properly designed equivalent synchronization mechanism) protects uniqueness against such races.
 
-## 2. Một mô hình entity có validation
+## 2. An Entity Model with Validation
 
-Giả sử hệ thống có bảng `orders` và `order_items`.
+Suppose the system has tables `orders` and `order_items`.
 
-### 2.1. Entity `SalesOrder`
+### 2.1. `SalesOrder` Entity
 
 ```java
 package example.sales.domain;
@@ -191,7 +191,7 @@ public enum OrderStatus {
 }
 ```
 
-### 2.2. Child entity `OrderItem`
+### 2.2. `OrderItem` Child Entity
 
 ```java
 package example.sales.domain;
@@ -243,11 +243,11 @@ public class OrderItem {
 }
 ```
 
-Các snippets nhằm minh họa constraint locations và transaction behavior; để chạy cần JPA bootstrap, constructors/methods, mapping và database schema đầy đủ.
+These snippets illustrate constraint placement and transaction behavior; running them requires full JPA bootstrap, constructors/methods, mappings, and database schemas.
 
-### 2.3. Database constraints tương ứng
+### 2.3. Corresponding Database Constraints
 
-DDL khái niệm:
+Conceptual DDL:
 
 ```sql
 CREATE TABLE sales_orders (
@@ -277,11 +277,11 @@ CREATE TABLE order_items (
 );
 ```
 
-DB dialect và migration có thể khác; dữ liệu legacy cần xử lý khi thêm constraints. `@Version` giải quyết optimistic concurrency cho entity, không thay `UNIQUE`, foreign key hoặc `CHECK`.
+DB dialects and migrations may vary; legacy data needs handling when adding constraints. `@Version` addresses entity optimistic concurrency, not `UNIQUE`, foreign keys, or `CHECK`.
 
-## 3. DTO validation và entity validation có mục đích khác nhau
+## 3. DTO Validation and Entity Validation Serve Different Purposes
 
-Request DTO chỉ cho phép client gửi các trường được phép:
+Request DTOs expose only fields clients are permitted to send:
 
 ```java
 package example.sales.api;
@@ -305,89 +305,89 @@ public record CreateOrderRequest(
 ) {}
 ```
 
-Ở đây:
+Here:
 
-- Client **không** được gửi `tenantId` để đổi ownership.
-- Client không tự chọn `status=PAID`.
-- Không deserialize trực tiếp entity graph với JPA associations.
-- Validation từ request DTO giúp báo lỗi trước khi tạo entity.
-- Entity constraints vẫn kiểm tra persistent state nếu được thay đổi từ job/service khác.
+- Clients **cannot** send `tenantId` to alter ownership.
+- Clients cannot choose `status = PAID`.
+- Entity graphs with JPA associations are not deserialized directly.
+- Request DTO validation catches errors before constructing entities.
+- Entity constraints still check persistent state when mutated by other jobs or services.
 
-### 3.1. Cấu trúc API không nhất thiết giống persistence model
+### 3.1. API Structure Need Not Match the Persistence Model
 
-Một API có thể cho client gửi `unitPrice` chỉ với role phù hợp, hoặc hoàn toàn không nhận giá mà lấy từ bảng giá server. DTO validation chỉ kiểm tra giá trị gửi lên có định dạng đúng; **không tự xác minh giá đó là giá được phép**. Phần sau là business authorization/domain logic.
+An API might let clients submit `unitPrice` only for privileged roles, or omit prices entirely and look up server pricing tables. DTO validation only checks input shape; **it does not verify whether a price is authorized**. The latter belongs to authorization and domain logic.
 
-### 3.2. `@Valid` và cascading validation
+### 3.2. `@Valid` and Cascading Validation
 
-`@Valid` yêu cầu cascade validation xuống object bên trong. Trong DTO:
+`@Valid` cascades validation down into nested objects. In the DTO:
 
 ```java
 List<@Valid CreateOrderItemRequest> items
 ```
 
-phải xem xét từng item. Nếu thiếu `@Valid` phù hợp trong object graph, một validation call vào parent **không nhất thiết** tự kiểm tra mọi nested object's constraints.
+validates each element. Without `@Valid` placed appropriately in the graph, validating the parent **does not automatically** check nested objects' constraints.
 
-Trong JPA entity model, quan hệ `cascade = CascadeType.PERSIST` là **persistence cascade**, còn `@Valid` là **Bean Validation cascade**. Hai cơ chế này không đồng nghĩa.
+In JPA entity models, `cascade = CascadeType.PERSIST` is **persistence cascade**, whereas `@Valid` is **Bean Validation cascade**. They are not synonymous.
 
-### 3.3. Không dùng validation annotations thay business state machine
+### 3.3. Do Not Use Validation Annotations Instead of a Business State Machine
 
-`@NotNull OrderStatus status` chỉ yêu cầu status khác null; nó không kiểm tra liệu `SHIPPED -> DRAFT` có hợp lệ. Quy tắc trạng thái phải nằm ở domain method, service hoặc một constraint được thiết kế có đủ context.
+`@NotNull OrderStatus status` only ensures status is non-null; it does not verify whether `SHIPPED -> DRAFT` is legal. State rules belong in domain methods, services, or context-aware custom constraints.
 
-## 4. Jakarta Bean Validation được JPA gọi khi nào?
+## 4. When Does JPA Invoke Jakarta Bean Validation?
 
-Trong Jakarta Persistence, khi một compatible Bean Validation provider hiện diện và validation được cấu hình phù hợp, persistence provider có thể tự thực hiện validation ở những lifecycle events chuẩn.
+In Jakarta Persistence, when a compatible Bean Validation provider is present and configured, the persistence provider automatically validates at standard lifecycle events.
 
-Mặc định được quan tâm nhiều nhất là:
+The primary events are:
 
-- **Pre-persist**: entity mới sắp được persistent/INSERT.
-- **Pre-update**: entity đã managed có thay đổi cần UPDATE.
-- **Pre-remove**: có thể được cấu hình group; mặc định không yêu cầu thực hiện validation như pre-persist/pre-update.
+- **Pre-persist**: a new entity is about to be persisted/inserted.
+- **Pre-update**: a managed entity has changes requiring an `UPDATE`.
+- **Pre-remove**: groups can be configured; by default, no validation runs like pre-persist/pre-update.
 
-### 4.1. Validation không có nghĩa chạy ngay khi gọi setter
+### 4.1. Validation Does Not Run Immediately on Setters
 
 ```java
 order.setOrderCode("");
 ```
 
-Setter thuần Java không tự phát `ConstraintViolationException` nếu setter không tự kiểm tra. Với JPA lifecycle integration, lỗi thường được phát hiện khi provider xử lý pre-update/pre-persist validation gần thời điểm flush.
+Plain Java setters do not automatically throw `ConstraintViolationException` unless the setter validates itself. With JPA lifecycle integration, errors normally surface when the provider runs pre-update/pre-persist validation near flush time.
 
-### 4.2. `persist()` không luôn phát SQL ngay
+### 4.2. `persist()` Does Not Always Emit SQL Immediately
 
 ```java
 em.persist(order);
-// Chưa chắc INSERT SQL đã được gửi.
+// INSERT SQL may not have been sent yet.
 
 em.flush();
-// Provider đồng bộ pending changes, có thể thực hiện validation.
+// Provider synchronizes pending changes and may run validation.
 ```
 
-Thời điểm SQL/lifecycle processing chính xác phụ thuộc ID generation, flush mode, provider và transaction context. Do đó không viết code phụ thuộc vào giả định “`persist` đã thành công nghĩa là entity hợp lệ và đã lưu DB”.
+Exact SQL and lifecycle timing depend on ID generation, flush mode, provider, and transaction context. Never write code assuming "`persist` succeeded, so the entity is valid and stored in the DB."
 
-### 4.3. `@PreUpdate` có thể không chạy khi không có UPDATE
+### 4.3. `@PreUpdate` May Not Run When There Is No `UPDATE`
 
-Nếu không có persistent state change cần database UPDATE, provider có thể không phát pre-update event. Vì vậy JPA entity validation **không phải thay thế** cho một validation run độc lập khi nghiệp vụ cần kiểm tra một object dù nó không có thay đổi.
+If no persistent state changed requiring a SQL `UPDATE`, the provider may skip firing pre-update events. Thus JPA entity validation **cannot replace** an explicit validation call when business rules require validating an unmodified object.
 
-### 4.4. Một tình huống đã có entity invalid trong context
+### 4.4. When an Invalid Entity Is Already in Context
 
-Giả sử managed entity có một field bị đổi thành invalid:
+Suppose a managed entity field is changed to an invalid value:
 
 ```java
 order.setOrderCode(" ");
 ```
 
-Khi transaction flush, validation của entity có thể thất bại trước khi UPDATE được thực hiện. Nếu application cố bắt lỗi rồi gán lại giá trị hợp lệ trong **chính transaction đã bị đánh dấu rollback-only**, đó không phải một cách phục hồi portable và an toàn.
+When the transaction flushes, validation fails before `UPDATE` executes. Catching the error, fixing the field, and trying to continue saving **in the same transaction already marked `rollback-only`** is neither portable nor safe recovery.
 
-## 5. Validation mode của persistence unit
+## 5. Persistence Unit Validation Modes
 
-Jakarta Persistence có `ValidationMode` và cấu hình `validation-mode`.
+Jakarta Persistence provides `ValidationMode` and `validation-mode` configuration.
 
-| Mode | Ý nghĩa |
+| Mode | Meaning |
 |---|---|
-| `AUTO` | Tự tích hợp validation theo điều kiện có provider tương thích |
-| `CALLBACK` | Yêu cầu lifecycle validation tích hợp; nếu môi trường không đáp ứng cần báo lỗi theo contract |
-| `NONE` | Không thực hiện automatic JPA lifecycle validation |
+| `AUTO` | Automatically integrates validation if a compatible provider is present |
+| `CALLBACK` | Requires lifecycle validation integration; must fail per contract if environment lacks support |
+| `NONE` | Disables automatic JPA lifecycle validation |
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```xml
 <persistence
@@ -402,30 +402,30 @@ Ví dụ cấu hình:
 </persistence>
 ```
 
-Đây là khung minh họa; để chạy cần JPA provider, Bean Validation provider, data source và metadata đầy đủ.
+This is an illustrative skeleton; running it requires a JPA provider, Bean Validation provider, datasource, and complete metadata.
 
-### 5.1. `AUTO` không phải “luôn kiểm tra mọi object”
+### 5.1. `AUTO` Does Not Mean "Validate Every Object Always"
 
-Không nên khẳng định bật `AUTO` nghĩa là:
+Never assume enabling `AUTO` means:
 
-- Mọi request DTO đều được validate.
-- Mọi entity trong persistence context đều bị validate mỗi lần flush.
-- Bulk UPDATE/DELETE cũng validate từng row.
-- Mọi constraint database đều có validation equivalent.
+- Every request DTO is validated.
+- Every entity in the persistence context is validated on every flush.
+- Bulk `UPDATE`/`DELETE` validates every row.
+- Every DB constraint has a validation equivalent.
 
-`AUTO` nói về **tích hợp lifecycle validation**, không mở rộng phạm vi sang mọi thao tác dữ liệu.
+`AUTO` governs **lifecycle validation integration**, not all data operations.
 
-### 5.2. `NONE` không tắt validation của controller
+### 5.2. `NONE` Does Not Disable Controller Validation
 
-Nếu `validation-mode=NONE`, framework HTTP vẫn có thể validate DTO bằng `@Valid`, service vẫn có thể dùng `Validator.validate(...)` và database vẫn áp constraints. Nó chỉ tắt automatic JPA lifecycle validation theo cấu hình.
+With `validation-mode = NONE`, HTTP frameworks still validate DTOs via `@Valid`, services can still invoke `Validator.validate(...)`, and the database still enforces constraints. It disables only automatic JPA lifecycle validation.
 
-### 5.3. Dùng `CALLBACK` khi nào?
+### 5.3. When to Use `CALLBACK`?
 
-Khi ứng dụng yêu cầu JPA entity validation là một thành phần bắt buộc của persistence lifecycle và muốn phát hiện cấu hình thiếu provider sớm. Nhưng không nên phụ thuộc duy nhất vào CALLBACK cho các quy tắc cần database constraints hoặc access control.
+When JPA entity validation is mandatory for the persistence lifecycle and you want missing-provider misconfigurations caught early at startup. Still, never rely on `CALLBACK` alone for rules requiring database constraints or access control.
 
-## 6. Validation groups cho persist, update và remove
+## 6. Validation Groups for Persist, Update, and Remove
 
-Bean Validation cho phép phân chia ràng buộc theo **groups**.
+Bean Validation lets you partition constraints into **groups**.
 
 ```java
 package example.sales.validation;
@@ -445,9 +445,9 @@ private String initialCode;
 private Instant effectiveAt;
 ```
 
-Provider có thể được cấu hình để sử dụng nhóm khác nhau cho từng persistence lifecycle event.
+The provider can be configured to apply different groups for each persistence lifecycle event.
 
-Các property chuẩn:
+Standard properties:
 
 ```properties
 jakarta.persistence.validation.group.pre-persist
@@ -455,9 +455,9 @@ jakarta.persistence.validation.group.pre-update
 jakarta.persistence.validation.group.pre-remove
 ```
 
-Thông thường, pre-persist/pre-update dùng `Default` group nếu không cấu hình khác; pre-remove không thực hiện validation groups theo mặc định.
+Normally, pre-persist and pre-update use `Default` unless overridden; pre-remove runs no validation groups by default.
 
-### 6.1. Một ví dụ cấu hình
+### 6.1. Configuration Example
 
 ```xml
 <properties>
@@ -470,27 +470,27 @@ Thông thường, pre-persist/pre-update dùng `Default` group nếu không cấ
 </properties>
 ```
 
-Cấu hình này minh họa cách chỉ định group theo lifecycle. Nếu muốn ràng buộc từ `Default` group cũng chạy, cần thiết kế/cấu hình groups phù hợp; đừng mặc định chọn `OnCreate` sẽ tự bao gồm mọi constraints vốn chỉ thuộc Default.
+This illustrates assigning groups per lifecycle event. To keep `Default` constraints running as well, configure groups accordingly; do not assume choosing `OnCreate` automatically includes `Default` constraints.
 
-### 6.2. Vì sao không mặc định validate trước remove?
+### 6.2. Why Not Validate Before Remove by Default?
 
-Một entity cũ có thể có fields không còn hợp lệ với quy tắc hiện tại, nhưng hệ thống vẫn phải cho phép xóa nó. Nếu bắt entity phải hợp lệ theo toàn bộ constraints mới trước khi xóa, có thể làm cleanup dữ liệu lỗi bị kẹt. Vì vậy pre-remove validation không nên bật bừa bãi; chỉ chọn group có ý nghĩa nghiệp vụ rõ.
+An older entity might hold fields invalid under current rules, yet the system must still permit deleting it. Requiring all current constraints to pass before removal could block cleanup of broken records. Enable pre-remove validation selectively only when a clear business rule requires it.
 
-### 6.3. Validation group không thay transaction boundary
+### 6.3. Validation Groups Do Not Change Transaction Boundaries
 
-Việc dùng OnCreate/OnUpdate không thay đổi thời điểm flush/commit hoặc rollback semantics. Nó chỉ xác định **nhóm constraints nào** được đánh giá tại event tương ứng.
+Using `OnCreate`/`OnUpdate` does not alter flush/commit timing or rollback semantics. It only selects **which constraint groups** run at each lifecycle event.
 
-## 7. `ConstraintViolationException` của Jakarta Validation
+## 7. Jakarta Validation's `ConstraintViolationException`
 
-Khi Bean Validation đánh giá entity và phát hiện lỗi, exception trọng tâm là:
+When Bean Validation evaluates an entity and detects errors, the core exception is:
 
 ```java
 jakarta.validation.ConstraintViolationException
 ```
 
-Nó chứa một tập các `ConstraintViolation<?>` mô tả constraints thất bại.
+It holds a set of `ConstraintViolation<?>` describing failed constraints.
 
-Ví dụ:
+Example:
 
 ```java
 try {
@@ -509,30 +509,30 @@ try {
 }
 ```
 
-Đây là ví dụ **quan sát thông tin lỗi và ném tiếp** để transaction boundary thực hiện rollback; không phải công thức cho phép cố phục hồi transaction bị lỗi rồi tiếp tục flush.
+This example **inspects the errors and rethrows** so the transaction boundary rolls back; it is not a recipe for trying to patch the failed transaction and keep flushing.
 
-### 7.1. Một violation chứa gì?
+### 7.1. What Does a Violation Contain?
 
-Một `ConstraintViolation<T>` có thể cung cấp:
+A `ConstraintViolation<T>` provides:
 
-- `getPropertyPath()`: đường dẫn thuộc tính, ví dụ `orderCode` hoặc `items[0].quantity` tùy object graph/validation path.
-- `getMessage()`: thông báo validation đã interpolate.
-- `getMessageTemplate()`: template gốc, có thể chứa key/message expression.
-- `getInvalidValue()`: giá trị bị đánh giá sai.
-- `getRootBean()` và `getLeafBean()`: đối tượng liên quan.
-- `getConstraintDescriptor()`: metadata constraint.
+- `getPropertyPath()`: property path, e.g., `orderCode` or `items[0].quantity` depending on object graph/validation path.
+- `getMessage()`: interpolated validation message.
+- `getMessageTemplate()`: original template, possibly containing keys/expressions.
+- `getInvalidValue()`: rejected value.
+- `getRootBean()` and `getLeafBean()`: involved objects.
+- `getConstraintDescriptor()`: constraint metadata.
 
-### 7.2. Không trả nguyên `getInvalidValue()` ra HTTP/log
+### 7.2. Never Return Raw `getInvalidValue()` to HTTP or Logs
 
-Invalid value có thể chứa password, token, địa chỉ, thông tin thanh toán hoặc dữ liệu cá nhân. Để gửi lỗi cho client, nên dùng **allowlist path và mã lỗi**, không serialize toàn bộ `ConstraintViolation` object hay entity graph.
+`invalidValue` may contain passwords, tokens, addresses, payment details, or personal data. Build client responses from **whitelisted paths and error codes**, never by serializing full `ConstraintViolation` objects or entity graphs.
 
-### 7.3. Một exception có thể chứa nhiều violations
+### 7.3. One Exception Can Carry Multiple Violations
 
-Nếu entity vừa sai `orderCode`, vừa sai `effectiveAt`, `getConstraintViolations()` có thể chứa cả hai. Tập violations không nên được giả định có thứ tự cố định; để response ổn định có thể sắp xếp theo field/code một cách có chủ đích.
+If an entity violates both `orderCode` and `effectiveAt`, `getConstraintViolations()` contains both. Do not assume any fixed ordering in the set; sort deterministically by field/code if stable response ordering is needed.
 
-### 7.4. Message không phải error code ổn định
+### 7.4. Messages Are Not Stable Error Codes
 
-Chuỗi `must not be blank` có thể thay đổi theo locale, validation provider hoặc bundles. Nếu API contract cần ổn định, nên dùng:
+`"must not be blank"` can change across locales, validation providers, or resource bundles. For stable API contracts, return:
 
 ```json
 {
@@ -541,24 +541,24 @@ Chuỗi `must not be blank` có thể thay đổi theo locale, validation provid
     {
       "field": "orderCode",
       "code": "NOT_BLANK",
-      "message": "Mã đơn hàng không được để trống"
+      "message": "Order code must not be blank"
     }
   ]
 }
 ```
 
-Lưu ý mapping `ConstraintViolation` sang `NOT_BLANK` cần được xác định bởi application policy; không suy ra mã lỗi ổn định chỉ từ human-readable message.
+Note that mapping a `ConstraintViolation` to `NOT_BLANK` must be defined by application policy; never derive stable error codes purely from human-readable text.
 
-## 8. Cùng tên `ConstraintViolationException` nhưng khác package
+## 8. Same Name `ConstraintViolationException`, Different Packages
 
-Trong hệ thống dùng Hibernate, có thể gặp ít nhất **hai loại exception hoàn toàn khác**:
+In Hibernate-based stacks, you can encounter at least **two completely different exceptions**:
 
-| Exception | Package | Nguồn lỗi thường gặp |
+| Exception | Package | Typical Source |
 |---|---|---|
-| `ConstraintViolationException` | `jakarta.validation` | Bean Validation constraint không đạt |
-| `ConstraintViolationException` | `org.hibernate.exception` | Database từ chối SQL vì một integrity constraint |
+| `ConstraintViolationException` | `jakarta.validation` | Bean Validation constraint failed |
+| `ConstraintViolationException` | `org.hibernate.exception` | Database rejected SQL due to an integrity constraint |
 
-Ví dụ:
+Example:
 
 ```java
 catch (jakarta.validation.ConstraintViolationException e) {
@@ -567,26 +567,26 @@ catch (jakarta.validation.ConstraintViolationException e) {
 }
 ```
 
-khác:
+differs from:
 
 ```java
 catch (org.hibernate.exception.ConstraintViolationException e) {
-    // Database constraint error qua Hibernate.
-    // Có thể có constraintName/SQLException.
+    // Database constraint error via Hibernate.
+    // May expose constraintName / SQLException.
 }
 ```
 
-### 8.1. Vì sao có thể nhầm?
+### 8.1. Why Are They Easily Confused?
 
-Cả hai có tên class giống nhau nhưng xử lý khác:
+Both share the same short class name yet behave differently:
 
-- Jakarta Validation exception có tập violations có thể dùng để dựng lỗi theo field.
-- Hibernate database exception thường bọc `SQLException` và một constraint name khi driver/dialect cung cấp, **không có `getConstraintViolations()` của Bean Validation**.
-- Spring có thể dịch lỗi DB sang `DataIntegrityViolationException` thay vì đưa raw Hibernate exception lên controller.
+- Jakarta Validation's exception carries `ConstraintViolation`s suited for building field errors.
+- Hibernate's database exception wraps a `SQLException` and constraint name when provided by the driver/dialect; **it has no Bean Validation `getConstraintViolations()`**.
+- Spring often translates DB errors into `DataIntegrityViolationException` rather than letting raw Hibernate exceptions reach controllers.
 
-### 8.2. Tránh import nhầm
+### 8.2. Avoid Wrong Imports
 
-Trong service/logging dùng full qualified name nếu cần:
+Use fully qualified names in services or logging if needed:
 
 ```java
 if (failure instanceof
@@ -595,23 +595,23 @@ if (failure instanceof
 }
 ```
 
-Không bắt Hibernate database exception rồi cố chuyển trực tiếp `SQLException.getMessage()` thành thông báo validation cho người dùng; nó có thể tiết lộ schema, SQL và tên bảng.
+Never catch Hibernate's database exception and expose `SQLException.getMessage()` straight to users as a validation message; it leaks schema, SQL, and table names.
 
-### 8.3. Lỗi database khác Bean Validation
+### 8.3. Database Errors Differ from Bean Validation
 
-Một database constraint có thể thất bại dù tất cả entity constraints đều hợp lệ:
+A database constraint can fail even when all entity constraints are valid:
 
-- Hai transactions tạo cùng `order_code` trong cùng tenant.
-- Foreign key tham chiếu customer đã bị xóa.
-- CHECK về tổng tiền/quantity chưa được biểu diễn trong Bean Validation.
-- Deadlock, serialization conflict hoặc optimistic locking.
-- Constraint được đánh giá tại commit thay vì khi insert statement chạy.
+- Two transactions create the same `order_code` in the same tenant.
+- A foreign key references a deleted customer.
+- A `CHECK` on totals/quantities is not modeled in Bean Validation.
+- Deadlocks, serialization conflicts, or optimistic locking failures.
+- Constraints evaluated at commit rather than when the insert ran.
 
-Lỗi DB cần được phân loại theo **constraint/business semantics**, không coi tất cả là lỗi field 400.
+Classify DB errors by **constraint and business semantics**, rather than treating all of them as HTTP 400 field errors.
 
-## 9. Lỗi validation có thể phát sinh ở nhiều thời điểm
+## 9. Validation Errors Can Arise at Multiple Points in Time
 
-Một đoạn code đơn giản:
+A simple-looking method:
 
 ```java
 @Transactional
@@ -624,15 +624,15 @@ public Long createOrder(CreateOrderRequest request) {
 }
 ```
 
-có thể làm người đọc tưởng rằng mọi lỗi xảy ra tại `em.persist(order)`. Thực tế:
+can mislead readers into thinking all errors occur on `em.persist(order)`. In reality:
 
-1. DTO validation có thể xảy ra **trước khi method service được gọi**.
-2. Domain method có thể ném lỗi ngay khi tạo entity.
-3. Bean Validation có thể được thực hiện trong lifecycle xử lý persist/update, thường gắn với flush.
-4. SQL integrity error xuất hiện khi statement chạy.
-5. Một số lỗi được phát hiện ở **transaction commit**, có thể sau khi thân method service đã return.
+1. DTO validation runs **before the service method is invoked**.
+2. Domain methods can throw immediately when constructing the entity.
+3. Bean Validation can execute during persist/update lifecycle processing, often tied to flush.
+4. SQL integrity errors occur when statements execute.
+5. Some errors are detected only at **transaction commit**, potentially after the service method body returns.
 
-### 9.1. Chuỗi thời gian
+### 9.1. Timeline
 
 ```mermaid
 sequenceDiagram
@@ -666,31 +666,31 @@ sequenceDiagram
     end
 ```
 
-Sơ đồ trình bày logic; không bắt buộc `flush` phải được gọi tường minh, và exception có thể được framework đưa ra ở boundary khác nhau tùy transaction manager.
+The diagram shows logical flow; `flush` need not be called explicitly, and exceptions may emerge at different boundaries depending on the transaction manager.
 
-### 9.2. Flush mode ảnh hưởng thời điểm SQL/validation
+### 9.2. Flush Mode Affects SQL and Validation Timing
 
-Với `FlushModeType.AUTO`, provider có thể flush trước một query phù hợp để bảo đảm query thấy các thay đổi đã pending. Vì vậy lỗi validation có thể xuất hiện khi gọi `getResultList()`, không phải ngay câu `persist` trước đó.
+Under `FlushModeType.AUTO`, the provider may flush before a matching query so the query observes pending changes. Consequently, a validation error can surface on `getResultList()` rather than on the preceding `persist`.
 
-Với `FlushModeType.COMMIT`, hiệu ứng thay đổi trước query có thể khác, nhưng provider vẫn có thể thực hiện flush tại commit. **Đổi flush mode không phải cách tắt validation hoặc bảo đảm transaction commit**.
+Under `FlushModeType.COMMIT`, behavior before queries differs, yet the provider still flushes at commit. **Changing flush mode neither disables validation nor guarantees commit succeeds.**
 
-### 9.3. Database deferred constraints
+### 9.3. Deferred Database Constraints
 
-Một số RDBMS hỗ trợ ràng buộc deferred, ví dụ foreign key/unique được định nghĩa để kiểm tra tại cuối transaction. Khi đó câu INSERT có thể được DB chấp nhận tạm thời nhưng **COMMIT bị từ chối**.
+Some RDBMSs support deferred constraints—such as foreign keys or unique constraints checked at transaction end. An `INSERT` may succeed temporarily while **`COMMIT` is rejected**.
 
-Vì vậy `em.flush()` thành công **không chứng minh transaction chắc chắn sẽ commit**. Không phát thông báo “đã lưu thành công” hoặc external side effect trước khi có kết quả transaction cuối cùng.
+Hence `em.flush()` succeeding **does not prove the transaction will commit**. Never emit "saved successfully" notifications or external side effects before final transaction completion.
 
-## 10. Hiểu đúng `flush()`, `commit()` và `rollback()`
+## 10. Understanding `flush()`, `commit()`, and `rollback()`
 
-| Operation | Ý nghĩa | Không nên nhầm thành |
+| Operation | Meaning | Do Not Confuse With |
 |---|---|---|
-| `em.persist(entity)` | Đưa entity mới vào persistence context và scheduling INSERT theo lifecycle | SQL đã commit |
-| `em.flush()` | Đồng bộ các thay đổi pending xuống DB trong transaction | Commit |
-| `transaction.commit()` | Yêu cầu kết thúc transaction thành công, gồm flush cần thiết | Chỉ là “đẩy SQL” |
-| `transaction.rollback()` | Hủy các thay đổi transactional chưa commit ở DB | Thu hồi side effects ngoài DB |
-| `em.clear()` | Detach managed entities trong context | Rollback hoặc sửa lỗi transaction |
+| `em.persist(entity)` | Enlists new entity in persistence context and schedules INSERT per lifecycle | SQL committed |
+| `em.flush()` | Synchronizes pending changes to DB inside the transaction | Commit |
+| `transaction.commit()` | Attempts to finish the transaction successfully, including needed flushes | Merely "pushing SQL" |
+| `transaction.rollback()` | Discards uncommitted transactional DB changes | Reverting external side effects |
+| `em.clear()` | Detaches managed entities in the context | Rollback or fixing a failed transaction |
 
-### 10.1. Ví dụ
+### 10.1. Example
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -700,23 +700,23 @@ SalesOrder order = new SalesOrder(
     tenantId, "SO-2026-001", Instant.now());
 em.persist(order);
 
-em.flush();  // Có thể ném validation/DB exception.
-tx.commit(); // Cũng có thể thất bại.
+em.flush();  // May throw validation/DB exception.
+tx.commit(); // Can also fail.
 ```
 
-Khi flush thành công nhưng commit thất bại, không được coi response thành công. Mọi transaction writes phải được xem là đã lưu **chỉ sau commit thực sự thành công**.
+If `flush` succeeds yet `commit` fails, never return a success response. All transactional writes are saved **only after commit actually succeeds**.
 
-### 10.2. Tại sao không `clear()` để “giải quyết lỗi”?
+### 10.2. Why Not Call `clear()` to "Fix the Error"?
 
-`clear` chỉ detach objects, không làm một transaction rollback-only trở lại committable. Một constraint violation là thất bại của unit of work, không phải chỉ cache bẩn.
+`clear` only detaches objects; it does not turn a `rollback-only` transaction back into a committable one. A constraint violation fails the unit of work—not merely a dirty cache.
 
-### 10.3. Không gửi sự kiện ngoài DB lúc vừa flush
+### 10.3. Never Emit External Events Right After Flush
 
-Nếu flush đã INSERT row nhưng chưa commit, một hệ thống email/message broker độc lập có thể nhận event trong khi database transaction cuối cùng rollback. Cần outbox/after-commit workflow phù hợp thay vì xem flush như commit.
+If flush inserted a row before commit, an external email or message broker could receive an event even though the DB transaction later rolls back. Use an outbox or after-commit workflow instead of treating flush as commit.
 
-## 11. Trạng thái transaction: active, rollback-only và completed
+## 11. Transaction States: Active, Rollback-Only, and Completed
 
-Mỗi transaction có một lifecycle; cách quan sát khác nhau giữa resource-local JPA, JTA và Spring.
+Every transaction follows a lifecycle, observable differently across resource-local JPA, JTA, and Spring.
 
 ```text
              begin
@@ -733,38 +733,38 @@ Mỗi transaction có một lifecycle; cách quan sát khác nhau giữa resourc
                                       ROLLED BACK
 ```
 
-Trong một transaction có đánh dấu **rollback-only**, application đã xác định transaction ấy **không được commit thành công**. Các lời gọi tiếp theo có thể vẫn thực thi code Java, nhưng điều đó không biến unit of work thành hợp lệ.
+Once a transaction is marked **`rollback-only`**, the system has determined that transaction **cannot commit successfully**. Subsequent Java code may keep executing, yet that will not make the unit of work valid.
 
-### 11.1. Rollback-only khác rollback đã hoàn tất
+### 11.1. Rollback-Only Differs from Completed Rollback
 
-- **Rollback-only**: transaction còn có thể đang active nhưng đã bị đánh dấu chỉ được rollback.
-- **Rolled back**: rollback thực sự đã diễn ra, transaction kết thúc.
-- **Active**: có transaction đang chạy; riêng trạng thái active chưa chứng minh nó committable.
-- **Committed**: transaction kết thúc thành công.
+- **Rollback-only**: the transaction may still be active, yet marked so only rollback is permitted.
+- **Rolled back**: rollback has actually executed and the transaction is finished.
+- **Active**: a transaction is in progress; active alone does not prove it is committable.
+- **Committed**: the transaction completed successfully.
 
-Đây là mô hình tổng quát. Không phải mọi transaction API đều có enum state giống nhau hoặc cho phép hỏi mọi trạng thái theo cùng cách.
+This is a general conceptual model. Not every transaction API exposes identical state enums or queries.
 
-### 11.2. Lỗi trước transaction
+### 11.2. Errors Before Opening a Transaction
 
-Controller reject request DTO do `@NotBlank` trước khi service mở transaction: **không có transaction ghi cần rollback**. Không nên tạo một transaction chỉ để validation request đơn giản.
+Controller rejects a request DTO via `@NotBlank` before the service starts a transaction: **there is no write transaction to roll back**. Never open a write transaction just for simple request validation.
 
-### 11.3. Lỗi bên trong transaction
+### 11.3. Errors Inside a Transaction
 
-Nếu JPA lifecycle Bean Validation thất bại khi context đã tham gia transaction, persistence provider yêu cầu đánh dấu rollback-only theo integration semantics. Cố sửa entity rồi tiếp tục commit cùng unit of work không phải cách phục hồi portable.
+When JPA lifecycle Bean Validation fails while the context participates in a transaction, the persistence provider marks it `rollback-only` per integration semantics. Fixing the entity and continuing to commit in the same unit of work is neither portable nor safe recovery.
 
-### 11.4. Lỗi SQL của DB
+### 11.4. Database SQL Errors
 
-Sau SQLException, một số DB/driver/transaction managers coi transaction đã thất bại và chỉ có thể rollback; provider persistence context cũng có thể không còn an toàn để tiếp tục. **Hãy rollback và mở transaction/context mới**, thay vì cố lưu tiếp những entity khác trong cùng context.
+After a `SQLException`, many DBs, drivers, and transaction managers consider the transaction failed and allow only rollback; the provider's persistence context may also be unsafe to reuse. **Roll back and open a fresh transaction/context**, rather than continuing to persist other entities in the same context.
 
-## 12. `EntityTransaction` trong JPA resource-local
+## 12. `EntityTransaction` in Resource-Local JPA
 
-Khi application bootstrap resource-local `EntityManager`, bạn có thể quản lý transaction bằng:
+When bootstrapping a resource-local `EntityManager`, manage transactions via:
 
 ```java
 EntityTransaction tx = em.getTransaction();
 ```
 
-Các phương thức:
+Methods:
 
 ```java
 tx.begin();
@@ -775,18 +775,18 @@ tx.getRollbackOnly();
 tx.setRollbackOnly();
 ```
 
-### 12.1. Kiểm tra rollback-only
+### 12.1. Checking Rollback-Only
 
 ```java
 if (tx.isActive() && tx.getRollbackOnly()) {
-    // Unit of work không được coi là có thể commit.
+    // Unit of work must not be considered committable.
     tx.rollback();
 }
 ```
 
-Không cần gọi `getRollbackOnly()` để quyết định trong mọi catch: nếu operation đã ném persistence/validation exception và transaction đang active, nguyên tắc an toàn là **rollback unit of work thất bại**.
+You do not need `getRollbackOnly()` in every catch block: once an operation throws a persistence or validation exception while the transaction is active, the safe rule is **roll back the failed unit of work**.
 
-### 12.2. Cấu trúc an toàn với `try/catch/finally`
+### 12.2. Safe Structure with `try/catch/finally`
 
 ```java
 public Long createOrder(
@@ -823,28 +823,28 @@ public Long createOrder(
 }
 ```
 
-Ý nghĩa:
+Key points:
 
-- EntityManager chỉ phục vụ một unit of work trong ví dụ.
-- Nếu persist/flush/commit ném RuntimeException, cố rollback khi transaction còn active.
-- Không nuốt exception gốc.
-- Đóng EntityManager dù thành công hay thất bại.
-- Không reuse context vừa gặp persistence failure.
-- `return` xảy ra sau khi `tx.commit()` thành công.
+- The `EntityManager` serves a single unit of work here.
+- If persist/flush/commit throws a `RuntimeException`, attempt rollback if the transaction is active.
+- Never swallow the original exception.
+- Close the `EntityManager` whether successful or failed.
+- Never reuse a context after a persistence failure.
+- `return` occurs only after `tx.commit()` succeeds.
 
-Code rút gọn không xử lý mọi lỗi nghiêm trọng của process/JVM, retry hoặc logging; ứng dụng thật nên có transaction/resource management chuẩn của framework.
+This compact snippet omits fatal JVM errors, retries, and logging; real applications should use standard framework resource/transaction management.
 
-### 12.3. Không dùng `getTransaction()` trong JTA-managed EntityManager
+### 12.3. Never Use `getTransaction()` with a JTA-Managed `EntityManager`
 
-Một `EntityManager` được tích hợp JTA/container-managed transaction không cho application tùy ý `em.getTransaction().begin()` như resource-local EM. JTA/Spring/container sẽ sở hữu boundaries. Đừng trộn transaction ownership của hai mô hình.
+An `EntityManager` bound to JTA/container-managed transactions forbids calling `em.getTransaction().begin()` as in resource-local mode. JTA/Spring/the container owns transaction boundaries. Never mix transaction ownership models.
 
-### 12.4. Lỗi tại commit có thể là exception bọc
+### 12.4. Commit Errors May Be Wrapped Exceptions
 
-Trong resource-local JPA, commit có thể ném `jakarta.persistence.RollbackException` nếu transaction không thể commit; nguyên nhân gốc có thể là validation hoặc DB constraint exception được wrap. Khi phân loại lỗi, cần xét cause chain **có giới hạn**, không chỉ lớp exception ở bề mặt.
+In resource-local JPA, `commit` can throw `jakarta.persistence.RollbackException` when unable to commit; the root cause may be a wrapped validation or DB constraint exception. When classifying errors, walk the cause chain **with bounded depth**, rather than inspecting only the outermost exception class.
 
-## 13. Transaction với Spring `@Transactional`
+## 13. Transactions with Spring `@Transactional`
 
-Spring thường giúp quản lý transaction:
+Spring commonly manages transactions via:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -869,29 +869,29 @@ public class OrderCommandService {
 }
 ```
 
-Ý tưởng: Spring mở transaction khi gọi qua proxy/aspect boundary, thực thi method và commit/rollback theo rules. Code service không tự gọi `em.getTransaction()` khi Spring đã sở hữu transaction.
+Spring opens a transaction at the proxy/aspect boundary, runs the method, and commits/rolls back per rules. Service code does not call `em.getTransaction()` when Spring owns the transaction.
 
-### 13.1. Lỗi xảy ra sau `return` của method
+### 13.1. Errors Occurring After Method `return`
 
-Thân method có thể return `order.getId()`; nhưng Spring transaction interceptor còn phải flush/commit trước khi lời gọi proxy thực sự hoàn tất. Nếu validation fail ở transaction completion, controller vẫn có thể nhận exception chứ không được xem là thành công.
+The method body returns `order.getId()`; yet the Spring transaction interceptor still flushes and commits before the proxy call finishes. If validation fails at transaction completion, the controller receives an exception rather than success.
 
-Vì vậy:
+Hence:
 
 ```java
 Long id = orderService.create(request, tenantId);
 return ResponseEntity.created(...).build();
 ```
 
-nên chỉ thực thi response success nếu lời gọi transactional service đã hoàn tất bình thường, với điều kiện transaction boundary thực sự nằm ở service và không bị kéo ra một layer bao ngoài.
+builds a success response only if the transactional service call completed normally—assuming the transaction boundary actually lives at the service rather than an outer enclosing layer.
 
-### 13.2. Quy tắc rollback mặc định của Spring
+### 13.2. Spring's Default Rollback Rules
 
-Với `@Transactional` theo cấu hình thông dụng:
+With standard `@Transactional` settings:
 
-- Unchecked exceptions (`RuntimeException`) và `Error` làm transaction rollback theo mặc định.
-- Checked exceptions **không mặc định** gây rollback, trừ khi đặt `rollbackFor` hoặc cấu hình policy khác.
+- Unchecked exceptions (`RuntimeException`) and `Error` trigger rollback by default.
+- Checked exceptions **do not** trigger rollback by default unless `rollbackFor` or another policy is configured.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional(rollbackFor = BusinessValidationException.class)
@@ -902,19 +902,19 @@ public void submitOrder(...) throws BusinessValidationException {
 }
 ```
 
-Giả định `BusinessValidationException` extends `Exception` (checked). Nếu muốn unchecked domain exception, dùng `RuntimeException` và quy tắc rollback mặc định thường đã phù hợp.
+Assuming `BusinessValidationException` extends `Exception` (checked). If you prefer unchecked domain exceptions, extend `RuntimeException` and default rollback rules already apply.
 
-### 13.3. `noRollbackFor` không sửa được transaction do JPA/DB đã thất bại
+### 13.3. `noRollbackFor` Cannot Fix a Transaction Failed by JPA or the DB
 
-Khi JPA provider/DB đã đánh dấu transaction rollback-only sau persistence failure, cấu hình:
+Once the JPA provider or DB has marked the transaction `rollback-only` after a persistence failure:
 
 ```java
 @Transactional(noRollbackFor = SomeException.class)
 ```
 
-không có quyền “hồi sinh” transaction thành công. Nó chỉ ảnh hưởng quyết định rollback của transaction interceptor đối với exceptions theo rule; **không ghi đè trạng thái thất bại cấp persistence provider/database**.
+cannot "revive" the transaction into a success. It affects only the transaction interceptor's rollback decision for matching exceptions; **it cannot override failure state in the persistence provider or database**.
 
-### 13.4. Không catch rồi nuốt validation exception trong cùng transaction
+### 13.4. Never Catch and Swallow Validation Exceptions in the Same Transaction
 
 Anti-pattern:
 
@@ -926,17 +926,17 @@ public void importOrders(List<CreateOrderRequest> inputs) {
             em.persist(toEntity(input));
             em.flush();
         } catch (ConstraintViolationException ex) {
-            // Nguy hiểm: nuốt lỗi và tiếp tục với cùng tx.
+            // Dangerous: swallows error and continues in the same tx.
         }
     }
 }
 ```
 
-Sau lỗi flush, persistence context/transaction có thể rollback-only; tiếp tục vòng lặp **không bảo đảm** các bản ghi hợp lệ được commit. Nếu cần partial success, phải tách transaction per item/batch theo chính sách rõ.
+After a flush error, the persistence context/transaction may be `rollback-only`; continuing the loop **gives no guarantee** valid records will commit. For partial success, isolate each item or chunk into its own transaction under an explicit policy.
 
-### 13.5. Self-invocation làm `@Transactional` không được áp dụng như tưởng
+### 13.5. Self-Invocation Bypasses `@Transactional`
 
-Với Spring proxy mode:
+In Spring proxy mode:
 
 ```java
 public void outer() {
@@ -949,11 +949,11 @@ public void innerTransactional() {
 }
 ```
 
-Lời gọi nội bộ qua `this` thường không đi qua proxy, nên transaction advice của `innerTransactional` có thể không chạy. Nếu transaction thực tế khác dự kiến, validation/rollback timing cũng khác. Chọn public service boundary rõ hoặc dùng transaction template phù hợp.
+Calling `this.innerTransactional()` bypasses the proxy, so transaction advice on `innerTransactional` may not run. If actual transaction boundaries differ from expectations, validation and rollback timing change too. Use clean public service boundaries or `TransactionTemplate`.
 
-## 14. `UnexpectedRollbackException`: vì sao method “trông như thành công” nhưng vẫn rollback?
+## 14. `UnexpectedRollbackException`: Why a Method "Looks Successful" Yet Still Rolls Back
 
-Một tình huống thường gặp trong Spring:
+A frequent Spring scenario:
 
 ```java
 @Transactional
@@ -964,67 +964,67 @@ public void processOrder(...) {
         log.warn("Ignored failure", ex);
     }
 
-    // Code tiếp tục và return bình thường.
+    // Code continues and returns normally.
 }
 ```
 
-Nếu `innerService` tham gia **cùng transaction** (ví dụ propagation `REQUIRED`) và exception đã làm transaction bị đánh dấu rollback-only, việc outer method catch exception **không xóa rollback-only flag**. Khi Spring cố commit, transaction manager có thể ném:
+If `innerService` participates in the **same transaction** (e.g., propagation `REQUIRED`) and an exception marked the transaction `rollback-only`, catching the exception in the outer method **does not clear the `rollback-only` flag**. When Spring attempts to commit, the transaction manager throws:
 
 ```java
 org.springframework.transaction.UnexpectedRollbackException
 ```
 
-để báo rằng transaction đã rollback dù caller bên ngoài mong đợi commit.
+to report that the transaction rolled back even though the outer caller expected a commit.
 
 ### 14.1. Timeline
 
 ```text
-Outer @Transactional bắt đầu T1
+Outer @Transactional starts T1
     |
     v
-Inner @Transactional(REQUIRED) tham gia T1
+Inner @Transactional(REQUIRED) joins T1
     |
     v
-JPA Bean Validation / DB constraint fail
+JPA Bean Validation / DB constraint fails
     |
     v
-T1 bị mark rollback-only
+T1 marked rollback-only
     |
     v
-Outer catch exception rồi return bình thường
+Outer catches exception and returns normally
     |
     v
-Spring cố hoàn tất transaction
+Spring attempts to complete transaction
     |
     v
 UnexpectedRollbackException / rollback
 ```
 
-Kết quả này **đúng** hơn việc im lặng báo thành công trong khi database không commit.
+This outcome is **far better** than silently reporting success while the database did not commit.
 
-### 14.2. Không “khắc phục” bằng cách bỏ transaction
+### 14.2. Do Not "Fix" This by Dropping the Transaction
 
-Chỉ bỏ `@Transactional` để exception biến mất có thể phá atomicity. Cách sửa là lựa chọn rõ:
+Removing `@Transactional` just to silence the exception breaks atomicity. Choose the real remedy intentionally:
 
-- Muốn **all-or-nothing**: để exception lan ra và rollback toàn transaction.
-- Muốn **partial success**: tách các independent operations thành transactions riêng thật sự.
-- Muốn kiểm tra trước DB: dùng programmatic validation và business checks trước khi bắt đầu write transaction nếu phù hợp.
-- Muốn ghi audit dù transaction lỗi: cân nhắc transaction độc lập/outbox theo yêu cầu, tránh implicit coupling.
+- For **all-or-nothing**: let the exception propagate and roll back the entire transaction.
+- For **partial success**: separate independent operations into truly independent transactions.
+- For pre-DB checks: run programmatic validation and business checks before opening a write transaction when appropriate.
+- For writing audit logs even when a transaction fails: use an independent transaction or outbox per requirements, avoiding implicit coupling.
 
-### 14.3. Bắt exception ở đâu?
+### 14.3. Where Should Exceptions Be Caught?
 
-Thường bắt ở **bên ngoài transaction boundary** để xây HTTP response, thay vì cố suppress một persistence failure trong transaction đang chạy. Nếu cần dịch lỗi ở service, có thể bắt rồi ném một unchecked domain/application exception khác, vẫn để transaction rollback.
+Typically catch **outside the transaction boundary** to construct HTTP responses, rather than suppressing persistence failures mid-transaction. If a service must translate errors, catch and rethrow another unchecked domain/application exception so the transaction still rolls back.
 
-## 15. Programmatic validation: kiểm tra trước khi ghi
+## 15. Programmatic Validation: Checking Before Writing
 
-Jakarta Bean Validation cung cấp:
+Jakarta Bean Validation provides:
 
 ```java
 import jakarta.validation.Validator;
 import jakarta.validation.ConstraintViolation;
 ```
 
-Ví dụ:
+Example:
 
 ```java
 public final class InputValidator {
@@ -1046,9 +1046,9 @@ public final class InputValidator {
 }
 ```
 
-`InputValidationException` là exception tự định nghĩa; trong production không nên giữ hoặc serialize nguyên object graph chứa sensitive values khi trả lỗi cho client. Các imports `Set` và classes tương ứng cần được thêm vào project.
+`InputValidationException` is an application-defined exception; in production, avoid retaining or serializing full object graphs carrying sensitive values in client responses. Add `Set` and related imports as needed.
 
-### 15.1. Kiểm tra trước transaction khi có thể
+### 15.1. Validate Before Opening a Transaction When Possible
 
 ```text
 Parse request
@@ -1056,7 +1056,7 @@ Parse request
     v
 Validate DTO
     |
-    +-- invalid -> 400/422, chưa mở write transaction
+    +-- invalid -> 400/422, no write transaction opened
     |
     v
 Begin transactional command
@@ -1065,38 +1065,38 @@ Begin transactional command
 Business rules + persist
 ```
 
-Lợi ích: lỗi phổ biến bị phát hiện sớm, giảm chi phí transaction/connection, dễ trả field errors.
+Benefits: common errors fail early, saving transaction/connection overhead and simplifying per-field error responses.
 
-### 15.2. Programmatic validation không làm DB check thừa
+### 15.2. Programmatic Validation Does Not Make DB Checks Redundant
 
-Ngay cả khi `validator.validate(dto)` trả empty violations:
+Even when `validator.validate(dto)` returns zero violations:
 
-- Tình trạng database có thể thay đổi do concurrent transaction.
-- Unique constraint có thể fail.
-- FK có thể bị thay đổi.
-- Entity được map sai từ DTO.
-- Business rule có thể phụ thuộc giá trị ở server, không có trong DTO.
+- Database state may change from concurrent transactions.
+- Unique constraints may fail.
+- FKs may become invalid.
+- Entities may be mis-mapped from DTOs.
+- Business rules may depend on server-side state absent from the DTO.
 
-Vì vậy vẫn cần database constraints và một transaction command đúng.
+Therefore DB constraints and transactional commands remain mandatory.
 
-### 15.3. Validation cả entity trước persist?
+### 15.3. Validating Entities Before `persist`?
 
-Có thể gọi:
+You can call:
 
 ```java
 Set<ConstraintViolation<SalesOrder>> violations =
     validator.validate(order);
 ```
 
-để kiểm tra trước khi `persist` nếu ứng dụng cần fail fast. Nhưng phải hiểu **groups** và **cascading validation**: nó không tự mô phỏng mọi lifecycle-specific validation group của JPA trừ khi gọi đúng groups. Và việc entity hiện hợp lệ trước persist không bảo đảm nó vẫn hợp lệ khi state bị thay đổi sau đó.
+to fail fast before `persist`. Yet keep **groups** and **cascading validation** in mind: a plain `validate(order)` call does not automatically mirror custom JPA lifecycle groups unless passed explicitly, and being valid before `persist` does not guarantee state stays valid after subsequent mutations.
 
-### 15.4. Có cần validate cùng một object hai lần không?
+### 15.4. Should You Validate the Same Object Twice?
 
-Đôi khi có: DTO validation đảm bảo request boundary; JPA lifecycle validation là safety net cho persisted state. Tuy nhiên tránh thực hiện nhiều validation đắt đỏ mà không có giá trị; cần phân chia trách nhiệm, không lặp domain checks gọi database trong mọi Bean Validation callback.
+Sometimes yes: DTO validation secures the request boundary, while JPA lifecycle validation acts as a safety net for persisted state. Still, avoid repeating expensive validations needlessly; divide responsibilities cleanly rather than running DB-querying domain checks inside every Bean Validation callback.
 
-## 16. Business validation: ném lỗi có chủ đích
+## 16. Business Validation: Throwing Intentional Errors
 
-Ví dụ:
+Example:
 
 ```java
 public void markPaid() {
@@ -1114,91 +1114,91 @@ public void markPaid() {
 }
 ```
 
-Nếu `InvalidOrderTransitionException` extends `RuntimeException`, Spring `@Transactional` thông thường sẽ rollback transaction khi exception thoát khỏi transactional method. Nhưng đó là **application exception**, không phải `jakarta.validation.ConstraintViolationException`.
+If `InvalidOrderTransitionException` extends `RuntimeException`, Spring `@Transactional` rolls back when the exception exits the transactional method. That is an **application exception**, not `jakarta.validation.ConstraintViolationException`.
 
-### 16.1. Error taxonomy
+### 16.1. Error Taxonomy
 
-| Loại | Ví dụ | Thường thuộc |
+| Category | Example | Typical Ownership |
 |---|---|---|
-| Input format | Chuỗi quá dài, quantity âm | Request validation |
-| Entity state invalid | orderCode trống trước UPDATE | JPA lifecycle validation |
-| Domain transition | SHIPPED → DRAFT không hợp lệ | Business validation |
-| Authorization | Tenant A sửa order của B | Security |
-| Database integrity | UNIQUE/FK/CHECK violation | RDBMS |
+| Input format | String too long, negative quantity | Request validation |
+| Invalid entity state | Blank `orderCode` before UPDATE | JPA lifecycle validation |
+| Domain transition | Invalid `SHIPPED → DRAFT` | Business validation |
+| Authorization | Tenant A edits Tenant B's order | Security |
+| Database integrity | `UNIQUE`/`FK`/`CHECK` violation | RDBMS |
 | Concurrency | Optimistic version conflict | Transaction consistency |
-| Infrastructure | Connection timeout, database unavailable | Reliability |
+| Infrastructure | Connection timeout, DB unavailable | Reliability |
 
-### 16.2. Không trả mọi lỗi thành 400
+### 16.2. Never Map Every Error to 400
 
-Một database outage không phải client validation error. Cũng không nên trả toàn bộ domain state trong 400 response. HTTP status và message cần phản ánh nguyên nhân một cách có kiểm soát.
+A database outage is not a client validation error. Nor should raw domain internals leak in a 400 response. HTTP statuses and messages must reflect root causes in a controlled way.
 
-### 16.3. Authorization trước khi công bố violation details
+### 16.3. Check Authorization Before Disclosing Violation Details
 
-Nếu một user không có quyền truy cập Order#101, API không nên tiết lộ rằng order tồn tại hoặc field cụ thể của nó không hợp lệ. Service/query scope và HTTP error mapping phải duy trì tenant/ownership policies.
+If a user lacks access to `Order#101`, the API must not reveal that the order exists or which specific fields are invalid. Query scoping and HTTP error mapping must uphold tenant and ownership policies.
 
-## 17. Mapping HTTP errors: 400, 422, 409, 412, 500
+## 17. Mapping HTTP Errors: 400, 422, 409, 412, 500
 
-Một API contract điển hình:
+Typical API contract:
 
-| Trường hợp | Status có thể dùng | Lưu ý |
+| Scenario | Possible Status | Notes |
 |---|---:|---|
-| JSON không parse được, sai kiểu cơ bản | 400 | Request malformed |
-| DTO `@NotBlank`/`@Positive` fail | 400 hoặc 422 | Chọn nhất quán theo contract |
-| Domain state transition invalid | 409 hoặc 422 | Phụ thuộc cách biểu diễn lỗi |
-| Unique business key đã tồn tại | 409 | Cần phân biệt đúng constraint |
-| `If-Match` không khớp | 412 | Conditional request semantics |
-| Entity không thuộc tenant/không tồn tại | 403 hoặc 404 | Chọn theo security policy |
-| Provider/DB connection outage | 500/503 | Không gắn nhầm lỗi client |
-| Unexpected application bug | 500 | Log server-side, che internal details |
+| Unparseable JSON, basic type mismatch | 400 | Malformed request |
+| DTO `@NotBlank`/`@Positive` fails | 400 or 422 | Pick consistently per contract |
+| Invalid domain state transition | 409 or 422 | Depends on error semantics |
+| Unique business key already exists | 409 | Must identify specific constraint |
+| `If-Match` mismatch | 412 | Conditional request semantics |
+| Entity outside tenant / nonexistent | 403 or 404 | Choose per security policy |
+| Provider/DB connection outage | 500/503 | Do not mislabel as client error |
+| Unexpected application bug | 500 | Log server-side, hide internals |
 
-### 17.1. Response lỗi có cấu trúc
+### 17.1. Structured Error Response
 
-Ví dụ:
+Example:
 
 ```json
 {
   "code": "VALIDATION_FAILED",
-  "message": "Dữ liệu không hợp lệ",
+  "message": "Invalid input data",
   "errors": [
     {
       "field": "items[0].quantity",
       "code": "POSITIVE_REQUIRED",
-      "message": "Số lượng phải lớn hơn 0"
+      "message": "Quantity must be greater than 0"
     },
     {
       "field": "orderCode",
       "code": "ORDER_CODE_REQUIRED",
-      "message": "Mã đơn hàng không được để trống"
+      "message": "Order code must not be blank"
     }
   ],
   "traceId": "req-7df3"
 }
 ```
 
-`traceId` chỉ là ví dụ; production nên dùng correlation ID do hệ thống phát sinh và tuân thủ logging/privacy policy.
+`traceId` is illustrative; production should use system-generated correlation IDs adhering to logging/privacy policies.
 
-### 17.2. Phân loại lỗi DB bằng constraint mapping
+### 17.2. Classifying DB Errors via Constraint Mapping
 
-Ví dụ database từ chối `uq_order_tenant_code`. Một application có thể map constraint name được xác nhận:
+Suppose the database rejects `uq_order_tenant_code`. An application can map the confirmed constraint name:
 
 ```text
 uq_order_tenant_code -> ORDER_CODE_ALREADY_EXISTS
 ```
 
-Trả:
+Returning:
 
 ```json
 {
   "code": "ORDER_CODE_ALREADY_EXISTS",
-  "message": "Mã đơn hàng đã được sử dụng trong phạm vi này"
+  "message": "Order code is already used in this scope"
 }
 ```
 
-Không map **mọi** `DataIntegrityViolationException` thành `ORDER_CODE_ALREADY_EXISTS`; nó có thể là FK, NOT NULL hoặc CHECK violation. Thông tin constraint name có thể thiếu hoặc khác nhau theo database/dialect; khi không xác định chính xác, trả lỗi tổng quát phù hợp và log chi tiết an toàn.
+Never map **every** `DataIntegrityViolationException` to `ORDER_CODE_ALREADY_EXISTS`; it might be an FK, NOT NULL, or CHECK violation. Constraint names can be absent or formatted differently across databases/dialects; when uncertain, return a safe generic error and log details securely.
 
-### 17.3. Tránh trả raw SQLException
+### 17.3. Avoid Returning Raw `SQLException`
 
-Không gửi:
+Never send:
 
 ```json
 {
@@ -1208,15 +1208,15 @@ Không gửi:
 }
 ```
 
-cho client cuối. SQL/constraint details nội bộ phục vụ server logs, không phải public API contract.
+to end clients. Internal SQL and constraint diagnostics belong in server logs, not public API contracts.
 
-### 17.4. Xử lý validation error với i18n
+### 17.4. Handling Validation Errors with i18n
 
-Không nên dùng `violation.getMessage()` như một business code để client tự xử lý. Public response nên có `code` ổn định và `message` có thể localize. Field names phải là những fields thuộc DTO contract, không lộ toàn bộ internal JPA entity property paths.
+Do not rely on `violation.getMessage()` as a machine-readable business code for clients. Public responses should use stable `code`s and localizable `message`s. Exposed field names should align with the DTO contract rather than leaking internal JPA entity paths.
 
-## 18. Spring MVC: xử lý lỗi request DTO
+## 18. Spring MVC: Handling Request DTO Errors
 
-Ví dụ controller:
+Controller example:
 
 ```java
 @RestController
@@ -1246,11 +1246,11 @@ public class OrderController {
 }
 ```
 
-`CurrentTenant` là abstraction ứng dụng lấy authenticated tenant từ security context; nó không phải class chuẩn của JPA/Spring.
+`CurrentTenant` is an application abstraction extracting the authenticated tenant from security context; it is not a standard JPA/Spring class.
 
-Trong cấu hình Spring MVC phổ biến, `@Valid @RequestBody` có thể dẫn đến `MethodArgumentNotValidException` nếu validation thất bại. Với Spring MVC versions mới, method-level validation có thể sinh exception type khác như `HandlerMethodValidationException` tùy signature/config; cần xem framework version hiện tại.
+In typical Spring MVC setups, `@Valid @RequestBody` throws `MethodArgumentNotValidException` when validation fails. Newer Spring MVC versions may produce other exception types such as `HandlerMethodValidationException` for method-level validation depending on signature and config; verify against your framework version.
 
-### 18.1. Handler cho request validation
+### 18.1. Handler for Request Validation
 
 ```java
 @RestControllerAdvice
@@ -1275,7 +1275,7 @@ public class ApiExceptionHandler {
 }
 ```
 
-Một response model:
+Response models:
 
 ```java
 public record FieldIssue(
@@ -1290,56 +1290,56 @@ public record ApiError(
 ) {}
 ```
 
-`safeMessage(error)` là hàm do application định nghĩa để áp dụng message mapping/i18n/allowlist. Các imports Spring và các exceptions khác cần được bổ sung. Đây là **handler skeleton**, không phải mã hoàn chỉnh để compile độc lập.
+`safeMessage(error)` is an application helper applying message mapping/i18n/allowlisting. Add Spring imports and other exception handlers as needed. This is a **handler skeleton**, not standalone compilable code.
 
-### 18.2. Controller validation chưa chắc mở transaction
+### 18.2. Controller Validation Avoids Opening a Transaction
 
-Khi `@Valid` fail trước khi gọi `service.create`, không có write transaction của service cần rollback. Đó là một trong các lợi ích quan trọng của request validation ở biên.
+When `@Valid` fails before calling `service.create`, no service write transaction opens or needs rollback. That is one major benefit of boundary request validation.
 
-### 18.3. Validation trong service vẫn cần
+### 18.3. Service Validation Is Still Required
 
-Một batch job hoặc message consumer có thể gọi service không đi qua Spring MVC. Dựa duy nhất vào `@Valid` ở controller khiến các đường gọi khác có thể tạo dữ liệu sai. Service/domain/entity constraints vẫn phải bảo vệ invariants thích hợp.
+Batch jobs or message consumers may invoke the service without going through Spring MVC. Relying solely on `@Valid` in controllers leaves non-HTTP callers unprotected. Service, domain, and entity constraints must still guard invariants.
 
-## 19. Spring: dịch ngoại lệ JPA và database
+## 19. Spring: Translating JPA and Database Exceptions
 
-Trong Spring Data JPA/Spring ORM, lỗi persistence có thể được đưa lên dưới các lớp exception khác:
+In Spring Data JPA / Spring ORM, persistence errors can surface under various exception classes:
 
-| Ví dụ exception | Ý nghĩa thường gặp |
+| Exception Example | Common Meaning |
 |---|---|
 | `jakarta.validation.ConstraintViolationException` | Bean Validation failure |
-| `org.springframework.dao.DataIntegrityViolationException` | Database integrity failure được dịch qua Spring |
+| `org.springframework.dao.DataIntegrityViolationException` | Spring-translated database integrity failure |
 | `org.springframework.orm.ObjectOptimisticLockingFailureException` | Optimistic concurrency conflict |
-| `org.springframework.transaction.UnexpectedRollbackException` | Transaction bị rollback dù outer caller mong đợi commit |
-| `org.springframework.transaction.TransactionSystemException` | Vấn đề transaction system, có thể bao cause bên trong |
-| `jakarta.persistence.RollbackException` | JPA commit thất bại |
-| `jakarta.persistence.PersistenceException` | Nhóm lỗi JPA rộng |
+| `org.springframework.transaction.UnexpectedRollbackException` | Transaction rolled back despite outer caller expecting commit |
+| `org.springframework.transaction.TransactionSystemException` | Transaction system error; may wrap deeper causes |
+| `jakarta.persistence.RollbackException` | JPA commit failed |
+| `jakarta.persistence.PersistenceException` | Broad JPA error category |
 
-Exception translation phụ thuộc:
+Exception translation depends on:
 
-- Method đi qua repository proxy hay trực tiếp `EntityManager`.
-- Transaction manager và JPA provider.
-- Lỗi xuất hiện ở repository method, flush hay commit.
-- Provider và database dialect.
+- Whether calls go through a repository proxy or raw `EntityManager`.
+- Transaction manager and JPA provider.
+- Whether failure happened in a repository method, flush, or commit.
+- Provider and database dialect.
 
-Không tạo một `catch(DataIntegrityViolationException)` duy nhất rồi giả định xử lý được mọi Bean Validation/commit errors.
+Never write a single `catch(DataIntegrityViolationException)` expecting it to cover all Bean Validation and commit errors.
 
-### 19.1. Xử lý lỗi tại transaction boundary
+### 19.1. Handling Errors at the Transaction Boundary
 
-Một hướng:
+Recommended flow:
 
 ```text
 Controller
    -> Transactional service proxy
        -> EntityManager / repository
        -> commit / rollback
-   -> Exception handler (ngoài transaction)
+   -> Exception handler (outside transaction)
        -> classify failure
        -> build safe response
 ```
 
-Application exception handler là nơi thuận tiện để map những exceptions đã được throw ra sau transaction completion. Nếu exception có cause chain, cần unwrap một cách **có kiểm soát**; không duyệt graph tùy ý hoặc expose nội dung của every nested exception.
+An application exception handler is the right place to map exceptions escaping after transaction completion. When unwrapping cause chains, do so **in a bounded, controlled manner**; do not traverse arbitrarily or expose nested exception details blindly.
 
-### 19.2. Không dùng substring SQL message để phân loại
+### 19.2. Never Classify Using SQL Message Substrings
 
 Anti-pattern:
 
@@ -1349,21 +1349,21 @@ if (ex.getMessage().contains("duplicate key")) {
 }
 ```
 
-Thông điệp DB khác giữa vendors/locale/driver, có thể đổi theo version và chứa dữ liệu nhạy cảm. Dùng provider-supported constraint metadata, SQLState codes được kiểm chứng cho DB mục tiêu, hoặc error mapping gắn với operation/constraint cụ thể.
+DB messages vary by vendor, locale, and driver, change across versions, and may include sensitive data. Rely on provider-supported constraint metadata, verified SQLState codes for the target DB, or operation/constraint-specific error mappings.
 
-### 19.3. Một DB violation không tự chứng minh HTTP client sai
+### 19.3. A DB Violation Does Not Always Mean the HTTP Client Sent Bad Input
 
-Ví dụ FK violation do một race khi customer bị xóa giữa lúc service check và INSERT: đó có thể là concurrency/domain conflict, không nhất thiết “request JSON sai định dạng”. Trả error code phù hợp với user action, đồng thời giữ DB constraints làm safety net.
+For example, an FK violation from a race where a customer was deleted between service check and `INSERT` is a concurrency/domain conflict, not "malformed JSON." Return an error code meaningful to the user action while retaining DB constraints as the safety net.
 
-## 20. Khi nào nên gọi `flush()` chủ động?
+## 20. When Should `flush()` Be Called Explicitly?
 
-`em.flush()` có thể hữu ích khi:
+`em.flush()` helps when:
 
-- Muốn phát hiện validation/SQL errors ở đoạn code có transaction rõ ràng.
-- Cần database-generated effects cho bước kế tiếp trong cùng transaction.
-- Cần kiểm tra integration behavior trong tests.
+- You want validation/SQL errors surfaced at a clear transactional step.
+- Subsequent work in the same transaction depends on DB-generated effects.
+- Writing integration tests verifying persistence timing.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -1378,63 +1378,63 @@ public Long create(CreateOrderRequest request,
 }
 ```
 
-Nhưng:
+However:
 
-1. `flush` **không** commit.
-2. Nó có thể flush **tất cả** pending changes của persistence context.
-3. Lỗi constraint deferred vẫn có thể xuất hiện tại commit.
-4. Thêm flush quá nhiều làm tăng round-trips/batch fragmentation.
-5. Sau flush failure phải rollback, không tiếp tục dùng context như chưa có gì xảy ra.
+1. `flush` **does not** commit.
+2. It may flush **all** pending changes in the persistence context.
+3. Deferred constraints can still fail at commit.
+4. Excessive flushing increases round-trips and fragments JDBC batching.
+5. After a flush failure, roll back; never keep using the context as if nothing happened.
 
-### 20.1. Vì sao `saveAndFlush()` không “bảo đảm đã lưu”?
+### 20.1. Why `saveAndFlush()` Does Not "Guarantee Saved"?
 
-Trong Spring Data JPA:
+In Spring Data JPA:
 
 ```java
 repository.saveAndFlush(order);
 ```
 
-đưa thay đổi tới database sớm hơn, nhưng transaction **chưa chắc commit**. Nếu outer transaction rollback sau đó, row có thể không tồn tại. Không đặt external side effect ở ngay sau saveAndFlush với giả định chắc chắn thành công.
+pushes changes to the database sooner, yet the transaction **has not committed**. If the outer transaction rolls back later, the row vanishes. Never trigger external side effects right after `saveAndFlush` assuming durable success.
 
-### 20.2. Sử dụng flush trong tests khác production
+### 20.2. Using Flush in Tests vs. Production
 
-Trong test `@Transactional`, nếu không gọi flush, một invalid entity có thể được persist vào context nhưng không bao giờ gửi SQL trước khi test rollback. Vì vậy test persistence constraints thường cần `em.flush()` để kiểm chứng lỗi thực tế.
+In `@Transactional` tests, without flushing, an invalid entity can sit in the persistence context without ever hitting SQL before test teardown rolls back. Thus constraint tests typically need `em.flush()` to observe actual failures.
 
-## 21. Không xử lý “partial success” bằng catch trong một transaction
+## 21. Never Implement "Partial Success" by Catching Inside One Transaction
 
-Ví dụ import 1000 orders, 10 orders có dữ liệu không hợp lệ. Có ít nhất ba policy:
+Suppose importing 1,000 orders where 10 are invalid. Three main policies exist:
 
 **Policy A — All-or-nothing**
 
 ```text
-Nếu bất kỳ order nào không hợp lệ:
-rollback toàn batch.
+If any order is invalid:
+roll back the entire batch.
 ```
 
 **Policy B — Partial success**
 
 ```text
-Mỗi order hoặc mỗi chunk là transaction độc lập.
-Các items hợp lệ commit; items lỗi ghi nhận kết quả riêng.
+Each order or chunk runs in an independent transaction.
+Valid items commit; failed items are recorded individually.
 ```
 
 **Policy C — Staging**
 
 ```text
-Lưu raw imports vào staging table/status.
-Validate/correct dữ liệu.
-Publish/commit chỉ những records đã được phê duyệt.
+Store raw imports in a staging table/status.
+Validate and remediate data.
+Publish/commit only approved records.
 ```
 
-Mỗi policy có trade-off về atomicity, performance, reporting và idempotency.
+Each policy trades off atomicity, throughput, reporting, and idempotency.
 
-### 21.1. Vì sao catch trong cùng transaction không đạt partial success?
+### 21.1. Why Catching Inside One Transaction Fails to Achieve Partial Success
 
-Nếu item #12 gây DB constraint violation, transaction có thể rollback-only; items #13–#1000 dù chạy code tiếp cũng không commit. Điều này đặc biệt rõ khi PostgreSQL coi transaction ở trạng thái aborted sau một SQL error đến khi rollback/savepoint recovery.
+If item #12 causes a DB constraint violation, the transaction can become `rollback-only`; items #13–#1000 will not commit even if code keeps looping. This is especially stark in PostgreSQL, which places a transaction into aborted state after any SQL error until rollback or savepoint recovery.
 
-### 21.2. Tách transaction cho từng record/chunk
+### 21.2. Separate Transactions per Record or Chunk
 
-Với Spring, một service khác có:
+In Spring, a collaborator service defines:
 
 ```java
 @Service
@@ -1444,13 +1444,13 @@ public class ImportOneOrderService {
         propagation = Propagation.REQUIRES_NEW)
     public ImportResult importOne(ImportRow row) {
         // Map, validate, persist, flush.
-        // Lỗi -> rollback transaction riêng.
+        // Failure -> rolls back only this item's transaction.
         return ImportResult.success(row.externalId());
     }
 }
 ```
 
-Vòng lặp orchestration ở bên ngoài:
+Outer orchestration loop:
 
 ```java
 for (ImportRow row : rows) {
@@ -1463,19 +1463,19 @@ for (ImportRow row : rows) {
 }
 ```
 
-`ImportRow`, `ImportResult` và `classify` là application types/functions giả định. Import service phải được gọi qua **Spring proxy khác** để `REQUIRES_NEW` có hiệu lực; gọi `this.importOne` trong cùng bean theo proxy mode thường không mở transaction mới.
+`ImportRow`, `ImportResult`, and `classify` are illustrative application types/functions. `importService` must be called through a **separate Spring proxy** for `REQUIRES_NEW` to take effect; calling `this.importOne` on the same bean in proxy mode normally does not start a new transaction.
 
-### 21.3. `REQUIRES_NEW` không miễn phí
+### 21.3. `REQUIRES_NEW` Is Not Free
 
-Nó có thể yêu cầu thêm database connection khi outer transaction vẫn giữ resources, tăng overhead commit và làm connection pool cạn nếu dùng quá nhiều concurrent imports. Cần tính chunk size, timeout, concurrency và connection pool capacity.
+It may hold an extra database connection while an outer transaction retains resources, increase commit overhead, and exhaust connection pools under concurrent imports. Size chunks, timeouts, concurrency, and pool capacities carefully.
 
-### 21.4. `NESTED` và savepoints
+### 21.4. `NESTED` and Savepoints
 
-`Propagation.NESTED` có thể dùng database savepoints khi transaction manager hỗ trợ. Nhưng không phải mọi JPA provider/`JpaTransactionManager` flow hỗ trợ một recovery semantics portable sau Hibernate/JPA flush exception. **Không suy ra có savepoint là có thể tiếp tục an toàn với cùng EntityManager**; phải kiểm chứng rõ trên stack DB/transaction manager đang dùng.
+`Propagation.NESTED` can use database savepoints when supported by the transaction manager. Yet not every JPA provider / `JpaTransactionManager` flow supports portable recovery semantics after a Hibernate/JPA flush exception. **Never assume savepoints let you safely keep using the same `EntityManager`**; verify explicitly on your DB and transaction manager stack.
 
-### 21.5. Report chính xác từng record
+### 21.5. Accurate Per-Record Reporting
 
-Đối với partial success, trả:
+For partial success, return:
 
 ```json
 {
@@ -1489,18 +1489,18 @@ Nó có thể yêu cầu thêm database connection khi outer transaction vẫn g
 }
 ```
 
-Chỉ báo `IMPORTED` khi transaction của item/chunk **đã commit thành công**, không phải ngay lúc `persist` được gọi. Nếu kết quả được gửi bất đồng bộ, cần thiết kế trạng thái `PENDING`/`COMMITTED`/`FAILED` rõ ràng.
+Report `IMPORTED` only after the item/chunk's transaction **committed successfully**, never right after `persist`. If processed asynchronously, model explicit `PENDING`/`COMMITTED`/`FAILED` states.
 
-## 22. Optimistic locking cũng là một loại conflict tại transaction boundary
+## 22. Optimistic Locking Is Also a Transaction-Boundary Conflict
 
-Nếu entity có `@Version`:
+When an entity has `@Version`:
 
 ```java
 @Version
 private Long version;
 ```
 
-hai transactions có thể cùng load version 7:
+two transactions can both load version 7:
 
 ```text
 T1                          T2
@@ -1513,17 +1513,17 @@ Flush & commit -> v8
                             -> rollback
 ```
 
-Lỗi có thể là:
+The thrown error may be:
 
 ```java
 jakarta.persistence.OptimisticLockException
 ```
 
-hoặc được Spring/Hibernate wrap/translate thành exception tương ứng.
+or a Spring/Hibernate wrapped/translated equivalent.
 
-### 22.1. Đó không phải `@NotNull` violation
+### 22.1. This Is Not a `@NotNull` Violation
 
-Một entity có thể hoàn toàn hợp lệ theo Jakarta Bean Validation nhưng update vẫn bị từ chối do database version đã thay đổi. Bởi vậy nên dùng error taxonomy riêng:
+An entity can satisfy every Jakarta Bean Validation rule and still be rejected because the database version advanced. Use a distinct error taxonomy:
 
 ```text
 VALIDATION_FAILED
@@ -1533,11 +1533,11 @@ ORDER_CODE_ALREADY_EXISTS
 DATABASE_UNAVAILABLE
 ```
 
-### 22.2. HTTP request cũ cần `expectedVersion`
+### 22.2. Stale HTTP Requests Need `expectedVersion`
 
-Nếu browser GET order v7, một người khác cập nhật lên v8, sau đó browser PATCH, service mới load v8. JPA chỉ biết phiên bản vừa load là v8; nó có thể update thành công nếu request **không gửi version đã được user nhìn thấy**.
+If a browser GETs order v7, someone else updates it to v8, and then the browser PATCHes, the service loads v8 fresh. JPA sees only the newly loaded version v8 and allows the update to succeed unless the request **sends the version the user originally viewed**.
 
-Giải pháp:
+Solution:
 
 ```java
 public record UpdateOrderRequest(
@@ -1546,7 +1546,7 @@ public record UpdateOrderRequest(
 ) {}
 ```
 
-Trong service:
+In the service:
 
 ```java
 if (!Objects.equals(
@@ -1556,19 +1556,19 @@ if (!Objects.equals(
 }
 ```
 
-Sau compare ở application, `@Version` còn bảo vệ race khi transaction khác update trước SQL write của transaction hiện tại.
+After the application-level comparison, `@Version` protects the window between the check and the SQL write if another transaction updates concurrently.
 
-### 22.3. HTTP conditional request
+### 22.3. HTTP Conditional Requests
 
-Nếu API dùng `ETag` và `If-Match`, một precondition không khớp thường tương ứng `412 Precondition Failed`. Với command-level expectedVersion, `409 Conflict` có thể phù hợp. Không dùng một mapping status duy nhất không xét API contract.
+If the API uses `ETag` and `If-Match`, a precondition mismatch normally maps to `412 Precondition Failed`. With command-level `expectedVersion`, `409 Conflict` is common. Align status mapping with the API contract rather than picking one blindly.
 
-### 22.4. Sau optimistic conflict cũng không tiếp tục transaction cũ
+### 22.4. Never Continue the Old Transaction After an Optimistic Conflict
 
-`OptimisticLockException` làm transaction đã tham gia bị đánh dấu rollback theo JPA semantics. Muốn retry, rollback và mở **transaction + persistence context mới**, sau đó đọc lại state và thực hiện lại command nếu nghiệp vụ cho phép.
+`OptimisticLockException` marks the participating transaction for rollback per JPA semantics. To retry, roll back, open a **fresh transaction and persistence context**, reload current state, and re-apply the command if policy allows.
 
-## 23. Xung đột giữa pre-check và database constraint
+## 23. Conflicts Between Pre-Checks and Database Constraints
 
-Ví dụ service kiểm tra uniqueness:
+Suppose a service checks uniqueness:
 
 ```java
 if (repository.existsByTenantIdAndOrderCode(
@@ -1580,23 +1580,23 @@ SalesOrder order = ...;
 em.persist(order);
 ```
 
-Tuy đã kiểm tra sớm, một transaction khác có thể insert cùng code ngay trước khi transaction hiện tại commit. Khi đó DB UNIQUE constraint từ chối.
+Despite the early check, a concurrent transaction can insert the same code right before this transaction commits, causing the DB `UNIQUE` constraint to reject it.
 
-### 23.1. Hai lớp kiểm tra bổ sung nhau
+### 23.1. Two Complementary Layers
 
 **Pre-check**:
 
-- Có thể tạo thông báo UX tốt.
-- Có thể giảm các writes chắc chắn bị từ chối.
-- Không ngăn race một mình.
+- Produces good UX messages.
+- Avoids writes guaranteed to fail.
+- Cannot prevent races on its own.
 
-**Database UNIQUE constraint**:
+**Database `UNIQUE` constraint**:
 
-- Bảo vệ dữ liệu với các writers đồng thời.
-- Bảo vệ cả JDBC jobs/bulk/native code.
-- Có thể báo lỗi muộn ở flush/commit.
+- Protects data across concurrent writers.
+- Protects JDBC jobs, bulk updates, and native SQL.
+- May surface errors late at flush or commit.
 
-### 23.2. Cách xử lý
+### 23.2. Handling Strategy
 
 ```text
 Pre-check known duplicate
@@ -1610,15 +1610,15 @@ Concurrent race passes pre-check
     -> map known unique violation to 409
 ```
 
-Nếu provider không xác định chắc chắn constraint name, không đoán rằng mọi integrity error trên operation này là duplicate code.
+If the provider cannot identify the constraint name reliably, do not guess that every integrity error on the operation is a duplicate code.
 
-### 23.3. Không retry duplicate insert vô điều kiện
+### 23.3. Never Unconditionally Retry Duplicate Inserts
 
-Nếu client gửi cùng `orderCode` hai lần, retry cùng payload không làm UNIQUE violation biến mất. Cần nói user đổi code hoặc thiết kế idempotency key cho operations có semantics được phép retry.
+If a client submits the same `orderCode` twice, retrying the exact same payload will never clear a `UNIQUE` violation. Ask the user for another code, or use an idempotency key for safely retryable operations.
 
-## 24. Validation khi cascading persistence: parent và child
+## 24. Validation with Cascading Persistence: Parent and Child
 
-Giả sử:
+Suppose:
 
 ```java
 SalesOrder order = new SalesOrder(
@@ -1631,32 +1631,32 @@ em.persist(order);
 em.flush();
 ```
 
-Với `cascade = CascadeType.ALL` từ order sang items, JPA có thể persist child. Khi Bean Validation tích hợp hoạt động tại child pre-persist event, constraint `@Positive` trên `OrderItem.quantity` có thể thất bại.
+With `cascade = CascadeType.ALL` from order to items, JPA cascades `persist` to the child. When Bean Validation runs at the child's pre-persist event, `@Positive` on `OrderItem.quantity` fails.
 
-### 24.1. Hai loại cascade cần phân biệt
+### 24.1. Two Cascades to Distinguish
 
-- JPA `CascadeType.PERSIST`: cascade **persistence operation** tới child entities.
-- Bean Validation `@Valid`: cascade **constraint validation** từ object tới nested objects.
+- JPA `CascadeType.PERSIST`: cascades **persistence operations** to child entities.
+- Bean Validation `@Valid`: cascades **constraint validation** from an object to nested objects.
 
-Ngay cả khi parent `items` **không đánh dấu `@Valid`**, child được persist qua JPA cascade vẫn có **lifecycle validation riêng** khi child entity pre-persist event được xử lý. Ngược lại, gọi `validator.validate(parent)` không tự kiểm tra children nếu validation cascade không được cấu hình.
+Even when parent `items` **omits `@Valid`**, a child persisted via JPA cascade still undergoes its **own lifecycle validation** at its child pre-persist event. Conversely, calling `validator.validate(parent)` does not validate children unless validation cascade is configured.
 
-### 24.2. Khi child fail thì transaction ra sao?
+### 24.2. What Happens to the Transaction When a Child Fails?
 
-Nếu cùng một transaction tạo order và items, child validation failure làm **cả unit of work thất bại**. Không nên kỳ vọng order vẫn commit còn một item lỗi tự bị bỏ qua.
+When one transaction creates the order and its items, a child validation failure **fails the entire unit of work**. Never expect the order to commit while silently dropping the invalid item.
 
-Nếu nghiệp vụ cần bỏ một item và vẫn lưu các items khác, phải xác định policy trước khi tạo aggregate hoặc dùng operations/transactions độc lập có tính đúng đắn nghiệp vụ.
+If business rules require skipping invalid items and saving valid ones, define that policy before assembling the aggregate or process them in separate validatable operations/transactions.
 
-### 24.3. Không dựa vào thứ tự validation giữa children
+### 24.3. Do Not Rely on Child Validation Order
 
-Khi có nhiều items sai, không thiết kế response dựa trên giả định item #0 luôn được validate trước item #1 tại JPA lifecycle. Thứ tự cascade/lifecycle có thể khác giữa provider và associations. Muốn hiển thị **tất cả input errors có thứ tự**, validate DTO collection trước transaction.
+When multiple items are invalid, never build responses assuming item #0 always validates before item #1 in the JPA lifecycle. Cascade/lifecycle order varies across providers and associations. To show **all input errors in order**, validate the DTO collection prior to the transaction.
 
-### 24.4. Mối quan hệ hai chiều và tính hợp lệ
+### 24.4. Bidirectional Relationships and Validity
 
-`order.addItem(item)` vừa thêm vào collection vừa gán `item.order`. Nếu chỉ thêm child vào inverse collection mà quên owning `@ManyToOne`, SQL FK có thể sai; đây là lỗi mapping/domain invariant không được chữa bằng `@Valid`.
+`order.addItem(item)` adds to the collection and sets `item.order`. Adding a child only to the inverse collection while omitting the owning `@ManyToOne` leads to null/invalid SQL FKs—a mapping/domain invariant bug that `@Valid` will not repair.
 
-## 25. Bean Validation trong lifecycle callback và thứ tự validation
+## 25. Bean Validation in Lifecycle Callbacks and Validation Ordering
 
-JPA entity callbacks như `@PrePersist`, `@PreUpdate` có thể chuẩn hóa state:
+JPA callbacks like `@PrePersist` and `@PreUpdate` can normalize state:
 
 ```java
 @PrePersist
@@ -1667,33 +1667,33 @@ protected void normalizeBeforeInsert() {
 }
 ```
 
-Validation integration cũng liên quan tới lifecycle event đó. Tuy nhiên, khi thiết kế hệ thống:
+Validation integration also connects to that lifecycle event. When designing systems:
 
-- Đừng dựa vào một thứ tự không được bảo đảm portable giữa custom listener callbacks, Bean Validation hooks và provider-specific processing nếu business invariant quan trọng.
-- Một field normalize chỉ khi flush có thể gây khác biệt so với kết quả request validation trước đó.
-- Nếu cần normalize và validate theo thứ tự chắc chắn, hãy làm điều đó trong **application/domain code trước persist**, rồi để entity constraints kiểm tra bổ sung.
+- Do not rely on non-portable ordering between custom listener callbacks, Bean Validation hooks, and provider internals for critical business invariants.
+- Fields normalized only at flush may differ from earlier request validation results.
+- To normalize and validate in a guaranteed order, perform it in **application/domain code before `persist`**, keeping entity constraints as backup.
 
-### 25.1. Tránh gọi repository trong Bean Validation constraint validator
+### 25.1. Avoid Calling Repositories Inside Bean Validation Constraint Validators
 
-Một custom `ConstraintValidator` truy vấn database để kiểm tra uniqueness khi JPA đang flush có thể dẫn tới:
+A custom `ConstraintValidator` querying the database for uniqueness during JPA flush can trigger:
 
-- Reentrant persistence access.
+- Re-entrant persistence access.
 - Implicit extra flushes.
 - Database contention.
-- Race dù pre-check trả true.
-- Khó xử lý transaction rollback khi validator ném lỗi bất ngờ.
+- Races even when the pre-check returns true.
+- Unpredictable rollback handling when a validator throws unexpectedly.
 
-Với cross-row uniqueness hãy dùng database constraint; nếu cần pre-check, làm ở service rõ ràng và chấp nhận race được DB chặn.
+For cross-row uniqueness, use database constraints; for pre-checks, execute them explicitly in the service while letting the DB catch races.
 
-### 25.2. Constraint validators nên đơn giản, không side-effect
+### 25.2. Constraint Validators Should Be Simple and Side-Effect Free
 
-Một validator cho format/magnitude nên là phép kiểm tra deterministic, không gửi email, không sửa entity khác và không phụ thuộc network service không ổn định. Validation thất bại phải là một kết quả dự đoán được, không phải khởi đầu một workflow ngoài transaction.
+Format/magnitude validators should be deterministic checks—never sending emails, mutating other entities, or calling flaky network services. Validation failure must be predictable, not the start of an external workflow.
 
-## 26. Bulk JPQL, native SQL và validation
+## 26. Bulk JPQL, Native SQL, and Validation
 
-Một khác biệt lớn: **bulk mutation bỏ qua per-entity lifecycle validation**.
+A major distinction: **bulk mutations bypass per-entity lifecycle validation**.
 
-### 26.1. Bulk JPQL UPDATE
+### 26.1. Bulk JPQL `UPDATE`
 
 ```java
 int count = em.createQuery(
@@ -1704,15 +1704,15 @@ int count = em.createQuery(
     .executeUpdate();
 ```
 
-Câu bulk UPDATE không gọi Jakarta Bean Validation trên từng managed `OrderItem` giống normal entity update. Nếu database có:
+Bulk `UPDATE` does not run Jakarta Bean Validation on each managed `OrderItem` like normal entity updates. If the database has:
 
 ```sql
 CHECK (quantity > 0)
 ```
 
-DB sẽ từ chối câu UPDATE hoặc commit theo constraint semantics. Nếu schema không có CHECK, bulk operation có thể tạo persistent state sai dù `@Positive` tồn tại trên entity.
+the DB rejects the `UPDATE` (or at commit per constraint semantics). Without `CHECK`, bulk updates can persist invalid states despite `@Positive` on the entity.
 
-### 26.2. Bulk DELETE
+### 26.2. Bulk `DELETE`
 
 ```java
 em.createQuery(
@@ -1721,42 +1721,42 @@ em.createQuery(
   .executeUpdate();
 ```
 
-Không mong đợi từng `@PreRemove`, Bean Validation remove group hoặc JPA cascade remove trên mỗi entity như normal managed remove.
+Do not expect `@PreRemove`, pre-remove Bean Validation groups, or JPA cascade remove to run per entity like normal managed removal.
 
-### 26.3. Native SQL/JDBC cũng bypass Bean Validation
+### 26.3. Native SQL and JDBC Also Bypass Bean Validation
 
 ```sql
 UPDATE order_items SET quantity = -1 WHERE id = 7;
 ```
 
-chỉ chịu constraints DB. Vì vậy với hệ thống có nhiều writers, **DB integrity rules phải được thiết kế độc lập**.
+faces only DB constraints. In multi-writer systems, **DB integrity rules must be designed independently**.
 
-### 26.4. Stale persistence context sau bulk
+### 26.4. Stale Persistence Context After Bulk Operations
 
-Bulk DML không đồng bộ đầy đủ các managed entity instances đang nằm trong persistence context. Nếu một `OrderItem` đã được load trước khi bulk UPDATE, Java object có thể vẫn giữ quantity cũ.
+Bulk DML does not automatically sync managed instances already in the persistence context. If an `OrderItem` was loaded prior to a bulk `UPDATE`, the Java object retains its old quantity.
 
-Sau bulk, hãy cân nhắc `flush`/`clear`/`refresh` hoặc persistence context mới theo operation semantics. Nhưng **không cố dùng clear để phục hồi một transaction đã có DB constraint failure**.
+After bulk operations, use `flush`/`clear`/`refresh` or a fresh persistence context per operation semantics. Never call `clear` trying to recover a transaction that already hit a DB constraint failure.
 
-### 26.5. Bulk DML và optimistic version
+### 26.5. Bulk DML and Optimistic Versioning
 
-Bulk JPQL UPDATE cũng không tự thực hiện version check/increment trên từng entity như managed dirty checking. Nếu business yêu cầu version guard, cần thiết kế WHERE/SET version tường minh (khi type phù hợp), kiểm tra affected rows và hiểu tác động tới caches.
+Bulk JPQL `UPDATE` does not automatically check or increment `@Version` per entity like managed dirty checking. When optimistic guards are needed, explicitly add `WHERE`/`SET` version clauses (for compatible types), check affected row counts, and handle cache impacts.
 
-## 27. Validation và external side effects
+## 27. Validation and External Side Effects
 
-Một lỗi vận hành dễ xảy ra:
+An easy operational bug:
 
 ```java
 @Transactional
 public void submitOrder(...) {
     em.persist(order);
     emailService.sendConfirmation(order.getId());
-    // Sau đó flush/commit mới phát hiện validation error.
+    // Later flush/commit discovers a validation error.
 }
 ```
 
-Email đã gửi không tự rollback khi database transaction thất bại.
+An already-sent email does not roll back when the database transaction fails.
 
-### 27.1. Có ba trạng thái tách biệt
+### 27.1. Three Distinct Milestones
 
 ```text
 Java method returned
@@ -1764,11 +1764,11 @@ JPA flush completed
 Database transaction committed
 ```
 
-Chỉ **commit thành công** xác nhận database transaction đã hoàn tất. Ngay cả khi commit, hệ thống email/message broker là một external system có reliability/consistency riêng.
+Only a **successful commit** confirms the database transaction completed. Even after commit, email servers and message brokers are external systems with their own reliability and consistency concerns.
 
-### 27.2. Transactional outbox
+### 27.2. Transactional Outbox
 
-Một hướng xử lý:
+Recommended approach:
 
 ```text
 Begin DB transaction
@@ -1778,7 +1778,7 @@ Begin DB transaction
 Commit DB transaction
   |
   v
-Outbox worker đọc event đã commit
+Outbox worker reads committed event
   |
   v
 Publish email/message
@@ -1787,74 +1787,74 @@ Publish email/message
 Mark sent / retry idempotently
 ```
 
-Nếu validation hoặc DB constraint làm rollback, outbox row cũng rollback nên worker không thấy “order created” chưa commit.
+If validation or a DB constraint triggers rollback, the outbox row rolls back too, so the worker never sees an uncommitted "order created" event.
 
-### 27.3. After-commit callback cũng có giới hạn
+### 27.3. After-Commit Callbacks Have Limitations Too
 
-Spring transaction synchronization có thể thực hiện callback sau commit, nhưng nếu process crash ngay sau commit trước khi gửi event, message có thể thất lạc. Với delivery quan trọng, outbox + retry/idempotency thường bền vững hơn.
+Spring transaction synchronizations run callbacks after commit, yet if the process crashes right after DB commit before publishing, the event is lost. For critical delivery, an outbox with retries and idempotency is more durable.
 
-### 27.4. Idempotency và retries
+### 27.4. Idempotency and Retries
 
-Nếu client gửi lại create request vì timeout không rõ đã commit hay chưa, dùng idempotency key hoặc unique business key theo contract để tránh tạo đơn hàng trùng. Validation không tự giải quyết “at-least-once delivery”.
+If a client resends a create request after a timeout unsure whether commit succeeded, use an idempotency key or unique business key per contract to avoid duplicate orders. Validation alone does not solve "at-least-once delivery."
 
-## 28. Retry: chỉ sau rollback và chỉ khi an toàn nghiệp vụ
+## 28. Retries: Only After Rollback and Only When Business-Safe
 
-Không phải lỗi nào cũng nên retry:
+Not every error is retryable:
 
-| Lỗi | Retry cùng dữ liệu? | Hành động thường phù hợp |
+| Failure | Retry with Same Data? | Appropriate Action |
 |---|---|---|
-| `@NotBlank` fail | Không | Yêu cầu sửa input |
-| `@Positive` fail | Không | Yêu cầu sửa quantity |
-| Domain transition invalid | Không tự động | Reload/review state |
-| UNIQUE code duplicate | Thường không | Đổi code hoặc idempotency lookup |
-| FK missing | Không tự động | Kiểm tra reference/authorization |
-| Optimistic lock conflict | Có điều kiện | Transaction mới, đọc lại, re-evaluate command |
-| Deadlock/serialization failure | Có thể | Transaction mới, bounded retry/backoff |
-| Transient connection failure | Có thể | Phân loại DB/driver và xác minh commit outcome |
+| `@NotBlank` failed | No | Require user to fix input |
+| `@Positive` failed | No | Require user to fix quantity |
+| Invalid domain transition | Not automatically | Reload and review state |
+| `UNIQUE` code duplicate | Usually no | Change code or perform idempotency lookup |
+| Missing FK | Not automatically | Check reference and authorization |
+| Optimistic lock conflict | Conditionally | New transaction, reload, re-evaluate command |
+| Deadlock / serialization failure | Yes | New transaction, bounded retry/backoff |
+| Transient connection failure | Yes | Classify DB/driver and verify commit outcome |
 
-### 28.1. Retry không được tái sử dụng EntityManager đã lỗi
+### 28.1. Retries Must Never Reuse a Failed `EntityManager`
 
-Sau `ConstraintViolationException` trong flush hoặc một SQL error:
+After a `ConstraintViolationException` at flush or a SQL error:
 
 ```text
-rollback transaction cũ
+roll back old transaction
 close/discard affected persistence context
 open new transaction + context
 read current state
 recompute operation
-retry nếu policy cho phép
+retry if policy allows
 ```
 
-Không:
+Never do:
 
 ```java
 catch (ConstraintViolationException ex) {
     order.setOrderCode("FIXED");
-    em.flush(); // retry trong context đã lỗi
+    em.flush(); // retrying inside the failed context
 }
 ```
 
-### 28.2. Backoff và retry budget
+### 28.2. Backoff and Retry Budgets
 
-Với transient technical errors, đặt số lần retry giới hạn, exponential backoff/jitter nếu phù hợp và deadline của request. Retry vô hạn có thể làm DB đang quá tải càng quá tải.
+For transient technical failures, enforce a bounded retry count, exponential backoff with jitter where appropriate, and request deadlines. Unbounded retries amplify load on an overloaded DB.
 
-### 28.3. Không retry một external payment operation tùy ý
+### 28.3. Do Not Blindly Retry External Payment Operations
 
-Nếu transaction gọi payment gateway và nhận timeout, không biết payment đã được capture hay chưa. Cần idempotency key và reconciliation; retry DB transaction không tự bảo vệ money movements ở external system.
+If a transaction calls a payment gateway and times out, you do not know whether the charge succeeded. Use idempotency keys and reconciliation; retrying the DB transaction does not protect external money movements.
 
-## 29. JTA và application-managed resource-local khác nhau
+## 29. JTA vs. Application-Managed Resource-Local Transactions
 
-Trong Jakarta EE/JTA, transaction có thể được container quản lý. Thay vì:
+In Jakarta EE / JTA, transactions can be container-managed. Instead of:
 
 ```java
 EntityTransaction tx = em.getTransaction();
 ```
 
-ứng dụng dùng CMT (Container-Managed Transactions) hoặc một JTA API/transaction manager phù hợp.
+applications use CMT (Container-Managed Transactions) or a JTA transaction manager.
 
-### 29.1. Container-managed transaction
+### 29.1. Container-Managed Transactions
 
-Ví dụ Jakarta EE service:
+Jakarta EE service example:
 
 ```java
 @Stateless
@@ -1869,11 +1869,11 @@ public class OrderApplicationService {
 }
 ```
 
-Ở mô hình EJB CMT, container quản lý transaction theo attributes/cấu hình, và exception handling/rollback semantics tuân thủ contract EJB/JTA. Không copy resource-local `em.getTransaction()` vào lớp này.
+Under EJB CMT, the container manages transactions via attributes/configuration, and exception rollback follows EJB/JTA contracts. Never copy resource-local `em.getTransaction()` calls here.
 
-### 29.2. JTA rollback-only state
+### 29.2. JTA Rollback-Only State
 
-Theo môi trường, có thể dùng transaction APIs như `jakarta.transaction.TransactionSynchronizationRegistry` để đọc trạng thái rollback-only hoặc đánh dấu rollback-only:
+Depending on environment, APIs such as `jakarta.transaction.TransactionSynchronizationRegistry` allow inspecting or setting `rollback-only`:
 
 ```java
 @Resource
@@ -1882,19 +1882,19 @@ private TransactionSynchronizationRegistry txRegistry;
 boolean rollbackOnly = txRegistry.getRollbackOnly();
 ```
 
-Ví dụ chỉ hợp lệ khi có JTA transaction context và resource injection phù hợp. Không gọi nó trong Java SE resource-local app rồi mặc định hoạt động.
+Valid only inside an active JTA context with proper resource injection; do not drop this into a Java SE resource-local app expecting it to work.
 
-### 29.3. Validation error không đồng nhất với EJB application exception
+### 29.3. Validation Errors Differ from EJB Application Exceptions
 
-CMT rollback rules cho checked/unchecked business exceptions có thể khác Spring `@Transactional`. Hãy tuân thủ framework transaction policy đang sử dụng; không khẳng định một quy tắc rollback chung áp dụng y hệt cho Spring, JTA, EJB và resource-local JPA.
+CMT rollback rules for checked vs. unchecked application exceptions can differ from Spring `@Transactional`. Follow your active framework's transaction policy rather than assuming identical rollback semantics across Spring, JTA, EJB, and resource-local JPA.
 
-### 29.4. Đừng dùng hai transaction managers cùng lúc cho cùng một unit of work
+### 29.4. Never Mix Two Transaction Managers on One Unit of Work
 
-Trộn Spring JDBC transaction, JTA, resource-local `EntityTransaction` hoặc multiple data sources mà không có chiến lược rõ có thể khiến một phần work commit còn phần khác rollback. Validation error lúc đó phơi bày transaction boundary mismatch, không thể giải quyết bằng đổi exception handler.
+Mixing Spring JDBC transactions, JTA, resource-local `EntityTransaction`, or multiple datasources without an explicit coordination strategy can commit part of the work while rolling back the rest. Validation failures then expose transaction-boundary mismatches that no exception handler can repair.
 
-## 30. Trạng thái entity và transaction là hai trục khác nhau
+## 30. Entity State and Transaction State Are Two Independent Axes
 
-Một `SalesOrder` có thể là:
+A `SalesOrder` transitions through:
 
 ```text
 NEW -> MANAGED -> DETACHED
@@ -1903,7 +1903,7 @@ NEW -> MANAGED -> DETACHED
        REMOVED
 ```
 
-Trong khi transaction có thể là:
+Meanwhile, a transaction transitions through:
 
 ```text
 ACTIVE -> COMMITTED
@@ -1911,75 +1911,75 @@ ACTIVE -> MARKED_ROLLBACK -> ROLLED_BACK
 ACTIVE -> ROLLED_BACK
 ```
 
-Không nên suy luận:
+Never assume:
 
-- Entity **managed** nghĩa là transaction chắc chắn active/committable.
-- Gọi `persist` nghĩa là entity đã INSERT thành công.
-- Entity có ID nghĩa là row đã commit.
-- Gọi `em.remove` nghĩa là row đã bị xóa vĩnh viễn.
-- Persistence context còn mở nghĩa là rollback-only đã được gỡ.
+- A **managed** entity means the transaction is active and committable.
+- Calling `persist` means the entity already succeeded `INSERT`.
+- Having an entity ID means the row is committed.
+- Calling `em.remove` means the row is permanently deleted.
+- An open persistence context means `rollback-only` was cleared.
 
-### 30.1. Entity có generated ID nhưng transaction rollback
+### 30.1. Entity Has a Generated ID Yet the Transaction Rolls Back
 
-Provider có thể sinh/cấp ID cho entity **trước khi transaction commit**. Nếu rollback, Java object vẫn có thể giữ một ID dù row chưa tồn tại trong database. Vì vậy không dùng “ID khác null” làm bằng chứng commit.
+The provider can allocate/assign an ID **before transaction commit**. On rollback, the Java object still holds an ID even though no row exists in the database. Never treat "non-null ID" as proof of commit.
 
-### 30.2. Sau rollback, không tiếp tục xử lý như state đã đồng bộ
+### 30.2. After Rollback, Do Not Treat In-Memory State as Synchronized
 
-Ứng dụng nên coi persistence context đã gặp persistence failure là cần discard và mở context mới. Trạng thái Java objects trong bộ nhớ có thể không phản ánh database state sau rollback.
+Discard any persistence context that hit a persistence failure and open a fresh context. In-memory Java objects may no longer match database state after rollback.
 
-### 30.3. Detached entity hợp lệ không chứng minh DB hợp lệ
+### 30.3. A Valid Detached Entity Does Not Prove DB Validity
 
-Một detached object có thể pass `validator.validate` nhưng vẫn gặp stale version hoặc unique conflict khi merge/persist. Validation trả lời câu hỏi về **constraints trên object**, không chứng minh toàn transaction sẽ commit.
+A detached object can pass `validator.validate` yet hit a stale version or unique conflict on `merge`/`persist`. Validation evaluates **object constraints**, not whether the full transaction will commit.
 
-## 31. Logging và quan sát lỗi mà không làm lộ dữ liệu
+## 31. Logging and Observing Errors Without Leaking Data
 
-Khi validation/transaction lỗi, log phục vụ chẩn đoán nhưng phải phân loại dữ liệu:
+When validation or transactions fail, log diagnostically while classifying data carefully:
 
-**Nên log có kiểm soát:**
+**Log in a controlled way:**
 
-- Correlation ID, operation name.
-- Mã lỗi đã chuẩn hóa.
-- Constraint code/field path được phép.
+- Correlation ID and operation name.
+- Normalized error code.
+- Allowed constraint codes and field paths.
 - Transaction boundary (pre-validation, flush, commit).
-- Loại exception và một cause chain được rút gọn.
-- SQLState/constraint identifier nếu chính sách cho phép.
-- Độ trễ và retry attempt count.
+- Exception type and a concise cause chain.
+- SQLState / constraint identifier if policy permits.
+- Latency and retry attempt count.
 
-**Không nên log tự động:**
+**Avoid logging automatically:**
 
-- Toàn bộ request body chứa PII/payment.
-- Mọi `ConstraintViolation.getInvalidValue()`.
-- Password/access token.
-- Raw SQL với bind values nhạy cảm.
-- Toàn bộ entity graph và lazy associations.
+- Full request bodies containing PII or payment data.
+- Raw `ConstraintViolation.getInvalidValue()`.
+- Passwords or access tokens.
+- Raw SQL with sensitive bind parameters.
+- Entire entity graphs and lazy associations.
 
-### 31.1. Metrics hữu ích
+### 31.1. Useful Metrics
 
-| Metric | Giá trị |
+| Metric | Meaning |
 |---|---|
-| `http.validation.rejected` | Request DTO bị từ chối trước transaction |
-| `jpa.validation.failure` | Lifecycle Bean Validation thất bại |
-| `db.integrity.conflict` | UNIQUE/FK/CHECK lỗi |
-| `tx.rollback.count` | Giao dịch rollback |
-| `tx.rollback_only.count` | Giao dịch bị mark rollback-only |
-| `optimistic.conflict.count` | Xung đột optimistic locking |
-| `retry.attempts` | Số lần retry |
-| `batch.import.partial_success` | Tỷ lệ partial success |
-| `transaction.duration` | Chi phí transaction |
+| `http.validation.rejected` | Request DTO rejected prior to transaction |
+| `jpa.validation.failure` | Lifecycle Bean Validation failed |
+| `db.integrity.conflict` | `UNIQUE`/`FK`/`CHECK` failure |
+| `tx.rollback.count` | Rolled-back transactions |
+| `tx.rollback_only.count` | Transactions marked `rollback-only` |
+| `optimistic.conflict.count` | Optimistic locking conflicts |
+| `retry.attempts` | Retry counts |
+| `batch.import.partial_success` | Partial-success ratios |
+| `transaction.duration` | Transaction latency |
 
-Không tự giả định mọi framework xuất sẵn những metric names này; đây là các tên minh họa để định hướng instrumentation.
+Do not assume frameworks export these exact metric names out of the box; they illustrate useful instrumentation targets.
 
-### 31.2. Giảm nhiễu logs
+### 31.2. Reducing Log Noise
 
-Input invalid là tình huống nghiệp vụ phổ biến, thường không cần log stack trace ERROR cho mọi request sai `@NotBlank`. Ngược lại, database transaction system outage và invariant violation bất thường cần giám sát. Phân loại errors trước khi quyết định severity.
+Invalid user input is routine business flow and rarely warrants `ERROR` stack traces for every `@NotBlank` failure. Conversely, database outages and unexpected invariant violations need alerting. Classify errors before choosing log severity.
 
-## 32. Integration test: Bean Validation thất bại tại `flush`
+## 32. Integration Test: Bean Validation Failing at `flush`
 
-Unit test của domain method có thể xác minh invariant cục bộ. Nhưng muốn xác nhận **JPA tự gọi Bean Validation và transaction rollback**, cần integration test với provider và một database tương đương môi trường thật.
+Unit tests on domain methods check local invariants. To confirm **JPA invokes Bean Validation and transactions roll back**, write integration tests against a real provider and production-like database.
 
-### 32.1. Test resource-local JPA
+### 32.1. Resource-Local JPA Test
 
-Giả sử `SalesOrder` đã có Bean Validation constraints và persistence unit chạy mode `CALLBACK`.
+Assume `SalesOrder` has Bean Validation constraints and the persistence unit runs `CALLBACK` mode.
 
 ```java
 @Test
@@ -1999,7 +1999,7 @@ void invalidOrderFailsDuringPersistence() {
             jakarta.validation.ConstraintViolationException.class,
             em::flush);
 
-        // Không cố sửa rồi commit trong cùng transaction.
+        // Do not try to fix and commit in the same transaction.
     } finally {
         if (tx.isActive()) {
             tx.rollback();
@@ -2009,16 +2009,16 @@ void invalidOrderFailsDuringPersistence() {
 }
 ```
 
-Điều cần lưu ý:
+Keep in mind:
 
-- Với một số ID generation/provider, validation error có thể xuất hiện **ngay tại `persist`** thay vì đúng lệnh flush. Test thực tế nên chọn mapping/điểm quan sát phù hợp với provider hoặc assert toàn bộ transactional operation thất bại.
-- `ConstraintViolationException` có thể bị bọc trong `PersistenceException`/framework exception ở một số điểm gọi.
-- Test cần một Bean Validation provider như Hibernate Validator (đúng version Jakarta) và configuration hợp lệ.
-- Không dùng mock `EntityManager` để “chứng minh” callback integration.
+- With certain ID strategies/providers, validation can trigger **right at `persist`** instead of `flush`. Choose mappings/observation points fitting your provider or assert the entire transactional operation fails.
+- `ConstraintViolationException` may be wrapped in `PersistenceException` or framework exceptions at some boundaries.
+- Tests require a Bean Validation provider such as Hibernate Validator (matching the Jakarta version) and valid configuration.
+- Never mock `EntityManager` to "prove" callback integration.
 
-### 32.2. Xác minh database không lưu row
+### 32.2. Verifying the Database Stored No Row
 
-Sau rollback, mở **EntityManager mới**:
+After rollback, open a **fresh `EntityManager`**:
 
 ```java
 EntityManager verify = emf.createEntityManager();
@@ -2038,11 +2038,11 @@ try {
 }
 ```
 
-Fixture cần cô lập dữ liệu; nếu database đã có record `orderCode=""` do legacy data, test có thể cho kết quả nhiễu. Sử dụng test database/test container và dữ liệu mới theo transaction setup rõ.
+Keep test fixtures isolated; pre-existing legacy rows with `orderCode=""` would pollute assertions. Use clean test DBs/Testcontainers and isolated data.
 
-### 32.3. Nếu validation fail sớm hơn `flush`
+### 32.3. If Validation Fails Earlier Than `flush`
 
-Có thể dùng:
+Use:
 
 ```java
 assertThrows(
@@ -2053,13 +2053,13 @@ assertThrows(
     });
 ```
 
-nếu provider thực sự ném đúng class trên. Nếu framework bọc exception, kiểm tra type và cause chain phù hợp. Điểm quan trọng là **transactional persistence operation thất bại, rollback và DB không chứa invalid row**.
+if the provider throws that class directly. If wrapped, inspect type and cause chain. The essential check is that **transactional persistence fails, rolls back, and leaves no invalid row in the DB**.
 
-## 33. Integration test: database constraint khác Bean Validation
+## 33. Integration Test: Database Constraints Differ from Bean Validation
 
-Giả sử application có `@NotBlank` cho `orderCode`, nhưng DB còn có `UNIQUE(tenant_id, order_code)`.
+Suppose `orderCode` has `@NotBlank`, while the DB also enforces `UNIQUE(tenant_id, order_code)`.
 
-### 33.1. Fixture hai đơn cùng code
+### 33.1. Fixture with Two Orders Sharing One Code
 
 ```java
 SalesOrder first = new SalesOrder(
@@ -2068,47 +2068,47 @@ SalesOrder second = new SalesOrder(
     "TENANT_A", "SO-101", Instant.now());
 ```
 
-Mỗi entity **pass `@NotBlank`**; nhưng khi persist cả hai vào database, UNIQUE constraint không cho phép hai rows cùng business key.
+Each entity **passes `@NotBlank`**; yet persisting both hits the `UNIQUE` constraint disallowing duplicate business keys.
 
-Test có thể:
+Test steps:
 
-1. Commit first trong transaction T1.
-2. Tạo second trong transaction T2.
-3. Gọi persist + flush/commit.
-4. Assert persistence/database integrity failure.
-5. Rollback T2 nếu còn active.
-6. Mở context mới xác minh chỉ first tồn tại.
+1. Commit `first` in transaction `T1`.
+2. Create `second` in transaction `T2`.
+3. Call `persist` + `flush`/`commit`.
+4. Assert persistence/DB integrity failure.
+5. Roll back `T2` if active.
+6. Verify in a fresh context that only `first` exists.
 
-### 33.2. Không assert nhầm Bean Validation exception
+### 33.2. Do Not Assert Bean Validation Exception by Mistake
 
-Lỗi duplicate thường là:
+A duplicate failure usually looks like:
 
 ```text
 SQLException / SQLIntegrityConstraintViolationException
    -> provider PersistenceException / Hibernate JDBCException
-       -> Spring DataIntegrityViolationException (có thể)
+       -> Spring DataIntegrityViolationException (possibly)
 ```
 
-Không mặc định nó là `jakarta.validation.ConstraintViolationException`. Integration test nên xác minh **loại lỗi ứng dụng đã chuẩn hóa**, thay vì phụ thuộc một nested driver exception class cho mọi database.
+Do not assume it is `jakarta.validation.ConstraintViolationException`. Integration tests should assert **the application's normalized error category**, not rely on a single nested driver exception across all databases.
 
-### 33.3. Test race
+### 33.3. Testing the Race
 
-Nếu mục tiêu là chứng minh pre-check không đủ, dùng hai independent transactions có synchronization:
+To prove a pre-check is insufficient, synchronize two independent transactions:
 
 ```text
 T1: exists(code) -> false
 T2: exists(code) -> false
 T1: INSERT, COMMIT
-T2: INSERT, constraint failure/ROLLBACK
+T2: INSERT, constraint failure / ROLLBACK
 ```
 
-Không cần ép đúng thứ tự exception trong mọi RDBMS, nhưng phải chứng minh database không chứa hai rows vi phạm uniqueness.
+You do not need identical exception ordering across every RDBMS, yet you must prove the database ends with at most one row per unique key.
 
-## 34. Integration test: rollback-only trong Spring
+## 34. Integration Test: `rollback-only` in Spring
 
-Một tình huống Spring cần test là inner service tham gia outer transaction và đánh dấu rollback-only.
+Another important Spring test verifies an inner service joining an outer transaction and marking it `rollback-only`.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 @Service
@@ -2143,7 +2143,7 @@ public class OuterService {
 }
 ```
 
-Với Spring proxy boundaries hoạt động và inner transaction tham gia same transaction theo `REQUIRED`, transaction có thể bị mark rollback-only. Lời gọi bên ngoài:
+With Spring proxy boundaries active and the inner service joining via `REQUIRED`, the transaction is marked `rollback-only`. Calling from outside:
 
 ```java
 assertThrows(
@@ -2151,15 +2151,15 @@ assertThrows(
     outerService::run);
 ```
 
-có thể quan sát rollback bất ngờ, tùy provider/transaction manager và nơi original persistence exception được propagate. Nếu provider đánh dấu rollback-only và transaction manager phát một exception cụ thể khác, test cần nắm **semantics rollback + DB state**, không cố áp một exception class cho mọi implementation.
+observes the unexpected rollback, depending on provider, transaction manager, and where the original exception surfaced. Adjust exception assertions to your stack while always verifying **rollback semantics + final DB state**.
 
-### 34.1. Không để test method bao ngoài cùng một transaction
+### 34.1. Do Not Wrap the Test Method Itself in `@Transactional`
 
-Nếu dùng Spring `@Transactional` trên cả test, outer transaction của fixture có thể che mất transaction boundary bạn định quan sát. Dùng test without surrounding transaction hoặc `TransactionTemplate` để kiểm soát rõ.
+Marking the test method `@Transactional` causes the fixture's outer transaction to mask the real transaction boundary you want to observe. Run without an enclosing test transaction or use `TransactionTemplate` for explicit boundaries.
 
-### 34.2. Test checked exception rollback rules riêng
+### 34.2. Testing Checked Exception Rollback Rules Separately
 
-Với application checked exception:
+For checked application exceptions:
 
 ```java
 @Transactional(rollbackFor = OrderBusinessException.class)
@@ -2168,23 +2168,23 @@ public void operation() throws OrderBusinessException {
 }
 ```
 
-Test xác nhận database changes rollback theo policy. Không nhầm checked exception thrown by application với một persistence error vốn đã đánh dấu transaction rollback-only.
+Verify DB changes roll back per policy. Do not confuse an application checked exception with a persistence error that already marked the transaction `rollback-only`.
 
-### 34.3. Test import partial success
+### 34.3. Testing Partial-Success Imports
 
-Nếu orchestration gọi `REQUIRES_NEW` service cho mỗi item:
+When orchestration invokes a `REQUIRES_NEW` service per item:
 
 ```text
-Input A valid  -> commit
+Input A valid   -> commit
 Input B invalid -> rollback
-Input C valid  -> commit
+Input C valid   -> commit
 ```
 
-Test DB state cần cho thấy A/C tồn tại, B không; đồng thời không giữ một outer transaction khiến `REQUIRES_NEW` semantics khác dự kiến hoặc cạn connections.
+Verify DB state contains A and C while omitting B, and avoid holding an outer transaction in ways that skew `REQUIRES_NEW` behavior or exhaust connection pools.
 
-## 35. Integration test: request validation và HTTP error
+## 35. Integration Test: Request Validation and HTTP Errors
 
-Với Spring MVC test:
+Spring MVC test:
 
 ```java
 mockMvc.perform(post("/api/orders")
@@ -2206,74 +2206,74 @@ mockMvc.perform(post("/api/orders")
         .value("VALIDATION_FAILED"));
 ```
 
-Đây là test skeleton; endpoint/security context, `@Valid`, handler và dependencies phải được cấu hình. Nếu API dùng 422 theo contract, assertion phải phản ánh policy đó.
+This is a test skeleton; configure endpoints, security context, `@Valid`, handlers, and dependencies. If the API contract specifies 422, assert 422 accordingly.
 
-Những điều cần xác nhận:
+Verify:
 
-- Không gọi transactional service khi request DTO invalid.
-- Không tạo database rows.
-- Không trả raw invalid values/sensitive request body.
-- Field paths/codes thuộc public DTO contract.
-- Với nested items, từng violation được trình bày an toàn.
-- Trace/correlation ID không tiết lộ nội bộ.
+- Transactional service is never invoked when the DTO is invalid.
+- Zero database rows are created.
+- Raw invalid values / sensitive request bodies are omitted from the response.
+- Field paths/codes align with the public DTO contract.
+- Nested item violations render safely.
+- Trace/correlation IDs expose no internal secrets.
 
-### 35.1. Test authorization trước thông tin dữ liệu
+### 35.1. Test Authorization Before Disclosing Data Details
 
-Một caller tenant B không được biết trạng thái hoặc validation fields nội bộ của order thuộc tenant A. Test đảm bảo response tuân thủ 403/404 security policy và không đưa ra message “order đang có field X invalid” cho resource không được phép xem.
+A caller from tenant B must never discover internal validation states or existence of tenant A's orders. Ensure responses follow 403/404 security policy without messages like "order has invalid field X" on unauthorized resources.
 
-### 35.2. Test lỗi từ service/background entrypoint
+### 35.2. Test Service and Background Entrypoints
 
-API test không thay integration test khi batch job hoặc message consumer gọi service trực tiếp. Cần xác minh những đường gọi ngoài HTTP vẫn gặp domain/entity validation và rollback như thiết kế.
+API tests do not replace integration tests for batch jobs or message consumers calling services directly. Verify non-HTTP callers still hit domain/entity validation and roll back as designed.
 
-## 36. Ma trận quyết định xử lý lỗi
+## 36. Error-Handling Decision Matrix
 
-| Nơi phát hiện | Có transaction ghi không? | Xử lý transaction | Xử lý người dùng/caller |
+| Where Detected | Active Write Transaction? | Transaction Action | Caller / User Handling |
 |---|---|---|---|
-| Deserialize JSON thất bại | Thường chưa | Không có gì cần rollback | 400, chỉ ra payload format |
-| DTO `@Valid` fail | Thường chưa | Không mở write transaction | 400/422, field errors |
-| Domain check fail trước persistence | Có thể có | Rollback nếu đang trong command transaction cần atomicity | 409/422 theo business contract |
-| JPA lifecycle Bean Validation fail | Có thể đang active | Rollback affected transaction, discard context | Safe validation/domain error mapping |
-| DB UNIQUE fail | Transaction write đang thực thi | Rollback, đừng commit tiếp | 409 nếu xác định đúng business key |
-| DB FK/CHECK fail | Transaction write đang thực thi | Rollback | Error mapping theo constraint/context |
-| Optimistic locking fail | Write transaction | Rollback, reload trong transaction mới | 409 hoặc 412 theo contract |
-| Deadlock/serialization failure | Transaction bị lỗi | Rollback | Retry có giới hạn nếu idempotent |
-| DB connection outage | Không xác định outcome ngay | Xác minh transaction/outcome, discard resources lỗi | 5xx, không giả mạo 400 |
-| Outbox publish fail sau DB commit | DB đã commit | Không “rollback” commit cũ | Retry/idempotency, monitor delivery |
+| JSON deserialization fails | Usually no | Nothing to roll back | 400, indicate payload format error |
+| DTO `@Valid` fails | Usually no | Do not open write transaction | 400/422, field errors |
+| Domain check fails pre-persistence | Possibly | Roll back if inside atomic command tx | 409/422 per business contract |
+| JPA lifecycle Bean Validation fails | Likely active | Roll back affected tx, discard context | Safe validation/domain mapping |
+| DB `UNIQUE` fails | Write tx executing | Roll back, do not keep committing | 409 if matching known business key |
+| DB `FK`/`CHECK` fails | Write tx executing | Roll back | Map per constraint/context |
+| Optimistic locking fails | Write tx | Roll back, reload in fresh tx | 409 or 412 per contract |
+| Deadlock / serialization failure | Failed tx | Roll back | Bounded retry if idempotent |
+| DB connection outage | Unknown immediate outcome | Verify tx/outcome, discard broken resources | 5xx, never fake 400 |
+| Outbox publish fails post-commit | DB already committed | Cannot roll back prior commit | Retry/idempotency, monitor delivery |
 
-### 36.1. Một sơ đồ luồng quyết định
+### 36.1. Decision Flow Diagram
 
 ```mermaid
 flowchart TD
-    R["Nhận operation"]
-    V{"Request DTO hợp lệ?"}
-    Bad["Trả lỗi input 400/422\nKhông mở write tx"]
-    T["Bắt đầu transaction"]
+    R["Receive operation"]
+    V{"Request DTO valid?"}
+    Bad["Return input error 400/422\nNo write tx opened"]
+    T["Begin transaction"]
     B{"Authorization + business rules?"}
-    FailB["Rollback nếu tx đã mở\nTrả domain/security error"]
+    FailB["Roll back if tx open\nReturn domain/security error"]
     P["Persist/update/remove"]
     F["Flush/commit"]
-    S{"Transaction thành công?"}
-    Success["Trả success\nSau commit thành công"]
-    E{"Phân loại lỗi"}
-    Invalid["Bean Validation fail\nrollback + safe validation error"]
-    Integrity["DB integrity fail\nrollback + constraint-specific error"]
-    Concurrency["Optimistic/serialization conflict\nrollback + review/retry policy"]
-    Infra["Infrastructure failure\nrollback/discard + 5xx"]
+    S{"Transaction succeeded?"}
+    Success["Return success\nAfter commit succeeds"]
+    E{"Classify failure"}
+    Invalid["Bean Validation failed\nroll back + safe validation error"]
+    Integrity["DB integrity failed\nroll back + constraint-specific error"]
+    Concurrency["Optimistic/serialization conflict\nroll back + review/retry policy"]
+    Infra["Infrastructure failure\nroll back/discard + 5xx"]
 
     R --> V
-    V -->|"Không"| Bad
-    V -->|"Có"| T --> B
-    B -->|"Không"| FailB
-    B -->|"Có"| P --> F --> S
-    S -->|"Có"| Success
-    S -->|"Không"| E
+    V -->|"No"| Bad
+    V -->|"Yes"| T --> B
+    B -->|"No"| FailB
+    B -->|"Yes"| P --> F --> S
+    S -->|"Yes"| Success
+    S -->|"No"| E
     E --> Invalid
     E --> Integrity
     E --> Concurrency
     E --> Infra
 ```
 
-### 36.2. Không gộp thành “catch Exception và trả 200”
+### 36.2. Never "Catch Exception and Return 200"
 
 Anti-pattern:
 
@@ -2286,386 +2286,386 @@ try {
 return ResponseEntity.ok("Saved");
 ```
 
-Code này có thể báo thành công dù transaction rollback hoặc không có row nào được lưu. Hệ thống phải thể hiện đúng outcome và nguyên nhân ở boundary phù hợp.
+This reports success even when the transaction rolled back and zero rows persisted. Always report the true outcome and cause at the proper boundary.
 
-## 37. Những anti-pattern khi xử lý validation và transaction
+## 37. Anti-Patterns in Validation and Transaction Handling
 
-### 37.1. Chỉ có `@Valid` ở controller
+### 37.1. Putting `@Valid` Only on the Controller
 
-Một command được gọi từ batch job, Kafka consumer hoặc scheduled task không đi qua controller nên không được hưởng request validation tại HTTP boundary. Cần domain/entity/database safeguards phù hợp.
+Commands invoked from batch jobs, Kafka consumers, or scheduled tasks skip controllers and miss HTTP boundary validation. Maintain domain, entity, and database safeguards.
 
-### 37.2. Chỉ có entity annotations, không có database constraints
+### 37.2. Entity Annotations Only, No Database Constraints
 
-`@NotBlank`/`@Positive` không bảo vệ được JDBC writer hoặc bulk JPQL mutation. Schema nên có constraints cho những invariants mà database có thể enforce.
+`@NotBlank`/`@Positive` do not guard JDBC writers or bulk JPQL mutations. Enforce DB constraints for every invariant the database can express.
 
-### 37.3. Gọi `persist()` rồi xem như đã commit
+### 37.3. Calling `persist()` and Assuming Committed
 
-`persist` có thể chỉ làm entity managed và schedule INSERT. Lỗi xảy ra lúc flush/commit, và ID đã được cấp không chứng minh row đã commit.
+`persist` may only enlist the entity and schedule `INSERT`. Failures can wait until flush/commit, and an assigned ID does not prove the row committed.
 
-### 37.4. Bắt `ConstraintViolationException` trong transaction và tiếp tục flush
+### 37.4. Catching `ConstraintViolationException` Mid-Transaction and Keeping Flushing
 
-Sau validation failure ở JPA flush, transaction có thể rollback-only. Cần rollback và mở context/transaction mới; không sửa input trong cùng failed unit of work rồi kỳ vọng commit.
+After a JPA flush validation failure, the transaction may be `rollback-only`. Roll back and open a new context/transaction instead of patching input inside the failed unit of work.
 
-### 37.5. Dùng `noRollbackFor` để “chữa” DB error
+### 37.5. Using `noRollbackFor` to "Fix" DB Errors
 
-Spring rollback rule không thể làm một transaction mà persistence provider/DB đã đánh dấu failed trở lại hợp lệ.
+Spring rollback rules cannot rehabilitate a transaction already marked failed by the persistence provider or database.
 
-### 37.6. Không phân biệt Bean Validation với DB constraint error
+### 37.6. Failing to Distinguish Bean Validation from DB Constraint Errors
 
-`jakarta.validation.ConstraintViolationException` khác `org.hibernate.exception.ConstraintViolationException`. Chỉ import nhầm một class có thể khiến exception mapping hoàn toàn không chạy.
+`jakarta.validation.ConstraintViolationException` differs from `org.hibernate.exception.ConstraintViolationException`. Importing the wrong class silently breaks exception mapping.
 
-### 37.7. Map mọi `DataIntegrityViolationException` thành duplicate key
+### 37.7. Mapping Every `DataIntegrityViolationException` to Duplicate Key
 
-Database integrity errors bao gồm FK, CHECK, NOT NULL và UNIQUE, chưa kể khác biệt vendor. Chỉ map thành `ORDER_CODE_ALREADY_EXISTS` khi có bằng chứng đủ rõ.
+Database integrity covers FKs, CHECKs, NOT NULL, and UNIQUE across varying vendor dialects. Map to `ORDER_CODE_ALREADY_EXISTS` only with clear constraint evidence.
 
-### 37.8. Trả `getInvalidValue()` và stack trace cho client
+### 37.8. Returning `getInvalidValue()` and Stack Traces to Clients
 
-Điều này có thể lộ dữ liệu nhạy cảm, schema, SQL hoặc entity internals. Dùng safe code, field allowlist, localized message và server-side structured logs.
+Exposes sensitive values, schemas, SQL, and entity internals. Use safe error codes, field allowlists, localized messages, and structured server logs.
 
-### 37.9. Retry mọi lỗi vô điều kiện
+### 37.9. Retrying All Errors Unconditionally
 
-Input invalid/duplicate code không tự trở nên hợp lệ sau vài lần retry. Chỉ retry transient errors khi operation được thiết kế idempotent/rebasable và dùng transaction mới.
+Invalid inputs and duplicate codes do not fix themselves on retry. Retry only transient errors when operations are idempotent/rebasable inside fresh transactions.
 
-### 37.10. Dùng một transaction cho toàn batch nhưng muốn partial success
+### 37.10. One Transaction for an Entire Batch While Expecting Partial Success
 
-Một lỗi SQL có thể làm transaction rollback-only. Nếu thực sự cần partial success, hãy dùng per-record/chunk transactions hoặc staging workflow.
+One SQL error marks the transaction `rollback-only`. For partial success, use per-record/chunk transactions or a staging workflow.
 
-### 37.11. Dùng `REQUIRES_NEW` trong cùng bean thông qua `this`
+### 37.11. Calling `REQUIRES_NEW` via `this` on the Same Bean
 
-Ở Spring proxy mode, self-invocation không kích hoạt interceptor như mong đợi. Cần gọi qua bean/proxy thích hợp hoặc dùng programmatic transaction boundary.
+In Spring proxy mode, self-invocation bypasses transaction interceptors. Call through another bean/proxy or use programmatic transaction boundaries.
 
-### 37.12. Gửi email sau `saveAndFlush()`
+### 37.12. Sending Emails After `saveAndFlush()`
 
-Flush không phải commit. Nếu transaction rollback sau đó, email đã gửi vẫn tồn tại. Dùng outbox/after-commit strategy phù hợp.
+Flush is not commit. If the transaction rolls back afterward, the email cannot be unsent. Use an outbox or after-commit workflow.
 
-### 37.13. Tin pre-check uniqueness đủ chống race
+### 37.13. Trusting Uniqueness Pre-Checks Alone Against Races
 
-Hai transactions có thể cùng thấy “mã chưa tồn tại”. Đặt UNIQUE constraint và xử lý DB conflict.
+Two transactions can both see "code absent." Add a `UNIQUE` constraint and handle DB conflicts.
 
-### 37.14. Nhầm JPA cascade với Bean Validation cascade
+### 37.14. Confusing JPA Cascade with Bean Validation Cascade
 
-`CascadeType.PERSIST` làm child được persist và có lifecycle validation của child; `@Valid` làm Bean Validation đi vào nested object graph khi validate một root. Hai thứ không giống nhau.
+`CascadeType.PERSIST` persists children and runs child lifecycle validation; `@Valid` traverses nested graphs during root validation. They are distinct.
 
-### 37.15. Dùng bulk UPDATE rồi chờ `@PreUpdate`/validation chạy cho từng row
+### 37.15. Running Bulk `UPDATE` Expecting `@PreUpdate`/Validation per Row
 
-Bulk JPQL bỏ qua per-entity lifecycle. Nếu muốn dữ liệu hợp lệ sau bulk, thiết kế SQL predicate/constraint/migration riêng.
+Bulk JPQL bypasses per-entity lifecycles. Enforce valid bulk mutations via SQL predicates, constraints, and migrations.
 
-### 37.16. Chỉ kiểm tra lỗi ở body method, bỏ qua commit exception
+### 37.16. Catching Errors Only Inside the Service Body, Missing Commit Exceptions
 
-Framework có thể commit sau khi service method đã return; transaction completion có thể ném exception. Handler cần nằm ở transaction outer boundary và thể hiện chính xác outcome.
+Frameworks commit after the service body returns; transaction completion throws outside it. Handle errors at the outer transaction boundary.
 
-### 37.17. Dùng `clear()` như một hình thức rollback
+### 37.17. Using `clear()` as a Substitute for Rollback
 
-`em.clear()` chỉ detach managed objects, không hủy SQL transaction, không gỡ rollback-only và không làm lỗi database biến mất.
+`em.clear()` only detaches managed entities; it does not roll back SQL transactions, clear `rollback-only`, or erase DB errors.
 
-### 37.18. Coi checked exception luôn gây rollback trong Spring
+### 37.18. Assuming Checked Exceptions Always Roll Back in Spring
 
-Mặc định Spring thường rollback với unchecked exceptions; checked exceptions cần policy như `rollbackFor` nếu muốn rollback. Đồng thời không nhầm application rollback rules với JPA provider rollback-only.
+Spring rolls back on unchecked exceptions by default; checked exceptions require `rollbackFor` or explicit policies. Never confuse application rollback rules with JPA provider `rollback-only`.
 
-### 37.19. Dùng cùng EntityManager sau một persistence error
+### 37.19. Reusing the Same `EntityManager` After a Persistence Failure
 
-Persistence context có thể stale/inconsistent so với DB sau rollback. Hãy đóng/discard context lỗi và nạp entity bằng context mới.
+The persistence context may be stale or inconsistent with the DB after rollback. Discard it and load fresh entities in a new context.
 
-### 37.20. Không kiểm thử với database mục tiêu
+### 37.20. Never Testing Against the Target Database
 
-Constraint deferral, SQLState, concurrency/locking và transaction failure behavior có thể khác đáng kể giữa H2 và PostgreSQL/Oracle/MySQL. Với integrity rules quan trọng, integration tests cần một RDBMS gần production.
+Constraint deferral, SQLState, concurrency/locking, and transaction-abort behavior differ substantially between H2 and PostgreSQL/Oracle/MySQL. Test critical integrity rules on a production-equivalent RDBMS.
 
-## 38. Bài tập thực hành
+## 38. Practice Exercises
 
-### Bài 1 — Phân lớp validation
+### Exercise 1 — Validation Layering
 
-Cho request `CreateOrderRequest(orderCode="", quantity=-3)`. Hãy chỉ ra lớp request validation, entity validation và DB constraint nào có thể phát hiện lỗi. Giải thích tại sao không nên phụ thuộc chỉ vào một lớp.
+Given `CreateOrderRequest(orderCode="", quantity=-3)`, identify which errors request validation, entity validation, and DB constraints catch. Explain why relying on a single layer is unsafe.
 
-### Bài 2 — Validation thất bại tại flush
+### Exercise 2 — Validation Failure at Flush
 
-Viết resource-local transaction dùng `em.persist` một `SalesOrder` có `@NotBlank orderCode` nhưng orderCode rỗng. Gọi flush và xử lý exception bằng rollback/close EM. Không tiếp tục dùng context sau lỗi.
+Write a resource-local transaction calling `em.persist` on a `SalesOrder` with `@NotBlank orderCode` set to blank. Call `flush` and handle the exception with rollback and closing the `EntityManager`, without reusing the failed context.
 
-### Bài 3 — Phân biệt exceptions
+### Exercise 3 — Distinguishing Exceptions
 
-So sánh:
+Compare:
 
 ```java
 jakarta.validation.ConstraintViolationException
 org.hibernate.exception.ConstraintViolationException
 ```
 
-Viết cách nhận diện Bean Validation violations qua `getConstraintViolations()` và cách xử lý DB constraint name không tiết lộ SQL.
+Write code extracting Bean Validation violations via `getConstraintViolations()` and classifying a DB constraint name without leaking SQL.
 
-### Bài 4 — Rollback-only
+### Exercise 4 — Rollback-Only
 
-Một inner Spring service fail do Bean Validation khi flush. Outer service bắt RuntimeException và return bình thường. Giải thích vì sao `UnexpectedRollbackException` có thể xuất hiện ở transaction completion.
+An inner Spring service fails Bean Validation on flush. The outer service catches `RuntimeException` and returns normally. Explain why `UnexpectedRollbackException` occurs at transaction completion.
 
-### Bài 5 — Checked exception và Spring rollback
+### Exercise 5 — Checked Exceptions and Spring Rollback
 
-Một domain method ném checked `OrderBusinessException` sau khi sửa managed entity. Hãy chọn policy rollback phù hợp, sử dụng `@Transactional(rollbackFor=...)` và viết integration test xác minh database state.
+A domain method throws checked `OrderBusinessException` after mutating a managed entity. Choose a rollback policy with `@Transactional(rollbackFor=...)` and write an integration test verifying database state.
 
-### Bài 6 — Uniqueness race
+### Exercise 6 — Uniqueness Race
 
-T1 và T2 cùng kiểm tra `orderCode="SO-1"` chưa có. Cả hai tạo order. Thiết kế UNIQUE constraint và mapping 409; giải thích vì sao pre-check không đủ.
+`T1` and `T2` both observe `orderCode="SO-1"` absent and create orders. Design the `UNIQUE` constraint and 409 mapping; explain why the pre-check is insufficient.
 
-### Bài 7 — DTO vs entity validation
+### Exercise 7 — DTO vs. Entity Validation
 
-Thiết kế `CreateOrderRequest` có nested `List<@Valid CreateOrderItemRequest>` và entity có `@Positive quantity`. Nêu các đường gọi khác HTTP có thể cần entity validation.
+Design `CreateOrderRequest` with nested `List<@Valid CreateOrderItemRequest>` and an entity with `@Positive quantity`. List non-HTTP entrypoints that still rely on entity validation.
 
-### Bài 8 — Bean Validation groups
+### Exercise 8 — Bean Validation Groups
 
-Tạo `OnCreate`, `OnUpdate`. Chỉ định constraints và các properties `jakarta.persistence.validation.group.pre-persist`/`pre-update`. Giải thích tác động khi quên Default group.
+Create `OnCreate` and `OnUpdate`. Assign constraints and configure `jakarta.persistence.validation.group.pre-persist`/`pre-update`. Explain the effect of forgetting the `Default` group.
 
-### Bài 9 — Delete validation
+### Exercise 9 — Delete Validation
 
-Vì sao không nên bật Default validation group cho mọi pre-remove operation, nhất là khi phải xóa dữ liệu legacy đã không còn đáp ứng constraints mới?
+Why shouldn't the `Default` validation group be enabled for every pre-remove operation, especially when cleaning up legacy data no longer meeting newer constraints?
 
-### Bài 10 — Bulk UPDATE
+### Exercise 10 — Bulk `UPDATE`
 
-Viết bulk JPQL update đưa quantity thành giá trị sai. Nêu tại sao `@Positive` của entity không chạy cho mỗi row; thiết kế database CHECK constraint.
+Write a bulk JPQL update setting `quantity` to an invalid value. Explain why entity `@Positive` does not run per row, and add a DB `CHECK` constraint.
 
-### Bài 11 — Transaction commit muộn
+### Exercise 11 — Late Transaction Commit
 
-`em.flush()` thành công nhưng DB có deferred constraint và từ chối commit. Tại sao service không được gửi webhook sau flush? Thiết kế outbox workflow.
+`em.flush()` succeeds, yet a deferred DB constraint rejects `commit`. Why shouldn't the service send a webhook after `flush`? Design an outbox workflow.
 
-### Bài 12 — Partial import
+### Exercise 12 — Partial Import
 
-Một batch 5 orders có item #3 không hợp lệ. So sánh all-or-nothing, per-item `REQUIRES_NEW` và staging workflow. Chọn một policy và nêu trade-offs.
+A batch of 5 orders has an invalid item #3. Compare all-or-nothing, per-item `REQUIRES_NEW`, and staging workflows. Pick one and state its trade-offs.
 
-### Bài 13 — Optimistic locking
+### Exercise 13 — Optimistic Locking
 
-Client GET order version 7; sau đó database lên 8; client PATCH với expectedVersion 7. Hãy thiết kế comparison ở service và optimistic `@Version` check tại DB, rồi ánh xạ response 409/412 theo API contract.
+A client GETs an order at version 7; the DB advances to 8; the client PATCHes with `expectedVersion = 7`. Design the service comparison, DB `@Version` check, and 409/412 mapping per API contract.
 
-### Bài 14 — Retry
+### Exercise 14 — Retries
 
-Lập bảng lỗi có/không retry: `@NotBlank`, duplicate key, optimistic conflict, serialization failure, network timeout sau payment capture. Với lỗi có thể retry, nêu vì sao phải dùng transaction mới và idempotency.
+Build a retry decision table for: `@NotBlank`, duplicate key, optimistic conflict, serialization failure, and network timeout after payment capture. For retryable cases, explain why a fresh transaction and idempotency are mandatory.
 
-### Bài 15 — Spring MVC handler
+### Exercise 15 — Spring MVC Handler
 
-Thiết kế `@RestControllerAdvice` cho `MethodArgumentNotValidException`, chuyển field errors thành code/messages ổn định và không trả `getRejectedValue()`.
+Design a `@RestControllerAdvice` for `MethodArgumentNotValidException` mapping field errors to stable codes/messages while omitting `getRejectedValue()`.
 
-### Bài 16 — Validation ngoài HTTP
+### Exercise 16 — Validation Outside HTTP
 
-Một message consumer gọi `OrderCommandService` không qua controller. Hãy xây unit/integration tests để bảo đảm domain, entity và DB constraints vẫn có hiệu lực.
+A message consumer calls `OrderCommandService` directly without a controller. Design unit/integration tests verifying domain, entity, and DB constraints remain enforced.
 
-### Bài 17 — Rollback audit
+### Exercise 17 — Audit Rollback
 
-Một `@PostPersist` listener đã gửi email, rồi transaction rollback do DB FK constraint. Hãy phân tích lỗi và chuyển sang transactional outbox.
+A `@PostPersist` listener sent an email, then the transaction rolled back due to a DB FK constraint. Analyze the bug and redesign using a transactional outbox.
 
-### Bài 18 — Test transaction thật
+### Exercise 18 — Testing Real Transactions
 
-Viết integration test với JPA provider, gọi persist/flush một entity invalid, rollback và mở EntityManager mới xác minh không có row nào được lưu.
+Write an integration test against a real JPA provider calling persist/flush on an invalid entity, rolling back, and opening a fresh `EntityManager` to prove zero rows persisted.
 
-### Bài 19 — Rollback and persistence context
+### Exercise 19 — Rollback and Persistence Context
 
-Một developer làm `em.clear()` sau ConstraintViolationException rồi tiếp tục `em.persist(validOrder)`. Giải thích vì sao clear không chữa rollback-only; đề xuất quy trình rollback/discard/new transaction.
+A developer calls `em.clear()` after `ConstraintViolationException` and then calls `em.persist(validOrder)`. Explain why `clear()` does not clear `rollback-only` and outline the proper rollback/discard/new-transaction flow.
 
-### Bài 20 — Chẩn đoán lỗi production
+### Exercise 20 — Diagnosing a Production Bug
 
-Production ghi nhận HTTP 500 khi user tạo mã đơn trùng. Lập kế hoạch xác định lỗi nguồn từ request, Bean Validation, DB UNIQUE hay commit wrapping; thiết kế error mapping và logging có bảo mật.
+Production logs HTTP 500 when users submit duplicate order codes. Outline how to trace whether the failure originates from request validation, Bean Validation, DB `UNIQUE`, or commit wrapping, and design secure error mapping and logging.
 
-## 39. Câu hỏi tự kiểm tra
+## 39. Self-Check Questions
 
-**1. Vì sao cần nhiều lớp validation?**
+**1. Why are multiple validation layers needed?**
 
-Vì DTO, domain, JPA lifecycle và DB bảo vệ những ranh giới và invariants khác nhau; một lớp không bao phủ mọi writers/races.
+Because DTOs, domain logic, JPA lifecycles, and the DB protect distinct boundaries and invariants; no single layer covers all writers and concurrency races.
 
-**2. `@Valid` ở controller có bảo vệ scheduled job không?**
+**2. Does `@Valid` on a controller protect scheduled jobs?**
 
-Không. Scheduled job không đi qua controller nếu không gọi chính validation boundary đó.
+No. Scheduled jobs bypass controllers unless calling that same validation boundary.
 
-**3. `@NotBlank` trên entity có chắc tạo DB NOT NULL không?**
+**3. Does `@NotBlank` on an entity guarantee DB `NOT NULL`?**
 
-Không được giả định; schema constraints cần được xác nhận/migration riêng.
+Never assume so; verify and migrate schema constraints explicitly.
 
-**4. `persist` thành công có chứng minh database commit thành công không?**
+**4. Does `persist` succeeding prove the database commit succeeded?**
 
-Không.
+No.
 
-**5. `flush` có phải commit không?**
+**5. Is `flush` the same as `commit`?**
 
-Không. Nó đồng bộ pending SQL trong transaction, có thể rollback sau đó.
+No. It synchronizes pending SQL inside a transaction that can still roll back.
 
-**6. Lỗi Bean Validation JPA thường có thể xuất hiện khi nào?**
+**6. When do JPA Bean Validation errors usually appear?**
 
-Khi persistence lifecycle xử lý pre-persist/pre-update validation, thường gắn với flush; timing tùy provider.
+When the persistence lifecycle runs pre-persist/pre-update validation, typically around flush; exact timing depends on the provider.
 
-**7. `jakarta.validation.ConstraintViolationException` chứa gì?**
+**7. What does `jakarta.validation.ConstraintViolationException` contain?**
 
-Các `ConstraintViolation` với property path, message, constraint metadata và thông tin liên quan.
+`ConstraintViolation` instances carrying property paths, messages, constraint metadata, and related details.
 
-**8. Có nên trả `getInvalidValue()` ra response không?**
+**8. Should `getInvalidValue()` be returned in API responses?**
 
-Không, vì có thể lộ dữ liệu nhạy cảm.
+No, as it may leak sensitive data.
 
-**9. Hibernate database `ConstraintViolationException` có phải Bean Validation exception không?**
+**9. Is Hibernate's database `ConstraintViolationException` a Bean Validation exception?**
 
-Không. Nó thuộc `org.hibernate.exception`, thường là SQL integrity constraint error.
+No. It resides in `org.hibernate.exception` and represents a SQL integrity constraint failure.
 
-**10. Spring có thể dịch DB integrity error thành gì?**
+**10. What can Spring translate DB integrity errors into?**
 
-`DataIntegrityViolationException`, tùy persistence entrypoint/exception translation.
+`DataIntegrityViolationException`, depending on entrypoint and exception translation.
 
-**11. JPA `ValidationMode.NONE` có tắt controller DTO validation không?**
+**11. Does JPA `ValidationMode.NONE` disable controller DTO validation?**
 
-Không. Nó kiểm soát automatic persistence lifecycle validation.
+No. It governs automatic persistence lifecycle validation only.
 
-**12. Các validation modes chuẩn là gì?**
+**12. What are the standard validation modes?**
 
 `AUTO`, `CALLBACK`, `NONE`.
 
-**13. Pre-remove có mặc định chạy Default validation group giống pre-persist không?**
+**13. Does pre-remove run the `Default` validation group by default like pre-persist?**
 
-Không; mặc định pre-remove không yêu cầu validation groups.
+No; pre-remove runs no validation groups by default.
 
-**14. Bean Validation groups có thể cấu hình theo lifecycle bằng gì?**
+**14. How are Bean Validation groups configured per lifecycle event?**
 
-`jakarta.persistence.validation.group.pre-persist`, `pre-update` và `pre-remove`.
+Via `jakarta.persistence.validation.group.pre-persist`, `pre-update`, and `pre-remove`.
 
-**15. `@Valid` có giống `CascadeType.PERSIST` không?**
+**15. Is `@Valid` the same as `CascadeType.PERSIST`?**
 
-Không; một cái cascade validation, cái kia cascade persistence.
+No; one cascades validation, while the other cascades persistence.
 
-**16. Nếu child được cascade persist và có invalid field thì sao?**
+**16. What happens if a cascade-persisted child has an invalid field?**
 
-Child lifecycle validation có thể fail và làm transaction chứa aggregate phải rollback.
+Child lifecycle validation can fail and force the aggregate's transaction to roll back.
 
-**17. Rollback-only là gì?**
+**17. What does `rollback-only` mean?**
 
-Transaction vẫn có thể đang active nhưng đã bị đánh dấu không được commit thành công.
+The transaction may still be active, yet is marked so it can never commit successfully.
 
-**18. Có nên catch persistence validation error rồi commit tiếp cùng transaction không?**
+**18. Should you catch a persistence validation error and continue committing in the same transaction?**
 
-Không. Rollback và tạo unit of work/context mới.
+No. Roll back and start a fresh unit of work and context.
 
-**19. `EntityTransaction` dùng trong mô hình nào?**
+**19. Which transaction model uses `EntityTransaction`?**
 
-JPA resource-local transactions, không tự dùng như vậy với JTA-managed EntityManager.
+JPA resource-local transactions—not JTA-managed `EntityManager`s.
 
-**20. Spring `@Transactional` mặc định rollback checked exceptions không?**
+**20. Does Spring `@Transactional` roll back on checked exceptions by default?**
 
-Thông thường không; cần rollbackFor hoặc policy khác nếu nghiệp vụ yêu cầu.
+Normally no; configure `rollbackFor` or another policy when required.
 
-**21. `noRollbackFor` có sửa DB transaction đã abort không?**
+**21. Can `noRollbackFor` repair an aborted DB transaction?**
 
-Không.
+No.
 
-**22. Vì sao Spring ném `UnexpectedRollbackException`?**
+**22. Why does Spring throw `UnexpectedRollbackException`?**
 
-Vì outer caller mong commit nhưng transaction đã bị đánh dấu rollback-only và bị rollback.
+Because an outer caller expects commit while the transaction was already marked `rollback-only` and rolled back.
 
-**23. `REQUIRES_NEW` có gì khác `REQUIRED`?**
+**23. How does `REQUIRES_NEW` differ from `REQUIRED`?**
 
-`REQUIRES_NEW` mở transaction độc lập, còn `REQUIRED` tham gia transaction hiện có nếu có; cần hiểu resource/pool overhead.
+`REQUIRES_NEW` opens an independent transaction, whereas `REQUIRED` joins an active transaction; watch connection pool and resource overhead.
 
-**24. `NESTED` có bảo đảm safe recovery sau Hibernate flush exception không?**
+**24. Does `NESTED` guarantee safe recovery after a Hibernate flush exception?**
 
-Không mặc định; phụ thuộc savepoint/transaction manager/provider và persistence context state.
+Not by default; it depends on savepoint/transaction manager/provider support and persistence context state.
 
-**25. Tại sao unique pre-check không đủ?**
+**25. Why is a uniqueness pre-check insufficient?**
 
-Hai transactions có thể cùng pass pre-check trước khi một commit; DB constraint cần bảo vệ race.
+Two transactions can both pass the pre-check before either commits; DB constraints guard the race.
 
-**26. Bulk JPQL có chạy JPA Bean Validation cho từng entity không?**
+**26. Does bulk JPQL run JPA Bean Validation per entity?**
 
-Không theo per-entity lifecycle.
+Not via per-entity lifecycle callbacks.
 
-**27. Native JDBC SQL có tự chạy entity `@Positive` không?**
+**27. Does native JDBC SQL enforce entity `@Positive`?**
 
-Không; cần database CHECK constraint.
+No; a database `CHECK` constraint is required.
 
-**28. Optimistic locking exception có phải validation constraint error không?**
+**28. Is an optimistic locking exception a validation constraint error?**
 
-Không; đó là concurrency conflict.
+No; it is a concurrency conflict.
 
-**29. Client stale có thể gửi token gì?**
+**29. What tokens can clients send to prevent stale overwrites?**
 
-`expectedVersion` trong DTO hoặc `If-Match`/ETag theo HTTP semantics.
+`expectedVersion` in DTOs or `If-Match`/ETag per HTTP semantics.
 
-**30. Có thể retry một lỗi `@NotBlank` bằng cùng payload không?**
+**30. Can you retry a `@NotBlank` error with the same payload?**
 
-Thường không; phải sửa dữ liệu.
+Normally no; the input data must be fixed.
 
-**31. Khi retry transactional failure, có nên reuse EntityManager lỗi không?**
+**31. When retrying a transactional failure, should you reuse the failed `EntityManager`?**
 
-Không. Rollback/discard và tạo transaction/context mới.
+No. Roll back, discard, and open a new transaction and context.
 
-**32. Vì sao không gửi email sau flush?**
+**32. Why shouldn't emails be sent right after flush?**
 
-Transaction còn có thể rollback; email không rollback cùng DB.
+The transaction may still roll back, whereas sent emails cannot be rolled back with the DB.
 
-**33. Transactional outbox giải quyết vấn đề gì?**
+**33. What problem does a transactional outbox solve?**
 
-Ghi business state và event record trong cùng DB transaction, sau commit worker gửi/retry side effect.
+Persisting business state and event records atomically in the same DB transaction so a post-commit worker reliably delivers/retries side effects.
 
-**34. Lỗi database deferred constraint xuất hiện khi nào?**
+**34. When do deferred database constraint errors surface?**
 
-Có thể tại commit, dù một số SQL statements/flush trước đó đã hoàn tất.
+Potentially at commit, even after prior SQL statements and flushes succeeded.
 
-**35. `clear()` có bỏ rollback-only không?**
+**35. Does `clear()` clear `rollback-only`?**
 
-Không. Nó detach managed entities.
+No. It only detaches managed entities.
 
-**36. Generated ID khác null có chứng minh row đã lưu không?**
+**36. Does a non-null generated ID prove the row is persisted?**
 
-Không. Transaction vẫn có thể rollback.
+No. The transaction can still roll back.
 
-**37. Handler API có nên trả raw SQL và stack trace không?**
+**37. Should API handlers return raw SQL and stack traces?**
 
-Không; dùng safe error codes/messages, log có kiểm soát.
+No; return safe error codes/messages and log securely server-side.
 
-**38. Tại sao không map mọi `DataIntegrityViolationException` thành duplicate key?**
+**38. Why shouldn't every `DataIntegrityViolationException` map to duplicate key?**
 
-Vì lỗi có thể do FK, CHECK hoặc NOT NULL và các constraints khác.
+Because it may stem from FKs, CHECKs, NOT NULL, or other constraints.
 
-**39. Test JPA constraints có cần flush không?**
+**39. Do JPA constraint tests usually need `flush`?**
 
-Thường cần đẩy pending SQL/lifecycle processing để quan sát failure; tùy provider có thể fail sớm hơn.
+Yes, to push pending SQL and lifecycle checks unless the provider fails earlier.
 
-**40. Quy tắc quan trọng nhất khi gặp validation failure trong JPA transaction là gì?**
+**40. What is the golden rule when a validation failure occurs in a JPA transaction?**
 
-Không coi transaction/context lỗi là tiếp tục commit được; rollback, xác định nguyên nhân và mở transaction/context mới nếu cần.
+Never treat the failed transaction/context as committable; roll back, identify the cause, and open a fresh transaction/context if needed.
 
-## 40. Checklist thiết kế xử lý validation và transaction
+## 40. Checklist for Designing Validation and Transaction Handling
 
-Khi review một create/update/delete use case:
+When reviewing a create/update/delete use case:
 
-1. **DTO validation:** request được xác thực type, required fields, size, nested items trước transaction chưa?
-2. **Business validation:** trạng thái, quyền, tenant và transitions đã được kiểm tra trong service/domain chưa?
-3. **Entity validation:** JPA validation mode/provider/groups có phù hợp workflow không?
-4. **Database constraints:** NOT NULL, UNIQUE, FK, CHECK bảo vệ invariants kể cả khi write ngoài JPA chưa?
-5. **Error taxonomy:** phân biệt `jakarta.validation.ConstraintViolationException` với DB constraint errors chưa?
-6. **SQL failure timing:** application có tính tới flush, implicit flush trước query và commit không?
-7. **Transaction ownership:** ai mở/commit/rollback: Spring, JTA hay resource-local `EntityTransaction`?
-8. **Rollback-only:** persistence failure có bị nuốt trong transaction rồi gây unexpected rollback không?
-9. **Exception rules:** checked/unchecked Spring transaction rollback policy có đúng nghiệp vụ chưa?
-10. **Correct recovery:** sau persistence error có rollback và discard affected context chưa?
-11. **Partial success:** batch có chiến lược per-record/chunk/staging thay vì catch trong cùng transaction chưa?
-12. **Concurrency:** duplicate keys và optimistic version conflicts có được xử lý như conflicts thực tế chưa?
-13. **Bulk/native DML:** validation/lifecycle/version checks có bị bypass; database constraints đã đủ chưa?
-14. **HTTP errors:** 400/422/409/412/5xx có được map nhất quán mà không lộ nội bộ chưa?
-15. **Safe messages:** API có tránh invalid values, SQL, stack traces và property paths không công khai chưa?
-16. **External side effects:** email, event và payment có nằm trong outbox/idempotent workflow không?
-17. **Retry:** chỉ retry transient/rebasable errors trong transaction mới với giới hạn/backoff chưa?
-18. **Integration tests:** kiểm chứng rollback và DB state bằng provider/RDBMS phù hợp, không chỉ mocks chưa?
-19. **Observability:** logs/metrics cho biết lỗi xảy ra tại request, flush hay commit chưa?
-20. **Commit outcome:** HTTP success hoặc import status “đã lưu” chỉ xuất hiện khi transaction thực sự thành công chưa?
+1. **DTO validation:** Are types, required fields, sizes, and nested items validated before opening a transaction?
+2. **Business validation:** Are states, permissions, tenant, and transitions checked in the service/domain?
+3. **Entity validation:** Do JPA validation mode, provider, and groups fit the workflow?
+4. **Database constraints:** Do `NOT NULL`, `UNIQUE`, `FK`, and `CHECK` protect invariants even for non-JPA writers?
+5. **Error taxonomy:** Are `jakarta.validation.ConstraintViolationException` and DB constraint errors kept distinct?
+6. **SQL failure timing:** Does the design account for flush, implicit query flush, and commit?
+7. **Transaction ownership:** Is it clear who opens, commits, and rolls back—Spring, JTA, or resource-local `EntityTransaction`?
+8. **Rollback-only:** Are persistence failures ever swallowed mid-transaction causing unexpected rollbacks?
+9. **Exception rules:** Does Spring's checked/unchecked rollback policy match business rules?
+10. **Clean recovery:** After persistence failures, do we roll back and discard the affected context?
+11. **Partial success:** Do batch jobs use per-record/chunk/staging strategies rather than catching mid-transaction?
+12. **Concurrency:** Are duplicate keys and optimistic version conflicts handled as real conflicts?
+13. **Bulk/native DML:** Where validation/lifecycle/version checks are bypassed, are DB constraints sufficient?
+14. **HTTP errors:** Are 400/422/409/412/5xx mapped consistently without exposing internals?
+15. **Safe messages:** Are invalid values, raw SQL, stack traces, and internal property paths kept private?
+16. **External side effects:** Are emails, events, and payments coordinated via outbox/idempotent workflows?
+17. **Retries:** Are only transient/rebasable errors retried in fresh transactions with limits/backoff?
+18. **Integration tests:** Are rollbacks and post-rollback DB state verified with a real provider and RDBMS, not mocks alone?
+19. **Observability:** Do logs/metrics distinguish errors occurring at request, flush, or commit?
+20. **Commit outcome:** Are HTTP success and `"IMPORTED"` statuses reported only after the transaction truly commits?
 
-## 41. Tổng kết
+## 41. Summary
 
-**Xử lý lỗi validation trong JPA luôn gắn với transaction semantics.** Một exception có thể biểu thị input sai, entity state vi phạm Bean Validation, business invariant không hợp lệ, database integrity conflict, optimistic concurrency conflict hoặc một sự cố hạ tầng. Các lỗi ấy không có cùng nơi phát sinh, HTTP status, chính sách retry hay yêu cầu rollback.
+**Validation error handling in JPA is inseparable from transaction semantics.** An exception may indicate malformed input, an entity violating Bean Validation, an illegal business invariant, a database integrity conflict, an optimistic concurrency conflict, or an infrastructure outage. These differ in origin, HTTP status, retry policy, and rollback behavior.
 
-Những nguyên tắc thực hành quan trọng:
+Key practical principles:
 
-1. **Kiểm tra sớm ở request boundary** để trả thông tin field errors rõ ràng và tránh mở write transaction cho payload chắc chắn sai.
-2. **Giữ domain rules ở service/entity methods** và thực thi authorization/tenant checks riêng; annotation validation không thay workflow/security.
-3. **Dùng JPA Bean Validation như một lớp bảo vệ persistent state**, hiểu `validation-mode`, validation groups và lifecycle timing.
-4. **Dùng database constraints để bảo vệ integrity**, đặc biệt uniqueness, foreign keys, quantities và writes ngoài ORM; pre-check không đủ chống race.
-5. **Phân biệt Jakarta Bean Validation exception với Hibernate/DB integrity exception**, đồng thời xử lý exception wrapping khi flush/commit.
-6. **`persist`/`flush` không bằng commit.** Lỗi có thể xuất hiện tại commit và làm rollback dù thân service method đã return.
-7. **Khi persistence validation/DB error làm transaction thất bại, rollback.** Không nuốt exception rồi cố tiếp tục trên cùng persistence context; `clear` cũng không cứu rollback-only.
-8. **Spring `@Transactional` có rollback rules riêng**, đặc biệt với checked exceptions, `REQUIRED`/`REQUIRES_NEW` và self-invocation; `UnexpectedRollbackException` là dấu hiệu outer caller mong commit một transaction đã bị đánh dấu rollback.
-9. **Partial success cần transaction boundaries có chủ đích**, thường per-record/chunk hoặc staging workflow; không thể đạt an toàn bằng việc catch một lỗi flush rồi chạy tiếp cùng unit of work.
-10. **Retry phải có điều kiện**, bắt đầu ở transaction/context mới, có idempotency và không tự động retry input invalid hay duplicate keys.
-11. **External side effects không rollback cùng database**; gửi email/event theo workflow sau commit, thường dùng transactional outbox khi cần reliability.
-12. **Integration tests phải quan sát transaction outcome thật**, gồm flush/commit failure, rollback-only, DB constraints, concurrency và trạng thái DB sau rollback.
+1. **Validate early at the request boundary** to return clear field errors and avoid opening write transactions on obviously invalid payloads.
+2. **Keep domain rules in services and entity methods**, enforcing authorization and tenant checks separately; validation annotations do not replace workflows or security.
+3. **Use JPA Bean Validation to protect persistent state**, understanding `validation-mode`, validation groups, and lifecycle timing.
+4. **Enforce integrity with database constraints**, especially for uniqueness, foreign keys, quantities, and non-ORM writers; pre-checks cannot stop races.
+5. **Distinguish Jakarta Bean Validation exceptions from Hibernate/DB integrity exceptions**, handling exception wrapping at flush and commit.
+6. **`persist`/`flush` does not equal `commit`.** Errors can still surface at commit and roll back after the service method returns.
+7. **When persistence validation or DB errors fail a transaction, roll back.** Never swallow exceptions and continue on the same persistence context; `clear()` cannot rescue `rollback-only`.
+8. **Spring `@Transactional` follows explicit rollback rules**, especially for checked exceptions, `REQUIRED`/`REQUIRES_NEW`, and self-invocation; `UnexpectedRollbackException` signals an outer caller attempted to commit a `rollback-only` transaction.
+9. **Partial success requires deliberate transaction boundaries**, typically per-record/chunk or staging workflows—never catching flush errors and continuing in one unit of work.
+10. **Retries must be conditional**, starting in a fresh transaction/context with idempotency, never blindly retrying invalid inputs or duplicate keys.
+11. **External side effects do not roll back with the database**; send emails/events post-commit, using a transactional outbox for reliability.
+12. **Integration tests must verify real transaction outcomes**, including flush/commit failures, `rollback-only`, DB constraints, concurrency, and post-rollback DB state.
 
-Luồng triển khai có thể tóm tắt:
+The recommended flow summarizes as:
 
 ```text
 HTTP / message / batch input
@@ -2691,4 +2691,4 @@ Commit successfully
 Success response + reliable post-commit workflow
 ```
 
-**Quy tắc dễ nhớ:** *Validate càng sớm càng tốt, nhưng không coi validation thành công là commit thành công; khi persistence/transaction đã thất bại thì rollback, xác định đúng loại lỗi và chỉ thực hiện lại trong một transaction mới nếu nghiệp vụ cho phép.*
+**Rule of thumb:** *Validate as early as possible, yet never equate validation success with commit success; once persistence or a transaction fails, roll back, classify the exact error, and retry only in a fresh transaction when business policy permits.*

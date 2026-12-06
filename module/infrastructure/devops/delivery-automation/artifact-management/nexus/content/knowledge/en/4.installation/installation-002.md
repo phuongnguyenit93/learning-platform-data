@@ -1,134 +1,134 @@
-# Ước lượng CPU, RAM, dung lượng và hiệu năng lưu trữ cho Sonatype Nexus Repository
+# Estimating CPU, RAM, Capacity, and Storage Performance for Sonatype Nexus Repository
 
-> **Chương:** Cài đặt  
+> **Chapter:** Installation  
 > **Module:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS`  
-> **Mục tiêu:** Lập cấu hình hạ tầng cho Nexus Repository phục vụ chuỗi build và phát hành với Maven, npm, Docker; giải thích được cách chọn CPU, RAM, database, blob store và ngân sách I/O dựa trên lưu lượng thật.  
-> **Phạm vi:** Nexus Repository 3 self-hosted, một node hoặc HA; số liệu tham chiếu tài liệu chính thức tại thời điểm 30/11/2026. Khuyến nghị theo profile chỉ là điểm khởi đầu; cần benchmark với workload và phiên bản được triển khai.
+> **Objective:** Plan infrastructure sizing for Nexus Repository serving Maven, npm, and Docker build/release pipelines; explain how to select CPU, RAM, database, blob store, and I/O budgets based on real traffic.  
+> **Scope:** Self-hosted Nexus Repository 3, single-node or HA; figures reference official documentation as of 2026-11-30. Profile-based recommendations are only starting points; benchmark against your actual workload and deployed version.
 
-## 1. Vì sao phải sizing trước khi cài đặt?
+## 1. Why Size Before Installing?
 
-Một Nexus Repository có thể vừa làm **hosted repository** để lưu artifact do CI/CD publish, vừa làm **proxy repository** để cache dependency từ Maven Central/npm registry/Docker Hub, rồi công bố một **group repository** để build agent tiêu thụ qua URL thống nhất. Dung lượng ổ đĩa tăng khi team release nhiều phiên bản hoặc cache phình to; độ trễ tăng khi lượng request đồng thời, thao tác metadata hoặc I/O database vượt khả năng phục vụ.
+A single Nexus Repository can simultaneously act as a **hosted repository** storing artifacts published by CI/CD, a **proxy repository** caching dependencies from Maven Central/npm registry/Docker Hub, and a **group repository** exposing a unified URL for build agents. Disk usage grows as teams release new versions or proxy caches expand; latency rises when concurrent requests, metadata operations, or database I/O exceed service capacity.
 
-Sáu câu hỏi cần trả lời trước khi đặt máy:
+Six questions to answer before provisioning machines:
 
-1. Bao nhiêu request **trung bình, giờ cao điểm và đột biến ngắn**? Tỷ lệ đọc/ghi, cache hit/miss, kích thước response và concurrency là bao nhiêu?
-2. Bao nhiêu artifact/asset cần giữ, theo từng định dạng Maven, npm, Docker? Retention, proxy cache, yêu cầu rollback và quy định sao lưu?
-3. Chọn Community, Pro hay edition khác; license và cơ sở dữ liệu nào được hỗ trợ cho mức tải dự kiến?
-4. Metadata/database ở đâu, blob store nằm ở ổ đĩa cục bộ, NFSv4 hay object storage? Độ trễ tới PostgreSQL/blob store?
-5. Mức phục vụ chấp nhận được khi CI đông nhất là gì: p95/p99 latency, tỷ lệ request lỗi, thời gian publish/pull, RTO và RPO?
-6. Khi nào cần mở rộng và ai chịu trách nhiệm giám sát dung lượng, IOPS, độ trễ và việc khôi phục?
+1. What is the **average, peak-hour, and short-burst** request rate? What are the read/write ratio, cache hit/miss ratio, response sizes, and concurrency?
+2. How many artifacts/assets must be retained across Maven, npm, and Docker? What are the retention policies, proxy cache expectations, rollback requirements, and backup rules?
+3. Are you choosing Community, Pro, or another edition; which license and database are supported for the expected load?
+4. Where do metadata/database live, and is the blob store on local disk, NFSv4, or object storage? What is the latency to PostgreSQL/blob store?
+5. What service levels are acceptable during peak CI hours: p95/p99 latency, error rate, publish/pull duration, RTO, and RPO?
+6. When will expansion be needed, and who owns monitoring capacity, IOPS, latency, and recovery?
 
-**Không có cấu hình CPU/RAM/GB duy nhất phù hợp mọi Nexus.** Phần lớn độ trễ phụ thuộc I/O đĩa, mạng, backend database và cách client sử dụng repository; CPU vẫn quan trọng cho xử lý request, metadata, nén/giải nén, TLS và tác vụ nền. Sonatype cũng nhấn mạnh I/O là giới hạn hiệu năng phổ biến hơn CPU trong [System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html).
+**There is no single CPU/RAM/GB specification that fits every Nexus deployment.** Most latency depends on disk I/O, network, the database backend, and client repository usage patterns; CPU still matters for request processing, metadata, compression/decompression, TLS, and background tasks. Sonatype also emphasizes that I/O is a more common performance bottleneck than CPU in [System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html).
 
-## 2. Hiểu đường đi dữ liệu để cấp đúng tài nguyên
+## 2. Understanding the Data Path to Provision the Right Resources
 
 ```mermaid
 flowchart LR
   CI["CI agents / developers\nMaven · npm · Docker"] -->|HTTPS: GET, HEAD, PUT, POST| LB["Reverse proxy / LB"]
   LB --> NR["Nexus Repository\nCPU · JVM heap · direct memory"]
-  NR -->|Tra cứu metadata| DB["H2 nhúng hoặc\nPostgreSQL ngoài"]
-  NR -->|Đọc / ghi file artifact| BS["Blob store\nSSD · NFSv4 · object store"]
+  NR -->|Metadata lookup| DB["Embedded H2 or\nexternal PostgreSQL"]
+  NR -->|Read / write artifact files| BS["Blob store\nSSD · NFSv4 · object store"]
   NR -->|Proxy cache miss| UP["Upstream registries"]
-  BS -.-> BK["Sao lưu / DR"]
+  BS -.-> BK["Backup / DR"]
   DB -.-> BK
 ```
 
-| Thành phần | Vai trò và kiểu tải | Chỉ báo bottleneck |
+| Component | Role and Load Pattern | Bottleneck Indicators |
 |---|---|---|
-| Node Nexus | Xử lý giao thức repository, xác thực, truy vấn, tác vụ nền | CPU saturation, GC pause, heap/direct memory, queue, latency HTTP |
-| Database H2/PostgreSQL | Cấu hình, component/asset metadata, chỉ mục và trạng thái | I/O latency, transaction time, active/pending connections, locks, dung lượng database |
-| Blob store | Lưu binaries, manifests, metadata file và checksum | Đọc/ghi MiB/s, IOPS, latency, object API timeouts, số file/inode |
-| Mạng | Trao đổi giữa client ↔ Nexus ↔ DB/blob store/upstream | Bandwidth, packet loss, RTT, số connection |
-| Vùng tạm và log | Upload, tải tạm, log JVM/request và task | Ổ đĩa đầy, inodes cạn, filesystem read-only |
+| Nexus node | Protocol handling, authentication, queries, background tasks | CPU saturation, GC pauses, heap/direct memory, queuing, HTTP latency |
+| H2/PostgreSQL database | Configuration, component/asset metadata, indexes, and state | I/O latency, transaction duration, active/pending connections, locks, database size |
+| Blob store | Stores binaries, manifests, metadata files, and checksums | Read/write MiB/s, IOPS, latency, object API timeouts, file/inode counts |
+| Network | Traffic between clients ↔ Nexus ↔ DB/blob store/upstreams | Bandwidth, packet loss, RTT, connection count |
+| Temp and log areas | Uploads, temporary downloads, JVM/request logs, and task files | Disk full, inode exhaustion, read-only filesystem |
 
-Trong cấu hình một node dùng H2, metadata và blob store có thể cùng nằm dưới **data directory**. Trong mô hình production dùng PostgreSQL, dữ liệu metadata thuộc database riêng; binary nằm trong blob store. **Group repository** là tập hợp đường truy cập tới các hosted/proxy thành viên, không phải một bản sao đầy đủ của mọi artifact; không nhân đôi nhu cầu storage chỉ vì một artifact được truy vấn qua URL group.
+In a single-node H2 setup, metadata and blob stores can both reside under the **data directory**. In production models using PostgreSQL, metadata lives in a separate database while binaries remain in the blob store. A **group repository** is an aggregated access path over member hosted/proxy repositories, not a full copy of every artifact; do not double storage estimates just because an artifact is accessed through a group URL.
 
-## 3. Tạo hồ sơ workload có thể đo được
+## 3. Building a Measurable Workload Profile
 
-Để tránh suy đoán từ số developer hoặc số repo, hãy thu thập dữ liệu ít nhất một chu kỳ release điển hình; nên có cả ngày build cao điểm và kỳ cleanup/backup.
+To avoid guessing from developer headcount or repository count, collect data over at least one typical release cycle, including peak build days and cleanup/backup windows.
 
-| Đầu vào | Cách thu thập | Tại sao quan trọng |
+| Input | How to Collect | Why It Matters |
 |---|---|---|
-| Request/s trung bình, p95/p99 theo các khoảng 1–5 phút, mức burst | Reverse proxy, access log, dashboard metrics | Chọn CPU, kết nối và dung lượng thông lượng |
-| Tỷ lệ GET/HEAD, PUT/POST, response 2xx/4xx/5xx | Log Nexus/ingress | Đọc, ghi và request metadata gây tải khác nhau |
-| MiB/s egress/ingress, phân vị kích thước artifact | Proxy/LB/network, repository metadata | Dự tính băng thông và hiệu năng blob store |
-| Số request đồng thời và thời gian phục vụ | APM, load test, thời gian các job CI | Nhìn thấy queue và giới hạn thread |
-| Số component, số asset, số blob, tổng bytes thực dùng | Nexus UI, blob store/metrics | Tính storage và theo dõi tăng trưởng |
-| Số bản build giữ lại theo định dạng và retention | Chính sách release, lịch sử deploy | Xác định dữ liệu *phải* bảo toàn |
-| Cache miss và tần suất cập nhật proxy | Proxy request logs và upstream logs | Ước lượng ghi cache và phụ thuộc mạng ngoài |
-| Lịch task nền (cleanup, compact, backup, index) | Nexus Tasks, scheduler | Dự phòng I/O và thời gian bảo trì |
+| Average requests/s, 1–5 minute p95/p99, burst peaks | Reverse proxy, access logs, metrics dashboards | Sizing CPU, connections, and throughput headroom |
+| GET/HEAD vs. PUT/POST ratio, 2xx/4xx/5xx responses | Nexus/ingress logs | Reads, writes, and metadata calls impose different loads |
+| Egress/ingress MiB/s, artifact size percentiles | Proxy/LB/network, repository metadata | Estimating bandwidth and blob store throughput |
+| Concurrent requests and service time | APM, load tests, CI job durations | Reveals queuing and thread limits |
+| Component, asset, and blob counts, actual bytes used | Nexus UI, blob store/metrics | Computing storage and tracking growth |
+| Retained builds by format and retention policy | Release policy, deployment history | Identifies data that *must* be preserved |
+| Cache miss rate and proxy refresh frequency | Proxy request logs and upstream logs | Estimating cache writes and external network reliance |
+| Background task schedule (cleanup, compact, backup, index) | Nexus Tasks, scheduler | Budgeting I/O and maintenance windows |
 
-**Phân biệt bốn đại lượng dễ nhầm:**
+**Distinguish four commonly confused quantities:**
 
-- `rps` (*requests per second*) là tốc độ request, khác tổng request/ngày.
-- `concurrency` là số request đang xử lý cùng lúc, không đồng nghĩa rps. Có thể ước lượng số request đồng thời ≈ throughput × response time, với các đại lượng cùng đơn vị và hệ thống ổn định.
-- `component` là đơn vị package/version hoặc manifest theo format; `asset`/`blob` là file và dữ liệu nhị phân. Không lấy số component nhân kích thước trung bình một file khi một component có nhiều asset.
-- Dung lượng **logical image** Docker không đồng nghĩa dữ liệu **unique bytes** thực ghi vào blob store do layer có thể được dùng chung. Đo byte tăng thực tế sau mỗi chu kỳ để hiệu chỉnh mô hình.
+- `rps` (*requests per second*) is a request rate, distinct from total requests/day.
+- `concurrency` is the number of requests being processed simultaneously, not rps. You can approximate concurrent requests ≈ throughput × response time when units match and the system is steady.
+- `component` is a package/version or manifest unit per format; `asset`/`blob` are the files and binary payloads. Do not multiply component count by an average single-file size when a component has multiple assets.
+- Docker **logical image** size does not equal actual **unique bytes** written to the blob store because layers may be shared. Measure actual byte growth across cycles to calibrate your model.
 
-## 4. Lựa chọn profile CPU và RAM theo Sonatype
+## 4. Choosing Sonatype CPU and RAM Profiles
 
-[System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html) công bố các profile của kiến trúc cloud-native tham khảo. Các giá trị dưới đây là **khuyến nghị mỗi node Nexus**, chưa bao gồm tài nguyên PostgreSQL ngoài, load balancer, object storage, backup, monitoring hoặc bộ nhớ hệ điều hành của dịch vụ khác.
+[System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html) publishes reference cloud-native architecture profiles. The values below are **recommendations per Nexus node**, excluding external PostgreSQL resources, load balancers, object storage, backups, monitoring, or OS memory for other services.
 
-| Profile | Lưu lượng mục tiêu (duy trì; burst) | Số node Nexus tối thiểu | vCPU mỗi node | RAM mỗi node |
+| Profile | Target Traffic (Sustained; Burst) | Min Nexus Nodes | vCPU per Node | RAM per Node |
 |---|---|---:|---:|---:|
 | XS | 100 rps; 150–200 rps | 1 | 4 | 16 GiB |
-| S | 500 rps; 900–1.200 rps | 1 | 8 | 32 GiB |
-| M | 4.000 rps; 6.000–8.000 rps | 3 | 8 | 32 GiB |
-| L | 8.000 rps; 12.000–16.000 rps | 3 | 32 | 128 GiB |
-| XL | 15.000 rps; tối đa 50.000 rps | 4 | 48 | 192 GiB |
+| S | 500 rps; 900–1,200 rps | 1 | 8 | 32 GiB |
+| M | 4,000 rps; 6,000–8,000 rps | 3 | 8 | 32 GiB |
+| L | 8,000 rps; 12,000–16,000 rps | 3 | 32 | 128 GiB |
+| XL | 15,000 rps; up to 50,000 rps | 4 | 48 | 192 GiB |
 
-Bảng phản ánh **kiến trúc tham khảo với giả định workload của Sonatype**, không phải hiệu năng bảo đảm cho mọi định dạng file hoặc đường truyền. Với Docker image nhiều GB, bottleneck mạng và blob store có thể đến trước CPU; với npm/Maven metadata dày đặc, số I/O nhỏ và database latency có thể chi phối.
+This table reflects **reference architectures under Sonatype's workload assumptions**, not guaranteed performance for every file format or network link. With multi-GB Docker images, network and blob store bottlenecks may hit before CPU; with dense npm/Maven metadata, small I/Os and database latency may dominate.
 
-### 4.1. Kiểm tra giới hạn edition và database trước khi dùng bảng
+### 4.1. Check edition and database limits before using the table
 
-Hai nhóm giới hạn **khác nhau** cần đánh giá đồng thời:
+Two **separate** sets of limits must be evaluated simultaneously:
 
-- **Community Edition:** ngưỡng sử dụng được Sonatype công bố là **40.000 components** và **100.000 HTTP requests/ngày**; vượt ngưỡng có thể ngăn bổ sung component mới. Đây là hạn mức edition.
-- **Embedded H2:** Sonatype chỉ hỗ trợ workload tối đa **100.000 components** hoặc **200.000 requests/ngày** trên H2 và **không hỗ trợ triển khai Nexus chạy H2 trong container**. Đây là giới hạn kiến trúc/database; **không mở rộng được quota của CE**.
-- **PostgreSQL ngoài:** Sonatype khuyến nghị cho các triển khai production; **bắt buộc** với HA. Đặt PostgreSQL gần Nexus về network latency, cùng region nếu là cloud managed DB.
-- Để đi qua 100.000 requests/ngày CE, trung bình ngày chỉ khoảng **1,16 rps** nếu trải đều 24 giờ. Do đó profile XS **100 rps duy trì** trong bảng không thể dùng để suy ra CE hoặc H2 có quyền/chịu được 8,64 triệu request mỗi ngày. Đối chiếu cả **quota, database support và profile**.
+- **Community Edition:** Sonatype publishes usage thresholds of **40,000 components** and **100,000 HTTP requests/day**; exceeding these thresholds may block adding new components. This is an edition quota.
+- **Embedded H2:** Sonatype only supports workloads up to **100,000 components** or **200,000 requests/day** on H2 and **does not support running Nexus with H2 in containers**. This is an architectural/database limit; it **does not expand CE quotas**.
+- **External PostgreSQL:** Recommended by Sonatype for production deployments and **required** for HA. Place PostgreSQL close to Nexus in network latency, in the same region for cloud-managed DBs.
+- Reaching 100,000 requests/day on CE averages only about **1.16 rps** spread across 24 hours. Therefore, the XS profile's **100 rps sustained** row cannot be used to assume CE or H2 is licensed/capable of handling 8.64 million requests per day. Check **quotas, database support, and profile** together.
 
-Tài liệu ref architecture đôi khi đưa H2 làm cấu hình XS tối giản dù baseline throughput của profile lớn hơn giới hạn H2 theo ngày. Trong thiết kế thực, **không lấy baseline rps để bỏ qua giới hạn H2**; chuyển PostgreSQL trước khi vận hành vượt ngưỡng được hỗ trợ.
+Reference architecture docs sometimes show H2 in minimal XS examples even though the profile's baseline throughput exceeds H2's daily limit. In real designs, **never use baseline rps to ignore H2 limits**; migrate to PostgreSQL before operating beyond supported thresholds.
 
-### 4.2. CPU cần bao nhiêu?
+### 4.2. How much CPU do you need?
 
-Bắt đầu từ profile tương ứng, sau đó đo CPU thực tế theo **từng node** với workload gồm:
+Start from the matching profile, then measure actual CPU **per node** under workloads including:
 
-- Nhiều Maven build resolve dependency cùng lúc và upload SNAPSHOT.
-- Npm install với hàng trăm package metadata/tarball, nơi nhiều HTTP request nhỏ.
-- Docker pull/push có manifest và layer lớn, đặc biệt khi cùng lúc nhiều runner tải image.
-- Nhiệm vụ nền: cleanup, compact blob store, backup, rebuild index, export/import.
+- Multiple Maven builds resolving dependencies concurrently and uploading SNAPSHOTs.
+- `npm install` across hundreds of package metadata/tarball requests, generating many small HTTP calls.
+- Docker pulls/pushes with large manifests and layers, especially when multiple runners pull simultaneously.
+- Background tasks: cleanup, blob store compaction, backups, index rebuilds, export/import.
 
-Nếu CPU thường dưới giới hạn mà p95 latency vẫn tăng, xem I/O, DB pool, network và GC trước khi tăng vCPU. Với HA, số CPU tổng bằng **CPU mỗi node × số node**, nhưng phải tính **khả năng còn phục vụ sau khi một node mất**; không lấy tổng CPU chia đều và coi service vẫn đủ khi một node ngừng.
+If CPU remains below limits while p95 latency climbs, investigate I/O, DB connection pools, network, and GC before adding vCPUs. In HA, total CPU equals **CPU per node × node count**, but you must size for **surviving the loss of a node**; never divide total CPU evenly and assume the service remains adequate when one node goes down.
 
-## 5. Tính RAM của JVM đúng cách
+## 5. Calculating JVM RAM Correctly
 
-Nexus chạy trên JVM với ít nhất ba nhóm dùng RAM:
+Nexus runs on a JVM with at least three memory consumers:
 
-1. **Java heap** (cấu hình `-Xms` và `-Xmx`): object, metadata/cache trong ứng dụng.
-2. **Direct/off-heap memory** (cấu hình `-XX:MaxDirectMemorySize`): NIO buffers và dữ liệu trao đổi ngoài heap.
-3. **RAM khác:** metaspace, thread stacks, JIT/native allocations, page cache, kernel, hệ điều hành, agent giám sát.
+1. **Java heap** (configured via `-Xms` and `-Xmx`): Java objects and in-application metadata/caches.
+2. **Direct/off-heap memory** (configured via `-XX:MaxDirectMemorySize`): NIO buffers and off-heap data exchange.
+3. **Other RAM:** metaspace, thread stacks, JIT/native allocations, page cache, kernel, OS processes, monitoring agents.
 
-Theo [Nexus Repository Memory Overview](https://help.sonatype.com/en/nexus-repository-memory-overview.html):
+Per [Nexus Repository Memory Overview](https://help.sonatype.com/en/nexus-repository-memory-overview.html):
 
-- `-Xms` và `-Xmx` **phải bằng nhau**; giới hạn heap thấp nhất theo tài liệu là **2703M**.
-- Cần ngân sách RAM **cho cả heap và direct memory**; tránh cấp hết RAM cho `-Xmx`.
-- Sonatype đặt nguyên tắc dự phòng **khoảng một phần ba RAM vật lý** cho hệ điều hành và hoạt động bên ngoài JVM. Với host riêng biệt, tổng giới hạn heap + direct memory nên nằm trong ngân sách khoảng **2/3 host RAM** và phải còn dư cho native overhead.
-- Giá trị heap lớn hơn 8 GiB cần xem xét thu gom rác, heap occupancy, thời gian pause và thời gian warmup; với các bản dùng Java 21, kiểm tra bộ thu gom rác của runtime hiện tại thay vì sao chép flag dành riêng Java 8.
-- Cấu hình ví dụ trong tài liệu Sonatype cũng có bảng memory cho PostgreSQL/H2 với heap và direct memory khá cao; **tự kiểm tra tổng giới hạn theo RAM host/container** khi lựa chọn, nhất là trong Kubernetes.
+- `-Xms` and `-Xmx` **must be equal**; the documented minimum heap floor is **2703M**.
+- Budget RAM **for both heap and direct memory**; avoid assigning all RAM to `-Xmx`.
+- Sonatype states a rule of thumb reserving **roughly one-third of physical RAM** for the OS and non-JVM activity. On a dedicated host, total heap + direct memory limits should stay within roughly **2/3 of host RAM**, leaving headroom for native overhead.
+- Heap values larger than 8 GiB require reviewing garbage collection behavior, heap occupancy, pause times, and warmup; on Java 21 releases, verify the current runtime's garbage collector rather than copying Java 8-specific flags.
+- Example configurations in Sonatype docs also include memory tables for PostgreSQL/H2 with fairly high heap and direct memory; **verify the combined total against host/container RAM limits**, especially in Kubernetes.
 
-**Ví dụ ngân sách bảo thủ để bắt đầu đo thử**, không phải preset Sonatype bắt buộc:
+**Conservative starting budgets for benchmarking** (not mandatory Sonatype presets):
 
-| RAM dành riêng cho Nexus | Ví dụ max heap | Ví dụ max direct | Dự phòng danh nghĩa |
+| RAM Dedicated to Nexus | Example Max Heap | Example Max Direct | Nominal Reserve |
 |---|---:|---:|---:|
-| 16 GiB | 6 GiB | 4 GiB | ≥6 GiB cho OS/native/cache |
-| 32 GiB | 12 GiB | 8 GiB | ≥12 GiB cho OS/native/cache |
+| 16 GiB | 6 GiB | 4 GiB | ≥6 GiB for OS/native/cache |
+| 32 GiB | 12 GiB | 8 GiB | ≥12 GiB for OS/native/cache |
 
-Sự chênh giữa RAM vật lý và heap + direct **không hoàn toàn là RAM rảnh**: JVM còn metaspace/native, thread stacks và page cache. Những giá trị trên là **khởi điểm thận trọng cho benchmark**, không thể thay điều kiện sizing chính thức theo profile hoặc kết quả đo. Với tải yêu cầu heap cao hơn, tăng RAM host/container phù hợp thay vì chỉ tăng `-Xmx`.
+The gap between physical RAM and heap + direct **is not all free RAM**: the JVM also uses metaspace/native memory, thread stacks, and OS page cache. These figures are **conservative starting points for benchmarking**, not replacements for official profile sizing or observed measurements. For workloads needing larger heaps, increase host/container RAM accordingly rather than only raising `-Xmx`.
 
-### 5.1. Cấu hình trên máy cài bằng archive
+### 5.1. Configuration on archive-installed servers
 
-Trên bản self-hosted dùng archive/native installation, chỉnh từng dòng trong `$install-dir/bin/nexus.vmoptions`:
+On self-hosted archive/native installations, edit the corresponding lines in `$install-dir/bin/nexus.vmoptions`:
 
 ```properties
 -Xms6g
@@ -136,14 +136,14 @@ Trên bản self-hosted dùng archive/native installation, chỉnh từng dòng 
 -XX:MaxDirectMemorySize=4g
 ```
 
-Đây là **ba dòng memory minh họa** của host 16 GiB trong bảng trên; không xóa các option khác trong file cấu hình. Đảm bảo file thuộc quyền user chạy Nexus, thay đổi trong cửa sổ bảo trì và **restart** để JVM nhận cấu hình. `nexus.vmoptions` nằm trong installation directory nên phải kiểm tra sau mỗi lần nâng version.
+These are **three illustrative memory lines** for the 16 GiB host in the table above; do not delete other options in the config file. Ensure the file is owned by the Nexus service user, apply changes during a maintenance window, and **restart** for the JVM to pick up the settings. Since `nexus.vmoptions` resides in the installation directory, re-verify it after every version upgrade.
 
-### 5.2. Container và Kubernetes
+### 5.2. Containers and Kubernetes
 
-Với **Nexus Repository 3.78 trở lên**, Sonatype hướng dẫn cấu hình JVM cho Docker image bằng biến **`INSTALL4J_ADD_VM_PARAMS`**; việc sửa `nexus.vmoptions` bên trong image không còn là cách có hiệu lực như trên archive.
+For **Nexus Repository 3.78 and later**, Sonatype instructs configuring the Docker image JVM via the **`INSTALL4J_ADD_VM_PARAMS`** environment variable; editing `nexus.vmoptions` inside the image no longer takes effect as it did on archives.
 
 ```yaml
-# Trích đoạn minh họa môi trường chạy Docker/Kubernetes.
+# Illustrative snippet for Docker/Kubernetes runtime environments.
 env:
   - name: INSTALL4J_ADD_VM_PARAMS
     value: "-Xms6g -Xmx6g -XX:MaxDirectMemorySize=4g"
@@ -156,120 +156,120 @@ resources:
     memory: 16Gi
 ```
 
-Chỉ dùng ví dụ làm ý tưởng khi triển khai. **Không copy nguyên khối YAML** vào `docker-compose.yml`: khóa `resources` ở ví dụ là của `containers[]` trong Kubernetes. Với Docker Compose phải khai báo theo cấu trúc file Compose tương ứng. Nếu chạy Pro/HA, xem thêm chart/operator được Sonatype hỗ trợ.
+Use this snippet only as a reference concept. **Do not copy the YAML block verbatim** into `docker-compose.yml`: the `resources` key shown belongs to Kubernetes `containers[]`. For Docker Compose, use Compose's resource syntax. For Pro/HA deployments, consult Sonatype-supported Helm charts or operators.
 
-RAM limit của pod/container phải chứa cả heap, direct, native và overhead. Nếu `memory.limit` quá thấp, có thể bị OOMKilled dù heap chưa tới `-Xmx`. Nếu CPU limit đặt chặt, đo CPU throttling trước khi kết luận cần tăng heap.
+Pod/container memory limits must cover heap, direct, native, and overhead combined. If `memory.limit` is too low, the container can be `OOMKilled` even before heap reaches `-Xmx`. If CPU limits are tight, measure CPU throttling before concluding you need a larger heap.
 
-## 6. Tính dung lượng lưu trữ từ vòng đời artifact
+## 6. Calculating Storage Capacity from Artifact Lifecycle
 
-Nexus có ít nhất các loại dữ liệu sau; nên dự trù riêng để có thể mở rộng và sao lưu:
+Nexus maintains at least the following data categories; budget them separately so they can scale and be backed up cleanly:
 
-| Nhóm | Dữ liệu chứa | Cách dự trù |
+| Category | Data Contained | How to Budget |
 |---|---|---|
-| Installation directory | Binary ứng dụng, phiên bản cũ phục vụ rollback | Vài GB cộng chỗ cho bộ cài, update; tính theo số bản giữ lại |
-| Data directory | Cấu hình, logs, temp, dữ liệu nhúng nếu H2, blob mặc định | Có đĩa nhanh, dư sức ghi và mở rộng; theo dõi riêng filesystem |
-| Blob store file/object | Asset Maven/npm/Docker, index và metadata file trong blob | Tính theo bytes thực ghi, retention, cache và tăng trưởng |
-| PostgreSQL | Database metadata và WAL/backups nếu external | Volume/managed DB riêng, IOPS và free space riêng |
-| Backup, snapshot, DR | Bản chụp database, blob, cấu hình và khóa cần thiết | Dự trù bên ngoài volume production; tính số phiên bản lưu và thời gian restore |
+| Installation directory | Application binaries, previous versions kept for rollback | A few GB plus room for installers/updates; scale by retained versions |
+| Data directory | Config, logs, temp, embedded data if H2, default blobs | Fast disk with room to write and grow; monitor filesystem separately |
+| File/object blob store | Maven/npm/Docker assets, indexes, and blob metadata files | Size by actual written bytes, retention, cache, and growth |
+| PostgreSQL | Metadata database and WAL/backups if external | Dedicated volume/managed DB, dedicated IOPS and free space |
+| Backup, snapshot, DR | Database dumps, blobs, configs, and required keys | Budget outside production volumes; account for retained copies and restore space |
 
-[System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html) yêu cầu **luôn có ít nhất 4 GB dung lượng trống**; nếu dưới ngưỡng này database có thể chuyển sang **read-only mode**. Trong thực hành, phải cảnh báo và tăng dung lượng **từ rất trước** 4 GB, chẳng hạn ở mức 70%, 80%, 90% sử dụng tùy rủi ro và tốc độ tăng. Ngưỡng cảnh báo này là **quy tắc nội bộ đề xuất**, không phải số do Sonatype áp đặt.
+[System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html) requires **at least 4 GB of free disk space at all times**; below this threshold the database may switch to **read-only mode**. In practice, alert and expand capacity **well before** reaching 4 GB free—for example at 70%, 80%, or 90% utilization depending on risk and growth rate. These alert thresholds are **recommended internal rules**, not numbers enforced by Sonatype.
 
-### 6.1. Công thức ước lượng blob store
+### 6.1. Blob store estimation formula
 
-Sử dụng lượng dữ liệu thực giữ lại trong hosted repository, lượng cache có thể tăng của proxy và chi phí metadata:
+Base estimates on retained data in hosted repositories, expected proxy cache growth, and metadata overhead:
 
 \[
 S_{\text{blob}} \approx S_{\text{Maven}} + S_{\text{npm}} + S_{\text{Docker}} + S_{\text{proxy}} + S_{\text{overhead}}
 \]
 
-Với từng lớp hosted có retention hữu hạn:
+For each hosted tier with finite retention:
 
 \[
 S_{\text{format}} \approx
-(\text{số bản phát hành/ngày}) \times
-(\text{bytes mới thực ghi/bản}) \times
-(\text{số ngày giữ})
+(\text{releases/day}) \times
+(\text{actual new bytes written/release}) \times
+(\text{retention days})
 \]
 
-Sau đó chọn capacity provision:
+Then choose provisioned capacity:
 
 \[
 S_{\text{provision}} \geq S_{\text{blob}} \times (1+h)
 \]
 
-trong đó `h` là hệ số headroom vận hành do đội tự chọn (ví dụ **30%** trên dữ liệu dự báo). Nếu thiết kế mục tiêu “không quá 70% đầy”, thay vì cộng 30%, phải tính `S_blob / 0,70`, tương đương dự phòng lớn hơn. Hai công thức là **hai chính sách khác nhau**, không tráo đổi.
+where `h` is an operational headroom factor chosen by the team (e.g., **30%** above projected data). If your design goal is "never exceed 70% full," instead of adding 30%, compute `S_blob / 0.70`, which yields a larger reserve. Those two formulas represent **two different policies** and are not interchangeable.
 
-Trong [Storage Planning](https://help.sonatype.com/en/storage-planning.html), Sonatype mô tả blob dạng file có binary `.bytes` và tệp properties nhỏ, cùng metadata/block allocation. Khi đo dung lượng, số file rất lớn dù mỗi file nhỏ cũng tốn inode và block. Ước lượng overhead theo tài liệu cho file blob store là khoảng **1,5 × số blob × block size**; cần hiệu chỉnh bằng số thực tế và filesystem, không coi ước lượng này bao hết log, database hoặc backup.
+In [Storage Planning](https://help.sonatype.com/en/storage-planning.html), Sonatype describes file-based blobs as `.bytes` binary files paired with small `.properties` files, plus filesystem metadata/block allocation. When measuring capacity, huge counts of small files consume significant inodes and blocks. Documentation estimates file blob store overhead at roughly **1.5 × blob count × block size**; calibrate with actual filesystem measurements and do not assume this covers logs, databases, or backups.
 
-**Lưu ý theo định dạng:**
+**Format-specific notes:**
 
-- **Maven:** một GAV version có thể gồm POM, JAR, source, javadoc, checksum, metadata; tính **tổng asset bytes**, chú ý SNAPSHOT nhiều build.
-- **npm:** tính package tarballs và metadata, số version giữ lại của hosted, proxy cache tăng theo số dependency.
-- **Docker/OCI:** tính **bytes layer/manifest mới duy nhất**, không mặc định mỗi tag chứa một image đầy đủ; tags, manifests và layer có thể dùng chung dữ liệu. Ước lượng bằng thực đo, có xét image lớn hay không.
-- **Hosted vs proxy:** release nội bộ bắt buộc giữ theo retention; cache proxy có thể thay đổi khi nhiều pipeline đổi dependency, dùng thêm headroom cho cache miss/pull mới.
-- **Group repository:** không lấy dung lượng một hosted và nhân thêm vì nằm trong group.
+- **Maven:** a single GAV version may include POM, JAR, sources, javadoc, checksums, and metadata; sum **total asset bytes** and pay attention to frequent SNAPSHOT builds.
+- **npm:** count package tarballs and metadata, hosted retained versions, and proxy cache growth across dependencies.
+- **Docker/OCI:** count **unique new layer/manifest bytes** rather than assuming every tag stores a full image; tags, manifests, and layers can share data. Calibrate from real measurements, especially with large images.
+- **Hosted vs. proxy:** internal releases must be kept per retention policy; proxy caches fluctuate when pipelines change dependencies, so add headroom for cache misses/new pulls.
+- **Group repository:** do not multiply a hosted repo's size just because it is exposed via a group.
 
-### 6.2. Bài toán ví dụ có đơn vị
+### 6.2. Worked example with units
 
-Giả sử số liệu giả định của ba team CI/CD trong 1 tháng, quy đổi theo **GB thập phân** (1 GB = 10^9 bytes):
+Assume hypothetical 1-month figures for three CI/CD teams, using **decimal GB** ($1\ \text{GB} = 10^9$ bytes):
 
-| Nguồn | Dữ liệu đầu vào | Dung lượng dự báo |
+| Source | Input Data | Projected Size |
 |---|---|---:|
-| Maven hosted | 30 builds/ngày × 150 MB asset mới/build × 14 ngày giữ | 63 GB |
-| Docker hosted | 12 images/ngày × 650 MB layer mới thực ghi/image × 30 ngày giữ | 234 GB |
-| npm hosted | 20 versions/ngày × 15 MB/version × 30 ngày giữ | 9 GB |
-| Proxy caches | Hiện đo 120 GB; giả định tăng 30% | 156 GB |
-| File metadata và block overhead | Giả định kiểm tra bằng đo thử | 6 GB |
-| **Tổng blob dự báo** | | **468 GB** |
+| Maven hosted | 30 builds/day × 150 MB new assets/build × 14-day retention | 63 GB |
+| Docker hosted | 12 images/day × 650 MB actual new layers/image × 30-day retention | 234 GB |
+| npm hosted | 20 versions/day × 15 MB/version × 30-day retention | 9 GB |
+| Proxy caches | Currently measured 120 GB; assume 30% growth | 156 GB |
+| File metadata and block overhead | Assumed and checked via test measurement | 6 GB |
+| **Total projected blob** | | **468 GB** |
 
-Nếu đội chọn **headroom cộng 30%** thì:
+If the team chooses a **+30% headroom** policy:
 
 \[
-S_{\text{provision}} \geq 468 \times 1,30 = 608,4\ \text{GB}
+S_{\text{provision}} \geq 468 \times 1.30 = 608.4\ \text{GB}
 \]
 
-Chọn volume blob có thể mở rộng, ví dụ **750 GB đến 1 TB**, tùy thời gian mua thêm đĩa, nhu cầu phát hành và rủi ro growth; **không bao gồm** PostgreSQL, log/tmp, vùng thao tác khi migrate, snapshot và backup riêng. Nếu chính sách yêu cầu chỉ sử dụng tối đa 70% dung lượng thì cần tối thiểu `468 / 0,70 ≈ 669 GB` trước các khoản riêng.
+Provision an expandable blob volume—for instance **750 GB to 1 TB**—depending on disk procurement lead time, release demand, and growth risk; this **excludes** PostgreSQL, logs/tmp, migration staging space, snapshots, and separate backups. If policy caps utilization at 70%, you need at least `468 / 0.70 ≈ 669 GB` before separate allocations.
 
-Con số **650 MB layer mới/image** là giả định của ví dụ, **không** lấy từ kích thước `docker images` hoặc size hiển thị của manifest. Nếu team chia sẻ base image/layer thì bytes mới thực ghi có thể thấp hơn nhiều; nếu mỗi image đóng gói dữ liệu độc lập sẽ cao hơn. Đo tăng trưởng từ blob store giữa hai đợt build để thay giả định.
+The figure **650 MB new layers/image** is an example assumption, **not** copied from `docker images` output or manifest display sizes. If teams share base images/layers, actual new bytes written can be much lower; if each image bundles independent payloads, it will be higher. Measure actual blob store growth between build cycles to replace assumptions.
 
-### 6.3. Tính tăng trưởng và cửa sổ mở rộng
+### 6.3. Calculating growth and expansion windows
 
-Với usage hiện tại `U`, capacity `C`, tăng trưởng ròng trung bình `g` GB/ngày, mức an toàn nội bộ `q` (ví dụ q = 0,8), số ngày ước lượng trước khi chạm ngưỡng:
+Given current usage `U`, capacity `C`, average net growth `g` GB/day, and an internal safety threshold `q` (e.g., `q = 0.8`), estimated days until reaching the threshold:
 
 \[
 T = \frac{qC-U}{g}, \qquad g>0
 \]
 
-Ví dụ volume 1.000 GB, đang dùng 650 GB, tăng ròng 5 GB/ngày, ngưỡng cảnh báo 80%:
+Example: a 1,000 GB volume, currently using 650 GB, net growth 5 GB/day, alert threshold 80%:
 
 \[
-T = \frac{0,8 \times 1000 - 650}{5} = 30\ \text{ngày}
+T = \frac{0.8 \times 1000 - 650}{5} = 30\ \text{days}
 \]
 
-Lên lịch mở rộng trước thời điểm đó, có xét thời gian phê duyệt, bảo trì, kiểm tra backup và mùa release. Nếu tốc độ tăng không đều, dùng p95 hoặc kịch bản cao điểm thay vì chỉ lấy trung bình tháng.
+Schedule expansion well before that date, accounting for approval lead time, maintenance windows, backup checks, and release peaks. If growth is uneven, use p95 or peak scenarios instead of a monthly average.
 
-### 6.4. Xóa logic không chắc đã thu hồi ngay dung lượng vật lý
+### 6.4. Logical deletion may not immediately reclaim physical space
 
-Xóa component hoặc chạy cleanup có thể **soft-delete** blob; dung lượng vật lý chỉ được thu hồi sau các tác vụ compact phù hợp. Vì vậy:
+Deleting components or running cleanup can **soft-delete** blobs; physical space is only reclaimed after running the appropriate compaction tasks. Therefore:
 
-- Không ước lượng dung lượng dựa vào “đã xóa bao nhiêu component” mà thiếu số **bytes thực thu hồi**.
-- Dự phòng tạm thời cho bulk migration, import, restore và công việc có thể tạo bản sao trung gian.
-- Không sửa/xóa trực tiếp file trong blob store bằng thao tác shell; điều này có thể gây lệch dữ liệu với database.
-- Không chạy compact hoặc task sửa chữa nặng đúng lúc release cao điểm; kiểm tra ảnh hưởng I/O và phiên bản trước khi vận hành.
+- Do not estimate free space solely from "how many components were deleted" without checking **actual bytes reclaimed**.
+- Reserve temporary space for bulk migrations, imports, restores, and operations that create intermediate copies.
+- Never edit or delete files directly inside the blob store via shell commands; doing so can desynchronize data from the database.
+- Avoid running heavy compaction or repair tasks during peak release hours; verify I/O impact and version behavior first.
 
-## 7. Hiệu năng I/O: latency, IOPS, throughput và mạng
+## 7. I/O Performance: Latency, IOPS, Throughput, and Network
 
-Disk size chỉ giải quyết “chứa được bao nhiêu”. Hệ thống còn phải **đọc và ghi đủ nhanh**.
+Disk size only answers "how much can it hold." The system must also **read and write fast enough**.
 
-| Metric | Ý nghĩa | Dấu hiệu cần xem |
+| Metric | Meaning | Signs to Watch |
 |---|---|---|
-| **IOPS** | Số thao tác I/O mỗi giây | Nhiều file nhỏ, metadata, PostgreSQL random I/O |
-| **Throughput (MiB/s)** | Số bytes đọc/ghi mỗi giây | Docker layer lớn, file Maven, backup/restore |
-| **Latency p95/p99 (ms)** | Độ trễ của I/O hoặc HTTP request | Độ trễ DB/blob tăng theo concurrency |
-| **Queue depth / await** | Đợi thiết bị lưu trữ | Device đạt IOPS limit, write backlog |
-| **Network bandwidth / RTT** | Trao đổi dữ liệu giữa client-Nexus-DB-blob | Egress bão hòa, object store khác region, timeout |
+| **IOPS** | I/O operations per second | Many small files, metadata, PostgreSQL random I/O |
+| **Throughput (MiB/s)** | Bytes read/written per second | Large Docker layers, Maven files, backup/restore |
+| **Latency p95/p99 (ms)** | I/O or HTTP request latency | DB/blob latency climbing with concurrency |
+| **Queue depth / await** | Storage device wait queue | Device hitting IOPS limits, write backlog |
+| **Network bandwidth / RTT** | Data transfer across client–Nexus–DB–blob | Egress saturation, cross-region object store, timeouts |
 
-Công thức xấp xỉ lưu lượng tải nhị phân:
+Approximate binary payload bandwidth formula:
 
 \[
 B_{\text{read}}(\text{MiB/s}) \approx
@@ -277,228 +277,228 @@ R_{\text{read}}(\text{req/s})\times
 \overline{s}(\text{MiB/request})
 \]
 
-Nếu có **40 GET/s** thực sự truyền file trung bình **2 MiB**, cần khoảng **80 MiB/s** payload egress, tương đương **~671 Mbit/s** chưa tính TLS, HTTP, retry và overhead. Đường truyền 1 Gbit/s có thể sát trần khi thêm spike, upload và request từ upstream. Đây là ví dụ **cho gói thương mại/kiểm thử lưu lượng**, không giả định CE hoặc H2 hỗ trợ duy trì 40 rps cả ngày. Khi phần lớn request là `HEAD` hoặc metadata nhỏ, dùng kích thước thực thay vì 2 MiB.
+If there are **40 GET/s** transferring files averaging **2 MiB**, you need about **80 MiB/s** of payload egress—roughly **~671 Mbit/s** before TLS, HTTP, retries, and overhead. A 1 Gbit/s link can saturate once spikes, uploads, and upstream fetches are added. This is an example **for commercial tiers/traffic testing**, not an assumption that CE or H2 supports 40 rps sustained all day. When most requests are `HEAD` or small metadata, use actual sizes instead of 2 MiB.
 
-### 7.1. Chọn lưu trữ theo độ nhạy latency
+### 7.1. Choosing storage by latency sensitivity
 
-**Metadata database và dữ liệu nhúng cần đĩa nhanh:** ưu tiên SSD/NVMe có IOPS ổn định, latency thấp; PostgreSQL nên đặt gần Nexus và dùng volume hỗ trợ random I/O/WAL. **Blob store** cần capacity và throughput; SSD file-based thường nhanh hơn object storage trong kịch bản I/O đồng bộ.
+**Metadata databases and embedded data need fast disks:** prefer SSD/NVMe with consistent IOPS and low latency; keep PostgreSQL close to Nexus on volumes tuned for random I/O and WAL. **Blob stores** need capacity and throughput; file-based SSDs are generally faster than object storage under synchronous I/O patterns.
 
-Theo [Storage Planning](https://help.sonatype.com/en/storage-planning.html):
+Per [Storage Planning](https://help.sonatype.com/en/storage-planning.html):
 
-- **Local filesystem/blob:** thường là lựa chọn có độ trễ thấp; sizing cả IOPS và throughput, không chọn chỉ theo GB.
-- **NFSv4-compatible** có thể dùng nếu bảo đảm tính năng, latency và mount đúng; **NFSv3 không được hỗ trợ**, tương tự những filesystem bị Sonatype đánh dấu không hỗ trợ. Không coi một NFS share chậm là tương đương SSD.
-- **Cloud object store (S3, Azure, GCS tùy edition/version):** cần chạy Nexus trong **cùng cloud/region** với object store. Sonatype lưu ý object store có thể chậm hơn file blob store tới khoảng ba lần trong một số điều kiện; cần benchmark với request pattern thật.
-- **S3-compatible storage:** từ Nexus 3.87.x, Sonatype chuyển AWS SDK lên nhánh 2.x; kiểm tra compatibility của backend S3 tương thích trước khi nâng cấp.
-- **Group blob store:** cấu hình tính năng Pro khi phù hợp; không chia blob thành quá nhiều store nhỏ theo từng repo vì ảnh hưởng quản lý, tìm kiếm, cleanup và hiệu năng.
+- **Local filesystem/blob:** typically the lowest-latency option; size for both IOPS and throughput, not GB alone.
+- **NFSv4-compatible** storage may be used if features, latency, and mount options are properly ensured; **NFSv3 is unsupported**, alongside other filesystems marked unsupported by Sonatype. Do not treat a slow NFS share as equivalent to SSD.
+- **Cloud object store (S3, Azure, GCS depending on edition/version):** run Nexus in the **same cloud/region** as the object store. Sonatype notes object stores can be roughly three times slower than file blob stores under certain conditions; benchmark with real request patterns.
+- **S3-compatible storage:** starting in Nexus 3.87.x, Sonatype moved the AWS SDK to the 2.x branch; verify compatibility of any S3-compatible backend before upgrading.
+- **Group blob store:** configure this Pro feature when appropriate; avoid splitting blobs into too many small per-repo stores as it hurts management, search, cleanup, and performance.
 
-[Kiến trúc AWS profile XS](https://help.sonatype.com/en/nexus-repository-xs-aws-reference-architecture.html) sử dụng NVMe SSD cục bộ, **tối thiểu 200 GB cho application/operational data**, **200 GB cho blob storage** và **tối thiểu 2.000 IOPS** trong thiết kế tham khảo. Đây là baseline của một **kiến trúc cụ thể**, không phải “mọi Nexus cần chính xác 2.000 IOPS” hay dữ liệu Docker lớn sẽ vừa trong 200 GB.
+The [AWS XS profile reference architecture](https://help.sonatype.com/en/nexus-repository-xs-aws-reference-architecture.html) uses local NVMe SSDs with **at least 200 GB for application/operational data**, **200 GB for blob storage**, and **at least 2,000 IOPS** in its reference design. This is a baseline for one **specific architecture**, not a rule that "every Nexus needs exactly 2,000 IOPS" or that large Docker datasets will fit in 200 GB.
 
-### 7.2. Mạng và đồng bộ dữ liệu
+### 7.2. Network and data synchronization
 
-Các đường mạng cần tính riêng:
+Account for each network path separately:
 
-1. **CI/client ↔ Nexus:** tải artifact, push Docker, metadata; ưu tiên cấu hình HTTPS reverse proxy và đường truyền đủ băng thông.
-2. **Nexus ↔ PostgreSQL:** nhạy latency; database cùng region, không đặt qua WAN.
-3. **Nexus ↔ blob store/cloud:** thông lượng large objects và số round-trip có thể rất lớn; đo retry/timeout.
-4. **Nexus ↔ upstream proxy:** khi cache miss, response time phụ thuộc CDN/registry bên ngoài; nhiều request từ client đồng thời có thể khuếch đại traffic.
-5. **Nexus ↔ backup/DR:** đồng bộ/snapshot chiếm I/O và mạng, nên lên lịch cùng nhu cầu restore.
+1. **CI/client ↔ Nexus:** artifact downloads, Docker pushes, metadata; use an HTTPS reverse proxy and sufficient link bandwidth.
+2. **Nexus ↔ PostgreSQL:** latency-sensitive; co-locate in the same region, never across a WAN.
+3. **Nexus ↔ blob store/cloud:** large-object throughput and round-trip counts can be substantial; measure retries/timeouts.
+4. **Nexus ↔ upstream proxy:** on cache misses, response time depends on external CDNs/registries; concurrent client requests can amplify traffic.
+5. **Nexus ↔ backup/DR:** syncs/snapshots consume I/O and bandwidth; schedule alongside restore objectives.
 
-Không tối ưu bằng cách tăng số thread Jetty hàng loạt để “đạt rps” khi backend I/O đã nghẽn; điều đó có thể làm tăng queue và áp lực lên database/blob.
+Do not try to "hit higher rps" by blindly raising Jetty thread counts when backend I/O is already saturated; that only increases queuing and pressure on the database/blob store.
 
-## 8. Sizing PostgreSQL và HA
+## 8. Sizing PostgreSQL and HA
 
-**PostgreSQL không miễn phí tài nguyên.** Trên một VM chạy cùng Nexus, RAM/CPU dành cho PostgreSQL phải được trừ khỏi ngân sách host trước khi cấp JVM; với production nên xem xét tách database để tránh cạnh tranh I/O. Sonatype khuyến nghị **external PostgreSQL** và yêu cầu kết nối độ trễ thấp. Các phiên bản hiện tại cần PostgreSQL còn được upstream hỗ trợ và extension **`pg_trgm`**; database user phải là owner theo hướng dẫn Sonatype.
+**PostgreSQL is not resource-free.** On a VM shared with Nexus, RAM/CPU for PostgreSQL must be subtracted from the host budget before sizing the JVM; in production, consider separating the database to prevent I/O contention. Sonatype recommends **external PostgreSQL** and requires low-latency connectivity. Current versions require an upstream-supported PostgreSQL release and the **`pg_trgm`** extension; the database user must be the owner per Sonatype guidelines.
 
-Theo bảng PostgreSQL tại [System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html), profile cloud-native tham khảo:
+Per the PostgreSQL table in [System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html), cloud-native reference profiles use:
 
-| Profile | PostgreSQL tham khảo | vCPU | RAM |
+| Profile | Reference PostgreSQL | vCPU | RAM |
 |---|---|---:|---:|
-| XS | Có thể dùng H2 trong mẫu tối giản, nếu vẫn thỏa mọi giới hạn H2 | — | — |
+| XS | H2 may be used in minimal layouts if all H2 limits are respected | — | — |
 | S | `db.r8g.large` | 2 | 16 GiB |
 | M | `db.r8g.2xlarge` (HA) | 8 | 64 GiB |
 | L | `db.r8g.4xlarge` (HA) | 16 | 128 GiB |
 | XL | `db.r8g.8xlarge` (HA) | 32 | 128 GiB |
 
-Giá trị theo **profile tham khảo** cần kiểm tra engine/version/region và mô hình managed DB tương ứng. PostgreSQL active/active với hai writer **không** được Nexus hỗ trợ; thiết kế HA database theo một writer và standby/read replica/failover được nhà cung cấp hỗ trợ. Dung lượng database, WAL, connection limits, latency và backup phải sizing riêng bằng thử tải.
+Reference profile specs should be validated against the target engine/version/region and managed DB model. Active/active PostgreSQL with two writers is **not** supported by Nexus; design DB HA with one writer and vendor-supported standby/read replica/failover. Size database storage, WAL, connection limits, latency, and backups separately via load testing.
 
-**HA Nexus** cần các node Nexus và external PostgreSQL, các storage backend dùng chung/phù hợp và routing từ load balancer. Không đạt HA bằng cách trỏ hai process Nexus độc lập vào cùng data directory mà thiếu topology được hỗ trợ. Từng node phải đạt khuyến nghị CPU/RAM **riêng**, đồng thời chừa headroom khi mất một node, bảo trì rolling upgrade hoặc backend chậm.
+**Nexus HA** requires Nexus nodes, external PostgreSQL, shared/compatible storage backends, and load-balancer routing. You do not achieve HA by pointing two independent Nexus processes at the same data directory without a supported topology. Each node must meet CPU/RAM recommendations **individually**, plus headroom to survive node loss, rolling upgrades, or backend slowdowns.
 
-## 9. Kiểm tra trên máy Linux và trong Nexus
+## 9. Host Inspection on Linux and Inside Nexus
 
-Các lệnh sau **chỉ đọc**, áp dụng khi có quyền truy cập host và công cụ tương ứng. Chạy trên đúng node, đúng mount và khoảng tải đại diện. Với instance lớn, thao tác thống kê toàn bộ blob store có thể tốn I/O: ưu tiên dashboard/storage metrics hoặc phép đo lấy mẫu.
+The following commands are **read-only** and apply where host access and tools are available. Run them on the actual node, mount, and representative load window. On large instances, scanning an entire blob store can be I/O-heavy: prefer dashboards/storage metrics or sampled measurements.
 
-### 9.1. Linux host và filesystem
+### 9.1. Linux host and filesystem
 
 ```bash
-# CPU, RAM, swap và load (Linux)
+# CPU, RAM, swap, and load (Linux)
 nproc
 free -h
 uptime
 vmstat 1 5
 
-# Dung lượng filesystem và inode
+# Filesystem capacity and inodes
 df -h /opt/sonatype-work/nexus3
 df -i /opt/sonatype-work/nexus3
 
-# I/O theo device; cần gói sysstat
+# Per-device I/O; requires the sysstat package
 iostat -xz 1 5
 ```
 
-Các đường dẫn là ví dụ. Nếu blob store nằm trên volume khác, chạy `df`/`iostat` trên đúng volume. Không kết luận SSD đủ nhanh chỉ từ %util; xem độ trễ await, queue, throughput trong cùng thời điểm xảy ra chậm và đối chiếu giới hạn do nhà cung cấp volume công bố.
+Paths are examples. If the blob store resides on another volume, run `df`/`iostat` on that exact volume. Never conclude an SSD is fast enough from `%util` alone; examine `await` latency, queue depth, and throughput during slowdowns and compare against vendor-published volume limits.
 
-### 9.2. Quan sát container/Kubernetes
+### 9.2. Observing containers/Kubernetes
 
 ```bash
-# Docker: thay tên container theo môi trường
+# Docker: replace container name for your environment
 docker stats nexus
 
-# Kubernetes: cần metrics-server và quyền phù hợp
+# Kubernetes: requires metrics-server and appropriate permissions
 kubectl top pods -n <namespace>
 kubectl top nodes
 
-# Kiểm tra requests/limits và tình trạng OOMKilled, restart
+# Check requests/limits, OOMKilled status, and restarts
 kubectl describe pod <nexus-pod> -n <namespace>
 ```
 
-Phân biệt CPU thực sự dùng, CPU throttling và network I/O. Nếu OOMKilled, kiểm tra **container memory limit** cùng `-Xmx`, direct memory, native overhead và các sidecar thay vì chỉ xem tổng RAM VM.
+Distinguish actual CPU usage, CPU throttling, and network I/O. If `OOMKilled` occurs, inspect the **container memory limit** alongside `-Xmx`, direct memory, native overhead, and sidecars rather than looking only at total VM RAM.
 
-### 9.3. API trạng thái và Prometheus
+### 9.3. Status APIs and Prometheus
 
-Nexus cung cấp:
+Nexus provides:
 
-- `GET /service/rest/v1/status`: có thể phục vụ **đọc**.
-- `GET /service/rest/v1/status/writable`: có thể phục vụ **đọc và ghi**.
-- Từ Nexus **3.81+**, Prometheus metrics ở `/service/rest/metrics/prometheus`; các bản cũ hơn dùng `/service/metrics/prometheus`. Cần quyền `nx-metrics-all` khi truy cập metrics.
+- `GET /service/rest/v1/status`: indicates whether the instance can serve **reads**.
+- `GET /service/rest/v1/status/writable`: indicates whether it can serve **reads and writes**.
+- From Nexus **3.81+**, Prometheus metrics are at `/service/rest/metrics/prometheus`; older versions use `/service/metrics/prometheus`. Accessing metrics requires the `nx-metrics-all` privilege.
 
-Ví dụ:
+Examples:
 
 ```bash
-# NEXUS_URL được thiết lập sẵn, ví dụ https://nexus.example.internal
+# NEXUS_URL is pre-set, e.g., https://nexus.example.internal
 curl --fail --silent --show-error "$NEXUS_URL/service/rest/v1/status"
 curl --fail --silent --show-error "$NEXUS_URL/service/rest/v1/status/writable"
 
-# Truy cập endpoint Prometheus bằng account/credential chỉ-đọc đã cấp
+# Query Prometheus endpoint with a granted read-only account/credential
 curl --fail --silent --show-error \
   --user "$NEXUS_USER:$NEXUS_PASSWORD" \
   "$NEXUS_URL/service/rest/metrics/prometheus"
 ```
 
-Không hardcode password trong script CI hoặc file cấu hình public; dùng secret manager. [Status API](https://help.sonatype.com/en/status-api.html) **không thay health check của ổ đĩa, network, database ngoài**, dù HTTP 200; cần monitoring hệ điều hành, DB và blob store riêng.
+Do not hardcode passwords in CI scripts or public config files; use a secret manager. The [Status API](https://help.sonatype.com/en/status-api.html) **does not replace disk, network, or external database health checks**, even when returning HTTP 200; monitor the OS, DB, and blob store independently.
 
-### 9.4. Bộ biểu đồ và cảnh báo khởi đầu
+### 9.4. Starter dashboard metrics and alerts
 
-| Theo dõi | Tín hiệu và hành động |
+| Watch | Signal and Action |
 |---|---|
-| Request/s, lỗi 5xx, p95/p99 HTTP theo route/format | Phân tích biến động CI, cache miss, overload và tác vụ nền |
-| Heap used/committed, direct memory, GC pause, OOM | Điều chỉnh memory budget dựa trên áp lực thực tế |
-| CPU vCPU saturation, throttling | Tăng tài nguyên nếu CPU thực sự là nút thắt |
-| DB query latency, connections active/pending, WAL, disk queue | Kiểm tra index, IOPS, network latency, DB instance |
-| Blob store used/available, growth GB/ngày, read/write latency | Mở rộng volume, tối ưu retention, đặt lịch compact |
-| Disk free bytes, inodes, filesystem latency | Cảnh báo sớm trước khi đụng ngưỡng 4 GB |
-| Băng thông/RTT client, DB, blob, upstream | Kiểm tra NIC/egress, route, cùng region và timeout |
-| Backup duration, size, restore time | Bảo đảm dung lượng và RTO/RPO thực tế |
+| Requests/s, 5xx errors, HTTP p95/p99 by route/format | Analyze CI bursts, cache misses, overload, and background tasks |
+| Heap used/committed, direct memory, GC pauses, OOM | Tune memory budget based on observed pressure |
+| vCPU saturation, CPU throttling | Add compute only if CPU is genuinely the bottleneck |
+| DB query latency, active/pending connections, WAL, disk queue | Check indexes, IOPS, network latency, DB instance sizing |
+| Blob store used/available, growth GB/day, read/write latency | Expand volumes, tune retention, schedule compaction |
+| Free disk bytes, inodes, filesystem latency | Alert early well before hitting the 4 GB threshold |
+| Bandwidth/RTT across client, DB, blob, upstream | Check NIC/egress, routing, co-region placement, and timeouts |
+| Backup duration, size, restore time | Ensure capacity and realistic RTO/RPO |
 
-Các ngưỡng cụ thể như “cảnh báo 80% disk” hay “p95 dưới 500 ms” là **mục tiêu nội bộ** cần ghi rõ, không phải SLA mặc định của Nexus. Với trường hợp không có số liệu, phải tạo baseline trước khi chỉnh cấu hình hoặc mua thêm thiết bị.
+Specific thresholds like "alert at 80% disk" or "p95 under 500 ms" are **explicit internal targets**, not default Nexus SLAs. Where metrics are missing, establish a baseline before tuning parameters or buying hardware.
 
-## 10. Benchmark theo đường đi thực tế của CI/CD
+## 10. Benchmarking Along Real CI/CD Paths
 
-Thử tải trên môi trường tương tự production và dữ liệu đại diện. Một quy trình kiểm thử hữu ích:
+Run load tests in a production-like environment with representative data. A practical test sequence:
 
-1. **Baseline:** ghi version Nexus, edition, backend DB/blob, JVM options, CPU/RAM, volume IOPS/throughput, round-trip DB/object store, size dữ liệu và số repo.
-2. **Maven:** chạy đồng thời nhiều `mvn dependency:go-offline` hoặc build thật qua group repo; đo cold-cache, warm-cache và upload `SNAPSHOT`. Phân biệt lỗi 404 upstream với lỗi do tải.
-3. **npm:** chạy `npm ci` với lockfile thật qua proxy/group; ghi tổng requests, metadata vs tarball, cold/warm response và số version cache.
-4. **Docker:** pull/push images nhiều layer kích thước khác nhau ở concurrency thực; đo bytes truyền, latency của manifest, layer, registry authentication.
-5. **Task nền:** lặp bài thử khi cleanup, compact, backup hoặc reindex hoạt động trong cửa sổ được phép; đánh giá tác động tới publish/download.
-6. **Sự cố và khả năng phục hồi:** kiểm thử reboot/rolling restart, failover DB/network/storage (nếu hạ tầng hỗ trợ), khả năng khôi phục từ backup và thời gian phục vụ trở lại.
-7. **Kết luận:** đối chiếu SLO, sử dụng CPU/heap/direct/DB/IOPS/băng thông, xác định bottleneck và chỉ điều chỉnh **một nhóm biến mỗi vòng** rồi đo lại.
+1. **Baseline:** record Nexus version, edition, DB/blob backends, JVM options, CPU/RAM, volume IOPS/throughput, DB/object-store RTT, dataset size, and repo count.
+2. **Maven:** run multiple concurrent `mvn dependency:go-offline` commands or real builds through a group repo; measure cold-cache, warm-cache, and `SNAPSHOT` uploads. Separate upstream 404s from load errors.
+3. **npm:** run `npm ci` with a real lockfile through proxy/group; record total requests, metadata vs. tarball breakdown, cold/warm responses, and cached versions.
+4. **Docker:** pull/push multi-layer images of varying sizes at realistic concurrency; measure bytes transferred and latency for manifests, layers, and registry authentication.
+5. **Background tasks:** repeat tests while cleanup, compaction, backup, or reindex runs inside permitted windows; evaluate impact on publishing/downloads.
+6. **Failures and recovery:** test reboot/rolling restart, DB/network/storage failover (where supported), backup restoration, and time to resume service.
+7. **Conclusion:** evaluate against SLOs, inspect CPU/heap/direct/DB/IOPS/bandwidth usage, isolate the bottleneck, adjust **one group of variables per iteration**, and re-measure.
 
-**Tách hai chế độ thử:** cold cache cần chuẩn bị sạch trên môi trường test; warm cache kiểm tra tải lặp. Không xóa dữ liệu hoặc ép tái cache proxy trên instance production chỉ để benchmark. Tránh load-test vượt quota/giới hạn của edition và database mà hệ thống được phép sử dụng.
+**Separate two test modes:** cold cache requires a clean prep in a test environment; warm cache tests repeated traffic. Never purge data or force proxy re-caching on production just to benchmark. Avoid load-testing beyond the edition and database quotas your environment is licensed/supported for.
 
 ```mermaid
 flowchart TD
-  A["Đo traffic và storage thực"] --> B["Chọn edition + DB + profile"]
-  B --> C["Tính RAM, blob GB, IOPS, mạng"]
-  C --> D["Chạy test Maven/npm/Docker"]
-  D --> E{"Đạt SLO + đủ headroom?"}
-  E -->|Có| F["Chốt thiết kế và ngưỡng giám sát"]
-  E -->|Không| G["Xác định bottleneck: CPU / JVM / DB / blob / mạng"]
-  G --> H["Điều chỉnh đúng tầng và kiểm thử lại"]
+  A["Measure real traffic and storage"] --> B["Select edition + DB + profile"]
+  B --> C["Calculate RAM, blob GB, IOPS, network"]
+  C --> D["Run Maven/npm/Docker tests"]
+  D --> E{"Meets SLO + sufficient headroom?"}
+  E -->|Yes| F["Lock design and monitoring thresholds"]
+  E -->|No| G["Identify bottleneck: CPU / JVM / DB / blob / network"]
+  G --> H["Tune the right layer and re-test"]
   H --> D
 ```
 
-## 11. Các sai lầm gây under-provisioning
+## 11. Common Mistakes Causing Under-Provisioning
 
-| Lỗi phổ biến | Hệ quả | Cách sửa |
+| Common Mistake | Consequence | Fix |
 |---|---|---|
-| Cấp RAM chỉ dựa trên `-Xmx` | OOMKilled dù Java heap chưa đầy | Tính thêm direct/native/cache và giới hạn container |
-| Lấy GB Docker image nhân số tag | Thường sai vì manifest và layer có thể tái sử dụng | Dùng tốc độ tăng **unique bytes thực ghi** |
-| Dùng H2 cho mọi quy mô vì cài đặt đơn giản | Vượt giới hạn hỗ trợ H2, không phù hợp HA | Sizing và triển khai PostgreSQL theo profile |
-| Cho rằng 100 rps profile XS = CE được chạy 100 rps 24/7 | Vượt hạn mức request/ngày của CE | Kiểm tra edition quota song song với throughput |
-| Cấp đủ GB nhưng bỏ qua IOPS/latency | Publish/download chậm khi nhiều request | Benchmark I/O và đặt DB/blob gần Nexus |
-| Đặt Nexus và object store khác region | Nhiều round-trip, timeout và chi phí mạng | Triển khai cùng region, đo thực tế |
-| Xóa artifact để giải phóng dung lượng ngay | Soft-delete còn chiếm chỗ trước compact | Theo dõi bytes vật lý, thực hiện cleanup/compact đúng quy trình |
-| Dùng cùng volume cho data, WAL, backup mà không phân ngân sách | Cùng lúc full disk hoặc nghẽn I/O | Tách quota/volume và tính cả không gian recovery |
-| Xem HTTP status 200 là đủ khỏe | Không phát hiện filesystem/DB chậm | Kết hợp status API với host/DB/blob telemetry |
-| Thêm nhiều blob stores theo từng repo | Chi phí quản trị/task/index tăng | Tổ chức theo loại tải và vòng đời, hạn chế phân mảnh |
+| Sizing RAM from `-Xmx` alone | `OOMKilled` before Java heap fills up | Include direct/native/cache memory and container limits |
+| Multiplying Docker image GB by tag count | Usually wrong because manifests and layers are reused | Measure growth of **actual unique bytes written** |
+| Using H2 at any scale for simplicity | Exceeds H2 support limits, unsuitable for HA | Size and deploy PostgreSQL according to profile |
+| Assuming XS 100 rps means CE allows 100 rps 24/7 | Exceeds CE daily request quota | Verify edition quotas alongside throughput |
+| Provisioning enough GB while ignoring IOPS/latency | Slow publishes/downloads under concurrency | Benchmark I/O and co-locate DB/blob near Nexus |
+| Placing Nexus and object store in different regions | High round-trips, timeouts, and network egress costs | Deploy in the same region and measure latency |
+| Deleting artifacts expecting instant space recovery | Soft-deletes keep occupying disk until compaction | Track physical bytes; run cleanup/compaction properly |
+| Sharing one volume for data, WAL, and backups without budgets | Simultaneous disk full or I/O contention | Separate quotas/volumes and reserve recovery space |
+| Treating HTTP 200 status as complete health | Misses slow filesystems or degraded databases | Combine status API with host/DB/blob telemetry |
+| Creating separate blob stores for every repo | Higher admin, task, and indexing overhead | Organize by workload type and lifecycle; limit fragmentation |
 
-## 12. Bài tập thực hành và mẫu sizing
+## 12. Hands-On Exercise and Sizing Template
 
-**Bài toán:** một nhóm có 20 service Java, 10 service Node.js, 15 image Docker. Pipeline tập trung trong 2 giờ sau giờ làm việc; dependency đi qua Maven/npm/Docker proxy, release được publish lên hosted. Nhóm cần giữ release 60 ngày, bản preview 14 ngày, backup có thể phục hồi trong 2 giờ.
+**Problem:** A group runs 20 Java services, 10 Node.js services, and 15 Docker images. Pipelines concentrate into a 2-hour post-work window; dependencies flow through Maven/npm/Docker proxies, and releases publish to hosted repos. Releases must be kept 60 days, preview builds 14 days, and backups must be restorable within 2 hours.
 
-Điền bảng bằng **số đo hoặc giả định có ghi nguồn**:
+Complete the table with **measured data or cited assumptions**:
 
 ```text
 Nexus version / edition: _________________________________________
-H2 hay PostgreSQL; nếu PostgreSQL, vị trí và profile: ______________
-Deployment: VM / container / Kubernetes / HA: ______________________
-Requests trong 24h và cao điểm req/s (1 phút, 5 phút): _____________
-GET/HEAD/PUT/POST; % cache miss: __________________________________
-p50/p95/p99 response size (MiB), egress/ingress MiB/s: ______________
+H2 or PostgreSQL; if PostgreSQL, placement and profile: ___________
+Deployment: VM / container / Kubernetes / HA: _____________________
+24h requests and peak req/s (1-min, 5-min): _______________________
+GET/HEAD/PUT/POST ratio; % cache miss: ____________________________
+p50/p95/p99 response size (MiB), egress/ingress MiB/s: ____________
 Client concurrency / burst concurrency: ___________________________
-Số hosted Maven/npm/Docker artifacts và retention: _________________
-Số proxy cache hiện tại và tăng trưởng GB/ngày: ____________________
-Bytes blob mới/ngày theo loại (đo thực tế): ________________________
-Tổng file blob dự báo + metadata/block overhead: __________________
-Headroom policy / dung lượng cấp mới: _____________________________
-App node(s): số node, vCPU/node, RAM/node: _________________________
-JVM heap/direct; RAM native + OS còn lại: __________________________
+Hosted Maven/npm/Docker artifacts and retention: __________________
+Current proxy cache size and GB/day growth: _______________________
+New blob bytes/day by type (measured): ____________________________
+Total projected blob files + metadata/block overhead: _____________
+Headroom policy / newly provisioned capacity: _____________________
+App node(s): node count, vCPU/node, RAM/node: _____________________
+JVM heap/direct; remaining native + OS RAM: _______________________
 DB IOPS, p95 latency, capacity + WAL: _____________________________
-Blob store backend, IOPS, throughput, p95 latency: _________________
-Băng thông client-Nexus, Nexus-DB, Nexus-blob, Nexus-upstream: _____
-Backup/snapshot riêng, retention, RPO và RTO: ______________________
-Ngưỡng alert & ngày phải mở rộng: __________________________________
-Kết quả load test & nút thắt: _____________________________________
-Quyết định cuối cùng và người chịu trách nhiệm: ___________________
+Blob store backend, IOPS, throughput, p95 latency: ________________
+Bandwidth client-Nexus, Nexus-DB, Nexus-blob, Nexus-upstream: _____
+Dedicated backup/snapshot space, retention, RPO, and RTO: _________
+Alert thresholds & target expansion date: _________________________
+Load test results & bottlenecks: __________________________________
+Final decision and accountable owner: _____________________________
 ```
 
-**Yêu cầu giải thích:** (a) chọn profile XS/S/M hoặc lớn hơn dựa trên rps và mix artifact; (b) chứng minh dung lượng blob theo retention và số bytes mới; (c) chứng minh RAM đủ cho heap/direct/native; (d) kiểm tra hỗ trợ H2/CE hay cần PostgreSQL/edition phù hợp; (e) nêu rủi ro khi mất một node hoặc full disk.
+**Explanation requirements:** (a) select XS/S/M or larger based on rps and artifact mix; (b) justify blob capacity from retention and new bytes; (c) prove RAM covers heap/direct/native; (d) verify H2/CE eligibility vs. PostgreSQL/appropriate edition; (e) identify risks of losing a node or filling disk.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao 4 vCPU, 16 GiB RAM và 200 GB blob của một kiến trúc tham khảo không đủ để khẳng định một hệ thống Docker registry đã được sizing đúng?
-2. Một pod bị OOMKilled nhưng metrics cho thấy heap mới dùng 60%. Còn những vùng memory nào phải xem?
-3. H2 có giới hạn hỗ trợ 200.000 requests/ngày, CE có quota 100.000 requests/ngày. Với CE chạy H2, lấy ngưỡng nào để bảo vệ quy trình publish?
-4. Vì sao database cần storage latency thấp ngay cả khi blob store có throughput cao?
-5. Nếu cleanup đã xóa phiên bản cũ mà `df -h` chưa giảm, phải kiểm tra điều gì?
-6. Khi lưu Docker image trên object store khác region với Nexus, request có thể chậm vì những yếu tố gì?
-7. Nếu 40 GET/s chuyển 2 MiB/request, 1 Gbit/s có đủ headroom cho toàn bộ request publish/pull và backup không?
-8. Để giữ 14 ngày artifact thử nghiệm và 90 ngày release production, tại sao không thể chỉ lấy số artifact trung bình/ngày nhân 14?
-9. Có thể cộng RAM của hai node HA để kết luận một node còn lại đủ tải khi node kia chết không?
-10. Trước khi nâng volume từ 750 GB lên 1 TB, cần kiểm tra những thông số nào ngoài `used bytes`?
+1. Why are 4 vCPU, 16 GiB RAM, and 200 GB blob from a reference architecture insufficient to prove a Docker registry system is properly sized?
+2. A Pod is `OOMKilled` while metrics show heap usage at only 60%. Which other memory regions must be inspected?
+3. H2 has a 200,000 requests/day support limit, and CE has a 100,000 requests/day quota. For CE on H2, which threshold governs protecting publishing pipelines?
+4. Why does the database need low-latency storage even when the blob store has high throughput?
+5. If cleanup deleted old versions but `df -h` has not dropped, what should you inspect?
+6. When storing Docker images in an object store in a different region from Nexus, what factors can slow down requests?
+7. If 40 GET/s transfer 2 MiB/request, does a 1 Gbit/s link leave enough headroom for all publish/pull and backup traffic?
+8. To retain 14 days of test artifacts and 90 days of production releases, why can you not simply multiply daily average artifacts by 14?
+9. Can you add the RAM of two HA nodes together and conclude one surviving node can carry the load if the other dies?
+10. Before expanding a volume from 750 GB to 1 TB, which metrics should be checked besides `used bytes`?
 
-## 13. Tài liệu nguồn để đối chiếu
+## 13. Source Documentation for Cross-Checking
 
-Nội dung và số liệu khuyến nghị cần kiểm tra lại tại thời điểm triển khai vì Sonatype cập nhật database support, edition, reference architecture và JVM options theo từng phiên bản.
+Recommendations and figures must be re-verified at deployment time because Sonatype updates database support, editions, reference architectures, and JVM options across releases.
 
-1. [Sonatype Nexus Repository System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html) — CPU/RAM theo profile, database, file system, dung lượng trống tối thiểu.
-2. [Nexus Repository Memory Overview](https://help.sonatype.com/en/nexus-repository-memory-overview.html) — heap/direct/native và nguyên tắc dự phòng RAM.
-3. [Configuring the Runtime Environment](https://help.sonatype.com/en/configuring-the-runtime-environment.html) — `nexus.vmoptions`, `INSTALL4J_ADD_VM_PARAMS`, data directory và tmp.
-4. [Storage Planning](https://help.sonatype.com/en/storage-planning.html) — cách ước lượng blob store, I/O và bố trí file/object storage.
-5. [Storage Guide](https://help.sonatype.com/en/storage-guide.html) — binary, metadata, soft delete/hard delete.
-6. [Blob Stores](https://help.sonatype.com/en/blob-stores.html) — filesystem backend, NFSv4 và cloud stores.
-7. [Nexus Repository AWS Size XS Reference Architecture](https://help.sonatype.com/en/nexus-repository-xs-aws-reference-architecture.html) — ví dụ baseline SSD/IOPS cụ thể.
-8. [Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html) — quota CE và quyền tính năng storage/HA.
-9. [Prometheus](https://help.sonatype.com/en/prometheus.html) và [Status API](https://help.sonatype.com/en/status-api.html) — quan sát tình trạng dịch vụ.
-10. [Administration Best Practices](https://help.sonatype.com/en/administration-best-practices.html) — retention, blob store, monitoring và lịch tác vụ.
+1. [Sonatype Nexus Repository System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html) — CPU/RAM by profile, databases, filesystems, minimum free space.
+2. [Nexus Repository Memory Overview](https://help.sonatype.com/en/nexus-repository-memory-overview.html) — heap/direct/native memory and RAM reservation rules.
+3. [Configuring the Runtime Environment](https://help.sonatype.com/en/configuring-the-runtime-environment.html) — `nexus.vmoptions`, `INSTALL4J_ADD_VM_PARAMS`, data directory, and tmp.
+4. [Storage Planning](https://help.sonatype.com/en/storage-planning.html) — estimating blob stores, I/O, and file/object storage layout.
+5. [Storage Guide](https://help.sonatype.com/en/storage-guide.html) — binaries, metadata, soft delete/hard delete.
+6. [Blob Stores](https://help.sonatype.com/en/blob-stores.html) — filesystem backends, NFSv4, and cloud stores.
+7. [Nexus Repository AWS Size XS Reference Architecture](https://help.sonatype.com/en/nexus-repository-xs-aws-reference-architecture.html) — concrete SSD/IOPS baseline example.
+8. [Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html) — CE quotas and storage/HA feature entitlements.
+9. [Prometheus](https://help.sonatype.com/en/prometheus.html) and [Status API](https://help.sonatype.com/en/status-api.html) — service health observability.
+10. [Administration Best Practices](https://help.sonatype.com/en/administration-best-practices.html) — retention, blob stores, monitoring, and task scheduling.
 
-> **Tiêu chí hoàn thành sizing:** bảng ước lượng có **đầu vào đo được**, từng profile và backend được kiểm tra **giới hạn hỗ trợ**, dung lượng dự phòng và restore được tính, benchmark đạt SLO trong **giờ CI cao điểm** và có cảnh báo mở rộng trước khi chạm giới hạn tài nguyên.
+> **Sizing completion criteria:** the estimation sheet uses **measured inputs**, every profile and backend is verified against **support limits**, reserve and restore space are accounted for, benchmarks meet SLOs during **peak CI hours**, and expansion alerts fire before hitting resource ceilings.

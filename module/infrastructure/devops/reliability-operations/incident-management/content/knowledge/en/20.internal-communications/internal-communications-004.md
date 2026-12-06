@@ -1,310 +1,310 @@
-# Thông báo điều chưa biết mà không tạo cảm giác chắc chắn giả
+# Communicating Unknowns Without Creating False Certainty
 
-Khi dịch vụ gặp sự cố, áp lực lớn nhất đối với người truyền thông thường không phải là thiếu câu chữ. Đó là áp lực phải trả lời ngay những câu hỏi mà đội kỹ thuật chưa có đủ bằng chứng: nguyên nhân là gì, có bao nhiêu người dùng bị ảnh hưởng, dữ liệu có bị mất không, khi nào khôi phục xong và liệu sự cố có tái diễn hay không.
+When a service suffers an incident, the greatest pressure on communicators is usually not a lack of words. It is the pressure to immediately answer questions for which the engineering team does not yet have sufficient evidence: what the cause is, how many users are affected, whether data was lost, when recovery will finish, and whether the incident will recur.
 
-Một câu trả lời quá chắc chắn có thể làm tổ chức đưa ra quyết định sai. “Chỉ một vùng bị ảnh hưởng” có thể khiến các nhóm khác ngừng kiểm tra dù telemetry ở vùng còn lại đang mất. “Dữ liệu an toàn” có thể khiến đội bỏ qua các giao dịch đang ở trạng thái chưa xác định. “Sẽ khôi phục trong 15 phút” có thể tạo kỳ vọng không có cơ sở và làm giảm niềm tin khi mốc đó trôi qua.
+An overly certain answer can lead the organization to make wrong decisions. “Only one region is affected” can cause other teams to stop checking even while telemetry in the remaining region is missing. “Data is safe” can cause the team to overlook transactions stuck in an undetermined state. “Will recover in 15 minutes” can set baseless expectations and erode trust when that time passes.
 
-Ngược lại, chỉ nói “chúng tôi chưa biết” cũng không giúp người nhận hành động. Họ cần biết **điều gì đã được xác nhận, điều gì còn chưa rõ, phạm vi nào đang được kiểm tra, đội đang làm gì, người nhận cần làm gì và khi nào sẽ có cập nhật tiếp theo**.
+Conversely, simply saying “we don't know” does not help recipients act either. They need to know **what has been confirmed, what remains unclear, which scope is being checked, what the team is doing, what recipients should do, and when the next update will arrive**.
 
-Nguyên tắc cốt lõi là: **trung thực về mức độ chắc chắn, cụ thể về hành động và rõ ràng về thời điểm cập nhật**. Không cần biết toàn bộ nguyên nhân mới có thể thông báo điều đang xảy ra. Nhưng mọi nhận định phải được gắn với bằng chứng, thời điểm và giới hạn của nó.
+The core principle is: **be honest about certainty, specific about actions, and clear about update times**. You do not need to know the entire root cause to communicate what is happening. However, every claim must be anchored to its evidence, timestamp, and limits.
 
-Bài học thuộc chương **Truyền thông nội bộ** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This lesson belongs to the **Internal Communications** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact severity classification, and Incident Command organization to investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvement, and response drills.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Phân biệt fact, inference, hypothesis, assumption và unknown.
-- Nói rõ điều đã biết, chưa biết, đang kiểm tra và bằng chứng còn thiếu.
-- Diễn đạt confidence mà không dùng con số hoặc ngôn từ tạo độ chính xác giả.
-- Cập nhật phạm vi ảnh hưởng và ETA theo điều kiện, không hứa thời gian tùy tiện.
-- Xử lý thông tin mâu thuẫn, sửa thông báo cũ và duy trì một nguồn trạng thái thống nhất.
-- Viết thông báo phù hợp cho kỹ thuật, quản lý, hỗ trợ khách hàng và các nhóm nội bộ khác.
+- Distinguish fact, inference, hypothesis, assumption, and unknown.
+- Clearly state what is known, unknown, being checked, and what evidence is missing.
+- Express confidence without using numbers or wording that creates false precision.
+- Update impact scope and ETAs conditionally, without promising arbitrary times.
+- Handle conflicting information, correct prior notices, and maintain one unified status source.
+- Write communications suited for engineering, management, customer support, and other internal groups.
 
-## 1. Vì sao thông báo điều chưa biết lại khó?
+## 1. Why Is Communicating Unknowns Difficult?
 
-Trong incident, thông tin thường đến từ nhiều nguồn với tốc độ và độ tin cậy khác nhau:
+During an incident, information often arrives from multiple sources at different speeds and levels of reliability:
 
-- Alert cho biết một SLI vượt ngưỡng nhưng chưa chỉ ra nguyên nhân.
-- Một nhóm báo cáo request timeout ở một region.
-- Support nhận nhiều phản ánh từ một nhóm khách hàng.
-- Dashboard cho thấy error rate giảm nhưng synthetic check vẫn thất bại.
-- Một kỹ sư nghi ngờ deployment mới nhưng chưa có correlation rõ.
-- Vendor chưa xác nhận trạng thái dependency.
-- Log/trace bị thiếu đúng lúc hệ thống mất ổn định.
+- An alert indicates an SLI breached a threshold but does not show the cause.
+- One team reports request timeouts in one region.
+- Support receives multiple reports from a group of customers.
+- A dashboard shows error rate dropping while synthetic checks still fail.
+- An engineer suspects a recent deployment, though correlation is unclear.
+- A vendor has not confirmed dependency status.
+- Logs/traces are missing right when the system became unstable.
 
-Các dữ kiện này không nhất thiết mâu thuẫn. Chúng có thể đo các lớp khác nhau, có sampling khác nhau hoặc có độ trễ khác nhau.
+These facts do not necessarily contradict one another. They may measure different layers, use different sampling, or have different latencies.
 
-### 1.1. Áp lực tạo ra certainty inflation
+### 1.1. Pressure Drives Certainty Inflation
 
-Certainty inflation xảy ra khi người viết diễn đạt một nhận định với mức chắc chắn cao hơn bằng chứng cho phép.
+Certainty inflation happens when a writer phrases a statement with higher certainty than the evidence allows.
 
-| Bằng chứng thực tế | Câu bị phóng đại | Cách nói có căn cứ |
+| Actual Evidence | Inflated Statement | Grounded Phrasing |
 |---|---|---|
-| Alert chỉ ghi nhận region A. | “Chỉ region A bị ảnh hưởng.” | “Hiện có tín hiệu lỗi được xác nhận ở region A; phạm vi các region khác đang được kiểm tra.” |
-| CPU giảm sau rollback. | “Rollback đã giải quyết sự cố.” | “CPU đã giảm sau rollback; checkout success và backlog vẫn đang được xác minh.” |
-| Không thấy duplicate trong dashboard. | “Không có giao dịch trùng.” | “Chưa ghi nhận duplicate trong telemetry hiện có; reconciliation chưa hoàn tất nên chưa thể kết luận toàn bộ giao dịch.” |
-| Một kỹ sư nghi ngờ cache. | “Cache là nguyên nhân.” | “Cache invalidation là một giả thuyết đang được kiểm tra.” |
-| Một dashboard không có lỗi. | “Dịch vụ khỏe.” | “Dashboard này chưa ghi nhận lỗi; synthetic và user journey metrics vẫn đang được đối chiếu.” |
+| Alert only observed in region A. | “Only region A is affected.” | “Error signals are currently confirmed in region A; scope in other regions is being checked.” |
+| CPU dropped after rollback. | “Rollback resolved the incident.” | “CPU dropped after rollback; checkout success and backlog are still being verified.” |
+| No duplicates seen in dashboard. | “No duplicate transactions.” | “No duplicates observed in available telemetry; reconciliation is incomplete so full transaction state cannot yet be concluded.” |
+| An engineer suspects cache. | “Cache is the cause.” | “Cache invalidation is a hypothesis under investigation.” |
+| One dashboard shows zero errors. | “Service is healthy.” | “This dashboard shows no errors; synthetic and user journey metrics are still being cross-checked.” |
 
-### 1.2. Uncertainty không phải là thiếu năng lực
+### 1.2. Uncertainty Is Not Incompetence
 
-Một incident team có thể đang làm việc tốt dù chưa biết root cause. Điều quan trọng là họ:
+An incident team can be performing well even when root cause is unknown. What matters is that they:
 
-- Nêu được giới hạn của telemetry.
-- Phân biệt symptom với cause.
-- Có giả thuyết và cách kiểm tra.
-- Đưa ra biện pháp containment an toàn.
-- Cập nhật khi bằng chứng thay đổi.
-- Không biến giả thuyết thành kết luận chỉ để trả lời nhanh.
+- State the limits of telemetry.
+- Separate symptoms from causes.
+- Have hypotheses and ways to test them.
+- Put safe containment measures in place.
+- Update as evidence changes.
+- Do not turn hypotheses into conclusions just to answer quickly.
 
-### 1.3. Người nhận cần thông tin để ra quyết định
+### 1.3. Recipients Need Information to Make Decisions
 
-Kỹ sư cần biết subsystem/cohort nào cần điều tra. Support cần biết cách trả lời khách hàng và điều gì không nên hứa. Quản lý cần hiểu impact, risk và decision cần phê duyệt. Các nhóm phụ thuộc cần biết có nên pause workload hoặc chuyển traffic không.
+Engineers need to know which subsystem/cohort to investigate. Support needs to know how to answer customers and what not to promise. Management needs to understand impact, risk, and decisions needing approval. Dependent teams need to know whether to pause workloads or shift traffic.
 
-Thông báo tốt không cần giải quyết mọi câu hỏi. Nó phải giúp người nhận **ra quyết định an toàn với thông tin hiện có**.
+Good communication does not have to answer every question. It must help recipients **make safe decisions with the information currently available**.
 
-## 2. Năm loại thông tin: fact, inference, hypothesis, assumption và unknown
+## 2. Five Information Types: Fact, Inference, Hypothesis, Assumption, and Unknown
 
-Một cách đơn giản để tránh nhầm lẫn là gắn nhãn cho từng loại thông tin.
+A simple way to avoid confusion is to label each type of information.
 
-| Loại | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 |---|---|---|
-| **Fact — dữ kiện** | Được quan sát/đối chiếu từ nguồn có thể kiểm tra. | Checkout success ở region A giảm từ 99,8% xuống 91% trong 5 phút gần nhất. |
-| **Inference — suy luận** | Kết luận hợp lý rút ra từ nhiều facts, nhưng vẫn có thể sai. | Sự cố có khả năng tập trung ở đường gọi payment provider. |
-| **Hypothesis — giả thuyết** | Một lời giải thích đang được kiểm tra. | Retry amplification có thể làm cạn outbound connection pool. |
-| **Assumption — giả định** | Điều tạm thời được dùng để lập kế hoạch khi chưa xác minh. | Tạm giả định các operation trước 10:00 UTC không thuộc cohort bị ảnh hưởng. |
-| **Unknown — chưa biết** | Chưa có bằng chứng đủ để kết luận. | Chưa xác định có giao dịch đã capture nhưng response timeout hay không. |
+| **Fact** | Observed/verified from a checkable source. | Checkout success in region A dropped from 99.8% to 91% in the last 5 minutes. |
+| **Inference** | Reasonable conclusion drawn from multiple facts, though still possibly wrong. | The incident is likely concentrated on the payment provider call path. |
+| **Hypothesis** | An explanation currently being tested. | Retry amplification may be exhausting the outbound connection pool. |
+| **Assumption** | Something temporarily used for planning while unverified. | Provisionally assuming operations before 10:00 UTC are outside the affected cohort. |
+| **Unknown** | Insufficient evidence to conclude. | Undetermined whether any transactions were captured while responses timed out. |
 
-### 2.1. Fact phải có nguồn và thời điểm
+### 2.1. Facts Must Have Source and Timestamp
 
-Một fact trong incident update nên có thể truy xuất:
+A fact in an incident update should be traceable:
 
-- Metric/log/trace/ticket hoặc người xác nhận.
-- Service, region, tenant/cohort liên quan.
-- Time window và timezone.
-- Cách đo và sample coverage.
-- Thời điểm dữ liệu được cập nhật gần nhất.
+- Metric/log/trace/ticket or confirming person.
+- Related service, region, tenant/cohort.
+- Time window and timezone.
+- Measurement method and sample coverage.
+- Time data was last updated.
 
-Ví dụ:
+Example:
 
-> Từ 09:42 đến 09:48 UTC, checkout logical success tại region A giảm còn 91% trên 12.400 operations đủ điều kiện. Nguồn: checkout SLI dashboard, cập nhật 09:49 UTC.
+> From 09:42 to 09:48 UTC, checkout logical success in region A dropped to 91% across 12,400 eligible operations. Source: checkout SLI dashboard, updated 09:49 UTC.
 
-Thông tin này cụ thể hơn “checkout đang lỗi nhiều”, nhưng vẫn không tự giải thích nguyên nhân.
+This is more specific than “checkout is failing a lot,” yet it still does not explain the cause by itself.
 
-### 2.2. Inference cần nói rõ căn cứ
+### 2.2. Inferences Must State Their Basis
 
-Ví dụ:
+Example:
 
-> Payment provider latency tăng cùng thời điểm outbound pool pending tăng. Điều này gợi ý dependency path có thể đang góp phần vào checkout degradation; nhóm đang kiểm tra correlation ở gateway và worker.
+> Payment provider latency increased at the same time outbound pool pending rose. This suggests the dependency path may be contributing to checkout degradation; the team is checking correlation at the gateway and worker.
 
-Câu này cho biết cơ sở suy luận và bước xác minh tiếp theo. Nó không khẳng định provider là root cause.
+This states the basis for inference and the next verification step. It does not claim the provider is the root cause.
 
-### 2.3. Hypothesis phải có cách kiểm tra
+### 2.3. Hypotheses Must Have a Test Method
 
-Một giả thuyết hữu ích có:
+A useful hypothesis has:
 
-- Điều nó giải thích.
-- Evidence ủng hộ.
-- Evidence chưa phù hợp hoặc còn thiếu.
-- Test/quan sát tiếp theo.
-- Người phụ trách kiểm tra.
+- What it explains.
+- Supporting evidence.
+- Inconsistent or missing evidence.
+- Next test/observation.
+- Owner responsible for testing.
 
-Ví dụ:
+Example:
 
-| Giả thuyết | Evidence ủng hộ | Evidence còn thiếu | Cách kiểm tra |
+| Hypothesis | Supporting Evidence | Missing Evidence | How to Test |
 |---|---|---|---|
-| Retry amplification | Attempts/logical operation tăng, pool pending tăng. | Chưa có trace đầy đủ từ client qua gateway. | Correlate operation IDs và phân tích attempts theo layer. |
-| DB lock contention | Lock wait tăng ở một shard. | Chưa chứng minh lock wait gây checkout latency. | Compare transaction timelines và isolate workload. |
-| Cache stampede | Origin fetch tăng sau expiry. | Chưa biết có cùng cohort với user failures. | Segment hot keys và inject expiry trong staging. |
+| Retry amplification | Attempts/logical operation rose, pool pending rose. | No end-to-end trace from client through gateway yet. | Correlate operation IDs and analyze attempts per layer. |
+| DB lock contention | Lock wait increased on one shard. | Have not proved lock wait caused checkout latency. | Compare transaction timelines and isolate workload. |
+| Cache stampede | Origin fetches spiked after expiry. | Unknown if same cohort as user failures. | Segment hot keys and inject expiry in staging. |
 
-### 2.4. Assumption phải có owner và expiry
+### 2.4. Assumptions Must Have an Owner and Expiry
 
-Giả định thường cần thiết để tiếp tục ứng phó, nhưng phải được quản lý:
+Assumptions are often necessary to keep responding, but they must be managed:
 
-- Giả định nào đang được dùng?
-- Vì sao cần giả định?
-- Ai chịu trách nhiệm xác minh?
-- Hạn xác minh?
-- Nếu giả định sai, quyết định nào phải thay đổi?
+- Which assumption is being used?
+- Why is the assumption needed?
+- Who is responsible for verifying it?
+- Verification deadline?
+- If the assumption is false, which decisions must change?
 
-Không để một assumption tạm thời tồn tại qua nhiều update như thể nó đã được xác nhận.
+Do not let a temporary assumption persist across multiple updates as if it had been confirmed.
 
-### 2.5. Unknown cần được diễn đạt thành câu hỏi cụ thể
+### 2.5. Unknowns Must Be Phrased as Specific Questions
 
-“Chưa rõ tình hình” quá rộng. Chia thành:
+“Situation unclear” is too broad. Break it down into:
 
-- Chưa biết region B có bị ảnh hưởng hay không.
-- Chưa biết số logical operations đang pending.
-- Chưa biết provider đã capture các request timeout hay chưa.
-- Chưa biết rollback đã giảm user impact hay chỉ giảm CPU.
-- Chưa biết backlog có thể drain trước deadline hay không.
+- Unknown whether region B is affected.
+- Unknown how many logical operations are pending.
+- Unknown whether the provider captured the timed-out requests.
+- Unknown whether rollback reduced user impact or only CPU.
+- Unknown whether backlog can drain before the deadline.
 
-Mỗi unknown cụ thể có thể được giao cho một owner và một phương pháp kiểm tra.
+Each specific unknown can be assigned an owner and a verification method.
 
-## 3. Tạo bảng Known / Unknown / Action
+## 3. Building a Known / Unknown / Action Table
 
-Một bảng ngắn giúp Incident Commander, technical lead và communications lead đồng bộ trạng thái tri thức.
+A short table helps the Incident Commander, technical lead, and communications lead synchronize the state of knowledge.
 
-| Chủ đề | Đã biết | Chưa biết | Đang làm gì |
+| Topic | Known | Unknown | Current Action |
 |---|---|---|---|
-| User impact | Checkout success giảm ở region A. | Region B và mobile cohort có bị ảnh hưởng không. | Segment SLI theo region/client. |
-| Dependency | Provider latency tăng. | Provider có capture request bị timeout không. | Đối chiếu provider status và operation references. |
-| Data integrity | Một số operation ở trạng thái pending. | Có duplicate/missing effect không. | Chạy reconciliation có kiểm soát. |
-| Cause | Retry attempts tăng cùng pool pending. | Retry là nguyên nhân chính hay hệ quả của provider latency. | Correlate trace theo logical operation. |
-| Recovery | Concurrency đã được giảm. | Backlog drain time và user recovery. | Theo dõi oldest age, goodput và checkout SLI. |
+| User impact | Checkout success dropped in region A. | Whether region B and mobile cohort are affected. | Segment SLI by region/client. |
+| Dependency | Provider latency elevated. | Whether provider captured timed-out requests. | Cross-check provider status and operation references. |
+| Data integrity | Some operations are in pending state. | Whether duplicate/missing effects exist. | Run controlled reconciliation. |
+| Cause | Retry attempts rose alongside pool pending. | Whether retries are primary cause or symptom of provider latency. | Correlate traces by logical operation. |
+| Recovery | Concurrency has been reduced. | Backlog drain time and user recovery. | Monitor oldest age, goodput, and checkout SLI. |
 
-### 3.1. Cập nhật bảng theo thời gian
+### 3.1. Update the Table Over Time
 
-Mỗi dòng nên có:
+Each row should include:
 
 - Last verified at.
 - Source/evidence.
-- Owner xác minh.
+- Verifying owner.
 - Next check.
 - Status: confirmed, investigating, unresolved, superseded.
 
-Khi một unknown được giải quyết, chuyển nó thành fact/inference kèm evidence. Nếu một fact cũ bị thay thế, ghi lại vì sao.
+When an unknown is resolved, move it to fact/inference with evidence. If an old fact is replaced, record why.
 
-### 3.2. Không biến bảng thành kho dữ liệu khổng lồ
+### 3.2. Do Not Turn the Table into a Massive Data Dump
 
-Bảng chỉ cần những điều ảnh hưởng tới response, decision và thông điệp hiện tại. Link sang dashboard, incident log hoặc evidence store cho chi tiết. Không sao chép hàng trăm dòng log vào channel update.
+The table only needs items affecting current response, decisions, and messaging. Link to dashboards, incident logs, or evidence stores for details. Do not copy hundreds of log lines into channel updates.
 
-### 3.3. Tách unknown ảnh hưởng hành động ngay và unknown có thể chờ
+### 3.3. Separate Unknowns Affecting Immediate Action from Those That Can Wait
 
-Ví dụ:
+Examples:
 
-- Không biết có duplicate payment hay không: cần giữ reconciliation/communication guard ngay.
-- Chưa biết root cause cuối cùng: có thể tiếp tục điều tra sau khi containment.
-- Chưa biết chính xác số người dùng bị ảnh hưởng: có thể công bố range/known cohort và tiếp tục đo.
+- Not knowing whether duplicate payments exist: must keep reconciliation/communication guards active immediately.
+- Not knowing the ultimate root cause: investigation can continue after containment.
+- Not knowing the exact count of affected users: can publish a range/known cohort and keep measuring.
 
-Ưu tiên unknown có khả năng làm người nhận đưa ra hành động nguy hiểm hoặc bỏ lỡ nghĩa vụ.
+Prioritize unknowns capable of causing recipients to take dangerous actions or miss obligations.
 
-## 4. Hiệu chỉnh mức độ chắc chắn
+## 4. Calibrating Certainty
 
-Người viết không cần đưa xác suất phần trăm cho mọi nhận định. Trong nhiều incident, dữ liệu không đủ để tính xác suất đáng tin. Dùng ngôn ngữ mô tả mức bằng chứng và giới hạn.
+Writers do not need to put percentage probabilities on every statement. In many incidents, data is insufficient to compute reliable probabilities. Use language describing evidence strength and limits.
 
-### 4.1. Thang confidence bằng lời
+### 4.1. Verbal Confidence Scale
 
-| Cách diễn đạt | Ý nghĩa sử dụng | Điều kiện |
+| Phrasing | Intended Use | Condition |
 |---|---|---|
-| **Đã xác nhận** | Fact được nguồn có thẩm quyền xác nhận trong scope nêu rõ. | Có evidence và timestamp. |
-| **Có bằng chứng mạnh cho thấy** | Nhiều tín hiệu độc lập cùng hỗ trợ. | Vẫn nêu giới hạn nếu còn thiếu coverage. |
-| **Hiện có dấu hiệu** | Có tín hiệu ban đầu nhưng chưa đủ kết luận. | Nêu nguồn và bước kiểm tra. |
-| **Đang điều tra giả thuyết** | Có lời giải thích có thể kiểm tra. | Nêu test/owner. |
-| **Chưa xác định** | Chưa có evidence đủ. | Nêu câu hỏi và thời điểm cập nhật. |
-| **Không thể xác minh bằng dữ liệu hiện có** | Telemetry/source không đủ hoặc bị mất. | Nêu khoảng trống và phương án thay thế. |
+| **Confirmed** | Fact verified by an authoritative source within stated scope. | Has evidence and timestamp. |
+| **Strong evidence indicates** | Multiple independent signals support it. | Still state limits if coverage gaps remain. |
+| **Initial signs indicate** | Early signal exists but is insufficient to conclude. | State source and verification step. |
+| **Investigating hypothesis** | A testable explanation exists. | State test/owner. |
+| **Undetermined** | Insufficient evidence. | State question and next update time. |
+| **Cannot verify with current data** | Telemetry/sources are insufficient or lost. | State gap and alternative plan. |
 
-### 4.2. Tránh từ ngữ tuyệt đối
+### 4.2. Avoid Absolute Words
 
-Các từ như “chắc chắn”, “hoàn toàn”, “duy nhất”, “không có”, “đã giải quyết triệt để” cần bằng chứng rất mạnh và scope rõ.
+Words like “definitely,” “completely,” “only,” “none,” and “permanently fixed” require very strong evidence and clear scope.
 
-Thay vì:
+Instead of:
 
-> Không có dữ liệu nào bị ảnh hưởng.
+> No data was affected.
 
-Hãy viết:
+Write:
 
-> Chưa ghi nhận mất dữ liệu trong các nguồn đã kiểm tra. Đối soát các operation pending vẫn đang chạy; chúng tôi sẽ xác nhận lại sau khi hoàn tất.
+> No data loss has been recorded in checked sources. Reconciliation of pending operations is still running; we will confirm again once complete.
 
-### 4.3. Không gắn phần trăm confidence tùy tiện
+### 4.3. Do Not Attach Arbitrary Confidence Percentages
 
-“90% chắc chắn do cache” thường tạo cảm giác khoa học nhưng không có mô hình/hiệu chuẩn. Chỉ dùng probability khi:
+“90% sure it's cache” sounds scientific without any model or calibration. Use probabilities only when:
 
-- Có phương pháp định lượng được thống nhất.
-- Có dữ liệu đại diện.
-- Định nghĩa event/time horizon rõ.
-- Có người chịu trách nhiệm về model/assumptions.
+- An agreed quantitative method exists.
+- Representative data exists.
+- Event/time horizon definitions are clear.
+- Someone is accountable for the model/assumptions.
 
-Nếu không, mô tả evidence và mức độ chắc chắn bằng lời.
+Otherwise, describe the evidence and certainty level in words.
 
-### 4.4. Confidence phải gắn với từng claim
+### 4.4. Confidence Must Attach to Each Claim
 
-Không nói “Chúng tôi khá chắc sự cố đã được khắc phục” nếu:
+Do not say “We are fairly confident the incident is resolved” if:
 
-- Error rate đã giảm.
-- Nhưng queue backlog chưa drain.
-- Data reconciliation chưa xong.
-- Một region chưa có telemetry.
+- Error rate dropped,
+- But queue backlog has not drained,
+- Data reconciliation is unfinished,
+- One region lacks telemetry.
 
-Thay vào đó:
+Instead:
 
-> Checkout error rate đã trở về baseline ở region A trong 10 phút gần nhất. Backlog và pending payment vẫn đang được đối soát; chưa xác nhận recovery hoàn toàn trên mọi region.
+> Checkout error rate returned to baseline in region A over the last 10 minutes. Backlog and pending payments are still being reconciled; full recovery across all regions is not yet confirmed.
 
-## 5. Nêu rõ thời điểm và phạm vi của mỗi thông tin
+## 5. State Timestamp and Scope of Every Piece of Information
 
-Một câu có thể đúng ở thời điểm 09:45 nhưng sai ở 10:00. Mỗi update phải cho biết nó phản ánh dữ liệu lúc nào.
+A sentence can be true at 09:45 and false at 10:00. Every update must state what time its data reflects.
 
-### 5.1. Dùng timestamp tuyệt đối và timezone
+### 5.1. Use Absolute Timestamps and Timezones
 
-Ưu tiên:
+Prefer:
 
-> Cập nhật 10:15 UTC (17:15 ICT), ngày 01/12.
+> Updated 10:15 UTC (17:15 ICT), Dec 01.
 
-Tránh chỉ ghi “vừa rồi”, “sáng nay”, “mới nhất” trong channel có nhiều múi giờ.
+Avoid writing only “just now,” “this morning,” or “latest” in multi-timezone channels.
 
-### 5.2. Scope phải nêu rõ
+### 5.2. Scope Must Be Explicit
 
 - Service/API/user journey.
 - Region/zone.
 - Tenant/customer cohort.
 - Client/app version.
 - Dependency/provider.
-- Khoảng thời gian.
+- Time window.
 
-Ví dụ:
+Example:
 
-> Hiện xác nhận checkout degradation ở web clients tại region A từ 09:42 UTC. Mobile cohort và region B đang được kiểm tra; telemetry của region C đang chậm nên chưa thể kết luận.
+> Checkout degradation is currently confirmed on web clients in region A since 09:42 UTC. Mobile cohort and region B are being checked; region C telemetry is lagging so no conclusion yet.
 
-### 5.3. Phân biệt “không thấy” với “không xảy ra”
+### 5.3. Distinguish “Not Observed” from “Did Not Occur”
 
-“Không thấy duplicate trong dashboard” có thể do:
+“No duplicates seen in dashboard” could happen because:
 
-- Metric chưa được instrument.
-- Event đến muộn.
-- Label bị thay đổi.
-- Collector mất dữ liệu.
-- Dashboard chỉ bao phủ một region.
+- The metric is not instrumented yet.
+- Events arrive late.
+- Labels changed.
+- Collectors dropped data.
+- The dashboard only covers one region.
 
-Vì vậy, dùng câu:
+Therefore, say:
 
-> Chưa quan sát thấy duplicate trong ledger view hiện có; việc đối chiếu provider settlement chưa hoàn tất.
+> No duplicates observed in the current ledger view; cross-checking against provider settlement is not yet complete.
 
-### 5.4. Nêu nguồn và freshness
+### 5.4. State Source and Freshness
 
-Ví dụ:
+Example:
 
-> Error rate: 8,2%, nguồn checkout SLI, cập nhật 10:12 UTC. Provider status: chưa có xác nhận mới từ vendor kể từ 10:05 UTC.
+> Error rate: 8.2%, source checkout SLI, updated 10:12 UTC. Provider status: no new confirmation from vendor since 10:05 UTC.
 
-Người đọc hiểu dữ liệu nào mới, dữ liệu nào có độ trễ.
+Readers can tell which data is fresh and which has lag.
 
-## 6. Diễn đạt phạm vi ảnh hưởng khi chưa đầy đủ
+## 6. Expressing Impact Scope When Incomplete
 
-Trong giai đoạn đầu, số liệu có thể thay đổi. Không nên chờ số chính xác tuyệt đối mới thông báo, nhưng cũng không nên biến một sample thành toàn bộ population.
+Early on, numbers can shift. Do not wait for absolute precision before communicating, but do not treat a sample as the entire population either.
 
-### 6.1. Nêu cohort đã xác nhận
+### 6.1. State the Confirmed Cohort
 
-Ví dụ:
+Example:
 
-> Các lỗi đã được xác nhận trên checkout web tại region A. Chúng tôi đang kiểm tra mobile, region B và các giao dịch được xử lý qua provider dự phòng.
+> Errors are confirmed on web checkout in region A. We are checking mobile, region B, and transactions routed via the backup provider.
 
-### 6.2. Dùng range có phương pháp
+### 6.2. Use Methodical Ranges
 
-Nếu cần đưa số ước lượng:
+If an estimate is needed:
 
-- Nêu đây là range sơ bộ.
-- Nêu nguồn và thời điểm.
-- Giải thích cách xác định.
-- Nêu cohort chưa bao phủ.
-- Cam kết thời điểm cập nhật lại.
+- State it is a preliminary range.
+- State source and timestamp.
+- Explain how it was derived.
+- State uncovered cohorts.
+- Commit to when it will be updated.
 
-Ví dụ:
+Example:
 
-> Ước tính sơ bộ 500–700 logical operations có thể đang pending hoặc chưa xác định outcome, dựa trên payment event stream đến 10:10 UTC. Con số chưa bao gồm các callback đến muộn; reconciliation đang chạy.
+> Preliminary estimate of 500–700 logical operations may be pending or have undetermined outcomes, based on the payment event stream through 10:10 UTC. This excludes late callbacks; reconciliation is running.
 
-Không chọn range chỉ để tạo cảm giác an toàn. Nếu không có cơ sở, nói “chưa thể ước lượng đáng tin cậy”.
+Do not pick a range just to feel reassuring. If there is no basis, say “cannot yet reliably estimate.”
 
-### 6.3. Tránh dùng số requests làm số người dùng
+### 6.3. Avoid Using Request Counts as User Counts
 
-Một người có thể tạo nhiều requests; một logical operation có thể có nhiều attempts. Ghi đúng đơn vị:
+One user can generate many requests; one logical operation can have multiple attempts. Use exact units:
 
 - Requests/attempts.
 - Logical operations.
@@ -312,268 +312,268 @@ Một người có thể tạo nhiều requests; một logical operation có th�
 - Transactions/orders.
 - Sessions.
 
-Không đổi “12.000 requests lỗi” thành “12.000 người dùng bị ảnh hưởng”.
+Do not convert “12,000 failed requests” into “12,000 affected users.”
 
-### 6.4. Tác động có thể thay đổi khi điều tra tiến triển
+### 6.4. Impact Can Change as Investigation Progresses
 
-Khi scope tăng/giảm, nêu:
+When scope grows/shrinks, state:
 
-- Ước tính trước.
-- Ước tính mới.
-- Lý do thay đổi.
-- Evidence mới.
-- Hệ quả đối với người dùng/đội ứng phó.
+- Previous estimate.
+- New estimate.
+- Reason for change.
+- New evidence.
+- Implications for users/response teams.
 
-Không âm thầm sửa số cũ trong một post đã gửi.
+Do not silently edit old numbers in an already-sent post.
 
-## 7. ETA khi chưa biết thời điểm khôi phục
+## 7. ETA When Recovery Time Is Unknown
 
-ETA là một trong những câu hỏi có áp lực cao nhất. Một mốc thời gian không có cơ sở có thể làm các nhóm trì hoãn phương án dự phòng hoặc thông báo sai cho khách hàng.
+ETA is one of the highest-pressure questions. An ungrounded timestamp can cause teams to delay fallback plans or give customers wrong information.
 
-### 7.1. Phân biệt bốn loại thời gian
+### 7.1. Distinguish Four Types of Time
 
-| Loại | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 |---|---|---|
-| **Next update time** | Khi nào sẽ cung cấp thông tin tiếp theo. | Cập nhật lại lúc 10:30 UTC. |
-| **Next decision checkpoint** | Khi nào nhóm đánh giá lại phương án. | Sau khi có provider status và kết quả reconciliation. |
-| **Estimated recovery time** | Ước lượng thời điểm dịch vụ trở lại. | Chưa có ETA đáng tin cậy. |
-| **Target/plan time** | Mốc nội bộ để thực hiện một bước. | Hoàn thành canary rollback trong 10 phút. |
+| **Next update time** | When the next information will be provided. | Next update at 10:30 UTC. |
+| **Next decision checkpoint** | When the team will re-evaluate options. | After provider status and reconciliation results arrive. |
+| **Estimated recovery time** | Estimate of when service returns. | No reliable ETA yet. |
+| **Target/plan time** | Internal target to execute a step. | Complete canary rollback within 10 minutes. |
 
-Không thay thế recovery ETA bằng next update time. Nếu chưa biết khi nào khôi phục, vẫn có thể cam kết thời điểm cập nhật tiếp theo.
+Do not substitute next update time for recovery ETA. Even when recovery time is unknown, you can still commit to the next update time.
 
-### 7.2. Khi không có ETA
+### 7.2. When There Is No ETA
 
-Thông báo tốt:
+Good message:
 
-> Hiện chưa có ETA khôi phục đáng tin cậy. Nhóm đang giới hạn outbound concurrency và kiểm tra trạng thái các payment operations chưa xác định. Chúng tôi sẽ cập nhật lại lúc 10:30 UTC, hoặc sớm hơn nếu có thay đổi ảnh hưởng tới quyết định vận hành.
+> Currently there is no reliable recovery ETA. The team is capping outbound concurrency and checking the status of undetermined payment operations. We will update again at 10:30 UTC, or earlier if a change affects operational decisions.
 
-Thông báo này cung cấp hành động và thời điểm cập nhật mà không bịa recovery time.
+This delivers actions and an update milestone without inventing a recovery time.
 
-### 7.3. Khi có range ước lượng
+### 7.3. When an Estimated Range Exists
 
-Chỉ đưa range khi có cơ sở:
+Provide a range only with basis:
 
-> Dựa trên tốc độ drain backlog trong 15 phút gần nhất, nhóm ước lượng queue có thể trở về ngưỡng vận hành trong 20–35 phút nếu provider tiếp tục ổn định. Đây là estimate có điều kiện; chúng tôi sẽ đánh giá lại sau 10 phút.
+> Based on backlog drain rate over the last 15 minutes, the team estimates the queue may return within operational thresholds in 20–35 minutes if the provider remains stable. This is a conditional estimate; we will re-evaluate in 10 minutes.
 
-Nêu rõ:
+State clearly:
 
-- Dữ liệu dùng để estimate.
-- Giả định phải tiếp tục đúng.
-- Điều kiện làm ETA thay đổi.
-- Thời điểm đánh giá lại.
+- Data used for the estimate.
+- Assumptions that must continue holding.
+- Conditions that invalidate the ETA.
+- Re-evaluation time.
 
-### 7.4. Không biến target nội bộ thành cam kết
+### 7.4. Do Not Turn Internal Targets into Commitments
 
-“Chúng tôi đặt mục tiêu hoàn thành rollback trong 10 phút” khác với “dịch vụ sẽ hồi phục trong 10 phút”. Rollback là một bước; cần thời gian xác nhận user journey, backlog và data correctness.
+“We aim to finish rollback in 10 minutes” differs from “service will recover in 10 minutes.” Rollback is one step; verifying user journeys, backlog, and data correctness takes additional time.
 
-### 7.5. Khi ETA thay đổi
+### 7.5. When ETA Changes
 
-Thông báo:
+Communicate:
 
-1. ETA trước đó và thời điểm đưa ra.
-2. Evidence mới khiến estimate thay đổi.
-3. ETA/range mới hoặc trạng thái chưa xác định.
-4. Hành động đang thực hiện.
+1. Previous ETA and when it was given.
+2. New evidence that changed the estimate.
+3. New ETA/range or undetermined status.
+4. Actions underway.
 5. Next update time.
 
-Không xóa ETA cũ hoặc chỉ sửa tiêu đề incident; người nhận cần hiểu vì sao kế hoạch thay đổi.
+Do not delete the old ETA or just edit the incident title; recipients need to understand why the plan changed.
 
-## 8. Diễn đạt nguyên nhân khi investigation chưa hoàn tất
+## 8. Phrasing Cause When Investigation Is Incomplete
 
-Root cause thường chỉ được xác định sau khi containment và evidence collection. Trong lúc đó, phân biệt:
+Root cause is usually confirmed only after containment and evidence collection. Meanwhile, distinguish:
 
-- **Symptom:** biểu hiện quan sát được.
-- **Trigger:** sự kiện khởi phát gần nhất.
-- **Contributing condition:** điều kiện làm sự cố dễ xảy ra hoặc nặng hơn.
-- **Propagation path:** cách impact lan sang thành phần khác.
-- **Root cause:** cơ chế nền đã được điều tra đủ bằng chứng.
+- **Symptom:** observed manifestation.
+- **Trigger:** most recent initiating event.
+- **Contributing condition:** condition making the incident more likely or severe.
+- **Propagation path:** how impact spreads to other components.
+- **Root cause:** underlying mechanism established with sufficient evidence.
 
-### 8.1. Câu nói phù hợp theo giai đoạn
+### 8.1. Appropriate Phrasing by Phase
 
-| Giai đoạn | Cách diễn đạt |
+| Phase | Phrasing |
 |---|---|
-| Triage ban đầu | “Checkout latency tăng cùng thời điểm provider timeout tăng.” |
-| Có giả thuyết | “Retry amplification là một giả thuyết đang được kiểm tra qua operation traces.” |
-| Có bằng chứng mạnh | “Trace cho thấy nhiều lớp retry làm outbound attempts tăng; nhóm đang xác minh vai trò của provider latency và pool limits.” |
-| Root cause đã xác nhận | “Phân tích trace và fault test xác nhận retry ở gateway và worker không dùng chung deadline budget, làm attempts khuếch đại khi provider chậm.” |
+| Initial triage | “Checkout latency rose at the same time provider timeouts increased.” |
+| Hypothesis formed | “Retry amplification is a hypothesis being tested via operation traces.” |
+| Strong evidence | “Traces show multiple retry layers increasing outbound attempts; verifying roles of provider latency and pool limits.” |
+| Confirmed root cause | “Trace analysis and fault tests confirmed gateway and worker retries do not share a deadline budget, amplifying attempts when the provider slows.” |
 
-### 8.2. Không tuyên bố root cause từ correlation
+### 8.2. Do Not Declare Root Cause from Correlation
 
-Hai metric tăng cùng lúc không chứng minh metric này gây ra metric kia. Cần xem:
+Two metrics rising together does not prove one caused the other. Examine:
 
-- Thứ tự thời gian.
+- Temporal ordering.
 - Logical operation correlation.
-- Các confounders.
-- Thử nghiệm có kiểm soát.
-- Bằng chứng loại trừ giả thuyết khác.
+- Confounders.
+- Controlled testing.
+- Evidence ruling out alternative hypotheses.
 
-### 8.3. Không đổ lỗi trong update
+### 8.3. Avoid Blame in Updates
 
-Tránh:
+Avoid:
 
-> Nhóm gateway đã cấu hình sai khiến hệ thống sập.
+> Gateway team misconfigured settings causing the system to crash.
 
-Thay bằng:
+Replace with:
 
-> Retry policy ở gateway và worker hiện chưa chia sẻ end-to-end deadline budget. Nhóm đang kiểm tra cách policy này khuếch đại outbound traffic khi provider chậm.
+> Retry policies at the gateway and worker do not currently share an end-to-end deadline budget. The team is examining how this policy amplifies outbound traffic when the provider slows.
 
-Thông tin tập trung vào cơ chế và bằng chứng, không gán động cơ hoặc trách nhiệm cá nhân khi điều tra chưa hoàn tất.
+Updates focus on mechanisms and evidence, not attributing motives or personal fault while investigation is incomplete.
 
-## 9. Cập nhật theo nhịp rõ ràng
+## 9. Updating on a Clear Cadence
 
-Người nhận cần biết khi nào sẽ có update tiếp theo, kể cả khi chưa có thay đổi lớn.
+Recipients need to know when the next update will arrive, even when there is no major change.
 
-### 9.1. Chọn cadence theo severity và tốc độ thay đổi
+### 9.1. Choose Cadence by Severity and Rate of Change
 
-Ví dụ policy tham khảo:
+Illustrative reference policy:
 
-| Tình huống | Nhịp cập nhật gợi ý |
+| Situation | Suggested Update Cadence |
 |---|---|
-| Major incident đang lan rộng | 10–15 phút hoặc khi có thay đổi quyết định. |
-| Incident nghiêm trọng đã containment | 20–30 phút. |
-| Điều tra sau khi user impact đã ổn định | 30–60 phút hoặc theo checkpoint. |
-| Theo dõi recovery/backlog/reconciliation | Theo mốc metric và business cycle. |
-| Post-incident follow-up | Theo lịch review action items. |
+| Major incident actively expanding | 10–15 minutes or upon decision change. |
+| Severe incident post-containment | 20–30 minutes. |
+| Investigation after user impact stabilized | 30–60 minutes or by checkpoint. |
+| Monitoring recovery/backlog/reconciliation | Tied to metric milestones and business cycles. |
+| Post-incident follow-up | Per action item review schedule. |
 
-Các mốc này không phải SLA chung. Incident Commander/communications lead điều chỉnh theo impact, tốc độ thay đổi và nhu cầu của người nhận.
+These timings are not universal SLAs. The Incident Commander/communications lead adjusts them by impact, rate of change, and recipient needs.
 
-### 9.2. Mỗi update phải có giá trị mới
+### 9.2. Every Update Must Add Value
 
-Nếu không có thay đổi, không cần tạo cảm giác đang có phát hiện mới. Có thể nói:
+If nothing changed, do not create the impression of new discoveries. You can say:
 
-> Chưa có thay đổi được xác nhận kể từ cập nhật 10:00 UTC. Checkout ở region A tiếp tục trong baseline; reconciliation cho pending payments vẫn đang chạy. Next update lúc 10:30 UTC.
+> No confirmed changes since the 10:00 UTC update. Checkout in region A remains within baseline; reconciliation for pending payments is still running. Next update at 10:30 UTC.
 
-### 9.3. Không im lặng vì chưa có root cause
+### 9.3. Do Not Go Silent Because Root Cause Is Unknown
 
-Có thể cập nhật:
+You can still update:
 
 - User impact.
 - Containment status.
 - Data safety checks.
-- Scope còn đang điều tra.
+- Scope still under investigation.
 - Next decision checkpoint.
-- Hành động người nhận cần làm.
+- Actions recipients need to take.
 
-Root cause chưa rõ không có nghĩa toàn bộ thông tin đều chưa rõ.
+Unknown root cause does not mean all information is unknown.
 
-### 9.4. Khi nào cần update ngay?
+### 9.4. When Is an Immediate Update Required?
 
-- Scope tăng hoặc có cohort mới bị ảnh hưởng.
-- Data/security/safety risk được phát hiện.
-- Containment thất bại hoặc có side effect.
-- ETA/plan thay đổi đáng kể.
-- Người nhận cần dừng, chuyển hoặc thực hiện hành động.
-- Một thông tin trước đó được xác định là sai.
+- Scope grows or a new cohort is affected.
+- A data/security/safety risk is discovered.
+- Containment fails or causes side effects.
+- ETA/plan changes significantly.
+- Recipients must stop, switch, or take an action.
+- Previous information is determined to be wrong.
 
-Không chờ đến lịch update kế tiếp khi thông tin mới làm thay đổi quyết định.
+Do not wait for the next scheduled update when new information changes decisions.
 
-## 10. Quản lý thông tin mâu thuẫn
+## 10. Managing Conflicting Information
 
-Trong incident, các nguồn có thể không đồng thuận vì chúng quan sát những lớp khác nhau.
+During an incident, sources may disagree because they observe different layers.
 
-Ví dụ:
+Examples:
 
-- Dashboard API báo success 99%.
-- RUM báo checkout completion giảm.
-- Provider dashboard báo bình thường.
-- Support nhận nhiều phản ánh thanh toán pending.
+- API dashboard shows 99% success.
+- RUM shows checkout completion dropping.
+- Provider dashboard reports normal.
+- Support receives many reports of pending payments.
 
-Không nên chọn một nguồn rồi bỏ qua các nguồn còn lại.
+Do not pick one source and ignore the others.
 
-### 10.1. Kiểm tra định nghĩa và scope
+### 10.1. Check Definitions and Scope
 
-Đối chiếu:
+Compare:
 
-- Request-level hay logical-operation-level?
-- Client-side hay server-side?
-- Region/cohort nào?
-- Time window và timezone?
+- Request-level or logical-operation-level?
+- Client-side or server-side?
+- Which region/cohort?
+- Time window and timezone?
 - Sample count?
-- Có sampling/drop events?
-- Event-time hay ingestion-time?
-- Metric có bao gồm pending/unknown?
+- Any sampling/dropped events?
+- Event-time or ingestion-time?
+- Does the metric include pending/unknown?
 
-### 10.2. Bảng xử lý mâu thuẫn
+### 10.2. Reconciliation Table for Conflicting Signals
 
-| Nguồn | Điều đang đo | Giới hạn có thể có |
+| Source | What It Measures | Possible Limitations |
 |---|---|---|
-| API gateway | HTTP response success | Không chứng minh final business outcome. |
-| RUM/synthetic | User journey | Coverage phụ thuộc client/region/sample. |
-| Provider dashboard | Provider-side status | Có thể có ingestion delay hoặc định nghĩa khác. |
-| Support tickets | User reports | Không đại diện toàn population. |
-| Ledger/reconciliation | Final transaction state | Có thể đến muộn. |
+| API gateway | HTTP response success | Does not prove final business outcome. |
+| RUM/synthetic | User journey | Coverage depends on client/region/sample. |
+| Provider dashboard | Provider-side status | May have ingestion delay or different definitions. |
+| Support tickets | User reports | Not representative of entire population. |
+| Ledger/reconciliation | Final transaction state | Can arrive late. |
 
-### 10.3. Thông báo mâu thuẫn mà không chọn phe
+### 10.3. Communicate Conflicts Without Taking Sides
 
-> API response metrics đang trở lại baseline, nhưng RUM checkout completion và support reports vẫn cho thấy một số giao dịch pending. Hai nguồn đo các bước khác nhau của journey. Nhóm đang đối chiếu logical operation references trước khi xác nhận user recovery.
+> API response metrics are returning to baseline, while RUM checkout completion and support reports still indicate pending transactions. The two sources measure different steps of the journey. The team is reconciling logical operation references before confirming user recovery.
 
-### 10.4. Khi chưa giải thích được mâu thuẫn
+### 10.4. When a Conflict Cannot Yet Be Explained
 
-Nói rõ:
+State clearly:
 
-- Hai nguồn khác nhau ở điểm nào.
-- Chưa xác định được nguyên nhân khác biệt.
-- Quyết định tạm thời dựa trên nguồn nào và vì sao.
-- Bước kiểm tra tiếp theo.
-- Thời điểm cập nhật.
+- Where the two sources differ.
+- That the cause of the discrepancy is undetermined.
+- Which source interim decisions rely on and why.
+- Next verification step.
+- Next update time.
 
-Không ép các dữ liệu về một con số tổng hợp khi semantics chưa tương thích.
+Do not force incompatible metrics into a single aggregate figure.
 
-## 11. Đính chính thông tin đã gửi
+## 11. Issuing Corrections for Sent Information
 
-Đính chính nhanh và rõ giúp giữ niềm tin. Không cần đợi có lời giải thích hoàn chỉnh mới sửa một claim sai.
+Quick, clear corrections preserve trust. Do not wait for a complete explanation before fixing a wrong claim.
 
-### 11.1. Cấu trúc correction
+### 11.1. Correction Structure
 
-1. **Nêu rõ đây là đính chính.**
-2. Trích ngắn thông tin trước đó và chỉ ra phần không chính xác.
-3. Đưa thông tin hiện đã được xác nhận.
-4. Giải thích evidence mới hoặc lỗi đo lường.
-5. Nêu ảnh hưởng tới quyết định/hành động.
-6. Ghi timestamp và next update.
+1. **State clearly that this is a correction.**
+2. Briefly quote the prior claim and identify what is inaccurate.
+3. Provide the currently verified information.
+4. Explain new evidence or measurement error.
+5. State impact on decisions/actions.
+6. Record timestamp and next update.
 
-Ví dụ:
+Example:
 
-> **Đính chính — 10:22 UTC:** Cập nhật 10:00 nói rằng chỉ region A bị ảnh hưởng. Phân tích synthetic và checkout traces mới xác nhận region B cũng có degradation ở mobile cohort. Phạm vi hiện đã xác nhận gồm web tại region A và mobile tại region B. Nhóm đang kiểm tra các cohort còn lại; thông tin trước đó không đủ coverage để kết luận toàn bộ region khác không bị ảnh hưởng.
+> **Correction — 10:22 UTC:** The 10:00 update stated only region A was affected. New synthetic and checkout trace analysis confirms region B also has degradation in the mobile cohort. Confirmed scope now includes web in region A and mobile in region B. The team is checking remaining cohorts; earlier data lacked coverage to conclude all other regions were unaffected.
 
-### 11.2. Không âm thầm sửa lịch sử
+### 11.2. Do Not Silently Edit History
 
-Nếu dùng một incident channel hoặc status thread:
+If using an incident channel or status thread:
 
-- Gửi correction mới trong cùng thread.
-- Gắn link tới message cũ nếu cần.
-- Giữ timestamp và audit trail.
-- Cập nhật pinned summary/current status.
-- Thông báo trực tiếp tới nhóm đã hành động dựa trên thông tin sai.
+- Post a new correction in the same thread.
+- Link to the old message if needed.
+- Preserve timestamps and audit trail.
+- Update the pinned summary/current status.
+- Directly notify teams that acted on the wrong info.
 
-### 11.3. Nếu thông tin sai đã dẫn tới hành động
+### 11.3. If Wrong Information Led to Action
 
-Ưu tiên:
+Prioritize:
 
-- Xác định ai đã nhận thông tin.
-- Dừng hoặc đảo ngược hành động không còn an toàn.
-- Kiểm tra side effects.
-- Gửi correction tới đúng audience.
-- Ghi quyết định và impact.
+- Identifying who received the info.
+- Stopping or reversing unsafe actions.
+- Checking side effects.
+- Sending the correction to the exact audience.
+- Recording the decision and impact.
 
-Đừng chỉ sửa văn bản rồi giả định mọi người đã đọc.
+Do not merely edit text and assume everyone re-read it.
 
-## 12. Phân biệt “đang điều tra”, “đã xác nhận” và “đã khôi phục”
+## 12. Distinguishing “Investigating,” “Confirmed,” and “Recovered”
 
-Ba trạng thái này thường bị dùng lẫn lộn.
+These states are often mixed up.
 
-| Trạng thái | Có nghĩa | Không có nghĩa |
+| State | Means | Does Not Mean |
 |---|---|---|
-| **Investigating** | Đang thu thập/đối chiếu evidence. | Đã xác định nguyên nhân. |
-| **Mitigated** | Một biện pháp đã giảm hoặc ngăn impact. | Mọi user journey đã hồi phục. |
-| **Monitoring recovery** | Metrics đang được theo dõi sau mitigation. | Backlog/data đã được reconcile. |
-| **Service recovered** | User-facing service đáp ứng recovery criteria trong scope. | Root cause đã được sửa triệt để. |
-| **Incident resolved** | Các điều kiện kết thúc response theo policy đã đạt. | Không còn follow-up actions. |
-| **Postmortem complete** | Phân tích và actions đã được ghi nhận. | Mọi action đã Done. |
+| **Investigating** | Collecting/cross-checking evidence. | Cause is identified. |
+| **Mitigated** | A measure reduced or stopped impact. | All user journeys recovered. |
+| **Monitoring recovery** | Metrics being watched post-mitigation. | Backlog/data reconciled. |
+| **Service recovered** | User-facing service meets recovery criteria in scope. | Root cause permanently fixed. |
+| **Incident resolved** | Policy conditions to end response are met. | No follow-up actions remain. |
+| **Postmortem complete** | Analysis and actions recorded. | All actions are Done. |
 
-### 12.1. Recovery cần nhiều tín hiệu
+### 12.1. Recovery Requires Multiple Signals
 
-Không chỉ nhìn CPU/error rate. Kiểm tra:
+Do not look only at CPU/error rate. Check:
 
 - User journey SLI.
 - Logical operation outcomes.
@@ -582,76 +582,76 @@ Không chỉ nhìn CPU/error rate. Kiểm tra:
 - Dependency health.
 - Telemetry freshness.
 - Region/tenant/client coverage.
-- Side effects và reconciliation.
+- Side effects and reconciliation.
 
-### 12.2. Dùng từ “mitigated” khi phù hợp
+### 12.2. Use “Mitigated” When Appropriate
 
-Nếu đã giảm concurrency và checkout ổn định nhưng reconciliation chưa xong:
+If concurrency was reduced and checkout stabilized, yet reconciliation is unfinished:
 
-> Tác động tới checkout đã được giảm đáng kể; service đang trong giai đoạn theo dõi recovery. Các payment operations pending vẫn được đối soát, nên incident chưa được tuyên bố resolved.
+> Checkout impact has been significantly reduced; the service is in recovery monitoring. Pending payment operations are still being reconciled, so the incident is not yet declared resolved.
 
-### 12.3. Root cause có thể chưa biết khi service đã hồi phục
+### 12.3. Root Cause May Remain Unknown After Service Recovers
 
-Có thể khôi phục bằng rollback/failover trước khi hiểu đầy đủ cơ chế. Thông báo rõ:
+Rollback/failover can restore service before the mechanism is fully understood. State clearly:
 
-> User-facing service đã trở lại ngưỡng vận hành trong scope đã kiểm tra. Root cause vẫn đang được điều tra và sẽ được cập nhật trong post-incident review.
+> User-facing service has returned within operational thresholds across checked scope. Root cause remains under investigation and will be covered in the post-incident review.
 
-## 13. Viết thông báo theo nhu cầu của từng audience
+## 13. Writing Updates for Each Audience's Needs
 
-Không phải mọi người cần cùng một mức chi tiết. Nhưng mọi audience phải nhận cùng một trạng thái sự thật, cùng mức uncertainty và cùng next update time.
+Not everyone needs the same level of detail. Yet every audience must receive the same factual state, the same uncertainty level, and the same next update time.
 
-| Audience nội bộ | Cần biết | Không nên gửi |
+| Internal Audience | Needs to Know | Should Not Send |
 |---|---|---|
-| **Incident responders** | Facts, hypotheses, scope, tests, owners, decisions, blockers. | Tóm tắt mơ hồ không có evidence. |
-| **Engineering/service teams** | Dependency impact, actions cần phối hợp, rollout/rollback guard. | Root cause chưa xác nhận như sự thật. |
-| **Support/customer success** | Cohort bị ảnh hưởng, điều có thể nói, điều chưa được hứa, escalation route. | Raw speculation hoặc ETA không có căn cứ. |
-| **Product/business** | User/business impact, options, risk, decision needed, next checkpoint. | Chi tiết log không gắn với quyết định. |
-| **Leadership** | Severity, scope, confidence, mitigation, risk còn lại, resource/decision needs. | Một con số đơn lẻ thiếu context. |
-| **Security/data/legal** | Data/access exposure, evidence gaps, preservation và notification decision. | Khẳng định “không có breach/loss” khi chưa điều tra đủ. |
-| **On-call kế tiếp** | Current knowns/unknowns, action status, handoff, next checks. | Timeline dài không có current state. |
+| **Incident responders** | Facts, hypotheses, scope, tests, owners, decisions, blockers. | Vague summaries lacking evidence. |
+| **Engineering/service teams** | Dependency impact, actions to coordinate, rollout/rollback guards. | Unconfirmed root cause stated as fact. |
+| **Support/customer success** | Affected cohort, what can be said, what cannot be promised, escalation route. | Raw speculation or ungrounded ETA. |
+| **Product/business** | User/business impact, options, risks, decisions needed, next checkpoint. | Log details unrelated to decisions. |
+| **Leadership** | Severity, scope, confidence, mitigation, remaining risks, resource/decision needs. | Isolated numbers without context. |
+| **Security/data/legal** | Data/access exposure, evidence gaps, preservation and notification decisions. | Claiming “no breach/loss” before adequate investigation. |
+| **Next on-call shift** | Current knowns/unknowns, action status, handoff, next checks. | Long timeline lacking current state. |
 
-### 13.1. Kỹ thuật cần chi tiết, lãnh đạo cần quyết định
+### 13.1. Engineering Needs Details; Leadership Needs Decisions
 
-Technical update có thể nói:
+A technical update might say:
 
-> Attempts/logical operation tăng từ 1,1 lên 3,8 ở provider A; outbound pool pending tăng tại payment worker. Trace coverage hiện đạt 72%, chưa đủ để xác định toàn bộ retries ở client layer.
+> Attempts/logical operation rose from 1.1 to 3.8 on provider A; outbound pool pending rose in payment workers. Trace coverage is currently 72%, insufficient to capture all client-layer retries.
 
 Leadership update:
 
-> Checkout degradation đã được xác nhận ở region A. Nhóm đã giới hạn outbound concurrency để giảm lan truyền; trạng thái cuối của một số payment operations vẫn chưa xác định. Cần duy trì reconciliation và chưa thể xác nhận data impact bằng 0. Quyết định cần lúc này là giữ capacity cho payment/data team tới khi đối soát hoàn tất.
+> Checkout degradation is confirmed in region A. The team capped outbound concurrency to limit propagation; final status of some payment operations remains undetermined. Reconciliation must continue and zero data impact cannot yet be confirmed. The decision needed now is retaining capacity for the payment/data team until reconciliation completes.
 
-### 13.2. Support cần câu trả lời có thể sử dụng
+### 13.2. Support Needs Actionable Answers
 
-Ví dụ:
+Example:
 
-> Một số khách hàng có thể thấy thanh toán đang xử lý lâu hơn bình thường. Hiện chưa xác nhận trạng thái cuối cho mọi giao dịch bị timeout. Vui lòng không hướng dẫn khách hàng gửi lại thanh toán khi giao dịch cũ chưa được kiểm tra; chuyển các trường hợp pending quá deadline theo payment escalation runbook.
+> Some customers may see payments taking longer than normal. Final state for all timed-out transactions is not yet confirmed. Please do not advise customers to resubmit payments before prior transactions are checked; escalate pending cases past deadline per the payment escalation runbook.
 
-### 13.3. Không để các audience nhận các phiên bản sự thật khác nhau
+### 13.3. Do Not Give Audiences Different Versions of the Truth
 
-Có thể thay đổi độ sâu và từ ngữ, nhưng không thay:
+Depth and wording may vary, but never alter:
 
-- Scope đã xác nhận.
-- Mức độ certainty.
+- Confirmed scope.
+- Certainty level.
 - ETA/recovery status.
 - Data/security caveats.
-- Hành động được phép.
+- Permitted actions.
 - Next update time.
 
-Nếu technical team biết một rủi ro mới mà support chưa biết, phải có cơ chế cập nhật kịp thời trước khi support tiếp tục đưa ra hướng dẫn cũ.
+If the technical team learns of a new risk unknown to Support, notify Support promptly before they continue giving outdated guidance.
 
-## 14. Cấu trúc một incident update rõ ràng
+## 14. Structure of a Clear Incident Update
 
-Một update ngắn có thể dùng cấu trúc:
+A short update can follow this structure:
 
-1. **Status:** incident đang ở trạng thái nào.
-2. **Impact:** ai/điều gì bị ảnh hưởng, trong scope nào.
-3. **Known facts:** điều đã xác nhận, nguồn và timestamp.
-4. **Unknowns:** câu hỏi còn mở và giới hạn evidence.
-5. **Actions:** containment/investigation đang thực hiện, owner nếu cần.
-6. **Ask/decision:** người nhận cần làm gì hoặc quyết định gì.
-7. **Next update:** mốc cập nhật tiếp theo.
+1. **Status:** what state the incident is in.
+2. **Impact:** who/what is affected, in what scope.
+3. **Known facts:** confirmed items, source, and timestamp.
+4. **Unknowns:** open questions and evidence gaps.
+5. **Actions:** containment/investigation underway, owner if needed.
+6. **Ask/decision:** what recipients need to do or decide.
+7. **Next update:** next update milestone.
 
-### 14.1. Mẫu ngắn
+### 14.1. Short Template
 
 ~~~text
 [INCIDENT ID] — [STATUS] — Updated [UTC timestamp]
@@ -675,7 +675,7 @@ Next update:
 [Absolute time and timezone]
 ~~~
 
-### 14.2. Mẫu khi chưa có ETA
+### 14.2. Template When There Is No ETA
 
 ~~~text
 Status: Investigating / Mitigated / Monitoring recovery
@@ -696,7 +696,7 @@ Next update:
 [Time + timezone]
 ~~~
 
-### 14.3. Mẫu khi thông tin mới làm thay đổi scope
+### 14.3. Template When New Info Changes Scope
 
 ~~~text
 Scope update — [timestamp]
@@ -720,157 +720,157 @@ Next update:
 [Time + timezone]
 ~~~
 
-### 14.4. Giữ summary ở đầu thread
+### 14.4. Keep a Summary at the Top of the Thread
 
-Trong channel dài, người mới tham gia không nên phải đọc hàng trăm tin nhắn để biết trạng thái hiện tại. Duy trì một pinned/current summary có:
+In long channels, newcomers should not have to read hundreds of messages to learn current state. Maintain a pinned/current summary containing:
 
-- Status và last updated.
+- Status and last updated.
 - Confirmed impact.
 - Current containment.
 - Main unknowns.
 - Owners/next actions.
 - Next update time.
-- Link tới timeline/evidence.
+- Link to timeline/evidence.
 
-Không xóa các update lịch sử; summary chỉ là snapshot hiện tại.
+Do not delete historical updates; the summary is only the current snapshot.
 
-## 15. Phân vai truyền thông trong Incident Command
+## 15. Communication Roles in Incident Command
 
-Thông tin không nhất quán thường xuất hiện khi nhiều người cùng gửi update nhưng không có người duy trì trạng thái chung.
+Inconsistent information often appears when multiple people post updates without someone maintaining the shared state.
 
-| Vai trò | Trách nhiệm truyền thông |
+| Role | Communication Responsibility |
 |---|---|
-| **Incident Commander (IC)** | Chốt response priorities, decision và thông điệp trạng thái chung. |
-| **Communications lead** | Soạn/đăng update, quản lý cadence, audience và corrections. |
-| **Technical lead** | Cung cấp facts/hypotheses, evidence, confidence và next tests. |
-| **Scribe** | Ghi timeline, decisions, assumptions, owner và timestamp. |
-| **Service owner** | Xác nhận service scope, SLI và recovery criteria. |
-| **Support liaison** | Chuyển câu hỏi/impact từ support và cung cấp approved wording. |
-| **Security/data liaison** | Xác nhận cách diễn đạt liên quan security/privacy/data. |
+| **Incident Commander (IC)** | Finalize response priorities, decisions, and shared status messaging. |
+| **Communications lead** | Draft/post updates, manage cadence, audiences, and corrections. |
+| **Technical lead** | Supply facts/hypotheses, evidence, confidence, and next tests. |
+| **Scribe** | Record timeline, decisions, assumptions, owners, and timestamps. |
+| **Service owner** | Confirm service scope, SLIs, and recovery criteria. |
+| **Support liaison** | Relay questions/impact from support and distribute approved wording. |
+| **Security/data liaison** | Validate phrasing related to security/privacy/data. |
 
-### 15.1. IC không cần tự viết mọi thông báo
+### 15.1. The IC Does Not Have to Write Every Notice
 
-Communications lead có thể soạn và điều phối, nhưng status quan trọng phải được IC/đúng decision owner xác nhận theo policy. Technical lead chịu trách nhiệm độ chính xác kỹ thuật của facts; người viết không tự diễn giải một metric thành kết luận root cause.
+The communications lead can draft and coordinate, while critical status changes must be confirmed by the IC or appropriate decision owner per policy. The technical lead owns technical accuracy of facts; writers must not extrapolate a metric into a root cause conclusion.
 
-### 15.2. Một nguồn trạng thái chung
+### 15.2. One Shared Source of Status
 
-Có thể dùng incident channel, incident doc hoặc status record làm source of truth. Các kênh khác nên link tới nguồn này và ghi thời điểm snapshot. Nếu cần thông báo riêng cho leadership/support, lấy nội dung từ cùng confirmed facts.
+An incident channel, incident doc, or status record can serve as the source of truth. Other channels should link to this source and include the snapshot time. When writing tailored updates for leadership/support, draw from the same confirmed facts.
 
-### 15.3. Ghi decision riêng với message
+### 15.3. Record Decisions Separately from Messages
 
-Message truyền thông có thể ngắn; decision log phải lưu:
+Communication messages can be brief; the decision log must store:
 
-- Quyết định.
-- Người quyết định.
-- Thời điểm.
+- Decision.
+- Decision maker.
+- Timestamp.
 - Evidence/assumptions.
-- Alternatives được cân nhắc.
+- Alternatives considered.
 - Risk/trade-off.
-- Điều kiện review lại.
+- Re-evaluation conditions.
 
-Điều này giúp phân biệt “đã thông báo” với “đã quyết định”.
+This distinguishes “communicated” from “decided.”
 
-## 16. Ngôn ngữ nên dùng và nên tránh
+## 16. Language to Use and Language to Avoid
 
-| Tránh | Vì sao | Nên dùng |
+| Avoid | Why | Use Instead |
 |---|---|---|
-| “Mọi thứ đã ổn.” | Không có scope/criteria. | “Checkout tại region A đạt SLO trong 15 phút; các region khác đang được xác minh.” |
-| “Chắc chắn do vendor.” | Kết luận sớm. | “Provider latency tăng đồng thời với errors; provider path đang được điều tra.” |
-| “Không có dữ liệu bị mất.” | Có thể chưa đối soát. | “Chưa ghi nhận mất dữ liệu trong nguồn đã kiểm tra; reconciliation còn chạy.” |
-| “Chỉ một vài khách hàng.” | Không có denominator/cohort. | “Hiện xác nhận một số tenants ở region A; phạm vi đầy đủ chưa chốt.” |
-| “Sẽ xong trong 10 phút.” | ETA có thể không có căn cứ. | “Rollback dự kiến mất 10 phút; recovery sẽ được xác nhận riêng sau kiểm tra user journey.” |
-| “Không có gì mới.” | Không cho biết điều gì đang được theo dõi. | “Chưa có thay đổi ở checkout SLI; backlog và unknown payment vẫn đang được kiểm tra.” |
-| “Team X làm sai.” | Blame và chưa đủ evidence. | “Policy hiện tại chưa có shared deadline budget giữa các lớp retry.” |
-| “Không thấy lỗi.” | Không rõ coverage. | “Không có lỗi trong dashboard X tới 10:15 UTC; synthetic region B chưa có sample.” |
-| “Đã fix.” | Không rõ fix/rollout/verification. | “Mitigation đã deploy; đang xác minh recovery và data state.” |
+| “Everything is fine.” | No scope/criteria. | “Checkout in region A met SLO for 15 minutes; other regions are being verified.” |
+| “Definitely vendor's fault.” | Premature conclusion. | “Provider latency rose simultaneously with errors; provider path is under investigation.” |
+| “No data was lost.” | Reconciliation may be unfinished. | “No data loss recorded in checked sources; reconciliation remains running.” |
+| “Just a few customers.” | No denominator/cohort. | “Confirmed some tenants in region A; full scope not yet finalized.” |
+| “Fixed in 10 minutes.” | ETA may lack basis. | “Rollback is planned to take 10 minutes; recovery will be verified separately after checking user journeys.” |
+| “Nothing new.” | Does not tell what is being watched. | “No change in checkout SLI; backlog and unknown payments continue to be checked.” |
+| “Team X messed up.” | Blame and insufficient evidence. | “Current policy lacks a shared deadline budget across retry layers.” |
+| “No errors seen.” | Coverage unclear. | “No errors on dashboard X up to 10:15 UTC; region B synthetics lack samples.” |
+| “Fixed.” | Fix/rollout/verification unclear. | “Mitigation deployed; verifying recovery and data state.” |
 
-### 16.1. Dùng động từ chính xác
+### 16.1. Use Precise Verbs
 
-- “Quan sát thấy” cho telemetry.
-- “Xác nhận” khi đã có evidence/authority.
-- “Ước tính” cho số/range.
-- “Giả thuyết” cho lời giải thích chưa kiểm chứng.
-- “Đang kiểm tra” cho hoạt động investigation.
-- “Đã triển khai” cho implementation.
-- “Đã giảm impact” cho mitigation.
-- “Đã khôi phục” chỉ khi recovery criteria đạt.
+- “Observed” for telemetry.
+- “Confirmed” when supported by evidence/authority.
+- “Estimated” for derived numbers/ranges.
+- “Hypothesized” for untested explanations.
+- “Checking/investigating” for active investigation.
+- “Deployed/applied” for implementation.
+- “Reduced impact” for mitigation.
+- “Recovered” only when recovery criteria are met.
 
-### 16.2. Tránh ngôn ngữ tuyệt đối nếu scope chưa rõ
+### 16.2. Avoid Absolutes If Scope Is Unclear
 
-Không dùng “tất cả”, “không ai”, “không bao giờ”, “hoàn toàn” nếu evidence chỉ cover một cohort/time window. Thêm scope ngay trong câu.
+Do not use “all,” “nobody,” “never,” or “completely” if evidence covers only one cohort/time window. Put the scope right inside the sentence.
 
-### 16.3. Không dùng jargon để che uncertainty
+### 16.3. Do Not Use Jargon to Mask Uncertainty
 
-“Transient infra blip” hoặc “eventual consistency issue” không giúp người nhận hiểu impact. Dùng ngôn ngữ mô tả điều xảy ra và hệ quả:
+“Transient infra blip” or “eventual consistency issue” does not help recipients understand impact. Use words describing what happened and the consequence:
 
-> Một số payment confirmations đến chậm; các operation chưa có final state được giữ ở pending và đang được reconciliation.
+> Some payment confirmations are arriving late; operations without a final state are held in pending and currently undergoing reconciliation.
 
-## 17. Quản lý câu hỏi chưa thể trả lời
+## 17. Managing Questions That Cannot Yet Be Answered
 
-Một câu hỏi chưa có câu trả lời vẫn cần được ghi nhận và giao owner.
+An unanswered question still needs to be logged and assigned an owner.
 
-### 17.1. Question register
+### 17.1. Question Register
 
-| Câu hỏi | Vì sao quan trọng | Owner | Cách trả lời | Next check |
+| Question | Why It Matters | Owner | How to Answer | Next Check |
 |---|---|---|---|---|
-| Có duplicate payment không? | Data/financial impact. | Payment data owner | Ledger/provider reconciliation. | 10:30 UTC |
-| Region B có bị ảnh hưởng? | Scope và customer comms. | Regional service owner | Segment RUM/SLI. | 10:20 UTC |
-| Provider đã capture request timeout? | Không được hướng dẫn user retry. | Provider integration lead | Status lookup theo stable reference. | 10:25 UTC |
-| Backlog drain khi nào? | Business deadline. | Queue owner | Throughput/oldest age trend. | 10:30 UTC |
+| Are there duplicate payments? | Data/financial impact. | Payment data owner | Ledger/provider reconciliation. | 10:30 UTC |
+| Is region B affected? | Scope and customer comms. | Regional service owner | Segment RUM/SLI. | 10:20 UTC |
+| Did provider capture timed-out requests? | Must not advise user retries. | Provider integration lead | Status lookup by stable reference. | 10:25 UTC |
+| When will backlog drain? | Business deadline. | Queue owner | Throughput/oldest age trend. | 10:30 UTC |
 
-### 17.2. Phân loại câu hỏi
+### 17.2. Classifying Questions
 
-- **Decision-critical:** cần trả lời trước một hành động.
-- **Impact-critical:** ảnh hưởng tới scope/communication.
-- **Safety/data-critical:** cần kiểm tra ngay, có thể yêu cầu containment.
-- **Root-cause investigation:** quan trọng nhưng có thể chờ sau containment.
-- **Post-incident:** cần follow-up nhưng không cản response hiện tại.
+- **Decision-critical:** must be answered before an action.
+- **Impact-critical:** affects scope/communication.
+- **Safety/data-critical:** requires immediate check, may require containment.
+- **Root-cause investigation:** important, can wait until after containment.
+- **Post-incident:** needs follow-up without blocking current response.
 
-### 17.3. Không để câu hỏi lặp lại trong nhiều channel
+### 17.3. Do Not Repeat Questions Across Channels
 
-Ghi một register/source of truth. Khi có câu trả lời, cập nhật register và link trong các thread liên quan. Nếu câu hỏi thay đổi, giữ history và nêu rõ phạm vi mới.
+Keep one register / source of truth. When an answer arrives, update the register and link it in relevant threads. If a question evolves, keep history and clearly note the updated scope.
 
-## 18. Khi evidence thay đổi hoặc bị bác bỏ
+## 18. When Evidence Changes or Is Refuted
 
-Trong điều tra, một giả thuyết có thể được củng cố hoặc loại bỏ. Việc thay đổi quan điểm là bình thường nếu thông tin được cập nhật minh bạch.
+During investigation, a hypothesis may be strengthened or eliminated. Changing one's view is normal when updates are communicated transparently.
 
-### 18.1. Mẫu chuyển giả thuyết thành kết luận
+### 18.1. Turning a Hypothesis into a Conclusion
 
-**Trước:**
+**Before:**
 
-> Retry amplification có thể góp phần làm outbound pool cạn; nhóm đang đối chiếu attempts theo logical operation.
+> Retry amplification may be contributing to outbound pool exhaustion; team is checking attempts per logical operation.
 
-**Sau khi xác minh:**
+**After verification:**
 
-> Trace correlation cho thấy gateway và worker cùng retry một logical operation mà không chia sẻ deadline budget. Fault test tái hiện attempts tăng và pool pending. Đây là một contributing mechanism đã được xác nhận; provider latency là trigger trong incident này.
+> Trace correlation shows gateway and worker both retry a single logical operation without sharing a deadline budget. Fault testing reproduced elevated attempts and pool pending. This is a confirmed contributing mechanism; provider latency was the trigger in this incident.
 
-### 18.2. Mẫu loại bỏ giả thuyết
+### 18.2. Eliminating a Hypothesis
 
-> Giả thuyết DB lock contention hiện không được evidence ủng hộ: lock wait không tăng trong cohort bị ảnh hưởng và query traces không tương quan với latency spike. Nhóm chuyển trọng tâm sang payment dependency path.
+> The DB lock contention hypothesis is currently not supported by evidence: lock wait did not increase in the affected cohort and query traces do not correlate with the latency spike. The team is shifting focus to the payment dependency path.
 
-### 18.3. Không che giấu giả thuyết sai
+### 18.3. Do Not Hide Wrong Hypotheses
 
-Không cần xin lỗi vì một giả thuyết được gắn nhãn đúng và được kiểm tra. Nhưng nếu nó đã được thông báo như fact, phải đính chính rõ và ghi tác động của thông tin sai.
+No apology is needed for a properly labeled hypothesis that was tested. However, if it was communicated as fact, issue a clear correction and record the impact of the inaccurate claim.
 
-## 19. Truyền thông khi các nhóm chưa đồng thuận
+## 19. Communicating When Teams Disagree
 
-Các nhóm có thể nhìn cùng incident từ những mục tiêu khác nhau:
+Teams may view the same incident through different priorities:
 
-- SRE ưu tiên containment và blast radius.
-- Product ưu tiên user journey/business commitments.
-- Data team ưu tiên consistency và audit.
-- Security ưu tiên exposure và evidence preservation.
-- Support ưu tiên câu trả lời cho khách hàng.
+- SRE prioritizes containment and blast radius.
+- Product prioritizes user journeys/business commitments.
+- Data team prioritizes consistency and auditability.
+- Security prioritizes exposure and evidence preservation.
+- Support prioritizes answers for customers.
 
-### 19.1. Phân biệt bất đồng về fact và bất đồng về risk tolerance
+### 19.1. Separate Fact Disagreements from Risk-Tolerance Disagreements
 
-**Fact disagreement:** dữ liệu hoặc định nghĩa chưa thống nhất. Cần kiểm tra nguồn, scope, semantics và timestamp.
+**Fact disagreement:** data or definitions do not align. Check sources, scope, semantics, and timestamps.
 
-**Risk-tolerance disagreement:** mọi người đồng ý facts nhưng khác nhau về mức rủi ro có thể chấp nhận. Cần decision owner có thẩm quyền.
+**Risk-tolerance disagreement:** everyone agrees on facts but differs on acceptable risk. Needs an authorized decision owner.
 
-Không dùng tranh luận priority để thay thế việc giải quyết fact disagreement.
+Do not use priority arguments as a substitute for resolving fact disagreements.
 
-### 19.2. Mẫu ghi bất đồng
+### 19.2. Disagreement Record Template
 
 ~~~text
 Question:
@@ -895,55 +895,55 @@ Next checkpoint:
 [Time + evidence expected]
 ~~~
 
-### 19.3. Không tạo đồng thuận giả
+### 19.3. Do Not Manufacture False Consensus
 
-Nếu chưa đồng thuận, ghi rõ ai quyết định và trên cơ sở nào. Đừng viết “các nhóm đã thống nhất” khi thực tế chỉ có một người quyết định hoặc một nhóm chưa được tham vấn.
+If consensus is absent, state who decided and on what basis. Do not write “teams agreed” when only one person decided or a group was not consulted.
 
-## 20. Bảo vệ thông tin nhạy cảm khi nói về điều chưa biết
+## 20. Protecting Sensitive Information When Discussing Unknowns
 
-Uncertainty communication không phải lý do để chia sẻ mọi chi tiết kỹ thuật. Một incident update cần đủ thông tin để phối hợp mà không làm lộ secret, PII hoặc chi tiết có thể bị lạm dụng.
+Uncertainty communication is not an excuse to share every technical detail. An incident update must give enough information to coordinate without leaking secrets, PII, or exploitable details.
 
-### 20.1. Nội dung cần hạn chế
+### 20.1. Content to Restrict
 
-- API keys, tokens, passwords và credentials.
+- API keys, tokens, passwords, and credentials.
 - Raw customer identifiers/PII.
-- Payment details hoặc sensitive transaction references.
-- Security exploit details trước khi có kênh xử lý phù hợp.
-- Internal hostnames/network paths nếu audience không cần.
-- Logs/traces có payload nhạy cảm.
-- Vendor confidential information ngoài audience được phép.
+- Payment details or sensitive transaction references.
+- Security exploit details before an appropriate handling channel exists.
+- Internal hostnames/network paths if the audience does not need them.
+- Logs/traces containing sensitive payloads.
+- Vendor confidential information outside permitted audiences.
 
-### 20.2. Dùng aggregate và reference an toàn
+### 20.2. Use Aggregates and Safe References
 
-Thay vì paste raw payload:
+Instead of pasting raw payloads:
 
-- Ghi incident/trace ID đã được phép chia sẻ.
-- Dùng aggregate count/range.
-- Link tới evidence store có access control.
+- Record permitted incident/trace IDs.
+- Use aggregate counts/ranges.
+- Link to an access-controlled evidence store.
 - Mask/tokenize identifiers.
-- Tách security channel khi cần hạn chế audience.
+- Spin up a restricted security channel when audience must be limited.
 
-### 20.3. Unknown security/data impact
+### 20.3. Unknown Security/Data Impact
 
-Không khẳng định “không có breach” hoặc “không có data exposure” trước khi security/data owner hoàn tất assessment. Cách nói:
+Do not claim “no breach” or “no data exposure” before the security/data owner finishes assessment. Phrasing:
 
-> Hiện chưa có bằng chứng xác nhận truy cập trái phép trong telemetry đã kiểm tra. Security team đang rà soát access logs và phạm vi dữ liệu; chưa đưa ra kết luận cuối cùng.
+> Currently no evidence confirms unauthorized access in inspected telemetry. The Security team is reviewing access logs and data scope; no final conclusion has been reached yet.
 
-### 20.4. Giữ nguyên evidence
+### 20.4. Preserve Evidence Intact
 
-Không chỉnh sửa/xóa logs hoặc evidence để làm thông báo gọn hơn. Giữ source có phân quyền, timestamp, retention và chain of custody theo policy. Thông báo chỉ nên dẫn tới reference an toàn.
+Do not edit/delete logs or evidence to make an update tidier. Keep access-controlled sources, timestamps, retention, and chain of custody per policy. Notices should only point to safe references.
 
-## 21. Báo cáo leadership khi uncertainty còn cao
+## 21. Reporting to Leadership When Uncertainty Is High
 
-Leadership thường cần trả lời ba câu hỏi:
+Leadership usually needs answers to three questions:
 
-1. Mức ảnh hưởng hiện tại và phạm vi đã xác nhận là gì?
-2. Rủi ro lớn nhất chưa được giải quyết là gì?
-3. Cần quyết định hoặc nguồn lực nào?
+1. What is the current impact level and confirmed scope?
+2. What is the biggest unresolved risk?
+3. What decisions or resources are needed?
 
-Không cần đưa toàn bộ hypothesis list vào executive update. Nhưng không được bỏ các unknown có thể thay đổi quyết định.
+Do not put the entire hypothesis list in an executive update. However, never omit unknowns that could change decisions.
 
-### 21.1. Cấu trúc leadership brief
+### 21.1. Leadership Brief Structure
 
 ~~~text
 Incident:
@@ -969,117 +969,117 @@ Next checkpoint:
 [Time + timezone]
 ~~~
 
-### 21.2. Đưa ra options thay vì ép certainty
+### 21.2. Present Options Instead of Forcing Certainty
 
-Ví dụ:
+Example:
 
-> Provider status lookup chưa sẵn sàng. Có hai lựa chọn: giữ unknown operations trong quarantine và đối soát thủ công có kiểm soát; hoặc tiếp tục retry inquiry theo budget đã duyệt. Lựa chọn thứ hai phụ thuộc quota provider và có thể kéo dài pending time. Payment/Data owners đang đánh giá contract; cần quyết định trước 11:00 UTC để giữ settlement window.
+> Provider status lookup is unavailable. Two options: hold unknown operations in quarantine for controlled manual reconciliation; or continue inquiry retries within an approved budget. The second option depends on provider quota and may prolong pending duration. Payment/Data owners are reviewing contracts; decision needed before 11:00 UTC to preserve the settlement window.
 
-### 21.3. Nêu điều chưa biết có ảnh hưởng tới quyết định
+### 21.3. Surface Unknowns That Affect Decisions
 
-Không liệt kê mọi unknown. Chọn unknown có thể thay đổi:
+Do not list every unknown. Pick unknowns that could change:
 
-- Tiếp tục hay dừng rollout.
-- Có cần chuyển traffic/failover?
-- Có thể hướng dẫn user retry không?
-- Có cần thông báo security/legal?
-- Có cần giữ incident response active?
-- Có cần capacity/vendor escalation?
+- Whether to continue or halt a rollout.
+- Whether to shift traffic/fail over.
+- Whether users can be advised to retry.
+- Whether security/legal notification is needed.
+- Whether to keep incident response active.
+- Whether capacity/vendor escalation is needed.
 
-## 22. Truyền thông khi cần hành động ngay
+## 22. Communicating When Immediate Action Is Required
 
-Khi người nhận phải thực hiện một hành động, uncertainty cần đi kèm instruction an toàn.
+When recipients must execute an action, uncertainty must come with safe instructions.
 
-### 22.1. Action message
+### 22.1. Action Message
 
-Một chỉ thị vận hành nên nêu:
+An operational directive should state:
 
-- Ai phải làm?
-- Làm gì?
-- Scope nào?
-- Khi nào?
-- Điều kiện dừng?
-- Người phê duyệt/escalation?
-- Cách xác nhận đã thực hiện?
+- Who must act?
+- What to do?
+- What scope?
+- When?
+- Stop conditions?
+- Approver/escalation path?
+- How completion is confirmed?
 
-Ví dụ:
+Example:
 
-> Payment on-call: tạm giữ manual retry cho các logical operations ở trạng thái unknown thuộc provider A. Không tạo operation mới khi chưa kiểm tra stable reference. Scope: region A, operations từ 09:42 UTC trở đi. Payment service owner xác nhận danh sách trước khi reconciliation. Nếu phát hiện duplicate effect, báo IC và Data owner ngay.
+> Payment on-call: hold manual retries for logical operations in unknown state on provider A. Do not create new operations without verifying stable references. Scope: region A, operations from 09:42 UTC onward. Payment service owner to confirm the list before reconciliation. If duplicate effects are detected, notify IC and Data owner immediately.
 
-### 22.2. Không để uncertainty làm chỉ thị mơ hồ
+### 22.2. Do Not Let Uncertainty Make Directives Vague
 
-“Có thể provider bị lỗi, mọi người cẩn thận” không phải action. Viết rõ guard/behavior trong khi nguyên nhân còn chưa biết.
+“Provider might be broken, everyone be careful” is not an action. Write explicit guards/behaviors while the cause remains unknown.
 
-### 22.3. Phân biệt precaution và kết luận
+### 22.3. Distinguish Precaution from Conclusion
 
-Ví dụ:
+Example:
 
-> Vì chưa xác định được final outcome của một số payment requests, nhóm tạm thời không hướng dẫn khách hàng submit lại các giao dịch đó. Đây là biện pháp phòng ngừa trong lúc reconciliation, không phải kết luận rằng giao dịch đã bị charge trùng.
+> Because final outcomes for some payment requests are undetermined, the team is temporarily not instructing customers to resubmit those transactions. This is a precaution during reconciliation, not a conclusion that duplicate charges occurred.
 
-Câu này giúp người nhận hiểu lý do precaution mà không suy ra một fact chưa được xác nhận.
+This helps recipients understand why the precaution exists without inferring an unconfirmed fact.
 
-## 23. Giữ consistency giữa các kênh nội bộ
+## 23. Maintaining Consistency Across Internal Channels
 
-Một incident có thể có channel kỹ thuật, bridge, support channel, leadership thread và ticket system. Thông tin dễ lệch khi copy thủ công.
+An incident may span a technical channel, bridge, support channel, leadership thread, and ticketing system. Information easily drifts when copied manually.
 
-### 23.1. Phân định kênh
+### 23.1. Defining Channel Roles
 
-| Kênh | Dùng cho | Nguồn liên kết |
+| Channel | Used For | Linked Source |
 |---|---|---|
-| **Incident command channel** | Decisions, coordination, owner, current status. | Incident record. |
+| **Incident command channel** | Decisions, coordination, owners, current status. | Incident record. |
 | **Technical investigation thread** | Traces, hypotheses, test details. | Evidence store/dashboard. |
-| **Leadership channel** | Impact, risk, options, decision needed. | Current incident summary. |
+| **Leadership channel** | Impact, risk, options, decisions needed. | Current incident summary. |
 | **Support liaison channel** | Approved customer wording, known impact, escalation. | Approved comms snapshot. |
 | **On-call handoff** | Current state, next checks, risks, actions. | Incident timeline/runbook. |
-| **Action tracker** | Follow-up owner, due date, acceptance, status. | Incident/finding links. |
+| **Action tracker** | Follow-up owners, due dates, acceptance, status. | Incident/finding links. |
 
-### 23.2. Mỗi kênh có một owner
+### 23.2. Every Channel Needs an Owner
 
-Chỉ định người duy trì:
+Designate someone to maintain:
 
-- Current status/pinned summary.
+- Current status / pinned summary.
 - Technical hypothesis register.
-- Approved wording cho support.
+- Approved wording for support.
 - Leadership brief.
-- Action register sau incident.
+- Post-incident action register.
 
-Không cần một người viết tất cả, nhưng phải có người chịu trách nhiệm giữ đồng bộ.
+One person does not need to write everything, but someone must be accountable for keeping them aligned.
 
-### 23.3. Copy thông tin có timestamp và link
+### 23.3. Copy Information with Timestamp and Link
 
-Khi gửi snapshot sang kênh khác, ghi:
+When posting a snapshot to another channel, include:
 
 - Source link.
 - Snapshot time.
 - Scope.
-- Người xác nhận.
+- Confirming person.
 - Next update.
 
-Nếu snapshot đã cũ, không forward như trạng thái hiện tại.
+If a snapshot is stale, do not forward it as current state.
 
-### 23.4. Không dùng private DM làm source of truth
+### 23.4. Do Not Use Private DMs as a Source of Truth
 
-Quyết định hoặc thông tin ảnh hưởng tới response phải được ghi vào incident record/channel phù hợp. DM có thể dùng để liên hệ khẩn, nhưng sau đó phải ghi lại decision, owner và timestamp.
+Decisions or information affecting response must be recorded in the proper incident record/channel. DMs can be used for urgent outreach, but afterward record the decision, owner, and timestamp.
 
-## 24. Handoff ca trực khi còn nhiều unknowns
+## 24. Shift Handoff When Many Unknowns Remain
 
-Incident có thể kéo dài qua nhiều ca. Handoff kém khiến nhóm mới lặp lại điều tra hoặc dùng giả định cũ.
+Incidents can span multiple shifts. Poor handoffs cause the incoming team to repeat investigations or rely on stale assumptions.
 
-### 24.1. Handoff phải có
+### 24.1. Required Handoff Elements
 
 - Current status/severity.
-- Confirmed impact và time window.
-- Known facts với nguồn.
-- Unknowns/hypotheses/assumptions còn hiệu lực.
-- Hypotheses đã bác bỏ và lý do.
-- Mitigations đã áp dụng và side effects.
-- Actions đang chạy, owner, state và due time.
-- Decisions và authority.
+- Confirmed impact and time window.
+- Known facts with sources.
+- Active unknowns/hypotheses/assumptions.
+- Rejected hypotheses and why.
+- Applied mitigations and side effects.
+- Running actions, owners, state, and due time.
+- Decisions and authorities.
 - ETA/next update time.
 - Data/security caveats.
-- Điều kiện escalate/abort/rollback.
+- Escalation/abort/rollback conditions.
 
-### 24.2. Mẫu handoff
+### 24.2. Handoff Template
 
 ~~~text
 Incident ID / Severity:
@@ -1111,39 +1111,39 @@ Next update:
 - [Time + timezone]
 ~~~
 
-### 24.3. Handoff phải có read-back
+### 24.3. Handoffs Must Include Read-Back
 
-Người nhận tóm tắt lại:
+The receiver summarizes back:
 
-- Điều gì đã xác nhận.
-- Điều gì chưa biết.
-- Action/decision nào đang chờ.
-- Khi nào cần update/escalate.
+- What is confirmed.
+- What is unknown.
+- Which actions/decisions are pending.
+- When to update/escalate.
 
-Read-back giúp phát hiện khác biệt hiểu biết trước khi ca cũ kết thúc.
+Read-back catches misunderstandings before the outgoing shift leaves.
 
-### 24.4. Không chuyển assumption thành fact khi bàn giao
+### 24.4. Do Not Promote Assumptions into Facts During Handoff
 
-Giữ nhãn rõ ràng. Nếu assumption hết hiệu lực hoặc chưa được xác minh, nêu rõ người nhận phải kiểm tra lại.
+Keep labels explicit. If an assumption expired or remains unverified, state clearly that the incoming shift must re-check it.
 
-## 25. Khi có nhiều giả thuyết: tránh hypothesis overload
+## 25. When Many Hypotheses Exist: Avoiding Hypothesis Overload
 
-Một nhóm có thể tạo hàng chục giả thuyết. Nếu thông báo tất cả, người đọc khó hiểu đâu là trọng tâm.
+A team may generate dozens of hypotheses. Announcing all of them makes it hard for readers to see what is prioritized.
 
-### 25.1. Xếp hypothesis theo evidence và decision value
+### 25.1. Rank Hypotheses by Evidence and Decision Value
 
-Đánh giá:
+Evaluate:
 
-- Evidence ủng hộ.
-- Evidence phản bác.
-- Phạm vi giải thích được.
-- Cách kiểm tra nhanh.
-- Risk nếu giả thuyết đúng.
-- Quyết định nào phụ thuộc kết quả.
+- Supporting evidence.
+- Refuting evidence.
+- Scope explained.
+- Speed of testing.
+- Risk if true.
+- Which decisions depend on the outcome.
 
-### 25.2. Không dùng số thứ tự như xác suất
+### 25.2. Do Not Use Ordinal Numbers as Probabilities
 
-“Hypothesis 1” chỉ nên biểu thị thứ tự điều tra, không phải xác suất cao nhất trừ khi có rubric rõ. Có thể nhóm:
+“Hypothesis 1” should only denote investigation order, not highest likelihood unless a clear rubric exists. You can group as:
 
 - Active investigation.
 - Pending evidence.
@@ -1151,392 +1151,392 @@ Một nhóm có thể tạo hàng chục giả thuyết. Nếu thông báo tất
 - Rejected.
 - Confirmed contributing mechanism.
 
-### 25.3. Thông báo hypothesis summary
+### 25.3. Hypothesis Summary Update
 
-Ví dụ:
+Example:
 
-> Nhóm đang ưu tiên kiểm tra retry amplification vì attempts/logical operation và pool pending cùng tăng. DB contention hiện ít được evidence ủng hộ vì lock wait không tăng trong cohort bị ảnh hưởng. Chưa xác nhận provider latency là trigger duy nhất; status inquiry và client traces đang được đối chiếu.
+> The team is prioritizing retry amplification because attempts/logical operation and pool pending are both rising. DB contention currently has weak evidence support as lock wait did not rise in the affected cohort. Provider latency has not been confirmed as the sole trigger; status inquiries and client traces are being cross-checked.
 
-Thông báo này giải thích trọng tâm mà không biến thứ tự điều tra thành certainty.
+This explains the focus without turning investigation order into false certainty.
 
-## 26. Những anti-pattern trong truyền thông uncertainty
+## 26. Anti-Patterns in Communicating Uncertainty
 
-| Anti-pattern | Hậu quả | Thay thế |
+| Anti-Pattern | Consequence | Replacement |
 |---|---|---|
-| **Certainty inflation** | Người nhận tin claim mạnh hơn evidence. | Gắn scope, source, confidence và timestamp. |
-| **Premature root cause** | Điều tra bị khóa vào một giả thuyết. | Tách symptom, trigger, contributing condition và cause. |
-| **False reassurance** | Người nhận dừng kiểm tra data/security. | Nêu điều đã kiểm tra và phần còn chưa cover. |
-| **Vague uncertainty** | “Chưa rõ” không giúp hành động. | Nêu unknown cụ thể, owner và next check. |
-| **ETA guessing** | Tạo kỳ vọng sai và quyết định sai. | Cam kết next update; chỉ estimate recovery có căn cứ. |
-| **Metric without denominator** | Số liệu bị hiểu sai. | Ghi đơn vị, cohort, sample và denominator. |
-| **Aggregate masking** | Cohort nhỏ/region bị ảnh hưởng bị che. | Segment theo risk scope. |
-| **No-data as healthy** | Telemetry gap bị coi là recovery. | Tách unknown/coverage warning. |
-| **Silent correction** | Người nhận tiếp tục dùng thông tin cũ. | Correction rõ trong cùng thread và direct notice. |
-| **Channel drift** | Các nhóm có status khác nhau. | Một source of truth và channel owner. |
-| **Hypothesis dump** | Quá nhiều khả năng, không rõ ưu tiên. | Chia active/deprioritized/rejected và next test. |
-| **Blame language** | Tạo phòng thủ, làm giảm chất lượng evidence. | Mô tả system conditions và behavior. |
-| **No next update time** | Người nhận liên tục hỏi trạng thái. | Cam kết checkpoint tiếp theo. |
-| **Over-sharing sensitive data** | Tạo privacy/security exposure. | Aggregate, mask và link có phân quyền. |
-| **Status equals recovery** | Mitigation bị hiểu là resolved. | Phân biệt mitigated, monitoring và recovered. |
+| **Certainty inflation** | Recipients believe claims stronger than evidence. | Attach scope, source, confidence, and timestamp. |
+| **Premature root cause** | Investigation locks onto one hypothesis. | Separate symptom, trigger, contributing condition, and cause. |
+| **False reassurance** | Recipients stop checking data/security. | State what was checked and what remains uncovered. |
+| **Vague uncertainty** | “Unclear” prevents action. | State specific unknown, owner, and next check. |
+| **ETA guessing** | Sets false expectations and wrong decisions. | Commit to next update; estimate recovery only with basis. |
+| **Metric without denominator** | Figures are misunderstood. | Record unit, cohort, sample, and denominator. |
+| **Aggregate masking** | Small affected cohorts/regions get hidden. | Segment by risk scope. |
+| **No-data as healthy** | Telemetry gaps get treated as recovery. | Flag unknown/coverage warning. |
+| **Silent correction** | Recipients keep acting on stale info. | Clear correction in same thread and direct notice. |
+| **Channel drift** | Teams hold conflicting statuses. | One source of truth and channel owners. |
+| **Hypothesis dump** | Too many possibilities, unclear priority. | Group into active/deprioritized/rejected and next test. |
+| **Blame language** | Triggers defensiveness, degrades evidence quality. | Describe system conditions and behavior. |
+| **No next update time** | Recipients repeatedly ask for status. | Commit to next checkpoint. |
+| **Over-sharing sensitive data** | Creates privacy/security exposure. | Aggregate, mask, and use access-controlled links. |
+| **Status equals recovery** | Mitigation gets mistaken for resolved. | Distinguish mitigated, monitoring, and recovered. |
 
-## 27. Case study: thông báo khi payment outcome chưa rõ
+## 27. Case Study: Communicating When Payment Outcomes Are Unclear
 
-### 27.1. Bối cảnh
+### 27.1. Context
 
-Provider payment tăng latency trong 12 phút. Gateway và worker cùng retry. Checkout success giảm ở region A; outbound pool pending tăng. Một phần provider requests có thể đã capture nhưng response timeout. Dashboard API success bắt đầu trở lại baseline sau khi giảm concurrency, nhưng reconciliation chưa hoàn tất.
+Payment provider latency spiked for 12 minutes. Both gateway and worker retried. Checkout success dropped in region A; outbound pool pending rose. Some provider requests may have been captured while responses timed out. API success dashboard began returning to baseline after reducing concurrency, but reconciliation is unfinished.
 
-**Tín hiệu giả định tại 10:00 UTC:**
+**Fictional signals at 10:00 UTC:**
 
-| Signal | Giá trị | Giới hạn |
+| Signal | Value | Limitation |
 |---|---:|---|
-| Checkout logical success, region A | 82% | Đủ sample ở web, mobile đang kiểm tra. |
-| Provider attempts/logical operation | 4,0 | Trace coverage 72%. |
-| Unknown payment operations | 640 | Event stream có ingestion delay. |
-| Outbound pool pending | 180 | Chỉ payment worker. |
-| API response success | 98% | Không đại diện final payment outcome. |
+| Checkout logical success, region A | 82% | Sufficient web sample; mobile checking. |
+| Provider attempts/logical operation | 4.0 | 72% trace coverage. |
+| Unknown payment operations | 640 | Event stream has ingestion delay. |
+| Outbound pool pending | 180 | Payment worker only. |
+| API response success | 98% | Does not represent final payment outcome. |
 
-### 27.2. Update ban đầu
+### 27.2. Initial Update
 
 ~~~text
 INC-PAY-184 — Investigating — 10:00 UTC
 
 Impact:
-Checkout logical success giảm tại region A. Phạm vi mobile và các region khác
-đang được kiểm tra.
+Checkout logical success dropped in region A. Mobile and other regions
+are being checked.
 
 Known:
-- Provider latency và outbound pool pending cùng tăng.
-- 640 payment operations hiện ở trạng thái pending/unknown trong event stream.
-- API response success đã cải thiện sau khi giảm outbound concurrency.
+- Provider latency and outbound pool pending rose together.
+- 640 payment operations are currently pending/unknown in the event stream.
+- API response success improved after reducing outbound concurrency.
 
 Unknown:
-- Chưa xác định provider đã capture bao nhiêu request bị timeout.
-- Chưa xác nhận duplicate/missing payment effects.
-- Chưa có recovery ETA đáng tin cậy.
+- Undetermined how many timed-out requests the provider captured.
+- Duplicate/missing payment effects not yet confirmed.
+- No reliable recovery ETA yet.
 
 Actions:
-- Payment team đối chiếu stable operation references với provider status.
-- SRE theo dõi checkout SLI, pool pending và attempts/logical operation.
-- Support tạm thời không hướng dẫn retry giao dịch đang unknown.
+- Payment team cross-checking stable operation references with provider status.
+- SRE monitoring checkout SLI, pool pending, and attempts/logical operation.
+- Support temporarily not advising retries for unknown transactions.
 
 Next update:
-10:20 UTC hoặc sớm hơn nếu scope/data risk thay đổi.
+10:20 UTC or earlier if scope/data risk changes.
 ~~~
 
-### 27.3. Vì sao update này đáng tin?
+### 27.3. Why Is This Update Credible?
 
-- Nêu đúng đơn vị: logical operations, không gọi là 640 người dùng.
-- Ghi rõ region/cohort đã xác nhận và phần chưa cover.
-- Không suy luận API success đồng nghĩa payment success.
-- Nêu unknown có thể ảnh hưởng hành động support.
-- Có owner và next update time.
+- Uses exact unit: logical operations, not 640 users.
+- States confirmed region/cohort and uncovered portions.
+- Does not infer payment success from API success.
+- Surfaces unknowns that affect support actions.
+- Includes owners and next update time.
 
-### 27.4. Update khi scope mở rộng
+### 27.4. Update When Scope Expands
 
-10:12 UTC, synthetic và RUM phát hiện mobile cohort tại region B cũng degradation:
+At 10:12 UTC, synthetics and RUM detect mobile cohort in region B is also degraded:
 
 ~~~text
 Scope update — 10:12 UTC
 
 New evidence:
-RUM và synthetic checkout checks xác nhận degradation ở mobile cohort
-tại region B từ 09:55 UTC.
+RUM and synthetic checkout checks confirm degradation in mobile cohort
+in region B since 09:55 UTC.
 
 Current confirmed scope:
-Web checkout tại region A và mobile checkout tại region B.
+Web checkout in region A and mobile checkout in region B.
 
 Still unknown:
-Region C telemetry đang chậm; chưa thể xác nhận region C khỏe.
+Region C telemetry is lagging; cannot yet confirm region C is healthy.
 
 Response:
-Regional owners đang kiểm tra client/version breakdown. Support wording
-được cập nhật để không giới hạn thông tin ở region A.
+Regional owners checking client/version breakdown. Support wording
+updated so information is not limited to region A.
 
 Next update:
 10:25 UTC.
 ~~~
 
-### 27.5. Update khi mitigation có tác dụng nhưng data chưa rõ
+### 27.5. Update When Mitigation Works but Data Is Still Unclear
 
-10:25 UTC, checkout SLI phục hồi nhưng reconciliation còn 420 unknown:
+At 10:25 UTC, checkout SLI recovers, yet reconciliation has 420 unknowns left:
 
 ~~~text
 Status: Monitoring recovery — 10:25 UTC
 
 Confirmed:
-Checkout SLI đã trở lại ngưỡng mục tiêu tại region A và B trong 10 phút.
-Outbound pool pending đã giảm từ 180 xuống 24.
+Checkout SLI returned to target thresholds in regions A and B for 10 minutes.
+Outbound pool pending dropped from 180 to 24.
 
 Not yet confirmed:
-420 logical payment operations vẫn pending/unknown và đang được đối soát.
-Chưa thể kết luận không có duplicate effects.
+420 logical payment operations remain pending/unknown and are being reconciled.
+Cannot yet conclude zero duplicate effects.
 
 Action:
-Payment/Data teams tiếp tục status inquiry và reconciliation theo stable reference.
+Payment/Data teams continuing status inquiries and reconciliation by stable reference.
 
 ETA:
-Chưa có ETA đáng tin cậy cho toàn bộ reconciliation.
+No reliable ETA yet for full reconciliation.
 
 Next update:
 10:45 UTC.
 ~~~
 
-### 27.6. Update khi xác nhận recovery
+### 27.6. Update When Recovery Is Confirmed
 
-Chỉ sau khi user journey, backlog và reconciliation đạt criteria đã duyệt:
+Only after user journey, backlog, and reconciliation pass approved criteria:
 
-> **Resolved — 11:10 UTC:** Checkout đã đáp ứng SLO ở các region/cohort được kiểm tra; backlog đã drain và toàn bộ logical operations trong incident cohort đã có final state được đối soát. Không ghi nhận duplicate effect trong provider ledger và internal ledger cho cohort này. Root cause và các corrective actions sẽ được trình bày trong postmortem.
+> **Resolved — 11:10 UTC:** Checkout meets SLO across checked regions/cohorts; backlog drained and all logical operations in the incident cohort have reconciled final states. No duplicate effects observed in the provider ledger and internal ledger for this cohort. Root cause and corrective actions will be presented in the postmortem.
 
-Nếu một cohort chưa được kiểm tra hoặc ledger chưa đầy đủ, phải nêu giới hạn thay vì dùng “toàn bộ”.
+If a cohort was not checked or a ledger is incomplete, state that limit instead of saying “all.”
 
-## 28. Đánh giá chất lượng truyền thông khi uncertainty còn cao
+## 28. Evaluating Communication Quality Under High Uncertainty
 
-Không đo chất lượng truyền thông bằng số lượng message hoặc độ dài update. Đánh giá xem người nhận có hiểu đúng trạng thái và hành động an toàn hay không.
+Do not measure communication quality by message count or update length. Evaluate whether recipients accurately understand the state and safe actions.
 
-### 28.1. Các chỉ số và tín hiệu định tính
+### 28.1. Metrics and Qualitative Signals
 
-| Tín hiệu | Câu hỏi | Cách sử dụng |
+| Signal | Question | How to Use |
 |---|---|---|
-| **Update cadence adherence** | Có gửi update hoặc checkpoint đúng thời điểm đã hứa? | Phát hiện khoảng trống thông tin. |
-| **Correction latency** | Từ lúc phát hiện claim sai tới khi correction được gửi mất bao lâu? | Đánh giá tốc độ sửa thông tin. |
-| **Audience consistency** | Các nhóm có cùng scope/status/unknowns? | Kiểm tra channel drift. |
-| **Source traceability** | Claim quan trọng có source/time/scope? | Review chất lượng evidence. |
-| **Decision clarity** | Người nhận có biết ai quyết định và cần làm gì? | Đánh giá actionability. |
-| **Unknown ownership** | Unknown quan trọng có owner/next check? | Tránh câu hỏi bị bỏ quên. |
-| **Stale-message rate** | Bao nhiêu update cũ vẫn được forward như current status? | Cải thiện pinned summary và snapshot timestamp. |
-| **Rework from misunderstanding** | Có hành động sai do thông báo mơ hồ? | Phân tích tác động và sửa template/process. |
+| **Update cadence adherence** | Were updates or checkpoints sent at promised times? | Detect information gaps. |
+| **Correction latency** | How long from spotting a wrong claim to sending a correction? | Assess speed of fixing info. |
+| **Audience consistency** | Do teams share the same scope/status/unknowns? | Check channel drift. |
+| **Source traceability** | Do key claims include source/time/scope? | Review evidence quality. |
+| **Decision clarity** | Do recipients know who decides and what to do? | Assess actionability. |
+| **Unknown ownership** | Do key unknowns have owners/next checks? | Prevent forgotten questions. |
+| **Stale-message rate** | How many old updates still get forwarded as current status? | Improve pinned summary and snapshot timestamps. |
+| **Rework from misunderstanding** | Were wrong actions taken due to vague notices? | Analyze impact and fix templates/processes. |
 
-### 28.2. Không tối ưu cadence bằng số lượng message
+### 28.2. Do Not Optimize Cadence for Message Volume
 
-Update quá dày nhưng không có thông tin mới có thể gây noise. Update quá thưa làm người nhận không biết tình trạng. Chọn cadence theo:
+Too-frequent updates with nothing new create noise. Too-sparse updates leave recipients in the dark. Choose cadence by:
 
 - Severity/impact.
-- Tốc độ thay đổi.
-- Quyết định cần đưa ra.
-- Audience và timezone.
-- Mức độ ổn định của mitigation.
+- Rate of change.
+- Decisions needed.
+- Audience and timezones.
+- Stability of mitigation.
 
-### 28.3. Review sau incident
+### 28.3. Post-Incident Review
 
-Hỏi:
+Ask:
 
-- Có claim nào mạnh hơn evidence?
-- Có unknown nào bị bỏ sót hoặc không có owner?
-- Có audience nào nhận thông tin muộn?
-- ETA có được diễn đạt đúng là estimate hay commitment?
-- Correction có đến được những người đã đọc claim cũ?
-- Có quyết định nào bị chậm vì status mơ hồ?
-- Có thông tin nhạy cảm nào bị chia sẻ quá mức?
+- Were any claims stronger than the evidence?
+- Were any unknowns missed or unowned?
+- Did any audience receive information late?
+- Were ETAs properly framed as estimates vs commitments?
+- Did corrections reach everyone who read the old claim?
+- Were any decisions delayed by vague statuses?
+- Was any sensitive data over-shared?
 
-Không dùng review để đổ lỗi người viết. Xem template, tooling, approval path và source-of-truth design có hỗ trợ người truyền thông hay không.
+Do not use reviews to blame writers. Examine whether templates, tooling, approval paths, and source-of-truth design supported communicators.
 
-## 29. Runbook nhanh cho thông báo điều chưa biết
+## 29. Quick Runbook for Communicating Unknowns
 
 ~~~mermaid
 flowchart TD
-    A[Nhận thông tin mới] --> B{Có nguồn và scope rõ?}
-    B -->|Chưa| C[Gắn nhãn unknown, giao owner xác minh]
-    B -->|Có| D{Fact hay inference?}
-    D -->|Fact| E[Nêu nguồn, thời điểm và cohort]
-    D -->|Inference / hypothesis| F[Nêu căn cứ và bước kiểm tra]
-    C --> G[Đánh giá impact và hành động an toàn]
+    A[New information received] --> B{Clear source and scope?}
+    B -->|No| C[Label unknown, assign owner to verify]
+    B -->|Yes| D{Fact or inference?}
+    D -->|Fact| E[State source, timestamp, and cohort]
+    D -->|Inference / hypothesis| F[State basis and verification step]
+    C --> G[Assess impact and safe actions]
     E --> G
     F --> G
-    G --> H[Soạn update theo audience]
-    H --> I[IC / owner xác nhận]
-    I --> J[Đăng source of truth và hẹn next update]
-    J --> K{Evidence thay đổi?}
-    K -->|Có| L[Đính chính và cập nhật summary]
-    K -->|Chưa| M[Theo dõi checkpoint tiếp theo]
+    G --> H[Draft update by audience]
+    H --> I[IC / owner confirms]
+    I --> J[Post to source of truth and set next update]
+    J --> K{Evidence changed?}
+    K -->|Yes| L[Correct and update summary]
+    K -->|No| M[Monitor next checkpoint]
     L --> M
 ~~~
 
 ~~~text
 1. PAUSE THE CLAIM
-   Trước khi gửi, xác định câu nào là fact, inference, hypothesis,
-   assumption hoặc unknown.
+   Before sending, identify whether each sentence is fact, inference, hypothesis,
+   assumption, or unknown.
 
 2. VERIFY THE SOURCE
-   Kiểm tra metric/log/trace/owner, scope, timestamp và freshness.
+   Check metric/log/trace/owner, scope, timestamp, and freshness.
 
 3. STATE THE SCOPE
-   Nêu service, region, cohort, time window và coverage gaps.
+   Specify service, region, cohort, time window, and coverage gaps.
 
 4. SEPARATE KNOWN FROM UNKNOWN
-   Không gộp symptom, trigger, cause, impact và recovery.
+   Do not conflate symptom, trigger, cause, impact, and recovery.
 
 5. EXPLAIN WHAT IS BEING DONE
-   Nêu containment, investigation, owner và next check.
+   State containment, investigation, owner, and next check.
 
 6. HANDLE ETA HONESTLY
-   Nếu chưa có ETA, nói rõ; luôn đưa next update time.
+   If no ETA exists, say so; always give next update time.
 
 7. ADAPT TO AUDIENCE
-   Giữ nguyên facts/confidence; điều chỉnh độ sâu và action cần thiết.
+   Keep facts/confidence identical; adjust depth and needed actions.
 
 8. PUBLISH TO SOURCE OF TRUTH
-   Gắn timestamp, source link và owner của update.
+   Attach timestamp, source link, and update owner.
 
 9. CORRECT QUICKLY
-   Nếu evidence thay đổi, gửi correction rõ trong cùng channel/thread.
+   If evidence changes, post a clear correction in the same channel/thread.
 
 10. HAND OFF
-    Chuyển knowns, unknowns, assumptions, decisions và next checks
-    cho ca tiếp theo.
+    Transfer knowns, unknowns, assumptions, decisions, and next checks
+    to the next shift.
 ~~~
 
-### Checklist trước khi gửi
+### Pre-Send Checklist
 
-- [ ] Mỗi claim quan trọng có nguồn và timestamp?
-- [ ] Fact được tách khỏi inference/hypothesis?
-- [ ] Assumption có owner và thời điểm xác minh?
-- [ ] Unknown được diễn đạt thành câu hỏi cụ thể?
-- [ ] Scope/cohort/time window rõ?
-- [ ] Request/attempt/logical operation/user được phân biệt?
-- [ ] Denominator/sample/coverage được nêu khi dùng số liệu?
-- [ ] No-data không bị coi là healthy?
-- [ ] ETA có căn cứ; nếu chưa có, next update time vẫn rõ?
-- [ ] Mitigated/monitoring/recovered/resolved được dùng đúng?
-- [ ] Người nhận biết họ cần làm gì hoặc không nên làm gì?
-- [ ] Sensitive data/secrets đã được loại bỏ hoặc bảo vệ?
-- [ ] Thông tin khớp source of truth?
-- [ ] Có correction path nếu claim thay đổi?
+- [ ] Does every key claim have a source and timestamp?
+- [ ] Are facts separated from inferences/hypotheses?
+- [ ] Do assumptions have owners and verification times?
+- [ ] Are unknowns phrased as specific questions?
+- [ ] Are scope/cohort/time window clear?
+- [ ] Are request/attempt/logical operation/user distinguished?
+- [ ] Are denominator/sample/coverage stated when using figures?
+- [ ] Is no-data prevented from being treated as healthy?
+- [ ] Are ETAs grounded; if none, is next update time still clear?
+- [ ] Are mitigated/monitoring/recovered/resolved used accurately?
+- [ ] Do recipients know what to do or avoid doing?
+- [ ] Are sensitive data/secrets removed or protected?
+- [ ] Does info match the source of truth?
+- [ ] Is there a correction path if claims change?
 
-### Checklist sau khi gửi
+### Post-Send Checklist
 
-- [ ] Pinned/current summary đã được cập nhật?
-- [ ] Support/leadership/technical audiences có cùng facts?
-- [ ] Unknown quan trọng có owner và next check?
-- [ ] Decision/approval được ghi vào decision log?
-- [ ] Người nhận đã acknowledge action nếu cần?
-- [ ] Next update được gửi đúng hẹn hoặc có thông báo đổi lịch?
+- [ ] Has the pinned/current summary been updated?
+- [ ] Do support/leadership/technical audiences share the same facts?
+- [ ] Do key unknowns have owners and next checks?
+- [ ] Are decisions/approvals recorded in the decision log?
+- [ ] Have recipients acknowledged actions where needed?
+- [ ] Was the next update sent on time or rescheduled transparently?
 
-## 30. Bài tập tự kiểm tra và đáp án
+## 30. Self-Check Exercises and Answers
 
-### Bài 1 — Fact hay hypothesis?
+### Exercise 1 — Fact or Hypothesis?
 
-Dashboard cho thấy provider latency tăng cùng lúc checkout error rate tăng. “Provider là nguyên nhân” thuộc loại thông tin nào?
+Dashboard shows provider latency rose at the same time checkout error rate rose. What type of information is “Provider is the cause”?
 
-**Đáp án:** Hypothesis hoặc inference sơ bộ, không phải fact nhân quả. Cần trace correlation, timing và test để xác minh.
+**Answer:** Hypothesis or preliminary inference, not a causal fact. Requires trace correlation, timing, and tests to verify.
 
-### Bài 2 — Viết lại claim tuyệt đối
+### Exercise 2 — Rewrite an Absolute Claim
 
-“Không có dữ liệu nào bị mất” trong khi reconciliation chưa hoàn tất. Viết lại.
+“No data was lost” while reconciliation is still incomplete. Rewrite.
 
-**Đáp án mẫu:** “Chưa ghi nhận mất dữ liệu trong các nguồn đã kiểm tra; reconciliation cho các operations pending vẫn đang chạy nên chưa thể đưa ra kết luận cuối.”
+**Sample Answer:** “No data loss recorded in checked sources; reconciliation for pending operations is still running so a final conclusion cannot yet be reached.”
 
-### Bài 3 — Unknown cụ thể
+### Exercise 3 — Specific Unknowns
 
-“Chúng tôi chưa biết chuyện gì xảy ra” quá rộng. Nêu ba unknown cụ thể cho payment timeout.
+“We don't know what is happening” is too broad. Name three specific unknowns for payment timeouts.
 
-**Đáp án:** Provider đã capture request timeout chưa; bao nhiêu logical operations đang pending/unknown; có duplicate/missing payment effect không.
+**Answer:** Whether provider captured timed-out requests; how many logical operations are pending/unknown; whether duplicate/missing payment effects exist.
 
-### Bài 4 — Assumption
+### Exercise 4 — Assumption
 
-Đội tạm giả định region B không bị ảnh hưởng vì dashboard chưa có alert. Cần làm gì?
+The team provisionally assumes region B is unaffected because the dashboard has no alerts. What must be done?
 
-**Đáp án:** Gắn nhãn assumption, nêu telemetry coverage gap, giao regional owner kiểm tra synthetic/RUM/SLI và đặt next check. Không thông báo region B healthy.
+**Answer:** Label it as an assumption, state the telemetry coverage gap, assign regional owner to check synthetics/RUM/SLIs, and set next check. Do not announce region B is healthy.
 
-### Bài 5 — Confidence
+### Exercise 5 — Confidence
 
-Có nên viết “90% chắc chắn do cache” khi chưa có model định lượng?
+Should you write “90% sure it's cache” without a quantitative model?
 
-**Đáp án:** Không. Nêu evidence ủng hộ, giới hạn và test tiếp theo bằng ngôn ngữ định tính.
+**Answer:** No. State supporting evidence, limits, and next test using qualitative wording.
 
-### Bài 6 — Scope
+### Exercise 6 — Scope
 
-12.000 HTTP requests lỗi có nghĩa 12.000 users bị ảnh hưởng không?
+Do 12,000 failed HTTP requests mean 12,000 users are affected?
 
-**Đáp án:** Không. Một user có thể tạo nhiều requests; cần unique user/account hoặc logical operation data.
+**Answer:** No. One user can generate many requests; unique user/account or logical operation data is needed.
 
-### Bài 7 — ETA
+### Exercise 7 — ETA
 
-Đội biết rollback mất khoảng 10 phút nhưng chưa biết thời gian xác minh recovery. Có thể nói “dịch vụ hồi phục trong 10 phút” không?
+The team knows rollback takes about 10 minutes, but recovery verification time is unknown. Can you say “service recovers in 10 minutes”?
 
-**Đáp án:** Không. Nói rollback dự kiến 10 phút; recovery cần xác minh riêng và đưa next update time.
+**Answer:** No. Say rollback is expected to take 10 minutes; recovery needs separate verification and give next update time.
 
-### Bài 8 — Không có ETA
+### Exercise 8 — No ETA
 
-Viết một câu cập nhật khi chưa có recovery ETA.
+Write one update sentence when there is no recovery ETA.
 
-**Đáp án mẫu:** “Hiện chưa có ETA khôi phục đáng tin cậy. Nhóm đang giới hạn outbound concurrency và đối chiếu payment operations pending. Next update lúc 10:30 UTC.”
+**Sample Answer:** “No reliable recovery ETA yet. The team is capping outbound concurrency and reconciling pending payment operations. Next update at 10:30 UTC.”
 
-### Bài 9 — Metric mâu thuẫn
+### Exercise 9 — Conflicting Metrics
 
-API success 99% nhưng RUM checkout completion giảm. Nên tin nguồn nào?
+API success is 99% while RUM checkout completion drops. Which source should be trusted?
 
-**Đáp án:** Không chọn một nguồn ngay. Kiểm tra semantics, cohort, time window và final business outcome; thông báo hai nguồn đo các bước khác nhau.
+**Answer:** Do not immediately pick one. Check semantics, cohort, time window, and final business outcome; communicate that the two sources measure different steps.
 
-### Bài 10 — Correction
+### Exercise 10 — Correction
 
-Thông báo trước nói chỉ region A bị ảnh hưởng; sau đó xác nhận region B cũng lỗi. Cách sửa?
+An earlier notice said only region A was affected; later region B is confirmed failing too. How to fix?
 
-**Đáp án:** Gửi correction rõ, nêu claim cũ, evidence mới, scope hiện tại, phần chưa biết, tác động và next update; thông báo nhóm đã hành động theo claim cũ.
+**Answer:** Post a clear correction stating the old claim, new evidence, current scope, unknowns, impact, and next update; notify teams that acted on the old claim.
 
-### Bài 11 — Mitigated hay recovered?
+### Exercise 11 — Mitigated or Recovered?
 
-CPU trở lại bình thường nhưng backlog và unknown payments chưa được reconcile. Status phù hợp?
+CPU returned to normal, yet backlog and unknown payments remain unreconciled. Appropriate status?
 
-**Đáp án:** Mitigated hoặc monitoring recovery, tùy user impact. Chưa tuyên bố incident resolved.
+**Answer:** Mitigated or monitoring recovery, depending on user impact. Do not declare incident resolved yet.
 
-### Bài 12 — Root cause
+### Exercise 12 — Root Cause
 
-Rollback làm error rate giảm. Có thể nói rollback đã xác định root cause không?
+Rollback lowered error rate. Can you say rollback confirmed the root cause?
 
-**Đáp án:** Không. Rollback có thể là mitigation. Cần evidence về cơ chế thay đổi gây lỗi và test xác nhận.
+**Answer:** No. Rollback may simply be mitigation. Evidence of the fault mechanism and confirmatory tests are needed.
 
-### Bài 13 — Audience
+### Exercise 13 — Audience
 
-Leadership cần decision summary; kỹ sư cần trace details. Có được gửi hai thông điệp khác nhau không?
+Leadership needs a decision summary; engineers need trace details. Can two different messages be sent?
 
-**Đáp án:** Có thể khác độ sâu, nhưng scope, facts, confidence, recovery status và next update phải nhất quán.
+**Answer:** Depth can differ, but scope, facts, confidence, recovery status, and next update must stay consistent.
 
-### Bài 14 — Hành động an toàn
+### Exercise 14 — Safe Action
 
-Payment outcome chưa xác định. Support hỏi có nên yêu cầu khách hàng thanh toán lại. Cần trả lời thế nào?
+Payment outcome is undetermined. Support asks whether to tell customers to pay again. How to reply?
 
-**Đáp án:** Không hướng dẫn submit lại khi operation cũ chưa được kiểm tra. Chuyển pending/unknown theo reconciliation runbook và nêu đây là precaution, không phải kết luận đã duplicate.
+**Answer:** Do not advise resubmitting before checking prior operations. Escalate pending/unknown cases per reconciliation runbook and explain this is a precaution, not a conclusion of duplicates.
 
-### Bài 15 — Hypothesis dump
+### Exercise 15 — Hypothesis Dump
 
-Nhóm có 12 giả thuyết. Có nên gửi cả 12 vào leadership channel?
+The team has 12 hypotheses. Send all 12 to the leadership channel?
 
-**Đáp án:** Không cần. Tóm tắt giả thuyết đang ưu tiên, evidence, unknown và decision liên quan; lưu chi tiết trong technical register.
+**Answer:** No need. Summarize prioritized hypotheses, evidence, unknowns, and related decisions; keep details in the technical register.
 
-### Bài 16 — No-data
+### Exercise 16 — No-Data
 
-Metric không có sample ở region C. Có thể thông báo region C không có lỗi?
+Metrics have no samples in region C. Can you announce region C has no errors?
 
-**Đáp án:** Không. Nêu telemetry đang thiếu và region C chưa được xác minh.
+**Answer:** No. State telemetry is missing and region C is unverified.
 
-### Bài 17 — Assumption trong handoff
+### Exercise 17 — Assumption in Handoff
 
-Ca trước tạm giả định provider chưa capture các request timeout. Ca sau nên nhận thông tin thế nào?
+Outgoing shift assumed the provider did not capture timed-out requests. How should incoming shift receive this?
 
-**Đáp án:** Giữ nhãn assumption, source, owner, thời điểm xác minh và hành động không được thực hiện khi chưa có kết luận.
+**Answer:** Preserve the assumption label, source, owner, verification time, and actions barred until concluded.
 
-### Bài 18 — Bất đồng
+### Exercise 18 — Disagreement
 
-SRE và Product đồng ý số liệu nhưng bất đồng có nên failover. Đây là fact disagreement hay risk-tolerance disagreement?
+SRE and Product agree on the numbers but disagree on whether to fail over. Is this a fact disagreement or risk-tolerance disagreement?
 
-**Đáp án:** Risk-tolerance/decision disagreement. Cần so sánh options, residual risk và decision owner có thẩm quyền.
+**Answer:** Risk-tolerance/decision disagreement. Compare options, residual risks, and involve the authorized decision owner.
 
-### Bài 19 — Security uncertainty
+### Exercise 19 — Security Uncertainty
 
-Chưa thấy unauthorized access trong log hiện có. Có thể tuyên bố không có breach?
+No unauthorized access seen in current logs. Can you declare no breach?
 
-**Đáp án:** Không. Nêu telemetry đã kiểm tra, coverage gap và security investigation đang tiếp tục.
+**Answer:** No. State telemetry checked, coverage gaps, and ongoing security investigation.
 
-### Bài 20 — Cập nhật khi chưa có tiến triển
+### Exercise 20 — Updating Without Progress
 
-Đến giờ update tiếp theo nhưng chưa có root cause mới. Có nên im lặng?
+Next update time arrives with no new root cause. Stay silent?
 
-**Đáp án:** Không. Cập nhật rằng chưa có thay đổi được xác nhận, nêu mitigation/impact hiện tại, unknown còn mở và thời điểm update tiếp theo.
+**Answer:** No. Update that no confirmed changes occurred, state current mitigation/impact, open unknowns, and next update time.
 
-## 31. Kết luận
+## 31. Conclusion
 
-**Thông báo điều chưa biết tốt là thông báo phân biệt rõ sự thật, suy luận, giả thuyết, giả định và câu hỏi còn mở.** Mỗi claim quan trọng cần có nguồn, thời điểm, scope và giới hạn. Khi chưa có root cause hoặc recovery ETA, vẫn có thể nói rõ user impact, containment, hành động đang thực hiện, người phụ trách và thời điểm cập nhật tiếp theo.
+**Good communication of unknowns clearly distinguishes facts, inferences, hypotheses, assumptions, and open questions.** Every significant claim needs a source, timestamp, scope, and limits. Even without root cause or recovery ETA, you can clearly communicate user impact, containment, ongoing actions, owners, and the next update time.
 
-Không biến correlation thành nguyên nhân, request thành user, API success thành business success hoặc mitigation thành recovery. Dùng ngôn ngữ confidence phù hợp; quản lý assumption/unknown bằng owner và next check; cập nhật khi evidence thay đổi và đính chính công khai khi claim cũ sai. Các audience có thể nhận mức chi tiết khác nhau nhưng phải cùng một source of truth và cùng trạng thái certainty.
+Do not turn correlation into cause, requests into users, API success into business success, or mitigation into recovery. Use calibrated confidence language; manage assumptions/unknowns with owners and next checks; update as evidence evolves and publicly correct false prior claims. Different audiences may receive tailored detail, yet must share one source of truth and one state of certainty.
 
-Mục tiêu không phải làm cho tổ chức cảm thấy mọi thứ đã được hiểu rõ. Mục tiêu là giúp mọi người **ra quyết định đúng trong khi vẫn còn điều chưa biết**, giữ an toàn cho người dùng và dữ liệu, đồng thời duy trì niềm tin bằng thông tin trung thực, có hành động và có thể kiểm chứng.
+The goal is not to make the organization feel everything is understood. The goal is to help everyone **make sound decisions while unknowns remain**, keeping users and data safe while sustaining trust through honest, actionable, verifiable information.

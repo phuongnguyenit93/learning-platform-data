@@ -1,26 +1,26 @@
-# Tài nguyên đơn, tập hợp và tài nguyên con
+# Singular Resources, Collections, and Sub-resources
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một API bán hàng có đơn hàng, danh sách đơn hàng, dòng hàng, địa chỉ giao hàng và thanh toán. Không phải đối tượng nào cũng nên trở thành một resource độc lập ở cấp gốc; cũng không phải mọi quan hệ trong cơ sở dữ liệu đều cần biến thành đường dẫn lồng nhau.
+A sales API has orders, order lists, line items, shipping addresses, and payments. Not every object should become a standalone root-level resource; nor should every database relationship be turned into a nested path.
 
-Trong chương **Mô hình tài nguyên** của module **INTEGRATION_API_REST**, bài học này giải thích cách phân biệt tài nguyên đơn, tập hợp và tài nguyên con. Mục tiêu là xây mô hình REST API có định danh, vòng đời và hợp đồng dữ liệu rõ ràng, từ đó chọn URI, phương thức HTTP cùng mã trạng thái phù hợp.
+In the **Resource Modeling** chapter of the **INTEGRATION_API_REST** module, this lesson explains how to distinguish singular resources, collections, and sub-resources. The goal is to build a REST API model with clear identity, lifecycle, and data contracts, from which appropriate URIs, HTTP methods, and status codes follow.
 
-Các ví dụ liên hệ với Java/Spring, đồng thời đặt nền cho phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử API.
+The examples connect to Java/Spring while laying the groundwork for pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and API testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt một resource cụ thể với một resource tập hợp.
-- Nhận diện tài nguyên con đơn lẻ và tập hợp tài nguyên con.
-- Phân biệt tài nguyên đơn với singleton.
-- Chọn URI dựa trên danh tính, quan hệ sở hữu và vòng đời.
-- Hiểu vì sao đường dẫn lồng nhau không tự tạo phân quyền hoặc giao dịch.
-- Thiết kế response cho tập hợp rỗng, cha không tồn tại và con không thuộc cha.
-- Ánh xạ mô hình cha–con vào controller và service có kiểm tra quan hệ.
+- Distinguish a specific resource from a collection resource.
+- Identify singular sub-resources and sub-resource collections.
+- Distinguish a singular resource from a singleton.
+- Choose URIs based on identity, ownership relationships, and lifecycle.
+- Understand why nested paths do not automatically enforce authorization or transactions.
+- Design responses for empty collections, missing parents, and children not belonging to a parent.
+- Map parent–child models into controllers and services with relationship verification.
 
-## 1. Ba khái niệm qua một ví dụ
+## 1. Three Concepts Through One Example
 
-Giả sử hệ thống quản lý đơn hàng có các URI:
+Suppose an order management system has the following URIs:
 
 ```text
 /orders
@@ -30,38 +30,38 @@ Giả sử hệ thống quản lý đơn hàng có các URI:
 /orders/842/shipping-address
 ```
 
-Có thể phân loại như sau:
+They can be classified as follows:
 
-| URI | Loại resource | Ý nghĩa |
+| URI | Resource type | Meaning |
 | --- | --- | --- |
-| `/orders` | Tập hợp | Các đơn hàng trong phạm vi hợp đồng và quyền truy cập |
-| `/orders/842` | Tài nguyên đơn | Một đơn hàng cụ thể |
-| `/orders/842/items` | Tập hợp tài nguyên con | Các dòng hàng thuộc đơn 842 |
-| `/orders/842/items/line-2` | Tài nguyên con đơn lẻ | Dòng line-2 của đơn 842 |
-| `/orders/842/shipping-address` | Tài nguyên con đơn lẻ kiểu singleton theo cha | Địa chỉ giao hàng hiện tại của đơn 842 |
+| `/orders` | Collection | Orders within the contract and access permissions scope |
+| `/orders/842` | Singular resource | A specific order |
+| `/orders/842/items` | Sub-resource collection | Line items belonging to order 842 |
+| `/orders/842/items/line-2` | Singular sub-resource | Line line-2 of order 842 |
+| `/orders/842/shipping-address` | Parent-scoped singleton sub-resource | Current shipping address of order 842 |
 
-Điểm quan trọng là hai cách phân loại đang nói về hai khía cạnh khác nhau:
+The key point is that the two classifications speak to two different dimensions:
 
-- **Đơn hay tập hợp** nói về resource được mô hình hóa.
-- **Con hay độc lập** nói về quan hệ định danh, truy cập hoặc vòng đời với resource khác.
+- **Singular vs. collection** describes the resource being modeled.
+- **Sub-resource vs. standalone** describes its identification, access, or lifecycle relationship to another resource.
 
-Vì vậy, “tài nguyên con” không phải lúc nào cũng có nghĩa “một phần tử”. Nó có thể là một tập hợp như `/orders/842/items` hoặc một địa chỉ duy nhất như `/orders/842/shipping-address`.
+Therefore, "sub-resource" does not always mean "a single item." It can be a collection like `/orders/842/items` or a single address like `/orders/842/shipping-address`.
 
 ```mermaid
 flowchart TD
-    OC["/orders — tập hợp đơn hàng"] --> O["/orders/842 — một đơn hàng"]
-    O --> IC["/orders/842/items — tập hợp dòng hàng"]
-    IC --> I["/orders/842/items/line-2 — một dòng hàng"]
-    O --> A["/orders/842/shipping-address — một địa chỉ"]
+    OC["/orders — order collection"] --> O["/orders/842 — a single order"]
+    O --> IC["/orders/842/items — line item collection"]
+    IC --> I["/orders/842/items/line-2 — a single line item"]
+    O --> A["/orders/842/shipping-address — a single address"]
 ```
 
-Sơ đồ diễn đạt mô hình API, không bắt buộc cơ sở dữ liệu phải có cùng cấu trúc hoặc lưu mọi thứ trong một bảng.
+The diagram expresses the API model; it does not require the database to share the same structure or store everything in one table.
 
-## 2. Tài nguyên đơn: một đối tượng có danh tính rõ ràng
+## 2. Singular Resources: An Object with Clear Identity
 
-**Tài nguyên đơn** là một resource cụ thể mà client có thể định danh và tương tác theo hợp đồng.
+A **singular resource** is a specific resource that a client can identify and interact with according to the contract.
 
-Ví dụ:
+Example:
 
 ```http
 GET /orders/842 HTTP/1.1
@@ -70,7 +70,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Phản hồi minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -93,51 +93,51 @@ Cache-Control: no-store
 }
 ```
 
-Các ví dụ HTTP trong bài lược bỏ một số chi tiết truyền tải.
+The HTTP examples in this lesson omit certain transport details.
 
-Trong bài, đơn ở trạng thái `DRAFT` được phép chỉnh sửa dòng hàng và địa chỉ. Đây là giả định nghiệp vụ minh họa; hệ thống khác có thể có vòng đời và quyền sửa khác.
+In this lesson, an order in the `DRAFT` state allows editing line items and the address. This is an illustrative business assumption; another system may have a different lifecycle and editing rules.
 
-Resource là đơn hàng. JSON là representation của đơn hàng tại thời điểm xử lý, không phải chính resource hay một tham chiếu trực tiếp tới entity Java.
+The resource is the order. The JSON is a representation of the order at processing time, not the resource itself or a direct reference to a Java entity.
 
-### 2.1. Danh tính không đổi theo mọi thay đổi trạng thái
+### 2.1. Identity Does Not Change Across State Transitions
 
-Đơn hàng có thể chuyển từ bản nháp sang xác nhận rồi giao hàng mà vẫn được định danh bằng `/orders/842`.
+An order can move from draft to confirmed and then shipped while still being identified by `/orders/842`.
 
-Nếu đổi URI theo mọi trạng thái, client sẽ khó giữ liên kết ổn định và hệ thống phải quản lý nhiều địa chỉ không cần thiết. Trạng thái thường được thể hiện trong representation và điều khiển tương tác.
+Changing the URI for every state transition makes it hard for clients to keep stable links and forces the system to manage unnecessary addresses. State is normally conveyed in representations and governs interactions.
 
-Tuy nhiên, không phải mọi thứ liên quan đến đơn đều có cùng danh tính với đơn. Một lần thanh toán hoặc hoàn tiền có thể có ID và vòng đời riêng.
+However, not everything related to an order shares the order's identity. A payment attempt or refund may have its own ID and lifecycle.
 
-### 2.2. Tài nguyên đơn không đồng nghĩa với singleton
+### 2.2. Singular Resource Does Not Equal Singleton
 
-Hai ví dụ đều chỉ một resource:
+Both examples point to a single resource:
 
 ```text
 /users/user-7
 /users/user-7/profile
 ```
 
-Nhưng cách định danh khác nhau:
+Yet their identification differs:
 
-- `/users/user-7` chọn một người dùng bằng ID trong tập hợp.
-- `/users/user-7/profile` là hồ sơ duy nhất trong phạm vi người dùng đó, nên URI không cần thêm một profile ID nếu hợp đồng không đòi hỏi.
+- `/users/user-7` selects a user by ID within a collection.
+- `/users/user-7/profile` is the sole profile within that user's scope, so the URI does not need an extra profile ID unless the contract requires it.
 
-Singleton là một resource duy nhất trong một phạm vi đã xác định, không nhất thiết duy nhất trong toàn hệ thống.
+A singleton is a resource that is unique within a defined scope, not necessarily unique across the entire system.
 
-Các ví dụ khác có thể là `/me` hoặc `/orders/842/shipping-address`. Với `/me`, danh tính resource được xác định tương đối theo người gọi đã xác thực; điều đó phải được mô tả rõ và xử lý cache đúng phạm vi.
+Other examples might be `/me` or `/orders/842/shipping-address`. For `/me`, resource identity is resolved relative to the authenticated caller; that must be clearly documented and cached within the proper scope.
 
-Việc đặt danh từ số ít hoặc số nhiều chỉ là quy ước đặt tên. Bản chất resource không do số chữ hoặc hình thức ngữ pháp của URI quyết định.
+Choosing singular or plural nouns is merely a naming convention. The nature of a resource is not determined by word count or the grammatical form of the URI.
 
-### 2.3. Resource không bắt buộc tương ứng với một hàng dữ liệu
+### 2.3. A Resource Does Not Have to Correspond to a Single Data Row
 
-Representation của đơn hàng có thể tổng hợp từ nhiều bảng hoặc dịch vụ. Hồ sơ người dùng cũng có thể chứa dữ liệu đã tính toán.
+An order's representation may be aggregated from multiple tables or services. A user profile may also contain computed data.
 
-Ngược lại, hai resource khác nhau có thể được lưu chung trong một bảng. Cách chia resource nên phản ánh hợp đồng bên ngoài và nghiệp vụ, không đơn thuần sao chép mô hình ORM.
+Conversely, two different resources may be stored together in one table. Resource division should reflect external contracts and domain logic rather than simply mirroring an ORM model.
 
-## 3. Tập hợp cũng là một resource
+## 3. A Collection Is Also a Resource
 
-**Resource tập hợp** đại diện cho một nhóm thành viên cùng hợp đồng truy cập. Client tương tác với tập hợp bằng chính URI của nó.
+A **collection resource** represents a group of members sharing an access contract. Clients interact with the collection through its own URI.
 
-Ví dụ:
+Example:
 
 ```http
 GET /orders?status=DRAFT&limit=20 HTTP/1.1
@@ -168,42 +168,42 @@ Cache-Control: no-store
 }
 ```
 
-Tập hợp không chỉ là “một mảng JSON”. Nó có thể có:
+A collection is not just "a JSON array." It can have:
 
-- Điều kiện lọc và sắp xếp.
-- Giới hạn số lượng.
-- Con trỏ lấy trang tiếp theo.
-- Chính sách tạo thành viên.
-- Metadata được phép công bố.
-- Liên kết tới từng thành viên.
+- Filtering and sorting criteria.
+- Page size limits.
+- A cursor for fetching the next page.
+- Member creation policies.
+- Publishable metadata.
+- Links to each member.
 
-Cấu trúc `items`, `nextCursor` và `href` trong ví dụ là quy ước của hợp đồng, không phải từ khóa mà JSON tự gán ý nghĩa.
+The structure of `items`, `nextCursor`, and `href` in the example is a contract convention, not keywords to which JSON assigns inherent meaning.
 
-### 3.1. Một trang không có nghĩa là toàn bộ tập hợp
+### 3.1. One Page Does Not Mean the Entire Collection
 
-Nếu API trả tối đa 20 đơn, client không được kết luận hệ thống chỉ có 20 đơn. Representation hiện tại có thể chỉ chứa một trang hoặc một phần nhìn thấy của tập hợp.
+If the API returns at most 20 orders, clients must not conclude the system holds only 20 orders. The current representation may only contain one page or a visible slice of the collection.
 
-Hợp đồng cần làm rõ:
+The contract must clarify:
 
-- Thứ tự đọc có ổn định không.
-- Cách lấy trang tiếp theo.
-- Những bộ lọc nào phải giữ nguyên.
-- Dữ liệu thay đổi trong lúc duyệt được xử lý thế nào.
-- Có cung cấp tổng số phần tử hay không.
+- Is the read ordering stable?
+- How to fetch the next page.
+- Which filters must be preserved.
+- How data changes during traversal are handled.
+- Whether a total item count is provided.
 
-Tổng số không phải lúc nào cũng cần thiết hoặc rẻ để tính. Nếu cung cấp, cần nói rõ đó là tổng của phạm vi nào và mức độ nhất quán của nó.
+A total count is not always necessary or cheap to compute. If provided, state clearly which scope it counts and its consistency guarantees.
 
-### 3.2. Tập hợp theo quyền không phải toàn bộ dữ liệu lưu trữ
+### 3.2. A Permission-Scoped Collection Is Not All Stored Data
 
-`GET /orders` của khách hàng có thể chỉ trả những đơn họ được xem. Cùng URI, một người gọi khác có thể nhìn thấy tập hợp khác theo hợp đồng và thông tin xác thực.
+A customer's `GET /orders` may return only the orders they are allowed to view. At the same URI, another caller may see a different collection based on the contract and authentication credentials.
 
-Không được lấy tên “tập hợp đơn hàng” làm lý do trả mọi bản ghi của bảng đơn hàng. Lọc theo quyền là một phần của truy vấn và hợp đồng bảo mật.
+Never use the name "order collection" as a reason to return every row in the orders table. Permission filtering is part of the query and the security contract.
 
-Cache cũng cần biết phạm vi dùng lại representation. Không dùng chung response cá nhân chỉ vì các người gọi có cùng path.
+Caches must also understand the reuse scope of representations. Never share a personal response across callers simply because they hit the same path.
 
-### 3.3. Tập hợp rỗng khác với resource không tồn tại
+### 3.3. An Empty Collection Differs from a Non-Existent Resource
 
-Nếu tập hợp hợp lệ nhưng không có phần tử khớp:
+If a collection is valid but no members match:
 
 ```http
 HTTP/1.1 200 OK
@@ -216,107 +216,107 @@ Cache-Control: no-store
 }
 ```
 
-Trong hợp đồng minh họa, đây là kết quả bình thường, không phải 404.
+In the illustrative contract, this is a normal result, not a 404.
 
-Trả 200 với cấu trúc tập hợp ổn định giúp client vẫn đọc được metadata và phân trang. Một 204 không có body nên không thể đồng thời mang JSON `items: []`; nếu một API chọn 204, nó phải công bố hợp đồng khác tương ứng.
+Returning 200 with a stable collection structure lets clients continue reading metadata and pagination fields. A 204 has no body and therefore cannot carry JSON `items: []`; if an API chooses 204, it must publish a different contract accordingly.
 
-Không nên dùng 404 chỉ vì một bộ lọc hợp lệ không tìm được thành viên nào trong một tập hợp đang tồn tại.
+Do not return 404 merely because a valid filter finds no matching members in an existing collection.
 
-## 4. Tài nguyên con: quan hệ cần có ý nghĩa
+## 4. Sub-resources: Relationships Must Be Meaningful
 
-**Tài nguyên con** được truy cập trong ngữ cảnh của một resource cha. Quan hệ này có thể phản ánh phạm vi định danh, quan hệ sở hữu hoặc vòng đời nghiệp vụ.
+A **sub-resource** is accessed within the context of a parent resource. This relationship may reflect identification scope, ownership, or business lifecycle.
 
-Ví dụ:
+Example:
 
 ```text
 /orders/842/items/line-2
 ```
 
-Để hiểu dòng hàng này, client cần biết nó thuộc đơn 842. Một dòng khác cũng tên `line-2` trong đơn 915 có thể là resource khác.
+To understand this line item, the client needs to know it belongs to order 842. Another line named `line-2` in order 915 can be a different resource.
 
-Tuy nhiên, một khóa ngoại trong cơ sở dữ liệu chưa đủ để bắt buộc tạo URI lồng nhau. Cần xem mối quan hệ có quan trọng với danh tính và hợp đồng hay chỉ là một điều kiện tìm kiếm.
+However, a foreign key in the database is not enough to mandate nested URIs. Check whether the relationship is essential to identity and the contract, or merely a search condition.
 
-### 4.1. Tập hợp con và thành viên con
+### 4.1. Sub-collections and Sub-members
 
 ```text
 /orders/842/items
 /orders/842/items/line-2
 ```
 
-URI đầu là tập hợp các dòng thuộc một đơn. URI sau là một thành viên cụ thể.
+The first URI is the collection of line items belonging to an order. The second is a specific member.
 
-Server cần kiểm tra rằng `line-2` thật sự thuộc đơn 842. Không thể chỉ truy vấn dòng theo ID rồi bỏ qua `orderId` trong path.
+The server must verify that `line-2` truly belongs to order 842. It cannot simply query the line by ID and ignore `orderId` in the path.
 
-Nếu ID dòng chỉ duy nhất trong phạm vi cha, cặp:
+If the line ID is unique only within the parent's scope, the pair:
 
 ```text
 (orderId, itemId)
 ```
 
-là thông tin định danh cần thiết. Hợp đồng và service phải giữ được phạm vi này.
+is the required identifying information. Both the contract and the service must preserve this scope.
 
-### 4.2. Tài nguyên con singleton
+### 4.2. Singleton Sub-resources
 
 ```text
 /orders/842/shipping-address
 ```
 
-Trong giả định mỗi đơn có tối đa một địa chỉ giao hàng hiện tại, không nhất thiết cần thêm `addressId` vào URI.
+Assuming each order has at most one current shipping address, adding an `addressId` to the URI is unnecessary.
 
-Nếu đơn tồn tại nhưng chưa có địa chỉ, hợp đồng có thể chọn 404 cho resource địa chỉ. Representation của đơn vẫn có thể tồn tại và thể hiện `shippingAddress: null` hoặc chưa có liên kết địa chỉ theo quy ước được công bố.
+If the order exists but has no address yet, the contract can choose 404 for the address resource. The order's representation can still exist and show `shippingAddress: null` or omit the address link per published conventions.
 
-Điều đó khác với tập hợp dòng hàng rỗng:
+This differs from an empty line-item collection:
 
-- Tập hợp con tồn tại và có không phần tử: có thể trả 200 với `items: []`.
-- Một resource con đơn lẻ tùy chọn chưa được tạo: có thể trả 404.
+- An existing sub-collection with zero elements: can return 200 with `items: []`.
+- An optional singular sub-resource not yet created: can return 404.
 
-Không nên để client đoán hai trường hợp có cùng ý nghĩa.
+Do not leave clients guessing whether the two cases mean the same thing.
 
-### 4.3. Cha không tồn tại hoặc không được phép xem
+### 4.3. Missing or Unauthorized Parent
 
-Với:
+For:
 
 ```text
 GET /orders/unknown-order/items
 ```
 
-nếu cha không tồn tại, hợp đồng minh họa trả 404. Đây không phải một đơn hợp lệ có tập hợp dòng hàng rỗng.
+if the parent does not exist, the illustrative contract returns 404. This is not a valid order with an empty line-item collection.
 
-Tương tự, server có thể dùng 404 để không công bố một cha mà người gọi không được xem, theo chính sách bảo mật. Điều quan trọng là không dùng danh sách rỗng để âm thầm che mọi loại lỗi mà không có hợp đồng rõ.
+Similarly, the server may return 404 to avoid disclosing a parent the caller is not permitted to view, per security policy. The key is not using an empty list to silently mask all kinds of errors without a clear contract.
 
-### 4.4. Đường dẫn không tạo ra quyền hay ràng buộc tự động
+### 4.4. Paths Do Not Create Automatic Permissions or Constraints
 
-Đặt item dưới order chỉ biểu đạt quan hệ trong API. Nó không tự thực hiện:
+Placing items under an order only expresses a relationship in the API. It does not automatically perform:
 
-- Kiểm tra quyền trên đơn hàng.
-- Kiểm tra item thuộc đơn hàng.
-- Kiểm tra đơn còn cho phép sửa.
-- Giao dịch giữa các bảng.
-- Xóa dây chuyền.
-- Cập nhật tổng tiền hoặc cache.
+- Permission checks on the order.
+- Verification that the item belongs to the order.
+- Verification that the order is still editable.
+- Multi-table transactions.
+- Cascading deletes.
+- Total amount or cache updates.
 
-Những bảo đảm đó phải được hiện thực trong các tầng xử lý thích hợp.
+Those guarantees must be implemented in the appropriate processing layers.
 
-## 5. Khi nào nên lồng URI, khi nào dùng resource độc lập?
+## 5. When to Nest URIs vs. Use Independent Resources?
 
-Một số câu hỏi giúp chọn mô hình:
+Several questions help choose the model:
 
-| Câu hỏi | Nếu câu trả lời là có |
+| Question | If the answer is yes |
 | --- | --- |
-| ID của con chỉ duy nhất trong phạm vi cha? | URI lồng thường thể hiện đúng phạm vi định danh |
-| Con gần như chỉ có ý nghĩa khi gắn với một cha? | Cân nhắc mô hình tài nguyên con |
-| Con có vòng đời, truy cập và thao tác độc lập? | Cân nhắc URI độc lập, liên kết hoặc truy vấn theo cha |
-| Con có thể chuyển giữa các cha mà vẫn giữ danh tính? | Tránh để URI định danh chính đổi chỉ vì thay quan hệ |
-| Quan hệ chỉ để lọc danh sách? | Query hoặc một tập hợp theo quan hệ có thể đủ |
-| Quan hệ có thuộc tính và vòng đời riêng? | Cân nhắc mô hình hóa chính quan hệ thành resource |
+| Is the child ID unique only within the parent's scope? | Nested URI usually expresses the identification scope well |
+| Does the child almost only make sense attached to one parent? | Consider a sub-resource model |
+| Does the child have an independent lifecycle, access, and operations? | Consider a standalone URI, links, or querying by parent |
+| Can the child move between parents while keeping its identity? | Avoid letting the canonical URI change just because the relationship changes |
+| Is the relationship only used to filter lists? | Query parameters or a relationship-based collection may suffice |
+| Does the relationship have its own attributes and lifecycle? | Consider modeling the relationship itself as a resource |
 
-Đây là tiêu chí thiết kế, không phải công thức bắt buộc dựa trên số lượng bảng.
+These are design criteria, not a mandatory formula based on table count.
 
-### 5.1. Thanh toán có thể có danh tính độc lập
+### 5.1. Payments May Have Independent Identity
 
-Một lần thanh toán có thể cần tra cứu, hoàn tiền, đối soát và kiểm toán độc lập với màn hình đơn hàng.
+A payment attempt may need lookup, refunding, reconciliation, and auditing independently of the order screen.
 
-Một thiết kế có thể dùng:
+One design might use:
 
 ```text
 /orders/842/payments
@@ -324,40 +324,40 @@ Một thiết kế có thể dùng:
 /payments/pay-73/refunds
 ```
 
-Tập hợp theo đơn giúp tạo hoặc duyệt các thanh toán liên quan. Resource `/payments/pay-73` có URI riêng cho các tương tác độc lập.
+The order-scoped collection helps create or browse related payments. The `/payments/pay-73` resource has its own URI for independent interactions.
 
-Nếu POST tới `/orders/842/payments` tạo thành công thanh toán pay-73, Location có thể trỏ tới `/payments/pay-73`. Resource mới không bắt buộc có URI bằng cách nối thêm ID vào đúng URI tập hợp nhận POST.
+If POSTing to `/orders/842/payments` successfully creates payment pay-73, `Location` can point to `/payments/pay-73`. A newly created resource does not have to take its URI by appending an ID to the exact collection URI that received the POST.
 
-Hợp đồng phải chỉ rõ URI và các liên kết được công bố, để client không tự đoán mọi cấu trúc path.
+The contract must specify published URIs and links so clients do not have to guess path structures.
 
-### 5.2. Nhiều cách truy cập không buộc phải là nhiều đối tượng
+### 5.2. Multiple Access Paths Do Not Imply Multiple Objects
 
-Một API có thể cung cấp danh sách thanh toán theo đơn và truy vấn toàn cục:
+An API may expose both an order-scoped payment list and a global query:
 
 ```text
 /orders/842/payments
 /payments?orderId=842
 ```
 
-Hai cách truy cập có thể dẫn tới cùng các thanh toán, nhưng có thể khác quyền, bộ lọc hoặc metadata. Chỉ công bố những cách có nhu cầu rõ và giữ chúng nhất quán theo hợp đồng.
+Both access paths can lead to the same payments, though they may differ in permissions, filters, or metadata. Only expose paths with clear demand and keep them consistent with the contract.
 
-Một resource có thể có alias hoặc nhiều liên kết truy cập. Nên có quy ước về URI được công bố cho thành viên, tránh để client nhầm các alias là hai thanh toán riêng.
+A resource may have aliases or multiple access links. Establish a convention for the canonical member URI so clients do not mistake aliases for two separate payments.
 
-### 5.3. Đừng lồng toàn bộ sơ đồ quan hệ vào một đường dẫn
+### 5.3. Do Not Nest the Entire Relationship Hierarchy into One Path
 
-Ví dụ:
+Example:
 
 ```text
 /companies/c1/departments/d2/teams/t3/users/u4/orders/842/items/line-2
 ```
 
-Nếu đơn 842 đã có định danh độc lập, việc mang toàn bộ cơ cấu tổ chức vào URI có thể làm liên kết đổi khi người dùng chuyển đội hoặc phòng ban.
+If order 842 already has an independent identifier, encoding the full org chart in the URI causes links to break when a user switches teams or departments.
 
-Không có một giới hạn độ sâu URI cố định do REST đặt ra. Cần cân nhắc mức lồng có thật sự đóng góp vào danh tính và ngữ cảnh nghiệp vụ, hay chỉ lặp lại các quan hệ có thể tra cứu.
+REST imposes no fixed URI depth limit. Evaluate whether each nesting level genuinely contributes to identity and business context, or merely repeats lookup relationships.
 
-## 6. Quan hệ nhiều–nhiều có thể là một resource riêng
+## 6. Many-to-Many Relationships Can Be Their Own Resource
 
-Giả sử người dùng tham gia nhiều nhóm, còn mỗi nhóm có nhiều người. Quan hệ tham gia có các thuộc tính:
+Suppose users join multiple teams, and each team has multiple users. The membership relationship has attributes:
 
 ```json
 {
@@ -368,7 +368,7 @@ Giả sử người dùng tham gia nhiều nhóm, còn mỗi nhóm có nhiều n
 }
 ```
 
-Quan hệ này có thể được mô hình hóa thành membership:
+This relationship can be modeled as a membership resource:
 
 ```text
 /teams/team-3/memberships
@@ -376,32 +376,32 @@ Quan hệ này có thể được mô hình hóa thành membership:
 /users/user-7
 ```
 
-Thay đổi vai trò tác động vào membership. Xóa membership có thể nghĩa là rời nhóm, không phải xóa tài khoản user-7.
+Changing the role modifies the membership. Deleting the membership can mean leaving the team, not deleting user-7's account.
 
-Đây là ví dụ quan trọng về sự khác nhau giữa **quan hệ thuộc nhóm** và **quyền sở hữu vòng đời của người dùng**.
+This is an important example of the difference between **group membership** and **ownership of the user's lifecycle**.
 
-Cơ sở dữ liệu có thể dùng bảng nối, nhưng việc công bố membership không chỉ vì có bảng nối. Nó có ý nghĩa vì quan hệ có trạng thái, quyền và thao tác riêng.
+The database may use a join table, but exposing membership is not justified merely by having a join table. It makes sense because the relationship has its own state, permissions, and operations.
 
-## 7. Ánh xạ mô hình sang thao tác HTTP
+## 7. Mapping the Model to HTTP Operations
 
-Không phải resource nào cũng phải hỗ trợ đủ tạo, đọc, cập nhật và xóa. Phương thức được hỗ trợ phụ thuộc vào hợp đồng và nghiệp vụ.
+Not every resource must support create, read, update, and delete. Supported methods depend on the contract and business rules.
 
-| Yêu cầu | Ý nghĩa minh họa | Kết quả thành công thường gặp |
+| Request | Illustrative meaning | Common success result |
 | --- | --- | --- |
-| `GET /orders` | Đọc tập hợp đơn trong phạm vi quyền | 200 và representation tập hợp |
-| `POST /orders` | Tạo một đơn | 201 và Location |
-| `GET /orders/842` | Đọc một đơn | 200 và representation đơn |
-| `GET /orders/842/items` | Đọc tập hợp dòng hàng của đơn | 200 và representation tập hợp con |
-| `POST /orders/842/items` | Tạo dòng hàng dưới đơn | 201 và URI dòng mới |
-| `GET /orders/842/items/line-2` | Đọc một dòng thuộc đơn | 200 |
-| `PATCH /orders/842/items/line-2` | Áp dụng thay đổi được cho phép lên dòng | 200 hoặc 204 theo hợp đồng |
-| `DELETE /orders/842/items/line-2` | Xóa dòng khỏi đơn khi nghiệp vụ cho phép | 204 nếu không trả body |
-| `GET /orders/842/shipping-address` | Đọc resource địa chỉ hiện tại | 200 |
-| `PUT /orders/842/shipping-address` | Tạo hoặc thay thế địa chỉ nếu API cho phép | 201 khi tạo; 200 hoặc 204 khi thay thế |
+| `GET /orders` | Read order collection within permission scope | 200 and collection representation |
+| `POST /orders` | Create an order | 201 and Location |
+| `GET /orders/842` | Read an order | 200 and order representation |
+| `GET /orders/842/items` | Read order's line item collection | 200 and sub-collection representation |
+| `POST /orders/842/items` | Create line item under order | 201 and new line URI |
+| `GET /orders/842/items/line-2` | Read a line belonging to order | 200 |
+| `PATCH /orders/842/items/line-2` | Apply allowed changes to line | 200 or 204 per contract |
+| `DELETE /orders/842/items/line-2` | Remove line from order when allowed | 204 if no body returned |
+| `GET /orders/842/shipping-address` | Read current address resource | 200 |
+| `PUT /orders/842/shipping-address` | Create or replace address if API allows | 201 on create; 200 or 204 on replace |
 
-Bảng không phải yêu cầu mọi API đơn hàng phải hiện thực tất cả các dòng. Chẳng hạn, sau khi đơn đã xác nhận, việc sửa hoặc xóa dòng có thể không còn được phép theo nghiệp vụ.
+This table is not a requirement that every order API implement all rows. For example, once an order is confirmed, editing or deleting lines may no longer be permitted by business rules.
 
-### 7.1. Tạo một thành viên trong tập hợp con
+### 7.1. Creating a Member in a Sub-collection
 
 ```http
 POST /orders/842/items HTTP/1.1
@@ -416,7 +416,7 @@ Accept: application/json
 }
 ```
 
-Trong ví dụ, server tạo một resource dòng hàng mới:
+In the example, the server creates a new line item resource:
 
 ```http
 HTTP/1.1 201 Created
@@ -431,22 +431,22 @@ Cache-Control: no-store
 }
 ```
 
-Những điểm cần làm rõ:
+Points to clarify:
 
-- Target của POST là tập hợp dòng hàng dưới đơn 842.
-- Đơn 842 đã tồn tại; thao tác không tự tạo cha nếu chưa có.
-- ID dòng mới do server tạo trong hợp đồng này.
-- Body không cần thêm `orderId` vì cha đã được xác định trong URI.
-- Giá bán và tổng tiền, nếu có, phải được xác định theo quy tắc server; không tự tin mọi giá trị client gửi.
-- Nếu cùng sản phẩm đã có trong đơn, hợp đồng cần nói rõ tạo dòng khác, từ chối hay xử lý theo một thao tác riêng.
+- The target of POST is the line-item collection under order 842.
+- Order 842 already exists; the operation does not auto-create the parent if missing.
+- The new line ID is generated by the server under this contract.
+- The body does not need `orderId` because the parent is already identified by the URI.
+- Selling price and total, if applicable, must be determined by server rules; do not blindly trust any values sent by the client.
+- If the same product is already in the order, the contract must specify whether to create another line, reject, or handle via a separate operation.
 
-POST không tự có tính idempotent. Nếu phản hồi bị mất rồi client gửi lại, có thể tạo thêm dòng tùy quy tắc nghiệp vụ.
+POST is not inherently idempotent. If the response is lost and the client retries, an extra line may be created depending on business rules.
 
-Nếu API cung cấp khóa chống trùng, cần định nghĩa phạm vi theo người gọi hoặc tenant và thao tác, xử lý cùng khóa khác body, gọi đồng thời cùng thời hạn lưu dấu. Tên header không tự hiện thực các bảo đảm đó.
+If the API provides a deduplication key, it must define scope per caller or tenant and operation, handling of same key with different body, concurrent calls, and key retention TTL. A header name alone does not implement those guarantees.
 
-### 7.2. Cập nhật thành viên không có nghĩa thay thế cả tập hợp
+### 7.2. Updating a Member Does Not Mean Replacing the Whole Collection
 
-Ví dụ dùng JSON Merge Patch để đổi số lượng:
+Example using JSON Merge Patch to change quantity:
 
 ```http
 PATCH /orders/842/items/line-2 HTTP/1.1
@@ -460,162 +460,162 @@ If-Match: "order-842-line-2-r3"
 }
 ```
 
-Target là dòng line-2, không phải toàn bộ đơn hàng hoặc tập hợp dòng hàng.
+The target is line line-2, not the entire order or the line-item collection.
 
-Hợp đồng cần quy định trường được sửa và các điều kiện. Nếu chỉ quantity được sửa, gửi thêm customerId hay trạng thái đơn không được biến chúng thành trường ghi hợp lệ.
+The contract must specify editable fields and conditions. If only quantity is editable, sending customerId or order status must not turn them into valid writable fields.
 
-Server vẫn kiểm tra đơn còn cho phép chỉnh sửa và quantity hợp lệ, đồng thời cập nhật dữ liệu dẫn xuất cần thiết.
+The server still checks that the order remains editable and that quantity is valid, while updating required derived data.
 
-### 7.3. Xóa thành viên khác với xóa tập hợp hoặc xóa cha
+### 7.3. Deleting a Member Differs from Deleting the Collection or Parent
 
-Nếu đơn bản nháp cho phép xóa dòng:
+If a draft order allows deleting lines:
 
 ```text
 DELETE /orders/842/items/line-2
 ```
 
-có thể loại bỏ dòng khỏi đơn mà vẫn giữ đơn 842. Khi dòng cuối bị xóa, tập hợp items có thể tiếp tục tồn tại và trả `items: []`.
+removes the line from the order while keeping order 842. When the last line is deleted, the items collection can continue existing and return `items: []`.
 
-Không tự suy ra:
+Do not infer that:
 
 ```text
 DELETE /orders
 ```
 
-có nghĩa xóa mọi đơn. Một API có thể không hỗ trợ DELETE trên tập hợp và trả 405 cùng Allow phù hợp.
+means delete all orders. An API may disallow DELETE on a collection and return 405 with an appropriate Allow header.
 
-Tương tự, PUT tới tập hợp không mặc nhiên là “cập nhật hàng loạt những phần tử gửi trong body”. Nếu hỗ trợ thao tác hàng loạt, cần mô tả rõ mục tiêu, giới hạn, tính nguyên tử, kết quả từng phần và cách gọi lại; có thể cần một resource tác vụ riêng.
+Likewise, PUT to a collection does not implicitly mean "bulk-update the elements sent in the body." If bulk operations are supported, clearly document targets, limits, atomicity, per-item results, and retry behavior; a separate job resource may be needed.
 
-### 7.4. Địa chỉ singleton cần hợp đồng tạo và thay thế rõ ràng
+### 7.4. Singleton Addresses Need Clear Create and Replace Contracts
 
-Với `PUT /orders/842/shipping-address`, client đã chỉ ra một URI duy nhất trong phạm vi đơn.
+With `PUT /orders/842/shipping-address`, the client specifies a single URI within the order's scope.
 
-Nếu API cho phép tạo địa chỉ tại URI này:
+If the API allows creating the address at this URI:
 
-- Chưa có địa chỉ và tạo thành công: có thể trả 201.
-- Đã có địa chỉ và thay thế thành công: có thể trả 200 hoặc 204 theo hợp đồng.
+- No address exists yet and creation succeeds: can return 201.
+- An address already exists and replacement succeeds: can return 200 or 204 per contract.
 
-PUT cần representation thay thế đầy đủ theo mô hình ghi, không mặc định giữ mọi trường bị thiếu như một bản vá.
+PUT requires a full replacement representation per the write model, not silently preserving omitted fields like a patch.
 
-Việc địa chỉ là singleton không có nghĩa có thể ghi ở mọi trạng thái đơn hoặc không cần điều kiện phiên bản.
+Being a singleton does not mean the address is writable in every order state or exempt from version preconditions.
 
-## 8. Cardinality, quyền sở hữu và vòng đời không giống nhau
+## 8. Cardinality, Ownership, and Lifecycle Are Not the Same
 
-Cardinality nói có bao nhiêu đối tượng liên quan; quyền sở hữu và vòng đời nói điều gì được tạo, thay đổi hoặc kết thúc cùng nhau.
+Cardinality states how many objects are related; ownership and lifecycle state what is created, changed, or ended together.
 
-| Quan hệ | Cardinality minh họa | Điều không được tự suy ra |
+| Relationship | Illustrative cardinality | What must not be assumed |
 | --- | --- | --- |
-| Đơn hàng – dòng hàng | Một–nhiều | Mọi dòng đều được sửa sau khi đơn xác nhận |
-| Đơn hàng – địa chỉ giao | Một–không hoặc một | Địa chỉ này chính là địa chỉ hồ sơ đang được người dùng chỉnh |
-| Đơn hàng – thanh toán | Một–nhiều | Xóa đơn sẽ xóa mọi chứng từ thanh toán |
-| Nhóm – người dùng | Nhiều–nhiều | Xóa nhóm đồng nghĩa xóa mọi người dùng trong nhóm |
+| Order – line items | One-to-many | All lines remain editable after order confirmation |
+| Order – shipping address | One-to-zero-or-one | This address is the profile address currently edited by the user |
+| Order – payments | One-to-many | Deleting the order deletes all payment records |
+| Group – users | Many-to-many | Deleting the group deletes all users in the group |
 
-### 8.1. Địa chỉ của đơn có thể là một snapshot nghiệp vụ
+### 8.1. An Order's Address Can Be a Business Snapshot
 
-Người dùng có thể có địa chỉ hồ sơ tại:
+A user may have a profile address at:
 
 ```text
 /users/user-7/addresses/address-5
 ```
 
-Khi đặt đơn, server có thể sao chép dữ liệu đã chọn thành địa chỉ giao của đơn:
+When placing an order, the server can copy the selected data as the order's shipping address:
 
 ```text
 /orders/842/shipping-address
 ```
 
-Hai resource có thể chứa cùng giá trị ban đầu nhưng có ý nghĩa khác nhau. Việc người dùng sửa địa chỉ hồ sơ không nên tự thay đổi địa chỉ của một đơn đã giao, nếu hợp đồng nghiệp vụ yêu cầu giữ lịch sử.
+Both resources may hold identical initial values while carrying different meanings. A user editing their profile address should not automatically alter the shipping address of a delivered order if the business contract requires preserving history.
 
-Chỉ vì hai đối tượng “đều là địa chỉ” không có nghĩa chúng là cùng resource hoặc phải chia sẻ vòng đời.
+Just because two objects are "both addresses" does not mean they are the same resource or share a lifecycle.
 
-### 8.2. ID thành viên không nên là vị trí hiển thị
+### 8.2. Member IDs Should Not Be Display Positions
 
-Nếu một dòng được gọi là line-2, trong ví dụ đó là ID, không phải lời hứa nó luôn đứng thứ hai.
+If a line is named line-2, in the example that is an ID, not a promise that it always sits in second position.
 
-Dùng chỉ số mảng làm định danh ổn định có thể gây lỗi khi chèn, xóa hoặc sắp xếp lại. Một liên kết cũ có thể trỏ tới phần tử khác sau khi thứ tự đổi.
+Using array indices as stable identifiers causes bugs on insertion, deletion, or reordering. An old link could end up pointing to a different element after order changes.
 
-Nếu thứ tự có ý nghĩa nghiệp vụ, có thể mô hình hóa thêm vị trí hoặc thao tác đổi thứ tự theo hợp đồng. Danh tính và thứ tự là hai dữ liệu khác nhau.
+If ordering carries business meaning, model a position attribute or a reorder operation per the contract. Identity and ordering are two distinct pieces of data.
 
-### 8.3. Di chuyển con giữa các cha cần quyết định về danh tính
+### 8.3. Moving a Child Between Parents Requires an Identity Decision
 
-Nếu itemId chỉ có nghĩa trong phạm vi orderId, chuyển item sang cha khác làm thay đổi cặp định danh.
+If itemId only has meaning within orderId, moving an item to another parent changes the identifying pair.
 
-Cần xác định nghiệp vụ có:
+Business rules must decide whether to:
 
-- Cấm chuyển.
-- Xóa một resource và tạo resource mới.
-- Hay cho phép một đối tượng có ID toàn cục di chuyển nhưng giữ danh tính độc lập.
+- Forbid moving.
+- Delete one resource and create a new resource.
+- Or allow an object with a global ID to move while keeping an independent identity.
 
-Không nên thiết kế URI lồng sâu rồi về sau mặc định mọi thay đổi quan hệ cha đều không ảnh hưởng liên kết. Khi khả năng chuyển cha là nhu cầu cốt lõi, resource độc lập thường đáng cân nhắc.
+Do not design deeply nested URIs and later assume parent relationship changes leave links unaffected. When reparenting is a core requirement, an independent resource is often worth considering.
 
-## 9. Tài nguyên con không tự tạo giao dịch nguyên tử
+## 9. Sub-resources Do Not Automatically Create Atomic Transactions
 
-Giả sử hai thao tác diễn ra gần đồng thời:
+Suppose two operations occur nearly concurrently:
 
-1. Một request thêm dòng hàng vào đơn bản nháp.
-2. Một request xác nhận đơn và khóa nội dung.
+1. One request adds a line item to a draft order.
+2. Another request confirms the order and locks its contents.
 
-Nếu request thêm chỉ kiểm tra trạng thái DRAFT rồi ghi sau đó mà không bảo vệ điều kiện, nó có thể thêm dòng sau khi đơn đã được xác nhận.
+If the add request merely checks DRAFT status and writes afterward without guarding the condition, it may insert a line after the order has already been confirmed.
 
-Đường dẫn `/orders/842/items` không giải quyết tranh chấp này.
+The `/orders/842/items` path does not resolve this race condition.
 
-Service cần giữ các bất biến nghiệp vụ, chẳng hạn:
+The service must enforce business invariants, such as:
 
-- Chỉ đơn còn được chỉnh sửa mới nhận thay đổi.
-- Tổng tiền phản ánh tập dòng hàng hợp lệ.
-- Phiên bản hoặc trạng thái được kiểm tra cùng thao tác ghi theo cơ chế nguyên tử phù hợp.
-- Các giới hạn số dòng, số lượng và quyền không bị vượt qua bởi gọi đồng thời.
+- Only orders still open for editing accept changes.
+- Total amount reflects the valid set of line items.
+- Version or status is checked alongside the write using an appropriate atomic mechanism.
+- Line count, quantity, and permission limits cannot be bypassed by concurrent calls.
 
-Khi dữ liệu nằm trong cùng một kho, transaction và kiểm soát đồng thời phù hợp có thể hỗ trợ. Khi thay đổi đi qua nhiều dịch vụ, cần thêm cơ chế phối hợp, trạng thái trung gian hoặc khôi phục; cấu trúc URI không biến chúng thành một transaction chung.
+When data resides in a single store, transactions and proper concurrency control can help. When changes span multiple services, coordination mechanisms, intermediate states, or recovery are needed; URI structure does not turn them into a single transaction.
 
-### 9.1. Validator phải phù hợp với resource được cập nhật
+### 9.1. Validators Must Match the Updated Resource
 
-ETag của `/orders/842/items/line-2` có thể dùng cho điều kiện cập nhật dòng đó theo hợp đồng. Không mặc nhiên lấy ETag của toàn bộ đơn hoặc của tập hợp items để dùng thay.
+The ETag of `/orders/842/items/line-2` can be used for conditional updates to that line per the contract. Do not blindly reuse the ETag of the whole order or the items collection in its place.
 
-Ngay cả khi ETag dòng còn khớp, server vẫn cần kiểm tra trạng thái cha. Một validator của dòng không tự chứng minh đơn hàng vẫn cho phép chỉnh sửa.
+Even when the line ETag matches, the server must still check the parent's status. A line validator does not prove the order is still editable.
 
-Nếu một representation tổng hợp nhiều nguồn, chính sách validator và độ mới cần phản ánh những phụ thuộc thực tế.
+If a representation aggregates multiple sources, validator and freshness policies must reflect actual dependencies.
 
-### 9.2. Cập nhật con có thể ảnh hưởng nhiều representation
+### 9.2. Updating a Child Can Affect Multiple Representations
 
-Thay quantity của một dòng có thể làm thay đổi:
+Changing a line's quantity can alter:
 
-- Representation của dòng.
-- Tập hợp dòng hàng.
-- Tổng tiền trong representation của đơn.
-- Danh sách đơn có chứa tổng tiền hoặc số dòng.
+- The line's representation.
+- The line-item collection.
+- The total amount in the order's representation.
+- An order list showing totals or item counts.
 
-Không được giả định cache sẽ tự vô hiệu hóa mọi representation liên quan chỉ vì URI có cùng prefix cha.
+Do not assume caches will automatically invalidate all related representations simply because URIs share a parent prefix.
 
-Cần chính sách độ mới, xác thực lại, cập nhật hoặc vô hiệu hóa phù hợp với mức nhất quán mà API cam kết. Quan hệ nghiệp vụ và quan hệ giữa các cache entry cần được xét rõ.
+Freshness, revalidation, update, or invalidation policies must align with the consistency level promised by the API. Business relationships and relationships among cache entries must be explicitly considered.
 
-## 10. Phân quyền và kiểm tra quan hệ cha–con
+## 10. Authorization and Parent–Child Relationship Checks
 
-Một yêu cầu:
+A request:
 
 ```text
 GET /orders/842/items/line-2
 ```
 
-đặt ra ít nhất ba câu hỏi:
+raises at least three questions:
 
-1. Người gọi là ai?
-2. Người gọi có được xem đơn 842 và dữ liệu dòng hàng không?
-3. Dòng line-2 có thật sự thuộc đơn 842 không?
+1. Who is the caller?
+2. Is the caller permitted to view order 842 and line item data?
+3. Does line-2 truly belong to order 842?
 
-Nếu service chỉ gọi `findItemById(itemId)` rồi trả dữ liệu, orderId trong path có thể trở thành một phần trang trí không được kiểm chứng.
+If the service simply calls `findItemById(itemId)` and returns the data, orderId in the path becomes unverified decoration.
 
-### 10.1. Truy vấn phải giữ phạm vi được mô hình hóa
+### 10.1. Queries Must Enforce the Modeled Scope
 
-Với ID con chỉ duy nhất theo cha, cần truy vấn theo cả cha và con. Với ID toàn cục, vẫn phải kiểm tra quan hệ nếu URI đã tuyên bố con thuộc cha đó.
+When child IDs are unique only per parent, query by both parent and child. Even with globally unique IDs, still verify the relationship if the URI asserts the child belongs to that parent.
 
-Không được lấy một dòng của đơn khác rồi trả ra chỉ vì itemId tồn tại.
+Never fetch a line from another order and return it simply because itemId exists.
 
-Nếu người gọi không có quyền, hợp đồng có thể dùng 403 hoặc 404 theo chính sách công bố. Dù chọn mã nào, không được làm lộ representation của resource ngoài quyền.
+If the caller lacks permission, the contract may return 403 or 404 per published policy. Whichever code is chosen, never leak representations of unauthorized resources.
 
-### 10.2. Không tin cha do body tự khai
+### 10.2. Do Not Trust Self-Declared Parent IDs in the Body
 
-Với POST tới `/orders/842/items`, DTO đầu vào có thể chỉ gồm:
+For a POST to `/orders/842/items`, the input DTO might only include:
 
 ```json
 {
@@ -624,15 +624,15 @@ Với POST tới `/orders/842/items`, DTO đầu vào có thể chỉ gồm:
 }
 ```
 
-Cha đã được xác định bởi URI. Nếu đồng thời cho phép body có `orderId`, phải có quy tắc xử lý mâu thuẫn; một cách đơn giản là không đưa trường đó vào mô hình ghi.
+The parent is already identified by the URI. If `orderId` is also allowed in the body, there must be a rule to handle conflicts; a simple approach is omitting that field from the write model.
 
-Tương tự, chủ sở hữu và tenant nên được xác định hoặc kiểm tra từ ngữ cảnh đã xác thực cùng resource đích. Client không có quyền tự chuyển dữ liệu sang tài khoản khác chỉ bằng cách gửi thêm một trường.
+Similarly, owner and tenant should be resolved or verified from the authenticated context and target resource. Clients have no authority to move data to another account merely by supplying an extra field.
 
-DTO riêng giúp giới hạn bề mặt ghi, nhưng vẫn cần ánh xạ có kiểm soát và chính sách rõ cho trường không được hỗ trợ.
+Dedicated DTOs narrow the write surface, yet controlled mapping and clear policies for unsupported fields are still required.
 
-## 11. Ví dụ Java/Spring: định tuyến cả cha lẫn con
+## 11. Java/Spring Example: Routing Both Parent and Child
 
-Đoạn mã dưới đây minh họa đọc và tạo dòng hàng. Giả sử ứng dụng đã yêu cầu xác thực, có cấu hình JSON, Jakarta Validation và xử lý lỗi phù hợp.
+The code snippet below illustrates reading and creating line items. It assumes the application already enforces authentication, configures JSON, Jakarta Validation, and proper error handling.
 
 ```java
 import java.net.URI;
@@ -726,77 +726,77 @@ public class OrderItemController {
 }
 ```
 
-Đây là đoạn minh họa, không phải dự án chạy độc lập. Cần hiện thực service, cung cấp bean, cấu hình validation và ánh xạ các lỗi nghiệp vụ.
+This is an illustrative snippet, not a standalone runnable project. You must implement the service, provide beans, configure validation, and map domain errors.
 
-Các trách nhiệm quan trọng của service:
+Key service responsibilities:
 
-- Kiểm tra người gọi được truy cập đơn.
-- Kiểm tra item thuộc đúng order khi đọc.
-- Từ chối tạo khi cha không tồn tại hoặc không được công bố.
-- Kiểm tra trạng thái đơn còn cho sửa.
-- Xác minh sản phẩm cùng các giới hạn nghiệp vụ.
-- Ghi dữ liệu và giữ các bất biến bằng cơ chế đồng thời phù hợp.
+- Verify the caller can access the order.
+- Verify the item belongs to the right order when reading.
+- Reject creation when the parent does not exist or is not visible.
+- Verify the order status still permits editing.
+- Validate the product and business limits.
+- Persist data and preserve invariants with appropriate concurrency control.
 
-Chữ ký nhận cả orderId và itemId giúp truyền đủ ngữ cảnh, nhưng không tự bảo đảm implementation đã kiểm tra đúng. Cần hiện thực và kiểm tra hành vi.
+A signature accepting both orderId and itemId passes sufficient context, but does not guarantee the implementation checks them properly. Behavior must be implemented and tested.
 
-Ví dụ Location giả định URI công khai dùng prefix `/orders`. Nếu hạ tầng công bố thêm prefix khác, việc tạo liên kết phải tuân theo cấu hình URI bên ngoài. Controller cũng chưa minh họa ETag, chống trùng POST hoặc phân trang.
+The Location example assumes public URIs use the `/orders` prefix. If infrastructure exposes an additional prefix, link generation must follow external URI configuration. The controller also does not yet illustrate ETag, POST deduplication, or pagination.
 
-## 12. Công bố hợp đồng và kiểm tra các trường hợp biên
+## 12. Publishing the Contract and Testing Edge Cases
 
-Trong OpenAPI hoặc tài liệu tương đương, cần mô tả riêng:
+In OpenAPI or equivalent documentation, separately describe:
 
-- URI tập hợp, thành viên và resource con singleton.
-- Mỗi path parameter, kiểu ID và phạm vi duy nhất.
-- Schema request và response cho từng thao tác.
-- Quyền truy cập và các điều kiện nghiệp vụ.
-- Hành vi khi tập hợp rỗng, cha thiếu hoặc con không thuộc cha.
-- Các mã lỗi, Location, điều kiện phiên bản và hợp đồng phân trang khi có.
+- Collection, member, and singleton sub-resource URIs.
+- Each path parameter, ID type, and uniqueness scope.
+- Request and response schemas for each operation.
+- Access permissions and business preconditions.
+- Behavior for empty collections, missing parents, or children not belonging to the parent.
+- Error codes, Location headers, version preconditions, and pagination contracts where applicable.
 
-Một schema hợp lệ không tự chứng minh service giữ đúng quan hệ cha–con. Cần kiểm tra tại ranh giới API.
+A valid schema does not prove the service preserves parent–child relationships. Verify behavior at the API boundary.
 
-| Tình huống | Hành vi cần kiểm tra theo hợp đồng minh họa |
+| Scenario | Behavior to test per the illustrative contract |
 | --- | --- |
-| Đọc một đơn tồn tại và được phép xem | 200 với representation đơn |
-| Danh sách hợp lệ không có phần tử khớp | 200 với items rỗng |
-| Cha hợp lệ không có dòng hàng | 200 với tập hợp con rỗng |
-| Cha không tồn tại | 404, không giả làm đơn hợp lệ rỗng |
-| itemId tồn tại nhưng thuộc cha khác | Không trả dữ liệu của item đó |
-| Hai cha có cùng itemId cục bộ | Mỗi URI chỉ trả đúng thành viên của cha tương ứng |
-| Người gọi biết ID nhưng không có quyền | Không đọc hoặc sửa được dữ liệu |
-| Tạo dòng dưới đơn đã khóa chỉnh sửa | Từ chối theo quy tắc và mã lỗi đã công bố |
-| Xóa dòng cuối của bản nháp | Cha vẫn tồn tại nếu hợp đồng quy định như vậy |
-| Xóa membership | Không vô tình xóa tài khoản người dùng |
-| Thay đổi số lượng đồng thời với xác nhận đơn | Giữ bất biến, không thêm thay đổi trái phép sau khi khóa |
-| Gửi lại POST sau timeout | Đáp ứng đúng hợp đồng chống trùng nếu API có hỗ trợ |
+| Read an existing, authorized order | 200 with order representation |
+| Valid list with no matching items | 200 with empty items |
+| Valid parent with no line items | 200 with empty sub-collection |
+| Non-existent parent | 404, not masquerading as a valid empty order |
+| itemId exists under a different parent | Do not return that item's data |
+| Two parents share the same local itemId | Each URI returns only its respective parent's member |
+| Caller knows ID without permission | Cannot read or modify data |
+| Create line under edit-locked order | Reject per published rules and error code |
+| Delete last line of a draft | Parent continues existing if contract specifies |
+| Delete membership | Does not accidentally delete the user account |
+| Quantity change concurrent with order confirmation | Preserve invariants; no unauthorized edits after lock |
+| Retry POST after timeout | Comply with deduplication contract if supported by API |
 
-Không cần buộc mọi resource hỗ trợ mọi method để bảng URI trông đối xứng. Một mô hình nhỏ, có hành vi rõ thường dễ dùng hơn nhiều endpoint có ngữ nghĩa mơ hồ.
+There is no need to force every resource to support every method just to make a URI table look symmetrical. A small model with clear behavior is usually easier to use than many endpoints with vague semantics.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Câu hỏi
+### Questions
 
-1. `/orders/842/items` là một tài nguyên con hay một tập hợp? Hai cách gọi có loại trừ nhau không?
-2. Đơn 842 tồn tại nhưng không có dòng hàng. Đơn unknown-order không tồn tại. Vì sao không nên mặc định trả cùng một kết quả rỗng cho cả hai?
-3. `/orders/842/shipping-address` không có addressId. Nó có thể là resource hợp lệ không?
-4. itemId line-2 chỉ duy nhất trong một đơn. Service nhận mỗi itemId có đủ thông tin định danh không?
-5. Một lần thanh toán cần hoàn tiền và đối soát độc lập. Có bắt buộc mọi URI của nó phải nằm sâu dưới đơn hàng không?
-6. Xóa membership của user-7 trong team-3 có đồng nghĩa xóa user-7 không?
-7. Người dùng đổi địa chỉ hồ sơ. Địa chỉ giao hàng của mọi đơn cũ có nên tự đổi theo không?
-8. ETag của dòng hàng còn khớp nhưng đơn đã được xác nhận. Có thể bỏ qua việc kiểm tra trạng thái cha không?
-9. Vì sao không nên dùng vị trí trong mảng làm ID ổn định của một dòng?
-10. POST tạo item dưới một cha có tự bảo đảm quyền trên cha và chống tạo trùng không?
+1. Is `/orders/842/items` a sub-resource or a collection? Are those two classifications mutually exclusive?
+2. Order 842 exists with no line items. Order unknown-order does not exist. Why should both not return the same empty result by default?
+3. `/orders/842/shipping-address` has no addressId. Can it be a valid resource?
+4. itemId line-2 is unique only within a single order. Does a service receiving only itemId have enough identifying information?
+5. A payment attempt needs independent refunding and reconciliation. Must all of its URIs live deeply nested under the order?
+6. Does deleting user-7's membership in team-3 mean deleting user-7?
+7. A user changes their profile address. Should the shipping address of all old orders change automatically?
+8. The line item's ETag still matches, but the order has been confirmed. Can checking the parent's status be skipped?
+9. Why should array index positions not be used as stable IDs for a line item?
+10. Does POSTing to create an item under a parent automatically guarantee parent authorization and duplicate prevention?
 
-### Gợi ý đối chiếu
+### Reference Answers
 
-1. Nó là tập hợp tài nguyên con. Hai cách phân loại nói về hai khía cạnh khác nhau.
-2. Tập hợp rỗng thuộc một cha hợp lệ khác với không có cha. Trong hợp đồng minh họa, trường hợp đầu là 200, trường hợp sau là 404.
-3. Có. Nó có thể là singleton trong phạm vi đơn hàng.
-4. Không. Cần orderId cùng itemId, đồng thời kiểm tra quan hệ và quyền.
-5. Không. Có thể có tập hợp thanh toán theo đơn và URI độc lập cho từng thanh toán.
-6. Không. Membership mô hình hóa quan hệ tham gia, không phải tài khoản người dùng.
-7. Phụ thuộc hợp đồng, nhưng khi địa chỉ đơn là snapshot nghiệp vụ thì không được âm thầm sửa lịch sử theo hồ sơ hiện tại.
-8. Không. Điều kiện phiên bản dòng không thay thế kiểm tra trạng thái và bất biến của cha.
-9. Thứ tự có thể đổi khi chèn, xóa hoặc sắp xếp, khiến liên kết cũ trỏ nhầm đối tượng.
-10. Không. Server phải hiện thực kiểm tra quyền, quan hệ, điều kiện nghiệp vụ và cơ chế idempotency nếu có.
+1. It is a sub-resource collection. The two classifications describe different dimensions.
+2. An empty collection under a valid parent differs from a missing parent. In the illustrative contract, the former is 200 and the latter is 404.
+3. Yes. It can be a singleton within the order's scope.
+4. No. Both orderId and itemId are needed, along with relationship and permission checks.
+5. No. There can be an order-scoped payment collection and independent URIs for individual payments.
+6. No. Membership models the participation relationship, not the user account.
+7. It depends on the contract, but when an order's address is a business snapshot, historical records must not be silently altered to match the current profile.
+8. No. A line version precondition does not replace checking parent state and invariants.
+9. Ordering can change on insertions, deletions, or sorts, causing old links to point to the wrong object.
+10. No. The server must implement authorization, relationship checks, business preconditions, and idempotency mechanisms if supported.
 
-Khi mô hình hóa một API, hãy ghi rõ đâu là một đối tượng có danh tính, đâu là tập hợp và quan hệ nào thực sự tạo nên phạm vi của tài nguyên con. Sau đó đối chiếu với vòng đời, quyền và các thao tác được phép trước khi quyết định URI.
+When modeling an API, explicitly document what is an identified object, what is a collection, and which relationships genuinely define a sub-resource's scope. Then cross-check against lifecycles, permissions, and allowed operations before finalizing URIs.

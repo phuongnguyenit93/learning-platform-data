@@ -1,62 +1,62 @@
-# Kiểm thử CORS, CSRF và token không hợp lệ
+# Testing CORS, CSRF, and Invalid Tokens
 
-## 1. Bài toán: cùng một 403 nhưng ba lý do hoàn toàn khác
+## 1. The Problem: One 403, Three Completely Different Reasons
 
-Một REST API bán hàng được gọi từ SPA trên **https://app.example.com** tới **https://api.example.com**. Trình duyệt báo *CORS error*, trong khi curl gọi cùng URL nhận **200 OK**. Một request POST khác trả **403 Forbidden** vì thiếu CSRF token; một request nữa trả **401 Unauthorized** vì JWT hết hạn. Nếu đội ngũ chỉ kiểm “status không phải 200” thì không biết phần nào hoạt động đúng và có thể vô tình bỏ qua đường tấn công thực tế.
+A retail REST API is called by an SPA on **https://app.example.com** targeting **https://api.example.com**. The browser reports a *CORS error*, while curl hitting the exact same URL gets **200 OK**. Another POST request returns **403 Forbidden** due to a missing CSRF token; yet another returns **401 Unauthorized** due to an expired JWT. If a team checks only “status is not 200”, they will not know which layer works properly and may accidentally overlook real attack paths.
 
-Ba cơ chế cần được kiểm thử **độc lập và kết hợp**:
+Three mechanisms must be tested **both independently and together**:
 
-- **CORS:** Browser có được phép gửi một số request cross-origin qua preflight và cho script đọc response không? Server phản hồi các header Access-Control-* nào cho origin đáng tin và origin lạ?
-- **CSRF:** Một request dùng **session cookie hoặc credential được browser tự gửi** có bị từ chối khi thiếu/sai CSRF token trước lúc thay đổi trạng thái không?
-- **Token không hợp lệ:** Resource server có từ chối Bearer access token sai chữ ký, hết hạn, issuer/audience không đúng hoặc thiếu quyền không? **401 khác 403** như thế nào?
+- **CORS:** Is the browser permitted to send certain cross-origin requests via preflight and let scripts read responses? Which Access-Control-* headers does the server return for trusted vs unknown origins?
+- **CSRF:** Is a request using **session cookies or browser-attached credentials** rejected when missing or sending a bad CSRF token before mutating state?
+- **Invalid tokens:** Does the resource server reject Bearer access tokens with bad signatures, expired lifetimes, wrong issuers/audiences, or insufficient scopes? How does **401 differ from 403**?
 
-Bài thuộc chương **Kiểm thử**, module **INTEGRATION_API_REST**, nơi người học thiết kế REST theo resource/URI, method/status HTTP, hợp đồng dữ liệu, phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền và xử lý lỗi với Java/Spring. Trọng tâm bài là **chiến lược kiểm thử có bằng chứng ở HTTP boundary và browser**, không viết lại toàn bộ kiến thức CORS, OAuth hay CSRF.
+This lesson belongs to the **Testing** chapter of the **INTEGRATION_API_REST** module, where learners design REST APIs with resources/URIs, HTTP methods/statuses, data contracts, pagination, caching, idempotency, OpenAPI, authentication, authorization, and error handling in Java/Spring. The focus here is **evidence-backed testing strategy at HTTP boundaries and browsers**, rather than rewriting all CORS, OAuth, or CSRF fundamentals.
 
-**Mục tiêu:** thiết lập fixture rõ ranh giới bảo mật, viết MockMvc/JUnit test cho CORS/CSRF, kiểm JWT decoder thực sự (không nhầm mock authentication với chữ ký thật), xác nhận không có side effect khi request bị từ chối, và chạy một ma trận regression ở CI.
+**Objectives:** build fixtures with clear security boundaries, write MockMvc/JUnit tests for CORS/CSRF, test a real JWT decoder (never mistaking mock authentication for real signature checks), confirm zero side effects on rejection, and run a CI regression matrix.
 
-## 2. Thiết kế fixture: kiểm chính xác lớp bảo vệ nào
+## 2. Designing Fixtures: Which Security Layer Are We Testing?
 
-Giả sử một ứng dụng Spring Boot 3.x/Spring Security 6 (Servlet MVC) có hai nhóm endpoint:
+Suppose a Spring Boot 3.x / Spring Security 6 (Servlet MVC) app has two endpoint groups:
 
-| Nhóm route | Credential | Ví dụ | CSRF | Quyền |
+| Route Group | Credential | Example | CSRF | Authorization |
 | --- | --- | --- | --- | --- |
-| **/browser/** | Session cookie do browser tự gửi | POST /browser/orders/{id}/cancel | **Bật** cho unsafe methods | User phải sở hữu order. |
-| **/bearer/** | Access token đặt rõ trong Authorization: Bearer | GET /bearer/orders/{id} | Có thể tắt **chỉ nếu thật sự không nhận ambient browser credential** | Token có audience/scope đúng, rồi kiểm owner/tenant. |
+| **/browser/** | Browser-sent session cookie | POST /browser/orders/{id}/cancel | **Enabled** on unsafe methods | User must own the order. |
+| **/bearer/** | Access token sent explicitly in Authorization: Bearer | GET /bearer/orders/{id} | May be disabled **only if truly accepting no ambient browser credentials** | Token has valid audience/scope, then check owner/tenant. |
 
-Mỗi test cần biết kết quả từ lớp nào:
+Every test must know which layer produced the outcome:
 
 ~~~mermaid
 flowchart TD
     R["HTTP request"] --> C{"CORS origin/preflight?"}
     C -->|Rejected| X["CORS denial: no permission to read/call"]
     C -->|Allowed/not applicable| A{"Authenticated?"}
-    A -->|No| U["401 hoặc redirect login theo entry point"]
+    A -->|No| U["401 or login redirect per entry point"]
     A -->|Yes| S{"CSRF required and token valid?"}
     S -->|No| F["403; no side effect"]
     S -->|Yes| P{"Scope/resource permission?"}
-    P -->|No| D["403/404 theo policy"]
+    P -->|No| D["403/404 per policy"]
     P -->|Yes| H["Controller + domain service"]
 ~~~
 
-Sơ đồ là **cách lập test**, không khẳng định thứ tự filter trong mọi cấu hình: trong Spring Security, CSRF check có thể xảy ra trước một số bước authentication. Vì vậy một request **vừa thiếu credential vừa thiếu CSRF** có thể nhận status khác tùy chain. **Để test từng nguyên nhân, giữ các điều kiện còn lại hợp lệ**: muốn kiểm CSRF thì đưa vào một principal đã đăng nhập; muốn kiểm JWT thì gọi GET safe không đòi CSRF.
+This diagram shows **how to structure tests**, not a fixed filter order across all configurations: in Spring Security, CSRF checks may run before certain authentication steps. Consequently, a request **missing both credentials and CSRF** can return different statuses depending on chain order. **To isolate one cause, keep all other conditions valid**: to test CSRF, supply a logged-in principal; to test JWTs, issue a safe GET requiring no CSRF.
 
-### 2.1. Đầu ra cần khẳng định trong test
+### 2.1. Outputs to Assert in Tests
 
-Với request bị từ chối, ngoài status, kiểm tra:
+On rejected requests, beyond status codes, verify:
 
-1. **Không có side effect**: service cancel không được gọi; số hàng DB/trạng thái order không đổi.
-2. **Header có ý nghĩa**: Access-Control-Allow-Origin, WWW-Authenticate, Content-Type khi có body, Vary khi cần.
-3. **Không lộ dữ liệu**: response không có token/session, stack trace, internal SQL/tenant data.
-4. **Không lách qua route khác**: OPTIONS được xử lý preflight đúng, GET không làm thay đổi nghiệp vụ, wildcard path không bỏ qua security chain.
-5. **Kết quả trên browser**: network request/response, cookie policy và khả năng JS đọc response phải được quan sát; **curl và MockMvc không phải browser**.
+1. **Zero side effects:** the cancel service is never invoked; DB row counts and order statuses stay unchanged.
+2. **Meaningful headers:** Access-Control-Allow-Origin, WWW-Authenticate, Content-Type when a body exists, and Vary when required.
+3. **No data leaks:** responses omit tokens/sessions, stack traces, internal SQL, and tenant data.
+4. **No bypass via alternate routes:** OPTIONS handles preflight cleanly, GET never mutates business state, and wildcard paths never bypass security chains.
+5. **Browser outcomes:** network requests/responses, cookie policies, and JS response readability must be observed; **curl and MockMvc are not browsers**.
 
-## 3. Test CORS: phân biệt preflight và actual response
+## 3. Testing CORS: Preflight vs Actual Responses
 
-Hai địa chỉ **https://app.example.com** và **https://api.example.com** là **cross-origin** vì khác host, dù thường **same-site** theo schemeful SameSite. CORS là chính sách browser dựa trên **origin = scheme + host + port**; không đồng nghĩa SameSite/cookie policy.
+**https://app.example.com** and **https://api.example.com** are **cross-origin** because their hosts differ, even though they are typically **same-site** under schemeful SameSite. CORS is a browser policy keyed by **origin = scheme + host + port**; it is distinct from SameSite/cookie policies.
 
-### 3.1. Preflight được chấp nhận
+### 3.1. Accepted Preflight
 
-Request OPTIONS do browser phát trước một cross-origin POST JSON có custom CSRF header có thể giống:
+An OPTIONS request sent by a browser before a cross-origin JSON POST with a custom CSRF header looks like:
 
 ~~~http
 OPTIONS /browser/orders/11111111-1111-4111-8111-111111111111/cancel HTTP/1.1
@@ -66,7 +66,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ~~~
 
-Phản hồi hợp lệ theo cấu hình minh họa:
+Valid response under the illustrative configuration:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -77,9 +77,9 @@ Access-Control-Allow-Headers: content-type,x-csrf-token
 Vary: Origin
 ~~~
 
-Giá trị/cách sắp xếp header thực tế do framework và chính sách quyết định. **Preflight không cần session cookie hoặc CSRF token**; phải được xử lý trước khi authentication cản trở OPTIONS. Test nên kiểm **ACAO đúng origin** và method/headers được phép, không bắt thứ tự chuỗi Allow-Methods cứng nhắc nếu không cần.
+Exact header values and ordering depend on the framework and policy. **Preflight needs neither session cookies nor CSRF tokens**; it must be processed before authentication blocks OPTIONS. Tests should assert **exact ACAO origin** and permitted methods/headers without brittle string ordering on Allow-Methods if unnecessary.
 
-### 3.2. Origin lạ và request đơn giản
+### 3.2. Unknown Origins and Simple Requests
 
 ~~~http
 OPTIONS /browser/orders/11111111-1111-4111-8111-111111111111/cancel HTTP/1.1
@@ -89,19 +89,19 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type
 ~~~
 
-Server CORS filter có thể trả **403 Invalid CORS request** hoặc một phản hồi **không cấp Access-Control-Allow-Origin**. Browser phải không được phép dùng response như đã được cấp CORS; **không nên coi status 403 là cơ chế duy nhất** vì các server có thể biểu diễn denial khác.
+The server's CORS filter may return **403 Invalid CORS request** or a response **omitting Access-Control-Allow-Origin**. The browser must not be granted CORS permission to use the response; **do not assume status 403 is the only mechanism** since servers can signal denial differently.
 
-**Điều không được suy ra:** “Origin lạ không đọc được response ⇒ không thể gây side effect”. HTML form với content type đơn giản có thể gửi cross-site POST **mà không cần CORS permission**; nếu browser đính kèm credential, **CSRF token vẫn phải chặn mutation**.
+**False inference to avoid:** “An unknown origin cannot read the response ⇒ it cannot cause side effects.” An HTML form with a simple content type can send a cross-site POST **without CORS permission**; if the browser attaches credentials, **CSRF tokens must still block the mutation**.
 
-### 3.3. Credentialed CORS không được dùng wildcard
+### 3.3. Credentialed CORS Must Never Use Wildcard
 
-Với **credentials: include**, không dùng **Access-Control-Allow-Origin: *** cùng **Access-Control-Allow-Credentials: true**. Phải trả origin cụ thể được allowlist; nếu phản hồi được cache dùng chung, **Vary: Origin** giúp phân biệt variant. Nếu API không dùng cookie/credentials thì có thể có cấu hình CORS khác, nhưng đó không phải bằng chứng được phép bỏ authorization hay chống XSS.
+With **credentials: include**, never return **Access-Control-Allow-Origin: *** alongside **Access-Control-Allow-Credentials: true**. Return the specific allowlisted origin; if responses can hit shared caches, **Vary: Origin** separates variants. Cookie-less APIs may use different CORS settings, yet that never justifies skipping authorization or XSS defenses.
 
-Browser có thể chặn cookie third-party ngay cả khi CORS đúng. Vì vậy test phải phân biệt **CORS thất bại**, **cookie không được gửi** và **server auth/CSRF từ chối**. CORS chính xác không làm SameSite=None, Secure hoặc third-party cookie policies tự hoạt động.
+Browsers may block third-party cookies even when CORS succeeds. Tests must therefore distinguish **CORS failure**, **cookies omitted**, and **server auth/CSRF rejection**. Valid CORS alone does not make SameSite=None, Secure, or third-party cookie policies work.
 
-## 4. Spring MVC fixture để kiểm CORS và CSRF với session
+## 4. Spring MVC Fixture for Testing CORS and Session CSRF
 
-Đây là cấu hình minh họa. Trong một ứng dụng thật, nên đặt **/browser/** và **/bearer/** ở hai security chains rõ ràng, không đăng ký hai chains cạnh tranh cùng route.
+This is an illustrative configuration. In real applications, place **/browser/** and **/bearer/** in two explicit security chains rather than registering competing chains on the same route.
 
 ~~~java
 import java.util.List;
@@ -147,9 +147,9 @@ class BrowserSecurityConfig {
 }
 ~~~
 
-**Giả định:** authentication cho nhóm /browser/** được thiết lập bởi session login flow/application khác. Bản chain này chỉ minh họa **CORS + CSRF + authorization**, chưa cấu hình màn hình login. Trong môi trường có form login, unauthenticated request có thể redirect 302; nếu ứng dụng công bố API JSON trả 401, cần cấu hình entry point riêng. **Không tắt CSRF chỉ vì client dùng JSON**.
+**Assumption:** authentication for /browser/** is handled by another session login flow/config. This chain illustrates **CORS + CSRF + authorization** without defining a login screen. With form login, unauthenticated requests may redirect 302; for JSON APIs specifying 401, configure a dedicated entry point. **Never disable CSRF simply because clients send JSON.**
 
-Một controller đủ nhỏ để test:
+A minimal controller for testing:
 
 ~~~java
 import java.util.UUID;
@@ -184,11 +184,11 @@ class BrowserOrderController {
 }
 ~~~
 
-Service phải kiểm **tenant, ownership, trạng thái đơn, concurrency và authorization**, dù CSRF token đúng. Test chỉ tập trung vào filter nếu dùng fake service; test nghiệp vụ phải chạy service/DB thật. Controller nên có validation cho reason và exception mapping/Problem Details khi tích hợp đầy đủ.
+The service must enforce **tenant, ownership, order state, concurrency, and authorization**, even when the CSRF token is valid. Tests with fake services focus on filters; business tests must run real services/DBs. When integrating fully, add validation for `reason` and Problem Details error mapping.
 
-## 5. MockMvc: kiểm CORS preflight và actual request
+## 5. MockMvc: Testing CORS Preflight and Actual Requests
 
-Sử dụng **spring-boot-starter-test** và **spring-security-test** cùng Spring Boot/Spring Security. Các test dưới đây giả định application context chỉ có một cấu hình CORS của phần 4 và controller/service mock tương ứng.
+Use **spring-boot-starter-test** and **spring-security-test** matching your Spring Boot/Security versions. These tests assume the application context loads the Section 4 CORS config and the matching controller/mocked service.
 
 ~~~java
 import java.util.UUID;
@@ -292,68 +292,68 @@ class BrowserCorsCsrfIT {
 }
 ~~~
 
-**Fixture:** Spring Boot 3.x dùng **@MockBean** trong ví dụ; các phiên bản Spring Framework/Boot mới có **@MockitoBean**, cần chọn annotation hỗ trợ ở dự án thật. Mock tự reset giữa các test theo cấu hình thông thường. **with(user("alice"))** tạo principal giả cho phép cô lập CSRF/CORS; **không phải kiểm thử login hoặc cookie của browser thật**. **with(csrf())** cũng là token giả đúng cấu hình test, không chứng minh vòng đời token phía SPA. Nếu CORS filter được cấu hình trả denial khác 403, test origin lạ nên khẳng định trọng tâm **không cấp quyền CORS** theo contract và kiểm hành vi browser riêng.
+**Fixture note:** Spring Boot 3.x uses **@MockBean** in the example; newer Spring Framework/Boot versions provide **@MockitoBean**, so pick the annotation supported by your project. Mocks reset automatically between tests by default. **with(user("alice"))** creates a synthetic principal to isolate CSRF/CORS; **it does not test real browser login or cookies**. **with(csrf())** also supplies a test-configured token without proving SPA token lifecycle. If the CORS filter returns a denial other than 403, untrusted-origin tests should assert **no CORS permission granted** per contract and verify browser behavior separately.
 
-### 5.1. Test thêm các biến thể bắt buộc
+### 5.1. Mandatory Additional Variants to Test
 
-- **Allowed origin nhưng method không cho phép:** OPTIONS xin method TRACE → không nhận Allow-Methods chứa TRACE.
-- **Allowed origin nhưng custom header không cho phép:** preflight xin X-Admin-Override → không được cấp header.
-- **Origin đúng hostname nhưng sai scheme/port:** http://app.example.com hoặc https://app.example.com:8443 → không nhận ACAO nếu không nằm trong allowlist.
-- **Actual request:** GET/POST hợp lệ phải có ACAO chính xác và **Vary: Origin** khi response có thể cache; không dùng wildcard cho credentialed response.
-- **Không có Origin:** request từ backend/non-browser không cần CORS permission; vẫn phải qua authentication, CSRF và business permission của chính route.
+- **Allowed origin with disallowed method:** OPTIONS requesting TRACE → Allow-Methods must not include TRACE.
+- **Allowed origin with disallowed custom header:** preflight requesting X-Admin-Override → header must not be allowed.
+- **Same hostname, wrong scheme/port:** http://app.example.com or https://app.example.com:8443 → no ACAO unless explicitly allowlisted.
+- **Actual requests:** valid GET/POST must include exact ACAO and **Vary: Origin** when cacheable; never use wildcard on credentialed responses.
+- **No Origin header:** backend/non-browser calls need no CORS permission, yet must still pass the route's authentication, CSRF, and business authorization checks.
 
-Một test **chỉ khẳng định header trên preflight** không chứng minh actual response được thiết lập đúng. Test **chỉ gửi curl OPTIONS** không chứng minh browser gửi cookie hoặc JS đọc response được.
+A test **asserting headers only on preflight** does not prove actual responses are configured properly. A test **sending only curl OPTIONS** does not prove browsers send cookies or JS can read responses.
 
-## 6. Test CSRF: thiếu, sai, đúng và vòng đời phiên
+## 6. Testing CSRF: Missing, Invalid, Valid, and Session Lifecycle
 
-CSRF kiểm một thuộc tính khác authentication: browser có thể tự gửi **SESSION** cookie, nhưng một trang không tin cậy không được có CSRF token gắn phiên. Với Spring Security, **unsafe methods** như POST/PATCH/PUT/DELETE được kiểm; GET/HEAD/OPTIONS được coi là safe theo mặc định, vì vậy application **không được dùng GET để thực thi command**.
+CSRF guards a different property than authentication: browsers automatically attach **SESSION** cookies, whereas untrusted sites must not obtain the session-bound CSRF token. In Spring Security, **unsafe methods** like POST/PATCH/PUT/DELETE are protected; GET/HEAD/OPTIONS are considered safe by default, so applications **must never execute commands over GET**.
 
-### 6.1. Bốn trường hợp không được bỏ
+### 6.1. Four Cases Never to Omit
 
-| Request (đã login) | Token | Kỳ vọng |
+| Request (Authenticated) | Token | Expectation |
 | --- | --- | --- |
-| POST /browser/orders/{id}/cancel | Thiếu | **403**, domain service không chạy. |
-| POST tương tự | Token sai hoặc thuộc phiên khác | **403**, không mutation. |
-| POST tương tự | Token đúng | Đi tới authorization/domain; **204** nếu order được phép và hợp lệ. |
-| GET /browser/orders/{id} | Không có CSRF token | Không bị từ chối **chỉ vì thiếu CSRF**; vẫn cần authentication/quyền. |
+| POST /browser/orders/{id}/cancel | Missing | **403**, domain service does not run. |
+| Same POST | Wrong or another session's token | **403**, no mutation. |
+| Same POST | Valid token | Proceeds to authorization/domain; **204** if order is authorized and valid. |
+| GET /browser/orders/{id} | No CSRF token | Not rejected **merely for missing CSRF**; still enforces authentication/permissions. |
 
-Với test DB thật, đọc trạng thái order trước/sau hai nhánh bị chặn; **status 403 không đủ** nếu một filter/handler gây side effect trước khi trả lỗi. Trong test MockMvc ở phần 5, **verifyNoInteractions(cancelService)** chỉ chứng minh controller service không bị gọi; integration test DB mạnh hơn.
+With a real DB test, inspect order state before and after both denied branches; **403 status alone is insufficient** if a filter/handler caused side effects before returning the error. In Section 5's MockMvc test, **verifyNoInteractions(cancelService)** proves only that the controller's service was not invoked; DB integration tests provide stronger proof.
 
-### 6.2. Session rotation, logout và SPA token
+### 6.2. Session Rotation, Logout, and SPA Tokens
 
-Quy trình browser cần kiểm:
+Browser workflow to verify:
 
-1. Login và lấy token qua form hoặc endpoint cung cấp CSRF token từ **cùng origin/allowlisted origin**; response gắn phiên nên **Cache-Control: no-store**.
-2. Gửi cookie hợp lệ cùng token: POST đi qua CSRF filter, rồi bị áp domain authorization.
-3. Logout/login lại hoặc session hết hạn: **token của phiên cũ không được chấp nhận** theo cách repository/handler cấu hình; SPA tải token mới.
-4. Xác minh **session cookie Secure, HttpOnly, SameSite**, Domain/Path và TLS; CSRF token không nằm trong URL, log, CDN cache hoặc response CORS cho origin lạ.
+1. Log in and fetch the token from a form or CSRF-token endpoint on the **same/allowlisted origin**; session-bound responses should use **Cache-Control: no-store**.
+2. Send valid cookie + token: POST clears the CSRF filter and reaches domain authorization.
+3. Logout/re-login or session expiration: **tokens from the prior session must fail** per repository/handler config; the SPA fetches a fresh token.
+4. Verify **session cookie Secure, HttpOnly, SameSite**, Domain/Path, and TLS; CSRF tokens never appear in URLs, logs, CDN caches, or CORS responses to unknown origins.
 
-**Spring Security 6** mặc định có **deferred CSRF token** và cách xử lý token **masked**; nếu SPA đọc token từ cookie, cần cấu hình **CookieCsrfTokenRepository và SpaCsrfTokenRequestHandler** tương thích phiên bản, không chỉ bật **withHttpOnlyFalse()** rồi giả định token đã đi đúng. Test bằng browser/HTTP response thật để phát hiện lỗi masked-vs-plain token.
+**Spring Security 6** defaults to **deferred CSRF tokens** and **masked** token handling; if an SPA reads tokens from cookies, configure **CookieCsrfTokenRepository and SpaCsrfTokenRequestHandler** compatible with your version rather than simply setting **withHttpOnlyFalse()** and assuming tokens work. Test against real browsers/HTTP responses to catch masked-vs-plain token mismatches.
 
-### 6.3. Origin/Fetch Metadata chỉ là lớp bổ sung
+### 6.3. Origin / Fetch Metadata Are Only Supplementary Layers
 
-Các header **Origin**, **Referer**, **Sec-Fetch-Site**, **Sec-Fetch-Mode** có thể hỗ trợ chính sách từ chối unsafe cross-site request. Nhưng một subdomain bị chiếm quyền thường vẫn **same-site** với API; **SameSite=Lax** có thể gửi cookie trong top-level safe navigation; Fetch Metadata có thể thiếu ở browser cũ. Test cả **cross-site** và **cross-origin same-site** nếu trust boundary có subdomains, thay vì kết luận “SameSite đã chống CSRF”.
+Headers like **Origin**, **Referer**, **Sec-Fetch-Site**, and **Sec-Fetch-Mode** can reinforce rules rejecting unsafe cross-site requests. However, a compromised subdomain is still **same-site** with the API; **SameSite=Lax** can send cookies on top-level safe navigations; older browsers may omit Fetch Metadata. Test both **cross-site** and **cross-origin same-site** if trust boundaries exclude subdomains, rather than assuming “SameSite prevents CSRF”.
 
-Một HTML form **application/x-www-form-urlencoded** từ origin lạ có thể được browser gửi mà không cần CORS preflight. Nếu cookie được đính kèm, server **phải từ chối do thiếu CSRF token**. Đừng cho phép form POST bypass CSRF chỉ vì API chủ yếu nhận JSON.
+An HTML form with **application/x-www-form-urlencoded** from an unknown origin can be submitted by a browser without a CORS preflight. If cookies are attached, the server **must reject the request for missing a CSRF token**. Never let form POSTs bypass CSRF merely because the API primarily expects JSON.
 
-## 7. Bearer resource server: phân loại lỗi token trước khi test
+## 7. Bearer Resource Server: Classify Token Errors Before Testing
 
-**Kiểm chữ ký JWT, kiểm claims và kiểm quyền tài nguyên là ba lớp riêng**. Resource server phải chấp nhận access token từ issuer đáng tin, dành cho audience API, còn hiệu lực, có scope phù hợp; sau đó domain service mới quyết định quyền trên một order cụ thể.
+**JWT signature verification, claim validation, and resource authorization are three separate layers.** The resource server must accept access tokens from trusted issuers, targeting this API's audience, within validity windows, with matching scopes; then the domain service decides permissions on the specific order.
 
-| Điều kiện token/request | HTTP dự kiến | Lý do và lớp kiểm |
+| Token / Request Condition | Expected HTTP | Reason and Verification Layer |
 | --- | --- | --- |
-| Không có Bearer credential ở protected endpoint | **401**, Bearer challenge | Chưa xác thực. |
-| Malformed token, chữ ký sai, thuật toán không cho phép | **401**, thường invalid_token | Không xác minh được token. |
-| **exp** đã hết; **nbf** chưa tới | **401** | Token chưa/không còn hiệu lực theo clock skew policy. |
-| **iss** sai, **aud** không chứa API được cấp token | **401** | Token không thuộc trust boundary hoặc không dành cho API này. |
-| ID token của web client bị dùng như access token | **401** nếu kiểm aud/token profile phù hợp | Chống token substitution. |
-| Token hợp lệ, thiếu **orders.read** | **403**, có thể insufficient_scope | Authenticated nhưng thiếu authority. |
-| Có orders.read nhưng order thuộc tenant khác | **403/404** theo policy | Quyền nghiệp vụ trên object, không phải chữ ký. |
-| Token và quyền đúng, resource tồn tại | **200** và representation đúng | Cả hai lớp đều thông qua. |
+| No Bearer credential on protected endpoint | **401**, Bearer challenge | Unauthenticated. |
+| Malformed token, bad signature, disallowed alg | **401**, usually invalid_token | Token cannot be verified. |
+| **exp** expired; **nbf** not yet valid | **401** | Token outside validity window per clock-skew policy. |
+| Wrong **iss**, **aud** omits this API | **401** | Token outside trust boundary or issued for another API. |
+| Web client ID token used as access token | **401** with proper aud/token-profile checks | Prevents token substitution. |
+| Valid token lacking **orders.read** | **403**, optionally insufficient_scope | Authenticated yet lacks authority. |
+| Has orders.read, order belongs to another tenant | **403/404** per policy | Business object permission, not signature. |
+| Valid token & permissions, resource exists | **200** with right representation | Both layers pass. |
 
-Nếu dùng **opaque token**, kiểm bằng introspection: active=false, expired/revoked hoặc introspection không thể xác minh phải bị từ chối; kiểm audience/scope theo response từ AS đã được cấu hình. Không lấy string trông giống JWT làm bằng chứng là access token hợp lệ.
+For **opaque tokens**, test via introspection: active=false, expired/revoked, or unreachable introspection must reject (fail closed); verify audience/scope from the configured AS response. Never treat any string shaped like a JWT as proof of a valid access token.
 
-### 7.1. Cấu hình Bearer chain tách khỏi session
+### 7.1. Separating the Bearer Chain from Session Auth
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -387,15 +387,15 @@ class BearerSecurityConfig {
 }
 ~~~
 
-**Điều kiện của ví dụ:** /bearer/** không nhận session/Basic/browser-managed credentials và **JwtDecoder được cấu hình** kiểm issuer, audience, signature, exp/nbf. Tắt CSRF **chỉ trong chain này**, không tắt ở **/browser/**. Không để wildcard matcher khiến session route lọt vào chain Bearer-only. Khi app có cả hai chain, kiểm thứ tự @Order và matcher bằng integration test.
+**Preconditions for this example:** /bearer/** accepts no session/Basic/browser-managed credentials, and **JwtDecoder is configured** to verify issuer, audience, signature, and exp/nbf. Disable CSRF **only on this chain**, never on **/browser/**. Never let wildcard matchers pull session routes into the Bearer-only chain. When both chains exist, verify `@Order` and matchers with integration tests.
 
-Spring Security mặc định có thể ánh xạ scope trong JWT thành authority **SCOPE_orders.read**. Chỉ số status HTTP không chứng minh quyền đối tượng; controller/service phải tự kiểm tenant/owner. **Không tắt JWT validation để test dễ hơn**; có thể dùng auth giả trong các test phân quyền thuần túy, nhưng cần test decoder thật ở lớp khác.
+Spring Security maps scopes in JWTs to authorities like **SCOPE_orders.read** by default. HTTP status alone does not prove object permissions; controllers/services must check tenant/owner. **Never disable JWT validation to make tests easier**; synthetic auth is fine in pure authorization tests, provided real decoder tests exist in another layer.
 
-## 8. MockMvc: test authorization khi đã có một principal hợp lệ
+## 8. MockMvc: Testing Authorization Once a Valid Principal Exists
 
-Spring Security Test cung cấp **jwt()** request post-processor để tạo **JwtAuthenticationToken giả**. Nó hữu ích để test route scope và domain service, nhưng **bỏ qua chữ ký, exp, nbf, issuer và audience**. Đừng đặt tên test “rejectsExpiredJwt” khi thực chất chỉ dùng **with(jwt())** với một claim hết hạn; test đó có thể vẫn cho request qua.
+Spring Security Test provides the **jwt()** request post-processor to inject a **synthetic JwtAuthenticationToken**. It is useful for testing route scopes and domain services, yet **skips signatures, exp, nbf, issuer, and audience**. Never name a test “rejectsExpiredJwt” if it merely calls **with(jwt())** with a past expiry claim; that test might still let the request through.
 
-Ví dụ fixture có controller **GET /bearer/orders/{id}**:
+Example fixture with controller **GET /bearer/orders/{id}**:
 
 ~~~java
 import java.util.UUID;
@@ -425,7 +425,7 @@ class BearerOrderController {
 }
 ~~~
 
-Kiểm SecurityFilterChain với token giả đã xác thực:
+Testing the SecurityFilterChain with synthetic pre-authenticated tokens:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -466,23 +466,23 @@ class BearerScopeIT {
 }
 ~~~
 
-Đây là test **status 401 khi thiếu token** và **403 khi authority không đủ**. Nó **chưa test cryptography**. Test token invalid cần gửi Bearer string thật qua Authorization header cùng một JwtDecoder/AS test được cấu hình, không thay việc ấy bằng jwt(). Trong application context dùng JWT resource server, có thể cần fake/JWKS decoder test cấu hình sẵn để context khởi tạo mà không gọi issuer production.
+This tests **401 when missing a token** and **403 when lacking authority**. It **does not test cryptography**. Testing invalid tokens requires sending a real Bearer string in the Authorization header against a configured test JwtDecoder/AS rather than using jwt(). In an application context using a JWT resource server, you may supply a test fake/JWKS decoder so the context boots without contacting a production issuer.
 
-### 8.1. Quyền object/tenant phải test ở service và DB
+### 8.1. Object/Tenant Permissions Must Be Tested in Service and DB
 
-Để test BOLA, tạo hai order thuộc hai tenant, hai principal có scope **orders.read**. Token của tenant A yêu cầu order tenant B phải trả **403 hoặc 404** theo chính sách, không chứa order B. **Không mock repository luôn trả order A**: test đó không chứng minh predicate tenant trên query. Đừng suy rằng có authority SCOPE_orders.read thì mọi order đều đọc được.
+To test BOLA, seed two orders in two tenants and two principals holding **orders.read**. A tenant A token requesting tenant B's order must return **403 or 404** per policy without exposing order B. **Do not mock the repository to always return order A**: that test proves nothing about query tenant predicates. Never assume SCOPE_orders.read grants access to all orders.
 
-### 8.2. Đừng trộn test OAuth JWT với CSRF session
+### 8.2. Never Mix OAuth JWT Tests with Session CSRF
 
-Một **GET Bearer** thiếu token có thể nhận 401; một **POST session** thiếu CSRF nhận 403 trước service. Nếu dùng một chain duy nhất chấp nhận cả cookie và Bearer, phải xác định rõ điều kiện nào được miễn CSRF, tại sao an toàn và kiểm từng nhánh. **Kiểu token (JWT vs opaque) không quyết định rủi ro CSRF**; cách browser tự gửi credential mới quyết định.
+A **Bearer GET** missing a token returns 401; a **session POST** missing CSRF returns 403 before reaching the service. If a single chain accepts both cookies and Bearer tokens, explicitly document under what conditions CSRF is exempted, why it is safe, and test each branch. **Token format (JWT vs opaque) does not determine CSRF risk**; whether the browser attaches credentials automatically does.
 
-## 9. JwtDecoder thật: kiểm chữ ký, issuer, audience và thời gian
+## 9. Real JwtDecoder: Testing Signatures, Issuer, Audience, and Time
 
-Để chứng minh token sai bị từ chối, hãy tạo **cặp khóa RSA chỉ dùng cho test**, ký JWT bằng private key thử nghiệm rồi giải mã/xác minh bằng public key được trust. Không kết nối tới issuer production, không hard-code production secret và không dùng test post-processor **jwt()** trong test này.
+To prove forged/invalid tokens are rejected, generate a **test-only RSA key pair**, sign JWTs with the test private key, and decode/verify using the trusted public key. Never connect to production issuers, hardcode production secrets, or use the **jwt()** post-processor in this test.
 
-### 9.1. JUnit kiểm cryptography và claims
+### 9.1. JUnit Testing Cryptography and Claims
 
-Ví dụ Spring Security OAuth2 JOSE + Nimbus JOSE JWT (có trong stack Resource Server JWT):
+Spring Security OAuth2 JOSE + Nimbus JOSE JWT example (included in the Resource Server JWT stack):
 
 ~~~java
 import java.security.KeyPair;
@@ -597,25 +597,25 @@ class AccessTokenDecoderTest {
 }
 ~~~
 
-**Điểm kiểm chứng:** signed JWT có chữ ký nhưng **sai audience** vẫn bị từ chối; JWT đúng issuer/audience nhưng chữ ký từ **khóa lạ** cũng bị từ chối. Token hết hạn hơn nhiều phút để tránh kết quả không ổn định do clock skew nhỏ. Test thêm **nbf tương lai**, token malformed, JWT alg không được phép và **ID token dành cho web client** theo profile thực tế của authorization server.
+**Verification point:** a validly signed JWT with the **wrong audience** is still rejected; a JWT with the right issuer/audience signed by an **untrusted key** is also rejected. Expire tokens by several minutes to avoid flakiness from small clock-skew tolerances. Also test **future nbf**, malformed tokens, disallowed JWT algorithms, and **web-client ID tokens** per your authorization server's profile.
 
-Trong ứng dụng, JwtDecoder cần kiểm **issuer và audience**: một số cấu hình chỉ đặt issuer URI nhưng **không tự kiểm audience của Orders API**. Nếu resource server chỉ kiểm chữ ký/issuer/exp thì test wrongAudience sẽ phát hiện thiếu validator quan trọng. Với opaque token, thay test cryptography bằng introspection stub kiểm **active=false, audience/scope sai, AS timeout và fail-closed**.
+In the application, JwtDecoder must check **both issuer and audience**: some setups configure only an issuer URI without **automatically enforcing Orders API's audience**. If a resource server checks only signature/issuer/exp, the wrongAudience test catches that missing validator. For opaque tokens, replace cryptographic checks with an introspection stub testing **active=false, wrong audience/scope, AS timeouts, and fail-closed**.
 
-### 9.2. Nối JwtDecoder thật vào HTTP integration test
+### 9.2. Wiring the Real JwtDecoder into HTTP Integration Tests
 
-Test decoder unit chứng minh validation, nhưng chưa chứng minh **BearerTokenAuthenticationFilter** chuyển lỗi thành 401 đúng. Một integration fixture nên inject **JwtDecoder tin public key test** vào Spring context, gửi JWT ký thật qua HTTP header:
+Unit tests on the decoder prove validation logic, yet do not prove **BearerTokenAuthenticationFilter** maps failures to 401 properly. An integration fixture should inject a **JwtDecoder trusting the test public key** into the Spring context and pass real signed JWTs over the HTTP header:
 
 ~~~java
-// Trong @SpringBootTest có JwtDecoder test tin public key của fixture.
+// Inside @SpringBootTest with a test JwtDecoder trusting the fixture's public key.
 mvc.perform(get("/bearer/orders/{id}", orderId)
         .header("Authorization", "Bearer " + invalidSignedToken))
     .andExpect(status().isUnauthorized())
     .andExpect(header().exists("WWW-Authenticate"));
 ~~~
 
-**Snippet** phụ thuộc biến **mvc, orderId, invalidSignedToken** từ fixture tích hợp. JWT hợp lệ nhưng thiếu authority cần test trả 403; token hợp lệ đủ scope nhưng khác tenant phải test ở domain service/DB. **Không dùng mock JwtDecoder luôn trả token thành công** để tuyên bố đã test chữ ký/issuer/exp.
+**The snippet** depends on **mvc, orderId, and invalidSignedToken** from the integration fixture. Valid JWTs missing authorities must be tested for 403; valid tokens with scopes targeting another tenant must be tested in domain service/DB tests. **Never mock JwtDecoder to always return a valid token** and claim signature/issuer/expiry checks are tested.
 
-### 9.3. Chú ý challenge và lỗi hiển thị
+### 9.3. Challenges and Displayed Errors
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -623,35 +623,35 @@ WWW-Authenticate: Bearer realm="orders", error="invalid_token"
 Cache-Control: no-store
 ~~~
 
-Bearer challenge có thể có error khi token không hợp lệ; thiếu token có thể chỉ có **WWW-Authenticate: Bearer** mà không kèm error. **403 insufficient_scope** có thể kèm Bearer challenge mô tả scope, nhưng không nhất thiết có cùng body như 401. Kiểm status/headers theo **security entry point/AccessDeniedHandler đã cấu hình**, không bắt message text nội bộ của thư viện làm contract. Không đưa token raw, key, claim bí mật hoặc stack trace vào Problem Details/log.
+The Bearer challenge may include error when a token is invalid; a missing token may include only **WWW-Authenticate: Bearer** without an error parameter. **403 insufficient_scope** may include a Bearer challenge describing the scope, without necessarily sharing the same body as 401. Assert statuses/headers against the **configured security entry point / AccessDeniedHandler**, rather than locking down internal library error prose as a contract. Never put raw tokens, keys, secret claims, or stack traces into Problem Details or logs.
 
-## 10. Browser-level test: vì sao MockMvc và curl chưa đủ?
+## 10. Browser-Level Tests: Why MockMvc and curl Are Not Enough
 
-**MockMvc** kiểm Spring filters/controller mà không chạy chính sách cookie hay CORS enforcement của một browser thật. **curl** có thể gửi bất kỳ Origin/cookie/header nào và luôn đọc response bất kể Access-Control-Allow-Origin. Với các lỗi “chỉ xảy ra trên trình duyệt”, cần kiểm thử trên browser thực bằng Playwright, Selenium/WebDriver hoặc quy trình kiểm thử thủ công trên staging được phép.
+**MockMvc** tests Spring filters and controllers without enforcing real browser cookie or CORS policies. **curl** can send any Origin/cookie/header and always reads the response regardless of Access-Control-Allow-Origin. For “browser-only” bugs, test in a real browser via Playwright, Selenium/WebDriver, or authorized manual verification on staging.
 
-### 10.1. Hai origin test và ba kiểu request
+### 10.1. Two Test Origins and Three Request Patterns
 
-Chuẩn bị:
+Set up:
 
-- **https://app.example.com**: SPA được tin cậy, có CORS allowlist từ API.
-- **https://attacker.example.net**: trang giả lập origin không tin cậy, **không** được nằm trong allowlist.
-- **https://api.example.com**: API session cookie và endpoint Bearer được tách rõ.
+- **https://app.example.com**: trusted SPA allowlisted in API CORS.
+- **https://attacker.example.net**: simulated untrusted origin **excluded** from the allowlist.
+- **https://api.example.com**: API cleanly separating cookie session routes and Bearer routes.
 
-Với mỗi origin, quan sát **request có được gửi không, có cookie không, response có đọc được bằng JS không, và DB có mutation không**. Dùng dữ liệu test giả, không dùng đơn hàng thật.
+For each origin, observe **whether the request is sent, whether cookies attach, whether JS can read the response, and whether the DB mutates**. Use synthetic test data, never real orders.
 
-| Thử nghiệm browser | Quan sát quan trọng |
+| Browser Experiment | Key Observation |
 | --- | --- |
-| SPA tin cậy fetch GET cross-origin với credentials include | CORS cho JS đọc response; cookie chỉ đi nếu Domain/SameSite/Secure/browser policy cho phép. |
-| SPA tin cậy fetch POST JSON + X-CSRF-TOKEN hợp lệ | Preflight thông qua, actual POST chạy, service kiểm quyền và chỉ mutation đúng order. |
-| SPA tin cậy POST thiếu hoặc sai CSRF token | Có thể qua CORS nhưng server từ chối **403**, DB không đổi. |
-| Origin lạ fetch POST JSON + custom header | Preflight không cấp CORS permission; browser không được phép gửi non-simple actual request sau đó. |
-| Origin lạ dùng HTML form POST đơn giản | Browser có thể gửi POST; nếu ambient credential đi theo thì **server CSRF vẫn chặn**. |
-| Origin lạ cố fetch GET và đọc response | JS không được đọc nếu CORS từ chối, nhưng không lấy đó làm bằng chứng auth/domain đúng. |
-| Same-site subdomain nhưng cross-origin | Không mặc định trusted chỉ vì SameSite; kiểm CORS/Origin và CSRF token riêng. |
+| Trusted SPA fetches cross-origin GET with credentials include | CORS lets JS read response; cookies attach only if Domain/SameSite/Secure/browser policy permit. |
+| Trusted SPA fetches JSON POST + valid X-CSRF-TOKEN | Preflight passes, actual POST runs, service checks permissions, mutates only authorized order. |
+| Trusted SPA POSTs missing or invalid CSRF token | May pass CORS, yet server rejects **403**, DB unchanged. |
+| Unknown origin fetches JSON POST + custom header | Preflight grants no CORS permission; browser blocks sending the subsequent non-simple actual request. |
+| Unknown origin submits simple HTML form POST | Browser can send POST; if ambient credentials attach, **server CSRF still blocks it**. |
+| Unknown origin attempts GET fetch and reads response | JS cannot read response when CORS denies, yet never cite that as proof auth/domain checks work. |
+| Same-site subdomain yet cross-origin | Never assume trusted purely from SameSite; test CORS/Origin and CSRF tokens separately. |
 
-**Đừng chỉ kết luận từ dòng chữ “CORS blocked” trong DevTools.** Một actual request kiểu form có thể đã tới server. Test phải đối chiếu **access log đã redacted, trace ID và trạng thái DB sau request**. Nếu cookie không được gửi do SameSite hoặc third-party-cookie policy, test chưa chứng minh được CSRF filter hoạt động; cần một fixture có session credential thực sự được gửi.
+**Never draw conclusions solely from “CORS blocked” in DevTools.** A form-style actual request may already have hit the server. Tests must cross-check **redacted access logs, trace IDs, and post-request DB state**. If cookies were withheld due to SameSite or third-party-cookie rules, the test has not yet proven the CSRF filter works; ensure a fixture where session credentials actually transmit.
 
-### 10.2. Một lệnh kiểm tra header, không thay browser test
+### 10.2. A Command to Inspect Headers, Not a Replacement for Browser Tests
 
 ~~~bash
 curl -i -X OPTIONS \
@@ -661,73 +661,73 @@ curl -i -X OPTIONS \
   -H 'Access-Control-Request-Headers: content-type,x-csrf-token'
 ~~~
 
-Lệnh trên chỉ phục vụ quan sát HTTP/CORS **trên môi trường được phép**. Curl không thực thi SameSite, không tự áp CORS và không chứng minh có cookie/CSRF token trong browser. Không đưa session cookie hoặc access token production vào lịch sử terminal hay log test.
+This command is purely for inspecting HTTP/CORS headers **in authorized environments**. Curl neither enforces SameSite nor runs CORS blocking, and does not prove browser cookies/CSRF tokens work. Never put production session cookies or access tokens into shell history or test logs.
 
-## 11. Ma trận regression và chống test false-positive
+## 11. Regression Matrix and Avoiding False-Positive Tests
 
-| Mã | Mục tiêu | Tầng test | Điều khẳng định |
+| ID | Target | Test Layer | Assertion |
 | --- | --- | --- | --- |
-| R01 | Preflight origin cho phép, method/header hợp lệ | MockMvc + browser | ACAO cụ thể, credentials đúng, preflight thành công không cần login/CSRF. |
-| R02 | Origin, scheme, port hoặc method không được phép | MockMvc + browser | Không cấp quyền CORS; browser không đọc/gửi non-simple actual request. |
-| R03 | Actual response của origin hợp lệ | MockMvc | ACAO, Vary và nội dung đúng contract. |
-| R04 | HTML form gửi POST không có CSRF token | Browser + DB | Không có side effect dù CORS không bảo vệ form. |
-| R05 | Session POST không token hoặc token sai | MockMvc + DB | 403, service không chạy/DB không đổi. |
-| R06 | Session POST token đúng | MockMvc + service/DB | Qua CSRF, vẫn phải kiểm owner/tenant; thành công theo contract. |
-| R07 | GET safe không có CSRF token | MockMvc | Không tạo mutation; authentication/authorization vẫn chạy. |
-| R08 | Login/logout/session rotation | Browser | Token cũ không vượt chính sách vòng đời; cookie flags đúng. |
-| R09 | Bearer token không có hoặc malformed | MockMvc với decoder thật | 401, Bearer challenge, không vào domain service. |
-| R10 | JWT chữ ký/alg/iss/aud sai; exp/nbf không hợp lệ | Decoder + HTTP integration | Không nhận token; response theo contract. |
-| R11 | JWT hợp lệ, thiếu scope | MockMvc | 403 do thiếu authority; không gọi service. |
-| R12 | JWT hợp lệ, đúng scope nhưng sai tenant | Service/DB + HTTP | 403/404, không lộ resource. |
-| R13 | Opaque introspection active=false/timeout | AS stub + HTTP | Không fail open; status/challenge theo policy. |
-| R14 | CORS/CSRF/Authorization chạy đồng thời | Browser end-to-end | Không có cấu hình chain/order làm bypass kiểm soát còn lại. |
+| R01 | Preflight for allowed origin, valid method/header | MockMvc + browser | Exact ACAO, proper credentials, preflight succeeds without login/CSRF. |
+| R02 | Disallowed origin, scheme, port, or method | MockMvc + browser | No CORS permission granted; browser cannot read/send non-simple actual requests. |
+| R03 | Actual response for allowed origin | MockMvc | ACAO, Vary, and content match contract. |
+| R04 | HTML form POST without CSRF token | Browser + DB | Zero side effects even though CORS does not block forms. |
+| R05 | Session POST missing or wrong token | MockMvc + DB | 403, service skipped / DB unchanged. |
+| R06 | Session POST with valid token | MockMvc + service/DB | Clears CSRF, still checks owner/tenant; succeeds per contract. |
+| R07 | Safe GET without CSRF token | MockMvc | Zero mutations; authentication/authorization still run. |
+| R08 | Login/logout/session rotation | Browser | Old tokens fail lifecycle policy; cookie flags accurate. |
+| R09 | Missing or malformed Bearer token | MockMvc with real decoder | 401, Bearer challenge, domain service skipped. |
+| R10 | JWT wrong signature/alg/iss/aud; invalid exp/nbf | Decoder + HTTP integration | Token rejected; response matches contract. |
+| R11 | Valid JWT lacking scope | MockMvc | 403 for missing authority; service skipped. |
+| R12 | Valid JWT, right scope, wrong tenant | Service/DB + HTTP | 403/404, resource never leaked. |
+| R13 | Opaque introspection active=false/timeout | AS stub + HTTP | Never fails open; status/challenge per policy. |
+| R14 | CORS/CSRF/Authorization combined | Browser end-to-end | No chain ordering or config lets one control bypass another. |
 
-### 11.1. Những false-positive phổ biến
+### 11.1. Common False Positives
 
-**“Test CORS pass vì OPTIONS trả 200.”** OPTIONS không có ACAO hợp lệ hoặc allow headers/methods sai thì browser vẫn không cho dùng request. Hãy kiểm cả response headers và browser behavior.
+**“CORS test passed because OPTIONS returned 200.”** If OPTIONS lacks valid ACAO or has wrong allowed headers/methods, browsers still reject requests. Inspect response headers and real browser behavior.
 
-**“Test CSRF pass vì POST trả 403.”** Có thể 403 do thiếu quyền hoặc CORS từ chối trước khi vào CSRF filter. Đưa vào **principal có quyền**, origin hợp lệ, chỉ thay đổi CSRF token; kiểm không side effect.
+**“CSRF test passed because POST returned 403.”** The 403 could stem from missing authorization or CORS rejection before reaching the CSRF filter. Supply an **authorized principal**, a valid origin, and vary only the CSRF token while asserting zero side effects.
 
-**“Test token expiry pass vì đặt exp quá khứ trong jwt().”** Test post-processor có thể tạo Authentication giả và **bỏ qua decoder**. Dùng JWT ký thực với decoder thật và gửi Authorization header.
+**“Token expiry test passed because I set a past exp in jwt().”** The test post-processor creates a synthetic Authentication and **bypasses the decoder**. Use a real signed JWT with a real decoder via the Authorization header.
 
-**“Token hợp lệ nên 200 là đủ.”** Có thể đã bỏ qua audience, tenant hoặc scope; cần negative tests phân biệt các quyền và đưa tài nguyên thuộc người khác vào fixture.
+**“Token is valid so 200 is enough.”** You may have skipped audience, tenant, or scope checks; add negative tests distinguishing authorities and include foreign-tenant resources in fixtures.
 
-**“Swagger UI gọi được nên mọi browser đều gọi được.”** Swagger có origin, authentication flow và cookie state khác frontend production. Test đúng scheme/host/port và browser configuration của ứng dụng.
+**“Swagger UI works, so any browser can call it.”** Swagger differs in origin, auth flow, and cookie state from production frontends. Test using the application's actual scheme, host, port, and browser configuration.
 
-### 11.2. Tổ chức chạy trong CI
+### 11.2. Organizing CI Execution
 
-- **Nhanh, mỗi pull request:** pure validator/unit tests, Spring MockMvc CORS/CSRF/scope; không gọi issuer hoặc database production.
-- **Integration khi thay đổi security/config:** DB fixture, token ký RSA thử nghiệm, JwtDecoder thực, opaque introspection stub, lỗi expiry/issuer/audience, tenant data.
-- **Browser/security regression:** app/API chạy bằng HTTPS trên hai hoặc nhiều test origins, cookie policy, preflight, session rotation, cross-site form, kiểm side effects.
-- **Trước triển khai:** rà soát CORS allowlist, cookie Domain/SameSite/Secure, public endpoints, login redirect, CSRF exemptions, proxy Forwarded headers, token issuer/JWKS/audience và test tích hợp gateway.
+- **Fast, every pull request:** pure validator/unit tests, Spring MockMvc CORS/CSRF/scope checks; never contact production issuers or databases.
+- **Integration on security/config changes:** DB fixtures, test RSA-signed tokens, real JwtDecoder, opaque introspection stubs, expiry/issuer/audience errors, tenant data.
+- **Browser/security regression:** app/API over HTTPS across two or more test origins, cookie policies, preflights, session rotation, cross-site forms, side-effect checks.
+- **Pre-deploy:** audit CORS allowlists, cookie Domain/SameSite/Secure flags, public endpoints, login redirects, CSRF exemptions, proxy Forwarded headers, token issuer/JWKS/audience, and gateway integration tests.
 
-Chạy test với **đồng hồ và key material ổn định**; tránh token hết hạn chỉ vài mili giây gây flaky. Nếu test cần port/TLS, tạo môi trường cô lập và dọn fixture sau chạy. Không gọi AS production, không sử dụng session thật trong automated security tests.
+Run tests with **stable clocks and key material**; avoid tokens expiring within milliseconds to prevent flakiness. When tests require ports/TLS, isolate environments and clean up fixtures afterward. Never call production authorization servers or use real sessions in automated security tests.
 
-## 12. Bài tập: ba kết quả lỗi trên cùng Orders API
+## 12. Exercise: Three Faulty Outcomes on the Same Orders API
 
-**Tình huống:** SPA ở **https://app.example.com**, Orders API ở **https://api.example.com** có hai nhánh: **/browser/orders** nhận session cookie và **/bearer/orders** nhận access token. Kết quả thử nghiệm hiện tại:
+**Scenario:** an SPA on **https://app.example.com** calls Orders API on **https://api.example.com** with two route branches: **/browser/orders** (session cookies) and **/bearer/orders** (access tokens). Current test findings:
 
-1. Preflight từ app.example.com tới /browser/orders trả 401.
-2. Preflight từ attacker.example.net được trả **Access-Control-Allow-Origin: *** và **Access-Control-Allow-Credentials: true**.
-3. POST có session hợp lệ, không CSRF token nhưng vẫn hủy được order.
-4. Token JWT có aud=other-api vẫn đọc được /bearer/orders.
-5. Token đúng issuer/audience nhưng thiếu orders.read trả 200.
+1. Preflight from app.example.com to /browser/orders returns 401.
+2. Preflight from attacker.example.net receives **Access-Control-Allow-Origin: *** and **Access-Control-Allow-Credentials: true**.
+3. POST with a valid session and no CSRF token still cancels the order.
+4. A JWT with aud=other-api can still read /bearer/orders.
+5. A token with valid issuer/audience lacking orders.read returns 200.
 
-**Yêu cầu:** (a) Chỉ ra lỗi ở từng lớp và cách sửa, (b) viết tối thiểu sáu test phủ cả allow/deny, (c) giải thích vì sao jwt() không chứng minh audience validation, (d) nêu khi nào nên dùng 401, 403 và 404, (e) đề xuất cách kiểm kết quả browser khác kết quả MockMvc.
+**Tasks:** (a) identify the defect at each layer and how to fix it, (b) write at least six tests covering both allow and deny cases, (c) explain why jwt() does not prove audience validation, (d) state when to use 401, 403, and 404, and (e) propose checks showing how browser outcomes differ from MockMvc.
 
-**Hướng giải:** preflight phải được CORS xử lý trước authentication; chỉ allowlist **https://app.example.com** với credentials, không wildcard. Session route phải bật CSRF và từ chối thiếu/sai token trước side effect. JwtDecoder cần validator **aud=orders-api**, issuer, thời hạn và chữ ký; scope orders.read bắt buộc ở GET, sau đó domain service kiểm tenant. Test CORS hợp lệ/bị từ chối, CSRF thiếu/sai/đúng, JWT sai aud/chữ ký/exp, đúng JWT thiếu scope, object khác tenant. **401** cho không xác thực/token không hợp lệ; **403** cho thiếu quyền hoặc CSRF (phân biệt nguyên nhân trong log); **404** theo policy che sự tồn tại resource. Browser test phải kiểm cookie thực sự được gửi, JS có được đọc response và DB có thay đổi không.
+**Guidance:** CORS must process preflights before authentication; allowlist only **https://app.example.com** with credentials, never wildcard. Session routes must enable CSRF and reject missing/bad tokens before side effects. JwtDecoder needs validators for **aud=orders-api**, issuer, lifetime, and signature; GET requires scope orders.read, followed by domain-service tenant checks. Test allowed/rejected CORS, missing/bad/valid CSRF, wrong-aud/bad-sig/expired JWTs, valid JWT missing scope, and foreign-tenant objects. Use **401** for unauthenticated/invalid tokens; **403** for missing permissions or CSRF (distinguishing reasons in logs); **404** per resource-hiding policy. Browser tests must confirm cookies actually transmit, JS can read responses, and the DB stays unchanged on denial.
 
-## 13. Checklist trước khi kết luận “security tests pass”
+## 13. Checklist Before Declaring “Security Tests Pass”
 
-- [ ] CORS: kiểm **preflight và actual response**, đúng scheme/host/port, method/header, credentials, Vary; không wildcard cho credentialed CORS.
-- [ ] CSRF: **session/cookie unsafe methods** bắt buộc token, test thiếu/sai/đúng; GET không làm command.
-- [ ] Test từ origin lạ bằng **HTML form** và browser thực, không chỉ fetch preflight.
-- [ ] Cookie flags **Secure/HttpOnly/SameSite/Domain/Path** và vòng đời token sau login/logout được kiểm.
-- [ ] Bearer-only stateless route và browser-session route có **security chain/matcher riêng**, không miễn CSRF sai phạm vi.
-- [ ] Bearer/JWT: test malformed, bad signature, issuer, audience, exp/nbf bằng **decoder thật**; không dùng jwt() giả để chứng minh cryptography.
-- [ ] Token hợp lệ nhưng thiếu scope → **403**; đủ scope nhưng sai tenant → **403/404**, không lộ nội dung.
-- [ ] Có **WWW-Authenticate** phù hợp ở 401; không rò token/stack trace/PII qua error response hoặc logs.
-- [ ] Mọi negative test quan trọng xác minh **service không chạy hoặc dữ liệu DB không đổi**.
-- [ ] CI có test unit/MockMvc/decoder, tích hợp DB/AS stub và browser HTTPS đúng ranh giới.
+- [ ] CORS: verified **preflight and actual responses**, exact scheme/host/port, methods/headers, credentials, and Vary; no wildcard on credentialed CORS.
+- [ ] CSRF: **session/cookie unsafe methods** require tokens, with missing/invalid/valid tested; GET never executes commands.
+- [ ] Tested from an untrusted origin using **HTML forms** and a real browser, not fetch preflight alone.
+- [ ] Cookie flags **Secure/HttpOnly/SameSite/Domain/Path** and post-login/logout token lifecycle verified.
+- [ ] Stateless Bearer-only routes and browser-session routes have **separate security chains/matchers** without misapplying CSRF exemptions.
+- [ ] Bearer/JWT: tested malformed, bad signature, issuer, audience, and exp/nbf through a **real decoder**; never used synthetic jwt() to prove cryptography.
+- [ ] Valid token missing scope → **403**; valid scope targeting foreign tenant → **403/404** with zero content leaked.
+- [ ] Appropriate **WWW-Authenticate** on 401; no tokens, stack traces, or PII leaked in error responses or logs.
+- [ ] Every key negative test confirms **services do not run or DB data stays unchanged**.
+- [ ] CI runs unit/MockMvc/decoder tests, DB/AS-stub integration tests, and HTTPS browser tests at their proper boundaries.
 
-**Kết luận:** kiểm thử CORS, CSRF và token không hợp lệ không thể quy về một phép kiểm “200 hay 403”. Cần **chứng minh đúng trust boundary** ở từng lớp: browser có thể đọc/gửi request hợp lệ theo CORS, unsafe cookie request phải có CSRF token, Bearer token phải được xác minh thật về chữ ký và claims, rồi mỗi actor chỉ được tác động tới tài nguyên có quyền. **MockMvc, decoder integration test và browser test bổ sung cho nhau**, không thay thế nhau.
+**Conclusion:** testing CORS, CSRF, and invalid tokens cannot be reduced to a single “200 or 403” check. You must **prove the exact trust boundary** at each layer: browsers may send/read valid CORS requests, unsafe cookie requests carry valid CSRF tokens, Bearer tokens undergo real signature and claim verification, and every actor acts only on authorized resources. **MockMvc, decoder integration tests, and browser tests complement one another**—none replaces the others.

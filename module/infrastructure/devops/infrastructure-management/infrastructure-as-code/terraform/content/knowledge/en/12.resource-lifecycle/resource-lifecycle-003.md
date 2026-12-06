@@ -1,14 +1,14 @@
-# Dùng prevent_destroy và hiểu giới hạn bảo vệ khi cấu hình bị loại bỏ
+# Using prevent_destroy and Understanding Protection Limits When Configuration Is Removed
 
-Terraform quản lý vòng đời tài nguyên bằng cách so sánh cấu hình mong muốn với state và trạng thái thực tế của hạ tầng. Khi một resource không còn trong cấu hình hoặc một thay đổi buộc provider phải thay thế nó, Terraform có thể lập kế hoạch xóa đối tượng hiện tại. Với tài nguyên quan trọng như database, bucket chứa dữ liệu hoặc mạng dùng chung, thao tác xóa ngoài dự kiến có thể gây gián đoạn hoặc mất dữ liệu.
+Terraform manages the resource lifecycle by comparing the desired configuration against state and the actual state of infrastructure. When a resource is no longer in the configuration or a change forces the provider to replace it, Terraform may plan to delete the existing object. For critical resources such as databases, data buckets, or shared networks, an unintended deletion can cause service outages or data loss.
 
-Meta-argument `prevent_destroy` cung cấp một lớp bảo vệ ở phía Terraform: khi được đặt thành `true` trong resource block, Terraform từ chối kế hoạch cần phá hủy tài nguyên đó. Tuy nhiên, cơ chế này chỉ có hiệu lực khi quy tắc vẫn còn trong cấu hình. Hiểu giới hạn đó là điều quan trọng để sử dụng lifecycle rule đúng cách trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, nơi người học quản lý resource, state, plan/apply và các thay đổi hạ tầng có kiểm soát.
+The `prevent_destroy` meta-argument provides a safeguard on the Terraform side: when set to `true` inside a resource block, Terraform rejects any plan that needs to destroy that resource. However, this mechanism only remains effective while the rule is still present in the configuration. Understanding that limitation is essential for using lifecycle rules properly in the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, where learners manage resources, state, plan/apply workflows, and controlled infrastructure changes.
 
-## 1. prevent_destroy là gì?
+## 1. What Is prevent_destroy?
 
-`prevent_destroy` là lifecycle meta-argument được khai báo bên trong block `lifecycle` của một resource. Khi giá trị là `true`, Terraform báo lỗi nếu kế hoạch cần destroy resource đó.
+`prevent_destroy` is a lifecycle meta-argument declared inside a resource's `lifecycle` block. When set to `true`, Terraform produces an error if a plan needs to destroy that resource.
 
-Cấu trúc cơ bản:
+Basic structure:
 
 ```hcl
 resource "aws_db_instance" "production" {
@@ -23,42 +23,42 @@ resource "aws_db_instance" "production" {
 }
 ```
 
-Trong ví dụ, `aws_db_instance.production` được bảo vệ khỏi thao tác destroy do Terraform lập kế hoạch khi lifecycle rule này còn nằm trong cấu hình. Nếu một thay đổi yêu cầu thay thế database, Terraform cũng không thể hoàn tất kế hoạch cần phá hủy instance cũ.
+In this example, `aws_db_instance.production` is protected from Terraform-planned destroy operations while this lifecycle rule remains in the configuration. If a change requires replacing the database, Terraform will also be unable to complete a plan that destroys the old instance.
 
-`prevent_destroy` không ngăn mọi thay đổi. Những cập nhật tại chỗ mà provider hỗ trợ vẫn có thể được thực hiện. Cơ chế này nhắm vào hành động phá hủy đối tượng do Terraform quản lý.
+`prevent_destroy` does not block all changes. In-place updates supported by the provider can still be performed. This mechanism specifically targets destruction of the Terraform-managed object.
 
-### 1.1. Khi nào nên bật prevent_destroy?
+### 1.1. When Should prevent_destroy Be Enabled?
 
-Cân nhắc dùng `prevent_destroy` cho các resource có chi phí khôi phục cao hoặc có nguy cơ gây ảnh hưởng lớn nếu bị xóa nhầm, ví dụ:
+Consider using `prevent_destroy` for resources with high recovery costs or high risk of severe impact if accidentally deleted, such as:
 
-- Database production đang lưu dữ liệu nghiệp vụ.
-- Storage bucket chứa dữ liệu quan trọng hoặc bản sao lưu.
-- Network nền tảng dùng chung bởi nhiều workload.
-- Key hoặc secret store mà nhiều dịch vụ đang phụ thuộc.
-- Tài nguyên có quy trình tạo lại phức tạp hoặc cần thời gian dài để phục hồi.
+- Production databases storing business data.
+- Storage buckets holding critical data or backups.
+- Foundational networks shared by multiple workloads.
+- Key or secret stores on which many services depend.
+- Resources that are complex to rebuild or take a long time to recover.
 
-Không nên bật một cách máy móc cho mọi resource. Nếu mọi đối tượng đều bị khóa, các thay đổi hợp lệ như thay thế tài nguyên, tái cấu trúc môi trường hoặc dọn dẹp hạ tầng có thể trở nên khó thực hiện. Hãy chọn các đối tượng thật sự cần lớp bảo vệ này và ghi rõ lý do trong cấu hình hoặc tài liệu vận hành.
+Do not enable it mechanically for every resource. If every object is locked, legitimate changes such as resource replacements, environment refactoring, or infrastructure cleanup can become difficult to execute. Select the objects that truly need this safeguard and document the reason in configuration or operational docs.
 
-## 2. prevent_destroy tác động đến plan như thế nào?
+## 2. How Does prevent_destroy Affect a Plan?
 
-Terraform tạo execution plan trước khi thay đổi hạ tầng. Trong quá trình lập kế hoạch, Terraform xác định những resource cần tạo, cập nhật tại chỗ, thay thế hoặc xóa. Nếu một hành động destroy nhắm tới resource có `prevent_destroy = true`, Terraform từ chối kế hoạch thay đổi đó.
+Terraform generates an execution plan before modifying infrastructure. During planning, Terraform determines which resources need to be created, updated in-place, replaced, or deleted. If a destroy action targets a resource with `prevent_destroy = true`, Terraform rejects that change plan.
 
-| Thay đổi được yêu cầu | Hành vi với prevent_destroy = true |
+| Requested Change | Behavior with prevent_destroy = true |
 |---|---|
-| Cập nhật thuộc tính hỗ trợ thay đổi tại chỗ | Có thể được plan và apply |
-| Thay đổi thuộc tính buộc provider thay thế resource | Plan bị chặn vì cần destroy đối tượng hiện tại |
-| Chạy destroy cho resource được bảo vệ | Terraform từ chối kế hoạch phá hủy |
-| Xóa toàn bộ resource block khỏi cấu hình | Quy tắc cũng biến mất; Terraform có thể đề xuất destroy |
-| Xóa đối tượng trực tiếp trên cloud console hoặc API | Không được prevent_destroy ngăn chặn |
-| Xóa resource khỏi state mà không destroy đối tượng | Không phải thao tác destroy nên rule không bảo vệ được |
+| Update an attribute supporting in-place modification | Can be planned and applied |
+| Change an attribute forcing the provider to replace the resource | Plan is blocked because it requires destroying the existing object |
+| Run destroy for the protected resource | Terraform rejects the destruction plan |
+| Delete the entire resource block from configuration | The rule disappears too; Terraform may propose destroy |
+| Delete the object directly via cloud console or API | Not prevented by prevent_destroy |
+| Remove the resource from state without destroying the object | Not a destroy operation, so the rule does not protect it |
 
-Điểm quan trọng là quy tắc phải còn hiện diện trong cấu hình để Terraform đánh giá nó. Phần tiếp theo giải thích giới hạn dễ bị hiểu nhầm nhất.
+The key point is that the rule must remain present in the configuration for Terraform to evaluate it. The next section explains the most commonly misunderstood limitation.
 
-## 3. Giới hạn quan trọng: xóa resource block cũng xóa luôn quy tắc bảo vệ
+## 3. Critical Limitation: Removing the Resource Block Also Removes the Protection Rule
 
-`prevent_destroy` không được lưu như một khóa bảo vệ độc lập trong state. Nó là một phần của cấu hình resource. Khi xóa toàn bộ resource block khỏi cấu hình, lifecycle rule bên trong block cũng không còn được khai báo. Terraform khi đó có thể xem đối tượng đang có trong state là tài nguyên không còn được cấu hình quản lý và lập kế hoạch destroy.
+`prevent_destroy` is not stored as an independent lock in state. It is part of the resource configuration. When you delete the entire resource block from configuration, the lifecycle rule inside that block is no longer declared. Terraform may then view the object in state as a resource no longer managed by configuration and plan to destroy it.
 
-Ví dụ ban đầu:
+Initial example:
 
 ```hcl
 resource "aws_s3_bucket" "critical_data" {
@@ -70,15 +70,15 @@ resource "aws_s3_bucket" "critical_data" {
 }
 ```
 
-Nếu sau đó xóa toàn bộ block `aws_s3_bucket.critical_data` khỏi mã nguồn, Terraform không còn nhìn thấy `prevent_destroy`. Trong lần plan tiếp theo, Terraform có thể đề xuất xóa bucket vì resource đã biến mất khỏi cấu hình.
+If the entire `aws_s3_bucket.critical_data` block is later deleted from source code, Terraform no longer sees `prevent_destroy`. On the next plan, Terraform may propose deleting the bucket because the resource has disappeared from the configuration.
 
-Vì vậy, không nên suy luận rằng một khi đã bật `prevent_destroy` thì có thể xóa block khỏi mã nguồn mà đối tượng vẫn được bảo vệ. Quy tắc bảo vệ chỉ tồn tại cùng với resource block chứa nó.
+Therefore, never assume that once `prevent_destroy` is enabled, you can remove the block from source code and the object will still be protected. The protection rule only exists alongside the resource block containing it.
 
-### 3.1. Thay đổi thuộc tính buộc thay thế cũng bị chặn
+### 3.1. Attribute Changes Forcing Replacement Are Also Blocked
 
-Một số thuộc tính của provider không thể cập nhật tại chỗ. Khi thay đổi thuộc tính đó, Terraform phải tạo đối tượng mới và phá hủy đối tượng cũ, hoặc thực hiện trình tự thay thế theo lifecycle.
+Some provider attributes cannot be updated in-place. When such an attribute changes, Terraform must create a new object and destroy the old one, or execute replacement steps according to lifecycle rules.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```hcl
 resource "aws_db_instance" "production" {
@@ -93,26 +93,26 @@ resource "aws_db_instance" "production" {
 }
 ```
 
-Nếu một thay đổi cấu hình yêu cầu thay thế database, plan sẽ không thể tiếp tục khi `prevent_destroy` vẫn là `true`. Terraform báo lỗi chỉ ra resource được bảo vệ cần bị destroy. Người vận hành phải xem xét nguyên nhân replacement, tác động dữ liệu và quy trình bảo trì trước khi quyết định thay đổi lớp bảo vệ.
+If a configuration change requires replacing the database, the plan cannot proceed while `prevent_destroy` remains `true`. Terraform reports an error indicating that a protected resource would be destroyed. Operators must inspect the cause of replacement, data impact, and maintenance procedures before deciding to alter the protection layer.
 
-Không nên xóa rule ngay chỉ để làm cho plan chạy qua. Trước hết, hãy xác định thuộc tính nào gây replacement, provider có hỗ trợ cập nhật tại chỗ hay không và có phương án migration dữ liệu hoặc chuyển tải hay không.
+Do not immediately delete the rule just to make the plan succeed. First, determine which attribute triggers replacement, whether the provider supports an in-place update, and whether a data migration or cutover plan is available.
 
-### 3.2. prevent_destroy không phải backup hay chính sách lưu giữ dữ liệu
+### 3.2. prevent_destroy Is Not a Backup or Data Retention Policy
 
-`prevent_destroy` chỉ ảnh hưởng tới kế hoạch do Terraform tạo ra. Nó không thay thế:
+`prevent_destroy` only affects plans generated by Terraform. It does not replace:
 
-- Backup định kỳ và kiểm tra khả năng khôi phục.
-- Chính sách retention hoặc versioning của storage.
-- Database deletion protection hoặc cơ chế bảo vệ tương ứng của cloud provider.
-- IAM policy và phân quyền hạn chế ai có thể xóa tài nguyên.
-- Quy trình phê duyệt thay đổi và giám sát thao tác quản trị.
-- Bản sao dữ liệu độc lập với tài nguyên gốc.
+- Regular backups and tested restore procedures.
+- Storage retention or versioning policies.
+- Database deletion protection or equivalent cloud provider safeguards.
+- IAM policies and permissions restricting who can delete resources.
+- Change approval workflows and administrative action auditing.
+- Independent data copies separate from the original resource.
 
-Một người có quyền xóa tài nguyên trực tiếp qua cloud console hoặc API vẫn có thể thực hiện thao tác đó. Terraform có thể phát hiện sự khác biệt trong lần refresh hoặc plan sau, nhưng `prevent_destroy` không thể khôi phục tài nguyên đã bị xóa từ bên ngoài.
+Someone with permission to delete resources directly through the cloud console or API can still do so. Terraform may detect the difference on a subsequent refresh or plan, but `prevent_destroy` cannot recover a resource deleted externally.
 
-## 4. Ví dụ bảo vệ bucket chứa dữ liệu quan trọng
+## 4. Example: Protecting a Critical Data Bucket
 
-Giả sử một ứng dụng cần bucket để lưu dữ liệu báo cáo. Ta muốn Terraform quản lý bucket nhưng không cho phép một thay đổi cấu hình thông thường vô tình xóa bucket.
+Suppose an application needs a bucket to store reporting data. We want Terraform to manage the bucket without allowing a routine configuration change to accidentally delete it.
 
 ```hcl
 variable "bucket_name" {
@@ -140,15 +140,15 @@ output "reports_bucket_name" {
 }
 ```
 
-Khi cấu hình này đã được áp dụng, nếu một commit vô tình loại bỏ resource block và plan cần xóa bucket, lớp bảo vệ sẽ không còn vì block chứa rule cũng đã bị xóa. Đây chính là lý do cần review diff cấu hình cùng với plan và có kiểm soát thay đổi ở cấp repository hoặc pipeline.
+Once this configuration is applied, if a commit accidentally removes the resource block and a plan intends to delete the bucket, the protection layer is gone because the block holding the rule was also deleted. That is why you must review configuration diffs alongside plans and enforce change controls at the repository or pipeline level.
 
-Nếu mục tiêu chỉ là ngăn thay đổi cấu hình làm xóa bucket trong khi resource block vẫn được giữ, `prevent_destroy` giúp phát hiện và chặn những kế hoạch destroy đó. Để bảo vệ dữ liệu mạnh hơn, cần kết hợp versioning, backup, retention, quyền xóa hạn chế và cơ chế bảo vệ của dịch vụ lưu trữ.
+When the goal is to stop configuration changes from deleting the bucket while the resource block remains in place, `prevent_destroy` helps detect and block such destroy plans. For stronger data protection, combine versioning, backups, retention, restricted delete permissions, and storage service safeguards.
 
-## 5. Không thể bật/tắt prevent_destroy bằng input variable
+## 5. Cannot Toggle prevent_destroy with an Input Variable
 
-Lifecycle meta-arguments ảnh hưởng đến cách Terraform xây dựng dependency graph và kế hoạch thực thi. Vì vậy, các giá trị lifecycle cần có thể xác định khi Terraform xử lý cấu trúc cấu hình; không thể điều khiển `prevent_destroy` bằng input variable hoặc biểu thức runtime.
+Lifecycle meta-arguments influence how Terraform builds the dependency graph and execution plan. Therefore, lifecycle values must be determinable when Terraform processes the configuration structure; `prevent_destroy` cannot be controlled by an input variable or runtime expression.
 
-Ví dụ sau không hợp lệ:
+The following example is invalid:
 
 ```hcl
 variable "protect_resource" {
@@ -165,7 +165,7 @@ resource "aws_s3_bucket" "data" {
 }
 ```
 
-Thay vào đó, hãy khai báo giá trị literal:
+Instead, declare a literal value:
 
 ```hcl
 resource "aws_s3_bucket" "data" {
@@ -177,23 +177,23 @@ resource "aws_s3_bucket" "data" {
 }
 ```
 
-Nếu quy trình cần thay đổi trạng thái bảo vệ, hãy thay đổi cấu hình lifecycle một cách tường minh trong một thay đổi được review. Không dùng biến boolean để giả lập một công tắc runtime cho lifecycle rule.
+If a process requires changing protection status, modify the lifecycle configuration explicitly in a reviewed change. Do not use a boolean variable to simulate a runtime switch for a lifecycle rule.
 
-Ngoài ra, `lifecycle` là block của resource. Không thể đặt `prevent_destroy` trực tiếp trong một block `module` ở root module để bảo vệ toàn bộ tài nguyên bên trong module con. Nếu một resource trong module cần được bảo vệ, lifecycle rule phải được khai báo trong chính resource block thuộc module đó.
+Additionally, `lifecycle` is a resource-level block. You cannot place `prevent_destroy` directly inside a `module` block in the root module to protect all resources inside a child module. If a resource within a module needs protection, the lifecycle rule must be declared inside that specific resource block in the module.
 
-## 6. Phân biệt prevent_destroy với các cơ chế lifecycle khác
+## 6. Distinguishing prevent_destroy from Other Lifecycle Mechanisms
 
-Terraform có nhiều lifecycle meta-argument. Chúng phục vụ các mục tiêu khác nhau và không nên xem là các biến thể thay thế cho nhau.
+Terraform offers multiple lifecycle meta-arguments. They serve different purposes and should not be treated as interchangeable variants.
 
-| Cơ chế | Mục đích | Có ngăn destroy không? |
+| Mechanism | Purpose | Does It Prevent Destroy? |
 |---|---|---|
-| `prevent_destroy` | Từ chối kế hoạch phá hủy resource khi rule còn trong cấu hình | Có, đối với thao tác destroy do Terraform lập kế hoạch |
-| `create_before_destroy` | Yêu cầu tạo đối tượng thay thế trước khi phá hủy đối tượng cũ khi có thể | Không; nó thay đổi thứ tự replacement |
-| `ignore_changes` | Bỏ qua một số thuộc tính khi Terraform so sánh cấu hình với trạng thái thực tế | Không |
-| `replace_triggered_by` | Kích hoạt replacement khi một resource hoặc thuộc tính liên quan thay đổi | Không; nếu replacement cần destroy, prevent_destroy vẫn có thể chặn |
-| `precondition` / `postcondition` | Kiểm tra điều kiện trước hoặc sau thao tác của resource/data | Không phải cơ chế bảo vệ deletion |
+| `prevent_destroy` | Rejects plans that destroy the resource while the rule remains in configuration | Yes, for Terraform-planned destroy operations |
+| `create_before_destroy` | Requests creating the replacement object before destroying the old one when possible | No; it changes replacement ordering |
+| `ignore_changes` | Ignores specified attributes when Terraform compares configuration with actual state | No |
+| `replace_triggered_by` | Triggers replacement when a referenced resource or attribute changes | No; if replacement requires destroy, prevent_destroy can still block it |
+| `precondition` / `postcondition` | Checks conditions before or after a resource/data operation | Not a deletion protection mechanism |
 
-Ví dụ `ignore_changes` không thể dùng để thay thế `prevent_destroy`:
+For example, `ignore_changes` cannot substitute for `prevent_destroy`:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -208,47 +208,47 @@ resource "aws_instance" "app" {
 }
 ```
 
-Cấu hình trên bỏ qua thay đổi của một thuộc tính tag được chỉ định khi Terraform so sánh trạng thái. Nó không bảo vệ instance khỏi thao tác destroy.
+The configuration above ignores changes to the specified tag attribute when Terraform compares state. It does not protect the instance from being destroyed.
 
-Tương tự, `create_before_destroy` có thể giúp giảm thời gian gián đoạn khi thay thế tài nguyên, nhưng không phải là cam kết rằng tài nguyên cũ sẽ không bao giờ bị xóa. Nếu resource cần được bảo vệ khỏi kế hoạch destroy, phải đánh giá `prevent_destroy` và các biện pháp bảo vệ khác.
+Similarly, `create_before_destroy` can help reduce service interruption during resource replacement, but it is not a guarantee that the old resource will never be deleted. If a resource needs protection against destroy plans, evaluate `prevent_destroy` and other protective measures.
 
-## 7. Xử lý an toàn khi cần xóa hoặc ngừng quản lý resource
+## 7. Safely Handling Resource Deletion or Unmanagement
 
-Có hai tình huống khác nhau cần phân biệt:
+Two distinct scenarios must be differentiated:
 
-1. **Muốn xóa tài nguyên khỏi hạ tầng:** cần một thay đổi có chủ đích để gỡ lớp bảo vệ, xem plan và thực hiện destroy theo quy trình phê duyệt.
-2. **Muốn Terraform ngừng quản lý nhưng vẫn giữ tài nguyên từ xa:** cần tách đối tượng khỏi phạm vi quản lý mà không yêu cầu provider xóa nó.
+1. **Wanting to delete the resource from infrastructure:** requires an intentional change to remove protection, review the plan, and execute destroy under an approval workflow.
+2. **Wanting Terraform to stop managing the resource while keeping it remotely:** requires detaching the object from management scope without asking the provider to delete it.
 
-### 7.1. Khi thực sự muốn destroy tài nguyên
+### 7.1. When You Actually Want to Destroy the Resource
 
-Quy trình nên bao gồm:
+The procedure should include:
 
-1. Xác nhận đúng resource address và môi trường.
-2. Xác định dữ liệu hoặc dịch vụ phụ thuộc vào resource.
-3. Kiểm tra backup, retention và phương án khôi phục.
-4. Review thay đổi loại bỏ `prevent_destroy` và plan có thao tác destroy.
-5. Xác nhận người phê duyệt và thời điểm thực hiện.
-6. Chỉ apply sau khi kế hoạch đã được chấp thuận.
+1. Confirm the exact resource address and environment.
+2. Identify data or services depending on the resource.
+3. Verify backups, retention, and recovery procedures.
+4. Review the change removing `prevent_destroy` and the plan containing the destroy action.
+5. Confirm the approver and execution window.
+6. Apply only after the plan has been approved.
 
-Ví dụ, thay đổi lifecycle có chủ đích:
+Example of an intentional lifecycle change:
 
 ```hcl
 resource "aws_s3_bucket" "reports" {
   bucket = var.bucket_name
 
-  # prevent_destroy được gỡ trong thay đổi đã được phê duyệt.
+  # prevent_destroy removed in an approved change.
 }
 ```
 
-Khi rule được gỡ nhưng resource block vẫn còn, Terraform không tự động xóa bucket chỉ vì rule đã biến mất. Nếu sau đó cấu hình loại bỏ resource block hoặc có thay đổi buộc replacement, Terraform mới có thể lập kế hoạch destroy mà không còn lớp bảo vệ này.
+When the rule is removed while the resource block remains, Terraform does not automatically delete the bucket just because the rule is gone. Only if the configuration subsequently removes the resource block or introduces a change forcing replacement can Terraform plan a destroy without this protection layer.
 
-Trong một số quy trình, nhóm có thể gỡ protection, review và apply một thay đổi riêng trước khi gửi thay đổi xóa tài nguyên. Cách này tạo thêm một điểm kiểm soát, nhưng cũng tạo khoảng thời gian resource không còn được bảo vệ bởi rule. Cần quản lý khoảng thời gian đó bằng review, quyền truy cập và quy trình release.
+In some workflows, teams remove protection, review, and apply a separate change before submitting the resource deletion change. This creates an extra checkpoint, though it also introduces a window during which the resource is unprotected by the rule. Manage that window through reviews, access controls, and release procedures.
 
-### 7.2. Khi muốn giữ tài nguyên nhưng ngừng quản lý bằng Terraform
+### 7.2. When You Want to Keep the Resource but Stop Managing It with Terraform
 
-Nếu muốn bỏ resource khỏi module mà vẫn để đối tượng từ xa tồn tại, không nên chỉ xóa block rồi apply. Cách đó thường khiến Terraform đề xuất destroy.
+If you want to remove a resource from a module while keeping the remote object alive, do not simply delete the block and apply. That typically causes Terraform to propose destroying it.
 
-Với Terraform phiên bản 1.7 trở lên, có thể dùng `removed` block cùng `lifecycle { destroy = false }` để chỉ định rằng Terraform ngừng quản lý đối tượng mà không xóa nó:
+With Terraform 1.7 or later, you can use a `removed` block with `lifecycle { destroy = false }` to specify that Terraform stops managing the object without deleting it:
 
 ```hcl
 removed {
@@ -260,30 +260,30 @@ removed {
 }
 ```
 
-Khi sử dụng, cần kiểm tra phiên bản Terraform và đọc plan để xác nhận đối tượng được tách khỏi state mà không bị destroy. Sau khi chuyển quyền quản lý, phải xác định rõ hệ thống hoặc nhóm nào chịu trách nhiệm bảo trì tài nguyên đó.
+When using this, verify your Terraform version and read the plan to confirm the object is detached from state without being destroyed. After transferring management, clearly define which system or team is responsible for maintaining that resource.
 
-Không nhầm hành động ngừng quản lý với backup hoặc xóa tài nguyên. Đối tượng vẫn tồn tại trên nền tảng, có thể tiếp tục phát sinh chi phí và cần có chủ sở hữu vận hành.
+Do not confuse unmanaging with backing up or deleting a resource. The object still exists on the platform, may continue incurring costs, and needs an operational owner.
 
-## 8. Kết hợp bảo vệ ở nhiều lớp
+## 8. Combining Multi-Layer Protections
 
-Vì `prevent_destroy` chỉ là một lớp kiểm soát ở Terraform, resource quan trọng nên có các biện pháp bảo vệ bổ sung.
+Because `prevent_destroy` is only one control layer in Terraform, critical resources should have additional safeguards.
 
-| Lớp bảo vệ | Ví dụ | Mục tiêu |
+| Protection Layer | Example | Objective |
 |---|---|---|
-| Cấu hình Terraform | `prevent_destroy = true` | Chặn plan destroy khi rule còn được khai báo |
-| Cloud service | Deletion protection của database | Chặn hoặc yêu cầu thao tác bổ sung ở dịch vụ đích |
-| Quyền truy cập | IAM policy giới hạn quyền delete | Giảm số danh tính có thể xóa tài nguyên |
-| Bảo vệ dữ liệu | Backup, versioning, retention, Object Lock | Hạn chế mất dữ liệu và hỗ trợ khôi phục |
-| Quy trình thay đổi | Review plan, approval, change window | Phát hiện thao tác phá hủy trước khi thực hiện |
-| Giám sát | Audit log và cảnh báo hành động delete | Phát hiện thao tác xóa từ Terraform hoặc bên ngoài |
+| Terraform configuration | `prevent_destroy = true` | Blocks destroy plans while the rule remains declared |
+| Cloud service | Database deletion protection | Blocks or requires extra steps at the target service level |
+| Access control | IAM policies restricting delete permissions | Reduces the number of identities able to delete resources |
+| Data protection | Backups, versioning, retention, Object Lock | Limits data loss and supports recovery |
+| Change process | Plan review, approvals, change windows | Catches destructive operations before execution |
+| Monitoring | Audit logs and alerts on delete actions | Detects deletions from Terraform or external actors |
 
-Các lớp này giải quyết những rủi ro khác nhau. Ví dụ, deletion protection của database có thể chặn yêu cầu xóa ở cấp dịch vụ ngay cả khi Terraform đã lập kế hoạch destroy; khi đó người vận hành cần thực hiện quy trình gỡ bảo vệ của dịch vụ theo chính sách tổ chức. Backup giúp phục hồi dữ liệu nhưng không ngăn được thao tác xóa. IAM hạn chế người có quyền nhưng không thay thế review plan.
+These layers address different risks. For example, database deletion protection can block a delete request at the service layer even if Terraform has planned a destroy; operators must then follow the organization's service-level unprotection procedure. Backups help recover data but do not prevent deletion. IAM restricts who has permissions but does not replace plan review.
 
-Không giả định rằng mọi provider resource đều có cùng tên hoặc hành vi cho deletion protection. Hãy tra cứu schema của resource tương ứng và xác minh hành vi ở môi trường thử nghiệm trước khi áp dụng cho production.
+Do not assume every provider resource uses the same name or behavior for deletion protection. Look up the schema for the specific resource and verify behavior in a test environment before applying to production.
 
-## 9. Kiểm tra prevent_destroy trong quy trình plan/apply
+## 9. Checking prevent_destroy in the Plan/Apply Workflow
 
-Một quy trình review thay đổi có thể sử dụng:
+A change review workflow can use:
 
 ```shell
 terraform fmt -recursive
@@ -293,49 +293,49 @@ terraform plan -out=tfplan
 terraform show tfplan
 ```
 
-Các bước này giúp chuẩn hóa cấu hình, khởi tạo dependency, kiểm tra cú pháp và tạo plan có thể review. Nếu plan bị chặn bởi `prevent_destroy`, hãy đọc resource address và lý do Terraform yêu cầu destroy.
+These steps standardize configuration, initialize dependencies, check syntax, and produce a reviewable plan. If the plan is blocked by `prevent_destroy`, read the resource address and the reason Terraform requested destroy.
 
-Trước khi apply, kiểm tra:
+Before applying, check:
 
-- Resource quan trọng có còn block khai báo `prevent_destroy = true` hay không.
-- Có resource block nào bị xóa khỏi diff ngoài dự kiến không.
-- Thay đổi thuộc tính nào có thể dẫn đến replacement.
-- Có thao tác destroy hoặc replacement nào xuất hiện trong plan không.
-- Những resource phụ thuộc nào chịu ảnh hưởng dây chuyền.
-- Backup, retention và quyền xóa ở cấp cloud có phù hợp không.
-- Plan đã được người có thẩm quyền review và phê duyệt chưa.
+- Whether critical resources still have blocks declaring `prevent_destroy = true`.
+- Whether any resource blocks were unexpectedly deleted in the diff.
+- Which attribute changes could trigger replacement.
+- Whether any destroy or replacement actions appear in the plan.
+- Which dependent resources face cascading effects.
+- Whether backups, retention, and cloud-level delete permissions are appropriate.
+- Whether the plan has been reviewed and approved by an authorized person.
 
-Không nên coi việc `terraform validate` thành công là bằng chứng rằng tài nguyên được bảo vệ khỏi xóa. Validate kiểm tra tính hợp lệ của cấu hình; plan mới thể hiện hành động Terraform dự kiến với state và provider tại thời điểm lập kế hoạch.
+Do not treat a successful `terraform validate` run as proof that resources are protected from deletion. Validate checks configuration validity; plan shows what Terraform intends to do given current state and provider data at planning time.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Plan báo không thể destroy resource | Resource có `prevent_destroy = true` và thay đổi yêu cầu destroy | Xác định lý do destroy; giữ bảo vệ hoặc thực hiện quy trình gỡ bảo vệ có phê duyệt |
-| Xóa resource block nhưng Terraform vẫn đề xuất xóa tài nguyên | Lifecycle rule biến mất cùng resource block | Khôi phục block nếu muốn giữ quản lý; hoặc dùng quy trình `removed` phù hợp nếu muốn ngừng quản lý mà giữ đối tượng |
-| Thay đổi một thuộc tính nhưng plan bị chặn | Provider yêu cầu replacement thay vì update tại chỗ | Kiểm tra thuộc tính gây replacement và phương án migration |
-| Tài nguyên bị xóa ngoài Terraform | Người dùng hoặc automation gọi API/cloud console trực tiếp | Dùng IAM, deletion protection, audit log và backup; prevent_destroy không chặn thao tác bên ngoài |
-| Team không thể dọn tài nguyên thử nghiệm | Bật prevent_destroy trên cả resource tạm thời | Chọn phạm vi bảo vệ theo mức độ quan trọng và quy trình vòng đời |
-| Module cha không bật được prevent_destroy cho module con | Lifecycle rule không phải thuộc tính cấu hình của module block | Khai báo rule trong từng resource cần bảo vệ bên trong module |
-| Terraform vẫn mất khả năng quản lý đối tượng | State bị sửa hoặc resource bị tách khỏi state | Bảo vệ backend/state, kiểm soát quyền và review thao tác state |
+| Plan reports it cannot destroy resource | Resource has `prevent_destroy = true` and the change requires destroy | Identify why destroy is needed; keep protection or follow approved unprotection workflow |
+| Deleted resource block yet Terraform proposes deleting resource | The lifecycle rule disappeared along with the resource block | Restore the block to keep management; or use an appropriate `removed` workflow to unmanage while keeping the object |
+| Changed one attribute and plan was blocked | Provider requires replacement instead of in-place update | Inspect the attribute causing replacement and plan a migration |
+| Resource was deleted outside Terraform | User or automation called the API/cloud console directly | Use IAM, deletion protection, audit logs, and backups; prevent_destroy does not block external actions |
+| Team cannot clean up test resources | `prevent_destroy` enabled on temporary resources | Scope protection based on criticality and lifecycle workflow |
+| Parent module cannot enable prevent_destroy for child module | Lifecycle rules are not configurable attributes on module blocks | Declare the rule inside each protected resource within the module |
+| Terraform still lost management of the object | State was edited or resource was detached from state | Protect backend/state, restrict permissions, and review state operations |
 
-Khi plan bị chặn, không nên vội bỏ rule. Hãy kiểm tra resource address, thuộc tính gây replacement và nguyên nhân thay đổi. Nếu thao tác destroy là ngoài ý muốn, sửa lại cấu hình. Nếu đó là thay đổi được phê duyệt, thực hiện quy trình bảo trì và bảo vệ dữ liệu phù hợp.
+When a plan is blocked, do not rush to remove the rule. Inspect the resource address, the attribute causing replacement, and the reason for the change. If destruction is unintended, fix the configuration. If it is an approved change, follow proper maintenance and data-protection procedures.
 
 ## Checklist
 
-- [ ] Đã xác định resource nào thật sự cần `prevent_destroy`.
-- [ ] Lifecycle block được đặt bên trong đúng resource block.
-- [ ] Giá trị `prevent_destroy` là literal boolean và không phụ thuộc input variable.
-- [ ] Hiểu rằng xóa toàn bộ resource block cũng loại bỏ quy tắc bảo vệ.
-- [ ] Đã kiểm tra các thuộc tính có thể buộc provider replacement.
-- [ ] Không nhầm `prevent_destroy` với `ignore_changes` hoặc `create_before_destroy`.
-- [ ] Không giả định lifecycle rule ở module cha có thể bảo vệ toàn bộ resource trong module con.
-- [ ] Resource quan trọng có backup, retention, quyền xóa hạn chế và biện pháp bảo vệ ở cấp cloud khi phù hợp.
-- [ ] Plan được review để phát hiện thao tác destroy/replacement.
-- [ ] Nếu muốn ngừng quản lý nhưng giữ tài nguyên, đã chọn quy trình phù hợp như `removed` block với `destroy = false` trên phiên bản Terraform hỗ trợ.
-- [ ] Mọi thao tác gỡ protection hoặc destroy đều có lý do, người phê duyệt và phương án khôi phục.
+- [ ] Identified which resources genuinely require `prevent_destroy`.
+- [ ] Lifecycle block is placed inside the appropriate resource block.
+- [ ] `prevent_destroy` value is a literal boolean and does not depend on an input variable.
+- [ ] Understood that deleting the entire resource block also removes the protection rule.
+- [ ] Checked attributes that could force provider replacement.
+- [ ] Did not confuse `prevent_destroy` with `ignore_changes` or `create_before_destroy`.
+- [ ] Did not assume a lifecycle rule in a parent module protects all resources inside a child module.
+- [ ] Critical resources have backups, retention, restricted delete permissions, and cloud-level protections where appropriate.
+- [ ] Plans are reviewed to catch destroy/replacement actions.
+- [ ] When stopping management while keeping the resource, selected an appropriate workflow such as a `removed` block with `destroy = false` on supported Terraform versions.
+- [ ] Every unprotection or destroy operation has a documented reason, approver, and recovery plan.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform Language: Resource Lifecycle](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle)
 - [Terraform Language: Resource Meta-Arguments](https://developer.hashicorp.com/terraform/language/resources)

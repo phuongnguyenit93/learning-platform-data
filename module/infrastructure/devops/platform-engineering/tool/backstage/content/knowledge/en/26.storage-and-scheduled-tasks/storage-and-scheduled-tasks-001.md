@@ -1,46 +1,46 @@
-# Lựa chọn PostgreSQL cho triển khai production theo hướng dẫn hỗ trợ
+# Choosing PostgreSQL for Production Deployment According to Support Guidelines
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao PostgreSQL là lựa chọn cơ sở dữ liệu được Backstage ưu tiên cho production.
-- Phân biệt PostgreSQL production với SQLite in-memory dùng trong phát triển và kiểm thử.
-- Cài PostgreSQL driver và cấu hình backend.database.
-- Quản lý database riêng theo plugin bằng Database Manager.
-- Override connection, database name và pool settings cho từng plugin.
-- Bảo vệ credentials, TLS và kết nối tới managed PostgreSQL.
-- Hiểu trách nhiệm migration thuộc về từng backend plugin.
-- Dùng DatabaseService và Knex để truy vấn dữ liệu an toàn.
-- Tính toán connection pool theo số replica và số plugin.
-- Chuẩn bị backup, restore, monitoring và kiểm tra trước khi phát hành.
+- Explain why PostgreSQL is Backstage's preferred database choice for production.
+- Distinguish production PostgreSQL from in-memory SQLite used in development and testing.
+- Install the PostgreSQL driver and configure `backend.database`.
+- Manage per-plugin databases using the Database Manager.
+- Override connection, database name, and pool settings per plugin.
+- Protect credentials, TLS, and connections to managed PostgreSQL.
+- Understand that migration responsibility belongs to each backend plugin.
+- Use `DatabaseService` and Knex to query data safely.
+- Calculate connection pools based on the number of replicas and plugins.
+- Prepare backup, restore, monitoring, and pre-release checks.
 
-## 1. Vì sao chọn PostgreSQL cho Backstage production?
+## 1. Why Choose PostgreSQL for Backstage Production?
 
-Backstage lưu dữ liệu vận hành của nhiều backend plugin như Catalog, Auth, Scaffolder, Search và các plugin do tổ chức phát triển. Dữ liệu cần tồn tại qua các lần restart, hỗ trợ nhiều backend instance và có thể được backup, phục hồi khi xảy ra sự cố.
+Backstage stores operational data for many backend plugins such as Catalog, Auth, Scaffolder, Search, and organization-developed plugins. Data must persist across restarts, support multiple backend instances, and be able to be backed up and restored when incidents occur.
 
-Tài liệu kiến trúc Backstage nêu hai database được kiểm thử chủ yếu:
+The Backstage architecture documentation highlights two primarily tested databases:
 
-| Database | Vai trò phù hợp |
+| Database | Suitable Role |
 | --- | --- |
-| **PostgreSQL** | Database được ưu tiên cho production |
-| **SQLite** | Chủ yếu dùng làm database in-memory cho mock, phát triển và kiểm thử |
+| **PostgreSQL** | Preferred database for production |
+| **SQLite** | Primarily used as an in-memory database for mocks, development, and testing |
 
-Các biến thể MySQL được báo cáo là có thể hoạt động thông qua Knex, nhưng chưa được kiểm thử đầy đủ như PostgreSQL. Vì vậy, khi triển khai Backstage production theo hướng dẫn hỗ trợ chính thức, nên chọn PostgreSQL. [Architecture Overview](https://backstage.io/docs/next/overview/architecture-overview/)
+MySQL variants are reported to work via Knex, but are not as thoroughly tested as PostgreSQL. Therefore, when deploying Backstage in production according to official support guidelines, PostgreSQL should be chosen. [Architecture Overview](https://backstage.io/docs/next/overview/architecture-overview/)
 
-SQLite in-memory mất dữ liệu khi process khởi động lại. Nó hữu ích để chạy nhanh một Backstage app cục bộ, nhưng không phù hợp làm kho dữ liệu bền vững cho production. [Database](https://backstage.io/docs/getting-started/config/database/)
+In-memory SQLite loses data when the process restarts. It is useful for quickly running a local Backstage app, but is not suitable as a persistent data store for production. [Database](https://backstage.io/docs/getting-started/config/database/)
 
-## 2. Kiến trúc database trong Backstage
+## 2. Database Architecture in Backstage
 
-Backstage cung cấp DatabaseService cho backend plugin thông qua core service coreServices.database. Service trả về một Knex client đã được cấu hình theo app-config.yaml.
+Backstage provides `DatabaseService` to backend plugins via the core service `coreServices.database`. The service returns a Knex client configured according to `app-config.yaml`.
 
-Database Manager tạo logical database riêng cho từng plugin. Theo mặc định, tên database có dạng:
+The Database Manager creates a separate logical database for each plugin. By default, the database name has the format:
 
 **backstage_plugin_ + pluginId**
 
-Ví dụ:
+For example:
 
-| Plugin ID | Database mặc định |
+| Plugin ID | Default Database |
 | --- | --- |
 | auth | backstage_plugin_auth |
 | catalog | backstage_plugin_catalog |
@@ -48,7 +48,7 @@ Ví dụ:
 | search | backstage_plugin_search |
 | deployment | backstage_plugin_deployment |
 
-Các database này có thể nằm trên cùng một PostgreSQL server hoặc cluster. Việc tách logical database giúp plugin quản lý schema và migration độc lập, tránh xung đột tên bảng và giảm sự phụ thuộc trực tiếp giữa các plugin. [Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/)
+These databases can reside on the same PostgreSQL server or cluster. Separating logical databases helps plugins manage schemas and migrations independently, avoid table name collisions, and reduce direct dependencies between plugins. [Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/)
 
 ~~~mermaid
 flowchart TD
@@ -66,25 +66,25 @@ flowchart TD
     CUSTOM --> PG
 ~~~
 
-Tách database theo plugin không có nghĩa mỗi plugin bắt buộc phải có một PostgreSQL server riêng. Một PostgreSQL instance có thể phục vụ nhiều plugin databases. Hạ tầng, quyền truy cập và khả năng mở rộng có thể được quản lý tập trung.
+Separating databases per plugin does not mean every plugin must have its own PostgreSQL server. A single PostgreSQL instance can serve multiple plugin databases. Infrastructure, access permissions, and scalability can be managed centrally.
 
-## 3. Cài PostgreSQL driver
+## 3. Installing the PostgreSQL Driver
 
-Backend package cần PostgreSQL driver pg:
+The backend package requires the PostgreSQL driver `pg`:
 
 ~~~bash
 yarn --cwd packages/backend add pg
 ~~~
 
-Chỉ cần cài driver cho loại database thực sự được dùng. Nếu toàn bộ plugin dùng PostgreSQL thì pg là driver cần thiết. Không cần cài better-sqlite3 cho production trừ khi một plugin cụ thể được cấu hình dùng SQLite. [Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/)
+Only install the driver for the database type actually used. If all plugins use PostgreSQL, `pg` is the required driver. There is no need to install `better-sqlite3` for production unless a specific plugin is configured to use SQLite. [Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/)
 
-Sau khi cài, kiểm tra dependency đã được lưu trong packages/backend/package.json và lockfile được cập nhật trong cùng thay đổi triển khai.
+After installing, verify that the dependency is saved in `packages/backend/package.json` and the lockfile is updated in the same deployment change.
 
-## 4. Cấu hình PostgreSQL cơ bản
+## 4. Basic PostgreSQL Configuration
 
-Backstage đọc cấu hình database từ backend.database trong app-config.yaml hoặc file cấu hình tương ứng của môi trường.
+Backstage reads database configuration from `backend.database` in `app-config.yaml` or the corresponding environment configuration file.
 
-Ví dụ cấu hình chung:
+Example shared configuration:
 
 ~~~yaml
 backend:
@@ -97,26 +97,26 @@ backend:
       password: ${POSTGRES_PASSWORD}
 ~~~
 
-Các biến môi trường có ý nghĩa:
+Environment variable meanings:
 
-| Biến | Ý nghĩa |
+| Variable | Meaning |
 | --- | --- |
-| POSTGRES_HOST | DNS hoặc địa chỉ của PostgreSQL endpoint |
-| POSTGRES_PORT | Cổng PostgreSQL, thường là 5432 |
-| POSTGRES_USER | Database user mà Backstage sử dụng |
-| POSTGRES_PASSWORD | Mật khẩu database user |
+| POSTGRES_HOST | DNS or address of the PostgreSQL endpoint |
+| POSTGRES_PORT | PostgreSQL port, typically 5432 |
+| POSTGRES_USER | Database user used by Backstage |
+| POSTGRES_PASSWORD | Database user password |
 
-Ví dụ này dùng chung một PostgreSQL endpoint. Database Manager sẽ tạo database theo từng plugin nếu quyền và môi trường cho phép. Không bắt buộc khai báo một database name chung vì tên logical database được quản lý theo plugin. [Database](https://backstage.io/docs/getting-started/config/database/)
+This example shares a single PostgreSQL endpoint. The Database Manager will create databases per plugin if permissions and the environment allow. Declaring a shared database name is not required because logical database names are managed per plugin. [Database](https://backstage.io/docs/getting-started/config/database/)
 
-Không commit mật khẩu thật vào Git. Hãy inject environment variables từ secret manager, Kubernetes Secret, hệ thống quản lý secrets của CI/CD hoặc cơ chế secret injection mà nền tảng triển khai đang sử dụng.
+Do not commit real passwords to Git. Inject environment variables from a secret manager, Kubernetes Secret, CI/CD secrets management system, or the secret injection mechanism used by your deployment platform.
 
-## 5. Database riêng cho từng plugin
+## 5. Separate Databases per Plugin
 
-Database Manager sử dụng cấu hình gốc làm mặc định cho các plugin. Có thể override database name hoặc connection tại backend.database.plugin, với khóa con là plugin ID.
+The Database Manager uses the root configuration as the default for plugins. You can override the database name or connection under `backend.database.plugin`, with the subkey being the plugin ID.
 
-### 5.1. Đổi database name cho một plugin
+### 5.1. Changing the Database Name for a Plugin
 
-Ví dụ dùng tên database do đội vận hành cấp cho plugin Auth:
+Example using a database name provisioned by the operations team for the Auth plugin:
 
 ~~~yaml
 backend:
@@ -133,11 +133,11 @@ backend:
           database: backstage_auth_prod
 ~~~
 
-Trong ví dụ này, Auth dùng database backstage_auth_prod; các plugin khác tiếp tục dùng tên mặc định theo prefix.
+In this example, Auth uses the database `backstage_auth_prod`; other plugins continue using default names with the prefix.
 
-### 5.2. Đổi prefix database
+### 5.2. Changing the Database Prefix
 
-Khi nhiều Backstage deployment dùng chung một PostgreSQL instance hoặc cluster, có thể đổi prefix để tách namespace:
+When multiple Backstage deployments share a PostgreSQL instance or cluster, you can change the prefix to separate namespaces:
 
 ~~~yaml
 backend:
@@ -151,11 +151,11 @@ backend:
     prefix: portal_prod_
 ~~~
 
-Với prefix này, Catalog có thể dùng portal_prod_catalog, Auth dùng portal_prod_auth. Chọn prefix ổn định và gắn với môi trường hoặc deployment để tránh hai Backstage instance vô tình trỏ tới cùng database.
+With this prefix, Catalog can use `portal_prod_catalog` and Auth uses `portal_prod_auth`. Choose a stable prefix tied to the environment or deployment to prevent two Backstage instances from accidentally pointing to the same database.
 
-### 5.3. Connection riêng theo plugin
+### 5.3. Per-Plugin Connection
 
-Có thể cấu hình từng plugin dùng database, user hoặc credential riêng:
+You can configure each plugin to use a separate database, user, or credentials:
 
 ~~~yaml
 backend:
@@ -169,13 +169,13 @@ backend:
         connection: postgresql://catalog_user:${CATALOG_DB_PASSWORD}@postgres.internal:5432/backstage_catalog
 ~~~
 
-Đây là lựa chọn hữu ích khi hạ tầng được tạo bằng Terraform, CloudFormation hoặc một nền tảng managed database và mỗi plugin được cấp database credentials khác nhau. Nếu dùng URI, cần URL-encode mật khẩu có ký tự đặc biệt như @, :, / hoặc #; cấu hình connection dạng object thường dễ quản lý hơn.
+This is useful when infrastructure is provisioned via Terraform, CloudFormation, or a managed database platform and each plugin is issued separate database credentials. If using a URI, URL-encode passwords containing special characters such as `@`, `:`, `/`, or `#`; object-style connection configuration is generally easier to manage.
 
-Khi một plugin có cấu hình client khác với client gốc, connection config của plugin được sử dụng nguyên vẹn thay vì kế thừa cấu hình PostgreSQL gốc. Nếu client không thay đổi, cấu hình riêng có thể được mở rộng từ cấu hình chung theo quy tắc của Database Manager.
+When a plugin has a `client` configuration different from the root client, the plugin's connection config is used as-is rather than inheriting the root PostgreSQL configuration. If the client does not change, the per-plugin configuration can extend the shared configuration according to Database Manager rules.
 
-### 5.4. Dùng PostgreSQL cho hầu hết plugin, SQLite cho một plugin đặc biệt
+### 5.4. Using PostgreSQL for Most Plugins, SQLite for a Specific Plugin
 
-Backstage cho phép override client ở cấp plugin. Ví dụ dưới đây minh họa khả năng cấu hình; với production, chỉ dùng SQLite nếu plugin đó thực sự không cần dữ liệu bền vững:
+Backstage allows overriding `client` at the plugin level. The example below illustrates this configuration capability; for production, only use SQLite if that plugin truly does not require persistent data:
 
 ~~~yaml
 backend:
@@ -192,37 +192,37 @@ backend:
         connection: ':memory:'
 ~~~
 
-Không dùng cấu hình in-memory cho dữ liệu cần tồn tại sau restart. [Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/)
+Do not use an in-memory configuration for data that must survive restarts. [Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/)
 
-## 6. Quản lý database khi tài khoản không có quyền CREATE DATABASE
+## 6. Managing Databases When the Account Lacks `CREATE DATABASE` Permission
 
-Trong môi trường production, database administrator có thể tạo database bằng Terraform hoặc quy trình provisioning riêng. Tài khoản runtime của Backstage thường được giới hạn quyền, không có quyền tạo database mới.
+In production environments, a database administrator may create databases via Terraform or a separate provisioning workflow. Backstage's runtime account is typically restricted and lacks permission to create new databases.
 
-Khi credential trong cấu hình từng plugin không có quyền tạo database, cần:
+When credentials in per-plugin configuration lack permission to create databases, you must:
 
-1. Tạo trước database cho từng plugin.
-2. Đảm bảo database name khớp với backend.database.plugin, khóa plugin ID và trường connection.database.
-3. Cấp quyền connect và quyền thao tác schema cần thiết cho database user.
-4. Cấp quyền đọc metadata database để Database Manager có thể kiểm tra database tồn tại nếu cấu hình yêu cầu.
-5. Xác nhận Backstage không phải tạo database mới lúc khởi động.
+1. Pre-create the database for each plugin.
+2. Ensure the database name matches `backend.database.plugin`, the plugin ID key, and the `connection.database` field.
+3. Grant connect and necessary schema operation privileges to the database user.
+4. Grant read permission on database metadata so the Database Manager can check database existence if required by the configuration.
+5. Confirm Backstage does not need to create new databases at startup.
 
-Theo hướng dẫn Backstage, nếu dùng credentials theo plugin vì tài khoản gốc không có quyền tạo database, database phải tồn tại trước khi service khởi động. Database service sẽ sử dụng database đã có, không tự tạo database đó bằng credential thiếu quyền. Với PostgreSQL, tài liệu hướng dẫn nêu quyền đọc catalog pg_database có thể cần thiết trong một số cấu hình kiểm tra tồn tại:
+According to Backstage documentation, if per-plugin credentials are used because the root account lacks database creation permissions, the database must exist before the service starts. The database service will use the existing database and will not create it using an unprivileged credential. For PostgreSQL, the guide notes that read access to the `pg_database` catalog may be needed in some existence-check configurations:
 
 ~~~sql
 GRANT SELECT ON pg_database TO backstage_runtime;
 ~~~
 
-Chỉ cấp quyền cần thiết cho role vận hành và xác nhận lại theo chính sách bảo mật PostgreSQL của tổ chức. [Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/)
+Only grant necessary privileges to the operational role and verify against your organization's PostgreSQL security policy. [Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/)
 
-## 7. Bảo vệ kết nối và credentials
+## 7. Securing Connections and Credentials
 
-Database production chứa dữ liệu Catalog, identity, trạng thái tác vụ và dữ liệu plugin. Kết nối cần được mã hóa và credential phải được quản lý như secret.
+Production databases store Catalog data, identities, task state, and plugin data. Connections must be encrypted and credentials must be managed as secrets.
 
-### 7.1. TLS và xác minh chứng chỉ
+### 7.1. TLS and Certificate Verification
 
-Khi PostgreSQL nằm ngoài host hoặc cluster chạy Backstage, bật TLS và xác minh chứng chỉ server. Với dịch vụ managed PostgreSQL, dùng CA bundle chính thức của nhà cung cấp.
+When PostgreSQL resides outside the host or cluster running Backstage, enable TLS and verify the server certificate. For managed PostgreSQL services, use the provider's official CA bundle.
 
-Ví dụ cấu hình SSL của node-postgres:
+Example node-postgres SSL configuration:
 
 ~~~yaml
 backend:
@@ -239,30 +239,30 @@ backend:
           $file: /etc/backstage/certs/postgres-ca.pem
 ~~~
 
-Đường dẫn CA phải tồn tại bên trong container hoặc runtime Backstage. Không đặt rejectUnauthorized: false như một cách xử lý nhanh lỗi chứng chỉ production, vì khi đó client không xác minh danh tính server.
+The CA path must exist inside the Backstage container or runtime. Do not set `rejectUnauthorized: false` as a quick fix for production certificate errors, as doing so prevents the client from verifying the server's identity.
 
-### 7.2. Tách runtime credentials khỏi provisioning credentials
+### 7.2. Separating Runtime Credentials from Provisioning Credentials
 
-Database Manager có thể cần quyền tạo database khi bootstrap. Runtime plugin chỉ cần quyền sử dụng database và schema của chính nó. Nếu hạ tầng yêu cầu least privilege:
+The Database Manager may need database creation permissions during bootstrap. Runtime plugins only need permissions to use their own database and schema. If infrastructure requires least privilege:
 
-- Dùng tài khoản provisioning để tạo database và role.
-- Dùng tài khoản runtime với quyền connect và quyền DDL/DML cần thiết trong database tương ứng.
-- Cấu hình connection riêng theo plugin khi cần credential tách biệt.
-- Không dùng PostgreSQL superuser cho Backstage runtime.
+- Use a provisioning account to create databases and roles.
+- Use a runtime account with connect and required DDL/DML permissions within the corresponding database.
+- Configure per-plugin connections when separate credentials are needed.
+- Do not use a PostgreSQL superuser for the Backstage runtime.
 
-Migrations có thể cần quyền tạo bảng, index và thay đổi schema. Hãy quyết định rõ migration sẽ chạy bằng runtime role hay một migration role riêng trong pipeline.
+Migrations may require privileges to create tables, indexes, and alter schemas. Explicitly decide whether migrations run under the runtime role or a dedicated migration role in the pipeline.
 
-### 7.3. Managed PostgreSQL và IAM authentication
+### 7.3. Managed PostgreSQL and IAM Authentication
 
-Tài liệu cấu hình Backstage có hướng dẫn kết nối PostgreSQL managed service bằng các loại connection đặc thù. Những lựa chọn này có thể giúp tránh mật khẩu tĩnh:
+Backstage configuration documentation provides guidance on connecting to managed PostgreSQL services using specific connection types. These options can help avoid static passwords:
 
-| Nền tảng | Cơ chế cấu hình |
+| Platform | Configuration Mechanism |
 | --- | --- |
-| AWS RDS | type rds, region, IAM authentication và SSL CA bundle |
-| Google Cloud SQL | type cloudsql với instance connection name và Cloud IAM |
-| Azure Database for PostgreSQL | type azure với token credential và cơ chế renewal |
+| AWS RDS | `type: rds`, region, IAM authentication, and SSL CA bundle |
+| Google Cloud SQL | `type: cloudsql` with instance connection name and Cloud IAM |
+| Azure Database for PostgreSQL | `type: azure` with token credential and renewal mechanism |
 
-Ví dụ AWS RDS IAM:
+Example AWS RDS IAM:
 
 ~~~yaml
 backend:
@@ -279,15 +279,15 @@ backend:
       user: ${POSTGRES_USER}
 ~~~
 
-Với IAM authentication, PostgreSQL user cần được cấu hình role rds_iam tương ứng trên RDS. Kết nối phải dùng TLS và CA bundle để xác minh server. Không thêm password tĩnh vào cấu hình nếu connector đang cấp token ngắn hạn.
+With IAM authentication, the PostgreSQL user must be configured with the corresponding `rds_iam` role on RDS. The connection must use TLS and the CA bundle to verify the server. Do not add a static password to the configuration if the connector issues short-lived tokens.
 
-Các thuộc tính type và token credential phụ thuộc connector và phiên bản Backstage đang dùng. Đối chiếu hướng dẫn của provider trước khi áp dụng cho môi trường thực tế. [Database: AWS, Google Cloud và Azure](https://backstage.io/docs/getting-started/config/database/)
+The `type` and token credential properties depend on the connector and Backstage version in use. Cross-check the provider's documentation before applying to a live environment. [Database: AWS, Google Cloud, and Azure](https://backstage.io/docs/getting-started/config/database/)
 
-## 8. Connection pool và giới hạn kết nối
+## 8. Connection Pools and Connection Limits
 
-Mỗi plugin gọi database.getClient() sẽ nhận một Knex connection pool riêng. Khi Backstage có nhiều plugin và nhiều backend replicas, tổng số kết nối có thể tăng nhanh.
+Each plugin calling `database.getClient()` receives its own Knex connection pool. When Backstage has many plugins and many backend replicas, the total number of connections can grow rapidly.
 
-Có thể cấu hình pool mặc định cho các plugin:
+You can configure a default pool for plugins:
 
 ~~~yaml
 backend:
@@ -305,32 +305,32 @@ backend:
         idleTimeoutMillis: 30000
 ~~~
 
-Backstage Database Service cho phép cấu hình Knex pool tại backend.database.knexConfig, và override theo plugin tại backend.database.plugin, với khóa con là plugin ID và trường knexConfig. Ví dụ trên giới hạn tối đa 5 connections cho mỗi pool của plugin theo cấu hình chung.
+Backstage Database Service allows configuring the Knex pool under `backend.database.knexConfig`, and overriding per plugin under `backend.database.plugin`, with the subkey being the plugin ID and the `knexConfig` field. The example above limits each plugin pool to a maximum of 5 connections in the shared configuration.
 
-### 8.1. Ước tính tổng kết nối
+### 8.1. Estimating Total Connections
 
-Khi sizing PostgreSQL, ước tính tổng kết nối theo công thức:
+When sizing PostgreSQL, estimate total connections using the formula:
 
 \[
 Connections_{max} \approx Replicas \times
 \sum_{plugin=1}^{n} PoolMax_{plugin}
 \]
 
-Ví dụ Backstage chạy 3 replicas, có 8 plugin hoạt động và mỗi plugin có pool max 5:
+For example, Backstage runs 3 replicas, has 8 active plugins, and each plugin has a pool max of 5:
 
 \[
 3 \times 8 \times 5 = 120
 \]
 
-Con số này là mức trần lý thuyết nếu mọi pool cùng đạt max. Cần cộng thêm kết nối từ migration jobs, monitoring, admin tools và các dịch vụ khác dùng chung PostgreSQL.
+This number is the theoretical ceiling if all pools reach max simultaneously. You must add connections from migration jobs, monitoring, admin tools, and other services sharing PostgreSQL.
 
-Không tăng pool.max chỉ để xử lý lỗi timeout. Trước tiên cần kiểm tra query chậm, connection leak, thời gian giữ transaction và giới hạn max_connections của PostgreSQL.
+Do not increase `pool.max` just to work around timeout errors. First inspect slow queries, connection leaks, transaction hold times, and PostgreSQL's `max_connections` limit.
 
-### 8.2. Idle connections và keepalive
+### 8.2. Idle Connections and Keepalive
 
-PostgreSQL và MySQL pools mặc định có min: 0 theo khuyến nghị của Knex. Database Service không gửi truy vấn định kỳ để giữ các pool idle hoạt động; Knex có thể đóng kết nối idle sau timeout và mở lại khi cần.
+PostgreSQL and MySQL pools default to `min: 0` per Knex recommendations. The Database Service does not send periodic queries to keep idle pools active; Knex can close idle connections after the timeout and reopen them when needed.
 
-Nếu môi trường database hoặc network yêu cầu giữ kết nối hoạt động, có thể bật:
+If the database environment or network requires keeping connections active, you can enable:
 
 ~~~yaml
 backend:
@@ -338,11 +338,11 @@ backend:
     keepalive: true
 ~~~
 
-keepalive mặc định là false. Chỉ bật khi có lý do vận hành cụ thể, vì giữ kết nối idle làm tăng số session tồn tại trên PostgreSQL. [Database Service](https://github.com/backstage/backstage/blob/master/docs/backend-system/core-services/database.md)
+`keepalive` defaults to `false`. Only enable it when there is a specific operational reason, because keeping idle connections alive increases the number of active sessions on PostgreSQL. [Database Service](https://github.com/backstage/backstage/blob/master/docs/backend-system/core-services/database.md)
 
-### 8.3. Override pool cho plugin nặng
+### 8.3. Overriding the Pool for Heavy Plugins
 
-Một plugin đọc nhiều dữ liệu có thể cần pool khác với các plugin còn lại:
+A read-heavy plugin may need a different pool than the rest:
 
 ~~~yaml
 backend:
@@ -366,13 +366,13 @@ backend:
             idleTimeoutMillis: 30000
 ~~~
 
-Khi tăng pool cho Catalog, hãy tính lại tổng kết nối của toàn bộ backend replicas. Mỗi plugin có pool riêng, nên không thể xem max là giới hạn chung cho toàn bộ Backstage instance.
+When increasing the pool for Catalog, recalculate total connections across all backend replicas. Each plugin has its own pool, so `max` cannot be treated as a global limit for the entire Backstage instance.
 
-## 9. Dùng DatabaseService trong backend plugin
+## 9. Using `DatabaseService` in a Backend Plugin
 
-Plugin không nên tự tạo connection bằng pg cho một database riêng nếu nhu cầu có thể được đáp ứng bằng core DatabaseService. Dùng service giúp operator quản lý connection, client và plugin database tập trung.
+Plugins should not manually create connections with `pg` for a separate database if the need can be met by core `DatabaseService`. Using the service allows operators to manage connections, clients, and plugin databases centrally.
 
-Khai báo dependency:
+Declaring the dependency:
 
 ~~~ts
 import {
@@ -389,18 +389,18 @@ export const deploymentPlugin = createBackendPlugin({
       },
       async init({ database }) {
         const client = await database.getClient();
-        // Truyền client cho model/repository của plugin.
+        // Pass the client to the plugin's model/repository.
       },
     });
   },
 });
 ~~~
 
-getClient() trả về Knex client đã được cấu hình cho plugin. Tên database và pool được Database Manager chọn dựa trên pluginId cùng cấu hình runtime. [Database Service](https://github.com/backstage/backstage/blob/master/docs/backend-system/core-services/database.md)
+`getClient()` returns a Knex client configured for the plugin. The database name and pool are selected by the Database Manager based on `pluginId` and runtime configuration. [Database Service](https://github.com/backstage/backstage/blob/master/docs/backend-system/core-services/database.md)
 
-### 9.1. Tách model khỏi HTTP route
+### 9.1. Separating Models from HTTP Routes
 
-Không nên viết SQL trực tiếp trong route handler. Tạo model hoặc repository để gom query và transaction:
+Do not write SQL directly inside route handlers. Create a model or repository to encapsulate queries and transactions:
 
 ~~~ts
 import type { Knex } from 'knex';
@@ -416,11 +416,11 @@ export class DeploymentStore {
 }
 ~~~
 
-Route chỉ gọi model và chuyển kết quả thành HTTP response. Cách này giúp test query độc lập, tái sử dụng logic và dễ thay đổi schema hơn.
+Routes only call the model and convert results into HTTP responses. This approach enables testing queries independently, reusing logic, and evolving schemas more easily.
 
-### 9.2. Dùng transaction cho thay đổi nhiều bảng
+### 9.2. Using Transactions for Multi-Table Changes
 
-Nếu một nghiệp vụ cập nhật nhiều bảng, dùng transaction để bảo đảm các thay đổi thành công hoặc rollback cùng nhau:
+If a business operation updates multiple tables, use a transaction to ensure changes succeed or roll back together:
 
 ~~~ts
 await client.transaction(async trx => {
@@ -435,15 +435,15 @@ await client.transaction(async trx => {
 });
 ~~~
 
-Không giữ transaction mở trong khi chờ API bên ngoài hoặc thao tác chậm. Transaction dài giữ connection và lock lâu, làm giảm throughput và có thể gây deadlock.
+Do not hold a transaction open while waiting on external APIs or slow operations. Long-running transactions hold connections and locks for extended periods, reducing throughput and risking deadlocks.
 
-## 10. Quản lý schema migrations
+## 10. Managing Schema Migrations
 
-Backstage Database Service cung cấp Knex client, nhưng không tự quản lý migration schema cho plugin. Plugin chịu trách nhiệm định nghĩa và chạy migrations theo cách của mình. Các plugin tích hợp sẵn trong Backstage thường dùng Knex migrations. [Backend Plugins](https://backstage.io/docs/plugins/backend-plugin/)
+Backstage Database Service provides a Knex client, but does not automatically manage schema migrations for plugins. Plugins are responsible for defining and running migrations in their own way. Built-in Backstage plugins typically use Knex migrations. [Backend Plugins](https://backstage.io/docs/plugins/backend-plugin/)
 
-### 10.1. Tổ chức thư mục migrations
+### 10.1. Organizing the Migrations Directory
 
-Ví dụ:
+Example:
 
 ~~~text
 plugins/deployment-backend/
@@ -456,11 +456,11 @@ plugins/deployment-backend/
     └── plugin.ts
 ~~~
 
-Tên migration nên có timestamp hoặc thứ tự ổn định. Không sửa migration đã chạy trên production; tạo migration mới để thay đổi schema tiếp theo.
+Migration names should have timestamps or a stable ordering. Do not edit migrations that have already run in production; create a new migration for subsequent schema changes.
 
-### 10.2. Chạy migrations lúc plugin khởi tạo
+### 10.2. Running Migrations at Plugin Initialization
 
-Ví dụ theo Database Service hiện hành:
+Example using the current Database Service:
 
 ~~~ts
 import {
@@ -497,193 +497,193 @@ export const deploymentPlugin = createBackendPlugin({
 });
 ~~~
 
-database.migrations?.skip cho phép bỏ qua migration trong tình huống đặc biệt, chẳng hạn plugin chỉ kết nối database read-only. Không dùng tùy chọn này nếu schema cần được tạo hoặc nâng cấp trong quá trình triển khai.
+`database.migrations?.skip` allows skipping migrations in special situations, such as when a plugin only connects to a read-only database. Do not use this option if the schema needs to be created or upgraded during deployment.
 
-### 10.3. Thay đổi schema theo hướng tương thích
+### 10.3. Making Backward-Compatible Schema Changes
 
-Với hệ thống chạy nhiều backend replicas, một phiên bản mới có thể được triển khai trong khi instance cũ vẫn đang phục vụ request. Vì vậy, migration nên theo hướng expand-and-contract:
+With systems running multiple backend replicas, a new version may be deployed while old instances are still serving requests. Therefore, migrations should follow an expand-and-contract approach:
 
-1. Thêm cột hoặc bảng mới mà code cũ vẫn hoạt động.
-2. Deploy code mới có thể đọc/ghi cấu trúc mới.
-3. Backfill dữ liệu theo batch nếu cần.
-4. Chuyển hoàn toàn traffic sang code mới.
-5. Xóa cột hoặc cấu trúc cũ trong một migration sau.
+1. Add new columns or tables while keeping old code working.
+2. Deploy new code that can read/write the new structure.
+3. Backfill data in batches if needed.
+4. Shift traffic completely to the new code.
+5. Drop old columns or structures in a later migration.
 
-Tránh đổi tên hoặc xóa cột mà code đang chạy vẫn cần. Kiểm thử migration trên bản sao dữ liệu có kích thước gần production trước khi phát hành.
+Avoid renaming or dropping columns that running code still needs. Test migrations against a dataset copy close to production size before release.
 
-### 10.4. Migration và quyền database
+### 10.4. Migrations and Database Privileges
 
-Runtime role phải có đủ quyền cho migration nếu migration chạy lúc plugin startup. Nếu tổ chức dùng migration job riêng:
+The runtime role must have sufficient permissions for migrations if migrations run at plugin startup. If the organization uses a dedicated migration job:
 
-- Chạy migration bằng role được cấp quyền DDL.
-- Runtime role chỉ giữ quyền DML cần thiết sau khi schema đã sẵn sàng.
-- Đảm bảo migration job hoàn thành trước khi rollout code phụ thuộc schema mới.
-- Không cho nhiều pipeline độc lập chạy migration không kiểm soát cùng lúc.
+- Run migrations using a role granted DDL privileges.
+- Keep only necessary DML privileges on the runtime role once the schema is ready.
+- Ensure the migration job completes before rolling out code that depends on the new schema.
+- Do not let multiple independent pipelines run uncontrolled migrations concurrently.
 
-Knex có migration bookkeeping và lock để quản lý tiến trình migration, nhưng quy trình release vẫn cần bảo đảm thứ tự và khả năng rollback phù hợp.
+Knex has migration bookkeeping and locking to manage migration progress, but the release process still needs to ensure proper ordering and rollback capability.
 
-## 11. Backup, restore và tính sẵn sàng
+## 11. Backup, Restore, and Availability
 
-PostgreSQL production cần được vận hành như một dịch vụ dữ liệu quan trọng của Backstage.
+Production PostgreSQL must be operated as a critical data service for Backstage.
 
-### 11.1. Backup và point-in-time recovery
+### 11.1. Backup and Point-in-Time Recovery
 
-Chọn chiến lược backup theo RPO/RTO của tổ chức:
+Choose a backup strategy aligned with your organization's RPO/RTO:
 
-- Automated backup theo lịch.
-- Point-in-time recovery nếu managed PostgreSQL hỗ trợ.
-- Backup trước các migration lớn hoặc thay đổi schema rủi ro cao.
-- Lưu backup ở vị trí tách biệt với database primary.
-- Mã hóa backup và giới hạn người có quyền restore.
+- Scheduled automated backups.
+- Point-in-time recovery if supported by managed PostgreSQL.
+- Backups prior to major migrations or high-risk schema changes.
+- Store backups separately from the primary database.
+- Encrypt backups and restrict restore permissions.
 
-Backup chỉ có giá trị khi đã kiểm tra khả năng restore. Thực hiện diễn tập restore vào môi trường riêng và xác nhận Backstage có thể khởi động, plugin migrations không lỗi và dữ liệu quan trọng có thể đọc được.
+A backup is only valuable once restore capability has been verified. Conduct restore drills in a separate environment and confirm Backstage can start, plugin migrations succeed without errors, and critical data is readable.
 
-### 11.2. High availability và failover
+### 11.2. High Availability and Failover
 
-Với production cần uptime cao, dùng managed PostgreSQL HA hoặc cụm PostgreSQL có failover được kiểm thử. Backstage cần kết nối qua endpoint phù hợp với primary/writer khi plugin thực hiện ghi dữ liệu.
+For production requiring high uptime, use managed PostgreSQL HA or a PostgreSQL cluster with tested failover. Backstage must connect through an endpoint targeting the primary/writer when plugins perform writes.
 
-Sau failover, kiểm tra:
+After failover, check:
 
-- Connection pool có phục hồi khi connection cũ bị đóng không.
-- Backend có retry hợp lý cho lỗi kết nối tạm thời không.
-- Transaction đang chạy có được xử lý lỗi an toàn không.
-- Health/readiness có phản ánh tình trạng database không.
-- Có cảnh báo khi connection exhaustion hoặc replication lag tăng không.
+- Whether the connection pool recovers when old connections are closed.
+- Whether the backend retries transient connection errors appropriately.
+- Whether in-flight transactions handle errors safely.
+- Whether health/readiness probes reflect database status.
+- Whether alerts fire when connection exhaustion or replication lag increases.
 
-Không retry vô hạn các thao tác ghi nếu không biết thao tác trước đó đã commit hay chưa. Với thao tác có thể được gửi lại, thiết kế idempotency key hoặc kiểm tra trạng thái trước khi lặp.
+Do not blindly retry write operations indefinitely if you do not know whether the previous operation committed. For operations that can be retried, design idempotency keys or check state before repeating.
 
 ### 11.3. Monitoring
 
-Theo dõi tối thiểu:
+Monitor at a minimum:
 
-| Chỉ số | Dấu hiệu cần quan sát |
+| Metric | Signals to Watch |
 | --- | --- |
-| Active connections | Tiến gần giới hạn max_connections |
-| Idle connections | Pool giữ nhiều connection không hoạt động |
-| Connection wait/acquire time | Request chờ connection lâu |
-| Query latency | Query chậm hoặc tăng đột biến |
-| Lock waits/deadlocks | Transaction tranh chấp tài nguyên |
-| Disk usage | Dung lượng database tăng nhanh |
-| CPU, memory, IOPS | Database bị quá tải |
-| Backup age/restore status | Backup không chạy hoặc chưa được kiểm tra |
-| Replication lag | Replica chậm hơn primary |
+| Active connections | Approaching the `max_connections` limit |
+| Idle connections | Pool holding many inactive connections |
+| Connection wait/acquire time | Requests waiting long for connections |
+| Query latency | Slow queries or sudden spikes |
+| Lock waits/deadlocks | Transactions contending for resources |
+| Disk usage | Database storage growing rapidly |
+| CPU, memory, IOPS | Database under heavy load |
+| Backup age/restore status | Backups not running or untested |
+| Replication lag | Replicas lagging behind primary |
 
-Kết hợp database metrics với log backend plugin để biết plugin nào tạo nhiều query hoặc giữ connection lâu.
+Correlate database metrics with backend plugin logs to identify which plugin generates high query volume or holds connections too long.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| ECONNREFUSED | Host/port sai, PostgreSQL chưa chạy hoặc network policy chặn | Kiểm tra endpoint, firewall, DNS và trạng thái database |
-| password authentication failed | Sai username/password hoặc secret chưa được inject | Kiểm tra secret reference và database role |
-| database does not exist | Database plugin chưa được tạo hoặc tên cấu hình sai | Kiểm tra prefix và cấu hình connection.database dưới backend.database.plugin theo plugin ID |
-| permission denied to create database | Runtime credential không có quyền tạo database | Provision database trước và cấp quyền phù hợp |
-| TLS certificate error | CA bundle sai hoặc chứng chỉ không được tin cậy | Cập nhật CA bundle và xác minh hostname |
-| too many connections | Tổng pool của nhiều plugin/replica vượt giới hạn | Tính lại connection budget và giảm pool max |
-| Query timeout | Query chậm, lock hoặc pool cạn | Xem query plan, lock và connection wait |
-| Migration table/column missing | Migration chưa chạy hoặc chạy sai database | Kiểm tra migration directory và database plugin |
-| Migration permission denied | Runtime role thiếu quyền DDL | Cấp quyền migration role hoặc chạy migration job |
-| Data mất sau restart | Đang dùng SQLite in-memory | Chuyển sang PostgreSQL persistent storage |
-| Plugin ghi nhầm database | Sai pluginId hoặc override connection | Kiểm tra plugin ID và cấu hình per-plugin |
-| Pool không phục hồi sau failover | Connection cũ bị đóng hoặc retry không phù hợp | Kiểm tra pool, timeout và behavior của driver |
+| `ECONNREFUSED` | Wrong host/port, PostgreSQL not running, or network policy blocking | Check endpoint, firewall, DNS, and database status |
+| `password authentication failed` | Wrong username/password or secret not injected | Check secret reference and database role |
+| `database does not exist` | Plugin database not created or misconfigured name | Check prefix and `connection.database` under `backend.database.plugin` by plugin ID |
+| `permission denied to create database` | Runtime credential lacks database creation permission | Pre-provision database and grant appropriate privileges |
+| TLS certificate error | Wrong CA bundle or untrusted certificate | Update CA bundle and verify hostname |
+| `too many connections` | Combined pools across plugins/replicas exceed limit | Recalculate connection budget and reduce pool max |
+| Query timeout | Slow query, lock, or exhausted pool | Inspect query plan, locks, and connection wait |
+| Migration table/column missing | Migrations not run or run against wrong database | Check migration directory and plugin database |
+| Migration permission denied | Runtime role lacks DDL privileges | Grant migration role privileges or run a migration job |
+| Data lost after restart | Using in-memory SQLite | Switch to PostgreSQL persistent storage |
+| Plugin writes to wrong database | Wrong `pluginId` or connection override | Check plugin ID and per-plugin config |
+| Pool fails to recover after failover | Old connections closed or improper retry behavior | Check pool, timeouts, and driver behavior |
 
-## 13. Checklist chọn PostgreSQL cho production
+## 13. Checklist for Choosing PostgreSQL in Production
 
-Trước khi đưa Backstage vào production, xác nhận:
+Before taking Backstage to production, verify:
 
-- [ ] PostgreSQL version được nền tảng database hỗ trợ và có kế hoạch nâng cấp.
-- [ ] Driver pg đã được cài trong backend package.
-- [ ] backend.database.client đặt thành pg.
-- [ ] Host, port và credentials lấy từ secret injection.
-- [ ] TLS xác minh chứng chỉ server.
-- [ ] Logical database cho plugin đã được provision hoặc Database Manager có quyền tạo.
-- [ ] Database prefix không xung đột với deployment khác.
-- [ ] Plugin-specific overrides khớp đúng pluginId.
-- [ ] Runtime database role không phải superuser.
-- [ ] Connection pool được sizing theo số replicas và plugin.
-- [ ] Migrations có quy trình chạy, giám sát và rollback.
-- [ ] Backup, restore và point-in-time recovery đã được thử.
-- [ ] Monitoring cảnh báo connection exhaustion, query latency và disk usage.
-- [ ] Failover đã được kiểm tra trong môi trường staging.
+- [ ] PostgreSQL version is supported by the database platform with an upgrade plan.
+- [ ] `pg` driver is installed in the backend package.
+- [ ] `backend.database.client` is set to `pg`.
+- [ ] Host, port, and credentials are sourced via secret injection.
+- [ ] TLS verifies the server certificate.
+- [ ] Logical databases for plugins are provisioned or Database Manager has creation permission.
+- [ ] Database prefix does not collide with other deployments.
+- [ ] Plugin-specific overrides match exact `pluginId`s.
+- [ ] Runtime database role is not a superuser.
+- [ ] Connection pool is sized for replica count and plugins.
+- [ ] Migrations have an execution, monitoring, and rollback process.
+- [ ] Backup, restore, and point-in-time recovery have been tested.
+- [ ] Monitoring alerts on connection exhaustion, query latency, and disk usage.
+- [ ] Failover has been tested in staging.
 
-## 14. Quy trình triển khai tham khảo
+## 14. Reference Deployment Workflow
 
-1. **Provision PostgreSQL:** tạo instance hoặc managed cluster, database roles và network access.
-2. **Chọn authentication:** password secret hoặc IAM-based authentication theo nhà cung cấp.
-3. **Cài driver:** thêm pg vào backend package.
-4. **Cấu hình Backstage:** khai báo backend.database.client là pg và connection.
-5. **Tách database theo plugin:** dùng prefix mặc định hoặc cấu hình database riêng.
-6. **Thiết lập quyền:** phân biệt provisioning role, migration role và runtime role.
-7. **Cấu hình pool:** đặt max và idle timeout theo connection budget.
-8. **Chạy staging:** xác nhận database được tạo, plugin khởi động và migrations hoàn tất.
-9. **Kiểm thử phục hồi:** restart backend, failover database và restore backup.
-10. **Phát hành production:** theo dõi metrics, log và migration status trong rollout.
+1. **Provision PostgreSQL:** create instance or managed cluster, database roles, and network access.
+2. **Choose authentication:** password secret or IAM-based authentication per provider.
+3. **Install driver:** add `pg` to the backend package.
+4. **Configure Backstage:** declare `backend.database.client` as `pg` and connection settings.
+5. **Separate databases per plugin:** use the default prefix or configure individual databases.
+6. **Set up permissions:** distinguish provisioning role, migration role, and runtime role.
+7. **Configure pools:** set max and idle timeout according to the connection budget.
+8. **Run in staging:** verify databases are created, plugins start, and migrations complete.
+9. **Test recovery:** restart backend, fail over database, and restore backup.
+10. **Release to production:** monitor metrics, logs, and migration status during rollout.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài tập A — Cấu hình PostgreSQL cho Backstage
+### Exercise A — Configuring PostgreSQL for Backstage
 
-Một Backstage app đang dùng SQLite in-memory. Bạn cần chuyển sang PostgreSQL.
+A Backstage app currently uses in-memory SQLite. You need to migrate it to PostgreSQL.
 
-Yêu cầu:
+Requirements:
 
-1. Cài pg trong backend package.
-2. Viết backend.database với host, port, user và password từ environment variables.
-3. Giải thích vì sao SQLite in-memory không phù hợp production.
-4. Mô tả cách xác minh dữ liệu tồn tại sau khi restart backend.
+1. Install `pg` in the backend package.
+2. Write `backend.database` with host, port, user, and password from environment variables.
+3. Explain why in-memory SQLite is unsuitable for production.
+4. Describe how to verify data persists after restarting the backend.
 
-### Bài tập B — Tách database theo plugin
+### Exercise B — Separating Databases per Plugin
 
-Tổ chức có database names được cấp trước cho Auth, Catalog và Scaffolder.
+The organization has pre-provisioned database names for Auth, Catalog, and Scaffolder.
 
-Yêu cầu:
+Requirements:
 
-1. Cấu hình base PostgreSQL connection.
-2. Override database name trong backend.database.plugin.
-3. Đề xuất prefix cho hai môi trường staging và production.
-4. Xác định quyền cần có khi database đã được provision sẵn.
+1. Configure the base PostgreSQL connection.
+2. Override database names in `backend.database.plugin`.
+3. Propose prefixes for two environments: staging and production.
+4. Identify required privileges when databases are pre-provisioned.
 
-### Bài tập C — Giới hạn connection pool
+### Exercise C — Connection Pool Limits
 
-Backstage chạy 4 replicas và có 7 plugin sử dụng database. Mỗi plugin được cấu hình pool max bằng 6.
+Backstage runs 4 replicas and has 7 plugins using a database. Each plugin is configured with pool max equal to 6.
 
-Yêu cầu:
+Requirements:
 
-1. Tính tổng kết nối tối đa lý thuyết.
-2. Đề xuất cách giảm pool cho plugin ít tải.
-3. Giải thích vai trò của idleTimeoutMillis.
-4. Xác định các metrics cần theo dõi để tránh connection exhaustion.
+1. Calculate the theoretical maximum total connections.
+2. Propose how to reduce pools for low-load plugins.
+3. Explain the role of `idleTimeoutMillis`.
+4. Identify metrics to monitor to avoid connection exhaustion.
 
-### Bài tập D — Quản lý migration
+### Exercise D — Managing Migrations
 
-Plugin Deployment cần thêm bảng deployment_events trong khi phiên bản cũ vẫn đang phục vụ request.
+The Deployment plugin needs to add a `deployment_events` table while the old version is still serving requests.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo migration thêm bảng mà không làm code cũ lỗi.
-2. Mô tả quy trình expand-and-contract.
-3. Xác định quyền database role cần cho migration.
-4. Đề xuất cách triển khai migration trong môi trường nhiều replicas.
+1. Create a migration adding the table without breaking old code.
+2. Describe the expand-and-contract process.
+3. Identify database role privileges required for migrations.
+4. Propose how to deploy migrations in a multi-replica environment.
 
-### Bài tập E — Thiết kế PostgreSQL production
+### Exercise E — Designing Production PostgreSQL
 
-Bạn cần triển khai Backstage trên Kubernetes với managed PostgreSQL.
+You need to deploy Backstage on Kubernetes with managed PostgreSQL.
 
-Yêu cầu:
+Requirements:
 
-1. Chọn password-based hoặc IAM-based authentication.
-2. Thiết kế TLS và CA bundle.
-3. Xác định cách backup, restore và failover.
-4. Tính connection budget theo số replicas và plugin.
-5. Viết checklist kiểm tra trước khi phát hành production.
+1. Choose password-based or IAM-based authentication.
+2. Design TLS and CA bundle handling.
+3. Define backup, restore, and failover approaches.
+4. Calculate the connection budget by replica count and plugins.
+5. Write a pre-release production checklist.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-PostgreSQL là database được Backstage ưu tiên cho production; SQLite in-memory phù hợp hơn với phát triển và kiểm thử. Cấu hình backend.database cung cấp connection mặc định, còn backend.database.plugin với khóa con là plugin ID cho phép tách database, credentials và pool theo plugin.
+PostgreSQL is Backstage's preferred database for production; in-memory SQLite is better suited for development and testing. The `backend.database` configuration provides the default connection, while `backend.database.plugin` keyed by plugin ID enables separating databases, credentials, and pools per plugin.
 
-Backstage cung cấp DatabaseService và Knex client để plugin truy cập persistence theo cách thống nhất. Plugin vẫn chịu trách nhiệm schema migrations. Production cần quản lý secrets, TLS, database roles, connection pools, backup, restore, failover và monitoring như một phần của vận hành developer portal.
+Backstage provides `DatabaseService` and Knex clients so plugins access persistence uniformly. Plugins remain responsible for schema migrations. Production requires managing secrets, TLS, database roles, connection pools, backup, restore, failover, and monitoring as part of operating the developer portal.
 
-## Tài liệu chính thức để đối chiếu
+## Official Reference Documentation
 
 - [Database — PostgreSQL setup](https://backstage.io/docs/getting-started/config/database/)
 - [Configuring Plugin Databases](https://backstage.io/docs/tutorials/configuring-plugin-databases/)

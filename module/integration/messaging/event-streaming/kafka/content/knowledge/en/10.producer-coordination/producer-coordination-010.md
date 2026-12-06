@@ -1,53 +1,53 @@
-# Giới hạn khử trùng của producer so với sự kiện nghiệp vụ trùng
+# Producer deduplication limits vs. duplicate business events
 
-Kafka producer có cơ chế idempotence để tránh ghi lặp một record batch khi client phải retry do lỗi mạng hoặc broker phản hồi không rõ ràng. Cơ chế này rất quan trọng, nhưng phạm vi của nó hẹp hơn khái niệm khử trùng sự kiện ở tầng nghiệp vụ.
+The Kafka producer has an idempotence mechanism to avoid writing a record batch twice when the client has to retry due to network errors or ambiguous broker responses. This mechanism is very important, yet its scope is narrower than event deduplication at the business layer.
 
-Một producer idempotent không tự hiểu rằng hai payload cùng `eventId`, cùng `orderId` hay cùng nội dung là một sự kiện. Nếu ứng dụng gọi `send()` hai lần cho cùng một event, Kafka có thể ghi hai record riêng biệt. Muốn ngăn cùng một nghiệp vụ được thực hiện lặp, hệ thống cần định danh command/event ổn định và có cơ chế idempotency ở tầng ứng dụng hoặc consumer.
+An idempotent producer does not understand that two payloads with the same `eventId`, same `orderId`, or identical content represent a single event. If the application calls `send()` twice for the same event, Kafka can write two separate records. To prevent the same business action from executing twice, the system needs stable command/event identifiers and idempotency mechanisms at the application or consumer layer.
 
-## 1. Hai loại trùng lặp khác nhau
+## 1. Two different kinds of duplicates
 
-Hãy phân biệt hai tình huống:
+Distinguish two scenarios:
 
-1. **Duplicate do retry ở giao thức gửi:** producer đã gửi một batch, broker có thể đã append batch nhưng response bị mất. Kafka client gửi lại chính batch đó. Producer idempotence giúp broker nhận ra lần retry và không append thêm bản sao.
-2. **Duplicate do nghiệp vụ hoặc ứng dụng:** một API request được gửi lại, một outbox relay phát lại event, hai service cùng tạo event cho một hành động hoặc code gọi `send()` lần nữa. Đây là một lần gửi mới theo góc nhìn producer; idempotence không tự biết nó trùng với event trước.
+1. **Duplicate from send-protocol retries:** the producer sent a batch, the broker may have appended it, but the response was lost. The Kafka client resends that exact batch. Producer idempotence helps the broker recognize the retry and avoid appending another copy.
+2. **Duplicate from business or application logic:** an API request is retried, an outbox relay replays an event, two services both emit an event for one action, or code calls `send()` again. From the producer's perspective, this is a new send; idempotence does not know it duplicates an earlier event.
 
-| Tình huống | Ví dụ | Producer idempotence xử lý? |
+| Scenario | Example | Handled by producer idempotence? |
 |---|---|---|
-| Broker đã ghi batch nhưng ACK bị mất; client retry nội bộ cùng batch | Retry do timeout/network | Có, trong phạm vi producer identity và sequence được Kafka quản lý |
-| Ứng dụng gọi `send()` lần thứ hai với cùng event object | Hai lần gọi API gửi | Không tự deduplicate |
-| Client HTTP retry cùng lệnh tạo đơn, service phát event lần nữa | Cùng command được xử lý hai lần | Không |
-| Outbox relay gửi event, chết trước khi đánh dấu đã gửi, rồi gửi lại | Cùng outbox row được publish lại | Không tự deduplicate lần gửi mới |
-| Hai producer instance độc lập gửi cùng event | Hai producer ID khác nhau | Không |
+| Broker wrote batch but ACK was lost; client retries same batch internally | Retry due to timeout/network | Yes, within the producer identity and sequence managed by Kafka |
+| Application calls `send()` a second time with the same event object | Two API send calls | Not automatically deduplicated |
+| HTTP client retries same create-order command; service emits event again | Same command processed twice | No |
+| Outbox relay sends event, crashes before marking sent, then sends again | Same outbox row published again | Does not deduplicate the new send automatically |
+| Two independent producer instances send the same event | Two different producer IDs | No |
 
 ```mermaid
 flowchart TD
-    A[Producer gửi batch với sequence N] --> B[Broker append batch]
-    B --> C[ACK bị mất trên mạng]
-    C --> D[Producer retry cùng batch, cùng sequence N]
-    D --> E{Broker nhận diện sequence đã xử lý?}
-    E -->|Có| F[Không append bản sao; trả kết quả phù hợp]
-    E -->|Không| G[Xử lý như batch mới]
-    H[Ứng dụng gọi send lần nữa cho cùng event] --> I[Sequence mới]
-    I --> J[Broker ghi một record mới]
+    A[Producer sends batch with sequence N] --> B[Broker appends batch]
+    B --> C[ACK lost on network]
+    C --> D[Producer retries same batch, same sequence N]
+    D --> E{Broker recognizes sequence already processed?}
+    E -->|Yes| F[Do not append duplicate; return matching result]
+    E -->|No| G[Process as new batch]
+    H[Application calls send again for same event] --> I[New sequence]
+    I --> J[Broker writes a new record]
 ```
 
-Điểm cốt lõi: producer idempotence nhận diện lần retry của một lần gửi ở cấp protocol. Nó không so sánh nội dung nghiệp vụ giữa các lần gọi `send()`.
+Key takeaway: producer idempotence recognizes retries of a single send at the protocol level. It does not compare business payloads across separate `send()` calls.
 
-## 2. Producer idempotence hoạt động như thế nào?
+## 2. How does producer idempotence work?
 
-Khi idempotence được bật, Kafka cấp cho producer một **Producer ID (PID)**. Producer duy trì sequence number theo từng topic-partition và gắn thông tin này vào record batch. Broker theo dõi PID, epoch và sequence để phát hiện batch đã được xử lý.
+When idempotence is enabled, Kafka assigns the producer a **Producer ID (PID)**. The producer maintains sequence numbers per topic-partition and attaches this metadata to record batches. The broker tracks PID, epoch, and sequence to detect batches that have already been processed.
 
-Ví dụ producer gửi ba batch tới partition 2:
+Example of a producer sending three batches to partition 2:
 
-| Batch | PID | Partition | Sequence range minh họa |
+| Batch | PID | Partition | Illustrative sequence range |
 |---|---:|---:|---:|
 | Batch A | 7401 | 2 | 0-9 |
 | Batch B | 7401 | 2 | 10-19 |
 | Batch C | 7401 | 2 | 20-29 |
 
-Nếu response của Batch B bị mất và client retry Batch B, request retry vẫn mang cùng PID và sequence tương ứng. Broker có thể nhận ra batch đó đã được ghi, tránh append thêm một bản sao. Sequence được quản lý riêng theo partition, vì vậy không phải một bộ đếm toàn cục cho tất cả topic.
+If Batch B's response is lost and the client retries Batch B, the retried request still carries the same PID and corresponding sequence. The broker can recognize that the batch was already written and avoid appending another copy. Sequences are tracked per partition, so they are not a global counter across all topics.
 
-Idempotence cần được cấu hình với các điều kiện phù hợp. Các thiết lập thường dùng là:
+Idempotence must be configured with compatible settings. Common settings are:
 
 ```properties
 acks=all
@@ -55,26 +55,26 @@ enable.idempotence=true
 max.in.flight.requests.per.connection=5
 ```
 
-Kafka yêu cầu `acks=all`, retries lớn hơn 0 và `max.in.flight.requests.per.connection` không vượt quá 5 khi dùng idempotence. Các phiên bản Kafka hiện đại thường bật idempotence mặc định nếu không có cấu hình xung đột; trong hệ thống quan trọng, khai báo rõ ràng giúp cấu hình và ý định dễ kiểm tra hơn. `delivery.timeout.ms` vẫn giới hạn tổng thời gian producer cố gắng hoàn tất một lần gửi, nên retries rất lớn không có nghĩa producer retry vô hạn.
+Kafka requires `acks=all`, `retries` greater than 0, and `max.in.flight.requests.per.connection` no greater than 5 when using idempotence. Modern Kafka versions usually enable idempotence by default if no conflicting settings exist; in critical systems, declaring it explicitly makes configurations and intent easier to audit. `delivery.timeout.ms` still limits the total time the producer tries to complete a send, so a huge `retries` count does not mean the producer retries forever.
 
-### Idempotence có phạm vi nào?
+### What is the scope of idempotence?
 
-Producer idempotence bảo vệ retry nội bộ của producer đối với batch đã gửi, dựa trên danh tính producer và sequence do Kafka quản lý. Nó không phải một bảng deduplication lưu mọi event ID từng xuất hiện trong topic.
+Producer idempotence protects internal producer retries of already-sent batches, based on Kafka-managed producer identity and sequence numbers. It is not a deduplication table storing every `eventId` ever seen in a topic.
 
-Các trường hợp sau vẫn có thể tạo duplicate nghiệp vụ:
+The following cases can still produce business duplicates:
 
-- Ứng dụng tạo một `ProducerRecord` mới cho cùng event rồi gọi `send()` lần nữa. Producer gán sequence mới.
-- Ứng dụng khởi động producer mới và phát lại cùng event đã được ghi trước đó. Producer session mới có thể có PID mới.
-- Hai instance ứng dụng cùng nhận một command và mỗi instance tạo một event rồi gửi.
-- Một producer phát cùng event vào hai topic hoặc hai partition theo hai lần gửi độc lập.
+- The application constructs a new `ProducerRecord` for the same event and calls `send()` again. The producer assigns a new sequence.
+- The application starts a new producer and replays an event already written earlier. The new producer session may receive a new PID.
+- Two application instances receive the same command and each creates and sends an event.
+- A producer sends the same event to two topics or two partitions in two independent send calls.
 
-Kafka không đọc `eventId` trong JSON để tự so sánh, cũng không hash value để quyết định bỏ record. Hai record có key và value giống hệt nhau vẫn có thể là hai record khác nhau với offset khác nhau.
+Kafka does not read `eventId` inside JSON to compare automatically, nor does it hash values to drop records. Two records with identical keys and values can still become two distinct records at different offsets.
 
-## 3. Vì sao retry ở tầng ứng dụng có thể tạo duplicate?
+## 3. Why can application-layer retries create duplicates?
 
-Giả sử Order Service tạo event `OrderCreated` cho đơn `order-1042`. Producer gửi thành công nhưng ứng dụng không nhận được kết quả vì timeout ở tầng gọi hoặc tiến trình bị dừng trước khi lưu trạng thái đã publish.
+Suppose Order Service creates an `OrderCreated` event for order `order-1042`. The producer sends successfully, but the application does not receive the result due to a caller timeout or the process crashing before persisting the published state.
 
-Khi service chạy lại, nếu nó tạo một event mới và gọi `send()` lại, producer xem đó là một lần gửi mới. Cơ chế idempotence không thể biết lần gửi mới đại diện cho cùng một lần tạo đơn.
+When the service restarts, if it builds a new event and calls `send()` again, the producer treats it as a new send. The idempotence mechanism cannot tell that the new send represents the same order creation.
 
 ```mermaid
 sequenceDiagram
@@ -84,35 +84,35 @@ sequenceDiagram
     API->>P: send(OrderCreated, eventId=evt-1)
     P->>K: Batch sequence 10
     K-->>P: ACK
-    Note over API: Service chết trước khi lưu trạng thái publish
-    API->>P: Khởi động lại, tạo/gửi lại event
-    P->>K: Batch sequence 11, eventId=evt-2 hoặc evt-1
+    Note over API: Service crashes before saving publish state
+    API->>P: Restart, recreate/resend event
+    P->>K: Batch sequence 11, eventId=evt-2 or evt-1
     K-->>P: ACK
-    Note over K: Cả hai batch đều là lần gửi mới theo sequence
+    Note over K: Both batches are new sends by sequence
 ```
 
-Nếu ứng dụng giữ nguyên `eventId=evt-1`, consumer có thể nhận ra cùng một event và loại bỏ lần xử lý trùng. Nếu ứng dụng tạo `eventId=evt-2`, consumer không có cơ sở biết hai event thực ra xuất phát từ cùng command trừ khi có thêm command ID hoặc khóa nghiệp vụ.
+If the application keeps the same `eventId=evt-1`, consumers can recognize the same event and skip duplicate processing. If the application generates `eventId=evt-2`, consumers have no basis to tell the two events came from the same command unless there is also a command ID or business key.
 
-## 4. Phân biệt command ID, event ID và Kafka key
+## 4. Distinguishing command ID, event ID, and Kafka key
 
-Ba giá trị thường bị dùng lẫn nhau nhưng phục vụ các mục đích khác nhau:
+Three values are often confused yet serve distinct purposes:
 
-| Giá trị | Vai trò | Ví dụ |
+| Value | Role | Example |
 |---|---|---|
-| `commandId` / idempotency key | Nhận diện một yêu cầu nghiệp vụ mà client có thể gửi lại | `checkout-request-88` |
-| `eventId` | Nhận diện một lần phát sinh event cụ thể | `evt-01934f2a` |
-| Kafka record key | Định tuyến record vào partition và giữ ordering theo thực thể | `order-1042` |
-| `correlationId` | Liên kết nhiều hoạt động trong cùng quy trình | `checkout-flow-88` |
+| `commandId` / idempotency key | Identifies a business request a client may retry | `checkout-request-88` |
+| `eventId` | Identifies a specific event occurrence | `evt-01934f2a` |
+| Kafka record key | Routes records to partitions and preserves per-entity ordering | `order-1042` |
+| `correlationId` | Links multiple activities within the same workflow | `checkout-flow-88` |
 
-Một command có thể tạo nhiều event. Mỗi event cần `eventId` riêng, trong khi các event có thể chia sẻ `correlationId`. Nhiều event của cùng một đơn hàng thường dùng `orderId` làm Kafka key để đi vào cùng partition; `eventId` vẫn nằm trong payload hoặc header để deduplication.
+One command can produce multiple events. Each event needs its own `eventId`, while those events may share a `correlationId`. Multiple events for the same order typically use `orderId` as the Kafka key to land in the same partition; `eventId` remains in the payload or header for deduplication.
 
-Đặt `eventId` làm Kafka key cũng không khiến Kafka tự loại bỏ record trùng. Hai record cùng key vẫn được append với hai offset khác nhau. Key phục vụ partitioning và log compaction, không phải unique constraint.
+Using `eventId` as the Kafka key also does not make Kafka automatically drop duplicate records. Two records with the same key are still appended at two different offsets. Keys serve partitioning and log compaction, not uniqueness constraints.
 
-## 5. Chặn command trùng ngay tại ranh giới nghiệp vụ
+## 5. Blocking duplicate commands at the business boundary
 
-Nếu client có thể retry một lệnh tạo đơn vì không nhận được HTTP response, Order Service nên nhận một idempotency key ổn định từ client hoặc tạo command ID ở ranh giới tin cậy. Service lưu key này với kết quả xử lý trong database và đặt unique constraint để hai request đồng thời không tạo hai đơn.
+If a client may retry an order-creation command because it missed the HTTP response, Order Service should accept a stable idempotency key from the client or generate a command ID at the trusted boundary. The service stores this key with the processing result in a database and places a unique constraint so two concurrent requests do not create two orders.
 
-Ví dụ bảng lưu command đã xử lý:
+Example table for processed commands:
 
 ```sql
 CREATE TABLE processed_commands (
@@ -122,24 +122,24 @@ CREATE TABLE processed_commands (
 );
 ```
 
-Luồng xử lý:
+Processing flow:
 
-1. Nhận command cùng `commandId`.
-2. Bắt đầu transaction database.
-3. Thử ghi `commandId` vào bảng `processed_commands`.
-4. Nếu key đã tồn tại, đọc kết quả đã lưu và trả lại kết quả cũ.
-5. Nếu key mới, tạo đơn hàng, tạo `eventId`, ghi event vào outbox và lưu kết quả command trong cùng transaction.
-6. Commit transaction.
+1. Receive command along with `commandId`.
+2. Start a database transaction.
+3. Attempt to insert `commandId` into `processed_commands`.
+4. If the key already exists, read the stored result and return the previous outcome.
+5. If the key is new, create the order, generate `eventId`, write the event to the outbox, and save the command result in the same transaction.
+6. Commit the transaction.
 
-Unique constraint là lớp bảo vệ quan trọng khi hai request có cùng idempotency key đến đồng thời. Chỉ kiểm tra bằng một câu `SELECT` trước khi insert có thể gặp race condition: cả hai request cùng thấy chưa tồn tại rồi cùng tiếp tục. Hãy dùng unique constraint và xử lý conflict trong transaction.
+A unique constraint is a vital safeguard when two requests carrying the same idempotency key arrive concurrently. Simply running a `SELECT` check before inserting suffers from race conditions: both requests see nothing yet and both proceed. Use a unique constraint and handle conflicts inside the transaction.
 
-Ví dụ này chống việc cùng command được thực hiện hai lần. Nó không thay thế deduplication ở consumer, vì event vẫn có thể được relay hoặc giao lại.
+This example prevents the same command from executing twice. It does not replace consumer deduplication, since events can still be relayed or redelivered.
 
-## 6. Transactional Outbox: giữ event ID ổn định khi publish lại
+## 6. Transactional Outbox: keeping event ID stable on republish
 
-Một lỗi phổ biến là ghi đơn vào database rồi gửi Kafka trong hai thao tác độc lập. Database có thể commit nhưng publish thất bại; hoặc Kafka đã nhận event nhưng database rollback. Transactional Outbox lưu thay đổi nghiệp vụ và ý định phát event trong cùng transaction database.
+A common bug is writing an order to the database and then sending to Kafka in two separate operations. The database can commit while publishing fails; or Kafka receives the event while the database rolls back. Transactional Outbox stores the business change and the intent to emit an event within the same database transaction.
 
-Ví dụ cấu trúc outbox:
+Example outbox schema:
 
 ```sql
 CREATE TABLE outbox_events (
@@ -152,7 +152,7 @@ CREATE TABLE outbox_events (
 );
 ```
 
-Order Service tạo event ID một lần và lưu payload đã tạo vào outbox trong transaction cùng với đơn hàng. Relay đọc row chưa publish và gửi đúng payload đó lên Kafka. Nếu relay nhận ACK rồi chết trước khi cập nhật `published_at`, lần chạy sau có thể gửi lại cùng row. `eventId` không đổi, nên consumer có thể deduplicate.
+Order Service generates the event ID once and stores the constructed payload in the outbox inside the same transaction as the order. A relay reads unpublished rows and sends that exact payload to Kafka. If the relay receives an ACK and crashes before updating `published_at`, the next run may resend the same row. Because `eventId` is unchanged, consumers can deduplicate.
 
 ```mermaid
 flowchart TD
@@ -167,17 +167,17 @@ flowchart TD
     K --> D[Consumer inbox dedup by source + eventId]
 ```
 
-Outbox thường cung cấp khả năng phát ít nhất một lần (at-least-once) nếu relay retry cho tới khi xác nhận. Nó không tự tạo exactly-once end-to-end. Consumer vẫn phải xử lý an toàn khi cùng một outbox event được gửi lại.
+Outbox normally provides at-least-once delivery if the relay retries until acknowledged. It does not by itself produce end-to-end exactly-once. Consumers must still safely handle the same outbox event being sent again.
 
-### Producer idempotence vẫn hữu ích trong outbox relay
+### Producer idempotence remains useful in an outbox relay
 
-Relay có thể dùng producer idempotence để xử lý retry nội bộ của Kafka client khi gửi một batch. Tuy nhiên, nếu relay đã hoàn tất một lần `send()` rồi sau đó chủ động đọc lại row và gọi `send()` lần nữa, đó là lần gửi mới. Event ID ổn định cho phép consumer nhận diện hai lần giao này.
+The relay can use producer idempotence to handle internal Kafka client retries when sending a batch. However, if the relay finished one `send()` and later actively re-reads the row and calls `send()` again, that is a new send. A stable event ID lets consumers recognize both deliveries.
 
-## 7. Deduplicate ở consumer bằng Inbox
+## 7. Deduplicating on the consumer with an Inbox
 
-Consumer là nơi thường có đủ ngữ cảnh để quyết định một event đã được áp dụng vào nghiệp vụ hay chưa. Một mẫu phổ biến là **Inbox**: lưu dấu event đã xử lý bằng unique key và cập nhật dữ liệu nghiệp vụ trong cùng transaction database.
+Consumers usually have sufficient context to decide whether an event has already been applied to business state. A common pattern is the **Inbox**: record processed event IDs under a unique key and update business data within the same database transaction.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE processed_events (
@@ -188,54 +188,54 @@ CREATE TABLE processed_events (
 );
 ```
 
-Consumer dùng cặp `(source, eventId)` nếu event tuân theo CloudEvents; nếu hệ thống đảm bảo event ID duy nhất toàn cục, có thể dùng `eventId` làm khóa. Luồng xử lý:
+Consumers use the pair `(source, eventId)` when events follow CloudEvents; if the system guarantees globally unique event IDs, `eventId` alone can be the key. Processing flow:
 
-1. Nhận event và đọc `source`, `eventId`.
-2. Bắt đầu transaction database.
-3. Insert cặp định danh vào inbox.
-4. Nếu unique constraint báo trùng, không áp dụng lại thay đổi nghiệp vụ.
-5. Nếu insert thành công, cập nhật trạng thái nghiệp vụ trong cùng transaction.
-6. Commit database transaction rồi commit Kafka offset theo chính sách consumer.
+1. Receive event and read `source`, `eventId`.
+2. Start a database transaction.
+3. Insert the identifier pair into the inbox.
+4. If the unique constraint reports a duplicate, skip re-applying the business change.
+5. If the insert succeeds, update business state in the same transaction.
+6. Commit the database transaction and then commit the Kafka offset according to consumer policy.
 
-Nếu database transaction rollback, cả dấu inbox và cập nhật nghiệp vụ đều rollback. Nếu database đã commit nhưng consumer chết trước khi commit offset, Kafka có thể giao lại record; inbox nhận ra event đã xử lý và tránh áp dụng lần hai.
+If the database transaction rolls back, both the inbox marker and the business update roll back. If the database committed but the consumer crashed before committing the offset, Kafka can redeliver the record; the inbox recognizes the already-processed event and prevents a second execution.
 
-Với lời gọi ra hệ thống ngoài như cổng thanh toán, transaction database không bao trùm HTTP request. Hãy truyền idempotency key của nhà cung cấp nếu có, lưu trạng thái workflow và thiết kế retry/compensation. Không thể tuyên bố exactly-once cho một lời gọi ngoài chỉ nhờ bật producer idempotence.
+For calls to external systems such as a payment gateway, a database transaction does not cover HTTP requests. Pass the provider's idempotency key if supported, persist workflow state, and design retries/compensation. You cannot claim exactly-once for an external call just by enabling producer idempotence.
 
-## 8. Kafka transaction giải quyết điều gì?
+## 8. What do Kafka transactions solve?
 
-Kafka transaction mở rộng khả năng của producer idempotent để ghi nhiều record vào một transaction và phối hợp commit offset khi xử lý consume-transform-produce. Một transactional producer thường cấu hình `transactional.id` ổn định cho logical producer, gọi `initTransactions()`, `beginTransaction()`, gửi record, rồi commit hoặc abort transaction.
+Kafka transactions extend idempotent producers to write multiple records atomically in one transaction and coordinate offset commits in consume-transform-produce flows. A transactional producer typically configures a stable `transactional.id` for the logical producer, calls `initTransactions()`, `beginTransaction()`, sends records, and then commits or aborts the transaction.
 
-Consumer muốn chỉ nhìn thấy dữ liệu đã commit dùng:
+Consumers that want to see only committed data use:
 
 ```properties
 isolation.level=read_committed
 ```
 
-Với luồng consume-transform-produce, ứng dụng có thể gửi output record và offset input vào cùng transaction Kafka. Điều này hỗ trợ exactly-once processing trong phạm vi Kafka: output và offset được commit hoặc abort cùng nhau.
+In consume-transform-produce pipelines, the application can send output records and input offsets in the same Kafka transaction. This supports exactly-once processing within Kafka's scope: output and offsets commit or abort together.
 
-`transactional.id` còn giúp Kafka nhận diện các phiên bản producer cùng logical identity và fence producer cũ bằng epoch khi một producer mới khởi tạo cùng ID. ID này cần ổn định qua restart của cùng logical producer và không được dùng đồng thời bởi hai producer instance đang hoạt động độc lập. Tuy nhiên, nó không phải khóa nghiệp vụ. Nếu một ứng dụng xử lý lại cùng command sau khi transaction trước đã commit và bắt đầu transaction mới, event vẫn có thể được ghi thêm lần nữa.
+`transactional.id` also lets Kafka identify producer instances sharing a logical identity and fence older producers by epoch when a new producer initializes with the same ID. This ID should be stable across restarts of the same logical producer and must not be used concurrently by two active independent producer instances. However, it is not a business lock. If an application reprocesses the same command after an earlier transaction committed and starts a new transaction, the event can still be written again.
 
-Kafka transaction không tự bao trùm database quan hệ, HTTP API, email hay hệ thống bên ngoài. Khi cần nhất quán giữa database và Kafka, hãy dùng Outbox/CDC hoặc một workflow có cơ chế idempotency và phục hồi phù hợp.
+Kafka transactions do not automatically span relational databases, HTTP APIs, email, or external systems. When consistency between a database and Kafka is required, use Outbox/CDC or a workflow with appropriate idempotency and recovery.
 
-## 9. Log compaction không phải cơ chế chặn duplicate khi produce
+## 9. Log compaction is not a produce-time duplicate filter
 
-Topic có `cleanup.policy=compact` giữ lại giá trị mới nhất theo key trong quá trình log cleaner chạy. Nếu hai record cùng key được gửi, cả hai vẫn có thể được append và consumer có thể đọc cả hai trước khi compaction dọn bản cũ.
+A topic with `cleanup.policy=compact` retains the latest value per key when the log cleaner runs. If two records with the same key are sent, both can still be appended and consumers can read both before compaction removes the older entry.
 
-| Cơ chế | Mục đích | Có chặn duplicate nghiệp vụ ngay lúc produce? |
+| Mechanism | Purpose | Blocks business duplicates at produce time? |
 |---|---|---|
-| Producer idempotence | Chống duplicate do retry cùng batch | Không |
-| Event ID + consumer inbox | Nhận diện và bỏ qua lần giao lại cùng event | Có ở tầng xử lý consumer |
-| Unique constraint cho command ID | Chặn cùng command tạo tác động lặp | Có ở ranh giới nghiệp vụ/database |
-| Log compaction | Giữ trạng thái mới nhất theo key sau quá trình cleanup | Không |
-| Kafka transaction | Commit/abort nhóm record và offset trong Kafka | Không tự deduplicate cùng event qua hai transaction riêng |
+| Producer idempotence | Prevents duplicates from retrying the same batch | No |
+| Event ID + consumer inbox | Recognizes and skips redeliveries of the same event | Yes, at the consumer processing layer |
+| Unique constraint on command ID | Prevents the same command from causing duplicate effects | Yes, at the business/database boundary |
+| Log compaction | Retains latest state per key after cleanup | No |
+| Kafka transaction | Commits/aborts a group of records and offsets inside Kafka | Does not deduplicate the same event across two separate transactions |
 
-Không dùng compaction để thay thế inbox hoặc unique constraint. Nó phục vụ topic lưu trạng thái theo key, không đảm bảo consumer chỉ nhìn thấy một bản ghi của key đó.
+Do not use compaction as a substitute for an inbox or unique constraints. It serves key-based state topics, not guaranteeing consumers only ever see one entry for that key.
 
-## 10. Ví dụ cấu hình Java/Spring Kafka
+## 10. Java/Spring Kafka configuration examples
 
-### Bật producer idempotence
+### Enabling producer idempotence
 
-Ví dụ cấu hình producer Java:
+Java producer configuration example:
 
 ```java
 import java.util.Properties;
@@ -253,14 +253,14 @@ props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG,
 props.put(ProducerConfig.ACKS_CONFIG, "all");
 props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
 props.put(ProducerConfig.MAX_IN_FLIGHT_REQUESTS_PER_CONNECTION, 5);
-// Kafka client mặc định retries > 0; có thể đặt rõ nếu muốn cấu hình tường minh.
+// Kafka client defaults retries > 0; can be set explicitly if desired.
 props.put(ProducerConfig.RETRIES_CONFIG, Integer.MAX_VALUE);
 props.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 120_000);
 ```
 
-Đây là cấu hình bảo vệ retry ở producer client. Nó không thay thế event ID, command ID hoặc deduplication trong database.
+This configuration protects retries inside the producer client. It does not replace event IDs, command IDs, or database deduplication.
 
-Với Spring Boot, cấu hình tương ứng có thể viết:
+In Spring Boot, the equivalent configuration can be written:
 
 ```yaml
 spring:
@@ -275,9 +275,9 @@ spring:
         delivery.timeout.ms: 120000
 ```
 
-### Gửi event có ID ổn định
+### Sending an event with a stable ID
 
-Event ID phải được tạo tại thời điểm nghiệp vụ tạo event và được lưu cùng outbox row. Relay chỉ đọc lại event đã lưu, không tạo ID mới cho mỗi lần publish:
+The event ID must be created when the business logic creates the event and saved alongside the outbox row. The relay only reads back the saved event, never generating a new ID per publish attempt:
 
 ```java
 public record OrderCreated(
@@ -287,56 +287,56 @@ public record OrderCreated(
     BigDecimal total
 ) {}
 
-// deserialize(...) là hàm của relay để đọc payload đã lưu trong outbox.
+// deserialize(...) is the relay's helper to read the payload saved in the outbox.
 public void publish(OutboxEvent row) {
     OrderCreated event = deserialize(row.payload());
 
     kafkaTemplate.send(
         "orders.events",
-        event.orderId(),   // Kafka key để giữ thứ tự theo đơn hàng
-        event               // eventId ổn định nằm trong payload
+        event.orderId(),   // Kafka key to preserve per-order ordering
+        event              // stable eventId carried inside payload
     );
 }
 ```
 
-Không tạo `UUID.randomUUID()` ngay bên trong `publish()` nếu phương thức này được gọi lại cho cùng outbox row. Hãy tạo ID khi ghi outbox, sau đó tái sử dụng nguyên event đã lưu.
+Do not generate `UUID.randomUUID()` inside `publish()` if that method can be called again for the same outbox row. Generate the ID when writing to the outbox, then reuse the exact stored event.
 
-## 11. Chọn lớp idempotency theo loại lỗi
+## 11. Choosing idempotency layers by failure type
 
-| Lớp | Khóa nhận diện | Chặn trường hợp nào? | Nơi triển khai |
+| Layer | Identifier key | Which case does it block? | Where implemented |
 |---|---|---|---|
-| Producer protocol idempotence | PID + epoch + sequence theo partition | Retry nội bộ của cùng producer batch | Kafka producer/broker |
-| Command idempotency | `commandId` hoặc HTTP idempotency key | Client gửi lại cùng lệnh nghiệp vụ | API/service + database unique constraint |
-| Event identity | `source` + `eventId` | Cùng event được relay hoặc giao lại | Event envelope/outbox |
-| Consumer inbox | `source` + `eventId` | Consumer nhận cùng event nhiều lần | Consumer + database transaction |
-| Kafka transaction | `transactional.id` + transaction/offset | Atomic output và offset trong Kafka | Producer/consumer Kafka |
+| Producer protocol idempotence | PID + epoch + sequence per partition | Internal retries of the same producer batch | Kafka producer/broker |
+| Command idempotency | `commandId` or HTTP idempotency key | Client resending the same business command | API/service + database unique constraint |
+| Event identity | `source` + `eventId` | Same event relayed or redelivered | Event envelope/outbox |
+| Consumer inbox | `source` + `eventId` | Consumer receiving the same event multiple times | Consumer + database transaction |
+| Kafka transaction | `transactional.id` + transaction/offset | Atomic output and offsets within Kafka | Kafka producer/consumer |
 
-Một hệ thống đáng tin cậy thường kết hợp nhiều lớp. Producer idempotence giảm duplicate do retry giao thức; command idempotency ngăn một yêu cầu tạo nghiệp vụ hai lần; outbox giữ event ID ổn định; consumer inbox ngăn tác động nghiệp vụ bị áp dụng lặp.
+A reliable system typically combines multiple layers. Producer idempotence eliminates duplicates from protocol retries; command idempotency prevents one request from creating business state twice; outbox preserves a stable event ID; consumer inbox prevents business side effects from being applied repeatedly.
 
-## 12. Bài thực hành: quan sát giới hạn của producer idempotence
+## 12. Lab: observing the limits of producer idempotence
 
-Thực hiện trên Kafka local với một topic thử nghiệm. Dùng producer cấu hình `acks=all` và `enable.idempotence=true`.
+Run on local Kafka with a test topic. Use a producer configured with `acks=all` and `enable.idempotence=true`.
 
-1. Gửi một record và quan sát topic/partition/offset.
-2. Tạo tình huống retry nội bộ ở môi trường thử nghiệm, ví dụ mô phỏng lỗi mạng ngắn trong lúc producer đang gửi; quan sát producer retry và kiểm tra không có bản sao do retry protocol.
-3. Gọi `send()` hai lần cho cùng payload và cùng key; đọc topic để thấy hai record riêng biệt có offset khác nhau.
-4. Gửi hai record có cùng `eventId` nhưng từ hai producer instance; quan sát cả hai record vẫn có thể xuất hiện.
-5. Thêm `eventId` vào payload và triển khai consumer inbox có unique constraint; gửi lại cùng event rồi xác minh tác động nghiệp vụ chỉ xảy ra một lần.
-6. Thử gửi lại cùng `commandId` tới API tạo đơn; xác minh service trả lại kết quả cũ và không tạo đơn mới.
-7. Thử outbox relay dừng sau khi Kafka ACK nhưng trước khi đánh dấu row đã publish; khi relay chạy lại, event được gửi lại với cùng ID và consumer inbox bỏ qua lần giao trùng.
+1. Send a record and observe topic/partition/offset.
+2. Induce an internal retry in the test environment, such as simulating a short network fault while the producer is sending; watch the producer retry and verify no duplicate is created by protocol retry.
+3. Call `send()` twice with the same payload and same key; read the topic to see two distinct records with different offsets.
+4. Send two records with the same `eventId` from two producer instances; observe both records can still appear.
+5. Add `eventId` to the payload and implement a consumer inbox with a unique constraint; resend the same event and verify business effects occur only once.
+6. Resend the same `commandId` to the create-order API; verify the service returns the old result without creating a new order.
+7. Test stopping the outbox relay after Kafka ACK but before marking the row published; when the relay restarts, the event is resent with the same ID and the consumer inbox skips the duplicate delivery.
 
-Không gây lỗi mạng hoặc dừng broker trên môi trường production. Bài thực hành cần chạy trong môi trường lab có thể phục hồi.
+Do not disrupt the network or kill brokers in production. Labs must run in a recoverable lab environment.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common misconceptions
 
-- **Cho rằng `enable.idempotence=true` loại bỏ mọi event trùng:** nó bảo vệ retry cùng batch trong protocol, không so sánh event ID hay payload.
-- **Cho rằng hai lần `send()` cùng object là một lần gửi:** mỗi lần gọi là một lần gửi mới, thường nhận sequence mới.
-- **Dùng Kafka key làm khóa duy nhất:** key định tuyến partition; Kafka vẫn lưu nhiều record cùng key.
-- **Tạo event ID trong mỗi lần retry:** cùng một event bị biến thành nhiều ID khác nhau, làm consumer khó deduplicate.
-- **Dùng correlation ID để deduplicate:** nhiều event hợp lệ có thể chia sẻ một correlation ID.
-- **Cho rằng `transactional.id` ngăn cùng event được gửi qua hai transaction:** transaction mới có thể commit một bản ghi nghiệp vụ đã xuất hiện trong transaction trước.
-- **Cho rằng log compaction xóa duplicate ngay:** compaction chạy bất đồng bộ và consumer có thể đã đọc tất cả record trước đó.
-- **Chỉ deduplicate ở producer:** duplicate vẫn có thể xuất hiện do outbox replay, producer khác, client retry hoặc consumer redelivery.
-- **Cho rằng producer ACK nghĩa là consumer xử lý xong:** ACK chỉ phản ánh kết quả ghi vào Kafka theo cấu hình producer.
+- **Assuming `enable.idempotence=true` eliminates all duplicate events:** it protects retries of the same batch in the protocol; it does not compare event IDs or payloads.
+- **Assuming two `send()` calls with the same object are one send:** each call is a new send and normally receives a new sequence.
+- **Using a Kafka key as a unique key:** keys route partitions; Kafka still stores multiple records with the same key.
+- **Generating a new event ID on each retry:** turns one event into multiple different IDs, making consumer deduplication difficult.
+- **Using correlation ID for deduplication:** multiple valid events can share one correlation ID.
+- **Assuming `transactional.id` stops the same event from being sent across two transactions:** a new transaction can still commit a business entry that appeared in a previous transaction.
+- **Assuming log compaction removes duplicates immediately:** compaction runs asynchronously and consumers may already have read all prior records.
+- **Deduplicating only on the producer:** duplicates can still arise from outbox replay, another producer, client retries, or consumer redelivery.
+- **Assuming a producer ACK means consumers finished processing:** an ACK only reflects the Kafka write result according to producer configuration.
 
-Producer idempotence giải quyết duplicate do retry ở cấp giao thức gửi. Sự kiện nghiệp vụ trùng cần được nhận diện bằng command ID và event ID ổn định, lưu dấu trong database hoặc inbox, và xử lý cùng transaction nghiệp vụ phù hợp. Kết hợp producer idempotence, transactional outbox và consumer deduplication giúp hệ thống chống lặp ở từng ranh giới mà không nhầm một bảo đảm cục bộ với exactly-once end-to-end.
+Producer idempotence solves duplicates caused by retries at the send protocol level. Duplicate business events must be identified with stable command IDs and event IDs, recorded in a database or inbox, and processed inside an appropriate business transaction. Combining producer idempotence, transactional outbox, and consumer deduplication protects against duplication at every boundary without mistaking a local guarantee for end-to-end exactly-once.

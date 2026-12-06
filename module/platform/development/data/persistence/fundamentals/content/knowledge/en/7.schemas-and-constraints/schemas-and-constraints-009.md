@@ -1,16 +1,16 @@
-# Phi chuẩn hóa có chủ đích theo nhu cầu truy cập
+# Intentional Denormalization Based on Access Patterns
 
-Một cơ sở dữ liệu quan hệ được chuẩn hóa thường giảm dữ liệu lặp và giúp bảo vệ tính nhất quán. Tuy nhiên, có những chức năng phải đọc dữ liệu liên tục, gộp nhiều bảng hoặc tính cùng một tổng hàng nghìn lần mỗi giây. Trong một số trường hợp đã đo đạc, việc **lưu thêm một giá trị dẫn xuất hoặc một mô hình chuyên cho đọc** có thể cải thiện độ trễ và thông lượng.
+A normalized relational database typically reduces data duplication and helps protect consistency. However, some features must read data continuously, join many tables, or compute the same sum thousands of times per second. In certain measured cases, **storing a derived value or a dedicated read model** can improve latency and throughput.
 
-Kỹ thuật đó gọi là **phi chuẩn hóa (denormalization)**. Từ khóa quan trọng là **có chủ đích**: nhóm thiết kế phải biết mình đang sao chép giá trị nào, để phục vụ truy cập nào, sẽ giữ các bản sao đồng bộ bằng cách nào và kiểm chứng lợi ích ra sao.
+That technique is called **denormalization**. The critical phrase is **intentional**: the design team must know which value is being copied, which access pattern it serves, how copies will stay synchronized, and how the benefit is verified.
 
-Bài học thuộc chương **Lược đồ và ràng buộc** của module `DATA_PERSISTENCE_FUNDAMENTALS`. Nội dung kết nối việc mô hình hóa và lược đồ với truy vấn, chỉ mục, giao dịch, cô lập, kiểm soát đồng thời, ranh giới persistence trong Java, xử lý lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng.
+This lesson belongs to the **Schemas and Constraints** chapter of the `DATA_PERSISTENCE_FUNDAMENTALS` module. It links modeling and schemas with queries, indexes, transactions, isolation, concurrency control, the Java persistence boundary, connection error handling, schema evolution, security, backup, and performance.
 
-## 1. Chuẩn hóa và phi chuẩn hóa giải quyết những vấn đề nào?
+## 1. What Problems Do Normalization and Denormalization Solve?
 
-**Chuẩn hóa (normalization)** tổ chức dữ liệu thành những quan hệ có phụ thuộc hợp lý, hạn chế trùng lặp không cần thiết và các bất thường khi thêm, sửa, xóa. Trong mô hình quan hệ, ta thường đưa thông tin chỉ phụ thuộc vào mã sản phẩm vào bảng sản phẩm, và thông tin chỉ phụ thuộc vào mã khách hàng vào bảng khách hàng.
+**Normalization** organizes data into relations with clean dependencies, limiting unnecessary redundancy and anomalies on insert, update, and delete. In relational modeling, attributes depending only on product ID go in the products table, and attributes depending only on customer ID go in the customers table.
 
-Ví dụ:
+Example:
 
 ~~~text
 products(id, name, current_price)
@@ -18,39 +18,39 @@ orders(id, customer_id, created_at, status)
 order_lines(order_id, line_no, product_id, quantity, unit_price)
 ~~~
 
-Trong mô hình này, tên sản phẩm hiện tại được quản lý tập trung ở `products`, mỗi đơn có nhiều dòng hàng và tổng tiền hàng có thể được **tính từ các dòng hàng**.
+In this model, current product names live centrally in `products`, each order has multiple lines, and item totals can be **computed from order lines**.
 
-**Phi chuẩn hóa** là đưa vào mô hình lưu trữ một số giá trị lặp, tổng hợp hoặc dữ liệu đã được kết hợp sẵn nhằm tối ưu đường đọc hoặc xử lý cụ thể:
+**Denormalization** introduces selected duplicated, pre-aggregated, or pre-joined values into the storage model to optimize specific read or processing paths:
 
 ~~~text
-orders(..., items_total)           -- tổng tiền hàng lưu sẵn
-customer_order_stats(..., count)   -- số đơn tổng hợp theo khách
-order_search(..., customer_name)   -- dữ liệu đã ghép cho tìm kiếm
+orders(..., items_total)           -- pre-stored item total
+customer_order_stats(..., count)   -- aggregated order count per customer
+order_search(..., customer_name)   -- pre-joined data for search
 ~~~
 
-Các giá trị trên có thể làm đọc nhanh hơn, nhưng kéo theo trách nhiệm **cập nhật, đồng bộ và sửa sai** khi nguồn dữ liệu thay đổi.
+These values can make reads faster, while adding the responsibility to **update, synchronize, and reconcile** whenever source data changes.
 
-| Tiêu chí | Mô hình chuẩn hóa | Mô hình phi chuẩn hóa có chủ đích |
+| Criterion | Normalized Model | Intentional Denormalization |
 | --- | --- | --- |
-| Dữ liệu lặp | Thường ít | Chủ động lưu thêm giá trị lặp/dẫn xuất |
-| Đọc thông tin tổng hợp | Có thể cần `JOIN`, `SUM`, `GROUP BY` | Có thể đọc trực tiếp cột/bảng đã tính |
-| Ghi và sửa | Thường cập nhật ít nơi | Có thể phải cập nhật nhiều nơi |
-| Tính nhất quán | Tập trung vào dữ liệu gốc và ràng buộc | Phải định nghĩa quan hệ giữa dữ liệu gốc và bản sao |
-| Dung lượng | Thường tiết kiệm hơn | Tăng lưu trữ, chỉ mục và đôi khi WAL/replication |
-| Phù hợp | Nền tảng mặc định cho dữ liệu nghiệp vụ | Sau khi có bằng chứng về đường truy cập cần tối ưu |
+| Redundant data | Typically minimal | Deliberately stores extra duplicated/derived values |
+| Reading aggregates | May require `JOIN`, `SUM`, `GROUP BY` | Can read precomputed columns/tables directly |
+| Writes and edits | Usually updates few places | May require updating multiple locations |
+| Consistency | Centered on source data and constraints | Must define relationship between source and copies |
+| Storage footprint | Usually more compact | Increases storage, indexes, and sometimes WAL/replication |
+| Best fit | Default foundation for transactional business data | After concrete evidence of an access path needing optimization |
 
-Phi chuẩn hóa **không đồng nghĩa bỏ khóa ngoại, bỏ kiểm tra dữ liệu hay lưu mọi thứ vào một bảng**. Có thể giữ schema chuẩn hóa làm nguồn sự thật, đồng thời tạo một bản đọc tối ưu riêng.
+Denormalization **does not mean dropping foreign keys, skipping data checks, or dumping everything into one table**. You can keep the normalized schema as the source of truth while maintaining a dedicated optimized read representation.
 
-## 2. Ví dụ xuyên suốt: danh sách đơn hàng và tổng tiền hàng
+## 2. Running Example: Order List and Item Total
 
-Một hệ thống bán hàng có các yêu cầu:
+A sales system has the following requirements:
 
-- Xem **20 đơn hàng gần nhất** của một khách.
-- Trên mỗi đơn, hiển thị số tiền hàng trước phí vận chuyển và thuế.
-- Cho phép thêm, sửa, xóa dòng hàng khi đơn ở trạng thái nháp.
-- Khi đã xác nhận đơn, giữ số tiền nhất quán với dữ liệu được chốt.
+- View the **20 most recent orders** for a customer.
+- On each order, show the item subtotal before shipping and taxes.
+- Allow adding, editing, and removing lines while the order is in draft status.
+- Once confirmed, keep amounts consistent with finalized data.
 
-Đầu tiên, dùng mô hình quan hệ đơn giản theo PostgreSQL:
+First, start with a simple PostgreSQL relational model:
 
 ~~~sql
 CREATE TABLE orders (
@@ -75,29 +75,29 @@ CREATE INDEX idx_orders_customer_latest
     ON orders (tenant_id, customer_id, created_at DESC, id DESC);
 ~~~
 
-Ở đây `unit_price` là **đơn giá áp dụng cho dòng đơn tại thời điểm đặt hàng**, không phải giá hiện tại của sản phẩm. Một **ảnh chụp giá lịch sử** có ý nghĩa nghiệp vụ độc lập và có thể cần được lưu ngay cả khi không thực hiện tối ưu phi chuẩn hóa. Không nên tự động xem mọi dữ liệu trông có vẻ lặp là một lỗi cần loại bỏ.
+Here `unit_price` is the **unit price applied to the line at order time**, not the product's current price. A **historical price snapshot** carries independent business meaning and may need to be stored even without denormalization optimizations. Never automatically treat every value that looks duplicated as a mistake to eliminate.
 
-Tổng tiền hàng của đơn được định nghĩa rõ:
+The order item total is clearly defined:
 
 `items_total = SUM(quantity × unit_price)`
 
-Phạm vi ví dụ **không bao gồm** thuế, giảm giá và vận chuyển. Trong hệ thống thực tế, công thức phải tính cả đơn vị tiền tệ, quy tắc làm tròn, hoàn tiền và các yếu tố khác nếu chúng thuộc nghiệp vụ.
+This example scope **excludes** taxes, discounts, and shipping. In real systems, the formula must also account for currency, rounding rules, refunds, and other business factors.
 
-Giả sử đơn 42 có hai dòng:
+Suppose order 42 has two lines:
 
-| Dòng | Số lượng | Đơn giá (VND) | Thành tiền (VND) |
+| Line | Quantity | Unit Price (VND) | Line Amount (VND) |
 | ---: | ---: | ---: | ---: |
 | 1 | 2 | 125.000,00 | 250.000,00 |
 | 2 | 1 | 50.000,00 | 50.000,00 |
-| | | **Tổng** | **300.000,00** |
+| | | **Total** | **300.000,00** |
 
-Nếu thêm dòng 3 gồm 3 sản phẩm giá 20.000,00, tổng mới sẽ là **360.000,00**.
+Adding line 3 with 3 items at 20.000,00 brings the new total to **360.000,00**.
 
-## 3. Trước khi phi chuẩn hóa: tối ưu truy vấn trên mô hình hiện có
+## 3. Before Denormalizing: Tune Queries on the Existing Model
 
-Một sai lầm là thấy `JOIN` hoặc `SUM` rồi lập tức thêm cột tổng. Trước hết cần xem liệu **truy vấn đúng phạm vi** và **chỉ mục phù hợp** đã đủ nhanh chưa.
+A common mistake is spotting a `JOIN` or `SUM` and immediately adding a total column. First verify whether **properly scoped queries** and **matching indexes** are already fast enough.
 
-Ví dụ lấy một trang 20 đơn trước, sau đó mới tính tổng cho chính những đơn đó:
+For example, paginate the 20 orders first, then sum only those orders:
 
 ~~~sql
 WITH page AS (
@@ -119,64 +119,64 @@ GROUP BY p.id, p.customer_id, p.created_at, p.status
 ORDER BY p.created_at DESC, p.id DESC;
 ~~~
 
-Dấu `:tenant_id` và `:customer_id` là tham số minh họa của tầng ứng dụng; với JDBC thuần, dùng dấu `?` và `PreparedStatement` thay vì đưa giá trị người dùng vào SQL bằng nối chuỗi.
+`:tenant_id` and `:customer_id` are illustrative application-layer parameters; in plain JDBC, use `?` placeholders and `PreparedStatement` instead of string concatenation.
 
-Với `PRIMARY KEY (order_id, line_no)`, database có một chỉ mục phù hợp để tìm các dòng của từng đơn theo `order_id`. Chỉ mục `idx_orders_customer_latest` hỗ trợ phần lọc và sắp xếp đơn mới nhất theo tenant/khách, tùy kế hoạch tối ưu thực tế.
+With `PRIMARY KEY (order_id, line_no)`, the database already has an index to locate lines for each order by `order_id`. `idx_orders_customer_latest` supports filtering and ordering recent orders by tenant/customer, depending on the actual planner choice.
 
-Khi xem xét hiệu năng, cần kiểm tra:
+When evaluating performance, check:
 
-1. Truy vấn đã **phân trang trước khi tính tổng** hay đang quét/tổng hợp mọi đơn của khách?
-2. Điều kiện `WHERE` và `ORDER BY` có dùng chỉ mục phù hợp không?
-3. Một API có vô tình tạo **N+1 queries** do ORM tải dòng hàng từng đơn không?
-4. Database có phải đọc hàng triệu dòng vì thiếu điều kiện lọc không?
-5. Độ trễ p95/p99 được đo ở **toàn bộ API** hay chỉ tại một câu SQL?
-6. Tập dữ liệu, số dòng/đơn và tỷ lệ đọc/ghi của benchmark có gần môi trường thật không?
+1. Does the query **paginate before summing** or scan/aggregate every order of that customer?
+2. Do `WHERE` and `ORDER BY` use matching indexes?
+3. Does an API accidentally issue **N+1 queries** because an ORM loads lines one order at a time?
+4. Is the database scanning millions of rows due to missing filters?
+5. Was p95/p99 latency measured across the **entire API** or only a single SQL statement?
+6. Do the dataset size, lines per order, and read/write ratio in benchmarks resemble production?
 
-Trên PostgreSQL, `EXPLAIN (ANALYZE, BUFFERS)` có thể giúp kiểm tra kế hoạch và I/O khi được sử dụng trong môi trường kiểm thử phù hợp. Câu truy vấn tốt cùng chỉ mục đúng nhiều khi đã giải quyết vấn đề, tránh phải duy trì thêm một bản dữ liệu sao chép.
+In PostgreSQL, `EXPLAIN (ANALYZE, BUFFERS)` helps inspect execution plans and I/O in an appropriate test environment. Often a well-written query and proper indexes solve the problem without maintaining extra duplicated data.
 
-### Khi nào có bằng chứng để tiếp tục?
+### When Do You Have Evidence to Proceed?
 
-Ví dụ giả định: API danh sách cần p99 dưới 200 ms tại 800 lượt đọc/giây trong giờ cao điểm. Sau khi phân trang, thêm chỉ mục và loại bỏ N+1, phần tính tổng vẫn chiếm nhiều I/O/CPU vì đa số đơn có rất nhiều dòng. Một cột tổng đã tính sẵn có thể đáng thử nghiệm.
+Hypothetical example: the list API needs p99 under 200 ms at 800 reads/sec during peak hours. Even after paginating, adding indexes, and eliminating N+1 queries, summing still consumes heavy I/O and CPU because most orders contain very many lines. A precomputed total column may now merit testing.
 
-Đây chỉ là **tình huống minh họa**. Ngưỡng p99, RPS và tỷ lệ đọc/ghi phải được xác định theo nhu cầu thực tế, không dùng như một tiêu chuẩn chung.
+This is only an **illustrative scenario**. p99 thresholds, RPS, and read/write ratios must come from actual requirements rather than serving as universal rules.
 
-## 4. Các dạng phi chuẩn hóa thường gặp
+## 4. Common Forms of Denormalization
 
-Không phải mọi cách phi chuẩn hóa đều giống nhau.
+Not all denormalization techniques look the same.
 
-| Kỹ thuật | Ví dụ | Lợi ích | Nghĩa vụ đồng bộ |
+| Technique | Example | Benefit | Synchronization Obligation |
 | --- | --- | --- | --- |
-| **Lưu tổng/đếm sẵn** | `orders.items_total`, `customers.order_count` | Tránh tính lại `SUM`/`COUNT` thường xuyên | Cập nhật khi thêm, sửa, xóa dữ liệu nguồn |
-| **Sao chép thuộc tính phục vụ đọc** | Lưu tên nhóm sản phẩm vào bảng kết quả tìm kiếm | Giảm bước ghép bảng hoặc truy vấn tới hệ khác | Quyết định khi nguồn đổi tên |
-| **Bảng đọc đã ghép (read model)** | `order_list_view` chứa số đơn, tên khách, tổng | Một truy vấn tối ưu cho giao diện | Cập nhật hoặc dựng lại từ dữ liệu nguồn |
-| **Materialized view** | Kết quả truy vấn tổng hợp được lưu vật lý | Đọc báo cáo nhanh | Phải refresh; chấp nhận dữ liệu trễ hoặc có cơ chế cập nhật |
-| **Bản sao vào search index** | Tài liệu đơn hàng trong Elasticsearch/OpenSearch | Full-text search và tìm kiếm linh hoạt | Đồng bộ sự kiện, xử lý retry/thứ tự |
-| **Cache/projection** | Tổng quan tài khoản trong Redis | Đọc ít tốn tài nguyên DB | TTL, invalidation, consistency và xử lý cache miss |
-| **Dữ liệu JSON đã gom** | Snapshot thông tin giao diện trong JSONB | Đọc trọn một cấu trúc theo một lần lấy | Quy tắc cập nhật một phần, index, migration và kiểm tra schema |
+| **Pre-stored totals/counts** | `orders.items_total`, `customers.order_count` | Avoids recomputing `SUM`/`COUNT` frequently | Update on every source insert, update, delete |
+| **Duplicated read attributes** | Storing category name in search-result tables | Eliminates extra joins or cross-service calls | Decide updates when source name changes |
+| **Pre-joined read model table** | `order_list_view` holding order no, customer name, total | One tailored query for the UI | Update or rebuild from source data |
+| **Materialized view** | Physically persisted aggregate query result | Fast analytical/report reads | Must refresh; accept staleness or build refresh logic |
+| **Copy into search index** | Order documents in Elasticsearch/OpenSearch | Full-text and flexible search | Event sync, retries, and ordering handling |
+| **Cache / projection** | Account summary in Redis | Low DB read load | TTL, invalidation, consistency, cache-miss handling |
+| **Embedded JSON bundle** | UI snapshot inside JSONB | Fetch full structure in one read | Partial-update rules, indexes, migrations, schema checks |
 
-**Đừng đánh đồng snapshot với dữ liệu lặp vô ích.** Chẳng hạn, địa chỉ giao hàng hoặc giá bán được chốt tại thời điểm đặt hàng là **bằng chứng lịch sử**. Dù dữ liệu khách hàng hoặc giá niêm yết thay đổi về sau, snapshot đơn hàng có thể phải giữ nguyên theo hợp đồng nghiệp vụ. Ngược lại, trường `current_customer_name` được sao chép để hiển thị tên mới nhất là dữ liệu dẫn xuất cần đồng bộ khi tên khách đổi.
+**Do not confuse snapshots with useless duplication.** For example, a shipping address or unit price locked at order placement is **historical evidence**. Even if the customer record or list price changes later, the order snapshot may be contractually required to stay unchanged. Conversely, copying `current_customer_name` solely to display the latest name is derived data that must sync whenever the customer changes their name.
 
-### Một số kỹ thuật không phải phi chuẩn hóa
+### Techniques That Are Not Denormalization
 
-- **Thêm chỉ mục:** tạo cấu trúc truy cập vật lý nhưng không nhất thiết thay đổi mô hình logic hay lưu thêm một thuộc tính nghiệp vụ.
-- **Phân vùng (partitioning):** tổ chức dữ liệu thành phần để quản lý/truy vấn, không bắt buộc tạo bản sao dẫn xuất.
-- **Đổi cách encode byte hoặc nén:** chủ yếu đổi biểu diễn vật lý.
-- **Lưu sự kiện lịch sử:** có thể là nguồn dữ liệu chính (event sourcing), không mặc định là bản sao dư thừa.
+- **Adding indexes:** creates physical access structures without necessarily changing the logical model or duplicating a business attribute.
+- **Partitioning:** organizes data into segments for management/querying without inherently creating derived copies.
+- **Changing byte encoding or compression:** primarily alters physical representation.
+- **Storing historical events:** can serve as the primary data source (event sourcing), not inherently redundant copies.
 
-Cần xác định rõ đang tối ưu **mô hình logic**, **đường truy vấn**, hay **cơ chế lưu trữ** để đánh giá đúng chi phí.
+Identify clearly whether you are optimizing the **logical model**, **query paths**, or **storage mechanics** to evaluate costs accurately.
 
-## 5. Thêm cột tổng tiền hàng: lợi ích và bất biến mới
+## 5. Adding an Item Total Column: Benefits and New Invariants
 
-Giả sử nhóm chọn lưu tổng tiền hàng trên `orders`:
+Suppose the team chooses to store `items_total` on `orders`:
 
 ~~~sql
 ALTER TABLE orders
 ADD COLUMN items_total NUMERIC(19, 2);
 ~~~
 
-Cột được thêm ở trạng thái nullable để thuận tiện cho quá trình triển khai và điền dữ liệu cũ. Sau khi có quy trình đồng bộ, backfill và kiểm tra, ta mới áp dụng `DEFAULT`, `NOT NULL` và ràng buộc phù hợp cho trạng thái cuối.
+The column is added nullable to ease rollout and historical backfill. Only after synchronization, backfilling, and verification do we apply `DEFAULT`, `NOT NULL`, and relevant constraints for the final state.
 
-Truy vấn trang danh sách sau khi có tổng sẵn trở nên đơn giản:
+The list query with a pre-stored total becomes simple:
 
 ~~~sql
 SELECT id, customer_id, created_at, status, items_total
@@ -187,42 +187,42 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-Từ đây xuất hiện **bất biến (invariant)** mà schema phải duy trì:
+This introduces a new **invariant** that the schema must uphold:
 
 `orders.items_total = SUM(order_lines.quantity × order_lines.unit_price)`
 
-Mặc định với đơn chưa có dòng, tổng là **0**, chứ không phải `NULL`. Nếu ứng dụng chỉ cập nhật `order_lines` mà quên `orders.items_total`, bất biến sẽ bị phá vỡ.
+By default, an order with no lines has a total of **0**, not `NULL`. If the application updates `order_lines` while forgetting `orders.items_total`, the invariant breaks.
 
-Những trường hợp phải được thiết kế đầy đủ:
+Every case must be completely designed:
 
-| Thay đổi dòng hàng | Tác động đúng lên tổng |
+| Order Line Change | Correct Effect on Total |
 | --- | --- |
-| Thêm dòng giá trị `+60.000` | Tăng `items_total` 60.000 |
-| Xóa dòng giá trị `50.000` | Giảm `items_total` 50.000 |
-| Sửa số lượng từ 2 lên 3, đơn giá 125.000 | Tăng `items_total` 125.000 |
-| Đổi đơn giá dòng từ 20.000 lên 18.000, số lượng 3 | Giảm `items_total` 6.000 |
-| Rollback thao tác dòng hàng | Mọi thay đổi tổng liên quan phải rollback cùng |
-| Xóa cả đơn theo chính sách hợp lệ | Xử lý dữ liệu con và tổng theo quan hệ/ràng buộc đã chọn |
+| Add line worth `+60.000` | Increase `items_total` by 60.000 |
+| Delete line worth `50.000` | Decrease `items_total` by 50.000 |
+| Change quantity from 2 to 3 at price 125.000 | Increase `items_total` by 125.000 |
+| Change unit price from 20.000 to 18.000 with qty 3 | Decrease `items_total` by 6.000 |
+| Rollback of line operation | All related total updates must roll back together |
+| Delete entire order per valid policy | Handle child rows and totals per chosen relations/constraints |
 
-Một thay đổi có thể tác động **nhiều bản ghi nguồn**, nên không thể coi việc tính tổng là giá trị tự động từ một cột cùng hàng. Trong PostgreSQL, **generated column** hỗ trợ biểu thức trong hàng theo giới hạn của hệ quản trị, không thay thế việc tổng hợp `SUM` trên bảng khác.
+One change can impact **multiple source records**, so the total cannot be treated as a single-row computed column. In PostgreSQL, **generated columns** support intra-row expressions within DBMS limits and do not replace `SUM` aggregations across another table.
 
-### Tính chính xác của số tiền
+### Monetary Precision
 
-Dùng `NUMERIC/DECIMAL` trong database và `BigDecimal` trong Java cho nghiệp vụ cần chính xác thập phân. Cần thống nhất:
+Use `NUMERIC/DECIMAL` in the database and `BigDecimal` in Java when exact decimal arithmetic is needed. Agree on:
 
-- Đơn vị tiền tệ của tổng.
-- Scale cho đơn giá, tổng và phép nhân số lượng.
-- Quy tắc làm tròn, giảm giá và thuế nếu có.
-- Giới hạn miền giá trị để tránh tràn kiểu/cột.
-- Cách hoàn tiền hoặc giá trị âm nếu nghiệp vụ cho phép.
+- Currency of the total.
+- Scale for unit prices, totals, and quantity multiplication.
+- Rounding rules, discounts, and taxes if applicable.
+- Domain range limits to prevent type/column overflow.
+- How refunds or negative adjustments behave if permitted.
 
-Ví dụ đang giới hạn `items_total` là tiền hàng không âm. Nếu sau này đưa hoàn tiền, điều chỉnh hoặc nhiều loại tiền tệ vào công thức, **phải thay đổi bất biến một cách có chủ đích**, không chỉ sửa một dòng SQL.
+This example limits `items_total` to non-negative item totals. If refunds, adjustments, or multi-currency calculations enter the formula later, **update the invariant intentionally** rather than patching one SQL query.
 
-## 6. Đồng bộ mạnh: cập nhật nguồn và cột dẫn xuất trong một giao dịch
+## 6. Strong Synchronization: Updating Source and Derived Column in One Transaction
 
-Khi tổng phải đúng ngay sau khi thao tác ghi thành công, một cách tiếp cận là **cập nhật dòng hàng và tổng trong cùng transaction của một database**.
+When the total must be accurate immediately after a write succeeds, one approach is **updating order lines and the total in the same single-database transaction**.
 
-Minh họa một thao tác thêm dòng cho đơn `DRAFT`:
+Illustration of adding a line to a `DRAFT` order:
 
 ~~~sql
 BEGIN;
@@ -241,15 +241,15 @@ WHERE id = 42
 COMMIT;
 ~~~
 
-**Đây chỉ là luồng minh họa, không phải script nên thực thi nguyên khối mà không kiểm tra kết quả.** Ứng dụng phải xác nhận `INSERT` thành công và lệnh `UPDATE` ảnh hưởng **đúng một hàng**. Nếu không tìm thấy đơn, sai tenant, đơn đã chốt hoặc có xung đột, cần `ROLLBACK` để không để lại dòng hàng nhưng thiếu phần tổng tương ứng.
+**This is only an illustrative flow, not a script to execute blindly without checking results.** The application must verify `INSERT` succeeded and `UPDATE` affected **exactly one row**. If the order is missing, belongs to the wrong tenant, is already finalized, or conflicts, run `ROLLBACK` so an order line is never left without its total adjustment.
 
-Phép `items_total = items_total + 60000` thực hiện cộng dựa trên giá trị hiện tại trong database. Khi nhiều giao dịch cùng cập nhật một hàng PostgreSQL, khóa hàng và quy tắc isolation của engine điều phối các thay đổi; cách này tránh lỗi phổ biến là đọc tổng về Java, cộng trên một giá trị cũ rồi ghi đè bằng `SET items_total = :stale_value`.
+`items_total = items_total + 60000` adds relative to the current database value. When concurrent transactions update the same PostgreSQL row, row locks and engine isolation rules coordinate changes; this avoids the classic bug of reading the total into Java, adding onto a stale value, and overwriting with `SET items_total = :stale_value`.
 
-**Điều kiện bắt buộc:** mọi đường ghi dữ liệu gốc phải duy trì cùng bất biến. Nếu một batch, script, job hoặc dịch vụ khác sửa `order_lines` mà không cập nhật `orders.items_total`, một transaction riêng lẻ trong đường API không thể giữ hệ thống nhất quán toàn cục.
+**Mandatory condition:** every write path touching source data must preserve the same invariant. If a batch, script, job, or another service modifies `order_lines` without updating `orders.items_total`, a single API transaction cannot keep the system globally consistent.
 
-### Ví dụ Java JDBC theo một transaction
+### Java JDBC Single-Transaction Example
 
-Một phương thức minh họa, giả định `orders.items_total` đã được khởi tạo chính xác và chuyển sang không null:
+Illustrative method, assuming `orders.items_total` has already been initialized accurately and tightened to non-null:
 
 ~~~java
 import java.math.BigDecimal;
@@ -276,7 +276,7 @@ public final class OrderLineWriter {
 
         if (lineNo <= 0 || quantity <= 0 ||
                 unitPrice == null || unitPrice.signum() < 0) {
-            throw new IllegalArgumentException("Dòng hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order line");
         }
 
         BigDecimal normalizedPrice =
@@ -309,7 +309,7 @@ public final class OrderLineWriter {
                     stmt.setBigDecimal(5, normalizedPrice);
 
                     if (stmt.executeUpdate() != 1) {
-                        throw new IllegalStateException("Không chèn được dòng");
+                        throw new IllegalStateException("Failed to insert line");
                     }
                 }
 
@@ -321,7 +321,7 @@ public final class OrderLineWriter {
 
                     if (stmt.executeUpdate() != 1) {
                         throw new IllegalStateException(
-                            "Đơn không tồn tại, sai tenant hoặc không còn DRAFT"
+                            "Order missing, wrong tenant, or no longer DRAFT"
                         );
                     }
                 }
@@ -340,92 +340,92 @@ public final class OrderLineWriter {
 }
 ~~~
 
-Đoạn code dùng Java 17+ (text block), JDBC và `DataSource` được cấu hình sẵn. `tenantId` phải đến từ ngữ cảnh xác thực/phân quyền đáng tin cậy, không chỉ từ giá trị do client tự gửi. Ngoài ra, **đơn giá có thể cần được xác định lại ở server từ quy tắc giá đã được phép áp dụng**, chứ không mù quáng tin một con số từ request.
+This snippet uses Java 17+ (text blocks), JDBC, and a preconfigured `DataSource`. `tenantId` must come from a trusted authentication/authorization context, never solely from client-supplied values. Additionally, **unit prices may need to be resolved server-side from authorized pricing rules** rather than blindly trusting a number in the request.
 
-Ví dụ tập trung vào quy tắc cập nhật tổng và commit; chưa bao gồm xử lý mọi dạng cập nhật/xóa dòng, cơ chế idempotency, API errors, event publishing hoặc cấu hình connection pool. Với pool và framework transaction, vòng đời, trạng thái `autoCommit` và cách trả kết nối phải tuân theo hợp đồng của chúng.
+The example focuses on total updates and commit semantics; it omits handling all line-edit/delete paths, idempotency, API error mapping, event publishing, or connection pool configuration. With pools and transaction frameworks, connection lifecycle, `autoCommit` state, and connection return must obey framework contracts.
 
-**Phân biệt lỗi trước và sau commit:** khi mạng đứt đúng lúc `commit()`, ứng dụng có thể không biết giao dịch đã thành công hay chưa. Thử lại `addLine()` một cách mù quáng có thể tạo xung đột dòng hoặc ghi lặp ở những đường xử lý khác. Nếu cần retry an toàn, thiết kế **idempotency key** cho thao tác nghiệp vụ với ràng buộc unique và kết quả đã lưu.
+**Distinguishing pre-commit vs. post-commit failures:** if the network drops right during `commit()`, the application may not know whether the transaction succeeded. Blindly retrying `addLine()` can trigger line collisions or duplicate writes in other handlers. When safe retries are needed, design an **idempotency key** for the business operation with a unique constraint and stored outcome.
 
-## 7. Giao dịch và đồng thời chưa đủ nếu quy tắc cập nhật không đồng nhất
+## 7. Transactions and Concurrency Are Insufficient if Update Rules Are Inconsistent
 
-Cột tổng là một bản sao dẫn xuất. Để giữ nó đúng trong môi trường nhiều người ghi, cần xác định **ai được phép cập nhật** và cập nhật theo quy tắc nào.
+The total column is a derived copy. To keep it accurate under multiple writers, define **who is allowed to update it** and by what rules.
 
-### Khi sửa hoặc xóa dòng hàng
+### When Editing or Deleting Order Lines
 
-Giả sử dòng hàng có giá trị ban đầu 250.000 và giá trị mới 375.000. Delta đúng là:
+Suppose a line starts at 250.000 and changes to 375.000. The true delta is:
 
 `delta = new_line_amount - old_line_amount = 125.000`
 
-Ứng dụng cần lấy **giá trị cũ trong một transaction có kiểm soát**, cập nhật dòng hàng, cộng delta vào tổng và commit tất cả cùng nhau. Nếu một giao dịch khác sửa dòng trước khi delta được tính xong, cần khóa dòng/đơn hoặc dùng optimistic version để tránh dựa trên trạng thái lỗi thời.
+The application must read the **old value inside a controlled transaction**, update the line, add the delta to the total, and commit together. If another transaction modifies the line before the delta calculation finishes, lock the line/order or use optimistic versioning to avoid acting on stale state.
 
-Một chính sách đơn giản để giảm phức tạp là **khóa bản ghi đơn trước mọi thay đổi ở các dòng của đơn đó**, sau đó sửa dòng và tổng trong cùng transaction. Cách này tuần tự hóa thay đổi theo đơn nhưng có thể giảm thông lượng nếu nhiều request liên tục sửa cùng một đơn. Không nên khóa cả tập dữ liệu lớn hơn mức nghiệp vụ yêu cầu.
+A simple policy to reduce complexity is **locking the parent order row before any modification to its lines**, then updating lines and total in the same transaction. This serializes edits per order, though it can reduce throughput if many requests hammer the same order concurrently. Avoid locking a broader dataset than the business requires.
 
-### Triggers ở database
+### Database Triggers
 
-Một lựa chọn khác là khai báo trigger để khi `order_lines` được thêm, sửa hoặc xóa, database tự cập nhật `orders.items_total`. Lợi ích là các đường ghi SQL hợp lệ cùng đi qua trigger. Nhưng trigger:
+Another option is defining triggers so whenever `order_lines` is inserted, updated, or deleted, the database automatically updates `orders.items_total`. The advantage is that all valid SQL write paths go through the trigger. However, triggers:
 
-- Phải tính đúng delta cho cả `INSERT`, `UPDATE` và `DELETE`.
-- Phải xét thứ tự, khóa, transaction, các trường hợp bulk load.
-- Có thể tạo logic khó nhìn từ mã Java và tăng chi phí ghi.
-- Cần kiểm thử trên DB engine và phiên bản cụ thể.
+- Must compute deltas accurately across `INSERT`, `UPDATE`, and `DELETE`.
+- Must account for execution order, locking, transactions, and bulk loads.
+- Can hide logic away from Java code and add per-write overhead.
+- Must be tested on the specific DB engine and version.
 
-Trigger không tự giải quyết lỗi nghiệp vụ nếu công thức không rõ, dữ liệu cũ sai hoặc có nhiều database độc lập.
+Triggers do not fix business bugs if formulas are ambiguous, legacy data is dirty, or multiple independent databases exist.
 
-### Optimistic locking và phiên bản
+### Optimistic Locking and Versioning
 
-Nếu Java/JPA quản lý entity với `@Version` hoặc cột `version`, ứng dụng có thể phát hiện một số xung đột khi hai transaction sửa cùng bản ghi. Nhưng cần tránh vừa áp optimistic locking tại entity vừa có batch SQL cập nhật trực tiếp bỏ qua cơ chế phiên bản, khiến đường ghi không đồng nhất.
+If Java/JPA manages entities with `@Version` or a `version` column, the application can detect certain conflicts when two transactions edit the same record. Avoid mixing entity-level optimistic locking with batch SQL statements that bypass version checks, leaving write paths inconsistent.
 
-Mức isolation cao hơn không thay thế bất biến: nếu code chỉ cập nhật dòng và quên tổng thì dù transaction ở mức SERIALIZABLE, dữ liệu dẫn xuất vẫn có thể sai.
+Higher isolation levels do not replace invariants: if code updates lines and forgets the total, even `SERIALIZABLE` transactions still produce wrong derived data.
 
-## 8. Đồng bộ bất đồng bộ: read model, event và eventual consistency
+## 8. Asynchronous Sync: Read Models, Events, and Eventual Consistency
 
-Trong nhiều hệ thống, bảng chuyên để phục vụ màn hình hoặc tìm kiếm có thể được cập nhật **sau** khi giao dịch nguồn commit.
+In many systems, tables dedicated to UI screens or search can be updated **after** the source transaction commits.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
-    A["API ghi đơn và dòng hàng"] --> B[("DB nguồn sự thật")]
-    B --> C["Outbox event cùng transaction"]
+    A["API writes order and lines"] --> B[("Source-of-truth DB")]
+    B --> C["Outbox event in same transaction"]
     C --> D["Worker / message relay"]
     D --> E["Projection / read model"]
-    E --> F["API đọc danh sách / tìm kiếm"]
+    E --> F["List / search read API"]
 ~~~
 
-Đường đi này thường gặp trong **CQRS** hoặc hệ thống có read model tách biệt. Thay vì bắt mọi thay đổi nghiệp vụ cập nhật ngay nhiều nơi, ứng dụng có thể:
+This pipeline is common in **CQRS** or systems with separated read models. Instead of forcing every business change to synchronously update multiple stores, the application can:
 
-1. Ghi dữ liệu gốc cùng một bản ghi **outbox** trong cùng transaction database.
-2. Một worker lấy event từ outbox rồi gửi đến hệ thống xử lý.
-3. Consumer cập nhật projection, cache hoặc search index.
-4. Đường đọc chuyên dụng truy vấn read model.
+1. Persist source data together with an **outbox** record inside the same database transaction.
+2. Have a worker read events from the outbox and dispatch them.
+3. Have consumers update projections, caches, or search indexes.
+4. Route dedicated read paths to query the read model.
 
-Lợi ích là giảm phụ thuộc tức thời giữa giao dịch ghi và kho đọc, có thể mở rộng độc lập và tối ưu truy vấn. Đổi lại, **dữ liệu đọc có thể trễ** so với dữ liệu gốc.
+The benefit is decoupling write transactions from read stores, enabling independent scaling and query tuning. The trade-off is that **read data can lag behind** source data.
 
-### Định nghĩa rõ độ trễ được chấp nhận
+### Explicitly Define Acceptable Staleness
 
-Thay vì nói chung “nhất quán cuối cùng”, hãy viết hợp đồng:
+Instead of vaguely saying "eventual consistency," write a concrete contract:
 
-> Sau khi cập nhật đơn thành công, chi tiết đơn ở kho nguồn phản ánh thay đổi ngay theo mức isolation đã quy định. Trang danh sách tổng hợp có thể chậm tối đa 5 giây trong điều kiện hoạt động bình thường; nếu projection lỗi, hệ thống hiển thị trạng thái đang cập nhật hoặc đọc từ nguồn theo chính sách.
+> After an order update succeeds, order details in the source store reflect the change immediately under the defined isolation level. The aggregated list page may lag by up to 5 seconds under normal operation; if the projection fails, the system displays an updating indicator or falls back to reading from the source per policy.
 
-Mức 5 giây chỉ là **ví dụ yêu cầu**, cần đo thực tế và có chiến lược khi vượt ngưỡng. Với nghiệp vụ chuyển tiền, hạn mức tín dụng hoặc giữ chỗ, không được mặc định rằng tổng trễ vài giây cũng chấp nhận được.
+Five seconds is just an **example requirement**; measure real latencies and define behavior when breached. For money transfers, credit limits, or seat reservations, never assume a few seconds of lag is acceptable.
 
-### Event có thể bị lặp hoặc đến sai thứ tự
+### Events Can Arrive Duplicated or Out of Order
 
-Một hệ thống truyền event có retry thường có thể giao **ít nhất một lần (at-least-once)**. Consumer phải xử lý:
+Event delivery with retries typically provides **at-least-once** semantics. Consumers must handle:
 
-- **Chống lặp** bằng `event_id` hoặc `operation_id` đã xử lý.
-- **Thứ tự** theo khóa thực thể/stream và version nguồn.
-- **Khôi phục** projection từ snapshot hoặc dữ liệu nguồn khi bỏ lỡ sự kiện.
-- **Tự đối soát** thay vì tin rằng mọi sự kiện đã được xử lý đúng.
-- **Quyền đọc dữ liệu** trên projection giống hoặc chặt hơn nguồn khi cần.
+- **Deduplication** using processed `event_id` or `operation_id`.
+- **Ordering** by entity/stream key and source version.
+- **Recovery** of projections from snapshots or source data when events are missed.
+- **Self-reconciliation** instead of assuming every event processed cleanly.
+- **Read permissions** on projections matching or stricter than the source where needed.
 
-Ví dụ nếu consumer nhận hai lần sự kiện `OrderLineAdded(+60000)` mà chỉ làm `total += 60000`, tổng sẽ bị cộng đôi. Có thể lưu `event_id` với ràng buộc unique trong cùng transaction cập nhật read model, hoặc xây dựng projection từ phiên bản trạng thái được tính lại. Không thể chỉ thêm message queue rồi tuyên bố đã đồng bộ chính xác.
+For instance, if a consumer receives `OrderLineAdded(+60000)` twice and naively runs `total += 60000`, the total gets double-counted. Persist `event_id` with a unique constraint inside the same transaction updating the read model, or rebuild projections from recomputed versioned state. Adding a message queue alone does not guarantee accurate synchronization.
 
-## 9. Materialized view và bảng tổng hợp: chọn đúng thời điểm làm mới
+## 9. Materialized Views and Summary Tables: Choosing Refresh Timing
 
-Khi một truy vấn phân tích nhiều đơn hàng phức tạp hoặc có tải đọc cao, cơ sở dữ liệu có thể duy trì **materialized view**.
+When an analytical query across many orders is expensive or heavily read, the database can maintain a **materialized view**.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE MATERIALIZED VIEW order_items_totals AS
@@ -439,7 +439,7 @@ CREATE UNIQUE INDEX uq_order_items_totals_id
 ON order_items_totals (order_id);
 ~~~
 
-Đọc:
+Reading:
 
 ~~~sql
 SELECT order_id, items_total
@@ -447,82 +447,82 @@ FROM order_items_totals
 WHERE order_id = 42;
 ~~~
 
-Materialized view lưu kết quả truy vấn để đọc nhanh, nhưng **PostgreSQL không tự làm mới nó theo mỗi lần thay đổi ở bảng nguồn**. Cần chủ động chọn chính sách refresh:
+A materialized view caches query results for fast reads, yet **PostgreSQL does not automatically refresh it on every source table change**. You must explicitly choose a refresh policy:
 
 ~~~sql
 REFRESH MATERIALIZED VIEW order_items_totals;
 ~~~
 
-Mức độ dữ liệu cũ phụ thuộc thời điểm refresh. `REFRESH MATERIALIZED VIEW CONCURRENTLY` có các điều kiện riêng (ví dụ unique index phù hợp, view đã được populate); nó không phải lời hứa cập nhật tức thời và có chi phí vận hành.
+Staleness depends on refresh frequency. `REFRESH MATERIALIZED VIEW CONCURRENTLY` has prerequisites (such as an eligible unique index and an already populated view); it is not instant synchronization and carries operational overhead.
 
-Với truy vấn cần gần thời gian thực và bảng lớn, một **bảng tổng hợp được cập nhật tăng dần bằng event/transaction** có thể phù hợp hơn việc refresh toàn bộ materialized view. Nhưng bảng tổng hợp tự quản lý đòi hỏi cơ chế đồng bộ, versioning và phục hồi phức tạp hơn.
+For queries needing near-real-time freshness on large tables, a **summary table updated incrementally via events/transactions** may fit better than refreshing an entire materialized view. Self-managed summary tables require more complex synchronization, versioning, and recovery logic.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **View thường:** biểu thức truy vấn, không phải bản sao tổng được lưu vật lý theo nghĩa materialized view.
-- **Materialized view:** kết quả được lưu và cần refresh.
-- **Cột tổng trong bảng gốc:** cập nhật theo đường ghi hoặc trigger.
-- **Read model ngoại vi:** dữ liệu nằm tại kho khác, có thể trễ và cần cơ chế phát sự kiện đáng tin cậy.
+- **Standard view:** a stored query expression, not a materialized physical copy of totals.
+- **Materialized view:** persisted query results requiring explicit refreshes.
+- **Total column on source table:** updated along write paths or via triggers.
+- **External read model:** data stored in another store, potentially lagging and needing reliable event delivery.
 
-## 10. Đọc nhanh hơn có thể khiến ghi chậm hơn
+## 10. Faster Reads Can Make Writes Slower
 
-Phi chuẩn hóa không miễn phí. Khi thêm `orders.items_total`, một lệnh thêm dòng hàng cần cập nhật thêm hàng cha. Nếu nhiều người cùng ghi vào **một đơn hàng nóng**, hàng cha trở thành điểm tranh chấp.
+Denormalization is not free. Adding `orders.items_total` means inserting an order line also updates the parent row. If many writers touch **one hot order**, the parent row becomes a contention point.
 
-### Chi phí thường phát sinh
+### Typical Incurred Costs
 
-| Chi phí | Ví dụ |
+| Cost | Example |
 | --- | --- |
-| **Write amplification** | Một thao tác dòng hàng còn ghi hàng cha, index, WAL, replica |
-| **Hot row / lock contention** | Nhiều transaction chờ cập nhật cùng `orders.id` |
-| **Dung lượng và index** | Cột tổng, bảng đọc, materialized view và index tăng dung lượng |
-| **Độ trễ ghi** | Tính toán, khóa và xác nhận nhiều thay đổi trước commit |
-| **Độ phức tạp khi đổi schema** | Một trường đổi tên phải cập nhật source, projection và consumer |
-| **Rủi ro dữ liệu cũ** | Cache/read model không cập nhật kịp hoặc bỏ lỡ event |
-| **Vận hành/khôi phục** | Rebuild projection và đối soát khi triển khai/sự cố |
+| **Write amplification** | One line operation also writes parent row, indexes, WAL, replicas |
+| **Hot row / lock contention** | Concurrent transactions waiting to update the same `orders.id` |
+| **Storage and indexes** | Extra total columns, read tables, materialized views, and indexes consume space |
+| **Write latency** | Extra computation, locking, and flushing before commit |
+| **Schema change complexity** | Renaming a field touches source, projections, and consumers |
+| **Stale-data risk** | Caches/read models fall behind or drop events |
+| **Operations / recovery** | Rebuilding projections and reconciling after deployments/incidents |
 
-Có những trường hợp bản tổng thậm chí không làm đọc nhanh hơn đáng kể vì truy vấn chuẩn hóa đã được index tốt và chỉ xử lý vài dòng.
+Sometimes a pre-stored total does not even speed reads noticeably because normalized queries with good indexes already process only a handful of rows.
 
-### Đánh giá bằng cùng workload
+### Evaluate Using the Same Workload
 
-Trước và sau khi thay đổi, nên dùng cùng:
+Before and after the change, test with the same:
 
-- Số bản ghi, phân phối kích thước đơn và tỷ lệ đơn có nhiều dòng.
-- Tỷ lệ đọc/ghi và các tình huống sửa/xóa dòng hàng.
-- Mức đồng thời, đặc biệt là số request cùng sửa một đơn.
-- SLO p50/p95/p99 của API đọc **và** API ghi, RPS thành công và tỷ lệ lỗi.
-- Cấu hình tài nguyên database, connection pool, kích thước cache, index và replication.
-- Kiểm tra tính đúng đắn của tổng sau khi có lỗi, retry và concurrent update.
+- Record counts, order size distribution, and share of large orders.
+- Read/write ratio and line edit/delete patterns.
+- Concurrency level, especially concurrent edits to the same order.
+- p50/p95/p99 SLOs for read **and** write APIs, successful RPS, and error rates.
+- Database resources, connection pools, cache sizes, indexes, and replication setup.
+- Correctness verification of totals after errors, retries, and concurrent updates.
 
-Kết luận “đọc nhanh gấp đôi” không đủ nếu ghi chậm nghiêm trọng, sai lệch dữ liệu tăng hoặc khả năng phục hồi bị suy giảm. Việc chấp nhận đánh đổi phải dựa vào mục tiêu hệ thống, bao gồm tính đúng đắn.
+"Reads got twice as fast" is insufficient if writes degraded severely, drift increased, or recoverability suffered. Trade-offs must serve overall system goals, including correctness.
 
-## 11. Migration an toàn khi bổ sung dữ liệu dẫn xuất
+## 11. Safe Migration When Adding Derived Data
 
-Thêm một cột tổng vào bảng đã có hàng triệu đơn cần nhiều bước hơn một lệnh `ALTER TABLE`. Nếu áp `NOT NULL DEFAULT 0` rồi coi toàn bộ dữ liệu cũ có tổng bằng 0, giá trị đọc sẽ sai với những đơn đã có dòng.
+Adding a total column to a table with millions of existing orders takes more than one `ALTER TABLE`. Applying `NOT NULL DEFAULT 0` and treating all legacy orders as having total 0 produces wrong values for orders that already have lines.
 
-Một quy trình triển khai theo giai đoạn:
+A phased rollout:
 
-### Bước 1 — Chốt quy tắc nguồn và bất biến
+### Step 1 — Lock Down Source Rules and Invariants
 
-Ghi rõ `items_total` là tổng các dòng hàng, làm tròn ra sao, đơn vị tiền là gì và trường hợp dữ liệu hỏng xử lý thế nào. Xác định **nguồn sự thật** (ở đây là `order_lines`), chủ sở hữu cập nhật và các đường ghi cần thay đổi.
+Document that `items_total` equals the sum of order lines, rounding rules, currency, and how corrupt data is handled. Identify the **source of truth** (`order_lines` here), the update owner, and all write paths needing changes.
 
-### Bước 2 — Mở rộng schema, chưa chuyển người đọc
+### Step 2 — Expand Schema Without Switching Readers Yet
 
 ~~~sql
 ALTER TABLE orders
 ADD COLUMN items_total NUMERIC(19, 2);
 ~~~
 
-Giá trị của đơn cũ là `NULL` cho đến khi backfill. Trong giai đoạn chuyển đổi, đường đọc có thể tạm tính lại từ dữ liệu nguồn khi `items_total IS NULL`, nhưng phải ghi rõ cách fallback.
+Legacy orders hold `NULL` until backfilled. During transition, readers can fall back to computing from source rows when `items_total IS NULL`, with explicit fallback rules.
 
-### Bước 3 — Triển khai đường ghi giữ đồng bộ
+### Step 3 — Deploy Synchronized Write Paths
 
-Sửa tất cả mã tạo/sửa/xóa dòng hàng để cập nhật `items_total` trong transaction tương ứng, hoặc triển khai trigger/kỹ thuật đồng bộ thích hợp. Với đơn mới, khởi tạo tổng đúng bằng 0 trước khi thêm dòng.
+Update all code creating/editing/deleting order lines to update `items_total` in the corresponding transaction, or deploy appropriate triggers/sync mechanisms. For new orders, initialize the total to 0 before adding lines.
 
-**Cần lập kế hoạch race với backfill:** một job điền tổng có thể đọc các dòng cũ trong lúc người dùng thêm dòng mới. Nếu không khóa/điều phối theo từng đơn hoặc dùng version, giá trị do backfill ghi có thể đè lên cập nhật mới. Chọn rõ quy tắc khóa, phân đoạn dữ liệu, kiểm tra version và thứ tự triển khai để tránh tình huống này.
+**Plan for races with backfill:** a backfill job can read old lines while a user adds a new line. Without per-order locking/coordination or version checks, backfill can overwrite fresh updates. Decide locking rules, data sharding, version checks, and deployment sequence upfront to prevent this.
 
-### Bước 4 — Backfill theo lô
+### Step 4 — Backfill in Batches
 
-Ví dụ minh họa về cách tính lại tổng cho một khoảng ID trong PostgreSQL:
+Illustrative batch recalculation over an ID range in PostgreSQL:
 
 ~~~sql
 UPDATE orders AS o
@@ -534,11 +534,11 @@ SET items_total = COALESCE((
 WHERE o.id BETWEEN 1000 AND 1999;
 ~~~
 
-Với bảng lớn, chia lô nhỏ và quan sát lock, I/O, replication lag và độ trễ API. **Không coi lệnh trên tự an toàn dưới ghi đồng thời**: nó cần được chạy theo cơ chế điều phối/khóa đã quyết định ở bước 3 hoặc trong cửa sổ bảo trì phù hợp. Cũng phải bảo đảm backfill không thay thế các giá trị tổng mới bằng dữ liệu cũ.
+For large tables, use small batches and watch locks, I/O, replication lag, and API latency. **Do not treat the statement above as automatically safe under concurrent writes**: run it under the coordination/locking strategy chosen in step 3 or within an appropriate maintenance window. Ensure backfill never overwrites newer totals with stale calculations.
 
-### Bước 5 — Đối soát và chốt ràng buộc
+### Step 5 — Reconcile and Tighten Constraints
 
-Tìm các đơn có tổng lưu sẵn khác giá trị tính từ nguồn:
+Find orders whose stored total differs from the source-derived total:
 
 ~~~sql
 SELECT o.id,
@@ -556,7 +556,7 @@ WHERE o.items_total IS DISTINCT FROM COALESCE((
 ), 0);
 ~~~
 
-Với bảng lớn, câu truy vấn minh họa này có thể tốn tài nguyên; cần chạy theo phạm vi/lô, trên môi trường cho phép và đo chi phí. Khi tất cả đơn có tổng đúng, chính sách giữ đồng bộ đã được kiểm chứng và không còn `NULL` ngoài ý muốn, có thể áp:
+On large tables, this illustrative query can be resource-heavy; run it in bounded ranges/batches in an allowed environment and measure cost. Once every order has an accurate total, sync is verified, and no unexpected `NULL`s remain, tighten constraints:
 
 ~~~sql
 ALTER TABLE orders
@@ -570,151 +570,151 @@ ADD CONSTRAINT ck_orders_items_total_nonnegative
 CHECK (items_total >= 0);
 ~~~
 
-Áp `NOT NULL` và `CHECK` không tự chứng minh tổng luôn bằng `SUM` của bảng con. Bất biến **xuyên bảng** vẫn phải được bảo vệ bởi transaction, trigger hoặc cơ chế đồng bộ do thiết kế chọn.
+Enforcing `NOT NULL` and `CHECK` does not prove the total always equals the child table's `SUM`. The **cross-table** invariant must still be enforced by transactions, triggers, or the chosen sync mechanism.
 
-### Bước 6 — Chuyển người đọc và theo dõi
+### Step 6 — Switch Readers and Monitor
 
-Sau khi dữ liệu cũ được đối soát, đường đọc mới lấy `items_total` trực tiếp. Theo dõi chênh lệch giữa tổng nguồn và tổng dẫn xuất, thời gian cập nhật, lỗi transaction, lock wait và thời gian query. Giữ phương án rollback khả thi: có thể chuyển người đọc về phép tính nguồn, nhưng vẫn phải xem xét dữ liệu và schema đã phát hành cho consumer khác.
+Once legacy data is reconciled, new readers read `items_total` directly. Monitor discrepancies between source and derived totals, update times, transaction errors, lock waits, and query times. Keep rollback viable: readers can revert to computing from source rows, though schema and downstream consumer impacts must still be accounted for.
 
-## 12. Bảo mật, phân quyền và dữ liệu nhạy cảm khi phi chuẩn hóa
+## 12. Security, Authorization, and Sensitive Data When Denormalizing
 
-Sao chép dữ liệu để đọc nhanh hơn đồng nghĩa tạo thêm nơi cần kiểm soát.
+Copying data for faster reads creates more places that must be secured.
 
-Ví dụ một `order_search` sao chép `customer_name`, `email` và `shipping_address` từ nhiều bảng. Nếu quyền truy cập hoặc chính sách lưu giữ thay đổi:
+Suppose `order_search` copies `customer_name`, `email`, and `shipping_address` from multiple tables. If access permissions or retention policies change:
 
-- Dữ liệu trong search index/cache có được xóa, ẩn hoặc cập nhật kịp thời không?
-- Bản đọc có ngăn truy vấn sai tenant không?
-- Việc xóa/mã hóa dữ liệu cá nhân có lan tới projection, bản sao lưu và log không?
-- Có truy vấn nào lấy nhiều trường nhạy cảm hơn mức cần thiết không?
-- Quy trình tái dựng read model có áp đúng quy tắc phân quyền và retention không?
+- Is data in the search index/cache deleted, masked, or updated promptly?
+- Does the read store block cross-tenant queries?
+- Does deleting or encrypting personal data propagate to projections, backups, and logs?
+- Do queries fetch more sensitive fields than necessary?
+- Do read-model rebuilds respect authorization and retention rules?
 
-Trong hệ đa tenant, một read model có thể phải giữ `tenant_id` và truy vấn theo tenant trong mọi đường truy cập. **Sao chép dữ liệu không thay thế kiểm tra quyền**. Có thể giữ ID nghiệp vụ và tạo projection chỉ chứa những trường thực sự cần cho use case, giúp giảm cả dung lượng và rủi ro.
+In multi-tenant systems, read models often must retain `tenant_id` and filter by tenant on every access path. **Copying data never replaces authorization checks**. Retain business IDs and build projections containing only fields strictly required for the use case, reducing both footprint and exposure.
 
-Khi tích hợp với hệ search hoặc cache ngoài database chính, cần chú ý mã hóa truyền/lưu, quyền truy cập dịch vụ, thời gian lưu, idempotency của đồng bộ và khả năng phát hiện bản ghi mồ côi.
+When integrating external search engines or caches outside the primary database, address encryption in transit/at rest, service access controls, TTL/retention, sync idempotency, and orphan-record detection.
 
-## 13. Kiểm thử bất biến, lỗi và khả năng phục hồi
+## 13. Testing Invariants, Failures, and Recoverability
 
-Bất kỳ bản sao dẫn xuất nào cũng nên có cách **kiểm tra và tái dựng** từ dữ liệu nguồn.
+Any derived copy should have a way to be **verified and rebuilt** from source data.
 
-### Kiểm thử tính đúng đắn
+### Correctness Tests
 
-Một bộ kiểm thử có giá trị cần bao gồm:
+A thorough test suite covers:
 
-1. Tạo đơn rỗng: `items_total = 0`.
-2. Thêm hai dòng hàng và xác minh tổng chính xác.
-3. Cập nhật số lượng/đơn giá và cộng đúng delta.
-4. Xóa dòng hàng và trừ đúng delta.
-5. Thử thêm dòng trùng `(order_id, line_no)`: giao dịch lỗi, tổng không thay đổi.
-6. Thử sửa đơn `CONFIRMED`: đường ghi bị từ chối theo chính sách, tổng và dòng hàng giữ nguyên.
-7. Hai request cùng thêm dòng vào một đơn: không có lost update.
-8. Lỗi sau khi cập nhật dòng nhưng trước khi cập nhật tổng: transaction rollback cả hai.
-9. Timeout hoặc mất kết nối lúc commit: retry theo idempotency, không tạo hiệu ứng nghiệp vụ lặp.
-10. Batch/job hoặc importer: vẫn đi qua đường đồng bộ đúng, hoặc có quy trình đối soát.
+1. Creating an empty order: `items_total = 0`.
+2. Adding two lines and verifying the exact total.
+3. Updating quantity/unit price and applying the exact delta.
+4. Deleting a line and subtracting the exact delta.
+5. Attempting a duplicate `(order_id, line_no)`: transaction fails, total unchanged.
+6. Attempting to modify a `CONFIRMED` order: write rejected per policy, total and lines unchanged.
+7. Two concurrent requests adding lines to the same order: no lost updates.
+8. Failure after line update but before total update: transaction rolls back both.
+9. Timeout or connection loss at commit: retry via idempotency without duplicating business effects.
+10. Batch/job or importer: goes through the proper sync path or has reconciliation coverage.
 
-### Kiểm thử projection bất đồng bộ
+### Testing Asynchronous Projections
 
-Với read model tách kho, thử consumer:
+For separate-store read models, test consumers when:
 
-- Nhận cùng event hai lần.
-- Nhận event phiên bản `N+1` trước `N`.
-- Khởi động lại giữa cập nhật projection và đánh dấu event đã xử lý.
-- Không thể kết nối kho đích một thời gian.
-- Phải rebuild lại từ dữ liệu nguồn sau khi mất projection.
+- Receiving the same event twice.
+- Receiving version `N+1` before `N`.
+- Restarting between updating the projection and marking the event processed.
+- Losing connectivity to the target store temporarily.
+- Rebuilding from source data after projection loss.
 
-Kết quả mong đợi là consumer có cơ chế phát hiện và khôi phục; không tuyên bố bảo đảm “exactly once” nếu nền tảng không thực sự cung cấp ngữ nghĩa đó ở cấp nghiệp vụ.
+Expect consumers to detect and recover from issues; never claim "exactly once" unless the platform genuinely provides those semantics at the business level.
 
-### Đối soát trong vận hành
+### Operational Reconciliation
 
-Những chỉ số hữu ích gồm:
+Useful metrics include:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Số bản ghi sai tổng | Cho biết mức lệch giữa dữ liệu nguồn và dẫn xuất |
-| Tuổi bản cập nhật gần nhất | Phát hiện projection/cache không còn mới |
-| Event lag / backlog | Theo dõi tốc độ đồng bộ bất đồng bộ |
-| Duplicate event / failed event | Phát hiện retry và lỗi xử lý |
-| p95/p99 đọc và ghi | Đo lợi ích và giá phải trả sau phi chuẩn hóa |
-| Lock wait, deadlock, transaction duration | Phát hiện tranh chấp khi cập nhật tổng |
-| Kích thước bảng/index/WAL | Đo write amplification và chi phí lưu trữ |
+| Count of mismatched-total records | Shows drift between source and derived data |
+| Age of latest update | Detects stale projections/caches |
+| Event lag / backlog | Tracks asynchronous sync throughput |
+| Duplicate events / failed events | Highlights retries and processing errors |
+| Read and write p95/p99 | Measures benefits and trade-offs after denormalization |
+| Lock wait, deadlock, transaction duration | Spots contention on total updates |
+| Table/index/WAL growth | Measures write amplification and storage cost |
 
-Không nên chỉ giám sát tốc độ đọc; dữ liệu sai mà truy vấn nhanh không phải thành công.
+Do not monitor read speed alone; fast queries returning wrong numbers are not a success.
 
-## 14. Khung quyết định trước khi chấp nhận phi chuẩn hóa
+## 14. Decision Framework Before Approving Denormalization
 
-Có thể sử dụng các câu hỏi sau để thẩm định một đề xuất:
+Use these questions to review a proposal:
 
-| Câu hỏi | Câu trả lời phải có |
+| Question | Required Answer |
 | --- | --- |
-| Đường truy cập nào đang chậm? | API/truy vấn, dữ liệu, p95/p99, tải, kế hoạch thực thi |
-| Đã thử tối ưu mô hình hiện tại chưa? | Index, phân trang, giảm N+1, projection và đo lại |
-| Giá trị sao chép là gì? | Danh sách trường/công thức tổng hợp, kiểu, đơn vị |
-| Nguồn sự thật ở đâu? | Bảng hoặc event stream có trách nhiệm định nghĩa giá trị |
-| Khi nguồn thay đổi, ai cập nhật bản sao? | Service transaction, trigger, materialized refresh hoặc consumer |
-| Được phép trễ bao lâu? | Phân biệt nhất quán tức thời và eventual consistency; SLO freshness |
-| Có bao nhiêu đường ghi? | API, batch, importer, job, công cụ quản trị |
-| Retry và concurrent update xử lý thế nào? | Khóa, version, idempotency và kiểm tra trùng |
-| Đối soát và rebuild thế nào? | Truy vấn so sánh, backfill, công cụ phục hồi, dữ liệu lịch sử |
-| Rủi ro tăng là gì? | Dung lượng, lock, CPU, bảo mật, backup, migration |
-| Tiêu chí chấp nhận thay đổi? | SLO đọc/ghi đạt và bất biến dữ liệu được chứng minh |
+| Which access path is slow? | API/query, data volume, p95/p99, load, execution plan |
+| Was the current model tuned first? | Indexes, pagination, eliminating N+1, projections, and re-measurement |
+| What is the copied value? | Exact field list/aggregation formula, type, units |
+| Where is the source of truth? | Authoritative table or event stream defining the value |
+| When the source changes, who updates the copy? | Service transaction, trigger, materialized refresh, or consumer |
+| How much lag is allowed? | Immediate consistency vs. eventual consistency; freshness SLO |
+| How many write paths exist? | APIs, batches, importers, jobs, admin tools |
+| How are retries and concurrent updates handled? | Locks, versions, idempotency, deduplication |
+| How are reconciliation and rebuilds done? | Comparison queries, backfill, recovery tools, historical data |
+| What risks increase? | Storage, locks, CPU, security, backup, migrations |
+| What are the acceptance criteria? | Read/write SLOs met and data invariants proven |
 
-**Quy trình hợp lý:** nêu nhu cầu truy cập → đo hiện trạng → tối ưu truy vấn/index → thử phi chuẩn hóa trên một phạm vi kiểm soát → xác minh độ đúng → đo lại dưới tải thật → theo dõi và có cách phục hồi.
+**Sound workflow:** state access need → measure baseline → tune queries/indexes → prototype denormalization in a controlled scope → verify correctness → re-measure under realistic load → monitor and ensure recoverability.
 
-Nếu không thể xác định một đường đồng bộ đáng tin, không có cách đối soát hoặc không biết dữ liệu có thể trễ bao lâu, quyết định phi chuẩn hóa chưa đủ cơ sở để đưa vào sản xuất.
+If you cannot identify a reliable sync path, have no reconciliation mechanism, or do not know how stale data can get, denormalization is not ready for production.
 
-## 15. Các nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-**“Phi chuẩn hóa luôn nhanh hơn chuẩn hóa.”** Không. Nó có thể giảm chi phí đọc nhưng tăng ghi, lock, index và công việc vận hành; lợi ích phụ thuộc workload.
+**"Denormalization is always faster than normalization."** No. It can reduce read cost while increasing write, locking, index, and operational costs; net gains depend on workload.
 
-**“JOIN chậm nên phải sao chép mọi trường vào một bảng.”** Không. Trước tiên cần kiểm tra điều kiện lọc, chỉ mục, phân trang và query planner.
+**"JOINs are slow so copy all fields into one table."** No. Check filters, indexes, pagination, and query plans first.
 
-**“Đã có transaction thì các bản sao ở hai database tự đồng bộ.”** Không. Transaction cục bộ không mặc nhiên bao trùm các kho độc lập; cần outbox, consumer, idempotency và đối soát khi chọn cập nhật bất đồng bộ.
+**"Transactions automatically keep copies in two databases synchronized."** No. Local transactions do not span independent stores automatically; asynchronous updates need outbox, consumers, idempotency, and reconciliation.
 
-**“Trường tính toán chỉ cần cập nhật lúc INSERT.”** Sai. Còn sửa, xóa, rollback, nhập dữ liệu, thay nghiệp vụ và xử lý retry.
+**"Computed fields only need updating on INSERT."** Wrong. Updates, deletes, rollbacks, imports, business changes, and retries also apply.
 
-**“Cột tổng `NOT NULL` bảo đảm tổng đúng.”** Sai. Nó chỉ chặn `NULL`; không chứng minh sự bằng nhau với dữ liệu nguồn ở bảng khác.
+**"Making a total column `NOT NULL` ensures the total is right."** Wrong. It only blocks `NULL`; it does not prove equality with source rows in another table.
 
-**“Giá sản phẩm trong dòng đơn luôn phải theo giá hiện tại.”** Không. Giá tại thời điểm bán có thể là snapshot nghiệp vụ bắt buộc phải giữ, khác với bản sao của giá hiện hành.
+**"Product prices on order lines must always match current prices."** No. Price at sale time can be a mandatory historical snapshot, distinct from copying current catalog prices.
 
-**“Mỗi event chỉ đến một lần.”** Không được mặc định. Nhiều hệ messaging có thể gửi lặp hoặc thay đổi thứ tự; read model cần thiết kế đúng.
+**"Every event arrives once."** Never assume this. Many messaging systems deliver duplicates or reorder messages; read models must handle both.
 
-**“Đã lưu projection nên không cần nguồn gốc.”** Sai. Không có nguồn sự thật và cách tái dựng, lỗi đồng bộ hoặc thay schema sẽ rất khó khắc phục.
+**"Since we saved the projection, we no longer need the source."** Wrong. Without a source of truth and rebuild path, sync bugs or schema changes become very hard to recover from.
 
-**“Cập nhật `items_total = :newValue` từ một giá trị đọc trước luôn an toàn.”** Không. Hai request đồng thời có thể ghi đè kết quả của nhau; cần thiết kế khóa, điều kiện/version hoặc cộng delta trong transaction.
+**"Updating `items_total = :newValue` from a previously read value is always safe."** No. Concurrent requests can overwrite each other; use locks, version conditions, or delta additions inside transactions.
 
-## 16. Câu hỏi tự kiểm tra và bài tập
+## 16. Self-Check Questions and Exercises
 
-**Câu 1.** Bảng `orders` chỉ có khóa đơn; `order_lines` có nhiều dòng. API liệt kê 20 đơn phải tính `SUM` cho 20 đơn. Có nên lập tức thêm cột `items_total`?
+**Q1.** `orders` holds only the order key; `order_lines` holds many lines. An API listing 20 orders must compute `SUM` for those 20 orders. Should you immediately add `items_total`?
 
-**Đáp án:** Chưa. Trước tiên cần đo bottleneck, phân trang đúng, kiểm tra index trên `order_lines.order_id` và loại bỏ N+1. Chỉ cân nhắc thêm bản sao khi có lợi ích rõ và cơ chế giữ tổng đúng.
+**Answer:** Not yet. First measure the bottleneck, paginate properly, verify indexes on `order_lines.order_id`, and eliminate N+1 queries. Add duplicated totals only when clear benefits exist alongside a reliable sync mechanism.
 
-**Câu 2.** Đơn 42 có tổng 300.000, một request thêm dòng 60.000; request khác thêm dòng 40.000. Nếu cả hai đọc 300.000 về Java rồi lần lượt ghi 360.000 và 340.000, lỗi gì xảy ra?
+**Q2.** Order 42 has total 300.000; one request adds a 60.000 line while another adds a 40.000 line. If both read 300.000 into Java and write 360.000 and 340.000 respectively, what bug occurs?
 
-**Đáp án:** Lost update; tổng có thể là 340.000 thay vì 400.000. Cần cập nhật delta có kiểm soát trong database/transaction hoặc chiến lược version/lock thích hợp.
+**Answer:** Lost update; the total can end up as 340.000 instead of 400.000. Use controlled delta updates in the database/transaction or proper version/locking strategies.
 
-**Câu 3.** Một đơn có `items_total = 360.000`, nhưng tổng tính từ các dòng là 300.000. Đâu là dữ liệu có thẩm quyền?
+**Q3.** An order has `items_total = 360.000`, while summing its lines gives 300.000. Which is authoritative?
 
-**Đáp án:** Phải theo hợp đồng đã chốt. Trong ví dụ bài học, `order_lines` là nguồn sự thật; `items_total` là dữ liệu dẫn xuất cần đối soát và sửa. Không tự chọn giá trị 360.000 vì nó đọc nhanh hơn.
+**Answer:** Follow the agreed contract. In this lesson's example, `order_lines` is the source of truth; `items_total` is derived data needing reconciliation and repair. Never pick 360.000 simply because it reads faster.
 
-**Câu 4.** Một dịch vụ ghi đơn vào PostgreSQL, worker đồng bộ sang search index sau 2 giây. Trang tìm kiếm trả dữ liệu cũ trong khoảng đó có nhất thiết là lỗi không?
+**Q4.** A service writes an order to PostgreSQL and a worker syncs to a search index 2 seconds later. Is it necessarily a bug if the search page returns stale data during that window?
 
-**Đáp án:** Phụ thuộc SLO freshness và hợp đồng nghiệp vụ. Nếu hệ thống công bố eventual consistency với mức trễ phù hợp, đây có thể là hành vi dự kiến. Nếu trang yêu cầu read-after-write ngay lập tức, phải chọn cách đọc/đồng bộ khác.
+**Answer:** It depends on freshness SLOs and the business contract. If eventual consistency with a bounded lag is documented, this may be expected behavior. If the page requires immediate read-after-write, choose a different read/sync design.
 
-**Câu 5.** Một consumer nhận `OrderLineAdded(+60.000)` hai lần. Nên làm gì để tránh tổng projection tăng 120.000?
+**Q5.** A consumer receives `OrderLineAdded(+60.000)` twice. How do you prevent the projection total from increasing by 120.000?
 
-**Đáp án:** Xử lý event idempotent, chẳng hạn lưu `event_id` đã xử lý bằng unique constraint trong cùng transaction cập nhật projection; kết hợp kiểm tra thứ tự/version và cơ chế tái dựng khi cần.
+**Answer:** Process events idempotently—for example, persist processed `event_id` with a unique constraint in the same transaction updating the projection, paired with order/version checks and rebuild capability.
 
-**Câu 6.** Tại sao áp `DEFAULT 0` cho cột tổng trên bảng có dữ liệu cũ chưa chứng minh migration đã hoàn tất?
+**Q6.** Why does setting `DEFAULT 0` on a total column in a table with legacy rows not prove the migration is complete?
 
-**Đáp án:** Đơn cũ có dòng hàng không có tổng bằng 0. Cần backfill từ nguồn, đối soát, bảo vệ race với ghi đồng thời và chỉ chuyển đường đọc sau khi kết quả đạt.
+**Answer:** Legacy orders with existing lines do not have a total of 0. You must backfill from source rows, reconcile, guard against concurrent write races, and switch readers only after verification passes.
 
-**Bài tập A — xác định nhu cầu:** Thiết kế một trang “10 sản phẩm bán chạy nhất tuần” có dữ liệu lớn. Hãy viết truy vấn chuẩn hóa trước, kiểm tra index và xác định khi nào nên duy trì bảng tổng hợp theo ngày. Nêu độ trễ dữ liệu cho phép, khóa tổng hợp và cách xử lý đơn hàng hủy.
+**Exercise A — Identify requirements:** Design a "Top 10 best-selling products this week" page over a large dataset. Write the normalized query first, inspect indexes, and determine when a daily summary table is warranted. State acceptable data lag, aggregation keys, and how cancelled orders are handled.
 
-**Bài tập B — tính delta:** Một dòng có `quantity = 3`, `unit_price = 40.000`. Người dùng sửa thành `quantity = 5`, `unit_price = 38.000`. Tính delta của `items_total`, đề xuất SQL/transaction bảo đảm dòng và tổng đổi cùng nhau.
+**Exercise B — Compute deltas:** A line has `quantity = 3`, `unit_price = 40.000`. A user changes it to `quantity = 5`, `unit_price = 38.000`. Compute the `items_total` delta and propose SQL/transactions ensuring line and total update together.
 
-**Gợi ý:** Giá trị cũ `120.000`, mới `190.000`, delta `+70.000`. Nếu giữ giá trị cũ không được bảo vệ bằng khóa hoặc version, giao dịch khác có thể đã sửa dòng trước khi áp delta.
+**Hint:** Old amount `120.000`, new `190.000`, delta `+70.000`. If the old value is not protected by locks or versions, another transaction could modify the line before the delta applies.
 
-**Bài tập C — migration đang có tải:** Bảng `orders` có 20 triệu hàng, nhiều request tạo dòng đơn hàng mỗi phút. Thiết kế kế hoạch thêm `items_total` theo các bước mở rộng schema, dual-write/trigger, backfill theo lô, đối soát, chốt ràng buộc, chuyển đọc và rollback. Nêu rõ cách tránh job backfill ghi đè dữ liệu mới.
+**Exercise C — Migration under live load:** `orders` has 20 million rows with constant line-item writes every minute. Design a plan to add `items_total` covering schema expansion, dual-write/triggers, batched backfill, reconciliation, tightening constraints, switching reads, and rollback. Explain explicitly how to stop the backfill job from overwriting fresh writes.
 
-**Bài tập D — read model tách kho:** Dùng outbox để tạo một bảng tìm kiếm đơn hàng trong kho khác. Hãy thiết kế event ID, version theo đơn, consumer chống lặp, theo dõi lag và quy trình rebuild sau khi cache/index bị xóa.
+**Exercise D — Separate-store read model:** Use an outbox to maintain an order search table in another store. Design event IDs, per-order versions, deduplicating consumers, lag monitoring, and a rebuild procedure after the cache/index is wiped.
 
-Trong thiết kế persistence cho Java, **phi chuẩn hóa có chủ đích** là quyết định lưu thêm một biểu diễn để phục vụ truy cập đã được xác định và đo lường. Giá trị của nó chỉ bền vững khi nhóm giữ rõ **nguồn sự thật**, **bất biến**, **đường đồng bộ**, **mức trễ cho phép**, **cách đối soát và khả năng phục hồi**. Khi những điều này được thiết kế cùng truy vấn, chỉ mục và giao dịch, hệ thống có thể đạt hiệu năng tốt hơn mà vẫn bảo vệ tính đúng đắn của dữ liệu.
+In Java persistence design, **intentional denormalization** is a deliberate decision to store an extra representation to serve measured, well-defined access needs. Its value remains sustainable only when the team tracks the **source of truth**, **invariants**, **sync paths**, **acceptable staleness**, **reconciliation**, and **recovery**. When designed alongside queries, indexes, and transactions, systems gain performance without sacrificing data correctness.

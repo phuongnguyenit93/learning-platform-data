@@ -1,24 +1,24 @@
-# Consumer group protocol mới và khác biệt với classic protocol
+# The New Consumer Group Protocol and Differences from Classic Protocol
 
-## Vì sao Kafka cần một consumer group protocol mới?
+## Why Did Kafka Need a New Consumer Group Protocol?
 
-Consumer group cho phép nhiều consumer cùng chia partition của một topic. Khi một member tham gia, rời group hoặc bị xem là mất kết nối, Kafka phải tính lại assignment để mỗi partition được xử lý bởi một member phù hợp. Quá trình này gọi là rebalance.
+Consumer groups allow multiple consumers to share partitions of a topic. When a member joins, leaves the group, or is considered disconnected, Kafka must recalculate assignments so each partition is processed by an appropriate member. This process is called a rebalance.
 
-Trong **classic consumer group protocol**, coordinator quản lý membership và generation, nhưng việc tính partition assignment chủ yếu diễn ra ở phía client. Coordinator chọn một member làm group leader; member đó chạy partition assignor rồi gửi kết quả để coordinator phân phối cho các thành viên. Với eager rebalance, toàn bộ member có thể phải thu hồi assignment trước khi nhận assignment mới. Cách này hoạt động tốt nhưng có thể tạo khoảng dừng xử lý đáng kể khi group lớn hoặc membership thay đổi thường xuyên.
+In the **classic consumer group protocol**, the coordinator manages membership and generations, but partition assignment calculation primarily takes place on the client side. The coordinator selects one member as the group leader; that member runs a partition assignor and sends the result for the coordinator to distribute to the members. With eager rebalance, all members may have to revoke their assignments before receiving new ones. This works well, yet can create significant processing pauses when groups are large or membership changes frequently.
 
-**Consumer group protocol mới**, được phát triển qua KIP-848 và hỗ trợ ổn định trong Kafka 4.0 trở lên, chuyển việc tính assignment về phía broker và thiết kế rebalance theo hướng incremental. Coordinator có thể điều chỉnh assignment của từng member, thu hồi những partition cần chuyển giao và để các member không bị ảnh hưởng tiếp tục xử lý. Giao thức mới cũng dùng API heartbeat dành cho consumer group mới và cơ chế epoch của member để theo dõi tiến độ đồng bộ assignment.
+The **new consumer group protocol**, developed via KIP-848 and stably supported in Kafka 4.0 and later, moves assignment calculation to the broker side and designs rebalancing around an incremental model. The coordinator can adjust assignments per member, revoke only the partitions that need to be transferred, and allow unaffected members to continue processing. The new protocol also uses a new consumer group heartbeat API and a member epoch mechanism to track assignment synchronization progress.
 
-Mục tiêu là giảm thời gian gián đoạn khi rebalance, loại bỏ vai trò group leader phía client trong giao thức classic và làm cho việc điều phối có thể mở rộng tốt hơn. Protocol mới không thay đổi ý nghĩa cơ bản của topic, partition, offset hay committed offset; nó thay đổi cách Kafka quản lý membership và phân công partition.
+The goal is to reduce rebalance disruption, eliminate the client-side group leader role of the classic protocol, and make coordination scale better. The new protocol does not alter the fundamental meaning of topics, partitions, offsets, or committed offsets; it changes how Kafka manages membership and assigns partitions.
 
-Trong module KAFKA, cần hiểu cả hai giao thức để triển khai Java/Spring Kafka, chọn cấu hình consumer group phù hợp, kiểm soát rebalance, retry, ordering và vận hành cụm theo đúng phiên bản broker/client.
+In the KAFKA module, understanding both protocols is necessary to implement Java/Spring Kafka, select appropriate consumer group configurations, control rebalances, handle retries and ordering, and operate clusters according to the exact broker/client version.
 
-## 1. Classic protocol hoạt động như thế nào?
+## 1. How Does the Classic Protocol Work?
 
-### 1.1 Coordinator và group leader phía client
+### 1.1 Coordinator and Client-Side Group Leader
 
-Trong classic protocol, mỗi group có một group coordinator là broker chịu trách nhiệm xử lý các yêu cầu group. Consumer tìm coordinator bằng `group.id`, sau đó gửi các yêu cầu tham gia và duy trì membership.
+In the classic protocol, each group has a group coordinator—a broker responsible for handling group requests. Consumers locate the coordinator using `group.id`, then send requests to join and maintain membership.
 
-Trong quá trình rebalance classic, một member được chọn làm **group leader**. Đây là một consumer client, không phải KRaft active controller và cũng không phải partition leader. Group leader nhận subscription của các member, chạy partition assignor ở phía client và gửi assignment trong `SyncGroup`. Coordinator lưu và phân phối kết quả cho các member còn lại.
+During a classic rebalance, one member is elected as the **group leader**. This is a consumer client, not the KRaft active controller and not a partition leader. The group leader receives subscriptions from all members, runs the partition assignor on the client side, and sends the assignments in `SyncGroup`. The coordinator stores and distributes the results to the remaining members.
 
 ```mermaid
 sequenceDiagram
@@ -27,50 +27,50 @@ sequenceDiagram
     participant G as Group coordinator
     A->>G: JoinGroup
     B->>G: JoinGroup
-    G-->>A: A được chọn làm group leader
+    G-->>A: A is elected as group leader
     G-->>B: JoinGroup response
-    A->>A: Client assignor tính partition assignment
-    A->>G: SyncGroup kèm assignment
+    A->>A: Client assignor calculates partition assignment
+    A->>G: SyncGroup with assignment
     B->>G: SyncGroup
-    G-->>A: Assignment của A
-    G-->>B: Assignment của B
+    G-->>A: Assignment for A
+    G-->>B: Assignment for B
 ```
 
-Các bước trên mô tả classic protocol ở mức khái niệm. Chi tiết thay đổi theo phiên bản và loại rebalance, nhưng điểm cốt lõi là client group leader tham gia tính assignment.
+The steps above describe the classic protocol conceptually. Details vary by version and rebalance type, but the core point is that a client group leader participates in calculating assignments.
 
-### 1.2 Các API chính
+### 1.2 Main APIs
 
-Classic protocol dùng một nhóm API để phối hợp membership:
+The classic protocol uses a set of APIs to coordinate membership:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `FindCoordinator` | Tìm broker đang làm coordinator cho group |
-| `JoinGroup` | Tham gia group và trao đổi thông tin subscription/protocol |
-| `SyncGroup` | Đồng bộ partition assignment từ coordinator đến member |
-| `Heartbeat` | Duy trì membership và báo member còn hoạt động |
-| `LeaveGroup` | Thông báo member rời group một cách chủ động |
-| `OffsetCommit` | Lưu committed offset cho group và partition |
+| `FindCoordinator` | Locate the broker acting as coordinator for the group |
+| `JoinGroup` | Join the group and exchange subscription/protocol info |
+| `SyncGroup` | Sync partition assignments from the coordinator to members |
+| `Heartbeat` | Maintain membership and signal the member is still active |
+| `LeaveGroup` | Notify that a member is intentionally leaving the group |
+| `OffsetCommit` | Save committed offsets for the group and partitions |
 
-Coordinator theo dõi generation của group. Generation thay đổi khi group rebalance hoàn tất; yêu cầu từ member thuộc generation cũ có thể bị từ chối để tránh một member cũ tiếp tục commit hoặc hành động trên assignment đã hết hiệu lực.
+The coordinator tracks the group's generation. The generation increments when a group rebalance completes; requests from members belonging to an old generation can be rejected to prevent an old member from committing or acting on an expired assignment.
 
-### 1.3 Eager rebalance và cooperative rebalance trong classic
+### 1.3 Eager Rebalance and Cooperative Rebalance in Classic
 
-Classic protocol có thể sử dụng eager assignor hoặc cooperative assignor. Với eager rebalance, các member thu hồi toàn bộ partition assignment rồi chờ assignment mới. Trong thời gian đó, group có thể tạm ngừng xử lý trên diện rộng.
+The classic protocol can use either an eager assignor or a cooperative assignor. With eager rebalance, members revoke all partition assignments and wait for new ones. During that window, the group may pause processing broadly.
 
-CooperativeSticky assignor hỗ trợ chuyển giao từng phần: chỉ những partition cần chuyển mới bị thu hồi, các partition không đổi có thể tiếp tục được xử lý. Cách này giảm gián đoạn so với eager, nhưng vẫn sử dụng classic group protocol và cơ chế group leader phía client.
+The CooperativeSticky assignor supports incremental handovers: only partitions that need to move are revoked, while unchanged partitions can continue being processed. This reduces disruption compared to eager, yet still uses the classic group protocol and the client-side group leader mechanism.
 
-Vì vậy, không nên đồng nhất hai khái niệm:
+Therefore, do not conflate the two concepts:
 
-- **Cooperative rebalance** là cách classic protocol giảm phạm vi thu hồi partition.
-- **Consumer group protocol mới** thay đổi cả giao thức điều phối, đưa assignment về broker và dùng cơ chế reconciliation theo member epoch.
+- **Cooperative rebalance** is how the classic protocol reduces the scope of partition revocation.
+- **The new consumer group protocol** changes the entire coordination protocol, moving assignment to the broker and using a reconciliation mechanism based on member epochs.
 
-## 2. Consumer group protocol mới hoạt động như thế nào?
+## 2. How Does the New Consumer Group Protocol Work?
 
-### 2.1 Coordinator tính assignment ở phía broker
+### 2.1 Coordinator Calculates Assignments on the Broker Side
 
-Với protocol mới, consumer không gửi `JoinGroup` và `SyncGroup` theo luồng classic để bầu một client group leader tính assignment. Thay vào đó, member trao đổi với coordinator bằng API `ConsumerGroupHeartbeat`.
+With the new protocol, consumers do not send `JoinGroup` and `SyncGroup` in the classic flow to elect a client group leader for assignment calculation. Instead, members communicate with the coordinator via the `ConsumerGroupHeartbeat` API.
 
-Consumer gửi thông tin cần thiết để duy trì membership, bao gồm định danh member, subscription và trạng thái partition mà member đang sở hữu. Coordinator dùng server-side assignor để tính target assignment cho group. Kết quả được truyền về từng member qua phản hồi heartbeat và các lần trao đổi tiếp theo.
+The consumer sends the information needed to maintain membership, including member identity, subscription, and the state of partitions it currently owns. The coordinator uses a server-side assignor to compute the target assignment for the group. Results are communicated back to each member via heartbeat responses and subsequent exchanges.
 
 ```mermaid
 sequenceDiagram
@@ -79,51 +79,51 @@ sequenceDiagram
     participant G as Group coordinator
     A->>G: ConsumerGroupHeartbeat (subscription, owned partitions)
     B->>G: ConsumerGroupHeartbeat (subscription, owned partitions)
-    G->>G: Server-side assignor tính target assignment
-    G-->>A: Member epoch và assignment cần reconcile
-    G-->>B: Member epoch và assignment cần reconcile
-    A->>A: Thu hồi/gán partition theo yêu cầu
-    B->>B: Thu hồi/gán partition theo yêu cầu
-    A->>G: ConsumerGroupHeartbeat cập nhật trạng thái
-    B->>G: ConsumerGroupHeartbeat cập nhật trạng thái
-    G->>G: Xác nhận assignment đã được reconcile
+    G->>G: Server-side assignor computes target assignment
+    G-->>A: Member epoch and assignment to reconcile
+    G-->>B: Member epoch and assignment to reconcile
+    A->>A: Revoke/assign partitions as requested
+    B->>B: Revoke/assign partitions as requested
+    A->>G: ConsumerGroupHeartbeat updates state
+    B->>G: ConsumerGroupHeartbeat updates state
+    G->>G: Confirm assignment has been reconciled
 ```
 
-Sơ đồ là luồng khái niệm. Trong thực tế, heartbeat và reconciliation có thể diễn ra qua nhiều vòng; không phải mọi member đều nhận cùng một assignment hoặc phải dừng cùng lúc.
+The diagram shows the conceptual flow. In practice, heartbeats and reconciliation can occur over multiple rounds; not every member receives the exact same assignment or needs to pause at the same time.
 
-### 2.2 Không còn group leader phía client
+### 2.2 No More Client-Side Group Leader
 
-Trong protocol mới, coordinator chịu trách nhiệm tính assignment bằng assignor chạy phía broker. Không có một consumer member được bầu làm group leader để tính assignment và gửi `SyncGroup` như classic protocol.
+In the new protocol, the coordinator is responsible for calculating assignments using an assignor running on the broker side. There is no consumer member elected as a group leader to compute assignments and send `SyncGroup` as in the classic protocol.
 
-Điều này có một số lợi ích:
+This brings several benefits:
 
-- Giảm sự phụ thuộc vào một client member cụ thể trong quá trình tính assignment.
-- Cho phép coordinator cập nhật assignment theo trạng thái group ở phía broker.
-- Tránh phải gửi toàn bộ kết quả assignment qua một member leader.
-- Hỗ trợ rebalance incremental và reconciliation riêng cho từng member.
+- Reduces reliance on a single specific client member during assignment calculation.
+- Allows the coordinator to update assignments according to broker-side group state.
+- Avoids sending the entire assignment result through a single leader member.
+- Supports incremental rebalancing and per-member reconciliation.
 
-Group coordinator vẫn là broker quản lý group; nó không trở thành KRaft controller. Partition leader vẫn là broker phục vụ produce/fetch của một partition. Ba vai trò này cần được phân biệt khi đọc log và chẩn đoán sự cố.
+The group coordinator remains the broker managing the group; it does not become the KRaft controller. The partition leader remains the broker serving produce/fetch requests for a partition. These three roles must be kept distinct when reading logs and troubleshooting incidents.
 
-### 2.3 `ConsumerGroupHeartbeat` và member epoch
+### 2.3 `ConsumerGroupHeartbeat` and Member Epoch
 
-API `ConsumerGroupHeartbeat` kết hợp việc duy trì membership với trao đổi trạng thái subscription/assignment. Coordinator dùng **member epoch** để xác định phiên bản trạng thái của một member. Khi assignment thay đổi, epoch giúp phân biệt trạng thái hiện tại với trạng thái cũ và ngăn member dùng assignment đã lỗi thời.
+The `ConsumerGroupHeartbeat` API combines maintaining membership with exchanging subscription/assignment state. The coordinator uses a **member epoch** to identify the state version of a member. When assignments change, the epoch distinguishes current state from stale state and prevents members from using outdated assignments.
 
-Khái niệm này thay đổi cách theo dõi tiến trình so với generation-centric flow của classic protocol. Ứng dụng vẫn gọi `poll()` và xử lý record qua KafkaConsumer như bình thường; phần giao thức heartbeat, epoch và reconciliation do client/broker phối hợp thực hiện.
+This concept changes how progress is tracked compared to the generation-centric flow of the classic protocol. Applications still call `poll()` and process records through `KafkaConsumer` as usual; the heartbeat, epoch, and reconciliation protocol details are coordinated between client and broker.
 
-## 3. Incremental rebalance và reconciliation
+## 3. Incremental Rebalance and Reconciliation
 
-### 3.1 Chỉ chuyển partition thực sự cần chuyển
+### 3.1 Moving Only Partitions That Truly Need to Move
 
-Giả sử topic có sáu partition và ba member. Khi member thứ tư tham gia, coordinator có thể tạo target assignment mới. Những partition vẫn thuộc member cũ có thể tiếp tục được xử lý; chỉ partition cần chuyển sang member mới mới phải được thu hồi và bàn giao.
+Suppose a topic has six partitions and three members. When a fourth member joins, the coordinator can compute a new target assignment. Partitions that still belong to existing members can continue being processed; only partitions that need to move to the new member must be revoked and handed over.
 
 ```mermaid
 flowchart TB
-    subgraph Before[Assignment trước khi thêm member]
+    subgraph Before[Assignment before adding member]
       A1[Consumer A: P0, P1]
       B1[Consumer B: P2, P3]
       C1[Consumer C: P4, P5]
     end
-    subgraph After[Target assignment sau khi thêm D]
+    subgraph After[Target assignment after adding D]
       A2[Consumer A: P0, P1]
       B2[Consumer B: P2]
       C2[Consumer C: P4]
@@ -131,51 +131,51 @@ flowchart TB
     end
 ```
 
-Trong ví dụ, A giữ nguyên P0/P1; B chỉ cần chuyển P3; C chỉ cần chuyển P5. A không cần dừng xử lý các partition không đổi chỉ vì một member mới tham gia group.
+In this example, A keeps P0/P1; B only needs to transfer P3; C only needs to transfer P5. A does not need to stop processing unchanged partitions just because a new member joined the group.
 
-### 3.2 Target assignment và current assignment
+### 3.2 Target Assignment and Current Assignment
 
-Coordinator có thể xác định target assignment mới trước khi mọi member đã chuyển xong. Trong giai đoạn chuyển tiếp, current assignment của một member và target assignment mà coordinator mong muốn có thể khác nhau.
+The coordinator can determine a new target assignment before all members have finished transitioning. During the transition, a member's current assignment and the coordinator's desired target assignment may differ.
 
-Member thực hiện reconciliation bằng cách:
+Members perform reconciliation by:
 
-1. So sánh partition đang sở hữu với target assignment.
-2. Dừng nhận hoặc xử lý thêm record trên partition cần thu hồi.
-3. Hoàn tất hoặc hủy công việc đang chạy theo chính sách ứng dụng.
-4. Gọi callback revoke/lost phù hợp và commit offset an toàn nếu có thể.
-5. Cập nhật assignment, bắt đầu xử lý partition mới được giao.
-6. Gửi heartbeat để báo trạng thái assignment đã được cập nhật.
+1. Comparing currently owned partitions against the target assignment.
+2. Stopping receiving or processing additional records on partitions to be revoked.
+3. Completing or canceling in-flight work according to application policy.
+4. Invoking the appropriate revoke/lost callbacks and safely committing offsets if possible.
+5. Updating assignments and beginning to process newly assigned partitions.
+6. Sending a heartbeat to report the updated assignment state.
 
-Coordinator tiếp tục điều chỉnh epoch và trạng thái group cho đến khi các member đạt target assignment. Vì vậy, rebalance có thể hoàn tất theo từng member thay vì một thời điểm dừng chung cho toàn group.
+The coordinator continues updating epochs and group state until members reach the target assignment. Therefore, rebalances can complete member by member rather than forcing a single synchronized stop across the whole group.
 
-### 3.3 Member không bị ảnh hưởng có thể tiếp tục xử lý
+### 3.3 Unaffected Members Can Continue Processing
 
-Điểm khác biệt lớn là member có assignment không đổi không nhất thiết phải dừng xử lý trong suốt quá trình rebalance. Điều này giảm khoảng trống throughput ở các group lớn.
+A major difference is that members whose assignments do not change do not necessarily have to pause processing throughout the rebalance. This reduces throughput drops in large groups.
 
-Tuy nhiên, incremental không có nghĩa rebalance không có chi phí. Member bị thu hồi partition vẫn cần hoàn tất bàn giao; coordinator vẫn phải cập nhật metadata; consumer vẫn có thể nhận callback và cần đảm bảo không có hai member cùng tạo side effect cho một partition trong giai đoạn chuyển quyền.
+However, incremental does not mean rebalancing is cost-free. Members having partitions revoked still must complete the handover; the coordinator still has to update metadata; consumers can still receive callbacks and must ensure two members do not simultaneously produce side effects for a partition during ownership transfer.
 
-## 4. So sánh classic protocol và protocol mới
+## 4. Comparing Classic Protocol and New Protocol
 
-| Khía cạnh | Classic protocol | Consumer group protocol mới |
+| Aspect | Classic Protocol | New Consumer Group Protocol |
 |---|---|---|
-| API membership chính | `JoinGroup`, `SyncGroup`, `Heartbeat` | `ConsumerGroupHeartbeat` |
-| Nơi tính assignment | Client-side assignor trên group leader | Server-side assignor tại coordinator |
-| Group leader phía client | Có trong luồng classic | Không có vai trò này |
-| Theo dõi phiên bản member | Group generation và member metadata | Member epoch và trạng thái reconciliation |
-| Rebalance | Eager hoặc cooperative tùy assignor | Incremental reconciliation là mô hình nền tảng |
-| Heartbeat/session | Chủ yếu cấu hình ở client bằng `heartbeat.interval.ms`, `session.timeout.ms` | Broker quản lý heartbeat/session cho protocol mới |
-| Chọn assignor | `partition.assignment.strategy` phía client | Server-side assignor; có thể chọn bằng `group.remote.assignor` nếu được hỗ trợ |
-| Phạm vi cập nhật | Có thể thu hồi toàn bộ assignment với eager; cooperative chuyển từng phần | Coordinator cập nhật target assignment theo member |
-| Offset storage | `__consumer_offsets` | Vẫn dùng `__consumer_offsets` |
-| Ứng dụng xử lý record | `poll()`, deserialize và xử lý như trước | `poll()`, deserialize và xử lý như trước |
+| Primary membership APIs | `JoinGroup`, `SyncGroup`, `Heartbeat` | `ConsumerGroupHeartbeat` |
+| Assignment calculation location | Client-side assignor on the group leader | Server-side assignor on the coordinator |
+| Client-side group leader | Present in the classic flow | Not used |
+| Member version tracking | Group generation and member metadata | Member epoch and reconciliation state |
+| Rebalance | Eager or cooperative depending on assignor | Incremental reconciliation as the foundational model |
+| Heartbeat/session | Primarily configured on client via `heartbeat.interval.ms`, `session.timeout.ms` | Broker manages heartbeat/session for the new protocol |
+| Assignor selection | `partition.assignment.strategy` on client | Server-side assignor; selectable via `group.remote.assignor` if supported |
+| Update scope | May revoke entire assignment with eager; cooperative transfers incrementally | Coordinator updates target assignments per member |
+| Offset storage | `__consumer_offsets` | Still uses `__consumer_offsets` |
+| Application record processing | `poll()`, deserialize, and process as before | `poll()`, deserialize, and process as before |
 
-Protocol mới thay đổi cách group điều phối membership và assignment. Nó không thay đổi cách producer ghi record, không thay đổi thứ tự offset trong partition và không tự cung cấp exactly-once cho side effect ở database.
+The new protocol changes how groups coordinate membership and assignments. It does not change how producers write records, does not change offset ordering within a partition, and does not automatically provide exactly-once semantics for database side effects.
 
-## 5. Cấu hình consumer group protocol mới
+## 5. Configuring the New Consumer Group Protocol
 
-### 5.1 Chọn protocol ở Kafka consumer client
+### 5.1 Selecting the Protocol on the Kafka Consumer Client
 
-Trong Kafka Java client hỗ trợ protocol mới, có thể chọn bằng `group.protocol`:
+In Kafka Java clients supporting the new protocol, you can select it with `group.protocol`:
 
 ```java
 Properties props = new Properties();
@@ -193,146 +193,146 @@ KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props);
 consumer.subscribe(List.of("orders"));
 ```
 
-Giá trị `consumer` chọn protocol mới; `classic` chọn giao thức classic. Trong các phiên bản client mà protocol mới chưa được hỗ trợ hoặc chưa được bật, cấu hình này không thể được sử dụng. Hãy kiểm tra tài liệu đúng phiên bản Kafka broker và Java client trước khi triển khai.
+The value `consumer` selects the new protocol; `classic` selects the classic protocol. In client versions where the new protocol is not yet supported or enabled, this configuration cannot be used. Check the documentation for your exact Kafka broker and Java client versions before deploying.
 
-### 5.2 Chọn server-side assignor
+### 5.2 Selecting a Server-Side Assignor
 
-Classic protocol dùng `partition.assignment.strategy` phía client để lựa chọn assignor. Protocol mới sử dụng assignor chạy phía broker. Client có thể cung cấp `group.remote.assignor` để yêu cầu một server-side assignor cụ thể nếu broker và phiên bản hỗ trợ.
+The classic protocol uses `partition.assignment.strategy` on the client side to choose an assignor. The new protocol uses an assignor running on the broker side. Clients can specify `group.remote.assignor` to request a specific server-side assignor if supported by the broker and version.
 
-Không nên sao chép danh sách assignor classic vào `partition.assignment.strategy` rồi kỳ vọng protocol mới dùng chúng. Hãy kiểm tra các assignor server-side được broker hỗ trợ, cấu hình mặc định và khả năng tương thích của chúng với subscription pattern của ứng dụng.
+Do not copy classic assignor lists into `partition.assignment.strategy` expecting the new protocol to use them. Verify which server-side assignors your broker supports, their default configuration, and their compatibility with your application's subscription patterns.
 
-Các cấu hình thường cần kiểm tra gồm:
+Common configurations to verify include:
 
-| Cấu hình | Phạm vi | Vai trò |
+| Configuration | Scope | Role |
 |---|---|---|
-| `group.protocol` | Consumer client | Chọn `classic` hoặc `consumer` |
-| `group.remote.assignor` | Consumer client | Yêu cầu server-side assignor cụ thể nếu được hỗ trợ |
-| `group.consumer.assignors` | Broker | Danh sách assignor phía broker được phép sử dụng |
-| `partition.assignment.strategy` | Consumer client, classic | Chọn assignor phía client cho classic protocol |
+| `group.protocol` | Consumer client | Select `classic` or `consumer` |
+| `group.remote.assignor` | Consumer client | Request a specific server-side assignor if supported |
+| `group.consumer.assignors` | Broker | List of broker-side assignors permitted for use |
+| `partition.assignment.strategy` | Consumer client, classic | Select client-side assignor for the classic protocol |
 
-Tên và giá trị hợp lệ cần được xác nhận theo phiên bản broker/client. Nếu client yêu cầu một remote assignor mà broker không hỗ trợ, group có thể không khởi tạo được assignment như mong muốn.
+Exact property names and valid values must be verified against the broker/client version. If a client requests a remote assignor that the broker does not support, the group may fail to initialize assignments as intended.
 
-### 5.3 Heartbeat và session timeout được quản lý phía broker
+### 5.3 Broker-Managed Heartbeat and Session Timeout
 
-Trong classic protocol, các cấu hình thường thấy là `heartbeat.interval.ms` và `session.timeout.ms` phía consumer. Với protocol mới, heartbeat interval và session timeout được điều khiển theo cấu hình broker dành cho consumer group protocol mới. Vì vậy, thay đổi hai thuộc tính classic ở client không nhất thiết điều chỉnh heartbeat của protocol mới.
+In the classic protocol, common consumer-side configurations are `heartbeat.interval.ms` and `session.timeout.ms`. With the new protocol, heartbeat intervals and session timeouts are controlled by broker configurations dedicated to the new consumer group protocol. Therefore, changing those two classic properties on the client does not necessarily adjust heartbeats for the new protocol.
 
-Ở các phiên bản hỗ trợ KIP-848, những cấu hình broker thường gặp gồm `group.consumer.heartbeat.interval.ms` và `group.consumer.session.timeout.ms`. Chúng xác định nhịp heartbeat và thời gian session của consumer group protocol mới. Hãy kiểm tra giá trị mặc định, giới hạn min/max và cách cấu hình trong tài liệu của đúng phiên bản broker.
+In versions supporting KIP-848, common broker configurations include `group.consumer.heartbeat.interval.ms` and `group.consumer.session.timeout.ms`. These govern the heartbeat cadence and session timeout for the new consumer group protocol. Check default values, min/max bounds, and configuration details in the documentation of your exact broker version.
 
-`max.poll.interval.ms` vẫn là cấu hình cần quan tâm vì nó liên quan đến tiến độ gọi `poll()` và thời gian ứng dụng xử lý giữa các lần poll. Heartbeat duy trì membership và tiến độ xử lý ứng dụng là hai vấn đề liên quan nhưng không đồng nhất. Đừng tăng session timeout để che giấu một consumer xử lý batch quá lâu; hãy đo thời gian xử lý và điều chỉnh batch/concurrency phù hợp.
+`max.poll.interval.ms` remains an important setting because it relates to `poll()` progress and how long the application processes between polls. Heartbeats maintaining membership and application processing progress are two related but distinct concerns. Do not raise session timeouts to mask a consumer taking too long to process batches; measure processing time and adjust batch size/concurrency accordingly.
 
-## 6. Callback và xử lý partition khi assignment thay đổi
+## 6. Callbacks and Handling Partitions When Assignments Change
 
-Ứng dụng có thể dùng `ConsumerRebalanceListener` để xử lý thời điểm partition được thu hồi hoặc được gán. Với incremental rebalance, callback có thể chỉ nhận tập partition bị thay đổi thay vì toàn bộ assignment.
+Applications can use `ConsumerRebalanceListener` to handle when partitions are revoked or assigned. With incremental rebalancing, callbacks may receive only the subset of changed partitions rather than the entire assignment.
 
 ```java
 consumer.subscribe(List.of("orders"), new ConsumerRebalanceListener() {
     @Override
     public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
-        // Dừng công việc mới trên các partition sắp được thu hồi.
-        // Commit offset an toàn nếu đã hoàn tất xử lý liên quan.
+        // Stop new work on partitions about to be revoked.
+        // Safely commit offsets if related processing is complete.
     }
 
     @Override
     public void onPartitionsAssigned(Collection<TopicPartition> partitions) {
-        // Khởi tạo trạng thái cục bộ cho partition vừa được giao.
+        // Initialize local state for newly assigned partitions.
     }
 
     @Override
     public void onPartitionsLost(Collection<TopicPartition> partitions) {
-        // Partition đã mất ownership; không giả định còn có thể commit.
+        // Partition ownership is already lost; do not assume commits are still valid.
     }
 });
 ```
 
-Callback được gọi trên luồng consumer theo quy tắc của Kafka client. Không thực hiện công việc kéo dài hoặc block trong callback vì có thể làm chậm poll và quá trình reconciliation. Hãy giới hạn thao tác ở việc dừng nhận việc, chốt trạng thái cần thiết và chuyển giao tài nguyên.
+Callbacks execute on the consumer thread according to Kafka client rules. Do not perform long-running or blocking work inside callbacks, as this can delay polling and reconciliation. Limit callback work to stopping new work, finalizing necessary state, and handing over resources.
 
-### 6.1 Revoke khác với lost
+### 6.1 Revoked vs. Lost
 
-- **Revoked:** consumer được thông báo partition sẽ được thu hồi theo quá trình rebalance; ứng dụng có thể hoàn tất xử lý và commit offset an toàn trước khi bàn giao.
-- **Lost:** consumer đã mất quyền sở hữu partition, có thể do member bị loại hoặc partition được chuyển đi ngoài quy trình bàn giao bình thường. Ứng dụng không nên giả định commit vẫn hợp lệ.
-- **Assigned:** consumer được giao partition và có thể khởi tạo state hoặc bắt đầu đọc theo offset đã commit.
+- **Revoked:** the consumer is notified that partitions will be revoked as part of a rebalance; the application can finish processing and safely commit offsets before handing them over.
+- **Lost:** the consumer has already lost ownership of the partitions, possibly because the member was evicted or partitions were reassigned outside a normal handover. The application should not assume commits are still valid.
+- **Assigned:** the consumer is assigned partitions and can initialize state or start reading from committed offsets.
 
-Với cooperative/incremental rebalance, không được giả định callback revoke luôn chứa toàn bộ partition của consumer. Hãy thao tác đúng trên tập partition được truyền vào callback.
+With cooperative/incremental rebalancing, never assume the revoke callback always contains all of the consumer's partitions. Operate strictly on the set of partitions passed into the callback.
 
-### 6.2 Xử lý bất đồng bộ phải theo dõi offset liên tục
+### 6.2 Asynchronous Processing Must Track Contiguous Offsets
 
-Nếu consumer chuyển record sang worker pool, các record trong cùng partition có thể hoàn tất không theo thứ tự nhận. Trước khi revoke partition, ứng dụng cần ngừng giao việc mới, đợi hoặc hủy các công việc đang chạy theo chính sách, rồi chỉ commit offset của chuỗi record liên tục đã hoàn tất.
+If a consumer offloads records to a worker pool, records within the same partition may complete out of receive order. Before revoking a partition, the application must stop dispatching new work, wait for or cancel running tasks per policy, and only commit offsets of the contiguously completed sequence of records.
 
-Nếu commit offset vượt qua một record chưa xử lý xong, member mới có thể bắt đầu sau record đó và làm mất cơ hội xử lý. Nếu không commit, record có thể được đọc lại; vì vậy side effect nên idempotent.
+If an offset is committed past an unfinished record, the new member may start after that record and miss the chance to process it. If uncommitted, records may be re-read; thus side effects should be idempotent.
 
-## 7. Offset và delivery semantics có thay đổi không?
+## 7. Do Offsets and Delivery Semantics Change?
 
-Protocol mới không thay đổi mô hình lưu committed offset. Offset vẫn được lưu trong `__consumer_offsets` theo `group.id`, topic và partition. Khi partition chuyển từ member A sang member B, member B tiếp tục từ committed offset theo chính sách reset hiện hành.
+The new protocol does not change the committed offset storage model. Offsets are still stored in `__consumer_offsets` by `group.id`, topic, and partition. When a partition moves from member A to member B, member B resumes from the committed offset according to the active reset policy.
 
-Các nguyên tắc xử lý vẫn giữ nguyên:
+Processing principles remain unchanged:
 
-- Commit sau khi side effect thành công để giảm nguy cơ mất record, nhưng chấp nhận khả năng đọc trùng khi commit thất bại.
-- Dùng idempotency hoặc inbox/deduplication để xử lý duplicate an toàn.
-- Chỉ commit offset của phần dữ liệu đã hoàn tất liên tục theo thứ tự partition.
-- Không coi rebalance incremental là bảo đảm exactly-once.
+- Commit after side effects succeed to reduce risk of data loss, while accepting potential duplicate reads when commits fail.
+- Use idempotency or inbox/deduplication to handle duplicates safely.
+- Commit offsets only for contiguously completed data in partition order.
+- Do not treat incremental rebalancing as an exactly-once guarantee.
 
-Protocol mới giảm gián đoạn do phân công partition, nhưng không thay thế thiết kế retry, transaction hoặc xử lý lỗi của ứng dụng. Nếu một consumer đang xử lý record và partition bị thu hồi, side effect đang chạy vẫn cần được xử lý theo chính sách nghiệp vụ.
+The new protocol reduces disruption from partition assignment, but it does not replace application-level retry, transaction, or error-handling design. If a consumer is processing a record and its partition is revoked, in-flight side effects must still be handled according to business policy.
 
-## 8. Điều kiện tương thích và kế hoạch chuyển đổi
+## 8. Compatibility Requirements and Migration Plan
 
-### 8.1 Kiểm tra phiên bản broker và client
+### 8.1 Verify Broker and Client Versions
 
-Protocol mới được hỗ trợ ổn định từ Kafka 4.0. Các bản Kafka trước đó có thể đã có giai đoạn thử nghiệm hoặc triển khai từng phần, nhưng không nên suy ra khả năng production chỉ từ việc một cấu hình xuất hiện trong client. Cần kiểm tra đồng thời:
+The new protocol has stable support starting in Kafka 4.0. Earlier Kafka releases may have included experimental stages or partial implementations, but production readiness should not be inferred merely from a configuration option appearing in the client. Simultaneously verify:
 
-- Broker hỗ trợ consumer group protocol mới.
-- Kafka Java client hỗ trợ `group.protocol=consumer`.
-- Spring Kafka/Spring Boot đang dùng phiên bản Kafka client tương thích.
-- Các broker và client được cấu hình để group có thể sử dụng cùng protocol.
-- Server-side assignor được chọn tồn tại và hỗ trợ subscription cần thiết.
+- Brokers support the new consumer group protocol.
+- The Kafka Java client supports `group.protocol=consumer`.
+- Spring Kafka/Spring Boot uses a compatible Kafka client version.
+- Brokers and clients are configured so the group can use the same protocol.
+- The chosen server-side assignor exists and supports the required subscriptions.
 
-Không trộn member classic và member protocol mới trong cùng một group nếu phiên bản và quy trình migration không hỗ trợ rõ ràng. Hãy chuyển đổi đồng bộ theo group, thử nghiệm hành vi join/rebalance và có kế hoạch rollback về classic khi cần.
+Do not mix classic members and new-protocol members in the same group unless the version and migration procedure explicitly support it. Transition synchronously per group, test join/rebalance behavior, and maintain a rollback plan back to classic if needed.
 
-### 8.2 Các bước migration đề xuất
+### 8.2 Recommended Migration Steps
 
-1. **Lập baseline:** ghi lại rebalance count, rebalance duration, consumer lag, thời gian xử lý và số partition/member.
-2. **Xác nhận compatibility:** kiểm tra phiên bản broker, Java client, Spring Kafka và server-side assignor.
-3. **Kiểm thử riêng:** tạo group thử nghiệm dùng `group.protocol=consumer`, chạy cùng tải và kịch bản scale/restart.
-4. **Kiểm tra callback:** xác nhận revoke/assigned/lost hoạt động đúng với logic commit offset và worker pool.
-5. **Chuyển từng group:** cập nhật cấu hình các member của cùng group theo một kế hoạch thống nhất; tránh để các instance chạy hai protocol không tương thích.
-6. **Theo dõi:** so sánh thời gian rebalance, lag, lỗi coordinator, CPU broker và lỗi xử lý.
-7. **Rollback có kiểm soát:** nếu phát sinh lỗi, dừng rollout, xác định trạng thái group và committed offset, rồi chuyển lại classic theo đúng quy trình phiên bản.
+1. **Establish a baseline:** record rebalance count, rebalance duration, consumer lag, processing time, and partition/member counts.
+2. **Confirm compatibility:** verify broker, Java client, Spring Kafka, and server-side assignor versions.
+3. **Test in isolation:** create a test group using `group.protocol=consumer`, running the same load and scale/restart scenarios.
+4. **Verify callbacks:** confirm revoke/assigned/lost behave properly with offset commit logic and worker pools.
+5. **Migrate group by group:** update configurations for members of the same group under a unified plan; avoid running incompatible protocols across instances.
+6. **Monitor:** compare rebalance duration, lag, coordinator errors, broker CPU, and processing errors.
+7. **Controlled rollback:** if errors arise, halt the rollout, check group state and committed offsets, and revert to classic following the version's procedure.
 
-Không thay đổi đồng thời protocol, assignor, số partition và cách commit offset trong cùng một lần triển khai nếu không cần thiết. Giữ ít biến thay đổi giúp xác định nguyên nhân khi kết quả khác kỳ vọng.
+Do not simultaneously change the protocol, assignor, partition count, and offset commit strategy in a single deployment unless necessary. Keeping fewer variables changing makes it easier to identify root causes when results differ from expectations.
 
-## 9. Theo dõi và chẩn đoán rebalance
+## 9. Monitoring and Diagnosing Rebalances
 
-Khi so sánh classic với protocol mới, không chỉ nhìn số lần rebalance. Hãy đo thời gian member mất assignment, thời gian group đạt trạng thái ổn định và ảnh hưởng đến throughput.
+When comparing classic against the new protocol, do not look only at rebalance counts. Measure how long members lack assignments, how long the group takes to reach a stable state, and the impact on throughput.
 
-| Nhóm chỉ số | Cần quan sát | Câu hỏi cần trả lời |
+| Metric Group | What to Observe | Questions to Answer |
 |---|---|---|
-| Membership | Member count, join/leave, heartbeat timeout | Có member rời group ngoài dự kiến không? |
-| Rebalance | Số lần, thời gian, partition revoked/assigned | Rebalance có làm group ngừng xử lý quá lâu không? |
-| Assignment | Partition trên từng member, target/current assignment | Tải có cân bằng và chuyển giao đúng không? |
-| Offset | Committed offset và commit failure | Có mất tiến độ hoặc commit vượt dữ liệu đã xử lý không? |
-| Consumer | Poll interval, processing latency, lag | Ứng dụng có xử lý chậm hoặc ngừng poll không? |
-| Broker | Coordinator request latency, CPU, network, `__consumer_offsets` health | Coordinator có bị quá tải hoặc mất khả năng commit không? |
+| Membership | Member count, join/leave, heartbeat timeouts | Are members leaving the group unexpectedly? |
+| Rebalance | Count, duration, partitions revoked/assigned | Are rebalances pausing group processing for too long? |
+| Assignment | Partitions per member, target/current assignment | Is load balanced and transferred properly? |
+| Offset | Committed offsets and commit failures | Is progress lost or committed past processed data? |
+| Consumer | Poll interval, processing latency, lag | Is the application slow or stopping polling? |
+| Broker | Coordinator request latency, CPU, network, `__consumer_offsets` health | Is the coordinator overloaded or unable to commit? |
 
-Tên metric và group state hiển thị có thể khác theo phiên bản và protocol. Dùng JMX/client metrics của đúng bản Kafka, log coordinator và lệnh quản trị group để xây dựng dashboard. Không áp dụng máy móc tên trạng thái classic cho group chạy protocol mới.
+Specific metric names and displayed group states may differ by version and protocol. Use JMX/client metrics for the exact Kafka version, coordinator logs, and group administration commands to build dashboards. Do not blindly apply classic state names to groups running the new protocol.
 
-Có thể xem group và member bằng CLI:
+You can inspect groups and members via the CLI:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server kafka-1:9092 \
   --describe --group order-workers --members --verbose
 ```
 
-Kiểm tra trạng thái group:
+Check group state:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server kafka-1:9092 \
   --describe --group order-workers --state
 ```
 
-Hãy kết hợp kết quả CLI với log consumer và coordinator. Nếu group thường xuyên thay đổi assignment, kiểm tra restart loop, timeout, lỗi mạng, thời gian xử lý vượt `max.poll.interval.ms`, và việc rollout có tạo nhiều member join/leave đồng thời hay không.
+Combine CLI output with consumer and coordinator logs. If a group changes assignments frequently, check for restart loops, timeouts, network errors, processing times exceeding `max.poll.interval.ms`, and whether rollouts cause many members to join/leave simultaneously.
 
-## 10. Ví dụ Spring Kafka
+## 10. Spring Kafka Example
 
-Với Spring Kafka, listener vẫn khai báo topic và group ID như thông thường. Protocol được cấu hình ở Kafka consumer properties mà listener container sử dụng:
+With Spring Kafka, listeners still declare topics and group IDs as usual. The protocol is configured in the Kafka consumer properties used by the listener container:
 
 ```yaml
 spring:
@@ -354,42 +354,42 @@ public void onOrder(OrderEvent event) {
 }
 ```
 
-Các instance của service dùng cùng group ID sẽ tham gia cùng consumer group. Spring Kafka không tự biến logic xử lý nghiệp vụ thành incremental-safe: ứng dụng vẫn cần idempotency, xử lý callback nếu có, quản lý transaction và tránh xử lý vượt thời gian poll.
+Service instances using the same group ID join the same consumer group. Spring Kafka does not automatically make business processing logic incremental-safe: the application still needs idempotency, callback handling if applicable, transaction management, and avoidance of processing past the poll interval.
 
-Nếu cấu hình assignor phía broker hoặc group protocol qua Spring Boot, hãy xác nhận các property được truyền đến Kafka client và tương thích với phiên bản thư viện. Khi dùng `ConcurrentKafkaListenerContainerFactory`, concurrency tạo nhiều consumer instance; số instance và partition count vẫn quyết định mức song song tối đa.
+If configuring broker-side assignors or group protocols via Spring Boot, verify that properties are passed through to the Kafka client and are compatible with the library version. When using `ConcurrentKafkaListenerContainerFactory`, concurrency creates multiple consumer instances; instance count and partition count still determine maximum parallelism.
 
-## 11. Những hiểu lầm thường gặp
+## 11. Common Misconceptions
 
-**“Protocol mới chỉ là CooperativeSticky được bật mặc định.”** Không đúng. CooperativeSticky là một assignor của classic protocol; protocol mới chuyển assignment sang broker và sử dụng API heartbeat cùng member epoch.
+**“The new protocol is just CooperativeSticky enabled by default.”** False. CooperativeSticky is a classic protocol assignor; the new protocol moves assignments to the broker and uses a new heartbeat API along with member epochs.
 
-**“Protocol mới không có rebalance.”** Vẫn có rebalance và chuyển giao partition. Khác biệt là quá trình được thực hiện incremental theo member thay vì bắt buộc cả group dừng cùng lúc.
+**“The new protocol has no rebalances.”** Rebalances and partition handovers still occur. The difference is that the process is carried out incrementally per member rather than forcing the entire group to stop at once.
 
-**“Không còn group coordinator.”** Coordinator vẫn tồn tại. Nó đảm nhiệm thêm việc tính và quản lý target assignment ở phía broker.
+**“There is no longer a group coordinator.”** The coordinator still exists. It takes on the additional responsibility of calculating and managing target assignments on the broker side.
 
-**“Group leader client chỉ đổi tên thành active controller.”** Không đúng. Protocol mới không có client group leader tính assignment; KRaft active controller là vai trò quản lý metadata cluster và không thay thế group coordinator.
+**“The client group leader was simply renamed to active controller.”** False. The new protocol has no client group leader calculating assignments; the KRaft active controller manages cluster metadata and does not replace the group coordinator.
 
-**“`partition.assignment.strategy` vẫn điều khiển assignor của protocol mới.”** Đây là cấu hình phía client của classic protocol. Protocol mới dùng server-side assignor; kiểm tra cấu hình `group.remote.assignor` và assignor broker được hỗ trợ.
+**“`partition.assignment.strategy` still controls the new protocol's assignor.”** That is a client-side configuration for the classic protocol. The new protocol uses server-side assignors; check `group.remote.assignor` and supported broker assignors.
 
-**“Protocol mới làm offset commit và delivery semantics khác đi.”** Offset vẫn được lưu trong `__consumer_offsets`; ứng dụng vẫn cần commit đúng thời điểm và xử lý duplicate.
+**“The new protocol changes offset commits and delivery semantics.”** Offsets are still stored in `__consumer_offsets`; applications still need to commit at the right time and handle duplicates.
 
-**“Có thể chuyển từng instance sang protocol mới mà không cần quan tâm các member khác.”** Việc chuyển protocol cần được lập kế hoạch theo group và compatibility của broker/client. Không trộn cấu hình không tương thích trong một group đang chạy.
+**“You can switch individual instances to the new protocol without caring about other members.”** Protocol transitions must be planned per group and according to broker/client compatibility. Do not mix incompatible configurations in a live group.
 
-## 12. Checklist trước khi bật protocol mới
+## 12. Checklist Before Enabling the New Protocol
 
-- Broker và Kafka client hỗ trợ consumer group protocol mới; phiên bản Spring Kafka tương thích.
-- Đã xác định rõ group nào cần chuyển đổi và có kế hoạch rollout/rollback.
-- Tất cả member trong group được cấu hình protocol tương thích.
-- Server-side assignor đáp ứng cách subscription và partition cần phân phối.
-- Heartbeat/session timeout được cấu hình theo broker cho protocol mới.
-- `max.poll.interval.ms`, `max.poll.records` và thời gian xử lý được đo phù hợp.
-- Callback revoke/assigned/lost không block và xử lý offset an toàn.
-- Worker pool không commit vượt qua record chưa hoàn tất.
-- Consumer idempotent để chịu được việc đọc lại sau failover/rebalance.
-- Dashboard theo dõi member, assignment, rebalance duration, lag, commit failure và coordinator health.
-- Đã thử nghiệm scale up/down, restart, network interruption và coordinator failover trong môi trường staging.
+- Brokers and Kafka clients support the new consumer group protocol; Spring Kafka version is compatible.
+- Target groups for migration are clearly identified with a rollout/rollback plan.
+- All members in the group are configured with a compatible protocol.
+- The server-side assignor meets subscription and partition distribution needs.
+- Heartbeat/session timeouts are configured on the broker for the new protocol.
+- `max.poll.interval.ms`, `max.poll.records`, and processing times are appropriately measured.
+- Revoke/assigned/lost callbacks do not block and handle offsets safely.
+- Worker pools do not commit past unfinished records.
+- Consumers are idempotent to tolerate re-reads after failover/rebalance.
+- Dashboards monitor members, assignments, rebalance duration, lag, commit failures, and coordinator health.
+- Scale up/down, restarts, network interruptions, and coordinator failover have been tested in staging.
 
-## Kết luận
+## Conclusion
 
-Classic consumer group protocol dùng `JoinGroup`, `SyncGroup` và `Heartbeat`; group coordinator quản lý membership nhưng một member phía client được chọn làm group leader để tính assignment. Protocol mới dựa trên KIP-848, dùng `ConsumerGroupHeartbeat`, member epoch và server-side assignor. Coordinator tính target assignment và các member reconcile dần, chỉ chuyển những partition cần thay đổi.
+The classic consumer group protocol uses `JoinGroup`, `SyncGroup`, and `Heartbeat`; the group coordinator manages membership while a client member is elected as group leader to compute assignments. The new protocol, based on KIP-848, uses `ConsumerGroupHeartbeat`, member epochs, and server-side assignors. The coordinator computes target assignments and members reconcile incrementally, transferring only the partitions that need to change.
 
-Protocol mới giúp giảm gián đoạn do rebalance, đặc biệt ở group lớn và môi trường thường xuyên scale. Tuy nhiên, nó không loại bỏ việc bàn giao partition, không thay đổi committed offset và không thay thế idempotency hoặc retry trong ứng dụng. Khi triển khai KAFKA, hãy kiểm tra phiên bản broker/client, chọn server-side assignor, điều chỉnh timeout theo protocol, kiểm thử callback và đo kết quả trước khi chuyển production. Điều đó giúp tận dụng incremental rebalance mà vẫn giữ tiến độ và thứ tự xử lý của hệ thống.
+The new protocol helps reduce rebalance disruption, particularly in large groups and environments that scale frequently. However, it does not eliminate partition handovers, change committed offsets, or replace application-level idempotency or retries. When deploying KAFKA, check broker/client versions, select the server-side assignor, adjust timeouts according to the protocol, test callbacks, and measure results before moving to production. Doing so leverages incremental rebalancing while preserving system progress and processing order.

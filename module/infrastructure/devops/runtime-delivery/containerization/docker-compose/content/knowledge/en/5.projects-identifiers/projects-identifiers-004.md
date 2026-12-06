@@ -1,20 +1,20 @@
-# Chọn tệp bằng `-f` và quản lý `COMPOSE_FILE` có kiểm soát
+# Selecting files with `-f` and managing `COMPOSE_FILE` safely
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định Docker Compose đọc **tệp cấu hình nào** khi có cờ `-f`, biến `COMPOSE_FILE` hoặc cơ chế tìm tệp mặc định.
-- Chọn một hoặc nhiều tệp YAML theo môi trường phát triển, kiểm thử tích hợp hoặc staging; hiểu **thứ tự ghép (merge)** và quy tắc đường dẫn.
-- Cấu hình `COMPOSE_FILE` trong Bash, PowerShell hoặc `.env`, dùng đúng dấu phân tách trên từng hệ điều hành.
-- Phân biệt **chọn file** (`-f`/`COMPOSE_FILE`), **đặt tên project** (`-p`/`COMPOSE_PROJECT_NAME`), **chọn Docker context** và **đưa biến vào container** (`environment`/`env_file`).
-- Kiểm tra cấu hình trước khi khởi chạy, giảm nguy cơ tác động nhầm service, network, volume, secret hoặc dữ liệu bền vững.
+- Determine **which configuration files** Docker Compose reads when using the `-f` flag, the `COMPOSE_FILE` variable, or default file discovery.
+- Select one or more YAML files for development, integration testing, or staging environments; understand **merge order** and path rules.
+- Configure `COMPOSE_FILE` in Bash, PowerShell, or `.env`, using the proper separator for each operating system.
+- Distinguish **file selection** (`-f`/`COMPOSE_FILE`), **project naming** (`-p`/`COMPOSE_PROJECT_NAME`), **Docker context selection**, and **passing variables into containers** (`environment`/`env_file`).
+- Validate configuration before startup, reducing the risk of affecting the wrong services, networks, volumes, secrets, or persistent data.
 
-Chủ đề thuộc chương **Project và định danh** của module **DEVOPS_DOCKER_COMPOSE**. Module hướng dẫn vận hành ứng dụng nhiều container bằng services, networks, volumes, biến môi trường, healthchecks và secrets; đồng thời dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo. Việc chọn sai tệp Compose có thể khiến `up` tạo sai cấu hình, `down` tác động nhầm project hoặc quy trình CI trỏ đến dữ liệu không dự kiến.
+This topic belongs to the **Projects and Identifiers** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module teaches how to operate multi-container applications with services, networks, volumes, environment variables, healthchecks, and secrets, while building reproducible development or integration test stacks. Selecting the wrong Compose file can cause `up` to create the wrong configuration, `down` to affect the wrong project, or CI workflows to point to unintended data.
 
-## 1. Compose xác định tệp YAML đầu vào như thế nào?
+## 1. How does Compose determine input YAML files?
 
-Một repository có thể có những tệp sau:
+A repository might contain the following files:
 
 ```text
 project/
@@ -25,58 +25,58 @@ project/
 └── compose.prod.yaml
 ```
 
-`compose.yaml` là tệp cơ sở theo quy ước. Các file `compose.dev.yaml`, `compose.ci.yaml` và `compose.prod.yaml` chỉ là **tên do nhóm đặt**; Compose không tự suy luận môi trường từ phần tên `dev`/`ci`/`prod`.
+`compose.yaml` is the base file by convention. The files `compose.dev.yaml`, `compose.ci.yaml`, and `compose.prod.yaml` are just **team-chosen filenames**; Compose does not infer environments from `dev`/`ci`/`prod` suffixes.
 
-**Thứ tự ưu tiên để chọn danh sách tệp**:
+**Precedence order for selecting the file list**:
 
-| Ưu tiên | Nguồn | Ví dụ | Kết quả |
+| Precedence | Source | Example | Result |
 | --- | --- | --- | --- |
-| **1 — cao nhất** | Cờ CLI `-f` hoặc `--file` | `docker compose -f compose.yaml -f compose.ci.yaml config` | Chọn đúng tập file được liệt kê trên CLI. |
-| **2** | Biến `COMPOSE_FILE` | `COMPOSE_FILE=compose.yaml:compose.dev.yaml` trên Linux/macOS | Dùng giá trị biến khi không có cờ `-f`. |
-| **3** | Phát hiện mặc định | `docker compose config` | Tìm `compose.yaml`/tên tương thích từ thư mục hiện tại và có thể đi lên thư mục cha. |
+| **1 — highest** | CLI flag `-f` or `--file` | `docker compose -f compose.yaml -f compose.ci.yaml config` | Selects the exact set of files listed on the CLI. |
+| **2** | `COMPOSE_FILE` variable | `COMPOSE_FILE=compose.yaml:compose.dev.yaml` on Linux/macOS | Uses the variable value when `-f` is not provided. |
+| **3** | Default discovery | `docker compose config` | Searches for `compose.yaml`/compatible names from the current directory and may walk up parent directories. |
 
-Trong chế độ mặc định, nếu có `compose.override.yaml` ở cùng nơi với tệp cơ sở, Compose có thể đọc và ghép tự động. Với `-f` hoặc `COMPOSE_FILE` tường minh, hãy **liệt kê chính xác tất cả tệp cần ghép**, không mặc định rằng override sẽ được thêm tự động.
+In default discovery mode, if `compose.override.yaml` exists in the same location as the base file, Compose can read and merge it automatically. With explicit `-f` or `COMPOSE_FILE`, **list every file you want merged**—do not assume overrides will be added automatically.
 
-Tương tự, khi một shell đã đặt `COMPOSE_FILE` thì chạy `docker compose config` có thể đọc khác hoàn toàn so với shell khác dù cùng working directory.
+Likewise, if a shell already has `COMPOSE_FILE` set, running `docker compose config` can read a completely different set of files than another shell in the same working directory.
 
-Ba lệnh sau **có thể cho ra ba mô hình khác nhau**:
+These three commands **can produce three different models**:
 
 ```bash
-# Compose tự tìm tệp:
+# Compose auto-discovers files:
 docker compose config
 
-# Chỉ dùng file cơ sở:
+# Base file only:
 docker compose -f compose.yaml config
 
-# Dùng cơ sở rồi áp dụng override:
+# Base followed by override:
 docker compose -f compose.yaml -f compose.dev.yaml config
 ```
 
-**Điểm nhớ:** `-f` là tùy chọn của `docker compose`, đặt **trước** lệnh con như `config`, `up`, `ps` và `down`.
+**Remember:** `-f` is a `docker compose` option, placed **before** subcommands such as `config`, `up`, `ps`, and `down`.
 
-## 2. Cách dùng `-f` rõ ràng, có thể kiểm tra
+## 2. Using `-f` explicitly and verifiably
 
-### 2.1. Chọn một tệp tại đường dẫn cụ thể
+### 2.1. Selecting a single file at a specific path
 
 ```bash
 docker compose -f ./deploy/compose.yaml config --quiet
 ```
 
-- `./deploy/compose.yaml` được tìm theo **thư mục làm việc nơi bạn gọi lệnh**.
-- `config --quiet` kiểm tra Compose có đọc và chuẩn hóa mô hình hợp lệ không, mà không tạo container.
-- Có thể dùng tên bất kỳ, ví dụ `-f ./infra/local.yml`, miễn tệp tồn tại và đúng Compose Specification.
+- `./deploy/compose.yaml` is resolved relative to the **working directory where you invoke the command**.
+- `config --quiet` checks whether Compose can read and normalize a valid model without creating containers.
+- Any filename can be used, such as `-f ./infra/local.yml`, as long as the file exists and conforms to the Compose Specification.
 
-Đừng suy rằng script đang chạy tại thư mục chứa script. Trong CI, working directory có thể do runner hoặc job thiết lập; đường dẫn tương đối cần kiểm tra theo vị trí thực tế khi lệnh chạy.
+Do not assume a script runs inside the directory containing the script. In CI, the working directory may be set by the runner or job; relative paths should be verified against the actual location where the command runs.
 
-### 2.2. Ghép nhiều tệp theo thứ tự
+### 2.2. Merging multiple files in order
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml config
 ```
 
-Tệp đầu tiên là **base**. Các tệp tiếp theo có thể bổ sung, ghi đè hoặc hợp nhất trường với nội dung trước đó theo quy tắc của Compose Specification.
+The first file is the **base**. Subsequent files can add, override, or merge fields with the preceding content according to Compose Specification rules.
 
-**Tệp `compose.yaml`:**
+**File `compose.yaml`:**
 
 ```yaml
 name: inventory-lab
@@ -94,7 +94,7 @@ networks:
   backend:
 ```
 
-**Tệp `compose.dev.yaml`:**
+**File `compose.dev.yaml`:**
 
 ```yaml
 services:
@@ -105,23 +105,23 @@ services:
       - "127.0.0.1:8081:80"
 ```
 
-**Sau khi ghép**: service `web` vẫn dùng `nginx:alpine` và network `backend`, `LOG_LEVEL=info` được giữ, `APP_MODE` đổi thành `development`, còn host port `8081` được bổ sung.
+**After merging**: service `web` still uses `nginx:alpine` and network `backend`, `LOG_LEVEL=info` is preserved, `APP_MODE` changes to `development`, and host port `8081` is added.
 
-Một số nguyên tắc merge thường gặp:
+Common merge principles:
 
-| Loại cấu hình | Kết quả khi file sau cùng đặt lại |
+| Configuration type | Result when a later file sets it again |
 | --- | --- |
-| Giá trị đơn như `image`, `command` | Giá trị file sau thay thế. |
-| Mapping `environment`, `labels` | Ghép theo tên khóa; khóa trùng dùng giá trị của file sau. |
-| `ports`, `expose` và các danh sách | Thường ghép theo quy tắc riêng, **không phải xóa toàn bộ danh sách cũ**. |
-| `volumes` và `devices` | Có quy tắc merge riêng theo vị trí mount đích trong container. |
-| `name:` ở cấp cao nhất | Giá trị từ file sau có thể tác động tên project nếu không có `-p` hay `COMPOSE_PROJECT_NAME`. |
+| Single values like `image`, `command` | Later file's value replaces the earlier one. |
+| Mappings like `environment`, `labels` | Merged by key name; duplicate keys take the later file's value. |
+| `ports`, `expose`, and lists | Typically merged by specific rules, **not replacing the entire old list**. |
+| `volumes` and `devices` | Have specific merge rules based on target mount location inside the container. |
+| Top-level `name:` | Value from a later file can affect the project name if `-p` or `COMPOSE_PROJECT_NAME` is absent. |
 
-Ví dụ nguy hiểm: base đã có `ports: ["8080:80"]`, override thêm `ports: ["8081:80"]`. Bạn **không nên mặc định** `8080` sẽ biến mất. Hãy đọc `docker compose config` để biết cả hai ánh xạ có còn không. Với nhiều môi trường, cách đơn giản là **không khai báo host port trong base**; để mỗi override thêm đúng cổng cần dùng.
+Dangerous example: base already has `ports: ["8080:80"]`, and override adds `ports: ["8081:80"]`. You **should not assume** `8080` will disappear. Inspect `docker compose config` to see whether both mappings remain. For multi-environment setups, the simple approach is to **omit host ports in the base file** and let each override add only the ports it needs.
 
-### 2.3. File đầu tiên cũng là mốc cho đường dẫn tương đối
+### 2.3. The first file is also the anchor for relative paths
 
-Xét cấu trúc:
+Consider this layout:
 
 ```text
 repo/
@@ -133,13 +133,13 @@ repo/
         └── compose.dev.yaml
 ```
 
-Bạn chạy:
+You run:
 
 ```bash
 docker compose -f compose.yaml -f overrides/dev/compose.dev.yaml config
 ```
 
-Nếu override chứa:
+If the override contains:
 
 ```yaml
 services:
@@ -148,75 +148,75 @@ services:
       - ./config/web.conf:/etc/example/web.conf:ro
 ```
 
-thì `./config/web.conf` trong mô hình merge được tính từ **thư mục của file đầu tiên** (`repo/`). Nó trỏ đến `repo/config/web.conf`, **không** phải `repo/overrides/dev/config/web.conf`.
+then `./config/web.conf` in the merged model is resolved from the **directory of the first file** (`repo/`). It points to `repo/config/web.conf`, **not** `repo/overrides/dev/config/web.conf`.
 
-Quy tắc này áp dụng cho đường dẫn tương đối của build context, bind mount, `env_file` và tài nguyên khác trong các file được ghép bằng `-f`. Nó giải thích vì sao đặt một override ở thư mục sâu có thể làm Compose tìm sai đường dẫn nếu người viết nhầm cơ sở tính đường dẫn.
+This rule applies to relative paths for build contexts, bind mounts, `env_file`, and other resources in files merged via `-f`. It explains why placing an override in a nested subdirectory can cause Compose to look up the wrong path if the author misjudges the path resolution base.
 
-Có thể thay cơ sở bằng `--project-directory` khi phù hợp, nhưng phải kiểm tra lại mô hình sau đó. Nếu muốn mỗi tệp độc lập giữ đường dẫn tương đối theo vị trí riêng, tìm hiểu cơ chế `include` thay vì ghép mọi file bằng `-f`.
+You can change the base using `--project-directory` when appropriate, but always re-verify the model afterward. If you want each standalone file to keep relative paths anchored to its own location, look into the `include` mechanism rather than merging everything with `-f`.
 
-**Cảnh báo đảo thứ tự:** `-f compose.yaml -f compose.dev.yaml` và `-f compose.dev.yaml -f compose.yaml` không tương đương. Bạn vừa thay thứ tự ghi đè vừa có thể thay thư mục cơ sở của đường dẫn.
+**Warning against reversing order:** `-f compose.yaml -f compose.dev.yaml` and `-f compose.dev.yaml -f compose.yaml` are not equivalent. You change both the override precedence and potentially the base directory for paths.
 
-### 2.4. Tùy chọn đọc từ stdin
+### 2.4. Reading from stdin
 
 ```bash
-# Với shell có hỗ trợ pipe:
+# With a shell that supports pipes:
 cat compose.yaml | docker compose -f - config
 ```
 
-`-f -` đọc cấu hình từ standard input. Khi dùng stdin, đường dẫn tương đối được tính theo working directory hiện tại. Cách này phù hợp để thử nghiệm/generate cấu hình có kiểm soát, nhưng môi trường nhóm thường dễ audit hơn nếu dùng tệp được lưu và quản lý phiên bản.
+`-f -` reads configuration from standard input. When using stdin, relative paths are resolved against the current working directory. This approach suits controlled testing/generation of configurations, though team environments are easier to audit using saved, version-controlled files.
 
-## 3. `COMPOSE_FILE`: lựa chọn qua biến môi trường
+## 3. `COMPOSE_FILE`: selection via environment variable
 
-`COMPOSE_FILE` là **biến định cấu hình Compose CLI**, có tác dụng tương đương danh sách `-f` khi không truyền `-f`. Biến có thể đến từ shell hoặc tệp biến dùng cho Compose.
+`COMPOSE_FILE` is a **Compose CLI configuration variable** equivalent to the `-f` list when `-f` is not passed. The variable can come from the shell or a variable file used by Compose.
 
-### 3.1. Linux, macOS và Bash trên WSL 2
+### 3.1. Linux, macOS, and Bash on WSL 2
 
 ```bash
-# Một lệnh duy nhất: không làm đổi biến của shell cho các lệnh sau
+# Single command: does not alter shell variables for subsequent commands
 COMPOSE_FILE=compose.yaml docker compose config --quiet
 
-# Ghép nhiều file bằng dấu hai chấm (:)
+# Join multiple files with a colon (:)
 COMPOSE_FILE=compose.yaml:compose.dev.yaml docker compose config --quiet
 ```
 
-Nếu cần nhiều lệnh chung bộ file:
+If multiple commands need the same set of files:
 
 ```bash
 export COMPOSE_FILE='compose.yaml:compose.dev.yaml'
 docker compose config --quiet
 docker compose config --services
 
-# Trả shell về trạng thái không đặt COMPOSE_FILE
+# Return the shell to a state without COMPOSE_FILE set
 unset COMPOSE_FILE
 ```
 
-Ưu tiên giá trị có hiệu lực cho **một lệnh** hoặc script cụ thể thay vì đặt biến toàn cục trong profile shell.
+Prefer scoping the value to a **single command** or specific script rather than setting a global variable in a shell profile.
 
 ### 3.2. Windows PowerShell
 
-Trên Windows khi sử dụng Docker CLI từ PowerShell, dấu phân tách nhiều file mặc định là **dấu chấm phẩy (`;`)**:
+On Windows when running the Docker CLI from PowerShell, the default separator for multiple files is a **semicolon (`;`)**:
 
 ```powershell
 $env:COMPOSE_FILE = "compose.yaml;compose.dev.yaml"
 docker compose config --quiet
 docker compose config --services
 
-# Xóa biến của phiên PowerShell
+# Remove the variable from the PowerShell session
 Remove-Item Env:COMPOSE_FILE
 ```
 
-So sánh:
+Comparison:
 
-| Nơi thực thi Docker CLI | Dấu ngăn cách danh sách `COMPOSE_FILE` | Ví dụ |
+| Where Docker CLI executes | `COMPOSE_FILE` list separator | Example |
 | --- | --- | --- |
-| Linux/macOS/Bash trong WSL | `:` | `compose.yaml:compose.dev.yaml` |
+| Linux/macOS/Bash in WSL | `:` | `compose.yaml:compose.dev.yaml` |
 | Windows PowerShell/CMD | `;` | `compose.yaml;compose.dev.yaml` |
 
-Có thể thay dấu ngăn cách bằng biến `COMPOSE_PATH_SEPARATOR`. Khi script cần chạy đa nền tảng, liệt kê nhiều cờ `-f` thường minh bạch hơn việc thiết lập hai biến điều khiển.
+You can change the separator using the `COMPOSE_PATH_SEPARATOR` variable. When a script needs to run cross-platform, listing multiple `-f` flags is usually more transparent than configuring two control variables.
 
-### 3.3. Đặt `COMPOSE_FILE` trong `.env`
+### 3.3. Setting `COMPOSE_FILE` in `.env`
 
-Ví dụ tệp `.env` dành cho **Linux/macOS**:
+Example `.env` file for **Linux/macOS**:
 
 ```dotenv
 COMPOSE_FILE=compose.yaml:compose.dev.yaml
@@ -224,54 +224,54 @@ COMPOSE_PROJECT_NAME=inventory_dev
 IMAGE_TAG=alpine
 ```
 
-Nếu không có `-f` và không có biến shell cùng tên được ưu tiên hơn, Compose có thể lấy `COMPOSE_FILE` từ `.env` để chọn bộ tệp. Với Docker CLI trên Windows, danh sách tương đương thường dùng `;` hoặc đặt `COMPOSE_PATH_SEPARATOR` phù hợp.
+Without `-f` and without a higher-precedence shell variable of the same name, Compose can read `COMPOSE_FILE` from `.env` to select the file set. With the Docker CLI on Windows, the equivalent list normally uses `;` or sets `COMPOSE_PATH_SEPARATOR` appropriately.
 
-**Hai điểm cần nhớ:**
+**Two points to remember:**
 
-1. Không phải cứ có `.env` là mọi biến trong đó được đưa vào container. Nó trước hết phục vụ cấu hình Compose và nội suy.
-2. Khi lựa chọn file thay đổi thư mục project, quy tắc Compose về việc nạp `.env` từ thư mục đang gọi và thư mục project có thể làm xuất hiện một nguồn biến khác với mức ưu tiên thấp hơn. Vì vậy, khi chuyển working directory hoặc dùng `--env-file`, cần xác minh lại giá trị Compose thực tế sử dụng.
+1. Having `.env` does not mean every variable inside it is injected into containers. First and foremost, it serves Compose configuration and interpolation.
+2. When file selection changes the project directory, Compose's rules for loading `.env` from the invoking directory and the project directory can introduce another variable source at lower priority. Therefore, whenever switching working directories or using `--env-file`, re-verify the actual values Compose uses.
 
-### 3.4. Mức ưu tiên khi các nguồn xung đột
+### 3.4. Precedence when sources conflict
 
-Ví dụ trên Linux:
+Example on Linux:
 
 ```text
-# Trong .env:
+# In .env:
 COMPOSE_FILE=compose.yaml:compose.dev.yaml
 
-# Trong shell:
+# In shell:
 COMPOSE_FILE=compose.yaml:compose.ci.yaml
 
-# Trên CLI:
+# On CLI:
 docker compose -f compose.yaml -f compose.prod.yaml config
 ```
 
-**Kết quả:** Compose đọc `compose.yaml` + `compose.prod.yaml`, bởi `-f` trên CLI thắng `COMPOSE_FILE`. Nếu bỏ `-f`, biến shell `COMPOSE_FILE` được ưu tiên hơn biến cùng tên trong `.env`. Nếu biến shell cũng không được đặt, Compose mới có thể lấy từ `.env`.
+**Result:** Compose reads `compose.yaml` + `compose.prod.yaml`, because `-f` on the CLI overrides `COMPOSE_FILE`. If `-f` is omitted, the shell `COMPOSE_FILE` variable takes precedence over the variable of the same name in `.env`. Only when the shell variable is also unset will Compose read it from `.env`.
 
-Bản chất lựa chọn theo nguồn:
+Selection flow by source:
 
 ```text
--f/--file trên CLI
-       ↓ nếu không có
-COMPOSE_FILE từ môi trường (shell/.env với mức ưu tiên riêng)
-       ↓ nếu không có
-Tìm file mặc định theo working directory và thư mục cha
+-f/--file on CLI
+       ↓ if absent
+COMPOSE_FILE from environment (shell/.env with their own precedence)
+       ↓ if absent
+Default file discovery from working directory and parent directories
 ```
 
-**Thực hành kiểm tra:** ở mỗi máy, ghi lại câu lệnh đầy đủ và nguồn `COMPOSE_FILE`. Một terminal PowerShell đang giữ biến cũ có thể triển khai sai bộ file dù người vận hành đã chuyển thư mục dự án.
+**Verification practice:** on each machine, record the full command and the source of `COMPOSE_FILE`. A PowerShell terminal holding a stale variable can deploy the wrong set of files even after the operator switches project directories.
 
-## 4. Phân biệt `COMPOSE_FILE`, `.env`, `--env-file` và `env_file:`
+## 4. Distinguishing `COMPOSE_FILE`, `.env`, `--env-file`, and `env_file:`
 
-Tên gần giống nhau nhưng có trách nhiệm khác nhau:
+Similar names, different responsibilities:
 
-| Cơ chế | Xuất hiện ở đâu? | Mục đích |
+| Mechanism | Where does it appear? | Purpose |
 | --- | --- | --- |
-| `COMPOSE_FILE` | Biến môi trường shell hoặc tệp biến của Compose | Chọn **tệp Compose YAML** cần đọc. |
-| `.env` | Tệp `KEY=VALUE` dùng cho Compose | Chứa biến điều khiển như `COMPOSE_FILE` và biến cho nội suy. |
-| `--env-file ./config/dev.env` | Cờ toàn cục của `docker compose` | Chọn tệp biến dùng cho Compose, **không trực tiếp chọn YAML**. |
-| `services.web.env_file` | Khóa trong một file Compose YAML | Đưa biến môi trường vào **container web**. |
+| `COMPOSE_FILE` | Shell environment variable or Compose variable file | Selects **Compose YAML files** to read. |
+| `.env` | `KEY=VALUE` file used by Compose | Contains control variables like `COMPOSE_FILE` and variables for interpolation. |
+| `--env-file ./config/dev.env` | Global flag of `docker compose` | Selects a variable file for Compose, **does not directly select YAML**. |
+| `services.web.env_file` | Key inside a Compose YAML file | Passes environment variables into the **`web` container**. |
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -281,36 +281,36 @@ services:
       - ./config/web.env
 ```
 
-`IMAGE_TAG` có thể được lấy từ shell hoặc tệp biến dành cho Compose để nội suy tên image. `./config/web.env` sẽ được xử lý như nguồn biến môi trường cho container `web`; nó **không phải danh sách Compose file**.
+`IMAGE_TAG` can be pulled from the shell or Compose variable file to interpolate the image name. `./config/web.env` is processed as an environment variable source for the `web` container; it is **not a list of Compose files**.
 
-Để xem các biến Compose dùng cho nội suy, một số phiên bản cung cấp `docker compose config --environment`. Lệnh này có thể hiển thị giá trị nhạy cảm; không chạy trên log CI công khai. Với yêu cầu chỉ kiểm tra hợp lệ, dùng `docker compose config --quiet`.
+To view the variables Compose uses for interpolation, some versions provide `docker compose config --environment`. This command may display sensitive values; do not run it in public CI logs. When you only need validation, use `docker compose config --quiet`.
 
-Trong module này, mật khẩu và khóa nên được quản lý qua `secrets` và cơ chế lưu trữ an toàn, không commit giá trị thật vào `.env` hoặc file YAML.
+In this module, passwords and keys should be managed via `secrets` and secure storage mechanisms, without committing real values into `.env` or YAML files.
 
-## 5. Chọn file khác với tên project và Docker context
+## 5. Selecting files is distinct from project name and Docker context
 
-Chọn đúng YAML vẫn chưa đủ nếu các lệnh tiếp theo chạy vào sai **project** hoặc sai **Docker daemon**.
+Selecting the right YAML is still not enough if subsequent commands target the wrong **project** or wrong **Docker daemon**.
 
-### 5.1. Tên project được quyết định theo thứ tự
+### 5.1. How the project name is decided in order
 
-1. Cờ `-p` / `--project-name` trên CLI.
-2. Biến `COMPOSE_PROJECT_NAME`.
-3. Top-level `name:` trong mô hình Compose; nếu nhiều file đặt `name:`, giá trị cuối có thể được dùng.
-4. Tên thư mục project chứa file Compose; với nhiều `-f`, dựa trên file đầu tiên.
-5. Tên thư mục hiện tại nếu không chỉ định file.
+1. CLI flag `-p` / `--project-name`.
+2. `COMPOSE_PROJECT_NAME` variable.
+3. Top-level `name:` in the Compose model; if multiple files set `name:`, the last value may be used.
+4. Name of the project directory containing the Compose file; with multiple `-f` flags, based on the first file.
+5. Current directory name if no file is specified.
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml -p inventory_dev config --quiet
 docker compose -f compose.yaml -f compose.ci.yaml -p inventory_ci config --quiet
 ```
 
-Hai tổ hợp có **tên project tách biệt**, vì `-p` được chỉ định tường minh. Project name góp phần đặt tên và gắn nhãn các container, network và volume do Compose quản lý. Tuy vậy, các host port cố định hoặc tài nguyên `external` vẫn có thể trùng nhau giữa các project.
+The two combinations have **separate project names**, because `-p` is explicitly specified. The project name helps name and label Compose-managed containers, networks, and volumes. However, fixed host ports or `external` resources can still collide across projects.
 
-### 5.2. Context quyết định daemon đích
+### 5.2. Context determines the target daemon
 
-`docker context show` cho biết context hiện được Docker CLI sử dụng. Project `inventory_dev` trên Docker Desktop local khác với project trùng tên trên Docker Engine remote.
+`docker context show` shows the context currently used by the Docker CLI. Project `inventory_dev` on local Docker Desktop is different from a project of the same name on a remote Docker Engine.
 
 ```bash
 docker context show
@@ -318,29 +318,29 @@ docker compose -f compose.yaml -f compose.dev.yaml -p inventory_dev config --qui
 docker compose -f compose.yaml -f compose.dev.yaml -p inventory_dev ps
 ```
 
-`config` xác nhận mô hình; `ps` truy cập daemon để xem container của project. Khi thao tác trên môi trường quan trọng, xác nhận **cả** context và project trước khi chạy `up`, `down` hoặc lệnh dọn dữ liệu.
+`config` validates the model; `ps` queries the daemon to view the project's containers. When operating on important environments, verify **both** the context and project before running `up`, `down`, or data cleanup commands.
 
-### 5.3. Cùng `-p` nhưng thay `-f` không tạo project mới
+### 5.3. Same `-p` with different `-f` does not create a new project
 
-Nếu đã chạy `docker compose -f compose.yaml -f compose.dev.yaml -p inventory_dev up -d`, rồi chạy `docker compose -f compose.yaml -f compose.ci.yaml -p inventory_dev up -d`, Compose vẫn coi đây là **cùng project `inventory_dev`** trên cùng daemon. Lệnh sau có thể cập nhật hoặc tạo lại container để khớp cấu hình mới.
+If you ran `docker compose -f compose.yaml -f compose.dev.yaml -p inventory_dev up -d`, and then ran `docker compose -f compose.yaml -f compose.ci.yaml -p inventory_dev up -d`, Compose still treats this as the **same project `inventory_dev`** on the same daemon. The second command can update or recreate containers to match the new configuration.
 
-Do đó, để dev và CI chạy song song, dùng project name riêng, cổng host phù hợp và tài nguyên không xung đột. Nếu Compose báo orphan, hãy kiểm tra vì sao service cũ còn tồn tại thay vì lập tức dùng `--remove-orphans`.
+Therefore, to run dev and CI in parallel, use distinct project names, non-conflicting host ports, and non-colliding resources. If Compose reports orphans, check why the old services still exist instead of immediately passing `--remove-orphans`.
 
-## 6. Quy trình chọn tệp có kiểm soát
+## 6. Controlled file-selection workflow
 
-Với dự án thực tế, làm theo cùng một trình tự cho mọi môi trường.
+For real projects, follow the same sequence across all environments.
 
-### Bước 1 — Xác định bộ file
+### Step 1 — Define the file sets
 
-| Mục đích | Bộ file được chỉ định | Project name |
+| Purpose | Specified file set | Project name |
 | --- | --- | --- |
 | Local development | `-f compose.yaml -f compose.dev.yaml` | `-p inventory_dev` |
 | Integration test | `-f compose.yaml -f compose.ci.yaml` | `-p inventory_ci` |
 | Staging | `-f compose.yaml -f compose.staging.yaml` | `-p inventory_staging` |
 
-Tên này là ví dụ quy ước; nhóm có thể chọn tên khác, nhưng cần viết nhất quán trong script và tài liệu dự án.
+These names are convention examples; a team may choose other names, as long as they are used consistently across scripts and project documentation.
 
-### Bước 2 — Kiểm tra môi trường và cấu hình
+### Step 2 — Check environment and configuration
 
 ```bash
 docker compose version
@@ -348,24 +348,24 @@ docker context show
 docker compose -f compose.yaml -f compose.dev.yaml -p inventory_dev config --quiet
 ```
 
-Nếu bước `config` lỗi vì thiếu file, sai YAML, biến nội suy chưa cấp hoặc đường dẫn nguồn không phù hợp, khắc phục trước khi tạo container.
+If `config` fails due to missing files, invalid YAML, unset interpolation variables, or invalid source paths, fix those before creating containers.
 
-### Bước 3 — Đọc mô hình đã ghép
+### Step 3 — Inspect the merged model
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml -p inventory_dev config --services
 docker compose -f compose.yaml -f compose.dev.yaml -p inventory_dev config --images
 ```
 
-Đối chiếu những điểm sau:
+Check these items:
 
-- Service nào thực sự sẽ chạy? Override có bổ sung service không?
-- Những host port nào được publish? Có giữ lại port trong base ngoài ý định?
-- Bind mount, `env_file`, config và secret có đúng đường dẫn theo file đầu tiên?
-- Network, named volume và `external` có làm chia sẻ tài nguyên với project khác không?
-- Các healthcheck/`depends_on` có phù hợp với tích hợp dịch vụ và kiểm thử tái tạo được không?
+- Which services will actually run? Does the override add extra services?
+- Which host ports are published? Were any ports from the base unintentionally kept?
+- Do bind mounts, `env_file`, configs, and secrets resolve paths relative to the first file?
+- Do networks, named volumes, and `external` declarations share resources with another project?
+- Are healthchecks/`depends_on` appropriate for service integration and reproducible testing?
 
-### Bước 4 — Dùng lại nguyên bộ `-f` và `-p`
+### Step 4 — Reuse the exact `-f` and `-p` set
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml -p inventory_dev up -d
@@ -373,17 +373,17 @@ docker compose -f compose.yaml -f compose.dev.yaml -p inventory_dev ps
 docker compose -f compose.yaml -f compose.dev.yaml -p inventory_dev logs --tail=50
 ```
 
-Dừng stack:
+Stop the stack:
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml -p inventory_dev down
 ```
 
-`down` thông thường không xóa named volume. `down -v` có thể xóa named volume do Compose quản lý và dữ liệu bên trong; chỉ dùng sau khi đã xác định rõ project, daemon và chủ đích xóa. Tránh xóa tài nguyên external hoặc volume có dữ liệu dùng chung theo suy đoán.
+A regular `down` does not delete named volumes. `down -v` can delete Compose-managed named volumes and the data inside them; use it only after confirming the project, daemon, and intent to delete. Avoid deleting external resources or volumes with shared data by guesswork.
 
-### Bước 5 — Chuẩn hóa trong CI
+### Step 5 — Standardize in CI
 
-Thay vì dựa vào `COMPOSE_FILE` còn sót trong máy runner, khai báo danh sách file rõ ràng trong script CI:
+Instead of relying on leftover `COMPOSE_FILE` values on a runner machine, declare the file list explicitly in the CI script:
 
 ```bash
 docker compose \
@@ -393,13 +393,13 @@ docker compose \
   config --quiet
 ```
 
-Sau đó sử dụng **chính xác** bộ `-f` và `-p` đó cho những bước `up`, kiểm tra health/log và `down`. Với các job chạy song song trên cùng daemon, project name cần duy nhất theo job và các host port phải tránh đụng nhau.
+Then pass the **exact** same `-f` and `-p` flags to `up`, health/log checks, and `down`. For jobs running concurrently on the same daemon, project names must be unique per job and host ports must not collide.
 
-## 7. Bài thực hành: so sánh hai môi trường trên cùng một base
+## 7. Lab: comparing two environments on the same base
 
-Mục tiêu chính là **quan sát bộ file và kết quả merge** bằng `config`, không cần Docker daemon để thực hiện phần tĩnh.
+The main goal is to **observe the file set and merge results** using `config`; no Docker daemon is required for the static part.
 
-### 7.1. Tạo các tệp
+### 7.1. Create the files
 
 ```text
 compose-select-lab/
@@ -442,7 +442,7 @@ volumes:
   cache_data:
 ```
 
-`web` (Nginx) và `cache` (Redis) được dùng để minh họa stack nhiều service. Nginx mặc định **không đọc** biến `APP_MODE` hoặc gọi Redis; các biến đó chỉ giúp học viên nhận ra phần cấu hình được merge. Redis bật AOF nhằm minh họa dữ liệu bền vững trên named volume.
+`web` (Nginx) and `cache` (Redis) are used to illustrate a multi-service stack. Default Nginx **does not read** `APP_MODE` or call Redis; those variables simply help learners spot the merged configuration sections. Redis enables AOF to illustrate persistent data on a named volume.
 
 **`compose.dev.yaml`:**
 
@@ -470,12 +470,12 @@ services:
       TEST_SUITE: integration
 ```
 
-`TEST_SUITE` chỉ minh họa cấu hình môi trường; image Redis mặc định không sử dụng biến này làm một tham số vận hành.
+`TEST_SUITE` only illustrates environment configuration; the default Redis image does not use this variable as an operational parameter.
 
-### 7.2. Đối chiếu ba lựa chọn bằng `-f`
+### 7.2. Compare three selections with `-f`
 
 ```bash
-# Chỉ base
+# Base only
 docker compose -f compose.yaml -p select_base config --quiet
 
 # Base + dev
@@ -485,20 +485,20 @@ docker compose -f compose.yaml -f compose.dev.yaml -p select_dev config
 docker compose -f compose.yaml -f compose.ci.yaml -p select_ci config
 ```
 
-Kỳ vọng:
+Expected values:
 
-| Thuộc tính | Base | Base + Dev | Base + CI |
+| Property | Base | Base + Dev | Base + CI |
 | --- | --- | --- | --- |
 | `web.environment.APP_MODE` | `base` | `development` | `ci` |
 | `web.environment.LOG_LEVEL` | `info` | `info` | `info` |
-| Host port của `web` | Không công bố | `127.0.0.1:8081` → `80` | Không công bố |
-| Host port của `cache` | Không công bố | `127.0.0.1:6380` → `6379` | Không công bố |
-| `cache.environment.TEST_SUITE` | Không có | Không có | `integration` |
-| Named volume `cache_data` | Có | Có | Có |
+| Host port of `web` | Not published | `127.0.0.1:8081` → `80` | Not published |
+| Host port of `cache` | Not published | `127.0.0.1:6380` → `6379` | Not published |
+| `cache.environment.TEST_SUITE` | Absent | Absent | `integration` |
+| Named volume `cache_data` | Present | Present | Present |
 
-Nếu thực tế khác bảng, hãy đối chiếu lệnh và nội dung file; không sửa bằng cách đoán kết quả merge.
+If your actual output differs from the table, compare your command and file contents; do not fix things by guessing merge results.
 
-### 7.3. Kiểm tra tương đương bằng `COMPOSE_FILE`
+### 7.3. Verify equivalence using `COMPOSE_FILE`
 
 **Linux/macOS/WSL Bash:**
 
@@ -519,22 +519,22 @@ docker compose -p select_ci config --quiet
 Remove-Item Env:COMPOSE_FILE
 ```
 
-Kết quả phải tương đương với các lệnh `-f` tương ứng.
+The results should match the corresponding `-f` commands.
 
-### 7.4. Thử nghiệm độ ưu tiên
+### 7.4. Test precedence
 
-Trên Bash:
+In Bash:
 
 ```bash
 COMPOSE_FILE=compose.yaml:compose.dev.yaml \
   docker compose -f compose.yaml -f compose.ci.yaml -p select_ci config
 ```
 
-Dù biến `COMPOSE_FILE` trỏ đến file dev, kết quả vẫn phải có `web.environment.APP_MODE: ci` vì danh sách `-f` của lệnh chỉ định file CI. Trên PowerShell, đặt `$env:COMPOSE_FILE = "compose.yaml;compose.dev.yaml"` trước lệnh `-f compose.yaml -f compose.ci.yaml`, kiểm tra tương tự rồi `Remove-Item Env:COMPOSE_FILE`.
+Even though `COMPOSE_FILE` points to the dev file, the output must still show `web.environment.APP_MODE: ci` because the command's `-f` list specifies the CI file. In PowerShell, set `$env:COMPOSE_FILE = "compose.yaml;compose.dev.yaml"` before running `-f compose.yaml -f compose.ci.yaml`, verify similarly, and then `Remove-Item Env:COMPOSE_FILE`.
 
-### 7.5. Chạy thử tùy chọn
+### 7.5. Optional live run
 
-Khi Docker Engine đã hoạt động, registry truy cập được và các port chưa bị chiếm:
+When Docker Engine is running, the registry is reachable, and the ports are free:
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml -p select_dev up -d
@@ -542,42 +542,42 @@ docker compose -f compose.yaml -f compose.dev.yaml -p select_dev ps
 docker compose -f compose.yaml -f compose.dev.yaml -p select_dev down
 ```
 
-Có thể mở `http://127.0.0.1:8081` để thấy trang mặc định của Nginx. Sau `down`, named volume vẫn có thể tồn tại vì không dùng `-v`. Muốn kiểm tra tính bền vững của Redis cần ghi và đọc lại dữ liệu, không suy từ việc volume có tên.
+You can open `http://127.0.0.1:8081` to see the default Nginx page. After `down`, the named volume may still exist because `-v` was not used. To verify Redis persistence, write and read back data rather than inferring persistence solely from the volume having a name.
 
-## 8. Sự cố thường gặp
+## 8. Common incidents
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra và xử lý |
+| Symptom | Possible cause | Check and resolution |
 | --- | --- | --- |
-| `no configuration file provided` | Không tìm được file mặc định hoặc đường dẫn từ biến không hợp lệ. | Chọn rõ bằng `-f`, xác nhận thư mục làm việc. |
-| `open ... no such file` | Sai tên file hoặc chạy từ thư mục không mong muốn. | Kiểm tra đường dẫn tương đối/tuyệt đối và thứ tự file. |
-| Sửa file dev nhưng `config` vẫn như CI | Shell còn `COMPOSE_FILE` cũ hoặc lệnh có `-f` khác. | Kiểm tra nguồn và mức ưu tiên; truyền `-f` rõ ràng. |
-| Thêm port mới nhưng port cũ vẫn còn | Quy tắc merge danh sách không thay toàn bộ. | Kiểm tra `config`, thiết kế lại cổng ở override. |
-| Bind mount chỉ hoạt động khi chạy từ một thư mục | Hiểu sai base của đường dẫn trong nhiều `-f`. | Tính lại theo file đầu tiên hoặc `--project-directory` đã xác minh. |
-| `COMPOSE_FILE` nhiều file bị tách sai | Dùng dấu `:` trên Windows CLI hoặc `;` trên Linux/WSL. | Đúng dấu theo nền tảng hoặc `COMPOSE_PATH_SEPARATOR`. |
-| `down` không thấy container | Tên project khác hoặc Docker context khác. | Đối chiếu `-p`, file đầu vào, `docker context show`. |
-| Hai stack làm thay đổi container của nhau | Chúng dùng chung project name trên cùng daemon. | Tách `-p` và kiểm tra tài nguyên external/host port. |
-| Giá trị biến nội suy khác dự kiến | Shell, `.env` và `--env-file` có ưu tiên khác nhau. | Xem nguồn biến, tránh đưa secrets vào log. |
-| Dữ liệu tích hợp bị xóa sau dọn môi trường | Chạy `down -v` lên project hoặc volume không mong muốn. | Xác minh đúng project/daemon trước khi dọn; không dùng `-v` nếu phải giữ dữ liệu. |
+| `no configuration file provided` | Default file not found or path from variable is invalid. | Specify explicitly with `-f`, verify working directory. |
+| `open ... no such file` | Wrong filename or run from an unexpected directory. | Check relative/absolute paths and file order. |
+| Edited dev file yet `config` still looks like CI | Shell still holds an old `COMPOSE_FILE` or command has a different `-f`. | Check variable source and precedence; pass `-f` explicitly. |
+| Added new port yet old port remains | List merge rules do not replace the entire list. | Inspect `config`, redesign ports in the override. |
+| Bind mount only works when run from one directory | Misunderstood path base across multiple `-f` flags. | Recalculate from the first file or verified `--project-directory`. |
+| Multi-file `COMPOSE_FILE` parsed incorrectly | Used `:` on Windows CLI or `;` on Linux/WSL. | Use the platform-appropriate separator or `COMPOSE_PATH_SEPARATOR`. |
+| `down` finds no containers | Different project name or different Docker context. | Compare `-p`, input files, and `docker context show`. |
+| Two stacks modify each other's containers | They share the same project name on the same daemon. | Separate `-p` and inspect external resources/host ports. |
+| Interpolated variable values differ from expected | Shell, `.env`, and `--env-file` have different precedence. | Inspect variable sources, avoid printing secrets into logs. |
+| Integration data deleted after environment cleanup | Ran `down -v` on the wrong project or volume. | Verify project/daemon before cleanup; omit `-v` if data must be kept. |
 
-Không xử lý sự cố bằng `--remove-orphans` hoặc `down -v` khi chưa hiểu tác động lên container và dữ liệu.
+Do not resolve incidents with `--remove-orphans` or `down -v` before understanding their impact on containers and data.
 
-## 9. Tự đánh giá
+## 9. Self-assessment
 
-### Bài 1 — Chọn tệp và tên project
+### Exercise 1 — File selection and project name
 
-Trong `.env` trên Linux có `COMPOSE_FILE=compose.yaml:compose.dev.yaml`. Shell đặt `COMPOSE_FILE=compose.yaml:compose.staging.yaml`. Người vận hành chạy:
+In `.env` on Linux, `COMPOSE_FILE=compose.yaml:compose.dev.yaml`. The shell has `COMPOSE_FILE=compose.yaml:compose.staging.yaml`. The operator runs:
 
 ```bash
 docker compose -f compose.yaml -f compose.ci.yaml -p inventory_ci config
 ```
 
-**Câu hỏi:** Compose dùng những file nào? Project tên gì?
+**Question:** Which files does Compose use? What is the project name?
 
-**Đáp án:** Danh sách file là `compose.yaml` + `compose.ci.yaml` do `-f` thắng `COMPOSE_FILE`. Project tên `inventory_ci` vì `-p` có ưu tiên cao nhất đối với tên project. Biến shell sẽ thắng `.env` chỉ khi lệnh không có `-f`.
+**Answer:** The file list is `compose.yaml` + `compose.ci.yaml` because `-f` overrides `COMPOSE_FILE`. The project name is `inventory_ci` because `-p` has the highest precedence for project names. The shell variable would beat `.env` only when the command has no `-f`.
 
-### Bài 2 — Đường dẫn trong override
+### Exercise 2 — Paths inside an override
 
-Tệp base ở `/workspace/app/compose.yaml`, override ở `/workspace/app/deploy/compose.ci.yaml`. Override chứa `env_file: ./deploy/ci.env`. Chạy:
+The base file is at `/workspace/app/compose.yaml`, and the override is at `/workspace/app/deploy/compose.ci.yaml`. The override contains `env_file: ./deploy/ci.env`. You run:
 
 ```bash
 docker compose -f /workspace/app/compose.yaml \
@@ -585,24 +585,24 @@ docker compose -f /workspace/app/compose.yaml \
   config --quiet
 ```
 
-**Câu hỏi:** Compose tìm `ci.env` ở đâu?
+**Question:** Where does Compose look for `ci.env`?
 
-**Đáp án:** Khi merge nhiều `-f`, đường dẫn trong override được tính theo thư mục file đầu tiên. Đường dẫn nguồn sẽ là `/workspace/app/deploy/ci.env`; nó không được tính từ chính thư mục `/workspace/app/deploy`. Đường dẫn ví dụ này theo Linux.
+**Answer:** When merging multiple `-f` files, paths inside overrides are resolved relative to the directory of the first file. The source path will be `/workspace/app/deploy/ci.env`; it is not resolved from `/workspace/app/deploy` itself. This example uses Linux paths.
 
-### Bài 3 — Tách dev và CI
+### Exercise 3 — Separating dev and CI
 
-Một nhóm muốn chạy cùng một dự án ở dev và CI trên cùng Docker Engine. Mỗi môi trường dùng override riêng và service PostgreSQL dùng named volume.
+A team wants to run the same project in dev and CI on the same Docker Engine. Each environment uses its own override, and the PostgreSQL service uses a named volume.
 
-**Yêu cầu:** Lập hai lệnh `config --quiet`, hai lệnh `up -d` và hai lệnh `down` sử dụng nhất quán `-f`/`-p`. Giải thích vì sao các host port cố định và volume `external` vẫn có thể gây xung đột dù tên project khác nhau.
+**Task:** Write two `config --quiet` commands, two `up -d` commands, and two `down` commands consistently using `-f`/`-p`. Explain why fixed host ports and `external` volumes can still cause conflicts despite different project names.
 
-**Tiêu chí hoàn thành:** Bạn chủ động xác định được bộ file, thứ tự merge, đường dẫn theo base, tên project, context và dữ liệu bị ảnh hưởng trước khi chạy lệnh. Bạn giải thích được khác biệt giữa `COMPOSE_FILE`, `.env`, `--env-file` và `env_file:` mà không nhầm nguồn biến container với nguồn tệp Compose.
+**Completion criteria:** You can explicitly identify the file set, merge order, base-relative paths, project name, context, and affected data before running commands. You can explain the differences between `COMPOSE_FILE`, `.env`, `--env-file`, and `env_file:` without confusing container variable sources with Compose file sources.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker CLI — docker compose](https://docs.docker.com/reference/cli/docker/compose/) — `-f`, `--project-directory`, `-p` và mức ưu tiên của các biến so với cờ CLI.
-- [Merge Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) — cách ghép, override, đường dẫn tương đối và tệp mặc định.
-- [Pre-defined environment variables](https://docs.docker.com/compose/how-tos/environment-variables/envvars/) — `COMPOSE_FILE`, `COMPOSE_PATH_SEPARATOR` và `COMPOSE_PROJECT_NAME`.
-- [Interpolation and env files](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/) — `.env`, `--env-file` và ưu tiên nội suy.
-- [Specify a project name](https://docs.docker.com/compose/how-tos/project-name/) — cách đặt tên project để cô lập stack.
-- [docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — kiểm tra mô hình sau merge.
-- [docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/) — tài nguyên bị xóa và ý nghĩa của `-v`.
+- [Docker CLI — docker compose](https://docs.docker.com/reference/cli/docker/compose/) — `-f`, `--project-directory`, `-p`, and precedence of variables vs. CLI flags.
+- [Merge Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) — merging, overrides, relative paths, and default files.
+- [Pre-defined environment variables](https://docs.docker.com/compose/how-tos/environment-variables/envvars/) — `COMPOSE_FILE`, `COMPOSE_PATH_SEPARATOR`, and `COMPOSE_PROJECT_NAME`.
+- [Interpolation and env files](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/) — `.env`, `--env-file`, and interpolation precedence.
+- [Specify a project name](https://docs.docker.com/compose/how-tos/project-name/) — naming projects to isolate stacks.
+- [docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — inspecting the merged model.
+- [docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/) — removed resources and the meaning of `-v`.

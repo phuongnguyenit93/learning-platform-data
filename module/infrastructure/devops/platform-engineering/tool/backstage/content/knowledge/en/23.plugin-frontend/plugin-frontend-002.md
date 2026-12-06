@@ -1,105 +1,105 @@
-# Khởi tạo package plugin và ranh giới phụ thuộc
+# Scaffolding a Plugin Package and Dependency Boundaries
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao plugin Backstage được tổ chức thành package riêng trong Yarn workspace.
-- Chọn đúng CLI template để tạo frontend plugin cho New Frontend System hoặc Legacy Frontend System.
-- Khởi tạo plugin package với ID, tên package và cấu trúc source rõ ràng.
-- Hiểu vai trò của package.json, backstage.role, backstage.pluginId và public entry point.
-- Phân chia mã nguồn giữa frontend plugin, backend plugin, thư viện React, thư viện Node và common library.
-- Thiết kế dependency graph không tạo vòng phụ thuộc hoặc import xuyên qua ranh giới plugin.
-- Đăng ký package trong workspace, chạy plugin độc lập và xác minh trong ứng dụng DEVOPS_BACKSTAGE.
+- Explain why Backstage plugins are organized as separate packages in a Yarn workspace.
+- Choose the right CLI template to scaffold a frontend plugin for the New Frontend System or Legacy Frontend System.
+- Initialize a plugin package with a clear ID, package name, and source structure.
+- Understand the roles of `package.json`, `backstage.role`, `backstage.pluginId`, and the public entry point.
+- Partition source code across frontend plugin, backend plugin, React library, Node library, and common library packages.
+- Design a dependency graph without circular dependencies or cross-boundary plugin imports.
+- Register the package in the workspace, run the plugin standalone, and verify it inside the DEVOPS_BACKSTAGE app.
 
-## 1. Vì sao cần tổ chức plugin thành package?
+## 1. Why Organize Plugins as Packages?
 
-Backstage được xây dựng từ các package có thể kết hợp. Ứng dụng gồm frontend app, backend và nhiều plugin. Mỗi plugin đóng gói một nhóm chức năng có thể phát triển, kiểm thử, nâng cấp và phân phối độc lập.
+Backstage is built from composable packages. An application consists of a frontend app, a backend, and multiple plugins. Each plugin encapsulates a group of capabilities that can be developed, tested, upgraded, and distributed independently.
 
-Ví dụ trong DEVOPS_BACKSTAGE, nhóm Platform Engineering có thể xây plugin runbooks để:
+For example, in DEVOPS_BACKSTAGE, the Platform Engineering team might build a runbooks plugin to:
 
-- Tìm và mở runbook theo service hoặc môi trường.
-- Hiển thị quy trình vận hành trên trang Software Catalog entity.
-- Lấy dữ liệu từ API nội bộ thông qua backend.
-- Chia sẻ các kiểu dữ liệu và client giữa plugin frontend, backend hoặc plugin khác.
+- Search and open runbooks by service or environment.
+- Display operational procedures on Software Catalog entity pages.
+- Fetch data from internal APIs through the backend.
+- Share data types and clients across frontend plugins, backend plugins, or other plugins.
 
-Nếu toàn bộ mã được đặt trong một thư mục của app, component UI, API client, server route và kiểu dữ liệu dễ phụ thuộc lẫn nhau. Khi plugin lớn lên, thay đổi một phần có thể buộc app phải build và kiểm thử toàn bộ. Package riêng tạo ranh giới rõ ràng để nhóm phát triển có thể tái sử dụng hoặc phát hành chức năng mà không kéo theo mã nội bộ không cần thiết.
+If all code sits inside a single app directory, UI components, API clients, server routes, and data types easily become coupled. As a plugin grows, a change in one place can force the whole app to rebuild and retest. Separate packages create clear boundaries so teams can reuse or publish functionality without dragging along unnecessary internal code.
 
-Một plugin không nhất thiết phải có đủ frontend, backend và tất cả thư viện. Hãy bắt đầu với số package tối thiểu cần thiết. Chỉ tách thư viện khi mã cần được dùng chung hoặc trở thành public API cho plugin khác.
+A plugin does not have to include all of frontend, backend, and every library type. Start with the minimum number of packages needed. Only split out a library when code needs to be shared or becomes a public API for other plugins.
 
-## 2. Xác định loại plugin trước khi scaffold
+## 2. Identifying the Plugin Type Before Scaffolding
 
-Trước khi chạy CLI, xác định chức năng sẽ chạy ở đâu và cần truy cập nguồn dữ liệu nào.
+Before running the CLI, determine where the feature will run and which data sources it needs to access.
 
-| Hình thức | Nơi chạy | Khi phù hợp |
+| Form | Execution environment | When appropriate |
 | --- | --- | --- |
-| Frontend plugin độc lập | Trình duyệt | Trang thông tin tĩnh hoặc giao diện không cần backend riêng. |
-| Frontend + backend plugin | Trình duyệt và Backstage backend | Cần gọi API nội bộ, bảo vệ credential, tổng hợp dữ liệu hoặc thực hiện logic phía server. |
-| Frontend plugin dùng backend plugin có sẵn | Trình duyệt và backend hiện hữu | Muốn sử dụng Catalog, Scaffolder, Search hoặc API plugin đã có. |
-| Frontend module | Trong một frontend plugin khác | Bổ sung extension cho plugin hiện hữu, không tạo một plugin độc lập mới. |
+| Standalone frontend plugin | Browser | Static informational pages or UIs that do not require a dedicated backend. |
+| Frontend + backend plugin | Browser and Backstage backend | Need to call internal APIs, protect credentials, aggregate data, or run server-side logic. |
+| Frontend plugin using an existing backend plugin | Browser and existing backend | Want to consume Catalog, Scaffolder, Search, or an existing API plugin. |
+| Frontend module | Inside another frontend plugin | Adding extensions to an existing plugin rather than creating a new standalone plugin. |
 
-Ví dụ, trang hiển thị danh sách runbook tĩnh có thể chỉ cần frontend plugin. Nếu cần truy vấn hệ thống quản lý runbook bằng API key, nên đặt việc gọi API ở backend plugin; frontend gọi API của Backstage thay vì mang secret tới trình duyệt.
+For example, a page displaying a static list of runbooks may only need a frontend plugin. If it needs to query a runbook management system using an API key, place the API call in a backend plugin; the frontend calls the Backstage API instead of shipping secrets to the browser.
 
-## 3. Tạo package bằng Backstage CLI
+## 3. Creating a Package with the Backstage CLI
 
-### 3.1. Dùng template cho New Frontend System
+### 3.1. Using the New Frontend System Template
 
-Trong workspace Backstage, chạy lệnh ở thư mục gốc:
+In the Backstage workspace, run the command from the root directory:
 
 ```bash
 yarn new --select frontend-plugin --option pluginId=runbooks
 ```
 
-CLI tạo package có tên gần dạng `@@internal/plugin-runbooks` và thư mục `plugins/runbooks`. Tên package cụ thể phụ thuộc cấu hình `backstage.cli.new.globals` ở root `package.json`, chẳng hạn `namePrefix` và `namePluginInfix`.
+The CLI creates a package named roughly `@internal/plugin-runbooks` and a directory `plugins/runbooks`. The exact package name depends on `backstage.cli.new.globals` settings in root `package.json`, such as `namePrefix` and `namePluginInfix`.
 
-Nếu muốn chọn bằng menu tương tác, chạy:
+If you prefer choosing via an interactive menu, run:
 
 ```bash
 yarn new
 ```
 
-Sau đó chọn template `frontend-plugin` và nhập plugin ID. Plugin ID nên ngắn, viết thường, dùng dấu gạch ngang khi có nhiều từ, ví dụ `service-health` hoặc `deployment-insights`.
+Then select the `frontend-plugin` template and enter the plugin ID. Plugin IDs should be short, lowercase, and hyphen-separated when containing multiple words, such as `service-health` or `deployment-insights`.
 
-Backstage CLI có các template riêng:
+The Backstage CLI provides dedicated templates:
 
-| Template | Mục đích |
+| Template | Purpose |
 | --- | --- |
-| `frontend-plugin` | Frontend plugin theo New Frontend System. |
-| `legacy-frontend-plugin` | Frontend plugin cho Legacy Frontend System. |
-| `frontend-plugin-module` | Module bổ sung chức năng cho frontend plugin hiện hữu. |
-| `backend-plugin` | Backend plugin độc lập. |
-| `backend-plugin-module` | Module mở rộng backend plugin hiện hữu. |
-| `plugin-web-library` | Thư viện frontend dùng chung trong hệ plugin. |
-| `plugin-node-library` | Thư viện Node.js dùng chung trong hệ plugin. |
-| `plugin-common-library` | Thư viện dùng chung chạy được ở frontend và backend. |
+| `frontend-plugin` | Frontend plugin for the New Frontend System. |
+| `legacy-frontend-plugin` | Frontend plugin for the Legacy Frontend System. |
+| `frontend-plugin-module` | Module adding functionality to an existing frontend plugin. |
+| `backend-plugin` | Standalone backend plugin. |
+| `backend-plugin-module` | Module extending an existing backend plugin. |
+| `plugin-web-library` | Shared frontend library across plugins. |
+| `plugin-node-library` | Shared Node.js library across plugins. |
+| `plugin-common-library` | Shared isomorphic library running on both frontend and backend. |
 
-Không chọn `legacy-frontend-plugin` cho dự án mới chỉ vì tên template ngắn hơn. Template legacy dùng cơ chế wiring cũ và cần API frontend tương ứng.
+Do not pick `legacy-frontend-plugin` for a new project just because the name or template feels familiar. The legacy template uses old wiring mechanisms and requires the corresponding legacy frontend APIs.
 
-### 3.2. Tên plugin và tên package
+### 3.2. Plugin Name vs. Package Name
 
-Plugin ID và package name có liên quan nhưng phục vụ mục đích khác nhau:
+A Plugin ID and package name are related but serve different purposes:
 
-- Plugin ID xác định duy nhất plugin trong một Backstage app.
-- Package name là định danh trong npm/Yarn workspace.
-- Package role cho Backstage CLI biết package đó đóng vai trò gì.
+- Plugin ID uniquely identifies a plugin within a Backstage app.
+- Package name is the identifier in the npm/Yarn workspace.
+- Package role tells the Backstage CLI what role that package plays.
 
-Ví dụ plugin ID `runbooks` có thể dùng các package:
+For example, plugin ID `runbooks` can use the following packages:
 
-| Vai trò | Tên package minh họa |
+| Role | Illustrative package name |
 | --- | --- |
 | Frontend plugin | `@internal/plugin-runbooks` |
 | Backend plugin | `@internal/plugin-runbooks-backend` |
 | React library | `@internal/plugin-runbooks-react` |
 | Node library | `@internal/plugin-runbooks-node` |
 | Common library | `@internal/plugin-runbooks-common` |
-| Frontend module tùy chọn | `@internal/plugin-runbooks-module-<name>` |
-| Backend module tùy chọn | `@internal/plugin-runbooks-backend-module-<name>` |
+| Optional frontend module | `@internal/plugin-runbooks-module-<name>` |
+| Optional backend module | `@internal/plugin-runbooks-backend-module-<name>` |
 
-Các package cùng plugin nên dùng chung prefix và plugin ID. Với package được phát hành, hãy chọn scope thuộc tổ chức và tuân theo quy ước tên package của Backstage.
+Packages belonging to the same plugin should share the same prefix and plugin ID. For published packages, pick your organization's scope and follow Backstage package naming conventions.
 
-### 3.3. Cấu hình prefix khi scaffold
+### 3.3. Configuring Prefixes When Scaffolding
 
-Root `package.json` có thể cấu hình tên package được CLI sinh ra:
+Root `package.json` can configure package names generated by the CLI:
 
 ```json
 {
@@ -117,11 +117,11 @@ Root `package.json` có thể cấu hình tên package được CLI sinh ra:
 }
 ```
 
-Với cấu hình này, frontend package của plugin `runbooks` có thể được đặt tên `@acme/backstage-plugin-runbooks`. Dùng một prefix nhất quán cho các package mà tổ chức phát hành.
+With this configuration, the frontend package for the `runbooks` plugin can be named `@acme/backstage-plugin-runbooks`. Use a consistent prefix across packages published by your organization.
 
-## 4. Cấu trúc package frontend
+## 4. Frontend Package Structure
 
-Sau khi scaffold, cấu trúc có thể gần như sau:
+After scaffolding, the structure looks roughly like:
 
 ```text
 plugins/
@@ -141,21 +141,21 @@ plugins/
     └── ...
 ```
 
-Các file quan trọng:
+Key files:
 
-| File/thư mục | Trách nhiệm |
+| File/directory | Responsibility |
 | --- | --- |
-| `src/plugin.tsx` | Khai báo frontend plugin và các extension mà plugin cung cấp. |
-| `src/routes.ts` | Khai báo route reference để tránh phụ thuộc vòng giữa các page và plugin. |
-| `src/index.ts` | Public entry point, export plugin instance mặc định. |
-| `src/components/` | Page, card, hook và component nội bộ. |
-| `src/plugin.test.ts` | Kiểm tra plugin và extension được khởi tạo đúng. |
-| `dev/index.tsx` | App tối giản để chạy plugin độc lập khi phát triển. |
-| `package.json` | Tên package, role, dependencies, scripts và metadata. |
+| `src/plugin.tsx` | Declares the frontend plugin and the extensions it provides. |
+| `src/routes.ts` | Declares route references to prevent circular dependencies between pages and plugins. |
+| `src/index.ts` | Public entry point, exporting the default plugin instance. |
+| `src/components/` | Pages, cards, hooks, and internal components. |
+| `src/plugin.test.ts` | Verifies the plugin and extensions initialize properly. |
+| `dev/index.tsx` | Minimal app for running the plugin standalone during development. |
+| `package.json` | Package name, role, dependencies, scripts, and metadata. |
 
-### 4.1. Khai báo route reference
+### 4.1. Declaring Route References
 
-Trong `src/routes.ts`:
+In `src/routes.ts`:
 
 ```ts
 import { createRouteRef } from '@backstage/frontend-plugin-api';
@@ -163,11 +163,11 @@ import { createRouteRef } from '@backstage/frontend-plugin-api';
 export const rootRouteRef = createRouteRef();
 ```
 
-Route reference là định danh route trong hệ thống frontend. Plugin có thể công bố route này để app hoặc plugin khác liên kết tới mà không phải hard-code URL nội bộ.
+A route reference is a route identifier in the frontend system. A plugin can publish this route so the app or other plugins can link to it without hard-coding internal URLs.
 
-### 4.2. Tạo plugin instance
+### 4.2. Creating the Plugin Instance
 
-Trong `src/plugin.tsx`:
+In `src/plugin.tsx`:
 
 ```tsx
 import {
@@ -195,25 +195,25 @@ export const runbooksPlugin = createFrontendPlugin({
 });
 ```
 
-Plugin instance được tạo bằng `createFrontendPlugin`. Extension page được tạo qua `PageBlueprint`; component được tải động bằng `import()` để giữ code của page trong chunk riêng.
+The plugin instance is created with `createFrontendPlugin`. The page extension is created via `PageBlueprint`; the component is dynamically loaded with `import()` to keep page code in a separate chunk.
 
-Plugin ID dùng kebab-case. Tên biến export nên là camelCase kèm hậu tố `Plugin`, ví dụ `runbooksPlugin`.
+Plugin IDs use kebab-case. Exported variable names should use camelCase with a `Plugin` suffix, e.g. `runbooksPlugin`.
 
-### 4.3. Công bố plugin qua entry point
+### 4.3. Publishing the Plugin via the Entry Point
 
-Trong `src/index.ts`:
+In `src/index.ts`:
 
 ```ts
 export { runbooksPlugin as default } from './plugin';
 ```
 
-Frontend plugin instance phải là default export của package. Cách này cho phép feature discovery nhận diện plugin mà app không cần import trực tiếp từ một file nội bộ.
+The frontend plugin instance must be the default export of the package. This allows feature discovery to recognize the plugin without requiring the app to import directly from an internal file.
 
-Không export từng extension riêng như public API nếu chúng chỉ là chi tiết triển khai. Extension có thể được truy cập thông qua plugin instance và extension ID.
+Do not export individual extensions as public API if they are purely implementation details. Extensions can be accessed through the plugin instance and extension ID.
 
-### 4.4. Chạy plugin độc lập
+### 4.4. Running the Plugin Standalone
 
-Trong `dev/index.tsx`:
+In `dev/index.tsx`:
 
 ```tsx
 import { createDevApp } from '@backstage/frontend-dev-utils';
@@ -224,13 +224,13 @@ createDevApp({
 });
 ```
 
-Thư mục `dev/` tạo một app nhỏ chỉ nạp plugin đang phát triển. Khi cần thêm plugin hoặc API giả lập để kiểm thử, đưa feature tương ứng vào danh sách `features` hoặc cấu hình route binding phù hợp.
+The `dev/` directory creates a small app loading only the plugin under development. When you need extra plugins or mock APIs for testing, pass those features into `features` or configure appropriate route bindings.
 
-## 5. package.json và metadata của Backstage
+## 5. package.json and Backstage Metadata
 
-Mỗi package có `package.json` riêng. Ngoài metadata npm tiêu chuẩn, Backstage sử dụng trường `backstage` để nhận diện vai trò và quan hệ của package.
+Each package has its own `package.json`. Beyond standard npm metadata, Backstage uses the `backstage` field to recognize the package's role and relationships.
 
-Ví dụ rút gọn cho frontend plugin:
+Abbreviated example for a frontend plugin:
 
 ```json
 {
@@ -250,111 +250,111 @@ Ví dụ rút gọn cho frontend plugin:
 }
 ```
 
-Các trường cần chú ý:
+Key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `name` | Tên package trong npm/Yarn workspace. |
-| `main` | Entry point trong workspace; package Backstage chuẩn thường trỏ tới source, ví dụ `src/index.ts`. |
-| `backstage.role` | Vai trò package, ở ví dụ là `frontend-plugin`. |
-| `backstage.pluginId` | Plugin ID trùng với ID truyền vào `createFrontendPlugin`. |
-| `scripts` | Các lệnh start, build, lint và test do Backstage CLI cung cấp. |
+| `name` | Package name in the npm/Yarn workspace. |
+| `main` | Entry point in the workspace; standard Backstage packages usually point to source, e.g. `src/index.ts`. |
+| `backstage.role` | Package role, `frontend-plugin` in this example. |
+| `backstage.pluginId` | Plugin ID matching the ID passed to `createFrontendPlugin`. |
+| `scripts` | `start`, `build`, `lint`, and `test` commands provided by the Backstage CLI. |
 
-Backstage CLI dùng package role để chọn cấu hình build, test và lint phù hợp. Không bỏ trường `backstage.role` hoặc tự đặt role ngoài danh sách được hỗ trợ.
+The Backstage CLI uses the package role to choose appropriate build, test, and lint configurations. Do not omit `backstage.role` or invent a custom role outside the supported list.
 
-### 5.1. Các package role thường gặp
+### 5.1. Common Package Roles
 
-| Role | Dùng cho |
+| Role | Used for |
 | --- | --- |
-| `frontend` | Ứng dụng frontend được bundle. |
-| `backend` | Ứng dụng backend được bundle. |
-| `frontend-plugin` | Plugin frontend. |
-| `backend-plugin` | Plugin backend. |
-| `frontend-plugin-module` | Module mở rộng frontend plugin. |
-| `backend-plugin-module` | Module mở rộng backend plugin. |
-| `web-library` | Thư viện dùng trong môi trường web. |
-| `node-library` | Thư viện dành cho Node.js. |
-| `common-library` | Thư viện isomorphic, chạy ở frontend và backend. |
+| `frontend` | Bundled frontend application. |
+| `backend` | Bundled backend application. |
+| `frontend-plugin` | Frontend plugin. |
+| `backend-plugin` | Backend plugin. |
+| `frontend-plugin-module` | Module extending a frontend plugin. |
+| `backend-plugin-module` | Module extending a backend plugin. |
+| `web-library` | Library used in a browser environment. |
+| `node-library` | Library for Node.js. |
+| `common-library` | Isomorphic library running on both frontend and backend. |
 
-Role phải mô tả đúng môi trường thực thi. Ví dụ, package chứa React component không được khai báo `node-library`; package common không được import React hoặc module Node-only.
+The role must accurately describe the execution environment. For example, a package containing React components must not declare `node-library`; a common package must not import React or Node-only modules.
 
-### 5.2. Entry point và exports
+### 5.2. Entry Points and Exports
 
-Trong workspace, `main` và các trường entry point thường trỏ tới source. Khi chuẩn bị phát hành, Backstage CLI viết lại các đường dẫn này để trỏ tới output đã build.
+Within the workspace, `main` and entry point fields typically point to source files. When preparing for publication, the Backstage CLI rewrites these paths to point to built outputs.
 
-Trường `exports` kiểm soát các đường dẫn public của package, gồm cả subpath export. Chỉ mở các entry point mà consumer cần sử dụng. Tránh cho package khác import trực tiếp từ đường dẫn nội bộ như `src/components/RunbooksPage`.
+The `exports` field controls public package paths, including subpath exports. Only expose entry points that consumers need to use. Prevent other packages from importing directly from internal paths like `src/components/RunbooksPage`.
 
-Trường `sideEffects` có thể đặt `false` cho frontend package không có side effect toàn cục để bundler loại bỏ code không dùng. Nếu package có đăng ký global listener hoặc side effect khi import, phải khai báo chính xác.
+`sideEffects` can be set to `false` for frontend packages without global side effects so bundlers can tree-shake unused code. If a package registers global listeners or executes side effects on import, declare it accurately.
 
-### 5.3. Public API và release stage
+### 5.3. Public API and Release Stages
 
-Chỉ công bố API mà nhóm sẵn sàng duy trì tương thích cho consumer:
+Only publish APIs that your team is ready to maintain compatibility for:
 
-- Export ổn định có thể nằm ở entry point chính.
-- Export beta hoặc alpha phải được gắn release stage và truy cập qua subpath tương ứng theo quy ước Backstage.
-- Không export extension nội bộ hoặc helper chỉ dùng trong plugin nếu không có nhu cầu tái sử dụng.
+- Stable exports can live in the main entry point.
+- Beta or alpha exports must be tagged with their release stage and accessed via corresponding subpaths per Backstage conventions.
+- Do not export internal extensions or plugin-internal helpers if there is no reuse requirement.
 
-Với frontend plugin, package entry point thường chỉ export một plugin instance mặc định. Với library package, entry point export những type, client, hook hoặc component mà plugin khác được phép dùng.
+For a frontend plugin, the package entry point usually exports only a default plugin instance. For a library package, the entry point exports the types, clients, hooks, or components that other plugins are permitted to use.
 
-## 6. Package trong Yarn workspace
+## 6. Packages in a Yarn Workspace
 
-Backstage project thường là monorepo sử dụng Yarn workspaces. Mỗi package có `package.json` riêng nhưng được quản lý trong cùng workspace và dùng chung lockfile.
+Backstage projects are typically monorepos using Yarn workspaces. Each package has its own `package.json` while being managed in the same workspace and sharing a lockfile.
 
-Khi chạy `yarn new`, CLI tạo package trong thư mục `plugins/`, thêm package vào workspace theo cấu trúc dự án và có thể cập nhật dependency của app hoặc backend tùy template.
+When running `yarn new`, the CLI creates the package under `plugins/`, adds it to the workspace according to project layout, and may update app or backend dependencies depending on the template.
 
-Với frontend plugin, kiểm tra:
+For a frontend plugin, verify:
 
-1. Thư mục package đã được tạo dưới `plugins/runbooks`.
-2. Root workspace nhận diện package mới.
-3. `packages/app/package.json` có dependency tới package frontend khi template cần đăng ký trực tiếp.
-4. Cấu hình feature discovery của app cho phép tự động nạp plugin nếu dự án sử dụng cơ chế này.
+1. The package directory was created under `plugins/runbooks`.
+2. The root workspace recognizes the new package.
+3. `packages/app/package.json` has a dependency on the frontend package when the template requires direct registration.
+4. App feature discovery configuration allows automatic plugin loading if the project uses that mechanism.
 
-Trong New Frontend System, feature discovery được bật ở app mới. Ví dụ cấu hình:
+In the New Frontend System, feature discovery is enabled on new apps. Example configuration:
 
 ```yaml
 app:
   packages: all
 ```
 
-Khi feature discovery hoạt động, app tự phát hiện frontend plugin trong dependency của app package. Nếu dự án chưa bật discovery, phải đăng ký plugin theo cách cài đặt frontend của phiên bản đang dùng.
+When feature discovery is active, the app automatically discovers frontend plugins from the app package's dependencies. If discovery is not enabled in the project, register the plugin according to the frontend setup of your version.
 
-### 6.1. Cài plugin vào app
+### 6.1. Installing a Plugin into the App
 
-Với package đã được tạo hoặc phát hành, có thể thêm dependency vào app:
+For an existing or published package, add the dependency to the app:
 
 ```bash
 yarn --cwd packages/app add @internal/plugin-runbooks
 ```
 
-Trong monorepo, Yarn sẽ liên kết package workspace cục bộ khi tên package khớp. Không thêm frontend plugin vào backend package; mỗi plugin được cài ở app hoặc backend entry point tương ứng.
+In a monorepo, Yarn links the local workspace package when the package name matches. Do not add a frontend plugin to the backend package; install each plugin in its respective app or backend entry point.
 
-### 6.2. Thêm backend package
+### 6.2. Adding a Backend Package
 
-Nếu plugin có backend riêng, tạo package backend bằng template:
+If the plugin requires its own backend, create the backend package using the template:
 
 ```bash
 yarn new --select backend-plugin --option pluginId=runbooks
 ```
 
-Backend package thường được đặt tại `plugins/runbooks-backend` và có role `backend-plugin`. CLI có thể thêm dependency vào `packages/backend` và đăng ký plugin trong backend entry point.
+The backend package is usually placed at `plugins/runbooks-backend` with role `backend-plugin`. The CLI may add the dependency to `packages/backend` and register the plugin in the backend entry point.
 
-Backend plugin là package riêng. Frontend không import trực tiếp code từ backend package; frontend gọi HTTP API do backend cung cấp.
+A backend plugin is a separate package. The frontend does not directly import code from the backend package; the frontend calls HTTP APIs exposed by the backend.
 
-## 7. Ranh giới phụ thuộc giữa các package
+## 7. Dependency Boundaries Between Packages
 
-Một plugin lớn có thể gồm tối đa năm package chính. Mỗi package có phạm vi runtime riêng:
+A large plugin may consist of up to five core packages. Each package has its own runtime scope:
 
-| Package | Chứa nội dung | Consumer phù hợp |
+| Package | Contents | Appropriate consumers |
 | --- | --- | --- |
-| Frontend plugin | Page, extension, route, UI và logic điều phối phía trình duyệt. | Backstage app. |
-| React library (`-react`) | Hook, component, React context và UI API được chia sẻ. | Frontend plugin khác. |
-| Backend plugin | Route, service, database access và logic phía server. | Backstage backend. |
-| Node library (`-node`) | API client, helper Node và logic backend có thể tái sử dụng. | Backend plugin hoặc backend module khác. |
-| Common library (`-common`) | Type, schema, model và hàm thuần không phụ thuộc môi trường. | Frontend, backend và các library khác. |
+| Frontend plugin | Pages, extensions, routes, UI, and browser-side orchestration logic. | Backstage app. |
+| React library (`-react`) | Shared hooks, components, React contexts, and UI APIs. | Other frontend plugins. |
+| Backend plugin | Routes, services, database access, and server-side logic. | Backstage backend. |
+| Node library (`-node`) | Reusable API clients, Node helpers, and backend logic. | Other backend plugins or backend modules. |
+| Common library (`-common`) | Environment-agnostic types, schemas, models, and pure functions. | Frontend, backend, and other libraries. |
 
-Các package library `-react`, `-node` và `-common` tạo ra public interface để plugin khác mở rộng hoặc tích hợp.
+Library packages `-react`, `-node`, and `-common` provide public interfaces for other plugins to extend or integrate with.
 
-### 7.1. Sơ đồ dependency được khuyến nghị
+### 7.1. Recommended Dependency Diagram
 
 ```mermaid
 flowchart TD
@@ -366,62 +366,62 @@ flowchart TD
     BE --> NODE[Node library]
     BE --> COMMON
     NODE --> COMMON
-    OTHERFE[Frontend plugin khác] --> REACT
-    OTHERBE[Backend plugin khác] --> NODE
+    OTHERFE[Other frontend plugin] --> REACT
+    OTHERBE[Other backend plugin] --> NODE
 ```
 
-Sơ đồ thể hiện ranh giới khái niệm. Một package chỉ nên phụ thuộc các package mà runtime của nó có thể thực thi. Common library không được kéo React, DOM API hoặc Node-only module vào đồ thị dependency.
+The diagram shows conceptual boundaries. A package should only depend on packages its runtime can execute. A common library must not pull React, DOM APIs, or Node-only modules into its dependency graph.
 
-### 7.2. Khi nào đưa code vào package chính?
+### 7.2. When to Keep Code in the Main Package?
 
-Giữ code trong frontend plugin hoặc backend plugin nếu chỉ plugin đó sử dụng. Chỉ tách thành library khi:
+Keep code in the frontend plugin or backend plugin if only that plugin uses it. Only split into a library when:
 
-- Plugin khác cần import API đó.
-- Có nhiều package trong cùng plugin cần dùng chung.
-- Muốn cung cấp một hợp đồng ổn định cho bên tích hợp bên ngoài.
-- Cần tách rõ code phụ thuộc runtime web, Node hoặc code dùng chung.
+- Another plugin needs to import that API.
+- Multiple packages within the same plugin need to share it.
+- You want to provide a stable contract for external integrators.
+- You need to cleanly separate web-dependent, Node-dependent, and shared code.
 
-Không tách mọi helper thành package riêng ngay từ đầu. Mỗi package mới làm tăng chi phí quản lý version, build, test và public API.
+Do not extract every helper into a separate package from day one. Each new package increases version management, build, test, and public API maintenance overhead.
 
-### 7.3. Không import package triển khai của plugin khác
+### 7.3. Do Not Import Implementation Packages of Other Plugins
 
-Không import trực tiếp từ package triển khai frontend hoặc backend của plugin khác để dùng component, service hay file nội bộ. Cách tích hợp được khuyến nghị:
+Do not directly import from the frontend or backend implementation package of another plugin to reuse components, services, or internal files. Recommended integration patterns:
 
-- Frontend plugin chia sẻ component hoặc hook qua package `-react`.
-- Backend plugin chia sẻ API client hoặc helper qua package `-node`.
-- Type và model dùng chung đặt trong `-common`.
-- Hai backend plugin trao đổi dữ liệu qua API/network contract, không gọi code nội bộ của nhau.
+- Frontend plugins share components or hooks through a `-react` package.
+- Backend plugins share API clients or helpers through a `-node` package.
+- Shared types and models belong in `-common`.
+- Two backend plugins exchange data via API/network contracts, not by calling each other's internal code.
 
-Quy tắc này giữ plugin độc lập và giảm phụ thuộc vào chi tiết triển khai có thể thay đổi mà không báo trước.
+This rule keeps plugins independent and reduces coupling to implementation details that may change without notice.
 
-### 7.4. Ma trận dependency
+### 7.4. Dependency Matrix
 
-| Package nguồn | Có thể phụ thuộc | Tránh phụ thuộc |
+| Source package | May depend on | Avoid depending on |
 | --- | --- | --- |
-| Frontend plugin | Frontend core, React library, common library và web libraries. | Backend plugin, Node library và Node-only package. |
-| React library | Web libraries và common library. | Backend plugin, Node library và Node-only package. |
-| Backend plugin | Backend core, Node library, common library và Node libraries. | Frontend plugin, React library và browser-only package. |
-| Node library | Node libraries và common library. | Frontend plugin, React library và browser-only package. |
-| Common library | Common libraries và dependency isomorphic. | Frontend/backend plugin, React library, Node library và runtime-specific API. |
+| Frontend plugin | Frontend core, React library, common library, and web libraries. | Backend plugin, Node library, and Node-only packages. |
+| React library | Web libraries and common library. | Backend plugin, Node library, and Node-only packages. |
+| Backend plugin | Backend core, Node library, common library, and Node libraries. | Frontend plugin, React library, and browser-only packages. |
+| Node library | Node libraries and common library. | Frontend plugin, React library, and browser-only packages. |
+| Common library | Common libraries and isomorphic dependencies. | Frontend/backend plugins, React library, Node library, and runtime-specific APIs. |
 
-Đây là quy tắc kiến trúc cho dependency runtime. Test package có thể cần dev dependency bổ sung để dựng môi trường kiểm thử, nhưng không nên để các dependency đó trở thành runtime import.
+These are architectural rules for runtime dependencies. Test setups may need extra dev dependencies to construct test environments, but those dependencies must not become runtime imports.
 
-## 8. Frontend và backend giao tiếp qua hợp đồng API
+## 8. Frontend and Backend Communicate via API Contracts
 
-Frontend plugin chạy trong trình duyệt. Backend plugin chạy trong Node.js và có thể truy cập database, credential hoặc hệ thống nội bộ theo quyền của server. Hai môi trường có ranh giới bảo mật và runtime khác nhau.
+Frontend plugins run in the browser. Backend plugins run in Node.js and can access databases, credentials, or internal systems under server privileges. The two environments have distinct security and runtime boundaries.
 
-Khi plugin cần dữ liệu từ hệ thống ngoài:
+When a plugin needs data from an external system:
 
-1. Frontend gọi API của Backstage backend.
-2. Backend xác thực người dùng hoặc service identity theo thiết kế.
-3. Backend gọi API nội bộ/nhà cung cấp và giữ credential ở server.
-4. Backend trả response đã chuẩn hóa cho frontend.
+1. The frontend calls the Backstage backend API.
+2. The backend authenticates the user or service identity by design.
+3. The backend calls internal/provider APIs and keeps credentials on the server.
+4. The backend returns a normalized response to the frontend.
 
-Không import backend plugin vào frontend plugin để gọi hàm trực tiếp. Không đặt API token trong frontend config hoặc bundle của trình duyệt.
+Do not import a backend plugin into a frontend plugin to call functions directly. Do not place API tokens in frontend configuration or browser bundles.
 
-### 8.1. Backend plugin có package riêng
+### 8.1. Separate Package for Backend Plugins
 
-Ví dụ package:
+Package layout example:
 
 ```text
 plugins/
@@ -432,7 +432,7 @@ plugins/
 └── runbooks-common/
 ```
 
-Backend plugin thường dùng `createBackendPlugin` và có ID trùng với plugin ID, không kèm hậu tố `-backend`:
+Backend plugins typically use `createBackendPlugin` and share the same `pluginId`, without the `-backend` suffix:
 
 ```ts
 import { createBackendPlugin } from '@backstage/backend-plugin-api';
@@ -440,16 +440,16 @@ import { createBackendPlugin } from '@backstage/backend-plugin-api';
 export const runbooksBackend = createBackendPlugin({
   pluginId: 'runbooks',
   register(env) {
-    // Đăng ký router, service và các dependency phía backend.
+    // Register routers, services, and backend dependencies.
   },
 });
 ```
 
-Public entry point của backend package export backend feature theo cấu trúc do CLI scaffold. Khi app dùng New Backend System, backend package được thêm vào backend entry point theo hướng dẫn của template.
+The public entry point of the backend package exports the backend feature according to the CLI-scaffolded structure. When the app uses the New Backend System, the backend package is added to the backend entry point per the template instructions.
 
-### 8.2. Common library là hợp đồng dùng chung
+### 8.2. Common Library as a Shared Contract
 
-Nếu frontend và backend cần cùng hiểu cấu trúc Runbook, đặt type/schema ở common package:
+If both frontend and backend need to understand a Runbook structure, put the types/schemas in the common package:
 
 ```ts
 export type RunbookSummary = {
@@ -460,49 +460,49 @@ export type RunbookSummary = {
 };
 ```
 
-Common package không import React, Express, Node filesystem, database driver hoặc browser API. Chỉ đặt type, schema validation và hàm thuần có thể chạy trong cả hai môi trường.
+The common package must not import React, Express, Node filesystem APIs, database drivers, or browser APIs. Only place types, validation schemas, and pure functions that work in both environments.
 
-### 8.3. Node library và React library
+### 8.3. Node Library and React Library
 
-Node library chứa phần logic backend có thể tái sử dụng, ví dụ client gọi Runbook API, mapper hoặc helper xử lý pagination. React library chứa component, hook và UI abstraction có thể dùng bởi nhiều frontend plugin.
+The Node library contains reusable backend logic, such as clients calling a Runbook API, mappers, or pagination helpers. The React library contains components, hooks, and UI abstractions usable by multiple frontend plugins.
 
-Nếu chỉ backend plugin runbooks dùng API client, có thể để client trong backend package. Chỉ tách sang Node library khi plugin backend khác cần dùng hoặc khi muốn công bố API đó cho consumer.
+If only the runbooks backend plugin uses an API client, keep the client inside the backend package. Only extract it to a Node library when other backend plugins need it or when exposing that API to consumers.
 
-## 9. Quản lý dependencies đúng ranh giới
+## 9. Managing Dependencies Across Boundaries
 
-### 9.1. dependencies và devDependencies
+### 9.1. dependencies and devDependencies
 
-Phân loại package theo lúc chúng cần được sử dụng:
+Classify packages by when they are needed:
 
-| Nhóm | Dùng cho | Ví dụ |
+| Group | Used for | Examples |
 | --- | --- | --- |
-| dependencies | Import khi package chạy hoặc được consumer sử dụng. | Frontend plugin API, thư viện UI, runtime client. |
-| devDependencies | Chỉ cần để phát triển, lint, test hoặc build package. | Backstage CLI, Jest, TypeScript types và test utilities. |
-| peerDependencies | Khai báo package mà consumer cần cung cấp tương thích khi package được thiết kế theo mô hình peer. | Một số framework/library dependency theo template package. |
+| `dependencies` | Imported when the package runs or is used by consumers. | Frontend plugin API, UI libraries, runtime clients. |
+| `devDependencies` | Only needed for development, linting, testing, or building the package. | Backstage CLI, Jest, TypeScript types, and test utilities. |
+| `peerDependencies` | Declares packages that consumers must provide compatibly when designed as peers. | Certain framework/library dependencies per package templates. |
 
-Không đưa Backstage CLI vào runtime dependency. CLI là công cụ phát triển/build và phải là development dependency.
+Do not add the Backstage CLI to runtime dependencies. The CLI is a development/build tool and must remain a development dependency.
 
-Để tránh xung đột, giữ cấu hình dependency do template tạo ra làm điểm xuất phát. Khi thêm thư viện, dùng Yarn trong đúng workspace/package và kiểm tra dependency graph sau khi cài.
+To avoid conflicts, keep the template-generated dependency configuration as a starting point. When adding libraries, run Yarn in the right workspace/package and check the dependency graph afterward.
 
-### 9.2. Đặt package vào đúng workspace
+### 9.2. Placing Packages in the Right Workspace
 
-Ví dụ thêm thư viện UI vào frontend package:
+Example adding a UI library to a frontend package:
 
 ```bash
 yarn workspace @internal/plugin-runbooks add @backstage/ui
 ```
 
-Thêm thư viện chỉ phục vụ test vào development dependency:
+Adding a test-only library as a development dependency:
 
 ```bash
 yarn workspace @internal/plugin-runbooks add -D @testing-library/react
 ```
 
-Lệnh thực tế phụ thuộc package manager và template của workspace. Dùng đúng package name đang có trong `package.json`; không thêm dependency vào root package nếu nó chỉ được một plugin sử dụng.
+Exact commands depend on the workspace package manager and setup. Use the exact package name from `package.json`; do not add a dependency to the root package if only one plugin uses it.
 
-### 9.3. Không tạo dependency vòng
+### 9.3. Avoiding Circular Dependencies
 
-Ví dụ sai:
+Incorrect examples:
 
 ```text
 frontend plugin -> backend plugin
@@ -511,7 +511,7 @@ common library  -> frontend plugin
 common library  -> node library
 ```
 
-Ví dụ đúng:
+Correct examples:
 
 ```text
 frontend plugin -> react library -> common library
@@ -520,63 +520,63 @@ frontend plugin ----------------> common library
 backend plugin  ----------------> common library
 ```
 
-Common library nằm ở đáy dependency graph. Nó không biết component nào sẽ dùng mình và không chứa logic phụ thuộc môi trường.
+The common library sits at the bottom of the dependency graph. It knows nothing about which components consume it and contains no environment-specific logic.
 
-## 10. Version compatibility và release stage
+## 10. Version Compatibility and Release Stages
 
-Backstage có release umbrella gồm nhiều package đã được xác minh tương thích. Version từng npm package vẫn có thể khác version release Backstage, vì vậy không nên suy luận version của package chỉ từ số release của app.
+Backstage publishes an umbrella release containing multiple verified compatible packages. Individual npm package versions may still differ from the Backstage release number, so do not infer package versions solely from the app release number.
 
-Các quy tắc tương thích cần nhớ:
+Compatibility rules to remember:
 
-- Các package thuộc cùng nhóm App Core trong một frontend/backend setup phải dùng cùng Backstage release.
-- App Core phải cùng hoặc mới hơn Plugin Core mà app sử dụng.
-- Các package Plugin Core và Library của cùng một plugin phải cùng Backstage release.
-- Frontend plugin và backend plugin tương ứng phải cùng release; khi triển khai cập nhật, backend phải được deploy trước hoặc cùng lúc với frontend.
-- Plugin Core và Library có thể ở release cũ hơn App Core; việc cài trùng một số library package cũng có thể được hỗ trợ.
+- Packages in the same App Core group within a frontend/backend setup must share the same Backstage release.
+- App Core must be at the same release as or newer than the Plugin Core used by the app.
+- Plugin Core and Library packages of the same plugin must be on the same Backstage release.
+- Matching frontend and backend plugins must be on the same release; when deploying updates, the backend must be deployed before or alongside the frontend.
+- Plugin Core and Library packages can be on an older release than App Core; duplicate installations of certain library packages may also be supported.
 
-### 10.1. Cập nhật version
+### 10.1. Updating Versions
 
-Backstage CLI có lệnh cập nhật các package Backstage:
+The Backstage CLI provides a command to update Backstage packages:
 
 ```bash
 yarn backstage-cli versions:bump
 ```
 
-Lệnh này cập nhật các package theo release line mặc định. Nếu cần thử release line tiếp theo, CLI có option riêng; chỉ dùng khi nhóm chủ động chấp nhận rủi ro tương thích của prerelease.
+This command updates packages along the default release line. To try the next release line, the CLI offers dedicated options; only use them if your team intentionally accepts prerelease compatibility risks.
 
-Nếu workspace dùng Backstage Yarn plugin, dependency của package Backstage có thể dùng range `backstage:^` và được giải quyết dựa trên `backstage.json`. Không áp dụng cú pháp này nếu workspace chưa cài plugin và chưa có cấu hình tương ứng.
+If the workspace uses the Backstage Yarn plugin, Backstage package dependencies can use the `backstage:^` range resolved against `backstage.json`. Do not apply this syntax if the workspace does not have the plugin and corresponding configuration installed.
 
-### 10.2. Alpha, beta và public exports
+### 10.2. Alpha, Beta, and Public Exports
 
-Backstage đánh dấu độ ổn định của từng export:
+Backstage marks the stability level of each export:
 
-| Release stage | Ý nghĩa | Cách sử dụng |
+| Release stage | Meaning | Usage |
 | --- | --- | --- |
-| `@public` | API ổn định, có thể dùng từ entry point chính. | Import từ package entry point chính. |
-| `@beta` | API đang thử nghiệm có kiểm soát. | Import từ subpath theo release stage. |
-| `@alpha` | API chưa ổn định, có thể thay đổi đáng kể. | Import từ subpath alpha. |
+| `@public` | Stable API, usable from the main entry point. | Import from the main package entry point. |
+| `@beta` | Experimental API under controlled evolution. | Import from the release-stage subpath. |
+| `@alpha` | Unstable API, subject to breaking changes. | Import from the `/alpha` subpath. |
 
-Không dùng API alpha trong public API của package nếu chưa chấp nhận chi phí nâng cấp khi Backstage thay đổi. Nếu cần dùng alpha export, ghi rõ phạm vi và kiểm tra lại khi nâng cấp release.
+Do not expose alpha APIs in your package's public API unless you accept the upgrade cost when Backstage changes. If an alpha export is necessary, document its scope and re-verify on release upgrades.
 
-## 11. Metadata cho package được phát hành
+## 11. Metadata for Published Packages
 
-Package nội bộ chỉ chạy trong workspace có thể bắt đầu với metadata tối thiểu do CLI tạo. Khi phát hành lên npm registry hoặc registry nội bộ, cần hoàn thiện metadata package và public exports.
+Internal packages running only within the workspace can start with minimal CLI-generated metadata. When publishing to the npm registry or an internal registry, complete the package metadata and public exports.
 
-Các trường Backstage có thể cần:
+Backstage fields that may be required:
 
-| Trường | Áp dụng cho | Ý nghĩa |
+| Field | Applies to | Meaning |
 | --- | --- | --- |
-| `backstage.role` | Mọi Backstage package | Vai trò của package. |
-| `backstage.pluginId` | Package thuộc plugin | Plugin ID tương ứng. |
-| `backstage.pluginPackages` | Package chính của plugin | Danh sách các package cùng plugin, không bao gồm module. |
-| `backstage.pluginPackage` | Package module | Package plugin mà module mở rộng. |
-| `backstage.features` | Package công bố feature | Subpath export và loại feature được package cung cấp. |
+| `backstage.role` | All Backstage packages | Role of the package. |
+| `backstage.pluginId` | Packages belonging to a plugin | Corresponding plugin ID. |
+| `backstage.pluginPackages` | Main plugin package | List of packages belonging to the same plugin, excluding modules. |
+| `backstage.pluginPackage` | Module package | The plugin package that the module extends. |
+| `backstage.features` | Packages exposing features | Subpath exports and feature types provided by the package. |
 
-Một số trường được CLI tạo tự động khi chạy quy trình prepack/fix; không cần tự điền nếu CLI có thể suy ra chính xác.
+Some fields are automatically populated by the CLI during prepack/fix workflows; do not fill them manually if the CLI can infer them accurately.
 
-### 11.1. Kiểm tra metadata trước khi publish
+### 11.1. Checking Metadata Before Publishing
 
-Trong root `package.json`, nhiều workspace thiết lập script:
+In root `package.json`, many workspaces configure a script:
 
 ```json
 {
@@ -586,51 +586,51 @@ Trong root `package.json`, nhiều workspace thiết lập script:
 }
 ```
 
-Sau đó chạy:
+Then run:
 
 ```bash
 yarn fix
 yarn fix --check
 ```
 
-`yarn fix` có thể bổ sung hoặc cập nhật metadata mà CLI suy ra được. `yarn fix --check` dùng trong CI để phát hiện package còn thiếu metadata cần thiết.
+`yarn fix` adds or updates metadata the CLI can infer. `yarn fix --check` is used in CI to detect packages missing required metadata.
 
-Lệnh `backstage-cli package prepack` cũng thực hiện kiểm tra và chuẩn bị package trước khi đóng gói. Hãy chạy theo quy trình release của workspace thay vì phát hành package chỉ dựa trên việc app chạy được ở local.
+`backstage-cli package prepack` also validates and prepares a package prior to packing. Follow your workspace's release process instead of publishing a package solely because the app runs locally.
 
-## 12. Phát triển, kiểm tra và tích hợp plugin
+## 12. Developing, Verifying, and Integrating a Plugin
 
-### 12.1. Chạy plugin ở chế độ độc lập
+### 12.1. Running the Plugin Standalone
 
-Từ thư mục package:
+From the package directory:
 
 ```bash
 cd plugins/runbooks
 yarn start
 ```
 
-CLI chạy dev server dùng `dev/index.tsx`, hỗ trợ hot reload. Cách này phù hợp để phát triển page/component mà không cần khởi động toàn bộ portal.
+The CLI runs a dev server using `dev/index.tsx` with hot reload support. This suits developing pages/components without booting the entire portal.
 
-### 12.2. Chạy toàn bộ Backstage app
+### 12.2. Running the Full Backstage App
 
-Từ root workspace, chạy app theo script của dự án:
+From the root workspace, run the app using your project script:
 
 ```bash
 yarn start
 ```
 
-Nếu plugin đã được thêm vào app và feature discovery hoạt động, mở đường dẫn do PageBlueprint khai báo, ví dụ `http://localhost:3000/runbooks`.
+If the plugin has been added to the app and feature discovery is active, open the path declared by `PageBlueprint`, such as `http://localhost:3000/runbooks`.
 
-Nếu plugin không xuất hiện:
+If the plugin does not appear:
 
-1. Kiểm tra dependency của app package.
-2. Kiểm tra plugin package có `backstage.role: frontend-plugin` và `backstage.pluginId` đúng không.
-3. Kiểm tra app feature discovery và `app.packages`.
-4. Kiểm tra default export trong `src/index.ts`.
-5. Kiểm tra log build/dev server và lỗi import.
+1. Check the app package dependencies.
+2. Verify the plugin package has `backstage.role: frontend-plugin` and the correct `backstage.pluginId`.
+3. Check app feature discovery and `app.packages`.
+4. Verify the default export in `src/index.ts`.
+5. Inspect build/dev server logs and import errors.
 
-### 12.3. Kiểm tra package
+### 12.3. Verifying the Package
 
-Chạy các script package:
+Run package scripts:
 
 ```bash
 yarn workspace @internal/plugin-runbooks lint
@@ -638,204 +638,204 @@ yarn workspace @internal/plugin-runbooks test
 yarn workspace @internal/plugin-runbooks build
 ```
 
-Kiểm tra TypeScript toàn workspace bằng script đã cấu hình trong root package:
+Run workspace-wide TypeScript type checking with the configured root script:
 
 ```bash
 yarn tsc:full
 ```
 
-Tên script có thể khác giữa các workspace. Dùng script thực tế được scaffold và CI của dự án. Mục tiêu là kiểm tra package độc lập và dependency graph toàn workspace trước khi tích hợp.
+Script names may differ across workspaces. Use the actual scripts scaffolded and used in your project's CI. The goal is to validate both the standalone package and the full workspace dependency graph before integration.
 
-### 12.4. Những gì cần kiểm tra trong pull request
+### 12.4. What to Check in a Pull Request
 
-- Plugin ID và package name theo đúng quy ước.
-- Package role và pluginId được khai báo chính xác.
-- Frontend package không import backend package hoặc Node-only module.
-- Backend package không import React hoặc browser-only module.
-- Common library không import frontend/backend dependency.
-- Package khác chỉ import public entry point/library API, không import file nội bộ.
-- Dependency runtime và dev dependency được phân loại đúng.
-- Route reference, page extension và default export được kiểm tra.
-- Version Backstage và plugin package tuân theo skew policy.
-- README mô tả chức năng, cách cài, cấu hình và các giới hạn cần biết.
+- Plugin ID and package name follow conventions.
+- Package role and `pluginId` are declared accurately.
+- Frontend packages do not import backend packages or Node-only modules.
+- Backend packages do not import React or browser-only modules.
+- Common libraries do not import frontend/backend dependencies.
+- Other packages only import public entry points/library APIs, not internal files.
+- Runtime and dev dependencies are properly categorized.
+- Route references, page extensions, and default exports are verified.
+- Backstage and plugin package versions comply with the skew policy.
+- README documents capabilities, installation, configuration, and known limitations.
 
-## 13. Lựa chọn package layout cho DEVOPS_BACKSTAGE
+## 13. Choosing a Package Layout for DEVOPS_BACKSTAGE
 
-Giả sử nhóm Platform Engineering phát triển plugin Runbooks. Có thể bắt đầu với frontend package duy nhất nếu dữ liệu runbook là tĩnh hoặc được đọc từ API plugin hiện có. Khi cần API riêng và chia sẻ logic, mở rộng thành các package sau:
+Suppose the Platform Engineering team builds a Runbooks plugin. You can start with a single frontend package if runbook data is static or read from an existing plugin API. When a custom API and shared logic are needed, expand into these packages:
 
 ```text
 plugins/
 ├── runbooks/
-│   ├── src/                 # Frontend plugin và extensions
+│   ├── src/                 # Frontend plugin and extensions
 │   └── package.json
 ├── runbooks-backend/
-│   ├── src/                 # Router và backend services
+│   ├── src/                 # Routers and backend services
 │   └── package.json
 ├── runbooks-react/
-│   ├── src/                 # Hook và component dùng chung
+│   ├── src/                 # Shared hooks and components
 │   └── package.json
 ├── runbooks-node/
-│   ├── src/                 # API client và helper Node
+│   ├── src/                 # API clients and Node helpers
 │   └── package.json
 └── runbooks-common/
-    ├── src/                 # Type, schema và model dùng chung
+    ├── src/                 # Shared types, schemas, and models
     └── package.json
 ```
 
-Không cần tạo cả năm package ngay từ đầu. Có thể phát triển frontend plugin trước, sau đó tách backend, React library, Node library hoặc common library khi có consumer thực tế.
+You do not need to create all five packages up front. Develop the frontend plugin first, then split out backend, React library, Node library, or common library packages when real consumers exist.
 
-### 13.1. Bảng quyết định đặt mã nguồn
+### 13.1. Code Placement Decision Table
 
-| Câu hỏi | Nơi đặt mã |
+| Question | Where to place code |
 | --- | --- |
-| Chỉ page này sử dụng component? | Frontend plugin. |
-| Nhiều frontend plugin dùng chung hook/component? | React library. |
-| Chỉ backend plugin này gọi một API ngoài? | Backend plugin. |
-| Nhiều backend plugin cần cùng API client? | Node library. |
-| Frontend và backend cần cùng type/schema? | Common library. |
-| Cần thêm một tính năng tùy chọn cho plugin hiện hữu? | Frontend module hoặc backend module. |
+| Is the component used only on this page? | Frontend plugin. |
+| Do multiple frontend plugins share hooks/components? | React library. |
+| Does only this backend plugin call an external API? | Backend plugin. |
+| Do multiple backend plugins need the same API client? | Node library. |
+| Do frontend and backend share types/schemas? | Common library. |
+| Need to add an optional feature to an existing plugin? | Frontend module or backend module. |
 
-### 13.2. Thêm module thay vì tạo plugin mới
+### 13.2. Adding a Module Instead of Creating a New Plugin
 
-Nếu muốn bổ sung một phần chức năng tùy chọn cho plugin đã có, dùng module template:
+If you want to add an optional piece of functionality to an existing plugin, use a module template:
 
 ```bash
 yarn new --select frontend-plugin-module
 ```
 
-Hoặc:
+Or:
 
 ```bash
 yarn new --select backend-plugin-module
 ```
 
-Module gắn với plugin ID của plugin đích và có module ID riêng. Nó được cài cùng plugin mà nó mở rộng. Module không phải plugin độc lập và không nên được dùng để thay thế package library chia sẻ API.
+A module attaches to the target plugin's plugin ID and has its own module ID. It is installed alongside the plugin it extends. Modules are not standalone plugins and should not replace API-sharing library packages.
 
 ## 14. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| CLI không có template frontend-plugin | Backstage CLI cũ hoặc cấu hình template bị thay thế. | Kiểm tra phiên bản CLI và cấu hình backstage.cli.new.templates. |
-| Plugin tạo ra dùng API frontend legacy | Chọn nhầm legacy-frontend-plugin. | Tạo bằng frontend-plugin hoặc chuyển wiring theo New Frontend System. |
-| App không phát hiện plugin | Dependency chưa nằm trong app package hoặc feature discovery chưa bật. | Kiểm tra packages/app/package.json và app.packages. |
-| Plugin ID bị trùng | Hai package trong cùng app dùng chung pluginId. | Chọn ID duy nhất trong ứng dụng và đồng bộ tên package. |
-| Plugin không được nhận diện là Backstage package | Thiếu backstage.role hoặc role sai. | Bổ sung role đúng theo template và chạy repo fix. |
-| Plugin không được export khi import package | src/index.ts không export default plugin instance. | Khai báo default export ở public entry point. |
-| Import nội bộ hoạt động local nhưng lỗi khi publish | Consumer import đường dẫn không có trong exports. | Chỉ import public entry point/subpath đã khai báo. |
-| Frontend build báo lỗi module Node | Frontend import package node-library hoặc backend package. | Chuyển code Node-only về backend/node library. |
-| Backend build báo lỗi window/document/React | Backend import code phụ thuộc browser. | Di chuyển UI vào frontend/react library. |
-| Common package không chạy ở một runtime | Common library phụ thuộc API riêng của Node hoặc browser. | Giữ common ở type/schema/hàm thuần; chuyển logic sang library đúng runtime. |
-| Dependency graph có vòng lặp | Các package import chéo nhau hoặc common biết frontend/backend. | Thiết kế lại dependency một chiều và dùng API contract. |
-| Package role khiến CLI chọn sai build/test config | Role khai báo không khớp nội dung package. | Chọn đúng frontend-plugin, backend-plugin, web-library, node-library hoặc common-library. |
-| Plugin và backend plugin không tương thích | Hai package thuộc các Backstage release khác nhau. | Đồng bộ release theo skew policy; deploy backend trước hoặc cùng frontend. |
-| Publish thất bại ở prepack | Thiếu pluginId, pluginPackages, exports hoặc metadata khác. | Chạy backstage-cli repo fix --publish rồi kiểm tra bằng prepack. |
-| Package dùng alpha API bị lỗi sau upgrade | Export alpha thay đổi giữa release. | Kiểm tra changelog/API report và thay bằng public API khi có thể. |
+| CLI lacks `frontend-plugin` template | Outdated Backstage CLI or overridden template config. | Check CLI version and `backstage.cli.new.templates` configuration. |
+| Generated plugin uses legacy frontend APIs | Accidentally selected `legacy-frontend-plugin`. | Scaffold with `frontend-plugin` or migrate wiring to the New Frontend System. |
+| App does not discover the plugin | Dependency missing from app package or feature discovery disabled. | Check `packages/app/package.json` and `app.packages`. |
+| Duplicate Plugin ID | Two packages in the same app share a `pluginId`. | Choose a unique ID in the app and align package names. |
+| Plugin not recognized as a Backstage package | Missing `backstage.role` or wrong role. | Add the right role per template and run `repo fix`. |
+| Plugin not exported when importing package | `src/index.ts` lacks default export of the plugin instance. | Declare the default export at the public entry point. |
+| Internal import works locally but fails when published | Consumer imports a path absent from `exports`. | Only import declared public entry points/subpaths. |
+| Frontend build errors on Node modules | Frontend imports a `node-library` or backend package. | Move Node-only code to backend/node library. |
+| Backend build errors on `window`/`document`/React | Backend imports browser-dependent code. | Move UI to frontend/react library. |
+| Common package fails in one runtime | Common library depends on Node- or browser-specific APIs. | Keep common to types/schemas/pure functions; move runtime logic to the right library. |
+| Dependency graph has a cycle | Packages cross-import or common knows about frontend/backend. | Redesign unidirectional dependencies and use API contracts. |
+| Package role causes CLI to pick wrong build/test config | Declared role mismatches package contents. | Pick the right `frontend-plugin`, `backend-plugin`, `web-library`, `node-library`, or `common-library` role. |
+| Plugin and backend plugin incompatible | Two packages are on different Backstage releases. | Align releases per skew policy; deploy backend before or with frontend. |
+| Publish fails at prepack | Missing `pluginId`, `pluginPackages`, `exports`, or other metadata. | Run `backstage-cli repo fix --publish` and verify with `prepack`. |
+| Package using alpha API breaks after upgrade | Alpha exports changed between releases. | Check changelogs/API reports and replace with public APIs where possible. |
 
-## 15. Bài thực hành: khởi tạo Runbooks frontend plugin
+## 15. Practice Lab: Initializing the Runbooks Frontend Plugin
 
-### Đề bài
+### Scenario
 
-DEVOPS_BACKSTAGE cần một trang Runbooks để lập trình viên tìm hướng dẫn xử lý sự cố theo service. Hãy tạo frontend plugin có ID `runbooks` bằng New Frontend System và xác định ranh giới package nếu sau này cần backend API.
+DEVOPS_BACKSTAGE needs a Runbooks page for developers to find incident response guides per service. Create a frontend plugin with ID `runbooks` using the New Frontend System and define package boundaries in case a backend API is needed later.
 
-### Bước 1. Scaffold plugin
+### Step 1. Scaffold the Plugin
 
-Chạy từ root Backstage workspace:
+Run from the root Backstage workspace:
 
 ```bash
 yarn new --select frontend-plugin --option pluginId=runbooks
 ```
 
-Kiểm tra thư mục `plugins/runbooks` và các file do CLI tạo.
+Inspect the `plugins/runbooks` directory and the files created by the CLI.
 
-### Bước 2. Kiểm tra package metadata
+### Step 2. Verify Package Metadata
 
-- Tên package theo scope của workspace.
-- Role là frontend-plugin.
-- Plugin ID là runbooks.
-- Entry point trỏ tới src/index.ts.
-- Scripts start, build, lint và test có mặt.
+- Package name follows workspace scope.
+- Role is `frontend-plugin`.
+- Plugin ID is `runbooks`.
+- Entry point points to `src/index.ts`.
+- `start`, `build`, `lint`, and `test` scripts are present.
 
-### Bước 3. Khai báo page extension
+### Step 3. Declare the Page Extension
 
-- Tạo route reference trong routes.ts.
-- Tạo PageBlueprint trong plugin.tsx.
-- Đặt path /runbooks.
-- Tải component RunbooksPage bằng dynamic import.
-- Export plugin instance mặc định trong src/index.ts.
+- Create a route reference in `routes.ts`.
+- Create `PageBlueprint` in `plugin.tsx`.
+- Set path `/runbooks`.
+- Load the `RunbooksPage` component via dynamic import.
+- Export the plugin instance as default in `src/index.ts`.
 
-### Bước 4. Chạy plugin
+### Step 4. Run the Plugin
 
-Chạy dev server độc lập, mở page và xác nhận route hoạt động. Sau đó cài plugin vào app và xác minh feature discovery nhận diện.
+Start the standalone dev server, open the page, and confirm the route works. Then install the plugin into the app and verify feature discovery picks it up.
 
-### Bước 5. Thiết kế bước mở rộng
+### Step 5. Design the Expansion Path
 
-Giả sử Runbooks cần đọc API nội bộ có credential:
+Suppose Runbooks needs to read an internal API requiring credentials:
 
-- Frontend plugin chỉ gọi API Backstage.
-- Backend plugin gọi Runbook API và giữ credential ở server.
-- Common library định nghĩa RunbookSummary.
-- Node library chỉ được tạo khi API client cần được chia sẻ.
-- React library chỉ được tạo khi component/hook cần dùng ở nhiều frontend plugin.
+- The frontend plugin calls only the Backstage API.
+- The backend plugin calls the Runbook API and keeps credentials on the server.
+- The common library defines `RunbookSummary`.
+- A Node library is only created when the API client needs to be shared.
+- A React library is only created when components/hooks need to be used across multiple frontend plugins.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- [ ] Chọn đúng frontend-plugin template.
-- [ ] Plugin ID duy nhất và dùng kebab-case.
-- [ ] Package có role và pluginId đúng.
-- [ ] Frontend plugin instance là default export.
-- [ ] Page extension và route reference hoạt động.
-- [ ] Plugin chạy độc lập trong dev server.
-- [ ] Plugin được phát hiện trong app hoặc được đăng ký theo cơ chế của workspace.
-- [ ] Frontend không phụ thuộc backend package.
-- [ ] Common library không phụ thuộc React hoặc Node-only API.
-- [ ] Biết khi nào cần backend plugin, React library, Node library hoặc common library.
+- [ ] Selected the `frontend-plugin` template properly.
+- [ ] Plugin ID is unique and uses kebab-case.
+- [ ] Package has accurate `role` and `pluginId`.
+- [ ] Frontend plugin instance is the default export.
+- [ ] Page extension and route reference work.
+- [ ] Plugin runs standalone in the dev server.
+- [ ] Plugin is discovered in the app or registered via the workspace mechanism.
+- [ ] Frontend does not depend on the backend package.
+- [ ] Common library does not depend on React or Node-only APIs.
+- [ ] Understand when a backend plugin, React library, Node library, or common library is needed.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Vì sao Backstage plugin được tổ chức thành package riêng?**
+**1. Why are Backstage plugins organized into separate packages?**
 
-Để cô lập chức năng, quản lý dependencies, tái sử dụng, kiểm thử và phát hành độc lập.
+To isolate functionality, manage dependencies, reuse code, test, and publish independently.
 
-**2. Khi nào chọn frontend-plugin và khi nào chọn legacy-frontend-plugin?**
+**2. When should you choose `frontend-plugin` vs. `legacy-frontend-plugin`?**
 
-Chọn frontend-plugin cho New Frontend System. Chỉ chọn legacy-frontend-plugin khi ứng dụng vẫn dùng Legacy Frontend System.
+Choose `frontend-plugin` for the New Frontend System. Only choose `legacy-frontend-plugin` when the application still uses the Legacy Frontend System.
 
-**3. backstage.role và backstage.pluginId khác nhau thế nào?**
+**3. How do `backstage.role` and `backstage.pluginId` differ?**
 
-Role mô tả loại package trong build system. Plugin ID xác định plugin mà package thuộc về và phải khớp ID trong createFrontendPlugin/createBackendPlugin.
+Role describes the package type for the build system. Plugin ID identifies the plugin the package belongs to and must match the ID passed to `createFrontendPlugin`/`createBackendPlugin`.
 
-**4. Vì sao frontend không import backend plugin?**
+**4. Why doesn't the frontend import the backend plugin?**
 
-Hai package chạy ở runtime khác nhau. Frontend cần giao tiếp với backend qua HTTP/API contract, không chia sẻ trực tiếp code server.
+The two packages run in different runtimes. The frontend needs to communicate with the backend via HTTP/API contracts rather than directly sharing server code.
 
-**5. Khi nào cần common library?**
+**5. When is a common library needed?**
 
-Khi frontend và backend cần chia sẻ type, schema hoặc hàm thuần không phụ thuộc môi trường.
+When frontend and backend need to share environment-agnostic types, schemas, or pure functions.
 
-**6. Tại sao không đưa mọi helper vào library package?**
+**6. Why shouldn't every helper be placed in a library package?**
 
-Mỗi package tạo thêm chi phí quản lý version, build, test và public API. Chỉ tách khi có nhu cầu dùng chung thực tế.
+Each package adds version management, build, test, and public API overhead. Only split when there is a real sharing need.
 
-**7. Vì sao phải tuân thủ Backstage skew policy?**
+**7. Why must the Backstage skew policy be followed?**
 
-Các package được kiểm thử theo nhóm release. Version lệch không đúng quy tắc có thể tạo lỗi runtime hoặc type incompatibility.
+Packages are tested together per release group. Mismatched versions violating the rules can cause runtime errors or type incompatibilities.
 
-**8. Công cụ nào kiểm tra metadata package trước khi publish?**
+**8. Which tool checks package metadata before publishing?**
 
-Backstage CLI có `repo fix --publish` và `package prepack` để bổ sung/kiểm tra metadata trước khi phát hành.
+The Backstage CLI provides `repo fix --publish` and `package prepack` to populate and verify metadata before release.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Scaffolding a Frontend Plugin](https://backstage.io/docs/golden-path/plugins/frontend/first-steps/): tạo package frontend bằng CLI, cấu trúc thư mục, entry point và xác minh plugin.
-- [Backstage — CLI Templates](https://backstage.io/docs/tooling/cli/templates/): template frontend-plugin, legacy-frontend-plugin, backend-plugin và các library package.
-- [Backstage — Frontend Plugins](https://backstage.io/docs/frontend-system/architecture/plugins/): createFrontendPlugin, plugin ID, extension, route và default export.
-- [Backstage — Building Frontend Plugins](https://backstage.io/docs/frontend-system/building-plugins/): PageBlueprint, routes, dev server và Utility APIs.
-- [Backstage — Package Metadata](https://backstage.io/docs/tooling/package-metadata/): package name, entry points, backstage.role, pluginId, exports và publish metadata.
-- [Backstage — Architecture Overview](https://backstage.io/docs/next/overview/architecture-overview/): app/backend entry points, plugin package architecture và ranh giới frontend/backend/common.
-- [Backstage — Build System](https://backstage.io/docs/tooling/cli/build-system/): package roles, scripts, build, lint, test và development flow.
-- [Backstage — Release & Versioning Policy](https://backstage.io/docs/overview/versioning-policy/): Backstage release, package skew policy và release stages.
-- [Backstage — Keeping Backstage Updated](https://backstage.io/docs/getting-started/keeping-backstage-updated/): versions:bump, Yarn plugin và xử lý dependency mismatch.
+- [Backstage — Scaffolding a Frontend Plugin](https://backstage.io/docs/golden-path/plugins/frontend/first-steps/): scaffolding a frontend package via CLI, directory structure, entry points, and verifying the plugin.
+- [Backstage — CLI Templates](https://backstage.io/docs/tooling/cli/templates/): `frontend-plugin`, `legacy-frontend-plugin`, `backend-plugin`, and library package templates.
+- [Backstage — Frontend Plugins](https://backstage.io/docs/frontend-system/architecture/plugins/): `createFrontendPlugin`, plugin IDs, extensions, routes, and default exports.
+- [Backstage — Building Frontend Plugins](https://backstage.io/docs/frontend-system/building-plugins/): `PageBlueprint`, routes, dev server, and Utility APIs.
+- [Backstage — Package Metadata](https://backstage.io/docs/tooling/package-metadata/): package names, entry points, `backstage.role`, `pluginId`, exports, and publish metadata.
+- [Backstage — Architecture Overview](https://backstage.io/docs/next/overview/architecture-overview/): app/backend entry points, plugin package architecture, and frontend/backend/common boundaries.
+- [Backstage — Build System](https://backstage.io/docs/tooling/cli/build-system/): package roles, scripts, build, lint, test, and development flow.
+- [Backstage — Release & Versioning Policy](https://backstage.io/docs/overview/versioning-policy/): Backstage releases, package skew policy, and release stages.
+- [Backstage — Keeping Backstage Updated](https://backstage.io/docs/getting-started/keeping-backstage-updated/): `versions:bump`, Yarn plugin, and handling dependency mismatches.
 
-## Kết luận
+## Conclusion
 
-Khởi tạo plugin Backstage đúng cách bắt đầu bằng việc chọn template và plugin ID phù hợp, sau đó để CLI tạo package trong workspace. Frontend plugin công bố một plugin instance qua default entry point; package metadata xác định role và plugin ID để Backstage tooling xử lý đúng. Khi plugin mở rộng, frontend, backend, React library, Node library và common library cần giữ dependency một chiều theo runtime. Chỉ tách package khi có nhu cầu tái sử dụng hoặc public API rõ ràng. Tuân thủ naming convention, exports, package roles và skew policy giúp DEVOPS_BACKSTAGE phát triển plugin độc lập mà vẫn tương thích với nền tảng.
+Properly initializing a Backstage plugin starts with choosing the right template and plugin ID, then letting the CLI scaffold the package in the workspace. A frontend plugin exposes a plugin instance as its default entry point; package metadata defines its role and plugin ID so Backstage tooling handles it accurately. As the plugin expands, frontend, backend, React library, Node library, and common library packages must preserve unidirectional dependencies by runtime. Only split packages when there is a clear reuse or public API need. Following naming conventions, exports, package roles, and the skew policy enables DEVOPS_BACKSTAGE to develop plugins independently while remaining compatible with the platform.

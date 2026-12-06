@@ -1,153 +1,153 @@
-# Vai trò của document, collator, index và kết quả tìm kiếm
+# Roles of Document, Collator, Index, and Search Results
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách Backstage Search biến nội dung từ nhiều nguồn thành dữ liệu có thể tìm kiếm.
-- Phân biệt document, collator, decorator, indexer, index và search engine.
-- Mô tả luồng tạo index và luồng truy vấn từ frontend đến search engine.
-- Giải thích vai trò của document type, query translator và scheduler.
-- Nhận biết các collator mặc định cho Software Catalog và TechDocs.
-- Chọn Lunr, PostgreSQL hoặc Elasticsearch/OpenSearch theo môi trường triển khai.
-- Xây dựng collator cho nguồn dữ liệu riêng và kiểm tra kết quả tìm kiếm trong portal DEVOPS_BACKSTAGE.
+- Explain how Backstage Search turns content from multiple sources into searchable data.
+- Distinguish between document, collator, decorator, indexer, index, and search engine.
+- Describe the index creation flow and query flow from frontend to search engine.
+- Explain the roles of document type, query translator, and scheduler.
+- Identify the default collators for Software Catalog and TechDocs.
+- Choose Lunr, PostgreSQL, or Elasticsearch/OpenSearch according to the deployment environment.
+- Build a collator for a custom data source and verify search results in the DEVOPS_BACKSTAGE portal.
 
-## 1. Backstage Search giải quyết vấn đề gì?
+## 1. What Problem Does Backstage Search Solve?
 
-Một portal lập trình viên có nhiều loại thông tin: Component trong Software Catalog, API contract, tài liệu TechDocs, runbook vận hành, hướng dẫn onboarding, bài viết kỹ thuật và dữ liệu từ các plugin nội bộ. Nếu mỗi plugin tự xây một ô tìm kiếm riêng, người dùng phải biết nội dung nằm ở đâu trước khi tìm.
+A developer portal holds many kinds of information: Components in the Software Catalog, API contracts, TechDocs documentation, operational runbooks, onboarding guides, technical articles, and data from internal plugins. If each plugin builds its own search box, users must know where content lives before searching.
 
-Backstage Search cung cấp một lớp tìm kiếm chung để các plugin có thể đưa nội dung của mình vào một trải nghiệm thống nhất. Search không phải là một search engine cụ thể. Nó cung cấp hợp đồng chung giữa Backstage và engine lưu trữ/truy vấn, đồng thời cho phép plugin bổ sung dữ liệu thông qua collator.
+Backstage Search provides a shared search layer so plugins can contribute their content into a unified experience. Search is not a specific search engine. It provides a common contract between Backstage and the storage/query engine, while allowing plugins to contribute data via collators.
 
-Ví dụ trong DEVOPS_BACKSTAGE:
+For example, in DEVOPS_BACKSTAGE:
 
-- Catalog đưa Component, API, System và Resource vào tìm kiếm.
-- TechDocs đưa các trang hướng dẫn và runbook đã build vào tìm kiếm.
-- Một plugin nội bộ có thể đưa quy trình cấp môi trường hoặc bài viết kỹ thuật vào tìm kiếm.
+- Catalog brings Components, APIs, Systems, and Resources into search.
+- TechDocs brings built guide pages and runbooks into search.
+- An internal plugin can bring environment provisioning workflows or technical articles into search.
 
-Người dùng nhập một từ khóa trên trang Search. Hệ thống trả về các kết quả có thể đến từ nhiều nguồn, mỗi kết quả có tiêu đề, phần mô tả và vị trí để mở nội dung gốc.
+A user enters a keyword on the Search page. The system returns results that may come from multiple sources, with each result having a title, description snippet, and location to open the original content.
 
 ```mermaid
 flowchart TD
-    A[Nguồn nội dung] --> B[Collator]
+    A[Content source] --> B[Collator]
     B --> C[Document stream]
-    C --> D[Decorator tùy chọn]
+    C --> D[Optional decorator]
     D --> E[Indexer]
-    E --> F[Index theo document type]
+    E --> F[Index by document type]
     F --> G[Search engine]
-    H[Người dùng nhập truy vấn] --> I[Search frontend]
+    H[User enters query] --> I[Search frontend]
     I --> J[Search backend]
     J --> K[Query translator]
     K --> G
     G --> L[Search results]
-    L --> M[Result item phù hợp với từng type]
+    L --> M[Result item matching each type]
 ```
 
-## 2. Document: đơn vị nội dung có thể tìm kiếm
+## 2. Document: The Searchable Unit of Content
 
-### 2.1. Document đại diện cho điều gì?
+### 2.1. What Does a Document Represent?
 
-Trong Backstage Search, document là một biểu diễn chuẩn hóa của một mục nội dung có thể tìm thấy. Document có thể đại diện cho:
+In Backstage Search, a document is a standardized representation of a searchable content item. A document can represent:
 
-- Một entity trong Software Catalog.
-- Một trang Markdown đã được TechDocs build.
-- Một bài viết trong knowledge base.
-- Một runbook hoặc hướng dẫn triển khai.
-- Một câu hỏi và câu trả lời từ hệ thống hỗ trợ.
+- An entity in the Software Catalog.
+- A Markdown page built by TechDocs.
+- An article in a knowledge base.
+- A runbook or deployment guide.
+- A question and answer from a support system.
 
-Document không nhất thiết là một file vật lý. Nó là bản ghi mà collator tạo ra để search engine lập chỉ mục.
+A document does not have to be a physical file. It is a record produced by a collator for the search engine to index.
 
-### 2.2. Các trường tối thiểu
+### 2.2. Minimum Fields
 
-Một document có ít nhất ba trường:
+A document has at least three fields:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `title` | Tiêu đề kết quả hiển thị cho người dùng. | `Deploy Orders API` |
-| `text` | Nội dung văn bản được dùng để tìm kiếm và tạo phần mô tả kết quả. | `Các bước triển khai Orders API lên Kubernetes...` |
-| `location` | Đường dẫn hoặc URL mở nội dung gốc. | `/docs/default/component/orders-service/deploy` |
+| `title` | Result title displayed to the user. | `Deploy Orders API` |
+| `text` | Text content used for searching and generating the result snippet. | `Steps to deploy Orders API to Kubernetes...` |
+| `location` | Path or URL to open the original content. | `/docs/default/component/orders-service/deploy` |
 
-Document có thể chứa thêm các trường tùy theo nguồn dữ liệu, chẳng hạn `owner`, `tags`, `entityRef`, `author` hoặc `updatedAt`. Những trường bổ sung giúp filter, trình bày hoặc làm giàu kết quả; chúng không thay thế ba trường cơ bản.
+A document may contain additional fields depending on the data source, such as `owner`, `tags`, `entityRef`, `author`, or `updatedAt`. These extra fields help filter, display, or enrich results; they do not replace the three base fields.
 
-Ví dụ một document runbook:
+Example of a runbook document:
 
 ```ts
 const document = {
   title: 'Deploy Orders API',
-  text: 'Hướng dẫn triển khai Orders API lên Kubernetes...',
+  text: 'Guide to deploying Orders API to Kubernetes...',
   location: '/runbooks/orders-api/deploy',
   owner: 'group:default/team-orders',
   tags: ['kubernetes', 'deployment', 'orders'],
 };
 ```
 
-### 2.3. Document cần có chất lượng như thế nào?
+### 2.3. What Makes a Good Document?
 
-Document tốt cần đáp ứng ba yêu cầu:
+A good document needs to meet three requirements:
 
-1. **Tiêu đề có ý nghĩa:** người dùng có thể nhận ra nội dung chỉ qua title.
-2. **Text đủ ngữ cảnh:** chứa thuật ngữ, mô tả và nội dung quan trọng mà người dùng có thể tìm.
-3. **Location còn hiệu lực:** khi nhấn kết quả, người dùng mở được trang nguồn tương ứng.
+1. **Meaningful title:** users can recognize the content just from the title.
+2. **Text with sufficient context:** contains key terminology, descriptions, and important content users might search for.
+3. **Valid location:** clicking the result opens the corresponding source page.
 
-Không nên đưa toàn bộ dữ liệu thô hoặc payload lớn vào text. Hãy trích nội dung hữu ích cho tìm kiếm, bỏ markup không cần thiết và giới hạn dữ liệu ở mức phù hợp. Không đưa token, password, private key hoặc thông tin nhạy cảm vào document.
+Avoid putting all raw data or large payloads into text. Extract content useful for search, strip unnecessary markup, and keep data size reasonable. Do not put tokens, passwords, private keys, or sensitive information into documents.
 
-### 2.4. Một mục nguồn có thể tạo nhiều document
+### 2.4. One Source Item Can Produce Multiple Documents
 
-Một repository TechDocs có thể chứa hàng chục trang Markdown. Collator TechDocs tạo document cho từng trang để người dùng tìm được đúng nội dung, thay vì chỉ tạo một kết quả đại diện cho toàn bộ repository.
+A TechDocs repository can contain dozens of Markdown pages. The TechDocs collator creates a document for each page so users can find the exact content, rather than creating a single result representing the entire repository.
 
-Tương tự, một knowledge base có nhiều bài viết nên tạo một document cho mỗi bài. Cách chia nhỏ này giúp:
+Similarly, a knowledge base with multiple articles should produce one document per article. This granularity helps:
 
-- Tìm được đúng trang hoặc bài viết.
-- Mở kết quả trực tiếp tại nội dung phù hợp.
-- Tạo snippet sát với truy vấn.
-- Phân loại hoặc lọc kết quả theo từng mục.
+- Find the exact page or article.
+- Open results directly at the relevant content.
+- Generate snippets closely matching the query.
+- Categorize or filter results by item.
 
-Ranh giới document nên tương ứng với đơn vị mà người dùng muốn mở và đọc độc lập.
+Document boundaries should correspond to the unit users want to open and read independently.
 
-## 3. Collator: thu thập và chuẩn hóa document
+## 3. Collator: Collecting and Normalizing Documents
 
-### 3.1. Collator chịu trách nhiệm gì?
+### 3.1. What Is a Collator Responsible For?
 
-Collator là thành phần xác định **nguồn nào có thể tìm kiếm** và chuyển dữ liệu từ nguồn đó thành document theo cấu trúc Search hiểu được.
+A collator is the component that determines **which sources can be searched** and converts data from those sources into documents in a structure Search understands.
 
-Một collator thường thực hiện các việc:
+A collator typically performs these tasks:
 
-1. Kết nối tới nguồn dữ liệu như Catalog API, TechDocs storage hoặc một REST API nội bộ.
-2. Đọc các bản ghi hoặc trang cần lập chỉ mục.
-3. Chuẩn hóa dữ liệu thành document.
-4. Phát từng document qua một readable stream để Search backend xử lý.
+1. Connects to a data source such as the Catalog API, TechDocs storage, or an internal REST API.
+2. Reads the records or pages to be indexed.
+3. Normalizes data into documents.
+4. Emits each document via a readable stream for the Search backend to process.
 
-Một collator thường chịu trách nhiệm cho một loại nội dung. Ví dụ:
+One collator is usually responsible for one type of content. For example:
 
-| Collator | Nguồn dữ liệu | Document được tạo |
+| Collator | Data Source | Documents Produced |
 | --- | --- | --- |
-| Catalog collator | Software Catalog | Component, API, System, Resource và các entity khác. |
-| TechDocs collator | TechDocs | Trang tài liệu đã build. |
-| Runbooks collator | API quản lý runbook nội bộ | Mỗi runbook hoặc mỗi trang runbook. |
-| FAQ collator | Knowledge base | Mỗi câu hỏi hoặc bài giải đáp. |
+| Catalog collator | Software Catalog | Components, APIs, Systems, Resources, and other entities. |
+| TechDocs collator | TechDocs | Built documentation pages. |
+| Runbooks collator | Internal runbook management API | Each runbook or runbook page. |
+| FAQ collator | Knowledge base | Each question or answer article. |
 
-### 3.2. Document type của collator
+### 3.2. Document Type of a Collator
 
-Collator factory khai báo thuộc tính `type` để xác định loại document mà nó tạo ra. Ví dụ:
+A collator factory declares a `type` property to identify the type of document it produces. For example:
 
 ```ts
 export class RunbooksCollatorFactory implements DocumentCollatorFactory {
   public readonly type = 'platform-runbooks';
 
-  // Phần triển khai factory...
+  // Factory implementation...
 }
 ```
 
-Giá trị type được dùng để phân biệt nhóm document/index. Frontend có thể dựa vào `result.type` để chọn component hiển thị tương ứng. Vì vậy, type của collator và predicate của result item phải thống nhất.
+The type value is used to distinguish document groups/indexes. The frontend can rely on `result.type` to select the corresponding display component. Therefore, the collator's type and the result item's predicate must be consistent.
 
-Không nhầm document type với định dạng nội dung. Ví dụ `platform-runbooks` là loại nội dung trong Search; nó không có nghĩa file runbook phải ở định dạng Markdown hay YAML.
+Do not confuse document type with content format. For example, `platform-runbooks` is a content type in Search; it does not mean runbook files must be in Markdown or YAML format.
 
-### 3.3. Collator factory và document stream
+### 3.3. Collator Factory and Document Stream
 
-Trong API Search, collator factory triển khai `DocumentCollatorFactory`. Factory cung cấp phương thức `getCollator()` để trả về readable stream. Mỗi phần tử của stream là một `IndexableDocument`.
+In the Search API, a collator factory implements `DocumentCollatorFactory`. The factory provides a `getCollator()` method that returns a readable stream. Each element of the stream is an `IndexableDocument`.
 
-Phương thức `execute()` thường được viết dưới dạng async generator để lấy dữ liệu và `yield` từng document. Cách này phù hợp với nguồn có nhiều bản ghi vì không cần giữ toàn bộ dữ liệu trong bộ nhớ cùng lúc.
+The `execute()` method is typically written as an async generator to fetch data and `yield` each document. This approach suits sources with many records because it avoids holding the entire dataset in memory at once.
 
-Ví dụ rút gọn:
+Condensed example:
 
 ```ts
 import { Readable } from 'node:stream';
@@ -178,11 +178,11 @@ export class RunbooksCollatorFactory implements DocumentCollatorFactory {
 }
 ```
 
-Đây là phần lõi của factory; hàm `loadRunbooks()` đại diện cho client truy xuất nguồn dữ liệu thực tế. Trong ứng dụng thật, cần xử lý timeout, lỗi HTTP, phân trang và xác thực với hệ thống nguồn.
+This is the core of the factory; the `loadRunbooks()` function represents the client fetching the actual data source. In a real application, you must handle timeouts, HTTP errors, pagination, and authentication with the source system.
 
-### 3.4. Phân trang khi nguồn có nhiều dữ liệu
+### 3.4. Pagination When a Source Has Large Datasets
 
-Không nên tải hàng trăm nghìn bản ghi vào một mảng rồi mới tạo document. Dùng cursor hoặc page token của API nguồn:
+Do not load hundreds of thousands of records into an array before creating documents. Use a cursor or page token from the source API:
 
 ```ts
 private async *execute(): AsyncGenerator<IndexableDocument> {
@@ -204,114 +204,114 @@ private async *execute(): AsyncGenerator<IndexableDocument> {
 }
 ```
 
-Nếu nguồn không có cursor, có thể dùng offset/page number, nhưng cần xử lý trường hợp dữ liệu thay đổi giữa các lần lấy trang để tránh bỏ sót hoặc lặp document.
+If the source lacks a cursor, offset/page numbers can be used, but you must handle data changing between page fetches to avoid missing or duplicating documents.
 
-## 4. Index và indexer: nơi document được tổ chức và ghi nhận
+## 4. Index and Indexer: Where Documents Are Organized and Written
 
-### 4.1. Index là gì?
+### 4.1. What Is an Index?
 
-Index là tập hợp document đã được tổ chức để có thể truy vấn nhanh. Search engine xây dựng cấu trúc dữ liệu phù hợp với cách tìm kiếm, chẳng hạn inverted index, token map, postings hoặc cấu trúc riêng của từng engine.
+An index is a collection of documents organized for fast querying. The search engine builds data structures suited to searching, such as inverted indexes, token maps, postings, or engine-specific structures.
 
-Trong Backstage Search, các document thường được nhóm theo type của collator. Ví dụ:
+In Backstage Search, documents are typically grouped by the collator's type. For example:
 
-| Document type | Index có thể chứa |
+| Document type | Index Contents |
 | --- | --- |
-| `software-catalog` | Các entity của Software Catalog. |
-| `techdocs` | Các trang TechDocs. |
-| `platform-runbooks` | Các runbook do collator nội bộ cung cấp. |
+| `software-catalog` | Software Catalog entities. |
+| `techdocs` | TechDocs pages. |
+| `platform-runbooks` | Runbooks provided by an internal collator. |
 
-Index không phải bản sao nguyên trạng của database nguồn. Nó là biểu diễn phục vụ truy vấn, được tạo lại theo lịch hoặc theo cơ chế indexer của engine.
+An index is not a verbatim copy of the source database. It is a query-ready representation, rebuilt on a schedule or by the engine's indexer mechanism.
 
-### 4.2. Indexer làm gì?
+### 4.2. What Does the Indexer Do?
 
-Indexer là quá trình nhận document đã được chuẩn hóa và ghi chúng vào search engine. Trong Backstage, đây không phải một component mà developer thường phải tự triển khai riêng. Search backend điều phối luồng dữ liệu từ collator, qua decorator nếu có, rồi tới indexer ghi vào engine.
+The indexer is the process that receives normalized documents and writes them to the search engine. In Backstage, this is not a component developers normally implement themselves. The Search backend orchestrates the data flow from collator, through decorators if any, to the indexer writing to the engine.
 
-Quy trình indexing:
+Indexing workflow:
 
-1. Scheduler kích hoạt một lần chạy collator.
-2. Collator đọc nguồn và phát document.
-3. Decorator có thể biến đổi hoặc bổ sung metadata.
-4. Indexer gửi document theo lô tới search engine.
-5. Search engine cập nhật index tương ứng với document type.
+1. The scheduler triggers a collator run.
+2. The collator reads the source and emits documents.
+3. Decorators can transform or enrich metadata.
+4. The indexer sends documents in batches to the search engine.
+5. The search engine updates the index corresponding to the document type.
 
-### 4.3. Index theo type giúp tách nguồn dữ liệu
+### 4.3. Indexing by Type Separates Data Sources
 
-Tách index theo document type giúp Search:
+Separating indexes by document type helps Search:
 
-- Quản lý lịch rebuild riêng cho từng nguồn.
-- Áp dụng cách trình bày riêng cho từng loại kết quả.
-- Lọc kết quả theo loại document.
-- Tối ưu truy vấn hoặc cấu hình engine theo nhóm dữ liệu.
+- Manage rebuild schedules independently per source.
+- Apply custom presentation per result type.
+- Filter results by document type.
+- Optimize queries or engine configuration per data group.
 
-Không nên tạo type mới cho từng team nếu các document có cùng ý nghĩa và cùng cách hiển thị. Ví dụ, nếu tất cả runbook nội bộ có chung cấu trúc, hãy dùng một type `platform-runbooks` và đưa team/owner vào metadata.
+Do not create a new type for each team if the documents share the same semantics and presentation. For example, if all internal runbooks share a common structure, use a single `platform-runbooks` type and put team/owner into metadata.
 
-### 4.4. Định danh document và tránh ghi đè
+### 4.4. Document Identity and Avoiding Overwrites
 
-Mỗi document nên có `location` ổn định, trỏ về đúng nội dung nguồn. Với Elasticsearch, indexer mặc định có thể tạo document ID tự động; cấu hình `batchKeyField` cho phép chọn một trường làm ID ổn định khi cần. Giá trị đó phải duy nhất trong tập document của index, nếu không document khác có thể bị ghi đè.
+Each document should have a stable `location` pointing to the exact source content. With Elasticsearch, the indexer can generate document IDs automatically by default; the `batchKeyField` configuration lets you choose a field as a stable ID when needed. That value must be unique across the index's document set; otherwise, another document may be overwritten.
 
-Không dùng title làm định danh vì title có thể đổi hoặc trùng nhau. Nên dùng ID bất biến từ hệ thống nguồn hoặc một khóa duy nhất được kiểm soát.
+Do not use title as an identifier because titles can change or collide. Use an immutable ID from the source system or a controlled unique key.
 
-## 5. Decorator: làm giàu document trước khi lập chỉ mục
+## 5. Decorator: Enriching Documents Before Indexing
 
-### 5.1. Khi nào cần decorator?
+### 5.1. When Is a Decorator Needed?
 
-Collator biết về nguồn dữ liệu của nó, nhưng không phải lúc nào cũng có đủ ngữ cảnh. Ví dụ:
+A collator knows about its data source, but it does not always have full context. For example:
 
-- TechDocs collator biết trang tài liệu và entity nguồn, nhưng cần thông tin owner từ Catalog.
-- Collator runbook biết nội dung và đường dẫn, nhưng cần thêm system hoặc team phụ trách.
-- Một nguồn bài viết có dữ liệu author, nhưng portal muốn thêm tag theo domain sản phẩm.
+- The TechDocs collator knows the documentation page and source entity, but needs owner information from the Catalog.
+- A runbook collator knows content and path, but needs the owning system or team added.
+- An article source has author data, but the portal wants to add tags by product domain.
 
-Decorator là transform stream nằm giữa collator và indexer. Nó có thể:
+A decorator is a transform stream placed between the collator and the indexer. It can:
 
-- Thêm trường metadata.
-- Sửa hoặc chuẩn hóa trường hiện có.
-- Loại bỏ trường không cần thiết.
-- Lọc document không được phép lập chỉ mục.
-- Trong một số trường hợp, bổ sung document liên quan.
+- Add metadata fields.
+- Modify or normalize existing fields.
+- Remove unnecessary fields.
+- Filter out documents not permitted to be indexed.
+- In some cases, append related documents.
 
-### 5.2. Collator và decorator khác nhau
+### 5.2. Difference Between Collator and Decorator
 
-| Thành phần | Trách nhiệm chính | Câu hỏi nó trả lời |
+| Component | Primary Responsibility | Question It Answers |
 | --- | --- | --- |
-| Collator | Đọc nguồn và tạo document. | Nội dung nào cần được tìm kiếm? |
-| Decorator | Biến đổi/làm giàu document đã tạo. | Cần bổ sung ngữ cảnh nào trước khi index? |
-| Indexer | Ghi document đã xử lý vào engine. | Làm thế nào để lưu và cập nhật index? |
+| Collator | Reads source and creates documents. | What content needs to be searched? |
+| Decorator | Transforms/enriches created documents. | What context should be added before indexing? |
+| Indexer | Writes processed documents to the engine. | How should the index be stored and updated? |
 
-Nếu một nguồn dữ liệu có thể tự cung cấp đầy đủ title, text, location và owner, không cần tạo decorator chỉ để chuyển dữ liệu qua một lớp khác. Decorator phù hợp khi metadata đến từ nguồn khác hoặc cần áp dụng chung cho nhiều collator.
+If a data source can already provide complete title, text, location, and owner, there is no need to create a decorator merely to pass data through another layer. Decorators are suited when metadata comes from a different source or needs to be applied across multiple collators.
 
-## 6. Search engine: nơi thực hiện truy vấn
+## 6. Search Engine: Where Queries Execute
 
-### 6.1. Search plugin không phải search engine
+### 6.1. The Search Plugin Is Not a Search Engine
 
-Backstage Search tách API và quy trình indexing khỏi engine cụ thể. Search backend giao tiếp với một Search Engine thông qua abstraction. Nhờ vậy, ứng dụng có thể thay đổi engine mà không cần viết lại toàn bộ collator và frontend.
+Backstage Search separates the API and indexing workflow from a specific engine. The Search backend communicates with a Search Engine via an abstraction. As a result, an application can change engines without rewriting all collators and the frontend.
 
-Các engine được tài liệu Backstage hiện hành hỗ trợ:
+Engines supported in current Backstage documentation:
 
-| Engine | Đặc điểm | Môi trường phù hợp |
+| Engine | Characteristics | Suitable Environment |
 | --- | --- | --- |
-| Lunr | Engine in-memory, cấu hình đơn giản, có sẵn trong Search backend. | Phát triển local hoặc thử nghiệm. |
-| PostgreSQL | Dùng database PostgreSQL đã có của Backstage, không cần vận hành thêm search cluster. | Portal có quy mô vừa và muốn giảm thành phần hạ tầng. |
-| Elasticsearch | Engine tìm kiếm chuyên dụng, hỗ trợ indexing/query quy mô lớn và cấu hình nâng cao. | Hệ thống cần khả năng tìm kiếm chuyên biệt và vận hành cluster. |
-| OpenSearch | Engine tương thích với module Elasticsearch của Backstage. | Hệ thống đã vận hành OpenSearch hoặc cần dịch vụ search riêng. |
+| Lunr | In-memory engine, simple config, built into the Search backend. | Local development or experimentation. |
+| PostgreSQL | Uses Backstage's existing PostgreSQL database, no extra search cluster to operate. | Medium portals wanting to minimize infrastructure components. |
+| Elasticsearch | Dedicated search engine, supporting large-scale indexing/querying and advanced configuration. | Systems needing specialized search capabilities and cluster operations. |
+| OpenSearch | Engine compatible with Backstage's Elasticsearch module. | Systems already operating OpenSearch or needing a separate search service. |
 
-Lunr phù hợp khi phát triển local nhưng tài liệu Backstage khuyến nghị không dùng nó cho production. PostgreSQL Search yêu cầu PostgreSQL 12 trở lên. Tài liệu Search Engines hiện nêu Elasticsearch từ 8.19 trở lên và OpenSearch 1.x/2.x; cần đối chiếu lại compatibility khi nâng cấp.
+Lunr is suitable for local development, though Backstage documentation recommends against using it in production. PostgreSQL Search requires PostgreSQL 12 or higher. Current Search Engines documentation lists Elasticsearch 8.19+ and OpenSearch 1.x/2.x; verify compatibility when upgrading.
 
-### 6.2. Chọn engine theo nhu cầu
+### 6.2. Choosing an Engine by Need
 
-Khi lựa chọn engine cho DEVOPS_BACKSTAGE, cân nhắc:
+When choosing an engine for DEVOPS_BACKSTAGE, consider:
 
-- Số lượng document và tốc độ tăng dữ liệu.
-- Tần suất collator rebuild index.
-- Tài nguyên CPU, RAM, storage và connection pool.
-- Khả năng vận hành, backup, monitoring và nâng cấp.
-- Khả năng chịu tải truy vấn đồng thời.
-- Nhu cầu fuzzy search, highlighting và tuning query.
+- Document volume and data growth rate.
+- Collator index rebuild frequency.
+- CPU, RAM, storage, and connection pool resources.
+- Operational, backup, monitoring, and upgrade capabilities.
+- Concurrent query load capacity.
+- Fuzzy search, highlighting, and query tuning needs.
 
-Nếu portal chỉ có Catalog và vài nghìn trang TechDocs, PostgreSQL có thể là lựa chọn đơn giản nếu database hiện có đáp ứng tải. Nếu có nhiều nguồn, hàng trăm nghìn document hoặc yêu cầu tuning tìm kiếm chuyên sâu, cân nhắc Elasticsearch/OpenSearch và kiểm thử tải trước khi triển khai.
+If the portal only has Catalog and a few thousand TechDocs pages, PostgreSQL can be a simple choice if the existing database handles the load. If there are many sources, hundreds of thousands of documents, or deep search tuning requirements, consider Elasticsearch/OpenSearch and load test before deployment.
 
-### 6.3. Cấu hình Lunr cho phát triển local
+### 6.3. Configuring Lunr for Local Development
 
-Lunr đã được tích hợp trong search backend:
+Lunr is built into the search backend:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -323,17 +323,17 @@ backend.add(import('@backstage/plugin-search-backend'));
 backend.start();
 ```
 
-Với cấu hình này, Backstage có thể chạy Search mà không cần cài thêm engine riêng. Dùng cấu hình này để phát triển local và kiểm tra luồng document; chọn engine phù hợp trước khi triển khai production.
+With this configuration, Backstage can run Search without installing a separate engine. Use this configuration for local development and testing document flows; select an appropriate engine before production deployment.
 
-### 6.4. Cấu hình PostgreSQL
+### 6.4. Configuring PostgreSQL
 
-Nếu Backstage đã dùng PostgreSQL và muốn dùng database này cho Search:
+If Backstage already uses PostgreSQL and you want to use this database for Search:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-search-backend @backstage/plugin-search-backend-module-pg
 ```
 
-Đăng ký plugin/module:
+Register the plugin/module:
 
 ```ts
 const backend = createBackend();
@@ -344,17 +344,17 @@ backend.add(import('@backstage/plugin-search-backend-module-pg'));
 backend.start();
 ```
 
-Module PostgreSQL sử dụng database manager của Backstage. Nếu PostgreSQL không được cấu hình cho backend, Search có thể sử dụng Lunr in-memory theo cấu hình mặc định.
+The PostgreSQL module uses Backstage's database manager. If PostgreSQL is not configured for the backend, Search may fall back to in-memory Lunr under default settings.
 
-### 6.5. Cấu hình Elasticsearch/OpenSearch
+### 6.5. Configuring Elasticsearch/OpenSearch
 
-Cài module:
+Install the module:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-search-backend @backstage/plugin-search-backend-module-elasticsearch
 ```
 
-Đăng ký:
+Register:
 
 ```ts
 const backend = createBackend();
@@ -365,7 +365,7 @@ backend.add(import('@backstage/plugin-search-backend-module-elasticsearch'));
 backend.start();
 ```
 
-Ví dụ cấu hình OpenSearch:
+OpenSearch configuration example:
 
 ```yaml
 search:
@@ -377,17 +377,17 @@ search:
       password: ${OPENSEARCH_PASSWORD}
 ```
 
-Ví dụ dùng biến môi trường để giữ credential ngoài file cấu hình. Không commit password hoặc API key thật vào repository.
+This example uses an environment variable to keep credentials out of the config file. Do not commit real passwords or API keys to the repository.
 
-## 7. Query translator: chuyển truy vấn chung thành truy vấn engine
+## 7. Query Translator: Converting Generic Queries to Engine Queries
 
-### 7.1. Vì sao cần query translator?
+### 7.1. Why Is a Query Translator Needed?
 
-Người dùng nhập một truy vấn theo cách trung lập với engine: từ khóa, filter và loại document mong muốn. Tuy nhiên, Lunr, PostgreSQL, Elasticsearch và OpenSearch có cú pháp và khả năng truy vấn khác nhau.
+Users enter queries in an engine-agnostic way: keywords, filters, and desired document types. However, Lunr, PostgreSQL, Elasticsearch, and OpenSearch have different query syntaxes and capabilities.
 
-Query translator chuyển abstract search query thành truy vấn cụ thể mà engine đang dùng có thể hiểu. Nó giúp frontend và plugin không phải biết chi tiết DSL của Elasticsearch hay cách Lunr token hóa nội dung.
+The query translator converts an abstract search query into a concrete query understood by the active engine. It frees the frontend and plugins from knowing Elasticsearch DSL details or how Lunr tokenizes content.
 
-Ví dụ truy vấn ở mức khái niệm:
+Conceptual query example:
 
 ```yaml
 term: deployment
@@ -396,36 +396,36 @@ filters:
   owner: group:default/team-platform
 ```
 
-Translator và search engine sẽ diễn giải các điều kiện đó theo khả năng của engine. Các engine đi kèm Backstage có translator đơn giản; tổ chức có thể tùy chỉnh translator nếu cần tuning về scoring, fuzziness hoặc cách áp dụng filter.
+The translator and search engine interpret these conditions according to the engine's capabilities. Built-in Backstage engines include basic translators; organizations can customize translators if tuning is needed for scoring, fuzziness, or filter application.
 
-### 7.2. Query translator không tạo document
+### 7.2. Query Translators Do Not Create Documents
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- Collator quyết định nội dung nào được đưa vào index.
-- Decorator làm giàu hoặc lọc document trước khi index.
-- Query translator chuyển truy vấn của người dùng sang ngôn ngữ engine.
-- Search engine thực hiện truy vấn trên index.
+- The Collator decides what content enters the index.
+- The Decorator enriches or filters documents before indexing.
+- The Query translator converts user queries into the engine's language.
+- The Search engine executes queries against the index.
 
-Nếu document thiếu nội dung, cần sửa nguồn hoặc collator. Nếu document có đủ nhưng kết quả xếp hạng chưa phù hợp, cần xem query translator, cấu hình engine, field mapping và cách người dùng lọc.
+If a document is missing content, fix the source or collator. If documents have complete content but result ranking is suboptimal, inspect the query translator, engine configuration, field mapping, and how users filter.
 
-## 8. Scheduler và chu kỳ xây dựng index
+## 8. Scheduler and Index Build Cadence
 
-### 8.1. Search dùng scheduled bulk indexing
+### 8.1. Search Uses Scheduled Bulk Indexing
 
-Backstage Search tập trung vào việc rebuild index theo lịch. Mỗi collator có thể có lịch chạy riêng vì nguồn dữ liệu thay đổi với tần suất khác nhau.
+Backstage Search focuses on rebuilding indexes on a schedule. Each collator can have its own run schedule because data sources change at different frequencies.
 
-Ví dụ:
+For example:
 
-- Catalog metadata thay đổi tương đối thường xuyên.
-- TechDocs có thể thay đổi sau mỗi lần CI build.
-- Runbook nội bộ có thể cập nhật ít thường xuyên hơn.
+- Catalog metadata changes relatively frequently.
+- TechDocs may change after each CI build.
+- Internal runbooks may be updated less frequently.
 
-Collator Catalog và TechDocs mặc định được cấu hình chạy theo chu kỳ 10 phút trong tài liệu hiện hành. Custom collator được scaffold cũng dùng mặc định 10 phút nếu không ghi đè.
+Catalog and TechDocs collators are configured by default to run every 10 minutes in current documentation. Scaffolded custom collators also default to 10 minutes unless overridden.
 
-### 8.2. Cấu hình schedule cho từng collator
+### 8.2. Configuring Schedules per Collator
 
-Ví dụ điều chỉnh lịch Catalog và TechDocs:
+Example adjusting Catalog and TechDocs schedules:
 
 ```yaml
 search:
@@ -442,70 +442,70 @@ search:
         timeout: { minutes: 15 }
 ```
 
-Các trường:
+Fields:
 
-- `initialDelay`: thời gian chờ trước lần chạy đầu.
-- `frequency`: khoảng thời gian giữa các lần chạy.
-- `timeout`: giới hạn thời gian cho một lần chạy.
+- `initialDelay`: wait time before the first run.
+- `frequency`: interval between runs.
+- `timeout`: time limit for a single run.
 
-Lịch thực tế cần dựa trên thời gian collator hoàn tất và mức độ mới mà người dùng yêu cầu. Không đặt timeout thấp hơn thời gian rebuild bình thường.
+Actual schedules should be based on how long the collator takes to finish and the freshness users require. Do not set the timeout lower than the normal rebuild duration.
 
-### 8.3. Vì sao có độ trễ giữa nguồn và kết quả?
+### 8.3. Why Is There a Delay Between Source and Results?
 
-Giả sử một trang TechDocs được publish lúc 10:02, nhưng collator chạy lúc 10:10. Trang có thể chỉ xuất hiện trong Search sau lần rebuild thành công đó. Đây là độ trễ do lịch indexing.
+Suppose a TechDocs page is published at 10:02, while the collator runs at 10:10. The page may only appear in Search after that successful rebuild. This is indexing schedule lag.
 
-Kiến trúc hiện tại không hướng tới quản lý index theo event hoặc incremental update trực tiếp. Thay đổi ở nguồn thường được phản ánh khi lần chạy collator tiếp theo hoàn tất. Vì vậy, cần truyền thông rõ độ trễ đồng bộ dự kiến cho người dùng portal.
+The current architecture does not aim for event-driven index management or direct incremental updates. Source changes are typically reflected when the next collator run completes. Therefore, clearly communicate expected synchronization latency to portal users.
 
-### 8.4. Nhiều backend instance và scheduler
+### 8.4. Multiple Backend Instances and the Scheduler
 
-Khi triển khai nhiều backend instance, cần cấu hình scheduler có khả năng điều phối phân tán để tránh nhiều node cùng chạy một lượt rebuild không cần thiết. Với Lunr in-memory, mỗi process có index riêng trong bộ nhớ; điều này có thể dẫn tới kết quả không nhất quán giữa các instance. Lunr cũng không phải lựa chọn production được khuyến nghị.
+When deploying multiple backend instances, configure a scheduler with distributed coordination to avoid multiple nodes running the same rebuild unnecessarily. With in-memory Lunr, each process has its own in-memory index; this can lead to inconsistent results across instances. Lunr is also not a recommended production choice.
 
-Với engine dùng chung như PostgreSQL hoặc Elasticsearch/OpenSearch, index được lưu tập trung, nhưng vẫn cần cấu hình scheduler và backend worker phù hợp để không tạo tải indexing trùng lặp.
+With shared engines like PostgreSQL or Elasticsearch/OpenSearch, the index is stored centrally, though you still need proper scheduler and backend worker configuration to avoid duplicate indexing load.
 
-## 9. Search result: document sau khi được truy vấn
+## 9. Search Result: Documents After Being Queried
 
-### 9.1. Search result được tạo ra như thế nào?
+### 9.1. How Are Search Results Produced?
 
-Sau khi index đã có document, người dùng nhập từ khóa trên frontend. Search context quản lý term, filters, document types, kết quả và phân trang. Search API gửi truy vấn tới backend; backend chuyển truy vấn qua translator rồi gọi engine.
+Once the index contains documents, the user enters keywords in the frontend. The Search context manages the term, filters, document types, results, and pagination. The Search API sends the query to the backend; the backend passes the query through the translator and calls the engine.
 
-Engine tìm document phù hợp và trả kết quả. Search frontend hiển thị danh sách theo result type, có thể kèm phần text, rank hoặc highlight tùy engine và cấu hình.
+The engine finds matching documents and returns results. The Search frontend renders the list by result type, optionally with text snippets, rank, or highlights depending on the engine and configuration.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant F as Search Frontend
     participant B as Search Backend
     participant T as Query Translator
     participant E as Search Engine
-    U->>F: Nhập từ khóa và chọn filter
+    U->>F: Enter keywords and select filters
     F->>B: Search query
     B->>T: Abstract query
     T->>E: Engine-specific query
     E-->>B: Matched documents
     B-->>F: Search results
-    F-->>U: Result list theo type
-    U->>F: Mở một kết quả
-    F-->>U: Điều hướng tới location
+    F-->>U: Result list by type
+    U->>F: Open a result
+    F-->>U: Navigate to location
 ```
 
-### 9.2. Những thông tin người dùng nhìn thấy
+### 9.2. What Users See
 
-Một result item thường trình bày:
+A result item typically displays:
 
-- Title: tên nội dung có thể nhấn để mở.
-- Text: phần mô tả hoặc snippet.
-- Icon: biểu tượng đại diện cho loại nội dung.
-- Metadata bổ sung: owner, tags, loại tài liệu hoặc nguồn nếu component tùy chỉnh hỗ trợ.
+- Title: clickable content name to open it.
+- Text: description or snippet.
+- Icon: icon representing the content type.
+- Additional metadata: owner, tags, document type, or source if supported by a custom component.
 
-Trường `location` quyết định nơi liên kết dẫn tới. Nếu location sai hoặc không còn tồn tại, document vẫn có thể được tìm thấy nhưng người dùng không mở được nội dung.
+The `location` field determines where the link leads. If the location is wrong or no longer exists, the document can still be found, but the user cannot open the content.
 
-### 9.3. Result type quyết định cách trình bày
+### 9.3. Result Type Determines Presentation
 
-Search page có thể dùng result item khác nhau cho từng loại document. Catalog plugin cung cấp result item riêng cho Catalog; TechDocs plugin cung cấp result item riêng cho TechDocs. Các extension này được tự động phát hiện khi plugin tương ứng được cài đặt.
+The Search page can use different result items per document type. The Catalog plugin provides a dedicated result item for Catalog; the TechDocs plugin provides a dedicated result item for TechDocs. These extensions are automatically discovered when the respective plugins are installed.
 
-Với custom collator, kết quả có thể dùng default list item. Nếu muốn hiển thị thêm owner, tag hoặc trạng thái runbook, có thể tạo custom result list item và đăng ký predicate theo `result.type`.
+For custom collators, results can use the default list item. If you want to show additional owner, tags, or runbook status, you can create a custom result list item and register a predicate matching `result.type`.
 
-Ví dụ:
+Example:
 
 ```ts
 const runbookResultItem = SearchResultListItemBlueprint.make({
@@ -522,15 +522,15 @@ const runbookResultItem = SearchResultListItemBlueprint.make({
 });
 ```
 
-Điều kiện predicate phải khớp chính xác với type của collator factory. Nếu type khác nhau, custom component không được chọn và frontend có thể hiển thị bằng default result item.
+The predicate condition must match the collator factory's type exactly. If the types differ, the custom component will not be selected and the frontend may render using the default result item.
 
-## 10. Các collator mặc định của Backstage
+## 10. Backstage's Built-In Collators
 
-### 10.1. Catalog collator
+### 10.1. Catalog Collator
 
-Catalog collator đưa các entity trong Software Catalog vào Search. Nhờ đó, lập trình viên có thể tìm Component, API, System, Group và các entity khác ngay từ trang Search.
+The Catalog collator brings entities from the Software Catalog into Search. As a result, developers can find Components, APIs, Systems, Groups, and other entities directly from the Search page.
 
-Catalog collator hỗ trợ cấu hình filter. Ví dụ chỉ index API OpenAPI và Component production:
+The Catalog collator supports filter configuration. For example, indexing only OpenAPI APIs and production Components:
 
 ```yaml
 search:
@@ -543,22 +543,22 @@ search:
           spec.lifecycle: production
 ```
 
-Các nhóm filter ở dạng danh sách được kết hợp theo OR giữa các nhóm; các điều kiện trong cùng một nhóm được kết hợp theo AND. Vì vậy, ví dụ trên chọn API có type openapi hoặc Component có lifecycle production.
+Filter groups in a list are combined with OR between groups; conditions within the same group are combined with AND. Thus, the example above selects APIs with type openapi or Components with lifecycle production.
 
-### 10.2. TechDocs collator
+### 10.2. TechDocs Collator
 
-TechDocs collator đưa các trang TechDocs đã được Catalog nhận diện vào Search. Mặc định, collator lọc các entity có annotation `backstage.io/techdocs-ref`.
+The TechDocs collator brings TechDocs pages recognized by the Catalog into Search. By default, the collator filters entities having the `backstage.io/techdocs-ref` annotation.
 
-Điều này có nghĩa một Component có TechDocs source annotation mới được xem xét để index tài liệu. Nếu trang TechDocs không xuất hiện trong Search, cần kiểm tra:
+This means only a Component with a TechDocs source annotation is considered for documentation indexing. If a TechDocs page does not appear in Search, check:
 
-- Entity đã được ingest vào Catalog chưa.
-- Annotation `backstage.io/techdocs-ref` có tồn tại và đúng không.
-- TechDocs site đã được build/publish chưa.
-- TechDocs collator đã chạy thành công chưa.
+- Has the entity been ingested into the Catalog?
+- Does the `backstage.io/techdocs-ref` annotation exist and is it valid?
+- Has the TechDocs site been built/published?
+- Has the TechDocs collator run successfully?
 
-### 10.3. Cài đặt các collator mặc định
+### 10.3. Installing Default Collators
 
-Trong backend mới, có thể đăng ký Search backend và hai module Catalog/TechDocs:
+In the new backend, you can register the Search backend and the two Catalog/TechDocs modules:
 
 ```ts
 const backend = createBackend();
@@ -570,28 +570,28 @@ backend.add(import('@backstage/plugin-search-backend-module-techdocs'));
 backend.start();
 ```
 
-Kiểm tra cấu trúc ứng dụng hiện tại trước khi thêm module vì một số scaffold đã cài sẵn các module này. Tránh đăng ký trùng cùng một module.
+Check your existing application structure before adding modules because some scaffolds already include these modules. Avoid registering the same module twice.
 
-## 11. Thiết lập Search frontend
+## 11. Setting Up the Search Frontend
 
-### 11.1. Thêm Search plugin
+### 11.1. Adding the Search Plugin
 
-Trong New Frontend System, cài:
+In the New Frontend System, install:
 
 ```bash
 yarn --cwd packages/app add @backstage/plugin-search @backstage/plugin-search-react
 ```
 
-Sau khi được cài đặt và app feature discovery nhận diện, Search cung cấp:
+Once installed and recognized by app feature discovery, Search provides:
 
-- Trang tìm kiếm tại `/search`.
-- Mục điều hướng Search ở sidebar.
-- Search modal có thể mở từ sidebar.
-- Search result list item extensions từ các plugin đã cài.
+- The search page at `/search`.
+- The Search navigation item in the sidebar.
+- A Search modal openable from the sidebar.
+- Search result list item extensions from installed plugins.
 
-### 11.2. Cấu hình Search page
+### 11.2. Configuring the Search Page
 
-Ví dụ tắt search result tracking:
+Example disabling search result tracking:
 
 ```yaml
 app:
@@ -601,21 +601,21 @@ app:
           noTrack: true
 ```
 
-Search page có thể được tùy chỉnh qua frontend extensions, result list item, filters và result type filters. Giao diện cụ thể phụ thuộc nhu cầu portal; Search plugin quản lý state và logic truy vấn, còn app có thể quyết định cách sắp xếp và trình bày các thành phần.
+The Search page can be customized via frontend extensions, result list items, filters, and result type filters. The exact UI depends on portal needs; the Search plugin manages state and query logic, while the app can decide how to arrange and present components.
 
-## 12. Xây dựng custom collator cho DEVOPS_BACKSTAGE
+## 12. Building a Custom Collator for DEVOPS_BACKSTAGE
 
-Giả sử nhóm Platform Engineering có API nội bộ cung cấp danh sách runbook. Mỗi runbook có ID, title, summary, body và owner. Mục tiêu là đưa runbook vào Search để lập trình viên tìm được hướng dẫn vận hành.
+Suppose the Platform Engineering team has an internal API providing a list of runbooks. Each runbook has an ID, title, summary, body, and owner. The goal is to bring runbooks into Search so developers can find operational guides.
 
-### 12.1. Sinh backend module
+### 12.1. Generating the Backend Module
 
-Tại thư mục gốc Backstage, chạy:
+At the Backstage root directory, run:
 
 ```bash
 yarn new --select search-collator-module
 ```
 
-Chọn module ID, ví dụ `platform-runbooks`. CLI tạo package tương tự:
+Choose a module ID, such as `platform-runbooks`. The CLI creates a package similar to:
 
 ```text
 plugins/
@@ -628,11 +628,11 @@ plugins/
         └── module.ts
 ```
 
-CLI có thể tự thêm module vào backend entry point. Kiểm tra file đã sinh và giữ import/API theo phiên bản Backstage của dự án.
+The CLI may automatically add the module to the backend entry point. Inspect the generated files and keep imports/APIs aligned with the project's Backstage version.
 
-### 12.2. Cấu hình nguồn dữ liệu
+### 12.2. Configuring the Data Source
 
-Trong `app-config.yaml`:
+In `app-config.yaml`:
 
 ```yaml
 platformRunbooks:
@@ -647,11 +647,11 @@ search:
         timeout: { minutes: 5 }
 ```
 
-Trong ứng dụng thật, URL nguồn và credential phải được cấu hình theo môi trường. Không đưa token thật vào file cấu hình được commit.
+In a real application, the source URL and credentials must be configured per environment. Do not put real tokens into committed configuration files.
 
-### 12.3. Viết collator factory
+### 12.3. Writing the Collator Factory
 
-Ví dụ phần cốt lõi:
+Core example:
 
 ```ts
 import { type LoggerService } from '@backstage/backend-plugin-api';
@@ -716,11 +716,11 @@ export class PlatformRunbooksCollatorFactory
 }
 ```
 
-Trong production, cần thêm timeout, xác thực với API, phân trang, xử lý lỗi và loại bỏ dữ liệu nhạy cảm. Nếu API trả về nhiều runbook, hãy dùng async generator và cursor để tránh tải toàn bộ nội dung cùng lúc.
+In production, add timeouts, API authentication, pagination, error handling, and removal of sensitive data. If the API returns many runbooks, use an async generator and cursor to avoid loading all content at once.
 
-### 12.4. Đăng ký collator trong backend module
+### 12.4. Registering the Collator in the Backend Module
 
-Backend module nối factory vào Search index registry:
+The backend module connects the factory to the Search index registry:
 
 ```ts
 import {
@@ -771,11 +771,11 @@ export const searchModulePlatformRunbooks = createBackendModule({
 });
 ```
 
-Ví dụ dùng extension point theo cách được tài liệu custom collator hiện hành minh họa. Đường dẫn export có thể thay đổi theo phiên bản package; nếu TypeScript không tìm thấy export, kiểm tra đúng release của `@backstage/plugin-search-backend-node`.
+This example uses the extension point as illustrated in current custom collator documentation. Export paths may vary by package version; if TypeScript cannot find the export, verify the exact release of `@backstage/plugin-search-backend-node`.
 
-### 12.5. Kiểm thử collator
+### 12.5. Testing the Collator
 
-Backstage cung cấp `TestPipeline` từ `@backstage/plugin-search-backend-node` để kiểm tra output stream:
+Backstage provides `TestPipeline` from `@backstage/plugin-search-backend-node` to verify the output stream:
 
 ```ts
 const collator = await factory.getCollator();
@@ -791,13 +791,13 @@ expect(documents[0]).toMatchObject({
 });
 ```
 
-Test nên xác minh title, text, location, type và các metadata bổ sung. Đồng thời kiểm tra trường hợp API timeout, response lỗi, dữ liệu rỗng, bản ghi thiếu ID và phân trang.
+Tests should verify title, text, location, type, and additional metadata. Also test API timeouts, error responses, empty data, records missing IDs, and pagination.
 
-## 13. Tùy chỉnh result item cho runbook
+## 13. Customizing Result Items for Runbooks
 
-Custom collator có thể dùng default result item. Nếu muốn trình bày runbook với owner và tag, tạo frontend module và đăng ký result item theo type.
+A custom collator can use the default result item. If you want to present runbooks with owner and tags, create a frontend module and register a result item by type.
 
-Ví dụ component hiển thị cơ bản:
+Basic display component example:
 
 ```tsx
 import { Link } from '@backstage/core-components';
@@ -826,11 +826,11 @@ export function RunbookSearchResultListItem({ result }: Props) {
 }
 ```
 
-Result item nên chỉ hiển thị metadata thực sự hữu ích cho người đọc. Không đưa thông tin nội bộ hoặc dữ liệu nhạy cảm vào snippet chỉ để làm kết quả phong phú hơn.
+Result items should only display metadata genuinely useful to the reader. Do not include internal information or sensitive data in snippets merely to make results look richer.
 
-### 13.1. Đăng ký result item trong frontend module
+### 13.1. Registering the Result Item in a Frontend Module
 
-Với New Frontend System, có thể tạo frontend module để đăng ký Search result list item:
+With the New Frontend System, you can create a frontend module to register a Search result list item:
 
 ```ts
 import { createFrontendModule } from '@backstage/frontend-plugin-api';
@@ -853,144 +853,144 @@ export const searchModulePlatformRunbooks = createFrontendModule({
 });
 ```
 
-Predicate chọn kết quả theo type của collator. Khi type khớp, Search dùng component tùy chỉnh; những document type khác tiếp tục dùng result item tương ứng của plugin hoặc default item.
+The predicate selects results based on the collator's type. When the type matches, Search uses the custom component; other document types continue using their respective plugin's result item or the default item.
 
-## 14. Bảo mật và quản trị dữ liệu tìm kiếm
+## 14. Security and Search Data Governance
 
-Search index là một bản biểu diễn nội dung từ nhiều nguồn. Trước khi index dữ liệu nội bộ, cần xác định ai có quyền xem nội dung đó và liệu chính sách truy cập của nguồn có được áp dụng ở luồng Search hay không.
+The search index is a representation of content from multiple sources. Before indexing internal data, determine who has permission to view that content and whether source access policies are enforced in the Search flow.
 
-Các nguyên tắc cần thực hiện:
+Principles to follow:
 
-- Không index token, password, private key, cookie hoặc credential.
-- Không đưa nội dung restricted vào một index dùng chung nếu query/result layer không có cơ chế lọc quyền tương ứng.
-- Custom collator phải xác minh nguồn và chỉ đọc các bản ghi mà service account được phép truy cập.
-- Không tin URL hoặc filter do người dùng gửi nếu chúng được dùng để truy cập nguồn bên ngoài.
-- Giới hạn host, timeout, số lượng bản ghi và kích thước document.
-- Chỉ ghi log số lượng document, thời gian và trạng thái; không log toàn bộ nội dung nhạy cảm.
-- Khi nguồn xóa hoặc thu hồi nội dung, bảo đảm lần rebuild tiếp theo loại bỏ document cũ khỏi index.
+- Do not index tokens, passwords, private keys, cookies, or credentials.
+- Do not put restricted content into a shared index if the query/result layer lacks a corresponding permission filtering mechanism.
+- Custom collators must verify the source and only read records that the service account is permitted to access.
+- Do not trust user-submitted URLs or filters if they are used to access external sources.
+- Restrict hosts, timeouts, record counts, and document sizes.
+- Only log document counts, duration, and status; do not log full sensitive content.
+- When a source deletes or revokes content, ensure the next rebuild removes old documents from the index.
 
-Không nên giả định rằng quyền đọc ở Git host, wiki hoặc knowledge base tự động được chuyển thành quyền trên Search result. Hãy thiết kế và kiểm thử luồng authorization rõ ràng trước khi index nội dung có phân quyền.
+Do not assume read permissions on a Git host, wiki, or knowledge base automatically translate into permissions on Search results. Design and test an explicit authorization flow before indexing permissioned content.
 
 ## 15. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không thấy mục Search trong portal | Frontend plugin chưa được cài hoặc feature discovery chưa nhận diện. | Kiểm tra package frontend, app configuration và route. |
-| Trang Search mở nhưng không có kết quả | Search backend, engine hoặc collator chưa được đăng ký. | Kiểm tra backend modules và log khởi động. |
-| Catalog entity không xuất hiện trong Search | Catalog collator chưa chạy, bị filter hoặc index thất bại. | Kiểm tra module Catalog collator, schedule và filter. |
-| TechDocs không xuất hiện | Entity thiếu techdocs-ref hoặc TechDocs chưa được publish. | Kiểm tra annotation, build/publish và TechDocs collator. |
-| Custom source không được index | Module chưa đăng ký với searchIndexRegistryExtensionPoint. | Kiểm tra backend module, pluginId, moduleId và startup log. |
-| Collator chạy nhưng không có document | API nguồn trả rỗng hoặc mapping không đúng. | Kiểm tra response, pagination và logic yield. |
-| Document có nhưng kết quả mở 404 | location sai hoặc route nguồn đã thay đổi. | Xác minh location trực tiếp và cập nhật mapping. |
-| Custom result item không được dùng | Predicate không khớp result.type. | Đồng bộ type của collator và predicate. |
-| Nội dung mới chưa xuất hiện ngay | Collator chưa tới chu kỳ chạy tiếp theo. | Kiểm tra schedule, lần chạy gần nhất và thời gian rebuild. |
-| Indexing timeout | Dataset lớn, API chậm hoặc timeout quá thấp. | Phân trang, tối ưu truy vấn nguồn và điều chỉnh timeout hợp lý. |
-| Memory tăng cao khi indexing | Collator tải toàn bộ dữ liệu vào bộ nhớ. | Dùng async generator và cursor-based pagination. |
-| PostgreSQL Search không hoạt động | PostgreSQL chưa cấu hình hoặc phiên bản thấp hơn yêu cầu. | Kiểm tra database connection và PostgreSQL 12 trở lên. |
-| Elasticsearch bulk trả 429 | Batch size vượt khả năng thread pool hoặc cluster quá tải. | Giảm batchSize, kiểm tra tài nguyên và lịch indexing. |
-| Kết quả khác nhau giữa các backend instance | Dùng Lunr in-memory trên nhiều node. | Dùng engine lưu trữ dùng chung và scheduler được điều phối phù hợp. |
-| Document cũ vẫn còn trong kết quả | Lần rebuild gần nhất thất bại hoặc nguồn chưa được collate lại. | Kiểm tra lịch chạy, lỗi collator và index alias hiện tại. |
-| Kết quả chứa nội dung người dùng không được phép xem | Collator index nội dung restricted mà không có authorization tương ứng. | Sửa phạm vi collator và cơ chế lọc quyền trước khi tiếp tục index. |
+| Search item missing in portal | Frontend plugin not installed or feature discovery hasn't detected it. | Check frontend packages, app configuration, and routes. |
+| Search page opens with no results | Search backend, engine, or collator not registered. | Check backend modules and startup logs. |
+| Catalog entity missing from Search | Catalog collator hasn't run, filtered out, or indexing failed. | Check Catalog collator module, schedule, and filters. |
+| TechDocs not appearing | Entity lacks techdocs-ref or TechDocs not published. | Check annotation, build/publish, and TechDocs collator. |
+| Custom source not indexed | Module not registered with searchIndexRegistryExtensionPoint. | Check backend module, pluginId, moduleId, and startup logs. |
+| Collator runs but yields no documents | Source API returns empty or mapping is wrong. | Check response, pagination, and yield logic. |
+| Document exists but result opens 404 | Incorrect location or source route changed. | Verify location directly and update mapping. |
+| Custom result item not used | Predicate does not match result.type. | Align collator type and predicate. |
+| New content not appearing immediately | Collator has not reached its next run cycle. | Check schedule, last run, and rebuild time. |
+| Indexing timeout | Large dataset, slow API, or timeout too low. | Paginate, optimize source queries, and set an appropriate timeout. |
+| High memory usage during indexing | Collator loads all data into memory. | Use async generator and cursor-based pagination. |
+| PostgreSQL Search not working | PostgreSQL not configured or version below requirement. | Check database connection and PostgreSQL 12 or higher. |
+| Elasticsearch bulk returns 429 | Batch size exceeds thread pool capacity or cluster overloaded. | Reduce batchSize, inspect resources, and adjust indexing schedule. |
+| Results differ across backend instances | Using in-memory Lunr across multiple nodes. | Use a shared-storage engine and properly coordinated scheduler. |
+| Old documents remain in results | Most recent rebuild failed or source hasn't been re-collated. | Check schedule, collator errors, and current index alias. |
+| Results contain content user is not allowed to see | Collator indexed restricted content without corresponding authorization. | Fix collator scope and permission filtering before continuing to index. |
 
-## 16. Bài thực hành: đưa runbook vào Search
+## 16. Hands-On Exercise: Bringing Runbooks into Search
 
-### Đề bài
+### Problem Statement
 
-DEVOPS_BACKSTAGE có API nội bộ lưu các runbook vận hành. Hãy đưa nội dung này vào Backstage Search để lập trình viên có thể tìm hướng dẫn triển khai, xử lý lỗi và khôi phục service.
+DEVOPS_BACKSTAGE has an internal API storing operational runbooks. Bring this content into Backstage Search so developers can search for deployment, troubleshooting, and service recovery guides.
 
-### Bước 1. Xác định document
+### Step 1. Define Documents
 
-Mỗi runbook tạo thành một document. Xác định:
+Each runbook produces one document. Specify:
 
-- Title: tên runbook.
-- Text: summary và phần nội dung cần tìm.
-- Location: đường dẫn mở runbook trong portal.
-- Metadata bổ sung: owner, system, tags.
+- Title: runbook name.
+- Text: summary and searchable body content.
+- Location: path to open the runbook in the portal.
+- Additional metadata: owner, system, tags.
 
-### Bước 2. Tạo collator
+### Step 2. Create the Collator
 
-- Sinh search collator backend module.
-- Đọc danh sách runbook từ API nội bộ.
-- Chuyển từng bản ghi thành IndexableDocument.
-- Dùng type platform-runbooks.
-- Phân trang nếu API trả về nhiều bản ghi.
+- Scaffold a search collator backend module.
+- Read the list of runbooks from the internal API.
+- Convert each record into an IndexableDocument.
+- Use type `platform-runbooks`.
+- Paginate if the API returns many records.
 
-### Bước 3. Đăng ký và lập lịch
+### Step 3. Register and Schedule
 
-- Add backend module vào backend entry point.
-- Đăng ký factory qua searchIndexRegistryExtensionPoint.
-- Cấu hình schedule phù hợp với tốc độ cập nhật runbook.
+- Add the backend module to the backend entry point.
+- Register the factory via `searchIndexRegistryExtensionPoint`.
+- Configure a schedule suited to runbook update frequency.
 
-### Bước 4. Kiểm thử
+### Step 4. Test
 
-- Dùng TestPipeline kiểm tra output.
-- Xác minh document có title, text và location hợp lệ.
-- Kiểm tra API lỗi và dữ liệu thiếu trường.
-- Kiểm tra log không chứa thông tin nhạy cảm.
+- Use `TestPipeline` to verify output.
+- Verify documents have valid title, text, and location.
+- Test API errors and records with missing fields.
+- Verify logs contain no sensitive information.
 
-### Bước 5. Hiển thị kết quả
+### Step 5. Display Results
 
-- Mở trang /search.
-- Tìm một thuật ngữ có trong runbook.
-- Xác nhận kết quả có đúng title và snippet.
-- Mở kết quả để xác minh location.
-- Nếu cần, tạo custom result item có predicate theo platform-runbooks.
+- Open the `/search` page.
+- Search for a term present in a runbook.
+- Confirm the result has the right title and snippet.
+- Open the result to verify the location.
+- If needed, create a custom result item with a predicate for `platform-runbooks`.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- [ ] Phân biệt document, collator, indexer và index.
-- [ ] Mỗi runbook được ánh xạ thành một document phù hợp.
-- [ ] Document có title, text và location hợp lệ.
-- [ ] Collator factory có type ổn định.
-- [ ] Backend module đăng ký collator và schedule.
-- [ ] TestPipeline xác nhận stream tạo đúng document.
-- [ ] Search result mở đúng runbook.
-- [ ] Không index credential hoặc nội dung restricted không có authorization phù hợp.
+- [ ] Distinguish between document, collator, indexer, and index.
+- [ ] Each runbook maps to an appropriate document.
+- [ ] Documents have valid title, text, and location.
+- [ ] Collator factory has a stable type.
+- [ ] Backend module registers the collator and schedule.
+- [ ] TestPipeline confirms the stream produces correct documents.
+- [ ] Search result opens the correct runbook.
+- [ ] No credentials or restricted content without proper authorization are indexed.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Document là gì trong Backstage Search?**
+**1. What is a Document in Backstage Search?**
 
-Là biểu diễn chuẩn hóa của một mục nội dung có thể tìm kiếm, tối thiểu có title, text và location.
+It is a standardized representation of a searchable content item, containing at least title, text, and location.
 
-**2. Collator khác indexer như thế nào?**
+**2. How does a Collator differ from an Indexer?**
 
-Collator đọc nguồn và tạo document. Indexer nhận document đã xử lý và ghi chúng vào search engine.
+A collator reads a source and creates documents. An indexer receives processed documents and writes them into the search engine.
 
-**3. Index có vai trò gì?**
+**3. What role does an Index play?**
 
-Index là tập hợp document được tổ chức để engine truy vấn nhanh, thường được nhóm theo document type.
+An index is a collection of documents organized for fast engine querying, usually grouped by document type.
 
-**4. Decorator nằm ở đâu trong luồng indexing?**
+**4. Where does a Decorator sit in the indexing flow?**
 
-Decorator nằm giữa collator và indexer, có thể thêm, sửa, loại bỏ hoặc lọc metadata/document.
+A decorator sits between the collator and the indexer, and can add, modify, remove, or filter metadata/documents.
 
-**5. Vì sao cần query translator?**
+**5. Why is a Query Translator needed?**
 
-Để chuyển truy vấn trừu tượng của Backstage thành truy vấn phù hợp với cú pháp và khả năng của engine cụ thể.
+To convert Backstage's abstract queries into queries compatible with the syntax and capabilities of a specific engine.
 
-**6. Vì sao kết quả mới có thể xuất hiện trễ?**
+**6. Why can new results appear with a delay?**
 
-Vì Search chủ yếu rebuild index theo lịch. Nội dung mới chỉ được phản ánh sau lần collator/indexing tiếp theo hoàn tất.
+Because Search primarily rebuilds indexes on a schedule. New content is only reflected after the next collator/indexing run completes.
 
-**7. Điều gì xảy ra nếu result type không khớp predicate?**
+**7. What happens if the result type does not match the predicate?**
 
-Custom result item không được chọn; kết quả có thể dùng default list item.
+The custom result item is not selected; the result may render using the default list item.
 
-**8. Lunr có phù hợp cho production không?**
+**8. Is Lunr suitable for production?**
 
-Tài liệu Backstage khuyến nghị dùng Lunr cho phát triển local và không khuyến nghị cho production. Nên chọn PostgreSQL hoặc Elasticsearch/OpenSearch tùy quy mô và yêu cầu vận hành.
+Backstage documentation recommends Lunr for local development and does not recommend it for production. Choose PostgreSQL or Elasticsearch/OpenSearch depending on scale and operational requirements.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Search Overview](https://backstage.io/docs/features/search/): phạm vi và khả năng của Search trong Backstage.
-- [Backstage — Search Concepts](https://backstage.io/docs/features/search/concepts/): Search Engine, Query Translator, Document, Index, Collator, Decorator, Scheduler và Search Context.
-- [Backstage — Search Architecture](https://backstage.io/docs/features/search/architecture/): kiến trúc tổng thể và định hướng scheduled bulk indexing.
-- [Backstage — Getting Started with Search](https://backstage.io/docs/features/search/getting-started/): cài frontend/backend, Search page, modules và cấu hình.
-- [Backstage — Search Engines](https://backstage.io/docs/features/search/search-engines/): Lunr, PostgreSQL, Elasticsearch và OpenSearch.
-- [Backstage — Collators](https://backstage.io/docs/features/search/collators/): Catalog/TechDocs collators, schedule và filter.
-- [Backstage — Writing Custom Collators](https://backstage.io/docs/features/search/custom-collators/): tạo backend module, document stream, pagination, TestPipeline và custom result item.
+- [Backstage — Search Overview](https://backstage.io/docs/features/search/): scope and capabilities of Search in Backstage.
+- [Backstage — Search Concepts](https://backstage.io/docs/features/search/concepts/): Search Engine, Query Translator, Document, Index, Collator, Decorator, Scheduler, and Search Context.
+- [Backstage — Search Architecture](https://backstage.io/docs/features/search/architecture/): overall architecture and scheduled bulk indexing model.
+- [Backstage — Getting Started with Search](https://backstage.io/docs/features/search/getting-started/): installing frontend/backend, Search page, modules, and configuration.
+- [Backstage — Search Engines](https://backstage.io/docs/features/search/search-engines/): Lunr, PostgreSQL, Elasticsearch, and OpenSearch.
+- [Backstage — Collators](https://backstage.io/docs/features/search/collators/): Catalog/TechDocs collators, schedules, and filters.
+- [Backstage — Writing Custom Collators](https://backstage.io/docs/features/search/custom-collators/): creating backend modules, document streams, pagination, TestPipeline, and custom result items.
 
-## Kết luận
+## Conclusion
 
-Backstage Search biến nội dung từ nhiều plugin thành các document có cấu trúc để có thể lập chỉ mục và truy vấn thống nhất. Collator thu thập nguồn và tạo document; decorator làm giàu dữ liệu; indexer ghi document vào index của search engine; query translator chuyển truy vấn chung sang engine cụ thể; frontend trình bày kết quả theo document type. Khi DEVOPS_BACKSTAGE hiểu rõ vai trò từng thành phần, nhóm nền tảng có thể tích hợp Catalog, TechDocs và runbook nội bộ vào cùng một trải nghiệm tìm kiếm, đồng thời kiểm soát lịch cập nhật, chất lượng kết quả và quyền truy cập dữ liệu.
+Backstage Search transforms content from multiple plugins into structured documents for unified indexing and querying. Collators collect sources and create documents; decorators enrich data; indexers write documents to the search engine's index; query translators convert generic queries to engine-specific ones; and the frontend presents results by document type. When DEVOPS_BACKSTAGE clearly understands each component's role, the platform team can integrate Catalog, TechDocs, and internal runbooks into a single search experience while controlling update schedules, result quality, and data access permissions.

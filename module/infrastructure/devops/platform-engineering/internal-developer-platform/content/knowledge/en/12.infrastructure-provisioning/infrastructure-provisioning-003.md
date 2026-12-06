@@ -1,117 +1,117 @@
-# Quản lý tham số được phép tùy biến và cấu hình hạ tầng do nền tảng kiểm soát
+# Managing Customizable Parameters and Platform-Controlled Infrastructure Configuration
 
-> **Chương:** Cấp phát hạ tầng  
+> **Chapter:** Infrastructure Provisioning  
 > **Module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM  
-> **Bối cảnh:** Internal Developer Platform (IDP) được vận hành như sản phẩm nội bộ. Developer dùng service catalog, template và self-service API để tạo dịch vụ, xin tài nguyên và triển khai theo lộ trình chuẩn; platform team duy trì chính sách bảo vệ và chất lượng vận hành.
+> **Context:** An Internal Developer Platform (IDP) is operated as an internal product. Developers use the service catalog, templates, and self-service APIs to create services, request resources, and deploy along standardized golden paths; the platform team maintains guardrails and operational quality.
 
-## 1. Bài toán: tự phục vụ đến đâu là đủ?
+## 1. The Problem: How Much Self-Service Is Enough?
 
-Nhóm phát triển dịch vụ **invoice-api** muốn tạo môi trường staging. Họ biết ứng dụng cần hai bản sao, bộ nhớ tương đối nhỏ, chỉ nhận cuộc gọi từ những dịch vụ nội bộ và có kho lưu chứng từ. Họ không cần biết ID subnet nào an toàn, khóa mã hóa nào phải sử dụng, tài khoản cloud nào được phép tạo bucket hoặc loại workload identity nào đã được duyệt.
+The **invoice-api** service development team wants to create a staging environment. They know the application needs two replicas, relatively modest memory, inbound calls only from internal services, and a document store. They do not need to know which subnet ID is safe, which encryption key must be used, which cloud account is authorized to create buckets, or which workload identity type has been approved.
 
-Nếu developer phải nhập tất cả tham số hạ tầng, tự phục vụ sẽ trở thành một giao diện chuyển trách nhiệm vận hành sang người không có đầy đủ ngữ cảnh. Nhưng nếu mọi tham số đều bị khóa, developer lại phải mở ticket mỗi lần tăng số bản sao, thay lớp dung lượng hay thêm một caller hợp lệ.
+If developers must enter every infrastructure parameter, self-service becomes a UI that shifts operational responsibility onto people without full context. Yet if every parameter is locked down, developers have to file tickets every time they increase replicas, change a capacity tier, or add a valid caller.
 
-Bài học này tập trung vào câu hỏi: **tham số nào được phép tùy biến, giá trị nào phải do nền tảng kiểm soát và hệ thống làm sao duy trì ranh giới đó qua portal, API, Git và backend?**
+This lesson focuses on the question: **which parameters may be customized, which values must be platform-controlled, and how does the system enforce that boundary across portal, API, Git, and backends?**
 
-Một thiết kế tốt cho phép developer **mô tả nhu cầu trong phạm vi được hỗ trợ**, đồng thời giữ các quyết định về bảo mật, kiến trúc nền, giới hạn tiêu thụ và vận hành trong quyền kiểm soát của platform team.
+A good design lets developers **describe their needs within supported boundaries**, while keeping security, foundational architecture, consumption limits, and operational decisions under the platform team's control.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân loại tham số theo quyền sở hữu và mức độ tùy biến.
-- Thiết kế hợp đồng đầu vào với kiểu dữ liệu, phạm vi hợp lệ, giá trị mặc định, chính sách và tính chất thay đổi.
-- Xây quy tắc kết hợp giá trị người dùng nhập với cấu hình do nền tảng quản lý, tránh ghi đè âm thầm.
-- Áp dụng kiểm tra xuyên suốt portal, API, GitOps và provisioning backend.
-- Xử lý thay đổi, ngoại lệ, drift, lỗi, version và vòng đời của cấu hình.
-- Xác định cách kiểm thử, quan sát và đo trải nghiệm developer cho năng lực tự phục vụ.
+- Classify parameters by ownership and degree of customizability.
+- Design input contracts with data types, valid ranges, default values, policies, and mutability properties.
+- Build rules for combining user-supplied values with platform-managed configurations, avoiding silent overrides.
+- Apply validation consistently across portal, API, GitOps, and provisioning backends.
+- Handle configuration changes, exceptions, drift, errors, versioning, and lifecycle.
+- Define testing, observability, and developer experience metrics for self-service capabilities.
 
-## 2. Phân biệt tham số sản phẩm với cấu hình hạ tầng
+## 2. Distinguishing Product Parameters from Infrastructure Configuration
 
-Một **tham số sản phẩm** là đầu vào mà IDP cho phép người dùng khai báo qua một hợp đồng đã công bố; chẳng hạn compute profile **small**, từ hai đến bốn replica hoặc mức lưu dữ liệu 90 ngày. Một **cấu hình hạ tầng** có thể là giá trị kỹ thuật cần để thực hiện nhu cầu đó, như subnet cụ thể, cấu hình IAM, quy tắc mã hóa, loại instance hoặc tên tài nguyên thật.
+A **product parameter** is an input that the IDP allows users to declare through a published contract—such as compute profile **small**, two to four replicas, or a 90-day data retention level. An **infrastructure configuration** may be a technical value needed to realize that requirement, such as a specific subnet, IAM configuration, encryption rule, instance type, or actual resource name.
 
-Hai loại không có quan hệ một-một. Một tham số sản phẩm có thể được ánh xạ thành nhiều cấu hình kỹ thuật; ngược lại một cấu hình do nền tảng kiểm soát có thể phục vụ nhiều dịch vụ.
+The two do not have a one-to-one relationship. One product parameter may map to multiple technical configurations; conversely, a single platform-controlled configuration may serve many services.
 
-Ví dụ, developer chọn **exposure: internal**. Nền tảng có thể tạo DNS nội bộ, load balancer private, network policy và mTLS policy; lựa chọn **internal** không cần tiết lộ từng chi tiết này trong request.
+For example, a developer selects **exposure: internal**. The platform may create internal DNS, a private load balancer, network policies, and mTLS policies; choosing **internal** does not require exposing every one of those details in the request.
 
-### Năm nhóm tham số nên phân loại rõ
+### Five Parameter Groups to Classify Clearly
 
-| Nhóm | Ai quyết định? | Ví dụ | Quy tắc thiết kế |
+| Group | Who Decides? | Example | Design Rule |
 |---|---|---|---|
-| **Tùy biến trực tiếp trong giới hạn** | Developer có quyền trên dịch vụ | minReplicas, maxReplicas, profile, retentionDays trong khoảng cho phép | Có schema, giới hạn, quota và kiểm tra chéo |
-| **Chọn từ preset của nền tảng** | Developer chọn; platform team định nghĩa ý nghĩa | small/medium, internal/public-approved, storage class | Chỉ hiện preset được hỗ trợ tại môi trường tương ứng |
-| **Yêu cầu ngoại lệ có phê duyệt** | Developer đề nghị; người có thẩm quyền xét duyệt | Public ingress cho workload đặc thù, quota vượt mức | Có lý do, phạm vi, thời hạn, audit và quyền thu hồi |
-| **Nền tảng kiểm soát** | Platform team và policy engine | Subnet, encryption, firewall mặc định, IAM role, KMS key, labels quản trị | Không nhận giá trị tùy ý từ request; có kiểm tra ở backend |
-| **Giá trị tính toán hoặc tham chiếu** | Nền tảng sinh ra dựa trên request và trạng thái thực | Resource ID, endpoint, workload identity reference, operation ID | Trả qua status/outputs, không coi là input của developer |
+| **Direct customization within bounds** | Developer authorized on the service | `minReplicas`, `maxReplicas`, profile, `retentionDays` within allowed range | Has schema, limits, quotas, and cross-checks |
+| **Selection from platform presets** | Developer chooses; platform team defines semantics | `small`/`medium`, `internal`/`public-approved`, storage class | Show only presets supported in that environment |
+| **Approval-gated exception requests** | Developer proposes; authorized approver reviews | Public ingress for special workloads, quota overrides | Requires justification, scope, expiration, audit, and revocation rights |
+| **Platform-controlled** | Platform team and policy engine | Subnets, encryption, default firewalls, IAM roles, KMS keys, governance labels | Reject arbitrary request values; verify at backend |
+| **Computed or reference values** | Platform generates from request and actual state | Resource ID, endpoint, workload identity reference, operation ID | Returned via status/outputs, never treated as developer input |
 
-**Bí mật** như mật khẩu, token, private key không phải một nhóm tham số nhập liệu thông thường. IDP nên dùng workload identity và secret manager; khi cần cấu hình bí mật, chỉ nhận **tham chiếu có phân quyền** hoặc sử dụng kênh cấp secret được thiết kế riêng.
+**Secrets** such as passwords, tokens, and private keys are not an ordinary input-parameter group. An IDP should rely on workload identity and a secret manager; when secret configuration is necessary, accept only **authorized references** or use a purpose-built secret provisioning channel.
 
-Phân loại này có thể thay đổi theo sản phẩm và môi trường. Chẳng hạn, **region** có thể là lựa chọn của developer ở môi trường dev nhưng bị khóa theo chính sách cư trú dữ liệu ở production. Quyền tùy biến vì vậy là một thuộc tính của **capability + environment + principal**, không nên gắn cứng vào tên field rồi áp dụng cho mọi trường hợp.
+This classification can vary by product and environment. For instance, **region** may be developer-selectable in dev but locked by data residency policy in production. Customizability is therefore a property of **capability + environment + principal**, and should not be hardcoded onto field names across all cases.
 
-### Không đánh đồng với cấu hình ứng dụng
+### Do Not Conflate with Application Configuration
 
-IDP còn liên quan đến biến môi trường ứng dụng, feature flag, tham số triển khai, secrets và runtime settings. Chúng không mặc nhiên là **cấu hình hạ tầng**. Cần phân định:
+An IDP also touches application environment variables, feature flags, deployment parameters, secrets, and runtime settings. These are not automatically **infrastructure configuration**. Distinguish:
 
-- **Thông số sản phẩm hạ tầng:** “Tôi cần tối đa bốn bản sao”, “Chỉ gọi được service B”.
-- **Cấu hình do platform quyết định:** scheduler constraints, khóa mã hóa, default-deny network policy.
-- **Cấu hình ứng dụng thuộc team:** feature flag, business timeout, mức log chi tiết của nghiệp vụ.
-- **Thông tin bí mật:** được quản lý qua secret manager/vault và quyền sử dụng riêng.
+- **Infrastructure product parameters:** "I need up to four replicas," "Allow calls only from service B."
+- **Platform-decided configuration:** scheduler constraints, encryption keys, default-deny network policies.
+- **Team-owned application configuration:** feature flags, business timeouts, business log verbosity.
+- **Secret material:** managed via a secret manager/vault and dedicated access permissions.
 
-Nếu một biến môi trường ứng dụng có thể ảnh hưởng cơ chế bảo vệ hạ tầng, ví dụ tắt xác thực TLS, không thể coi nó hoàn toàn ngoài policy chỉ vì được đóng gói dưới dạng application config.
+If an application environment variable can affect infrastructure protections—such as disabling TLS verification—it cannot be treated as completely outside policy merely because it is packaged as application config.
 
-## 3. Nguyên tắc thiết kế ranh giới tùy biến
+## 3. Principles for Designing Customization Boundaries
 
-**1. Công bố nhu cầu, không công bố toàn bộ backend.** Input nên mô tả kết quả cần có bằng ngôn ngữ sản phẩm. Chỉ đưa tham số thấp tầng ra ngoài khi đó thực sự là năng lực mà đối tượng sử dụng cần và platform có khả năng hỗ trợ.
+**1. Expose needs, not the entire backend.** Inputs should describe desired outcomes in product language. Expose low-level parameters only when target users genuinely need that capability and the platform can support it.
 
-**2. Mỗi trường có một chủ sở hữu quyết định.** Có thể một giá trị do developer chọn, một giá trị được platform tính ra; nhưng phải rõ ai được thay đổi giá trị nào và bằng cơ chế nào. Hai controller cùng sở hữu một field sẽ có nguy cơ ghi đè nhau.
+**2. Every field has one decision owner.** One value may be chosen by the developer and another computed by the platform, but it must be clear who can change what and through which mechanism. Two controllers owning the same field risk overwriting each other.
 
-**3. Giới hạn phải thực thi được.** Gợi ý trong UI không đủ: API, workflow và backend phải áp dụng schema, chính sách và kiểm tra quyền thích hợp.
+**3. Limits must be enforceable.** UI hints are not enough: APIs, workflows, and backends must enforce appropriate schemas, policies, and permission checks.
 
-**4. Không âm thầm sửa ý định người dùng.** Nếu yêu cầu maxReplicas = 20 nhưng quota chỉ cho 8, nên trả lỗi và phương án khắc phục. Tự chuyển 20 thành 8 rồi báo Ready có thể khiến developer hiểu sai mức phục vụ.
+**4. Never silently rewrite user intent.** If a request asks for `maxReplicas = 20` but quota only allows 8, return an error and remediation options. Silently changing 20 to 8 and reporting Ready misleads developers about serving capacity.
 
-**5. Mặc định an toàn phải rõ nguồn và phiên bản.** Developer cần biết giá trị nào được sinh bởi default và khi nào thay đổi default ảnh hưởng tài nguyên hiện tại.
+**5. Safe defaults must have clear provenance and versions.** Developers need to know which values come from defaults and when default updates affect existing resources.
 
-**6. Khả năng cập nhật là một phần của hợp đồng.** Một field có thể tùy biến khi tạo nhưng không được sửa sau đó; hoặc chỉ được đổi sau migration. Mô tả tính chất này trước khi mở form cho người dùng.
+**6. Updatability is part of the contract.** A field may be customizable at creation time but immutable afterward, or changeable only via migration. Document this behavior before exposing forms to users.
 
-**7. Quan sát được cả mong muốn lẫn kết quả.** Nên phân biệt cấu hình yêu cầu, cấu hình hiệu lực và trạng thái đã áp dụng thực tế.
+**7. Both intent and outcome must be observable.** Distinguish requested configuration, effective configuration, and actual applied state.
 
-**8. Ngoại lệ là một đường điều hành chính thức.** Trường hợp hiếm cần thay policy phải có phê duyệt, lý do, thời hạn và cách kiểm tra; không thêm một tùy chọn “advanced” cho phép bỏ qua mọi kiểm soát.
+**8. Exceptions are a formal operational path.** Rare cases requiring policy overrides must have approvals, justification, expiration, and inspection; do not add an "advanced" toggle that disables all controls.
 
-## 4. Lập ma trận tùy biến cho compute, mạng và lưu trữ
+## 4. Building a Customization Matrix for Compute, Network, and Storage
 
-Một bước thiết kế khả thi là tổ chức workshop giữa developer representative, platform engineer, security và operations để xây **ma trận ownership**. Dưới đây là ví dụ cho capability cấp phát hạ tầng:
+A practical design step is running a workshop across developer representatives, platform engineers, security, and operations to build an **ownership matrix**. Below is an example for infrastructure provisioning capabilities:
 
-| Chủ đề | Developer được chọn | Platform kiểm soát | Vì sao cần tách |
+| Topic | Developer May Choose | Platform Controls | Why Separation Matters |
 |---|---|---|---|
-| Compute | Profile small/medium, số replica trong quota, loại workload được hỗ trợ | Node pool, image/runtime baseline, placement policy, service account policy | Bảo vệ năng lực và tính nhất quán của cụm |
-| Autoscaling | Mức tối thiểu/tối đa và metric được hỗ trợ | Bộ autoscaler, giới hạn trần hệ thống, cấu hình bảo vệ chung | Tránh một dịch vụ chiếm hết tài nguyên |
-| Network exposure | Internal hoặc public trong capability được cấp quyền | VPC/subnet, gateway, TLS tối thiểu, WAF, network policy cơ sở | Giữ ranh giới mạng và bảo vệ mặc định |
-| Service connectivity | Danh sách caller/đích được phép trong catalog | Identity, policy thực thi, mTLS và kiểm soát egress | Tránh mở toàn mạng vì một nhu cầu nhỏ |
-| Storage | Lớp lưu trữ, dung lượng, retention trong phạm vi cho phép | Mã hóa, key management, public-access block, backup baseline | Bảo vệ dữ liệu và nghĩa vụ vận hành |
-| Region | Danh sách vùng được cấp phép cho workload | Region bị cấm, vị trí dành cho dữ liệu nhạy cảm, account mapping | Đảm bảo cư trú dữ liệu và tuân thủ |
-| Logging/metrics | Profile quan sát hoặc mức log ứng dụng được chấp nhận | Audit bắt buộc, metrics nền, chính sách retention log hệ thống | Không để tắt bằng chứng vận hành |
-| Ownership | Team/service/cost center hợp lệ mà requester đại diện | Quyền chứng thực, cơ chế ràng buộc owner, nhãn tính phí bắt buộc | Không cho khai báo owner tùy ý để né quota |
+| Compute | `small`/`medium` profiles, replica counts within quota, supported workload types | Node pools, baseline image/runtime, placement policy, service account policy | Protects cluster capacity and consistency |
+| Autoscaling | Min/max bounds and supported metrics | Autoscaler engine, system ceiling limits, shared safety configs | Prevents one service from exhausting resources |
+| Network exposure | `internal` or `public` within authorized capabilities | VPC/subnets, gateways, minimum TLS, WAF, baseline network policies | Preserves network boundaries and default protections |
+| Service connectivity | List of allowed callers/targets in the catalog | Identity, enforcement policies, mTLS, and egress controls | Avoids opening the entire network for a narrow need |
+| Storage | Storage class, capacity, retention within allowed ranges | Encryption, key management, public-access block, backup baseline | Protects data and operational obligations |
+| Region | List of regions approved for the workload | Prohibited regions, sensitive-data placement, account mapping | Ensures data residency and compliance |
+| Logging/metrics | Observability profile or acceptable application log levels | Mandatory audit logs, baseline metrics, system log retention policies | Prevents disabling operational evidence |
+| Ownership | Valid team/service/cost center represented by the requester | Verification permissions, owner binding, mandatory chargeback labels | Prevents claiming another owner to bypass quotas |
 
-Đây là **ví dụ ma trận chính sách**, không phải quy định áp dụng mặc định cho mọi tổ chức. Quyền chọn public exposure trong staging chẳng hạn có thể bị cấm hoàn toàn, cho phép sau phê duyệt, hoặc có sẵn theo một profile kiểm soát.
+This is an **example policy matrix**, not a universal default rule. Choosing public exposure in staging, for instance, might be prohibited altogether, allowed after approval, or available under a controlled profile.
 
-Nên bổ sung vào ma trận cột **trạng thái thay đổi** (có thể sửa trực tuyến, cần restart, có thể phải thay resource, bất biến), **rủi ro dữ liệu** và **người phê duyệt ngoại lệ**.
+The matrix should also include columns for **mutability status** (update in place, requires restart, may require resource replacement, immutable), **data risk**, and **exception approver**.
 
-### Ví dụ một quyết định về compute
+### Example of a Compute Decision
 
-Giả sử catalog định nghĩa:
+Suppose the catalog defines:
 
-- **small:** request 500 millicore CPU và 1 GiB RAM mỗi replica; limit tùy runtime được công bố.
-- **medium:** request 1 vCPU và 2 GiB RAM mỗi replica.
-- Team commerce có quota tối đa 8 vCPU và 16 GiB request memory cho môi trường staging.
+- **small:** requests 500 millicores CPU and 1 GiB RAM per replica; limits follow published runtime rules.
+- **medium:** requests 1 vCPU and 2 GiB RAM per replica.
+- Team `commerce` has a quota ceiling of 8 vCPU and 16 GiB request memory for staging.
 
-Yêu cầu **medium, 4 replicas** tiêu thụ mức request tính toán 4 vCPU và 8 GiB RAM, nhưng phải cộng với tài nguyên đang sử dụng để kiểm tra quota. CPU/memory limit có thể khác request và cần kiểm soát riêng. Nếu hệ thống không đủ capacity dù request nằm trong quota, lỗi thuộc **khả năng cấp phát thực tế**, không nên tự suy ra rằng policy đầu vào sai.
+A request for **medium, 4 replicas** consumes 4 vCPU and 8 GiB RAM in compute requests, which must be added to already-consumed resources when checking quota. CPU/memory limits may differ from requests and must be controlled separately. If the cluster lacks capacity even when a request fits within quota, the failure is an **actual provisioning capacity issue**, not a sign that the input policy is wrong.
 
-## 5. Thiết kế hợp đồng input có phiên bản
+## 5. Designing a Versioned Input Contract
 
-Một hợp đồng hiệu quả mô tả **type**, default, allowed values, boundaries, mutability, required fields, dependencies, owner và hướng dẫn cho người sử dụng. Các giao diện portal/CLI có thể được sinh một phần từ metadata đó, nhưng định nghĩa hợp đồng không thể chỉ tồn tại trong mã frontend.
+An effective contract describes **type**, default, allowed values, boundaries, mutability, required fields, dependencies, owner, and user guidance. Portal/CLI interfaces can be partially generated from that metadata, but the contract definition cannot live solely in frontend code.
 
-### Ví dụ request do developer cung cấp
+### Example Developer-Provided Request
 
-Đây là một **schema minh họa cho IDP giả định**, không phải API có sẵn của một sản phẩm:
+This is an **illustrative schema for a hypothetical IDP**, not a built-in product API:
 
 ~~~yaml
 apiVersion: platform.example.org/v1
@@ -135,16 +135,16 @@ spec:
     versioning: true
 ~~~
 
-Manifest chỉ thể hiện những lựa chọn cần thiết. Nó không có:
+The manifest expresses only the necessary choices. It omits:
 
-- Subnet ID, cluster admin role, cloud account ID hoặc firewall ID thô.
-- Tên khóa mã hóa, chính sách IAM tùy ý hoặc quyền root.
-- Tên bucket vật lý, private endpoint ID hay access key.
-- Tùy chọn tắt audit, tắt encryption hoặc bỏ qua network policy.
+- Raw subnet IDs, cluster admin roles, cloud account IDs, or raw firewall IDs.
+- Encryption key names, arbitrary IAM policies, or root permissions.
+- Physical bucket names, private endpoint IDs, or access keys.
+- Toggles to disable auditing, disable encryption, or skip network policies.
 
-Những giá trị không có trong request **không có nghĩa là không được cấu hình**: chúng do platform chọn theo policy, environment profile và trạng thái thực của backend.
+Values omitted from the request **do not mean they are left unconfigured**: the platform selects them according to policy, environment profiles, and actual backend state.
 
-### Ví dụ metadata cho một field
+### Example Metadata for a Single Field
 
 ~~~yaml
 apiVersion: platform.example.org/v1
@@ -164,26 +164,26 @@ spec:
   mutability: update-in-place
   visibility: developer
   ui:
-    label: Số bản sao tối đa
-    help: Còn chịu quota của team và capacity thực tế
+    label: Maximum replicas
+    help: Also subject to team quota and actual capacity
   validation:
     greaterThanOrEqualTo: spec.compute.minReplicas
   policyRefs:
     - policies/team-compute-quota
 ~~~
 
-Mẫu trên cũng là **quy ước minh họa**: các trường owner, mutability, validation và policyRefs cần có đặc tả và bộ diễn giải rõ ràng trong IDP cụ thể. Không nên cho người dùng tự gửi bản định nghĩa tham số này cùng request rồi tự cấp quyền cho mình.
+This template is also an **illustrative convention**: fields such as `owner`, `mutability`, `validation`, and `policyRefs` require clear specifications and evaluators in a real IDP. Users must never be allowed to submit this parameter definition alongside a request to grant themselves permissions.
 
-Một field catalog thường cần metadata nhiều hơn chỉ một dải min/max. Ví dụ, minReplicas >= 2 đối với workload production có mục tiêu sẵn sàng cao; trần replica còn phụ thuộc quota team; autoscaling không được vượt tài nguyên backend. Vì vậy:
+A catalog field usually needs more metadata than just a min/max range. For example, `minReplicas >= 2` for production workloads with high-availability goals; the replica ceiling also depends on team quota; autoscaling cannot exceed backend capacity. Therefore:
 
-- **Static validation** kiểm tra type, range, enum và cấu trúc.
-- **Cross-field validation** kiểm tra quan hệ giữa các field.
-- **Contextual policy** kiểm tra team, môi trường, loại dữ liệu và quyền của requester.
-- **Runtime validation** kiểm tra quota/capacity và sự tồn tại của các tài nguyên phụ thuộc.
+- **Static validation** checks types, ranges, enums, and structure.
+- **Cross-field validation** checks relationships between fields.
+- **Contextual policy** checks team, environment, data class, and requester permissions.
+- **Runtime validation** checks quotas/capacity and the existence of dependent resources.
 
-### JSON Schema để chặn cấu trúc tùy ý
+### JSON Schema to Block Arbitrary Structures
 
-Một phần spec có thể được kiểm tra bằng JSON Schema. Ví dụ sau dùng cú pháp JSON Schema 2020-12 cho **phần compute**:
+Portions of the spec can be validated with JSON Schema. The following example uses JSON Schema 2020-12 syntax for the **compute section**:
 
 ~~~json
 {
@@ -210,16 +210,16 @@ Một phần spec có thể được kiểm tra bằng JSON Schema. Ví dụ sau
 }
 ~~~
 
-Trong trường hợp này **additionalProperties: false** chặn việc người dùng lén thêm các field như privileged, hostNetwork hoặc arbitraryNodeSelector vào đối tượng compute. Nhưng schema này **chưa** kiểm tra maxReplicas >= minReplicas hoặc quota team; các kiểm tra đó phải nằm ở lớp validation ngữ nghĩa/chính sách khác, hoặc được mô hình hóa bằng cơ chế bổ sung thích hợp.
+Here, **additionalProperties: false** blocks users from slipping in fields like `privileged`, `hostNetwork`, or `arbitraryNodeSelector` inside the compute object. However, this schema **does not yet** check `maxReplicas >= minReplicas` or team quotas; those checks must live in a semantic/policy validation layer or be modeled with appropriate additional mechanisms.
 
-Chặn unknown fields có thể giúp phát hiện lỗi đánh máy và giảm đường vượt policy. Cần thiết kế một chiến lược mở rộng API/phiên bản rõ ràng để không phá vỡ client khi hợp đồng tiến hóa.
+Blocking unknown fields catches typos and narrows policy-bypass paths. A clear API/versioning extension strategy is needed so evolving contracts do not break clients.
 
-## 6. Những cấu hình bắt buộc thuộc quyền quản lý của platform
+## 6. Mandatory Platform-Managed Configurations
 
-Nhóm platform nên quản lý **baseline cấu hình**, thường gắn với golden path, environment profile hoặc implementation đã được duyệt.
+The platform team should maintain **configuration baselines**, typically tied to golden paths, environment profiles, or approved implementations.
 
 ~~~yaml
-# Ví dụ cấu hình nội bộ do platform quản lý; developer không gửi tệp này
+# Example internal platform-managed configuration; developers do not submit this file
 apiVersion: platform.example.org/v1
 kind: EnvironmentBaseline
 metadata:
@@ -246,33 +246,33 @@ spec:
     costAllocationRequired: true
 ~~~
 
-Tên region và cú pháp của baseline chỉ có tính minh họa. Một số chính sách sẽ áp dụng tại cluster, cloud organization hoặc network layer thay vì trực tiếp được cấu hình trong một YAML thống nhất. Hợp đồng phải nêu được **hiệu quả bảo vệ mong muốn**, không giả định một flag luôn thực thi được trên mọi backend.
+Region names and baseline syntax are illustrative only. Some policies are enforced at the cluster, cloud organization, or network layer rather than configured directly inside a single unified YAML file. The contract must state the **intended protective outcome**, without assuming a single flag works identically on every backend.
 
-Cấu hình thường được platform kiểm soát gồm:
+Configurations commonly controlled by the platform include:
 
-**Định danh và quyền:** account/tenant đích, IAM roles, workload identity, scope được cấp, tên principal kỹ thuật và cơ chế xoay vòng credential.
+**Identity and permissions:** target account/tenant, IAM roles, workload identity, granted scopes, technical principal names, and credential rotation mechanisms.
 
-**Bảo mật runtime:** security context, runtime class, admission policy, loại workload cho phép, cơ chế cập nhật image nền và các giới hạn hệ thống.
+**Runtime security:** security contexts, runtime classes, admission policies, allowed workload types, base image update mechanisms, and system limits.
 
-**Network baseline:** subnet, firewall, routing, gateway, TLS, DNS nội bộ, default-deny và những ranh giới giữa môi trường/tenant.
+**Network baseline:** subnets, firewalls, routing, gateways, TLS, internal DNS, default-deny rules, and boundaries between environments/tenants.
 
-**Bảo vệ dữ liệu:** mã hóa, key management, lưu giữ tối thiểu bắt buộc, backup baseline, giới hạn truy cập, chính sách xóa.
+**Data protection:** encryption, key management, mandatory minimum retention, backup baselines, access restrictions, and deletion policies.
 
-**Quản trị:** nhãn owner/cost center do hệ thống xác nhận, audit logs, metadata kiểm soát nguồn gốc, telemetry và trạng thái compliance.
+**Governance:** system-verified owner/cost-center labels, audit logs, provenance metadata, telemetry, and compliance status.
 
-Cần tránh một ngoại lệ nguy hiểm: developer không được gán một field “platformControlled” rồi viết đè lên baseline. Quyền sở hữu phải được xác thực bằng **nguồn dữ liệu đáng tin cậy và danh tính người gọi**, không bằng cờ do chính client tự khai báo.
+Avoid a dangerous loophole: developers must not be able to supply a `platformControlled` field to overwrite the baseline. Ownership must be verified using **trusted data sources and caller identity**, never by a client-declared flag.
 
-## 7. Thứ tự áp dụng mặc định, override và chính sách
+## 7. Precedence Order for Defaults, Overrides, and Policies
 
-Một lỗi thiết kế thường gặp là nói “giá trị developer ghi sẽ thắng” hoặc “giá trị policy luôn ghi đè” mà không định nghĩa rõ điều gì xảy ra khi xung đột.
+A common design mistake is saying "developer values win" or "policy always overrides" without defining what happens during a conflict.
 
-Tách ba việc:
+Separate three steps:
 
-1. **Điền giá trị mặc định:** Khi developer không nhập một field được phép tùy biến, áp dụng default từ contract/environment/team preset theo thứ tự đã công bố.
-2. **Tôn trọng lựa chọn rõ ràng:** Nếu developer cung cấp giá trị hợp lệ, dùng giá trị đó thay vì default.
-3. **Áp dụng ràng buộc bắt buộc:** Policy xác định tập giá trị được phép và thêm cấu hình do platform quản lý. Nếu lựa chọn người dùng mâu thuẫn với policy, **từ chối yêu cầu**, không lặng lẽ chuyển thành giá trị khác.
+1. **Apply defaults:** When a developer omits a customizable field, apply defaults from the contract/environment/team preset in a published order.
+2. **Honor explicit choices:** If the developer supplies a valid value, use that value instead of the default.
+3. **Enforce mandatory constraints:** Policies define allowed value sets and add platform-managed configurations. If a user choice conflicts with policy, **reject the request**—never silently coerce it into another value.
 
-Có thể hình dung luồng tính toán như sau:
+The computation flow can be pictured as follows:
 
 ~~~text
 candidate =
@@ -296,71 +296,71 @@ verifyNoOwnershipConflict(effectiveConfiguration)
 persistDesiredStateAndVersionSnapshot(effectiveConfiguration)
 ~~~
 
-Dấu cộng trong pseudocode biểu diễn **merge có quy tắc**, không phải phép cộng số học. Đối với danh sách, cấu trúc lồng nhau và giá trị null phải có **quy tắc merge riêng**. Ví dụ, danh sách allowedCallers được thay thế toàn bộ hay merge theo ID? Việc không quy định có thể khiến cập nhật request làm mất quyền gọi đang cần thiết hoặc vô tình mở thêm quyền.
+The plus signs in the pseudocode represent **rule-based merging**, not arithmetic addition. Lists, nested structures, and null values must have **explicit merge rules**. For instance, is the `allowedCallers` list replaced wholesale or merged by ID? Leaving this unspecified can cause an update request to drop required call permissions or accidentally grant extra access.
 
-### Bảng nguồn giá trị (provenance)
+### Value Provenance Table
 
-| Thuộc tính hiệu lực | Giá trị ví dụ | Nguồn | Được developer thay đổi? |
+| Effective Attribute | Example Value | Source | Changeable by Developer? |
 |---|---|---|---|
-| compute.profile | small | Request | Có, trong danh sách profile |
-| compute.maxReplicas | 4 | Request | Có, theo quota |
-| compute.minReplicas | 2 | Environment default hoặc request | Có nếu vẫn đáp ứng policy |
-| network.defaultDeny | true | Platform baseline v3 | Không |
-| network.allowedCallers | [checkout-api] | Request đã validate | Có, trong phạm vi được phép |
-| network.subnet | subnet do resolver chọn | Platform implementation | Không |
-| storage.encryption | enabled | Mandatory platform policy | Không |
-| storage.resourceRef | storage://… | Platform provisioner output | Không; là kết quả cấp phát |
+| `compute.profile` | small | Request | Yes, within profile list |
+| `compute.maxReplicas` | 4 | Request | Yes, subject to quota |
+| `compute.minReplicas` | 2 | Environment default or request | Yes, if still policy-compliant |
+| `network.defaultDeny` | true | Platform baseline v3 | No |
+| `network.allowedCallers` | `[checkout-api]` | Validated request | Yes, within allowed scope |
+| `network.subnet` | resolver-selected subnet | Platform implementation | No |
+| `storage.encryption` | enabled | Mandatory platform policy | No |
+| `storage.resourceRef` | `storage://…` | Platform provisioner output | No; provisioning result |
 
-Người dùng nên xem được **giá trị hiệu lực** và **nguồn của giá trị** khi nguồn đó an toàn để công bố. Không cần phơi bày tài khoản cloud nội bộ hoặc chi tiết nhạy cảm; có thể hiển thị “network baseline v3 đã được áp dụng” thay cho policy implementation bên dưới.
+Users should be able to view **effective values** and **value sources** whenever those sources are safe to disclose. Do not expose internal cloud accounts or sensitive details; displaying "network baseline v3 applied" instead of the underlying policy implementation is sufficient.
 
-### Omitted, null và cập nhật từng phần
+### Omitted, Null, and Partial Updates
 
-Khi tạo mới, “không truyền field” thường có thể nghĩa là dùng default; khi cập nhật, “không truyền field” có thể nghĩa là giữ nguyên. **null** có thể nghĩa là xóa override để quay lại default, hoặc là giá trị không hợp lệ. API cần quy định tường minh theo từng phương thức:
+On creation, "omitting a field" usually means using the default; on update, "omitting a field" may mean keeping the existing value. **Null** may mean clearing an override to revert to the default, or it may be an invalid value. The API must specify this explicitly per method:
 
-- **Create:** phân biệt field required với optional/default.
-- **Replace (PUT hoặc thay toàn bộ desired spec):** request mô tả toàn bộ cấu hình mong muốn.
-- **Patch:** nêu rõ thao tác đổi, xóa hay đặt về default.
-- **GitOps:** desired state và hành vi khi xóa field khỏi manifest phải nhất quán với contract version.
+- **Create:** distinguish required fields from optional/defaulted ones.
+- **Replace (PUT or full desired spec replacement):** the request describes the entire desired configuration.
+- **Patch:** specify operations for updating, clearing, or resetting to defaults.
+- **GitOps:** desired state and behavior when deleting a field from a manifest must stay consistent with the contract version.
 
-Không suy đoán rằng mọi API tuân theo cùng một quy tắc cho null hoặc patch.
+Do not assume every API follows the same rules for null or patch.
 
-## 8. Validation nhiều lớp và thông báo lỗi có thể hành động
+## 8. Layered Validation and Actionable Error Messages
 
-Một portal thân thiện có thể kiểm tra sớm và hiển thị chú thích ngay trên form, nhưng **validation cuối cùng phải chạy trong backend tin cậy**.
+A friendly portal can validate early and display inline hints on forms, but **authoritative validation must run in a trusted backend**.
 
 ~~~mermaid
 flowchart TD
-    UI["Developer Portal / CLI / Git"] --> API["Platform API: xác thực danh tính"]
-    API --> SCHEMA["Schema và kiểu dữ liệu"]
-    SCHEMA --> SEM["Ràng buộc giữa các trường"]
-    SEM --> AUTH["Phân quyền theo team, resource, environment"]
-    AUTH --> POLICY["Policy: bảo mật, dữ liệu, vùng, quota"]
+    UI["Developer Portal / CLI / Git"] --> API["Platform API: identity authentication"]
+    API --> SCHEMA["Schema and data types"]
+    SCHEMA --> SEM["Cross-field constraints"]
+    SEM --> AUTH["Authorization by team, resource, environment"]
+    AUTH --> POLICY["Policy: security, data, region, quota"]
     POLICY --> RESOLVE["Resolve implementation + platform baseline"]
-    RESOLVE --> PLAN["Preflight / plan / guardrails backend"]
+    RESOLVE --> PLAN["Preflight / plan / backend guardrails"]
     PLAN --> APPLY["Apply / reconcile"]
     APPLY --> VERIFY["Verify effective config & publish status"]
-    SCHEMA -->|Sai| ERR["Rejected với fieldPath + reason"]
-    SEM -->|Sai| ERR
-    AUTH -->|Sai| ERR
-    POLICY -->|Sai| ERR
-    RESOLVE -->|Không đáp ứng| ERR
-    PLAN -->|Không an toàn| ERR
+    SCHEMA -->|Invalid| ERR["Rejected with fieldPath + reason"]
+    SEM -->|Invalid| ERR
+    AUTH -->|Invalid| ERR
+    POLICY -->|Invalid| ERR
+    RESOLVE -->|Unsatisfied| ERR
+    PLAN -->|Unsafe| ERR
 ~~~
 
-### Các nhóm kiểm tra và lỗi điển hình
+### Validation Tiers and Typical Errors
 
-| Cấp | Ví dụ lỗi | Hành động phù hợp |
+| Tier | Error Example | Appropriate Action |
 |---|---|---|
-| Cấu trúc | replicas là chuỗi thay vì số nguyên, field lạ | Báo vị trí field và kiểu được chấp nhận |
-| Giữa các field | minReplicas = 5 nhưng maxReplicas = 3 | Nêu quy tắc min <= max |
-| Quyền | User thuộc team khác muốn sửa environment | Báo thiếu quyền và kênh xin quyền |
-| Chính sách môi trường | staging không cho public ingress | Chỉ rõ exposure hợp lệ và quy trình ngoại lệ |
-| Quota | Tăng replica sẽ vượt CPU quota | Nêu quota, phần đang dùng, profile thay thế |
-| Tương thích backend | Storage class chưa hỗ trợ retention như yêu cầu | Gợi ý class có hỗ trợ hoặc báo thiếu capability |
-| Rủi ro cập nhật | Thay class buộc replace volume có dữ liệu | Chặn apply, yêu cầu kế hoạch migration |
-| Trạng thái thực | Backend thiếu capacity sau khi preflight thành công | Operation ở trạng thái lỗi/đang retry, ghi rõ retry policy |
+| Structural | `replicas` is a string instead of an integer, unknown field | Report field location and accepted type |
+| Cross-field | `minReplicas = 5` while `maxReplicas = 3` | State the `min <= max` rule |
+| Permission | User from another team attempts to edit environment | Report missing permission and how to request access |
+| Environment policy | Staging prohibits public ingress | Specify valid exposure and exception workflow |
+| Quota | Increasing replicas would exceed CPU quota | Show quota, current usage, and alternative profiles |
+| Backend compatibility | Storage class does not support requested retention | Suggest a supporting class or report missing capability |
+| Update risk | Changing class forces replacement of a data-bearing volume | Block apply and require a migration plan |
+| Actual state | Backend lacks capacity after preflight passed | Place operation in failed/retrying state with clear retry policy |
 
-Ví dụ phản hồi API giả định:
+Hypothetical API response example:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -372,52 +372,52 @@ Content-Type: application/json
   "requestedValue": "public",
   "allowedValues": ["internal"],
   "policyRef": "staging-network-v3",
-  "message": "Staging chỉ hỗ trợ endpoint nội bộ cho capability này.",
-  "remediation": "Chọn internal hoặc gửi yêu cầu ngoại lệ có phạm vi."
+  "message": "Staging only supports internal endpoints for this capability.",
+  "remediation": "Select internal or submit a scoped exception request."
 }
 ~~~
 
-Thông điệp cần giúp developer **sửa request ngay khi có thể**. Khi lỗi liên quan quyền hoặc tài nguyên mà requester không được biết, trả thông tin vừa đủ để hỗ trợ nhưng tránh tiết lộ tên mạng, tài khoản và chính sách nhạy cảm.
+Messages should help developers **fix the request immediately whenever possible**. When an error involves permissions or resources the requester is not allowed to see, return just enough information for support while avoiding exposure of internal network names, accounts, and sensitive policies.
 
-Kiểm tra input thành công chưa bảo đảm cấp phát thành công: capacity có thể đổi, provider có thể timeout, hoặc kế hoạch bị chặn vì có thay thế tài nguyên. API phải phân biệt **Rejected (request không hợp lệ)** với **Failed/Degraded (thực thi hoặc trạng thái tài nguyên có vấn đề)**.
+Passing input validation does not guarantee provisioning success: capacity can change, providers can timeout, or a plan may be blocked because it replaces a resource. The API must distinguish **Rejected (invalid request)** from **Failed/Degraded (execution or resource-state problem)**.
 
-## 9. Thiết kế UX: cho người dùng hiểu giới hạn ngay từ đầu
+## 9. UX Design: Helping Users Understand Limits Up Front
 
-Một trải nghiệm developer tốt không đơn giản là form có ít trường. Người dùng cần hiểu **được chọn gì, vì sao lựa chọn khác bị khóa, điều gì sẽ xảy ra và làm sao thay đổi sau này**.
+A good developer experience is not simply a form with fewer fields. Users need to understand **what they may choose, why other options are locked, what will happen, and how to change it later**.
 
-### Gợi ý cho developer portal
+### Suggestions for the Developer Portal
 
-**Tập trường theo ngữ cảnh.** Sau khi chọn staging, form chỉ hiển thị profile và region được phép. Với production, thêm thông báo về minReplicas, sao lưu, phê duyệt hoặc quy trình thay đổi.
+**Contextual fields.** After selecting staging, the form displays only permitted profiles and regions. For production, add notices about `minReplicas`, backups, approvals, or change procedures.
 
-**Giá trị mặc định có giải thích.** Ví dụ: “minReplicas = 2 (theo baseline staging v3)”. Tránh ngầm điền giá trị một cách khó phát hiện.
+**Explained defaults.** For example: "minReplicas = 2 (per staging baseline v3)." Avoid silently filling values in ways that are hard to spot.
 
-**Trường khóa có lý do.** Không cần lộ subnet ID thật; có thể hiển thị “Mạng nội bộ: quản lý bởi Platform Networking”.
+**Locked fields with reasons.** No need to expose real subnet IDs; display "Internal network: managed by Platform Networking."
 
-**Hiển thị tác động trước khi tạo/sửa.** Với profile medium x 4 replica, cung cấp ước lượng tài nguyên và chi phí, cảnh báo gián đoạn hoặc cần thay volume nếu phù hợp.
+**Pre-creation/pre-edit impact preview.** For `medium` x 4 replicas, show resource and cost estimates, and warn about disruptions or volume replacements if applicable.
 
-**Validation nhất quán.** CLI và GitOps phải nhận được cùng lỗi có mã và fieldPath, không buộc người dùng truy cập portal để hiểu vì sao request bị từ chối.
+**Consistent validation.** CLI and GitOps must receive the same error codes and `fieldPath`, without forcing users into the portal to understand why a request was rejected.
 
-**Links đúng điểm cần.** Gắn từng field với tài liệu hợp đồng, chính sách và kênh hỗ trợ. Khi cần ngoại lệ, người dùng phải biết ai duyệt, chờ điều kiện gì và ngoại lệ hết hạn ra sao.
+**Links right where needed.** Attach contract docs, policies, and support channels to individual fields. When an exception is needed, users should know who approves it, what conditions apply, and how it expires.
 
-**Hiển thị requested/effective/observed.** Một mục cấu hình có thể cho thấy developer đã yêu cầu maxReplicas 4, hệ thống đã nhận giá trị đó và backend hiện đang quan sát autoscaler cho phép đến 4. Ba giá trị này không nhất thiết luôn bằng nhau trong thời gian đang reconcile.
+**Show requested/effective/observed.** A configuration item can show that the developer requested `maxReplicas` 4, the system accepted that value, and the backend currently observes the autoscaler allowing up to 4. These three values are not always equal while reconciling.
 
-### Một API, nhiều kênh tự phục vụ
+### One API, Multiple Self-Service Channels
 
-Portal, CLI và GitOps nên dựa trên **cùng schema và cùng admission/policy engine**. UI có thể dùng metadata để dựng form, nhưng không phải nơi duy nhất chặn các field hệ thống.
+Portal, CLI, and GitOps should rely on the **same schema and the same admission/policy engine**. The UI can use metadata to render forms, but must never be the sole place blocking system fields.
 
-Nếu portal không cho truyền **spec.network.subnet** nhưng API trực tiếp lại chấp nhận giá trị đó, công cụ đã tạo đường vượt guardrails. Tương tự, GitOps controller cần đi qua cùng cơ chế phân quyền và policy; đừng coi pull request đã được review là đủ để bỏ qua kiểm soát ở lúc áp dụng.
+If the portal hides `spec.network.subnet` while the direct API accepts it, the platform has created a guardrail bypass. Likewise, a GitOps controller must go through the same authorization and policy checks; never treat a reviewed pull request as sufficient reason to skip enforcement at apply time.
 
-## 10. Ngăn ghi đè cấu hình do nền tảng kiểm soát
+## 10. Preventing Overrides of Platform-Controlled Configuration
 
-Đây là mối quan tâm kỹ thuật lớn của bài học: **làm sao bảo đảm các field platform-owned vẫn do platform quản lý sau khi đã triển khai?**
+This is a central engineering concern of this lesson: **how do we ensure platform-owned fields remain platform-managed after deployment?**
 
-### Tách model đầu vào khỏi model thực thi
+### Separating the Input Model from the Execution Model
 
-Một thiết kế có thể có ba đối tượng logic:
+A design can maintain three logical objects:
 
-1. **RequestSpec:** chỉ gồm những field trong hợp đồng developer.
-2. **ResolvedSpec:** đã thêm default, phiên bản baseline, mapping, danh tính và tham số do platform tính.
-3. **ObservedState:** trạng thái thực từ backend và các conditions đã kiểm chứng.
+1. **RequestSpec:** contains only fields in the developer contract.
+2. **ResolvedSpec:** adds defaults, baseline version, mappings, identity, and platform-computed parameters.
+3. **ObservedState:** actual state from backends and verified conditions.
 
 ~~~mermaid
 flowchart LR
@@ -428,14 +428,14 @@ flowchart LR
     D --> E["IaC / managed API / controller"]
     E --> F["ObservedState + conditions"]
     F --> G["Drift / policy check"]
-    G -->|Sửa theo policy| E
+    G -->|Remediate per policy| E
     F --> H["Service catalog + developer status"]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~yaml
-# Trạng thái minh họa trả từ Platform API; không phải manifest đầu vào
+# Illustrative status returned by Platform API; not an input manifest
 status:
   contractVersion: "v1"
   baselineVersion: "staging-standard-v3"
@@ -462,76 +462,76 @@ status:
       status: "True"
 ~~~
 
-**Không trả về raw secret** trong effective configuration hay status. Một số backend vẫn có thể yêu cầu tham số nhạy cảm ở quá trình provisioning; cần dùng kênh bí mật riêng, kiểm soát quyền đọc và tránh đưa dữ liệu vào log/trace/state không phù hợp.
+**Never return raw secrets** in effective configuration or status. Some backends may still need sensitive parameters during provisioning; use a dedicated secret channel, control read access, and keep sensitive data out of inappropriate logs/traces/state.
 
-### Field ownership ở backend
+### Field Ownership at the Backend
 
-Nếu Terraform quản lý chính sách bucket, không nên đồng thời để một controller khác tự chỉnh cùng policy mà thiếu phân định thuộc tính. Nếu GitOps quản lý Deployment spec, quá trình chỉnh trực tiếp trong cluster có thể bị reconcile ghi đè.
+If Terraform manages a bucket policy, another controller should not simultaneously edit that same policy without attribute-level separation. If GitOps manages a Deployment spec, direct edits in the cluster can be overwritten by reconciliation.
 
-Với Kubernetes, cơ chế **Server-Side Apply** có field ownership hỗ trợ phát hiện/xử lý một số xung đột giữa field managers, nhưng không thay thế thiết kế quyền hạn, policy admission hoặc chiến lược ownership xuyên các công cụ. Còn với Terraform, cần bảo vệ state và quản lý ranh giới giữa những root module/workspace khác nhau.
+In Kubernetes, **Server-Side Apply** provides field ownership to help detect and handle some conflicts between field managers, though it does not replace permission design, admission policies, or cross-tool ownership strategies. With Terraform, protect state and manage boundaries across different root modules/workspaces.
 
-Một nguyên tắc thực dụng: **mỗi thuộc tính có một nguồn trạng thái mong muốn chính thức, còn mọi đường sửa khác phải qua quy trình được công bố**.
+A pragmatic rule: **every attribute has one authoritative source of desired state, and all other edit paths must go through published processes**.
 
-### Phát hiện drift
+### Drift Detection
 
-Drift là khi trạng thái thực khác mong muốn, chẳng hạn một quản trị viên mở public access trực tiếp ở cloud hoặc sửa replica tại cluster. Cần phân biệt:
+Drift occurs when actual state diverges from desired state—for instance, an administrator enables public access directly in the cloud or edits replicas in the cluster. Distinguish:
 
-- **Drift vi phạm policy:** ví dụ bucket trở thành public khi hợp đồng private; hệ thống phải cảnh báo/khắc phục theo quy tắc ưu tiên an toàn.
-- **Drift vận hành tạm thời:** ví dụ SRE tăng replicas khi xử lý sự cố, có ticket và thời gian hết hạn.
-- **Drift do backend/controller:** giá trị thực chưa đạt mong muốn vì capacity hoặc vì reconcile lỗi.
-- **Khác biệt do giá trị hệ thống tự sinh:** resource ID/endpoint do provider tạo không nhất thiết là drift nếu hợp đồng chỉ quan tâm trạng thái đầu ra.
+- **Policy-violating drift:** e.g., a bucket becomes public under a private contract; the system must alert/remediate under safety-first rules.
+- **Temporary operational drift:** e.g., an SRE scales up replicas during incident response, backed by a ticket and expiration time.
+- **Backend/controller lag:** actual values have not yet matched desired due to capacity or a failed reconcile.
+- **System-generated differences:** provider-assigned resource IDs/endpoints are not necessarily drift if the contract only governs output state.
 
-Tránh vòng lặp tranh chấp: nếu SRE chỉnh khẩn cấp nhưng GitOps lập tức trả về cấu hình cũ, cả hai hệ thống đều “đúng” theo nguồn của mình nhưng sự cố bị kéo dài. Cần chính sách break-glass hoặc quy trình ghi thay đổi tạm thời vào nguồn sự thật có kiểm soát.
+Avoid tug-of-war loops: if an SRE makes an emergency change and GitOps immediately reverts it, both systems are "right" according to their own sources while prolonging the incident. A break-glass policy or controlled process to record temporary changes in the source of truth is required.
 
-## 11. Quản lý thay đổi tham số sau khi đã cấp phát
+## 11. Managing Post-Provisioning Parameter Changes
 
-Không phải mọi trường đều có thể sửa với cùng mức độ an toàn. Catalog nên ghi nhận **mutability** ở cấp field hoặc nhóm field.
+Not all fields can be changed with the same level of safety. The catalog should record **mutability** at the field or field-group level.
 
-| Loại thay đổi | Ví dụ | Yêu cầu vận hành |
+| Change Type | Example | Operational Requirement |
 |---|---|---|
-| **Thay đổi trực tiếp trong giới hạn** | maxReplicas 4 → 6 khi còn quota | Validate, reconcile và xác minh autoscaler |
-| **Cần rollout hoặc restart** | Thay profile compute làm đổi requests/limits | Kế hoạch triển khai, health checks, khả năng rollback |
-| **Cần tái cấp phát hoặc migration** | Chuyển loại volume, chuyển region dữ liệu | Đánh giá dữ liệu, downtime, backup và cutover |
-| **Chỉ chọn khi tạo** | Một số storage mode hoặc region bất biến | Từ chối update, chỉ dẫn tạo tài nguyên mới |
-| **Chỉ platform được thay** | KMS policy, IAM baseline, runtime security | Quy trình phát hành policy, canary và compliance |
-| **Ngoại lệ có thời hạn** | Mở một destination egress để xử lý sự cố | Quyền đặc biệt, lý do, TTL, thu hồi và audit |
+| **In-place within bounds** | `maxReplicas` 4 → 6 when quota permits | Validate, reconcile, and verify autoscaler |
+| **Requires rollout or restart** | Changing compute profile alters requests/limits | Deployment plan, health checks, rollback capability |
+| **Requires re-provisioning or migration** | Switching volume type, moving data region | Data assessment, downtime, backup, and cutover |
+| **Create-only** | Certain immutable storage modes or regions | Reject update, guide toward creating a new resource |
+| **Platform-only changes** | KMS policies, IAM baselines, runtime security | Policy release workflow, canary, and compliance |
+| **Time-bounded exception** | Opening an egress destination for incident handling | Special privilege, reason, TTL, revocation, and audit |
 
-**Không coi thay đổi từ một giá trị sang giá trị khác là an toàn chỉ vì type và range hợp lệ.** Ví dụ, đổi storage class có thể buộc thay resource và mất dữ liệu nếu backend thiếu migration. Một yêu cầu update cần kiểm tra cả **thao tác chuyển trạng thái**, không chỉ hợp lệ của desired spec mới.
+**Do not treat changing from one value to another as safe merely because types and ranges are valid.** For instance, changing storage class can force resource replacement and data loss if the backend lacks migration. An update request must validate the **state transition**, not only the validity of the new desired spec.
 
-### Version và thay đổi default
+### Versioning and Default Changes
 
-Phải quản lý riêng:
+Manage separately:
 
-- **Contract version:** phiên bản schema và ý nghĩa field ở giao diện developer.
-- **Baseline/policy version:** quy tắc quản trị do platform kiểm soát.
-- **Implementation version:** module IaC, adapter hoặc controller thực thi.
-- **Resource generation:** revision của desired spec cho một tài nguyên.
+- **Contract version:** schema version and field semantics at the developer interface.
+- **Baseline/policy version:** governance rules controlled by the platform.
+- **Implementation version:** IaC module, adapter, or executing controller.
+- **Resource generation:** revision of the desired spec for a resource.
 
-Giả sử team platform đổi default maxReplicas từ 3 lên 5. Nếu một dịch vụ đã tạo trước đó không hề khai báo maxReplicas, cần quy định rõ nó **giữ effective 3 theo snapshot cũ** hay **chủ động nhận 5 trong lần nâng cấp**. Việc thay đổi default không được âm thầm tạo đợt scale rộng ngoài dự kiến.
+Suppose the platform team changes the default `maxReplicas` from 3 to 5. If an existing service never declared `maxReplicas`, rules must specify whether it **keeps effective 3 per its old snapshot** or **actively adopts 5 during an upgrade**. Changing a default must never silently trigger an unexpected fleet-wide scaling wave.
 
-Với **security baseline**, một số cập nhật bắt buộc có thể phải áp dụng cho cả tài nguyên cũ. Cơ chế rollout, thông báo, ngoại lệ và điều kiện khẩn cấp phải được quy định rõ thay vì mặc định mọi giá trị đều pin vĩnh viễn.
+For **security baselines**, some mandatory updates may need to apply to existing resources as well. Rollout mechanisms, notifications, exceptions, and emergency conditions must be defined explicitly rather than assuming every value stays pinned forever.
 
-### Nâng cấp an toàn
+### Safe Upgrade Flow
 
-Một luồng cập nhật mẫu:
+A sample update flow:
 
-1. Tạo desired spec mới và xác định field thay đổi.
-2. Kiểm tra quyền cập nhật theo team/resource/environment.
-3. Validate schema, policy, quota và ràng buộc giữa các field.
-4. Tính effective config mới, so sánh với effective config cũ.
-5. Xác định tác động: in-place, rollout, replace, migration hay forbidden.
-6. Tạo plan, cảnh báo các thao tác ảnh hưởng dữ liệu/sẵn sàng và lấy phê duyệt nếu cần.
-7. Áp dụng qua provisioner idempotent, cập nhật operation và điều kiện quan sát được.
-8. Chỉ xác nhận Ready khi kết quả đạt hợp đồng; lưu phiên bản và nguồn của các giá trị hiệu lực.
+1. Construct the new desired spec and identify changed fields.
+2. Check update permissions by team/resource/environment.
+3. Validate schema, policy, quota, and cross-field constraints.
+4. Compute the new effective config and compare it with the old effective config.
+5. Classify impact: in-place, rollout, replace, migration, or forbidden.
+6. Generate a plan, warn about data/availability impacts, and obtain approvals if needed.
+7. Apply via an idempotent provisioner, updating operations and observable conditions.
+8. Confirm Ready only when results satisfy the contract; persist versions and provenance of effective values.
 
-## 12. Chính sách ngoại lệ và quyền thực thi
+## 12. Exception Policies and Execution Permissions
 
-Một môi trường nghiêm ngặt vẫn cần lối thoát cho trường hợp hợp lệ nhưng nằm ngoài golden path. Chẳng hạn, một nhóm cần **public ingress cho dịch vụ thử nghiệm có thời hạn**, trong khi staging mặc định chỉ cho internal.
+Even a strict environment needs an escape hatch for valid cases outside the golden path. For example, a team needs **time-bounded public ingress for an experimental service**, whereas staging defaults to internal-only.
 
-Thay vì thêm tùy chọn **disablePolicy: true**, có thể thiết kế một đối tượng ngoại lệ được phê duyệt:
+Rather than adding a `disablePolicy: true` toggle, design an approved exception object:
 
 ~~~yaml
-# Ví dụ phê duyệt ngoài request của developer
+# Example approval outside the developer's request
 apiVersion: platform.example.org/v1
 kind: PolicyException
 metadata:
@@ -541,7 +541,7 @@ spec:
   policy: staging-public-exposure
   allowedValue: public
   approvedBy: platform-security
-  reason: Thu nghiem tich hop doi tac co kiem soat
+  reason: Controlled partner integration testing
   expiresAt: "2026-12-15T00:00:00Z"
   conditions:
     - ingressViaManagedGateway
@@ -549,30 +549,30 @@ spec:
     - auditRequired
 ~~~
 
-Đây chỉ là **cấu trúc mô phỏng**. Bản ghi phê duyệt thực phải được tạo hoặc xác nhận trong hệ thống được tin cậy; client không thể gửi một đối tượng tự ghi **approvedBy** rồi được chấp nhận.
+This is an **illustrative structure** only. Real approval records must be created or verified inside a trusted system; a client cannot submit an object with a self-populated `approvedBy` field and have it accepted.
 
-Một ngoại lệ tốt trả lời được: **ai xin, vì sao, ai duyệt, áp dụng cho tài nguyên nào, giá trị nào, đến khi nào, ai thu hồi và làm sao biết ngoại lệ còn hiệu lực?**
+A good exception answers: **who requested it, why, who approved it, which resource, which value, until when, who revokes it, and how to verify it is still valid?**
 
-Với quyền cập nhật, nên phân biệt:
+For update permissions, distinguish:
 
-- **Developer:** sửa những field đã được catalog ủy quyền trong phạm vi resource của nhóm mình.
-- **Team admin:** quản lý owner, quota được cấp hoặc cấu hình nhạy hơn theo chính sách.
-- **Platform operator:** sửa baseline, mapping và vận hành provisioner; không tự động có quyền bypass quy trình dữ liệu.
-- **Security/compliance approver:** phê duyệt ngoại lệ theo phân công.
-- **Automation identity:** có quyền tối thiểu cần cho pipeline, không dùng token của cá nhân.
+- **Developer:** edits catalog-authorized fields within their team's resource scope.
+- **Team admin:** manages owners, allocated quotas, or more sensitive configurations per policy.
+- **Platform operator:** modifies baselines, mappings, and operates provisioners; does not automatically hold rights to bypass data procedures.
+- **Security/compliance approver:** approves exceptions as assigned.
+- **Automation identity:** holds least-privilege permissions needed for pipelines, never personal tokens.
 
-Dùng RBAC/ABAC theo ngữ cảnh phù hợp và kiểm tra quyền ở **mọi thao tác read/create/update/delete**. Quyền đọc output cũng cần kiểm soát vì endpoint và reference đôi khi chứa thông tin nhạy cảm.
+Use context-aware RBAC/ABAC and enforce permissions across **all read/create/update/delete operations**. Read permissions on outputs must also be controlled because endpoints and references can sometimes contain sensitive information.
 
-## 13. Tính toán quota, chi phí và tác động giữa các tham số
+## 13. Calculating Quotas, Costs, and Cross-Parameter Impacts
 
-Một tham số có thể hợp lệ riêng lẻ nhưng không hợp lệ khi kết hợp. Chẳng hạn:
+Parameters can be valid individually yet invalid together. For instance:
 
-- **maxReplicas** không thể được xác nhận chỉ bằng trần 10 nếu profile medium cần 2 vCPU mỗi replica và team chỉ còn 8 vCPU quota.
-- **region** có thể hợp lệ với compute nhưng storage class ở vùng đó không hỗ trợ mã hóa hoặc mức backup được cam kết.
-- **public exposure** có thể được phép cho một template nhưng không cho một loại workload chứa dữ liệu nhạy cảm.
-- **retentionDays** có thể nằm trong min/max của schema nhưng không đủ mức tối thiểu bắt buộc cho loại hồ sơ dữ liệu.
+- `maxReplicas` cannot be validated solely against a ceiling of 10 if the `medium` profile needs 2 vCPU per replica and the team only has 8 vCPU of quota left.
+- `region` may be valid for compute, yet the storage class in that region lacks encryption or the committed backup tier.
+- `public exposure` may be allowed for a template, yet forbidden for a workload handling sensitive data.
+- `retentionDays` may fall within schema min/max, yet fall short of the mandatory minimum for that data profile.
 
-Ví dụ công thức kiểm tra quota dạng đơn giản:
+Simplified quota-check pseudocode example:
 
 ~~~text
 requestedCompute = profileRequestedCpu * desiredReplicas
@@ -588,44 +588,44 @@ if storageClass lacks requiredRetentionSemantics:
     reject(CAPABILITY_NOT_SUPPORTED)
 ~~~
 
-Đây chỉ là ước lượng logic cho quota. Một hệ thống thật có thể tính request/limit, oversubscription, autoscaling, tài nguyên đã reserve hoặc tài nguyên dùng chung theo những quy tắc khác. **Capacity** thực tế cũng có thể thay đổi giữa validate và provision. Không dùng một phép tính sơ bộ làm bằng chứng về tài nguyên chắc chắn sẽ cấp phát được.
+This is only logical estimation for quotas. Real systems may calculate requests/limits, oversubscription, autoscaling, reserved resources, or shared resources under different rules. Actual **capacity** can also change between validation and provisioning. Do not treat a preliminary calculation as proof that resources are guaranteed to provision.
 
-### Chi phí nên xuất hiện ở thời điểm nào?
+### When Should Cost Appear?
 
-Trước khi tạo hoặc cập nhật, portal/API có thể hiển thị **ước tính** theo profile, region, thời gian sử dụng và storage class. Trong quá trình vận hành, cần phân bổ chi phí theo owner/team và phát cảnh báo khi vượt ngân sách.
+Before creation or update, the portal/API can show an **estimate** based on profile, region, usage duration, and storage class. During operation, costs should be allocated by owner/team and alerts fired when budgets are exceeded.
 
-Chi phí ước tính không giống hóa đơn cuối cùng, vì mức sử dụng thực, lưu lượng và storage tăng trưởng có thể thay đổi. Guardrails kinh tế nên công bố rõ: ngưỡng chỉ cảnh báo, ngưỡng chặn tạo mới và trường hợp cần duyệt. Không âm thầm giảm profile để ép request vào ngân sách vì có thể ảnh hưởng SLO ứng dụng.
+Estimated cost is not the same as the final bill, since actual usage, traffic, and storage growth can vary. Economic guardrails should publish clear rules: alert-only thresholds, creation-blocking thresholds, and approval-required cases. Never silently downgrade a profile to squeeze a request into budget, as that can break application SLOs.
 
-## 14. Ví dụ xuyên suốt: cùng một dịch vụ ở staging và production
+## 14. End-to-End Example: Same Service in Staging and Production
 
-Giả sử template **web-api** cho phép một phần cấu hình khác nhau giữa staging và production:
+Suppose the **web-api** template allows different portions of configuration between staging and production:
 
-| Trường | Staging | Production |
+| Field | Staging | Production |
 |---|---|---|
-| compute.profile | small hoặc medium | small, medium, large theo quota được cấp |
-| compute.minReplicas | 1–5 | Tối thiểu 2 cho loại dịch vụ đã công bố |
-| compute.maxReplicas | 1–10 và không nhỏ hơn min | Theo quota/capacity và mức HA |
-| network.exposure | internal | internal; public qua gateway/profile được duyệt |
-| network.allowedCallers | Chọn danh tính dịch vụ hợp lệ | Chọn danh tính hợp lệ, policy chặt hơn |
-| storage.retentionDays | Theo class và chính sách staging | Theo chính sách dữ liệu của production |
-| storage.encryption | Bắt buộc do platform kiểm soát | Bắt buộc do platform kiểm soát |
-| auditEnabled | Bắt buộc, không tùy biến | Bắt buộc, không tùy biến |
+| `compute.profile` | `small` or `medium` | `small`, `medium`, `large` per granted quota |
+| `compute.minReplicas` | 1–5 | Minimum 2 for published service tiers |
+| `compute.maxReplicas` | 1–10 and not less than min | Per quota/capacity and HA tier |
+| `network.exposure` | `internal` | `internal`; `public` via approved gateway/profile |
+| `network.allowedCallers` | Pick valid service identities | Pick valid identities, stricter policy |
+| `storage.retentionDays` | Per class and staging policy | Per production data policy |
+| `storage.encryption` | Mandatory, platform-controlled | Mandatory, platform-controlled |
+| `auditEnabled` | Mandatory, non-customizable | Mandatory, non-customizable |
 
-Đây là **ví dụ về phân loại**, không phải quy tắc áp dụng cho một doanh nghiệp cụ thể. Mục đích là cho thấy **cùng một tên field** có thể có giới hạn và ràng buộc khác nhau theo environment.
+This is a **classification example**, not a rule set for a specific organization. The goal is to illustrate that **the same field name** can carry different limits and constraints across environments.
 
-### Tình huống A: update hợp lệ
+### Scenario A: Valid Update
 
-Developer đề nghị nâng **maxReplicas từ 4 lên 6** ở staging; catalog cho tối đa 10, quota team còn đủ. Platform API tạo kế hoạch thay autoscaling, dùng baseline mạng/lưu trữ hiện tại, sau đó reconcile và xác minh kết quả.
+A developer requests raising **maxReplicas from 4 to 6** in staging; the catalog allows up to 10, and team quota has headroom. The Platform API generates a plan to update autoscaling using the current network/storage baseline, then reconciles and verifies the outcome.
 
-Trạng thái khi chưa hoàn thành nên thể hiện **Updating**; khi backend xác nhận spec mới mới trả **Ready**. Nếu backend thiếu capacity, operator có thể phản hồi **Degraded** hoặc **Failed** theo contract, trong khi các replica hiện có vẫn chạy. Không suy ra workload đã ngừng chỉ vì operation update thất bại.
+While unfinished, status should show **Updating**; only when the backend confirms the new spec should it return **Ready**. If the backend lacks capacity, the operator can report **Degraded** or **Failed** per contract while existing replicas continue running. Do not assume the workload is down simply because an update operation failed.
 
-### Tình huống B: update bị từ chối
+### Scenario B: Rejected Update
 
-Developer đặt **network.exposure: public** trong staging vốn chỉ cho internal. API báo lỗi policy tại fieldPath, giải thích giá trị hợp lệ và cách yêu cầu ngoại lệ. Hệ thống **không tự sửa public thành internal rồi âm thầm cấp phát**, vì kết quả đó không đáp ứng ý định mới của developer.
+A developer sets **network.exposure: public** in staging, which only permits internal. The API returns a policy error at `fieldPath`, explains allowed values, and points to the exception process. The system **does not silently change public to internal and provision**, because that result does not match the developer's new intent.
 
-### Tình huống C: cố gắng sửa field do platform sở hữu
+### Scenario C: Attempting to Modify a Platform-Owned Field
 
-Developer thêm một khối như sau vào request:
+A developer adds a block like this to the request:
 
 ~~~yaml
 spec:
@@ -637,161 +637,161 @@ spec:
     allowPrivilegedContainers: true
 ~~~
 
-API phải từ chối các field **subnetId**, **platform.auditEnabled**, **allowPrivilegedContainers** nếu chúng không thuộc hợp đồng đầu vào. Cần ngăn cả trường hợp client khai báo sai cấu trúc để làm biến mất baseline khi merge; vì vậy nên dùng schema chặt và tạo resolved config từ danh sách field cho phép, thay vì merge trực tiếp raw YAML của client vào cấu hình provider.
+The API must reject **subnetId**, **platform.auditEnabled**, and **allowPrivilegedContainers** if they are not part of the input contract. It must also prevent malformed client structures from dropping the baseline during merging; therefore, use a strict schema and build the resolved config from an allowlist of fields rather than merging raw client YAML directly into provider configurations.
 
-### Tình huống D: thay đổi chính sách platform
+### Scenario D: Platform Policy Change
 
-Platform team nâng **staging-standard-v3** lên **v4** để tăng mức bảo vệ TLS và bổ sung audit. Đây là hoạt động do platform điều phối: kiểm tra backend nào đáp ứng v4, chạy kiểm thử, triển khai canary, kiểm soát thay đổi không tương thích và công bố hiệu lực trong service catalog.
+The platform team upgrades **staging-standard-v3** to **v4** to strengthen TLS protection and add auditing. This is a platform-orchestrated change: verifying which backends satisfy v4, running tests, rolling out via canary, managing incompatible changes, and publishing effective status in the service catalog.
 
-Developer không phải tự chép thủ công các field baseline vào manifest; nhưng cần xem được thông báo khi thay đổi tác động đến khả năng kết nối, thời gian gián đoạn hoặc thao tác cần chuẩn bị.
+Developers do not manually copy baseline fields into their manifests, but they must receive notices whenever changes affect connectivity, downtime windows, or required preparation steps.
 
-## 15. Failure modes cần thiết kế trước
+## 15. Failure Modes to Design Against Up Front
 
-| Sai lầm | Hậu quả | Cách phòng ngừa |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Gộp raw request với provider config | Client chèn field vượt quyền | Allowlist field theo version contract; typed model riêng |
-| Chỉ kiểm tra UI | CLI/API/GitOps vượt policy | Admission và authorization ở backend |
-| Mặc định bị đổi nhưng không pin version | Tài nguyên cũ thay hành vi không dự kiến | Effective snapshot và chính sách nâng default |
-| Tự động clamp tham số vượt quota | Developer tin service đạt năng lực không có thật | Reject kèm giới hạn và phương án |
-| Không kiểm tra quan hệ field | Replicas min > max, retention mâu thuẫn class | Validation ngữ nghĩa và contextual policy |
-| Cho phép sửa mọi field sau khi tạo | Thay thế database/volume ngoài ý muốn | Mutability, plan review, migration |
-| Hai controller cùng sửa network policy | Drift loop, mất hoặc mở quyền | Ranh giới field ownership rõ ràng |
-| Hiển thị secret như “effective config” | Lộ credential qua API, logs và dashboard | Secret reference, lọc output, phân quyền |
-| Ngoại lệ không có TTL | Cấu hình rủi ro tồn tại vĩnh viễn | Đối tượng ngoại lệ có owner, expiry, audit |
-| Cho phép update policy nhưng không quan sát | Backend báo apply thành công dù policy chưa hiệu lực | Conditions, compliance và kiểm thử trạng thái thực |
-| Dùng field “ownerTeam” để xác thực quyền | Người dùng khai team khác để có quota/quyền | Liên kết owner với identity và policy đáng tin |
-| Không có đường xử lý unknown field | Lỗi đánh máy bị bỏ qua, người dùng tin config đã áp dụng | Schema strict và lỗi fieldPath cụ thể |
+| Merging raw requests with provider config | Clients inject privileged fields | Contract-versioned field allowlist; separate typed models |
+| UI-only validation | CLI/API/GitOps bypass policies | Backend admission and authorization |
+| Changing defaults without version pinning | Existing resources change behavior unexpectedly | Effective snapshots and default-upgrade policies |
+| Auto-clamping out-of-quota parameters | Developers assume capacity that does not exist | Reject with limits and remediation options |
+| Ignoring cross-field relationships | `minReplicas > maxReplicas`, retention conflicts with class | Semantic validation and contextual policies |
+| Allowing post-creation edits on every field | Unintended database/volume replacement | Mutability rules, plan review, migration |
+| Two controllers editing network policies | Drift loops, lost or overly open permissions | Clear field-ownership boundaries |
+| Showing secrets as "effective config" | Credential leaks via API, logs, and dashboards | Secret references, output filtering, access control |
+| Exceptions without TTL | Risky configurations persist forever | Exception objects with owner, expiry, and audit |
+| Allowing policy updates without observation | Backend reports apply success while policy is inactive | Conditions, compliance checks, and actual-state tests |
+| Using `ownerTeam` field to authorize access | Users claim another team for quota/permissions | Bind owner to trusted identity and policies |
+| No handling for unknown fields | Typos ignored, users assume config took effect | Strict schema and specific `fieldPath` errors |
 
-Trong hệ thống cấp phát bất đồng bộ, xử lý lỗi phải bảo toàn **idempotency**: gửi lại yêu cầu sau timeout không được tạo môi trường trùng. Một thao tác thất bại giữa chừng cũng phải có trạng thái tài nguyên còn tồn tại và kế hoạch retry/compensation an toàn. Với dữ liệu, rollback không thể mặc định là xóa mọi thứ vừa tạo.
+In asynchronous provisioning systems, error handling must preserve **idempotency**: retrying a request after a timeout must not create duplicate environments. Mid-flight failures must also record remaining resources and a safe retry/compensation plan. For stateful data, rollback must never default to deleting everything just created.
 
-## 16. Chiến lược kiểm thử ranh giới tham số
+## 16. Testing Strategy for Parameter Boundaries
 
-Chất lượng của hợp đồng tùy biến phải được kiểm tra như một API sản phẩm. Không thể chỉ kiểm tra form gửi được dữ liệu hoặc Terraform plan chạy hết.
+The quality of a customization contract must be tested like a product API. It is not enough to verify that a form submits or that `terraform plan` completes.
 
-### Ma trận kiểm thử gợi ý
+### Recommended Test Matrix
 
-| Kịch bản | Kết quả kỳ vọng |
+| Scenario | Expected Outcome |
 |---|---|
-| Field hợp lệ trong dải và đủ quyền | Request được nhận và giá trị được giữ nguyên |
-| Giá trị nằm ngoài range | Trả lỗi với fieldPath và giới hạn |
-| Client gửi thêm platformOwned field | Từ chối, không truyền xuống backend |
-| Team không có quyền với môi trường | Từ chối trước khi tạo resource |
-| minReplicas lớn hơn maxReplicas | Lỗi ngữ nghĩa |
-| Giới hạn schema hợp lệ nhưng vượt quota | Lỗi policy/quota phù hợp |
-| Region không thỏa policy dữ liệu | Không tự fallback sang region khác |
-| Public exposure ở môi trường bị cấm | Bị từ chối hoặc yêu cầu ngoại lệ chính thức |
-| Đổi default contract version | Hành vi đối với resource cũ đúng quy tắc snapshot/migration |
-| Update có nguy cơ replace volume | Tạo cảnh báo/plan; chặn khi thiếu điều kiện |
-| Request lặp do retry | Không cấp phát resource trùng |
-| Backend tạm chưa áp dụng policy | Không công bố Ready sớm |
-| Admin sửa resource ngoài control plane | Drift được phát hiện và xử lý có kiểm soát |
-| Portal, CLI, GitOps cùng một input | Cùng một policy decision và ngữ nghĩa lỗi |
+| Valid field within range and authorized | Request accepted and value preserved |
+| Out-of-range value | Error returned with `fieldPath` and bounds |
+| Client submits a `platformOwned` field | Rejected, never passed down to backend |
+| Team lacks environment permission | Rejected before creating resources |
+| `minReplicas` greater than `maxReplicas` | Semantic validation error |
+| Schema-valid bounds exceeding quota | Appropriate policy/quota error |
+| Region violating data policy | No silent fallback to another region |
+| Public exposure in prohibited environment | Rejected or routed to formal exception |
+| Contract default version change | Existing resource behavior matches snapshot/migration rules |
+| Update risking volume replacement | Warning/plan generated; blocked without preconditions |
+| Duplicate request on retry | No duplicate resources provisioned |
+| Backend hasn't applied policy yet | Do not report Ready prematurely |
+| Admin edits resource outside control plane | Drift detected and handled safely |
+| Portal, CLI, GitOps with identical input | Identical policy decisions and error semantics |
 
-Có thể tổ chức kiểm thử thành:
+Tests can be organized into:
 
-1. **Unit tests:** schema, defaulting, merge, field ownership, validation giữa các trường.
-2. **Policy tests:** bảng các trường hợp theo team, environment, region, quyền và dữ liệu.
-3. **Contract tests:** đảm bảo resolver/provisioner biến allowed input thành đúng effective config và output.
-4. **Integration tests:** kiểm tra thực tế network rule, encryption, identity và quota ở backend.
-5. **Upgrade tests:** xác nhận việc nâng contract/baseline không phá vỡ tài nguyên hoặc cập nhật sai semantics.
-6. **Failure-injection tests:** thử timeout, retry, partial failure, drift và operation bị gián đoạn.
+1. **Unit tests:** schema, defaulting, merging, field ownership, cross-field validation.
+2. **Policy tests:** case tables across teams, environments, regions, permissions, and data classes.
+3. **Contract tests:** verify resolver/provisioner turn allowed inputs into correct effective configs and outputs.
+4. **Integration tests:** verify real network rules, encryption, identity, and quotas in backends.
+5. **Upgrade tests:** verify contract/baseline bumps do not break resources or alter semantics incorrectly.
+6. **Failure-injection tests:** test timeouts, retries, partial failures, drift, and interrupted operations.
 
-Một kiểm thử quan trọng là **khả năng không làm được điều bị cấm**: thử gửi raw IAM policy, field phá mã hóa hoặc private subnet ID qua tất cả kênh. Việc portal không hiển thị trường đó chưa chứng minh API thật sự an toàn.
+A crucial test is **proving forbidden actions fail**: attempt to submit raw IAM policies, encryption-disabling fields, or private subnet IDs through every channel. Hiding fields in the portal does not prove the API is secure.
 
-### Property-based reasoning
+### Property-Based Reasoning
 
-Ngoài các mẫu cụ thể, có thể lập các bất biến cần giữ:
+Beyond specific test cases, invariants can be defined:
 
-- Không có request của developer được phép đặt **auditEnabled = false** nếu baseline bắt buộc audit.
-- Không có request ngoài ngoại lệ hợp lệ được phép tạo public bucket.
-- Không có cập nhật hợp lệ nào có thể khiến maxReplicas nhỏ hơn minReplicas.
-- Mọi resource được cấp phát đều có một owner được xác minh và mapping/contract version có thể truy vết.
-- Cấu hình hiệu lực chỉ bao gồm field đã được cho phép hoặc field do platform tạo ra theo quy tắc; không có field tự phát do client chèn.
+- No developer request may set `auditEnabled = false` if the baseline mandates auditing.
+- No request outside a valid exception may create a public bucket.
+- No valid update may leave `maxReplicas` less than `minReplicas`.
+- Every provisioned resource has a verified owner and traceable mapping/contract version.
+- Effective configuration contains only allowed fields or rule-generated platform fields; no client-injected ad-hoc fields.
 
-Các bất biến này giúp xây test matrix và kiểm thử ngẫu nhiên có mục đích, đặc biệt khi schema và tổ hợp profile ngày càng lớn.
+These invariants guide test matrices and targeted fuzzing, especially as schemas and profile combinations expand.
 
-## 17. Quan sát, kiểm toán và đo trải nghiệm nhà phát triển
+## 17. Observability, Auditing, and Developer Experience Measurement
 
-IDP cần thể hiện cho developer **trạng thái của yêu cầu**, **cấu hình hiệu lực** và **mức độ hoàn tất**. Đội vận hành phải kiểm tra được ai thay field nào, theo hợp đồng và policy version nào.
+The IDP must show developers **request status**, **effective configuration**, and **completion progress**. Operations teams must be able to inspect who changed which field, under which contract and policy version.
 
-Một operation nên lưu tối thiểu:
+An operation should record at minimum:
 
-- Request ID, người gọi, owner/team và environment.
+- Request ID, caller, owner/team, and environment.
 - Contract version, baseline version, implementation/mapping revision.
-- Các trường developer yêu cầu thay đổi và kết quả validation/authorization.
-- Plan và mức độ tác động, phê duyệt ngoại lệ nếu có.
-- Trạng thái cấp phát, observed generation, conditions và các output reference an toàn.
-- Thời gian, lỗi/mã nguyên nhân, thông tin hỗ trợ và lịch sử retry.
+- Developer-requested field changes and validation/authorization outcomes.
+- Plan and impact level, plus exception approvals if any.
+- Provisioning status, observed generation, conditions, and safe output references.
+- Timestamps, error/cause codes, support info, and retry history.
 
-Audit phải có kiểm soát truy cập và chính sách lưu giữ riêng; **không log bí mật** chỉ để tăng khả năng truy vết.
+Audit logs must have access controls and dedicated retention policies; **never log secrets** merely to increase traceability.
 
-### Các chỉ số hữu ích
+### Useful Metrics
 
-| Chỉ số | Ý nghĩa | Hành động gợi ý |
+| Metric | Meaning | Suggested Action |
 |---|---|---|
-| **First-pass validation success** | Bao nhiêu request được nhận ngay lần đầu | Cải thiện metadata, form và tài liệu field |
-| **Policy rejection by field** | Trường nào bị từ chối thường xuyên | Xem lại khả năng khám phá giới hạn và nhu cầu sản phẩm |
-| **Self-service completion rate** | Bao nhiêu thay đổi thông thường hoàn thành không cần ticket | Đánh giá mức trưởng thành của golden path |
-| **Exception frequency / expiry compliance** | Nhu cầu vượt chuẩn và tỷ lệ ngoại lệ được thu hồi đúng hạn | Cải tiến profile hoặc quy trình phê duyệt |
-| **Drift rate on protected fields** | Bao nhiêu cấu hình platform-owned bị thay ngoài luồng | Củng cố ownership và chính sách runtime |
-| **Change failure rate** | Bao nhiêu update hợp lệ khiến cấp phát hoặc vận hành lỗi | Tăng validation/plan/rollback |
-| **Time to Ready p50/p95** | Độ trễ từ yêu cầu được chấp nhận đến cấu hình hiệu lực sẵn sàng | Tối ưu provisioner và khả năng quan sát |
-| **Developer satisfaction** | Mức dễ hiểu default, giới hạn và lý do từ chối | Điều chỉnh giao diện và hợp đồng |
+| **First-pass validation success** | How many requests are accepted on the first try | Improve metadata, forms, and field docs |
+| **Policy rejection by field** | Which fields get rejected most often | Review limit discoverability and product needs |
+| **Self-service completion rate** | How many routine changes finish without tickets | Assess golden-path maturity |
+| **Exception frequency / expiry compliance** | Demand outside standards and on-time revocation rate | Improve profiles or approval workflows |
+| **Drift rate on protected fields** | How many platform-owned configs are edited out-of-band | Strengthen ownership and runtime policies |
+| **Change failure rate** | How many valid updates fail provisioning or operations | Strengthen validation/plans/rollbacks |
+| **Time to Ready p50/p95** | Latency from accepted request to ready effective config | Optimize provisioners and observability |
+| **Developer satisfaction** | Clarity of defaults, limits, and rejection reasons | Refine UI and contracts |
 
-Nên phân tách **rejection do chính sách**, **lỗi người dùng nhập**, **không có capability** và **lỗi backend**; gom mọi trường hợp thành “failure rate” sẽ khiến team không biết phải cải thiện UX hay vận hành.
+Separate **policy rejections**, **user input errors**, **missing capabilities**, and **backend errors**; lumping everything into a single "failure rate" prevents teams from knowing whether to fix UX or operations.
 
-Nếu một field bị yêu cầu vượt giới hạn liên tục, có hai khả năng cần khảo sát: developer chưa hiểu ràng buộc hoặc chính **sản phẩm platform thiếu một capability hữu ích**. Đo lường không chỉ nhằm tăng số request thành công mà còn giúp platform team quyết định có nên đưa nhu cầu mới vào lộ trình chuẩn hay không.
+If a field is repeatedly requested beyond its limits, investigate two possibilities: developers do not understand the constraint, or **the platform product is missing a useful capability**. Measurement is not only for raising request success rates—it also tells the platform team whether a new demand belongs on the golden path.
 
-## 18. Bài tập tình huống và gợi ý lời giải
+## 18. Case Study Exercise and Suggested Solution
 
-Một team làm **document-processor** muốn self-service một worker đọc hàng đợi nội bộ và xuất file PDF sang object storage. Yêu cầu ban đầu:
+A team building **document-processor** wants self-service for a worker that reads an internal queue and writes PDFs to object storage. Initial requirements:
 
-- Chạy từ 1 đến 3 replica.
-- Cần dung lượng CPU vừa phải; tăng workload theo hàng đợi.
-- Không nhận lưu lượng Internet.
-- Giữ file kết quả 60 ngày; dữ liệu phải được mã hóa.
-- Ở staging, nhóm muốn chọn một bucket name và subnet ID cụ thể vì quen dùng hệ thống cũ.
+- Run 1 to 3 replicas.
+- Moderate CPU capacity; scale workload by queue depth.
+- Receive no Internet traffic.
+- Retain output files for 60 days; data must be encrypted.
+- In staging, the team wants to choose a specific bucket name and subnet ID out of habit from a legacy system.
 
-Hãy thiết kế **hợp đồng tham số** gồm ba phần: developer-owned, platform-owned và generated outputs. Sau đó xác định:
+Design a **parameter contract** with three parts: developer-owned, platform-owned, and generated outputs. Then determine:
 
-1. Trường nào cho phép chọn trực tiếp, trường nào chỉ được chọn profile?
-2. Tại sao yêu cầu truyền raw subnet ID và tên bucket vật lý có thể bị từ chối?
-3. Khi minReplicas = 1 và maxReplicas = 3, cần validation gì nếu loại worker chỉ cho chạy tối đa hai concurrent job theo policy?
-4. Khi đổi retentionDays từ 60 sang 30, có thể áp dụng ngay không nếu đã có dữ liệu bị ràng buộc thời gian giữ?
-5. Khi platform cập nhật policy mã hóa, nguồn trạng thái mong muốn và cách quan sát nào chứng minh cấu hình mới đã hiệu lực?
+1. Which fields can be chosen directly, and which only via profiles?
+2. Why might passing a raw subnet ID and physical bucket name be rejected?
+3. With `minReplicas = 1` and `maxReplicas = 3`, what validation is needed if the worker type allows at most two concurrent jobs by policy?
+4. When changing `retentionDays` from 60 to 30, can it apply immediately if existing data is bound by retention periods?
+5. When the platform updates encryption policy, what source of desired state and observation proves the new configuration is active?
 
-### Một hướng thiết kế
+### One Design Approach
 
-**Developer-owned:** tên service, owner được xác thực, environment, worker profile, min/max replicas hợp lệ, subscription vào queue đã được cấp quyền, loại storage object-private và retention trong khoảng cho phép.
+**Developer-owned:** service name, verified owner, environment, worker profile, valid min/max replicas, subscription to an authorized queue, `object-private` storage type, and retention within allowed range.
 
-**Platform-owned:** vùng/network placement, subnet, workload identity, encryption, public-access block, binding queue/bucket, chính sách audit và hệ thống giám sát. Nếu hệ thống cần một tên bucket ổn định, có thể công bố **logical storage name** trong request, rồi platform tạo tên tài nguyên vật lý tránh trùng và phù hợp quy ước.
+**Platform-owned:** region/network placement, subnets, workload identity, encryption, public-access block, queue/bucket bindings, audit policies, and monitoring. If the system needs a stable bucket identifier, expose a **logical storage name** in the request, and let the platform generate a collision-free physical resource name following conventions.
 
-**Generated outputs:** service/queue/storage references, trạng thái provisioner, condition quyền truy cập và operation ID. Không công bố access key.
+**Generated outputs:** service/queue/storage references, provisioner status, access-permission conditions, and operation ID. Never expose access keys.
 
-Với **maxReplicas = 3**, kiểm tra xem “tối đa hai concurrent job” có thật sự ràng buộc số replica hay chỉ ràng buộc mức đồng thời ở worker/queue consumer. Không tự đồng nhất hai khái niệm: một replica có thể xử lý nhiều job hoặc một worker có thể không xử lý job nào. Hợp đồng phải chỉ rõ mô hình concurrency; chỉ chặn maxReplicas > 2 nếu đó đúng là quy tắc đã công bố.
+For **maxReplicas = 3**, verify whether "at most two concurrent jobs" constrains replica count or worker/queue consumer concurrency. Do not blindly equate the two concepts: one replica might process multiple jobs, or a worker might be idle. The contract must clarify the concurrency model; only block `maxReplicas > 2` if that is genuinely the published rule.
 
-Với **retention 60 → 30**, phải hiểu đó là lifecycle expiration hay minimum immutable retention, và liệu thay đổi có ảnh hưởng dữ liệu đã tồn tại không. Nếu gây xóa dữ liệu sớm, cần chặn hoặc yêu cầu quy trình có kiểm soát theo cam kết dữ liệu.
+For **retention 60 → 30**, determine whether it refers to lifecycle expiration or minimum immutable retention, and whether the change affects existing data. If it would cause premature data deletion, block it or require a governed workflow matching data commitments.
 
-## 19. Checklist nghiệm thu cho năng lực quản lý tham số
+## 19. Acceptance Checklist for Parameter Management Capabilities
 
-- [ ] Catalog công bố rõ khả năng tùy biến cho từng capability, profile và environment.
-- [ ] Mỗi field có kiểu, phạm vi, default, owner, mutability và tài liệu ngữ nghĩa.
-- [ ] Input model và cấu hình do platform kiểm soát là hai miền dữ liệu riêng.
-- [ ] API từ chối unknown field, raw provider configuration và trường thuộc sở hữu platform.
-- [ ] Defaulting/merge/null/patch có quy tắc nhất quán và có phiên bản.
-- [ ] Policy về quyền, quota, data residency, mạng, mã hóa và audit được thực thi phía backend.
-- [ ] Các ràng buộc giữa field, môi trường và backend được xác minh trước provision.
-- [ ] Quyết định không hợp lệ trả lỗi có mã, fieldPath và hành động khắc phục.
-- [ ] Requested, effective và observed configuration có thể được xem/đối chiếu theo quyền phù hợp.
-- [ ] Template, portal, API, CLI và GitOps áp dụng cùng contract và policy.
-- [ ] Mọi thay đổi được phân loại in-place, rollout, replace, migrate hoặc forbidden.
-- [ ] Cơ chế drift, emergency override, ngoại lệ có hạn dùng và audit được định nghĩa.
-- [ ] Không đưa secret vào output, log, trace hay cấu hình trả về cho user.
-- [ ] Có test cho bypass field, cross-field, policy, runtime effect, update và migration.
-- [ ] Có metric đánh giá mức độ tự phục vụ, rejection, drift, đổi cấu hình và trải nghiệm developer.
+- [ ] Catalog clearly publishes customizability for each capability, profile, and environment.
+- [ ] Each field has type, range, default, owner, mutability, and semantic documentation.
+- [ ] Input model and platform-controlled configuration are two separate data domains.
+- [ ] API rejects unknown fields, raw provider configurations, and platform-owned fields.
+- [ ] Defaulting/merge/null/patch follow consistent, versioned rules.
+- [ ] Policies for permissions, quotas, data residency, networking, encryption, and auditing are enforced on the backend.
+- [ ] Cross-field, environmental, and backend constraints are verified before provisioning.
+- [ ] Invalid decisions return errors with code, `fieldPath`, and remediation action.
+- [ ] Requested, effective, and observed configurations can be viewed/reconciled under appropriate permissions.
+- [ ] Templates, portal, API, CLI, and GitOps enforce the same contracts and policies.
+- [ ] Every change is classified as in-place, rollout, replace, migrate, or forbidden.
+- [ ] Drift handling, emergency overrides, time-bounded exceptions, and auditing are defined.
+- [ ] Secrets are excluded from outputs, logs, traces, and user-facing configs.
+- [ ] Tests cover field-bypass attempts, cross-field rules, policies, runtime effects, updates, and migrations.
+- [ ] Metrics measure self-service completion, rejections, drift, config changes, and developer experience.
 
-### Kết luận
+### Conclusion
 
-Quản lý tham số được phép tùy biến là **quyết định thiết kế sản phẩm**, không chỉ là định nghĩa vài field YAML. Developer cần khả năng tự phục vụ đúng nhu cầu qua service catalog, template và API. Platform team cần giữ quyền kiểm soát những cấu hình ảnh hưởng đến bảo mật, vận hành, chi phí và độ tin cậy.
+Managing customizable parameters is a **product design decision**, not merely defining a few YAML fields. Developers need self-service tailored to their needs via the service catalog, templates, and APIs. The platform team needs to retain control over configurations that affect security, operations, cost, and reliability.
 
-Khi hợp đồng công bố rõ giá trị nào được chọn, giá trị nào được sinh, ranh giới chính sách, cách xử lý cập nhật và nguồn của cấu hình hiệu lực, nền tảng có thể mở rộng self-service mà vẫn giữ được các lộ trình triển khai chuẩn và khả năng vận hành nhất quán.
+When contracts explicitly state what can be chosen, what is generated, policy boundaries, update semantics, and effective-config provenance, the platform can scale self-service while maintaining standardized deployment paths and consistent operability.

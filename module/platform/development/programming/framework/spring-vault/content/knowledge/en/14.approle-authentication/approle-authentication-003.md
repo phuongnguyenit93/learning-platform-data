@@ -1,63 +1,63 @@
-# Cung cấp trực tiếp RoleId và SecretId
+# Directly Providing RoleId and SecretId
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Xác thực AppRole** của **SPRING_VAULT**, bài này tập trung vào trường hợp ứng dụng Java **đã nhận được RoleID và SecretID từ hệ thống triển khai** và cung cấp trực tiếp hai giá trị đó cho Spring Vault bằng:
+In the **AppRole Authentication** chapter of **SPRING_VAULT**, this lesson focuses on the case where a Java application **already receives a RoleID and SecretID from the deployment system** and provides both values directly to Spring Vault via:
 
 ~~~java
 .roleId(RoleId.provided(roleId))
 .secretId(SecretId.provided(secretId))
 ~~~
 
-Đây là một cách cấu hình `AppRoleAuthenticationOptions` để `AppRoleAuthentication` có thể đăng nhập HashiCorp Vault, lấy client token và cho `VaultTemplate` truy cập KV secrets, Transit hoặc PKI theo chính sách phân quyền. Bài làm rõ ý nghĩa của “cung cấp trực tiếp”, cách lấy và chuyển giao credential, cách viết ứng dụng hoàn chỉnh, giới hạn vòng đời và các lỗi thường gặp.
+This is one way to configure `AppRoleAuthenticationOptions` so `AppRoleAuthentication` can log in to HashiCorp Vault, obtain a client token, and let `VaultTemplate` access KV secrets, Transit, or PKI according to authorization policies. This lesson clarifies what "directly provided" means, how credentials are retrieved and handed off, how to write a complete application, lifecycle limits, and common errors.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chính xác **RoleID, SecretID và client token** có vai trò gì khi Java đăng nhập bằng AppRole.
-- Phân biệt **`provided(...)`** với cơ chế `pull(...)` và `wrapped(...)`; biết lúc nào chọn cung cấp trực tiếp.
-- Cấu hình một AppRole với policy tối thiểu, chuyển RoleID/SecretID tới ứng dụng qua kênh được quản lý và triển khai `AbstractVaultConfiguration`.
-- Đọc dữ liệu từ KV v2 bằng `VaultTemplate` mà không dùng token quản trị trong ứng dụng.
-- Phát hiện tình huống SecretID hết hạn, hết lượt dùng, bị lộ, token hết hạn hoặc token không đủ quyền.
+- Explain the exact roles of **RoleID, SecretID, and the client token** when Java authenticates via AppRole.
+- Distinguish **`provided(...)`** from `pull(...)` and `wrapped(...)`, and know when to choose direct provisioning.
+- Configure an AppRole with a minimal policy, pass RoleID/SecretID to the application over a managed channel, and implement `AbstractVaultConfiguration`.
+- Read data from KV v2 using `VaultTemplate` without placing an admin token inside the application.
+- Detect situations where a SecretID is expired, exhausted, or exposed, or when a token expires or lacks permissions.
 
-Ví dụ dùng Vault dev/lab và Spring Vault **4.1.x** với Java 17 trở lên. Tùy phiên bản Spring Vault, một vài constructor có thể khác; nên kiểm tra Javadoc của bản dependency đang chạy. Những giá trị TTL, tên role và path trong bài chỉ là ví dụ có thể thay đổi. Không đưa credential thực vào mã nguồn, Git hoặc log.
+The examples use a dev/lab Vault and Spring Vault **4.1.x** with Java 17 or later. Depending on your Spring Vault version, some constructors may differ; check the Javadoc for your dependency version. All TTLs, role names, and paths in this lesson are illustrative and configurable. Never put real credentials into source code, Git, or logs.
 
-## 1. “Cung cấp trực tiếp” nghĩa là gì?
+## 1. What Does "Directly Provided" Mean?
 
-Giả sử ứng dụng `invoice-worker` chạy trong một môi trường triển khai nội bộ. Một **provisioner** có quyền quản lý AppRole ở Vault sẽ đọc RoleID và phát SecretID. Provisioner chuyển hai giá trị tới instance ứng dụng qua kênh tin cậy như secret injection hoặc file mount có quyền truy cập hạn chế. Ứng dụng **không cần tự gọi API quản trị để tạo SecretID**; nó nhận giá trị rồi đăng nhập.
+Suppose the `invoice-worker` application runs in an internal deployment environment. A **provisioner** with AppRole management privileges in Vault reads the RoleID and issues a SecretID. The provisioner delivers those two values to the application instance over a trusted channel such as secret injection or a permission-restricted file mount. The application **does not need to call admin APIs itself to generate a SecretID**; it receives the values and logs in.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
     participant Ops as Vault admin / provisioner
     participant Vault as HashiCorp Vault
-    participant Deploy as Hệ thống triển khai
+    participant Deploy as Deployment system
     participant Java as Spring Vault / Java
     participant KV as KV v2
-    Ops->>Vault: Cấu hình role và policy
-    Ops->>Vault: Đọc RoleID, tạo SecretID
+    Ops->>Vault: Configure role and policy
+    Ops->>Vault: Read RoleID, create SecretID
     Vault-->>Ops: RoleID + SecretID
-    Ops->>Deploy: Phân phối credential an toàn
+    Ops->>Deploy: Distribute credentials securely
     Deploy-->>Java: VAULT_ROLE_ID, VAULT_SECRET_ID
     Java->>Java: RoleId.provided + SecretId.provided
     Java->>Vault: POST /v1/auth/approle/login
     Vault-->>Java: client_token + TTL + policies
-    Java->>KV: Đọc secret bằng client_token
-    KV-->>Java: Dữ liệu hoặc lỗi ACL
+    Java->>KV: Read secret using client_token
+    KV-->>Java: Data or ACL error
 ~~~
 
-**Ba khái niệm phải tách biệt:**
+**Three concepts must be kept separate:**
 
-| Thành phần | Ai cấp / quản lý? | Dùng ở đâu? | Có thể sử dụng để đọc KV trực tiếp? |
+| Component | Who Issues / Manages It? | Where Is It Used? | Can It Read KV Directly? |
 | --- | --- | --- | --- |
-| **RoleID** | Vault tạo cho AppRole; provisioner đọc và chuyển cho workload | Trường `role_id` của yêu cầu AppRole login | **Không** |
-| **SecretID** | Vault phát cho AppRole hoặc nhận SecretID tùy chỉnh; provisioner chuyển cho workload | Trường `secret_id` của yêu cầu AppRole login | **Không** |
-| **Client token** | Vault cấp sau khi login thành công | Header `X-Vault-Token` của các request tiếp theo | **Có**, trong phạm vi policy, TTL và ràng buộc token |
+| **RoleID** | Created by Vault for the AppRole; read and passed to the workload by the provisioner | `role_id` field of the AppRole login request | **No** |
+| **SecretID** | Generated by Vault for the AppRole or registered as a custom SecretID; passed to the workload by the provisioner | `secret_id` field of the AppRole login request | **No** |
+| **Client token** | Issued by Vault after a successful login | `X-Vault-Token` header of subsequent requests | **Yes**, within token policies, TTL, and constraints |
 
-RoleID luôn bắt buộc ở AppRole login. Với cấu hình mặc định `bind_secret_id=true`, SecretID cũng bắt buộc. RoleID không thay thế SecretID, và SecretID không phải Vault token. Token do Vault cấp mới mang policy cho các endpoint KV, Transit hoặc PKI.
+RoleID is always required at AppRole login. With the default `bind_secret_id=true`, SecretID is also required. RoleID does not replace SecretID, and SecretID is not a Vault token. Only the token issued by Vault carries policies for KV, Transit, or PKI endpoints.
 
-### 1.1. Cách “provided” hoạt động
+### 1.1. How "provided" Works
 
-`AppRoleAuthenticationOptions.RoleId.provided(String)` và `AppRoleAuthenticationOptions.SecretId.provided(String)` nhận **chuỗi credential đã có**. Spring Vault giữ các giá trị trong đối tượng cấu hình để dùng khi login. API này **không tự tạo** RoleID, SecretID và **không tự xoay vòng** credential.
+`AppRoleAuthenticationOptions.RoleId.provided(String)` and `AppRoleAuthenticationOptions.SecretId.provided(String)` accept **existing credential strings**. Spring Vault retains these values in the configuration object for use at login. This API **does not generate** RoleIDs or SecretIDs and **does not automatically rotate** credentials.
 
 ~~~java
 String roleId = obtainRoleIdFromTrustedSource();
@@ -70,42 +70,42 @@ AppRoleAuthenticationOptions options =
                 .build();
 ~~~
 
-Hai hàm `obtain...FromTrustedSource()` là chỗ tích hợp với nền tảng triển khai của bạn, không phải API Spring Vault. Ví dụ hoàn chỉnh bên dưới sẽ dùng biến môi trường cho lab. `.build()` chỉ tạo options, còn `AppRoleAuthentication.login()` mới thực hiện request xác thực.
+The two `obtain...FromTrustedSource()` helpers represent integration points with your deployment platform, not Spring Vault APIs. The complete example below uses environment variables for the lab. `.build()` only creates the options object, while `AppRoleAuthentication.login()` actually performs the authentication request.
 
-### 1.2. Khi nào nên dùng `provided(...)`?
+### 1.2. When Should You Use `provided(...)`?
 
-- Provisioner đã cấp RoleID/SecretID và có cơ chế secret injection tại thời điểm khởi động.
-- Ứng dụng không được cấp token có quyền đọc/cấp phát credential AppRole.
-- Workload có vòng đời phù hợp với TTL và giới hạn số lần sử dụng SecretID, hoặc có quy trình cấp credential mới khi restart.
-- Môi trường triển khai có thể quản lý quyền truy cập, audit và rotation của credential.
+- The provisioner has already issued RoleID/SecretID and has a startup secret-injection mechanism.
+- The application is not granted a token with permission to read or issue AppRole credentials.
+- The workload's lifecycle aligns with the SecretID TTL and usage limits, or a mechanism exists to issue fresh credentials on restart.
+- The deployment environment can manage access control, auditing, and credential rotation.
 
-Nếu hệ thống muốn ứng dụng **tự lấy SecretID** bằng một bootstrap Vault token, đó là `SecretId.pull(...)`, với rủi ro và quyền ACL khác. Nếu môi trường chuyển giao **wrapping token chỉ dùng một lần** rồi mới unwrap lấy SecretID, đó là `SecretId.wrapped(...)`. `provided(...)` không nhận wrapping token thay cho SecretID: truyền wrapping token vào `SecretId.provided(...)` sẽ khiến login không hợp lệ.
+If the system wants the application to **fetch its own SecretID** using a bootstrap Vault token, that is `SecretId.pull(...)`, which carries different risks and ACL requirements. If the environment delivers a **single-use wrapping token** that must be unwrapped to obtain the SecretID, that is `SecretId.wrapped(...)`. `provided(...)` does not accept a wrapping token in place of a SecretID: passing a wrapping token to `SecretId.provided(...)` will cause login to fail.
 
-## 2. Chuẩn bị Vault: policy, role và dữ liệu thử nghiệm
+## 2. Preparing Vault: Policy, Role, and Test Data
 
-Các lệnh phần này chỉ chạy bởi **Vault admin/provisioner** trong môi trường lab. Giả sử Vault đã init/unseal, CLI có token đủ quyền quản trị và `VAULT_ADDR` trỏ tới Vault dev.
+Commands in this section are executed only by the **Vault admin/provisioner** in a lab environment. Assume Vault is initialized/unsealed, the CLI holds a token with sufficient admin privileges, and `VAULT_ADDR` points to the dev Vault.
 
-### Bước 1. Kích hoạt AppRole và KV v2
+### Step 1. Enable AppRole and KV v2
 
 ~~~bash
-# Địa chỉ HTTP chỉ dùng trong local lab.
+# HTTP address for local lab use only.
 export VAULT_ADDR="http://127.0.0.1:8200"
 
-# Chỉ chạy nếu AppRole chưa được mount tại auth/approle:
+# Run only if AppRole is not already mounted at auth/approle:
 vault auth enable approle
 
-# Chỉ chạy nếu KV v2 chưa được mount tại secret/:
+# Run only if KV v2 is not already mounted at secret/:
 vault secrets enable -path=secret -version=2 kv
 
-# Secret giả dùng để kiểm tra. Không đặt dữ liệu sản xuất vào shell history.
+# Dummy secret for testing. Never place production data into shell history.
 vault kv put secret/apps/invoice-worker greeting="vault-ready"
 ~~~
 
-Nếu mount đã tồn tại, lệnh enable sẽ báo lỗi trùng; hãy kiểm tra cấu hình hiện có và bỏ qua lệnh bật trùng, không tạo nhiều mount ngoài ý muốn.
+If the mount already exists, the enable command will report a duplicate error; inspect existing mounts and skip the duplicate enable command instead of creating unintended extra mounts.
 
-### Bước 2. Tạo policy chỉ đọc đúng một secret
+### Step 2. Create a Policy Allowing Reads on Exactly One Secret
 
-Tạo tệp `invoice-worker-read.hcl` trên máy quản trị:
+Create `invoice-worker-read.hcl` on the admin machine:
 
 ~~~hcl
 path "secret/data/apps/invoice-worker" {
@@ -113,15 +113,15 @@ path "secret/data/apps/invoice-worker" {
 }
 ~~~
 
-Ghi policy vào Vault:
+Write the policy into Vault:
 
 ~~~bash
 vault policy write invoice-worker-read invoice-worker-read.hcl
 ~~~
 
-Path `secret/data/apps/invoice-worker` là **API path của KV v2**. CLI `vault kv get secret/apps/invoice-worker` và lời gọi `opsForKeyValue("secret", KV_2).get("apps/invoice-worker")` đều tương ứng với dữ liệu đó. Không cấp `create`, `update`, `delete` hoặc quyền quản trị AppRole cho workload chỉ cần đọc.
+The path `secret/data/apps/invoice-worker` is the **KV v2 API path**. Both the CLI `vault kv get secret/apps/invoice-worker` and the Java call `opsForKeyValue("secret", KV_2).get("apps/invoice-worker")` target that data. Do not grant `create`, `update`, `delete`, or AppRole administrative permissions to a read-only workload.
 
-### Bước 3. Tạo role với giới hạn nhận biết được
+### Step 3. Create the Role with Observable Limits
 
 ~~~bash
 vault write auth/approle/role/invoice-worker \
@@ -137,52 +137,52 @@ vault write auth/approle/role/invoice-worker \
 vault read auth/approle/role/invoice-worker
 ~~~
 
-Các lựa chọn trên có nghĩa:
+These settings mean:
 
-- AppRole yêu cầu **RoleID và SecretID** khi login.
-- SecretID mới có thời hạn tối đa 20 phút và được dùng đăng nhập nhiều nhất 3 lần.
-- Client token có TTL ban đầu được cấu hình là 15 phút, chịu giới hạn gia hạn tối đa và các giới hạn chung của Vault. `token_type=service` phù hợp khi có nhu cầu quản lý/gia hạn phiên.
-- Token gắn policy `invoice-worker-read`; `token_num_uses=0` không giới hạn số request được gửi bằng token trong TTL.
-- TTL của SecretID **không phải** TTL của token. SecretID hết hạn không lập tức vô hiệu một token đã phát hành, nhưng việc login mới bằng SecretID đó sẽ thất bại.
+- The AppRole requires both **RoleID and SecretID** at login.
+- A new SecretID is valid for at most 20 minutes and can be used to log in at most 3 times.
+- The client token has an initial configured TTL of 15 minutes, subject to the maximum renewal limit and global Vault bounds. `token_type=service` is appropriate when session management/renewal is desired.
+- The token carries the `invoice-worker-read` policy; `token_num_uses=0` imposes no limit on the number of requests sent with the token during its TTL.
+- The SecretID's TTL **is not** the token's TTL. SecretID expiration does not immediately invalidate an already-issued token, though new logins with that SecretID will fail.
 
-Đây là cấu hình cho bài tập ngắn. Một service lâu dài cần cơ chế cấp SecretID mới khi token không thể gia hạn hoặc instance khởi động lại. Trong production nên xem xét CIDR ràng buộc role/token, token policy và mức TTL theo kiến trúc mạng thực tế.
+This configuration is for a short lab exercise. A long-running service needs a mechanism to issue new SecretIDs when tokens can no longer be renewed or instances restart. In production, evaluate role/token CIDR bounds, token policies, and TTL levels according to your real network architecture.
 
-### Bước 4. Lấy RoleID và sinh SecretID
+### Step 4. Read RoleID and Generate SecretID
 
-Trong một terminal quản trị của lab:
+In a lab admin terminal:
 
 ~~~bash
-# RoleID gắn với role "invoice-worker".
+# RoleID bound to the "invoice-worker" role.
 vault read -field=role_id auth/approle/role/invoice-worker/role-id
 
-# Mỗi lần chạy lệnh này có thể phát một SecretID mới.
+# Each run of this command can generate a new SecretID.
 vault write -f auth/approle/role/invoice-worker/secret-id
 ~~~
 
-Kết quả của lệnh thứ hai thường chứa `secret_id`, `secret_id_accessor`, `secret_id_ttl` và `secret_id_num_uses`. **SecretID accessor** dùng để tra cứu hoặc hủy credential qua endpoint quản trị, không thể dùng thay SecretID khi login.
+The second command's output typically includes `secret_id`, `secret_id_accessor`, `secret_id_ttl`, and `secret_id_num_uses`. The **SecretID accessor** is used to inspect or destroy the credential via administrative endpoints and cannot substitute for the SecretID at login.
 
-RoleID thường ổn định, còn SecretID là credential cần bảo mật chặt chẽ và có thể phát riêng theo từng instance. Trong môi trường thật, hạn chế in SecretID ra terminal; provisioner nên nhận response qua API và chuyển trực tiếp bằng kênh bảo vệ. Token quản trị hoặc token có quyền tạo SecretID **không được đưa cho JVM** nếu workload chỉ sử dụng chế độ `provided`.
+RoleID is usually stable, whereas SecretID is a sensitive credential that should be tightly protected and can be issued per instance. In real environments, avoid printing SecretIDs to a terminal; the provisioner should receive the API response directly and transmit it over a protected channel. Admin tokens or tokens with permission to create SecretIDs **must never be given to the JVM** when the workload uses `provided` mode.
 
-## 3. Cấp trực tiếp credential cho ứng dụng
+## 3. Directly Supplying Credentials to the Application
 
-### 3.1. Hình thức truyền giá trị
+### 3.1. Delivery Mechanisms
 
-Ứng dụng chỉ cần nhận được hai chuỗi trước lúc khởi tạo `ClientAuthentication`. Có một số cơ chế thường gặp:
+The application simply needs to receive the two strings before constructing `ClientAuthentication`. Common mechanisms include:
 
-| Hình thức | Ưu điểm | Rủi ro / điều kiện vận hành |
+| Mechanism | Advantages | Risks / Operational Conditions |
 | --- | --- | --- |
-| **Biến môi trường** do orchestrator inject | Dễ tích hợp với `System.getenv(...)`, không cần SDK khác | Có thể lộ qua process inspection, diagnostic dump hoặc trang quản trị triển khai nếu phân quyền sai |
-| **Secret file mount** với quyền đọc hạn chế | Không cần đưa credential vào command line, dễ thay file theo chính sách nền tảng | Phải quản lý owner, permission, đường dẫn mount và việc ứng dụng reload |
-| **Broker/sidecar cung cấp khi startup** | Có thể cấp credential riêng cho từng replica và ghi nhận audit | Cần xử lý broker mất kết nối, TTL và cơ chế refresh |
-| **Cấu hình ứng dụng tĩnh chứa giá trị thật** | Đơn giản khi thử tay | Không phù hợp production; dễ rò rỉ qua Git, image, backup hoặc artifact |
+| **Environment variables** injected by an orchestrator | Easy integration with `System.getenv(...)`, no extra SDK needed | Can leak via process inspection, diagnostic dumps, or deployment dashboards if permissions are misconfigured |
+| **Secret file mount** with restricted read permissions | Keeps credentials off command lines, easy to swap files per platform policy | Must manage ownership, permissions, mount paths, and application reload behavior |
+| **Broker/sidecar supplied at startup** | Can issue per-replica credentials and record audits | Must handle broker unavailability, TTLs, and refresh flows |
+| **Static application config containing real values** | Simple for manual testing | Unsuitable for production; easily leaked through Git, images, backups, or artifacts |
 
-**Quan trọng:** “provided” mô tả cách **Spring Vault nhận giá trị**, không bắt buộc credential phải được hard-code. Với Java, tham số của `provided(String)` có thể được nạp từ biến môi trường, file mount hoặc một adapter tới secret broker.
+**Important:** "provided" describes **how Spring Vault receives the values**, not a requirement to hard-code credentials. In Java, the argument to `provided(String)` can be loaded from environment variables, mounted files, or an adapter to a secret broker.
 
-Trong ví dụ dưới, môi trường chạy ứng dụng phải cấp hai biến **`VAULT_ROLE_ID`** và **`VAULT_SECRET_ID`** một cách an toàn. Không chép giá trị thực vào `application.yml`, `Dockerfile`, `pom.xml` hay mã test.
+In the example below, the runtime environment must securely supply **`VAULT_ROLE_ID`** and **`VAULT_SECRET_ID`**. Never copy real values into `application.yml`, `Dockerfile`, `pom.xml`, or test code.
 
-### 3.2. Thử đăng nhập bằng CLI trước khi chạy Java
+### 3.2. Testing Login with the CLI Before Running Java
 
-Trong lab bảo mật, có thể dùng CLI để xác nhận cặp credential được cấp thuộc đúng role:
+In a secure lab, you can use the CLI to confirm that the issued credential pair belongs to the expected role:
 
 ~~~bash
 vault write auth/approle/login \
@@ -190,9 +190,9 @@ vault write auth/approle/login \
   secret_id="<SECRET_ID_LAB>"
 ~~~
 
-Kết quả thành công có token, TTL và policy. Lệnh trên minh họa payload, không nên dùng nguyên dạng có credential thật trên terminal dùng chung vì command line/history có thể bị quan sát. Nếu đã thử login bằng SecretID bị giới hạn lượt, mỗi lần thành công **tiêu thụ một lượt**; hãy phát SecretID mới cho lần chạy Java tiếp theo.
+A successful result includes a token, TTL, and policies. This command illustrates the payload; do not run it verbatim with real credentials on a shared terminal because command lines and shell history can be observed. If you test login with a use-limited SecretID, each successful login **consumes one use**; generate a fresh SecretID for the subsequent Java run.
 
-HTTP request tương đương:
+Equivalent HTTP request:
 
 ~~~http
 POST /v1/auth/approle/login HTTP/1.1
@@ -204,13 +204,13 @@ Content-Type: application/json
 }
 ~~~
 
-Bước login không cần token quản trị trong header. Nếu role có ràng buộc CIDR, địa chỉ IP mà Vault nhìn thấy cũng phải hợp lệ.
+The login step does not require an admin token in the header. If the role has CIDR constraints, the source IP seen by Vault must also match.
 
-## 4. Cấu hình Spring Vault với `RoleId.provided` và `SecretId.provided`
+## 4. Configuring Spring Vault with `RoleId.provided` and `SecretId.provided`
 
-### 4.1. Cấu hình `ClientAuthentication` hoàn chỉnh
+### 4.1. Complete `ClientAuthentication` Configuration
 
-Với Spring Vault Core dùng Spring Context, `AbstractVaultConfiguration` cung cấp các bean nền tảng, trong đó có `VaultTemplate` và `SessionManager`. Ứng dụng hiện thực hai method `vaultEndpoint()` và `clientAuthentication()`:
+With Spring Vault Core and Spring Context, `AbstractVaultConfiguration` registers core beans including `VaultTemplate` and `SessionManager`. The application implements `vaultEndpoint()` and `clientAuthentication()`:
 
 ~~~java
 package example.vault;
@@ -231,7 +231,7 @@ public class InvoiceVaultConfiguration extends AbstractVaultConfiguration {
 
     @Override
     public VaultEndpoint vaultEndpoint() {
-        // Production: HTTPS và trust CA/TLS phù hợp với hệ thống Vault.
+        // Production: HTTPS and CA/TLS trust appropriate for your Vault cluster.
         URI uri = URI.create(requiredEnv("VAULT_ADDR"));
         return VaultEndpoint.from(uri);
     }
@@ -262,34 +262,34 @@ public class InvoiceVaultConfiguration extends AbstractVaultConfiguration {
 }
 ~~~
 
-Các điểm mấu chốt:
+Key takeaways:
 
-1. `RoleId.provided(roleId)` chỉ đưa **giá trị RoleID** vào options; không gọi Vault endpoint `role-id`.
-2. `SecretId.provided(secretId)` chỉ đưa **giá trị SecretID** vào options; không gọi Vault endpoint tạo `secret-id`.
-3. `.path("approle")` chỉ rõ **mount path của auth method**. Nếu Vault mount ở `auth/team-approle/`, sử dụng `.path("team-approle")`. Không truyền `auth/approle` hoặc URL đầy đủ vào `path`.
-4. Không cần `.appRole("invoice-worker")` cho trường hợp cả hai credential đều `provided`. Khi login, Vault dựa trên `role_id` để chọn role; tên `invoice-worker` chỉ cần cho các endpoint quản lý/cấp credential.
-5. `AppRoleAuthentication` là `ClientAuthentication`; `vaultClient()` là API client được Spring Vault cung cấp trong phiên bản tham chiếu. Ở phiên bản Spring Vault cũ hơn, constructor có thể nhận `RestOperations`; hãy kiểm tra API của phiên bản dự án.
+1. `RoleId.provided(roleId)` only puts the **RoleID value** into options; it does not call Vault's `role-id` endpoint.
+2. `SecretId.provided(secretId)` only puts the **SecretID value** into options; it does not call Vault's `secret-id` creation endpoint.
+3. `.path("approle")` specifies the **auth method mount path**. If Vault mounts AppRole at `auth/team-approle/`, use `.path("team-approle")`. Do not pass `auth/approle` or a full URL to `path`.
+4. `.appRole("invoice-worker")` is not needed when both credentials are `provided`. During login, Vault uses `role_id` to look up the role; the `invoice-worker` name is only required for management/credential-issuing endpoints.
+5. `AppRoleAuthentication` implements `ClientAuthentication`; `vaultClient()` is the client API provided by Spring Vault in the reference version. In older Spring Vault versions, the constructor may accept `RestOperations`; verify your project version's API.
 
-Đoạn code chỉ tạo object và cấu hình bean; thông thường **không cần tự gọi `clientAuthentication.login()`** trong `@PostConstruct` hay mỗi lần xử lý request. `SessionManager` sẽ lấy token khi cần và quản lý phiên theo loại token/trạng thái phù hợp.
+This code only creates objects and configures beans; normally **you do not call `clientAuthentication.login()` manually** inside `@PostConstruct` or on every request. `SessionManager` acquires a token when needed and manages the session according to the token type and state.
 
-### 4.2. Giải thích một request đăng nhập
+### 4.2. Explaining a Login Request
 
-Khi Spring Vault cần phiên, `AppRoleAuthentication` dùng hai chuỗi đã được cung cấp để gửi request tương đương:
+When Spring Vault needs a session, `AppRoleAuthentication` uses the two provided strings to send a request equivalent to:
 
 ~~~json
 {
-  "role_id": "gia-tri-RoleID-tu-runtime",
-  "secret_id": "gia-tri-SecretID-tu-runtime"
+  "role_id": "RoleID-value-from-runtime",
+  "secret_id": "SecretID-value-from-runtime"
 }
 ~~~
 
-Vault xác thực cặp credential và các ràng buộc trên role, sau đó trả về response có `auth.client_token` và thông tin như TTL, khả năng gia hạn, token policies. `SessionManager` nhận token để các request tiếp theo của `VaultTemplate` dùng token đó.
+Vault validates the credential pair and role constraints, then returns a response containing `auth.client_token` along with metadata such as TTL, renewability, and token policies. `SessionManager` receives this token so subsequent `VaultTemplate` requests can use it.
 
-**Lưu ý:** Spring Vault lưu chuỗi credential đã nạp trong cấu hình `provided`; việc thay biến môi trường hay file mount sau khi object được tạo không tự làm bean đọc lại giá trị. Phải có cơ chế tái tạo/refresh cấu hình hoặc cấp credential từ nguồn thay đổi được nếu muốn rotation khi JVM vẫn chạy.
+**Note:** Spring Vault holds the loaded credential strings inside the `provided` configuration; changing an environment variable or mounted file after the object is constructed does not cause the bean to automatically re-read those values. You must refresh/recreate the configuration or source credentials dynamically if you want rotation while the JVM stays running.
 
-### 4.3. Đọc KV v2 bằng `VaultTemplate`
+### 4.3. Reading KV v2 with `VaultTemplate`
 
-Ví dụ một service nhận `VaultTemplate` từ Spring và đọc secret giả đã ghi ở bước chuẩn bị:
+Example service that receives `VaultTemplate` from Spring and reads the dummy secret created during setup:
 
 ~~~java
 package example.vault;
@@ -331,19 +331,19 @@ public class InvoiceGreetingService {
 }
 ~~~
 
-Gọi `greeting()` trong môi trường lab sẽ trả chuỗi `vault-ready` nếu KV đã có dữ liệu và AppRole token mang đúng policy. Không log dữ liệu secret thật hoặc đưa nó ra HTTP response chỉ để chứng minh Vault hoạt động.
+Calling `greeting()` in the lab environment returns `vault-ready` if KV holds the data and the AppRole token has the right policy. Never log real secret data or return it in an HTTP response merely to prove Vault works.
 
-Ở góc nhìn authorization, `VaultTemplate` cần quyền `read` trên **`secret/data/apps/invoice-worker`**, dù Java sử dụng logical path `apps/invoice-worker` và mount `secret`. Đăng nhập thành công không cấp tự động quyền đọc mọi path.
+From an authorization standpoint, `VaultTemplate` requires `read` permission on **`secret/data/apps/invoice-worker`**, even though Java passes the logical path `apps/invoice-worker` and mount `secret`. A successful login does not automatically grant read access to all paths.
 
-### 4.4. Trường hợp dùng Spring Cloud Vault
+### 4.4. When Using Spring Cloud Vault
 
-Nếu dự án dùng **Spring Cloud Vault**, framework có cơ chế cấu hình `spring.cloud.vault.authentication=APPROLE` và các thuộc tính `spring.cloud.vault.app-role.role-id`, `spring.cloud.vault.app-role.secret-id`. Đây là lớp tích hợp khác với cấu hình `AbstractVaultConfiguration` đang minh họa. Chỉ dùng property phù hợp với dependency hiện có; `spring.cloud.vault.*` không tự có tác dụng nếu dự án chỉ cài `spring-vault-core`.
+If the project uses **Spring Cloud Vault**, the framework supports `spring.cloud.vault.authentication=APPROLE` and properties such as `spring.cloud.vault.app-role.role-id` and `spring.cloud.vault.app-role.secret-id`. That is a different integration layer from the `AbstractVaultConfiguration` setup shown here. Only use properties that match your dependencies; `spring.cloud.vault.*` has no effect if the project only includes `spring-vault-core`.
 
-## 5. Mở rộng: truyền credential từ file được bảo vệ
+## 5. Extension: Passing Credentials from Protected Files
 
-Với môi trường inject credential vào file, một phương án vẫn dùng **`provided(String)`** là nạp giá trị file thay vì `System.getenv()`.
+In environments that inject credentials as files, one approach that still uses **`provided(String)`** is reading values from files instead of `System.getenv()`.
 
-Ví dụ mã thay thế chỗ lấy `roleId` và `secretId`:
+Example helper replacing how `roleId` and `secretId` are loaded:
 
 ~~~java
 import java.io.IOException;
@@ -353,8 +353,8 @@ import java.nio.file.Path;
 
 private static String readCredentialFile(Path path) {
     try {
-        // Chỉ dùng nếu định dạng SecretID/RoleID của hệ thống không có
-        // whitespace có ý nghĩa; strip() bỏ newline do secret mount thêm.
+        // Use only if your RoleID/SecretID format has no significant
+        // whitespace; strip() removes trailing newlines added by secret mounts.
         String value = Files.readString(path, StandardCharsets.UTF_8).strip();
         if (value.isEmpty()) {
             throw new IllegalStateException(
@@ -367,147 +367,147 @@ private static String readCredentialFile(Path path) {
     }
 }
 
-// Trong clientAuthentication():
+// Inside clientAuthentication():
 // String roleId = readCredentialFile(Path.of("/run/secrets/vault-role-id"));
 // String secretId = readCredentialFile(Path.of("/run/secrets/vault-secret-id"));
 // ... roleId(RoleId.provided(roleId)), secretId(SecretId.provided(secretId))
 ~~~
 
-Dùng file mount cho ứng dụng chạy container đòi hỏi bảo vệ namespace, filesystem permissions, truy cập backup và logging. File chứa SecretID phải giới hạn chỉ cho process cần sử dụng; không để mọi container trong pod hoặc mọi người dùng trên host đều đọc được.
+Using file mounts for containerized applications requires protecting namespaces, filesystem permissions, backup access, and logging. Files holding SecretIDs must be readable only by the intended process; do not allow every container in a pod or every user on the host to read them.
 
-Ví dụ này chỉ đọc file **một lần khi khởi tạo bean**. Việc secret volume tự cập nhật không bảo đảm AppRoleAuthentication đang chạy có credential mới; quy trình rotation cần phối hợp reload/restart hoặc thiết kế lại cơ chế cấp phát.
+This example reads files **only once during bean initialization**. Updating the secret volume on disk does not guarantee the running `AppRoleAuthentication` has the new credentials; rotation must coordinate a reload/restart or use a dynamic provisioning design.
 
-## 6. Vòng đời SecretID khi dùng `provided`
+## 6. SecretID Lifecycle When Using `provided`
 
-Chế độ `provided` dễ hiểu nhưng giới hạn TTL/lượt dùng có tác động lớn đến khả năng khởi động lại.
+`provided` mode is straightforward, but TTL and use-count limits strongly affect restart behavior.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng nhận RoleID + SecretID"] --> B["Spring Vault login"]
-    B --> C{"Credential và ràng buộc hợp lệ?"}
-    C -- Không --> D["Login thất bại; cấp lại credential"]
-    C -- Có --> E["Vault cấp client token"]
-    E --> F["VaultTemplate dùng token đọc secret"]
-    F --> G{"Token còn hiệu lực?"}
-    G -- Có --> F
-    G -- Cần renew --> H{"Token renewable và còn giới hạn gia hạn?"}
-    H -- Có --> I["SessionManager renew token"]
+    A["Application receives RoleID + SecretID"] --> B["Spring Vault login"]
+    B --> C{"Credentials and constraints valid?"}
+    C -- No --> D["Login fails; issue new credentials"]
+    C -- Yes --> E["Vault issues client token"]
+    E --> F["VaultTemplate reads secrets with token"]
+    F --> G{"Token still valid?"}
+    G -- Yes --> F
+    G -- Needs renewal --> H{"Token renewable and within max TTL?"}
+    H -- Yes --> I["SessionManager renews token"]
     I --> F
-    H -- Không --> J["Cần AppRole login mới"]
-    G -- Hết hạn / bị revoke --> J
+    H -- No --> J["New AppRole login required"]
+    G -- Expired / revoked --> J
     J --> B
 ~~~
 
-Bảng minh họa với role `secret_id_ttl=20m` và `secret_id_num_uses=3`:
+Illustrative table for a role with `secret_id_ttl=20m` and `secret_id_num_uses=3`:
 
-| Tình huống | Kết quả cần kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Login lần 1 bằng SecretID hợp lệ | Nhận client token; SecretID còn tối đa 2 lượt login và vẫn chịu TTL 20 phút |
-| Đọc KV 10 lần bằng **cùng client token** | Không tiêu thụ 10 lượt SecretID; token phải còn hiệu lực, đủ policy |
-| Token còn hạn và được renew | Có thể tiếp tục dùng token hiện tại mà không login lại; vẫn chịu chính sách và trần TTL |
-| Login lần 4 bằng SecretID đã đủ 3 lượt | Vault từ chối, dù trước đó có token đang hoạt động |
-| Login sau khi SecretID đã hết 20 phút | Vault từ chối, dù số lượt sử dụng chưa hết |
-| Ứng dụng restart và dùng lại SecretID cũ | Có thể thành công hoặc thất bại tùy TTL, số lượt còn lại, CIDR và tình trạng role |
-| Xóa SecretID qua accessor | Chặn các login mới với SecretID đó; token đã cấp phải đánh giá/thu hồi riêng nếu cần |
+| First login with a valid SecretID | Receives client token; SecretID has at most 2 logins left and remains subject to the 20m TTL |
+| Reading KV 10 times with the **same client token** | Does not consume 10 SecretID uses; token must still be valid and authorized by policy |
+| Token is valid and renewed | Continues using the current token without re-logging in; still governed by policies and max TTL |
+| 4th login attempt with a SecretID after 3 uses | Rejected by Vault, even if a previously issued token is still active |
+| Login after the SecretID's 20m TTL expires | Rejected by Vault, even if remaining uses are > 0 |
+| Application restarts and reuses the old SecretID | May succeed or fail depending on TTL, remaining uses, CIDRs, and role state |
+| Destroying SecretID via accessor | Blocks new logins with that SecretID; already-issued tokens must be evaluated/revoked separately if needed |
 
-**Sai lầm phổ biến:** đặt `secret_id_num_uses=1`, dùng cùng SecretID được cung cấp trực tiếp cho nhiều replica, rồi kỳ vọng mọi replica đều đăng nhập thành công. Replica đầu tiên có thể dùng hết lượt. Khi scaling, cấp **SecretID riêng theo instance/job** hoặc chọn thiết kế cấp phát phù hợp.
+**Common mistake:** setting `secret_id_num_uses=1`, giving the exact same directly provided SecretID to multiple replicas, and expecting every replica to log in successfully. The first replica can exhaust the use limit. When scaling out, issue **separate SecretIDs per instance/job** or adopt an appropriate provisioning design.
 
-Spring Vault `LifecycleAwareSessionManager` có thể lên lịch gia hạn client token khi token cho phép. Nó không thay đổi TTL/lượt dùng của SecretID đã cung cấp, và cũng không làm mới chuỗi `SecretId.provided(...)`. Khi token hết hạn hoặc không thể renew, lần login mới sẽ cần **credential còn hợp lệ**; thiết kế production phải có cơ chế đáp ứng việc này.
+Spring Vault's `LifecycleAwareSessionManager` can schedule client token renewal when the token permits it. It does not alter the TTL or remaining uses of a provided SecretID, nor does it refresh the `SecretId.provided(...)` string. Once the token expires or cannot be renewed, the next login requires **valid credentials**; production designs must account for this.
 
-## 7. Bảo mật khi cung cấp credential trực tiếp
+## 7. Security When Directly Providing Credentials
 
-### 7.1. Phân tách quyền provisioner và workload
+### 7.1. Separating Provisioner and Workload Privileges
 
-Có ba danh tính/đường quyền độc lập:
+There are three independent identities/permission paths:
 
-1. **Vault administrator/IaC:** tạo role, mount, policy, cấu hình TTL/CIDR.
-2. **Provisioner:** có quyền đọc `auth/approle/role/invoice-worker/role-id` và tạo SecretID tại `auth/approle/role/invoice-worker/secret-id` cho đúng role; không mặc nhiên cần đọc secret nghiệp vụ.
-3. **Workload Java:** chỉ nhận RoleID/SecretID và token có policy `invoice-worker-read`; không cần quyền tạo SecretID hay quản lý role.
+1. **Vault administrator/IaC:** creates roles, mounts, policies, and configures TTLs/CIDRs.
+2. **Provisioner:** authorized to read `auth/approle/role/invoice-worker/role-id` and create SecretIDs at `auth/approle/role/invoice-worker/secret-id` for the target role; does not implicitly need to read business secrets.
+3. **Java workload:** receives only RoleID/SecretID and a token with the `invoice-worker-read` policy; needs no permission to create SecretIDs or manage roles.
 
-Chỉ nên cấp token quản trị trong môi trường của provisioner. Khi ứng dụng chạy, nó dùng `provided` để login; không gắn root token hoặc provisioner token vào `VaultTemplate`.
+Admin tokens belong strictly in the provisioner's environment. At runtime, the application uses `provided` to log in; never attach a root token or provisioner token to `VaultTemplate`.
 
-### 7.2. Các điểm có thể làm lộ credential
+### 7.2. Potential Credential Exposure Points
 
-| Nguồn rủi ro | Cách giảm rủi ro |
+| Risk Source | Mitigation |
 | --- | --- |
-| Hard-code `VAULT_SECRET_ID` vào Java, YAML, Docker image hoặc repository | Inject qua runtime bằng cơ chế quản lý bí mật; kiểm tra secret scanning và quyền truy cập artifact |
-| In giá trị credential trong log, exception, trace hoặc health endpoint | Chỉ log trạng thái, loại lỗi, tên biến thiếu; tuyệt đối không log giá trị |
-| Truyền SecretID trực tiếp trên command line hoặc CI output | Dùng broker/API và kênh phân phối được bảo vệ; hạn chế hiển thị lệnh có secret |
-| Dùng chung SecretID trên nhiều replica | Phát theo instance, giới hạn TTL/lượt dùng, thu hồi riêng theo accessor |
-| SecretID có thời hạn vô hạn, không có rotation | Xác định TTL, số lượt và quy trình cấp mới trước khi triển khai |
-| Token có policy quá rộng | Chỉ cấp capability/path thật sự cần; test yêu cầu ngoài quyền |
-| Đường truyền HTTP hoặc TLS không được xác minh trong production | Dùng HTTPS, CA trust đúng, kiểm tra proxy và đường mạng |
-| Tin rằng đổi SecretID sẽ tự thu hồi token cũ | Thu hồi token/session liên quan khi cần; rà soát audit log và ACL |
+| Hard-coding `VAULT_SECRET_ID` in Java, YAML, Docker images, or repositories | Inject at runtime via a secret management mechanism; enforce secret scanning and artifact access control |
+| Printing credential values in logs, exceptions, traces, or health endpoints | Log only status, error category, or missing variable names; never log secret values |
+| Passing SecretID directly on command lines or in CI output | Use a broker/API and protected delivery channels; suppress command echoes containing secrets |
+| Sharing one SecretID across multiple replicas | Issue per-instance SecretIDs, constrain TTL/num_uses, and revoke individually by accessor |
+| Unlimited SecretID lifetime with no rotation | Define TTL, use limits, and a re-issuance workflow before deployment |
+| Overly broad token policies | Grant only strictly needed capabilities/paths; test out-of-scope requests |
+| Unverified HTTP or TLS transport in production | Use HTTPS, proper CA trust, and inspect proxies and network paths |
+| Assuming rotating SecretID automatically revokes old tokens | Revoke affected tokens/sessions explicitly when needed; review audit logs and ACLs |
 
-**RoleID cũng nên được bảo vệ**, dù SecretID mới là credential bí mật được yêu cầu mặc định. Sự kết hợp của hai giá trị có thể tạo ra token cho workload. Token trả về từ login cũng phải được bảo vệ tương đương token truy cập dịch vụ.
+**RoleID should also be protected**, even though SecretID is the secret credential required by default. Together, the two values can mint a workload token. The token returned from login must likewise be protected on par with a service access token.
 
-### 7.3. Có nên dùng response wrapping thay `provided`?
+### 7.3. Should You Use Response Wrapping Instead of `provided`?
 
-Với pipeline hoặc broker phân phối credential, response wrapping giúp chuyển **wrapping token dùng một lần** đến bên nhận thay vì chuyển SecretID thuần. Spring Vault hỗ trợ `SecretId.wrapped(VaultToken.of(wrappingToken))` cho tình huống đó.
+For pipelines or brokers distributing credentials, response wrapping delivers a **single-use wrapping token** to the recipient instead of a raw SecretID. Spring Vault supports `SecretId.wrapped(VaultToken.of(wrappingToken))` for that workflow.
 
-Tuy nhiên, bài này cố ý chọn **cấp trực tiếp SecretID** để minh họa đường xác thực đơn giản nhất. Không thể lấy wrapping token rồi truyền thẳng vào `SecretId.provided(...)`: Vault sẽ coi đó là SecretID sai. Nếu cần wrapping, phải đổi cấu hình và xây dựng quy trình cấp token bọc mới khi restart hoặc cần re-authentication.
+However, this lesson deliberately chooses **directly providing SecretID** to illustrate the simplest authentication path. You cannot take a wrapping token and pass it directly to `SecretId.provided(...)`: Vault will treat it as an invalid SecretID. If wrapping is required, update the configuration and build a process to issue new wrapping tokens on restarts or re-authentication.
 
-## 8. Xác minh từng bước và xử lý lỗi
+## 8. Step-by-Step Verification and Troubleshooting
 
-### 8.1. Kịch bản kiểm chứng tối thiểu
+### 8.1. Minimal Verification Scenario
 
-Thử trên Vault lab riêng với dữ liệu giả:
+Test on an isolated lab Vault with dummy data:
 
-1. Kiểm tra policy `invoice-worker-read` chỉ có quyền đọc `secret/data/apps/invoice-worker`.
-2. Cấp **SecretID mới** cho lần chạy Java, inject `VAULT_ADDR`, `VAULT_ROLE_ID` và `VAULT_SECRET_ID` vào môi trường ứng dụng.
-3. Khởi động Spring Context với `InvoiceVaultConfiguration`; gọi `InvoiceGreetingService.greeting()` và xác nhận nhận được `vault-ready`.
-4. Thử một thao tác `update` vào cùng KV path bằng token ứng dụng. Mong đợi **403** vì policy chỉ có `read`.
-5. Đổi một ký tự trong SecretID và khởi động ứng dụng lại. Mong đợi lỗi **đăng nhập** trước khi đọc KV.
-6. Thử giới hạn số lần: sử dụng cùng SecretID để login độc lập đến hết `secret_id_num_uses`, quan sát lỗi lần tiếp theo.
-7. Sau khi token được cấp, kiểm chứng nhiều thao tác đọc KV vẫn chạy với cùng session và **không** trừ thêm lượt SecretID.
+1. Verify the `invoice-worker-read` policy grants read access only to `secret/data/apps/invoice-worker`.
+2. Issue a **fresh SecretID** for the Java run and inject `VAULT_ADDR`, `VAULT_ROLE_ID`, and `VAULT_SECRET_ID` into the application environment.
+3. Start the Spring Context with `InvoiceVaultConfiguration`; call `InvoiceGreetingService.greeting()` and verify it returns `vault-ready`.
+4. Attempt an `update` operation on the same KV path using the application token. Expect **403** because the policy only allows `read`.
+5. Change one character in the SecretID and restart the application. Expect a **login error** before KV is read.
+6. Test the use limit: use the same SecretID for independent logins until `secret_id_num_uses` is exhausted, and observe the failure on the next attempt.
+7. After a token is issued, verify that multiple KV reads continue working on the same session and do **not** consume extra SecretID uses.
 
-Đối với môi trường CI, có thể dùng Vault dev/test chạy độc lập để xác minh những hành vi này thay vì kiểm tra mỗi việc tạo builder. Không dùng credential và KV data của môi trường sản xuất cho kiểm thử.
+In CI environments, you can run an isolated dev/test Vault to verify these behaviors instead of only asserting builder instantiation. Never use production credentials or KV data in tests.
 
-### 8.2. Bảng xử lý lỗi
+### 8.2. Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra an toàn |
+| Symptom | Possible Cause | Safe Check |
 | --- | --- | --- |
-| Lỗi `Missing required environment variable` khi tạo bean | Runtime chưa inject một trong ba biến | Kiểm tra tên biến và chính sách injection; không in nội dung của biến |
-| `400` hoặc `403` khi AppRole login | RoleID/SecretID sai, SecretID hết hạn/hết lượt, role bị đổi, CIDR bị chặn | Kiểm tra role, ràng buộc, SecretID accessor theo quyền provisioner |
-| `404` tại `auth/approle/login` | Vault không mount AppRole ở đường dẫn đã cấu hình | Kiểm tra `path("approle")` và mount auth thực tế |
-| Login được nhưng KV trả `403` | Token thiếu policy `read`, token bị revoke hoặc token-bound CIDR không phù hợp | Xem token policies/path và IP source; phân biệt auth với authorization |
-| KV trả `404` hoặc `null` | Sai logical path, sai mount/phiên bản KV, secret không tồn tại | So sánh `secret/`, `apps/invoice-worker` và KV v2 API path |
-| Chạy ổn lúc đầu, restart thất bại | SecretID đã hết TTL hoặc bị sử dụng hết lượt | Cấp SecretID mới theo quy trình, tránh dùng lại giá trị quá hạn |
-| Chạy một thời gian rồi lỗi đọc secret | Token hết TTL, không renew được hoặc mất kết nối Vault | Kiểm tra session events, Vault audit và TTL/renewal; chuẩn bị đường re-login |
-| Một replica chạy, replica khác login thất bại | Dùng chung SecretID ít lượt hoặc CIDR khác | Cấp riêng credential cho replica và đánh giá egress IP |
-| `VaultTemplate` bị lỗi TLS/SSL | CA chưa được tin cậy hoặc Vault endpoint sai | Cấu hình truststore/CA đúng; không tắt xác minh TLS |
+| `Missing required environment variable` during bean creation | Runtime failed to inject one of the three variables | Check variable names and injection policy; do not print variable contents |
+| `400` or `403` on AppRole login | Wrong RoleID/SecretID, expired/exhausted SecretID, modified role, blocked CIDR | Inspect role, constraints, and SecretID accessor with provisioner privileges |
+| `404` at `auth/approle/login` | Vault does not mount AppRole at the configured path | Compare `path("approle")` against actual auth mounts |
+| Login succeeds, but KV returns `403` | Token lacks `read` policy, token revoked, or token-bound CIDR mismatch | Inspect token policies/paths and source IP; separate auth from authorization |
+| KV returns `404` or `null` | Wrong logical path, wrong KV mount/version, secret missing | Compare `secret/`, `apps/invoice-worker`, and KV v2 API path |
+| Works initially, fails on restart | SecretID TTL expired or uses exhausted | Issue a fresh SecretID via provisioning workflow; avoid reusing expired values |
+| Runs for a while, then secret reads fail | Token TTL expired, non-renewable, or Vault connectivity lost | Inspect session events, Vault audit logs, and TTL/renewal; prepare re-login path |
+| One replica works, another fails login | Shared SecretID with few uses or different CIDR | Issue per-replica credentials and inspect egress IPs |
+| `VaultTemplate` encounters TLS/SSL error | Untrusted CA or wrong Vault endpoint | Configure truststore/CA properly; never disable TLS verification |
 
-Việc `AppRoleAuthentication` có credential hợp lệ **không bảo đảm** thao tác đọc KV được cấp quyền. Hãy phân biệt:
+Having valid credentials in `AppRoleAuthentication` **does not guarantee** KV read authorization. Distinguish clearly:
 
 ~~~text
-Chưa có token:
-    AppRole login -> 400/403 => sai credential/ràng buộc hoặc không thể login
+Before obtaining a token:
+    AppRole login -> 400/403 => bad credentials/constraints or unable to log in
 
-Đã có token:
-    KV GET -> 403 => token policy, bound CIDR, token validity hoặc request path
-    KV GET -> 404 => có thể path hoặc secret không tồn tại
+After obtaining a token:
+    KV GET -> 403 => token policy, bound CIDR, token validity, or request path
+    KV GET -> 404 => path or secret may not exist
 ~~~
 
-Cách quan sát an toàn là dùng metric cho số lần login/renew thất bại, thông báo lỗi được làm sạch thông tin nhạy cảm và Vault audit log giới hạn quyền truy cập. Không ghi RoleID, SecretID, client token hay giá trị secret vào log/metric labels.
+Safe observability relies on metrics for failed logins/renewals, sanitized error messages, and access-restricted Vault audit logs. Never write RoleIDs, SecretIDs, client tokens, or secret values into logs or metric labels.
 
-## 9. Câu hỏi thực hành và mở rộng
+## 9. Practice Exercises and Extensions
 
-**Bài tập 1 — cấu hình trực tiếp.** Tạo AppRole `invoice-worker` và policy chỉ đọc KV v2. Trình bày đúng luồng: provisioner phát credential → runtime inject → `RoleId.provided`/`SecretId.provided` → AppRole login → `VaultTemplate` đọc dữ liệu.
+**Exercise 1 — direct configuration.** Create the `invoice-worker` AppRole and a KV v2 read-only policy. Trace the exact flow: provisioner issues credentials → runtime injection → `RoleId.provided`/`SecretId.provided` → AppRole login → `VaultTemplate` reads data.
 
-**Bài tập 2 — kiểm chứng phân quyền.** Giữ nguyên RoleID/SecretID, thay token policy chỉ đọc một path khác và quan sát lỗi 403 tại KV. Vì sao thay credential không giải quyết quyền truy cập?
+**Exercise 2 — verifying authorization.** Keep RoleID/SecretID unchanged, change the token policy to read only a different path, and observe the 403 error at KV. Why does rotating credentials not fix authorization?
 
-**Bài tập 3 — số lần dùng.** Thiết lập `secret_id_num_uses=1` và chạy hai lần login độc lập. Sau lần login đầu thành công, hãy dùng lại token đầu tiên đọc KV nhiều lần. Giải thích vì sao các request đọc đó không phải lần login mới.
+**Exercise 3 — usage counts.** Set `secret_id_num_uses=1` and perform two independent logins. After the first login succeeds, reuse the first token to read KV multiple times. Explain why those read requests do not count as new logins.
 
-**Bài tập 4 — rotation.** Thiết kế quy trình cấp SecretID mới khi triển khai một replica mới và khi instance hiện tại restart. Cần làm gì nếu SecretID cũ bị lộ nhưng đã tạo ra client token hợp lệ?
+**Exercise 4 — rotation.** Design a workflow to issue a new SecretID when deploying a new replica and when an existing instance restarts. What must be done if an old SecretID leaks after already minting a valid client token?
 
-**Bài tập 5 — phương thức phân phối.** So sánh biến môi trường với file mount có quyền đọc hạn chế cho cùng cách dùng `SecretId.provided(...)`. Trình bày cách tránh lộ trong CI logs, Docker image và diagnostic dump.
+**Exercise 5 — delivery methods.** Compare environment variables with permission-restricted file mounts for the same `SecretId.provided(...)` approach. Explain how to prevent leaks in CI logs, Docker images, and diagnostic dumps.
 
-**Tiêu chí hoàn thành:** cấu hình Java đăng nhập thành công bằng RoleID/SecretID được cung cấp trực tiếp, sử dụng `VaultTemplate` đọc đúng KV v2 path với policy tối thiểu, xác minh được lỗi do SecretID và lỗi do token policy, đồng thời giải thích được yêu cầu cấp phát lại credential theo TTL và số lượt.
+**Completion criteria:** the Java configuration logs in successfully using directly provided RoleID/SecretID, uses `VaultTemplate` to read the right KV v2 path under a least-privilege policy, distinguishes SecretID errors from token policy errors, and explains why credentials must be re-issued based on TTL and usage limits.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Vault — Authentication Methods / AppRole](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
-- [Spring Vault — VaultTemplate và quản lý phiên](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
+- [Spring Vault — VaultTemplate and session management](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
 - [Spring Vault API — AppRoleAuthenticationOptions.RoleId](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AppRoleAuthenticationOptions.RoleId.html)
 - [Spring Vault API — AppRoleAuthenticationOptions.SecretId](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AppRoleAuthenticationOptions.SecretId.html)
 - [Spring Vault API — AppRoleAuthentication](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AppRoleAuthentication.html)

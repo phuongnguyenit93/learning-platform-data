@@ -1,227 +1,227 @@
-# Hoàn thiện ứng dụng bằng policy, kiểm thử và bằng chứng vòng đời
+# Completing the Application with Policies, Testing, and Lifecycle Evidence
 
-**Chương:** Thực hành tổng hợp  
+**Chapter:** Integrated Practice  
 **Module:** SPRING_VAULT
 
-## 1. Đề bài capstone: chứng minh ứng dụng an toàn và vận hành được
+## 1. Capstone Problem: Proving the Application Is Secure and Operable
 
-Một dịch vụ Spring Boot tên **`orders-api`** cần dùng HashiCorp Vault cho ba mục đích: đọc một số thiết lập từ **KV v2**, mã hóa mã tham chiếu đơn hàng bằng **Transit**, và sử dụng **database credentials động** có lease. Trong môi trường có mTLS, dịch vụ cũng có thể lấy chứng thư **PKI** và tải lại TLS listener. Mọi request Vault được gửi qua **Spring Vault** (`VaultTemplate` / `VaultOperations`) và xác thực bằng **workload identity**, không nhúng root token vào mã nguồn.
+A Spring Boot service named **`orders-api`** uses HashiCorp Vault for three purposes: reading configuration from **KV v2**, encrypting order reference IDs via **Transit**, and using leased **dynamic database credentials**. In mTLS environments, it can also obtain **PKI** certificates and reload its TLS listener. Every Vault call travels through **Spring Vault** (`VaultTemplate` / `VaultOperations`) authenticated by **workload identity**, with zero root tokens embedded in source code.
 
-Bài thực hành không dừng ở việc “request chạy được”. Một bản hoàn thiện cần chứng minh cùng lúc:
+This capstone does not stop at "requests work." A complete solution must simultaneously prove:
 
-1. **Policy:** workload chỉ có quyền tối thiểu trên đúng Vault API path; thử truy cập trái phép thật sự nhận `403`.
-2. **Hành vi nghiệp vụ:** Java đọc đúng KV v2, trả ciphertext Transit đúng định dạng và mở kết nối DB mới bằng credential do Vault cấp.
-3. **Vòng đời:** token renew/re-login đúng loại, lease được renew hoặc rotate theo backend, consumer nhận và **áp dụng** credential mới.
-4. **Khả năng phục hồi:** khi Vault mất mạng, thiếu quyền hoặc response bị mất, ứng dụng không retry mù thao tác có side effect và không trả thành công giả.
-5. **Shutdown:** ứng dụng ngừng traffic, drain connection, cleanup lease/token thuộc quyền sở hữu; không thu hồi nhầm tài nguyên của instance khác.
-6. **Bằng chứng kiểm thử:** một báo cáo có test ID, thời điểm, phiên bản, kỳ vọng, trạng thái thực, kết quả và dấu vết đã **loại bỏ secret**.
+1. **Policies:** the workload holds only least-privilege capabilities on exact Vault API paths; unauthorized accesses genuinely return `403`.
+2. **Business behavior:** Java accurately reads KV v2, produces properly formatted Transit ciphertexts, and opens new DB connections with Vault-issued credentials.
+3. **Lifecycle:** tokens renew or re-login per token type, leases renew or rotate per backend, and consumers receive and **apply** new credentials.
+4. **Resilience:** on Vault network loss, missing permissions, or dropped responses, the app never blindly retries side-effecting calls or returns fake successes.
+5. **Shutdown:** the app drains traffic, drains connections, and cleans up only its own owned leases/tokens without revoking another instance's resources.
+6. **Test evidence:** an auditable report containing test IDs, timestamps, versions, expectations, actual states, outcomes, and **secret-redacted** traces.
 
-Đây là phần kết thúc thực hành của SPRING_VAULT: liên kết xác thực theo workload, policy/ACL, KV secrets, token và lease, Transit encryption, PKI, giám sát lỗi và kiểm thử tích hợp thành một hệ thống có thể nghiệm thu.
+This concludes the practical work of SPRING_VAULT—tying workload auth, policies/ACLs, KV secrets, tokens and leases, Transit encryption, PKI, error observability, and integration testing into a single verifiable system.
 
-**Quy ước:** các tên `orders-api`, `orders-readonly`, `order-reference`, địa chỉ DB và giá trị token trong bài đều là **fixture thử nghiệm**. Chỉ dùng Vault/DB cô lập, không chạy lệnh quản trị hay revoke trên Vault production.
+**Convention:** names such as `orders-api`, `orders-readonly`, `order-reference`, DB hosts, and token values are **test fixtures**. Use only isolated Vault/DB instances and never run admin or revoke commands against production Vault.
 
-## 2. Kiến trúc mục tiêu và ranh giới quyền
+## 2. Target Architecture and Permission Boundaries
 
 ```mermaid
 flowchart TB
-    O["Operator / CI fixture<br/>identity quản trị riêng"] -->|"Cấu hình role, ACL, engine"| V["HashiCorp Vault<br/>KV v2 / Transit / Database / PKI"]
-    K["Kubernetes service account<br/>hoặc AppRole bootstrap"] -->|"Workload login"| A["Spring Boot orders-api<br/>Spring Vault SessionManager"]
+    O["Operator / CI fixture<br/>separate admin identity"] -->|"Configure roles, ACLs, engines"| V["HashiCorp Vault<br/>KV v2 / Transit / Database / PKI"]
+    K["Kubernetes service account<br/>or AppRole bootstrap"] -->|"Workload login"| A["Spring Boot orders-api<br/>Spring Vault SessionManager"]
     A -->|"read secret/data/orders/config"| V
     A -->|"update transit/encrypt/order-reference"| V
     A -->|"read database/creds/orders-readonly"| V
     V -->|"Credentials + lease"| L["SecretLeaseContainer<br/>renew / rotate / events"]
-    L -->|"Candidate B"| C["Credential installer<br/>kiểm tra + thay pool"]
-    C -->|"Physical connection mới"| D["PostgreSQL test"]
-    T["JUnit + fault injection<br/>test identity riêng"] --> A
-    T -->|"Đối chiếu theo quyền test"| V
-    A -->|"Ciphertext, không có private key Transit"| X["Order storage / downstream"]
+    L -->|"Candidate B"| C["Credential installer<br/>validate + swap pool"]
+    C -->|"New physical connection"| D["Test PostgreSQL"]
+    T["JUnit + fault injection<br/>separate test identity"] --> A
+    T -->|"Verify under test permissions"| V
+    A -->|"Ciphertext, no Transit private key"| X["Order storage / downstream"]
 ```
 
-**Ba identity tách biệt:**
+**Three separate identities:**
 
-| Identity | Nhiệm vụ | Có thể làm | Không được làm |
+| Identity | Role | Allowed | Forbidden |
 | --- | --- | --- | --- |
-| **Fixture/operator** | Chuẩn bị engine/role/policy và dọn tài nguyên test | Enable secrets engine, tạo policy/role, lookup lease test, revoke đúng lease test | Không chạy làm identity của `orders-api` |
-| **Workload `orders-api`** | Xử lý đơn hàng | Đọc đúng một KV path, encrypt Transit, lấy DB credential theo role | Không decrypt Transit, không sửa role/policy, không cấu hình DB engine, không revoke lease người khác |
-| **Verifier/test** | Xác minh kết quả và negative test | Được cấp quyền riêng để decrypt ciphertext test hoặc quan sát lease/token test theo fixture | Không có root token trong code của ứng dụng |
+| **Fixture/operator** | Provision engines/roles/policies and clean up test resources | Enable secrets engines, create policies/roles, look up test leases, revoke exact test leases | Never runs as `orders-api` identity |
+| **Workload `orders-api`** | Process orders | Read one KV path, Transit encrypt, acquire DB credentials per role | Cannot Transit decrypt, modify roles/policies, configure DB engines, or revoke peers' leases |
+| **Verifier/test** | Verify outputs and negative tests | Granted scoped rights to decrypt test ciphertexts or inspect test leases/tokens per fixture | Zero root tokens in application code |
 
-Trong Kubernetes, nên dùng **Kubernetes auth** với service account được bind vào Vault role; trong môi trường integration test không có cluster, **AppRole** là một lựa chọn khả thi. Dù chọn cách nào, token được cấp vẫn mang Vault ACL. **Không sử dụng `VAULT_TOKEN` root** để kiểm thử rằng policy của workload đã đúng.
+In Kubernetes, use **Kubernetes auth** binding a service account to a Vault role; in clusterless integration tests, **AppRole** works well. Either way, issued tokens carry Vault ACLs. **Never use a root `VAULT_TOKEN`** to assert that workload policies are correct.
 
-## 3. Phạm vi hoàn thành và bộ sản phẩm cần nộp
+## 3. Completion Scope and Deliverable Artifacts
 
-Bộ sản phẩm của bài capstone (đây là danh sách tài liệu/ví dụ cần người học tự tạo trong dự án bài tập, **không phải các file được tạo bởi bài Markdown này**) gồm:
+Capstone deliverables (this is the list of artifacts/examples learners produce in their own project repository, **not files generated by this Markdown lesson**):
 
-| Hạng mục | Đầu ra mong đợi | Điều được kiểm chứng |
+| Item | Expected output | What it proves |
 | --- | --- | --- |
-| Vault test fixture | KV v2, Transit key, database test role, auth role, token policies | Engine/mount và ACL đúng cấu hình |
-| Policy `orders-runtime.hcl` | Chỉ cấp các API path cần thiết | Positive/negative capability thực |
-| Java service | `OrderProtectionService` với `VaultOperations` | KV v2 và Transit đúng semantics |
-| Lease integration | `SecretLeaseContainer` hoặc Spring Cloud Vault lease manager cùng consumer adapter | Renew/rotate và thay DB client đã áp dụng |
-| Test suite | Unit, integration, security, failure injection, shutdown | Assertion thực sự chạm tới Vault/backend ở integration layer |
-| Báo cáo vòng đời | Evidence ID, test ID, timestamps, outcome, sanitized metadata | Có thể tra cứu lại, không chứa secret |
-| Runbook | Cách khôi phục khi 403, timeout, stale credential hoặc Pod shutdown lỗi | Không sửa lỗi bằng cách mở rộng quyền bừa bãi |
+| Vault test fixture | KV v2, Transit key, test database role, auth role, token policies | Engine/mounts and ACLs configured properly |
+| `orders-runtime.hcl` policy | Grants strictly needed API paths | Real positive/negative capabilities |
+| Java service | `OrderProtectionService` with `VaultOperations` | Accurate KV v2 and Transit semantics |
+| Lease integration | `SecretLeaseContainer` or Spring Cloud Vault lease manager + consumer adapter | Renewal/rotation and DB client cutover applied |
+| Test suite | Unit, integration, security, fault injection, shutdown | Integration layer truly hits Vault/backends |
+| Lifecycle report | Evidence IDs, test IDs, timestamps, outcomes, sanitized metadata | Auditable trace containing zero secrets |
+| Runbook | Recovery steps for 403, timeouts, stale credentials, or failed Pod shutdown | Never fixes bugs by widening permissions recklessly |
 
-**Cấp độ thực hành:** phần lõi KV/Transit có thể chạy với Vault test riêng. Phần database lease cần một PostgreSQL test thật và database secrets engine do operator cấu hình; PKI là nhánh mở rộng khi đã có issuer/role thử nghiệm. Không xem một bài test chỉ dùng Mockito là bằng chứng đã hoàn thành toàn bộ chuỗi vận hành.
+**Practice tiers:** core KV/Transit runs against an isolated test Vault. Database leases require a real test PostgreSQL and an operator-configured database secrets engine; PKI is an extension branch once a test issuer/role is ready. Never treat a Mockito-only test as proof of the entire operational chain.
 
-## 4. Chuẩn bị fixture Vault cô lập
+## 4. Preparing an Isolated Vault Fixture
 
-### 4.1. Điều kiện tiên quyết
+### 4.1. Prerequisites
 
-Có JDK phù hợp với phiên bản Spring Boot/Spring Cloud Vault được chọn, Maven hoặc Gradle, Vault CLI, Vault server thử nghiệm và PostgreSQL test. Khóa **BOM tương thích** theo release train: tránh nâng riêng `spring-vault-core` trái với dependency graph của Spring Cloud Vault.
+Ensure a JDK matching your chosen Spring Boot/Spring Cloud Vault version, Maven or Gradle, Vault CLI, a test Vault server, and test PostgreSQL. Align **compatible BOMs** per release train: avoid upgrading `spring-vault-core` independently out of sync with Spring Cloud Vault's dependency graph.
 
-Nếu dùng Vault dev server, nó được thiết kế cho **phát triển cục bộ**, không có bảo đảm bảo mật/HA như production. Root token của dev fixture chỉ dành cho script khởi tạo trong máy test và phải được dọn sau bài. Không commit token, AppRole SecretID hoặc DB password vào Git/CI artifact.
+If using a Vault dev server, remember it is meant for **local development** without production security or HA guarantees. The dev fixture root token belongs strictly to local bootstrap scripts and must be cleaned up afterward. Never commit tokens, AppRole SecretIDs, or DB passwords to Git or CI artifacts.
 
-Một phương án là Vault chạy trong container test (Testcontainers), PostgreSQL test chạy container riêng; test harness tạo engine, policy và role bằng **operator identity test**. Trên Kubernetes, có thể dùng namespace/test Vault cluster riêng. Không áp dụng các lệnh enable, rotate, revoke lên đường dẫn production.
+One clean setup runs Vault in a test container (Testcontainers) and test PostgreSQL in another container, with the test harness provisioning engines, policies, and roles via a **test operator identity**. On Kubernetes, use an isolated namespace and test Vault cluster. Never run enable, rotate, or revoke commands against production paths.
 
-### 4.2. Chuẩn bị KV v2 và Transit
+### 4.2. Preparing KV v2 and Transit
 
-Những lệnh sau chỉ mang tính minh họa, chạy bằng **operator test** trên Vault test. Nếu mount `secret` hoặc `transit` đã tồn tại, **kiểm tra engine/version trước**, không enable lần hai:
+The following commands are illustrative and run by a **test operator** on a test Vault. If `secret` or `transit` mounts already exist, **inspect engine/version first** rather than re-enabling:
 
 ```bash
-# Kiểm tra những mount đã có trong Vault test.
+# Inspect existing mounts on the test Vault.
 vault secrets list -detailed
 
-# Chỉ enable nếu fixture chưa có mount tương ứng:
+# Enable only if the fixture lacks these mounts:
 vault secrets enable -path=secret -version=2 kv
 vault secrets enable -path=transit transit
 
-# Giá trị thử nghiệm KHÔNG phải credential thật.
+# Test values are NOT real credentials.
 vault kv put secret/orders/config region=ap-southeast-1 feature_orders=true
 
-# Khóa Transit do Vault giữ; ứng dụng chỉ được gọi encrypt.
+# Transit key stays in Vault; the app may only call encrypt.
 vault write -f transit/keys/order-reference
 ```
 
-`vault kv put secret/orders/config` dùng **logical KV path**; Vault CLI tự dùng đường dẫn HTTP KV v2 như `secret/data/orders/config`. Trong Java, `opsForKeyValue("secret", KV_2).get("orders/config")` cũng nhận logical path tương đối. **Policy ACL lại kiểm tra API path `secret/data/orders/config`**, vì đó là endpoint thực.
+`vault kv put secret/orders/config` uses the **logical KV path**; the CLI translates to KV v2 HTTP path `secret/data/orders/config`. In Java, `opsForKeyValue("secret", KV_2).get("orders/config")` also takes the relative logical path. **Vault ACL policies evaluate the API path `secret/data/orders/config`**, because that is the actual endpoint.
 
-### 4.3. Database secrets engine
+### 4.3. Database Secrets Engine
 
-Để kiểm thử lease thật, operator chuẩn bị:
+To test real leases, the operator sets up:
 
-- PostgreSQL test với cơ sở dữ liệu/tables chỉ phục vụ test và một tài khoản cấu hình plugin có quyền tạo/thu hồi **user test**.
-- Vault database mount `database`, database connection config `orders-pg` và role `orders-readonly`.
-- Role tạo credential có quyền **SELECT** trên bảng test, `default_ttl` ngắn vừa đủ cho test (ví dụ 2 phút), `max_ttl` xác định rõ, cấu hình `renewable` theo backend và policy.
-- Cơ chế teardown chỉ revoke lease ID tạo bởi **mỗi test instance**; không dùng `revoke-prefix` trên hệ chia sẻ.
+- Test PostgreSQL with test-only database/tables and a plugin admin account permitted to create/revoke **test users**.
+- Vault `database` mount, connection config `orders-pg`, and role `orders-readonly`.
+- Role granting **SELECT** on test tables, a short `default_ttl` suited for testing (e.g., 2 minutes), an explicit `max_ttl`, and `renewable` per backend/policy.
+- Teardown revoking only lease IDs created by **each test instance**; never run `revoke-prefix` on shared environments.
 
-Về nguyên tắc, operator dùng API `database/config/:name` và `database/roles/:name` để thiết lập plugin PostgreSQL, connection URL, username/password quản trị hạn chế và `creation_statements`/`revocation_statements`. Nội dung SQL khác nhau theo backend và quyền database. Không đưa password operator vào CLI command lưu trong shell history; dùng cơ chế truyền secret an toàn của test harness và xem [Database secrets engine](https://developer.hashicorp.com/vault/docs/secrets/databases).
+Generally, the operator calls `database/config/:name` and `database/roles/:name` to configure the PostgreSQL plugin, connection URL, scoped admin username/password, and `creation_statements`/`revocation_statements`. SQL varies by backend and privileges. Never pass operator passwords in shell-history CLI flags; use your test harness's secret injection and consult [Database secrets engine](https://developer.hashicorp.com/vault/docs/secrets/databases).
 
-Sau khi role sẵn sàng, một lệnh **đọc để cấp phát** credential thử nghiệm là:
+Once the role is ready, a **provisioning read** command for test credentials is:
 
 ```bash
-# MỖI lần gọi có thể tạo thêm username/password và lease!
+# EVERY invocation can mint another username/password and lease!
 vault read -format=json database/creds/orders-readonly
 ```
 
-Không biến lệnh này thành polling health check. Phản hồi có `data.username`, `data.password`, `lease_id`, `lease_duration` và `renewable` tùy role/plugin. Chỉ fixture và consumer được phép giữ những giá trị này trong bộ nhớ; không lưu nguyên output trong bài nộp.
+Never turn this command into a polling health check. The response includes `data.username`, `data.password`, `lease_id`, `lease_duration`, and `renewable` depending on role/plugin. Only the fixture and consumer may hold these values in memory; never include raw output in submissions.
 
-### 4.4. Chuẩn bị PKI nếu làm bài nâng cao
+### 4.4. Preparing PKI for the Advanced Extension
 
-Operator test có thể tạo PKI issuer và role `orders-server` cho hostname nội bộ thuộc phạm vi test. Java gọi `opsForPki("pki")` để issue/sign; khi có cert mới, ứng dụng phải reload **TLS listener thực**. Test PKI không dùng chứng thư nội bộ production và không cấp quyền quản trị CA cho `orders-api` chỉ để chạy test.
+A test operator can create a PKI issuer and role `orders-server` for an internal test hostname. Java calls `opsForPki("pki")` to issue/sign; upon receiving a new certificate, the app must reload the **live TLS listener**. PKI tests must never use production internal certificates or grant CA admin rights to `orders-api` just to pass tests.
 
-## 5. Policy least privilege: cấu hình cụ thể và test quyền phủ định
+## 5. Least-Privilege Policy: Concrete Configuration and Negative Permission Tests
 
-### 5.1. Policy cho workload
+### 5.1. Workload Policy
 
-File ví dụ `orders-runtime.hcl`:
+Example `orders-runtime.hcl`:
 
 ```hcl
-# KV v2 chỉ được đọc một logical key.
+# KV v2 read access to one logical key only.
 path "secret/data/orders/config" {
   capabilities = ["read"]
 }
 
-# Chỉ encrypt, không decrypt hoặc thao tác key management.
+# Encrypt only; no decrypt or key management.
 path "transit/encrypt/order-reference" {
   capabilities = ["update"]
 }
 
-# Cấp dynamic credential theo đúng một database role.
+# Issue dynamic credentials for one exact database role.
 path "database/creds/orders-readonly" {
   capabilities = ["read"]
 }
 ```
 
-Lưu ý `update` là capability tương ứng với HTTP `POST` của nhiều API Vault, không phải quyền `write` chung toàn mount. Không dùng `path "*"`, `transit/*`, `sys/*` hay `database/config/*` trong runtime policy.
+Note that `update` corresponds to HTTP `POST` on many Vault APIs, not a blanket mount-wide `write` permission. Never place `path "*"`, `transit/*`, `sys/*`, or `database/config/*` in runtime policies.
 
-Quyền `sys/leases/renew` / `auth/token/renew-self` / `auth/token/lookup-self` phụ thuộc loại token, `default` policy và cấu hình Vault; **kiểm tra quyền hiệu lực của identity thử nghiệm** trước khi thêm capability. Không tùy tiện mở `sys/leases/*` rộng để làm cho lease test qua.
+Capabilities on `sys/leases/renew`, `auth/token/renew-self`, and `auth/token/lookup-self` depend on token type, the `default` policy, and Vault configuration; **inspect effective capabilities of your test identity** before adding extra rules. Never open `sys/leases/*` broadly just to make lease tests pass.
 
-Cài policy bằng operator test:
+Install the policy via test operator:
 
 ```bash
 vault policy write orders-runtime orders-runtime.hcl
 vault policy read orders-runtime
 ```
 
-Nếu môi trường dùng AppRole để login test, operator tạo AppRole `orders-it` mang policy này; mỗi instance nên nhận SecretID riêng. Khi muốn test **re-login** sau terminal token TTL, phải dùng Kubernetes auth hoặc AppRole có khả năng tiếp tục cung cấp credential đăng nhập: **SecretID chỉ dùng một lần không thể tự được tái sử dụng để re-login**. Với production, cấp SecretID qua response wrapping và kênh bootstrap bảo vệ nếu dùng AppRole.
+If using AppRole for test logins, the operator creates AppRole `orders-it` with this policy, giving each instance its own SecretID. To test **re-login** past terminal token TTL, use Kubernetes auth or an AppRole setup able to provide fresh login credentials: **a single-use SecretID cannot be reused for re-login**. In production AppRole flows, deliver SecretIDs via response wrapping over a protected bootstrap channel.
 
-### 5.2. Ma trận quyền và phản hồi kỳ vọng
+### 5.2. Permission Matrix and Expected Responses
 
-| Hành động của `orders-api` | API path | Capability | Kỳ vọng |
+| Action by `orders-api` | API path | Capability | Expectation |
 | --- | --- | --- | --- |
-| Đọc cấu hình | `secret/data/orders/config` | `read` | **ALLOW** |
+| Read configuration | `secret/data/orders/config` | `read` | **ALLOW** |
 | Encrypt order reference | `transit/encrypt/order-reference` | `update` | **ALLOW** |
-| Cấp DB credential test | `database/creds/orders-readonly` | `read` | **ALLOW** |
+| Issue test DB credential | `database/creds/orders-readonly` | `read` | **ALLOW** |
 | Decrypt ciphertext | `transit/decrypt/order-reference` | `update` | **DENY** |
 | Rotate Transit key | `transit/keys/order-reference/rotate` | `update` | **DENY** |
-| Ghi KV config | `secret/data/orders/config` | `update` | **DENY** |
-| Đọc secret khác | `secret/data/payments/config` | `read` | **DENY** |
-| Cấu hình database role | `database/roles/orders-readonly` | `update` | **DENY** |
-| Issue PKI cert | `pki/issue/orders-server` | `update` | **DENY** trừ khi bài nâng cao cấp policy riêng |
-| Revoke hàng loạt lease | `sys/leases/revoke-prefix/*` | `update` | **DENY** |
+| Write KV config | `secret/data/orders/config` | `update` | **DENY** |
+| Read unrelated secret | `secret/data/payments/config` | `read` | **DENY** |
+| Configure database role | `database/roles/orders-readonly` | `update` | **DENY** |
+| Issue PKI cert | `pki/issue/orders-server` | `update` | **DENY** unless granted separately in extension |
+| Bulk lease revocation | `sys/leases/revoke-prefix/*` | `update` | **DENY** |
 
-Để xác minh, **đăng nhập bằng đúng workload identity** rồi chạy:
+To verify, **log in using the actual workload identity** and run:
 
 ```bash
-# Chạy CLI trong phiên token có policy của orders-api.
+# Run CLI under a token carrying orders-api's policy.
 vault token capabilities secret/data/orders/config
 vault token capabilities transit/encrypt/order-reference
 vault token capabilities transit/decrypt/order-reference
 vault token capabilities database/config/orders-pg
 ```
 
-Kiểm tra capability trên path là bước đầu; integration test vẫn cần gửi **request thật** bằng chính identity đó và assert 2xx/403 tương ứng. Nếu test chạy bằng root token, negative test sẽ không có giá trị. Khi có `default` policy, quyền hiệu lực là kết hợp các policies — không chỉ file `orders-runtime.hcl`.
+Checking path capabilities is only step one; integration tests must send **real requests** under that identity and assert 2xx vs. 403. Running tests with a root token renders negative tests worthless. When `default` policy applies, effective permissions are the union of all attached policies—not solely `orders-runtime.hcl`.
 
-### 5.3. Tránh “test để lộ quyền” bằng cách gọi API nguy hiểm
+### 5.3. Avoid "Permission-Probing" via Dangerous APIs
 
-Negative test có thể gọi một endpoint vô hại để xác nhận `403` hoặc kiểm tra capability trực tiếp. Không thử “DENY revoke” bằng cách gửi yêu cầu thu hồi **lease thật của workload khác**. Không lấy secret ngoài phạm vi mà test không sở hữu để chứng minh ACL. Nếu cần kiểm tra một thao tác có side effect, tạo đối tượng test dùng một lần và bảo đảm cleanup trong fixture riêng.
+Negative tests should call harmless endpoints to verify `403` or check capabilities directly. Never test "DENY revoke" by attempting to revoke **another workload's live lease**. Never access out-of-scope secrets owned by other teams to prove ACLs. Whenever testing side-effecting operations, create single-use test objects and clean them up inside isolated fixtures.
 
-## 6. Xác thực workload trong Spring Boot
+## 6. Workload Authentication in Spring Boot
 
-Với Spring Cloud Vault, hệ thống có thể cung cấp bean `VaultOperations` đã cấu hình. Ở **Kubernetes production**, chọn Kubernetes authentication với service account và Vault role bind đúng namespace. Trong integration test cục bộ, có thể dùng AppRole; luôn dùng TLS/trust trong môi trường thật và không chứa SecretID trong repository.
+With Spring Cloud Vault, the framework supplies a configured `VaultOperations` bean. In **Kubernetes production**, choose Kubernetes authentication binding a service account and Vault role in the target namespace. In local integration tests, AppRole works cleanly; always enforce TLS/trust in real environments and keep SecretIDs out of repositories.
 
-Ví dụ `application.yml` cho môi trường AppRole test:
+Example `application.yml` for a test AppRole environment:
 
 ```yaml
 spring:
   application:
     name: orders-api
   config:
-    # Chỉ cần khi sử dụng Spring Cloud Vault Config Data.
-    # Nếu chỉ gọi VaultOperations, có thể dùng Vault auto-configuration
-    # không nhập property source và bỏ mục import này theo stack đã chọn.
+    # Needed only when using Spring Cloud Vault Config Data.
+    # If calling VaultOperations directly, you may use Vault auto-config
+    # without property-source import and omit this per your stack.
     import: "optional:vault://"
   cloud:
     vault:
-      uri: "http://127.0.0.1:8200"  # CHỈ cho dev/test cục bộ
+      uri: "http://127.0.0.1:8200"  # STRICTLY for local dev/test
       authentication: APPROLE
       app-role:
         role-id: "${VAULT_APPROLE_ROLE_ID}"
         secret-id: "${VAULT_APPROLE_SECRET_ID}"
       kv:
-        enabled: false  # Bài dùng VaultOperations để đọc KV, không auto-import KV.
+        enabled: false  # Exercise uses VaultOperations for KV, not auto-import.
       connection-timeout: 2000
       read-timeout: 5000
 ```
 
-Khi render ví dụ này thành cấu hình thật, giá trị `VAULT_APPROLE_ROLE_ID` và `VAULT_APPROLE_SECRET_ID` phải đến từ hệ thống secret bootstrap hoặc môi trường test được bảo vệ. **Không khai báo mặc định chứa SecretID thật**; biến môi trường cũng có thể bị lộ qua debug/process diagnostics nên cần kiểm soát quyền truy cập và vòng đời.
+When adapting this for real runs, `VAULT_APPROLE_ROLE_ID` and `VAULT_APPROLE_SECRET_ID` must come from a protected secret bootstrap or test harness. **Never declare default fallback values containing real SecretIDs**; environment variables can also be exposed via debug dumps/process inspection, so restrict access and lifecycles.
 
-Nếu ứng dụng dùng **Vault Agent/Proxy** để xác thực, vai trò login/token được chuyển sang Agent/Proxy, Spring Cloud Vault có thể dùng `authentication: NONE` và trỏ `uri` tới proxy nội bộ **đã cấu hình dùng auto-auth token**. Không vừa có Agent quản lý token, vừa tự thêm một luồng AppRole login trong ứng dụng mà không có thiết kế rõ. Các snippet trong bài giả định **AppRole direct** khi thử cục bộ; dùng Kubernetes auth cho deployment tương ứng.
+If the app uses **Vault Agent/Proxy** for auth, Agent/Proxy owns login and tokens; Spring Cloud Vault can use `authentication: NONE` pointing `uri` to the local proxy **configured with auto-auth tokens**. Never combine Agent token management with a redundant in-app AppRole login flow without explicit design. Snippets here assume **direct AppRole** locally; use Kubernetes auth for cluster deployments.
 
-**Dependency:** chọn `spring-cloud-starter-vault-config` hoặc `spring-vault-core` theo kiến trúc, đồng bộ Spring Boot/Spring Cloud BOM; thêm Actuator cho readiness/metrics, JUnit 5 và Mockito cho unit test, Testcontainers/PostgreSQL/JDBC test driver khi chạy integration. Phiên bản cụ thể cần lấy từ BOM của dự án, không hardcode các dependency riêng lệch version.
+**Dependencies:** select `spring-cloud-starter-vault-config` or `spring-vault-core` per architecture, aligned with Spring Boot/Spring Cloud BOMs; add Actuator for readiness/metrics, JUnit 5 and Mockito for unit tests, and Testcontainers/PostgreSQL/JDBC test drivers for integration runs. Inherit exact versions from your project BOM rather than hardcoding mismatched dependencies.
 
-## 7. Java: đọc KV v2 và mã hóa Transit qua typed operations
+## 7. Java: Reading KV v2 and Transit Encryption via Typed Operations
 
-Service `OrderProtectionService` là phần lõi: đọc một giá trị cấu hình ở KV v2 và mã hóa mã tham chiếu đơn hàng. Không lưu plaintext/secret trong log.
+`OrderProtectionService` forms the core: reading config from KV v2 and encrypting order references without ever logging plaintexts or secrets.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -281,26 +281,26 @@ public class OrderProtectionService {
         return new ProtectedOrder(region, ciphertext);
     }
 
-    // DTO chỉ chứa dữ liệu được phép trả cho tầng nghiệp vụ.
-    // Tùy mô hình bảo mật, ciphertext cũng cần kiểm soát lưu trữ/log.
+    // DTO contains only fields permitted to return to business layers.
+    // Depending on security model, ciphertext storage/logging also needs controls.
     public record ProtectedOrder(
         String region, String ciphertext) {}
 }
 ```
 
-**Vì sao đây là phương án hợp lý?**
+**Why is this design sound?**
 
-- `opsForKeyValue("secret", KV_2)` xử lý route KV v2. `get("orders/config")` là logical path; không tự thêm `secret/data` trong tham số.
-- `opsForTransit("transit")` hiểu định dạng plaintext/ciphertext của Transit; `encrypt(byte[], VaultTransitContext.empty())` tránh phụ thuộc default charset.
-- `region` là giá trị demo, không phải password thật. Trong ứng dụng production, vẫn cần validate cấu hình, freshness và tác động khi KV thay đổi.
-- `orders-api` **không có quyền Transit decrypt**. Chỉ verifier test có một policy riêng (nếu cần) được phép decrypt ciphertext **trong môi trường test**.
-- Mã ví dụ không tự triển khai Spring Security, authentication của HTTP API người dùng hoặc persistence. Khi biến thành service công khai, phải thêm các ràng buộc đó; Vault policy không thay thế authorization của ứng dụng.
+- `opsForKeyValue("secret", KV_2)` handles KV v2 routing. `get("orders/config")` takes the logical path without prepending `secret/data`.
+- `opsForTransit("transit")` handles Transit plaintext/ciphertext encoding; `encrypt(byte[], VaultTransitContext.empty())` avoids relying on default platform charsets.
+- `region` is a demo value, not a real password. In production apps, still validate configuration, freshness, and impact of KV updates.
+- `orders-api` **has no Transit decrypt permission**. Only a separate test verifier identity (if needed) is permitted to decrypt ciphertext **within the test environment**.
+- This snippet omits Spring Security, end-user HTTP authentication, and persistence. Before exposing publicly, add those controls; Vault policies do not replace application-level authorization.
 
-**Kỳ vọng:** gọi `protect("ORD-123")` cho kết quả region `ap-southeast-1` và ciphertext có dạng `vault:vN:...`. Không assert ciphertext giống nhau qua hai lần mã hóa; thuật toán có thể tạo IV/nonce ngẫu nhiên.
+**Expected result:** calling `protect("ORD-123")` returns region `ap-southeast-1` and ciphertext formatted `vault:vN:...`. Never assert identical ciphertexts across two calls, as encryption uses random IVs/nonces.
 
-## 8. Cấp database credential và ghi nhận lease
+## 8. Issuing Database Credentials and Tracking Leases
 
-Để thực hành **vòng đời**, đọc credential theo role test:
+To exercise **lifecycle**, issue credentials for the test role:
 
 ```java
 import java.util.Map;
@@ -352,31 +352,31 @@ public final class TestDbCredentialIssuer {
         String leaseId,
         long ttlSeconds,
         boolean renewable) {
-        // Record.toString() sẽ bao gồm password: KHÔNG log record.
+        // Record.toString() includes password: NEVER log this record.
     }
 }
 ```
 
-**Điểm bắt buộc:** `GET database/creds/orders-readonly` có thể **tạo credential và lease mới mỗi lần gọi**. Không polling method `issue()` để kiểm tra health; không retry mù khi mất response. Trường `lease_id` và `lease_duration` là metadata ngoài `data`. Khi response không tới, kết quả cấp phát là **UNKNOWN_RESULT**, không thể kết luận Vault chưa tạo user.
+**Mandatory rule:** `GET database/creds/orders-readonly` can **mint a new credential and lease on every invocation**. Never poll `issue()` as a health check, and never blindly retry when a response drops. `lease_id` and `lease_duration` are outer metadata fields outside `data`. When a response is lost, the issuance state is **UNKNOWN_RESULT**—never assume Vault did not create a user.
 
-`IssuedDbCredential` minh họa dữ liệu được giữ trong bộ nhớ test, **không phải DTO trả qua HTTP**. Trong production, hạn chế thời gian tồn tại của plaintext password, không serialize object và quản lý client/pool theo chính sách.
+`IssuedDbCredential` represents test-memory data, **not an HTTP DTO**. In production, minimize plaintext password lifetime, never serialize the object, and manage clients/pools per policy.
 
-## 9. Quản lý lease và rotation bằng Spring Vault
+## 9. Managing Leases and Rotation with Spring Vault
 
-Có hai mô hình khả thi: dùng **Spring Cloud Vault lease management auto-configuration** hoặc chủ động tạo `SecretLeaseContainer` trong một phần adapter được kiểm soát. **Không sử dụng cả hai để cùng quản lý một path** nếu không có lý do: việc nhân đôi container có thể gây cấp/renew/rotate lặp và khó xác định ai sở hữu lease.
+Two patterns exist: **Spring Cloud Vault lease management auto-configuration** or explicitly instantiating `SecretLeaseContainer` inside a controlled adapter. **Never run both on the same path** unintentionally: duplicate containers double-issue, double-renew, and confuse lease ownership.
 
-`SecretLeaseContainer` phân biệt:
+`SecretLeaseContainer` distinguishes:
 
-- `requestRenewableSecret(path)`: nhấn mạnh renew lease hiện có.
-- `requestRotatingSecret(path)`: nhận secret mới khi cần rotation; với lease renewable, container có thể **renew cho tới khi không renew được** hoặc đến hạn và sau đó mới rotate.
-- `SecretLeaseCreatedEvent`: nhận secret đầu tiên.
-- `AfterSecretLeaseRenewedEvent`: **TTL được gia hạn**, thường **không đổi password**.
-- `SecretLeaseRotatedEvent`: nhận một secret mới; event này là specialization của created event.
-- `SecretLeaseErrorEvent`: lỗi retrieve/renew/rotate; phải có observability và chính sách ứng dụng rõ.
+- `requestRenewableSecret(path)`: emphasizes renewing the existing lease.
+- `requestRotatingSecret(path)`: obtains fresh secrets on rotation; for renewable leases, the container may **renew until non-renewable** or expired and then rotate.
+- `SecretLeaseCreatedEvent`: delivers the initial secret.
+- `AfterSecretLeaseRenewedEvent`: **TTL extended**, usually **without changing the password**.
+- `SecretLeaseRotatedEvent`: delivers a new secret; this event subclasses created events.
+- `SecretLeaseErrorEvent`: retrieve/renew/rotate failures requiring observability and clear application handling.
 
-### 9.1. Ví dụ listener chuyển credential cho consumer
+### 9.1. Example Listener Handing Credentials to a Consumer
 
-Đây là mẫu wiring cho môi trường mà ứng dụng **tự sở hữu một container riêng**. Nếu dùng Spring Cloud Vault đã tạo container, hãy đăng ký listener vào bean có sẵn theo API/version của dự án.
+This wiring fits environments where the app **owns a dedicated container**. If Spring Cloud Vault already creates the container, register your listener on that bean per your project's API/version.
 
 ```java
 import java.util.Map;
@@ -422,8 +422,8 @@ public class DbLeaseConfiguration {
             }
         });
 
-        // Khi được Spring quản lý, bean lifecycle sẽ init/start/destroy.
-        // Không gọi thủ công destroy() và context.close() hai lần.
+        // When Spring-managed, bean lifecycle runs init/start/destroy.
+        // Never invoke destroy() manually alongside context.close().
         return leases;
     }
 
@@ -433,11 +433,11 @@ public class DbLeaseConfiguration {
 }
 ```
 
-Mã trên giả định có bean `TaskScheduler` và một implementation của `DbCredentialInstaller`. **Không xem `acceptCandidate` là apply thành công ngay:** trong implementation thật, đưa việc mở pool mới sang executor có giới hạn, validate credential, rồi mới cập nhật active pool/generation và phát `consumer_applied`. Callback có thể chạy trên background scheduler; không để nó block vô hạn khi thử kết nối DB.
+This assumes a `TaskScheduler` bean and a `DbCredentialInstaller` implementation exist. **Do not treat `acceptCandidate` as immediately applied:** in real implementations, offload new pool creation to a bounded executor, validate the credential, and only then swap the active pool/generation and emit `consumer_applied`. Callbacks run on background scheduler threads; never block them indefinitely on DB connect attempts.
 
-**Quan trọng:** Spring-managed `SecretLeaseContainer` có `InitializingBean`/`SmartLifecycle`/`DisposableBean`; ứng dụng không tự gọi `afterPropertiesSet()`, `start()`, `destroy()` nếu framework đã sở hữu bean. Trong integration test tự quản lý container ngoài Spring context, phải init/start/destroy theo đúng API.
+**Important:** a Spring-managed `SecretLeaseContainer` implements `InitializingBean`/`SmartLifecycle`/`DisposableBean`; do not manually call `afterPropertiesSet()`, `start()`, or `destroy()` when Spring owns the bean. In integration tests managing the container outside a Spring context, invoke init/start/destroy explicitly per API.
 
-### 9.2. Tại sao consumer phải được kiểm chứng riêng?
+### 9.2. Why Must the Consumer Be Verified Separately?
 
 ```mermaid
 sequenceDiagram
@@ -449,33 +449,33 @@ sequenceDiagram
 
     V-->>L: Credential B + lease B
     L-->>I: SecretLeaseRotatedEvent(B)
-    I->>D: Thử physical connection với B
+    I->>D: Test physical connection with B
     D-->>I: Login accepted + current_user=B
-    I->>P: Hoán đổi pool A sang B
-    P->>D: Request mới qua active pool
+    I->>P: Swap pool A to B
+    P->>D: New request via active pool
     D-->>P: current_user=B
-    I->>I: Đánh dấu B APPLIED
-    Note over I,D: Drain pool A, thu hồi lease A đúng scope
+    I->>I: Mark B APPLIED
+    Note over I,D: Drain pool A, revoke lease A within scope
 ```
 
-Test cần xác nhận **kết nối mới qua chính DataSource đang phục vụ** dùng credential B, không chỉ kiểm tra event hoặc dùng `DriverManager` riêng. Khi A bị revoke, kết nối DB đã mở có thể vẫn tồn tại tùy backend; không khẳng định mọi session cũ bị cắt ngay.
+Tests must prove **new connections from the live serving DataSource** use credential B, rather than merely checking the event or opening a standalone `DriverManager` connection. Once A is revoked, already-open DB sessions may linger depending on the backend; never claim every existing session terminates instantaneously.
 
-Với HikariCP, chỉ gọi `setUsername/setPassword` trên configuration đang chạy **không đủ bằng chứng** các physical connections đã đổi. Có thể dùng kỹ thuật thay pool theo generation: build candidate pool B, thử mở kết nối, hoán đổi tham chiếu active, drain pool A và close đúng deadline. Trường hợp apply B lỗi, không công bố generation B hoặc đọc lại credential A vượt hạn/policy.
+With HikariCP, merely calling `setUsername/setPassword` on a running config **does not prove** physical connections changed. Use generational pool replacement: build candidate pool B, test opening a connection, swap the active reference, drain pool A, and close by deadline. If applying B fails, never publish generation B or keep using an expired/out-of-policy credential A.
 
-## 10. Thiết kế test suite: phân biệt unit, integration và security
+## 10. Test Suite Design: Separating Unit, Integration, and Security
 
-| Nhóm | Chạy ở đâu | Assertion chính | Chưa chứng minh |
+| Group | Where it runs | Primary assertions | What remains unproven |
 | --- | --- | --- | --- |
-| **Unit** | Mockito/JUnit, không cần Vault | Java chọn mount/path, mapping, null/error; không log secret | Vault thực sự cấp quyền hay mã hóa |
-| **Policy/security** | Vault test + token có ACL thực | Operation được phép thành công; operation cấm bị `403` | Consumer DB/TLS đã reload |
-| **Integration KV/Transit** | Vault test thật | Đọc KV v2 đúng value; Transit output hợp lệ và verifier giải mã được | Lease database đã rotate |
-| **Integration DB lease** | Vault + PostgreSQL test | Issue, TTL, renew/rotate, revoke đúng ID và connection qua pool | Startup/shutdown của Pod thật |
-| **Deployment lifecycle** | Kubernetes/VM test | Readiness, SIGTERM, token/lease cleanup, rolling upgrade | Hoạt động dưới mọi outage chưa thử |
-| **Fault injection** | Proxy test điều khiển network | Retry an toàn, UNKNOWN_RESULT, không double-issue | Không có lỗi ở mọi topology production |
+| **Unit** | Mockito/JUnit, no Vault | Mount/path selection, mapping, null/error handling, zero leaked logs | Whether Vault actually authorizes or encrypts |
+| **Policy/security** | Test Vault + real ACL token | Permitted ops succeed; forbidden ops return `403` | Whether DB/TLS consumers reloaded |
+| **KV/Transit integration** | Real test Vault | KV v2 returns exact values; Transit outputs valid ciphertext verifiable by decryptor | Whether DB leases rotate |
+| **DB lease integration** | Test Vault + PostgreSQL | Issue, TTL, renew/rotate, exact-ID revoke, queries through pool | Real Pod startup/shutdown |
+| **Deployment lifecycle** | Kubernetes/VM test | Readiness, SIGTERM, token/lease cleanup, rolling upgrades | Untested outage topologies |
+| **Fault injection** | Proxy controlling network | Safe retries, `UNKNOWN_RESULT`, no double-issuance | Zero bugs across all production topologies |
 
-### 10.1. Unit test cho KV/Transit service
+### 10.1. Unit Test for the KV/Transit Service
 
-Ví dụ JUnit 5 + Mockito, không kết nối Vault:
+JUnit 5 + Mockito example, no Vault connection:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -545,11 +545,11 @@ class OrderProtectionServiceTest {
 }
 ```
 
-Test này chứng minh **logic adapter**; ciphertext test là chuỗi giả, không chứng minh Vault Transit hoạt động. Ngoài ra, code test không kiểm chứng response của Vault thật hay ACL.
+This proves **adapter wiring**; the test ciphertext is dummy data and does not prove Vault Transit works. Nor does it verify real Vault responses or ACLs.
 
-### 10.2. Integration test dùng Vault thật
+### 10.2. Integration Test Against a Real Vault
 
-Giả sử test context đã cấu hình AppRole/Kubernetes auth dành riêng cho fixture:
+Assuming the test context uses fixture-scoped AppRole/Kubernetes auth:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -572,18 +572,18 @@ class OrderProtectionIT {
         assertTrue(protectedOrder.ciphertext().startsWith("vault:v"));
         assertNotEquals("ORD-IT-001", protectedOrder.ciphertext());
 
-        // Test verifier ở identity khác có quyền Transit decrypt
-        // sẽ decrypt ciphertext trong Vault test rồi so sánh bytes.
-        // Workload orders-api vẫn KHÔNG có quyền decrypt.
+        // A separate verifier identity holding Transit decrypt permission
+        // decrypts the ciphertext in the test Vault and compares bytes.
+        // The orders-api workload itself STILL has no decrypt permission.
     }
 }
 ```
 
-**Điều kiện:** Vault test đã sẵn mount `secret` KV v2, Transit key `order-reference` và role ACL tương ứng; `@SpringBootTest` phải load đúng profile/config của test. Nếu thiếu môi trường, test phải được **đánh dấu là integration và không tự chạy với production Vault**. Để xác minh round-trip, dùng verifier identity độc lập có `update` trên `transit/decrypt/order-reference`, giải mã về UTF-8 và assert đúng `ORD-IT-001`, nhưng không trao quyền decrypt đó cho app runtime.
+**Prerequisites:** test Vault has `secret` KV v2, Transit key `order-reference`, and matching role ACLs; `@SpringBootTest` loads the test profile/config. If the environment is absent, **tag as integration and never auto-run against production Vault**. To verify round-trip, have the independent verifier holding `update` on `transit/decrypt/order-reference` decrypt back to UTF-8 and assert `ORD-IT-001`—never grant decrypt to the runtime app.
 
-### 10.3. Security test cần assert cả DENY
+### 10.3. Security Tests Must Assert DENY Cases Too
 
-Trường hợp được phép:
+Allowed cases:
 
 ```text
 [IT-ACL-01] orders-api -> KV v2 read -> ALLOW
@@ -591,7 +591,7 @@ Trường hợp được phép:
 [IT-ACL-03] orders-api -> DB creds role -> ALLOW
 ```
 
-Trường hợp phải bị từ chối:
+Must-deny cases:
 
 ```text
 [IT-ACL-04] orders-api -> Transit decrypt -> DENY (403)
@@ -600,74 +600,74 @@ Trường hợp phải bị từ chối:
 [IT-ACL-07] orders-api -> PKI issue -> DENY (403)
 ```
 
-Một test chỉ `assertTrue(vault.policy...)` trên file HCL không đủ; cần quyền **hiệu lực thực** của token. Nếu nhận `404` vì endpoint chưa tồn tại hoặc path sai, **đừng tự ghi “DENY 403 PASS”**. Cần tách failure của ACL khỏi lỗi fixture và mapping.
+Merely running `assertTrue(...)` on HCL text is insufficient; test **real effective token permissions**. If an endpoint returns `404` because it is unmounted or misspelled, **do not mark "DENY 403 PASS."** Separate ACL rejections from fixture and routing bugs.
 
-## 11. Bằng chứng vòng đời token: login, renew, re-login, shutdown
+## 11. Token Lifecycle Evidence: Login, Renew, Re-Login, Shutdown
 
-**Client token TTL không phải dynamic secret TTL.** Với Spring Vault, `LifecycleAwareSessionManager` quản lý token đăng nhập có lifecycle và có thể renew/re-login; khi shutdown, service `LoginToken` do app sở hữu có thể được revoke. `VaultToken` tĩnh từ `TokenAuthentication` không mặc định bị app tự revoke.
+**Client token TTL is not dynamic secret TTL.** In Spring Vault, `LifecycleAwareSessionManager` manages login tokens with renewal/re-login; on shutdown, an app-owned service `LoginToken` can be revoked. A static `VaultToken` from `TokenAuthentication` is not revoked by default on app shutdown.
 
-Để kiểm thử, dùng AppRole/Kubernetes role test cấp **service token** có TTL đủ ngắn để quan sát renewal nhưng không quá ngắn so với scheduler, hoặc dùng một token test xác định để kiểm tra nhánh static.
+For testing, configure the test AppRole/Kubernetes role to mint a **service token** with a TTL short enough to observe renewal yet long enough for scheduler cadence, or use a dedicated static test token to verify static behavior.
 
-| Test ID | Hành động | Bằng chứng pass |
+| Test ID | Action | Passing evidence |
 | --- | --- | --- |
-| `IT-TOKEN-01` | Login bằng workload identity | API `secret/data/orders/config` thành công; accessor/TTL test hợp lệ |
-| `IT-TOKEN-02` | Chờ renew trong test window | TTL thực sau renew hợp lý; không mất khả năng gọi API |
-| `IT-TOKEN-03` | Buộc đến terminal TTL qua fixture thích hợp | Re-login và gọi API với phiên mới thành công; không retry bão |
-| `IT-TOKEN-04` | Token bị revoke khi app chạy | Error/auth refresh được phân loại; không fallback root token |
-| `IT-TOKEN-05` | Đóng app sở hữu service LoginToken | Operator test xác nhận token thuộc app bị revoke |
-| `IT-TOKEN-06` | Đóng app dùng static VaultToken test | Token tĩnh còn hiệu lực nếu chưa hết TTL/bị bên ngoài revoke |
+| `IT-TOKEN-01` | Login via workload identity | `secret/data/orders/config` succeeds; test accessor/TTL valid |
+| `IT-TOKEN-02` | Wait for renewal inside test window | Post-renew TTL extends reasonably; API calls stay healthy |
+| `IT-TOKEN-03` | Reach terminal TTL via tailored fixture | Re-login and subsequent API call succeed without retry storm |
+| `IT-TOKEN-04` | Token revoked while app runs | Auth refresh error classified; never falls back to root token |
+| `IT-TOKEN-05` | Shut down app owning service `LoginToken` | Test operator verifies the app's token was revoked |
+| `IT-TOKEN-06` | Shut down app using static `VaultToken` | Static token stays valid until TTL or external revocation |
 
-**Không log raw token hoặc accessor vào báo cáo nộp.** Nếu cần tra cứu lookup, giữ accessor chỉ trong **fixture test bảo vệ** và tổng hợp kết quả `token_invalid_after_shutdown=true`. Sự kiện network timeout lúc revoke khiến kết quả có thể **UNKNOWN_CLEANUP**; test phải đối chiếu bằng operator, không tự báo thành công.
+**Never log raw tokens or accessors in submitted reports.** If lookups are needed, keep accessors inside **protected test fixtures** and report only summary booleans like `token_invalid_after_shutdown=true`. A network timeout during revocation yields **`UNKNOWN_CLEANUP`**—verify via operator rather than reporting fake success.
 
-Nếu dùng `SecretID` AppRole có `secret_id_num_uses=1`, lần re-login thứ hai có thể thất bại **đúng theo policy**. Test re-login phải dùng Kubernetes auth hoặc cơ chế cung cấp credential đăng nhập mới, không mở rộng `secret_id_num_uses` trong production chỉ để làm test xanh.
+With an AppRole `SecretID` having `secret_id_num_uses=1`, a second re-login fails **as required by policy**. Re-login tests must use Kubernetes auth or a fresh credential-issuing mechanism—never raise `secret_id_num_uses` in production just to make tests pass.
 
-## 12. Bằng chứng vòng đời lease: cấp, renew, rotate, revoke
+## 12. Lease Lifecycle Evidence: Issue, Renew, Rotate, Revoke
 
-Có bốn mốc cần thu thập:
+Capture four milestones:
 
-| Mốc | Khi nào | Điều phải chứng minh |
+| Milestone | When | What must be proven |
 | --- | --- | --- |
-| **L1 — Issued** | Vault trả credential A + lease A | Lease ID, TTL thực, user test A; mở được kết nối DB mới |
-| **L2 — Renewed/Rotated** | `SecretLeaseContainer` xử lý vòng đời | Renew thay TTL hoặc rotation phát B đúng contract |
-| **L3 — Consumer applied** | Installer thay active DataSource | Request DB mới thực sự đăng nhập bằng principal B |
-| **L4 — Cleanup** | Revoke lease A / shutdown | A không được dùng cho kết nối mới sau khi backend áp revoke; không đụng lease B |
+| **L1 — Issued** | Vault returns credential A + lease A | Lease ID, actual TTL, test user A; opens a fresh DB connection |
+| **L2 — Renewed/Rotated** | `SecretLeaseContainer` drives lifecycle | Renew updates TTL, or rotation delivers B per contract |
+| **L3 — Consumer applied** | Installer swaps active DataSource | New DB queries genuinely authenticate as principal B |
+| **L4 — Cleanup** | Revoke lease A / shutdown | A fails for new connections after backend revocation; lease B untouched |
 
-### 12.1. Test renew không được giả làm rotation
+### 12.1. Renewal Tests Must Never Masquerade as Rotation
 
-Nếu `renewable=true`, test renew lease A:
+When `renewable=true`, test renewing lease A:
 
-1. Ghi nhận TTL thực, thời điểm cấp và lease ID A trong fixture bảo vệ.
-2. Để lease manager xử lý renew; theo dõi `AfterSecretLeaseRenewedEvent`.
-3. Xác minh TTL đã thay đổi hợp lý (không assert chính xác một số giây vì đồng hồ và Vault max TTL).
-4. **Không khẳng định username/password đổi**; renew có thể giữ nguyên A.
-5. Mở kết nối mới bằng A khi lease còn hiệu lực để xác minh backend vẫn chấp nhận credential.
+1. Record actual TTL, issue time, and lease ID A inside the protected fixture.
+2. Let the lease manager renew; observe `AfterSecretLeaseRenewedEvent`.
+3. Verify TTL increased reasonably (never assert an exact second count due to clock skew and Vault max TTL).
+4. **Do not claim username/password changed**; renewal keeps generation A.
+5. Open a new connection with A while valid to confirm the backend still accepts it.
 
-Nếu operator dùng CLI `vault lease renew` bên ngoài Java, điều đó **không bắt buộc** kích hoạt một event renew của `SecretLeaseContainer`; test listener phải quan sát renewal do chính container thực hiện.
+Running `vault lease renew` via CLI outside Java **does not necessarily** fire a `SecretLeaseContainer` renewal event; listener tests must observe renewals triggered by the container itself.
 
-### 12.2. Test rotation phải đi đến connection pool
+### 12.2. Rotation Tests Must Reach the Connection Pool
 
-Test rotation B:
+Testing rotation to B:
 
-1. Fixture cấu hình lease/TTL sao cho rotation sẽ xảy ra trong deadline test, hoặc dùng API rotation của container theo **phiên bản Spring Vault đang kiểm thử** trong fixture riêng.
-2. Lắng nghe `SecretLeaseRotatedEvent` và nhận dữ liệu B. Vì event là subtype created event, xử lý **rotated trước created**.
-3. Build candidate pool B; mở một **physical connection mới** tới PostgreSQL test, kiểm tra `SELECT current_user` tương ứng username B.
-4. Chỉ sau khi B thành công mới publish active pool generation B; gửi một request qua **pool đang active** để xác nhận nó dùng B.
-5. Drain pool A theo deadline, revoke **đúng lease ID A** khi test có quyền.
-6. Khi backend áp revoke, kiểm tra **kết nối mới** bằng credential A bị từ chối; không mặc định session A đã mở phải bị ngắt ngay.
-7. Kiểm tra B vẫn hoạt động; không dùng token/lease của instance khác.
+1. Configure fixture lease/TTL so rotation occurs within the test deadline, or invoke container rotation per your **tested Spring Vault version** in a dedicated fixture.
+2. Listen for `SecretLeaseRotatedEvent` to receive B. Since it subtypes created events, handle **rotated before created**.
+3. Build candidate pool B; open a **fresh physical connection** to test PostgreSQL and verify `SELECT current_user` matches username B.
+4. Only after B passes, publish active pool generation B; execute a query through the **active pool** confirming it uses B.
+5. Drain pool A within deadline and revoke **exact lease ID A** when authorized.
+6. Once the backend applies revocation, verify **new connections** with credential A are rejected; do not assume already-open sessions using A drop immediately.
+7. Verify B keeps working without touching any other instance's tokens or leases.
 
-Nếu event đã đến nhưng pool vẫn đang dùng A, đánh **L2 PASS, L3 FAIL**, không ghi `ROTATION_PASS`. Nếu Vault cấp B nhưng response bị mất, đánh `UNKNOWN_RESULT` và xử lý cleanup theo bằng chứng test/operator; không retry `GET database/creds` liên tục.
+If the event arrived while the pool still serves A, record **L2 PASS, L3 FAIL**—never mark `ROTATION_PASS`. If Vault issued B but the response dropped, record `UNKNOWN_RESULT` and clean up via test/operator evidence rather than looping `GET database/creds`.
 
-### 12.3. Test stop khác destroy
+### 12.3. Testing Stop vs. Destroy
 
-Theo Spring Vault `SecretLeaseContainer`:
+Per Spring Vault's `SecretLeaseContainer`:
 
-- `stop()`: dừng renew, rotation và phát event; **không tự revoke lease active**.
-- `destroy()`: shutdown và **cố gắng revoke các lease container quản lý**.
+- `stop()`: halts renewal, rotation, and event emission; **does not revoke active leases**.
+- `destroy()`: shuts down and **attempts to revoke leases managed by the container**.
 
-Để kiểm chứng, dùng container test **do test tự quản lý**, gọi `stop()` rồi lookup lease qua operator test (trước hạn hết lease); tiếp theo gọi `destroy()` khi Vault reachable và xác minh trạng thái đã revoke. Nếu container đã do Spring context sở hữu, **không tự gọi destroy hai lần**; test `context.close()` thay vào đó.
+To verify, using a **test-managed** container, call `stop()` and look up the lease via test operator (before expiration); then call `destroy()` while Vault is reachable and verify revocation. When the container is Spring-managed, **never call `destroy()` twice**; test `context.close()` instead.
 
-## 13. Graceful shutdown và kiểm tra tài nguyên sau close
+## 13. Graceful Shutdown and Post-Close Resource Verification
 
 ```mermaid
 sequenceDiagram
@@ -680,18 +680,18 @@ sequenceDiagram
 
     O->>A: SIGTERM
     A->>A: Readiness REFUSING_TRAFFIC
-    A->>P: Ngừng nhận request mới, drain in-flight
-    P-->>A: Không còn connection mới
+    A->>P: Stop new requests, drain in-flight
+    P-->>A: Zero active connections remaining
     A->>L: Destroy lease lifecycle
-    L->>V: Revoke lease do instance quản lý
+    L->>V: Revoke instance-managed leases
     A->>S: Destroy owned session
     S->>V: Revoke owned service LoginToken
-    A-->>O: Exit trong grace period
+    A-->>O: Exit within grace period
 ```
 
-Đây là **thứ tự mục tiêu phải được thiết kế và kiểm thử**, không bảo đảm mọi bean trong Spring sẽ tự chạy đúng thứ tự này. Spring Boot có `SmartLifecycle`, `DisposableBean`, bean dependencies và shutdown phase. Với Kubernetes, `terminationGracePeriodSeconds` phải đủ cho drain + revoke + dư địa; nếu hết grace period và process bị SIGKILL, không có Java cleanup callback.
+This is a **target sequence to design and test**, not a guarantee that arbitrary Spring beans shut down in this exact order automatically. Spring Boot offers `SmartLifecycle`, `DisposableBean`, bean dependencies, and shutdown phases. In Kubernetes, `terminationGracePeriodSeconds` must cover draining + revocation + buffer; if the grace period expires and SIGKILL hits, zero Java cleanup callbacks run.
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ```yaml
 server:
@@ -706,46 +706,46 @@ management:
         enabled: true
 ```
 
-**Bằng chứng shutdown** cần có: timestamp ngừng traffic, thời điểm drain hoàn tất, lease cleanup outcome, token cleanup outcome và process exit trước grace period. Khi token service bị revoke trước lease, Vault có thể cascade revoke lease hoặc cleanup lease nhận `403`; phải đối chiếu bằng operator test thay vì coi mọi `403` lúc close là leak.
+**Shutdown evidence** should include: timestamp stopping traffic, drain completion time, lease cleanup outcome, token cleanup outcome, and process exit before grace deadline. If the service token is revoked before its leases, Vault may cascade-revoke leases or lease cleanup may receive `403`; verify via test operator rather than treating every close-time `403` as a leak.
 
-Trong rolling upgrade hai Pod, mỗi Pod cần **token/lease sở hữu riêng**. Khi A shutdown, không được revoke nhầm session/credential của B. Nếu rollback sau khi lease A đã revoke, phiên bản cũ phải **re-login và lấy credential mới**, không dùng lại token A.
+During a two-Pod rolling upgrade, each Pod must own **separate tokens/leases**. Shutting down Pod A must never revoke Pod B's session or credentials. If rolling back after A's lease was revoked, the rolled-back instance must **re-login and mint fresh credentials**, never reusing token A.
 
-## 14. Phân loại lỗi và retry theo ngữ nghĩa từng endpoint
+## 14. Error Classification and Endpoint-Semantic Retries
 
-| Hành động | Lỗi thường gặp | Retry an toàn mặc định? | Cách xử lý |
+| Action | Common failures | Default-safe to retry? | Handling |
 | --- | --- | --- | --- |
-| KV v2 GET | Read timeout, 503 | Có thể bounded retry | Có giới hạn attempts, backoff/jitter, deadline |
-| Transit encrypt | Timeout sau khi Vault đã xử lý | Chỉ khi nghiệp vụ chấp nhận ciphertext mới | Không giả định cùng plaintext cho cùng ciphertext |
-| DB dynamic creds GET | Timeout sau cấp phát | **Không retry mù** | Có thể đã tạo user/lease; ghi UNKNOWN_RESULT, đối chiếu |
-| KV v2 CAS write | Mất response | Không gửi lại bỏ CAS | Đọc version/operation marker, xử lý conflict |
-| PKI issue | Mất certificate response | **Không tự động issue lại** | Có thể đã phát cert; điều tra serial, private key bị thất lạc |
-| Wrapping unwrap | Mất response | **Không retry mù** | Token đã có thể tiêu thụ một lần |
-| Lease renew/revoke | Timeout | Cần đối chiếu theo lease ID | Không báo cleanup success khi thiếu bằng chứng |
-| Workload auth 403 | Policy/token không hợp lệ | Không retry quyền sai liên tục | Kiểm tra identity, role, token TTL, ACL |
-| Vault `/sys/health` 200 | Engine/token workload 403 | Không có retry theo health | Vault node khỏe không chứng minh quyền của app |
+| KV v2 GET | Read timeout, 503 | Bounded retry possible | Cap attempts, backoff/jitter, overall deadline |
+| Transit encrypt | Timeout after Vault processed | Only if business accepts fresh ciphertext | Never assume identical ciphertext for same plaintext |
+| DB dynamic creds GET | Post-issuance timeout | **Never blindly retry** | User/lease may exist; mark `UNKNOWN_RESULT`, reconcile |
+| KV v2 CAS write | Lost response | Never resend without CAS | Read version/marker, resolve conflict |
+| PKI issue | Lost certificate response | **Never auto-reissue** | Cert may exist; inspect lost serial/private key risk |
+| Wrapping unwrap | Lost response | **Never blindly retry** | Single-use token may already be consumed |
+| Lease renew/revoke | Timeout | Reconcile by lease ID | Never report cleanup success without evidence |
+| Workload auth 403 | Invalid policy/token | Do not endlessly retry bad permissions | Inspect identity, role, token TTL, and ACLs |
+| Vault `/sys/health` 200 | Workload engine/token 403 | Retrying based on health does nothing | Healthy Vault node does not prove app ACLs |
 
-**Trạng thái kết quả không xác định** là một trạng thái hệ phân tán hợp lệ. Một read timeout **không chứng minh Vault rollback**. Ứng dụng cần mã lỗi riêng như `VAULT_RESULT_UNKNOWN` và quy trình đối chiếu, thay vì nuốt lỗi rồi trả JSON thành công giả.
+**Unknown outcome** is a valid distributed-systems state. A read timeout **does not prove Vault rolled back**. Applications need a distinct error code like `VAULT_RESULT_UNKNOWN` and reconciliation rather than swallowing errors into fake JSON successes.
 
-Khi Vault mất kết nối trong 30 giây, một service chỉ dùng KV đã nạp đúng chính sách freshness có thể tiếp tục phục vụ; một endpoint bắt buộc Transit online không thể hoàn thành nếu không có Vault khả dụng. **Không đưa Vault network ping vào liveness** để restart toàn bộ Pod khi dependency chung outage; readiness phải dựa trên khả năng phục vụ nghiệp vụ thực.
+During a 30-second Vault outage, a service using already-loaded KV within freshness bounds can stay operational; an endpoint requiring online Transit cannot proceed while Vault is unreachable. **Never put a Vault network ping inside liveness** causing Pod crash-loops during shared outages; base readiness on real business capability.
 
-## 15. Thiết kế bằng chứng kiểm thử có thể kiểm toán
+## 15. Designing Auditable Test Evidence
 
-Một bộ test đáng tin cần **evidence** theo từng assertion, không chỉ screenshot “BUILD SUCCESSFUL”. Bảng sau mô tả đầu ra có thể gộp thành báo cáo đã khử dữ liệu bí mật:
+A credible test suite produces per-assertion **evidence**, not just a "BUILD SUCCESSFUL" screenshot. The table below outlines outputs suitable for a secret-sanitized report:
 
-| Evidence ID | Nguồn | Dấu hiệu cần kiểm tra | Kết luận tối đa có thể rút |
+| Evidence ID | Source | Signals to verify | Maximum valid conclusion |
 | --- | --- | --- | --- |
-| `EV-01` | Vault effective capabilities | READ trên KV đúng path, UPDATE trên Transit encrypt, deny decrypt | Quyền **hiệu lực** của token test |
-| `EV-02` | Integration KV/Transit | Region đọc đúng, ciphertext Vault hợp lệ, verifier round-trip | KV/Transit đã hoạt động end-to-end |
-| `EV-03` | Lease issue + DB fresh connection | TTL/renewable được lấy thực, principal DB đúng | Credential mới được backend chấp nhận |
-| `EV-04` | Renew event + lease lookup | TTL được gia hạn, A vẫn hoạt động | Renew lease, **chưa chứng minh rotation** |
-| `EV-05` | Rotation event + active DataSource | B đã apply, request mới dùng principal B | Consumer đã chuyển thế hệ |
-| `EV-06` | Revoke lease A + DB connection thử lại | A bị từ chối sau backend revoke | Cleanup đúng credential A |
-| `EV-07` | Token lifecycle test | Re-login hoạt động và owned token invalid sau close | Chu kỳ phiên và shutdown token |
-| `EV-08` | Fault injection | Không retry mù, có UNKNOWN_RESULT | Hành vi lỗi mạng theo contract |
-| `EV-09` | Rolling upgrade test | Pod B vẫn hoạt động sau Pod A đóng | Không thu hồi nhầm session/lease |
-| `EV-10` | Security/observability scan | Không có token/password/private key trong log/artifact | Kiểm soát rò dữ liệu của báo cáo |
+| `EV-01` | Vault effective capabilities | READ on target KV path, UPDATE on Transit encrypt, deny decrypt | **Effective** permissions of test token |
+| `EV-02` | KV/Transit integration | Expected region read, valid Vault ciphertext, verifier round-trip | KV/Transit work end-to-end |
+| `EV-03` | Lease issue + fresh DB connect | Real TTL/renewable captured, expected DB principal | New credential accepted by backend |
+| `EV-04` | Renew event + lease lookup | TTL extended, A still works | Lease renewed, **not rotation** |
+| `EV-05` | Rotation event + active DataSource | B applied, new queries authenticate as principal B | Consumer switched generations |
+| `EV-06` | Revoke lease A + DB retry | A rejected after backend revocation | Clean retirement of credential A |
+| `EV-07` | Token lifecycle test | Re-login succeeds and owned token invalid after close | Session cycle and shutdown cleanup |
+| `EV-08` | Fault injection | No blind retries, `UNKNOWN_RESULT` emitted | Network failure behavior matches contract |
+| `EV-09` | Rolling upgrade test | Pod B stays healthy after Pod A closes | Zero accidental peer session/lease revocation |
+| `EV-10` | Security/observability scan | Zero tokens/passwords/private keys in logs or artifacts | Report data-leak controls verified |
 
-### 15.1. Mẫu manifest bằng chứng **đã khử bí mật**
+### 15.1. Sample **Secret-Sanitized** Evidence Manifest
 
 ```json
 {
@@ -763,141 +763,141 @@ Một bộ test đáng tin cần **evidence** theo từng assertion, không ch�
 }
 ```
 
-**Không ghi** `lease_id`, raw token, token accessor, username/password động, PKI private key, ciphertext/plaintext nhạy cảm hoặc `VaultResponse` toàn bộ vào manifest công khai. Trong test fixture có thể giữ ID/serial/accessor phục vụ operator lookup theo kênh hạn chế; báo cáo chỉ cần **alias/generation ID không bí mật** và outcome. Những số liệu/thời gian trong JSON chỉ minh họa, không phải kết quả test thực tế.
+**Never record** `lease_id`, raw tokens, token accessors, dynamic usernames/passwords, PKI private keys, sensitive ciphertexts/plaintexts, or full `VaultResponse` payloads in public manifests. Test fixtures may hold IDs/serials/accessors strictly for restricted operator lookups; public reports need only **non-secret generation/alias IDs** and outcomes. Numbers and durations in the JSON are illustrative, not real run results.
 
-### 15.2. Phân biệt PASS, FAIL, SKIPPED, UNKNOWN
+### 15.2. Distinguishing PASS, FAIL, SKIPPED, and UNKNOWN
 
-- **PASS:** assertion được thực thi với bằng chứng đủ mạnh ở đúng tầng (ví dụ active DataSource thực sự mở connection dùng B).
-- **FAIL:** thực thi nhưng không đạt, ví dụ app có quyền decrypt trái policy hoặc pool vẫn dùng A.
-- **SKIPPED:** fixture thiếu Vault/Postgres/PKI test, không chạy được test; **không được tính thành PASS**.
-- **UNKNOWN:** request có thể đã được xử lý nhưng mất response hoặc cleanup chưa đối chiếu được; phải có action owner, thời hạn xử lý và bằng chứng bổ sung.
+- **PASS:** assertion ran with sufficient layer-appropriate evidence (e.g., active DataSource opened a connection as B).
+- **FAIL:** ran and failed, e.g., app could decrypt against policy or pool stayed on A.
+- **SKIPPED:** fixture lacked test Vault/Postgres/PKI so the test did not run; **never count as PASS**.
+- **UNKNOWN:** request may have executed before response loss or cleanup remains unverified; assign an owner, deadline, and follow-up verification.
 
-Từng test nên ghi `setup_version`, `test_id`, `target_role`/`mount` đã allowlist và timestamp ở mức không làm lộ dữ liệu. Không biến metrics thành nhãn chứa lease/token ID có cardinality cao.
+Each test should log `setup_version`, `test_id`, allowlisted `target_role`/`mount`, and timestamps without leaking secrets. Never put high-cardinality lease or token IDs in metric labels.
 
-## 16. Hệ thống kiểm thử và lịch chạy thực tế
+## 16. Test Suite Structure and Realistic Execution Cadence
 
-**Pha A — Unit (mỗi PR):** test input validation, đúng mount/path, mapping KV và Transit, kiểm soát lỗi thiếu secret; không gọi Vault thật. Nên chạy nhanh và không cần Vault token.
+**Phase A — Unit (every PR):** test input validation, mount/path selection, KV/Transit mapping, and missing-secret errors without calling real Vault. Fast and token-free.
 
-**Pha B — Integration cô lập (CI):** Vault và PostgreSQL test khởi chạy, fixture/operator setup policy/engine, workload login bằng AppRole test, chạy các phép thử thực cho KV, Transit và DB. Một test path với `403` bắt buộc.
+**Phase B — Isolated integration (CI):** start test Vault and PostgreSQL, provision policies/engines as operator, log in via test AppRole, and run real KV, Transit, and DB tests. At least one `403` path is mandatory.
 
-**Pha C — Lease/token soak:** giảm TTL một cách có kiểm soát để quan sát renew/re-login/rotation. Dùng thời gian chờ có **deadline**, không dùng `Thread.sleep` cố định để đo vòng đời; test event và consumer applied riêng. TTL phải đủ dài cho network jitter và ngưỡng scheduler của phiên bản thư viện.
+**Phase C — Lease/token soak:** shorten TTLs deliberately to observe renew/re-login/rotation. Wait using **deadlines** rather than fixed `Thread.sleep`; verify events and consumer application separately. Keep TTLs long enough for network jitter and library scheduler thresholds.
 
-**Pha D — Fault injection:** cắt kết nối trước khi Vault nhận, sau khi Vault đã cấp credential nhưng trước khi client nhận response, giả lập Vault 503/timeout, token revoke, DB mất kết nối. Kiểm tra rollback/UNKNOWN_RESULT và không cấp phát lặp không kiểm soát.
+**Phase D — Fault injection:** cut connections before Vault receives requests, after Vault issues credentials before responses return, and simulate Vault 503/timeouts, token revocation, and DB outages. Verify rollback/`UNKNOWN_RESULT` and zero runaway provisioning.
 
-**Pha E — Deployment/rolling:** chạy hai instance A và B trên môi trường test, xác minh readiness theo chức năng, graceful shutdown, lease/token cleanup và không ảnh hưởng instance B. Nếu test PKI, thực hiện TLS handshake mới và kiểm tra cert **đang được phục vụ**, không chỉ certificate vừa được tải.
+**Phase E — Deployment/rolling:** run two instances A and B in a test environment, verifying functional readiness, graceful shutdown, lease/token cleanup, and zero disruption to B. For PKI, perform fresh TLS handshakes inspecting the **actively served** certificate, not just fetched bundles.
 
-### Thời gian chờ phải do hành vi quyết định
+### Let Behavior Drive Wait Times
 
-- `Awaitility.await().atMost(...)` phù hợp với event/polling bất đồng bộ trong JUnit.
-- Dùng `Clock` giả cho **unit test** liên quan hạn dùng, nhưng Vault server và PostgreSQL có đồng hồ riêng: đồng hồ giả ở JVM không làm lease thật tự hết hạn.
-- Không gọi `GET database/creds` nhiều lần chỉ để xem lease cũ “đã xoay” hay chưa: đó là lệnh cấp **lease mới**.
-- Có thể dùng operator test `sys/leases/lookup` theo đúng ID lease test để đối chiếu TTL; quyền API cần được phân tách.
-- Nếu cần rotation đúng thời gian, cấu hình TTL/max TTL của database role và `SecretLeaseContainer` thresholds phù hợp; với renewable lease, container có thể **renew mà không rotate** trong thời hạn test.
+- `Awaitility.await().atMost(...)` fits asynchronous events and polling in JUnit.
+- Use mocked `Clock` in **unit tests** for expiration logic, remembering Vault and PostgreSQL keep their own clocks: mocking JVM time never expires a real Vault lease.
+- Never repeatedly call `GET database/creds` just to check whether an old lease "rotated": that mints **new leases**.
+- Use operator `sys/leases/lookup` by exact test lease ID to check TTLs, keeping API permissions separated.
+- For timely rotation tests, align database role TTL/max TTL and `SecretLeaseContainer` thresholds; renewable leases may **renew without rotating** during shorter test windows.
 
-## 17. Nâng cao: PKI và API chuyên biệt so với HTTP có kiểm soát
+## 17. Advanced Extensions: PKI and Specialized vs. Controlled HTTP APIs
 
-**PKI:** nếu workflow cần mTLS, thêm role `orders-server` thuộc test issuer, cấp `pki/issue/orders-server` cho identity riêng. Xác minh cert còn hạn, SAN đúng, private key được bảo vệ, và **một TLS handshake mới** thấy serial/chứng thư mới sau reload. Cấp certificate mới không đồng nghĩa Spring Boot/Tomcat/Netty đã nạp nó. Quyền revoke cert cần tách khỏi quyền issue của workload thông thường.
+**PKI:** if mTLS is required, add role `orders-server` under a test issuer and call `pki/issue/orders-server` for an isolated identity. Verify certificate validity, SANs, protected private keys, and a **fresh TLS handshake** observing the new serial/certificate post-reload. Issuing a certificate does not mean Spring Boot/Tomcat/Netty reloaded it automatically. Separate revocation permissions from routine workload issuance.
 
-**Transit:** ứng dụng chỉ encrypt; khóa được Vault quản lý. Nếu cần kiểm thử key rotation, operator test rotate key, ứng dụng tiếp tục encrypt, verifier identity riêng decrypt được ciphertext cũ/mới theo policy/key version; không xuất private key Transit sang JVM.
+**Transit:** the app only encrypts; Vault manages keys. To test key rotation, have the test operator rotate the key while the app keeps encrypting, and have a separate verifier identity decrypt both old and new ciphertexts per policy/version—never export Transit keys to the JVM.
 
-**Engine mở rộng:** nếu có endpoint chưa có abstraction trong Spring Vault, dùng `VaultOperations.read/write` hoặc `doWithSession` cho HTTP method/header cần thiết với allowlist path và typed response validation. Không tạo REST client riêng hardcode token nếu Spring Vault session đã có. Mọi endpoint mới phải thêm policy riêng và test được phép/bị cấm tương ứng.
+**Additional engines:** for endpoints lacking dedicated Spring Vault abstractions, use `VaultOperations.read/write` or `doWithSession` with exact HTTP methods/headers, allowlisted paths, and typed response validation. Never spin up a separate REST client hardcoding tokens when a Spring Vault session already exists. Add dedicated policies plus allow/deny tests for every new endpoint.
 
-**Response wrapping:** AppRole SecretID có thể chuyển qua response wrapping token TTL ngắn; bên nhận kiểm tra `creation_path` trước unwrap; unwrap thành công chỉ dùng một lần. Không dùng response wrapping token như login token thông thường. Test mất response lúc unwrap phải xử lý token có thể đã tiêu thụ.
+**Response wrapping:** AppRole SecretIDs can travel via short-TTL wrapping tokens; recipients inspect `creation_path` before unwrapping, and unwrapping succeeds only once. Never treat a wrapping token like a normal login token. On response loss during unwrap, assume the one-time token may already be consumed.
 
-## 18. Quy trình xử lý sự cố trong bài capstone
+## 18. Capstone Troubleshooting Playbook
 
-| Hiện tượng | Nhận định đầu tiên | Bằng chứng cần xem | Hành động phù hợp |
+| Symptom | Initial hypothesis | Evidence to inspect | Appropriate action |
 | --- | --- | --- | --- |
-| `/sys/health` 200 nhưng app trả 403 | Node khỏe nhưng workload có thể thiếu ACL | Effective token policies, API path, auth role | Sửa role/policy đúng scope, không cấp root |
-| `404` khi đọc KV v2 | Sai mount/version hoặc logical path | `opsForKeyValue(KV_2)`, `secret/data/*` | Sửa route, không che bằng retry vô hạn |
-| Transit trả 403 | App không được encrypt hoặc path/key sai | Policy `transit/encrypt/order-reference`, key metadata | Không cấp decrypt chỉ để chữa lỗi encrypt |
-| DB credential cấp được nhưng app kết nối lỗi | Pool chưa apply, backend role/privilege sai | Fresh connection, DB principal, active pool generation | Validate B trước swap; drain A đúng cách |
-| Có event renew nhưng password không đổi | Renew khác rotate, thường đúng contract | Lease TTL, loại event | Không coi là rotation failure nếu chỉ yêu cầu renew |
-| Có rotated event nhưng pool còn user A | Delivery pass, consumer apply fail | Active DataSource, new connection, apply errors | Không đánh dấu L3 PASS; sửa reload logic |
-| Timeout sau `database/creds` | Có thể đã cấp credential nhưng mất response | Operator audit/lease test | UNKNOWN_RESULT, không retry mù |
-| AppRole re-login lỗi sau lần đầu | SecretID dùng một lần hoặc TTL đã hết | `secret_id_num_uses`, auth role và bootstrap | Cấp credential đăng nhập mới hoặc chọn Kubernetes auth |
-| Pod A đóng làm Pod B lỗi | Token/lease chung hoặc cascade revoke | Token ownership, lease tree, audit | Tách phiên/lease từng instance |
-| Vault down nhưng service còn cache KV | Tùy freshness và chức năng | Local material TTL, readiness nghiệp vụ | Chỉ phục vụ trong policy; không restart vì Vault outage |
-| Cleanup báo timeout | Revoke có thể đã được Vault xử lý | Operator lease/token lookup | UNKNOWN_CLEANUP và đối chiếu |
-| Build/test pass nhưng thiếu DB/PKI fixture | Test đã bị skip | Test reports, skip count, test tags | Không tính test chưa chạy là PASS |
+| `/sys/health` 200 yet app gets 403 | Node healthy, workload lacks ACL | Effective token policies, API path, auth role | Fix scoped role/policy; never switch to root |
+| `404` on KV v2 read | Wrong mount/version or logical path | `opsForKeyValue(KV_2)`, `secret/data/*` | Fix route; never mask with infinite retries |
+| Transit returns 403 | App lacks encrypt right or wrong path/key | Policy `transit/encrypt/order-reference`, key metadata | Never grant decrypt to fix an encrypt error |
+| DB creds issued yet app fails connecting | Pool not applied or wrong backend DB role/privileges | Fresh connection, DB principal, active pool generation | Validate B before swap; drain A cleanly |
+| Renew event fires without password change | Renewal differs from rotation; expected contract | Lease TTL, event type | Do not treat renewal-only as rotation failure |
+| Rotated event fires yet pool still uses A | Delivery succeeded, consumer apply failed | Active DataSource, new connection, apply errors | Do not mark L3 PASS; fix pool reload logic |
+| Timeout after `database/creds` | Vault may have minted credential before response dropped | Operator audit/lease inspection | `UNKNOWN_RESULT`; never blindly retry |
+| AppRole re-login fails after first login | Single-use SecretID or expired TTL | `secret_id_num_uses`, auth role, bootstrap | Issue fresh login credential or use Kubernetes auth |
+| Closing Pod A breaks Pod B | Shared token/lease or cascade revocation | Token ownership, lease tree, audit | Isolate sessions and leases per instance |
+| Vault down while app caches KV | Depends on freshness policy and feature | Local material TTL, business readiness | Serve only within policy; never crash-loop on Vault outage |
+| Cleanup times out | Revocation may already have succeeded at Vault | Operator lease/token lookup | `UNKNOWN_CLEANUP` and reconcile |
+| Build/tests pass without DB/PKI fixtures | Tests were skipped | Test reports, skip counts, test tags | Never count skipped tests as PASS |
 
-Khi thiếu bằng chứng, kết luận **UNKNOWN** và yêu cầu một bước đối chiếu cụ thể tốt hơn suy đoán. Không log raw response để điều tra: Vault audit, IDs bảo vệ và correlation ID có thể hỗ trợ mà không làm lộ secret.
+When evidence is missing, conclude **`UNKNOWN`** and require a concrete reconciliation step rather than guessing. Never log raw responses to debug: Vault audits, protected IDs, and correlation IDs aid diagnosis without leaking secrets.
 
-## 19. Checklist nghiệm thu (definition of done)
+## 19. Acceptance Checklist (Definition of Done)
 
-### Policy và xác thực
+### Policies and Authentication
 
-- [ ] Có policy runtime chỉ cấp `secret/data/orders/config` read, `transit/encrypt/order-reference` update, `database/creds/orders-readonly` read và quyền vòng đời tối thiểu nếu cần.
-- [ ] Effective capability được xác minh bằng **workload token thực**, không phải root.
-- [ ] Negative tests chứng minh decrypt, KV write, DB config và PKI issue ngoài scope bị `403` khi endpoint tồn tại.
-- [ ] AppRole/Kubernetes authentication được cấu hình theo workload; không commit token/SecretID vào repo.
-- [ ] Token static và owned service `LoginToken` được phân biệt trong shutdown test.
+- [ ] Runtime policy grants only `secret/data/orders/config` read, `transit/encrypt/order-reference` update, `database/creds/orders-readonly` read, and minimal lifecycle rights if needed.
+- [ ] Effective capabilities verified using the **actual workload token**, never root.
+- [ ] Negative tests prove out-of-scope decrypt, KV write, DB config, and PKI issue return `403` when mounted.
+- [ ] AppRole/Kubernetes authentication configured per workload; zero tokens or SecretIDs committed to repo.
+- [ ] Static tokens and app-owned service `LoginToken`s distinguished in shutdown tests.
 
-### Nghiệp vụ và vòng đời
+### Business Behavior and Lifecycle
 
-- [ ] KV v2 đọc đúng logical path và trả đúng vùng dữ liệu, không nhầm lớp `data.data`.
-- [ ] Transit mã hóa UTF-8 và verifier có scope riêng xác nhận round-trip.
-- [ ] Database credential test có lease ID/TTL thực, mở kết nối mới thành công.
-- [ ] Renew giữ credential A hợp lệ trong giới hạn lease; **không nhầm renew với rotation**.
-- [ ] Rotation sang B có event, candidate pool B được kiểm tra và active consumer thật sử dụng B.
-- [ ] Revoke A đúng lease test; B tiếp tục dùng được, không ảnh hưởng lease instance khác.
-- [ ] `SecretLeaseContainer.stop()` và `destroy()` được phân biệt theo hợp đồng.
-- [ ] Shutdown/rolling upgrade có traffic drain, lease/token cleanup và xử lý SIGKILL bằng TTL/cleanup vận hành.
-- [ ] Lỗi mất response có UNKNOWN_RESULT; không retry mù dynamic credential/PKI/wrapping.
+- [ ] KV v2 reads the right logical path and unwraps data cleanly without `data.data` confusion.
+- [ ] Transit encrypts UTF-8 bytes and an isolated-scope verifier confirms round-trip decryption.
+- [ ] Test database credentials carry real lease ID/TTL and open new connections cleanly.
+- [ ] Renewal keeps credential A valid within lease bounds; **never confused with rotation**.
+- [ ] Rotation to B emits events, validates candidate pool B, and active consumer genuinely queries using B.
+- [ ] Exact test lease A revoked; B keeps working without disrupting any peer instance's leases.
+- [ ] `SecretLeaseContainer.stop()` and `destroy()` behaviors distinguished per contract.
+- [ ] Shutdown/rolling upgrade drains traffic, cleans up leases/tokens, and handles SIGKILL via TTL/operational cleanup.
+- [ ] Lost responses produce `UNKNOWN_RESULT`; zero blind retries on dynamic credentials, PKI, or unwrapping.
 
-### Bằng chứng, bảo mật và vận hành
+### Evidence, Security, and Operations
 
-- [ ] Các test L1→L3 có evidence ID, timestamps, expected/actual và artifact đã sanitize.
-- [ ] Báo cáo ghi rõ PASS/FAIL/SKIPPED/UNKNOWN và phiên bản Vault/Spring Vault/Spring Boot được thử.
-- [ ] Không có secret trong log, trace, metrics label, exception message hay CI artifact.
-- [ ] Dashboard tách Vault health, lỗi VaultOperations, lease renewal và **consumer apply**.
-- [ ] Readiness dựa trên khả năng phục vụ, không chỉ Vault `/sys/health`; liveness không restart vì outage dependency.
-- [ ] Có hướng dẫn rollback khi policy mới gây 403 hoặc consumer chưa apply credential mới.
-- [ ] Fixture cô lập và cleanup đúng tài nguyên test, không đụng production Vault.
+- [ ] L1→L3 tests include evidence IDs, timestamps, expected/actual outcomes, and sanitized artifacts.
+- [ ] Report clearly states PASS/FAIL/SKIPPED/UNKNOWN plus tested Vault/Spring Vault/Spring Boot versions.
+- [ ] Zero secrets in logs, traces, metric labels, exception messages, or CI artifacts.
+- [ ] Dashboards separate Vault health, `VaultOperations` errors, lease renewals, and **consumer apply**.
+- [ ] Readiness reflects business operability, not merely Vault `/sys/health`; liveness never crash-loops on dependency outages.
+- [ ] Rollback guidance exists if a policy change causes 403s or consumers fail to apply new credentials.
+- [ ] Isolated fixtures and clean teardown of test resources without touching production Vault.
 
-**Quy tắc quyết định go/no-go:** một bài có unit test xanh nhưng thiếu negative ACL, chưa có connection DB bằng generation B, hoặc chỉ ghi `SecretLeaseRotatedEvent` mà không chứng minh consumer đã apply **chưa hoàn thành capstone**. Nếu một thử nghiệm P0 bị SKIPPED do thiếu môi trường, phải ghi rõ và chạy bổ sung trước khi nghiệm thu production.
+**Go/No-Go decision rule:** green unit tests lacking negative ACLs, missing a generation-B DB connection, or logging `SecretLeaseRotatedEvent` without proving consumer application **do not complete the capstone**. Any P0 test marked `SKIPPED` due to missing environment must be flagged explicitly and executed before production sign-off.
 
-## 20. Câu hỏi thực hành và tự đánh giá
+## 20. Practice and Self-Assessment Questions
 
-1. Vì sao phải kiểm tra policy tại path `secret/data/orders/config` thay vì chỉ `secret/orders/config`?
-2. Nếu workload chỉ cần encrypt, vì sao không cấp quyền `transit/decrypt/order-reference`?
-3. Một integration test chạy bằng Vault root token có chứng minh được ACL của ứng dụng không?
-4. Khi nào `GET database/creds/orders-readonly` có side effect mặc dù là HTTP GET?
-5. `VaultResponse.getLeaseId()` và `getLeaseDuration()` nằm ở lớp response nào?
-6. `AfterSecretLeaseRenewedEvent` khác `SecretLeaseRotatedEvent` thế nào?
-7. Vì sao một event rotated B chưa chứng minh HikariCP đã thực sự dùng B?
-8. Test nên làm gì khi credential B được cấp nhưng candidate pool B kết nối thất bại?
-9. Vì sao kết nối DB đang mở bằng A có thể còn hoạt động sau khi revoke lease A?
-10. Token TTL, database lease TTL, KV version và certificate `NotAfter` khác nhau ra sao?
-11. Vì sao AppRole SecretID `num_uses=1` có thể khiến test re-login thất bại?
-12. `SecretLeaseContainer.stop()` và `destroy()` khác nhau ở điểm nào?
-13. Khi SIGKILL xảy ra, có bảo đảm session/lease đã revoke không?
-14. Với timeout ngay sau lệnh issue database credentials, có nên gọi lại API lập tức không?
-15. Khi Vault health báo 200 còn app báo 403, phải kiểm tra những lớp gì?
-16. Vì sao cần ghi SKIPPED và UNKNOWN riêng với PASS/FAIL?
-17. Thế nào là bằng chứng L1, L2 và L3 cho secret rotation?
-18. Nếu rollout từ Pod A sang B, cần chứng minh điều gì để shutdown A không phá B?
-19. Vì sao metrics label không nên chứa lease ID hoặc username động?
-20. Trình bày ba tiêu chí go/no-go quan trọng nhất trước khi bàn giao ứng dụng.
+1. Why must policies target `secret/data/orders/config` rather than only `secret/orders/config`?
+2. If a workload only needs to encrypt, why withhold `transit/decrypt/order-reference`?
+3. Can an integration test running with a Vault root token prove an application's ACLs?
+4. Why does `GET database/creds/orders-readonly` have side effects despite using HTTP GET?
+5. Which layer of the response holds `VaultResponse.getLeaseId()` and `getLeaseDuration()`?
+6. How does `AfterSecretLeaseRenewedEvent` differ from `SecretLeaseRotatedEvent`?
+7. Why does receiving a rotated event for B not prove HikariCP is actually using B?
+8. What should happen when credential B is issued but candidate pool B fails to connect?
+9. Why might an already-open DB connection using A continue working after lease A is revoked?
+10. How do token TTL, database lease TTL, KV version, and certificate `NotAfter` differ?
+11. Why can AppRole SecretID `num_uses=1` cause re-login tests to fail?
+12. How do `SecretLeaseContainer.stop()` and `destroy()` differ?
+13. On SIGKILL, are session/lease revocations guaranteed to run?
+14. After a timeout right after issuing database credentials, should you immediately re-call the API?
+15. When Vault health returns 200 while the app gets 403, which layers must you inspect?
+16. Why must `SKIPPED` and `UNKNOWN` be tracked separately from `PASS`/`FAIL`?
+17. What constitutes L1, L2, and L3 evidence for secret rotation?
+18. In a rolling update from Pod A to Pod B, what must you prove so shutting down A does not break B?
+19. Why must metric labels never contain lease IDs or dynamic usernames?
+20. Name the three most critical go/no-go criteria before handing off the application.
 
-**Gợi ý:** (1) KV v2 dùng API `data/`; (2) least privilege; (3) không, root bypass; (4) mỗi read có thể tạo user/lease; (5) metadata ngoài `data`; (6) gia hạn TTL vs cấp secret mới; (7) pool có thể còn connection A; (8) không publish B, kiểm tra A còn hợp lệ và readiness; (9) session DB cũ phụ thuộc backend; (10) bốn cơ chế phiên bản/hạn dùng độc lập; (11) login lần hai cần credential mới; (12) stop không revoke active leases, destroy cố revoke; (13) không, phải dựa TTL/cleanup ngoài JVM; (14) không, có thể đã cấp; (15) auth, ACL, mount, network, backend; (16) thiếu bằng chứng và trạng thái mơ hồ; (17) Vault cấp → Spring chuyển → consumer áp dụng; (18) token/lease độc lập; (19) rò dữ liệu và tăng cardinality; (20) policy, end-to-end consumer, lifecycle/security evidence.
+**Hints:** (1) KV v2 uses the `data/` API route; (2) least privilege; (3) no, root bypasses ACLs; (4) each read can mint a user and lease; (5) outer lease metadata alongside `data`; (6) extending TTL vs. issuing a new secret; (7) pools can retain connections with A; (8) do not publish B, verify whether A remains valid and update readiness; (9) existing DB sessions depend on backend termination behavior; (10) four independent versioning/expiration mechanisms; (11) second login needs a fresh credential; (12) `stop` leaves active leases alone while `destroy` attempts revocation; (13) no, rely on TTLs and out-of-JVM cleanup; (14) no, issuance may already have occurred; (15) auth, ACLs, mounts, network, and backends; (16) missing coverage vs. ambiguous state; (17) Vault issues → Spring delivers → consumer applies; (18) independent tokens and leases; (19) data leakage and cardinality explosion; (20) policies, end-to-end consumer application, and lifecycle/security evidence.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — VaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html): `VaultTemplate`, typed operations và các lời gọi Vault.
-- [Spring Vault — KV Secrets Engine](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): `opsForKeyValue`, KV v1/v2, Transit và các engine.
-- [Spring Vault — VaultTransitOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTransitOperations.html): `encrypt`, `decrypt` và dữ liệu byte.
-- [Spring Vault — Credential Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): `SecretLeaseContainer`, events, rotate/renew và listener.
-- [Spring Vault — SecretLeaseContainer Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): `stop`, `destroy`, `requestRotatingSecret`.
-- [Spring Vault — Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html): AppRole, Kubernetes, `ClientAuthentication` và token lifecycle.
-- [Spring Cloud Vault — Authentication](https://docs.spring.io/spring-cloud-vault/reference/authentication.html): Spring Cloud Vault properties và auth theo workload.
-- [Spring Cloud Vault — Config Data API](https://docs.spring.io/spring-cloud-vault/reference/config-data.html): `spring.config.import` và cách dùng `vault://`.
-- [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): Vault ACL path/capability và effective privileges.
-- [HashiCorp Vault — KV v2 HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `data/`, `metadata/`, version/CAS.
-- [HashiCorp Vault — Transit API](https://developer.hashicorp.com/vault/api-docs/secret/transit): đường dẫn encrypt/decrypt và định dạng ciphertext.
-- [HashiCorp Vault — Database Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/databases): dynamic credential, role và lease.
-- [HashiCorp Vault — Lease, Renew and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): vòng đời credential/lease.
-- [HashiCorp Vault — AppRole](https://developer.hashicorp.com/vault/docs/auth/approle): RoleID/SecretID, usage limit và response wrapping bootstrap.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): health groups, liveness/readiness.
-- [Testcontainers for Java](https://java.testcontainers.org/): tạo fixture Vault/PostgreSQL test cô lập.
-- [Awaitility](https://github.com/awaitility/awaitility): kiểm tra trạng thái bất đồng bộ với deadline.
+- [Spring Vault — VaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html): `VaultTemplate`, typed operations, and Vault calls.
+- [Spring Vault — KV Secrets Engine](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): `opsForKeyValue`, KV v1/v2, Transit, and other engines.
+- [Spring Vault — VaultTransitOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTransitOperations.html): `encrypt`, `decrypt`, and byte payloads.
+- [Spring Vault — Credential Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): `SecretLeaseContainer`, events, rotate/renew, and listeners.
+- [Spring Vault — SecretLeaseContainer Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): `stop`, `destroy`, and `requestRotatingSecret`.
+- [Spring Vault — Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html): AppRole, Kubernetes, `ClientAuthentication`, and token lifecycles.
+- [Spring Cloud Vault — Authentication](https://docs.spring.io/spring-cloud-vault/reference/authentication.html): Spring Cloud Vault properties and workload authentication.
+- [Spring Cloud Vault — Config Data API](https://docs.spring.io/spring-cloud-vault/reference/config-data.html): `spring.config.import` and using `vault://`.
+- [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): Vault ACL paths/capabilities and effective privileges.
+- [HashiCorp Vault — KV v2 HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `data/`, `metadata/`, and version/CAS.
+- [HashiCorp Vault — Transit API](https://developer.hashicorp.com/vault/api-docs/secret/transit): encrypt/decrypt paths and ciphertext format.
+- [HashiCorp Vault — Database Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/databases): dynamic credentials, roles, and leases.
+- [HashiCorp Vault — Lease, Renew and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): credential/lease lifecycles.
+- [HashiCorp Vault — AppRole](https://developer.hashicorp.com/vault/docs/auth/approle): RoleID/SecretID, usage limits, and response-wrapped bootstrapping.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): health groups and liveness/readiness.
+- [Testcontainers for Java](https://java.testcontainers.org/): spinning up isolated test Vault/PostgreSQL fixtures.
+- [Awaitility](https://github.com/awaitility/awaitility): testing asynchronous state with deadlines.

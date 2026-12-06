@@ -1,27 +1,27 @@
-# Snapshot ban đầu, đọc transaction log và chuyển sang streaming
+# Initial Snapshot, Reading the Transaction Log, and Transitioning to Streaming
 
-Change Data Capture (CDC) đưa thay đổi từ database vào Kafka mà không cần ứng dụng nguồn tự phát một event cho mọi câu lệnh ghi. Với Debezium và Kafka Connect, connector thường cần hai giai đoạn: **snapshot ban đầu** để lấy trạng thái hiện có của các bảng, sau đó **streaming** để đọc các thay đổi mới từ transaction log như PostgreSQL WAL, MySQL binlog, SQL Server transaction log/CDC hoặc Oracle redo log.
+Change Data Capture (CDC) streams changes from a database into Kafka without requiring the source application to manually emit an event for every write statement. With Debezium and Kafka Connect, a connector typically goes through two phases: an **initial snapshot** to capture the existing state of tables, followed by **streaming** to read new changes from the transaction log such as PostgreSQL WAL, MySQL binlog, SQL Server transaction log/CDC, or Oracle redo log.
 
-Ranh giới giữa hai giai đoạn rất quan trọng. Nếu snapshot và streaming không dùng một mốc nhất quán, hệ thống có thể bỏ sót thay đổi xảy ra trong lúc quét bảng hoặc phát lại dữ liệu không đúng thứ tự. Connector CDC được thiết kế để phối hợp snapshot với vị trí log, lưu source offset và tiếp tục streaming từ điểm phù hợp. Tuy nhiên, cách lấy snapshot, loại log position và cơ chế phục hồi phụ thuộc database connector/version. Người vận hành cần hiểu mốc nhất quán, retention của transaction log, source offset, semantics của snapshot record và cách kiểm tra sau khi chuyển sang streaming.
+The boundary between these two phases is critical. If the snapshot and streaming do not align at a consistent point, the system can miss changes that happen during the table scan or replay data out of order. CDC connectors are designed to coordinate the snapshot with a log position, persist source offsets, and resume streaming from the appropriate point. However, how snapshots are taken, the type of log position, and recovery mechanisms depend on the database connector/version. Operators must understand consistency boundaries, transaction log retention, source offsets, snapshot record semantics, and how to verify the transition to streaming.
 
-## 1. Vì sao CDC thường cần snapshot trước?
+## 1. Why Does CDC Usually Need a Snapshot First?
 
-Transaction log chỉ ghi các thay đổi phát sinh sau khi database bắt đầu lưu log theo cơ chế tương ứng. Khi triển khai CDC lần đầu, log có thể không chứa toàn bộ trạng thái hiện tại của bảng. Nếu chỉ đọc log từ thời điểm hiện tại, consumer sẽ biết các thay đổi mới nhưng không có dữ liệu nền để dựng trạng thái ban đầu.
+The transaction log only records changes generated after the database begins logging under the corresponding mechanism. When deploying CDC for the first time, the log may not contain the full current state of the tables. Reading only from the current point in the log tells consumers about new changes, but provides no baseline data to construct the initial state.
 
-Ví dụ bảng `orders` đã có một triệu đơn hàng trước khi CDC được cài đặt. Sau thời điểm bắt đầu, chỉ có các thay đổi như tạo đơn mới, cập nhật trạng thái hoặc xóa đơn được ghi vào log. Một hệ thống analytics cần cả một triệu hàng hiện tại lẫn các thay đổi tiếp theo. Snapshot cung cấp trạng thái ban đầu; streaming tiếp tục cập nhật state từ transaction log.
+For example, the `orders` table already has one million orders before CDC is set up. After the start time, only subsequent changes like creating new orders, updating statuses, or deleting orders are written to the log. An analytics system needs both the existing one million rows and the subsequent changes. The snapshot provides the initial state; streaming continues updating state from the transaction log.
 
-Hai giai đoạn có mục đích khác nhau:
+The two phases serve different purposes:
 
-| Giai đoạn | Nguồn dữ liệu | Mục đích | Loại sự kiện thường gặp với Debezium |
+| Phase | Data source | Purpose | Common event type in Debezium |
 |---|---|---|---|
-| Initial snapshot | Trạng thái bảng tại một snapshot nhất quán | Nạp dữ liệu đã tồn tại trước khi CDC bắt đầu | `op = r` (read) |
-| Log streaming | Transaction log phát sinh từ một log position | Phát thay đổi sau mốc snapshot | `op = c`, `u`, `d` (create, update, delete) |
+| Initial snapshot | Table state at a consistent snapshot | Load data that already existed before CDC started | `op = r` (read) |
+| Log streaming | Transaction log generated from a log position | Emit changes after the snapshot point | `op = c`, `u`, `d` (create, update, delete) |
 
-Snapshot không phải là một chuỗi transaction log được phát lại từ đầu. Nó là quá trình đọc trạng thái hiện tại theo một cơ chế nhất quán của database. Streaming đọc các thay đổi đã được ghi trong log. Hai nguồn này cần được nối bằng một mốc log position an toàn.
+A snapshot is not replaying the transaction log from the beginning. It is reading the current state via a database consistency mechanism. Streaming reads changes recorded in the log. These two sources must be stitched together at a safe log position boundary.
 
-## 2. Kiến trúc snapshot-to-streaming
+## 2. Snapshot-to-Streaming Architecture
 
-Một luồng Debezium source connector điển hình:
+A typical Debezium source connector flow:
 
 ```mermaid
 flowchart TD
@@ -37,69 +37,69 @@ flowchart TD
     K --> G
 ```
 
-Ở mức khái niệm, connector xác định một snapshot nhất quán tại log position P, đọc các hàng thuộc snapshot đó, rồi phát các thay đổi trong transaction log bắt đầu từ vị trí P theo semantics của database connector. Thứ tự các bước nội bộ và cách lưu schema/offset khác nhau giữa connector, nhưng mục tiêu luôn là không tạo khoảng trống giữa trạng thái nền và thay đổi phát sinh trong lúc snapshot chạy.
+Conceptually, the connector establishes a consistent snapshot at log position P, reads the rows belonging to that snapshot, and then emits changes from the transaction log starting at position P according to the database connector's semantics. Internal step order and how schemas/offsets are stored vary across connectors, but the goal is always to avoid gaps between the baseline state and changes occurring while the snapshot runs.
 
-Trong quá trình snapshot, database vẫn có thể tiếp tục nhận ghi. Những thay đổi phát sinh sau mốc P phải được giữ trong transaction log cho tới khi connector đọc được chúng. Vì vậy, snapshot càng lâu thì yêu cầu retention của log càng quan trọng.
+During the snapshot, the database can continue accepting writes. Changes occurring after point P must be retained in the transaction log until the connector reads them. Therefore, the longer the snapshot takes, the more critical log retention becomes.
 
-## 3. Snapshot nhất quán là gì?
+## 3. What is a Consistent Snapshot?
 
-Snapshot nhất quán là tập dữ liệu được nhìn tại một trạng thái logic của database, thay vì đọc từng bảng ở các thời điểm tùy ý rồi ghép thành một trạng thái không từng tồn tại.
+A consistent snapshot is a dataset observed at a single logical database state, rather than reading each table at arbitrary times and stitching together a state that never existed.
 
-Giả sử transaction T cập nhật hai bảng trong cùng một giao dịch:
+Suppose transaction T updates two tables in one transaction:
 
-1. Cập nhật `orders.status` từ `NEW` thành `PAID`.
-2. Cập nhật `payments.status` từ `PENDING` thành `AUTHORIZED`.
-3. Commit transaction.
+1. Updates `orders.status` from `NEW` to `PAID`.
+2. Updates `payments.status` from `PENDING` to `AUTHORIZED`.
+3. Commits the transaction.
 
-Nếu snapshot đọc `orders` trước khi T commit nhưng đọc `payments` sau khi T commit, kết quả có thể chứa `orders=NEW` và `payments=AUTHORIZED`. Đây là trạng thái không nhất quán nếu hai cập nhật phải cùng commit. Cơ chế snapshot của connector cần đảm bảo các bảng được đọc theo cùng một snapshot database hoặc một quy trình khóa/mốc tương đương.
+If the snapshot reads `orders` before T commits and reads `payments` after T commits, the result could contain `orders=NEW` and `payments=AUTHORIZED`. That is an inconsistent state if both updates were meant to commit together. The connector's snapshot mechanism must ensure tables are read under the same database snapshot or an equivalent locking/watermark procedure.
 
-### Cách database cung cấp snapshot khác nhau
+### Databases Provide Snapshots Differently
 
-| Database | Log position thường gặp | Cơ chế nhất quán/snapshot cần quan tâm |
+| Database | Common log position | Consistency/snapshot mechanisms to consider |
 |---|---|---|
-| PostgreSQL | LSN (Log Sequence Number) | MVCC snapshot, replication slot và vị trí WAL; chi tiết exported snapshot/transaction phụ thuộc phiên bản Debezium và cấu hình |
-| MySQL | Binlog file/position hoặc GTID | Phối hợp binlog position với transaction snapshot và cơ chế khóa ngắn để xác định ranh giới nhất quán; chi tiết phụ thuộc quyền và phiên bản connector |
-| SQL Server | LSN trong transaction log/CDC | Snapshot và CDC capture state theo cơ chế SQL Server connector, database isolation và CDC configuration |
-| Oracle | SCN (System Change Number) cùng redo log metadata | Consistent read tại SCN và đọc redo log qua cơ chế connector như LogMiner hoặc XStream tùy cấu hình |
+| PostgreSQL | LSN (Log Sequence Number) | MVCC snapshot, replication slot, and WAL position; exported snapshot/transaction details depend on Debezium version and config |
+| MySQL | Binlog file/position or GTID | Coordinating binlog position with transaction snapshot and brief locking to establish consistency boundary; details depend on privileges and connector version |
+| SQL Server | LSN in transaction log/CDC | Snapshot and CDC capture state per SQL Server connector mechanics, database isolation, and CDC configuration |
+| Oracle | SCN (System Change Number) with redo log metadata | Consistent read at SCN and reading redo log via connector mechanisms like LogMiner or XStream depending on configuration |
 
-Không áp dụng một thuật toán snapshot chung cho mọi database. Khi triển khai, đọc tài liệu đúng connector/database version để biết loại lock, isolation level, quyền database, cách xác định mốc log và hành vi khi snapshot bị gián đoạn.
+Do not apply one generic snapshot algorithm to every database. When deploying, read the documentation for your exact connector/database version to understand lock types, isolation levels, database privileges, how log points are established, and behavior when a snapshot is interrupted.
 
-## 4. Mốc log position P nối snapshot với streaming
+## 4. Log Position P Connects Snapshot to Streaming
 
-Điểm cốt lõi của snapshot-to-streaming là xác định được một log position P đại diện cho ranh giới nhất quán của snapshot.
+The core of snapshot-to-streaming is establishing a log position P that represents the snapshot's consistency boundary.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
 Transaction log:
   ... -- T100 -- T101 -- [ P ] -- T102 -- T103 -- T104 -->
                          |
-                         +-- snapshot nhìn trạng thái nhất quán tại P
+                         +-- snapshot sees consistent state at P
 
 Snapshot scan:
-  đọc các hàng tồn tại tại P, có thể kéo dài trong nhiều phút/giờ
+  reads rows existing at P, may take minutes/hours
 
 Streaming:
-  sau snapshot, đọc các thay đổi log từ P theo semantics connector
+  after snapshot, reads log changes from P per connector semantics
 ```
 
-Trong lúc snapshot đang quét, database vẫn có thể commit T102, T103 và T104. Connector phải bảo đảm log từ P vẫn còn sẵn sàng để đọc sau khi snapshot hoàn tất. Nếu log bị xóa trước khi connector bắt kịp, connector có thể không tiếp tục được và cần xử lý phục hồi hoặc snapshot lại.
+While the snapshot is scanning, the database can still commit T102, T103, and T104. The connector must ensure the log from P remains available to read once the snapshot finishes. If logs are deleted before the connector catches up, the connector may fail to continue and require recovery or re-snapshotting.
 
-Không nên hiểu P là một offset Kafka. P là vị trí trong transaction log của database. Connector lưu nó trong source offset để biết lần tiếp theo cần đọc log từ đâu. Khi record CDC được ghi vào Kafka, record có thêm Kafka topic/partition/offset riêng, hoàn toàn khác hệ tọa độ của database log.
+Do not confuse P with a Kafka offset. P is a position in the database's transaction log. The connector stores it in the source offset so it knows where to read the log next. When a CDC record is written to Kafka, it gets its own Kafka topic/partition/offset, which is a completely different coordinate system from the database log.
 
-| Vị trí | Ví dụ | Dùng để làm gì |
+| Position | Example | Used for |
 |---|---|---|
-| Database log position | PostgreSQL LSN, MySQL GTID/binlog position, Oracle SCN | Tiếp tục đọc thay đổi trong database |
-| Kafka offset | `orders.events` partition 2, offset 9812 | Consumer đọc record từ Kafka |
-| Kafka Connect source offset | Metadata connector-specific được lưu trong offset storage topic | Khôi phục tiến độ source connector sau restart |
+| Database log position | PostgreSQL LSN, MySQL GTID/binlog position, Oracle SCN | Resuming reads in the database |
+| Kafka offset | `orders.events` partition 2, offset 9812 | Consumers reading records from Kafka |
+| Kafka Connect source offset | Connector-specific metadata stored in offset storage topic | Recovering source connector progress after restart |
 
-Ba loại vị trí này không thể thay thế cho nhau.
+These three position types are not interchangeable.
 
-## 5. Snapshot record và streaming change event khác nhau thế nào?
+## 5. How Do Snapshot Records Differ from Streaming Change Events?
 
-Debezium thường biểu diễn snapshot row bằng event có `op = r`. Change event từ log có operation như `c` (create/insert), `u` (update) và `d` (delete). Event envelope thường chứa `before`, `after`, `source`, `op` và `ts_ms`; cấu trúc cụ thể tùy connector, phiên bản và converter.
+Debezium typically represents snapshot rows using events with `op = r`. Change events from the log carry operations such as `c` (create/insert), `u` (update), and `d` (delete). The event envelope usually contains `before`, `after`, `source`, `op`, and `ts_ms`; exact structure depends on the connector, version, and converter.
 
-Ví dụ snapshot record rút gọn:
+Simplified snapshot record example:
 
 ```json
 {
@@ -120,7 +120,7 @@ Ví dụ snapshot record rút gọn:
 }
 ```
 
-Ví dụ update event rút gọn:
+Simplified update event example:
 
 ```json
 {
@@ -144,204 +144,204 @@ Ví dụ update event rút gọn:
 }
 ```
 
-Đây là payload minh họa; trường snapshot indicator có thể là boolean/string hoặc mang trạng thái khác tùy Debezium version. Không hardcode logic downstream dựa trên một giá trị snapshot metadata chưa được xác minh với connector đang dùng.
+These are illustrative payloads; the snapshot indicator field may be a boolean/string or carry different states depending on the Debezium version. Do not hardcode downstream logic against an unverified snapshot metadata value for the connector in use.
 
-Consumer dựng trạng thái hiện tại thường áp dụng snapshot row như một bản ghi nền (upsert), sau đó áp dụng change event. Với update, thường dùng `after`; với delete, xử lý theo `op=d` và tombstone nếu connector phát tombstone. Không nên coi snapshot row là một insert nghiệp vụ mới cần gửi email, tính doanh thu hoặc kích hoạt side effect giống event `OrderCreated` từ ứng dụng.
+Consumers building current state typically apply snapshot rows as baseline records (upsert), then apply change events. For updates, `after` is typically used; for deletes, handle `op=d` and tombstones if emitted by the connector. Do not treat a snapshot row as a newly created business insert that triggers sending emails, calculating revenue, or firing side effects like an application-level `OrderCreated` event.
 
-## 6. Thứ tự snapshot và streaming
+## 6. Snapshot and Streaming Ordering
 
-Snapshot thường quét theo bảng và chunk/batch, không đại diện cho thứ tự transaction nghiệp vụ ban đầu. Một snapshot có thể đọc hàng A trước hàng B chỉ vì thứ tự scan/index, không có nghĩa A được tạo trước B.
+Snapshots typically scan by table and chunk/batch, which does not represent the original business transaction order. A snapshot might read row A before row B simply due to scan/index order, not because A was created before B.
 
-Streaming change event phản ánh thứ tự mà connector đọc transaction log trong phạm vi nguồn và partitioning mà connector sử dụng. Tuy nhiên:
+Streaming change events reflect the order in which the connector reads the transaction log within the scope of the source and the connector's partitioning. However:
 
-- Kafka chỉ bảo đảm thứ tự trong một partition.
-- Event của các bảng khác nhau thường nằm ở topic khác nhau; không có thứ tự toàn cục giữa các topic.
-- Event cùng entity cần key ổn định để thường được đưa về cùng partition.
-- Snapshot và streaming record có thể có timestamp khác nhau; không dùng `ts_ms` đơn thuần để suy ra thứ tự commit chính xác.
-- Connector có thể phát metadata transaction nếu cấu hình hỗ trợ, nhưng consumer phải chủ động dùng nó để tái dựng ranh giới transaction.
+- Kafka only guarantees ordering within a single partition.
+- Events from different tables usually land in different topics; there is no global order across topics.
+- Events for the same entity require a stable key to consistently land in the same partition.
+- Snapshot and streaming records may have different timestamps; do not use `ts_ms` alone to deduce exact commit order.
+- Connectors may emit transaction metadata if configured, but consumers must actively use it to reconstruct transaction boundaries.
 
-Nếu consumer cần xây dựng state, hãy thiết kế xử lý idempotent và theo key/version. Nếu cần xử lý nghiệp vụ theo thứ tự transaction xuyên nhiều bảng, cần xem xét transaction metadata, source log position hoặc một mô hình materialization phù hợp; không dựa vào thứ tự nhận giữa các Kafka topic.
+If a consumer builds state, design processing to be idempotent and keyed/versioned. If business logic requires ordering across multi-table transactions, consider transaction metadata, source log positions, or a suitable materialization model; do not rely on arrival order across separate Kafka topics.
 
-## 7. Có bị duplicate khi chuyển từ snapshot sang streaming không?
+## 7. Do Duplicates Occur When Transitioning from Snapshot to Streaming?
 
-Một snapshot row và một change event tiếp theo cho cùng primary key không nhất thiết là duplicate sai. Ví dụ:
+A snapshot row followed by a change event for the same primary key is not necessarily an erroneous duplicate. For example:
 
-1. Snapshot tại P đọc order 2048 có trạng thái `NEW`.
-2. Sau P, database commit update trạng thái thành `PAID`.
-3. Connector phát snapshot row `NEW`.
-4. Connector phát update event `PAID` từ transaction log.
+1. Snapshot at P reads order 2048 with status `NEW`.
+2. After P, the database commits an update changing status to `PAID`.
+3. Connector emits the snapshot row `NEW`.
+4. Connector emits the update event `PAID` from the transaction log.
 
-Consumer áp dụng lần lượt sẽ dựng state cuối là `PAID`. Đây là hành vi mong muốn: snapshot mô tả trạng thái tại P, streaming mô tả thay đổi sau P.
+Applying them sequentially yields the final state `PAID`. This is expected behavior: the snapshot describes state at P, and streaming describes changes after P.
 
-Duplicate thực sự vẫn có thể xảy ra do retry, restart, rebalance hoặc replay. Source connector lưu offset trong Kafka Connect, nhưng record có thể đã được ghi vào Kafka mà offset chưa được commit bền vững; sau phục hồi, connector có thể phát lại record. Vì vậy, downstream nên idempotent, thường dùng primary key làm Kafka record key và upsert theo version/source position khi cần.
+True duplicates can still happen due to retries, restarts, rebalances, or replays. Source connectors store offsets in Kafka Connect, but records may have been written to Kafka before offsets are durably committed; after recovery, the connector can re-emit records. Therefore, downstream should be idempotent, typically using the primary key as the Kafka record key and upserting by version/source position when needed.
 
-Không dùng `eventId` mới được sinh ở mỗi lần consumer nhận để deduplicate. Nếu cần ID ổn định, dùng khóa nghiệp vụ/định danh record hoặc metadata source position phù hợp; lưu ý một hàng có thể phát nhiều change event khác nhau trong suốt vòng đời.
+Do not generate a new `eventId` upon consumer receipt for deduplication. If a stable ID is needed, use a business key/record identifier or appropriate source position metadata; note that a single row can emit many distinct change events over its lifetime.
 
-## 8. Source offset của Kafka Connect
+## 8. Kafka Connect Source Offsets
 
-Kafka Connect lưu source offset để connector tiếp tục từ vị trí nguồn sau khi worker restart hoặc task được phân phối lại. Với Debezium, offset thường chứa thông tin database log position và metadata connector-specific như transaction/GTID/LSN, snapshot state hoặc thông tin phục hồi.
+Kafka Connect persists source offsets so the connector can resume from the source position after a worker restart or task reassignment. With Debezium, the offset typically holds database log position info and connector-specific metadata such as transaction/GTID/LSN, snapshot state, or recovery info.
 
-Trong distributed mode, các internal topic thường gồm:
+In distributed mode, internal topics usually include:
 
-| Topic | Vai trò |
+| Topic | Role |
 |---|---|
-| `config.storage.topic` | Lưu cấu hình connector trong cluster Connect |
-| `offset.storage.topic` | Lưu source offsets và tiến độ connector |
-| `status.storage.topic` | Lưu trạng thái connector/task |
+| `config.storage.topic` | Stores connector configurations in the Connect cluster |
+| `offset.storage.topic` | Stores source offsets and connector progress |
+| `status.storage.topic` | Stores connector/task statuses |
 
-Đây là metadata của Kafka Connect, không phải topic dữ liệu CDC theo bảng. Không xóa hoặc reset `offset.storage.topic` để xử lý một connector lỗi nếu chưa hiểu hậu quả: connector có thể mất source progress và thực hiện snapshot lại hoặc đọc log từ vị trí khác.
+These are Kafka Connect metadata topics, not table-level CDC data topics. Never delete or reset `offset.storage.topic` to fix a failing connector without understanding the consequences: the connector can lose source progress and re-run a snapshot or read logs from a different position.
 
-Source offset cũng khác consumer group offset. Consumer group downstream commit Kafka offset vào `__consumer_offsets`; source connector ghi tiến độ nguồn vào Connect offset storage topic. Xóa/đặt lại một loại offset không tự thay đổi loại offset còn lại.
+Source offsets also differ from consumer group offsets. Downstream consumer groups commit Kafka offsets to `__consumer_offsets`; source connectors write source progress to the Connect offset storage topic. Deleting or resetting one type does not automatically alter the other.
 
-## 9. Điều gì xảy ra khi worker restart giữa snapshot?
+## 9. What Happens When a Worker Restarts Mid-Snapshot?
 
-Hành vi restart phụ thuộc snapshot mode, database connector, thời điểm crash và source offset đã được lưu. Một số connector có thể tiếp tục snapshot từ trạng thái/offset đã lưu; một số trường hợp có thể chạy lại snapshot hoặc chuyển sang streaming nếu snapshot đã hoàn tất. Không giả định mọi connector đều resume chính xác từ row cuối cùng mà không đọc lại.
+Restart behavior depends on the snapshot mode, database connector, crash timing, and persisted source offsets. Some connectors can resume a snapshot from saved state/offsets; other cases may re-run the snapshot or move to streaming if the snapshot had already finished. Do not assume every connector resumes from the exact last row without re-reading.
 
-Khi kiểm tra restart, cần xem:
+When checking a restart, examine:
 
-- Connector đã ghi snapshot completion state vào source offset chưa?
-- Source log position P đã được lưu và còn tồn tại trong database log chưa?
-- Connect offset topic có đủ replication/retention và đang hoạt động không?
-- Connector có thay đổi `snapshot.mode`, database identity hoặc connector name không?
-- Có ai reset source offset hoặc xóa internal topic không?
-- Task có restart liên tục do lỗi schema, permission hoặc database connection không?
+- Has the connector written snapshot completion state to the source offset?
+- Was source log position P saved and does it still exist in the database log?
+- Does the Connect offset topic have adequate replication/retention and is it healthy?
+- Did `snapshot.mode`, database identity, or connector name change?
+- Did someone reset source offsets or delete internal topics?
+- Is the task repeatedly restarting due to schema, permission, or database connection errors?
 
-Nếu snapshot chạy lại, downstream có thể nhận lại nhiều snapshot row. Consumer phải upsert idempotent và phân biệt snapshot record với business event. Nếu source offset bị mất và transaction log đã trôi qua vị trí cần đọc, connector có thể cần snapshot mới để khôi phục baseline.
+If the snapshot re-runs, downstream may receive many snapshot rows again. Consumers must upsert idempotently and distinguish snapshot records from business events. If the source offset is lost and the transaction log has moved past the required position, the connector may need a fresh snapshot to restore the baseline.
 
-## 10. Snapshot mode và lựa chọn vận hành
+## 10. Snapshot Modes and Operational Choices
 
-Debezium có nhiều snapshot mode để chọn cách lấy dữ liệu ban đầu hoặc phục hồi. Tên và semantics của mode thay đổi theo connector/version; một số mode cũ được đổi tên hoặc thay thế. Các lựa chọn thường gặp trong các phiên bản Debezium gồm:
+Debezium offers several snapshot modes to choose how initial data is captured or recovered. Mode names and semantics change across connectors/versions; some legacy modes have been renamed or replaced. Common options across Debezium versions include:
 
-| Mode/nhóm mode | Mục đích khái quát | Lưu ý |
+| Mode / mode group | General purpose | Notes |
 |---|---|---|
-| `initial` | Chạy snapshot ban đầu khi chưa có offset phù hợp, sau đó streaming | Lựa chọn phổ biến cho lần triển khai mới |
-| `initial_only` | Chụp snapshot rồi dừng, không tiếp tục streaming | Dùng khi chỉ cần baseline một lần |
-| `no_data` | Bỏ qua snapshot row và bắt đầu streaming từ mốc log theo semantics connector | Chỉ phù hợp nếu downstream đã có baseline hoặc không cần trạng thái cũ |
-| `when_needed` | Snapshot khi connector không thể tiếp tục từ offset hiện có theo điều kiện được hỗ trợ | Cần hiểu điều kiện trigger của connector/version |
-| `recovery` / schema recovery | Phục hồi metadata/schema history trong các connector hỗ trợ | Không phải chế độ thay thế snapshot dữ liệu thông thường trong mọi connector |
-| Incremental snapshot | Đọc snapshot theo chunk trong khi streaming có thể tiếp tục | Có cơ chế signaling/watermark và semantics riêng |
+| `initial` | Run initial snapshot when no valid offset exists, then stream | Common choice for new deployments |
+| `initial_only` | Take snapshot then stop, without continuing to stream | Used when only a one-time baseline is needed |
+| `no_data` | Skip snapshot rows and start streaming from a log point per connector semantics | Only suitable if downstream already has a baseline or does not need historical state |
+| `when_needed` | Snapshot when the connector cannot resume from existing offsets under supported conditions | Requires understanding connector/version trigger conditions |
+| `recovery` / schema recovery | Recover metadata/schema history in supported connectors | Not a substitute for regular data snapshots in all connectors |
+| Incremental snapshot | Read snapshot in chunks while streaming can continue | Has dedicated signaling/watermark mechanisms and semantics |
 
-Không copy một `snapshot.mode` từ MySQL sang PostgreSQL hoặc từ Debezium version cũ sang version mới mà không kiểm tra tài liệu đúng connector. Trước khi đổi mode trên production, xác định source offset hiện tại và kết quả mong đợi: snapshot lại, chỉ stream, hay phục hồi schema history.
+Never copy a `snapshot.mode` from MySQL to PostgreSQL or from an older Debezium version to a newer one without checking documentation for the exact connector. Before changing modes in production, check current source offsets and expected outcome: re-snapshot, stream-only, or schema history recovery.
 
-### Khi nào không nên bỏ snapshot?
+### When Should Snapshots Not Be Skipped?
 
-Chỉ dùng mode không snapshot nếu downstream đã có baseline chính xác hoặc nghiệp vụ chỉ quan tâm thay đổi từ thời điểm bắt đầu. Nếu bỏ snapshot trên một bảng đã có dữ liệu, consumer mới sẽ không tự biết trạng thái của các hàng cũ chưa thay đổi sau khi CDC bắt đầu.
+Only use a snapshot-skipping mode if downstream already holds an accurate baseline or business logic only cares about changes from the start time forward. If you skip the snapshot on a populated table, new consumers will not automatically know the state of older rows that do not change after CDC starts.
 
-## 11. Snapshot blocking và incremental snapshot
+## 11. Blocking Snapshots and Incremental Snapshots
 
-Initial snapshot truyền thống thường hoàn thành việc đọc baseline trước khi connector chuyển hẳn sang streaming change event. Trong thời gian đó, transaction log phải được giữ lại để không mất thay đổi mới.
+Traditional initial snapshots typically finish reading the baseline before the connector fully transitions to streaming change events. During that time, transaction logs must be retained to avoid missing new changes.
 
-Incremental snapshot cho phép đọc dữ liệu theo chunk và phối hợp với streaming theo cơ chế connector hỗ trợ. Debezium incremental snapshot thường dùng watermark để xác định ranh giới chunk và xử lý cạnh tranh với change event trong lúc snapshot đang chạy.
+Incremental snapshots allow reading data in chunks while coordinating with streaming via connector-supported mechanisms. Debezium incremental snapshots commonly use watermarks to mark chunk boundaries and resolve races with concurrent change events while the snapshot runs.
 
-Đặc điểm:
+Characteristics:
 
-- Bảng lớn được chia thành chunk thay vì một lần scan dài.
-- Có thể giảm thời gian giữ một snapshot transaction dài, tùy connector/database.
-- Change event vẫn tiếp tục được xử lý trong lúc incremental snapshot diễn ra.
-- Connector cần theo dõi watermark/chunk state để tránh áp dụng snapshot row cũ đè lên change event mới hơn.
-- Incremental snapshot thường được kích hoạt bằng signaling mechanism; cấu hình và signal channel phụ thuộc connector.
+- Large tables are split into chunks instead of one long scan.
+- Can reduce the duration a long snapshot transaction is held, depending on connector/database.
+- Change events continue being processed while the incremental snapshot runs.
+- The connector tracks watermark/chunk state to avoid letting an older snapshot row overwrite a newer change event.
+- Incremental snapshots are typically triggered via a signaling mechanism; configuration and signal channels depend on the connector.
 
-Incremental snapshot không có nghĩa dữ liệu được phát theo đúng thứ tự commit của database. Consumer vẫn cần dùng primary key, source metadata hoặc version để hợp nhất state an toàn.
+Incremental snapshots do not mean data is emitted in exact database commit order. Consumers still need primary keys, source metadata, or versions to safely merge state.
 
-### Watermark giải quyết điều gì?
+### What Do Watermarks Solve?
 
-Giả sử chunk snapshot đang đọc order 2048. Trong lúc scan, database cập nhật order đó từ `NEW` thành `PAID` và streaming phát change event. Nếu snapshot row `NEW` được xử lý sau change event `PAID`, state có thể bị ghi lùi về `NEW`. Cơ chế watermark và collision handling của incremental snapshot giúp connector nhận biết record snapshot nào có thể bị change event mới hơn che phủ hoặc loại bỏ.
+Suppose a snapshot chunk is reading order 2048. During the scan, the database updates that order from `NEW` to `PAID` and streaming emits the change event. If the snapshot row `NEW` is processed after the change event `PAID`, state could regress to `NEW`. The watermark and collision-handling mechanism of incremental snapshots helps the connector identify which snapshot records might be superseded or discarded by newer change events.
 
-Chi tiết watermark và cách phát snapshot window phụ thuộc connector/version. Không tự triển khai logic loại bỏ event dựa trên một trường watermark giả định; dùng metadata và thuật toán được tài liệu Debezium của connector công bố.
+Watermark details and how snapshot windows are emitted depend on the connector/version. Do not implement custom event-discard logic based on an assumed watermark field; use the metadata and algorithms documented by Debezium for that connector.
 
-## 12. Transaction log retention là điều kiện sống còn
+## 12. Transaction Log Retention Is Critical
 
-Trong khi snapshot quét bảng, database tiếp tục ghi transaction log. Nếu log bị truncate/purge trước khi connector bắt kịp, mốc P có thể không còn đọc được.
+While the snapshot scans tables, the database keeps writing to the transaction log. If the log is truncated/purged before the connector catches up, position P may become unreadable.
 
-Ví dụ:
+For example:
 
-- Snapshot dự kiến chạy 4 giờ.
-- Database tạo binlog/WAL với tốc độ cao.
-- Retention chỉ giữ log trong 2 giờ.
-- Snapshot kết thúc sau khi log cần thiết đã bị xóa.
+- Snapshot is expected to run for 4 hours.
+- The database generates binlog/WAL at a high rate.
+- Retention only keeps logs for 2 hours.
+- The snapshot finishes after the needed logs have been deleted.
 
-Connector có thể báo lỗi không tìm thấy log position/GTID/LSN cần thiết và không thể tiếp tục streaming an toàn. Khi đó cần xử lý theo hướng dẫn connector: tăng retention/slot capacity, phục hồi từ backup hoặc chạy snapshot mới. Không bỏ qua lỗi và tự nhảy tới log hiện tại nếu downstream cần đầy đủ dữ liệu.
+The connector may fail reporting a missing log position/GTID/LSN and cannot safely resume streaming. Handle this per connector guidelines: increase retention/slot capacity, restore from backup, or run a new snapshot. Do not ignore the error and jump to the current log position if downstream requires complete data.
 
 ### PostgreSQL
 
-Debezium PostgreSQL thường dùng logical replication slot để giữ WAL cần cho connector. Slot inactive hoặc connector chậm có thể làm WAL tích tụ và tăng dung lượng đĩa. Cần theo dõi slot lag, retained WAL và giới hạn dung lượng lưu trữ. Không xóa replication slot đang được connector sử dụng chỉ để giải phóng disk nếu chưa có kế hoạch snapshot/resync.
+Debezium PostgreSQL commonly uses a logical replication slot to retain WAL required for the connector. An inactive slot or slow connector can cause WAL to accumulate and grow disk usage. Monitor slot lag, retained WAL, and storage headroom. Never drop a replication slot in use by a connector just to free disk space without a snapshot/resync plan.
 
 ### MySQL
 
-Binlog phải được giữ đủ lâu để connector bắt kịp sau snapshot/restart. GTID hoặc file/position phải còn trong phạm vi binlog hiện có. Purge binlog quá sớm có thể khiến connector không thể tiếp tục từ offset đã lưu.
+Binlogs must be retained long enough for the connector to catch up after snapshots/restarts. The GTID or file/position must still exist within available binlogs. Purging binlogs too early can prevent the connector from resuming from its saved offset.
 
-### Các database khác
+### Other Databases
 
-SQL Server CDC cleanup, Oracle archive log/redo retention và cơ chế capture riêng cũng cần được sizing theo thời gian snapshot, outage và recovery. Dùng đúng metric/monitoring của database thay vì giả định mọi connector có cùng cách giữ log.
+SQL Server CDC cleanup, Oracle archive log/redo retention, and other capture mechanisms must likewise be sized for snapshot duration, outages, and recovery. Use each database's native metrics/monitoring rather than assuming all connectors retain logs identically.
 
-## 13. Tối ưu initial snapshot
+## 13. Optimizing the Initial Snapshot
 
-Snapshot lớn có thể tạo tải đáng kể lên database và Kafka Connect. Cần đo thử với dữ liệu gần production và điều chỉnh theo giới hạn database.
+Large snapshots can put significant load on both the database and Kafka Connect. Benchmark on production-like data and tune within database limits.
 
-Các yếu tố ảnh hưởng:
+Factors affecting performance:
 
-- Số lượng bảng và số hàng cần snapshot.
-- Kích thước row, LOB/BLOB và độ rộng record.
-- Index và query plan của các bảng.
-- Batch/fetch size và số snapshot thread nếu connector hỗ trợ.
-- Network bandwidth giữa database, Connect worker và broker.
-- Kafka producer throughput, compression và topic partition count.
-- Tốc độ transaction log phát sinh trong lúc snapshot.
-- Retention/replication của WAL, binlog hoặc redo log.
+- Number of tables and rows to snapshot.
+- Row size, LOBs/BLOBs, and record width.
+- Indexes and table query plans.
+- Batch/fetch size and number of snapshot threads if supported by the connector.
+- Network bandwidth between database, Connect workers, and brokers.
+- Kafka producer throughput, compression, and topic partition count.
+- Rate of transaction log generation during the snapshot.
+- Retention/replication of WAL, binlog, or redo logs.
 
-### Chọn phạm vi snapshot
+### Selecting Snapshot Scope
 
-Chỉ snapshot schema/table cần thiết. Dùng include/exclude list để tránh đọc bảng log/audit hoặc bảng lớn không cần downstream. Tuy nhiên, thay đổi table filter sau khi connector đã chạy có thể tác động snapshot và topic mapping; cần kiểm tra connector behavior và source offset trước khi cập nhật.
+Only snapshot the required schemas/tables. Use include/exclude lists to avoid scanning log/audit tables or large tables not needed downstream. However, changing table filters after a connector has already run can affect snapshots and topic mappings; check connector behavior and source offsets before updating filters.
 
-### Điều chỉnh batch/fetch size
+### Tuning Batch/Fetch Size
 
-Batch lớn giảm overhead round-trip nhưng tăng memory và áp lực lên database/worker. Batch nhỏ giảm bộ nhớ nhưng tăng số lần truy vấn và thời gian snapshot. Tên property và default phụ thuộc connector; không dùng một property generic cho mọi Debezium connector.
+Large batches reduce round-trip overhead but increase memory usage and pressure on the database/workers. Small batches lower memory usage but increase query count and snapshot duration. Property names and defaults depend on the connector; do not apply one generic property across every Debezium connector.
 
-### Snapshot song song
+### Parallel Snapshots
 
-Một số connector hỗ trợ parallel snapshot hoặc nhiều snapshot thread. Tăng concurrency có thể rút ngắn thời gian nhưng cũng tăng query load, transaction/resource usage và áp lực log retention. Kiểm thử với database administrator trước khi tăng.
+Some connectors support parallel snapshots or multiple snapshot threads. Increasing concurrency can shorten duration but also increases query load, transaction/resource usage, and log retention pressure. Test with your database administrator before increasing it.
 
-## 14. DDL và schema evolution trong lúc snapshot
+## 14. DDL and Schema Evolution During Snapshots
 
-Snapshot cần biết schema của bảng tại thời điểm đọc. Nếu DDL thay đổi trong lúc snapshot hoặc khi streaming, connector cần cơ chế theo dõi schema tương ứng với database. Một số connector dùng schema history topic hoặc metadata nội bộ; cơ chế cụ thể khác nhau.
+The snapshot needs to know the table schema at read time. If DDL changes during the snapshot or streaming, the connector needs a mechanism to track schemas matching the database. Some connectors use a schema history topic or internal metadata; exact mechanisms vary.
 
-Nguyên tắc:
+Principles:
 
-- Tránh thay đổi DDL không được kiểm soát trong lúc initial snapshot lớn.
-- Đồng bộ lịch deploy schema database với connector và consumer.
-- Không xóa hoặc đổi tên cột mà downstream vẫn đang phụ thuộc.
-- Kiểm tra cách connector xử lý `ALTER TABLE`, column type change và table rename.
-- Bảo vệ schema history topic/configuration nếu connector yêu cầu; mất schema history có thể khiến giải mã log cũ thất bại.
-- Khi schema recovery được hỗ trợ, dùng đúng quy trình của connector; không xóa schema history topic để thử sửa lỗi.
+- Avoid uncontrolled DDL changes during a large initial snapshot.
+- Coordinate database schema deployment schedules with connectors and consumers.
+- Do not drop or rename columns that downstream still depends on.
+- Check how the connector handles `ALTER TABLE`, column type changes, and table renames.
+- Protect the schema history topic/configuration if required by the connector; losing schema history can break decoding of older logs.
+- When schema recovery is supported, follow the connector's official procedure; do not delete the schema history topic to try to fix errors.
 
-Schema Registry của Kafka và schema history nội bộ của Debezium là hai khái niệm khác nhau. Schema Registry quản lý schema của message Kafka theo subject/version; schema history connector-specific giúp một số connector hiểu cấu trúc database khi đọc transaction log. Một hệ thống có thể dùng cả hai.
+Kafka's Schema Registry and Debezium's internal schema history are two distinct concepts. Schema Registry manages Kafka message schemas by subject/version; connector-specific schema history helps certain connectors interpret database structure when reading transaction logs. A system may use both.
 
-## 15. Kiểm tra connector đã chuyển sang streaming chưa
+## 15. Verifying Whether the Connector Has Transitioned to Streaming
 
-Không chỉ nhìn connector state là `RUNNING`. Cần xác nhận snapshot đã hoàn tất và streaming đang tiến triển.
+Checking only that the connector state is `RUNNING` is not enough. You need to confirm the snapshot has completed and streaming is making progress.
 
-Kiểm tra:
+Check:
 
-1. Connector/task state trong Kafka Connect REST API.
-2. Log worker có thông báo snapshot bắt đầu/kết thúc và chuyển sang streaming không.
-3. Source offset đã lưu snapshot completion và log position phù hợp chưa.
-4. Database log position/LSN/GTID/SCN có tiếp tục tiến lên không.
-5. Kafka topic có snapshot record (`op=r`) và change event (`c/u/d`) theo kỳ vọng không.
-6. Kafka Connect source offset topic và internal topic có hoạt động bình thường không.
-7. Consumer downstream có nhận record, lag có ổn định và state có khớp database không.
+1. Connector/task state in the Kafka Connect REST API.
+2. Worker logs for snapshot start/completion messages and transition to streaming.
+3. Source offset for saved snapshot completion and an appropriate log position.
+4. Database log position/LSN/GTID/SCN continuing to advance.
+5. Kafka topics receiving snapshot records (`op=r`) and change events (`c/u/d`) as expected.
+6. Kafka Connect source offset topic and internal topics operating normally.
+7. Downstream consumers receiving records, stable lag, and state matching the database.
 
-Các trường log và metric cụ thể phụ thuộc connector/version. Nên dùng connector logs, JMX/metrics và database monitoring cùng nhau.
+Specific log fields and metrics depend on the connector/version. Use connector logs, JMX/metrics, and database monitoring together.
 
-### Ví dụ kiểm tra bằng REST API
+### Checking via REST API Example
 
 ```bash
 curl -s http://connect-1:8083/connectors/orders-db-source/status
 curl -s http://connect-1:8083/connectors/orders-db-source/offsets
 ```
 
-Endpoint offsets có trong các phiên bản Kafka Connect hỗ trợ API tương ứng; cần xác minh version. Nội dung offset có thể chứa thông tin database nhạy cảm như hostname, database/schema/table hoặc log position, nên bảo vệ endpoint và không chia sẻ output công khai.
+The offsets endpoint is available in Kafka Connect versions that support the corresponding API; verify your version. Offset payloads may contain sensitive database details such as hostname, database/schema/table, or log position, so protect the endpoint and do not share output publicly.
 
-Để xem record trong topic:
+To inspect records in a topic:
 
 ```bash
 kafka-console-consumer.sh \
@@ -351,28 +351,28 @@ kafka-console-consumer.sh \
   --property print.key=true
 ```
 
-Tên topic phụ thuộc `topic.prefix`, naming strategy và connector config. Không dùng `--from-beginning` trên topic production lớn nếu chỉ cần kiểm tra một vài record; có thể dùng consumer thử nghiệm có giới hạn hoặc công cụ đọc theo partition/offset.
+Topic names depend on `topic.prefix`, naming strategy, and connector config. Do not run `--from-beginning` on a large production topic just to inspect a few records; use a bounded test consumer or a partition/offset inspection tool.
 
-## 16. Quy trình triển khai initial snapshot và streaming
+## 16. Deployment Process for Initial Snapshot and Streaming
 
-Một kế hoạch triển khai có kiểm soát:
+A controlled rollout plan:
 
-1. **Inventory:** xác định database, bảng, primary key, kích thước dữ liệu, tốc độ ghi và yêu cầu downstream.
-2. **CDC prerequisites:** bật log mode phù hợp, tạo replication user/slot hoặc CDC access, cấu hình retention và quyền cần thiết.
-3. **Capacity planning:** ước lượng snapshot duration, log generation rate, WAL/binlog retention, worker memory, Kafka throughput và topic storage.
-4. **Contract:** xác định topic naming, key, schema, delete/tombstone semantics và event envelope.
-5. **Staging:** chạy snapshot trên bản dữ liệu gần thực tế, đo tải và kiểm tra consistency.
-6. **Deploy connector:** pin plugin/version, cấu hình include/exclude table và snapshot mode phù hợp.
-7. **Observe snapshot:** theo dõi tiến độ, lỗi, database load, retained log và Kafka throughput.
-8. **Verify handoff:** xác nhận snapshot hoàn tất, streaming bắt đầu từ log position đã lưu và change event xuất hiện.
-9. **Reconcile:** so sánh số lượng/key/checksum giữa database và downstream state tại một mốc nhất quán.
-10. **Operate:** theo dõi log lag, source offset, task state, WAL/binlog retention và consumer lag.
+1. **Inventory:** identify databases, tables, primary keys, data sizes, write rates, and downstream requirements.
+2. **CDC prerequisites:** enable appropriate log modes, create replication users/slots or CDC access, and configure retention and required privileges.
+3. **Capacity planning:** estimate snapshot duration, log generation rate, WAL/binlog retention, worker memory, Kafka throughput, and topic storage.
+4. **Contract:** define topic naming, keys, schemas, delete/tombstone semantics, and event envelopes.
+5. **Staging:** run the snapshot on production-like data, measure load, and verify consistency.
+6. **Deploy connector:** pin plugin/version, configure table include/exclude lists, and set the appropriate snapshot mode.
+7. **Observe snapshot:** monitor progress, errors, database load, retained logs, and Kafka throughput.
+8. **Verify handoff:** confirm snapshot completion, streaming starting from the saved log position, and change events appearing.
+9. **Reconcile:** compare row counts/keys/checksums between the database and downstream state at a consistent point.
+10. **Operate:** monitor log lag, source offsets, task state, WAL/binlog retention, and consumer lag.
 
-Không bắt đầu snapshot production trước khi xác minh retention của transaction log đủ cho thời gian snapshot cộng outage/recovery margin.
+Never begin a production snapshot before verifying transaction log retention covers the snapshot duration plus outage/recovery margin.
 
-## 17. Ví dụ tình huống end-to-end
+## 17. End-to-End Scenario Example
 
-Giả sử bảng `orders` có ba hàng:
+Suppose the `orders` table has three rows:
 
 | order_id | status | amount |
 |---:|---|---:|
@@ -380,84 +380,84 @@ Giả sử bảng `orders` có ba hàng:
 | 1002 | PAID | 750000 |
 | 1003 | NEW | 250000 |
 
-Connector xác định snapshot tại log position P và đọc ba hàng. Trong lúc snapshot:
+The connector establishes a snapshot at log position P and reads the three rows. During the snapshot:
 
-- Transaction T1 đổi order 1001 từ `NEW` sang `PAID`.
-- Transaction T2 insert order 1004.
-- Transaction T3 xóa order 1002.
+- Transaction T1 updates order 1001 from `NEW` to `PAID`.
+- Transaction T2 inserts order 1004.
+- Transaction T3 deletes order 1002.
 
-Downstream sau khi áp dụng đầy đủ snapshot và log stream cần có trạng thái:
+After applying the full snapshot and log stream, downstream should reach this state:
 
-| order_id | Trạng thái cuối mong đợi |
+| order_id | Expected final state |
 |---:|---|
 | 1001 | PAID |
 | 1003 | NEW |
-| 1004 | trạng thái mới do T2 ghi |
-| 1002 | đã xóa |
+| 1004 | new state written by T2 |
+| 1002 | deleted |
 
-Snapshot có thể đã đọc order 1001 là `NEW`, order 1002 là `PAID` và chưa có order 1004. Streaming sau P phải phát update cho 1001, insert 1004 và delete 1002. Consumer phải xử lý snapshot row như baseline và change event như thay đổi tiếp theo. Nếu consumer xử lý bất đồng bộ hoặc retry làm đảo thứ tự trong cùng key, cần cơ chế version/source position để không ghi state cũ đè state mới.
+The snapshot may have read order 1001 as `NEW`, order 1002 as `PAID`, and not yet seen order 1004. Streaming after P must emit an update for 1001, an insert for 1004, and a delete for 1002. Consumers must treat snapshot rows as the baseline and change events as subsequent updates. If consumers process asynchronously or retries reorder events within the same key, a version/source position mechanism is required so older state does not overwrite newer state.
 
-## 18. Reconciliation sau snapshot
+## 18. Post-Snapshot Reconciliation
 
-Snapshot hoàn tất không tự chứng minh downstream đã giống database. Cần đối soát theo một mốc nhất quán:
+Snapshot completion alone does not prove downstream matches the database. Reconcile against a consistent point:
 
-- Đếm số hàng theo bảng hoặc theo partition/range.
-- So sánh tập primary key.
-- So sánh checksum/hash theo nhóm dữ liệu đã chuẩn hóa.
-- Kiểm tra các hàng vừa insert/update/delete trong thời gian snapshot.
-- Xác minh consumer đã xử lý đến source position hoặc thời điểm đối soát được chọn.
-- Xử lý dữ liệu thay đổi liên tục bằng watermark/cutoff phù hợp, không so sánh hai hệ thống tại hai thời điểm khác nhau.
+- Count rows per table or per partition/range.
+- Compare primary key sets.
+- Compare checksums/hashes over normalized data groups.
+- Inspect rows inserted/updated/deleted during the snapshot window.
+- Verify consumers have processed up to the chosen source position or reconciliation timestamp.
+- Handle continuously changing data with an appropriate watermark/cutoff rather than comparing two systems at two different points in time.
 
-Nếu bảng lớn, đối soát theo chunk/range và lưu kết quả từng phần. Hash phải chuẩn hóa kiểu dữ liệu, timezone, decimal precision, null và collation; nếu không, cùng dữ liệu logic có thể tạo checksum khác nhau.
+For large tables, reconcile in chunks/ranges and store partial results. Hashing must normalize data types, timezones, decimal precision, nulls, and collations; otherwise identical logical data can produce mismatched checksums.
 
-## 19. Lỗi thường gặp
+## 19. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Snapshot chạy xong nhưng không có change event | Connector chưa chuyển sang streaming, log capture chưa bật hoặc quyền log thiếu | Kiểm tra connector log, source offset và CDC/log configuration |
-| Connector báo log position không còn tồn tại | WAL/binlog/redo log đã bị purge trước khi connector bắt kịp | Tăng retention, phục hồi theo hướng dẫn hoặc snapshot lại; không nhảy log tùy tiện |
-| Snapshot kéo dài và database tăng tải | Quét quá nhiều bảng, batch/concurrency không phù hợp | Thu hẹp table scope, điều chỉnh batch/thread theo connector và đo tải |
-| Snapshot record và update cùng key xuất hiện | Đây là baseline tại P rồi change sau P | Upsert snapshot, áp dụng change theo thứ tự/version; không coi mọi cặp này là lỗi duplicate |
-| State downstream bị ghi lùi | Snapshot row đến sau change event hoặc consumer xử lý bất đồng bộ | Dùng incremental snapshot collision handling hoặc version/source position phù hợp |
-| Restart làm snapshot chạy lại | Source offset/snapshot state chưa được lưu hoặc bị reset; mode yêu cầu snapshot lại | Kiểm tra Connect offset topic, connector config và snapshot mode |
-| Consumer không thấy delete | Chưa xử lý `op=d`, tombstone hoặc converter unwrap envelope | Kiểm tra delete/tombstone config và consumer semantics |
-| Thiếu dữ liệu sau initial load | Snapshot/stream handoff sai, log retention thiếu hoặc table filter sai | Đối soát theo key, xem mốc P và connector log; chạy snapshot/resync theo kế hoạch |
-| DDL làm connector lỗi | Schema history hoặc database schema thay đổi không tương thích | Kiểm tra schema history, DDL handling và migration sequence |
-| WAL tăng liên tục | Replication slot không được consume hoặc connector lag | Kiểm tra slot, connector task, database disk và log throughput |
-| Một số bảng không có snapshot record | Table include/exclude, quyền đọc hoặc snapshot selection không đúng | Kiểm tra filter, schema/table privileges và snapshot log |
+| Snapshot finishes but no change events appear | Connector has not switched to streaming, log capture disabled, or missing log permissions | Check connector logs, source offset, and CDC/log configuration |
+| Connector reports log position no longer exists | WAL/binlog/redo log purged before connector caught up | Increase retention, recover per guide, or re-snapshot; do not arbitrarily skip logs |
+| Snapshot drags on and DB load spikes | Scanning too many tables, suboptimal batch/concurrency | Narrow table scope, tune batch/threads per connector, and measure load |
+| Snapshot record and update appear for same key | Baseline at P followed by change after P | Upsert snapshot and apply changes by order/version; do not treat every pair as a duplicate bug |
+| Downstream state regresses | Snapshot row arrives after change event or async consumer processing | Use incremental snapshot collision handling or appropriate version/source position |
+| Restart re-runs snapshot | Source offset/snapshot state not saved or reset; mode triggers re-snapshot | Check Connect offset topic, connector config, and snapshot mode |
+| Consumer misses deletes | `op=d`, tombstones, or envelope unwrapping not handled | Check delete/tombstone config and consumer semantics |
+| Missing data after initial load | Bad snapshot/stream handoff, insufficient log retention, or wrong table filter | Reconcile by key, check position P and connector logs; run planned snapshot/resync |
+| DDL breaks connector | Schema history or incompatible database schema change | Check schema history, DDL handling, and migration sequence |
+| WAL grows continuously | Replication slot not consumed or connector lagging | Check slot, connector task, DB disk, and log throughput |
+| Some tables have no snapshot records | Wrong table include/exclude, read privileges, or snapshot selection | Check filters, schema/table privileges, and snapshot logs |
 
-## 20. Checklist production
+## 20. Production Checklist
 
-**Trước snapshot:**
+**Before snapshot:**
 
-- Xác định đúng database connector và phiên bản Debezium.
-- Xác minh database log mode, replication slot/binlog/CDC/redo prerequisites.
-- Chọn snapshot mode đúng mục tiêu; không bỏ snapshot nếu downstream chưa có baseline.
-- Xác định primary key và cách tạo Kafka record key.
-- Giới hạn table/schema cần snapshot.
-- Đảm bảo transaction log retention đủ cho snapshot và thời gian outage dự phòng.
-- Ước lượng tải database, memory worker, Kafka throughput và storage.
+- Identify exact database connector and Debezium version.
+- Verify database log mode, replication slot/binlog/CDC/redo prerequisites.
+- Choose snapshot mode matching the goal; do not skip snapshot if downstream lacks a baseline.
+- Define primary keys and Kafka record key generation.
+- Restrict tables/schemas to snapshot.
+- Ensure transaction log retention covers snapshot duration plus outage margin.
+- Estimate database load, worker memory, Kafka throughput, and storage.
 
-**Trong snapshot và handoff:**
+**During snapshot and handoff:**
 
-- Theo dõi snapshot progress, log position và source offset.
-- Xác minh snapshot nhất quán theo database connector.
-- Giữ transaction log từ mốc P cho tới khi connector bắt kịp.
-- Phân biệt `op=r` với change event `c/u/d`.
-- Xử lý snapshot row idempotent và không kích hoạt side effect nghiệp vụ ngoài ý muốn.
-- Kiểm tra streaming thực sự tiến triển sau khi snapshot hoàn tất.
+- Monitor snapshot progress, log position, and source offsets.
+- Verify snapshot consistency per the database connector.
+- Retain transaction logs from point P until the connector catches up.
+- Distinguish `op=r` from `c/u/d` change events.
+- Process snapshot rows idempotently and avoid unintended business side effects.
+- Verify streaming actually advances after the snapshot completes.
 
-**Sau khi streaming:**
+**After streaming begins:**
 
-- Đối soát database với downstream state.
-- Theo dõi source log lag, Connect task state, consumer lag và WAL/binlog retention.
-- Giữ Connect offset/config/status topics được bảo vệ và replication phù hợp.
-- Kiểm thử restart, task rebalance, log retention exhaustion và snapshot recovery trong staging.
-- Có runbook resnapshot/resync và đánh giá tác động duplicate.
-- Quản lý DDL/schema evolution đồng bộ với producer/consumer.
+- Reconcile database and downstream state.
+- Monitor source log lag, Connect task state, consumer lag, and WAL/binlog retention.
+- Keep Connect offset/config/status topics protected with proper replication.
+- Test restarts, task rebalances, log retention exhaustion, and snapshot recovery in staging.
+- Maintain a resnapshot/resync runbook and assess duplicate impact.
+- Manage DDL/schema evolution in coordination with producers/consumers.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-Initial snapshot cung cấp trạng thái nền của các bảng tại một mốc nhất quán; transaction log streaming tiếp tục phát các thay đổi từ log position tương ứng. Debezium thường biểu diễn snapshot row bằng `op=r`, còn insert/update/delete từ log bằng `c/u/d`. Log position như LSN, GTID/binlog position hoặc SCN là tọa độ của database; Kafka offset và Kafka Connect source offset là các loại tiến độ khác nhau.
+The initial snapshot provides the baseline state of tables at a consistent point; transaction log streaming continues emitting changes from the corresponding log position. Debezium typically represents snapshot rows with `op=r`, and log-based inserts/updates/deletes with `c/u/d`. Log positions such as LSN, GTID/binlog position, or SCN are database coordinates; Kafka offsets and Kafka Connect source offsets track different forms of progress.
 
-Để handoff không mất dữ liệu, connector phải nối snapshot với một mốc P và database phải giữ transaction log đủ lâu cho tới khi streaming bắt kịp. Snapshot có thể phát lại sau restart, và downstream vẫn cần upsert/idempotency. Incremental snapshot chia dữ liệu thành chunk và dùng watermark/collision handling để phối hợp với change event. Trước production, hãy kiểm tra consistency, log retention, schema/DDL, source offsets, task state và đối soát kết quả; chỉ nhìn trạng thái connector `RUNNING` là chưa đủ để xác nhận CDC đã hoạt động đúng.
+For a lossless handoff, the connector must tie the snapshot to a point P and the database must retain transaction logs long enough for streaming to catch up. Snapshots can be re-emitted after restarts, and downstream still needs upserts/idempotency. Incremental snapshots split data into chunks and use watermarks/collision handling to coordinate with change events. Before production, verify consistency, log retention, schema/DDL handling, source offsets, task states, and reconcile results; checking only that a connector is `RUNNING` is not enough to confirm CDC is working properly.

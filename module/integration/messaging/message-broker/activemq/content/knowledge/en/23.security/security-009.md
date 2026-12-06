@@ -1,58 +1,58 @@
-# Giới hạn kết nối, kích thước bản tin và tài nguyên theo ứng dụng
+# Connection, Message Size, and Resource Limits per Application
 
-> **Chương:** Bảo mật  
-> **Phạm vi:** ActiveMQ Classic (OpenWire) và Artemis (CORE). Bài tập trung vào giới hạn **connections**, **payload/frame size**, **address/destination memory**, **consumer concurrency** và cách thực thi quota theo ứng dụng. Các trị số XML/Java là ví dụ lab, phải đo theo broker/version và tải thật trước khi đưa production.
+> **Chapter:** Security  
+> **Scope:** ActiveMQ Classic (OpenWire) and Artemis (CORE). This lesson focuses on limiting **connections**, **payload/frame sizes**, **address/destination memory**, **consumer concurrency**, and enforcing per-application quotas. XML/Java numbers are lab examples and must be benchmarked against real broker/versions and traffic before production.
 
-## 1. Mô hình đe dọa: một ứng dụng làm nghẽn broker dùng chung
+## 1. Threat Model: One Application Starving a Shared Broker
 
-Giả sử `billing-service` và `reporting-job` cùng gửi tới một broker. `reporting-job` có lỗi reconnect liên tục, tạo nhiều kết nối; sau đó phát hàng nghìn message JSON 4 MiB trong khi consumer chậm. Nếu không có giới hạn, việc sử dụng connection, heap, journal, paging và disk của reporting có thể làm billing không còn gửi/nhận được.
+Suppose `billing-service` and `reporting-job` share a broker. `reporting-job` enters a tight reconnect loop spawning many connections, then publishes thousands of 4 MiB JSON messages while its consumers lag. Without limits, reporting's usage of connections, heap, journal, paging, and disk can prevent billing from sending or receiving.
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng\nmTLS / user"] --> B["Network ingress\nidentity + rate"]
+    A["Application\nmTLS / user"] --> B["Network ingress\nidentity + rate"]
     B --> C["Connector / acceptor\nconnection + handshake"]
     C --> D["Protocol decoder\nframe limit"]
     D --> E["Queue / address\nmemory + full policy"]
     E --> F["Storage / consumer\nbacklog + concurrency"]
 ```
 
-| Mục đích | Điểm cưỡng chế | Điều **không** nên nhầm |
+| Goal | Enforcement Point | What **Not** to Confuse It With |
 | --- | --- | --- |
-| Giới hạn số socket đồng thời | Classic `maximumConnections` / Artemis `connectionsAllowed` | Đó là giới hạn **cổng/acceptor**, không mặc nhiên theo user |
-| Tránh gói wire khổng lồ | `wireFormat.maxFrameSize` trên OpenWire; giới hạn riêng của từng giao thức | Frame size không phải kích thước business payload tuyệt đối |
-| Chặn một địa chỉ tạo áp lực tài nguyên | Classic `memoryLimit`/`producerFlowControl`; Artemis `max-size-bytes` + `address-full-policy` | Address memory không phải disk quota hay max một message |
-| Giới hạn người tiêu thụ | Queue `max-consumers` (Artemis); client listener concurrency | Consumer khác connection và session |
-| Quota theo ứng dụng | Principal riêng + ACL + đường ingress hoặc gateway/rate limiter gắn identity | ACL chỉ kiểm tra **quyền**, không tự giới hạn message/giây |
+| Limit concurrent sockets | Classic `maximumConnections` / Artemis `connectionsAllowed` | It is a **port/acceptor** limit, not automatically per-user |
+| Prevent huge wire packets | `wireFormat.maxFrameSize` on OpenWire; protocol-specific limits | Frame size is not an absolute business payload size |
+| Stop one address from exhausting resources | Classic `memoryLimit`/`producerFlowControl`; Artemis `max-size-bytes` + `address-full-policy` | Address memory is neither a disk quota nor a single-message max |
+| Limit consumers | Queue `max-consumers` (Artemis); client listener concurrency | Consumers differ from connections and sessions |
+| Per-application quota | Dedicated principal + ACL + ingress path or identity-bound gateway/rate limiter | ACLs check **permissions**, not messages/second |
 
-**Nguyên tắc bảo mật:** nếu hai ứng dụng dùng chung credential và có thể đi vào bất cứ cổng/destination nào, không thể tin các limit tổng hợp là **quota riêng theo ứng dụng**. Phải xây dựng ranh giới identity và đường ingress trước khi đặt ngưỡng.
+**Security rule:** if two applications share credentials and can reach any port/destination, aggregate limits cannot be trusted as **per-application quotas**. Establish identity and ingress boundaries before setting thresholds.
 
-## 2. Định nghĩa “một ứng dụng” bằng danh tính và destination
+## 2. Defining "An Application" by Identity and Destination
 
-Thiết kế thử nghiệm:
+Test design:
 
-| Thành phần | Billing | Reporting |
+| Component | Billing | Reporting |
 | --- | --- | --- |
-| Principal/role gửi | `billing-publisher` | `reporting-publisher` |
-| Principal/role nhận | `billing-worker` | `reporting-worker` |
+| Send principal/role | `billing-publisher` | `reporting-publisher` |
+| Receive principal/role | `billing-worker` | `reporting-worker` |
 | Queue | `app.billing.orders` | `app.reporting.events` |
-| Network path | Ingress billing/cổng giới hạn | Ingress reporting/cổng riêng |
-| Giám sát | Backlog, rate, rejects của billing | Backlog, rate, rejects của reporting |
+| Network path | Billing ingress/restricted port | Reporting ingress/separate port |
+| Monitoring | Billing backlog, rate, rejects | Reporting backlog, rate, rejects |
 
-Cần cấu hình **authentication**, map principal vào role và **authorization** cho prefix đích. Chỉ đặt tên queue riêng không ngăn reporting gửi sang billing nếu ACL vẫn cấp quyền viết.
+Configure **authentication**, map principals to roles, and enforce **authorization** for target prefixes. Naming separate queues alone does not prevent reporting from sending to billing if ACLs still grant write access.
 
-Đơn vị đo phải rõ:
+Units of measurement must be exact:
 
-- **Connection:** physical broker connection, có thể có nhiều JMS sessions, producers và consumers.
-- **Session:** phạm vi tuần tự xử lý/transaction, không phải socket. Một session không dành để nhiều thread dùng đồng thời.
-- **Consumer:** client/queue consumer; một connection có thể tạo nhiều consumers.
-- **Payload bytes:** byte sau serialize/UTF-8. Chúng khác byte của protocol frame và journal record.
-- **Address size:** tài nguyên do broker tính toán cho address, không bằng tổng size của mọi message trong disk một cách đơn giản.
+- **Connection:** physical broker connection, capable of carrying multiple JMS sessions, producers, and consumers.
+- **Session:** sequential processing/transaction scope, not a socket. One session is not meant for concurrent multi-threaded use.
+- **Consumer:** client/queue consumer; one connection can create multiple consumers.
+- **Payload bytes:** bytes after serialization/UTF-8 encoding. These differ from protocol frame and journal record bytes.
+- **Address size:** resource accounting tracked by the broker for an address, not simply the sum of all message sizes on disk.
 
-Ví dụ có 4 replicas, mỗi replica có pool tối đa 5 physical connections và thêm listener connection riêng: budget phải tính **tổng** cộng headroom reconnect/admin. Đặt connector cap 10 rồi scale 20 connections hợp lệ sẽ gây lỗi ngay cả khi không có tấn công.
+For example, with 4 replicas, each pooling up to 5 physical connections plus a separate listener connection: budget the **total** plus reconnect/admin headroom. Setting a connector cap of 10 and scaling 20 valid connections causes outages even with zero attacks.
 
-## 3. ActiveMQ Classic: transport connection limit và wire frame limit
+## 3. ActiveMQ Classic: Transport Connection Limits and Wire Frame Limits
 
-Trong `activemq.xml`, phần `<broker>` có `transportConnectors`. Ví dụ cho một listener OpenWire dành cho billing:
+In `activemq.xml`, `<broker>` contains `transportConnectors`. Example for a billing OpenWire listener:
 
 ```xml
 <transportConnectors>
@@ -62,16 +62,16 @@ Trong `activemq.xml`, phần `<broker>` có `transportConnectors`. Ví dụ cho 
 </transportConnectors>
 ```
 
-- `maximumConnections=80` giới hạn **kết nối tới connector này**. Nó **không** giới hạn 80 kết nối cho từng JMS username.
-- `wireFormat.maxFrameSize=1048576` giới hạn một **OpenWire frame** khoảng 1 MiB, giúp giảm nguy cơ DoS do frame lớn. Đây không phải thông số dùng chung cho Artemis CORE, AMQP hay mọi trường hợp message được chia thành nhiều frame.
-- `&amp;` là cách escape ký tự `&` hợp lệ trong XML attribute URI.
-- Cần tránh để billing có thể bỏ qua `61626` rồi truy cập một connector khác cùng broker mà không có hạn mức tương đương.
+- `maximumConnections=80` caps **connections to this connector**. It does **not** limit 80 connections per JMS username.
+- `wireFormat.maxFrameSize=1048576` caps a single **OpenWire frame** at roughly 1 MiB, mitigating large-frame DoS. It does not apply uniformly to Artemis CORE, AMQP, or messages split across multiple frames.
+- `&amp;` is the valid XML attribute escape for `&` in URIs.
+- Prevent billing from bypassing `61626` to hit another connector on the same broker lacking equivalent caps.
 
-**Quy tắc:** cap theo port chỉ trở thành cap theo ứng dụng nếu ingress/network policy bảo đảm **chỉ ứng dụng đó** sử dụng port ấy và không có đường vòng. Với nhiều tenants trên cùng port, dùng ingress/proxy kiểm tra identity hoặc broker extension hỗ trợ quota theo authenticated principal.
+**Rule:** a per-port cap becomes a per-application cap only if ingress/network policy ensures **only that application** uses that port with no bypass paths. For multi-tenant ports, use an identity-checking ingress/proxy or a broker extension enforcing quotas per authenticated principal.
 
-### 3.1. Classic: giới hạn theo queue và backpressure
+### 3.1. Classic: Queue Limits and Backpressure
 
-Trong `<destinationPolicy>` của `<broker>`:
+Inside `<destinationPolicy>` of `<broker>`:
 
 ```xml
 <destinationPolicy>
@@ -87,14 +87,14 @@ Trong `<destinationPolicy>` của `<broker>`:
 </destinationPolicy>
 ```
 
-`queue="app.billing.>"` dùng wildcard Classic `>` để áp policy cho queue thuộc prefix `app.billing.`. Tên queue phải khớp đúng pattern. Với topic, cần policy `topic="..."` phù hợp.
+`queue="app.billing.>"` uses Classic wildcard `>` to apply policies to queues under prefix `app.billing.`. Queue names must match the pattern. For topics, add a corresponding `topic="..."` policy.
 
-- `memoryLimit="32mb"` điều chỉnh giới hạn **cursor memory** của destination. Nó không phải hard cap message body hoặc disk backlog.
-- `producerFlowControl="true"` tạo backpressure khi destination hoặc broker cạn tài nguyên; `send` có thể block hoặc báo lỗi theo chính sách.
-- `sendFailIfNoSpaceAfterTimeout="3000"` (Classic 5.16+ theo policy per-destination) có thể làm `send` thất bại sau thời gian chờ không đủ tài nguyên khoảng 3 giây. Nó **không** thay TCP connection timeout, failover timeout hay deadline end-to-end.
-- Với async/nonpersistent send, producer có thể không thấy broker-side rejection ngay. Cần xem `producerWindowSize` hoặc synchronous send tùy client Classic và mô hình bảo đảm.
+- `memoryLimit="32mb"` tunes the destination's **cursor memory** limit. It is not a hard cap on message bodies or disk backlogs.
+- `producerFlowControl="true"` applies backpressure when the destination or broker runs low on resources; `send` may block or error per policy.
+- `sendFailIfNoSpaceAfterTimeout="3000"` (Classic 5.16+ per-destination policy) can fail `send` after roughly 3 seconds of insufficient space. It does **not** replace TCP connection timeouts, failover timeouts, or end-to-end deadlines.
+- With async/non-persistent sends, producers might not see broker-side rejections immediately. Account for `producerWindowSize` or synchronous sends depending on Classic client and delivery guarantees.
 
-Giới hạn toàn broker được cấu hình riêng:
+Broker-wide limits are configured separately:
 
 ```xml
 <systemUsage>
@@ -112,11 +112,11 @@ Giới hạn toàn broker được cấu hình riêng:
 </systemUsage>
 ```
 
-`memoryUsage`/`storeUsage`/`tempUsage` là ngân sách **toàn broker**, không tự phân disk thành quota cho từng principal. Khi broker/volume hết tài nguyên, ứng dụng không liên quan vẫn có thể bị ảnh hưởng. Không tắt `producerFlowControl` như một mẹo chữa send bị chặn: điều đó có thể dồn áp lực sang store/temp disk.
+`memoryUsage`/`storeUsage`/`tempUsage` are **broker-wide** budgets; they do not partition disk into per-principal quotas. When broker/volume resources exhaust, unrelated applications can still be impacted. Never disable `producerFlowControl` as a trick to stop blocked sends: that can shift pressure to store/temp disks.
 
-### 3.2. Classic authorization đi kèm phân vùng
+### 3.2. Classic Authorization Alongside Partitioning
 
-Trích đoạn **bên trong `authorizationMap`** của Classic authorization plugin:
+Snippet **inside `authorizationMap`** of Classic's authorization plugin:
 
 ```xml
 <authorizationEntries>
@@ -133,11 +133,11 @@ Trích đoạn **bên trong `authorizationMap`** của Classic authorization plu
 </authorizationEntries>
 ```
 
-Ví dụ giả định đã cấu hình authentication và map username sang các group/role này. Quyền `write` ngăn cross-app publish, nhưng **không** giới hạn tốc độ hay số connections của một principal. Hạn mức transport và destination cần được thiết kế cùng ACL.
+This assumes authentication is configured and maps usernames to these groups/roles. `write` prevents cross-app publishing, yet **does not** limit message rates or connection counts per principal. Transport and destination caps must be designed alongside ACLs.
 
-## 4. Artemis: acceptor connection cap, handshake và address budget
+## 4. Artemis: Acceptor Connection Caps, Handshakes, and Address Budgets
 
-Artemis dùng `acceptor`, không dùng Classic `transportConnector`. Ví dụ `broker.xml`:
+Artemis uses `acceptor`, not Classic `transportConnector`. Example `broker.xml`:
 
 ```xml
 <acceptors>
@@ -145,15 +145,15 @@ Artemis dùng `acceptor`, không dùng Classic `transportConnector`. Ví dụ `b
 </acceptors>
 ```
 
-- `protocols=CORE`: giới hạn giao thức của acceptor này về CORE, dùng với Artemis native client.
-- `connectionsAllowed=80`: tối đa 80 connections **trên acceptor**, không theo username. Giá trị `-1` có nghĩa không giới hạn từ tham số này.
-- `handshake-timeout=10`: timeout handshake của Netty acceptor, **đơn vị giây**, giúp chống connection chưa xác thực giữ socket quá lâu.
-- Muốn billing có quota riêng, phải làm rõ đường ingress/ACL/NetworkPolicy để billing không chuyển qua listener chung không giới hạn.
-- URI mẫu là TCP thường để tập trung vào resource caps. Trong production cần TLS/mTLS và authentication phù hợp; quota **không** thay thế encryption.
+- `protocols=CORE`: restricts this acceptor's protocol to CORE for Artemis native clients.
+- `connectionsAllowed=80`: maximum 80 connections **on this acceptor**, not per username. `-1` means unlimited by this parameter.
+- `handshake-timeout=10`: Netty acceptor handshake timeout **in seconds**, preventing unauthenticated connections from holding sockets open indefinitely.
+- For billing to have its own quota, lock down ingress/ACLs/NetworkPolicy so billing cannot switch to an unrestricted shared listener.
+- The sample URI uses plain TCP to focus on resource caps. Production requires TLS/mTLS and proper authentication; quotas **do not** replace encryption.
 
 ### 4.1. Artemis `address-settings`: FAIL, BLOCK, PAGE
 
-Trong phần `<address-settings>` của `broker.xml`:
+Inside `<address-settings>` of `broker.xml`:
 
 ```xml
 <address-settings>
@@ -167,13 +167,13 @@ Trong phần `<address-settings>` của `broker.xml`:
 </address-settings>
 ```
 
-- `match="app.billing.#"` dùng wildcard mặc định Artemis `#` cho nhiều segment, **không** dùng wildcard `>` của Classic.
-- `max-size-bytes=67108864` (64 MiB) là ngưỡng **memory accounting của address** trước khi áp `address-full-policy`; không phải max kích thước từng message hoặc hard cap disk.
-- `address-full-policy=FAIL`: khi address đầy theo accounting, broker từ chối message thay vì tiếp tục tích backlog. Client phải xử lý lỗi; không retry vô hạn.
-- `default-max-consumers=4`: tối đa **4 consumers trên mỗi queue** (nếu queue không override bằng `max-consumers`); không phải giới hạn connections.
-- `auto-create-addresses/queues=false`: chống mở rộng không kiểm soát do lỗi tên destination hoặc client tự tạo quá nhiều queue. Cần provision address/queue trước khi gửi.
+- `match="app.billing.#"` uses Artemis's default multi-segment wildcard `#`, **not** Classic's `>`.
+- `max-size-bytes=67108864` (64 MiB) is the **address memory accounting** threshold before triggering `address-full-policy`; it is neither a single-message max size nor a hard disk cap.
+- `address-full-policy=FAIL`: when the address fills per accounting, the broker rejects sends rather than accumulating unbounded backlogs. Clients must handle errors without infinite retries.
+- `default-max-consumers=4`: maximum **4 consumers per queue** (unless overridden by queue `max-consumers`); not a connection limit.
+- `auto-create-addresses/queues=false`: prevents uncontrolled growth from destination typos or clients spawning queues. Pre-provision addresses/queues before sending.
 
-Ví dụ queue được provision tường minh:
+Example explicitly provisioned queue:
 
 ```xml
 <addresses>
@@ -186,20 +186,20 @@ Ví dụ queue được provision tường minh:
 </addresses>
 ```
 
-**Không copy trọn các đoạn `<acceptors>`, `<address-settings>`, `<addresses>` thành các phần tử duplicate** nếu broker đã có các section này; cần gộp vào cấu hình đúng schema của instance.
+**Never copy `<acceptors>`, `<address-settings>`, or `<addresses>` blocks as duplicate elements** if the broker already defines those sections; merge them according to your instance schema.
 
-| `address-full-policy` | Khi address đạt ngưỡng | Trade-off |
+| `address-full-policy` | When Address Hits Threshold | Trade-Off |
 | --- | --- | --- |
-| `FAIL` | Broker từ chối gửi, phía client có lỗi | Dễ kiểm soát backlog nhưng producer cần retry/backpressure |
-| `BLOCK` | Producer bị chặn chờ tài nguyên | Dễ giữ dòng message nhưng có nguy cơ giữ thread quá lâu |
-| `PAGE` | Broker page message sang disk | Không giới hạn tổng disk backlog; phải theo dõi disk/IOPS |
-| `DROP` | Message mới có thể bị bỏ mà không báo lỗi tương xứng | Chỉ khi nghiệp vụ thật sự chấp nhận mất sự kiện |
+| `FAIL` | Broker rejects sends; client sees errors | Keeps backlogs bounded, but producers need retry/backpressure |
+| `BLOCK` | Producers block waiting for space | Keeps message flow smooth, risks holding threads too long |
+| `PAGE` | Broker pages messages to disk | Does not cap total disk backlog; must monitor disk/IOPS |
+| `DROP` | New messages may be dropped without matching errors | Only when business genuinely tolerates event loss |
 
-Dùng `PAGE` cho công việc background cần tích backlog có kiểm soát; `FAIL` cho kênh ưu tiên phản hồi rõ khi quota cạn. Không dùng `DROP` cho nghiệp vụ yêu cầu lưu message tin cậy.
+Use `PAGE` for background work needing controlled backlog buffering; `FAIL` for channels preferring explicit feedback when quotas exhaust. Never use `DROP` for workflows requiring reliable message retention.
 
-### 4.2. Artemis authorization tách ứng dụng
+### 4.2. Artemis Authorization Separating Applications
 
-Trong `<security-settings>`:
+Inside `<security-settings>`:
 
 ```xml
 <security-settings>
@@ -214,25 +214,25 @@ Trong `<security-settings>`:
 </security-settings>
 ```
 
-Các roles phải được gắn với users trong cơ chế authentication; đoạn trên **không** tạo users. Reporting có security setting và roles riêng. Nếu billing và reporting cùng được send vào **một** address, chúng **chia sẻ ngân sách address**; đó chưa phải một quota công bằng theo producer.
+Roles must be assigned to users in the authentication mechanism; the snippet above **does not** create users. Reporting gets its own `security-setting` and roles. If billing and reporting both send to **one** address, they **share that address budget**; that is not yet a fair per-producer quota.
 
-## 5. Kích thước message: ba giới hạn ở ba tầng khác nhau
+## 5. Message Size: Three Limits at Three Different Layers
 
-| Giới hạn | Ví dụ | Được bảo vệ | Không phải |
+| Limit | Example | What It Protects | What It Is Not |
 | --- | --- | --- | --- |
-| **Payload sau encode** | JSON UTF-8 ≤256 KiB | Contract và tài nguyên ứng dụng | Giới hạn thực thi với client có thể truy cập broker trực tiếp |
-| **Protocol frame** | Classic `wireFormat.maxFrameSize=1048576` | Parser/transport OpenWire | JMS body size tuyệt đối cho mọi protocol và framing |
-| **Address memory** | Artemis `max-size-bytes=67108864` | Ngưỡng backpressure/paging/fail trên address | Kích thước tối đa một message hoặc disk quota cứng |
+| **Encoded payload** | UTF-8 JSON ≤ 256 KiB | Application contracts and resources | Enforcement against clients that can reach the broker directly |
+| **Protocol frame** | Classic `wireFormat.maxFrameSize=1048576` | OpenWire parser/transport | Absolute JMS body cap across all protocols and framing |
+| **Address memory** | Artemis `max-size-bytes=67108864` | Backpressure/paging/fail threshold per address | Single-message max size or hard disk quota |
 
-Message thực tế còn có headers, properties, encoding và frame overhead. Một JSON có đúng 262.144 byte chưa chắc truyền đi chỉ bằng đúng 262.144 byte trên wire. `String.length()` đếm UTF-16 code units, **không** bằng kích thước UTF-8 khi có tiếng Việt, emoji hoặc ký tự ngoài ASCII.
+Real messages also include headers, properties, encodings, and framing overhead. A 262,144-byte JSON string will not consume exactly 262,144 bytes on the wire. `String.length()` counts UTF-16 code units, **not** UTF-8 byte length when Vietnamese text, emojis, or non-ASCII characters appear.
 
-Ở Artemis, một tham số như `amqpMaxFrameSize` là giới hạn frame của AMQP (nếu đang dùng AMQP); `amqpMinLargeMessageSize` hoặc ngưỡng large-message là cơ chế đổi cách xử lý body, **không** mặc nhiên là max message bytes. Nếu cần hard cap sau giải mã cho **mọi client**, phải có trusted ingress/protocol-aware proxy hoặc broker plugin/interceptor kiểm tra identity và tổng decoded payload trước khi chấp nhận.
+In Artemis, parameters like `amqpMaxFrameSize` limit AMQP frames (when using AMQP); `amqpMinLargeMessageSize` or large-message thresholds switch body handling modes rather than acting as a max message byte cap. To enforce a hard decoded size cap across **all clients**, use a trusted ingress/protocol-aware proxy or broker plugin/interceptor checking identity and decoded payload size before acceptance.
 
-## 6. Code Java Spring JMS: giới hạn payload và số lần gửi đồng thời
+## 6. Java Spring JMS Code: Limiting Payloads and Concurrent Sends
 
-Ví dụ Spring Boot 3.x / Java 17+, một `JmsTemplate` đang kết nối broker đúng protocol và queue `app.billing.orders`. Đây là **client-side guard** để ứng dụng hợp tác không tự gây nghẽn; nó không chặn một client khác kết nối thẳng tới broker.
+Example Spring Boot 3.x / Java 17+, with a `JmsTemplate` connected using the right protocol to `app.billing.orders`. This is a **client-side guard** so cooperative apps don't self-inflict overload; it cannot block another client connecting directly to the broker.
 
-### 6.1. Publisher có byte budget và bounded concurrency
+### 6.1. Publisher with Byte Budget and Bounded Concurrency
 
 ```java
 package demo.billing;
@@ -299,17 +299,17 @@ public final class BillingEventPublisher {
 }
 ```
 
-**Đọc đúng contract:**
+**Reading the contract accurately:**
 
-- `MAX_BODY_BYTES` giới hạn **JSON body UTF-8**, không tính metadata hoặc toàn frame.
-- `IN_FLIGHT=8` giới hạn tối đa **8 lời gọi đồng thời trong JVM**; không phải 8 JMS connections và không phải 8 messages/giây.
-- `tryAcquire(250 ms)` chỉ giới hạn thời gian chờ permit; một `send` đang thực thi vẫn có thể block lâu nếu broker ở chế độ `BLOCK` hoặc failover.
-- `finally` bảo đảm trả permit; lỗi broker không bị nuốt. Payload vượt cap được từ chối **trước** khi gửi.
-- Nhiều replicas mỗi nơi có 8 permits có thể khiến tổng send đồng thời lớn hơn 8. Với quota toàn ứng dụng phải có rate/concurrency limiter **phân tán**, hoặc chia budget per replica và kiểm soát tổng.
+- `MAX_BODY_BYTES` bounds **UTF-8 JSON body bytes**, excluding metadata or total wire frames.
+- `IN_FLIGHT=8` caps **8 concurrent calls inside one JVM**; it is neither 8 JMS connections nor 8 messages/second.
+- `tryAcquire(250 ms)` only bounds waiting for a permit; an executing `send` can still block longer if the broker is in `BLOCK` mode or failing over.
+- `finally` guarantees permit release; broker errors are not swallowed. Oversized payloads fail **before** sending.
+- Multiple replicas each holding 8 permits allow total concurrency above 8. For application-wide quotas, use a **distributed** rate/concurrency limiter or divide budgets per replica and control total scale.
 
-Nếu cần rate limiting **messages/giây** chứ không phải concurrency, dùng token bucket ở gateway/ingress hoặc thư viện ứng dụng có cấu hình theo authenticated identity. Không bận vòng lặp retry khi broker trả lỗi tài nguyên.
+To rate-limit **messages/second** rather than concurrency, use a token bucket at the gateway/ingress or an app library keyed by authenticated identity. Never tight-loop retries when the broker returns resource errors.
 
-### 6.2. Consumer concurrency không bằng connection cap
+### 6.2. Consumer Concurrency Is Not Connection Cap
 
 ```java
 package demo.billing;
@@ -323,16 +323,16 @@ public class BillingEventConsumer {
         destination = "app.billing.orders",
         concurrency = "2-4")
     public void handle(String json) {
-        // Validate JSON, idempotency, transaction theo contract.
+        // Validate JSON, idempotency, transaction per contract.
     }
 }
 ```
 
-`concurrency="2-4"` đặt số consumers của **listener này trên một instance**. Với 3 replicas, tổng consumers có thể lên tới 12. Nếu queue Artemis có `max-consumers=4`, các consumer được tạo sau ngưỡng sẽ không được broker nhận; đây là vấn đề cấu hình tổng của ứng dụng, không phải lỗi body JSON.
+`concurrency="2-4"` sets consumer count for **this listener on one instance**. Across 3 replicas, total consumers can reach 12. If the Artemis queue has `max-consumers=4`, consumers beyond the cap are rejected by the broker; that is a fleet-wide configuration issue, not a JSON body error.
 
-### 6.3. Cấu hình Spring Boot nối đúng cổng
+### 6.3. Spring Boot Config Connecting to the Right Port
 
-Artemis native CORE với `spring-boot-starter-artemis`:
+Artemis native CORE with `spring-boot-starter-artemis`:
 
 ```yaml
 spring:
@@ -343,7 +343,7 @@ spring:
     password: ${BILLING_JMS_PASSWORD}
 ```
 
-Classic OpenWire với `spring-boot-starter-activemq`:
+Classic OpenWire with `spring-boot-starter-activemq`:
 
 ```yaml
 spring:
@@ -353,143 +353,143 @@ spring:
     password: ${BILLING_JMS_PASSWORD}
 ```
 
-Tên host/port ở đây chỉ là ví dụ. Chọn **một** starter tương thích với broker và listener, đồng thời quản lý secrets ngoài source code. Các property client **không** tự bật giới hạn trên broker.
+Hosts/ports here are examples only. Pick **one** starter matching your broker and listener, and keep secrets outside source code. Client properties **do not** enforce broker-side limits on their own.
 
-## 7. Cái gì thực sự là quota *theo ứng dụng*?
+## 7. What Actually Constitutes a *Per-Application* Quota?
 
-| Budget mẫu | Vị trí áp dụng | Phạm vi thật |
+| Sample Budget | Where Applied | Real Scope |
 | --- | --- | --- |
-| 80 connections | Connector/acceptor dành riêng cho billing | **Theo cổng**, chỉ thành theo app nếu không thể đi đường vòng |
-| JSON ≤256 KiB | Publisher + trusted validation ở ingress | App-local nếu broker còn mở cho client không tin cậy |
-| 8 concurrent sends | Semaphore publisher | Một JVM, không cộng gộp nhiều pods |
-| 4 consumers | Artemis queue `max-consumers` | **Theo queue** |
-| 64 MiB rồi FAIL | Artemis address policy | **Theo address**, không theo username |
-| 32 MiB memory cursor | Classic destination policy | **Theo destination**, dưới memory toàn broker |
-| 1.000 messages/giây cho billing | Gateway/rate limiter hoặc broker extension có identity | Per-app chỉ khi dựa vào authenticated principal |
+| 80 connections | Dedicated billing connector/acceptor | **Per port**; becomes per-app only if bypasses are impossible |
+| JSON ≤ 256 KiB | Publisher + trusted ingress validation | App-local if broker remains open to untrusted clients |
+| 8 concurrent sends | Publisher semaphore | Single JVM; does not aggregate across pods |
+| 4 consumers | Artemis queue `max-consumers` | **Per queue** |
+| 64 MiB then FAIL | Artemis address policy | **Per address**, not per username |
+| 32 MiB cursor memory | Classic destination policy | **Per destination**, beneath broker-wide memory |
+| 1,000 messages/sec for billing | Gateway/rate limiter or identity-aware broker extension | Per-app only when bound to authenticated principal |
 
-Một thiết kế thực thi quota đáng tin cậy thường kết hợp:
+A reliable quota design typically combines:
 
-1. **Principal riêng và ACL:** billing không có quyền ghi queue reporting, app không tự tạo queue bất kỳ.
-2. **Ingress identity-bound:** cổng/NetworkPolicy/LB hoặc broker extension giữ được danh tính và không có bypass sang cổng chung.
-3. **Admit connections:** giới hạn số physical connections; capacity tính cả replicas và burst failover.
-4. **Validate payload:** app kiểm tra byte/JSON schema; trusted ingress kiểm tra lại nếu client không tin cậy.
-5. **Backpressure:** address/destination full policy cùng retry budget, outbox và theo dõi backlog.
-6. **Rate/quota:** token bucket theo principal tại điểm tập trung hoặc ngân sách per-replica được tổng hợp có kiểm soát.
-7. **Quan sát/audit:** metrics theo destination, principal, ingress, error category, message size, connection count.
-8. **Cô lập mạnh hơn khi cần:** broker instance riêng nếu khác biệt SLA/độ tin cậy không thể chịu chung JVM/disk.
+1. **Dedicated principals and ACLs:** billing cannot write reporting queues; apps cannot create arbitrary queues.
+2. **Identity-bound ingress:** ports/NetworkPolicy/LBs or broker extensions preserve identity and prevent bypassing to shared ports.
+3. **Connection admission:** cap physical connections; size capacity for replicas plus failover bursts.
+4. **Payload validation:** apps check byte/JSON schemas; trusted ingress re-validates untrusted clients.
+5. **Backpressure:** address/destination full policies paired with retry budgets, outboxes, and backlog monitoring.
+6. **Rate/quotas:** token buckets per principal centrally, or per-replica budgets aggregated with headroom controls.
+7. **Observability/auditing:** metrics by destination, principal, ingress, error category, message size, and connection count.
+8. **Stronger isolation when needed:** separate broker instances when differing SLAs/reliability cannot share a JVM or disk.
 
-**Giới hạn chia theo address không cô lập được những ứng dụng cùng gửi vào address ấy**; app gây tải vẫn có thể làm app còn lại bị `FAIL`. Muốn công bằng theo principal, phải có quota theo principal ở ingress/extension.
+**Address-level limits cannot isolate applications sending to the same address**; a noisy app can push the other into `FAIL`. Fair per-principal enforcement requires per-principal quotas at ingress or an extension.
 
-## 8. Hành vi lúc chạm giới hạn và chiến lược retry
+## 8. Behavior at Limits and Retry Strategies
 
-| Tình huống | Quan sát client | Nên xử lý |
+| Situation | Client Observation | Recommended Handling |
 | --- | --- | --- |
-| Connection cap | Connect bị từ chối, timeout hoặc lỗi handshake | Pool/reuse connection, backoff có jitter |
-| OpenWire frame vượt cap | Decoder/transport từ chối, có thể đóng socket | Không retry cùng frame khổng lồ; sửa payload |
-| Address `FAIL` | Send/commit báo lỗi tài nguyên | Backpressure/retry bounded; giữ eventId ổn định |
-| Address `BLOCK` | `send` chờ lâu dù TCP còn sống | Deadline, circuit breaker, giảm upstream load |
-| Address `PAGE` | Thêm page files, backlog/disk tăng | Disk alert, capacity và giới hạn retention |
-| Global store/temp disk đầy | Broker block hoặc lỗi tùy policy | Giảm ingress, xử lý storage, không tắt bảo vệ |
-| Consumer cap | Listener mới không tạo được consumer | Tính số consumer trên toàn replicas |
+| Connection cap | Connect refused, timeout, or handshake error | Pool/reuse connections, backoff with jitter |
+| OpenWire frame exceeds cap | Decoder/transport rejects, may close socket | Do not retry the same oversized frame; fix payload |
+| Address `FAIL` | Send/commit fails with resource error | Backpressure/bounded retry; keep `eventId` stable |
+| Address `BLOCK` | `send` stalls despite live TCP | Deadlines, circuit breakers, shed upstream load |
+| Address `PAGE` | Page files grow, backlog/disk rises | Disk alerts, capacity planning, retention limits |
+| Global store/temp disk full | Broker blocks or errors per policy | Throttle ingress, resolve storage; never disable protections |
+| Consumer cap | New listeners fail to create consumers | Sum consumer counts across all replicas |
 
-Nếu mất mạng/timeout đúng lúc `commit`, kết quả gửi có thể **không rõ**: broker có thể đã chốt nhưng client không nhận response. Retry phải dùng `eventId` nghiệp vụ ổn định và consumer idempotent; không dùng một exception để khẳng định broker chưa nhận. Ngược lại, lỗi payload quá lớn được xác nhận là **không retryable** cho cùng dữ liệu chưa sửa.
+If network loss/timeouts strike during `commit`, the send outcome may be **unknown**: the broker may have committed without the client receiving the response. Retries must carry a stable business `eventId` with idempotent consumers; never infer from a timeout exception that the broker didn't receive the message. Conversely, oversized-payload rejections are **non-retryable** for unchanged data.
 
-## 9. Metrics và cảnh báo theo application
+## 9. Per-Application Metrics and Alerts
 
-| Metric/quan sát | Key cần phân nhóm | Cảnh báo điều gì? |
+| Metric / Signal | Grouping Keys | What Does It Alert On? |
 | --- | --- | --- |
-| Active connections / max | Cổng/acceptor + source/identity nếu có | Leak, reconnect storm, nearing cap |
-| Auth failures / handshake timeouts | Principal/port/source | Credential sai, abuse hoặc protocol mismatch |
-| Send error và thời gian block | App + destination | Quota cạn, flow control, broker pressure |
-| Payload size p50/p95/p99 | App + event type | Payload tăng bất thường, schema thay đổi |
-| Queue depth, enqueue/dequeue rate | Destination | Backlog tăng nhanh hơn consumer drain |
-| Address size, paging, disk | Address, volume, broker | Near full, I/O pressure, expiry |
-| Consumer count | Queue + app/replica | Vượt concurrency/limit |
-| Retry/timeout/duplicate rate | Principal + event type | Retry storm hoặc unknown outcome |
+| Active connections / max | Port/acceptor + source/identity if available | Leaks, reconnect storms, approaching cap |
+| Auth failures / handshake timeouts | Principal/port/source | Wrong credentials, abuse, or protocol mismatch |
+| Send errors and block duration | App + destination | Exhausted quotas, flow control, broker pressure |
+| Payload size p50/p95/p99 | App + event type | Abnormal payload growth, schema drift |
+| Queue depth, enqueue/dequeue rate | Destination | Backlog growing faster than consumer drain |
+| Address size, paging, disk | Address, volume, broker | Near-full state, I/O pressure, expiry |
+| Consumer count | Queue + app/replica | Exceeding concurrency/limits |
+| Retry/timeout/duplicate rate | Principal + event type | Retry storms or unknown outcomes |
 
-Tên metric cụ thể khác giữa Classic/Artemis và phiên bản. Theo dõi **cả broker và ứng dụng**: một metric queue không chứng minh được identity nào đang dùng tài nguyên nếu nhiều producer cùng gửi. Log mã lỗi, principal, `eventId` và byte count; **không log toàn bộ body hoặc credential** để “debug limit”.
+Exact metric names vary between Classic/Artemis and across releases. Monitor **both broker and application**: a queue metric alone cannot identify which identity is consuming resources if multiple producers share it. Log error codes, principal, `eventId`, and byte count; **never log full message bodies or credentials** to "debug limits."
 
-## 10. Thực hành chứng minh giới hạn có hiệu lực
+## 10. Hands-On Verification That Limits Take Effect
 
-**Chuẩn bị:** một broker Classic lab và một broker Artemis lab, queue `app.billing.orders`; quyền sửa cấu hình, xem management metrics, JVM client test. Không stress-test trên production.
+**Prerequisites:** a lab Classic broker and a lab Artemis broker, queue `app.billing.orders`, config edit rights, management metrics access, and a JVM test client. Never stress-test in production.
 
-### Lab A — Connection cap không phải per-user
+### Lab A — Connection Cap Is Not Per-User
 
-1. Classic: đặt `maximumConnections=3` trên connector test; Artemis: `connectionsAllowed=3` trên acceptor test.
-2. Mở **3 physical connections** và giữ chúng tồn tại; không tính 3 sessions trên 1 connection là 3.
-3. Thử connection thứ tư; quan sát broker từ chối. Đóng một connection và thử lại.
-4. Dùng hai usernames khác nhau trên cùng cổng: tổng connections vẫn dùng chung cap.
-5. Nếu broker còn một acceptor/connector khác, thử từ client lab được phép kết nối cổng đó để thấy vì sao cap cổng **không phải per-app quota** nếu ingress còn bypass.
+1. Classic: set `maximumConnections=3` on a test connector; Artemis: `connectionsAllowed=3` on a test acceptor.
+2. Open **3 physical connections** and keep them open; 3 sessions on 1 connection do not count as 3.
+3. Attempt a fourth connection; observe broker rejection. Close one connection and retry.
+4. Connect with two different usernames on the same port: total connections share the same cap.
+5. If another acceptor/connector exists on the broker, connect from an authorized lab client to see why a port cap **is not a per-app quota** if ingress allows bypasses.
 
-**PASS:** limit hoạt động theo số physical connections của đúng connector/acceptor, bất kể username.
+**PASS:** cap enforces on physical connections of that exact connector/acceptor regardless of username.
 
-### Lab B — Frame cap so với JSON byte cap
+### Lab B — Frame Cap vs. JSON Byte Cap
 
-1. Classic test: đặt `wireFormat.maxFrameSize=1048576`, gửi một message nhỏ trước để xác nhận giao thức đúng.
-2. Tăng payload đủ lớn để frame vượt giới hạn; ghi lỗi decoder/transport. Không suy ngưỡng frame từ `String.length()`.
-3. Gửi JSON 256 KiB và 256 KiB + 1 byte qua `BillingEventPublisher`; xác minh body vượt budget bị từ chối **trước convertAndSend**.
-4. Dùng client test không có validator riêng để chứng minh client-side cap không bảo vệ được broker nếu cổng vẫn mở.
-5. Với Artemis, áp limit của protocol thực tế/gateway thay vì coi `max-size-bytes` là max message size.
+1. Classic test: set `wireFormat.maxFrameSize=1048576`, send a small message first to confirm protocol works.
+2. Increase payload enough for the frame to exceed the cap; record decoder/transport errors. Never infer frame size from `String.length()`.
+3. Send a 256 KiB JSON and a 256 KiB + 1 byte JSON via `BillingEventPublisher`; verify oversized bodies fail **before `convertAndSend`**.
+4. Use a test client without the validator to prove client-side caps cannot protect an open broker port.
+5. On Artemis, enforce limits at the actual protocol/gateway rather than treating `max-size-bytes` as max message size.
 
-### Lab C — Address/destination pressure
+### Lab C — Address/Destination Pressure
 
-1. Artemis: queue không có consumer, `max-size-bytes` nhỏ và `FAIL`. Gửi một tập message persistent cho đến khi broker từ chối; ghi address metrics.
-2. Chuyển sang `PAGE` trên **broker test**; quan sát paging và disk tăng, không tuyên bố disk đã được quota.
-3. Classic: `memoryLimit` thấp và `producerFlowControl=true`; đo thời gian block/exception khi backlog tích tụ.
-4. Đăng nhập bằng principal reporting, thử send vào billing; phải bị ACL từ chối.
-5. Gỡ backlog test có chủ đích rồi xác nhận producer hoạt động lại.
+1. Artemis: queue with no consumers, small `max-size-bytes`, and `FAIL`. Send persistent messages until the broker rejects; record address metrics.
+2. Switch to `PAGE` on the **test broker**; observe paging and disk growth—never claim disk is strictly quota-isolated.
+3. Classic: low `memoryLimit` and `producerFlowControl=true`; measure block/exception timing as backlog builds.
+4. Log in with reporting's principal and try sending to billing; must be rejected by ACL.
+5. Intentionally drain the test backlog and confirm producers recover.
 
-### Lab D — Scale và consumer limit
+### Lab D — Scaling and Consumer Limits
 
-1. Artemis: đặt queue `max-consumers=2`; mở 2 consumers rồi thử consumer thứ ba.
-2. Chạy listener concurrency `2-4` trên 2 pods: tổng consumer tiềm năng vượt cap; quan sát lỗi scaling.
-3. Chỉnh tổng concurrency và connection budgets hợp lý, không chỉ tăng cap bừa bãi.
+1. Artemis: set queue `max-consumers=2`; open 2 consumers and attempt a third.
+2. Run listener concurrency `2-4` across 2 pods: potential total exceeds cap; observe scaling errors.
+3. Adjust total concurrency and connection budgets sensibly rather than blindly raising caps.
 
-### Lab E — Lỗi và khôi phục
+### Lab E — Failures and Recovery
 
-1. Gây `FAIL` có kiểm soát; client phải phản hồi backpressure, không retry spin.
-2. Khôi phục consumer để giảm backlog; đo thời gian khôi phục.
-3. Gửi payload quá lớn; phân loại lỗi không retryable.
-4. Restart broker test khi client reconnect; đo peak connections và verify exponential backoff/jitter.
-5. Kiểm tra ACL/ingress không cho bypass quota bằng username hoặc port khác.
+1. Trigger `FAIL` cleanly; clients must apply backpressure rather than spin-retrying.
+2. Restore consumers to drain the backlog; measure recovery time.
+3. Send an oversized payload; classify it as non-retryable.
+4. Restart the test broker while clients reconnect; measure peak connections and verify exponential backoff/jitter.
+5. Verify ACLs/ingress block bypassing quotas via another username or port.
 
-## 11. Các ngộ nhận nguy hiểm
+## 11. Dangerous Misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| `maximumConnections` đặt quota cho từng Classic username | Nó giới hạn **transportConnector** |
-| `connectionsAllowed` áp theo Artemis principal | Nó giới hạn **acceptor** |
-| `max-size-bytes` là max message bytes | Đó là **address memory resource budget** |
-| `memoryLimit` là hard disk quota của Classic queue | Nó là **cursor memory limit** |
-| `wireFormat.maxFrameSize` giới hạn mọi JMS provider | Nó liên quan OpenWire frame |
-| `Semaphore(8)` nghĩa là tối đa 8 connections toàn cluster | Chỉ giới hạn các lời gọi in-flight trong một JVM |
-| `producerFlowControl=false` giúp broker “không treo” | Có thể chuyển nghẽn sang disk và làm sự cố nặng hơn |
-| Có ACL là đã giới hạn byte/giây | ACL chỉ quyết định quyền |
-| `PAGE` là cách đặt tổng disk quota | Paging làm disk tiếp tục tăng nếu backlog không drain |
-| `FAIL` rồi retry vô hạn là an toàn | Retry storm có thể làm mất khả năng phục hồi |
+| `maximumConnections` sets a quota per Classic username | It caps the **`transportConnector`** |
+| `connectionsAllowed` applies per Artemis principal | It caps the **`acceptor`** |
+| `max-size-bytes` is max message bytes | It is an **address memory resource budget** |
+| `memoryLimit` is a Classic queue hard disk quota | It is a **cursor memory limit** |
+| `wireFormat.maxFrameSize` limits every JMS provider | It applies to OpenWire frames |
+| `Semaphore(8)` means max 8 connections cluster-wide | It only bounds in-flight calls in one JVM |
+| `producerFlowControl=false` stops the broker from "hanging" | It can push congestion to disk and worsen outages |
+| Having ACLs limits bytes/second | ACLs govern permissions only |
+| `PAGE` sets a total disk quota | Paging keeps growing on disk if backlogs don't drain |
+| `FAIL` with infinite retries is safe | Retry storms can prevent recovery |
 
-## 12. Checklist production
+## 12. Production Checklist
 
-- [ ] Danh tính app và group/role riêng; queue/address namespacing ổn định.
-- [ ] ACL send/consume/create chỉ cấp đúng nhu cầu.
-- [ ] Connection cap áp đúng connector/acceptor và không thể đi đường vòng qua cổng khác.
-- [ ] Tính tổng connections theo replicas, pool, listeners và failover headroom.
-- [ ] Có giới hạn byte payload sau encode và server-side enforcement nếu client không tin cậy.
-- [ ] Không đánh đồng message body, wire frame và address resource accounting.
-- [ ] Classic: `memoryLimit` + `producerFlowControl` + `systemUsage` được benchmark.
-- [ ] Artemis: `max-size-bytes` + `address-full-policy` + `max-consumers`/auto-create policy phù hợp.
-- [ ] Đã chọn rõ `FAIL`, `BLOCK` hoặc `PAGE` theo SLO và khả năng chịu mất dữ liệu.
-- [ ] Có rate/concurrency budget, retry hữu hạn, jitter và eventId idempotent.
-- [ ] Dashboard có connection count, rejected sends, queue age, paging/disk và latency.
-- [ ] Đã thử vượt cap, oversized message, ACL denied và scale nhiều replicas.
-- [ ] Chấp nhận rằng các ứng dụng trên cùng JVM/disk vẫn chia sẻ failure domain; nếu SLA yêu cầu, tách broker instance.
+- [ ] Distinct app identities and groups/roles; stable queue/address namespacing.
+- [ ] Send/consume/create ACLs scoped strictly to actual needs.
+- [ ] Connection caps set on the right connectors/acceptors with no bypass ports.
+- [ ] Connection budgets sized across replicas, pools, listeners, and failover headroom.
+- [ ] Encoded payload byte caps enforced, plus server-side enforcement for untrusted clients.
+- [ ] Message bodies, wire frames, and address resource accounting kept conceptually distinct.
+- [ ] Classic: `memoryLimit` + `producerFlowControl` + `systemUsage` benchmarked.
+- [ ] Artemis: `max-size-bytes` + `address-full-policy` + `max-consumers`/auto-create policies tuned.
+- [ ] Deliberate choice of `FAIL`, `BLOCK`, or `PAGE` aligned with SLOs and data-loss tolerance.
+- [ ] Rate/concurrency budgets, bounded retries, jitter, and idempotent `eventId`s in place.
+- [ ] Dashboards tracking connection counts, rejected sends, queue age, paging/disk, and latency.
+- [ ] Tested cap exhaustion, oversized messages, ACL denials, and multi-replica scaling.
+- [ ] Accepted that apps sharing a JVM/disk share a failure domain; separate broker instances if SLAs demand it.
 
-## Tài liệu tham khảo
+## References
 
-- [ActiveMQ Classic — Configure Version 5 Brokers](https://activemq.apache.org/components/classic/documentation/configure-version-5-brokers): `maximumConnections` và `wireFormat.maxFrameSize`.
-- [ActiveMQ Classic — Configuring Wire Formats](https://activemq.apache.org/components/classic/documentation/configuring-wire-formats): frame protection của OpenWire.
-- [ActiveMQ Classic — Per Destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies): `memoryLimit`, `producerFlowControl` và chính sách send timeout.
-- [ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): backpressure và `systemUsage`.
+- [ActiveMQ Classic — Configure Version 5 Brokers](https://activemq.apache.org/components/classic/documentation/configure-version-5-brokers): `maximumConnections` and `wireFormat.maxFrameSize`.
+- [ActiveMQ Classic — Configuring Wire Formats](https://activemq.apache.org/components/classic/documentation/configuring-wire-formats): OpenWire frame protection.
+- [ActiveMQ Classic — Per Destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies): `memoryLimit`, `producerFlowControl`, and send timeout policies.
+- [ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): backpressure and `systemUsage`.
 - [ActiveMQ Artemis — Configuring the Transport](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): `connectionsAllowed`, `handshake-timeout`, `protocols`.
 - [ActiveMQ Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): `max-size-bytes`, `address-full-policy`, `default-max-consumers`.
-- [ActiveMQ Artemis — Security](https://artemis.apache.org/components/artemis/documentation/latest/security.html): identity và ACL theo address.
+- [ActiveMQ Artemis — Security](https://artemis.apache.org/components/artemis/documentation/latest/security.html): identity and address-level ACLs.

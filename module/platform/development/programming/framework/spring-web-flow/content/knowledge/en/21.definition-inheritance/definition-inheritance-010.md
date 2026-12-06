@@ -1,28 +1,28 @@
-# Kiểm thử định nghĩa sau hợp nhất để phát hiện cấu hình ngoài ý muốn
+# Testing Post-Merge Definitions to Catch Unintended Configuration
 
-Trong module **SPRING_WEB_FLOW**, kế thừa flow giúp nhiều hành trình dùng chung input, dữ liệu khởi tạo, state và transition. Flow con có thể bổ sung hoặc ghi đè một phần định nghĩa của flow cha. Kết quả chạy thực tế được tạo từ định nghĩa sau khi framework xử lý quan hệ kế thừa, vì vậy chỉ đọc XML của flow con chưa đủ để biết toàn bộ cấu hình cuối cùng.
+In the **SPRING_WEB_FLOW** module, flow inheritance lets multiple journeys share inputs, initialization data, states, and transitions. A child flow can extend or customize part of a parent flow's definition. Runtime behavior is produced from the definition after the framework processes inheritance relationships, so reading the child flow XML alone is not enough to know the full final configuration.
 
-Một thay đổi nhỏ ở flow cha có thể ảnh hưởng nhiều flow con. Một state con trùng ID với state cha có thể thay đổi view hoặc kết hợp các transition theo quy tắc merge của Spring Web Flow. Nếu không kiểm thử kết quả sau hợp nhất, ứng dụng có thể vô tình mất transition hủy, chạy action khởi tạo hai lần, thay đổi model binding hoặc điều hướng tới state không còn phù hợp. Bài này hướng dẫn cách kiểm tra định nghĩa đã hợp nhất và kiểm thử hành vi của flow con để phát hiện các sai lệch đó.
+A small change in a parent flow can affect multiple child flows. A child state sharing an ID with a parent state can change the view or combine transitions according to Spring Web Flow's merge rules. Without testing the post-merge result, the application may accidentally lose a cancel transition, run an initialization action twice, alter model binding, or route to an invalid state. This lesson shows how to inspect merged definitions and test child flow behavior to catch those discrepancies.
 
-## 1. Vì sao phải kiểm thử sau hợp nhất?
+## 1. Why Must You Test After Merging?
 
-Khi một flow kế thừa flow khác, định nghĩa cuối cùng được xây dựng từ nhiều nguồn:
+When one flow inherits from another, the final definition is built from multiple sources:
 
-- Flow cha cung cấp cấu hình dùng chung như input, biến, action vòng đời, state và transition.
-- Flow con có thể thêm state hoặc tùy chỉnh state kế thừa theo quy tắc kế thừa của framework.
-- Flow con có thể thêm cấu hình riêng như view, action, transition hoặc xử lý lỗi.
-- Cấu hình builder, registry và các bean được tham chiếu cũng ảnh hưởng tới khả năng xây dựng và thực thi flow.
+- The parent flow provides shared configuration such as inputs, variables, lifecycle actions, states, and transitions.
+- The child flow can add states or customize inherited states according to the framework's inheritance rules.
+- The child flow can add its own configuration such as views, actions, transitions, or error handling.
+- Builder configuration, the registry, and referenced beans also affect how the flow builds and executes.
 
-Do đó, cần kiểm tra hai lớp kết quả:
+Therefore, two layers of results must be verified:
 
-1. **Cấu trúc sau hợp nhất:** flow con có những state, input, transition, action và thuộc tính nào sau khi được registry xây dựng?
-2. **Hành vi khi thực thi:** khi gửi event vào flow con, state nào được kích hoạt, action nào chạy, dữ liệu nào được bind và flow kết thúc hoặc phục hồi ra sao?
+1. **Post-merge structure:** which states, inputs, transitions, actions, and attributes does the child flow contain after the registry builds it?
+2. **Runtime behavior:** when events are sent to the child flow, which state activates, which actions run, what data binds, and how does the flow finish or recover?
 
-Kiểm tra cấu trúc giúp phát hiện cấu hình thiếu hoặc thừa trước khi chạy. Kiểm thử hành vi xác nhận cấu hình đó thực sự tạo ra hành trình mong muốn.
+Structural inspection catches missing or extra configuration before runtime. Behavioral testing confirms that configuration actually yields the intended journey.
 
-## 2. Ví dụ flow cha và flow con
+## 2. Example Parent and Child Flows
 
-Giả sử ứng dụng có quy trình chỉnh sửa booking chung. Flow cha giữ input `bookingId`, tải booking và cung cấp state chỉnh sửa cùng transition hủy:
+Suppose the application has a shared booking-edit process. The parent flow holds the `bookingId` input, loads the booking, and supplies the edit state and cancel transition:
 
 ```xml
 <flow id="baseBooking" abstract="true">
@@ -41,7 +41,7 @@ Giả sử ứng dụng có quy trình chỉnh sửa booking chung. Flow cha gi�
 </flow>
 ```
 
-Flow dành cho khách hàng VIP kế thừa cấu hình chung, thay view chỉnh sửa và bổ sung nhánh gửi để xem lại:
+A flow for VIP customers inherits the shared configuration, swaps the edit view, and adds a submit branch for review:
 
 ```xml
 <flow id="vipBooking" parent="baseBooking">
@@ -53,75 +53,75 @@ Flow dành cho khách hàng VIP kế thừa cấu hình chung, thay view chỉnh
 </flow>
 ```
 
-Trong ví dụ, `editBooking` của flow con có cùng ID với state trong flow cha. Ý đồ cấu hình là dùng view VIP, giữ model booking, giữ khả năng hủy được kế thừa và thêm event `submit` dẫn tới `reviewBooking`. Các chi tiết merge cụ thể cần được xác nhận trên phiên bản Spring Web Flow và cấu hình builder mà ứng dụng đang sử dụng; không suy luận rằng XML con luôn thay thế toàn bộ state cha hoặc luôn giữ mọi phần tử cha.
+In this example, the child flow's `editBooking` has the same ID as a state in the parent flow. The configuration intent is to use the VIP view, retain the booking model, preserve inherited cancellation, and add a `submit` event leading to `reviewBooking`. Exact merge details must be verified on the Spring Web Flow version and builder configuration your application uses; do not assume child XML always replaces the entire parent state or always preserves every parent element.
 
-Một bộ kiểm thử cho `vipBooking` cần xác nhận kết quả sau hợp nhất đúng với ý đồ:
+A test suite for `vipBooking` must confirm the post-merge result matches intent:
 
-| Thành phần | Kết quả mong đợi |
+| Component | Expected Result |
 |---|---|
-| Flow ID | `vipBooking` là flow có thể khởi chạy |
-| Input | `bookingId` vẫn được khai báo và truyền vào được |
-| `on-start` | `loadEditable` chạy đúng số lần và đặt `booking` vào `flowScope` |
-| State `editBooking` | View được chọn là `booking/vip-edit`, model vẫn là `booking` |
-| Transition `cancel` | Nhánh hủy kế thừa vẫn dẫn tới `cancelled` |
-| Transition `submit` | Nhánh mới dẫn tới `reviewBooking` |
-| State `reviewBooking` | View review của flow con được kích hoạt |
+| Flow ID | `vipBooking` is a launchable flow |
+| Input | `bookingId` remains declared and can be passed in |
+| `on-start` | `loadEditable` runs the expected number of times and stores `booking` in `flowScope` |
+| State `editBooking` | Selected view is `booking/vip-edit`, model remains `booking` |
+| Transition `cancel` | Inherited cancel branch still leads to `cancelled` |
+| Transition `submit` | New branch leads to `reviewBooking` |
+| State `reviewBooking` | Child flow's review view is activated |
 
-Nếu một trong các kết quả trên không đúng, cần xem lại định nghĩa cha/con và quy tắc merge thay vì sửa assertion để chấp nhận hành vi ngoài ý muốn.
+If any of the results above is wrong, revisit the parent/child definitions and merge rules rather than weakening assertions to accept unintended behavior.
 
-## 3. Xác nhận registry xây dựng được flow con
+## 3. Verifying the Registry Can Build the Child Flow
 
-Trước khi kiểm thử từng event, hãy để ứng dụng hoặc test context khởi tạo flow registry bằng đúng tài nguyên và `FlowBuilderServices` mà môi trường chạy thật sử dụng. Registry cần tìm được cả flow cha lẫn flow con, và phải giải quyết được quan hệ `parent`.
+Before testing individual events, have the application or test context initialize the flow registry with the exact resources and `FlowBuilderServices` used in production. The registry must find both parent and child flows and resolve the `parent` relationship.
 
-Các kiểm tra cấu trúc ban đầu nên xác nhận:
+Initial structural checks should verify:
 
-- Tài nguyên flow cha được đăng ký với ID đúng và có thể được dùng làm parent.
-- Flow con tham chiếu đúng ID cha; không trỏ nhầm một flow khác có tên gần giống.
-- Flow con được đăng ký với ID riêng và có thể được khởi chạy theo ID đó.
-- Không có state ID trùng ngoài chủ đích, transition trỏ tới state không tồn tại hoặc biểu thức tham chiếu bean không được đăng ký.
-- Các input, biến và kiểu dữ liệu được khai báo tương thích với action cùng view sử dụng chúng.
-- Flow có thể được xây dựng với cùng expression parser, conversion service và validator như môi trường ứng dụng.
+- The parent flow resource is registered with the right ID and can serve as a parent.
+- The child flow references the exact parent ID rather than accidentally pointing to a similarly named flow.
+- The child flow is registered with its own ID and can be launched by that ID.
+- There are no unintended duplicate state IDs, transitions pointing to nonexistent states, or expressions referencing unregistered beans.
+- Declared inputs, variables, and types are compatible with the actions and views that use them.
+- The flow builds with the same expression parser, conversion service, and validator as the application environment.
 
-Việc registry khởi tạo thành công là một kiểm tra quan trọng, nhưng chưa chứng minh hành vi sau hợp nhất đúng. Một flow có thể parse thành công dù transition hợp lệ về mặt cấu trúc nhưng dẫn người dùng tới nhánh nghiệp vụ sai.
+Successful registry initialization is a crucial check, yet it does not prove post-merge behavior is correct. A flow can parse cleanly even when a structurally valid transition routes users down the wrong business branch.
 
-## 4. Kiểm tra state và transition được kế thừa hoặc ghi đè
+## 4. Checking Inherited or Customized States and Transitions
 
-State thường là nơi có nhiều thay đổi khi kế thừa. Một flow con có thể dùng lại state của cha, thêm state mới hoặc khai báo state cùng ID để tùy chỉnh. Với từng state quan trọng, lập bảng hợp đồng gồm các thuộc tính phải giữ, các thuộc tính được phép thay đổi và các event phải được hỗ trợ.
+States are typically where most changes happen under inheritance. A child flow can reuse a parent state, add new states, or declare a state with the same ID to customize it. For each critical state, build a contract table listing attributes that must be preserved, attributes allowed to change, and events that must be supported.
 
-Ví dụ hợp đồng của `editBooking`:
+Example contract for `editBooking`:
 
-| Thuộc tính | Từ flow cha | Ý đồ của flow con | Cần kiểm tra |
+| Attribute | From Parent Flow | Child Flow Intent | What to Check |
 |---|---|---|---|
-| ID state | `editBooking` | Giữ nguyên ID | State tồn tại đúng một lần trong flow con |
-| View | `booking/edit` | Đổi thành `booking/vip-edit` | View VIP được chọn |
-| Model | `booking` | Giữ nguyên | Model attribute trỏ tới đúng đối tượng |
-| Event `cancel` | Dẫn tới `cancelled` | Giữ lại | Event vẫn hoạt động |
-| Event `submit` | Chưa có | Bổ sung | Event dẫn tới `reviewBooking` |
+| State ID | `editBooking` | Keep ID unchanged | State exists exactly once in child flow |
+| View | `booking/edit` | Change to `booking/vip-edit` | VIP view is selected |
+| Model | `booking` | Keep unchanged | Model attribute points to the right object |
+| `cancel` event | Routes to `cancelled` | Retain | Event still works |
+| `submit` event | Not present | Add | Event routes to `reviewBooking` |
 
-Không chỉ kiểm tra transition mới. Một lỗi merge thường xuất hiện ở phần cấu hình cũ bị mất hoặc bị thay đổi ngoài ý muốn. Vì vậy, mỗi lần override state nên có assertion cho cả hành vi mới và hành vi kế thừa cần giữ.
+Do not test only the new transition. A common merge bug is old configuration silently disappearing or changing unintentionally. Therefore, every state customization should include assertions for both the new behavior and the inherited behavior that must remain.
 
-Ngoài ra, kiểm tra những state không bị override. Nếu flow con chỉ tùy chỉnh `editBooking`, các state chung khác như `cancelled`, `error` hoặc `completed` vẫn cần hiện diện theo thiết kế. Việc kiểm tra danh sách state mong đợi giúp phát hiện state bị loại khỏi kết quả hợp nhất.
+In addition, check states that were not customized. If the child flow only customizes `editBooking`, other shared states such as `cancelled`, `error`, or `completed` must still be present per design. Checking the expected list of states catches states accidentally dropped from the merged result.
 
-## 5. Kiểm tra input, biến và dữ liệu khởi tạo
+## 5. Checking Inputs, Variables, and Initialized Data
 
-Input và biến được kế thừa có thể là hợp đồng giữa nhiều state. Nếu flow con vô tình đổi tên hoặc đổi kiểu, các biểu thức trong `on-start`, action và view có thể đọc sai dữ liệu.
+Inherited inputs and variables can form a contract across multiple states. If a child flow accidentally renames or changes a type, expressions in `on-start`, actions, and views may read wrong data.
 
-Với ví dụ booking, hãy kiểm tra:
+For the booking example, verify:
 
-- `bookingId` có được nhận khi khởi chạy `vipBooking` không.
-- Giá trị `bookingId` có đúng kiểu và được chuyển đổi theo cấu hình không.
-- `loadEditable` nhận đúng ID và chỉ chạy theo số lần dự kiến.
-- Kết quả được lưu vào `flowScope.booking`, không bị ghi nhầm sang một scope hoặc tên biến khác.
-- State `editBooking` đọc đúng model đã khởi tạo.
-- Nếu flow con khai báo thêm input cùng tên, kiểu hoặc giá trị mặc định có còn tương thích với caller không.
+- `bookingId` is accepted when launching `vipBooking`.
+- The `bookingId` value has the right type and converts per configuration.
+- `loadEditable` receives the exact ID and executes only the expected number of times.
+- The result is stored in `flowScope.booking`, not accidentally written to another scope or variable name.
+- `editBooking` reads the initialized model properly.
+- If the child flow declares an extra input with the same name, its type or default value remains compatible with callers.
 
-Đặc biệt, kiểm thử số lần gọi action khởi tạo. Khi flow cha và flow con cùng có action vòng đời hoặc action cùng được cấu hình ở nhiều nơi, thay đổi merge có thể làm một thao tác bị gọi nhiều lần. Với thao tác đọc dữ liệu, gọi hai lần có thể làm tăng chi phí; với thao tác giữ chỗ hoặc tạo bản ghi, gọi lặp có thể gây sai nghiệp vụ.
+In particular, test how many times initialization actions execute. When both parent and child declare lifecycle actions or configure actions in multiple places, merge changes can invoke an operation multiple times. For data reads, running twice increases cost; for reserving stock or creating records, repeated execution causes business bugs.
 
-## 6. Kiểm tra binder và validation sau hợp nhất
+## 6. Checking Binders and Validation After Merging
 
-Một flow cha có thể định nghĩa `model`, `<binder>` và validation cho form. Khi flow con thay view hoặc bổ sung field, cấu hình binding cần được kiểm tra lại. Việc view con hiển thị thêm một input không tự động có nghĩa property đó được phép bind.
+A parent flow may define a `model`, `<binder>`, and form validation. When a child flow swaps views or adds fields, binding configuration must be re-verified. Just because a child view renders an extra input does not automatically mean that property is allowed to bind.
 
-Ví dụ, nếu flow cha chỉ cho phép sửa tên và email:
+For instance, if the parent flow permits editing only name and email:
 
 ```xml
 <view-state id="editBooking" view="booking/edit" model="booking">
@@ -133,39 +133,39 @@ Ví dụ, nếu flow cha chỉ cho phép sửa tên và email:
 </view-state>
 ```
 
-Flow con đổi view sang `booking/vip-edit` và thêm trường ghi chú VIP. Cần quyết định rõ `note` có được phép bind hay không. Nếu có, hãy khai báo và kiểm thử property path đó trong cấu hình con theo đúng quy tắc merge. Nếu không, việc view hiển thị field không được phép bind phải được phát hiện bằng kiểm thử request.
+The child flow switches the view to `booking/vip-edit` and adds a VIP note field. You must explicitly decide whether `note` is allowed to bind. If yes, declare and test that property path in the child configuration per merge rules. If no, a view rendering an unbindable field must be caught by request testing.
 
-Các ca kiểm thử cần có:
+Required test cases:
 
-- Field được kế thừa vẫn bind vào đúng property.
-- Field mới của flow con chỉ bind khi đã được cho phép.
-- Property nhạy cảm như `ownerId`, `totalPrice`, `approved` không thể bị cập nhật bằng request giả mạo.
-- Validation của cha vẫn chạy hoặc được thay thế đúng như ý đồ.
-- Lỗi chuyển đổi kiểu và lỗi validation giữ flow ở view-state phù hợp.
-- Message lỗi gắn đúng property path trong view con.
+- Inherited fields still bind to the right properties.
+- New child-flow fields bind only when explicitly allowed.
+- Sensitive properties such as `ownerId`, `totalPrice`, and `approved` cannot be updated by forged requests.
+- Parent validation still runs or is replaced strictly as intended.
+- Type conversion errors and validation errors keep the flow in the appropriate view-state.
+- Error messages attach to the exact property paths in the child view.
 
-## 7. Kiểm tra action, thứ tự thực thi và exception handler
+## 7. Checking Actions, Execution Order, and Exception Handlers
 
-Action có thể xuất hiện ở `on-start`, `on-entry`, `on-render`, `on-exit`, transition hoặc `action-state`. Sau hợp nhất, cần xác nhận action nào được gọi, theo thứ tự nào và trong những nhánh nào.
+Actions can appear in `on-start`, `on-entry`, `on-render`, `on-exit`, transitions, or `action-state`s. After merging, confirm which actions run, in what order, and along which branches.
 
-Với từng action quan trọng, ghi rõ:
+For each important action, specify:
 
-| Điểm thực thi | Câu hỏi cần kiểm thử |
+| Execution Point | Question to Test |
 |---|---|
-| `on-start` | Action khởi tạo có chạy đúng một lần khi child flow bắt đầu không? |
-| `on-entry` | Khi vào state được kế thừa hoặc override, action chuẩn bị view nào được gọi? |
-| `on-render` | Refresh hoặc validation lỗi có làm action chạy lại không? |
-| Transition action | Chỉ event tương ứng mới kích hoạt action phải không? |
-| `on-exit` | Khi rời state qua cả nhánh submit và cancel, cleanup có chạy đúng không? |
-| `action-state` | Event trả về có khớp transition của flow con không? |
+| `on-start` | Does the initialization action run exactly once when the child flow starts? |
+| `on-entry` | When entering an inherited or customized state, which view-preparation action runs? |
+| `on-render` | Do refreshes or validation errors cause actions to rerun? |
+| Transition action | Does only the matching event trigger the action? |
+| `on-exit` | When leaving the state via both `submit` and `cancel` branches, does cleanup run properly? |
+| `action-state` | Do returned events match transitions in the child flow? |
 
-Nếu flow cha có exception handler hoặc action phục hồi, kiểm tra flow con vẫn xử lý đúng loại lỗi và không vô tình bỏ qua handler cần thiết. Kiểm tra cả lỗi nghiệp vụ có thể phục hồi lẫn lỗi kỹ thuật ngoài dự kiến. Không chỉ xác nhận có trang lỗi; cần xác nhận flow không tiếp tục sang state thành công khi action thất bại.
+If the parent flow defines an exception handler or recovery action, verify the child flow still handles the right error types and does not accidentally bypass essential handlers. Test both recoverable business errors and unexpected technical failures. Do not merely assert an error page renders; verify the flow does not advance to a success state when an action fails.
 
-## 8. Kiểm thử hành vi của flow con
+## 8. Testing Child Flow Behavior
 
-Kiểm thử hành vi nên khởi chạy **flow con** qua flow registry/executor, để Spring Web Flow thực sự xây dựng định nghĩa đã hợp nhất. Kiểm thử riêng flow cha không chứng minh flow con hoạt động đúng sau khi override.
+Behavioral tests should launch the **child flow** via the flow registry/executor so Spring Web Flow actually constructs the merged definition. Testing the parent flow in isolation does not prove the child flow behaves properly after customization.
 
-Với test support của Spring Web Flow, có thể dùng `MockExternalContext` để gửi event và kiểm tra state hiện tại. Cách tổ chức sau là pseudocode mô tả các bước của test harness; tên helper cụ thể phụ thuộc base test class và phiên bản thư viện trong dự án:
+With Spring Web Flow's test support, you can use `MockExternalContext` to fire events and inspect the current state. The structure below is pseudocode describing test harness steps; exact helper names depend on your base test class and library version:
 
 ```java
 @Test
@@ -182,7 +182,7 @@ void vipFlowKeepsInheritedCancelAndAddsSubmit() {
     flowTestHarness.resume(context);
     assertCurrentState("reviewBooking", context);
 
-    // Khởi chạy một execution mới để kiểm tra transition được kế thừa.
+    // Start a fresh execution to test the inherited transition.
     MockExternalContext cancelContext = new MockExternalContext();
     cancelContext.putRequestParameter("bookingId", "42");
     flowTestHarness.start("vipBooking", cancelContext);
@@ -192,74 +192,74 @@ void vipFlowKeepsInheritedCancelAndAddsSubmit() {
 }
 ```
 
-Đoạn trên minh họa cách kiểm tra hai nhánh độc lập. Trong test thực tế, cấu hình mock service và assertion theo API của test support đang dùng; không coi `flowTestHarness` là một lớp có sẵn của framework. Dùng execution mới cho nhánh `cancel` giúp test không bị ảnh hưởng bởi việc execution đầu tiên đã chuyển sang `reviewBooking`.
+This snippet illustrates testing two independent branches. In real tests, configure mock services and assertions using the API of your test support framework; do not treat `flowTestHarness` as a built-in framework class. Using a fresh execution for the `cancel` branch keeps the test unaffected by the first execution having already moved to `reviewBooking`.
 
-Một bộ test cho flow con nên bao phủ tối thiểu:
+A test suite for a child flow should cover at a minimum:
 
-1. Khởi chạy child flow với input hợp lệ và xác nhận state đầu tiên.
-2. Kiểm tra dữ liệu được khởi tạo và action cha được gọi đúng số lần.
-3. Gửi event kế thừa như `cancel` và xác nhận state đích.
-4. Gửi event mới của child như `submit` và xác nhận state đích.
-5. Gửi event không được khai báo và xác nhận lỗi/điều kiện không hợp lệ được xử lý theo cấu hình.
-6. Gửi form với field hợp lệ, field sai kiểu và field ngoài allowlist.
-7. Giả lập lỗi service và xác nhận exception handler hoặc nhánh lỗi đúng.
-8. Kiểm tra kết thúc flow và dữ liệu trả về cho caller nếu child là subflow.
+1. Launching the child flow with valid input and asserting the initial state.
+2. Verifying initialized data and that parent actions were invoked the expected number of times.
+3. Firing inherited events such as `cancel` and asserting the target state.
+4. Firing new child events such as `submit` and asserting the target state.
+5. Firing undeclared events and asserting errors/invalid conditions are handled per configuration.
+6. Submitting forms with valid fields, wrong-type fields, and fields outside the allowlist.
+7. Simulating service exceptions and verifying exception handlers or error branches work properly.
+8. Verifying flow termination and data returned to callers if the child acts as a subflow.
 
-## 9. Kiểm tra kế thừa nhiều tầng và thay đổi ở flow cha
+## 9. Testing Multi-Level Inheritance and Parent Changes
 
-Một flow có thể kế thừa từ flow trung gian, ví dụ `baseBooking` → `standardBooking` → `vipBooking`. Khi đó, thay đổi ở `baseBooking` có thể ảnh hưởng cả hai tầng con; thay đổi ở `standardBooking` có thể ảnh hưởng riêng `vipBooking`.
+A flow can inherit from an intermediate flow, e.g. `baseBooking` → `standardBooking` → `vipBooking`. In that setup, changes in `baseBooking` can affect both child layers; changes in `standardBooking` can affect `vipBooking` specifically.
 
-Với chuỗi kế thừa, cần kiểm thử:
+For inheritance chains, test:
 
-- Parent trực tiếp mà child khai báo có đúng như thiết kế không.
-- State hoặc action được thêm ở tầng trung gian có xuất hiện trong flow cuối không.
-- Override ở tầng cuối có thay đổi đúng thuộc tính dự kiến không.
-- Cấu hình từ tầng gốc vẫn tồn tại khi không bị ghi đè.
-- Không có action hoặc transition bị nhân đôi qua nhiều tầng.
-- Không có state ID hoặc tên biến bị trùng ngoài ý muốn.
+- The direct parent declared by the child matches the design.
+- States or actions added at the intermediate layer appear in the final flow.
+- Customizations at the final layer change the exact intended attributes.
+- Configuration from the root layer remains intact when not overridden.
+- No actions or transitions are duplicated across layers.
+- No state IDs or variable names collide unintentionally.
 
-Khi thay đổi flow cha, chạy lại bộ test của tất cả flow con phụ thuộc. Nếu có nhiều flow con, tạo một bảng quan hệ parent-child trong tài liệu thiết kế hoặc test suite để CI biết những flow nào cần kiểm tra lại. Không chỉ chạy test của flow cha rồi kết luận các flow con vẫn an toàn.
+Whenever changing a parent flow, rerun test suites for all dependent child flows. If there are many child flows, maintain a parent-child relationship table in design docs or test suites so CI knows which flows to retest. Never run only the parent flow's tests and assume child flows remain safe.
 
-## 10. Phân biệt lỗi xây dựng định nghĩa và lỗi hành vi
+## 10. Distinguishing Definition-Build Errors from Behavioral Errors
 
-Hai nhóm lỗi cần cách xử lý khác nhau:
+These two error groups require different handling:
 
-| Nhóm lỗi | Ví dụ | Cách phát hiện |
+| Error Group | Examples | How to Detect |
 |---|---|---|
-| Lỗi xây dựng/parse | Không tìm thấy parent, state ID trùng, transition trỏ tới state không tồn tại, biểu thức sai cú pháp | Khởi tạo registry và build flow trong test context |
-| Lỗi hợp nhất cấu hình | View bị thay ngoài ý muốn, transition kế thừa bị mất, binder hoặc action bị thay đổi | Kiểm tra cấu trúc flow con sau khi registry xây dựng |
-| Lỗi điều phối khi chạy | Event dẫn sai state, action chạy hai lần, nhánh lỗi đi tới success | Flow execution test với event và mock service |
-| Lỗi dữ liệu | Input sai kiểu, model thiếu property, field không được phép vẫn bind | Binding/validation test với request hợp lệ và request giả mạo |
-| Lỗi phục hồi | Execution lỗi nhưng không có đường quay lại, cleanup không chạy | Test exception, retry, refresh và kết thúc flow |
+| Build/parse errors | Parent not found, duplicate state IDs, transition pointing to nonexistent state, invalid expression syntax | Initialize registry and build flows in test context |
+| Configuration merge errors | View swapped unintentionally, inherited transition lost, binder or action altered | Inspect child flow structure after registry builds it |
+| Runtime routing errors | Event leads to wrong state, action runs twice, error branch goes to success | Flow execution tests with events and mock services |
+| Data errors | Wrong input type, model missing property, disallowed field still binds | Binding/validation tests with valid and forged requests |
+| Recovery errors | Execution fails with no fallback path, cleanup skipped | Test exceptions, retries, refreshes, and flow termination |
 
-Nếu registry không thể xây dựng flow, hãy xử lý cấu hình và tài nguyên trước. Nếu registry thành công nhưng state hoặc event sai, xem lại kết quả hợp nhất và kiểm thử hành vi. Phân loại đúng giúp tìm nguyên nhân nhanh hơn và tránh thêm cấu hình chữa cháy ở flow con.
+If the registry cannot build the flow, fix configuration and resources first. If the registry succeeds but states or events behave wrongly, inspect the merged result and run behavioral tests. Accurate classification finds root causes faster and prevents adding band-aid workarounds in child flows.
 
-## 11. Nguyên tắc để test không trở nên mong manh
+## 11. Principles to Keep Tests From Becoming Brittle
 
-Test kế thừa cần xác nhận hợp đồng công khai của flow thay vì phụ thuộc vào mọi chi tiết XML nội bộ. Một số nguyên tắc:
+Inheritance tests should assert the flow's public contract rather than coupling to every internal XML detail. Key principles:
 
-- Assertion vào flow ID, state, view, event, input, scope và kết quả nghiệp vụ mà caller hoặc người dùng thực sự quan sát được.
-- Với cấu hình quan trọng như binder allowlist hoặc action count, thêm kiểm tra trực tiếp vì đây là ranh giới bảo mật và side effect.
-- Không so sánh toàn bộ XML dưới dạng chuỗi; thứ tự attribute hoặc cách format không nói lên hành vi.
-- Dùng mock hoặc fake service có kết quả xác định để test không phụ thuộc database, thời gian hoặc dịch vụ ngoài.
-- Kiểm tra cả hành vi kế thừa cần giữ và hành vi mới được thêm; không chỉ kiểm tra nhánh mới.
-- Khi chủ ý thay đổi hợp đồng, cập nhật assertion và ghi rõ vì sao hành vi cha không còn áp dụng cho child.
+- Assert on flow IDs, states, views, events, inputs, scopes, and business outcomes actually observable by callers or users.
+- For security-critical settings such as binder allowlists or action counts, add direct checks because these form security and side-effect boundaries.
+- Do not compare entire XML documents as strings; attribute order or formatting does not represent behavior.
+- Use mocks or fake services with deterministic results so tests do not depend on databases, wall-clock time, or external services.
+- Verify both inherited behavior that must stay and newly added behavior; never test only the new branch.
+- When intentionally changing the contract, update assertions and document why parent behavior no longer applies to the child.
 
-Không nên kiểm tra mọi thuộc tính nội bộ nếu chúng không ảnh hưởng hành vi. Tuy nhiên, những cấu hình có ảnh hưởng tới quyền bind, action side effect, dữ liệu scope hoặc xử lý lỗi cần có assertion rõ ràng.
+Avoid asserting every internal attribute when it has no effect on behavior. However, settings affecting binding permissions, action side effects, scoped data, or error handling require explicit assertions.
 
-## 12. Checklist trước khi chấp nhận thay đổi kế thừa
+## 12. Checklist Before Accepting Inheritance Changes
 
-Trước khi đưa thay đổi flow cha/con vào nhánh chính, hãy rà soát:
+Before merging parent/child flow changes into the main branch, verify:
 
-1. Flow registry xây dựng được cả parent và child với đúng builder context.
-2. Child flow được khởi chạy bằng ID riêng và nhận đủ input.
-3. Các state kế thừa cần giữ vẫn tồn tại; state override dùng đúng view và model.
-4. Transition cũ cần giữ vẫn hoạt động; transition mới đi tới state hợp lệ.
-5. Action vòng đời và transition chạy đúng số lần, đúng thứ tự.
-6. Binder allowlist, conversion và validation vẫn đúng với view con.
-7. Scope chứa đúng dữ liệu qua các state và không lộ dữ liệu nhạy cảm.
-8. Exception handler và nhánh phục hồi không bị thay đổi ngoài ý muốn.
-9. Các flow con khác cùng kế thừa parent đã được chạy lại test liên quan.
-10. CI có kiểm tra parse/build flow và flow execution test cho các hành trình quan trọng.
+1. The flow registry builds both parent and child with the exact builder context.
+2. The child flow launches by its own ID and receives all required inputs.
+3. Inherited states meant to stay are present; customized states use the right views and models.
+4. Existing transitions meant to stay still work; new transitions point to valid states.
+5. Lifecycle and transition actions run the exact number of times in the right order.
+6. Binder allowlists, type conversion, and validation remain accurate for the child view.
+7. Scopes retain the right data across states without exposing sensitive data.
+8. Exception handlers and recovery branches were not altered unintentionally.
+9. All other child flows inheriting the same parent have passed their related tests.
+10. CI verifies flow parsing/building and runs flow execution tests for key journeys.
 
-Kế thừa định nghĩa giúp tái sử dụng cấu hình, nhưng kết quả cần được xem như một hợp đồng hoàn chỉnh sau merge. Hãy kiểm tra cấu trúc flow con được registry xây dựng, rồi chạy các event quan trọng trên chính flow con. Khi cả phần kế thừa cần giữ và phần override mới đều có assertion, thay đổi ở flow cha hoặc flow con sẽ ít gây ra điều hướng, binding và side effect ngoài dự kiến.
+Definition inheritance helps reuse configuration, yet the outcome must be treated as one complete post-merge contract. Inspect the child flow structure built by the registry, then run critical events directly against the child flow. When both preserved inherited parts and new customizations have explicit assertions, changes in either parent or child flows are far less likely to cause unexpected navigation, binding, or side effects.

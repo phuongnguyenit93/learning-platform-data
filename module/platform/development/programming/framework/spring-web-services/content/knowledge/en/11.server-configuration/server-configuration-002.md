@@ -1,47 +1,47 @@
-# ApplicationContext của servlet và ngữ cảnh ứng dụng cha
+# Servlet ApplicationContext and Parent Application Context
 
-## 1. Vì sao ApplicationContext ảnh hưởng đến SOAP endpoint?
+## 1. Why does the ApplicationContext affect SOAP endpoints?
 
-Trong **Spring Web Services (Spring-WS)**, `MessageDispatcherServlet` tiếp nhận HTTP request chứa SOAP Envelope, chuyển thông điệp đến endpoint, rồi tạo SOAP response hoặc SOAP Fault. Servlet chỉ làm việc đúng nếu các bean như `@Endpoint`, `EndpointMapping`, `EndpointAdapter`, WSDL definition và interceptor được đăng ký trong **Spring ApplicationContext mà servlet sử dụng hoặc truy cập được**.
+In **Spring Web Services (Spring-WS)**, `MessageDispatcherServlet` receives HTTP requests containing a SOAP Envelope, dispatches the message to an endpoint, and then produces a SOAP response or SOAP Fault. The servlet works properly only if beans such as `@Endpoint`, `EndpointMapping`, `EndpointAdapter`, WSDL definitions, and interceptors are registered in a **Spring ApplicationContext that the servlet uses or can access**.
 
-Đây là một điểm quan trọng trong cách phát triển **SOAP contract-first**: XSD/WSDL đã mô tả đúng request/response và JAXB đã sinh đúng các class Java vẫn chưa đủ. Nếu endpoint nằm ở một Spring context khác mà servlet không thấy, request có thể không được định tuyến; nếu WSDL bean nằm sai context, `GET /ws/orders.wsdl` có thể trả 404; nếu cấu hình interceptor nằm ngoài SOAP pipeline, yêu cầu xác thực/chữ ký hoặc validation có thể không được thực thi như mong đợi.
+This is an important point in **contract-first SOAP** development: having XSD/WSDL accurately describe requests/responses and having JAXB generate the right Java classes is still not enough. If an endpoint lives in a different Spring context that the servlet cannot see, the request may fail to route; if the WSDL bean is in the wrong context, `GET /ws/orders.wsdl` may return 404; if interceptor configuration sits outside the SOAP pipeline, authentication/signature or validation requirements may not be enforced as expected.
 
-Bài tập trung vào hai mô hình cấu hình máy chủ:
+This lesson focuses on two server configuration models:
 
-- **Một ApplicationContext chung trong Spring Boot:** một ứng dụng web thường dùng một context chứa service, endpoint, WSDL và cấu hình SOAP.
-- **Ngữ cảnh cha (root/parent) và ngữ cảnh con (servlet child):** thường gặp trong WAR truyền thống hoặc khi chủ động tách SOAP và MVC thành các servlet độc lập.
+- **A single shared ApplicationContext in Spring Boot:** a web application typically uses one context holding services, endpoints, WSDLs, and SOAP configuration.
+- **Parent (root) context and child (servlet) context:** commonly encountered in traditional WAR deployments or when intentionally separating SOAP and MVC into independent servlets.
 
-Sau bài học, bạn cần biết phân biệt `ServletContext` với `ApplicationContext`, giải thích chiều nhìn thấy bean giữa parent và child, cấu hình servlet không tạo bean trùng, xác minh endpoint/WSDL tồn tại trong context đúng, và kiểm thử toàn bộ đường đi từ SOAP client tới endpoint.
+After this lesson, you should be able to distinguish `ServletContext` from `ApplicationContext`, explain bean visibility between parent and child contexts, configure servlets without creating duplicate beans, verify that endpoints/WSDLs exist in the right context, and test the entire path from SOAP client to endpoint.
 
-Ví dụ xuyên suốt: `OrdersService` cung cấp operation `GetOrder`. Hợp đồng đã thống nhất namespace `https://example.org/orders/v1`, request QName `{https://example.org/orders/v1}GetOrderRequest` và response `GetOrderResponse`. Các đường dẫn `/ws`, `/ws/orders.wsdl` và tên domain là ví dụ, không phải địa chỉ dịch vụ thật.
+Running example: `OrdersService` provides the `GetOrder` operation. The contract establishes the namespace `https://example.org/orders/v1`, request QName `{https://example.org/orders/v1}GetOrderRequest`, and response `GetOrderResponse`. The paths `/ws`, `/ws/orders.wsdl`, and domain names are illustrative examples, not real service addresses.
 
-## 2. Ba khái niệm context khác nhau
+## 2. Three distinct context concepts
 
-| Thành phần | Thuộc API | Vai trò |
+| Component | Belongs to API | Role |
 |---|---|---|
-| `jakarta.servlet.ServletContext` | Jakarta Servlet | Quản lý phạm vi web application ở servlet container: registrations, init parameters, tài nguyên và attributes |
-| `org.springframework.context.ApplicationContext` | Spring Core | IoC container quản lý bean, dependency injection, cấu hình, sự kiện và tài nguyên |
-| `org.springframework.web.context.WebApplicationContext` | Spring Web | ApplicationContext tích hợp với web environment và `ServletContext` |
+| `jakarta.servlet.ServletContext` | Jakarta Servlet | Manages web application scope in the servlet container: registrations, init parameters, resources, and attributes |
+| `org.springframework.context.ApplicationContext` | Spring Core | IoC container managing beans, dependency injection, configuration, events, and resources |
+| `org.springframework.web.context.WebApplicationContext` | Spring Web | ApplicationContext integrated with the web environment and `ServletContext` |
 
-**`ServletContext` không phải Spring `ApplicationContext`.** Tomcat/Jetty tạo phạm vi servlet web app; Spring tạo một hoặc nhiều IoC containers. `WebApplicationContext` là loại Spring context phục vụ web app và có thể được gắn với `ServletContext`.
+**`ServletContext` is not a Spring `ApplicationContext`.** Tomcat/Jetty creates the servlet web app scope; Spring creates one or more IoC containers. `WebApplicationContext` is the type of Spring context serving a web app and can be attached to `ServletContext`.
 
-Trong ứng dụng Spring Boot servlet web, context nền thường là `ServletWebServerApplicationContext`. Trong WAR truyền thống, `ContextLoaderListener` thường tạo root `WebApplicationContext`; `MessageDispatcherServlet` hoặc `DispatcherServlet` có thể tạo child `WebApplicationContext` riêng. Mô hình Boot một context không bắt buộc phải có child như WAR truyền thống.
+In a Spring Boot servlet web application, the underlying context is typically `ServletWebServerApplicationContext`. In a traditional WAR, `ContextLoaderListener` usually creates a root `WebApplicationContext`; `MessageDispatcherServlet` or `DispatcherServlet` can create its own child `WebApplicationContext`. The single-context Boot model does not require a child context like a traditional WAR.
 
 ```mermaid
 flowchart TB
     T["Tomcat/Jetty: servlet container"] --> S["ServletContext"]
     S --> M["MessageDispatcherServlet"]
-    M --> W["Spring WebApplicationContext của servlet"]
+    M --> W["Servlet's Spring WebApplicationContext"]
     W --> E["Endpoint mappings, adapter, @Endpoint, WSDL/XSD beans"]
-    W -.-> P["Parent ApplicationContext (nếu có)"]
+    W -.-> P["Parent ApplicationContext (if present)"]
     P --> D["Service, repository, shared infrastructure"]
 ```
 
-Điểm dễ nhầm: file Java đã được biên dịch và có mặt trong JAR không chứng minh rằng Spring đã khởi tạo bean của lớp đó. `@Endpoint` chỉ trở thành bean khi được component scan hoặc đăng ký vào một ApplicationContext. Cũng không nên coi `ServletContext.setAttribute(...)` là một cách tự động đăng ký Spring bean.
+Common misconception: a compiled Java file present in the JAR does not prove that Spring has instantiated a bean of that class. `@Endpoint` becomes a bean only when component-scanned or registered in an ApplicationContext. Nor should `ServletContext.setAttribute(...)` be treated as a way to automatically register a Spring bean.
 
-## 3. Mô hình root parent và servlet child
+## 3. Root parent and servlet child model
 
-Một kiến trúc có cấu trúc:
+A structured architecture:
 
 ```text
 Root WebApplicationContext
@@ -62,64 +62,64 @@ Root WebApplicationContext
                  └── MVC mappings/views
 ```
 
-Các quy tắc quan trọng của Spring context hierarchy:
+Key rules of the Spring context hierarchy:
 
-1. **Child có thể tìm bean ở parent.** Do đó `OrdersEndpoint` trong SOAP child có thể inject `OrdersService` thuộc root.
-2. **Parent không tự nhìn thấy bean chỉ có ở child.** Root service không nên phụ thuộc trực tiếp vào `OrdersEndpoint` chỉ được tạo trong SOAP child.
-3. **Hai sibling child không tự nhìn thấy bean của nhau.** MVC child không tự nhìn thấy `OrdersEndpoint` nằm trong SOAP child.
-4. **Tên bean ở child có thể che tên ở parent** khi lookup từ child. Hai bean cùng tên nhưng khác kiểu/phạm vi dễ gây lỗi khó phát hiện.
-5. **Bean cùng class được scan ở cả hai context có thể tạo hai instance.** Tùy state, cache, transaction và interceptor, việc tạo trùng có thể gây lỗi hành vi ngoài mong đợi.
+1. **A child can look up beans in its parent.** Therefore `OrdersEndpoint` in the SOAP child can inject `OrdersService` belonging to the root.
+2. **A parent does not automatically see beans that exist only in a child.** A root service should not depend directly on `OrdersEndpoint` created only in the SOAP child.
+3. **Two sibling children do not automatically see each other's beans.** The MVC child does not automatically see `OrdersEndpoint` located in the SOAP child.
+4. **A bean name in a child can shadow a name in the parent** when looked up from the child. Two beans with the same name but different types/scopes easily cause hard-to-spot bugs.
+5. **A bean class scanned in both contexts can create two instances.** Depending on state, caching, transactions, and interceptors, duplicate creation can cause unexpected behavior.
 
-Cần phân biệt **khả năng nhìn thấy bean** với **cách một Spring framework strategy cụ thể tìm bean**. Một số cơ chế tra cứu theo kiểu có thể tìm cả ancestor; những cơ chế khác chỉ xem bean trong context hiện tại. Vì vậy, không nên dựa vào suy đoán «parent có bean thì servlet chắc chắn tự đăng ký toàn bộ endpoint mapping». Hãy đặt các thành phần SOAP trong context được chỉ định và kiểm thử pipeline thực.
+Be sure to distinguish **bean visibility** from **how a specific Spring framework strategy discovers beans**. Some type-based lookup mechanisms search ancestor contexts as well; others inspect only beans in the current context. Therefore, do not rely on the assumption "if the parent has the bean, the servlet will surely auto-register all endpoint mappings." Place SOAP components in the designated context and test the actual pipeline.
 
-### Phân chia trách nhiệm hợp lý
+### Sensible separation of responsibilities
 
 | Root / parent | SOAP child |
 |---|---|
-| Repository, domain service, transaction, shared infrastructure | `@Endpoint`, `@EnableWs`, SOAP endpoint mapping và adapter |
-| Service nghiệp vụ không phụ thuộc SOAP | `PayloadValidatingInterceptor`, SOAP fault resolver |
-| Tài nguyên dùng chung được thiết kế rõ | WSDL/XSD definitions phục vụ servlet |
-| Cấu hình identity/security chung, nếu được tổ chức như shared service | Xác thực SOAP message, WS-Security interceptor khi cần |
+| Repositories, domain services, transactions, shared infrastructure | `@Endpoint`, `@EnableWs`, SOAP endpoint mappings and adapters |
+| Business services independent of SOAP | `PayloadValidatingInterceptor`, SOAP fault resolvers |
+| Explicitly designed shared resources | WSDL/XSD definitions serving the servlet |
+| Shared identity/security configuration, if organized as a shared service | SOAP message validation, WS-Security interceptors when needed |
 
-Trong mô hình **một context**, tất cả các bean trên có thể nằm trong cùng context; vẫn nên tách package/module để ranh giới trách nhiệm rõ ràng.
+In a **single-context** model, all of the beans above can reside in the same context; you should still separate packages/modules so responsibility boundaries remain clear.
 
-## 4. MessageDispatcherServlet và Spring-WS pipeline
+## 4. MessageDispatcherServlet and the Spring-WS pipeline
 
-`MessageDispatcherServlet` kế thừa cơ chế servlet của Spring và được dùng như điểm vào HTTP cho Spring-WS. Dữ liệu từ transport được đưa vào `MessageDispatcher`, sau đó các thành phần liên quan chọn endpoint và xử lý request.
+`MessageDispatcherServlet` inherits Spring's servlet mechanism and serves as the HTTP entry point for Spring-WS. Data from the transport is handed to `MessageDispatcher`, after which the relevant components select an endpoint and process the request.
 
-| Thành phần | Công việc |
+| Component | Job |
 |---|---|
-| `MessageDispatcherServlet` | Nhận HTTP, xử lý yêu cầu tài liệu WSDL/XSD, chuyển SOAP message cho dispatcher |
-| `MessageDispatcher` | Phối hợp endpoint mappings, adapters và exception handling |
-| `EndpointMapping` | Chọn handler theo nội dung SOAP, ví dụ payload QName hoặc SOAP action |
-| `EndpointAdapter` | Gọi endpoint method phù hợp annotation/chữ ký |
-| `@Endpoint`, `@PayloadRoot` | Đăng ký bean và xác định payload QName của operation |
-| `EndpointInterceptor` | Validation, logging, WS-Security và xử lý trước/sau khi gọi endpoint |
-| `Wsdl11Definition` | Nguồn WSDL công bố |
-| `XsdSchema` | Schema được dùng để công bố hoặc validate payload |
+| `MessageDispatcherServlet` | Receives HTTP, handles WSDL/XSD document requests, passes SOAP messages to the dispatcher |
+| `MessageDispatcher` | Coordinates endpoint mappings, adapters, and exception handling |
+| `EndpointMapping` | Selects a handler by SOAP content, such as payload QName or SOAP action |
+| `EndpointAdapter` | Invokes the endpoint method matching annotations/signatures |
+| `@Endpoint`, `@PayloadRoot` | Registers the bean and defines the operation's payload QName |
+| `EndpointInterceptor` | Validation, logging, WS-Security, and pre/post-endpoint processing |
+| `Wsdl11Definition` | Published WSDL source |
+| `XsdSchema` | Schema used to publish contracts or validate payloads |
 
-`@EnableWs` thường được dùng để kích hoạt cấu hình annotation support trong Java config; WAR XML truyền thống có thể dùng `<sws:annotation-driven/>`. Nếu bean endpoint trong SOAP child nhưng mapping/adapter không được kích hoạt đúng ở context tương ứng, Spring có thể không tìm thấy method handler.
+`@EnableWs` is typically used to activate annotation configuration support in Java config; traditional XML WARs may use `<sws:annotation-driven/>`. If an endpoint bean is in the SOAP child but mappings/adapters are not properly enabled in the corresponding context, Spring may fail to find the handler method.
 
-### Hai đường đi độc lập
+### Two independent paths
 
 ```mermaid
 flowchart LR
   A["GET /ws/orders.wsdl"] --> S["MessageDispatcherServlet"]
   S --> W["Wsdl11Definition: orders"]
-  W --> R["WSDL 1.1 được công bố"]
+  W --> R["Published WSDL 1.1"]
   B["POST /ws SOAP Envelope"] --> S
   S --> M["EndpointMapping + EndpointAdapter"]
   M --> E["@Endpoint"]
   E --> D["Domain service"]
 ```
 
-**Công bố WSDL thành công không chứng minh endpoint chạy đúng.** GET WSDL chỉ xác nhận tài liệu có thể tải và bean thích hợp được tìm thấy. POST SOAP vẫn phải qua endpoint mapping, JAXB conversion, validation, lỗi và bảo mật.
+**Successfully publishing a WSDL does not prove the endpoint runs correctly.** A WSDL GET only confirms the document can be downloaded and the appropriate bean was found. A SOAP POST still has to pass through endpoint mapping, JAXB conversion, validation, error handling, and security.
 
-## 5. Trường hợp 1: Spring Boot và một ApplicationContext chung
+## 5. Case 1: Spring Boot and a single shared ApplicationContext
 
-Đây là cách thường đủ cho ứng dụng Spring Boot cung cấp một SOAP API.
+This approach is usually sufficient for a Spring Boot application exposing a SOAP API.
 
-### 5.1. Đăng ký servlet bằng Java config
+### 5.1. Registering the servlet with Java config
 
 ```java
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
@@ -141,7 +141,7 @@ public class SoapServerConfiguration {
 
         servlet.setApplicationContext(applicationContext);
 
-        // Bật transform chỉ khi chính sách WSDL/proxy cho phép.
+        // Enable transform only when WSDL/proxy policy allows it.
         servlet.setTransformWsdlLocations(false);
 
         return new ServletRegistrationBean<>(servlet, "/ws/*");
@@ -149,13 +149,13 @@ public class SoapServerConfiguration {
 }
 ```
 
-Ở đây servlet được cấu hình dùng **ApplicationContext đã tồn tại của Spring Boot**, nên các bean được khai báo và scan trong ứng dụng có thể nằm cùng context với cấu hình SOAP.
+Here the servlet is configured to use **Spring Boot's existing ApplicationContext**, so beans declared and scanned in the application can reside in the same context as the SOAP configuration.
 
-**Lưu ý về auto-configuration:** tùy phiên bản Spring Boot starter, `MessageDispatcherServlet` có thể đã được auto-configure/auto-register. Nếu chọn cấu hình servlet thủ công, hãy kiểm tra cơ chế tự động và tránh đăng ký **hai servlet SOAP chồng mapping**. Cách dùng property auto-configure và cách đăng ký thủ công là hai lựa chọn cần quyết định rõ, không áp dụng cả hai một cách máy móc.
+**Note on auto-configuration:** depending on the Spring Boot starter version, `MessageDispatcherServlet` may already be auto-configured/auto-registered. If you choose manual servlet configuration, check the automatic mechanism and avoid registering **two SOAP servlets with overlapping mappings**. Using auto-configuration properties versus manual registration is an architectural choice you must decide clearly—do not apply both mechanically.
 
-### 5.2. WSDL đã được phê duyệt
+### 5.2. Approved WSDL
 
-Nếu hợp đồng tĩnh nằm tại `src/main/resources/wsdl/orders.wsdl`:
+If the static contract is located at `src/main/resources/wsdl/orders.wsdl`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -176,11 +176,11 @@ public class OrdersWsdlConfiguration {
 }
 ```
 
-Với servlet mapping `/ws/*` và context path mặc định, bean tên `orders` thường được công bố tại `GET /ws/orders.wsdl`. Tên bean ảnh hưởng đường dẫn tải hợp đồng. **Địa chỉ SOAP POST** lại đến từ `soap:address location` của WSDL hoặc endpoint URL mà client được cấp, chẳng hạn `/ws`.
+With the `/ws/*` servlet mapping and default context path, a bean named `orders` is typically published at `GET /ws/orders.wsdl`. The bean name affects the contract download path. The **SOAP POST address**, however, comes from the WSDL's `soap:address location` or the endpoint URL provided to clients, such as `/ws`.
 
-Nếu dự án dùng `DefaultWsdl11Definition` để sinh WSDL từ XSD, cũng cần đặt bean trong context được servlet sử dụng. Với hợp đồng đã phê duyệt, không tùy ý thay WSDL tĩnh bằng WSDL sinh ra: tên operation, binding, SOAPAction và fault definition có thể khác.
+If the project uses `DefaultWsdl11Definition` to generate WSDL from XSD, that bean must also be placed in the context used by the servlet. For an approved contract, do not arbitrarily replace a static WSDL with a generated one: operation names, bindings, SOAPAction, and fault definitions may differ.
 
-### 5.3. Endpoint nhận payload theo QName
+### 5.3. Endpoint receiving payloads by QName
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -213,21 +213,21 @@ public class OrdersEndpoint {
 }
 ```
 
-Ví dụ giả định `OrdersService`, `Order` và JAXB DTO được định nghĩa/sinh từ XSD đã duyệt; `order.status()` có kiểu tương thích với JAXB setter. Nếu JAXB generator sinh root thông qua `JAXBElement`/`ObjectFactory` thay vì `@XmlRootElement`, endpoint mapping và cách marshalling cần điều chỉnh theo model thực tế.
+The example assumes `OrdersService`, `Order`, and the JAXB DTOs are defined/generated from the approved XSD; `order.status()` has a type compatible with the JAXB setter. If the JAXB generator produces root elements via `JAXBElement`/`ObjectFactory` instead of `@XmlRootElement`, endpoint mapping and marshalling must be adjusted to match the actual model.
 
-`@PayloadRoot` so khớp **namespace URI + local name** của root element trong SOAP Body. Cần tránh nhầm địa chỉ namespace XML với HTTP endpoint URL: namespace có thể trông như URL nhưng không phải nơi gửi request.
+`@PayloadRoot` matches the **namespace URI + local name** of the root element in the SOAP Body. Avoid confusing an XML namespace URI with an HTTP endpoint URL: a namespace may look like a URL, but it is not the destination for sending requests.
 
-### 5.4. Component scan vẫn là điều kiện bắt buộc
+### 5.4. Component scanning is still a mandatory condition
 
-Để ví dụ chạy, `SoapServerConfiguration`, `OrdersWsdlConfiguration` và `OrdersEndpoint` phải được Spring nạp/scan, đồng thời `OrdersService` cũng phải được đăng ký bean. Một class có annotation `@Endpoint` nhưng nằm ngoài vùng scan vẫn không tồn tại trong context.
+For the example to work, `SoapServerConfiguration`, `OrdersWsdlConfiguration`, and `OrdersEndpoint` must be loaded/scanned by Spring, and `OrdersService` must also be registered as a bean. A class annotated with `@Endpoint` that lies outside the scan scope still does not exist in the context.
 
-Trong Boot, vùng component scan mặc định bắt đầu từ package của lớp `@SpringBootApplication`. Nếu cấu hình và endpoint nằm ngoài cây package đó, cần `@Import` hoặc explicit `@ComponentScan` phù hợp. Không mở rộng scan tràn lan để chữa lỗi thiếu một bean; xác nhận package nào thuộc trách nhiệm của ứng dụng và loại bỏ bean trùng.
+In Boot, default component scanning starts from the package of the `@SpringBootApplication` class. If configurations and endpoints live outside that package tree, you need `@Import` or an explicit `@ComponentScan` as appropriate. Do not broaden scanning indiscriminately to fix a missing bean error; verify which packages belong to the application's responsibility and eliminate duplicate beans.
 
-## 6. Trường hợp 2: WAR truyền thống với root và SOAP child
+## 6. Case 2: Traditional WAR with root and SOAP child
 
-Một ứng dụng WAR trên servlet container có thể tạo root context bằng `ContextLoaderListener`, rồi để `MessageDispatcherServlet` khởi tạo child WebApplicationContext của riêng nó.
+A WAR application on a servlet container can create a root context using `ContextLoaderListener`, then let `MessageDispatcherServlet` initialize its own child `WebApplicationContext`.
 
-### 6.1. Khai báo bằng `web.xml`
+### 6.1. Declaring via `web.xml`
 
 ```xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
@@ -263,13 +263,13 @@ Một ứng dụng WAR trên servlet container có thể tạo root context bằ
 </web-app>
 ```
 
-Đoạn trên minh họa bố cục với **Jakarta Servlet 6**; file triển khai thực cần đúng schema/version của container. Hệ Spring/Servlet cũ sử dụng `javax.servlet` và cấu hình namespace/version tương ứng.
+The snippet above illustrates the layout with **Jakarta Servlet 6**; an actual deployment descriptor must match the container's schema/version. Older Spring/Servlet systems use `javax.servlet` and corresponding namespace/version configurations.
 
-`ContextLoaderListener` tạo root context theo `root-context.xml`; `MessageDispatcherServlet` sử dụng servlet context cấu hình bởi `spring-ws-servlet.xml`. Với bố cục root/child của Spring, child có thể lấy service từ root, còn root không tự lấy endpoint chỉ nằm trong child.
+`ContextLoaderListener` creates the root context from `root-context.xml`; `MessageDispatcherServlet` uses the servlet context configured by `spring-ws-servlet.xml`. With Spring's root/child layout, the child can obtain services from the root, whereas the root does not automatically obtain endpoints located only in the child.
 
-### 6.2. Root context chỉ đăng ký bean dùng chung
+### 6.2. Root context registers only shared beans
 
-Ví dụ `root-context.xml`:
+Example `root-context.xml`:
 
 ```xml
 <beans xmlns="http://www.springframework.org/schema/beans"
@@ -286,7 +286,7 @@ Ví dụ `root-context.xml`:
 </beans>
 ```
 
-SOAP child config trong `spring-ws-servlet.xml`:
+SOAP child config in `spring-ws-servlet.xml`:
 
 ```xml
 <beans xmlns="http://www.springframework.org/schema/beans"
@@ -313,11 +313,11 @@ SOAP child config trong `spring-ws-servlet.xml`:
 </beans>
 ```
 
-Hai ví dụ XML chỉ là **phương án của WAR truyền thống**, không cần thêm vào Spring Boot ứng dụng đã cấu hình bằng Java. Mỗi mô hình phải được kiểm tra theo version Spring-WS/Spring Framework và servlet container của dự án.
+These two XML examples are **only an approach for traditional WARs** and do not need to be added to a Spring Boot application already configured in Java. Every model must be verified against the project's Spring-WS/Spring Framework and servlet container versions.
 
-### 6.3. Nếu còn có Spring MVC servlet
+### 6.3. When there is also a Spring MVC servlet
 
-Một WAR có thể phục vụ cả SOAP và MVC:
+A WAR can serve both SOAP and MVC:
 
 ```text
 Root WebApplicationContext
@@ -327,13 +327,13 @@ Root WebApplicationContext
     +-- MVC child  -> DispatcherServlet (/app/*)
 ```
 
-Hai child dùng chung domain service ở parent. MVC controller nằm trong MVC child không tự trở thành SOAP endpoint; `@Endpoint` của SOAP child cũng không cần xuất hiện trong MVC child. Việc chia theo package/contex rõ ràng giảm nguy cơ scanner tạo hai instance của cùng service.
+Both children share domain services in the parent. An MVC controller located in the MVC child does not automatically become a SOAP endpoint; nor does an `@Endpoint` in the SOAP child need to appear in the MVC child. Clear separation by package/context reduces the risk of scanners creating two instances of the same service.
 
-## 7. Khi nào cần tự tạo child context bằng Java?
+## 7. When should you manually create a child context in Java?
 
-Đôi khi Spring Boot có nhiều SOAP servlet với mappings và interceptors độc lập hoặc cần cô lập SOAP module khỏi cấu hình MVC. Khi đó có thể cấu hình một child `WebApplicationContext` có parent rõ ràng.
+Sometimes a Spring Boot application has multiple SOAP servlets with independent mappings and interceptors, or needs to isolate a SOAP module from MVC configuration. In such cases, you can configure a child `WebApplicationContext` with an explicit parent.
 
-### 7.1. Đăng ký servlet với child context
+### 7.1. Registering a servlet with a child context
 
 ```java
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
@@ -364,7 +364,7 @@ public class SoapChildRegistration {
 }
 ```
 
-Ví dụ child configuration:
+Example child configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -388,53 +388,53 @@ public class SoapChildConfiguration {
 }
 ```
 
-**Điều kiện rất quan trọng:** `SoapChildConfiguration` và các endpoint chỉ thuộc child phải không bị scan/đăng ký lại vào parent. Với `@SpringBootApplication`, component scan mặc định thường đi qua toàn bộ các subpackage, vì vậy cần tách package scan hoặc exclude/import rõ ràng. Nếu cả parent lẫn child scan cùng SOAP endpoint, thiết kế cô lập sẽ không còn đúng.
+**Crucial requirement:** `SoapChildConfiguration` and endpoints belonging exclusively to the child must not be scanned/registered again into the parent. With `@SpringBootApplication`, default component scanning typically traverses all subpackages, so you must separate scanned packages or use explicit excludes/imports. If both parent and child scan the same SOAP endpoint, the isolation design is broken.
 
-Ngoài ra cần tránh auto-configuration đăng ký servlet thứ hai với mapping giao nhau; xác nhận child được khởi tạo/đóng đúng vòng đời; test đường request bằng HTTP thật. Đây là phương án nâng cao, chỉ nên chọn nếu nhu cầu cô lập giữa servlet thực sự có lợi hơn độ phức tạp bổ sung.
+Additionally, avoid letting auto-configuration register a second servlet with overlapping mappings; confirm the child is initialized and closed properly in its lifecycle; and test the request path over real HTTP. This is an advanced option and should be chosen only when isolation between servlets genuinely outweighs the added complexity.
 
-## 8. Đặt nhầm bean trong context: triệu chứng và cách sửa
+## 8. Misplacing beans in contexts: symptoms and fixes
 
 ### 8.1. `No endpoint mapping found`
 
-Nguyên nhân khả dĩ:
+Possible causes:
 
-- `OrdersEndpoint` không nằm trong vùng component scan của SOAP servlet context.
-- `@EnableWs` và endpoint mappings không được thiết lập ở vùng SOAP pipeline đang dùng.
-- Request có QName khác `@PayloadRoot` vì sai namespace hoặc tên phần tử.
-- Request bị route vào servlet khác do URL mapping/gateway.
-- Các bean cùng tên hoặc config bị ghi đè/che khuất.
+- `OrdersEndpoint` is not within the component scan scope of the SOAP servlet context.
+- `@EnableWs` and endpoint mappings are not configured in the active SOAP pipeline scope.
+- The request has a different QName than `@PayloadRoot` due to a wrong namespace or element name.
+- The request was routed to a different servlet due to URL mapping/gateway rules.
+- Beans with the same name or configurations are overridden/shadowed.
 
-Cách điều tra: xác định servlet thực nhận request, kiểm tra context thực của servlet, kiểm tra bean endpoint/mapping và đối chiếu **QName của XML trong SOAP Body** với XSD.
+How to investigate: determine which servlet actually received the request, inspect the servlet's actual context, check endpoint/mapping beans, and compare the **QName of the XML in the SOAP Body** against the XSD.
 
-### 8.2. Không inject được service
+### 8.2. Unable to inject service
 
-Ví dụ thông báo:
+Example message:
 
 ```text
 No qualifying bean of type 'OrdersService' available
 ```
 
-Nếu `OrdersService` nằm đúng trong parent thì SOAP child có thể inject. Nếu service chỉ nằm ở một **sibling child**, SOAP child sẽ không nhìn thấy. Ngoài ra, có thể do profile, conditional bean, component scan thiếu package hoặc ambiguity khi có nhiều implementation.
+If `OrdersService` is properly placed in the parent, the SOAP child can inject it. If the service lives only in a **sibling child**, the SOAP child cannot see it. Other causes include profiles, conditional beans, missing packages in component scan, or ambiguity when multiple implementations exist.
 
-Đừng vội tạo thêm `OrdersService` ở child để hết lỗi. Hãy làm rõ bean ownership, constructor injection và context hierarchy; tạo trùng bean có thể làm mất state dùng chung hoặc cấu hình transaction.
+Do not rush to create an extra `OrdersService` in the child just to silence the error. Clarify bean ownership, constructor injection, and the context hierarchy; creating duplicate beans can break shared state or transaction configuration.
 
-### 8.3. WSDL trả 404
+### 8.3. WSDL returns 404
 
-Nếu bean `@Bean(name="orders")` nằm trong MVC child còn SOAP servlet phục vụ `/ws/*`, GET `/ws/orders.wsdl` có thể không tìm được WSDL definition. Kiểm tra bean name, `Wsdl11Definition` type, SOAP servlet mapping, nơi đăng ký bean và file WSDL trong runtime classpath.
+If `@Bean(name="orders")` is in the MVC child while the SOAP servlet serves `/ws/*`, `GET /ws/orders.wsdl` may fail to find the WSDL definition. Check the bean name, `Wsdl11Definition` type, SOAP servlet mapping, where the bean is registered, and the WSDL file on the runtime classpath.
 
-Một lỗi khác là tên bean đúng nhưng URL GET sai context path, chẳng hạn ứng dụng được deploy tại `/orders-app` nên tài liệu có URL `/orders-app/ws/orders.wsdl`.
+Another mistake is having the right bean name but GETting the wrong context path—for example, the app is deployed at `/orders-app`, so the document URL is `/orders-app/ws/orders.wsdl`.
 
-### 8.4. Có bean nhưng SOAP interceptor không hoạt động
+### 8.4. Bean exists, yet the SOAP interceptor does not run
 
-Một `PayloadValidatingInterceptor` hoặc `Wss4jSecurityInterceptor` bean tồn tại trong root không bảo đảm nó đã được gắn vào endpoint mappings mà servlet sử dụng. Cần cấu hình registrar/`WsConfigurer` phù hợp và **test request âm tính** để chứng minh interceptor thật sự chạy.
+Having a `PayloadValidatingInterceptor` or `Wss4jSecurityInterceptor` bean in the root does not guarantee it has been attached to the endpoint mappings used by the servlet. You must configure the appropriate registrar/`WsConfigurer` and **test with negative requests** to prove the interceptor actually executes.
 
-Tương tự, fault resolver chỉ được khai báo trong một context khác không tự đảm bảo SOAP dispatcher sử dụng resolver đó. Kiểm tra SOAP Fault thực tế khi request sai XML, đơn hàng không tồn tại hoặc lỗi nội bộ.
+Similarly, a fault resolver declared only in a different context does not automatically guarantee the SOAP dispatcher uses it. Test actual SOAP Faults when a request has invalid XML, a non-existent order, or an internal error.
 
-### 8.5. Bean duplicate hoặc shadowing
+### 8.5. Bean duplication or shadowing
 
-Nếu child và parent cùng có bean tên `ordersMarshaller`, lookup có thể chọn child bean trong khi bean parent có cấu hình JAXB package khác. Có thể phát sinh lỗi XML namespace/`JAXBElement` dù endpoint đã được tìm đúng.
+If both child and parent have a bean named `ordersMarshaller`, lookup may pick the child bean while the parent bean has a different JAXB package configuration. XML namespace/`JAXBElement` errors may occur even when the right endpoint was found.
 
-Khi nhiều client hoặc contract version tồn tại, đặt tên rõ và dùng `@Qualifier`:
+When multiple clients or contract versions exist, use clear names and `@Qualifier`:
 
 ```java
 public OrdersClient(
@@ -444,22 +444,22 @@ public OrdersClient(
 }
 ```
 
-Ví dụ cần có bean `ordersV1WebServiceTemplate` thực tế. Nếu client và server sử dụng JAXB khác nhau, cần xác nhận context/marshaller mà từng đường xử lý thực sự dùng. Tạo bean `Jaxb2Marshaller` cho client **không tự buộc mọi `@Endpoint` của server phải dùng bean đó**.
+The example requires an actual `ordersV1WebServiceTemplate` bean. If client and server use different JAXB configurations, verify which context/marshaller each processing path actually uses. Creating a `Jaxb2Marshaller` bean for a client **does not automatically force every server `@Endpoint` to use that bean**.
 
-## 9. SOAP interceptor, JAXB, fault và bảo mật trong hierarchy
+## 9. SOAP interceptors, JAXB, faults, and security in the hierarchy
 
-| Bean / trách nhiệm | Vị trí khuyến nghị khi có root và SOAP child |
+| Bean / responsibility | Recommended location when root and SOAP child exist |
 |---|---|
-| Domain service, repository, transaction | Root |
-| SOAP `@Endpoint` và endpoint mapping/adapter | SOAP child |
-| `PayloadValidatingInterceptor` | SOAP child và được gắn vào SOAP pipeline |
+| Domain services, repositories, transactions | Root |
+| SOAP `@Endpoint` and endpoint mapping/adapter | SOAP child |
+| `PayloadValidatingInterceptor` | SOAP child and attached to the SOAP pipeline |
 | SOAP Fault resolver | SOAP child |
-| `Wsdl11Definition` / `XsdSchema` dùng cho publication | Context SOAP servlet có thể truy cập |
-| `Jaxb2Marshaller` cho SOAP client | Context sở hữu `WebServiceTemplate` tương ứng |
-| TLS/mTLS và HTTP connector | Servlet container, gateway hoặc HTTP transport |
-| WS-Security interceptor/crypto | Pipeline SOAP được bảo vệ, secret ở môi trường tin cậy |
+| `Wsdl11Definition` / `XsdSchema` used for publication | Accessible to the SOAP servlet context |
+| `Jaxb2Marshaller` for SOAP clients | Context owning the corresponding `WebServiceTemplate` |
+| TLS/mTLS and HTTP connector | Servlet container, gateway, or HTTP transport |
+| WS-Security interceptor/crypto | Protected SOAP pipeline, secrets in a trusted environment |
 
-### 9.1. Ví dụ validation interceptor
+### 9.1. Validation interceptor example
 
 ```java
 @EnableWs
@@ -484,29 +484,29 @@ public class SoapValidationConfiguration extends WsConfigurerAdapter {
 }
 ```
 
-Ví dụ cần import `WsConfigurerAdapter`, `XsdSchema`, `EndpointInterceptor`, `PayloadValidatingInterceptor` và `java.util.List`; `ordersSchema` phải là bean đã đăng ký đúng schema. Nếu dùng child context, đặt cấu hình này trong **SOAP child** và tránh duplicate `@EnableWs`/registrations giữa parent và child.
+The example needs imports for `WsConfigurerAdapter`, `XsdSchema`, `EndpointInterceptor`, `PayloadValidatingInterceptor`, and `java.util.List`; `ordersSchema` must be a bean registered with the right schema. If using a child context, place this configuration in the **SOAP child** and avoid duplicate `@EnableWs`/registrations between parent and child.
 
-Một XSD đã được công bố qua WSDL không đồng nghĩa payload tự động được validate. Việc JAXB unmarshal thành công cũng không tự chứng minh tất cả XSD facets đều đúng. Khi triển khai, test request sai namespace, thiếu phần tử bắt buộc, enum không hợp lệ và response không khớp schema.
+Publishing an XSD via WSDL does not mean payloads are automatically validated. Successful JAXB unmarshalling also does not automatically prove all XSD facets are valid. During implementation, test requests with wrong namespaces, missing required elements, invalid enums, and responses that violate the schema.
 
-### 9.2. WS-Security và XML security
+### 9.2. WS-Security and XML security
 
-Spring-WS có thể tích hợp WS-Security với `Wss4jSecurityInterceptor` để kiểm tra chữ ký, timestamp, chứng chỉ X.509 hoặc mã hóa theo chính sách. HTTPS/mTLS bảo vệ tầng kết nối. Những biện pháp này cần được cấu hình đúng **trên request pipeline mà SOAP servlet sử dụng**, không đơn thuần là khai báo bean bất kỳ.
+Spring-WS can integrate WS-Security with `Wss4jSecurityInterceptor` to verify signatures, timestamps, X.509 certificates, or encryption according to policy. HTTPS/mTLS protects the transport layer. These controls must be configured properly **on the request pipeline used by the SOAP servlet**, not merely declared as arbitrary beans.
 
-Test tối thiểu:
- 
-- Request hợp lệ với chữ ký/chứng chỉ được tin cậy được chấp nhận.
-- Chữ ký sai, timestamp quá hạn, credential thiếu hoặc không hợp lệ bị từ chối trước khi xử lý nghiệp vụ được bảo vệ.
-- XML parser chống DTD/external entities (XXE) và có giới hạn tài nguyên.
-- SOAP Fault và log không làm lộ khóa, token, dữ liệu nhạy cảm hoặc stack trace.
+Minimum tests:
 
-Quan hệ context quyết định khả năng nhìn thấy bean; **kiểm thử bảo mật thực** mới chứng minh biện pháp được kích hoạt.
+- Valid requests with trusted signatures/certificates are accepted.
+- Invalid signatures, expired timestamps, and missing or invalid credentials are rejected before protected business logic runs.
+- The XML parser disables DTD/external entities (XXE) and enforces resource limits.
+- SOAP Faults and logs do not leak keys, tokens, sensitive data, or stack traces.
 
-## 10. URL servlet, địa chỉ WSDL và reverse proxy là những lớp riêng
+Context relationships determine bean visibility; **actual security testing** proves the controls are active.
 
-Servlet mapping trả lời «request HTTP vào servlet nào?»; context hierarchy trả lời «servlet đó thấy bean nào?». WSDL trả lời «client nên gọi SOAP service bằng giao diện nào?».
+## 10. Servlet URL, WSDL address, and reverse proxy are separate layers
 
-Ví dụ:
- 
+Servlet mapping answers "which servlet receives the HTTP request?"; context hierarchy answers "which beans does that servlet see?"; WSDL answers "which interface should clients use to call the SOAP service?".
+
+Example:
+
 ```text
 Client GET  https://soap.example.org/ws/orders.wsdl
 Client POST https://soap.example.org/ws
@@ -521,18 +521,18 @@ Client POST https://soap.example.org/ws
          MessageDispatcherServlet
 ```
 
-Khi SOAP servlet chạy sau proxy:
+When a SOAP servlet runs behind a proxy:
 
-- `setTransformWsdlLocations(false)` giữ `soap:address` có trong WSDL đã xuất bản.
-- `setTransformWsdlLocations(true)` cho phép biến đổi địa chỉ trong WSDL dựa trên request; chỉ phù hợp khi hợp đồng cho phép.
-- `Forwarded`/`X-Forwarded-Host`/`X-Forwarded-Proto` cần được cung cấp qua **proxy đáng tin**. Không tin vào header host do client ngoài tự ý đặt.
-- Nếu WSDL import `orders.xsd` bằng đường dẫn tương đối, client phải tải được schema qua URL được giải quyết từ nơi WSDL đã được tải; tài nguyên trong classpath không tự thành HTTP resource.
+- `setTransformWsdlLocations(false)` preserves the `soap:address` present in the published WSDL.
+- `setTransformWsdlLocations(true)` allows transforming the address in the WSDL based on the request; appropriate only when the contract permits it.
+- `Forwarded`/`X-Forwarded-Host`/`X-Forwarded-Proto` must be supplied by a **trusted proxy**. Do not trust host headers arbitrarily set by external clients.
+- If the WSDL imports `orders.xsd` via a relative path, clients must be able to download the schema at the URL resolved from where the WSDL was fetched; classpath resources do not automatically become HTTP resources.
 
-Một WSDL GET thành công nhưng SOAP POST 404 có thể do `soap:address` sai, reverse proxy rewrite path sai hoặc servlet mapping không đúng; không nhất thiết do Spring ApplicationContext.
+A WSDL GET succeeding while SOAP POST returns 404 may be caused by a wrong `soap:address`, reverse proxy path rewriting error, or wrong servlet mapping—not necessarily the Spring ApplicationContext.
 
-## 11. Kiểm thử ApplicationContext của servlet đúng cách
+## 11. Testing the servlet's ApplicationContext properly
 
-### 11.1. Smoke test bean
+### 11.1. Bean smoke test
 
 ```java
 @SpringBootTest
@@ -548,12 +548,12 @@ class OrdersContextTest {
 }
 ```
 
-Test này chỉ chứng minh `OrdersEndpoint` thuộc **test application context đang được inject**. Nếu runtime có **child WebApplicationContext**, test trên root không đủ để chứng minh servlet thấy đúng endpoint. Cần kiểm tra chính context mà servlet dùng.
+This test only proves `OrdersEndpoint` belongs to the **test application context being injected**. If runtime uses a **child WebApplicationContext**, testing the root alone is insufficient to prove the servlet sees the right endpoint. You must inspect the exact context the servlet uses.
 
-### 11.2. Test parent–child visibility
+### 11.2. Parent–child visibility test
 
-Nếu test fixture đã tạo `ApplicationContext parent` và `ConfigurableApplicationContext child` đúng cấu hình:
- 
+Assuming a test fixture has properly created `ApplicationContext parent` and `ConfigurableApplicationContext child`:
+
 ```java
 assertSame(parent, child.getParent());
 assertNotNull(child.getBean(OrdersService.class));
@@ -565,12 +565,12 @@ assertThrows(
 assertNotNull(child.getBean(OrdersEndpoint.class));
 ```
 
-Ví dụ giả định `OrdersService` được đăng ký ở parent còn `OrdersEndpoint` **chỉ** nằm trong child, và đã import các hàm assertion/JUnit tương ứng. Quan hệ bean đúng vẫn chưa chứng minh HTTP request đang đi tới servlet gắn với child này.
+The example assumes `OrdersService` is registered in the parent while `OrdersEndpoint` exists **only** in the child, and the appropriate assertion/JUnit imports are present. Correct bean relationships still do not prove HTTP requests are reaching the servlet attached to this child.
 
-### 11.3. Test SOAP qua HTTP
+### 11.3. Testing SOAP over HTTP
 
-Request SOAP 1.1 minh họa:
- 
+Illustrative SOAP 1.1 request:
+
 ```xml
 <env:Envelope
     xmlns:env="http://schemas.xmlsoap.org/soap/envelope/"
@@ -583,8 +583,8 @@ Request SOAP 1.1 minh họa:
 </env:Envelope>
 ```
 
-Gửi bằng shell tương thích POSIX, với `get-order-soap11.xml` chứa Envelope trên:
- 
+Send with a POSIX-compatible shell, where `get-order-soap11.xml` contains the Envelope above:
+
 ```bash
 curl -i -X POST "http://localhost:8080/ws" \
   -H 'Content-Type: text/xml; charset=utf-8' \
@@ -592,62 +592,62 @@ curl -i -X POST "http://localhost:8080/ws" \
   --data-binary @get-order-soap11.xml
 ```
 
-Request phải đến đúng servlet, chọn đúng `@PayloadRoot`, nhận service từ context thích hợp, trả XML response phù hợp XSD và xử lý SOAP Fault đúng hợp đồng.
+The request must reach the right servlet, select the right `@PayloadRoot`, obtain the service from the appropriate context, return an XML response conforming to the XSD, and handle SOAP Faults per the contract.
 
-Một kiểm thử đầy đủ có các lớp:
- 
-| Tầng | Bằng chứng cần có |
+A complete test suite covers these layers:
+
+| Layer | Evidence needed |
 |---|---|
-| Context hierarchy | Parent relation và bean ownership đúng |
-| Bean wiring | Endpoint, mapping, adapter, WSDL, interceptor và service có trong vùng phù hợp |
-| Spring-WS mock test | `MockWebServiceClient` dùng đúng Spring context và chọn handler |
-| HTTP GET metadata | WSDL/XSD tải được qua đường servlet thực |
-| HTTP POST SOAP | QName, SOAPAction, binding và response/fault đúng |
-| Proxy/transport | HTTPS, hostname, cert, forwarded headers và SOAP path đúng |
-| Security | Request sai chữ ký, credential, schema bị từ chối |
-| Interoperability | Client khác stack Java/Spring có thể gọi theo hợp đồng |
+| Context hierarchy | Parent relation and bean ownership are correct |
+| Bean wiring | Endpoints, mappings, adapters, WSDL, interceptors, and services reside in the right scope |
+| Spring-WS mock test | `MockWebServiceClient` uses the right Spring context and selects the handler |
+| HTTP GET metadata | WSDL/XSD load over the real servlet path |
+| HTTP POST SOAP | QName, SOAPAction, binding, and response/fault are correct |
+| Proxy/transport | HTTPS, hostname, cert, forwarded headers, and SOAP path are correct |
+| Security | Requests with invalid signatures, credentials, or schemas are rejected |
+| Interoperability | Clients on other Java/non-Spring stacks can call according to the contract |
 
-**`MockWebServiceClient` không thay thế test HTTP qua servlet/proxy.** Nó xác minh Spring-WS dispatch trong context kiểm thử, nhưng không bao phủ đầy đủ servlet registration, reverse proxy hay TLS.
+**`MockWebServiceClient` does not replace HTTP testing through the servlet/proxy.** It verifies Spring-WS dispatching inside the test context, but does not fully cover servlet registration, reverse proxies, or TLS.
 
-## 12. Ma trận chẩn đoán lỗi phổ biến
+## 12. Common fault diagnosis matrix
 
-| Triệu chứng | Khả năng liên quan tới context | Việc kiểm tra |
+| Symptom | Likely context involvement | What to check |
 |---|---|---|
-| GET WSDL trả 404 | Bean WSDL ở sai context hoặc sai tên | Servlet mapping, bean `orders`, resource |
-| POST SOAP 404 | Route tới sai servlet hoặc sai context path | URL, servlet registrations và proxy |
-| `No endpoint mapping found` | Endpoint không được scan vào context phục vụ SOAP | Bean endpoint, mapping, QName |
-| `No qualifying bean of type OrdersService` | Service không nằm ở parent/child mà endpoint nhìn thấy | Component scan, context parent |
-| Hai instance domain service | Parent và child scan trùng | Bean ownership và package scope |
-| Exception resolver không được dùng | Resolver ở context khác hoặc không được dispatcher gắn | SOAP pipeline, resolver ordering |
-| Validator không chạy | Interceptor chưa được đăng ký vào endpoint mapping | Test request sai schema |
-| WS-Security bị bỏ qua | Security interceptor chỉ được khai báo nhưng chưa gắn vào mapping | Test chữ ký/token sai |
-| WSDL dùng URL nội bộ | Proxy forwarding hoặc WSDL transform sai | GET qua public URL, kiểm tra `soap:address` |
-| Client marshal nhưng server lỗi JAXB | Hai đường JAXB context/adapter khác nhau | Root QName, JAXB model và endpoint adapter |
-| Sau deploy mới lỗi | Runtime profile/scan/autoconfig/classpath khác | Startup logs, bean registrations, artifact thực |
-| HTTP 415 hoặc VersionMismatch | SOAP version/media type khác WSDL | `Content-Type`, Envelope namespace và binding |
+| GET WSDL returns 404 | WSDL bean in wrong context or wrong name | Servlet mapping, `orders` bean, resource |
+| POST SOAP returns 404 | Routed to wrong servlet or wrong context path | URL, servlet registrations, and proxy |
+| `No endpoint mapping found` | Endpoint not scanned into the context serving SOAP | Endpoint bean, mapping, QName |
+| `No qualifying bean of type OrdersService` | Service not in parent/child visible to endpoint | Component scan, context parent |
+| Two domain service instances | Parent and child have overlapping scans | Bean ownership and package scope |
+| Exception resolver not used | Resolver in another context or not wired to dispatcher | SOAP pipeline, resolver ordering |
+| Validator does not run | Interceptor not registered with endpoint mapping | Test schema-invalid request |
+| WS-Security bypassed | Security interceptor declared only, not attached to mapping | Test invalid signature/token |
+| WSDL uses internal URL | Incorrect proxy forwarding or WSDL transform | GET via public URL, check `soap:address` |
+| Client marshals but server fails JAXB | Two different JAXB contexts/adapters | Root QName, JAXB model, and endpoint adapter |
+| Fails only after deploy | Different runtime profile/scan/autoconfig/classpath | Startup logs, bean registrations, actual artifact |
+| HTTP 415 or VersionMismatch | SOAP version/media type differs from WSDL | `Content-Type`, Envelope namespace, and binding |
 
-Quy trình điều tra:
+Investigation procedure:
 
-1. Xác nhận URL, method, servlet mapping, context path và gateway thực nhận request.
-2. Xác định servlet đang sử dụng Spring context chung hay child; nếu là child, parent của nó là context nào?
-3. Kiểm tra endpoint/mapping/adapter/WSDL/XSD/interceptor/fault resolver nằm ở đâu.
-4. So sánh payload QName, SOAP version, SOAPAction với WSDL/XSD đã phê duyệt.
-5. Kiểm thử từng tầng: GET WSDL, XSD imports, SOAP POST, SOAP Fault, negative validation và security.
-6. Sửa đúng tầng: scan/context nếu bean thiếu; servlet/proxy nếu route sai; XML/hợp đồng nếu QName sai.
-7. Đưa request gây lỗi thành regression test.
+1. Confirm the URL, method, servlet mapping, context path, and gateway actually receiving the request.
+2. Determine whether the servlet uses a shared Spring context or a child; if a child, which context is its parent?
+3. Check where endpoints/mappings/adapters/WSDLs/XSDs/interceptors/fault resolvers reside.
+4. Compare payload QName, SOAP version, and SOAPAction against the approved WSDL/XSD.
+5. Test each layer: GET WSDL, XSD imports, SOAP POST, SOAP Fault, negative validation, and security.
+6. Fix at the right layer: scan/context if a bean is missing; servlet/proxy if routing is wrong; XML/contract if the QName is wrong.
+7. Turn the failing request into a regression test.
 
-## 13. Quyết định kiến trúc và kiểm soát thay đổi
+## 13. Architecture decisions and change control
 
-| Điều kiện | Mô hình thường phù hợp |
+| Condition | Usually suitable model |
 |---|---|
-| Một SOAP API trên Spring Boot | Một ApplicationContext chung |
-| WAR có SOAP và MVC servlet | Root context dùng chung và child riêng cho mỗi servlet |
-| Nhiều SOAP endpoint cần mapping/security độc lập | Cân nhắc nhiều SOAP child contexts |
-| Chỉ có nhiều SOAP client outbound | Tách `WebServiceTemplate` beans, không nhất thiết tách servlet contexts |
-| Nhiều version WSDL/XSD | Phân vùng JAXB/marshaller và endpoint theo version; chỉ tạo child khi thực sự cần |
-| Lỗi scan trùng, bean shadowing | Làm rõ package, naming, visibility trước khi thêm context |
+| One SOAP API on Spring Boot | One shared ApplicationContext |
+| WAR with SOAP and MVC servlets | Shared root context and a separate child per servlet |
+| Multiple SOAP endpoints needing independent mappings/security | Consider multiple SOAP child contexts |
+| Multiple outbound SOAP clients only | Separate `WebServiceTemplate` beans; no need to split servlet contexts |
+| Multiple WSDL/XSD versions | Partition JAXB/marshallers and endpoints by version; create children only if truly needed |
+| Duplicate scan or bean shadowing issues | Clarify packages, naming, and visibility before adding contexts |
 
-Một ranh giới thiết kế có ích:
+A useful design boundary:
 
 ```text
 SOAP servlet / child:
@@ -665,50 +665,50 @@ SOAP servlet / child:
   Domain result -> JAXB response / SOAP Fault
 ```
 
-Endpoint phụ trách giao thức, JAXB và ánh xạ lỗi SOAP; service phụ trách nghiệp vụ. Parent/child hỗ trợ chiều phụ thuộc này: **SOAP child có thể dùng bean ở root**, còn domain service không cần phụ thuộc vào SOAP endpoint.
+The endpoint handles protocol details, JAXB, and SOAP fault mapping; the service handles business logic. Parent/child supports this dependency direction: **the SOAP child can use beans in the root**, whereas domain services do not need to depend on SOAP endpoints.
 
-Việc nâng cấp Spring Boot/Spring-WS hay thay đổi cách bootstrap từ WAR sang Boot có thể làm thay đổi context topology. Cần xem đó là **thay đổi cấu hình có ảnh hưởng đến hợp đồng runtime**, xác minh với kiểm thử WSDL/SOAP/Fault/Security thay vì chỉ xác nhận application start.
+Upgrading Spring Boot/Spring-WS or switching bootstrap from WAR to Boot can alter context topology. Treat this as a **configuration change that affects the runtime contract**, verifying with WSDL/SOAP/Fault/Security tests rather than merely confirming application startup.
 
-## 14. Bài tập thực hành
+## 14. Hands-on exercise
 
-Giả sử WAR có root context chứa `OrdersService` và `OrdersRepository`, SOAP child phục vụ `/ws/*` với `OrdersEndpoint`, `Wsdl11Definition` tên `orders`, endpoint mapping và interceptor; MVC child phục vụ `/app/*` với controller riêng. Hãy thực hiện:
+Suppose a WAR has a root context containing `OrdersService` and `OrdersRepository`, a SOAP child serving `/ws/*` with `OrdersEndpoint`, a `Wsdl11Definition` named `orders`, endpoint mappings, and interceptors; and an MVC child serving `/app/*` with its own controllers. Carry out the following:
 
-1. Vẽ sơ đồ context hierarchy, ghi rõ nơi sở hữu từng bean.
-2. Chứng minh SOAP child inject được `OrdersService` từ parent; root không tự thấy endpoint chỉ có trong child.
-3. Cố tình đặt `OrdersEndpoint` ngoài component scan của SOAP child; gửi SOAP request và ghi nhận lỗi.
-4. Đưa endpoint về đúng context rồi xác minh `@PayloadRoot` khớp QName.
-5. Cố tình đặt WSDL bean `orders` trong MVC sibling; kiểm tra GET `/ws/orders.wsdl`; trả về đúng context.
-6. Cho root và child cùng scan `OrdersService`, quan sát số instance và phân tích rủi ro.
-7. Đăng ký `PayloadValidatingInterceptor` trong SOAP child và gửi request sai XSD; chứng minh validator chạy.
-8. Gửi SOAP request lỗi nghiệp vụ; kiểm tra fault resolver trả mã và detail đúng hợp đồng.
-9. Kiểm tra WSDL qua public HTTPS URL, imported XSD và `soap:address` sau reverse proxy.
-10. Dùng client độc lập sinh từ WSDL để xác minh khả năng tương thích.
+1. Draw the context hierarchy diagram, clearly noting where each bean is owned.
+2. Prove the SOAP child can inject `OrdersService` from the parent; the root does not automatically see endpoints present only in the child.
+3. Intentionally place `OrdersEndpoint` outside the SOAP child's component scan; send a SOAP request and record the error.
+4. Move the endpoint back to the right context and verify `@PayloadRoot` matches the QName.
+5. Intentionally place the `orders` WSDL bean in the MVC sibling; test `GET /ws/orders.wsdl`; move it back to the right context.
+6. Let both root and child scan `OrdersService`, observe the instance count, and analyze the risks.
+7. Register `PayloadValidatingInterceptor` in the SOAP child and send an XSD-invalid request; prove the validator runs.
+8. Send a SOAP request triggering a business error; verify the fault resolver returns the code and detail per the contract.
+9. Verify the WSDL over the public HTTPS URL, imported XSDs, and `soap:address` behind a reverse proxy.
+10. Use an independent client generated from the WSDL to verify interoperability.
 
-**Câu hỏi tự kiểm tra:** Một bean trong parent có phải tự động là endpoint không? Vì sao GET WSDL 200 vẫn có thể POST SOAP thất bại? Tại sao `ServletContext` không phải một IoC container? Khi nào nên tạo child riêng thay vì dùng context chung của Boot? Vì sao cần test HTTP thật thay vì chỉ test `@Autowired OrdersEndpoint`?
+**Self-check questions:** Is a bean in the parent automatically an endpoint? Why can `GET WSDL 200` still result in `POST SOAP` failure? Why is `ServletContext` not an IoC container? When should you create a separate child instead of using Boot's shared context? Why do you need real HTTP tests instead of only testing `@Autowired OrdersEndpoint`?
 
 ## 15. Definition of Done
 
-Trước khi bàn giao cấu hình Spring-WS server, cần có bằng chứng:
+Before handing over a Spring-WS server configuration, have evidence for:
 
-- [ ] Đã xác định `ServletContext`, Spring `ApplicationContext` của servlet và parent/child (nếu có).
-- [ ] Mỗi bean có phạm vi rõ, không scan trùng service/endpoint hoặc đăng ký servlet chồng mapping.
-- [ ] `@EnableWs`/annotation infrastructure, endpoint mappings, adapters và `@Endpoint` thuộc pipeline được servlet sử dụng.
-- [ ] Endpoint inject được domain service từ context thích hợp, không phụ thuộc ngược sai chiều.
-- [ ] GET WSDL và các XSD import thành công qua URL thực mà client sẽ dùng.
-- [ ] SOAP POST tới đúng servlet, chọn QName phù hợp, trả response/fault theo XSD/WSDL.
-- [ ] Validation, fault resolver và WS-Security interceptor đã được kiểm chứng bằng cả test thành công và test lỗi.
-- [ ] Reverse proxy, TLS, hostname và `soap:address` công bố đúng chính sách.
-- [ ] Có context tests, HTTP tests, XML schema validation và interoperability tests trong quy trình hồi quy.
+- [ ] `ServletContext`, the servlet's Spring `ApplicationContext`, and parent/child contexts (if any) are identified.
+- [ ] Every bean has a clear scope, with no duplicate scanning of services/endpoints or overlapping servlet registrations.
+- [ ] `@EnableWs`/annotation infrastructure, endpoint mappings, adapters, and `@Endpoint` belong to the pipeline used by the servlet.
+- [ ] Endpoints inject domain services from the appropriate context without reversed dependencies.
+- [ ] GET WSDL and XSD imports succeed over the real URL clients will use.
+- [ ] SOAP POST reaches the right servlet, matches the appropriate QName, and returns responses/faults per XSD/WSDL.
+- [ ] Validation, fault resolvers, and WS-Security interceptors are verified with both positive and negative tests.
+- [ ] Reverse proxy, TLS, hostname, and `soap:address` are published per policy.
+- [ ] Context tests, HTTP tests, XML schema validation, and interoperability tests are part of the regression suite.
 
-Một cấu hình máy chủ Spring-WS đáng tin cậy cho phép đội phát triển trả lời chính xác: **request đến servlet nào, servlet dùng ApplicationContext nào, bean được tìm ở đâu, và hệ thống đã kiểm chứng các khâu SOAP nào?** Đây là nền tảng để triển khai dịch vụ SOAP contract-first ổn định qua nhiều môi trường và vòng đời phát hành.
+A reliable Spring-WS server configuration allows the development team to answer precisely: **which servlet receives the request, which ApplicationContext does the servlet use, where are beans looked up, and which SOAP stages has the system verified?** This is the foundation for deploying contract-first SOAP services reliably across environments and release lifecycles.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Spring Framework — ApplicationContext](https://docs.spring.io/spring-framework/reference/core/beans/basics.html): bean container và dependency injection.
-- [Spring Framework — WebApplicationContext](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/context/WebApplicationContext.html): Spring context dành cho web application.
-- [Spring Framework — FrameworkServlet](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/servlet/FrameworkServlet.html): lifecycle và cấu hình Spring servlet web application context.
-- [Spring Framework — DispatcherServlet](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-servlet.html): root/child context và chiến lược web servlet.
-- [Spring Web Services — MessageDispatcherServlet API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/transport/http/MessageDispatcherServlet.html): servlet xử lý SOAP và metadata.
-- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/): endpoint configuration, annotation mapping, WSDL/XSD, interceptor và SOAP Fault.
-- [Spring Boot — Web Services](https://docs.spring.io/spring-boot/reference/io/webservices.html): cơ chế Spring-WS trong Spring Boot.
-- [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl.html): hợp đồng message, binding, operation và SOAP address.
+- [Spring Framework — ApplicationContext](https://docs.spring.io/spring-framework/reference/core/beans/basics.html): bean container and dependency injection.
+- [Spring Framework — WebApplicationContext](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/context/WebApplicationContext.html): Spring context for web applications.
+- [Spring Framework — FrameworkServlet](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/servlet/FrameworkServlet.html): lifecycle and configuration of Spring servlet web application contexts.
+- [Spring Framework — DispatcherServlet](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-servlet.html): root/child contexts and web servlet strategy.
+- [Spring Web Services — MessageDispatcherServlet API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/transport/http/MessageDispatcherServlet.html): servlet handling SOAP and metadata.
+- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/): endpoint configuration, annotation mapping, WSDL/XSD, interceptors, and SOAP Faults.
+- [Spring Boot — Web Services](https://docs.spring.io/spring-boot/reference/io/webservices.html): Spring-WS mechanism in Spring Boot.
+- [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl.html): message, binding, operation, and SOAP address contracts.

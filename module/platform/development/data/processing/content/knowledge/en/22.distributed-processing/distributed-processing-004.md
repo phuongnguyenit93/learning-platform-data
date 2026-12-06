@@ -1,48 +1,48 @@
-# Đưa phép xử lý tới gần dữ liệu khi phù hợp
+# Pushing Processing Near Data When Appropriate
 
-## 1. Vấn đề: phép tính rẻ nhưng di chuyển dữ liệu đắt
+## 1. The Problem: Computation Is Cheap, Moving Data Is Expensive
 
-Trong module **DATA_PROCESSING**, người học thiết kế pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections/Stream API, từ batch đến streaming và xử lý phân tán. Khi chạy trên nhiều máy, thời gian thực thi không chỉ là tổng số phép toán CPU. **Đọc dữ liệu từ nơi lưu, truyền qua mạng, giải mã, shuffle giữa worker và ghi kết quả** có thể chiếm phần lớn chi phí.
+In the **DATA_PROCESSING** module, learners design pipelines for normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections/Stream API, spanning batch, streaming, and distributed processing. Across multiple machines, execution time is not merely total CPU operations. **Reading from storage, transferring over the network, decoding, shuffling across workers, and writing outputs** can dominate total cost.
 
-Giả sử một báo cáo cần tổng doanh thu và số đơn hợp lệ theo `(tenantId, region)` trong một ngày. Dữ liệu nguồn gồm **100 triệu dòng đơn hàng**, phân bố trên nhiều partition. Nếu đưa tất cả dòng về một máy để lọc và `groupBy`, ta truyền qua mạng cả những dòng bị hủy và những trường không dùng đến. Nếu nguồn có thể **lọc, chọn cột và cộng `(sum,count)` ngay tại từng partition**, chỉ cần chuyển các **kết quả cục bộ** lên giai đoạn merge.
+Suppose a report requires total revenue and valid order count by `(tenantId, region)` for one day. The source holds **100 million order rows** distributed across multiple partitions. Pulling every row to one machine to filter and `groupBy` ships canceled orders and unused fields over the network. If the source can **filter, project columns, and sum `(sum,count)` at each partition**, only small **local summaries** need to travel to the merge stage.
 
-Đó là ý tưởng **đưa phép xử lý tới gần dữ liệu** (*compute near data*, *data locality*, *pushdown*, *map-side aggregation*). “Gần” có thể nghĩa là cùng tiến trình, cùng node, cùng phân vùng dữ liệu, trong engine của database, hoặc giảm số byte đi qua một đường mạng chậm. Nó **không nhất thiết** là chạy code trực tiếp trên máy gắn ổ đĩa.
+That is the idea behind **moving processing near data** (*compute near data*, *data locality*, *pushdown*, *map-side aggregation*). "Near" can mean in the same process, on the same node, in the same data partition, inside the database engine, or simply reducing bytes sent over a slow network link. It **does not necessarily** mean running code directly on the machine holding the physical disk.
 
-**Mục tiêu:** biết phép nào có thể thực hiện cục bộ mà **không đổi ngữ nghĩa**, cách tính chi phí truyền dữ liệu, khi nào phải shuffle/broadcast, và vì sao tối ưu locality không được đánh đổi tính đúng, khả năng phục hồi hay tính cô lập tenant.
+**Goal:** know which operations can execute locally without **changing semantics**, how to calculate data-transfer cost, when shuffling/broadcasting is mandatory, and why locality optimizations must never compromise correctness, recoverability, or tenant isolation.
 
-### 1.1. Câu hỏi thiết kế
+### 1.1. Design Questions
 
-Trước khi quyết định đặt một operator ở đâu, cần trả lời:
+Before deciding where to place an operator, answer:
 
-1. **Dữ liệu đang ở đâu?** Database, object storage, log partition, local cache hay state store?
-2. **Phép toán cần những trường/khóa nào?** Có thể lọc/projection/group trước khi chuyển dữ liệu không?
-3. **Phép toán có thể chia theo partition rồi merge không?** Hay cần thứ tự hoặc giao dịch toàn cục?
-4. **Đầu ra cục bộ nhỏ hơn đầu vào bao nhiêu?** Đo **byte sau serialization/compression**, không chỉ số dòng.
-5. **Chi phí thực thi gần nguồn có cao không?** Có làm chậm database hoặc ảnh hưởng workload quan trọng?
-6. **Kết quả có lặp lại được không?** Các partition cùng snapshot/cut, schema, rule version, khóa và chính sách lỗi?
-7. **Nếu retry/rebalance xảy ra thì sao?** Một partial cũ có bị cộng lần thứ hai không?
+1. **Where does the data live?** Database, object storage, log partition, local cache, or state store?
+2. **Which fields/keys does the operation need?** Can filtering/projection/grouping happen before moving data?
+3. **Can the operation split by partition and merge?** Or does it require global ordering or transactions?
+4. **How much smaller is the local output than the input?** Measure **bytes after serialization/compression**, not row count alone.
+5. **Is running near the source expensive?** Will it slow down a database or hurt critical workloads?
+6. **Is the result reproducible?** Do partitions share the same snapshot/cut, schema, rule version, keys, and error policy?
+7. **What happens on retry or rebalance?** Could an old partial be added a second time?
 
-## 2. Phân biệt data locality, pushdown và partitioning
+## 2. Distinguishing Data Locality, Pushdown, and Partitioning
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Data locality** | Ưu tiên xử lý ở nơi có dữ liệu hoặc đường truy cập rẻ | Task đọc shard trên node đã chứa block |
-| **Predicate pushdown** | Đưa điều kiện lọc xuống phía nguồn | `WHERE status='CONFIRMED'` được database/storage reader xử lý |
-| **Projection pushdown** | Chỉ đọc/chuyển các cột cần thiết | Lấy `tenant_id,region,amount_cents` thay vì cả payload JSON |
-| **Partition pruning** | Bỏ qua partition không nằm trong phạm vi truy vấn | Chỉ đọc partition ngày nghiệp vụ cần tính |
-| **Map-side combine / partial aggregation** | Tổng hợp trước khi shuffle | Mỗi worker tính `(sum,count)` theo vùng, rồi merge |
-| **Colocated join** | Hai phía join đã được phân vùng phù hợp để ghép cục bộ | Orders và customer snapshot cùng shard theo `(tenantId,customerId)` |
-| **Broadcast join** | Gửi bảng tham chiếu nhỏ đến worker giữ fact lớn | Phát danh mục vùng nhỏ đến các worker xử lý đơn |
-| **Shuffle / repartition** | Truyền dữ liệu để gom các khóa liên quan về cùng reducer | Repartition theo khóa join hoặc `GroupKey` |
-| **Data skipping/statistics** | Dựa vào metadata để tránh đọc block không liên quan | Min/max, bloom filter, column statistics khi engine hỗ trợ |
+| **Data locality** | Prefer running where data resides or access is cheap | Task reads a shard on the node holding the block |
+| **Predicate pushdown** | Push filter predicates down to the source | `WHERE status='CONFIRMED'` evaluated by the DB/storage reader |
+| **Projection pushdown** | Read/transfer only needed columns | Fetch `tenant_id,region,amount_cents` instead of full JSON payloads |
+| **Partition pruning** | Skip partitions outside the query scope | Read only the required business-date partition |
+| **Map-side combine / partial aggregation** | Aggregate before shuffling | Each worker computes `(sum,count)` by region, then merges |
+| **Colocated join** | Both join sides are partitioned compatibly for local matching | Orders and customer snapshots co-sharded by `(tenantId,customerId)` |
+| **Broadcast join** | Send small reference table to workers holding large facts | Distribute small region catalog to order-processing workers |
+| **Shuffle / repartition** | Transfer data to group related keys at reducers | Repartition by join key or `GroupKey` |
+| **Data skipping / statistics** | Use metadata to avoid reading irrelevant blocks | Min/max, bloom filters, column stats when supported by the engine |
 
-Các kỹ thuật **có thể bổ trợ nhau** nhưng không đồng nghĩa. Ví dụ một job vẫn phải shuffle kết quả `GroupKey` toàn cục, song việc **lọc + aggregate cục bộ trước shuffle** có thể giảm mạnh số byte phải gửi.
+These techniques **complement each other** but are not synonymous. For instance, a job may still have to shuffle global `GroupKey` totals, yet **filtering + local aggregation before shuffle** can cut bytes sent dramatically.
 
-Không nên khẳng định một engine bất kỳ luôn hỗ trợ mọi dạng pushdown. Khả năng thực tế phụ thuộc **connector, file format, index, query optimizer, nguồn và phiên bản engine**. Đọc toàn bộ file rồi lọc ở worker không phải predicate pushdown ở tầng lưu trữ, dù bước lọc diễn ra trước merge.
+Never claim any arbitrary engine always supports every form of pushdown. Actual capability depends on **connector, file format, indexes, query optimizer, source, and engine version**. Reading an entire file and filtering inside a worker is not storage-layer predicate pushdown, even though filtering occurs before merge.
 
-## 3. Mô hình chi phí: tránh truyền dữ liệu không cần thiết
+## 3. Cost Model: Avoiding Unnecessary Data Movement
 
-Một mô hình gần đúng cho một pipeline là:
+An approximate pipeline time model is:
 
 \[
 T_{\mathrm{total}}
@@ -51,62 +51,62 @@ T_{\mathrm{total}}
 +T_{\mathrm{merge}}+T_{\mathrm{sink}}+T_{\mathrm{coordination}}.
 \]
 
-Các thành phần **có thể chồng lấp** do pipeline/execution engine, nên không xem đây là phép cộng vật lý chính xác tuyệt đối. Nó giúp nhận diện **điểm nghẽn** thay vì chỉ nhìn số lõi CPU.
+Components **can overlap** via pipelined execution engines, so never treat this as an exact physical sum. It helps locate **bottlenecks** instead of looking solely at CPU core counts.
 
-Đặt:
+Let:
 
-- `N`: số dòng đầu vào vật lý;
-- `s`: tỷ lệ dòng được giữ sau lọc, `0 ≤ s ≤ 1`;
-- `W_full`: byte trung bình mỗi dòng khi chuyển toàn bộ;
-- `W_projected`: byte trung bình mỗi dòng chỉ gồm cột cần thiết;
-- `P`: số partition;
-- `K_p`: số khóa nhóm khác nhau có mặt tại partition p;
-- `W_partial`: byte trung bình một entry kết quả tổng hợp.
+- `N`: physical input rows;
+- `s`: selectivity kept after filtering, `0 ≤ s ≤ 1`;
+- `W_full`: average bytes per row when transferred in full;
+- `W_projected`: average bytes per row with only required columns;
+- `P`: number of partitions;
+- `K_p`: distinct group keys present in partition `p`;
+- `W_partial`: average bytes per aggregated partial entry.
 
-Nếu tập trung mọi dòng trước khi xử lý, lưu lượng mạng thô có thể gần:
+If every row is centralized before processing, raw network volume is roughly:
 
 \[
 B_{\mathrm{raw}}\approx N W_{\mathrm{full}}.
 \]
 
-Nếu lọc + projection trước khi chuyển:
+If filtered + projected before transfer:
 
 \[
 B_{\mathrm{filtered}}\approx sN W_{\mathrm{projected}}.
 \]
 
-Nếu có thể aggregate tại nguồn rồi chuyển partial:
+If aggregated at the source and only partials are transferred:
 
 \[
 B_{\mathrm{partial}}\approx
 \left(\sum_{p=1}^{P}K_p\right)W_{\mathrm{partial}}.
 \]
 
-Các công thức là **ước lượng theo ranh giới truyền dữ liệu đã chọn**, chưa tính framing, protocol, compression, replication, retry, metadata hoặc chi phí đọc trên node nguồn. Có thể `W_partial > W_projected` vì partial cần key và state; số **entry** giảm không nhất thiết số **byte** giảm.
+These formulas are **estimates at the chosen transfer boundary**, excluding framing, protocol overhead, compression, replication, retries, metadata, or read cost on source nodes. `W_partial > W_projected` is possible because partials carry keys and state; fewer **entries** does not automatically mean fewer **bytes**.
 
-### 3.1. Ví dụ định lượng có điều kiện
+### 3.1. Conditional Quantitative Example
 
-Giả sử một snapshot có **10 triệu dòng**, mỗi dòng chuyển dạng đầy đủ trung bình **500 byte**:
+Suppose a snapshot has **10 million rows**, averaging **500 bytes** in full form:
 
-- Chuyển dữ liệu gốc: khoảng **5 GB** theo đơn vị thập phân.
-- Sau lọc giữ **20%**, projection còn **80 byte/dòng**: khoảng **160 MB**.
-- Nếu có 20 partition và mỗi partition chỉ sinh 100 nhóm, tối đa **2.000 partial entries**. Với **200 byte/entry** giả định, khoảng **0,4 MB** partial.
+- Moving raw data: roughly **5 GB** (decimal units).
+- After filtering **20%** selectivity and projecting to **80 bytes/row**: roughly **160 MB**.
+- Across 20 partitions with 100 groups per partition: at most **2,000 partial entries**. At an assumed **200 bytes/entry**, roughly **0.4 MB** of partials.
 
-Đây là **dữ liệu minh họa theo giả thiết**, không phải benchmark hoặc dự đoán thực tế của một connector. Cần đo bytes thực sau serialization/compression. Để tính đúng ROI, phải cộng cả **chi phí CPU, RAM, spill và I/O tại nguồn**. Một database đang tải cao có thể không nên thực hiện mọi phép aggregate đắt dù tiết kiệm mạng.
+These are **illustrative hypothetical numbers**, not benchmarks or actual predictions for a specific connector. Measure actual bytes after serialization/compression. To evaluate true ROI, include **source CPU, RAM, spill, and I/O cost**. A heavily loaded OLTP database may be a poor place to push expensive aggregates even if it saves network bytes.
 
-### 3.2. Khi nào local combine không giúp nhiều?
+### 3.2. When Does Local Combine Help Little?
 
-Nếu mỗi bản ghi có một `GroupKey` khác nhau, `K_p≈N_p`; tổng số partial entries gần bằng số dòng giữ lại. Việc tạo map cục bộ rồi merge có thể **tăng bộ nhớ và CPU** mà không giảm nhiều mạng.
+If every record has a distinct `GroupKey`, `K_p ≈ N_p`; total partial entries roughly equal retained rows. Building local maps and then merging can **increase memory and CPU** without meaningfully shrinking network traffic.
 
-Nếu nhóm nóng chiếm 80% input, local combine thường giảm được nhiều dòng trước shuffle. Nhưng reducer vẫn có thể gặp **hot key**, và các bước join/state trước combine vẫn có thể nghẽn.
+If a hot group accounts for 80% of input, local combine usually cuts many rows before shuffle. Still, the reducer can face a **hot key**, and upstream joins/state before combine can still bottleneck.
 
-**Quyết định dựa trên số đo:** bytes scanned, bytes read from remote storage, bytes shuffled, row selectivity, cardinality, CPU near source, spill, p95/p99 task duration, skew và sink latency.
+**Decide from measurements:** bytes scanned, bytes read from remote storage, bytes shuffled, row selectivity, cardinality, near-source CPU, spill, p95/p99 task duration, skew, and sink latency.
 
-## 4. Bước 1: giảm lượng dữ liệu phải đọc — partition pruning
+## 4. Step 1: Reducing Data Read — Partition Pruning
 
-**Partition pruning** là loại bỏ các partition không liên quan dựa trên partition key/metadata.
+**Partition pruning** skips irrelevant partitions based on partition keys/metadata.
 
-Ví dụ bảng đơn được phân vùng theo `business_date` và `tenant_id`:
+Suppose an orders table is partitioned by `business_date` and `tenant_id`:
 
 ~~~text
 orders/
@@ -116,30 +116,30 @@ orders/
   business_date=2026-11-30/tenant_id=A/...
 ~~~
 
-Nếu báo cáo chỉ tính tenant A ngày `2026-11-29`, một reader có metadata đúng có thể chỉ đọc phần phù hợp thay vì scan mọi ngày/tenant.
+If a report covers only tenant A on `2026-11-29`, a reader with accurate metadata reads only the matching folder instead of scanning all dates/tenants.
 
-**Điều kiện đúng:** giá trị partition key phải được sinh theo cùng định nghĩa nghiệp vụ và dùng đúng phiên bản nguồn. Nếu ngày nghiệp vụ là `Asia/Ho_Chi_Minh` nhưng partition được xây theo UTC day, chỉ lấy một UTC partition có thể bỏ dữ liệu ở các giờ giao biên.
+**Correctness condition:** partition keys must follow the exact same business definition and use the right source version. If the business day uses `Asia/Ho_Chi_Minh` while storage partitions by UTC day, reading a single UTC partition drops data around midnight boundaries.
 
-Ví dụ ngày 29/11/2026 giờ Việt Nam có khoảng UTC:
+For example, Nov 29, 2026 in Vietnam time spans this UTC interval:
 
 ~~~text
 [2026-11-28T17:00:00Z,
  2026-11-29T17:00:00Z)
 ~~~
 
-Nếu dữ liệu partition theo **ngày UTC**, cần xét **cả ngày 28 và 29/11 theo UTC** rồi lọc đúng khoảng; không thể chỉ chọn partition `utc_date=2026-11-29` và tin rằng đã đủ.
+When storage is partitioned by **UTC day**, you must scan **both Nov 28 and Nov 29 UTC** and filter precisely; never pick only `utc_date=2026-11-29` and assume completeness.
 
-### 4.1. Đọc metadata thay cho quét giá trị
+### 4.1. Reading Metadata Instead of Scanning Values
 
-Một số hệ thống hỗ trợ skipping nhờ index, statistics hoặc bloom filter. Ví dụ một block chỉ chứa `region=HN` có thể bị bỏ qua với điều kiện `region=HCM` nếu metadata **chính xác và hợp lệ**. Nhưng bloom filter chỉ là kỹ thuật kiểm tra **có thể tồn tại** (có thể false positive), không được dùng như bằng chứng cho phép loại dữ liệu chưa được xác minh ngoài đặc tính của nó.
+Some systems support skipping via indexes, statistics, or bloom filters. For instance, a block containing only `region=HN` can be skipped for `region=HCM` if metadata is **accurate and valid**. However, a bloom filter only tests **possible existence** (subject to false positives) and must never be used as proof to drop unverified data outside its guarantees.
 
-Không phải mọi format hoặc connector đều có pruning; khi không có, query vẫn có thể scan toàn bộ rồi lọc tại engine.
+Not all formats or connectors support pruning; when absent, a query may still scan everything and filter in the compute engine.
 
-## 5. Bước 2: predicate và projection pushdown
+## 5. Step 2: Predicate and Projection Pushdown
 
-### 5.1. Predicate pushdown
+### 5.1. Predicate Pushdown
 
-Nếu nguồn hỗ trợ lọc, có thể yêu cầu trả về **chỉ dòng hợp lệ theo điều kiện nguồn biết được**:
+When a source supports filtering, request **only rows satisfying source-known conditions**:
 
 ~~~sql
 SELECT tenant_id, region, amount_cents
@@ -148,87 +148,87 @@ WHERE business_date = DATE '2026-11-29'
   AND status = 'CONFIRMED';
 ~~~
 
-Nguồn có thể áp `status='CONFIRMED'` trước khi truyền dữ liệu. Nếu chỉ 30% đơn được xác nhận, giảm đáng kể số dòng phải đưa lên application.
+The source applies `status='CONFIRMED'` before sending rows. If only 30% of orders are confirmed, this cuts rows sent to the application substantially.
 
-Nhưng pushdown chỉ an toàn khi **ngữ nghĩa phép lọc tương đương** ở hai bên:
+Pushdown is safe **only when filter semantics match** on both sides:
 
-- `NULL` và **thiếu trường** có được xử lý đúng như business contract?
-- So sánh chuỗi có cùng **collation, case sensitivity và Unicode normalization**?
-- Chuyển múi giờ/định dạng timestamp có nhất quán?
-- Trường tiền đã có cùng **đơn vị, scale, currency**?
-- Điều kiện lọc có phụ thuộc một bước **normalize, dedup, join hoặc chọn revision mới nhất** không?
+- Are `NULL` and **missing fields** handled identically per the business contract?
+- Do string comparisons share **collation, case sensitivity, and Unicode normalization**?
+- Are timezone/timestamp conversions consistent?
+- Are monetary fields in the same **unit, scale, and currency**?
+- Does the filter depend on an upstream **normalization, dedup, join, or latest-revision selection**?
 
-### 5.2. Không đẩy lọc xuống trước phép xác định bản hiện hành nếu sai nghĩa
+### 5.2. Never Push Filters Before Current-State Resolution If Semantics Break
 
-Giả sử cùng một đơn có hai revision:
+Suppose one order has two revisions:
 
 ~~~text
 DH01 v1: status=CONFIRMED, amount=10000
 DH01 v2: status=CANCELED,  amount=10000
 ~~~
 
-Nếu báo cáo hỏi **đơn hiện hành đang CONFIRMED**, pipeline đúng là **chọn revision có thẩm quyền trước**, sau đó lọc theo trạng thái. Nếu đẩy `WHERE status='CONFIRMED'` xuống **change log thô**, ta có thể loại v2, giữ v1 và làm đơn đã hủy xuất hiện trở lại.
+If the report asks for **currently CONFIRMED orders**, the right pipeline **picks the authoritative revision first**, then filters by status. Pushing `WHERE status='CONFIRMED'` down to the **raw changelog** discards v2, keeps v1, and resurrects a canceled order.
 
-**Pushdown chỉ hợp lệ nếu phép biến đổi giữ nguyên kết quả theo hợp đồng dữ liệu.** Nếu nguồn cung cấp bảng snapshot đã có một trạng thái mới nhất cho mỗi đơn, lọc ở nguồn có thể an toàn; nếu nguồn là CDC event log nhiều revision, cần dựng current state hoặc dùng một cơ chế tương đương trước khi lọc.
+**Pushdown is valid only if the transformation preserves contract results.** If the source provides a snapshot table with one latest row per order, filtering at the source can be safe; if the source is a multi-revision CDC event log, build current state or use an equivalent mechanism before filtering.
 
-### 5.3. Projection pushdown
+### 5.3. Projection Pushdown
 
-Một row nguồn có thể chứa địa chỉ giao hàng, nội dung JSON, mô tả, audit fields và metadata lớn. Nếu báo cáo chỉ cần `tenantId`, `region`, `amountCents` và các trường để xác thực tính đủ điều kiện, hãy **chọn đúng cột cần thiết**.
+A source row may contain shipping addresses, JSON blobs, descriptions, audit fields, and large metadata. If the report needs only `tenantId`, `region`, `amountCents`, and eligibility fields, **select only the needed columns**.
 
-Nhưng không được cắt bỏ trường **quá sớm**:
+Yet never prune fields **too early**:
 
-| Mục tiêu tiếp theo | Trường vẫn cần giữ trước khi hoàn tất bước đó |
+| Downstream Purpose | Fields That Must Be Retained Until That Step Completes |
 | --- | --- |
-| Dedup event | `sourceId,eventId` hoặc khóa có thẩm quyền |
-| Chọn revision mới nhất | `entityKey,revision,sourceOrder,tombstone` |
-| Join dimension | Toàn bộ khóa join và quy tắc as-of/version |
-| Chuyển đổi currency | `amount,currency,rateDate/referenceVersion` |
-| Window event time | `eventTime` và policy timezone/window |
-| Audit/đối soát | `sourcePosition,ruleVersion` hoặc lineage tương ứng |
+| Event dedup | `sourceId,eventId` or authoritative identity key |
+| Latest-revision selection | `entityKey,revision,sourceOrder,tombstone` |
+| Dimension join | Full join keys and as-of/version rules |
+| Currency conversion | `amount,currency,rateDate/referenceVersion` |
+| Event-time windows | `eventTime` and timezone/window policy |
+| Audit/reconciliation | `sourcePosition,ruleVersion` or equivalent lineage |
 
-**Projection quá sớm** có thể biến lỗi nghiệp vụ thành dữ liệu không thể phục hồi. Một pipeline hiệu quả giữ đúng cột **cho đến sau bước cuối cần sử dụng chúng** rồi giảm payload.
+**Premature projection** turns business bugs into unrecoverable data loss. An effective pipeline retains required columns **until after the last step that uses them**, then trims the payload.
 
-## 6. Bước 3: tổng hợp cục bộ trước khi shuffle
+## 6. Step 3: Local Aggregation Before Shuffle
 
-Khi mỗi dòng trong một snapshot đã là **đơn vị quan sát duy nhất**, nhiều phép tổng hợp có thể tính theo partition:
+When each row in a snapshot is already a **unique observation unit**, many aggregations can run per partition:
 
 \[
 Local_p(g)=(\sum_{r\in p,group(r)=g}amount(r),
              \#\{r\in p\mid group(r)=g\})
 \]
 
-Sau đó merge:
+Then merge:
 
 \[
 Global(g)=\bigoplus_{p}Local_p(g)
 \]
 
-với:
+with:
 
 \[
 (s_1,n_1)\oplus(s_2,n_2)=(s_1+s_2,n_1+n_2).
 \]
 
-**Phép cộng sum/count có identity `(0,0)` và tính kết hợp** khi số học không tràn hoặc dùng kiểu số chính xác. Nhờ vậy, số worker hoặc hình dạng cây merge có thể thay đổi mà vẫn cho cùng **giá trị nghiệp vụ**.
+**Sum/count addition has identity `(0,0)` and is associative** when non-overflowing or using exact numeric types. Thus worker count or merge-tree shape can vary while yielding the exact same **business values**.
 
-Không lấy **trung bình các trung bình cục bộ**. Giữ `(sum,count)`, rồi tính average `sum/count` sau khi merge. Nếu các partial có số bản ghi khác nhau, average của các average không phải average toàn cục.
+Never take the **average of local averages**. Keep `(sum,count)`, and compute `sum/count` after merging. When partials have unequal record counts, averaging averages is not the global average.
 
-### 6.1. Điều kiện rất quan trọng: partition không tính trùng
+### 6.1. Crucial Condition: Partitions Must Not Double-Count
 
-Nếu cùng một đơn `(tenantId,orderId)` có mặt trên hai partition (do retry, copy hoặc join fan-out), mỗi partition cộng độc lập thì **merge cũng nhân đôi**. Việc hợp nhất đúng về đại số không thay thế **chọn một thực thể/phiên bản có thẩm quyền**.
+If the same order `(tenantId,orderId)` appears on two partitions (via retries, copies, or join fan-out), summing independently on each partition **duplicates it on merge**. Algebraic merge correctness does not replace **selecting one authoritative entity/version**.
 
-Cần một trong các cơ chế:
+One of these mechanisms is required:
 
-1. Snapshot đầu vào đã bảo đảm **một dòng mỗi thực thể**.
-2. Hash repartition theo khóa thực thể rồi **dedup/chọn max revision** trước local aggregation.
-3. Changelog có cặp `before/after` và delta idempotent, đủ thông tin retract.
-4. State store/giao thức nguồn–sink cho phép xử lý cập nhật có bảo đảm tương ứng.
+1. Input snapshot already guarantees **one row per entity**.
+2. Hash repartition by entity key and **dedup/pick max revision** before local aggregation.
+3. Changelog provides `before/after` pairs and idempotent deltas with full retraction info.
+4. State store / source-sink protocol handles updates with equivalent guarantees.
 
-Một việc khó như **dedup toàn cục** có thể đòi shuffle dù ta đang cố giảm data movement. **Không được hy sinh tính đúng để đạt “zero shuffle”.**
+A hard step like **global dedup** may demand a shuffle even when trying to minimize data movement. **Never sacrifice correctness for "zero shuffle."**
 
-### 6.2. Mẫu SQL minh họa
+### 6.2. Illustrative SQL Pattern
 
-Nếu source engine hỗ trợ aggregate pushdown đúng ngữ nghĩa:
+When a source engine supports semantically valid aggregate pushdown:
 
 ~~~sql
 SELECT tenant_id, region,
@@ -240,13 +240,13 @@ WHERE business_date = DATE '2026-11-29'
 GROUP BY tenant_id, region;
 ~~~
 
-Trong SQL này, `current_orders` được giả định là **bảng trạng thái hiện hành có đúng một dòng mỗi đơn**. Dùng `COUNT(*)` để đếm mọi đơn được xác nhận, kể cả số tiền 0; khác `COUNT(amount_cents)` khi amount có thể `NULL`. Nếu amount có thể null, phải định nghĩa **lọc hay coi null là 0** trước khi tính average.
+Here `current_orders` is assumed to be a **current-state table with exactly one row per order**. `COUNT(*)` counts all confirmed orders including zero-amount ones, unlike `COUNT(amount_cents)` when amounts can be `NULL`. If amounts are nullable, specify **filtering vs. treating null as 0** before computing averages.
 
-Đừng mặc định câu SQL thực thi gần storage: query optimizer có thể chọn plan khác, dữ liệu có thể nằm trên object storage tách rời compute, hoặc source không hỗ trợ pushdown aggregate.
+Never assume SQL automatically executes near storage: the query optimizer may pick a different plan, data may sit in object storage decoupled from compute, or the source may lack aggregate pushdown.
 
-## 7. Ví dụ thực hành: ba partition tạo báo cáo vùng
+## 7. Hands-On Example: Three Partitions Building a Regional Report
 
-Giả sử **một snapshot hiện hành** có ba partition vật lý. Mỗi `(tenantId,orderId)` xuất hiện đúng một lần trong **toàn bộ snapshot**, và số tiền được biểu diễn dưới dạng **cents**.
+Suppose **one current snapshot** has three physical partitions. Every `(tenantId,orderId)` appears once across the **entire snapshot**, with amounts in **cents**.
 
 | Partition | tenant | orderId | region | amountCents | status |
 | --- | --- | --- | --- | ---: | --- |
@@ -263,9 +263,9 @@ Giả sử **một snapshot hiện hành** có ba partition vật lý. Mỗi `(t
 | P2 | A | DH07 | HCM | 1000 | CONFIRMED |
 | P2 | B | DH05 | HN | 2000 | CONFIRMED |
 
-Có **12 dòng vật lý**; **10 đơn CONFIRMED**; 2 đơn CANCELED không đóng góp vào báo cáo.
+There are **12 physical rows**; **10 CONFIRMED orders**; 2 CANCELED orders excluded from the report.
 
-### 7.1. Kết quả local của từng partition
+### 7.1. Local Results per Partition
 
 | Partition | GroupKey | Sum | Count |
 | --- | --- | ---: | ---: |
@@ -279,18 +279,18 @@ Có **12 dòng vật lý**; **10 đơn CONFIRMED**; 2 đơn CANCELED không đó
 | P2 | (A,HCM) | 1000 | 1 |
 | P2 | (B,HN) | 2000 | 1 |
 
-Mỗi worker chỉ gửi các partial của nó. Với bộ ví dụ nhỏ này:
+Each worker sends only its partials. For this small dataset:
 
 ~~~text
-Dòng vật lý đọc:                       12
-Dòng hợp lệ sau điều kiện CONFIRMED:   10
-Entry partial cục bộ cần merge:         9
-Số GroupKey toàn cục:                   4
+Physical rows read:                     12
+Eligible rows after CONFIRMED filter:   10
+Local partial entries to merge:          9
+Global GroupKeys:                        4
 ~~~
 
-**Chín partial entries không có nghĩa chắc chắn chín entry dùng ít byte hơn mười dòng projected.** Đây chỉ là **số lượng đơn vị logic**, phải đo serialization/compression khi đánh giá chi phí truyền mạng. Với nhiều triệu dòng trùng khóa nhóm, hiệu quả của local combine mới có thể lớn hơn rõ rệt.
+**Nine partial entries do not guarantee fewer bytes than ten projected rows.** These are **logical unit counts**; measure serialization/compression when assessing network cost. With millions of rows sharing group keys, local combine savings become dramatic.
 
-### 7.2. Kết quả cuối
+### 7.2. Final Results
 
 | GroupKey | Sum | Count |
 | --- | ---: | ---: |
@@ -298,21 +298,21 @@ Số GroupKey toàn cục:                   4
 | (A,HCM) | 18000 | 4 |
 | (B,HCM) | 6000 | 1 |
 | (B,HN) | 10000 | 3 |
-| **Tổng** | **54000** | **10** |
+| **Total** | **54000** | **10** |
 
-Đơn A/DH03 có amount 0 vẫn làm `count` ở A/HCM tăng một. Hai tenant có cùng `orderId=DH01` được giữ riêng nhờ khóa thực thể đầy đủ.
+Order A/DH03 with amount 0 still increments A/HCM `count` by one. Two tenants sharing `orderId=DH01` stay separate thanks to the full entity key.
 
-## 8. Java 17: mô phỏng source-side filtering, local combine và merge an toàn
+## 8. Java 17: Simulating Source-Side Filtering, Local Combine, and Safe Merge
 
-Ví dụ sau sử dụng Java Collections và Stream API trong **một JVM** để mô phỏng ba partition lưu trên ba node khác nhau.
+The example below uses Java Collections and Stream API inside **a single JVM** to simulate three partitions stored on three different nodes.
 
-- **Baseline:** chuyển tất cả record về bộ xử lý trung tâm rồi lọc/tổng hợp.
-- **Near-data:** mỗi partition lọc, chỉ dùng các trường cần thiết và tạo `Map<GroupKey,Totals>` cục bộ; coordinator hợp nhất các partial.
-- **Idempotent partition merge:** nếu cùng partition gửi lại **cùng partial**, chỉ tính một lần. Nếu partition cùng ID gửi **nội dung khác**, báo xung đột.
-- **Coverage:** từ chối kết quả thiếu partition hoặc chứa partition không thuộc snapshot.
-- **Correctness:** so kết quả near-data với baseline và đối soát tổng tiền, số đơn.
+- **Baseline:** send all records to a central processor, then filter/aggregate.
+- **Near-data:** each partition filters, keeps only required fields, and builds a local `Map<GroupKey,Totals>`; the coordinator merges partials.
+- **Idempotent partition merge:** if the same partition resends the **exact same partial**, count it once. If the same partition ID sends **different content**, report a conflict.
+- **Coverage:** reject results missing a partition or containing an unexpected partition outside the snapshot.
+- **Correctness:** compare near-data results against the baseline and reconcile total amount and order count.
 
-**Phạm vi minh họa:** dữ liệu đã có trong một `List` trong RAM. Việc “gửi qua mạng” chỉ được đo bằng **số dòng/entry logic**. Không có RPC, storage node, planner, checkpoint hoặc sink transaction thực. Bộ kiểm tra uniqueness dùng một `HashSet` trên toàn snapshot để dễ dạy; ở hệ phân tán lớn, thay bằng **hợp đồng nguồn** hoặc một giai đoạn repartition/dedup có thẩm quyền.
+**Demo scope:** data already resides in an in-RAM `List`. "Sending over the network" is measured only by **logical row/entry counts**. There are no RPCs, storage nodes, planners, checkpoints, or real sink transactions. Uniqueness validation uses a snapshot-wide `HashSet` for clarity; in large distributed systems, replace with a **source contract** or an authoritative repartition/dedup stage.
 
 ~~~java
 import java.util.*;
@@ -364,7 +364,7 @@ public final class NearDataAggregationExample {
         }
     }
 
-    // Partial được gắn vào source cut + rule version + part ID.
+    // Partial is tied to source cut + rule version + part ID.
     public record Partial(
             String snapshotId,
             String ruleVersion,
@@ -441,7 +441,7 @@ public final class NearDataAggregationExample {
         return Collections.unmodifiableSortedMap(copy);
     }
 
-    // Tương đương "đưa mọi dòng về trung tâm".
+    // Equivalent to "bringing all rows to the center".
     public static SortedMap<GroupKey, Totals> centralized(
             Snapshot snapshot) {
         validate(snapshot);
@@ -460,7 +460,7 @@ public final class NearDataAggregationExample {
         return ordered(values);
     }
 
-    // Một worker nguồn xử lý một partition cục bộ.
+    // A source worker processes one local partition.
     private static Partial localAggregate(
             String snapshotId,
             String ruleVersion,
@@ -498,8 +498,8 @@ public final class NearDataAggregationExample {
         return List.copyOf(partials);
     }
 
-    // Coordinator nhận các kết quả có thể bị gửi lại.
-    // Chỉ một partial được chọn cho mỗi partition logic.
+    // Coordinator receives results that may be resent.
+    // Only one partial is accepted per logical partition.
     public static SortedMap<GroupKey, Totals> mergeCommitted(
             String snapshotId,
             String ruleVersion,
@@ -602,7 +602,7 @@ public final class NearDataAggregationExample {
         Set<String> expected =
                 Set.of("P0", "P1", "P2");
 
-        // Một retry P0 gửi lại bản partial y hệt.
+        // A P0 retry resends the identical partial.
         List<Partial> delivered = new ArrayList<>(partials);
         delivered.add(partials.get(0));
 
@@ -647,7 +647,7 @@ public final class NearDataAggregationExample {
 }
 ~~~
 
-### 8.1. Kết quả kỳ vọng
+### 8.1. Expected Output
 
 ~~~text
 Equivalent=true
@@ -659,29 +659,29 @@ B/HN: Totals[sumCents=10000, count=3]
 ALL=Totals[sumCents=54000, count=10]
 ~~~
 
-**Lưu ý về thứ tự:** `TreeMap` dùng comparator trên `tenantId` rồi `region` để hiển thị ổn định. Tính đúng của `sum/count` **không phụ thuộc thứ tự partial** khi không có overflow và input không trùng; nhưng kết quả xuất ra cần một thứ tự rõ nếu dùng để diff hoặc báo cáo tái lập theo từng dòng.
+**Ordering note:** `TreeMap` uses a comparator on `tenantId` then `region` for stable display. Exactness of `sum/count` **does not depend on partial order** without overflow and duplicate inputs; however, output needs deterministic ordering when used for diffs or line-by-line reproducible reports.
 
-### 8.2. Vì sao không coi code này là distributed engine?
+### 8.2. Why This Code Is Not a Distributed Engine
 
-Mỗi `Partition` ở đây chỉ là một object `List` trong cùng JVM. Không có network, remote storage, data placement, concurrency, source transaction, checkpoint hay sink bền vững. Chương trình minh họa **ngữ nghĩa** của việc lọc/tổng hợp tại partition rồi merge.
+Each `Partition` here is just a `List` object inside the same JVM. There is no network, remote storage, data placement, concurrency, source transactions, checkpoints, or durable sinks. The program demonstrates the **semantics** of filtering/aggregating at partitions and then merging.
 
-Hàm `validate` sử dụng `HashSet<OrderKey>` ở một nơi để phát hiện duplicate toàn snapshot. Đây là **một cách kiểm thử tham chiếu**, không phải giải pháp scale cho hàng tỷ đơn. Nếu snapshot thực không có cam kết uniqueness, sẽ cần **repartition theo OrderKey**, state dedup hoặc nguồn cung cấp bảng current-state chính xác.
+`validate` uses a `HashSet<OrderKey>` in one place to detect snapshot-wide duplicates. That is a **reference check**, not a scalable solution for billions of orders. If a real snapshot lacks uniqueness guarantees, you need **repartitioning by `OrderKey`**, dedup state, or a source providing an accurate current-state table.
 
-`mergeCommitted` dùng một map RAM để **mô phỏng** chọn một partial cho mỗi partition ID. Nó không bảo vệ khỏi crash/retry giữa nhiều tiến trình. Trong sản phẩm cần registry/commit log bền vững, staging theo attempt và chỉ cho phép một partial được chọn theo khóa ổn định. Dù kết quả giá trị giống nhau, một attempt cũ vẫn có thể ghi đè result version mới nếu không có fencing/versioned publication.
+`mergeCommitted` uses an in-RAM map to **simulate** picking one partial per partition ID. It does not protect against crashes/retries across multiple processes. Production needs a durable registry/commit log, per-attempt staging, and single-partial selection by stable key. Even when values match, an old attempt can still overwrite a newer result version without fencing/versioned publication.
 
-### 8.3. Java Stream API là phép tính, không phải placement policy
+### 8.3. Java Stream API Is Computation, Not a Placement Policy
 
-`Collectors.groupingBy(..., reducing(...))` thể hiện **cách tổng hợp** nhưng không tự chỉ định nó chạy trên node giữ dữ liệu. `parallelStream()` cũng chỉ là cách xử lý song song **trong một JVM**, không tạo shuffle/distributed state across machines.
+`Collectors.groupingBy(..., reducing(...))` expresses **how to aggregate**, not an instruction to execute on the node holding data. `parallelStream()` is likewise parallel execution **within one JVM**, creating neither network shuffles nor distributed state across machines.
 
-Để thực sự đẩy phép tính tới nguồn, cần query plan/connector phù hợp, remote execution hoặc worker được đặt gần partition. Nên quan sát **physical plan** và metric network thay vì chỉ nhìn mã Java.
+To genuinely push computation to the source, you need appropriate query plans/connectors, remote execution, or workers co-located near partitions. Inspect the **physical plan** and network metrics rather than judging from Java source alone.
 
-## 9. Đưa phép lọc xuống trước join: cẩn thận ngữ nghĩa
+## 9. Pushing Filters Down Before Joins: Watch Semantics
 
-Join là một trong những thao tác dễ làm chi phí shuffle tăng đột biến. Nhưng không phải phép lọc nào cũng có thể di chuyển tùy ý qua join.
+Joins are a prime cause of sudden shuffle spikes. Yet not every filter can move arbitrarily across a join.
 
-### 9.1. Ví dụ inner join
+### 9.1. Inner Join Example
 
-Giả sử cần đơn của **tenant A** và bảng khách hàng:
+Suppose we need orders for **tenant A** joined with customers:
 
 ~~~sql
 SELECT o.order_id, c.tier, o.amount_cents
@@ -692,9 +692,9 @@ JOIN customers c
 WHERE o.tenant_id = 'A';
 ~~~
 
-Điều kiện `o.tenant_id='A'` chỉ dựa vào trường của orders và có thể lọc sớm ở nhánh orders nếu nguồn và schema bảo đảm cùng ngữ nghĩa. Khóa join **phải gồm cả `tenant_id` và `customer_id`**; nếu bỏ tenant, hai khách hàng khác tenant có cùng customerId có thể bị ghép sai.
+The predicate `o.tenant_id='A'` depends only on `orders` fields and can filter early on the `orders` branch if source and schema ensure matching semantics. The join key **must include both `tenant_id` and `customer_id`**; omitting tenant could match customers from different tenants who happen to share a `customerId`.
 
-### 9.2. Outer join có bẫy lọc null
+### 9.2. Outer Joins Have Null-Filtering Traps
 
 ~~~sql
 SELECT o.order_id, c.tier
@@ -705,11 +705,11 @@ LEFT JOIN customers c
 WHERE c.tier = 'GOLD';
 ~~~
 
-Điều kiện `WHERE c.tier='GOLD'` lọc **các dòng không match** do `c.tier` thành `NULL`, khiến kết quả giống inner join với predicate đó ở nhiều tình huống. Nếu chuyển điều kiện vào `ON` hoặc đẩy nhầm qua nhánh khách hàng, số dòng và ý nghĩa **đơn không match** có thể đổi. Optimizer có thể rewrite khi phép biến đổi tương đương theo SQL semantics; người thiết kế không nên tự đổi vị trí predicate mà không kiểm chứng.
+`WHERE c.tier='GOLD'` removes **unmatched rows** where `c.tier` becomes `NULL`, effectively turning the query into an inner join under that predicate in many situations. Moving the condition into `ON` or pushing it onto the customer branch can change row counts and the meaning of **unmatched orders**. Optimizers rewrite only when transformations are equivalent under SQL semantics; engineers must never shift predicates manually without verification.
 
-### 9.3. Join trước hay aggregate trước?
+### 9.3. Join First or Aggregate First?
 
-Nếu một đơn được join với hai dòng dimension không được version hóa đúng:
+If an order joins with two improperly versioned dimension rows:
 
 ~~~text
 orders:     DH01, amount=100
@@ -717,155 +717,155 @@ dimensions: (customer C, tier=GOLD, v1)
             (customer C, tier=SILVER, v2)
 ~~~
 
-Join 1:N tạo **hai dòng**, nên aggregate sau join có thể đếm/nhân đôi doanh thu. Cần chốt grain và cách chọn bản dimension tại thời điểm `as-of` trước khi push aggregation hoặc join.
+A 1:N join produces **two rows**, so aggregating after joining can double-count revenue. Lock down grain and `as-of` dimension selection before pushing aggregations or joins.
 
-**Pre-aggregate trước join** có thể giảm rất nhiều hàng, nhưng không an toàn nếu những trường để join hoặc nhóm theo dimension bị loại bỏ. Ví dụ báo cáo **doanh thu theo customer tier** không thể chỉ gộp toàn bộ thành `(tenantId,region)` rồi mới join để suy ra tier: thông tin customerId đã mất.
+**Pre-aggregating before a join** can shrink row counts massively, yet is unsafe if join keys or dimension-grouping columns are dropped. For example, a **revenue by customer tier** report cannot collapse everything into `(tenantId,region)` before joining to infer tier: `customerId` has already been lost.
 
-Một hướng đúng khi dimension unique theo customer là pre-aggregate theo `(tenantId,customerId,region)`, join sang dimension rồi merge theo `(tenantId,tier,region)`; điều này vẫn phải xác minh as-of/version và số dòng join.
+A valid approach when the dimension is unique per customer is pre-aggregating by `(tenantId,customerId,region)`, joining to the dimension, and then merging by `(tenantId,tier,region)`—while still verifying as-of/version and join row counts.
 
-## 10. Chọn broadcast, colocated hay shuffle join
+## 10. Choosing Broadcast, Colocated, or Shuffle Join
 
-### 10.1. Colocated join
+### 10.1. Colocated Join
 
-Hai tập dữ liệu được xem là **colocated theo khóa join** khi các hàng có cùng khóa cần join đã nằm trong phạm vi worker có thể xử lý mà không phải truyền toàn bộ fact đi xa.
+Two datasets are **colocated by join key** when rows sharing a join key already sit within a worker's reach without transferring the whole fact table far away.
 
-Để tuyên bố colocated đúng, thường cần:
+To safely claim colocation, you typically need:
 
-- **Cùng khóa join đã chuẩn hóa**, ví dụ `(tenantId,customerId)`.
-- **Cùng cách hash/range partition, version và số shard**, hoặc một mapping placement tương đương.
-- Dữ liệu của cùng khóa được phân phối đúng; không chỉ tình cờ trùng tên partition.
-- Cùng quy tắc **snapshot/reference version**.
-- Khả năng truy cập cục bộ hoặc chi phí truy cập hợp lý.
+- The **same canonicalized join key**, e.g., `(tenantId,customerId)`.
+- The **same hash/range partitioning, version, and shard count**, or an equivalent placement mapping.
+- Data for matching keys actually routed consistently—not merely sharing partition names by coincidence.
+- Consistent **snapshot/reference version** rules.
+- Local access or acceptably low access cost.
 
-Nếu orders partition theo `orderId` nhưng customers partition theo `customerId`, chỉ vì mỗi bảng có 16 partition **không** có nghĩa join được colocated. Có thể vẫn phải shuffle orders theo customerId.
+If `orders` is partitioned by `orderId` while `customers` is partitioned by `customerId`, having 16 partitions on each table **does not** make the join colocated. You may still need to shuffle `orders` by `customerId`.
 
-### 10.2. Broadcast join
+### 10.2. Broadcast Join
 
-Giả sử fact orders có 100 GB dữ liệu và bảng mã vùng chỉ 5 MB. Nếu có 8 worker và mỗi worker cần bảng mã vùng, gửi bản nhỏ tới tất cả worker có thể tốn khoảng:
+Suppose an orders fact table is 100 GB and a region lookup table is 5 MB. With 8 workers needing the lookup table, sending the small table to all workers costs roughly:
 
 \[
 8\times 5\ \mathrm{MB}=40\ \mathrm{MB}
 \]
 
-theo **ước lượng chưa tính compression/protocol**. Như vậy có thể rẻ hơn shuffle phần lớn bảng fact 100 GB. Đây là lý do broadcast/hybrid join hữu ích khi **dimension thật sự nhỏ**.
+as a **rough estimate before compression/protocol**. That can be far cheaper than shuffling most of a 100 GB fact table. This is why broadcast/hybrid joins shine when **dimensions are genuinely small**.
 
-Nhưng cần kiểm tra:
+Still check:
 
-- Bảng có nhỏ **sau serialize và trong heap** không?
-- Mỗi worker/replica có đủ RAM không?
-- Dimension snapshot có **cùng version** với fact và giữa các worker không?
-- Có tenant nào bị lẫn với tenant khác khi broadcast không?
-- Dimension thay đổi liên tục có làm chi phí cập nhật broadcast quá cao không?
+- Is the table small **after serialization and in the heap**?
+- Does every worker/replica have enough RAM?
+- Does the dimension snapshot match the **exact version** of the fact table and match across all workers?
+- Could broadcasting leak data across tenants?
+- Do frequent dimension updates make broadcast refresh costs too high?
 
-Nếu dimension lớn lên đến vài GB, broadcast đến hàng trăm worker có thể gây nổ RAM và lưu lượng; lúc đó shuffle join hoặc lookup qua indexed store có thể phù hợp hơn.
+If a dimension grows to gigabytes, broadcasting to hundreds of workers blows up RAM and network; shuffle join or indexed-store lookup becomes more suitable.
 
-### 10.3. Shuffle join
+### 10.3. Shuffle Join
 
-Khi không có colocated placement và cả hai phía đều lớn, thường phải shuffle theo **khóa join đầy đủ**. Đây có thể là lựa chọn **đúng và cần thiết**, không phải dấu hiệu thiết kế thất bại.
+When data is not colocated and both sides are large, shuffling by the **full join key** is often the **right and necessary choice**, not a design failure.
 
-Local filtering/projection vẫn hữu ích **trước shuffle** để giảm payload, miễn không loại các cột/record cần cho ngữ nghĩa join.
+Local filtering/projection remains valuable **before shuffling** to shrink payloads, provided columns/records needed for join semantics stay intact.
 
-### 10.4. Bảng quyết định join
+### 10.4. Join Decision Table
 
-| Bối cảnh | Ưu tiên cân nhắc | Rủi ro |
+| Context | Consider First | Risk |
 | --- | --- | --- |
-| Fact lớn, dimension nhỏ và ổn định | Broadcast dimension | RAM và snapshot consistency |
-| Hai nguồn lớn cùng partition key tương thích | Colocated/local join | Khác hash/version/placement sẽ join thiếu |
-| Hai nguồn lớn khác partition | Shuffle theo khóa join | Network, skew, spill |
-| Fact đã lọc còn ít dòng | Filter rồi join/shuffle | Predicate có thể phụ thuộc dữ liệu dimension |
-| Dimension cần lookup từng record | Indexed/batched lookup | RPC amplification, rate limit và latency |
-| As-of temporal join | State/versioned dimension theo thời gian | Late event, retention, watermark |
-| Join fan-out lớn | Kiểm soát cardinality/semantics | Nhân bản record và tổng hợp |
+| Large fact, small stable dimension | Broadcast dimension | RAM and snapshot consistency |
+| Two large sources with compatible partition keys | Colocated/local join | Mismatched hash/version/placement drops matches |
+| Two large sources with different partitioning | Shuffle by join key | Network, skew, spill |
+| Fact filtered down to few rows | Filter then join/shuffle | Predicate may depend on dimension fields |
+| Dimension needs per-record lookup | Indexed/batched lookup | RPC amplification, rate limits, and latency |
+| As-of temporal join | Time-versioned dimension state | Late events, retention, watermarks |
+| High fan-out join | Control cardinality/semantics | Record and aggregate multiplication |
 
-## 11. Top-K, DISTINCT và ORDER BY: phép nào đưa xuống được?
+## 11. Top-K, DISTINCT, and ORDER BY: What Can Be Pushed Down?
 
-### 11.1. Top-K cục bộ có thể cung cấp ứng viên cho Top-K toàn cục
+### 11.1. Local Top-K Can Supply Candidates for Global Top-K
 
-Nếu cần **K giá trị lớn nhất** trên toàn tập hữu hạn, dùng **một comparator tổng ổn định** với tie-breaker duy nhất, mỗi partition có thể giữ **K ứng viên tốt nhất** rồi đưa các ứng viên đó vào bước chọn K cuối. Một phần tử nằm ngoài top-K **của chính partition** không thể nằm trong top-K toàn cục nếu comparator và các giả định về uniqueness được giữ.
+To find the **largest K values** over a finite set using a **total stable comparator** with a unique tie-breaker, each partition can keep its **best K candidates** and forward only those to a final K selection. Any item outside a partition's **own top-K** cannot enter the global top-K if the comparator and uniqueness assumptions hold.
 
-Tuy nhiên, nếu phép tính là “top-K sau một join sinh fan-out” hoặc xếp hạng theo **giá trị tổng hợp liên partition**, top-K trước join/aggregate có thể sai. Phải thực hiện các bước tạo điểm xếp hạng chính xác trước khi cắt ứng viên.
+However, if the task is "top-K after a fan-out join" or ranking by a **cross-partition aggregated value**, taking top-K before the join/aggregate can be wrong. Execute the steps producing the true ranking score before pruning candidates.
 
-### 11.2. DISTINCT không phải cộng số distinct của từng partition
+### 11.2. DISTINCT Cannot Simply Sum Per-Partition Distinct Counts
 
-Ví dụ:
+For example:
 
 ~~~text
 Partition P0: {DH01, DH02}
 Partition P1: {DH02, DH03}
-Local distinct counts: 2 và 2
-Global distinct count: 3, không phải 4
+Local distinct counts: 2 and 2
+Global distinct count: 3, not 4
 ~~~
 
-Có thể hợp nhất **tập ID** bằng union hoặc dùng một thuật toán/sketch có phép merge đúng, với đánh đổi độ chính xác và bộ nhớ. Nếu biết các partition **không giao nhau theo ID**, khi đó mới có cơ sở cộng local distinct counts.
+You can merge **ID sets** via union or use a mergeable sketch algorithm, trading accuracy for memory. Only when partitions are proven **disjoint by ID** is summing local distinct counts justified.
 
-### 11.3. Global ORDER BY vẫn có chi phí
+### 11.3. Global ORDER BY Still Has Cost
 
-Sắp cục bộ từng partition không tạo ra **thứ tự toàn cục**. Để xuất dữ liệu sorted chính xác có thể cần merge có thứ tự các stream đã sort, range partition hoặc global shuffle/sort. Không được dùng thứ tự worker hoàn thành làm tie-breaker vì nó thay đổi theo lịch chạy.
+Sorting each partition locally does not create **global order**. Producing globally sorted output requires ordered merging of pre-sorted streams, range partitioning, or a global shuffle/sort. Never use worker completion order as a tie-breaker because scheduling changes it across runs.
 
-## 12. Streaming: “gần dữ liệu” còn là gần keyed state
+## 12. Streaming: "Near Data" Also Means Near Keyed State
 
-Trong streaming, dữ liệu có thể không nằm cố định trong file. Nó đi qua broker, partition, state store và các operator sống lâu. **Locality** bao gồm việc đặt operator gần **keyed state** để tránh liên tục gửi cùng entity qua mạng.
+In streaming, data may not rest inside static files. It flows through brokers, partitions, state stores, and long-lived operators. **Locality** includes placing operators near **keyed state** to avoid shipping the same entity back and forth across the network.
 
-### 12.1. Tầng thực thể và tầng tổng hợp
+### 12.1. Entity Layer and Aggregation Layer
 
-Một stream có revision của đơn hàng có thể thiết kế:
+A stream carrying order revisions can be designed as:
 
 ~~~mermaid
 flowchart LR
-    A["Change log partitioned"] --> B["Validate, normalize"]
+    A["Partitioned changelog"] --> B["Validate, normalize"]
     B --> C["Key by (tenantId,orderId)"]
     C --> D["Entity state: latest revision"]
     D --> E["Emit -old/+new delta"]
-    E --> F["Local partial combine nếu an toàn"]
+    E --> F["Local partial combine if safe"]
     F --> G["Shuffle by (tenantId,region)"]
     G --> H["Aggregate state: sum,count"]
     H --> I["Upsert result + checkpoint"]
 ~~~
 
-Đầu tiên, tất cả revision của cùng `OrderKey` phải đến owner có state tương ứng, hoặc có cơ chế transaction/ordering tương đương. Chỉ sau khi xác định **đóng góp cũ và mới** mới có thể phát delta để gộp.
+First, all revisions of the same `OrderKey` must reach the owner holding its state, or an equivalent transactional/ordering mechanism. Only after resolving **old and new contributions** can deltas be emitted for summing.
 
-Nếu cần sửa vùng HCM → HN, hai delta phải được xử lý nhất quán:
+When changing region from HCM → HN, both deltas must commit consistently:
 
 \[
 \Delta HCM=(-oldAmount,-1),\qquad
 \Delta HN=(+newAmount,+1).
 \]
 
-Nếu chỉ một delta được commit rồi worker chết, aggregate theo vùng sai. Đặt operator gần state có thể giảm lượt tra remote, nhưng **không thay thế checkpoint và ranh giới commit**.
+If only one delta commits before the worker dies, regional aggregates become wrong. Placing compute near state cuts remote lookups, yet **does not replace checkpoints and commit boundaries**.
 
-### 12.2. Watermark và event time không phải placement policy
+### 12.2. Watermarks and Event Time Are Not Placement Policies
 
-Một event đến muộn có thể thuộc cửa sổ đã chốt trước đó. Có thể local-aggregate theo `(key,windowStart)` nhưng các worker phải dùng **cùng định nghĩa event time, timezone, watermark/lateness policy và rule version**.
+A late event may belong to an already-emitted window. Workers can locally aggregate by `(key,windowStart)`, provided they share **identical event-time definitions, timezones, watermark/lateness policies, and rule versions**.
 
-Không được group theo **processing time ở node cục bộ** rồi merge với nhóm dùng **event time ở node khác**. Kết quả có thể tạo các cửa sổ khác nhau dù cùng event đầu vào.
+Never group by **processing time on local nodes** and merge with groups using **event time elsewhere**. Identical input events could land in mismatched windows.
 
-### 12.3. Giảm network không làm giảm nguồn vô hạn
+### 12.3. Shrinking Network Does Not Shrink Unbounded Streams
 
-Một map-side combine giữ state lâu dài có thể làm tăng RAM nếu group cardinality cao hoặc TTL không được thiết kế. Cần giới hạn:
+Long-lived map-side combine state can bloat RAM if group cardinality is high or TTL is missing. Bound:
 
-- Số khóa/window state còn hoạt động.
-- Kích thước buffer/queue và số request in-flight.
-- Retention của dedup/tombstone/state.
-- Checkpoint duration và thời gian phục hồi.
-- Backpressure từ stage chậm về nguồn hoặc broker.
+- Active keyed/window state entries.
+- Buffer/queue sizes and in-flight requests.
+- Retention of dedup/tombstone/state records.
+- Checkpoint duration and recovery time.
+- Backpressure from slow stages back to sources or brokers.
 
-Nếu producer phát nhanh hơn sink, giảm shuffle bytes có thể giúp nhưng vẫn phải xử lý **source lag, output commit, rate limit và backpressure**. Đừng giữ một queue vô hạn chỉ để tránh shuffle.
+If producers outpace sinks, cutting shuffle bytes helps yet you still must handle **source lag, output commits, rate limits, and backpressure**. Never maintain an unbounded queue just to avoid shuffling.
 
-## 13. Data locality trong batch, object storage và hệ thống tách compute khỏi storage
+## 13. Data Locality in Batch, Object Storage, and Decoupled Compute/Storage
 
-### 13.1. Batch trên node chứa file
+### 13.1. Batch on Nodes Holding Files
 
-Khi hệ thống thật sự lưu block ở node worker, đặt task gần block có thể giảm network read. Nhưng node đó vẫn phải có CPU, RAM, I/O và quyền truy cập phù hợp; nếu nó quá tải, chuyển task sang node khác **có thể nhanh hơn** dù phải đọc từ xa.
+When a system actually stores blocks on worker nodes, scheduling tasks near blocks reduces network reads. Yet that node still needs CPU, RAM, I/O, and access permissions; if overloaded, running the task on another node **can be faster** despite remote reads.
 
-Một scheduler tốt cân nhắc **data locality delay** và **thời gian đợi tài nguyên**. Chờ quá lâu để lấy slot gần dữ liệu có thể làm job chậm hơn chạy ngay ở node xa.
+A good scheduler balances **data locality delay** against **resource wait time**. Waiting too long for a local slot slows jobs compared to starting immediately on a remote node.
 
-### 13.2. Object storage: compute có thể không ở cùng node lưu trữ
+### 13.2. Object Storage: Compute May Not Co-Reside with Storage Nodes
 
-Trong kiến trúc object storage dùng chung, worker thường đọc dữ liệu qua mạng từ storage service. Ta có thể **giảm dữ liệu đọc** nhờ columnar projection, partition pruning, compression, predicate pushdown hoặc caching, nhưng không thể tùy ý chạy Java UDF trên máy vật lý chứa object.
+In shared object-storage architectures, workers typically read over the network from a storage service. You can **reduce data read** via columnar projection, partition pruning, compression, predicate pushdown, or caching, yet you cannot arbitrarily run Java UDFs on the physical storage machine.
 
-“Pushdown” chỉ có thật khi **storage/connector thực thi** phép tương ứng. Nếu engine tải toàn bộ object về worker rồi lọc, việc filter vẫn diễn ra ở compute layer, dù kế hoạch SQL trông tương tự.
+"Pushdown" is real only when **storage/connectors execute it**. If an engine downloads entire objects to workers and filters there, filtering happens in compute even if the SQL plan looks similar.
 
-Cần phân biệt:
+Distinguish:
 
 - **Bytes scanned at storage**.
 - **Bytes transferred to workers**.
@@ -873,57 +873,57 @@ Cần phân biệt:
 - **Bytes spilled/written as intermediate state**.
 - **Bytes written to sink**.
 
-Đôi khi giảm shuffle rất mạnh nhưng vẫn phải scan toàn bộ object; tiết kiệm network shuffle không đồng nghĩa tiết kiệm chi phí storage request hay toàn bộ thời gian.
+Sometimes cutting shuffle heavily still requires scanning entire objects; saving shuffle bandwidth does not automatically save storage request costs or total runtime.
 
-### 13.3. Data locality không luôn tốt hơn cache/broadcast
+### 13.3. Locality Is Not Always Better Than Caching/Broadcasting
 
-Nếu bảng lookup nhỏ được dùng hàng triệu lần, broadcast/caching tại các worker có thể rẻ hơn gửi hàng triệu RPC đến nguồn. Đây là **đưa dữ liệu nhỏ tới phép xử lý**, thay vì đưa phép xử lý tới dữ liệu lớn.
+If a small lookup table is queried millions of times, broadcasting/caching at workers can be cheaper than millions of RPCs to the source. That is **bringing small data to compute**, instead of bringing compute to large data.
 
-Nếu dữ liệu gốc thay đổi theo thời gian, cache phải có **version/TTL/invalidation** phù hợp. Cache đọc phiên bản khác nhau trên các worker có thể làm kết quả join không tái lập, dù giảm latency.
+When underlying data changes over time, caches require proper **versions/TTL/invalidation**. Stale caches reading differing versions across workers break join reproducibility even while lowering latency.
 
-## 14. Chi phí ẩn: CPU tại nguồn, skew và quyền truy cập
+## 14. Hidden Costs: Source CPU, Skew, and Access Control
 
-### 14.1. Đừng đẩy phép xử lý nặng vào nguồn giao dịch đang quá tải
+### 14.1. Never Push Heavy Processing onto Overloaded Transactional Sources
 
-Một database đang phục vụ đơn hàng trực tuyến có thể có hạn mức CPU/IO nghiêm ngặt. Đẩy một phép `GROUP BY` phức tạp vào database giúp giảm bytes qua mạng, nhưng có thể:
+An online orders database has strict CPU/I/O quotas. Pushing a complex `GROUP BY` into that DB saves network bytes yet can:
 
-- Tăng CPU, memory grant, temp spill.
-- Cản trở request nghiệp vụ có SLA thấp.
-- Giữ transaction/snapshot lâu hơn, làm tăng áp lực version store.
-- Gây scan lớn, cache eviction hoặc lock tùy engine.
-- Tạo quá nhiều query nhỏ từ các worker.
+- Spike CPU, memory grants, and temp spill.
+- Degrade low-latency business requests.
+- Hold transactions/snapshots open longer, pressuring version stores.
+- Trigger large scans, cache evictions, or locks depending on the engine.
+- Generate too many small queries from workers.
 
-Khi đó có thể phù hợp hơn nếu **đọc một snapshot/replica** sang hệ phân tích rồi thực hiện aggregate gần bản sao dữ liệu, hoặc tăng tốc bằng materialized view được quản lý.
+In that case, it is safer to **read a snapshot/replica** into an analytics engine and aggregate near the replica, or accelerate with managed materialized views.
 
-### 14.2. Skew: node nóng là một chi phí khác
+### 14.2. Skew: Hot Nodes Are Another Cost
 
-Một partition có 90% record hoặc một GroupKey có 80% sự kiện có thể làm task đó chạy lâu dù các node khác rảnh.
+A partition with 90% of records or a `GroupKey` with 80% of events stalls its task while other nodes sit idle.
 
-Các lựa chọn có điều kiện:
+Conditional options:
 
-- **Local pre-aggregation** để giảm record của nhóm nóng trước shuffle.
-- **Repartition/salting tạm** với phép merge associative rồi gộp lần cuối.
-- **Split oversized partition** để chia công việc scan.
-- **Adaptive planning** dựa trên thống kê thực tế.
-- **Giới hạn concurrency/queue** để node không bị ép quá khả năng.
+- **Local pre-aggregation** to shrink hot-group rows before shuffle.
+- **Temporary repartitioning/salting** with associative merges followed by final combine.
+- **Split oversized partitions** to parallelize scans.
+- **Adaptive planning** driven by runtime statistics.
+- **Concurrency/queue limits** so nodes are not overwhelmed beyond capacity.
 
-Không tự salt `OrderKey` khi cần xử lý revision của cùng thực thể theo thứ tự. Với entity state, chia revision ra nhiều owner mà không hợp nhất có thẩm quyền có thể dẫn đến double-count.
+Never salt `OrderKey` arbitrarily when revisions of the same entity require ordering. Splitting entity state across multiple owners without authoritative reconciliation causes double-counting.
 
-### 14.3. Security và data governance
+### 14.3. Security and Data Governance
 
-Projection pushdown giúp **data minimization**, nhưng không tự bảo đảm privacy/security. Những điều phải xác minh:
+Projection pushdown aids **data minimization**, yet does not automatically enforce privacy/security. Verify:
 
-- Worker/engine có quyền đọc từng tenant, từng bảng và từng cột theo ACL không?
-- Cột nhạy cảm có thực sự **không được truyền/ghi log/cache**, hay chỉ bị bỏ sau khi đã tải?
-- Dữ liệu có ràng buộc **vùng địa lý** hoặc residency?
-- Pushdown có thực thi trong **vùng tin cậy** hay đưa code/user-defined function tới nơi không được phép?
-- Snapshot/reference version có được kiểm soát tính toàn vẹn?
+- Do workers/engines hold ACL permissions for each tenant, table, and column?
+- Are sensitive columns genuinely **excluded from transfer/logs/caches**, rather than dropped after loading?
+- Does data carry **geographic/residency** restrictions?
+- Does pushdown run within a **trusted boundary**, or move code/UDFs where unauthorized?
+- Is snapshot/reference version integrity enforced?
 
-Không đặt phép tính gần dữ liệu bằng cách cấp quyền đọc rộng hơn cần thiết cho mọi worker. **Đúng vị trí thực thi phải đi cùng đúng ranh giới bảo mật.**
+Never gain locality by granting workers broader read access than required. **Correct execution placement must align with security boundaries.**
 
-## 15. Lập kế hoạch: không tối ưu một node mà làm chậm cả job
+## 15. Planning: Do Not Optimize One Node While Slowing the Job
 
-Một quyết định placement nên xét **toàn đường đi**:
+Placement decisions should consider the **full path**:
 
 ~~~text
 Input layout / file format
@@ -935,36 +935,36 @@ Input layout / file format
     -> sink commit / checkpoint
 ~~~
 
-Tối ưu một bước có thể tạo thêm chi phí ở bước sau. Ví dụ:
+Optimizing one step can inflate costs downstream:
 
-- Projection sớm tiết kiệm network nhưng mất khóa cần cho dedup.
-- Aggregate sớm giảm bytes nhưng mất customerId cần join.
-- Broadcast dimension lớn làm mọi worker hết RAM.
-- Colocated join giả định cùng partition nhưng thực tế hash version khác.
-- Cố giữ locality bằng cách đợi node bận làm toàn job chậm.
-- Map-side combine quá nhiều nhóm làm bộ nhớ local phình và spill.
-- Caching tăng tốc đọc nhưng snapshot bị lệch giữa các lần retry.
+- Early projection saves network yet drops keys needed for dedup.
+- Early aggregation cuts bytes yet drops `customerId` needed for a join.
+- Broadcasting a large dimension exhausts worker RAM.
+- Colocated join assumes matching partitioning when hash versions actually differ.
+- Insisting on locality by waiting on busy nodes slows the whole job.
+- Map-side combine across too many groups bloats local memory and spills.
+- Caching speeds reads yet lets snapshots drift across retries.
 
-### 15.1. Một quy trình ra quyết định có thể kiểm chứng
+### 15.1. A Verifiable Decision Process
 
-1. **Chốt ngữ nghĩa:** grain, business key, schema, currency/time, rule version và điều kiện hợp lệ.
-2. **Vẽ lineage:** nguồn nào, snapshot/cut nào, join/reference version nào và output grain nào.
-3. **Xác định ranh giới mạng:** bytes đi từ storage tới compute, giữa workers và tới sink.
-4. **Chọn ứng viên pushdown:** pruning, filter, projection, partial aggregate, top-K.
-5. **Chọn join strategy:** colocated, broadcast, shuffle, batched indexed lookup.
-6. **Tính chi phí và nút thắt:** selectivity, cardinality, skew, CPU/IO nguồn, network, heap, GC.
-7. **Kiểm chứng tính đúng:** output của plan tối ưu phải tương đương baseline trên cùng input/rule.
-8. **Chèn lỗi:** retry partition, mất worker, partial trùng, checkpoint trước/sau sink, rebalance.
-9. **Đo hiệu năng thực:** physical plan, bytes, time, memory, p95/p99, throughput.
-10. **Duy trì đường fallback:** khi source không hỗ trợ pushdown, dimension tăng, skew thay đổi hoặc connector mất tính năng.
+1. **Lock semantics:** grain, business keys, schema, currency/time, rule versions, and validity conditions.
+2. **Trace lineage:** sources, snapshots/cuts, join/reference versions, and output grain.
+3. **Identify network boundaries:** bytes moving from storage to compute, across workers, and to sinks.
+4. **Pick pushdown candidates:** pruning, filtering, projection, partial aggregates, top-K.
+5. **Select join strategy:** colocated, broadcast, shuffle, batched indexed lookup.
+6. **Model costs and bottlenecks:** selectivity, cardinality, skew, source CPU/I/O, network, heap, GC.
+7. **Verify correctness:** optimized plan output must match baseline on identical input/rules.
+8. **Inject faults:** partition retries, worker loss, duplicate partials, checkpoints before/after sink, rebalancing.
+9. **Measure real performance:** physical plans, bytes, runtime, memory, p95/p99, throughput.
+10. **Maintain fallback paths:** when sources lack pushdown, dimensions grow, skew shifts, or connectors degrade.
 
-Đừng chỉ đo wall-clock time của một dataset rất nhỏ: overhead scheduler có thể che giấu lợi ích network của một job 100 GB; ngược lại, những giả định tiết kiệm hàng GB trên giấy không tự chứng minh latency giảm khi source CPU/IO mới là bottleneck.
+Never judge solely by wall-clock time on tiny datasets: scheduler overhead can hide network savings of a 100 GB job; conversely, gigabyte savings on paper do not reduce latency if source CPU/I/O is the true bottleneck.
 
-## 16. Retry, checkpoint và tính đúng của partial aggregation
+## 16. Retries, Checkpoints, and Partial Aggregation Correctness
 
-### 16.1. Cần chốt nguồn, partition và rule
+### 16.1. Pin Source, Partition, and Rules
 
-Một partial dùng để merge nên có provenance:
+A partial meant for merging should carry provenance:
 
 ~~~yaml
 partial_result:
@@ -982,11 +982,11 @@ partial_result:
   committed: true
 ~~~
 
-Đây là **ví dụ metadata**, không phải schema bắt buộc. Với streaming có thể dùng source offset range và state checkpoint thay cho partition snapshot hữu hạn.
+This is **illustrative metadata**, not a mandatory schema. Streaming can use source offset ranges and state checkpoints instead of finite partition snapshots.
 
-Khi retry cùng partition, attempt mới không biến kết quả thành **đóng góp mới**. Chỉ một partial được chọn cho mỗi `(snapshotId,partitionId,ruleVersion)`. Nếu two attempts ghi partial khác nhau, phải điều tra **input drift, rule drift hoặc lỗi tính toán** — không tự cộng cả hai.
+When retrying the same partition, a new attempt does not create a **new contribution**. Select only one partial per `(snapshotId,partitionId,ruleVersion)`. If two attempts produce differing partials, investigate **input drift, rule drift, or computation bugs**—never add both.
 
-### 16.2. Đọc xong không bằng commit xong
+### 16.2. Read Complete Does Not Mean Committed
 
 ~~~text
 Read partition bytes
@@ -998,18 +998,18 @@ Read partition bytes
     != source progress checkpointed consistently
 ~~~
 
-Nếu worker chết sau khi ghi partial nhưng trước khi scheduler xác nhận, scheduler có thể chạy lại. Merge reducer chỉ được tính các partial đã chọn theo **khóa logic** và giao thức commit. Một sink dùng append không có idempotency có thể ghi hai lần dù phép tính local đúng.
+If a worker dies after writing its partial yet before scheduler confirmation, the scheduler may rerun it. The merge reducer must include only selected partials by **logical key** and commit protocol. An append-only sink without idempotency can double-write even when local computation is accurate.
 
-### 16.3. Invariants khi merge
+### 16.3. Merge Invariants
 
-Giả sử `D` là tập bản ghi eligible sau khi đã chốt grain và dedup, và `D_p` là tập thuộc partition p. Cần:
+Let `D` be the eligible records after locking grain and dedup, and `D_p` the subset in partition `p`. Require:
 
 \[
 D=\bigcup_p D_p,\qquad
 D_p\cap D_q=\varnothing\quad(p\neq q).
 \]
 
-Đối với mỗi khóa g:
+For each key `g`:
 
 \[
 GlobalCount_g=\sum_p LocalCount_{p,g},
@@ -1017,7 +1017,7 @@ GlobalCount_g=\sum_p LocalCount_{p,g},
 GlobalSum_g=\sum_p LocalSum_{p,g}.
 \]
 
-Và nếu mọi bản ghi eligible thuộc đúng một nhóm:
+And when every eligible record belongs to exactly one group:
 
 \[
 \sum_g GlobalCount_g=|D|,
@@ -1025,74 +1025,74 @@ Và nếu mọi bản ghi eligible thuộc đúng một nhóm:
 \sum_g GlobalSum_g=\sum_{r\in D}amount(r).
 \]
 
-Các đẳng thức dựa vào **tập đủ điều kiện và phép toán đúng**, không thể chứng minh từ mỗi output sau cùng nếu nguồn đã bị bỏ sót ngay từ đầu. Cần đối soát coverage manifest/offset, row counts, checksum/lineage và quality rule.
+These equalities depend on **eligible sets and valid operators** and cannot be proven from final output alone if records were silently dropped upfront. Reconcile manifest/offset coverage, row counts, checksums/lineage, and quality rules.
 
-**Không phải phép tổng hợp nào cũng giao hoán:** first/last theo nguồn, session windows, ordered list aggregate hoặc side effect cần giữ **thứ tự và metadata** để merge đúng.
+**Not every aggregation commutes:** source-ordered first/last, session windows, ordered list aggregates, or side effects must preserve **ordering and metadata** to merge accurately.
 
-## 17. Metrics để chứng minh lợi ích data locality
+## 17. Metrics to Prove Data Locality Gains
 
-| Metric | Vì sao cần |
+| Metric | Why Needed |
 | --- | --- |
-| `input_rows_scanned` / `bytes_scanned` | Nguồn phải đọc bao nhiêu |
-| `partitions_pruned` | Có tránh đọc dữ liệu không liên quan? |
+| `input_rows_scanned` / `bytes_scanned` | How much the source must read |
+| `partitions_pruned` | Whether irrelevant data was skipped |
 | `rows_after_filter` | Predicate selectivity |
-| `columns_read` / `projected_bytes` | Projection có thực sự giảm payload? |
-| `local_group_cardinality` | Partial map có nhỏ không? |
-| `partial_entries_emitted` | Số entry trước shuffle |
-| `shuffle_bytes` / `shuffle_records` | Lượng truyền giữa workers |
-| `spill_bytes` / `spill_count` | Worker thiếu RAM khi local combine/join? |
-| `network_read_bytes` | Đọc storage từ xa tốn bao nhiêu |
-| `broadcast_bytes` / `dimension_version` | Chi phí và tính đồng nhất của broadcast |
-| `skew_ratio` / `slowest_task_time` | Có partition/key nóng? |
-| `source_cpu/io` | Pushdown có làm nguồn quá tải? |
-| `worker_cpu/gc/heap` | Tài nguyên phía compute |
-| `end_to_end_latency` / `job_duration` | Kết quả toàn job có thực sự cải thiện? |
-| `checkpoint_duration` / `source_lag` | Streaming có bị ảnh hưởng vận hành? |
-| `partial_retry_count` / `duplicate_partials` | Retry có làm nhân đóng góp? |
-| `output_reconciliation_error` | Kết quả tối ưu có khớp baseline không? |
-| `sink_commit_latency` | Nút thắt cuối có làm mất lợi ích pushdown? |
+| `columns_read` / `projected_bytes` | Whether projection actually cut payload size |
+| `local_group_cardinality` | Whether the partial map stays small |
+| `partial_entries_emitted` | Entries before shuffle |
+| `shuffle_bytes` / `shuffle_records` | Traffic transferred across workers |
+| `spill_bytes` / `spill_count` | Whether workers ran out of RAM during local combine/join |
+| `network_read_bytes` | Cost of reading remote storage |
+| `broadcast_bytes` / `dimension_version` | Broadcast cost and version consistency |
+| `skew_ratio` / `slowest_task_time` | Presence of hot partitions/keys |
+| `source_cpu/io` | Whether pushdown overloads the source |
+| `worker_cpu/gc/heap` | Compute-side resource consumption |
+| `end_to_end_latency` / `job_duration` | Whether whole-job runtime actually improved |
+| `checkpoint_duration` / `source_lag` | Operational impact on streaming |
+| `partial_retry_count` / `duplicate_partials` | Whether retries multiply contributions |
+| `output_reconciliation_error` | Whether optimized results match baseline |
+| `sink_commit_latency` | Whether a downstream sink erases pushdown gains |
 
-**So sánh công bằng:** phải dùng **cùng input snapshot, rule/schema/reference versions, số worker và điều kiện tài nguyên đủ gần nhau** khi đo baseline với plan mới. Nếu một plan bỏ một partition hoặc làm sai điều kiện lọc, latency thấp hơn **không phải** thành công.
+**Fair comparisons:** compare baseline and optimized plans on **identical input snapshots, rule/schema/reference versions, worker counts, and comparable resource budgets**. If a faster plan drops a partition or mis-filters rows, lower latency is **not** success.
 
-## 18. Kiểm thử tính đúng và giới hạn placement
+## 18. Testing Correctness and Placement Limits
 
-### 18.1. Ma trận kiểm thử
+### 18.1. Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| Cùng snapshot, baseline và local-merge | Cùng khóa nhóm, sum, count |
-| Ba partition của ví dụ, 12 dòng | Eligible 10, tổng 54000, count 10 |
-| Một đơn amount = 0 | Count tăng, sum không đổi |
-| Hai tenant cùng orderId | Không trộn tenant |
-| Bản CANCELED trong current snapshot | Không góp vào kết quả CONFIRMED |
-| Changelog gồm v1 CONFIRMED, v2 CANCELED | Không push filter trước chọn latest |
-| Duplicate entity qua hai partition | Phát hiện/giải quyết trước local sum |
-| Một partition trống | Trả partial rỗng, vẫn ghi nhận coverage |
-| Thiếu partition trong merge | Từ chối publish |
-| Partial của partition ngoài manifest | Từ chối |
-| Retry phát partial y hệt | Không cộng hai lần |
-| Cùng partition ID, partial khác | Báo conflict, không tự chọn |
-| Source snapshot khác giữa partial | Từ chối merge |
-| Rule version khác giữa partial | Từ chối |
-| Đổi số worker, chia lại partition | Kết quả nghiệp vụ tương đương khi coverage đúng |
-| Đổi thứ tự merge sum/count chính xác | Giá trị tương đương |
-| `long` overflow | Phát hiện bằng `Math.addExact` |
-| Push projection làm mất khóa dedup | Không chấp nhận plan |
-| Partition theo UTC day, business zone khác | Quét đủ partition giao cắt khoảng |
-| Join key thiếu tenant | Phát hiện fan-out/mix sai |
-| Dimension có nhiều version | As-of join và uniqueness được xác minh |
-| Broadcast dimension quá lớn | Fallback shuffle/lookup theo tài nguyên |
-| Colocated join khác hash/schema/partitioner | Không tuyên bố colocated, thực hiện repartition |
-| Global top-K | Comparator/tie-breaker xác định và merge ứng viên đúng |
-| Partition nóng | Đo straggler, spill và thời gian toàn job |
-| Worker crash sau ghi partial | Không double count khi retry |
-| Streaming rebalance | State và offset chuyển owner nhất quán |
-| Storage không hỗ trợ pushdown | Kế hoạch fallback vẫn đúng, chỉ hiệu năng có thể khác |
-| Giới hạn quyền theo tenant | Không truyền/đọc cột hoặc tenant không được phép |
+| Same snapshot, baseline vs. local-merge | Matching group keys, sums, counts |
+| Three sample partitions, 12 rows | Eligible 10, sum 54000, count 10 |
+| Order with `amount = 0` | Increments count, sum unchanged |
+| Two tenants sharing `orderId` | Tenants never mixed |
+| `CANCELED` record in current snapshot | Excluded from `CONFIRMED` results |
+| Changelog with v1 CONFIRMED, v2 CANCELED | Filter never pushed before latest selection |
+| Duplicate entity across two partitions | Detected/resolved before local sum |
+| Empty partition | Emits empty partial while still recording coverage |
+| Missing partition at merge | Publication rejected |
+| Partial for partition outside manifest | Rejected |
+| Retry emits identical partial | Never added twice |
+| Same partition ID, differing partial | Flagged as conflict; never picked arbitrarily |
+| Differing source snapshots across partials | Merge rejected |
+| Differing rule versions across partials | Rejected |
+| Change worker count, resplit partitions | Equivalent business results under proper coverage |
+| Reorder exact sum/count merges | Equivalent values |
+| `long` overflow | Caught via `Math.addExact` |
+| Projection pushdown drops dedup keys | Plan rejected |
+| Partitioned by UTC day, different business zone | Scans all UTC partitions intersecting the interval |
+| Join key missing tenant | Detects fan-out / wrong mixing |
+| Multi-version dimension | As-of join and uniqueness verified |
+| Broadcast dimension too large | Falls back to shuffle/lookup per resources |
+| Colocated join with mismatched hash/schema/partitioner | Never claims colocation; performs repartition |
+| Global top-K | Deterministic comparator/tie-breaker and proper candidate merge |
+| Hot partition | Measure stragglers, spill, and whole-job duration |
+| Worker crash after writing partial | No double-count on retry |
+| Streaming rebalance | State and offsets transfer owners consistently |
+| Storage lacks pushdown | Fallback plan stays accurate; only performance may differ |
+| Per-tenant access restrictions | Disallowed columns or tenants never read/transferred |
 
-### 18.2. Đối chiếu trực tiếp với Java
+### 18.2. Direct Comparison in Java
 
-Đoạn code chạy trong một phương thức kiểm thử có thể sử dụng snapshot của mục 8:
+A test method reusing section 8's snapshot can verify:
 
 ~~~java
 var baseline =
@@ -1111,7 +1111,7 @@ if (!baseline.equals(merged)) {
             "Pushdown/local aggregate changed results");
 }
 
-// Gửi lại cùng partial là retry, không phải đóng góp mới.
+// Resending the same partial is a retry, not a new contribution.
 var received = new java.util.ArrayList<>(parts);
 received.add(parts.get(0));
 
@@ -1126,84 +1126,84 @@ if (!baseline.equals(retrySafe)) {
 }
 ~~~
 
-Đây là **test giá trị và quy tắc merge trên RAM**. Nó không chứng minh source thật cung cấp snapshot bất biến, storage có pushdown, hay sink có transaction. Cần test tích hợp với physical plan, thay đổi partition count, crash/replay, versioned reference, lỗi join và bảo mật nguồn.
+This tests **in-RAM values and merge rules**. It does not prove a real source provides immutable snapshots, storage executes pushdown, or sinks support transactions. Add integration tests for physical plans, partition-count changes, crash/replay, versioned references, join errors, and source security.
 
-### 18.3. Property-based tests
+### 18.3. Property-Based Tests
 
-Với phép tổng hợp có identity và associative merge:
+For aggregations with identity and associative merges:
 
-1. **Partition invariance:** chia cùng `D` thành nhiều tập con không giao nhau theo các cách khác nhau, kết quả không đổi.
-2. **Merge identity:** hợp nhất partial rỗng không đổi kết quả.
-3. **Merge associativity:** `(A⊕B)⊕C = A⊕(B⊕C)` trong miền số học hợp lệ.
-4. **Conservation:** tổng count bằng số bản ghi eligible, tổng sum bằng tổng amount eligible.
-5. **Retry idempotency ở cấp partition:** hai bản ghi partial cùng khóa logic không được tính hai lần.
-6. **No publication on missing source:** thiếu partition/snapshot nào phải từ chối.
-7. **Join cardinality:** kiểm tra fan-out có được phép và không nhân số liệu sai.
-8. **Input lineage:** mọi output gắn được source cut/rule/dimension version đã dùng.
+1. **Partition invariance:** splitting the same `D` into disjoint subsets in different ways yields identical results.
+2. **Merge identity:** merging an empty partial leaves the result unchanged.
+3. **Merge associativity:** `(A⊕B)⊕C = A⊕(B⊕C)` within valid numeric bounds.
+4. **Conservation:** total count equals eligible records; total sum equals eligible amount sum.
+5. **Partition-level retry idempotency:** two partial entries with the same logical key never count twice.
+6. **No publication on missing source:** any missing partition/snapshot rejects publication.
+7. **Join cardinality:** verify fan-out is permitted and never inflates totals falsely.
+8. **Input lineage:** every output traces back to its source cut, rule version, and dimension version.
 
-Cần tránh một ngộ nhận: phép cộng partial **không idempotent** (`S⊕S ≠ S` nếu S khác 0). Vì thế **chọn một partial** trước merge mới tạo hành vi retry an toàn; không phải toán tử cộng tự loại được bản sao.
+Avoid a common misconception: partial addition **is not idempotent** (`S⊕S ≠ S` when `S ≠ 0`). Thus **selecting one partial** before merging creates retry safety; the addition operator itself does not discard duplicates.
 
-## 19. Bài tập thực hành có đáp án
+## 19. Practice Exercises with Answers
 
-Một doanh nghiệp có dữ liệu đơn hàng **100 GB**, bảng danh mục sản phẩm **8 MB**, 16 worker, mỗi worker có 4 GiB heap còn trống theo chính sách. Đơn được partition theo `orderId`; danh mục được partition theo `productId`. Mục tiêu là tính **doanh thu của đơn hiện hành theo ngành hàng**.
+An enterprise has **100 GB** of order data, an **8 MB** product catalog table, and 16 workers, each with 4 GiB of free heap per policy. Orders are partitioned by `orderId`; the catalog is partitioned by `productId`. The goal is **revenue of current orders by product category**.
 
-**Câu hỏi 1.** Có thể nói đơn và danh mục đã colocated join vì cả hai có 16 partition không?
+**Question 1.** Can we call orders and catalog a colocated join since both have 16 partitions?
 
-**Đáp án:** **Không**. Partition key khác nhau (`orderId` và `productId`), nên các dòng cùng productId có thể nằm ở nhiều worker. Cần broadcast dimension nếu phù hợp, repartition fact theo productId, hoặc cơ chế lookup khác.
+**Answer:** **No.** Their partition keys differ (`orderId` vs. `productId`), so rows with the same `productId` span multiple workers. Broadcast the dimension if suitable, repartition the fact table by `productId`, or use another lookup mechanism.
 
-**Câu hỏi 2.** Broadcast bảng 8 MB tới 16 worker có thể tốn bao nhiêu byte truyền gần đúng?
+**Question 2.** Roughly how many transfer bytes does broadcasting the 8 MB table to 16 workers take?
 
-**Đáp án:** Khoảng `16×8 MB=128 MB` theo ước lượng thô, **chưa tính protocol/replication/compression**. Cần đo RAM sau giải mã và tác động khi dimension version thay đổi.
+**Answer:** Roughly `16×8 MB = 128 MB` as a coarse estimate, **excluding protocol/replication/compression**. Measure deserialized RAM and refresh impact when dimension versions change.
 
-**Câu hỏi 3.** Có thể lọc `status='CONFIRMED'` ngay trên changelog nhiều revision rồi cộng tiền không?
+**Question 3.** Can we filter `status='CONFIRMED'` directly on a multi-revision changelog and sum amounts?
 
-**Đáp án:** **Không** nếu báo cáo hỏi **đơn hiện hành**. Bản CONFIRMED cũ có thể đã bị CANCELED mới hơn. Phải chọn state/revision có thẩm quyền trước khi lọc.
+**Answer:** **No** if the report queries **current orders**. An older CONFIRMED revision may have a newer CANCELED revision. Resolve authoritative state/revision before filtering.
 
-**Câu hỏi 4.** Sau khi đã có snapshot một dòng mỗi đơn, vì sao nên project ít cột?
+**Question 4.** Once we have a one-row-per-order snapshot, why project fewer columns?
 
-**Đáp án:** Giảm byte scan/transfer và bộ nhớ cho các phép xử lý sau. Nhưng vẫn phải giữ **khóa join productId, tenant, amount, status và metadata cần kiểm chứng** đến đúng bước sử dụng.
+**Answer:** To cut scan/transfer bytes and memory in downstream steps. Still retain **the join key `productId`, tenant, amount, status, and verification metadata** until after they are used.
 
-**Câu hỏi 5.** Có thể aggregate toàn bộ doanh thu theo `tenantId` trước khi join danh mục ngành hàng không?
+**Question 5.** Can we aggregate total revenue by `tenantId` before joining the category catalog?
 
-**Đáp án:** Không nếu đầu ra cần **ngành hàng**: sau khi gộp chỉ còn tenant, thông tin sản phẩm đã mất. Có thể pre-aggregate theo **`(tenantId,productId)`** nếu mỗi productId join duy nhất với ngành hàng theo snapshot/as-of đúng, rồi merge theo ngành sau join.
+**Answer:** Not if output requires **category**: grouping by tenant loses product identity. You can pre-aggregate by **`(tenantId,productId)`** if each `productId` joins uniquely to a category at the right snapshot/as-of time, then merge by category after the join.
 
-**Câu hỏi 6.** Cùng partition bị retry gửi partial giống nhau hai lần. Phép cộng sum/count có tự loại trùng không?
+**Question 6.** A retried partition sends two identical partials. Does sum/count addition automatically deduplicate them?
 
-**Đáp án:** **Không**. Cần chọn **một** bản partial committed cho partition ID/source cut/rule version trước khi merge.
+**Answer:** **No.** Select **one** committed partial for each `(partitionId, sourceCut, ruleVersion)` before merging.
 
-**Câu hỏi 7.** Nếu filter giảm số dòng 95% nhưng local combine tăng CPU storage 50%, có nên bật không?
+**Question 7.** If filtering cuts rows by 95% while local combine raises storage CPU by 50%, should it be enabled?
 
-**Đáp án:** **Chưa thể kết luận**. Đo wall-clock toàn job, cost, CPU/IO tại nguồn, network, SLA công việc khác, GC, spill và độ trễ sink. Tối ưu không được làm quá tải nguồn giao dịch.
+**Answer:** **Inconclusive without full measurement.** Measure total job wall-clock time, cost, source CPU/I/O, network, co-located workload SLAs, GC, spill, and sink latency. Optimizations must not overload transactional sources.
 
-**Câu hỏi 8.** Khi nào shuffle thực sự cần?
+**Question 8.** When is shuffling truly necessary?
 
-**Đáp án:** Khi dữ liệu có quan hệ theo khóa chưa được colocate, cần dedup/join/aggregate hoặc sort toàn cục mà không có placement/index khác bảo đảm đúng. Shuffle là chi phí cần thiết nếu tính đúng đòi hỏi.
+**Answer:** When key-related data is not colocated and dedup, join, aggregation, or global sort requires it without another placement/index guarantee. Shuffling is a necessary cost when correctness demands it.
 
-**Câu hỏi 9.** Một query đọc business day theo múi giờ VN nhưng storage partition theo ngày UTC. Có được chỉ quét một UTC date trùng tên ngày không?
+**Question 9.** A query reads a business day in Vietnam time while storage partitions by UTC date. Can we scan only the single UTC date sharing that calendar date name?
 
-**Đáp án:** **Không**. Cần tính khoảng UTC của ngày nghiệp vụ, chọn mọi partition UTC **giao cắt** khoảng đó, rồi áp filter chính xác.
+**Answer:** **No.** Compute the UTC interval for the business day, select every UTC partition **intersecting** that interval, and apply exact timestamp filtering.
 
-**Câu hỏi 10.** Nếu source không hỗ trợ SQL pushdown nhưng worker vẫn lọc tại partition trước shuffle, có lợi ích không?
+**Question 10.** If a source lacks SQL pushdown yet workers filter locally per partition before shuffling, is there still a benefit?
 
-**Đáp án:** Có thể **giảm shuffle bytes**, nhưng không nhất thiết giảm **storage bytes scanned/read**. Phải đo đúng ranh giới và gọi cơ chế theo khả năng thực tế.
+**Answer:** It can **reduce shuffle bytes**, though not necessarily **storage bytes scanned/read**. Measure at the right boundary and describe the mechanism accurately.
 
-## 20. Checklist thiết kế data locality
+## 20. Data Locality Design Checklist
 
-Trước khi chọn vị trí xử lý, hãy xác nhận:
+Before choosing where computation executes, verify:
 
-- **Đầu vào:** snapshot/source cut, partition keys, tính bất biến và dữ liệu có trùng revision không?
-- **Kết quả:** grain/GroupKey, sum/count, currency, rule version, cách xử lý null và tombstone?
-- **Pruning:** có thể bỏ partition theo khóa/ngày mà không thiếu dữ liệu do timezone hoặc schema drift?
-- **Predicate:** đẩy lọc có đổi nghĩa sau dedup/join/as-of hay không?
-- **Projection:** có giữ đủ khóa/entity/version/time/lineage cho các bước sau?
-- **Aggregation:** phép merge có identity, associative và không tính trùng partition?
-- **Join:** có thật sự colocated, broadcast đủ nhỏ, hay phải shuffle đúng khóa?
-- **Độ lớn:** selectivity, distinct keys, bytes trước/sau compression và skew ra sao?
-- **Nguồn:** storage/database có hỗ trợ pushdown và có đủ CPU/I/O không?
-- **Phân tán:** partition owner, retry, checkpoint và commit partial có nhất quán?
-- **Streaming:** keyed state, watermark, TTL, backpressure và kết quả điều chỉnh?
-- **Bảo mật:** có tránh di chuyển dữ liệu nhạy cảm và đúng giới hạn tenant/residency?
-- **Quan sát:** đã đo scan/shuffle/spill bytes, CPU, memory, p95/p99 và thời gian end-to-end?
-- **Kiểm thử:** baseline và plan tối ưu có cùng kết quả trên cùng snapshot/rule không?
+- **Input:** snapshot/source cut, partition keys, immutability, and whether duplicate revisions exist?
+- **Output:** grain/`GroupKey`, sum/count, currency, rule version, null handling, and tombstones?
+- **Pruning:** can partitions be skipped by key/date without dropping data from timezone or schema drift?
+- **Predicate:** could pushing a filter alter semantics across dedup/join/as-of steps?
+- **Projection:** are keys/entities/versions/timestamps/lineage kept for all downstream steps?
+- **Aggregation:** does merging have an identity, associativity, and no partition double-counting?
+- **Join:** is it truly colocated, small enough to broadcast, or must it shuffle by full key?
+- **Scale:** what are selectivity, distinct keys, pre/post-compression bytes, and skew?
+- **Source:** does storage/DB support pushdown and have spare CPU/I/O?
+- **Distribution:** are partition owners, retries, checkpoints, and partial commits consistent?
+- **Streaming:** are keyed state, watermarks, TTL, backpressure, and corrections handled?
+- **Security:** are sensitive data movements avoided and tenant/residency boundaries enforced?
+- **Observability:** have scan/shuffle/spill bytes, CPU, memory, p95/p99, and end-to-end time been measured?
+- **Testing:** do baseline and optimized plans match identically on the same snapshot/rules?
 
-**Kết luận:** Đưa phép xử lý tới gần dữ liệu **khi phù hợp** nghĩa là **giảm chuyển dữ liệu không cần thiết nhưng giữ nguyên hợp đồng nghiệp vụ**. Partition pruning, predicate/projection pushdown, local aggregation và colocated/broadcast join có thể giúp giảm scan, shuffle và áp lực network. Tuy nhiên, không phải mọi lọc/join/aggregate đều đẩy xuống an toàn: lựa chọn còn phụ thuộc **grain, revision, thứ tự, khóa join, source cut, cardinality, CPU/I/O tại nguồn, bảo mật và cơ chế retry/commit**. Trong DATA_PROCESSING, một pipeline Java Collections/Stream API, batch, streaming hoặc xử lý phân tán tốt là pipeline đặt **phép tính đúng vào ranh giới đúng**, đo chi phí thực tế và kiểm chứng rằng tối ưu hiệu năng không thay đổi kết quả.
+**Conclusion:** Pushing processing near data **when appropriate** means **cutting unnecessary data movement while keeping business contracts intact**. Partition pruning, predicate/projection pushdown, local aggregation, and colocated/broadcast joins can lower scans, shuffles, and network pressure. Yet not every filter, join, or aggregate can safely move down: choices depend on **grain, revisions, ordering, join keys, source cuts, cardinality, source CPU/I/O, security, and retry/commit protocols**. In DATA_PROCESSING, a strong Java Collections/Stream API, batch, streaming, or distributed pipeline places **the right calculation at the right boundary**, measures real costs, and proves that performance tuning never alters results.

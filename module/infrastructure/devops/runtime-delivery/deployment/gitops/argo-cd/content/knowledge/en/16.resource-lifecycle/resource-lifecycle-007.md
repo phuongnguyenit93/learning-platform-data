@@ -1,65 +1,65 @@
-# Lựa chọn xóa foreground, background hoặc giữ workload
+# Choosing Foreground, Background, or Workload Retention on Deletion
 
-Khi kết thúc một Application trong Argo CD, quyết định quan trọng đầu tiên là có muốn dọn workload hay muốn tiếp tục giữ chúng chạy. Nếu cần dọn, foreground và background điều khiển cách truyền yêu cầu xóa đến các quan hệ phụ thuộc; nếu cần giữ, phải chọn non-cascade và chuẩn bị người quản lý tiếp theo.
+When terminating an Application in Argo CD, the first critical decision is whether to clean up workloads or keep them running. To clean up, foreground and background control how deletion requests propagate through dependent relationships; to keep them, choose non-cascade and prepare the next manager.
 
-Ba lựa chọn không đơn thuần tương ứng với “chậm”, “nhanh” và “an toàn”. Foreground cung cấp một cách chờ theo quan hệ owner/dependent; background vẫn phải tuân thủ finalizers; non-cascade chấm dứt đối soát của Application nhưng để lại trách nhiệm vận hành. Bài này tập trung chọn phương thức theo mục tiêu, quan sát tiến trình và xác định khi nào có đủ bằng chứng để kết thúc công việc.
+The three options do not simply equate to "slow," "fast," and "safe." Foreground provides a way to wait along owner/dependent relationships; background still honors finalizers; non-cascade ends Application reconciliation while leaving operational responsibility behind. This lesson focuses on selecting a method by goal, observing progress, and determining when sufficient evidence exists to close out the work.
 
-## 1. Mô hình hai tầng xóa
+## 1. Two-Layer Deletion Model
 
-Một Application Argo CD có thể quản lý Deployment và ConfigMap. Deployment controller của Kubernetes tạo ReplicaSet, rồi ReplicaSet controller tạo Pod.
+An Argo CD Application may manage a Deployment and a ConfigMap. The Kubernetes Deployment controller creates a ReplicaSet, and the ReplicaSet controller creates Pods.
 
 ```mermaid
 flowchart TD
-    A[Application Argo CD] -.tracking.-> D[Deployment]
+    A[Argo CD Application] -.tracking.-> D[Deployment]
     A -.tracking.-> C[ConfigMap]
     D -->|ownerReferences| R[ReplicaSet]
     R -->|ownerReferences| P[Pod]
 ```
 
-Đường tracking và đường owner reference có vai trò khác nhau:
+The tracking path and the owner reference path serve different roles:
 
-- Argo CD liên hệ tài nguyên với Application để quản lý trạng thái mong muốn và vòng đời của chúng.
-- Kubernetes sử dụng owner references để xử lý tài nguyên phụ thuộc khi một owner bị xóa.
+- Argo CD associates resources with the Application to manage their desired state and lifecycle.
+- Kubernetes uses owner references to process dependent resources when an owner is deleted.
 
-Không giả định mọi tài nguyên trong cây UI đều có owner reference trực tiếp đến Application. Các tham chiếu owner của Kubernetes gồm tên và UID, cần được đọc trên đối tượng live. [Kubernetes: Owners and Dependents](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/), [Argo CD: Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Do not assume every resource in the UI tree has a direct owner reference to the Application. Kubernetes owner references include name and UID and must be read on live objects. [Kubernetes: Owners and Dependents](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/), [Argo CD: Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-Khi cascade delete Application, application controller xác định các tài nguyên thuộc phạm vi xử lý và gửi yêu cầu xóa đến cluster đích. Propagation policy tiếp tục ảnh hưởng cách Kubernetes dọn dependent của tài nguyên bị xóa. Vì vậy, việc Application mất khỏi UI và việc mọi Pod, volume hoặc tài nguyên ngoài cluster đã được dọn không phải cùng một bằng chứng.
+When cascade-deleting an Application, the application controller identifies resources within scope and sends delete requests to the target cluster. Propagation policy then affects how Kubernetes cleans up dependents of deleted resources. Therefore, the Application disappearing from the UI and all Pods, volumes, or off-cluster assets being cleaned up are not the same piece of evidence.
 
-## 2. Hiểu foreground và background ở tầng Kubernetes
+## 2. Understanding Foreground and Background at the Kubernetes Layer
 
 ### Foreground
 
-Với foreground cascading deletion, owner đi vào trạng thái đang xóa, có `deletionTimestamp` và finalizer foreground của Kubernetes. Owner còn được thấy qua API trong khi garbage collector xử lý các dependent có thể chặn việc xóa owner.
+With foreground cascading deletion, the owner enters a deleting state with `deletionTimestamp` and Kubernetes' foreground finalizer. The owner remains visible via the API while the garbage collector handles dependents that can block owner deletion.
 
-Cần hiểu giới hạn: các dependent có `blockOwnerDeletion=true` và nằm trong cache của garbage collector mới tham gia chặn theo cơ chế này. Không coi foreground là một giao dịch bao trùm mọi đối tượng trong cluster hoặc mọi dịch vụ ngoài Kubernetes. [Kubernetes: Foreground cascading deletion](https://kubernetes.io/docs/concepts/architecture/garbage-collection/#foreground-cascading-deletion).
+Understand the limitation: only dependents with `blockOwnerDeletion=true` present in the garbage collector's cache participate in blocking under this mechanism. Do not treat foreground as a transaction spanning every object in the cluster or every off-Kubernetes service. [Kubernetes: Foreground cascading deletion](https://kubernetes.io/docs/concepts/architecture/garbage-collection/#foreground-cascading-deletion).
 
-Mô hình quan sát:
+Observation model:
 
 ```text
-Yêu cầu xóa owner
-    -> owner đang xóa
-    -> xử lý dependent liên quan
-    -> owner biến mất khi các điều kiện xóa của nó đã hoàn tất
+Owner delete request
+    -> owner deleting
+    -> relevant dependents processed
+    -> owner disappears once its deletion conditions finish
 ```
 
 ### Background
 
-Với background cascading deletion, owner có thể được xóa trước khi dependent được garbage collector dọn xong. Nếu chính owner có finalizer cần hoàn tất, finalizer vẫn có thể giữ nó ở trạng thái đang xóa.
+With background cascading deletion, the owner may be deleted before the garbage collector finishes cleaning up dependents. If the owner itself has finalizers to complete, those finalizers can still hold it in a deleting state.
 
-Background cho phép cách tiến hành bất đồng bộ theo quan hệ phụ thuộc. Nó không vô hiệu hóa finalizer, không bỏ kiểm tra quyền API và không bảo đảm mọi lần xóa sẽ hoàn thành nhanh hơn. [Kubernetes: Background cascading deletion](https://kubernetes.io/docs/concepts/architecture/garbage-collection/#background-cascading-deletion).
+Background enables asynchronous progress along dependent relationships. It does not disable finalizers, skip API permission checks, or guarantee every deletion finishes faster. [Kubernetes: Background cascading deletion](https://kubernetes.io/docs/concepts/architecture/garbage-collection/#background-cascading-deletion).
 
-Mô hình quan sát:
+Observation model:
 
 ```text
-Yêu cầu xóa owner
-    -> owner có thể biến mất
-    -> dependent tiếp tục được dọn
-    -> phải theo dõi riêng phần còn lại
+Owner delete request
+    -> owner may disappear
+    -> dependents continue being cleaned up
+    -> leftovers must be tracked separately
 ```
 
-## 3. Ánh xạ sang Argo CD
+## 3. Mapping to Argo CD
 
-Argo CD sử dụng finalizer để thực hiện dọn tài nguyên khi Application bị xóa:
+Argo CD uses finalizers to perform resource cleanup when an Application is deleted:
 
 ```yaml
 metadata:
@@ -67,7 +67,7 @@ metadata:
     - resources-finalizer.argocd.argoproj.io
 ```
 
-Biến thể background:
+Background variant:
 
 ```yaml
 metadata:
@@ -75,110 +75,110 @@ metadata:
     - resources-finalizer.argocd.argoproj.io/background
 ```
 
-Dùng một lựa chọn phù hợp, không thêm cả hai để mong có thêm mức bảo vệ. Tài liệu Argo CD mô tả finalizer thứ nhất dùng foreground và biến thể `/background` dùng background cho cascading deletion. [Argo CD: About The Deletion Finalizer](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/#about-the-deletion-finalizer).
+Use one appropriate choice; do not add both hoping for extra protection. Argo CD documentation states the first finalizer uses foreground and the `/background` variant uses background for cascading deletion. [Argo CD: About The Deletion Finalizer](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/#about-the-deletion-finalizer).
 
-Các lệnh minh họa thể hiện rõ ý định:
+Illustrative commands expressing clear intent:
 
 ```bash
-# Dọn tài nguyên với foreground propagation
+# Clean up resources with foreground propagation
 argocd app delete example-app --cascade=true --propagation-policy foreground
 
-# Dọn tài nguyên với background propagation
+# Clean up resources with background propagation
 argocd app delete example-app --cascade=true --propagation-policy background
 
-# Giữ workload, xóa đối tượng Application
+# Keep workloads, delete Application object
 argocd app delete example-app --cascade=false
 ```
 
-CLI hiện hành mặc định cascade bật và propagation foreground. `--wait` chờ Application được xóa; nó không phải lời khẳng định độc lập rằng mọi tài nguyên bên ngoài danh sách quản lý đã được dọn. Thực hành bên dưới truyền context, namespace Application và phương thức xóa tường minh. [Argo CD CLI: app delete](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_delete/).
+Current CLI defaults cascade to enabled and propagation to foreground. `--wait` waits for the Application to be deleted; it is not an independent assertion that every resource outside the managed list was cleaned up. The lab below passes context, Application namespace, and deletion method explicitly. [Argo CD CLI: app delete](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_delete/).
 
-### Background không có nghĩa Application luôn biến mất tức thì
+### Background Does Not Mean the Application Always Disappears Instantly
 
-Không được suy trực tiếp từ “Kubernetes có thể xóa owner trước dependent” thành “Application Argo CD chắc chắn mất ngay”. Trong mã nguồn nhánh `stable` được tra cứu, application controller đổi propagation policy của yêu cầu xóa tài nguyên sang background nhưng vẫn kiểm tra các đối tượng managed còn lại trước khi gỡ finalizer cascade. Một tài nguyên managed đang bị giữ bởi finalizer có thể khiến Application tiếp tục chờ. [Mã nguồn chính thức: finalizeApplicationDeletion](https://github.com/argoproj/argo-cd/blob/stable/controller/appcontroller.go).
+Do not infer directly from "Kubernetes can delete an owner before dependents" to "the Argo CD Application definitely disappears immediately." In the inspected `stable` branch source code, the application controller switches resource deletion requests to background propagation policy yet still checks remaining managed objects before removing the cascade finalizer. A managed resource held by a finalizer can keep the Application waiting. [Official source: finalizeApplicationDeletion](https://github.com/argoproj/argo-cd/blob/stable/controller/appcontroller.go).
 
-Đây là điểm cần đối chiếu đúng phiên bản server khi diễn giải mô tả rút gọn trên UI hoặc tài liệu. Hai điều có thể đồng thời đúng:
+This point must be verified against the exact server version when interpreting simplified UI or doc descriptions. Two statements can be true simultaneously:
 
-1. Một Deployment đã biến mất trong background deletion, trong khi Pod phụ thuộc còn đang được dọn.
-2. Application Argo CD vẫn chưa mất vì một ConfigMap được quản lý trực tiếp đang chờ finalizer.
+1. A Deployment vanished under background deletion while dependent Pods are still cleaning up.
+2. The Argo CD Application has not disappeared yet because a directly managed ConfigMap is waiting on a finalizer.
 
-Quyết định vận hành phải dựa trên danh sách đối tượng và điều kiện hoàn tất, không dựa vào giả định thời gian cố định của tên policy.
+Operational decisions must rest on the object list and completion conditions, not fixed timing assumptions from the policy name.
 
-## 4. Giữ workload bằng non-cascade
+## 4. Keeping Workloads with Non-Cascade
 
-Non-cascade phục vụ mục tiêu kết thúc đối tượng Application mà không yêu cầu Argo CD dọn các tài nguyên triển khai theo vòng đời đó.
+Non-cascade serves the goal of terminating the Application object without asking Argo CD to clean up deployed resources under that lifecycle.
 
-Sau khi Application mất:
+After the Application is gone:
 
-- Deployment và các controller Kubernetes vẫn có thể tiếp tục duy trì workload hiện có.
-- Application đã xóa không còn render Git, so sánh drift hoặc sync để phục hồi cấu hình.
-- Các tài nguyên có thể tiếp tục mang tracking metadata cũ; điều đó không chứng minh vẫn có một Application đang hoạt động quản lý chúng.
-- Cần một chủ thể chịu trách nhiệm tiếp theo và kế hoạch dọn hoặc bàn giao rõ ràng.
+- Deployments and Kubernetes controllers can continue maintaining existing workloads.
+- The deleted Application no longer renders Git, compares drift, or syncs to restore configuration.
+- Resources may still carry old tracking metadata; that does not prove an active Application still manages them.
+- A subsequent accountable owner and a clear cleanup or handover plan are required.
 
-Ví dụ, ReplicaSet controller vẫn có thể tạo Pod thay cho một Pod chết, nhưng nếu ai đó sửa số replica của Deployment thì Application đã xóa không còn sửa thay đổi đó về Git. Giữ khả năng tự duy trì của Kubernetes và giữ đối soát GitOps là hai mục tiêu khác nhau.
+For instance, the ReplicaSet controller can still recreate a Pod if one dies, but if someone alters the Deployment's replica count, the deleted Application no longer reconciles that change back to Git. Keeping Kubernetes self-maintenance and keeping GitOps reconciliation are different goals.
 
-Non-cascade thích hợp khi chuyển sang một hệ thống quản lý khác hoặc giữ dịch vụ trong thời gian chuyển tiếp. Nó không tự thực hiện chuyển quyền sở hữu sang Application mới, không cập nhật nguồn cấu hình của đội nhận và không tạo bản sao lưu dữ liệu.
+Non-cascade fits when switching to another management system or keeping a service up during transition. It does not automatically transfer ownership to a new Application, update the receiving team's config source, or back up data.
 
-### Không nhầm với Kubernetes orphan propagation
+### Do Not Confuse with Kubernetes Orphan Propagation
 
 ```bash
 kubectl delete application example-app --cascade=orphan
 ```
 
-Câu lệnh trên áp dụng orphan propagation của Kubernetes cho dependent của đối tượng Application. Nó không tự xử lý finalizer cascade của Argo CD theo ý định non-cascade. Application còn finalizer Argo CD vẫn có thể kích hoạt controller dọn tài nguyên.
+That command applies Kubernetes orphan propagation to dependents of the Application object itself. It does not automatically handle Argo CD's cascade finalizer with non-cascade intent. An Application retaining an Argo CD finalizer can still trigger controller resource cleanup.
 
-Nếu mục tiêu là giữ workload khi xóa Application bằng giao diện Argo CD, chọn non-cascade tường minh và xác minh kết quả ở cluster đích. Nếu phải làm qua Kubernetes API, cần một kế hoạch xử lý đúng các finalizer đang tồn tại; không chép một lệnh xóa toàn bộ finalizers mà chưa đọc ý nghĩa từng key.
+If the goal is keeping workloads when deleting an Application via Argo CD interfaces, select non-cascade explicitly and verify results on the target cluster. If using the Kubernetes API directly, plan proper handling of existing finalizers; do not copy a command deleting all finalizers without reading what each key means.
 
-## 5. Chọn theo mục tiêu và khả năng quan sát
+## 5. Choosing by Goal and Observability
 
-| Tình huống | Lựa chọn thường phù hợp | Điều cần chứng minh |
+| Scenario | Typically Appropriate Choice | What Must Be Proven |
 |---|---|---|
-| Kết thúc môi trường dùng thử và muốn theo dõi việc dọn qua owner/dependent | Cascade foreground | Các đối tượng cần dọn đã mất; phần giữ lại đã được ghi rõ |
-| Dọn một tập workload stateless, có hệ thống theo dõi phần xóa tiếp diễn | Cascade background | Không bỏ sót dependent hoặc tài nguyên còn tính phí sau khi owner mất |
-| Bàn giao dịch vụ đang chạy sang cách quản lý khác | Non-cascade | Workload còn nguyên, Application cũ không được tạo lại, bên nhận đã nhận trách nhiệm |
-| Chỉ muốn tạm ngừng tự sync nhưng vẫn cần Application và thông tin trạng thái | Điều chỉnh sync policy theo nguồn quản lý | Không dùng xóa Application chỉ để tạm ngừng automation |
-| Chỉ bỏ một tài nguyên cũ nhưng tiếp tục quản lý ứng dụng | Sync có prune đúng phạm vi | Không xóa Application để thay cho thay đổi desired state |
-| Application kẹt xóa vì finalizer hoặc thiếu quyền | Điều tra nguyên nhân | Không đổi sang background với kỳ vọng bỏ qua điều kiện dọn |
-| Chưa biết ai sử dụng tài nguyên hoặc có dữ liệu cần giữ | Hoàn thiện inventory và mục tiêu giữ/xóa trước | Có quyết định cụ thể cho tài nguyên liên quan, không đoán bằng tên môi trường |
+| Retiring a trial environment and tracking cleanup via owner/dependent | Cascade foreground | Objects slated for cleanup are gone; retained items are documented |
+| Cleaning up stateless workloads with monitoring for ongoing deletion | Cascade background | No leftover dependents or billable resources remain after owner vanishes |
+| Handing over a running service to another management method | Non-cascade | Workloads intact, old Application not recreated, receiver took accountability |
+| Only pausing auto-sync while keeping Application and status info | Adjust sync policy in authoritative source | Do not delete Application just to pause automation |
+| Removing only one old resource while continuing to manage the app | Sync with prune within exact scope | Do not delete Application in place of changing desired state |
+| Application stuck deleting due to finalizer or missing permissions | Investigate root cause | Do not switch to background expecting it to bypass cleanup conditions |
+| Unknown who uses resources or whether data must be kept | Complete inventory and keep/delete goals first | Specific decision per involved resource; do not guess from environment name |
 
-### Ba ví dụ quyết định
+### Three Decision Examples
 
-**Môi trường preview đã hết hạn.** Deployment và Service chỉ phục vụ nhánh thử, không có dữ liệu cần giữ. Nếu có thể theo dõi đến khi không còn tài nguyên thuộc môi trường, foreground thường dễ liên hệ tiến trình với đối tượng đang xóa. Background cũng có thể phù hợp khi bộ phận vận hành theo dõi phần dọn bất đồng bộ. Cần kiểm tra riêng tài nguyên như load balancer nếu có; mất Service object chưa phải bằng chứng cuối cùng về hệ thống ngoài cluster.
+**Expired preview environment.** Deployment and Service serve a test branch with no data to retain. If you can watch until no environment resources remain, foreground makes it easy to tie progress to the deleting object. Background also fits when operations monitor asynchronous cleanup. Separately check resources such as load balancers if present; losing the Service object is not final proof regarding off-cluster systems.
 
-**Đổi nền tảng quản lý một dịch vụ đang chạy.** Mục tiêu là duy trì workload. Chọn non-cascade, chuẩn bị nguồn cấu hình cho bên nhận, kiểm tra danh tính tài nguyên và chỉ để một chủ thể ghi cấu hình tại một thời điểm. Không bật Application mới trước rồi xóa Application cũ có cascade với hy vọng controller sẽ tự phân biệt ý định bàn giao.
+**Switching management platform for a running service.** The goal is preserving workloads. Pick non-cascade, prepare the receiving party's config source, check resource identities, and allow only one writer at a time. Do not turn on the new Application first and cascade-delete the old one hoping controllers infer handover intent.
 
-**Xóa môi trường có dữ liệu lưu trữ.** Không chọn policy chỉ vì muốn thao tác kết thúc nhanh. Trước hết phải quyết định dữ liệu nào giữ, tài nguyên nào chịu trách nhiệm dọn và ai xác minh khôi phục. Foreground/background mô tả tiến trình xóa; chúng không thể thay cho quyết định retention hay backup.
+**Deleting an environment with stored data.** Do not choose a policy simply to finish faster. First decide which data stays, which resource handles cleanup, and who verifies recovery. Foreground/background describe deletion progress; they cannot replace retention or backup decisions.
 
-## 6. Ba mức bằng chứng hoàn tất
+## 6. Three Levels of Completion Evidence
 
-Một thao tác xóa có thể đã đi qua mức đầu nhưng chưa hoàn tất các mức sau:
+A deletion operation may pass early levels without finishing later ones:
 
-| Mức | Bằng chứng | Chưa chứng minh được điều gì? |
+| Level | Evidence | What It Does Not Prove Yet |
 |---|---|---|
-| 1. Yêu cầu được chấp nhận | CLI/API trả về hoặc có `deletionTimestamp` | Chưa chứng minh đối tượng hay dependent đã mất |
-| 2. Đối tượng Application đã mất | Kubernetes API của cluster quản lý trả `NotFound` đúng namespace/name | Chưa chứng minh toàn bộ tài nguyên ở cluster đích hoặc ngoài cluster đã sạch |
-| 3. Mục tiêu vận hành đã đạt | Inventory đối chiếu: những tài nguyên cần mất đã mất, những tài nguyên cần giữ còn đúng trạng thái | Cần thêm kiểm tra dữ liệu/dịch vụ nếu chúng nằm ngoài inventory Kubernetes |
+| 1. Request accepted | CLI/API returns or `deletionTimestamp` appears | Does not prove object or dependents are gone |
+| 2. Application object gone | Management cluster Kubernetes API returns `NotFound` for exact namespace/name | Does not prove all target-cluster or off-cluster resources are clean |
+| 3. Operational goal achieved | Reconciled inventory: resources to delete are gone, resources to keep remain in proper state | Additional data/service checks needed if outside Kubernetes inventory |
 
-Với non-cascade, mức 3 có nghĩa giữ được tài nguyên đúng ý định và hoàn tất trách nhiệm quản lý tiếp theo. Không áp dụng tiêu chí “không còn gì” cho một thao tác chủ đích giữ workload.
+For non-cascade, level 3 means preserving resources as intended and completing follow-on management responsibility. Do not apply a "nothing remains" criterion to an operation intentionally keeping workloads.
 
-Ghi lại tên và UID trước thay đổi khi cần chứng minh tài nguyên được giữ nguyên. Một Deployment có cùng tên nhưng UID mới là đối tượng được tạo lại, không phải bằng chứng giữ nguyên workload ban đầu.
+Record names and UIDs prior to changes when proving resources stayed intact. A Deployment with the same name but a new UID is a recreated object, not evidence the original workload remained untouched.
 
-## 7. Thực hành quan sát ba phương thức trong môi trường cô lập
+## 7. Lab: Observing Three Methods in an Isolated Environment
 
-Lab dùng một Deployment không cung cấp dịch vụ thật và một ConfigMap có **finalizer giả lập riêng của bài**. Finalizer này cố ý tạo điểm chờ quan sát; không có công việc dọn hệ thống ngoài cluster phía sau nó. Bài sẽ gỡ đúng key giả lập sau khi đã quan sát, không thao tác các finalizer của hệ thống.
+The lab uses a Deployment serving no real traffic and a ConfigMap with a **lesson-specific dummy finalizer**. This finalizer intentionally creates an observable wait point; there is no off-cluster cleanup behind it. The exercise removes only that dummy key after observation, without touching system finalizers.
 
-Có thể chạy một trường hợp trước. Muốn so sánh cả ba, tạo ba Application riêng với namespace đích khác nhau:
+You can run one case first. To compare all three, create three separate Applications with distinct target namespaces:
 
-| Trường hợp | Tên Application | Namespace đích |
+| Case | Application Name | Target Namespace |
 |---|---|---|
 | Foreground | `delete-foreground-lab` | `delete-foreground-lab` |
 | Background | `delete-background-lab` | `delete-background-lab` |
-| Giữ workload | `delete-keep-lab` | `delete-keep-lab` |
+| Keep workload | `delete-keep-lab` | `delete-keep-lab` |
 
-Mỗi namespace đã được chuẩn bị riêng, không có workload hoặc dữ liệu khác. Application không quản lý Namespace. Không dùng ApplicationSet, Application cha, automated sync, hook, tùy chọn giữ/xác nhận xóa hoặc công cụ khác tự tạo lại Application trong lab.
+Each namespace is provisioned separately with no other workloads or data. Applications do not manage Namespaces. Do not use ApplicationSet, parent Applications, automated sync, hooks, keep/confirm deletion options, or other tools that recreate lab Applications.
 
-### 7.1. Manifest chung trong Git
+### 7.1. Shared Manifests in Git
 
-Đặt hai tài nguyên trong path riêng `lab/delete-policy`. Không ghi namespace vào chúng; mỗi Application đích sẽ dùng namespace đã chỉ định.
+Place two resources in a dedicated path `lab/delete-policy`. Omit namespaces from them; each Application targets its designated namespace.
 
 ```yaml
 apiVersion: apps/v1
@@ -235,13 +235,13 @@ data:
   purpose: "A lab-only finalizer that the learner releases after observation"
 ```
 
-Image pause là ví dụ workload tối thiểu; thay bằng image tương đương đã được phép dùng nếu cluster yêu cầu registry hoặc digest riêng. Tag `3.10` có trong nguồn build pause của Kubernetes; bài không yêu cầu nó là phiên bản mới nhất. [Nguồn Kubernetes pause](https://github.com/kubernetes/kubernetes/blob/v1.31.0/build/pause/Makefile).
+The pause image is a minimal workload example; substitute an approved equivalent image if your cluster requires an internal registry or digest. Tag `3.10` exists in Kubernetes' pause build source; the lesson does not require it to be the latest release. [Kubernetes pause source](https://github.com/kubernetes/kubernetes/blob/v1.31.0/build/pause/Makefile).
 
-Đưa manifest vào Git bằng quy trình commit/push của repository. Nếu admission policy không cho phép finalizer giả lập, bỏ phần quan sát điểm chờ sau khi trao đổi với người phụ trách lab; không thay chính sách toàn cluster để vượt qua giới hạn đó.
+Push manifests into Git via the repository's commit/push workflow. If admission policies forbid the dummy finalizer, skip observing the wait point after coordinating with the lab instructor; do not alter cluster-wide policies to bypass that restriction.
 
-### 7.2. Application mẫu
+### 7.2. Sample Application
 
-Lưu manifest Application ngoài path `lab/delete-policy`. Ví dụ foreground:
+Save Application manifests outside `lab/delete-policy`. Foreground example:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -263,11 +263,11 @@ spec:
   syncPolicy: {}
 ```
 
-Thay URL, project và cluster đăng ký theo môi trường thực tế. Để thử trường hợp khác, đổi cả tên Application và destination namespace theo bảng. Ba Application có thể dùng cùng path vì danh tính tài nguyên đích nằm trong ba namespace khác nhau. Không cho hai Application cùng khai báo các tài nguyên này trong một namespace.
+Substitute URL, project, and registered cluster per your environment. To test another case, change both Application name and destination namespace per the table. All three Applications can share the same path because target resource identities reside in three distinct namespaces. Never let two Applications declare these resources in the same namespace.
 
-### 7.3. Khởi tạo biến và đọc baseline
+### 7.3. Initialize Variables and Read Baseline
 
-Các ví dụ dùng Bash:
+Examples use Bash:
 
 ```bash
 CONTROL_CONTEXT=training-control
@@ -275,7 +275,7 @@ TARGET_CONTEXT=training-target
 ARGO_CONTEXT=training-argocd
 APP_NAMESPACE=argocd
 
-# Ví dụ đang quan sát foreground; đổi cả hai cho trường hợp khác
+# Example observing foreground; change both for other cases
 APP=delete-foreground-lab
 TARGET_NAMESPACE=delete-foreground-lab
 
@@ -287,9 +287,9 @@ kubectl --context "$CONTROL_CONTEXT" -n "$APP_NAMESPACE" \
   get application "$APP" -o yaml
 ```
 
-Xác nhận `CONTROL_CONTEXT` là cluster chứa Application, `TARGET_CONTEXT` là cluster đích và `ARGO_CONTEXT` là server Argo CD tương ứng. Kiểm tra owner references, finalizers, sync policy, repository, revision và destination của Application live.
+Confirm `CONTROL_CONTEXT` is the cluster hosting Applications, `TARGET_CONTEXT` is the target cluster, and `ARGO_CONTEXT` is the corresponding Argo CD server. Inspect owner references, finalizers, sync policy, repository, revision, and destination of the live Application.
 
-Sync và chờ baseline:
+Sync and wait for baseline:
 
 ```bash
 argocd app diff "$APP" --app-namespace "$APP_NAMESPACE" \
@@ -302,7 +302,7 @@ kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   rollout status deployment/deletion-demo --timeout=120s
 ```
 
-Đọc diff để chắc rằng chỉ hai tài nguyên trực tiếp được quản lý. Nếu `app diff` báo có khác biệt, cần phân biệt exit code báo diff với lỗi đọc hoặc render. Chỉ tiếp tục khi Deployment hoạt động và ConfigMap có đúng finalizer giả lập.
+Read the diff to confirm only two resources are directly managed. If `app diff` reports differences, distinguish difference exit codes from read or render errors. Proceed only once the Deployment is running and the ConfigMap has the expected dummy finalizer.
 
 ```bash
 kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
@@ -314,11 +314,11 @@ kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   -o custom-columns=KIND:.kind,NAME:.metadata.name,UID:.metadata.uid,DELETING:.metadata.deletionTimestamp
 ```
 
-Đọc `ownerReferences` của ReplicaSet và Pod để nối chuỗi với Deployment. Nhãn lab chỉ là cách thu hẹp truy vấn; UID và owner references giải thích quan hệ thực tế. Ghi lại thời điểm quan sát, UID Deployment và UID ConfigMap.
+Read `ownerReferences` of the ReplicaSet and Pod to trace the chain back to the Deployment. The lab label merely narrows the query; UIDs and owner references explain actual relationships. Record observation timestamp, Deployment UID, and ConfigMap UID.
 
-### 7.4. Foreground: quan sát điểm chờ
+### 7.4. Foreground: Observe the Wait Point
 
-Chỉ dùng Application foreground của bảng:
+Use only the foreground Application from the table:
 
 ```bash
 argocd app delete "$APP" --cascade=true \
@@ -326,7 +326,7 @@ argocd app delete "$APP" --cascade=true \
   --app-namespace "$APP_NAMESPACE" --argocd-context "$ARGO_CONTEXT"
 ```
 
-Không thêm `--wait` ở bước này để có thể đọc tiến trình ngay sau khi yêu cầu được gửi. Nếu CLI vẫn đang chờ ở môi trường cụ thể, dùng một terminal khác cho các lệnh quan sát. Đọc tên Application trong lời nhắc trước khi xác nhận.
+Omit `--wait` here so you can inspect progress right after submitting the request. If the CLI still waits in your environment, use a second terminal for observation commands. Read the Application name in the prompt before confirming.
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$APP_NAMESPACE" \
@@ -340,13 +340,13 @@ kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   -l training.example.com/lab=delete-policy
 ```
 
-ConfigMap `deletion-observer` sẽ chờ finalizer giả lập khi đã được yêu cầu xóa. Application có thể vẫn tồn tại trong tiến trình dọn. Deployment và các dependent có thể đã mất nhanh hoặc đang kết thúc; không yêu cầu một snapshot bắt buộc phải thấy mọi cấp đồng thời `Terminating`.
+ConfigMap `deletion-observer` will wait on the dummy finalizer once requested for deletion. The Application may still exist during cleanup. The Deployment and its dependents may disappear quickly or be terminating; do not require a snapshot catching every layer `Terminating` simultaneously.
 
-Điều cần giải thích là: có yêu cầu xóa, nhưng một tài nguyên managed vẫn chưa hoàn tất. Đừng ghi kết quả “xóa xong” chỉ vì lệnh CLI đã trả về.
+What matters to explain is: deletion was requested, yet one managed resource has not finished. Do not record "deletion complete" just because the CLI command returned.
 
-### 7.5. Background: quan sát cùng điểm chờ
+### 7.5. Background: Observe the Same Wait Point
 
-Bắt đầu từ baseline độc lập của Application `delete-background-lab`, đổi đúng `APP` và `TARGET_NAMESPACE`, rồi:
+Start from an independent baseline of Application `delete-background-lab`, switch both `APP` and `TARGET_NAMESPACE`, then run:
 
 ```bash
 argocd app delete "$APP" --cascade=true \
@@ -354,22 +354,22 @@ argocd app delete "$APP" --cascade=true \
   --app-namespace "$APP_NAMESPACE" --argocd-context "$ARGO_CONTEXT"
 ```
 
-Đọc Application, ConfigMap, Deployment, ReplicaSet và Pod bằng các lệnh quan sát ở trên. Kiểm tra finalizer propagation của Application nếu đối tượng còn tồn tại. ConfigMap giả lập vẫn có thể giữ Application trong tiến trình dọn dù policy là background.
+Inspect Application, ConfigMap, Deployment, ReplicaSet, and Pod using the observation commands above. Check the Application's propagation finalizer if the object still exists. The dummy ConfigMap can still hold the Application in cleanup even with background policy.
 
-Đối với Deployment, owner có thể mất trong khi garbage collector còn xử lý dependent. Ở cluster lab nhanh, cả chuỗi có thể mất trước lần đọc đầu tiên; đó không phải lỗi của bài. Không tạo kết luận “foreground nhanh hơn/background nhanh hơn” từ một lần đo với hai đối tượng nhỏ.
+For the Deployment, the owner may vanish while the garbage collector still cleans up dependents. On a fast lab cluster, the entire chain may vanish before the first read; that is not an exercise failure. Do not draw conclusions like "foreground is faster/background is faster" from one measurement on two small objects.
 
-Kết quả có giá trị là xác nhận background không bỏ qua finalizer trên tài nguyên managed, và tiêu chí dọn cuối cùng vẫn cần đọc ở cluster đích.
+The valuable result is confirming background does not bypass finalizers on managed resources, and final cleanup criteria still require reading the target cluster.
 
-### 7.6. Gỡ đúng finalizer giả lập để hoàn tất hai nhánh cascade
+### 7.6. Remove Only the Dummy Finalizer to Complete Both Cascade Branches
 
-Chỉ thực hiện cho đúng ConfigMap của trường hợp lab đã yêu cầu xóa. Trước hết xác nhận:
+Perform this only for the exact ConfigMap of a lab case already requested for deletion. First verify:
 
-- Application, context và namespace đang đọc là của trường hợp đó.
-- ConfigMap có `deletionTimestamp`.
-- Finalizers của ConfigMap chỉ có `training.example.com/cleanup-required`.
-- Đây là finalizer do bài học tạo, không có công việc dọn ngoài cluster đang bị bỏ qua.
+- The Application, context, and namespace being read belong to that case.
+- The ConfigMap has `deletionTimestamp`.
+- The ConfigMap's finalizers contain only `training.example.com/cleanup-required`.
+- This is a lesson-created finalizer with no off-cluster cleanup work being skipped.
 
-Đọc lại:
+Read again:
 
 ```bash
 kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
@@ -377,7 +377,7 @@ kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   -o jsonpath='{.metadata.deletionTimestamp}{"\n"}{.metadata.finalizers}{"\n"}'
 ```
 
-Gỡ đúng key bằng JSON Patch có điều kiện kiểm tra toàn bộ danh sách hiện tại:
+Remove only that key using a conditional JSON Patch checking the entire current list:
 
 ```bash
 kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
@@ -385,9 +385,9 @@ kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   -p='[{"op":"test","path":"/metadata/finalizers","value":["training.example.com/cleanup-required"]},{"op":"remove","path":"/metadata/finalizers/0"}]'
 ```
 
-Nếu phép `test` thất bại, dừng lại và đọc trạng thái mới; không đổi lệnh thành gán toàn bộ finalizers bằng rỗng. Nếu đối tượng đã mất thì xác minh đúng danh tính trước khi coi công việc hoàn tất. Việc gỡ key ở lab này hợp lệ vì ta đã hiểu và chủ động hoàn tất mục đích giả lập của nó. Không áp dụng công thức cho finalizer lưu trữ, cloud resource hoặc operator trong production.
+If the `test` fails, stop and read the latest state; do not switch to setting all finalizers to empty. If the object is already gone, verify identity before considering the task done. Removing the key in this lab is valid because we understand and intentionally fulfill its simulated purpose. Do not apply this recipe to storage, cloud resource, or operator finalizers in production.
 
-Chờ có giới hạn rồi đọc tài nguyên còn lại:
+Wait with a timeout and inspect remaining resources:
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$APP_NAMESPACE" \
@@ -398,18 +398,18 @@ kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   -l training.example.com/lab=delete-policy
 ```
 
-Kỳ vọng Application đã mất và không còn tài nguyên lab trong namespace của nhánh cascade. Nếu còn đối tượng, ghi lại kind/name/UID/deletionTimestamp/finalizers; điều tra trước khi lặp xóa hoặc thay policy.
+Expect the Application to be gone and no lab resources remaining in that cascade branch's namespace. If objects remain, record kind/name/UID/deletionTimestamp/finalizers; investigate before repeating deletion or changing policy.
 
-### 7.7. Non-cascade: giữ baseline
+### 7.7. Non-Cascade: Preserve the Baseline
 
-Bắt đầu từ Application `delete-keep-lab` và namespace tương ứng đã sync baseline:
+Start from Application `delete-keep-lab` and its corresponding namespace synced to baseline:
 
 ```bash
 argocd app delete "$APP" --cascade=false --wait \
   --app-namespace "$APP_NAMESPACE" --argocd-context "$ARGO_CONTEXT"
 ```
 
-Sau đó:
+Afterward:
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$APP_NAMESPACE" \
@@ -421,11 +421,11 @@ kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   -o custom-columns=KIND:.kind,NAME:.metadata.name,UID:.metadata.uid,DELETING:.metadata.deletionTimestamp
 ```
 
-Kỳ vọng Application trả `NotFound`, Deployment và ConfigMap vẫn còn với UID baseline, không có `deletionTimestamp` do thao tác non-cascade. Pod có thể thay đổi vì các sự kiện Kubernetes độc lập; nếu xảy ra, đọc events và owner references để giải thích thay vì gán tất cả thay đổi cho Argo CD.
+Expect the Application to return `NotFound`, while Deployment and ConfigMap remain with baseline UIDs and no `deletionTimestamp` from the non-cascade operation. Pods may change due to independent Kubernetes events; if that happens, check events and owner references to explain it rather than attributing every change to Argo CD.
 
-ConfigMap ở nhánh này còn finalizer giả lập nhưng chưa bị yêu cầu xóa. Khi kết thúc lab, đọc lại đúng ConfigMap và gỡ riêng key giả lập bằng phép patch có `test` ở trên. Application đã không còn nên nó không sync lại key từ Git.
+The ConfigMap in this branch still carries the dummy finalizer but was never requested for deletion. When finishing the lab, re-read that ConfigMap and remove only the dummy key via the `test`-guarded patch above. Since the Application is gone, it will not sync the key back from Git.
 
-Nếu muốn dọn tài nguyên đã giữ, xác nhận lại đúng namespace lab và xóa hai tài nguyên trực tiếp bằng danh tính cụ thể:
+To clean up retained resources, reconfirm the exact lab namespace and delete both resources directly by specific identity:
 
 ```bash
 kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
@@ -435,71 +435,71 @@ kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   delete configmap deletion-observer
 ```
 
-Không xóa cả namespace như cách thay thế cho việc kiểm tra tài nguyên còn lại. Cập nhật manifest bootstrap theo quy trình repository để Application lab không bị ai đó tạo lại ngoài ý muốn.
+Do not delete the whole namespace as a substitute for inspecting remaining resources. Update bootstrap manifests per repository process so nobody accidentally recreates the lab Application.
 
-### 7.8. Phiếu kết quả
+### 7.8. Results Sheet
 
-| Dữ liệu ghi lại | Mục đích |
+| Recorded Data | Purpose |
 |---|---|
-| Phiên bản server Argo CD và Kubernetes | Giải thích khác biệt triển khai |
-| Application namespace/name, destination cluster/namespace | Chứng minh đúng phạm vi |
-| Revision baseline và danh sách tài nguyên | Phân biệt thay đổi Git với thao tác xóa |
-| Policy yêu cầu và finalizer Application quan sát được | Đối chiếu ý định với cơ chế thực tế |
-| Thời điểm yêu cầu, UID, deletionTimestamp của đối tượng | Mô tả tiến trình thay vì đoán từ UI |
-| Đối tượng còn khi ConfigMap giả lập chờ | Chứng minh finalizer vẫn có tác dụng |
-| Inventory sau cùng hoặc inventory giữ lại | Kết luận theo đúng mục tiêu từng nhánh |
+| Argo CD server and Kubernetes versions | Explain implementation differences |
+| Application namespace/name, destination cluster/namespace | Prove exact scope |
+| Baseline revision and resource list | Separate Git changes from deletion actions |
+| Requested policy and observed Application finalizer | Compare intent with actual mechanism |
+| Request timestamp, UID, object deletionTimestamp | Describe progress instead of guessing from UI |
+| Remaining objects while dummy ConfigMap waited | Prove finalizer still took effect |
+| Final inventory or retained inventory | Conclude per each branch's goal |
 
-## 8. Bàn giao khi giữ workload
+## 8. Handover When Retaining Workloads
 
-Một lần non-cascade delete có kết quả kỹ thuật đúng vẫn chưa đủ cho một lần bàn giao vận hành. Chuẩn bị tối thiểu:
+A technically successful non-cascade delete is not yet enough for an operational handover. Minimum preparation:
 
-1. **Xác định nguồn sinh Application.** Nếu ApplicationSet, Application cha hoặc bootstrap vẫn sinh nó, xử lý nguồn đó theo thiết kế để tránh tái tạo ngoài ý muốn.
-2. **Ghi nhận inventory.** Lưu danh tính, UID, namespace, tracking method, cấu hình retention và tài nguyên liên quan ngoài cluster nếu có.
-3. **Chốt nguồn cấu hình tiếp theo.** Đội nhận cần biết manifest hoặc công cụ nào trở thành nguồn mong muốn sau thời điểm bàn giao.
-4. **Chỉ định một chủ thể ghi.** Tránh hai Application hoặc hai hệ thống cùng áp dụng cấu hình trái nhau lên cùng tài nguyên.
-5. **Kiểm tra diff trước khi nhận quản lý.** Đặc biệt chú ý selector, immutable fields, dữ liệu và các tùy chọn replace/force có thể tái tạo đối tượng.
-6. **Xác minh sau bàn giao.** Workload phục vụ đúng, đối soát mới hoạt động, và công cụ cũ không tái tạo hoặc dọn lại tài nguyên.
+1. **Identify the Application generator.** If an ApplicationSet, parent Application, or bootstrap still generates it, handle that source by design to prevent unwanted recreation.
+2. **Record inventory.** Save identities, UIDs, namespaces, tracking method, retention configs, and off-cluster assets if any.
+3. **Establish the next config source.** The receiving team needs to know which manifests or tools become the desired source after handover.
+4. **Designate a single writer.** Avoid two Applications or systems applying conflicting configs to the same resources.
+5. **Inspect diff before adoption.** Pay special attention to selectors, immutable fields, data, and replace/force options that could recreate objects.
+6. **Verify post-handover.** Workloads serve properly, new reconciliation works, and the old tool does not recreate or clean up resources.
 
-Không tự sửa tracking annotation để tuyên bố việc bàn giao đã xong. Cần thiết kế nhận quản lý phù hợp phiên bản và hệ thống đích, có bằng chứng về trạng thái mong muốn và các thay đổi dự kiến.
+Do not manually edit tracking annotations to declare handover finished. Design adoption appropriate for the target version and system, with evidence of desired state and expected changes.
 
-Với ApplicationSet, `spec.syncPolicy.preserveResourcesOnDeletion` là một cơ chế liên quan đến việc không thêm finalizer dọn tài nguyên vào Application sinh ra. Nó không tương đương thao tác bàn giao tất cả tài nguyên hiện có; vẫn cần kiểm tra owner references và finalizers thực tế. [Argo CD: Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
+With ApplicationSet, `spec.syncPolicy.preserveResourcesOnDeletion` is a mechanism tied to omitting resource deletion finalizers on generated Applications. It is not equivalent to handing over all existing resources; still inspect actual owner references and finalizers. [Argo CD: Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
 
-## 9. Điều tra khi tiến trình không như dự kiến
+## 9. Investigating When Progress Deviates from Expectations
 
-| Triệu chứng | Hướng đọc bằng chứng |
+| Symptom | Evidence Reading Direction |
 |---|---|
-| Background mà Application vẫn `Terminating` | Managed object nào còn? Có finalizer, xác nhận xóa, lỗi quyền hoặc kết nối không? |
-| Foreground chờ lâu | Owner/dependent nào đang chặn? `blockOwnerDeletion` và finalizer của đối tượng đó là gì? |
-| Application mất nhưng Pod còn | Pod là dependent đang được dọn, hay thuộc controller khác? Đọc UID và owner references |
-| Non-cascade nhưng workload mất | Có Namespace/owner/controller khác xóa? Có luồng automation khác không? Kiểm tra events và audit nếu có |
-| Application xuất hiện lại | Đọc ApplicationSet, Application cha hoặc nguồn bootstrap đã biết; sửa đúng nguồn |
-| CLI/API báo `Forbidden` | Kiểm tra quyền của chủ thể yêu cầu và credentials ở cluster đích |
-| Muốn đổi policy sau khi đã gửi delete | Đọc trạng thái thực tế; không coi đổi metadata là thao tác đảo ngược các yêu cầu xóa đã gửi |
+| Background chosen, yet Application stays `Terminating` | Which managed objects remain? Any finalizers, delete confirmation, permission errors, or connectivity issues? |
+| Foreground waits a long time | Which owner/dependent is blocking? What are `blockOwnerDeletion` and that object's finalizers? |
+| Application gone, yet Pods remain | Are Pods dependents still cleaning up, or owned by another controller? Check UIDs and owner references |
+| Non-cascade chosen, yet workloads disappeared | Did another Namespace/owner/controller delete them? Another automation flow? Inspect events and audit if available |
+| Application reappears | Check ApplicationSet, parent Application, or known bootstrap sources; fix the right source |
+| CLI/API reports `Forbidden` | Check requester permissions and target cluster credentials |
+| Want to change policy after sending delete | Inspect actual state; do not treat metadata edits as reversing already-sent delete requests |
 
-Finalizer là điều kiện để controller hoàn tất công việc trước khi Kubernetes xóa đối tượng. Sau khi `deletionTimestamp` đã được đặt, không thể đơn giản xóa timestamp để phục hồi đối tượng như trước. Nếu đối tượng đã mất, tạo lại sẽ là đối tượng mới, cần kiểm tra dữ liệu và tác động đi kèm. [Kubernetes: Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
+A finalizer is a condition allowing a controller to finish work before Kubernetes deletes an object. Once `deletionTimestamp` is set, you cannot simply clear the timestamp to restore the object as before. If the object is gone, recreating yields a new object, requiring checks on data and side effects. [Kubernetes: Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
 
-Một quy trình sự cố tốt phải nói rõ phần nào đã xóa và phần nào còn chờ. “Chuyển sang background để thoát kẹt” không phải một giả thuyết đầy đủ nếu chưa chỉ ra điều kiện nào đang chặn và vì sao propagation policy sẽ thay đổi điều kiện đó.
+A good incident workflow specifies what was deleted and what is still waiting. "Switch to background to get unstuck" is not a complete hypothesis unless you identify which condition is blocking and why propagation policy would alter that condition.
 
-## 10. Tự kiểm tra quyết định
+## 10. Decision Self-Check
 
-**1. Muốn dọn môi trường nhưng cần kiểm tra các tài nguyên trước khi kết thúc phiếu vận hành, có bắt buộc foreground mới kiểm tra được không?**
+**1. You want to clean up an environment while inspecting resources before closing the ticket; is foreground mandatory to verify them?**
 
-Không. Cả hai phương thức cascade đều cần kiểm tra inventory sau cùng. Foreground hữu ích cho cách chờ qua owner/dependent, còn background cần theo dõi phần dọn tiếp diễn; lựa chọn phụ thuộc quy trình và khả năng quan sát.
+No. Both cascade methods require checking the final inventory. Foreground helps wait along owner/dependent chains, whereas background requires monitoring ongoing cleanup; choice depends on workflow and observability.
 
-**2. Background có bỏ qua finalizer của một Custom Resource đang dọn cloud database không?**
+**2. Does background bypass a Custom Resource finalizer cleaning up a cloud database?**
 
-Không. Cần hiểu controller và công việc dọn của tài nguyên đó. Thời điểm owner Kubernetes mất và trạng thái database ngoài cluster là các bằng chứng khác nhau.
+No. You must understand that resource's controller and cleanup job. When the Kubernetes owner disappears and the state of the off-cluster database are separate pieces of evidence.
 
-**3. Sau non-cascade, một Pod chết được ReplicaSet tạo lại. Có thể kết luận Argo CD vẫn self-heal không?**
+**3. After non-cascade, a dead Pod gets recreated by a ReplicaSet. Can you conclude Argo CD still self-heals?**
 
-Không. Đó có thể là hoạt động bình thường của Kubernetes controller. Phải phân biệt duy trì replica với đối soát GitOps của Application.
+No. That can be normal Kubernetes controller behavior. Distinguish replica maintenance from GitOps reconciliation by the Application.
 
-**4. Có thể dùng `kubectl delete application --cascade=orphan` thay cho lựa chọn non-cascade của Argo CD mà không đọc finalizer không?**
+**4. Can you use `kubectl delete application --cascade=orphan` instead of Argo CD non-cascade without reading finalizers?**
 
-Không. Kubernetes orphan propagation và finalizer dọn tài nguyên Argo CD nằm ở hai tầng khác nhau.
+No. Kubernetes orphan propagation and the Argo CD resource cleanup finalizer operate at two different layers.
 
-**5. Application đã `NotFound`, có đủ kết luận không còn tài nguyên tính phí ngoài cluster không?**
+**5. The Application returns `NotFound`; is that enough to conclude no billable off-cluster resources remain?**
 
-Không. Cần đối chiếu inventory và hệ thống cung cấp tài nguyên liên quan. Tên propagation policy không thay thế bằng chứng dọn thực tế.
+No. Reconcile inventory and the provisioning systems involved. A propagation policy name does not replace actual cleanup evidence.
 
-Lựa chọn đúng bắt đầu từ trạng thái cuối cần đạt: dọn workload, dọn bất đồng bộ có theo dõi, hay giữ workload và bàn giao. Sau đó chọn cơ chế tương ứng, ghi rõ phạm vi và kiểm tra cả cluster quản lý lẫn cluster đích để kết luận.
+The right choice begins with the target end state: clean up workloads, clean up asynchronously with monitoring, or keep workloads and hand over. Then pick the matching mechanism, document scope, and inspect both management and target clusters to conclude.

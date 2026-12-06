@@ -1,44 +1,44 @@
-# Auditing và ý nghĩa của thời điểm tạo hoặc sửa
+# Auditing and the Real Meaning of Creation and Modification Timestamps
 
-> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — ứng dụng Java truy cập các mô hình NoSQL document, key-value, wide-column và graph bằng MongoDB, Redis, Cassandra, Neo4j; thiết kế thao tác đọc/ghi, đánh giá chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi.  
-> **Chương:** Spring Data MongoDB. Bài này làm rõ **Spring Data auditing** và ý nghĩa thực sự của các thời điểm `createdAt`/`updatedAt`, người tạo/người sửa, giới hạn của callback, quy tắc đồng thời và khả năng truy vết khi thay đổi dữ liệu.
+> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — Java applications accessing NoSQL document, key-value, wide-column, and graph models via MongoDB, Redis, Cassandra, and Neo4j; designing read/write operations, evaluating indexes, consistency, transactions, scalability, and error handling.  
+> **Chapter:** Spring Data MongoDB. This lesson clarifies **Spring Data auditing** and the true meaning of `createdAt`/`updatedAt` timestamps, creator/modifier actors, callback limitations, concurrency rules, and data-change traceability.
 
-Một document đơn hàng có `createdAt = 2026-11-29T02:00:00Z` và `updatedAt = 2026-11-29T02:10:00Z`. Từ hai giá trị đó, có thể kết luận **lúc nào mã Java đã ghi bản tạo/sửa theo cơ chế auditing được cấu hình**; nhưng **không thể tự kết luận** lúc khách hàng đã đặt hàng trên thiết bị, lúc thanh toán thật sự hoàn tất, có bao nhiêu lần sửa, ai đã sửa trường nào hoặc thay đổi đã tới mọi replica hay chưa.
+An order document has `createdAt = 2026-11-29T02:00:00Z` and `updatedAt = 2026-11-29T02:10:00Z`. From those two values, you can infer **when Java code recorded creation/modification via the configured auditing mechanism**; however, you **cannot automatically deduce** when the customer placed the order on their device, when payment actually settled, how many edits occurred, who changed which field, or whether changes reached every replica.
 
-Một sai lầm khác: entity có `@LastModifiedDate`, vì vậy developer tin rằng bất kỳ `MongoTemplate.updateFirst` hay MongoDB bulk update nào cũng tự đổi `updatedAt`. Trên thực tế, update trực tiếp bằng `Update` không đi qua vòng đời chuyển đổi đầy đủ của entity như `save`; cần thiết kế audit fields một cách tường minh cho đường ghi ấy.
+Another common misconception: an entity has `@LastModifiedDate`, so a developer assumes every `MongoTemplate.updateFirst` or MongoDB bulk update automatically updates `updatedAt`. In reality, direct updates via `Update` do not pass through full entity conversion lifecycle callbacks like `save`; audit fields must be designed explicitly for those write paths.
 
-**Câu hỏi xuyên suốt:** “Timestamp này ghi lại **sự kiện nào**, theo **đồng hồ nào**, được tạo ở **đường ghi nào**, và có còn đúng khi retry, migration, failover hoặc xử lý bất đồng bộ không?”
+**Guiding question:** "Which **event** does this timestamp record, on which **clock**, on which **write path**, and does it stay accurate under retries, migrations, failovers, or asynchronous processing?"
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt **creation time**, **last-modified time**, **business event time**, **ingestion time**, **processing time**, **deletion/expiration time** và hiểu tại sao không nên dùng lẫn lộn.
-2. Cấu hình Spring Data MongoDB auditing với `@EnableMongoAuditing`, `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy`, `AuditorAware` và `DateTimeProvider`.
-3. Giải thích được khi nào entity callbacks chạy trong repository/`MongoTemplate.save` và khi nào cần tự đặt timestamp cho update/bulk/raw-driver operations.
-4. Thiết kế kiểu `Instant`/BSON Date, UTC, precision theo millisecond, múi giờ hiển thị và đồng bộ đồng hồ giữa các Java instances.
-5. Dùng `@Version` và cập nhật có điều kiện để bảo vệ cạnh tranh; không nhầm `updatedAt` với version/idempotency key.
-6. Quy định auditing với background jobs, request không xác thực, reactive flows, backfill/migration và soft delete.
-7. Xây test chứng minh timestamp đúng, không bị sửa ngoài ý muốn và vẫn có dấu vết khi retry hoặc cập nhật trực tiếp.
-8. Phân biệt **metadata của trạng thái hiện tại** với **audit trail đầy đủ** cần history/outbox hoặc event riêng.
+1. Distinguish **creation time**, **last-modified time**, **business event time**, **ingestion time**, **processing time**, and **deletion/expiration time**, and understand why they must not be conflated.
+2. Configure Spring Data MongoDB auditing with `@EnableMongoAuditing`, `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy`, `AuditorAware`, and `DateTimeProvider`.
+3. Explain when entity callbacks run in repositories/`MongoTemplate.save` and when timestamps must be set manually for updates/bulk/raw-driver operations.
+4. Design `Instant`/BSON Date usage, UTC, millisecond precision, display timezones, and clock synchronization across Java instances.
+5. Use `@Version` and conditional updates to guard concurrency; never mistake `updatedAt` for a version or idempotency key.
+6. Specify auditing policies for background jobs, unauthenticated requests, reactive flows, backfills/migrations, and soft deletes.
+7. Write tests proving timestamps are accurate, not unexpectedly mutated, and traceable across retries or direct updates.
+8. Distinguish **current-state metadata** from a **full audit trail** requiring history/outbox collections or dedicated events.
 
-## 2. Thời gian nào đang được ghi nhận?
+## 2. Which Time Is Being Recorded?
 
-Trong một hệ thống NoSQL, có thể tồn tại nhiều mốc thời gian cùng liên quan tới một đơn hàng:
+In a NoSQL system, multiple timestamps can relate to a single order:
 
-| Field | Câu hỏi trả lời | Ai/thành phần nào nên tạo? | Có đồng nghĩa `createdAt`/`updatedAt`? |
+| Field | Question It Answers | Who/Which Component Should Set It? | Equivalent to `createdAt`/`updatedAt`? |
 | --- | --- | --- | --- |
-| `createdAt` | Document/aggregate này được tạo lần đầu trong kho ứng dụng lúc nào? | Persistence auditing hoặc service nguồn sự thật theo hợp đồng | **Có**, nếu đó là định nghĩa của hệ |
-| `updatedAt` | Lần thay đổi cuối cùng được ghi nhận của aggregate theo policy là khi nào? | Đường ghi của source of truth | **Có**, nhưng phải định nghĩa “thay đổi” |
-| `orderedAt` | Khách hàng thực hiện hành vi đặt hàng theo mốc nghiệp vụ nào? | Order service/event nguồn, có xác minh | Không |
-| `paidAt` | Thanh toán được xác nhận lúc nào? | Payment domain theo event đã xác thực | Không |
-| `sourceOccurredAt` | Sự kiện phát sinh ở nguồn ngoài lúc nào? | Hệ nguồn hoặc producer | Không |
-| `ingestedAt` | Hệ hiện tại nhận dữ liệu lúc nào? | Ingestion service | Không |
-| `processedAt` | Worker xử lý bản ghi lúc nào? | Consumer/worker | Không |
-| `deletedAt` | Yêu cầu soft delete có hiệu lực lúc nào? | Lệnh xóa nghiệp vụ | Không |
-| `expiresAt` | Dữ liệu được dự kiến hết hạn lúc nào? | Retention/TTL policy | Không |
+| `createdAt` | When was this document/aggregate first created in the app store? | Persistence auditing or authoritative source service per contract | **Yes**, if that is the system definition |
+| `updatedAt` | When was the last recorded change to the aggregate per policy? | Source-of-truth write path | **Yes**, provided "change" is defined |
+| `orderedAt` | When did the customer place the order as a business timestamp? | Order service/source event, validated | No |
+| `paidAt` | When was payment confirmed? | Payment domain from verified event | No |
+| `sourceOccurredAt` | When did the event occur in an upstream external system? | Upstream system or producer | No |
+| `ingestedAt` | When did the current system receive the record? | Ingestion service | No |
+| `processedAt` | When did a worker process the record? | Consumer/worker | No |
+| `deletedAt` | When did a soft-delete request take effect? | Business delete command | No |
+| `expiresAt` | When is the data scheduled to expire? | Retention/TTL policy | No |
 
-Một schema tốt có thể chứa cả hai thời điểm sau:
+A well-designed schema might hold both kinds of timestamps:
 
 ```json
 {
@@ -51,53 +51,53 @@ Một schema tốt có thể chứa cả hai thời điểm sau:
 }
 ```
 
-Đây là **JSON minh họa cho API**; trong MongoDB, các timestamp tương ứng nên được lưu dưới **BSON Date**, không phải tự động hiểu mọi chuỗi ISO là Date. `createdAt` diễn đạt thời điểm hệ ghi nhận aggregate, `paidAt` diễn đạt sự kiện thanh toán: không được thay `paidAt` bằng `updatedAt` chỉ vì chúng có thể gần nhau.
+This is **illustrative API JSON**; in MongoDB, timestamps should be persisted as **BSON Date**, not assumed to be Dates just because ISO strings appear. `createdAt` marks when the system persisted the aggregate, while `paidAt` marks the payment event: never replace `paidAt` with `updatedAt` simply because they happened close together.
 
-### 2.1. Nêu rõ ý nghĩa của “tạo”
+### 2.1. Clarifying What "Created" Means
 
-“Tạo” có thể là:
+"Creation" could refer to:
 
-- Tạo entity Java bằng constructor.
-- Nhận request `POST`.
-- Lần đầu lưu document thành công trong MongoDB.
-- Lúc bản ghi được đồng bộ từ một hệ cũ.
-- Lúc order thật sự phát sinh ở hệ nguồn.
+- Instantiating the Java entity via a constructor.
+- Receiving the `POST` request.
+- First successfully inserting the document in MongoDB.
+- When the record was synced from a legacy system.
+- When the order originally occurred in an upstream system.
 
-Các mốc này không nhất thiết trùng nhau. **Spring Data `@CreatedDate` chủ yếu gắn với vòng đời persistence được framework nhận diện là tạo mới**, chứ không phải thời điểm constructor được gọi hay lúc khách hàng nhấn nút. Nếu dữ liệu được backfill từ hệ cũ, cần quyết định riêng `originalCreatedAt` và `importedAt`; đừng làm mất nguồn gốc bằng cách gán mọi record cũ `createdAt = now` mà không mô tả quy ước.
+These moments need not match. **Spring Data `@CreatedDate` is primarily tied to the persistence lifecycle recognized by the framework as a new creation**, not constructor invocation or button click time. When backfilling legacy records, separate `originalCreatedAt` from `importedAt`; avoid erasing provenance by setting `createdAt = now` on every old record without documenting the convention.
 
-### 2.2. Nêu rõ ý nghĩa của “sửa”
+### 2.2. Clarifying What "Modified" Means
 
-Một chính sách có thể coi mọi lần `save` là một lần cập nhật, kể cả khi không thay đổi field nghiệp vụ. Chính sách khác chỉ tính `updatedAt` khi **business state** thực sự thay đổi. Hãy chọn một trong hai và áp dụng thống nhất.
+One policy treats every `save` as an update, even if no business field changed. Another updates `updatedAt` only when **business state** actually changes. Pick one policy and enforce it consistently.
 
-Đặc biệt, những hành động sau chưa chắc được xem như cùng một loại “sửa”:
+In particular, these actions may not represent the same kind of "modification":
 
-- Cập nhật `status` từ PENDING thành PAID.
-- Đọc dữ liệu và lưu lại đúng snapshot cũ.
-- Worker đồng bộ một projection hoặc chỉ tăng số lần đọc.
-- Backfill trường kỹ thuật `schemaVersion`.
-- Chuyển cấu trúc index hoặc sửa metadata không liên quan document.
-- Retry cùng request đã được xử lý trước đó.
+- Changing `status` from PENDING to PAID.
+- Reading a document and saving the exact same snapshot back.
+- A worker syncing a projection or incrementing a view counter.
+- Backfilling a technical `schemaVersion` field.
+- Rebuilding indexes or modifying unrelated metadata.
+- Retrying an identical request that was already processed.
 
-Nếu `updatedAt` phục vụ “thời điểm business state cuối cùng thay đổi”, các lệnh no-op và retry phải được xử lý theo chính sách; annotation không tự suy ra ý định nghiệp vụ.
+If `updatedAt` means "last time business state changed", no-ops and retries must follow that policy; annotations cannot infer business intent.
 
-## 3. Auditing của Spring Data MongoDB thực sự cung cấp gì?
+## 3. What Does Spring Data MongoDB Auditing Actually Provide?
 
-Spring Data MongoDB có cơ chế **auditing metadata** cho entity được quản lý thông qua mapping layer. Các annotation thường dùng:
+Spring Data MongoDB offers **auditing metadata** for entities managed through the mapping layer. Common annotations:
 
-| Annotation/cơ chế | Tác dụng | Điều kiện cần nhớ |
+| Annotation / Mechanism | Effect | Conditions to Remember |
 | --- | --- | --- |
-| `@CreatedDate` | Điền timestamp khi entity được nhận diện là mới và có auditing | Không tự xác định thời điểm sự kiện kinh doanh trong quá khứ |
-| `@LastModifiedDate` | Điền timestamp khi entity được ghi theo đường auditing | Với cấu hình thường dùng, cũng có thể được điền ở lần tạo đầu |
-| `@CreatedBy` | Điền identity người/hệ tạo bản ghi | Cần `AuditorAware<T>` hoặc cơ chế xác định actor phù hợp |
-| `@LastModifiedBy` | Điền identity tác nhân sửa gần nhất | Actor phải đi theo đúng request/job context |
-| `@EnableMongoAuditing` | Kích hoạt cơ chế auditing khi cấu hình Spring Data MongoDB | Không phải cờ khiến mọi MongoDB command đều được audit |
-| `AuditorAware<T>` | Cung cấp actor hiện tại cho synchronous auditing | Không tự có actor đúng trong thread background |
-| `DateTimeProvider` | Cung cấp thời điểm auditing, có thể test/kiểm soát clock | Nếu không cấu hình riêng, framework dùng provider mặc định |
-| `@Version` | Optimistic locking theo version | **Không** thay thế audit trail; ngăn stale write theo đúng đường ghi |
+| `@CreatedDate` | Populates timestamp when entity is detected as new with auditing enabled | Does not determine past business event times |
+| `@LastModifiedDate` | Populates timestamp when entity is saved through audited path | Under typical config, also populated on initial creation |
+| `@CreatedBy` | Populates creator identity | Requires `AuditorAware<T>` or equivalent actor provider |
+| `@LastModifiedBy` | Populates last modifier identity | Actor must follow the active request/job context |
+| `@EnableMongoAuditing` | Enables auditing in Spring Data MongoDB configuration | Not a flag auditing every raw MongoDB command |
+| `AuditorAware<T>` | Supplies current actor for synchronous auditing | Does not automatically carry actors into background threads |
+| `DateTimeProvider` | Supplies current time for auditing, testable/controllable clock | Defaults to framework provider if unconfigured |
+| `@Version` | Version-based optimistic locking | **Does not** replace an audit trail; blocks stale writes on supported paths |
 
-**Auditing entity metadata không phải lịch sử bất biến.** Một document chỉ giữ `createdBy` và `updatedBy` mới nhất; nó không cho biết các lần sửa trước hoặc giá trị cũ. Nếu yêu cầu điều tra “ai thay đổi số tiền từ 100 thành 900?”, cần audit event/history có cấu trúc và độ bền riêng.
+**Entity auditing metadata is not an immutable change history.** A document retains only the latest `createdBy` and `updatedBy`; it does not show earlier edits or prior values. To investigate "who changed amount from 100 to 900?", you need structured, durable audit events or history records.
 
-### 3.1. Vòng đời điển hình
+### 3.1. Typical Lifecycle
 
 ```mermaid
 sequenceDiagram
@@ -106,23 +106,23 @@ sequenceDiagram
     participant R as Spring Data Repository
     participant A as Auditing callback
     participant M as MongoDB
-    C->>S: Tạo đơn với business ID
-    S->>R: save(entity mới)
+    C->>S: Create order with business ID
+    S->>R: save(new entity)
     R->>A: Before-convert lifecycle
     A->>A: CreatedDate, LastModifiedDate, actor
-    R->>M: Insert theo mapping và version
+    R->>M: Insert with mapping and version
     M-->>R: Acknowledgement
-    R-->>S: Entity đã lưu
-    S-->>C: Phản hồi theo hợp đồng
+    R-->>S: Saved entity
+    S-->>C: Response per contract
 ```
 
-Đây là một **luồng khái niệm cho entity save/insert đi qua mapping và auditing đã bật**; thứ tự nội bộ/các callback chính xác có thể khác theo phiên bản Spring Data. Timestamp thường được gán **trong JVM trước khi lệnh ghi hoàn tất**, nên `createdAt`/`updatedAt` không phải timestamp commit do MongoDB cấp, cũng không tự chứng minh ghi đã được ACK hoặc tồn tại sau failover. Không suy rằng `MongoTemplate.updateFirst`/raw driver nhất định gọi cùng chuỗi callback.
+This is a **conceptual flow for entity save/insert passing through enabled mapping and auditing**; exact internal ordering/callbacks can vary by Spring Data version. Timestamps are typically assigned **inside the JVM before the write completes**, so `createdAt`/`updatedAt` are not MongoDB commit timestamps and do not prove the write was ACKed or survived a failover. Never assume `MongoTemplate.updateFirst` or the raw driver invokes the same callback chain.
 
-## 4. Cấu hình ứng dụng: kích hoạt auditing có chủ đích
+## 4. Application Configuration: Enabling Auditing Intentionally
 
-Với ứng dụng Spring Boot, dependency căn bản cho MongoDB là `spring-boot-starter-data-mongodb`. Cần cấu hình URI, TLS, database, credential và pool theo môi trường; không hardcode secrets trong repository. Phiên bản của Spring Boot và Spring Data MongoDB phải tương thích nhau.
+In Spring Boot, the baseline dependency is `spring-boot-starter-data-mongodb`. Configure URIs, TLS, database, credentials, and pools per environment; never hardcode secrets in the repository. Spring Boot and Spring Data MongoDB versions must be compatible.
 
-Cấu hình auditing synchronous với người dùng Spring Security:
+Synchronous auditing setup with Spring Security users:
 
 ```java
 import java.time.Clock;
@@ -167,29 +167,29 @@ public class MongoAuditConfig {
 }
 ```
 
-Ý nghĩa:
+Explanation:
 
-1. `@EnableMongoAuditing` kích hoạt hỗ trợ auditing trong cấu hình Spring Data MongoDB.
-2. `AuditorAware<String>` trả về actor nếu request có authentication hợp lệ; anonymous không tự được ghi như người dùng thật.
-3. `DateTimeProvider` lấy thời gian từ `Clock` để test có thể thay bằng clock cố định/điều khiển được.
-4. `auditorAwareRef` và `dateTimeProviderRef` nêu rõ bean nào được dùng, tránh nhầm khi ứng dụng có nhiều provider.
-5. Configuration trên dùng **synchronous `AuditorAware`**, phù hợp repository/`MongoTemplate` đồng bộ; stack reactive có cách cung cấp actor/context riêng.
+1. `@EnableMongoAuditing` activates auditing support in Spring Data MongoDB configuration.
+2. `AuditorAware<String>` returns the actor when the request holds valid authentication; anonymous sessions are not recorded as real users.
+3. `DateTimeProvider` reads time from `Clock` so tests can substitute a fixed/controllable clock.
+4. `auditorAwareRef` and `dateTimeProviderRef` explicitly name beans, avoiding ambiguity if multiple providers exist.
+5. This configuration uses **synchronous `AuditorAware`**, matching synchronous repositories/`MongoTemplate`; reactive stacks have separate actor/context mechanisms.
 
-Đoạn cấu hình không bao gồm cấu hình HTTP authorization. **Tên actor không phải bằng chứng pháp lý được xác thực chỉ vì lấy từ một string**: cần nguồn xác thực đáng tin cậy và kiểm tra quyền trước khi viết dữ liệu.
+This snippet omits HTTP authorization rules. **An actor name is not verified forensic proof merely because it comes from a string**: rely on trusted authentication sources and enforce permissions before writing data.
 
-### 4.1. Nếu không cần thông tin người sửa?
+### 4.1. What If Actor Info Is Not Needed?
 
-Có thể chỉ khai báo `@CreatedDate`/`@LastModifiedDate` và kích hoạt auditing theo cấu hình thích hợp. Actor fields sẽ không tự có người dùng nếu không có provider. Đừng điền mặc định `"admin"` để che giấu việc thiếu context: như vậy audit metadata trở thành bằng chứng sai.
+You can declare only `@CreatedDate`/`@LastModifiedDate` and enable auditing with an appropriate config. Actor fields stay unset if no provider exists. Never fill in a fake default like `"admin"` to mask missing context: that turns audit metadata into false evidence.
 
-### 4.2. Nếu đang chạy job nền hoặc consumer?
+### 4.2. What About Background Jobs or Consumers?
 
-Thread xử lý message không nhất thiết có `SecurityContext` từ HTTP request. Nên xác định **actor có ý nghĩa rõ** như `system:expiry-job`, `service:billing-consumer` hay người được ủy quyền, và chủ động truyền/truy xuất nó trong execution context. Ghi thêm `operationId`/`jobId` và nguồn dữ liệu nếu cần truy vết.
+Threads processing messages do not automatically inherit `SecurityContext` from an HTTP request. Define **clear meaningful actors** like `system:expiry-job`, `service:billing-consumer`, or a delegated principal, and pass/resolve them explicitly in the execution context. Record `operationId`/`jobId` and data sources when traceability is needed.
 
-Đừng tự propagate một security context cũ sang worker bất đồng bộ rồi ghi nhầm người dùng là tác nhân của batch job. Với dữ liệu đa tenant, audit actor cần được lấy cùng ngữ cảnh tenant đáng tin cậy và không tiết lộ thông tin chéo tenant.
+Never blindly propagate an old security context into an async worker and misattribute a batch job to an end user. For multi-tenant data, derive audit actors alongside trusted tenant context and avoid leaking cross-tenant details.
 
-## 5. Đánh dấu entity với @CreatedDate, @LastModifiedDate và @Version
+## 5. Annotating Entities with `@CreatedDate`, `@LastModifiedDate`, and `@Version`
 
-Một entity đơn hàng có timestamp, actor và version:
+An order entity with timestamps, actors, and version:
 
 ```java
 import java.time.Instant;
@@ -226,7 +226,7 @@ public class OrderDocument {
     private Long version;
 
     protected OrderDocument() {
-        // Cho mapping framework.
+        // For mapping framework.
     }
 
     public OrderDocument(String id, String tenantId, String status) {
@@ -248,9 +248,9 @@ public class OrderDocument {
 }
 ```
 
-`@Id` chỉ ra ID được map tới `_id` trong MongoDB. `@Version` là một version riêng, **không phải** timestamp. Dùng `Long` (nullable) giúp Spring Data xác định entity mới theo quy tắc is-new phù hợp khi version chưa khởi tạo; cần hiểu cơ chế này khi import document có `_id` cố định.
+`@Id` marks the ID mapped to `_id` in MongoDB. `@Version` is a dedicated version field, **not** a timestamp. Using nullable `Long` helps Spring Data evaluate entity newness properly when version is uninitialized; understand this behavior when importing documents with fixed `_id`s.
 
-### 5.1. Repository và thao tác tạo/sửa
+### 5.1. Repository and Create/Update Operations
 
 ```java
 import java.util.Optional;
@@ -266,17 +266,17 @@ public interface OrderRepository
 }
 ```
 
-Code service minh họa:
+Illustrative service code:
 
 ```java
 OrderDocument created = repository.save(
     new OrderDocument("ord-104", "tenant-a", "PENDING")
 );
 
-// Auditing được bật và đi qua entity lifecycle.
-// created.getCreatedAt() có timestamp tạo theo provider.
-// created.getUpdatedAt() cũng có thể được điền ở lần tạo đầu
-// theo chính sách modifyOnCreate mặc định của auditing.
+// Auditing is enabled and runs through the entity lifecycle.
+// created.getCreatedAt() holds the creation timestamp from provider.
+// created.getUpdatedAt() may also be populated on first creation
+// per default auditing modifyOnCreate policy.
 
 OrderDocument current = repository
     .findByIdAndTenantId("ord-104", "tenant-a")
@@ -285,61 +285,61 @@ OrderDocument current = repository
 current.setStatus("PAID");
 OrderDocument saved = repository.save(current);
 
-// saved.getCreatedAt() vẫn biểu diễn thời điểm tạo.
-// saved.getUpdatedAt() biểu diễn lần save theo policy.
-// saved.getVersion() phản ánh optimistic locking.
+// saved.getCreatedAt() still reflects the creation time.
+// saved.getUpdatedAt() reflects the save time per policy.
+// saved.getVersion() reflects optimistic locking.
 ```
 
-Các biến `repository` và kết nối Spring được inject từ ứng dụng. Code phải chạy trong một luồng có actor context phù hợp để `createdBy`/`updatedBy` có giá trị.
+The `repository` and Spring connections are injected by the application. This code must run with an appropriate actor context so `createdBy`/`updatedBy` populate.
 
-**Không so sánh bằng giả định `updatedAt > createdAt`:** Hai thao tác sát nhau có thể rơi vào cùng một mili giây sau khi lưu BSON Date, hoặc clock bị điều chỉnh. Muốn xác định thứ tự commit/xung đột, dùng `version` hoặc cơ chế transaction/sequence tương ứng, không dựa duy nhất trên timestamp.
+**Never rely on `updatedAt > createdAt`:** two back-to-back operations can land in the same millisecond once stored as BSON Date, or clocks may adjust. To determine commit order or conflicts, use `version` or transactions/sequences—not timestamps alone.
 
-### 5.2. @LastModifiedDate khi entity vừa mới được tạo
+### 5.2. `@LastModifiedDate` on Initial Creation
 
-Cấu hình auditing mặc định thường **điền cả last-modified metadata ở lần tạo đầu**, tùy tùy chọn `modifyOnCreate` của phiên bản/cấu hình. Một API không nên mặc định `updatedAt = null` cho document chưa từng sửa nếu không định nghĩa rõ và cấu hình kiểm chứng điều đó.
+Default auditing setups commonly **populate last-modified metadata on initial creation as well**, controlled by the `modifyOnCreate` setting depending on version/configuration. An API must not assume `updatedAt = null` on an unedited document unless explicitly specified, configured, and tested.
 
-Hai hợp đồng đều có thể hợp lý:
+Either contract can be reasonable:
 
-- **Hợp đồng A:** `createdAt` và `updatedAt` đều có ngay sau create, thể hiện lần ghi gần nhất của entity.
-- **Hợp đồng B:** `updatedAt` chỉ có sau thay đổi kể từ lần tạo đầu, cần chính sách/customization tương ứng.
+- **Contract A:** both `createdAt` and `updatedAt` are set on create, showing the latest write.
+- **Contract B:** `updatedAt` is set only on edits subsequent to creation, requiring explicit configuration/customization.
 
-Chọn một hợp đồng, viết test và đảm bảo toàn bộ writer tuân thủ.
+Choose one contract, test it, and ensure all writers adhere to it.
 
-## 6. Khi nào auditing tự động chạy và khi nào không?
+## 6. When Does Auditing Run Automatically, and When Does It Not?
 
-Đây là phần dễ gây dữ liệu không nhất quán nhất.
+This is the top source of inconsistent audit data.
 
-| Đường ghi | Entity auditing tự động? | Điều cần thiết kế |
+| Write Path | Automatic Entity Auditing? | What Must Be Designed |
 | --- | --- | --- |
-| `MongoRepository.save(entity)` | **Có**, khi auditing được bật và entity được hỗ trợ | Is-new, actor provider, timestamp, version |
-| `MongoRepository.insert(entity)` | **Có** qua lifecycle mapping thích hợp | Chỉ insert, không upsert; ID/unique constraints |
-| `MongoTemplate.save(entity)` | **Có** cho entity callback của template | Save có thể replace dữ liệu, optimistic locking |
-| `MongoTemplate.insert(entity)` | **Có** qua entity lifecycle thích hợp | Audit creation |
-| `MongoTemplate.updateFirst(query, update, type)` | **Không dựa vào entity auditing callbacks để tự cập nhật audit fields** | Tự thêm `updatedAt`/`updatedBy`, bảo vệ version |
-| `MongoTemplate.updateMulti(...)` | Không tự suy ngày sửa cho từng record như entity save | Audit explicit và giới hạn phạm vi |
-| `MongoTemplate.findAndModify(query, update, ...)` | Không coi là save entity có auditing tự động | Kiểm tra update definition và kết quả |
-| Bulk operations | Không mặc nhiên gọi callback entity cho mỗi mutation | Audit explicit, matched count và recovery |
-| MongoDB Java Sync Driver trực tiếp | **Không** đi qua Spring Data auditing | Ứng dụng/DB operation tự ghi metadata |
-| `mongosh` script/migration | **Không** đi qua Spring callback của JVM | Chọn migration timestamp, preserve history |
-| Thao tác ghi của dịch vụ khác | Chỉ nếu dịch vụ đó tự tuân thủ hợp đồng | Schema/audit contract liên dịch vụ |
+| `MongoRepository.save(entity)` | **Yes**, when auditing is enabled and entity is supported | Is-new detection, actor provider, timestamp, version |
+| `MongoRepository.insert(entity)` | **Yes**, via appropriate mapping lifecycle | Insert only, no upsert; ID/unique constraints |
+| `MongoTemplate.save(entity)` | **Yes**, via template entity callbacks | Save may replace data; optimistic locking |
+| `MongoTemplate.insert(entity)` | **Yes**, via appropriate entity lifecycle | Audit creation |
+| `MongoTemplate.updateFirst(query, update, type)` | **Do not rely on entity auditing callbacks to update audit fields automatically** | Explicitly set `updatedAt`/`updatedBy`, protect version |
+| `MongoTemplate.updateMulti(...)` | Does not automatically populate modified date per record like entity save | Explicit audit and bounded scope |
+| `MongoTemplate.findAndModify(query, update, ...)` | Not treated as an auto-audited entity save | Verify update definition and outcome |
+| Bulk operations | Do not by default invoke entity callbacks per mutation | Explicit audit, matched counts, and recovery |
+| Direct MongoDB Java Sync Driver | **No**, bypasses Spring Data auditing | Application/DB command sets metadata manually |
+| `mongosh` scripts/migrations | **No**, outside JVM Spring callbacks | Choose migration timestamps, preserve history |
+| Writes by another service | Only if that service obeys the same contract | Cross-service schema/audit contract |
 
-Cách nói đúng: **annotation thể hiện metadata của entity cho những đường thao tác mà framework quản lý**, không phải trigger ở server MongoDB. Nếu một admin script chạy `db.orders.updateMany(...)`, Spring Data không được thông báo để tự điền `updatedAt`.
+The accurate mental model: **annotations represent entity metadata for framework-managed operations**, not server-side triggers in MongoDB. If an admin script runs `db.orders.updateMany(...)`, Spring Data is never notified to fill in `updatedAt`.
 
-### 6.1. Vấn đề “một API, hai đường ghi”
+### 6.1. The "One API, Two Write Paths" Problem
 
-Ví dụ:
+For example:
 
 ```text
 A: repository.save(order)        -> audited updatedAt
-B: template.updateFirst(...)     -> updatedAt có thể giữ giá trị cũ
-C: mongosh updateMany(...)       -> updatedAt không đổi nếu script không đặt
+B: template.updateFirst(...)     -> updatedAt may retain stale value
+C: mongosh updateMany(...)       -> updatedAt unchanged unless script sets it
 ```
 
-Khi dashboard lọc “document được sửa trong 24 giờ”, dữ liệu do B/C sửa có thể **bị bỏ sót**. Muốn `updatedAt` phản ánh mọi ghi, phải thiết lập quy tắc cho **mọi writer**, không chỉ thêm annotation vào class.
+When a dashboard filters "documents modified in the last 24 hours", records edited by B or C can **be missed**. For `updatedAt` to reflect every write, rules must cover **every writer**, not just entity annotations.
 
-## 7. Cập nhật từng phần: tự ghi audit fields có điều kiện
+## 7. Partial Updates: Setting Audit Fields Explicitly and Conditionally
 
-Giả sử API yêu cầu chuyển đơn từ PENDING sang PAID. Muốn tránh replace cả document, dùng `MongoTemplate.updateFirst` với các field thay đổi rõ ràng.
+Suppose an API transitions an order from PENDING to PAID. To avoid replacing the whole document, use `MongoTemplate.updateFirst` naming modified fields explicitly.
 
 ```java
 import java.time.Clock;
@@ -351,8 +351,8 @@ import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 
-// Các biến template, clock, tenantId, orderId, actor,
-// expectedVersion được truyền/inject từ service.
+// template, clock, tenantId, orderId, actor, expectedVersion
+// are passed/injected from the service.
 Instant now = Instant.now(clock);
 
 Query query = Query.query(
@@ -374,24 +374,24 @@ UpdateResult outcome = mongoTemplate.updateFirst(
 );
 
 if (outcome.getMatchedCount() != 1) {
-    // Không có order, status khác PENDING hoặc version đã đổi.
+    // Missing order, status not PENDING, or version changed.
     throw new IllegalStateException("Not found or conflict");
 }
 ```
 
-Những điểm bắt buộc:
+Mandatory points:
 
-1. `tenantId` được lấy từ ngữ cảnh truy cập tin cậy, không lấy tùy ý từ request body.
-2. Điều kiện `status = PENDING` và `version = expectedVersion` được kiểm tra **ngay trong một update nguyên tử trên document**.
-3. Chỉ cập nhật `status`, `paidAt`, `updatedAt`, `updatedBy` và `version`; không ghi đè các field khác.
-4. `createdAt`/`createdBy` **không được đổi**. Nếu có nhiều writer, cùng một quy tắc là bắt buộc.
-5. Với version được khai báo trực tiếp trong `Update` như trên, tránh phụ thuộc vào cách framework tự tăng version khi `@Version` tồn tại. **Không tăng version hai lần.**
-6. Nếu cần lấy document mới ngay sau ghi, cân nhắc `findAndModify` với `ReturnDocument.AFTER` hoặc một cách lấy kết quả có điều kiện; vẫn phải tự đặt audit fields.
-7. Nếu thao tác cần đúng một request mỗi `operationId`, còn phải có idempotency ledger/unique key; `updatedAt` không ngăn retry tăng state lần nữa.
+1. `tenantId` comes from a trusted access context, never blindly from the request body.
+2. `status = PENDING` and `version = expectedVersion` are checked **inside a single atomic update on the document**.
+3. Only `status`, `paidAt`, `updatedAt`, `updatedBy`, and `version` are updated; unrelated fields remain untouched.
+4. `createdAt`/`createdBy` **are never altered**. Every writer must obey the same rule.
+5. With version incremented explicitly in `Update`, avoid relying on automatic version increments when `@Version` exists. **Never increment version twice.**
+6. If the updated document is needed immediately, consider `findAndModify` with `ReturnDocument.AFTER` or a conditional readback; still set audit fields explicitly.
+7. If the operation must execute at most once per `operationId`, add an idempotency ledger/unique key; `updatedAt` does not stop retries from reapplying state changes.
 
-### 7.1. Dùng thời gian ứng dụng hay thời gian server?
+### 7.1. Using Application Time vs. Server Time
 
-Với `Instant.now(clock)`, timestamp đến từ **đồng hồ instance Java**. Có thể chọn MongoDB operator `$currentDate` để ghi thời điểm theo **đồng hồ của MongoDB server** ở đường update:
+With `Instant.now(clock)`, timestamps come from the **Java instance clock**. Alternatively, MongoDB's `$currentDate` operator records timestamps from the **MongoDB server clock** during updates:
 
 ```java
 Update update = new Update()
@@ -400,11 +400,11 @@ Update update = new Update()
     .inc("version", 1);
 ```
 
-Ở ví dụ thứ hai, cần thiết kế riêng `updatedBy` và `paidAt` theo yêu cầu nghiệp vụ. **Không coi thời gian server tự động là mốc thứ tự toàn cục tuyệt đối** giữa nhiều node, shard hoặc vùng. Dùng đồng hồ nào phải là chính sách nhất quán; nếu một số writer dùng Java clock, số khác dùng DB server clock, ý nghĩa của `updatedAt` có thể lệch trong cùng collection.
+In the second approach, still handle `updatedBy` and `paidAt` per business rules. **Do not treat server time as an absolute global ordering clock** across nodes, shards, or regions. Pick one clock policy consistently; if some writers use the Java clock and others use the DB server clock, `updatedAt` meanings can skew within the same collection.
 
-### 7.2. Khi cần “chỉ sửa nếu thực sự thay đổi”
+### 7.2. When You Need "Update Only If Actually Changed"
 
-Một `save` có thể vẫn cập nhật `updatedAt` dù nội dung nghiệp vụ không đổi. Với cập nhật trực tiếp, có thể thêm điều kiện trạng thái để ngăn no-op:
+Calling `save` can update `updatedAt` even when business content is unchanged. With direct updates, you can add a state predicate to skip no-ops:
 
 ```java
 Query query = Query.query(
@@ -418,43 +418,43 @@ Update update = new Update()
     .set("updatedAt", Instant.now(clock));
 ```
 
-Đây là **minh họa điều kiện no-op**, không phải cách chuyển trạng thái đủ an toàn nếu chỉ một số trạng thái được phép đi tới PAID. Với nghiệp vụ thanh toán, điều kiện `status=PENDING`, version, operationId và trạng thái thanh toán được xác nhận thường quan trọng hơn.
+This **illustrates a no-op guard**, not a sufficient state transition if only certain prior statuses may transition to PAID. For payment flows, `status=PENDING`, version, operationId, and confirmed payment status are normally far more important.
 
-## 8. @Version bảo vệ lost update; updatedAt không nên dùng làm CAS duy nhất
+## 8. `@Version` Prevents Lost Updates; Do Not Use `updatedAt` as the Sole CAS
 
-Hai client có thể cùng đọc entity version 7:
+Two clients can read version 7 concurrently:
 
 ```text
 T0: name=Lan, status=PENDING, version=7, updatedAt=T0
-A đọc phiên bản 7
-B đọc phiên bản 7
-B đổi status=PAID, save -> version=8
-A vẫn giữ snapshot cũ, sửa name=Mai, save
+A reads version 7
+B reads version 7
+B sets status=PAID, saves -> version=8
+A still holds stale snapshot, edits name=Mai, saves
 ```
 
-Nếu repository dùng `@Version` qua đường save được hỗ trợ, thao tác A stale sẽ không âm thầm ghi đè bản mới; ứng dụng nhận lỗi optimistic locking theo semantics của framework và phải xử lý conflict. Tránh vô tình tạo một replacement document từ DTO thiếu field rồi `save` làm mất giá trị khác.
+If the repository uses `@Version` via a supported save path, A's stale operation will not silently overwrite the new version; the application receives an optimistic locking error per framework semantics and must handle the conflict. Avoid building replacement documents from partial DTOs and calling `save`, which wipes unrelated values.
 
-**Tại sao không dùng `updatedAt` như version?**
+**Why not use `updatedAt` as a version?**
 
-- BSON Date lưu thời gian theo **mili giây**, trong khi Java `Instant` có độ chính xác tới nano giây; hai update có thể cùng timestamp lưu.
-- Clock giữa Java instances có thể lệch hoặc bị điều chỉnh.
-- Backfill/migration có thể giữ nguyên `updatedAt` dù có thay đổi cấu trúc dữ liệu.
-- Có writer update trực tiếp không sửa timestamp nếu chưa áp hợp đồng.
-- Timestamp là **metadata về thời gian**, không phải bộ đếm atomic concurrency do database kiểm soát.
+- BSON Date stores **millisecond** resolution while Java `Instant` has nanosecond resolution; two updates can store identical timestamps.
+- Clocks across Java instances can skew or jump.
+- Backfills/migrations may preserve `updatedAt` despite structural data changes.
+- Direct update writers might omit updating timestamps if contracts aren't followed.
+- Timestamps are **temporal metadata**, not database-controlled atomic concurrency counters.
 
-Nên có `@Version` hoặc điều kiện nghiệp vụ/compare-and-set riêng. Nếu tài liệu đòi “ai sửa gần nhất?”, `updatedBy`/audit event hỗ trợ câu hỏi đó; version chỉ giúp phát hiện thay đổi cạnh tranh.
+Use `@Version` or explicit business/CAS conditions. If requirements ask "who edited last?", `updatedBy`/audit events answer that; version detects concurrent modifications.
 
-### 8.1. Không dùng timestamp làm idempotency key
+### 8.1. Do Not Use Timestamps as Idempotency Keys
 
-Gửi lại request sau khi timeout có thể tạo `updatedAt` mới dù business effect đã chạy ở request đầu. Nếu thao tác là tăng điểm, tăng số dư hoặc thêm phần tử mảng, retry không an toàn khi chỉ so `updatedAt`.
+Retrying a request after a timeout can generate a new `updatedAt` even if the business effect ran on the first attempt. For operations incrementing points, adjusting balances, or appending to arrays, retrying based solely on `updatedAt` is unsafe.
 
-Dùng `operationId` ổn định và ràng buộc duy nhất/ledger phù hợp với transaction boundary. Nếu callback transaction có thể retry, **không gọi payment/email bên ngoài callback**. Auditing và idempotency là hai cơ chế giải quyết hai vấn đề khác nhau.
+Use a stable `operationId` and unique constraint/ledger aligned with the transaction boundary. If a transaction callback can retry, **never invoke external payments/emails inside the callback**. Auditing and idempotency solve two distinct problems.
 
-## 9. Mốc thời gian UTC, timezone và độ chính xác BSON Date
+## 9. UTC Timestamps, Timezones, and BSON Date Precision
 
-### 9.1. Ưu tiên Instant cho một thời điểm tuyệt đối
+### 9.1. Prefer `Instant` for Absolute Points in Time
 
-`Instant` trong Java biểu diễn một mốc trên trục thời gian UTC. MongoDB BSON Date biểu diễn số mili giây kể từ epoch. Vì vậy:
+Java's `Instant` represents a point on the UTC timeline. MongoDB's BSON Date represents milliseconds since the Unix epoch. Thus:
 
 ```java
 import java.time.Instant;
@@ -468,15 +468,15 @@ String localText = DateTimeFormatter
     .withZone(ZoneId.of("Asia/Ho_Chi_Minh"))
     .format(persistedInstant);
 
-// Chỉ chuyển sang múi giờ khi hiển thị.
-// Persist giá trị thời điểm, không persist chuỗi đã format theo locale.
+// Convert to a timezone only for display.
+// Persist the instant value, not a locale-formatted string.
 ```
 
-`LocalDateTime` không mang thông tin timezone/offset. Nếu lưu `2026-11-29 09:00` mà không nói timezone, hệ ở quốc gia khác không biết nó có phải cùng một thời điểm với `2026-11-29T02:00:00Z`. Khi API nhận chuỗi thời gian, yêu cầu offset/UTC rõ ràng và validate định dạng.
+`LocalDateTime` carries no timezone or offset. Storing `2026-11-29 09:00` without timezone makes systems in other regions unable to tell whether it equals `2026-11-29T02:00:00Z`. When APIs accept timestamp strings, require explicit offsets/UTC and validate formats.
 
-### 9.2. MongoDB BSON Date có precision mili giây
+### 9.2. MongoDB BSON Date Has Millisecond Precision
 
-Ví dụ:
+Example:
 
 ```java
 Instant original = Instant.parse("2026-11-29T02:00:00.123456789Z");
@@ -484,47 +484,47 @@ Instant atMillis = original.truncatedTo(
     java.time.temporal.ChronoUnit.MILLIS
 );
 
-// Original có 123456789 nanosecond; BSON Date chỉ mang millisecond.
+// Original has 123456789 nanoseconds; BSON Date only stores milliseconds.
 System.out.println(atMillis); // 2026-11-29T02:00:00.123Z
 ```
 
-Trong hệ thực tế, cách map Java time sang BSON phụ thuộc mapping/converter/configuration driver; nhưng **kiểu BSON Date chỉ chứa mili giây**. Đừng viết unit test yêu cầu round-trip giữ nguyên nanosecond. Nếu phải đo thời gian độ phân giải cao trong phân tích sự kiện, cân nhắc thêm sequence hoặc representation riêng; không biến `updatedAt` thành đồng hồ sắp xếp tuyệt đối.
+In real systems, how Java temporal types map to BSON depends on mapping/converters/driver configuration; still, **the BSON Date type only holds milliseconds**. Never write unit tests asserting nanosecond round-trips. If high-resolution event timing matters for analytics, add a sequence number or separate representation; never turn `updatedAt` into an absolute ordering clock.
 
-### 9.3. Đồng bộ đồng hồ nhiều instance
+### 9.3. Clock Synchronization Across Multiple Instances
 
-Một ứng dụng có instance A nhanh 500 ms và instance B chậm 700 ms:
+Suppose instance A runs 500 ms fast and instance B runs 700 ms slow:
 
 ```text
-A tạo document lúc 10:00:00.500 theo clock A
-B cập nhật sau 100 ms thực nhưng ghi 09:59:59.300 theo clock B
-=> updatedAt < createdAt dù thao tác sửa xảy ra sau.
+A creates document at 10:00:00.500 per clock A
+B updates 100 ms later in real time, writing 09:59:59.300 per clock B
+=> updatedAt < createdAt even though the update happened later.
 ```
 
-NTP/chrony và giám sát clock skew giúp giảm lệch, nhưng đồng bộ đồng hồ không tự tạo thứ tự commit toàn cục. Nếu cần sắp xếp các mutation theo quan hệ nhân quả, dùng `version`, sequence/event log hoặc token được thiết kế phù hợp. Với truy vấn danh sách sort theo `updatedAt`, thêm `_id` làm tie-breaker và xác định semantics trong bối cảnh cập nhật đồng thời.
+NTP/chrony and clock-skew monitoring reduce drift, yet clock synchronization never establishes global commit ordering. When ordering mutations causally, use `version`, sequences/event logs, or properly designed tokens. For list queries sorting by `updatedAt`, add `_id` as a tie-breaker and define semantics under concurrent updates.
 
-## 10. Giữ tính bất biến của createdAt và createdBy
+## 10. Keeping `createdAt` and `createdBy` Immutable
 
-Về mặt nghiệp vụ, `createdAt` và `createdBy` thường **chỉ được gán một lần** lúc tạo aggregate và không được người dùng sửa qua PATCH. Nhưng annotation Spring Data **không tự cấm** các writer khác thay chúng.
+In business terms, `createdAt` and `createdBy` should typically be **assigned once** when creating an aggregate and never editable by users via PATCH. Yet Spring Data annotations **do not automatically stop** other writers from mutating them.
 
-Ví dụ sai:
+Wrong example:
 
 ```java
-// Không chấp nhận "createdAt" từ JSON patch của client.
+// Never accept "createdAt" from a client's JSON patch.
 Update patch = new Update()
     .set("createdAt", clientSuppliedValue);
 ```
 
-Hướng an toàn:
+Safe practices:
 
-- DTO request không có `createdAt`, `createdBy`, `updatedAt`, `updatedBy` như field do client quyết định.
-- Cho phép API GET trả metadata phù hợp phân quyền, nhưng bỏ hoặc reject metadata được client gửi vào update.
-- Chỉ đặt created fields khi insert. Với upsert, có thể dùng `$setOnInsert` cho created fields và `$set` cho last-modified fields; xác định rõ schema/unique key.
-- Nếu import dữ liệu lịch sử, dùng một luồng migration có quyền riêng, trường nguồn gốc dữ liệu và đối soát.
-- Định nghĩa chính sách khi tài khoản người tạo bị xóa: actor ID có thể được ẩn danh hóa theo yêu cầu, không tùy tiện làm giả danh tính.
+- Request DTOs exclude `createdAt`, `createdBy`, `updatedAt`, and `updatedBy` as client-controlled fields.
+- Allow GET responses to expose metadata per authorization rules, while ignoring or rejecting audit metadata sent in updates.
+- Set created fields only on insert. For upserts, use `$setOnInsert` for created fields and `$set` for last-modified fields; define clear schemas/unique keys.
+- For historical imports, use a dedicated migration flow with restricted privileges, provenance fields, and reconciliation.
+- Define policies when a creator account is deleted: actor IDs may be anonymized per compliance without fabricating false identities.
 
-### 10.1. Upsert cần phân biệt thời điểm tạo và sửa
+### 10.1. Upserts Must Separate Creation and Modification Times
 
-Ví dụ dùng `MongoTemplate.upsert` khi nghiệp vụ thật sự cho phép “có thì cập nhật, chưa có thì tạo”:
+Example using `MongoTemplate.upsert` when the business genuinely allows "update if present, insert if absent":
 
 ```java
 Instant now = Instant.now(clock);
@@ -546,15 +546,15 @@ var result = mongoTemplate.upsert(
 );
 ```
 
-Cần unique compound index phù hợp trên `tenantId + externalId` để hai request đồng thời không tạo hai đơn hàng logic. `setOnInsert` chỉ được áp dụng khi tạo mới; đừng giả định việc gọi `upsert` tự mang theo entity callback như `repository.save`. Nếu có `@Version` hoặc schema mặc định riêng, phải thiết kế cách khởi tạo/increment version cho đường upsert đúng với provider/framework.
+An appropriate unique compound index on `tenantId + externalId` is needed so concurrent requests do not create two logical orders. `setOnInsert` applies only on insert; never assume calling `upsert` runs entity callbacks like `repository.save`. If `@Version` or schema defaults exist, explicitly handle version initialization/incrementing for upsert paths consistent with the framework.
 
-**Cảnh báo:** `upsert(true)` là một quyết định nghiệp vụ; API “sửa đơn đã tồn tại” không nên bật upsert chỉ để tránh `matchedCount=0` khi version mismatch hoặc sai tenant.
+**Warning:** `upsert(true)` is a business decision; an API meant to "edit an existing order" must never enable upsert just to avoid `matchedCount=0` on version mismatches or wrong tenants.
 
-## 11. Auditing với partial update, bulk update và migration
+## 11. Auditing in Partial Updates, Bulk Updates, and Migrations
 
-### 11.1. Bulk update không phải hàng nghìn lần repository.save
+### 11.1. Bulk Updates Are Not Thousands of `repository.save` Calls
 
-Khi cần đánh dấu 100.000 đơn quá hạn, có thể dùng `updateMulti` hoặc bulk operation để giảm số round-trip; nhưng không kỳ vọng framework tự chạy entity auditing từng bản ghi.
+To expire 100,000 overdue orders, `updateMulti` or bulk operations reduce round trips; however, do not expect the framework to run entity auditing per record automatically.
 
 ```java
 Instant now = Instant.now(clock);
@@ -577,18 +577,18 @@ long matched = result.getMatchedCount();
 long modified = result.getModifiedCount();
 ```
 
-`updateMulti` không tự tạo transaction toàn bộ tập document; từng document có phạm vi atomicity riêng. Nếu job chết giữa chừng, có thể chỉ một phần đã được cập nhật. Khi chạy lại, predicate `status=PENDING` giúp giảm ghi lặp; vẫn phải xét trạng thái cạnh tranh với một payment job vừa thay trạng thái. Nếu tài liệu yêu cầu timestamp riêng cho mỗi record, lấy một `now` cho cả batch là chủ đích **batch processing time**, không phải thời điểm từng record được sửa chính xác tới mili giây.
+`updateMulti` does not create a collection-wide transaction; atomicity is per document. If the job crashes mid-run, only part may be updated. On rerun, the `status=PENDING` predicate prevents re-modifying finished records; still consider races against a concurrent payment job transitioning status. Assigning a single `now` to the batch intentionally records **batch processing time**, not millisecond-exact update time per record.
 
-### 11.2. Migration không nên xóa lịch sử thời gian gốc
+### 11.2. Migrations Should Not Erase Original Temporal History
 
-Giả sử chuyển field `buyerName` sang `displayName`. Nếu chỉ là sửa cấu trúc kỹ thuật, có hai lựa chọn policy:
+Suppose renaming `buyerName` to `displayName`. For purely technical schema updates, two policy options exist:
 
-- **Giữ `updatedAt`:** Chỉ đại diện cho thay đổi nghiệp vụ; migration phải ghi `migratedAt`/`schemaVersion` riêng.
-- **Cập nhật `updatedAt`:** Mọi thay đổi lưu trữ đều được xem là sửa; khi đó danh sách “vừa được chỉnh sửa” có thể bỗng hiển thị hàng triệu bản ghi dù người dùng không tác động.
+- **Preserve `updatedAt`:** reserve it strictly for business changes; record `migratedAt`/`schemaVersion` separately.
+- **Update `updatedAt`:** treat every storage mutation as a modification; note that "recently updated" feeds could suddenly show millions of records untouched by users.
 
-Không có một câu trả lời đúng cho mọi sản phẩm. Cần **định nghĩa trong hợp đồng**, ghi migration ID, version, thời điểm chạy, danh sách field, kế hoạch backfill, và kiểm chứng rằng `createdAt`/`createdBy` không bị ghi đè.
+Neither is universally right for every product. **Document the choice in the contract**, record migration ID, version, run timestamp, affected fields, backfill plan, and verify `createdAt`/`createdBy` remain untouched.
 
-Với dữ liệu import từ hệ cũ:
+For data imported from legacy systems:
 
 ```json
 {
@@ -599,17 +599,17 @@ Với dữ liệu import từ hệ cũ:
 }
 ```
 
-Nếu xác định `createdAt` của MongoDB là **thời điểm import**, giá trị đó không phải thời điểm khách hàng được tạo từ 2024. Nếu business muốn `createdAt` biểu thị creation time gốc, phải import từ nguồn có bằng chứng hoặc đánh dấu unknown thay vì bịa timestamp.
+If MongoDB's `createdAt` is defined as **import time**, it does not reflect when the customer was created in 2024. If the business expects `createdAt` to represent original creation time, import verified timestamps from the source or mark them unknown instead of fabricating dates.
 
-### 11.3. Đường ghi của dịch vụ ngoài Spring
+### 11.3. Write Paths Outside Spring
 
-Một số hệ dùng MongoDB Java Sync Driver trực tiếp, script `mongosh`, ETL hoặc consumer không chạy trong Spring Data. Chúng sẽ không áp dụng `@CreatedDate`/`@LastModifiedDate` trên class trong ứng dụng khác. Cần **hợp đồng schema và writer audit** chung ở ranh giới dữ liệu, chứ không chỉ đặt annotation ở service chính.
+Some components use the MongoDB Java Sync Driver directly, `mongosh` scripts, ETL pipelines, or consumers outside Spring Data. They will not trigger `@CreatedDate`/`@LastModifiedDate` declared in another application's Java classes. Establish a shared **schema and writer audit contract** across data boundaries rather than relying solely on annotations in the primary service.
 
-## 12. Reactive MongoDB auditing và propagation của actor
+## 12. Reactive MongoDB Auditing and Actor Propagation
 
-Khi dùng Spring Data MongoDB Reactive, phải chọn cơ chế auditing **reactive** phù hợp, ví dụ `@EnableReactiveMongoAuditing` cùng `ReactiveAuditorAware<T>` và reactive context. Không mặc định `SecurityContextHolder` kiểu ThreadLocal hoạt động đúng qua mọi operator reactive.
+When using Spring Data MongoDB Reactive, choose the matching **reactive** auditing setup—such as `@EnableReactiveMongoAuditing` with `ReactiveAuditorAware<T>` and reactive context. Never assume ThreadLocal-based `SecurityContextHolder` works reliably across reactive operators.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
 Reactive HTTP request
@@ -620,13 +620,13 @@ Reactive HTTP request
     -> MongoDB reactive driver
 ```
 
-Nếu context bị mất khi chuyển thread hoặc khi job chạy ngoài request, `createdBy`/`updatedBy` có thể thiếu hoặc sai. Cần thử cả đường có người dùng, anonymous, background job và queue consumer. Không lấy actor bằng cách gọi blocking security API bên trong reactive chain rồi hy vọng mọi scheduler cho cùng ThreadLocal.
+If context is dropped across thread hops or when jobs execute outside requests, `createdBy`/`updatedBy` may be missing or wrong. Test authenticated user flows, anonymous flows, background jobs, and queue consumers. Never resolve actors by calling blocking security APIs inside a reactive chain hoping every scheduler shares the same ThreadLocal.
 
-**Không trộn synchronous và reactive auditing như các annotation thần kỳ:** Cả hai cùng biểu diễn metadata, nhưng cơ chế truyền ngữ cảnh và callbacks được cấu hình theo loại repository/template thực tế.
+**Never treat synchronous and reactive auditing as interchangeable magic annotations:** both express metadata, while context propagation and callbacks must match the actual repository/template stack.
 
-## 13. Timestamps không phải lịch sử thay đổi bất biến
+## 13. Timestamps Are Not an Immutable Change History
 
-Một document sau ba lần sửa:
+Consider a document after three edits:
 
 ```json
 {
@@ -639,17 +639,17 @@ Một document sau ba lần sửa:
 }
 ```
 
-Không thể suy ra:
+You cannot deduce:
 
-- Trước đó status là `PAID` hay `PENDING`.
-- Ai đã sửa `shipping.city` và lúc nào.
-- Một callback đã chạy lại và ghi `updatedAt` mới bao nhiêu lần.
-- Có event thanh toán hoặc thông báo nào đã được phát thành công.
-- Có ai chỉnh trực tiếp document ngoài Spring Data hay không.
+- Whether the previous status was `PAID` or `PENDING`.
+- Who edited `shipping.city` and when.
+- How many times a callback re-ran and wrote a newer `updatedAt`.
+- Which payment or notification events were successfully emitted.
+- Whether someone edited the document directly outside Spring Data.
 
-### 13.1. Khi cần audit trail thực sự
+### 13.1. When a Real Audit Trail Is Needed
 
-Hệ thống có thể cần một collection `order_audit_events` riêng:
+The system may need a dedicated `order_audit_events` collection:
 
 ```json
 {
@@ -667,31 +667,31 @@ Hệ thống có thể cần một collection `order_audit_events` riêng:
 }
 ```
 
-Thiết kế history cần trả lời: ai có quyền đọc, giữ bao lâu, có dữ liệu cá nhân không, có cho sửa/xóa không, có chống trùng bằng `operationId` không, và sự kiện được ghi **cùng transaction với aggregate** hay chỉ gửi sau đó? Nếu lưu entity + audit event trong **cùng MongoDB transaction** khi cần atomicity nhiều document, phải xét topology và chi phí; nếu phát event bên ngoài, dùng outbox và consumer idempotent.
+History design must answer: who can read it, how long it is retained, whether it holds personal data, whether edits/deletes are forbidden, whether `operationId` prevents duplicates, and whether events are persisted **in the same transaction as the aggregate** or emitted asynchronously. If persisting entity + audit event inside **one MongoDB transaction** for multi-document atomicity, evaluate topology and overhead; if publishing externally, use an outbox and idempotent consumers.
 
-MongoDB Change Streams cũng có thể theo dõi thay đổi trong những topology/điều kiện hỗ trợ, nhưng **không tự thay thế** một audit trail có retention bất biến theo chính sách: cần quan tâm event resume token, pre/post images, retention oplog, lag consumer và việc backfill khi nguồn sự kiện không còn. Chỉ có `@LastModifiedDate` vẫn không đủ.
+MongoDB Change Streams can also observe changes in supported topologies/conditions, yet **do not automatically replace** an immutable retention-compliant audit trail: consider resume tokens, pre/post images, oplog retention windows, consumer lag, and backfills when event history expires. `@LastModifiedDate` alone is still insufficient.
 
-### 13.2. Auditing không đồng nghĩa độ bền, tính xác thực và bất biến
+### 13.2. Auditing Does Not Equal Durability, Authenticity, or Immutability
 
-- Database có thể lưu `updatedAt` dù write concern chưa đạt mức bền/replication theo yêu cầu.
-- Actor string có thể do ứng dụng tự gán hoặc giả mạo nếu authorization yếu.
-- Admin có quyền write MongoDB có thể chỉnh cả `createdAt`/`updatedAt` nếu không có kiểm soát.
-- Backup/replica có thể sao chép cả một timestamp sai.
-- Nếu mục tiêu pháp lý cần log chống chỉnh sửa, phải thiết kế access control, tách quyền, append-only/immutable storage và quy trình đối soát độc lập phù hợp.
+- The database can store `updatedAt` even when write concern has not met durability/replication targets.
+- Actor strings can be self-assigned or spoofed by applications if authorization is weak.
+- Admins with MongoDB write privileges can alter `createdAt`/`updatedAt` unless access controls restrict them.
+- Backups/replicas can replicate erroneous timestamps.
+- If legal/compliance mandates tamper-evident logs, design access controls, separation of duties, append-only/immutable storage, and independent reconciliation.
 
-## 14. Soft delete, TTL và vòng đời dữ liệu
+## 14. Soft Delete, TTL, and Data Lifecycle
 
-Một đơn hàng có thể có `createdAt`, `updatedAt`, `deletedAt` và `expiresAt` đồng thời:
+An order can simultaneously carry `createdAt`, `updatedAt`, `deletedAt`, and `expiresAt`:
 
-| Field | Vai trò | Nên bị ảnh hưởng khi |
+| Field | Role | Should Update When |
 | --- | --- | --- |
-| `createdAt` | Tạo aggregate lần đầu | Chỉ khi insert hợp lệ |
-| `updatedAt` | Lần thay đổi theo policy | Business update hoặc thao tác ghi đã được định nghĩa |
-| `deletedAt` | Soft delete được yêu cầu/xác nhận | Chuyển sang trạng thái xóa mềm |
-| `expiresAt` | Thời điểm dự kiến dọn dẹp | Quy tắc retention độc lập |
-| `purgedAt` ở audit log/operation ledger | Đã hoàn tất hard delete tại những nơi được quản lý | Quy trình purge xác nhận đủ phạm vi |
+| `createdAt` | Initial aggregate creation | Valid initial insert only |
+| `updatedAt` | Last change per policy | Business update or defined write operation |
+| `deletedAt` | Soft delete requested/confirmed | Transitioning into soft-deleted state |
+| `expiresAt` | Scheduled cleanup time | Independent retention rules |
+| `purgedAt` in audit log/operation ledger | Hard delete completed across managed stores | Purge workflow confirms full scope |
 
-Ví dụ soft delete bằng update trực tiếp:
+Soft delete via direct update:
 
 ```java
 Instant now = Instant.now(clock);
@@ -711,13 +711,13 @@ Update u = new Update()
 var result = mongoTemplate.updateFirst(q, u, OrderDocument.class);
 ```
 
-Ở MongoDB, predicate `{deletedAt: null}` có thể khớp cả **field thiếu** và **field explicit null**; ví dụ chỉ hợp lệ nếu cả hai nghĩa là “chưa bị soft delete” theo schema. Nếu cần phân biệt, dùng `$exists`/`$type` phù hợp.
+In MongoDB, predicate `{deletedAt: null}` matches both **missing fields** and **explicit null fields**; this example is valid only if both mean "not soft-deleted" in your schema. To distinguish them, use `$exists`/`$type`.
 
-**TTL index** có thể tự dọn document theo ngày, nhưng TTL monitor chạy bất đồng bộ; không lấy mốc xóa vật lý làm `deletedAt` nghiệp vụ và không mặc định document sẽ biến mất đúng mili giây `expiresAt`. Khi purge, metadata auditing trong document cũng bị xóa; audit log/backup có retention riêng phải đáp ứng chính sách pháp lý và bảo mật.
+A **TTL index** can automatically purge documents by date, yet the TTL monitor runs asynchronously; never treat physical purge timing as business `deletedAt` and never assume documents vanish at the exact millisecond of `expiresAt`. Upon purge, document auditing metadata vanishes too; audit logs and backups with separate retention periods must satisfy legal and security policies.
 
-## 15. Idempotency, retry và dấu thời gian sau timeout
+## 15. Idempotency, Retries, and Timestamps After Timeouts
 
-Nếu API cập nhật trạng thái đơn rồi mất response:
+If an API updates order status and then loses the response:
 
 ```mermaid
 sequenceDiagram
@@ -726,36 +726,36 @@ sequenceDiagram
     participant M as MongoDB
     C->>A: POST confirm, operationId=R42
     A->>M: Conditional update + audit fields
-    M->>M: Commit theo write concern
-    M--xA: ACK bị mất
-    A-->>C: Timeout hoặc trạng thái chưa rõ
-    C->>A: Retry với cùng operationId=R42
-    A->>M: Tra trạng thái/ledger theo R42
-    M-->>A: Kết quả đã commit nếu đối soát được
-    A-->>C: Trả kết quả gốc, không thay timestamp vô cớ
+    M->>M: Commit per write concern
+    M--xA: ACK lost
+    A-->>C: Timeout or unknown status
+    C->>A: Retry with same operationId=R42
+    A->>M: Lookup state/ledger by R42
+    M-->>A: Committed result if reconciled
+    A-->>C: Return original result without gratuitously altering timestamps
 ```
 
-**Không thể suy từ `updatedAt` đã đổi thành `now` rằng request nào gây ra sự thay đổi.** Hai thao tác khác nhau có thể xảy ra trong cùng mili giây; một retry có thể lại đổi `updatedAt` hoặc ghi thêm audit event.
+**You cannot infer from `updatedAt` changing to `now` which request caused the mutation.** Two different operations can occur in the same millisecond; a retry might needlessly bump `updatedAt` or append another audit event.
 
-Thiết kế tốt:
+Solid design:
 
-1. Ứng dụng nhận `operationId` từ client hoặc tạo một ID ổn định trước attempt đầu tiên.
-2. Store nguồn sự thật giữ operation ledger/unique constraint phù hợp, cùng fingerprint của payload.
-3. Thay đổi business state và operation result được commit nguyên tử trong phạm vi MongoDB nếu nghiệp vụ đòi hỏi.
-4. Retry cùng `operationId` kiểm tra kết quả đã commit; không thực thi business side effect lần hai.
-5. Khi timeout và không xác minh được, trả `UNKNOWN/PENDING` và endpoint đối soát, không bịa “chưa ghi”.
-6. `createdAt` và `updatedAt` mô tả thời gian theo policy, **không** thay thế operation identity.
+1. Application receives `operationId` from the client or generates a stable ID prior to the first attempt.
+2. Authoritative store maintains an operation ledger/unique constraint alongside a payload fingerprint.
+3. Business state change and operation outcome commit atomically within MongoDB when required.
+4. Retries with the same `operationId` inspect the committed result and never reapply the business side effect.
+5. On timeout when outcome cannot be verified, return `UNKNOWN/PENDING` plus a reconciliation endpoint instead of falsely reporting "not written".
+6. `createdAt` and `updatedAt` describe timestamps per policy; they **never** replace operation identity.
 
-Nếu có nhiều kho MongoDB + Redis + Cassandra + Neo4j, timestamp của từng projection có thể khác nhau do replication/consumer lag. Không có một `updatedAt` chung tạo giao dịch nguyên tử xuyên bốn hệ; cần source of truth, outbox/saga và cơ chế idempotent để đồng bộ.
+Across MongoDB + Redis + Cassandra + Neo4j, timestamps on each projection can differ due to replication/consumer lag. No shared `updatedAt` creates an atomic transaction across four systems; use a source of truth, outbox/sagas, and idempotent synchronization.
 
-## 16. Kiểm thử auditing: không chỉ xem annotation có tồn tại
+## 16. Testing Auditing: Do Not Just Check That Annotations Exist
 
-Test nên chạy với Spring Data auditing thật sự được bật, dùng MongoDB test instance/embedded strategy phù hợp môi trường được phép. Chỉ unit test getter của `@CreatedDate` không chứng minh callback hoạt động.
+Tests should run with Spring Data auditing actually enabled against an approved MongoDB test instance/embedded setup. Unit testing `@CreatedDate` getters alone does not prove callbacks execute.
 
-### 16.1. Kịch bản integration test tạo rồi sửa
+### 16.1. Create-Then-Update Integration Test Scenario
 
 ```java
-// Pseudocode integration test, repository và audit test config đã inject.
+// Integration test pseudocode; repository and audit test config injected.
 Instant t1 = Instant.parse("2026-11-29T02:00:00Z");
 testClock.setInstant(t1);
 
@@ -778,48 +778,48 @@ assertEquals(t2, updated.getUpdatedAt());
 assertTrue(updated.getVersion() > versionAfterInsert);
 ```
 
-`testClock` là **controllable clock test fixture** được nối vào bean `DateTimeProvider`; đây là pseudocode tập trung vào assertion, không phải test chạy độc lập nếu chưa có repository/test config. Dùng timestamp nguyên mili giây để so sánh với BSON Date. Nếu cần so `@CreatedBy`/`@LastModifiedBy`, inject auditor test lần lượt là `user:A` và `user:B`, xác minh createdBy không đổi, updatedBy đổi theo actor B.
+`testClock` is a **controllable test clock fixture** wired into the `DateTimeProvider` bean; this pseudocode highlights assertions and cannot run standalone without repository/test setup. Use millisecond-aligned timestamps when comparing against BSON Dates. To test `@CreatedBy`/`@LastModifiedBy`, configure test auditors as `user:A` then `user:B`, verifying `createdBy` stays unchanged while `updatedBy` becomes `user:B`.
 
-### 16.2. Ma trận kiểm thử tối thiểu
+### 16.2. Minimum Test Matrix
 
-| Test | Dàn dựng | Kỳ vọng |
+| Test | Setup | Expectation |
 | --- | --- | --- |
-| Create mới qua repository | Auditing bật, clock T1, actor A | `createdAt=T1`, `createdBy=A`, version hợp lệ |
-| Lần tạo đầu | Kiểm tra `updatedAt` theo cấu hình `modifyOnCreate` | Kết quả đúng hợp đồng, không mặc định null |
-| Save lần hai | Clock T2, actor B, cập nhật status | `createdAt` giữ T1; `updatedAt=T2`; updatedBy=B |
-| Partial update qua template | `updateFirst` chỉ sửa status, không đặt audit | Test chứng minh framework **không tự bảo đảm** audit update |
-| Partial update đúng | Thêm `updatedAt` và `updatedBy` tường minh | Timestamp và actor mới chính xác; created fields nguyên |
-| Raw driver/bulk | Script update không có audit policy | Phát hiện record bị bỏ sót khi lọc theo updatedAt |
-| Time precision | `Instant` có nanosecond | Round-trip BSON Date theo millisecond |
-| Nhiều instance lệch clock | Clock A nhanh, B chậm | Không lấy timestamp làm optimistic version |
-| No-op hoặc retry | Gửi lệnh giống nhau hai lần | `updatedAt` thay đổi/không thay theo **policy đã khai báo** |
-| Stale version | Hai caller cùng đọc version 7 | Stale save bị chặn theo optimistic locking |
-| Đường upsert mới và cũ | Cùng key có unique index | `createdAt` chỉ đặt lúc insert, `updatedAt` theo policy |
-| Anonymous/background job | Không có HTTP security context | Actor rõ nguồn gốc hoặc được xử lý như thiếu actor có chủ đích |
-| Reactive context | Save trong Reactor chain | Auditor từ reactive context, không nhầm ThreadLocal |
-| Backfill lịch sử | Import record nguồn cũ có creation time | Không ghi đè thời gian nguồn hoặc gán sai nghĩa |
-| Soft delete và TTL | Update `deletedAt`/`expiresAt` | Phân biệt thời điểm nghiệp vụ và dọn dẹp vật lý |
-| Timeout sau commit | Chặn ACK, retry cùng operationId | Không tạo event hay tăng version vô cớ khi đã áp dụng |
-| Multi-tenant | Người A tìm/sửa bản ghi của tenant B | Không thể truy cập/sửa metadata của tenant khác |
+| New create via repository | Auditing on, clock T1, actor A | `createdAt=T1`, `createdBy=A`, valid version |
+| Initial creation | Check `updatedAt` per `modifyOnCreate` setting | Matches contract, never assume null |
+| Second save | Clock T2, actor B, update status | `createdAt` stays T1; `updatedAt=T2`; `updatedBy=B` |
+| Partial update via template | `updateFirst` editing status only, omitting audit fields | Test proves framework **does not auto-populate** update audit |
+| Proper partial update | Explicitly set `updatedAt` and `updatedBy` | New timestamp and actor accurate; created fields preserved |
+| Raw driver/bulk | Update script lacking audit policy | Exposes records missed when filtering by updatedAt |
+| Time precision | `Instant` with nanoseconds | Round-trips as millisecond BSON Date |
+| Multi-instance clock skew | Clock A fast, B slow | Never rely on timestamps as optimistic version |
+| No-op or retry | Same command sent twice | `updatedAt` updates or remains unchanged per **declared policy** |
+| Stale version | Two callers read version 7 | Stale save rejected per optimistic locking |
+| Upsert new vs. existing | Same key with unique index | `createdAt` set only on insert, `updatedAt` per policy |
+| Anonymous/background job | No HTTP security context | Actor clearly attributed or intentionally unhandled |
+| Reactive context | Save in Reactor chain | Auditor comes from reactive context, not ThreadLocal |
+| Historical backfill | Import legacy record with original creation time | Does not overwrite source creation time or mislabel meaning |
+| Soft delete and TTL | Update `deletedAt`/`expiresAt` | Separates business deletion time from physical cleanup |
+| Post-commit timeout | Drop ACK, retry same operationId | No duplicate event or spurious version bump once applied |
+| Multi-tenant | User A attempts to read/edit tenant B's record | Cannot access or alter another tenant's metadata |
 
-Cần đọc document từ MongoDB sau thao tác để xác minh **giá trị được persist**, không chỉ object Java có field đã được callback đặt. Với nhiều replica, read concern/read preference có thể ảnh hưởng thời điểm nhìn thấy; test hợp đồng đọc sau ghi phải chọn chính sách tương thích.
+Always read documents back from MongoDB after writes to verify **persisted values**, not just Java fields set in memory by callbacks. Across replicas, read concern/preference affects visibility; read-after-write tests must choose compatible policies.
 
-## 17. Quan sát, bảo mật và retention của metadata auditing
+## 17. Observability, Security, and Retention of Audit Metadata
 
-Các field actor và timestamp giúp quan sát luồng ghi, nhưng cũng tạo dữ liệu cần quản lý:
+Actor and timestamp fields aid write-path observability, yet introduce data governance needs:
 
-- `createdBy`/`updatedBy` có thể là định danh cá nhân; áp policy phân quyền, masking và retention.
-- Không cho client sửa created/updated metadata; chỉ từ nguồn đã xác thực và actor context.
-- Với background job, gắn actor hệ thống rõ ràng, `operationId`, version và log kết quả.
-- Theo dõi đường ghi không tự đặt `updatedAt` bằng kiểm thử hoặc code review; có thể thêm instrumentation ở repository/service.
-- Nếu dùng `updatedAt` làm filter đồng bộ tăng dần, cần xử lý nhiều document trùng timestamp, clock skew, update lùi thời gian, paging/CDC và checkpoint; không dùng “`updatedAt > lastSeen`” một mình rồi khẳng định không bỏ sót.
-- Dùng `createdAt`/`updatedAt` cho retention chỉ khi policy phù hợp; TTL xóa dữ liệu theo thời gian có thể làm mất thông tin audit trong document.
-- Index trên `updatedAt` có thể tăng tốc “recently changed” nhưng cũng làm tăng chi phí ghi vì field thay đổi thường xuyên. Đánh giá `explain`, selectivity và p95/p99.
-- Auditing không thay thế backup; backup có thể chứa giá trị sai sau khi lỗi đã được replicate. Cần restore được kiểm chứng khi dữ liệu lịch sử quan trọng.
+- `createdBy`/`updatedBy` can contain personal identifiers; enforce access control, masking, and retention policies.
+- Never allow clients to supply created/updated metadata; derive strictly from authenticated sources and actor contexts.
+- For background jobs, attach explicit system actors, `operationId`, version, and outcome logs.
+- Catch write paths omitting `updatedAt` via tests or code review; optionally add repository/service instrumentation.
+- When using `updatedAt` for incremental sync filters, handle tied timestamps, clock skew, backward timestamps, paging/CDC, and checkpoints; never rely solely on "`updatedAt > lastSeen`" claiming zero missed records.
+- Use `createdAt`/`updatedAt` for retention only when aligned with policy; TTL deletions purge embedded audit fields alongside documents.
+- Indexing `updatedAt` speeds up "recently modified" queries while increasing write overhead since it mutates frequently. Evaluate `explain`, selectivity, and p95/p99.
+- Auditing does not replace backups; backups can capture erroneous replicated timestamps. Test restores for critical historical data.
 
-### 17.1. Ví dụ query đồng bộ theo cập nhật gần đây
+### 17.1. Example Query for Incremental Sync by Recent Updates
 
-Nếu dùng timestamp để quét batch:
+If batch-scanning by timestamp:
 
 ```javascript
 db.orders.find({
@@ -830,7 +830,7 @@ db.orders.find({
 .limit(200);
 ```
 
-Index ứng viên:
+Candidate index:
 
 ```javascript
 db.orders.createIndex(
@@ -839,35 +839,35 @@ db.orders.createIndex(
 );
 ```
 
-Query này đọc theo metadata audit, **không phải bảo đảm CDC không mất event**: khi updatedAt có thể bị lùi, commit muộn mang timestamp cũ, hay quét nhiều page trong lúc có ghi đồng thời, có thể bỏ sót hoặc đọc lặp. Nếu cần feed chính xác, cân nhắc Change Streams/resume token hoặc outbox. Nếu chỉ cần polling gần đúng, dùng overlap window, dedupe ID/version và test dữ liệu đến muộn.
+This query reads audit metadata and **does not guarantee lossless CDC**: if `updatedAt` jumps backward, late commits carry older timestamps, or concurrent writes occur across pages, records can be missed or re-read. For exact feeds, consider Change Streams with resume tokens or an outbox. For approximate polling, use overlap windows, ID/version deduplication, and tests for late-arriving data.
 
-## 18. Lỗi thường gặp và cách chẩn đoán
+## 18. Common Issues and Diagnostics
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách sửa/kiểm chứng |
+| Symptom | Causes to Check | Fix / Verification |
 | --- | --- | --- |
-| `createdAt`/`updatedAt` luôn null | Chưa bật auditing; entity không đi qua mapping callbacks; cấu hình bean sai | Kiểm tra `@EnableMongoAuditing` và integration test repository |
-| `createdBy` null nhưng dates có | `AuditorAware` không có authentication/job context | Dùng provider đúng, kiểm tra quyền; không gán fake user |
-| `updatedAt` không đổi sau `updateFirst` | Update definition không tự chạy entity auditing | Đặt `updatedAt` và `updatedBy` tường minh |
-| Update bằng mongosh không ghi timestamp | Script nằm ngoài Spring Data | Chuẩn hóa audit contract cho migration/admin |
-| `updatedAt < createdAt` | Clock skew, migration hoặc logic source time khác nhau | Đồng bộ clock, xác định provenance; dùng version cho ordering |
-| Java timestamp lệch vài nano sau readback | BSON Date chỉ chính xác tới millisecond | Test chuẩn hóa tới mili giây |
-| `updatedAt` bị đổi dù status không đổi | `save`/callback chạy trên no-op hoặc retry | Quy định policy no-op, tránh ghi lại không cần thiết |
-| `createdAt` của import toàn bằng hôm nay | Import gán thời điểm ingestion như origin | Tách `originalCreatedAt` và `importedAt` |
-| Hai save làm mất dữ liệu | Detached entity/DTO thiếu field, thiếu optimistic locking | Cập nhật từng field, `@Version` và CAS |
-| Actor là người dùng sai | Dùng ThreadLocal cũ, background job thiếu context | Truyền actor/job identity đúng và test async |
-| Query theo `updatedAt` bỏ sót document | Writer không cập nhật, clock skew, pagination sai | Kiểm tra đường ghi, overlap/dedupe hoặc CDC |
-| History không biết giá trị cũ | Chỉ có last-modified metadata | Dùng audit event/history/outbox |
-| TTL xóa audit metadata | Document bị hard delete/expire | Thiết kế retention và audit log độc lập |
-| Trong MongoDB có string và Date cho cùng field | Schema migration không đồng nhất | Chuẩn hóa BSON type, validation, backfill |
-| Retry POST tạo nhiều lịch sử sửa | Thiếu operationId hoặc callback có side effect ngoài store | Idempotency ledger, outbox và result replay |
+| `createdAt`/`updatedAt` always null | Auditing not enabled; entity bypassed mapping callbacks; misconfigured beans | Verify `@EnableMongoAuditing` and repository integration tests |
+| `createdBy` null while dates populate | `AuditorAware` lacks authentication/job context | Wire right provider, verify auth; never invent fake users |
+| `updatedAt` unchanged after `updateFirst` | Update definition doesn't run entity auditing | Set `updatedAt` and `updatedBy` explicitly |
+| Updates via mongosh lack timestamps | Script bypasses Spring Data | Standardize audit contracts for migrations/admin scripts |
+| `updatedAt < createdAt` | Clock skew, migration, or differing source time logic | Sync clocks, track provenance; use version for ordering |
+| Java timestamp loses nanoseconds on readback | BSON Date has millisecond precision | Truncate test expectations to milliseconds |
+| `updatedAt` changes though status didn't | `save`/callbacks ran on no-op or retry | Define no-op policy; avoid unnecessary saves |
+| Imported `createdAt` all equal today | Import stamped ingestion time as origin | Separate `originalCreatedAt` and `importedAt` |
+| Two saves erase fields | Detached entity/DTO missing fields, no optimistic lock | Use field updates, `@Version`, and CAS |
+| Wrong user recorded as actor | Stale ThreadLocal, background job missing context | Propagate explicit actor/job identity and test async paths |
+| `updatedAt` query misses documents | Writer omitted update, clock skew, paging bug | Check all write paths, overlap/dedupe, or CDC |
+| History lacks prior values | Only last-modified metadata exists | Add audit event/history/outbox collection |
+| TTL wiped audit metadata | Hard delete/expiration removed the document | Separate retention and audit log storage |
+| Mixed String and Date in MongoDB for same field | Inconsistent schema migration | Normalize BSON types, validate, and backfill |
+| Retried POST creates multiple audit entries | Missing operationId or non-idempotent side effects | Idempotency ledger, outbox, and result replay |
 
-## 19. Bài tập thực hành
+## 19. Practical Exercises
 
-**Bối cảnh:** Hệ thống Java dùng Spring Data MongoDB lưu đơn hàng. Một số yêu cầu đi qua `MongoRepository.save`, một số đổi trạng thái bằng `MongoTemplate.updateFirst`, job hết hạn dùng bulk update, còn một dịch vụ cũ ghi trực tiếp MongoDB Java Driver. Ngoài ra, Redis cache, Cassandra event log và Neo4j graph được cập nhật bất đồng bộ.
+**Context:** A Java system uses Spring Data MongoDB to persist orders. Some requests go through `MongoRepository.save`, some update status via `MongoTemplate.updateFirst`, an expiry job runs bulk updates, and a legacy service writes via the MongoDB Java Driver directly. Additionally, Redis caches, Cassandra event logs, and Neo4j graphs update asynchronously.
 
-### Bài tập A — Định nghĩa timestamp
+### Exercise A — Defining Timestamps
 
-Đặt ý nghĩa cho các field:
+Assign precise semantics for these fields:
 
 ```text
 createdAt
@@ -883,61 +883,60 @@ aggregateVersion
 operationId
 ```
 
-Với mỗi field, nêu ai được phép ghi, khi nào gán lần đầu, có được đổi không, kiểu Java/BSON và field nào chỉ mang metadata còn field nào là **business event**. Nêu ít nhất hai tình huống `paidAt` khác `updatedAt`.
+For each field, state who may write it, when it is first assigned, whether it is mutable, its Java/BSON types, and which fields are technical metadata vs. **business events**. Give at least two scenarios where `paidAt` differs from `updatedAt`.
 
-### Bài tập B — Cấu hình và mapping
+### Exercise B — Configuration and Mapping
 
-1. Tạo `@EnableMongoAuditing`, `AuditorAware<String>` và `DateTimeProvider` dùng `Clock`.
-2. Tạo `OrderDocument` với `@Id`, `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy`, `@Version`.
-3. Viết repository tạo mới, sửa trạng thái và test với clock T1/T2.
-4. Thử anonymous request và background job để kiểm tra actor không sai.
-5. Cho hai client cùng update một entity version 7, xác minh stale save không ghi đè.
+1. Configure `@EnableMongoAuditing`, `AuditorAware<String>`, and `DateTimeProvider` backed by `Clock`.
+2. Create `OrderDocument` with `@Id`, `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy`, and `@Version`.
+3. Write repository code creating and updating status, tested with clocks T1/T2.
+4. Test anonymous requests and background jobs to verify actors aren't misattributed.
+5. Have two clients concurrently update a version-7 entity, verifying stale saves do not overwrite.
 
-### Bài tập C — Tìm khoảng trống auditing
+### Exercise C — Finding Auditing Gaps
 
-Viết hai đường ghi:
+Implement two write paths:
 
 ```text
 A: repository.save(entity)
 B: mongoTemplate.updateFirst(query, update, OrderDocument.class)
 ```
 
-So sánh `createdAt`, `updatedAt`, `updatedBy` sau mỗi đường. Sau đó sửa B để gán audit metadata và version trong cùng thao tác nguyên tử, với filter `tenantId`/ID/status/version. Test rằng `createdAt` và `createdBy` vẫn giữ nguyên.
+Compare `createdAt`, `updatedAt`, and `updatedBy` after each path. Next, fix B to set audit metadata and increment version atomically alongside `tenantId`/ID/status/version filters. Verify `createdAt` and `createdBy` remain unchanged.
 
-### Bài tập D — Migration, time precision và history
+### Exercise D — Migrations, Time Precision, and History
 
-1. Import 10.000 đơn lịch sử với `originalCreatedAt` khác `importedAt`.
-2. Giải thích vì sao không được suy thời điểm tạo từ `ObjectId` hay timestamp import khi có nguồn sự thật khác.
-3. Test round-trip `Instant` có nanosecond và BSON Date mili giây.
-4. Xây collection audit event cho thay đổi trạng thái, giữ actor, operationId, version trước/sau và time source.
-5. Mô phỏng timeout sau commit, retry cùng operationId; tránh ghi thêm audit event cho cùng business effect.
+1. Import 10,000 historical orders keeping `originalCreatedAt` distinct from `importedAt`.
+2. Explain why creation time must not be inferred from `ObjectId` or import timestamps when an authoritative source exists.
+3. Test round-tripping `Instant` with nanoseconds vs. millisecond BSON Date.
+4. Design an audit-event collection capturing status transitions, actor, operationId, before/after versions, and time source.
+5. Simulate a post-commit timeout and retry with the same operationId; avoid writing duplicate audit events for the same business effect.
 
-### Bài tập E — Truy vấn theo updatedAt
+### Exercise E — Querying by `updatedAt`
 
-Thiết kế query lấy 200 đơn được sửa gần đây theo tenant, sort `updatedAt ASC, _id ASC`, index phù hợp và cursor paging. Thảo luận những trường hợp polling dựa duy nhất vào updatedAt có thể bỏ sót dữ liệu; nếu cần không mất event, đề xuất outbox hoặc Change Streams và nêu điều kiện triển khai.
+Design a query fetching the 200 most recently updated orders for a tenant, sorted by `updatedAt ASC, _id ASC`, with a matching index and cursor pagination. Discuss cases where polling solely on `updatedAt` can miss records; if lossless delivery is needed, propose outbox or Change Streams and state their deployment prerequisites.
 
-**Tiêu chí chấm:** Người học phải phân biệt timestamp persistence với business event, chứng minh được auditing hoạt động **đúng trên những đường ghi thực tế**, không mất metadata tạo gốc, và xử lý đồng thời/retry mà không dựa mù vào thời gian.
+**Grading criteria:** learners must distinguish persistence timestamps from business events, prove auditing works **accurately across real write paths**, preserve original creation metadata, and handle concurrency/retries without relying blindly on clocks.
 
-## 20. Checklist trước khi đưa auditing vào production
+## 20. Pre-Production Auditing Checklist
 
-- [ ] Mỗi timestamp có **ý nghĩa sự kiện**, nguồn thời gian và policy ghi rõ ràng.
-- [ ] Phân biệt `createdAt`, `updatedAt`, `orderedAt`, `paidAt`, `ingestedAt`, `deletedAt`, `expiresAt`.
-- [ ] Spring Data Mongo auditing được bật và integration test xác minh persistence callbacks.
-- [ ] `AuditorAware`/`ReactiveAuditorAware` phù hợp loại application, actor context không bị mất ở background/reactive flows.
-- [ ] `createdAt`/`createdBy` là metadata tạo gốc; không lấy từ PATCH body và không tự ghi đè khi sửa.
-- [ ] Chọn policy `@LastModifiedDate` trên create và no-op save; có test.
-- [ ] Mọi đường ghi ngoài `save` (updateFirst, updateMulti, bulk, raw driver, migration) tự tuân thủ quy tắc auditing.
-- [ ] `Instant`/BSON Date và quy tắc UTC, precision millisecond, timezone hiển thị được thống nhất.
-- [ ] Đồng hồ nhiều instance được giám sát; không dùng timestamp làm version hoặc thứ tự commit tuyệt đối.
-- [ ] Có `@Version`/CAS và idempotency cho thao tác có nguy cơ race/retry.
-- [ ] Upsert phân biệt `$setOnInsert` cho created fields và update fields khi cần.
-- [ ] Migration lịch sử lưu provenance, không biến thời điểm import thành thời điểm tạo nguồn khi sai nghĩa.
-- [ ] Soft delete, TTL, hard delete, backup và retention có mốc thời gian riêng.
-- [ ] Nếu cần lịch sử thay đổi, có audit event/outbox và cơ chế lưu bền + đối soát; không chỉ dựa `updatedBy`.
-- [ ] Actor data/PII, log, audit history và API được phân quyền theo tenant.
-- [ ] Có test no-op, clock skew, replica lag, bulk, anonymous actor, concurrent save và timeout sau commit.
-- [ ] Index/query `updatedAt` được kiểm tra với dữ liệu thật; polling có chính sách tránh bỏ sót hoặc dùng CDC.
-- [ ] Tác động ghi metadata tới chi phí index, storage, SLO và operational monitoring được đánh giá.
+- [ ] Every timestamp has a clear **event meaning**, clock source, and write policy.
+- [ ] `createdAt`, `updatedAt`, `orderedAt`, `paidAt`, `ingestedAt`, `deletedAt`, and `expiresAt` are clearly separated.
+- [ ] Spring Data Mongo auditing is enabled and integration tests verify persistence callbacks.
+- [ ] `AuditorAware`/`ReactiveAuditorAware` fits the application model; actor context is never lost in background or reactive flows.
+- [ ] `createdAt`/`createdBy` are immutable creation metadata; never accepted from PATCH bodies or overwritten on update.
+- [ ] `@LastModifiedDate` policy on create and no-op saves is chosen and tested.
+- [ ] Every non-`save` write path (`updateFirst`, `updateMulti`, bulk, raw driver, migration) enforces audit rules explicitly.
+- [ ] `Instant`/BSON Date, UTC, millisecond precision, and display timezone rules are standardized.
+- [ ] Multi-instance clocks are monitored; timestamps are never used as versions or absolute commit order.
+- [ ] `@Version`/CAS and idempotency protect race-prone and retryable operations.
+- [ ] Upserts separate `$setOnInsert` for created fields from update fields where appropriate.
+- [ ] Historical migrations preserve provenance rather than mislabeling import time as origin creation time.
+- [ ] Soft delete, TTL, hard delete, backups, and retention each have explicit timestamps.
+- [ ] When change history is needed, durable, reconciled audit events/outbox exist—not just `updatedBy`.
+- [ ] Actor data/PII, logs, audit history, and APIs enforce tenant authorization.
+- [ ] Tests cover no-ops, clock skew, replica lag, bulk writes, anonymous actors, concurrent saves, and post-commit timeouts.
+- [ ] `updatedAt` indexes/queries are tested on realistic data; polling prevents missed rows or uses CDC.
+- [ ] Audit metadata write overhead is evaluated against index cost, storage, SLOs, and operational monitoring.
 
-**Tiêu chí hoàn thành:** Khi nhìn vào `createdAt`, `updatedAt`, `createdBy` và `updatedBy` của một MongoDB document, người thiết kế phải giải thích được **chúng được ghi ở đường thao tác nào**, **đồng hồ và actor từ đâu**, **là sự kiện kỹ thuật hay sự kiện nghiệp vụ**, **có bị bỏ sót khi update trực tiếp hay không**, và **tại sao chúng không thay thế version, idempotency hoặc audit history**. Khi những điều này được định nghĩa và kiểm chứng, Spring Data MongoDB auditing mới trở thành metadata đáng tin cậy thay vì những field timestamp chỉ có vẻ chính xác.
-
+**Completion criterion:** looking at `createdAt`, `updatedAt`, `createdBy`, and `updatedBy` on a MongoDB document, the designer can explain **which write path set them**, **where the clock and actor came from**, **whether they mark technical or business events**, **whether direct updates can miss them**, and **why they do not replace versions, idempotency, or audit history**. Only when defined and verified this way does Spring Data MongoDB auditing become trustworthy metadata rather than misleading timestamps.

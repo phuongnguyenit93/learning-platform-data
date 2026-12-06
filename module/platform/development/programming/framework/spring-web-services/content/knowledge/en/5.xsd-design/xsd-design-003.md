@@ -1,32 +1,32 @@
-# simpleType, complexType và thuộc tính của cấu trúc dữ liệu
+# simpleType, complexType, and Data Structure Attributes
 
-## 1. Vì sao phải thiết kế kiểu dữ liệu XSD trước khi viết endpoint SOAP?
+## 1. Why Design XSD Data Types Before Writing the SOAP Endpoint?
 
-Trong **Spring Web Services (Spring-WS)**, thiết kế dịch vụ theo hướng **contract-first** bắt đầu bằng định nghĩa chính xác thông điệp XML được phép trao đổi. **XML Schema Definition (XSD)** là ngôn ngữ mô tả cấu trúc và ràng buộc của các thông điệp đó. WSDL tham chiếu những phần tử XSD để mô tả operation, binding và endpoint; JAXB ánh xạ phần tử/kiểu XML sang Java; Spring-WS nhận request, xử lý và trả response dựa trên hợp đồng đã thống nhất.
+In **Spring Web Services (Spring-WS)**, **contract-first** service design starts by precisely defining the XML messages allowed to be exchanged. **XML Schema Definition (XSD)** is the language that describes the structure and constraints of those messages. WSDL references those XSD elements to describe operations, bindings, and endpoints; JAXB maps XML elements/types to Java; Spring-WS receives requests, processes them, and returns responses based on the agreed contract.
 
-Hai nhóm kiểu dữ liệu nền tảng của XSD là:
+The two foundational XSD data type categories are:
 
-- **`xs:simpleType`**: mô tả **giá trị đơn** như chuỗi, mã đơn hàng, enum trạng thái, ngày, số tiền; có thể giới hạn bằng các *facet* như `pattern`, `enumeration`, `minInclusive`.
-- **`xs:complexType`**: mô tả **cấu trúc** chứa phần tử con (*child elements*), thuộc tính XML (*attributes*) hoặc cả hai. Trường hợp đặc biệt, một `complexType` có thể mang giá trị văn bản và thuộc tính qua `simpleContent`.
+- **`xs:simpleType`**: describes a **single value** such as a string, order ID, status enum, date, or monetary amount; can be constrained via *facets* such as `pattern`, `enumeration`, and `minInclusive`.
+- **`xs:complexType`**: describes a **structure** containing child elements, XML attributes, or both. As a special case, a `complexType` can carry text content plus attributes via `simpleContent`.
 
-Việc chọn kiểu dữ liệu và cách đặt thuộc tính ảnh hưởng trực tiếp đến **XML hợp lệ**, lớp JAXB sinh ra, schema validation, khả năng tương thích của các SOAP client và cách tiến hóa hợp đồng sau này.
+Choosing data types and attributes directly affects **valid XML**, generated JAXB classes, schema validation, compatibility across SOAP clients, and how the contract evolves over time.
 
-Ví dụ xuyên suốt trong bài là dịch vụ SOAP **`GetOrder`** trả thông tin đơn hàng. Hợp đồng sẽ quy định mã đơn `ORD-000123`, trạng thái `CONFIRMED`, tổng tiền, các dòng hàng và metadata nguồn hệ thống. Namespace minh họa `https://example.org/orders/v1` chỉ là định danh XML, không bắt buộc là một địa chỉ HTTP truy cập được.
+The running example in this lesson is a **`GetOrder`** SOAP service returning order details. The contract defines an order ID `ORD-000123`, status `CONFIRMED`, total amount, line items, and source system metadata. The illustrative namespace `https://example.org/orders/v1` is merely an XML identifier, not necessarily a reachable HTTP URL.
 
-### Mục tiêu sau bài
+### Lesson Goals
 
-Bạn cần có khả năng:
+By the end of this lesson, you should be able to:
 
-1. Phân biệt `simpleType`, `complexType`, **element** và **attribute**.
-2. Thiết kế ràng buộc dữ liệu bằng các kiểu dựng sẵn, `restriction` và facet phù hợp.
-3. Kết hợp `xs:sequence`, `xs:choice`, `xs:all`, `simpleContent`, `complexContent` và attribute.
-4. Xác định rõ trường bắt buộc, tùy chọn, rỗng, `nil`, giá trị mặc định và namespace.
-5. Dự đoán ảnh hưởng đến JAXB, Spring-WS validation và khả năng tương thích client.
-6. Viết được bộ XML hợp lệ/không hợp lệ để kiểm chứng hợp đồng trước khi xây endpoint.
+1. Distinguish `simpleType`, `complexType`, **element**, and **attribute**.
+2. Design data constraints using built-in types, `restriction`, and appropriate facets.
+3. Combine `xs:sequence`, `xs:choice`, `xs:all`, `simpleContent`, `complexContent`, and attributes.
+4. Clearly specify required, optional, empty, `nil`, default values, and namespaces.
+5. Predict impacts on JAXB, Spring-WS validation, and client compatibility.
+6. Write a suite of valid and invalid XML instances to verify the contract before building the endpoint.
 
-## 2. Đọc cấu trúc một file XSD
+## 2. Reading the Structure of an XSD File
 
-Một XSD thường có phần khai báo namespace và các định nghĩa toàn cục:
+An XSD typically starts with namespace declarations and global definitions:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -52,52 +52,52 @@ Một XSD thường có phần khai báo namespace và các định nghĩa toàn
 </xs:schema>
 ```
 
-Các thành phần cần hiểu:
+Components to understand:
 
-| Thành phần | Vai trò | Trong ví dụ |
+| Component | Role | In This Example |
 |---|---|---|
-| `xmlns:xs` | Namespace của **ngôn ngữ XSD** | Các tag `xs:schema`, `xs:element`, `xs:restriction` |
-| `targetNamespace` | Namespace của các **khai báo toàn cục** được schema định nghĩa | `https://example.org/orders/v1` |
-| `xmlns:tns` | Prefix để tham chiếu đến các kiểu/phần tử nằm trong target namespace | `type="tns:OrderIdType"` |
-| `elementFormDefault="qualified"` | Phần tử **cục bộ** trong XML instance phải thuộc target namespace, trừ khi override | `ord:orderId` |
-| `attributeFormDefault="unqualified"` | Thuộc tính **cục bộ** mặc định không thuộc target namespace, trừ khi override | `currency="VND"`, không phải `ord:currency` |
-| `xs:simpleType` | Khai báo kiểu giá trị đơn | `OrderIdType` |
-| `xs:complexType` | Khai báo cấu trúc | Kiểu inline của `GetOrderRequest` |
-| `xs:element` | Khai báo một phần tử có QName và kiểu | `GetOrderRequest`, `orderId` |
+| `xmlns:xs` | Namespace of the **XSD language** | Tags `xs:schema`, `xs:element`, `xs:restriction` |
+| `targetNamespace` | Namespace of **global declarations** defined by this schema | `https://example.org/orders/v1` |
+| `xmlns:tns` | Prefix to reference types/elements in the target namespace | `type="tns:OrderIdType"` |
+| `elementFormDefault="qualified"` | **Local** elements in XML instances must belong to the target namespace unless overridden | `ord:orderId` |
+| `attributeFormDefault="unqualified"` | **Local** attributes belong to no target namespace by default unless overridden | `currency="VND"`, not `ord:currency` |
+| `xs:simpleType` | Declares a single-value type | `OrderIdType` |
+| `xs:complexType` | Declares a composite structure | Inline type of `GetOrderRequest` |
+| `xs:element` | Declares an element with a QName and type | `GetOrderRequest`, `orderId` |
 
-**Điểm dễ nhầm:** QName của phần tử được xác định bởi cặp **namespace URI + local name**, không phải chữ viết của prefix. `ord:orderId` và `o:orderId` là cùng phần tử nếu hai prefix cùng trỏ vào target namespace; `<orderId>` không có default namespace có thể là phần tử khác hẳn.
+**Common pitfall:** An element's QName is determined by the **namespace URI + local name** pair, not the prefix spelling. `ord:orderId` and `o:orderId` are the same element if both prefixes point to the target namespace; an `<orderId>` with no default namespace can be an entirely different element.
 
-### Kiểu được đặt tên và kiểu inline
+### Named Types vs. Inline Types
 
-- **Kiểu đặt tên** `<xs:simpleType name="OrderIdType">...` hoặc `<xs:complexType name="OrderType">...` có thể được nhiều element tham chiếu bằng `type="tns:..."`, thuận lợi cho tái sử dụng.
-- **Kiểu ẩn danh (inline)** được khai báo bên trong một `xs:element` khi chỉ element đó cần dùng. Kiểu inline có thể giảm số tên toàn cục nhưng khó dùng lại và có thể khiến mã JAXB sinh ra phụ thuộc mạnh hơn vào element chứa nó.
+- **Named types** (`<xs:simpleType name="OrderIdType">...` or `<xs:complexType name="OrderType">...`) can be referenced by multiple elements via `type="tns:..."`, aiding reuse.
+- **Anonymous (inline) types** are declared inside an `xs:element` when only that element uses them. Inline types reduce global type clutter, but cannot be reused and may make generated JAXB code depend more tightly on the enclosing element.
 
-Trong hợp đồng dùng lâu dài, nên đặt tên các kiểu có **ý nghĩa nghiệp vụ ổn định** và được nhiều request/response dùng chung. Không cần đưa mọi kiểu nhỏ thành global nếu điều đó làm XSD khó đọc.
+In long-lived contracts, name types that carry **stable business semantics** and are shared across requests/responses. There is no need to make every tiny type global if doing so makes the XSD harder to read.
 
-## 3. `simpleType`: mô hình hóa giá trị có ràng buộc
+## 3. `simpleType`: Modeling Constrained Values
 
-### 3.1. Các kiểu đơn dựng sẵn
+### 3.1. Built-In Simple Types
 
-XSD có nhiều kiểu đơn chuẩn. Một số kiểu hay gặp khi thiết kế SOAP:
+XSD provides many standard simple types. Common ones in SOAP design:
 
-| Kiểu | Ví dụ giá trị | Lưu ý |
+| Type | Sample Value | Notes |
 |---|---|---|
-| `xs:string` | `ORD-000123` | Cho phép chuỗi rỗng; không tự ràng buộc độ dài/định dạng |
-| `xs:token` | `CONFIRMED` | Chuẩn hóa whitespace theo quy tắc `collapse`; vẫn có thể cần `enumeration` |
-| `xs:boolean` | `true` hoặc `1` | Biểu diễn lexical hợp lệ gồm `true/false/1/0` |
-| `xs:int`, `xs:long` | `42` | Có giới hạn miền số theo độ rộng kiểu |
-| `xs:integer` | `1000000000000000000` | Không bị giới hạn 32/64 bit như `int/long` |
-| `xs:positiveInteger` | `3` | Lớn hơn 0, phù hợp số lượng dương |
-| `xs:decimal` | `249000.00` | Số thập phân chính xác, thường ánh xạ `BigDecimal` |
-| `xs:date` | `2026-11-27` | Giá trị ngày; timezone có thể được ghi hoặc bỏ tùy hợp đồng |
-| `xs:dateTime` | `2026-11-27T09:00:00Z` | Cần thống nhất quy ước timezone cho tích hợp |
-| `xs:base64Binary` | `SGVsbG8=` | Dùng khi dữ liệu nhị phân phải nằm trong XML; cân nhắc MTOM với payload lớn |
+| `xs:string` | `ORD-000123` | Allows empty strings; enforces no length/format constraints by itself |
+| `xs:token` | `CONFIRMED` | Normalizes whitespace via `collapse`; may still need `enumeration` |
+| `xs:boolean` | `true` or `1` | Valid lexical representations include `true/false/1/0` |
+| `xs:int`, `xs:long` | `42` | Bounded numeric ranges matching bit width |
+| `xs:integer` | `1000000000000000000` | Arbitrary precision, not limited to 32/64-bit like `int/long` |
+| `xs:positiveInteger` | `3` | Strictly greater than 0, suitable for positive quantities |
+| `xs:decimal` | `249000.00` | Exact decimal numbers, usually mapped to `BigDecimal` |
+| `xs:date` | `2026-11-27` | Date value; timezone may be included or omitted per contract |
+| `xs:dateTime` | `2026-11-27T09:00:00Z` | Agree on a timezone convention for integration |
+| `xs:base64Binary` | `SGVsbG8=` | Used when binary data must live inside XML; consider MTOM for large payloads |
 
-Một **kiểu dựng sẵn** thường chưa đủ để diễn đạt cam kết nghiệp vụ. Ví dụ, `xs:string` chấp nhận mã đơn rỗng hoặc bất kỳ ký tự nào; `xs:decimal` không tự giới hạn giá trị âm; `xs:token` không có nghĩa “chỉ các trạng thái được công bố”.
+A **built-in type** alone rarely expresses business commitments. For instance, `xs:string` accepts an empty order ID or any arbitrary characters; `xs:decimal` does not forbid negative values; `xs:token` does not mean "only published statuses."
 
-### 3.2. Dùng `restriction` và facet để thu hẹp miền giá trị
+### 3.2. Using `restriction` and Facets to Narrow the Value Domain
 
-Một `simpleType` có thể được tạo từ kiểu có sẵn bằng `restriction`:
+A `simpleType` can derive from a base type via `restriction`:
 
 ```xml
 <xs:simpleType name="OrderIdType">
@@ -107,25 +107,25 @@ Một `simpleType` có thể được tạo từ kiểu có sẵn bằng `restri
 </xs:simpleType>
 ```
 
-Kiểu này nhận `ORD-000123` và từ chối `ORD-123` hoặc `INV-000123`. **Regex của XML Schema** có ngữ nghĩa riêng, không hoàn toàn giống regex Java. Pattern của XSD được đánh giá trên toàn giá trị; không áp dụng máy móc cách viết `^...$` như trong một số thư viện regex khác.
+This type accepts `ORD-000123` and rejects `ORD-123` or `INV-000123`. **XML Schema regex** has its own semantics and is not identical to Java regex. XSD patterns are anchored to match the entire value; do not mechanically add `^...$` as in some other regex libraries.
 
-Các facet phổ biến:
+Common facets:
 
-| Facet | Áp dụng điển hình | Ví dụ / ý nghĩa |
+| Facet | Typical Target | Example / Meaning |
 |---|---|---|
-| `enumeration` | Mã trạng thái, loại nghiệp vụ | Chỉ cho phép `NEW`, `CONFIRMED`, `CANCELLED` |
-| `pattern` | Mã đơn, mã chi nhánh, định dạng chuỗi | `ORD-[0-9]{6}` |
-| `length` | Chuỗi hoặc collection kiểu list có số đơn vị chính xác | Độ dài đúng 8 |
-| `minLength` / `maxLength` | Chuỗi, list | Từ 1 đến 100 ký tự/đơn vị theo loại kiểu |
-| `minInclusive` / `maxInclusive` | Số, ngày và kiểu có thứ tự phù hợp | `amount >= 0` |
-| `minExclusive` / `maxExclusive` | Cận loại trừ | Giá trị phải lớn hơn 0 |
-| `totalDigits` | `decimal` | Giới hạn tổng số chữ số trong giá trị |
-| `fractionDigits` | `decimal` | Giới hạn số chữ số thập phân tối đa |
-| `whiteSpace` | Kiểu chuỗi thích hợp | `preserve`, `replace`, `collapse` |
+| `enumeration` | Status codes, business categories | Allows only `NEW`, `CONFIRMED`, `CANCELLED` |
+| `pattern` | Order IDs, branch codes, formatted strings | `ORD-[0-9]{6}` |
+| `length` | Strings or list collections with exact unit count | Exact length of 8 |
+| `minLength` / `maxLength` | Strings, lists | Between 1 and 100 characters/items depending on type |
+| `minInclusive` / `maxInclusive` | Numbers, dates, ordered types | `amount >= 0` |
+| `minExclusive` / `maxExclusive` | Exclusive bounds | Value must be strictly greater than 0 |
+| `totalDigits` | `decimal` | Limits total digits in the numeric value |
+| `fractionDigits` | `decimal` | Limits maximum fractional digits |
+| `whiteSpace` | Appropriate string types | `preserve`, `replace`, `collapse` |
 
-Không phải facet nào cũng áp dụng cho mọi kiểu đơn. Chẳng hạn, `fractionDigits` dành cho kiểu số thập phân phù hợp, không phải `xs:dateTime`. Cũng cần tách **ràng buộc schema** với quy tắc nghiệp vụ thay đổi theo dữ liệu: XSD có thể đảm bảo số tiền không âm, nhưng việc khách hàng được phép mua hay không cần kiểm tra nghiệp vụ.
+Not every facet applies to every simple type. For instance, `fractionDigits` applies to appropriate decimal types, not `xs:dateTime`. Also separate **schema constraints** from data-dependent business rules: XSD can guarantee an amount is non-negative, while whether a customer is eligible to purchase requires business logic.
 
-### 3.3. Enum trạng thái
+### 3.3. Status Enumerations
 
 ```xml
 <xs:simpleType name="OrderStatusType">
@@ -137,9 +137,9 @@ Không phải facet nào cũng áp dụng cho mọi kiểu đơn. Chẳng hạn,
 </xs:simpleType>
 ```
 
-Các giá trị enum phân biệt chữ hoa/thường. JAXB generator có thể tạo Java enum cho kiểu này; thêm giá trị enum mới vào XSD tưởng như mở rộng hợp đồng nhưng có thể làm **client cũ với enum sinh tĩnh** không unmarshall được response. Vì vậy, cần kiểm thử client bên ngoài trước khi công bố trạng thái mới.
+Enumeration values are case-sensitive. JAXB generators can generate a Java `enum` for this type; adding a new enum value to the XSD may look backward-compatible, yet can prevent **older clients with statically generated enums** from unmarshaling the response. Therefore, test external clients before publishing new statuses.
 
-### 3.4. Giới hạn tiền tệ và số lượng
+### 3.4. Constraining Currency Amounts and Quantities
 
 ```xml
 <xs:simpleType name="MoneyAmountType">
@@ -157,11 +157,11 @@ Các giá trị enum phân biệt chữ hoa/thường. JAXB generator có thể 
 </xs:simpleType>
 ```
 
-`totalDigits` và `fractionDigits` ràng buộc **giá trị thập phân**, không đơn giản là số ký tự của chuỗi XML. Các cách viết số khác nhau có thể biểu thị cùng một giá trị. Nếu tiền tệ có số chữ số thập phân khác nhau, cần thiết kế ràng buộc phù hợp với từng currency hoặc kiểm tra nghiệp vụ bổ sung; chỉ `fractionDigits="2"` không thể biểu diễn đầy đủ mọi quy tắc tiền tệ.
+`totalDigits` and `fractionDigits` constrain the **decimal value**, not simply the raw XML character count. Different lexical forms can represent the same numeric value. If currencies have varying decimal scales, design per-currency rules or additional business validation; `fractionDigits="2"` alone cannot capture every currency rule.
 
-### 3.5. `list` và `union`: có thể dùng, nhưng phải cân nhắc
+### 3.5. `list` and `union`: Usable, With Care
 
-Ngoài `restriction`, XSD có:
+Besides `restriction`, XSD offers:
 
 ```xml
 <xs:simpleType name="TagListType">
@@ -173,16 +173,16 @@ Ngoài `restriction`, XSD có:
 </xs:simpleType>
 ```
 
-- `xs:list` mô tả **một giá trị XML dạng danh sách tách bằng khoảng trắng**, không phải nhiều XML element. Ví dụ `<tags>vip priority urgent</tags>`.
-- `xs:union` cho phép giá trị thuộc **một trong các member type**; có thể làm việc diễn giải và ánh xạ JAXB phức tạp hơn.
+- `xs:list` describes **a single whitespace-separated list value** in XML, not multiple XML elements. Example: `<tags>vip priority urgent</tags>`.
+- `xs:union` allows a value matching **one of the member types**; it can complicate interpretation and JAXB mapping.
 
-Trong hợp đồng SOAP có nhiều client khác nền tảng, khi cần danh sách đối tượng có cấu trúc, thường rõ ràng hơn nếu dùng `xs:element maxOccurs="unbounded"` trong `complexType`. Không nên dùng `union` chỉ để né thiết kế kiểu dữ liệu nghiệp vụ nhất quán.
+In multi-platform SOAP contracts, when you need a list of structured items, it is usually clearer to use `xs:element maxOccurs="unbounded"` inside a `complexType`. Avoid using `union` merely to dodge designing a consistent business data type.
 
-## 4. `complexType`: định nghĩa cấu trúc dữ liệu có nhiều thành phần
+## 4. `complexType`: Defining Multi-Part Data Structures
 
-### 4.1. Phần tử con với `xs:sequence`
+### 4.1. Child Elements with `xs:sequence`
 
-Kiểu phức hợp thông dụng nhất chứa các phần tử con theo thứ tự xác định:
+The most common complex type contains child elements in a defined order:
 
 ```xml
 <xs:complexType name="OrderHeaderType">
@@ -193,17 +193,17 @@ Kiểu phức hợp thông dụng nhất chứa các phần tử con theo thứ 
 </xs:complexType>
 ```
 
-Trong XML instance, phần tử `orderId` phải đứng trước `status`. Nếu đảo thứ tự, tài liệu có thể **không hợp lệ theo XSD** dù cả hai trường đều có mặt. JAXB và nhiều SOAP toolkit thường tuần tự hóa theo thứ tự khai báo; người thiết kế không được tùy tiện đổi thứ tự chỉ vì Java không yêu cầu thứ tự thuộc tính.
+In an XML instance, `orderId` must precede `status`. Reversing them makes the document **invalid against the XSD** even if both fields are present. JAXB and many SOAP toolkits serialize in declared sequence order; designers must not reorder elements arbitrarily just because Java fields have no runtime order requirement.
 
-### 4.2. So sánh `sequence`, `choice` và `all`
+### 4.2. Comparing `sequence`, `choice`, and `all`
 
-| Compositor | Ngữ nghĩa | Tình huống phù hợp |
+| Compositor | Semantics | Appropriate Scenario |
 |---|---|---|
-| `xs:sequence` | Các child element xuất hiện theo **đúng thứ tự** và số lần cho phép | Payload request/response có cấu trúc rõ |
-| `xs:choice` | Chọn một trong các nhánh, theo số lần xuất hiện của choice | Chỉ một trong `bankAccount` hoặc `cardToken` |
-| `xs:all` | Các child element xuất hiện **không phụ thuộc thứ tự**, với ràng buộc chặt hơn về số lần | Nhóm trường đơn giản không quan tâm thứ tự |
+| `xs:sequence` | Child elements appear in **exact order** and allowed counts | Structured request/response payloads |
+| `xs:choice` | Selects one of the branches, per the choice's occurrence count | Either `bankAccount` or `cardToken` |
+| `xs:all` | Child elements appear in **any order**, with stricter occurrence limits | Simple unordered group of fields |
 
-Ví dụ «một trong hai»:
+"One of two" example:
 
 ```xml
 <xs:complexType name="PaymentReferenceType">
@@ -214,9 +214,9 @@ Ví dụ «một trong hai»:
 </xs:complexType>
 ```
 
-Không thể có cả hai phần tử trong cùng một instance hợp lệ với choice mặc định ở ví dụ này. Trong **XSD 1.0**, `xs:all` có giới hạn đáng kể: các phần tử trong nhóm chỉ được xuất hiện 0 hoặc 1 lần và nhóm cũng bị giới hạn số lần xuất hiện. Không thể xem `all` như phiên bản của `sequence` cho danh sách lặp. Các khả năng bổ sung trong XSD 1.1 cũng không nên được giả định có trong SOAP toolchain/JAXB đang dùng.
+Both elements cannot appear together in a valid instance with the default choice shown here. In **XSD 1.0**, `xs:all` has significant restrictions: elements inside it may appear only 0 or 1 times and the group itself has restricted occurrences. You cannot treat `all` as an unordered version of `sequence` for repeating lists. Also do not assume XSD 1.1 relaxations are supported by your SOAP toolchain/JAXB.
 
-### 4.3. `minOccurs` và `maxOccurs` chỉ điều chỉnh element/particle
+### 4.3. `minOccurs` and `maxOccurs` Control Elements/Particles Only
 
 ```xml
 <xs:element name="note" type="xs:string" minOccurs="0"/>
@@ -224,68 +224,68 @@ Không thể có cả hai phần tử trong cùng một instance hợp lệ vớ
             minOccurs="1" maxOccurs="unbounded"/>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `note` có thể **không xuất hiện**; không có nghĩa khi xuất hiện thì nó được tự động là `nil`.
-- `item` phải xuất hiện ít nhất một lần **nếu nhóm chứa nó được hiện diện và được cấu trúc như ví dụ**; có thể lặp nhiều lần.
-- Nếu không khai báo, giá trị mặc định thông dụng cho một particle element là `minOccurs="1"` và `maxOccurs="1"`.
+- `note` may **be omitted**; it does not mean that when present it is automatically `nil`.
+- `item` must appear at least once **when its enclosing group is present and structured as shown**; it may repeat any number of times.
+- When omitted, the standard default for an element particle is `minOccurs="1"` and `maxOccurs="1"`.
 
-Không gắn `minOccurs` vào `xs:attribute`: thuộc tính có cơ chế riêng là `use="optional|required|prohibited"`.
+Do not attach `minOccurs` to `xs:attribute`: attributes have their own mechanism, `use="optional|required|prohibited"`.
 
-### 4.4. `nillable` không đồng nghĩa «tùy chọn»
+### 4.4. `nillable` Is Not Synonymous with "Optional"
 
 ```xml
 <xs:element name="note" type="xs:string"
             minOccurs="0" nillable="true"/>
 ```
 
-Với khai báo này, ba XML khác nhau có thể hợp lệ:
+With this declaration, three distinct XML forms are valid:
 
 ```xml
-<!-- 1. Không có phần tử note -->
-<!-- 2. Có note với giá trị rỗng -->
+<!-- 1. Element note is absent -->
+<!-- 2. note is present with empty value -->
 <ord:note xmlns:ord="https://example.org/orders/v1"/>
-<!-- 3. Có note với nil -->
+<!-- 3. note is present as nil -->
 <ord:note xmlns:ord="https://example.org/orders/v1"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
           xsi:nil="true"/>
 ```
 
-«Không có», «có nhưng rỗng» và «có với `xsi:nil="true"`» là ba trạng thái XML khác nhau, dù ứng dụng Java có thể ánh xạ một số trường hợp về `null`. Thiết kế hợp đồng phải nêu **ý nghĩa nghiệp vụ** của từng trạng thái: không gửi vì không áp dụng, gửi chuỗi rỗng, hay chủ động thông báo giá trị không có.
+"Absent," "present but empty," and "present with `xsi:nil="true"`" are three distinct XML states, even if Java applications map some of them to `null`. Contract design must state the **business meaning** of each state: omitted because not applicable, empty string, or explicitly signaling a null value.
 
-## 5. Thuộc tính XML: `xs:attribute` và lựa chọn với element
+## 5. XML Attributes: `xs:attribute` and Choosing Between Attributes and Elements
 
-### 5.1. Attribute khác element ở đâu?
+### 5.1. How Do Attributes Differ from Elements?
 
-Xét hai cách mô tả cùng một thông tin:
+Consider two ways of modeling the same information:
 
 ```xml
-<!-- Cách 1: thông tin nằm trong XML attribute -->
+<!-- Approach 1: currency in an XML attribute -->
 <ord:total currency="VND"
            xmlns:ord="https://example.org/orders/v1">249000.00</ord:total>
 
-<!-- Cách 2: thông tin nằm trong XML element -->
+<!-- Approach 2: currency in an XML element -->
 <ord:total xmlns:ord="https://example.org/orders/v1">
   <ord:amount>249000.00</ord:amount>
   <ord:currency>VND</ord:currency>
 </ord:total>
 ```
 
-Cả hai đều có thể hợp lý, nhưng **không phải cùng cấu trúc XSD**.
+Both can be reasonable, but they are **not the same XSD structure**.
 
-| Tiêu chí | Attribute | Element |
+| Criterion | Attribute | Element |
 |---|---|---|
-| Cú pháp XML | `currency="VND"` | `<ord:currency>VND</ord:currency>` |
-| Kiểu giá trị | Chỉ chứa giá trị **simple type** | Có thể có `simpleType` hoặc `complexType` |
-| Nhiều giá trị cùng tên | Không lặp cùng tên trên một element | Có thể dùng `maxOccurs` |
-| Thứ tự | Thứ tự attribute **không có ý nghĩa** | Có thể bị ràng buộc bằng `sequence` |
-| Bắt buộc/tùy chọn | `use="required"` / `use="optional"` | `minOccurs` / `maxOccurs` |
-| Null bằng XML Schema instance | Không dùng `xsi:nil` cho attribute | Có thể dùng `xsi:nil` nếu `nillable="true"` |
-| Cấu trúc lồng nhau | Không chứa child element | Có thể chứa các element con |
+| XML syntax | `currency="VND"` | `<ord:currency>VND</ord:currency>` |
+| Value type | **Simple type** values only | Can have `simpleType` or `complexType` |
+| Multiple values of same name | Cannot repeat the same attribute name on one element | Can repeat via `maxOccurs` |
+| Ordering | Attribute order is **insignificant** | Can be constrained via `sequence` |
+| Required/Optional | `use="required"` / `use="optional"` | `minOccurs` / `maxOccurs` |
+| XML Schema instance null | Cannot use `xsi:nil` on attributes | Can use `xsi:nil` if `nillable="true"` |
+| Nesting | Cannot contain child elements | Can contain child elements |
 
-**Quy tắc thiết kế thực dụng:** dùng element cho **dữ liệu nghiệp vụ chủ đạo** (orderId, customer, danh sách item) và dùng attribute khi nó mô tả **đặc tính ngắn, đơn trị của element** (currency, unit, version, source) và hợp đồng hai bên thống nhất cách biểu diễn. Đây là hướng dẫn thiết kế, không phải luật XSD cứng.
+**Pragmatic design guideline:** use elements for **primary business data** (`orderId`, `customer`, item lists) and attributes when describing **short, single-valued metadata of an element** (`currency`, `unit`, `version`, `source`) when both parties agree on the representation. This is a design guideline, not a strict XSD rule.
 
-### 5.2. Khai báo thuộc tính local và các trạng thái `use`
+### 5.2. Local Attribute Declarations and `use` States
 
 ```xml
 <xs:complexType name="LineItemType">
@@ -298,13 +298,13 @@ Cả hai đều có thể hợp lý, nhưng **không phải cùng cấu trúc XS
 </xs:complexType>
 ```
 
-- `use="optional"`: attribute có thể vắng mặt; đây là mặc định nếu không khai báo `use`.
-- `use="required"`: XML instance bắt buộc có attribute. Nếu thiếu, schema validator từ chối.
-- `use="prohibited"`: attribute **không được xuất hiện** trong ngữ cảnh khai báo/giới hạn kiểu; thường có ý nghĩa khi dẫn xuất kiểu bằng restriction.
+- `use="optional"`: the attribute may be absent; this is the default if `use` is omitted.
+- `use="required"`: the XML instance must include the attribute. If missing, the schema validator rejects it.
+- `use="prohibited"`: the attribute **must not appear** in this declaration/type restriction context; mainly useful when deriving types by restriction.
 
-Với `use="required"`, không dựa vào default để thay thế việc phải khai báo trong XML. Attribute phải hiện diện; nếu cần không truyền giá trị, hãy thiết kế optional và thống nhất quy tắc default.
+With `use="required"`, do not rely on `default` to substitute for omitting it in XML. The attribute must be present; if callers may omit it, declare it optional and agree on the default rule.
 
-### 5.3. `default` và `fixed`
+### 5.3. `default` and `fixed`
 
 ```xml
 <xs:attribute name="source" type="xs:token"
@@ -313,26 +313,26 @@ Với `use="required"`, không dựa vào default để thay thế việc phải
               use="optional" fixed="v1"/>
 ```
 
-**`default="ERP"`**: nếu attribute tùy chọn vắng mặt trong một document được **schema-aware validation**, schema có thể cung cấp giá trị mặc định trong **post-schema-validation infoset (PSVI)**. Tuy vậy, không mặc định rằng mọi DOM parser, JAXB marshaller hay XML client sẽ tự sinh thuộc tính này trên wire. Nếu giá trị nguồn hệ thống cần xuất hiện minh bạch, phía server nên ghi rõ nó khi serialize hoặc kiểm chứng cách thư viện xử lý default.
+**`default="ERP"`**: if the optional attribute is absent in a document undergoing **schema-aware validation**, the schema can supply the default value in the **post-schema-validation infoset (PSVI)**. However, do not assume every DOM parser, JAXB marshaler, or XML client automatically emits this attribute on the wire. If the source system value needs to be visible explicitly, the server should write it out during serialization or verify how the library handles defaults.
 
-**`fixed="v1"`**: nếu attribute xuất hiện, giá trị phải bằng `v1`; nếu thiếu và attribute là optional, schema có thể cung cấp giá trị cố định qua PSVI. `fixed` ràng buộc giá trị, không biến một attribute optional thành required. Tránh thiết kế `default` và `fixed` đồng thời trên cùng một khai báo attribute.
+**`fixed="v1"`**: if the attribute appears, its value must equal `v1`; if omitted and optional, the schema can supply the fixed value via PSVI. `fixed` constrains the value—it does not turn an optional attribute into a required one. Avoid combining `default` and `fixed` on the same attribute declaration.
 
-**Lưu ý:** với element, cơ chế giá trị mặc định có điều kiện khác attribute; element vắng mặt do `minOccurs="0"` không tự nhiên xuất hiện trong XML instance chỉ vì có `default`. Không thiết kế quy tắc nghiệp vụ dựa vào hành vi tự «điền thêm node» chưa được kiểm chứng của XML parser.
+**Note:** for elements, default value mechanics differ from attributes; an element omitted due to `minOccurs="0"` does not magically appear in an XML instance merely because `default` is set. Do not build business logic on unverified XML parser "auto-insertion" behavior.
 
-### 5.4. Attribute namespace và khai báo global
+### 5.4. Attribute Namespaces and Global Declarations
 
-Khi `attributeFormDefault="unqualified"`, local attribute như `currency` được viết **không prefix** trong instance:
+When `attributeFormDefault="unqualified"`, local attributes like `currency` are written **unprefixed** in instances:
 
 ```xml
 <ord:total xmlns:ord="https://example.org/orders/v1"
            currency="VND">249000.00</ord:total>
 ```
 
-Việc element đang dùng prefix `ord` không kéo local attribute vào namespace `ord`; **default namespace XML không áp dụng cho attribute không prefix**. Với một local attribute khai báo `form="qualified"` hoặc schema đặt `attributeFormDefault="qualified"`, instance phải dùng attribute thuộc target namespace, ví dụ `ord:currency="VND"`.
+The fact that the element uses prefix `ord` does not pull the local attribute into the `ord` namespace; **XML default namespaces do not apply to unprefixed attributes**. For a local attribute with `form="qualified"` or a schema with `attributeFormDefault="qualified"`, instances must qualify the attribute in the target namespace, e.g., `ord:currency="VND"`.
 
-Nếu một attribute được khai báo **toàn cục**, nó thuộc target namespace của schema. Khi `ref` đến global attribute đó trong complex type, XML instance cần biểu diễn QName tương ứng. Đây là khác biệt quan trọng khi tái sử dụng attribute giữa nhiều schema.
+If an attribute is declared **globally**, it belongs to the schema's target namespace. When referenced via `ref` in a complex type, the XML instance must represent the corresponding QName. This is an important distinction when reusing attributes across schemas.
 
-### 5.5. `attributeGroup` để dùng chung metadata
+### 5.5. `attributeGroup` for Shared Metadata
 
 ```xml
 <xs:attributeGroup name="AuditAttributes">
@@ -348,18 +348,18 @@ Nếu một attribute được khai báo **toàn cục**, nó thuộc target nam
 </xs:complexType>
 ```
 
-`xs:attributeGroup` giúp dùng chung **tập khai báo attribute**; nó khác `xs:group` dùng để tái sử dụng **nhóm element/particle**. Dùng attributeGroup khi metadata thực sự có ý nghĩa thống nhất; đừng ép mọi kiểu dữ liệu mang cùng một tập attribute chỉ vì dễ khai báo.
+`xs:attributeGroup` lets you share a **set of attribute declarations**; it differs from `xs:group`, which reuses a **group of elements/particles**. Use `attributeGroup` when metadata genuinely shares unified semantics; do not force every data type to carry the same attribute bundle merely for convenience.
 
-## 6. `simpleContent`: text có thêm thuộc tính
+## 6. `simpleContent`: Text Plus Attributes
 
-Một `simpleType` không tự chứa attribute. Nếu muốn biểu diễn số tiền như:
+A `simpleType` cannot hold attributes on its own. To represent an amount such as:
 
 ```xml
 <ord:total currency="VND"
            xmlns:ord="https://example.org/orders/v1">249000.00</ord:total>
 ```
 
-hãy dùng **`complexType` có `simpleContent`**:
+use a **`complexType` with `simpleContent`**:
 
 ```xml
 <xs:complexType name="MoneyType">
@@ -373,18 +373,18 @@ hãy dùng **`complexType` có `simpleContent`**:
 </xs:complexType>
 ```
 
-Ở đây:
+Here:
 
-- Giá trị text của element `total` là một số thuộc `MoneyAmountType`.
-- Attribute `currency` là một giá trị thuộc `CurrencyType`; nó bắt buộc có.
-- `MoneyType` là **complexType**, dù không có child element, vì nó chứa text **và attribute**.
-- Trong JAXB, kiểu này thường được ánh xạ thành một class có thuộc tính Java gắn `@XmlValue` (giá trị text) và một field gắn `@XmlAttribute` (currency). Tên class/field thực tế phụ thuộc XJC và binding.
+- The text value of `total` is a number conforming to `MoneyAmountType`.
+- The `currency` attribute has type `CurrencyType` and is required.
+- `MoneyType` is a **complexType**, despite having no child elements, because it holds text **and an attribute**.
+- In JAXB, this type typically maps to a class with a Java field annotated with `@XmlValue` (the text value) and a field annotated with `@XmlAttribute` (`currency`). Exact class/field names depend on XJC and bindings.
 
-Đừng khai báo `<xs:element name="total" type="xs:decimal">` rồi cố gắn attribute bên trong; element khai báo kiểu simple theo cách đó không thể có cấu trúc con chứa attribute. `simpleContent` là công cụ phù hợp cho mẫu này.
+Do not declare `<xs:element name="total" type="xs:decimal">` and try to attach attributes inside it; an element with a simple type cannot contain attribute declarations. `simpleContent` is the right tool for this pattern.
 
-## 7. Một XSD hoàn chỉnh: GetOrderRequest và GetOrderResponse
+## 7. Complete XSD: GetOrderRequest and GetOrderResponse
 
-Dưới đây là ví dụ **tự chứa** ở mức schema, xây dựng từ các thành phần vừa học. Có thể lưu thành `orders.xsd` trong `src/main/resources/xsd`. Mọi kiểu, QName và quy tắc đều được công bố trong cùng một hợp đồng đơn giản.
+Below is a **self-contained** schema built from the components covered so far. You can save it as `orders.xsd` in `src/main/resources/xsd`. All types, QNames, and rules are declared in a single clean contract.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -395,7 +395,7 @@ Dưới đây là ví dụ **tự chứa** ở mức schema, xây dựng từ c�
     elementFormDefault="qualified"
     attributeFormDefault="unqualified">
 
-  <!-- Các kiểu đơn có ràng buộc -->
+  <!-- Constrained simple types -->
   <xs:simpleType name="OrderIdType">
     <xs:restriction base="xs:string">
       <xs:pattern value="ORD-[0-9]{6}"/>
@@ -431,7 +431,7 @@ Dưới đây là ví dụ **tự chứa** ở mức schema, xây dựng từ c�
     </xs:restriction>
   </xs:simpleType>
 
-  <!-- Text của element total + attribute currency -->
+  <!-- Text of total element + currency attribute -->
   <xs:complexType name="MoneyType">
     <xs:simpleContent>
       <xs:extension base="tns:MoneyAmountType">
@@ -442,7 +442,7 @@ Dưới đây là ví dụ **tự chứa** ở mức schema, xây dựng từ c�
     </xs:simpleContent>
   </xs:complexType>
 
-  <!-- Một dòng hàng; warehouse là metadata bắt buộc -->
+  <!-- Single line item; warehouse is required metadata -->
   <xs:complexType name="LineItemType">
     <xs:sequence>
       <xs:element name="sku" type="xs:token"/>
@@ -454,7 +454,7 @@ Dưới đây là ví dụ **tự chứa** ở mức schema, xây dựng từ c�
                   use="optional"/>
   </xs:complexType>
 
-  <!-- Response của dịch vụ: thứ tự phần tử được xác định -->
+  <!-- Service response: element order is strictly defined -->
   <xs:complexType name="OrderDetailType">
     <xs:sequence>
       <xs:element name="orderId" type="tns:OrderIdType"/>
@@ -475,7 +475,7 @@ Dưới đây là ví dụ **tự chứa** ở mức schema, xây dựng từ c�
                   use="optional" default="ERP"/>
   </xs:complexType>
 
-  <!-- Global elements để WSDL reference -->
+  <!-- Global elements for WSDL references -->
   <xs:element name="GetOrderRequest">
     <xs:complexType>
       <xs:sequence>
@@ -490,7 +490,7 @@ Dưới đây là ví dụ **tự chứa** ở mức schema, xây dựng từ c�
 </xs:schema>
 ```
 
-Sơ đồ các phụ thuộc chính:
+Dependency diagram:
 
 ```mermaid
 flowchart TD
@@ -508,7 +508,7 @@ flowchart TD
     D --> M["source (optional attribute, default ERP)"]
 ```
 
-### 7.1. XML response hợp lệ với schema trên
+### 7.1. Valid XML Response Against the Schema Above
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -529,35 +529,35 @@ flowchart TD
 </ord:GetOrderResponse>
 ```
 
-Giải thích:
+Explanation:
 
-1. Root element `GetOrderResponse` nằm trong namespace nghiệp vụ.
-2. Thứ tự `orderId → status → total → note → lineItems` khớp `xs:sequence`.
-3. `orderId` khớp pattern `ORD-[0-9]{6}`; `status` nằm trong enum.
-4. `total` có giá trị thập phân không âm và có attribute `currency` bắt buộc.
-5. `note` có `xsi:nil="true"` vì schema cho phép; có thể thay bằng chuỗi hoặc bỏ hẳn.
-6. `item` có attribute `warehouse`, đồng thời chứa element `sku` và `quantity`.
-7. `source`, `currency`, `warehouse` và `category` **không prefix** vì được khai báo local với `attributeFormDefault="unqualified"`.
+1. The root element `GetOrderResponse` belongs to the business namespace.
+2. The sequence `orderId → status → total → note → lineItems` matches `xs:sequence`.
+3. `orderId` matches pattern `ORD-[0-9]{6}`; `status` is in the enum.
+4. `total` has a non-negative decimal value and the required `currency` attribute.
+5. `note` has `xsi:nil="true"` as allowed by the schema; it could also be a string or omitted entirely.
+6. `item` carries the `warehouse` attribute and contains `sku` and `quantity` elements.
+7. `source`, `currency`, `warehouse`, and `category` are **unprefixed** because they are locally declared with `attributeFormDefault="unqualified"`.
 
-### 7.2. Các XML không hợp lệ và nguyên nhân
+### 7.2. Invalid XML Examples and Their Causes
 
-**Sai giá trị của simpleType:**
+**Invalid `simpleType` value:**
 
 ```xml
 <ord:orderId xmlns:ord="https://example.org/orders/v1">ORD-12</ord:orderId>
 ```
 
-Nếu phần tử này nằm trong `GetOrderResponse` như ví dụ, nó vi phạm `OrderIdType`. Chú ý: **một fragment rời không tự động được validate như toàn bộ response**; schema validator cần biết element toàn cục hoặc ngữ cảnh thích hợp.
+When placed inside `GetOrderResponse` as in the example, this violates `OrderIdType`. Note: **a detached fragment is not automatically validated as a full response**; the schema validator requires a global element or appropriate validation context.
 
-**Thiếu required attribute:**
+**Missing required attribute:**
 
 ```xml
 <ord:total xmlns:ord="https://example.org/orders/v1">249000.00</ord:total>
 ```
 
-Trong `OrderDetailType`, thiếu `currency` sẽ không đạt schema.
+Inside `OrderDetailType`, omitting `currency` fails schema validation.
 
-**Sai thứ tự phần tử:**
+**Wrong element order:**
 
 ```xml
 <ord:GetOrderResponse xmlns:ord="https://example.org/orders/v1">
@@ -567,18 +567,18 @@ Trong `OrderDetailType`, thiếu `currency` sẽ không đạt schema.
 </ord:GetOrderResponse>
 ```
 
-Không hợp lệ vì `status` đứng trước `orderId`.
+Invalid because `status` precedes `orderId`.
 
-**Nhầm namespace của attribute:**
+**Wrong attribute namespace:**
 
 ```xml
 <ord:total xmlns:ord="https://example.org/orders/v1"
            ord:currency="VND">249000.00</ord:total>
 ```
 
-Trong ví dụ này, schema yêu cầu attribute **không namespace** tên `currency`. `ord:currency` là QName khác và không thỏa mãn attribute bắt buộc.
+Here the schema requires an **unnamespaced** attribute named `currency`. `ord:currency` is a different QName and does not satisfy the required attribute.
 
-**Nhầm thiếu phần tử với `nil`:**
+**Confusing missing element with `nil`:**
 
 ```xml
 <ord:orderId xmlns:ord="https://example.org/orders/v1"
@@ -586,24 +586,24 @@ Trong ví dụ này, schema yêu cầu attribute **không namespace** tên `curr
              xsi:nil="true"/>
 ```
 
-Không hợp lệ nếu nằm trong response, vì `orderId` không được khai báo `nillable="true"` và là trường bắt buộc. `minOccurs="1"` khác với `nillable="true"`; muốn gửi `nil` phải có ràng buộc cho phép.
+Invalid inside the response because `orderId` is not declared `nillable="true"` and is required. `minOccurs="1"` is separate from `nillable="true"`; sending `nil` requires an explicit schema allowance.
 
-## 8. Các dạng `complexType` và dẫn xuất kiểu
+## 8. `complexType` Varieties and Type Derivation
 
-### 8.1. Bốn nhóm nội dung cần phân biệt
+### 8.1. Four Content Types to Distinguish
 
-| Dạng | Thành phần được phép trong instance | Ví dụ |
+| Variety | Allowed Instance Content | Example |
 |---|---|---|
-| **Element-only complex content** | Các child element theo model | `OrderDetailType` chứa `orderId`, `status`, `total` |
-| **Simple content** | Text có kiểu đơn + attribute | `<total currency="VND">249000.00</total>` |
-| **Empty complex content** | Không có text/child element; có thể có attribute | `<Acknowledged at="..."/>` nếu schema thiết kế vậy |
-| **Mixed content** | Text xen kẽ child element, cần `mixed="true"` | Một đoạn văn định dạng có inline child tag |
+| **Element-only complex content** | Child elements per content model | `OrderDetailType` containing `orderId`, `status`, `total` |
+| **Simple content** | Simple-typed text + attributes | `<total currency="VND">249000.00</total>` |
+| **Empty complex content** | No text or child elements; may have attributes | `<Acknowledged at="..."/>` if designed that way |
+| **Mixed content** | Text interleaved with child elements, requires `mixed="true"` | Formatted prose containing inline tags |
 
-Trong SOAP nghiệp vụ, **element-only** và **simple content** thường dễ ánh xạ và kiểm thử hơn mixed content. Chỉ dùng `mixed="true"` nếu thông điệp thực sự là văn bản có các phần tử nhúng.
+In business SOAP services, **element-only** and **simple content** are much easier to map and test than mixed content. Use `mixed="true"` only when messages genuinely represent prose with embedded elements.
 
-### 8.2. `complexContent` và `extension`
+### 8.2. `complexContent` and `extension`
 
-Khi một kiểu phức hợp cần **mở rộng** một kiểu phức hợp khác bằng phần tử/attribute bổ sung:
+When a complex type needs to **extend** another complex type with additional elements or attributes:
 
 ```xml
 <xs:complexType name="BaseAuditType">
@@ -627,43 +627,43 @@ Khi một kiểu phức hợp cần **mở rộng** một kiểu phức hợp kh
 </xs:complexType>
 ```
 
-Lưu ý:
+Notes:
 
-- `extension` thêm nội dung vào cấu trúc cơ sở theo quy tắc dẫn xuất XSD, không giống việc kế thừa Java tùy ý.
-- Với `BaseAuditType` dùng `xs:sequence`, thứ tự child element của kiểu mở rộng tuân thủ quy tắc model, chẳng hạn `createdAt` trước `updatedAt`.
-- `restriction` trên `complexContent` dùng để **thu hẹp** cấu trúc theo quy tắc XSD, không phải cách tùy tiện xóa trường hoặc đổi nghĩa của hợp đồng.
-- Dẫn xuất phức tạp làm mô hình JAXB và khả năng dùng `xsi:type` khó đoán hơn. Nếu chỉ để tránh lặp vài dòng XSD, hãy cân nhắc cấu thành bằng kiểu được đặt tên hoặc `xs:group` thay vì một cây kế thừa sâu.
+- `extension` appends content to the base structure under XSD derivation rules, which is not identical to arbitrary Java inheritance.
+- Since `BaseAuditType` uses `xs:sequence`, child element ordering in the derived type follows model rules—e.g., `createdAt` before `updatedAt`.
+- `restriction` on `complexContent` **narrows** a structure under strict XSD rules; it is not an arbitrary way to delete fields or redefine contract semantics.
+- Complex derivation makes JAXB models and `xsi:type` behavior harder to predict. If your only goal is avoiding a few repeated lines of XSD, prefer composition with named types or `xs:group` over a deep inheritance hierarchy.
 
-### 8.3. `simpleContent/restriction` và giới hạn của nó
+### 8.3. `simpleContent/restriction` and Its Limits
 
-`simpleContent` cũng có thể dùng `restriction` để thu hẹp simple content/attribute phù hợp với type cơ sở. Đây là kỹ thuật nâng cao cần hiểu rõ cơ chế derivation hợp lệ của XSD. Đối với người bắt đầu thiết kế SOAP, thứ tự học nên là:
+`simpleContent` can also use `restriction` to narrow simple content or attributes relative to a base type. This is an advanced technique requiring solid understanding of valid XSD derivation rules. For SOAP designers getting started, the recommended learning path is:
 
-1. Bắt đầu với `simpleType/restriction` để diễn đạt value constraints.
-2. Dùng `complexType/sequence` cho object nghiệp vụ.
-3. Dùng `simpleContent/extension` khi text phải có attribute.
-4. Chỉ dùng `complexContent/extension` hoặc `restriction` khi cấu trúc kế thừa thực sự thuộc mô hình hợp đồng.
+1. Start with `simpleType/restriction` for value constraints.
+2. Use `complexType/sequence` for business objects.
+3. Use `simpleContent/extension` when text needs attributes.
+4. Only use `complexContent/extension` or `restriction` when inheritance truly belongs in the contract model.
 
-Không mô phỏng trực tiếp mọi quan hệ kế thừa trong domain Java thành XSD inheritance: domain model là chi tiết nội bộ, còn XSD phục vụ sự ổn định của hợp đồng trao đổi.
+Do not mirror every Java domain inheritance hierarchy into XSD inheritance: the domain model is an internal detail, whereas XSD serves exchange contract stability.
 
-## 9. XSD và JAXB: kiểu dữ liệu trong Java được sinh ra thế nào?
+## 9. XSD and JAXB: How Are Java Data Types Generated?
 
-Trong dự án Spring-WS contract-first, XSD nên là **nguồn chuẩn**. Công cụ JAXB/XJC sinh class Java hoặc binding metadata từ XSD. Hình dạng Java chính xác phụ thuộc phiên bản XJC, file binding và lựa chọn generator; các ánh xạ dưới đây mang tính **điển hình**.
+In a contract-first Spring-WS project, the XSD should be the **source of truth**. JAXB/XJC generates Java classes or binding metadata from the XSD. Exact Java output depends on the XJC version, binding files, and generator options; the mappings below are **typical**.
 
-| XSD | Java/JAXB thường gặp | Điều cần kiểm tra |
+| XSD | Typical Java/JAXB | What to Check |
 |---|---|---|
-| `xs:string`, `xs:token` | `String` | Whitespace normalization diễn ra ở lớp nào? |
-| `xs:int`, `xs:long` | `int/Integer`, `long/Long` tùy tính optional/nillable và cấu hình | Giá trị vắng mặt có cần phân biệt với 0? |
-| `xs:decimal` | `BigDecimal` | Tránh chuyển sang `double` khi cần số chính xác |
-| `xs:boolean` | `boolean/Boolean` | Boolean null/không truyền có ý nghĩa gì? |
-| `xs:dateTime` | `XMLGregorianCalendar` hoặc ánh xạ tùy biến | Quy ước timezone và conversion |
-| `simpleType` enum | Java `enum` nếu generator hỗ trợ ánh xạ tương ứng | Thêm enum value mới có phá client cũ? |
-| `complexType` có sequence | Class JAXB chứa các field/collection | `@XmlElement`, `@XmlType(propOrder=...)` |
-| `xs:attribute` | Property/field gắn `@XmlAttribute` | `required`, namespace và default |
-| `simpleContent` | Class có `@XmlValue` và `@XmlAttribute` | Text và currency đều được marshal đúng |
-| `maxOccurs="unbounded"` | `List<T>` hoặc dạng tương đương | Phân biệt list rỗng với thiếu wrapper |
-| Global element | `@XmlRootElement` hoặc `JAXBElement<T>` qua `ObjectFactory` | Root QName đúng, không tự giả định có `@XmlRootElement` |
+| `xs:string`, `xs:token` | `String` | At which layer does whitespace normalization occur? |
+| `xs:int`, `xs:long` | `int/Integer`, `long/Long` depending on optionality/nillability and config | Must absent values be distinguished from `0`? |
+| `xs:decimal` | `BigDecimal` | Avoid converting to `double` when exact arithmetic is needed |
+| `xs:boolean` | `boolean/Boolean` | What does null/omitted boolean mean? |
+| `xs:dateTime` | `XMLGregorianCalendar` or custom adapter | Timezone conventions and conversion |
+| `simpleType` enum | Java `enum` if generator supports mapping it | Will adding a new enum value break legacy clients? |
+| `complexType` with sequence | JAXB class with fields/collections | `@XmlElement`, `@XmlType(propOrder=...)` |
+| `xs:attribute` | Property/field annotated with `@XmlAttribute` | `required`, namespace, and default |
+| `simpleContent` | Class with `@XmlValue` and `@XmlAttribute` | Both text and currency marshal properly |
+| `maxOccurs="unbounded"` | `List<T>` or equivalent | Distinguish empty list from missing wrapper |
+| Global element | `@XmlRootElement` or `JAXBElement<T>` via `ObjectFactory` | Correct root QName; never assume `@XmlRootElement` is always generated |
 
-Ví dụ sau thể hiện **dạng mã minh họa**, không phải file XJC được bảo đảm sinh đúng từng tên property:
+The example below shows **illustrative code**, not a file guaranteed to match XJC output field-for-field:
 
 ```java
 @XmlAccessorType(XmlAccessType.FIELD)
@@ -678,38 +678,38 @@ public class MoneyType {
 }
 ```
 
-Trong thực tế, hãy **sinh từ XSD**, đọc các annotation của class sinh ra và tạo round-trip tests; không tự sửa file generated để làm cho request đầu ra «trông đúng». Nếu cần thay đổi tên property hoặc kiểu Java, dùng JAXB binding customization có quản lý phiên bản.
+In practice, **generate from XSD**, inspect the generated annotations, and write round-trip tests; do not hand-edit generated files just to make outgoing XML "look right." If you need to customize property names or Java types, use versioned JAXB binding customizations.
 
-### 9.1. Nhận biết lỗi mapping do schema
+### 9.1. Spotting Schema-Related Mapping Bugs
 
-Một số lỗi thường xảy ra:
+Common issues include:
 
-- **Root QName sai:** package namespace hoặc `ObjectFactory` không tạo đúng phần tử `GetOrderRequest`.
-- **Thứ tự phần tử sai:** JAXB không serialize theo `xs:sequence` mong đợi hoặc domain object bị ánh xạ thủ công sai.
-- **Attribute biến thành element:** client gửi `<currency>VND</currency>` trong khi schema định nghĩa `currency="VND"`.
-- **Sai namespace attribute:** gắn prefix cho attribute vốn phải unqualified.
-- **Giá trị enum không nhận:** contract mới thêm enum nhưng client cũ vẫn có generated enum từ bản cũ.
-- **Giá trị số sai:** ép `BigDecimal` sang `double` gây thay đổi giá trị/độ chính xác.
-- **Vắng mặt vs nil:** giá trị Java `null` chưa chắc được serialize thành `xsi:nil="true"`; phụ thuộc JAXB annotations và thiết kế schema.
+- **Wrong root QName:** package namespace or `ObjectFactory` fails to emit `GetOrderRequest`.
+- **Wrong element order:** JAXB does not serialize in the expected `xs:sequence` order or a domain object was mapped incorrectly by hand.
+- **Attribute turned into element:** client sends `<currency>VND</currency>` while schema defines `currency="VND"`.
+- **Wrong attribute namespace:** adding a prefix to an attribute that must be unqualified.
+- **Unrecognized enum value:** new contract adds an enum constant while older clients still use a generated enum from the previous version.
+- **Inaccurate numeric value:** casting `BigDecimal` to `double` alters value/precision.
+- **Absent vs. nil:** Java `null` is not guaranteed to serialize as `xsi:nil="true"`; it depends on JAXB annotations and schema design.
 
-Tuy JAXB có thể thành công khi unmarshalling một XML, điều đó **không bảo đảm** mọi facet XSD được kiểm tra. Trong nhiều cấu hình JAXB, schema validation phải được bật riêng. Vì vậy, kiểm tra schema trên đường biên SOAP vẫn cần thiết.
+Even when JAXB successfully unmarshals an XML document, that **does not guarantee** every XSD facet was checked. In many JAXB configurations, schema validation must be enabled separately. Therefore, schema validation at the SOAP boundary remains essential.
 
-### 9.2. Hệ sinh thái `javax` và `jakarta`
+### 9.2. `javax` vs. `jakarta` Ecosystems
 
-Java/Spring cũ có thể dùng API `javax.xml.bind.*`; hệ Spring Boot 3 và Spring-WS 4 dùng hệ `jakarta.xml.bind.*`. Khi sinh JAXB, chọn phiên bản generator phù hợp với runtime và dependencies. Lẫn hai hệ tên package có thể gây lỗi compile hoặc runtime dù bản XSD không thay đổi.
+Older Java/Spring versions may use `javax.xml.bind.*`; Spring Boot 3 and Spring-WS 4 use `jakarta.xml.bind.*`. When generating JAXB classes, choose a generator version matching your runtime and dependencies. Mixing the two package namespaces causes compile or runtime errors even though the XSD itself is unchanged.
 
-## 10. Kết nối XSD vào WSDL và Spring-WS
+## 10. Connecting XSD to WSDL and Spring-WS
 
-### 10.1. XSD cung cấp dữ liệu, WSDL công bố thông điệp
+### 10.1. XSD Provides Data Structures; WSDL Publishes Messages
 
-Ví dụ XSD ở mục 7 có hai **global elements**:
+The XSD in Section 7 has two **global elements**:
 
 ```xml
 <xs:element name="GetOrderRequest">...</xs:element>
 <xs:element name="GetOrderResponse" type="tns:OrderDetailType"/>
 ```
 
-WSDL 1.1 theo document/literal có thể tham chiếu chúng qua `wsdl:message/wsdl:part@element`:
+A document/literal WSDL 1.1 can reference them via `wsdl:message/wsdl:part@element`:
 
 ```xml
 <wsdl:message name="GetOrderInput"
@@ -725,11 +725,11 @@ WSDL 1.1 theo document/literal có thể tham chiếu chúng qua `wsdl:message/w
 </wsdl:message>
 ```
 
-Đây chỉ là WSDL fragment. Một WSDL đầy đủ còn có phần `definitions`, `types` import/include XSD, `portType`, SOAP `binding`, `service` và `port`. Chọn document/literal giúp client khác nền tảng dùng **element QName** và cấu trúc XSD cụ thể thay cho dựa vào class Java.
+This is only a WSDL fragment. A complete WSDL also requires `definitions`, `types` importing/including the XSD, `portType`, SOAP `binding`, `service`, and `port`. Choosing document/literal enables cross-platform clients to rely on **element QNames** and explicit XSD structures rather than Java classes.
 
-### 10.2. Schema validation trong Spring-WS
+### 10.2. Schema Validation in Spring-WS
 
-Spring-WS có `PayloadValidatingInterceptor` để kiểm tra SOAP payload theo XSD:
+Spring-WS provides `PayloadValidatingInterceptor` to validate SOAP payloads against an XSD:
 
 ```java
 @Configuration
@@ -754,81 +754,81 @@ public class OrdersWsConfig extends WsConfigurerAdapter {
 }
 ```
 
-Đoạn minh họa giả định ứng dụng đã có `MessageDispatcherServlet`, endpoint, dependency Spring Web Services và các import Spring tương ứng. `@EnableWs` kích hoạt cấu hình xử lý SOAP; bean schema được dùng để kiểm tra XML payload. Việc tải XSD từ classpath phải bao gồm các schema import/include hợp lệ nếu hợp đồng có nhiều file.
+This illustrative snippet assumes the application already has `MessageDispatcherServlet`, an endpoint, Spring Web Services dependencies, and the relevant Spring imports. `@EnableWs` enables SOAP processing configuration; the schema bean is used to validate XML payloads. Loading XSDs from the classpath must properly resolve any imported/included schemas if the contract spans multiple files.
 
-**Một điểm dễ hiểu nhầm:** SOAP Envelope và metadata HTTP không được định nghĩa bởi XSD nghiệp vụ trên. Validator của payload thường kiểm tra phần tử gốc trong **SOAP Body**. Nó không tự kiểm tra định tuyến action, chứng chỉ TLS, WS-Security hay quyền truy cập domain. Các kiểm tra khác này vẫn cần cơ chế Spring-WS/gateway phù hợp.
+**A common misconception:** the SOAP Envelope and HTTP metadata are not defined by this business XSD. The payload validator typically checks the root element inside the **SOAP Body**. It does not automatically check action routing, TLS certificates, WS-Security, or domain authorization. Those checks still require appropriate Spring-WS/gateway mechanisms.
 
-Đối với mã kết nối JAXB, endpoint thường nhận `@RequestPayload GetOrderRequest` và trả `@ResponsePayload GetOrderResponse` hoặc wrapper `JAXBElement`, tùy kiểu do XJC sinh. Điều cần bảo đảm là:
+For JAXB-bound code, the endpoint typically accepts `@RequestPayload GetOrderRequest` and returns `@ResponsePayload GetOrderResponse` or a `JAXBElement` wrapper, depending on the types generated by XJC. Ensure that:
 
-1. Input XML khớp global element `GetOrderRequest`.
-2. JAXB ánh xạ đúng kiểu và attribute của XSD.
-3. Response serialize thành `GetOrderResponse`, có QName và thứ tự element đúng.
-4. Khi response sai schema, kiểm thử/interceptor phát hiện **trước khi dữ liệu sai được đưa cho đối tác**.
+1. Input XML matches global element `GetOrderRequest`.
+2. JAXB maps XSD types and attributes accurately.
+3. The response serializes as `GetOrderResponse` with the proper QName and element order.
+4. Invalid responses are caught by tests/interceptors **before bad data reaches partners**.
 
-### 10.3. SOAP Fault khi vi phạm schema
+### 10.3. SOAP Faults on Schema Violations
 
-Request sai schema cần bị từ chối bằng lỗi phù hợp, thường được biểu diễn qua SOAP Fault theo cấu hình Spring-WS. Nên phân biệt:
+Invalid requests must be rejected with an appropriate error, usually represented as a SOAP Fault per Spring-WS configuration. Distinguish between:
 
-- **Sai định dạng XML/XSD:** thiếu element bắt buộc, sai pattern, thiếu required attribute, namespace sai.
-- **Sai nghiệp vụ:** mã đơn hợp lệ về cấu trúc nhưng không tồn tại, không có quyền truy cập hoặc trạng thái không cho phép xử lý.
-- **Lỗi hệ thống:** lỗi hạ tầng, kết nối database, timeout nội bộ.
+- **XML/XSD format errors:** missing required element, pattern mismatch, missing required attribute, wrong namespace.
+- **Business errors:** syntactically valid order ID that does not exist, unauthorized access, or invalid state transition.
+- **System errors:** infrastructure failure, database connectivity, internal timeout.
 
-Không đưa stack trace, đường dẫn file XSD nội bộ, secret hoặc thông tin cá nhân vào nội dung fault trả cho bên ngoài. Contract-first cần quy định **mã lỗi, cấu trúc lỗi và test âm tính** để client xử lý ổn định.
+Never expose stack traces, internal XSD file paths, secrets, or personal data in external fault details. Contract-first design should specify **error codes, fault structures, and negative tests** so clients handle failures reliably.
 
-## 11. Thiết kế schema bền vững: tái sử dụng, version và tương thích
+## 11. Designing Sustainable Schemas: Reuse, Versioning, and Compatibility
 
-### 11.1. Khi nào nên tách loại chung?
+### 11.1. When to Extract Shared Types?
 
-Nên cân nhắc dùng **named simpleType** khi mã định danh, trạng thái, đơn vị đo, code list được dùng tại nhiều vị trí. Dùng **named complexType** khi một cấu trúc có ý nghĩa nghiệp vụ và được tái sử dụng. Dùng **attributeGroup** cho metadata dùng chung.
+Consider a **named simpleType** when an identifier, status, unit of measure, or code list appears in multiple places. Use a **named complexType** when a structure carries clear business meaning and is reused. Use **attributeGroup** for shared metadata.
 
-Không nên:
+Avoid:
 
-- Tạo một kiểu `AnyStringType` rồi dùng cho mọi trường, làm mất ý nghĩa ràng buộc.
-- Đặt tên kiểu theo DTO nội bộ, tên bảng hoặc tên entity mà đối tác không hiểu.
-- Dồn mọi trường thành XML attribute để làm XML «ngắn»; attribute không hỗ trợ cấu trúc con và lặp.
-- Lạm dụng inheritance sâu chỉ vì domain Java có quan hệ kế thừa.
-- Dùng `xs:anyType` hoặc `xs:any` tràn lan, khiến validator không thể bảo vệ hợp đồng.
+- Creating an `AnyStringType` and applying it everywhere, losing meaningful constraints.
+- Naming types after internal DTOs, table names, or entity names that partners do not understand.
+- Packing every field into XML attributes to make XML "shorter"; attributes cannot represent nested structures or repeated items.
+- Overusing deep inheritance just because Java domain classes inherit from one another.
+- Sprinkling `xs:anyType` or `xs:any` everywhere, preventing the validator from protecting the contract.
 
-### 11.2. Tiến hóa kiểu dữ liệu và tác động đến consumer
+### 11.2. Data Type Evolution and Consumer Impact
 
-| Thay đổi XSD | Rủi ro tương thích |
+| XSD Change | Compatibility Risk |
 |---|---|
-| Thu hẹp `xs:string` thành pattern mới | XML request hợp lệ trước đây có thể bị từ chối |
-| Tăng `minLength` hoặc giảm `maxLength` | Client gửi dữ liệu cũ có thể không còn hợp lệ |
-| Thêm giá trị `enumeration` | Client sinh enum tĩnh có thể không đọc được response mới |
-| Đổi `minOccurs="0"` thành `1` | Client cũ có thể không gửi đủ trường |
-| Thêm `xs:element` tùy chọn vào `sequence` | Có thể ảnh hưởng parser/client cũ kiểm tra schema hoặc thứ tự |
-| Thêm attribute bắt buộc | Client cũ thiếu attribute sẽ không validate được |
-| Thêm attribute tùy chọn | Có thể tương thích trong nhiều tình huống, nhưng phải test schema/JAXB phía consumer |
-| Đổi attribute thành element hoặc ngược lại | Thay đổi wire format, thường phá hợp đồng |
-| Đổi `elementFormDefault`/`attributeFormDefault` | Đổi QName của các khai báo local, có thể phá tất cả client |
-| Đổi global element/target namespace | Thay đổi QName của message, thường là breaking change |
+| Narrow `xs:string` with a new pattern | Previously valid XML requests may be rejected |
+| Increase `minLength` or decrease `maxLength` | Clients sending legacy data may fail validation |
+| Add an `enumeration` value | Clients with static generated enums may fail to read new responses |
+| Change `minOccurs="0"` to `1` | Older clients may omit the now-required field |
+| Add an optional `xs:element` to `sequence` | May break strict parsers or older clients validating schema/order |
+| Add a required attribute | Older clients omitting the attribute will fail validation |
+| Add an optional attribute | Compatible in many scenarios, but must test consumer schema/JAXB |
+| Convert an attribute into an element or vice versa | Changes wire format, usually breaking the contract |
+| Change `elementFormDefault`/`attributeFormDefault` | Changes QNames of local declarations, potentially breaking all clients |
+| Change global element / target namespace | Changes message QNames, typically a breaking change |
 
-Không thể kết luận một thay đổi **chắc chắn tương thích** chỉ từ việc nó là optional. Nhiều client dùng lớp sinh tĩnh từ XSD cũ hoặc bật validation nghiêm ngặt. Cần lưu artifact XSD/WSDL của từng bản, chạy test với client cũ và, với thay đổi phá vỡ, cân nhắc namespace/endpoint phiên bản mới hoặc cung cấp hai hợp đồng song song.
+You cannot assume a change is **guaranteed compatible** merely because it is optional. Many clients rely on static classes generated from the old XSD or enforce strict validation. Archive XSD/WSDL artifacts per release, run tests against older clients, and for breaking changes consider a new namespace/endpoint version or running two contracts in parallel.
 
-### 11.3. Mở rộng bằng `xs:any` và `xs:anyAttribute` khi nào?
+### 11.3. When to Extend with `xs:any` and `xs:anyAttribute`?
 
-XSD cung cấp wildcard cho phần tử/attribute ngoài schema hiện tại. Chúng có thể hữu ích ở **điểm mở rộng được kiểm soát**, nhưng đi kèm rủi ro:
+XSD provides wildcards for elements/attributes outside the current schema. They can be useful at **controlled extension points**, but carry risks:
 
-- Validator có thể không nắm đủ ràng buộc dữ liệu ở vùng mở.
-- Client JAXB có thể cần nhận DOM hoặc các kiểu động.
-- Namespace không giới hạn và `processContents="skip"` có thể khiến dữ liệu không được kiểm tra như mong đợi.
+- Validators may not enforce full data constraints inside open regions.
+- JAXB clients may receive raw DOM nodes or dynamic wrappers.
+- Unbounded namespaces and `processContents="skip"` can let unvalidated data slip through.
 
-Nếu chọn wildcard, cần chỉ rõ namespace được phép, quy tắc xử lý, kích thước, bảo mật và cách các client cũ bỏ qua phần mở rộng. Với SOAP tích hợp ổn định, chỉ mở rộng tại các điểm đã được thiết kế từ trước.
+If you use wildcards, specify allowed namespaces, processing rules, size limits, security controls, and how legacy clients ignore extensions. For stable SOAP integrations, allow extensions only at pre-designed extension points.
 
-## 12. Kiểm thử schema trước khi công bố hợp đồng
+## 12. Testing Schemas Before Publishing the Contract
 
-Một bộ kiểm thử tốt cần chứng minh schema **chấp nhận XML hợp lệ** và **từ chối XML sai**. Có thể dùng công cụ dòng lệnh, IDE, XMLUnit, Java Validator hoặc framework test của dự án.
+A good test suite proves the schema **accepts valid XML** and **rejects invalid XML**. You can use CLI tools, an IDE, XMLUnit, Java's `Validator`, or your project's test framework.
 
-### 12.1. Kiểm tra XSD và XML độc lập bằng Java
+### 12.1. Standalone XSD and XML Validation in Java
 
-Ví dụ dưới đây minh họa validation XML ở lớp Java, không cần server SOAP chạy. Import các lớp JAXP tương ứng: `javax.xml.XMLConstants`, `javax.xml.validation.SchemaFactory`, `javax.xml.validation.Schema` và `javax.xml.validation.Validator`, cùng `javax.xml.transform.stream.StreamSource`, `java.io.File`:
+The example below illustrates Java-level XML validation without needing a running SOAP server. Import the corresponding JAXP classes: `javax.xml.XMLConstants`, `javax.xml.validation.SchemaFactory`, `javax.xml.validation.Schema`, `javax.xml.validation.Validator`, along with `javax.xml.transform.stream.StreamSource` and `java.io.File`:
 
 ```java
 SchemaFactory factory = SchemaFactory.newInstance(
     XMLConstants.W3C_XML_SCHEMA_NS_URI);
 
-// Hạn chế truy cập tài nguyên bên ngoài từ schema/parser.
+// Restrict external resource access from schema/parser.
 factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
 factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
@@ -840,99 +840,99 @@ validator.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 validator.validate(new StreamSource(new File("response-valid.xml")));
 ```
 
-Nếu XML sai schema, `validate(...)` sẽ báo lỗi (thường là `SAXParseException`); trong test nên assert **loại lỗi và kịch bản** thay vì phụ thuộc nguyên văn thông điệp của một parser cụ thể.
+If the XML violates the schema, `validate(...)` throws an exception (typically `SAXParseException`); in tests, assert the **exception type and scenario** rather than coupling to the exact wording of one parser's error message.
 
-Đây là ví dụ cho môi trường dùng JAXP hỗ trợ các thuộc tính bảo vệ trên. Trong dự án dùng `xs:include`/`xs:import`, muốn tắt truy cập external mà vẫn resolve schema nội bộ thì cần resource resolver/XML catalog được kiểm soát. Không nên bật tải schema từ URL tùy ý chỉ để làm ví dụ chạy nhanh.
+This example targets JAXP environments supporting the security properties above. In projects using `xs:include`/`xs:import`, to block external access while still resolving internal schemas, configure a controlled resource resolver or XML catalog. Never enable arbitrary URL schema fetching just to make an example run quickly.
 
-### 12.2. Ma trận test trực tiếp từ quy tắc XSD
+### 12.2. Test Matrix Derived Directly from XSD Rules
 
-| Ca kiểm thử | Thay đổi so với response hợp lệ | Kỳ vọng |
+| Test Case | Change Relative to Valid Response | Expectation |
 |---|---|---|
-| Happy path | `ORD-000123`, `CONFIRMED`, total hợp lệ, warehouse có mặt | PASS |
-| Pattern sai | `orderId=ORD-12` | FAIL `OrderIdType` |
-| Enum sai | `status=RETURNED` | FAIL `OrderStatusType` |
-| Số âm | `total=-1.00` | FAIL `minInclusive` |
-| Quá nhiều chữ số thập phân | `total=10.123` | FAIL `fractionDigits` |
-| Thiếu attribute bắt buộc | Xóa `currency` khỏi `total` | FAIL |
-| Thiếu warehouse | Xóa `warehouse` khỏi `item` | FAIL |
-| Thiếu attribute tùy chọn | Xóa `source` hoặc `category` | PASS nếu phần còn lại hợp lệ |
-| Element optional không xuất hiện | Xóa `note` hoặc cả `lineItems` | PASS |
-| `note` có `xsi:nil="true"` | Giữ `note` và đặt nil | PASS |
-| `orderId` có nil | Đặt `xsi:nil="true"` vào `orderId` | FAIL |
-| Sai thứ tự | Đưa `status` trước `orderId` | FAIL `sequence` |
-| QName attribute sai | Đổi `currency` thành `ord:currency` | FAIL |
-| QName element sai | Bỏ namespace của `orderId` | FAIL |
-| Item wrapper rỗng | Có `<lineItems/>` | FAIL vì bên trong cần ít nhất một `item` |
-| Toàn bộ `lineItems` vắng mặt | Bỏ wrapper | PASS vì `minOccurs="0"` |
+| Happy path | `ORD-000123`, `CONFIRMED`, valid total, `warehouse` present | PASS |
+| Bad pattern | `orderId=ORD-12` | FAIL `OrderIdType` |
+| Bad enum | `status=RETURNED` | FAIL `OrderStatusType` |
+| Negative number | `total=-1.00` | FAIL `minInclusive` |
+| Too many decimal places | `total=10.123` | FAIL `fractionDigits` |
+| Missing required attribute | Remove `currency` from `total` | FAIL |
+| Missing warehouse | Remove `warehouse` from `item` | FAIL |
+| Missing optional attribute | Remove `source` or `category` | PASS if remaining XML is valid |
+| Optional element absent | Remove `note` or entire `lineItems` | PASS |
+| `note` with `xsi:nil="true"` | Keep `note` and mark nil | PASS |
+| `orderId` marked nil | Put `xsi:nil="true"` on `orderId` | FAIL |
+| Wrong order | Place `status` before `orderId` | FAIL `sequence` |
+| Wrong attribute QName | Change `currency` to `ord:currency` | FAIL |
+| Wrong element QName | Drop namespace from `orderId` | FAIL |
+| Empty item wrapper | Include `<lineItems/>` | FAIL because at least one `item` is required inside |
+| Entire `lineItems` absent | Remove wrapper | PASS because `minOccurs="0"` |
 
-Đặc biệt, so sánh hai trường hợp **không có wrapper** và **wrapper rỗng**: chúng không tương đương khi `lineItems` là optional nhưng child `item` bên trong bắt buộc có ít nhất một.
+In particular, compare **omitting the wrapper** vs. **an empty wrapper**: they are not equivalent when `lineItems` is optional yet requires at least one child `item` inside.
 
-### 12.3. Tiêu chí kiểm chứng hợp đồng
+### 12.3. Contract Verification Criteria
 
-Bài thực hành nên chỉ được coi là hoàn tất khi:
+The exercise should be considered complete only when:
 
-1. XSD tự compile, tất cả import/include được resolve theo cách có kiểm soát.
-2. XML mẫu request và response validate đúng với global elements tương ứng.
-3. Có test âm tính cho pattern, enum, số tiền, required attribute, nil và namespace.
-4. JAXB round-trip tạo XML hợp lệ, **đúng thứ tự và QName**, không làm mất attribute quan trọng.
-5. Spring-WS validation interceptor phát hiện request/response sai schema.
-6. WSDL tham chiếu đúng global elements và client từ stack khác có thể tiêu thụ message.
-7. Kết quả test được giữ trong CI để phát hiện thay đổi hợp đồng vô tình.
+1. The XSD compiles cleanly and all imports/includes resolve in a controlled manner.
+2. Sample request and response XMLs validate against their respective global elements.
+3. Negative tests exist for pattern, enum, monetary amount, required attributes, nil, and namespaces.
+4. JAXB round-trip produces valid XML with the **right order and QNames**, without dropping key attributes.
+5. The Spring-WS validation interceptor catches schema-invalid requests and responses.
+6. The WSDL references the exact global elements and clients from other stacks can consume the messages.
+7. Test execution runs in CI to catch accidental contract changes.
 
-## 13. Các sai lầm thường gặp và cách xử lý
+## 13. Common Mistakes and How to Fix Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| `cvc-pattern-valid` | Giá trị không khớp `xs:pattern` | Kiểm tra miền mã, độ dài, case và regex XSD |
-| `cvc-enumeration-valid` | Enum nhận giá trị không được công bố | Thống nhất code list; không tự gửi giá trị Java tùy ý |
-| `cvc-complex-type...` báo thiếu child | `minOccurs` mặc định bằng 1, hoặc sai sequence | Kiểm tra thứ tự và cardinality |
-| `cvc-complex-type...` báo thiếu attribute | `use="required"` chưa được thỏa | Gửi attribute đúng QName và kiểu |
-| Client gửi `ord:currency` nhưng server yêu cầu `currency` | Nhầm `attributeFormDefault` | Kiểm tra attribute local/global và namespace |
-| `<lineItems/>` bị lỗi trong khi có thể bỏ `lineItems` | Wrapper optional, child item required | Bỏ cả wrapper hoặc gửi ít nhất một item |
-| JAXB tạo element thay vì attribute | Java model không đúng binding schema | Sinh lại JAXB từ XSD, kiểm tra `@XmlAttribute` |
-| Giá trị `null` không thành `xsi:nil` | `minOccurs`/`nillable` và JAXB behavior khác nhau | Chốt ý nghĩa vắng mặt/nil, test XML thực |
-| Java parse được nhưng schema validator báo sai | JAXB unmarshalling không tự bảo đảm mọi constraint | Bật XSD validation độc lập hoặc ở Spring-WS boundary |
-| Đổi từ simple sang complex làm client cũ hỏng | Thay wire format của element | Quản lý version và thực hiện consumer contract tests |
+| `cvc-pattern-valid` | Value does not match `xs:pattern` | Check ID prefix/domain, length, casing, and XSD regex |
+| `cvc-enumeration-valid` | Enum received an unpublished value | Align code lists; do not send arbitrary Java values |
+| `cvc-complex-type...` missing child | Default `minOccurs=1`, or sequence mismatch | Verify element order and cardinality |
+| `cvc-complex-type...` missing attribute | `use="required"` not satisfied | Send attribute with correct QName and type |
+| Client sends `ord:currency` while server expects `currency` | Misunderstood `attributeFormDefault` | Check local/global attribute declaration and namespace |
+| `<lineItems/>` fails even though `lineItems` can be omitted | Optional wrapper, required child item | Omit the whole wrapper or supply at least one item |
+| JAXB creates an element instead of an attribute | Java model does not match schema binding | Regenerate JAXB from XSD, verify `@XmlAttribute` |
+| Java `null` does not become `xsi:nil` | `minOccurs`/`nillable` and JAXB behavior mismatch | Clarify absent vs. nil semantics and test actual XML |
+| Java parses it fine yet schema validator rejects it | JAXB unmarshaling does not enforce all facets by default | Enable standalone XSD validation or Spring-WS boundary validation |
+| Switching simple to complex breaks old clients | Changed element wire format | Manage versions and run consumer contract tests |
 
-Hãy ưu tiên xem **XML request/response thực tế** và báo lỗi validator trước khi sửa model Java. Việc sửa Java annotation để vượt qua một lỗi validate có thể che đi mâu thuẫn của hợp đồng XSD/WSDL.
+Always inspect the **actual XML request/response** and validator error output before editing the Java model. Tweaking Java annotations to bypass a validation error can mask an underlying XSD/WSDL contract conflict.
 
-## 14. Bài tập tổng hợp: thiết kế kiểu dữ liệu cho SOAP contract-first
+## 14. Capstone Exercise: Designing Data Types for Contract-First SOAP
 
-Từ ví dụ `GetOrder`, hãy tự mở rộng schema với yêu cầu:
+Starting from the `GetOrder` example, extend the schema with these requirements:
 
-1. `OrderIdType` giữ định dạng `ORD-` và đúng sáu chữ số.
-2. `CustomerCodeType` chỉ gồm 2–12 ký tự chữ in hoa hoặc số; dùng `simpleType/restriction`, mô tả rõ ký tự nào hợp lệ.
-3. `OrderStatusType` chỉ nhận `NEW`, `CONFIRMED` hoặc `CANCELLED`.
-4. Mỗi đơn có một `orderId`, một `status`, một `total`; `note` được vắng mặt hoặc nil.
-5. `total` sử dụng `simpleContent` để chứa số tiền và attribute `currency` bắt buộc.
-6. Danh sách item có thể không có; nếu có wrapper thì ít nhất một item, mỗi item có `warehouse` bắt buộc.
-7. Thêm `trackingId` tùy chọn dưới dạng attribute vào `OrderDetailType` và giải thích tại sao bạn chọn attribute thay vì element.
-8. Sinh JAXB từ schema, marshal/unmarshal một response, kiểm tra bản XML bằng validator.
-9. Thay `trackingId` thành required, chứng minh bằng test rằng client cũ không gửi attribute sẽ bị từ chối, từ đó đánh giá tính tương thích.
+1. `OrderIdType` keeps the `ORD-` format followed by exactly six digits.
+2. `CustomerCodeType` allows only 2–12 uppercase letters or digits; use `simpleType/restriction` and document valid characters clearly.
+3. `OrderStatusType` accepts only `NEW`, `CONFIRMED`, or `CANCELLED`.
+4. Each order has one `orderId`, one `status`, one `total`; `note` may be absent or nil.
+5. `total` uses `simpleContent` to carry the amount and a required `currency` attribute.
+6. The item list may be absent; if the wrapper is present, it must contain at least one item, each with a required `warehouse` attribute.
+7. Add an optional `trackingId` as an attribute on `OrderDetailType` and explain why you chose an attribute instead of an element.
+8. Generate JAXB classes from the schema, marshal/unmarshal a response, and validate the resulting XML with a validator.
+9. Change `trackingId` to required, prove with a test that an older client omitting the attribute is rejected, and evaluate compatibility impact.
 
-**Câu hỏi tự kiểm tra:** Tại sao `<ord:total currency="VND">249000.00</ord:total>` cần `complexType/simpleContent`, trong khi phần text vẫn chỉ là số? Vì sao `@XmlAttribute(required=true)` không thay thế schema validation? Vì sao một XML thiếu `note` có thể hợp lệ nhưng một XML thiếu `status` lại không?
+**Self-check questions:** Why does `<ord:total currency="VND">249000.00</ord:total>` require `complexType/simpleContent` even though its text content is just a number? Why doesn't `@XmlAttribute(required=true)` replace schema validation? Why can XML omitting `note` be valid while XML omitting `status` is not?
 
-## 15. Checklist thiết kế và tài liệu tham khảo
+## 15. Design Checklist and References
 
-Trước khi công bố XSD cho dịch vụ SOAP doanh nghiệp:
+Before publishing an XSD for an enterprise SOAP service:
 
-- [ ] Mọi kiểu có tên và ý nghĩa nghiệp vụ rõ; các trường mã sử dụng facet thay vì `xs:string` không giới hạn.
-- [ ] Phân biệt rành mạch `simpleType`, `complexType`, `simpleContent`, `element` và `attribute`.
-- [ ] Đã xác định và kiểm thử thứ tự, cardinality, `minOccurs`, `maxOccurs` và `nillable`.
-- [ ] Đã quyết định có chủ đích thuộc tính nào là optional/required, default/fixed; không nhầm attribute với element.
-- [ ] Namespace của element và attribute có quy ước nhất quán, phù hợp document/literal SOAP.
-- [ ] XSD và WSDL có phiên bản được quản lý; global elements đầu vào/đầu ra đúng hợp đồng.
-- [ ] JAXB được sinh và kiểm thử round-trip; kiểm tra tương thích `javax`/`jakarta`.
-- [ ] Spring-WS kiểm tra request và response bằng schema; SOAP Fault không làm lộ thông tin nhạy cảm.
-- [ ] Có test âm tính, test client khác nền tảng, và đánh giá breaking changes trước khi phát hành.
+- [ ] Every type has a clear business name and purpose; coded fields use facets rather than unconstrained `xs:string`.
+- [ ] `simpleType`, `complexType`, `simpleContent`, `element`, and `attribute` are clearly distinguished.
+- [ ] Ordering, cardinality, `minOccurs`, `maxOccurs`, and `nillable` are explicitly defined and tested.
+- [ ] Attribute optional/required/default/fixed settings are deliberate; attributes are not confused with elements.
+- [ ] Element and attribute namespaces follow consistent conventions suited for document/literal SOAP.
+- [ ] XSD and WSDL versions are managed; input/output global elements match the contract.
+- [ ] JAXB is generated and round-trip tested; `javax`/`jakarta` compatibility is verified.
+- [ ] Spring-WS validates requests and responses against the schema; SOAP Faults do not leak sensitive details.
+- [ ] Negative tests, cross-platform client tests, and breaking-change reviews are completed before release.
 
-### Tài liệu nền tảng
+### Core References
 
-- [W3C — XML Schema Part 1: Structures, Second Edition (XSD 1.0)](https://www.w3.org/TR/xmlschema-1/): khai báo element, attribute, complex type, content model, derivation, namespace và schema validation.
-- [W3C — XML Schema Part 2: Datatypes, Second Edition (XSD 1.0)](https://www.w3.org/TR/xmlschema-2/): kiểu đơn chuẩn, `restriction`, `enumeration`, `pattern`, numeric facets, list và union.
-- [W3C — XML Schema 1.1 Part 1: Structures](https://www.w3.org/TR/xmlschema11-1/) và [Part 2: Datatypes](https://www.w3.org/TR/xmlschema11-2/): các khả năng mới của XSD 1.1; chỉ dùng khi toolchain và đối tác hỗ trợ.
-- [W3C — Web Services Description Language (WSDL) 1.1](https://www.w3.org/TR/wsdl.html): các phần `types`, `message`, `portType` và SOAP document/literal binding.
-- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/): contract-first, XSD/WSDL, JAXB mapping và payload validation.
-- [Jakarta XML Binding Specification](https://jakarta.ee/specifications/xml-binding/): quy tắc liên kết XML Schema với mô hình Java và marshalling/unmarshalling.
+- [W3C — XML Schema Part 1: Structures, Second Edition (XSD 1.0)](https://www.w3.org/TR/xmlschema-1/): element, attribute, complex type, content model, derivation, namespace, and schema validation declarations.
+- [W3C — XML Schema Part 2: Datatypes, Second Edition (XSD 1.0)](https://www.w3.org/TR/xmlschema-2/): built-in simple types, `restriction`, `enumeration`, `pattern`, numeric facets, list, and union.
+- [W3C — XML Schema 1.1 Part 1: Structures](https://www.w3.org/TR/xmlschema11-1/) and [Part 2: Datatypes](https://www.w3.org/TR/xmlschema11-2/): newer XSD 1.1 capabilities; use only when your toolchain and partners support them.
+- [W3C — Web Services Description Language (WSDL) 1.1](https://www.w3.org/TR/wsdl.html): `types`, `message`, `portType`, and SOAP document/literal bindings.
+- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/): contract-first, XSD/WSDL, JAXB mapping, and payload validation.
+- [Jakarta XML Binding Specification](https://jakarta.ee/specifications/xml-binding/): rules binding XML Schema to Java models and marshaling/unmarshaling.
 
-**Kết luận:** `simpleType` trả lời **«giá trị nào hợp lệ?»**; `complexType` trả lời **«các thành phần được sắp xếp và lồng nhau như thế nào?»**; `xs:attribute` trả lời **«metadata đơn trị nào gắn với một element?»**. Khi ba phần này được thiết kế chính xác, XSD trở thành hợp đồng kiểm chứng được, giúp Spring-WS endpoint, JAXB model và SOAP client tích hợp ổn định thay vì phụ thuộc vào suy đoán từ mã Java.
+**Conclusion:** `simpleType` answers **"which values are valid?"**; `complexType` answers **"how are components ordered and nested?"**; `xs:attribute` answers **"which single-valued metadata is attached to an element?"**. When these three parts are designed accurately, the XSD becomes a verifiable contract that enables Spring-WS endpoints, JAXB models, and SOAP clients to integrate reliably instead of relying on guesswork from Java code.

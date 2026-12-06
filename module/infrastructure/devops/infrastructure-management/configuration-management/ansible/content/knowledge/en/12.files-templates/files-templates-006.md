@@ -1,22 +1,22 @@
-# Kiểm tra cú pháp cấu hình bằng validate trước khi thay thế
+# Validating Configuration Syntax with validate Before Replacement
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Ansible thường được dùng để đưa tệp cấu hình lên hàng chục hoặc hàng trăm máy Linux: cấu hình Nginx, SSH, sudoers, ứng dụng nội bộ hay các dịch vụ nền. Module `ansible.builtin.template` cho phép dựng nội dung từ biến và mẫu Jinja2; `ansible.builtin.copy` chuyển nội dung hoặc tệp đến máy đích. Nhưng việc tạo ra một tệp **đúng cú pháp YAML/Jinja2** không bảo đảm cấu hình **được dịch vụ đích chấp nhận**.
+Ansible is often used to deploy configuration files onto tens or hundreds of Linux machines: Nginx, SSH, sudoers, internal applications, or background services. The `ansible.builtin.template` module builds content from variables and Jinja2 templates; `ansible.builtin.copy` transfers content or files to target hosts. Yet producing a file with **valid YAML/Jinja2 syntax** does not guarantee the configuration will be **accepted by the target service**.
 
-Một lỗi nhỏ như thiếu dấu ngoặc, sai cấu trúc JSON hoặc một chỉ thị không hợp lệ có thể khiến dịch vụ không khởi động lại được. Tham số **`validate`** giúp chạy một lệnh kiểm tra trên **tệp cấu hình tạm thời ở managed node**, trước khi Ansible ghi đè tệp đang dùng. Chỉ khi lệnh kiểm tra trả mã thoát thành công, module mới tiếp tục thao tác đưa tệp vào đích theo cơ chế của nó.
+A small mistake like a missing brace, malformed JSON, or an invalid directive can prevent a service from restarting. The **`validate`** parameter runs a check command against a **temporary configuration file on the managed node** before Ansible overwrites the active file. Only if the check command exits with a success code does the module proceed to move the file into place according to its mechanism.
 
-Bài học thuộc chương **Tệp và mẫu** trong nội dung tự động hóa cấu hình hạ tầng bằng Ansible. Sau bài học, bạn có thể:
+This lesson is part of the **Files and Templates** chapter on infrastructure configuration automation with Ansible. After this lesson, you will be able to:
 
-- Giải thích trình tự render/copy → tạo tệp tạm → chạy `validate` → thay thế tệp đích, và phân biệt validate với `--check`, `--diff`, `backup`.
-- Dùng `validate: "lệnh_kiểm_tra %s"` với `ansible.builtin.template` hoặc `ansible.builtin.copy`.
-- Chọn công cụ kiểm tra phù hợp: `python3 -m json.tool` cho JSON, `visudo -cf` cho sudoers, `nginx -t -c` cho cấu hình Nginx trong điều kiện phù hợp.
-- Thực hành một cấu hình hợp lệ và một cấu hình sai; xác nhận trường hợp sai **không thay thế** tệp đang dùng.
-- Thiết kế quy trình an toàn hơn khi chỉnh cấu hình trên nhiều máy, có quyền phù hợp, bản sao dự phòng và handler chỉ kích hoạt sau thay đổi thành công.
+- Explain the sequence render/copy → create temporary file → run `validate` → replace destination file, and distinguish `validate` from `--check`, `--diff`, and `backup`.
+- Use `validate: "check_command %s"` with `ansible.builtin.template` or `ansible.builtin.copy`.
+- Pick appropriate validation tools: `python3 -m json.tool` for JSON, `visudo -cf` for sudoers, `nginx -t -c` for Nginx configs under suitable conditions.
+- Practice with both a valid configuration and an invalid one, confirming the invalid case **does not replace** the active file.
+- Design safer workflows when modifying configs across many hosts, with proper permissions, backups, and handlers triggered only after successful changes.
 
-## 1. Vì sao cần kiểm tra cấu hình trước khi thay thế?
+## 1. Why Validate Configuration Before Replacing?
 
-Giả sử nhóm vận hành triển khai cấu hình JSON của một ứng dụng. Tệp hiện tại hợp lệ:
+Suppose an operations team deploys a JSON configuration for an application. The current file is valid:
 
 ```json
 {
@@ -26,7 +26,7 @@ Giả sử nhóm vận hành triển khai cấu hình JSON của một ứng d�
 }
 ```
 
-Một thay đổi vô ý sinh ra JSON thiếu dấu ngoặc đóng:
+An accidental edit produces JSON missing a closing brace:
 
 ```json
 {
@@ -35,56 +35,56 @@ Một thay đổi vô ý sinh ra JSON thiếu dấu ngoặc đóng:
   "enabled": true
 ```
 
-Nếu tệp lỗi được ghi đè lên cấu hình đang hoạt động rồi hệ thống khởi động lại, ứng dụng có thể từ chối chạy. Việc playbook đã render Jinja2 thành công chỉ chứng minh biểu thức template được xử lý; nó **không có nghĩa cấu hình của ứng dụng hợp lệ**.
+If the broken file overwrites the active config and the system restarts the service, the application may refuse to start. Successfully rendering Jinja2 in a playbook only proves template expressions were evaluated; it **does not mean the application configuration is valid**.
 
-Với tham số `validate`, trình tự mong muốn:
+With `validate`, the intended sequence is:
 
 ```text
 Control node                             Managed node
 ------------                             ------------
-Đọc inventory, vars
+Read inventory, vars
       |
-Render mẫu Jinja2 (template)
-hoặc chuẩn bị nội dung (copy)
+Render Jinja2 template (template)
+or prepare content (copy)
       |
-      +------ truyền dữ liệu -----------> Tệp tạm của module
+      +------ transfer data --------------> Module temporary file
                                           |
-                                          | chạy validator
-                                          | ví dụ: python3 -m json.tool <tệp_tạm>
+                                          | run validator
+                                          | e.g. python3 -m json.tool <temp_file>
                                           v
-                                     Mã thoát?
-                                      /     \
-                                   khác 0     0
-                                    /         \
-                            FAIL, giữ file    Tiếp tục cập nhật
-                             đích cũ          đích nếu cần
-                                                 |
-                                                 v
-                                        notify handler nếu changed
+                                     Exit code?
+                                      /      \
+                                 non-zero     0
+                                    /          \
+                            FAIL, keep old    Continue updating
+                            destination       destination if needed
+                                                  |
+                                                  v
+                                         notify handler if changed
 ```
 
-Đây là một **hàng rào kiểm tra trước thay thế**. Nó không tự động đảm bảo ứng dụng chạy đúng sau reload, không phát hiện mọi lỗi nghiệp vụ và không phải cơ chế rollback đầy đủ.
+This is a **pre-replacement safeguard**. It does not automatically guarantee the application runs properly after reload, does not catch every business logic error, and is not a complete rollback mechanism.
 
-### Phân biệt các lớp kiểm tra
+### Distinguishing Layers of Verification
 
-| Lớp kiểm tra | Công cụ / ví dụ | Điều chứng minh được |
+| Verification Layer | Tool / Example | What It Proves |
 | --- | --- | --- |
-| Cú pháp playbook | `ansible-playbook --syntax-check` | Cấu trúc playbook, các phần Ansible phân tích ở bước đó |
-| Biến đầu vào | `ansible.builtin.assert` | Giá trị cổng, môi trường hoặc dữ liệu đầu vào đáp ứng điều kiện |
-| Nội dung cấu hình chuẩn bị ghi | `validate` với công cụ của định dạng/dịch vụ | Tệp tạm được validator chấp nhận theo phạm vi của lệnh |
-| Dự báo thay đổi | `ansible-playbook --check --diff` | Dự kiến tác động/khác biệt nếu module hỗ trợ |
-| Sau khi thay đổi | Handler, smoke test, health check | Dịch vụ thực sự nạp lại/chạy và đáp ứng yêu cầu ở thời điểm kiểm tra |
+| Playbook syntax | `ansible-playbook --syntax-check` | Playbook structure and parts Ansible parses at that stage |
+| Input variables | `ansible.builtin.assert` | Port, environment, or input values satisfy defined constraints |
+| Configuration content ready to write | `validate` with format/service checker | Temporary candidate passes validator within the command's scope |
+| Change preview | `ansible-playbook --check --diff` | Predicted impact/differences where supported by modules |
+| Post-change verification | Handlers, smoke tests, health checks | Service actually reloads/runs and responds as required at check time |
 
-Các lớp này **bổ sung** cho nhau. Ví dụ, cấu hình Nginx có thể qua `nginx -t` nhưng dịch vụ vẫn có lỗi truy cập upstream sau khi nạp; cần kiểm tra HTTP/health riêng.
+These layers **complement** each other. For example, an Nginx config can pass `nginx -t` yet still fail upstream requests after loading; separate HTTP/health checks remain necessary.
 
-## 2. Cú pháp và điều kiện hoạt động của validate
+## 2. Syntax and Execution Conditions for validate
 
-Tham số `validate` được hỗ trợ trong những module chỉnh sửa tệp như `ansible.builtin.template` và `ansible.builtin.copy`. Giá trị là **lệnh kiểm tra** chứa placeholder bắt buộc `%s`.
+The `validate` parameter is supported by file-modifying modules such as `ansible.builtin.template` and `ansible.builtin.copy`. Its value is a **check command** containing the required `%s` placeholder.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Ghi tệp JSON có kiểm tra cú pháp
+- name: Write JSON file with syntax validation
   ansible.builtin.copy:
     content: '{"enabled": true, "port": 8080}'
     dest: /etc/example/app.json
@@ -95,31 +95,31 @@ Ví dụ:
   become: true
 ```
 
-Ý nghĩa từng thành phần:
+Meaning of each component:
 
-- `content`: nội dung file mới; dùng `template` thay cho `copy.content` khi cần kết xuất Jinja2 phức tạp.
-- `dest`: đường dẫn cấu hình **cuối cùng** trên managed node.
-- `owner`, `group`, `mode`: quyền sở hữu và chế độ file cần xác định rõ.
-- `validate`: lệnh mà module chạy **trên managed node** với đường dẫn tệp tạm thay cho `%s`.
-- `become: true`: chạy tác vụ với quyền được cấp để ghi file bảo vệ như `/etc/example/app.json`.
+- `content`: new file content; use `template` instead of `copy.content` when complex Jinja2 rendering is needed.
+- `dest`: **final** configuration path on the managed node.
+- `owner`, `group`, `mode`: ownership and file permissions to specify explicitly.
+- `validate`: command executed by the module **on the managed node** with `%s` replaced by the temporary file path.
+- `become: true`: executes the task with authorized privileges to write protected files such as `/etc/example/app.json`.
 
-**Những quy tắc quan trọng:**
+**Important rules:**
 
-1. `%s` phải xuất hiện trong lệnh. Module thay nó bằng đường dẫn tệp tạm do Ansible tạo, **không phải** đường dẫn `dest`.
-2. Validator phải tồn tại trên **máy thực thi tác vụ**. Với SSH tới Linux, đó là Linux managed node; với `connection: local`, đó là controller. Cài validator trên controller không giúp được nếu task đang chạy qua SSH trên host khác.
-3. Trình validator phải trả về **exit code 0 khi chấp nhận**, mã khác 0 khi từ chối. Chỉ in chữ “OK” nhưng trả 0 cả lúc lỗi thì `validate` không bảo vệ được tệp.
-4. Lệnh `validate` được gọi an toàn **không thông qua shell thông thường**. Các cú pháp shell như `|`, `>`, `&&` hoặc mở rộng biến môi trường không được xử lý như một lệnh Bash. Nếu cần nhiều bước, tạo một **script kiểm tra riêng đã được triển khai và tin cậy** rồi gọi script đó với `%s`.
-5. Nếu validator trả mã lỗi, module sẽ thất bại và **không thực hiện bước thay thế đích bằng nội dung mới** trong tác vụ đó. Điều này không tự hoàn tác các task khác đã chạy thành công trước đó.
+1. `%s` must appear in the command. The module substitutes it with the temporary file path created by Ansible, **not** `dest`.
+2. The validator must exist on the **machine executing the task**. Over SSH to Linux, that is the Linux managed node; with `connection: local`, it is the controller. Installing the validator on the controller will not help if the task runs over SSH on remote hosts.
+3. The validator must return **exit code 0 on acceptance** and non-zero on rejection. Printing "OK" while exiting 0 even on errors means `validate` cannot protect the file.
+4. The `validate` command is invoked safely **without passing through a standard shell**. Shell syntax such as `|`, `>`, `&&`, or environment variable expansion is not processed like a Bash command. If multiple steps are needed, deploy a **dedicated, trusted validation script** and invoke that script with `%s`.
+5. If the validator returns an error code, the module fails and **does not replace the destination with the new content** in that task. This does not automatically undo earlier tasks that already succeeded.
 
-Bạn không cần tự tạo hoặc xóa tệp tạm. Module chịu trách nhiệm về vòng đời tệp tạm dùng trong quy trình thao tác của nó.
+You do not need to manually create or delete the temporary file. The module manages the temporary file's lifecycle within its execution flow.
 
-## 3. Ví dụ template: kiểm tra sudoers bằng visudo
+## 3. Template Example: Validating sudoers with visudo
 
-Một trường hợp điển hình là chính sách `sudoers`. Sai cú pháp có thể làm hỏng quyền nâng cấp đặc quyền của tài khoản vận hành; vì vậy cần tránh ghi trực tiếp tệp mà không kiểm tra.
+A classic case is `sudoers` policy. A syntax error can break privilege escalation for operations accounts; therefore, avoid writing the file directly without validation.
 
-Với Linux hỗ trợ `sudo` và `visudo`, có thể quản lý **một file drop-in riêng** thay vì ghi đè `/etc/sudoers`. Đây là ví dụ thay đổi quyền nhạy cảm: chỉ áp dụng trong lab/staging với chính sách sudoers được quản trị viên phê duyệt và có phương án khôi phục quyền truy cập.
+On Linux systems supporting `sudo` and `visudo`, you can manage **a separate drop-in file** rather than overwriting `/etc/sudoers`. Because this modifies sensitive privileges, apply it only in lab/staging with administrator-approved sudoers policy and an emergency recovery path.
 
-Bố trí dự án minh họa:
+Sample project layout:
 
 ```text
 ansible-project/
@@ -129,18 +129,18 @@ ansible-project/
     app-deploy.sudoers.j2
 ```
 
-Nội dung `templates/app-deploy.sudoers.j2`:
+Contents of `templates/app-deploy.sudoers.j2`:
 
 ```jinja2
 # Managed by Ansible. Do not edit manually.
 {{ deploy_user }} ALL=(root) NOPASSWD: /usr/bin/systemctl restart {{ app_unit }}
 ```
 
-Nội dung `sudo-policy.yml`:
+Contents of `sudo-policy.yml`:
 
 ```yaml
 ---
-- name: Triển khai sudoers drop-in có kiểm tra cú pháp
+- name: Deploy sudoers drop-in with syntax validation
   hosts: linux_lab
   gather_facts: false
   become: true
@@ -150,13 +150,13 @@ Nội dung `sudo-policy.yml`:
     app_unit: order-api.service
 
   tasks:
-    - name: Ràng buộc input trước khi dựng chính sách
+    - name: Constrain inputs before building policy
       ansible.builtin.assert:
         that:
           - deploy_user is match('^[a-z_][a-z0-9_-]*$')
           - app_unit is match('^[a-zA-Z0-9_.@-]+\.service$')
 
-    - name: Cập nhật quyền sudo theo cấu hình đã duyệt
+    - name: Update sudo privileges per approved configuration
       ansible.builtin.template:
         src: templates/app-deploy.sudoers.j2
         dest: /etc/sudoers.d/app-deploy
@@ -167,17 +167,17 @@ Nội dung `sudo-policy.yml`:
         validate: "/usr/sbin/visudo -cf %s"
 ```
 
-Phân tích:
+Analysis:
 
-- `template` dựng nội dung theo `deploy_user` và `app_unit` ở controller, rồi chuyển bản tạm đến máy đích.
-- `visudo -cf %s` yêu cầu `visudo` kiểm tra syntax của **file tạm** trước khi thay thế `/etc/sudoers.d/app-deploy`.
-- `mode: "0440"` giới hạn quyền file chính sách; đường dẫn `/etc/sudoers.d` cần tồn tại và được cấu hình include đúng trong sudoers chính.
-- `backup: true` giữ bản sao tệp đích cũ khi có thay đổi theo hành vi của module. Backup không đồng nghĩa có cơ chế phục hồi tự động.
-- `assert` kiểm tra định dạng input; nó không thay thế kiểm tra syntax thật của `visudo` và cũng không chứng minh chính sách cho quyền đúng như thiết kế.
+- `template` renders content from `deploy_user` and `app_unit` on the controller, then transfers the temporary copy to the target host.
+- `visudo -cf %s` instructs `visudo` to check the syntax of the **temporary file** before replacing `/etc/sudoers.d/app-deploy`.
+- `mode: "0440"` restricts policy file permissions; `/etc/sudoers.d` must exist and be properly included by the main sudoers file.
+- `backup: true` preserves a copy of the old destination file on change per module behavior. Backups do not equate to automatic recovery.
+- `assert` checks input format; it neither replaces real `visudo` syntax checking nor proves the policy grants the intended permissions.
 
-Trước khi triển khai, bảo đảm `/usr/sbin/visudo` tồn tại trên host đích. Đường dẫn thực tế có thể khác giữa các bản phân phối; hãy xác minh bằng công cụ quản trị trên máy tương ứng. Đảm bảo daemon sudo có thể đọc fragment và vẫn giữ **phương án truy cập quản trị dự phòng**.
+Before deploying, ensure `/usr/sbin/visudo` exists on target hosts. Actual paths can differ across distributions; verify with administrative tools on the corresponding host. Ensure the sudo daemon can read fragments and keep a **backup administrative access path** available.
 
-Chạy kiểm tra trong môi trường được phép:
+Run checks in an authorized environment:
 
 ```bash
 ansible-inventory -i inventory.ini --graph
@@ -186,23 +186,23 @@ ansible-playbook -i inventory.ini sudo-policy.yml --list-hosts
 ansible-playbook -i inventory.ini sudo-policy.yml --check --diff --limit lab01
 ```
 
-`--check --diff` giúp quan sát sự khác biệt dự kiến nhưng **không thay thế việc chạy và xác minh validator trong thực tế**, nhất là khi module hoặc đường dẫn trên host có hành vi khác ở check mode. Sau khi áp dụng thật trên host thử nghiệm và kiểm tra quyền sudo với quản trị viên, mới mở rộng phạm vi.
+`--check --diff` previews expected differences yet **does not replace running and verifying the validator in reality**, especially when modules or host paths behave differently in check mode. Only expand scope after applying for real on a test host and verifying sudo permissions with an administrator.
 
-**Giới hạn cần hiểu:** kiểm tra một drop-in bằng `visudo -cf %s` xác nhận cú pháp của candidate, không tự chứng minh toàn bộ chính sách sudoers cuối cùng sau khi gộp các file có đúng quyền mong muốn, không có dòng chính sách khác xung đột hoặc một dịch vụ cụ thể đã tồn tại. Cần xác minh thực tế bằng `visudo -c` với cấu hình chính, kiểm tra quyền có kiểm soát (ví dụ `sudo -l` cho user được phép) và review bảo mật.
+**Limitation to understand:** validating a drop-in with `visudo -cf %s` checks the candidate's syntax, not whether the final merged sudoers policy across all files grants the intended privileges without conflicting lines or whether a specific service unit exists. Verify for real using `visudo -c` against the main configuration, perform controlled permission checks (e.g., `sudo -l` for an authorized user), and conduct security review.
 
-## 4. Ví dụ cấu hình Nginx: validate rồi mới reload
+## 4. Nginx Configuration Example: Validate Before Reloading
 
-Với Nginx, công cụ quen thuộc là `nginx -t`. Trường hợp thay **tệp cấu hình chính**, ta có thể yêu cầu Nginx kiểm tra candidate qua `-c`:
+For Nginx, the standard tool is `nginx -t`. When replacing the **main configuration file**, you can instruct Nginx to check the candidate via `-c`:
 
 ```yaml
 ---
-- name: Quản lý cấu hình chính của Nginx
+- name: Manage main Nginx configuration
   hosts: web
   become: true
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra cấu hình tạm trước khi ghi nginx.conf
+    - name: Validate temporary config before writing nginx.conf
       ansible.builtin.template:
         src: templates/nginx.conf.j2
         dest: /etc/nginx/nginx.conf
@@ -220,36 +220,36 @@ Với Nginx, công cụ quen thuộc là `nginx -t`. Trường hợp thay **tệ
         state: reloaded
 ```
 
-**Trình tự cần quan sát:**
+**Sequence to observe:**
 
-1. `template` render file mới và chuyển bản tạm tới host web.
-2. `nginx -t -c %s` thử phân tích candidate. Khi validator trả mã lỗi, task không thay thế file đích và **không phát notification mới từ task thất bại**.
-3. Nếu validation thành công và nội dung mới thực sự khác trạng thái hiện tại, module cập nhật file và task ở trạng thái `changed`.
-4. Task `changed` có `notify` đưa handler vào hàng đợi; Ansible thực thi handler ở thời điểm flush phù hợp (thường cuối play), trừ khi có hành vi flush được cấu hình khác.
-5. Sau reload cần kiểm tra dịch vụ hoạt động, route và ứng dụng phía sau.
+1. `template` renders the new file and transfers a temporary copy to the web host.
+2. `nginx -t -c %s` parses the candidate. If the validator exits with an error, the task does not replace the destination file and **emits no new notification from the failed task**.
+3. If validation succeeds and the new content differs from the current state, the module updates the file and marks the task `changed`.
+4. A `changed` task with `notify` queues the handler; Ansible runs the handler at the appropriate flush point (typically end of play), unless configured otherwise.
+5. After reload, verify service health, routes, and backend applications.
 
-**Cảnh báo về `nginx -t -c %s`:** validator của Nginx có thể đọc thêm các file `include`, certificate, đường dẫn log hoặc các cấu hình được resolve theo prefix/working directory. Khi ứng dụng có nhiều fragment liên kết với nhau, việc kiểm tra riêng một file tạm **không nhất thiết đại diện cho cấu hình tích hợp cuối cùng**. Ngoài ra `nginx -t` có thể yêu cầu quyền truy cập đường dẫn/hệ thống nhất định, nên cần kiểm tra validator trong đúng môi trường trước khi áp dụng.
+**Warning about `nginx -t -c %s`:** Nginx's validator may read additional `include` files, certificates, log paths, or configurations resolved relative to prefix/working directory. When an application spans multiple linked fragments, checking one temporary file alone **does not necessarily represent the final integrated configuration**. Moreover, `nginx -t` may require specific path/system permissions, so test the validator in the actual environment before rollout.
 
-Với một fragment dưới `/etc/nginx/conf.d/`, nếu validator chỉ kiểm tra cú pháp file riêng mà không nạp toàn bộ cây config thì có thể bỏ sót lỗi liên quan. Một cách thực tế là bố trí cấu hình staged đầy đủ ở một thư mục tạm phù hợp để kiểm tra, hoặc dùng quy trình triển khai nhiều file có bước kiểm tra cuối và rollback rõ ràng. Không giả định `validate: "nginx -t"` tự biết đường dẫn file tạm: nó cần một lệnh **thực sự dùng `%s`** theo yêu cầu module.
+For a fragment under `/etc/nginx/conf.d/`, validating only the isolated file syntax without loading the full configuration tree can miss cross-file errors. A practical pattern is staging the full configuration in a suitable temporary tree for testing, or using a multi-file rollout with a final check step and explicit rollback. Never assume `validate: "nginx -t"` knows the temporary file path automatically: it requires a command **explicitly using `%s`** per module rules.
 
-## 5. Thực hành tự chứa: validate JSON trên localhost
+## 5. Self-Contained Lab: Validating JSON on Localhost
 
-Phần này không cần máy Linux từ xa và không thay đổi cấu hình dịch vụ thật. Bạn cần Ansible và Python 3 ở máy đang chạy `ansible-playbook`. Chúng ta sẽ chứng minh tệp hợp lệ được ghi vào đích, còn nội dung JSON lỗi bị từ chối và tệp hợp lệ cũ được giữ.
+This section requires no remote Linux host and changes no real service configurations. You need Ansible and Python 3 on the machine running `ansible-playbook`. We will prove that a valid file is written to the destination while malformed JSON is rejected and the prior valid file remains intact.
 
-Thư mục minh họa:
+Illustrative directory:
 
 ```text
 validate-lab/
   validate-json.yml
-  lab-output/           # playbook tạo tự động
-    app.json            # playbook tạo tự động
+  lab-output/           # created automatically by playbook
+    app.json            # created automatically by playbook
 ```
 
-Lưu playbook sau thành `validate-json.yml`:
+Save the following playbook as `validate-json.yml`:
 
 ```yaml
 ---
-- name: Thực hành xác minh tệp JSON trước thay thế
+- name: Practice validating a JSON file before replacement
   hosts: localhost
   connection: ansible.builtin.local
   gather_facts: false
@@ -260,20 +260,20 @@ Lưu playbook sau thành `validate-json.yml`:
     config_file: "{{ lab_dir }}/app.json"
 
   tasks:
-    - name: Chuẩn bị thư mục thử nghiệm
+    - name: Prepare test directory
       ansible.builtin.file:
         path: "{{ lab_dir }}"
         state: directory
         mode: "0700"
 
-    - name: Tạo nội dung JSON đúng cú pháp có validate
+    - name: Create valid JSON content with validation
       ansible.builtin.copy:
         dest: "{{ config_file }}"
         content: '{"service":"order-api","port":8080,"enabled":true}'
         mode: "0600"
         validate: "python3 -m json.tool %s"
 
-    - name: Thử thay bằng JSON lỗi, dự kiến bị từ chối
+    - name: Attempt replacement with invalid JSON, expected to be rejected
       ansible.builtin.copy:
         dest: "{{ config_file }}"
         content: '{"service":"order-api","port":9090,'
@@ -282,67 +282,67 @@ Lưu playbook sau thành `validate-json.yml`:
       register: invalid_copy
       ignore_errors: true
 
-    - name: Đọc nội dung tệp đích sau lần thử bị từ chối
+    - name: Read destination file content after rejected attempt
       ansible.builtin.slurp:
         src: "{{ config_file }}"
       register: current_file
 
-    - name: Xác nhận validator từ chối file lỗi và giữ file cũ
+    - name: Confirm validator rejected broken file and preserved old file
       ansible.builtin.assert:
         that:
           - invalid_copy is failed
           - (current_file.content | b64decode | from_json).port == 8080
           - (current_file.content | b64decode | from_json).enabled
-        success_msg: Validate từ chối cấu hình lỗi; file JSON cũ còn nguyên
+        success_msg: Validate rejected invalid config; old JSON file intact
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook validate-json.yml --syntax-check
 ansible-playbook validate-json.yml
 ```
 
-Kết quả dự kiến: task cố ghi JSON lỗi báo **FAILED** do validator phát hiện cú pháp không hợp lệ; vì task dùng `ignore_errors: true` chỉ trong bài thử, playbook vẫn có thể chạy các bước kiểm chứng tiếp theo. Task `assert` thành công nếu nội dung file đích vẫn là cấu hình hợp lệ ban đầu với `port = 8080`.
+Expected outcome: the task attempting to write invalid JSON reports **FAILED** because the validator caught the syntax error; because `ignore_errors: true` is used strictly for this test exercise, the playbook continues to the verification steps. The `assert` task passes if the destination file still holds the initial valid config with `port = 8080`.
 
-**Lưu ý khi thực hành:**
+**Practice notes:**
 
-- Mục tiêu của `ignore_errors: true` chỉ là **quan sát lỗi có chủ đích**. Không dùng tùy chọn này để che lỗi validate trong playbook production, vì sẽ cho phép các task sau chạy khi cấu hình chưa được cập nhật như dự kiến.
-- Nếu Python 3 chỉ có ở đường dẫn riêng, thay `python3` trong `validate` bằng đường dẫn đã được xác nhận tại máy thực thi; module không dùng biến `ansible_python_interpreter` để tự chuyển tên binary trong lệnh validator.
-- Đoạn kiểm tra `from_json` sẽ báo lỗi nếu file đích thực sự không phải JSON hợp lệ, giúp làm rõ liệu protection có hoạt động hay không.
-- Đối với tệp đã tồn tại, chạy lại playbook sẽ có bước đưa nó về nội dung hợp lệ ban đầu trước khi thử nội dung lỗi. Vì vậy đây là lab tái chạy được mà không cần sửa tay file.
-- Bài thử chạy trên localhost. Khi chuyển sang managed node qua SSH, validator và các tệp tạm sẽ nằm **trên managed node**.
+- The purpose of `ignore_errors: true` is strictly **observing an intentional failure**. Never use it to mask validation failures in production playbooks, as subsequent tasks would continue running without the expected configuration update.
+- If Python 3 is installed at a non-standard path, replace `python3` in `validate` with the confirmed path on the execution host; the module does not use `ansible_python_interpreter` to rewrite binary names inside `validate`.
+- The `from_json` check will fail if the destination file is not genuinely valid JSON, making it clear whether the protection worked.
+- If the file already exists, rerunning the playbook resets it to the initial valid content before testing the invalid payload. Thus this lab is repeatable without manual file edits.
+- This exercise runs on localhost. When moving to managed nodes over SSH, the validator and temporary files reside **on the managed node**.
 
-### Dấu hiệu kiểm chứng đáng tin cậy
+### Reliable Verification Signals
 
-Đừng chỉ kết luận dựa vào dòng `PLAY RECAP` cuối cùng. Hãy kiểm tra:
+Never judge solely from the final `PLAY RECAP` line. Check:
 
-| Quan sát | Ý nghĩa |
+| Observation | Meaning |
 | --- | --- |
-| Task ghi JSON hợp lệ có `ok`/`changed` | Candidate hợp lệ, trạng thái đích đáp ứng yêu cầu |
-| Task ghi JSON lỗi có `FAILED` | Validator trả về lỗi; cần đọc thông báo chi tiết |
-| Task đọc file bằng `slurp` thành công | File đích vẫn tồn tại để kiểm tra |
-| `assert` kiểm tra `port == 8080` thành công | Tệp cũ chưa bị nội dung lỗi thay thế |
-| Chạy lại và nhận kết quả tương tự | Quy trình lab có thể lặp lại |
+| Valid JSON write task shows `ok`/`changed` | Candidate is valid; destination meets expected state |
+| Invalid JSON write task shows `FAILED` | Validator returned an error; read the detailed message |
+| `slurp` file-read task succeeds | Destination file still exists for inspection |
+| `assert` checking `port == 8080` succeeds | Old file was not overwritten by broken content |
+| Rerunning yields consistent results | Lab workflow is repeatable |
 
-Nếu file đích không tồn tại ban đầu và validate thất bại, đừng kỳ vọng file đích mới được tạo; giữ nguyên trạng thái đích nghĩa là **không có bản cập nhật mới**. Nếu tệp có sẵn và validation thất bại, nó giữ nội dung trước tác vụ, trừ tác động từ quy trình khác đồng thời.
+If the destination file did not exist initially and validation fails, do not expect a new file to be created; preserving destination state means **no new update is applied**. If a file already existed and validation fails, it keeps its pre-task content absent concurrent external changes.
 
-## 6. Template, copy, lineinfile: chọn module nào?
+## 6. Template, copy, lineinfile: Which Module to Choose?
 
-| Bài toán | Module | Dạng dữ liệu và khả năng validate |
+| Problem | Module | Data Model and Validation Capability |
 | --- | --- | --- |
-| Sinh toàn bộ file từ biến Jinja2 | `ansible.builtin.template` | `src` mẫu trên controller, `dest` ở managed node, `validate` kiểm tra candidate |
-| Gửi một tệp hoặc nội dung tương đối tĩnh | `ansible.builtin.copy` | `src` hoặc `content`, `dest`, `validate` trước thay thế |
-| Sửa một dòng trong file hiện có | `ansible.builtin.lineinfile` | Có thể dùng `validate` để kiểm tra **toàn bộ nội dung candidate** sau chỉnh sửa |
-| Thay nhiều dòng theo regexp | `ansible.builtin.replace` | Có thể dùng `validate` với cấu hình candidate trước khi ghi |
-| Chỉ quản lý quyền hoặc sự tồn tại file | `ansible.builtin.file` | Không có nội dung để render; không dùng `validate` như các module trên |
+| Generate an entire file from Jinja2 variables | `ansible.builtin.template` | `src` template on controller, `dest` on managed node, `validate` checks candidate |
+| Send a relatively static file or content | `ansible.builtin.copy` | `src` or `content`, `dest`, `validate` before replacement |
+| Modify a single line in an existing file | `ansible.builtin.lineinfile` | Can use `validate` to check the **entire candidate content** after editing |
+| Replace multiple lines via regexp | `ansible.builtin.replace` | Can use `validate` on the candidate configuration before writing |
+| Manage only permissions or file presence | `ansible.builtin.file` | No content to render; does not use `validate` like the modules above |
 
-Dù dùng module nào, hãy đọc tài liệu tương ứng với phiên bản `ansible-core` đang chạy để biết tham số và điều kiện hỗ trợ. Với file cấu hình có cấu trúc, quản lý **toàn bộ file bằng `template`** thường dễ review hơn nhiều thay đổi `regexp` chồng chéo. Ngược lại, file do một dịch vụ khác quản lý có thể cần chiến lược sửa phần nhỏ để không ghi đè nội dung của hệ thống đó.
+Whichever module you choose, check documentation for your running `ansible-core` version to confirm parameters and conditions. For structured configs, managing the **whole file with `template`** is usually easier to review than overlapping `regexp` edits. Conversely, files managed by another service may require surgical edits to avoid overwriting that system's content.
 
-Ví dụ sửa một dòng trên máy lab:
+Example editing a single line on a lab machine:
 
 ```yaml
-- name: Chỉ chỉnh đường dẫn log nếu toàn file vẫn hợp lệ
+- name: Adjust log level only if the whole file remains valid
   ansible.builtin.lineinfile:
     path: /etc/example/app.conf
     regexp: '^log_level='
@@ -352,15 +352,15 @@ Ví dụ sửa một dòng trên máy lab:
   become: true
 ```
 
-`check-app-conf` ở đây là **validator do ứng dụng cung cấp hoặc đội vận hành xây dựng**, không phải công cụ mặc định của Ansible. Phải có executable ở đúng máy đích, định nghĩa rõ exit code và kiểm thử trong môi trường staging trước khi sử dụng. Không thể chỉ thêm chuỗi `validate: ...` với một chương trình không tồn tại mà mong module tự hiểu định dạng ứng dụng.
+Here `check-app-conf` is an **application-provided or operations-built validator**, not a built-in Ansible tool. The executable must exist on the target host with a clearly defined exit code and be tested in staging before use. Adding `validate: ...` pointing to a nonexistent program will not make the module magically understand an application's format.
 
-## 7. validate hoạt động ở đâu và với quyền nào?
+## 7. Where Does validate Run and Under What Privileges?
 
-Cần phân biệt ba địa điểm:
+Distinguish three locations:
 
-1. **Control node:** nơi Ansible nạp inventory, Jinja2 variables và template nguồn. Với `template`, phần render mẫu được thực hiện từ controller rồi nội dung được chuyển đến host.
-2. **Managed node:** nơi module chuẩn bị file tạm, chạy lệnh `validate` và thực hiện thao tác thay thế vào `dest`.
-3. **Dịch vụ đích:** tiến trình thực tế sẽ đọc file đích sau khi config được cập nhật; có thể phải reload/restart mới nhận cấu hình mới.
+1. **Control node:** where Ansible loads inventory, Jinja2 variables, and source templates. With `template`, template rendering occurs on the controller before content is transferred to the host.
+2. **Managed node:** where the module stages the temporary file, runs the `validate` command, and performs replacement at `dest`.
+3. **Target service:** the actual process reading the destination file after config updates; it may require reload/restart to pick up changes.
 
 ```text
 Controller              Linux managed node                 Service
@@ -377,36 +377,36 @@ template.j2 + vars             |                                |
                                                                 | health check
 ```
 
-Với `become: true`, module và lệnh validate có thể thực thi trong ngữ cảnh nâng quyền của task. Điều này quan trọng với `visudo`, Nginx hoặc file trong `/etc`. Nhưng bật `become` không tạo ra binary validator, không cấp quyền ngoài sudoers và không sửa lỗi môi trường.
+With `become: true`, the module and validate command run under the task's escalated context. This matters for `visudo`, Nginx, or files in `/etc`. Yet enabling `become` does not create the validator binary, grant rights outside sudoers, or fix environment issues.
 
-Ngoài ra, `validate` được thực thi trên **candidate tạm**, thường nằm ở đường dẫn khác so với file cấu hình thật. Nếu công cụ kiểm tra dựa vào **tên file, thư mục gốc, file include tương đối hoặc quyền của chính file đích**, kết quả có thể khác hành vi sau triển khai. Đó là giới hạn thiết kế cần được kiểm thử, không phải lý do bỏ validate.
+In addition, `validate` executes against a **temporary candidate**, usually at a different path from the real configuration file. If a checker relies on **filename, base directory, relative includes, or permissions of the final file**, results can differ from post-deployment behavior. That is a design constraint to test, not a reason to drop validation.
 
-### Quyền và bảo mật file
+### Permissions and File Security
 
-- Khai báo `owner`, `group` và `mode` rõ ràng; với file chứa credential, cần mode hạn chế hơn `0644`.
-- Tránh đưa secret vào log validate; validator có thể in thông tin tệp đang được kiểm tra khi thất bại.
-- Dùng `no_log: true` cho task có bí mật khi phù hợp, và Ansible Vault hoặc secret manager để quản lý dữ liệu nguồn.
-- Không vô hiệu hóa kiểm tra quyền hoặc bỏ xác minh TLS chỉ để validator chạy qua.
-- Tránh cấu hình `unsafe_writes: true` trừ khi đã hiểu rủi ro và thật sự bị giới hạn bởi filesystem/container; cơ chế ghi không an toàn có thể tạo khoảng thời gian file chưa hoàn chỉnh cho tiến trình khác đọc.
+- Declare `owner`, `group`, and `mode` explicitly; for files holding credentials, use a tighter mode than `0644`.
+- Avoid leaking secrets into validate logs; a validator may print parts of the checked file upon failure.
+- Use `no_log: true` on tasks handling secrets where appropriate, and manage source data with Ansible Vault or a secrets manager.
+- Never disable permission checks or skip TLS verification just to make a validator pass.
+- Avoid `unsafe_writes: true` unless you understand the risks and face genuine filesystem/container constraints; unsafe writes can expose partially written files to other processes.
 
-## 8. Phân biệt validate với check mode, diff mode và backup
+## 8. Distinguishing validate from Check Mode, Diff Mode, and Backup
 
-Một playbook đáng tin cậy thường kết hợp nhiều cơ chế:
+A reliable playbook typically combines multiple mechanisms:
 
-| Cơ chế | Hoạt động | Không đảm bảo |
+| Mechanism | What It Does | What It Does Not Guarantee |
 | --- | --- | --- |
-| `validate` | Dùng lệnh validator kiểm tra file tạm trước thay thế | Ứng dụng chạy khỏe sau reload; correctness ngoài phạm vi validator |
-| `--syntax-check` | Kiểm tra cấu trúc playbook | Cấu hình ứng dụng đã render hợp lệ |
-| `--check` | Mô phỏng thay đổi nơi module hỗ trợ | Thực thi y hệt production hoặc chạy validator trong mọi trường hợp |
-| `--diff` | Hiển thị thay đổi nội dung khi module hỗ trợ | Không lộ bí mật và không gây tác dụng phụ |
-| `backup: true` | Giữ bản sao file cũ theo hành vi module | Tự khôi phục khi lỗi; transaction toàn bộ hạ tầng |
-| `notify` + handler | Reload/restart theo sự kiện thay đổi | Kiểm tra ứng dụng khỏe sau reload hoặc không có lỗi khác |
-| Health check | Kiểm tra tác động thực sau triển khai | Bao quát mọi ca nghiệp vụ |
+| `validate` | Runs a validator command against the temporary file before replacement | App health after reload; correctness outside validator scope |
+| `--syntax-check` | Checks playbook structure | Validity of rendered application configs |
+| `--check` | Simulates changes where supported by modules | Production-identical execution or running validators in every scenario |
+| `--diff` | Displays content changes where supported by modules | Zero secret leakage or zero side effects |
+| `backup: true` | Keeps a copy of old file per module behavior | Automatic recovery on failure; infrastructure-wide transactions |
+| `notify` + handler | Reloads/restarts upon change events | Application health after reload or absence of other errors |
+| Health check | Verifies real post-deployment effect | Coverage of every business case |
 
-Ví dụ một đoạn cấu hình production có kiểm tra đầy đủ:
+Example production snippet with full checks:
 
 ```yaml
-- name: Cập nhật cấu hình có validate và sao lưu
+- name: Update configuration with validation and backup
   ansible.builtin.template:
     src: templates/app.conf.j2
     dest: /etc/example/app.conf
@@ -419,25 +419,25 @@ Ví dụ một đoạn cấu hình production có kiểm tra đầy đủ:
   notify: Reload example app
 ```
 
-Lệnh `/usr/local/bin/check-app-conf` phải được chuẩn bị sẵn theo yêu cầu của hệ thống, không thuộc Ansible mặc định. Khi file đã hợp lệ và không có khác biệt, module có thể trả `ok`, handler không được notify từ task này; khi nội dung đổi thành công, module có thể trả `changed` và handler được yêu cầu.
+`/usr/local/bin/check-app-conf` must be provisioned according to system requirements and is not part of default Ansible. When the file is already valid and unchanged, the module can return `ok` without notifying the handler from this task; when content updates cleanly, it returns `changed` and queues the handler.
 
-**Chú ý quan trọng:** trong một play có nhiều task, handler có thể đã được notify bởi **task khác**. Do đó không thể suy luận rằng “một task validate thất bại thì handler chắc chắn không bao giờ chạy”; phải xem toàn bộ luồng task và cách xử lý lỗi/handlers của playbook.
+**Important caveat:** in a multi-task play, a handler may already have been notified by **another task**. Never infer that "if one task fails validation, the handler can never run"; inspect the entire task flow and playbook error/handler behavior.
 
-## 9. Trình tự triển khai nhiều máy có kiểm soát
+## 9. Controlled Multi-Host Rollout Sequence
 
-Đối với cấu hình có ảnh hưởng sản xuất, không nên chạy ngay lên tất cả hosts chỉ vì đã có `validate`.
+For production-impacting configs, never roll out to all hosts immediately just because `validate` is present.
 
-Một quy trình khuyến nghị:
+Recommended sequence:
 
-1. **Chọn đúng host:** xem `ansible-inventory --graph` và `ansible-playbook --list-hosts`; tách staging/production.
-2. **Kiểm tra input:** dùng `assert` cho biến quan trọng như hostname, port, backend, danh sách path/certificate.
-3. **Kiểm tra ở lab/staging:** chạy validator bằng tay với candidate tương tự để xác nhận exit code và đường dẫn include.
-4. **Chạy Ansible syntax/check/diff:** đánh giá sự khác biệt dự kiến; không đặt niềm tin duy nhất vào check mode.
-5. **Thử áp dụng thật trên một host:** `--limit web01`, bật `backup: true`, xác minh thay đổi và health check.
-6. **Mở rộng có kiểm soát:** nếu cần rollout từng lô, dùng playbook với `serial` và handler; đánh giá mức song song `forks` và sức chịu tải.
-7. **Quan sát và phục hồi:** ghi nhận kết quả kiểm tra, backup path nếu có, xây dựng thủ tục revert; dùng các chỉ số ứng dụng sau reload để quyết định tiếp tục.
+1. **Select exact hosts:** inspect `ansible-inventory --graph` and `ansible-playbook --list-hosts`; separate staging from production.
+2. **Validate inputs:** use `assert` for critical variables like hostname, port, backend, and path/certificate lists.
+3. **Test in lab/staging:** run the validator manually on a similar candidate to confirm exit codes and include paths.
+4. **Run Ansible syntax/check/diff:** review predicted differences without treating check mode as sole proof.
+5. **Apply for real on one host:** `--limit web01`, enable `backup: true`, verify changes and health checks.
+6. **Expand carefully:** for batched rollouts, use `serial` with handlers; evaluate `forks` concurrency and load tolerance.
+7. **Observe and recover:** record validation results, backup paths if any, and prepare a revert procedure; use post-reload app metrics to decide whether to proceed.
 
-Ví dụ các lệnh chuẩn bị:
+Sample preparation commands:
 
 ```bash
 ansible-inventory -i inventory.ini --graph
@@ -447,62 +447,62 @@ ansible-playbook -i inventory.ini deploy-config.yml --check --diff --limit web01
 ansible-playbook -i inventory.ini deploy-config.yml --limit web01
 ```
 
-Dùng `--diff` thận trọng khi cấu hình có secrets: diff có thể đưa nội dung file vào log/CI. Có thể cấu hình `diff: false` cho task nhạy cảm và quản lý `no_log` theo chính sách.
+Use `--diff` cautiously when configs contain secrets: diffs can push file contents into logs/CI. Configure `diff: false` on sensitive tasks and govern `no_log` by policy.
 
-## 10. Giới hạn của validate và những trường hợp cần thiết kế riêng
+## 10. Limitations of validate and Cases Requiring Custom Design
 
-`validate` rất hữu ích nhưng không phải một cơ chế xác thực toàn diện:
+`validate` is valuable but not a silver bullet:
 
-- **Chỉ kiểm tra những gì validator biết:** JSON parser không xác nhận giá trị `port` có được ứng dụng hỗ trợ, cổng đã bị chiếm hoặc tài khoản có quyền.
-- **Đường dẫn tạm khác đích:** validator có thể phụ thuộc tên file, đường dẫn include, quyền hoặc thư mục làm việc; cần kiểm tra trong ngữ cảnh tương đương sau triển khai.
-- **Nhiều tệp liên quan:** nếu hai template phải thay đổi cùng nhau, validate từng candidate không tạo thành transaction nhất quán. Cần quy trình staging toàn bộ cấu hình và kiểm tra trước khi chuyển đổi.
-- **Không bảo đảm reload thành công:** dịch vụ có thể thất bại vì tình trạng runtime dù cấu hình hợp lệ.
-- **Không tự động rollback:** `backup: true` chỉ lưu bản cũ; phục hồi là bước riêng có xác nhận.
-- **Không thay cho phân quyền:** validator không ngăn chạy nhầm host nếu inventory hoặc `--limit` sai.
-- **Không tự động chống chạy đồng thời:** một pipeline khác có thể chỉnh cùng file sau thời điểm kiểm tra. Cần điều phối thay đổi và kiểm soát quyền ghi.
-- **Lệnh kiểm tra có thể tạo tác dụng phụ:** chỉ dùng công cụ hoặc script đã review, ưu tiên chế độ chỉ kiểm tra thay vì khởi chạy/restart dịch vụ trong validator.
+- **Checks only what the validator knows:** a JSON parser does not verify whether a `port` is supported by the app, already bound, or permitted for the account.
+- **Temporary path differs from destination:** validators may depend on filenames, include paths, permissions, or working directories; test in a post-deploy equivalent context.
+- **Multiple coupled files:** when two templates must change together, per-file candidate validation does not form an atomic multi-file transaction. Stage the full configuration and test before switching over.
+- **Does not guarantee reload success:** runtime state can cause a service to fail despite valid config syntax.
+- **No automatic rollback:** `backup: true` only saves old copies; restoring requires an explicit verified step.
+- **No substitute for authorization:** a validator will not stop you from targeting the wrong host via faulty inventory or `--limit`.
+- **No built-in concurrency lock:** another pipeline could edit the same file after validation. Coordinate changes and write access.
+- **Check commands can have side effects:** use only reviewed tools or scripts, preferring check-only modes rather than starting/restarting services inside a validator.
 
-Ví dụ các trường hợp cần thêm bước chuyên dụng: cấu hình Nginx tham chiếu certificate chưa được triển khai; cấu hình HAProxy chỉ hợp lệ khi tập backend phù hợp; cấu hình database có syntax đúng nhưng chưa có người dùng/extension cần thiết; chính sách sudoers có cú pháp đúng nhưng quyền quá rộng. Những kiểm tra này cần vượt ra ngoài một validator theo file.
+Examples needing extra steps: Nginx configs referencing undeployed certificates; HAProxy configs valid only with matching backends; database configs syntactically valid yet missing required users/extensions; sudoers policies syntactically valid yet overly permissive. Such checks go beyond single-file validation.
 
-## 11. Xử lý sự cố thường gặp
+## 11. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Module báo `validate must contain %s` | Lệnh không có placeholder | Thêm `%s` tại vị trí đối số đường dẫn candidate |
-| `No such file or directory` khi chạy validator | Binary không tồn tại trên host hoặc đường dẫn khác | Kiểm tra cài đặt và đường dẫn trên managed node, không chỉ controller |
-| Validation thất bại dù nội dung trông đúng | Validator đọc include hoặc file phụ, yêu cầu quyền, schema đặc thù | Chạy validator trên file tạm tương đương trong staging, đọc exit code và thông báo |
-| Có `|`/`&&`/`>` trong validate nhưng lệnh không hoạt động | Module không chạy lệnh qua shell | Dùng script wrapper tin cậy nhận đường dẫn `%s` |
-| File đích không thay đổi sau task | Validator trả nonzero hoặc nội dung đã giống file hiện tại | Phân biệt `failed` và `ok`, đọc task result |
-| Task dùng `connection: local` nhưng validator kiểm tra nhầm controller | Tác vụ đang thực thi tại localhost | Kiểm tra `ansible_connection`, `delegate_to` và host pattern |
-| `visudo` báo lỗi hoặc bị từ chối quyền | Sudoers fragment lỗi, quyền không phù hợp | Xác minh command, cú pháp, quyền root và chính sách sudoers |
-| `nginx -t -c %s` qua nhưng reload lỗi | Cấu hình phụ thuộc runtime, file include/cert, permission hoặc trạng thái daemon | Kiểm tra tích hợp toàn bộ config, journal/log và health check |
-| Check mode không thể xác nhận validator chạy như production | Module chỉ mô phỏng hoặc không có candidate thực | Test áp dụng trên staging, không dùng `--check` làm bằng chứng cuối |
-| Backup có nhưng không có rollback | Backup không tự thực hiện phục hồi | Thiết kế thao tác restore rõ ràng, xác minh nội dung và quyền file |
-| Output/diff làm lộ thông tin bí mật | Nội dung file chứa token/password | Giới hạn logs, `no_log`/`diff: false` cho task phù hợp, dùng secret manager |
-| Kết quả khác nhau giữa web01 và web02 | Phiên bản validator, thư viện hoặc config phụ trợ khác nhau | Kiểm tra phiên bản và phụ thuộc ở từng host, chuẩn hóa trước rollout |
+| Module reports `validate must contain %s` | Command lacks placeholder | Insert `%s` at the candidate path argument position |
+| `No such file or directory` running validator | Binary absent on host or at another path | Check installation and path on the managed node, not just controller |
+| Validation fails despite valid-looking content | Validator reads includes/auxiliary files, needs privileges, or enforces custom schema | Run validator on an equivalent temp file in staging; inspect exit code and output |
+| Used `|` / `&&` / `>` in validate and command failed | Module does not invoke command via a shell | Use a trusted wrapper script accepting `%s` |
+| Destination file unchanged after task | Validator returned non-zero or content already matched | Distinguish `failed` from `ok`; inspect task result |
+| Task uses `connection: local` and validates controller by mistake | Task is executing on localhost | Check `ansible_connection`, `delegate_to`, and host pattern |
+| `visudo` reports error or permission denied | Broken sudoers fragment or improper permissions | Verify command, syntax, root privileges, and sudoers policy |
+| `nginx -t -c %s` passes yet reload fails | Config depends on runtime, includes/certs, permissions, or daemon state | Test full integrated config, journal/logs, and health checks |
+| Check mode cannot confirm production validator behavior | Module only simulates or lacks a real candidate | Test real apply in staging; do not rely on `--check` as final proof |
+| Backup exists without rollback | Backup does not auto-restore | Define explicit restore procedure; verify restored content and permissions |
+| Output/diff leaks secret information | File contains tokens/passwords | Restrict logs, use `no_log`/`diff: false` appropriately, use a secrets manager |
+| Results differ between web01 and web02 | Differing validator versions, libraries, or auxiliary configs | Check versions and dependencies per host; standardize before rollout |
 
-Nếu lỗi khó xác định, hãy thử với **một host đã được phép quản lý**, bật mức verbosity vừa đủ, xem thông báo validator và xác định nó chạy trên máy nào. Không sao chép nguyên log có thông tin nhạy cảm vào issue công khai.
+When errors are hard to pinpoint, test against **one authorized host**, raise verbosity moderately, inspect the validator's message, and confirm which host ran it. Never paste raw logs containing sensitive info into public issues.
 
-## 12. Bài tập củng cố
+## 12. Reinforcement Exercises
 
-1. Tạo thư mục lab và chạy `validate-json.yml` ở phần 5. Giải thích vì sao task JSON lỗi được ghi nhận `failed` nhưng file đích vẫn chứa `port: 8080`.
-2. Đổi validator của JSON thành chuỗi thiếu `%s`, quan sát lỗi và giải thích vai trò placeholder.
-3. Thay JSON hợp lệ bằng JSON lỗi trong task đầu tiên (chỉ ở lab), quan sát module có tạo ra cấu hình đích mới không.
-4. Viết một task `template` cho cấu hình ứng dụng sử dụng Jinja2 và bổ sung `validate: "/usr/local/bin/check-app-conf %s"`. Mô tả điều kiện cần có trên managed node và cách kiểm tra exit code.
-5. Giải thích điểm khác nhau giữa `ansible-playbook --syntax-check`, `--check`, `--diff` và `validate`. Với service có stateful data, cần thêm kiểm tra gì sau reload?
-6. Với sudoers fragment, giải thích vì sao `visudo -cf %s` có thể phát hiện lỗi cú pháp nhưng chưa chứng minh toàn bộ chính sách phân quyền an toàn.
-7. Với một cấu hình Nginx tham chiếu file include và certificate, đề xuất cách thử nghiệm staged đầy đủ thay vì chỉ dựa vào kiểm tra một file.
-8. Khi có 50 host production, mô tả cách dùng inventory, `--limit`, `serial`, `backup`, validator và health check để mở rộng thay đổi an toàn.
-9. Chỉ ra vấn đề bảo mật khi bật `--diff` cho một template chứa mật khẩu và nêu cách tránh ghi secrets vào log.
+1. Create the lab directory and run `validate-json.yml` from Section 5. Explain why the invalid JSON task is marked `failed` while the destination file still holds `port: 8080`.
+2. Change the JSON validator string to omit `%s`, observe the error, and explain the placeholder's role.
+3. Replace valid JSON with invalid JSON in the first task (in lab only) and observe whether the module creates a new destination file.
+4. Write a `template` task for an application configuration using Jinja2 and add `validate: "/usr/local/bin/check-app-conf %s"`. Describe the prerequisites on the managed node and how exit codes are checked.
+5. Explain the differences between `ansible-playbook --syntax-check`, `--check`, `--diff`, and `validate`. For a stateful service, what extra checks are needed after reload?
+6. For a sudoers fragment, explain why `visudo -cf %s` catches syntax errors yet does not prove the overall privilege policy is safe.
+7. For an Nginx config referencing include files and certificates, propose a full staged test approach rather than relying on checking a single file.
+8. With 50 production hosts, describe how to combine inventory, `--limit`, `serial`, `backup`, validators, and health checks to scale changes safely.
+9. Point out the security issue with enabling `--diff` for a template containing passwords and state how to keep secrets out of logs.
 
-**Tiêu chí hoàn thành:** bạn cấu hình được `validate` với `%s`, hiểu validator chạy trên candidate tại nơi thực thi module, chứng minh cấu hình lỗi không thay thế file đích, phân biệt validation với check/diff/backup và biết kết hợp xác thực đầu vào, rollout theo phạm vi cùng kiểm tra runtime trước khi triển khai nhiều máy.
+**Completion criteria:** you can configure `validate` with `%s`, understand that validators run against candidates on the task execution host, prove broken configs do not overwrite active files, distinguish validation from check/diff/backup, and combine input validation, scoped rollouts, and runtime checks before multi-host deployment.
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible — ansible.builtin.template](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/template_module.html): `validate`, `backup` và `unsafe_writes` khi render template.
-- [Ansible — ansible.builtin.copy](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/copy_module.html): sao chép nội dung với lệnh validation.
-- [Ansible — ansible.builtin.lineinfile](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/lineinfile_module.html): kiểm tra syntax khi sửa từng dòng.
-- [Ansible — ansible.builtin.replace](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/replace_module.html): kiểm tra nội dung file ứng viên khi thay thế nhiều dòng.
-- [Ansible — Check mode and diff mode](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html): cơ chế mô phỏng và xem khác biệt.
-- [Ansible — Error handling and handlers](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_error_handling.html): hậu quả khi task thất bại và xử lý handler.
-- [Ansible — Protecting sensitive data with Vault](https://docs.ansible.com/ansible/latest/vault_guide/index.html): xử lý bí mật trong tệp biến/template.
+- [Ansible — ansible.builtin.template](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/template_module.html): `validate`, `backup`, and `unsafe_writes` when rendering templates.
+- [Ansible — ansible.builtin.copy](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/copy_module.html): copying content with validation commands.
+- [Ansible — ansible.builtin.lineinfile](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/lineinfile_module.html): syntax checking when editing single lines.
+- [Ansible — ansible.builtin.replace](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/replace_module.html): validating candidate content on multi-line replacements.
+- [Ansible — Check mode and diff mode](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html): simulation and diff preview mechanisms.
+- [Ansible — Error handling and handlers](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_error_handling.html): consequences of task failures and handler handling.
+- [Ansible — Protecting sensitive data with Vault](https://docs.ansible.com/ansible/latest/vault_guide/index.html): handling secrets in variable and template files.

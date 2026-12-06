@@ -1,192 +1,192 @@
-# Luân chuyển bí mật theo giai đoạn với khoảng chấp nhận giá trị cũ và mới
+# Phased Secret Rotation with an Overlap Window for Old and New Values
 
-> **Chương:** Cấu hình và bí mật  
-> **Mô-đun:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
-> **Phạm vi:** lập kế hoạch rotation credential không làm gián đoạn dịch vụ; tạo và phân phối giá trị mới, duy trì khoảng overlap có giới hạn để cả giá trị cũ và mới được chấp nhận, chuyển client theo từng đợt, xác minh và thu hồi giá trị cũ trên Kubernetes hoặc cloud.
+> **Chapter:** Configuration and Secrets  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
+> **Scope:** planning zero-downtime credential rotation; creating and distributing new values, maintaining a bounded overlap window where both old and new values are accepted, migrating clients in waves, verifying, and revoking old values on Kubernetes or cloud platforms.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao secret rotation cần một giai đoạn chấp nhận đồng thời giá trị cũ và mới.
-2. Phân biệt rotation chủ động theo lịch với ứng phó khi credential bị lộ.
-3. Thiết kế trình tự prepare, add, distribute, switch, observe và revoke.
-4. Xác định nơi xác thực cần chấp nhận hai giá trị và nơi phát hành chỉ nên dùng giá trị mới.
-5. Quản lý database credential, API key, signing key, encryption key và TLS certificate theo đúng đặc tính.
-6. Cập nhật secret trên Kubernetes/cloud mà không đưa giá trị bí mật vào image, Git hoặc log.
-7. Xác minh mọi Pod, worker, cron, region và client đã chuyển sang credential mới.
-8. Xử lý rollback, token/connection còn hiệu lực, cache, retry và tình huống rotation thất bại.
-9. Đặt điều kiện kết thúc overlap và thu hồi credential cũ có thể kiểm toán.
+1. Explain why secret rotation requires a phase accepting both old and new values simultaneously.
+2. Distinguish scheduled proactive rotation from response to a compromised credential.
+3. Design the sequence: prepare, add, distribute, switch, observe, and revoke.
+4. Identify where authentication must accept two values and where issuance should use only the new value.
+5. Manage database credentials, API keys, signing keys, encryption keys, and TLS certificates according to their characteristics.
+6. Update secrets on Kubernetes/cloud without placing secret values into images, Git, or logs.
+7. Verify every Pod, worker, cron, region, and client has switched to the new credential.
+8. Handle rollbacks, still-valid tokens/connections, caches, retries, and failed rotation scenarios.
+9. Set auditable exit conditions for ending overlap and revoking old credentials.
 
-## 2. Vì sao cần khoảng overlap khi luân chuyển bí mật?
+## 2. Why is an overlap window needed when rotating secrets?
 
-Secret rotation là việc thay một giá trị xác thực hoặc mã hóa bằng giá trị mới. Ví dụ: database password, API key, private signing key, encryption key hoặc TLS certificate.
+Secret rotation is replacing an authentication or cryptographic value with a new value—for example: a database password, API key, private signing key, encryption key, or TLS certificate.
 
-Trong hệ thống đang phục vụ, nhiều thành phần có thể cùng giữ credential cũ:
+In a live serving system, many components may simultaneously hold the old credential:
 
-- Pod đang chạy phiên bản ứng dụng cũ.
-- Pod mới chưa rollout xong.
-- Background worker, CronJob và consumer queue.
-- Connection pool còn kết nối được xác thực bằng password cũ.
-- Client bên ngoài chưa nhận được API key mới.
-- JWT đã được ký bằng key cũ nhưng chưa hết hạn.
-- Certificate hoặc trust bundle còn được cache.
-- Region dự phòng chưa đồng bộ secret mới.
-- Batch job hoặc đối tác chỉ chạy theo lịch định kỳ.
+- Pods running the old application version.
+- New Pods that have not finished rolling out.
+- Background workers, CronJobs, and queue consumers.
+- Connection pools still holding connections authenticated with the old password.
+- External clients that have not yet received the new API key.
+- JWTs signed with the old key that have not yet expired.
+- Cached certificates or trust bundles.
+- Standby regions that have not synced the new secret.
+- Batch jobs or partners that only run on a periodic schedule.
 
-Nếu đổi credential ở phía server trước khi tất cả client chuyển đổi, request đang hoạt động có thể bị từ chối. Nếu cập nhật client trước khi server chấp nhận giá trị mới, client mới lại không kết nối được.
+If you change the credential on the server side before all clients migrate, active requests can be rejected. If you update clients before the server accepts the new value, new clients fail to connect.
 
-**Overlap window** là khoảng thời gian có giới hạn mà hệ thống xác thực chấp nhận cả credential cũ và mới. Trong khoảng này, client được chuyển dần sang dùng giá trị mới. Sau khi xác minh không còn consumer cần giá trị cũ, đội vận hành thu hồi nó.
+An **overlap window** is a bounded period during which the authentication system accepts both the old and new credentials. During this period, clients gradually transition to using the new value. After verifying no consumers still need the old value, operations revokes it.
 
 ```text
-Credential cũ đang hoạt động
+Old credential active
           |
           v
-1. Tạo credential mới
+1. Create new credential
           |
           v
-2. Server chấp nhận cũ + mới
+2. Server accepts old + new
           |
           v
-3. Phân phối giá trị mới cho client
+3. Distribute new value to clients
           |
           v
-4. Rollout client và chuyển traffic
+4. Roll out clients and shift traffic
           |
           v
-5. Quan sát, xác minh không còn dùng giá trị cũ
+5. Observe, verify old value is no longer used
           |
           v
-6. Thu hồi credential cũ
+6. Revoke old credential
           |
           v
-Chỉ credential mới còn hiệu lực
+Only new credential remains valid
 ```
 
-Overlap không phải trạng thái lâu dài. Chấp nhận hai credential làm tăng số đường xác thực có hiệu lực; phải giới hạn phạm vi, thời hạn và quyền của từng giá trị. Nếu credential cũ đã bị lộ, không mặc định giữ nó trong overlap thông thường: cần quy trình emergency rotation với mức ưu tiên thu hồi cao hơn.
+Overlap is not a permanent state. Accepting two credentials increases the number of valid authentication paths; scope, lifetime, and permissions of each value must be bounded. If the old credential has been compromised, do not keep it in a normal overlap by default: an emergency rotation process with higher revocation priority is required.
 
-## 3. Xác định đúng loại bí mật trước khi rotation
+## 3. Identify the exact secret type before rotation
 
-Không phải mọi secret đều có cùng cách chuyển đổi. Trước khi thực hiện, xác định credential được dùng để làm gì và thành phần nào kiểm tra nó.
+Not all secrets transition the same way. Before executing, identify what the credential is used for and which components verify it.
 
-| Loại bí mật | Ai phát hành/dùng? | Cách overlap thường dùng |
+| Secret type | Who issues/uses it? | Common overlap pattern |
 |---|---|---|
-| Database password | Ứng dụng/worker kết nối database | Tạo user/password mới; database tạm cho phép cả principal cũ và mới |
-| API key | Client gửi key, API gateway/service xác thực | Server chấp nhận hai key; client lần lượt chuyển sang key mới |
-| JWT signing key | Issuer ký token, verifier xác thực chữ ký | Verifier tin public key cũ và mới; issuer bắt đầu ký bằng key mới |
-| Encryption key | Ứng dụng mã hóa/giải mã dữ liệu | Đọc bằng key cũ và mới; ghi mới bằng key mới; re-encrypt dữ liệu cũ theo kế hoạch |
-| TLS certificate | Server chứng minh danh tính; client kiểm tra trust | Cập nhật trust bundle/CA phù hợp trước khi thay leaf certificate |
-| Webhook secret | Sender ký payload, receiver xác minh chữ ký | Receiver chấp nhận chữ ký từ secret cũ và mới trong overlap; sender chuyển sang secret mới |
+| Database password | App/worker connecting to database | Create new user/password; database temporarily allows both old and new principals |
+| API key | Client sends key, API gateway/service authenticates | Server accepts two keys; clients migrate to the new key in turn |
+| JWT signing key | Issuer signs tokens, verifier checks signature | Verifier trusts old and new public keys; issuer begins signing with new key |
+| Encryption key | App encrypts/decrypts data | Decrypt with old and new keys; encrypt new data with new key; re-encrypt old data as planned |
+| TLS certificate | Server proves identity; client checks trust | Update trust bundle/CA appropriately before swapping leaf certificate |
+| Webhook secret | Sender signs payload, receiver verifies signature | Receiver accepts signatures from old and new secrets during overlap; sender switches to new secret |
 
-Một key dùng để ký và một key dùng để mã hóa có rủi ro khác nhau. Không xoay encryption key bằng cách chỉ đổi secret trong Pod nếu dữ liệu đã mã hóa bằng key cũ; ứng dụng vẫn cần giải mã được dữ liệu đó.
+A signing key and an encryption key carry different risks. Do not rotate an encryption key simply by swapping the secret in Pods if data is already encrypted with the old key; the application still needs to decrypt that data.
 
-## 4. Quy trình rotation chuẩn theo giai đoạn
+## 4. Phased standard rotation procedure
 
-Một rotation chủ động có thể chia thành sáu giai đoạn. Mỗi giai đoạn cần điều kiện vào/ra và bằng chứng.
+A proactive rotation can be divided into six phases. Each phase requires entry/exit criteria and evidence.
 
-### Giai đoạn 0 — Lập kế hoạch và xác định phạm vi
+### Phase 0 — Planning and scoping
 
-Ghi lại:
+Record:
 
-- Secret name/identifier và hệ thống phát hành.
-- Service, Pod, worker, cron, region và external client đang sử dụng.
-- Mục đích và quyền của credential.
-- Thời điểm hết hạn/rotation deadline.
-- Cách phát hành và phân phối credential mới.
-- Khả năng chấp nhận đồng thời hai giá trị.
-- Thời gian rollout, cache TTL, token TTL và connection lifetime.
-- Người chịu trách nhiệm, lịch thực hiện và kênh rollback.
-- Điều kiện kết thúc overlap và thu hồi credential cũ.
+- Secret name/identifier and issuing system.
+- Services, Pods, workers, crons, regions, and external clients using it.
+- Purpose and permissions of the credential.
+- Expiration time / rotation deadline.
+- How the new credential is issued and distributed.
+- Ability to accept two values concurrently.
+- Rollout duration, cache TTL, token TTL, and connection lifetime.
+- Owner, execution schedule, and rollback channel.
+- Criteria to end overlap and revoke the old credential.
 
-Tìm cả consumer ít chạy. Một CronJob chạy mỗi tháng có thể vẫn giữ secret cũ trong config dù service API đã chuyển xong. Không chỉ đếm số Pod đang Ready.
+Look for infrequent consumers too. A CronJob running once a month may still hold the old secret in config even after API services finish migrating. Do not just count Ready Pods.
 
-### Giai đoạn 1 — Tạo giá trị mới
+### Phase 1 — Create the new value
 
-Tạo credential mới từ hệ thống có thẩm quyền:
+Generate the new credential from the authoritative system:
 
-- Dùng secret manager hoặc API quản lý credential của nhà cung cấp.
-- Tạo giá trị đủ mạnh và đúng policy.
-- Cấp quyền tối thiểu cần thiết.
-- Gắn ID/version riêng để phân biệt với giá trị cũ.
-- Không ghi giá trị vào terminal output, issue, chat hoặc pipeline log.
-- Lưu metadata như thời điểm tạo, owner, scope và expiration.
+- Use a secret manager or the provider's credential management API.
+- Generate a sufficiently strong value conforming to policy.
+- Grant least-privilege permissions needed.
+- Attach a distinct ID/version to distinguish it from the old value.
+- Do not print the value into terminal output, issues, chat, or pipeline logs.
+- Store metadata such as creation time, owner, scope, and expiration.
 
-Nếu provider hỗ trợ hai key active, tạo key thứ hai. Nếu database chỉ cho một password trên một user, cân nhắc tạo principal mới có quyền tương đương thay vì đổi password tại chỗ. Điều này tạo overlap thật sự và cho phép thu hồi riêng từng principal.
+If the provider supports two active keys, create a second key. If a database only allows one password per user, consider creating a new principal with equivalent permissions instead of changing the password in place. This creates true overlap and enables revoking each principal independently.
 
-### Giai đoạn 2 — Mở khả năng chấp nhận giá trị mới
+### Phase 2 — Enable acceptance of the new value
 
-Trước khi chuyển client, cập nhật nơi xác thực để chấp nhận credential mới trong khi credential cũ vẫn hoạt động.
+Before switching clients, update the authentication side to accept the new credential while the old credential keeps working.
 
-Ví dụ:
+Examples:
 
-- API gateway thêm API key mới vào allowlist.
-- Webhook receiver xác minh chữ ký theo cả hai secret.
-- JWT verifier nạp public key mới nhưng vẫn giữ public key cũ.
-- Database tạo user mới với quyền cần thiết.
-- TLS client trust bundle thêm CA mới trước khi server chuyển certificate.
+- API gateway adds the new API key to the allowlist.
+- Webhook receiver verifies signatures against both secrets.
+- JWT verifier loads the new public key while keeping the old public key.
+- Database creates the new user with required permissions.
+- TLS client trust bundle adds the new CA before the server switches certificates.
 
-Chỉ mở đúng credential và scope cần thiết. Không biến overlap thành việc cho phép mọi key cũ vô thời hạn.
+Enable only the exact credential and scope needed. Do not turn overlap into allowing all old keys indefinitely.
 
-### Giai đoạn 3 — Phân phối credential mới cho client
+### Phase 3 — Distribute the new credential to clients
 
-Cập nhật secret reference/config cho từng nhóm:
+Update secret references/configs for each group:
 
-- Deployment API.
-- Worker và consumer.
-- CronJob/Job.
-- Region/cluster dự phòng.
-- Batch và integration.
-- External client/partner theo lịch thông báo đã thống nhất.
+- API Deployments.
+- Workers and consumers.
+- CronJobs/Jobs.
+- Standby regions/clusters.
+- Batch jobs and integrations.
+- External clients/partners on the agreed notice schedule.
 
-Có thể rollout theo ring: staging, một region/cell, một nhóm worker, sau đó toàn bộ. Đảm bảo client mới thực sự đọc secret version mới; thay đổi Secret object không có nghĩa process đã nạp lại credential.
+You can roll out in rings: staging, one region/cell, one worker group, then everywhere. Ensure new clients actually read the new secret version; changing a Secret object does not mean processes reloaded the credential.
 
-### Giai đoạn 4 — Chuyển toàn bộ hoạt động sang giá trị mới
+### Phase 4 — Shift all activity to the new value
 
-Trong giai đoạn overlap, mục tiêu là **chỉ phát hành hoặc sử dụng credential mới ở phía client**. Server/verifier vẫn chấp nhận cả cũ và mới để không làm gián đoạn client chưa chuyển.
+During overlap, the goal is to **issue or use only the new credential on the client side**. The server/verifier still accepts both old and new to avoid disrupting unmigrated clients.
 
-Theo dõi:
+Monitor:
 
-- Authentication success/failure theo key ID hoặc credential version.
-- Request/connection còn dùng credential cũ.
-- Pod/worker đã nạp secret version mới.
-- Token được ký bằng key mới.
-- Certificate chain và handshake từ các client.
-- Retry, queue backlog và lỗi do secret không đồng bộ.
+- Authentication success/failure by key ID or credential version.
+- Requests/connections still using the old credential.
+- Pods/workers that have loaded the new secret version.
+- Tokens signed with the new key.
+- Certificate chains and handshakes from clients.
+- Retries, queue backlogs, and errors from unsynced secrets.
 
-Nếu một client vẫn dùng credential cũ, xác định owner và chuyển đổi; không vội thu hồi chỉ vì phần lớn traffic đã dùng key mới.
+If a client still uses the old credential, identify its owner and migrate it; do not rush revocation merely because most traffic uses the new key.
 
-### Giai đoạn 5 — Xác minh và thu hồi giá trị cũ
+### Phase 5 — Verify and revoke the old value
 
-Chỉ thu hồi khi có bằng chứng:
+Revoke only when evidence shows:
 
-- Mọi workload đã dùng secret version mới.
-- Không còn request/connection mới xác thực bằng giá trị cũ trong khoảng quan sát đủ dài.
-- Không còn batch, cron hoặc đối tác cần credential cũ.
-- Token/certificate/cache có thể còn tham chiếu key cũ đã hết hạn hoặc đã được xử lý.
-- Các region đã đồng bộ.
-- Smoke test và nghiệp vụ quan trọng thành công.
-- Có cách phục hồi nếu thu hồi gây lỗi bất ngờ.
+- All workloads use the new secret version.
+- No new requests/connections authenticate with the old value over a sufficiently long observation window.
+- No batch jobs, crons, or partners need the old credential.
+- Tokens/certificates/caches that might reference the old key have expired or been handled.
+- Regions are synchronized.
+- Smoke tests and critical business flows succeed.
+- Recovery options exist if revocation causes an unexpected error.
 
-Sau đó disable/revoke credential cũ, kiểm tra credential cũ thực sự bị từ chối và lưu audit. Không xóa metadata/audit record cần thiết để điều tra.
+Then disable/revoke the old credential, verify the old credential is actually rejected, and store the audit trail. Do not delete metadata/audit records needed for investigation.
 
-## 5. Xác định độ dài Overlap Window
+## 5. Sizing the Overlap Window
 
-Overlap cần đủ dài để hoàn thành rollout và xử lý client chậm, nhưng không dài hơn mức cần thiết.
+Overlap must be long enough to complete rollout and handle slow clients, but no longer than necessary.
 
-### 5.1. Các yếu tố quyết định
+### 5.1. Determining factors
 
-- Thời gian rollout toàn bộ Pod và worker.
-- Thời gian cập nhật secret tới từng region.
-- Thời gian process reload/restart.
-- Connection pool có thể giữ connection cũ bao lâu.
-- Token TTL và clock skew.
-- Cache TTL của API gateway/JWKS/client.
-- Lịch chạy của CronJob/batch.
-- Độ trễ của đối tác bên ngoài.
-- Khả năng quan sát credential usage.
-- Thời gian cần để xác minh sau chuyển đổi.
+- Time to roll out all Pods and workers.
+- Time for secret updates to reach every region.
+- Time for processes to reload/restart.
+- How long connection pools can keep old connections.
+- Token TTL and clock skew.
+- Cache TTL of API gateway/JWKS/clients.
+- CronJob/batch run schedules.
+- External partner latency.
+- Visibility into credential usage.
+- Time needed to verify after switching.
 
-Có thể ước lượng:
+You can estimate:
 
 ```text
 overlap_window >=
@@ -197,133 +197,133 @@ overlap_window >=
   + verification_margin
 ```
 
-Đây là cách lập kế hoạch, không phải công thức bảo đảm an toàn. Một batch chạy mỗi tuần có thể cần được chạy thử hoặc cập nhật chủ động thay vì chờ nguyên tuần để quan sát.
+This is a planning heuristic, not a safety guarantee. A weekly batch job may need to be test-run or proactively updated rather than waiting a full week to observe.
 
-### 5.2. Dùng thời gian và tín hiệu, không chỉ thời gian
+### 5.2. Use both time and signals, not time alone
 
-Không thu hồi chỉ vì đã hết 24 giờ nếu vẫn có request sử dụng credential cũ. Ngược lại, cũng không giữ key cũ vô thời hạn chỉ vì không có metric.
+Do not revoke simply because 24 hours passed if requests still use the old credential. Conversely, do not keep an old key forever just because metrics are missing.
 
-Đặt cả hai điều kiện:
+Set both conditions:
 
-- **Time bound:** overlap có thời điểm kết thúc dự kiến và owner.
-- **Usage evidence:** credential cũ không còn được dùng trong khoảng quan sát đủ bao phủ consumer.
+- **Time bound:** overlap has a planned end time and owner.
+- **Usage evidence:** the old credential is no longer used over an observation window covering consumers.
 
-Nếu không có usage telemetry, phải có inventory, xác nhận của owner và kiểm thử từng consumer. Thiếu bằng chứng thì trạng thái rotation chưa hoàn tất.
+If usage telemetry is absent, you must have an inventory, owner confirmation, and per-consumer testing. Without evidence, the rotation status is incomplete.
 
-## 6. Database credential: chuyển user/password không gián đoạn
+## 6. Database credentials: switching user/password with zero downtime
 
-Database password là trường hợp dễ gặp trong hệ thống có nhiều Pod và connection pool.
+Database passwords are a frequent case in systems with many Pods and connection pools.
 
-### 6.1. Ưu tiên hai principal trong giai đoạn overlap
+### 6.1. Prefer two principals during overlap
 
-Nếu database hỗ trợ nhiều user, cách thường dễ kiểm soát là:
+If the database supports multiple users, the easiest approach to control is usually:
 
-1. Giữ principal v1 đang hoạt động.
-2. Tạo principal v2 với quyền tối thiểu tương đương.
-3. Kiểm tra principal v2 kết nối được từ đúng network/workload identity.
-4. Phân phối secret v2 cho một nhóm Pod.
-5. Rollout API và worker để mở connection mới bằng v2.
-6. Theo dõi connection/session còn dùng v1.
-7. Chờ connection v1 đóng hoặc chủ động drain.
-8. Thu hồi principal v1 sau khi không còn consumer.
+1. Keep principal v1 active.
+2. Create principal v2 with equivalent least-privilege permissions.
+3. Verify principal v2 can connect from the right network/workload identity.
+4. Distribute secret v2 to a group of Pods.
+5. Roll out APIs and workers to open new connections with v2.
+6. Monitor connections/sessions still using v1.
+7. Wait for v1 connections to close or drain proactively.
+8. Revoke principal v1 once no consumers remain.
 
-Không cấp quyền rộng hơn chỉ để rotation dễ dàng. So sánh grants/roles của principal mới với quyền thực tế cần thiết.
+Do not grant broader permissions just to make rotation easy. Compare grants/roles of the new principal against actual required permissions.
 
-### 6.2. Connection pool và connection cũ
+### 6.2. Connection pools and old connections
 
-Đổi secret trong secret manager không tự thay credential cho connection đã mở. Connection hiện hữu thường tiếp tục sống cho tới khi đóng; connection pool có thể mở connection mới bằng credential cũ nếu process chưa reload.
+Changing a secret in the secret manager does not automatically replace credentials for already-open connections. Existing connections usually stay alive until closed; connection pools may open new connections with the old credential if the process has not reloaded.
 
-Khi rollout:
+During rollout:
 
-- Tạo pool mới hoặc restart process theo kế hoạch.
-- Đặt connection max lifetime phù hợp.
-- Theo dõi session user/role ở database.
-- Drain connection cũ sau khi traffic đã chuyển.
-- Không đóng tất cả connection cùng lúc nếu có thể làm gián đoạn giao dịch đang chạy.
+- Create a new pool or restart processes on a plan.
+- Set an appropriate connection max lifetime.
+- Monitor session user/role on the database.
+- Drain old connections after traffic shifts.
+- Do not close all connections at once if doing so could disrupt in-flight transactions.
 
-Nếu database cho phép đổi password duy nhất trên một user, có thể mất khả năng hai password đồng thời hợp lệ. Khi đó cần cơ chế hai user, credential broker, IAM database authentication hoặc một quy trình cutover có kiểm soát phù hợp engine. Không giả định mọi database hỗ trợ hai password trên cùng account.
+If a database allows only one password on a single user, you lose the ability to have two passwords valid simultaneously. In that case, use two users, a credential broker, IAM database authentication, or a controlled cutover procedure suited to the engine. Do not assume every database supports two passwords on the same account.
 
-### 6.3. Ví dụ luồng kết nối
+### 6.3. Connection flow example
 
 ```text
 Database:
-  app_user_v1  -> quyền hiện tại
-  app_user_v2  -> quyền tương đương, mới tạo
+  app_user_v1  -> current permissions
+  app_user_v2  -> equivalent permissions, newly created
 
 Overlap:
   API v1 / Worker v1 -----> app_user_v1
   API v2 / Worker v2 -----> app_user_v2
 
-Sau rollout:
-  API / Worker mới -------> app_user_v2
-  app_user_v1 ------------> không còn session mới
+After rollout:
+  New API / Worker -------> app_user_v2
+  app_user_v1 ------------> no new sessions
 
 Revoke:
   disable app_user_v1
-  verify authentication bằng v1 bị từ chối
+  verify authentication with v1 is rejected
 ```
 
-Trong giai đoạn mixed-version, v1 có thể vẫn cần principal cũ. Vì vậy cần đồng bộ application rollout với thời điểm revoke.
+During mixed-version phases, v1 may still need the old principal. Therefore, synchronize application rollout with revocation timing.
 
-## 7. API key và webhook secret
+## 7. API keys and webhook secrets
 
-API key thường được gửi theo từng request; webhook secret dùng để ký hoặc xác minh payload. Cần xác định bên nào phát hành và bên nào xác thực.
+API keys are usually sent per request; webhook secrets are used to sign or verify payloads. Identify which side issues and which side verifies.
 
 ### 7.1. API key rotation
 
-Mô hình hai key:
+Two-key pattern:
 
-- API server/gateway chấp nhận key cũ và key mới.
-- Client mới nhận key mới qua secret manager hoặc kênh phân phối bảo mật.
-- Client chuyển sang gửi key mới.
-- Server đo usage theo key ID, không log giá trị key.
-- Sau khi không còn request bằng key cũ, revoke key cũ.
+- API server/gateway accepts both old and new keys.
+- New clients receive the new key via secret manager or secure distribution channel.
+- Clients switch to sending the new key.
+- Server measures usage by key ID, without logging raw key values.
+- Once no requests use the old key, revoke the old key.
 
-Phía xác thực có thể trả metadata nội bộ về key ID hoặc version để telemetry phân biệt. Không ghi raw API key vào access log hoặc metric label.
+The authentication side can emit internal metadata about key ID or version so telemetry can differentiate them. Do not write raw API keys into access logs or metric labels.
 
-### 7.2. Webhook signing secret
+### 7.2. Webhook signing secrets
 
-Trong overlap, receiver có thể thử xác minh chữ ký bằng secret mới và cũ. Nếu signature hợp lệ với một key, xử lý theo cùng quy tắc idempotency của webhook.
+During overlap, the receiver can try verifying signatures using both the new and old secrets. If the signature matches either key, process under the same webhook idempotency rules.
 
-- Sender chuyển sang ký bằng secret mới.
-- Receiver tạm thời chấp nhận chữ ký từ cả hai.
-- Payload có timestamp/nonce và replay protection.
-- Có thể dùng key ID trong header nếu protocol hỗ trợ.
-- Sau khi sender đã chuyển và retry window cũ hết, receiver bỏ secret cũ.
+- Sender switches to signing with the new secret.
+- Receiver temporarily accepts signatures from both.
+- Payloads include timestamp/nonce and replay protection.
+- A key ID header can be used if the protocol supports it.
+- After the sender switches and old retry windows expire, receiver drops the old secret.
 
-Không chấp nhận cả hai secret mãi mãi; điều đó kéo dài thời gian kẻ tấn công có thể dùng credential cũ nếu nó bị lộ.
+Do not accept both secrets forever; doing so extends the window an attacker could exploit the old credential if leaked.
 
-### 7.3. External partner
+### 7.3. External partners
 
-Với đối tác, overlap phụ thuộc lịch cập nhật của hai bên. Cần:
+With partners, overlap depends on both parties' update schedules. You should:
 
-1. Tạo key mới và gửi qua kênh bảo mật đã thống nhất.
-2. Thỏa thuận thời điểm bật chấp nhận key mới.
-3. Xác nhận đối tác đã deploy client mới.
-4. Theo dõi request theo partner/key version.
-5. Định nghĩa deadline và escalation nếu đối tác chưa chuyển.
-6. Revoke key cũ sau khi xác nhận retry/backlog đã hoàn tất.
+1. Generate the new key and deliver it via an agreed secure channel.
+2. Agree on when to enable acceptance of the new key.
+3. Confirm the partner deployed the new client.
+4. Monitor requests by partner/key version.
+5. Define a deadline and escalation path if the partner has not switched.
+6. Revoke the old key after confirming retries/backlogs are done.
 
-Không gửi secret qua email/chat thông thường nếu tổ chức đã có secret exchange mechanism. Nếu phải trao đổi thủ công, dùng kênh được phê duyệt và không đưa giá trị vào ticket/log.
+Do not send secrets via ordinary email/chat if the organization has a secret exchange mechanism. If manual exchange is unavoidable, use an approved channel and omit values from tickets/logs.
 
-## 8. JWT signing key: verifier nhận hai key, issuer ký bằng key mới
+## 8. JWT signing keys: verifier accepts two keys, issuer signs with new key
 
-JWT signing rotation có đặc điểm quan trọng: token đã phát hành vẫn có thể còn hiệu lực sau khi issuer chuyển sang key mới.
+JWT signing rotation has an important property: already-issued tokens may remain valid after the issuer switches to the new key.
 
-Với chữ ký bất đối xứng:
+With asymmetric signing:
 
-1. Tạo key pair mới trong KMS/HSM/secret manager.
-2. Phân phối public key mới tới các verifier/JWKS endpoint.
-3. Giữ public key cũ để xác minh token cũ.
-4. Chuyển issuer ký token mới bằng private key mới.
-5. Gắn kid mới vào JWT header.
-6. Theo dõi verifier đã nạp JWKS mới và token mới được chấp nhận.
-7. Chờ token ký bằng key cũ hết TTL cộng clock skew/cache margin.
-8. Gỡ public key cũ khỏi trust set sau khi không còn token hợp lệ dùng nó.
+1. Create a new key pair in KMS/HSM/secret manager.
+2. Publish the new public key to verifiers/JWKS endpoint.
+3. Keep the old public key to verify old tokens.
+4. Switch the issuer to sign new tokens with the new private key.
+5. Set the new `kid` in the JWT header.
+6. Monitor verifiers loading the new JWKS and accepting new tokens.
+7. Wait for tokens signed with the old key to exceed TTL plus clock skew/cache margin.
+8. Remove the old public key from the trust set once no valid tokens use it.
 
-Không phân phối private signing key tới verifier nếu kiến trúc chỉ cần public key. Private key nên được giữ trong KMS/HSM hoặc secret manager với quyền ký tối thiểu.
+Do not distribute the private signing key to verifiers when the architecture only needs the public key. Private keys should remain in KMS/HSM or a secret manager with minimal signing permissions.
 
-### 8.1. Ví dụ trust set trong overlap
+### 8.1. Example trust set during overlap
 
 ```json
 {
@@ -334,11 +334,11 @@ Không phân phối private signing key tới verifier nếu kiến trúc chỉ 
 }
 ```
 
-Đây là biểu diễn khái niệm, không phải JWKS chuẩn đầy đủ. Trong thực tế, JWKS chứa public key parameters; trạng thái active/verify-only thường được quản lý ở issuer/config nội bộ. Verifier dùng kid để chọn public key phù hợp.
+This is a conceptual representation, not a full standard JWKS. In practice, JWKS contains public key parameters; active/verify-only states are usually managed in the issuer/internal config. Verifiers use `kid` to select the right public key.
 
-### 8.2. Thời điểm bỏ key cũ
+### 8.2. When to drop the old key
 
-Thời gian giữ key cũ tối thiểu cần xét:
+Minimum retention time for the old key must consider:
 
 ```text
 old_key_retention >=
@@ -348,75 +348,75 @@ old_key_retention >=
   + propagation_margin
 ```
 
-Nếu token có thể được refresh hoặc session kéo dài, tính theo chính sách token thực tế. Không xóa key cũ chỉ vì issuer đã bắt đầu ký bằng key mới.
+If tokens can be refreshed or sessions extended, calculate based on the actual token policy. Do not delete the old key merely because the issuer started signing with the new key.
 
-## 9. Encryption key: dual-read, new-write và re-encryption
+## 9. Encryption keys: dual-read, new-write, and re-encryption
 
-Encryption key khác signing key. Nếu dữ liệu đã được mã hóa bằng key cũ, đổi key trong cấu hình không làm ciphertext tự chuyển sang key mới.
+Encryption keys differ from signing keys. If data was encrypted with an old key, changing the key in config does not convert existing ciphertext to the new key.
 
-Một mô hình an toàn:
+A safe model:
 
-- Ứng dụng có thể giải mã bằng key cũ và key mới.
-- Mọi dữ liệu mới được mã hóa bằng key mới.
-- Mỗi ciphertext lưu key ID/version hoặc envelope metadata.
-- Dữ liệu cũ được re-encrypt theo batch có checkpoint.
-- Đối soát dữ liệu sau re-encryption.
-- Chỉ disable/destroy key cũ khi không còn ciphertext, backup hoặc archive cần giải mã bằng nó.
+- The application can decrypt with both old and new keys.
+- All new data is encrypted with the new key.
+- Each ciphertext stores a key ID/version or envelope metadata.
+- Old data is re-encrypted in checkpointed batches.
+- Reconcile data after re-encryption.
+- Disable/destroy the old key only when no ciphertext, backup, or archive requires it for decryption.
 
 ### 9.1. Envelope encryption
 
-Với envelope encryption, dữ liệu được mã hóa bằng data encryption key (DEK), còn DEK được bảo vệ bởi key-encryption key (KEK) trong KMS. Rotation KEK có thể chỉ cần re-wrap DEK; rotation DEK có thể cần giải mã và mã hóa lại dữ liệu.
+With envelope encryption, data is encrypted with a data encryption key (DEK), while the DEK is protected by a key-encryption key (KEK) in KMS. Rotating a KEK may only require re-wrapping DEKs; rotating a DEK may require decrypting and re-encrypting the data.
 
-Phải xác định đang xoay lớp key nào. Không nhầm rotation master/KEK với re-encryption toàn bộ payload.
+Identify which key layer is being rotated. Do not confuse master/KEK rotation with re-encrypting every payload.
 
-### 9.2. Không xóa key giải mã cũ quá sớm
+### 9.2. Do not delete old decryption keys too early
 
-Key cũ có thể còn cần cho:
+The old key may still be needed for:
 
-- Bản backup.
-- Archive theo thời hạn lưu trữ.
-- Event hoặc file chưa được re-encrypt.
-- Snapshot/replica.
-- Legal hold hoặc audit record.
+- Backups.
+- Archives within retention periods.
+- Events or files not yet re-encrypted.
+- Snapshots/replicas.
+- Legal holds or audit records.
 
-Có thể ngừng dùng key cũ để encrypt nhưng vẫn giữ quyền decrypt hạn chế cho tới khi toàn bộ dữ liệu lưu trữ hết vòng đời. Việc destroy key có thể làm mất dữ liệu vĩnh viễn; cần approval và bằng chứng không còn dữ liệu phụ thuộc.
+You can stop using the old key for encryption while keeping restricted decryption access until all archived data reaches end-of-life. Destroying a key can cause permanent data loss; require approval and proof that no dependent data remains.
 
-## 10. TLS certificate và CA trust rotation
+## 10. TLS certificate and CA trust rotation
 
-TLS rotation có thể gồm thay leaf certificate, thay intermediate CA hoặc thay root CA. Quy trình phụ thuộc certificate nào đang được thay.
+TLS rotation can involve swapping a leaf certificate, intermediate CA, or root CA. The procedure depends on which certificate is changing.
 
-### 10.1. Thay leaf certificate cùng CA
+### 10.1. Replacing a leaf certificate under the same CA
 
-Nếu CA không đổi:
+If the CA does not change:
 
-1. Phát hành leaf certificate mới cho đúng hostname/SAN.
-2. Cập nhật secret/certificate store.
-3. Reload/restart listener theo cơ chế hỗ trợ.
-4. Xác minh chain, expiry, hostname và handshake.
-5. Giữ certificate cũ tới khi mọi endpoint đã chuyển và không còn listener dùng nó.
-6. Thu hồi certificate cũ nếu policy yêu cầu.
+1. Issue a new leaf certificate with the right hostname/SAN.
+2. Update the secret/certificate store.
+3. Reload/restart listeners via the supported mechanism.
+4. Verify chain, expiry, hostname, and handshakes.
+5. Keep the old certificate until all endpoints have switched and no listeners use it.
+6. Revoke the old certificate if required by policy.
 
-### 10.2. Thay CA hoặc trust anchor
+### 10.2. Changing the CA or trust anchor
 
-Nếu CA thay đổi, client có thể không tin certificate mới nếu trust bundle chưa được cập nhật.
+If the CA changes, clients may distrust the new certificate if their trust bundle is not updated yet.
 
-Trình tự thường là:
+Typical sequence:
 
-1. Thêm CA mới vào trust bundle của client, vẫn giữ CA cũ.
-2. Phân phối trust bundle và xác minh client tin cả hai.
-3. Thay leaf certificate/server chain sang CA mới.
-4. Theo dõi handshake success từ các client/region.
-5. Khi mọi endpoint đã dùng chain mới và không còn certificate cũ cần thiết, bỏ CA cũ khỏi trust bundle.
+1. Add the new CA to clients' trust bundles while keeping the old CA.
+2. Distribute the trust bundle and verify clients trust both.
+3. Switch the leaf certificate/server chain to the new CA.
+4. Monitor handshake success from clients/regions.
+5. Once all endpoints use the new chain and no old certificates are needed, remove the old CA from the trust bundle.
 
-Nếu thay root CA, cần kiểm tra thiết bị/client cũ, agent, partner và runtime trust store. Không chỉ kiểm tra browser mới nhất.
+When changing a root CA, test legacy devices/clients, agents, partners, and runtime trust stores—not just the newest browser.
 
-## 11. Triển khai secret version trên Kubernetes
+## 11. Deploying secret versions on Kubernetes
 
-Kubernetes Secret là cơ chế lưu dữ liệu nhạy cảm trong API server; bản thân resource không thay thế secret manager, encryption at rest, RBAC hoặc quy trình rotation.
+A Kubernetes Secret is a mechanism for storing sensitive data in the API server; the resource itself does not replace a secret manager, encryption at rest, RBAC, or rotation processes.
 
-### 11.1. Dùng tên/version riêng cho secret
+### 11.1. Using separate names/versions for secrets
 
-Một cách dễ truy vết là tạo Secret object mới theo version, sau đó cập nhật Pod template:
+A traceable approach is creating a new versioned Secret object, then updating the Pod template:
 
 ```yaml
 apiVersion: v1
@@ -452,86 +452,86 @@ spec:
                   key: password
 ```
 
-Đây là manifest minh họa cấu trúc, không phải nơi để commit giá trị thật. Không lưu password trong Git. Dùng External Secrets Operator, Secrets Store CSI Driver hoặc cơ chế tích hợp secret manager phù hợp để đồng bộ giá trị runtime. Tên/version phải được tạo từ quy trình bảo mật, không hardcode secret value vào manifest.
+This is a structural example manifest, not a place to commit real values. Do not store passwords in Git. Use External Secrets Operator, Secrets Store CSI Driver, or an appropriate secret manager integration to sync runtime values. Names/versions must come from a secure workflow; never hardcode secret values in manifests.
 
-### 11.2. Environment variable và mounted volume
+### 11.2. Environment variables and mounted volumes
 
-- Secret đưa vào environment variable thường chỉ được process nhận lúc khởi động; cập nhật Secret không tự đổi environment của process đang chạy.
-- Secret mount qua volume có thể được kubelet cập nhật theo cơ chế projection, nhưng ứng dụng phải đọc lại file hoặc reload đúng cách.
-- Một số cách mount/subPath không nhận cập nhật như mong đợi.
-- Secret sync controller có thể có độ trễ; cần theo dõi sync status/version.
-- Rollout Pod template bằng secret version/name mới là cách rõ ràng để bảo đảm process nhận giá trị mới.
+- Secrets injected into environment variables are typically read only at process startup; updating the Secret does not automatically change running process environments.
+- Secrets mounted via volumes can be updated by kubelet via projection, but the application must re-read the file or reload properly.
+- Certain mount/subPath setups do not receive updates as expected.
+- Secret sync controllers can have latency; monitor sync status/version.
+- Rolling out the Pod template with the new secret version/name is an explicit way to ensure processes pick up the new value.
 
-Không giả định Secret object đã cập nhật nghĩa là mọi Pod đã dùng secret mới.
+Do not assume an updated Secret object means all Pods are already using the new secret.
 
-### 11.3. Kích hoạt rollout có kiểm soát
+### 11.3. Triggering a controlled rollout
 
-Có thể dùng tên Secret version trong Pod spec hoặc checksum của secret reference/config bundle để tạo Pod template mới. Không đưa raw secret vào annotation hoặc checksum log nếu điều đó làm lộ giá trị qua metadata. Tốt hơn là dùng version ID do secret manager cấp.
+You can use the versioned Secret name in the Pod spec or a checksum of the secret reference/config bundle to create a new Pod template. Do not put raw secrets into annotations or checksum logs if doing so exposes values through metadata. Better yet, use a version ID issued by the secret manager.
 
-Trong rollout:
+During rollout:
 
-1. Tạo secret version mới.
-2. Xác minh secret sync tới namespace/region.
-3. Cập nhật Deployment/Helm values tham chiếu version mới.
-4. Rolling Update theo maxSurge/maxUnavailable phù hợp.
-5. Xác minh từng Pod dùng đúng version.
-6. Chờ worker/cron/batch rollout.
-7. Chỉ revoke secret cũ khi usage telemetry và inventory đều xác nhận.
+1. Create the new secret version.
+2. Verify the secret synced to the namespace/region.
+3. Update Deployment/Helm values to reference the new version.
+4. Perform Rolling Update with appropriate `maxSurge`/`maxUnavailable`.
+5. Verify each Pod uses the exact version.
+6. Wait for worker/cron/batch rollouts.
+7. Revoke the old secret only once both usage telemetry and inventory confirm it.
 
-## 12. Tương thích trong Rolling Update, Blue-Green và Canary
+## 12. Compatibility in Rolling Update, Blue-Green, and Canary
 
 ### 12.1. Rolling Update
 
-Pod cũ và mới chạy đồng thời. Phía server/validator phải chấp nhận cả hai credential trong thời gian mixed-version. Pod mới dùng credential mới; Pod cũ tiếp tục hoạt động bằng credential cũ cho tới khi được drain.
+Old and new Pods run concurrently. The server/validator must accept both credentials during mixed-version windows. New Pods use the new credential; old Pods keep running with the old credential until drained.
 
-Điều kiện thu hồi: không còn Pod/worker cũ, không còn connection/session dùng cũ và không có batch/cron chưa chuyển.
+Revocation conditions: no old Pods/workers remain, no connections/sessions use the old credential, and no unmigrated batch/cron jobs exist.
 
 ### 12.2. Blue-Green
 
-Blue và Green có thể tồn tại song song. Trước cutover:
+Blue and Green can coexist. Before cutover:
 
-- Secret mới được tạo và phân phối cho Green.
-- Server chấp nhận cả credential cũ và mới.
-- Green được smoke test với credential mới.
-- Blue tiếp tục chạy với credential cũ.
-- Sau cutover, quan sát request/connection và chuyển Blue sang trạng thái standby hoặc tắt.
-- Chỉ revoke credential cũ sau rollback window hoặc sau khi Blue không còn cần nó.
+- The new secret is created and distributed to Green.
+- The server accepts both old and new credentials.
+- Green is smoke-tested with the new credential.
+- Blue continues running with the old credential.
+- After cutover, monitor requests/connections and transition Blue to standby or turn it off.
+- Revoke the old credential only after the rollback window or when Blue no longer needs it.
 
-Nếu rollback về Blue vẫn là khả năng được yêu cầu, credential cũ phải còn hợp lệ trong khoảng rollback window, trừ khi có sự cố compromise buộc revoke ngay.
+If rolling back to Blue remains a required capability, the old credential must stay valid during the rollback window unless a compromise forces immediate revocation.
 
 ### 12.3. Canary
 
-Canary có thể dùng credential mới cho một nhóm Pod/tenant trước. Server chấp nhận cả hai trong overlap. Metric phải phân biệt credential version mà không ghi raw secret.
+Canary can use the new credential on a subset of Pods/tenants first. The server accepts both during overlap. Metrics must distinguish credential versions without recording raw secrets.
 
-Không kết luận chuyển đổi hoàn tất chỉ từ việc Canary thành công; các worker, region hoặc client còn lại có thể vẫn dùng cũ. Nếu một key mới có quyền rộng hơn key cũ, Canary cần kiểm tra scope/authorization trước khi mở rộng.
+Do not conclude the migration is finished solely because Canary succeeded; remaining workers, regions, or clients may still use the old value. If a new key has broader permissions than the old key, Canary must verify scope/authorization before expanding.
 
 ### 12.4. Recreate
 
-Recreate dừng phiên bản cũ trước khi phiên bản mới hoạt động. Nếu không có overlap ở phía server, có thể tạo downtime khi client mới chưa nhận credential hoặc secret propagation chưa hoàn tất.
+Recreate stops the old version before the new version runs. Without server-side overlap, downtime can occur if new clients have not received the credential or secret propagation is incomplete.
 
-Chuẩn bị credential mới, kiểm tra truy cập và config trước khi dừng phiên bản cũ. Nếu không thể giữ hai credential đồng thời, cần một cutover có cửa sổ bảo trì, thứ tự rõ và khả năng khôi phục được thử nghiệm.
+Prepare the new credential, verify access and config before stopping the old version. If two simultaneous credentials cannot be kept, plan a maintenance-window cutover with clear ordering and tested recovery.
 
-## 13. Quan sát và xác minh rotation
+## 13. Observing and verifying rotation
 
-Không log raw secret. Hãy quan sát ID/version hoặc fingerprint an toàn được tạo riêng cho mục đích theo dõi, không phải giá trị có thể dùng để xác thực.
+Do not log raw secrets. Observe IDs/versions or safe fingerprints created specifically for tracking, not values usable for authentication.
 
-### 13.1. Tín hiệu cần theo dõi
+### 13.1. Signals to monitor
 
-- Authentication success/failure theo credential ID/version.
-- Request/connection còn sử dụng credential cũ.
-- Pod/worker/cron đang tham chiếu secret version nào.
-- Secret sync status và propagation lag.
-- Database session theo user/role.
-- API key usage theo key ID.
-- JWT kid phát hành và xác minh.
-- TLS handshake, certificate serial và chain.
-- Connection pool reconnect/error.
-- Queue retry/DLQ và batch job thất bại.
-- Region/cluster chưa nhận secret mới.
+- Authentication success/failure by credential ID/version.
+- Requests/connections still using the old credential.
+- Which secret version each Pod/worker/cron references.
+- Secret sync status and propagation lag.
+- Database sessions by user/role.
+- API key usage by key ID.
+- Issued and verified JWT `kid`.
+- TLS handshakes, certificate serials, and chains.
+- Connection pool reconnects/errors.
+- Queue retries/DLQs and failed batch jobs.
+- Regions/clusters that have not received the new secret.
 
-### 13.2. Metric và log
+### 13.2. Metrics and logs
 
-Ví dụ metric khái niệm:
+Conceptual metric example:
 
 ```text
 credential_auth_total{
@@ -553,226 +553,226 @@ secret_sync_status{
 }
 ```
 
-Không đưa secret value, token, password hoặc raw key vào label. Version label nên có cardinality thấp và chỉ dùng ID không nhạy cảm.
+Do not put secret values, tokens, passwords, or raw keys into labels. Version labels should have low cardinality and use non-sensitive IDs only.
 
-### 13.3. Xác minh sau revoke
+### 13.3. Post-revocation verification
 
-Sau khi revoke credential cũ:
+After revoking the old credential:
 
-- Thử xác thực bằng credential cũ trong môi trường kiểm thử được kiểm soát và xác nhận bị từ chối.
-- Xác nhận credential mới vẫn hoạt động.
-- Theo dõi authentication failure để phát hiện consumer bị bỏ sót.
-- Kiểm tra không có worker/region tự fallback về secret cũ.
-- Ghi thời điểm revoke và người thực hiện.
-- Có quy trình phục hồi nếu một consumer hợp lệ bị ảnh hưởng; không tái kích hoạt key đã compromise chỉ để khôi phục nhanh.
+- Attempt authentication with the old credential in a controlled test environment and confirm it is rejected.
+- Confirm the new credential continues working.
+- Monitor authentication failures to spot missed consumers.
+- Check that no worker/region falls back to the old secret.
+- Record revocation timestamp and actor.
+- Have a recovery plan if a legitimate consumer is affected; never re-enable a compromised key just to recover quickly.
 
-## 14. Rollback khi rotation gặp lỗi
+## 14. Rollback when rotation fails
 
-Rollback rotation không giống rollback application release. Khi rotation lỗi, phải xác định credential nào đang được chấp nhận ở server, client nào đã chuyển và secret cũ còn an toàn hay không.
+Rolling back a rotation is not like rolling back an application release. When rotation fails, identify which credentials the server accepts, which clients switched, and whether the old secret is still safe.
 
-### 14.1. Lỗi trước khi client chuyển
+### 14.1. Failure before clients switch
 
-Nếu credential mới chưa được dùng:
+If the new credential is not yet used:
 
-- Giữ credential cũ hoạt động.
-- Sửa nguyên nhân tạo/phân phối credential mới.
-- Thu hồi credential mới nếu bị tạo sai hoặc lộ.
-- Thực hiện lại giai đoạn add/validate trước khi rollout.
+- Keep the old credential active.
+- Fix the cause of the new credential creation/distribution failure.
+- Revoke the new credential if misconfigured or exposed.
+- Re-run the add/validate phases before rolling out.
 
-### 14.2. Một phần client đã chuyển
+### 14.2. Some clients have switched
 
-Nếu một số client dùng mới và một số còn dùng cũ:
+If some clients use the new value and some still use the old value:
 
-- Giữ server chấp nhận cả hai nếu không có compromise.
-- Dừng rollout client lỗi.
-- Xác định lỗi nằm ở secret sync, permission, config hay network.
-- Không đổi lại toàn bộ client một cách vội vàng.
-- Có thể rollback Pod về version trước nếu nó vẫn dùng credential cũ và credential đó còn an toàn.
-- Tiếp tục overlap cho tới khi trạng thái rõ ràng.
+- Keep the server accepting both if there is no compromise.
+- Stop rolling out failing clients.
+- Determine if the failure is in secret sync, permissions, config, or networking.
+- Do not hastily flip all clients back.
+- Pods can be rolled back to the previous version if they still use the old credential and it remains safe.
+- Continue overlap until the state is clear.
 
-### 14.3. Đã revoke credential cũ nhưng client hợp lệ vẫn cần nó
+### 14.3. Old credential already revoked while a valid client still needs it
 
-Nếu credential cũ chưa bị compromise, có thể cân nhắc cấp lại một credential thay thế có scope giới hạn theo quy trình được duyệt, hoặc roll-forward client còn thiếu. Không giả định có thể khôi phục cùng secret cũ nếu provider không cho phép.
+If the old credential was not compromised, consider issuing a replacement credential with restricted scope under an approved procedure, or roll forward the missing client. Do not assume the exact same old secret can be restored if the provider forbids it.
 
-Nếu credential cũ bị compromise, không kích hoạt lại. Sửa client bị bỏ sót bằng credential mới và xử lý sự cố bảo mật.
+If the old credential was compromised, do not re-enable it. Fix the missed client with the new credential and follow security incident response.
 
-### 14.4. Rotation key mã hóa
+### 14.4. Encryption key rotation
 
-Nếu ứng dụng không giải mã được dữ liệu sau khi đổi key:
+If the application cannot decrypt data after changing keys:
 
-- Dừng job re-encryption hoặc ghi mới nếu có nguy cơ làm hỏng thêm dữ liệu.
-- Giữ key cũ trong trạng thái decrypt-only nếu còn an toàn.
-- Xác định key ID/version của ciphertext lỗi.
-- Khôi phục key reference/quyền KMS phù hợp.
-- Đối soát dữ liệu đã re-encrypt.
-- Chỉ tiếp tục khi kiểm thử decrypt/reencrypt đạt.
+- Stop re-encryption jobs or new writes if there is risk of further data corruption.
+- Keep the old key in decrypt-only state if still safe.
+- Identify the key ID/version of the failing ciphertext.
+- Restore appropriate key references/KMS permissions.
+- Reconcile already re-encrypted data.
+- Resume only when decrypt/re-encrypt tests pass.
 
-Không xóa key cũ khi chưa chứng minh toàn bộ dữ liệu cần thiết đã chuyển hoặc hết retention.
+Do not delete the old key before proving all required data migrated or retention expired.
 
-## 15. Emergency rotation khi credential bị lộ
+## 15. Emergency rotation when a credential is exposed
 
-Rotation chủ động cho phép overlap có kế hoạch. Khi credential bị lộ, ưu tiên giảm nguy cơ bị lạm dụng. Có thể phải thu hồi nhanh hơn, thậm chí bỏ qua overlap thông thường.
+Proactive rotation allows planned overlap. When a credential is compromised, prioritize reducing abuse risk. Faster revocation—even skipping normal overlap—may be required.
 
-### 15.1. Phân loại sự cố
+### 15.1. Incident classification
 
-- Credential có dấu hiệu lộ nhưng chưa thấy sử dụng trái phép.
-- Credential đã bị sử dụng trái phép.
-- Credential có quyền quản trị hoặc truy cập dữ liệu nhạy cảm.
-- Private key dùng để ký token hoặc chứng thư có thể bị giả mạo.
-- Key mã hóa bị lộ, làm lộ khả năng giải mã dữ liệu lưu trữ.
+- Credential shows signs of exposure without observed unauthorized use.
+- Credential has already been used unauthorized.
+- Credential holds admin rights or access to sensitive data.
+- Private key used to sign tokens or certificates may be forged.
+- Encryption key is exposed, risking decryption of stored data.
 
-Mức độ ảnh hưởng quyết định việc disable ngay, hạn chế scope, rotate trước hay cô lập service.
+Impact determines whether to disable immediately, restrict scope, rotate first, or isolate the service.
 
-### 15.2. Trình tự xử lý khẩn cấp
+### 15.2. Emergency response sequence
 
-1. Tuyên bố incident và xác định secret/identity bị ảnh hưởng.
-2. Hạn chế quyền hoặc chặn nguồn lạm dụng nếu có thể.
-3. Tạo credential mới qua kênh tin cậy.
-4. Phân phối cho workload/region quan trọng nhất.
-5. Thu hồi credential cũ theo quyết định incident commander/security owner.
-6. Xác minh credential cũ bị từ chối và credential mới hoạt động.
-7. Kiểm tra log truy cập, dữ liệu và side effect trong thời gian phơi nhiễm.
-8. Xử lý token, session, certificate hoặc ciphertext bị ảnh hưởng theo loại key.
-9. Rà soát nơi secret đã xuất hiện: CI log, repo, image, backup, ticket.
-10. Ghi nhận timeline, phạm vi, bằng chứng và hành động phòng ngừa tái diễn.
+1. Declare the incident and identify affected secrets/identities.
+2. Restrict permissions or block abuse sources if possible.
+3. Create a new credential through a trusted channel.
+4. Distribute to critical workloads/regions first.
+5. Revoke the old credential per the incident commander/security owner decision.
+6. Verify the old credential is rejected and the new credential works.
+7. Inspect access logs, data, and side effects during the exposure window.
+8. Handle affected tokens, sessions, certificates, or ciphertexts per key type.
+9. Audit everywhere the secret appeared: CI logs, repos, images, backups, tickets.
+10. Document timeline, scope, evidence, and recurrence prevention actions.
 
-Trong tình huống compromise, giữ credential cũ chỉ để rollback có thể kéo dài cửa sổ tấn công. Dùng một đường phục hồi khác đã được phê duyệt; không tái kích hoạt secret bị lộ.
+In a compromise, keeping the old credential just for rollback can extend the attack window. Use an approved alternative recovery path; never re-enable an exposed secret.
 
-## 16. Runbook: rotation database credential cho checkout-api
+## 16. Runbook: rotating database credentials for checkout-api
 
-**Bối cảnh:** checkout-api chạy ba replica và có hai worker Deployment. Tất cả đang dùng principal checkout_v1. Đội cần chuyển sang checkout_v2 mà không gián đoạn request. Database hỗ trợ nhiều principal.
+**Context:** `checkout-api` runs three replicas and two worker Deployments. All currently use principal `checkout_v1`. The team needs to migrate to `checkout_v2` without dropping requests. The database supports multiple principals.
 
-### Giai đoạn A — Chuẩn bị
+### Phase A — Preparation
 
-1. Liệt kê API, worker, CronJob, batch và region dùng checkout_v1.
-2. Xác định quyền thực tế của principal hiện tại.
-3. Tạo principal checkout_v2 với quyền tối thiểu tương đương.
-4. Tạo secret version mới trong secret manager.
-5. Kiểm tra kết nối từ staging hoặc một Pod thử nghiệm.
-6. Bật metric phân biệt database principal/session.
+1. List APIs, workers, CronJobs, batches, and regions using `checkout_v1`.
+2. Identify the actual permissions of the current principal.
+3. Create principal `checkout_v2` with equivalent least-privilege permissions.
+4. Create the new secret version in the secret manager.
+5. Test connectivity from staging or a test Pod.
+6. Enable metrics distinguishing database principals/sessions.
 
-### Giai đoạn B — Phân phối và rollout
+### Phase B — Distribution and rollout
 
-1. Đồng bộ secret version mới tới namespace/region.
-2. Cập nhật Pod template API để dùng secret mới.
-3. Rolling Update API với capacity đủ.
-4. Xác minh Pod mới tạo connection bằng checkout_v2.
-5. Rollout worker, CronJob và batch theo thứ tự.
-6. Drain connection pool cũ theo chính sách.
-7. Chạy smoke test đọc/ghi an toàn và kiểm tra business flow.
+1. Sync the new secret version to the namespace/region.
+2. Update the API Pod template to use the new secret.
+3. Rolling Update the API with sufficient capacity.
+4. Verify new Pods open connections using `checkout_v2`.
+5. Roll out workers, CronJobs, and batch jobs in order.
+6. Drain old connection pools per policy.
+7. Run safe read/write smoke tests and check business flows.
 
-### Giai đoạn C — Quan sát overlap
+### Phase C — Observing overlap
 
-1. Theo dõi số session của checkout_v1 và checkout_v2.
-2. Xác minh không còn connection mới bằng checkout_v1.
-3. Kiểm tra lịch batch/cron đã chạy qua ít nhất một chu kỳ đại diện hoặc đã được xác nhận chuyển thủ công.
-4. Xác nhận mọi region và integration đã dùng secret mới.
-5. Duy trì overlap theo thời hạn đã định, có owner theo dõi.
+1. Monitor session counts for `checkout_v1` and `checkout_v2`.
+2. Confirm no new connections open with `checkout_v1`.
+3. Verify batch/cron schedules have run at least one representative cycle or been confirmed migrated manually.
+4. Confirm all regions and integrations use the new secret.
+5. Maintain overlap for the scheduled duration with an assigned owner monitoring.
 
-### Giai đoạn D — Revoke và xác minh
+### Phase D — Revoke and verify
 
-1. Disable/revoke checkout_v1 theo quy trình database.
-2. Thử kết nối bằng principal cũ trong môi trường kiểm soát và xác nhận bị từ chối.
-3. Xác nhận API/worker tiếp tục hoạt động bằng checkout_v2.
-4. Theo dõi auth failure, reconnect và queue backlog.
-5. Lưu audit record và đóng rotation.
+1. Disable/revoke `checkout_v1` per database procedure.
+2. Test connecting with the old principal in a controlled environment and verify rejection.
+3. Confirm APIs/workers continue operating with `checkout_v2`.
+4. Monitor auth failures, reconnects, and queue backlogs.
+5. Save the audit record and close the rotation.
 
-### Giai đoạn E — Nếu rollback cần thiết
+### Phase E — If rollback is necessary
 
-Nếu application v2 lỗi nhưng principal cũ chưa bị compromise và vẫn trong overlap, có thể rollback application về v1. Nếu principal cũ đã revoke, phải xác minh có thể cấp lại credential thay thế an toàn hay cần roll-forward client. Không tự bật lại credential cũ đã bị lộ.
+If application v2 fails while the old principal is uncompromised and still in overlap, you can roll back the application to v1. If the old principal was already revoked, determine whether a safe replacement credential can be issued or if rolling forward clients is required. Never re-enable an exposed old credential.
 
-## 17. Bài thực hành: luân chuyển API key trong rollout Blue-Green
+## 17. Practical exercise: rotating an API key during Blue-Green rollout
 
-**Bối cảnh:** Một API gateway xác thực request từ checkout-api bằng key K1. Release mới chạy ở Green và cần dùng key K2. Blue vẫn đang phục vụ traffic bằng K1. Gateway hỗ trợ nhiều key active cho cùng client identity. Có thêm worker xử lý queue và một CronJob đối soát chạy mỗi ngày.
+**Context:** An API gateway authenticates requests from `checkout-api` using key K1. The new release runs in Green and must use key K2. Blue still serves traffic with K1. The gateway supports multiple active keys for the same client identity. There is also a queue-processing worker and a daily reconciliation CronJob.
 
-### Nhiệm vụ
+### Tasks
 
-1. Lập inventory tất cả consumer sử dụng K1: Blue, Green, worker, CronJob và region dự phòng.
-2. Tạo K2 với scope tối thiểu tương đương K1.
-3. Cấu hình gateway chấp nhận K1 và K2 trong overlap.
-4. Lưu K2 vào secret manager và đồng bộ tới Green.
-5. Smoke test Green qua route nội bộ, xác minh gateway nhận đúng key ID mới.
-6. Chuyển worker/cron sang K2 theo lịch và drain job đang chạy.
-7. Cutover traffic sang Green nhưng giữ Blue và K1 trong rollback window đã định.
-8. Theo dõi usage theo key ID, không log raw key.
-9. Xác nhận không còn request bằng K1 trong thời gian quan sát bao phủ consumer.
-10. Revoke K1 và xác minh request bằng K1 bị từ chối.
-11. Mô phỏng một CronJob cũ vẫn dùng K1; xác định cách phát hiện và khôi phục.
-12. Mô phỏng K2 bị lộ trước cutover; lập emergency rotation và thu hồi K2.
-13. Viết quyết định rollback nếu Green lỗi trước và sau khi K1 bị revoke.
+1. Inventory all consumers using K1: Blue, Green, worker, CronJob, and standby region.
+2. Create K2 with equivalent least-privilege scope to K1.
+3. Configure the gateway to accept K1 and K2 during overlap.
+4. Store K2 in the secret manager and sync to Green.
+5. Smoke-test Green via internal routes, confirming the gateway sees the right new key ID.
+6. Migrate the worker/cron to K2 on schedule and drain running jobs.
+7. Cut over traffic to Green while retaining Blue and K1 for the defined rollback window.
+8. Monitor usage by key ID without logging raw keys.
+9. Confirm no requests use K1 over an observation period covering all consumers.
+10. Revoke K1 and verify requests with K1 are rejected.
+11. Simulate an old CronJob still using K1; determine how to detect and recover.
+12. Simulate K2 exposure before cutover; plan emergency rotation and revoke K2.
+13. Write the rollback decision if Green fails before and after K1 is revoked.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Tình huống | Kết quả mong đợi | Bằng chứng |
+| Scenario | Expected result | Evidence |
 |---|---|---|
-| Gateway chỉ có K1 | Blue tiếp tục hoạt động | Auth success K1 |
-| Gateway chấp nhận K1 + K2 | Cả Blue và Green kết nối được | Auth success theo key ID |
-| Green dùng K2 | Request thành công và đúng scope | Trace/release metadata |
-| Worker còn dùng K1 | Phát hiện được consumer chưa chuyển | Usage metric và owner inventory |
-| CronJob chưa cập nhật | Rotation chưa được phép đóng | Scheduled run log |
-| K1 bị revoke | K1 bị từ chối, K2 vẫn hoạt động | Controlled negative test |
-| K2 bị lộ | K2 bị thu hồi và thay bằng key mới | Incident audit |
-| Rollback Blue sau revoke K1 | Có credential thay thế an toàn hoặc roll-forward | Runbook và smoke test |
+| Gateway only has K1 | Blue keeps working | Auth success K1 |
+| Gateway accepts K1 + K2 | Both Blue and Green connect | Auth success by key ID |
+| Green uses K2 | Requests succeed with proper scope | Trace/release metadata |
+| Worker still uses K1 | Unmigrated consumer detected | Usage metric and owner inventory |
+| CronJob not updated | Rotation not allowed to close | Scheduled run log |
+| K1 revoked | K1 rejected, K2 keeps working | Controlled negative test |
+| K2 exposed | K2 revoked and replaced by new key | Incident audit |
+| Rollback to Blue after K1 revoked | Safe replacement credential or roll-forward | Runbook and smoke test |
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. **Vì sao phải mở khả năng chấp nhận K2 trước khi chuyển client?**  
-   *Để client mới có thể xác thực trong khi client cũ vẫn đang chạy bằng K1.*
+1. **Why must acceptance of K2 be enabled before switching clients?**  
+   *So new clients can authenticate while old clients still run with K1.*
 
-2. **Có nên để client tiếp tục phát request bằng cả K1 và K2 trong overlap không?**  
-   *Không cần thiết trong thiết kế thông thường. Client nên chuyển sang K2; server chỉ tạm chấp nhận cả hai để hỗ trợ rollout.*
+2. **Should clients continue issuing requests using both K1 and K2 during overlap?**  
+   *Unnecessary in normal design. Clients should switch to K2; only the server temporarily accepts both to support rollout.*
 
-3. **Khi nào được revoke K1?**  
-   *Khi mọi consumer đã chuyển, usage cũ không còn trong khoảng quan sát phù hợp và token/cache/cron/partner cũ đã được xử lý.*
+3. **When can K1 be revoked?**  
+   *Once all consumers have migrated, old usage disappears over an adequate observation window, and old tokens/caches/crons/partners have been addressed.*
 
-4. **Vì sao đổi Kubernetes Secret không bảo đảm process đã dùng key mới?**  
-   *Environment variable thường chỉ được đọc lúc process khởi động; volume mount cũng cần ứng dụng reload đúng cách. Cần rollout hoặc xác minh reload.*
+4. **Why does updating a Kubernetes Secret not guarantee processes use the new key?**  
+   *Environment variables are usually read only at process startup; volume mounts also require the app to reload properly. Rollout or reload verification is required.*
 
-5. **JWT signing key rotation cần giữ public key cũ bao lâu?**  
-   *Ít nhất tới khi token cũ hết TTL cộng clock skew và cache/propagation margin.*
+5. **How long must a JWT signing key rotation keep the old public key?**  
+   *At least until old tokens reach TTL plus clock skew and cache/propagation margins.*
 
-6. **Có giữ credential cũ khi biết nó bị lộ để tiện rollback không?**  
-   *Không. Credential bị compromise phải được thu hồi theo incident response; phục hồi bằng credential mới và chuyển client còn sót.*
+6. **Should an old credential known to be exposed be kept for rollback convenience?**  
+   *No. Compromised credentials must be revoked per incident response; recover with a new credential and migrate remaining clients.*
 
-## 18. Checklist hoàn tất secret rotation
+## 18. Secret rotation completion checklist
 
-**Trước rotation**
+**Before rotation**
 
-- [ ] Inventory đủ API, worker, cron, batch, region và external client.
-- [ ] Xác định đúng loại secret và nơi xác thực.
-- [ ] Có owner, deadline, overlap window và điều kiện revoke.
-- [ ] Credential mới được tạo với scope tối thiểu.
-- [ ] Có cách xác minh secret version mà không log raw value.
-- [ ] Có phương án cho client chậm và consumer chạy định kỳ.
+- [ ] Full inventory of APIs, workers, crons, batches, regions, and external clients.
+- [ ] Correct secret type and verification points identified.
+- [ ] Owner, deadline, overlap window, and revocation conditions defined.
+- [ ] New credential created with least-privilege scope.
+- [ ] Way to verify secret version without logging raw values.
+- [ ] Plan for slow clients and periodically scheduled consumers.
 
-**Trong overlap**
+**During overlap**
 
-- [ ] Server/verifier chấp nhận cả giá trị cũ và mới theo scope.
-- [ ] Client mới chỉ phát hành/sử dụng credential mới.
-- [ ] Secret đã đồng bộ tới tất cả namespace/region.
-- [ ] Pod, worker, cron và batch đã reload/restart phù hợp.
-- [ ] Connection pool, token, cache và certificate lifetime được tính.
-- [ ] Usage được đo theo credential ID/version.
-- [ ] Authentication failure và downstream health trong ngưỡng.
-- [ ] Có thể pause/rollback khi credential mới lỗi.
+- [ ] Server/verifier accepts both old and new values per scope.
+- [ ] New clients issue/use only the new credential.
+- [ ] Secret synced to all namespaces/regions.
+- [ ] Pods, workers, crons, and batches reloaded/restarted appropriately.
+- [ ] Connection pools, tokens, caches, and certificate lifetimes accounted for.
+- [ ] Usage measured by credential ID/version.
+- [ ] Authentication failures and downstream health within thresholds.
+- [ ] Ability to pause/roll back if the new credential fails.
 
-**Trước revoke**
+**Before revocation**
 
-- [ ] Không còn consumer hợp lệ sử dụng credential cũ.
-- [ ] Đã bao phủ lịch batch/cron/partner hoặc có xác nhận chuyển.
-- [ ] Token/cache/connection cũ hết hạn hoặc đã được xử lý.
-- [ ] Mọi region đã xác minh.
-- [ ] Smoke test và business workflow đạt.
-- [ ] Owner xác nhận điều kiện kết thúc overlap.
-- [ ] Nếu rollback cần credential cũ, quyết định đã được xem xét theo security policy.
+- [ ] No legitimate consumers remain using the old credential.
+- [ ] Batch/cron/partner schedules covered or migration confirmed.
+- [ ] Old tokens/caches/connections expired or handled.
+- [ ] All regions verified.
+- [ ] Smoke tests and business workflows pass.
+- [ ] Owner confirms conditions to end overlap.
+- [ ] If rollback might need the old credential, the decision is reviewed under security policy.
 
-**Sau revoke**
+**After revocation**
 
-- [ ] Credential cũ bị từ chối trong controlled test.
-- [ ] Credential mới tiếp tục hoạt động.
-- [ ] Không có consumer tự fallback về secret cũ.
-- [ ] Theo dõi authentication failure và incident signal.
-- [ ] Lưu audit: secret ID/version, thời điểm, actor và kết quả.
-- [ ] Xóa secret cũ khỏi runtime reference theo retention policy, không xóa audit cần thiết.
+- [ ] Old credential rejected in a controlled test.
+- [ ] New credential continues functioning.
+- [ ] No consumers automatically fall back to the old secret.
+- [ ] Authentication failures and incident signals monitored.
+- [ ] Audit stored: secret ID/version, timestamp, actor, and result.
+- [ ] Old secret removed from runtime references per retention policy without deleting necessary audits.
 
-**Kết luận:** rotation an toàn cần phối hợp nơi xác thực và nơi sử dụng credential. Hãy tạo giá trị mới, mở khả năng chấp nhận nó, phân phối và chuyển client theo từng đợt, quan sát usage theo version rồi mới thu hồi giá trị cũ. Độ dài overlap phải bao phủ rollout, cache, token, connection và consumer chạy định kỳ; nó cần giới hạn thời gian và điều kiện hoàn tất rõ ràng. Database password, API key, signing key, encryption key và TLS certificate có semantics khác nhau nên cần quy trình riêng. Nếu credential bị compromise, ưu tiên thu hồi và phục hồi bằng giá trị mới thay vì giữ lại secret cũ để thuận tiện rollback.
+**Conclusion:** safe rotation requires coordinating where credentials are verified and where they are used. Create the new value, enable its acceptance, distribute and migrate clients in waves, observe usage by version, and only then revoke the old value. Overlap duration must cover rollout, caches, tokens, connections, and periodic consumers; it requires time bounds and clear completion criteria. Database passwords, API keys, signing keys, encryption keys, and TLS certificates have distinct semantics and thus need tailored procedures. If a credential is compromised, prioritize revocation and recovery with a new value rather than retaining the old secret for rollback convenience.

@@ -1,19 +1,19 @@
-# Quản lý giá trị enum và kiểu con mới
+# Managing New Enum Values and Subtypes
 
-Enum và kiểu con đa hình thường được dùng để mô tả trạng thái, loại sự kiện, phương thức thanh toán hoặc các biến thể của một mô hình dữ liệu. Khi ứng dụng trao đổi JSON với nhiều service hoặc nhiều phiên bản client, tập giá trị này có thể thay đổi theo thời gian: producer bắt đầu gửi một enum constant mới hoặc một subtype mới, trong khi consumer cũ chưa được cập nhật.
+Enums and polymorphic subtypes are commonly used to represent statuses, event types, payment methods, or variants of a data model. When an application exchanges JSON with multiple services or client versions, these value sets can evolve over time: a producer starts sending a new enum constant or a new subtype while older consumers have not yet been updated.
 
-Nếu consumer không biết giá trị mới, Jackson có thể từ chối deserialize. Đây thường là hành vi an toàn vì dữ liệu không bị diễn giải sai. Tuy nhiên, một hợp đồng dữ liệu cần có chính sách tương thích rõ ràng: khi nào từ chối, khi nào ánh xạ về UNKNOWN, khi nào giữ payload để xử lý sau và cách triển khai thay đổi mà không làm hỏng các consumer đang chạy.
+If a consumer does not recognize a new value, Jackson can reject deserialization. That is often safe behavior because data is not misinterpreted. However, a data contract needs an explicit compatibility policy: when to reject, when to map to UNKNOWN, when to preserve the payload for later handling, and how to roll out changes without breaking running consumers.
 
-Cần phân biệt hai tình huống:
+Two cases must be distinguished:
 
-- **Enum value mới**: discriminator là một giá trị trong tập enum, ví dụ status = "ON_HOLD".
-- **Subtype mới**: discriminator chọn một class concrete trong hierarchy, ví dụ type = "shipment-delayed".
+- **New enum value**: the discriminator is a value within an enum set, such as status = "ON_HOLD".
+- **New subtype**: the discriminator selects a concrete class in a hierarchy, such as type = "shipment-delayed".
 
-Hai tình huống có API Jackson và chiến lược fallback khác nhau. Bài học này trình bày cách quản lý cả hai để JSON contract có thể tiến hóa mà vẫn giữ được tính rõ ràng và an toàn.
+The two cases involve different Jackson APIs and fallback strategies. This lesson explains how to manage both so a JSON contract can evolve while remaining explicit and safe.
 
-## 1. Vì sao giá trị mới có thể làm consumer cũ lỗi?
+## 1. Why Can New Values Break Older Consumers?
 
-Giả sử service đơn hàng ban đầu công bố:
+Suppose an order service initially publishes:
 
 ~~~json
 {
@@ -32,7 +32,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Sau một lần nâng cấp, producer bổ sung trạng thái ON_HOLD:
+After an upgrade, the producer adds ON_HOLD:
 
 ~~~json
 {
@@ -41,9 +41,9 @@ Sau một lần nâng cấp, producer bổ sung trạng thái ON_HOLD:
 }
 ~~~
 
-Consumer cũ không có constant ON_HOLD. Với cấu hình mặc định, Jackson thường báo lỗi mapping khi không thể chuyển chuỗi đó thành enum constant.
+The older consumer lacks an ON_HOLD constant. Under default settings, Jackson usually throws a mapping error when it cannot convert that string to an enum constant.
 
-Tình huống tương tự xảy ra với polymorphic type. Ban đầu consumer biết các event:
+The same situation occurs with polymorphic types. Initially a consumer knows these events:
 
 ~~~json
 {
@@ -52,7 +52,7 @@ Tình huống tương tự xảy ra với polymorphic type. Ban đầu consumer 
 }
 ~~~
 
-Producer mới gửi thêm:
+A new producer starts sending:
 
 ~~~json
 {
@@ -62,26 +62,26 @@ Producer mới gửi thêm:
 }
 ~~~
 
-Nếu subtype order-paused chưa được đăng ký ở consumer, Jackson không biết class nào cần tạo.
+If the order-paused subtype is not registered in the consumer, Jackson does not know which class to instantiate.
 
-Đây là vấn đề tương thích giữa các phiên bản của producer và consumer. Chỉ thêm enum constant hoặc subtype vào một service chưa bảo đảm toàn bộ hệ thống có thể đọc dữ liệu mới.
+This is a version compatibility issue between producers and consumers. Adding an enum constant or subtype in one service alone does not ensure the entire system can read the new data.
 
-## 2. Phân biệt enum và polymorphic subtype
+## 2. Distinguishing Enums from Polymorphic Subtypes
 
-| Nội dung | Enum value | Polymorphic subtype |
+| Aspect | Enum Value | Polymorphic Subtype |
 |---|---|---|
-| Giá trị JSON | Một scalar, thường là string | Discriminator trong object hoặc cấu trúc bọc |
-| Ví dụ | "PAID" | {"type":"card-payment", ...} |
-| Kiểu Java | Một constant trong enum | Một class concrete trong hierarchy |
-| Cơ chế Jackson | Enum deserializer | Type resolver và subtype deserializer |
-| Cấu hình fallback | Enum default/null/custom creator | defaultImpl hoặc problem handler |
-| Rủi ro chính | Giá trị mới bị từ chối hoặc bị diễn giải sai | Class mới không được nhận diện hoặc fallback mất dữ liệu |
+| JSON representation | A scalar, usually a string | Discriminator inside an object or wrapper structure |
+| Example | "PAID" | {"type":"card-payment", ...} |
+| Java type | A constant inside an enum | A concrete class in a hierarchy |
+| Jackson mechanism | Enum deserializer | Type resolver and subtype deserializer |
+| Fallback configuration | Enum default/null/custom creator | defaultImpl or problem handler |
+| Primary risk | New value rejected or misinterpreted | New class unrecognized or fallback drops data |
 
-Không nên xử lý unknown enum và unknown subtype bằng cùng một thủ thuật. Enum là tập giá trị hữu hạn, còn subtype có thể có nhiều field, hành vi và cấu trúc payload khác nhau.
+Do not handle unknown enums and unknown subtypes with the same trick. An enum is a finite set of values, whereas subtypes can have different fields, behaviors, and payload structures.
 
-## 3. Cách Jackson đọc enum theo mặc định
+## 3. How Jackson Reads Enums by Default
 
-Jackson thường ánh xạ tên enum constant từ chuỗi JSON:
+Jackson typically maps enum constant names from JSON strings:
 
 ~~~java
 public enum OrderStatus {
@@ -98,9 +98,9 @@ OrderStatus status = mapper.readValue(
 );
 ~~~
 
-Kết quả là OrderStatus.PAID.
+The result is OrderStatus.PAID.
 
-Nếu JSON chứa giá trị không tồn tại:
+If the JSON contains a non-existent value:
 
 ~~~java
 OrderStatus status = mapper.readValue(
@@ -109,15 +109,15 @@ OrderStatus status = mapper.readValue(
 );
 ~~~
 
-Jackson thường ném lỗi mapping như InvalidFormatException. Đây là lựa chọn strict: consumer phát hiện ngay giá trị nằm ngoài tập đã biết.
+Jackson normally throws a mapping error such as InvalidFormatException. This is the strict choice: the consumer immediately catches values outside the known set.
 
-Strict mode phù hợp khi mọi trạng thái đều có ý nghĩa nghiệp vụ cụ thể và consumer không thể xử lý an toàn trạng thái chưa biết. Ví dụ, một payment processor không nên tự coi một trạng thái thanh toán mới là PAID hoặc CANCELLED.
+Strict mode is appropriate when every status carries specific business semantics and the consumer cannot safely handle an unknown status. For instance, a payment processor must not treat a new payment status as PAID or CANCELLED.
 
-## 4. Đặt tên enum ổn định trong JSON
+## 4. Defining Stable Enum Names on the Wire
 
-Tên enum constant trong Java không nhất thiết phải là tên xuất hiện trên wire. Hợp đồng JSON nên dùng tên ổn định, dễ đọc và độc lập với việc refactor code.
+Java enum constant names do not have to be the names emitted on the wire. A JSON contract should use stable, readable names independent of code refactoring.
 
-### 4.1. Dùng @JsonProperty trên enum constant
+### 4.1. Using @JsonProperty on enum constants
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -146,11 +146,11 @@ JSON:
 }
 ~~~
 
-Jackson ánh xạ giá trị in-progress vào OrderStatus.IN_PROGRESS. Việc đổi tên constant Java sau này không nhất thiết làm thay đổi tên wire nếu annotation vẫn giữ nguyên.
+Jackson maps in-progress to OrderStatus.IN_PROGRESS. Renaming the Java constant later does not automatically change the wire name as long as the annotation stays unchanged.
 
-### 4.2. Dùng @JsonValue và @JsonCreator
+### 4.2. Using @JsonValue and @JsonCreator
 
-Khi cần logic chuyển đổi rõ ràng hơn, có thể định nghĩa wire value bằng @JsonValue và parser bằng @JsonCreator:
+When clearer conversion logic is needed, define the wire value with @JsonValue and the parser with @JsonCreator:
 
 ~~~java
 public enum OrderStatus {
@@ -185,19 +185,19 @@ public enum OrderStatus {
 }
 ~~~
 
-Cách này giúp kiểm soát:
-- Tên JSON không phụ thuộc tên constant.
-- Có thể hỗ trợ alias cũ trong factory.
-- Có thể chuẩn hóa giá trị nếu contract cho phép.
-- Có thể quyết định rõ unknown value sẽ bị từ chối hay chuyển thành UNKNOWN.
+This controls:
+- JSON names independent of constant names.
+- Legacy alias support in the factory.
+- Value normalization if allowed by the contract.
+- Explicit choice of whether unknown values are rejected or mapped to UNKNOWN.
 
-Không nên dùng ordinal của enum làm hợp đồng JSON. Thứ tự constant có thể thay đổi khi thêm hoặc sắp xếp lại enum; giá trị số cũ khi đó có thể trỏ đến trạng thái khác.
+Never use enum ordinals as a JSON contract. Constant order can change when adding or reordering enum entries, causing old numeric values to point to different statuses.
 
-Cũng nên thận trọng với toString() làm wire format. toString() thường phục vụ hiển thị/debug và có thể bị sửa vì lý do nội bộ. Hãy dùng một wire value được định nghĩa rõ ràng.
+Also be cautious with toString() as a wire format. toString() is often meant for display/debugging and may be edited for internal reasons. Use an explicitly defined wire value.
 
-## 5. Chấp nhận enum value chưa biết bằng UNKNOWN
+## 5. Accepting Unknown Enum Values with UNKNOWN
 
-Nếu consumer có thể tiếp tục hoạt động an toàn khi gặp trạng thái chưa biết, có thể định nghĩa một constant dự phòng:
+If a consumer can continue operating safely upon seeing an unfamiliar status, you can define a fallback constant:
 
 ~~~java
 public enum OrderStatus {
@@ -210,7 +210,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Bật feature:
+Enable the feature:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -220,7 +220,7 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Khi Jackson gặp enum value không có constant tương ứng, nó có thể dùng constant được đánh dấu @JsonEnumDefaultValue:
+When Jackson encounters an enum value without a matching constant, it can use the constant annotated with @JsonEnumDefaultValue:
 
 ~~~java
 OrderStatus status = mapper.readValue(
@@ -231,23 +231,23 @@ OrderStatus status = mapper.readValue(
 assert status == OrderStatus.UNKNOWN;
 ~~~
 
-Cách này phù hợp khi:
-- Consumer có thể hiển thị "trạng thái chưa biết".
-- Consumer chỉ ghi nhận hoặc chuyển tiếp message.
-- Quy tắc nghiệp vụ không yêu cầu hành động cụ thể cho mọi trạng thái.
-- Hệ thống có cách theo dõi tần suất unknown value.
+This fits cases where:
+- The consumer can display "unknown status".
+- The consumer only records or forwards the message.
+- Business rules do not require a specific action for every status.
+- The system monitors the frequency of unknown values.
 
-Không dùng UNKNOWN nếu code phía sau vẫn xử lý nó như một trạng thái nghiệp vụ bình thường. Ví dụ, không nên mặc định UNKNOWN thành trạng thái có thể giao hàng hoặc hoàn tiền.
+Do not use UNKNOWN if downstream code treats it like an ordinary business status. For example, never default UNKNOWN into a status eligible for shipping or refunding.
 
 ### 5.1. Feature READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE
 
-Feature này dùng enum constant được đánh dấu @JsonEnumDefaultValue làm fallback. Nếu không có constant phù hợp được đánh dấu, không nên kỳ vọng Jackson tự chọn một giá trị bất kỳ; hãy kiểm tra cấu hình và test để bảo đảm hành vi mong muốn.
+This feature uses the enum constant marked @JsonEnumDefaultValue as a fallback. If no constant is marked, do not expect Jackson to pick an arbitrary value; verify configuration and write tests to confirm desired behavior.
 
-Annotation chỉ đánh dấu constant dự phòng. Cần bật DeserializationFeature tương ứng để Jackson sử dụng nó cho unknown enum value.
+The annotation only marks the fallback constant. You must enable the corresponding DeserializationFeature for Jackson to use it for unknown enum values.
 
-### 5.2. Chuyển unknown enum thành null
+### 5.2. Converting unknown enums to null
 
-Jackson cũng có feature:
+Jackson also provides:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -257,25 +257,25 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Khi gặp giá trị enum không nhận diện, Jackson có thể trả null.
+When encountering an unrecognized enum value, Jackson can return null.
 
-Cách này chỉ phù hợp khi null có ý nghĩa rõ ràng trong model và tầng nghiệp vụ xử lý null an toàn. Nếu null bị hiểu là "không được chọn", "chưa có dữ liệu" hoặc "dùng mặc định", các ý nghĩa có thể bị nhập làm một.
+This is appropriate only when null has a clear meaning in the model and the business layer handles null safely. If null is also interpreted as "not selected", "no data yet", or "use default", distinct meanings can get conflated.
 
-Có thêm một giới hạn thực tế: một số collection như EnumSet và EnumMap không chấp nhận null element/key. Unknown enum được ánh xạ thành null có thể bị bỏ qua hoặc không thể thêm vào collection như mong muốn. Hãy kiểm thử trường hợp collection thay vì chỉ test một enum field đơn.
+There is also a practical limitation: certain collections like EnumSet and EnumMap do not allow null elements/keys. Unknown enums mapped to null may be skipped or fail to insert into collections as expected. Test collection cases rather than only single enum fields.
 
-### 5.3. So sánh ba chính sách enum
+### 5.3. Comparing the three enum policies
 
-| Chính sách | Hành vi khi gặp giá trị mới | Khi nên dùng |
+| Policy | Behavior on New Value | When to Use |
 |---|---|---|
-| Strict mặc định | Ném lỗi mapping | Giá trị mới không thể xử lý an toàn |
-| READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE | Dùng constant @JsonEnumDefaultValue | Có trạng thái UNKNOWN rõ nghĩa |
-| READ_UNKNOWN_ENUM_VALUES_AS_NULL | Trả null | Null được hợp đồng cho phép và xử lý rõ ràng |
+| Default strict | Throws mapping error | New value cannot be handled safely |
+| READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE | Uses @JsonEnumDefaultValue constant | A clear UNKNOWN state exists |
+| READ_UNKNOWN_ENUM_VALUES_AS_NULL | Returns null | Null is permitted by contract and handled cleanly |
 
-Không bật feature global chỉ vì một enum có nhu cầu fallback. Nếu các enum trong cùng ObjectMapper có yêu cầu khác nhau, cân nhắc custom deserializer hoặc mapper/reader được cấu hình riêng cho phạm vi phù hợp.
+Do not enable a feature globally just because one enum needs a fallback. If different enums under the same ObjectMapper have different requirements, consider a custom deserializer or a mapper/reader configured for the appropriate scope.
 
-## 6. Custom enum creator để hỗ trợ alias và unknown value
+## 6. Custom Enum Creators for Aliases and Unknown Values
 
-Một factory @JsonCreator có thể hỗ trợ tên cũ và tên mới:
+A @JsonCreator factory can support both old and new names:
 
 ~~~java
 public enum OrderStatus {
@@ -313,21 +313,21 @@ public enum OrderStatus {
 }
 ~~~
 
-Ở đây processing và done là alias đầu vào. Khi serialize, mỗi constant chỉ có một wire value chính thức.
+Here processing and done act as input aliases. When serializing, each constant has one official wire value.
 
-Ưu điểm:
-- Có thể giữ tương thích với tên cũ trong giai đoạn chuyển đổi.
-- Có thể chuẩn hóa chữ hoa/chữ thường theo quy tắc cụ thể.
-- Có thể ánh xạ unknown vào UNKNOWN.
-- Không phụ thuộc vào tên Java constant.
+Benefits:
+- Preserves compatibility with legacy names during transition.
+- Can normalize casing according to explicit rules.
+- Can map unknowns to UNKNOWN.
+- Does not depend on Java constant names.
 
-Cần hiểu rằng custom @JsonCreator tự quyết định việc chuyển đổi. Nếu factory trả UNKNOWN cho mọi giá trị lạ, feature READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE không còn là nơi quyết định chính sách cho các chuỗi được factory xử lý. Hãy chọn một cơ chế làm nguồn sự thật, tránh nhiều fallback chồng lên nhau.
+Understand that a custom @JsonCreator controls the conversion itself. If the factory returns UNKNOWN for every unfamiliar value, READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE no longer governs the strings handled by the factory. Choose one mechanism as the source of truth rather than layering multiple fallbacks.
 
-## 7. Giá trị enum phân biệt chữ hoa và chữ thường
+## 7. Enum Value Case Sensitivity
 
-Theo cách mặc định, tên enum thường được so khớp có phân biệt chữ hoa/chữ thường. Ví dụ PENDING và pending có thể được coi là hai giá trị khác nhau nếu wire mapping không quy định alias.
+By default, enum names are usually matched case-sensitively. For instance, PENDING and pending can be treated as two different values unless wire mapping defines aliases.
 
-Có thể bật khả năng đọc enum không phân biệt chữ hoa/chữ thường bằng MapperFeature.ACCEPT_CASE_INSENSITIVE_ENUMS:
+You can enable case-insensitive enum reading via MapperFeature.ACCEPT_CASE_INSENSITIVE_ENUMS:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -335,40 +335,40 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Khi bật, consumer có thể chấp nhận các cách viết khác nhau như PAID, paid hoặc Paid tùy cơ chế enum mapping.
+When enabled, consumers may accept variations such as PAID, paid, or Paid depending on the enum mapping mechanism.
 
-Chỉ bật khi hợp đồng cho phép. Việc chấp nhận rộng hơn có thể che lỗi producer hoặc tạo nhiều cách biểu diễn cho cùng một giá trị. Với wire value có dấu gạch ngang hoặc alias tùy chỉnh, @JsonCreator thường cho phép kiểm soát chính xác hơn.
+Enable this only when allowed by the contract. Broader matching can mask producer mistakes or allow multiple representations for the same value. For hyphenated wire values or custom aliases, @JsonCreator usually provides finer control.
 
-## 8. Thêm enum constant mà vẫn giữ tương thích
+## 8. Adding Enum Constants While Preserving Compatibility
 
-Khi producer thêm một enum constant mới, hãy xem xét cả chiều cũ và chiều mới:
+When a producer adds a new enum constant, consider both old and new directions:
 
 ~~~mermaid
 flowchart TD
-    A[Producer thêm enum value] --> B{Consumer có biết value?}
-    B -->|Có| C[Deserialize thành constant tương ứng]
-    B -->|Không| D{Có chính sách unknown?}
+    A[Producer adds enum value] --> B{Does consumer know the value?}
+    B -->|Yes| C[Deserialize into matching constant]
+    B -->|No| D{Unknown policy configured?}
     D -->|Strict| E[Mapping error]
-    D -->|UNKNOWN fallback| F[Nhận UNKNOWN và theo dõi]
-    D -->|Null fallback| G[Nhận null, cần xử lý null]
+    D -->|UNKNOWN fallback| F[Receive UNKNOWN and monitor]
+    D -->|Null fallback| G[Receive null, handle null safely]
 ~~~
 
-Ví dụ ma trận:
+Example matrix:
 
-| Producer | Consumer | Kết quả |
+| Producer | Consumer | Result |
 |---|---|---|
-| Phiên bản cũ chỉ gửi PENDING/PAID | Phiên bản mới biết thêm ON_HOLD | Consumer mới đọc được giá trị cũ |
-| Phiên bản mới gửi ON_HOLD | Consumer cũ strict | Consumer cũ báo lỗi |
-| Phiên bản mới gửi ON_HOLD | Consumer cũ có UNKNOWN fallback | Consumer cũ tiếp tục với UNKNOWN |
-| Phiên bản mới gửi ON_HOLD | Consumer cũ ánh xạ unknown thành null | Consumer cũ phải xử lý null an toàn |
+| Old version sends only PENDING/PAID | New version also knows ON_HOLD | New consumer reads old values |
+| New version sends ON_HOLD | Strict old consumer | Old consumer errors |
+| New version sends ON_HOLD | Old consumer with UNKNOWN fallback | Old consumer continues with UNKNOWN |
+| New version sends ON_HOLD | Old consumer mapping unknown to null | Old consumer must handle null safely |
 
-Fallback không tự làm cho hệ thống tương thích về nghiệp vụ. Consumer nhận UNKNOWN có thể vẫn cần từ chối thao tác, yêu cầu cập nhật hoặc chuyển message vào hàng đợi xử lý sau.
+A fallback does not automatically make the system business-compatible. A consumer receiving UNKNOWN may still need to reject the operation, request an upgrade, or route the message to a queue for later processing.
 
-## 9. Polymorphic subtype và type discriminator
+## 9. Polymorphic Subtypes and Type Discriminators
 
-Với interface hoặc abstract class, Jackson cần type metadata để chọn class concrete khi deserialize.
+For interfaces or abstract classes, Jackson needs type metadata to choose the concrete class during deserialization.
 
-Ví dụ hierarchy:
+Example hierarchy:
 
 ~~~java
 public interface DomainEvent {
@@ -379,7 +379,7 @@ public class OrderCreated implements DomainEvent {
     private String eventId;
     private String orderId;
 
-    // Constructor, getter và setter.
+    // Constructor, getters, and setters.
 }
 
 public class OrderCancelled implements DomainEvent {
@@ -387,11 +387,11 @@ public class OrderCancelled implements DomainEvent {
     private String orderId;
     private String reason;
 
-    // Constructor, getter và setter.
+    // Constructor, getters, and setters.
 }
 ~~~
 
-Khai báo subtype:
+Subtype declaration:
 
 ~~~java
 @JsonTypeInfo(
@@ -418,24 +418,24 @@ JSON:
 }
 ~~~
 
-Jackson dùng type id order-created để chọn OrderCreated.
+Jackson uses the type ID order-created to select OrderCreated.
 
-Tên type id là một phần của wire contract. Nên dùng tên logic ổn định thay vì tên class đầy đủ. Khi đổi package hoặc refactor tên class, producer vẫn có thể tiếp tục gửi order-created.
+Type ID names are part of the wire contract. Use stable logical names rather than fully qualified class names. When renaming packages or classes during refactoring, producers can continue sending order-created.
 
-### 9.1. Dùng @JsonTypeName cho subtype
+### 9.1. Using @JsonTypeName for subtypes
 
 ~~~java
 @JsonTypeName("order-created")
 public class OrderCreated implements DomainEvent {
-    // Field và method.
+    // Fields and methods.
 }
 ~~~
 
-@JsonTypeName đặt tên logic cho subtype. Jackson vẫn cần subtype được biết thông qua @JsonSubTypes, registerSubtypes hoặc một cơ chế resolver tương ứng.
+@JsonTypeName assigns a logical name to a subtype. Jackson still needs the subtype to be known via @JsonSubTypes, registerSubtypes, or an equivalent resolver mechanism.
 
-### 9.2. Đăng ký subtype bằng module/mapper
+### 9.2. Registering subtypes on a module or mapper
 
-Nếu không thể sửa base class hoặc muốn đăng ký tập subtype ở một nơi:
+If you cannot modify the base class or want to register subtypes centrally:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -447,11 +447,11 @@ mapper.registerSubtypes(
 );
 ~~~
 
-Cách đăng ký cần được thực hiện trước khi mapper được dùng để xử lý request. ObjectMapper sau khi cấu hình nên được tái sử dụng, không thay đổi registry tùy tiện giữa các request.
+Registration must occur before the mapper is used to handle requests. Once configured, ObjectMapper should be reused rather than mutating the registry across requests.
 
-## 10. Điều gì xảy ra khi consumer gặp subtype mới?
+## 10. What Happens When a Consumer Encounters a New Subtype?
 
-Giả sử producer mới gửi:
+Suppose a new producer sends:
 
 ~~~json
 {
@@ -462,17 +462,17 @@ Giả sử producer mới gửi:
 }
 ~~~
 
-Consumer cũ chỉ biết order-created và order-cancelled. Type id order-paused không ánh xạ đến class nào.
+An older consumer only knows order-created and order-cancelled. Type ID order-paused maps to no class.
 
-Với cấu hình strict thông thường, Jackson báo lỗi như InvalidTypeIdException (một loại JsonMappingException). Đây là hành vi hợp lý khi consumer không có quy tắc xử lý event mới.
+Under typical strict settings, Jackson reports an error such as InvalidTypeIdException (a subtype of JsonMappingException). This is reasonable when the consumer has no rules for processing the new event.
 
-Không nên tự đoán class dựa trên tên type id hoặc tải class theo tên do payload cung cấp. Hãy dùng allowlist subtype đã đăng ký.
+Never guess classes from type ID names or load classes named directly by the payload. Always use an allowlist of registered subtypes.
 
-## 11. Cách xử lý unknown subtype bằng defaultImpl
+## 11. Handling Unknown Subtypes with defaultImpl
 
-@JsonTypeInfo có thuộc tính defaultImpl để chỉ định kiểu dự phòng khi type id không được nhận diện hoặc thiếu, tùy cấu hình và ngữ cảnh.
+@JsonTypeInfo provides the defaultImpl attribute to specify a fallback type when a type ID is unrecognized or missing, depending on configuration and context.
 
-Ví dụ:
+Example:
 
 ~~~java
 @JsonTypeInfo(
@@ -491,7 +491,7 @@ public interface DomainEvent {
 }
 ~~~
 
-Lớp fallback có thể giữ type id và những field chưa biết:
+The fallback class can retain the type ID and unrecognized fields:
 
 ~~~java
 public class UnknownEvent implements DomainEvent {
@@ -530,70 +530,70 @@ public class UnknownEvent implements DomainEvent {
 }
 ~~~
 
-Với visible = true, type id được đưa tiếp vào quá trình deserialize như một property thông thường. Điều này giúp UnknownEvent giữ lại tên subtype chưa biết. @JsonAnySetter có thể lưu các property chưa được khai báo vào map.
+With visible = true, the type ID is passed forward into deserialization like a normal property. This allows UnknownEvent to retain the unrecognized subtype name. @JsonAnySetter can store undeclared properties in a map.
 
-Cách này phù hợp với consumer cần:
-- Nhận message mới mà không làm hỏng toàn bộ luồng.
-- Ghi nhận type id chưa biết.
-- Lưu hoặc chuyển tiếp payload để xử lý sau.
-- Theo dõi loại event mới xuất hiện.
+This fits consumers that must:
+- Receive new messages without crashing the whole stream.
+- Record the unrecognized type ID.
+- Store or forward the payload for later handling.
+- Track the emergence of new event types.
 
-### 11.1. Fallback không có nghĩa là hiểu được event mới
+### 11.1. A fallback does not mean the new event is understood
 
-UnknownEvent chỉ giữ dữ liệu. Nó không có hành vi nghiệp vụ của OrderPaused.
+UnknownEvent only holds data. It does not carry the business behavior of OrderPaused.
 
-Không được xử lý UnknownEvent như OrderCreated hoặc OrderCancelled. Consumer nên:
-- Lưu message vào vùng chờ.
-- Chuyển tiếp đến thành phần hiểu type id đó.
-- Ghi metric/alert về unknown subtype.
-- Bỏ qua có chủ đích nếu hợp đồng cho phép và sự kiện không ảnh hưởng trạng thái.
-- Từ chối nếu không thể bỏ qua an toàn.
+Do not treat UnknownEvent like OrderCreated or OrderCancelled. The consumer should:
+- Park the message in a holding area.
+- Forward it to a component that understands that type ID.
+- Emit metrics/alerts for unknown subtypes.
+- Intentionally skip it if permitted by contract and the event does not affect state.
+- Reject it if it cannot be skipped safely.
 
-Nếu event mới ảnh hưởng tồn kho, thanh toán hoặc quyền truy cập, bỏ qua nó có thể làm sai trạng thái hệ thống.
+If the new event affects inventory, payments, or access permissions, skipping it can corrupt system state.
 
-### 11.2. Kiểm soát dữ liệu field chưa biết
+### 11.2. Controlling unknown field data
 
-UnknownEvent dùng JsonNode map để giữ property bổ sung. Đây là một cách giữ payload có cấu trúc, nhưng vẫn cần giới hạn kích thước và độ sâu JSON theo yêu cầu hệ thống.
+UnknownEvent uses a JsonNode map to retain extra properties. This preserves structured payloads, yet you still must bound JSON size and depth per system requirements.
 
-Không nên ghi toàn bộ map ra log. Có thể lưu payload trong kho có kiểm soát quyền hoặc chỉ ghi type id, request ID và số lượng field.
+Do not log the entire map. Store payloads in access-controlled storage or log only the type ID, request ID, and field count.
 
-### 11.3. Serialize lại UnknownEvent
+### 11.3. Re-serializing UnknownEvent
 
-Khả năng deserialize unknown subtype thành UnknownEvent không tự bảo đảm serialize lại sẽ phát ra đúng type id gốc. Nếu cần round trip hoặc forward message, hãy thiết kế rõ cách serializer giữ type id và các property gốc. Có thể cần custom serializer/type resolver hoặc lưu nguyên raw JSON theo một cơ chế riêng.
+Being able to deserialize an unknown subtype into UnknownEvent does not automatically guarantee that re-serializing it emits the exact original type ID. If round-tripping or message forwarding is needed, explicitly design how serializers preserve the type ID and original properties. A custom serializer/type resolver or storing the raw JSON separately may be necessary.
 
-Hãy kiểm thử cả chiều đọc và ghi; không giả định defaultImpl tự tạo một wire representation có thể round-trip hoàn hảo.
+Test both read and write directions; do not assume defaultImpl automatically yields a wire representation that round-trips cleanly.
 
-## 12. Xử lý unknown subtype bằng DeserializationProblemHandler
+## 12. Handling Unknown Subtypes with DeserializationProblemHandler
 
-Trong các hệ thống cần chính sách tập trung, Jackson có DeserializationProblemHandler. Handler có thể can thiệp khi type id không được giải quyết và trả về một JavaType đã được ứng dụng cho phép.
+In systems needing a centralized policy, Jackson provides DeserializationProblemHandler. A handler can intercept unresolved type IDs and return a JavaType permitted by the application.
 
-Cơ chế này hữu ích khi:
-- Có nhiều base type dùng chung chính sách unknown.
-- Cần ghi metric hoặc cảnh báo khi gặp type id mới.
-- Muốn chọn fallback theo registry do ứng dụng kiểm soát.
-- Muốn giữ logic subtype policy ngoài annotation của model.
+This mechanism is useful when:
+- Multiple base types share the same unknown policy.
+- You need to emit metrics or alerts when new type IDs appear.
+- You want to choose fallbacks from an application-controlled registry.
+- You want to keep subtype policy logic out of model annotations.
 
-Handler chỉ nên trả về kiểu concrete nằm trong allowlist. Không dùng type id từ JSON để gọi Class.forName() hoặc tải class tùy ý.
+A handler should only return concrete types from an allowlist. Never pass a JSON type ID to Class.forName() or dynamically load arbitrary classes.
 
-Một lựa chọn khác là để strict mode hoạt động và xử lý InvalidTypeIdException ở tầng message consumer. Khi không có chiến lược fallback thực sự an toàn, từ chối message và đưa vào dead-letter queue thường rõ ràng hơn việc tạo object giả định.
+Another option is to leave strict mode active and catch InvalidTypeIdException at the message consumer layer. When no genuinely safe fallback strategy exists, rejecting the message and sending it to a dead-letter queue is usually clearer than constructing a placeholder object.
 
-## 13. FAIL_ON_INVALID_SUBTYPE và chính sách strict
+## 13. FAIL_ON_INVALID_SUBTYPE and Strict Policy
 
-Jackson có DeserializationFeature.FAIL_ON_INVALID_SUBTYPE. Khi bật, lỗi không giải quyết được polymorphic type id thường làm quá trình deserialize thất bại. Đây là lựa chọn mặc định an toàn trong nhiều cấu hình.
+Jackson has DeserializationFeature.FAIL_ON_INVALID_SUBTYPE. When enabled, failing to resolve a polymorphic type ID normally causes deserialization to fail. This is a safe default in many configurations.
 
-Nếu tắt feature này, unresolved subtype có thể được biểu diễn bằng null trong những trường hợp không có default implementation phù hợp. Điều này có thể gây lỗi muộn ở code nghiệp vụ nếu null không được xử lý.
+If this feature is disabled, unresolved subtypes may be represented as null when no suitable default implementation exists. That can trigger delayed errors in business code if null is unhandled.
 
-Không nên tắt feature global chỉ để tránh exception. Nếu muốn fallback, hãy dùng defaultImpl hoặc handler với một kiểu unknown có ý nghĩa rõ ràng. Nếu không có fallback an toàn, giữ strict mode để message bị từ chối ngay tại ranh giới deserialize.
+Do not disable the feature globally just to avoid exceptions. If a fallback is desired, use defaultImpl or a handler with an explicit unknown type. Without a safe fallback, keep strict mode so invalid messages fail right at the deserialization boundary.
 
-## 14. Dùng unknown subtype và unknown enum có trách nhiệm
+## 14. Using Unknown Subtypes and Unknown Enums Responsibly
 
-Hai kiểu fallback có thể được thiết kế song song nhưng cần semantics riêng.
+Both kinds of fallbacks can be designed alongside each other, each with distinct semantics.
 
-Ví dụ:
-- OrderStatus.UNKNOWN: trạng thái đơn hàng chưa được consumer biết.
-- UnknownEvent: event có type id chưa đăng ký, giữ payload để chuyển tiếp hoặc xử lý sau.
+For example:
+- OrderStatus.UNKNOWN: an order status unknown to the consumer.
+- UnknownEvent: an event with an unregistered type ID, retaining its payload for forwarding or later processing.
 
-Không nên ánh xạ mọi subtype mới về một event hiện có. Cũng không nên ánh xạ enum mới về một trạng thái có hành vi nghiệp vụ cụ thể.
+Never map all unfamiliar subtypes onto an existing event. Likewise, never map unfamiliar enums onto a status with specific business behavior.
 
 ~~~mermaid
 flowchart TD
@@ -608,43 +608,43 @@ flowchart TD
     H -->|No| J[Reject / UnknownEvent / handler]
 ~~~
 
-Fallback phải tạo ra một trạng thái mà mọi consumer phía sau hiểu đúng. Nếu downstream code không xử lý UNKNOWN hoặc UnknownEvent, fallback chỉ chuyển exception thành một lỗi khó phát hiện hơn.
+Fallbacks must yield a state that all downstream consumers interpret accurately. If downstream code fails to handle UNKNOWN or UnknownEvent, the fallback merely turns an exception into a harder-to-detect bug.
 
-## 15. Tương thích khi thêm subtype mới
+## 15. Compatibility When Adding a New Subtype
 
-Khi thêm subtype mới vào hierarchy, hãy xem xét các phiên bản:
+When adding a new subtype to a hierarchy, consider version combinations:
 
-| Producer | Consumer | Kết quả |
+| Producer | Consumer | Outcome |
 |---|---|---|
-| Producer cũ gửi order-created | Consumer mới biết cả cũ và mới | Đọc bình thường |
-| Producer mới gửi order-paused | Consumer mới đã đăng ký subtype | Đọc thành subtype mới |
-| Producer mới gửi order-paused | Consumer cũ strict | Báo unknown type id |
-| Producer mới gửi order-paused | Consumer cũ có UnknownEvent fallback | Nhận fallback, không có logic của subtype mới |
-| Producer mới gửi subtype cũ với field mới | Consumer cũ | Phụ thuộc chính sách unknown property |
+| Old producer sends order-created | New consumer knows both old and new | Reads normally |
+| New producer sends order-paused | New consumer has registered the subtype | Reads as the new subtype |
+| New producer sends order-paused | Strict old consumer | Reports unknown type ID |
+| New producer sends order-paused | Old consumer with UnknownEvent fallback | Receives fallback, lacks new subtype logic |
+| New producer sends old subtype with a new field | Old consumer | Depends on unknown-property policy |
 
-Một subtype mới thường là thay đổi additive đối với consumer đã cập nhật. Nhưng nó không tự tương thích với consumer cũ strict.
+A new subtype is usually an additive change for updated consumers, yet it is not automatically compatible with strict older consumers.
 
-Đối với message queue, có thể có consumer cũ tiếp tục chạy sau khi producer mới đã deploy. Hãy kiểm tra toàn bộ nhóm consumer, retry queue và dead-letter queue trước khi phát producer event mới.
+With message queues, older consumers may still run after a new producer deploys. Check all consumer groups, retry queues, and dead-letter queues before emitting new producer events.
 
-## 16. Chiến lược rollout an toàn
+## 16. Safe Rollout Strategy
 
-Một quy trình thường dùng:
+A common workflow:
 
-1. **Mở rộng consumer trước**: triển khai phiên bản biết enum value hoặc subtype mới.
-2. **Giữ nguyên giá trị cũ**: không đổi tên wire value đã phát hành.
-3. **Kiểm tra khả năng đọc dữ liệu cũ**: consumer mới phải tiếp tục đọc payload phiên bản trước.
-4. **Triển khai producer sau**: chỉ bắt đầu phát giá trị mới khi các consumer cần thiết đã sẵn sàng.
-5. **Theo dõi unknown**: metric về enum UNKNOWN, unknown subtype, InvalidFormatException và InvalidTypeIdException.
-6. **Có kế hoạch rollback**: producer có thể ngừng phát giá trị mới nếu consumer gặp lỗi diện rộng.
-7. **Dọn alias/fallback có thời hạn**: chỉ bỏ tên cũ khi tất cả consumer và dữ liệu lưu trữ đã chuyển đổi.
+1. **Expand consumers first**: deploy versions that understand the new enum value or subtype.
+2. **Preserve old values**: do not rename already published wire values.
+3. **Verify backward reading**: new consumers must continue reading previous-version payloads.
+4. **Deploy producers afterward**: begin emitting new values only once required consumers are ready.
+5. **Monitor unknowns**: track metrics for UNKNOWN enums, unknown subtypes, InvalidFormatException, and InvalidTypeIdException.
+6. **Keep a rollback plan**: producers can stop emitting new values if consumers hit widespread errors.
+7. **Retire aliases/fallbacks on a schedule**: remove legacy names only after all consumers and stored data have transitioned.
 
-Với hệ thống event-driven, triển khai consumer trước producer thường giảm rủi ro. Nếu không thể nâng cấp đồng thời mọi consumer, hãy dùng một contract version hoặc capability negotiation để producer biết tập type id consumer hỗ trợ.
+In event-driven systems, deploying consumers before producers usually lowers risk. If all consumers cannot be upgraded simultaneously, use contract versions or capability negotiation so producers know which type IDs consumers support.
 
-## 17. Giữ wire value cũ khi đổi tên enum hoặc subtype
+## 17. Preserving Old Wire Values When Renaming Enums or Subtypes
 
-Không nên đổi trực tiếp wire value đã phát hành chỉ vì muốn đổi tên class hoặc enum constant.
+Do not change a published wire value directly just to rename a Java class or enum constant.
 
-Ví dụ, Java đổi IN_PROGRESS thành PROCESSING nhưng JSON vẫn cần giữ in-progress:
+For example, Java renames IN_PROGRESS to PROCESSING while JSON must keep in-progress:
 
 ~~~java
 public enum OrderStatus {
@@ -675,15 +675,15 @@ public enum OrderStatus {
 }
 ~~~
 
-Consumer chấp nhận cả tên cũ và tên mới trong giai đoạn chuyển đổi, nhưng serializer chỉ phát một wire value chính thức.
+Consumers accept both old and new names during transition, while serialization emits only one official wire value.
 
-Với subtype, có thể giữ tên type id cũ trong @JsonSubTypes hoặc đăng ký alias về cùng một class. Không tái sử dụng type id cũ cho một ý nghĩa khác, vì payload đã lưu hoặc message đang chờ có thể bị diễn giải sai.
+For subtypes, keep the old type ID in @JsonSubTypes or register an alias pointing to the same class. Never reuse an old type ID for a different meaning, because stored payloads or queued messages could be misinterpreted.
 
-## 18. Unknown property là vấn đề riêng với unknown subtype
+## 18. Unknown Properties Are Separate from Unknown Subtypes
 
-Khi type id đã được nhận diện, subtype có thể vẫn nhận thêm field mới mà consumer cũ chưa biết.
+Once a type ID is recognized, the subtype may still contain a new field unknown to older consumers.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -694,30 +694,30 @@ Ví dụ:
 }
 ~~~
 
-Consumer cũ biết OrderCreated nhưng không biết sourceRegion. Hành vi phụ thuộc cấu hình unknown property:
-- Strict: lỗi khi gặp property chưa được ánh xạ.
-- Ignore: bỏ qua field chưa biết.
-- @JsonAnySetter: lưu field bổ sung vào map.
-- Tree/DTO: giữ payload theo schema linh hoạt.
+The older consumer knows OrderCreated but does not know sourceRegion. Behavior depends on unknown-property configuration:
+- Strict: errors upon encountering unmapped property.
+- Ignore: skips unknown field.
+- @JsonAnySetter: saves extra fields into a map.
+- Tree/DTO: keeps payload per flexible schema.
 
-Đây khác với unknown subtype:
-- Unknown property: class đã biết, nhưng có field mới.
-- Unknown subtype: discriminator chọn một class chưa đăng ký.
+This differs from unknown subtypes:
+- Unknown property: class is known, but has a new field.
+- Unknown subtype: discriminator selects an unregistered class.
 
-Một hệ thống forward-compatible cần quyết định riêng cho cả hai. Bỏ qua unknown property không giúp Jackson tạo class khi type id chưa biết.
+A forward-compatible system must decide both independently. Ignoring unknown properties does not help Jackson instantiate a class when the type ID itself is unrecognized.
 
-## 19. Kiểm thử enum evolution
+## 19. Testing Enum Evolution
 
-Test nên bao gồm:
-- Giá trị enum cũ vẫn đọc được.
-- Giá trị mới được ánh xạ về constant tương ứng ở consumer mới.
-- Giá trị chưa biết bị từ chối trong strict mode.
-- Giá trị chưa biết thành UNKNOWN khi bật default feature.
-- Null được xử lý đúng theo hợp đồng.
-- Wire value khi serialize vẫn ổn định.
-- Alias cũ tiếp tục đọc được nếu đang trong giai đoạn migration.
+Tests should cover:
+- Old enum values remain readable.
+- New values map to the matching constant in new consumers.
+- Unknown values are rejected in strict mode.
+- Unknown values map to UNKNOWN when the default feature is enabled.
+- Nulls are handled per contract.
+- Wire values during serialization remain stable.
+- Legacy aliases remain readable during migration.
 
-Ví dụ với default enum:
+Example with default enum:
 
 ~~~java
 @Test
@@ -737,7 +737,7 @@ void mapsUnknownEnumValueToUnknown() throws Exception {
 }
 ~~~
 
-Test strict mode:
+Strict mode test:
 
 ~~~java
 @Test
@@ -752,9 +752,9 @@ void rejectsUnknownEnumValueByDefault() {
 }
 ~~~
 
-## 20. Kiểm thử unknown polymorphic subtype
+## 20. Testing Unknown Polymorphic Subtypes
 
-Với subtype đã biết:
+For a known subtype:
 
 ~~~java
 @Test
@@ -773,7 +773,7 @@ void readsKnownSubtype() throws Exception {
 }
 ~~~
 
-Với subtype chưa biết ở strict mode:
+For an unknown subtype in strict mode:
 
 ~~~java
 @Test
@@ -793,64 +793,64 @@ void rejectsUnknownSubtypeInStrictMode() {
 }
 ~~~
 
-Nếu dùng UnknownEvent fallback, hãy test:
-- Class thực tế là UnknownEvent.
-- Type id order-paused được giữ lại.
-- Các field chưa biết được lưu theo chính sách.
-- Downstream handler không xử lý UnknownEvent như event đã biết.
-- Serialize lại có giữ được type id và payload theo contract nếu yêu cầu forward.
+When using an UnknownEvent fallback, also test:
+- Actual class is UnknownEvent.
+- Type ID order-paused is preserved.
+- Unknown fields are stored per policy.
+- Downstream handlers do not process UnknownEvent as a known event.
+- Re-serializing preserves the type ID and payload per contract if forwarding is required.
 
-Không chỉ test rằng fallback không ném exception. Cần test xem fallback có giữ đủ thông tin để hệ thống xử lý an toàn hay không.
+Do not only test that the fallback throws no exception. Test that the fallback retains enough information for the system to handle it safely.
 
-## 21. Các lỗi thiết kế thường gặp
+## 21. Common Design Mistakes
 
-| Cách làm | Vấn đề | Cách xử lý |
+| Practice | Problem | Fix |
 |---|---|---|
-| Thêm enum constant mà không kiểm tra consumer cũ | Consumer cũ có thể lỗi mapping | Chọn strict hoặc UNKNOWN trước khi producer phát |
-| Dùng enum ordinal trong JSON | Thứ tự constant thay đổi làm đổi nghĩa | Dùng wire string ổn định |
-| Dùng tên class làm type id công khai | Refactor package/class có thể phá contract | Dùng Id.NAME và logical type |
-| Ánh xạ enum lạ thành PAID/PENDING | Dữ liệu mới bị diễn giải sai nghiệp vụ | Dùng UNKNOWN hoặc từ chối |
-| Ánh xạ mọi subtype lạ về một subtype đã biết | Có thể tạo object sai semantics | Dùng UnknownEvent hoặc strict mode |
-| Tắt FAIL_ON_INVALID_SUBTYPE global | Có thể tạo null ngoài dự kiến | Dùng defaultImpl/handler có kiểm soát |
-| Bật defaultImpl nhưng không lưu type id | Mất thông tin subtype gốc | Dùng visible=true và lưu discriminator nếu cần |
-| Bỏ qua unknown field và nghĩ đã hỗ trợ unknown subtype | Hai vấn đề khác nhau | Cấu hình riêng property và type resolver |
-| Cho payload chọn class tùy ý | Rủi ro tạo class không được phép | Dùng subtype allowlist |
-| Đổi type id đã phát hành | Message cũ không còn đọc được | Giữ alias hoặc mapping cũ |
-| Thêm producer trước consumer | Message mới đến consumer chưa sẵn sàng | Rollout consumer trước producer |
-| Dùng UNKNOWN nhưng downstream không xử lý | Lỗi chuyển thành trạng thái sai âm thầm | Định nghĩa hành vi UNKNOWN ở từng tầng |
+| Adding enum constant without checking old consumers | Old consumers may throw mapping errors | Choose strict or UNKNOWN before producer emits it |
+| Using enum ordinals in JSON | Reordering constants changes meaning | Use stable wire strings |
+| Using class names as public type IDs | Refactoring packages/classes breaks contract | Use Id.NAME and logical types |
+| Mapping unknown enum to PAID/PENDING | New data misinterpreted in business logic | Use UNKNOWN or reject |
+| Mapping any unknown subtype to a known subtype | Produces objects with wrong semantics | Use UnknownEvent or strict mode |
+| Disabling FAIL_ON_INVALID_SUBTYPE globally | Can produce unexpected nulls | Use controlled defaultImpl/handler |
+| Enabling defaultImpl without saving type ID | Loses original subtype info | Use visible=true and store discriminator if needed |
+| Ignoring unknown fields and assuming unknown subtypes are supported | Two distinct issues | Configure properties and type resolvers separately |
+| Letting payloads pick arbitrary classes | Risk of instantiating unauthorized classes | Use a subtype allowlist |
+| Changing published type IDs | Old messages become unreadable | Keep aliases or legacy mappings |
+| Deploying producer before consumer | New messages hit unready consumers | Roll out consumers before producers |
+| Using UNKNOWN while downstream ignores it | Errors turn into silent wrong states | Define UNKNOWN handling at every layer |
 
-## 22. Nguyên tắc bảo mật cho polymorphic deserialization
+## 22. Security Principles for Polymorphic Deserialization
 
-Type discriminator có thể ảnh hưởng class được tạo. Vì vậy, chỉ cho phép những subtype mà ứng dụng chủ động đăng ký.
+Type discriminators can influence which class gets instantiated. Therefore, allow only subtypes that the application explicitly registers.
 
-Nên:
-- Dùng JsonTypeInfo.Id.NAME với logical name.
-- Đăng ký subtype rõ ràng bằng @JsonSubTypes hoặc NamedType.
-- Giữ danh sách subtype nhỏ và có kiểm soát.
-- Từ chối type id không biết nếu không có fallback an toàn.
-- Dùng defaultImpl là một class unknown chuyên dụng nếu cần giữ payload.
-- Giới hạn kích thước và độ sâu của dữ liệu unknown.
-- Không gọi Class.forName() dựa trên type id trong JSON.
-- Tránh default typing rộng cho dữ liệu từ client hoặc message không đáng tin cậy.
+Best practices:
+- Use JsonTypeInfo.Id.NAME with logical names.
+- Explicitly register subtypes with @JsonSubTypes or NamedType.
+- Keep the subtype list small and controlled.
+- Reject unknown type IDs when no safe fallback exists.
+- Use a dedicated unknown class for defaultImpl if payloads must be preserved.
+- Limit size and depth of unknown data.
+- Never call Class.forName() from JSON type IDs.
+- Avoid broad default typing for untrusted client input or messages.
 
-Không nên dùng Id.CLASS như một cách tiện lợi để producer gửi tên class Java tùy ý. Wire contract nên mô tả logical type, không phơi bày cơ chế tổ chức class nội bộ.
+Do not use Id.CLASS as a shortcut letting producers supply arbitrary Java class names. Wire contracts should describe logical types, not expose internal class organization.
 
-## 23. Checklist thiết kế hợp đồng enum và subtype
+## 23. Checklist for Designing Enum and Subtype Contracts
 
-Trước khi phát hành giá trị mới, hãy xác nhận:
+Before releasing new values, verify:
 
-- Enum có wire value ổn định, không phụ thuộc ordinal hoặc tên class.
-- Unknown enum có chính sách cụ thể: reject, UNKNOWN hoặc null.
-- Nếu dùng UNKNOWN, mọi consumer downstream biết cách xử lý.
-- Subtype mới có logical type id ổn định.
-- Consumer cần thiết đã đăng ký subtype trước khi producer phát type id.
-- Unknown subtype có chính sách strict, defaultImpl hoặc problem handler rõ ràng.
-- Nếu cần forward unknown payload, type id và field chưa biết được giữ lại.
-- Unknown property được xử lý độc lập với unknown subtype.
-- Type id cũ và enum alias cũ vẫn được hỗ trợ trong thời gian migration.
-- Không dùng class name từ payload để tạo object tùy ý.
-- Có metric/alert khi unknown enum hoặc subtype xuất hiện.
-- Có test dữ liệu cũ, dữ liệu mới, unknown value và round trip.
-- Có kế hoạch rollback producer nếu consumer gặp lỗi.
+- Enums have stable wire values independent of ordinals or class names.
+- Unknown enums have an explicit policy: reject, UNKNOWN, or null.
+- If using UNKNOWN, every downstream consumer knows how to handle it.
+- New subtypes have stable logical type IDs.
+- Required consumers have registered the subtype before producers emit the type ID.
+- Unknown subtypes have a clear strict, defaultImpl, or problem-handler policy.
+- If unknown payloads must be forwarded, type IDs and unrecognized fields are preserved.
+- Unknown properties are configured independently from unknown subtypes.
+- Legacy type IDs and enum aliases remain supported during migration.
+- Class names from payloads are never used to instantiate arbitrary objects.
+- Metrics/alerts exist for unknown enums or subtypes.
+- Tests cover old data, new data, unknown values, and round-trips.
+- A producer rollback plan exists if consumers fail.
 
-Quản lý enum value và kiểu con mới là một phần của quản lý phiên bản hợp đồng JSON. Enum fallback cần phản ánh đúng semantics của trạng thái chưa biết; subtype fallback cần giữ được type id và dữ liệu đủ để chuyển tiếp hoặc xử lý sau. Khi dùng wire name ổn định, subtype allowlist, chính sách unknown rõ ràng và rollout consumer trước producer, hệ thống có thể tiếp nhận thay đổi theo từng phiên bản mà không diễn giải dữ liệu mới thành một trạng thái cũ sai nghĩa.
+Managing new enum values and subtypes is part of JSON contract versioning. Enum fallbacks must accurately reflect the semantics of an unfamiliar state; subtype fallbacks must preserve the type ID and sufficient data for forwarding or deferred handling. With stable wire names, subtype allowlists, explicit unknown policies, and consumer-first rollouts, systems can absorb new versions without misinterpreting new data as an old state with the wrong meaning.

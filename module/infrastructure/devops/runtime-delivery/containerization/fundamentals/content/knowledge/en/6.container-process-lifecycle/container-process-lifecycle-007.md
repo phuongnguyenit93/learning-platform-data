@@ -1,129 +1,129 @@
-# Phân biệt docker attach với docker exec khi tương tác ứng dụng
+# Distinguishing docker attach vs. docker exec When Interacting with Applications
 
-Trong chương **Chạy container và quản lý vòng đời tiến trình**, bài học này giải thích hai cách tương tác với container đang chạy: `docker attach` và `docker exec`. Cả hai đều cho phép làm việc với container từ terminal, nhưng chúng kết nối đến những đối tượng khác nhau. `attach` nối terminal với luồng vào/ra của tiến trình chính đã chạy trong container; `exec` khởi chạy một tiến trình mới bên trong container.
+In the **Running Containers and Process Lifecycle Management** chapter, this lesson explains two ways of interacting with a running container: `docker attach` and `docker exec`. Both allow working with a container from a terminal, yet they connect to different targets. `attach` connects your terminal to the input/output streams of the main process already running inside the container; `exec` launches a new process inside the container.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Khi vận hành container, cần hiểu rõ tiến trình chính, luồng stdin/stdout/stderr và vòng đời của tiến trình được tạo thêm để có thể xem log, gửi dữ liệu đầu vào, mở shell debug và xử lý sự cố an toàn.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, and distinguish containers from virtual machines. When operating containers, understanding the main process, `stdin`/`stdout`/`stderr` streams, and the lifecycle of spawned processes is essential for reading logs, sending input, opening debug shells, and troubleshooting safely.
 
-## 1. Khác biệt cốt lõi
+## 1. Core Differences
 
-| Tiêu chí | `docker attach` | `docker exec` |
+| Criterion | `docker attach` | `docker exec` |
 |---|---|---|
-| Kết nối hoặc tạo gì? | Kết nối vào luồng stdin/stdout/stderr của tiến trình chính đang chạy | Tạo và chạy một tiến trình mới trong container đang chạy |
-| Tiến trình mới | Không tạo tiến trình ứng dụng mới | Có, lệnh được chỉ định trở thành tiến trình con trong container |
-| Đối tượng tương tác | Tiến trình chính (PID 1 trong container) và luồng I/O của nó | Tiến trình mới, ví dụ shell, công cụ kiểm tra hoặc lệnh quản trị |
-| Dùng để làm gì? | Tương tác trực tiếp với ứng dụng chính nếu ứng dụng đọc stdin hoặc phát output ra stdout/stderr | Mở shell, chạy lệnh chẩn đoán, kiểm tra file/process hoặc thực hiện tác vụ bên trong container |
-| Yêu cầu container | Container phải đang chạy | Container phải đang chạy |
-| TTY và stdin | Gắn vào luồng được cấu hình khi container được tạo; không tự tạo TTY mới | Có thể cấp stdin và pseudo-TTY cho tiến trình mới bằng `-i` và `-t` |
-| Vòng đời | Không thay đổi vòng đời tiến trình chính; thao tác gửi input hoặc signal có thể ảnh hưởng ứng dụng | Tiến trình mới kết thúc độc lập; container vẫn chạy nếu tiến trình chính còn chạy |
+| Connects to or creates? | Connects to the `stdin`/`stdout`/`stderr` streams of the running main process | Creates and runs a new process inside a running container |
+| New process | Does not spawn a new application process | Yes; the specified command becomes a child process inside the container |
+| Interaction target | Main process (PID 1 in the container) and its I/O streams | A new process, such as a shell, inspection tool, or admin command |
+| What is it used for? | Interacting directly with the main application if it reads `stdin` or emits `stdout`/`stderr` | Opening a shell, running diagnostics, inspecting files/processes, or performing tasks inside the container |
+| Container requirement | Container must be running | Container must be running |
+| TTY and stdin | Attaches to streams configured when the container was created; cannot allocate a new TTY | Can allocate `stdin` and a pseudo-TTY for the new process via `-i` and `-t` |
+| Lifecycle | Does not alter main process lifecycle; sending input or signals can affect the application | The new process exits independently; the container keeps running while the main process is alive |
 
-Hãy nhớ hai tình huống: muốn nối lại phiên tương tác của tiến trình chính thì dùng `attach`; muốn chạy thêm một lệnh hoặc mở shell trong container đang chạy thì dùng `exec`.
+Keep these two scenarios in mind: to reconnect to the interactive session of the main process, use `attach`; to run an extra command or open a shell in a running container, use `exec`.
 
-## 2. Container có tiến trình chính và luồng I/O
+## 2. Containers Have a Main Process and I/O Streams
 
-Khi container được khởi chạy, runtime tạo môi trường cô lập và bắt đầu tiến trình chính theo `ENTRYPOINT` và `CMD` của image, hoặc theo lệnh được truyền vào `docker run`. Tiến trình này thường có PID 1 bên trong PID namespace của container. Vòng đời container gắn với tiến trình chính: khi tiến trình chính kết thúc, container chuyển sang trạng thái stopped.
+When a container starts, the runtime creates an isolated environment and launches the main process defined by the image's `ENTRYPOINT` and `CMD`, or by the command passed to `docker run`. This process normally holds PID 1 inside the container's PID namespace. The container's lifecycle is tied to the main process: once the main process terminates, the container transitions to a stopped state.
 
-Một tiến trình có ba luồng tiêu chuẩn:
+A process has three standard streams:
 
-- **stdin (standard input):** dữ liệu đầu vào mà tiến trình có thể đọc.
-- **stdout (standard output):** luồng xuất dữ liệu thông thường.
-- **stderr (standard error):** luồng xuất thông báo lỗi hoặc chẩn đoán.
+- **stdin (standard input):** incoming data that the process can read.
+- **stdout (standard output):** stream for normal program output.
+- **stderr (standard error):** stream for error or diagnostic messages.
 
-Docker có thể kết nối các luồng này với terminal của người dùng, chuyển chúng đến logging driver hoặc giữ chúng theo cấu hình container. Khi chạy container với `-i`, Docker giữ stdin mở. Khi dùng `-t`, Docker cấp pseudo-terminal (PTY) để ứng dụng nhận diện môi trường terminal và có thể bật chế độ tương tác phù hợp.
+Docker can wire these streams to the user's terminal, forward them to a logging driver, or manage them per container settings. When running a container with `-i`, Docker keeps `stdin` open. When using `-t`, Docker allocates a pseudo-terminal (PTY) so the application detects a terminal environment and can enable interactive features accordingly.
 
-Sơ đồ mô tả hai lệnh:
+Diagram illustrating the two commands:
 
 ```mermaid
 flowchart TB
-    subgraph C[Container đang chạy]
-        P[Tiến trình chính PID 1]
-        E[Tiến trình mới do exec tạo]
-        PIO[stdin / stdout / stderr của PID 1]
-        EIO[stdin / stdout / stderr của tiến trình mới]
+    subgraph C[Running Container]
+        P[Main process PID 1]
+        E[New process created by exec]
+        PIO[stdin / stdout / stderr of PID 1]
+        EIO[stdin / stdout / stderr of new process]
         P --- PIO
         E --- EIO
     end
 
-    A[docker attach] -->|Kết nối luồng I/O| PIO
-    X[docker exec] -->|Tạo tiến trình mới| E
-    EIO -->|I/O của lệnh mới| X
+    A[docker attach] -->|Connects to I/O streams| PIO
+    X[docker exec] -->|Creates new process| E
+    EIO -->|I/O of new command| X
 ```
 
-`attach` làm việc với luồng I/O đã tồn tại của tiến trình chính. `exec` yêu cầu Docker Engine tạo tiến trình mới, kết nối luồng I/O riêng cho lệnh đó và đưa tiến trình vào môi trường container.
+`attach` operates on the existing I/O streams of the main process. `exec` instructs Docker Engine to spawn a new process, wire dedicated I/O streams for that command, and place the process inside the container's environment.
 
-## 3. Dùng `docker attach`
+## 3. Using `docker attach`
 
-### 3.1. Kết nối với tiến trình chính
+### 3.1. Connecting to the Main Process
 
-Giả sử một container chạy ứng dụng đọc lệnh từ stdin:
+Suppose a container runs an application reading commands from `stdin`:
 
 ```bash
 docker run -d -i --name console-app alpine:3.20 sh -c 'while read line; do echo "received: $line"; done'
 ```
 
-Container được chạy ở chế độ nền. Tùy chọn `-i` giữ stdin mở để ứng dụng có thể đọc dữ liệu. Kết nối vào tiến trình chính:
+The container runs in the background. The `-i` option keeps `stdin` open so the application can read data. Connect to the main process:
 
 ```bash
 docker attach console-app
 ```
 
-Gõ một dòng rồi nhấn Enter, ứng dụng có thể đọc dòng đó và in phản hồi ra stdout. `attach` không mở shell mới; nó nối terminal vào luồng I/O của tiến trình `sh -c ...` đang chạy.
+Type a line and press Enter; the application reads the line and prints its response to `stdout`. `attach` does not open a new shell; it connects your terminal to the I/O streams of the running `sh -c ...` process.
 
-Khi ứng dụng chính là web server, worker hoặc database không đọc stdin, `attach` thường chỉ hiển thị output của tiến trình (nếu có). Gõ lệnh shell vào terminal không có nghĩa lệnh đó sẽ được thực thi; dữ liệu chỉ được gửi vào stdin của ứng dụng.
+When the main application is a web server, worker, or database that does not read `stdin`, `attach` typically only displays process output (if any). Typing shell commands into the terminal will not execute them as shell commands; the input is simply fed into the application's `stdin`.
 
-### 3.2. Tách terminal khỏi phiên attach
+### 3.2. Detaching the Terminal from an Attached Session
 
-Mặc định, Docker hỗ trợ chuỗi phím detach `Ctrl-p` rồi `Ctrl-q`. Chuỗi này ngắt kết nối terminal khỏi container mà không dừng tiến trình chính. Có thể cấu hình chuỗi detach khác bằng tùy chọn `--detach-keys`.
+By default, Docker supports the detach key sequence `Ctrl-p` followed by `Ctrl-q`. This sequence disconnects the terminal from the container without stopping the main process. You can configure a custom detach sequence using `--detach-keys`.
 
-Ví dụ:
+Example:
 
 ```bash
 docker attach --detach-keys="ctrl-x,x" console-app
 ```
 
-Sau khi tách, container và tiến trình chính tiếp tục chạy. Có thể attach lại bằng `docker attach console-app`.
+Once detached, the container and main process continue running. You can reattach with `docker attach console-app`.
 
-Không nhấn `Ctrl-c` theo thói quen khi chưa hiểu ứng dụng đang chạy thế nào. Khi attach có signal proxy, Docker mặc định chuyển tiếp một số signal từ client đến tiến trình chính; `Ctrl-c` trong terminal có thể gửi SIGINT và làm ứng dụng kết thúc. Nếu cần ngăn chuyển tiếp signal:
+Do not press `Ctrl-c` out of habit without understanding how the running application behaves. When attaching with signal proxying enabled, Docker by default forwards signals from the client to the main process; `Ctrl-c` in the terminal can send `SIGINT` and terminate the application. To disable signal proxying:
 
 ```bash
 docker attach --sig-proxy=false console-app
 ```
 
-Tùy chọn này tắt việc proxy signal từ client qua attach. Nó không thay đổi cách ứng dụng xử lý signal được gửi từ nguồn khác.
+This option disables proxying signals from the client over `attach`. It does not alter how the application handles signals sent from other sources.
 
-### 3.3. Khi nào nên dùng attach?
+### 3.3. When Should You Use attach?
 
-`attach` phù hợp khi:
+`attach` is appropriate when:
 
-- Ứng dụng chính được thiết kế để nhận lệnh hoặc dữ liệu qua stdin.
-- Cần nối lại một phiên console do tiến trình chính cung cấp.
-- Muốn quan sát trực tiếp stdout/stderr của tiến trình chính trong khi tương tác.
-- Cần tiếp tục làm việc với một tiến trình foreground đã được khởi chạy trước đó.
+- The main application is designed to accept commands or data via `stdin`.
+- You need to reconnect to a console session provided by the main process.
+- You want to directly observe `stdout`/`stderr` of the main process while interacting.
+- You need to resume working with a foreground process that was started earlier.
 
-Không nên dùng `attach` để mở shell khi tiến trình chính là một web server hoặc ứng dụng nền không có giao diện dòng lệnh. Trong tình huống đó, dùng `exec` để mở shell hoặc chạy công cụ kiểm tra.
+Do not use `attach` to open a shell when the main process is a web server or background application without a CLI prompt. In those situations, use `exec` to open a shell or run inspection tools.
 
-## 4. Dùng `docker exec`
+## 4. Using `docker exec`
 
-### 4.1. Khởi chạy lệnh mới trong container
+### 4.1. Launching a New Command Inside the Container
 
-`docker exec` tạo một tiến trình mới trong container đang chạy. Ví dụ, mở shell tương tác:
+`docker exec` spawns a new process inside a running container. For example, opening an interactive shell:
 
 ```bash
 docker exec -it web-api sh
 ```
 
-Nếu image có Bash, có thể dùng:
+If the image includes Bash, you can use:
 
 ```bash
 docker exec -it web-api bash
 ```
 
-`-i` giữ stdin mở; `-t` cấp pseudo-TTY. Kết hợp `-it` thường phù hợp cho shell tương tác. Shell này là tiến trình mới, có PID riêng trong PID namespace của container. Khi thoát shell bằng `exit`, tiến trình shell kết thúc nhưng tiến trình chính của container vẫn tiếp tục chạy.
+`-i` keeps `stdin` open; `-t` allocates a pseudo-TTY. Combining `-it` is standard for interactive shells. This shell is a new process with its own PID inside the container's PID namespace. Exiting the shell with `exit` ends the shell process while the container's main process keeps running.
 
-Nếu image tối giản không có `sh` hoặc `bash`, lệnh sẽ thất bại vì executable không tồn tại. Một số image distroless được cố ý thiết kế không chứa shell hay công cụ quản trị. Khi đó, dùng executable có sẵn, log/metrics của ứng dụng, hoặc quy trình debug phù hợp với nền tảng; không giả định mọi image đều có Bash.
+If a minimal image lacks `sh` or `bash`, the command fails because the executable does not exist. Some distroless images are intentionally built without shells or administrative tools. In that case, invoke available executables, rely on application logs/metrics, or use platform-approved debugging workflows; never assume every image has Bash.
 
-### 4.2. Chạy một lệnh rồi kết thúc
+### 4.2. Running a Command and Exiting
 
-Không cần mở shell cho một tác vụ ngắn. Có thể chạy trực tiếp:
+You do not need to open a shell for a brief task. Run it directly:
 
 ```bash
 docker exec web-api ps aux
@@ -131,88 +131,88 @@ docker exec web-api cat /etc/os-release
 docker exec web-api printenv
 ```
 
-Lệnh được thực thi trong môi trường filesystem, namespace và cấu hình của container. Khi lệnh kết thúc, tiến trình do `exec` tạo cũng kết thúc; trạng thái của tiến trình chính không bị thay đổi chỉ vì lệnh exec hoàn tất.
+The command executes inside the container's filesystem, namespaces, and configuration. When the command completes, the `exec`-created process exits; the main process's state is not changed simply because the `exec` command finished.
 
-### 4.3. Chạy lệnh ở user hoặc thư mục khác
+### 4.3. Running a Command as Another User or Directory
 
-Có thể chỉ định user và working directory cho tiến trình mới:
+You can specify the user and working directory for the new process:
 
 ```bash
 docker exec --user 10001 --workdir /app web-api id
 docker exec --user app --workdir /app web-api ./healthcheck.sh
 ```
 
-`--user` chọn user hoặc UID/GID để chạy lệnh. `--workdir` chọn thư mục làm việc cho tiến trình mới. Các giá trị này chỉ áp dụng cho lần exec đó, không thay đổi `USER` hoặc `WORKDIR` mặc định của image/container.
+`--user` picks the user or UID/GID for running the command. `--workdir` sets the working directory for the new process. These settings apply only to that `exec` invocation and do not alter the default `USER` or `WORKDIR` of the image/container.
 
-Có thể thêm biến môi trường riêng cho lệnh:
+You can also supply command-specific environment variables:
 
 ```bash
 docker exec --env DIAGNOSTIC=1 web-api printenv DIAGNOSTIC
 ```
 
-Biến được truyền cho tiến trình mới; lệnh này không cập nhật cấu hình môi trường của tiến trình chính hoặc các tiến trình đã chạy trước đó.
+The variable is passed to the new process; this does not update the environment of the main process or any previously started processes.
 
-### 4.4. Chạy lệnh ở chế độ nền
+### 4.4. Running a Command in the Background
 
-Tùy chọn `-d` chạy lệnh exec ở chế độ detached:
+The `-d` option runs the `exec` command in detached mode:
 
 ```bash
 docker exec -d web-api sh -c 'touch /tmp/exec-marker'
 ```
 
-Docker trả quyền điều khiển về terminal trong khi tiến trình mới chạy trong container. Có thể dùng `docker exec` để chạy tác vụ bảo trì ngắn, nhưng cần cân nhắc việc quản lý output, trạng thái và vòng đời của tác vụ đó.
+Docker returns terminal control while the new process runs inside the container. `docker exec` can run brief maintenance tasks, though you should consider how that task's output, status, and lifecycle are managed.
 
-## 5. So sánh luồng I/O, TTY và signal
+## 5. Comparing I/O Streams, TTY, and Signals
 
-### 5.1. `-i` và `-t` có ý nghĩa gì?
+### 5.1. What Do `-i` and `-t` Mean?
 
-Các cờ `-i` và `-t` thường xuất hiện cùng nhau nhưng đảm nhiệm hai việc khác nhau:
+The `-i` and `-t` flags often appear together yet perform two distinct tasks:
 
-| Cờ | Ý nghĩa | Khi nào cần |
+| Flag | Meaning | When Needed |
 |---|---|---|
-| `-i` / `--interactive` | Giữ stdin mở để có thể gửi dữ liệu vào tiến trình | Khi ứng dụng cần đọc input hoặc shell cần nhận lệnh |
-| `-t` / `--tty` | Cấp pseudo-terminal cho tiến trình | Khi ứng dụng cần terminal, hiển thị prompt, xử lý phím điều khiển hoặc định dạng terminal |
-| `-it` | Kết hợp stdin mở và pseudo-terminal | Khi mở shell tương tác bằng `docker exec -it` |
+| `-i` / `--interactive` | Keeps `stdin` open so data can be sent to the process | When the app reads input or a shell receives commands |
+| `-t` / `--tty` | Allocates a pseudo-terminal for the process | When the app needs a terminal for prompts, control keys, or terminal formatting |
+| `-it` | Combines open `stdin` and a pseudo-terminal | When opening an interactive shell via `docker exec -it` |
 
-Với `docker attach`, các luồng stdin/stdout/stderr được nối từ cấu hình lúc tạo container. `attach` không thể tạo thêm một PTY mới cho tiến trình chính nếu container ban đầu không được tạo với TTY. Với `docker exec -t`, Docker cấp PTY riêng cho tiến trình mới được tạo.
+With `docker attach`, `stdin`/`stdout`/`stderr` streams are wired from the container's creation-time settings. `attach` cannot retroactively create a PTY for the main process if the container was originally created without a TTY. With `docker exec -t`, Docker allocates a dedicated PTY for the newly spawned process.
 
-### 5.2. Signal và Ctrl-C
+### 5.2. Signals and Ctrl-C
 
-Trong phiên attach, Docker mặc định proxy signal từ client đến tiến trình chính. Khi dùng terminal có TTY, `Ctrl-c` thường tạo SIGINT cho foreground process group và có thể làm ứng dụng chính dừng. `Ctrl-p`, `Ctrl-q` là chuỗi detach mặc định của Docker; nó ngắt phiên attach mà không gửi tín hiệu dừng tiến trình.
+In an `attach` session, Docker by default proxies signals from the client to the main process. When using a terminal with a TTY, `Ctrl-c` typically generates `SIGINT` for the foreground process group and can stop the main application. `Ctrl-p`, `Ctrl-q` is Docker's default detach sequence; it disconnects the attach session without sending a stop signal to the process.
 
-Trong phiên `docker exec -it`, `Ctrl-c` thường tác động đến tiến trình foreground trong PTY của lệnh exec, ví dụ shell hoặc lệnh đang chạy trong shell đó. Nó không đồng nghĩa với việc gửi SIGINT trực tiếp đến tiến trình chính của container. Tuy vậy, các tiến trình vẫn có thể gửi signal cho nhau nếu quyền và cấu hình cho phép.
+In a `docker exec -it` session, `Ctrl-c` normally affects the foreground process inside the `exec` command's PTY—such as the shell or a command running inside that shell. It does not automatically send `SIGINT` directly to the container's main process. Nevertheless, processes can still send signals to one another if permissions and configuration permit.
 
-Signal mà PID 1 nhận và cách PID 1 xử lý còn phụ thuộc ứng dụng, init process và cách container được khởi chạy. Không nên dùng `attach` rồi nhấn `Ctrl-c` như một cách chung để thoát terminal; hãy dùng chuỗi detach khi muốn rời phiên mà vẫn giữ container chạy.
+Which signals PID 1 receives and how it handles them depend on the application, init process, and how the container was started. Never use `attach` followed by `Ctrl-c` as a generic way to close your terminal; use the detach sequence when leaving a session while keeping the container running.
 
-## 6. Ví dụ thực tế: tương tác với web server
+## 6. Practical Example: Interacting with a Web Server
 
-Chạy Nginx ở chế độ nền:
+Run Nginx in the background:
 
 ```bash
 docker run -d --name web-demo -p 8080:80 nginx:alpine
 ```
 
-### Xem output của tiến trình chính
+### Viewing Output of the Main Process
 
 ```bash
 docker attach web-demo
 ```
 
-Nếu Nginx không xuất output liên tục ra stdout/stderr và không đọc stdin, phiên attach có thể gần như không hiển thị gì hữu ích. Để rời phiên mà vẫn giữ container chạy, dùng `Ctrl-p`, `Ctrl-q`. Nếu chỉ cần theo dõi log, lệnh phù hợp hơn là:
+If Nginx does not continuously write to `stdout`/`stderr` and does not read `stdin`, the attached session may display little of use. To leave the session while keeping the container running, press `Ctrl-p`, `Ctrl-q`. If you only want to follow logs, a more suitable command is:
 
 ```bash
 docker logs -f web-demo
 ```
 
-`docker logs` đọc log mà container ghi ra stdout/stderr thông qua logging configuration; nó không kết nối stdin và không tạo shell.
+`docker logs` reads logs written by the container to `stdout`/`stderr` through the logging configuration; it does not connect `stdin` or spawn a shell.
 
-### Mở shell để kiểm tra bên trong container
+### Opening a Shell to Inspect Inside the Container
 
 ```bash
 docker exec -it web-demo sh
 ```
 
-Trong shell, có thể kiểm tra cấu hình hoặc tiến trình:
+Inside the shell, you can check configurations or processes:
 
 ```sh
 ps
@@ -220,88 +220,88 @@ ls -la /etc/nginx
 nginx -t
 ```
 
-Thoát shell:
+Exit the shell:
 
 ```sh
 exit
 ```
 
-Sau khi thoát, kiểm tra container vẫn chạy:
+After exiting, verify the container is still running:
 
 ```bash
 docker ps --filter name=web-demo
 ```
 
-Cuối cùng, dọn dẹp container thử nghiệm:
+Finally, clean up the test container:
 
 ```bash
 docker rm -f web-demo
 ```
 
-Ví dụ cho thấy `exec` tạo tiến trình shell tạm thời để kiểm tra môi trường, trong khi Nginx vẫn là tiến trình chính quản lý vòng đời container.
+This example shows `exec` spawning a temporary shell process to inspect the environment while Nginx remains the main process managing the container lifecycle.
 
-## 7. Điều kiện và giới hạn của docker exec
+## 7. Conditions and Limitations of docker exec
 
-`docker exec` chỉ chạy khi container đang ở trạng thái running. Nếu tiến trình chính kết thúc và container đã dừng, Docker không thể tạo thêm tiến trình exec trong container đó. Cần khởi động container lại trước, hoặc tạo container mới từ image theo quy trình phù hợp.
+`docker exec` only works when a container is in the `running` state. If the main process exits and the container stops, Docker cannot spawn an `exec` process inside it. You must either start the container again or create a new container from the image via an appropriate workflow.
 
-Tiến trình exec phụ thuộc vòng đời của container. Nếu container dừng, tiến trình exec đang chạy cũng bị kết thúc. Tiến trình exec không được lưu thành cấu hình lâu dài và không tự khởi động lại khi container được restart.
+An `exec` process depends on the container's lifecycle. If the container stops, any running `exec` processes are also terminated. `exec` processes are not saved as persistent configuration and do not automatically re-launch when the container restarts.
 
-Một số giới hạn khác:
+Additional limitations:
 
-- Lệnh phải là executable có trong container hoặc đường dẫn hợp lệ; `docker exec` không tự mở shell để phân tích chuỗi lệnh.
-- Nếu cần shell syntax như pipe, redirect hoặc biến môi trường, phải gọi shell rõ ràng, ví dụ `sh -c 'command1 | command2'`.
-- `--env` chỉ thêm biến cho tiến trình exec mới, không sửa môi trường của PID 1.
-- `--user` và `--workdir` chỉ áp dụng cho lệnh mới.
-- Image tối giản có thể không có shell, `ps`, `curl`, `cat` hoặc package manager.
-- Không nên dùng exec như quy trình triển khai cấu hình lâu dài; thay đổi trực tiếp bên trong container có thể mất khi container được thay thế bằng instance mới.
+- The command must be an executable present in the container or a valid path; `docker exec` does not automatically spawn a shell to parse command strings.
+- If shell syntax such as pipes, redirects, or shell variables is required, invoke a shell explicitly, e.g., `sh -c 'command1 | command2'`.
+- `--env` adds variables only for the new `exec` process; it does not modify PID 1's environment.
+- `--user` and `--workdir` apply only to the new command.
+- Minimal images may lack a shell, `ps`, `curl`, `cat`, or a package manager.
+- Do not use `exec` as a long-term configuration deployment process; in-place edits inside a container are lost when the container is replaced with a new instance.
 
-Ví dụ shell syntax:
+Example using shell syntax:
 
 ```bash
 docker exec web-api sh -c 'printenv | sort | head'
 ```
 
-Nếu image không có `sh`, cần chọn một công cụ sẵn có hoặc thiết kế quy trình debug khác. Không nên mặc định cài thêm công cụ vào container production đang chạy vì điều đó làm môi trường khó tái lập.
+If an image lacks `sh`, use an available tool or design a different debugging workflow. Avoid installing extra tools directly into running production containers, as doing so makes environments harder to reproduce.
 
-## 8. Chẩn đoán sự cố bằng attach, exec và logs
+## 8. Troubleshooting with attach, exec, and logs
 
-| Nhu cầu | Lệnh nên dùng | Lý do |
+| Need | Recommended Command | Reason |
 |---|---|---|
-| Theo dõi stdout/stderr của ứng dụng | `docker logs -f <container>` | Đọc log theo cấu hình logging mà không chiếm stdin |
-| Nối lại console của tiến trình chính | `docker attach <container>` | Kết nối trực tiếp các luồng I/O của tiến trình chính |
-| Mở shell để kiểm tra | `docker exec -it <container> sh` | Tạo shell mới với PTY và stdin tương tác |
-| Chạy một lệnh chẩn đoán | `docker exec <container> <command>` | Chạy lệnh riêng mà không cần mở shell |
-| Kiểm tra tiến trình | `docker exec <container> ps` | Tạo tiến trình công cụ để xem process list nếu image có `ps` |
-| Xem trạng thái và cấu hình container | `docker inspect <container>` | Đọc metadata và trạng thái từ Docker Engine |
+| Follow application `stdout`/`stderr` | `docker logs -f <container>` | Reads logs per logging setup without occupying `stdin` |
+| Reconnect to main process console | `docker attach <container>` | Connects directly to the main process's I/O streams |
+| Open a shell for inspection | `docker exec -it <container> sh` | Spawns a new shell with a PTY and interactive `stdin` |
+| Run a single diagnostic command | `docker exec <container> <command>` | Runs an isolated command without opening a shell |
+| Inspect processes | `docker exec <container> ps` | Spawns a utility process to list processes if `ps` exists in the image |
+| View container state and config | `docker inspect <container>` | Reads metadata and state from Docker Engine |
 
-Một trình tự chẩn đoán thường dùng:
+A common diagnostic sequence:
 
-1. Dùng `docker ps -a` để kiểm tra container đang chạy hay đã dừng.
-2. Dùng `docker logs --tail 100 <container>` để đọc log gần nhất.
-3. Dùng `docker inspect <container>` để kiểm tra command, trạng thái, exit code và cấu hình.
-4. Nếu container còn chạy và cần kiểm tra filesystem hoặc tiến trình, dùng `docker exec`.
-5. Chỉ dùng `docker attach` khi cần tương tác với console của tiến trình chính.
+1. Use `docker ps -a` to check whether the container is running or stopped.
+2. Use `docker logs --tail 100 <container>` to inspect recent logs.
+3. Use `docker inspect <container>` to inspect the command, state, exit code, and configuration.
+4. If the container is still running and filesystem or process inspection is needed, use `docker exec`.
+5. Use `docker attach` only when you need to interact with the main process's console.
 
-Nếu container đã dừng, `docker logs` và `docker inspect` vẫn có thể hữu ích để điều tra. `docker exec` và `docker attach` yêu cầu container đang chạy. Nếu cần một môi trường debug riêng, có thể tạo container tạm từ cùng image hoặc dùng công cụ debug được tổ chức phê duyệt.
+If the container has already stopped, `docker logs` and `docker inspect` remain useful for investigation. `docker exec` and `docker attach` require a running container. When a dedicated debug environment is needed, launch a temporary container from the same image or use organization-approved debugging tools.
 
-## 9. An toàn khi tương tác với container
+## 9. Safety When Interacting with Containers
 
-Tương tác trực tiếp có thể làm thay đổi trạng thái ứng dụng. Trước khi attach hoặc exec vào môi trường quan trọng, hãy xác định đúng container, user, lệnh và tác động của input hoặc signal.
+Direct interaction can alter application state. Before attaching or exec'ing into sensitive environments, verify the exact container, user, command, and impact of input or signals.
 
-- Ưu tiên `docker logs` khi chỉ cần đọc output.
-- Dùng `docker exec` với user ít quyền cần thiết; tránh chạy root nếu không cần.
-- Không nhập lệnh phá hủy hoặc thay đổi dữ liệu trong phiên shell production nếu chưa hiểu tác động.
-- Không dùng `docker attach` với `Ctrl-c` khi mục tiêu chỉ là đóng terminal; dùng chuỗi detach.
-- Tránh mount hoặc đọc secret không liên quan trong quá trình debug.
-- Ghi lại các thay đổi cần thiết vào Dockerfile, cấu hình hoặc pipeline để lần triển khai sau có thể tái lập.
-- Hạn chế quyền truy cập Docker daemon vì người có quyền điều khiển daemon thường có thể tạo container với quyền truy cập rộng đến host.
+- Prefer `docker logs` when you only need to read output.
+- Run `docker exec` with the least-privileged user required; avoid root unless necessary.
+- Do not enter destructive or state-mutating commands in a production shell unless you understand their consequences.
+- Do not press `Ctrl-c` in `docker attach` when your goal is merely closing the terminal; use the detach sequence.
+- Avoid mounting or reading unrelated secrets during debugging.
+- Record any required fixes in the Dockerfile, configuration, or pipeline so future deployments are reproducible.
+- Restrict access to the Docker daemon, since users who control the daemon can typically launch containers with broad host access.
 
-`exec` là công cụ hỗ trợ vận hành và chẩn đoán, nhưng thay đổi thủ công bên trong một container đang chạy thường không phải thay đổi bền vững. Khi cần sửa ứng dụng, hãy cập nhật source, build image mới và triển khai phiên bản được quản lý.
+`exec` is an operational and diagnostic tool, yet manual edits inside a running container are rarely durable. When an application fix is needed, update the source, build a new image, and deploy a managed release.
 
-## 10. Kết luận
+## 10. Conclusion
 
-`docker attach` kết nối terminal với stdin/stdout/stderr của tiến trình chính đã chạy trong container. Nó không tạo shell hoặc tiến trình ứng dụng mới; dữ liệu nhập vào được gửi đến stdin của tiến trình chính và signal có thể được proxy đến tiến trình đó. Chuỗi `Ctrl-p`, `Ctrl-q` mặc định giúp tách terminal mà không dừng container.
+`docker attach` connects your terminal to the `stdin`/`stdout`/`stderr` streams of the main process already running inside a container. It does not spawn a new shell or application process; typed input goes to the main process's `stdin`, and signals may be proxied to that process. The default `Ctrl-p`, `Ctrl-q` sequence detaches the terminal without stopping the container.
 
-`docker exec` tạo một tiến trình mới trong container đang chạy. Đây là cách phù hợp để mở shell, chạy lệnh kiểm tra hoặc thực hiện tác vụ chẩn đoán độc lập. Các tùy chọn `-i`, `-t`, `-d`, `--user`, `--workdir` và `--env` điều chỉnh cách tiến trình mới được khởi chạy.
+`docker exec` spawns a new process inside a running container. It is the right approach for opening a shell, running inspection commands, or performing independent diagnostic tasks. Options `-i`, `-t`, `-d`, `--user`, `--workdir`, and `--env` control how the new process starts.
 
-Chọn đúng lệnh giúp tương tác với ứng dụng mà không vô tình làm dừng tiến trình chính, đồng thời hỗ trợ quản lý vòng đời container, điều tra log và thực hiện thao tác vận hành có kiểm soát.
+Choosing the right command lets you interact with applications without accidentally terminating the main process, while supporting container lifecycle management, log investigation, and controlled operational tasks.

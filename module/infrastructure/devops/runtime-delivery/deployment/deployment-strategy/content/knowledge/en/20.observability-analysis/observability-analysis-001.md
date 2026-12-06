@@ -1,14 +1,14 @@
-# Gắn nhãn phiên bản, môi trường, vùng và nhóm thử nghiệm vào dữ liệu giám sát
+# Tagging Version, Environment, Region, and Experiment Variant in Observability Data
 
-> **Phạm vi bài học:** Quan sát và phân tích (Observability Analysis) trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài học hướng dẫn gắn metadata nhất quán vào log, metric và trace để phân tích một bản phát hành theo service version, môi trường, region và experiment variant. Mục tiêu là so sánh được hành vi giữa các phiên bản trong Rolling Update, Blue-Green, Canary và triển khai đa vùng, đồng thời kiểm soát cardinality, quyền riêng tư và độ tin cậy của dữ liệu.
+> **Lesson scope:** Observability Analysis in module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. This lesson guides you on attaching consistent metadata to logs, metrics, and traces to analyze a release by service version, environment, region, and experiment variant. The goal is to compare behavior across versions in Rolling Update, Blue-Green, Canary, and multi-region deployments while controlling cardinality, privacy, and data reliability.
 
-## 1. Vì sao cần gắn nhãn khi triển khai nhiều phiên bản?
+## 1. Why Is Tagging Necessary When Deploying Multiple Versions?
 
-Trong một đợt phát hành, cùng một service có thể chạy nhiều phiên bản trên nhiều môi trường và region. Nếu dashboard chỉ hiển thị tổng request, error rate hoặc latency của toàn service, lỗi chỉ xuất hiện ở một phiên bản hoặc một vùng có thể bị che bởi phần còn lại.
+During a release, the same service may run multiple versions across multiple environments and regions. If a dashboard only displays total requests, error rate, or latency for the entire service, errors occurring in only one version or one region can be masked by the rest.
 
-Điều này cũng hữu ích với Recreate: dù phiên bản cũ bị dừng trước khi phiên bản mới nhận traffic, cần ghi nhận khoảng gián đoạn, thời điểm v2 Ready và lỗi/timeout quanh lần chuyển đổi. Với Rolling Update, Blue-Green và Canary, nhãn version giúp tách tín hiệu của các phiên bản đang cùng tồn tại hoặc cùng nhận traffic.
+This is also useful for Recreate: even though the old version is stopped before the new version receives traffic, you need to record the downtime gap, the time when v2 becomes Ready, and errors/timeouts around the switchover. For Rolling Update, Blue-Green, and Canary, version labels help separate signals from versions that coexist or receive traffic concurrently.
 
-Ví dụ checkout v2 được triển khai ở Region A, trong khi Region B vẫn chạy v1. Canary v2 chỉ nhận 5% traffic và treatment được bật cho một nhóm thử nghiệm:
+For example, checkout v2 is deployed in Region A, while Region B still runs v1. Canary v2 receives only 5% of traffic, and treatment is enabled for an experiment group:
 
 ~~~text
                          Global Traffic
@@ -32,72 +32,72 @@ Ví dụ checkout v2 được triển khai ở Region A, trong khi Region B vẫ
               experiment variant
 ~~~
 
-Nếu không có nhãn, dashboard có thể cho thấy latency trung bình vẫn tốt vì phần lớn request đi đến v1. Nhưng p95 của v2 có thể tăng cao, hoặc chỉ Region A bị lỗi do cấu hình khác biệt.
+Without labels, the dashboard might show that average latency is still good because most requests go to v1. However, v2's p95 could spike, or only Region A could fail due to configuration differences.
 
-Gắn nhãn đúng giúp trả lời các câu hỏi vận hành:
+Proper tagging helps answer operational questions:
 
-- Phiên bản nào tạo ra lỗi 5xx hoặc timeout?
-- Lỗi chỉ xuất hiện ở production hay cả staging?
-- Region nào có latency hoặc replication lag bất thường?
-- Canary v2 có error rate cao hơn stable v1 không?
-- Treatment có làm thay đổi conversion, checkout failure hoặc latency không?
-- Một lỗi bắt đầu sau khi chuyển traffic hay sau khi bật feature flag?
-- Sau rollback, còn request nào đi vào artifact hoặc config cũ không?
+- Which version is generating 5xx errors or timeouts?
+- Does the error occur only in production or also in staging?
+- Which region has abnormal latency or replication lag?
+- Does Canary v2 have a higher error rate than stable v1?
+- Does treatment change conversion, checkout failure, or latency?
+- Did an error start after shifting traffic or after enabling a feature flag?
+- After a rollback, are any requests still hitting the old artifact or config?
 
-Metadata phải nhất quán giữa log, metric và trace. Nếu log ghi \`version=2.4.1\`, metric ghi \`release=v2\`, trace lại không có version, người vận hành khó ghép các bằng chứng thành một timeline.
+Metadata must be consistent across logs, metrics, and traces. If logs record `version=2.4.1`, metrics record `release=v2`, and traces have no version, operators struggle to correlate evidence into a single timeline.
 
-## 2. Phân biệt bốn chiều nhãn chính
+## 2. Distinguishing the Four Core Label Dimensions
 
-Bốn chiều được yêu cầu có ý nghĩa khác nhau:
+The four required dimensions have distinct meanings:
 
-| Chiều | Trả lời câu hỏi | Ví dụ | Tính ổn định |
+| Dimension | Question answered | Examples | Stability |
 | --- | --- | --- | --- |
-| **Version** | Code/artifact nào đang xử lý? | \`2.4.1\`, image digest, release ID | Ổn định trong vòng đời artifact |
-| **Environment** | Workload đang chạy ở môi trường nào? | \`dev\`, \`staging\`, \`production\` | Thường ổn định theo deployment |
-| **Region** | Workload hoặc request thuộc vùng nào? | \`ap-southeast-1\`, \`us-east-1\` | Ổn định theo cluster/region |
-| **Experiment variant** | Request được phân vào nhánh thử nghiệm nào? | \`control\`, \`treatment\` | Thay đổi theo request/user assignment |
+| **Version** | Which code/artifact is handling the request? | `2.4.1`, image digest, release ID | Stable across the artifact lifecycle |
+| **Environment** | Which environment is the workload running in? | `dev`, `staging`, `production` | Typically stable per deployment |
+| **Region** | Which region does the workload or request belong to? | `ap-southeast-1`, `us-east-1` | Stable per cluster/region |
+| **Experiment variant** | Which experiment branch is the request assigned to? | `control`, `treatment` | Varies per request/user assignment |
 
-Không nên gộp bốn chiều vào một chuỗi như \`checkout-prod-ap-southeast-1-v2-treatment\`. Chuỗi kết hợp khó lọc, khó tổng hợp và tạo ra nhiều giá trị nhãn khi một chiều thay đổi.
+Do not concatenate the four dimensions into a single string such as `checkout-prod-ap-southeast-1-v2-treatment`. Combined strings are hard to filter, hard to aggregate, and generate many label values whenever one dimension changes.
 
-Nên giữ từng chiều riêng để có thể nhóm theo version, environment, region hoặc variant. Một truy vấn có thể lọc production, sau đó so sánh v1/v2, rồi chia theo region hoặc variant.
+Keep each dimension separate so you can group by version, environment, region, or variant. A query can filter for production, then compare v1/v2, and then break down by region or variant.
 
-### 2.1. Version của service và version của release
+### 2.1. Service Version and Release Version
 
-Phân biệt:
+Distinguish between:
 
-- **Service version:** phiên bản artifact/build, ví dụ 2.4.1.
-- **Image digest:** định danh bất biến của container image.
-- **Release ID:** một lần triển khai cụ thể, có thể bao gồm cùng artifact nhưng config khác.
-- **Deployment revision:** revision của Deployment/controller trong nền tảng.
+- **Service version:** artifact/build version, e.g., 2.4.1.
+- **Image digest:** immutable identifier of the container image.
+- **Release ID:** a specific deployment instance, which may use the same artifact with different config.
+- **Deployment revision:** the revision of the Deployment/controller in the platform.
 
-Hai Pod có thể chạy cùng service version nhưng thuộc hai release khác nhau do feature flag hoặc cấu hình khác. Khi cần điều tra sâu, lưu cả \`service.version\` và release ID, nhưng chỉ đưa các chiều có giá trị bounded vào metric labels.
+Two Pods can run the same service version yet belong to different releases due to different feature flags or configurations. For deep investigation, store both `service.version` and the release ID, but only put dimensions with bounded values into metric labels.
 
-### 2.2. Environment không phải region
+### 2.2. Environment Is Not Region
 
-\`production\` là môi trường; \`ap-southeast-1\` là region. Một môi trường production có thể có nhiều region. Không đặt region vào environment hoặc tạo tên môi trường riêng như \`production-singapore\` nếu cần phân tích độc lập hai chiều.
+`production` is an environment; `ap-southeast-1` is a region. One production environment can span multiple regions. Do not put the region into the environment or create separate environment names like `production-singapore` if you need to analyze the two dimensions independently.
 
-### 2.3. Experiment variant không phải service version
+### 2.3. Experiment Variant Is Not Service Version
 
-Một phiên bản v2 có thể phục vụ cả control và treatment. Nếu gắn variant vào metadata của Pod, toàn bộ request đến Pod sẽ bị gán cùng variant dù assignment thực tế có thể theo user hoặc request. Variant thường là thuộc tính của request/trace hoặc exposure event, không phải thuộc tính cố định của process.
+A single v2 version can serve both control and treatment. If you attach the variant to Pod metadata, all requests hitting that Pod will be assigned the same variant even though actual assignment may be per user or per request. Variant is usually a property of the request/trace or exposure event, not a fixed property of the process.
 
-## 3. Gắn nhãn đúng nơi: Resource, Span và Metric
+## 3. Tagging in the Right Place: Resource, Span, and Metric
 
-Một nguyên tắc quan trọng của OpenTelemetry là phân biệt metadata của **resource** với thuộc tính của từng **span** hoặc **metric datapoint**.
+A key principle of OpenTelemetry is distinguishing **resource** metadata from attributes of an individual **span** or **metric datapoint**.
 
-### 3.1. Resource attributes
+### 3.1. Resource Attributes
 
-Resource mô tả thực thể tạo ra telemetry: service, process, container, Pod hoặc host. Các giá trị thường ổn định trong vòng đời instance:
+A resource describes the entity producing telemetry: service, process, container, Pod, or host. Values are typically stable over the instance lifecycle:
 
-- \`service.name\`: tên service.
-- \`service.version\`: phiên bản artifact.
-- \`deployment.environment.name\`: môi trường triển khai.
-- \`cloud.region\`: region cloud.
-- \`k8s.cluster.name\`: cluster Kubernetes.
-- \`k8s.namespace.name\`: namespace.
-- \`k8s.deployment.name\`: Deployment.
-- \`service.instance.id\`: định danh instance.
+- `service.name`: service name.
+- `service.version`: artifact version.
+- `deployment.environment.name`: deployment environment.
+- `cloud.region`: cloud region.
+- `k8s.cluster.name`: Kubernetes cluster.
+- `k8s.namespace.name`: namespace.
+- `k8s.deployment.name`: Deployment.
+- `service.instance.id`: instance identifier.
 
-Ví dụ resource của một Pod checkout:
+Example resource of a checkout Pod:
 
 ~~~text
 service.name = checkout
@@ -110,19 +110,19 @@ k8s.deployment.name = checkout
 service.instance.id = checkout-7c9d8f6b7d-x4p2m
 ~~~
 
-Các thuộc tính này nên được tạo tại ứng dụng/SDK hoặc bổ sung từ Kubernetes metadata processor trong OpenTelemetry Collector. Giá trị phải phản ánh đúng workload đang phát telemetry.
+These attributes should be created in the application/SDK or enriched by the Kubernetes metadata processor in the OpenTelemetry Collector. Values must accurately reflect the workload emitting the telemetry.
 
-### 3.2. Span attributes
+### 3.2. Span Attributes
 
-Span mô tả một operation hoặc request cụ thể. Thuộc tính có thể gồm:
+A span describes a specific operation or request. Attributes may include:
 
-- HTTP route và method.
-- Kết quả feature flag của request.
-- Experiment name và variant.
-- Dependency hoặc database operation.
-- Release/config revision nếu cần chẩn đoán một lần request cụ thể.
+- HTTP route and method.
+- Feature flag evaluation result for the request.
+- Experiment name and variant.
+- Dependency or database operation.
+- Release/config revision if needed to diagnose a specific request.
 
-Ví dụ:
+Example:
 
 ~~~text
 span.name = POST /checkout
@@ -133,36 +133,36 @@ deployment.release_id = rel-2026-11-30-04
 http.response.status_code = 200
 ~~~
 
-Trong ví dụ, \`experiment.name\`, \`experiment.variant\` và \`deployment.release_id\` là thuộc tính ứng dụng tự định nghĩa cho bài học, không được hiểu là mọi hệ thống OpenTelemetry đều tự sinh chúng. Ứng dụng hoặc instrumentation phải gắn giá trị từ assignment/config thực tế.
+In this example, `experiment.name`, `experiment.variant`, and `deployment.release_id` are application-defined attributes for this lesson; do not assume every OpenTelemetry system automatically generates them. The application or instrumentation must attach values from actual assignment/config.
 
-### 3.3. Metric attributes
+### 3.3. Metric Attributes
 
-Metric attributes dùng để nhóm và lọc số liệu tổng hợp. Có thể dùng:
+Metric attributes are used to group and filter aggregated metrics. You can use:
 
 - service name/version.
 - environment.
 - region.
-- bounded experiment variant nếu cần so sánh kết quả theo nhánh.
-- route template hoặc status class có tập giá trị kiểm soát.
+- bounded experiment variant when comparing results across branches.
+- route template or status class with a controlled set of values.
 
-Metric không nên mang mọi thuộc tính của span. Các ID riêng lẻ như request ID, trace ID, user ID, session ID, order ID hoặc raw URL thường tạo cardinality rất lớn và làm tăng chi phí lưu trữ/truy vấn.
+Metrics should not carry every span attribute. Individual IDs such as request ID, trace ID, user ID, session ID, order ID, or raw URLs typically create very high cardinality and increase storage/query costs.
 
-### 3.4. Bảng chọn vị trí
+### 3.4. Placement Selection Table
 
-| Thuộc tính | Resource | Span/request | Metric label |
+| Attribute | Resource | Span/request | Metric label |
 | --- | --- | --- | --- |
-| service.version | Có | Có thể kế thừa từ resource | Có, nếu số phiên bản được kiểm soát |
-| deployment.environment.name | Có | Có thể kế thừa | Có |
-| cloud.region | Có | Có thể kế thừa | Có |
-| experiment.variant | Không nếu Pod phục vụ nhiều variant | Có | Chỉ khi variant bounded và cần phân tích |
-| request_id | Không | Có thể có trong log/trace theo policy | Không |
-| user_id/session_id | Không | Chỉ khi cần và được bảo vệ; thường dùng pseudonymous reference | Không |
-| trace_id | Không | Có trong trace/log correlation | Không |
-| image digest | Resource hoặc deployment metadata | Có thể kế thừa | Cân nhắc vì giá trị dài và thay đổi mỗi build |
+| service.version | Yes | Can be inherited from resource | Yes, if version count is controlled |
+| deployment.environment.name | Yes | Can be inherited | Yes |
+| cloud.region | Yes | Can be inherited | Yes |
+| experiment.variant | No if Pod serves multiple variants | Yes | Only when variant is bounded and needed for analysis |
+| request_id | No | Can appear in logs/traces per policy | No |
+| user_id/session_id | No | Only when needed and protected; typically use a pseudonymous reference | No |
+| trace_id | No | Present in trace/log correlation | No |
+| image digest | Resource or deployment metadata | Can be inherited | Consider carefully since value is long and changes every build |
 
-## 4. Chuẩn hóa tên và giá trị metadata
+## 4. Standardizing Metadata Names and Values
 
-Nếu mỗi team dùng tên khác nhau, cùng một chiều sẽ bị phân mảnh:
+If each team uses different names, the same dimension becomes fragmented:
 
 ~~~text
 version, app_version, build, release_version
@@ -171,60 +171,60 @@ region, aws_region, zone
 variant, ab_group, experiment_bucket
 ~~~
 
-Hãy thống nhất một taxonomy dùng chung và ghi rõ nguồn dữ liệu chuẩn.
+Agree on a shared taxonomy and document the authoritative data source.
 
-### 4.1. Gợi ý taxonomy dựa trên OpenTelemetry
+### 4.1. Suggested Taxonomy Based on OpenTelemetry
 
-| Ý nghĩa | Tên thuộc tính gợi ý | Nguồn |
+| Meaning | Suggested attribute name | Source |
 | --- | --- | --- |
-| Service | \`service.name\` | Service config/SDK |
-| Artifact version | \`service.version\` | Build metadata |
-| Environment | \`deployment.environment.name\` | Deployment config |
-| Cloud region | \`cloud.region\` | Cloud/cluster config |
-| Cluster | \`k8s.cluster.name\` | Kubernetes metadata |
-| Namespace | \`k8s.namespace.name\` | Kubernetes metadata |
-| Deployment | \`k8s.deployment.name\` | Kubernetes metadata |
-| Pod | \`k8s.pod.name\` | Kubernetes metadata |
-| Release ID | \`deployment.release_id\` | Pipeline/deployment system |
-| Experiment | \`experiment.name\` | Experiment assignment |
-| Variant | \`experiment.variant\` | Assignment result |
+| Service | `service.name` | Service config/SDK |
+| Artifact version | `service.version` | Build metadata |
+| Environment | `deployment.environment.name` | Deployment config |
+| Cloud region | `cloud.region` | Cloud/cluster config |
+| Cluster | `k8s.cluster.name` | Kubernetes metadata |
+| Namespace | `k8s.namespace.name` | Kubernetes metadata |
+| Deployment | `k8s.deployment.name` | Kubernetes metadata |
+| Pod | `k8s.pod.name` | Kubernetes metadata |
+| Release ID | `deployment.release_id` | Pipeline/deployment system |
+| Experiment | `experiment.name` | Experiment assignment |
+| Variant | `experiment.variant` | Assignment result |
 
-Tên \`service.name\`, \`service.version\`, \`deployment.environment.name\`, \`cloud.region\` và \`k8s.*\` theo các semantic convention liên quan của OpenTelemetry. \`deployment.release_id\`, \`experiment.name\` và \`experiment.variant\` là custom attributes trong ví dụ; cần ghi rõ owner và schema nội bộ.
+The names `service.name`, `service.version`, `deployment.environment.name`, `cloud.region`, and `k8s.*` follow the relevant OpenTelemetry semantic conventions. `deployment.release_id`, `experiment.name`, and `experiment.variant` are custom attributes in this example; document their owner and internal schema clearly.
 
-Không tự tạo nhiều alias cho cùng ý nghĩa. Nếu hệ thống cũ đang dùng \`deployment.environment\`, lập kế hoạch chuyển đổi theo semantic convention/version của SDK và Collector đang triển khai; tránh đổi tên đồng loạt mà không kiểm tra dashboard, alert và exporter.
+Do not invent multiple aliases for the same meaning. If a legacy system uses `deployment.environment`, plan a migration aligned with the semantic convention/version of your deployed SDK and Collector; avoid renaming everything at once without checking dashboards, alerts, and exporters.
 
-### 4.2. Giá trị phải canonical
+### 4.2. Values Must Be Canonical
 
-Chọn một cách viết nhất quán:
+Choose a consistent spelling:
 
-- Environment: \`production\`, \`staging\`, \`development\`.
-- Variant: \`control\`, \`treatment\`, \`holdout\`.
-- Region: mã region chính thức của cloud/platform.
-- Version: semantic version hoặc build version theo quy ước đã chọn.
-- Service name: tên chuẩn duy nhất, không thêm Pod suffix.
+- Environment: `production`, `staging`, `development`.
+- Variant: `control`, `treatment`, `holdout`.
+- Region: official region code of the cloud/platform.
+- Version: semantic version or build version per agreed convention.
+- Service name: single canonical name without Pod suffixes.
 
-Không trộn \`prod\`, \`production\`, \`prd\` trong cùng một hệ thống nếu chúng cùng chỉ một môi trường. Không dùng tên hiển thị thay cho mã region ổn định.
+Do not mix `prod`, `production`, and `prd` in the same system if they refer to the same environment. Do not use display names instead of stable region codes.
 
-### 4.3. Không suy đoán metadata từ request
+### 4.3. Do Not Guess Metadata from Requests
 
-Region của workload nên lấy từ cluster/node/cloud metadata hoặc cấu hình deployment có kiểm soát. Experiment variant phải lấy từ assignment engine hoặc exposure event. Không suy ra variant từ IP, cookie chưa xác thực hoặc tên Pod.
+Workload region should come from cluster/node/cloud metadata or controlled deployment config. Experiment variant must come from the assignment engine or exposure event. Do not infer variant from IP, unverified cookies, or Pod names.
 
-## 5. Gắn metadata vào OpenTelemetry SDK
+## 5. Attaching Metadata in the OpenTelemetry SDK
 
-Ứng dụng nên tạo Resource một lần khi khởi tạo SDK, sau đó các span và metric được tạo sẽ gắn với Resource đó.
+The application should create the Resource once during SDK initialization, and subsequent spans and metrics will attach to that Resource.
 
-Ví dụ cấu hình qua biến môi trường:
+Example configuration via environment variables:
 
 ~~~bash
 OTEL_SERVICE_NAME=checkout
 OTEL_RESOURCE_ATTRIBUTES="service.version=2.4.1,deployment.environment.name=production,cloud.region=ap-southeast-1,deployment.release_id=rel-2026-11-30-04"
 ~~~
 
-Các biến môi trường trên là ví dụ cho một workload production. Trong hệ thống thật, version và release ID nên được inject từ build/deployment pipeline; environment và region nên đến từ cấu hình cluster đã được quản lý.
+These environment variables are an example for a production workload. In real systems, version and release ID should be injected by the build/deployment pipeline; environment and region should come from managed cluster configuration.
 
-### 5.1. Gắn experiment vào span theo request
+### 5.1. Attaching Experiment Info to Request Spans
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~text
 handleCheckout(request):
@@ -244,37 +244,37 @@ handleCheckout(request):
         )
 ~~~
 
-Đây là pseudocode minh họa. Trong thực tế, chỉ gắn variant khi assignment hợp lệ và có thể truy vết. Nếu assignment chưa được xác định, dùng giá trị như \`unassigned\` hoặc không gắn attribute theo schema đã thống nhất; không mặc định tất cả request là control.
+This is illustrative pseudocode. In practice, attach the variant only when the assignment is valid and traceable. If assignment is not yet determined, use a value like `unassigned` or omit the attribute per your agreed schema; do not default all requests to control.
 
-### 5.2. Propagate context qua service boundary
+### 5.2. Propagating Context Across Service Boundaries
 
-Khi Checkout gọi Inventory hoặc Order service, trace context cần được propagate qua HTTP/gRPC/message header theo chuẩn instrumentation. Nếu experiment variant ảnh hưởng hành vi downstream và cần phân tích xuyên service, truyền một context an toàn, có kiểm soát:
+When Checkout calls the Inventory or Order service, trace context must be propagated via HTTP/gRPC/message headers using standard instrumentation. If the experiment variant affects downstream behavior and requires cross-service analysis, pass a safe, controlled context:
 
-- Dùng trace context chuẩn để nối span.
-- Truyền experiment context qua header/message field đã định nghĩa.
-- Xác minh giá trị ở downstream trước khi dùng.
-- Không tin một header do client public tự gửi để quyết định quyền hoặc phân nhóm.
-- Không để downstream tự đánh giá lại variant khác với assignment gốc nếu thiết kế yêu cầu assignment ổn định.
+- Use standard trace context to link spans.
+- Pass experiment context via defined header/message fields.
+- Validate values downstream before using them.
+- Do not trust a header sent by a public client to decide permissions or bucketing.
+- Do not let downstream services independently re-evaluate a different variant from the original assignment if the design requires stable assignment.
 
-Không đưa toàn bộ user profile hoặc thông tin nhạy cảm vào baggage/trace context. Baggage có thể lan qua nhiều service và hệ thống logging.
+Do not put full user profiles or sensitive information into baggage/trace context. Baggage can propagate across many services and logging systems.
 
-### 5.3. Ghi rõ assignment và exposure
+### 5.3. Recording Assignment and Exposure Explicitly
 
-Assignment có thể được tạo nhưng người dùng chưa thực sự thấy treatment. Để phân tích thử nghiệm, cần phân biệt:
+An assignment may be created without the user ever actually seeing the treatment. For experiment analysis, distinguish:
 
-- Assignment: người dùng được phân vào variant.
-- Exposure: hành vi treatment thực sự được hiển thị hoặc thực thi.
-- Outcome: kết quả nghiệp vụ sau exposure.
+- Assignment: the user is bucketed into a variant.
+- Exposure: the treatment behavior is actually displayed or executed.
+- Outcome: the business result after exposure.
 
-Không coi một span request bất kỳ là exposure nếu tính năng chưa được thực thi. Event exposure nên có experiment name, variant, subject reference được bảo vệ, timestamp và definition version phù hợp với policy dữ liệu.
+Do not treat an arbitrary request span as exposure if the feature was not executed. An exposure event should contain the experiment name, variant, protected subject reference, timestamp, and definition version compliant with data policy.
 
-## 6. Kubernetes: lấy version, environment, region và Pod metadata
+## 6. Kubernetes: Retrieving Version, Environment, Region, and Pod Metadata
 
-Kubernetes có thể cung cấp metadata qua labels, annotations và Downward API. Hãy chọn nguồn chuẩn để tránh mỗi ứng dụng tự gắn giá trị khác nhau.
+Kubernetes can provide metadata via labels, annotations, and the Downward API. Choose a canonical source to prevent each application from attaching inconsistent values.
 
-### 6.1. Gắn labels lên Pod template
+### 6.1. Adding Labels to the Pod Template
 
-Ví dụ Deployment:
+Deployment example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -307,11 +307,11 @@ spec:
           image: registry.example.com/checkout:2.4.1
 ~~~
 
-Labels trong \`spec.template.metadata.labels\` được gắn vào Pod. Label trên Deployment metadata không tự động xuất hiện trên Pod nếu không đặt trong Pod template.
+Labels in `spec.template.metadata.labels` are applied to Pods. Labels on Deployment metadata do not automatically appear on Pods unless placed in the Pod template.
 
-Các label \`observability.example.com/*\` là quy ước minh họa do tổ chức tự định nghĩa. Dùng cùng key/value giữa Deployment, Collector và dashboard. Không dùng label có giá trị thay đổi liên tục như request ID hoặc user ID.
+The `observability.example.com/*` labels are illustrative organization-defined conventions. Use the same keys/values across Deployments, Collectors, and dashboards. Do not use labels with continuously changing values such as request ID or user ID.
 
-### 6.2. Lấy metadata runtime bằng Downward API
+### 6.2. Retrieving Runtime Metadata via Downward API
 
 ~~~yaml
 env:
@@ -341,17 +341,17 @@ env:
         fieldPath: metadata.labels['observability.example.com/region']
 ~~~
 
-Downward API đọc metadata của Pod hiện tại. Nếu label không tồn tại, giá trị có thể rỗng hoặc Pod spec không đáp ứng mong muốn; pipeline nên validate cấu hình trước khi rollout.
+The Downward API reads metadata of the current Pod. If a label does not exist, the value may be empty or the Pod spec may fail expectations; pipelines should validate configurations before rollout.
 
-Region label tự gắn phải được kiểm tra với cluster thực tế. Không để một Pod ở Region B mang label Region A do values file sai.
+Self-assigned region labels must be verified against the actual cluster. Never let a Pod in Region B carry a Region A label due to an incorrect values file.
 
-### 6.3. Không dùng Pod name thay service version
+### 6.3. Do Not Use Pod Name as Service Version
 
-Pod name thay đổi khi replica được tạo lại. Version nên phản ánh artifact; Pod name/UID chỉ dùng để xác định instance cụ thể trong log/trace hoặc resource metadata. Không nhóm dashboard theo Pod name nếu mục tiêu là so sánh release vì sẽ tạo quá nhiều series.
+Pod names change whenever replicas are recreated. Version should reflect the artifact; Pod name/UID is only for identifying a specific instance in logs/traces or resource metadata. Do not group dashboards by Pod name when the goal is release comparison, as that creates too many series.
 
-## 7. Bổ sung Kubernetes metadata trong OpenTelemetry Collector
+## 7. Enriching Kubernetes Metadata in OpenTelemetry Collector
 
-OpenTelemetry Collector có thể enrich telemetry với metadata Kubernetes. Cấu hình mẫu:
+OpenTelemetry Collector can enrich telemetry with Kubernetes metadata. Sample configuration:
 
 ~~~yaml
 receivers:
@@ -403,27 +403,27 @@ service:
       exporters: [debug]
 ~~~
 
-Đây là ví dụ tối giản để minh họa processor; cấu hình thực tế cần exporter, authentication, batching, memory limiter, TLS và endpoint của backend quan sát.
+This is a minimal example illustrating the processors; production configurations require exporters, authentication, batching, memory limiters, TLS, and observability backend endpoints.
 
-### 7.1. RBAC và Pod association
+### 7.1. RBAC and Pod Association
 
-Collector dùng service account cần quyền đọc metadata Pod/namespace/ReplicaSet/Deployment tương ứng. Chỉ cấp quyền tối thiểu cần thiết. Nếu Collector không liên kết được telemetry với Pod, resource attributes Kubernetes có thể thiếu.
+The Collector's service account needs read permissions for the corresponding Pod/namespace/ReplicaSet/Deployment metadata. Grant only the minimum required permissions. If the Collector cannot associate telemetry with a Pod, Kubernetes resource attributes may be missing.
 
-Ưu tiên gắn \`k8s.pod.uid\` hoặc metadata association đáng tin cậy. Association dựa trên connection có thể không phù hợp nếu Collector nhận telemetry qua gateway/proxy và connection peer không còn là Pod gốc.
+Prefer matching via `k8s.pod.uid` or reliable metadata association. Connection-based association may not work if the Collector receives telemetry through a gateway/proxy where the connection peer is no longer the original Pod.
 
-### 7.2. Metadata enrichment không thay thế application attributes
+### 7.2. Metadata Enrichment Does Not Replace Application Attributes
 
-Collector có thể biết Pod, namespace và Deployment, nhưng không tự biết request thuộc experiment variant nào. Variant phải được gắn tại application/request hoặc exposure pipeline. Không cố suy variant từ Pod label nếu một Pod phục vụ nhiều nhánh.
+The Collector can know the Pod, namespace, and Deployment, but it cannot automatically know which experiment variant a request belongs to. Variant must be attached by the application/request or exposure pipeline. Do not try to infer variant from Pod labels if one Pod serves multiple branches.
 
-### 7.3. Cấu hình theo region/environment
+### 7.3. Configuring per Region/Environment
 
-Nếu mỗi cluster chạy Collector riêng, giá trị environment/region có thể được cấu hình theo deployment values hoặc resource detection phù hợp. Cần kiểm tra cấu hình không bị copy nhầm giữa cluster. Không hardcode cùng region vào một Collector dùng chung cho nhiều region nếu nó xử lý telemetry của cả hai.
+If each cluster runs its own Collector, environment/region values can be configured via deployment values or appropriate resource detection. Verify that configurations are not mistakenly copied between clusters. Do not hardcode a single region into a shared Collector used across multiple regions if it processes telemetry from both.
 
-## 8. Gắn nhãn trong logs
+## 8. Tagging in Logs
 
-Log nên là structured JSON thay vì chỉ là câu text không có field chuẩn.
+Logs should be structured JSON rather than unstructured plain text sentences without standard fields.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -443,42 +443,42 @@ Ví dụ:
 }
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc. Log thực tế cần dùng tên field thống nhất theo log schema của tổ chức; không bắt buộc dùng dấu chấm trong JSON key nếu backend không hỗ trợ tốt.
+This example illustrates structure only. Production logs should use consistent field names following your organization's log schema; dots in JSON keys are not mandatory if your backend does not handle them well.
 
-### 8.1. Log correlation
+### 8.1. Log Correlation
 
-Các field trace_id/span_id giúp mở trace liên quan từ một log. Khi request đi qua nhiều service, mỗi service nên ghi cùng trace ID và version/resource metadata của chính nó. Nhờ vậy có thể thấy một request được xử lý bởi Checkout v2, Inventory v1 và Order v2.
+The `trace_id`/`span_id` fields allow jumping from a log entry to the related trace. When a request traverses multiple services, each service should log the same trace ID along with its own version/resource metadata. This makes it possible to see that a request was handled by Checkout v2, Inventory v1, and Order v2.
 
-### 8.2. Không log payload nhạy cảm
+### 8.2. Do Not Log Sensitive Payloads
 
-Không ghi:
+Do not log:
 
-- Access token, refresh token, cookie hoặc session secret.
-- Số thẻ, CVV, payment credential.
-- Raw email, số điện thoại, địa chỉ nếu không có mục đích và quyền rõ.
-- Full request body chỉ để thuận tiện debug.
-- User ID dạng raw trong mọi log nếu có thể dùng pseudonymous reference.
+- Access tokens, refresh tokens, cookies, or session secrets.
+- Card numbers, CVVs, payment credentials.
+- Raw emails, phone numbers, or addresses without clear purpose and authorization.
+- Full request bodies merely for debugging convenience.
+- Raw user IDs in every log when a pseudonymous reference can be used.
 
-Nếu cần correlation theo subject, dùng ID đã pseudonymize/tokenize theo policy và giới hạn quyền truy cập. Việc gắn experiment variant không cần tiết lộ danh tính người dùng.
+If subject correlation is needed, use a pseudonymized/tokenized ID per policy and restrict access. Tagging an experiment variant does not require exposing user identity.
 
-## 9. Gắn nhãn trong metrics và kiểm soát cardinality
+## 9. Tagging in Metrics and Controlling Cardinality
 
-Metric giúp so sánh xu hướng và alert. Nhưng mỗi tổ hợp label tạo một time series. Nếu gắn nhãn không kiểm soát, số series có thể tăng nhanh, làm tốn RAM, disk, network và thời gian truy vấn.
+Metrics help compare trends and trigger alerts. However, each label combination creates a time series. Uncontrolled tagging can rapidly multiply series counts, increasing RAM, disk, network, and query latency costs.
 
-### 9.1. Các nhãn bounded phù hợp
+### 9.1. Suitable Bounded Labels
 
-Thường có thể dùng các chiều có tập giá trị hữu hạn và được quản lý:
+You can typically use dimensions with finite, managed value sets:
 
 - service name.
-- service version trong phạm vi release được giữ.
+- service version within retained releases.
 - environment.
 - region.
 - HTTP method.
 - route template.
 - status class.
-- experiment variant với số nhánh nhỏ, cố định.
+- experiment variant with a small, fixed set of branches.
 
-Ví dụ metric:
+Metric example:
 
 ~~~text
 http_server_requests_total{
@@ -492,53 +492,53 @@ http_server_requests_total{
 }
 ~~~
 
-Tên label trong ví dụ là dạng Prometheus minh họa. Khi export OpenTelemetry metrics sang Prometheus, quy tắc chuyển tên attribute thành label có thể phụ thuộc exporter/backend; hãy kiểm tra schema thực tế trong hệ thống của bạn.
+Label names in the example follow illustrative Prometheus style. When exporting OpenTelemetry metrics to Prometheus, attribute-to-label conversion rules depend on the exporter/backend; verify the actual schema in your system.
 
-### 9.2. Các nhãn không nên đưa vào metric
+### 9.2. Labels to Exclude from Metrics
 
-Tránh label có giá trị gần như mỗi request một lần:
+Avoid labels with nearly unique values per request:
 
 - request_id, trace_id, span_id.
 - user_id, session_id, order_id.
-- raw URL chứa path parameter.
-- email, IP đầy đủ hoặc device identifier.
-- exception message tự do.
-- SQL query hoặc payload fragment.
-- release timestamp chính xác nếu mỗi deploy tạo một giá trị và giữ series lâu dài.
+- raw URLs containing path parameters.
+- email, full IP, or device identifier.
+- free-form exception messages.
+- SQL queries or payload fragments.
+- exact release timestamps if every deploy creates a new value and series are retained long-term.
 
-Thay vì raw URL \`/orders/12345\`, dùng route template \`/orders/{orderId}\`. Thay vì exception message, dùng exception type hoặc error category có danh sách giới hạn.
+Instead of a raw URL `/orders/12345`, use a route template `/orders/{orderId}`. Instead of an exception message, use an exception type or error category from a bounded list.
 
-### 9.3. Version label cũng cần retention
+### 9.3. Version Labels Also Need Retention
 
-Version là chiều hữu ích nhưng mỗi release tạo giá trị mới. Nếu giữ metric series vô thời hạn và triển khai liên tục, cardinality sẽ tăng theo thời gian. Có thể:
+Version is a useful dimension, but each release creates a new value. If metric series are kept indefinitely under continuous deployment, cardinality grows over time. You can:
 
-- Giữ chi tiết version trong khoảng điều tra cần thiết.
-- Dùng release channel/ring bounded cho dashboard tổng quan.
-- Lưu image digest/release ID trong logs/traces/deployment events.
-- Giữ lịch sử release ở hệ thống metadata thay vì nhét mọi chi tiết vào metric labels.
-- Xóa series cũ theo retention của backend.
+- Retain version detail for the required investigation window.
+- Use bounded release channel/ring labels for overview dashboards.
+- Store image digests/release IDs in logs/traces/deployment events.
+- Keep release history in a metadata system instead of stuffing every detail into metric labels.
+- Expire old series according to backend retention.
 
-Không bỏ version khỏi mọi metric chỉ vì cardinality; hãy chọn metric quan trọng và giới hạn retention/label scope hợp lý.
+Do not drop version from all metrics solely due to cardinality; select key metrics and set reasonable retention/label scopes.
 
-### 9.4. Experiment variant có giới hạn
+### 9.4. Bounded Experiment Variants
 
-\`control\` và \`treatment\` là nhãn bounded. Tuy nhiên, \`experiment.name\` hoặc experiment ID có thể tăng theo từng thử nghiệm. Nếu số experiment đồng thời lớn, việc đưa mọi experiment ID vào metric labels có thể tạo cardinality cao. Dùng traces/exposure events hoặc analytics store cho phân tích chi tiết, và chỉ thêm experiment label vào metrics khi có nhu cầu vận hành rõ ràng.
+`control` and `treatment` are bounded labels. However, `experiment.name` or experiment ID grows with each experiment. If many experiments run concurrently, putting every experiment ID into metric labels can cause high cardinality. Use traces/exposure events or an analytics store for detailed analysis, and only add experiment labels to metrics when there is a clear operational need.
 
-### 9.5. Ước tính cardinality
+### 9.5. Estimating Cardinality
 
-Số series xấp xỉ tích số số giá trị của từng label:
+The number of series is approximately the product of the number of distinct values per label:
 
 \[
 N \approx |service| \times |version| \times |environment| \times |region| \times |variant| \times |route| \times |status|
 \]
 
-Ví dụ 8 service × 4 version còn giữ × 3 environment × 3 region × 2 variant × 30 route × 5 status class tạo tối đa 259.200 tổ hợp trước khi tính các chiều khác. Không phải tổ hợp nào cũng xuất hiện, nhưng phép nhân giúp phát hiện thiết kế nhãn quá rộng.
+For example, 8 services × 4 retained versions × 3 environments × 3 regions × 2 variants × 30 routes × 5 status classes produce up to 259,200 combinations before accounting for other dimensions. Not every combination occurs in practice, but multiplying helps catch overly broad label designs.
 
-## 10. Ví dụ PromQL phân tích theo version, environment và region
+## 10. PromQL Examples for Analyzing by Version, Environment, and Region
 
-Giả sử Prometheus nhận các label \`service_version\`, \`deployment_environment_name\` và \`cloud_region\`.
+Assume Prometheus receives the labels `service_version`, `deployment_environment_name`, and `cloud_region`.
 
-### 10.1. Request rate theo version và region
+### 10.1. Request Rate by Version and Region
 
 ~~~promql
 sum by (service_version, cloud_region) (
@@ -549,9 +549,9 @@ sum by (service_version, cloud_region) (
 )
 ~~~
 
-Truy vấn này giúp so sánh lượng request giữa các phiên bản và region. Nếu một version nhận ít request bất thường, cần kiểm tra traffic routing/Canary weight.
+This query compares request volume across versions and regions. If one version receives unusually low traffic, check traffic routing/Canary weights.
 
-### 10.2. Error ratio theo version
+### 10.2. Error Ratio by Version
 
 ~~~promql
 sum by (service_version, cloud_region) (
@@ -570,9 +570,9 @@ sum by (service_version, cloud_region) (
 )
 ~~~
 
-Trong hệ thống thực tế, tên metric/label phải khớp exporter. Cần xử lý trường hợp mẫu số bằng 0 và tránh so sánh ratio khi traffic quá thấp.
+In production systems, metric/label names must match the exporter. Handle zero denominators and avoid comparing ratios when traffic is too low.
 
-### 10.3. p95 latency theo version và region
+### 10.3. p95 Latency by Version and Region
 
 ~~~promql
 histogram_quantile(
@@ -586,9 +586,9 @@ histogram_quantile(
 )
 ~~~
 
-Histogram cần cùng bucket boundaries nếu muốn so sánh chính xác. Không tính p95 bằng cách lấy trung bình p95 của từng Pod; phải aggregate bucket trước rồi mới tính quantile.
+Histograms require identical bucket boundaries for accurate comparison. Do not compute p95 by averaging per-Pod p95 values; aggregate the buckets first and then compute the quantile.
 
-### 10.4. So sánh Canary với Stable
+### 10.4. Comparing Canary vs. Stable
 
 ~~~promql
 sum by (service_version, experiment_variant) (
@@ -599,43 +599,43 @@ sum by (service_version, experiment_variant) (
 )
 ~~~
 
-Nếu variant được gắn đúng vào metric datapoint, truy vấn có thể cho biết request phân bố giữa control/treatment theo version. Nếu variant chỉ nằm trong trace, dùng trace/exposure analytics thay vì giả định Prometheus có label đó.
+If variant is properly attached to metric datapoints, this query shows request distribution across control/treatment per version. If variant only exists in traces, use trace/exposure analytics instead of assuming Prometheus has that label.
 
-### 10.5. Không nhầm correlation với causation
+### 10.5. Do Not Confuse Correlation with Causation
 
-Nếu treatment có latency cao hơn, cần kiểm tra cohort, route, region, payload size và traffic mix có tương đương không. Nhãn giúp phân đoạn dữ liệu; nó không tự chứng minh biến thể là nguyên nhân. Dùng experiment design và analysis plan để kết luận tác động.
+If treatment has higher latency, check whether cohort, route, region, payload size, and traffic mix are comparable. Labels segment the data; they do not by themselves prove the variant is the cause. Use experiment design and an analysis plan to conclude impact.
 
-## 11. Dashboard và alert cho release
+## 11. Dashboards and Alerts for Releases
 
-Dashboard release nên hỗ trợ drill-down từ tổng quan đến từng chiều.
+Release dashboards should support drilling down from overview to individual dimensions.
 
-### 11.1. Hàng tổng quan
+### 11.1. Overview Row
 
-- Request rate và traffic weight theo version.
-- Error rate và timeout theo version/region.
+- Request rate and traffic weight by version.
+- Error rate and timeouts by version/region.
 - p50/p95/p99 latency.
-- Saturation CPU, memory, connection pool.
-- Pod Ready/Unavailable và restart.
-- Queue lag, retry, DLQ nếu service có worker.
-- Business metric như checkout success, payment failure hoặc order completion.
+- CPU, memory, and connection pool saturation.
+- Pod Ready/Unavailable counts and restarts.
+- Queue lag, retries, and DLQ if the service has workers.
+- Business metrics such as checkout success, payment failure, or order completion.
 
-### 11.2. Bộ lọc dashboard
+### 11.2. Dashboard Filters
 
-Nên có các bộ lọc:
+Include filters for:
 
 - Service.
 - Environment.
 - Region/cluster.
 - Service version/release.
-- Experiment name/variant nếu metric hỗ trợ.
+- Experiment name/variant if metrics support it.
 - Route/operation.
-- Time range và deployment marker.
+- Time range and deployment markers.
 
-Bộ lọc mặc định nên chọn production và một service cụ thể, nhưng vẫn cho phép xem tổng hợp qua các region. Không dùng dashboard variable có thể tạo query cardinality hoặc scan quá lớn mà không có giới hạn.
+Default filters should select production and a specific service while still allowing aggregated views across regions. Avoid dashboard variables that generate unbounded query cardinality or overly large scans.
 
-### 11.3. Deployment marker
+### 11.3. Deployment Markers
 
-Ghi sự kiện deployment vào dashboard hoặc event store:
+Record deployment events in the dashboard or event store:
 
 ~~~json
 {
@@ -649,40 +649,40 @@ Ghi sự kiện deployment vào dashboard hoặc event store:
 }
 ~~~
 
-Deployment marker giúp đối chiếu thời điểm tăng error/latency với thời điểm rollout. Cần phân biệt started, traffic-shifted, completed và rollback; chỉ ghi “deployed” một lần có thể không đủ để hiểu tiến trình Canary.
+Deployment markers help correlate spikes in errors/latency with rollout milestones. Distinguish started, traffic-shifted, completed, and rollback; logging "deployed" once may not be enough to understand Canary progression.
 
-### 11.4. Alert có scope rõ
+### 11.4. Clearly Scoped Alerts
 
-Alert nên chỉ rõ:
+Alerts should specify:
 
-- Service và environment.
-- Version/release nếu đủ tín hiệu.
+- Service and environment.
+- Version/release if signal is sufficient.
 - Region.
 - Metric/threshold/window.
-- Link dashboard/trace.
-- Runbook và owner.
+- Dashboard/trace links.
+- Runbook and owner.
 
-Ví dụ: error ratio của checkout v2 tại production Region A vượt ngưỡng trong 5 phút, trong khi v1 vẫn ổn. Alert tổng service có thể chưa kích hoạt vì v1 chiếm phần lớn traffic.
+Example: checkout v2 error ratio in production Region A exceeds threshold for 5 minutes while v1 remains healthy. A service-wide alert might not fire because v1 carries most of the traffic.
 
-## 12. Trace sampling và liên kết metric-log-trace
+## 12. Trace Sampling and Metric-Log-Trace Correlation
 
-Không phải mọi trace đều được lưu. Sampling có thể giảm chi phí nhưng cần tránh bỏ qua lỗi hiếm hoặc Canary.
+Not every trace is stored. Sampling reduces cost but must avoid dropping rare errors or Canary traffic.
 
-### 12.1. Giữ trace lỗi và trace của release mới
+### 12.1. Retaining Error Traces and New Release Traces
 
-Có thể cấu hình tail sampling để ưu tiên trace có error, latency cao hoặc thuộc version đang Canary. Cần bảo đảm processor có đủ memory và decision wait time; nếu không, trace có thể bị drop trước khi quyết định sampling.
+Configure tail sampling to prioritize traces with errors, high latency, or belonging to a Canary version. Ensure the processor has sufficient memory and decision wait time; otherwise traces may be dropped before sampling decisions are made.
 
-Sampling là chính sách lưu trace, không phải cách tính request rate hoặc error ratio. Metric nên được ghi nhận độc lập, không suy ra tổng số request từ số trace đã sample.
+Sampling is a trace retention policy, not a way to compute request rate or error ratio. Metrics should be recorded independently; do not infer total request count from sampled traces.
 
-### 12.2. Exemplar
+### 12.2. Exemplars
 
-Nếu backend hỗ trợ exemplars, histogram metric có thể liên kết một sample với trace ID. Khi thấy p95 tăng, người vận hành có thể mở trace đại diện để xem dependency, database và thời gian từng span.
+If the backend supports exemplars, histogram metrics can link a sample to a trace ID. When p95 rises, operators can open a representative trace to inspect dependencies, databases, and span durations.
 
-Không đưa trace ID thành metric label. Exemplar là cơ chế liên kết phù hợp hơn mà không tạo một time series cho mỗi trace.
+Do not make trace ID a metric label. Exemplars provide linking without creating a time series per trace.
 
-### 12.3. Correlation xuyên service
+### 12.3. Cross-Service Correlation
 
-Một trace có thể đi qua nhiều service/version:
+A trace can traverse multiple services/versions:
 
 ~~~text
 Gateway v3
@@ -696,211 +696,211 @@ Gateway v3
           +--> Order Consumer v2
 ~~~
 
-Mỗi span mang resource metadata của service thực hiện nó; request-level experiment context được propagate khi cần. Không ghi đè resource version của downstream bằng version của upstream. Điều này cho phép xác định chính xác service nào tạo lỗi.
+Each span carries the resource metadata of the service executing it; request-level experiment context is propagated when needed. Do not overwrite downstream resource versions with the upstream version. This allows pinpointing exactly which service caused an error.
 
-## 13. Bảo mật và quyền riêng tư của metadata
+## 13. Security and Privacy of Metadata
 
-Metadata có thể vô tình trở thành dữ liệu nhạy cảm nếu gắn subject ID hoặc cohort quá chi tiết.
+Metadata can inadvertently become sensitive data if subject IDs or overly granular cohorts are attached.
 
-### 13.1. Data minimization
+### 13.1. Data Minimization
 
-Chỉ gắn những chiều cần cho vận hành và phân tích. Thông thường, environment, region, service version và variant bounded là đủ cho dashboard release. Không gắn user identity vào mọi metric.
+Only attach dimensions needed for operations and analysis. Typically, environment, region, service version, and bounded variant are sufficient for release dashboards. Do not attach user identities to all metrics.
 
 ### 13.2. Pseudonymization
 
-Nếu cần nối exposure với outcome theo người dùng, dùng pseudonymous subject key trong hệ thống analytics được kiểm soát, không đưa raw identifier vào telemetry công khai. Hash không tự động làm dữ liệu vô danh; nếu có thể liên kết lại, vẫn cần kiểm soát truy cập và retention.
+If you need to join exposure with per-user outcomes, use a pseudonymous subject key in a controlled analytics system rather than placing raw identifiers in public telemetry. Hashing does not automatically anonymize data; if it can be re-linked, access control and retention remain required.
 
-### 13.3. Tránh cardinality leak
+### 13.3. Avoiding Cardinality Leaks
 
-Một label như \`experiment_group=user-12345\` vừa làm cardinality tăng vừa tiết lộ thông tin. Variant chỉ nên là giá trị nhóm như control/treatment. Nếu cần cohort chi tiết, dùng bảng assignment có quyền truy cập phù hợp.
+A label like `experiment_group=user-12345` both explodes cardinality and leaks information. Variant should only be a group value such as control/treatment. If detailed cohorts are needed, use an assignment table with proper access control.
 
-### 13.4. Retention và access control
+### 13.4. Retention and Access Control
 
-- Giới hạn quyền truy cập trace/log chứa metadata request-level.
-- Đặt retention theo mục đích vận hành và policy dữ liệu.
-- Mask field nhạy cảm tại source hoặc Collector trước khi export.
-- Audit truy cập và export.
-- Không gửi telemetry có PII đến backend/region không được phép xử lý dữ liệu đó.
+- Restrict access to traces/logs containing request-level metadata.
+- Set retention according to operational need and data policy.
+- Mask sensitive fields at the source or Collector before export.
+- Audit access and exports.
+- Do not send telemetry containing PII to backends/regions not authorized to process that data.
 
-## 14. Kiểm tra chất lượng metadata trước rollout
+## 14. Metadata Quality Checks Before Rollout
 
-Metadata thiếu hoặc sai có thể làm dashboard đưa ra quyết định sai. Thêm một quality gate:
+Missing or incorrect metadata can cause dashboards to drive wrong decisions. Add a quality gate:
 
-| Kiểm tra | Cách xác minh | Điều kiện đạt |
+| Check | Verification method | Pass criteria |
 | --- | --- | --- |
-| Version | Đối chiếu build/image digest | Mọi Pod báo đúng artifact |
-| Environment | So với deployment target | Không có Pod production mang staging |
-| Region | So với cluster/cloud metadata | Region label đúng vị trí thật |
-| Service name | So với service catalog | Không có alias ngoài quy ước |
-| Release ID | So với pipeline record | Có thể truy về một release |
-| Experiment variant | So với assignment/exposure record | Chỉ control/treatment hợp lệ |
-| Resource consistency | So log/metric/trace | Các signal có cùng resource identity |
-| Cardinality | Ước lượng series và kiểm tra backend | Trong quota/limit |
-| Missing attributes | Query tỷ lệ thiếu theo version | Không vượt ngưỡng |
-| Privacy | Kiểm tra payload/labels | Không có secret/PII ngoài policy |
+| Version | Compare against build/image digest | Every Pod reports the right artifact |
+| Environment | Compare against deployment target | No production Pod carries staging |
+| Region | Compare against cluster/cloud metadata | Region label matches physical location |
+| Service name | Compare against service catalog | No non-standard aliases |
+| Release ID | Compare against pipeline record | Traceable to a single release |
+| Experiment variant | Compare against assignment/exposure record | Only valid control/treatment values |
+| Resource consistency | Compare logs/metrics/traces | All signals share the same resource identity |
+| Cardinality | Estimate series and check backend | Within quota/limits |
+| Missing attributes | Query missing rate by version | Does not exceed threshold |
+| Privacy | Inspect payloads/labels | No secrets/PII outside policy |
 
-### 14.1. Kiểm tra missing metadata
+### 14.1. Checking for Missing Metadata
 
-Theo dõi tỷ lệ telemetry thiếu version/environment/region. Nếu v2 quên gắn \`service.version\`, dashboard có thể gộp v2 vào nhóm unknown và làm sai release comparison.
+Track the percentage of telemetry missing version/environment/region. If v2 forgets to attach `service.version`, dashboards may lump v2 into an unknown bucket and skew release comparisons.
 
-Không tự động gán giá trị mặc định như \`version=unknown\` rồi coi quality gate đạt. Ghi nhận thiếu metadata, alert owner và chặn traffic expansion nếu dữ liệu này là điều kiện release.
+Do not automatically assign a default value like `version=unknown` and treat the quality gate as passed. Record missing metadata, alert the owner, and block traffic expansion if this data is a release requirement.
 
-### 14.2. Kiểm tra consistency giữa signals
+### 14.2. Checking Consistency Across Signals
 
-Gửi một synthetic request qua service và xác minh:
+Send a synthetic request through the service and verify:
 
-- Log có trace ID tương ứng.
-- Trace có resource version/environment/region đúng.
-- Metric được tăng trong đúng service/version/region.
-- Experiment variant khớp assignment.
-- Deployment marker có release ID tương ứng.
+- The log contains the matching trace ID.
+- The trace has the right resource version/environment/region.
+- The metric increments under the right service/version/region.
+- The experiment variant matches assignment.
+- The deployment marker has the matching release ID.
 
-## 15. Runbook phân tích sự cố theo version/environment/region/variant
+## 15. Incident Analysis Runbook by Version/Environment/Region/Variant
 
-Khi alert xuất hiện:
+When an alert fires:
 
-1. **Scope:** lọc đúng service và environment; xác định region/version bị ảnh hưởng.
-2. **Traffic:** so sánh request volume và traffic weight; xác minh nhãn có đủ coverage.
-3. **Symptoms:** xem error rate, latency, saturation và business metric.
-4. **Trace:** mở trace lỗi/slow để xác định dependency và operation.
-5. **Variant:** nếu liên quan experiment, so control/treatment trên cohort hợp lệ.
-6. **Change timeline:** đối chiếu deployment marker, config revision và feature flag.
-7. **Containment:** pause traffic shift, tắt flag hoặc rollback theo runbook.
-8. **Verify:** xác nhận metric phục hồi theo version/region và không còn request vào bản lỗi.
-9. **Record:** lưu release ID, query, trace reference, thời điểm và quyết định.
+1. **Scope:** filter by the right service and environment; identify affected regions/versions.
+2. **Traffic:** compare request volume and traffic weight; verify sufficient label coverage.
+3. **Symptoms:** inspect error rate, latency, saturation, and business metrics.
+4. **Trace:** open error/slow traces to identify dependencies and operations.
+5. **Variant:** if experiment-related, compare control/treatment on valid cohorts.
+6. **Change timeline:** correlate deployment markers, config revisions, and feature flags.
+7. **Containment:** pause traffic shift, disable flag, or rollback per runbook.
+8. **Verify:** confirm metrics recover per version/region and no requests hit the faulty release.
+9. **Record:** log release ID, queries, trace references, timestamps, and decisions.
 
-### 15.1. Ví dụ chẩn đoán
+### 15.1. Diagnostic Example
 
-Dashboard cho thấy:
+The dashboard shows:
 
-- Checkout v1 tại Region A: error ratio 0,2%.
-- Checkout v2 tại Region A: error ratio 4,8%.
-- Checkout v1 tại Region B: error ratio 0,3%.
-- Treatment v2: checkout latency p95 cao hơn control.
+- Checkout v1 in Region A: error ratio 0.2%.
+- Checkout v2 in Region A: error ratio 4.8%.
+- Checkout v1 in Region B: error ratio 0.3%.
+- Treatment v2: checkout p95 latency higher than control.
 
-Các bước:
+Steps:
 
-- Kiểm tra v2 có nhận đúng 5% traffic không.
-- So sánh route và payload mix giữa control/treatment.
-- Mở trace lỗi v2 để tìm downstream timeout.
-- Kiểm tra release/config marker.
-- Nếu lỗi liên quan treatment, tắt flag; nếu lỗi nằm ở artifact v2, dừng Canary/rollback.
-- Xác minh tỷ lệ lỗi giảm và request mới không còn đi vào path lỗi.
+- Check whether v2 is actually receiving 5% of traffic.
+- Compare route and payload mix between control/treatment.
+- Open v2 error traces to find downstream timeouts.
+- Check release/config markers.
+- If errors relate to treatment, disable the flag; if the bug is in artifact v2, halt Canary/rollback.
+- Verify error rate drops and new requests no longer hit the failing path.
 
-Không kết luận chỉ từ p95 nếu sample quá nhỏ hoặc variant assignment không chính xác. Kiểm tra số request, confidence interval và data quality theo experiment plan.
+Do not conclude solely from p95 if the sample is too small or variant assignment is inaccurate. Check request counts, confidence intervals, and data quality per the experiment plan.
 
-## 16. Sai lầm thường gặp
+## 16. Common Pitfalls
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Pitfall | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ gắn version ở tên dashboard | Log/trace/metric không thể ghép | Gắn resource attributes ở source/Collector |
-| Gắn experiment variant vào Pod | Một Pod có thể phục vụ nhiều variant | Gắn vào request/span/exposure event |
-| Dùng region thay environment | Không phân biệt staging và production cùng region | Giữ hai chiều độc lập |
-| Dùng Pod name làm version | Mỗi replica tạo nhóm riêng | Dùng service.version; Pod name chỉ định danh instance |
-| Đưa request ID/user ID vào metric label | Cardinality bùng nổ và có thể lộ dữ liệu | Giữ ID trong trace/log có kiểm soát |
-| Không chuẩn hóa tên label | Dashboard chia thành nhiều nhóm alias | Taxonomy và canonical values |
-| Gán version mặc định khi thiếu | Che lỗi instrumentation | Alert missing attribute và sửa nguồn |
-| Ghi đè resource version bằng upstream | Trace không phản ánh service thực thi | Mỗi service tự gắn resource của mình |
-| Dùng sampled trace để tính request rate | Số liệu bị lệch do sampling | Dùng metric counter/histogram |
-| Không có deployment marker | Khó liên hệ thay đổi với incident | Ghi release lifecycle events |
-| Đưa experiment ID mọi lần vào metric | Tăng series theo từng thử nghiệm | Chỉ dùng bounded variant hoặc analytics store |
-| Không kiểm tra region label | Có thể chẩn đoán nhầm vùng | Đối chiếu với cluster/cloud metadata |
-| Không bảo vệ metadata request-level | PII/secret lan vào telemetry | Data minimization, masking và RBAC |
+| Putting version only in dashboard titles | Logs/traces/metrics cannot be joined | Attach resource attributes at source/Collector |
+| Attaching experiment variant to Pods | One Pod may serve multiple variants | Attach to request/span/exposure events |
+| Using region instead of environment | Cannot distinguish staging and production in the same region | Keep both dimensions independent |
+| Using Pod name as version | Each replica creates a separate group | Use service.version; Pod name only identifies instance |
+| Putting request ID/user ID in metric labels | Cardinality explodes and data may leak | Keep IDs in controlled traces/logs |
+| Not standardizing label names | Dashboards fragment across alias groups | Enforce taxonomy and canonical values |
+| Assigning default version when missing | Masks instrumentation bugs | Alert on missing attributes and fix at source |
+| Overwriting resource version with upstream | Traces fail to reflect executing service | Each service attaches its own resource |
+| Using sampled traces to compute request rate | Numbers skewed by sampling | Use counter/histogram metrics |
+| Missing deployment markers | Hard to link changes to incidents | Emit release lifecycle events |
+| Putting every experiment ID into metrics | Series count grows per experiment | Use bounded variant only or analytics store |
+| Not validating region labels | Risk of misdiagnosing wrong region | Cross-check with cluster/cloud metadata |
+| Not protecting request-level metadata | PII/secrets leak into telemetry | Data minimization, masking, and RBAC |
 
-## 17. Bài thực hành: so sánh Canary theo version, region và experiment variant
+## 17. Lab: Comparing Canary by Version, Region, and Experiment Variant
 
-### Mục tiêu
+### Objectives
 
-- Gắn service version, environment và region vào resource.
-- Gắn experiment variant vào request/span đúng cách.
-- Xuất log, metric và trace có thể tương quan.
-- Tạo dashboard so sánh stable/canary.
-- Kiểm tra cardinality và privacy.
-- Dùng nhãn để quyết định tiếp tục, pause hoặc rollback.
+- Attach service version, environment, and region to resources.
+- Properly attach experiment variant to requests/spans.
+- Emit correlated logs, metrics, and traces.
+- Build a dashboard comparing stable/canary.
+- Verify cardinality and privacy.
+- Use labels to decide whether to continue, pause, or rollback.
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Kubernetes cluster thử nghiệm có hai namespace hoặc hai cluster mô phỏng hai region.
-- Checkout v1 và v2.
-- OpenTelemetry SDK/Collector hoặc telemetry agent tương đương.
-- Prometheus/Grafana và backend trace/log tùy môi trường.
-- Experiment assignment giả lập với control/treatment.
-- Synthetic request không chứa dữ liệu cá nhân thật.
+- Test Kubernetes cluster with two namespaces or two clusters simulating two regions.
+- Checkout v1 and v2.
+- OpenTelemetry SDK/Collector or equivalent telemetry agent.
+- Prometheus/Grafana and trace/log backends depending on environment.
+- Simulated experiment assignment with control/treatment.
+- Synthetic requests containing no real personal data.
 
-### Thực hành A — Gắn resource metadata
+### Lab A — Attaching Resource Metadata
 
-1. Deploy checkout v1 ở staging Region A.
-2. Gắn service.name, service.version, environment, region và cluster.
-3. Kiểm tra resource attributes trong trace và log.
-4. Deploy checkout v2 với release ID khác.
-5. Xác nhận dashboard phân biệt v1/v2 mà không nhóm theo Pod name.
-6. Cố ý bỏ service.version và xác nhận metadata quality alert phát hiện.
+1. Deploy checkout v1 in staging Region A.
+2. Attach service.name, service.version, environment, region, and cluster.
+3. Inspect resource attributes in traces and logs.
+4. Deploy checkout v2 with a different release ID.
+5. Confirm dashboards distinguish v1/v2 without grouping by Pod name.
+6. Intentionally omit service.version and confirm the metadata quality alert detects it.
 
-### Thực hành B — Gắn experiment variant theo request
+### Lab B — Attaching Experiment Variant per Request
 
-1. Cấu hình experiment có control/treatment.
-2. Gửi request qua assignment engine.
-3. Gắn experiment.name và experiment.variant vào span/exposure event.
-4. Gửi nhiều request qua cùng một Pod nhưng thuộc hai variant khác nhau.
-5. Xác nhận variant thay đổi theo request, còn resource version của Pod không đổi.
-6. Xác minh downstream trace nhận context cần thiết.
+1. Configure an experiment with control/treatment.
+2. Send requests through the assignment engine.
+3. Attach experiment.name and experiment.variant to spans/exposure events.
+4. Send multiple requests through the same Pod belonging to different variants.
+5. Confirm variant changes per request while Pod resource version remains unchanged.
+6. Verify downstream traces receive the required context.
 
-### Thực hành C — Dashboard và PromQL
+### Lab C — Dashboards and PromQL
 
-1. Tạo request counter và latency histogram có label bounded.
-2. Truy vấn request rate theo service_version và region.
-3. Truy vấn error ratio theo version.
-4. Truy vấn p95 latency theo version/region.
-5. Nếu metric có experiment_variant, so sánh control/treatment.
-6. Mở trace exemplar hoặc trace ID từ log khi backend hỗ trợ.
+1. Create a request counter and latency histogram with bounded labels.
+2. Query request rate by service_version and region.
+3. Query error ratio by version.
+4. Query p95 latency by version/region.
+5. If metrics include experiment_variant, compare control/treatment.
+6. Open trace exemplars or trace IDs from logs when supported by the backend.
 
-### Thực hành D — Cardinality và privacy
+### Lab D — Cardinality and Privacy
 
-1. Thêm thử request_id làm metric label trong lab.
-2. Quan sát số series tăng theo request.
-3. Gỡ label request_id khỏi metric.
-4. Giữ trace_id trong log/trace correlation theo policy.
-5. Thử đưa raw user ID vào variant label và xác nhận privacy/cardinality gate chặn.
-6. Thay bằng giá trị control/treatment bounded.
+1. Temporarily add request_id as a metric label in the lab.
+2. Observe series count growing with requests.
+3. Remove the request_id label from metrics.
+4. Retain trace_id in log/trace correlation per policy.
+5. Attempt to put raw user ID into the variant label and confirm the privacy/cardinality gate blocks it.
+6. Replace with bounded control/treatment values.
 
-### Thực hành E — Quyết định release
+### Lab E — Release Decision
 
-1. Chạy stable v1 và Canary v2.
-2. Chuyển một phần traffic sang v2.
-3. Theo dõi error, latency, CPU và business metric theo version/region.
-4. So sánh treatment với control trên cohort đủ mẫu.
-5. Mô phỏng lỗi chỉ ở v2 Region A.
-6. Dừng tăng traffic hoặc rollback theo release gate.
-7. Xác minh dashboard phản ánh đúng trạng thái sau hành động.
+1. Run stable v1 and Canary v2.
+2. Shift a portion of traffic to v2.
+3. Monitor errors, latency, CPU, and business metrics by version/region.
+4. Compare treatment vs. control on a sufficient sample cohort.
+5. Simulate an error occurring only in v2 Region A.
+6. Stop traffic expansion or rollback per the release gate.
+7. Verify dashboards reflect the state accurately after the action.
 
-### Nhật ký lab
+### Lab Log
 
-| Mốc | Version | Environment | Region | Variant | Kết quả |
+| Milestone | Version | Environment | Region | Variant | Outcome |
 | --- | --- | --- | --- | --- | --- |
-| Baseline | v1 | staging | region-a | control | Metadata đầy đủ |
-| Candidate | v2 | staging | region-a | control/treatment | Span phân biệt variant |
-| Multi-region | v2 | staging | region-b | control/treatment | Region đúng |
-| Cardinality test | v2 | staging | region-a | bounded | Không có ID cá nhân trong metric |
-| Canary | v1/v2 | production mô phỏng | A/B | control/treatment | Dashboard so sánh |
-| Incident drill | v2 lỗi | production mô phỏng | region-a | treatment | Pause/rollback được xác minh |
+| Baseline | v1 | staging | region-a | control | Complete metadata |
+| Candidate | v2 | staging | region-a | control/treatment | Spans distinguish variant |
+| Multi-region | v2 | staging | region-b | control/treatment | Accurate region |
+| Cardinality test | v2 | staging | region-a | bounded | No personal IDs in metrics |
+| Canary | v1/v2 | simulated production | A/B | control/treatment | Comparison dashboard |
+| Incident drill | v2 error | simulated production | region-a | treatment | Pause/rollback verified |
 
-Số liệu trong lab chỉ để thực hành. Ghi image digest, release ID, config revision, metric query và trace reference để có thể tái lập.
+Lab figures are for practice only. Record image digest, release ID, config revision, metric queries, and trace references for reproducibility.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Self-Check Questions
 
-1. Vì sao service version, environment và region thường phù hợp làm resource attributes?
-2. Vì sao experiment variant nên gắn theo request/span thay vì Pod trong hệ thống có nhiều variant?
-3. Phân biệt service.version và deployment.release_id.
-4. Vì sao không nên đưa trace_id hoặc user_id vào Prometheus label?
-5. Khi nào experiment variant có thể dùng làm metric label?
-6. Vì sao một trace đi qua nhiều service không nên dùng version của upstream làm resource version cho tất cả span?
-7. OpenTelemetry Collector Kubernetes attributes processor cần cơ chế gì để liên kết telemetry với Pod?
-8. Vì sao metric counter/histogram phù hợp hơn sampled traces để tính request rate và error ratio?
-9. Nếu service.version bị thiếu ở v2, dashboard có thể dẫn đến quyết định sai như thế nào?
-10. Những kiểm tra nào cần đạt trước khi dùng dashboard làm release gate?
+1. Why are service version, environment, and region usually suitable as resource attributes?
+2. Why should experiment variant be attached per request/span rather than per Pod in a multi-variant system?
+3. Distinguish between service.version and deployment.release_id.
+4. Why should trace_id or user_id not be placed in Prometheus labels?
+5. When can experiment variant be used as a metric label?
+6. Why should a multi-service trace not use the upstream version as the resource version for all spans?
+7. What mechanisms does the OpenTelemetry Collector Kubernetes attributes processor need to associate telemetry with a Pod?
+8. Why are counter/histogram metrics better than sampled traces for calculating request rate and error ratio?
+9. If service.version is missing on v2, how could a dashboard lead to the wrong decision?
+10. Which checks must pass before using a dashboard as a release gate?
 
-**Gợi ý đối chiếu:** (1) chúng mô tả service instance/deployment và có tập giá trị kiểm soát; (2) cùng Pod có thể xử lý nhiều request thuộc variant khác nhau; (3) service.version định danh artifact, release ID định danh lần triển khai/cấu hình cụ thể; (4) mỗi ID tạo series mới và có thể lộ thông tin; (5) khi số variant bounded, cần cho phân tích vận hành và được kiểm soát cardinality; (6) mỗi service có artifact/version riêng; (7) RBAC và pod association bằng resource attribute/connection phù hợp; (8) sampling bỏ một phần trace nên không đại diện toàn bộ traffic; (9) request v2 có thể bị gộp vào unknown hoặc v1 và che lỗi; (10) metadata completeness/consistency, cardinality, privacy, traffic coverage, query correctness và deployment marker.
+**Answer key:** (1) They describe the service instance/deployment and have controlled value sets; (2) the same Pod can process requests belonging to different variants; (3) service.version identifies the artifact while release ID identifies a specific deployment/configuration; (4) each ID creates a new series and may expose sensitive information; (5) when the number of variants is bounded, needed for operational analysis, and cardinality-controlled; (6) each service has its own artifact/version; (7) RBAC and pod association via appropriate resource attributes/connections; (8) sampling drops a portion of traces and does not represent full traffic; (9) v2 requests may be grouped into unknown or v1 and mask errors; (10) metadata completeness/consistency, cardinality, privacy, traffic coverage, query correctness, and deployment markers.
 
 ---
 
-**Nguyên tắc vận hành:** gắn version, environment và region ở cấp resource; gắn experiment variant tại request/span hoặc exposure event; dùng metric labels có tập giá trị bounded; giữ request/trace/user ID ở log/trace có kiểm soát. Chuẩn hóa taxonomy, xác minh metadata với nguồn deployment/assignment và kiểm tra cardinality trước khi dùng dashboard để quyết định tiếp tục Canary hay rollback.
+**Operational principle:** attach version, environment, and region at the resource level; attach experiment variant at the request/span or exposure event level; use metric labels with bounded value sets; keep request/trace/user IDs in controlled logs/traces. Standardize taxonomy, verify metadata against deployment/assignment sources, and check cardinality before using dashboards to decide whether to continue Canary or rollback.

@@ -1,36 +1,36 @@
-# Chặn tài nguyên bị nhiều Application cùng quản lý bằng FailOnSharedResource
+# Blocking Resources Managed by Multiple Applications with `FailOnSharedResource`
 
-## 1. Một resource có hai nguồn triển khai sẽ theo ý định nào?
+## 1. Whose Intent Wins When a Resource Has Two Deployment Sources?
 
-Hai Application có thể vô tình render cùng một resource Kubernetes. Ví dụ, Application `owner-a` và `owner-b` đều khai báo ConfigMap `shared-settings` trong namespace `ownership-lab` của cùng cluster. Nếu hai nguồn yêu cầu dữ liệu khác nhau, những lần sync có thể liên tục sửa cùng một object theo hai ý định khác nhau.
+Two Applications can accidentally render the exact same Kubernetes resource. For instance, Applications `owner-a` and `owner-b` both declare ConfigMap `shared-settings` in namespace `ownership-lab` on the same cluster. If the two sources request different data, syncs can continually overwrite the same object with two conflicting intents.
 
-Ngay cả khi nội dung ban đầu giống nhau, vấn đề vòng đời vẫn tồn tại: Application nào được phép thay đổi, prune hoặc tiếp tục quản lý resource đó? Hai bản sao YAML không tạo thành một thỏa thuận về quyền sở hữu.
+Even when the initial contents match, lifecycle questions remain: which Application is allowed to modify, prune, or keep managing that resource? Two copies of YAML do not constitute an ownership agreement.
 
-`FailOnSharedResource=true` là một sync option giúp từ chối sync khi Argo CD phát hiện resource của Application đang được một Application khác quản lý. Nó tạo một điểm dừng để xử lý ranh giới quản lý trước khi tiếp tục triển khai.
+`FailOnSharedResource=true` is a sync option that rejects a sync when Argo CD detects a resource in the Application is already managed by another Application. It creates a stopping point to resolve management boundaries before continuing deployment.
 
-Bài này tập trung vào cách bật tùy chọn, đọc bằng chứng tracking, phân biệt các loại xung đột và giải quyết một va chạm có chủ đích trong lab. Không dùng việc tắt guard hoặc ghi đè metadata làm cách sửa mặc định.
+This lesson focuses on enabling the option, reading tracking evidence, distinguishing conflict types, and resolving an intentional collision in a lab. Do not use disabling the guard or overwriting metadata as the default fix.
 
-## 2. Va chạm được xác định bởi resource đích
+## 2. Collisions Are Determined by the Target Resource
 
-Tên Application, tên thư mục Git hoặc tên Helm release khác nhau không bảo đảm các resource được tạo ra có danh tính khác nhau. Cần xem manifest đã render và destination thực tế.
+Different Application names, Git directories, or Helm release names do not guarantee the generated resources have distinct identities. You must inspect rendered manifests and the actual destination.
 
-| Thông tin | Vai trò trong việc xác định va chạm |
+| Information | Role in Determining a Collision |
 |---|---|
-| Cluster đích | Hai object ở hai cluster khác nhau không phải cùng một live object |
-| API group và kind | Phân biệt loại resource, ví dụ core ConfigMap và apps Deployment |
-| Namespace | Phân biệt object namespaced; không tạo ranh giới cho object cluster-scoped |
-| Name | Tên object thuộc loại và phạm vi đó |
-| apiVersion | Phải đúng phiên bản được phục vụ; khác version không tự tạo hai resource độc lập cùng group/kind/name |
+| Target cluster | Two objects on two different clusters are not the same live object |
+| API group and kind | Distinguishes resource types, e.g. core `ConfigMap` vs `apps` `Deployment` |
+| Namespace | Distinguishes namespaced objects; creates no boundary for cluster-scoped objects |
+| Name | Object name within that type and scope |
+| `apiVersion` | Must be a served version; different versions do not create two independent resources for the same group/kind/name |
 
-Trong ví dụ ConfigMap, cả hai Application cùng cluster, cùng namespace và cùng tên tạo va chạm. Nếu `owner-b` tạo `owner-b-settings` thì đó là một ConfigMap khác, dù vẫn nằm trong cùng namespace.
+In the ConfigMap example, both Applications targeting the same cluster, same namespace, and same name cause a collision. If `owner-b` creates `owner-b-settings`, that is a separate ConfigMap even within the same namespace.
 
-Với resource cluster-scoped như CRD, ClusterRole hoặc Namespace được khai báo trực tiếp, thay destination namespace không tạo một bản sao riêng. Đây là lý do những thành phần nền tảng dùng chung thường cần một nơi quản lý rõ ràng.
+For cluster-scoped resources like CRDs, `ClusterRole`, or directly declared `Namespace` manifests, changing destination namespace does not create a separate copy. That is why shared platform components typically require a single explicit management location.
 
-Hãy kiểm tra các đầu vào có thể sinh tên cố định: template Helm, Kustomize namePrefix/nameSuffix, manifest Namespace, chart phụ hoặc file được include từ thư mục dùng chung. Review tên file chưa đủ để biết danh tính object cuối.
+Inspect inputs capable of producing fixed names: Helm templates, Kustomize `namePrefix`/`nameSuffix`, `Namespace` manifests, subcharts, or files included from shared directories. Reviewing filenames alone is not enough to know final object identities.
 
-## 3. Bật guard ở cấp Application
+## 3. Enabling the Guard at the Application Level
 
-Cấu hình khai báo:
+Configuration snippet:
 
 ```yaml
 spec:
@@ -39,23 +39,23 @@ spec:
       - FailOnSharedResource=true
 ```
 
-Đây là phần cấu hình của Application, không phải manifest Application đầy đủ. Giữ các field source, destination, project và sync options hiện có. Tài liệu chính thức đặt lựa chọn này trong `spec.syncPolicy.syncOptions`; không tự suy luận rằng annotation trên một resource đơn lẻ sẽ có cùng phạm vi kiểm tra.
+This is an Application configuration fragment, not a full Application manifest. Keep existing `source`, `destination`, `project`, and `syncOptions` fields. Official documentation places this option in `spec.syncPolicy.syncOptions`; do not assume an annotation on a single resource provides the same check scope.
 
-Theo tài liệu, mặc định Argo CD vẫn có thể áp dụng manifest dù live resource đã được Application khác áp dụng. Bật tùy chọn làm sync thất bại khi phát hiện trường hợp shared tương ứng. Xem [Fail the sync if a shared resource is found](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
+Per documentation, by default Argo CD can still apply a manifest even when the live resource was already applied by another Application. Enabling the option fails the sync when the corresponding shared case is detected. See [Fail the sync if a shared resource is found](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
 
-Với Application độc lập được quản lý trực tiếp, CLI có thể thêm option:
+For an independent, directly managed Application, the CLI can add the option:
 
 ```sh
 argocd app set owner-b --argocd-context lab-argocd --sync-option FailOnSharedResource=true
 ```
 
-Lệnh thay đổi cấu hình và có thể ảnh hưởng operation tiếp theo. Nếu Application được quản lý trong Git hoặc sinh bởi ApplicationSet, sửa nguồn/template có thẩm quyền rồi xác nhận live spec. Đừng chỉ sửa object sinh ra và cho rằng lựa chọn sẽ được giữ.
+This command alters configuration and can affect subsequent operations. If the Application is managed in Git or generated by an `ApplicationSet`, edit the authoritative source/template and confirm the live spec. Do not edit only the generated object and assume the option will persist.
 
-Cờ thêm/bỏ sync option được mô tả trong [tham chiếu `argocd app set`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/). Sau cấu hình, đọc lại YAML thay vì suy luận từ một thao tác UI đã được chấp nhận.
+Flags to add/remove sync options are described in the [`argocd app set` reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/). After configuring, read back the YAML rather than inferring from an accepted UI action.
 
-## 4. Đọc warning và operation như hai lớp bằng chứng
+## 4. Reading Warnings and Operations as Two Layers of Evidence
 
-Một Application có thể xuất hiện `SharedResourceWarning` khi resource của nó được nhận diện thuộc Application khác. Khi guard bật, operation cần được kiểm tra để biết sync đã bị từ chối vì điều kiện đó hay vì một lỗi khác.
+An Application may display `SharedResourceWarning` when one of its resources is identified as belonging to another Application. When the guard is enabled, inspect the operation to determine whether the sync was rejected because of that condition or a different error.
 
 ```sh
 argocd app get owner-b --argocd-context lab-argocd --refresh
@@ -63,108 +63,108 @@ argocd app get owner-b --argocd-context lab-argocd --show-operation
 argocd app get owner-b --argocd-context lab-argocd -o yaml
 ```
 
-Tìm trong conditions và operation details: resource group/kind/name/namespace nào liên quan, Application nào được nhắc tới, revision của lần thử và thông báo cụ thể. Không nhầm `OutOfSync` với một nguyên nhân lỗi duy nhất; cùng trạng thái đó có thể đi kèm nhiều điều kiện khác nhau.
+Look in `conditions` and operation details for: which resource group/kind/name/namespace is involved, which Application is referenced, the attempt's revision, and the exact message. Do not treat `OutOfSync` as a single error cause; the same status can accompany many different conditions.
 
-Trong v3.6.3, controller kiểm tra condition shared của Application khi áp dụng option và đánh dấu operation Failed với thông báo tương ứng. Đây là một guard của luồng sync, không phải một phép tự hoàn tác thay đổi đã xảy ra trước đó. Xem [controller/sync.go tại v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/controller/sync.go).
+In v3.6.3, the controller checks the Application's shared condition when applying the option and marks the operation `Failed` with the corresponding message. This is a sync-flow guard, not an automatic undo of prior changes. See [`controller/sync.go` at v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/controller/sync.go).
 
-Nếu option chỉ được bật sau khi hai Application đã từng ghi lên resource, vẫn cần đọc live state và lịch sử operation. Đừng cho rằng bật guard sẽ tự sửa dữ liệu, trả ownership về bên cũ hoặc loại những thay đổi ngoài ý định.
+If the option was enabled only after both Applications had already written to the resource, you still need to read live state and operation history. Do not assume enabling the guard automatically repairs data, restores ownership to the prior party, or removes unintended changes.
 
-Cờ refresh chỉ cập nhật dữ liệu quan sát; cờ show-operation hiển thị thông tin operation theo [tham chiếu `argocd app get`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
+The `--refresh` flag only updates observed data; `--show-operation` displays operation details per the [`argocd app get` reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
 
-## 5. Tracking là bằng chứng gắn resource với Application
+## 5. Tracking Is the Evidence Linking a Resource to an Application
 
-Argo CD sử dụng resource tracking theo cấu hình của hệ thống. Những chế độ phổ biến gồm annotation, annotation kết hợp label hoặc label. Tài liệu hiện hành mô tả annotation là mặc định, nhưng hệ thống đã cài trước đó có thể dùng cấu hình khác.
+Argo CD uses resource tracking according to system configuration. Common modes include annotation, annotation+label, or label. Current documentation describes annotation as default, though pre-existing installations may use another configuration.
 
-Đọc live resource:
+Read the live resource:
 
 ```sh
 kubectl --context lab-cluster -n ownership-lab get configmap shared-settings -o yaml
 ```
 
-Trong chế độ annotation, metadata có thể chứa tracking-id thể hiện Application và danh tính resource. Trong chế độ label, cần xem key tracking thực tế được cấu hình; không mặc định mọi label `app.kubernetes.io/instance` đều có cùng ý nghĩa ở mọi hệ thống.
+In annotation mode, `metadata` may contain a `tracking-id` indicating the Application and resource identity. In label mode, check the actual configured tracking key; do not assume every `app.kubernetes.io/instance` label carries the same meaning across all systems.
 
-Chế độ annotation+label có thể giữ label để phục vụ công cụ khác trong khi annotation mới là thông tin tracking. Helm chart hoặc operator cũng có thể sử dụng label instance cho mục đích của chúng. Xem [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Annotation+label mode can retain the label for other tools while the annotation serves as the authoritative tracking info. Helm charts or operators may also use the instance label for their own purposes. See [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-Vì vậy, khi nghi ngờ shared resource, đối chiếu ba thứ: manifest của hai Application, destination và tracking live theo đúng cấu hình. Không kết luận chỉ từ tên hiển thị trong cây UI hoặc một label chưa biết nguồn gốc.
+Therefore, when suspecting a shared resource, cross-check three things: manifests of both Applications, destinations, and live tracking per the actual configuration. Do not conclude solely from a UI tree name or a label of unknown origin.
 
-Không xóa hay sửa tracking metadata như bước “làm sạch” đầu tiên. Nó có thể ảnh hưởng nhận diện quyền quản lý và prune, đồng thời xóa mất bằng chứng cần cho việc bàn giao.
+Do not delete or edit tracking metadata as a first "cleanup" step. It can affect ownership recognition and pruning, while erasing evidence needed for a handoff.
 
-## 6. Phân biệt với managedFields và trùng lặp trong một Application
+## 6. Distinguishing from `managedFields` and Duplicates Within One Application
 
-| Hiện tượng | Cơ chế liên quan | FailOnSharedResource có phải giải pháp trực tiếp không? |
+| Symptom | Related Mechanism | Is `FailOnSharedResource` the Direct Solution? |
 |---|---|---|
-| Hai Application render cùng live object | Argo CD resource tracking và sync | Đây là trường hợp guard nhắm tới khi được phát hiện |
-| Hai source của cùng một Application sinh trùng object | Kết hợp nhiều nguồn và resource precedence | Phải xem cảnh báo trùng nguồn riêng |
-| HPA và Argo CD cùng ghi replicas | Kubernetes field management/controller contract | Cần phân chia trách nhiệm field |
-| Người vận hành và SSA manager ghi cùng field | managedFields và SSA conflict | Cần xử lý ownership theo field |
-| Object ở namespace không thuộc Application nào | Orphan monitoring | Là bài toán quan sát/quản lý khác |
+| Two Applications render the same live object | Argo CD resource tracking and sync | This is the case the guard targets when detected |
+| Two sources in one Application produce duplicate objects | Multi-source merging and resource precedence | Must inspect duplicate-source warnings separately |
+| HPA and Argo CD both write `replicas` | Kubernetes field management / controller contract | Requires splitting field responsibility |
+| Operator and SSA manager write the same field | `managedFields` and SSA conflicts | Requires per-field ownership handling |
+| Object in namespace belongs to no Application | Orphan monitoring | Separate observability/management problem |
 
-Với nhiều source trong một Application, tài liệu mô tả resource trùng group/kind/name/namespace dùng đầu ra từ source cuối và có `RepeatedResourceWarning`, nhưng vẫn có thể sync. Không coi `FailOnSharedResource` là cờ đổi cơ chế hợp nhất này. Xem [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+With multiple sources in a single Application, documentation states duplicate resources with matching group/kind/name/namespace take the output from the last source and emit `RepeatedResourceWarning`, yet can still sync. Do not treat `FailOnSharedResource` as a flag changing that merge rule. See [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
-ManagedFields ghi nhận quyền quản lý field của các workflow Kubernetes; nó không phải danh sách Application Argo CD. Hai Application có thể sử dụng cùng cơ chế controller apply nên không thể đếm manager rồi suy ra số Application đang quản lý. Xem [Kubernetes Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
+`managedFields` records field ownership of Kubernetes workflows; it is not a list of Argo CD Applications. Two Applications may use the same controller apply mechanism, so you cannot count managers to deduce how many Applications are managing an object. See [Kubernetes Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
 
-Cũng không dùng orphan monitoring làm bằng chứng không có shared resource. Một object không thuộc Application nào và một object bị nhiều Application nhắm tới là hai câu hỏi khác nhau. Tài liệu [Orphaned Resources Monitoring](https://argo-cd.readthedocs.io/en/stable/user-guide/orphaned-resources/) mô tả mục tiêu phát hiện tài nguyên không thuộc Application.
+Nor should you use orphan monitoring as proof no shared resource exists. An object belonging to no Application and an object targeted by multiple Applications are two different questions. [Orphaned Resources Monitoring](https://argo-cd.readthedocs.io/en/stable/user-guide/orphaned-resources/) describes detecting resources not owned by any Application.
 
-## 7. Guard không thay thế phân quyền và thiết kế ranh giới
+## 7. The Guard Does Not Replace Authorization and Boundary Design
 
-FailOnSharedResource là lựa chọn của Application, không phải một khóa toàn cục ngăn mọi client ghi object. Nó không thay thế Argo CD RBAC, AppProject, Kubernetes authorization hoặc policy tổ chức về nơi được triển khai.
+`FailOnSharedResource` is a per-Application option, not a cluster-wide lock blocking every client from writing an object. It does not replace Argo CD RBAC, `AppProject`, Kubernetes authorization, or organizational policies on deployment locations.
 
-Nếu Application A bật guard nhưng B không bật, đừng suy ra toàn cluster đã có một rào cản đối xứng cho mọi operation của B. Tương tự, request trực tiếp qua Kubernetes hoặc một operator khác không bị biến thành operation Argo CD chỉ vì object có tracking metadata.
+If Application A enables the guard while B does not, do not infer the entire cluster has a symmetric barrier for all operations of B. Likewise, direct Kubernetes requests or another operator are not turned into Argo CD operations just because an object carries tracking metadata.
 
-Việc phát hiện còn dựa trên thông tin live/tracking và trạng thái hệ thống. Không dùng nó như một cơ chế đặt chỗ nguyên tử để hai Application đồng thời tạo object chưa tồn tại rồi chọn người thắng. Kiểm soát cấu trúc nguồn và quyền triển khai vẫn cần thiết.
+Detection also relies on live/tracking information and system state. Do not use it as an atomic reservation mechanism for two Applications racing to create a non-existent object and picking a winner. Source structure controls and deployment permissions remain necessary.
 
-Khi nhiều Argo CD instance cùng quản lý một cluster, cấu hình installation ID, tracking và ranh giới quyền theo tài liệu tương ứng. Không mặc định một guard ở instance này cung cấp kiểm tra sở hữu toàn diện cho mọi instance khác.
+When multiple Argo CD instances manage one cluster, configure installation IDs, tracking, and permission boundaries per the relevant docs. Do not assume a guard on one instance provides comprehensive ownership checks across other instances.
 
-AppProject có thể giới hạn nguồn, destination và loại resource được triển khai; đây là lớp kiểm soát khác hỗ trợ ranh giới quản lý. Xem [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+`AppProject` can restrict allowed sources, destinations, and deployable resource kinds; this is another control layer supporting management boundaries. See [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-## 8. Dùng chung namespace khác với cùng quản lý một object
+## 8. Sharing a Namespace Differs from Co-Managing One Object
 
-Nhiều Application có thể triển khai các object khác nhau vào cùng namespace nếu đó là thiết kế được phép. Hai ConfigMap `a-settings` và `b-settings` không tự trở thành shared resource chỉ vì ở chung namespace.
+Multiple Applications can deploy distinct objects into the same namespace if allowed by design. Two ConfigMaps `a-settings` and `b-settings` do not become shared resources merely by sharing a namespace.
 
-Tuy nhiên, nếu mỗi Application đều render manifest Namespace cùng tên hoặc cùng một ClusterRole, va chạm đã chuyển tới resource dùng chung. Khác destination namespace không giải quyết tài nguyên cluster-scoped.
+However, if each Application renders a `Namespace` manifest with the same name or the same `ClusterRole`, the collision shifts to the shared resource. Changing destination namespace does not resolve cluster-scoped resources.
 
-Namespace đặc biệt nhạy cảm vì vòng đời của nó có thể ảnh hưởng mọi resource bên trong. Không thêm tracking hoặc chuyển quyền Namespace chỉ để làm một warning biến mất. Cần một nơi quản lý nền tảng và một chính sách vòng đời rõ ràng.
+Namespaces are particularly sensitive because their lifecycle can affect every resource inside. Do not add tracking or transfer `Namespace` ownership just to silence a warning. You need one platform management location and a clear lifecycle policy.
 
-Tương tự, Application chỉ tham chiếu một ConfigMap dùng chung không cần lặp lại manifest của ConfigMap đó nếu nơi khác chịu trách nhiệm tạo nó. Việc tham chiếu là dependency; việc render và apply là trách nhiệm quản lý. Hai điều cần được biểu diễn riêng trong kiến trúc.
+Similarly, an Application merely referencing a shared ConfigMap does not need to duplicate that ConfigMap's manifest if another source is responsible for creating it. Referencing is a dependency; rendering and applying is management responsibility. Both must be represented separately in architecture.
 
-Nếu hai ứng dụng cần cấu hình giống nhau nhưng vòng đời độc lập, cân nhắc sinh hai object có tên riêng. Nếu thật sự dùng chung một object, chỉ định một Application sở hữu rồi thiết kế dependency và quyền đọc/sử dụng phù hợp cho các consumer.
+If two applications need similar configuration yet independent lifecycles, consider generating two separately named objects. If they genuinely share one object, designate one owning Application and design appropriate dependencies and read/use permissions for consumers.
 
-## 9. Cách giải quyết khi guard chặn sync
+## 9. How to Resolve When the Guard Blocks a Sync
 
-Trước hết xác định xung đột là do lỗi render/tên, lỗi destination, metadata tracking không như dự kiến hay một nhu cầu bàn giao thật.
+First determine whether the conflict comes from a render/naming mistake, a destination mistake, unexpected tracking metadata, or a genuine handoff need.
 
-| Nguyên nhân đã xác minh | Hướng xử lý |
+| Verified Cause | Resolution Approach |
 |---|---|
-| Tên cố định bị sao chép từ template | Sửa tên và các tham chiếu phụ thuộc trong nguồn |
-| Triển khai nhầm namespace/cluster | Sửa destination qua nơi quản lý đúng, đánh giá resource đã tồn tại |
-| Hai chart cùng cài một component nền tảng | Tách component về một nơi quản lý, tắt phần trùng ở consumer |
-| Tracking bị công cụ khác ghi ngoài ý định | Điều tra tracking method và nguồn ghi, sửa cấu hình có kiểm chứng |
-| Chủ đích chuyển quyền Application | Thiết kế một quy trình bàn giao riêng, không chỉ tắt guard |
+| Fixed name copied from template | Fix the name and dependent references in source |
+| Deployed to wrong namespace/cluster | Fix destination via proper management source, evaluate existing resource |
+| Two charts both install a shared platform component | Separate component to one owner, disable duplicate in consumer |
+| Tracking overwritten unexpectedly by another tool | Investigate tracking method and writer, fix configuration with verification |
+| Intentional Application ownership transfer | Design a dedicated handoff process, not just disabling the guard |
 
-Không thêm `Force=true`, `Replace=true` hoặc chuyển sang SSA để “giành” resource qua guard. Chúng giải quyết chiến lược apply khác; không tự quyết định Application nào đúng về mặt tổ chức và vòng đời.
+Do not add `Force=true`, `Replace=true`, or switch to SSA to "win" the resource past the guard. They address different apply strategies; they do not decide which Application is correct organizationally and lifecycle-wise.
 
-Không xóa live object đang dùng chung để Application mới tạo lại, trừ khi đó là một kế hoạch thay thế đã đánh giá dữ liệu và downtime. Cùng tên sau khi tạo lại không đồng nghĩa cùng UID hoặc cùng dữ liệu.
+Do not delete a shared live object so the new Application recreates it, unless it is a replacement plan with data and downtime evaluated. Having the same name after recreation does not mean having the same UID or data.
 
-Khi nguyên nhân là tên trùng vô ý, sửa nguồn để mỗi Application tạo đúng object của mình thường cho một kết quả dễ kiểm chứng nhất. Bài lab sử dụng hướng đó và giữ guard bật.
+When the root cause is an accidental name collision, fixing the source so each Application creates its own object usually yields the most verifiable result. The lab follows that path while keeping the guard enabled.
 
-## 10. Bài thực hành: Application B bị chặn khi nhắm vào ConfigMap của A
+## 10. Hands-On Lab: Application B Blocked When Targeting A's ConfigMap
 
-### Điều kiện chuẩn bị
+### Prerequisites
 
-Dùng hai Application độc lập `owner-a` và `owner-b` trong cùng Argo CD instance, cùng destination cluster và namespace lab `ownership-lab` đã tồn tại. Chúng trỏ tới hai thư mục Git riêng:
+Use two independent Applications `owner-a` and `owner-b` in the same Argo CD instance, targeting the same cluster and existing lab namespace `ownership-lab`. They point to two separate Git directories:
 
 - `labs/shared-owner/a`
 - `labs/shared-owner/b`
 
-Hai Application dùng đồng bộ thủ công, không có hooks, không tự retry, không automated prune/self-heal và không quản lý Namespace. Cả hai được phép quản lý ConfigMap trong namespace lab.
+Both Applications use manual sync, with no hooks, no auto-retry, no automated prune/self-heal, and do not manage the `Namespace`. Both are permitted to manage ConfigMaps in the lab namespace.
 
-Context `lab-argocd` và `lab-cluster` là tên minh họa cần thay bằng giá trị thật. Lab có thao tác tạo object và một operation cố ý bị từ chối, chỉ dùng dữ liệu chuỗi không quan trọng.
+Contexts `lab-argocd` and `lab-cluster` are illustrative names to replace with real values. The lab creates objects and triggers one intentionally rejected operation, using only non-critical string data.
 
-Trước khi bắt đầu, xác nhận `shared-settings` chưa tồn tại hoặc thuộc đúng lượt lab đã biết. Nếu object đã có ở môi trường dùng chung, chọn tên lab mới nhất quán thay vì chiếm quyền hay xóa nó.
+Before starting, confirm `shared-settings` does not already exist or belongs strictly to a known lab run. If the object exists in a shared environment, choose a consistent new lab name instead of taking it over or deleting it.
 
-### Bước 1: bật guard trên cả hai Application
+### Step 1: Enable the Guard on Both Applications
 
-Qua nơi quản lý mỗi Application, thêm:
+Via each Application's authoritative management location, add:
 
 ```yaml
 spec:
@@ -175,20 +175,20 @@ spec:
       limit: 0
 ```
 
-Giữ automated sync tắt theo cấu hình đang dùng. Đoạn này không chứa toàn bộ Application và không được thay thế các field source/destination hiện có. `limit: 0` giúp một lượt thử lỗi không bị lặp tự động trong lab.
+Keep automated sync disabled per active configuration. This snippet does not contain the full Application and must not replace existing `source`/`destination` fields. `limit: 0` prevents a failing test run from automatically retrying in the lab.
 
-Đọc lại YAML của từng Application để xác nhận option và policy thực tế:
+Read back the YAML of each Application to confirm actual options and policy:
 
 ```sh
 argocd app get owner-a --argocd-context lab-argocd -o yaml
 argocd app get owner-b --argocd-context lab-argocd -o yaml
 ```
 
-Nếu Application được sinh từ nguồn quản lý khác, hoàn tất cấu hình ở nguồn đó trước khi thử. Không để một controller phía trên tự bật automation giữa bài.
+If Applications are generated from another management source, complete the configuration in that source before testing. Do not allow an upstream controller to re-enable automation mid-lesson.
 
-### Bước 2: Application A tạo resource trước
+### Step 2: Application A Creates the Resource First
 
-Trong thư mục A, tạo `settings.yaml`:
+In directory A, create `settings.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -201,7 +201,7 @@ data:
   message: value-from-a
 ```
 
-Commit/push, ghi lại revision A. Xem target manifests, destination và diff rồi sync đúng Application A:
+Commit/push and record revision A. Inspect target manifests, destination, and diff, then sync specifically Application A:
 
 ```sh
 argocd app get owner-a --argocd-context lab-argocd --refresh
@@ -211,17 +211,17 @@ argocd app sync owner-a --argocd-context lab-argocd
 argocd app get owner-a --argocd-context lab-argocd --show-operation
 ```
 
-Xác nhận operation thành công. Đọc live ConfigMap và ghi lại UID, data cùng tracking metadata:
+Confirm the operation succeeded. Read the live ConfigMap and record UID, data, and tracking metadata:
 
 ```sh
 kubectl --context lab-cluster -n ownership-lab get configmap shared-settings -o yaml
 ```
 
-Bằng chứng nền cần cho thấy object chứa dữ liệu A và được Argo CD nhận diện gắn với Application A theo tracking method thật của lab.
+Baseline evidence must show the object holds A's data and is recognized by Argo CD as attached to Application A under the lab's real tracking method.
 
-### Bước 3: Application B render cùng danh tính
+### Step 3: Application B Renders the Same Identity
 
-Trong thư mục B, tạo `settings.yaml`:
+In directory B, create `settings.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -234,9 +234,9 @@ data:
   message: value-from-b
 ```
 
-Commit/push, ghi lại revision B. Nội dung khác giúp dễ quan sát việc B có thực sự ghi đè hay không; bản thân vấn đề ownership không chỉ xuất hiện khi data khác.
+Commit/push and record revision B. Different data makes it easy to observe whether B actually overwrote anything; the ownership problem itself does not occur only when data differs.
 
-Refresh và xem B:
+Refresh and inspect B:
 
 ```sh
 argocd app get owner-b --argocd-context lab-argocd --refresh
@@ -244,11 +244,11 @@ argocd app manifests owner-b --argocd-context lab-argocd
 argocd app get owner-b --argocd-context lab-argocd -o yaml
 ```
 
-Kiểm tra điều kiện/cảnh báo shared liên quan đúng ConfigMap của A. Nếu chưa xuất hiện, xác minh destination và tracking, chờ/cập nhật quan sát theo cơ chế môi trường; không xóa metadata để ép tình huống.
+Check for the shared condition/warning referencing A's exact ConfigMap. If it has not appeared, verify destination and tracking, and wait/refresh observation per your environment mechanism; do not delete metadata to force the scenario.
 
-### Bước 4: thử sync B và đọc lỗi thật
+### Step 4: Attempt to Sync B and Read the Real Error
 
-Sau khi đã xác nhận option của B và warning tương ứng:
+After confirming B's option and the corresponding warning:
 
 ```sh
 argocd app sync owner-b --argocd-context lab-argocd
@@ -256,24 +256,24 @@ argocd app get owner-b --argocd-context lab-argocd --show-operation
 argocd app get owner-b --argocd-context lab-argocd -o yaml
 ```
 
-Lệnh sync dự kiến báo lỗi trong lượt lab. Không đặt nó trong một script vốn tự thử lại không giới hạn hoặc tự xóa môi trường khi gặp mã thoát khác không.
+The sync command is expected to error in this lab run. Do not place it inside a script that retries infinitely or tears down the environment on a non-zero exit code.
 
-Kỳ vọng operation B thất bại vì shared resource. Đọc message để phân biệt với lỗi repository, quyền Kubernetes hoặc schema; chỉ có kết quả Failed chưa đủ chứng minh guard đã hoạt động.
+Expect B's operation to fail due to the shared resource. Read the message to distinguish it from repository, Kubernetes permission, or schema errors; a `Failed` result alone is not enough proof the guard triggered.
 
-### Bước 5: kiểm tra A không bị B ghi đè
+### Step 5: Verify A Was Not Overwritten by B
 
 ```sh
 kubectl --context lab-cluster -n ownership-lab get configmap shared-settings -o yaml
 argocd app get owner-a --argocd-context lab-argocd --refresh
 ```
 
-Đối chiếu UID, data và tracking với trạng thái nền. Trong điều kiện lab đã kiểm soát, object cần vẫn là ConfigMap của A với dữ liệu A. Nếu data/tracking đã đổi, điều tra operation của cả hai Application và tác nhân khác trước khi tiếp tục.
+Compare UID, data, and tracking against baseline. Under controlled lab conditions, the object should still be A's ConfigMap with A's data. If data/tracking changed, investigate operations on both Applications and any other actors before continuing.
 
-Không mở rộng kết luận thành “Application B chưa bao giờ có thể tác động bất kỳ object nào”. Guard đang được kiểm chứng cho lần operation và trạng thái phát hiện cụ thể của bài; các thao tác cũ hoặc tác nhân khác vẫn cần được xem riêng.
+Do not generalize the conclusion to "Application B can never affect any object." The guard was verified for this lesson's specific operation and detected state; prior actions or other actors must still be checked separately.
 
-## 11. Sửa nguyên nhân bằng tên resource riêng và giữ guard
+## 11. Fixing the Root Cause with a Distinct Resource Name While Keeping the Guard
 
-Bài này không có nhu cầu dùng chung ConfigMap thật. Sửa manifest trong thư mục B thành:
+This lesson has no real need to share a ConfigMap. Edit the manifest in directory B to:
 
 ```yaml
 apiVersion: v1
@@ -286,9 +286,9 @@ data:
   message: value-from-b
 ```
 
-Nếu có consumer tham chiếu tên cũ, cập nhật tham chiếu đó trong cùng thiết kế thay đổi. Lab chỉ có ConfigMap nên không cần Deployment hoặc Service phụ thuộc.
+If consumers referenced the old name, update those references in the same change design. The lab has only a ConfigMap, so there is no dependent Deployment or Service.
 
-Commit/push revision C, giữ `FailOnSharedResource=true`, refresh và xem target B. Xác nhận B không còn khai báo `shared-settings`, rồi sync lại khi operation lỗi trước đã kết thúc:
+Commit/push revision C, keep `FailOnSharedResource=true`, refresh, and inspect B's target. Confirm B no longer declares `shared-settings`, then sync again once the previous failed operation has finished:
 
 ```sh
 argocd app get owner-b --argocd-context lab-argocd --refresh
@@ -298,70 +298,70 @@ argocd app get owner-b --argocd-context lab-argocd --show-operation
 kubectl --context lab-cluster -n ownership-lab get configmap shared-settings owner-b-settings -o yaml
 ```
 
-Kỳ vọng B tạo được object riêng, A tiếp tục có object cũ với dữ liệu/tracking của A. Cảnh báo shared của B cần được cập nhật phù hợp sau reconcile. Không tự xóa status conditions để làm màn hình hết cảnh báo.
+Expect B creates its own object while A continues holding the old object with A's data/tracking. B's shared warning should clear appropriately after reconciliation. Do not manually delete `status.conditions` to make warnings disappear from the screen.
 
-| Đối tượng | Application quản lý sau khi sửa |
+| Object | Managing Application After Fix |
 |---|---|
 | `ConfigMap/ownership-lab/shared-settings` | A |
 | `ConfigMap/ownership-lab/owner-b-settings` | B |
 
-Kết quả cho thấy hai Application có thể dùng chung namespace mà không tranh cùng object. Bài không cần tắt guard, sửa tracking trực tiếp hoặc phát operation prune để giải quyết lỗi tên trùng.
+The result demonstrates two Applications can share a namespace without fighting over the same object. The lesson required neither disabling the guard, editing tracking directly, nor issuing a prune operation to resolve a duplicate-name error.
 
-## 12. Nếu dữ liệu giống nhau thì vẫn cần một chủ sở hữu rõ
+## 12. Even When Data Matches, One Clear Owner Is Still Needed
 
-Có thể mở một lượt đọc hiểu bằng cách cho B khai báo cùng data với A, nhưng không cần thực hiện takeover để chứng minh. Nội dung bằng nhau chỉ giảm chênh lệch giá trị tại thời điểm đó; không giải quyết câu hỏi ai được đổi hoặc xóa resource sau này.
+You could walk through a thought experiment where B declares the exact same data as A, without performing a takeover to prove it. Identical contents only remove value drift at that moment; they do not solve who is allowed to modify or delete the resource later.
 
-Ví dụ, hôm nay cả hai cùng yêu cầu một giá trị, ngày mai A bỏ manifest còn B vẫn cần. Nếu quan hệ sở hữu không rõ, một thao tác prune hoặc đổi cấu hình có thể tạo tác động không như đội còn lại dự kiến.
+For example, today both request one value, and tomorrow A removes the manifest while B still needs it. If ownership is unclear, a prune or configuration change can cause impacts the other team did not anticipate.
 
-Nếu resource là thành phần dùng chung thực sự, chọn một Application nền tảng làm owner. Các Application consumer chỉ khai báo dependency/tham chiếu cần thiết. Nơi sở hữu phải có quy trình phát hành, tương thích và vòng đời phù hợp với tất cả consumer.
+If a resource is truly a shared component, designate one platform Application as the owner. Consumer Applications declare only necessary dependencies/references. The owning location must have release, compatibility, and lifecycle processes suitable for all consumers.
 
-Nếu hai consumer cần thay đổi độc lập, hai resource riêng có thể phù hợp hơn dù dữ liệu khởi đầu giống nhau. Ranh giới quản lý cần phản ánh vòng đời thay đổi, không chỉ cố gắng tránh warning bằng một tên khác.
+If two consumers must evolve independently, two separate resources may fit better even if starting data is identical. Management boundaries should reflect change lifecycles, not merely avoiding a warning with a different name.
 
-## 13. Bàn giao quyền quản lý là một thay đổi riêng
+## 13. Ownership Handoff Is a Separate Change
 
-Khi thật sự cần chuyển resource từ Application A sang B, lập kế hoạch ngoài lượt lab xung đột này. Những câu hỏi bắt buộc gồm:
+When you genuinely need to transfer a resource from Application A to B, plan it outside this conflict lab. Mandatory questions include:
 
-1. A có còn operation, retry hoặc automation có thể ghi/prune object không?
-2. Nguồn khai báo nào của A sẽ được cập nhật và policy giữ object trong giai đoạn bàn giao là gì?
-3. B sẽ dùng manifest/strategy nào, và field/data nào cần bảo toàn?
-4. Tracking được chuyển theo quy trình đã kiểm thử của đúng phiên bản bằng cách nào?
-5. Khi nào có thể xác nhận A đã ngừng quản lý, B đã nhận đúng và object không bị tái tạo ngoài ý định?
-6. Có consumer, dữ liệu hoặc finalizer nào chịu tác động không?
+1. Does A still have operations, retries, or automation that could write/prune the object?
+2. Which declaration source of A will be updated, and what is the object-retention policy during handoff?
+3. Which manifest/strategy will B use, and which fields/data must be preserved?
+4. How is tracking transferred using a tested procedure for your exact version?
+5. When can you verify A has stopped managing, B has taken over cleanly, and the object was not recreated unintentionally?
+6. Are any consumers, data, or finalizers affected?
 
-Chỉ xóa file khỏi A không đồng nghĩa quyền sở hữu tự biến mất: object live có thể vẫn mang tracking của A hoặc trở thành ứng viên prune. Chỉ thêm manifest vào B cũng chưa tạo một bàn giao hợp lệ khi guard vẫn nhận diện owner cũ.
+Merely deleting a file from A does not make ownership vanish automatically: the live object may still carry A's tracking or become a prune candidate. Merely adding a manifest to B also does not establish a valid handoff while the guard still detects the old owner.
 
-Không đưa ra một lệnh gỡ tracking hoặc tắt guard dùng chung cho mọi resource. Cách chuyển phải được thử nghiệm với vòng đời object, tracking method, automation và dữ liệu của môi trường. Trong giai đoạn chuyển, bảo đảm không có hai vòng đồng bộ cùng khẳng định trách nhiệm ngoài kế hoạch.
+Do not prescribe a single universal tracking-removal or guard-disable command for all resources. The transfer path must be tested with your environment's object lifecycle, tracking method, automation, and data. During transition, ensure no two sync loops assert responsibility outside the plan.
 
-Sau bàn giao, kiểm tra UID khi cần giữ object, dữ liệu, tracking, manifest đích của cả hai phía và khả năng phát hành lần tiếp theo. Đừng chỉ xem operation B thành công rồi xóa Application A có cascade mà chưa đánh giá tài nguyên còn lại.
+After handoff, verify UID when object preservation is required, data, tracking, target manifests on both sides, and readiness for the next release. Do not simply see B's operation succeed and cascade-delete Application A without evaluating remaining resources.
 
-## 14. Chẩn đoán khi guard không cho kết quả mong đợi
+## 14. Diagnosing When the Guard Does Not Behave as Expected
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| Option có trong Git nhưng operation vẫn ghi | Live Application, nguồn quản lý phía trên, sync options của operation và phiên bản |
-| Hai Application có warning nhưng chưa chặn | Guard có bật ở Application đang sync không, dữ liệu conditions đã được cập nhật chưa? |
-| Không thấy warning dù tên giống nhau | Cluster, group/kind, namespace thật, tracking và installation boundaries |
-| Warning chỉ ra owner bất ngờ | Metadata bị chart/operator/công cụ khác ghi, tên Application cũ hoặc cấu hình tracking khác dự kiến |
-| Sync B Failed vì lý do khác | Đọc message cụ thể, không gộp forbidden/render/schema thành lỗi shared |
-| Bỏ khai báo trùng mà warning còn | Xem revision đang được nhận, target render, conditions và reconcile; không sửa status thủ công |
-| Thay đổi liên tục giữa A và B | Dừng chuỗi operation ngoài ý định, đọc trạng thái hiện tại và giải quyết nguồn quản lý chồng lấn |
+| Option in Git yet operation still overwrites | Live Application, upstream management source, operation sync options, and version |
+| Both Applications show warning yet not blocked | Is the guard enabled on the Application being synced, and have conditions updated? |
+| No warning despite identical names | Cluster, group/kind, real namespace, tracking, and installation boundaries |
+| Warning points to an unexpected owner | Metadata written by another chart/operator/tool, old Application name, or unexpected tracking config |
+| Sync B `Failed` for another reason | Read exact message; do not lump forbidden/render/schema into shared error |
+| Removed duplicate declaration yet warning stays | Check recognized revision, rendered target, conditions, and reconcile; do not edit status manually |
+| Values flip back and forth between A and B | Stop unintended operations, read current state, and resolve overlapping management sources |
 
-Khi đang có thay đổi qua lại, thu thập revision/operation/timestamp trước khi chạy thêm thao tác. Tắt auto-sync của một phía cần được thực hiện đúng nơi quản lý; nó không tự hủy một operation đã chạy hoặc hoàn tác dữ liệu bị ghi trước đó.
+When back-and-forth changes are occurring, collect revisions/operations/timestamps before running more actions. Disabling auto-sync on one side must be done in the proper management location; it does not cancel an in-flight operation or undo previously written data.
 
-Nếu nghi tracking sai, giữ bằng chứng metadata và kiểm tra cấu hình hệ thống cùng những công cụ sử dụng label. Đổi tracking method toàn instance chỉ để giải quyết một resource cần được đánh giá rộng hơn phạm vi Application; bài này không yêu cầu thao tác đó.
+If suspecting broken tracking, keep metadata evidence and inspect system config alongside tools using labels. Switching tracking method instance-wide just to resolve one resource requires evaluation broader than one Application; this lesson does not require that action.
 
-Biên bản kết quả nên ghi resource đầy đủ, Application được nhận diện là owner, nguồn bị trùng, option thực tế, kết quả operation và cách sửa ranh giới. Một dòng “đã bỏ warning” không cho biết resource đã được giữ, chuyển quyền hay bị tạo lại.
+An outcome record should log the full resource, Application identified as owner, conflicting sources, effective options, operation result, and how boundaries were corrected. A line reading "warning cleared" does not tell whether the resource was kept, transferred, or recreated.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Hai Application có tên khác nhau và cùng namespace có thể tạo cùng ConfigMap không?
-2. Điều gì phân biệt cùng namespace với cùng quản lý một object?
-3. `FailOnSharedResource` cần được cấu hình ở Application nào để kiểm tra operation đang gửi?
-4. `SharedResourceWarning` khác gì `RepeatedResourceWarning` của nhiều source trong một Application?
-5. Vì sao managedFields không phải danh sách owner Application Argo CD?
-6. Nếu A bật guard nhưng B không bật, có thể kết luận toàn cluster đã có khóa sở hữu chung không?
-7. Vì sao xóa tracking metadata hoặc thêm Force/Replace không phải cách sửa mặc định?
-8. Trong lab, bằng chứng nào xác nhận B bị chặn và A chưa bị ghi đè?
-9. Trước khi chuyển resource từ A sang B, vì sao phải kiểm tra cả auto-sync và prune của A?
+1. Can two Applications with different names in the same namespace still collide on the same ConfigMap?
+2. What distinguishes sharing a namespace from co-managing a single object?
+3. On which Application must `FailOnSharedResource` be configured to check an outgoing operation?
+4. How does `SharedResourceWarning` differ from `RepeatedResourceWarning` for multiple sources in one Application?
+5. Why is `managedFields` not a list of Argo CD Application owners?
+6. If A enables the guard while B does not, can you conclude the whole cluster has a shared ownership lock?
+7. Why are deleting tracking metadata or adding `Force`/`Replace` not default fixes?
+8. In the lab, what evidence confirms B was blocked and A was not overwritten?
+9. Before transferring a resource from A to B, why must you check both A's auto-sync and prune settings?
 
-Tùy chọn này hữu ích nhất khi nó biến một va chạm thành tín hiệu buộc người vận hành làm rõ ranh giới quản lý. Kết quả cần đạt là một resource có nơi chịu trách nhiệm rõ ràng, nguồn khai báo phù hợp và vòng đời có thể kiểm chứng ở các lần triển khai tiếp theo.
+This option is most valuable when it turns a collision into a signal forcing operators to clarify management boundaries. The goal to reach is a resource with an unambiguous owner, appropriate declaration sources, and a lifecycle verifiable across subsequent deployments.

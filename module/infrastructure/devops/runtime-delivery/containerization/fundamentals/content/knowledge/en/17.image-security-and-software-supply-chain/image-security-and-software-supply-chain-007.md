@@ -1,83 +1,83 @@
-# SBOM và khả năng truy vết thành phần đã đóng gói
+# SBOMs and Traceability of Packaged Components
 
-Trong chương **An toàn image và nền tảng chuỗi cung ứng phần mềm**, module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Để bảo vệ image trong suốt vòng đời triển khai, nhóm vận hành cần biết chính xác những thành phần nào đã được đóng gói: hệ điều hành nền, package hệ thống, thư viện ngôn ngữ, binary, dependency trực tiếp và dependency bắc cầu.
+In the **Image Security and Software Supply Chain Fundamentals** chapter, the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. To protect images across the deployment lifecycle, operations teams must know precisely which components were packaged: the base OS, system packages, language libraries, binaries, direct dependencies, and transitive dependencies.
 
-**Software Bill of Materials (SBOM)** là bản kê có cấu trúc về các thành phần trong một phần mềm hoặc artifact. Với container, SBOM mô tả thành phần được phát hiện trong image hoặc trong một phạm vi build cụ thể. Nó hỗ trợ kiểm kê, phát hiện lỗ hổng, rà soát giấy phép, đánh giá ảnh hưởng khi có sự cố và truy vết từ một package tới các image đang được triển khai.
+A **Software Bill of Materials (SBOM)** is a structured inventory of components inside a piece of software or artifact. For containers, an SBOM describes components detected within an image or within a specific build scope. It supports inventory management, vulnerability detection, license review, incident impact analysis, and tracing from a package to deployed images.
 
-SBOM chỉ hữu ích khi được gắn chính xác với artifact mà nó mô tả. Một file SBOM có tên giống image nhưng không có digest, platform, thời điểm tạo và thông tin công cụ có thể bị dùng nhầm cho một phiên bản khác. Tag image có thể thay đổi; vì vậy, cần liên kết SBOM với digest bất biến của image manifest hoặc image index và lưu metadata đủ để tái lập nguồn gốc.
+An SBOM is useful only when accurately bound to the artifact it describes. An SBOM file sharing an image's name—without digest, platform, creation timestamp, and tool info—can be mistakenly matched to a different version. Image tags can change; therefore, bind SBOMs to the immutable digest of the image manifest or image index and store enough metadata to reconstruct provenance.
 
-## 1. SBOM giải quyết vấn đề gì?
+## 1. What Problems Does an SBOM Solve?
 
-Một image container có thể chứa nhiều thành phần được đóng gói qua nhiều bước:
+A container image can hold numerous components assembled across multiple steps:
 
-- Base image và các package hệ điều hành như libc, openssl, curl hoặc ca-certificates.
-- Package được cài bằng apt, apk, dnf hoặc package manager khác.
-- Thư viện ứng dụng như Maven/Gradle dependencies, npm packages, Python wheels hoặc NuGet packages.
-- Binary được biên dịch hoặc tải vào image.
-- Runtime, agent, plugin, công cụ giám sát và tiện ích hỗ trợ.
-- Thành phần được copy từ build stage sang final stage.
-- Các thành phần do nhà cung cấp image hoặc đội phát triển thêm vào.
+- The base image and OS packages such as `libc`, `openssl`, `curl`, or `ca-certificates`.
+- Packages installed via `apt`, `apk`, `dnf`, or other package managers.
+- Application libraries such as Maven/Gradle dependencies, npm packages, Python wheels, or NuGet packages.
+- Compiled binaries or downloaded executables inside the image.
+- Runtimes, agents, plugins, monitoring tools, and helper utilities.
+- Components copied from build stages into the final stage.
+- Components added by image vendors or development teams.
 
-Nếu chỉ nhìn Dockerfile, ta không thể luôn xác định chính xác những gì có trong image cuối. Base image có thể thay đổi, dependency có thể được resolve theo thời điểm build, package manager có thể cài dependency bắc cầu, và binary có thể được copy từ một build stage khác. SBOM cung cấp inventory để trả lời câu hỏi “artifact này chứa những thành phần nào?”.
+Looking at a Dockerfile alone cannot always reveal everything inside the final image. Base images can change, dependencies can resolve differently at build time, package managers pull transitive dependencies, and binaries may be copied from another build stage. An SBOM supplies the inventory to answer "which components does this artifact contain?".
 
-Các tình huống SBOM hỗ trợ:
+Scenarios supported by SBOMs:
 
-| Tình huống | Câu hỏi cần trả lời |
-| --- | --- |
-| Lỗ hổng mới được công bố | Image nào chứa package và version bị ảnh hưởng? |
-| Điều tra image production | Artifact đang chạy được build từ thành phần nào? |
-| Nâng cấp base image | Package hệ điều hành nào thay đổi giữa hai bản? |
-| Kiểm tra license | Thành phần nào có license hoặc nghĩa vụ phân phối cần rà soát? |
-| Đánh giá dependency | Package nào là dependency trực tiếp, package nào là dependency bắc cầu? |
-| Incident response | Các deployment nào đang dùng digest có thành phần bị xâm phạm? |
-| Audit chuỗi cung ứng | Có thể chứng minh SBOM gắn với đúng image và pipeline build không? |
+| Scenario | Question to Answer |
+|---|---|
+| Newly disclosed vulnerability | Which images contain the affected package and version? |
+| Investigating production images | Which components make up the running artifact? |
+| Base image upgrade | Which OS packages changed between two versions? |
+| License review | Which components carry licenses or distribution obligations requiring review? |
+| Dependency assessment | Which packages are direct dependencies and which are transitive? |
+| Incident response | Which deployments are running a digest containing a compromised component? |
+| Supply chain audit | Can the SBOM be proven bound to the right image and build pipeline? |
 
-SBOM làm cho inventory có thể đọc và xử lý tự động. Nó không tự chứng minh image an toàn, không thay thế kiểm thử bảo mật và không bảo đảm mọi thành phần đều được phát hiện.
+SBOMs make inventories machine-readable and automatable. They do not by themselves prove an image is secure, replace security testing, or guarantee every single component was detected.
 
-## 2. SBOM mô tả những thông tin nào?
+## 2. What Information Does an SBOM Describe?
 
-Một SBOM tốt thường có hai nhóm dữ liệu: metadata của tài liệu và thông tin từng thành phần.
+A good SBOM generally holds two categories of data: document metadata and per-component information.
 
-### Metadata của tài liệu
+### Document Metadata
 
-Metadata giúp nhận diện bản SBOM và phạm vi mà nó mô tả:
+Metadata identifies the SBOM document and the scope it describes:
 
-- Tên và phiên bản tài liệu SBOM.
-- Chuẩn và phiên bản định dạng.
-- Thời điểm tạo.
-- Công cụ hoặc tổ chức tạo.
-- Thành phần gốc (root component) hoặc artifact được mô tả.
-- Image repository, tag tham khảo và digest.
-- Platform/architecture nếu image đa kiến trúc.
-- Build/source revision hoặc provenance reference nếu có.
-- Phạm vi kiểm kê: final image, build environment, source project hay một tập file.
+- SBOM document name and version.
+- Format standard and specification version.
+- Creation timestamp.
+- Generating tool or organization.
+- Root component or described artifact.
+- Image repository, reference tag, and digest.
+- Platform/architecture for multi-architecture images.
+- Build/source revision or provenance reference if available.
+- Inventory scope: final image, build environment, source project, or a set of files.
 
-### Thông tin của component
+### Component Information
 
-Một component có thể chứa:
+Each component may include:
 
-| Trường | Mục đích |
-| --- | --- |
-| Name | Tên package hoặc thành phần |
-| Version | Phiên bản được phát hiện |
-| Supplier/Publisher | Nhà cung cấp hoặc đơn vị phát hành nếu biết |
-| Package URL (PURL) | Định danh package theo hệ sinh thái |
-| CPE | Định danh sản phẩm theo Common Platform Enumeration nếu ánh xạ được |
-| Hash/checksum | Dấu vân tay nội dung của package hoặc file |
-| License | License khai báo hoặc được phát hiện |
-| External references | Liên kết tới trang dự án, advisory, VCS hoặc tài liệu |
-| Dependency relationships | Quan hệ phụ thuộc giữa các thành phần |
-| Scope/type | Loại component như application, library, framework, OS package hoặc file |
+| Field | Purpose |
+|---|---|
+| Name | Package or component name |
+| Version | Detected version |
+| Supplier/Publisher | Vendor or issuing entity if known |
+| Package URL (PURL) | Ecosystem-specific package identifier |
+| CPE | Product identifier under Common Platform Enumeration if mappable |
+| Hash/checksum | Content fingerprint of the package or file |
+| License | Declared or detected license |
+| External references | Links to project pages, advisories, VCS, or docs |
+| Dependency relationships | Dependency graph between components |
+| Scope/type | Component type such as application, library, framework, OS package, or file |
 
-Không phải mọi scanner đều tìm được đầy đủ mọi trường. Ví dụ, một binary tĩnh có thể được phát hiện theo file và hash nhưng không có package manager metadata, supplier hoặc license đáng tin cậy. SBOM cần thể hiện rõ phần dữ liệu không biết hoặc chưa xác định, thay vì tự suy diễn thành thông tin chắc chắn.
+Not every scanner populates every field. For example, a static binary may be detected by file and hash without reliable package manager metadata, supplier, or license. SBOMs should clearly surface unknown or undetermined fields rather than guessing uncertain values.
 
-## 3. Định danh package: tên và version đôi khi chưa đủ
+## 3. Package Identification: Name and Version Are Sometimes Insufficient
 
-Tên package có thể trùng giữa các hệ sinh thái. Ví dụ commons-io trong Maven và package có tên tương tự trong một registry khác không nhất thiết là cùng component. Version cũng có thể dùng quy ước khác nhau giữa distro package và upstream project.
+Package names can collide across ecosystems. For example, `commons-io` in Maven and a similarly named package in another registry are not necessarily the same component. Versioning conventions can also differ between distro packages and upstream projects.
 
-**Package URL (PURL)** cung cấp định danh có cấu trúc gồm loại hệ sinh thái, namespace, tên, version và có thể có qualifier/subpath.
+**Package URL (PURL)** offers a structured identifier comprising ecosystem type, namespace, name, version, and optional qualifiers/subpaths.
 
-Ví dụ minh họa:
+Illustrative examples:
 
 ~~~text
 pkg:maven/org.apache.commons/commons-io@2.16.1
@@ -87,60 +87,60 @@ pkg:deb/debian/openssl@3.0.14-1~deb12u1
 pkg:apk/alpine/openssl@3.3.2-r0
 ~~~
 
-PURL giúp công cụ quản lý package phân biệt component theo ecosystem. Khi truy vết, cần dùng cả loại package và version, không chỉ tìm một chuỗi tên.
+PURLs help package tools disambiguate components by ecosystem. When tracing, match using both package type and version rather than searching a bare name string.
 
-CPE thường được dùng trong cơ sở dữ liệu lỗ hổng và công cụ quản lý tài sản. Việc ánh xạ package sang CPE đôi khi không chính xác hoặc không tồn tại, đặc biệt với package distro đã backport bản vá. Nên lưu PURL và các định danh khác khi có, đồng thời xem xét advisory chính thức của nhà phân phối.
+CPEs are often used in vulnerability databases and asset managers. Mapping packages to CPEs can be imprecise or unavailable, especially for distro packages with backported patches. Store PURLs and other identifiers where available, and review official distributor advisories.
 
-### Version của distro có thể khác version upstream
+### Distro Versions Can Differ from Upstream Versions
 
-Linux distribution có thể backport bản vá bảo mật vào package mà không đổi version upstream theo cách người dùng mong đợi. Ví dụ version package Debian có thể thêm revision hoặc suffix riêng. Một scanner chỉ so sánh chuỗi version upstream có thể báo sai trạng thái ảnh hưởng.
+Linux distributions can backport security fixes without altering upstream version prefixes the way users expect. For instance, Debian package versions append custom revisions or suffixes. Scanners comparing raw upstream strings may misreport impact status.
 
-Khi đánh giá CVE, cần xem:
+When evaluating a CVE, examine:
 
-- Package ecosystem và distro.
-- Version đầy đủ bao gồm release/revision.
-- Advisory của nhà phân phối.
-- Patch status và changelog.
-- Cấu hình hoặc module bị ảnh hưởng.
-- VEX statement nếu tổ chức có phát hành.
+- Package ecosystem and distribution.
+- Full version including release/revision.
+- Distributor advisories.
+- Patch status and changelogs.
+- Affected configurations or modules.
+- VEX statements if published by the organization.
 
-SBOM cung cấp danh tính và version để bắt đầu điều tra; nó không tự quyết định package có bị khai thác trong workload cụ thể hay không.
+An SBOM provides identity and version to start an investigation; it does not determine on its own whether a package is exploitable in a specific workload.
 
-## 4. Hai định dạng phổ biến: SPDX và CycloneDX
+## 4. Two Common Formats: SPDX and CycloneDX
 
-SPDX và CycloneDX là hai chuẩn SBOM phổ biến. Cả hai đều hỗ trợ biểu diễn thành phần, metadata và quan hệ, nhưng có cấu trúc, thuật ngữ và hệ sinh thái công cụ khác nhau.
+SPDX and CycloneDX are two widely adopted SBOM standards. Both represent components, metadata, and relationships, though they differ in structure, terminology, and tool ecosystems.
 
-| Tiêu chí | SPDX | CycloneDX |
-| --- | --- | --- |
-| Định hướng | Chuẩn mô tả component, package, file và license; được dùng rộng trong compliance và supply chain | Chuẩn BOM cho software/hardware/service và use case bảo mật chuỗi cung ứng |
-| Metadata | Document creation info, namespace, creators | BOM metadata, timestamp, tools, authors, component gốc |
-| Thành phần | Packages, files, snippets và external references | Components, services, hashes, licenses, properties |
-| Quan hệ | SPDX relationships giữa package/file/document | Dependency graph và bom-ref |
-| License | License identifiers và expressions có cấu trúc | License objects và expression |
-| Định dạng trao đổi | Tag-value, JSON, YAML, RDF/XML tùy phiên bản/tool | JSON và XML tùy phiên bản/tool |
-| Use case | Inventory, license compliance, provenance và package/file traceability | Inventory, dependency graph, security analysis, VEX và supply-chain workflows |
+| Criterion | SPDX | CycloneDX |
+|---|---|---|
+| Focus | Standard describing components, packages, files, and licenses; widely used in compliance and supply chain | BOM standard for software/hardware/services and supply chain security workflows |
+| Metadata | Document creation info, namespace, creators | BOM metadata, timestamp, tools, authors, root component |
+| Components | Packages, files, snippets, and external references | Components, services, hashes, licenses, properties |
+| Relationships | SPDX relationships across packages/files/documents | Dependency graph and `bom-ref` |
+| Licenses | Structured license identifiers and expressions | License objects and expressions |
+| Interchange formats | Tag-value, JSON, YAML, RDF/XML depending on version/tool | JSON and XML depending on version/tool |
+| Use cases | Inventory, license compliance, provenance, and package/file traceability | Inventory, dependency graphs, security analysis, VEX, and supply-chain workflows |
 
-Không có định dạng nào tự động bảo đảm SBOM đầy đủ. Chất lượng phụ thuộc dữ liệu nguồn, cách scanner phát hiện package, cấu hình build, phạm vi scan và cách pipeline liên kết tài liệu với artifact.
+Neither format automatically guarantees a complete SBOM. Quality depends on source data, scanner detection capabilities, build configuration, scan scope, and how the pipeline links the document to the artifact.
 
-### Chọn định dạng theo hệ thống sử dụng
+### Choosing a Format Based on Your System
 
-- Chọn SPDX khi tổ chức đã có quy trình license compliance hoặc hệ thống yêu cầu SPDX.
-- Chọn CycloneDX khi pipeline và công cụ security đã hỗ trợ component/dependency graph, vulnerability analysis hoặc VEX theo CycloneDX.
-- Nếu cần nhiều định dạng, tạo từ cùng một inventory có kiểm soát và lưu metadata để đối chiếu.
-- Không chỉnh sửa thủ công một bản SBOM rồi tiếp tục coi nó là output nguyên bản của scanner; mọi biến đổi nên được ghi nhận.
+- Choose SPDX when your organization already has license compliance workflows or systems requiring SPDX.
+- Choose CycloneDX when pipelines and security tools already support CycloneDX component/dependency graphs, vulnerability analysis, or VEX.
+- If multiple formats are needed, generate them from a single controlled inventory and retain metadata for cross-checking.
+- Never manually edit an SBOM and keep treating it as raw scanner output; any transformations should be documented.
 
-## 5. SBOM cho source project, build và final image
+## 5. SBOMs for Source Projects, Builds, and Final Images
 
-Cần phân biệt SBOM của source project với SBOM của image cuối cùng.
+Distinguish source project SBOMs from final image SBOMs.
 
-| Phạm vi | Thành phần có thể bao gồm | Mục đích |
-| --- | --- | --- |
-| Source SBOM | Dependency khai báo trong manifest, lockfile, source package | Review dependency và license ở cấp mã nguồn |
-| Build SBOM | Build tool, compiler, plugin, dependency build-time và toolchain | Truy vết môi trường tạo artifact |
-| Final image SBOM | Package và file thực sự có trong image được phân phối | Kiểm kê artifact triển khai |
-| Runtime inventory | Thành phần đang được nạp hoặc cài thêm trong lúc chạy | Bổ sung góc nhìn runtime khi ứng dụng tải plugin/dynamic module |
+| Scope | Components Potentially Included | Purpose |
+|---|---|---|
+| Source SBOM | Dependencies declared in manifests, lockfiles, source packages | Source-level dependency and license review |
+| Build SBOM | Build tools, compilers, plugins, build-time dependencies, and toolchains | Traceability of the build environment |
+| Final image SBOM | Packages and files actually inside the distributed image | Inventory of the deployable artifact |
+| Runtime inventory | Components loaded or added dynamically while running | Complements static view when apps load plugins/dynamic modules |
 
-Ví dụ Dockerfile multi-stage:
+Multi-stage Dockerfile example:
 
 ~~~dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -156,68 +156,68 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/orders.jar"]
 ~~~
 
-Final image không nhất thiết chứa Maven, compiler hoặc toàn bộ build dependencies. SBOM tạo từ source project có thể liệt kê nhiều dependency không được đóng gói vào final image; ngược lại, final image có thể chứa package hệ điều hành hoặc binary không xuất hiện trong lockfile của ứng dụng.
+The final image does not necessarily contain Maven, compilers, or all build dependencies. An SBOM generated from the source project may list many dependencies absent from the final image; conversely, the final image may contain OS packages or binaries absent from the application's lockfile.
 
-Đối với mục tiêu kiểm soát image production, cần tạo SBOM từ **final image artifact**. Có thể bổ sung source/build SBOM để truy vết toàn bộ chuỗi tạo artifact, nhưng phải ghi rõ phạm vi của từng tài liệu.
+For production image governance, generate SBOMs from the **final image artifact**. You can supplement with source/build SBOMs for full end-to-end traceability, provided the scope of each document is clearly labeled.
 
-## 6. Layer và filesystem ảnh hưởng thế nào tới SBOM?
+## 6. How Layers and Filesystems Affect SBOMs
 
-OCI image được tạo từ manifest/config và các filesystem layer. Khi container chạy, runtime trình bày filesystem đã hợp nhất. SBOM scanner thường kiểm tra filesystem cuối cùng và các metadata/package database có thể đọc được.
+An OCI image consists of a manifest/config and filesystem layers. When a container runs, the runtime presents a merged filesystem. SBOM scanners usually inspect the final merged filesystem and readable metadata/package databases.
 
-Một số điểm cần lưu ý:
+Key caveats:
 
-- Package được cài trong layer trước và bị gỡ ở layer sau có thể không còn xuất hiện trong filesystem hợp nhất, nhưng bytes của layer cũ vẫn có thể nằm trong image blob.
-- Package manager database có thể không phản ánh binary được copy thủ công hoặc thư viện được nhúng tĩnh.
-- Một file có thể được thay thế bằng file khác mà tên package không đổi.
-- Multi-stage build có thể chỉ copy binary cuối cùng; scanner cần phân tích binary đó để nhận diện thư viện nhúng.
-- Layer cache và build context không đồng nghĩa với nội dung image cuối cùng.
-- Image distroless hoặc scratch có thể không chứa package database, nên cần scanner hỗ trợ phân tích file/binary và nguồn build.
+- A package installed in an earlier layer and removed in a later layer may disappear from the merged filesystem, yet bytes from the old layer still reside in image blobs.
+- Package manager databases may not reflect manually copied binaries or statically linked libraries.
+- A file can be overwritten without changing package metadata.
+- Multi-stage builds may copy only the final binary; scanners must analyze that binary to detect embedded libraries.
+- Layer caches and build contexts do not equal final image contents.
+- Distroless or `scratch` images may lack package databases, requiring scanners capable of file/binary analysis and build-source inspection.
 
-Do đó, cần biết scanner đang báo cáo inventory của merged filesystem, package database, file-level components hay một tổ hợp các nguồn. Không nên giả định SBOM liệt kê mọi byte trong mọi layer hoặc mọi thư viện đã được link tĩnh.
+Know whether your scanner reports an inventory of the merged filesystem, package databases, file-level components, or a combination. Never assume an SBOM lists every byte in every layer or every statically linked library.
 
-Với image nhạy cảm, nên lưu cả digest của manifest/index và thông tin platform. Nếu cần truy vết layer cụ thể, lưu thêm layer digests từ image manifest/config và kết quả phân tích tương ứng.
+For sensitive images, record both manifest/index digests and platform info. When layer-level traceability is needed, also store layer digests from the image manifest/config and corresponding analysis outputs.
 
-## 7. Liên kết SBOM với image bằng digest
+## 7. Binding an SBOM to an Image via Digest
 
-Tag như orders-api:1.4 là tên tham chiếu có thể được cập nhật để trỏ tới nội dung khác. Digest là định danh nội dung dựa trên hash của manifest hoặc image index.
+A tag like `orders-api:1.4` is a reference name that can be updated to point to different content. A digest is a content identifier derived from the hash of the manifest or image index.
 
-Ví dụ tham chiếu bất biến:
+Immutable reference example:
 
 ~~~text
 registry.example.com/team/orders-api@sha256:0123456789abcdef...
 ~~~
 
-Khi tạo SBOM, nên ghi nhận tối thiểu:
+When generating an SBOM, record at minimum:
 
 - Registry/repository.
-- Image manifest digest hoặc image index digest.
-- Platform/architecture tương ứng.
-- Tag tại thời điểm build như metadata tham khảo.
-- Image config/layer digests nếu pipeline cần truy vết sâu.
-- Source revision và build identifier.
-- Thời điểm scan và phiên bản scanner.
+- Image manifest digest or image index digest.
+- Corresponding platform/architecture.
+- Tag at build time as reference metadata.
+- Image config/layer digests if pipeline policy requires deep traceability.
+- Source revision and build identifier.
+- Scan timestamp and scanner version.
 
-Không chỉ đặt tên file orders-api-1.4.sbom.json. Nếu tag 1.4 được push lại, file đó có thể không còn mô tả artifact hiện tại. Nên đặt tên hoặc metadata theo digest để giảm nguy cơ gắn nhầm.
+Do not name files simply `orders-api-1.4.sbom.json`. If tag `1.4` is re-pushed, that file may no longer describe the current artifact. Use digests in filenames or metadata to prevent mismatching.
 
-### Image đa kiến trúc
+### Multi-Architecture Images
 
-Một tag có thể trỏ tới OCI image index chứa nhiều manifest con, ví dụ linux/amd64 và linux/arm64. Các platform có thể khác package, binary, dependency hoặc version do build riêng.
+A tag can point to an OCI image index containing multiple child manifests, such as `linux/amd64` and `linux/arm64`. Platforms can differ in packages, binaries, dependencies, or versions due to separate builds.
 
-Vì vậy:
+Therefore:
 
-1. Ghi nhận digest của index.
-2. Ghi nhận digest manifest của từng platform.
-3. Tạo hoặc lưu SBOM tương ứng cho từng platform.
-4. Liên kết các SBOM platform với index/attestation cấp cao hơn.
-5. Khi triển khai, xác định platform thực tế đang chạy.
+1. Record the index digest.
+2. Record each platform's manifest digest.
+3. Generate or store a corresponding SBOM per platform.
+4. Link platform SBOMs to the top-level index/attestation.
+5. At deployment, identify the actual platform running.
 
-Một SBOM của linux/amd64 không tự đại diện đầy đủ cho linux/arm64.
+An SBOM for `linux/amd64` does not automatically represent `linux/arm64` completely.
 
-## 8. Tạo SBOM từ image bằng Syft
+## 8. Generating an Image SBOM with Syft
 
-Syft là công cụ có thể phát hiện package và component từ image, filesystem hoặc source directory, sau đó xuất ra nhiều định dạng SBOM.
+Syft detects packages and components from images, filesystems, or source directories and outputs multiple SBOM formats.
 
-Ví dụ tạo SBOM CycloneDX từ image local:
+Example generating a CycloneDX SBOM from an image:
 
 ~~~bash
 syft registry.example.com/team/orders-api:1.4 \
@@ -225,7 +225,7 @@ syft registry.example.com/team/orders-api:1.4 \
   > orders-api-1.4.cdx.json
 ~~~
 
-Ví dụ xuất SPDX JSON:
+Example outputting SPDX JSON:
 
 ~~~bash
 syft registry.example.com/team/orders-api:1.4 \
@@ -233,7 +233,7 @@ syft registry.example.com/team/orders-api:1.4 \
   > orders-api-1.4.spdx.json
 ~~~
 
-Với image đã được push, nên scan theo digest:
+For pushed images, scan by digest:
 
 ~~~bash
 syft registry.example.com/team/orders-api@sha256:IMAGE_DIGEST \
@@ -241,20 +241,20 @@ syft registry.example.com/team/orders-api@sha256:IMAGE_DIGEST \
   > orders-api-IMAGE_DIGEST.cdx.json
 ~~~
 
-Các chuỗi IMAGE_DIGEST là placeholder, cần thay bằng digest thực tế. Syft có thể đọc image từ registry hoặc Docker daemon tùy nguồn được chỉ định và cấu hình xác thực.
+`IMAGE_DIGEST` strings are placeholders and must be replaced with real digests. Syft can read images from registries or the Docker daemon depending on the target syntax and authentication config.
 
-Có thể kiểm tra nhanh file đầu ra:
+Quickly verify the output file:
 
 ~~~bash
 test -s orders-api-IMAGE_DIGEST.cdx.json
 head -n 20 orders-api-IMAGE_DIGEST.cdx.json
 ~~~
 
-Khi triển khai pipeline, cần pin phiên bản Syft, lưu log và kiểm tra exit code. Không nên dùng scanner mới nhất một cách không kiểm soát trong mỗi lần build nếu cần khả năng tái lập kết quả.
+In pipelines, pin the Syft version, capture logs, and check exit codes. Avoid pulling whatever latest scanner version exists on every build if reproducible results are required.
 
-## 9. Tạo SBOM ngay trong quy trình build
+## 9. Generating SBOMs Directly in the Build Process
 
-BuildKit và Docker Buildx có thể tạo SBOM attestation trong quá trình build. Ví dụ:
+BuildKit and Docker Buildx can produce SBOM attestations during builds. Example:
 
 ~~~bash
 docker buildx build \
@@ -266,26 +266,26 @@ docker buildx build \
   .
 ~~~
 
-Tùy phiên bản Buildx/BuildKit, registry và cấu hình builder, cách tạo, lưu và truy xuất attestation có thể khác nhau. Hãy xác nhận registry giữ lại attestation manifests/referrers và công cụ triển khai có thể đọc chúng.
+Depending on Buildx/BuildKit version, registry, and builder setup, how attestations are generated, stored, and fetched can vary. Confirm the registry retains attestation manifests/referrers and deployment tools can read them.
 
-Build-time SBOM có ưu điểm gắn với quá trình tạo image và có thể được phát hành cùng provenance. Tuy nhiên, vẫn cần kiểm tra phạm vi scanner và từng platform, nhất là với binary được copy, package cài qua script hoặc dependency nhúng tĩnh.
+Build-time SBOMs tie directly into image creation and can ship alongside provenance. Still verify scanner coverage and per-platform outputs, particularly for copied binaries, script-installed packages, or statically linked dependencies.
 
-Một pipeline có thể kết hợp:
+A pipeline can combine:
 
-1. Build image từ source revision đã xác định.
-2. Tạo SBOM cho final image.
-3. Tạo provenance/attestation ghi nhận builder và build inputs.
-4. Scan image và SBOM.
-5. Áp dụng policy cho vulnerability/license.
-6. Ký image và/hoặc ký attestation.
-7. Push artifact cùng metadata.
-8. Triển khai theo digest đã được phê duyệt.
+1. Build the image from a defined source revision.
+2. Generate an SBOM for the final image.
+3. Generate provenance/attestations recording the builder and build inputs.
+4. Scan the image and SBOM.
+5. Enforce vulnerability/license policies.
+6. Sign the image and/or attestations.
+7. Push artifacts along with metadata.
+8. Deploy by approved digest.
 
-SBOM, provenance và chữ ký có vai trò khác nhau: SBOM mô tả thành phần; provenance mô tả cách artifact được tạo; chữ ký giúp xác minh nguồn phát hành và tính toàn vẹn của đối tượng được ký.
+SBOMs, provenance, and signatures serve distinct roles: an SBOM describes components; provenance describes how the artifact was created; signatures verify publisher identity and integrity of the signed object.
 
-## 10. Ví dụ pipeline CI tạo và lưu SBOM
+## 10. Example CI Pipeline Generating and Storing SBOMs
 
-Một pipeline đơn giản có thể thực hiện build, scan và lưu artifact:
+A simple pipeline can build, scan, and save artifacts:
 
 ~~~bash
 set -euo pipefail
@@ -310,9 +310,9 @@ grype "$DIGEST_REF" \
 sha256sum sbom.cdx.json > sbom.cdx.json.sha256
 ~~~
 
-Đây là skeleton minh họa. Pipeline thực tế phải lấy IMAGE_DIGEST từ output/push metadata của Buildx hoặc registry, không tự ghép một giá trị chưa xác minh. Nếu scan theo tag trước khi lấy digest, cần xác nhận tag vẫn trỏ tới đúng artifact vừa build.
+This is an illustrative skeleton. Production pipelines must obtain `IMAGE_DIGEST` from Buildx push metadata or the registry, never constructing unverified values. If scanning a tag before resolving the digest, confirm the tag still points to the newly built artifact.
 
-Nên lưu cùng build record:
+Store alongside the build record:
 
 ~~~text
 image=registry.example.com/team/orders-api
@@ -327,39 +327,39 @@ sbom_sha256=<checksum>
 scan_time=<timestamp>
 ~~~
 
-Các trường trong ví dụ là metadata minh họa. Hệ thống phát hành cần lấy giá trị thực từ pipeline, registry và scanner.
+Fields in this example are illustrative metadata. Release systems must capture real values from pipelines, registries, and scanners.
 
-## 11. SBOM attestation và chữ ký
+## 11. SBOM Attestations and Signatures
 
-Một SBOM lưu dưới dạng file rời có thể bị tách khỏi image hoặc bị thay thế. Để tăng độ tin cậy, có thể phát hành SBOM như một attestation liên kết với digest của image và ký attestation.
+An SBOM stored as a loose file can become separated from the image or tampered with. To increase trust, publish the SBOM as an attestation bound to the image digest and sign the attestation.
 
-Một attestation nên cho phép người nhận kiểm tra:
+An attestation should let consumers verify:
 
-- Subject digest: artifact nào được mô tả.
-- Predicate type: nội dung attestation là SBOM theo chuẩn nào.
+- Subject digest: which artifact is described.
+- Predicate type: which SBOM standard the attestation payload uses.
 - Generator/tool identity.
-- Thời điểm và build context.
-- Chữ ký và danh tính issuer/workload identity.
-- Quan hệ tới source revision và provenance nếu có.
+- Creation timestamp and build context.
+- Signature and issuer/workload identity.
+- Links to source revision and provenance if present.
 
-Với hệ sinh thái Sigstore/cosign, tổ chức có thể ký artifact hoặc phát hành attestation theo policy. Cú pháp và loại predicate phụ thuộc công cụ, phiên bản và chuẩn mà hệ thống tiêu thụ hỗ trợ. Điều quan trọng là verifier phải kiểm tra subject digest và identity được phép phát hành.
+With the Sigstore/cosign ecosystem, organizations can sign artifacts or publish attestations per policy. Exact syntax and predicate types depend on tools, versions, and standards supported by downstream consumers. Critically, verifiers must check the subject digest and authorized issuer identity.
 
-Không nên coi chữ ký hợp lệ là bằng chứng SBOM chính xác tuyệt đối. Chữ ký chứng minh dữ liệu attestation không bị thay đổi kể từ khi ký và gắn với signer được xác minh; chất lượng inventory vẫn phụ thuộc quá trình tạo SBOM.
+Do not treat a valid signature as proof that the SBOM is 100% accurate. A signature proves attestation data has not changed since signing and came from a verified signer; inventory quality still relies on the SBOM generation process.
 
-## 12. Đọc và sử dụng SBOM trong điều tra lỗ hổng
+## 12. Reading and Using SBOMs in Vulnerability Investigations
 
-Khi một CVE mới được công bố, quy trình truy vết có thể bắt đầu từ package bị ảnh hưởng:
+When a new CVE is disclosed, tracing can start from the affected package:
 
-1. Xác định package name, ecosystem, version và advisory.
-2. Tìm PURL/CPE hoặc định danh package phù hợp.
-3. Tra cứu SBOM trong kho artifact.
-4. Xác định image digest và platform chứa component.
-5. Tra cứu deployment inventory để biết host/cluster nào đang chạy digest đó.
-6. Đối chiếu version với advisory của vendor và VEX.
-7. Quyết định rebuild, upgrade, mitigate hoặc chấp nhận rủi ro có thời hạn.
-8. Xác minh digest mới đã được triển khai và digest cũ đã được thay thế.
+1. Determine exact package name, ecosystem, version, and advisory.
+2. Identify the matching PURL/CPE or package identifier.
+3. Query SBOMs in the artifact repository.
+4. Identify image digests and platforms containing the component.
+5. Query deployment inventories to find which hosts/clusters run those digests.
+6. Cross-check versions against vendor advisories and VEX.
+7. Decide whether to rebuild, upgrade, mitigate, or grant a time-bound risk exception.
+8. Verify the new digest is deployed and old digests are replaced.
 
-Ví dụ truy vấn logic:
+Logical query example:
 
 ~~~sql
 SELECT image_digest, repository, platform, environment
@@ -368,145 +368,145 @@ JOIN sbom_components USING (image_digest)
 WHERE purl = 'pkg:deb/debian/openssl@3.0.14-1~deb12u1';
 ~~~
 
-Đây là SQL minh họa cho một kho dữ liệu inventory do tổ chức xây dựng. Cấu trúc thực tế có thể khác nhau; cần lưu mapping từ digest tới component và deployment.
+This is illustrative SQL for an organization-built inventory store. Actual schemas differ; maintain mappings from digests to components and deployments.
 
-SBOM không tự cho biết image đang chạy ở đâu. Cần kết hợp với inventory từ registry, orchestrator, deployment controller hoặc hệ thống asset management.
+An SBOM alone does not tell you where an image is running. Combine it with inventories from registries, orchestrators, deployment controllers, or asset management systems.
 
-## 13. SBOM và vulnerability scanning là hai việc liên quan nhưng khác nhau
+## 13. SBOMs and Vulnerability Scanning Are Related Yet Distinct
 
-SBOM là inventory. Vulnerability scanner đối chiếu component/version với advisory và cơ sở dữ liệu lỗ hổng để phát hiện khả năng bị ảnh hưởng.
+An SBOM is an inventory. Vulnerability scanners match components/versions against advisories and vulnerability databases to uncover potential exposure.
 
-| Công việc | Đầu vào | Kết quả |
-| --- | --- | --- |
-| SBOM generation | Image/source/filesystem | Danh sách component và quan hệ |
-| Vulnerability scan | SBOM hoặc image + vulnerability database | Các finding có thể bị ảnh hưởng |
-| VEX assessment | Finding, configuration và trạng thái sản phẩm | Kết luận affected/not affected/fixed/under investigation |
-| Policy evaluation | Findings, severity, exploitability, exception | Quyết định pass/fail hoặc yêu cầu xử lý |
-| Deployment inventory | Image digest và runtime/orchestrator data | Nơi artifact đang được sử dụng |
+| Activity | Inputs | Outputs |
+|---|---|---|
+| SBOM generation | Image/source/filesystem | Component list and relationships |
+| Vulnerability scan | SBOM or image + vulnerability database | Potentially affected findings |
+| VEX assessment | Findings, configurations, product state | Conclusions: affected/not affected/fixed/under investigation |
+| Policy evaluation | Findings, severity, exploitability, exceptions | Pass/fail gates or remediation requirements |
+| Deployment inventory | Image digests and runtime/orchestrator data | Where artifacts are actively running |
 
-Một component có CVE không đồng nghĩa ứng dụng chắc chắn khai thác được lỗ hổng đó. Có thể package không được gọi, feature bị tắt, bản distro đã backport patch hoặc cấu hình không thuộc điều kiện bị ảnh hưởng. Ngược lại, scanner có thể bỏ sót binary không có metadata package.
+A component having a CVE does not mean the application can definitely be exploited. The package may never be invoked, the feature may be disabled, the distro may have backported a patch, or conditions may not apply. Conversely, scanners can miss binaries lacking package metadata.
 
-Cần xem advisory của nhà cung cấp, phiên bản thực tế, cách sử dụng component, khả năng khai thác và VEX trước khi đưa ra quyết định.
+Check vendor advisories, actual versions, component usage, exploitability, and VEX before making decisions.
 
-## 14. VEX bổ sung ngữ cảnh cho SBOM
+## 14. VEX Adds Context to SBOMs
 
-Vulnerability Exploitability eXchange (VEX) cung cấp thông tin về trạng thái ảnh hưởng của một sản phẩm đối với một vulnerability cụ thể. VEX có thể giúp giải thích vì sao một CVE được phát hiện nhưng không ảnh hưởng tới artifact trong điều kiện đã đánh giá.
+Vulnerability Exploitability eXchange (VEX) communicates a product's impact status regarding a specific vulnerability. VEX explains why a detected CVE does not affect an artifact under evaluated conditions.
 
-Các trạng thái thường gặp trong mô hình VEX gồm:
+Common VEX statuses include:
 
-- **affected:** sản phẩm bị ảnh hưởng.
-- **not_affected:** sản phẩm không bị ảnh hưởng theo lý do được nêu.
-- **fixed:** đã có bản sửa trong phiên bản hoặc artifact được xác định.
-- **under_investigation:** chưa đủ thông tin để kết luận.
+- **affected:** the product is affected.
+- **not_affected:** the product is not affected for the stated reason.
+- **fixed:** a fix is present in the identified version or artifact.
+- **under_investigation:** insufficient data to conclude yet.
 
-Một VEX statement cần gắn với sản phẩm/component và vulnerability rõ ràng, có lý do, nguồn bằng chứng và thời điểm. Không dùng not_affected chỉ để làm sạch dashboard; phải có căn cứ kỹ thuật và người chịu trách nhiệm phê duyệt.
+A VEX statement must tie cleanly to a product/component and vulnerability, carrying a justification, evidence source, and timestamp. Never use `not_affected` merely to tidy up dashboards; technical justification and an approving owner are mandatory.
 
-SBOM trả lời “có component nào?”, VEX bổ sung “component/sản phẩm có bị vulnerability này ảnh hưởng trong phạm vi đã đánh giá không?”. Cả hai cần được quản lý phiên bản và liên kết với đúng digest.
+SBOMs answer "which components exist?"; VEX adds "is this component/product affected by this vulnerability within the evaluated scope?". Both must be versioned and linked to the exact digest.
 
-## 15. License compliance và quyền phân phối
+## 15. License Compliance and Distribution Rights
 
-SBOM cũng hỗ trợ rà soát license. Component có thể mang license khai báo, license expression hoặc thông tin license chưa xác định. Tổ chức cần đánh giá nghĩa vụ phân phối, notice, source offer hoặc điều kiện tương thích theo chính sách pháp lý của mình.
+SBOMs also support license reviews. Components can carry declared licenses, license expressions, or unknown license info. Organizations must evaluate distribution obligations, notices, source offers, or compatibility terms under their legal policies.
 
-Không nên suy luận license chỉ từ tên package. Có thể có:
+Never infer licenses purely from package names. Watch for:
 
-- Nhiều license áp dụng cho cùng component.
-- License của source khác license của binary phân phối.
-- File vendored có license riêng.
-- Dependency bắc cầu có nghĩa vụ khác dependency trực tiếp.
-- Metadata thiếu hoặc license expression không đầy đủ.
+- Multiple licenses applying to one component.
+- Source licenses differing from distributed binary licenses.
+- Vendored files carrying separate licenses.
+- Transitive dependencies imposing obligations distinct from direct dependencies.
+- Missing metadata or incomplete license expressions.
 
-SBOM hỗ trợ tìm thành phần cần review; kết luận pháp lý cần quy trình compliance và chuyên gia phù hợp.
+SBOMs surface components needing review; legal conclusions require compliance workflows and qualified specialists.
 
-## 16. Đánh giá độ đầy đủ và giới hạn của SBOM
+## 16. Evaluating SBOM Completeness and Limitations
 
-Không có scanner nào phát hiện hoàn hảo mọi component trong mọi loại image. Cần đánh giá SBOM theo phạm vi và phương pháp tạo.
+No scanner detects 100% of components across all image types. Evaluate SBOMs within their stated scope and generation method.
 
-### Những gì có thể bị bỏ sót
+### What Can Be Missed
 
-- Binary được biên dịch tĩnh và không chứa metadata dễ nhận diện.
-- Thư viện được copy thủ công không có package database.
-- Dependency được tải ở runtime sau khi image khởi chạy.
-- Plugin hoặc module được người dùng cài thêm vào volume.
-- Package manager database đã bị xóa trong quá trình tối giản image.
-- Thành phần bị đổi tên hoặc vendor source.
-- File được tạo bởi build script mà scanner không nhận dạng.
-- Thành phần nằm trong init container, sidecar hoặc image phụ khác.
+- Statically compiled binaries lacking recognizable metadata.
+- Manually copied libraries absent from package databases.
+- Dependencies downloaded at runtime after container startup.
+- Plugins or modules installed by users into volumes.
+- Package manager databases deleted during image minimization.
+- Renamed components or vendored source code.
+- Files produced by build scripts unrecognized by scanners.
+- Components living in init containers, sidecars, or auxiliary images.
 
-### Những gì có thể bị nhận diện sai
+### What Can Be Misidentified
 
-- Package distro có version khác upstream.
-- File metadata còn sót lại sau khi package bị thay thế.
-- Component được phát hiện từ file nhưng không còn được ứng dụng sử dụng.
-- CPE mapping quá rộng hoặc sai sản phẩm.
-- Dependency tree được suy ra từ lockfile nhưng không phản ánh binary cuối.
-- Một thư viện được copy nhiều lần hoặc có nhiều version trong filesystem.
+- Distro packages with versions differing from upstream.
+- Leftover metadata files after a package is replaced.
+- Components detected on disk that the application never uses.
+- Overly broad or inaccurate CPE mappings.
+- Dependency trees inferred from lockfiles that do not reflect the final binary.
+- Libraries copied multiple times or existing in multiple versions on the filesystem.
 
-### Cách cải thiện độ tin cậy
+### Ways to Improve Reliability
 
-1. Scan final image theo digest.
-2. Dùng scanner phù hợp với hệ sinh thái package.
-3. Kết hợp package database, manifest/lockfile và file/binary analysis.
-4. Tạo SBOM riêng cho từng platform.
-5. Ghi nhận tool/version, timestamp và scan scope.
-6. So sánh với SBOM từ build pipeline hoặc source.
-7. Kiểm tra các thành phần không định danh được.
-8. Định kỳ đánh giá coverage trên một tập image mẫu.
-9. Ghi nhận ngoại lệ và giới hạn trong metadata hoặc tài liệu đi kèm.
-10. Rebuild SBOM khi artifact thay đổi; không tái sử dụng SBOM của digest cũ.
+1. Scan final images by digest.
+2. Use scanners tailored to your package ecosystems.
+3. Combine package databases, manifests/lockfiles, and file/binary analysis.
+4. Generate separate SBOMs per platform.
+5. Record tool/version, timestamp, and scan scope.
+6. Compare against build pipeline or source SBOMs.
+7. Investigate unidentified components.
+8. Periodically audit coverage against sample images.
+9. Document exceptions and limits in metadata or accompanying docs.
+10. Regenerate SBOMs whenever artifacts change; never reuse an old digest's SBOM.
 
-SBOM “đầy đủ” luôn phải được hiểu trong phạm vi và phương pháp đã công bố. Một báo cáo không có component không đồng nghĩa image không chứa phần mềm.
+A "complete" SBOM is always understood within its declared scope and method. A report listing zero components does not mean an image contains no software.
 
-## 17. Quản lý SBOM theo vòng đời image
+## 17. Managing SBOMs Across the Image Lifecycle
 
-SBOM nên được lưu cùng hồ sơ phát hành, không chỉ tạo một lần rồi bỏ quên.
+SBOMs should live alongside release records rather than being generated once and forgotten.
 
-| Giai đoạn | Hoạt động |
-| --- | --- |
-| Build | Tạo SBOM từ final image và ghi source/build metadata |
-| Verify | Kiểm tra format, digest, platform và tính đầy đủ |
-| Scan | Đối chiếu vulnerability và license policy |
-| Sign/attest | Liên kết SBOM với subject digest và xác minh signer |
-| Publish | Lưu SBOM/attestation ở registry hoặc artifact store |
-| Deploy | Triển khai theo digest đã phê duyệt và ghi deployment inventory |
-| Monitor | Theo dõi CVE mới và truy vấn các digest có component bị ảnh hưởng |
-| Rebuild | Tạo image mới, SBOM mới và đánh giá chênh lệch |
-| Retire | Ghi nhận image cũ không còn triển khai, giữ artifact theo retention policy |
+| Stage | Activity |
+|---|---|
+| Build | Generate SBOM from final image and record source/build metadata |
+| Verify | Check format, digest, platform, and completeness |
+| Scan | Evaluate against vulnerability and license policies |
+| Sign/attest | Bind SBOM to subject digest and verify signer |
+| Publish | Store SBOM/attestation in registry or artifact store |
+| Deploy | Deploy approved digest and update deployment inventory |
+| Monitor | Track new CVEs and query digests containing affected components |
+| Rebuild | Produce new image, new SBOM, and review diff |
+| Retire | Mark old image inactive, retain artifacts per retention policy |
 
-Nếu image được rebuild từ cùng source revision nhưng base image hoặc package repository đã thay đổi, digest có thể khác và SBOM cũng có thể khác. Mỗi artifact mới cần SBOM riêng.
+If an image is rebuilt from the same source revision after base images or package repositories changed, both digest and SBOM may differ. Each new artifact requires its own SBOM.
 
-## 18. So sánh SBOM giữa hai phiên bản image
+## 18. Comparing SBOMs Between Two Image Versions
 
-So sánh SBOM giúp nhận diện package được thêm, xóa hoặc nâng cấp. Có thể dùng công cụ hỗ trợ diff hoặc chuẩn hóa component theo PURL/version.
+Diffing SBOMs highlights added, removed, or upgraded packages. Use diffing tools or normalize components by PURL/version.
 
-Một bảng thay đổi có thể có dạng:
+An illustrative diff table:
 
-| Component | Image cũ | Image mới | Thay đổi |
-| --- | --- | --- | --- |
-| openssl | 3.0.13 | 3.0.14 | Nâng cấp |
-| libcurl | 8.5.0 | 8.6.0 | Nâng cấp |
-| zlib | 1.2.13 | 1.2.13 | Không đổi |
-| package-debug | 1.0 | — | Đã loại bỏ |
-| ca-certificates | — | 2024.x | Được thêm |
+| Component | Old Image | New Image | Change |
+|---|---|---|---|
+| `openssl` | `3.0.13` | `3.0.14` | Upgraded |
+| `libcurl` | `8.5.0` | `8.6.0` | Upgraded |
+| `zlib` | `1.2.13` | `1.2.13` | Unchanged |
+| `package-debug` | `1.0` | — | Removed |
+| `ca-certificates` | — | `2024.x` | Added |
 
-Bảng chỉ minh họa. Cần chuẩn hóa package identity, distro release và PURL trước khi kết luận hai component là cùng một package. Không chỉ so sánh tên hoặc version dạng chuỗi.
+This table is illustrative. Normalize package identities, distro releases, and PURLs before concluding two components are the same package. Never compare raw name or version strings alone.
 
-Khi review thay đổi:
+When reviewing diffs:
 
-- Xác định package nào mới được thêm và lý do.
-- Kiểm tra version có nằm trong policy cho phép không.
-- Rà soát license của component mới.
-- Kiểm tra package bị xóa có làm mất runtime dependency không.
-- Xác minh digest của image mới và SBOM mới khớp nhau.
-- Lưu kết quả review trong release record.
+- Determine which packages are newly added and why.
+- Verify versions conform to allowed policies.
+- Check licenses of new components.
+- Verify removed packages did not strip a runtime dependency.
+- Confirm the new image digest matches the new SBOM.
+- Store review outcomes in the release record.
 
-## 19. Lưu trữ và truy vấn SBOM tập trung
+## 19. Centralized SBOM Storage and Querying
 
-Ở quy mô nhiều service, lưu SBOM rời rạc trên máy developer sẽ khó truy vấn. Nên có kho inventory tập trung với khóa tra cứu rõ ràng.
+At multi-service scale, keeping scattered SBOMs on developer laptops makes querying difficult. Maintain a centralized inventory store with clear lookup keys.
 
-Các trường hữu ích:
+Useful fields:
 
-| Nhóm | Trường gợi ý |
-| --- | --- |
+| Group | Suggested Fields |
+|---|---|
 | Artifact | Repository, tag, manifest digest, index digest |
 | Platform | OS, architecture, variant |
 | Build | Source revision, builder, pipeline run, build timestamp |
@@ -516,86 +516,86 @@ Các trường hữu ích:
 | Security | CVE/advisory, severity, VEX status, exception owner |
 | Lifecycle | Created, scanned, deployed, retired timestamps |
 
-Khi có advisory mới, hệ thống có thể truy vấn component rồi join với deployment inventory để xác định nơi cần xử lý. Cần cập nhật deployment inventory thường xuyên vì registry có thể chứa image đã cũ hoặc không còn chạy.
+When a new advisory drops, systems can query components and join with deployment inventories to locate targets needing action. Refresh deployment inventories frequently since registries hold stale or inactive images.
 
-SBOM có thể tiết lộ tên package nội bộ, version, cấu trúc sản phẩm và dependency. Bảo vệ kho SBOM theo chính sách dữ liệu của tổ chức; giới hạn truy cập và tránh công khai metadata nhạy cảm ngoài nhu cầu.
+SBOMs can reveal internal package names, versions, product architecture, and dependencies. Protect SBOM stores under organizational data policies; restrict access and avoid exposing sensitive metadata unnecessarily.
 
-## 20. Ví dụ quy trình truy vết từ CVE tới container đang chạy
+## 20. Example Workflow: Tracing from CVE to Running Containers
 
-Giả sử một advisory thông báo package lib-example ở một dải version có lỗ hổng.
+Suppose an advisory announces a vulnerability in `lib-example` across a version range.
 
-Quy trình:
+Workflow:
 
-1. Lấy định danh package chính xác, ví dụ PURL và distro package name.
-2. Truy vấn SBOM repository để tìm các image digest có component tương ứng.
-3. Lọc theo version và platform.
-4. Đối chiếu advisory của upstream/distro và VEX.
-5. Tra deployment inventory để tìm container/pod đang dùng các digest đó.
-6. Phân loại mức độ ưu tiên theo severity, exploitability, exposure và business criticality.
-7. Tạo bản image mới đã vá hoặc áp dụng mitigation được vendor hỗ trợ.
-8. Tạo SBOM mới, scan và ký/attest lại.
-9. Triển khai theo digest mới.
-10. Xác nhận deployment cũ không còn chạy và lưu bằng chứng xử lý.
+1. Obtain exact package identifiers, e.g., PURL and distro package name.
+2. Query the SBOM repository for image digests containing the component.
+3. Filter by affected versions and platforms.
+4. Cross-check upstream/distro advisories and VEX.
+5. Query deployment inventories for containers/pods running those digests.
+6. Prioritize remediation by severity, exploitability, exposure, and business criticality.
+7. Build a patched image or apply vendor-supported mitigations.
+8. Generate a new SBOM, rescan, and re-sign/attest.
+9. Deploy by the new digest.
+10. Verify old deployments are gone and save remediation evidence.
 
 ~~~mermaid
 flowchart TD
-    A[Security advisory / CVE] --> B[Định danh package: PURL, version, ecosystem]
-    B --> C[Truy vấn SBOM inventory]
-    C --> D[Danh sách image digest bị ảnh hưởng]
-    D --> E[Đối chiếu VEX và advisory vendor]
-    E --> F[Tra deployment inventory]
-    F --> G[Ưu tiên remediation]
-    G --> H[Rebuild image đã vá]
-    H --> I[Tạo SBOM và scan lại]
-    I --> J[Verify digest, signature và deploy]
-    J --> K[Xác nhận image cũ đã được thay thế]
+    A[Security advisory / CVE] --> B[Identify package: PURL, version, ecosystem]
+    B --> C[Query SBOM inventory]
+    C --> D[List of affected image digests]
+    D --> E[Cross-check VEX and vendor advisories]
+    E --> F[Query deployment inventory]
+    F --> G[Prioritize remediation]
+    G --> H[Rebuild patched image]
+    H --> I[Generate SBOM and rescan]
+    I --> J[Verify digest, signature, and deploy]
+    J --> K[Confirm old images are replaced]
 ~~~
 
-Nếu package được phát hiện trong image nhưng advisory xác nhận bản distro đã backport patch, cần lưu căn cứ đánh giá thay vì chỉ bỏ qua finding. Nếu chưa rõ trạng thái, giữ under_investigation và tiếp tục xác minh.
+If a package is found in an image yet an advisory confirms the distro backported a fix, archive the evaluation rationale rather than silently ignoring the finding. If status remains unclear, keep `under_investigation` and continue verifying.
 
-## 21. Checklist đánh giá SBOM trước khi phát hành
+## 21. Pre-Release SBOM Review Checklist
 
-| Hạng mục | Câu hỏi cần xác nhận |
-| --- | --- |
-| Scope | SBOM mô tả source, build hay final image? |
-| Artifact identity | Có manifest/index digest chính xác không? |
-| Platform | Có SBOM cho từng platform của image đa kiến trúc không? |
-| Format | Dùng SPDX hoặc CycloneDX version nào? |
-| Components | Có OS packages, language packages và binary được phát hiện không? |
-| Identity | Có PURL, version, supplier và hash khi có thể không? |
-| Relationships | Có dependency relationships hoặc file/package relationships không? |
-| Licenses | License có được phát hiện và đánh dấu unknown khi thiếu không? |
-| Tooling | Có ghi scanner, version và thời điểm tạo không? |
-| Completeness | Có nêu giới hạn scanner và thành phần không định danh được không? |
-| Provenance | Có source revision, builder và build record để đối chiếu không? |
-| Integrity | SBOM có checksum/chữ ký/attestation gắn với đúng digest không? |
-| Vulnerabilities | Có scan và đối chiếu advisory/VEX theo policy không? |
-| Storage | SBOM có được lưu trong artifact repository/inventory không? |
-| Deployment | Có biết digest đó đang chạy ở môi trường nào không? |
-| Lifecycle | Khi rebuild image, SBOM cũ có được giữ lịch sử và SBOM mới được tạo không? |
+| Item | Question to Confirm |
+|---|---|
+| Scope | Does the SBOM describe source, build, or final image? |
+| Artifact identity | Is the exact manifest/index digest included? |
+| Platform | Is there an SBOM for each platform of multi-arch images? |
+| Format | Which SPDX or CycloneDX version is used? |
+| Components | Are OS packages, language packages, and detected binaries included? |
+| Identity | Are PURL, version, supplier, and hashes included where possible? |
+| Relationships | Are dependency relationships or file/package links included? |
+| Licenses | Are licenses detected and marked unknown when missing? |
+| Tooling | Are scanner, version, and creation timestamp recorded? |
+| Completeness | Are scanner limits and unidentified components noted? |
+| Provenance | Are source revision, builder, and build record available for cross-checking? |
+| Integrity | Does the SBOM have checksums/signatures/attestations bound to the exact digest? |
+| Vulnerabilities | Have vulnerabilities been scanned and checked against advisories/VEX per policy? |
+| Storage | Is the SBOM stored in an artifact repository/inventory? |
+| Deployment | Do you know which environments currently run that digest? |
+| Lifecycle | On image rebuilds, are old SBOMs archived and new SBOMs created? |
 
-## Những ngộ nhận thường gặp
+## Common Misconceptions
 
-**“Có SBOM nghĩa là image an toàn.”** SBOM là inventory, không phải chứng nhận an toàn. Image vẫn có thể chứa lỗ hổng, mã độc, cấu hình yếu hoặc thành phần chưa được phát hiện.
+**"Having an SBOM means the image is safe."** An SBOM is an inventory, not a security certification. Images can still hold vulnerabilities, malware, misconfigurations, or undetected components.
 
-**“Dockerfile là đủ để biết image chứa gì.”** Base image, dependency bắc cầu, package hệ điều hành và binary copy từ build stage có thể không được thể hiện đầy đủ trong Dockerfile.
+**"The Dockerfile is enough to know what's inside an image."** Base images, transitive dependencies, OS packages, and binaries copied from build stages are not always fully visible in the Dockerfile.
 
-**“SBOM của source project chính là SBOM của final image.”** Source/build dependency và thành phần được đóng gói có thể khác nhau. Cần scan final image nếu mục tiêu là kiểm kê artifact triển khai.
+**"The source project's SBOM is the final image's SBOM."** Source/build dependencies and packaged runtime components can differ. Scan the final image if your goal is inventorying the deployable artifact.
 
-**“Tên tag đủ để liên kết SBOM.”** Tag có thể được cập nhật. Dùng digest và platform để liên kết chính xác.
+**"A tag name is enough to link an SBOM."** Tags can be updated. Bind accurately using digest and platform.
 
-**“Một SBOM dùng được cho mọi kiến trúc.”** Image đa kiến trúc có thể có manifest và package khác nhau. Cần nhận diện từng platform.
+**"One SBOM covers every architecture."** Multi-arch images can differ in manifests and packages. Identify each platform separately.
 
-**“Không tìm thấy package trong SBOM nghĩa là image không chứa nó.”** Scanner có thể bỏ sót binary tĩnh, package không có metadata hoặc thành phần được tải lúc runtime.
+**"A package missing from the SBOM means the image lacks it."** Scanners can miss static binaries, metadata-less packages, or runtime-loaded components.
 
-**“Version lớn hơn luôn có nghĩa đã vá.”** Distro có thể backport patch và version scheme khác upstream. Kiểm tra advisory và release metadata của vendor.
+**"A higher version number always means patched."** Distros backport patches and use version schemes distinct from upstream. Verify vendor advisories and release metadata.
 
-**“Chữ ký hợp lệ chứng minh SBOM đầy đủ.”** Chữ ký xác minh nguồn phát hành và tính toàn vẹn của tài liệu; độ đầy đủ phụ thuộc cách tạo và phạm vi scan.
+**"A valid signature proves the SBOM is complete."** Signatures prove publisher identity and document integrity; completeness depends on generation method and scan scope.
 
-**“SBOM thay thế vulnerability scan và provenance.”** SBOM mô tả thành phần; scanner đánh giá lỗ hổng; provenance mô tả cách artifact được tạo. Chúng bổ sung cho nhau.
+**"SBOMs replace vulnerability scans and provenance."** SBOMs describe components; scanners assess flaws; provenance describes how artifacts were built. They complement each other.
 
-## Kết luận
+## Conclusion
 
-SBOM tạo inventory có cấu trúc để biết image container chứa những package, thư viện, binary và quan hệ phụ thuộc nào. SPDX và CycloneDX cung cấp định dạng trao đổi phổ biến; PURL, CPE, version và hash giúp định danh component; digest và platform giúp gắn SBOM với đúng artifact được phân phối.
+SBOMs establish a structured inventory showing which packages, libraries, binaries, and dependencies reside inside a container image. SPDX and CycloneDX offer standard interchange formats; PURLs, CPEs, versions, and hashes identify components; digests and platforms bind SBOMs to the exact distributed artifact.
 
-Để truy vết đáng tin cậy, hãy tạo SBOM từ final image, ghi nhận phạm vi scan và công cụ, tạo riêng theo platform, liên kết với image digest, lưu cùng provenance/attestation và đưa vào kho inventory tập trung. Khi có CVE hoặc yêu cầu license, truy vấn từ component tới image digest rồi tới deployment đang chạy, đối chiếu advisory/VEX và xác minh remediation. SBOM là một phần của chuỗi bằng chứng phát hành; giá trị của nó phụ thuộc vào độ chính xác, khả năng liên kết artifact và việc cập nhật xuyên suốt vòng đời image.
+For reliable traceability, generate SBOMs from final images, record scan scope and tools, produce per-platform SBOMs, bind to image digests, store alongside provenance/attestations, and ingest into a centralized inventory store. When CVEs or license reviews arise, trace from component to image digest and onto running deployments, cross-check advisories/VEX, and verify remediation. An SBOM is a core piece of release evidence; its value rests on accuracy, artifact binding, and continuous updates throughout the image lifecycle.

@@ -1,74 +1,74 @@
-# Khai báo select, insert, update và delete trong XML
+# Declaring select, insert, update, and delete in XML
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-MyBatis cho phép bạn viết trực tiếp SQL và liên kết mỗi câu lệnh với một phương thức Java. Trong Mapper XML, bốn phần tử cơ bản là `<select>`, `<insert>`, `<update>` và `<delete>`. Chọn đúng phần tử giúp MyBatis xử lý đúng loại thao tác, tham số và kết quả tương ứng.
+MyBatis lets you write SQL directly and bind each statement to a Java method. In Mapper XML, the four fundamental elements are `<select>`, `<insert>`, `<update>`, and `<delete>`. Choosing the right element helps MyBatis handle the corresponding operation type, parameters, and results properly.
 
-Trong chương **Câu lệnh CRUD** của module **MYBATIS**, bài này xây dựng một Mapper sản phẩm có đầy đủ thao tác đọc, thêm, sửa và xóa. Bạn sẽ thấy cách chủ động viết SQL trong Java, bind giá trị và ánh xạ kết quả nhất quán. Đây là nền tảng để tiếp tục học SQL động, `TypeHandler`, giao dịch, cache, batch, kiểm thử, tối ưu truy vấn và tích hợp Spring Boot.
+In the **CRUD Statements** chapter of the **MYBATIS** module, this lesson builds a product Mapper with full read, create, update, and delete operations. You will see how to explicitly write SQL in Java, bind values, and map results consistently. This provides the foundation for continuing with dynamic SQL, `TypeHandler`, transactions, caching, batching, testing, query optimization, and Spring Boot integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Khai báo bốn loại statement trong cùng một Mapper XML.
-- Nối namespace và ID statement với interface Java.
-- Dùng `resultMap` cho dữ liệu đọc và placeholder cho tham số đầu vào.
-- Phân biệt đối tượng kết quả, danh sách kết quả, số dòng tác động và khóa được sinh.
-- Quản lý commit/rollback khi thực hiện thao tác ghi.
-- Tránh cập nhật hoặc xóa ngoài phạm vi dự định.
+- Declare all four statement types in the same Mapper XML.
+- Connect the namespace and statement IDs to a Java interface.
+- Use `resultMap` for read data and placeholders for input parameters.
+- Distinguish between result objects, result lists, affected row counts, and generated keys.
+- Manage commit/rollback when performing write operations.
+- Avoid updating or deleting outside the intended scope.
 
-## 1. CRUD và hợp đồng của từng loại statement
+## 1. CRUD and the Contract of Each Statement Type
 
-CRUD gồm Create, Read, Update và Delete. Với thao tác SQL thông thường, chúng tương ứng như sau:
+CRUD stands for Create, Read, Update, and Delete. For standard SQL operations, they map as follows:
 
-| Nhu cầu | Phần tử XML | SQL thường dùng | Kiểu trả về Java thường gặp |
+| Need | XML Element | Common SQL | Common Java Return Type |
 | --- | --- | --- | --- |
-| Đọc dữ liệu | `<select>` | SELECT | Đối tượng, `List<T>`, kiểu giá trị đơn |
-| Thêm dữ liệu | `<insert>` | INSERT | `int` là số dòng tác động |
-| Sửa dữ liệu | `<update>` | UPDATE | `int` là số dòng tác động |
-| Xóa dữ liệu | `<delete>` | DELETE | `int` là số dòng tác động |
+| Read data | `<select>` | SELECT | Object, `List<T>`, single value type |
+| Create data | `<insert>` | INSERT | `int` as affected row count |
+| Update data | `<update>` | UPDATE | `int` as affected row count |
+| Delete data | `<delete>` | DELETE | `int` as affected row count |
 
-Kiểu trả về của một phương thức insert không mặc nhiên là ID bản ghi vừa tạo. Số dòng tác động, khóa được sinh và đối tượng tham số được điền khóa là các khái niệm khác nhau.
+The return type of an insert method is not by default the ID of the newly created record. Affected row count, generated keys, and a parameter object populated with keys are distinct concepts.
 
-Ví dụ này sử dụng thao tác SQL cơ bản và cơ chế thực thi thông thường như `SIMPLE`. Với `BATCH`, kết quả cập nhật tức thời có đặc điểm khác: cần xem kết quả sau flush thay vì coi giá trị trả ngay là số dòng thực tế.
+This example uses basic SQL operations and a standard execution mode such as `SIMPLE`. With `BATCH`, immediate update results behave differently: you must inspect the results after flushing rather than treating the immediate return value as the actual row count.
 
-## 2. Liên kết interface với Mapper XML
+## 2. Linking the Interface with Mapper XML
 
-Giả sử interface có tên đầy đủ:
+Suppose the interface has the fully qualified name:
 
 ```text
 vn.example.catalog.ProductMapper
 ```
 
-XML phải có namespace tương ứng:
+The XML must have the corresponding namespace:
 
 ```xml
 <mapper namespace="vn.example.catalog.ProductMapper">
 ```
 
-Phương thức `findById` liên kết với statement có ID cục bộ `findById`:
+The `findById` method links to the statement with local ID `findById`:
 
 ```text
 vn.example.catalog.ProductMapper.findById
 ```
 
-Đây là định danh dùng để tìm statement, không phải tên bảng. Một Mapper có thể khai báo nhiều thao tác trên cùng bảng và cũng có thể chứa truy vấn liên quan nhiều bảng nếu thiết kế ứng dụng cần.
+This is an identifier used to locate the statement, not a table name. A single Mapper can declare multiple operations on the same table and can also contain queries spanning multiple tables if the application design requires it.
 
 ```mermaid
 flowchart LR
-    A[Phương thức ProductMapper] --> B[namespace cộng id statement]
-    B --> C[Bind tham số bằng placeholder]
-    C --> D[SQL được thực thi qua JDBC]
-    D --> E{Loại thao tác}
-    E -- select --> F[Ánh xạ kết quả]
-    E -- insert/update/delete --> G[Số dòng tác động]
+    A[ProductMapper method] --> B[namespace plus statement id]
+    B --> C[Bind parameters via placeholders]
+    C --> D[SQL executed via JDBC]
+    D --> E{Operation type}
+    E -- select --> F[Map results]
+    E -- insert/update/delete --> G[Affected row count]
 ```
 
-Đăng ký interface không tự sinh SQL CRUD. Các statement phải được khai báo trong XML hoặc bằng cơ chế SQL khác đã chọn.
+Registering an interface does not automatically generate CRUD SQL. Statements must be declared in XML or through another chosen SQL mechanism.
 
-## 3. Dữ liệu thực hành
+## 3. Practice Data
 
-### 3.1. Bảng product
+### 3.1. The product Table
 
-Ví dụ sử dụng SQL phù hợp với PostgreSQL và chọn ID do ứng dụng cấp sẵn để chưa cần cấu hình sinh khóa:
+The example uses PostgreSQL-compatible SQL and chooses application-assigned IDs so key generation does not need to be configured yet:
 
 ```sql
 CREATE TABLE product (
@@ -79,11 +79,11 @@ CREATE TABLE product (
 );
 ```
 
-Các ràng buộc DB bổ sung cho validation ở ứng dụng. MyBatis không tự suy ra từ JavaBean rằng giá phải không âm hoặc tồn kho không được nhỏ hơn 0.
+Database constraints complement application-level validation. MyBatis does not automatically infer from a JavaBean that prices must be non-negative or stock must not be less than 0.
 
-Với DB khác, kiểm tra kiểu dữ liệu, cú pháp ràng buộc và những khác biệt SQL trước khi áp dụng nguyên ví dụ. Những tối ưu hoặc phần mở rộng SQL sẽ cần kiểm thử trên DB/driver đích.
+For other databases, verify data types, constraint syntax, and SQL differences before applying the example verbatim. Any optimizations or SQL extensions will need testing against the target DB/driver.
 
-### 3.2. JavaBean Product
+### 3.2. The Product JavaBean
 
 ```java
 package vn.example.catalog;
@@ -133,9 +133,9 @@ public class Product {
 }
 ```
 
-`BigDecimal` được dùng cho giá thập phân. Các wrapper như `Long` và `Integer` có thể biểu diễn null trong Java, nhưng schema yêu cầu đầy đủ những giá trị này khi ghi. Tầng gọi cần kiểm tra trạng thái đầu vào trước thao tác insert hoặc update.
+`BigDecimal` is used for decimal prices. Wrapper types like `Long` and `Integer` can represent null in Java, whereas the schema requires all of these values when writing. The calling layer must validate input state before an insert or update operation.
 
-### 3.3. Interface Mapper
+### 3.3. The Mapper Interface
 
 ```java
 package vn.example.catalog;
@@ -159,11 +159,11 @@ public interface ProductMapper {
 }
 ```
 
-Các phương thức có `@Param` cung cấp tên tham số tường minh. Hai phương thức nhận một Product không có `@Param` sẽ dùng các thuộc tính của Product làm đầu vào trực tiếp, ví dụ `#{name}` và `#{unitPrice}`.
+Methods with `@Param` provide explicit parameter names. The two methods taking a single `Product` without `@Param` use the properties of `Product` directly as inputs, such as `#{name}` and `#{unitPrice}`.
 
-## 4. Mapper XML đầy đủ
+## 4. Complete Mapper XML
 
-Giả sử tài nguyên `mybatis/catalog/ProductMapper.xml` được đăng ký vào cấu hình MyBatis và có trên runtime classpath:
+Assume the resource `mybatis/catalog/ProductMapper.xml` is registered in the MyBatis configuration and present on the runtime classpath:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -216,7 +216,7 @@ Giả sử tài nguyên `mybatis/catalog/ProductMapper.xml` được đăng ký 
 </mapper>
 ```
 
-Để đăng ký tài nguyên trong MyBatis thuần, phần mappers của cấu hình có thể chứa:
+To register the resource in standalone MyBatis, the mappers section of the configuration can contain:
 
 ```xml
 <mappers>
@@ -224,43 +224,43 @@ Giả sử tài nguyên `mybatis/catalog/ProductMapper.xml` được đăng ký 
 </mappers>
 ```
 
-Đây là đoạn bổ sung vào cấu hình đã có DataSource và cơ chế giao dịch phù hợp, không phải tệp cấu hình độc lập đầy đủ.
+This is an addition to an existing configuration that already has a suitable DataSource and transaction mechanism, not a complete standalone configuration file.
 
-Các placeholder giữ dữ liệu tách khỏi SQL. Không bọc `#{name}` trong nháy đơn và không đổi thành `${name}` để tự chèn tên sản phẩm vào câu lệnh.
+Placeholders keep data separate from SQL. Do not wrap `#{name}` in single quotes and do not change it to `${name}` to interpolate the product name directly into the statement.
 
-## 5. Khai báo select: hình dạng dữ liệu và số lượng kết quả
+## 5. Declaring select: Data Shape and Result Cardinality
 
-### 5.1. Select trả một đối tượng
+### 5.1. Select Returning a Single Object
 
 ```java
 Product findById(@Param("id") long id);
 ```
 
-Với mapped select thông thường trả một Product:
+For a standard mapped select returning a single `Product`:
 
-- Không có dòng phù hợp: kết quả là null.
-- Có một dòng: trả Product được ánh xạ.
-- Có nhiều dòng kết quả vượt hợp đồng một đối tượng: MyBatis có thể báo lỗi nhiều kết quả thay vì tự chọn ngẫu nhiên một dòng.
+- No matching row: the result is null.
+- One matching row: returns the mapped `Product`.
+- Multiple result rows exceeding the single-object contract: MyBatis may raise a too-many-results error instead of arbitrarily picking one row.
 
-Truy vấn theo khóa chính trong ví dụ giúp bảo đảm tối đa một dòng. Không dùng kiểu trả về một đối tượng để che một truy vấn mà nghiệp vụ thực tế cho phép nhiều dòng.
+Querying by primary key in the example guarantees at most one row. Do not use a single-object return type to mask a query whose actual business semantics allow multiple rows.
 
-### 5.2. Select trả danh sách
+### 5.2. Select Returning a List
 
 ```java
 List<Product> findByMinimumPrice(BigDecimal minimumPrice);
 ```
 
-Trong XML, kiểu ánh xạ vẫn là **phần tử Product**, được mô tả bằng `productResult`. Không đặt `resultType="java.util.List"` với ý định yêu cầu mỗi dòng trở thành một danh sách Product.
+In XML, the mapping type is still the **Product element**, described by `productResult`. Do not set `resultType="java.util.List"` intending to tell MyBatis that each row should become a list of `Product`.
 
-Với luồng trả danh sách thông thường, không có dòng phù hợp cho ra danh sách rỗng. Thứ tự kết quả được khai báo bằng `ORDER BY`, không dựa vào thứ tự hiện có của bản ghi trong bảng.
+With a standard list-returning flow, no matching rows produces an empty list. Result ordering is declared with `ORDER BY`, rather than relying on the physical storage order of records in the table.
 
-Ví dụ đọc nhiều sản phẩm phục vụ dữ liệu học tập nhỏ. Với chức năng thực tế, cần giới hạn dữ liệu hoặc phân trang thích hợp; kiểu trả về List không tự giới hạn số dòng DB trả về.
+The example reads multiple products for a small learning dataset. In real features, appropriate data limits or pagination are needed; a `List` return type does not automatically cap the number of rows the DB returns.
 
-### 5.3. resultMap và resultType
+### 5.3. resultMap and resultType
 
-`resultMap` phù hợp khi muốn khai báo tường minh cách cột `unit_price` đi vào thuộc tính `unitPrice`. Một select đơn giản cũng có thể dùng `resultType` nếu alias hoặc cấu hình ánh xạ tên đã đầy đủ.
+`resultMap` is appropriate when you want to explicitly declare how the `unit_price` column maps to the `unitPrice` property. A simple select can also use `resultType` if aliases or name-mapping settings are sufficient.
 
-Ví dụ thay thế:
+Alternative example:
 
 ```xml
 <select id="findById" resultType="vn.example.catalog.Product">
@@ -270,38 +270,38 @@ Ví dụ thay thế:
 </select>
 ```
 
-Đây là biến thể thay cho select cùng ID trong Mapper chính, không thêm đồng thời một định nghĩa thứ hai. Alias có quoting trong ví dụ phù hợp ngữ cảnh PostgreSQL đã chọn.
+This is an alternative replacing the select with the same ID in the main Mapper, not a second definition added alongside it. The quoted alias in the example fits the chosen PostgreSQL context.
 
-Chọn `resultMap` hoặc `resultType` cho mục đích ánh xạ tương ứng; không khai báo cả hai trên cùng select để mong chúng tự bổ sung cho nhau.
+Choose `resultMap` or `resultType` for the corresponding mapping purpose; do not declare both on the same select expecting them to complement each other automatically.
 
-## 6. Khai báo insert: dữ liệu mới và khóa
+## 6. Declaring insert: New Data and Keys
 
-### 6.1. Chỉ rõ cột và thứ tự giá trị
+### 6.1. Explicitly Specifying Columns and Value Order
 
 ```xml
 INSERT INTO product (id, name, unit_price, stock)
 VALUES (#{id}, #{name}, #{unitPrice}, #{stock})
 ```
 
-Danh sách cột làm ý định rõ ràng và giúp câu SQL không phụ thuộc toàn bộ thứ tự cột của bảng. Placeholder trong VALUES phải tương ứng từng cột về vị trí và kiểu dữ liệu.
+An explicit column list makes intent clear and keeps the SQL independent of the full column order of the table. Placeholders in `VALUES` must match each column in position and data type.
 
-Không suy ra thứ tự bind từ thứ tự field trong JavaBean. MyBatis xây dựng parameter mappings từ SQL đã khai báo.
+Do not infer bind order from field order in the JavaBean. MyBatis builds parameter mappings from the declared SQL.
 
-### 6.2. Giá trị trả về không phải khóa chính
+### 6.2. The Return Value Is Not the Primary Key
 
-Với insert một dòng thông thường và thực thi ngay:
+With a standard single-row insert and immediate execution:
 
 ```java
 int affected = mapper.insert(product);
 ```
 
-`affected` là số dòng tác động do đường thực thi cung cấp, thường mong đợi bằng 1 cho câu lệnh minh họa. Nó không tự có giá trị bằng `product.id`.
+`affected` is the affected row count provided by the execution path, normally expected to be 1 for the illustrated statement. It does not automatically take the value of `product.id`.
 
-Trùng khóa chính, vi phạm `NOT NULL` hoặc vi phạm `CHECK` thường làm DB/driver báo lỗi; không phải lúc nào cũng được biểu diễn bằng một số 0 yên lặng.
+Duplicate primary keys, `NOT NULL` violations, or `CHECK` violations normally cause the DB/driver to raise an error; they are not always represented as a silent 0.
 
-### 6.3. Nếu chuyển sang khóa do DB sinh
+### 6.3. Switching to Database-Generated Keys
 
-Một biến thể insert có thể dùng:
+An insert variant may use:
 
 ```xml
 <insert id="insert"
@@ -314,15 +314,15 @@ Một biến thể insert có thể dùng:
 </insert>
 ```
 
-Biến thể này cần **schema và driver hỗ trợ cách sinh/lấy khóa tương ứng**. Bảng chính của bài chỉ có `id BIGINT PRIMARY KEY`, chưa tự sinh ID, nên không áp dụng nguyên đoạn thay thế mà giữ nguyên DDL.
+This variant requires **the schema and driver to support the corresponding key generation/retrieval mechanism**. The lesson's primary table only has `id BIGINT PRIMARY KEY` and does not auto-generate IDs, so do not apply the replacement snippet directly while keeping the original DDL unchanged.
 
-Với PostgreSQL, một thiết kế schema khác có thể dùng cột identity hoặc cơ chế phù hợp. Sau insert thành công, MyBatis có thể điền khóa vào thuộc tính được chỉ định; phương thức Java trả int vẫn mang ý nghĩa số dòng tác động.
+In PostgreSQL, a different schema design can use an identity column or another appropriate mechanism. After a successful insert, MyBatis can populate the key into the specified property; a Java method returning `int` still represents the affected row count.
 
-`keyProperty` là đường dẫn thuộc tính Java, không phải chỉ một tên cột DB. Nếu đối tượng được bọc bằng `@Param`, đường dẫn khóa cần được xem xét theo cấu trúc tham số thực tế. Các chiến lược generated keys và `selectKey` sẽ cần được kiểm tra riêng theo DB.
+`keyProperty` is a Java property path, not merely a DB column name. If the object is wrapped with `@Param`, the key path must account for the actual parameter structure. Generated key strategies and `selectKey` will need to be tested per database.
 
-## 7. Khai báo update: xác định rõ trường được sửa và dòng bị tác động
+## 7. Declaring update: Specifying Modified Fields and Affected Rows
 
-### 7.1. Update trong ví dụ là ghi lại các trường được liệt kê
+### 7.1. Update in the Example Rewrites the Listed Fields
 
 ```xml
 UPDATE product
@@ -332,23 +332,23 @@ SET name = #{name},
 WHERE id = #{id}
 ```
 
-Câu lệnh này ghi cả ba trường từ đối tượng Product. Nó không tự nhận biết field nào vừa bị thay đổi trong Java để chỉ cập nhật field đó.
+This statement writes all three fields from the `Product` object. It does not automatically detect which fields changed in Java to update only those fields.
 
-Nếu gọi setter trên một Product đã đọc mà không gọi Mapper ghi, dữ liệu DB không tự thay đổi. MyBatis không dựa vào cơ chế dirty checking của một persistence context như một số cách dùng ORM.
+If you call a setter on a `Product` that was read without calling the Mapper write method, database data does not change on its own. MyBatis does not rely on a persistence context dirty-checking mechanism like some ORM usages.
 
-Do update là ghi đầy đủ các trường đã liệt kê, tầng gọi phải cung cấp các giá trị hợp lệ. Một field null sẽ được bind theo mapping và có thể bị ràng buộc DB từ chối; nó không tự mang nghĩa “bỏ qua trường này”.
+Because the update writes all listed fields in full, the calling layer must supply valid values. A null field is bound according to the mapping and may be rejected by DB constraints; it does not automatically mean "skip this field."
 
-Nếu nghiệp vụ cần cập nhật từng phần, hãy thiết kế hợp đồng patch và SQL động riêng, đặc biệt phải phân biệt “không gửi trường” với “chủ động đặt trường thành NULL”.
+If business logic requires partial updates, design a separate patch contract and dynamic SQL, and especially distinguish "field omitted" from "explicitly set field to NULL."
 
-### 7.2. WHERE phải thể hiện đúng phạm vi
+### 7.2. WHERE Must Express the Exact Scope
 
-Thiếu WHERE trong UPDATE có thể sửa toàn bảng. WHERE có nhưng sai điều kiện cũng có thể làm nhiều dòng bị sửa ngoài dự định.
+Omitting `WHERE` in an `UPDATE` can modify the entire table. Having a `WHERE` with an incorrect condition can also modify many unintended rows.
 
-Với cập nhật theo khóa chính như ví dụ, kiểm tra số dòng tác động theo hợp đồng. Tuy nhiên, cách đếm dòng khớp hoặc dòng thực sự đổi có thể khác theo DB/driver/cấu hình; với ứng dụng đa DB cần kiểm thử thay vì tự suy ra mọi trường hợp từ một môi trường.
+For primary-key updates as in the example, verify the affected row count against the contract. However, how matched rows vs. actually modified rows are counted can differ by DB/driver/configuration; for multi-DB applications, test rather than assuming every case behaves like a single environment.
 
-### 7.3. Cập nhật đồng thời cần điều kiện nghiệp vụ phù hợp
+### 7.3. Concurrent Updates Require Appropriate Business Conditions
 
-Đọc tồn kho ở Java rồi ghi lại một giá trị tính trước có thể ghi đè thay đổi từ giao dịch khác. Với thao tác trừ kho, một statement riêng có thể phù hợp hơn:
+Reading stock in Java and writing back a precomputed value can overwrite changes from another transaction. For deducting stock, a dedicated statement may be more suitable:
 
 ```xml
 <update id="decreaseStock">
@@ -359,11 +359,11 @@ Với cập nhật theo khóa chính như ví dụ, kiểm tra số dòng tác �
 </update>
 ```
 
-Phương thức tương ứng nhận ID và số lượng có tên qua `@Param`; phải kiểm tra quantity dương trước khi chạy. Đây là phần mở rộng tùy chọn, chưa nằm trong interface chính.
+The corresponding method takes ID and quantity named via `@Param`; positive quantity must be validated before running. This is an optional extension and is not part of the main interface yet.
 
-Nếu tác động 0 dòng, có thể sản phẩm không tồn tại hoặc không đủ hàng. Nghiệp vụ liên quan vẫn cần giao dịch đúng, xử lý xung đột và chính sách phù hợp; một câu UPDATE có điều kiện không tự hoàn tất cả quy trình đặt hàng.
+If 0 rows are affected, the product may not exist or stock may be insufficient. Related business logic still needs proper transactions, conflict handling, and appropriate policies; a conditional `UPDATE` statement does not by itself complete an entire ordering workflow.
 
-## 8. Khai báo delete: xóa bản ghi và diễn giải kết quả
+## 8. Declaring delete: Deleting Records and Interpreting the Result
 
 ```xml
 <delete id="deleteById">
@@ -372,23 +372,23 @@ Nếu tác động 0 dòng, có thể sản phẩm không tồn tại hoặc kh�
 </delete>
 ```
 
-Với bảng và câu lệnh trong ví dụ:
+With the example table and statement:
 
-- ID tồn tại: kỳ vọng xóa một dòng.
-- ID không tồn tại: có thể nhận số dòng bằng 0 mà không có lỗi SQL.
-- Nếu bảng khác tham chiếu bằng khóa ngoại, việc xóa có thể bị từ chối hoặc gây hành vi theo ràng buộc đã cấu hình.
+- Existing ID: expected to delete one row.
+- Non-existent ID: may return a row count of 0 without an SQL error.
+- If another table references it via a foreign key, deletion may be rejected or trigger configured constraint behavior.
 
-Số dòng 0 được coi là thành công lặp lại an toàn hay là lỗi “không tìm thấy” phụ thuộc hợp đồng ứng dụng. Đừng để một kiểu int chưa được diễn giải trở thành quyết định nghiệp vụ ngầm.
+Whether a row count of 0 is treated as safe idempotent success or as a "not found" error depends on the application contract. Do not let an uninterpreted `int` turn into an implicit business decision.
 
-Với ứng dụng nhiều tenant, WHERE thường phải có cả điều kiện phân vùng dữ liệu được phép, không chỉ khóa bản ghi. Bind tham số đúng không thay thế phân quyền.
+In multi-tenant applications, `WHERE` must typically also include the authorized data partition condition, not just the record key. Proper parameter binding does not replace authorization.
 
-Xóa mềm là thiết kế khác, thường dùng UPDATE để thay trạng thái hoặc thời điểm xóa. Đổi tên phương thức thành `delete` không tự biến câu DELETE thành xóa mềm; SQL phải thể hiện cơ chế được chọn.
+Soft delete is a different design, usually using `UPDATE` to change a status or deletion timestamp. Renaming a method to `delete` does not automatically turn a `DELETE` statement into a soft delete; the SQL must express the chosen mechanism.
 
-## 9. Thực hiện thao tác ghi trong giao dịch
+## 9. Performing Write Operations Inside a Transaction
 
-### 9.1. Ví dụ thêm rồi đổi giá
+### 9.1. Example: Insert Then Update Price
 
-Đoạn mã dưới đây dùng MyBatis trực tiếp, với factory đã cấu hình và cơ chế thực thi ngay như `SIMPLE`. ID 101 chưa tồn tại trước khi chạy:
+The code below uses MyBatis directly, with a configured factory and an immediate executor such as `SIMPLE`. ID 101 does not exist prior to running:
 
 ```java
 Product product = new Product();
@@ -428,17 +428,17 @@ try (SqlSession session = factory.openSession(false)) {
 }
 ```
 
-Các import cần thiết gồm `java.math.BigDecimal`, `java.util.List`, `org.apache.ibatis.session.SqlSession` và những lớp của ví dụ.
+Required imports include `java.math.BigDecimal`, `java.util.List`, `org.apache.ibatis.session.SqlSession`, and the example classes.
 
-`openSession(false)` chọn không auto-commit. Sau commit thành công, sản phẩm mẫu có giá `550000.00` và tồn kho 10. Nên đọc lại bằng một session mới để kiểm tra dữ liệu sau giao dịch.
+`openSession(false)` disables auto-commit. After a successful commit, the sample product has price `550000.00` and stock 10. You should read it back in a new session to verify the post-transaction data.
 
-Đọc được dữ liệu trong chính giao dịch chưa chứng minh nó đã commit cho giao dịch khác. Đóng session cũng không nên được dùng như một yêu cầu commit.
+Being able to read data within the same transaction does not prove it is committed for other transactions. Closing the session should also not be treated as a commit request.
 
-Đây là mẫu luồng cơ bản. Trong mã hạ tầng hoàn chỉnh, nếu rollback cũng lỗi, cần giữ thông tin lỗi ban đầu cùng lỗi rollback để chẩn đoán.
+This is a basic flow template. In complete infrastructure code, if rollback also fails, preserve the original error alongside the rollback failure for diagnostics.
 
-### 9.2. Xóa trong một đơn vị công việc khác
+### 9.2. Deleting in Another Unit of Work
 
-Sau khi kiểm tra sản phẩm đã tồn tại, có thể thực hành xóa:
+After verifying the product exists, you can practice deletion:
 
 ```java
 try (SqlSession session = factory.openSession(false)) {
@@ -456,103 +456,103 @@ try (SqlSession session = factory.openSession(false)) {
 }
 ```
 
-Ví dụ chọn hợp đồng “không tìm thấy là lỗi” để minh họa kiểm tra số dòng. Nếu ứng dụng muốn xóa lặp lại mà không báo lỗi, phải ghi rõ hành vi đó ở tầng service.
+The example chooses a "not found is an error" contract to illustrate row-count checking. If the application wants idempotent deletion without failing, document that behavior explicitly in the service layer.
 
-### 9.3. Khi tích hợp Spring
+### 9.3. When Integrating with Spring
 
-Trong ứng dụng MyBatis–Spring hoặc Spring Boot, Mapper thường được inject và giao dịch do Spring quản lý. Khi đó đặt ranh giới giao dịch ở service theo cơ chế tích hợp, thay vì sao chép mẫu tự mở session và tự commit vào giữa một giao dịch đang được quản lý.
+In a MyBatis–Spring or Spring Boot application, Mappers are typically injected and transactions are managed by Spring. In that setup, place transaction boundaries on the service using the integration mechanism, rather than copying the pattern of manually opening a session and manually committing in the middle of a managed transaction.
 
-Điều cần bảo đảm không đổi: những câu ghi thuộc cùng một nghiệp vụ phải thực sự tham gia cùng giao dịch phù hợp. Có nhiều Mapper được gọi liên tiếp không tự bảo đảm tính nguyên tử.
+One invariant remains unchanged: writes belonging to the same business operation must actually participate in the same appropriate transaction. Calling multiple Mappers consecutively does not automatically guarantee atomicity.
 
-## 10. Những thuộc tính nên đọc đúng ngay từ đầu
+## 10. Attributes Worth Reading Accurately from the Start
 
-| Thuộc tính | Ý nghĩa trong phạm vi bài |
+| Attribute | Meaning Within This Lesson |
 | --- | --- |
-| `id` | ID statement cục bộ trong namespace |
-| `parameterType` | Kiểu đầu vào khi cần khai báo; không tạo alias cho tên biến Java |
-| `resultType` | Kiểu kết quả hoặc phần tử kết quả của select đơn giản |
-| `resultMap` | Tham chiếu định nghĩa ánh xạ kết quả |
-| `statementType` | Lựa chọn cách dùng JDBC statement; thông thường là prepared statement |
-| `useGeneratedKeys` | Yêu cầu xử lý khóa do JDBC cung cấp khi phù hợp |
-| `keyProperty` | Thuộc tính Java nhận khóa |
-| `keyColumn` | Cột khóa liên quan trong kết quả khóa được sinh |
+| `id` | Local statement ID within the namespace |
+| `parameterType` | Input type when declared; does not create aliases for Java variable names |
+| `resultType` | Result type or element type for simple selects |
+| `resultMap` | Reference to a result mapping definition |
+| `statementType` | Selects how JDBC statement is used; typically prepared statement |
+| `useGeneratedKeys` | Requests JDBC-provided generated key handling when appropriate |
+| `keyProperty` | Java property receiving the key |
+| `keyColumn` | Relevant key column in generated key results |
 
-Select thông thường dùng kết quả dữ liệu, còn insert/update/delete thông thường dùng kết quả cập nhật. Không thêm `resultType` vào update chỉ vì muốn nhận `int`; kiểu trả về cập nhật được xử lý theo hợp đồng của phương thức Mapper.
+Normal selects use data results, whereas normal inserts/updates/deletes use update results. Do not add `resultType` to an update just because you want to receive an `int`; update return types are handled according to the Mapper method contract.
 
-Một số DB có DML trả về dòng dữ liệu, chẳng hạn cú pháp RETURNING. Những trường hợp đó cần cấu hình và cách ánh xạ phù hợp riêng; không suy ra mọi biến thể chỉ bằng cách đổi tùy tiện tên tag của ví dụ CRUD cơ bản.
+Some databases support DML that returns data rows, such as `RETURNING` syntax. Those cases require dedicated configuration and mapping approaches; do not extrapolate every variant simply by arbitrarily changing tag names from the basic CRUD example.
 
-Các lựa chọn cache như `useCache` và `flushCache` có hành vi mặc định liên quan loại statement. Đừng dùng sai loại statement để né việc vô hiệu hóa cache, và đừng coi cache là nguồn bảo đảm tính nhất quán thay cho giao dịch.
+Cache options such as `useCache` and `flushCache` have default behaviors tied to statement types. Do not misuse statement types to bypass cache invalidation, and do not rely on cache as a consistency guarantee in place of transactions.
 
-## 11. Lỗi thường gặp khi viết CRUD XML
+## 11. Common Mistakes When Writing CRUD XML
 
-| Dấu hiệu | Điểm cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Không tìm thấy bound statement | Namespace, ID, interface và tài nguyên đã nạp |
-| Không tìm thấy tham số | @Param, cấu trúc bean và tên placeholder |
-| Giá trị unitPrice không có sau select | resultMap, alias hoặc setting ánh xạ tên |
-| Select trả nhiều dòng nhưng phương thức trả một Product | Điều kiện truy vấn và hợp đồng số lượng kết quả |
-| Insert báo thiếu ID | Schema chưa sinh khóa nhưng insert bỏ cột ID |
-| Insert trả 1 nhưng bị hiểu thành ID 1 | Nhầm số dòng tác động với khóa chính |
-| Update làm mất dữ liệu ở field khác | Dùng câu ghi đầy đủ với đối tượng đầu vào không đầy đủ |
-| Update/delete tác động quá nhiều dòng | Thiếu hoặc sai WHERE, thiếu điều kiện phạm vi nghiệp vụ |
-| SQL không phân tích được từ XML | Ký tự đặc biệt, cấu trúc tag hoặc cú pháp SQL |
-| Ghi xong nhưng mở kết nối khác không thấy | Giao dịch chưa commit, rollback hoặc kiểm tra nhầm DB/phạm vi nhìn dữ liệu |
+| Bound statement not found | Namespace, ID, interface, and loaded resources |
+| Parameter not found | `@Param`, bean structure, and placeholder names |
+| `unitPrice` missing after select | `resultMap`, aliases, or name-mapping settings |
+| Select returns multiple rows when method returns one `Product` | Query conditions and result cardinality contract |
+| Insert reports missing ID | Schema does not generate keys yet, but insert omitted the ID column |
+| Insert returns 1 and is mistaken for ID 1 | Confusing affected row count with primary key |
+| Update wipes data in other fields | Using a full-write statement with an incomplete input object |
+| Update/delete affects too many rows | Missing or wrong `WHERE`, missing business scope conditions |
+| SQL cannot be parsed from XML | Special characters, tag structure, or SQL syntax |
+| Write succeeded but another connection cannot see it | Uncommitted transaction, rollback, or checking the wrong DB/visibility scope |
 
-Không coi mọi lỗi ghi là dữ liệu đầu vào sai. Có thể là lỗi cấu hình Mapper, kiểu dữ liệu, ràng buộc DB, deadlock hoặc kết nối. Đọc nguyên nhân gốc của ngoại lệ và SQL cùng tham số cần thiết trên dữ liệu thử nghiệm.
+Do not assume every write error is bad input data. It could be a Mapper configuration error, data type mismatch, DB constraint, deadlock, or connection issue. Inspect the root cause of the exception as well as the SQL and parameters against test data.
 
-## 12. Kiểm thử CRUD có ý nghĩa
+## 12. Meaningful CRUD Testing
 
-Một bộ trường hợp cơ bản nên bao gồm:
+A baseline test suite should include:
 
-1. **Insert hợp lệ:** số dòng mong đợi và dữ liệu vật lý sau commit đúng.
-2. **Select có và không có dữ liệu:** một đối tượng hoặc null đúng hợp đồng.
-3. **Select danh sách rỗng và nhiều dòng:** nội dung, thứ tự và điều kiện giá chính xác.
-4. **Update một sản phẩm:** đúng trường, đúng ID, các sản phẩm khác không đổi.
-5. **Update ID không tồn tại:** số dòng 0 được service diễn giải rõ.
-6. **Delete có và không có bản ghi:** hành vi đúng hợp đồng đã chọn.
-7. **Vi phạm ràng buộc:** trùng khóa hoặc giá âm làm thao tác thất bại đúng cách.
-8. **Rollback:** lỗi sau một câu ghi không để lại những thay đổi chưa được phép commit.
+1. **Valid insert:** expected row count and accurate physical data after commit.
+2. **Select with and without data:** single object or null per contract.
+3. **Select empty and multi-row lists:** accurate content, order, and price filter.
+4. **Update a product:** right fields, right ID, other products unchanged.
+5. **Update non-existent ID:** row count 0 interpreted clearly by the service.
+6. **Delete with and without a record:** behavior matches the chosen contract.
+7. **Constraint violation:** duplicate key or negative price fails appropriately.
+8. **Rollback:** an error after a write leaves no uncommitted changes behind.
 
-Kiểm thử phải dùng DB/driver phù hợp để xác nhận SQL, kiểu bind và ràng buộc. Mock Mapper có thể kiểm tra luồng service nhưng không chứng minh XML thực sự chạy được.
+Tests must use an appropriate DB/driver to verify SQL, parameter bindings, and constraints. Mocking the Mapper can test service flow, but does not prove the XML actually executes.
 
-Sau thao tác ghi, kiểm tra bằng session hoặc kết nối độc lập khi cần xác nhận trạng thái sau commit. Không chỉ nhìn Product đang giữ trong bộ nhớ hoặc kết quả có thể được cache trong cùng ngữ cảnh.
+After write operations, verify using an independent session or connection when confirming post-commit state. Do not rely solely on a `Product` held in memory or a result that might be cached in the same context.
 
-Với cập nhật tồn kho hoặc các thao tác cạnh tranh, bổ sung tình huống đồng thời. Một chuỗi CRUD đúng khi chạy đơn lẻ chưa chứng minh tránh được ghi đè hoặc bán quá tồn kho.
+For stock updates or competing operations, add concurrency scenarios. A CRUD sequence working in isolation does not prove overwrites or overselling are prevented.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1 — Chọn tag và kiểu kết quả
+### Exercise 1 — Choosing Tag and Result Type
 
-Một phương thức tìm nhiều sản phẩm trả `List<Product>`. XML nên dùng tag gì và kiểu ánh xạ là Product hay List?
+A method finding multiple products returns `List<Product>`. What tag should the XML use, and is the mapping type `Product` or `List`?
 
-**Hướng trả lời:** dùng `<select>`, ánh xạ mỗi phần tử thành Product bằng `resultMap` hoặc `resultType` phù hợp. Không dùng List làm kiểu của một dòng chỉ để biểu diễn danh sách đầu ra.
+**Answer guide:** use `<select>`, mapping each element to `Product` via an appropriate `resultMap` or `resultType`. Do not use `List` as the row type just to represent the output list.
 
-### Bài 2 — Diễn giải insert
+### Exercise 2 — Interpreting Insert
 
-Sản phẩm có ID 101, `mapper.insert(product)` trả 1. Hai con số biểu diễn điều gì?
+A product has ID 101, and `mapper.insert(product)` returns 1. What do the two numbers represent?
 
-**Hướng trả lời:** 101 là khóa sản phẩm do ứng dụng cung cấp trong ví dụ; 1 là số dòng tác động. Chúng không thay thế nhau.
+**Answer guide:** 101 is the product key supplied by the application in the example; 1 is the affected row count. They do not substitute for one another.
 
-### Bài 3 — Phân biệt setter và SQL
+### Exercise 3 — Distinguishing Setters from SQL
 
-Sau khi đọc Product, gọi `setStock(5)` rồi đóng session mà không gọi update. DB có tự đổi tồn kho không?
+After reading a `Product`, you call `setStock(5)` and close the session without calling update. Does the DB automatically update stock?
 
-**Hướng trả lời:** không. Setter thay đổi đối tượng Java. Cần câu ghi phù hợp và quản lý giao dịch để thay đổi DB.
+**Answer guide:** no. Setters modify the Java object. Appropriate write statements and transaction management are required to change the DB.
 
-### Bài 4 — Kiểm tra phạm vi xóa
+### Exercise 4 — Checking Delete Scope
 
-Vì sao `DELETE FROM product` có thể chạy thành công nhưng vẫn là lỗi nghiêm trọng của chức năng xóa theo ID?
+Why might `DELETE FROM product` run successfully yet still be a critical bug for a delete-by-ID feature?
 
-**Hướng trả lời:** SQL hợp lệ không đồng nghĩa đúng nghiệp vụ. Thiếu WHERE khiến phạm vi xóa là toàn bảng thay vì một ID được yêu cầu.
+**Answer guide:** valid SQL does not equate to correct business behavior. Missing `WHERE` makes the delete scope the entire table instead of the single requested ID.
 
-### Bài 5 — Kiểm tra giao dịch
+### Exercise 5 — Checking Transactions
 
-Một luồng insert thành công rồi update thất bại do ràng buộc. Nếu hai thao tác cần thành công cùng nhau, ứng dụng phải làm gì?
+A flow succeeds on insert and then fails on update due to a constraint. If both operations must succeed together, what must the application do?
 
-**Hướng trả lời:** đặt chúng trong cùng giao dịch phù hợp, rollback khi lỗi và không coi câu insert đã thực thi là đã commit độc lập. Nếu đã commit insert trước đó, rollback giao dịch sau không hủy được lần commit trước.
+**Answer guide:** place them in the same appropriate transaction, roll back on error, and do not treat an executed insert as independently committed. If the insert was already committed earlier, rolling back a later transaction cannot undo the earlier commit.
 
-## 14. Điểm cần ghi nhớ
+## 14. Key Takeaways
 
-`<select>`, `<insert>`, `<update>` và `<delete>` mô tả những loại thao tác khác nhau trong Mapper XML. Hãy nối đúng namespace/ID với phương thức Java, bind giá trị qua `#{...}`, ánh xạ kết quả đọc và diễn giải số dòng ghi theo hợp đồng.
+`<select>`, `<insert>`, `<update>`, and `<delete>` describe distinct operation types in Mapper XML. Match namespace/IDs accurately to Java methods, bind values via `#{...}`, map read results, and interpret write row counts according to contract.
 
-Với mỗi statement, cần trả lời được **nó nhận dữ liệu gì, tác động những dòng nào, trả về điều gì và thuộc giao dịch nào**. Những câu hỏi này giúp CRUD XML trở thành một lớp truy cập dữ liệu rõ ràng, có thể kiểm thử và mở rộng nhất quán.
+For every statement, you should be able to answer **what data it receives, which rows it affects, what it returns, and which transaction it belongs to**. These questions turn CRUD XML into a clear, testable, and consistently extensible data access layer.

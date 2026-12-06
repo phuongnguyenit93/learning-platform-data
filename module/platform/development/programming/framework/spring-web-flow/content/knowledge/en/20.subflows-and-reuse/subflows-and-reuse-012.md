@@ -1,51 +1,51 @@
-# Chọn subflow, service hay view dùng chung theo trách nhiệm
+# Choosing a Subflow, Service, or Shared View by Responsibility
 
-Trong chương **Subflow và tái sử dụng**, bài này giúp chọn đúng cách tái sử dụng khi xây dựng ứng dụng Spring Web Flow. Một quy trình con có state, event và kết quả riêng nên được tách thành **subflow**. Một phép tính hoặc thao tác nghiệp vụ không cần điều phối giao diện nên thuộc về **service**. Một phần giao diện xuất hiện ở nhiều màn hình nên được tổ chức thành **view dùng chung** hoặc fragment. Chọn đúng ranh giới giúp flow dễ đọc, logic nghiệp vụ có thể kiểm thử độc lập và giao diện không bị gắn chặt vào một quy trình cụ thể.
+Within the **Subflows and Reuse** chapter, this lesson helps you pick the right reuse mechanism when building a Spring Web Flow application. A sub-process with its own states, events, and outcomes should be extracted into a **subflow**. A calculation or business operation that needs no UI orchestration belongs in a **service**. A UI section appearing across multiple screens should be organized into a **shared view** or fragment. Choosing the right boundary keeps flows readable, business logic independently testable, and views decoupled from any single workflow.
 
-Spring Web Flow mô hình hóa hành trình nhiều bước qua state, event, transition và subflow. Nó tích hợp với Spring MVC để nhận request và hiển thị view; còn service đảm nhiệm quy tắc nghiệp vụ, dữ liệu và các thao tác có tính nhất quán. Tái sử dụng không có nghĩa là gom mọi thứ vào một flow lớn hoặc tách mọi thao tác thành flow nhỏ. Hãy dựa vào trách nhiệm và vòng đời của phần cần dùng lại.
+Spring Web Flow models multi-step journeys via states, events, transitions, and subflows. It integrates with Spring MVC to handle requests and render views, while services handle business rules, data, and consistent operations. Reuse does not mean dumping everything into one massive flow or splitting every tiny operation into a mini-flow. Base your decision on the responsibility and lifecycle of the part being reused.
 
-## 1. Ba loại trách nhiệm cần phân biệt
+## 1. Three Kinds of Responsibilities to Distinguish
 
-| Thành phần | Trách nhiệm chính | Có quản lý state điều hướng riêng? | Ví dụ |
+| Component | Primary Responsibility | Manages Its Own Navigation State? | Examples |
 | --- | --- | --- | --- |
-| Subflow | Điều phối một quy trình con gồm nhiều bước, có điểm bắt đầu, state, event và kết quả kết thúc. | Có, với flow execution của chính nó. | Xác minh địa chỉ, thanh toán, đăng ký thành viên. |
-| Service | Thực hiện nghiệp vụ, truy cập dữ liệu, áp dụng quy tắc và phối hợp hệ thống. | Không. Service không sở hữu hành trình giao diện. | Tính báo giá, kiểm tra tồn kho, xác nhận đơn hàng. |
-| View dùng chung | Hiển thị một phần hoặc toàn bộ giao diện có thể xuất hiện ở nhiều màn hình. | Không. View không quyết định flow state. | Form địa chỉ, phần tóm tắt đơn hàng, thanh điều hướng. |
+| Subflow | Orchestrates a multi-step sub-process with a start point, states, events, and end outcomes. | Yes, with its own flow execution. | Address verification, payment, member registration. |
+| Service | Executes business logic, accesses data, enforces rules, and coordinates systems. | No. Services do not own UI journeys. | Quote calculation, inventory check, order confirmation. |
+| Shared view | Renders part or all of a UI that appears across multiple screens. | No. Views do not decide flow states. | Address form, order summary panel, navigation bar. |
 
-Có thể xem mối quan hệ giữa chúng như sau:
+Their relationship can be visualized like this:
 
 ```mermaid
 flowchart TD
-    U[Người dùng và HTTP request] --> M[Spring MVC]
-    M --> F[Flow cha: state và transition]
-    F --> SF[Subflow: quy trình con]
-    F --> S[Service nghiệp vụ]
+    U[User and HTTP request] --> M[Spring MVC]
+    M --> F[Parent flow: states and transitions]
+    F --> SF[Subflow: sub-process]
+    F --> S[Business service]
     SF --> S
-    F --> V[View và fragment dùng chung]
+    F --> V[Shared views and fragments]
     SF --> V
-    S --> R[(Repository / hệ thống ngoài)]
+    S --> R[(Repository / external systems)]
 ```
 
-Flow cha và subflow quyết định **khi nào** một bước được thực hiện và người dùng đi tiếp theo nhánh nào. Service quyết định **nghiệp vụ được phép làm gì** và thực thi thao tác đó. View quyết định **thông tin được trình bày ra sao**. Một thành phần có thể gọi thành phần khác, nhưng không nên nhận luôn trách nhiệm của thành phần đó.
+Parent flows and subflows decide **when** a step runs and which branch the user follows next. Services decide **what the business rules allow** and perform that operation. Views decide **how information is presented**. One component may invoke another, but it should never absorb that other component's responsibilities.
 
-## 2. Khi nào nên tạo subflow?
+## 2. When Should You Create a Subflow?
 
-Tạo subflow khi phần quy trình có vòng đời điều phối độc lập và có ý nghĩa nghiệp vụ rõ ràng. Một subflow thường phù hợp nếu có một hoặc nhiều đặc điểm:
+Create a subflow when a process segment has an independent orchestration lifecycle and clear business meaning. A subflow is usually a good fit when one or more of these traits apply:
 
-- Có nhiều state hoặc nhiều lựa chọn mà flow cha không cần biết chi tiết.
-- Có các event kết thúc rõ ràng như `verified`, `paid`, `cancelled` hoặc `rejected`.
-- Có thể được gọi từ nhiều flow cha khác nhau.
-- Cần quản lý dữ liệu riêng trong `flowScope` của quy trình con.
-- Có thể kiểm thử riêng các nhánh thành công, hủy và lỗi.
-- Flow cha chỉ cần truyền một số input và nhận kết quả cuối cùng.
+- It has multiple states or choices whose details the parent flow does not need to know.
+- It has clear end events such as `verified`, `paid`, `cancelled`, or `rejected`.
+- It can be invoked from multiple different parent flows.
+- It needs to manage its own data inside the sub-process's `flowScope`.
+- Its success, cancellation, and error branches can be tested in isolation.
+- The parent flow only needs to pass a few inputs and receive the final result.
 
-Ví dụ, quy trình thanh toán có thể gồm chọn phương thức, xác nhận thông tin, chuyển sang cổng thanh toán, chờ callback và hiển thị kết quả. Flow đặt hàng không cần quản lý tất cả state đó; nó chỉ cần biết thanh toán thành công, bị từ chối hoặc bị hủy. Đây là ranh giới tốt cho subflow.
+For example, a payment workflow may involve choosing a method, confirming details, redirecting to a payment gateway, waiting for a callback, and displaying a result. The ordering flow does not need to manage all of those states; it only needs to know whether payment succeeded, was declined, or was cancelled. That is a solid boundary for a subflow.
 
-Ngược lại, nếu chỉ cần gọi một service để tính thuế rồi chuyển sang state review, không cần tạo subflow chỉ để bao một lời gọi Java. Một `action-state` hoặc action trong transition đã thể hiện đủ bước đó.
+Conversely, if you only need to call a service to calculate tax and then move to a review state, do not create a subflow merely to wrap one Java call. An `action-state` or a transition action expresses that step cleanly.
 
-## 3. Khai báo subflow với input và output
+## 3. Declaring a Subflow with Inputs and Outputs
 
-Giả sử flow cha đang xử lý đơn hàng và cần xác minh địa chỉ. Flow cha chỉ truyền `customerId` vào subflow `addressVerification`:
+Suppose the parent flow is processing an order and needs to verify an address. The parent flow only passes `customerId` into the `addressVerification` subflow:
 
 ```xml
 <subflow-state id="verifyAddress" subflow="addressVerification">
@@ -61,7 +61,7 @@ Giả sử flow cha đang xử lý đơn hàng và cần xác minh địa chỉ.
 </subflow-state>
 ```
 
-Flow con khai báo input và trả kết quả ở end state:
+The child flow declares its input and returns results at its end states:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -92,27 +92,27 @@ Flow con khai báo input và trả kết quả ở end state:
 </flow>
 ```
 
-Đây là ví dụ cấu trúc; flow con cần có model và bean tương ứng được cấu hình trong ứng dụng. Các transition trên flow cha khớp với ID end state của flow con. Khi subflow kết thúc, flow cha nhận event kết thúc; các output được đưa vào `currentEvent.attributes`. Flow cha đọc `addressId` và lưu vào `flowScope` riêng của nó.
+This is a structural example; the child flow requires corresponding models and beans configured in the application. Transitions in the parent flow match the child flow's end-state IDs. When the subflow ends, the parent flow receives the completion event; outputs are placed into `currentEvent.attributes`. The parent flow reads `addressId` and stores it in its own `flowScope`.
 
-Input/output tạo thành hợp đồng giữa hai flow. Chỉ truyền những giá trị flow con cần để thực hiện quy trình và chỉ xuất những kết quả flow cha cần dùng. Tránh để flow cha đọc trực tiếp nhiều biến nội bộ của subflow qua `conversationScope`, vì điều đó khiến hai flow phụ thuộc vào cấu trúc triển khai của nhau.
+Inputs and outputs form the contract between the two flows. Pass only values the child flow needs to execute its process, and publish only results the parent flow needs to consume. Avoid letting the parent flow read internal subflow variables directly through `conversationScope`, as that couples both flows to each other's implementation structure.
 
-## 4. Khi nào chỉ cần gọi service?
+## 4. When Is Calling a Service Sufficient?
 
-Service phù hợp với thao tác nghiệp vụ không cần một hành trình giao diện độc lập. Ví dụ tính báo giá từ đơn hàng:
+A service fits business operations that do not require an independent UI journey. For example, calculating a quote from an order:
 
 ```java
 public class QuoteService {
 
     public Quote calculate(Order order, String addressId) {
-        // Kiểm tra dữ liệu và quy tắc nghiệp vụ.
-        // Tính giá hàng, phí vận chuyển, thuế và tổng tiền.
-        // Trả về kết quả; không điều khiển view hoặc flow state.
+        // Validate data and business rules.
+        // Calculate item prices, shipping fee, tax, and total amount.
+        // Return the result; do not control views or flow state.
         return quoteCalculator.calculate(order, addressId);
     }
 }
 ```
 
-Flow gọi service trong action state:
+The flow invokes the service in an action state:
 
 ```xml
 <action-state id="calculateQuote">
@@ -127,39 +127,39 @@ Flow gọi service trong action state:
 </view-state>
 ```
 
-Service không biết người dùng đang ở state `calculateQuote` hay `reviewOrder`. Nó nhận input, thực hiện quy tắc và trả kết quả. Flow quyết định bước tiếp theo dựa trên kết quả đó.
+The service has no knowledge of whether the user is at `calculateQuote` or `reviewOrder`. It accepts inputs, applies rules, and returns a result. The flow decides the next step based on that result.
 
-Đặt logic nghiệp vụ trong service có một số lợi ích:
+Placing business logic in a service brings several benefits:
 
-- Có thể gọi cùng nghiệp vụ từ nhiều flow, controller, API hoặc tác vụ nền.
-- Unit test không cần khởi tạo flow execution hoặc view resolver.
-- Có thể quản lý transaction, quyền truy cập và phối hợp repository ở tầng nghiệp vụ.
-- Tránh lặp quy tắc trong nhiều biểu thức SpEL hoặc action XML.
+- The same business logic can be called from multiple flows, controllers, APIs, or background jobs.
+- Unit tests do not need to spin up a flow execution or view resolver.
+- Transactions, authorization, and repository coordination can be managed in the business layer.
+- Avoids duplicating rules across lengthy SpEL expressions or XML actions.
 
-Nếu service có thể trả về nhiều kết quả nghiệp vụ dự kiến, hãy dùng kiểu kết quả rõ ràng hoặc exception nghiệp vụ theo quy ước của ứng dụng. Flow có thể dùng decision state để rẽ nhánh. Không để service trả về tên view hoặc tự redirect trình duyệt; điều đó sẽ trộn nghiệp vụ với điều phối giao diện.
+If a service can return multiple expected business results, use an explicit result type or business exceptions per application conventions. The flow can use a decision state to branch. Never let a service return view names or redirect the browser itself; that mixes business logic with UI orchestration.
 
-## 5. Khi nào nên dùng view hoặc fragment dùng chung?
+## 5. When Should You Use a Shared View or Fragment?
 
-Tạo view dùng chung khi cùng một phần giao diện xuất hiện ở nhiều màn hình và có cấu trúc hiển thị tương tự. Ví dụ form địa chỉ có thể được dùng trong flow tạo đơn hàng, cập nhật hồ sơ và đăng ký thành viên.
+Create a shared view when the same UI section appears on multiple screens with a similar presentation structure. For example, an address form might be reused in order creation, profile update, and member registration flows.
 
-Với JSP, có thể tách fragment:
+With JSP, you can extract a fragment:
 
 ```jsp
 <%-- /WEB-INF/views/fragments/address-fields.jsp --%>
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 
 <div class="address-fields">
-    <label for="street">Đường</label>
+    <label for="street">Street</label>
     <form:input path="street" id="street" />
     <form:errors path="street" />
 
-    <label for="city">Thành phố</label>
+    <label for="city">City</label>
     <form:input path="city" id="city" />
     <form:errors path="city" />
 </div>
 ```
 
-View của từng flow có thể include fragment trong form gắn với model attribute phù hợp:
+Each flow's view can include the fragment inside a form bound to the appropriate model attribute:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -167,84 +167,84 @@ View của từng flow có thể include fragment trong form gắn với model a
 <form:form method="post" modelAttribute="address">
     <jsp:include page="/WEB-INF/views/fragments/address-fields.jsp" />
     <input type="hidden" name="_flowExecutionKey" value="${flowExecutionKey}" />
-    <button type="submit" name="_eventId_submit" value="true">Lưu địa chỉ</button>
+    <button type="submit" name="_eventId_submit" value="true">Save Address</button>
 </form:form>
 ```
 
-Fragment này giả định các view sử dụng model có cùng thuộc tính `street` và `city`. Nếu model khác nhau, hãy chuẩn hóa view model hoặc tạo fragment nhận tham số rõ ràng. Với Thymeleaf, có thể dùng fragment; với template engine khác, dùng cơ chế include/component tương ứng.
+This fragment assumes the views use models with the same `street` and `city` properties. If models differ, standardize the view model or build a fragment that accepts explicit parameters. With Thymeleaf, use fragments; with other template engines, use the corresponding include/component mechanism.
 
-View dùng chung không có flow scope, không phát event kết thúc subflow và không được dùng để đặt quy tắc nghiệp vụ. Nó chỉ tái sử dụng cấu trúc giao diện. Flow vẫn quyết định event nào được gửi, state nào nhận event và dữ liệu nào được bind.
+A shared view has no flow scope, emits no subflow completion events, and must not house business rules. It reuses UI structure only. The flow still decides which events are submitted, which state receives them, and which data gets bound.
 
-## 6. Chọn đúng ranh giới theo tình huống
+## 6. Choosing the Right Boundary by Scenario
 
-| Tình huống | Lựa chọn phù hợp | Lý do |
+| Scenario | Appropriate Choice | Reason |
 | --- | --- | --- |
-| Một quy trình thanh toán có nhiều màn hình, callback và kết quả `paid`/`cancelled`. | Subflow | Có vòng đời điều phối riêng và kết quả kết thúc rõ ràng. |
-| Cần tính tổng tiền từ đơn hàng và địa chỉ. | Service | Là quy tắc nghiệp vụ, không cần giao diện hoặc flow execution riêng. |
-| Nhiều màn hình dùng chung form địa chỉ. | View fragment | Chỉ cần tái sử dụng cấu trúc trình bày và binding. |
-| Một bước cần gọi service rồi chuyển state. | Action trong flow hoặc `action-state` | Không có quy trình con đủ độc lập để tách. |
-| Cùng quy trình xác minh được gọi từ nhiều flow cha. | Subflow, kết hợp service | Subflow tái sử dụng điều phối; service tái sử dụng quy tắc xác minh. |
-| Cùng quy tắc kiểm tra địa chỉ được dùng trong nhiều nơi. | Service/validator | Quy tắc nghiệp vụ nên có một nơi thực thi nhất quán. |
-| Một phần tóm tắt đơn hàng xuất hiện ở nhiều view. | View fragment | Nội dung trình bày có thể tái sử dụng độc lập với state. |
+| A payment workflow with multiple screens, callbacks, and `paid`/`cancelled` outcomes. | Subflow | Has its own orchestration lifecycle and clear end outcomes. |
+| Need to compute order total from order and address. | Service | Pure business rule; needs no separate UI or flow execution. |
+| Multiple screens share the same address form. | View fragment | Only needs to reuse presentation structure and binding. |
+| A step needs to call a service and move to the next state. | Flow action or `action-state` | No sufficiently independent sub-process to extract. |
+| Same verification workflow is invoked by multiple parent flows. | Subflow combined with service | Subflow reuses orchestration; service reuses verification rules. |
+| Same address validation rule is used in multiple places. | Service/validator | Business rules should have one consistent enforcement point. |
+| An order summary section appears across multiple views. | View fragment | Presentation content can be reused independently of states. |
 
-Một thiết kế có thể phối hợp cả ba. Subflow xác minh địa chỉ có thể gọi `AddressService` để kiểm tra dữ liệu và render một fragment địa chỉ ở nhiều view state. Mỗi thành phần làm đúng một việc, vì vậy có thể thay đổi cách trình bày mà không ảnh hưởng quy tắc nghiệp vụ hoặc hợp đồng output của subflow.
+One design can combine all three. An address verification subflow can call `AddressService` to validate data and render an address fragment across multiple view states. Each component does one job well, so presentation can change without affecting business rules or the subflow's output contract.
 
-## 7. Tránh các kiểu tái sử dụng sai ranh giới
+## 7. Avoiding Reuse Across the Wrong Boundaries
 
-**Tạo subflow chỉ để gọi một phương thức.** Cách này thêm flow execution, input/output mapping và test điều phối mà không có lợi ích về vòng đời. Hãy gọi service từ action state.
+**Creating a subflow just to call one method.** This adds a flow execution, input/output mappings, and orchestration tests with zero lifecycle benefit. Call the service from an action state instead.
 
-**Đưa toàn bộ quy trình vào service.** Service bắt đầu quyết định màn hình nào cần hiển thị hoặc event nào người dùng phải gửi sẽ khiến nghiệp vụ phụ thuộc giao diện. Hãy để flow điều phối, service trả kết quả nghiệp vụ.
+**Putting the entire workflow inside a service.** Having a service decide which screen to display or which event the user must submit couples business logic to the UI. Let the flow orchestrate, and let services return business results.
 
-**Đặt quy tắc nghiệp vụ trong JSP hoặc fragment.** Điều kiện hiển thị có thể nằm ở view, nhưng kiểm tra quyền, giá, trạng thái đơn hàng hoặc điều kiện thanh toán phải nằm ở service/domain layer. Người dùng có thể gửi request trực tiếp mà không đi qua thao tác giao diện.
+**Putting business rules inside JSPs or fragments.** Display conditions can live in views, but authorization, pricing, order status, or payment eligibility checks belong in the service/domain layer. Users can submit HTTP requests directly without clicking through the UI.
 
-**Dùng conversation scope thay cho hợp đồng output.** Chia sẻ quá nhiều dữ liệu giữa flow cha và flow con khiến việc thay đổi flow con có thể làm hỏng flow cha. Dùng input/output mapping cho dữ liệu cần đi qua ranh giới kết thúc; chỉ dùng `conversationScope` khi hai flow thật sự cần truy cập cùng dữ liệu trong lúc cả hai còn hoạt động.
+**Using conversation scope instead of output contracts.** Sharing too much data between parent and child flows means changing a child flow can break parent flows. Use input/output mapping for data crossing the completion boundary; reserve `conversationScope` for cases where two flows genuinely need shared access to the same data while both remain active.
 
-**Tách subflow quá nhỏ.** Nếu một subflow chỉ có một view state và không có khả năng tái sử dụng hoặc vòng đời riêng, nó có thể làm sơ đồ khó theo dõi hơn. Chỉ tách khi tên quy trình con mô tả được một trách nhiệm có ý nghĩa.
+**Splitting subflows too finely.** If a subflow has only one view state and no real reuse or independent lifecycle, it can make the diagram harder to follow. Extract only when the sub-process name describes a meaningful responsibility.
 
-**Tái sử dụng view nhưng giả định model giống nhau.** Fragment dùng binding path cố định có thể lỗi khi model attribute hoặc field name khác nhau. Chuẩn hóa view model, truyền tham số rõ ràng và kiểm tra cả form lẫn field errors ở từng nơi sử dụng.
+**Reusing views while assuming identical models.** A fragment using fixed binding paths can break when model attributes or field names differ. Standardize view models, pass explicit parameters, and test both form binding and field errors at every call site.
 
-## 8. Kiểm thử từng loại thành phần
+## 8. Testing Each Kind of Component
 
-Không nên dùng một loại test để xác nhận tất cả trách nhiệm. Hãy kiểm thử riêng từng lớp rồi kiểm tra tích hợp giữa chúng.
+Do not rely on a single test type to verify every responsibility. Test each layer independently, then test integration across them.
 
-| Thành phần | Kiểm thử phù hợp | Nội dung cần xác nhận |
+| Component | Appropriate Test | What to Verify |
 | --- | --- | --- |
-| Service | Unit test | Quy tắc nghiệp vụ, dữ liệu đầu vào sai, kết quả thành công/thất bại và transaction khi cần. |
-| Subflow | Flow execution test | Input được nhận đúng, event kết thúc đúng, output được xuất và nhánh hủy/lỗi hoạt động. |
-| Flow cha | Flow execution test | Gọi đúng subflow, đọc `currentEvent.attributes`, xử lý từng end event và tiếp tục đúng state. |
-| View fragment | MVC/view integration test | Binding path, model attribute, field errors, locale và nội dung hiển thị. |
-| Tích hợp tổng thể | MVC integration test | URL flow, session/execution key, service wiring, view resolver và request qua nhiều bước. |
+| Service | Unit test | Business rules, invalid inputs, success/failure outcomes, and transactions when needed. |
+| Subflow | Flow execution test | Inputs received properly, right end events, outputs emitted, and cancel/error branches work. |
+| Parent flow | Flow execution test | Calls right subflow, reads `currentEvent.attributes`, handles each end event, and advances to right state. |
+| View fragment | MVC/view integration test | Binding paths, model attributes, field errors, locale, and rendered content. |
+| Overall integration | MVC integration test | Flow URLs, session/execution keys, service wiring, view resolver, and multi-step requests. |
 
-Ví dụ test cho service nên xác nhận `QuoteService.calculate` trả tổng tiền đúng khi có địa chỉ hợp lệ và từ chối dữ liệu không hợp lệ. Test này không cần Spring Web Flow.
+For example, service tests should verify `QuoteService.calculate` returns the accurate total for a valid address and rejects invalid input. That test needs no Spring Web Flow machinery.
 
-Test subflow nên khởi chạy flow con với `customerId` giả, gửi event submit và kiểm tra end state `verified` cùng output `addressId`. Test riêng `cancelled` và `rejected` để xác nhận không có output thành công bị giữ lại.
+Subflow tests should launch the child flow with a test `customerId`, send a submit event, and assert the `verified` end state along with output `addressId`. Test `cancelled` and `rejected` separately to confirm no success output leaks out.
 
-Test flow cha cần xác nhận khi subflow phát event `verified`, transition lưu `currentEvent.attributes.addressId` vào `flowScope.verifiedAddressId` và đi đến `calculateQuote`. Khi subflow bị hủy, flow cha phải đi đến `editOrder`. Đây là nơi kiểm tra hợp đồng giữa hai flow.
+Parent flow tests should confirm that when the subflow emits `verified`, the transition stores `currentEvent.attributes.addressId` into `flowScope.verifiedAddressId` and moves to `calculateQuote`. When the subflow is cancelled, the parent must go to `editOrder`. This is where the contract between the two flows is verified.
 
-Với view fragment, render các view cha sử dụng fragment trong đúng model context. Xác nhận field được bind đúng model, lỗi được hiển thị đúng field và không có hai phần tử HTML trùng `id` khi fragment được dùng nhiều lần trên cùng trang.
+For view fragments, render every parent view that includes the fragment within its proper model context. Verify fields bind to the right model, errors display next to the right fields, and no duplicate HTML `id` attributes appear when a fragment is used multiple times on the same page.
 
-## 9. Lộ trình refactor khi phát hiện flow khó tái sử dụng
+## 9. Refactoring Path When a Flow Is Hard to Reuse
 
-Giả sử flow đặt hàng đang chứa nhiều logic tính tiền, kiểm tra địa chỉ và thanh toán trong các biểu thức dài. Có thể refactor theo các bước:
+Suppose an order flow currently packs pricing calculations, address checks, and payment logic into long expressions. You can refactor it step by step:
 
-1. Liệt kê các state và xác định đoạn nào là quy trình con có nhiều bước hoặc kết quả riêng.
-2. Tách quy trình con có ranh giới rõ ràng thành subflow, xác định input và các end event/output.
-3. Di chuyển phép tính, kiểm tra quyền và thao tác dữ liệu sang service; giữ biểu thức flow ngắn để gọi service và lưu kết quả.
-4. Tách các phần giao diện lặp lại thành JSP/Thymeleaf fragment; thống nhất model và binding path.
-5. Viết unit test cho service, flow execution test cho subflow/flow cha và test render cho view dùng chung.
-6. Chạy kiểm thử tích hợp qua các request liên tiếp để xác nhận session, execution key, URL mapping và binding vẫn hoạt động.
+1. List all states and identify segments that form multi-step sub-processes or have distinct outcomes.
+2. Extract sub-processes with clear boundaries into subflows, defining inputs and end events/outputs.
+3. Move calculations, permission checks, and data operations into services; keep flow expressions short to call services and store results.
+4. Extract repeated UI sections into JSP/Thymeleaf fragments; standardize models and binding paths.
+5. Write unit tests for services, flow execution tests for subflows/parent flows, and render tests for shared views.
+6. Run integration tests across consecutive requests to verify sessions, execution keys, URL mappings, and binding continue working.
 
-Không refactor chỉ vì một đoạn XML dài. Hãy tách khi có trách nhiệm độc lập, có thể gọi lại hoặc có vòng đời cần quản lý riêng. Giữ tên subflow, service và fragment theo nghiệp vụ để người đọc hiểu mục đích mà không cần lần theo toàn bộ mã nguồn.
+Do not refactor just because an XML file is long. Extract when there is an independent responsibility, genuine reusability, or a lifecycle that needs separate management. Name subflows, services, and fragments after business concepts so readers understand their purpose without tracing the entire codebase.
 
-## 10. Checklist chọn cách tái sử dụng
+## 10. Checklist for Choosing the Reuse Mechanism
 
-- Phần cần dùng lại có state, event, transition và điểm kết thúc riêng không? Nếu có, cân nhắc subflow.
-- Nó có thực hiện quy tắc hoặc thao tác nghiệp vụ mà không cần điều khiển UI không? Đặt trong service.
-- Nó chỉ là cấu trúc trình bày lặp lại giữa các màn hình không? Tạo view fragment hoặc component.
-- Flow cha và subflow đã có hợp đồng input/output tối thiểu chưa?
-- Service có thể được unit test độc lập và không phụ thuộc tên view/state không?
-- Fragment có model attribute và binding path rõ ràng không?
-- Các nhánh hủy, từ chối, lỗi và thành công đều được kiểm thử chưa?
-- Dữ liệu chia sẻ có đúng vòng đời và không làm lộ trạng thái nội bộ của subflow không?
+- Does the reusable part have its own states, events, transitions, and termination outcomes? If yes, consider a subflow.
+- Does it enforce business rules or perform operations without driving UI navigation? Place it in a service.
+- Is it purely repeated presentation structure across screens? Create a view fragment or component.
+- Do parent flow and subflow have a minimal input/output contract?
+- Can the service be unit-tested independently without depending on view or state names?
+- Does the fragment have clear model attributes and binding paths?
+- Are cancel, reject, error, and success branches all tested?
+- Does shared data have the right lifecycle without exposing internal subflow state?
 
-Khi chọn đúng ranh giới, Spring Web Flow chịu trách nhiệm điều phối hành trình; service giữ quy tắc nghiệp vụ có thể tái sử dụng; view fragment giữ phần trình bày nhất quán. Ba lớp có thể kết hợp trong cùng một ứng dụng nhưng vẫn có hợp đồng rõ ràng, giúp mở rộng quy trình và kiểm thử từng phần dễ dàng hơn.
+When you pick the right boundaries, Spring Web Flow handles journey orchestration; services hold reusable business rules; and view fragments keep presentation consistent. All three layers work together in the same application while maintaining explicit contracts, making workflows easier to extend and each part easier to test.

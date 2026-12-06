@@ -1,49 +1,49 @@
-# Thiết kế quay lui artifact và đánh giá tương thích dữ liệu
+# Designing Artifact Rollback and Assessing Data Compatibility
 
-Triển khai ứng dụng bằng Ansible không dừng ở việc sao chép bản build mới rồi khởi động lại dịch vụ. Khi bản phát hành lỗi, đội vận hành cần biết **artifact nào từng chạy ổn định, cách kích hoạt lại artifact đó, dữ liệu hiện tại có còn tương thích với ứng dụng cũ hay không, và mức độ ảnh hưởng khi quay lui**.
+Deploying applications with Ansible does not stop at copying a new build and restarting a service. When a release fails, operations teams must know **which artifact previously ran reliably, how to reactivate that artifact, whether current data remains compatible with the old application, and what impact rolling back will cause**.
 
-Một thiết kế quay lui (*rollback*) đáng tin cậy phải xét đồng thời hai mặt:
+A trustworthy rollback (*rollback*) design must account for two dimensions simultaneously:
 
-1. **Quay lui artifact:** đổi phiên bản mã thực thi, cấu hình liên quan và tiến trình đang phục vụ về một phiên bản đã được kiểm thử.
-2. **Tương thích dữ liệu:** bảo đảm phiên bản cũ vẫn hiểu và xử lý được schema cơ sở dữ liệu, dữ liệu đã được ghi, thông điệp, cache và định dạng API sau khi phiên bản mới đã chạy.
+1. **Artifact rollback:** switching executable code, associated configuration, and running processes back to a tested version.
+2. **Data compatibility:** ensuring the older version can still understand and process the database schema, newly written records, messages, caches, and API formats after the newer version has run.
 
-Trong chương **Triển khai ứng dụng** của lộ trình quản lý hạ tầng bằng Ansible, bài học này trình bày cách dùng inventory, biến, playbook, module và kiểm tra sức khỏe để vận hành nhiều host nhất quán; đồng thời giải thích vì sao **quay lại binary không đồng nghĩa khôi phục được trạng thái dữ liệu**.
+Within the **Application Deployment** chapter of the Ansible infrastructure track, this lesson shows how to combine inventories, variables, playbooks, modules, and health checks for consistent multi-host operations, while explaining why **reverting a binary does not automatically restore data state**.
 
-## 1. Xác định chính xác đối tượng có thể quay lui
+## 1. Identify Exactly What Can Be Rolled Back
 
-Một release ứng dụng thường gồm nhiều thành phần có vòng đời khác nhau:
+An application release spans multiple components with different lifecycles:
 
-| Thành phần | Ví dụ | Cách quay lui / lưu ý |
+| Component | Examples | Rollback Approach / Caveats |
 | --- | --- | --- |
-| **Artifact** | `myapp-2026.12.01.1.tar.gz`, container image theo digest. | Giữ bản build bất biến; kích hoạt lại phiên bản trước. |
-| **Cấu hình chạy** | Port, endpoint, feature flag, environment file. | Quản lý cùng thông tin tương thích của release; tránh ghi đè bí mật. |
-| **Schema database** | Bảng, cột, chỉ mục, ràng buộc. | Phải có kế hoạch tương thích ngược hoặc quy trình phục hồi riêng. |
-| **Dữ liệu nghiệp vụ** | Hàng dữ liệu mới, trạng thái giao dịch, bản ghi do ứng dụng mới tạo. | Không được tùy tiện xóa hoặc ghi đè để “quay lại”. |
-| **Thông điệp và cache** | Payload trong queue, session, Redis key, cache serialization. | Version cũ phải đọc được dữ liệu còn tồn tại trong hệ thống. |
-| **Phụ thuộc bên ngoài** | API, sự kiện, giao thức kết nối, dịch vụ đồng hành. | Thay đổi hợp đồng có thể khiến bản cũ chạy nhưng xử lý sai. |
+| **Artifact** | `myapp-2026.12.01.1.tar.gz`, container image by digest. | Retain immutable builds; reactivate the previous version. |
+| **Runtime configuration** | Port, endpoint, feature flags, environment files. | Track alongside release compatibility metadata; avoid overwriting secrets. |
+| **Database schema** | Tables, columns, indexes, constraints. | Requires backward-compatibility planning or a separate restore procedure. |
+| **Business data** | Newly inserted rows, transaction states, records created by the new app. | Never blindly delete or overwrite live records just to "go back." |
+| **Messages and caches** | Queue payloads, sessions, Redis keys, cache serialization. | Old version must handle or safely ignore data still in the system. |
+| **External dependencies** | APIs, events, wire protocols, companion services. | Contract shifts can cause old code to run yet misbehave. |
 
-**Artifact rollback** chỉ thay thứ đang chạy. Nếu ứng dụng mới đã xóa cột mà bản cũ bắt buộc phải đọc, việc phục hồi thư mục binary cũ vẫn dẫn đến lỗi. Tương tự, rollback ứng dụng không tự thu hồi email đã gửi, giao dịch đã ghi hoặc thông điệp đã phát.
+**Artifact rollback** only changes what is currently executing. If the new release dropped a column the old release requires, restoring the old binary directory still fails. Likewise, rolling back the application does not unsend emails, reverse external transactions, or retract published events.
 
-### Hai câu hỏi bắt buộc trước khi cho phép rollback
+### Two Mandatory Questions Before Allowing Rollback
 
-- **Có thể kích hoạt lại phiên bản trước về mặt vận hành không?** Artifact còn nguyên, đường dẫn và checksum biết trước, dịch vụ hỗ trợ khởi động lại, host và tài nguyên vẫn phù hợp.
-- **Phiên bản trước có hoạt động đúng với dữ liệu hiện hành không?** Schema, định dạng bản ghi, dữ liệu phát sinh và hợp đồng giữa các thành phần vẫn được hỗ trợ.
+- **Can the previous version be reactivated operationally?** The artifact is intact, paths and checksums are known, the service restarts cleanly, and host/runtime prerequisites still match.
+- **Will the previous version work properly with current data?** The schema, record formats, newly generated data, and inter-component contracts remain supported.
 
-Chỉ khi cả hai nhóm điều kiện được thỏa mãn thì thao tác chuyển về artifact cũ mới là đường khôi phục an toàn.
+Switching back to an old artifact is a safe recovery path only when both sets of conditions hold.
 
-## 2. Nguyên tắc thiết kế artifact có thể quay lui
+## 2. Principles for Designing Rollback-Ready Artifacts
 
-### 2.1. Artifact phải bất biến và có định danh duy nhất
+### 2.1. Artifacts Must Be Immutable and Uniquely Identified
 
-Một bản phát hành nên có:
+A release should include:
 
-- `release_id` do pipeline build tạo và không sử dụng lại cho nội dung khác.
-- Địa chỉ tải hoặc digest xác định đúng bản build, tránh tag trôi như `latest`.
-- SHA-256 hoặc chữ ký để phát hiện nội dung bị thay đổi; checksum phải đến từ **nguồn metadata đáng tin cậy** của pipeline.
-- Thông tin commit, phiên bản runtime, dependency và yêu cầu schema tương ứng.
-- Thời điểm/phạm vi triển khai và bản đã được xác nhận khỏe mạnh trước đó.
+- A `release_id` generated by the build pipeline and never reused for different contents.
+- A download URL or digest pinpointing an exact build, avoiding drifting tags like `latest`.
+- A SHA-256 checksum or signature to catch tampering; checksums must come from a **trusted pipeline metadata source**.
+- Commit metadata, runtime versions, dependencies, and compatible schema bounds.
+- Deployment time/scope and the previously verified healthy release.
 
-Ví dụ metadata lý tưởng:
+Example ideal metadata:
 
 ```yaml
 ---
@@ -55,13 +55,13 @@ maximum_tested_schema_version: 14
 build_commit: "REPLACE_WITH_COMMIT_ID"
 ```
 
-Đây là **mẫu cấu hình**, không phải artifact tồn tại thật. Chuỗi checksum phải được thay bằng 64 ký tự hex thật từ CI trước khi chạy. Kho artifact ví dụ dùng tên miền `example.invalid` nhằm tránh vô tình triển khai nhầm.
+This is a **sample configuration**, not an existing artifact. Replace the checksum string with the real 64-character hex value from CI before running. The example artifact host uses `example.invalid` to prevent accidental live downloads.
 
-Checksum giúp kiểm tra nội dung khớp với giá trị đã ghi nhận; **nó không tự chứng minh nguồn phát hành đáng tin** nếu kẻ tấn công có thể sửa cả artifact lẫn checksum. Với yêu cầu bảo mật cao, bổ sung xác thực kho, chữ ký phát hành và quyền phát hành theo CI/CD.
+Checksums verify that bytes match the recorded value; **they do not prove publisher trustworthiness** if an attacker can alter both artifact and checksum. For higher security requirements, pair them with repository authentication, release signing, and CI/CD publishing controls.
 
-### 2.2. Không ghi đè bản đang chạy
+### 2.2. Never Overwrite the Running Release
 
-Thay vì giải nén trực tiếp lên thư mục đang được dịch vụ sử dụng:
+Instead of extracting directly into the directory currently used by the service:
 
 ```text
 /opt/myapp/
@@ -76,21 +76,21 @@ Thay vì giải nén trực tiếp lên thư mục đang được dịch vụ s�
 └── current -> /opt/myapp/releases/2026.12.01.1
 ```
 
-Mỗi lần triển khai tải và kiểm tra bản mới vào một thư mục release **riêng**, rồi chuyển đường dẫn `current` sang bản đã sẵn sàng. Phiên bản trước được giữ lại trong thời gian rollback window.
+Each deployment downloads and verifies the new build into a **separate** release directory, then switches `current` once ready. Previous versions remain on disk throughout the rollback window.
 
-Các thư mục `artifacts/` và `releases/` không nên chứa trạng thái thay đổi trong lúc ứng dụng chạy: upload của người dùng, session, log, dữ liệu nghiệp vụ hoặc các file bí mật cần nằm ở dịch vụ lưu trữ/thư mục quản lý riêng. Nếu ghi dữ liệu bền vững vào release directory, việc đổi symlink có thể khiến dữ liệu “biến mất” khỏi ứng dụng.
+The `artifacts/` and `releases/` directories should not store mutable runtime state: user uploads, sessions, logs, business files, or secret files belong in separate storage services or dedicated managed paths. Writing persistent data into a release directory risks "losing" it when the symlink changes.
 
-**Lưu ý về tính nguyên tử:** mẫu `ansible.builtin.file` với `state: link` giúp chuyển symlink theo trạng thái khai báo nhưng **không bảo đảm mọi hệ thống đều thực hiện chuyển hướng hoàn toàn atomic**. Nếu dịch vụ đòi chuyển hướng không có khoảng gián đoạn, hãy dùng cơ chế chuyển symlink atomic đã kiểm thử trên filesystem hoặc điều phối traffic qua load balancer và nhiều instance.
+**Note on atomicity:** `ansible.builtin.file` with `state: link` switches symlinks declaratively, yet **does not guarantee completely atomic switches across every filesystem**. If a service cannot tolerate brief transition gaps, use an atomic symlink mechanism tested on your filesystem or shift traffic via load balancers and multiple instances.
 
-### 2.3. Quay lui là một quy trình đã được thử
+### 2.3. Rollback Must Be a Rehearsed Procedure
 
-Trước khi triển khai bản mới, biết rõ **đường quay lại bản khỏe mạnh gần nhất**, có thể thực thi trên từng host. Không đợi lỗi production mới tìm artifact trước đó, xác minh đường dẫn hay điều tra ai được cấp quyền khởi động dịch vụ.
+Before deploying a new release, know **the exact path back to the most recent healthy build**, executable per host. Never wait for a production outage to hunt down old artifacts, verify file paths, or check who has permission to restart the service.
 
-## 3. Xây dựng ví dụ triển khai và quay lui bằng Ansible
+## 3. Building a Deployment and Rollback Example with Ansible
 
-Giả sử ứng dụng `myapp` chạy trên Linux dùng systemd, bản build là file `tar.gz` chứa `bin/server` có quyền thực thi. Tiến trình phục vụ HTTP trên `127.0.0.1:8080` và có endpoint `GET /health` trả mã `200` khi sẵn sàng. Máy điều khiển đã cài Ansible; các máy đích có SSH, Python và quyền `become`.
+Suppose `myapp` runs on Linux under systemd and ships as a `.tar.gz` archive containing an executable `bin/server`. The process serves HTTP on `127.0.0.1:8080` and exposes `GET /health` returning `200` when ready. The control node has Ansible installed; targets have SSH, Python, and `become`.
 
-Bài thực hành **giả định đã tạo trước** tài khoản `myapp`, systemd unit `myapp.service`, các phụ thuộc runtime và cấu hình database bên ngoài release. Chẳng hạn unit được chuẩn bị riêng có thể chứa:
+This exercise **assumes prior provisioning** of the `myapp` account, systemd unit `myapp.service`, runtime dependencies, and external database configuration. A separately provisioned unit might look like:
 
 ```ini
 [Unit]
@@ -109,9 +109,9 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-Đường dẫn và lệnh khởi động này chỉ hợp lệ nếu artifact thực sự có `bin/server` và chương trình hỗ trợ cấu hình cổng tương ứng. Triển khai trên host không có systemd unit hoặc dependency thì playbook mẫu sẽ lỗi; cần chuẩn bị điều kiện tiên quyết bằng role hệ thống phù hợp.
+This path and start command work only if the artifact actually contains `bin/server` and supports the expected port configuration. Running on a host missing the systemd unit or dependencies will cause the sample playbook to fail; provision prerequisites via a suitable baseline role first.
 
-### 3.1. Inventory và release manifest
+### 3.1. Inventory and Release Manifest
 
 **`inventory.ini`**:
 
@@ -121,7 +121,7 @@ app01.example.internal ansible_user=deploy
 app02.example.internal ansible_user=deploy
 ```
 
-**`release.yml`** do pipeline cung cấp:
+**`release.yml`** supplied by the pipeline:
 
 ```yaml
 ---
@@ -130,15 +130,15 @@ artifact_url: "https://artifacts.example.invalid/myapp/2026.12.01.1/myapp.tar.gz
 artifact_sha256: "REPLACE_WITH_SHA256_FROM_TRUSTED_CI"
 ```
 
-Khi thực hành, thay hostname, URL và checksum bằng giá trị hợp lệ. Giữ thông tin này cùng bản ghi triển khai đã được phê duyệt. Nếu artifact chứa secret hoặc thiết lập môi trường, việc quay lui sẽ phức tạp vì bản phát hành có thể mang theo giá trị đã lỗi thời; nên **tách cấu hình và secret khỏi binary** theo ranh giới đã thiết kế.
+During practice, supply real hostnames, URLs, and checksums. Store this metadata with approved deployment records. If an artifact bakes in secrets or environment-specific settings, rollback becomes risky because older builds may hold stale credentials; **separate configuration and secrets from binaries** along clean boundaries.
 
-### 3.2. Playbook triển khai theo từng host
+### 3.2. Per-Host Deployment Playbook
 
 **`deploy.yml`**:
 
 ```yaml
 ---
-- name: Triển khai MyApp có khả năng quay lui artifact
+- name: Deploy MyApp with artifact rollback support
   hosts: app
   become: true
   serial: 1
@@ -150,7 +150,7 @@ Khi thực hành, thay hostname, URL và checksum bằng giá trị hợp lệ. 
     current_path: "{{ app_home }}/current"
 
   pre_tasks:
-    - name: Kiểm tra đầu vào của release
+    - name: Validate release inputs
       ansible.builtin.assert:
         that:
           - release_id is defined
@@ -159,10 +159,10 @@ Khi thực hành, thay hostname, URL và checksum bằng giá trị hợp lệ. 
           - artifact_url is match('^https://')
           - artifact_sha256 is defined
           - artifact_sha256 is match('^[A-Fa-f0-9]{64}$')
-        fail_msg: "Cần release_id an toàn, URL HTTPS và SHA-256 hợp lệ"
+        fail_msg: "Requires safe release_id, HTTPS URL, and valid SHA-256"
 
   tasks:
-    - name: Tạo các thư mục lưu artifact và release
+    - name: Create artifact and release directories
       ansible.builtin.file:
         path: "{{ item }}"
         state: directory
@@ -173,44 +173,44 @@ Khi thực hành, thay hostname, URL và checksum bằng giá trị hợp lệ. 
         - "{{ app_home }}/artifacts"
         - "{{ app_home }}/releases"
 
-    - name: Đọc symlink release đang hoạt động
+    - name: Read active release symlink
       ansible.builtin.stat:
         path: "{{ current_path }}"
         follow: false
       register: current_state
 
-    - name: Không ghi đè current nếu đó là thư mục thật
+    - name: Refuse to overwrite current if it is a real directory
       ansible.builtin.assert:
         that:
           - not (current_state.stat.exists | default(false)) or
             (current_state.stat.islnk | default(false))
-        fail_msg: "current phải là symlink hoặc chưa tồn tại"
+        fail_msg: "current must be a symlink or not yet exist"
 
-    - name: Ghi nhận bản trước để có thể khôi phục
+    - name: Record previous release for recovery
       ansible.builtin.set_fact:
         previous_release: "{{ current_state.stat.lnk_source | default('') }}"
 
-    - name: Kiểm tra bản trước thuộc vùng release được quản lý
+    - name: Verify previous release lies within managed releases dir
       ansible.builtin.assert:
         that:
           - previous_release == '' or
             (previous_release is match('^/opt/myapp/releases/[A-Za-z0-9._-]+$'))
-        fail_msg: "Không rollback tới đường dẫn ngoài releases/"
+        fail_msg: "Will not roll back to a path outside releases/"
 
-    - name: Kiểm tra thư mục bản trước còn tồn tại
+    - name: Check previous release directory still exists
       ansible.builtin.stat:
         path: "{{ previous_release }}"
       register: previous_release_state
       when: previous_release | length > 0
 
-    - name: Chỉ dùng thư mục bản trước hợp lệ để khôi phục
+    - name: Allow recovery only to a valid existing directory
       ansible.builtin.assert:
         that:
           - previous_release_state.stat.isdir | default(false)
-        fail_msg: "Không tìm thấy thư mục release trước để quay lui"
+        fail_msg: "Previous release directory missing for rollback"
       when: previous_release | length > 0
 
-    - name: Tải artifact và kiểm tra SHA-256
+    - name: Download artifact and verify SHA-256
       ansible.builtin.get_url:
         url: "{{ artifact_url }}"
         dest: "{{ artifact_path }}"
@@ -219,7 +219,7 @@ Khi thực hành, thay hostname, URL và checksum bằng giá trị hợp lệ. 
         group: root
         mode: "0644"
 
-    - name: Tạo thư mục release độc lập
+    - name: Create isolated release directory
       ansible.builtin.file:
         path: "{{ release_path }}"
         state: directory
@@ -227,41 +227,41 @@ Khi thực hành, thay hostname, URL và checksum bằng giá trị hợp lệ. 
         group: root
         mode: "0755"
 
-    - name: Giải nén artifact lên release mới
+    - name: Extract artifact into new release
       ansible.builtin.unarchive:
         src: "{{ artifact_path }}"
         dest: "{{ release_path }}"
         remote_src: true
         creates: "{{ release_path }}/bin/server"
 
-    - name: Kiểm tra entrypoint trong artifact
+    - name: Verify entrypoint inside artifact
       ansible.builtin.stat:
         path: "{{ release_path }}/bin/server"
       register: server_entry
 
-    - name: Đảm bảo artifact có file thực thi dự kiến
+    - name: Ensure artifact includes expected executable
       ansible.builtin.assert:
         that:
           - server_entry.stat.isreg | default(false)
           - server_entry.stat.executable | default(false)
-        fail_msg: "Artifact thiếu bin/server hoặc không có quyền thực thi"
+        fail_msg: "Artifact missing bin/server or execute permission"
 
-    - name: Chuyển release và khôi phục nếu kiểm tra thất bại
+    - name: Switch release and restore if health check fails
       when: previous_release != release_path
       block:
-        - name: Trỏ current sang release mới
+        - name: Point current to new release
           ansible.builtin.file:
             src: "{{ release_path }}"
             dest: "{{ current_path }}"
             state: link
             force: true
 
-        - name: Khởi động dịch vụ trên release mới
+        - name: Restart service on new release
           ansible.builtin.systemd_service:
             name: myapp
             state: restarted
 
-        - name: Chờ endpoint health của host đạt yêu cầu
+        - name: Wait for host health endpoint to pass
           ansible.builtin.uri:
             url: http://127.0.0.1:8080/health
             status_code: 200
@@ -271,7 +271,7 @@ Khi thực hành, thay hostname, URL và checksum bằng giá trị hợp lệ. 
           delay: 3
 
       rescue:
-        - name: Khôi phục symlink khi còn release trước
+        - name: Restore symlink when previous release exists
           ansible.builtin.file:
             src: "{{ previous_release }}"
             dest: "{{ current_path }}"
@@ -279,13 +279,13 @@ Khi thực hành, thay hostname, URL và checksum bằng giá trị hợp lệ. 
             force: true
           when: previous_release | length > 0
 
-        - name: Khởi động lại dịch vụ sau khi khôi phục
+        - name: Restart service after restoring symlink
           ansible.builtin.systemd_service:
             name: myapp
             state: restarted
           when: previous_release | length > 0
 
-        - name: Xác nhận health sau khi quay về bản trước
+        - name: Confirm health after reverting to previous release
           ansible.builtin.uri:
             url: http://127.0.0.1:8080/health
             status_code: 200
@@ -295,14 +295,14 @@ Khi thực hành, thay hostname, URL và checksum bằng giá trị hợp lệ. 
           delay: 3
           when: previous_release | length > 0
 
-        - name: Báo lỗi triển khai để pipeline dừng
+        - name: Fail deployment so pipeline halts
           ansible.builtin.fail:
             msg: >-
-              Release {{ release_id }} thất bại trên {{ inventory_hostname }}.
-              Đã cố phục hồi bản trước nếu có; cần xác nhận health và
-              tương thích dữ liệu trước khi tiếp tục.
+              Release {{ release_id }} failed on {{ inventory_hostname }}.
+              Attempted rollback to previous release if present; verify health and
+              data compatibility before proceeding.
 
-    - name: Kiểm tra lại health khi host đã ở release mục tiêu
+    - name: Re-check health when host is already on target release
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/health
         status_code: 200
@@ -312,50 +312,50 @@ Khi thực hành, thay hostname, URL và checksum bằng giá trị hợp lệ. 
       delay: 3
 ```
 
-**Giải thích những điểm quan trọng:**
+**Key points explained:**
 
-- `serial: 1` triển khai từng host để giảm ảnh hưởng khi một bản mới có lỗi. Với hệ thống có load balancer, cần tích hợp **drain connection**, chờ request đang xử lý hoàn tất và đưa host trở lại pool khi kiểm tra đạt.
-- `assert` kiểm tra định dạng đầu vào, tránh đường dẫn `release_id` không an toàn và phát hiện thiếu SHA-256 trước khi bắt đầu triển khai. Dự án thực tế có thể thêm bước xác minh chữ ký artifact và dependency.
-- `get_url` với `checksum` bảo đảm file tải về khớp digest mà pipeline chấp nhận. `unarchive` giải nén từ file trên host; `creates` giúp tránh giải nén lại khi đã có entrypoint, nhưng **không chứng minh mọi tệp trong thư mục release còn nguyên vẹn**. Với yêu cầu cao, kiểm tra manifest từng tệp và cấm sửa release sau khi tạo.
-- `stat` ghi nhận bản đang chạy qua `current` trước khi chuyển. `rescue` chỉ được gọi khi có lỗi trong phần chuyển symlink, restart hoặc health. Lỗi tải/gỡ nén trước đó không làm thay đổi `current` nên không cần rollback.
-- `previous_release != release_path` tránh restart không cần thiết nếu host đã ở đúng phiên bản. Bước cuối vẫn kiểm tra health của host đó.
-- `rescue` cố trỏ lại bản cũ và restart, sau đó **chủ động báo thất bại**, để hệ thống triển khai không hiểu nhầm lỗi đã được khôi phục là rollout thành công.
-- Phần `rescue` còn kiểm tra health của bản được phục hồi; nếu bản trước cũng không khỏe, play tiếp tục báo lỗi để đội vận hành xử lý, không tuyên bố rollback thành công.
-- Ở lần cài **đầu tiên**, `previous_release` rỗng nên chưa có artifact nào để quay lui. Cần có quy trình xử lý thất bại ban đầu, thay vì giả định rollback luôn khả dụng.
+- `serial: 1` updates one host at a time to reduce blast radius if a build fails. Behind a load balancer, add **connection draining**, wait for in-flight requests, and rejoin the host only after checks pass.
+- `assert` validates input formatting, blocks unsafe `release_id` paths, and catches missing SHA-256 values upfront. Real pipelines can also check artifact signatures and dependencies.
+- `get_url` with `checksum` ensures the download matches the pipeline's accepted digest. `unarchive` extracts locally on the host; `creates` avoids re-extracting when the entrypoint exists, though it **does not prove every file in the release directory is intact**. For stricter assurance, validate per-file manifests and make release directories read-only after creation.
+- `stat` captures the active target via `current` before switching. `rescue` triggers only on failures in symlink switch, restart, or health check. Download or extraction failures occur before `current` changes, requiring no rollback.
+- `previous_release != release_path` avoids redundant restarts when the host already runs the target release. The final task still checks health.
+- `rescue` switches back to the old version, restarts, and **explicitly fails**, preventing the deployment system from misinterpreting a recovered failure as a successful rollout.
+- `rescue` also checks health of the restored release; if the old version fails too, the play still fails so operators intervene rather than declaring rollback successful.
+- On the **initial** deployment, `previous_release` is empty so there is nothing to roll back to. Define initial-install failure procedures instead of assuming rollback always exists.
 
-**Giới hạn của ví dụ:** đoạn playbook này **không chạy database migration**. Việc cho phép chuyển sang một release đã phải được kiểm tra ở bước tiền triển khai: schema, dữ liệu và API phải tương thích. Đồng thời, kiểm tra HTTP trên `127.0.0.1` chỉ xác nhận dịch vụ cục bộ trả `200`; không thay thế kiểm tra từ load balancer, luồng nghiệp vụ thật hoặc telemetry sau triển khai.
+**Example limitations:** This playbook **does not run database migrations**. Readiness to promote must be verified pre-deployment: schemas, data, and APIs must be compatible. Also, checking HTTP on `127.0.0.1` confirms only local process health; it does not replace load balancer checks, real business flows, or post-deploy telemetry.
 
-### 3.3. Chạy thử và triển khai từng bước
+### 3.3. Testing and Staged Deployment
 
-Sau khi thay giá trị thật vào `release.yml`:
+After filling real values into `release.yml`:
 
 ```bash
-# Kiểm tra cú pháp và nhóm host, không tác động máy đích
+# Check syntax and target hosts without modifying target machines
 ansible-playbook -i inventory.ini deploy.yml -e @release.yml --syntax-check
 ansible-playbook -i inventory.ini deploy.yml -e @release.yml --list-hosts
 
-# Chỉ triển khai host canary sau khi đã đạt cổng tương thích dữ liệu
+# Deploy only to canary host after data compatibility gate passes
 ansible-playbook -i inventory.ini deploy.yml -e @release.yml \
   --limit app01.example.internal
 
-# Đọc health, error rate, latency và nghiệp vụ rồi mới triển khai host còn lại
+# Inspect health, error rate, latency, and business behavior before remaining hosts
 ansible-playbook -i inventory.ini deploy.yml -e @release.yml \
   --limit app02.example.internal
 ```
 
-Trên máy thật, nên kết hợp kiểm soát lưu lượng, thời gian quan sát và quy trình phê duyệt theo môi trường. `serial: 1` chỉ giới hạn số host được tác động đồng thời trong một lượt play; nó **không tự thiết lập cổng phê duyệt hoặc đo metric**.
+In production, pair this with traffic controls, observation windows, and environment approvals. `serial: 1` only caps simultaneous hosts within a single play run; it **does not implement approval gates or metric checks**.
 
-`--check --diff` rất hữu ích với cấu hình khai báo như `file`, `template` hay `service`, nhưng **không thể mô phỏng đầy đủ quy trình rollout**: `get_url` có hành vi giới hạn trong check mode, `unarchive` có thể thiếu dữ liệu cần thiết, và service restart/health không được kiểm chứng như chạy thật. Vì vậy, dùng `--syntax-check` và canary thực tế cho đường triển khai này; kiểm tra riêng những phần cấu hình có hỗ trợ check mode trước khi áp dụng.
+`--check --diff` is valuable for declarative configuration like `file`, `template`, and `service`, yet **cannot fully simulate a rollout**: `get_url` behaves partially in check mode, `unarchive` may lack required files, and service restarts/health checks are not exercised as in a real run. Therefore, use `--syntax-check` and a real canary host for this deployment path, testing declarative configuration parts separately with check mode where supported.
 
-## 4. Playbook quay lui thủ công khi bản mới đã chạy một thời gian
+## 4. Manual Rollback Playbook When Issues Appear After Deployment
 
-Cơ chế `rescue` phát hiện lỗi ngay lúc triển khai. Tuy nhiên, lỗi nghiệp vụ có thể chỉ xuất hiện sau nhiều phút, giờ hoặc một đợt traffic thực tế. Khi ấy cần playbook **rollback chủ động**, với release đích đã được duyệt và biết rõ tương thích dữ liệu.
+`rescue` catches immediate deployment failures. However, business logic bugs may surface minutes, hours, or a traffic spike later. That requires a **proactive rollback** playbook targeting an approved release known to be data-compatible.
 
 **`rollback.yml`**:
 
 ```yaml
 ---
-- name: Quay lại artifact đã được phê duyệt
+- name: Revert to approved artifact
   hosts: app
   become: true
   serial: 1
@@ -365,38 +365,38 @@ Cơ chế `rescue` phát hiện lỗi ngay lúc triển khai. Tuy nhiên, lỗi 
     rollback_path: "{{ app_home }}/releases/{{ rollback_release_id }}"
 
   pre_tasks:
-    - name: Kiểm tra tên release cần khôi phục
+    - name: Validate release ID to restore
       ansible.builtin.assert:
         that:
           - rollback_release_id is defined
           - rollback_release_id is match('^[A-Za-z0-9][A-Za-z0-9._-]*$')
-        fail_msg: "Thiếu rollback_release_id hoặc release không hợp lệ"
+        fail_msg: "Missing or invalid rollback_release_id"
 
-    - name: Kiểm tra thư mục release đích tồn tại
+    - name: Verify target release directory exists
       ansible.builtin.stat:
         path: "{{ rollback_path }}"
       register: rollback_target
 
-    - name: Không quay lui vào release không có trên host
+    - name: Refuse to roll back to a release absent from host
       ansible.builtin.assert:
         that:
           - rollback_target.stat.isdir | default(false)
-        fail_msg: "Release rollback chưa tồn tại trên host"
+        fail_msg: "Rollback release does not exist on host"
 
   tasks:
-    - name: Trỏ current về bản đã phê duyệt
+    - name: Point current to approved release
       ansible.builtin.file:
         src: "{{ rollback_path }}"
         dest: "{{ app_home }}/current"
         state: link
         force: true
 
-    - name: Khởi động lại ứng dụng sau rollback
+    - name: Restart application after rollback
       ansible.builtin.systemd_service:
         name: myapp
         state: restarted
 
-    - name: Xác nhận ứng dụng cũ hoạt động
+    - name: Confirm old application is healthy
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/health
         status_code: 200
@@ -406,7 +406,7 @@ Cơ chế `rescue` phát hiện lỗi ngay lúc triển khai. Tuy nhiên, lỗi 
       delay: 3
 ```
 
-Ví dụ quay về `2026.11.30.4` trên một host:
+Example reverting to `2026.11.30.4` on one host:
 
 ```bash
 ansible-playbook -i inventory.ini rollback.yml \
@@ -414,56 +414,56 @@ ansible-playbook -i inventory.ini rollback.yml \
   --limit app01.example.internal
 ```
 
-Bộ phận triển khai phải xác minh **release ID này thực sự tương ứng với artifact đã được kiểm tra**, thay vì chỉ tin vào thư mục có cùng tên. Ví dụ trên giả định release directory bất biến và chỉ chứa nội dung đã được tạo từ nguồn tin cậy. Trong production, cần lưu manifest/checksum, kiểm tra trạng thái và ghi lại quyết định rollback trong hệ thống triển khai.
+Deployers must confirm **this release ID truly corresponds to the verified artifact**, not merely trust a folder with that name. The snippet assumes immutable release directories created from trusted sources. In production, retain manifests/checksums, validate state, and log rollback decisions in your deployment tracker.
 
-**Không tự chạy rollback chỉ vì health check không đạt** khi chưa biết database có còn tương thích: việc đổi binary có thể đưa ứng dụng về trạng thái còn nguy hiểm hơn. Đường quay lui phải được cho phép bởi bảng tương thích và chính sách phát hành.
+**Never roll back blindly just because a health check failed** without confirming database compatibility: reverting the binary can leave the system in an even worse state. The rollback path must be authorized by the compatibility matrix and release policy.
 
-## 5. Tương thích dữ liệu quyết định rollback có an toàn hay không
+## 5. Data Compatibility Decides Whether Rollback Is Safe
 
-Phần lớn sự cố rollback khó nhất xuất hiện khi bản mới đã **thay schema hoặc tạo dữ liệu mới**. Ta cần phân biệt ba loại tương thích:
+The hardest rollback incidents occur when a new version **changed the schema or wrote new data formats**. Distinguish three forms of compatibility:
 
-- **Tương thích ngược (*backward compatibility*):** schema/dữ liệu sau nâng cấp vẫn được ứng dụng cũ đọc/ghi đúng theo phạm vi được cam kết.
-- **Tương thích xuôi (*forward compatibility*):** ứng dụng mới có thể chạy với schema/dữ liệu của trạng thái trước đó trong khoảng thời gian triển khai yêu cầu.
-- **Tương thích khi chạy hỗn hợp (*mixed-version compatibility*):** bản cũ và bản mới có thể cùng phục vụ trong giai đoạn canary hoặc rolling deployment mà không làm hỏng dữ liệu hay phá giao thức.
+- **Backward compatibility:** post-upgrade schema/data can still be read and written safely by the old application within agreed bounds.
+- **Forward compatibility:** the new application can run against the prior schema/data state during the required rollout window.
+- **Mixed-version compatibility:** old and new releases can serve concurrently during canary or rolling deployments without corrupting data or breaking protocols.
 
-Với kiến trúc hai tầng app/database, có thể xây **ma trận tương thích được kiểm chứng** trước khi mở rộng rollout.
+In a two-tier app/database architecture, build a **verified compatibility matrix** before expanding a rollout.
 
-Giả sử:
+Suppose:
 
-- `A1`: ứng dụng cũ, đọc cột `customers.display_name`.
-- `A2`: ứng dụng mới, có thể đọc cột cũ và cột mới, đồng thời ghi đủ dữ liệu cho `A1` trong thời gian rollback.
-- `S1`: schema cũ, chỉ có `display_name`.
-- `S2`: schema mở rộng, giữ `display_name` và thêm `first_name`, `last_name`.
-- `S3`: schema đã xóa `display_name` sau khi hoàn tất chuyển đổi.
+- `A1`: old application, reads column `customers.display_name`.
+- `A2`: new application, reads old and new columns and still populates data needed by `A1` during the rollback window.
+- `S1`: old schema, containing only `display_name`.
+- `S2`: expanded schema, keeping `display_name` while adding `first_name` and `last_name`.
+- `S3`: contracted schema, with `display_name` dropped after migration completes.
 
-| Ứng dụng / schema | S1: cũ | S2: mở rộng | S3: đã thu hẹp |
+| Application / Schema | S1: Old | S2: Expanded | S3: Contracted |
 | --- | --- | --- | --- |
-| **A1 (cũ)** | Hoạt động như trước. | **Có thể tương thích** nếu thêm cột không phá câu lệnh hoặc quy tắc cũ; cần test. | **Không tương thích** vì cột `display_name` đã bị xóa. |
-| **A2 (mới)** | Chỉ tương thích nếu A2 có cơ chế fallback thích hợp; không được mặc định là có. | **Mục tiêu tương thích chính** của release mới. | Có thể tương thích sau khi A2 ngừng dùng cột cũ; cần test. |
+| **A1 (old)** | Works as before. | **Potentially compatible** if added columns do not break old queries or constraints; must test. | **Incompatible** because `display_name` was dropped. |
+| **A2 (new)** | Compatible only if A2 has explicit fallback logic; never assume it works. | **Primary target compatibility** for the new release. | Compatible once A2 stops relying on the old column; must test. |
 
-**Điểm mấu chốt:** để rollback từ `A2 + S2` về `A1 + S2`, cần bảo đảm A2 **không làm mất hoặc ngừng cập nhật dữ liệu mà A1 cần**. Chỉ giữ nguyên cột `display_name` là chưa đủ nếu dữ liệu mới chỉ ghi vào `first_name` và `last_name`.
+**Key takeaway:** to roll back from `A2 + S2` to `A1 + S2`, ensure A2 **does not drop or stop updating fields A1 requires**. Keeping the `display_name` column is insufficient if new writes populate only `first_name` and `last_name`.
 
-Bảng trên là kế hoạch thiết kế, không phải một kết quả kiểm thử đã được chứng minh. Những tình huống thật cần đánh giá query, constraint, ORM, event, job nền, cache và dữ liệu phát sinh.
+The table above is a design matrix, not tested proof. Real scenarios must evaluate queries, constraints, ORMs, events, background jobs, caches, and generated records.
 
-## 6. Dùng chiến lược expand → migrate → contract
+## 6. Using the Expand → Migrate → Contract Strategy
 
-Một cách triển khai migration có khả năng rollback là **mở rộng schema trước**, chuyển ứng dụng và dữ liệu dần dần, rồi chỉ xóa cấu trúc cũ khi chắc chắn không còn bản nào cần đến nó.
+A rollback-friendly migration approach **expands the schema first**, transitions application code and data gradually, and removes old structures only once no running code needs them.
 
 ```mermaid
 flowchart TD
-    A["A1 + S1: ổn định"] --> B["Expand: thêm cột, giữ cột cũ"]
-    B --> C["A1 + S2: xác minh app cũ còn chạy"]
-    C --> D["Đưa A2 vào canary / rolling deployment"]
-    D --> E{"A2 khỏe và dữ liệu<br/>tương thích với A1?"}
-    E -->|Không| F["Rollback artifact về A1<br/>giữ schema S2"]
-    E -->|Có| G["A2 + S2: theo dõi và backfill"]
-    G --> H["Hết rollback window, xác nhận không còn A1"]
-    H --> I["Contract: loại bỏ cột cũ để thành S3"]
+    A["A1 + S1: stable"] --> B["Expand: add columns, keep old column"]
+    B --> C["A1 + S2: verify old app still works"]
+    C --> D["Deploy A2 via canary / rolling deployment"]
+    D --> E{"A2 healthy and data<br/>compatible with A1?"}
+    E -->|No| F["Roll back artifact to A1<br/>keep schema S2"]
+    E -->|Yes| G["A2 + S2: monitor and backfill"]
+    G --> H["Rollback window ends, confirm zero A1 remaining"]
+    H --> I["Contract: drop old column to reach S3"]
 ```
 
-### Giai đoạn 1 — Expand: thay đổi cộng thêm
+### Phase 1 — Expand: Additive Changes
 
-Ví dụ SQL theo cú pháp PostgreSQL:
+PostgreSQL-style SQL example:
 
 ```sql
 ALTER TABLE customers
@@ -471,142 +471,142 @@ ALTER TABLE customers
   ADD COLUMN last_name text;
 ```
 
-Khi đó `display_name` vẫn tồn tại. Cần kiểm tra index, default, constraint, trigger, thời gian khóa bảng và cách migration vận hành trên kích thước dữ liệu thật.
+`display_name` remains intact. Check indexes, defaults, constraints, triggers, table lock durations, and migration behavior against production data sizes.
 
-Không có quy tắc chung nào đảm bảo mọi lệnh `ALTER TABLE` là không gián đoạn. Với bảng lớn, có thể cần migration online, batch/backfill, công cụ riêng hoặc thời gian bảo trì.
+No universal rule makes every `ALTER TABLE` non-disruptive. Large tables may require online migration tools, batched backfills, specialized procedures, or maintenance windows.
 
-### Giai đoạn 2 — Migrate: backfill và dual-read/dual-write
+### Phase 2 — Migrate: Backfill and Dual-Read/Dual-Write
 
-Ứng dụng mới `A2` có thể được thiết kế:
+The new application `A2` can be engineered to:
 
-1. **Đọc:** ưu tiên trường mới khi hợp lệ; fallback về `display_name` trong lúc còn dữ liệu cũ.
-2. **Ghi:** cập nhật đồng thời định dạng mới và `display_name` để `A1` vẫn đọc được.
-3. **Backfill:** xử lý các bản ghi cũ theo từng batch với quy tắc nghiệp vụ đã kiểm tra.
-4. **Đo lường:** theo dõi bản ghi thiếu trường mới, sai lệch giữa hai biểu diễn và lỗi truy cập API.
+1. **Read:** prefer the new fields when valid; fall back to `display_name` for unmigrated rows.
+2. **Write:** update both the new format and `display_name` so `A1` can still read records.
+3. **Backfill:** update legacy records in controlled batches under tested business rules.
+4. **Measure:** monitor rows missing new fields, mismatches between representations, and API errors.
 
-Ví dụ chia tên người dùng từ `display_name` thành `first_name`/`last_name` **không phải phép tách chuỗi đơn giản với mọi ngôn ngữ**. Cần quy tắc nghiệp vụ, trường hợp ngoại lệ, khả năng đối soát và phương án sửa dữ liệu thủ công. Giữ `display_name` đủ tin cậy để ứng dụng cũ hoạt động trong toàn bộ rollback window.
+For example, splitting `display_name` into `first_name`/`last_name` **is not a naive string split across all languages**. It requires business rules, edge-case handling, reconciliation, and manual remediation paths. Keep `display_name` accurate enough for the old app throughout the entire rollback window.
 
-Với ứng dụng sử dụng queue/event, payload của A2 cũng phải được A1 xử lý hoặc bỏ qua **một cách an toàn**, tùy hợp đồng nghiệp vụ. Những dữ liệu được ghi bằng định dạng mới không tương thích có thể phá rollback ngay cả khi bảng SQL vẫn có đủ cột.
+For queue/event-driven apps, payloads emitted by A2 must also be handled or **safely ignored** by A1 per business contracts. Incompatible payload formats can break rollback even when SQL tables still hold all columns.
 
-### Giai đoạn 3 — Contract: chỉ bỏ cấu trúc cũ sau cửa sổ rollback
+### Phase 3 — Contract: Drop Old Structures Only After the Rollback Window
 
-Sau khi tất cả instance, worker nền, cron job, consumer và báo cáo đã chuyển sang phiên bản hỗ trợ dữ liệu mới, có thể lên kế hoạch xóa cột cũ:
+Once every app instance, background worker, cron job, consumer, and report has moved to versions supporting the new data, schedule removing the old column:
 
 ```sql
--- Chỉ thực hiện sau khi đã xác nhận không còn ứng dụng cần display_name
+-- Execute only after confirming no consumer still requires display_name
 ALTER TABLE customers DROP COLUMN display_name;
 ```
 
-Đây là ví dụ **thay đổi có thể làm bản cũ không chạy được**, vì vậy không ghép vào cùng bước rollout artifact A2 nếu vẫn muốn rollback A1. Cửa sổ rollback không chỉ là thời gian giữ file binary: nó là thời gian **hợp đồng dữ liệu cũ vẫn được duy trì**.
+This is a **breaking change for old releases**, so never bundle it with the A2 artifact rollout while you still want A1 rollback capability. The rollback window is not merely how long binaries stay on disk; it is how long **the old data contract remains upheld**.
 
-Không tự động đưa lệnh `DROP COLUMN` vào `rescue` hay playbook rollback. Nếu migration đã xóa hoặc biến đổi dữ liệu, chỉ đổi schema ngược lại có thể không phục hồi được dữ liệu cũ; việc khôi phục database đòi hỏi backup/point-in-time recovery và đánh giá RPO/RTO riêng.
+Never automatically put `DROP COLUMN` into `rescue` or a rollback playbook. If a migration deleted or transformed data, reversing the schema alone will not restore lost data; database recovery requires backups/point-in-time recovery and separate RPO/RTO evaluation.
 
-## 7. Cổng đánh giá tương thích trước khi chuyển artifact
+## 7. Compatibility Gate Before Switching Artifacts
 
-Đội phát hành có thể yêu cầu một **compatibility gate** có bằng chứng kiểm thử trước khi Ansible cập nhật `current`.
+Release teams can require a **compatibility gate** backed by test evidence before Ansible updates `current`.
 
-| Hạng mục | Câu hỏi kiểm tra | Bằng chứng nên có |
+| Item | Check Question | Expected Evidence |
 | --- | --- | --- |
-| **Schema SQL/NoSQL** | A1 và A2 có chạy với schema hiện tại? Migration có phá cột/index/constraint cũ? | Integration test theo từng cặp app/schema, migration review. |
-| **Dữ liệu được ghi mới** | A1 có đọc và sửa dữ liệu do A2 tạo? A2 có còn giữ field cũ cần thiết? | Round-trip test, dual-write audit, dữ liệu mẫu. |
-| **Rolling deployment** | A1 và A2 có cùng chạy sau load balancer? | Kiểm thử API, session, auth, backward-compatible events. |
-| **Queue và background worker** | Consumer cũ xử lý message mới ra sao? Job nào sẽ còn chạy sau rollback? | Contract tests, dead-letter monitoring, cơ chế idempotent. |
-| **Cache/session** | A1 có đọc session do A2 ghi? Có cách vô hiệu hóa an toàn? | Test phiên bản payload, cache key/version, kế hoạch chuyển đổi. |
-| **Runtime và OS** | Artifact cũ còn chạy trên phiên bản Java/Python/system library hiện tại? | Smoke test trên image/host tương ứng. |
-| **Bí mật và cấu hình** | Secret, API key và endpoint cũ còn hợp lệ không? | Thử staging với secret manager, kiểm tra không lộ bản rõ trong log. |
-| **Khả năng khôi phục dữ liệu** | Nếu schema đã phá tương thích, có backup và RPO/RTO phù hợp không? | Kết quả diễn tập restore, kế hoạch xử lý ghi mới sau snapshot. |
+| **SQL/NoSQL schema** | Do A1 and A2 work with the current schema? Does migration break old columns/indexes/constraints? | Integration tests per app/schema pair, migration review. |
+| **Newly written data** | Can A1 read and update rows written by A2? Does A2 preserve old fields? | Round-trip tests, dual-write audits, sample records. |
+| **Rolling deployment** | Can A1 and A2 serve concurrently behind the load balancer? | API, session, auth, and backward-compatible event tests. |
+| **Queues and background workers** | How do old consumers process new messages? What jobs run after rollback? | Contract tests, dead-letter monitoring, idempotent handlers. |
+| **Cache/sessions** | Can A1 read sessions created by A2? Is safe invalidation available? | Payload versioning tests, versioned cache keys, transition plan. |
+| **Runtime and OS** | Does the old artifact still run on current Java/Python/system libraries? | Smoke tests on matching images/hosts. |
+| **Secrets and config** | Are old secrets, API keys, and endpoints still valid? | Staging run with secret manager, verify no plaintext in logs. |
+| **Data recoverability** | If a schema broke compatibility, are backups and RPO/RTO acceptable? | Restore drill results, plan for writes created after snapshot. |
 
-Bài kiểm thử quan trọng nhất là: **triển khai A2 lên schema được mở rộng, cho A2 ghi dữ liệu, sau đó chạy lại A1 và thực hiện luồng nghiệp vụ thật**. Nếu chỉ test A1 với bản sao database từ *trước* khi A2 chạy, ta chưa kiểm tra được dữ liệu mới khiến rollback thất bại như thế nào.
+The single most critical test is: **deploy A2 onto the expanded schema, let A2 write data, then switch back to A1 and execute real business flows**. Testing A1 only against a database snapshot from *before* A2 ran misses how newly written data can break rollback.
 
-### Các trạng thái quyết định triển khai
+### Deployment Decision States
 
-- **GO:** artifact mới đã xác minh; phiên bản trước sẵn sàng; ma trận tương thích và kiểm tra trên dữ liệu sau migration đạt; kế hoạch canary/giám sát đã có.
-- **HOLD:** chưa có bằng chứng tương thích dữ liệu hoặc có thành phần không kiểm tra được; chưa được phép dựa vào rollback tự động.
-- **NO ROLLBACK PATH:** đã thực hiện migration phá tương thích hoặc mất artifact trước. Khi gặp lỗi cần chọn *roll forward*, sửa lỗi tại chỗ, restore dữ liệu hoặc điều phối gián đoạn dịch vụ theo kế hoạch khôi phục, chứ không chỉ chuyển symlink.
+- **GO:** new artifact verified; prior release ready; compatibility matrix and post-migration data checks pass; canary/monitoring plan active.
+- **HOLD:** data compatibility evidence missing or an unverified component remains; automatic rollback must not be assumed.
+- **NO ROLLBACK PATH:** a breaking migration already executed or the prior artifact was lost. On error, choose *roll forward*, hotfix in place, restore data, or coordinate downtime per recovery policy rather than merely switching symlinks.
 
-Các trạng thái trên là **quy ước ra quyết định vận hành**, không phải tính năng sẵn có của `ansible-playbook`. Có thể hiện thực chúng thành approval gate trong CI/CD.
+These states are **operational decision conventions**, not built-in `ansible-playbook` flags. Implement them as approval gates in CI/CD.
 
-## 8. Mô hình rollback qua nhiều host
+## 8. Multi-Host Rollback Model
 
-Một cụm ứng dụng có thể đang chạy nhiều phiên bản trong thời gian canary:
+A cluster may run mixed versions during a canary phase:
 
 ```text
 Load balancer
    ├── app01 : A2  (canary)
    ├── app02 : A1
    └── app03 : A1
-Database    : S2  (expand schema)
+Database    : S2  (expanded schema)
 ```
 
-Trước khi mở rộng A2, cần xác nhận **A1 và A2 cùng tương thích S2**. Nếu app01 lỗi và quay về A1, database **vẫn ở S2**, đây là kết quả được thiết kế trước thay vì tự rollback schema.
+Before expanding A2, confirm **both A1 and A2 work cleanly against S2**. If `app01` fails and reverts to A1, the database **stays at S2**—an intentional design rather than automatically rolling back the schema.
 
-Khi roll out:
+During rollout:
 
-1. Chuẩn bị artifact ở nơi có thể tải từ tất cả host và kiểm tra checksum.
-2. Áp dụng migration mở rộng tương thích trước khi chuyển traffic sang A2, với job database độc lập và có kiểm soát.
-3. Deploy A2 đến một host canary, loại host khỏi load balancer hoặc giảm traffic theo cơ chế thích hợp.
-4. Chờ health lẫn chỉ số lỗi, latency, request nghiệp vụ, truy cập DB và queue lag.
-5. Nếu bất thường, dừng rollout; khi tương thích dữ liệu đã được xác nhận, chuyển host canary về A1 bằng artifact đã giữ lại.
-6. Khi canary đạt, tiếp tục theo lô nhỏ; đảm bảo những host còn A1 vẫn sử dụng được dữ liệu A2 ghi.
-7. Chỉ sau rollback window và kiểm thử mới quyết định thực hiện bước contract.
+1. Stage artifacts so every host can fetch and verify checksums.
+2. Apply backward-compatible expand migrations prior to shifting traffic to A2 via a separate, controlled database job.
+3. Deploy A2 to one canary host, draining or throttling traffic appropriately.
+4. Watch health alongside error rates, latency, business transactions, DB load, and queue lag.
+5. On anomalies, stop the rollout; when data compatibility is confirmed, revert the canary to A1 using the retained artifact.
+6. Once canary passes, proceed in small batches, confirming surviving A1 hosts handle data written by A2.
+7. Run the contract step only after the rollback window closes and verification passes.
 
-Nếu ứng dụng sử dụng state trong RAM, session gắn host, websocket hoặc giao dịch dài, **restart mỗi host chưa chắc an toàn** dù chỉ triển khai một host mỗi lượt. Cần điều phối graceful shutdown, readiness, connection draining và thiết kế lưu state dùng chung.
+If the application keeps in-memory state, host-pinned sessions, WebSockets, or long transactions, **restarting even one host at a time may still drop state**. Coordinate graceful shutdowns, readiness checks, connection draining, and shared state storage.
 
-`serial: 1` không tự động rollback toàn cụm nếu bản mới lỗi trên một host sau khi đã hoàn tất host khác. Pipeline phải có thông tin **release hiện tại theo từng host**, chính sách dừng/khôi phục và ghi nhận kết quả trong lúc triển khai. Với cluster lớn, có thể mở rộng quy tắc `serial` theo số lượng hoặc phần trăm sau khi đo được năng lực dự phòng.
+`serial: 1` does not automatically roll back an entire cluster if a later host fails after earlier hosts succeeded. Pipelines must track **current release per host**, stop/recovery policies, and deployment outcomes. For large fleets, scale `serial` by count or percentage only after measuring reserve capacity.
 
-## 9. Giới hạn của Ansible check mode, blocks và handlers
+## 9. Limitations of Ansible Check Mode, Blocks, and Handlers
 
-Các cơ chế của Ansible hỗ trợ rollback theo nhiều cách nhưng cần hiểu rõ phạm vi:
+Ansible features aid rollback in several ways, within clear boundaries:
 
-| Cơ chế | Giúp được gì? | Giới hạn |
+| Mechanism | What It Helps With | Limitations |
 | --- | --- | --- |
-| `--syntax-check` | Bắt lỗi cấu trúc playbook, nạp role, tham chiếu cơ bản. | Không chứng minh artifact tải được, app chạy hay schema tương thích. |
-| `--check --diff` | Dự đoán thay đổi cấu hình của module có hỗ trợ. | Không mô phỏng được toàn bộ deploy, database write hoặc health thật. |
-| `block/rescue` | Xử lý lỗi task trên host và chạy chuỗi phục hồi. | Không tự hoàn tác dữ liệu hay side effect; rollback cũng có thể thất bại. |
-| `register` / `assert` | Kiểm tra checksum, file, health và điều kiện trước khi chuyển trạng thái. | Chỉ đánh giá được điều kiện được khai báo; health HTTP 200 chưa đủ chứng minh nghiệp vụ. |
-| `serial` / `--limit` | Điều tiết phạm vi và số host đang thay đổi. | Không quản lý load balancer, user traffic hoặc approval nếu chưa tích hợp. |
-| `handlers` | Restart/reload khi cấu hình thay đổi, giảm thao tác dư. | Không tự tạo chiến lược rollback; handler mặc định chạy tại các thời điểm xác định của play. |
-| **Ansible Vault** | Bảo vệ secret khi lưu trong repository. | Không ngăn lộ secret sau khi giải mã nếu task/log xử lý sai. |
+| `--syntax-check` | Catches playbook syntax errors, role loading, basic references. | Does not prove artifacts download, apps run, or schemas match. |
+| `--check --diff` | Previews config changes on modules that support it. | Cannot simulate full deployments, DB writes, or real health. |
+| `block/rescue` | Handles host task errors and runs recovery sequences. | Does not undo data writes or side effects; rollback itself can fail. |
+| `register` / `assert` | Verifies checksums, files, health, and pre-switch invariants. | Evaluates only declared checks; HTTP 200 alone cannot prove business logic. |
+| `serial` / `--limit` | Controls scope and number of hosts changing at once. | Does not manage LBs, user traffic, or approvals unless integrated. |
+| `handlers` | Restarts/reloads only on config change, reducing disruption. | Does not form a rollback plan; handlers run at defined flush points. |
+| **Ansible Vault** | Encrypts secrets stored in repositories. | Does not prevent secret leaks after decryption if tasks/logs mishandle them. |
 
-Không nên thực hiện database migration phá hủy trực tiếp trong cùng khối `block` mà dùng `rescue` để “chạy SQL ngược”. Khi dữ liệu đã bị mất hoặc được ứng dụng ghi theo schema mới, phép đảo ngược có thể không an toàn và thường cần quyết định thủ công từ người sở hữu dữ liệu.
+Never place destructive database migrations directly inside a `block` expecting `rescue` to "run reverse SQL." Once data has been deleted or written under a new schema, automated reversal can lose data and usually requires manual intervention by data owners.
 
-## 10. Sự cố điển hình và hướng xử lý
+## 10. Typical Incidents and How to Respond
 
-**Tình huống 1 — Bản mới không khởi động sau chuyển symlink.** Kiểm tra systemd logs, quyền thực thi, thư viện cần thiết, cấu hình và endpoint health. Nếu database tương thích bản cũ, khôi phục symlink và restart; xác nhận dịch vụ cũ thực sự hoạt động. Giữ lại file log để điều tra thay vì xóa release lỗi ngay.
+**Scenario 1 — New release fails to start after symlink switch.** Inspect systemd logs, execute permissions, required libraries, config, and health endpoints. If the database remains compatible with the old version, restore the symlink and restart; confirm the old service actually recovers. Preserve logs for investigation rather than deleting the failed release immediately.
 
-**Tình huống 2 — Bản mới chạy nhưng làm thay đổi dữ liệu theo định dạng lạ.** Dừng rollout và ghi nhận phạm vi dữ liệu đã bị ảnh hưởng. Không tự rollback chỉ dựa trên health; thử lại A1 với dữ liệu đã được A2 ghi. Nếu A1 không tương thích, ưu tiên hotfix/roll forward hoặc phương án phục hồi dữ liệu được phê duyệt.
+**Scenario 2 — New release runs yet writes unexpected data formats.** Halt the rollout and assess the scope of affected records. Do not roll back blindly on health status alone; test A1 against data already written by A2. If A1 is incompatible, favor a hotfix/roll forward or an approved data recovery plan.
 
-**Tình huống 3 — Bản cũ đã bị xóa khỏi host.** Lấy lại đúng artifact bất biến từ kho với checksum đã ghi nhận, xác nhận runtime và kiểm thử trước khi dùng làm đích rollback. Không sử dụng một archive bất kỳ có cùng tên release khi chưa kiểm chứng.
+**Scenario 3 — Old release was pruned from the host.** Re-fetch the exact immutable artifact from the repository using its recorded checksum, verify runtime compatibility, and test before using it as a rollback target. Never trust an arbitrary archive sharing the same release name without verification.
 
-**Tình huống 4 — Một số host ở A1, một số ở A2.** Kiểm tra trạng thái từng host, tương thích với schema và message hiện tại, sau đó quyết định hoàn tất rollout hay quay các host A2 về A1. Ghi nhận tập host cụ thể; tránh giả định tất cả máy ở cùng phiên bản vì playbook đã kết thúc thành công một lần.
+**Scenario 4 — Some hosts run A1 while others run A2.** Check each host's active version and compatibility with the current schema and messages, then decide whether to finish rolling forward or revert A2 hosts to A1. Record the exact host list; never assume all hosts match just because one playbook run exited cleanly.
 
-**Tình huống 5 — Database migration không thể đảo ngược.** Bản cũ có thể không còn đường chạy an toàn. Cần đánh giá backup, point-in-time restore, mất mát dữ liệu có thể xảy ra (RPO), thời gian phục hồi (RTO), kết nối của các dịch vụ khác và hậu quả khôi phục toàn bộ database về một mốc cũ. Đây là bài toán khôi phục dữ liệu, không phải rollback artifact thuần túy.
+**Scenario 5 — Irreversible database migration already ran.** The old version may have no safe path back. Evaluate backups, point-in-time recovery, potential data loss (RPO), recovery time (RTO), connected services, and the impact of restoring the entire database to an earlier point. This is a data recovery problem, not pure artifact rollback.
 
-**Tình huống 6 — CI báo thành công nhưng người dùng vẫn lỗi.** Health check tại localhost chỉ có thể chứng minh mức sẵn sàng rất hẹp. Mở rộng kiểm tra đến traffic qua load balancer, authentication, chức năng chính, database queries, queue consumers và chỉ số lỗi để phát hiện vấn đề thực tế.
+**Scenario 6 — CI reports success yet users see errors.** Localhost health checks prove only narrow readiness. Expand checks to cover LB traffic, authentication, core workflows, database queries, queue consumers, and error metrics to catch real failures.
 
-## 11. Checklist trước khi triển khai và diễn tập rollback
+## 11. Checklist Before Deployment and Rollback Drills
 
-- [ ] Mỗi artifact có release ID, nguồn tải đáng tin cậy, checksum/chữ ký và metadata commit rõ ràng.
-- [ ] Mỗi host giữ lại release trước đã được xác nhận ổn định; quyền truy cập, dung lượng và đường dẫn đã được kiểm tra.
-- [ ] Cấu hình và bí mật được quản lý riêng, không lẫn với thư mục artifact bất biến.
-- [ ] Playbook triển khai dùng `serial`/`--limit`, health checks và cơ chế dừng rollout khi lỗi.
-- [ ] Đã diễn tập rollback trên môi trường thử nghiệm với chính dữ liệu **đã được phiên bản mới ghi**, không chỉ với snapshot cũ.
-- [ ] Có ma trận app/schema và chính sách giữ định dạng cũ trong toàn bộ rollback window.
-- [ ] Migration mở rộng được tách khỏi migration thu hẹp/phá hủy; bước contract chỉ chạy sau khi không còn bản cũ cần dữ liệu đó.
-- [ ] Đã kiểm tra API, queue, session, cache và worker nền khi A1/A2 chạy đồng thời.
-- [ ] Có thông tin release theo từng host và cách khôi phục một phần cụm mà không gây lỗi chéo.
-- [ ] Có số liệu sức khỏe dịch vụ, lỗi nghiệp vụ, latency và kế hoạch điều phối load balancer.
-- [ ] Có quy trình lưu log, giữ bằng chứng, phân công người quyết định và phê duyệt khôi phục dữ liệu nếu cần.
-- [ ] Sau rollout hoặc rollback, kiểm tra lại trạng thái thực trên host thay vì tin vào kết quả thay đổi symlink đơn lẻ.
+- [ ] Every artifact has an explicit release ID, trusted source, checksum/signature, and commit metadata.
+- [ ] Every host retains the previous verified release; permissions, disk space, and paths are checked.
+- [ ] Config and secrets are managed separately from immutable artifact directories.
+- [ ] Deployment playbooks use `serial`/`--limit`, health checks, and rollout-stop logic on failure.
+- [ ] Rollback has been rehearsed in staging using **data written by the new version**, not only pre-upgrade snapshots.
+- [ ] An app/schema matrix and policy preserving old formats throughout the rollback window exist.
+- [ ] Expand migrations are separated from destructive/contract migrations; contract runs only after no old version needs old structures.
+- [ ] APIs, queues, sessions, caches, and background workers are tested with A1 and A2 running side by side.
+- [ ] Per-host release state is tracked with a plan to recover partial cluster states without cross-version breakage.
+- [ ] Service health metrics, business error rates, latency, and LB coordination are in place.
+- [ ] Procedures cover log retention, evidence collection, decision owners, and data recovery approvals.
+- [ ] After rollout or rollback, verify real host state rather than trusting a symlink update alone.
 
-Quay lui artifact bằng Ansible có thể được thiết kế thành những bước rõ ràng và có thể diễn tập: chuẩn bị bản build bất biến, xác minh, chuyển phiên bản, kiểm tra sức khỏe và phục hồi bản trước khi cần. Tuy nhiên, **khả năng quay lui an toàn chỉ tồn tại nếu hợp đồng dữ liệu tiếp tục được duy trì**. Vì vậy, quy trình phát hành cần gắn việc quản lý artifact với đánh giá tương thích schema, dữ liệu, queue và API, thay vì coi lệnh chuyển phiên bản là toàn bộ phương án phục hồi.
+Artifact rollback in Ansible can be structured into clear, testable steps: staging immutable builds, verifying integrity, switching versions, checking health, and reverting when needed. However, **safe rollback exists only while data contracts remain intact**. Release pipelines must therefore couple artifact management with schema, data, queue, and API compatibility checks rather than treating a symlink swap as a complete recovery plan.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [Ansible — Blocks, rescue và always](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_blocks.html)
-- [Ansible — Controlling playbook execution: serial và rolling updates](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html)
+- [Ansible — Blocks, rescue, and always](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_blocks.html)
+- [Ansible — Controlling playbook execution: serial and rolling updates](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html)
 - [Ansible — ansible.builtin.get_url](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/get_url_module.html)
 - [Ansible — ansible.builtin.unarchive](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/unarchive_module.html)
 - [Ansible — ansible.builtin.file](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/file_module.html)
 - [Ansible — ansible.builtin.uri](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/uri_module.html)
-- [Ansible — Check mode và diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html)
+- [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html)

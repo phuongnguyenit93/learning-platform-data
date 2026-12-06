@@ -1,116 +1,116 @@
-# Mô phỏng timeout, thử lại và xác nhận hiệu ứng không bị tạo trùng
+# Simulating Timeouts, Retries, and Verifying Side Effects Are Not Duplicated
 
-> **Chương:** Thực hành tổng hợp  
-> **Module:** `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` — hành trình HTTP request-response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; thực hành phân tích cache, redirect, content negotiation và lỗi truyền tải.
+> **Chapter:** Hands-On Practice  
+> **Module:** `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` — the HTTP request-response journey through URLs, methods, status codes, headers, bodies, protocol versions, and connections; practicing analysis of caching, redirects, content negotiation, and transport errors.
 
-Một người dùng bấm **“Thanh toán”**; ứng dụng gửi `POST /payments`. Server đã ghi giao dịch, nhưng response đi về quá chậm nên HTTP client báo **timeout**. Ứng dụng gọi lại với cùng dữ liệu và vô tình tạo **hai giao dịch**. Vấn đề ở đây không đơn thuần là chọn thời gian timeout lớn hơn: client phải xử lý đúng trường hợp **“không biết server đã thực hiện tác dụng phụ hay chưa”**.
+A user clicks **"Pay"**; the application sends `POST /payments`. The server records the transaction, yet the response returns too slowly so the HTTP client reports a **timeout**. The application retries with the same data and accidentally creates **two transactions**. The problem is not simply picking a larger timeout: the client must handle the case **"not knowing whether the server already executed the side effect."**
 
-Bài này dựng một server HTTP mô phỏng tại `127.0.0.1`, làm cho client timeout **sau khi server đã ghi nhận hiệu ứng**, rồi so sánh retry thiếu kiểm soát với retry có `Idempotency-Key`. Bạn sẽ kiểm tra **ledger** phía server để chứng minh số hiệu ứng thực tế, thay vì chỉ suy luận từ status hoặc lỗi ở phía client. Cuối bài có chiến lược retry, các tình huống lỗi khó và mẫu báo cáo chẩn đoán.
+This lesson builds a simulated HTTP server on `127.0.0.1`, forces the client to time out **after the server has recorded the effect**, and compares uncontrolled retries against retries with `Idempotency-Key`. You will inspect the server-side **ledger** to prove the real number of effects rather than guessing from client-side statuses or exceptions. The end of the lesson covers retry strategies, tricky failure cases, and a diagnostic report template.
 
-Toàn bộ dữ liệu và mã định danh trong bài chỉ là giả lập. Ví dụ giúp hiểu ngữ nghĩa HTTP và nhất quán nghiệp vụ; nó **không phải hệ thống thanh toán dùng trong production**.
+All data and identifiers in this lesson are simulated. The example teaches HTTP semantics and business consistency; it is **not a payment system for production use**.
 
-## 1. Ba sự kiện khác nhau: gửi yêu cầu, thực hiện hiệu ứng, nhận phản hồi
+## 1. Three Distinct Events: Sending the Request, Executing the Effect, Receiving the Response
 
-Xét một `POST` có tác dụng thay đổi trạng thái:
+Consider a state-changing `POST`:
 
 ```mermaid
 sequenceDiagram
     participant C as Java HTTP client
     participant S as HTTP server
-    participant L as Ledger / trạng thái server
+    participant L as Ledger / server state
     C->>S: POST /payments
-    S->>L: Tạo giao dịch pay-1
-    L-->>S: Đã ghi nhận pay-1
-    Note over S: Cố ý chờ trước khi trả response
-    Note over C: Request deadline hết hạn
+    S->>L: Create payment pay-1
+    L-->>S: pay-1 recorded
+    Note over S: Intentionally sleep before replying
+    Note over C: Request deadline expires
     C-->>C: HttpTimeoutException
-    S--xC: HTTP 201 đến quá muộn
-    Note over L: pay-1 vẫn tồn tại
+    S--xC: HTTP 201 arrives too late
+    Note over L: pay-1 still exists
 ```
 
-Có thể cùng lúc đúng cả ba nhận định:
+All three statements can be true simultaneously:
 
-- **Client gặp lỗi timeout:** client không nhận được response hoàn chỉnh trong thời hạn được cấu hình.
-- **Server đã thực hiện một hiệu ứng:** bản ghi đã được tạo hoặc dịch vụ bên ngoài đã nhận lệnh.
-- **Kết quả của thao tác là chưa rõ đối với client:** exception không đủ chứng minh server đã hủy, rollback hay chưa từng nhận request.
+- **The client hit a timeout error:** the client did not receive a complete response within its configured deadline.
+- **The server executed an effect:** a record was created or an external service received the command.
+- **The operation's outcome is unknown to the client:** the exception does not prove the server canceled, rolled back, or never received the request.
 
-Mô hình này giải thích vì sao **“timeout” không đồng nghĩa “thất bại nghiệp vụ”**. Một lỗi kết nối trước khi gửi request có thể hàm ý request chưa đến server, nhưng ứng dụng thường không thể biết chắc thời điểm dữ liệu đã được phía bên kia xử lý. Ngay cả khi request bị hủy ở client, server hoặc dependency có thể tiếp tục xử lý.
+This model explains why **"timeout" does not mean "business failure."** A connection failure before sending the request may suggest the request never reached the server, yet applications often cannot be certain at what exact point the other side processed data. Even if the client cancels the request, the server or a dependency may continue executing.
 
-### 1.1. Các kiểu timeout không giống nhau
+### 1.1. Different Kinds of Timeouts
 
-| Loại timeout / lỗi | Xảy ra ở đâu? | Client thường quan sát gì? | Đã chắc server chưa tạo hiệu ứng? |
+| Timeout / Error Type | Where Does It Happen? | What Does the Client Typically Observe? | Certain the Server Created No Effect? |
 |---|---|---|---|
-| **DNS/connection failure** | Trước hoặc trong khi tạo kết nối | `UnknownHostException`, `ConnectException`, lỗi TCP/TLS | Không nên suy luận tổng quát, nhất là có proxy/retry ở tầng dưới |
-| **Connect timeout** | Giai đoạn thiết lập kết nối | `HttpConnectTimeoutException` hoặc lỗi kết nối tương ứng | Chưa đủ dữ liệu về các tầng trung gian hoặc attempt khác |
-| **Request/response timeout** | Quá thời hạn chờ cả trao đổi theo chính sách client | `HttpTimeoutException`, không có `HttpResponse` hữu ích | **Không** |
-| **Gateway timeout** | Gateway hết thời gian chờ upstream | Có thể nhận **HTTP `504 Gateway Timeout`** | **Không** |
-| **Backend/dependency timeout** | Server chờ database/dịch vụ khác quá lâu | Server có thể trả HTTP `5xx` hoặc tự hủy | Phụ thuộc transaction và dependency |
-| **Connection reset sau gửi** | Kết nối bị ngắt trong lúc trao đổi | `IOException` hoặc lỗi truyền tải | **Không** |
+| **DNS/connection failure** | Before or during connection setup | `UnknownHostException`, `ConnectException`, TCP/TLS error | Do not generalize, especially with proxies/lower-layer retries |
+| **Connect timeout** | Connection setup phase | `HttpConnectTimeoutException` or corresponding connection error | Insufficient evidence about intermediaries or other attempts |
+| **Request/response timeout** | Exceeded deadline waiting for full exchange per client policy | `HttpTimeoutException`, no useful `HttpResponse` | **No** |
+| **Gateway timeout** | Gateway timed out waiting for upstream | May receive **HTTP `504 Gateway Timeout`** | **No** |
+| **Backend/dependency timeout** | Server waited too long on database/external service | Server may return HTTP `5xx` or abort | Depends on transactions and dependencies |
+| **Connection reset after send** | Connection dropped during exchange | `IOException` or transport error | **No** |
 
-Lỗi transport có thể xảy ra **không kèm HTTP status code**. HTTP `504` khác: đó là một response do gateway tạo và client đã nhận được status, nhưng cũng không chứng minh backend không hoàn tất tác dụng phụ.
+Transport errors can occur **without any HTTP status code**. HTTP `504` differs: it is a response generated by a gateway where the client received a status, yet it still does not prove the backend failed to complete its side effect.
 
-Khi debug phải đối chiếu **client timeout, gateway timeout, server log và trạng thái giao dịch**. Không chuyển mọi `IOException` thành `500` vì `500 Internal Server Error` là một HTTP response, không phải tên chung cho lỗi mạng.
+When debugging, cross-check **client timeouts, gateway timeouts, server logs, and transaction state**. Never turn every `IOException` into `500`—`500 Internal Server Error` is an HTTP response, not a generic label for network errors.
 
-### 1.2. Mối quan hệ với phiên bản HTTP, header và body
+### 1.2. Relationship to HTTP Versions, Headers, and Bodies
 
-Timeout có thể xảy ra trên HTTP/1.1, HTTP/2 hoặc HTTP/3; các giao thức thay đổi cách truyền và đa luồng, nhưng không loại bỏ tình huống client mất phản hồi sau khi server đã xử lý. Cấu hình proxy/gateway, HTTP keep-alive, connection reuse, redirect và retry tự động có thể khiến một hành động ở tầng ứng dụng kích hoạt nhiều attempt.
+Timeouts occur across HTTP/1.1, HTTP/2, and HTTP/3; protocols alter framing and multiplexing without eliminating the case where a client loses the response after the server processed the request. Proxy/gateway configs, HTTP keep-alive, connection reuse, redirects, and automatic retries can also cause a single application action to trigger multiple attempts.
 
-Với API JSON, `Content-Type` mô tả kiểu request body, `Accept` mô tả loại response chấp nhận, còn `Authorization` hoặc cookie có thể quyết định quyền thực hiện. Khi retry, cần giữ nhất quán những phần định nghĩa **cùng một ý định nghiệp vụ**, đồng thời tuyệt đối không in token/cookie thật vào log hoặc ví dụ chia sẻ.
+For JSON APIs, `Content-Type` describes the request body type, `Accept` describes acceptable response types, and `Authorization` or cookies determine access rights. When retrying, keep everything defining the **same business intent** consistent, and never print real tokens or cookies into logs or shared examples.
 
-## 2. Hiệu ứng “tạo trùng” là gì?
+## 2. What Is a "Duplicate Creation" Effect?
 
-**Hiệu ứng nghiệp vụ** có thể là tạo thanh toán, gửi thông báo, trừ kho, đặt chỗ, phát hành hóa đơn hoặc tạo một job. Hai HTTP request có thể cùng payload nhưng không nhất thiết là **cùng một thao tác có chủ đích**.
+A **business effect** can be creating a payment, sending a notification, deducting inventory, reserving a slot, issuing an invoice, or starting a job. Two HTTP requests with identical payloads are not necessarily the **same intended operation**.
 
-Ví dụ:
+Examples:
 
-1. Người dùng cố ý đặt hai đơn hàng cùng sản phẩm: đây có thể là **hai ý định khác nhau**, cần hai kết quả.
-2. Người dùng đặt **một** đơn hàng, request đầu timeout và client retry: đây là **một ý định**, không nên tạo hai đơn.
-3. Một request có cùng key nhưng body đã thay giá tiền: server không nên ngầm xem nó như retry hợp lệ.
+1. A user intentionally places two orders for the same item: these are **two separate intents**, needing two outcomes.
+2. A user places **one** order, the first request times out, and the client retries: this is **one intent**, which must not create two orders.
+3. A request uses the same key but alters the payment amount in the body: the server must not silently accept it as a valid retry.
 
-Ta cần phân biệt **request attempt** và **logical operation**:
+We must distinguish **request attempts** from a **logical operation**:
 
 ```text
-logical operation: tạo một thanh toán cho đơn hàng O-001
-    ├── attempt #1: POST, gửi thành công, response timeout
-    ├── attempt #2: POST retry cùng ý định
-    └── attempt #3: POST retry cùng ý định (nếu cần)
+logical operation: create one payment for order O-001
+    ├── attempt #1: POST, sent successfully, response timed out
+    ├── attempt #2: POST retry with same intent
+    └── attempt #3: POST retry with same intent (if needed)
 
-Mong đợi: số attempt có thể > 1; số giao dịch mới = 1.
+Expected: attempt count can be > 1; new transactions created = 1.
 ```
 
-Số lần client gửi request **không** phải số hiệu ứng nghiệp vụ đã phát sinh. Bằng chứng về “không tạo trùng” phải lấy từ **trạng thái authoritative ở server hoặc hệ thống nghiệp vụ** và phải có cách xác định các bản ghi thuộc cùng một ý định.
+The number of requests the client sent is **not** the number of business effects created. Proof of "no duplicates" must come from **authoritative state at the server or business system**, with a way to identify records belonging to the same intent.
 
-## 3. Safe, idempotent và retry là ba khái niệm cần tách bạch
+## 3. Safe, Idempotent, and Retries Are Three Separate Concepts
 
-Theo ngữ nghĩa HTTP:
+Per HTTP semantics:
 
-| Method | Safe? | Idempotent theo ngữ nghĩa HTTP? | Quy tắc retry cần nhớ |
+| Method | Safe? | Idempotent per HTTP Semantics? | Retry Rules to Remember |
 |---|---|---|---|
-| `GET` | Có | Có | Thường có thể lặp để đọc, nhưng vẫn phải cân nhắc timeout, tải và kết quả cũ |
-| `HEAD` | Có | Có | Phù hợp kiểm tra metadata, không có response body |
-| `PUT` | Không | Có | Nhiều PUT cùng request có tác dụng trạng thái đích tương đương một lần, nếu API triển khai đúng |
-| `DELETE` | Không | Có | Có thể trả status khác ở lần sau, nhưng trạng thái mong đợi vẫn là đã xóa |
-| `POST` | Không | **Không mặc định** | Cần cơ chế cấp ứng dụng, ví dụ `Idempotency-Key` được server thực thi |
-| `PATCH` | Không | **Không mặc định** | Phụ thuộc bản vá và hợp đồng; nên dùng precondition khi cập nhật có cạnh tranh |
+| `GET` | Yes | Yes | Often retryable for reads, while still considering timeouts, load, cache, and staleness |
+| `HEAD` | Yes | Yes | Suited for checking metadata; has no response body |
+| `PUT` | No | Yes | Repeating identical PUTs has target-state effect equivalent to one, if API implements it right |
+| `DELETE` | No | Yes | Later calls may return a different status, yet desired state remains deleted |
+| `POST` | No | **Not by default** | Needs an application-level mechanism, e.g., server-enforced `Idempotency-Key` |
+| `PATCH` | No | **Not by default** | Depends on patch format and contract; use preconditions for concurrent updates |
 
-**Safe** nghĩa là client không yêu cầu thay đổi trạng thái theo chủ ý. **Idempotent** nghĩa là tác dụng được dự kiến của nhiều request **giống hệt nhau** tương đương một request. Nó **không** bảo đảm mọi response phải có cùng status, body, timestamp hay cùng thời gian thực hiện.
+**Safe** means the client intentionally requests no state change. **Idempotent** means the intended effect of repeating **identical** requests equals a single request. It does **not** guarantee every response returns the same status, body, timestamp, or latency.
 
-Ví dụ, `DELETE /items/7` có thể trả `204` lần đầu và `404` lần sau, nhưng việc lặp lại vẫn để tài nguyên ở trạng thái không tồn tại. Ngược lại, `POST /payments` gọi hai lần có thể tạo hai payment ID mới.
+For instance, `DELETE /items/7` may return `204` the first time and `404` the next, yet repeating it leaves the resource nonexistent. Conversely, calling `POST /payments` twice can create two new payment IDs.
 
-Quan trọng: **không phải cứ gắn `Idempotency-Key` vào một POST là tự động an toàn**. Server phải hiểu, kiểm tra và thực thi quy tắc chống trùng; các API khác nhau có thể chọn header, phạm vi hiệu lực và phản hồi khác nhau. `Idempotency-Key` là một mẫu hợp đồng API phổ biến; việc nó có được hỗ trợ hay không phải được tài liệu API xác nhận.
+Importantly: **merely attaching `Idempotency-Key` to a POST does not automatically make it safe**. The server must understand, check, and enforce deduplication rules; different APIs choose different header names, scopes, and responses. `Idempotency-Key` is a common API contract pattern; API documentation must confirm whether it is supported.
 
-## 4. Hợp đồng idempotency cho một thao tác có tác dụng phụ
+## 4. Idempotency Contract for an Operation with Side Effects
 
-Một thiết kế thường dùng:
+A common design:
 
-1. **Client tạo một key mới cho mỗi logical operation**, ví dụ UUID ngẫu nhiên. Mọi retry của **cùng thao tác** dùng lại key đó.
-2. **Server giới hạn phạm vi key** theo tenant/người dùng, loại tác vụ, endpoint hoặc method. Key của người này không được trở thành quyền xem kết quả người khác.
-3. **Server so nội dung request với fingerprint đã lưu**. Cùng key nhưng payload khác phải bị từ chối theo hợp đồng, ví dụ `409 Conflict`.
-4. **Server lưu trạng thái và kết quả thao tác đủ bền vững**, có cơ chế chống hai request song song cùng key cùng tạo hiệu ứng.
-5. **Retry trả lại kết quả đã biết**, hoặc xử lý trạng thái đang chạy theo hợp đồng (`202`, `409` đang xử lý, hoặc chờ kết quả), mà không chạy tác dụng phụ lần hai.
-6. **Có chính sách thời hạn lưu key** và hướng dẫn đối soát khi kết quả không chắc chắn. Key hết hạn có thể không còn bảo vệ thao tác cũ.
+1. **Client generates a fresh key per logical operation**, such as a random UUID. Every retry of the **same operation** reuses that key.
+2. **Server scopes keys** by tenant/user, operation type, endpoint, or method. One user's key must never grant access to another user's results.
+3. **Server compares request content against a stored fingerprint**. Same key with a different payload must be rejected per contract, e.g., `409 Conflict`.
+4. **Server persists operation state and outcome durably**, guarding against two concurrent requests with the same key both executing the effect.
+5. **Retries return the known outcome**, or handle in-flight state per contract (`202`, `409` in progress, or waiting for result), without executing the side effect a second time.
+6. **Define key retention policies** and reconciliation guidance when outcomes are uncertain. Expired keys may no longer protect old operations.
 
-Một request điển hình:
+A typical request:
 
 ```http
 POST /payments HTTP/1.1
@@ -122,7 +122,7 @@ Idempotency-Key: 6a24b8e2-1100-43b3-bb31-a8c719ab4761
 {"orderId":"order-demo-01","amountVnd":50000}
 ```
 
-Phản hồi tạo mới:
+Creation response:
 
 ```http
 HTTP/1.1 201 Created
@@ -132,47 +132,47 @@ Content-Type: application/json
 {"paymentId":"pay-1","status":"accepted"}
 ```
 
-Lần retry cùng key và cùng dữ liệu có thể trả lại `201`, `Location` và `paymentId` cũ. Một hệ thống khác có thể trả `200` với trạng thái hiện tại; đây là **lựa chọn hợp đồng**, không phải quy tắc HTTP bắt buộc cho mọi API.
+Retrying with the same key and data can return the original `201`, `Location`, and `paymentId`. Another system might return `200` with the current state; that is a **contract choice**, not a universal HTTP mandate.
 
 ```mermaid
 flowchart TD
-    A[POST có Idempotency-Key] --> B{Key đã tồn tại trong phạm vi này?}
-    B -->|Chưa| C[Tạo bản ghi thao tác và hiệu ứng một cách nguyên tử]
-    C --> D[Lưu kết quả rồi trả response]
-    B -->|Đã có| E{Fingerprint payload khớp?}
-    E -->|Không| F[409 Conflict; không tạo mới]
-    E -->|Có| G{Trạng thái thao tác?}
-    G -->|Hoàn tất| H[Trả lại kết quả đã lưu]
-    G -->|Đang xử lý| I[Chờ hoặc trả trạng thái theo hợp đồng]
+    A[POST with Idempotency-Key] --> B{Key already exists in this scope?}
+    B -->|No| C[Atomically create operation record and effect]
+    C --> D[Store result and return response]
+    B -->|Yes| E{Payload fingerprint matches?}
+    E -->|No| F[409 Conflict; do not create new]
+    E -->|Yes| G{Operation status?}
+    G -->|Completed| H[Return stored outcome]
+    G -->|In progress| I[Wait or return status per contract]
 ```
 
-Khi áp dụng thực tế, bước tạo hiệu ứng và lưu trạng thái idempotency cần có **bảo đảm nhất quán**, ví dụ unique constraint trong database cùng transaction, trạng thái `PENDING`/`COMPLETED`, hoặc outbox và đối soát với hệ thống ngoài. Nếu hiệu ứng đã gửi đến payment provider nhưng server chết **trước khi lưu key/result**, retry vẫn có nguy cơ tạo trùng. Muốn bảo vệ xuyên hệ thống phải truyền **cùng idempotency token đến dependency có hỗ trợ** hoặc có cơ chế đối soát bền vững.
+In production, creating the effect and recording idempotency state require **consistency guarantees**, such as a database unique constraint inside the same transaction, `PENDING`/`COMPLETED` states, or an outbox plus reconciliation with external systems. If an effect was already sent to a payment provider and the server crashed **before saving the key/result**, a retry can still duplicate. Cross-system safety requires passing **the same idempotency token to supporting dependencies** or building durable reconciliation.
 
-## 5. Phòng thí nghiệm: tạo timeout sau khi server đã ghi nhận payment
+## 5. Lab: Triggering Timeouts After the Server Recorded a Payment
 
-### 5.1. Phạm vi và sơ đồ
+### 5.1. Scope and Diagram
 
-Cần **JDK 11 trở lên** và `curl` nếu muốn chạy thí nghiệm dòng lệnh. Bạn sẽ dùng một file Java có hai chế độ:
+Requires **JDK 11 or newer** and `curl` if testing via command line. You will use one Java file with two modes:
 
-- `server`: lắng nghe `http://127.0.0.1:18082`, nhận POST và lưu payment trong **bộ nhớ tiến trình**.
-- `client`: chạy nhiều attempt qua `java.net.http.HttpClient`, có một số attempt cố tình timeout; đọc `/summary` để xem số payment thực sự được tạo.
+- `server`: listens on `http://127.0.0.1:18082`, accepts POSTs, and stores payments in **process memory**.
+- `client`: sends multiple attempts via `java.net.http.HttpClient`, forcing some attempts to time out; reads `/summary` to inspect how many payments were actually created.
 
-Các endpoint:
+Endpoints:
 
-| Method + route | Chức năng |
+| Method + Route | Function |
 |---|---|
-| `GET /health` | Kiểm tra server sẵn sàng |
-| `POST /payments` | Tạo payment giả; khi có key hợp lệ thì chống trùng |
-| `GET /payments/{paymentId}` | Tra cứu kết quả giả sau khi đã tạo |
-| `GET /summary` | Xem số payment và ID đã tạo, chỉ phục vụ lab |
+| `GET /health` | Check server readiness |
+| `POST /payments` | Create dummy payment; deduplicate when valid key present |
+| `GET /payments/{paymentId}` | Look up dummy receipt once created |
+| `GET /summary` | View count and IDs of created payments, for lab inspection only |
 
-Header `X-Demo-Slow-Response: true` khiến **server chờ 1.500 ms sau khi đã lưu payment**, rồi mới cố gắng trả response. Client cố ý đặt request timeout là **600 ms** cho attempt đầu. Vì vậy nếu request đã đến và server đã tạo record, client thường thấy `HttpTimeoutException` dù hiệu ứng vẫn tồn tại.
+Header `X-Demo-Slow-Response: true` makes the **server sleep 1,500 ms after storing the payment**, before attempting to send the response. The client sets a **600 ms** request timeout on the first attempt. Thus, if the request arrived and the server wrote the record, the client typically hits `HttpTimeoutException` even though the side effect persists.
 
-**Điều cần xác minh:** Đừng coi “thấy exception” là bằng chứng server đã ghi. Phải kiểm tra `/summary` và log server. Nếu môi trường quá chậm khiến request timeout **trước khi tới server**, phép thử đó chưa mô phỏng đúng kịch bản; cần chạy lại khi server sẵn sàng hoặc tăng deadline client nhưng vẫn giữ **ngắn hơn** 1.500 ms.
+**What to verify:** Do not treat "saw an exception" as proof the server wrote the record. Check `/summary` and server logs. If your machine is slow enough that the request times out **before reaching the server**, that run simulated "timeout before side effect"; rerun once ready or raise the client deadline while keeping it **shorter than** 1,500 ms.
 
-### 5.2. Mã Java tự chứa
+### 5.2. Self-Contained Java Code
 
-Tạo file `TimeoutRetryLab.java` trong thư mục thực hành riêng:
+Create `TimeoutRetryLab.java` in a dedicated practice directory:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -251,7 +251,7 @@ public class TimeoutRetryLab {
         server.createContext("/payments", TimeoutRetryLab::payments);
         server.createContext("/summary", TimeoutRetryLab::summary);
 
-        // Cho phép attempt retry tới khi attempt đầu còn ngủ.
+        // Allow retry attempts to arrive while first attempt is sleeping.
         server.setExecutor(Executors.newFixedThreadPool(8));
         server.start();
         System.out.println("Listening: http://127.0.0.1:18082");
@@ -289,7 +289,7 @@ public class TimeoutRetryLab {
             return;
         }
 
-        // Đọc tối đa 4097 byte để giới hạn request body của demo.
+        // Read up to 4097 bytes to enforce demo request body limit.
         byte[] body;
         try (InputStream in = ex.getRequestBody()) {
             body = in.readNBytes(4097);
@@ -308,8 +308,8 @@ public class TimeoutRetryLab {
             return;
         }
 
-        // compute(...) đảm bảo một key chỉ tạo một Receipt trong
-        // ConcurrentHashMap ở phạm vi tiến trình demo này.
+        // compute(...) ensures one key creates only one Receipt in
+        // ConcurrentHashMap within this demo process scope.
         AtomicReference<Boolean> created = new AtomicReference<>(false);
         Receipt receipt;
         if (keyed) {
@@ -331,14 +331,14 @@ public class TimeoutRetryLab {
                 "server: payment=%s key_present=%s created=%s%n",
                 receipt.id, keyed, created.get());
 
-        // CỐ Ý CHỜ SAU KHI ĐÃ GHI VÀO BY_ID/BY_KEY.
+        // INTENTIONALLY SLEEP AFTER RECORDING IN BY_ID/BY_KEY.
         if ("true".equalsIgnoreCase(ex.getRequestHeaders()
                 .getFirst("X-Demo-Slow-Response"))) {
             try {
                 Thread.sleep(1500);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
-                // Không rollback payment đã được tạo trước đó.
+                // Do not roll back the previously created payment.
                 return;
             }
         }
@@ -347,7 +347,7 @@ public class TimeoutRetryLab {
                 "Location", "/payments/" + receipt.id);
         ex.getResponseHeaders().set(
                 "X-Demo-Replayed", created.get() ? "false" : "true");
-        // Có thể thất bại nếu client đã đóng kết nối vì timeout.
+        // May fail if client already closed connection due to timeout.
         send(ex, 201, receiptJson(receipt));
     }
 
@@ -411,7 +411,7 @@ public class TimeoutRetryLab {
                 .connectTimeout(Duration.ofSeconds(2))
                 .build();
 
-        // Warm-up: kiểm tra server sẵn sàng trước khi mô phỏng timeout.
+        // Warm-up: confirm server is ready before simulating timeouts.
         HttpRequest health = HttpRequest.newBuilder(
                 BASE.resolve("/health")).GET().build();
         System.out.println("health=" + client.send(
@@ -484,77 +484,77 @@ public class TimeoutRetryLab {
 }
 ```
 
-**Mục đích từng lựa chọn trong mã:**
+**Purpose of each choice in the code:**
 
-- `ConcurrentHashMap.compute` tạo **một bản ghi duy nhất cho cùng key** trong một tiến trình server. Hai attempt có cùng key đến gần như đồng thời không cùng tạo hai `Receipt` mới. Nếu key khác, đó là hai ý định theo hợp đồng demo.
-- `BY_ID` là **ledger quan sát được**. Bản ghi được thêm **trước** thời gian ngủ, để mô phỏng việc tác dụng phụ đã xảy ra nhưng response bị chậm.
-- `sha256(body)` giúp server từ chối cùng key nhưng body khác. Trong lab chỉ chứa fixture không nhạy cảm; hash không phải cơ chế xác thực, và hash dữ liệu cá nhân thông thường cũng **không tự động ẩn danh dữ liệu**.
-- `X-Demo-Slow-Response` chỉ có vai trò ép thời điểm gửi phản hồi trong lab, không phải header HTTP có ngữ nghĩa chuẩn.
-- `X-Demo-Replayed` chỉ là header quan sát riêng của bài học, cho biết server tạo mới hay trả bản ghi đã có.
-- `Cache-Control: no-store` thể hiện ý định không lưu response nghiệp vụ vào cache HTTP. Cơ chế **idempotency ở server không đồng nghĩa với cache HTTP**.
-- `GET /summary` **cố ý không bảo vệ bằng xác thực** vì chỉ dùng loopback và dữ liệu giả. Trong hệ thống thật, ledger/chi tiết thanh toán phải có xác thực, phân quyền và kiểm soát dữ liệu nghiêm ngặt.
+- `ConcurrentHashMap.compute` creates **a single record per key** inside one server process. Two concurrent attempts with the same key do not both create new `Receipt` objects. Different keys represent separate intents under the demo contract.
+- `BY_ID` is the **observable ledger**. Records are added **before** sleeping, simulating a side effect completing while the response is delayed.
+- `sha256(body)` lets the server reject reusing the same key with a different body. The lab contains only non-sensitive fixtures; hashing is not authentication, and hashing ordinary personal data **does not anonymize it automatically**.
+- `X-Demo-Slow-Response` exists solely to force delayed response timing in the lab, not as a standard HTTP header.
+- `X-Demo-Replayed` is a lesson-specific diagnostic header showing whether the server created a new record or returned an existing one.
+- `Cache-Control: no-store` states the intent not to store business responses in HTTP caches. **Server-side idempotency is not HTTP caching**.
+- `GET /summary` **intentionally lacks authentication** because it runs only on loopback with dummy data. In real systems, ledgers and payment details require strict authentication, authorization, and data controls.
 
-**Giới hạn cần nhớ:** Mã lab lưu `BY_ID` và `BY_KEY` trong RAM. Khi tiến trình restart, cả key và hiệu ứng giả đều mất; không có database transaction, bền vững, cleanup/TTL, auth, JSON validation, rate limiting, external payment provider, phân tán nhiều instance hay xử lý crash recovery. `compute` chỉ bảo vệ concurrency **trong một map của một tiến trình**, không cho phép khẳng định production sẽ có “exactly-once” xuyên dịch vụ.
+**Limitations to remember:** The lab code keeps `BY_ID` and `BY_KEY` in RAM. Restarting the process loses both keys and dummy effects; there are no database transactions, persistence, cleanup/TTL, auth, JSON validation, rate limiting, external payment providers, multi-instance distribution, or crash recovery. `compute` guards concurrency **within one map in one process** and does not justify claiming "exactly-once" across production services.
 
-### 5.3. Cách chạy
+### 5.3. How to Run
 
-Mở terminal thứ nhất và biên dịch:
+Open the first terminal and compile:
 
 ```bash
 javac --add-modules jdk.httpserver TimeoutRetryLab.java
 java --add-modules jdk.httpserver TimeoutRetryLab server
 ```
 
-Giữ server chạy. Mở terminal thứ hai:
+Keep the server running. Open a second terminal:
 
 ```bash
 java --add-modules jdk.httpserver TimeoutRetryLab client
 ```
 
-JDK của bạn cần có module `jdk.httpserver`; ví dụ sử dụng `java.net.http.HttpClient` có từ Java 11. Trong PowerShell, hai lệnh `javac`/`java` dùng cú pháp tương tự. Nếu cổng `18082` đã bị tiến trình khác chiếm, chọn cổng khác và sửa **cả** địa chỉ server lẫn hằng `BASE` trong file lab ở máy người học.
+Your JDK needs the `jdk.httpserver` module; the example uses `java.net.http.HttpClient` available since Java 11. In PowerShell, the `javac`/`java` commands use identical syntax. If port `18082` is already in use, pick another port and update **both** the server bind address and the `BASE` constant in your local lab file.
 
-### 5.4. Dự đoán các kết quả cần đối chiếu
+### 5.4. Predicting Results to Verify Against
 
-Bảng này biểu diễn **hành vi mong đợi sau khi đã xác nhận attempt đầu thực sự ghi ledger**. Số ID cụ thể phụ thuộc thứ tự chạy và dữ liệu còn trong server; không dùng bảng làm số đo thực tế.
+This table shows **expected behavior after confirming the first attempt actually wrote to the ledger**. Exact IDs depend on run order and existing server state; do not treat the table as actual measured data.
 
-| Lượt | Có key? | Deadline client | Tác dụng ở server | Client thường thấy |
-|---|---|---:|---|---|
-| Unsafe #1 | Không | 600 ms | Tạo payment A, chờ 1.500 ms | `HttpTimeoutException` |
-| Unsafe retry | Không | 3.000 ms | **Tạo payment B mới** | `201` với ID B |
-| Safe #1 | Có key K | 600 ms | Tạo payment C, chờ 1.500 ms | `HttpTimeoutException` |
-| Safe retry | **Cùng K** | 3.000 ms | Không tạo mới; trả payment C | `201` với ID C |
-| Safe retry lần nữa | **Cùng K** | 3.000 ms | Không tạo mới; trả payment C | `201` với ID C |
-| Conflict | **Cùng K, body khác** | 3.000 ms | Không tạo mới | `409 Conflict` |
+| Attempt | Has Key? | Client Deadline | Server Effect | Client Typically Sees |
+|---|---|---|---|---|
+| Unsafe #1 | No | 600 ms | Creates payment A, sleeps 1,500 ms | `HttpTimeoutException` |
+| Unsafe retry | No | 3,000 ms | **Creates new payment B** | `201` with ID B |
+| Safe #1 | Key K | 600 ms | Creates payment C, sleeps 1,500 ms | `HttpTimeoutException` |
+| Safe retry | **Same K** | 3,000 ms | No new creation; returns payment C | `201` with ID C |
+| Safe repeated retry | **Same K** | 3,000 ms | No new creation; returns payment C | `201` with ID C |
+| Conflict | **Same K, different body** | 3,000 ms | No new creation | `409 Conflict` |
 
-Nếu server bắt đầu từ ledger trống, và mỗi attempt đầu đã kịp ghi trước khi timeout, số bản ghi sau từng chặng thường là:
+Starting from an empty ledger, assuming each first attempt wrote before timing out, the record counts after each stage are typically:
 
 ```text
-Ban đầu:                    count = 0
-Sau unsafe #1 timeout:      count = 1
-Sau unsafe retry:           count = 2   <-- DUPLICATE theo cùng ý định
-Sau safe #1 timeout:        count = 3
-Sau safe retry K:           count = 3   <-- KHÔNG tăng
-Sau safe retry K lần nữa:   count = 3   <-- KHÔNG tăng
-Sau reuse K với body khác:  count = 3   <-- HTTP 409, KHÔNG tăng
+Initial:                    count = 0
+After unsafe #1 timeout:    count = 1
+After unsafe retry:         count = 2   <-- DUPLICATE for same intent
+After safe #1 timeout:      count = 3
+After safe retry K:         count = 3   <-- NO increase
+After safe repeat retry K:  count = 3   <-- NO increase
+After reuse K diff body:    count = 3   <-- HTTP 409, NO increase
 ```
 
-Để đánh giá đúng, **đếm bản ghi mới sinh ra cho từng logical operation**, không chỉ nhìn tổng `count`: môi trường khác có thể có thao tác hợp lệ khác đang chạy. Trong lab, `GET /summary` trả danh sách payment ID, còn client in thông tin `X-Demo-Replayed` khi nhận được response. Nếu attempt đầu timeout, bạn không có ID từ response đó; ledger xác nhận tác dụng đã được ghi.
+To evaluate properly, **count new records generated per logical operation**, not just total `count`: other environments may run unrelated valid operations concurrently. In the lab, `GET /summary` lists payment IDs, and the client prints `X-Demo-Replayed` when a response arrives. When the first attempt times out, you get no ID from that response; the ledger proves the effect was recorded.
 
-**Quan trọng:** Timeout trong demo được tạo **sau khi ghi trạng thái**. Nếu trên máy bạn attempt không đến server trước deadline, `count` sẽ không tăng ở attempt đó; trường hợp ấy mô phỏng “timeout trước khi có tác dụng phụ” và không chứng minh tình huống tạo trùng sau commit.
+**Important:** Timeouts in the demo are injected **after state mutation**. If an attempt on your machine fails to reach the server before the deadline, `count` will not increment on that attempt; that case simulates "timeout before side effect" and does not demonstrate post-commit duplication.
 
-## 6. Kiểm tra lại bằng curl, tách điều khiển timeout khỏi Java
+## 6. Re-Testing with curl, Separating Timeout Control from Java
 
-`curl` giúp nhìn rõ HTTP status và response header khi client **nhận được** phản hồi. Trên Windows PowerShell nên dùng `curl.exe` để tránh nhầm bí danh; ví dụ dưới dùng cách trích dẫn của Bash.
+`curl` lets you inspect HTTP statuses and response headers clearly when the client **receives** a response. On Windows PowerShell use `curl.exe` to avoid aliases; the examples below use Bash quoting.
 
-### 6.1. Gọi không có idempotency key
+### 6.1. Calling Without an Idempotency Key
 
-Giả sử server mới khởi động, ghi lại trạng thái ban đầu:
+Assuming a freshly started server, record the initial state:
 
 ```bash
 curl -sS 'http://127.0.0.1:18082/summary'
 ```
 
-Lệnh đầu cố tình timeout sau khi request đã đến server:
+First command intentionally times out after reaching the server:
 
 ```bash
 curl -sS --max-time 0.6 -i \
@@ -564,13 +564,13 @@ curl -sS --max-time 0.6 -i \
   --data '{"orderId":"order-demo-curl","amountVnd":50000}'
 ```
 
-Một kết quả có thể là `curl: (28) Operation timed out...`. Exit code `28` biểu thị timeout theo curl; **đó không phải HTTP status `28`**. Hãy kiểm tra ledger trước khi thử lại:
+A possible output is `curl: (28) Operation timed out...`. Exit code `28` indicates a curl timeout; **it is not HTTP status `28`**. Check the ledger before retrying:
 
 ```bash
 curl -sS 'http://127.0.0.1:18082/summary'
 ```
 
-Nếu ledger đã tăng một payment, retry cùng payload mà **không** có key:
+Once the ledger shows one payment added, retry the same payload **without** a key:
 
 ```bash
 curl -sS -i --max-time 4 \
@@ -579,11 +579,11 @@ curl -sS -i --max-time 4 \
   --data '{"orderId":"order-demo-curl","amountVnd":50000}'
 ```
 
-Bây giờ ledger tăng thêm một bản ghi. Nguyên nhân không phải server bỏ qua HTTP status, mà vì request retry được xử lý như **một lệnh tạo mới**.
+Now the ledger adds another record. Not because the server ignored HTTP status codes, but because the retry was treated as **a brand-new creation command**.
 
-### 6.2. Gọi cùng một key và kiểm chứng số bản ghi không tăng
+### 6.2. Calling with the Same Key and Verifying Record Count Stays Flat
 
-Dùng key giả cố định cho **hai attempt của cùng bài thử**. Nếu chạy lại kịch bản như một thao tác mới, chọn key khác hoặc restart server lab.
+Use a fixed dummy key for **both attempts of the same test**. If running the scenario again as a new operation, pick a new key or restart the lab server.
 
 ```bash
 curl -sS --max-time 0.6 -i \
@@ -596,7 +596,7 @@ curl -sS --max-time 0.6 -i \
 curl -sS 'http://127.0.0.1:18082/summary'
 ```
 
-Sau đó retry **giữ nguyên key và body**:
+Then retry **keeping the same key and body**:
 
 ```bash
 curl -sS -i --max-time 4 \
@@ -606,9 +606,9 @@ curl -sS -i --max-time 4 \
   --data '{"orderId":"order-demo-curl-A","amountVnd":50000}'
 ```
 
-Kỳ vọng response có `201 Created`, `Location` tới payment cũ và `X-Demo-Replayed: true`. Gọi `/summary` để xác minh **không có payment mới**.
+Expect `201 Created`, `Location` pointing to the original payment, and `X-Demo-Replayed: true`. Call `/summary` to verify **no new payment was created**.
 
-Thử gửi **cùng key nhưng body đã đổi**:
+Try sending the **same key with a changed body**:
 
 ```bash
 curl -sS -i --max-time 4 \
@@ -618,13 +618,13 @@ curl -sS -i --max-time 4 \
   --data '{"orderId":"order-demo-curl-A","amountVnd":60000}'
 ```
 
-Kỳ vọng `409 Conflict` và ledger không đổi. Đây là lỗi hợp đồng do **key được dùng lại cho một yêu cầu khác**, không phải lỗi transport để retry vô hạn.
+Expect `409 Conflict` and an unchanged ledger. This is a contract error caused by **reusing a key for a different request**, not a transport error to retry endlessly.
 
-### 6.3. Điều gì xảy ra với response đã gửi sau timeout?
+### 6.3. What Happens to the Response Sent After Timeout?
 
-Sau 1.500 ms, server lab cố gửi response từ attempt đầu, nhưng client có thể đã đóng kết nối; gửi body có thể thất bại. Tình trạng đó **không xóa Receipt đã tạo trước đó**.
+After 1,500 ms, the lab server attempts to send the response for the first attempt, while the client may already have closed the connection; sending the body may fail. That failure **does not delete the Receipt created earlier**.
 
-Nếu cần đo thời gian:
+To measure timing:
 
 ```bash
 curl -sS -o /dev/null --max-time 4 \
@@ -632,19 +632,19 @@ curl -sS -o /dev/null --max-time 4 \
   'http://127.0.0.1:18082/summary'
 ```
 
-`time_total` là thời gian client curl nhìn thấy, không phải riêng thời gian xử lý server. Với lệnh timeout, `http_code` có thể là `000` nếu chưa nhận status; phải xem **exit code** và thông báo transport. Đừng suy luận đã có hoặc chưa có tác dụng phụ từ giá trị `000`.
+`time_total` is the duration observed by the curl client, not isolated server processing time. For timed-out commands, `http_code` may be `000` when no status arrived; inspect **exit code** and transport error messages. Never infer whether a side effect occurred or not from `000`.
 
-## 7. Xác nhận không tạo trùng bằng bằng chứng gì?
+## 7. What Evidence Proves No Duplicates Were Created?
 
-Một phép thử đúng phải phân tách ba lớp:
+A proper experiment separates three layers:
 
-| Lớp | Câu hỏi | Bằng chứng phù hợp |
+| Layer | Question | Appropriate Evidence |
 |---|---|---|
-| **Attempt phía client** | Đã gửi bao nhiêu lần, lúc nào timeout? | Client log: attempt number, method, route, elapsed time, error type |
-| **Trao đổi HTTP** | Lần nào nhận status/header/body? | `201`, `409`, `Location`, `X-Demo-Replayed`, timeout không có response |
-| **Trạng thái nghiệp vụ** | Có bao nhiêu payment thực sự được tạo cho cùng ý định? | Ledger/DB authoritative, unique constraint, idempotency record và payment ID |
+| **Client-side attempts** | How many times was it sent, and when did it time out? | Client log: attempt number, method, route, elapsed time, error type |
+| **HTTP exchanges** | Which calls received status/headers/body? | `201`, `409`, `Location`, `X-Demo-Replayed`, timeouts with no response |
+| **Business state** | How many payments were actually created for one intent? | Authoritative ledger/DB, unique constraints, idempotency records, and payment IDs |
 
-Trong lab, hai lượt không key làm `BY_ID` tăng từ 0 lên 2, dù client chỉ nhận một `201`. Với key K, lượt đầu có thể timeout nhưng `BY_ID` tăng từ 2 lên 3; các retry sau không tăng thêm. Kết quả mong đợi:
+In the lab, two keyless calls raise `BY_ID` from 0 to 2 even though the client sees only one `201`. With key K, the first call may time out yet `BY_ID` increases from 2 to 3; subsequent retries do not raise it further. Expected summary:
 
 ```text
 attempt count for operation K = 3
@@ -654,113 +654,113 @@ first attempt timeout = true
 payload conflict with K = 409
 ```
 
-Tại production, nên dùng cơ sở dữ liệu hoặc payment provider làm nguồn xác nhận. Nếu server trả `201` nhưng giao dịch ngoài hệ thống vẫn có trạng thái chờ xử lý, cần phân biệt **bản ghi request** với **hiệu ứng tiền tệ thực tế**. Một bản ghi `PENDING`/`accepted` không tự chứng minh tiền đã được thu đúng một lần.
+In production, use the database or payment provider as the source of truth. If a server returns `201` while an external transaction remains pending, distinguish the **request record** from the **actual monetary effect**. A `PENDING`/`accepted` record alone does not prove money was captured exactly once.
 
-### 7.1. Công thức đánh giá cho tập thử
+### 7.1. Evaluation Metrics for a Test Set
 
-Đặt:
+Let:
 
-- `A` là tổng số HTTP attempts cho một tập logical operations.
-- `L` là số logical operations được chấp nhận tạo hiệu ứng.
-- `E` là số hiệu ứng nghiệp vụ được ghi nhận hợp lệ.
-- `D` là số hiệu ứng phát sinh thêm ngoài mỗi thao tác dự kiến, theo khóa nghiệp vụ đã định nghĩa.
+- `A` be total HTTP attempts across a set of logical operations.
+- `L` be the number of logical operations accepted to produce an effect.
+- `E` be the number of valid business effects recorded.
+- `D` be the number of extra effects created beyond one per intended operation, per the defined business key.
 
-Ở lab, thao tác không key được người học **chủ động coi là cùng một ý định** để thấy `D = 1` sau hai lượt thành công phía server. Với key K, `D = 0` trong phạm vi lab và vòng đời tiến trình. Không nên chỉ nhìn `E / A`, vì có thể có 100 retry hợp lệ cho 1 thao tác hoặc nhiều thao tác riêng biệt cùng payload.
+In the lab, keyless operations are **deliberately treated by the learner as one intent** to observe `D = 1` after two server successes. With key K, `D = 0` within the lab's scope and process lifetime. Never look at `E / A` alone, because 100 valid retries for 1 operation or multiple distinct operations with identical payloads can skew ratios.
 
-Với tập dữ liệu thật, cần định nghĩa khóa nghiệp vụ như `orderId + paymentAttemptId` hoặc correlation theo ý định; nếu không sẽ không phân biệt được **mua hai lần có chủ ý** với **hai request retry vô ý**.
+For real datasets, define a business key such as `orderId + paymentAttemptId` or an intent correlation ID; otherwise you cannot tell **two intentional purchases** apart from **two accidental retries**.
 
-## 8. Retry hợp lý: điều kiện, giới hạn và backoff
+## 8. Sensible Retries: Conditions, Limits, and Backoff
 
-Retry có thể cải thiện khả năng phục hồi khi lỗi tạm thời, nhưng retry thiếu giới hạn có thể biến một lỗi nhỏ thành bão request hoặc tạo tác dụng phụ lặp.
+Retries improve resilience against transient failures, yet unbounded retries can turn a minor hiccup into a request storm or duplicate side effects.
 
-### 8.1. Bảng quyết định sơ bộ
+### 8.1. Preliminary Decision Table
 
-| Quan sát | Có nên retry? | Điều kiện quan trọng |
+| Observation | Should Retry? | Key Conditions |
 |---|---|---|
-| `GET` thất bại vì mạng tạm thời | Thường cân nhắc được | Budget, deadline, tải server, cache và yêu cầu freshness |
-| `PUT`/`DELETE` thất bại vì timeout | Có thể cân nhắc | Server triển khai ngữ nghĩa idempotent; xử lý precondition/race rõ ràng |
-| `POST` tạo payment timeout sau khi gửi | **Không retry mù** | Cần idempotency do server bảo đảm hoặc truy vấn/đối soát kết quả |
-| `429 Too Many Requests` | Có thể retry sau khi chờ | Tuân `Retry-After` khi hợp lệ; giới hạn tổng số attempt |
-| `503 Service Unavailable` | Có thể là lỗi tạm thời | `Retry-After`, backoff, idempotency và khả năng lỗi kéo dài |
-| `502` / `504` từ gateway | Có thể retry có kiểm soát | Upstream có thể đã xử lý; bảo vệ thao tác có tác dụng phụ |
-| `408 Request Timeout` | Xét theo hợp đồng và lịch sử gửi | Không khẳng định trạng thái nghiệp vụ chỉ từ status |
-| `400` / `401` / `403` / `415` / `422` | Thường **không** retry nguyên request | Sửa payload, xác thực/quyền hoặc media type trước |
-| `409` do key cũ và payload khác | **Không retry cùng yêu cầu sai** | Điều tra việc tái sử dụng key hoặc sai định nghĩa logical operation |
+| `GET` fails due to transient network issue | Usually worth considering | Budget, deadline, server load, cache, and freshness needs |
+| `PUT`/`DELETE` fails with timeout | Can be considered | Server implements idempotent semantics; handle preconditions/races clearly |
+| `POST` payment creation times out after send | **Never retry blindly** | Needs server-enforced idempotency or querying/reconciling outcome |
+| `429 Too Many Requests` | May retry after waiting | Obey `Retry-After` if valid; cap total attempts |
+| `503 Service Unavailable` | May be transient | `Retry-After`, backoff, idempotency, and prolonged-outage awareness |
+| `502` / `504` from gateway | Controlled retry possible | Upstream may already have processed; protect state-changing operations |
+| `408 Request Timeout` | Assess per contract and send history | Do not infer business outcome from status alone |
+| `400` / `401` / `403` / `415` / `422` | Usually **do not** retry as-is | Fix payload, auth/permissions, or media type first |
+| `409` from key reused with different payload | **Never retry the same invalid request** | Investigate key reuse or broken logical-operation scoping |
 
-Status `5xx` không tự bảo đảm **không có side effect**. Server có thể hoàn tất một phần việc rồi mới gặp lỗi khi ghi log, gọi dependency khác hoặc xây response. Trong trường hợp không chắc, cơ chế **idempotency + kiểm tra trạng thái** quan trọng hơn việc tăng số lần retry.
+`5xx` statuses do not guarantee **no side effects occurred**. A server might finish part of the work before failing to write logs, call another dependency, or build the response. Whenever uncertain, **idempotency + status checks** matter more than increasing retry counts.
 
-### 8.2. Backoff và retry budget
+### 8.2. Backoff and Retry Budgets
 
-Một cách đặt lịch cơ bản:
+A basic schedule:
 
 ```text
 baseDelay   = 200 ms
-attempt 1   = 0 ms (gửi lần đầu)
+attempt 1   = 0 ms (initial send)
 retry 1     = random(0, 200 ms)
 retry 2     = random(0, 400 ms)
 retry 3     = random(0, 800 ms)
-maxDelay    = 2 giây
-maxAttempts = 4 (tính cả lần đầu)
-totalBudget = 6 giây
+maxDelay    = 2 seconds
+maxAttempts = 4 (including initial)
+totalBudget = 6 seconds
 ```
 
-Đây là ví dụ **exponential backoff with full jitter**, không phải tham số tối ưu cho mọi hệ thống. Khi server cung cấp `Retry-After` có thể áp dụng, phải diễn giải thời gian đúng và tuân thủ chính sách tổng deadline, không vượt quá hạn mức nghiệp vụ. Client cần dừng retry khi không còn đủ thời gian hoặc khi lỗi chắc chắn không thể sửa bằng lặp lại.
+This illustrates **exponential backoff with full jitter**, not universal optimal parameters for every system. When a server provides an applicable `Retry-After`, parse the duration properly and stay within your overall deadline and business limits. Stop retrying when out of time or when the error clearly cannot be fixed by repetition.
 
-Không bật retry ở **cả client, gateway và SDK** một cách độc lập mà không biết các tầng khác: ba tầng mỗi tầng retry ba lần có thể gây nhiều attempt đến backend hơn dự kiến. Cần quan sát `attempt_count` ở từng tầng để tránh khuếch đại tải.
+Never enable retries independently across **client, gateway, and SDK** without coordination: three layers each retrying three times can multiply upstream attempts far beyond expectations. Monitor `attempt_count` at each layer to prevent retry amplification.
 
-### 8.3. Đừng đánh mất key giữa các retry
+### 8.3. Never Lose the Key Between Retries
 
-Sai:
+Wrong:
 
 ```text
 attempt 1: Idempotency-Key = random-1
-attempt 2: Idempotency-Key = random-2  <-- server thấy một operation mới
-attempt 3: Idempotency-Key = random-3  <-- lại tạo một operation mới
+attempt 2: Idempotency-Key = random-2  <-- server sees a new operation
+attempt 3: Idempotency-Key = random-3  <-- creates yet another operation
 ```
 
-Đúng theo hợp đồng có key:
+Right per keyed contract:
 
 ```text
-logicalOperationId = tạo một lần khi người dùng bắt đầu thao tác
-idempotencyKey     = UUID ngẫu nhiên gắn với logicalOperationId
+logicalOperationId = created once when user initiates the operation
+idempotencyKey     = random UUID bound to logicalOperationId
 
-attempt 1: cùng key, cùng payload ngữ nghĩa
-attempt 2: cùng key, cùng payload ngữ nghĩa
-attempt 3: cùng key, cùng payload ngữ nghĩa
+attempt 1: same key, same semantic payload
+attempt 2: same key, same semantic payload
+attempt 3: same key, same semantic payload
 ```
 
-Nếu một thao tác có thể được tiếp tục sau khi app restart, key phải được lưu an toàn đủ để **resume cùng operation**, tuân thủ vòng đời/key expiry của server. Nếu tạo key mới sau app restart mà không đối soát giao dịch cũ, hệ thống có thể phát sinh thao tác lần hai.
+If an operation can resume after an app restart, persist the key safely enough to **resume the same operation**, honoring the server's key expiration lifecycle. Generating a fresh key after an app restart without reconciling the old transaction can execute the action twice.
 
-## 9. Những trường hợp cạnh tranh và sự cố cần tính đến
+## 9. Concurrency Races and Edge Cases to Plan For
 
-Lab dùng `ConcurrentHashMap.compute` để minh họa atomicity trong **một tiến trình**. Production cần mạnh hơn vì có nhiều instance, process crash, database transaction, message queue và hệ thống bên ngoài.
+The lab uses `ConcurrentHashMap.compute` to illustrate atomicity inside **one process**. Production requires stronger guarantees due to multiple instances, process crashes, database transactions, message queues, and external systems.
 
-| Tình huống | Rủi ro nếu triển khai đơn giản | Cơ chế xử lý điển hình |
+| Scenario | Risk with Naive Implementation | Typical Mitigation |
 |---|---|---|
-| Hai retry cùng key đến đồng thời ở **hai server instance** | Mỗi instance tự tạo payment vì cache/key nằm trong RAM riêng | Shared durable store, unique constraint hoặc atomic claim |
-| Server crash sau khi charge provider nhưng trước khi lưu result | Retry có thể charge lần hai | Provider idempotency token, transaction/outbox, reconciliation |
-| Key đang `PENDING` khi retry tới | Cả hai worker cùng thực hiện side effect | Lock/lease và state machine rõ ràng; trả `202`/chờ theo hợp đồng |
-| Client tái dùng cùng key cho body khác | Nhầm hai thao tác thành một, hoặc đổi nội dung giao dịch cũ | Fingerprint payload, trả lỗi conflict có cấu trúc |
-| Key hết hạn và client retry quá muộn | Có thể tạo payment mới | Contract TTL, query trạng thái bằng operation ID/đối soát |
-| Retry sau HTTP `500` nhưng tác dụng đã xảy ra | Có thể tạo trùng | Lưu kết quả/dấu vết thao tác trước khi xác nhận; đối soát |
-| Response cũ trong cache/proxy | Client tưởng thao tác mới đã thực hiện | Dùng cache policy đúng; tách HTTP cache khỏi idempotency store |
-| Redirect sang endpoint khác | Method/header/key hoặc quyền bị thay đổi | Theo chính sách redirect; `307`/`308` bảo toàn method/body nhưng cần kiểm tra đích |
-| Gateway retry tự động `POST` | Một request client có thể thành nhiều upstream attempts | Tắt retry không an toàn; end-to-end idempotency và tracing |
-| Client hủy request khi người dùng rời trang | Backend có thể vẫn hoàn tất | Cung cấp operation status và cancellation có ngữ nghĩa riêng |
+| Two retries with same key hit **two server instances** concurrently | Each instance creates a payment because cache/keys live in separate RAM | Shared durable store, unique constraint, or atomic claim |
+| Server crashes after charging provider but before saving result | Retry may charge a second time | Provider idempotency token, transaction/outbox, reconciliation |
+| Key is `PENDING` when retry arrives | Both workers execute side effect | Lock/lease and explicit state machine; return `202`/wait per contract |
+| Client reuses same key for a different body | Merges two operations or alters old transaction | Payload fingerprint; return structured conflict error |
+| Key expires and client retries too late | May create a new payment | TTL contract; query state by operation ID/reconciliation |
+| Retry after HTTP `500` when effect already happened | May create duplicate | Save operation outcome/markers before confirming; reconcile |
+| Stale response in cache/proxy | Client thinks a new operation executed | Use proper cache policy; separate HTTP cache from idempotency store |
+| Redirect to another endpoint | Method/headers/key or permissions altered | Follow redirect policy; `307`/`308` preserve method/body, verify target |
+| Gateway auto-retries `POST` | One client request becomes multiple upstream attempts | Disable unsafe retries; end-to-end idempotency and tracing |
+| Client cancels request as user leaves page | Backend may still complete | Provide operation status and semantically explicit cancellation |
 
-### 9.1. Giao dịch nguyên tử và ranh giới “exactly-once”
+### 9.1. Atomic Transactions and the Boundaries of "Exactly-Once"
 
-Với một cơ sở dữ liệu, thiết kế có thể tạo bảng `idempotency_records` có ràng buộc duy nhất trên `(tenant_id, operation_type, idempotency_key)`. Cần phối hợp việc lưu trạng thái record với thay đổi nghiệp vụ trong transaction phù hợp. Một request đồng thời có cùng key phải **đợi hoặc đọc kết quả của request đầu**, không tự thực thi lần hai.
+With a relational database, you can create an `idempotency_records` table with a unique constraint on `(tenant_id, operation_type, idempotency_key)`. Coordinate saving the record's state with the business mutation inside an appropriate transaction. A concurrent request arriving with the same key must **wait or read the first request's outcome**, never executing a second time.
 
-Khi gọi dịch vụ ngoài (ví dụ payment gateway), database transaction nội bộ **không thể tự biến HTTP call ngoài hệ thống thành thao tác atomic cùng database**. Cần sử dụng idempotency phía provider, outbox/inbox, bù trừ hoặc đối soát. Vì thế “exactly-once delivery” xuyên mạng phân tán là một tuyên bố rất mạnh; mục tiêu thực tế thường là **at-least-once delivery kết hợp deduplication/transaction để đạt hiệu ứng nghiệp vụ đúng một lần trong phạm vi đã thiết kế**.
+When calling external services (such as a payment gateway), a local database transaction **cannot make an external HTTP call atomic with the database**. You need provider-side idempotency, outbox/inbox patterns, compensating actions, or reconciliation. Thus "exactly-once delivery" across distributed networks is a very strong claim; practical systems aim for **at-least-once delivery combined with deduplication/transactions to achieve an effective single business outcome within designed bounds**.
 
-### 9.2. Idempotency-Key không phải chứng thực danh tính
+### 9.2. Idempotency-Key Is Not Identity Authentication
 
-Key không thay thế `Authorization`, OAuth token, session cookie hay kiểm tra quyền. Nếu một client khác biết key, không được mặc nhiên cho phép đọc phản hồi bí mật của chủ sở hữu. Server phải ràng buộc key vào principal/tenant và áp dụng authn/authz cho cả lần đầu lẫn retry. Tránh đưa key vào URL/query vì URL có thể bị log hoặc chuyển qua redirect; với log nên ghi **key_present** hoặc mã tương quan được phép, không công bố key thật.
+The key does not replace `Authorization`, OAuth tokens, session cookies, or permission checks. If another client learns a key, it must never automatically gain read access to the owner's confidential response. Bind keys to the principal/tenant and enforce authn/authz on both initial requests and retries. Avoid putting keys in URLs/queries since URLs can leak into logs or redirects; in logs, record **`key_present`** or an authorized correlation ID rather than exposing the raw key.
 
-## 10. Quan sát và chẩn đoán: giữ được bằng chứng mà không lộ dữ liệu
+## 10. Observability and Diagnostics: Preserving Evidence Without Leaking Data
 
-Khi kiểm tra lỗi “đã trừ tiền nhưng app báo timeout”, một bản log tốt có thể chứa:
+When investigating "charged money but app reported timeout," a good log record might look like:
 
 ```json
 {
@@ -778,131 +778,131 @@ Khi kiểm tra lỗi “đã trừ tiền nhưng app báo timeout”, một bả
 }
 ```
 
-Đây là **bản ghi minh họa**, không phải output thực tế từ máy người học. Ở server, bạn có thể có log cùng operation ID cho biết thời điểm bắt đầu, thời điểm commit, payment ID, trạng thái `PENDING`/`COMPLETED` và lần nào được replay.
+This is an **illustrative log record**, not actual output from a learner's machine. On the server, logs with the same operation ID can capture start time, commit time, payment ID, `PENDING`/`COMPLETED` status, and replay flags.
 
-Không ghi giá trị `Authorization`, `Cookie`, `Set-Cookie`, JWT, mật khẩu, OTP, tài khoản ngân hàng, địa chỉ, email, thông tin thanh toán, raw JSON body hoặc HAR chưa làm sạch. Với `curl -v`, `curl --trace` hoặc “Copy as cURL” của trình duyệt, cần **kiểm tra bản xuất cuối** trước khi chia sẻ; chúng có thể chứa secret trong header, URL hoặc payload.
+Never log `Authorization`, `Cookie`, `Set-Cookie`, JWTs, passwords, OTPs, bank accounts, addresses, emails, payment card details, raw JSON bodies, or unredacted HARs. When using `curl -v`, `curl --trace`, or browser "Copy as cURL," **inspect the final exported text** before sharing; they can contain secrets in headers, URLs, or payloads.
 
-**Mốc thời gian cần phân biệt:** Client có `elapsed_ms` tính bằng đồng hồ đo khoảng thời gian như `System.nanoTime()`; server có thời gian commit trong log/DB. Đồng hồ giữa máy có thể lệch. Khi muốn chứng minh response chậm **sau commit**, cần tương quan ID và các mốc được ghi bởi cùng nguồn thời gian hoặc có tracing phù hợp; không so timestamp từ hai máy như thể tuyệt đối đồng bộ.
+**Timestamps to distinguish:** The client has `elapsed_ms` measured with a monotonic duration clock like `System.nanoTime()`; the server has commit timestamps in logs/DB. Clocks across machines can drift. To prove a response slowed down **after commit**, use correlation IDs and intervals recorded by the same clock source or coherent tracing, rather than subtracting timestamps from two unsynchronized machines.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Metric / nhãn | Câu hỏi giúp trả lời |
+| Metric / Label | Question It Helps Answer |
 |---|---|
-| `request_attempts_total` | Có bao nhiêu attempt HTTP? |
-| `http_responses_total{status}` | Client nhận các HTTP status nào? |
-| `transport_timeouts_total` | Có bao nhiêu lần không nhận được response trước deadline? |
-| `idempotency_replays_total` | Server đã trả kết quả cho key có sẵn bao nhiêu lần? |
-| `idempotency_conflicts_total` | Có bao nhiêu lần dùng cùng key với payload khác? |
-| `business_effects_created_total` | Có bao nhiêu hiệu ứng được commit thực tế? |
-| `operation_outcome_unknown_total` | Có bao nhiêu attempt chưa xác định kết quả cần đối soát? |
+| `request_attempts_total` | How many HTTP attempts occurred? |
+| `http_responses_total{status}` | Which HTTP statuses did the client receive? |
+| `transport_timeouts_total` | How many times did no response arrive before deadline? |
+| `idempotency_replays_total` | How many times did the server return a stored outcome for an existing key? |
+| `idempotency_conflicts_total` | How many times was the same key reused with a different payload? |
+| `business_effects_created_total` | How many effects actually committed? |
+| `operation_outcome_unknown_total` | How many attempts have uncertain outcomes needing reconciliation? |
 
-Tránh gắn **key thô, email, order ID** hoặc token vào metric label vì có thể tạo cardinality lớn, tăng chi phí và rò rỉ dữ liệu. Nếu cần tra cứu một request, dùng request ID/trace ID có chính sách truy cập phù hợp.
+Avoid putting **raw keys, emails, order IDs**, or tokens into metric labels, as they cause high cardinality, higher cost, and data leakage. Use a request ID/trace ID with proper access controls when looking up individual requests.
 
-## 11. Mẫu báo cáo kết quả thực hành
+## 11. Practice Result Report Template
 
-Mục tiêu của báo cáo là giúp người khác phân biệt **request attempt, HTTP outcome và business outcome**. Ghi rõ giá trị **đo thực tế** và nhận định **chỉ suy ra từ mã lab**.
+The report's goal is to help others distinguish **request attempts, HTTP outcomes, and business outcomes**. Clearly separate **actual measured values** from observations **inferred solely from lab code**.
 
 ```markdown
-# Báo cáo: Timeout và retry POST /payments
+# Report: Timeouts and Retries on POST /payments
 
-## 1. Điều kiện thử
-- Môi trường: local, 127.0.0.1:18082, JDK: [...]
-- Client: Java HttpClient / curl, phiên bản: [...]
-- Request: POST /payments, application/json, fixture giả
-- Slow response: 1500 ms sau khi ghi hiệu ứng
-- Deadline attempt đầu: 600 ms
-- Chính sách retry: thủ công, tối đa [...] lần
-- Idempotency: không key / cùng key K / key K nhưng body khác
+## 1. Test Conditions
+- Environment: local, 127.0.0.1:18082, JDK: [...]
+- Client: Java HttpClient / curl, version: [...]
+- Request: POST /payments, application/json, dummy fixture
+- Slow response: 1500 ms after recording effect
+- First-attempt deadline: 600 ms
+- Retry policy: manual, max [...] attempts
+- Idempotency: keyless / same key K / key K with altered body
 
-## 2. Bằng chứng phía client
-| Lượt | Logical operation | Có key? | Timeout? | HTTP status | Payment ID nhìn thấy |
-|------|-------------------|---------|----------|-------------|---------------------|
-| ...  | ...               | ...     | ...      | ...         | ...                 |
+## 2. Client-Side Evidence
+| Attempt | Logical Operation | Key? | Timeout? | HTTP Status | Observed Payment ID |
+|---------|-------------------|------|----------|-------------|---------------------|
+| ...     | ...               | ...  | ...      | ...         | ...                 |
 
-## 3. Bằng chứng phía server
-| Trước/sau lượt | Ledger count | Payment IDs mới | Replay? |
-|----------------|--------------|-----------------|---------|
-| ...            | ...          | ...             | ...     |
+## 3. Server-Side Evidence
+| Before/After Attempt | Ledger Count | New Payment IDs | Replayed? |
+|----------------------|--------------|-----------------|-----------|
+| ...                  | ...          | ...             | ...       |
 
-## 4. Phân tích
-- Mệnh đề đã được chứng minh: [...]
-- Mệnh đề chỉ là giả thuyết: [...]
-- Trường hợp chưa xác định được kết quả: [...]
-- Giới hạn: in-memory, không crash recovery, không provider bên ngoài
+## 4. Analysis
+- Claims proven by evidence: [...]
+- Claims remaining hypotheses: [...]
+- Uncertain-outcome cases: [...]
+- Limitations: in-memory, no crash recovery, no external provider
 
-## 5. Hành động
-- Thêm/kiểm tra idempotency contract: [...]
-- Kiểm tra DB unique constraint/transaction: [...]
-- Điều chỉnh retry budget/backoff và timeout: [...]
-- Thêm truy vấn reconciliation/status: [...]
-- Tiêu chí thành công: mỗi logical operation hợp lệ có 1 hiệu ứng
+## 5. Actions
+- Add/verify idempotency contract: [...]
+- Check DB unique constraint/transaction: [...]
+- Tune retry budget/backoff and timeouts: [...]
+- Add reconciliation/status query: [...]
+- Success criterion: 1 effect per valid logical operation
 
-## 6. An toàn
-- Chỉ gửi route và metadata; không gửi token/cookie/body thật
-- Đã rà soát file log/ảnh/HAR cuối cùng trước khi chia sẻ
+## 6. Safety
+- Included only route and metadata; omitted real tokens/cookies/bodies
+- Reviewed final log/screenshot/HAR exports before sharing
 ```
 
-### Ví dụ cách viết một kết luận có căn cứ
+### Example of a Well-Grounded Conclusion
 
-> Trên server lab vừa khởi động, hai POST cùng payload **không có key** làm ledger tăng từ 0 lên 2 dù attempt đầu bị timeout ở client; do đó việc retry thiếu cơ chế chống trùng đã tạo hai bản ghi. Khi dùng cùng key K và cùng body, các retry tiếp theo giữ nguyên payment ID và ledger count. Cùng K nhưng body khác trả `409` và không tạo bản ghi. Kết luận chỉ áp dụng cho mô hình in-memory của lab; chưa kiểm chứng crash recovery, database transaction hoặc hệ thống thanh toán bên ngoài.
+> On a freshly started lab server, two identical-payload POSTs **without a key** increased the ledger from 0 to 2 even though the client's first attempt timed out; therefore, retrying without deduplication created two records. Using the same key K and body kept the same payment ID and ledger count across subsequent retries. Reusing K with a different body returned `409` without creating a record. This conclusion applies only to the lab's in-memory model; crash recovery, database transactions, and external payment systems were not tested.
 
-Tránh viết “đã chứng minh exactly-once trong production” chỉ từ thí nghiệm trên máy. Một bài đo có thể chứng minh **một thuộc tính trong phạm vi điều kiện được kiểm soát**; phải kiểm tra thêm những tình huống đã nêu ở phần 9.
+Avoid claiming "proven exactly-once in production" from a local machine experiment. A test proves **a property within controlled conditions**; you must still verify the scenarios outlined in Section 9.
 
-## 12. Câu hỏi ứng dụng và đáp án gợi ý
+## 12. Applied Questions and Model Answers
 
-### A. Client nhận HttpTimeoutException, có nên hiển thị “Thanh toán thất bại” ngay?
+### A. Client gets HttpTimeoutException; should it display "Payment failed" immediately?
 
-**Gợi ý:** Không thể chắc chỉ từ timeout. Nên hiển thị trạng thái đang xác minh hoặc không xác định tùy UX; kiểm tra trạng thái theo operation/payment ID hoặc cơ chế reconciliation. Retry nếu có cơ chế idempotency được server hỗ trợ và phù hợp deadline.
+**Hint:** You cannot be sure from a timeout alone. Display a "verifying" or uncertain status depending on UX; check status via operation/payment ID or reconciliation. Retry only if server-supported idempotency exists and fits the deadline.
 
-### B. POST đầu đã tạo pay-1 nhưng client không nhận response; POST thứ hai không key tạo pay-2. Hai request có giống JSON thì tại sao không tự gộp?
+### B. First POST created pay-1 without returning a response; second keyless POST creates pay-2. If both have identical JSON, why not auto-merge them?
 
-**Gợi ý:** Payload giống nhau không chứng minh cùng ý định. Server cần idempotency contract hay khóa nghiệp vụ để biết đó là retry. Hai giao dịch mua giống hệt nhau có thể là hành động cố ý.
+**Hint:** Identical payloads do not prove identical intent. The server needs an idempotency contract or business key to know it is a retry. Two identical purchases might be intentional.
 
-### C. Cùng Idempotency-Key, nhưng lần hai đổi `amountVnd` từ 50.000 sang 60.000. Server nên làm gì?
+### C. Same Idempotency-Key, yet the second request changes `amountVnd` from 50,000 to 60,000. What should the server do?
 
-**Gợi ý:** Không chạy hiệu ứng mới với key cũ. Theo hợp đồng lab, trả `409 Conflict`, giữ ledger nguyên. Nếu đây là thao tác mới có chủ đích, client tạo operation/key mới sau khi giải quyết kết quả cũ.
+**Hint:** Do not execute a new effect under the old key. Per the lab contract, return `409 Conflict` and leave the ledger untouched. If it is an intentional new operation, the client must resolve the old outcome and create a fresh operation/key.
 
-### D. Có thể thay `ConcurrentHashMap` của lab bằng map thường rồi chạy hai request song song không?
+### D. Can we replace the lab's `ConcurrentHashMap` with a regular HashMap and run concurrent requests?
 
-**Gợi ý:** Không an toàn. Nếu hai thread cùng kiểm tra key chưa tồn tại rồi cùng tạo bản ghi, sẽ có hai hiệu ứng. Ở production còn nhiều instance nên cần shared durable store và unique constraint/atomic claim.
+**Hint:** Unsafe. If two threads both see the key absent and both create records, two effects happen. Production spans multiple instances, requiring a shared durable store and unique constraint/atomic claim.
 
-### E. Sau khi trả `201`, server chết và restart. Client retry cùng key. Điều gì xảy ra với lab?
+### E. After returning `201`, the server crashes and restarts. The client retries with the same key. What happens in the lab?
 
-**Gợi ý:** Bộ nhớ `BY_KEY`/`BY_ID` bị xóa khi restart. Lab có thể tạo lại payment ID mới, do đó demo **không** bảo vệ qua process crash. Production cần persistence và cơ chế đối soát với hiệu ứng bên ngoài.
+**Hint:** In-memory `BY_KEY`/`BY_ID` are wiped on restart. The lab will generate a new payment ID, so the demo does **not** protect across process crashes. Production needs persistence and reconciliation with external effects.
 
-### F. Gateway trả `504` khi gọi POST tạo job; client có quyền kết luận job chưa chạy không?
+### F. Gateway returns `504` on a job-creation POST; can the client conclude the job never ran?
 
-**Gợi ý:** Không. Gateway chỉ báo nó không nhận được upstream response trong thời hạn. Upstream có thể vẫn hoàn tất; kiểm tra trạng thái bằng operation ID và không retry mù.
+**Hint:** No. The gateway only reports it did not receive an upstream response before its deadline. Upstream may still finish; query status by operation ID and avoid blind retries.
 
-### G. Có thể bật retry ở cả Java client và API gateway mà không đo attempt count không?
+### G. Can we enable retries in both the Java client and API gateway without tracking attempt counts?
 
-**Gợi ý:** Không nên. Retry ở nhiều tầng có thể nhân số upstream attempts, tạo thêm tải và hiệu ứng nếu không có idempotency. Cần phân bổ retry budget ở tầng có kiểm soát và quan sát được.
+**Hint:** Not recommended. Multi-layer retries multiply upstream attempts, amplifying load and side effects if idempotency is missing. Allocate retry budgets at controlled, observable layers.
 
-### H. `POST` có header `Idempotency-Key` nhưng backend không hề đọc header đó. Có an toàn hơn không?
+### H. `POST` includes `Idempotency-Key`, yet the backend never reads that header. Is it safer?
 
-**Gợi ý:** Không. Header chỉ là dữ liệu HTTP; không có logic server chống trùng thì mỗi POST vẫn có thể tạo hiệu ứng mới.
+**Hint:** No. A header is just HTTP data; without server-side deduplication logic, every POST can still create a new side effect.
 
-### I. GET kiểm tra trạng thái trả `304 Not Modified` sau `If-None-Match`. Có thể hiểu rằng payment chưa thay đổi không?
+### I. A status GET returns `304 Not Modified` after `If-None-Match`. Can we assume no payment occurred?
 
-**Gợi ý:** `304` cho biết biểu diễn phù hợp với validator trong bối cảnh caching; phải chắc client có biểu diễn cũ hợp lệ và cache policy phù hợp. Không dùng `304` riêng lẻ để khẳng định **không có thao tác thanh toán** nếu không xét trạng thái nghiệp vụ và nguồn dữ liệu authoritative.
+**Hint:** `304` reports that the cached representation matches the validator in a caching context; the client must hold a valid prior copy and matching cache policy. Never use `304` alone to claim **no payment happened** without consulting authoritative business state.
 
-### J. Client đã nhận `409` do dùng lại key với payload khác. Có nên retry với cùng key để “đợi server hết bận” không?
+### J. The client received `409` from reusing a key with a different payload. Should it retry the same key to "wait until the server is less busy"?
 
-**Gợi ý:** Không trong trường hợp conflict payload như lab. Phải phân biệt `409` do khác payload với `409` do operation đang xử lý nếu API chọn hợp đồng như vậy; đọc error code và tài liệu API trước khi quyết định.
+**Hint:** Not for a payload conflict as in the lab. Distinguish `409` due to differing payload from `409` due to an in-flight operation if an API uses that contract; read the error code and API docs before deciding.
 
-## 13. Checklist trước khi coi thao tác đã được chống trùng
+## 13. Checklist Before Considering Operations Deduplicated
 
-- [ ] Tôi phân biệt được **timeout ở client**, **HTTP `504` của gateway** và **trạng thái nghiệp vụ phía server**.
-- [ ] Tôi tạo được tình huống server ghi payment trước rồi mới cố gửi response khiến client timeout.
-- [ ] Tôi kiểm tra ledger sau attempt timeout thay vì kết luận từ exception.
-- [ ] Tôi chứng minh retry không key có thể tạo thêm payment cho cùng ý định.
-- [ ] Tôi dùng **một key ổn định cho một logical operation** và giữ payload có cùng ý nghĩa trong mọi retry.
-- [ ] Tôi xác minh retry cùng key không làm tăng số bản ghi, và thấy `X-Demo-Replayed` khi server trả kết quả cũ.
-- [ ] Tôi thử cùng key nhưng payload khác và xác nhận `409`, ledger không tăng.
-- [ ] Tôi hiểu idempotency phải được **server thực thi**, không xuất hiện chỉ nhờ client thêm header.
-- [ ] Tôi có chính sách timeout, số attempt, backoff/jitter, `Retry-After` và deadline cho tình huống thực tế.
-- [ ] Tôi xét đến concurrency, multiple instance, crash recovery, key expiry, database transaction và dependency ngoài khi thiết kế production.
-- [ ] Tôi có cách đối soát khi client không nhận response, không khẳng định payment thành công/thất bại từ HTTP status một cách đơn giản.
-- [ ] Tôi chỉ đưa vào báo cáo metadata cần thiết; đã loại token, cookie, body cá nhân và kiểm tra bản xuất cuối cùng.
+- [ ] I distinguish **client timeout**, **gateway HTTP `504`**, and **server-side business state**.
+- [ ] I reproduced the case where the server records a payment before delaying the response and causing a client timeout.
+- [ ] I checked the ledger after the timed-out attempt instead of guessing from the exception.
+- [ ] I demonstrated that keyless retries can create duplicate payments for the same intent.
+- [ ] I used **one stable key per logical operation** and kept payload semantics identical across all retries.
+- [ ] I verified retries with the same key do not increase the record count, and observed `X-Demo-Replayed` when returning the stored result.
+- [ ] I tested the same key with a different payload and confirmed `409` with an unchanged ledger.
+- [ ] I understand idempotency must be **enforced by the server**, not magically achieved by adding a client header.
+- [ ] I have a policy for timeouts, attempt caps, backoff/jitter, `Retry-After`, and deadlines in real systems.
+- [ ] I accounted for concurrency, multiple instances, crash recovery, key expiration, database transactions, and external dependencies when designing production systems.
+- [ ] I have a reconciliation path when no response arrives, rather than naively concluding payment success/failure from HTTP status.
+- [ ] I included only necessary metadata in reports; stripped tokens, cookies, personal bodies, and inspected final exports.
 
-**Ghi nhớ:** Timeout là thông tin về **khả năng quan sát kết quả ở một tầng**, không phải phán quyết chắc chắn về hiệu ứng nghiệp vụ. Một HTTP client tốt biết **khi nào nên retry, dùng lại key nào, phải chờ hoặc đối soát ở đâu**. Một server tốt bảo vệ **một ý định khỏi bị thực hiện lặp** bằng cơ chế nhất quán bền vững và hợp đồng kết quả rõ ràng. Kết hợp hai phía mới giúp hệ thống request-response chịu được lỗi truyền tải mà không tạo trùng thao tác.
+**Key takeaway:** A timeout measures **visibility of an outcome at one layer**, not a definitive verdict on the business effect. A well-built HTTP client knows **when to retry, which key to reuse, and when to wait or reconcile**. A well-built server protects **one intent from executing twice** using durable consistency and a clear outcome contract. Only combining both sides lets request–response systems survive transport failures without duplicating operations.

@@ -1,38 +1,38 @@
-# Cân bằng số layer, độ rõ ràng và hiệu quả bộ nhớ đệm
+# Balancing Layer Count, Clarity, and Cache Efficiency
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **Dockerfile instruction**, **filesystem layer**, **image layer**, **BuildKit cache record** và **build context**; tránh đánh đồng “ít dòng Dockerfile” với “image tốt”.
-- Giải thích vì sao vị trí của `COPY` và `RUN` ảnh hưởng đến khả năng tái sử dụng cache khi mã nguồn, lockfile hoặc base image thay đổi.
-- Chọn khi nào nên **gộp lệnh** để tránh lưu dữ liệu trung gian vào layer, và khi nào nên **tách lệnh** để tăng độ rõ ràng, khả năng chẩn đoán và cache hit.
-- Dùng `.dockerignore`, multi-stage build và `RUN --mount=type=cache` đúng mục đích để giảm chi phí build và kích thước image runtime.
-- Đọc log BuildKit, `docker image history` và thống kê dung lượng để đo sự khác biệt thay vì chỉ đếm số layer.
-- Nhận diện rủi ro liên quan tới cache CI, base image, dependency, dữ liệu nhạy cảm và khả năng tái lập bản dựng.
+- Distinguish **Dockerfile instructions**, **filesystem layers**, **image layers**, **BuildKit cache records**, and **build contexts**; avoid equating "fewest Dockerfile lines" with "best image."
+- Explain why the placement of `COPY` and `RUN` affects cache reuse when source code, lockfiles, or base images change.
+- Decide when to **combine commands** to avoid leaving intermediate data in layers, and when to **split commands** to improve clarity, diagnostics, and cache hits.
+- Use `.dockerignore`, multi-stage builds, and `RUN --mount=type=cache` purposefully to reduce build cost and runtime image size.
+- Read BuildKit logs, `docker image history`, and storage stats to measure real differences instead of merely counting layers.
+- Identify risks around CI caching, base images, dependencies, sensitive data, and build reproducibility.
 
-## 1. Bài toán tối ưu bản dựng không chỉ là “ít layer nhất”
+## 1. Build Optimization Is Not Simply "Fewest Layers"
 
-Hãy xét một đội phát triển ứng dụng web. Dockerfile có thể tạo image chạy được nhưng mỗi lần sửa một file giao diện, pipeline lại phải cài toàn bộ dependency. Đội thử gộp tất cả lệnh vào một `RUN` thật dài để “giảm layer”; kết quả image có thể ít lớp hơn, nhưng build vẫn tốn thời gian, log khó đọc và lỗi khó khoanh vùng.
+Consider a web application team. Their Dockerfile produces a working image, yet every small UI edit forces the pipeline to reinstall all dependencies. The team tries stuffing every command into one long `RUN` to "reduce layers"; the image ends up with fewer layers, yet builds remain slow, logs become unreadable, and errors are hard to isolate.
 
-Ngược lại, nếu mọi thao tác nhỏ đều là một `RUN` riêng, image có thể giữ lại dữ liệu tạm của bước trước, làm tăng kích thước dù bước sau đã xóa file. Cả hai thái cực đều không tối ưu.
+Conversely, turning every tiny action into a separate `RUN` can leave earlier steps' temporary data inside layers, swelling image size even if later steps delete those files. Neither extreme is optimal.
 
-Trong Docker, cần cân bằng **ít nhất bốn mục tiêu**:
+In Docker, you must balance **at least four goals**:
 
-| Mục tiêu | Câu hỏi thực tế | Sai lầm thường gặp |
+| Goal | Practical question | Common mistake |
 | --- | --- | --- |
-| **Kích thước image cuối** | Image runtime cần tải và lưu bao nhiêu dữ liệu? | Chỉ đếm layer; xóa file ở layer sau rồi nghĩ byte cũ biến mất. |
-| **Tốc độ build** | Thay đổi nhỏ có khiến bước tốn kém phải chạy lại không? | `COPY . .` quá sớm hoặc gộp mọi bước thành một khối không thể cache riêng. |
-| **Độ rõ ràng và khả năng bảo trì** | Người khác có biết bước nào tải dependency, bước nào build và bước nào dọn dẹp? | `RUN` quá dài với thao tác không liên quan; xử lý lỗi khó truy vết. |
-| **Tính tái lập và an toàn** | Một commit/lockfile có tạo artifact dự đoán được và không rò secret không? | Dùng tag trôi nổi, tải URL không kiểm tra, copy secret vào image/cache. |
+| **Final image size** | How much data must the runtime image transfer and store? | Counting layers only; deleting files in a later layer assuming old bytes vanished. |
+| **Build speed** | Does a tiny edit force expensive steps to rerun? | Running `COPY . .` too early or merging everything into one uncacheable block. |
+| **Clarity and maintainability** | Can teammates tell which step installs dependencies, builds, and cleans up? | Overly long `RUN` blocks mixing unrelated work; hard-to-trace failures. |
+| **Reproducibility and security** | Does one commit/lockfile yield predictable artifacts without leaking secrets? | Using floating tags, unverified URL downloads, copying secrets into images/caches. |
 
-Không có một ngưỡng cố định như “Dockerfile tối ưu phải có tối đa năm layer”. Quyết định hợp lý phụ thuộc ứng dụng, tần suất thay đổi, mạng registry, cấu hình builder và mục tiêu vận hành.
+There is no magic threshold like "an optimized Dockerfile must have at most five layers." The right balance depends on the application, change frequency, registry network, builder setup, and operational goals.
 
-## 2. Hiểu đúng ba khái niệm: instruction, layer và cache
+## 2. Understanding Three Core Concepts: Instruction, Layer, and Cache
 
-### 2.1. Instruction là lệnh trong Dockerfile
+### 2.1. An Instruction Is a Directive in a Dockerfile
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -42,80 +42,80 @@ RUN tr '[:lower:]' '[:upper:]' < hello.txt > upper.txt
 CMD ["cat", "/app/upper.txt"]
 ~~~
 
-Mỗi dòng như `FROM`, `WORKDIR`, `COPY`, `RUN`, `CMD` là một **instruction**. Không phải instruction nào cũng tạo thêm nội dung filesystem:
+Each line such as `FROM`, `WORKDIR`, `COPY`, `RUN`, or `CMD` is an **instruction**. Not every instruction adds filesystem content:
 
-- `COPY` và `ADD` thường tạo thay đổi filesystem.
-- `RUN` thực hiện lệnh trong môi trường build và có thể tạo hoặc thay đổi file.
-- `ENV`, `CMD`, `ENTRYPOINT`, `EXPOSE`, `LABEL` chủ yếu cập nhật metadata/config.
-- `WORKDIR` thiết lập thư mục làm việc và có thể làm xuất hiện thư mục mới nếu chưa tồn tại.
+- `COPY` and `ADD` typically introduce filesystem changes.
+- `RUN` executes commands in the build environment and may create or alter files.
+- `ENV`, `CMD`, `ENTRYPOINT`, `EXPOSE`, and `LABEL` primarily update metadata/config.
+- `WORKDIR` sets the working directory and can create the directory if it does not yet exist.
 
-Vì vậy, **số instruction không nhất thiết bằng số filesystem layer**. Thông tin hiển thị ở `docker image history` còn bao gồm các mục lịch sử cấu hình không có layer filesystem.
+Therefore, **instruction count does not equal filesystem layer count**. Entries in `docker image history` also include config-only metadata entries without filesystem layers.
 
-### 2.2. Filesystem layer ghi lại thay đổi
+### 2.2. Filesystem Layers Record Changes
 
-Image OCI/Docker thường có các layer hệ thống tệp chỉ đọc, được kết hợp để tạo cái nhìn filesystem cuối cùng. Một layer có thể chứa file được thêm, sửa, hoặc chỉ dẫn xóa/che file (*whiteout*) từ layer trước.
+OCI/Docker images stack read-only filesystem layers that merge into the final filesystem view. A layer can hold added files, modified files, or deletion/hiding markers (*whiteouts*) for earlier layers.
 
 ~~~mermaid
 flowchart TB
-    A["Base image layers<br/>Alpine / thư viện"] --> B["Layer: COPY manifest"]
-    B --> C["Layer: RUN cài dependency"]
+    A["Base image layers<br/>Alpine / libraries"] --> B["Layer: COPY manifests"]
+    B --> C["Layer: RUN install dependencies"]
     C --> D["Layer: COPY source"]
-    D --> E["Layer: RUN biên dịch"]
-    E --> F["Image runtime<br/>filesystem hợp nhất + config"]
+    D --> E["Layer: RUN compile"]
+    E --> F["Runtime image<br/>merged filesystem + config"]
 ~~~
 
-Sơ đồ là mô hình khái niệm của một build đơn giản, không khẳng định mọi Dockerfile hay mọi backend luôn xuất ra chính xác năm layer. BuildKit có đồ thị nội bộ và các khả năng tối ưu riêng; cache record cũng không phải lúc nào ánh xạ một-một tới layer cuối cùng được phân phối.
+This diagram is a conceptual model of a simple build, not a claim that every Dockerfile or backend always emits exactly five layers. BuildKit maintains an internal graph and applies optimizations; cache records also do not always map one-to-one to final distributed layers.
 
-**Hệ quả quan trọng:** Nếu layer A đã chứa file lớn, layer B xóa file đó, filesystem hợp nhất sẽ không còn hiển thị file nhưng byte của layer A vẫn có thể tồn tại trong image. Vì vậy nên tránh đưa dữ liệu trung gian/secret vào layer ban đầu, thay vì hy vọng xóa ở lệnh sau.
+**Crucial consequence:** If layer A holds a large file and layer B deletes it, the merged filesystem hides the file, yet layer A's bytes can still persist in the image. Avoid writing intermediate artifacts or secrets into an early layer rather than counting on deleting them later.
 
-### 2.3. Cache của BuildKit là kết quả tính toán có thể tái sử dụng
+### 2.3. BuildKit Cache Stores Reusable Computation Results
 
-BuildKit giải Dockerfile thành đồ thị thao tác và lưu các kết quả phù hợp để không phải tính lại bước có đầu vào tương đương. Các nguồn liên quan có thể gồm instruction, cấu hình môi trường build, snapshot đầu vào, nội dung file từ context và những tham số khác.
+BuildKit parses a Dockerfile into an operation graph and caches eligible results so steps with equivalent inputs need not rerun. Relevant inputs can include the instruction, build environment settings, input snapshots, context file contents, and other parameters.
 
 ~~~mermaid
 flowchart LR
     A["Base image"] --> B["COPY package manifest"]
     B --> C["RUN install"]
-    C --> D["COPY mã nguồn"]
+    C --> D["COPY source code"]
     D --> E["RUN build"]
-    E --> F["Image cuối"]
-    G["Sửa mã nguồn"] -. "Thường chỉ làm thay đổi<br/>các nút sau COPY source" .-> D
-    H["Sửa lockfile"] -. "Làm thay đổi<br/>nhánh dependency và các bước sau" .-> B
+    E --> F["Final image"]
+    G["Edit source code"] -. "Usually affects only<br/>nodes after COPY source" .-> D
+    H["Edit lockfile"] -. "Alters dependency branch<br/>and downstream steps" .-> B
 ~~~
 
-Một cache hit có thể tiết kiệm thời gian cài package, compile hoặc truy xuất nội dung, ngay cả khi số layer cuối cùng không đổi. **Layer count** và **cache efficiency** là hai câu hỏi liên quan nhưng khác nhau.
+A cache hit saves time spent installing packages, compiling, or fetching data, even when the final layer count stays unchanged. **Layer count** and **cache efficiency** are related yet distinct questions.
 
-## 3. Cache invalidation: điều gì làm một bước phải chạy lại?
+## 3. Cache Invalidation: What Forces a Step to Rerun?
 
-Trong mô hình phổ biến:
+In the standard model:
 
-1. Builder xét base image và các chỉ thị theo quan hệ phụ thuộc.
-2. Với một `COPY`, nội dung/metadata file nguồn có liên quan đến checksum của bước.
-3. Với một `RUN` thông thường, builder có thể tái sử dụng kết quả cũ nếu instruction và các đầu vào liên quan không thay đổi.
-4. Khi một bước có kết quả mới, **những bước phụ thuộc vào kết quả ấy** có thể mất khả năng tái sử dụng cache.
+1. The builder evaluates the base image and instructions along their dependency relationships.
+2. For `COPY`, source file contents and relevant metadata feed into the step's checksum.
+3. For an ordinary `RUN`, the builder can reuse the prior result if the instruction and relevant inputs are unchanged.
+4. When a step produces a new result, **downstream steps depending on that result** can lose cache reuse.
 
-Đừng hình dung cache đơn giản là “Docker so sánh chuỗi lệnh rồi luôn chạy lại nếu lệnh có tải mạng”. Ví dụ:
+Never assume caching works as "Docker inspects the command string and always reruns if it uses the network." For example:
 
 ~~~dockerfile
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates
 ~~~
 
-Nếu build lại và các đầu vào cache vẫn tương đương, bước `RUN apk add` có thể được lấy từ cache, **không truy cập lại kho package** chỉ vì bên ngoài có bản cập nhật. Do đó việc cập nhật dependency cần quy trình có chủ đích (pin version, cập nhật base image/lockfile, chính sách cache phù hợp).
+When rebuilding with equivalent cached inputs, `RUN apk add` can come straight from cache **without contacting the package repository**, even if upstream published updates. Updating dependencies requires an intentional process (pinning versions, updating base images/lockfiles, appropriate cache policies).
 
-### Trường hợp không nên suy luận quá mức
+### Cases Where You Should Not Over-Infer
 
-- **Thời gian sửa file (mtime)** tự nó thường không nằm trong checksum cache cho `ADD`/`COPY`; đổi timestamp không nhất thiết buộc builder chạy lại.
-- Một `RUN` không khai báo nguồn dữ liệu bên ngoài theo cách builder theo dõi có thể vẫn cache hit dù registry/package server bên ngoài đã thay đổi.
-- Cache key có thể phụ thuộc platform, giá trị `ARG`/`ENV` được sử dụng, snapshot stage trước và tùy chọn mount.
-- Cache có thể bị xóa hoặc không được import trên một runner CI mới, dù Dockerfile không đổi.
-- Kết quả khác nhau giữa lần build có cache và lần build sạch có thể là dấu hiệu build chưa tái lập; cần kiểm tra nguồn và dependency.
+- **File modification time (`mtime`)** alone is typically excluded from `ADD`/`COPY` cache checksums; touching timestamps does not necessarily force a rebuild.
+- A `RUN` step without tracked external data sources can still hit cache even when remote registries or package servers change.
+- Cache keys can depend on platform, consumed `ARG`/`ENV` values, parent stage snapshots, and mount options.
+- Caches can be pruned or missing on fresh CI runners even though the Dockerfile stayed identical.
+- Differences between cached builds and clean builds often signal non-reproducibility; inspect sources and dependencies.
 
-**Nguyên tắc:** Dùng cache để tăng tốc, nhưng **dùng lockfile/digest/chính sách nguồn** để quản lý tính tái lập. Cache không phải hệ thống đảm bảo dependency mới nhất hoặc an toàn nhất.
+**Principle:** Use caching for speed, but **use lockfiles, digests, and source governance** for reproducibility. Caching is not a system for ensuring the newest or safest dependencies.
 
-## 4. Thứ tự COPY/RUN: đặt đầu vào ít đổi trước
+## 4. `COPY`/`RUN` Ordering: Place Infrequently Changing Inputs First
 
-Ví dụ một dự án Node.js:
+Consider a Node.js project:
 
 ~~~text
 service/
@@ -127,7 +127,7 @@ service/
 └── .dockerignore
 ~~~
 
-### 4.1. Cách sắp xếp kém hiệu quả khi source thay đổi thường xuyên
+### 4.1. Inefficient Layout When Source Changes Frequently
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -137,9 +137,9 @@ RUN npm ci --omit=dev
 CMD ["node", "src/server.js"]
 ~~~
 
-Nếu chỉ sửa `src/server.js`, đầu vào của `COPY . .` thay đổi. Bước `RUN npm ci` phụ thuộc snapshot sau COPY nên có thể phải chạy lại dù `package-lock.json` không đổi. Điều này đặc biệt tốn kém khi dependency lớn hoặc mạng package registry chậm.
+Editing only `src/server.js` changes the input to `COPY . .`. Because `RUN npm ci` builds on that snapshot, it can rerun even though `package-lock.json` did not change. This is especially costly with large dependency trees or slow registries.
 
-### 4.2. Cách sắp xếp thường hiệu quả hơn
+### 4.2. Generally More Efficient Layout
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -153,33 +153,33 @@ COPY src/ ./src/
 CMD ["node", "src/server.js"]
 ~~~
 
-Khi chỉ sửa source:
+When only source changes:
 
-- Bước copy manifest và bước cài dependency có thể **cache hit**.
-- Bước copy source và mọi bước phụ thuộc source nhận dữ liệu mới.
+- Copying manifests and installing dependencies can **hit the cache**.
+- Copying source and steps depending on source receive the updated files.
 
-Khi thay đổi lockfile:
+When the lockfile changes:
 
-- Bước cài dependency cần tính lại.
-- Các bước phụ thuộc tiếp theo có thể phải tính lại vì snapshot nền thay đổi.
+- Dependency installation must recompute.
+- Downstream dependent steps may also recompute because their base snapshot changed.
 
-Đây là ví dụ minh họa, cần có `package-lock.json` đúng phiên bản npm và ứng dụng có thể chạy với chỉ những file được copy. Với monorepo, workspace hay package manager khác, các file cần copy trước bước install phải bao gồm **mọi manifest/lockfile/workspace config ảnh hưởng dependency**, không thể áp dụng máy móc đúng hai file.
+This is an illustrative example requiring a `package-lock.json` compatible with the npm version and assuming the app runs using only the copied files. For monorepos, workspaces, or other package managers, files copied before installation must include **every manifest, lockfile, and workspace config affecting dependencies**—never mechanically copy just two files.
 
-### 4.3. Đừng tách COPY theo số file một cách cực đoan
+### 4.3. Do Not Split `COPY` Into One Instruction per File Excessively
 
-Nguyên tắc không phải “mỗi file một COPY”. Nếu hai file luôn thay đổi cùng nhau hoặc cùng thuộc một nhóm dependency, gom chúng trong một instruction dễ đọc:
+The rule is not "one `COPY` per file." When two files always change together or belong to the same dependency set, grouping them in one instruction keeps things readable:
 
 ~~~dockerfile
 COPY package.json package-lock.json ./
 ~~~
 
-Ngược lại, file nội dung có tần suất đổi cao nên được copy **sau** các bước cài dependency đắt đỏ. Mục tiêu là chọn **ranh giới cache hữu ích**, không phải tối đa số lệnh COPY.
+Meanwhile, frequently changing files belong **after** expensive dependency installation steps. The goal is choosing **useful cache boundaries**, not maximizing `COPY` instructions.
 
-## 5. Khi nào nên gộp nhiều thao tác vào một RUN?
+## 5. When Should Multiple Operations Be Combined into One `RUN`?
 
-Gộp lệnh có ý nghĩa khi các thao tác **phụ thuộc chặt**, cần dọn dữ liệu trung gian trong cùng filesystem snapshot hoặc cần cùng một trạng thái package index.
+Combining commands makes sense when operations are **tightly coupled**, must clean intermediate files within the same filesystem snapshot, or rely on a synchronized package index state.
 
-### 5.1. Ví dụ Debian/Ubuntu: cập nhật danh mục và cài package cùng bước
+### 5.1. Debian/Ubuntu Example: Updating Package Index and Installing Together
 
 ~~~dockerfile
 FROM debian:bookworm-slim
@@ -188,38 +188,38 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 ~~~
 
-Lý do:
+Reasons:
 
-- `apt-get update` tải package index mà `apt-get install` cần.
-- Đặt chúng **trong cùng RUN** giúp tránh reuse một lớp index cũ trong khi lệnh install phía sau dùng dữ liệu không còn phù hợp.
-- Xóa `/var/lib/apt/lists/*` trong **cùng RUN** tránh giữ danh mục tải xuống trong layer đã ghi vào image.
-- `--no-install-recommends` giới hạn package kéo theo khi phù hợp.
+- `apt-get update` fetches the package index needed by `apt-get install`.
+- Placing both **in the same `RUN`** avoids reusing a stale index layer while a subsequent install expects current package metadata.
+- Deleting `/var/lib/apt/lists/*` in the **same `RUN`** prevents committing downloaded lists into the image layer.
+- `--no-install-recommends` trims pulled-in packages when unnecessary.
 
-Không nên tách thành ba `RUN` chỉ để từng câu lệnh trông ngắn hơn:
+Do not split these into three separate `RUN` instructions merely to make each line look shorter:
 
 ~~~dockerfile
-# Mẫu kém hiệu quả cho nhiều tình huống
+# Inefficient pattern in many situations
 RUN apt-get update
 RUN apt-get install -y curl
 RUN rm -rf /var/lib/apt/lists/*
 ~~~
 
-Ở ví dụ tách, dữ liệu danh mục có thể tồn tại trong layer trước dù bước sau đã xóa; nguy cơ tái dùng index lỗi thời cũng cao hơn.
+In the split version, index data can persist in the earlier layer despite being deleted later, and stale-index cache reuse risks increase.
 
-**Ghi chú:** Cấu hình cache mount APT, quyền user, hệ thống package và base image có thể thay đổi cách xử lý package index. Ví dụ trên là mẫu cơ bản, không đảm bảo image luôn được cập nhật hay phù hợp mọi distro.
+**Note:** APT cache mounts, user permissions, package systems, and base images affect how package indexes are handled. The snippet above is a baseline pattern and does not guarantee an image stays patched or fits every distro.
 
-### 5.2. Ví dụ Alpine: dùng tính năng của package manager
+### 5.2. Alpine Example: Use Package Manager Flags
 
 ~~~dockerfile
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates curl
 ~~~
 
-`apk add --no-cache` là cách thường dùng để tránh lưu package index theo dạng cache thường trực vào filesystem image. Không cần copy nguyên mẫu `apt-get` sang Alpine vì mỗi package manager có cơ chế khác nhau.
+`apk add --no-cache` is the standard way to avoid keeping apk's persistent index cache in the image filesystem. Do not blindly copy `apt-get` patterns onto Alpine, as each package manager behaves differently.
 
-### 5.3. Khi cần giải nén/xóa file tạm, tránh trải qua nhiều layer
+### 5.3. When Unpacking/Deleting Archives, Avoid Spanning Multiple Layers
 
-Ví dụ giả định một archive đã được đưa vào stage:
+Suppose an archive was brought into a stage:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -229,20 +229,20 @@ RUN mkdir -p /opt/app \
     && rm /tmp/bundle.tar.gz
 ~~~
 
-**Lưu ý:** Dù lệnh extract và xóa nằm chung `RUN`, file `bundle.tar.gz` đã được `COPY` vào **layer trước** nên byte của archive vẫn có thể tồn tại trong image. Nếu archive lớn, cần dùng chiến lược khác như:
+**Note:** Even though extraction and deletion share one `RUN`, `bundle.tar.gz` was already `COPY`ed in **the preceding layer**, so the archive's bytes can still exist in the image. For large archives, use another strategy:
 
-- Multi-stage: archive chỉ tồn tại trong stage chuẩn bị; stage runtime chỉ `COPY --from` các file cần thiết.
-- `ADD` cho một archive **tar cục bộ** được kiểm tra, nếu muốn tự giải nén mà không lưu một bản archive riêng trong filesystem cuối.
-- Cơ chế mount/build context phù hợp của BuildKit khi có yêu cầu cao hơn về tối ưu artifact.
+- Multi-stage: archive lives only in the prep stage; runtime uses `COPY --from` for extracted files only.
+- `ADD` for a verified **local tar archive**, if you want automatic extraction without storing a separate archive file in the final filesystem.
+- Appropriate BuildKit mount/build-context mechanisms for stricter artifact optimization.
 
-**Bài học quan trọng:** “Gộp lệnh xóa vào cùng RUN” chỉ thu hồi file **được tạo trong cùng layer đó**; nó không xóa ngược byte đã được ghi vào layer trước.
+**Key lesson:** "Combining cleanup into the same `RUN`" reclaims only files **created inside that same layer**; it does not retroactively erase bytes written to an earlier layer.
 
-## 6. Khi nào nên tách RUN thành các bước độc lập?
+## 6. When Should `RUN` Be Split into Independent Steps?
 
-Gộp toàn bộ Dockerfile vào một lệnh `RUN` cũng có nhược điểm:
+Stuffing an entire Dockerfile into one `RUN` has drawbacks too:
 
 ~~~dockerfile
-# Mẫu minh họa không nên áp dụng máy móc
+# Illustrative pattern — do not apply mechanically
 RUN install-system-deps \
     && install-app-deps \
     && compile-app \
@@ -251,12 +251,12 @@ RUN install-system-deps \
     && clean-everything
 ~~~
 
-Đây là **pseudocode**, các tên lệnh không phải công cụ có sẵn. Một thay đổi nhỏ trong source có thể khiến toàn bộ khối được thực thi lại và log rất khó phân chia nguyên nhân thất bại.
+This is **pseudocode**; those command names are not built-in tools. One small source edit forces the entire block to rerun, and logs become difficult to dissect on failure.
 
-Nên tách theo **đơn vị thay đổi và chi phí**:
+Split by **unit of change and cost**:
 
 ~~~dockerfile
-# Mẫu ý tưởng cho một dự án thực sự có các script tương ứng
+# Conceptual pattern for a project that actually defines these scripts
 COPY package.json package-lock.json ./
 RUN npm ci
 
@@ -265,22 +265,22 @@ RUN npm run build
 RUN npm test
 ~~~
 
-Khi chỉ sửa source, bước cài dependency thường được reuse; build và test chạy lại theo dữ liệu mới. Đặt `npm test` trong Dockerfile hay ở pipeline riêng là quyết định thiết kế: nhiều đội chạy test ở một stage build riêng để tránh đưa test tools và artifact vào image runtime.
+When only source changes, dependency installation can reuse cache while build and tests rerun against the new code. Whether `npm test` runs inside the Dockerfile or in a separate CI step is a design choice: many teams run tests in a separate build stage so test tools and artifacts stay out of the runtime image.
 
-| Nên gộp | Nên tách |
+| When to combine | When to split |
 | --- | --- |
-| Cập nhật package index và cài package cần index đó. | Cài dependency không phụ thuộc source và biên dịch source thường thay đổi. |
-| Tạo file tạm, xử lý và dọn file **trong cùng bước**. | Kiểm thử và đóng gói có đầu vào/chu kỳ thay đổi khác nhau, khi cách tách giúp cache và quan sát. |
-| Các thao tác tạo một artifact không có ý nghĩa ở trạng thái trung gian. | Các bước đắt đỏ và độc lập mà kết quả có thể tái sử dụng. |
-| Chuỗi thao tác ngắn, dễ kiểm tra lỗi và cùng một mục tiêu. | Các bước mang trách nhiệm khác nhau hoặc cần log, số liệu riêng. |
+| Updating package index and installing packages needing that index. | Installing source-independent dependencies vs. compiling frequently changing source. |
+| Creating temporary files, processing them, and cleaning up **in the same step**. | Testing and packaging with differing inputs/cadences when splitting helps caching and observability. |
+| Steps producing a single artifact whose intermediate states have no standalone value. | Expensive, independent steps whose results are worth reusing. |
+| Short, easy-to-verify command chains serving one cohesive purpose. | Steps with distinct responsibilities or needing separate logs and timings. |
 
-**Tiêu chí quyết định:** Tách khi cache reuse hoặc độ rõ ràng mang lại lợi ích; gộp khi cần tránh lưu dữ liệu trung gian và các thao tác là một đơn vị logic. Không dùng một quy tắc duy nhất cho mọi Dockerfile.
+**Decision criterion:** Split when cache reuse or clarity pays off; combine when intermediate data must not be committed and actions form one logical unit. Never force a single rule onto every Dockerfile.
 
-## 7. Multi-stage build: tối ưu thứ được phân phối, không chỉ lớp build
+## 7. Multi-Stage Builds: Optimize What Is Shipped, Not Just Build Layers
 
-Khi một ứng dụng cần compiler, test framework hay hàng trăm package để build nhưng chỉ cần artifact để chạy, **multi-stage build** thường hiệu quả hơn việc cố gộp nhiều `RUN` trong một stage.
+When an app needs compilers, test frameworks, or hundreds of packages to build yet needs only built artifacts to run, **multi-stage builds** are far more effective than cramming `RUN` commands inside one stage.
 
-Ví dụ ứng dụng frontend có các script `npm ci` và `npm run build` thực sự tạo thư mục `dist/`:
+Example for a frontend app whose `npm ci` and `npm run build` produce `dist/`:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -297,28 +297,28 @@ COPY --from=build /src/dist/ /usr/share/nginx/html/
 EXPOSE 80
 ~~~
 
-Đây là **mẫu dành cho dự án có công cụ build tạo `dist/`**, không phải image chạy được nếu source/manifest chưa có. Khi triển khai cần xét cấu hình Nginx, route SPA, cổng, user, phiên bản base image và pin digest.
+This is a **pattern for projects with build tooling emitting `dist/`**, not a runnable image if source/manifests are absent. For deployment, address Nginx config, SPA routing, ports, non-root users, base image versions, and digest pinning.
 
 ~~~mermaid
 flowchart LR
-    A["Build stage<br/>Node/npm, source, tests, build cache"] -->|"COPY --from=build /src/dist"| B["Runtime stage<br/>Nginx + file tĩnh"]
-    C["node_modules / compiler / file tạm"] -. "Không tự chuyển sang stage cuối" .-> B
+    A["Build stage<br/>Node/npm, source, tests, build cache"] -->|"COPY --from=build /src/dist"| B["Runtime stage<br/>Nginx + static files"]
+    C["node_modules / compiler / temp files"] -. "Not carried to final stage" .-> B
 ~~~
 
-Lợi ích:
+Benefits:
 
-1. **Giảm phạm vi image runtime:** chỉ chuyển artifact và những runtime dependency cần thiết.
-2. **Giữ build tools ra khỏi image cuối** nếu stage cuối không kế thừa build stage.
-3. **Giảm bề mặt tấn công và dữ liệu phân phối**, khi base runtime phù hợp.
-4. **Tái sử dụng cache cho bước cài dependency** trong build stage.
+1. **Shrinks runtime image scope:** ships only artifacts and needed runtime dependencies.
+2. **Keeps build tools out of the final image** since the final stage starts fresh rather than inheriting the build stage.
+3. **Reduces attack surface and transfer size** when paired with a suitable runtime base.
+4. **Reuses cache for dependency installation** inside the build stage.
 
-**Cẩn thận:** Stage build/cache có thể vẫn tồn tại trên builder dưới dạng dữ liệu cache. Multi-stage không có nghĩa secret được COPY vào build stage trở nên an toàn để lộ trong máy build, registry cache hay log. Đừng đưa bí mật vào image ở bất kỳ stage nào.
+**Caution:** Build stages and caches can still persist on the builder as cached data. Multi-stage builds do not make it safe to `COPY` secrets into a build stage and risk leaking them on build hosts, registry caches, or logs. Never put secrets into any stage's layers.
 
-## 8. Giảm build context với .dockerignore
+## 8. Shrinking the Build Context with .dockerignore
 
-Một số nguyên nhân khiến build chậm không nằm trong layer mà nằm ở **dữ liệu gửi cho builder**: repository lớn, `node_modules` local, log, artifact cũ, thư mục `.git` hoặc dataset không liên quan.
+Slow builds often stem not from layers, but from **data sent to the builder**: massive repositories, local `node_modules`, logs, old artifacts, `.git` directories, or unrelated datasets.
 
-Ví dụ `.dockerignore` đặt tại root của build context:
+Example `.dockerignore` placed at the build context root:
 
 ~~~dockerignore
 .git
@@ -332,27 +332,27 @@ secrets/
 tmp/
 ~~~
 
-Tác dụng:
+Effects:
 
-- Loại file không cần thiết khỏi context được cấp cho builder.
-- Giảm nguy cơ `COPY . .` kéo nhầm file phát triển và credential.
-- Hạn chế nguồn thay đổi thường xuyên làm mất cache khi chúng không phải đầu vào build hợp lệ.
+- Excludes unneeded files from the context sent to the builder.
+- Reduces the risk of `COPY . .` pulling in dev files and credentials.
+- Stops volatile non-build files from causing spurious cache misses.
 
-**Không copy mù quáng ví dụ này:** Nếu đang build từ artifact `dist/` đã tạo sẵn, đừng ignore `dist` rồi dùng `COPY dist/ ...`. Nếu builder cần metadata Git, cần đánh giá riêng cách cấp nguồn và giới hạn bảo mật. Hãy đọc Dockerfile thực tế và chỉ ignore những gì không cần.
+**Do not copy this example blindly:** If building from a pre-built `dist/` artifact, do not ignore `dist` and then `COPY dist/ ...`. If the builder requires Git metadata for versioning, design a controlled input mechanism with security limits. Inspect the actual Dockerfile and exclude only what is genuinely unneeded.
 
-### Thư mục chứa Dockerfile không đồng nghĩa root của context
+### The Dockerfile Directory Is Not Automatically the Context Root
 
 ~~~bash
 docker build -f deploy/Dockerfile -t myapp:test .
 ~~~
 
-Trong lệnh này, `deploy/Dockerfile` là file mô tả build nhưng dấu `.` ở cuối vẫn là build context. `COPY package.json ...` đọc từ context, **không mặc định từ thư mục `deploy/`**. Đây là điểm cần xác nhận trước khi kết luận rằng thay đổi một file đã làm cache miss.
+Here `deploy/Dockerfile` supplies the build definition, yet the trailing `.` sets the build context. `COPY package.json ...` reads from the context, **not relative to `deploy/`**. Always verify this before assuming a file edit should or should not have invalidated the cache.
 
-## 9. BuildKit cache mount: tái sử dụng dữ liệu tải về mà không đóng gói vào image
+## 9. BuildKit Cache Mounts: Reusing Downloads Without Shipping Them in Images
 
-Một cache hit hoàn toàn giúp bỏ qua một bước build; **cache mount** lại hữu ích khi bước build **vẫn phải chạy** nhưng package manager có thể tận dụng nội dung đã tải trước đó.
+A step cache hit skips a step completely; a **cache mount** helps when a step **still has to execute** yet the package manager can reuse previously downloaded contents.
 
-Ví dụ với npm trong một stage build:
+Example with npm in a build stage:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -367,25 +367,25 @@ COPY src/ ./src/
 CMD ["node", "src/server.js"]
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `RUN --mount=type=cache,target=/root/.npm` yêu cầu BuildKit cấp vùng cache dùng ở thời điểm chạy bước RUN.
-- npm có thể tái sử dụng tarball/metadata trong cache khi lockfile hoặc bước install thay đổi.
-- Nội dung cache mount **không phải mặc nhiên là một phần của filesystem layer cuối**.
-- Nếu builder mới hoặc cache đã bị dọn, bước install phải vẫn hoạt động được khi có quyền truy cập registry phù hợp.
+- `RUN --mount=type=cache,target=/root/.npm` tells BuildKit to attach a cache region while `RUN` executes.
+- npm can reuse tarballs and metadata in that cache when the lockfile or install step changes.
+- Cache mount contents **do not automatically become part of the final filesystem layer**.
+- If the builder is fresh or cache was pruned, the install step must still succeed with proper registry access.
 
-**Không nhầm hai lớp cache:**
+**Do not confuse the two cache layers:**
 
-| Loại cache | Cache hit nghĩa là gì? | Khi nào hữu ích? |
+| Cache type | What does a cache hit mean? | When is it useful? |
 | --- | --- | --- |
-| **Cache kết quả bước BuildKit** | Builder có thể bỏ qua toàn bộ bước và dùng lại kết quả trước. | Instruction và đầu vào không đổi. |
-| **Cache mount (ví dụ npm)** | Bước có thể chạy lại nhưng dùng dữ liệu tải được từ lần trước. | Lockfile thay đổi ít, package mới/chung có thể tái sử dụng. |
+| **BuildKit step result cache** | Builder skips the entire step and reuses its prior output. | Instruction and inputs are unchanged. |
+| **Cache mount (e.g., npm)** | Step reruns yet reuses downloaded data from prior runs. | Lockfile changed slightly; shared/unchanged packages can be reused. |
 
-Cache mount là **trạng thái mutable** của builder, không phải nguồn dữ liệu bất biến cần tin cậy tuyệt đối. Cơ chế chia sẻ và khóa cache giữa các job có thể cần các tùy chọn như `sharing=locked` cho công cụ không an toàn khi truy cập đồng thời. Không giả định cache mount luôn tồn tại hay luôn được export giống layer cache.
+A cache mount is **mutable builder state**, not an immutable trusted source of truth. Sharing and locking between concurrent jobs may require options like `sharing=locked` for tools unsafe under concurrent writes. Never assume a cache mount always exists or exports automatically alongside layer caches.
 
-### Các ví dụ package manager khác
+### Examples for Other Package Managers
 
-Với Go, một stage có thể dùng:
+With Go, a stage can use:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -399,19 +399,19 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     go build -o /out/app .
 ~~~
 
-Mẫu yêu cầu module Go hợp lệ và toolchain/base image phù hợp. Nó cho thấy có thể **tách module download khỏi thay đổi source**, đồng thời tận dụng cache của module và compiler. Cần cân nhắc version Go phù hợp với `go.mod` và mục tiêu kiến trúc.
+This requires valid Go modules and a matching toolchain/base image. It **separates module downloads from source edits**, while leveraging both module and compiler caches. Align the Go version with `go.mod` and target architecture.
 
-Không dùng cùng một target cache mount cho mọi package manager: mỗi công cụ có đường dẫn và quy tắc khóa khác nhau.
+Never reuse the same cache mount target path blindly across different package managers: each tool has distinct directories and locking semantics.
 
-## 10. Tối ưu cache trong CI/CD: local, registry và phạm vi tin cậy
+## 10. Optimizing Cache in CI/CD: Local, Registry, and Trust Boundaries
 
-Trên máy lập trình viên, builder thường giữ cache qua các lần build. Trong CI, mỗi job có thể chạy trên runner mới, khiến việc tái sử dụng cache cục bộ không còn. BuildKit/Buildx hỗ trợ các cách **import/export cache** cho những môi trường phù hợp.
+On a developer machine, the builder retains cache across runs. In CI, jobs often spin up fresh runners, eliminating local cache reuse. BuildKit/Buildx supports **cache import/export** mechanisms for compatible environments.
 
-Một ví dụ dùng cache registry:
+Example using a registry cache:
 
 ~~~bash
-# CHỈ LÀ MẪU: cần đăng nhập, registry thật và quyền push;
-# không chạy nguyên xi vì địa chỉ example.invalid là placeholder.
+# TEMPLATE ONLY: requires login, a real registry, and push permissions;
+# do not run verbatim as example.invalid is a placeholder.
 docker buildx build \
   --cache-from type=registry,ref=registry.example.invalid/team/app:buildcache \
   --cache-to type=registry,ref=registry.example.invalid/team/app:buildcache,mode=max \
@@ -420,40 +420,40 @@ docker buildx build \
   .
 ~~~
 
-Đặc điểm cần nhớ:
+Key details:
 
-- `--cache-from` yêu cầu builder thử dùng dữ liệu cache từ nơi lưu trữ bên ngoài.
-- `--cache-to` xuất dữ liệu cache khi build thành công, trong giới hạn backend/driver hỗ trợ.
-- `mode=max` có thể lưu cache cho nhiều bước/stage hơn `mode=min`, đổi lại tốn dung lượng và có thể làm tăng phạm vi dữ liệu được lưu.
-- `--push` đưa image kết quả lên registry; ví dụ này **không dành cho việc chạy lab local**.
+- `--cache-from` instructs the builder to attempt fetching cache from external storage.
+- `--cache-to` exports cache on a successful build, within backend/driver capabilities.
+- `mode=max` saves cache for more intermediate steps/stages than `mode=min`, at the expense of larger cache storage and potentially broader cached data.
+- `--push` publishes the resulting image to the registry; this example **is not meant for local lab runs**.
 
-**Điều kiện:** Dockerfile frontend, Buildx driver, image store và registry phải hỗ trợ kiểu exporter/importer được chọn. Một số cấu hình Docker driver cần containerd image store để hỗ trợ các cache backend cụ thể; đừng sao chép lệnh trên rồi giả định chạy được ở mọi Docker Desktop/Engine.
+**Prerequisites:** Dockerfile frontend, Buildx driver, image store, and registry must all support the chosen exporter/importer. Certain Docker driver setups require the containerd image store for specific cache backends; never copy the command assuming it works identically on every Docker Desktop or Engine install.
 
-### Không đưa cache từ nguồn không tin cậy vào build nhạy cảm
+### Never Pull Untrusted Cache into Sensitive Builds
 
-Cache registry hoặc cache giữa các nhánh có thể bị chỉnh sửa bởi tài khoản có quyền ghi. Với CI/CD, cần giới hạn:
+Registry caches or cross-branch caches can be altered by accounts with write access. In CI/CD, govern:
 
-- Ai được **đẩy cache** cho nhánh phát hành và ai được **import cache**.
-- Việc dùng chung cache giữa job chạy mã không tin cậy và job có quyền ký/push artifact.
-- Thời gian lưu, dung lượng, chính sách dọn cache và khả năng truy vết.
-- Đặc quyền của runner, quyền registry và credentials.
+- Who can **push caches** for release branches and who can **import caches**.
+- Separating caches used by untrusted PR jobs from jobs holding signing/push privileges.
+- Retention windows, quotas, cleanup policies, and traceability.
+- Runner privileges, registry permissions, and credentials.
 
-Cache không phải chữ ký, attestation hay bằng chứng image sạch. Cần kết hợp lockfile, source verification, SBOM, provenance, quét lỗ hổng và chính sách phát hành.
+Caches are neither signatures, attestations, nor proof of clean images. Combine them with lockfiles, source verification, SBOMs, provenance, vulnerability scanning, and release policies.
 
-## 11. Bảo mật secret khi tối ưu cache và layer
+## 11. Securing Secrets While Optimizing Caches and Layers
 
-Một anti-pattern nguy hiểm:
+A dangerous anti-pattern:
 
 ~~~dockerfile
-# KHÔNG LÀM: secret có thể tồn tại trong image layer/history/cache
+# DO NOT DO THIS: secret can persist in image layers/history/cache
 FROM alpine:3.21
 COPY access-token.txt /tmp/access-token.txt
 RUN echo "using secret" && rm /tmp/access-token.txt
 ~~~
 
-Vì `COPY` đã tạo một filesystem layer chứa file secret, xóa ở layer sau không bảo đảm bí mật biến mất khỏi image hoặc dữ liệu build. Tương tự, đưa token bằng `ARG` hoặc `ENV` có thể làm lộ giá trị qua metadata, logs hoặc lịch sử.
+Because `COPY` created a filesystem layer containing the secret file, deleting it in a later layer does not erase it from the image or build data. Likewise, passing tokens via `ARG` or `ENV` risks exposing values through metadata, logs, or history.
 
-Với BuildKit, sử dụng **secret mount** cho bước cần secret trong quá trình build:
+With BuildKit, use a **secret mount** for steps needing a secret during build time:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -462,65 +462,65 @@ RUN --mount=type=secret,id=build_credential \
     test -s /run/secrets/build_credential
 ~~~
 
-Lệnh `RUN` trên chỉ minh họa rằng secret có thể xuất hiện **tạm thời trong bước build**; build sẽ thất bại nếu không cấp secret phù hợp. Nó không in giá trị secret hoặc lưu vào artifact.
+This `RUN` only illustrates that a secret can appear **temporarily during the build step**; the build fails unless a valid secret is supplied. It neither prints the value nor saves it to artifacts.
 
-Một workflow thực tế có thể cấp bằng tham số `docker build --secret id=build_credential,src=...` với file ngoài context và chính sách secret của CI; tránh copy file secret vào context chỉ để build.
+A real workflow supplies `--secret id=build_credential,src=...` using an out-of-context file and CI secret governance; avoid copying secret files into the context just to build.
 
-### Secret và cache invalidation
+### Secrets and Cache Invalidation
 
-Nội dung của BuildKit secret mount **thường không tự được đưa vào cache key** của bước `RUN`. Nếu secret thay đổi, một bước cache hit có thể không chạy lại. Đây là tính chất cần hiểu, không phải bug mà ta nên “sửa” bằng cách ghi secret vào `ARG`.
+The contents of a BuildKit secret mount **are generally omitted from the `RUN` step's cache key**. Rotating a secret may leave a cached step hitting cache instead of rerunning. Understand this as an intentional property—not a bug to "fix" by stuffing secrets into `ARG`.
 
-Nếu đầu ra build phải thay đổi khi một credential hoặc cấu hình bảo mật đổi, hãy thiết kế đầu vào **không nhạy cảm** để kiểm soát cache invalidation hoặc tổ chức lại pipeline. Tuyệt đối không in secret ra log, không viết secret vào package cache và không lưu bí mật trong image final.
+If build outputs must change when credentials or security configs rotate, design a **non-sensitive** input to drive invalidation or restructure the pipeline. Never print secrets to logs, write them into package caches, or bake them into final images.
 
-## 12. Đo lường: cache hit, thời gian, size và dung lượng chia sẻ
+## 12. Measurement: Cache Hits, Duration, Size, and Shared Storage
 
-Một thay đổi Dockerfile chỉ nên được gọi là tối ưu khi giải quyết được mục tiêu cụ thể. Hãy đo trước và sau trên cùng điều kiện:
+A Dockerfile change counts as an optimization only when it achieves a concrete goal. Measure before and after under identical conditions:
 
 ~~~bash
-# Quan sát bước nào thực thi, bước nào sử dụng cache
+# Observe which steps execute and which reuse cache
 docker build --progress=plain -t myapp:measure .
 
-# Xem image và lịch sử lớp
+# Inspect images and layer history
 docker image ls myapp
 docker image history myapp:measure
 docker image inspect --format 'Size={{.Size}} Layers={{json .RootFS.Layers}}' myapp:measure
 
-# Đọc thống kê storage của Docker Engine
+# Inspect Docker Engine storage breakdown
 docker system df --verbose
 ~~~
 
-`myapp`, `myapp:measure` chỉ là tham chiếu minh họa; bạn cần có Dockerfile và context phù hợp. Khi có Buildx builder, `docker buildx du` có thể giúp xem dung lượng build cache theo backend đang chọn.
+`myapp` and `myapp:measure` are illustrative names; you need a matching Dockerfile and context. With a Buildx builder, `docker buildx du` can inspect build cache usage on the selected backend.
 
-### Không nhầm các loại kích thước
+### Do Not Confuse Size Metrics
 
-| Chỉ số | Diễn giải | Điểm dễ nhầm |
+| Metric | Interpretation | Common pitfall |
 | --- | --- | --- |
-| `SIZE` từ `docker image ls` | Kích thước image được Docker báo cáo. | Không phải số byte duy nhất trên đĩa nếu nhiều image chia sẻ layer. |
-| `RootFS.Layers` | Danh sách DiffID của filesystem layers. | Không phải danh sách mọi instruction hoặc mọi cache record. |
-| `docker image history` | Các mục lịch sử và size được báo theo image. | Một số instruction chỉ thay đổi metadata; lịch sử không ánh xạ 1-1 với layer. |
-| `docker system df --verbose` | Dung lượng Docker theo loại đối tượng, khả năng chia sẻ/tái sử dụng. | Cách tính phụ thuộc storage/backend; không hoàn toàn bằng dung lượng ổ đĩa host. |
-| `docker buildx du` | Dung lượng cache của builder được chọn. | Build cache có thể tồn tại dù image cuối đã được xóa hoặc không còn tag. |
-| Thời gian build | Tổng thời gian thực trên một runner, với mạng/cache cụ thể. | Build lạnh, build nóng, CPU và network khác nhau cho số đo rất khác. |
+| `SIZE` from `docker image ls` | Image size reported by Docker. | Not unique disk bytes per image when layers are shared. |
+| `RootFS.Layers` | List of filesystem layer DiffIDs. | Not a 1-to-1 list of instructions or cache records. |
+| `docker image history` | History entries and reported sizes per image. | Metadata-only instructions exist; history does not map 1-to-1 to layers. |
+| `docker system df --verbose` | Docker disk usage by object type and shared/reclaimable space. | Accounting depends on storage/backend; does not map literally to host disk layout. |
+| `docker buildx du` | Cache usage for the selected builder. | Build cache can persist even after final images are deleted or untagged. |
+| Build duration | Actual wall-clock time on a specific runner, network, and cache state. | Cold builds, warm builds, CPUs, and networks yield vastly different numbers. |
 
-### Một thí nghiệm đo hợp lý
+### A Sound Measurement Experiment
 
-Lặp lại cùng một phép thử:
+Repeat the same test matrix:
 
-1. **Build lạnh**: builder không có cache phù hợp (hoặc cache không được import).
-2. **Build nóng**: lặp lại y hệt mà không thay source.
-3. **Chỉ sửa mã ứng dụng**: kỳ vọng cache dependency còn hiệu lực.
-4. **Chỉ sửa lockfile/manifest**: kỳ vọng bước cài dependency được tính lại.
-5. **Đổi base image hoặc platform**: đánh giá lại phạm vi cache và output.
+1. **Cold build**: builder lacks relevant cache (or no cache imported).
+2. **Warm build**: exact repeat with no source changes.
+3. **Source-only edit**: dependency cache should stay valid.
+4. **Manifest/lockfile-only edit**: dependency installation should recompute.
+5. **Base image or platform change**: re-evaluate cache scope and outputs.
 
-Ghi lại thời gian, các bước `CACHED`/executed, image size, mạng package registry và mức sử dụng cache. Tránh dùng một phép đo duy nhất trong điều kiện CI runner/network không ổn định để đưa ra kết luận tuyệt đối.
+Record durations, `CACHED`/executed steps, image sizes, registry transfers, and cache usage. Avoid drawing sweeping conclusions from a single run on an unstable CI runner or network.
 
-## 13. Thực hành tự chứa: thấy rõ cache hit/miss bằng hai file văn bản
+## 13. Self-Contained Lab: Seeing Cache Hits/Misses with Two Text Files
 
-Bài lab này chỉ cần Docker Engine Linux và image `alpine:3.21`. Không cần cài Node/Go lên máy local. Hãy làm trên Docker Engine **local hoặc môi trường lab được phép**, tránh context production.
+This lab requires only a Linux Docker Engine and `alpine:3.21`. No host Node or Go installation is needed. Run on a **local Docker Engine or authorized lab environment**, away from production contexts.
 
-### Bước 1 — Tạo build context
+### Step 1 — Create the Build Context
 
-Trong thư mục mới `layer-cache-lab/`, tạo bốn file:
+In a new `layer-cache-lab/` directory, create four files:
 
 ~~~text
 layer-cache-lab/
@@ -530,19 +530,19 @@ layer-cache-lab/
 └── .dockerignore
 ~~~
 
-Nội dung `deps.txt`:
+Contents of `deps.txt`:
 
 ~~~text
 dependency-set-v1
 ~~~
 
-Nội dung `app.txt`:
+Contents of `app.txt`:
 
 ~~~text
 hello-app-v1
 ~~~
 
-Nội dung `.dockerignore`:
+Contents of `.dockerignore`:
 
 ~~~dockerignore
 .git
@@ -550,102 +550,102 @@ Nội dung `.dockerignore`:
 tmp/
 ~~~
 
-### Bước 2 — Viết Dockerfile có hai ranh giới cache rõ ràng
+### Step 2 — Write a Dockerfile with Two Clear Cache Boundaries
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
 FROM alpine:3.21
 WORKDIR /work
 
-# Phần này tương tự bước xử lý dependency ít đổi
+# This section mirrors an infrequently changing dependency step
 COPY deps.txt ./deps.txt
 RUN tr '[:lower:]' '[:upper:]' < deps.txt > deps-result.txt
 
-# Phần này tương tự bước xử lý mã ứng dụng hay đổi
+# This section mirrors frequently changing application code
 COPY app.txt ./app.txt
 RUN cat deps-result.txt app.txt > result.txt
 
 CMD ["cat", "/work/result.txt"]
 ~~~
 
-Ý tưởng:
+Concept:
 
-- `RUN tr ...` mô phỏng thao tác phụ thuộc vào `deps.txt` nhưng không phụ thuộc `app.txt`.
-- `RUN cat ...` tạo artifact cuối, phụ thuộc cả kết quả dependency và source.
-- Tách các bước này **làm ví dụ cache** chứ không nhằm giảm số layer tối đa.
+- `RUN tr ...` simulates work depending on `deps.txt` without depending on `app.txt`.
+- `RUN cat ...` produces the final artifact, depending on both dependency output and source.
+- Splitting these steps **demonstrates cache boundaries**, rather than aiming to minimize layer count.
 
-### Bước 3 — Build lần đầu
+### Step 3 — First Build
 
-Trong thư mục chứa `layer-cache-lab/`:
+From the directory containing `layer-cache-lab/`:
 
 ~~~bash
 docker build --progress=plain -t layer-cache-lab:1.0 ./layer-cache-lab
 docker run --rm layer-cache-lab:1.0
 ~~~
 
-Đầu ra ứng dụng sẽ tương tự:
+Container output will look like:
 
 ~~~text
 DEPENDENCY-SET-V1
 hello-app-v1
 ~~~
 
-Lần build đầu có thể cần tải Alpine từ registry; những bước chưa có cache sẽ thực thi.
+The first build may pull Alpine from the registry; uncached steps execute.
 
-### Bước 4 — Build lại không đổi input
+### Step 4 — Rebuild Without Changing Inputs
 
 ~~~bash
 docker build --progress=plain -t layer-cache-lab:1.0 ./layer-cache-lab
 ~~~
 
-Quan sát log BuildKit: phần lớn các bước có thể xuất hiện `CACHED` vì input không đổi. Đây là build nóng (*warm build*). Không suy ra builder luôn có cache: cache có thể bị xóa hoặc nằm ở builder khác.
+Check BuildKit logs: most steps should report `CACHED` because inputs did not change. This is a *warm build*. Never assume a builder always holds cache: cache can be pruned or reside on another builder.
 
-### Bước 5 — Chỉ đổi file app.txt
+### Step 5 — Edit Only `app.txt`
 
-Sửa `layer-cache-lab/app.txt`:
+Update `layer-cache-lab/app.txt`:
 
 ~~~text
 hello-app-v2
 ~~~
 
-Build lại:
+Rebuild:
 
 ~~~bash
 docker build --progress=plain -t layer-cache-lab:1.0 ./layer-cache-lab
 docker run --rm layer-cache-lab:1.0
 ~~~
 
-Điều cần quan sát:
+What to observe:
 
-- Các bước `COPY deps.txt` và `RUN tr ...` thường **giữ cache hit**.
-- `COPY app.txt` và `RUN cat ...` cần thể hiện đầu vào mới.
-- Output vẫn bắt đầu bằng `DEPENDENCY-SET-V1`, nhưng dòng ứng dụng đổi thành `hello-app-v2`.
+- `COPY deps.txt` and `RUN tr ...` **retain cache hits**.
+- `COPY app.txt` and `RUN cat ...` process the new input.
+- Output still starts with `DEPENDENCY-SET-V1`, while the app line switches to `hello-app-v2`.
 
-### Bước 6 — Đổi file deps.txt
+### Step 6 — Edit `deps.txt`
 
-Sửa `layer-cache-lab/deps.txt`:
+Update `layer-cache-lab/deps.txt`:
 
 ~~~text
 dependency-set-v2
 ~~~
 
-Build và chạy lại:
+Rebuild and run:
 
 ~~~bash
 docker build --progress=plain -t layer-cache-lab:1.0 ./layer-cache-lab
 docker run --rm layer-cache-lab:1.0
 ~~~
 
-Bước `COPY deps.txt` và `RUN tr ...` phải phản ánh đầu vào mới; những bước phụ thuộc phía sau cũng cần xét lại cache theo trạng thái mới. Output bây giờ tương tự:
+`COPY deps.txt` and `RUN tr ...` reflect the new input; downstream dependent steps re-evaluate cache against the updated state. Output now looks like:
 
 ~~~text
 DEPENDENCY-SET-V2
 hello-app-v2
 ~~~
 
-### Bước 7 — Thử anti-pattern và đối chiếu
+### Step 7 — Test the Anti-Pattern and Compare
 
-Chỉ để học, thay nhóm lệnh đầu bằng:
+For learning purposes only, replace the first group of instructions with:
 
 ~~~dockerfile
 COPY . .
@@ -653,11 +653,11 @@ RUN tr '[:lower:]' '[:upper:]' < deps.txt > deps-result.txt
 RUN cat deps-result.txt app.txt > result.txt
 ~~~
 
-Khi `app.txt` đổi, đầu vào của `COPY . .` đổi, khiến bước `RUN tr ...` ở sau có nguy cơ bị thực thi lại **dù deps.txt không đổi**. So sánh log của hai bố cục để thấy cache boundary quan trọng hơn việc chỉ đếm số instruction.
+When `app.txt` changes, the input to `COPY . .` changes, risking re-execution of `RUN tr ...` afterward **even though `deps.txt` stayed unchanged**. Compare logs between the two layouts to see why cache boundaries matter more than instruction counts.
 
-Muốn chạy lại thử nghiệm có so sánh rõ, khôi phục hai file text về trạng thái đầu, lưu Dockerfile bản trước/biến thể một cách riêng trong môi trường học của bạn, rồi build lần lượt trong cùng điều kiện. Không cần xoá toàn bộ cache của hệ thống để hiểu hiệu ứng này.
+To run a clean side-by-side test, reset both text files to their starting state, keep both Dockerfile variants in your lab environment, and build sequentially under identical conditions. You do not need to wipe system-wide caches to observe this effect.
 
-### Bước 8 — Dọn dẹp riêng tài nguyên lab
+### Step 8 — Clean Up Lab Resources Only
 
 ~~~bash
 docker image ls layer-cache-lab
@@ -665,17 +665,17 @@ docker image history layer-cache-lab:1.0
 docker image rm layer-cache-lab:1.0
 ~~~
 
-`docker image rm` gỡ tham chiếu image của bài lab khi không có container giữ nó; **build cache vẫn có thể tồn tại**. Không dùng `docker system prune -a` hoặc `docker builder prune -a` trên Docker Engine đang dùng chung chỉ để dọn một bài tập.
+`docker image rm` removes the lab image reference once no containers hold it; **build cache may remain**. Never run `docker system prune -a` or `docker builder prune -a` on a shared Docker Engine just to clean up an exercise.
 
-## 14. Trường hợp thực tế: mất cache mỗi lần đổi một dòng code
+## 14. Real-World Case: Losing Cache on Every Single-Line Code Edit
 
-Giả sử CI chạy lệnh:
+Suppose CI runs:
 
 ~~~bash
 docker build --progress=plain -t api:ci .
 ~~~
 
-Dockerfile ban đầu:
+Original Dockerfile:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -686,7 +686,7 @@ RUN npm run build
 CMD ["node", "dist/main.js"]
 ~~~
 
-Vấn đề: mỗi commit sửa `src/` khiến `COPY . .` đổi, các bước phía sau dễ mất cache. Dockerfile được chỉnh:
+Problem: every commit touching `src/` changes `COPY . .`, invalidating all subsequent steps. Revised Dockerfile:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -708,116 +708,116 @@ USER node
 CMD ["node", "dist/main.js"]
 ~~~
 
-**Đây là mẫu cần điều chỉnh theo dự án**, không phải cấu hình chạy được với mọi ứng dụng. Nó giả định `npm run build` tạo `dist/main.js`, runtime chỉ cần dependency production, UID `node` và quyền đọc các file phù hợp. Cần kiểm tra rằng dependency/asset runtime ngoài `dist` đã được copy đầy đủ và có cơ chế pin version phù hợp.
+**This is a template to adapt per project**, not a universal drop-in configuration. It assumes `npm run build` outputs `dist/main.js`, runtime requires only production dependencies, and the `node` UID has proper file permissions. Verify any extra runtime assets outside `dist` are copied and versions are properly pinned.
 
-Từ mẫu này, đội có thể đánh giá:
+From this template, the team can evaluate:
 
-1. `COPY package*.json` sớm để giữ cache install khi source đổi.
-2. Cache mount giúp npm tái sử dụng gói khi install phải chạy lại.
-3. Multi-stage tách công cụ build khỏi artifact runtime.
-4. Runtime `npm ci --omit=dev` có thể là bước đắt và lặp; nếu nhu cầu tối ưu cao, cần đánh giá cách xây dựng dependency tree và stage phù hợp, **không tự giả định COPY thẳng `node_modules` luôn tương thích giữa mọi base image/architecture**.
-5. `USER node` giảm đặc quyền nhưng không thay thế các kiểm soát bảo mật runtime khác.
+1. Copying `package*.json` early keeps install cached across source edits.
+2. Cache mount lets npm reuse tarballs when install must rerun.
+3. Multi-stage separates build tools from runtime artifacts.
+4. Running `npm ci --omit=dev` in runtime can be slow and repetitive; for high optimization needs, evaluate building dependency trees in a dedicated stage—**never assume copying `node_modules` directly is always compatible across arbitrary base images or architectures**.
+5. `USER node` drops privileges without replacing other runtime security controls.
 
-**Cân bằng:** Bước runtime install thêm thời gian build, nhưng có thể giúp chỉ cài production dependencies. Không thể quyết định “tối ưu” chỉ từ số layer hay số lệnh `RUN`; cần đo image size, cold/warm build, correctness và security của artifact cuối.
+**Trade-off:** Installing in the runtime stage adds build time, yet helps restrict installed modules to production dependencies. You cannot judge "optimal" solely from layer count or `RUN` count; measure final image size, cold/warm build times, correctness, and security.
 
-## 15. Chẩn đoán khi tối ưu nhưng kết quả không như mong đợi
+## 15. Diagnosing Optimization Attempts That Fall Short
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Hướng xử lý |
+| Symptom | Hypothesis to check | Fix |
 | --- | --- | --- |
-| Thay source làm `npm ci` chạy lại | `COPY . .` trước install hoặc manifest nguồn thay đổi. | Copy manifest/lockfile trước; source sau; xem BuildKit log. |
-| Build luôn chậm dù lặp lại y hệt | Builder khác, cache bị dọn, flags vô hiệu cache, input biến động. | Kiểm tra builder/context, `--no-cache`, `ARG`, `.dockerignore`, policy CI. |
-| Cache hit nhưng dependency vẫn cũ | Bước cài package được reuse; server package ngoài không phải đầu vào có thể quan sát. | Cập nhật lockfile/base/dependency có chủ đích, chính sách rebuild định kỳ. |
-| Image vẫn lớn sau `RUN rm -rf` | Dữ liệu nằm trong layer trước hoặc runtime chứa công cụ build. | Gộp tạo/xóa trong cùng RUN khi phù hợp; dùng multi-stage để chọn artifact. |
-| Tăng số layer nhưng build nhanh hơn | Ranh giới cache phù hợp hơn với tần suất thay đổi. | Chấp nhận thêm layer nếu size/độ rõ ràng và hiệu quả tổng thể tốt hơn. |
-| Một RUN quá dài khó sửa | Các tác vụ không liên quan bị gộp và mất cache cùng nhau. | Tách theo nhóm dependency/build/test; giữ nhóm xử lý file tạm cùng RUN. |
-| Cache mount không giảm thời gian | Không có gói tái sử dụng, path sai, cache trống/khác builder. | Xác minh đường dẫn package manager và log; đo nhiều lần. |
-| `COPY` báo file không tìm thấy | Source bị ignore hoặc context sai. | Kiểm tra đường dẫn build context, `.dockerignore` và stage source. |
-| Cache CI registry không được import/export | Driver/backend hoặc quyền registry không hỗ trợ, sai ref. | Kiểm tra Buildx driver, image store, authentication, cache ref và chính sách lưu. |
-| Multi-stage runtime thiếu thư viện | Chỉ COPY binary mà bỏ shared libraries hoặc assets cần runtime. | Kiểm tra dependency thực tế, base runtime và kiến trúc; chạy integration test. |
-| Secret vẫn có trong image history | Secret đưa qua COPY/ARG/ENV hoặc script đã ghi vào artifact. | Gỡ secret khỏi pipeline, rotate credential nếu đã lộ, dùng secret mount đúng cách. |
-| Lệnh dọn cache gây chậm toàn đội | Dùng prune diện rộng trên builder dùng chung. | Đặt retention/budget có giám sát; chỉ dọn dữ liệu được phê duyệt. |
+| Source edits rerun `npm ci` | `COPY . .` precedes install or manifests changed. | Copy manifests/lockfile first; source afterward; read BuildKit logs. |
+| Builds stay slow on identical repeats | Different builder, pruned cache, cache-disabling flags, volatile inputs. | Check builder/context, `--no-cache`, `ARG`, `.dockerignore`, CI policy. |
+| Cache hits yet dependencies are stale | Install step was reused; external registries are not observed inputs. | Intentionally update lockfiles/base/deps; schedule periodic rebuilds. |
+| Image remains large after `RUN rm -rf` | Data sits in an earlier layer or build tools remain in runtime. | Combine create/cleanup in the same `RUN` when suitable; use multi-stage to pick artifacts. |
+| More layers yet faster builds | Cache boundaries better match change frequency. | Accept extra layers when size, clarity, and overall efficiency improve. |
+| One long `RUN` is hard to maintain | Unrelated tasks were merged and invalidate together. | Split by dependency/build/test groups; keep paired temp-file cleanup in one `RUN`. |
+| Cache mount fails to cut time | No reusable packages, wrong path, empty cache, or switched builder. | Verify package manager cache path and logs; measure across multiple runs. |
+| `COPY` reports file not found | Source ignored or wrong build context. | Check build context path, `.dockerignore`, and stage sources. |
+| CI registry cache fails to import/export | Driver/backend or registry permissions unsupported, wrong ref. | Check Buildx driver, image store, auth, cache ref, and storage policies. |
+| Multi-stage runtime misses libraries | Copied binary without shared libs or runtime assets. | Check actual dependencies, base runtime, and architecture; run integration tests. |
+| Secret still appears in image history | Secret passed via `COPY`/`ARG`/`ENV` or written by scripts. | Remove secret from pipeline, rotate exposed credentials, use secret mounts properly. |
+| Cache prune slows down the whole team | Broad prune run on a shared builder. | Set monitored retention/budgets; prune only approved objects. |
 
-### Quy trình điều tra theo bằng chứng
+### Evidence-Driven Investigation Workflow
 
-1. **Xác định đúng Docker context và Buildx builder.** Nếu CI và laptop dùng builder khác, cache hit khác nhau là bình thường.
-2. **Đọc log `--progress=plain`.** Bước nào thật sự chạy lại? Bước nào được ghi `CACHED`?
-3. **Kiểm tra đầu vào.** Source/manifest/lockfile, `ARG`/`ENV`, base image/platform, context và file ignore.
-4. **Kiểm tra loại cache.** Cache bước, cache mount hay cache registry; chúng có vòng đời khác nhau.
-5. **Đo kích thước và tính đúng đắn.** Image có chứa đúng artifact và dependency không? Test có chạy và ứng dụng khởi động được không?
-6. **Thay đổi một ranh giới build mỗi lần.** So sánh cold/warm build và chi phí vận hành trước khi kết luận.
+1. **Identify the active Docker context and Buildx builder.** If CI and laptops use different builders, differing cache hits are normal.
+2. **Read `--progress=plain` logs.** Which steps actually reran? Which showed `CACHED`?
+3. **Check inputs.** Sources/manifests/lockfiles, `ARG`/`ENV`, base image/platform, context, and ignore files.
+4. **Check cache type.** Step cache, cache mount, or registry cache—each has a different lifecycle.
+5. **Measure size and correctness.** Does the image contain the right artifacts and dependencies? Do tests pass and does the app start?
+6. **Adjust one build boundary at a time.** Compare cold/warm builds and operational costs before concluding.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Một Dockerfile có mười dòng nhưng chỉ vài filesystem layer. Điều này có thể xảy ra không?
+**Question 1.** Can a ten-line Dockerfile produce only a few filesystem layers?
 
-*Gợi ý:* Có. Không phải mọi instruction tạo layer filesystem; nhiều chỉ thị thay đổi metadata/config và BuildKit có mô hình cache riêng.
+*Hint:* Yes. Not every instruction creates a filesystem layer; many modify metadata/config, and BuildKit applies its own caching model.
 
-**Câu 2.** Vì sao `COPY . .` trước `RUN npm ci` thường làm giảm cache reuse khi source đổi?
+**Question 2.** Why does `COPY . .` before `RUN npm ci` usually reduce cache reuse when source changes?
 
-*Gợi ý:* Toàn bộ context được copy trở thành đầu vào cho bước install; sửa source có thể thay đổi snapshot phụ thuộc và buộc install chạy lại.
+*Hint:* The entire copied context becomes an input to the install step; editing source alters the upstream snapshot and forces install to rerun.
 
-**Câu 3.** Vì sao nên đặt `apt-get update` và `apt-get install` trong cùng `RUN`?
+**Question 3.** Why should `apt-get update` and `apt-get install` be placed in the same `RUN`?
 
-*Gợi ý:* Tránh tách trạng thái package index với bước cài package, đồng thời có thể xóa index trong cùng layer thay vì giữ ở layer trước.
+*Hint:* It avoids decoupling package index state from installation, while letting you delete the index in the same layer rather than retaining it in a prior layer.
 
-**Câu 4.** Đã `COPY big.tar.gz` vào image, `RUN tar -xzf` rồi xóa tar trong cùng RUN. Byte archive có chắc biến mất khỏi image không?
+**Question 4.** If you `COPY big.tar.gz` into an image, `RUN tar -xzf`, and delete the tarball in the same `RUN`, are the archive's bytes guaranteed gone from the image?
 
-*Gợi ý:* Không. File đã nằm trong layer của COPY; xóa ở layer sau không xóa dữ liệu của layer trước.
+*Hint:* No. The file already lives in the `COPY` layer; deleting it in a later layer does not erase bytes from the earlier layer.
 
-**Câu 5.** Hai Dockerfile có số layer cuối bằng nhau. Một file có cache hit tốt khi đổi source, file còn lại phải cài dependency. File nào tốt hơn?
+**Question 5.** Two Dockerfiles produce the same number of final layers. One hits cache well on source edits, while the other reinstalls dependencies. Which is better?
 
-*Gợi ý:* Phụ thuộc mục tiêu, nhưng file cache hit tốt hơn thường có lợi về thời gian build; còn phải đánh giá size, correctness và độ rõ ràng.
+*Hint:* It depends on goals, though better cache hits usually cut build time; still evaluate size, correctness, and clarity.
 
-**Câu 6.** Khi `RUN --mount=type=cache,target=/root/.npm` được dùng, npm cache có mặc nhiên nằm trong image runtime không?
+**Question 6.** When `RUN --mount=type=cache,target=/root/.npm` is used, does the npm cache automatically reside in the runtime image?
 
-*Gợi ý:* Không. Cache mount là dữ liệu mutable của builder dùng ở build step, không mặc nhiên được ghi vào final filesystem layer.
+*Hint:* No. A cache mount is mutable builder data used during the build step and is not committed into final filesystem layers.
 
-**Câu 7.** Đổi nội dung BuildKit secret có chắc làm bước RUN liên quan chạy lại không?
+**Question 7.** Does changing the contents of a BuildKit secret guarantee the corresponding `RUN` step reruns?
 
-*Gợi ý:* Không. Nội dung secret mount thường không nằm trong cache key. Cần thiết kế cache invalidation bằng đầu vào không nhạy cảm nếu cần.
+*Hint:* No. Secret mount contents are normally excluded from cache keys. Design cache invalidation using non-sensitive inputs when required.
 
-**Câu 8.** Vì sao multi-stage tốt hơn việc cố gộp toàn bộ bước build và chạy vào một RUN?
+**Question 8.** Why are multi-stage builds better than trying to pack build and runtime steps into one `RUN`?
 
-*Gợi ý:* Stage runtime có thể chỉ chứa artifact và dependency cần chạy, không cần kéo toàn bộ compiler/source/tool build vào image cuối.
+*Hint:* The runtime stage can contain only runnable artifacts and runtime dependencies, keeping compilers, source, and build tools out of the final image.
 
-**Câu 9.** Vì sao không nên dùng `docker image ls` cộng SIZE của mọi dòng để kết luận mức chiếm đĩa?
+**Question 9.** Why should you avoid summing `SIZE` across all rows of `docker image ls` to determine disk consumption?
 
-*Gợi ý:* Image có thể dùng chung layer và nhiều tag có thể cùng image ID; xem thêm `docker system df --verbose`.
+*Hint:* Images can share layers and multiple tags can reference the same image ID; inspect `docker system df --verbose` too.
 
-**Câu 10.** Trong CI, cache registry từ pull request không tin cậy có nên dùng trực tiếp cho job phát hành có quyền ký/push không?
+**Question 10.** In CI, should a registry cache written by an untrusted pull request be imported directly into a release job holding signing/push credentials?
 
-*Gợi ý:* Không nên mặc định. Cache cần phân chia theo ranh giới tin cậy, kiểm soát quyền ghi/import và vẫn cần kiểm chứng artifact phát hành.
+*Hint:* Not by default. Isolate caches along trust boundaries, restrict write/import permissions, and verify release artifacts independently.
 
-## 17. Checklist thiết kế Dockerfile cân bằng
+## 17. Balanced Dockerfile Design Checklist
 
-Trước khi đánh dấu Dockerfile là “đã tối ưu”, hãy tự kiểm tra:
+Before marking a Dockerfile as "optimized," verify:
 
-- [ ] Build context có phạm vi vừa đủ; `.dockerignore` loại bỏ file thừa và secret không cần thiết.
-- [ ] Manifest/lockfile và bước cài dependency được đặt trước source thường thay đổi, nếu đúng dependency graph của dự án.
-- [ ] Những thao tác tạo và dọn dữ liệu tạm được tổ chức trong **cùng layer** khi cần tránh giữ byte thừa.
-- [ ] Dockerfile không gộp những bước độc lập vào một `RUN` khổng lồ chỉ vì mục tiêu giảm đếm layer.
-- [ ] Multi-stage được cân nhắc nếu runtime không cần compiler, source hoặc test tool.
-- [ ] Cache mount đặt đúng target của package manager, và build vẫn hoạt động khi cache rỗng.
-- [ ] CI cache có chính sách import/export, quyền và retention rõ ràng.
-- [ ] Không lưu secret bằng `COPY`, `ARG` hoặc `ENV`; BuildKit secret/SSH mount được dùng khi thực sự cần.
-- [ ] Base image/dependency được kiểm soát phiên bản, cập nhật bảo mật và provenance phù hợp.
-- [ ] Đã đo cold build, warm build, source-only rebuild, image size và khả năng chạy đúng của artifact.
+- [ ] Build context is tightly scoped; `.dockerignore` excludes extra files and unnecessary secrets.
+- [ ] Manifests/lockfiles and dependency installation appear before frequently changing source, matching the project's real dependency graph.
+- [ ] Operations creating and cleaning temporary data stay in the **same layer** when needed to avoid carrying dead bytes.
+- [ ] The Dockerfile does not cram independent steps into one giant `RUN` solely to lower layer counts.
+- [ ] Multi-stage builds are used when runtime does not need compilers, source, or test tools.
+- [ ] Cache mounts point to the right package manager target, and builds still succeed when the cache is empty.
+- [ ] CI caches define clear import/export, permissions, and retention policies.
+- [ ] No secrets are stored via `COPY`, `ARG`, or `ENV`; BuildKit secret/SSH mounts are used when genuinely needed.
+- [ ] Base images and dependencies have controlled versions, security updates, and proper provenance.
+- [ ] Cold builds, warm builds, source-only rebuilds, image size, and runtime correctness have all been measured.
 
-Checklist này là **hướng dẫn review**. Có những dự án rất nhỏ không cần multi-stage hoặc cache registry; có những dự án lớn cần quy trình BuildKit/CI phức tạp hơn. Tính phù hợp quan trọng hơn việc có nhiều kỹ thuật trên giấy.
+This checklist is a **review guide**. Very small projects may not need multi-stage builds or registry caches; large projects may require more advanced BuildKit/CI workflows. Appropriateness matters more than checking every technique on paper.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Số layer không phải chỉ số tối ưu độc lập.** Điều cần cân bằng là kích thước image runtime, thời gian build, độ rõ ràng của Dockerfile, khả năng tái sử dụng cache, tính tái lập và bảo mật. Đừng tối ưu bằng cách gộp toàn bộ `RUN`, cũng đừng tách mọi câu lệnh thành layer riêng. Hãy nhóm thao tác theo **trách nhiệm và vòng đời dữ liệu**, sắp xếp file nguồn theo **tần suất thay đổi**, dùng multi-stage để giới hạn artifact cuối và tận dụng BuildKit cache một cách có kiểm soát.
+**Layer count is not a standalone optimization metric.** What must be balanced is runtime image size, build duration, Dockerfile clarity, cache reusability, reproducibility, and security. Neither merge all `RUN` commands blindly nor split every trivial command into its own layer. Group operations by **responsibility and data lifecycle**, order source files by **change frequency**, use multi-stage builds to restrict final artifacts, and leverage BuildKit caching deliberately.
 
-Với hệ thống Docker thực tế, hãy thiết lập thói quen **đo bằng BuildKit logs và số liệu image/storage** trước và sau mỗi thay đổi, đồng thời chạy kiểm tra chức năng. Một Dockerfile đáng bảo trì và dễ giải thích thường đem lại hiệu quả bền vững hơn một Dockerfile “ít layer nhất” nhưng khó debug và dễ rò rỉ dữ liệu.
+In real Docker systems, build a habit of **measuring with BuildKit logs and image/storage metrics** before and after every change, alongside functional testing. A maintainable, easy-to-explain Dockerfile consistently delivers more sustainable value than a "minimum-layer" Dockerfile that is hard to debug and prone to data leaks.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Optimize cache usage in builds](https://docs.docker.com/build/cache/optimize/): sắp xếp layer, `.dockerignore`, cache mounts và external cache.
-- [Docker Docs — Build cache invalidation](https://docs.docker.com/build/cache/invalidation/): điều kiện cache hit/miss, kiểm tra source và các giới hạn.
-- [Docker Docs — Build cache backends](https://docs.docker.com/build/cache/backends/): cache import/export và điều kiện hỗ trợ.
-- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): tách build stage và runtime stage với `COPY --from`.
-- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `RUN`, `COPY`, `WORKDIR`, BuildKit mounts và Dockerfile frontend.
-- [Docker Docs — Build context](https://docs.docker.com/build/concepts/context/): build context và `.dockerignore`.
-- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/): secret mount và SSH mount.
-- [Docker Docs — docker image history](https://docs.docker.com/reference/cli/docker/image/history/) và [docker system df](https://docs.docker.com/reference/cli/docker/system/df/): kiểm tra lớp và dung lượng image.
+- [Docker Docs — Optimize cache usage in builds](https://docs.docker.com/build/cache/optimize/): layer ordering, `.dockerignore`, cache mounts, and external cache.
+- [Docker Docs — Build cache invalidation](https://docs.docker.com/build/cache/invalidation/): cache hit/miss conditions, source checks, and limits.
+- [Docker Docs — Build cache backends](https://docs.docker.com/build/cache/backends/): cache import/export options and driver requirements.
+- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): separating build and runtime stages with `COPY --from`.
+- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `RUN`, `COPY`, `WORKDIR`, BuildKit mounts, and Dockerfile frontends.
+- [Docker Docs — Build context](https://docs.docker.com/build/concepts/context/): build context and `.dockerignore`.
+- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/): secret mounts and SSH mounts.
+- [Docker Docs — docker image history](https://docs.docker.com/reference/cli/docker/image/history/) and [docker system df](https://docs.docker.com/reference/cli/docker/system/df/): inspecting image layers and storage usage.

@@ -1,37 +1,37 @@
-# Phạm vi ApplicationContext chung và context của từng flow
+# Shared ApplicationContext Scope and Per-Flow Context
 
-## 1. Vì sao phải phân biệt hai loại context?
+## 1. Why Must You Distinguish These Two Contexts?
 
-Trong Spring Web Flow (SWF), một ứng dụng web thường phục vụ nhiều người dùng, nhiều phiên trình duyệt và nhiều hành trình nghiệp vụ cùng lúc. Một người dùng có thể mở hai tab để tạo hai đơn hàng; nhiều người dùng có thể đồng thời đi qua cùng một flow đặt chỗ. Các hành trình đó cần dùng chung dịch vụ nghiệp vụ và cấu hình của ứng dụng, nhưng dữ liệu đang nhập của từng hành trình phải được giữ riêng.
+In Spring Web Flow (SWF), a web application typically serves many users, many browser sessions, and many business journeys concurrently. One user may open two browser tabs to create two orders; multiple users may walk through the same booking flow at the same time. Those journeys need to share application business services and configuration, yet the in-progress data of each journey must remain isolated.
 
-Spring giải quyết hai nhu cầu ở hai lớp khác nhau:
+Spring addresses these two needs at two separate layers:
 
-- **Spring ApplicationContext** là container cấu hình và quản lý bean của ứng dụng. Nó cung cấp các dịch vụ dùng chung như service, repository, gateway, validator và các thành phần hạ tầng.
-- **Context của flow** là trạng thái runtime của một lần thực thi flow. Nó giữ dữ liệu và tiến trình của một hành trình cụ thể, ví dụ bản nháp đơn hàng, lựa chọn hiện tại, dữ liệu biểu mẫu và trạng thái đang hoạt động.
+- **Spring ApplicationContext** is the container that configures and manages application beans. It supplies shared components such as services, repositories, gateways, validators, and infrastructure beans.
+- **Flow context** is the runtime state of a single flow execution. It holds the data and progress of one specific journey, such as an order draft, current selections, form inputs, and active state.
 
-Trong module **SPRING_WEB_FLOW**, mục tiêu là mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow. Việc phân định context giúp mỗi flow giữ đúng dữ liệu của nó, còn logic nghiệp vụ vẫn được cung cấp qua các bean dùng chung. Đây là nền tảng để tích hợp Spring MVC, binding và validation biểu mẫu, quản lý phiên, kiểm thử cũng như phục hồi khi luồng gặp lỗi.
+In the **SPRING_WEB_FLOW** module, the goal is to model multi-step web journeys using states, events, transitions, and subflows. Separating these contexts ensures each flow retains its own state while business logic is delivered through shared beans. This forms the foundation for Spring MVC integration, form binding and validation, session management, testing, and flow error recovery.
 
-Một quy tắc dễ nhớ: **ApplicationContext quản lý các thành phần của ứng dụng; flow context quản lý dữ liệu và tiến trình của một lần chạy flow.** Không nên dùng một bean singleton để lưu dữ liệu nhập của từng người dùng.
+An easy rule of thumb: **ApplicationContext manages application components; flow context manages the data and progress of a single flow run.** Never use a singleton bean to store per-user input data.
 
-## 2. Spring ApplicationContext: container dùng chung
+## 2. Spring ApplicationContext: The Shared Container
 
-### 2.1. Vai trò và vòng đời
+### 2.1. Role and Lifecycle
 
-`ApplicationContext` là container trung tâm của Spring. Khi ứng dụng khởi động, container đọc cấu hình, tạo hoặc đăng ký bean, tiêm các dependency và quản lý vòng đời của chúng. Các flow có thể gọi những bean này thông qua cơ chế biểu thức và tích hợp của Spring Web Flow.
+`ApplicationContext` is Spring's central container. When the application starts, the container reads configuration, creates or registers beans, injects dependencies, and manages their lifecycles. Flows can invoke these beans via Spring Web Flow's expression and integration mechanisms.
 
-Ví dụ, một ứng dụng đặt hàng có thể có các bean:
+For example, an ordering application may contain beans such as:
 
-- `orderService`: thực hiện quy tắc tạo, tính giá và xác nhận đơn hàng.
-- `inventoryService`: kiểm tra tồn kho.
-- `orderRepository`: đọc và ghi dữ liệu đơn hàng.
-- `addressValidator`: kiểm tra địa chỉ giao hàng.
-- `paymentGateway`: tích hợp với hệ thống thanh toán.
+- `orderService`: executes rules for creating, pricing, and confirming orders.
+- `inventoryService`: checks stock availability.
+- `orderRepository`: reads and writes order data.
+- `addressValidator`: validates shipping addresses.
+- `paymentGateway`: integrates with the payment provider.
 
-Các bean trên thường thuộc phạm vi singleton mặc định của Spring. Singleton có nghĩa là một instance cho một bean definition trong một `ApplicationContext`. Nó không có nghĩa là một instance duy nhất cho toàn bộ JVM: nếu ứng dụng tạo hai container độc lập, mỗi container có thể có instance riêng.
+These beans usually live in Spring's default singleton scope. Singleton means one instance per bean definition within a single `ApplicationContext`. It does not mean one instance across the entire JVM: if an application creates two independent containers, each container can have its own instance.
 
-Bean singleton được chia sẻ giữa các request và flow truy cập cùng container. Vì vậy, bean dịch vụ thường nên giữ dependency và cấu hình ổn định, còn dữ liệu thay đổi theo người dùng nên được truyền qua tham số hoặc lưu trong kho trạng thái phù hợp.
+Singleton beans are shared across requests and flows accessing the same container. Therefore, service beans should hold stable dependencies and configuration, while per-user data should be passed via parameters or stored in the appropriate state store.
 
-Ví dụ về một dịch vụ không giữ dữ liệu của từng flow trong field:
+Example of a service that does not store per-flow data in fields:
 
 ~~~java
 @Service
@@ -44,111 +44,111 @@ public class OrderService {
     }
 
     public Quote calculateQuote(OrderDraft draft) {
-        // Tính toán từ dữ liệu được truyền vào.
+        // Compute from the supplied input data.
         return new Quote();
     }
 }
 ~~~
 
-`OrderService` có thể được nhiều flow gọi đồng thời. Mỗi lần gọi nhận bản nháp tương ứng qua tham số. Không nên thêm field như `private OrderDraft currentDraft;` vào service singleton rồi gán bản nháp hiện tại vào đó. Hai request có thể ghi đè dữ liệu của nhau, dẫn đến rò rỉ hoặc nhầm lẫn dữ liệu giữa người dùng.
+`OrderService` can be invoked by many flows concurrently. Each call receives its own draft via method parameters. Never add a field like `private OrderDraft currentDraft;` to a singleton service and store the active draft there. Concurrent requests will overwrite one another's data, causing data leaks or cross-user corruption.
 
-### 2.2. Quan hệ root và child WebApplicationContext
+### 2.2. Root and Child WebApplicationContext Relationship
 
-Trong ứng dụng Spring MVC truyền thống, cấu hình web có thể tạo một cây `WebApplicationContext`:
+In a traditional Spring MVC application, web configuration may construct a `WebApplicationContext` hierarchy:
 
-- **Root WebApplicationContext** thường chứa service, repository, cấu hình dữ liệu và các thành phần dùng chung.
-- **Child WebApplicationContext** do `DispatcherServlet` quản lý, thường chứa controller, view resolver và cấu hình MVC của servlet đó.
+- **Root WebApplicationContext** typically holds services, repositories, data configuration, and shared components.
+- **Child WebApplicationContext**, managed by `DispatcherServlet`, typically holds controllers, view resolvers, and that servlet's MVC configuration.
 
-Child context nhìn thấy bean ở parent context. Chiều ngược lại không đúng: root context không tự nhìn thấy bean chỉ được khai báo trong child context. Nếu có nhiều `DispatcherServlet`, mỗi servlet có thể có child context riêng nhưng cùng kế thừa root context.
+A child context can see beans in its parent context. The reverse is not true: the root context cannot automatically see beans declared only in a child context. When multiple `DispatcherServlet`s exist, each servlet can have its own child context while sharing the same root context.
 
-Cách bố trí này giúp các dịch vụ nghiệp vụ được chia sẻ, trong khi cấu hình trình bày và định tuyến có thể riêng theo servlet. Với Spring Web Flow, cần bảo đảm các thành phần tích hợp như flow handler mapping, flow handler adapter và cấu hình đăng ký flow nằm trong context mà `DispatcherServlet` xử lý request có thể truy cập.
+This arrangement lets business services be shared while presentation and routing settings remain per-servlet. With Spring Web Flow, ensure integration beans such as the flow handler mapping, flow handler adapter, and flow registry configuration live in a context accessible to the `DispatcherServlet` handling those requests.
 
-Không bắt buộc mọi dự án phải có đúng hai context. Một ứng dụng nhỏ có thể dùng cấu hình đơn giản hơn. Điều quan trọng là hiểu bean được đăng ký ở container nào và thành phần nào cần truy cập bean đó.
+Not every project must have exactly two contexts. Smaller applications may use a simpler single-context layout. What matters is knowing which container registers each bean and which components need to see it.
 
-### 2.3. Những gì nên và không nên đặt ở ApplicationContext
+### 2.3. What Belongs and Does Not Belong in ApplicationContext
 
-| Nên đặt trong ApplicationContext | Không nên dùng ApplicationContext để giữ |
+| Put in ApplicationContext | Do Not Use ApplicationContext to Hold |
 | --- | --- |
-| Service, repository, client tích hợp | Bản nháp biểu mẫu của một người dùng |
-| Cấu hình, serializer, mapper | Bước hiện tại của một flow |
-| Validator dùng chung, policy dùng chung | Lựa chọn tạm thời trong một wizard |
-| Thành phần hạ tầng an toàn khi dùng đồng thời | Biến mutable đại diện cho người dùng hiện tại |
+| Services, repositories, integration clients | One user's form draft |
+| Configuration, serializers, mappers | Current step of a flow |
+| Shared validators, shared policies | Temporary selections inside a wizard |
+| Concurrency-safe infrastructure components | Mutable fields representing the current user |
 
-Singleton không đồng nghĩa với bất biến tuyệt đối. Một bean có thể sử dụng cache hoặc trạng thái kỹ thuật nếu cơ chế đó được thiết kế an toàn khi truy cập đồng thời. Tuy nhiên, dữ liệu nghiệp vụ riêng của một lần chạy flow không thuộc trách nhiệm của bean singleton.
+Singleton does not mean strictly immutable. A bean may maintain caches or technical state if designed to be thread-safe under concurrent access. However, business data specific to a single flow execution does not belong on a singleton bean.
 
-## 3. Context runtime của Spring Web Flow
+## 3. Spring Web Flow Runtime Context
 
-### 3.1. Flow definition và flow execution
+### 3.1. Flow Definition vs. Flow Execution
 
-Cần phân biệt hai khái niệm:
+Distinguish two concepts:
 
-- **Flow definition** mô tả cấu trúc của hành trình: các state, event, transition, action, view-state và subflow. Định nghĩa thường được đăng ký trong `FlowRegistry` và được `FlowExecutor` sử dụng.
-- **Flow execution** là một lần chạy cụ thể của flow definition. Nó có state hiện tại và dữ liệu runtime của chính lần chạy đó.
+- **Flow definition** describes the structure of a journey: states, events, transitions, actions, view-states, and subflows. Definitions are typically registered in `FlowRegistry` and used by `FlowExecutor`.
+- **Flow execution** is a concrete run of a flow definition. It holds the current state and runtime data for that specific run.
 
-Một flow definition có thể được dùng để tạo nhiều flow execution. Ví dụ, định nghĩa `checkout` được nhiều khách hàng sử dụng đồng thời. Mỗi lần khách hàng bắt đầu checkout tạo một execution riêng, vì vậy bản nháp và tiến trình của khách hàng A không được trộn với khách hàng B.
+One flow definition can spawn many flow executions. For example, the `checkout` definition is used by many customers concurrently. Each time a customer starts checkout, a separate execution is created, ensuring Customer A's draft and progress never mix with Customer B's.
 
-Ở mỗi request, Spring Web Flow tạo hoặc khôi phục ngữ cảnh xử lý request. `RequestContext` cung cấp thông tin về flow execution hiện tại, event đang được xử lý, external context và các scope mà flow có thể truy cập. Đây là context của lần xử lý request trong Web Flow, không phải Spring `ApplicationContext`.
+On every request, Spring Web Flow creates or restores a request-processing context. `RequestContext` exposes information about the active flow execution, the event being processed, the external context, and the scopes accessible to the flow. This is Web Flow's per-request processing context, not Spring's `ApplicationContext`.
 
-Có thể hình dung quan hệ như sau:
+You can visualize the relationship as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Spring ApplicationContext"] --> B["Bean dùng chung: OrderService"]
-    A --> C["FlowRegistry và FlowExecutor"]
+    A["Spring ApplicationContext"] --> B["Shared bean: OrderService"]
+    A --> C["FlowRegistry and FlowExecutor"]
     C --> D["Flow definition: checkout"]
-    D --> E["Flow execution của khách hàng A"]
-    D --> F["Flow execution của khách hàng B"]
-    E --> G["RequestContext của request A"]
-    F --> H["RequestContext của request B"]
-    G --> I["Scope và state của flow A"]
-    H --> J["Scope và state của flow B"]
+    D --> E["Customer A flow execution"]
+    D --> F["Customer B flow execution"]
+    E --> G["RequestContext for request A"]
+    F --> H["RequestContext for request B"]
+    G --> I["Scopes and state of flow A"]
+    H --> J["Scopes and state of flow B"]
 ~~~
 
-Hai execution có thể gọi cùng `OrderService`, nhưng mỗi execution sở hữu trạng thái flow riêng. Đây là cách kết hợp cấu hình và dịch vụ dùng chung với trạng thái riêng cho từng hành trình.
+Both executions can call the same `OrderService`, yet each owns its own flow state. This is how shared services and configuration combine with isolated per-journey state.
 
-### 3.2. Các scope của Spring Web Flow
+### 3.2. Spring Web Flow Scopes
 
-Spring Web Flow cung cấp nhiều scope để xác định dữ liệu tồn tại trong bao lâu. Chọn scope dựa trên vòng đời nghiệp vụ của dữ liệu, không dựa trên việc biến đó tiện truy cập ở đâu.
+Spring Web Flow provides multiple scopes to control how long data lives. Choose a scope based on the business lifetime of the data, not merely where it feels convenient to access.
 
-| Scope | Vòng đời | Ví dụ phù hợp |
+| Scope | Lifetime | Appropriate Example |
 | --- | --- | --- |
-| `requestScope` | Trong một HTTP request đang xử lý | Giá trị tạm chỉ cần cho request hiện tại |
-| `flashScope` | Chuyển tiếp ngắn qua một transition tới view-state kế tiếp | Thông báo “đã lưu thành công” |
-| `viewScope` | Trong thời gian flow ở cùng một view-state | Dữ liệu phụ trợ chỉ phục vụ màn hình hiện tại |
-| `flowScope` | Từ khi flow bắt đầu đến khi flow kết thúc | Bản nháp đơn hàng trong một flow checkout |
-| `conversationScope` | Trong thời gian conversation cấp cao nhất tồn tại; có thể dùng chung giữa flow cha và subflow | Mã tham chiếu hoặc dữ liệu cần được chia sẻ giữa các bước/subflow trong cùng hành trình |
+| `requestScope` | During a single HTTP request being processed | Temporary value needed only for the current request |
+| `flashScope` | Briefly across a transition into the next view-state | "Saved successfully" notification |
+| `viewScope` | While the flow remains in the same view-state | Auxiliary data supporting only the current screen |
+| `flowScope` | From when the flow starts until the flow ends | Order draft inside a checkout flow |
+| `conversationScope` | For the lifetime of the top-level conversation; shared across parent flow and subflows | Reference ID or data shared across steps/subflows of the same journey |
 
-`flowScope` là lựa chọn thường gặp cho dữ liệu nghiệp vụ tạm thời thuộc về một flow. Dữ liệu trong scope này được giữ qua các transition của flow, nhưng được giải phóng khi flow kết thúc.
+`flowScope` is the usual choice for temporary business data belonging to one flow. Data in this scope survives transitions within that flow and is released when the flow ends.
 
-`conversationScope` có phạm vi rộng hơn `flowScope`. Khi flow cha gọi subflow, subflow có flow scope riêng nhưng có thể truy cập conversation scope chung của conversation đó. Khi flow cấp cao nhất kết thúc, conversation kết thúc và dữ liệu thuộc conversation scope không còn cần thiết.
+`conversationScope` has a broader lifetime than `flowScope`. When a parent flow invokes a subflow, the subflow has its own `flowScope` yet can access the shared `conversationScope` of that conversation. When the top-level flow terminates, the conversation ends and conversation-scoped data is no longer needed.
 
-`flashScope` chỉ phù hợp cho dữ liệu chuyển tiếp ngắn. Không nên lưu một đối tượng nghiệp vụ quan trọng ở đó với kỳ vọng nó tồn tại xuyên suốt toàn bộ flow. Tương tự, `requestScope` không thích hợp để giữ dữ liệu qua nhiều bước vì mỗi lần người dùng gửi event có thể là một request khác.
+`flashScope` is suited only for short-lived transitional data. Never store an important business object there expecting it to survive the entire flow. Similarly, `requestScope` is unsuitable for multi-step data because each user event can arrive in a separate request.
 
-### 3.3. Sơ đồ vòng đời scope
+### 3.3. Scope Lifecycle Diagram
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request bắt đầu"] --> B["requestScope"]
-    B --> C["Xử lý event trong flow"]
+    A["HTTP request begins"] --> B["requestScope"]
+    B --> C["Process event in flow"]
     C --> D["Transition"]
-    D --> E["flashScope chuyển thông tin ngắn hạn"]
-    E --> F["View-state kế tiếp"]
-    F --> G["viewScope của view-state"]
-    C --> H["flowScope tồn tại qua các state"]
-    H --> I["Flow kết thúc"]
-    I --> J["flowScope được kết thúc"]
-    H --> K["conversationScope tồn tại trong conversation"]
-    K --> L["Flow cấp cao nhất kết thúc"]
-    L --> M["conversationScope được kết thúc"]
+    D --> E["flashScope carries short-lived info"]
+    E --> F["Next view-state"]
+    F --> G["viewScope for the view-state"]
+    C --> H["flowScope persists across states"]
+    H --> I["Flow ends"]
+    I --> J["flowScope is terminated"]
+    H --> K["conversationScope persists across conversation"]
+    K --> L["Top-level flow ends"]
+    L --> M["conversationScope is terminated"]
 ~~~
 
-Sơ đồ nhấn mạnh vòng đời tương đối. Một request có thể khôi phục execution đã tồn tại, xử lý event và kết thúc trong khi flow vẫn tiếp tục. Vì thế, request kết thúc không đồng nghĩa với flow kết thúc.
+This diagram emphasizes relative lifetimes. A single request may resume an existing execution, process an event, and finish while the flow itself continues. Thus, the end of a request does not mean the end of a flow.
 
-## 4. Cách ApplicationContext và flow scope phối hợp
+## 4. How ApplicationContext and Flow Scope Work Together
 
-Giả sử flow checkout có các bước nhập thông tin giao hàng, xem báo giá và xác nhận đơn hàng. Dịch vụ tạo bản nháp là bean dùng chung; bản nháp được tạo ra thuộc về flow execution hiện tại.
+Suppose a checkout flow has steps for entering shipping details, viewing a quote, and confirming the order. The service creating the draft is a shared bean; the resulting draft belongs to the active flow execution.
 
-Ví dụ flow XML minh họa:
+Illustrative flow XML:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -174,125 +174,124 @@ Ví dụ flow XML minh họa:
 </flow>
 ~~~
 
-Đây là ví dụ rút gọn để thể hiện ranh giới trách nhiệm; tên bean, dữ liệu đầu vào và view phải được điều chỉnh theo ứng dụng thực tế. `orderService` là bean do Spring quản lý và có thể được flow gọi. Kết quả `createDraft` được đặt vào `flowScope.orderDraft`, tức là bản nháp của execution hiện tại.
+This is a condensed example to highlight the boundary of responsibilities; bean names, inputs, and views must be adapted to your real application. `orderService` is a Spring-managed bean callable by the flow. The return value of `createDraft` is stored in `flowScope.orderDraft`, meaning the draft belongs to the current execution.
 
-Khi một người dùng khác chạy cùng flow definition, Web Flow tạo execution khác và có `flowScope.orderDraft` riêng. Hai execution vẫn có thể dùng cùng một bean `orderService`.
+When another user runs the same flow definition, Web Flow creates another execution with its own `flowScope.orderDraft`. Both executions still share the same `orderService` bean.
 
-Trong dự án thực tế, nên để service thực hiện quy tắc nghiệp vụ và truy cập dữ liệu bền vững. Flow định tuyến hành trình và điều phối lời gọi service. Tránh đưa toàn bộ quy tắc tính giá, kiểm tra quyền hoặc cập nhật cơ sở dữ liệu vào biểu thức điều hướng trong flow XML.
+In real projects, let services handle business rules and durable data access. Let the flow route the journey and orchestrate service calls. Avoid embedding pricing logic, authorization rules, or database updates directly inside navigation expressions in flow XML.
 
-## 5. Phân chia dữ liệu giữa flow cha và subflow
+## 5. Partitioning Data Between Parent Flow and Subflow
 
-Subflow giúp tách một phần hành trình có thể tái sử dụng, ví dụ flow chọn địa chỉ giao hàng hoặc flow xác nhận danh tính. Khi flow cha gọi subflow:
+Subflows extract reusable sub-journeys, such as selecting a shipping address or verifying identity. When a parent flow invokes a subflow:
 
-- Flow cha tiếp tục có flow scope của chính nó.
-- Subflow có flow scope riêng trong thời gian nó chạy.
-- Các flow trong cùng conversation có thể chia sẻ `conversationScope`.
-- Khi subflow kết thúc, quyền điều khiển quay lại flow cha; dữ liệu chỉ thuộc flow scope của subflow không nên được xem là dữ liệu lâu dài của flow cha.
+- The parent flow retains its own flow scope.
+- The subflow gets its own flow scope while it runs.
+- Flows within the same conversation can share `conversationScope`.
+- When the subflow finishes, control returns to the parent flow; data residing solely in the subflow's flow scope should not be treated as long-lived parent data.
 
-Hãy chọn cách trao đổi dữ liệu một cách rõ ràng. Dữ liệu đầu vào cho subflow có thể được truyền qua input mapping; kết quả trả về nên được ánh xạ qua output mapping hoặc cơ chế kết thúc subflow. Nếu dữ liệu cần được chia sẻ xuyên suốt conversation, dùng conversation scope có chủ đích.
+Make data exchange explicit. Subflow inputs can be passed via input mapping; return values should be returned via output mapping or subflow end-state outputs. If data truly needs to be shared throughout the conversation, use `conversationScope` intentionally.
 
-Ví dụ về quyết định phạm vi:
+Scope decision examples:
 
-| Dữ liệu | Vị trí phù hợp | Lý do |
+| Data | Appropriate Location | Reason |
 | --- | --- | --- |
-| Bản nháp checkout đang chỉnh sửa | `flowScope` của checkout | Chỉ thuộc hành trình checkout hiện tại |
-| Kết quả tạm của subflow chọn địa chỉ | Output mapping về flow cha hoặc scope phù hợp | Flow cha cần nhận kết quả sau khi subflow kết thúc |
-| Mã tham chiếu được dùng ở flow cha và subflow | `conversationScope` nếu đúng vòng đời | Hai flow trong cùng conversation cùng cần giá trị |
-| Danh sách tỉnh/thành dùng chung | Service/cache hoặc dữ liệu ứng dụng | Không phụ thuộc một lần chạy flow |
+| Checkout draft being edited | `flowScope` of checkout | Belongs only to the active checkout journey |
+| Temporary result from address-selection subflow | Output mapping back to parent flow or suitable scope | Parent flow needs the result after the subflow finishes |
+| Reference ID used across parent flow and subflow | `conversationScope` if lifecycle matches | Both flows in the same conversation need the value |
+| Shared list of provinces/cities | Service/cache or application data | Independent of any single flow run |
 
-Không nên dùng `conversationScope` chỉ vì muốn dữ liệu “sống lâu hơn”. Nếu dữ liệu là hồ sơ hoặc đơn hàng đã được xác nhận, nguồn sự thật nên là cơ sở dữ liệu hoặc dịch vụ nghiệp vụ. Scope của flow phù hợp với trạng thái điều phối tạm thời, không thay thế kho dữ liệu bền vững.
+Do not reach for `conversationScope` just because you want data to "live longer." Once data becomes a confirmed record or order, the source of truth should be the database or a business service. Flow scopes fit temporary orchestration state, not durable persistence.
 
-## 6. Context, HTTP session và lưu trạng thái flow
+## 6. Context, HTTP Session, and Flow State Persistence
 
-Một flow thường đi qua nhiều HTTP request. Khi người dùng chuyển từ màn hình này sang màn hình khác, Web Flow cần xác định execution nào đang tiếp tục và khôi phục trạng thái tương ứng. `FlowExecutor` phối hợp với repository của flow execution để quản lý việc bắt đầu, tiếp tục và kết thúc execution. Request tiếp tục flow thường mang thông tin định danh execution để hệ thống tìm đúng trạng thái.
+A flow typically spans multiple HTTP requests. As users move from screen to screen, Web Flow must identify which execution is continuing and restore its state. `FlowExecutor` coordinates with the flow execution repository to manage starting, resuming, and ending executions. Continuation requests typically carry an execution identifier so the system locates the right state.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-1. **HTTP session** là phiên phía máy chủ gắn với người dùng/trình duyệt theo cơ chế web.
-2. **Flow execution** là một lần chạy cụ thể của flow, có thể tồn tại qua nhiều request.
-3. **Conversation scope** là vùng dữ liệu thuộc một conversation của Web Flow, có thể bao gồm flow cha và các subflow.
+1. **HTTP session** is the server-side web session tied to a user/browser.
+2. **Flow execution** is a specific run of a flow, potentially spanning multiple requests.
+3. **Conversation scope** is the data region belonging to a Web Flow conversation, which may span a parent flow and subflows.
 
-Một HTTP session có thể chứa hoặc quản lý nhiều flow execution. Vì vậy, session scope của Spring và conversation scope của Web Flow không thể thay thế cho nhau. Một người dùng có thể mở nhiều tab, mỗi tab tiếp tục một execution khác nhau. Nếu đặt bản nháp hiện tại vào một bean session dùng chung, các tab có thể ghi đè dữ liệu của nhau.
+One HTTP session can hold or manage multiple flow executions. Consequently, Spring's session scope and Web Flow's conversation scope are not interchangeable. A user may open multiple tabs, each continuing a different execution. Placing the active draft in a shared session bean lets tabs overwrite each other's data.
 
-Cơ chế lưu snapshot, repository và giới hạn số execution được giữ phụ thuộc cấu hình và phiên bản Web Flow. Khi triển khai, cần kiểm tra cấu hình repository đang dùng, chính sách hết hạn session, giới hạn tài nguyên và hành vi khi execution key không còn hợp lệ. Không nên giả định flow state tồn tại vô thời hạn.
+Snapshot storage, repository implementation, and limits on retained executions depend on configuration and Web Flow version. During deployment, check the configured repository, session timeout policy, resource limits, and behavior when an execution key is no longer valid. Never assume flow state lives indefinitely.
 
-Cũng cần cân nhắc nội dung được lưu trong flow state. Chỉ giữ dữ liệu tối thiểu cần thiết để tiếp tục hành trình. Không đưa mật khẩu, token bí mật hoặc thông tin xác thực nhạy cảm vào scope có thể được lưu hoặc tuần tự hóa. Dữ liệu lớn nên được lưu ở kho dữ liệu phù hợp và tham chiếu bằng ID.
+Also consider what goes into flow state. Keep only the minimum data needed to continue the journey. Never place passwords, secret tokens, or sensitive credentials into scopes that may be stored or serialized. Large payloads should live in an appropriate store and be referenced by ID.
 
-## 7. Tích hợp với Spring MVC và vị trí đăng ký bean
+## 7. Integration with Spring MVC and Bean Placement
 
-Trong ứng dụng Spring MVC, request đi vào `DispatcherServlet`. Các thành phần tích hợp Web Flow giúp định tuyến request đến flow tương ứng và chuyển event đến execution đang hoạt động. Ở mức cấu hình, thường cần quan tâm:
+In a Spring MVC application, requests enter `DispatcherServlet`. Web Flow integration components route flow requests to the matching flow and pass events to the active execution. At configuration level, pay attention to:
 
-- `FlowRegistry`: nơi đăng ký và tìm flow definition.
-- `FlowExecutor`: điều phối bắt đầu, tiếp tục và kết thúc flow execution.
-- Flow handler mapping: xác định request nào thuộc flow.
-- Flow handler adapter: kết nối request của Spring MVC với flow executor.
+- `FlowRegistry`: registers and locates flow definitions.
+- `FlowExecutor`: coordinates launching, resuming, and ending flow executions.
+- Flow handler mapping: determines which requests belong to a flow.
+- Flow handler adapter: bridges Spring MVC requests to the flow executor.
 
-Các thành phần này phải được cấu hình nhất quán và có thể truy cập từ luồng xử lý MVC. Các service nghiệp vụ dùng chung thường nằm trong root context; cấu hình MVC và thành phần web có thể nằm trong child context. Nếu flow không tìm thấy một bean, hãy kiểm tra bean đó được đăng ký ở context nào và context xử lý flow có nhìn thấy nó hay không.
+These components must be configured consistently and be visible to MVC request processing. Shared business services normally live in the root context; MVC configuration and web components can live in the child context. If a flow cannot locate a bean, check which context registered it and whether the context executing the flow can see it.
 
-Không nên khắc phục lỗi bean visibility bằng cách tạo một bản sao service tùy tiện trong từng flow. Trước hết hãy kiểm tra cây context, component scan và cấu hình dependency injection. Việc tạo nhiều instance có thể dẫn đến cấu hình không nhất quán hoặc nhiều kết nối tài nguyên ngoài ý muốn.
+Do not work around bean visibility bugs by creating ad-hoc copies of a service inside individual flows. First inspect the context hierarchy, component scanning, and dependency injection configuration. Multiple instances can lead to inconsistent settings or unintended extra resource connections.
 
-## 8. Kiểm thử ranh giới context và scope
+## 8. Testing Context and Scope Boundaries
 
-Kiểm thử nên chứng minh cả hai mặt: dịch vụ dùng chung hoạt động đúng và dữ liệu của từng execution được cô lập.
+Tests should prove both sides: shared services behave properly and per-execution data remains isolated.
 
-### 8.1. Kiểm thử bean dùng chung
+### 8.1. Testing Shared Beans
 
-- Khởi tạo application context và xác nhận các service cần thiết được đăng ký.
-- Xác nhận flow có thể gọi bean nghiệp vụ theo tên/biểu thức đã cấu hình.
-- Kiểm tra service không giữ dữ liệu của request trước trong field mutable.
-- Nếu có root và child context, kiểm tra child truy cập được bean ở root và cấu hình không phụ thuộc chiều truy cập ngược.
+- Start the application context and confirm required services are registered.
+- Verify flows can invoke business beans by the configured names/expressions.
+- Verify services do not retain prior request data in mutable fields.
+- If root and child contexts are used, verify the child accesses root beans and the configuration does not depend on reverse visibility.
 
-### 8.2. Kiểm thử nhiều flow execution
+### 8.2. Testing Multiple Flow Executions
 
-Tạo hai execution từ cùng một flow definition. Gán dữ liệu khác nhau vào flow scope của từng execution, thực hiện transition và xác nhận dữ liệu không bị trộn. Một tình huống hữu ích là hai bản nháp đơn hàng có customer ID khác nhau: sau khi cả hai cùng đi qua bước review, mỗi execution phải hiển thị đúng bản nháp của nó.
+Create two executions from the same flow definition. Populate different data into each execution's flow scope, execute transitions, and assert that data never leaks across executions. A practical case is two order drafts with different customer IDs: after both pass through the review step, each execution must display its own draft.
 
-### 8.3. Kiểm thử subflow và kết thúc flow
+### 8.3. Testing Subflows and Flow Termination
 
-- Kiểm tra flow cha truyền đúng input cho subflow.
-- Kiểm tra subflow trả đúng output cho flow cha.
-- Kiểm tra dữ liệu trong flow scope của subflow không bị coi là dữ liệu sống lâu sau khi subflow kết thúc.
-- Kiểm tra dữ liệu conversation scope còn dùng được trong flow cha khi conversation vẫn tiếp tục.
-- Kiểm tra kết thúc flow cấp cao nhất giải phóng trạng thái tạm theo vòng đời dự kiến.
+- Verify the parent flow passes the right inputs to the subflow.
+- Verify the subflow returns the right outputs to the parent flow.
+- Verify data in the subflow's flow scope does not linger after the subflow ends.
+- Verify `conversationScope` data remains usable in the parent flow while the conversation continues.
+- Verify ending the top-level flow releases temporary state per the expected lifecycle.
 
-Có thể dùng bộ hỗ trợ kiểm thử Spring Web Flow để chạy flow với external context giả lập, gửi event và kiểm tra state/scope. Với tích hợp HTTP thực tế, bổ sung kiểm thử Spring MVC để xác nhận handler mapping, adapter, session và view hoạt động cùng nhau.
+You can use Spring Web Flow's test support to run flows with a mock external context, send events, and inspect states/scopes. For real HTTP integration, add Spring MVC tests verifying that handler mapping, adapter, session, and views work together.
 
-## 9. Lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Hai người dùng nhìn thấy cùng dữ liệu biểu mẫu | Lưu dữ liệu theo người dùng trong field của singleton | Đưa dữ liệu vào flow scope của execution tương ứng |
-| Hai tab ghi đè bản nháp của nhau | Dùng một session attribute làm trạng thái duy nhất | Mỗi tab tiếp tục execution riêng; dùng flow scope |
-| Subflow không đọc được dữ liệu cần thiết | Chưa truyền input hoặc chọn scope sai | Khai báo input/output mapping hoặc dùng conversation scope đúng mục đích |
-| Bean nghiệp vụ không được tìm thấy | Bean nằm trong context không được flow/MVC context nhìn thấy | Kiểm tra root-child hierarchy và vị trí đăng ký bean |
-| Dữ liệu biến mất sau một transition | Đặt dữ liệu ở request hoặc flash scope trong khi cần sống lâu hơn | Chuyển sang view, flow hoặc conversation scope theo vòng đời |
-| Dữ liệu tạm vẫn tồn tại sau khi hành trình hoàn tất | Dùng scope quá rộng hoặc không kết thúc flow đúng cách | Chọn scope hẹp nhất đáp ứng nghiệp vụ và kết thúc flow đúng thời điểm |
-| Flow không tiếp tục được sau khi session hết hạn | Execution state hoặc key không còn khả dụng | Xử lý trường hợp execution hết hạn bằng thông báo và đường bắt đầu lại an toàn |
+| Two users see the same form data | Per-user data stored in a singleton field | Move data into the corresponding execution's flow scope |
+| Two tabs overwrite each other's draft | Single session attribute holds all state | Let each tab continue its own execution; use flow scope |
+| Subflow cannot read required data | Missing input mapping or wrong scope choice | Declare input/output mappings or use `conversationScope` deliberately |
+| Business bean cannot be found | Bean lives in a context invisible to the flow/MVC context | Check root-child hierarchy and bean registration |
+| Data vanishes after one transition | Placed in request or flash scope when longer lifetime is needed | Move to view, flow, or conversation scope matching lifetime |
+| Temporary data persists after journey completes | Overly broad scope or flow never ended properly | Choose the narrowest scope fitting business needs and end the flow on time |
+| Flow cannot resume after session expires | Execution state or key is no longer available | Handle expired executions with clear messaging and a safe restart path |
 
-Khi điều tra lỗi, hãy lần lượt xác định: bean thuộc `ApplicationContext` nào, request đang tiếp tục execution nào, dữ liệu được ghi vào scope nào và vòng đời scope đó đã kết thúc hay chưa. Bốn câu hỏi này thường thu hẹp được nguyên nhân.
+When investigating bugs, check in order: which `ApplicationContext` owns the bean, which execution the request resumes, which scope holds the data, and whether that scope's lifecycle has already ended. These four questions usually narrow down the root cause quickly.
 
-## 10. Quy trình chọn context cho một dữ liệu mới
+## 10. Process for Choosing the Right Context for New Data
 
-Khi thêm một biến hoặc thành phần vào flow, có thể đi theo quy trình sau:
+When adding a new variable or component to a flow, follow this checklist:
 
-1. **Xác định bản chất dữ liệu.** Đây là dịch vụ/cấu hình dùng chung, dữ liệu tạm của một hành trình, hay dữ liệu bền vững của nghiệp vụ?
-2. **Xác định người sở hữu.** Dữ liệu thuộc toàn ứng dụng, một flow execution, một conversation hay một request?
-3. **Xác định vòng đời cần thiết.** Nó cần tồn tại trong một request, một view-state, toàn bộ flow hay qua flow cha và subflow?
-4. **Chọn nơi lưu.** Bean dùng chung thuộc ApplicationContext; trạng thái điều phối tạm thuộc scope Web Flow; dữ liệu nghiệp vụ lâu dài thuộc kho dữ liệu.
-5. **Kiểm tra truy cập đồng thời.** Nếu bean dùng chung, bảo đảm không có trạng thái người dùng mutable bị chia sẻ ngoài ý muốn.
-6. **Viết kiểm thử cô lập.** Chạy ít nhất hai execution độc lập và kiểm tra transition, subflow, kết thúc flow.
+1. **Identify the nature of the data.** Is it a shared service/configuration, temporary journey data, or durable business data?
+2. **Identify the owner.** Does it belong to the whole application, a flow execution, a conversation, or a single request?
+3. **Determine the required lifetime.** Must it survive one request, one view-state, the whole flow, or across parent flow and subflows?
+4. **Choose storage.** Shared beans live in `ApplicationContext`; temporary orchestration state lives in Web Flow scopes; durable business data lives in a persistent store.
+5. **Check concurrency.** For shared beans, verify no mutable per-user state is inadvertently shared.
+6. **Write isolation tests.** Run at least two independent executions and verify transitions, subflows, and flow termination.
 
-Ví dụ: `OrderService` là bean singleton trong ApplicationContext; `orderDraft` thuộc `flowScope`; kết quả chọn địa chỉ từ subflow được trả về flow cha; đơn hàng đã xác nhận được lưu qua repository. Cách phân chia này làm rõ ai sở hữu dữ liệu và thời điểm dữ liệu cần được giải phóng.
+For example: `OrderService` is a singleton bean in `ApplicationContext`; `orderDraft` lives in `flowScope`; the address selection from a subflow returns to the parent flow; the confirmed order is persisted via a repository. This separation makes data ownership and cleanup timing crystal clear.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-Trước khi hoàn thành cấu hình, hãy tự trả lời các câu hỏi sau:
+Before finalizing configuration, answer these questions:
 
-- Một bean singleton trong ApplicationContext có thể được nhiều flow execution gọi đồng thời không? Có. Vì vậy, bean không được dùng field mutable để giữ dữ liệu riêng của một execution.
-- Hai flow execution từ cùng một flow definition có dùng chung `flowScope` không? Không. Mỗi execution có trạng thái flow riêng.
-- Subflow có thể chia sẻ dữ liệu với flow cha bằng cách nào? Truyền input/output một cách tường minh hoặc dùng `conversationScope` khi dữ liệu thực sự thuộc cùng conversation.
-- Dữ liệu chỉ cần trong request hiện tại nên nằm ở đâu? `requestScope`.
-- Dữ liệu cần qua nhiều state của cùng flow nên nằm ở đâu? Thường là `flowScope`.
-- `ApplicationContext` có thay thế cơ sở dữ liệu cho đơn hàng đã xác nhận không? Không. ApplicationContext quản lý bean; dữ liệu nghiệp vụ bền vững cần được lưu qua repository hoặc dịch vụ dữ liệu.
+- Can a singleton bean in `ApplicationContext` be called by multiple flow executions concurrently? Yes. Therefore, beans must never use mutable fields to hold data belonging to a single execution.
+- Do two flow executions of the same flow definition share `flowScope`? No. Each execution has its own flow state.
+- How can a subflow share data with its parent flow? Pass explicit inputs/outputs, or use `conversationScope` when the data genuinely belongs to the same conversation.
+- Where should data needed only for the current request live? `requestScope`.
+- Where should data needed across multiple states of the same flow live? Usually `flowScope`.
+- Does `ApplicationContext` replace a database for confirmed orders? No. `ApplicationContext` manages beans; durable business data must be saved through repositories or data services.
 
-Khi ranh giới này rõ ràng, Spring Web Flow có thể đảm nhiệm việc điều phối state và transition, trong khi Spring ApplicationContext cung cấp các thành phần dùng chung. Kết quả là nhiều người dùng và nhiều hành trình có thể chạy đồng thời mà trạng thái của từng flow vẫn được cô lập và có vòng đời dễ kiểm soát.
-
+When this boundary is clear, Spring Web Flow handles state and transition orchestration while Spring `ApplicationContext` supplies shared components. As a result, many users and journeys can run concurrently while each flow's state stays isolated with a predictable lifecycle.

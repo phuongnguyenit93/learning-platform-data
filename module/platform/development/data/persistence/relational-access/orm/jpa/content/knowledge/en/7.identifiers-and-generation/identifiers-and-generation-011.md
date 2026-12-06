@@ -1,12 +1,12 @@
-# Xử lý khoảng trống số thứ tự và kỳ vọng nghiệp vụ về mã định danh
+# Handling Sequence Number Gaps and Business Expectations for Identifiers
 
-Trong một ứng dụng Java dùng JPA/Hibernate, bảng `orders` có thể chứa các ID `101, 102, 104, 109`. Người dùng thường thắc mắc: “Đơn hàng số 103 ở đâu?”, “Có phải dữ liệu bị mất?”, “Vì sao hệ thống không đánh số liên tục?”. Câu trả lời là **khóa chính tự sinh không có cam kết liên tục**. Database sequence, identity column, Hibernate optimizer, transaction rollback và cách xử lý đồng thời đều có thể làm dãy ID bỏ qua một số giá trị.
+In a Java application using JPA/Hibernate, the `orders` table might contain IDs `101, 102, 104, 109`. Users often ask: "Where is order 103?", "Was data lost?", "Why doesn't the system number orders consecutively?". The answer is that **auto-generated primary keys carry no continuity guarantee**. Database sequences, identity columns, Hibernate optimizers, transaction rollbacks, and concurrency handling can all cause an ID sequence to skip values.
 
-Muốn xử lý đúng cần phân biệt **ID kỹ thuật**, **mã nghiệp vụ hiển thị** và **số chứng từ cần quản lý chuỗi phát hành**. ID kỹ thuật tập trung bảo đảm tính duy nhất; còn việc không bỏ số, phát hành theo năm, giữ lịch sử số bị hủy hay đối soát có thể là quy tắc nghiệp vụ riêng. Bài học này giải thích nguyên nhân xuất hiện khoảng trống và thiết kế một cơ chế phù hợp với từng kỳ vọng trong ngữ cảnh JPA, Hibernate và cơ sở dữ liệu quan hệ.
+To handle this properly, distinguish **technical IDs**, **display business codes**, and **document numbers requiring issuance-sequence management**. Technical IDs focus on guaranteeing uniqueness; avoiding skipped numbers, resetting per year, preserving voided numbers, or reconciliation are separate business rules. This lesson explains why gaps occur and how to design mechanisms matching each expectation in the context of JPA, Hibernate, and relational databases.
 
-## 1. Phân biệt định danh và số thứ tự nghiệp vụ
+## 1. Distinguishing Identifiers from Business Sequence Numbers
 
-Giả sử bảng `purchase_orders` có dữ liệu:
+Suppose the `purchase_orders` table contains:
 
 | id | created_at | status |
 |---:|---|---|
@@ -15,28 +15,28 @@ Giả sử bảng `purchase_orders` có dữ liệu:
 | 1004 | 08:03 | CANCELED |
 | 1007 | 08:05 | CONFIRMED |
 
-Dãy thiếu 1003, 1005 và 1006 không chứng minh rằng các đơn hàng tương ứng từng tồn tại rồi bị xóa. Có thể các số đó đã được bộ sinh khóa cấp cho những giao dịch cuối cùng rollback hoặc chưa từng được sử dụng.
+Missing numbers 1003, 1005, and 1006 do not prove those orders ever existed and got deleted. Those numbers may have been issued by the key generator to transactions that rolled back or went unused.
 
-| Loại định danh | Ví dụ | Mục đích | Có thể bỏ số? |
+| Identifier Type | Example | Purpose | Can Numbers Be Skipped? |
 |---|---|---|---|
-| **Primary key kỹ thuật** | `purchase_orders.id = 1007` | Nhận diện hàng dữ liệu, foreign key và entity | Có |
-| **Mã tra cứu đơn hàng** | `ORD-2026-1007` | Hiển thị trong giao diện và khi chăm sóc khách hàng | Tùy quy định |
-| **Số chứng từ đã phát hành** | `INV-2026-000158` | Đối soát, lập sổ và theo dõi chứng từ | Có thể yêu cầu quản lý liên tục theo một scope |
-| **Thứ tự hiển thị** | Dòng 1, dòng 2 trong trang kết quả | Phân trang và giao diện | Phụ thuộc bộ lọc/sắp xếp, không phải định danh |
+| **Technical primary key** | `purchase_orders.id = 1007` | Identifying data rows, foreign keys, and entities | Yes |
+| **Order lookup code** | `ORD-2026-1007` | Displaying in UI and customer support | Depends on rules |
+| **Issued document number** | `INV-2026-000158` | Reconciliation, ledgers, and document tracking | May require contiguous management within a scope |
+| **Display row number** | Row 1, Row 2 in paginated results | Pagination and UI | Depends on filters/sorting, not an identifier |
 
-Cần diễn đạt chính xác yêu cầu:
+Requirements must be stated precisely:
 
-- **Unique:** mỗi đối tượng có giá trị khác nhau trong phạm vi ràng buộc.
-- **Increasing:** các số mới có xu hướng lớn hơn số cũ theo một cơ chế cấp phát.
-- **Gapless/contiguous:** không có giá trị nào bị bỏ qua trong phạm vi đã định nghĩa.
-- **Commit order:** số nhỏ hơn được commit/phát hành trước số lớn hơn.
-- **Durable identifier:** mã đã phát hành không bị tái sử dụng cho đối tượng khác.
+- **Unique:** each object has a distinct value within the constraint scope.
+- **Increasing:** newer numbers tend to be larger than older numbers under an allocation mechanism.
+- **Gapless/contiguous:** no values are skipped within the defined scope.
+- **Commit order:** smaller numbers committed/issued before larger numbers.
+- **Durable identifier:** an issued code is never reassigned to another object.
 
-Các khái niệm trên **không tương đương**. Một sequence cấp số 10 rồi 11 có thể chứng kiến giao dịch nhận 11 commit trước giao dịch nhận 10. Cả hai vẫn duy nhất, nhưng thứ tự cấp số không phản ánh thứ tự commit.
+These concepts **are not equivalent**. A sequence issuing 10 and then 11 can see the transaction holding 11 commit before the transaction holding 10. Both remain unique, yet allocation order does not reflect commit order.
 
-## 2. Hợp đồng của khóa chính trong JPA
+## 2. Primary Key Contract in JPA
 
-JPA dùng `@Id` để khai báo định danh entity và `@GeneratedValue` để mô tả chiến lược tạo giá trị.
+JPA uses `@Id` to declare entity identity and `@GeneratedValue` to specify value generation strategy.
 
 ~~~java
 import jakarta.persistence.*;
@@ -63,21 +63,21 @@ public class PurchaseOrder {
 }
 ~~~
 
-Với mapping này, `id` giúp JPA provider nhận diện entity và database bảo vệ primary key. Không có annotation chuẩn nào ở đây mang ý nghĩa “giá trị phải liên tục sau rollback”.
+With this mapping, `id` lets the JPA provider recognize the entity and the database enforce the primary key. No standard annotation here means "values must stay contiguous after rollback".
 
-Các chiến lược cấp ID phổ biến:
+Common ID allocation strategies:
 
-| Strategy | Nguồn cấp ID | Lý do có thể tạo khoảng trống |
+| Strategy | ID Source | Why Gaps Can Occur |
 |---|---|---|
-| `GenerationType.IDENTITY` | Identity/auto-increment của database | Insert thất bại, rollback, cấp phát hoặc cache bên dưới |
-| `GenerationType.SEQUENCE` | Database sequence | Gọi nextval không rollback, sequence cache, ORM preallocation |
-| `GenerationType.TABLE` | Bảng chứa thông tin cấp số do provider quản lý | Tùy thuật toán/optimizer, allocation và transaction; không cam kết gapless |
-| `GenerationType.AUTO` | JPA provider lựa chọn | Có thể dùng sequence, identity hoặc phương án tương ứng |
-| `GenerationType.UUID` | UUID theo provider/API tương thích | Không phải dãy số nguyên để yêu cầu gapless |
+| `GenerationType.IDENTITY` | Database identity/auto-increment | Failed inserts, rollbacks, underlying allocation or caching |
+| `GenerationType.SEQUENCE` | Database sequence | `nextval` does not roll back, sequence cache, ORM preallocation |
+| `GenerationType.TABLE` | Provider-managed numbering table | Depends on algorithm/optimizer, allocation, and transactions; no gapless promise |
+| `GenerationType.AUTO` | Chosen by JPA provider | Can pick sequence, identity, or equivalent |
+| `GenerationType.UUID` | UUID per compatible provider/API | Not an integer sequence to expect gapless numbering on |
 
-`GenerationType.UUID` có trong Jakarta Persistence 3.1; mức hỗ trợ thực tế phụ thuộc phiên bản API/provider. Dùng UUID có thể giảm nhu cầu phối hợp cấp ID giữa các node, nhưng không giải quyết kỳ vọng “dãy số nguyên từ 1 tới N”.
+`GenerationType.UUID` arrived in Jakarta Persistence 3.1; actual support depends on API/provider versions. UUIDs reduce cross-node ID coordination needs, yet do not satisfy expectations for "integers from 1 to N".
 
-### 2.1. Ví dụ SEQUENCE
+### 2.1. SEQUENCE Example
 
 ~~~java
 @Entity
@@ -99,7 +99,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-DDL minh họa trên PostgreSQL:
+Illustrative DDL on PostgreSQL:
 
 ~~~sql
 CREATE SEQUENCE purchase_order_id_seq
@@ -111,11 +111,11 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-Ở ví dụ này, `allocationSize = 1` giúp thấy rõ mỗi lần provider cần một giá trị mới. **Không có nghĩa các bản ghi đã commit sẽ mang ID 1, 2, 3,... liên tục.**
+In this example, `allocationSize = 1` makes it clear each time the provider needs a new value. **It does not mean committed records will bear consecutive IDs 1, 2, 3, ...**
 
-Khi dùng `allocationSize` lớn hơn 1, Hibernate có thể tận dụng thuật toán cấp phát theo nhóm. Cần cấu hình database sequence tương thích với optimizer mà phiên bản Hibernate sử dụng; không tùy tiện thay `allocationSize` mà không kiểm tra database generator.
+When `allocationSize` is greater than 1, Hibernate can leverage pooled allocation algorithms. Configure the database sequence to match the optimizer used by your Hibernate version; never arbitrarily alter `allocationSize` without checking the database generator.
 
-### 2.2. Ví dụ IDENTITY
+### 2.2. IDENTITY Example
 
 ~~~java
 @Id
@@ -123,7 +123,7 @@ Khi dùng `allocationSize` lớn hơn 1, Hibernate có thể tận dụng thuậ
 private Long id;
 ~~~
 
-Với một DBMS có identity column tương ứng:
+On a DBMS with a corresponding identity column:
 
 ~~~sql
 CREATE TABLE purchase_orders (
@@ -132,15 +132,15 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-Database có thể cấp ID ngay khi thực thi INSERT. Provider đôi khi cần gửi INSERT sớm để nhận giá trị ID. Nếu transaction sau đó thất bại và rollback, số identity đã cấp có thể không được trả lại.
+The database can assign the ID right when executing INSERT. Providers sometimes need to send INSERT early to receive the ID value. If the transaction later fails and rolls back, the issued identity number may not be returned.
 
-**IDENTITY không bảo đảm “ít khoảng trống hơn SEQUENCE”.** Cả hai là giải pháp nhận diện hàng dữ liệu, không phải bộ máy phát hành chứng từ tuần tự.
+**IDENTITY does not guarantee "fewer gaps than SEQUENCE".** Both are solutions for identifying data rows, not sequential document issuance engines.
 
-## 3. Các nguồn tạo khoảng trống ID
+## 3. Sources of ID Gaps
 
-### 3.1. Transaction rollback
+### 3.1. Transaction Rollback
 
-Với PostgreSQL, thao tác `nextval()` trên sequence không bị rollback khi transaction rollback. Ví dụ:
+In PostgreSQL, `nextval()` on a sequence is not rolled back when a transaction rolls back. Example:
 
 ~~~sql
 CREATE SEQUENCE demo_seq START WITH 1;
@@ -154,9 +154,9 @@ SELECT nextval('demo_seq'); -- 2
 COMMIT;
 ~~~
 
-Số 1 đã được lấy nhưng không có hàng dữ liệu nào bắt buộc phải tồn tại với ID 1. Đó là hành vi thiết kế của sequence để hỗ trợ cấp số hiệu quả trong môi trường concurrent.
+Number 1 was consumed even though no row exists with ID 1. That is how sequences are designed to issue numbers efficiently under concurrency.
 
-Trong JPA:
+In JPA:
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
@@ -166,8 +166,8 @@ try {
     PurchaseOrder order = new PurchaseOrder("NEW");
     em.persist(order);
 
-    // Một kiểm tra nghiệp vụ thất bại.
-    throw new IllegalStateException("Thông tin đặt hàng không hợp lệ");
+    // A business validation fails.
+    throw new IllegalStateException("Invalid order information");
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
         tx.rollback();
@@ -175,15 +175,15 @@ try {
 }
 ~~~
 
-Nếu provider đã tiêu thụ ID trong quá trình xử lý, rollback transaction không có nghĩa ID được tái sử dụng. Đối với IDENTITY, INSERT có thể đã chạy trước lỗi; cơ chế identity của database quyết định việc cấp số.
+If the provider already consumed an ID during processing, rolling back the transaction does not mean the ID will be reused. For IDENTITY, INSERT may have run prior to the error; the database's identity mechanism governs number allocation.
 
-### 3.2. INSERT lỗi ràng buộc
+### 3.2. INSERT Constraint Failures
 
-Khi INSERT vi phạm `UNIQUE`, `CHECK` hoặc `FOREIGN KEY`, database có thể đã cấp identity/sequence trước khi phát hiện lỗi. Transaction thất bại nhưng số sinh ra không nhất thiết quay lại dãy cấp phát. Không phải mỗi lần gọi generator đều dẫn tới một hàng commit thành công.
+When an INSERT violates `UNIQUE`, `CHECK`, or `FOREIGN KEY`, the database may have already issued an identity or sequence value before detecting the violation. The transaction fails, yet the generated number does not necessarily return to the allocator. Not every generator invocation yields a committed row.
 
-### 3.3. Sequence cache của database
+### 3.3. Database Sequence Cache
 
-PostgreSQL cho phép sequence lưu đệm giá trị:
+PostgreSQL allows sequences to cache values:
 
 ~~~sql
 CREATE SEQUENCE cached_order_seq
@@ -192,11 +192,11 @@ CREATE SEQUENCE cached_order_seq
     CACHE 20;
 ~~~
 
-Một backend có thể giữ một nhóm số trước khi thực sự sử dụng hết. Nếu backend kết thúc hoặc database restart, một số giá trị dự trữ có thể bị bỏ qua. Khi có nhiều backend, việc đọc các giá trị sinh ra từ các phiên khác nhau cũng có thể tạo cảm giác không tăng đều theo từng INSERT quan sát được.
+A backend session can hold a batch of numbers before exhausting them. If the session ends or the database restarts, remaining reserved values may be skipped. With multiple backend sessions, observing numbers issued across sessions can also appear non-monotonic relative to observed INSERTs.
 
-Sequence cache ở DBMS và allocation ở Hibernate là hai lớp khác nhau.
+DBMS sequence cache and Hibernate allocation are two separate layers.
 
-### 3.4. allocationSize và optimizer của Hibernate
+### 3.4. Hibernate `allocationSize` and Optimizers
 
 ~~~java
 @SequenceGenerator(
@@ -206,130 +206,130 @@ Sequence cache ở DBMS và allocation ở Hibernate là hai lớp khác nhau.
 )
 ~~~
 
-Khi cấu hình phù hợp, một lần phối hợp với database có thể giúp provider cấp nhiều ID trong bộ nhớ. Nhờ đó giảm lượt truy cập database, nhưng nếu ứng dụng ngừng hoạt động trước khi dùng hết nhóm ID được dự trữ thì một phần giá trị có thể không được ghi vào bảng.
+When configured compatibly, one database trip allows the provider to allocate many IDs in memory. This reduces database round trips, yet if the application shuts down before using the whole reserved block, some values will never be written to the table.
 
 ~~~text
-Một nhóm giá trị được cấp phát:  1 ... 50
-Ứng dụng đã sử dụng:             1 ... 12
-Ứng dụng dừng trước khi dùng hết
-Lần khởi động sau dùng nhóm khác
-=> Có thể thiếu 13 ... 50 trong dữ liệu.
+One allocated block of values:    1 ... 50
+Application used:                 1 ... 12
+Application stops before finishing
+Next startup uses another block
+=> Values 13 ... 50 may be missing from data.
 ~~~
 
-Đây là mô hình khái niệm, không phải công thức luôn đúng cho mọi optimizer. Cách Hibernate dùng `pooled`, `pooled-lo`, database increment, restart và các cơ chế khác phụ thuộc phiên bản/cấu hình.
+This is a conceptual model, not a universal formula for every optimizer. How Hibernate handles `pooled`, `pooled-lo`, database increments, and restarts depends on version and config.
 
-Giảm `allocationSize` về 1 có thể giảm số chưa sử dụng do cấp phát theo lô, nhưng không giải quyết rollback, insert lỗi, cache của DBMS hay concurrency. Đồng thời nó có thể làm tăng số lượt database round-trip.
+Lowering `allocationSize` to 1 eliminates unused values from batch preallocation, yet does not prevent rollbacks, failed inserts, DBMS caching, or concurrency gaps. At the same time, it increases database round trips.
 
-### 3.5. Transaction song song
+### 3.5. Concurrent Transactions
 
 ~~~text
-Thời điểm    Transaction A             Transaction B
+Time         Transaction A             Transaction B
 ---------------------------------------------------------
-T1           Nhận ID 101
-T2                                     Nhận ID 102
+T1           Receives ID 101
+T2                                     Receives ID 102
 T3                                     COMMIT
-T4           Thực hiện thêm nghiệp vụ
-T5           COMMIT hoặc ROLLBACK
+T4           Performs more business work
+T5           COMMIT or ROLLBACK
 ~~~
 
-ID 102 có thể đã xuất hiện với người dùng trước 101. Nếu A rollback, chỉ có bản ghi 102. Một số nhỏ hơn **không chứng minh** giao dịch đó được commit sớm hơn.
+ID 102 can become visible to users before 101. If A rolls back, only record 102 exists. A smaller number **does not prove** that transaction committed earlier.
 
-### 3.6. Xóa dữ liệu, import và thao tác vận hành
+### 3.6. Data Deletion, Imports, and Operational Actions
 
-Khoảng trống còn có thể phát sinh từ việc xóa bản ghi, import dữ liệu với ID có sẵn, cập nhật sequence trong migration, reset không phù hợp hoặc một thao tác thử nghiệm từng dùng ID.
+Gaps can also come from deleting records, importing data with pre-existing IDs, updating sequences during migrations, improper resets, or test runs that consumed IDs.
 
-| Nguồn gap | Có đồng nghĩa dữ liệu bị mất? |
+| Gap Source | Does It Mean Data Was Lost? |
 |---|---|
-| Rollback sau khi cấp ID | Không |
-| Constraint violation | Không |
-| Sequence cache/ORM allocation | Không |
-| App/database restart | Không |
-| Transaction concurrent | Không |
-| DELETE một hàng đã tồn tại | Có thể đã xóa bản ghi; cần audit để xác định |
-| Migration hoặc thao tác quản trị | Cần xem log và lịch sử thực tế |
+| Rollback after ID allocation | No |
+| Constraint violation | No |
+| Sequence cache / ORM allocation | No |
+| App / database restart | No |
+| Concurrent transactions | No |
+| DELETE of an existing row | A record may have been deleted; check audit logs to confirm |
+| Migration or administrative action | Check logs and actual history |
 
-Vì vậy, không thể chỉ nhìn dãy ID để kết luận nguyên nhân.
+Therefore, you cannot determine the cause solely by looking at the ID sequence.
 
-## 4. Vì sao gapless không phải mặc định của database sequence?
+## 4. Why Is Gapless Not the Default for Database Sequences?
 
-Giả sử yêu cầu: “Mỗi transaction phải chờ transaction trước commit hoặc rollback để không bỏ số nào”. Để bảo đảm điều đó, hệ thống phải có một cơ chế **tuần tự hóa cấp số gắn với kết quả của transaction**. Các transaction cạnh tranh cùng một chuỗi có thể phải đợi nhau.
+Suppose the requirement is: "Each transaction must wait for the previous transaction to commit or roll back so no numbers are skipped." To guarantee that, the system would need a mechanism that **serializes number allocation tightly with transaction outcome**. Transactions competing on the same sequence would have to queue behind one another.
 
-Generator khóa chính tối ưu chủ yếu cho:
+Primary key generators optimize primarily for:
 
-- Tính duy nhất.
-- Cấp số nhanh khi có nhiều request.
-- Giảm tranh chấp và round-trip.
-- Cho phép transaction chạy độc lập.
-- Không cần hoàn trả hoặc tái sử dụng số đã phát.
+- Uniqueness.
+- Fast number issuance under high request rates.
+- Reduced lock contention and round trips.
+- Allowing transactions to proceed independently.
+- Never needing to refund or reuse issued numbers.
 
-Bộ cấp số chứng từ gapless lại đặt trọng tâm vào:
+Gapless document numbering engines focus instead on:
 
-- Mỗi số phát hành tương ứng với một kết quả đã commit trong phạm vi.
-- Một transaction lỗi không làm tiêu thụ số vĩnh viễn.
-- Có log/audit và quy tắc hủy mà vẫn giữ dấu vết.
-- Có cơ chế bảo vệ concurrency và retry.
+- Each issued number corresponding to one committed result within a scope.
+- A failed transaction not permanently consuming a number.
+- Audit logs and cancellation rules preserving trails.
+- Concurrency and retry protection.
 
-Hai mục tiêu này khác nhau. **Đừng dùng cùng một bộ sinh ID cho cả hai chỉ vì cả hai đều trả về số nguyên.**
+These two goals differ. **Never use one ID generator for both merely because both return integers.**
 
-## 5. Kỳ vọng nghiệp vụ cần được làm rõ như thế nào?
+## 5. How Must Business Expectations Be Clarified?
 
-Câu “không được mất số” thường chưa đủ chi tiết. Cần xác định:
+"Numbers must never be lost" is rarely detailed enough. Clarify:
 
-| Vấn đề | Những câu hỏi cần trả lời |
+| Question | Details to Answer |
 |---|---|
-| Đối tượng nào có số? | Đơn hàng, hóa đơn, phiếu thu, đơn nháp, bản ghi log? |
-| Cấp số lúc nào? | Khi bắt đầu draft, khi xác nhận, khi thanh toán hay khi chính thức phát hành? |
-| Phạm vi liên tục | Toàn hệ thống, từng năm, từng chi nhánh, từng loại chứng từ? |
-| Nếu rollback | Số đó được phép bỏ hay phải trả về counter? |
-| Nếu hủy sau commit | Giữ số và đánh dấu VOID hay có quy tắc khác? |
-| Nếu retry HTTP | Tạo chứng từ mới hay trả lại kết quả cũ? |
-| Có yêu cầu thứ tự? | Thứ tự cấp số, thứ tự commit hay thứ tự hiển thị? |
-| Hiệu năng | Một vài chứng từ/phút hay hàng nghìn giao dịch/giây? |
-| Nhiều database | Có một transaction database chung hay phân tán? |
-| Quy định áp dụng | Cần kiểm tra chuẩn/quy định cụ thể của loại chứng từ và nơi vận hành nào? |
+| Which objects receive numbers? | Orders, invoices, receipts, drafts, or log records? |
+| When is the number issued? | When starting a draft, confirming, paying, or officially issuing? |
+| Continuity scope | System-wide, per year, per branch, or per document type? |
+| On rollback | May that number be skipped, or must it return to the counter? |
+| On post-commit cancellation | Keep the number marked VOID, or another rule? |
+| On HTTP retry | Issue a new document or return the previous result? |
+| Ordering requirement | Allocation order, commit order, or display order? |
+| Throughput | A few documents per minute or thousands of transactions per second? |
+| Multiple databases | One shared transactional DB or distributed DBs? |
+| Applicable regulations | Which legal/domain rules govern this document type and jurisdiction? |
 
-Ví dụ về số phát hành trong từng năm:
+Example of annual issuance numbering:
 
 ~~~text
 INV-2026-000001
 INV-2026-000002
 INV-2026-000003
 
-INV-2027-000001  // Chuỗi mới theo năm
+INV-2027-000001  // Fresh sequence for new year
 ~~~
 
-Nếu muốn chuỗi “không bỏ số”, phải nói rõ yêu cầu đó áp dụng **cho tất cả bản ghi phát hành năm 2026, kể cả những chứng từ đã hủy nhưng được giữ lại trong sổ**, hay chỉ cho bản ghi đang hiệu lực. Hai cách tính có thể cho kết luận hoàn toàn khác nhau.
+If a sequence must "never skip numbers", clarify whether that applies **to all documents issued in 2026, including canceled ones retained in the ledger**, or only active records. Those two interpretations lead to completely different designs.
 
-Một mô hình vòng đời thường gặp:
+A common lifecycle model:
 
 ~~~text
 DRAFT
   |
-  | Kiểm tra, duyệt và chuẩn bị dữ liệu
+  | Validate, approve, and prepare data
   v
-ISSUED       <- Cấp serial chính thức trong transaction phát hành
+ISSUED       <- Issue official serial inside issuance transaction
   |
-  +----> VOID / CANCELED  <- Giữ nguyên serial, lưu lý do hủy
+  +----> VOID / CANCELED  <- Keep serial, store cancellation reason
   |
   +----> CLOSED / PAID
 ~~~
 
-Không nên cấp số chính thức quá sớm cho mọi draft nếu nhiều draft có thể bị bỏ dở. Chỉ cấp khi nghiệp vụ xác định trạng thái phát hành; khi hủy sau phát hành, thường nên giữ số cùng hồ sơ audit. Các quy tắc pháp lý về phát hành/hủy/chỉnh sửa chứng từ phụ thuộc lĩnh vực và nơi áp dụng; thiết kế JPA không thay thế việc xác nhận yêu cầu đó.
+Do not issue official numbers prematurely for drafts if many drafts are abandoned. Issue only when the workflow reaches official issuance; when canceled post-issuance, usually retain the number alongside an audit record. Specific legal rules on issuing, voiding, or editing documents depend on industry and jurisdiction; JPA design never replaces verifying those rules.
 
-## 6. Tách khóa chính kỹ thuật khỏi mã nghiệp vụ
+## 6. Separating Technical Primary Keys from Business Codes
 
-Một thiết kế phù hợp:
+An appropriate design:
 
 ~~~text
 IssuedInvoice
-  id         = 893212               <- PRIMARY KEY kỹ thuật
+  id         = 893212               <- Technical PRIMARY KEY
   fiscalYear = 2026
-  serialNo   = 158                  <- Số phát hành trong năm
+  serialNo   = 158                  <- Annual issuance serial
   status     = ISSUED
-  displayNo  = INV-2026-000158      <- Định dạng cho người dùng
+  displayNo  = INV-2026-000158      <- Formatted for users
 ~~~
 
-DB có thể định nghĩa:
+The DB can define:
 
 ~~~sql
 CREATE TABLE issued_invoices (
@@ -345,19 +345,19 @@ CREATE TABLE issued_invoices (
 );
 ~~~
 
-Ưu điểm:
+Advantages:
 
-1. `id` phục vụ ORM, foreign key và cập nhật bản ghi ổn định; có thể gap.
-2. `(fiscal_year, serial_no)` là business key có unique constraint riêng.
-3. `status` cho phép chứng từ đã hủy vẫn giữ serial trong lịch sử.
-4. Chuỗi hiển thị có thể được tạo từ dữ liệu có cấu trúc, không nhất thiết phải làm primary key.
-5. Có thể tạo draft không có serial trước khi phát hành.
+1. `id` serves the ORM, foreign keys, and stable row updates; gaps are fine.
+2. `(fiscal_year, serial_no)` is a business key with its own unique constraint.
+3. `status` lets canceled documents preserve their serials in history.
+4. Display strings can be formatted from structured columns instead of acting as primary keys.
+5. Drafts can exist without serials before official issuance.
 
-Nếu có nhiều loại chứng từ hoặc chi nhánh, bổ sung các trường scope và đặt unique constraint phù hợp, ví dụ `UNIQUE(document_type, branch_id, fiscal_year, serial_no)`.
+If there are multiple document types or branches, include scope columns and adjust the unique constraint accordingly, such as `UNIQUE(document_type, branch_id, fiscal_year, serial_no)`.
 
-**Unique constraint ngăn số trùng, nhưng không tự bảo đảm dãy liên tục.** Phải có thêm quy tắc cấp số và quản lý transaction.
+**Unique constraints prevent duplicates, yet do not guarantee gapless numbering.** Numbering logic and transaction management are still required.
 
-### 6.1. Ví dụ entity JPA
+### 6.1. JPA Entity Example
 
 ~~~java
 import jakarta.persistence.*;
@@ -407,21 +407,21 @@ public class IssuedInvoice {
 }
 ~~~
 
-Hàm `displayNo()` chỉ định dạng mã; định dạng có thể thay đổi theo quy ước UI. Nếu serial lớn hơn độ rộng 6 chữ số, `String.format` không cắt phần chữ số cao hơn, nhưng nghiệp vụ vẫn cần quyết định chính sách độ dài.
+`displayNo()` merely formats the code; formatting can evolve with UI conventions. If `serialNo` exceeds 6 digits, `String.format` does not truncate higher digits, though business rules should still decide width policies.
 
-Ràng buộc trong schema thực tế phải được tạo bằng migration hoặc cơ chế DDL phù hợp; annotation `@UniqueConstraint` không đảm bảo schema production đã được cập nhật nếu hệ thống tắt auto-DDL.
+Schema constraints in real environments must be created by migrations or appropriate DDL scripts; `@UniqueConstraint` annotations do not update production schemas if auto-DDL is disabled.
 
-## 7. Trường hợp không cần gapless: dùng generator bình thường
+## 7. When Gapless Is Not Needed: Use Standard Generators
 
-Đối với mã đơn hàng thông thường, yêu cầu có thể chỉ là:
+For ordinary order codes, requirements may simply be:
 
-- Không trùng mã.
-- Dễ đọc và tra cứu.
-- Không cần mọi số đều xuất hiện.
-- Người dùng chấp nhận các số bị bỏ qua.
-- Không tuyên bố thứ tự ID là thứ tự commit chính xác.
+- No duplicate codes.
+- Easy to read and look up.
+- Not every number needs to appear.
+- Users accept skipped numbers.
+- ID order does not claim to be exact commit order.
 
-Trong trường hợp đó, dùng `@GeneratedValue(IDENTITY)`, `SEQUENCE` hoặc UUID là phù hợp. Có thể format ID:
+In that case, using `@GeneratedValue(IDENTITY)`, `SEQUENCE`, or UUID is appropriate. You can format the ID:
 
 ~~~java
 public static String displayOrderNo(long id) {
@@ -429,32 +429,32 @@ public static String displayOrderNo(long id) {
 }
 ~~~
 
-Ví dụ tạo ra `ORD-00001001`, `ORD-00001002` và `ORD-00001004`. Formatter không lấp gap. Điều cần làm là **đặt kỳ vọng đúng trong sản phẩm**: mã đơn là định danh để tra cứu, không phải bằng chứng số đơn đã xử lý.
+For example producing `ORD-00001001`, `ORD-00001002`, and `ORD-00001004`. A formatter does not fill gaps. What matters is **setting clear product expectations**: the order code is a lookup identifier, not proof of processed order counts.
 
-Nếu muốn không lộ quy mô kinh doanh qua dãy ID tăng dần, có thể chọn mã ngẫu nhiên/UUID riêng cho public API, nhưng yêu cầu đó cũng khác với gapless.
+If you do not want to expose business volume via sequential IDs, choose random codes or separate UUIDs for public APIs, though that requirement is also distinct from gapless numbering.
 
-## 8. Khi cần dãy phát hành liên tục: counter row trong cùng transaction
+## 8. When a Gapless Issuance Sequence Is Required: Counter Row in the Same Transaction
 
-Đối với chuỗi chứng từ đòi hỏi không bỏ số trong các bản ghi phát hành đã commit, có thể dùng **counter row được cập nhật trong cùng database transaction** với việc tạo chứng từ.
+For document sequences requiring no gaps across committed issued records, use a **counter row updated inside the same database transaction** as document creation.
 
-Tư tưởng chính:
+Core idea:
 
 ~~~text
 BEGIN
-  Khóa/cập nhật bộ đếm theo năm
-  Lấy serial kế tiếp
-  Ghi chứng từ ISSUED với serial đó
+  Lock/update counter for the year
+  Retrieve next serial
+  Write ISSUED document with that serial
 COMMIT
 
-Nếu bất kỳ thao tác nào thất bại:
-ROLLBACK cả bộ đếm lẫn chứng từ
+If any step fails:
+ROLLBACK both the counter and the document
 ~~~
 
-Khác với `nextval()`, cập nhật một hàng dữ liệu bình thường **có thể rollback**. Transaction còn hoạt động sẽ giữ row lock để transaction khác cùng scope chờ, từ đó tránh cả hai cùng lấy một serial.
+Unlike `nextval()`, updating an ordinary data row **rolls back atomically**. An active transaction holds a row lock making concurrent transactions in the same scope wait, preventing two from grabbing the same serial.
 
-### 8.1. Bảng counter
+### 8.1. Counter Table
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE invoice_counters (
@@ -467,9 +467,9 @@ INSERT INTO invoice_counters (fiscal_year, next_number)
 VALUES (2026, 1);
 ~~~
 
-`next_number` là số sẽ cấp cho lần phát hành kế tiếp. Các năm khác nhau có hàng counter khác nhau, nên có thể cấp số song song nếu yêu cầu nghiệp vụ tách chuỗi theo năm.
+`next_number` is the number to issue next. Different years have distinct counter rows, enabling parallel issuance if business rules separate sequences per year.
 
-### 8.2. Transaction cấp số và insert cùng lúc
+### 8.2. Issuing Number and Inserting Atomically
 
 ~~~sql
 BEGIN;
@@ -496,21 +496,21 @@ FROM allocated;
 COMMIT;
 ~~~
 
-Cơ chế trong PostgreSQL:
+Mechanics in PostgreSQL:
 
-1. `UPDATE` lấy row lock của counter thuộc năm 2026.
-2. `RETURNING` lấy số vừa được cấp bằng `next_number - 1`.
-3. `INSERT` tạo chứng từ dùng số đó trong **cùng transaction**.
-4. Transaction khác muốn cập nhật counter của năm 2026 phải chờ.
-5. Nếu transaction rollback, cả `next_number` lẫn bản ghi chứng từ cùng được phục hồi về trạng thái trước.
+1. `UPDATE` acquires a row lock on the 2026 counter.
+2. `RETURNING` retrieves the newly issued number via `next_number - 1`.
+3. `INSERT` creates the document with that number in the **same transaction**.
+4. Other transactions wanting to update the 2026 counter must wait.
+5. If the transaction rolls back, both `next_number` and the document record revert to their prior state.
 
-**Giới hạn cần xử lý:** nếu hàng counter chưa tồn tại, `UPDATE` trả zero rows và `INSERT ... SELECT` sẽ không chèn gì. Ứng dụng phải kiểm tra số hàng insert bằng 1, báo lỗi nếu bằng 0 và bảo đảm counter được khởi tạo an toàn bằng migration hoặc một protocol chịu concurrency.
+**Limitation to handle:** if the counter row does not exist yet, `UPDATE` affects zero rows and `INSERT ... SELECT` inserts nothing. The application must verify row count equals 1, error if 0, and ensure counters are safely seeded by migrations or a concurrency-safe initialization protocol.
 
-Việc này đảm bảo thuộc tính mong muốn **trong phạm vi các bản ghi đã commit và được giữ lại**, với điều kiện mọi writer đều đi qua cơ chế này và không có thao tác xóa/sửa serial trái quy tắc.
+This guarantees the desired property **within committed, retained records**, provided every writer goes through this mechanism and nothing illegally deletes or edits serials.
 
-### 8.3. Vì sao không dùng MAX(serial_no)+1?
+### 8.3. Why Not Use `MAX(serial_no)+1`?
 
-Một cách ngắn nhưng dễ mắc race condition:
+A short yet race-prone alternative:
 
 ~~~sql
 SELECT COALESCE(MAX(serial_no), 0) + 1
@@ -518,46 +518,46 @@ FROM issued_invoices
 WHERE fiscal_year = 2026;
 ~~~
 
-Hai transaction đồng thời có thể cùng đọc kết quả 58:
+Two concurrent transactions can both read 58:
 
 ~~~text
 Request A: MAX + 1 -> 58
 Request B: MAX + 1 -> 58
-Request A: INSERT 58 -> thành công
-Request B: INSERT 58 -> lỗi UNIQUE
+Request A: INSERT 58 -> succeeds
+Request B: INSERT 58 -> UNIQUE error
 ~~~
 
-Unique constraint bảo vệ khỏi trùng dữ liệu nhưng không tự biến câu `MAX+1` thành giao thức cấp số tuần tự an toàn. Muốn áp dụng MAX+1 cũng phải có cơ chế khóa/serialization đủ chặt, lúc đó cần thiết kế và đánh đổi tương tự counter.
+A unique constraint prevents duplicates yet does not turn `MAX+1` into a safe sequential allocation protocol. Making `MAX+1` concurrency-safe requires strict locking/serialization anyway, bringing the same design trade-offs as a counter row.
 
-`COUNT(*) + 1` còn tệ hơn: nếu có bản ghi bị xóa hoặc lọc trạng thái thì số lượng không tương ứng với serial kế tiếp.
+`COUNT(*) + 1` is even worse: if rows are deleted or filtered by status, the count will not match the next serial.
 
-### 8.4. Tại sao counter giảm throughput?
+### 8.4. Why Do Counters Reduce Throughput?
 
-Một counter duy nhất cho một scope buộc các giao dịch phát hành cùng scope phải **đợi nhau** tại row lock. Nếu mỗi transaction giữ khóa trong thời gian dài, số request phải chờ tăng lên.
+One counter per scope forces issuance transactions within that scope to **wait in line** on the row lock. If transactions hold locks too long, waiting requests pile up.
 
-Cần giữ transaction phát hành ngắn:
+Keep issuance transactions short:
 
 ~~~text
-Trước transaction:
-    Kiểm tra đầu vào và chuẩn bị dữ liệu hợp lệ.
+Before transaction:
+    Validate inputs and prepare valid data.
 
-Trong transaction:
-    Xác nhận các điều kiện cần tính nhất quán.
-    Cập nhật counter.
-    Ghi chứng từ và audit/outbox event.
+Inside transaction:
+    Confirm conditions needing consistency.
+    Update counter.
+    Write document and audit/outbox events.
     Commit.
 
-Sau commit:
-    Gửi email hoặc xử lý event bên ngoài DB.
+After commit:
+    Send emails or process events outside the DB.
 ~~~
 
-Những kiểm tra phụ thuộc dữ liệu có thể thay đổi đồng thời vẫn phải chạy trong transaction với locking/isolation phù hợp; không được đẩy hết ra ngoài rồi giả định trạng thái không đổi.
+Checks depending on concurrently mutable data must still run inside the transaction with proper locking/isolation; never push them outside assuming state will not change.
 
-Nếu throughput quá cao, xem xét chia scope **khi nghiệp vụ thực sự cho phép**, ví dụ theo loại chứng từ hoặc chi nhánh. Không tự ý tạo một counter mỗi node nếu nghiệp vụ yêu cầu một dãy duy nhất trên toàn hệ thống.
+If throughput demands are high, partition scopes **only when business rules allow**, e.g., per document type or branch. Never invent per-node counters if business rules require a single system-wide sequence.
 
-## 9. Tích hợp với Spring/JPA
+## 9. Integrating with Spring/JPA
 
-Trong ứng dụng Spring, `@Transactional` có thể bảo đảm logic cập nhật counter và lưu entity chạy trong một transaction database khi cấu hình datasource/transaction manager đúng. Ví dụ dùng PostgreSQL native query vì JPA chuẩn không định nghĩa `UPDATE ... RETURNING`:
+In Spring applications, `@Transactional` ensures counter updates and entity persistence execute in one database transaction when datasources and transaction managers are configured properly. Example using a PostgreSQL native query because standard JPA does not define `UPDATE ... RETURNING`:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -604,44 +604,44 @@ public class InvoiceIssuer {
 }
 ~~~
 
-Đây là mã minh họa cho môi trường PostgreSQL/JPA provider có hỗ trợ trả kết quả từ native query cập nhật. Những DBMS/provider khác có thể cần câu lệnh và cách lấy giá trị khác. Bản production còn cần kiểm tra đầu vào, xử lý counter chưa khởi tạo, giới hạn serial, quyền phát hành, trạng thái draft và idempotency.
+This snippet illustrates PostgreSQL with a JPA provider supporting returning results from updating native queries. Other DBMSs/providers may require different statements and retrieval APIs. Production code also needs input validation, uninitialized counter handling, serial bounds checks, issuance authorization, draft state checks, and idempotency.
 
-Lưu ý khi sử dụng:
+Usage notes:
 
-- `@Transactional` của Spring quản lý transaction cho lời gọi service được thực hiện qua Spring proxy phù hợp; self-invocation có thể bỏ qua transaction advice theo cấu hình proxy thông thường.
-- Không dùng `em.getTransaction().begin()` trực tiếp trong service do Spring quản lý transaction.
-- `em.flush()` không phải commit: nó đồng bộ SQL nhưng thay đổi vẫn có thể rollback.
-- Không gửi email hoặc gọi API cổng thanh toán bên trong transaction rồi kỳ vọng rollback DB sẽ hoàn tác được các tác động bên ngoài.
-- Nếu gọi qua transaction manager cho một database khác counter, bảo đảm transaction liên kết đúng cùng nguồn dữ liệu; nhiều persistence unit không tự động tạo một transaction phân tán thống nhất.
+- Spring's `@Transactional` manages transactions for calls routed through an appropriate Spring proxy; self-invocation bypasses transaction advice under standard proxy configs.
+- Never call `em.getTransaction().begin()` directly inside Spring-managed transactional services.
+- `em.flush()` is not commit: it synchronizes SQL, yet changes can still roll back.
+- Never send emails or invoke payment gateway APIs inside a transaction expecting a DB rollback to undo external effects.
+- When managing multiple persistence units, ensure transactions bind to the exact same datasource as the counter; multiple persistence units do not automatically form a unified distributed transaction.
 
-### 9.1. Vì sao không dùng @GeneratedValue cho serial nghiệp vụ?
+### 9.1. Why Not Use `@GeneratedValue` for Business Serials?
 
-`@GeneratedValue` giải quyết cơ chế sinh **định danh entity**. Nó không cung cấp một hợp đồng generic rằng field thường như `serialNo` được cấp gapless trong một transaction phát hành. Thiết kế trên giữ:
+`@GeneratedValue` handles **entity identifier** generation. It does not offer a generic contract that a regular field like `serialNo` is allocated gaplessly inside an issuance transaction. The layered design above keeps:
 
-- `id` do DB/JPA sinh.
-- `serialNo` do service nghiệp vụ cấp khi phát hành.
-- Unique constraint bảo vệ tránh trùng.
-- Counter row giao dịch bảo vệ tính liên tục trong scope.
-- Lịch sử trạng thái bảo vệ audit.
+- `id` generated by DB/JPA.
+- `serialNo` issued by the business service on official issuance.
+- Unique constraint protecting against duplicates.
+- Transactional counter row protecting continuity within scope.
+- Status history preserving audit trails.
 
-Cách phân tầng này giúp nhà phát triển nói rõ hệ thống cam kết điều gì.
+This separation of concerns lets developers state clearly what the system guarantees.
 
-## 10. Retry và idempotency
+## 10. Retries and Idempotency
 
-Giả sử API phát hành hóa đơn:
+Suppose an invoice issuance API works like this:
 
 ~~~text
-Client gửi request A.
-Server commit hóa đơn số 158 thành công.
-HTTP response bị mất do lỗi mạng.
-Client gửi lại cùng yêu cầu.
+Client sends request A.
+Server commits invoice #158 successfully.
+HTTP response is lost due to network error.
+Client resends the same request.
 ~~~
 
-Nếu mỗi lần gọi đều tạo chứng từ mới, retry sẽ phát hành thêm số 159 cho cùng hành động. Không có khoảng trống, nhưng có **hai chứng từ nghiệp vụ** không mong muốn.
+If every call creates a new document, the retry will issue #159 for the exact same action. There is no gap, yet there are **two unintended business documents**.
 
-Giải pháp phổ biến là **idempotency key**: mỗi yêu cầu phát hành có khóa nghiệp vụ ổn định; server lưu khóa cùng kết quả, sau đó trả lại kết quả cũ khi gặp retry.
+The standard solution is an **idempotency key**: each issuance request carries a stable business key; the server stores the key alongside the outcome and returns the saved outcome upon retry.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 ALTER TABLE issued_invoices
@@ -652,79 +652,79 @@ ON issued_invoices (idempotency_key)
 WHERE idempotency_key IS NOT NULL;
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Nhận request có idempotency key duy nhất cho một hành động.
-2. Kiểm tra đã có chứng từ commit với key đó chưa; nếu có, trả mã cũ.
-3. Nếu chưa có, tiến hành phát hành trong transaction; unique constraint bảo vệ hai request song song.
-4. Nếu bị unique conflict, rollback transaction thất bại rồi đọc kết quả đã commit trong một transaction mới.
-5. Nếu key cũ được gửi lại với payload khác, dùng quy tắc báo conflict thay vì âm thầm dùng lại.
+1. Receive a request with a unique idempotency key for one action.
+2. Check whether a committed document already exists for that key; if so, return the existing number.
+3. If not, perform issuance inside a transaction; the unique constraint protects against concurrent duplicate requests.
+4. On a unique conflict, roll back the failed transaction and read the committed result in a new transaction.
+5. If an existing key is resent with a different payload, apply conflict rules rather than silently reusing it.
 
-Không chỉ kiểm tra `SELECT chưa thấy key` ở ứng dụng: hai request đồng thời có thể cùng không thấy. **Database unique constraint là hàng rào cuối cùng**.
+Do not rely solely on `SELECT key not found` in application code: two concurrent requests can both see nothing. **The database unique constraint is the final barrier.**
 
-Để gửi event, email hoặc cập nhật hệ thống khác sau phát hành, có thể dùng transactional outbox: ghi bản ghi sự kiện vào DB cùng transaction, rồi worker xử lý sau commit và có retry idempotent. Một transaction local không thể hoàn tác email đã gửi.
+To dispatch events, emails, or external updates after issuance, consider a transactional outbox: store the event row in the DB within the same transaction, letting a worker process it post-commit with idempotent retries. Local transactions cannot undo already-sent emails.
 
-## 11. Chứng từ hủy: giữ số hay lấp số?
+## 11. Canceled Documents: Keep the Number or Fill the Gap?
 
-Một hóa đơn đã phát hành số 159 sau đó bị hủy. Nếu xóa luôn hàng đó, bảng chỉ còn 158, 160 và nhìn thấy gap. Nếu giữ bản ghi trạng thái `VOID`, sổ phát hành vẫn có số 159 và giải thích được tình trạng của nó.
+An invoice issued as #159 is later canceled. If that row is deleted outright, the table shows only 158 and 160, exposing a gap. If the record is kept with status `VOID`, the issuance ledger still contains 159 and explains its state.
 
-Ví dụ:
+Example:
 
-| Serial | Status | Ý nghĩa |
+| Serial | Status | Meaning |
 |---:|---|---|
-| 158 | ISSUED | Đã phát hành và có hiệu lực theo quy trình |
-| 159 | VOID | Đã phát hành rồi hủy, còn lịch sử |
-| 160 | ISSUED | Đã phát hành tiếp theo |
+| 158 | ISSUED | Issued and active per workflow |
+| 159 | VOID | Issued then canceled, history retained |
+| 160 | ISSUED | Next issued document |
 
-Đối với các hệ thống cần audit, thường không cho phép tùy ý xóa hoặc đổi số chứng từ sau phát hành. Có thể cần lưu người thao tác, thời điểm, lý do hủy và quy tắc tạo chứng từ điều chỉnh/thay thế. Yêu cầu pháp lý cụ thể về phát hành, hủy, sửa hoặc lấp số phụ thuộc loại chứng từ và khu vực hoạt động; phải xác minh trước khi xây dựng chính sách.
+In audited systems, deleting or altering document numbers after issuance is usually prohibited. You may also need to record the actor, timestamp, cancellation reason, and rules for replacement/credit documents. Exact legal requirements around issuing, canceling, editing, or backfilling numbers vary by document type and jurisdiction; confirm them before implementing policy.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Chứng từ đã được cấp số nhưng sau đó VOID:** không đồng nghĩa số chưa từng tồn tại.
-- **Transaction phát hành rollback:** counter transactional không cần giữ số đó vì chưa có phát hành commit.
-- **Bản nháp bị xóa:** không tiêu thụ số nếu hệ thống chỉ cấp số lúc phát hành.
-- **Một số bị thiếu do thao tác quản trị sai:** cần điều tra nguồn dữ liệu và audit, không tự thêm chứng từ giả để trám số.
+- **Document issued a number then marked VOID:** does not mean the number never existed.
+- **Issuance transaction rolled back:** transactional counters do not keep that number because no issuance committed.
+- **Deleted draft:** consumes no number if the system only issues numbers at official issuance.
+- **Missing number from improper admin action:** investigate data sources and audit trails instead of fabricating dummy records to plug gaps.
 
-## 12. Có nên tái sử dụng hoặc đổi những ID đã bỏ qua?
+## 12. Should Skipped IDs Be Reused or Renumbered?
 
-Thông thường không. Một ID đã được cấp có thể từng xuất hiện trong:
+Usually no. An allocated ID may have already appeared in:
 
-- URL hoặc đường dẫn API.
-- Cache, log, audit và event.
-- Foreign key hoặc dữ liệu ở hệ thống đối tác.
-- File xuất hoặc báo cáo.
-- Yêu cầu gửi lại từ client sau timeout.
+- URLs or API paths.
+- Caches, logs, audits, and events.
+- Foreign keys or partner systems.
+- Exported files or reports.
+- Client retries after timeouts.
 
-Tái sử dụng ID có thể làm hệ thống hiểu nhầm đối tượng cũ là đối tượng mới. Đánh lại primary key cho “liền số” có nguy cơ phá vỡ quan hệ và lịch sử. Khóa chính kỹ thuật nên được coi là một danh tính ổn định, không phải dòng đánh số thứ tự.
+Reusing IDs can cause systems to confuse an old object with a new one. Renumbering primary keys to look "contiguous" risks breaking relationships and history. Technical primary keys should be treated as stable identities, not sequential display counters.
 
-Cũng không nên tự giảm sequence sau rollback:
+Also never decrement a sequence after rollback:
 
 ~~~text
-Transaction A lấy 200 rồi rollback.
-Transaction B đã lấy 201 và đang thực hiện.
-A cố giảm sequence về 200.
-=> Có thể trùng hoặc xung đột với giá trị đã cấp cho B.
+Transaction A fetches 200 and rolls back.
+Transaction B has already fetched 201 and is running.
+A tries resetting the sequence back to 200.
+=> Risk of colliding or conflicting with the value issued to B.
 ~~~
 
-Không có lời đảm bảo rằng “số cuối cùng vừa cấp” vẫn có thể lấy lại an toàn trong môi trường concurrent.
+There is no guarantee that "the last issued number" can be safely reclaimed under concurrency.
 
-### 12.1. Khởi tạo lại sequence sau import cần thận trọng
+### 12.1. Be Careful Reinitializing Sequences After Imports
 
-Khi nhập dữ liệu lịch sử có ID sẵn, sequence có thể chưa được điều chỉnh theo bảng. Nhưng việc lấy `MAX(id)` và sửa sequence tùy tiện khi các writer còn hoạt động có thể gây trùng ID hoặc mất giá trị đã dự trữ.
+When importing historical data with existing IDs, the sequence may lag behind the table. Yet reading `MAX(id)` and altering the sequence carelessly while writers remain active can cause duplicate IDs or lose reserved values.
 
-Cần thực hiện thay đổi theo một quy trình migration có kiểm soát, hiểu sequence cache/optimizer và phối hợp các instance cùng ghi. Mục đích là **bảo đảm không trùng ID về sau**, không phải làm dãy số đẹp.
+Execute adjustments via controlled migrations, accounting for sequence caches/optimizers and coordinating across all active writer instances. The purpose is **preventing future duplicate IDs**, not making number sequences look pretty.
 
-## 13. Sắp xếp theo ID không phải thứ tự thời gian chính xác
+## 13. Sorting by ID Is Not Exact Chronological Order
 
-Đôi khi người phát triển viết:
+Developers sometimes write:
 
 ~~~sql
 SELECT * FROM purchase_orders ORDER BY id DESC;
 ~~~
 
-Câu này chỉ sắp xếp theo ID. Nó không bảo đảm thứ tự commit, thanh toán hay phát hành khi có transaction concurrent hoặc sinh ID theo nhóm.
+This only sorts by ID. It does not guarantee commit, payment, or issuance order when concurrent transactions or block ID allocations occur.
 
-Nếu giao diện muốn hiển thị theo thời điểm tạo:
+If the UI wants to display by creation time:
 
 ~~~sql
 SELECT *
@@ -732,143 +732,143 @@ FROM purchase_orders
 ORDER BY created_at DESC, id DESC;
 ~~~
 
-`id` ở đây chỉ là tiêu chí phụ giúp ổn định sắp xếp khi timestamp bằng nhau. Muốn phản ánh đúng thời điểm “hoàn tất” một nghiệp vụ, cần có trường sự kiện phù hợp (ví dụ `paid_at`, `issued_at`) và xác định khi nào trường đó được ghi. Thời gian ghi tại ứng dụng trước commit cũng không tự tương đương với commit timestamp trong database.
+Here `id` serves merely as a deterministic tie-breaker when timestamps match. To reflect exact completion timing for a business milestone, store an explicit event field (e.g., `paid_at`, `issued_at`) and define when it is recorded. Application timestamps taken prior to commit are also not automatically identical to database commit timestamps.
 
-Trong hệ thống nhiều node, đồng hồ hệ thống có thể lệch; vì vậy nếu thứ tự commit tuyệt đối có ý nghĩa quan trọng, cần một cơ chế ghi nhận/ordering được thiết kế và điều phối phù hợp.
+In multi-node systems, system clocks can skew; thus, if strict commit order matters significantly, design a dedicated recording/ordering mechanism with proper coordination.
 
-## 14. Hệ thống nhiều node và nhiều database
+## 14. Multi-Node and Multi-Database Systems
 
-Một counter trong bộ nhớ Java không đáp ứng yêu cầu số duy nhất toàn hệ thống:
+An in-memory Java counter cannot meet system-wide uniqueness requirements:
 
 ~~~java
 AtomicLong next = new AtomicLong(1);
 ~~~
 
-Hai instance có thể cùng bắt đầu từ 1; restart làm mất trạng thái; một tăng counter trong bộ nhớ không tự rollback cùng transaction database.
+Two instances can both start at 1; restarts lose state; incrementing an in-memory counter does not roll back with database transactions.
 
-Nếu có nhiều node dùng **cùng một database**, row counter transactional có thể bảo vệ chuỗi phát hành chung. Nhưng khi hai vùng dùng **hai database độc lập**, chúng không có chung transaction và row lock:
+When multiple nodes share **the same database**, a transactional counter row can protect a shared issuance sequence. Yet when two regions use **two independent databases**, they share neither transactions nor row locks:
 
 ~~~text
 Service A -> Database A
 Service B -> Database B
 
-Cả hai cùng phát hành vào dãy INV-2026-...
+Both issuing into the INV-2026-... sequence
 ~~~
 
-Cần chọn một cơ chế phối hợp:
+Choose a coordination mechanism:
 
-- Dịch vụ phát hành tập trung với nguồn lưu trữ nhất quán.
-- Chuỗi riêng theo scope nghiệp vụ thực sự cho phép.
-- Hàng đợi phát hành tuần tự trong từng scope, đi cùng lưu trữ bền vững, transaction và idempotency.
-- Mô hình xử lý giao dịch phân tán hoặc đối soát phù hợp kiến trúc.
+- Centralized issuance service with consistent storage.
+- Separate sequences per scope genuinely allowed by business rules.
+- Serialized issuance queues per scope backed by durable storage, transactions, and idempotency.
+- Distributed transaction or reconciliation architectures suited to system requirements.
 
-Yêu cầu gapless toàn cục là một yêu cầu **serialization** khó kết hợp với khả năng xử lý độc lập, thông lượng rất cao và tiếp tục vận hành trong mọi tình huống mất kết nối. Phải cân nhắc các trade-off thực tế.
+Global gapless numbering is a **serialization** requirement that is difficult to combine with independent local processing, ultra-high throughput, and uninterrupted availability during network partitions. Weigh real trade-offs carefully.
 
-## 15. Các ngộ nhận thường gặp
+## 15. Common Misconceptions
 
-### “INCREMENT BY 1 thì không có khoảng trống”
+### "INCREMENT BY 1 prevents gaps"
 
-Sai. `INCREMENT BY 1` mô tả bước của sequence, không bảo đảm giá trị nào cũng có hàng commit. Rollback hoặc cache vẫn làm dãy ID thiếu số.
+False. `INCREMENT BY 1` defines the sequence step, not that every value yields a committed row. Rollbacks or caches still leave gaps in the ID list.
 
-### “Đặt allocationSize = 1 là xử lý triệt để”
+### "Setting allocationSize = 1 solves everything"
 
-Không. Nó chỉ loại bỏ hoặc giảm một loại preallocation ở provider. Lỗi insert, rollback, restart và concurrency vẫn tồn tại; giảm allocation có thể làm giảm hiệu năng.
+No. It only eliminates or reduces one kind of provider preallocation. Failed inserts, rollbacks, restarts, and concurrency remain; lowering allocation can also hurt performance.
 
-### “Có gap tức là chắc chắn bị xóa đơn”
+### "A gap definitely means an order was deleted"
 
-Không. Gap có thể xuất hiện ngay cả khi chưa từng commit bất kỳ hàng nào mang số đó. Phải dựa vào audit, log, trạng thái và migration để điều tra.
+No. Gaps can arise even when no row ever committed with that number. Rely on audits, logs, statuses, and migrations to investigate.
 
-### “Khóa chính cần đúng thứ tự commit”
+### "Primary keys must follow commit order"
 
-JPA không đưa ra cam kết đó. Sequence có thể cấp số trước commit; transaction có ID lớn hơn có thể commit trước.
+JPA makes no such promise. Sequences can issue numbers prior to commit; a transaction with a larger ID can commit first.
 
-### “Dùng GenerationType.TABLE sẽ tự gapless”
+### "GenerationType.TABLE is automatically gapless"
 
-Không nên giả định. `TABLE` là chiến lược sinh ID do JPA provider quản lý, thường cũng có các cơ chế tối ưu và cấp phát; semantics rollback và allocator không phải một hợp đồng nghiệp vụ phát hành chứng từ.
+Do not assume so. `TABLE` is an ID generation strategy managed by the JPA provider, often with its own optimizations and range allocations; rollback semantics and allocators are not a business document issuance contract.
 
-### “Dùng MAX(id)+1 sẽ không thiếu số”
+### "Using MAX(id)+1 prevents missing numbers"
 
-Sai dưới concurrency. Hai transaction cùng thấy MAX có thể chọn cùng ID. Unique constraint chỉ giúp từ chối trùng, không tự làm protocol cấp số an toàn.
+Wrong under concurrency. Two transactions seeing the same MAX can pick the same ID. Unique constraints only reject duplicates; they do not make MAX+1 a complete allocation protocol.
 
-### “Chỉ cần UNIQUE(serial_no) là dãy không thể thiếu số”
+### "UNIQUE(serial_no) alone guarantees no skipped numbers"
 
-Sai. Unique chỉ ngăn trùng. Một hệ thống có các serial 1, 2, 4, 7 vẫn thỏa mãn UNIQUE.
+False. Unique only prevents duplicates. Serials 1, 2, 4, 7 still satisfy UNIQUE.
 
-### “Nếu muốn gapless thì lấy lại số từng rollback từ sequence”
+### "To stay gapless, reclaim rolled-back numbers from the sequence"
 
-Nguy hiểm. Có thể các transaction khác đã được cấp số mới. Việc sửa generator trực tiếp có nguy cơ trùng khóa và hỏng quan hệ.
+Dangerous. Other transactions may already hold newer numbers. Directly tampering with the generator risks duplicate keys and broken relationships.
 
-### “Một mã tự tăng cho biết chính xác doanh thu/số giao dịch”
+### "An auto-incrementing code reveals exact revenue or transaction counts"
 
-Không. Sequence có thể bỏ số, transaction rollback, nhiều bản ghi được import hoặc xóa; không suy ra số giao dịch thành công từ hiệu hai ID.
+No. Sequences skip numbers, transactions roll back, and rows may be imported or deleted; never derive successful transaction counts from subtracting two IDs.
 
-## 16. Quy trình ra quyết định
+## 16. Decision-Making Process
 
-Khi thiết kế mã định danh trong ứng dụng JPA, có thể làm theo những bước sau:
+When designing identifiers in a JPA application, follow these steps:
 
-1. **Xác định loại mã.** ID của entity, mã người dùng tra cứu hay số chứng từ phát hành?
-2. **Định nghĩa phạm vi duy nhất.** Toàn hệ thống, tenant, chi nhánh, loại chứng từ hay năm tài chính?
-3. **Thống nhất tính liên tục.** Thật sự cần gapless hay chỉ cần unique và dễ tra cứu?
-4. **Chỉ rõ thời điểm cấp số.** Khi tạo draft, khi xác nhận hay khi commit phát hành?
-5. **Xác định hành vi lỗi.** Rollback, retry, timeout, crash và hủy sau commit?
-6. **Chọn cơ chế.** `@GeneratedValue` cho PK; counter transactional và state machine nếu có yêu cầu gapless nghiệp vụ.
-7. **Đặt constraint ở database.** PK, UNIQUE theo scope và các kiểm tra bắt buộc.
-8. **Thiết kế audit và idempotency.** Giữ số VOID; cùng request không được cấp hai serial.
-9. **Đánh giá throughput.** Một row counter tạo điểm chờ; chia scope chỉ khi nghiệp vụ cho phép.
-10. **Quy định migration/operations.** Khởi tạo counter đầu kỳ, giám sát serial, quản lý quyền sửa dữ liệu và xử lý sai lệch.
+1. **Identify the code category.** Entity ID, user lookup code, or official issued document number?
+2. **Define uniqueness scope.** System-wide, tenant, branch, document type, or fiscal year?
+3. **Agree on continuity.** Is gapless truly required, or just uniqueness and easy lookup?
+4. **Specify issuance timing.** At draft creation, confirmation, or official issuance commit?
+5. **Define failure behavior.** Rollbacks, retries, timeouts, crashes, and post-commit cancellations?
+6. **Select the mechanism.** `@GeneratedValue` for PKs; transactional counters and state machines when business gapless rules apply.
+7. **Enforce database constraints.** PK, scoped UNIQUE, and mandatory check constraints.
+8. **Design audit and idempotency.** Retain VOID numbers; retries of the same request must not issue two serials.
+9. **Evaluate throughput.** Single counter rows serialize writes; split scopes only when business rules permit.
+10. **Define migrations/operations.** Seed counters at period boundaries, monitor serials, govern data-fix privileges, and handle discrepancies.
 
-### Bảng chọn chiến lược
+### Strategy Selection Table
 
-| Nhu cầu | Lựa chọn phù hợp | Ghi chú |
+| Need | Suitable Option | Notes |
 |---|---|---|
-| Entity CRUD thông thường | `IDENTITY` hoặc `SEQUENCE` | Gap được chấp nhận |
-| Tối ưu ghi với sequence | `SEQUENCE`, optimizer phù hợp | Cần cấu hình generator và DB nhất quán |
-| Mã tra cứu đơn hàng unique, dễ đọc | ID/UUID hoặc mã riêng + format | Không hứa gapless |
-| Chuỗi chứng từ đã commit phải liên tục theo năm | Counter row transactional + unique + audit | Chấp nhận lock serialization |
-| Một request phát hành có thể retry | Idempotency key và kết quả lưu bền vững | Trả số cũ khi retry |
-| Nhiều DB cùng chia sẻ một chuỗi | Cơ chế phát hành tập trung hoặc chia scope hợp lệ | Không có row lock chung tự động |
-| Mã bị hủy nhưng vẫn cần audit | Giữ bản ghi với trạng thái VOID | Không reuse serial |
+| Ordinary CRUD entities | `IDENTITY` or `SEQUENCE` | Gaps are acceptable |
+| Write-optimized sequence usage | `SEQUENCE`, appropriate optimizer | Align generator and DB configs |
+| Unique, readable order lookup codes | ID/UUID or formatted separate code | No gapless promise |
+| Committed document sequence must be contiguous per year | Transactional counter row + unique + audit | Accepts lock serialization |
+| Issuance requests may retry | Idempotency key and durably saved result | Returns previous number on retry |
+| Multiple DBs sharing one sequence | Centralized issuance or valid scope splitting | No automatic cross-DB row locks |
+| Canceled codes still needing audit | Retain record with VOID status | Never reuse serials |
 
-## 17. Bài tập thực hành
+## 17. Practical Exercises
 
-### Bài tập 1 — Sequence rollback
+### Exercise 1 — Sequence Rollback
 
-Một sequence PostgreSQL bắt đầu từ 1. Transaction A lấy số 1 rồi rollback; transaction B lấy số 2 rồi commit. Hãy cho biết số 1 có được trả lại không và việc chỉ thấy hàng ID 2 có chứng minh một hàng ID 1 từng bị xóa hay không.
+A PostgreSQL sequence starts at 1. Transaction A fetches 1 and rolls back; Transaction B fetches 2 and commits. State whether 1 is returned and whether seeing only row ID 2 proves row ID 1 was once deleted.
 
-**Gợi ý:** `nextval()` không rollback; việc thiếu hàng ID 1 không đủ chứng minh có thao tác DELETE.
+**Hint:** `nextval()` does not roll back; missing ID 1 does not prove a DELETE occurred.
 
-### Bài tập 2 — Hai giao dịch đồng thời
+### Exercise 2 — Two Concurrent Transactions
 
-Transaction A nhận ID 10 và xử lý chậm; B nhận ID 11 và commit trước. Nếu UI sắp theo ID tăng dần, có thể suy ra thứ tự hoàn tất nghiệp vụ hay không?
+Transaction A receives ID 10 and runs slowly; B receives ID 11 and commits first. If the UI sorts by ascending ID, can you deduce business completion order?
 
-**Gợi ý:** Không. Thứ tự ID và thứ tự commit là hai khái niệm khác nhau.
+**Hint:** No. ID order and commit order are two distinct concepts.
 
-### Bài tập 3 — Mã hóa đơn theo năm
+### Exercise 3 — Annual Invoice Numbers
 
-Doanh nghiệp muốn mã `INV-2026-000001` và `INV-2026-000002`, bắt đầu lại từ 1 vào năm 2027. Hãy thiết kế PK nội bộ, khóa unique nghiệp vụ, counter theo năm, thời điểm phát hành và trạng thái của chứng từ bị hủy.
+A business wants `INV-2026-000001` and `INV-2026-000002`, resetting to 1 in 2027. Design the internal PK, unique business key, annual counter, issuance timing, and status of canceled documents.
 
-**Gợi ý:** Tách `id` khỏi `(fiscal_year, serial_no)`; chỉ cấp serial trong transaction phát hành; dùng trạng thái VOID để giữ lịch sử.
+**Hint:** Separate `id` from `(fiscal_year, serial_no)`; allocate serials only inside the issuance transaction; use VOID status to retain history.
 
-### Bài tập 4 — MAX + 1
+### Exercise 4 — MAX + 1
 
-Hai request đồng thời cùng đọc serial lớn nhất là 57. Cả hai định insert 58. Hãy mô tả race condition và vì sao unique constraint không tự biến MAX+1 thành thuật toán cấp số đầy đủ.
+Two concurrent requests both read the highest serial as 57. Both attempt to insert 58. Describe the race condition and why a unique constraint alone does not turn MAX+1 into a complete allocation algorithm.
 
-### Bài tập 5 — Mất HTTP response
+### Exercise 5 — Lost HTTP Response
 
-Server đã commit hóa đơn 75 nhưng client không nhận được phản hồi và retry. Thiết kế cách server trả lại số 75 thay vì tạo số 76 cho cùng một yêu cầu.
+The server committed invoice 75, yet the client lost the response and retries. Design how the server returns 75 instead of creating 76 for the same request.
 
-**Gợi ý:** Idempotency key lưu trong DB với unique constraint, kết quả phát hành được ghi bền vững và cơ chế đọc lại khi retry.
+**Hint:** Idempotency key stored in the DB with a unique constraint, durably persisted issuance result, and readback logic on retry.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-- **ID của JPA entity cần duy nhất, không bắt buộc liên tục.**
-- `IDENTITY` và `SEQUENCE` có thể bỏ số vì rollback, insert lỗi, cache, allocation, restart và concurrency.
-- `allocationSize = 1` và `INCREMENT BY 1` không bảo đảm gapless.
-- **Không suy ra thứ tự commit hoặc số đơn thành công từ dãy ID.**
-- Mã nghiệp vụ cần quy tắc riêng: scope, thời điểm cấp, trạng thái hủy, retry, và tính duy nhất.
-- Với chuỗi phát hành đã commit cần liên tục, có thể dùng **counter row cập nhật trong cùng transaction** với chứng từ, chấp nhận lock contention và throughput trade-off.
-- **UNIQUE ngăn trùng; transaction gắn counter với chứng từ; idempotency ngăn trùng hành động; audit/VOID giải thích lịch sử.**
-- Không tự giảm sequence, tái sử dụng hoặc renumber primary key để lấp chỗ trống.
-- Với hóa đơn/chứng từ chịu quy định pháp lý, phải xác minh yêu cầu đánh số và xử lý hủy cụ thể trước khi đưa giải pháp vào production.
+- **JPA entity IDs must be unique, not necessarily contiguous.**
+- `IDENTITY` and `SEQUENCE` can skip numbers due to rollbacks, failed inserts, caches, allocations, restarts, and concurrency.
+- `allocationSize = 1` and `INCREMENT BY 1` do not guarantee gapless sequences.
+- **Never infer commit order or successful order counts from ID values.**
+- Business codes require dedicated rules: scope, issuance timing, cancellation status, retries, and uniqueness.
+- For committed issuance sequences requiring continuity, use a **counter row updated in the same transaction** as the document, accepting lock contention and throughput trade-offs.
+- **UNIQUE prevents duplicates; transactions bind counters to documents; idempotency prevents duplicate actions; audit/VOID explains history.**
+- Never manually decrement sequences, reuse, or renumber primary keys to fill gaps.
+- For invoices/documents governed by legal regulations, verify exact numbering and cancellation rules before deploying to production.
 
-Phân biệt rõ **khóa chính kỹ thuật** và **số nghiệp vụ** giúp ứng dụng vừa sử dụng cơ chế ORM sinh ID hiệu quả, vừa đáp ứng yêu cầu quản trị có chủ đích. Khoảng trống ở ID là bình thường; tính liên tục chỉ nên được cam kết khi chuỗi phát hành đã có transaction, ràng buộc và vòng đời nghiệp vụ phù hợp.
+Clearly separating **technical primary keys** from **business numbers** lets applications leverage ORM ID generation effectively while meeting deliberate governance requirements. Gaps in IDs are normal; continuity should only be promised when the issuance workflow has dedicated transactions, constraints, and business lifecycles behind it.

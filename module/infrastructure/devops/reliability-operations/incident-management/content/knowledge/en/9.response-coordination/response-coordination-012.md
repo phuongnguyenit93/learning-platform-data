@@ -1,908 +1,907 @@
-# Chuyển cấp khi không có tiến triển hoặc vượt thẩm quyền
+# Escalating When Progress Stalls or Exceeds Authority
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Phân biệt **chuyển cấp (escalation)** với việc nhắc tiến độ, giao lại nhiệm vụ, nâng mức nghiêm trọng (severity) hoặc thông báo cho quản lý; xác định kết quả thực tế mong đợi của một lần chuyển cấp.
-2. Nhận ra tình huống **không có tiến triển đủ để ra quyết định**, bao gồm điều tra bế tắc, mitigation không cải thiện, blocker kéo dài, không có người nhận việc, telemetry thiếu và phụ thuộc bên ngoài chưa phản hồi.
-3. Xác định các tình huống **vượt quyền thao tác hoặc quyền quyết định**, trong đó Incident Commander (IC) phải huy động đúng người có thẩm quyền thay vì tự cho phép thao tác ngoài runbook.
-4. Chọn đúng **đường chuyển cấp kỹ thuật, vận hành, nguồn lực, phê duyệt thay đổi, an ninh/dữ liệu, nhà cung cấp hoặc quản trị sự cố**, cùng mốc cần ACK và đường dự phòng theo chính sách.
-5. Soạn **yêu cầu hỗ trợ có thể hành động**: incident ID, impact, những gì đã thử, blocker, rủi ro chờ đợi, quyết định cần, lựa chọn đề xuất, người nhận, mốc phản hồi và phương án giữ an toàn.
-6. Giữ trách nhiệm, guardrail, hàng đợi hành động, nhịp SITREP và truyền thông liên tục trong thời gian chờ chuyển cấp; xác nhận việc chuyển giao hoặc quyền phê duyệt **đã có hiệu lực** trước khi thực hiện.
-7. Thực hành hai kịch bản điều phối khi sự cố không có tiến triển và khi phương án giảm thiểu vượt thẩm quyền; ghi dữ liệu phục vụ postmortem không đổ lỗi và cải tiến runbook.
+1. Distinguish **escalation** from chasing status updates, reassigning tasks, upgrading severity, or informing management; and define the concrete outcome expected from an escalation.
+2. Recognize **lack of actionable progress**, including stalled investigations, ineffective mitigations, prolonged blockers, unowned tasks, missing telemetry, and unresponsive external dependencies.
+3. Identify situations that **exceed execution or decision authority**, where the Incident Commander (IC) must summon authorized roles rather than informally clearing out-of-runbook edits.
+4. Choose the right **escalation path—technical, operational, capacity, change approval, security/data, vendor, or incident governance**—with ACK deadlines and policy-backed fallback routes.
+5. Draft **actionable support requests**: incident ID, impact, what was tried, blocker, cost of waiting, needed decision, proposed options, recipient, response deadline, and interim safety guardrails.
+6. Keep accountability, guardrails, action queues, SITREP cadence, and communications intact while awaiting escalation; confirming transfer or approval **is genuinely active** before acting.
+7. Practice two coordination scenarios—stalled progress and out-of-authority mitigation—and log facts supporting blameless postmortems and runbook improvements.
 
-Bài thuộc chương **Điều phối ứng phó** của năng lực **DEVOPS_INCIDENT_MANAGEMENT**. Năng lực chung hướng tới quản lý sự cố dịch vụ từ phát hiện, phân cấp mức ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục; đồng thời bao gồm truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào việc **làm cho một tình huống bị chặn hoặc vượt quyền có người đủ khả năng và thẩm quyền giải quyết**, không đơn thuần chuyển tiếp cảnh báo.
+This lesson belongs to the **Response Coordination** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** competency. The overarching goal covers managing service incidents from detection, impact classification, Incident Command, investigation, and mitigation through recovery verification—plus emergency communications, blameless postmortems, runbook improvements, and response drills. Here we focus on **getting blocked or out-of-authority situations to someone capable and authorized to resolve them**, rather than merely forwarding alerts.
 
-> **Nguyên tắc:** Chuyển cấp là **một quyết định điều phối để mở khóa tiến độ hoặc bảo vệ an toàn**. Chuyển cấp đúng nghĩa khi người nhận biết **cần quyết định/hỗ trợ điều gì**, đã xác nhận tiếp nhận, và người chỉ huy vẫn biết **ai đang chịu trách nhiệm cho đến khi vấn đề được giải quyết**.
+> **Principle:** Escalation is **a coordination decision to unlock progress or protect safety**. Escalation works when recipients know **what decision or help is needed**, have explicitly ACKed intake, and the commander always knows **who owns accountability until the issue resolves**.
 
 ---
 
-## 1. Hiểu đúng về chuyển cấp trong ứng phó sự cố
+## 1. Understanding Escalation Properly in Incident Response
 
-Khi dịch vụ đang suy giảm, kỹ sư có thể dành nhiều thời gian phân tích, nhưng không tìm ra nguyên nhân. Một phương án giảm thiểu khác có thể đã sẵn sàng, nhưng cần quyền thay đổi production mà người trực không có. Hoặc có thể một service phụ thuộc thuộc nhà cung cấp bên ngoài, không ai trong phòng có khả năng truy cập để sửa.
+During degradation, engineers can spend long stretches analyzing without pinpointing a cause. Another mitigation option may sit ready, yet require production change rights the on-call lacks. Or a broken dependency belongs to an external vendor nobody in the room can touch.
 
-**Escalation** là việc đưa một nhu cầu, rủi ro, quyết định hoặc nhiệm vụ chưa thể giải quyết ở cấp hiện tại đến **đúng người, vai trò hoặc cơ chế có năng lực/quyền hạn** để tiếp tục xử lý. Nó có thể diễn ra **ngang cấp chuyên môn** (gọi đúng SME) hoặc **lên cấp quản trị/thẩm quyền** (xin phê duyệt, phân bổ nhân lực, quyết định rủi ro), không nhất thiết là báo cáo “lên sếp”.
+**Escalation** routes an unresolved need, risk, decision, or task to **the exact person, role, or mechanism holding the capability or authority** to move it forward. It can run **laterally to domain experts** (summoning the right SME) or **upward/across to governance/approvers** (change approvals, staffing allocation, risk sign-off)—never simply "telling the boss."
 
-### 1.1. Chuyển cấp khác gì các hành động gần giống?
+### 1.1. How Escalation Differs from Similar Actions
 
-| Hoạt động | Ý nghĩa | Ví dụ |
+| Activity | Meaning | Example |
 | --- | --- | --- |
-| **Nhắc tiến độ** | Nhắc người đang sở hữu việc báo lại đúng mốc | “`INV-03` vui lòng cập nhật theo `report_by 09:25`.” |
-| **Chuyển giao (handoff)** | Thay người chịu trách nhiệm có ACK và bối cảnh đầy đủ | Ops-a bàn giao job cho Ops-b khi hết ca. |
-| **Chuyển cấp kỹ thuật** | Gọi người có kiến thức, quyền hoặc công cụ còn thiếu | Cần DBA hiểu cơ chế commit khi client timeout. |
-| **Chuyển cấp quyền quyết định** | Đưa yêu cầu GO/NO-GO tới đúng người được ủy quyền | Xin duyệt emergency traffic shift vượt phạm vi operator. |
-| **Chuyển cấp nguồn lực** | Giải quyết thiếu năng lực, xung đột lịch trực hoặc nhiều incident | Hai SEV lớn cùng cần một Gateway SME; yêu cầu phân bổ backup. |
-| **Nâng severity** | Đổi phân cấp mức ảnh hưởng theo chính sách | Tác động lan sang nhiều vùng, người có quyền chốt severity mới. |
-| **Thông báo quản lý** | Cung cấp tình hình theo quy tắc quản trị hoặc nghĩa vụ | Lãnh đạo được cập nhật tác động, nhưng không phải lúc nào cũng là approver. |
+| **Chasing status** | Reminding an existing task owner to report at deadline | "`INV-03` please update per `report_by 09:25`." |
+| **Handoff** | Changing owner with ACK and full context | Ops-a hands job to Ops-b at shift change. |
+| **Technical escalation** | Pulling in missing expertise, access, or tooling | Need DBA understanding backend commits on client timeouts. |
+| **Decision-authority escalation** | Routing GO/NO-GO to a properly delegated approver | Requesting emergency traffic-shift sign-off beyond operator scope. |
+| **Capacity escalation** | Resolving staffing gaps, roster collisions, or multi-incident contention | Two major incidents both need one Gateway SME; requesting backup allocation. |
+| **Severity upgrade** | Raising impact tier per policy | Impact spreads multi-region; authorized role locks new severity. |
+| **Management notification** | Briefing leadership per governance or obligations | Briefing executives on impact, though they aren't always change approvers. |
 
-Một sự cố có thể **giữ nguyên severity nhưng vẫn cần chuyển cấp ngay**: ví dụ thiếu người có quyền phê duyệt hành động cần thiết. Ngược lại, nâng severity có thể **kích hoạt các yêu cầu escalation bổ sung** theo runbook, nhưng không tự trao quyền thao tác mới cho IC hoặc engineer.
+An incident can **stay at the same severity yet demand instant escalation**: for instance, lacking an authorized approver for a needed change. Conversely, upgrading severity may **trigger additional escalation rules** in runbooks, yet never automatically grants new execution rights to the IC or engineers.
 
-### 1.2. Dấu hiệu của một escalation tốt
+### 1.2. Hallmarks of a Strong Escalation
 
-Một yêu cầu chuyển cấp hữu ích trả lời được:
+An actionable escalation request answers:
 
-- **Vì sao gọi ngay bây giờ?** Tác động nào đang tiếp diễn, rủi ro nào đang tăng hoặc mốc nào bị chặn?
-- **Cần gì từ người nhận?** Kiến thức, quyền truy cập, phê duyệt, quyết định, nguồn lực hay hỗ trợ vendor?
-- **Đã biết và đã thử gì?** Bằng chứng có nguồn, giả thuyết đã bác bỏ, mitigation đã áp dụng, giới hạn hiện tại.
-- **Không được làm gì trong lúc chờ?** Guardrail nào đang bảo vệ dữ liệu và người dùng?
-- **Khi nào cần xác nhận nhận việc hoặc ra quyết định?** Mốc theo policy và tình hình thật, có người dự phòng nếu không phản hồi.
-- **Ai giữ ownership hiện tại?** IC, task owner và người nhận mới khác nhau thế nào?
-- **Kết quả sẽ được ghi ở đâu?** Incident record, decision log, action board và SITREP.
+- **Why right now?** What impact continues, what risk grows, or what milestone sits blocked?
+- **What is needed from the recipient?** Expertise, access permissions, approval, decision, staffing, or vendor support?
+- **What is already known and tried?** Sourced evidence, ruled-out hypotheses, applied mitigations, current boundaries.
+- **What must NOT happen while waiting?** Active guardrails protecting data and users.
+- **When is ACK or a decision required?** Policy- and reality-aligned checkpoint, plus backup if unresponsive.
+- **Who retains current ownership?** How IC, task owner, and incoming helper divide duties.
+- **Where will outcomes be recorded?** Incident record, decision log, action board, and SITREP.
 
-Một thông điệp “Lỗi to quá, ai vào giúp?” chưa đủ vì **không xác định đầu ra hoặc người có khả năng giải quyết nút thắt**.
+Posting "Huge outage, someone help!" fails because it **names neither the deliverable nor who can clear the bottleneck**.
 
-### 1.3. Chuyển cấp không phải thất bại của người trực
+### 1.3. Escalation Is Not Personal Failure
 
-Một hệ thống phức tạp khó có thể do một người biết hết. Quyền thay đổi dữ liệu, phê duyệt rủi ro, quyền truy cập bảo mật và năng lực hạ tầng thường được phân tách có chủ đích. **Gọi hỗ trợ đúng lúc là kỹ năng vận hành**.
+Complex systems cannot be mastered or controlled by a single responder. Data-change rights, risk approvals, security access, and infrastructure capacity are intentionally separated. **Escalating on time is an operational skill.**
 
-Trong postmortem không đổ lỗi, nên hỏi vì sao đường hỗ trợ bị chậm hoặc khó tìm, thay vì coi việc cần escalation là biểu hiện yếu kém cá nhân.
+In blameless postmortems, ask why support paths were slow or hard to navigate rather than treating needing escalation as individual weakness.
 
-## 2. Nhận diện “không có tiến triển” bằng kết quả và quyết định
+## 2. Recognizing "Lack of Progress" Through Outcomes and Decisions
 
-**Không có tiến triển** không đồng nghĩa “không có thông điệp mới trong vài phút”. Một đội có thể đang chạy phép thử cần thời gian. Ngược lại, rất nhiều tin nhắn “đang kiểm tra” có thể che việc **chưa thu được bằng chứng mới, chưa giảm ảnh hưởng và chưa có đường quyết định**.
+**No progress** does not mean "quiet chat for a few minutes." Teams may run valid tests needing time. Conversely, dozens of "still checking" updates can mask **zero new evidence, zero impact relief, and zero decision path**.
 
-Đánh giá tiến triển phải đặt cạnh **mục tiêu và thời hạn báo đã giao**.
+Judge progress against **objectives and committed report-back checkpoints**.
 
-### 2.1. Phân biệt bốn loại bế tắc
+### 2.1. Four Types of Stalls
 
-| Tình huống | Dấu hiệu có thể xác minh | Vì sao cần chuyển cấp hoặc đổi kế hoạch? |
+| Situation | Verifiable Signs | Why Escalate or Pivot? |
 | --- | --- | --- |
-| **Investigation stall** | Nhiều phép thử không phân biệt được giả thuyết; thiếu quyền, kỹ năng hoặc dữ liệu | Cần chuyên gia, nguồn dữ liệu khác, thu hẹp câu hỏi hoặc chuyển trọng tâm sang mitigation có thể làm an toàn. |
-| **Mitigation stall** | Thao tác đã làm nhưng impact không cải thiện hoặc làm xấu đi; phương án tiếp bị chặn | Cần đánh giá lại phương án, quyền quyết định, tài nguyên hoặc bảo đảm rollback. |
-| **Coordination stall** | Nhiệm vụ chưa có ACK, hai nhóm đưa thay đổi xung đột, không ai chốt thứ tự | Cần IC/change coordinator/owner mới và đường phê duyệt. |
-| **External dependency stall** | Nhà cung cấp, hệ thống dùng chung hoặc nhóm khác chưa phản hồi; đội hiện tại không điều khiển được | Cần đầu mối escalation chính thức, biện pháp giảm tác động tại phía mình và lịch liên lạc riêng. |
+| **Investigation stall** | Repeated checks fail to separate hypotheses; missing permissions, skills, or data | Need specialist, different data source, narrower question, or pivot to safe mitigation. |
+| **Mitigation stall** | Action executed yet impact unchanged or worse; follow-on options blocked | Re-evaluate options, decision authority, capacity, or rollback safety. |
+| **Coordination stall** | Tasks un-ACKed, teams push colliding edits, nobody locks sequencing | Need IC/change coordinator/new owners and approval path. |
+| **External dependency stall** | Vendor, shared infra, or another org unresponsive; current team lacks control | Need formal vendor escalation, local impact-reduction options, separate comms cadence. |
 
-Một khoảng thời gian chờ có thể hợp lý nếu phép đo cần cửa sổ quan sát đủ dài. Điều quan trọng là **có giả thuyết cụ thể, ai chịu trách nhiệm, khi nào có kết quả có ích và kết quả nào sẽ thay đổi quyết định**.
+Waiting can be valid if a measurement genuinely needs a long observation window. What matters is having **a specific hypothesis, an owner, when useful results arrive, and what decision they can flip**.
 
-### 2.2. Các tín hiệu cần đánh giá sớm
+### 2.2. Early Warning Signs to Assess
 
-- Task P0 đã tới `report_by` nhưng không có thông tin, owner im lặng hoặc không thể liên lạc.
-- Sau một vòng điều tra, đội chưa thể trả lời **phép thử nào tiếp theo có khả năng thay đổi GO/NO-GO**.
-- Một giải pháp vừa thực thi **không giảm tác động** theo phép đo phù hợp; tăng số lần chạy lại không có căn cứ.
-- Vùng/nhóm người dùng mới bị ảnh hưởng, severity hoặc rủi ro dữ liệu tăng.
-- Dashboard, log, tracing, quyền truy vấn hoặc pipeline không hoạt động, làm mất năng lực xác minh.
-- Cần emergency change, quyết định về dữ liệu, Security/Privacy hoặc tài nguyên mà nhóm hiện tại **không có thẩm quyền**.
-- Nhân lực phải kiêm nhiều vai, có hai incident cùng cần một SME, hoặc ca trực đã đến điểm cần bàn giao.
-- Một blocker được nêu nhiều lần nhưng **không có owner chịu trách nhiệm tháo**.
-- Những giả thuyết chính đã được kiểm tra mà vẫn không có phương án; tác động người dùng tiếp tục tăng.
+- P0 task passes `report_by` with no update, silent owner, or unreachable responder.
+- After an investigation round, team cannot name **a next check capable of changing GO/NO-GO**.
+- Executed mitigation **fails to cut impact** on matching metrics; blindly repeating it adds no basis.
+- New regions/user segments hit; severity or data risk rises.
+- Dashboards, logs, traces, query rights, or pipelines break, blinding verification.
+- Need emergency change, data action, Security/Privacy call, or resources **beyond current team authority**.
+- Responders dual-hatting heavily, two incidents fighting over one SME, or shift hitting handoff time.
+- Same blocker cited repeatedly with **no accountable owner clearing it**.
+- Core hypotheses tested without viable options while user harm climbs.
 
-**Không đợi mốc báo định kỳ** khi có dấu hiệu mất dữ liệu, vi phạm guardrail, ảnh hưởng nghiêm trọng lan rộng hoặc thay đổi production không an toàn. Những trường hợp đó cần báo ngay theo playbook.
+**Never wait for scheduled ticks** when spotting data loss, guardrail breaches, fast-spreading severe harm, or unsafe production edits. Report immediately per playbook.
 
-### 2.3. Timebox dùng để mở quyết định, không ép hành động mù
+### 2.3. Timeboxing Unlocks Decisions Without Forcing Blind Action
 
-Runbook có thể quy định mốc kiểm tra tiến độ và đường paging/escalation. Nếu chưa có con số chuẩn, IC đặt **điểm xem lại có căn cứ theo severity, tốc độ diễn biến và loại phép thử**.
+Runbooks may define progress checkpoints and escalation timers. Where absent, IC sets **credible review checkpoints by severity, volatility, and test type**.
 
-Ví dụ:
+Example:
 
 ```text
 [PROGRESS REVIEW] INC-20260416-0042 | 09:18 ICT
-Mục tiêu: Xác định có thể cô lập route lỗi an toàn không.
+Objective: Determine whether failing route can be isolated safely.
 Owner: @gateway-sme (ACK)
-Cần trước 09:25 ICT: capacity pool dự phòng, trạng thái controller,
-                      rủi ro đối với giao dịch và phương án đảo ngược.
-Không yêu cầu trước 09:25: kết luận nguyên nhân gốc hoàn chỉnh.
-Nếu thiếu dữ liệu: báo blocker, đề xuất chuyên gia/quyền cần thiết.
-Báo NGAY nếu phát hiện rủi ro giao dịch hoặc thay đổi xung đột.
-IC review: 09:25 để chọn GO / DEFER / NO-GO / ESCALATE.
+Needed before 09:25 ICT: backup pool capacity, controller state,
+                       transaction risk, and reversal plan.
+Not required before 09:25: complete root-cause conclusion.
+If data missing: report blocker, propose needed specialist/permissions.
+Notify IMMEDIATELY on transaction risk or conflicting changes.
+IC review: 09:25 to decide GO / DEFER / NO-GO / ESCALATE.
 ```
 
-Đến mốc mà chưa có kết luận, IC **không tự động cho phép rollback**. Cần phân biệt điều chưa biết có nguy hiểm cho hành động không, rồi tiếp tục kiểm tra điều kiện an toàn, chọn phương án khác hoặc chuyển cấp đúng người.
+If inconclusive at the checkpoint, IC **does not automatically approve rollback**. Separate whether unknowns make the action unsafe, then keep checking safety gates, switch options, or escalate properly.
 
-### 2.4. Đánh giá tiến triển qua câu hỏi quyết định
+### 2.4. Evaluating Progress via Decision Questions
 
-Với từng workstream, đặt một câu hỏi:
+For each workstream, ask one question:
 
-| Luồng | “Tiến triển” là gì? | Điều cần chuyển cấp nếu bị chặn |
+| Stream | What Counts as "Progress"? | What to Escalate if Blocked |
 | --- | --- | --- |
-| **Điều tra** | Có bằng chứng ủng hộ/bác bỏ giả thuyết quan trọng, hoặc xác định chính xác điều chưa thể biết | Thiếu chuyên môn, quyền, telemetry hoặc cách phân biệt giả thuyết. |
-| **Giảm thiểu** | Có phương án được đánh giá an toàn, thực thi đúng phạm vi và đo kết quả | Thiếu approval, executor, capacity hoặc phương án đảo ngược. |
-| **Xác minh** | Đánh giá end-to-end, dữ liệu, backlog và ổn định theo runbook | Không có nguồn đo/tính toàn vẹn, người xác nhận hoặc quyền truy vấn. |
-| **Truyền thông** | Thông tin đã xác minh/duyệt đến đúng đối tượng đúng mốc | Chưa có owner/approver hoặc dữ kiện kỹ thuật không đủ để mô tả chính xác. |
-| **Điều phối** | Các mục tiêu có owner ACK, thứ tự hành động rõ, blocker được tháo | Tranh nguồn lực, hai IC/nhóm cùng muốn ghi tài nguyên hoặc không ai có quyền chốt. |
+| **Investigation** | Evidence supporting/refuting key hypotheses, or pinning down exact unknowables | Missing domain expertise, access, telemetry, or test design. |
+| **Mitigation** | Option assessed safe, executed within scope, outcome measured | Missing approval, executor, capacity, or fallback path. |
+| **Verification** | End-to-end flows, data, backlog, stability checked per runbook | Missing metrics/integrity checks, verifier, or query access. |
+| **Communications** | Verified/approved info reaches right audiences on time | Missing owner/approver or technical clarity to state scope accurately. |
+| **Coordination** | Objectives have ACKed owners, clear sequence, clearing blockers | Staffing clashes, two ICs/teams racing on one resource, missing decider. |
 
-**Tiến triển không nhất thiết là “đã sửa được lỗi”.** Một kết quả **NO-GO có chứng cứ** cho một replay nguy hiểm có thể là tiến triển quan trọng vì giúp tránh làm hỏng dữ liệu.
+**Progress does not always mean "bug fixed."** An evidence-backed **NO-GO** stopping a hazardous replay is huge progress because it prevents data corruption.
 
-## 3. Nhận diện đúng “vượt thẩm quyền”
+## 3. Identifying "Exceeding Authority" Accurately
 
-IC thường có quyền **điều phối ưu tiên, phân vai và hướng xử lý**, nhưng **không mặc nhiên có quyền** thay đổi mọi production resource, phê duyệt ngoại lệ an ninh, quyết định tác động dữ liệu hoặc công bố mọi thông tin.
+ICs typically hold authority to **set priorities, assign roles, and steer coordination**, yet **do not automatically hold authority** to modify every production resource, waive security rules, edit customer data, or publish every notice.
 
-Vượt thẩm quyền xảy ra khi phương án hoặc yêu cầu ra quyết định nằm **ngoài quyền đã được cấp** cho owner hiện tại theo chính sách tổ chức.
+Exceeding authority happens when an option or decision sits **outside permissions granted** to the current owner under organizational policy.
 
-### 3.1. Ma trận quyền hạn cần kiểm tra
+### 3.1. Authority Matrix to Verify
 
-| Loại quyết định / thao tác | Ai có thể cần tham gia* | Không được suy diễn |
+| Decision / Action | Who May Need to Participate* | Never Assume |
 | --- | --- | --- |
-| Đổi severity và huy động lực lượng | IC/incident manager theo policy, người điều phối escalation nếu cần | Kỹ sư phát hiện alert có quyền tự chốt mọi severity. |
-| Rollback, failover, traffic shift lớn | Change authority, SRE/Ops được ủy quyền, chủ dịch vụ, approver theo runbook | IC nói “cứ làm” đồng nghĩa phê duyệt hợp lệ. |
-| Thay đổi dữ liệu, replay, backfill, xóa bảng | Chủ dữ liệu, DBA/Payments, người phê duyệt có quyền, Security/Privacy nếu liên quan | Có quyền chạy query đọc nghĩa là được phép sửa dữ liệu. |
-| Emergency access / quyền quản trị | Quy trình truy cập khẩn và người cấp quyền có thẩm quyền | Vì đang SEV-1 có thể dùng tài khoản người khác hoặc bỏ audit. |
-| Chuyển traffic sang vùng/nhà cung cấp khác | Chủ hạ tầng/DR authority, dữ liệu và nghiệp vụ khi cần | Phương án failover kỹ thuật đồng nghĩa đúng về quyền dữ liệu, địa lý hay hợp đồng. |
-| Tạm dừng một chức năng kinh doanh trọng yếu | Người chịu trách nhiệm nghiệp vụ/rủi ro được phân quyền, IC/Ops theo policy | Engineer được toàn quyền quyết định ảnh hưởng kinh doanh. |
-| Công bố khách hàng, báo cơ quan quản lý, kết luận lộ dữ liệu | Communications, Legal/Privacy/Security và người có quyền theo quy định | Một tin chat nội bộ là đủ cho thông báo công khai hoặc pháp lý. |
-| Phân bổ một SME giữa hai incident lớn | Các IC và vai trò điều phối nguồn lực có thẩm quyền | Incident tạo trước hoặc ai nhắn nhiều hơn thì được ưu tiên. |
+| Change severity and mobilize teams | IC/incident manager per policy; escalation coordinator if needed | Alert discoverer can lock every severity alone. |
+| Major rollback, failover, traffic shift | Change authority, authorized SRE/Ops, service owner, runbook approver | IC saying "go ahead" counts as valid formal approval. |
+| Data edits, replay, backfill, table drops | Data owner, DBA/Payments, authorized approver, Security/Privacy if relevant | Read-query access implies permission to modify data. |
+| Emergency access / admin rights | Emergency-access workflow and granting authority | SEV-1 permits borrowing another's account or skipping audit. |
+| Cross-region / cross-provider traffic failover | Infra/DR authority, plus data and business owners if needed | Technically possible failover is compliant on data residency/contracts. |
+| Disabling critical business function | Delegated business/risk owner, IC/Ops per policy | Engineers alone decide business-outage trade-offs. |
+| Customer disclosures, regulator notices, breach claims | Communications, Legal/Privacy/Security, regulated publishers | Internal chat sign-off suffices for public or legal statements. |
+| Allocating one SME across two major incidents | Both ICs and authorized staffing coordinator | Earlier incident or louder channel automatically wins. |
 
-\* Tên vai trò và ma trận ủy quyền **phụ thuộc tổ chức**. Đây là khung học tập, không phải giấy phép thay đổi hệ thống hoặc một chuẩn pháp lý chung.
+\* Exact titles and delegation rules **depend on the organization**. This is a learning framework, not authorization to alter systems or a universal legal standard.
 
-### 3.2. Các câu hỏi để xác định đúng cấp phê duyệt
+### 3.2. Questions Pinpointing the Right Approval Level
 
-1. **Ai là người trực tiếp thao tác?** Người đó có đúng quyền kỹ thuật không?
-2. **Ai được phép quyết định rủi ro?** Có cần approver khác operator hoặc chủ dữ liệu?
-3. **Phạm vi quyền hiện tại là gì?** Phê duyệt cho region A không tự động áp dụng region B.
-4. **Runbook có emergency change path không?** Nếu có, các điều kiện, audit và quyền theo đó là gì?
-5. **Có nghĩa vụ an ninh/dữ liệu/khách hàng đặc thù không?** Quyền quyết định được phân tách ra sao?
-6. **Có ai chịu trách nhiệm kiểm chứng và dừng khi vượt guardrail không?**
-7. **Nếu người có thẩm quyền vắng mặt, đường dự phòng và điều kiện tạm hoãn là gì?**
+1. **Who touches production directly?** Do they hold exact technical permissions?
+2. **Who is authorized to accept the risk?** Must the approver be distinct from the operator or data owner?
+3. **What is the current approval's scope?** Sign-off for region A does not cover region B automatically.
+4. **Does the runbook define an emergency-change path?** If so, what preconditions, audit logs, and authorities apply?
+5. **Do specialized security, data, or customer obligations apply?** How are duties segregated?
+6. **Who owns verification and halting if guardrails trip?**
+7. **If the approver is unreachable, what is the backup path and interim hold rule?**
 
-Việc người có quyền **không phản hồi** không làm mất đi yêu cầu phê duyệt. Chỉ những hành động thực sự được runbook và chính sách cho phép ở quyền hiện hành mới được tiếp tục trong lúc chờ.
+Unresponsive approvers **never erase approval requirements**. Only actions genuinely allowed under current permissions and runbooks may proceed meanwhile.
 
-### 3.3. “Escalate” và “request approval” liên quan thế nào?
+### 3.3. How "Escalate" and "Request Approval" Connect
 
-Một yêu cầu phê duyệt có thể là **nội dung** của escalation. Nếu người có quyền chưa ACK hoặc mức rủi ro vượt hạn mức của họ, IC phải **leo đúng chuỗi thẩm quyền**, không broadcast yêu cầu GO tới nhiều người rồi chọn người trả lời “đồng ý” nhanh nhất.
+Seeking approval is often **the substance** of an escalation. If an approver fails to ACK or risk exceeds their limit, the IC **climbs the proper chain of authority** rather than broadcasting GO requests widely and picking whoever replies "sure" fastest.
 
-Tách rõ:
+Keep states distinct:
 
-- **Đề xuất (`PROPOSED`):** Ops đã chuẩn bị phương án, nhưng chưa có quyền chạy.
-- **Đang chờ phê duyệt (`PENDING_APPROVAL`):** người có thẩm quyền đã được gọi, quyết định chưa có.
-- **Được phê duyệt (`APPROVED`):** căn cứ và phạm vi được ghi rõ theo policy.
-- **Đang thực thi (`EXECUTING`):** executor đã ACK, điều kiện vào và tài nguyên đã kiểm tra.
-- **Đang xác minh (`VERIFYING`):** thao tác có thể đã xong nhưng chưa kết luận ảnh hưởng.
-- **Hoàn tất task (`DONE`):** đầu ra task đạt điều kiện, không tự đồng nghĩa incident recovered.
+- **`PROPOSED`:** Ops drafted the option, lacking execution clearance.
+- **`PENDING_APPROVAL`:** authorized approver paged, decision pending.
+- **`APPROVED`:** rationale and scope recorded per policy.
+- **`EXECUTING`:** executor ACKed, entry conditions and resources verified.
+- **`VERIFYING`:** edit may have completed, impact/risk verification still running.
+- **`DONE` (task):** task deliverable met criteria—not incident recovery.
 
-Không chuyển `PENDING_APPROVAL` thành `EXECUTING` chỉ vì người đề xuất đã gõ lệnh.
+Never flip `PENDING_APPROVAL` to `EXECUTING` just because the proposer ran the command.
 
-## 4. Các đường chuyển cấp và cách chọn đúng người
+## 4. Escalation Paths and Picking the Right Recipient
 
-Chuyển cấp không nhất thiết theo thứ bậc một chiều. Có thể **song song gọi SME và approver** nếu hai nhu cầu khác nhau, nhưng phải giữ một nơi điều phối quyết định để tránh chỉ đạo mâu thuẫn.
+Escalation does not always move vertically. You may **summon an SME and an approver in parallel** for distinct needs, while preserving one command hub to prevent colliding directives.
 
-### 4.1. Sáu nhóm escalation thường gặp
+### 4.1. Six Common Escalation Tracks
 
-| Nhóm | Trigger | Người nhận/cơ chế phù hợp | Đầu ra mong đợi |
+| Track | Trigger | Target Role / Mechanism | Expected Deliverable |
 | --- | --- | --- | --- |
-| **Kỹ thuật/chuyên môn** | Không thể phân biệt giả thuyết, cần hiểu dependency mới | Service owner, SME, DBA, SRE/Platform on-call | Chẩn đoán có bằng chứng, phương án hoặc phép kiểm tra khả thi. |
-| **Vận hành và nguồn lực** | Thiếu owner ACK, on-call quá tải, nhiều incident tranh người | Backup, incident manager, người điều phối trực/nhân lực | Người nhận mới, lịch trực, phân ưu tiên và handoff có ACK. |
-| **Thẩm quyền thay đổi** | Phương án cần approval hoặc quyền ngoài phạm vi | Change authority, operator được cấp quyền, chủ hệ thống | GO/NO-GO có phạm vi, guardrail và người thực hiện hợp lệ. |
-| **An ninh, dữ liệu, riêng tư** | Nghi vấn mất/ghi trùng/lộ dữ liệu, bảo toàn chứng cứ | Security/Privacy/Data owners và đầu mối chính sách tương ứng | Quyết định xử lý an toàn, quyền/chứng cứ và nghĩa vụ thông tin. |
-| **Nhà cung cấp/phụ thuộc ngoài** | Không thể điều khiển service của vendor, cần escalation hợp đồng | Vendor on-call/support và liaison nội bộ | Ticket được tiếp nhận, tình hình/đường hỗ trợ, hành động phía mình. |
-| **Quản trị/kinh doanh/truyền thông** | Cần chọn mức tác động nghiệp vụ, ngoại lệ có thẩm quyền hoặc phát thông tin công khai | Người được ủy quyền trong nghiệp vụ, Comms, Legal và lãnh đạo liên quan | Quyết định ưu tiên, chấp nhận rủi ro hợp lệ hoặc thông điệp đã duyệt. |
+| **Technical / domain** | Cannot separate hypotheses; unfamiliar dependency | Service owner, SME, DBA, SRE/Platform on-call | Evidenced diagnosis, viable option, or safe test. |
+| **Operations and capacity** | Un-ACKed owners, overloaded on-call, multi-incident contention | Backup, incident manager, roster/staffing coordinator | Replacement owner, shift coverage, priority ruling, ACKed handoff. |
+| **Change authority** | Option requires approval or rights beyond team scope | Change authority, privileged operator, system owner | Scoped GO/NO-GO, guardrails, valid executor. |
+| **Security, data, privacy** | Suspected data loss/duplication/exposure, forensic preservation | Security/Privacy/Data owners and policy liaisons | Safe-handling ruling, permissions/evidence rules, notice obligations. |
+| **Vendor / external** | No control over vendor service; contractual escalation needed | Vendor on-call/support and internal liaison | Ticket acknowledged, status/support path, our-side workarounds. |
+| **Governance / business / comms** | Business trade-offs, authorized policy exceptions, public messaging | Delegated business owner, Comms, Legal, relevant leadership | Priority call, valid risk acceptance, approved messaging. |
 
-Đừng chuyển cấp sang **mọi kênh cùng lúc** khiến nhiều người tưởng mình có quyền chỉ huy. Một người tổng hợp nhu cầu với incident ID và người nhận được chỉ rõ là hiệu quả hơn.
+Avoid escalating to **every channel at once**, which leads multiple people to think they are commanding. One coordinator sending targeted requests with incident ID and named recipients works far better.
 
-### 4.2. Escalation ngang cấp: giải quyết thiếu kiến thức
+### 4.2. Lateral Escalation: Fixing Missing Knowledge
 
-Ví dụ Ops biết gateway timeout nhưng không giải thích được vì sao transaction đã commit. Gọi Payments/DB SME để trả lời:
+Example: Ops sees gateway timeouts yet cannot explain why transactions committed. Summon Payments/DB SMEs to answer:
 
-- Trong kiến trúc này, timeout phía client có xảy ra sau commit không?
-- Dữ kiện nào xác nhận giao dịch đã xử lý?
-- Retry/replay có yêu cầu idempotency key và đối soát không?
-- Cần quyền gì và ai được phép đọc log/giao dịch?
+- In this architecture, can client timeouts occur after backend commit?
+- Which records prove a transaction processed?
+- Do retries/replays require idempotency keys and reconciliation?
+- What permissions are needed and who may read logs/transactions?
 
-Đây là **chuyển cấp chuyên môn**, không giao quyền cho SME tự replay production.
+This is **domain escalation**—not handing SMEs permission to replay production ad hoc.
 
-### 4.3. Escalation thẩm quyền: giải quyết thiếu quyền
+### 4.3. Authority Escalation: Fixing Missing Permissions
 
-Ví dụ Ops đề xuất traffic shift sang vùng dự phòng; mức tải, sự khác biệt dữ liệu hoặc quy tắc DR khiến phương án vượt quyền người trực. Bản escalation cần **phương án, phạm vi, rủi ro, đường lui, tiêu chí thành công và thời điểm quyết định cần thiết**.
+Example: Ops proposes shifting traffic to a DR region; load, data differences, or DR rules exceed on-call authority. Escalation packages **option, scope, risks, fallback, success criteria, and decision deadline**.
 
-Nếu approver từ chối, không tìm một người khác “dễ đồng ý hơn” để lách chính sách. Ghi lý do NO-GO, xem phương án hợp lệ khác và leo chuỗi chính thức nếu chính sách cho phép tái xét.
+If the approver rules NO-GO, never shop around for an "easier yes" to bypass policy. Record the NO-GO reason, examine valid alternatives, and use formal appeal paths only where policy allows review.
 
-### 4.4. Escalation để lấy năng lực, không phải chỉ thêm người nghe
+### 4.4. Escalating for Bandwidth, Not Just Spectators
 
-Nếu IC phải vừa chạy lệnh vừa viết SITREP và duyệt Comms, có thể thiếu **khả năng điều phối**, dù kỹ sư khác đang online. Nên gọi người đủ khả năng làm Ops Lead/Scribe/Comms backup, giao nhiệm vụ có ACK, thay vì bắt thêm 15 người tham gia bridge mà không có đầu ra.
+If the IC is running commands, writing SITREPs, and approving Comms simultaneously, you lack **coordination capacity** even with other engineers online. Escalate for a qualified Ops Lead, Scribe, or backup Comms with ACKed roles rather than pulling 15 spectators onto a call with no outputs.
 
-### 4.5. Khi nguyên nhân còn nằm ngoài hệ thống mình kiểm soát
+### 4.5. When Cause Sits Outside Your Control
 
-Với vendor hoặc dependency không thuộc tổ chức, escalation cần:
+For vendors or external dependencies, escalations need:
 
-- Ticket/incident reference của vendor.
-- Tác động đã xác minh ở phía mình và dịch vụ/phạm vi liên quan.
-- Thời gian quan sát, nguồn log/metric được phép chia sẻ.
-- Loại hỗ trợ cần: kiểm tra sự cố vùng, ưu tiên xử lý, hỗ trợ workaround.
-- Ai là liaison và lịch cập nhật/tái escalation theo điều khoản thực tế.
-- Phương án giảm tác động phía mình, không thụ động đợi nhà cung cấp.
+- Vendor ticket/incident reference.
+- Confirmed impact on your side and affected services/scope.
+- Observation window and shareable logs/metrics.
+- Specific help needed: regional check, priority handling, workaround advice.
+- Designated liaison and follow-up/re-escalation schedule per contract.
+- Local impact-reduction measures rather than waiting passively.
 
-Một “ETA của vendor” chưa xác nhận **không trở thành cam kết khôi phục cho khách hàng**. Nếu trạng thái vendor không rõ, Comms nêu đang xử lý phụ thuộc mà không suy đoán thời gian.
+An unverified "vendor ETA" **never becomes a customer recovery commitment**. When vendor status is unclear, Comms states we are working with the dependency without guessing times.
 
-## 5. Quy trình chuyển cấp từ phát hiện đến xác minh kết quả
+## 5. Escalation Workflow from Detection to Outcome Verification
 
 ```mermaid
 flowchart TD
-    A["Phát hiện stall, blocker hoặc nhu cầu vượt thẩm quyền"] --> B["Xác minh tác động, nhiệm vụ, bằng chứng và guardrail"]
-    B --> C{"Có rủi ro cấp bách: dữ liệu/an ninh/lan rộng?"}
-    C -- "Có" --> D["Báo ngay theo playbook, bảo vệ an toàn"]
-    C -- "Không" --> E["Đánh giá tại mốc report_by / decision review"]
-    D --> F["Xác định loại hỗ trợ và vai trò có quyền"]
+    A["Detect stall, blocker, or out-of-authority need"] --> B["Verify impact, task, evidence, and guardrails"]
+    B --> C{"Urgent risk: data/security/rapid spread?"}
+    C -- "Yes" --> D["Alert immediately per playbook, protect safety"]
+    C -- "No" --> E["Evaluate at report_by / decision review"]
+    D --> F["Identify support type and authorized role"]
     E --> F
-    F --> G["Gửi ESCALATION có yêu cầu cụ thể và mốc ACK"]
-    G --> H{"Người nhận đã ACK đúng trách nhiệm?"}
-    H -- "Chưa/DECLINE" --> I["Gọi backup hoặc cấp tiếp theo theo policy"]
+    F --> G["Send ESCALATION with concrete ask and ACK deadline"]
+    G --> H{"Did recipient properly ACK accountability?"}
+    H -- "No / DECLINE" --> I["Page backup or next policy tier"]
     I --> G
-    H -- "Có" --> J{"Đã có quyết định/nguồn lực/quyền cần thiết?"}
-    J -- "Chưa" --> K["Giữ owner, guardrail, mốc báo và tìm phương án hợp lệ"]
+    H -- "Yes" --> J{"Needed decision/capacity/permission obtained?"}
+    J -- "Not yet" --> K["Keep owner, guardrails, checkpoints; seek valid option"]
     K --> J
-    J -- "Có" --> L["Ghi quyết định, scope, executor, approval, checkpoint"]
-    L --> M["Thực hiện trong quyền được duyệt; quan sát tác dụng phụ"]
-    M --> N{"Kết quả đáp ứng mục tiêu và an toàn?"}
-    N -- "Chưa" --> O["Báo lại, đánh giá mới, STOP/rollback theo runbook"]
+    J -- "Yes" --> L["Log decision, scope, executor, approval, checkpoints"]
+    L --> M["Execute within approved authority; watch side effects"]
+    M --> N{"Outcome meets objective safely?"}
+    N -- "Not yet" --> O["Report back, reassess, STOP/revert per runbook"]
     O --> B
-    N -- "Có" --> P["Xác minh, cập nhật SITREP, kết thúc escalation"]
+    N -- "Yes" --> P["Verify, update SITREP, close escalation"]
 ```
 
-Sơ đồ là luồng **điều phối**, không tự phê duyệt lệnh production. Chuyển cấp có thể giải quyết một blocker nhưng **không đồng nghĩa incident khôi phục**.
+This flowchart maps **coordination flow**, not automated production approvals. Resolving an escalation clears one blocker—**it does not automatically recover the incident**.
 
-### 5.1. Bước 1 — Đóng khung nút thắt
+### 5.1. Step 1 — Frame the Bottleneck
 
-Viết một câu có thể hành động:
+Write one actionable sentence:
 
-> “`MIT-07` không thể chuyển traffic vì pool dự phòng chưa được xác minh capacity, và owner hiện tại không có quyền phê duyệt DR failover.”
+> "`MIT-07` cannot shift traffic because backup pool capacity is unverified and current owner lacks DR failover approval rights."
 
-So với “Ops đang stuck”, câu trên xác định **việc nào bị chặn, thiếu điều kiện nào và ai có khả năng tháo**.
+Compared to "Ops is stuck," this names **what is blocked, what precondition is missing, and who can clear it**.
 
-### 5.2. Bước 2 — Xác định khẩn cấp và đường gọi
+### 5.2. Step 2 — Set Urgency and Calling Path
 
-Tác động nghiêm trọng, rủi ro dữ liệu hoặc hành động đang chạy vượt guardrail cần **báo ngay**. Với blocker không có nguy cơ tức thời, theo `report_by` hoặc mốc xem lại do IC đã công bố. Thời gian ACK/escalation kế tiếp dùng **runbook, severity policy, lịch trực và nghĩa vụ thông báo** của tổ chức; không có con số một phút, năm phút hay mười lăm phút áp dụng cho mọi hệ thống.
+Severe impact, data risks, or guardrail violations require **immediate reporting**. Non-urgent blockers track `report_by` or the IC's review checkpoints. ACK/escalation timers follow your organization's **runbook, severity policy, rotation rules, and reporting obligations**—no single 1-, 5-, or 15-minute rule fits every system.
 
-### 5.3. Bước 3 — Xác định người nhận thật sự có thẩm quyền
+### 5.3. Step 3 — Confirm the Recipient Genuinely Holds Authority
 
-Trước khi page:
+Before paging:
 
-- Tra đúng on-call/backup của service và vai trò cần.
-- Đảm bảo incident ID và kênh/record chuẩn.
-- Kiểm tra người đang được gọi có xử lý một incident khác hoặc giữ production change không.
-- Nếu đây là approval, biết rõ **người có thể phê duyệt phạm vi đề xuất**.
-- Nếu thông tin nhạy cảm, dùng kênh/phân quyền phù hợp.
+- Look up the right service/role on-call and backup.
+- Ensure canonical incident ID and channel/record links.
+- Check if the target responder is already fighting another incident or holding an active production edit.
+- For approvals, verify **who may approve the exact proposed scope**.
+- For sensitive facts, use restricted channels/permissions.
 
-Nếu người được gọi không có quyền, họ có thể **giúp tìm đúng approver**, nhưng không được phép tự đồng ý thay.
+If a paged person lacks authority, they can **help locate the right approver**, yet never approve on their behalf.
 
-### 5.4. Bước 4 — Gửi yêu cầu và xác nhận ACK
+### 5.4. Step 4 — Send Request and Confirm ACK
 
 ```text
 [ESCALATION REQUEST][MIT-07] INC-20260416-0042 | 09:23 ICT
-To: @dr-change-authority (theo runbook)
-Severity/state: SEV-2 (tạm) / MITIGATING
-Impact: Checkout APAC còn lỗi, Gateway 5xx ~16% trong cửa sổ 09:17–09:22.
-Blocker: Cần duyệt chuyển traffic từng phần sang pool dự phòng;
-         Ops hiện tại không có quyền chốt phạm vi này.
-Đã kiểm tra: pool B capacity theo <link>; synthetic baseline <link>.
-Đề xuất: chuyển một phần traffic, kiểm tra từng bước, có đường quay lại.
-Risks: pool B quá tải, tác dụng phụ lên transaction/callback.
-Guardrail: Chưa thực hiện thay đổi, không replay giao dịch.
-Decision needed: GO/NO-GO/phạm vi và điều kiện từ người có quyền.
-Decision review: 09:28 ICT hoặc ngay nếu rủi ro tăng.
-Owner điều phối: @ic-oncall; executor dự kiến @ops-a (đã ACK phần chuẩn bị).
-Xin phản hồi [ACK ESC MIT-07] hoặc [DECLINE/UNAVAILABLE] để gọi backup.
+To: @dr-change-authority (per runbook)
+Severity/state: SEV-2 (provisional) / MITIGATING
+Impact: APAC checkout failing, Gateway 5xx ~16% in 09:17–09:22 window.
+Blocker: Need approval for partial traffic shift to backup pool;
+         current Ops lacks authority for this scope.
+Checked: pool B capacity <link>; synthetic baseline <link>.
+Proposal: partial shift, stepped validation, fallback path ready.
+Risks: pool B overload, transaction/callback side effects.
+Guardrail: No edits made yet; no transaction replay.
+Decision needed: GO/NO-GO/scope and conditions from authorized role.
+Decision review: 09:28 ICT or immediately if risk rises.
+Coordination owner: @ic-oncall; planned executor @ops-a (ACKed prep).
+Please reply [ACK ESC MIT-07] or [DECLINE/UNAVAILABLE] so backup can be paged.
 Record/decision log: <link>
 ```
 
-Người nhận chỉ phản hồi “đã thấy page” chưa đủ để coi **đã nhận vai trò phê duyệt hoặc nhận nhiệm vụ hỗ trợ**. Cần ACK cụ thể về trách nhiệm và khả năng đáp ứng; phê duyệt GO là **một hành động khác**.
+Replying "saw the page" does not prove **accepting approval review or support duties**. Require explicit ACK of scope and availability; granting GO is **a separate action**.
 
-### 5.5. Bước 5 — Giữ trạng thái trong khi chờ
+### 5.5. Step 5 — Hold State Safely While Waiting
 
-Nếu chưa có quyết định:
+While awaiting a decision:
 
-- Task ở `PENDING_APPROVAL`, `BLOCKED` hoặc trạng thái tương đương.
-- Owner ban đầu **vẫn báo tiến độ** và theo dõi guardrail.
-- Ops có thể **chuẩn bị** baseline, plan, impact scope, phương án thay thế mà không chạm production ngoài quyền.
-- IC bảo vệ việc dữ liệu/an ninh đang mở và giữ cadence cho Comms.
-- Scribe ghi người đã page, ACK, mốc, blocker và các quyết định tạm.
+- Task stays `PENDING_APPROVAL`, `BLOCKED`, or equivalent.
+- Original owner **keeps reporting progress** and watching guardrails.
+- Ops can **prepare** baselines, plans, scope maps, and safer alternatives without crossing production limits.
+- IC shields open data/security checks and maintains Comms cadence.
+- Scribe logs pages sent, ACKs, timestamps, blockers, and interim rulings.
 
-**Không bỏ qua yêu cầu phê duyệt** chỉ vì chờ lâu. Nếu quy trình có đường emergency exception, sử dụng đúng người có quyền, điều kiện và audit trail của đường đó.
+**Never skip approvals** simply because waiting feels long. If policy includes an emergency exception path, follow its designated authorizers, preconditions, and audit logs strictly.
 
-### 5.6. Bước 6 — Chốt, thực thi và đóng vòng
+### 5.6. Step 6 — Decide, Execute, and Close the Loop
 
-Sau khi có quyết định:
+Once decided:
 
-1. Ghi **người chốt, quyết định, phạm vi, thời điểm, căn cứ và đường dẫn approval**.
-2. Người thực thi ACK **phạm vi mới** và kiểm tra change conflict với công việc khác.
-3. Thực thi trong quyền được cấp, giữ điểm dừng/rollback và người xác minh.
-4. Báo kết quả với **before/after** và rủi ro phụ, không chỉ “đã chạy lệnh”.
-5. IC quyết định task tiếp, mức impact và nội dung Comms.
-6. Đóng escalation nếu **blocker cụ thể đã được tháo hoặc quyết định đã có**, dù incident vẫn còn mở; nếu không, chuyển cấp thêm theo lý do thực.
+1. Record **decider, decision, scope, timestamp, rationale, and approval link**.
+2. Executor ACKs **the approved scope** and verifies zero change conflicts.
+3. Execute within granted rights, keeping stop/rollback gates and verifier active.
+4. Report **before/after** results and side effects—never just "command ran."
+5. IC decides next tasks, impact tier, and Comms updates.
+6. Close the escalation once **that exact blocker cleared or a decision was made**, even while the incident stays open; otherwise escalate further with factual reasons.
 
-Một escalation “đã được ai đó đọc” nhưng không có quyết định hoặc owner tiếp tục xử lý **chưa đóng vòng**.
+An escalation marked "read by someone" without a decision or active owner **has not closed the loop**.
 
-## 6. Bộ dữ liệu tối thiểu trong một escalation
+## 6. Minimum Data Set in an Escalation
 
-Mẫu gọn có thể nhớ bằng **IMPACT – BLOCKER – ASK – GUARDRAIL – ACK – NEXT**.
+A compact mnemonic: **IMPACT – BLOCKER – ASK – GUARDRAIL – ACK – NEXT**.
 
-| Trường | Câu hỏi | Ví dụ |
+| Field | Question | Example |
 | --- | --- | --- |
-| **Incident / severity / `as_of`** | Đây là sự cố nào, bối cảnh hiện hành ra sao? | `INC-20260416-0042`, `SEV-2` tạm, 09:23 ICT. |
-| **IMPACT** | Người dùng hoặc dữ liệu đang chịu tác động gì? | Checkout APAC lỗi, tỷ lệ có nguồn, vùng và cửa sổ. |
-| **BLOCKER / EVIDENCE** | Vì sao nhóm chưa tiến được và điều gì đã kiểm tra? | Quyền DR failover thiếu; metric capacity và thử nghiệm có link. |
-| **ASK** | Cần người nhận làm đúng việc gì? | Đánh giá GO/NO-GO với phạm vi traffic shift. |
-| **OPTIONS** | Những lựa chọn, lợi ích, rủi ro và đường lui? | Chuyển từng phần, tiếp tục chờ, hoặc load shedding an toàn. |
-| **GUARDRAIL** | Trong lúc chờ tuyệt đối chưa được tự làm gì? | Chưa failover, không replay khi idempotency chưa rõ. |
-| **ACK / OWNER** | Ai nhận trách nhiệm và ai giữ công việc ban đầu? | Approver ACK yêu cầu; Ops vẫn owner task chuẩn bị. |
-| **NEXT / ESCALATE_ON** | Điểm kiểm tra, đường backup và trigger báo ngay? | Review mốc hẹn, gọi backup nếu không ACK theo runbook. |
-| **SOURCE / RECORD** | Bằng chứng và quyết định được lưu đâu? | Timeline, task, change record. |
+| **Incident / severity / `as_of`** | Which incident and current context? | `INC-20260416-0042`, provisional `SEV-2`, 09:23 ICT. |
+| **IMPACT** | How are users or data affected? | APAC checkout failing; sourced rates, region, window. |
+| **BLOCKER / EVIDENCE** | Why stalled and what was already checked? | Missing DR failover authority; linked capacity and tests. |
+| **ASK** | Exact action needed from recipient? | Assess GO/NO-GO for scoped traffic shift. |
+| **OPTIONS** | Choices, benefits, risks, fallback? | Partial shift, wait, or safe load shedding. |
+| **GUARDRAIL** | Prohibited actions while waiting? | No failover, no replay until idempotency verified. |
+| **ACK / OWNER** | Who takes the ask and who keeps original work? | Approver ACKs review; Ops keeps prep ownership. |
+| **NEXT / ESCALATE_ON** | Check time, backup route, immediate triggers? | Review at deadline; page backup on missed ACK per runbook. |
+| **SOURCE / RECORD** | Where are evidence and decisions stored? | Timeline, task, change record. |
 
-### 6.1. Phân biệt dữ kiện, giả thuyết và yêu cầu quyết định
+### 6.1. Separating Facts, Hypotheses, and Decision Asks
 
 ```text
 [ESCALATION STATUS] INC-20260416-0042 | 09:24 ICT
-CONFIRMED: 5xx tăng ở Gateway checkout; synthetic thất bại APAC.
-HYPOTHESIS: pool connection regression có thể liên quan rollout gần đây.
-UNKNOWN: root cause chính xác; tính toàn vẹn của request timeout.
-BLOCKER: Không có approver cho traffic shift trong phạm vi đề xuất.
-ASK: Đề nghị change authority đánh giá quyền/guardrail GO/NO-GO.
-CANNOT DO: Không replay/sửa transaction và không đổi route khi thiếu approval.
-OWNER/NEXT: @ops-lead tiếp tục chuẩn bị; @ic-oncall kiểm tra ACK 09:27.
+CONFIRMED: Checkout Gateway 5xx rising; APAC synthetics failing.
+HYPOTHESIS: connection pool regression may tie to recent rollout.
+UNKNOWN: exact root cause; integrity of timed-out requests.
+BLOCKER: No approver yet for proposed traffic-shift scope.
+ASK: Request change authority review GO/NO-GO permissions and guardrails.
+CANNOT DO: Do not replay/edit transactions or change routes unapproved.
+OWNER/NEXT: @ops-lead keeps prepping; @ic-oncall checks ACK at 09:27.
 ```
 
-Không cần biết root cause cuối cùng để **xin phê duyệt phương án**; nhưng phương án có thể bị NO-GO nếu thiếu bằng chứng an toàn thiết yếu.
+You do not need final root cause to **request mitigation approval**; yet an option can rightly receive NO-GO if essential safety proof is missing.
 
-### 6.2. Gửi đủ dữ kiện nhưng không gây “bão log”
+### 6.2. Supplying Enough Evidence Without "Log Storms"
 
-Người nhận escalation cần **bản tóm tắt hành động được**. Đính kèm đường dẫn dashboard/ticket có quyền phù hợp, không paste hàng ngàn dòng log hay thông tin cá nhân vào kênh đông người. Đối với sự cố bảo mật, dùng kênh/phân quyền do playbook quy định.
+Escalation recipients need **an actionable summary**. Link to permissioned dashboards/tickets rather than pasting thousands of raw log lines or PII into broad channels. For security incidents, obey playbook channels and access rules.
 
-### 6.3. Các mẫu thông điệp ngắn
+### 6.3. Short Message Templates
 
-**Chuyển cấp thiếu SME:**
+**Technical SME escalation:**
 
 ```text
 [ESCALATE TECHNICAL] INC-20260416-0042 | INV-DB-03
-Tác động: Request checkout timeout; chưa thể loại trừ rủi ro ghi trùng.
-Đã làm: Đối soát 40 request trong phạm vi được phép, 6 đã commit.
-Blocker: Thiếu quyền/cấu trúc callback logs để đánh giá retry.
-Cần: @queue-oncall ACK hỗ trợ đọc và kết luận về callback/idempotency;
-     không cấp quyền sửa/replay.
-Báo lại: 09:35 ICT hoặc ngay khi có rủi ro dữ liệu.
-Điểm liên lạc: @db-oncall / timeline <link>.
+Impact: Checkout requests timing out; cannot rule out duplicate writes.
+Done: Reconciled 40 requests within authorized scope; 6 committed.
+Blocker: Lack callback log permissions/schema knowledge to assess retries.
+Need: @queue-oncall ACK to help read and conclude on callback/idempotency;
+      no edit/replay rights requested.
+Report back: 09:35 ICT or immediately on data risk.
+Contact: @db-oncall / timeline <link>.
 ```
 
-**Chuyển cấp nguồn lực:**
+**Capacity escalation:**
 
 ```text
 [ESCALATE CAPACITY] INC-20260416-0042 | 09:26 ICT
-Ops Lead đang giữ MIT-07 production change và VER-02; không thể
-tiếp nhận đồng thời incident Auth EU mới.
-Cần: Ops backup có quyền read-only triage Auth; một người theo dõi MIT-07.
-Không chuyển MIT-07 cho người chưa ACK hoặc chưa xác minh job state.
-Quyết định cần: phân công backup/đầu mối theo policy.
-Owner điều phối: @ic-oncall | Xem lại <mốc cụ thể>.
+Ops Lead holds MIT-07 production change and VER-02; cannot concurrently
+absorb newly arrived EU Auth incident.
+Need: Ops backup with read-only Auth triage rights; someone watching MIT-07.
+Do not transfer MIT-07 without ACK and verified job state.
+Decision needed: allocate backup/lead per policy.
+Coordination owner: @ic-oncall | Review <specific time>.
 ```
 
-**Chuyển cấp Comms/phê duyệt:**
+**Comms / approval escalation:**
 
 ```text
 [ESCALATE COMMUNICATION APPROVAL] INC-20260416-0042
-Cam kết cập nhật khách hàng: trước 09:40 ICT.
-Đã có: SITREP as_of 09:30, thông tin tác động đã xác minh.
-Blocker: Chưa có người có quyền duyệt bản tin hiện hành.
-Cần: Comms approver hoặc backup theo policy ACK và quyết định nội dung.
-Không công bố root cause/ETA chưa xác minh.
-Comms owner: @comms-oncall | Kênh phê duyệt: <link>.
+Committed customer update: before 09:40 ICT.
+Ready: SITREP as_of 09:30, verified impact facts.
+Blocker: Missing authorized approver for current bulletin.
+Need: Comms approver or policy backup ACK and approve wording.
+Do not publish unverified root cause or ETA.
+Comms owner: @comms-oncall | Approval channel: <link>.
 ```
 
-## 7. ACK, chuỗi chuyển cấp và các điểm thất bại thường gặp
+## 7. ACKs, Escalation Chains, and Common Failure Points
 
-Quy trình tốt phải trả lời **“nếu người nhận đầu không phản hồi thì sao?”**.
+Good workflows answer **"what if the first recipient doesn't reply?"**.
 
-### 7.1. Phân biệt bốn trạng thái phản hồi
+### 7.1. Distinguishing Four Response States
 
-| Phản hồi | Ý nghĩa | Hành động đúng |
+| Response | Meaning | Proper Action |
 | --- | --- | --- |
-| Không phản hồi hoặc chỉ hiện đã xem | **Chưa có người nhận thực tế** | Theo đường backup/on-call escalation, ghi `PENDING_ACK`. |
-| `ACK ESC` nhận yêu cầu | Người nhận đã xác nhận xử lý nhu cầu | Vẫn có thể **chưa có quyết định hoặc approval**. |
-| `DECLINE / UNAVAILABLE` | Không thể nhận hoặc không có quyền | Chuyển đúng backup/role khác, không để task treo. |
-| `DECISION GO/NO-GO` có thẩm quyền | Có quyết định với phạm vi/rủi ro được chốt | Ghi người chốt và điều kiện; executor thực thi sau kiểm tra. |
+| No reply or "seen" only | **Nobody truly accepted** | Follow backup/on-call escalation path; keep `PENDING_ACK`. |
+| `ACK ESC` accepted request | Recipient confirmed handling the ask | May still lack **final decision or approval**. |
+| `DECLINE / UNAVAILABLE` | Cannot take it or lacks authority | Route promptly to backup/another role; never leave hanging. |
+| Authorized `DECISION GO/NO-GO` | Decision with locked scope/risks issued | Record decider and conditions; executor proceeds after checks. |
 
-**ACK không phải GO.** Khi người có quyền nhận yêu cầu, họ có thể cần thêm bằng chứng hoặc tuyên bố NO-GO. Không được chuyển `ACK` thành permission.
+**ACK is not GO.** An approver acknowledging a request may still demand more evidence or rule NO-GO. Never treat `ACK` as permission.
 
-### 7.2. Dùng đường escalation có định tuyến rõ
+### 7.2. Using Routed Escalation Chains
 
-Một ví dụ khái niệm:
+Conceptual example:
 
 ```text
 Service on-call / task owner
-    -> backup service on-call / đúng SME
-    -> team lead hoặc incident escalation role được ủy quyền
-    -> nhóm change / Security / Data / Vendor tùy nhu cầu quyền
-    -> người phân bổ nguồn lực / executive incident role nếu policy yêu cầu
+    -> backup service on-call / domain SME
+    -> team lead or delegated incident escalation role
+    -> change / Security / Data / Vendor group matching authority need
+    -> resource allocator / executive incident role if policy requires
 ```
 
-Đây **không phải chuỗi cố định**. Với mất dữ liệu hoặc an ninh, đường Security/Privacy có thể cần được gọi **song song ngay**. Với production change, người có quyền phê duyệt cụ thể mới là đích; gọi một cấp quản lý không có quyền không giải quyết được blocker.
+This is **not a rigid single ladder**. For data loss or security, Security/Privacy may need **immediate parallel paging**. For production changes, the exact change approver is the target—calling a manager who lacks that approval right does not clear the blocker.
 
-### 7.3. Khi không có ACK
+### 7.3. When No ACK Arrives
 
-1. Xác nhận gửi đúng người trực và đúng kênh/pager, không nhầm người đã hết ca.
-2. Kiểm tra sự cố có thể làm hỏng cả hệ thống paging/chat không.
-3. Dùng backup hoặc cấp tiếp theo theo **mốc severity policy**, không tự bịa timeout.
-4. Giữ task ở trạng thái chờ; giao đầu mối tạm để theo dõi rủi ro nếu cần.
-5. Công bố rõ ai đang xử lý trong lúc chờ; tránh nhiều người giả định người khác đã nhận.
-6. Ghi timestamp, kênh và phản hồi để cải tiến lịch trực sau sự cố.
+1. Verify you paged the right active on-call and channel rather than someone off-shift.
+2. Check whether the incident itself broke paging/chat tools.
+3. Page backup or next tier per **severity policy timers**—never invent arbitrary timeouts.
+4. Keep task pending; assign interim risk monitoring if needed.
+5. Announce publicly who covers meanwhile so nobody assumes someone else caught it.
+6. Record timestamps, channels, and responses to refine rotations later.
 
-Không tăng tần suất ping không giới hạn. **Escalate có cơ chế** hiệu quả hơn hàng chục @mention trùng.
+Never spam unlimited @mentions. **Structured escalation** outperforms twenty duplicate pings.
 
-### 7.4. Khi người nhận ACK nhưng không tháo được blocker
+### 7.4. When Recipient ACKs Yet Cannot Clear the Blocker
 
-Ví dụ người có quyền nói: “Đã nhận, nhưng tôi chưa thể duyệt traffic shift vì replica ở vùng đích chưa đồng bộ.” Đây là **phản hồi có giá trị**. Ghi điều kiện còn thiếu và giao chủ việc bổ sung dữ kiện; có thể cần chuyển cấp sang owner replication để kiểm tra, thay vì tiếp tục page approver.
+Suppose the approver says: "ACK, yet I cannot clear traffic shift because target replicas are out of sync." That is **valuable progress**. Log the missing condition and assign an owner to supply it—possibly escalating to the replication owner instead of repeatedly paging the approver.
 
 ```text
 [ESCALATION FOLLOW-UP] INC-20260416-0042 | 09:29 ICT
-Request: MIT-07 traffic shift approval.
+Request: MIT-07 traffic-shift approval.
 Approver: @change-authority ACK 09:26, decision = DEFER.
-Reason: Chưa có bằng chứng replication/capacity vùng đích đáp ứng guardrail.
+Reason: Lacking proof target replication/capacity meets guardrails.
 Owner new check: @dr-sme (ACK), report_by 09:34.
-Ops: giữ MIT-07 BLOCKED; chuẩn bị phương án giảm tải ít rủi ro hơn.
-IC review: 09:35 hoặc ngay nếu checkout/data risk mở rộng.
+Ops: keep MIT-07 BLOCKED; prep lower-risk load-reduction options.
+IC review: 09:35 or immediately if checkout/data risk widens.
 ```
 
-Một escalation đã chuyển sang **công việc mới có owner và tiêu chí**, không còn là sự chờ đợi vô định.
+The escalation converted into **owned concrete work with criteria**, replacing passive waiting.
 
-## 8. Chuyển cấp khi không biết root cause: không đợi điều tra mãi
+## 8. Escalating When Root Cause Stays Unknown: Don't Investigate Forever
 
-Trường hợp khó là Investigation Lead báo nhiều lần “chưa biết nguyên nhân”, trong khi người dùng tiếp tục chịu ảnh hưởng.
+A tough scenario occurs when Investigation Lead repeatedly reports "cause still unclear" while user impact persists.
 
-### 8.1. Hỏi về giá trị của phép thử tiếp
+### 8.1. Ask About the Decision Value of the Next Test
 
-IC nên hỏi:
+IC should ask:
 
-- Giả thuyết quan trọng nhất hiện nay là gì, bằng chứng nào ủng hộ/bác bỏ?
-- Phép thử tiếp theo có **thay đổi lựa chọn mitigation hoặc điều kiện an toàn** không?
-- Nếu không thể kiểm chứng nhanh, có **biện pháp ngăn lan rộng/giảm ảnh hưởng** được runbook cho phép không?
-- Điều kiện nào làm phương án giảm thiểu nguy hiểm, cần SME/approval nào để kiểm chứng?
-- Đã có đủ bằng chứng để **NO-GO** một hành động không an toàn chưa?
-- Có chuyên gia khác có thể rút ngắn phép kiểm tra quyết định thay vì tiếp tục deep dive không?
+- What is the leading hypothesis right now, and what evidence supports/refutes it?
+- Will the next test **change our mitigation choice or safety preconditions**?
+- Without fast proof, does a **runbook-permitted containment/impact-reduction step** exist?
+- Which condition makes mitigation hazardous, and what SME/approval can check it?
+- Do we already have enough evidence to **NO-GO** an unsafe step?
+- Can another specialist accelerate a decision-critical check instead of deeper forensics?
 
-Chuyển cấp ở đây có thể là **huy động chuyên gia** hoặc **yêu cầu IC quyết định chuyển nguồn lực từ điều tra nguyên nhân gốc sang giảm thiểu an toàn**. Hai việc có thể song song.
+Escalation here may mean **summoning specialists** or **IC shifting capacity from root-cause digging to safe mitigation**—both can run alongside each other.
 
-### 8.2. Mẫu “không tiến triển có cấu trúc”
+### 8.2. Structured "No Progress" Template
 
 ```text
 [INVESTIGATION STALL / ESCALATION] INC-20260416-0042 | 09:24 ICT
 Owner: @investigation-lead
-Impact: Checkout APAC vẫn tăng timeout; tác động người dùng tiếp diễn.
-Đã kiểm tra:
-- Giả thuyết lỗi DNS: thiếu bằng chứng ủng hộ trong trace đã thu.
-- Giả thuyết pool saturation: có dấu hiệu nhưng chưa chứng minh nhân quả.
-Chưa làm được: Đối chiếu commit/callback vì thiếu quyền truy cập.
-Quyết định bị chặn: Không được replay; rollback có rủi ro schema chưa đánh giá.
-Đề xuất:
-1. Gọi @db-oncall và @schema-owner để kiểm tra điều kiện an toàn.
-2. Ops đánh giá tạm dừng rollout và phương án cô lập route.
-3. IC xem có hoãn deep dive không cấp thiết để giảm ảnh hưởng trước.
-Cần ACK/decision: trước 09:29 ICT hoặc sớm hơn nếu rủi ro dữ liệu tăng.
+Impact: APAC checkout timeouts persist; user harm continues.
+Checked:
+- DNS hypothesis: collected traces lack supporting evidence.
+- Pool saturation hypothesis: signs present, causality unproven.
+Blocked: Cannot reconcile commits/callbacks due to missing access.
+Blocked decisions: Replay prohibited; rollback schema risk unassessed.
+Proposal:
+1. Page @db-oncall and @schema-owner to verify safety preconditions.
+2. Ops evaluates rollout pause and route-isolation options.
+3. IC considers deferring non-urgent deep dive to reduce impact first.
+Need ACK/decision: before 09:29 ICT or sooner if data risk climbs.
 Next evidence: <link>, timeline <link>.
 ```
 
-Nhóm tránh “điều tra vô hạn” nhưng cũng không dùng escalation làm lý do chạy một thay đổi có nguy cơ dữ liệu chưa được chấp thuận.
+Teams avoid "endless investigation" yet never cite escalation as an excuse for unapproved data risks.
 
-### 8.3. Khi mitigation đã thử mà không hiệu quả
+### 8.3. When Attempted Mitigation Fails to Help
 
-Một action có thể chạy thành công ở công cụ nhưng **không giảm tác động người dùng**. Cần chuyển cấp nếu:
+An action may finish cleanly in tooling while **failing to cut user impact**. Escalate if:
 
-- Không có phương án khác được chủ dịch vụ/runbook đánh giá.
-- Phương án hiện tại đang gây thêm lỗi hoặc đụng điều kiện dừng.
-- Thiếu người có thể đánh giá side effect và rollback.
-- Cần quyết định chấp nhận rủi ro vượt quyền IC/Ops.
+- No other options have been evaluated by service owners/runbooks.
+- Current action causes fresh errors or hits stop criteria.
+- Nobody present can evaluate side effects and rollback safety.
+- Risk-acceptance decisions exceed IC/Ops authority.
 
-Khi đó ghi **before/after** và điều chưa biết; gọi đúng chủ hệ thống, change authority hoặc chuyên gia. Không lặp lại thao tác như restart/rollback nhiều lần chỉ vì “chưa thấy lỗi giảm”.
+Log **before/after** metrics and unknowns; summon system owners, change authorities, or specialists. Never loop restarts or rollbacks just because "errors haven't dropped yet."
 
-## 9. Chuyển cấp khi thay đổi production vượt quyền
+## 9. Escalating Out-of-Authority Production Changes
 
-Đây là trường hợp phải **tách vai trò kỹ thuật, phê duyệt và chỉ huy**.
+Here, **technical work, approvals, and command** must stay separated.
 
-### 9.1. Chu trình an toàn
+### 9.1. Safe Flow
 
-1. **Ops đề xuất** phương án và rủi ro: giải thích vì sao có thể giảm ảnh hưởng, blast radius, compatibility và khả năng hoàn nguyên.
-2. **Investigation cung cấp** bằng chứng đủ cho quyết định, nhất là tính toàn vẹn dữ liệu.
-3. **IC ưu tiên** và xác định nhu cầu escalation, giúp tìm đúng người.
-4. **Approver có thẩm quyền** GO/NO-GO/phạm vi theo policy; có thể yêu cầu thêm điều kiện.
-5. **Executor** đã ACK và có quyền kỹ thuật, thực thi trong phạm vi duyệt.
-6. **Verifier** đánh giá hệ thống, user journey, backlog/dữ liệu, tác dụng phụ.
-7. **Scribe** ghi mọi mốc vào decision log.
-8. **Comms** chỉ công bố điều đã xác minh cho đúng nhóm.
+1. **Ops proposes** option and risks: why it cuts impact, blast radius, compatibility, reversibility.
+2. **Investigation supplies** decision-grade evidence, especially data integrity.
+3. **IC prioritizes**, spots escalation needs, and routes to exact owners.
+4. **Authorized approver** rules GO/NO-GO/scope per policy; may add conditions.
+5. **Executor** ACKs with technical permissions and acts strictly within approved scope.
+6. **Verifier** checks system, user journeys, backlogs/data, and side effects.
+7. **Scribe** logs everything in the decision log.
+8. **Comms** publishes verified facts per audience.
 
-Một người có thể kiêm vai tùy quy mô và ủy quyền, nhưng không bỏ qua bước phê duyệt chỉ vì **cùng một người đang làm IC**.
+One person may cover multiple hats depending on scale and delegation, yet never skips approval gates just because **the same person happens to be IC**.
 
-### 9.2. Những “đường tắt” không chấp nhận
+### 9.2. Unacceptable "Shortcuts"
 
-- Dùng tài khoản của một kỹ sư khác hoặc chia sẻ token để tránh chờ emergency access.
-- Dùng approval cho test/staging để chạy production.
-- Coi việc nâng `SEV-1` là quyền sửa dữ liệu hoặc bỏ kiểm toán.
-- Chia hành động lớn thành nhiều action nhỏ chỉ để tránh cấp phê duyệt bắt buộc.
-- Cố chạy một lệnh khi approver đã NO-GO, hoặc tìm người phê duyệt khác không có thẩm quyền.
-- Tuyên bố “có deadline rồi nên không cần kiểm tra” khi rollback có nguy cơ schema/data.
-- Trả lời khách hàng “đã khôi phục” chỉ vì có quyết định GO.
+- Borrowing another engineer's account or sharing tokens to avoid emergency access steps.
+- Reusing test/staging approvals to push production edits.
+- Treating `SEV-1` as permission to edit data or skip audit logs.
+- Splitting one big action into tiny changes to dodge mandatory approval tiers.
+- Running commands after an approver ruled NO-GO, or hunting an unauthorized "approver."
+- Claiming "deadline pressure excuses skipping checks" when rollback risks schema/data breaks.
+- Telling customers "recovered" merely because GO was approved.
 
-Nếu quy trình cho phép **break-glass/emergency change**, dùng đúng điều kiện, ghi audit, owner và hậu kiểm. Không tự phát minh một đường ngoại lệ cho mọi sự cố.
+Where policy allows **break-glass / emergency changes**, meet exact preconditions, log audits, owners, and post-reviews—never invent blanket exceptions.
 
-### 9.3. Quyết định NO-GO vẫn có giá trị
+### 9.3. NO-GO Decisions Still Deliver Value
 
 ```text
 [APPROVAL DECISION — NO-GO] INC-20260416-0042 | D-09 | 09:31 ICT
-Proposal: Replay callback backlog để giảm queue age.
-Authority: <data/change approver theo policy>.
-Decision: NO-GO tại thời điểm này.
-Reason: Một số client timeout đã commit; idempotency/đối soát chưa rõ.
-Action: Giữ replay BLOCKED; không tự sửa transaction.
+Proposal: Replay callback backlog to cut queue age.
+Authority: <data/change approver per policy>.
+Decision: NO-GO at this time.
+Reason: Some client timeouts committed; idempotency/reconciliation unclear.
+Action: Keep replay BLOCKED; do not edit transactions manually.
 New tasks:
-  - @db-oncall xác minh commit/retry semantics, báo 09:39.
-  - @payments-sme đánh giá biện pháp ngăn backlog tăng an toàn, báo 09:36.
-Review: 09:40 ICT hoặc ngay nếu phát hiện dấu hiệu mất/ghi trùng dữ liệu.
+  - @db-oncall verify commit/retry semantics, report 09:39.
+  - @payments-sme evaluate safe options preventing backlog growth, report 09:36.
+Review: 09:40 ICT or immediately if data loss/duplication signs emerge.
 Evidence/approval: <link>.
 ```
 
-Đây không phải sự chậm trễ “vô ích”; một **NO-GO có lý do và đường xử lý tiếp** bảo vệ người dùng tốt hơn hành động thiếu kiểm soát.
+This is not "wasted delay"; a **reasoned NO-GO with next steps** protects users far better than reckless intervention.
 
-## 10. Quản lý nguồn lực và nhiều incident khi phải chuyển cấp
+## 10. Managing Capacity and Concurrent Incidents During Escalation
 
-Khi một sự cố mới xuất hiện hoặc ca trực thiếu người, nút thắt có thể không nằm ở kỹ thuật mà ở **khả năng nhận thêm nhiệm vụ**.
+When another incident breaks or shifts run thin, bottlenecks may lie in **bandwidth to absorb work** rather than technical puzzles.
 
-### 10.1. Không coi có tên trong lịch trực là có năng lực sẵn dùng
+### 10.1. Roster Presence Does Not Equal Available Capacity
 
-| Trường hợp | Trạng thái khả dụng thực tế | Cách chuyển cấp |
+| Case | Real Availability | How to Escalate |
 | --- | --- | --- |
-| Owner được page nhưng chưa phản hồi | Chưa ACK; không thể tính là người thực thi | Gọi backup hoặc escalation chain. |
-| SME đang vận hành một production change rủi ro cao | Không thể rời job mà không có handoff | Gọi SME khác, giữ người theo dõi/guardrail. |
-| Người có kỹ năng nhưng thiếu quyền dữ liệu | Có thể chuẩn bị phân tích, không thể sửa dữ liệu | Gọi owner/approver có quyền hoặc emergency access hợp lệ. |
-| IC vừa điều phối, vừa debug, vừa viết thông báo | Rủi ro quá tải quyết định | Escalate gọi Ops/Scribe/Comms backup có vai trò rõ. |
-| Hai incident cùng tranh một DB operator | Nhu cầu vượt khả năng một người | Các IC và người có quyền phân bổ quyết định theo tác động/rủi ro. |
-| Người trực sắp hết ca mà chưa có kế nhiệm | Chưa đảm bảo liên tục | Escalate staffing/backup, bàn giao có ACK và trạng thái job. |
+| Owner paged yet silent | Un-ACKed; cannot count as executor | Page backup or escalation chain. |
+| SME running high-risk production edit | Cannot drop live job without handoff | Summon another SME; protect monitor/guardrail owner. |
+| Skilled responder lacking data rights | Can prep analysis, cannot alter data | Page privileged owner/approver or valid emergency access. |
+| IC commanding, debugging, and writing Comms | High decision-overload risk | Escalate for Ops/Scribe/Comms backups with clear roles. |
+| Two incidents fighting over one DB operator | Demand exceeds single-person bandwidth | ICs and resource allocator decide by impact/risk. |
+| On-call near shift end with no successor | Continuity unverified | Escalate staffing/backup, run ACKed handoff with job state. |
 
-### 10.2. Ưu tiên theo tác động, không theo áp lực tiếng nói
+### 10.2. Prioritize by Impact, Not Vocal Pressure
 
-Với hai incident cần cùng một SME, xem:
+When two incidents need one SME, compare:
 
-- Severity và tác động người dùng đã xác minh của từng incident theo policy.
-- Rủi ro dữ liệu/an ninh, khả năng lan rộng và chi phí chờ.
-- Việc nào đang có **thao tác production không thể bỏ giữa chừng**.
-- Việc nào có backup, workaround hoặc đầu ra có thể tách.
-- Việc nào mở khóa một quyết định khẩn quan trọng.
-- Khả năng bàn giao có ACK và quyền phù hợp.
+- Policy severity and verified user impact of each incident.
+- Data/security risks, spread speed, and cost of delay.
+- Which holds **an uninterruptible in-flight production operation**.
+- Which has backups, workarounds, or splittable deliverables.
+- Which unblocks an urgent major decision.
+- Feasibility of ACKed handoff and matching permissions.
 
-Không dùng “incident tạo trước”, “nhóm nào nhắn nhiều” hay “người có chức vụ cao” làm thuật toán ưu tiên duy nhất.
+Never use "opened first," "loudest channel," or "highest title" as sole priority rules.
 
-### 10.3. Escalation liên incident có thẩm quyền
+### 10.3. Authorized Cross-Incident Escalation
 
 ```text
 [RESOURCE ESCALATION — TWO ACTIVE INCIDENTS] 09:35 ICT
-A: INC-20260416-0042, Payments APAC, transaction integrity đang kiểm tra.
-B: INC-20260416-0043, Auth EU, login đang thất bại.
-Shared person: @gateway-sme đang giữ MIT-PAY-07 VERIFYING cho A.
-Risk: B cần đánh giá routing; nếu chuyển người ngay, A mất verifier.
+A: INC-20260416-0042, APAC Payments, checking transaction integrity.
+B: INC-20260416-0043, EU Auth, logins failing.
+Shared person: @gateway-sme holding MIT-PAY-07 VERIFYING for A.
+Risk: B needs routing review; yanking immediately leaves A without verifier.
 Request:
-  1. Bố trí Gateway backup cho B (chỉ đọc/triage trước).
-  2. Giữ @gateway-sme cho A tới khi handoff có ACK.
-  3. Chỉ định change coordinator nếu hai incident cùng muốn sửa Gateway.
-Decision authority: <resource coordinator theo policy>.
-Các IC: <IC-A> <IC-B> | Next review: 09:42 ICT.
+  1. Assign Gateway backup to B (read-only/triage first).
+  2. Keep @gateway-sme on A until ACKed handoff.
+  3. Designate change coordinator if both seek Gateway edits.
+Decision authority: <resource coordinator per policy>.
+ICs: <IC-A> <IC-B> | Next review: 09:42 ICT.
 ```
 
-Một escalation không nên lặng lẽ **thay owner của incident cũ**. Đổi người phải có thông báo, ACK, trạng thái job thực và thời điểm hiệu lực.
+An escalation must never quietly **strip an owner off the older incident**. Owner changes require notice, ACK, live job check, and effective time.
 
-## 11. An ninh, dữ liệu và pháp lý: chuyển cấp đúng kênh
+## 11. Security, Data, and Legal: Escalating Through the Right Channel
 
-Các sự cố availability có thể đồng thời phát hiện vấn đề dữ liệu/an ninh. **Không phải mọi bằng chứng đều phù hợp kênh chỉ huy rộng.**
+Availability incidents frequently uncover data or security hazards. **Not every piece of evidence belongs in the main command room.**
 
-### 11.1. Khi nào cần đường chuyên biệt?
+### 11.1. When Are Specialized Paths Mandatory?
 
-- Nghi vấn truy cập trái phép, lộ thông tin, credential compromise.
-- Có dấu hiệu mất/ghi trùng/sai lệch dữ liệu nhạy cảm.
-- Phương án cần xóa/sửa transaction hoặc thực hiện thay đổi khó đảo ngược.
-- Việc thu thập bằng chứng có yêu cầu bảo toàn và hạn chế truy cập.
-- Cần quyết định công bố hoặc nghĩa vụ thông báo theo hợp đồng/pháp luật.
-- Mitigation thường dùng có thể làm hỏng bằng chứng của quá trình điều tra an ninh.
+- Suspected unauthorized access, leaks, or compromised credentials.
+- Signs of sensitive data loss, duplication, or corruption.
+- Options requiring deleting/editing transactions or hard-to-reverse actions.
+- Evidence collection carrying preservation and restricted-access mandates.
+- Disclosure decisions or contractual/legal notification obligations.
+- Standard mitigations risking destruction of security forensic traces.
 
-Kích hoạt Security/Privacy/Data/Legal **theo playbook và quyền thực tế**, không tự kết luận đã xảy ra vi phạm hay tuyên bố nghĩa vụ pháp lý khi chưa có người được ủy quyền xác minh.
+Invoke Security/Privacy/Data/Legal **per playbooks and actual authority**; never declare a breach or legal obligation until authorized roles verify.
 
-### 11.2. Chỉ đưa vào kênh chung điều cần phối hợp
+### 11.2. Put Only Coordination Constraints in Broad Channels
 
 ```text
 [SECURITY/DATA ESCALATION — COORDINATION ONLY]
 INC-20260416-0042 | as of 09:38 ICT
-Một nhánh Data/Security triage đã được kích hoạt theo policy.
-Không công bố thông tin nhạy cảm hoặc kết luận vi phạm chưa xác minh.
-Guardrail cho Ops: Không xóa log, replay hoặc sửa trạng thái dữ liệu
-                    trên tập tài nguyên liên quan khi chưa phối hợp owner.
-Security liaison: <đầu mối có quyền và kênh hạn chế>.
-IC cần quyết định: <mục tiêu/phạm vi phối hợp, không chứa bí mật>.
-Mốc xem lại: <theo playbook> hoặc ngay nếu rủi ro gia tăng.
+A Data/Security triage branch activated per policy.
+Do not share sensitive info or claim unverified breach conclusions.
+Ops guardrail: Do not delete logs, replay, or edit data state on related
+               resources before aligning with the owner.
+Security liaison: <authorized contact and restricted channel>.
+IC coordination need: <scope/objective, zero secrets>.
+Review: <per playbook> or immediately if risk climbs.
 ```
 
-Dữ kiện chi tiết và PII/token nằm ở **kho và kênh có quyền phù hợp**. Việc chuyển cấp không phải lý do chuyển chứng cứ bảo mật qua email nhóm hoặc chat công khai.
+Detailed evidence, PII, and tokens stay in **appropriately permissioned stores and channels**. Escalation never justifies forwarding security forensics to wide mailing lists or open chat.
 
-### 11.3. Chuyển cấp không được làm mất chứng cứ
+### 11.3. Escalation Must Not Destroy Evidence
 
-Một đề xuất “restart để lỗi hết” có thể xóa trạng thái cần thiết để điều tra; điều này quan trọng nếu có nghi vấn an ninh. Trước thao tác có thể phá bằng chứng, hỏi đúng người có thẩm quyền về **cân bằng giảm tác động và bảo toàn chứng cứ**. Nếu có đường khẩn được phê duyệt, ghi rõ phạm vi và hậu quả đã chấp nhận theo policy.
+"Restart to clear errors" can wipe forensic state critical to security probes. Before potentially destructive steps, ask authorized roles about **balancing impact relief vs. evidence preservation**. If an emergency path is cleared, log exact scope and accepted trade-offs per policy.
 
-## 12. Duy trì sự an toàn trong thời gian chờ escalation
+## 12. Staying Safe While Awaiting Escalation
 
-**Thời gian chờ người có quyền** có thể là một phần đáng kể của incident. Đội ứng phó không nên tê liệt hoàn toàn, nhưng cũng không được tự bước qua safety gate.
+**Waiting on authorized approvers** can span a notable slice of an incident. Teams must neither freeze completely nor jump over safety gates.
 
-### 12.1. Công việc có thể tiếp tục an toàn
+### 12.1. Work That Can Proceed Safely
 
-- Phân vùng lỗi theo service/region/client và kiểm tra synthetic.
-- Thu thập metrics, log/traces trong quyền được cấp; bảo toàn chứng cứ nếu được yêu cầu.
-- Chuẩn bị kế hoạch thao tác, phạm vi, phương án đảo ngược và baseline.
-- Kiểm tra capacity/phụ thuộc bằng phép đọc không gây tác động đáng kể.
-- Giao nhiệm vụ xác minh cho owner đã ACK, xử lý blocker không cần quyền production mới.
-- Rà thứ tự thay đổi, trạng thái GitOps/controller và job đang chạy.
-- Soạn thông điệp Comms dựa trên dữ kiện hiện có, chờ duyệt trước khi phát.
-- Xem một **phương án giảm tác động khác** đã có runbook/quyền phù hợp, nếu an toàn trong bối cảnh hiện tại.
+- Segment failures by service/region/client and run synthetics.
+- Gather metrics, logs/traces within granted rights; preserve evidence if asked.
+- Prepare execution plans, scope, rollback steps, and baselines.
+- Check capacity/dependencies via low-impact read queries.
+- Run ACKed verification tasks and clear blockers not needing new production rights.
+- Audit change ordering, GitOps/controller state, and running jobs.
+- Draft Comms updates from verified facts, holding for approval before sending.
+- Evaluate **an alternative impact-reduction option** already covered by runbooks/permissions if safe.
 
-### 12.2. Những việc không thể “làm trước, xin phép sau”
+### 12.2. Actions Never Allowed Under "Act First, Ask Later"
 
-- Replay/backfill hoặc sửa dữ liệu khi chưa có kiểm soát idempotency/approval.
-- Thay đổi production ngoài quyền hoặc trái quyết định NO-GO đang hiệu lực.
-- Ghi đè thay đổi của owner khác mà không biết job đang chạy.
-- Mượn tài khoản/secret hoặc tắt audit để vượt quyền.
-- Phát thông báo khách hàng kết luận root cause, data breach hay ETA thiếu căn cứ.
-- Tuyên bố resolved khi chưa kiểm tra end-to-end, dữ liệu và ổn định theo runbook.
+- Replay/backfill or edit data lacking idempotency controls and approval.
+- Production edits beyond granted authority or defying active NO-GO decisions.
+- Overwriting another owner's changes blind to running jobs.
+- Borrowing accounts/secrets or disabling audits to bypass access checks.
+- Publishing customer claims concluding root cause, data breach, or unfounded ETAs.
+- Declaring resolved before end-to-end, data, and stability checks pass runbook criteria.
 
-### 12.3. Bảng theo dõi khi chờ
+### 12.3. Tracking Table While Waiting
 
-| Task | Owner | Blocker / người nhận escalation | Việc an toàn trong lúc chờ | Mốc và trạng thái |
+| Task | Owner | Blocker / Escalation Target | Safe Parallel Work | Checkpoint & State |
 | --- | --- | --- | --- | --- |
-| `MIT-07` traffic shift | @ops-lead, ACK | Chờ DR change authority chốt phạm vi | Kiểm tra capacity và phương án đảo ngược | `PENDING_APPROVAL`, review 09:28 |
-| `INV-03` đối soát transaction | @db-oncall, ACK | Thiếu queue-oncall có quyền đọc callback | Kiểm tra mẫu đã được cấp quyền | `BLOCKED` một phần, report 09:35 |
-| `VER-02` xác minh Checkout | @ops-verifier, ACK | Chờ mitigation phù hợp | Chuẩn bị synthetic, nguồn dữ liệu trước/sau | `READY`, review khi action hoàn tất |
-| `COM-01` cập nhật CS | @comms-oncall, ACK | Chờ content approver | Soạn tác động đã xác minh, mốc tiếp | `PENDING_APPROVAL`, send theo policy |
+| `MIT-07` traffic shift | @ops-lead, ACK | Awaiting DR change authority scope | Check capacity and fallback plan | `PENDING_APPROVAL`, review 09:28 |
+| `INV-03` reconcile transactions | @db-oncall, ACK | Needs callback read rights from queue-oncall | Inspect accessible sample slice | Partially `BLOCKED`, report 09:35 |
+| `VER-02` verify Checkout | @ops-verifier, ACK | Waiting on cleared mitigation | Prep synthetics and before/after baselines | `READY`, reviews post-action |
+| `COM-01` CS update | @comms-oncall, ACK | Awaiting content approver | Draft confirmed impact and next tick | `PENDING_APPROVAL`, send per policy |
 
-Một bảng như vậy thể hiện **không ai đang tự thực thi task chờ phê duyệt**, đồng thời team vẫn tiến hành những phần an toàn.
+Such tracking proves **nobody is jumping ahead on unapproved actions**, while teams still push safe preparations forward.
 
-## 13. Tình huống xuyên suốt: Checkout lỗi, điều tra không tiến và cần quyền giảm thiểu
+## 13. End-to-End Scenario: Checkout Failing, Investigation Stalled, Mitigation Needs Authority
 
-Tình huống này **mô phỏng cho học tập**, không phải sự cố thực tế hay quy định severity của bất kỳ tổ chức nào. Các mốc, con số và vai trò chỉ là ví dụ.
+This is a **simulated learning scenario**, not a live incident or any org's real severity rule. Timestamps, metrics, and roles are examples.
 
-Một nền tảng thương mại điện tử có Gateway, Checkout API, Payments Service, Transaction DB và Callback Queue. Checkout APAC lỗi tăng; `INC-20260416-0042` được tuyên bố `SEV-2` tạm theo chính sách giả định của diễn tập. IC, Ops, DB và Comms đã ACK.
+An e-commerce platform runs Gateway, Checkout API, Payments Service, Transaction DB, and Callback Queue. APAC checkout errors climb; `INC-20260416-0042` is declared provisional `SEV-2` per drill policy. IC, Ops, DB, and Comms ACK.
 
-### 13.1. Bản hiện trạng đầu
+### 13.1. Initial Situation Report
 
 ```text
 [SITREP] INC-20260416-0042 | as of 09:15 ICT
-Impact: Checkout APAC 5xx ~16% request, cửa sổ 09:10–09:14.
-Synthetic checkout: thất bại trong một phần thử nghiệm.
-Unknown: root cause, số khách hàng bị ảnh hưởng, transaction integrity.
+Impact: APAC Checkout 5xx ~16% of requests, window 09:10–09:14.
+Synthetic checkout: failing in a subset of probes.
+Unknown: root cause, affected customer count, transaction integrity.
 Active objectives:
-  O1: Giảm lỗi và ngăn lan rộng — @ops-lead.
-  O2: Xác minh dữ liệu khi client timeout — @db-oncall.
-  O3: Thông tin CS dựa trên ảnh hưởng đã xác minh — @comms-oncall.
+  O1: Cut errors and stop spread — @ops-lead.
+  O2: Verify data integrity on client timeouts — @db-oncall.
+  O3: Update CS from verified impact — @comms-oncall.
 Next SITREP: 09:25 ICT | Timeline: <link>
 ```
 
-Tại 09:15, đội có nhiều giả thuyết nhưng chưa có phương án đảm bảo phù hợp, nên tiếp tục phép thử quyết định.
+At 09:15, multiple hypotheses exist without a verified option, so decision-critical checks proceed.
 
-### 13.2. Timeline khi hai loại blocker xuất hiện
+### 13.2. Timeline When Two Blocker Types Hit
 
-| Giờ ICT | Phát hiện | Nút thắt | Quyết định/đường chuyển cấp |
+| Time (ICT) | Finding | Bottleneck | Decision / Escalation Track |
 | --- | --- | --- | --- |
-| **09:15** | 5xx tăng, synthetic lỗi; vừa có rollout gần thời điểm lỗi | Chưa biết sự liên hệ nhân quả | Investigation kiểm tra theo route/version, Ops chuẩn bị phương án dừng rollout an toàn. |
-| **09:19** | Dữ kiện chỉ về pool A saturation, pool B có thể còn capacity | Cần đánh giá traffic shift và trạng thái controller | Gateway SME kiểm tra capacity, báo trước 09:23. |
-| **09:21** | DB tìm thấy trong mẫu một số client timeout đã commit | Replay có thể không an toàn | DB báo IC ngay, đặt guardrail không replay; gọi Payments SME đánh giá idempotency. |
-| **09:23** | Phương án traffic shift đã chuẩn bị nhưng vượt quyền Ops trực | **Authority blocker** | IC gửi `[ESCALATION REQUEST]` tới DR/change authority, yêu cầu GO/NO-GO và giới hạn. |
-| **09:25** | Điều tra nguyên nhân chưa có kết luận, nhưng chưa có phép thử mới làm đổi phương án traffic shift | **Decision/progress stall** | IC cho tạm hoãn deep dive, tập trung bằng chứng safety gate và mitigation. |
-| **09:27** | Người được gọi phê duyệt chưa ACK; một kênh chat cũng chậm | **Escalation ACK stall** | Gọi backup theo runbook; Scribe giữ `PENDING_APPROVAL`, Ops không chạy lệnh. |
-| **09:29** | Approver backup ACK, yêu cầu thêm kết quả replication/capacity | **Điều kiện an toàn còn thiếu** | Giao DR SME phép kiểm tra có đầu ra, giữ phương án chưa chạy. |
-| **09:34** | DR SME xác minh điều kiện cho phạm vi chuyển từng phần; approver chốt GO trong phạm vi cụ thể | Đã tháo blocker quyết định | Ops executor ACK, kiểm tra change conflict, triển khai theo runbook. |
-| **09:39** | Traffic shift hoàn tất, 5xx giảm khoảng 16% → 5% nhưng synthetic một vùng vẫn lỗi | Chưa hoàn tất recovery | Chuyển task sang VERIFYING, giữ owner DB kiểm tra transaction/backlog. |
-| **09:45** | Backlog chưa đủ kiểm chứng, Comms đến mốc cập nhật | Thiếu kết quả toàn diện | Comms phát “đang cải thiện/đang kiểm tra”, không tuyên bố resolved. |
-| **10:05** | Synthetic và đối soát dữ liệu đạt điều kiện runbook giả định | Có bằng chứng xét khôi phục | Người có quyền xác nhận recovery; lên kế hoạch hậu kiểm. |
+| **09:15** | 5xx up, synthetics fail; rollout nearby | Causality unknown | Investigation checks by route/version; Ops preps safe rollout pause. |
+| **09:19** | Evidence points to pool A saturation; pool B may have capacity | Needs traffic-shift review & controller check | Gateway SME checks capacity, reports by 09:23. |
+| **09:21** | DB sees sample client timeouts committed | Replay could be unsafe | DB alerts IC immediately, sets no-replay guardrail; calls Payments SME for idempotency. |
+| **09:23** | Traffic shift plan ready yet exceeds on-call Ops authority | **Authority blocker** | IC sends `[ESCALATION REQUEST]` to DR/change authority asking GO/NO-GO & boundaries. |
+| **09:25** | Root-cause analysis inconclusive yet no new check alters traffic-shift plan | **Decision/progress stall** | IC defers deep dive, focuses on safety-gate proof and mitigation. |
+| **09:27** | Paged primary approver un-ACKed; one chat channel lagging | **Escalation ACK stall** | Page backup per runbook; Scribe keeps `PENDING_APPROVAL`, Ops holds commands. |
+| **09:29** | Backup approver ACKs, asks for replication/capacity proof | **Missing safety condition** | Assigns DR SME a concrete check; keeps option held. |
+| **09:34** | DR SME confirms partial-shift preconditions; approver rules scoped GO | Decision blocker cleared | Ops executor ACKs, checks change conflicts, executes per runbook. |
+| **09:39** | Traffic shift completes; 5xx drops ~16% → 5% yet one region's synthetics fail | Recovery incomplete | Moves task to `VERIFYING`, keeps DB owner checking transactions/backlog. |
+| **09:45** | Backlog checks unfinished as Comms checkpoint arrives | Lacks complete proof | Comms sends "improving/verifying," not resolved. |
+| **10:05** | Synthetics and reconciliation pass simulated runbook criteria | Recovery-evidence ready | Authorized role confirms recovery; schedules post-incident review. |
 
-Trong thực tế, không có ngưỡng cố định “5% là ổn”, “đợi 6 phút để gọi backup” hay “SEV-2 cho phép mọi traffic shift”. Tất cả phụ thuộc policy/runbook và mức ảnh hưởng.
+In real operations, there are no universal constants like "5% is fine," "wait 6 minutes before paging backup," or "SEV-2 allows any traffic shift." Policy, runbooks, and real impact govern everything.
 
-### 13.3. Một chuỗi thông điệp điều phối đúng
+### 13.3. Clean Coordination Message Sequence
 
 ```text
 09:23 [ESCALATION REQUEST][MIT-07] INC-20260416-0042
-Cần change authority quyết định traffic shift từng phần.
-Phạm vi/guardrail/phương án đảo ngược: <link>.
-Ops chưa thực thi; owner vẫn @ops-lead, report 09:28.
-Xin ACK phê duyệt hoặc DECLINE để gọi backup.
+Need change authority decision on partial traffic shift.
+Scope/guardrails/fallback: <link>.
+Ops has not executed; owner remains @ops-lead, report 09:28.
+Please ACK approval review or DECLINE so backup can be paged.
 
 09:25 [IC PRIORITY REVIEW]
-Root-cause deep dive chưa tạo dữ kiện làm đổi phương án MIT-07.
-Tạm hoãn deep dive, giữ DB kiểm tra integrity và Ops chuẩn bị validation.
-MIT-07 vẫn PENDING_APPROVAL, không được chạy tự phát.
-Scribe ghi mốc, Comms giữ lịch cập nhật.
+Root-cause deep dive yields no new facts altering MIT-07 option.
+Deferring deep dive; keeping DB integrity check and Ops validation prep.
+MIT-07 stays PENDING_APPROVAL; no ad-hoc execution.
+Scribe logging checkpoints; Comms keeps update schedule.
 
 09:27 [ESCALATION FOLLOW-UP]
-Approver chính chưa ACK theo đường paging đã kiểm tra.
-Escalate tới backup theo chính sách; giữ hiện trạng production.
-Ops chuẩn bị synthetic/baseline và capacity report.
+Primary approver un-ACKed on checked paging route.
+Escalating to policy backup; production held steady.
+Ops prepping synthetic/baseline and capacity report.
 
 09:29 [ACK ESC MIT-07] @change-backup
-Tôi nhận đánh giá nhưng CHƯA GO.
-Cần xác minh replication và capacity pool B, rồi mới chốt quyết định.
+Taking review, NOT YET GO.
+Need pool B replication and capacity check before deciding.
 
 09:34 [DECISION D-05] @authorized-approver
-GO traffic shift có giới hạn theo phạm vi <link>, không replay.
-Executor @ops-a, verifier @ops-b. Stop nếu pool B quá tải,
-synthetic xấu đi hoặc có rủi ro dữ liệu mới.
-Review 09:39; quyết định có hiệu lực trong phạm vi đã ghi.
+GO limited traffic shift per scope <link>, no replay.
+Executor @ops-a, verifier @ops-b. Stop if pool B overloads,
+synthetics worsen, or new data risk appears.
+Review 09:39; decision valid solely within logged scope.
 
 09:39 [MITIGATION RESULT]
-Traffic shift đã hoàn tất trong phạm vi duyệt; Gateway 5xx cải thiện,
-synthetic còn lỗi một vùng, backlog chưa xác minh.
-Incident chưa recovered; giữ VER-02 và INV-03 mở.
+Traffic shift completed within approved scope; Gateway 5xx improved,
+one region's synthetics failing, backlog unverified.
+Incident not yet recovered; keeping VER-02 and INV-03 open.
 ```
 
-**Bài học:** Hai loại chuyển cấp khác nhau diễn ra: **(1) đổi ưu tiên khi điều tra bế tắc**, và **(2) tìm người có thẩm quyền phê duyệt hành động**. Chỉ sau khi có approval hợp lệ mới chạy thay đổi; có kết quả mitigation cũng chưa đủ xác nhận khôi phục.
+**Lesson:** Two distinct escalations happened: **(1) reprioritizing when investigation stalled**, and **(2) summoning an authorized approver**. Execution started strictly after valid approval, and even positive mitigation results did not skip recovery checks.
 
-### 13.4. Nếu approver vẫn không thể phản hồi?
+### 13.4. What If the Backup Approver Still Cannot Reply?
 
-IC không nên **đứng chờ mà không có kế hoạch**:
+IC should never **sit frozen without a plan**:
 
-- Tiếp tục escalation theo runbook, ghi đường đã gọi và trạng thái ACK.
-- Tìm một biện pháp **được phép và ít rủi ro** trong quyền hiện tại, như dừng rollout khi runbook cho phép.
-- Bảo vệ dữ liệu và những chức năng còn hoạt động; kiểm tra có thể ngăn lỗi lan rộng không.
-- Xác định liệu cần gọi người có thẩm quyền cấp khác, vendor hay chủ nghiệp vụ.
-- Cập nhật SITREP: “phương án giảm thiểu phụ thuộc phê duyệt, chưa thực thi; đang đánh giá lựa chọn khác”.
-- Comms công bố ảnh hưởng và lần cập nhật tiếp, **không bịa ETA** dựa trên thời điểm đã page.
+- Keep climbing the runbook escalation chain, logging attempts and ACKs.
+- Pick a **safe, lower-risk permitted step** within current authority—such as pausing rollout if runbook allows.
+- Safeguard data and healthy paths; check whether spread can be contained.
+- Determine if another authority tier, vendor, or business owner is needed.
+- Update SITREP: "mitigation awaiting approval, not executed; evaluating alternatives."
+- Comms reports impact and next update checkpoint—**never inventing an ETA** off when someone was paged.
 
-Không dùng “thiếu approver” làm lý do mượn tài khoản quản trị hoặc tự thực hiện hành động khó đảo ngược.
+Never use "missing approver" to justify borrowing admin credentials or running hard-to-reverse actions.
 
-## 14. Tình huống thứ hai: Auth API không tiến triển và cần hỗ trợ chuyên sâu
+## 14. Second Scenario: EU Auth API Stalled Needing Deep Expertise
 
-Giả sử Auth API ở EU tăng login timeout sau một thay đổi dịch vụ. Kỹ sư trực đã xem error rate, logs và traces nhưng vẫn chưa biết liệu token/session từ phiên bản mới có tương thích với phiên bản cũ. Team đề xuất rollback toàn bộ để giảm lỗi nhanh.
+Suppose EU Auth API sees rising login timeouts post-change. On-call checked error rates, logs, and traces yet cannot tell if tokens/sessions written by the new build work on the old build. Team proposes full rollback for fast relief.
 
-### 14.1. Ba vấn đề phải giải quyết
+### 14.1. Three Problems to Solve
 
-1. **Investigation blocker:** kỹ sư trực thiếu kiến thức về session encoding và token validation.
-2. **Safety gate:** rollback có thể làm session cũ/mới không tương thích hoặc gián đoạn người dùng đang đăng nhập.
-3. **Authority:** rollback diện rộng có thể yêu cầu phê duyệt riêng, không chỉ lệnh của engineer.
+1. **Investigation blocker:** on-call lacks knowledge of session encoding and token validation.
+2. **Safety gate:** rollback might break session compatibility or log out active users broadly.
+3. **Authority:** wide rollback may need explicit approval beyond an engineer's command.
 
-Chuyển cấp phù hợp **hai đầu mối song song** nếu policy cho phép: Auth/session SME để kiểm tra compatibility và người có quyền phê duyệt để đánh giá lựa chọn. Trong lúc chờ, Ops có thể chuẩn bị phép đo/synthetic, đánh giá route isolation an toàn hơn, nhưng không rollback thiếu điều kiện.
+Escalate **two tracks in parallel** if policy allows: Auth/session SME to check compatibility, and change authority to evaluate options. Meanwhile Ops prepares synthetics/measurements and assesses safer route isolation without rolling back blindly.
 
-### 14.2. Mẫu kết luận ở điểm review
+### 14.2. Review Decision Template
 
 ```text
 [REVIEW + ESCALATION] INC-20260416-0081 | 14:22 ICT
-Impact: Login EU còn timeout; synthetic thất bại ở một nhóm client.
-Current state: INVESTIGATING, root cause chưa xác minh.
-Stall: Không có bằng chứng về token/session compatibility khi rollback.
-Technical ASK: @auth-session-sme xác minh compatibility và giới hạn dữ liệu.
-Authority ASK: @change-authority xem quyền/guardrail cho phương án.
-Immediate decision: NO-GO rollback diện rộng cho đến khi điều kiện an toàn rõ.
-Alternative: Ops đánh giá cô lập route/version ổn định nếu capacity và quyền đủ.
-Owner: @ops-lead; review 14:30 ICT hoặc ngay nếu login/data risk mở rộng.
+Impact: EU Login timing out; synthetics failing for a client cohort.
+Current state: INVESTIGATING, root cause unverified.
+Stall: Lacking evidence on token/session compatibility for rollback.
+Technical ASK: @auth-session-sme verify compatibility and data limits.
+Authority ASK: @change-authority review permissions/guardrails for options.
+Immediate decision: NO-GO broad rollback until safety preconditions clear.
+Alternative: Ops evaluates isolating stable route/version if capacity/rights allow.
+Owner: @ops-lead; review 14:30 ICT or immediately if login/data risk widens.
 ```
 
-Đây không phải thái độ bảo thủ: đội **chuyển nút thắt thành hai yêu cầu cụ thể**, đồng thời chuẩn bị phương án giảm thiểu hợp lệ. Nếu SME trả lời dữ liệu không tương thích, NO-GO trở thành kết quả kiểm chứng hữu ích.
+This is not overly cautious—the team **converts the bottleneck into two crisp asks** while prepping valid alternatives. If the SME confirms incompatibility, NO-GO proves a lifesaving check.
 
-### 14.3. Một tình huống cần Security/Privacy song song
+### 14.3. Parallel Security/Privacy Need
 
-Trong khi Auth đang bị timeout, Security phát hiện dấu hiệu token bị sử dụng bất thường. Không tự kết luận bị xâm nhập; kích hoạt triage phù hợp. Một kế hoạch restart/delete logs có thể ảnh hưởng chứng cứ, nên IC phối hợp Security về những guardrail cần tuân thủ. Những thông tin nhạy cảm được giới hạn quyền, Comms chỉ dùng dữ kiện đã được phê duyệt.
+While Auth times out, Security detects anomalous token use. Do not declare an intrusion; start proper triage. Restarting/purging logs might wipe forensics, so IC aligns with Security on guardrails. Sensitive facts stay access-restricted, and Comms relies strictly on approved items.
 
-## 15. Escalation trong lúc có nhiều kênh và nhiều quyết định
+## 15. Escalating Across Multiple Channels and Decisions
 
-Một khó khăn phổ biến là escalation được thực hiện qua nhiều chat, cuộc gọi và ticket mà không ai ghi **kết luận chuẩn**.
+A frequent breakdown happens when escalations scatter across chats, calls, and tickets with nobody logging **the canonical outcome**.
 
-### 15.1. Một request ID và một nơi trạng thái chuẩn
+### 15.1. One Request ID and One Canonical State Location
 
-Mỗi escalation trọng yếu nên có:
+Every significant escalation needs:
 
-- Incident ID và action/task ID liên quan.
-- Mã escalation hoặc liên kết request chính (ví dụ `ESC-07`).
-- Chủ yêu cầu và người nhận hiện hành, timestamp, ACK/DECLINE.
-- Loại trợ giúp và quyết định/đầu ra cần.
-- Trạng thái: `PENDING_ACK`, `ACKNOWLEDGED`, `WAITING_ON_EVIDENCE`, `DECIDED`, `CLOSED`.
-- Mốc xem lại, đường backup và guardrail.
-- Link approval/decision log, bằng chứng và thông tin liên quan.
+- Incident ID and linked action/task ID.
+- Escalation ID or main request link (e.g., `ESC-07`).
+- Requester and current recipient, timestamps, ACK/DECLINE.
+- Support type and exact needed decision/output.
+- State: `PENDING_ACK`, `ACKNOWLEDGED`, `WAITING_ON_EVIDENCE`, `DECIDED`, `CLOSED`.
+- Review checkpoint, backup path, guardrails.
+- Approval/decision log link, evidence, and context.
 
-Một escalation có thể **được ACK** nhưng vẫn `WAITING_ON_EVIDENCE`; không đánh dấu `CLOSED` cho đến khi nhu cầu cụ thể được giải quyết hoặc có lý do chuyển sang phương án khác.
+An escalation can be **ACKed** yet sit in `WAITING_ON_EVIDENCE`; never mark `CLOSED` until the exact need resolves or an explicit pivot replaces it.
 
-### 15.2. Không để escalation tạo quyết định mâu thuẫn
+### 15.2. Prevent Escalations from Creating Conflicting Decisions
 
-Nếu có hai người cùng trả lời GO/NO-GO khác nhau, IC/Ops phải xác minh **ai có thẩm quyền và phạm vi quyết định nào đang hiệu lực**. Không chọn câu trả lời thuận tiện nhất.
+If two people reply with opposite GO/NO-GO rulings, IC/Ops verifies **who holds valid authority and which scope applies**. Never pick whichever answer feels easiest.
 
-Với thay đổi tài nguyên dùng chung:
+For shared-resource changes:
 
-- Có một change coordinator/đầu mối quản lý thứ tự.
-- Các writer/automation và job đang thực thi được kiểm tra.
-- Quyền phê duyệt rõ cho đúng tài nguyên/incident.
-- Nếu cần, dùng cơ chế kỹ thuật version check/serialization/lock phù hợp.
-- Ghi quyết định nào thay thế quyết định cũ, thời điểm và người chịu trách nhiệm.
+- One change coordinator/sequencing lead.
+- Check other writers/automation and active jobs.
+- Approval clearly covers the exact resource and incident.
+- Use version checks, serialization, or technical locks where supported.
+- Log which decision supersedes prior ones, timestamp, and owner.
 
-**Tin chat “đã khóa” không tự tạo khóa kỹ thuật.** Nếu command timeout, kiểm tra job phía server trước khi retry, đặc biệt với thao tác dữ liệu có side effect.
+**Chat "locked" never creates a technical lock.** On command timeout, inspect server-side jobs before retrying, especially on side-effecting data operations.
 
-### 15.3. Tránh đẩy toàn bộ đội vào một cuộc họp
+### 15.3. Avoid Dragging Everyone Into One Call
 
-Một escalation có thể giải quyết bằng **một cuộc gọi ngắn với đúng người**: IC, Ops, SME liên quan và approver. Nêu trước **câu hỏi phải chốt, bằng chứng, lựa chọn, guardrail và đầu ra**.
+An escalation often resolves via **a brief targeted call with the right people**: IC, Ops, needed SMEs, and approver. Post upfront **the decision question, evidence, options, guardrails, and required output**.
 
-Người khác tiếp tục task đã ACK và báo bất đồng bộ. Scribe đăng kết luận sau cuộc gọi để đội không tham gia vẫn nắm tình hình. Khi cần war room thời gian thực vì sự cố biến động nhanh, vẫn phải giữ timeline, owner và mốc báo; cuộc họp không thay thế bản ghi.
+Others keep running ACKed tasks asynchronously. Scribe posts outcomes after the call so absentees stay aligned. Even when volatility demands a live war room, keep timeline, owners, and checkpoints—calls never replace records.
 
-## 16. Truyền thông khi tiến độ chậm hoặc đang chờ phê duyệt
+## 16. Communicating When Progress Stalls or Approvals Wait
 
-Khách hàng và các bên liên quan cần **thông tin có trách nhiệm**, không phải chi tiết về mọi trở ngại tổ chức nội bộ. Comms phải dùng SITREP đã xác minh để thông báo:
+Customers and stakeholders deserve **responsible transparency**, not raw internal org bottlenecks. Comms builds from verified SITREPs:
 
-- Chức năng/vùng bị ảnh hưởng và trạng thái đang điều tra/giảm thiểu.
-- Những gì đã được thực hiện thực tế (không nhầm “đã duyệt” với “đã triển khai”).
-- Tính bất định còn lại, không kết luận root cause hay ETA thiếu cơ sở.
-- Hướng dẫn an toàn cho khách hàng nếu đã được chấp thuận.
-- **Lần cập nhật tiếp theo** theo lịch đã hứa, kể cả khi chưa có tiến triển.
+- Affected functions/regions and active investigating/mitigating state.
+- What has actually been executed (never blur "approved" into "deployed").
+- Remaining uncertainty, omitting unproven root causes or ETAs.
+- Approved customer safety guidance if applicable.
+- **Next update checkpoint** on schedule, even when progress paused.
 
-### 16.1. Mẫu nội bộ
+### 16.1. Internal Template
 
 ```text
 [INTERNAL SITREP] INC-20260416-0042 | as of 09:30 ICT
-Impact: Checkout APAC vẫn bị ảnh hưởng; scope chưa mở rộng đã xác minh.
-Progress: Đang đánh giá mitigation traffic shift; chưa thực thi.
-Blocker: Cần xác nhận replication/capacity và approval đúng phạm vi.
-Risk: Transaction integrity chưa đối soát đủ; guardrail không replay giữ nguyên.
-Action: @dr-sme kiểm tra điều kiện, @ops-lead chuẩn bị validation,
-        @ic-oncall theo dõi đường phê duyệt và backup.
-Next update: 09:40 ICT hoặc sớm hơn khi tác động/rủi ro đổi.
+Impact: APAC checkout remains impacted; no verified expansion of scope.
+Progress: Assessing traffic-shift mitigation; not yet executed.
+Blocker: Need replication/capacity check and scoped approval.
+Risk: Transaction integrity reconciliation incomplete; no-replay guardrail holds.
+Action: @dr-sme checking preconditions, @ops-lead prepping validation,
+        @ic-oncall tracking approval and backup path.
+Next update: 09:40 ICT or earlier if impact/risk shifts.
 ```
 
-### 16.2. Mẫu thông báo khách hàng
+### 16.2. Customer Notice Template
 
 ```text
-Chúng tôi đang xử lý tình trạng một số yêu cầu thanh toán không hoàn tất.
-Đội ngũ đang điều tra và đánh giá các biện pháp giảm ảnh hưởng, đồng thời
-kiểm tra để tránh tác dụng phụ đối với giao dịch.
-Chúng tôi sẽ cung cấp bản cập nhật tiếp theo vào <thời điểm đã công bố>.
+We are addressing an issue causing some payment requests not to complete.
+Our team is investigating and evaluating mitigation measures while taking
+care to prevent side effects on transactions.
+We will provide our next update at <published checkpoint>.
 ```
 
-Mẫu chỉ được phát hành **sau quy trình phê duyệt của tổ chức**. Không cần tiết lộ “approver vắng” hoặc mâu thuẫn nội bộ, nhưng không được biến tình trạng “đang chờ phê duyệt” thành “đã triển khai biện pháp”.
+Publish only **after organizational approval**. Never expose "approver unreachable" or internal friction—equally never turn "awaiting approval" into "mitigation deployed."
 
-### 16.3. Chờ quá mốc đã hứa
+### 16.3. Missing a Promised Checkpoint While Waiting
 
-Nếu Comms không có dữ kiện mới ở mốc đã hứa, vẫn có thể gửi một bản cập nhật ngắn với **tình trạng đã xác minh, việc đang làm, phần chưa biết và mốc tiếp**. Nếu không thể gửi đúng lịch, báo người nhận về thay đổi thời gian theo quyền và quy định; không âm thầm dời lịch hoặc sửa timestamp.
+If Comms lacks new facts at a promised time, still send a concise update noting **verified state, active efforts, unknowns, and next checkpoint**. If unable to publish on time, notify recipients of the revised time per authority and rules—never silently push schedules or backdate timestamps.
 
-## 17. Bàn giao escalation giữa ca trực và nhiều incident
+## 17. Handing Off Escalations Across Shifts and Multiple Incidents
 
-Một escalation có thể tồn tại lâu hơn ca làm việc. Chủ yêu cầu và người phê duyệt được gọi có thể thay đổi. **Mọi lời hứa ACK, quyết định còn chờ và guardrail** phải được bàn giao.
+Escalations often outlast one shift. Requesters and paged approvers can rotate. **Every ACK promise, pending decision, and guardrail** must transfer cleanly.
 
-### 17.1. Bản bàn giao cần gì?
+### 17.1. What Must the Handoff Cover?
 
-- Incident ID, severity/state và tác động mới nhất.
-- Task/escalation ID, loại chuyển cấp, người nhận hiện hành và trạng thái ACK.
-- Điều đã biết/đã thử, bằng chứng, lý do blocker và tác động chờ.
-- Quyết định đã có, approval phạm vi nào, quyết định nào còn thiếu.
-- Production action đang chạy, job ID, quyền, guardrail và mốc theo dõi.
-- Những người/role backup được phép gọi và lịch gọi theo policy.
-- Mốc `report_by`, SITREP/Comms và trigger báo ngay.
-- Người kế nhiệm **ACK** sau khi xem record và có quyền phù hợp.
+- Incident ID, severity/state, latest impact.
+- Task/escalation ID, escalation type, current recipient, ACK status.
+- Knowns/tried steps, evidence, blocker rationale, pending impact.
+- Decisions made, approval scopes, remaining missing rulings.
+- Running production edits, job IDs, permissions, guardrails, monitoring points.
+- Authorized backups and policy calling schedules.
+- `report_by`, SITREP/Comms checkpoints, immediate triggers.
+- Successor **ACK** after reading records and confirming access.
 
-### 17.2. Mẫu handoff
+### 17.2. Handoff Template
 
 ```text
 [ESCALATION HANDOFF PROPOSED] INC-20260416-0042 | ESC-07 | 10:00 ICT
-Owner cũ: @ic-a -> đề xuất @ic-b.
-Purpose: Phê duyệt traffic shift theo DR runbook.
+Outgoing owner: @ic-a -> proposed @ic-b.
+Purpose: Approve traffic shift per DR runbook.
 Status: ACKNOWLEDGED by @change-authority, WAITING_ON_EVIDENCE.
-Chưa có GO; Ops chưa thực thi thay đổi.
-Blocker: cần DR SME xác minh dữ liệu vùng đích.
-Đã có: baseline, capacity report và phương án rollback <links>.
-Guardrails: không chuyển traffic/replay nếu chưa đủ quyền và điều kiện.
+No GO yet; Ops has not executed changes.
+Blocker: need DR SME to verify target region data state.
+Ready: baseline, capacity report, rollback plan <links>.
+Guardrails: no traffic shift or replay without required authority and gates.
 Decision review: 10:12 ICT; Comms update: 10:20 ICT.
 Links: <incident> <escalation> <decision-log>.
-@ic-b vui lòng [ACK ESC HANDOFF] sau khi xác minh người phê duyệt,
-trạng thái job và mốc cập nhật.
+@ic-b please [ACK ESC HANDOFF] after verifying approver, job state, and checkpoints.
 
-[ACK ESC HANDOFF] Tôi nhận ESC-07 từ 10:00 ICT,
-đã đọc tình trạng approval, các giới hạn và kênh backup.
+[ACK ESC HANDOFF] Accepting ESC-07 from 10:00 ICT;
+reviewed approval state, guardrails, and backup channels.
 
-[OWNER UPDATE] ESC-07: @ic-a -> @ic-b, hiệu lực 10:00 ICT.
+[OWNER UPDATE] ESC-07: @ic-a -> @ic-b, effective 10:00 ICT.
 ```
 
-Nếu người mới chưa ACK, không coi escalation đã được bàn giao. Người cũ hoặc đầu mối tạm theo runbook vẫn phải bảo vệ mốc/guardrail; nếu không thể tiếp tục, gọi backup được chỉ định.
+Without successor ACK, escalation has not handed off. Outgoing or runbook-interim leads protect deadlines/guardrails; if unable to stay, page designated backup.
 
-## 18. Dữ liệu có cấu trúc để theo dõi escalation
+## 18. Structured Data for Tracking Escalations
 
-Mẫu YAML bên dưới là **ví dụ dữ liệu vận hành**, không phải metadata bài học và không bắt buộc mọi hệ thống dùng cùng trường:
+This YAML is an **operational data example**, not lesson metadata, and does not mandate exact field names across tools:
 
 ```yaml
 incident_id: INC-20260416-0042
@@ -910,26 +909,26 @@ escalation_id: ESC-07
 as_of: "2026-04-16T09:29:00+07:00"
 reason:
   category: authority_and_progress_blocker
-  summary: "MIT-07 cần phê duyệt DR; một phần safety gate chưa xác minh"
+  summary: "MIT-07 needs DR approval; partial safety gate unverified"
 impact:
   service: Checkout
   region: APAC
-  observed: "Gateway 5xx tăng; synthetic checkout lỗi"
+  observed: "Gateway 5xx rising; synthetic checkout failing"
   evidence_window: "2026-04-16T09:17:00+07:00/2026-04-16T09:22:00+07:00"
   evidence_url: "<metrics>"
 severity:
   current: SEV-2
   source: "<official-incident-record>"
 request:
-  ask: "Đánh giá GO/NO-GO cho traffic shift từng phần"
+  ask: "Assess GO/NO-GO for partial traffic shift"
   options:
-    - "Chuyển traffic có kiểm soát nếu safety gate đạt"
-    - "Giữ nguyên, thực hiện biện pháp giảm tải hợp lệ khác"
+    - "Controlled traffic shift if safety gates pass"
+    - "Hold steady, apply other permitted load-reduction step"
   authority_required: DR_CHANGE_APPROVER
   recipient: change-authority
   acknowledged_at: "2026-04-16T09:26:00+07:00"
   decision: DEFER
-  decision_reason: "Thiếu chứng cứ replication vùng đích"
+  decision_reason: "Missing target region replication evidence"
   approval_url: "<decision-log>"
 follow_up:
   required_evidence: "Replication/capacity checks"
@@ -939,8 +938,8 @@ follow_up:
   report_by: "2026-04-16T09:34:00+07:00"
   review_at: "2026-04-16T09:35:00+07:00"
 guardrails:
-  - "Không thực hiện traffic shift khi chưa có approval"
-  - "Không replay callback trước khi xác minh idempotency"
+  - "Do not shift traffic without approval"
+  - "Do not replay callbacks before verifying idempotency"
 coordination:
   incident_commander: ic-oncall
   operations_owner: ops-lead
@@ -950,207 +949,207 @@ coordination:
   escalation_status: WAITING_ON_EVIDENCE
 ```
 
-Trong công cụ thật, phải bảo toàn lịch sử từng quyết định; không để bản ghi `DEFER` bị sửa thành `GO` mà không có người chốt, timestamp, phạm vi và lý do. Khi bot tạo escalation, **không tự coi người được @mention là đã ACK**.
+Live tools must preserve decision history; never overwrite `DEFER` into `GO` without logging decider, timestamp, scope, and rationale. When bots generate escalations, **never mark `@mentioned` recipients as ACKed**.
 
-### 18.1. Bộ trạng thái tham khảo
+### 18.1. Reference State Set
 
-| Trạng thái | Định nghĩa | Điều kiện để chuyển tiếp |
+| State | Definition | Transition Criteria |
 | --- | --- | --- |
-| `PROPOSED` | Đã xác định nhu cầu nhưng chưa gửi | IC/owner xác định đúng người và mức khẩn. |
-| `PENDING_ACK` | Đã gửi, chưa được người nhận xác nhận | ACK/DECLINE hoặc gọi backup. |
-| `ACKNOWLEDGED` | Người nhận đồng ý xử lý yêu cầu | Cần có quyết định/đầu ra, chưa tự có GO. |
-| `WAITING_ON_EVIDENCE` | Thiếu điều kiện làm rõ để chốt | Giao owner kiểm tra và report_by. |
-| `DECIDED` | Có kết luận GO/NO-GO/DEFER hoặc phân nguồn lực có quyền | Ghi task thực thi và mốc kiểm chứng. |
-| `CLOSED` | Blocker/nhu cầu escalation đã được giải quyết hoặc thay bằng quyết định khác rõ ràng | Ghi kết quả và timeline, giữ incident nếu còn impact. |
-| `CANCELLED/SUPERSEDED` | Nhu cầu không còn phù hợp | Ghi lý do, thông báo người nhận, bảo vệ task đang chạy. |
+| `PROPOSED` | Need identified, not yet sent | IC/owner confirms exact recipient and urgency. |
+| `PENDING_ACK` | Sent, awaiting recipient confirmation | ACK/DECLINE or page backup. |
+| `ACKNOWLEDGED` | Recipient agreed to handle request | Still needs decision/deliverable, not automatically GO. |
+| `WAITING_ON_EVIDENCE` | Missing clarifying preconditions to decide | Assign verification owner and `report_by`. |
+| `DECIDED` | Authorized GO/NO-GO/DEFER or staffing allocation issued | Log execution task and verification checkpoint. |
+| `CLOSED` | Blocker/ask resolved or explicitly superseded | Log outcome and timeline; keep incident open if impact remains. |
+| `CANCELLED/SUPERSEDED` | Ask no longer applicable | Log reason, notify recipient, protect active tasks. |
 
-Đừng tự động đánh dấu `CLOSED` khi chỉ nhận ACK. Một yêu cầu phê duyệt đã giải quyết nhưng incident chưa phục hồi hoàn toàn là chuyện bình thường.
+Never auto-close on ACK alone. Clearing one approval escalation while the incident stays open for verification is normal.
 
-## 19. Các phản mẫu thường gặp
+## 19. Common Anti-Patterns
 
-| Phản mẫu | Hậu quả | Thay bằng |
+| Anti-Pattern | Consequence | Replace With |
 | --- | --- | --- |
-| “Cứ điều tra tới khi biết root cause mới gọi người khác.” | Cost-of-delay tăng, bỏ lỡ phương án giảm tác động sớm | Timebox dựa trên câu hỏi quyết định; gọi đúng SME khi bế tắc. |
-| “Chuyển cấp = gửi email sếp.” | Người nhận có thể không có quyền/kiến thức tháo blocker | Định tuyến theo loại nhu cầu và ma trận thẩm quyền. |
-| “Đã gọi mà họ không phản hồi thì cứ chờ.” | Task không có người nhận, mất deadline | Dùng backup/escalation chain và ownership tạm theo policy. |
-| “Approver ACK nghĩa là được làm.” | Thay đổi production chưa có GO hợp lệ | Phân biệt ACK, DEFER, GO/NO-GO và phạm vi cụ thể. |
-| “Tăng SEV thì mọi thao tác tự được phép.” | Bỏ kiểm soát quyền/an toàn | Chỉ dùng đường emergency được policy ủy quyền. |
-| “Không tiến triển nghĩa là phải thử restart.” | Có thể làm lỗi lan rộng hoặc xóa bằng chứng | Chọn phương án bằng đánh giá rủi ro, tính đảo ngược và phép đo. |
-| “NO-GO tức không có tiến triển.” | Khuyến khích can thiệp rủi ro | Ghi kết quả NO-GO, điều kiện bổ sung và phương án thay thế. |
-| “Đã có 10 người được page nên đủ lực lượng.” | Chưa có ACK, kỹ năng hoặc quyền | Rà availability, WIP, quyền và cam kết người nhận. |
-| “Đẩy toàn bộ log vào kênh đông người.” | Nhiễu, rủi ro lộ dữ liệu và khó quyết định | Tóm tắt ASK + link chứng cứ theo quyền. |
-| “Vendor báo sẽ sửa nên hứa ETA cho khách.” | Lời hứa không có cơ sở | Giữ mốc cập nhật, nói rõ bất định và workaround. |
-| “Đổi ca thì người mới tự hiểu.” | Khoảng trống escalation/approval, quyết định stale | Handoff có ACK, status, guardrail và mốc. |
-| “Đã duyệt là incident resolved.” | Bỏ xác minh end-to-end và dữ liệu | Tách quyết định, thực thi, verifying và recovery. |
+| "Keep investigating until root cause before calling anyone." | High cost-of-delay; misses early safe mitigations | Decision-question timeboxes; call right SMEs when stalled. |
+| "Escalate = email the VP." | Recipient may lack technical rights/skills to unblock | Route by need type and authority matrix. |
+| "Paged them and they didn't reply, so just wait." | Unowned task, missed deadlines | Backup/escalation chains and policy interim ownership. |
+| "Approver ACKed, so go ahead." | Unauthorized production changes | Separate ACK, DEFER, GO/NO-GO, and exact scope. |
+| "Upgrading SEV permits everything automatically." | Bypasses safety and permission checks | Use only policy-authorized emergency paths. |
+| "Stalled means try a restart." | Risk spreading failures or wiping forensics | Evaluate options by risk, reversibility, and measurements. |
+| "NO-GO means zero progress." | Pushes reckless interventions | Record NO-GO rationale, missing checks, and safe alternatives. |
+| "Paged 10 people so we're fully staffed." | Missing ACKs, skills, or rights | Audit real availability, WIP, permissions, and ACKs. |
+| "Dump all logs into a wide room." | Noise, data leaks, clouded decisions | Crisp ASK summary + permissioned evidence links. |
+| "Vendor said soon, promise customer ETA." | Unfounded commitments | Commit to update checkpoints; note uncertainty and workarounds. |
+| "Next shift will figure it out." | Dropped approvals/escalations, stale rulings | ACKed handoff with status, guardrails, and checkpoints. |
+| "Approved means incident resolved." | Skips end-to-end and data verification | Separate decision, execution, verifying, and recovery. |
 
-Các phản mẫu nên được xử lý qua **đào tạo, thiết kế luồng escalation, công cụ, lịch trực và runbook**, không chỉ nhắc một cá nhân “phải khẩn trương hơn”.
+Fix anti-patterns via **training, escalation routing, tooling, rosters, and runbooks**, rather than lecturing individuals to "act faster."
 
-## 20. Đo hiệu quả chuyển cấp và học từ hậu kiểm
+## 20. Measuring Escalation Effectiveness and Post-Incident Learning
 
-Một hệ thống escalation tốt giúp **gỡ đúng blocker trước khi rủi ro tăng**, mà không tạo thêm tiếng ồn hoặc lệnh mâu thuẫn.
+A strong escalation system **clears the right blockers before risk compounds** without generating noise or colliding orders.
 
-| Chỉ số/câu hỏi | Ý nghĩa | Giới hạn |
+| Metric / Question | Meaning | Limits |
 | --- | --- | --- |
-| Thời gian từ phát hiện blocker đến khi escalation được gửi đúng người | Khả năng nhận biết điều vượt năng lực | Phân biệt lúc blocker xuất hiện với lúc được phát hiện. |
-| Thời gian từ page tới **ACK trách nhiệm thực sự** | Chất lượng lịch trực, backup và định tuyến | ACK không đồng nghĩa quyết định hay có quyền. |
-| Thời gian từ ACK tới quyết định/đầu ra có ích | Phát hiện nút thắt approval, bằng chứng hoặc nguồn lực | NO-GO có căn cứ vẫn là kết quả có ích. |
-| Tỷ lệ escalation có ASK, impact, evidence, guardrail và owner | Mức độ thông điệp có thể hành động | Điền đủ trường không chứng minh đã giảm ảnh hưởng. |
-| Số lần yêu cầu chuyển sang nhầm vai trò/phạm vi quyền | Cải tiến ma trận thẩm quyền và runbook | Xem bối cảnh hệ thống, tránh quy lỗi cá nhân. |
-| Số task chờ approval nhưng bị chạy trước | Kiểm soát an toàn trong thay đổi production | Cần kiểm tra cả automation/controller, không chỉ thao tác tay. |
-| Số lần sự cố bị bỏ lỡ nhịp cập nhật khi chờ escalation | Tính liên tục IC/Comms | Đúng giờ nhưng nội dung sai vẫn có rủi ro. |
-| Số handoff không có ACK hoặc trạng thái job không rõ | Nút thắt ca trực và trách nhiệm | Cải thiện cách kiểm tra trạng thái thực. |
-| Tỷ lệ escalations có quyết định cuối và timeline | Tính truy vết và học tập | Không ép đóng request chỉ để tăng tỷ lệ. |
+| Lag from blocker detection to properly routed escalation | Ability to spot out-of-capacity needs | Separate when blocker began vs. when spotted. |
+| Time from page to **genuine role/task ACK** | Roster, backup, and routing quality | ACK does not equal final decision or authority. |
+| Time from ACK to useful decision/output | Spots approval, evidence, or capacity bottlenecks | Reasoned NO-GO counts as valuable output. |
+| Escalations containing ASK, impact, evidence, guardrails, owner | Message actionability | Full fields don't guarantee reduced impact. |
+| Requests routed to wrong role/authority | Guides authority-matrix and runbook fixes | Inspect system context; avoid blaming individuals. |
+| Pending-approval tasks executed prematurely | Production safety discipline | Inspect automation/controllers, not just human steps. |
+| Missed update cadences while awaiting escalation | IC/Comms continuity | On-time yet inaccurate notices remain risky. |
+| Handoffs missing ACK or unclear job state | Shift-change and ownership gaps | Improve live state-checking tools. |
+| Escalations with final logged decision and timeline link | Auditability and learning | Never force-close requests just to inflate closure rates. |
 
-### 20.1. Câu hỏi postmortem không đổ lỗi
+### 20.1. Blameless Postmortem Questions
 
-- Trigger nào cho thấy **đã đến lúc chuyển cấp**, có ai nhận ra nhưng không có đường gọi rõ?
-- Runbook có nêu **đúng người có quyền và backup** hay phải dò tìm trong lúc khẩn?
-- Vì sao người được page không ACK — lịch trực sai, alert không đến, đang giữ incident khác hay hạ tầng thông báo lỗi?
-- Những dữ kiện nào approver còn thiếu, lẽ ra có thể chuẩn bị từ trước?
-- Có ai hiểu nhầm ACK thành GO hoặc severity thành quyền thao tác không? Giao diện/công cụ góp phần thế nào?
-- Việc bảo toàn chứng cứ, data integrity và quy trình duyệt đã hỗ trợ hay cản trở ra quyết định ra sao?
-- Có thể chuẩn hóa request, auto-link timeline, hiển thị trạng thái và diễn tập đường backup nào?
-- Khi vendor hoặc approval chậm, nhóm có phương án giảm tác động **được phép** đủ rõ không?
+- Which triggers signaled **time to escalate**, and did responders spot them without clear routing?
+- Did runbooks name **exact approvers and backups**, or did responders hunt blindly under stress?
+- Why did paged responders fail to ACK—bad roster, dropped pages, competing incidents, or broken tools?
+- What evidence did approvers miss that could have been prepped earlier?
+- Did anyone confuse ACK with GO or severity with execution rights? How did UI/tooling contribute?
+- How did evidence preservation, data integrity, and approval gates help or hinder decisions?
+- What templates, timeline auto-links, status visibility, or backup drills can improve?
+- When vendors or approvals stall, does the team have clear **authorized** impact-reduction steps?
 
-Từ câu trả lời, tạo action items có owner, tiêu chí nghiệm thu và mốc kiểm tra: ví dụ rà ma trận authority, diễn tập ACK failover, nâng độ tin cậy paging, chuẩn hóa safety gate hoặc bổ sung quyền truy vấn chỉ đọc theo nguyên tắc tối thiểu.
+Turn answers into action items with owners, acceptance criteria, and review checkpoints—for instance, updating authority matrices, drilling ACK failovers, hardening paging, standardizing safety gates, or provisioning least-privilege read access.
 
-## 21. Checklist dùng ngay trong ca trực
+## 21. Ready-to-Use On-Shift Checklist
 
-**Khi phát hiện bế tắc hoặc vượt quyền:**
+**When spotting a stall or out-of-authority need:**
 
-- [ ] Có incident ID, severity/state chính thức, impact có nguồn và cửa sổ.
-- [ ] Đã xác định rõ task/mục tiêu nào bị chặn, vì sao và chi phí chờ.
-- [ ] Đã phân biệt stall điều tra, stall mitigation, thiếu owner, thiếu quyền hoặc phụ thuộc vendor.
-- [ ] Có trigger phải báo ngay nếu rủi ro dữ liệu/an ninh/ảnh hưởng lan rộng.
-- [ ] Đã kiểm tra thời điểm `report_by` và mốc decision review theo policy.
-- [ ] Không nhầm yêu cầu approval với lời nhắc tiến độ hoặc nâng severity.
+- [ ] Incident ID, official severity/state, and sourced, windowed impact exist.
+- [ ] Blocked task/objective, exact reason, and cost of delay identified.
+- [ ] Distinguished investigation stall, mitigation stall, missing owner, missing authority, or vendor dependency.
+- [ ] Immediate-report triggers defined if data/security/spread risk escalates.
+- [ ] `report_by` and policy decision-review times checked.
+- [ ] Approval requests kept distinct from status chases and severity upgrades.
 
-**Trước khi gửi escalation:**
+**Before sending an escalation:**
 
-- [ ] Biết đúng người/vai trò có kỹ năng và **quyền cần thiết**, cùng backup.
-- [ ] Thông điệp có IMPACT, BLOCKER, EVIDENCE, ASK, OPTIONS và GUARDRAIL.
-- [ ] Có request owner, mốc cần ACK, đầu ra dự kiến và đường escalation tiếp.
-- [ ] Thông tin nhạy cảm được phân quyền; link evidence thay vì dán secrets/PII.
-- [ ] Các action production có rủi ro chưa được tự thực hiện ngoài phạm vi cho phép.
+- [ ] Exact role/person with skills and **needed authority** identified, plus backup.
+- [ ] Message states IMPACT, BLOCKER, EVIDENCE, ASK, OPTIONS, and GUARDRAIL.
+- [ ] Request owner, ACK deadline, expected deliverable, and next escalation tier named.
+- [ ] Sensitive info gated; evidence linked rather than pasting secrets/PII.
+- [ ] Risky production changes held inside permitted boundaries.
 
-**Trong thời gian chờ:**
+**While waiting:**
 
-- [ ] Escalation ở trạng thái thực `PENDING_ACK/ACKNOWLEDGED/WAITING_ON_EVIDENCE`.
-- [ ] Nếu không ACK, theo backup/chuỗi escalation chứ không chờ vô hạn.
-- [ ] Owner cũ vẫn chịu trách nhiệm theo dõi task/rủi ro cho đến khi bàn giao rõ.
-- [ ] Những phần an toàn có thể chuẩn bị/kiểm chứng được giao tiếp tục.
-- [ ] Không dùng quyền/tài khoản người khác, không tự bỏ approval hoặc guardrail.
-- [ ] SITREP/Comms giữ mốc, không biến “chờ approval” thành “đã khắc phục”.
-- [ ] Nếu có incident khác, rà resource contention và shared production changes.
+- [ ] Escalation reflects true state: `PENDING_ACK`/`ACKNOWLEDGED`/`WAITING_ON_EVIDENCE`.
+- [ ] On missed ACK, follow backup/escalation chain rather than waiting endlessly.
+- [ ] Outgoing owner stays accountable for monitoring task/risk until clean handoff.
+- [ ] Safe prep and verification work assigned to proceed.
+- [ ] Never borrow accounts/credentials or skip approvals/guardrails.
+- [ ] SITREP/Comms keep cadence without spinning "awaiting approval" as "mitigated."
+- [ ] With concurrent incidents, audit resource contention and shared production edits.
 
-**Sau khi có phản hồi:**
+**After receiving a response:**
 
-- [ ] Phân biệt ACK với GO/NO-GO/DEFER và quyền phê duyệt thực.
-- [ ] Decision log ghi người chốt, phạm vi, thời điểm, bằng chứng và điều kiện dừng.
-- [ ] Executor và verifier đã ACK trước khi can thiệp, conflict check đã hoàn tất.
-- [ ] Có đo trước/sau, xác minh user journey, dữ liệu và side effect khi áp dụng.
-- [ ] Đóng escalation theo kết quả; incident chỉ được đóng theo recovery criteria.
-- [ ] Việc chuyển ca có ACK, trạng thái job thực và mốc cập nhật tiếp theo.
-- [ ] Bài học chuyển thành cải tiến runbook/lịch trực/diễn tập không đổ lỗi.
+- [ ] Separated ACK from authorized GO/NO-GO/DEFER and real permissions.
+- [ ] Decision log records decider, scope, timestamp, evidence, and stop conditions.
+- [ ] Executor and verifier ACK before acting; conflict check complete.
+- [ ] Before/after metrics, user journeys, data, and side effects verified where applicable.
+- [ ] Close escalation on outcome; close incident solely against recovery criteria.
+- [ ] Shift transfers carry ACK, live job state, and next update checkpoint.
+- [ ] Lessons fed into blameless runbook/roster/drill improvements.
 
-## 22. Bài tập thực hành và đáp án gợi ý
+## 22. Practice Exercises and Suggested Answers
 
-### Bài tập A — Nhắc tiến độ hay chuyển cấp?
+### Exercise A — Status Chase or Escalation?
 
-Một task điều tra đã ACK, `report_by` 09:25. Lúc 09:25, owner báo đang kiểm tra trace của một batch chạy lâu và cần thêm một cửa sổ đo phù hợp. Còn một nhánh có thể kiểm tra song song bằng dữ liệu đã có.
+An ACKed investigation task has `report_by` 09:25. At 09:25, owner reports checking traces of a slow batch and needs one valid measurement window. Another check can run in parallel using existing data.
 
-**Yêu cầu:** Có cần escalation ngay không? Soạn bản phản hồi của IC với owner, đầu ra và mốc review. Nêu dấu hiệu nào khiến phải chuyển cấp.
+**Prompt:** Escalate immediately or not? Draft IC's reply with owner, deliverable, and review checkpoint. Name what would trigger escalating.
 
-*Gợi ý đáp án:* Chưa đủ cơ sở kết luận “không tiến triển” chỉ vì chưa hoàn tất trong một mốc. IC yêu cầu cập nhật kết quả đã quan sát, phạm vi còn thiếu, độ dài phép đo có căn cứ và phân công nhánh song song nếu có giá trị quyết định. Escalate nếu không có owner, không có đường lấy dữ liệu, rủi ro tăng hoặc kết quả không thể có trong thời gian cần quyết định. Không áp timebox mù cho phép đo phải chờ đủ mẫu.
+*Suggested answer:* Insufficient grounds to call "stalled" merely because one check needs a full window. IC requests observed interim results, remaining gap, justified measurement length, and splits the parallel check if decision-relevant. Escalate if unowned, lacking data access, risk climbs, or answers arrive too late for pending decisions. Avoid blind timeboxes on checks requiring valid samples.
 
-### Bài tập B — Vượt quyền dù incident rất nghiêm trọng
+### Exercise B — Out of Authority Despite High Severity
 
-Sự cố Checkout được chốt SEV cao theo policy. Ops có phương án replay hàng loạt callback để giảm backlog. Một số client timeout đã commit; chưa có đối soát và người trực chỉ có quyền xem metric.
+Checkout incident locked at high policy severity. Ops proposes batch-replaying callbacks to cut backlog. Some client timeouts committed; no reconciliation ran yet, and on-call holds metrics read rights only.
 
-**Yêu cầu:** Viết `[ESCALATION REQUEST]` đến đúng loại vai trò, gồm tác động, rủi ro, điều kiện NO-GO, phép kiểm tra cần thiết và một cách làm an toàn song song.
+**Prompt:** Write `[ESCALATION REQUEST]` to the right role types covering impact, risks, NO-GO condition, required checks, and one safe parallel action.
 
-*Gợi ý đáp án:* Gọi chủ dữ liệu/DB/Payments và change authority theo policy để đánh giá tính toàn vẹn/idempotency và phê duyệt; **NO-GO replay** khi chưa đủ điều kiện. Giao phép đối soát chỉ đọc theo quyền, tìm biện pháp ngăn backlog tăng hợp lệ, giữ Comms/SITREP; không dùng severity làm lý do vượt quyền.
+*Suggested answer:* Summon data/DB/Payments owners and change authority per policy to assess integrity/idempotency and approval; keep **NO-GO replay** until conditions pass. Assign authorized read-only reconciliation, seek permitted ways to curb backlog growth, maintain Comms/SITREP; never cite severity to bypass authority.
 
-### Bài tập C — Người nhận ACK nhưng chưa GO
+### Exercise C — Recipient ACKs Yet Has Not Ruled GO
 
-Approver nhận page lúc 14:12 và phản hồi “ACK, tôi cần kiểm tra khả năng rollback trước khi duyệt”. Một kỹ sư nói “approver đã phản hồi rồi nên chạy”.
+Approver receives page at 14:12 and replies "ACK, I need to verify rollback readiness before approving." An engineer says "approver replied, go ahead and run it."
 
-**Yêu cầu:** Chỉ ra sai lầm, trạng thái task hợp lệ và thông điệp tiếp theo.
+**Prompt:** Identify the error, valid task state, and next message.
 
-*Gợi ý đáp án:* ACK chỉ xác nhận tiếp nhận; chưa có quyết định GO. Giữ `PENDING_APPROVAL` hoặc `WAITING_ON_EVIDENCE`, xác định owner thu thêm bằng chứng về rollback/compatibility, mốc và người chốt; không thực thi cho đến khi điều kiện và approval hợp lệ.
+*Suggested answer:* ACK only confirms intake, not GO approval. Hold `PENDING_APPROVAL` or `WAITING_ON_EVIDENCE`, assign owner gathering rollback/compatibility proof, set checkpoint and decider; prohibit execution until preconditions and valid approval exist.
 
-### Bài tập D — Không ai ACK đúng lúc
+### Exercise D — Nobody ACKs on Time
 
-Một Gateway SME được page qua kênh chính nhưng chưa phản hồi, trong khi lỗi lan sang vùng mới và IC đang cân nhắc chuyển traffic. Hệ thống chat có dấu hiệu trễ.
+A Gateway SME is paged via primary channel yet silent while errors spread to a new region and IC weighs a traffic shift. Chat appears delayed.
 
-**Yêu cầu:** Nêu chuỗi hành động trước khi quyết định GO/NO-GO.
+**Prompt:** Outline action sequence before deciding GO/NO-GO.
 
-*Gợi ý đáp án:* Báo IC về ảnh hưởng mới; xác nhận paging và dùng backup/kênh dự phòng theo runbook. Không tính SME chưa ACK là đang kiểm tra. Đặt task PENDING_ACK, giao người tạm giám sát, giữ guardrail và approval. Nếu có người thay, yêu cầu ACK và quyền phù hợp; đánh giá trạng thái controller/job trước thao tác mới.
+*Suggested answer:* Alert IC to expanding impact; verify paging and switch to backup/fallback channel per runbook. Never treat an un-ACKed SME as actively checking. Hold task `PENDING_ACK`, assign interim monitor, keep guardrails and approvals. Any replacement must ACK with matching permissions; verify controller/job state before new edits.
 
-### Bài tập E — Escalation tới nhầm người
+### Exercise E — Escalated to the Wrong Person
 
-Ops cần người phê duyệt failover sang vùng dự phòng. Một quản lý nhóm phần mềm phản hồi “làm đi”, nhưng runbook quy định một DR authority riêng phải phê duyệt phạm vi đó.
+Ops needs failover approval to a DR region. A software engineering manager replies "do it," whereas runbooks designate a separate DR authority for that scope.
 
-**Yêu cầu:** Chọn quyết định tại thời điểm này, cách phản hồi và đường tiếp tục.
+**Prompt:** Decide action right now, how to reply, and path forward.
 
-*Gợi ý đáp án:* Không coi lời nói từ người không có quyền là approval hợp lệ; giữ `PENDING_APPROVAL`, tìm đúng DR authority/backup. Tóm tắt rủi ro capacity/replication/data, phương án đảo ngược và ảnh hưởng chờ. Nếu người quản lý có thể hỗ trợ điều phối, ghi vai trò hỗ trợ chứ không gán quyền approval. Không chạy thay đổi trước khi được phê duyệt.
+*Suggested answer:* Never treat words from an unauthorized role as valid approval; stay `PENDING_APPROVAL` and summon true DR authority/backup. Package capacity/replication/data risks, fallback plan, and cost of delay. If the manager can aid coordination, log a support role rather than granting approval authority. Never execute before valid approval.
 
-### Bài tập F — Vendor chậm, khách hàng hỏi ETA
+### Exercise F — Vendor Slow, Customer Asks for ETA
 
-Một dependency của nhà cung cấp bị suy giảm. Vendor ticket đã được mở nhưng chưa có ETA đáng tin. CS yêu cầu “cho khách hàng một giờ khôi phục cụ thể”.
+A vendor dependency degrades. Vendor ticket is open with no credible ETA. CS demands "give customers a specific recovery hour."
 
-**Yêu cầu:** Viết hai đoạn ngắn: escalation tới vendor và bản cập nhật khách hàng.
+**Prompt:** Write two brief paragraphs: vendor escalation and customer update.
 
-*Gợi ý đáp án:* Vendor: ticket ID, vùng/service/tác động, cửa sổ metric, hỗ trợ cần, đầu mối và mốc follow-up theo hợp đồng. Khách hàng: xác nhận chức năng bị ảnh hưởng, đang phối hợp xử lý với đơn vị liên quan, các biện pháp đã thực hiện thực tế và **thời gian cập nhật tiếp theo**; không hứa ETA thiếu căn cứ hoặc đổ lỗi chưa xác minh.
+*Suggested answer:* Vendor: ticket ID, region/service/impact, metric window, needed help, liaison, contractual follow-up time. Customer: confirm impacted function, note ongoing coordination with relevant teams, real measures taken, and **next update timestamp**—never promising unfounded ETAs or pointing fingers unverified.
 
-### Bài tập G — Hai incident tranh một operator
+### Exercise G — Two Incidents Fighting Over One Operator
 
-Incident A đang traffic shift production; Incident B mới xuất hiện với Auth login lỗi và cũng cần thay đổi Gateway. Chỉ một operator đủ quyền, chưa có handoff, hai IC đều page cùng người.
+Incident A is shifting production traffic; new Incident B breaks Auth login and needs a shared Gateway edit. Only one operator holds rights, no handoff happened, and both ICs page them.
 
-**Yêu cầu:** Đề xuất cách escalation nguồn lực và change conflict.
+**Prompt:** Propose resource escalation and change-conflict resolution.
 
-*Gợi ý đáp án:* Bảo vệ hành động A đang chạy, kiểm tra job/guardrail, không chuyển operator khi chưa bàn giao. Gọi backup cho B, tạo liaison/change coordinator, yêu cầu người có quyền phân bổ nguồn lực chốt theo impact/risk của hai incident. Những thay đổi xung đột phải tuần tự hóa, có approval riêng và kết quả xác minh cho từng dịch vụ.
+*Suggested answer:* Protect A's running action, verify job/guardrails, do not yank operator mid-flight without handoff. Page qualified backup for B, appoint liaison/change coordinator, ask resource authority to prioritize by impact/risk across both incidents. Serialize conflicting edits with separate approvals and per-service verification.
 
-### Bài tập H — Diễn tập quy trình escalation toàn vòng
+### Exercise H — Full-Cycle Escalation Drill
 
-Chia nhóm thành IC, Investigation Lead, Operations Lead, DBA/Payments SME, Change Approver, Communications Lead và Scribe. Người hướng dẫn lần lượt phát các thẻ tình huống:
+Assign IC, Investigation Lead, Operations Lead, DBA/Payments SME, Change Approver, Communications Lead, and Scribe. Facilitator deals cards sequentially:
 
-1. Checkout 5xx tăng; Investigation chưa phân biệt được ba giả thuyết, nhưng một phép thử có đầu ra an toàn.
-2. Xuất hiện timeout đã commit, replay trở nên rủi ro; owner dữ liệu đang bận một incident khác.
-3. Ops đề xuất traffic shift, cần approver; approver đầu không ACK.
-4. Backup approver ACK nhưng yêu cầu thêm kiểm tra capacity; action chưa GO.
-5. Có approval hợp lệ; mitigation giảm 5xx nhưng synthetic còn thất bại và backlog chưa đối soát.
-6. Ca trực kết thúc, cần bàn giao escalation và các task VERIFYING.
+1. Checkout 5xx spikes; Investigation cannot distinguish three hypotheses yet one safe check yields actionable output.
+2. Committed timeouts appear, making replay hazardous; data owner is busy on another incident.
+3. Ops proposes traffic shift needing approver; primary approver fails to ACK.
+4. Backup approver ACKs yet demands extra capacity proof; action stays held.
+5. Valid approval arrives; mitigation cuts 5xx yet synthetics still fail and backlog sits unreconciled.
+6. Shift ends, requiring handoff of escalations and `VERIFYING` tasks.
 
-Mỗi vòng, nhóm phải:
+Each round, the team must:
 
-- Viết `[PROGRESS/ESCALATION]` có impact, blocker, ASK, guardrail, owner và mốc.
-- Chọn đúng loại chuyển cấp, người có quyền và backup; phân biệt ACK với GO.
-- Cập nhật task board, decision log và SITREP; không bắt Comms dựa vào phỏng đoán.
-- Giữ ranh giới tác vụ đang chuẩn bị, chờ duyệt, đang chạy và đang xác minh.
-- Giao việc có ACK, chỉ họp ngắn với đúng người cần chốt.
-- Bảo vệ dữ liệu và production resources khi người có quyền chưa phản hồi.
-- Sau mitigation, giải thích vì sao sự cố chưa được coi là resolved.
-- Bàn giao có ACK và ghi kết quả để hậu kiểm không đổ lỗi.
+- Write `[PROGRESS/ESCALATION]` with impact, blocker, ASK, guardrails, owners, and checkpoints.
+- Pick proper escalation type, authorized recipients, and backups; separate ACK from GO.
+- Update task board, decision log, and SITREP; keep Comms strictly off speculation.
+- Guard boundaries across prepping, awaiting approval, executing, and verifying.
+- Assign ACKed tasks and hold targeted syncs only with needed decision-makers.
+- Shield data and production when authorities have not yet replied.
+- Post-mitigation, explain why the incident is not yet resolved.
+- Run ACKed handoffs preserving facts for blameless postmortems.
 
-**Tiêu chí đánh giá:** Một người mới tham gia có thể đọc bản ghi và trả lời: **Vấn đề đang bị chặn là gì? Rủi ro chờ đợi ra sao? Ai được gọi, đã ACK hay GO? Có điều gì tuyệt đối chưa được làm? Ai chịu trách nhiệm tới mốc tiếp? Phương án nào đã thực sự được triển khai và tác động được xác minh đến đâu?**
+**Grading criterion:** A newcomer reads the records and answers: **What is blocked? What is the cost of waiting? Who was summoned—ACKed or GO? What must strictly NOT happen yet? Who owns accountability until the next checkpoint? What actually deployed, and how far is impact verified?**
 
-## 23. Câu hỏi ôn tập
+## 23. Review Questions
 
-1. Chuyển cấp khác nhắc tiến độ, bàn giao nhiệm vụ và nâng severity như thế nào?
-2. Vì sao nhiều tin nhắn “đang kiểm tra” vẫn có thể là dấu hiệu không có tiến triển?
-3. Những kết quả nào của một phép thử được coi là tiến triển dù chưa biết root cause?
-4. Khi nào cần chuyển cấp ngay mà không chờ `report_by`?
-5. Sự khác nhau giữa chuyển cấp kỹ thuật và chuyển cấp quyền quyết định là gì?
-6. Incident Commander có mặc nhiên quyền phê duyệt mọi production change khi severity tăng không?
-7. `ACK ESC` xác nhận điều gì, và nó chưa xác nhận điều gì?
-8. Một yêu cầu chuyển cấp cần dữ liệu gì để approver ra GO/NO-GO?
-9. Vì sao phản hồi NO-GO có căn cứ không phải thất bại của escalation?
-10. Nếu approver vắng mặt, những việc nào vẫn có thể làm an toàn và những việc nào phải chờ?
-11. Việc chờ hỗ trợ vendor có cho phép công bố ETA khôi phục chưa được xác minh không?
-12. Khi cần chuyển operator đang làm incident A sang incident B, phải bảo vệ điều gì?
-13. Làm sao ghi nhận và xử lý hai quyết định GO/NO-GO mâu thuẫn từ các kênh khác nhau?
-14. Khi nào một escalation được coi là đóng vòng, và vì sao incident vẫn có thể mở sau đó?
-15. Những dữ kiện nào cần giữ để postmortem phân tích vì sao chuyển cấp chậm mà không đổ lỗi cá nhân?
+1. How does escalation differ from chasing status, task handoff, and upgrading severity?
+2. Why can a flood of "checking it" messages still mask zero real progress?
+3. Which test outcomes count as genuine progress even before root cause is known?
+4. When must you escalate immediately instead of waiting for `report_by`?
+5. What distinguishes technical escalation from decision-authority escalation?
+6. Does an IC automatically gain authority to approve every production edit when severity rises?
+7. What does `ACK ESC` confirm, and what does it NOT confirm?
+8. What facts must an escalation contain for an approver to rule GO/NO-GO?
+9. Why isn't an evidence-backed NO-GO a failure of escalation?
+10. When an approver is unavailable, what can proceed safely and what must wait?
+11. Does waiting on a vendor permit publishing an unverified recovery ETA?
+12. When moving an operator working on incident A to incident B, what must be safeguarded?
+13. How do you log and resolve two conflicting GO/NO-GO replies from different channels?
+14. When does an escalation close its loop, and why may the incident stay open afterward?
+15. What records must survive so a postmortem analyzes slow escalations blamelessly?
 
-**Kết quả mong đợi:** Người học có thể chủ động **nhận diện bế tắc và ranh giới quyền hạn**, chuyển cấp đến đúng người/cơ chế với yêu cầu quyết định rõ, giữ an toàn trong lúc chờ và xác minh rằng blocker thật sự được tháo. Nhờ đó Incident Command tránh cả hai cực đoan — điều tra hoặc chờ phê duyệt vô hạn, và hành động vội vượt quyền — đồng thời duy trì tiến độ khôi phục, truyền thông đáng tin và lịch sử đủ tốt để cải tiến runbook, lịch trực và diễn tập sau sự cố.
+**Expected outcome:** Learners can proactively **recognize stalls and authority boundaries**, escalate to the right people/mechanisms with crisp decision requests, protect safety while waiting, and verify blockers truly cleared—avoiding both endless waiting/debugging and reckless out-of-authority edits while keeping recovery moving, communications credible, and history strong enough to upgrade runbooks, rotations, and drills.

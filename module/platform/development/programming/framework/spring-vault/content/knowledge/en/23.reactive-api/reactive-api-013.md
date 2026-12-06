@@ -1,79 +1,79 @@
-# Kiểm thử pipeline cùng việc hủy đăng ký trong Spring Vault Reactive API
+# Testing Pipelines and Cancellation in the Spring Vault Reactive API
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **SPRING_VAULT**, ứng dụng Java có thể dùng `VaultTemplate` để đọc KV secrets, gọi Transit encryption, PKI hoặc quản lý những thao tác Vault khác. Với ứng dụng WebFlux hoặc luồng I/O bất đồng bộ, Spring Vault còn cung cấp **`ReactiveVaultTemplate`**, triển khai interface **`ReactiveVaultOperations`**, cho phép ghép các thao tác Vault thành pipeline Reactor `Mono` và `Flux`.
+In the **SPRING_VAULT** module, Java applications can use `VaultTemplate` to read KV secrets, call Transit encryption, use PKI, or manage other Vault operations. For WebFlux applications or asynchronous I/O flows, Spring Vault also provides **`ReactiveVaultTemplate`**, implementing **`ReactiveVaultOperations`**, allowing Vault operations to be composed into Reactor `Mono` and `Flux` pipelines.
 
-Một pipeline reactive cần được kiểm thử ở ít nhất hai khía cạnh: **những tín hiệu mà subscriber nhận được** (`onNext`, `onComplete`, `onError`) và **điều gì xảy ra khi subscriber hủy đăng ký** (`cancel`). Điểm sau rất quan trọng khi một request WebFlux bị người dùng ngắt, một thao tác bị `timeout`, hoặc một nguồn `Flux` bị dừng bởi `take`.
+A reactive pipeline should be tested on at least two dimensions: **the signals the subscriber receives** (`onNext`, `onComplete`, `onError`) and **what happens when the subscriber cancels** (`cancel`). The latter is critical when a WebFlux request is aborted by the user, an operation hits `timeout`, or a `Flux` stream stops via `take`.
 
-Bài thuộc chương **API reactive** này tập trung vào:
+This lesson in the **Reactive API** chapter focuses on:
 
-- Tạo và kiểm thử pipeline đọc Vault bằng `ReactiveVaultOperations` và `ReactiveVaultKeyValueOperations`.
-- Dùng `StepVerifier` kiểm tra dữ liệu, kết thúc bình thường, lỗi, subscription và cancellation.
-- Dùng `PublisherProbe`, `doOnCancel`, `doFinally` để quan sát việc hủy ở **đúng tầng**.
-- Dùng `StepVerifier.withVirtualTime` cho các toán tử hẹn giờ, với giới hạn rõ ràng khi thao tác thực tế là I/O qua HTTP.
-- Phân biệt **cancel subscription** với **rollback một thao tác đã được Vault xử lý**, thu hồi Vault token hay revoke secret lease.
-- Kiểm thử timeout, retry, backpressure, resource cleanup và kịch bản tích hợp với Vault cô lập.
-- Giữ bí mật Vault token, lease ID, password, nội dung KV và các key liên quan trong cả pipeline lẫn báo cáo kiểm thử.
+- Building and testing Vault read pipelines with `ReactiveVaultOperations` and `ReactiveVaultKeyValueOperations`.
+- Using `StepVerifier` to assert values, normal completion, errors, subscriptions, and cancellation.
+- Using `PublisherProbe`, `doOnCancel`, and `doFinally` to observe cancellation at the **right layer**.
+- Using `StepVerifier.withVirtualTime` for time-based operators, with clear limits when real operations involve HTTP I/O.
+- Distinguishing **subscription cancellation** from **rolling back a Vault-processed operation**, revoking a Vault token, or revoking a secret lease.
+- Testing timeouts, retries, backpressure, resource cleanup, and integration scenarios against an isolated Vault.
+- Keeping Vault tokens, lease IDs, passwords, KV contents, and related keys secret across both pipelines and test reports.
 
-> **Nguyên tắc:** `cancel()` là tín hiệu điều khiển ở tầng Reactive Streams. Nó không phải lệnh `vault token revoke`, `sys/leases/revoke` hay bảo đảm một HTTP request đã tới Vault được đảo ngược.
+> **Principle:** `cancel()` is a control signal at the Reactive Streams layer. It is not a `vault token revoke` or `sys/leases/revoke` command, nor does it guarantee an HTTP request that reached Vault was rolled back.
 
-## 2. Các tín hiệu của Reactive Streams
+## 2. Reactive Streams Signals
 
-Một `Publisher` chưa nhất thiết gửi request HTTP lúc được **khai báo**. Khi có `Subscriber`, chuỗi thường bắt đầu bằng `onSubscribe(Subscription)`. Subscriber yêu cầu dữ liệu bằng `request(n)`; sau đó publisher gửi tối đa số phần tử phù hợp với demand và kết thúc bằng một trong `onComplete` hoặc `onError`.
+A `Publisher` does not necessarily send an HTTP request when **declared**. When a `Subscriber` subscribes, the sequence starts with `onSubscribe(Subscription)`. The subscriber requests data via `request(n)`; the publisher then emits up to that demand and terminates with either `onComplete` or `onError`.
 
 ```mermaid
 sequenceDiagram
     participant C as Caller / Subscriber
-    participant P as Mono hoặc Flux
+    participant P as Mono or Flux
     participant V as Vault HTTP client
 
     C->>P: subscribe()
     P-->>C: onSubscribe(subscription)
     C->>P: request(n)
-    P->>V: Gửi request Vault
-    alt Đọc thành công
-        V-->>P: Kết quả
+    P->>V: Send Vault request
+    alt Read succeeds
+        V-->>P: Result
         P-->>C: onNext(value)
         P-->>C: onComplete()
-    else Lỗi đọc hoặc phân quyền
+    else Read or permission error
         V-->>P: Error
         P-->>C: onError(error)
-    else Caller không cần kết quả nữa
+    else Caller no longer needs result
         C->>P: subscription.cancel()
-        P->>V: Yêu cầu dừng upstream khi hỗ trợ
-        Note over P,V: Request hoặc side effect bên Vault có thể đã xảy ra
+        P->>V: Signal upstream stop when supported
+        Note over P,V: Request or side effect on Vault may have already occurred
     end
 ```
 
-### Phân biệt `Mono` và `Flux`
+### Distinguishing `Mono` and `Flux`
 
-| Đặc điểm | `Mono<T>` | `Flux<T>` |
+| Characteristic | `Mono<T>` | `Flux<T>` |
 | --- | --- | --- |
-| Số lượng phần tử | Tối đa một `onNext` | 0 đến N `onNext` |
-| Kết thúc thành công | `onComplete`, có hoặc không có giá trị | `onComplete` sau chuỗi giá trị |
-| Kết thúc lỗi | `onError` | `onError` |
-| Hủy đăng ký | `Subscription.cancel()` | `Subscription.cancel()` |
-| Ví dụ Spring Vault | `kv.get("apps/demo")` | `vault.list("path")` |
-| Hành vi khi hủy | Dừng việc giao giá trị còn chưa phát theo khả năng upstream | Dừng nhu cầu nhận thêm phần tử và yêu cầu upstream dừng |
+| Element count | At most one `onNext` | 0 to N `onNext` |
+| Successful completion | `onComplete`, with or without a value | `onComplete` after stream of values |
+| Error completion | `onError` | `onError` |
+| Cancellation | `Subscription.cancel()` | `Subscription.cancel()` |
+| Spring Vault example | `kv.get("apps/demo")` | `vault.list("path")` |
+| Behavior on cancel | Stops delivery of unemitted values as upstream supports | Stops requesting items and signals upstream to stop |
 
-Ở thời điểm **cancellation**, subscriber không nhận một terminal signal `onCancel`. `cancel` là yêu cầu gọi trên `Subscription`, **khác** với `onComplete` hoặc `onError`. Các hook như `doOnCancel` và `doFinally(SignalType.CANCEL)` cho phép quan sát yêu cầu hủy ở tầng Reactor.
+At **cancellation**, the subscriber does not receive a terminal `onCancel` signal. `cancel` is an invocation on `Subscription`, **distinct** from `onComplete` or `onError`. Hooks such as `doOnCancel` and `doFinally(SignalType.CANCEL)` observe cancellation requests at the Reactor layer.
 
-### Ba kết cục cần test tách biệt
+### Three Outcomes to Test Separately
 
-| Kết cục | Điều kiểm thử nên chứng minh |
+| Outcome | What the test should prove |
 | --- | --- |
-| Thành công | Đúng giá trị và có `onComplete` |
-| Lỗi | Đúng lớp lỗi/điều kiện lỗi và có `onError` |
-| Hủy đăng ký | Cancellation được gửi đến tầng mong muốn; không giả định sau đó có `onComplete` hoặc `onError` |
+| Success | Exact expected values and `onComplete` |
+| Error | Exact error class/condition and `onError` |
+| Cancellation | Cancellation reaches the intended layer; do not expect `onComplete` or `onError` afterward |
 
-Một test chỉ xác nhận `Mono` trả đúng value chưa chứng minh đường cancellation hoạt động khi client rời trang hoặc request bị hủy.
+A test that only checks `Mono` emits the expected value does not prove cancellation works when a client disconnects or aborts a request.
 
-## 3. Reactive Vault API: tạo pipeline đúng cách
+## 3. Reactive Vault API: Building Pipelines Properly
 
-Spring Vault cung cấp `ReactiveVaultTemplate` và `ReactiveVaultOperations`. Từ đó có thể chọn API chuyên biệt cho KV v2, Transit hoặc các endpoint khác. API này sử dụng cơ chế reactive authentication/token supplier phù hợp, sau đó gửi HTTP qua reactive client.
+Spring Vault provides `ReactiveVaultTemplate` and `ReactiveVaultOperations`. From there you can select specialized APIs for KV v2, Transit, or other endpoints. These APIs use compatible reactive authentication/token suppliers and dispatch HTTP via a reactive client.
 
-Ví dụ với KV v2:
+Example with KV v2:
 
 ```java
 import org.springframework.vault.core.ReactiveVaultOperations;
@@ -88,28 +88,28 @@ ReactiveVaultKeyValueOperations kv =
 Mono<VaultResponse> result = kv.get("apps/demo");
 ```
 
-Ở đây:
+Here:
 
-- `kv` là **mount** của KV v2; `apps/demo` là secret path tương đối trong mount.
-- `get` trả `Mono<VaultResponse>`; cần kiểm tra dữ liệu trước khi chuyển sang DTO nghiệp vụ.
-- Với secret không tồn tại, reactive API có thể cho ra `Mono.empty()`. Thiết kế service phải xác định đây là tình trạng tùy chọn hay lỗi nghiệp vụ.
-- Các request thực tế cần Vault token có quyền `read` trên `kv/data/apps/demo`.
+- `kv` is the KV v2 **mount**; `apps/demo` is the relative secret path inside the mount.
+- `get` returns `Mono<VaultResponse>`; validate data before converting to a business DTO.
+- When a secret does not exist, the reactive API may emit `Mono.empty()`. Service design must define whether that is optional or a domain error.
+- Live requests require a Vault token with `read` permission on `kv/data/apps/demo`.
 
-### Đừng trộn `VaultTemplate` blocking vào pipeline reactive
+### Do Not Mix Blocking `VaultTemplate` Into a Reactive Pipeline
 
-Ví dụ không nên dùng trên event-loop:
+Example to avoid on the event-loop:
 
 ```java
-// Tránh đặt lệnh I/O blocking vào map() của pipeline WebFlux.
+// Avoid placing blocking I/O inside map() of a WebFlux pipeline.
 return Mono.just("apps/demo")
         .map(path -> vaultTemplate.read(path));
 ```
 
-`VaultTemplate` là API đồng bộ; khi gọi trực tiếp trong `map` có thể chặn thread reactive. Nếu đang xây dựng dịch vụ reactive, ưu tiên `ReactiveVaultOperations`. Khi buộc phải tích hợp thư viện blocking, cần tách scheduler (`Schedulers.boundedElastic()`) và nêu rõ giới hạn; đó không tự biến I/O blocking thành non-blocking.
+`VaultTemplate` is synchronous; calling it directly in `map` can block a reactive thread. When building a reactive service, prefer `ReactiveVaultOperations`. If integrating a blocking library is unavoidable, offload to a separate scheduler (`Schedulers.boundedElastic()`) and note its bounds; that does not turn blocking I/O into non-blocking I/O.
 
-## 4. Một service mẫu có thể kiểm thử
+## 4. A Testable Sample Service
 
-Ví dụ dịch vụ chỉ trả một **cờ tính năng** công khai, trong khi dữ liệu Vault có thể chứa thêm trường bí mật. Ta đưa interface `ReactiveVaultKeyValueOperations` vào constructor để unit test thay nguồn bằng mock, đồng thời tránh lộ nguyên `VaultResponse` qua API.
+Suppose a service returns only a public **feature flag**, while the Vault entry may hold extra secret fields. Inject `ReactiveVaultKeyValueOperations` via the constructor so unit tests can mock the source while avoiding exposing raw `VaultResponse` across the API.
 
 ```java
 package example.vault;
@@ -150,9 +150,9 @@ public final class FlagService {
 }
 ```
 
-`Mono.defer(...)` có tác dụng cụ thể: lệnh gọi `kv.get(...)` diễn ra **khi subscriber subscribe**, không phải khi service xây publisher. Nó cũng hỗ trợ kiểm thử được số lần thực sự khởi tạo request theo subscription. Ngay cả khi bỏ `defer`, đa số reactive I/O publisher của Spring Vault vẫn chỉ thực hiện request khi được subscribe; `defer` ở đây làm ranh giới khởi tạo dễ quan sát hơn.
+`Mono.defer(...)` serves a concrete purpose: `kv.get(...)` runs **when the subscriber subscribes**, not when the service builds the publisher. It also helps test how many times requests are initiated per subscription. Even without `defer`, most Spring Vault reactive I/O publishers execute requests only upon subscription; `defer` here makes the initiation boundary explicit and easy to observe.
 
-Một bean cấu hình cấp adapter `ReactiveVaultKeyValueOperations` từ `ReactiveVaultOperations`:
+A configuration class exposing `ReactiveVaultKeyValueOperations` from `ReactiveVaultOperations`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -177,11 +177,11 @@ class ReactiveVaultKvConfiguration {
 }
 ```
 
-Ví dụ chỉ trình bày bean adapter, **giả định ứng dụng đã cấu hình `ReactiveVaultOperations`, Vault endpoint, TLS và authentication**. Một thiết lập đầy đủ có thể dùng Spring Cloud Vault hoặc reactive client configuration của Spring Vault. Không gắn Vault token tĩnh vào source code chỉ để chạy test.
+This example shows only the adapter bean, **assuming the app already configures `ReactiveVaultOperations`, Vault endpoint, TLS, and authentication**. A complete setup may use Spring Cloud Vault or Spring Vault's reactive client configuration. Never embed static Vault tokens into source code just to run tests.
 
-## 5. Chuẩn bị Reactor Test
+## 5. Setting Up Reactor Test
 
-Trong dự án Maven đã có Spring Vault và Reactor từ dependency quản lý phiên bản, cần bổ sung `reactor-test` cho test:
+In a Maven project already managing Spring Vault and Reactor versions, add `reactor-test` for testing:
 
 ```xml
 <dependency>
@@ -191,26 +191,26 @@ Trong dự án Maven đã có Spring Vault và Reactor từ dependency quản l�
 </dependency>
 ```
 
-Test có thể sử dụng JUnit Jupiter, AssertJ và Mockito theo cách dự án đã cấu hình. Tên API chính:
+Tests can use JUnit Jupiter, AssertJ, and Mockito as configured by the project. Key APIs:
 
-| API | Dùng để làm gì? |
+| API | What is it for? |
 | --- | --- |
-| `StepVerifier.create(publisher)` | Subscribe và xác minh thứ tự signal |
-| `expectSubscription()` | Xác nhận có subscription |
-| `expectNext(...)` / `assertNext(...)` | Kiểm tra dữ liệu của `onNext` |
-| `verifyComplete()` | Xác nhận pipeline kết thúc thành công |
-| `expectError(...)` / `verifyError(...)` | Kiểm tra `onError` |
-| `thenCancel()` | Gửi `Subscription.cancel()`, kết thúc kịch bản kiểm thử |
-| `verify(Duration)` | Chạy verification với timeout thực, tránh treo test |
-| `PublisherProbe.of(...)` | Quan sát upstream có được subscribe/request/cancel không |
-| `TestPublisher` | Phát các signal được điều khiển trong test |
-| `withVirtualTime(...)` | Kiểm tra toán tử phụ thuộc scheduler/timer mà không chờ đồng hồ thật |
+| `StepVerifier.create(publisher)` | Subscribes and verifies signal sequences |
+| `expectSubscription()` | Asserts a subscription occurred |
+| `expectNext(...)` / `assertNext(...)` | Checks `onNext` values |
+| `verifyComplete()` | Asserts the pipeline completes normally |
+| `expectError(...)` / `verifyError(...)` | Asserts `onError` |
+| `thenCancel()` | Sends `Subscription.cancel()` and ends the test scenario |
+| `verify(Duration)` | Runs verification with a real-time timeout to avoid hanging tests |
+| `PublisherProbe.of(...)` | Observes whether upstream was subscribed/requested/cancelled |
+| `TestPublisher` | Emits controlled signals in tests |
+| `withVirtualTime(...)` | Tests scheduler/timer-dependent operators without waiting on wall time |
 
-Điểm dễ bỏ sót: **`StepVerifier` không thực sự chạy chỉ vì bạn tạo chuỗi expectations**; phải gọi `verify()`, `verify(Duration)` hoặc các shortcut có verify.
+Easy-to-miss detail: **`StepVerifier` does not actually run just because you chained expectations**; you must call `verify()`, `verify(Duration)`, or one of the `verify*` shortcuts.
 
-## 6. Kiểm thử thành công, rỗng và lỗi
+## 6. Testing Success, Empty, and Errors
 
-### 6.1. Thành công: trả đúng DTO và kết thúc
+### 6.1. Success: Returning the Exact DTO and Completing
 
 ```java
 import static org.mockito.Mockito.when;
@@ -249,9 +249,9 @@ class FlagServiceTest {
 }
 ```
 
-`record PublicFlag` có `equals` theo giá trị nên `expectNext(...)` kiểm tra đúng boolean. `internalApiKey` được bỏ qua có chủ đích. Với dữ liệu nhạy cảm thực, không log `VaultResponse` hoặc serialize nguyên nó cho frontend.
+`record PublicFlag` provides value-based `equals`, so `expectNext(...)` checks the exact boolean. `internalApiKey` is intentionally omitted. With real sensitive data, never log `VaultResponse` or serialize it raw to frontends.
 
-### 6.2. Khi KV secret không tồn tại
+### 6.2. When the KV Secret Does Not Exist
 
 ```java
 @Test
@@ -266,9 +266,9 @@ void missingSecretIsDomainError() {
 }
 ```
 
-`Mono.empty()` từ API nguồn có thể mang nghĩa “không có secret”; trong service này ta **chủ động** đổi thành lỗi. Nếu nghiệp vụ cho phép thiếu secret, có thể trả `Mono.empty()` hoặc DTO fallback an toàn, nhưng phải kiểm thử hành vi cụ thể.
+`Mono.empty()` from the source API can mean "no secret found"; in this service we **intentionally** convert it into an error. If business logic permits an absent secret, return `Mono.empty()` or a safe fallback DTO, and test that exact behavior.
 
-### 6.3. Lỗi Vault hoặc lỗi mạng
+### 6.3. Vault or Network Errors
 
 ```java
 @Test
@@ -286,30 +286,30 @@ void upstreamFailurePropagates() {
 }
 ```
 
-Test chỉ xác nhận **signal error**. Với ứng dụng thật, lỗi HTTP 403, timeout, token expired và network failure cần được phân loại để trả mã lỗi ứng dụng phù hợp; không chuyển raw exception, Vault token, path nội bộ hoặc auth response ra HTTP client.
+This test verifies only **the error signal**. In real applications, HTTP 403, timeouts, expired tokens, and network errors must be classified to return appropriate application error codes; never leak raw exceptions, Vault tokens, internal paths, or auth responses to HTTP clients.
 
-## 7. Cancellation là gì trong thực tế?
+## 7. What Is Cancellation in Practice?
 
-Khi subscriber đã `subscribe` một pipeline rồi gọi `cancel()`, yêu cầu hủy được truyền ngược qua các operator về upstream theo hợp đồng Reactive Streams. Reactor có thể ngừng timer, request demand hoặc giải phóng tài nguyên tương thích. Tuy nhiên, thực tế phụ thuộc **vị trí quan sát**, trạng thái cạnh tranh và loại upstream.
+When a subscriber has `subscribe`d to a pipeline and then calls `cancel()`, the cancellation request propagates upstream through operators per the Reactive Streams contract. Reactor can stop timers, drop demand, or release compatible resources. In practice, however, outcomes depend on **where you observe**, race conditions, and upstream behavior.
 
-### Phân biệt bốn tình huống
+### Distinguishing Four Situations
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 | --- | --- |
-| Chưa có ai subscribe | Không có subscription để cancel; network request thông thường chưa bắt đầu |
-| Đang chờ `Mono` chưa emit | Cancel có thể đi ngược upstream và yêu cầu ngừng công việc |
-| `onComplete`/`onError` đã phát | Pipeline đã kết thúc; cancel sau đó không có nghĩa đã hủy thành công một tác vụ |
-| Vault đã xử lý request ghi trước khi nhận cancel | Server-side effect **có thể đã xảy ra** dù client không nhận kết quả |
+| No one has subscribed yet | No subscription to cancel; network requests normally have not started |
+| Waiting on an unemitted `Mono` | Cancel propagates upstream and asks work to stop |
+| `onComplete`/`onError` already emitted | Pipeline already terminated; cancelling afterward does not mean an operation was aborted |
+| Vault processed a write before cancel arrived | Server-side effects **may already exist** even if the client never receives the reply |
 
-**Không suy từ việc nhận `SignalType.CANCEL` rằng Vault chưa đọc, ghi, mã hóa, cấp chứng thư hoặc cấp dynamic credential.** Cancellation là một tín hiệu của client; rollback phải có cơ chế khác nếu nghiệp vụ thực sự cần.
+**Do not infer from receiving `SignalType.CANCEL` that Vault did not read, write, encrypt, issue a certificate, or issue dynamic credentials.** Cancellation is a client-side signal; rollback requires a separate mechanism if business logic genuinely needs it.
 
-## 8. Kiểm thử `thenCancel()` và quan sát upstream
+## 8. Testing `thenCancel()` and Observing Upstream
 
-`StepVerifier.thenCancel()` giúp tạo kịch bản dừng một pipeline chưa hoàn tất. Không dùng `verifyComplete()` cho một pipeline đang bị hủy do test; completion và cancellation là hai kết cục khác nhau.
+`StepVerifier.thenCancel()` simulates stopping an incomplete pipeline. Never call `verifyComplete()` on a pipeline cancelled by the test; completion and cancellation are different outcomes.
 
-### 8.1. Kiểm tra bằng `PublisherProbe`
+### 8.1. Checking with `PublisherProbe`
 
-`PublisherProbe` cho phép xác minh **upstream thật sự nhận cancel** từ pipeline:
+`PublisherProbe` verifies **upstream actually received cancellation** from the pipeline:
 
 ```java
 import static org.mockito.Mockito.when;
@@ -341,19 +341,19 @@ void cancellingPipelineCancelsVaultSourcePublisher() {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `Mono.never()` không tự emit value/complete/error, nên test có thời gian hủy trước khi kết thúc.
-- `probe.mono()` là upstream được instrument để quan sát subscription, demand và cancel.
-- `thenCancel()` là hành động của subscriber trong test.
-- `probe.assertWasCancelled()` chứng minh tầng adapter/upstream **đã nhận cancellation**.
-- Vì đây là **stub**, test **không chứng minh HTTP socket thật bị đóng**, Vault đã ngừng xử lý hay lease bị revoke.
+- `Mono.never()` does not emit values, completion, or errors on its own, giving the test time to cancel before termination.
+- `probe.mono()` is an instrumented upstream observing subscription, demand, and cancellation.
+- `thenCancel()` is the subscriber's cancel action in the test.
+- `probe.assertWasCancelled()` proves the adapter/upstream layer **received cancellation**.
+- Because this is a **stub**, the test **does not prove a real HTTP socket closed**, Vault aborted processing, or any lease was revoked.
 
-Khi `Mono` đã complete quá nhanh, bạn không thể đảm bảo cancel thắng race. Dùng nguồn chưa hoàn tất hoặc latches/fixtures để kiểm soát trình tự, thay vì trông đợi một request Vault thật tình cờ chậm.
+When a `Mono` completes too quickly, you cannot guarantee cancel wins the race. Use an incomplete source or latches/fixtures to control sequencing rather than hoping a real Vault request happens to be slow.
 
-### 8.2. Kiểm tra hook `doOnCancel`
+### 8.2. Testing the `doOnCancel` Hook
 
-`doOnCancel` phù hợp với logic quan sát khi cancellation được gửi xuống:
+`doOnCancel` fits observation logic when cancellation flows downstream-to-upstream:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -379,11 +379,11 @@ void doOnCancelIsInvoked() {
 }
 ```
 
-Hook chỉ nên thực hiện công việc nhẹ như tăng metric hoặc chuyển cờ trạng thái; không đưa Vault token, lease ID hay secret data vào log. Đừng bắt đầu một request revoke bất đồng bộ trong `doOnCancel` mà không quản lý lỗi, thứ tự và lifetime của nó; làm như vậy có thể tạo công việc “fire and forget” khó kiểm chứng.
+Hooks should only run lightweight work such as incrementing metrics or flipping status flags; never log Vault tokens, lease IDs, or secret data. Do not launch an asynchronous revoke request inside `doOnCancel` without managing its errors, ordering, and lifetime; doing so creates hard-to-test "fire and forget" work.
 
-### 8.3. `doFinally` theo dõi mọi cách kết thúc
+### 8.3. `doFinally` Tracks Every Termination Mode
 
-`doFinally(signal -> ...)` nhận một trong các loại `ON_COMPLETE`, `ON_ERROR` hoặc `CANCEL`. Nó thích hợp để đo thời gian và tăng metric theo lý do kết thúc:
+`doFinally(signal -> ...)` receives `ON_COMPLETE`, `ON_ERROR`, or `CANCEL`. It suits measuring duration and incrementing counters by termination reason:
 
 ```java
 import reactor.core.publisher.SignalType;
@@ -401,11 +401,11 @@ Mono<FlagService.PublicFlag> instrumented =
                 });
 ```
 
-Trong ví dụ, các counter là thành phần đo đạc được inject từ hệ thống metrics; snippet không phải class chạy độc lập. Reactor chạy `doFinally` **sau khi gửi terminal signal/cancel về downstream**, nên trong một test cần lưu ý thứ tự quan sát nếu assert ngay sau completion. Dùng `PublisherProbe` khi cần bằng chứng cụ thể rằng **upstream đã nhận cancel**.
+In this example, the counters are injected metrics objects; the snippet is not a standalone class. Reactor runs `doFinally` **after delivering the terminal/cancel signal downstream**, so in tests watch assertion timing right after completion. Use `PublisherProbe` when you need concrete proof that **upstream received cancel**.
 
-## 9. Hủy ở một vị trí khác với hủy downstream
+## 9. Cancellation at One Layer Differs from Downstream Cancellation
 
-Một pipeline có thể nhìn như kết thúc bình thường ở downstream nhưng **cancel upstream**. Ví dụ toán tử `take(1)` kết thúc chuỗi giá trị sau phần tử đầu tiên và hủy subscription upstream để không nhận thêm.
+A pipeline can appear to complete normally downstream while **cancelling upstream**. For instance, `take(1)` completes the stream after the first element and cancels its upstream subscription to stop receiving more.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -429,13 +429,13 @@ void takeOneCompletesDownstreamAndCancelsUpstream() {
 }
 ```
 
-`StepVerifier` ở cuối `take(1)` nhìn thấy `onComplete`, nhưng upstream có thể nhìn thấy `cancel`. Điều này cho thấy khi điều tra sự cố, **phải biết hook được đặt ở đâu** và đang quan sát tầng nào.
+`StepVerifier` at the end of `take(1)` sees `onComplete`, whereas upstream sees `cancel`. When debugging incidents, **know where hooks are placed** and which layer you are observing.
 
-Các toán tử như `next()`, `take(n)`, `timeout`, `switchMap`, `flatMap` khi bị thay thế hoặc kết thúc sớm có thể hủy những publisher upstream liên quan. Kiểm thử cần định nghĩa rõ việc hủy **subscription nào**, tránh kết luận toàn bộ pipeline không còn tác vụ nền.
+Operators like `next()`, `take(n)`, `timeout`, `switchMap`, and `flatMap` when superseded or completing early can cancel related upstream publishers. Tests must specify **which subscription** is cancelled rather than assuming no background work remains anywhere in the pipeline.
 
-## 10. `Disposable.dispose()` trong code ứng dụng
+## 10. `Disposable.dispose()` in Application Code
 
-Khi gọi `subscribe()` thủ công, Reactor trả về một `Disposable` để dừng subscription:
+When calling `subscribe()` manually, Reactor returns a `Disposable` to stop the subscription:
 
 ```java
 import reactor.core.Disposable;
@@ -450,11 +450,11 @@ Disposable disposable = source
 disposable.dispose();
 ```
 
-Đây là ví dụ minh họa `dispose()`, không phải pattern mặc định cho controller WebFlux. Nếu code ứng dụng tự gọi `subscribe()`, nó đã tự nhận trách nhiệm quản lý lifetime, cancel và error; `subscribe()` thường không nên được gọi bên trong một reactive service chỉ để “kích hoạt” Vault.
+This example illustrates `dispose()`, not a default pattern for WebFlux controllers. Calling `subscribe()` yourself makes your code responsible for lifecycle, cancellation, and error handling; `subscribe()` should normally not be invoked inside a reactive service just to "trigger" Vault.
 
-**Trong WebFlux**, hãy trả `Mono`/`Flux` từ service/controller và để framework subscribe theo request. Việc dùng `subscribe()` rồi tách kết quả khỏi request khiến cancellation của HTTP client khó truyền đến tác vụ đã chạy độc lập.
+**In WebFlux**, return `Mono`/`Flux` from services and controllers so the framework subscribes per request. Calling `subscribe()` and detaching work from the request makes HTTP client cancellation hard to propagate to the detached work.
 
-### Test `dispose()` bằng nguồn có thể kiểm soát
+### Testing `dispose()` with a Controllable Source
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -480,13 +480,13 @@ void disposingSubscriptionInvokesCancellation() {
 }
 ```
 
-Không coi `dispose()` là thao tác xóa data trong Vault. Nó chỉ chấm dứt subscription đang được quản lý bởi `Disposable`.
+Do not treat `dispose()` as deleting data in Vault. It only terminates the subscription managed by that `Disposable`.
 
-## 11. Kiểm thử thời gian bằng `withVirtualTime`
+## 11. Testing Time with `withVirtualTime`
 
-Một pipeline có `delay`, `interval`, `timeout` hoặc `retryWhen` với backoff có thể khiến test chạy rất lâu nếu dùng thời gian thực. `StepVerifier.withVirtualTime` thay thế scheduler Reactor mặc định trong phạm vi test để đưa đồng hồ tiến nhanh.
+Pipelines containing `delay`, `interval`, `timeout`, or backoff `retryWhen` can make tests slow if run on wall-clock time. `StepVerifier.withVirtualTime` replaces Reactor's default schedulers within the test scope to advance time fast.
 
-Ví dụ kiểm tra hủy trước khi timer phát phần tử:
+Example testing cancellation before a delayed emission:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -513,19 +513,19 @@ void cancelsBeforeDelayedEmission() {
 }
 ```
 
-Chú ý:
+Notes:
 
-- **Tạo publisher bên trong supplier** của `withVirtualTime`, như `() -> Mono.delay(...)`. Tạo publisher trước rồi chỉ trả biến có sẵn có thể làm một số scheduler không được thay thế.
-- `expectNoEvent` tính cả signal **subscription**, nên cần `expectSubscription()` trước khi đặt kỳ vọng không có signal.
-- `thenAwait(duration)` chỉ thúc đẩy thời gian; `expectNoEvent(duration)` còn kiểm tra không có tín hiệu nào trong khoảng đó.
-- `verify(Duration.ofSeconds(2))` giới hạn **thời gian thực của test** và tránh test treo.
-- Virtual time **không làm Vault HTTP server, TCP network, Kubernetes TokenReview hoặc lease TTL trong Vault chạy nhanh hơn**. Dùng nó cho logic Reactor chạy trên scheduler được kiểm soát; những thao tác Vault thật phải được test bằng fixture/integration môi trường riêng.
+- **Create the publisher inside the supplier** passed to `withVirtualTime`, like `() -> Mono.delay(...)`. Building the publisher beforehand and returning an existing variable may prevent scheduler replacement.
+- `expectNoEvent` counts the **subscription** signal too, so call `expectSubscription()` before asserting no events occur.
+- `thenAwait(duration)` simply advances time; `expectNoEvent(duration)` also asserts zero signals arrived during that span.
+- `verify(Duration.ofSeconds(2))` caps the **real wall-clock runtime of the test** to prevent hanging tests.
+- Virtual time **does not speed up Vault HTTP servers, TCP networks, Kubernetes TokenReview, or lease TTLs inside Vault**. Use it for Reactor logic on controlled schedulers; test real Vault behavior with dedicated fixtures/integration environments.
 
-Một bẫy hay gặp là sử dụng một scheduler tùy chỉnh ngoài phạm vi virtual time hoặc block thread chờ dữ liệu cần thời gian ảo tiến lên. Khi test treo, cần kiểm tra operator được tạo lúc nào và scheduler thực sự được sử dụng.
+A common pitfall is using a custom scheduler outside virtual time's scope or blocking a thread waiting on data that needs virtual time to advance. When a test hangs, check when operators are instantiated and which scheduler they actually use.
 
-## 12. Hủy subscription khi `timeout`
+## 12. Cancelling Subscriptions on `timeout`
 
-`timeout` là toán tử có thể biến việc chờ quá lâu thành `onError(TimeoutException)` ở downstream, trong khi **hủy upstream** để ngừng công việc không còn cần thiết:
+`timeout` converts waiting too long into `onError(TimeoutException)` downstream while **cancelling upstream** to stop unneeded work:
 
 ```java
 import java.time.Duration;
@@ -545,7 +545,7 @@ void timeoutProducesError() {
 }
 ```
 
-Để kiểm tra hủy upstream:
+To verify upstream cancellation:
 
 ```java
 import java.time.Duration;
@@ -567,19 +567,19 @@ void timeoutCancelsUpstream() {
 }
 ```
 
-Sự khác nhau:
+Differences:
 
-- Đối với **caller**, kết quả là `TimeoutException`.
-- Đối với **upstream**, subscription được yêu cầu hủy.
-- Đối với **Vault server**, request có thể chưa đến, đang chạy hoặc đã hoàn tất. Timeout phía client **không xác nhận trạng thái server-side operation**.
+- For the **caller**, the outcome is `TimeoutException`.
+- For **upstream**, the subscription is requested to cancel.
+- For the **Vault server**, the request may not have arrived, may be running, or may have completed. A client-side timeout **does not confirm server-side operation status**.
 
-Với thao tác đọc KV thông thường, client có thể thử lại theo policy phù hợp. Với thao tác ghi KV, phát hành credential, Transit operations có side effect, tạo chứng thư PKI hoặc revoke lease, cần đánh giá khả năng idempotency và hậu quả của retry trước khi tự động gửi lại.
+For plain KV reads, the client may retry per policy. For KV writes, credential issuance, side-effecting Transit calls, PKI certificate creation, or lease revocation, evaluate idempotency and retry consequences before automatically resending.
 
-## 13. Backpressure và hủy sớm trong `Flux`
+## 13. Backpressure and Early Cancellation in `Flux`
 
-Backpressure cho phép downstream thể hiện nhu cầu bằng `request(n)`. Nó đặc biệt có ích với `Flux` nhiều phần tử, chẳng hạn kết quả `list(...)` hoặc các chuỗi xử lý dữ liệu sau khi nhận Vault response.
+Backpressure lets downstream express demand via `request(n)`. It is especially helpful with multi-element `Flux` streams such as `list(...)` results or processing pipelines over Vault responses.
 
-Một ví dụ chỉ yêu cầu phần tử đầu tiên:
+Example requesting only the first element:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -598,15 +598,15 @@ void requestsOneThenCancels() {
 }
 ```
 
-Ở đây `StepVerifier.create(source, 0)` bắt đầu với initial request bằng 0 rồi chủ động `thenRequest(1)`. Test xác nhận phần tử đầu được nhận trong phạm vi demand trước khi hủy.
+Here `StepVerifier.create(source, 0)` starts with zero initial demand and explicitly calls `thenRequest(1)`. The test confirms only the first element is received within demand before cancelling.
 
-Tuy nhiên, **backpressure không bảo đảm Vault HTTP server từng trả kết quả theo từng phần tử**. Một endpoint Vault có thể trả toàn bộ JSON trong một HTTP response; sau đó Spring Vault mới chuyển thành `Flux` để tiêu thụ. Do vậy, giới hạn demand ở Reactor **không nhất thiết giảm tài nguyên mà request Vault ban đầu đã dùng**.
+However, **backpressure does not guarantee the Vault HTTP server streams responses item by item**. A Vault endpoint may return the entire JSON payload in one HTTP response, which Spring Vault then emits as a `Flux`. Consequently, limiting Reactor demand **does not necessarily reduce resources consumed by the initial Vault request**.
 
-### Khi nào dùng `TestPublisher`?
+### When to Use `TestPublisher`
 
-`TestPublisher` trong `reactor-test` cho phép chủ động phát `next`, `complete`, `error` hoặc kiểm tra tình huống race. Đây là lựa chọn tốt khi cần test một toán tử/service độc lập với HTTP. Tuy nhiên, nó không mô phỏng chính xác Vault auth, TLS, JSON decoding hoặc thời điểm server thực thi side effect.
+`TestPublisher` in `reactor-test` lets tests emit `next`, `complete`, `error`, or simulate races explicitly. It is great for testing operators/services independently of HTTP. However, it does not accurately model Vault auth, TLS, JSON decoding, or server-side execution timing.
 
-Ví dụ:
+Example:
 
 ```java
 import reactor.test.StepVerifier;
@@ -625,45 +625,45 @@ void cancellationStopsTestPublisherSubscriber() {
 }
 ```
 
-Nếu muốn thử publisher vi phạm Reactive Streams, `TestPublisher.createNoncompliant(...)` cho phép dựng nguồn không tuân thủ trong test riêng. Không dùng publisher cố tình không tuân thủ làm hành vi chuẩn của Spring Vault API.
+To test non-compliant publishers violating Reactive Streams rules, `TestPublisher.createNoncompliant(...)` creates non-compliant sources for targeted tests. Never treat intentionally non-compliant publisher behavior as standard Spring Vault API behavior.
 
-## 14. Cancel có đảo ngược request Vault không?
+## 14. Does Cancel Roll Back a Vault Request?
 
-Câu trả lời là **không thể kết luận như vậy**.
+The answer is **you cannot assume that**.
 
 ```mermaid
 flowchart TD
-    A["HTTP client/WebFlux hủy subscription"] --> B["Cancel truyền ngược Reactor pipeline"]
-    B --> C{"Vault request ở trạng thái nào?"}
-    C -->|Chưa gửi| D["Có thể không khởi tạo I/O"]
-    C -->|Đang gửi/đang xử lý| E["Client cố ngừng chờ hoặc giải phóng I/O"]
-    C -->|Vault đã xử lý| F["Side effect có thể đã tồn tại"]
-    E --> G["Kết quả phía server chưa chắc được biết"]
-    F --> H["Cần lookup/reconcile hoặc revoke có chủ đích"]
+    A["HTTP client/WebFlux cancels subscription"] --> B["Cancel propagates up Reactor pipeline"]
+    B --> C{"What state is the Vault request in?"}
+    C -->|Not yet sent| D["I/O may never start"]
+    C -->|Sending / in progress| E["Client tries to stop waiting or close I/O"]
+    C -->|Vault already processed| F["Side effect may already exist"]
+    E --> G["Server-side outcome is uncertain"]
+    F --> H["Requires deliberate lookup/reconcile or revoke"]
     G --> H
 ```
 
-| Thao tác | Điều cancellation có thể đạt | Điều **không** thể giả định |
+| Operation | What cancellation can achieve | What you **cannot** assume |
 | --- | --- | --- |
-| Đọc KV v2 | Không chờ kết quả không còn cần thiết | Request chắc chắn không đi đến Vault |
-| Liệt kê secret | Giảm nhu cầu tiêu thụ các phần tử phía client | Vault server đã giảm đúng số phần tử như backpressure |
-| Ghi/patch KV v2 | Client ngừng chờ | Bản ghi chưa được tạo hoặc được rollback |
-| Transit encrypt/decrypt | Client ngừng xử lý kết quả | Vault chưa thực thi thao tác hoặc chưa sinh audit event |
-| Cấp chứng thư PKI/dynamic credential | Client ngừng nhận response | Chứng thư/credential và lease chưa được cấp |
-| Renew/revoke lease hoặc token | Client không còn chờ phản hồi | Vault không làm hoặc đã làm thành công |
+| KV v2 read | Stop waiting for unneeded results | Request definitely never reached Vault |
+| Secret listing | Reduce downstream consumption demand | Vault server trimmed output to match backpressure |
+| KV v2 write/patch | Client stops waiting | Record was not created or was rolled back |
+| Transit encrypt/decrypt | Client stops processing results | Vault did not execute the operation or emit audit events |
+| PKI certificate / dynamic credential issue | Client stops awaiting response | Certificate/credential and lease were not issued |
+| Lease or token renew/revoke | Client stops waiting on reply | Vault did not execute or succeeded |
 
-**Reactor cancellation không phải transaction rollback.** Với tác vụ có ảnh hưởng ngoài tiến trình, cần thiết kế business operation có trạng thái, request id hoặc correlation ID phù hợp, tra cứu kết quả sau timeout, retry an toàn và kế hoạch cleanup.
+**Reactor cancellation is not a transaction rollback.** For operations with external side effects, design stateful business operations with request IDs or correlation IDs, post-timeout status lookups, safe retries, and cleanup plans.
 
-Ví dụ, nếu request cấp dynamic database credential bị timeout sau khi Vault đã cấp credential, phản hồi của client có thể không chứa `lease_id` để application thu hồi tức thì. Phụ thuộc TTL và cơ chế thu hồi/orphan cleanup của Vault là một phần của thiết kế, không chỉ gọi `dispose()`.
+For example, if a dynamic database credential request times out after Vault issued the credential, the client response may lack the `lease_id` needed for immediate revocation. Relying on TTLs and Vault's orphan cleanup is part of proper design, not just calling `dispose()`.
 
-## 15. Retry, `repeat` và idempotency
+## 15. Retry, `repeat`, and Idempotency
 
-Các operator `retry`/`retryWhen` tạo **subscription mới** tới upstream khi có lỗi. Nếu upstream chứa request Vault, việc retry có thể thực hiện **request mới**. Điều này khác với “tiếp tục request đang bị hủy”.
+`retry`/`retryWhen` operators create a **new subscription** upstream upon error. When upstream makes a Vault call, retrying can execute a **new request**. This differs from "resuming a cancelled request".
 
-### Cẩn thận khi retry
+### Be Careful When Retrying
 
 ```java
-// Chỉ là ví dụ cho một read operation idempotent sau khi đã phân loại lỗi.
+// Illustrative example for an idempotent read after classifying errors.
 Mono<FlagService.PublicFlag> pipeline =
         service.readFlag()
                 .retryWhen(
@@ -672,15 +672,15 @@ Mono<FlagService.PublicFlag> pipeline =
                         .filter(TransientVaultFailure::isRetryable));
 ```
 
-`TransientVaultFailure` ở đây là **hàm phân loại lỗi do ứng dụng tự định nghĩa**, không phải class sẵn có của Spring Vault; để dùng snippet trong dự án cần tự implement quy tắc nhận biết network/5xx/rate limit tùy yêu cầu.
+`TransientVaultFailure` here is an **application-defined error classifier**, not a built-in Spring Vault class; to use this snippet in a project, implement rules matching network/5xx/rate-limit errors as required.
 
-Không retry vô điều kiện lỗi 403 (policy/auth), 404 secret bị thiếu hoặc validation data sai. Với thao tác **ghi hoặc cấp credential**, cần xem liệu request có idempotency/khả năng tra cứu kết quả. Retry sau một timeout không chắc server chưa tạo kết quả lần trước.
+Never unconditionally retry `403` (policy/auth), `404` missing secrets, or validation failures. For **writes or credential issuance**, check whether the request has idempotency or result lookup. Retrying after a timeout never proves the server failed to create a result the first time.
 
-`repeat` và việc hai subscriber cùng subscribe một cold publisher cũng có thể dẫn đến nhiều lượt gọi Vault. Khi cần chia sẻ kết quả, `cache` hoặc `share` có thể thay đổi vòng đời subscription và cancellation; hãy test rõ số lần gọi, TTL cache, phạm vi bảo mật và cách vô hiệu hóa. Không cache raw Vault token, private key hoặc credential vượt thời hạn cho phép.
+`repeat` and multiple subscribers subscribing to one cold publisher can also multiply Vault calls. When sharing results, `cache` or `share` alters subscription and cancellation lifecycles; test call counts, cache TTLs, security boundaries, and invalidation carefully. Never cache raw Vault tokens, private keys, or credentials beyond allowed lifetimes.
 
-## 16. Kết nối với Spring WebFlux
+## 16. Connecting with Spring WebFlux
 
-Một controller WebFlux thường **trả publisher** cho framework quản lý subscription:
+A WebFlux controller normally **returns the publisher** so the framework manages subscription:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -705,117 +705,117 @@ class FeatureController {
 }
 ```
 
-Nếu người gọi đóng kết nối hoặc gateway hủy xử lý, WebFlux **có thể truyền cancellation** tới publisher tương ứng, tùy thời điểm request và cách HTTP adapter xử lý. Không coi đó là cam kết mọi request Vault đang diễn ra sẽ chắc chắn bị hủy trên server.
+If the caller closes the connection or a gateway cancels the request, WebFlux **can propagate cancellation** to the corresponding publisher depending on request timing and HTTP adapter behavior. Do not treat that as a guarantee that every in-flight Vault request is aborted on the server.
 
-Một controller sai về vòng đời:
+A controller with a broken lifecycle:
 
 ```java
 @GetMapping("/bad")
 Mono<String> badExample() {
     service.readFlag().subscribe(flag -> {
-        // Công việc tách khỏi vòng đời request; thiếu quản lý error/cancel.
+        // Work detached from request lifecycle; lacks error/cancel management.
         System.out.println(flag.enabled());
     });
     return Mono.just("started");
 }
 ```
 
-Trong code trên, service tự `subscribe()` bên trong request rồi trả một publisher khác. Hủy subscription của HTTP response không tự bảo đảm hủy công việc đã chạy riêng. Cần giữ pipeline được **compose** bằng `map`, `flatMap`, `zip`... và trả thẳng `Mono`/`Flux`.
+In the code above, the service calls `subscribe()` inside the request and returns a separate publisher. Cancelling the HTTP response subscription will not cancel the detached background work. Keep pipelines **composed** via `map`, `flatMap`, `zip`, etc., and return `Mono`/`Flux` directly.
 
-## 17. Kiểm thử ở nhiều tầng
+## 17. Testing Across Multiple Layers
 
-Không có một test đơn lẻ nào chứng minh toàn bộ đường đi từ Reactor cancellation đến Vault server. Nên phân biệt ba tầng bằng bằng chứng cụ thể.
+No single test proves the entire path from Reactor cancellation to the Vault server. Separate three layers with concrete evidence.
 
-| Tầng | Công cụ | Điều có thể chứng minh |
+| Layer | Tools | What it proves |
 | --- | --- | --- |
-| Unit test của service/operator | `StepVerifier`, mock, `PublisherProbe`, `TestPublisher` | Các signal đúng và cancel truyền đến mock/upstream |
-| HTTP client adapter | Mock HTTP server / test client có kiểm soát | Request được gửi, response/connection bị ngắt ở thời điểm dự kiến |
-| Tích hợp Vault thực | Vault dev/Testcontainers, policy riêng, audit, lookup | Tác động **thật** của một request và trạng thái secret/lease sau khi bị timeout hoặc hủy |
+| Service/operator unit tests | `StepVerifier`, mocks, `PublisherProbe`, `TestPublisher` | Exact signals and cancellation reach mocks/upstream |
+| HTTP client adapter | Mock HTTP server / controlled test client | Request is dispatched and response/connection aborts at expected times |
+| Real Vault integration | Dev/Testcontainers Vault, dedicated policies, audits, lookups | **Actual** impact of a request and secret/lease state after timeout or cancel |
 
-### 17.1. Kịch bản tích hợp với Vault cô lập
+### 17.1. Isolated Vault Integration Scenario
 
-Chuẩn bị một Vault dev cô lập, enable KV v2 tại mount `kv`, tạo secret `apps/feature` chỉ chứa dữ liệu giả và cho identity test `read` trên `kv/data/apps/feature`.
+Prepare an isolated dev Vault, enable KV v2 at mount `kv`, create secret `apps/feature` with dummy data only, and grant the test identity `read` on `kv/data/apps/feature`.
 
-Thử nghiệm lần lượt:
+Test step-by-step:
 
-1. Đọc secret qua `ReactiveVaultOperations`, kiểm tra data và completion bằng `StepVerifier`.
-2. Đọc path không tồn tại, kiểm tra behavior `Mono.empty()`/domain mapping theo API phiên bản thực tế.
-3. Dùng token thiếu quyền, xác nhận HTTP 403 được biến thành lỗi và không log credential.
-4. Làm chậm HTTP response **trong test proxy/mocked server**, hủy upstream trước khi trả response; quan sát cancellation ở client adapter.
-5. Khi dùng Vault thật, mô phỏng mất kết nối ở thời điểm đã gửi request và **tra cứu trạng thái Vault sau đó**. Không tự kết luận server chưa xử lý.
-6. Ghi nhận số lần đăng nhập/renew/retry khi một publisher được subscribe nhiều lần. Tránh tạo những token hoặc lease không cần thiết trong test.
-7. Dùng dữ liệu sentinel để xác nhận DTO, headers, logs và test reports không xuất raw Vault token hoặc secret.
+1. Read the secret via `ReactiveVaultOperations`; verify data and completion with `StepVerifier`.
+2. Read a non-existent path; verify `Mono.empty()`/domain mapping behavior for your exact library version.
+3. Use an under-privileged token; verify HTTP 403 maps to an error without logging credentials.
+4. Slow down the HTTP response **in a test proxy/mocked server** and cancel upstream before replying; observe cancellation in the client adapter.
+5. Against a real Vault, simulate disconnect after sending a request and **inspect Vault state afterward**. Never assume the server skipped processing.
+6. Record login/renew/retry counts when a publisher is subscribed multiple times. Avoid creating unnecessary tokens or leases in tests.
+7. Use sentinel data to confirm DTOs, headers, logs, and test reports never emit raw Vault tokens or secrets.
 
-Trong integration test, giới hạn thời gian thực tế, đảm bảo cleanup mount/test data theo quyền và chỉ trong môi trường test. Không dùng Vault production để cố tạo timeout/cancel.
+In integration tests, bound real execution times and clean up mounts/test data per permissions in test environments only. Never use production Vaults to induce timeouts or cancellations.
 
-### 17.2. Test WebFlux bằng `WebTestClient`
+### 17.2. WebFlux Testing with `WebTestClient`
 
-`WebTestClient` phù hợp xác minh status/JSON response bình thường và lỗi sau khi service chuyển `VaultResponse` sang DTO. Với hủy request, cần một test transport **có chủ đích**, ví dụ mock HTTP server giữ kết nối cho đến khi client ngắt; test unit Reactor là bằng chứng để xác định cancellation đi tới service.
+`WebTestClient` is well suited for verifying normal and error HTTP status/JSON responses after services map `VaultResponse` to DTOs. For request cancellation, use a **purpose-built transport test**, such as a mock HTTP server holding the connection open until client disconnect; Reactor unit tests prove cancellation reaches the service.
 
-Việc `WebTestClient` trả kết quả timeout không tự chứng minh Vault đã dừng thao tác. Khi test integration liên quan cancellation, đo cả **thời điểm gửi request**, **khi cancel**, **request đã tới mock server chưa**, và **tình trạng request sau khi cancel**. Tránh các test chỉ dựa vào `Thread.sleep` khiến kết quả không ổn định.
+Seeing `WebTestClient` report a timeout does not prove Vault halted an operation. In cancellation integration tests, measure **when the request was sent**, **when cancel fired**, **whether the request reached the mock server**, and **request state after cancel**. Avoid flaky tests built purely on `Thread.sleep`.
 
-## 18. Ma trận kiểm thử đề xuất
+## 18. Recommended Test Matrix
 
-| Trường hợp | Setup | Kỳ vọng |
+| Case | Setup | Expectation |
 | --- | --- | --- |
-| Pipeline thành công | `kv.get` trả data hợp lệ | `expectNext` đúng DTO và `onComplete` |
-| Không có secret | `Mono.empty()` | Domain error hoặc fallback đúng contract |
-| Lỗi đọc Vault | `Mono.error` | `onError` đúng loại và nội dung an toàn |
-| Cancel trước response | `PublisherProbe.of(Mono.never())` | Upstream nhận cancellation |
-| Cancel khi đang chờ | Nguồn chưa complete, `thenCancel` | Hook `doOnCancel` chạy |
-| Đã complete rồi mới cancel | `Mono.just(...)` | Completion đã xảy ra; không suy thành hủy request |
-| Downstream kết thúc sớm | `Flux.take(1)` | Downstream complete, upstream nhận cancel |
-| Timeout | `Mono.never().timeout(...)` | Downstream `TimeoutException`, upstream bị cancel |
-| Virtual time | `Mono.delay` tạo trong supplier | Không cần chờ đồng hồ thật để test cancel |
-| Backpressure | `StepVerifier.create(flux, 0)` | Chỉ nhận số item đã request |
-| Retry read | Lỗi transient có phân loại | Số subscription/request phù hợp policy |
-| Retry write có side effect | Timeout sau khi request đã gửi | Có cơ chế tra cứu/reconcile, không double-write vô điều kiện |
-| Hủy HTTP connection | Test server giữ response | Chứng minh được hành vi adapter theo mức instrument |
-| Token/lease | Vault dev cấp token/lease thử | Cần revoke/expire riêng; cancellation không thay thế |
-| Security | Sentinel giả trong secret/token fixture | Không rò token/data qua response, logs hoặc reports |
+| Successful pipeline | `kv.get` returns valid data | `expectNext` matches DTO and `onComplete` |
+| Missing secret | `Mono.empty()` | Domain error or contract-compliant fallback |
+| Vault read error | `Mono.error` | `onError` with safe type and message |
+| Cancel before reply | `PublisherProbe.of(Mono.never())` | Upstream receives cancellation |
+| Cancel while waiting | Incomplete source, `thenCancel` | `doOnCancel` hook executes |
+| Cancel after completion | `Mono.just(...)` | Completion already happened; do not treat as request abort |
+| Early downstream end | `Flux.take(1)` | Downstream completes; upstream receives cancel |
+| Timeout | `Mono.never().timeout(...)` | Downstream `TimeoutException`; upstream cancelled |
+| Virtual time | `Mono.delay` created inside supplier | Tests cancel without waiting on wall-clock time |
+| Backpressure | `StepVerifier.create(flux, 0)` | Receives only requested item count |
+| Read retry | Classified transient failure | Subscription/request count matches policy |
+| Side-effecting write retry | Timeout after request sent | Lookup/reconcile exists; no unconditional double-write |
+| HTTP connection abort | Test server holds response | Demonstrates adapter behavior at instrumented level |
+| Token/lease | Dev Vault issues test token/lease | Revoked/expired separately; cancellation is no substitute |
+| Security | Dummy sentinels in secret/token fixtures | Zero token/data leakage in responses, logs, or reports |
 
-## 19. Những sai lầm phổ biến
+## 19. Common Mistakes
 
-1. **Gọi `StepVerifier.create(...)` mà quên `verify(...)`**: test chỉ mô tả expectations, chưa subscribe.
-2. **Xem `thenCancel()` như `verifyComplete()`**: cancellation không phải completion signal.
-3. **Kiểm tra `doFinally(CANCEL)` nhưng không rõ hook ở tầng nào**: downstream có thể complete còn upstream cancel.
-4. **Dùng `Mono.just(vaultTemplate.read(...))` trong WebFlux**: lệnh Vault blocking đã chạy ngay khi tạo publisher; không trở thành non-blocking.
-5. **Dùng virtual time để kết luận HTTP server đã đợi hoặc đã dừng**: đồng hồ ảo chỉ điều khiển scheduler Reactor được thay thế.
-6. **Gọi `subscribe()` trong service/controller**: tách công việc khỏi lifetime của request và khó hủy đúng lúc.
-7. **Tự động retry thao tác side effect sau cancel/timeout**: có thể tạo secret, chứng thư hoặc request ghi nhiều lần.
-8. **Coi `dispose()` là token revoke hoặc lease revoke**: hai phạm vi độc lập.
-9. **Không định nghĩa deadline cho test**: `verify()` có thể treo khi publisher không phát tín hiệu.
-10. **Log `VaultResponse`/Vault token để xem cancellation**: làm lộ dữ liệu bảo mật không cần thiết.
+1. **Calling `StepVerifier.create(...)` and forgetting `verify(...)`**: the test only describes expectations without subscribing.
+2. **Treating `thenCancel()` like `verifyComplete()`**: cancellation is not a completion signal.
+3. **Asserting `doFinally(CANCEL)` without knowing which layer the hook sits on**: downstream may complete while upstream cancels.
+4. **Using `Mono.just(vaultTemplate.read(...))` in WebFlux**: the blocking Vault call runs eagerly at publisher creation; it never becomes non-blocking.
+5. **Using virtual time to claim an HTTP server waited or stopped**: virtual time controls only replaced Reactor schedulers.
+6. **Calling `subscribe()` inside services/controllers**: detaches work from request lifetimes and makes timely cancellation difficult.
+7. **Auto-retrying side-effecting calls after cancel/timeout**: can mint duplicate secrets, certificates, or writes.
+8. **Treating `dispose()` as token revoke or lease revoke**: they are independent scopes.
+9. **Omitting test deadlines**: `verify()` can hang forever if a publisher emits no terminal signal.
+10. **Logging `VaultResponse`/Vault tokens to inspect cancellation**: needlessly exposes sensitive security data.
 
-## 20. Câu hỏi tự đánh giá và bài tập
+## 20. Self-Assessment Questions and Exercises
 
-**Câu hỏi:**
+**Questions:**
 
-1. `Mono` và `Flux` có những terminal signal nào? `cancel` có phải `onError` không?
-2. Vì sao `StepVerifier.thenCancel()` cần được dùng cho pipeline chưa hoàn tất?
-3. Làm thế nào chứng minh upstream đã nhận cancel bằng `PublisherProbe`?
-4. Khi `Flux.take(1)` hoàn tất, vì sao upstream vẫn có thể thấy `SignalType.CANCEL`?
-5. `withVirtualTime` có giúp Vault hết TTL lease nhanh hơn không?
-6. `TimeoutException` phía client có chứng minh request cấp PKI certificate chưa được Vault xử lý không?
-7. Vì sao cần tránh `subscribe()` thủ công trong controller WebFlux?
-8. Nếu một request cấp dynamic database credential đã tới Vault trước cancel, cần xử lý lease như thế nào?
-9. Vì sao retry đọc KV có thể dễ kiểm soát hơn retry ghi KV hoặc phát hành credential?
-10. Những bằng chứng nào mới đủ để khẳng định một request Vault thật đã bị chấm dứt ở phía server?
+1. Which terminal signals do `Mono` and `Flux` have? Is `cancel` an `onError`?
+2. Why must `StepVerifier.thenCancel()` be used for incomplete pipelines?
+3. How do you prove upstream received cancellation using `PublisherProbe`?
+4. When `Flux.take(1)` completes, why can upstream still observe `SignalType.CANCEL`?
+5. Does `withVirtualTime` make Vault expire lease TTLs faster?
+6. Does a client-side `TimeoutException` prove Vault has not processed a PKI certificate issuance request?
+7. Why should you avoid manual `subscribe()` in WebFlux controllers?
+8. If a dynamic database credential request reached Vault before cancellation, how must the lease be handled?
+9. Why is retrying a KV read easier to control safely than retrying a KV write or credential issuance?
+10. What evidence is required to confirm a real Vault request was terminated on the server side?
 
-**Bài tập thực hành:** Tạo một `FlagService` như trong bài, dùng mock `ReactiveVaultKeyValueOperations`, viết test `StepVerifier` cho success/empty/error; viết test cancellation bằng `PublisherProbe.of(Mono.never())`; viết test `withVirtualTime` có delay 10 phút nhưng cancel tại phút thứ 2. Cuối cùng, dựng Vault dev và một mock HTTP server riêng để so sánh điều `StepVerifier` chứng minh với trạng thái của request HTTP/Vault thực tế.
+**Practice exercise:** Build `FlagService` as shown in this lesson, mock `ReactiveVaultKeyValueOperations`, and write `StepVerifier` tests for success/empty/error; write a cancellation test using `PublisherProbe.of(Mono.never())`; write a `withVirtualTime` test with a 10-minute delay cancelled at minute 2. Finally, spin up a dev Vault and a separate mock HTTP server to contrast what `StepVerifier` proves against real HTTP/Vault request state.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- Spring Vault reactive cung cấp `ReactiveVaultOperations`/`ReactiveVaultTemplate` và các interface KV/Transit reactive. Pipeline chỉ hoạt động khi có subscription.
-- `StepVerifier` cần xác minh cả value, completion, error **và** cancellation theo yêu cầu.
-- `thenCancel()` gửi cancellation; `PublisherProbe.assertWasCancelled()` xác minh upstream nhận signal ở tầng được instrument.
-- `doOnCancel` và `doFinally(SignalType.CANCEL)` phục vụ cleanup/metrics nhẹ; vị trí hook quyết định thứ đang được quan sát.
-- `withVirtualTime` dùng cho timer/scheduler của Reactor, không mô phỏng thời gian của Vault HTTP server.
-- Timeout thường tạo `onError` ở downstream và cancel upstream, nhưng **không bảo đảm đảo ngược thao tác Vault**.
-- Vault token TTL, dynamic secret lease, certificate PKI và tác động ghi dữ liệu có vòng đời riêng; muốn revoke/rollback phải dùng API hoặc quy trình phù hợp.
-- Test cần có deadline, kiểm tra retry/idempotency và bảo vệ token/secret khỏi log và response.
+- Reactive Spring Vault provides `ReactiveVaultOperations`/`ReactiveVaultTemplate` and reactive KV/Transit interfaces. Pipelines execute only upon subscription.
+- `StepVerifier` should assert values, completion, errors, **and** cancellation where applicable.
+- `thenCancel()` sends cancellation; `PublisherProbe.assertWasCancelled()` proves the instrumented upstream received the signal.
+- `doOnCancel` and `doFinally(SignalType.CANCEL)` support lightweight cleanup/metrics; hook placement dictates what is observed.
+- `withVirtualTime` drives Reactor timers/schedulers, not Vault HTTP server time.
+- Timeouts typically emit `onError` downstream and cancel upstream, yet **never guarantee rolling back Vault work**.
+- Vault token TTLs, dynamic secret leases, PKI certificates, and data writes each have separate lifecycles; revoking or rolling back requires dedicated APIs or workflows.
+- Always enforce test deadlines, verify retry/idempotency behavior, and keep tokens/secrets out of logs and responses.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Vault — Reactive Infrastructure](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html)
 - [Spring Vault — ReactiveVaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultOperations.html)

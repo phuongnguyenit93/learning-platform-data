@@ -1,43 +1,43 @@
-# Giới hạn guest provider vào môi trường phát triển phù hợp
+# Restricting the Guest Provider to Appropriate Development Environments
 
-## 1. Guest provider dùng để làm gì?
+## 1. What Is the Guest Provider Used For?
 
-Guest authentication cho phép mở Backstage nhanh trong môi trường phát triển mà không cần cấu hình một Identity Provider đầy đủ. Người dùng chọn **Guest** trên trang đăng nhập và được đưa vào portal bằng một danh tính dùng chung. Cách này thuận tiện để chạy local, demo nội bộ cô lập hoặc kiểm tra giao diện khi chưa thiết lập GitHub, GitLab, Microsoft Entra ID hay provider khác.
+Guest authentication enables opening Backstage quickly in a development environment without configuring a full Identity Provider. Users select **Guest** on the sign-in page and enter the portal using a shared identity. This is convenient for local runs, isolated internal demos, or UI checks before setting up GitHub, GitLab, Microsoft Entra ID, or another provider.
 
-Trong module **DEVOPS_BACKSTAGE**, developer portal kết hợp Software Catalog, metadata sở hữu, Software Templates, TechDocs và các tích hợp DevOps. Khi phát triển các trang này, guest access giúp nhóm frontend/backend kiểm tra nhanh luồng cơ bản mà chưa phải tạo tài khoản cho từng developer.
+In the **DEVOPS_BACKSTAGE** module, the developer portal combines the Software Catalog, ownership metadata, Software Templates, TechDocs, and DevOps integrations. When developing these pages, guest access helps frontend/backend teams test basic flows quickly without provisioning individual developer accounts.
 
-Tuy nhiên, guest không xác định được ai đang sử dụng portal. Mọi người dùng guest chia sẻ cùng một identity, vì vậy Catalog, audit log và permission policy không thể phân biệt hành động của Alice với Bob. Nếu guest được cấp quyền quá rộng, bất kỳ ai truy cập được portal đều có thể thực hiện những hành động đó.
+However, guest does not identify who is actually using the portal. All guest users share the same identity, so the Catalog, audit logs, and permission policies cannot distinguish Alice's actions from Bob's. If guest is granted overly broad permissions, anyone reaching the portal can perform those actions.
 
-**Guest provider chỉ nên được bật trong `development`.** Provider hiện hành được Backstage cung cấp có kiểm tra môi trường và mặc định từ chối hoạt động ngoài development để tránh mở quyền truy cập không xác thực vào dữ liệu. Cấu hình production nên loại guest provider hoàn toàn.
+**The guest provider should only be enabled in `development`.** The current provider shipped by Backstage checks the environment and refuses to operate outside development by default to prevent exposing unauthenticated data access. Production configurations should disable the guest provider completely.
 
-## 2. Phân biệt guest provider hiện hành và guest authentication cũ
+## 2. Distinguishing the Current Guest Provider from Legacy Guest Authentication
 
-Trong các phiên bản Backstage có thể gặp hai cách triển khai guest khác nhau:
+Across Backstage versions, two different guest implementations may appear:
 
-| Cách triển khai | Đặc điểm | Lưu ý |
+| Implementation | Characteristics | Notes |
 | --- | --- | --- |
-| Guest authentication cũ | Trạng thái guest được lưu ở frontend, không phát hành token Backstage theo cơ chế auth backend mới | Không đáp ứng đầy đủ mô hình backend được bảo vệ mặc định của new backend system |
-| `@backstage/plugin-auth-backend-module-guest-provider` | Auth backend module phát hành Backstage token cho identity guest | Phù hợp để phát triển với permissioned plugins, nhưng chỉ dành cho development |
+| Legacy guest authentication | Guest state stored on the frontend; does not issue Backstage tokens under the new auth backend mechanism | Does not satisfy the new backend system's secure-by-default model |
+| `@backstage/plugin-auth-backend-module-guest-provider` | Auth backend module that issues Backstage tokens for the guest identity | Suitable for developing with permissioned plugins, but for development only |
 
-Tài liệu này tập trung vào **guest provider hiện hành có phát hành token**. Khi làm việc với repository cũ hoặc đang migration, cần xác định chính xác package và luồng auth mà phiên bản đang dùng triển khai. Không cài song song nhiều cơ chế guest theo ví dụ của những phiên bản khác nhau nếu chưa có kế hoạch migration.
+This document focuses on the **current token-issuing guest provider**. When working with older repositories or migrating, identify the exact packages and auth flows used by your version. Do not install multiple guest mechanisms side by side from examples of different versions without a migration plan.
 
-Package guest provider hiện hành:
+Current guest provider package:
 
 ```text
 @backstage/plugin-auth-backend-module-guest-provider
 ```
 
-Provider này là module mở rộng của `@backstage/plugin-auth-backend`. Nó giúp local development hoạt động với backend auth services mới, trong đó các request tới backend plugin thường phải có user hoặc service credentials.
+This provider is an extension module for `@backstage/plugin-auth-backend`. It allows local development to work with the new backend auth services, where requests to backend plugins generally require user or service credentials.
 
-## 3. Cài đặt guest provider cho backend development
+## 3. Installing the Guest Provider for Backend Development
 
-Trong repository Backstage sử dụng new backend system, thêm package vào workspace backend:
+In a Backstage repository using the new backend system, add the package to the backend workspace:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-auth-backend-module-guest-provider
 ```
 
-Sau đó đăng ký module trong `packages/backend/src/index.ts`:
+Then register the module in `packages/backend/src/index.ts`:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -50,15 +50,15 @@ backend.add(import('@backstage/plugin-auth-backend-module-guest-provider'));
 backend.start();
 ```
 
-`plugin-auth-backend` cung cấp auth backend; `plugin-auth-backend-module-guest-provider` bổ sung provider có ID `guest`. Nếu backend đã có auth plugin thì chỉ cần thêm module guest, tránh đăng ký auth plugin trùng lặp.
+`plugin-auth-backend` provides the auth backend; `plugin-auth-backend-module-guest-provider` adds the provider with ID `guest`. If the backend already includes the auth plugin, add only the guest module to avoid duplicate auth plugin registration.
 
-Package module được cài trong backend không có nghĩa guest đã bật. Provider chỉ được kích hoạt khi cấu hình `auth.providers.guest` được cung cấp cho môi trường đang chạy.
+Having the package installed in the backend does not mean guest is enabled. The provider activates only when `auth.providers.guest` configuration is provided for the running environment.
 
-Với dự án dùng legacy backend system, cách đăng ký provider khác. Hãy theo hướng dẫn migration hoặc tài liệu tương ứng với phiên bản Backstage của repository; không ghép `backend.add(...)` của new backend system vào legacy backend.
+For projects on the legacy backend system, provider registration differs. Follow the migration guide or documentation matching your repository's Backstage version; do not paste `backend.add(...)` from the new backend system into a legacy backend.
 
-## 4. Chỉ bật guest trong app-config.local.yaml
+## 4. Enable Guest Only in `app-config.local.yaml`
 
-Giữ cấu hình guest trong file dành riêng cho local development, thường là `app-config.local.yaml`:
+Keep guest configuration in the file dedicated to local development, typically `app-config.local.yaml`:
 
 ```yaml
 # app-config.local.yaml
@@ -68,9 +68,9 @@ auth:
     guest: {}
 ```
 
-`guest: {}` bật provider với các giá trị mặc định. Để hoạt động, lệnh khởi chạy local phải nạp file cấu hình này. Hãy kiểm tra script trong `package.json` hoặc lệnh CLI của repository có sử dụng `app-config.local.yaml` hay không.
+`guest: {}` enables the provider with default settings. For this to take effect, the local startup command must load this configuration file. Check `package.json` scripts or repository CLI commands to confirm `app-config.local.yaml` is passed.
 
-Ví dụ một lệnh phát triển có chỉ định config rõ ràng:
+Example development command specifying configs explicitly:
 
 ```bash
 yarn backstage-cli backend:dev \
@@ -78,13 +78,13 @@ yarn backstage-cli backend:dev \
   --config app-config.local.yaml
 ```
 
-Đây là ví dụ về thứ tự nạp config; lệnh khởi chạy thực tế có thể là script `yarn start` hoặc command khác do repository khai báo. Cấu hình được nạp sau có thể bổ sung/ghi đè giá trị trước theo quy tắc merge của Backstage.
+This illustrates config loading order; actual startup commands may be `yarn start` or another script defined in the repository. Later configs supplement or override earlier ones following Backstage's configuration merging rules.
 
-Không đặt `guest: {}` trong file cấu hình dùng chung cho mọi môi trường. Nếu guest xuất hiện trong cấu hình base, rất dễ vô tình đưa nó vào staging hoặc production khi pipeline ghép config không đúng dự kiến.
+Never place `guest: {}` in a shared configuration file used across all environments. If guest appears in base configuration, it can easily leak into staging or production if a pipeline merges configs unexpectedly.
 
-## 5. Vô hiệu hóa guest trong production configuration
+## 5. Disabling Guest in Production Configuration
 
-Trong production, khai báo rõ provider guest là `null` để ghi đè cấu hình từ lớp khác nếu có:
+In production, explicitly set the guest provider to `null` to override configuration from any other layer if present:
 
 ```yaml
 # app-config.production.yaml
@@ -94,9 +94,9 @@ auth:
     guest: null
 ```
 
-Nếu cấu hình base không khai báo guest, việc không thêm guest vào production config cũng có thể đủ. Tuy nhiên, `guest: null` là một biện pháp phòng vệ rõ ràng khi nhiều file config được ghép hoặc khi local config có thể bị đưa nhầm vào deployment.
+If base configuration omits guest, omitting it from production config may suffice. Still, `guest: null` provides an explicit safeguard when multiple config files are merged or when local config could accidentally slip into a deployment.
 
-Luồng cấu hình nên có dạng:
+Configuration layering should look like:
 
 ```text
 Local development:
@@ -112,11 +112,11 @@ Production:
       auth.providers.guest = null
 ```
 
-Đảm bảo deployment production chỉ nạp đúng các file production. Không đưa `app-config.local.yaml` vào image/runtime production và không sử dụng lệnh start development ở môi trường triển khai thật.
+Ensure production deployments load only production config files. Never include `app-config.local.yaml` in production images/runtimes, and never run development start commands in live deployment environments.
 
-### Không bật `dangerouslyAllowOutsideDevelopment`
+### Never Enable `dangerouslyAllowOutsideDevelopment`
 
-Guest provider có tùy chọn cấu hình:
+The guest provider has a configuration option:
 
 ```yaml
 auth:
@@ -125,21 +125,21 @@ auth:
       dangerouslyAllowOutsideDevelopment: true
 ```
 
-Tùy chọn này cho phép guest hoạt động ngoài development, chẳng hạn production. Tên tùy chọn đã thể hiện rõ đây là hành vi nguy hiểm. **Không bật tùy chọn này cho portal production.** Không dùng nó để né lỗi khi provider từ chối hoạt động trong môi trường không phải development.
+This option permits guest to operate outside development, such as in production. Its name clearly indicates dangerous behavior. **Never enable this option for a production portal.** Do not use it to work around the provider refusing to run in a non-development environment.
 
-Nếu staging cần kiểm thử đăng nhập, hãy dùng provider thử nghiệm có danh tính riêng, giới hạn user và permission phù hợp. Staging không nên biến thành guest portal mở chỉ vì nó chưa phải production.
+If staging requires login testing, use a test provider with distinct identities, user restrictions, and appropriate permissions. Staging should not become an open guest portal merely because it is not production.
 
-## 6. Guest identity và ownership references
+## 6. Guest Identity and Ownership References
 
-Guest provider phát hành một Backstage user identity dùng chung. Mặc định, entity reference của guest là:
+The guest provider issues a shared Backstage user identity. By default, the guest entity reference is:
 
 ```text
 user:development/guest
 ```
 
-Identity này không đại diện cho người thật. Mọi người đăng nhập bằng guest đều được nhìn nhận như cùng một user trong Backstage, do đó không thể dùng guest để xác minh phân quyền theo từng nhân viên hoặc audit cá nhân.
+This identity does not represent a real person. Everyone signing in as guest is seen as the exact same user in Backstage, making per-employee authorization checks and individual auditing impossible.
 
-Provider hỗ trợ một số tùy chọn cấu hình:
+The provider supports several configuration options:
 
 ```yaml
 auth:
@@ -150,17 +150,17 @@ auth:
         - user:default/local-developer
 ```
 
-- `userEntityRef` xác định entity reference được dùng cho guest user.
-- `ownershipEntityRefs` xác định tập ownership references gắn với guest user nếu User entity tương ứng không được tìm thấy trong Catalog.
-- `dangerouslyAllowOutsideDevelopment` điều khiển việc cho phép provider chạy ngoài development; giữ mặc định `false`.
+- `userEntityRef` specifies the entity reference used for the guest user.
+- `ownershipEntityRefs` specifies the set of ownership references attached to the guest user if the corresponding User entity is not found in the Catalog.
+- `dangerouslyAllowOutsideDevelopment` controls whether the provider may run outside development; keep the default `false`.
 
-Chỉ tùy chỉnh identity khi test yêu cầu cụ thể. Nếu gắn guest vào `group:default/platform-team`, permission policy có thể coi guest có quyền của nhóm Platform. Điều này làm sai lệch kết quả kiểm thử và tạo quyền rộng cho bất kỳ ai dùng guest. Không gán guest vào Group có quyền quản trị, publish repository hoặc triển khai production.
+Customize the identity only when specific tests require it. Attaching guest to `group:default/platform-team` can cause permission policies to treat guest as having Platform team privileges, skewing test results and granting broad permissions to anyone using guest. Never assign guest to Groups holding administrative, repository-publishing, or production-deployment privileges.
 
-## 7. Chỉ hiển thị nút Guest trong SignInPage của development
+## 7. Showing the Guest Button Only on the Development SignInPage
 
-Ngoài việc khóa provider ở backend, nên ẩn lựa chọn Guest trên trang đăng nhập khi chạy production. Điều này giúp người dùng không nhìn thấy lựa chọn không phù hợp với môi trường.
+Besides locking down the provider in the backend, hide the Guest option on the sign-in page in production so users do not see an option inappropriate for the environment.
 
-Với **new frontend system**, có thể dùng `auth.environment` qua `configApiRef` để chọn danh sách provider. Ví dụ dưới đây giữ Guest ở development và chỉ hiển thị GitHub ở các môi trường khác:
+With the **new frontend system**, you can read `auth.environment` via `configApiRef` to select the provider list. The example below keeps Guest in development and displays only GitHub in other environments:
 
 ```tsx
 import {
@@ -217,44 +217,44 @@ export const authFrontendModule = createFrontendModule({
 });
 ```
 
-Đây là phần minh họa extension cho SignInPage của new frontend system; cần ghép `authFrontendModule` vào `features` của `createApp` hiện có và giữ các feature khác của ứng dụng. Nếu dùng frontend classic, cấu hình `SignInPage` trong `App.tsx` theo API classic tương ứng.
+This snippet illustrates a `SignInPage` extension for the new frontend system; register `authFrontendModule` in `features` of your existing `createApp` call while keeping other application features. If using the classic frontend, configure `SignInPage` in `App.tsx` using the classic API.
 
-**Ẩn nút Guest ở frontend chỉ cải thiện trải nghiệm và giảm nhầm lẫn.** Nó không phải ranh giới bảo mật: người dùng có thể gọi trực tiếp endpoint backend. Backend vẫn phải vô hiệu hóa guest ngoài development bằng cấu hình và kiểm tra môi trường của provider.
+**Hiding the Guest button on the frontend only improves UX and reduces confusion.** It is not a security boundary: users can still call backend endpoints directly. The backend must still disable guest outside development via configuration and provider environment checks.
 
-## 8. Guest provider và Permission Framework
+## 8. Guest Provider and the Permission Framework
 
-Guest provider hiện hành phát hành token để các backend plugin được bảo vệ mặc định có thể nhận diện request trong quá trình phát triển. Đây là lý do nó hữu ích hơn guest state cũ khi thử nghiệm permissioned plugins.
+The current guest provider issues tokens so default-protected backend plugins recognize requests during development. This makes it more useful than legacy frontend-only guest state when testing permissioned plugins.
 
-Tuy vậy, permission test chạy bằng guest chỉ chứng minh hành vi với **một identity dùng chung**. Nó không chứng minh rằng Alice thuộc Platform Team còn Bob thuộc Commerce Team sẽ nhận quyết định khác nhau. Để kiểm thử permission theo nhóm/người dùng, cần dùng danh tính test riêng thông qua provider phù hợp và User/Group entity trong Catalog.
+However, permission tests run as guest only validate behavior for **one shared identity**. They do not prove that Alice in Platform Team and Bob in Commerce Team receive different decisions. To test user- or group-based permissions, use distinct test identities through an appropriate provider and User/Group entities in the Catalog.
 
-Ví dụ tình huống:
+Example scenarios:
 
-| Test | Guest có phù hợp không? | Lý do |
+| Test | Is Guest Suitable? | Reason |
 | --- | --- | --- |
-| Render trang Catalog local | Có | Chỉ cần identity để mở app và gọi backend trong development |
-| Kiểm tra một plugin có yêu cầu Backstage token | Có | Guest provider phát hành token development |
-| Kiểm tra policy chỉ cho Platform Team chạy template | Không đủ | Guest không đại diện thành viên Platform thực |
-| Kiểm tra owner-based authorization của Component | Không đủ | Guest không thể đại diện nhiều owner khác nhau |
-| Kiểm thử thao tác publish lên GitHub production | Không | Cần user/service credential và môi trường sandbox phù hợp |
+| Render local Catalog pages | Yes | Only needs an identity to open the app and call the backend in development |
+| Check whether a plugin requires a Backstage token | Yes | Guest provider issues a development token |
+| Test a policy allowing only Platform Team to run a template | Insufficient | Guest does not represent real Platform members |
+| Test owner-based authorization on a Component | Insufficient | Guest cannot represent multiple distinct owners |
+| Test publishing to production GitHub | No | Requires real user/service credentials and an appropriate sandbox |
 
-Không thêm quyền admin cho `user:development/guest` để làm cho demo hoạt động. Hãy tạo dữ liệu thử nghiệm và policy phù hợp, đồng thời kiểm tra bằng danh tính riêng khi cần xác nhận authorization.
+Never grant admin rights to `user:development/guest` just to make a demo work. Create appropriate test data and policies, and test with separate identities when validating authorization.
 
-## 9. Kiểm tra cấu hình và xác minh môi trường
+## 9. Verifying Configuration and Environment Isolation
 
-Sau khi cấu hình, kiểm tra lần lượt:
+After configuring, check each item in turn:
 
-1. Backend đã cài `@backstage/plugin-auth-backend-module-guest-provider` và đăng ký module chưa?
-2. Lệnh local có nạp `app-config.local.yaml` không?
-3. `auth.environment` có đúng là `development` trong local không?
-4. `auth.providers.guest` có được cấu hình thành object `{}` trong local không?
-5. SignInPage có hiển thị Guest ở local không?
-6. Guest login có cấp Backstage identity/token và truy cập được backend plugin cần test không?
-7. Production config có `auth.environment: production` và `auth.providers.guest: null` không?
-8. Production runtime có vô tình nạp `app-config.local.yaml` không?
-9. `dangerouslyAllowOutsideDevelopment` có bị bật ở bất kỳ config production nào không?
-10. Production SignInPage có chỉ hiển thị provider xác thực thật không?
+1. Is `@backstage/plugin-auth-backend-module-guest-provider` installed and registered in the backend?
+2. Does the local startup command load `app-config.local.yaml`?
+3. Is `auth.environment` set to `development` locally?
+4. Is `auth.providers.guest` configured as `{}` locally?
+5. Does `SignInPage` display Guest locally?
+6. Does Guest login issue a Backstage identity/token and reach protected backend plugins under test?
+7. Does production config set `auth.environment: production` and `auth.providers.guest: null`?
+8. Could the production runtime accidentally load `app-config.local.yaml`?
+9. Is `dangerouslyAllowOutsideDevelopment` enabled in any production config?
+10. Does the production `SignInPage` display only real authentication providers?
 
-Có thể kiểm tra config schema bằng Backstage CLI nếu repository có script/phiên bản phù hợp:
+You can validate config schemas using the Backstage CLI if your repository has the appropriate script/version:
 
 ```bash
 yarn backstage-cli config:check \
@@ -262,7 +262,7 @@ yarn backstage-cli config:check \
   --config app-config.local.yaml
 ```
 
-Và kiểm tra riêng production:
+And check production separately:
 
 ```bash
 yarn backstage-cli config:check \
@@ -270,92 +270,92 @@ yarn backstage-cli config:check \
   --config app-config.production.yaml
 ```
 
-Tên script và cờ CLI có thể khác theo phiên bản. Config check xác minh cấu trúc và schema của cấu hình được nạp; nó không chứng minh deployment thực tế đã dùng đúng file. Cần kiểm tra command/manifest chạy production và log khởi động backend.
+Script names and CLI flags may vary by version. `config:check` validates schema and structure of loaded files; it does not prove the live deployment uses those exact files. Inspect production startup commands/manifests and backend startup logs.
 
-## 10. Lỗi thường gặp và cách khắc phục
+## 10. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| Không thấy nút Guest ở local | SignInPage chưa liệt kê `guest` hoặc frontend đang đọc environment khác | Kiểm tra cấu hình SignInPage và `auth.environment` |
-| Guest provider không được cấu hình | Thiếu `auth.providers.guest: {}` hoặc local config chưa được nạp | Kiểm tra danh sách `--config` của lệnh chạy |
-| `provider is not configured` | Chưa cài/đăng ký guest backend module hoặc provider không có trong config | Kiểm tra dependency, `backend.add(...)` và cấu hình |
-| Guest login không hoạt động với new backend system | Đang dùng guest auth cũ không phát hành token | Cài `@backstage/plugin-auth-backend-module-guest-provider` theo hướng dẫn migration |
-| Guest bị từ chối ở production | Provider đã bảo vệ đúng môi trường | Dùng auth provider production; không bật `dangerouslyAllowOutsideDevelopment` |
-| Guest vẫn xuất hiện trong SignInPage production | Frontend dùng danh sách provider cố định hoặc sai config environment | Render provider có điều kiện và kiểm tra production config |
-| Guest không gọi được backend plugin | Request thiếu token, module chưa đăng ký hoặc cấu hình auth/backend không đồng bộ | Kiểm tra backend log, auth module và network request |
-| Permission test cho kết quả quá rộng | Guest có ownership references hoặc policy cho phép guest | Dùng user/group test riêng và thu hẹp permission |
-| Guest identity không khớp Catalog | `userEntityRef` tùy chỉnh không tồn tại hoặc sai namespace | Kiểm tra entity reference và cấu hình guest provider |
-| Production vô tình bật guest | Local config bị đưa vào deployment hoặc base config chứa guest | Tách config, thêm `guest: null` trong production và sửa deployment command |
+| Guest button missing locally | `SignInPage` omits `guest` or frontend reads a different environment | Check `SignInPage` config and `auth.environment` |
+| Guest provider not configured | Missing `auth.providers.guest: {}` or local config not loaded | Check `--config` arguments in startup command |
+| `provider is not configured` | Guest backend module not installed/registered or provider absent from config | Check dependencies, `backend.add(...)`, and configuration |
+| Guest login fails with new backend system | Still using legacy guest auth that issues no token | Install `@backstage/plugin-auth-backend-module-guest-provider` per migration guide |
+| Guest rejected in production | Provider properly enforced environment protection | Use a production auth provider; never enable `dangerouslyAllowOutsideDevelopment` |
+| Guest still appears on production `SignInPage` | Frontend uses hardcoded provider list or wrong config environment | Render providers conditionally and verify production config |
+| Guest cannot call backend plugins | Request missing token, module unregistered, or auth/backend mismatch | Check backend logs, auth module, and network requests |
+| Permission tests grant overly broad access | Guest has ownership references or policy permits guest | Use dedicated test users/groups and tighten permissions |
+| Guest identity does not match Catalog | Custom `userEntityRef` missing or wrong namespace | Check entity reference and guest provider configuration |
+| Production accidentally enables guest | Local config bundled into deployment or base config includes guest | Separate configs, add `guest: null` in production, and fix deployment command |
 
-Nếu provider từ chối hoạt động ngoài development, đó là cơ chế bảo vệ. Không tìm cách vượt qua bằng cách đổi `auth.environment` production thành development hoặc bật cờ nguy hiểm; hãy sửa cấu hình để production dùng provider xác thực thực.
+If the provider refuses to run outside development, that is a protective safeguard. Never try to bypass it by changing production `auth.environment` to `development` or enabling dangerous flags; fix the configuration so production uses real authentication providers.
 
-## 11. Quy trình chuyển từ guest sang xác thực production
+## 11. Transitioning from Guest to Production Authentication
 
-Guest chỉ nên là bước đệm trong giai đoạn phát triển. Trước khi đưa portal cho nhiều người dùng, cần chọn Identity Provider phù hợp với tổ chức, chẳng hạn GitHub, GitLab, Microsoft Entra ID, Okta hoặc một OIDC provider.
+Guest should serve only as a stepping stone during development. Before opening the portal to users, choose an Identity Provider aligned with your organization—such as GitHub, GitLab, Microsoft Entra ID, Okta, or an OIDC provider.
 
-Quy trình chuyển đổi:
+Transition workflow:
 
-1. Xác định nguồn chuẩn cho User và Group, ví dụ identity directory hoặc catalog repository được quản lý.
-2. Cài và cấu hình auth provider production với client ID/secret được lưu trong secret manager.
-3. Chọn sign-in resolver ổn định để ánh xạ external identity sang User entity; không chỉ dựa vào email chưa xác minh.
-4. Đồng bộ User/Group và membership vào Catalog nếu permission policy cần ownership.
-5. Cấu hình SignInPage production chỉ hiển thị provider thật.
-6. Đặt `auth.environment: production` và `auth.providers.guest: null` trong production config.
-7. Kiểm tra backend không nạp local config và không có `dangerouslyAllowOutsideDevelopment: true`.
-8. Kiểm thử sign-in, sign-out, token, permission policy và các tích hợp SCM/CI/CD trong staging.
-9. Thu hồi mọi credential test có quyền cao và xóa guest khỏi quy trình vận hành production.
+1. Identify the authoritative source for Users and Groups, such as an identity directory or managed catalog repository.
+2. Install and configure the production auth provider with client ID/secret stored in a secret manager.
+3. Choose a stable sign-in resolver mapping external identities to User entities; avoid relying solely on unverified emails.
+4. Sync Users/Groups and memberships into the Catalog if permission policies require ownership.
+5. Configure the production `SignInPage` to display only real providers.
+6. Set `auth.environment: production` and `auth.providers.guest: null` in production config.
+7. Verify the backend does not load local config and does not set `dangerouslyAllowOutsideDevelopment: true`.
+8. Test sign-in, sign-out, tokens, permission policies, and SCM/CI/CD integrations in staging.
+9. Revoke any high-privilege test credentials and remove guest from production runbooks.
 
-Việc thêm một provider production không tự động thay thế guest nếu SignInPage vẫn hiển thị cả hai. Cần kiểm tra frontend và backend cùng lúc để đảm bảo chỉ provider được phê duyệt còn hoạt động.
+Adding a production provider does not automatically remove guest if `SignInPage` still lists both. Inspect frontend and backend together to ensure only approved providers remain active.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-Thực hành trên một Backstage app development:
+Practice on a development Backstage app:
 
-1. Cài guest provider module và đăng ký vào backend new backend system.
-2. Thêm `auth.environment: development` và `auth.providers.guest: {}` vào `app-config.local.yaml`.
-3. Xác nhận lệnh khởi động local nạp file local config và mở SignInPage.
-4. Thêm `guest` vào danh sách provider chỉ khi `auth.environment` là `development`.
-5. Đăng nhập bằng Guest và kiểm tra request tới một backend plugin được bảo vệ có Backstage token.
-6. Kiểm tra guest identity là `user:development/guest` nếu không tùy chỉnh `userEntityRef`.
-7. Thử gắn guest vào một Group test không có quyền nhạy cảm; quan sát ownership/permission và sau đó bỏ cấu hình thử nghiệm.
-8. Thêm `auth.providers.guest: null` vào `app-config.production.yaml` và đặt `auth.environment: production`.
-9. Chạy config check với production config, kiểm tra SignInPage không còn Guest và xác nhận backend từ chối guest provider ngoài development.
-10. Kiểm tra deployment command không nạp `app-config.local.yaml` và không có cờ `dangerouslyAllowOutsideDevelopment: true`.
+1. Install the guest provider module and register it in the new backend system.
+2. Add `auth.environment: development` and `auth.providers.guest: {}` to `app-config.local.yaml`.
+3. Confirm the local startup command loads the local config file and open `SignInPage`.
+4. Include `guest` in the provider list only when `auth.environment` is `development`.
+5. Sign in as Guest and verify requests to a protected backend plugin carry a Backstage token.
+6. Confirm the guest identity is `user:development/guest` when `userEntityRef` is not customized.
+7. Temporarily attach guest to a non-privileged test Group; observe ownership/permissions, then remove the test configuration.
+8. Add `auth.providers.guest: null` to `app-config.production.yaml` and set `auth.environment: production`.
+9. Run `config:check` against production config, confirm `SignInPage` hides Guest, and verify the backend rejects the guest provider outside development.
+10. Verify deployment commands do not load `app-config.local.yaml` and do not set `dangerouslyAllowOutsideDevelopment: true`.
 
-Bảng ghi nhận kết quả:
+Record your results:
 
-| Hạng mục | Kết quả mong đợi | Ghi nhận |
+| Item | Expected Outcome | Notes |
 | --- | --- | --- |
-| Backend guest module | Được đăng ký trong development backend | ... |
-| Local config | Guest enabled, environment là development | ... |
-| Local sign-in | Guest login thành công | ... |
-| Backstage token | Request backend có identity guest | ... |
-| Production config | Guest provider là `null` | ... |
-| Production SignInPage | Không hiển thị Guest | ... |
-| Production backend | Guest không thể đăng nhập | ... |
-| Dangerous override | Không được bật | ... |
+| Backend guest module | Registered in development backend | ... |
+| Local config | Guest enabled, environment is `development` | ... |
+| Local sign-in | Guest login succeeds | ... |
+| Backstage token | Backend requests carry guest identity | ... |
+| Production config | Guest provider is `null` | ... |
+| Production SignInPage | Guest is hidden | ... |
+| Production backend | Guest cannot sign in | ... |
+| Dangerous override | Disabled | ... |
 
-## 13. Checklist và tiêu chí hoàn thành
+## 13. Checklist and Completion Criteria
 
-Trước khi chấp nhận cấu hình guest provider, hãy xác nhận:
+Before signing off on guest provider configuration, verify:
 
-- [ ] Guest được dùng cho local development hoặc môi trường development cô lập.
-- [ ] Đã phân biệt guest provider hiện hành phát hành token với guest auth cũ chỉ lưu frontend state.
-- [ ] Backend đã cài và đăng ký `@backstage/plugin-auth-backend-module-guest-provider` nếu dùng new backend system.
-- [ ] `auth.providers.guest: {}` chỉ nằm trong config development.
-- [ ] `auth.environment` là `development` trong local và `production` trong production.
-- [ ] Production config đặt `auth.providers.guest: null` khi cần bảo đảm override.
-- [ ] Deployment production không nạp `app-config.local.yaml`.
-- [ ] Không bật `dangerouslyAllowOutsideDevelopment`.
-- [ ] SignInPage chỉ hiển thị Guest ở development.
-- [ ] Không gán guest vào Group có quyền quản trị hoặc quyền triển khai nhạy cảm.
-- [ ] Không dùng guest để kiểm thử authorization theo từng người hoặc từng nhóm.
-- [ ] Production sử dụng provider xác thực thật và sign-in resolver phù hợp.
-- [ ] Đã kiểm thử cả local guest access và việc guest bị vô hiệu hóa trong production.
+- [ ] Guest is used only for local development or isolated development environments.
+- [ ] Current token-issuing guest provider is distinguished from legacy frontend-only guest auth.
+- [ ] Backend has `@backstage/plugin-auth-backend-module-guest-provider` installed and registered if using the new backend system.
+- [ ] `auth.providers.guest: {}` resides solely in development configuration.
+- [ ] `auth.environment` is `development` locally and `production` in production.
+- [ ] Production config explicitly sets `auth.providers.guest: null` where needed to guarantee overrides.
+- [ ] Production deployments never load `app-config.local.yaml`.
+- [ ] `dangerouslyAllowOutsideDevelopment` is not enabled.
+- [ ] `SignInPage` displays Guest only in development.
+- [ ] Guest is never assigned to Groups with admin or sensitive deployment permissions.
+- [ ] Guest is not used to validate per-user or per-group authorization.
+- [ ] Production uses real authentication providers and appropriate sign-in resolvers.
+- [ ] Tested both local guest access and guest rejection in production.
 
-Người học hoàn thành chủ đề **Xác thực — Giới hạn guest provider vào môi trường phát triển phù hợp** khi có thể cài guest provider hiện hành, cấu hình nó trong local development, vô hiệu hóa rõ ràng trong production, ẩn lựa chọn Guest trên SignInPage production và giải thích vì sao guest identity không phù hợp cho authorization theo từng người dùng. Đây là bước cần thiết để **DEVOPS_BACKSTAGE** phát triển nhanh ở local mà vẫn duy trì ranh giới xác thực an toàn khi triển khai portal cho tổ chức.
+Learners complete the topic **Authentication — Restricting the Guest Provider to Appropriate Development Environments** when they can install the current guest provider, configure it in local development, explicitly disable it in production, hide the Guest option on the production `SignInPage`, and explain why guest identity is unsuitable for per-user authorization. This step enables **DEVOPS_BACKSTAGE** to iterate rapidly locally while preserving secure authentication boundaries in production.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Guest Authentication Provider](https://backstage.io/docs/auth/guest/provider/)
 - [Backstage — Authentication](https://backstage.io/docs/auth/)

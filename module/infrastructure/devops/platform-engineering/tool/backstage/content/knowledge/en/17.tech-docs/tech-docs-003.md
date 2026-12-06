@@ -1,20 +1,20 @@
-# Tổ chức mkdocs.yml, Markdown, hình ảnh và điều hướng
+# Organizing mkdocs.yml, Markdown, Images, and Navigation
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** TechDocs  
-> **Mục tiêu:** Tổ chức nguồn tài liệu TechDocs theo mô hình docs like code bằng MkDocs. Bài học hướng dẫn bố trí `mkdocs.yml`, thư mục Markdown, hình ảnh và sơ đồ; xây dựng điều hướng ổn định; liên kết các trang và tài nguyên; cấu hình extension cần thiết; kiểm tra tài liệu trước khi build và hiển thị trong Backstage.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** TechDocs  
+> **Objective:** Organize TechDocs source documentation following the docs-like-code model with MkDocs. This lesson guides how to structure `mkdocs.yml`, Markdown directories, images, and diagrams; build stable navigation; link pages and assets; configure required extensions; and validate documentation before building and displaying it in Backstage.
 
-## 1. TechDocs và mô hình docs like code
+## 1. TechDocs and the docs-like-code model
 
-TechDocs chuyển tài liệu Markdown nằm cùng repository với phần mềm thành một website tài liệu có thể xem từ trang entity trong Backstage Software Catalog. Nhóm phát triển quản lý nội dung bằng Git, review thay đổi qua pull request và phát hành tài liệu theo vòng đời của component.
+TechDocs converts Markdown documentation living in the same repository as the software into a documentation website viewable from the entity page in Backstage Software Catalog. Development teams manage content with Git, review changes via pull requests, and release documentation along the component lifecycle.
 
-Một bộ nguồn TechDocs cơ bản gồm ba phần:
+A basic TechDocs source set has three parts:
 
-- `catalog-info.yaml`: khai báo entity và annotation trỏ tới nguồn tài liệu.
-- `mkdocs.yml`: cấu hình site, thư mục tài liệu, plugin và điều hướng.
-- `docs/`: chứa Markdown, hình ảnh, sơ đồ và các tài nguyên được trang tài liệu tham chiếu.
+- `catalog-info.yaml`: declares the entity and the annotation pointing to the documentation source.
+- `mkdocs.yml`: configures the site, documentation directory, plugins, and navigation.
+- `docs/`: contains Markdown, images, diagrams, and assets referenced by documentation pages.
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ~~~text
 payments-api/
@@ -24,20 +24,20 @@ payments-api/
     └── index.md
 ~~~
 
-`docs/index.md` là trang đầu vào tối thiểu. Khi tài liệu lớn dần, hãy chia nội dung theo nhiệm vụ người đọc cần hoàn thành: bắt đầu, kiến trúc, phát triển, vận hành và tham chiếu. Cấu trúc thư mục và `nav` trong `mkdocs.yml` phải phản ánh cùng một cách tổ chức.
+`docs/index.md` is the minimal entry page. As documentation grows, split content by the tasks readers need to accomplish: getting started, architecture, development, operations, and reference. The directory structure and `nav` in `mkdocs.yml` should reflect the same organization.
 
-Trong DEVOPS_BACKSTAGE, cách tổ chức này giúp nhóm platform cung cấp một chuẩn tài liệu nhất quán cho các service được tạo từ Software Templates, đồng thời để owner của từng component duy trì tài liệu cùng mã nguồn.
+In DEVOPS_BACKSTAGE, this organization lets the platform team provide a consistent documentation standard for services created from Software Templates, while allowing each component's owner to maintain documentation alongside source code.
 
-## 2. Đặt mkdocs.yml và trỏ TechDocs tới đúng thư mục
+## 2. Placing mkdocs.yml and pointing TechDocs to the right directory
 
-Theo cách dùng phổ biến, `mkdocs.yml` nằm cùng cấp với `catalog-info.yaml`, còn thư mục Markdown mặc định là `docs`.
+In common usage, `mkdocs.yml` sits at the same level as `catalog-info.yaml`, and the default Markdown directory is `docs`.
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý giao dịch thanh toán
+  description: Payment transaction processing API
   annotations:
     backstage.io/techdocs-ref: dir:.
 spec:
@@ -46,9 +46,9 @@ spec:
   owner: group:default/payments
 ~~~
 
-Với `backstage.io/techdocs-ref: dir:.`, TechDocs lấy thư mục chứa `catalog-info.yaml` làm nguồn. Trong thư mục đó, `mkdocs.yml` là file cấu hình và `docs/` là thư mục nội dung theo mặc định.
+With `backstage.io/techdocs-ref: dir:.`, TechDocs uses the directory containing `catalog-info.yaml` as the source. Inside that directory, `mkdocs.yml` is the configuration file and `docs/` is the content directory by default.
 
-Nếu muốn đặt tài liệu trong một thư mục con để giữ root repository gọn hơn, có thể đặt `mkdocs.yml` và `docs/` trong thư mục đó rồi cập nhật annotation:
+If you want to place documentation in a subdirectory to keep the repository root cleaner, place `mkdocs.yml` and `docs/` inside that directory and update the annotation:
 
 ~~~yaml
 metadata:
@@ -56,7 +56,7 @@ metadata:
     backstage.io/techdocs-ref: dir:./documentation/
 ~~~
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 payments-api/
@@ -68,13 +68,13 @@ payments-api/
         └── index.md
 ~~~
 
-Khi dùng `url:` thay cho `dir:`, TechDocs tải nguồn từ URL SCM theo định dạng provider. Chỉ nên dùng cách này khi tài liệu thực sự được quản lý ở vị trí tách biệt với descriptor. Với URL trỏ tới một thư mục con trong repository, giữ dấu `/` ở cuối để việc phân giải đường dẫn tương đối nhất quán.
+When using `url:` instead of `dir:`, TechDocs fetches source from an SCM URL in the provider's format. Only use this when documentation is genuinely managed in a separate location from the descriptor. For a URL pointing to a subdirectory in a repository, keep a trailing `/` so relative path resolution remains consistent.
 
-Đừng nhầm `backstage.io/techdocs-ref` với `docs_dir`: annotation xác định nguồn mà TechDocs tải về; `docs_dir` trong MkDocs xác định thư mục chứa Markdown bên trong nguồn đó.
+Do not confuse `backstage.io/techdocs-ref` with `docs_dir`: the annotation specifies the source that TechDocs downloads; `docs_dir` in MkDocs specifies the directory containing Markdown inside that source.
 
-## 3. Tổ chức cấu trúc thư mục docs
+## 3. Organizing the docs directory structure
 
-Một cấu trúc phù hợp cho service có thể như sau:
+A suitable structure for a service might look like this:
 
 ~~~text
 payments-api/
@@ -112,49 +112,49 @@ payments-api/
             └── extra.css
 ~~~
 
-Mỗi nhóm thư mục nên có một trang `index.md` làm trang giới thiệu và dẫn tới các chủ đề con. Ví dụ `architecture/index.md` giải thích kiến trúc tổng thể, sau đó liên kết tới sơ đồ context và luồng dữ liệu.
+Each folder group should have an `index.md` page serving as an introduction and linking to child topics. For example, `architecture/index.md` explains the overall architecture, then links to context diagrams and data flows.
 
-Một số quy ước hữu ích:
+Useful conventions:
 
-- Dùng tên file chữ thường, không dấu, các từ ngăn cách bằng dấu gạch ngang.
-- Đặt nội dung gần chủ đề mà nó mô tả.
-- Tách runbook vận hành khỏi hướng dẫn phát triển.
-- Đặt ảnh và CSS trong thư mục tài nguyên riêng.
-- Không đưa HTML build output vào `docs/`.
-- Không để hai file có cùng tên nhưng khác chữ hoa/thường vì hệ thống build Linux phân biệt chữ hoa/thường.
+- Use lowercase, unaccented filenames with words separated by hyphens.
+- Place content close to the topic it describes.
+- Separate operational runbooks from development guides.
+- Place images and CSS in a dedicated assets directory.
+- Do not place HTML build output inside `docs/`.
+- Do not keep two files with the same name differing only in case, as Linux build systems are case-sensitive.
 
-`README.md` ở root repository vẫn có thể phục vụ người đọc Git. Với TechDocs, nên duy trì `docs/index.md` riêng. Cơ chế legacy tự sao chép README thành index có tồn tại trong cấu hình TechDocs, nhưng tài liệu hiện hành không khuyến nghị dựa vào cơ chế đó.
+`README.md` at the repository root can still serve Git readers. For TechDocs, maintain a separate `docs/index.md`. A legacy mechanism that automatically copies README as the index exists in TechDocs configuration, but current documentation does not recommend relying on it.
 
-## 4. Các trường quan trọng trong mkdocs.yml
+## 4. Important fields in mkdocs.yml
 
-MkDocs yêu cầu `site_name`; các trường khác được thêm theo nhu cầu. Một cấu hình cơ bản có thể gồm:
+MkDocs requires `site_name`; other fields are added as needed. A basic configuration may include:
 
 ~~~yaml
 site_name: Payments API
-site_description: Tài liệu phát triển và vận hành Payments API
+site_description: Development and operations documentation for Payments API
 
 docs_dir: docs
 site_dir: site
 
 nav:
   - Home: index.md
-  - Bắt đầu:
-      - Tổng quan: getting-started/index.md
-      - Chạy local: getting-started/local-development.md
-      - Cấu hình: getting-started/configuration.md
-  - Kiến trúc:
-      - Tổng quan: architecture/index.md
+  - Getting Started:
+      - Overview: getting-started/index.md
+      - Local setup: getting-started/local-development.md
+      - Configuration: getting-started/configuration.md
+  - Architecture:
+      - Overview: architecture/index.md
       - System context: architecture/system-context.md
       - Data flow: architecture/data-flow.md
-  - Phát triển:
+  - Development:
       - Coding guidelines: development/coding-guidelines.md
-      - Kiểm thử: development/testing.md
+      - Testing: development/testing.md
       - Release: development/release-process.md
-  - Vận hành:
+  - Operations:
       - Deployment: operations/deployment.md
       - Monitoring: operations/monitoring.md
       - Runbook: operations/runbook.md
-  - Tham chiếu:
+  - Reference:
       - API: reference/api.md
       - Environment variables: reference/environment-variables.md
       - Troubleshooting: reference/troubleshooting.md
@@ -172,46 +172,46 @@ extra_css:
   - assets/stylesheets/extra.css
 ~~~
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `site_name` | Tên website tài liệu; là trường bắt buộc của MkDocs |
-| `site_description` | Mô tả ngắn về tài liệu |
-| `docs_dir` | Thư mục chứa Markdown; mặc định là `docs` |
-| `site_dir` | Thư mục build HTML; mặc định là `site` |
-| `nav` | Cấu trúc điều hướng và thứ tự trang |
-| `plugins` | Plugin của MkDocs, trong TechDocs thường có `techdocs-core` |
-| `markdown_extensions` | Mở rộng cú pháp Markdown |
-| `extra_css` | CSS bổ sung, đường dẫn tính từ `docs_dir` |
-| `extra_javascript` | JavaScript bổ sung, đường dẫn tính từ `docs_dir` |
+| `site_name` | Name of the documentation website; required by MkDocs |
+| `site_description` | Short description of the documentation |
+| `docs_dir` | Directory containing Markdown; defaults to `docs` |
+| `site_dir` | Directory for built HTML; defaults to `site` |
+| `nav` | Navigation structure and page ordering |
+| `plugins` | MkDocs plugins; in TechDocs usually includes `techdocs-core` |
+| `markdown_extensions` | Extends Markdown syntax |
+| `extra_css` | Additional CSS, path relative to `docs_dir` |
+| `extra_javascript` | Additional JavaScript, path relative to `docs_dir` |
 
-Các đường dẫn cấu hình theo thư mục được MkDocs phân giải tương đối với vị trí file cấu hình hoặc `docs_dir` tùy trường. Hãy kiểm tra quy tắc của từng trường thay vì giả định mọi path đều tính từ root repository.
+Directory-based configuration paths are resolved by MkDocs relative to the config file location or `docs_dir` depending on the field. Check each field's rules rather than assuming every path is relative to the repository root.
 
-### 4.1. Plugin techdocs-core
+### 4.1. The techdocs-core plugin
 
-Trong cấu hình TechDocs mặc định, `techdocs-core` được tự động thêm vào `mkdocs.yml` nếu chưa có. Có thể khai báo tường minh để người đọc thấy rõ cấu hình của site:
+In default TechDocs configuration, `techdocs-core` is automatically added to `mkdocs.yml` if missing. You can declare it explicitly so readers clearly see the site's configuration:
 
 ~~~yaml
 plugins:
   - techdocs-core
 ~~~
 
-Không cần thêm plugin trùng lặp. Nếu cấu hình ứng dụng đặt `techdocs.generator.mkdocs.omitTechdocsCorePlugin: true`, TechDocs sẽ không tự chèn plugin; khi đó phải kiểm tra lại cấu hình build và các tính năng mà tài liệu sử dụng.
+Do not add duplicate plugins. If application configuration sets `techdocs.generator.mkdocs.omitTechdocsCorePlugin: true`, TechDocs will not inject the plugin automatically; in that case you must recheck the build configuration and features used by the documentation.
 
-### 4.2. Thư mục output
+### 4.2. Output directory
 
-`site_dir` mặc định là `site`. Đây là HTML đã render, không phải nguồn tài liệu. Thông thường chỉ commit `docs/`, `mkdocs.yml` và các tài nguyên nguồn; bỏ thư mục output khỏi Git:
+`site_dir` defaults to `site`. This is rendered HTML, not documentation source. Normally only commit `docs/`, `mkdocs.yml`, and source assets; exclude the output directory from Git:
 
 ~~~gitignore
 site/
 ~~~
 
-TechDocs có cơ chế publisher riêng để lưu website đã tạo. Không nhầm thư mục output cục bộ của MkDocs với vị trí lưu trữ cuối cùng của TechDocs.
+TechDocs has its own publisher mechanism to store the generated website. Do not confuse MkDocs's local output directory with TechDocs's final storage location.
 
-## 5. Thiết kế nav rõ ràng và ổn định
+## 5. Designing clear and stable nav
 
-`nav` xác định các mục hiển thị trong menu và thứ tự của chúng. Các đường dẫn trong `nav` luôn tính từ `docs_dir`, không tính từ thư mục của file Markdown hiện tại.
+`nav` defines the items displayed in the menu and their order. Paths in `nav` are always relative to `docs_dir`, not relative to the current Markdown file's directory.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 nav:
@@ -224,139 +224,139 @@ nav:
       - Runbook: operations/runbook.md
 ~~~
 
-Trong cấu hình này, `getting-started/index.md` tương ứng với file `docs/getting-started/index.md` khi `docs_dir` là `docs`.
+In this configuration, `getting-started/index.md` corresponds to `docs/getting-started/index.md` when `docs_dir` is `docs`.
 
-MkDocs có thể tự tạo navigation bằng cách tìm toàn bộ Markdown trong `docs_dir` nếu không khai báo `nav`. Navigation tự động được sắp xếp theo tên file; cách này tiện cho tài liệu nhỏ nhưng thường không phù hợp với portal có nhiều chủ đề vì thứ tự có thể thay đổi khi thêm file.
+MkDocs can automatically generate navigation by discovering all Markdown files in `docs_dir` if `nav` is omitted. Auto-generated navigation is sorted by filename; this is convenient for small docs but usually unsuitable for a multi-topic portal because ordering can shift when files are added.
 
-Với tài liệu production, nên khai báo `nav` tường minh để:
+For production documentation, declare `nav` explicitly to:
 
-- Đặt trang quan trọng lên đầu.
-- Nhóm nội dung theo công việc của developer.
-- Giữ thứ tự ổn định khi thêm file.
-- Kiểm soát trang nào xuất hiện trong menu.
-- Giúp reviewer nhận biết thay đổi điều hướng trong pull request.
+- Place important pages at the top.
+- Group content by developer workflow.
+- Keep ordering stable as files are added.
+- Control which pages appear in the menu.
+- Help reviewers spot navigation changes in pull requests.
 
-### 5.1. Trang không nằm trong nav
+### 5.1. Pages not in nav
 
-Một file Markdown có thể tồn tại trong `docs/` nhưng không xuất hiện trong menu. Ví dụ trang glossary hoặc tài liệu chỉ được mở qua liên kết.
+A Markdown file may exist in `docs/` without appearing in the menu. For example, a glossary page or a document only opened via direct links.
 
-MkDocs có thể cảnh báo các file không được đưa vào `nav`. Tùy phiên bản MkDocs, có thể khai báo `not_in_nav` cho những file được chủ ý giữ ngoài menu. Kiểm tra phiên bản engine trước khi dùng tùy chọn này; không bỏ qua cảnh báo nếu thực ra file đã bị quên khỏi navigation.
+MkDocs may warn about files omitted from `nav`. Depending on the MkDocs version, `not_in_nav` can be declared for files intentionally kept out of the menu. Check the engine version before using this option; do not suppress warnings if a file was actually forgotten from navigation.
 
-Nếu trang không cần được build hoặc publish, hãy dùng cơ chế exclude phù hợp thay vì chỉ bỏ nó khỏi menu. Ẩn một trang khỏi nav không đồng nghĩa với việc bảo vệ nội dung bằng authorization.
+If a page should not be built or published, use an appropriate exclude mechanism rather than merely omitting it from the menu. Hiding a page from nav is not equivalent to protecting content with authorization.
 
-## 6. Liên kết giữa các trang Markdown
+## 6. Linking between Markdown pages
 
-MkDocs hỗ trợ liên kết Markdown thông thường. Hãy dùng đường dẫn tương đối từ file đang viết tới file đích.
+MkDocs supports standard Markdown links. Use relative paths from the file being written to the target file.
 
-Ví dụ từ `docs/index.md` tới trang bắt đầu:
+Example from `docs/index.md` to a getting-started page:
 
 ~~~markdown
-Xem hướng dẫn [chạy service trên máy local](getting-started/local-development.md).
+See the guide on [running the service locally](getting-started/local-development.md).
 ~~~
 
-Từ `docs/getting-started/local-development.md` tới trang kiến trúc:
+From `docs/getting-started/local-development.md` to the architecture page:
 
 ~~~markdown
-Tham khảo [tổng quan kiến trúc](../architecture/index.md).
+Refer to the [architecture overview](../architecture/index.md).
 ~~~
 
-Quy tắc:
+Rules:
 
-- Link tới trang khác dùng đường dẫn tương đối từ file Markdown hiện tại.
-- Link tới heading có thể thêm fragment, ví dụ `../architecture/index.md#system-context`.
-- Kiểm tra chính tả, chữ hoa/thường và phần mở rộng `.md`.
-- Không dùng đường dẫn tuyệt đối bắt đầu bằng `/` nếu chưa bật và kiểm tra cấu hình absolute links tương ứng.
-- Không trỏ link nội bộ tới HTML build output trong `site/`.
+- Links to other pages use relative paths from the current Markdown file.
+- Links to headings can include a fragment, e.g. `../architecture/index.md#system-context`.
+- Check spelling, casing, and the `.md` extension.
+- Do not use absolute paths starting with `/` unless the corresponding absolute links configuration has been enabled and verified.
+- Do not point internal links to built HTML output in `site/`.
 
-MkDocs chuyển link tới Markdown thành link HTML phù hợp với cấu trúc site khi build. Link tuyệt đối không được tự điều chỉnh trong nhiều cấu hình và có thể chạy ở máy local nhưng hỏng khi publish. Đường dẫn tương đối là lựa chọn dễ di chuyển giữa local preview, Backstage và storage.
+MkDocs converts links to Markdown files into HTML links matching the site structure during build. Absolute links are not rewritten automatically in many setups and may work locally yet break when published. Relative paths are the most portable option across local preview, Backstage, and storage.
 
-## 7. Tổ chức Markdown để người đọc dễ tìm thông tin
+## 7. Organizing Markdown so readers find information easily
 
-Một trang nên giải quyết một mục tiêu cụ thể. Ví dụ:
+Each page should address a specific goal. For example:
 
-- `getting-started/local-development.md`: cài công cụ, cấu hình môi trường và chạy service.
-- `architecture/data-flow.md`: mô tả luồng request và dependency.
-- `operations/deployment.md`: quy trình release và triển khai.
-- `operations/runbook.md`: triệu chứng, chẩn đoán và phục hồi.
-- `reference/environment-variables.md`: bảng biến môi trường.
+- `getting-started/local-development.md`: install tools, configure environment, and run the service.
+- `architecture/data-flow.md`: describe request flow and dependencies.
+- `operations/deployment.md`: release and deployment process.
+- `operations/runbook.md`: symptoms, diagnosis, and recovery.
+- `reference/environment-variables.md`: environment variables table.
 
-Mẫu bố cục cho một trang hướng dẫn:
+Layout template for a guide page:
 
 ~~~markdown
-# Chạy Payments API trên máy local
+# Running Payments API Locally
 
-## Mục tiêu
+## Objective
 
-Sau hướng dẫn này, developer có thể chạy service và gọi health endpoint.
+After this guide, developers can run the service and call the health endpoint.
 
-## Điều kiện cần
+## Prerequisites
 
-- JDK theo phiên bản dự án.
-- Quyền truy cập package registry.
-- Cấu hình môi trường local.
+- JDK matching the project version.
+- Package registry access.
+- Local environment configuration.
 
-## Các bước
+## Steps
 
-1. Lấy source code.
-2. Tạo file cấu hình local.
-3. Khởi động service.
-4. Kiểm tra health endpoint.
+1. Clone the source code.
+2. Create the local configuration file.
+3. Start the service.
+4. Check the health endpoint.
 
-## Xác minh
+## Verification
 
-Gọi health endpoint và xác nhận trạng thái service là UP.
+Call the health endpoint and confirm the service status is UP.
 
-## Xử lý lỗi
+## Troubleshooting
 
-| Triệu chứng | Cách kiểm tra |
+| Symptom | How to check |
 | --- | --- |
-| Không kết nối database | Kiểm tra URL và credential local |
-| Thiếu dependency | Kiểm tra quyền package registry |
+| Cannot connect to database | Check local URL and credentials |
+| Missing dependency | Check package registry permissions |
 ~~~
 
-Một số quy ước biên soạn:
+Authoring conventions:
 
-- Mỗi trang có một tiêu đề cấp một rõ ràng.
-- Heading cấp hai và cấp ba theo thứ bậc; không nhảy cấp chỉ để thay đổi kích thước chữ.
-- Dùng code fence và chỉ định ngôn ngữ để tô màu cú pháp.
-- Giải thích kết quả mong đợi sau lệnh quan trọng.
-- Dùng bảng cho tham số, biến môi trường và ma trận lỗi.
-- Đặt cảnh báo trước thao tác có thể gây mất dữ liệu hoặc ảnh hưởng production.
-- Tách hướng dẫn dài thành các trang nhỏ và liên kết chúng qua `nav`.
+- Each page has one clear level-1 heading.
+- Level-2 and level-3 headings follow hierarchy; do not skip levels just to change font size.
+- Use fenced code blocks and specify the language for syntax highlighting.
+- Explain expected output after important commands.
+- Use tables for parameters, environment variables, and error matrices.
+- Place warnings before operations that can cause data loss or impact production.
+- Split long guides into smaller pages and connect them through `nav`.
 
-## 8. Dùng admonition, tab và code block
+## 8. Using admonitions, tabs, and code blocks
 
-`techdocs-core` cung cấp các tính năng Markdown thường dùng cho tài liệu kỹ thuật. Admonition giúp làm nổi bật ghi chú, cảnh báo hoặc thông tin quan trọng:
+`techdocs-core` provides common Markdown features for technical documentation. Admonitions highlight notes, warnings, or important information:
 
 ~~~markdown
-!!! note "Ghi chú"
-    Chạy service bằng cấu hình local trước khi kết nối môi trường dùng chung.
+!!! note "Note"
+    Run the service with local configuration before connecting to shared environments.
 
-!!! warning "Cẩn thận"
-    Không commit file chứa password hoặc API token.
+!!! warning "Caution"
+    Do not commit files containing passwords or API tokens.
 
-!!! tip "Mẹo"
-    Dùng profile local để tách cấu hình phát triển khỏi production.
+!!! tip "Tip"
+    Use the local profile to separate development configuration from production.
 ~~~
 
-Có thể dùng details để tạo phần nội dung mở rộng:
+You can use details for expandable sections:
 
 ~~~markdown
-??? info "Giải thích thêm"
-    Phần này mô tả vì sao service cần một dependency cụ thể.
+??? info "Additional explanation"
+    This section explains why the service requires a specific dependency.
 ~~~
 
-Code block nên chỉ rõ ngôn ngữ:
+Code blocks should specify the language:
 
 ~~~bash
 ./gradlew bootRun
 ~~~
 
-Các tính năng tabs hoặc superfences phụ thuộc Markdown extension và cấu hình engine. Trước khi sử dụng cú pháp không phổ biến, kiểm tra `techdocs-core`, phiên bản build image và extension được TechDocs cho phép.
+Features like tabs or superfences depend on Markdown extensions and engine configuration. Before using uncommon syntax, verify `techdocs-core`, the build image version, and extensions allowed by TechDocs.
 
-## 9. Lưu hình ảnh và tài nguyên tĩnh
+## 9. Storing images and static assets
 
-Nên lưu hình ảnh trong repository để tài liệu có thể build lặp lại mà không phụ thuộc vào một URL bên ngoài. Ví dụ:
+Store images in the repository so documentation builds reproducibly without depending on external URLs. For example:
 
 ~~~text
 docs/
@@ -371,61 +371,61 @@ docs/
         └── local-setup.webp
 ~~~
 
-Dùng cú pháp Markdown:
+Use Markdown syntax:
 
 ~~~markdown
-![Sơ đồ context của Payments API](../assets/images/system-context.svg)
+![Context diagram of Payments API](../assets/images/system-context.svg)
 ~~~
 
-Đường dẫn ảnh được tính từ file Markdown chứa tham chiếu. Vì `data-flow.md` nằm trong `docs/architecture/`, đường dẫn `../assets/images/system-context.svg` đi lên một cấp rồi vào `assets/images/`.
+Image paths are resolved from the Markdown file containing the reference. Since `data-flow.md` is in `docs/architecture/`, `../assets/images/system-context.svg` goes up one level then into `assets/images/`.
 
-Bảng gợi ý chọn định dạng:
+Format selection guide:
 
-| Định dạng | Trường hợp phù hợp |
+| Format | Suitable use case |
 | --- | --- |
-| SVG | Sơ đồ vector, icon và hình minh họa cần phóng to |
-| PNG | Screenshot giao diện, terminal hoặc ảnh cần giữ nét |
-| JPEG | Ảnh chụp có nhiều màu và không cần nền trong suốt |
-| WebP | Ảnh raster cần giảm dung lượng khi pipeline và trình duyệt hỗ trợ |
+| SVG | Vector diagrams, icons, and illustrations needing scaling |
+| PNG | UI screenshots, terminal output, or images requiring sharp edges |
+| JPEG | Photos with many colors that do not need transparency |
+| WebP | Raster images needing smaller size when pipeline and browsers support it |
 
-### 9.1. Viết alt text và tối ưu ảnh
+### 9.1. Writing alt text and optimizing images
 
-Alt text mô tả ý nghĩa của ảnh cho người dùng dùng screen reader và cho trường hợp ảnh không tải được.
+Alt text describes the image's meaning for screen reader users and when the image fails to load.
 
-Tốt:
+Good:
 
 ~~~markdown
-![Luồng request từ API Gateway qua Payments API tới database](../assets/images/payment-request-flow.svg)
+![Request flow from API Gateway through Payments API to database](../assets/images/payment-request-flow.svg)
 ~~~
 
-Chưa tốt:
+Not good:
 
 ~~~markdown
 ![image1](../assets/images/image1.png)
 ~~~
 
-Trước khi commit ảnh:
+Before committing images:
 
-- Cắt bỏ phần giao diện không liên quan.
-- Che token, email cá nhân, dữ liệu khách hàng và thông tin production nhạy cảm.
-- Giảm kích thước file và độ phân giải nếu ảnh quá lớn.
-- Dùng tên file mô tả nội dung.
-- Kiểm tra ảnh có được Git theo dõi và có trong source archive mà TechDocs tải về.
-- Ghi nhận nguồn và giấy phép nếu ảnh không do nhóm tự tạo.
+- Crop out unrelated UI areas.
+- Redact tokens, personal emails, customer data, and sensitive production details.
+- Reduce file size and resolution if the image is too large.
+- Use descriptive filenames.
+- Verify the image is tracked by Git and included in the source archive downloaded by TechDocs.
+- Credit source and license if the image was not created by the team.
 
-Không dựa vào ảnh đặt trên máy cá nhân hoặc URL yêu cầu đăng nhập. Khi TechDocs build trên CI hoặc backend, tài nguyên đó có thể không truy cập được.
+Do not rely on images stored on a personal machine or URLs requiring login. When TechDocs builds in CI or on the backend, those assets may be inaccessible.
 
-### 9.2. Ảnh trong monorepo và thư mục con
+### 9.2. Images in monorepos and subdirectories
 
-Nếu mỗi entity có tài liệu riêng trong monorepo, giữ ảnh trong cùng cây nguồn của entity. Không tham chiếu ảnh bằng đường dẫn trỏ ra ngoài thư mục source được TechDocs tải về.
+If each entity has its own documentation in a monorepo, keep images inside the same source tree of that entity. Do not reference images via paths pointing outside the source directory downloaded by TechDocs.
 
-TechDocs yêu cầu symbolic link trong source tree phải resolve bên trong cây đó. Điều này cũng áp dụng ngoài `docs_dir`, vì extension của MkDocs có thể đọc file từ nơi khác trong repository. Dùng file thật trong source tree thay cho symlink trỏ ra ngoài.
+TechDocs requires symbolic links in the source tree to resolve inside that tree. This also applies outside `docs_dir`, because MkDocs extensions can read files from elsewhere in the repository. Use real files inside the source tree instead of symlinks pointing outside.
 
-## 10. Sơ đồ kiến trúc và Mermaid, PlantUML
+## 10. Architecture diagrams and Mermaid, PlantUML
 
-Sơ đồ giúp người đọc hiểu dependency, luồng dữ liệu và quy trình triển khai. Có thể lưu sơ đồ đã render dưới dạng SVG/PNG hoặc lưu mã nguồn diagram để dễ review.
+Diagrams help readers understand dependencies, data flows, and deployment workflows. You can store pre-rendered SVG/PNG diagrams or diagram source code for easier review.
 
-Ví dụ Mermaid:
+Mermaid example:
 
 ~~~mermaid
 flowchart LR
@@ -439,29 +439,29 @@ flowchart LR
   Service --> Database
 ~~~
 
-Không nên giả định mọi code fence `mermaid` đều được render tự động trong TechDocs. Các cách triển khai phổ biến gồm:
+Do not assume every `mermaid` code fence is automatically rendered in TechDocs. Common setups include:
 
-- Dùng TechDocs Addon Mermaid để render trong trình duyệt.
-- Dùng Kroki để render sơ đồ trong quá trình build.
-- Dùng `markdown-inline-mermaid` cùng Mermaid CLI trong custom build image.
+- Using the Mermaid TechDocs Addon to render in the browser.
+- Using Kroki to render diagrams at build time.
+- Using `markdown-inline-mermaid` with Mermaid CLI in a custom build image.
 
-`markdown-inline-mermaid` không thuộc danh sách extension mặc định được TechDocs cho phép. Nếu sử dụng, phải cài extension và dependency cần thiết trong build image, khai báo extension trong `mkdocs.yml` và cho phép rõ ràng qua cấu hình `dangerouslyAllowAdditionalExtensions` hoặc tùy chọn CLI tương ứng.
+`markdown-inline-mermaid` is not in the default TechDocs-allowed extension list. If used, you must install the extension and required dependencies in the build image, declare the extension in `mkdocs.yml`, and explicitly allow it via `dangerouslyAllowAdditionalExtensions` or the corresponding CLI option.
 
-PlantUML có hướng dẫn hỗ trợ trong TechDocs. Sơ đồ có thể nhúng trực tiếp trong Markdown hoặc tham chiếu file `.puml`/`.pu`. Khi dùng `!include`, bảo đảm file được tham chiếu nằm trong source tree được tải về và build image có đủ dependency.
+PlantUML has support guides in TechDocs. Diagrams can be embedded directly in Markdown or referenced from `.puml`/`.pu` files. When using `!include`, ensure referenced files reside inside the downloaded source tree and the build image has the necessary dependencies.
 
-### 10.1. Chọn cách lưu sơ đồ
+### 10.1. Choosing how to store diagrams
 
-| Cách lưu | Ưu điểm | Điểm cần kiểm tra |
+| Storage approach | Advantages | Things to check |
 | --- | --- | --- |
-| SVG/PNG đã render | Dễ hiển thị, ít phụ thuộc plugin lúc build | Khó review thay đổi nếu chỉ commit ảnh |
-| Mermaid/PlantUML source | Diff trong Git rõ, dễ cập nhật | Cần engine/addon và cấu hình phù hợp |
-| Kroki service | Hỗ trợ nhiều ngôn ngữ sơ đồ | Phải quản lý endpoint và dữ liệu gửi ra ngoài |
+| Pre-rendered SVG/PNG | Easy to display, minimal plugin dependency at build time | Hard to review changes if only committing images |
+| Mermaid/PlantUML source | Clear Git diffs, easy to update | Requires matching engine/addon and configuration |
+| Kroki service | Supports many diagram languages | Must manage endpoint and outbound data sent to it |
 
-Nếu sơ đồ chứa thông tin nhạy cảm như topology mạng nội bộ, endpoint, tên cluster hoặc luồng bảo mật, không gửi nội dung tới dịch vụ render công khai. Dùng renderer được tổ chức kiểm soát hoặc commit ảnh đã render theo quy trình phù hợp.
+If diagrams contain sensitive details such as internal network topology, endpoints, cluster names, or security flows, do not send content to a public rendering service. Use an organization-controlled renderer or commit pre-rendered images under an appropriate workflow.
 
-## 11. CSS, theme và tài nguyên giao diện
+## 11. CSS, themes, and UI assets
 
-MkDocs cho phép thêm CSS hoặc JavaScript qua cấu hình. Ví dụ:
+MkDocs allows adding CSS or JavaScript via configuration. For example:
 
 ~~~yaml
 extra_css:
@@ -471,7 +471,7 @@ extra_javascript:
   - assets/javascripts/extra.js
 ~~~
 
-Với `docs_dir: docs`, các file trên tương ứng:
+With `docs_dir: docs`, these files correspond to:
 
 ~~~text
 docs/
@@ -482,107 +482,107 @@ docs/
         └── extra.js
 ~~~
 
-Không thêm JavaScript chỉ để trang trí nếu CSS hoặc Markdown chuẩn đã đáp ứng nhu cầu. JavaScript chạy trong trang tài liệu làm tăng bề mặt bảo mật và có thể bị giới hạn bởi sanitizer hoặc frontend của TechDocs.
+Do not add JavaScript purely for styling if standard CSS or Markdown meets the need. JavaScript executing in documentation pages increases the security surface and may be restricted by the TechDocs sanitizer or frontend.
 
-TechDocs có frontend và theme riêng. Không giả định có thể thay toàn bộ theme Material như một site MkDocs độc lập; kiểm tra các tùy chọn theme được TechDocs hỗ trợ và giao diện kết quả sau khi build. Nếu CSS không có hiệu lực, xem đường dẫn tương đối, log build và giới hạn sanitization trước khi thêm workaround.
+TechDocs has its own frontend and theme. Do not assume you can replace the entire Material theme like a standalone MkDocs site; check theme options supported by TechDocs and the resulting UI after build. If CSS does not take effect, check relative paths, build logs, and sanitization limits before adding workarounds.
 
-## 12. Plugin và Markdown extension trong môi trường TechDocs
+## 12. Plugins and Markdown extensions in the TechDocs environment
 
-MkDocs có hệ sinh thái plugin rộng, nhưng TechDocs không tự động cho phép mọi plugin được khai báo trong `mkdocs.yml`.
+MkDocs has a broad plugin ecosystem, but TechDocs does not automatically permit every plugin declared in `mkdocs.yml`.
 
-Mặc định, TechDocs cho phép một tập plugin giới hạn, bao gồm `techdocs-core`, `search`, `material/search`, `redirects`, `group` và `material/group`. Plugin khác có thể bị loại bỏ và tạo warning khi build.
+By default, TechDocs allows a restricted set of plugins, including `techdocs-core`, `search`, `material/search`, `redirects`, `group`, and `material/group`. Other plugins may be stripped and generate warnings during build.
 
-Nếu thật sự cần plugin bổ sung, cấu hình allowlist ở `app-config.yaml`:
+If additional plugins are truly necessary, configure the allowlist in `app-config.yaml`:
 
 ~~~yaml
 techdocs:
   generator:
     mkdocs:
       dangerouslyAllowAdditionalPlugins:
-        - plugin-da-duoc-audit
+        - audited-plugin
 ~~~
 
-Tương tự, extension Markdown ngoài nhóm mặc định có thể cần `dangerouslyAllowAdditionalExtensions`.
+Similarly, Markdown extensions outside the default set may require `dangerouslyAllowAdditionalExtensions`.
 
-Chỉ cho phép plugin/extension đã được kiểm tra. Plugin MkDocs chạy trong quá trình build và có thể thực hiện request mạng hoặc thực thi code; không nên cho phép mọi plugin chỉ để làm một hiệu ứng hiển thị. Nếu cần plugin, hãy:
+Only allow plugins/extensions that have been audited. MkDocs plugins run during the build process and can make network requests or execute code; do not allow arbitrary plugins just for a visual effect. When a plugin is needed:
 
-1. Xác định chức năng thực sự cần.
-2. Kiểm tra nguồn, phiên bản và dependency.
-3. Đánh giá hành vi mạng và quyền filesystem.
-4. Đưa plugin vào build image có version được pin.
-5. Cho phép đúng tên plugin/extension trong cấu hình.
-6. Kiểm tra kết quả build và warning.
+1. Identify the actual capability required.
+2. Verify source, version, and dependencies.
+3. Evaluate network behavior and filesystem permissions.
+4. Put the plugin into a version-pinned build image.
+5. Allow the exact plugin/extension name in configuration.
+6. Inspect build output and warnings.
 
-## 13. Kiểm tra điều hướng, liên kết và tài nguyên trước khi publish
+## 13. Checking navigation, links, and assets before publishing
 
-Một site có thể build thành công nhưng vẫn có link hỏng hoặc ảnh thiếu. Hãy kiểm tra cả cấu trúc và nội dung.
+A site can build successfully while still having broken links or missing images. Validate both structure and content.
 
-Checklist review:
+Review checklist:
 
-- `mkdocs.yml` nằm trong thư mục mà `techdocs-ref` trỏ tới.
-- `docs_dir` trỏ tới thư mục có `index.md`.
-- Mọi đường dẫn trong `nav` tồn tại và tính từ `docs_dir`.
-- Trang cần đọc được đã được thêm vào nav hoặc có link nội bộ rõ ràng.
-- Link Markdown tính từ vị trí file nguồn.
-- Anchor trong link tồn tại và khớp heading.
-- Ảnh có mặt trong Git và đường dẫn tương đối đúng.
-- Tên file và path có cùng chữ hoa/thường.
-- Không có symlink trỏ ra ngoài source tree.
-- Không có secret hoặc dữ liệu production trong screenshot.
-- Plugin và extension đều nằm trong allowlist.
-- Warning về page không được đưa vào nav hoặc link không tồn tại đã được xử lý.
+- `mkdocs.yml` is in the directory pointed to by `techdocs-ref`.
+- `docs_dir` points to a directory containing `index.md`.
+- Every path in `nav` exists and is relative to `docs_dir`.
+- Pages meant to be read are added to nav or have clear internal links.
+- Markdown links are relative to the source file's location.
+- Anchors in links exist and match headings.
+- Images exist in Git and use valid relative paths.
+- Filenames and paths have matching case.
+- No symlinks point outside the source tree.
+- No secrets or production data appear in screenshots.
+- Plugins and extensions are in the allowlist.
+- Warnings about pages omitted from nav or non-existent links are resolved.
 
-MkDocs có các mức validation cho navigation và links; ở phiên bản hỗ trợ, có thể cấu hình warning cho link không tồn tại, anchor sai hoặc file bị bỏ khỏi nav. Dùng chế độ strict trong quá trình kiểm tra nếu build image hỗ trợ, để warning quan trọng làm pipeline thất bại.
+MkDocs has validation levels for navigation and links; in supported versions, you can configure warnings for missing links, invalid anchors, or files omitted from nav. Use strict mode during checks if the build image supports it, so important warnings fail the pipeline.
 
-## 14. Preview và build tài liệu TechDocs
+## 14. Previewing and building TechDocs documentation
 
-Nên preview tài liệu trước khi merge. TechDocs CLI có thể chạy server xem trước và tự reload khi nội dung thay đổi:
+Preview documentation before merging. TechDocs CLI can run a preview server that automatically reloads when content changes:
 
 ~~~bash
 npx @techdocs/cli serve
 ~~~
 
-Chạy lệnh trong thư mục chứa `mkdocs.yml` của entity. Kiểm tra:
+Run the command in the entity's directory containing `mkdocs.yml`. Check:
 
-- Trang chủ hiển thị đúng.
-- Navigation đúng thứ tự và cấp lồng nhau.
-- Link nội bộ chuyển tới trang đúng.
-- Ảnh và sơ đồ được render.
-- Code block, admonition và bảng hiển thị đúng.
-- Không có lỗi hoặc warning đáng chú ý trong build output.
+- Home page displays properly.
+- Navigation has the right order and nesting levels.
+- Internal links navigate to the right pages.
+- Images and diagrams render.
+- Code blocks, admonitions, and tables render properly.
+- No notable errors or warnings appear in build output.
 
-Có thể dùng lệnh generate của TechDocs CLI để kiểm tra build artifact theo môi trường đã cài đặt:
+You can use the TechDocs CLI generate command to verify the build artifact in the installed environment:
 
 ~~~bash
 npx @techdocs/cli generate
 ~~~
 
-Khi cần so sánh với kết quả trên Backstage, kiểm tra cả TechDocs backend, generator image, publisher và annotation của entity. Preview thành công bằng một môi trường local không bảo đảm build production có cùng plugin hoặc extension; nên giữ phiên bản build image và dependencies đồng nhất.
+When comparing with results on Backstage, check the TechDocs backend, generator image, publisher, and entity annotation as well. A successful preview in a local environment does not guarantee the production build has the same plugins or extensions; keep build image versions and dependencies consistent.
 
-## 15. Những lỗi thường gặp
+## 15. Common issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| TechDocs không tìm thấy cấu hình | `techdocs-ref` trỏ sai thư mục | Kiểm tra `dir:` hoặc `url:` và vị trí `mkdocs.yml` |
-| Không tìm thấy trang chủ | Thiếu `docs/index.md` hoặc `docs_dir` sai | Tạo index và kiểm tra `docs_dir` |
-| Menu không theo thứ tự mong muốn | Không khai báo `nav` | Khai báo navigation tường minh |
-| MkDocs báo file không có trong nav | Có Markdown mới nhưng chưa thêm nav | Thêm trang hoặc khai báo chủ ý ngoài nav |
-| Link nội bộ mở sai | Dùng path tuyệt đối hoặc tính sai relative path | Dùng link tương đối từ file nguồn |
-| Ảnh không hiển thị | Sai path, khác chữ hoa/thường hoặc file chưa commit | Kiểm tra path từ Markdown và Git status |
-| Sơ đồ Mermaid hiện nguyên code | Chưa cài addon/extension hoặc chưa được allow | Cấu hình cách render Mermaid và build image |
-| Plugin không hoạt động | Plugin bị TechDocs loại khỏi allowlist | Audit rồi cho phép đúng plugin |
-| Extension Markdown không chạy | Extension chưa được cài hoặc bị lọc | Kiểm tra build image và allowlist extension |
-| CSS không áp dụng | `extra_css` sai path hoặc file không nằm trong `docs_dir` | Kiểm tra đường dẫn tương đối và build output |
-| Build lỗi do symlink | Link trỏ ra ngoài source tree | Thay bằng file trong source tree |
-| Build local khác production | Khác phiên bản MkDocs, plugin hoặc image | Đồng bộ generator và kiểm tra config thực tế |
+| TechDocs cannot find configuration | `techdocs-ref` points to wrong directory | Check `dir:` or `url:` and `mkdocs.yml` location |
+| Home page not found | Missing `docs/index.md` or wrong `docs_dir` | Create index and check `docs_dir` |
+| Menu not in expected order | `nav` not declared | Declare navigation explicitly |
+| MkDocs warns file not in nav | New Markdown file not added to nav | Add page or declare intentionally omitted from nav |
+| Internal link opens wrong target | Absolute path used or relative path miscalculated | Use relative links from the source file |
+| Image does not display | Wrong path, case mismatch, or file not committed | Check path from Markdown and Git status |
+| Mermaid diagram shows raw code | Addon/extension not installed or not allowed | Configure Mermaid rendering method and build image |
+| Plugin does not work | Plugin stripped by TechDocs allowlist | Audit and allow the exact plugin |
+| Markdown extension does not run | Extension not installed or filtered out | Check build image and extension allowlist |
+| CSS does not apply | Wrong `extra_css` path or file not inside `docs_dir` | Check relative path and build output |
+| Build fails due to symlink | Link points outside source tree | Replace with a file inside the source tree |
+| Local build differs from production | Different MkDocs, plugin, or image versions | Align generator and verify actual configuration |
 
-## 16. Bài thực hành: tạo bộ tài liệu Payments API có điều hướng và hình ảnh
+## 16. Hands-on lab: create Payments API docs with navigation and images
 
-### Mục tiêu
+### Objective
 
-Tạo bộ TechDocs cho component Payments API, gồm trang bắt đầu, kiến trúc, vận hành, hình ảnh và navigation nhiều cấp.
+Create a TechDocs set for the Payments API component, including getting started, architecture, operations, images, and multi-level navigation.
 
-### Bước 1 — Tạo cấu trúc
+### Step 1 — Create structure
 
 ~~~text
 payments-api/
@@ -603,9 +603,9 @@ payments-api/
             └── payment-flow.svg
 ~~~
 
-### Bước 2 — Cấu hình annotation
+### Step 2 — Configure annotation
 
-Trong `catalog-info.yaml`, khai báo:
+In `catalog-info.yaml`, declare:
 
 ~~~yaml
 metadata:
@@ -613,24 +613,24 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ~~~
 
-### Bước 3 — Viết mkdocs.yml
+### Step 3 — Write mkdocs.yml
 
 ~~~yaml
 site_name: Payments API
-site_description: Tài liệu phát triển và vận hành Payments API
+site_description: Development and operations documentation for Payments API
 
 docs_dir: docs
 site_dir: site
 
 nav:
   - Home: index.md
-  - Bắt đầu:
-      - Tổng quan: getting-started/index.md
-      - Chạy local: getting-started/local-development.md
-  - Kiến trúc:
-      - Tổng quan: architecture/index.md
+  - Getting Started:
+      - Overview: getting-started/index.md
+      - Local setup: getting-started/local-development.md
+  - Architecture:
+      - Overview: architecture/index.md
       - Data flow: architecture/data-flow.md
-  - Vận hành:
+  - Operations:
       - Runbook: operations/runbook.md
 
 plugins:
@@ -642,96 +642,96 @@ markdown_extensions:
   - pymdownx.superfences
 ~~~
 
-### Bước 4 — Viết trang chủ và liên kết
+### Step 4 — Write home page and links
 
-Trong `docs/index.md`:
+In `docs/index.md`:
 
 ~~~markdown
 # Payments API
 
-Tài liệu dành cho developer và đội vận hành Payments API.
+Documentation for developers and the operations team of Payments API.
 
-## Bắt đầu
+## Getting Started
 
-- [Tổng quan](getting-started/index.md)
-- [Chạy local](getting-started/local-development.md)
+- [Overview](getting-started/index.md)
+- [Local setup](getting-started/local-development.md)
 
-## Kiến trúc
+## Architecture
 
 - [Data flow](architecture/data-flow.md)
 
-## Vận hành
+## Operations
 
 - [Runbook](operations/runbook.md)
 ~~~
 
-### Bước 5 — Thêm hình ảnh
+### Step 5 — Add image
 
-Trong `docs/architecture/data-flow.md`:
+In `docs/architecture/data-flow.md`:
 
 ~~~markdown
-# Luồng xử lý thanh toán
+# Payment Processing Flow
 
-Sơ đồ mô tả luồng request từ gateway tới service và database.
+Diagram describing request flow from gateway to service and database.
 
-![Luồng xử lý thanh toán](../assets/images/payment-flow.svg)
+![Payment processing flow](../assets/images/payment-flow.svg)
 ~~~
 
-Kiểm tra `payment-flow.svg` được commit và không chứa thông tin nhạy cảm.
+Verify `payment-flow.svg` is committed and contains no sensitive information.
 
-### Bước 6 — Preview và xác minh
+### Step 6 — Preview and verify
 
-1. Chạy `npx @techdocs/cli serve` từ thư mục chứa `mkdocs.yml`.
-2. Mở trang chủ và đi qua từng mục nav.
-3. Mở trang data flow và xác minh ảnh.
-4. Thử sửa một link thành đường dẫn không tồn tại để xác nhận validation phát hiện lỗi.
-5. Chạy build trong môi trường gần với generator production.
-6. Commit nguồn Markdown, hình ảnh và `mkdocs.yml`; không commit thư mục `site/`.
-7. Merge thay đổi và kiểm tra TechDocs từ entity Payments API trong Backstage.
+1. Run `npx @techdocs/cli serve` from the directory containing `mkdocs.yml`.
+2. Open the home page and step through every nav item.
+3. Open the data flow page and verify the image.
+4. Try changing a link to a non-existent path to confirm validation catches the error.
+5. Run a build in an environment close to the production generator.
+6. Commit Markdown source, images, and `mkdocs.yml`; do not commit the `site/` directory.
+7. Merge changes and check TechDocs from the Payments API entity in Backstage.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 | --- | --- |
-| `techdocs-ref: dir:.` đúng vị trí | TechDocs tải được nguồn |
-| Có `docs/index.md` | Trang chủ được tạo |
-| `nav` trỏ tới file tồn tại | Menu hiển thị đúng |
-| Link Markdown tương đối hợp lệ | Điều hướng tới đúng trang |
-| Ảnh nằm trong source tree | Ảnh được hiển thị |
-| Link hoặc ảnh sai path | Build validation cảnh báo hoặc thất bại theo cấu hình |
-| Mermaid chưa có renderer | Code fence không được giả định tự render |
-| Plugin ngoài allowlist | Bị loại bỏ cho tới khi được audit và cho phép |
-| Symlink trỏ ra ngoài source tree | TechDocs từ chối source |
-| Build hoàn tất | Tài liệu xuất hiện ở TechDocs của entity |
+| `techdocs-ref: dir:.` in right place | TechDocs loads source |
+| `docs/index.md` exists | Home page is generated |
+| `nav` points to existing files | Menu displays properly |
+| Valid relative Markdown link | Navigates to the right page |
+| Image inside source tree | Image is displayed |
+| Link or image with wrong path | Build validation warns or fails per config |
+| Mermaid without renderer | Code fence is not assumed to auto-render |
+| Plugin outside allowlist | Stripped until audited and allowed |
+| Symlink pointing outside source tree | TechDocs rejects source |
+| Build completes | Documentation appears in entity's TechDocs |
 
-## 17. Checklist trước khi phát hành TechDocs
+## 17. Pre-release TechDocs checklist
 
-- [ ] `catalog-info.yaml` có `backstage.io/techdocs-ref` đúng vị trí.
-- [ ] `mkdocs.yml` nằm trong thư mục nguồn được annotation trỏ tới.
-- [ ] `site_name` được khai báo.
-- [ ] `docs_dir` trỏ đúng thư mục Markdown.
-- [ ] Có `docs/index.md` hoặc index tương ứng trong docs_dir.
-- [ ] `nav` có thứ tự và nhóm trang dễ hiểu.
-- [ ] Mọi đường dẫn trong `nav` tính từ docs_dir và tồn tại.
-- [ ] Link nội bộ dùng đường dẫn tương đối từ trang nguồn.
-- [ ] Heading và anchor được kiểm tra.
-- [ ] Ảnh được lưu trong repository, có alt text và path hợp lệ.
-- [ ] Ảnh đã được tối ưu và loại bỏ thông tin nhạy cảm.
-- [ ] Sơ đồ dùng renderer đã được cấu hình và kiểm tra.
-- [ ] Plugin và Markdown extension nằm trong allowlist đã audit.
-- [ ] `extra_css` và tài nguyên bổ sung có đường dẫn đúng.
-- [ ] Không commit HTML build output vào source.
-- [ ] Không có symlink trỏ ra ngoài source tree.
-- [ ] Preview và build không còn warning quan trọng.
-- [ ] Kết quả trên local/CI phù hợp với TechDocs generator production.
+- [ ] `catalog-info.yaml` has `backstage.io/techdocs-ref` in the right place.
+- [ ] `mkdocs.yml` is in the source directory pointed to by the annotation.
+- [ ] `site_name` is declared.
+- [ ] `docs_dir` points to the Markdown directory.
+- [ ] `docs/index.md` or corresponding index exists in docs_dir.
+- [ ] `nav` has a clear page order and grouping.
+- [ ] Every path in `nav` is relative to docs_dir and exists.
+- [ ] Internal links use relative paths from the source page.
+- [ ] Headings and anchors are verified.
+- [ ] Images are stored in the repository with alt text and valid paths.
+- [ ] Images are optimized and scrubbed of sensitive information.
+- [ ] Diagrams use a configured and verified renderer.
+- [ ] Plugins and Markdown extensions are in the audited allowlist.
+- [ ] `extra_css` and additional assets have valid paths.
+- [ ] No HTML build output is committed to source.
+- [ ] No symlinks point outside the source tree.
+- [ ] Preview and build have no critical warnings.
+- [ ] Local/CI results match the production TechDocs generator.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Creating and Publishing Documentation](https://backstage.io/docs/features/techdocs/creating-and-publishing/): cấu trúc `mkdocs.yml`, `docs/`, `index.md` và annotation `techdocs-ref`.
-- [Backstage — TechDocs How-To Guides](https://backstage.io/docs/features/techdocs/how-to-guides/): giá trị `dir:`/`url:`, cấu trúc source, PlantUML, Mermaid và plugin bổ sung.
-- [Backstage — TechDocs Configuration Options](https://backstage.io/docs/features/techdocs/configuration/): generator, plugin allowlist, Markdown extension và các tùy chọn MkDocs.
-- [Backstage — TechDocs CLI](https://backstage.io/docs/features/techdocs/cli/): preview và generate tài liệu.
-- [MkDocs — Configuration](https://www.mkdocs.org/user-guide/configuration/): `site_name`, `docs_dir`, `site_dir`, `nav`, CSS và validation.
-- [MkDocs — Writing Your Docs](https://www.mkdocs.org/user-guide/writing-your-docs/): tổ chức Markdown, navigation và internal links.
+- [Backstage — Creating and Publishing Documentation](https://backstage.io/docs/features/techdocs/creating-and-publishing/): structure of `mkdocs.yml`, `docs/`, `index.md`, and `techdocs-ref` annotation.
+- [Backstage — TechDocs How-To Guides](https://backstage.io/docs/features/techdocs/how-to-guides/): `dir:`/`url:` values, source structure, PlantUML, Mermaid, and additional plugins.
+- [Backstage — TechDocs Configuration Options](https://backstage.io/docs/features/techdocs/configuration/): generator, plugin allowlist, Markdown extensions, and MkDocs options.
+- [Backstage — TechDocs CLI](https://backstage.io/docs/features/techdocs/cli/): previewing and generating documentation.
+- [MkDocs — Configuration](https://www.mkdocs.org/user-guide/configuration/): `site_name`, `docs_dir`, `site_dir`, `nav`, CSS, and validation.
+- [MkDocs — Writing Your Docs](https://www.mkdocs.org/user-guide/writing-your-docs/): organizing Markdown, navigation, and internal links.
 
-> **Lưu ý phiên bản:** TechDocs sử dụng MkDocs và `techdocs-core` theo phiên bản generator image mà môi trường đang chạy. Một số tùy chọn validation, navigation và Markdown extension chỉ có ở phiên bản MkDocs mới hơn. Kiểm tra phiên bản trong build image và tài liệu tương ứng trước khi đưa cấu hình mới vào production.
+> **Version note:** TechDocs uses MkDocs and `techdocs-core` according to the generator image version running in your environment. Some validation, navigation, and Markdown extension options are only available in newer MkDocs versions. Check the version in your build image and corresponding documentation before rolling out new configurations to production.

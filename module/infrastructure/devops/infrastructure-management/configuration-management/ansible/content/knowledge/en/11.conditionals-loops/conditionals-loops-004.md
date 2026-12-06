@@ -1,19 +1,19 @@
-# Lặp qua list bằng `loop` và qua dictionary bằng `dict2items`
+# Looping Over Lists with `loop` and Dictionaries with `dict2items`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cú pháp `loop`, ý nghĩa biến `item` và cách Ansible thực thi một task với nhiều phần tử.
-- Viết vòng lặp qua **list** gồm chuỗi, số hoặc dictionary để xử lý nhiều tài nguyên bằng một task.
-- Dùng filter `ansible.builtin.dict2items` để chuyển **dictionary/mapping** thành list có trường `key` và `value`, từ đó lặp qua từng cặp khóa–giá trị.
-- Kết hợp `loop` với `when`, `loop_control.label`, `loop_control.loop_var` và `register` khi triển khai cấu hình thực tế.
-- Kiểm tra kiểu dữ liệu đầu vào, diễn giải các kết quả `ok`/`changed`/`skipped`/`failed` cho từng item và thiết kế task có tính hội tụ.
-- Chọn giữa vòng lặp Ansible và khả năng nhận list trực tiếp của module, đồng thời tránh lộ bí mật hoặc chạy nhầm máy.
+- Explain `loop` syntax, the meaning of the `item` variable, and how Ansible executes a task across multiple elements.
+- Write loops over **lists** of strings, numbers, or dictionaries to handle multiple resources in a single task.
+- Use the `ansible.builtin.dict2items` filter to convert a **dictionary/mapping** into a list with `key` and `value` fields, iterating over each key–value pair.
+- Combine `loop` with `when`, `loop_control.label`, `loop_control.loop_var`, and `register` in practical configuration deployments.
+- Validate input data types, interpret `ok`/`changed`/`skipped`/`failed` results per item, and design convergent tasks.
+- Choose between Ansible loops and module native list parameters, while avoiding secret exposure or targeting wrong machines.
 
-## 1. Vì sao cần vòng lặp trong playbook?
+## 1. Why Do Playbooks Need Loops?
 
-Giả sử nhóm vận hành phải bảo đảm ba thư mục cấu hình tồn tại trên mỗi máy Linux:
+Suppose the operations team must ensure three configuration directories exist on every Linux machine:
 
 ```text
 /etc/example-app
@@ -21,7 +21,7 @@ Giả sử nhóm vận hành phải bảo đảm ba thư mục cấu hình tồn
 /var/lib/example-app
 ```
 
-Viết ba task `ansible.builtin.file` có cấu trúc giống hệt nhau làm playbook dài và khó bảo trì. Ansible cho phép viết một task và lặp qua dữ liệu:
+Writing three identical `ansible.builtin.file` tasks makes the playbook long and hard to maintain. Ansible lets you write one task and iterate over data:
 
 ```yaml
 - name: Ensure application directories exist
@@ -35,7 +35,7 @@ Viết ba task `ansible.builtin.file` có cấu trúc giống hệt nhau làm pl
     - /var/lib/example-app
 ```
 
-Ansible xử lý task với từng phần tử của `loop`. Ở mỗi lượt, `item` nhận một giá trị tương ứng:
+Ansible processes the task for each element in `loop`. On each iteration, `item` receives the corresponding value:
 
 ```text
              loop: [path A, path B, path C]
@@ -46,22 +46,22 @@ Ansible xử lý task với từng phần tử của `loop`. Ở mỗi lượt, 
            |          |          |
            +----------+----------+
                       |
-               module file
+                file module
                       |
-             trạng thái từng item
+               per-item status
                       |
-              kết quả task tổng
+             overall task result
 ```
 
-**Quan trọng:** vòng lặp mô tả các phần tử được xử lý **trên mỗi host đã được chọn**, còn số host do `hosts` trong playbook và inventory quyết định. Nếu play chạy trên 20 host với 3 item, về mặt logic sẽ có tối đa 60 lượt xử lý item; kết nối, song song và kết quả thực tế tùy chiến lược thực thi.
+**Important:** A loop describes items processed **on each selected host**, whereas the host count is determined by `hosts` in the playbook and inventory. If a play runs on 20 hosts with 3 items, logically there are up to 60 item executions; connectivity, parallelism, and actual outcomes depend on the execution strategy.
 
-Bài thuộc chương *Điều kiện và vòng lặp* của module tự động hóa cấu hình bằng Ansible. Những ví dụ dưới đây kết hợp list, mapping, điều kiện Jinja2 và module để quản lý nhiều máy nhất quán; phần thực hành chạy trên `localhost` để không yêu cầu hạ tầng ngoài.
+This lesson belongs to the *Conditionals and Loops* chapter of the Ansible configuration automation module. The examples below combine lists, mappings, Jinja2 conditions, and modules to manage multiple machines consistently; the hands-on sections run on `localhost` so no external infrastructure is required.
 
-## 2. Hiểu đúng kiểu dữ liệu trước khi lặp
+## 2. Understand Data Types Before Looping
 
-Hai cấu trúc YAML xuất hiện thường xuyên:
+Two YAML structures appear frequently:
 
-**List (sequence)** có các phần tử theo thứ tự:
+**List (sequence)** has ordered elements:
 
 ```yaml
 packages:
@@ -70,7 +70,7 @@ packages:
   - rsync
 ```
 
-**Dictionary (mapping)** có các cặp khóa và giá trị:
+**Dictionary (mapping)** has key–value pairs:
 
 ```yaml
 service_ports:
@@ -79,7 +79,7 @@ service_ports:
   admin: 8443
 ```
 
-Một dạng thứ ba rất phổ biến là **list các dictionary**:
+A very common third form is a **list of dictionaries**:
 
 ```yaml
 accounts:
@@ -91,20 +91,20 @@ accounts:
     enabled: false
 ```
 
-| Dạng dữ liệu | Cách lặp thông dụng | Cách đọc từng phần tử |
+| Data Form | Common Loop Syntax | How to Read Each Item |
 | --- | --- | --- |
-| List chuỗi hoặc số | `loop: "{{ packages }}"` | `item` |
-| List dictionary | `loop: "{{ accounts }}"` | `item.name`, `item.shell`, `item.enabled` |
+| List of strings or numbers | `loop: "{{ packages }}"` | `item` |
+| List of dictionaries | `loop: "{{ accounts }}"` | `item.name`, `item.shell`, `item.enabled` |
 | Dictionary/mapping | `loop: "{{ service_ports | dict2items }}"` | `item.key`, `item.value` |
-| Mapping chứa cấu hình phức tạp | `loop: "{{ services | dict2items }}"` | `item.key`, `item.value.port` |
+| Mapping with nested config | `loop: "{{ services | dict2items }}"` | `item.key`, `item.value.port` |
 
-**Quy tắc:** `loop` mong đợi dữ liệu có thể xử lý như **một list**. Khi có mapping, hãy chuyển nó bằng `dict2items`. Không nên giả định `loop: "{{ service_ports }}"` sẽ tự tạo các cặp khóa–giá trị.
+**Rule:** `loop` expects data that can be handled as **a list**. When you have a mapping, convert it with `dict2items`. Do not assume `loop: "{{ service_ports }}"` will automatically produce key–value pairs.
 
-Phân biệt list và mapping ngay tại nguồn dữ liệu giúp playbook đơn giản hơn. Nếu bạn cần các cặp giá trị có tên thuộc tính cố định (chẳng hạn `name` và `shell`), list dictionary có thể phù hợp hơn mapping.
+Distinguishing lists from mappings at the data source simplifies playbooks. If you need entries with fixed attribute names (such as `name` and `shell`), a list of dictionaries can be cleaner than a mapping.
 
-## 3. Cú pháp cơ bản: lặp qua list bằng `loop`
+## 3. Basic Syntax: Looping Over a List with `loop`
 
-### 3.1. List viết trực tiếp trong task
+### 3.1. List Written Inline in the Task
 
 ```yaml
 ---
@@ -123,13 +123,13 @@ Phân biệt list và mapping ngay tại nguồn dữ liệu giúp playbook đơ
         - rsync
 ```
 
-Lưu thành `list-loop.yml` rồi chạy:
+Save as `list-loop.yml` and run:
 
 ```bash
 ansible-playbook -i 'localhost,' list-loop.yml
 ```
 
-Với `debug`, kết quả có thể tương tự:
+With `debug`, output will look similar to:
 
 ```text
 TASK [Print package names] *****************************************
@@ -144,9 +144,9 @@ ok: [localhost] => (item=rsync) => {
 }
 ```
 
-Lệnh này chỉ hiển thị thông tin; không cài các package kể trên. Dấu phẩy trong `'localhost,'` tạo inventory inline; `connection: local` không cần SSH.
+This command only displays information; it does not install those packages. The comma in `'localhost,'` creates an inline inventory; `connection: local` requires no SSH.
 
-### 3.2. Tách dữ liệu thành biến để tái sử dụng
+### 3.2. Extract Data into a Variable for Reuse
 
 ```yaml
 ---
@@ -168,13 +168,13 @@ Lệnh này chỉ hiển thị thông tin; không cài các package kể trên. 
       loop: "{{ package_names }}"
 ```
 
-Ở đây, `package_names` là **list**, còn `item` là phần tử hiện tại. Cấu trúc `"{{ package_names }}"` yêu cầu Ansible dùng giá trị biến làm đầu vào của `loop`. Thêm phần tử mới vào biến không cần sửa cấu trúc task.
+Here, `package_names` is the **list**, and `item` is the current element. `"{{ package_names }}"` tells Ansible to use the variable's value as the input to `loop`. Adding new elements to the variable does not require editing the task structure.
 
-Trong dự án thật, biến list có thể đến từ `group_vars`, `host_vars`, role defaults hoặc `vars_files`. Nên đặt dữ liệu chung ở cấp nhóm, ngoại lệ ở cấp host; kiểm tra nguồn và thứ tự ưu tiên biến nếu kết quả khác dự kiến.
+In real projects, list variables may come from `group_vars`, `host_vars`, role defaults, or `vars_files`. Put shared data at the group level and exceptions at the host level; check variable sources and precedence if results differ from expectations.
 
-### 3.3. Lặp qua list các dictionary
+### 3.3. Looping Over a List of Dictionaries
 
-Khi mỗi phần tử có nhiều thuộc tính, dùng list dictionary:
+When each item has multiple attributes, use a list of dictionaries:
 
 ```yaml
 vars:
@@ -196,9 +196,9 @@ tasks:
     loop: "{{ accounts }}"
 ```
 
-Mỗi `item` lúc này là một dictionary, nên có thể truy cập `item.name` hoặc `item['name']`. Với dữ liệu đầu vào không đáng tin cậy, hãy kiểm tra khóa bắt buộc trước khi truy cập để tránh lỗi undefined.
+Each `item` is now a dictionary, so you can access `item.name` or `item['name']`. With untrusted input data, validate required keys before accessing them to avoid undefined errors.
 
-Ví dụ thực tế sử dụng module quản lý người dùng trên Linux:
+Practical example using the Linux user management module:
 
 ```yaml
 - name: Ensure enabled accounts are present
@@ -211,13 +211,13 @@ Ví dụ thực tế sử dụng module quản lý người dùng trên Linux:
   become: true
 ```
 
-Đoạn này **chỉ minh họa**: nó sẽ thay đổi tài khoản trên host thật nếu được chạy. Cần kiểm tra trước dữ liệu `accounts`, quyền `sudo`, chính sách hệ điều hành và phạm vi host. Đặc biệt, `item.enabled` phải là Boolean thật; chuỗi `"false"` có thể dẫn đến điều kiện không như mong đợi.
+This snippet is **illustrative only**: it will modify user accounts on real hosts if executed. Verify `accounts` data, `sudo` privileges, OS policies, and host scope beforehand. In particular, `item.enabled` must be a true Boolean; the string `"false"` can lead to unexpected condition evaluation.
 
-## 4. Lặp qua dictionary bằng `dict2items`
+## 4. Looping Over a Dictionary with `dict2items`
 
-### 4.1. Vì sao dictionary cần chuyển đổi?
+### 4.1. Why Does a Dictionary Need Conversion?
 
-Xét mapping:
+Consider the mapping:
 
 ```yaml
 service_ports:
@@ -226,7 +226,7 @@ service_ports:
   admin: 8443
 ```
 
-Người viết playbook muốn lấy cả **tên dịch vụ** lẫn **cổng dịch vụ** cho mỗi lượt lặp. Filter `ansible.builtin.dict2items` biến mapping thành list gồm các object có hai trường mặc định `key` và `value`.
+The playbook author wants both the **service name** and the **service port** on each iteration. The `ansible.builtin.dict2items` filter turns a mapping into a list of objects with default `key` and `value` fields.
 
 ```text
 Input mapping:
@@ -238,7 +238,7 @@ Input mapping:
                     |
                     v
 
-List sau chuyển đổi:
+Converted list:
   - key: api
     value: 8080
   - key: metrics
@@ -247,16 +247,16 @@ List sau chuyển đổi:
     value: 8443
 ```
 
-Khi kết quả được truyền cho `loop`, từng `item` có cấu trúc:
+When the result is passed to `loop`, each `item` has the structure:
 
 ```yaml
 key: api
 value: 8080
 ```
 
-Do đó, truy cập `item.key` để lấy tên và `item.value` để lấy cổng.
+Thus, access `item.key` for the name and `item.value` for the port.
 
-### 4.2. Ví dụ hoàn chỉnh với dictionary
+### 4.2. Complete Example with a Dictionary
 
 ```yaml
 ---
@@ -278,7 +278,7 @@ Do đó, truy cập `item.key` để lấy tên và `item.value` để lấy c�
       loop: "{{ service_ports | ansible.builtin.dict2items }}"
 ```
 
-Kết quả về mặt nội dung:
+Expected message content:
 
 ```text
 Service api listens on port 8080
@@ -286,11 +286,11 @@ Service metrics listens on port 9090
 Service admin listens on port 8443
 ```
 
-Lệnh `ansible.builtin.dict2items` là **filter** (dùng toán tử `|`), không phải module thực thi trên máy đích. Nó chạy trong quá trình xử lý template của Ansible và không tự tạo cổng mạng, rule firewall hay dịch vụ.
+`ansible.builtin.dict2items` is a **filter** (applied with `|`), not a module executing on the target host. It runs during Ansible template evaluation and does not create network ports, firewall rules, or services on its own.
 
-### 4.3. Dictionary có giá trị phức tạp
+### 4.3. Dictionaries with Complex Values
 
-Một mapping có thể chứa nhiều thuộc tính cho mỗi key:
+A mapping can hold multiple attributes for each key:
 
 ```yaml
 services:
@@ -304,7 +304,7 @@ services:
     owner: observability
 ```
 
-Với:
+With:
 
 ```yaml
 - name: Show enabled services
@@ -314,7 +314,7 @@ Với:
   when: item.value.enabled
 ```
 
-Phần tử có dạng:
+Each item looks like:
 
 ```yaml
 item:
@@ -325,11 +325,11 @@ item:
     owner: backend
 ```
 
-Lưu ý ở ví dụ trên `item.key` thuộc mapping **ngoài**, còn `item.value.port` là thuộc tính của mapping **bên trong**. Giá trị `enabled` nên được xác nhận là Boolean và các khóa `port`, `owner` được kiểm tra trước khi dùng trong cấu hình thật.
+Note that `item.key` belongs to the **outer** mapping, whereas `item.value.port` is an attribute of the **inner** mapping. Verify `enabled` is a Boolean and validate the `port` and `owner` keys before using them in real configuration.
 
-### 4.4. Đổi tên hai trường bằng `key_name` và `value_name`
+### 4.4. Renaming the Two Fields with `key_name` and `value_name`
 
-Nếu bạn muốn mỗi phần tử có tên trường rõ nghĩa hơn:
+If you want each item to have more descriptive field names:
 
 ```yaml
 - name: Read service configurations with custom field names
@@ -340,7 +340,7 @@ Nếu bạn muốn mỗi phần tử có tên trường rõ nghĩa hơn:
        | ansible.builtin.dict2items(key_name='service', value_name='port') }}
 ```
 
-Filter sẽ tạo cấu trúc tương đương:
+The filter generates an equivalent structure:
 
 ```yaml
 - service: api
@@ -351,13 +351,13 @@ Filter sẽ tạo cấu trúc tương đương:
   port: 8443
 ```
 
-Ở mẫu này, `item.service` và `item.port` thay thế `item.key` và `item.value`. Hãy chọn cách đặt tên phù hợp với tính rõ ràng của bài toán và dùng nhất quán trong task.
+In this pattern, `item.service` and `item.port` replace `item.key` and `item.value`. Pick field names that make the problem clear and use them consistently throughout the task.
 
-## 5. Kết hợp `loop` và `when`
+## 5. Combining `loop` and `when`
 
-Trong Ansible, `when` ở task có `loop` được đánh giá cho **từng item**. Có thể dùng nó để bỏ qua các mục không cần xử lý.
+In Ansible, `when` on a task with `loop` is evaluated for **each item**. You can use it to skip entries that do not need processing.
 
-### 5.1. Lọc ngay trong task
+### 5.1. Filtering Directly Inside the Task
 
 ```yaml
 vars:
@@ -375,11 +375,11 @@ tasks:
     when: item.enabled
 ```
 
-Dòng cho `auditor` thường hiện `skipping: [localhost] => (item=...)`, còn `deploy` được thực hiện.
+The entry for `auditor` typically prints `skipping: [localhost] => (item=...)`, while `deploy` runs.
 
-Khi điều kiện sai, Ansible đánh dấu lượt đó là **skipped**. Các lượt còn lại vẫn được xem xét. Task có thể có cả item thành công và item bị skip; phải đọc log theo phần tử, không chỉ nhìn tóm tắt của play.
+When the condition is false, Ansible marks that iteration as **skipped**. Remaining iterations are still evaluated. A task can have both successful and skipped items; read per-item logs rather than only the play summary.
 
-### 5.2. Lọc các cặp key–value
+### 5.2. Filtering Key–Value Pairs
 
 ```yaml
 - name: Show only privileged port entries
@@ -391,40 +391,40 @@ Khi điều kiện sai, Ansible đánh dấu lượt đó là **skipped**. Các 
     - item.value < 1024
 ```
 
-Với bộ dữ liệu `api: 8080`, `metrics: 9090`, `admin: 8443`, tất cả đều bị skip. Nếu thêm `https: 443`, chỉ mục `https` thỏa điều kiện.
+With `api: 8080`, `metrics: 9090`, `admin: 8443`, all are skipped. If `https: 443` is added, only `https` satisfies the condition.
 
-Một danh sách điều kiện dưới `when` nghĩa là **tất cả phải đúng**. Khi cần biểu thức OR, viết rõ bằng `or`.
+A list of conditions under `when` means **all must be true**. When you need OR logic, write `or` explicitly.
 
-### 5.3. Lọc trước bằng filter hay dùng `when`?
+### 5.3. Pre-Filtering with a Filter or Using `when`?
 
-Hai cách có mục đích hơi khác nhau:
+The two approaches serve slightly different purposes:
 
 ```yaml
-# A. Loop qua tat ca, bo qua cac phan tu khong du dieu kien
+# A. Loop over all items, skip those not meeting the condition
 - name: Process selected accounts
   ansible.builtin.debug:
     msg: "{{ item.name }}"
   loop: "{{ accounts }}"
   when: item.enabled
 
-# B. Chon subset truoc khi loop
+# B. Select subset before looping
 - name: Process accounts selected by a filter
   ansible.builtin.debug:
     msg: "{{ item.name }}"
   loop: "{{ accounts | selectattr('enabled', 'equalto', true) | list }}"
 ```
 
-Cách A giúp log thể hiện lượt nào bị `skipped`. Cách B tạo một list đã lọc trước, làm các lượt xử lý gọn hơn. Với cả hai, dữ liệu `enabled` cần có và đúng kiểu. Cần cẩn trọng nếu một dictionary trong list thiếu khóa `enabled` hoặc chứa chuỗi `"false"`.
+Approach A keeps logs showing which iterations were `skipped`. Approach B produces a pre-filtered list, keeping execution output cleaner. In both cases, `enabled` data must exist and have the right type. Be careful if any dictionary in the list lacks the `enabled` key or holds the string `"false"`.
 
-### 5.4. Điều kiện `when` không tạo ra kiểu Boolean
+### 5.4. `when` Does Not Create Boolean Types
 
-Ví dụ:
+Example:
 
 ```yaml
 enabled: "false"
 ```
 
-Đây là **chuỗi**, khác với `enabled: false`. Không nên dựa vào truthiness của chuỗi để quyết định có tạo user hay mở firewall. Nếu đây là đầu vào từ nhiều môi trường, hãy dùng `ansible.builtin.assert` kiểm tra kiểu trước:
+This is a **string**, unlike `enabled: false`. Do not rely on string truthiness to decide whether to create a user or open a firewall port. When input comes from multiple environments, use `ansible.builtin.assert` to validate types first:
 
 ```yaml
 - name: Validate account flags
@@ -438,15 +438,15 @@ enabled: "false"
     label: "{{ item.name | default('<missing>') }}"
 ```
 
-Task xác thực giúp lỗi xuất hiện trước khi thực hiện các thay đổi trên máy đích. Trong vận hành, đặt nó ở `pre_tasks` hoặc đầu role.
+Validation tasks surface errors before making changes on target hosts. In operations, place them in `pre_tasks` or at the start of a role.
 
-## 6. Điều khiển cách lặp bằng `loop_control`
+## 6. Controlling Loop Behavior with `loop_control`
 
-`loop_control` không thay đổi loại dữ liệu nhưng giúp log dễ đọc và tránh xung đột tên biến.
+`loop_control` does not change data types, but makes logs easier to read and prevents variable name collisions.
 
-### 6.1. `label`: hiển thị định danh gọn
+### 6.1. `label`: Display a Concise Identifier
 
-Khi `item` là dictionary nhiều trường, log mặc định có thể in toàn bộ đối tượng:
+When `item` is a multi-field dictionary, default logs may print the entire object:
 
 ```yaml
 - name: Inspect service configuration
@@ -457,11 +457,11 @@ Khi `item` là dictionary nhiều trường, log mặc định có thể in toà
     label: "{{ item.key }}"
 ```
 
-Phần `(item=...)` trong log sẽ hiển thị tên như `api` hoặc `metrics` thay vì mapping dài. **`label` chỉ điều chỉnh nhãn hiển thị**, không sửa dữ liệu hay che các giá trị nhạy cảm trong mọi đầu ra. Nếu item chứa secret, dùng `no_log: true` và cơ chế quản lý bí mật phù hợp; không coi `label` là biện pháp bảo mật.
+The `(item=...)` portion in logs will display names such as `api` or `metrics` instead of a long mapping. **`label` only adjusts the display label**; it does not alter data or hide sensitive values across all outputs. If an item contains secrets, use `no_log: true` and proper secrets management; do not treat `label` as a security measure.
 
-### 6.2. `loop_var`: đặt tên biến hiện tại rõ nghĩa
+### 6.2. `loop_var`: Give the Current Variable a Meaningful Name
 
-Theo mặc định, biến lặp là `item`. Nếu task dùng nhiều cấu trúc lồng nhau hoặc được include vào role, `item` dễ gây nhầm:
+By default, the loop variable is `item`. If a task uses nested structures or is included in a role, `item` easily causes confusion:
 
 ```yaml
 - name: Display service names
@@ -473,9 +473,9 @@ Theo mặc định, biến lặp là `item`. Nếu task dùng nhiều cấu trú
     label: "{{ service.key }}"
 ```
 
-Khi đặt `loop_var: service`, các tham chiếu trong task phải dùng `service`, không còn dùng `item` cho phần tử đó. Tên biến lặp cũng cần khác với các biến đã được dùng trong task/role để tránh xung đột.
+When setting `loop_var: service`, references inside the task must use `service`, no longer `item` for that element. The loop variable name must also differ from existing variables used in the task/role to avoid conflicts.
 
-### 6.3. `index_var` và thứ tự xử lý
+### 6.3. `index_var` and Processing Order
 
 ```yaml
 - name: Show each package with its index
@@ -487,19 +487,19 @@ Khi đặt `loop_var: service`, các tham chiếu trong task phải dùng `servi
     index_var: package_index
 ```
 
-`package_index` bắt đầu từ **0**. Biến index hữu ích để đánh số hoặc đối chiếu log; không nên dùng vị trí phần tử làm định danh ổn định của tài nguyên hạ tầng khi dữ liệu có thể thay đổi thứ tự.
+`package_index` starts from **0**. Index variables are useful for numbering or log correlation; avoid using an item's position as a stable identifier for infrastructure resources when data ordering may change.
 
-Có thể dùng `loop_control.extended: true` để nhận thêm thông tin vòng lặp như `ansible_loop.index`, `ansible_loop.first`, `ansible_loop.last`, nhưng chỉ bật khi thật sự cần và xem xét chi phí bộ nhớ/log đối với danh sách lớn.
+You can set `loop_control.extended: true` to access extra loop metadata such as `ansible_loop.index`, `ansible_loop.first`, and `ansible_loop.last`, but enable it only when genuinely needed and consider memory/log overhead for large lists.
 
-### 6.4. Cảnh báo về vòng lặp lồng nhau
+### 6.4. Warning About Nested Loops
 
-Nếu một task được include trong vòng lặp khác và cả hai đều dùng tên mặc định `item`, Ansible có thể phát hiện xung đột biến lặp. Với vòng lặp lồng nhau, hãy đặt tên riêng bằng `loop_control.loop_var` cho mỗi cấp.
+If a task is included inside another loop and both use the default name `item`, Ansible can detect a loop variable collision. For nested loops, assign a distinct name via `loop_control.loop_var` at each level.
 
-Một block task không nhận `loop` trực tiếp giống như một task thông thường. Khi cần lặp qua **nhiều task liên quan**, có thể đưa chúng vào một file task riêng và dùng `ansible.builtin.include_tasks` với `loop`, đồng thời dùng `loop_var` để tránh nhầm biến. Bài này tập trung vào vòng lặp của một task nên chưa cần tạo file include.
+A task `block` does not directly accept `loop` like a regular task. When you need to loop over **multiple related tasks**, put them into a separate task file and call `ansible.builtin.include_tasks` with `loop`, while setting `loop_var` to avoid variable conflicts. This lesson focuses on single-task loops, so an include file is not needed yet.
 
-## 7. Lặp qua dữ liệu có điều kiện và kết quả được `register`
+## 7. Looping Over Conditional Data and `register` Results
 
-Một task có `loop` có thể lưu kết quả vào biến bằng `register`:
+A task with `loop` can store its results in a variable via `register`:
 
 ```yaml
 ---
@@ -534,16 +534,16 @@ Một task có `loop` có thể lưu kết quả vào biến bằng `register`:
         label: "{{ item.item }}"
 ```
 
-Ví dụ này dành cho Linux/macOS có `/bin/echo`. Module `command` chạy lệnh trực tiếp, không xử lý pipe/redirect theo shell. Do ta chỉ đọc và in đầu vào, `changed_when: false` dùng để biểu diễn không có thay đổi cấu hình.
+This example targets Linux/macOS with `/bin/echo`. The `command` module runs commands directly without shell pipes/redirects. Because we only read and print inputs, `changed_when: false` indicates no configuration change occurred.
 
-Với `register: echo_results`:
+With `register: echo_results`:
 
-- `echo_results.results` là **list kết quả từng lượt lặp**.
-- Mỗi phần tử có thể chứa `item` gốc, `rc`, `stdout`, `stderr`, `changed` và thông tin lỗi.
-- Trong vòng lặp thứ hai, `item` là **một kết quả**, vì thế `item.item` mới là phần tử ban đầu (`alpha` hoặc `beta`).
-- Nếu bạn đặt `loop_var` khác mặc định cho vòng lặp đầu, tên khóa lưu item trong kết quả có thể thay đổi tương ứng; cần xem dữ liệu thực thay vì giả định luôn có `item`.
+- `echo_results.results` is a **list of per-iteration results**.
+- Each entry may include the original `item`, `rc`, `stdout`, `stderr`, `changed`, and error info.
+- In the second loop, `item` is **a single result**, so `item.item` is the original element (`alpha` or `beta`).
+- If you set a custom `loop_var` on the first loop, the key holding the item inside each result changes accordingly; inspect the actual data instead of assuming `item` is always present.
 
-Khi một số item bị skip, không phải mọi kết quả đều có `stdout` hoặc `rc`. Dùng điều kiện `when: item is not skipped` hoặc giá trị `default(...)` phù hợp trước khi đọc các khóa có thể thiếu:
+When some items are skipped, not every result has `stdout` or `rc`. Use `when: item is not skipped` or appropriate `default(...)` values before reading potentially missing keys:
 
 ```yaml
 - name: Show successful result lines
@@ -558,13 +558,13 @@ Khi một số item bị skip, không phải mọi kết quả đều có `stdou
     - result is not skipped
 ```
 
-Task trên giả định các phần tử thành công đến từ module `command` có `stdout`. Với module khác, cần kiểm tra cấu trúc kết quả tương ứng. Tên `echo_results.results` cũng phân biệt với trường `changed` tổng thể: **một item báo thay đổi có thể khiến cả task được xem là changed**.
+The task above assumes successful entries come from the `command` module and contain `stdout`. For other modules, verify the corresponding return structure. `echo_results.results` is also distinct from the overall `changed` field: **a single item reporting a change can mark the entire task as changed**.
 
-## 8. Ví dụ vận hành: chọn module phù hợp để giữ tính hội tụ
+## 8. Operational Examples: Choosing the Right Module to Preserve Convergence
 
-Loop giúp tránh lặp YAML nhưng **không tự bảo đảm idempotency**. Điều này phụ thuộc module và mục đích mỗi task.
+Loops eliminate YAML repetition, but **do not automatically guarantee idempotency**. That depends on the module and each task's design.
 
-### 8.1. Tạo nhiều thư mục
+### 8.1. Creating Multiple Directories
 
 ```yaml
 - name: Ensure directories exist
@@ -578,9 +578,9 @@ Loop giúp tránh lặp YAML nhưng **không tự bảo đảm idempotency**. Đ
   become: true
 ```
 
-Module `file` xác nhận trạng thái mong muốn; khi các thư mục đã đúng, chạy lại thường không báo thay đổi. Cần cân nhắc quyền `become` và bảo đảm các đường dẫn thuộc phạm vi được phép quản lý.
+The `file` module enforces the desired state; when directories are already correct, re-running typically reports no changes. Consider `become` permissions and ensure the paths are within authorized management scope.
 
-### 8.2. Cài nhiều gói: không nhất thiết cần lặp
+### 8.2. Installing Multiple Packages: Loops Are Not Always Necessary
 
 ```yaml
 vars:
@@ -597,9 +597,9 @@ tasks:
     become: true
 ```
 
-Nhiều package manager/module hỗ trợ nhận **list tên gói trong một lần gọi**. Cách này có thể hiệu quả hơn viết `loop` chạy module riêng cho từng gói. Khi module hỗ trợ list đúng cách, nên ưu tiên khả năng đó. Trước khi áp dụng trên production, xác nhận hệ điều hành, package manager và tên gói có tồn tại.
+Many package managers/modules accept **a list of package names in a single call**. This can be much more efficient than using `loop` to invoke the module separately for each package. When a module natively supports lists, prefer that capability. Before applying in production, confirm the OS, package manager, and package names exist.
 
-### 8.3. Mapping dịch vụ để hiển thị và kiểm tra chính sách
+### 8.3. Mapping Services for Display and Policy Validation
 
 ```yaml
 vars:
@@ -626,13 +626,13 @@ tasks:
       label: "{{ item.key }}"
 ```
 
-Ví dụ chưa mở firewall hay tạo dịch vụ; nó chỉ xác nhận và hiển thị tham số. Khi chuyển sang thực thi, nên kiểm tra cả ràng buộc nghiệp vụ (như các cổng không được trùng, vùng cho phép, dịch vụ có chạy dưới quyền thích hợp) và sử dụng module chuyên dụng.
+This example does not yet open firewall ports or create services; it only validates and displays parameters. When moving to execution, also check business constraints (such as non-overlapping ports, allowed ranges, and services running under appropriate privileges) and use dedicated modules.
 
-## 9. Bài thực hành hoàn chỉnh trên `localhost`
+## 9. Complete Practice Exercise on `localhost`
 
-Thực hành sau kết hợp vòng lặp list, dictionary, `assert`, `loop_control`, `when` và `register`. Nó chạy cục bộ trên Linux/macOS, chỉ tạo hai thư mục con dưới đường dẫn thử nghiệm `/tmp/ansible-loop-learning/`.
+The following exercise combines list loops, dictionary loops, `assert`, `loop_control`, `when`, and `register`. It runs locally on Linux/macOS and only creates two subdirectories under the test path `/tmp/ansible-loop-learning/`.
 
-### 9.1. Tạo file `loops-demo.yml`
+### 9.1. Create `loops-demo.yml`
 
 ```yaml
 ---
@@ -718,17 +718,17 @@ Thực hành sau kết hợp vòng lặp list, dictionary, `assert`, `loop_contr
         label: "{{ item.item }}"
 ```
 
-Trong bài tập:
+In this exercise:
 
-1. `pre_tasks` xác nhận list/mapping đúng kiểu và từng đường dẫn nằm trong phạm vi thư mục thực hành; sau đó kiểm tra các cổng là số nguyên từ 1 đến 65535.
-2. Task `file` lặp qua list `directories`, tạo thư mục nếu chưa có và đặt quyền truy cập.
-3. Task `debug` duyệt mapping `service_ports` thông qua `dict2items` để hiển thị `key/value`.
-4. Task `when` chỉ hiển thị mục `api`; các mục khác được ghi nhận là skipped.
-5. Task cuối dùng `directory_results.results` để quan sát `changed` của từng đường dẫn.
+1. `pre_tasks` confirms list/mapping types and that each path falls within the practice directory; it then checks that ports are integers from 1 to 65535.
+2. The `file` task loops through `directories`, creating directories if missing and setting permissions.
+3. The `debug` task iterates over the `service_ports` mapping via `dict2items` to display `key/value`.
+4. The `when` task displays only the `api` entry; the others are marked skipped.
+5. The final task uses `directory_results.results` to inspect `changed` for each path.
 
-Cấu hình này không cần kết nối đến server ngoài. Nếu thư mục `/tmp/ansible-loop-learning` đã có dữ liệu trước đó, hãy kiểm tra và chọn một thư mục thực hành riêng trước khi chạy thật; không xóa dữ liệu hiện hữu chỉ để làm bài tập.
+This setup requires no connection to external servers. If `/tmp/ansible-loop-learning` already holds prior data, check it and choose a separate practice directory before running for real; do not delete existing data just for the exercise.
 
-### 9.2. Kiểm tra cú pháp và xem trước thay đổi
+### 9.2. Syntax Check and Change Preview
 
 ```bash
 ansible-playbook -i 'localhost,' loops-demo.yml --syntax-check
@@ -736,16 +736,16 @@ ansible-playbook -i 'localhost,' loops-demo.yml --list-hosts
 ansible-playbook -i 'localhost,' loops-demo.yml --check --diff
 ```
 
-`--syntax-check` kiểm tra cấu trúc playbook nhưng không chứng minh mọi biểu thức/dữ liệu runtime đều hợp lệ. `--check` dự đoán thay đổi ở các module có hỗ trợ; `--diff` bổ sung thông tin khác biệt khi module cung cấp. Không coi check mode là một mô phỏng hoàn hảo của mọi tác vụ hoặc mọi phụ thuộc giữa các task.
+`--syntax-check` checks playbook structure but does not prove all runtime expressions/data are valid. `--check` previews changes on supporting modules; `--diff` adds difference details when provided by the module. Do not treat check mode as a perfect simulation of every operation or inter-task dependency.
 
-### 9.3. Thực thi rồi chạy lại
+### 9.3. Execute and Re-Run
 
 ```bash
 ansible-playbook -i 'localhost,' loops-demo.yml
 ansible-playbook -i 'localhost,' loops-demo.yml
 ```
 
-Nếu hai thư mục chưa tồn tại, lượt chạy đầu thường có các dòng:
+If the two directories did not exist yet, the first run typically outputs lines like:
 
 ```text
 TASK [Create directories from a list] *******************************
@@ -758,11 +758,11 @@ skipping: [localhost] => (item=metrics)
 skipping: [localhost] => (item=admin)
 ```
 
-Lần chạy thứ hai, các lượt tạo thư mục thường trả `ok` nếu trạng thái đã đúng. Điều này thể hiện tính hội tụ của module `file`: vòng lặp không tự gây thay đổi chỉ vì có nhiều item.
+On the second run, the directory creation iterations normally return `ok` if the state is already right. This demonstrates the convergence of the `file` module: looping does not itself cause changes simply because there are multiple items.
 
-### 9.4. Tạo lỗi dữ liệu có kiểm soát
+### 9.4. Induce a Controlled Data Error
 
-Để thấy lợi ích của bước xác thực, thay giá trị của `metrics` trong `service_ports` từ `9090` thành chuỗi `"9090"`:
+To see the value of validation, change the value of `metrics` in `service_ports` from `9090` to the string `"9090"`:
 
 ```yaml
 service_ports:
@@ -771,43 +771,43 @@ service_ports:
   admin: 8443
 ```
 
-Task kiểm tra cổng sẽ thất bại vì `item.value is integer` không đúng. Các task thay đổi cấu hình dưới `tasks` chưa được chạy. Hãy sửa lại thành số nguyên để toàn bộ `pre_tasks` qua được.
+The port check task will fail because `item.value is integer` is false. None of the configuration-modifying tasks under `tasks` have run yet. Change it back to an integer so all `pre_tasks` pass.
 
-Một lỗi khác: thay `directories` bằng chuỗi đường dẫn thay vì list. Bước kiểm tra kiểu sẽ phát hiện trước khi vòng lặp được thực thi.
+Another test: replace `directories` with a single path string instead of a list. The type check will catch it before the loop executes.
 
-## 10. Những lỗi thường gặp
+## 10. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `loop` báo cần list nhưng nhận mapping | Truyền dictionary trực tiếp | Dùng `loop: "{{ mapping_var | dict2items }}"` |
-| Task truy cập `item.key` nhưng báo undefined | `item` thực tế là chuỗi/list phần tử, không phải cặp key/value | Kiểm tra nguồn dữ liệu; chỉ dùng `item.key` sau `dict2items` |
-| `item.value.port` bị undefined | Giá trị của mapping không có khóa `port` | Xác thực cấu trúc, khóa và kiểu trước khi truy cập |
-| Điều kiện `when: item.enabled` xử lý sai | Dữ liệu là chuỗi `"false"` hoặc khóa không tồn tại | Kiểm tra `is boolean` và khóa bắt buộc |
-| Log in toàn bộ dictionary dài hoặc nhạy cảm | Mặc định hiển thị `item` đầy đủ | Dùng `loop_control.label` cho tính dễ đọc; `no_log` và Vault cho bí mật |
-| `register` có `results` nhưng đọc `result.stdout` không ra | Kết quả ở trong list từng lượt; một số lượt skipped không có `stdout` | Lặp `result.results`; kiểm tra trạng thái/khóa trước khi truy cập |
-| Một item thất bại nhưng các item khác đã thay đổi | Tác vụ vòng lặp có kết quả từng item, không phải giao dịch nguyên tử | Đọc log từng item, xác minh trạng thái thực và khắc phục có chọn lọc |
-| Task luôn báo `changed` khi chạy `command` | Module chạy lệnh thường báo thay đổi theo mặc định | Chọn module quản lý trạng thái hoặc dùng `changed_when` đúng thực tế |
-| Vòng lặp chạy chậm với nhiều gói | Lặp module `package` từng gói | Nếu module hỗ trợ, truyền cả list cho tham số `name` |
-| `loop_var` mới nhưng task vẫn dùng `item` | Đã đổi tên biến lặp bằng `loop_control.loop_var` | Sửa tất cả tham chiếu theo tên mới |
-| Thứ tự xử lý mapping làm thay đổi kết quả | Logic phụ thuộc thứ tự dictionary không được quy định rõ | Biến dữ liệu thành list có thứ tự mong muốn; sắp xếp rõ ràng nếu cần |
-| Vòng lặp chọn quá nhiều máy | Pattern trong `hosts` hoặc `--limit` không đúng | Dùng `ansible-inventory --graph` và `ansible-playbook --list-hosts` |
+| `loop` reports needing a list, received mapping | Passing a dictionary directly | Use `loop: "{{ mapping_var | dict2items }}"` |
+| Task accesses `item.key` yet reports undefined | `item` is actually a string/list item, not a key/value pair | Check data source; only use `item.key` after `dict2items` |
+| `item.value.port` is undefined | Mapping value lacks the `port` key | Validate structure, keys, and types before accessing |
+| `when: item.enabled` behaves wrongly | Data is string `"false"` or key is missing | Check `is boolean` and required keys |
+| Logs print long or sensitive dictionaries | Default displays full `item` | Use `loop_control.label` for readability; `no_log` and Vault for secrets |
+| `register` has `results` yet reading `result.stdout` fails | Results are inside per-iteration list; skipped items lack `stdout` | Loop `result.results`; check status/keys before accessing |
+| One item fails while other items already changed | Looped tasks have per-item outcomes, not atomic transactions | Read per-item logs, verify actual state, and remediate selectively |
+| Task always reports `changed` when running `command` | Command modules report changed by default | Use a desired-state module or accurate `changed_when` |
+| Loop runs slowly over many packages | Looping `package` module one package at a time | If the module supports it, pass the entire list to `name` |
+| New `loop_var` set yet task still uses `item` | Renamed loop variable with `loop_control.loop_var` | Update all references to the new variable name |
+| Mapping processing order alters result | Logic depends on unspecified dictionary order | Convert data into an explicitly ordered list; sort explicitly if needed |
+| Loop targets too many machines | Wrong pattern in `hosts` or `--limit` | Use `ansible-inventory --graph` and `ansible-playbook --list-hosts` |
 
-### Vì sao không nên mặc định rằng vòng lặp là giao dịch nguyên tử?
+### Why Should You Not Assume a Loop Is an Atomic Transaction?
 
-Giả sử task tạo ba tài khoản nhưng item thứ ba thất bại vì tên không hợp lệ. Hai tài khoản đầu có thể đã được tạo. Ansible không tự rollback chúng khi lượt thứ ba thất bại. Vì vậy, khi lặp qua dữ liệu ảnh hưởng production, nên:
+Suppose a task creates three accounts, and the third item fails due to an invalid username. The first two accounts may already have been created. Ansible does not automatically roll them back when the third iteration fails. Therefore, when looping over production-impacting data:
 
-- Kiểm tra trước **toàn bộ dữ liệu đầu vào** bằng `assert`, nhất là cấu trúc và phạm vi giá trị.
-- Dùng module khai báo trạng thái mong muốn, tránh ghép shell command có side effect khó dự đoán.
-- Giới hạn host và thử trên một môi trường nhỏ; dùng `--check --diff` ở module hỗ trợ.
-- Đọc kết quả từng item, thiết kế cách khắc phục và chạy lại có kiểm soát.
+- Validate **all input data** upfront with `assert`, especially structure and value ranges.
+- Use modules declaring desired state, avoiding shell commands with unpredictable side effects.
+- Limit hosts and test in a small environment; use `--check --diff` on supported modules.
+- Read per-item results, design remediation steps, and re-run in a controlled manner.
 
-Dữ liệu có mật khẩu/token không nên được log qua `debug` hoặc `loop_control.label`. Sử dụng Ansible Vault hay hệ thống credential phù hợp; nếu cần `no_log: true`, hiểu rằng thông tin chẩn đoán sẽ bị giới hạn.
+Data containing passwords or tokens should not be logged via `debug` or `loop_control.label`. Use Ansible Vault or an appropriate credentials system; if `no_log: true` is needed, understand that diagnostic output will be restricted.
 
-## 11. Mở rộng: dữ liệu từ lookup, nested list và biến nguồn
+## 11. Extension: Data from Lookups, Nested Lists, and Variable Sources
 
-### 11.1. `loop` cần dữ liệu dạng list
+### 11.1. `loop` Requires List-Shaped Data
 
-Một lookup plugin có thể trả giá trị dạng chuỗi theo mặc định. Khi dùng lookup để tạo đầu vào cho vòng lặp, `query(...)` thường thuận tiện vì trả danh sách:
+A lookup plugin may return a string by default. When using a lookup to produce loop input, `query(...)` is convenient because it returns a list:
 
 ```yaml
 - name: Show hosts matched by a group pattern
@@ -816,11 +816,11 @@ Một lookup plugin có thể trả giá trị dạng chuỗi theo mặc định
   loop: "{{ query('ansible.builtin.inventory_hostnames', 'web') }}"
 ```
 
-Đoạn này chỉ hoạt động có ý nghĩa khi inventory thật có nhóm `web`. Một lựa chọn khác là `lookup(..., wantlist=True)` cho các lookup plugin phù hợp.
+This snippet is only meaningful when the real inventory contains a `web` group. Another option is `lookup(..., wantlist=True)` for compatible lookup plugins.
 
-### 11.2. Chuyển mapping phức tạp thành list để thêm metadata
+### 11.2. Turning Complex Mappings into Lists to Add Metadata
 
-Nếu quy trình cần **thứ tự thao tác hoặc nhiều thuộc tính** gắn với mỗi mục, một list of dictionaries rõ ràng hơn mapping đơn:
+If a workflow needs **execution order or multiple attributes** attached to each entry, a list of dictionaries is clearer than a simple mapping:
 
 ```yaml
 service_steps:
@@ -835,11 +835,11 @@ service_steps:
     enabled: true
 ```
 
-Duyệt list này bằng `loop: "{{ service_steps }}"`, dùng `item.name` và `item.order`. Không cần `dict2items` vì mỗi phần tử đã là dictionary riêng. Với phụ thuộc thứ tự thực thi phức tạp, tốt hơn là dùng nhiều task có tên rõ nghĩa, handler hoặc role; không nên dùng vòng lặp để thay thế toàn bộ workflow.
+Iterate over this list with `loop: "{{ service_steps }}"`, using `item.name` and `item.order`. `dict2items` is unnecessary because each entry is already its own dictionary. With complex execution-order dependencies, clearly named separate tasks, handlers, or roles are better than trying to replace an entire workflow with a loop.
 
-### 11.3. Kiểu dữ liệu và nguồn biến tác động trực tiếp tới vòng lặp
+### 11.3. Data Types and Variable Sources Directly Affect Loops
 
-Ví dụ khai báo list đúng kiểu:
+Example of a properly typed list declaration:
 
 ```yaml
 packages:
@@ -847,13 +847,13 @@ packages:
   - git
 ```
 
-Ví dụ khai báo sai kiểu khi vòng lặp mong đợi list:
+Example of an improperly typed declaration when a loop expects a list:
 
 ```yaml
 packages: "curl,git"
 ```
 
-Truyền giá trị CLI kiểu `-e 'packages=curl,git'` thường tạo chuỗi. Để giữ đúng kiểu YAML, ưu tiên file biến:
+Passing CLI values like `-e 'packages=curl,git'` usually produces a string. To preserve YAML types, prefer a variables file:
 
 ```yaml
 # packages.yml
@@ -862,52 +862,52 @@ packages:
   - git
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i 'localhost,' loops-demo.yml -e @packages.yml
 ```
 
-Lệnh trên chỉ minh họa cách nạp một list từ `--extra-vars`; playbook `loops-demo.yml` sử dụng `directories` và `service_ports`, vì vậy thêm `packages` đơn lẻ **không thay đổi tác vụ trong ví dụ**. Khi tích hợp vào dự án thật, hãy bảo đảm đúng biến mà loop đang tham chiếu.
+The command above only demonstrates loading a list from `--extra-vars`; `loops-demo.yml` uses `directories` and `service_ports`, so adding `packages` alone **does not alter the example's tasks**. When integrating into a real project, ensure you supply the exact variable the loop references.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**1. `loop: "{{ packages }}"` khác `loop: "{{ service_ports | dict2items }}"` ở điểm nào?**  
-Trường hợp đầu nhận list trực tiếp và `item` là phần tử của list. Trường hợp sau đổi mapping thành list các object có `key`/`value` trước khi lặp.
+**1. How does `loop: "{{ packages }}"` differ from `loop: "{{ service_ports | dict2items }}"`?**  
+The first takes a list directly, with `item` being an element of the list. The second converts a mapping into a list of objects containing `key`/`value` before looping.
 
-**2. Với `service_ports: {api: 8080}`, `item.key` và `item.value` là gì sau `dict2items`?**  
-Lần lặp tương ứng có `item.key == 'api'` và `item.value == 8080`.
+**2. With `service_ports: {api: 8080}`, what are `item.key` and `item.value` after `dict2items`?**  
+On that iteration, `item.key == 'api'` and `item.value == 8080`.
 
-**3. Với `accounts: [{name: deploy, enabled: true}]`, có phải dùng `dict2items` không?**  
-Không. `accounts` đã là list; dùng `loop: "{{ accounts }}"` và `item.name`, `item.enabled`.
+**3. With `accounts: [{name: deploy, enabled: true}]`, do you need `dict2items`?**  
+No. `accounts` is already a list; use `loop: "{{ accounts }}"` with `item.name` and `item.enabled`.
 
-**4. Nếu một item có `enabled: false` và task đặt `when: item.enabled`, trạng thái nào thường xuất hiện?**  
-Item đó thường bị `skipped`; các item khác vẫn được đánh giá.
+**4. If an item has `enabled: false` and the task sets `when: item.enabled`, what status normally appears?**  
+That item is normally marked `skipped`; the remaining items are still evaluated.
 
-**5. `loop_control.label` có giấu secret khỏi kết quả task không?**  
-Không. Nó chỉ đổi nhãn item trong output; muốn hạn chế lộ dữ liệu cần kiểm soát log, `no_log` và quản lý bí mật.
+**5. Does `loop_control.label` hide secrets from task results?**  
+No. It only changes the item label in output; to limit data exposure, control logging, use `no_log`, and manage secrets properly.
 
-**6. Tại sao `register` của một task có loop thường cần truy cập `result.results`?**  
-Vì Ansible tổng hợp kết quả mỗi lượt vào list `results`; từng phần tử chứa dữ liệu item và kết quả module.
+**6. Why does `register` on a looped task typically require accessing `result.results`?**  
+Because Ansible aggregates each iteration's output into the `results` list; each entry contains the item data and module outcome.
 
-**7. Vì sao cài nhiều gói không nhất thiết nên dùng `loop`?**  
-Một số module package hỗ trợ nhận list tên gói một lần, có thể giảm số lần xử lý.
+**7. Why might installing multiple packages not need `loop`?**  
+Several package modules accept a list of package names at once, which can reduce execution overhead.
 
-**8. Nếu item thứ hai lỗi sau khi item thứ nhất đã đổi trạng thái, Ansible có tự hoàn tác không?**  
-Không. Vòng lặp không phải giao dịch nguyên tử; phải kiểm tra trạng thái hiện hữu và có kế hoạch khắc phục.
+**8. If the second item fails after the first item changed state, does Ansible automatically roll back?**  
+No. Loops are not atomic transactions; you must inspect the existing state and have a remediation plan.
 
-**9. Nếu bạn viết `loop_control.loop_var: service`, phần tử hiện tại tên là gì?**  
-Là `service`, không còn mặc định là `item` trong task đó.
+**9. If you write `loop_control.loop_var: service`, what is the current element named?**  
+It is `service`, no longer the default `item` within that task.
 
-**10. Điều gì cần xác nhận trước khi dùng loop chạy trên nhóm production?**  
-Nguồn inventory và host pattern, kiểu/giá trị dữ liệu đầu vào, tác động module, quyền cần dùng và phạm vi thay đổi; xem trước bằng `--check --diff` khi được hỗ trợ.
+**10. What must be confirmed before running a loop against a production group?**  
+Inventory source and host pattern, input data types/values, module impact, required privileges, and change scope; preview with `--check --diff` when supported.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Loops — Ansible Community Documentation](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_loops.html): cú pháp `loop`, `loop_control`, registered variables, truy vấn list và cách xử lý item.
-- [ansible.builtin.dict2items filter](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/dict2items_filter.html): chuyển dictionary thành list, `key_name`, `value_name`.
-- [Conditionals — Ansible Community Documentation](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): `when` và kết hợp điều kiện khi lặp.
-- [ansible.builtin.file module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/file_module.html): quản lý trạng thái thư mục, quyền và tính idempotent.
-- [ansible.builtin.assert module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): xác thực đầu vào trước các task thay đổi.
-- [Using filters to manipulate data](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_filters.html): thao tác với list, mapping, selectattr.
-- [Using check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): xem trước thay đổi và giới hạn của check mode.
+- [Loops — Ansible Community Documentation](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_loops.html): `loop` syntax, `loop_control`, registered variables, list queries, and item handling.
+- [ansible.builtin.dict2items filter](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/dict2items_filter.html): converting dictionaries to lists, `key_name`, `value_name`.
+- [Conditionals — Ansible Community Documentation](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): `when` and combining conditionals when looping.
+- [ansible.builtin.file module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/file_module.html): managing directory state, permissions, and idempotence.
+- [ansible.builtin.assert module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): validating inputs before state-changing tasks.
+- [Using filters to manipulate data](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_filters.html): working with lists, mappings, and `selectattr`.
+- [Using check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): previewing changes and check-mode limitations.

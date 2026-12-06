@@ -1,46 +1,46 @@
-# Mô phỏng timeout và kết quả commit chưa xác định
+# Simulating Timeouts and Indeterminate Commit Outcomes
 
-**Bối cảnh:** Một dịch vụ Java dùng **JDBC** ghi nhận yêu cầu đặt giữ hàng trong kho. Ứng dụng đã gửi các câu `INSERT`/`UPDATE` qua `PreparedStatement`, sau đó gọi `Connection.commit()`. Đúng lúc ấy, kết nối bị lỗi hoặc phản hồi xác nhận không đến. Java nhận `SQLException`, nhưng phía DBMS có thể **đã commit** hoặc **đã rollback**. Nếu service tự động chạy lại thao tác `UPDATE inventory SET available = available - ?`, hàng có thể bị trừ hai lần.
+**Context:** A Java service using **JDBC** records an inventory reservation request. The application sends `INSERT`/`UPDATE` statements through `PreparedStatement`, then calls `Connection.commit()`. At that exact moment, the connection drops or the confirmation reply never arrives. Java catches `SQLException`, yet on the DBMS side the transaction may have **committed** or **rolled back**. If the service blindly reruns `UPDATE inventory SET available = available - ?`, stock can be deducted twice.
 
-Bài thuộc chương **Thực hành tổng hợp** của module **JDBC**. Bạn sẽ thực hiện một phòng thí nghiệm (*lab*) tích hợp `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, transaction, ràng buộc duy nhất, kiểm thử bằng hai kết nối và mô phỏng lỗi có kiểm soát. Điểm đặc biệt là **hai lần thử đều báo lỗi như nhau ở vị trí `commit()` nhưng cơ sở dữ liệu có hai trạng thái cuối khác nhau**:
+This lesson belongs to the **Integrated Practice** chapter of the **JDBC** module. You will run a lab combining `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, transactions, unique constraints, two-connection verification, and controlled fault injection. The key takeaway is that **two attempts can throw the exact same error at `commit()` while leaving two opposite states in the database**:
 
-- **Commit thật sự hoàn tất, phản hồi bị mất:** DB đã trừ kho; Java không nhận được xác nhận.
-- **Rollback thật sự hoàn tất, phản hồi bị mất:** DB chưa trừ kho; Java cũng không nhận được xác nhận.
+- **Commit actually completed, reply lost:** DB deducted stock; Java received no confirmation.
+- **Rollback actually completed, reply lost:** DB did not deduct stock; Java also received no confirmation.
 
-Ta xây hai kịch bản **có thể lặp lại được** bằng một wrapper `Connection` dùng trong test. Sau đó, một lần đọc mới trên DB primary sẽ giúp đối soát. Nếu chưa thấy bản ghi yêu cầu, vẫn phải ghi nhận rằng kết quả **chưa được xác minh**, không suy luận chỉ từ ngoại lệ.
+We construct both **reproducible** scenarios using a test `Connection` wrapper. Next, a fresh read against the primary DB reconciles the outcome. If the request record is not visible yet, we must still record the outcome as **unconfirmed**, rather than guessing from the exception alone.
 
-> **Mục tiêu an toàn:** Mỗi ý định nghiệp vụ dùng một `request_id` cố định. `request_id` được ghi cùng thao tác trừ kho trong **một transaction**, dưới ràng buộc `PRIMARY KEY`. Retry dùng lại cùng khóa và payload, có giới hạn và kiểm tra lại trước khi xác nhận. Thí nghiệm không tự nhận mô phỏng được mọi chi tiết lỗi mạng thật của driver/DBMS.
+> **Safety goal:** Every business intent carries a fixed `request_id`. That `request_id` is written together with the stock deduction in **one transaction**, protected by a `PRIMARY KEY`. Retries reuse the same key and payload, stay bounded, and verify state before confirming. This lab does not claim to replicate every real-world network failure nuance of every driver/DBMS.
 
-## 1. Mục tiêu và tiêu chí hoàn thành
+## 1. Objectives and completion criteria
 
-Sau bài thực hành, bạn cần có khả năng:
+After this lab, you should be able to:
 
-1. Phân biệt **timeout khi chờ/thi hành SQL** với **commit không rõ kết quả**, không đánh đồng lỗi `SQLException` và rollback thành công.
-2. Sử dụng `autoCommit=false`, `commit()`, `rollback()` và `try-with-resources` để quản lý đơn vị ghi gồm nhiều statement.
-3. Tiêm lỗi có kiểm soát tại ranh giới `Connection.commit()`, tạo **hai sự thật phía DB** cho **cùng một lỗi phía client**.
-4. Thiết kế `request_id` và `PRIMARY KEY` để không lặp lại hiệu ứng cộng dồn khi retry.
-5. Dùng `DataSource` lấy **kết nối mới đến nguồn đọc nhất quán** để phân biệt `APPLIED`, `PAYLOAD_CONFLICT` và `NOT_YET_CONFIRMED`.
-6. Viết integration test chứng minh số hàng và tồn kho sau commit/rollback, kể cả tình huống chạy lại cùng khóa.
-7. Biết giới hạn của mô phỏng in-process so với lỗi thực tế khi mạng rớt, tiến trình Java bị kill hoặc DBMS failover.
+1. Distinguish a **SQL execution/lock timeout** from an **indeterminate commit outcome**, never equating `SQLException` with a guaranteed rollback.
+2. Use `autoCommit=false`, `commit()`, `rollback()`, and `try-with-resources` to manage a multi-statement write unit.
+3. Inject controlled faults at the `Connection.commit()` boundary, producing **two distinct DB truths** behind **one identical client error**.
+4. Design `request_id` and `PRIMARY KEY` so retries cannot repeat cumulative effects.
+5. Use `DataSource` to acquire a **fresh connection to a consistent read source** to distinguish `APPLIED`, `PAYLOAD_CONFLICT`, and `NOT_YET_CONFIRMED`.
+6. Write integration tests asserting row counts and inventory after commit/rollback, including retrying with the same key.
+7. Understand the limits of in-process simulation versus real packet drops, killed Java processes, or DBMS failovers.
 
-### Những điều *không* được kết luận từ thí nghiệm
+### What you must *not* conclude from the experiment
 
-| Quan sát | Kết luận hợp lệ | Kết luận sai |
+| Observation | Valid conclusion | Invalid conclusion |
 | --- | --- | --- |
-| `commit()` trả thành công. | Driver đã xác nhận transaction hoàn tất. | Mọi API/email bên ngoài cũng thành công. |
-| `commit()` ném `SQLException`. | Ứng dụng thiếu một xác nhận commit đáng tin. | DB nhất định đã rollback. |
-| `rollback()` thành công **trước khi từng gọi commit**. | Thay đổi transactional chưa commit đã được hoàn tác. | Các tác động bên ngoài DB cũng được hoàn tác. |
-| Đọc mới thấy bản ghi `request_id` cùng payload. | Với thiết kế cùng transaction bên dưới, thao tác đã được áp dụng. | Được phép thực hiện lại thao tác ghi. |
-| Đọc mới **chưa thấy** `request_id`. | Chưa có bằng chứng bản ghi đã commit tại thời điểm đọc. | Transaction đầu tiên chắc chắn đã kết thúc thất bại. |
-| Retry đụng `PRIMARY KEY`. | Không thể thêm thêm một hàng cùng khóa được DB chấp nhận. | Có thể bỏ qua việc kiểm tra payload hoặc kết quả nghiệp vụ. |
+| `commit()` returns normally. | Driver acknowledged transaction completion. | External APIs/emails also succeeded. |
+| `commit()` throws `SQLException`. | App lacks a trustworthy commit confirmation. | DB definitely rolled back. |
+| `rollback()` succeeds **before ever calling commit**. | Uncommitted transactional changes were undone. | External side effects outside DB were undone. |
+| Fresh read sees `request_id` with matching payload. | Given the atomic transaction design, the operation applied. | It is safe to re-execute the write. |
+| Fresh read **does not see** `request_id`. | No evidence yet that the record committed at read time. | The first transaction definitely rolled back. |
+| Retry hits `PRIMARY KEY`. | Another row with that key cannot be accepted by the DB. | You can skip checking payload or business outcome. |
 
-## 2. Chuẩn bị môi trường, cơ sở dữ liệu và dữ liệu mẫu
+## 2. Environment, database, and sample data setup
 
-**Yêu cầu:** JDK 11 trở lên, JDBC driver đúng DBMS, một `DataSource` trỏ đến **DB dành riêng cho kiểm thử**, tài khoản có quyền tạo bảng/chèn/sửa/đọc, và một cơ chế tạo `DataSource` từ cấu hình môi trường của dự án. Có thể sử dụng PostgreSQL hoặc một hệ quản trị quan hệ khác hỗ trợ transaction và ràng buộc khóa chính. Mã lab chỉ gọi **API JDBC chuẩn**, nhưng DDL có thể cần chỉnh nhẹ theo DBMS.
+**Prerequisites:** JDK 11 or later, JDBC driver for your DBMS, a `DataSource` pointing to a **dedicated test DB**, an account with table-creation and CRUD privileges, and a project mechanism to configure `DataSource` from environment settings. You may use PostgreSQL or another relational DBMS supporting transactions and primary keys. Lab code calls only **standard JDBC APIs**, though DDL may need minor dialect tweaks.
 
-> **Không dùng database production.** Bài có thao tác xóa fixture và mô phỏng lỗi giao dịch. Với pool, phải kiểm tra chính sách rollback/evict khi kết nối lỗi; để quan sát dễ nhất, có thể dùng `DataSource` không pool trong lab đầu tiên. Khi dùng DB container, tránh coi hành vi của một DB in-memory là bằng chứng thay thế cho engine production.
+> **Never use a production database.** This lab wipes fixtures and simulates transaction failures. With pools, inspect rollback/eviction policies on broken connections; for clearest observation in the first run, you can use an unpooled `DataSource`. When using containers, do not treat an in-memory DB's behavior as proof of production engine behavior.
 
-Lược đồ:
+Schema:
 
 ```sql
 CREATE TABLE lab_inventory (
@@ -59,88 +59,88 @@ INSERT INTO lab_inventory (sku, available)
 VALUES (101, 10);
 ```
 
-`lab_inventory` biểu diễn số hàng đang có. `lab_reservations` vừa lưu yêu cầu thành công, vừa đóng vai trò **dấu vết idempotency**. Hợp đồng của bài:
+`lab_inventory` tracks current stock. `lab_reservations` both records fulfilled requests and serves as the **idempotency marker**. Contract:
 
-- Một yêu cầu duy nhất có `request_id`, `sku` và `quantity` xác định.
-- Trong **cùng transaction**, thêm `request_id` rồi trừ `quantity` khỏi `available` nếu còn đủ hàng.
-- Nếu bước trừ kho thất bại, **toàn transaction** rollback, bao gồm bản ghi `request_id`.
-- Nếu transaction đã commit, bản ghi `request_id` và thay đổi kho **cùng tồn tại**.
-- Khi hai yêu cầu dùng cùng `request_id`, chỉ một transaction được phép commit việc tạo khóa đó. Bất kỳ lần thử tiếp theo phải **đối soát**, không tự trừ kho.
+- One unique request has a specific `request_id`, `sku`, and `quantity`.
+- In the **same transaction**, insert `request_id` and subtract `quantity` from `available` if sufficient stock remains.
+- If deducting stock fails, the **entire transaction** rolls back, including `request_id`.
+- Once committed, the `request_id` record and stock change **coexist together**.
+- When two requests share `request_id`, at most one transaction may commit creating that key. Any subsequent attempt must **reconcile**, never deduct stock again.
 
-**Fixture cho mỗi test**, chạy trong một DB/schema chỉ riêng test sở hữu, không chạy song song với test khác:
+**Per-test fixture reset**, run against a test-owned DB/schema with no parallel tests:
 
 ```sql
 DELETE FROM lab_reservations;
 UPDATE lab_inventory SET available = 10 WHERE sku = 101;
 ```
 
-Hai lệnh reset nên nằm trong **một transaction setup** rồi commit trước khi bắt đầu test. Bảng `lab_inventory` đã được seed sẵn một hàng `sku=101`; nếu tạo schema mới cho từng lượt test, cần insert hàng seed đó trước. Khi fixture có nhiều SKU, đừng xóa dữ liệu của test khác.
+Run both resets inside **one setup transaction** and commit before the test starts. `lab_inventory` is pre-seeded with `sku=101`; if recreating the schema per run, insert that seed row first. When fixtures span multiple SKUs, never delete other tests' data.
 
-## 3. Lịch sự kiện của hai kết quả commit không xác định
+## 3. Event timelines for the two indeterminate commit outcomes
 
-Mô phỏng bằng wrapper trên `Connection.commit()`: nó gọi xuống kết nối DB thực, sau đó cố tình ném `SQLException` cho code nghiệp vụ. Vì exception phát ra **cùng vị trí**, service không thể xác nhận thành công chỉ bằng việc bắt lỗi.
+Simulated via a wrapper over `Connection.commit()`: it delegates to the physical DB connection, then deliberately throws `SQLException` back to business code. Because the exception originates at the **same call site**, the service cannot determine success from catching the error alone.
 
 ```mermaid
 sequenceDiagram
-    participant S as Service JDBC
-    participant W as Wrapper trong test
+    participant S as JDBC Service
+    participant W as Test Wrapper
     participant D as DBMS
-    S->>D: INSERT request_id và UPDATE kho
+    S->>D: INSERT request_id and UPDATE inventory
     S->>W: commit()
-    alt Đã commit, mất xác nhận
+    alt Committed, reply lost
         W->>D: COMMIT
-        D-->>W: Đã commit
-        W--xS: SQLException giả lập
-    else Đã rollback, mất xác nhận
+        D-->>W: Committed
+        W--xS: Simulated SQLException
+    else Rolled back, reply lost
         W->>D: ROLLBACK
-        D-->>W: Đã rollback
-        W--xS: SQLException giả lập
+        D-->>W: Rolled back
+        W--xS: Simulated SQLException
     end
-    Note over S,D: Java chỉ thấy SQLException ở commit()
-    S->>D: SELECT request_id trên kết nối mới
-    D-->>S: Đã áp dụng / chưa xác minh
+    Note over S,D: Java only sees SQLException at commit()
+    S->>D: SELECT request_id on fresh connection
+    D-->>S: Applied / not yet confirmed
 ```
 
-Trong lỗi mạng thật, driver có thể chưa gửi commit, đang gửi, DB đã commit, DB đã rollback, hoặc kết nối bị cắt **trước khi biết kết quả**. Wrapper của bài chỉ tạo ra **hai trạng thái đã biết từ phía test** một cách tất định; ứng dụng nghiệp vụ **không được sử dụng thông tin nội bộ của wrapper** để quyết định retry.
+In real network failures, the driver might not have sent commit yet, be mid-send, have committed on the DB, have rolled back on the DB, or dropped **before learning the result**. This wrapper deterministically creates **two known DB states from the test harness's perspective**; application logic **must never peek at the wrapper's internal mode** to decide retries.
 
-| Chế độ thử | Wrapper làm gì khi service gọi `commit()`? | DB sau lần thử thứ nhất | Kết quả Java thấy |
+| Test mode | What does the wrapper do when service calls `commit()`? | DB after first attempt | Outcome seen by Java |
 | --- | --- | --- | --- |
-| `NONE` | Thực thi `commit()` bình thường. | Giảm `10 → 7`; lưu request. | Xác nhận thành công. |
-| `COMMIT_THEN_THROW` | Commit thật rồi ném lỗi mô phỏng mất phản hồi. | Giảm `10 → 7`; lưu request. | **UNKNOWN**. |
-| `ROLLBACK_THEN_THROW` | Rollback thật rồi ném lỗi mô phỏng mất phản hồi. | Vẫn `10`; không có request. | **UNKNOWN**. |
+| `NONE` | Executes normal `commit()`. | Deducts `10 → 7`; saves request. | Confirmed success. |
+| `COMMIT_THEN_THROW` | Real commit, then throws simulating lost reply. | Deducts `10 → 7`; saves request. | **UNKNOWN**. |
+| `ROLLBACK_THEN_THROW` | Real rollback, then throws simulating lost reply. | Stays `10`; no request row. | **UNKNOWN**. |
 
-**Vì sao cố ý rollback trong chế độ thứ ba?** Để không phụ thuộc DBMS sẽ làm gì khi đóng một connection còn transaction mở, đồng thời chứng minh cùng biểu hiện lỗi ở `commit()` có thể đi kèm **hai trạng thái cuối hoàn toàn khác nhau**. Đây là giả lập kiểm thử hợp đồng ở lớp ứng dụng, **không phải** mô phỏng chính xác từng gói tin TCP.
+**Why explicitly roll back in the third mode?** To avoid depending on how a particular DBMS handles closing a connection with an open transaction, while proving the same `commit()` exception can correspond to **two completely opposite final states**. This simulates an application-layer contract test, **not** exact TCP packet behavior.
 
-## 4. Thiết kế mã: hành vi ứng dụng tách khỏi điểm tiêm lỗi
+## 4. Code design: separating application logic from fault injection
 
-Ta cần ba thành phần:
+We build three components:
 
-1. **`CommitFaultProxy`:** một proxy JDK chỉ đánh chặn `commit()`, giữ nguyên các lời gọi JDBC khác, tùy chế độ trả kết quả bình thường hoặc ném `SQLException` sau commit/rollback thật.
-2. **`ReservationLab`:** dùng `Connection` để ghi bản ghi yêu cầu và trừ kho trong một transaction; trả về trạng thái **`ACKNOWLEDGED`**, **`ROLLED_BACK_BEFORE_COMMIT`** hoặc **`UNKNOWN`**.
-3. **`verify(...)`:** mở **kết nối khác** để đọc dấu vết đã commit theo `request_id` và so sánh `sku`/`quantity`; từ đó trả **`APPLIED`**, **`PAYLOAD_CONFLICT`** hoặc **`NOT_YET_CONFIRMED`**.
+1. **`CommitFaultProxy`:** a JDK dynamic proxy intercepting only `commit()` and forwarding all other JDBC calls untouched, either succeeding or throwing `SQLException` after a real commit or rollback depending on mode.
+2. **`ReservationLab`:** uses a `Connection` to insert the request row and deduct inventory in one transaction; returns **`ACKNOWLEDGED`**, **`ROLLED_BACK_BEFORE_COMMIT`**, or **`UNKNOWN`**.
+3. **`verify(...)`:** opens a **different connection** to inspect committed state by `request_id` and compare `sku`/`quantity`, returning **`APPLIED`**, **`PAYLOAD_CONFLICT`**, or **`NOT_YET_CONFIRMED`**.
 
-Sơ đồ quyết định:
+Decision flowchart:
 
 ```mermaid
 flowchart TD
-    A[Chạy transaction với request_id cố định] --> B{commit được xác nhận?}
-    B -->|Có| C[ACKNOWLEDGED]
-    B -->|Không hoặc SQLException| D[Đối soát bằng Connection mới]
-    D --> E{Có bản ghi request_id?}
-    E -->|Có và payload khớp| F[APPLIED: không ghi lần nữa]
-    E -->|Có nhưng payload khác| G[PAYLOAD_CONFLICT: từ chối]
-    E -->|Không thấy hoặc kiểm tra thất bại| H[NOT_YET_CONFIRMED]
-    H --> I{Lỗi có thể retry và còn ngân sách?}
-    I -->|Có| J[Chờ backoff ngoài Connection rồi dùng lại cùng key]
-    I -->|Không| K[Lưu trạng thái chưa xác minh, đối soát tiếp]
+    A[Run transaction with fixed request_id] --> B{commit acknowledged?}
+    B -->|Yes| C[ACKNOWLEDGED]
+    B -->|No or SQLException| D[Reconcile with fresh Connection]
+    D --> E{request_id record exists?}
+    E -->|Yes and payload matches| F[APPLIED: do not write again]
+    E -->|Yes but payload differs| G[PAYLOAD_CONFLICT: reject]
+    E -->|Not found or check failed| H[NOT_YET_CONFIRMED]
+    H --> I{Retryable error and budget left?}
+    I -->|Yes| J[Backoff outside Connection, retry same key]
+    I -->|No| K[Persist unconfirmed state, reconcile later]
     J --> A
 ```
 
-**Đừng xem `NOT_YET_CONFIRMED` là “đã thất bại”.** Trong hệ thống thật, transaction cũ có thể vẫn đang xử lý hoặc dữ liệu chưa xuất hiện vì đọc từ replica trễ/snapshot cũ. Khóa `PRIMARY KEY` và việc giữ **nguyên `request_id`** bảo vệ retry đồng thời; giới hạn số lần và backoff giúp không làm DB quá tải.
+**Never treat `NOT_YET_CONFIRMED` as “guaranteed failed.”** In real systems, the old transaction may still be executing, or a lagging replica / stale snapshot may hide it. Keeping the **`PRIMARY KEY` and reusing the exact `request_id`** protects concurrent retries; bounding attempts and backing off avoids overloading the DB.
 
-## 5. Mã Java: CommitFaultProxy mô phỏng mất xác nhận
+## 5. Java code: `CommitFaultProxy` simulating lost acknowledgment
 
-Proxy dùng `java.lang.reflect.Proxy` và `InvocationTargetException` để ủy quyền cho `Connection` thật. Nó chỉ thay đổi hành vi `commit()`; các phương thức khác, kể cả `close()`, được gọi trên kết nối thật.
+The proxy uses `java.lang.reflect.Proxy` and unwraps `InvocationTargetException` when delegating to the real `Connection`. It alters only `commit()`; all other methods including `close()` execute on the real connection.
 
 ```java
 // CommitFaultProxy.java
@@ -181,42 +181,42 @@ public final class CommitFaultProxy {
                                 physical.commit();
                                 return null;
                             default:
-                                throw new AssertionError("Fault mode lạ");
+                                throw new AssertionError("Unknown fault mode");
                         }
                     }
 
                     try {
                         return method.invoke(physical, args);
                     } catch (InvocationTargetException failure) {
-                        // Không biến SQLException thành lỗi reflection.
+                        // Do not wrap SQLException in reflection error.
                         throw failure.getCause();
                     }
                 });
     }
 
     private static SQLException lostReply() {
-        // 08S01 ở đây CHỈ để mô phỏng sự cố truyền thông.
-        // Không giả định mọi driver thật đều trả SQLState này.
+        // 08S01 here ONLY simulates a communication failure.
+        // Do not assume every real driver returns this SQLState.
         return new SQLException(
-                "SIMULATED: mất phản hồi tại commit()",
+                "SIMULATED: reply lost during commit()",
                 "08S01");
     }
 }
 ```
 
-**Tuyệt đối không dùng proxy tiêm lỗi này trong production.** Nó chỉ phục vụ lab; không thay thế proxy mạng, công cụ fault injection DBMS, test failover hoặc kill process. `ROLLBACK_THEN_THROW` cố tình rollback **trong wrapper**, nhưng service ở tầng trên **không biết** điều đó. Tương tự, `COMMIT_THEN_THROW` đã commit thật nhưng service chỉ nhận `SQLException`.
+**Never deploy this fault-injection proxy to production.** It is strictly for lab use—not a substitute for network proxies, DBMS fault tools, failover tests, or process kills. `ROLLBACK_THEN_THROW` intentionally rolls back **inside the wrapper**, yet the service above **has no knowledge** of that. Likewise, `COMMIT_THEN_THROW` commits for real while the service sees only `SQLException`.
 
-**Một chi tiết JDBC quan trọng:** Phản hồi của `Connection.commit()` **không phải bản ghi nghiệp vụ**. Nếu phản hồi bị mất, không thể đọc một cờ nào đó trên chính `Connection` cũ để chứng minh chắc chắn đã commit; phải dùng hợp đồng dữ liệu (idempotency key) và truy vấn đối soát thích hợp.
+**Important JDBC detail:** the return of `Connection.commit()` **is not a business record**. If its reply drops, you cannot inspect a flag on that old `Connection` to prove whether commit succeeded; rely on data contracts (idempotency keys) and reconciliation queries.
 
-## 6. Mã Java: giao dịch ghi có khóa idempotency
+## 6. Java code: write transaction with idempotency key
 
-Lớp sau sử dụng:
+The class below uses:
 
-- Một `DataSource` để mở connection cho lần thử; nguồn này phải trỏ tới **cùng DB primary** mà ta sẽ dùng để đối soát.
-- Hai `PreparedStatement` trong **một transaction**: chèn `request_id`, rồi cập nhật tồn kho.
-- Biến `commitStarted` để phân biệt lỗi **trước commit** và lỗi **từ lúc gọi commit**.
-- `rollback()` được cố gắng khi lỗi xảy ra trước commit; nếu rollback thất bại, trạng thái là `UNKNOWN`.
-- Không ép `setAutoCommit(true)` khi transaction chưa rõ kết quả.
+- A `DataSource` to acquire attempt connections, pointing to the **same primary DB** queried during reconciliation.
+- Two `PreparedStatement`s inside **one transaction**: insert `request_id`, then update inventory.
+- A `commitStarted` flag separating **pre-commit** failures from **commit-time** failures.
+- Rollback attempted on pre-commit errors; if rollback itself fails, status becomes `UNKNOWN`.
+- Never forcing `setAutoCommit(true)` when transaction state is indeterminate.
 
 ```java
 // ReservationLab.java
@@ -256,7 +256,7 @@ public final class ReservationLab {
                     || requestId.length() > 100
                     || sku <= 0 || quantity <= 0) {
                 throw new IllegalArgumentException(
-                        "request_id, sku hoặc quantity không hợp lệ");
+                        "Invalid request_id, sku, or quantity");
             }
             this.requestId = requestId;
             this.sku = sku;
@@ -280,12 +280,12 @@ public final class ReservationLab {
         Objects.requireNonNull(request);
         Objects.requireNonNull(fault);
 
-        // Chỉ dùng wrapper này để test; không đưa vào môi trường thật.
+        // Use this wrapper only in tests; never in production.
         try (Connection c =
                      CommitFaultProxy.wrap(primary.getConnection(), fault)) {
             if (!c.getAutoCommit()) {
                 throw new SQLException(
-                        "Lab yêu cầu autoCommit=true ban đầu");
+                        "Lab requires initial autoCommit=true");
             }
             c.setAutoCommit(false);
 
@@ -297,7 +297,7 @@ public final class ReservationLab {
                 debitInventory(c, request);
 
                 commitStarted = true;
-                c.commit(); // Fault proxy có thể ném lỗi sau COMMIT/ROLLBACK.
+                c.commit(); // Fault proxy may throw after COMMIT/ROLLBACK.
                 safelyEnded = true;
                 return new Attempt(AttemptState.ACKNOWLEDGED, null);
             } catch (SQLException failure) {
@@ -313,8 +313,8 @@ public final class ReservationLab {
                         failure.addSuppressed(rollbackError);
                     }
                 }
-                // Đã gọi commit hoặc rollback thất bại:
-                // không tự kết luận DB đã/ chưa commit.
+                // Commit was already called or rollback failed:
+                // do not assume whether DB committed.
                 return new Attempt(AttemptState.UNKNOWN, failure);
             } finally {
                 if (safelyEnded) {
@@ -328,8 +328,8 @@ public final class ReservationLab {
                         }
                     }
                 }
-                // Với UNKNOWN, không ép autoCommit=true; connection phải
-                // được pool/driver reset hoặc loại bỏ an toàn lúc close().
+                // For UNKNOWN, do not force autoCommit=true; connection must
+                // be safely reset or evicted by pool/driver on close().
             }
         }
     }
@@ -344,7 +344,7 @@ public final class ReservationLab {
             ps.setInt(3, request.quantity);
             ps.setQueryTimeout(5);
             if (ps.executeUpdate() != 1) {
-                throw new SQLException("Không ghi nhận request_id");
+                throw new SQLException("Failed to record request_id");
             }
         }
     }
@@ -360,9 +360,9 @@ public final class ReservationLab {
             ps.setInt(3, request.quantity);
             ps.setQueryTimeout(5);
             if (ps.executeUpdate() != 1) {
-                // Lab dùng SQLException để đơn giản; production nên
-                // phân biệt lỗi nghiệp vụ không đủ tồn kho với timeout.
-                throw new SQLException("SKU không tồn tại hoặc không đủ kho");
+                // Lab uses SQLException for brevity; production should
+                // distinguish business insufficient-stock from timeouts.
+                throw new SQLException("SKU not found or insufficient stock");
             }
         }
     }
@@ -372,11 +372,11 @@ public final class ReservationLab {
         String sql = "SELECT sku, quantity "
                    + "FROM lab_reservations WHERE request_id = ?";
 
-        // Lần đọc mới tới primary, không dùng lại transaction/snapshot cũ.
+        // Fresh read on primary, never reusing old transaction/snapshot.
         try (Connection c = primary.getConnection()) {
             if (!c.getAutoCommit()) {
                 throw new SQLException(
-                        "Đối soát phải dùng lần đọc độc lập mới");
+                        "Verification must use a fresh standalone read");
             }
             try (PreparedStatement ps = c.prepareStatement(sql)) {
                 ps.setString(1, request.requestId);
@@ -402,7 +402,7 @@ public final class ReservationLab {
             ps.setLong(1, sku);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    throw new SQLException("SKU không tồn tại");
+                    throw new SQLException("SKU not found");
                 }
                 return rs.getInt(1);
             }
@@ -411,23 +411,23 @@ public final class ReservationLab {
 }
 ```
 
-**Lưu ý về tính đúng đắn:**
+**Correctness notes:**
 
-1. `request_id` được ghi **trước** `UPDATE` và được commit **cùng** `UPDATE`. Vì vậy khi một kết nối mới nhìn thấy bản ghi request đã commit, thao tác trừ kho tương ứng cũng đã nằm trong transaction đó.
-2. `PRIMARY KEY (request_id)` là cơ chế DBMS chống trùng ngay cả khi hai kết nối retry đồng thời. Một lần `SELECT` trước `INSERT` **không** thay thế ràng buộc duy nhất.
-3. Sau lần thử thứ nhất đã commit, lần retry cùng khóa sẽ gặp lỗi unique tại `INSERT`. `reserve()` có thể trả `ROLLED_BACK_BEFORE_COMMIT` cho **lần thử lại**, nhưng **không có nghĩa lần thử trước chưa thành công**. Phải đối soát sau lỗi.
-4. `executeUpdate() == 1` chỉ xác nhận statement có một hàng tác động; khi `autoCommit=false`, **chưa** chứng minh toàn bộ transaction đã commit.
-5. `setQueryTimeout(5)` thuộc statement và có hỗ trợ tùy driver, không tự bảo đảm `commit()`/mạng/timeout của cả request được giới hạn trong 5 giây.
-6. `Connection.close()` của pool không phải chứng cứ giao dịch đã rollback. Sau lỗi commit **thật**, production cần chính sách pool/driver **không tái sử dụng một session không rõ trạng thái**, có thể buộc loại connection vật lý. Trong lab, hai chế độ giả lập đều đã thực sự commit hoặc rollback trước khi ném lỗi, nên trạng thái thật có thể kiểm tra được.
-7. Ví dụ giả định `DataSource` trả connection ban đầu ở `autoCommit=true`. Khi framework có transaction manager sở hữu connection, không tự đổi chế độ như mã lab; hãy để manager quản lý ranh giới transaction và dùng fault injection phù hợp tại lớp đó.
+1. `request_id` is inserted **before** `UPDATE` and committed **with** `UPDATE`. Thus, whenever a fresh connection observes the committed request row, the stock deduction occurred inside that same transaction.
+2. `PRIMARY KEY (request_id)` is the DBMS's defense against duplicates even when two retries run concurrently. A `SELECT` before `INSERT` **never** replaces a unique constraint.
+3. After attempt 1 commits, retrying the same key hits a unique violation at `INSERT`. `reserve()` returns `ROLLED_BACK_BEFORE_COMMIT` for the **retry attempt**, which **never implies the first attempt failed**. Reconcile after errors.
+4. `executeUpdate() == 1` confirms only that the statement affected one row; under `autoCommit=false`, it **does not** prove the transaction committed.
+5. `setQueryTimeout(5)` applies to statements per driver support; it does not cap `commit()`, network delays, or the whole request to 5 seconds.
+6. Pooled `Connection.close()` is not proof of rollback. After a **real** commit error, production pools/drivers must **avoid reusing a session with unknown state**, potentially evicting the physical connection. In the lab, both simulated modes explicitly commit or roll back before throwing, so the real state is inspectable.
+7. The example assumes `DataSource` yields connections with `autoCommit=true`. When a framework transaction manager owns the connection, never toggle auto-commit like this lab code; let the manager own boundaries and inject faults at that layer.
 
-### Các lỗi có thể phát sinh *ngoài* nhánh bắt `SQLException`
+### Errors that can occur *outside* the `SQLException` catch block
 
-Nếu `getConnection()` thất bại, `setAutoCommit(false)` thất bại, hoặc `close()` của `Connection` ném lỗi sau khi trả kết quả, phương thức `reserve()` có thể ném `SQLException` trực tiếp. **Tầng điều phối phải đối soát cả các lỗi không có `Attempt` trả về**; không mặc định chúng đều tương ứng với rollback. Một lỗi xảy ra **trước bất kỳ statement nào** thì không tạo thay đổi của lần thử đó, nhưng xử lý chung cần xét toàn bộ chuỗi thao tác trước đó.
+If `getConnection()`, `setAutoCommit(false)`, or `Connection.close()` throws after returning, `reserve()` can throw `SQLException` directly. **The orchestration layer must reconcile even errors lacking an `Attempt` return**; never assume all of them rolled back. An error occurring **before any statement** creates no side effects for that attempt, yet general handling must consider all preceding attempts.
 
-## 7. Chạy ba kịch bản và đọc lại dữ liệu
+## 7. Running the three scenarios and reading state back
 
-Giả định fixture đã reset `available=10` và bảng `lab_reservations` không chứa yêu cầu `R-1001`. `dataSource` là nguồn DB test vừa khởi tạo:
+Assume the fixture was reset to `available=10` and `lab_reservations` does not contain `R-1001`. `dataSource` points to the initialized test DB:
 
 ```java
 ReservationLab lab = new ReservationLab(dataSource);
@@ -442,15 +442,15 @@ System.out.println(lab.verify(request)); // APPLIED
 System.out.println(lab.available(101L)); // 7
 ```
 
-**Kịch bản A – commit xong nhưng báo lỗi:**
+**Scenario A – commit succeeded, error reported:**
 
-- Lệnh `INSERT request_id='R-1001'` được thực hiện.
-- Lệnh `UPDATE` trừ `3` sản phẩm từ `10` còn `7`.
-- Wrapper gọi `COMMIT` thật rồi ném `SQLException` giả lập.
-- Service trả `UNKNOWN` vì **không có ACK**, nhưng `verify()` bằng kết nối mới thấy `APPLIED`.
-- **Không gửi lại thao tác trừ kho**: trạng thái phía DB đã được xác nhận.
+- `INSERT request_id='R-1001'` executes.
+- `UPDATE` subtracts `3` units from `10` leaving `7`.
+- The wrapper performs a real `COMMIT`, then throws the simulated `SQLException`.
+- The service returns `UNKNOWN` due to **no ACK**, yet `verify()` on a fresh connection sees `APPLIED`.
+- **Do not re-send the stock deduction**: the DB state is confirmed.
 
-**Kịch bản B – rollback xong nhưng báo cùng lỗi** (phải reset fixture trước):
+**Scenario B – rollback succeeded, same error reported** (reset fixture first):
 
 ```java
 ReservationLab.Attempt attempt = lab.reserve(
@@ -461,9 +461,9 @@ System.out.println(lab.verify(request)); // NOT_YET_CONFIRMED
 System.out.println(lab.available(101L)); // 10
 ```
 
-Ở đây `verify()` không thấy request. Người **viết wrapper** biết transaction đã rollback, nhưng **service không được mặc định biết**. Trong một lỗi mạng thật, trạng thái `NOT_YET_CONFIRMED` có thể do một transaction còn đang chờ commit hoặc một lần đọc không đủ nhất quán. Vì thế, chỉ retry cùng `request_id` nếu thuộc loại lỗi có thể thử lại và còn ngân sách retry.
+Here `verify()` sees no request row. The **wrapper author** knows it rolled back, yet **the service cannot assume that**. In a real network failure, `NOT_YET_CONFIRMED` could mean an in-flight transaction is still committing or a read lacked full consistency. Therefore, retry with the same `request_id` only for retryable error classes within the retry budget.
 
-**Kịch bản C – không tiêm lỗi** (reset fixture trước):
+**Scenario C – no fault injected** (reset fixture first):
 
 ```java
 ReservationLab.Attempt attempt = lab.reserve(
@@ -474,16 +474,16 @@ System.out.println(lab.verify(request)); // APPLIED
 System.out.println(lab.available(101L)); // 7
 ```
 
-Khi chỉ quan sát dữ liệu DB cuối cùng, A và C đều thành công. Sự khác nhau nằm ở **thông tin xác nhận mà service nhận được**. Chính vì thế, dữ liệu nghiệp vụ phải cho phép **đối soát sau lỗi**.
+Looking only at final DB state, A and C both succeeded. The difference lies in **the confirmation the service received**. That is why business data must support **post-error reconciliation**.
 
-### Thực hành bổ sung: gây timeout ở câu UPDATE đang chờ khóa
+### Extra practice: inducing a lock-wait timeout on `UPDATE`
 
-Ba kịch bản trên mô phỏng **mất xác nhận tại `commit()`**. Để không nhầm với **timeout của statement**, hãy làm một thử nghiệm riêng: connection A mở transaction, cập nhật hàng kho `sku=101` nhưng **chưa commit**; connection B cố cập nhật cùng hàng và đặt `setQueryTimeout(2)`. Với DBMS dùng khóa hàng cho `UPDATE`, B thường phải chờ A. B có thể nhận `SQLTimeoutException`, một `SQLException`/SQLState khác do DB lock timeout, hoặc chờ lâu hơn nếu driver không thực hiện query timeout đúng như kỳ vọng.
+The three scenarios above simulate **lost confirmation at `commit()`**. To avoid confusing that with a **statement timeout**, run a separate experiment: connection A starts a transaction, updates `sku=101`, and **does not commit yet**; connection B tries updating the same row with `setQueryTimeout(2)`. On DBMSs using row locks for `UPDATE`, B blocks waiting on A. B may receive `SQLTimeoutException`, another DB lock-timeout `SQLException`/SQLState, or wait longer if the driver does not enforce query timeouts strictly.
 
-Đoạn Java thử nghiệm độc lập:
+Standalone Java probe:
 
 ```java
-// LockTimeoutProbe.java — chạy với database/schema test riêng.
+// LockTimeoutProbe.java — run against a dedicated test DB/schema.
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -499,26 +499,26 @@ public final class LockTimeoutProbe {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try (Connection holder = source.getConnection()) {
             if (!holder.getAutoCommit()) {
-                throw new SQLException("Yêu cầu autoCommit=true");
+                throw new SQLException("Requires autoCommit=true");
             }
             holder.setAutoCommit(false);
             try {
-                // A giữ một bản cập nhật chưa commit trên sku=101.
+                // A holds an uncommitted update on sku=101.
                 try (PreparedStatement a = holder.prepareStatement(
                         "UPDATE lab_inventory "
                         + "SET available = available - 1 WHERE sku = ?")) {
                     a.setLong(1, 101L);
                     if (a.executeUpdate() != 1) {
-                        throw new SQLException("Thiếu SKU fixture");
+                        throw new SQLException("Missing fixture SKU");
                     }
                 }
 
-                // B có connection/transaction riêng, chạy ở worker khác.
+                // B has its own connection/transaction on another worker.
                 Future<String> contender = executor.submit(() -> {
                     try (Connection b = source.getConnection()) {
                         if (!b.getAutoCommit()) {
                             throw new SQLException(
-                                    "B cần autoCommit=true ban đầu");
+                                    "B requires initial autoCommit=true");
                         }
                         b.setAutoCommit(false);
                         try {
@@ -527,14 +527,14 @@ public final class LockTimeoutProbe {
                                     + "SET available = available - 1 "
                                     + "WHERE sku = ?")) {
                                 ps.setLong(1, 101L);
-                                ps.setQueryTimeout(2); // Giây.
+                                ps.setQueryTimeout(2); // Seconds.
                                 ps.executeUpdate();
                                 return "EXECUTED";
                             }
                         } catch (SQLException e) {
                             return "SQL_ERROR:" + e.getSQLState();
                         } finally {
-                            b.rollback(); // Không giữ thay đổi từ B.
+                            b.rollback(); // Discard any changes from B.
                         }
                     }
                 });
@@ -546,7 +546,7 @@ public final class LockTimeoutProbe {
                     return "TEST_DEADLINE_EXCEEDED";
                 }
             } finally {
-                holder.rollback(); // Giải phóng khóa A; trả kho về 10.
+                holder.rollback(); // Release A's lock; return stock to 10.
             }
         } finally {
             executor.shutdownNow();
@@ -555,31 +555,31 @@ public final class LockTimeoutProbe {
 }
 ```
 
-**Phân tích kết quả:** `SQL_ERROR:<state>` nghĩa là JDBC/DBMS báo một lỗi khi B chờ hoặc cập nhật; phải xem lớp ngoại lệ và SQLState cụ thể mới phân loại được `SQLTimeoutException`, lock timeout hay lỗi khác. `EXECUTED` có thể xảy ra trên engine/cấu hình không khóa như giả định hoặc khi giới hạn thời gian không được áp dụng. `TEST_DEADLINE_EXCEEDED` chỉ là **deadline của phép thử ở thread Java**: `Future.cancel(true)` **không bảo đảm hủy ngay câu SQL trong driver**. Sau khi A rollback, B có thể mới được giải phóng và kết thúc; chỉ tái sử dụng fixture khi worker đã dừng/connection đã được thu hồi an toàn. Không chạy kiểm thử này song song với các test dùng cùng SKU.
+**Interpreting results:** `SQL_ERROR:<state>` means JDBC/DBMS raised an error while B waited or updated; inspect exception class and SQLState to distinguish `SQLTimeoutException`, lock timeout, or other errors. `EXECUTED` can appear on engines/configs that do not lock as assumed or ignore the timeout. `TEST_DEADLINE_EXCEEDED` is only the **Java test thread's deadline**: `Future.cancel(true)` **does not guarantee cancelling the SQL inside the driver immediately**. Once A rolls back, B may unblock and finish; only reuse the fixture after the worker stops and connections have been safely reclaimed. Never run this test in parallel with tests sharing the same SKU.
 
-Pool phải cấp **ít nhất hai connection đồng thời**; nếu không, B có thể chờ `getConnection()` chứ chưa hề chờ khóa DB. Với DBMS/driver không hỗ trợ query timeout tin cậy, cấu hình thêm **DB-side lock timeout** trong môi trường test để tránh treo. Quan trọng nhất: **timeout statement ở B không nói gì về trạng thái transaction của A**. Và nếu B đã bắt đầu `commit()` rồi mất xác nhận, lại phải áp dụng quy trình đối soát idempotency đã thực hành ở các mục trên.
+The pool must allow **at least two concurrent connections**; otherwise B blocks in `getConnection()` before ever reaching the DB lock. On DBMSs/drivers lacking reliable query timeouts, also configure a **DB-side lock timeout** in the test environment to prevent hangs. Above all: **a statement timeout on B tells you nothing about A's transaction state**. And if B itself started `commit()` and lost confirmation, apply the same idempotency reconciliation workflow above.
 
-## 8. Retry cùng khóa, xung đột payload và kết quả mong đợi
+## 8. Retrying the same key, payload conflicts, and expected outcomes
 
-### Thử lại sau khi commit thật sự thành công
+### Retrying after a real commit succeeded
 
-Sau kịch bản A, **không reset fixture** mà chạy lại với cùng `request_id`:
+Following Scenario A, **without resetting the fixture**, run again with the same `request_id`:
 
 ```java
 ReservationLab.Attempt second = lab.reserve(
         request, CommitFaultProxy.Mode.NONE);
 
-// PRIMARY KEY ngăn chèn cùng request_id lần thứ hai:
+// PRIMARY KEY blocks inserting the same request_id a second time:
 System.out.println(second.state);        // ROLLED_BACK_BEFORE_COMMIT
 System.out.println(lab.verify(request)); // APPLIED
-System.out.println(lab.available(101L)); // Vẫn 7, không thành 4.
+System.out.println(lab.available(101L)); // Still 7, not 4.
 ```
 
-`ROLLED_BACK_BEFORE_COMMIT` mô tả transaction **của lần thứ hai** đã rollback sau lỗi trùng khóa. Nó **không** có nghĩa nghiệp vụ chưa từng được thực hiện. Khi `verify() == APPLIED`, service có thể trả **kết quả thành công đã tồn tại** theo hợp đồng idempotency, không gửi thêm `UPDATE`.
+`ROLLED_BACK_BEFORE_COMMIT` describes the **second attempt's** transaction rolling back after the duplicate-key error. It **does not** mean the business operation never took place. Seeing `verify() == APPLIED`, the service can return the **already-existing success outcome** per its idempotency contract without running another `UPDATE`.
 
-### Dùng cùng khóa nhưng payload khác
+### Reusing the same key with a different payload
 
-Sau khi yêu cầu `R-1001` với `quantity=3` đã commit, một client lại sử dụng `R-1001` cho `quantity=4`:
+After `R-1001` with `quantity=3` committed, a client reuses `R-1001` for `quantity=4`:
 
 ```java
 ReservationLab.Request different =
@@ -588,24 +588,24 @@ ReservationLab.Request different =
 System.out.println(lab.verify(different)); // PAYLOAD_CONFLICT
 ```
 
-Trong hệ thống thật, **từ chối** trường hợp này bằng lỗi hợp đồng API (ví dụ HTTP 409 với mã lỗi nghiệp vụ). Không lặng lẽ coi đây là thành công, cũng không tự động thay quantity ở bản ghi cũ. Với hệ thống đa tenant, khóa idempotency phải gắn với tenant/người dùng và endpoint nghiệp vụ, ví dụ unique key `(tenant_id, request_id)`; mã lab chỉ dùng một namespace để bài dễ hiểu.
+In production, **reject** this with a clear API contract error (e.g., HTTP 409 with a business error code). Never silently treat it as success, nor overwrite the quantity on the existing row. In multi-tenant systems, scope idempotency keys to tenant/user and endpoint—e.g., unique key `(tenant_id, request_id)`; the lab uses one namespace for simplicity.
 
-### Bảng kết quả cần ghi vào báo cáo thực hành
+### Result table for your lab report
 
-| Kịch bản (sau mỗi lần reset thích hợp) | Lần gọi đầu | `verify()` | Kho còn lại | Ghi thêm cùng key? |
+| Scenario (after appropriate reset) | First call | `verify()` | Stock left | Write again with same key? |
 | --- | --- | --- | ---: | --- |
-| `NONE` | `ACKNOWLEDGED` | `APPLIED` | `7` | **Không**. |
-| `COMMIT_THEN_THROW` | `UNKNOWN` | `APPLIED` | `7` | **Không**. |
-| `ROLLBACK_THEN_THROW` | `UNKNOWN` | `NOT_YET_CONFIRMED` | `10` | Có thể retry **cùng key** theo chính sách. |
-| Retry cùng key **sau COMMIT_THEN_THROW** | `ROLLED_BACK_BEFORE_COMMIT` | `APPLIED` | `7` | **Không**. |
-| Dùng cùng key nhưng `quantity` khác | Không được ghi tiếp. | `PAYLOAD_CONFLICT` | `7` | **Từ chối**. |
+| `NONE` | `ACKNOWLEDGED` | `APPLIED` | `7` | **No**. |
+| `COMMIT_THEN_THROW` | `UNKNOWN` | `APPLIED` | `7` | **No**. |
+| `ROLLBACK_THEN_THROW` | `UNKNOWN` | `NOT_YET_CONFIRMED` | `10` | May retry **same key** per policy. |
+| Retry same key **after COMMIT_THEN_THROW** | `ROLLED_BACK_BEFORE_COMMIT` | `APPLIED` | `7` | **No**. |
+| Same key with different `quantity` | Must not write further. | `PAYLOAD_CONFLICT` | `7` | **Reject**. |
 
-## 9. Kiểm thử tích hợp tự động bằng JUnit 5
+## 9. Automated integration tests with JUnit 5
 
-Một bài thực hành về transaction phải chạy trên DBMS có transaction thật. Với JUnit Jupiter, thiết lập `testDataSource` trỏ tới DB test, tạo schema một lần, rồi gọi `resetFixture()` trước từng test. **Không chạy các test dùng cùng `sku=101` song song**. Đoạn test dưới đây có fixture SQL đủ rõ để bạn hiện thực trên DBMS mục tiêu.
+Transaction labs must run against a real transactional DBMS. With JUnit Jupiter, point `testDataSource` at the test DB, create the schema once, and call `resetFixture()` before each test. **Never run tests sharing `sku=101` in parallel.** The test below gives clear SQL fixture setup ready for your target DBMS.
 
 ```java
-// CommitOutcomeIT.java — ví dụ JUnit Jupiter.
+// CommitOutcomeIT.java — JUnit Jupiter example.
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
@@ -617,14 +617,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class CommitOutcomeIT {
-    // Được cấp bởi test configuration/extension, KHÔNG phải null khi chạy.
+    // Supplied by project test configuration/extension; NOT null at runtime.
     private DataSource testDataSource;
 
     @BeforeEach
     void resetFixture() throws SQLException {
         try (Connection c = testDataSource.getConnection()) {
             if (!c.getAutoCommit()) {
-                throw new SQLException("Fixture yêu cầu autoCommit=true");
+                throw new SQLException("Fixture requires autoCommit=true");
             }
             c.setAutoCommit(false);
             boolean ended = false;
@@ -639,7 +639,7 @@ class CommitOutcomeIT {
                         + "WHERE sku = 101")) {
                     if (ps.executeUpdate() != 1) {
                         throw new SQLException(
-                                "Chưa seed lab_inventory sku=101");
+                                "lab_inventory sku=101 not seeded");
                     }
                 }
                 commitStarted = true;
@@ -654,8 +654,8 @@ class CommitOutcomeIT {
                         failure.addSuppressed(rollbackFailure);
                     }
                 }
-                // Nếu commit đã được gọi và lỗi: fixture chưa đáng tin,
-                // dừng test, không dùng rollback để kết luận chưa commit.
+                // If commit was invoked and failed: fixture state is untrusted;
+                // fail fast without treating rollback as proof of no commit.
                 throw failure;
             } finally {
                 if (ended) {
@@ -693,7 +693,7 @@ class CommitOutcomeIT {
                 lab.verify(request()));
         assertEquals(10, lab.available(101L));
 
-        // Trường hợp đã biết tại lab là rollback: thử lại cùng key.
+        // Known in lab to have rolled back: retry with same key.
         ReservationLab.Attempt second = lab.reserve(
                 request(), CommitFaultProxy.Mode.NONE);
         assertEquals(ReservationLab.AttemptState.ACKNOWLEDGED,
@@ -730,67 +730,67 @@ class CommitOutcomeIT {
 }
 ```
 
-**Điều kiện để chạy:**
+**Prerequisites to run:**
 
-- Đặt các file `CommitFaultProxy.java`, `ReservationLab.java` và `CommitOutcomeIT.java` trong package phù hợp; thêm dependency JUnit 5 và JDBC driver. Các lớp `public` phải ở file `.java` riêng.
-- Khởi tạo `testDataSource` **trước** `@BeforeEach` bằng fixture/extension của dự án; trường `null` trong ví dụ không tự khởi tạo được.
-- Tạo bảng và seed `sku=101` trước suite, dùng DB test riêng và chạy các test này tuần tự; reset fixture đã commit trước khi test mở connection.
-- Nếu chạy trên SQL Server, PostgreSQL, MySQL hoặc Oracle, kiểm tra DDL/transaction/driver theo môi trường. Không xem test in-memory thành bằng chứng cho network failure/commit ambiguity của DBMS sản phẩm.
-- Đây là **integration test có lỗi mô phỏng**, chưa phải test mất mạng thật. Nó kiểm tra **logic xử lý `UNKNOWN`** của service và các ràng buộc dữ liệu, không xác nhận driver sẽ trả cùng SQLState trong mọi sự cố.
+- Place `CommitFaultProxy.java`, `ReservationLab.java`, and `CommitOutcomeIT.java` in an appropriate package; add JUnit 5 and JDBC driver dependencies. Each `public` class goes in its own `.java` file.
+- Initialize `testDataSource` **before** `@BeforeEach` via your project's test fixture/extension; the `null` field shown here must be wired.
+- Create tables and seed `sku=101` before the suite on an isolated test DB running sequentially; ensure fixture resets commit before tests open connections.
+- When running on SQL Server, PostgreSQL, MySQL, or Oracle, verify DDL, transactions, and driver details per environment. Never treat in-memory test runs as proof of production DBMS network failure/commit ambiguity behavior.
+- This is a **simulated-fault integration test**, not a real network-drop test. It verifies the service's **`UNKNOWN` handling logic** and data constraints, not whether real drivers return the same SQLState in every failure mode.
 
-## 10. Biến bài thực hành thành chiến lược retry hữu hạn
+## 10. Turning the lab into a bounded retry strategy
 
-Trong lab, biết `ROLLBACK_THEN_THROW` chắc chắn rollback vì ta đã viết wrapper. **Trong ứng dụng thật không được dùng thông tin ấy**. Thuật toán dưới đây cố ý **không** gọi retry khi thấy `UNKNOWN` mà chưa đối soát:
+In the lab, we know `ROLLBACK_THEN_THROW` rolled back because we wrote the wrapper. **In a real application, you must not use any such out-of-band knowledge.** The algorithm below intentionally **never** retries on `UNKNOWN` without reconciling first:
 
 ```text
-requestId được tạo một lần ở điểm bắt đầu ý định nghiệp vụ.
-payload = {sku, quantity}, cố định qua mọi attempt.
+requestId is created once when the business intent originates.
+payload = {sku, quantity}, fixed across every attempt.
 
 attempt = reserve(requestId, payload)
-if được xác nhận commit:
-    trả SUCCESS
+if commit acknowledged:
+    return SUCCESS
 else:
-    verify(requestId, payload) bằng Connection mới tới primary
-    nếu APPLIED:
-        trả SUCCESS_ALREADY_APPLIED, KHÔNG ghi tiếp
-    nếu PAYLOAD_CONFLICT:
-        từ chối, không retry
-    nếu NOT_YET_CONFIRMED hoặc việc verify cũng thất bại:
-        nếu lỗi được phân loại có thể thử lại và còn ngân sách:
-            chờ backoff có jitter ở NGOÀI transaction/Connection
-            thực hiện lại với CHÍNH requestId và payload cũ
-        nếu không:
-            trả/ghi nhận UNKNOWN, lên lịch đối soát sau
+    verify(requestId, payload) using a fresh Connection to primary
+    if APPLIED:
+        return SUCCESS_ALREADY_APPLIED; do NOT write again
+    if PAYLOAD_CONFLICT:
+        reject; do not retry
+    if NOT_YET_CONFIRMED or verify itself failed:
+        if error is classified retryable and budget remains:
+            wait jittered backoff OUTSIDE transaction/Connection
+            retry with the EXACT same requestId and payload
+        else:
+            return/record UNKNOWN, schedule later reconciliation
 ```
 
-**Các điều kiện bắt buộc trước khi tự động retry:**
+**Mandatory conditions before automatic retries:**
 
-1. Không retry mọi `SQLException`. Vi phạm dữ liệu cố định, không đủ hàng, sai quyền hay SQL lỗi cú pháp cần kết thúc theo hợp đồng nghiệp vụ; deadlock/serialization failure cần rollback/retry **toàn transaction**.
-2. Retry **cùng key và cùng payload**. Tạo key mới nghĩa là yêu cầu nghiệp vụ mới, có thể trừ kho lần hai.
-3. `PRIMARY KEY`/`UNIQUE` phải có hiệu lực ở **DBMS**, không chỉ trong code. Nếu transaction cũ vẫn đang chạy, một lần `INSERT` cùng khóa có thể chờ, timeout hoặc gặp duplicate sau khi transaction cũ commit; điều đó **không** vi phạm idempotency.
-4. `verify()` cần đọc **nguồn nhất quán**, thường là DB primary với một lượt đọc mới. Read replica trễ hoặc snapshot transaction cũ có thể trả “không thấy” dù commit đã xảy ra.
-5. Giới hạn **số lần**, **tổng deadline**, **số request đồng thời** và khoảng backoff; không ngủ trong lúc giữ `Connection`. Đo timeout, số lần verify, tỷ lệ `UNKNOWN` và số yêu cầu cuối cùng được đối soát.
-6. Chỉ xóa/làm hết hạn bản ghi idempotency sau **cửa sổ retry đã được định nghĩa**, nếu không request cũ có thể được áp dụng lại sau khi key biến mất.
-7. Nếu một request gửi email hoặc gọi API thanh toán, DB transaction không bao bọc side effect đó; cân nhắc **transactional outbox** và idempotency/deduplication của hệ thống nhận.
+1. Never retry every `SQLException`. Permanent data errors, insufficient stock, permission denials, or syntax errors must fail per business contract; deadlocks/serialization failures require rolling back and retrying the **entire transaction**.
+2. Retry with the **same key and same payload**. Generating a new key starts a new business request, potentially deducting stock twice.
+3. `PRIMARY KEY`/`UNIQUE` must be enforced in the **DBMS**, not only in Java. If the earlier transaction is still running, a concurrent `INSERT` with the same key may block, time out, or hit a duplicate once the first commits; that **does not** break idempotency.
+4. `verify()` must query a **consistent source**, typically the primary DB via a fresh read. A lagging read replica or stale transaction snapshot may report “missing” even after commit.
+5. Cap **attempts**, **total deadline**, **concurrent requests**, and backoff; never sleep while holding a `Connection`. Monitor timeouts, verify counts, `UNKNOWN` rates, and requests requiring eventual reconciliation.
+6. Expire/purge idempotency keys only after the **defined retry window**; otherwise an old request could reapply once its key disappears.
+7. If a request sends emails or calls payment APIs, DB transactions do not wrap those side effects; consider a **transactional outbox** and downstream deduplication/idempotency.
 
-Trong production, nên phân biệt rõ các kết quả `SUCCESS`, `BUSINESS_REJECTED`, `DUPLICATE_SAME_REQUEST`, `CONFLICTING_PAYLOAD` và `UNKNOWN_OUTCOME`. Đừng biến mọi lỗi `INSERT` (bao gồm timeout kết nối) thành một mã “request đã tồn tại” hoặc mọi lỗi `UPDATE` thành “không đủ hàng”.
+In production, distinguish `SUCCESS`, `BUSINESS_REJECTED`, `DUPLICATE_SAME_REQUEST`, `CONFLICTING_PAYLOAD`, and `UNKNOWN_OUTCOME`. Never collapse all `INSERT` errors (including connection timeouts) into “request already exists,” nor all `UPDATE` errors into “insufficient stock.”
 
-## 11. Nâng độ khó: kiểm thử đồng thời và các điểm lỗi khác
+## 11. Raising the difficulty: concurrency tests and other fault points
 
-Sau khi ba chế độ cơ bản đều đạt, có thể mở rộng bài:
+Once the three basic modes pass, expand the lab:
 
-| Bài mở rộng | Cách gây lỗi có kiểm soát | Bất biến phải giữ |
+| Extension | How to inject fault deterministically | Invariant to hold |
 | --- | --- | --- |
-| **Hai request cùng key** | Dùng hai `Connection` độc lập và `CountDownLatch` để cùng cố `INSERT request_id`. | Tối đa một transaction được commit thao tác trừ kho cho key đó. |
-| **Mất phản hồi sau khi commit** | Chế độ `COMMIT_THEN_THROW`. | Đối soát `APPLIED`, tồn kho chỉ giảm một lần. |
-| **Lỗi SQL trước commit** | Tiêm `SQLException` sau `INSERT` nhưng trước `UPDATE` hoặc tạo thiếu hàng có điều kiện. | Rollback được xác nhận; không để lại request marker nửa chừng. |
-| **Rollback thất bại** | Stub/proxy khiến cả statement và `rollback()` lỗi. | Phải trả `UNKNOWN`, không khẳng định dữ liệu đã rollback. |
-| **Network timeout thật** | Dùng proxy mạng thử nghiệm hoặc cơ chế fault injection của DBMS. | Tầng ứng dụng không retry mù; pool loại connection không đáng tin. |
-| **Failover quanh commit** | Trong môi trường test, chuyển đổi DB primary theo công cụ của hạ tầng. | Đối soát qua primary mới; hiểu giới hạn durability và replication của hệ thống. |
-| **Đối soát qua replica trễ** | Cố ý đọc qua replica/nguồn có độ trễ. | Không kết luận `NOT_YET_CONFIRMED` là rollback. |
-| **Nhiều attempt nhưng service restart** | Lưu `request_id`/trạng thái điều phối bền vững và restart process giữa các lần. | Retry vẫn dùng đúng key, không phụ thuộc bộ nhớ tiến trình. |
+| **Two requests, same key** | Use two independent `Connection`s and `CountDownLatch` to attempt `INSERT request_id` together. | At most one transaction commits stock deduction for that key. |
+| **Lost reply after commit** | `COMMIT_THEN_THROW` mode. | Reconciles to `APPLIED`; stock deducted once. |
+| **SQL error before commit** | Inject `SQLException` after `INSERT` before `UPDATE`, or trigger conditional insufficient stock. | Confirmed rollback; no leftover request marker. |
+| **Rollback failure** | Stub/proxy causing both statement and `rollback()` to throw. | Must return `UNKNOWN`; never claim data rolled back. |
+| **Real network timeout** | Test network proxy or DBMS fault-injection tooling. | App never blindly retries; pool evicts untrusted connections. |
+| **Failover around commit** | In a test cluster, trigger DB primary failover via infra tools. | Reconcile against new primary; understand durability/replication bounds. |
+| **Verification via lagging replica** | Deliberately read from a delayed replica/source. | Never conclude `NOT_YET_CONFIRMED` proves rollback. |
+| **Multi-attempt across process restart** | Persist `request_id`/orchestration state and restart process mid-retry. | Retry keeps using the exact same key rather than volatile memory. |
 
-### Kịch bản hai Connection cùng khóa
+### Two-connection collision scenario
 
 ```mermaid
 sequenceDiagram
@@ -799,96 +799,96 @@ sequenceDiagram
     participant DB as DBMS
     A->>DB: INSERT request_id = R
     B->>DB: INSERT request_id = R
-    Note over DB: UNIQUE/PRIMARY KEY điều phối xung đột
-    A->>DB: UPDATE kho, COMMIT
-    DB-->>A: COMMIT OK hoặc mất ACK
-    DB-->>B: Duplicate key hoặc chờ kết quả A
-    B->>DB: ROLLBACK nếu bị từ chối
-    Note over A,B: Đối soát R từ Connection mới
+    Note over DB: UNIQUE/PRIMARY KEY arbitrates conflict
+    A->>DB: UPDATE inventory, COMMIT
+    DB-->>A: COMMIT OK or lost ACK
+    DB-->>B: Duplicate key or waits for A
+    B->>DB: ROLLBACK if rejected
+    Note over A,B: Reconcile R from fresh Connection
 ```
 
-Đây là **một lịch minh họa**. Trên DBMS thật, B có thể bị chờ khóa khi A chưa commit, và A/B có thể thắng theo thứ tự khác nhau; không viết test trông đợi chính xác thread nào thắng. Dùng `CountDownLatch` để xác nhận cả hai đã bắt đầu theo lịch muốn kiểm tra, nhưng đừng giữ hai transaction cùng chờ nhau vô hạn; dùng giới hạn thời gian và cleanup trong `finally`.
+This is **one illustrative schedule**. On a real DBMS, B may block waiting on A until A commits, and either A or B can win depending on timing; never write tests assuming a specific thread always wins. Use `CountDownLatch` to ensure both start at the desired point, but never deadlock two transactions forever; apply timeouts and cleanup in `finally`.
 
-## 12. Quan sát vận hành và xử lý sự cố
+## 12. Operational observability and incident handling
 
-Một lần thử cần ghi lại đủ thông tin để đối chiếu mà không để lộ dữ liệu nhạy cảm:
+Each attempt should emit enough structured context for reconciliation without leaking sensitive data:
 
 ```text
 operation=inventory.reserve
 attempt=1
 outcome=UNKNOWN
 phase=commit
-sql_state=08S01          # Trong lab: giả lập, không là chuẩn chung
+sql_state=08S01          # Lab simulation only, not universal
 reconcile=APPLIED
 elapsed_ms=...
-trace_id=...             # Chỉ ở log/trace theo quyền truy cập
+trace_id=...             # Access-controlled logs/traces only
 ```
 
-Trong production, `request_id` có thể được dùng để điều tra nhưng không nên đặt từng request ID thành **label của histogram** vì cardinality quá lớn. Chỉ dùng nhãn metrics ổn định như `operation`, `outcome` và `phase`; giữ ID ở log/trace có kiểm soát truy cập. Không ghi bí mật kết nối, token, payload thanh toán hoặc SQL đã nội suy dữ liệu nhạy cảm.
+In production, `request_id` helps investigations, yet never attach per-request IDs as **histogram metric labels** due to unbounded cardinality. Keep metric labels low-cardinality (`operation`, `outcome`, `phase`) and put IDs in access-controlled logs/traces. Never log connection secrets, tokens, payment payloads, or SQL with interpolated sensitive data.
 
-**Theo dõi ít nhất:** số attempt, số lỗi trước commit, số lỗi commit chưa rõ, số lần verify, tỷ lệ `APPLIED` sau lỗi, số `PAYLOAD_CONFLICT`, tỷ lệ `NOT_YET_CONFIRMED` tồn đọng, thời gian đối soát và số lần retry. Nếu nhiều request cùng gặp lỗi commit, hãy kiểm tra DBMS/network/pool/driver thay vì chỉ tăng số lần retry làm tải nặng hơn.
+**Monitor at minimum:** attempts, pre-commit errors, ambiguous commit errors, verify calls, `APPLIED`-after-error rate, `PAYLOAD_CONFLICT` counts, unresolved `NOT_YET_CONFIRMED` rate, reconciliation latency, and retry counts. If many requests fail at commit simultaneously, investigate DBMS/network/pool/driver health rather than cranking up retries and amplifying load.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Mistake | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| Bắt lỗi `commit()` rồi coi transaction chắc chắn rollback. | DB có thể đã commit, chỉ mất xác nhận. | Trả `UNKNOWN` và đối soát key. |
-| Gọi `rollback()` sau lỗi commit rồi coi là bằng chứng chưa ghi. | Không thể hoàn tác commit đã hoàn tất trước đó. | Phân biệt mốc gọi commit, dùng kết nối mới để đọc lại. |
-| Retry với `request_id` mới. | Vượt qua unique key và có thể ghi lại lần nữa. | Giữ nguyên định danh ý định nghiệp vụ. |
-| Ghi request marker và cập nhật kho trong hai transaction. | Marker có thể tồn tại mà kho chưa trừ, hoặc ngược lại. | Đặt cả hai trong cùng transaction. |
-| Chỉ `SELECT` kiểm tra key trước khi `INSERT`. | Hai transaction có thể cùng thấy key chưa tồn tại. | Unique constraint tại DBMS. |
-| Không so sánh `sku`/`quantity` khi verify. | Một key cũ có thể bị dùng cho yêu cầu khác. | Từ chối `PAYLOAD_CONFLICT`. |
-| Thấy `NOT_YET_CONFIRMED` là tạo request mới ngay. | Giao dịch cũ có thể vẫn đang chạy. | Cùng key, bounded retry, hoặc tiếp tục đối soát. |
-| Đọc từ read replica lag rồi kết luận không ghi. | Replica có thể chưa nhận commit. | Đọc primary/nguồn nhất quán. |
-| Dùng wrapper giả lập làm bằng chứng driver đã chịu lỗi mạng thật. | Wrapper không tái tạo TCP timeout, kill process, failover. | Thêm fault injection hệ thống trên DBMS/driver thật. |
-| Đưa connection lỗi chưa rõ trở lại pool mà không kiểm tra. | Session có thể đang mở transaction hoặc hỏng. | Cấu hình và kiểm thử pool evict/reset. |
-| Retry mọi `SQLException` kể cả lỗi nghiệp vụ. | Quá tải và lặp vô ích. | Phân loại transient/permanent và quyền retry theo idempotency. |
-| Giữ `Connection` trong lúc backoff. | Cạn pool và giữ khóa lâu hơn. | Đóng/loại connection phù hợp, backoff ở bên ngoài. |
+| Catching `commit()` error and assuming rollback | DB may have committed with a lost reply | Return `UNKNOWN` and reconcile key |
+| Calling `rollback()` after commit error as proof nothing wrote | Cannot undo an already-completed commit | Track commit call boundary; verify on fresh connection |
+| Retrying with a new `request_id` | Bypasses unique key and double-writes | Preserve original business intent ID |
+| Writing request marker and inventory update in separate transactions | Marker can exist without stock debit, or vice versa | Put both inside the same transaction |
+| Checking key with `SELECT` before `INSERT` | Two transactions can both see key absent | Enforce unique constraint in DBMS |
+| Skipping `sku`/`quantity` comparison in `verify` | An existing key might be reused for different arguments | Reject with `PAYLOAD_CONFLICT` |
+| Immediately generating a new request on `NOT_YET_CONFIRMED` | Old transaction may still be in flight | Reuse key, bounded retry, or continue reconciling |
+| Querying a lagging read replica and assuming no write | Replica may simply lack the commit yet | Query primary / consistent source |
+| Treating mock-wrapper lab as proof of real network resilience | Wrappers don't reproduce TCP timeouts, process kills, or failovers | Add real infra fault tests on target DBMS/driver |
+| Returning a suspect connection to the pool unchecked | Session may hold open transaction or broken state | Configure and test pool eviction/reset |
+| Retrying every `SQLException`, including business failures | Wastes resources and amplifies load | Classify transient vs. permanent; retry only when idempotent |
+| Holding `Connection` while sleeping for backoff | Starves pool and prolongs locks | Close/evict connection cleanly; sleep outside |
 
-## 14. Bài tập thực hành và câu hỏi phản biện
+## 14. Practice scenarios and critical-thinking questions
 
-**Tình huống A:** Ban đầu kho SKU `101` có `10`. Request `R-2001` đặt `3` sản phẩm. `commit()` ném `SQLException`. Query đối soát trên primary thấy `R-2001` với `sku=101` và `quantity=3`, kho còn `7`.
+**Scenario A:** Stock for SKU `101` starts at `10`. Request `R-2001` reserves `3` units. `commit()` throws `SQLException`. A reconciliation query on primary finds `R-2001` with `sku=101`, `quantity=3`, and stock `7`.
 
-1. Có nên chạy lại `UPDATE available = available - 3`? Vì sao?
-2. Service nên trả kết quả nào khi đã xác minh marker và payload khớp?
-3. Nếu một lần retry đã lỡ chạy `INSERT R-2001` và bị trùng khóa, kết quả ấy có chứng minh lần đầu thất bại không?
+1. Should you rerun `UPDATE available = available - 3`? Why or why not?
+2. What outcome should the service return once the marker and payload match?
+3. If an accidental retry ran `INSERT R-2001` and hit a duplicate key, does that prove the first attempt failed?
 
-**Tình huống B:** Cùng trạng thái đầu, request `R-2002` gặp lỗi commit; đọc mới chưa thấy `R-2002` và kho vẫn là `10`.
+**Scenario B:** Same starting state; request `R-2002` fails at commit; a fresh read does not see `R-2002` yet, and stock is still `10`.
 
-4. Vì sao không thể kết luận chắc transaction đầu chưa từng commit trong **mọi** điều kiện lỗi mạng thực tế?
-5. Nếu cần retry, dùng cùng `R-2002` hay sinh key mới? Cần thêm những giới hạn nào?
-6. Nếu trong lúc retry một transaction cũ vẫn chạy, unique constraint giúp ngăn lỗi gì?
+4. Why can't you conclude with 100% certainty that the first transaction never committed under **all** real network failures?
+5. If retrying, reuse `R-2002` or mint a new key? What bounds are required?
+6. If the old transaction was still running during the retry, what error does the unique constraint prevent?
 
-**Tình huống C:** Sau khi `R-2003` với `quantity=3` thành công, client gửi lại `R-2003` với `quantity=5`.
+**Scenario C:** After `R-2003` (`quantity=3`) succeeds, the client resends `R-2003` with `quantity=5`.
 
-7. Trả thành công theo request cũ hay báo xung đột? Cần kiểm tra những trường nào ngoài `request_id`?
-8. Nếu DB transaction đã commit nhưng email xác nhận gửi hai lần sau retry, lược đồ lab đã giải quyết được vấn đề này chưa?
-9. Mở rộng kiểm thử để mô phỏng rollback thất bại và hai `Connection` đồng thời. Bạn sẽ assert **bất biến dữ liệu** nào, thay vì assert thread cụ thể thắng?
+7. Return the old success or report a conflict? Which fields beyond `request_id` must be checked?
+8. If the DB committed yet a confirmation email was sent twice on retry, did the lab schema solve that problem?
+9. Extend tests to simulate rollback failure and two concurrent `Connection`s. Which **data invariants** should you assert rather than asserting a specific thread wins?
 
-**Đáp án định hướng:**
+**Guided answers:**
 
-1. **Không**. Marker đã commit cùng UPDATE; gửi lại sẽ trừ hai lần nếu không được chặn.
-2. **`APPLIED`/thành công đã có** theo hợp đồng idempotency; không phát sinh ghi mới.
-3. Không. Duplicate xảy ra ở **lần retry**, có thể vì lần đầu đã commit.
-4. Transaction có thể còn đang chạy, kết nối đọc có thể không đủ nhất quán, hoặc phản hồi/replication bị trễ. “Không thấy” không bằng “chắc chắn rollback”.
-5. Dùng **cùng `R-2002`**, cùng payload; giới hạn số lần/tổng deadline, backoff có jitter, giới hạn đồng thời và đối soát tiếp.
-6. Unique constraint ngăn cả hai transaction cùng commit **hai hàng cho một key**, kể cả khi chúng cùng bắt đầu lúc key chưa thấy.
-7. Báo **`PAYLOAD_CONFLICT`**; kiểm tra SKU, quantity, tenant/chủ thể và loại nghiệp vụ nếu hệ thống có các chiều đó.
-8. Chưa. Transaction DB không bao bọc email. Dùng outbox và idempotency/deduplication của bên gửi/nhận phù hợp.
-9. Không để request marker thiếu thay đổi kho, không giảm tồn kho quá một lần cho cùng key, không có giá trị âm, cleanup transaction/kết nối và cho phép chọn bất kỳ worker thắng nào.
+1. **No.** The marker committed alongside the UPDATE; resending deducts twice unless blocked.
+2. **`APPLIED` / existing success** per idempotency contract; zero new writes.
+3. No. Duplicate occurs on the **retry**, precisely because the first may have committed.
+4. The transaction may still be running, the read source may lack consistency, or replication/replies may lag. “Not observed” ≠ “guaranteed rolled back.”
+5. Reuse the **exact `R-2002`** and payload; enforce retry limits, jittered backoff, concurrency caps, and continued reconciliation.
+6. The unique constraint prevents both transactions from committing **two rows for one key**, even if both started before the key existed.
+7. Return **`PAYLOAD_CONFLICT`**; check SKU, quantity, tenant/principal, and operation type if present.
+8. No. DB transactions do not wrap email. Use transactional outbox and sender/receiver deduplication.
+9. Never leave a request marker without its stock change, never deduct stock more than once per key, never allow negative balances, clean up transactions/connections, and allow either worker to win.
 
-## 15. Checklist nộp bài lab
+## 15. Lab submission checklist
 
-| Hạng mục | Kết quả cần chứng minh |
+| Item | Evidence to demonstrate |
 | --- | --- |
-| Schema/fixture | Có `PRIMARY KEY request_id`, tồn kho ban đầu `10`, dữ liệu test độc lập. |
-| Transaction | `INSERT request_id` và `UPDATE inventory` cùng transaction. |
-| Fault injection | `COMMIT_THEN_THROW` và `ROLLBACK_THEN_THROW` đều khiến service thấy `UNKNOWN`. |
-| Đối soát | Commit thật → `APPLIED`; rollback thật → `NOT_YET_CONFIRMED`. |
-| Retry không trùng | Sau commit thật, retry **cùng key** không làm kho từ `7` giảm thành `4`. |
-| Payload mismatch | Cùng key nhưng quantity khác → `PAYLOAD_CONFLICT`. |
-| Cleanup | Các `Connection`, `PreparedStatement`, `ResultSet` được đóng; transaction đã kết thúc hoặc connection lỗi được xử lý an toàn. |
-| Test ổn định | JUnit chạy trên DBMS hỗ trợ transaction, fixture reset trước mỗi test, không chia sẻ hàng với test song song. |
-| Giới hạn được ghi rõ | Mô phỏng không thay cho test timeout mạng/driver/DB failover thật. |
+| Schema / fixture | `PRIMARY KEY request_id`, initial stock `10`, isolated test data. |
+| Transaction | `INSERT request_id` and `UPDATE inventory` share one transaction. |
+| Fault injection | Both `COMMIT_THEN_THROW` and `ROLLBACK_THEN_THROW` surface `UNKNOWN` to the service. |
+| Reconciliation | Real commit → `APPLIED`; real rollback → `NOT_YET_CONFIRMED`. |
+| Idempotent retry | After real commit, retrying the **same key** does not drop stock from `7` to `4`. |
+| Payload mismatch | Same key with different quantity → `PAYLOAD_CONFLICT`. |
+| Cleanup | `Connection`, `PreparedStatement`, and `ResultSet` closed; finished transactions or broken connections handled safely. |
+| Deterministic tests | JUnit runs on a transactional DBMS, resetting fixture per test without sharing rows across parallel tests. |
+| Explicit limitations | Documented that simulation does not replace real network timeout, driver, or DB failover tests. |
 
-**Ghi nhớ:** Trong **JDBC**, một `SQLException` tại `Connection.commit()` có thể che giấu **thành công đã commit** hoặc **thất bại đã rollback**. Muốn xử lý đúng, cần một đơn vị ghi nguyên tử, `request_id` bất biến với `PRIMARY KEY`, **đối soát bằng kết nối mới đến nguồn nhất quán**, so sánh payload và chỉ retry hữu hạn với **cùng khóa**. Lab dùng proxy để mô phỏng hai kết quả trái ngược một cách tất định; hệ thống production phải kiểm thử thêm timeout, kết nối lỗi, pool eviction, crash/failover và idempotency cho cả các hiệu ứng ngoài DB.
+**Remember:** In **JDBC**, a `SQLException` at `Connection.commit()` can mask either a **committed success** or a **rolled-back failure**. Handling it properly requires an atomic write unit, an immutable `request_id` with `PRIMARY KEY`, **reconciliation over a fresh connection to a consistent source**, payload comparison, and bounded retries using the **exact same key**. This lab uses a proxy to deterministically reproduce both opposite outcomes; production systems must also test real timeouts, broken connections, pool eviction, crash/failover recovery, and idempotency for external side effects.

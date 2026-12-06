@@ -1,65 +1,65 @@
-# Kiểm thử batch thất bại và cập nhật một phần trong JDBC
+# Testing Failed Batches and Partial Updates in JDBC
 
-## 1. Tại sao phải kiểm thử trường hợp batch lỗi giữa chừng?
+## 1. Why Test Batches That Fail Mid-Execution?
 
-Trong ứng dụng Java dùng **JDBC**, `PreparedStatement.addBatch()` và `executeBatch()` giúp gửi nhiều bộ tham số cho một câu SQL. Cách làm này hữu ích khi nhập dữ liệu, cập nhật tồn kho, đồng bộ trạng thái đơn hàng và xử lý dữ liệu định kỳ. Nhưng một batch gồm 1.000 thao tác **không mặc nhiên là một transaction nguyên tử**. Nếu thao tác thứ 400 vi phạm khóa duy nhất, có ít nhất ba câu hỏi độc lập:
+In Java applications using **JDBC**, `PreparedStatement.addBatch()` and `executeBatch()` submit multiple parameter sets for one SQL statement. This is useful for data imports, inventory updates, order status synchronization, and scheduled jobs. However, a batch of 1,000 operations is **not automatically an atomic transaction**. If the 400th operation violates a unique key, at least three independent questions arise:
 
-1. **Driver đã thử những lệnh nào?** Có dừng ở lệnh lỗi hay tiếp tục thực thi những lệnh khác?
-2. **Driver báo kết quả gì?** Những phần tử của `BatchUpdateException.getUpdateCounts()` có thể nói gì về từng lệnh?
-3. **Database đã lưu những thay đổi nào?** Những lệnh chạy thành công có được `commit` hay đã bị `rollback`?
+1. **Which commands did the driver attempt?** Did it stop at the failing item or continue executing subsequent items?
+2. **What results did the driver report?** What do the elements of `BatchUpdateException.getUpdateCounts()` actually say about each command?
+3. **Which changes did the database persist?** Were earlier successful commands `commit`ted or `rollback`ed?
 
-Đây là nội dung trọng tâm của bài **“Kiểm thử batch thất bại và cập nhật một phần”**, thuộc chương **Kiểm thử JDBC** của module **JDBC**. Phạm vi bao gồm driver, `DataSource`, `PreparedStatement`, `ResultSet`, SQL tham số hóa, CRUD, transaction, batching, xử lý lỗi và kiểm chứng dữ liệu bằng API chuẩn.
+This is the focus of **"Testing Failed Batches and Partial Updates"**, in the **JDBC Testing** chapter of the **JDBC** module. The scope covers drivers, `DataSource`, `PreparedStatement`, `ResultSet`, parameterized SQL, CRUD, transactions, batching, error handling, and data verification via standard APIs.
 
-Một bài kiểm thử chỉ xác nhận `executeBatch()` ném exception là **chưa đủ**. Bài kiểm thử tốt phải quan sát dữ liệu bằng **kết nối độc lập sau khi transaction kết thúc**, phân biệt lỗi lệnh với kết quả transaction và ghi rõ điều gì phụ thuộc driver/DB.
+A test asserting only that `executeBatch()` throws an exception is **not enough**. A solid test observes data using an **independent connection after the transaction ends**, separates command errors from transaction outcomes, and documents what depends on the driver/DB.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Thiết kế fixture có một lệnh lỗi nằm giữa các lệnh hợp lệ.
-- Đọc và giải thích `getUpdateCounts()`, `SUCCESS_NO_INFO` và `EXECUTE_FAILED`.
-- Kiểm chứng all-or-nothing khi dùng `autoCommit=false` và `rollback()`.
-- Khảo sát cập nhật một phần khi dùng `autoCommit=true` mà **không hardcode** kết quả riêng của một driver.
-- Kiểm thử chính sách chủ động chấp nhận thành công từng phần theo bản ghi hoặc theo chunk.
-- Bảo vệ hệ thống trước retry mù, kết quả commit chưa xác định, sai khác giữa database in-memory và hệ quản trị triển khai.
+- Build fixtures with a failing entry placed amid valid entries.
+- Read and interpret `getUpdateCounts()`, `SUCCESS_NO_INFO`, and `EXECUTE_FAILED`.
+- Verify all-or-nothing behavior using `autoCommit=false` and `rollback()`.
+- Observe partial updates under `autoCommit=true` without **hardcoding** single-driver-specific outcomes.
+- Test policies that intentionally allow per-record or per-chunk partial success.
+- Guard systems against blind retries, indeterminate commit outcomes, and discrepancies between in-memory databases and deployment engines.
 
-## 2. Phân biệt bốn trạng thái của một phần tử batch
+## 2. Distinguishing Four States of a Batch Entry
 
-Một phần tử có thể đi qua các trạng thái:
+An entry can pass through these states:
 
 ```mermaid
 flowchart LR
-    Q["Đã đưa vào batch bằng addBatch()"] --> S["Được driver gửi/thử thực thi"]
-    S -->|Thành công| E["Driver báo count >= 0 hoặc SUCCESS_NO_INFO"]
-    S -->|Thất bại| F["BatchUpdateException / EXECUTE_FAILED"]
+    Q["Added to batch via addBatch()"] --> S["Sent/attempted by driver"]
+    S -->|Success| E["Driver reports count >= 0 or SUCCESS_NO_INFO"]
+    S -->|Failure| F["BatchUpdateException / EXECUTE_FAILED"]
     E --> T{"Transaction"}
-    T -->|commit thành công| C["Thay đổi được lưu"]
-    T -->|rollback thành công| R["Thay đổi bị hoàn tác"]
-    T -->|commit không rõ kết quả| U["Outcome chưa xác định"]
+    T -->|commit succeeds| C["Changes persisted"]
+    T -->|rollback succeeds| R["Changes undone"]
+    T -->|commit outcome unclear| U["Outcome unknown"]
     F --> T
 ```
 
-Sơ đồ này diễn giải logic xử lý, không yêu cầu mọi driver có cùng thứ tự giao tiếp với server. Đặc biệt:
+This diagram illustrates logical flow rather than requiring every driver to communicate with the server in identical order. Specifically:
 
-- **Queued:** gọi `addBatch()` không chứng minh SQL đã thực thi.
-- **Attempted/executed:** driver có thể đã gửi lệnh và nhận kết quả, nhưng chưa chắc transaction đã commit.
-- **Reported success:** một update count không âm hoặc `SUCCESS_NO_INFO` mô tả điều driver biết về một lệnh, không phải chứng cứ bền vững sau rollback.
-- **Committed:** dữ liệu đã được transaction commit thành công và quan sát được theo quy tắc isolation/visibility của DB.
-- **Unknown:** mất kết nối quanh `commit()` hoặc thất bại dọn dẹp có thể khiến client không biết chắc trạng thái cuối; không được tự gắn nhãn đã rollback.
+- **Queued:** calling `addBatch()` does not prove SQL executed.
+- **Attempted/executed:** the driver may have sent the command and received a response, yet the transaction may still be uncommitted.
+- **Reported success:** a non-negative update count or `SUCCESS_NO_INFO` reflects what the driver knows about a command, not durability after rollback.
+- **Committed:** data was committed by the transaction and becomes visible per DB isolation/visibility rules.
+- **Unknown:** losing connectivity around `commit()` or failing cleanup can leave the client unsure of the final state; never label it rolled back without proof.
 
-| Câu hỏi kiểm thử | Nguồn bằng chứng đúng |
+| Test Question | Proper Source of Evidence |
 |---|---|
-| Driver nói lệnh nào chạy thành công/thất bại? | `executeBatch()` hoặc `BatchUpdateException.getUpdateCounts()` |
-| Có lỗi về constraint, dữ liệu hay kết nối? | `SQLException`, `SQLState`, mã lỗi DB, exception chain |
-| Transaction đã rollback được chưa? | Kết quả `connection.rollback()` và truy vấn lại sau khi đóng transaction |
-| Hàng nào vẫn tồn tại sau lỗi? | `SELECT` bằng **Connection mới**, không chỉ đọc counts |
-| Hành vi có ổn định khi đổi driver không? | Integration test trên đúng engine/version/driver/cấu hình |
+| Which commands did the driver report as succeeded/failed? | `executeBatch()` or `BatchUpdateException.getUpdateCounts()` |
+| Was the error a constraint, data, or connection failure? | `SQLException`, `SQLState`, DB error code, exception chain |
+| Did the transaction roll back? | `connection.rollback()` outcome and re-querying after transaction close |
+| Which rows remain after the failure? | `SELECT` using a **fresh Connection**, not counts alone |
+| Is behavior stable across driver changes? | Integration tests on the exact engine/version/driver/configuration |
 
-**Quy tắc cốt lõi:** *thành công về thực thi* không đồng nghĩa *thành công về commit*.
+**Core rule:** *execution success* does not equal *commit success*.
 
-## 3. BatchUpdateException và hình dạng update counts
+## 3. BatchUpdateException and Update Counts Shapes
 
-### 3.1. API cần biết
+### 3.1. Key APIs
 
-Khi một lệnh trong batch bị lỗi, JDBC thường ném `java.sql.BatchUpdateException`, một lớp con của `SQLException`. Những phương thức hữu ích:
+When a command in a batch fails, JDBC typically throws `java.sql.BatchUpdateException`, a subclass of `SQLException`. Useful methods:
 
 ```java
 int[] counts = failure.getUpdateCounts();
@@ -70,43 +70,43 @@ int vendorCode = failure.getErrorCode();
 SQLException next = failure.getNextException();
 ```
 
-`failure` ở đây là một `BatchUpdateException`. `getUpdateCounts()` trả các giá trị kiểu `int`; với khối lượng cập nhật rất lớn, nên xem `executeLargeBatch()` và `getLargeUpdateCounts()` theo mức hỗ trợ của driver.
+Here `failure` is a `BatchUpdateException`. `getUpdateCounts()` returns `int` values; for massive update volumes, look at `executeLargeBatch()` and `getLargeUpdateCounts()` depending on driver support.
 
-Các giá trị quan trọng trong mảng:
+Key values inside the array:
 
-| Giá trị | Hằng JDBC | Ý nghĩa |
+| Value | JDBC Constant | Meaning |
 |---:|---|---|
-| `0` | Không có hằng riêng | Lệnh SQL đã được xử lý và báo 0 hàng tác động; có thể hợp lệ với `UPDATE` không khớp |
-| `1, 2, ...` | Không có hằng riêng | Số hàng tác động theo báo cáo của driver; **chưa chắc đã commit** |
-| `-2` | `Statement.SUCCESS_NO_INFO` | Driver báo lệnh thành công nhưng không biết/chưa công bố số hàng cụ thể |
-| `-3` | `Statement.EXECUTE_FAILED` | Driver báo lệnh tương ứng thất bại |
+| `0` | No dedicated constant | SQL processed and reported 0 affected rows; valid for an unmatched `UPDATE` |
+| `1, 2, ...` | No dedicated constant | Affected-row count reported by driver; **not guaranteed committed** |
+| `-2` | `Statement.SUCCESS_NO_INFO` | Driver reports command succeeded, exact affected row count unknown/unavailable |
+| `-3` | `Statement.EXECUTE_FAILED` | Driver reports that entry failed |
 
-**Không được** cộng `-2` hoặc `-3` như số hàng bị tác động. Nếu code đang đếm các bản ghi insert thành công, `SUCCESS_NO_INFO` chỉ chứng minh driver báo thành công mà **không** cho biết chính xác tổng hàng.
+**Never** sum `-2` or `-3` as row counts. When counting inserted records, `SUCCESS_NO_INFO` proves the driver reported success while **not** revealing exact row totals.
 
-### 3.2. Driver có thể dừng hoặc tiếp tục sau lỗi
+### 3.2. Drivers May Stop or Continue After an Error
 
-Giả sử input có bốn phần tử; phần tử thứ ba (index 2) trùng khóa của phần tử đầu:
+Suppose an input has four entries; the third entry (index 2) duplicates the first entry's key:
 
 ```text
 index        0       1       2       3
 input       A       B       A       C
             |       |       |       |
-              khóa A bị chèn lần thứ hai -> vi phạm UNIQUE
+              key A inserted a second time -> UNIQUE violation
 ```
 
-Hai kiểu báo cáo có thể xảy ra:
+Two reporting behaviors can happen:
 
-**Driver dừng tại lỗi:**
+**Driver stops on error:**
 
 ```text
 getUpdateCounts() -> [1, 1]
                           |
-   Hai lệnh đầu được báo thành công trước điểm dừng.
-   Lệnh index 2 là lệnh gây lỗi theo chính sách dừng;
-   index 3 chưa được thử theo chính sách này.
+   First two commands reported successful before stopping point.
+   Entry at index 2 failed under stop-on-error policy;
+   index 3 was never attempted under this policy.
 ```
 
-**Driver tiếp tục sau lỗi:**
+**Driver continues after error:**
 
 ```text
 getUpdateCounts() -> [1, 1, -3, 1]
@@ -114,28 +114,28 @@ getUpdateCounts() -> [1, 1, -3, 1]
                        index 2 EXECUTE_FAILED
 ```
 
-Một driver/DB khác có thể báo `[1, 1, -3, -3]` vì sau lỗi constraint, transaction bị đánh dấu lỗi và các lệnh sau không được chấp nhận. Trong trường hợp rewrite nhiều insert thành một lệnh SQL nội bộ, hình dạng và độ chính xác của counts còn phụ thuộc driver.
+Another driver/DB might report `[1, 1, -3, -3]` because a constraint error marks the transaction aborted so subsequent commands are rejected. When rewriting multiple inserts into a single internal SQL statement, the shape and precision of counts also depend on the driver.
 
-Theo hợp đồng JDBC, driver dừng sẽ báo các lệnh thành công trước lỗi; driver tiếp tục có thể báo mỗi lệnh bằng số hàng, `SUCCESS_NO_INFO` hoặc `EXECUTE_FAILED`. **Không yêu cầu test luôn nhận chính xác `[1, 1]` hoặc `[1, 1, -3, 1]` trên mọi DB.**
+Under the JDBC contract, a stopping driver reports commands completed before the error; a continuing driver may report each command as a row count, `SUCCESS_NO_INFO`, or `EXECUTE_FAILED`. **Do not require tests to receive exact `[1, 1]` or `[1, 1, -3, 1]` across all DBs.**
 
-Một số lỗi `executeBatch()` có thể đến dưới dạng `SQLException` không phải `BatchUpdateException` trong tình huống driver hoặc connection lỗi. Bài test cần ghi nhận loại thực tế, thay vì ép kiểu mọi `SQLException` sang `BatchUpdateException`.
+Some `executeBatch()` errors arrive as a plain `SQLException` rather than `BatchUpdateException` during driver or connection failures. Tests should inspect the actual exception type rather than casting every `SQLException` to `BatchUpdateException`.
 
-### 3.3. Mảng counts không thay thế kiểm tra DB
+### 3.3. The Counts Array Does Not Replace DB Verification
 
-| Nhận định | Kết luận |
+| Statement | Verdict |
 |---|---|
-| `counts[0] == 1` nên hàng 0 chắc chắn tồn tại sau rollback | **Sai** |
-| `counts[2] == EXECUTE_FAILED` nghĩa là hàng index 2 có lỗi | Đúng theo báo cáo của driver |
-| Batch ném exception nên toàn bộ phần trước chắc chắn được rollback | **Sai** |
-| `autoCommit=true` nghĩa là mọi lệnh thành công chắc chắn đều được commit độc lập | **Không bảo đảm chung**: driver có thể gộp câu lệnh, DB có tính nguyên tử theo statement |
-| `autoCommit=false` và rollback thành công, DB có transaction cho những thao tác đó | Những thay đổi thuộc transaction được hoàn tác |
-| Không nhận được count cho một lệnh thì có thể gửi lại ngay mà không cần kiểm tra | **Sai**, đặc biệt khi lỗi mạng hoặc kết quả commit chưa rõ |
+| `counts[0] == 1` so row 0 definitely exists after rollback | **False** |
+| `counts[2] == EXECUTE_FAILED` means entry 2 errored | True per driver reporting |
+| Batch threw an exception so everything prior rolled back automatically | **False** |
+| `autoCommit=true` guarantees every successful entry committed independently | **Not universally guaranteed**: drivers may rewrite statements; DBs have statement-level atomicity |
+| `autoCommit=false` and rollback succeeds on transactional tables | Changes within the transaction are undone |
+| Missing count for an entry means it is safe to resend immediately | **False**, especially during network drops or unclear commit outcomes |
 
-## 4. Chuẩn bị fixture có lỗi ở giữa batch
+## 4. Preparing a Fixture with a Mid-Batch Failure
 
-### 4.1. Schema dành riêng cho integration test
+### 4.1. Dedicated Schema for Integration Tests
 
-Dùng bảng nhỏ nhưng có ràng buộc thật:
+Use a small table with a real constraint:
 
 ```sql
 CREATE TABLE jdbc_batch_test_items (
@@ -144,39 +144,39 @@ CREATE TABLE jdbc_batch_test_items (
 );
 ```
 
-Cú pháp ở đây được nhiều RDBMS hỗ trợ, nhưng vẫn cần xem dialect nếu dùng engine đặc thù. Tạo bảng trong **database test** hoặc schema test cô lập, không chạy phá dữ liệu trên DB sản xuất.
+This syntax works on many RDBMSs, though check dialect details on specialized engines. Create the table inside an isolated **test database** or test schema; never mutate production data.
 
-Để mọi thứ dễ quan sát, một test sẽ dùng bốn dòng:
+To keep observations clear, one test uses four rows:
 
-| Vị trí (0-based) | `item_id` | `label` | Trạng thái dự kiến |
+| Position (0-based) | `item_id` | `label` | Expected Status |
 |---:|---:|---|---|
-| 0 | `base + 1` | `first` | Hợp lệ |
-| 1 | `base + 2` | `second` | Hợp lệ |
-| 2 | `base + 2` | `duplicate` | Trùng khóa của vị trí 1 |
-| 3 | `base + 3` | `last` | Riêng lẻ hợp lệ, nhưng có được thử hay không còn tùy driver |
+| 0 | `base + 1` | `first` | Valid |
+| 1 | `base + 2` | `second` | Valid |
+| 2 | `base + 2` | `duplicate` | Duplicates position 1's key |
+| 3 | `base + 3` | `last` | Valid on its own, though whether attempted depends on driver |
 
-Ở ví dụ này, **trùng khóa xảy ra tại index 2**. Việc nó có được báo là `BatchUpdateException` với số counts nhất định phụ thuộc DB/driver, nhưng ràng buộc `PRIMARY KEY` cho phép kích hoạt lỗi thực bằng dữ liệu thay vì mock exception.
+Here the **duplicate key occurs at index 2**. Whether it surfaces as `BatchUpdateException` with a particular counts array depends on the DB/driver, yet `PRIMARY KEY` triggers a genuine data-driven failure rather than a mocked exception.
 
-Chọn `base` từ một **vùng ID dành riêng cho lần chạy test** và xác nhận các ID `base+1..base+3` chưa tồn tại trước khi chạy. Không dùng cùng giá trị `base` giữa các test song song. Với test chạy lặp lại, fixture phải dọn dữ liệu có kiểm soát hoặc tạo schema/bảng riêng cho mỗi suite.
+Allocate `base` from a **per-run reserved ID block** and verify `base+1..base+3` do not exist beforehand. Never share the same `base` across parallel tests. For repeatable runs, fixtures must perform controlled cleanup or create dedicated schemas/tables per suite.
 
-### 4.2. Điều kiện để test kết luận đúng
+### 4.2. Conditions for Valid Conclusions
 
-Một kiểm thử batch thất bại cần giữ ổn định:
+A failing-batch test should keep stable:
 
-- DB engine, JDBC driver, phiên bản, cấu hình auto-commit và tùy chọn batch rewrite.
-- Dữ liệu fixture trước khi bắt đầu, gồm các khóa có sẵn.
-- Thứ tự `addBatch()` và statement SQL giống nhau.
-- Chính sách transaction của phương thức đang được kiểm thử.
-- Việc có hay không chạy test song song trên cùng khóa/bảng.
-- Nơi kiểm tra kết quả: Connection cũ trong transaction hay Connection mới sau transaction.
+- DB engine, JDBC driver, versions, auto-commit setting, and batch-rewrite options.
+- Initial fixture data, including pre-existing keys.
+- Identical `addBatch()` ordering and SQL statement.
+- Transaction policy of the method under test.
+- Whether parallel tests touch the same keys/table.
+- Observation point: writer connection mid-transaction vs. fresh connection post-transaction.
 
-Nếu một test trùng ID do **test khác** đã chạy trước, việc `executeBatch()` ném lỗi không chứng minh scenario dự định đã xảy ra. Đó là lý do fixture cô lập và cleanup cũng quan trọng như phần assertion.
+If a test hits a key left behind by a **previous test**, `executeBatch()` throwing does not prove the intended scenario occurred. Isolated fixtures and cleanup are just as vital as assertions.
 
-## 5. Xây dựng helper kiểm thử dùng JDBC chuẩn
+## 5. Building Test Helpers with Standard JDBC
 
-Đoạn mã sau là tiện ích Java 17+ nhận `DataSource` do môi trường test cung cấp. Nó không dùng driver riêng và không yêu cầu thư viện mock; SQL cố định, giá trị được truyền qua `PreparedStatement`.
+The code below provides Java 17+ utilities taking a `DataSource` supplied by the test environment. It requires no vendor-specific driver APIs or mocking libraries; SQL is fixed, and values bind via `PreparedStatement`.
 
-### 5.1. Thực thi một batch chắc chắn có khóa trùng
+### 5.1. Running a Batch Guaranteed to Hit a Duplicate Key
 
 ```java
 import java.sql.BatchUpdateException;
@@ -210,8 +210,8 @@ public final class BatchFailureProbe {
     private BatchFailureProbe() {}
 
     /**
-     * Giả định các ID base+1 .. base+3 chưa có trong DB.
-     * Không commit hoặc rollback Connection của caller.
+     * Assumes IDs base+1 .. base+3 do not yet exist in the DB.
+     * Does not commit or roll back the caller's Connection.
      */
     public static ErrorReport runExpectedFailure(
             Connection connection, long base
@@ -234,10 +234,10 @@ public final class BatchFailureProbe {
             try {
                 ps.executeBatch();
 
-                // Không xảy ra lỗi là vấn đề của fixture/test:
-                // kiểm tra schema, khóa chính, auto-commit và input.
+                // No error indicates a fixture/test configuration bug:
+                // check schema, primary key, auto-commit, and inputs.
                 throw new AssertionError(
-                        "Dự kiến lỗi PRIMARY KEY nhưng batch thành công");
+                        "Expected PRIMARY KEY error but batch succeeded");
             } catch (SQLException failure) {
                 if (failure instanceof BatchUpdateException batch) {
                     int[] counts = batch.getUpdateCounts();
@@ -261,19 +261,19 @@ public final class BatchFailureProbe {
 }
 ```
 
-**Tính chất cố ý của helper:**
+**Intentional properties of this helper:**
 
-1. Bốn phần tử đều được thêm bằng `setLong`/`setString` rồi `addBatch()`, không xây dựng SQL bằng nối dữ liệu từ người dùng.
-2. Helper bắt `SQLException` từ `executeBatch()`, giữ thông tin `SQLState`, mã lỗi DB và counts nếu có.
-3. Helper **không** gọi `connection.commit()`, `rollback()` hoặc `close()`. Connection là tài nguyên của caller; giúp cùng một helper được thử trong cả auto-commit và transaction thủ công.
-4. Nếu batch chạy không lỗi, `AssertionError` khiến test thất bại: với fixture đúng, trùng khóa phải bị DB từ chối.
-5. `ErrorReport` clone mảng counts để caller không vô tình sửa thông tin diagnostic; đây chỉ là báo cáo của **driver**, không phải trạng thái commit.
+1. All four entries are added with `setLong`/`setString` and `addBatch()`, never building SQL by concatenating user values.
+2. The helper catches `SQLException` from `executeBatch()`, capturing `SQLState`, vendor error code, and counts if present.
+3. The helper **never** calls `connection.commit()`, `rollback()`, or `close()`. The caller owns the connection, letting the same helper run under both auto-commit and manual transactions.
+4. If the batch succeeds without error, `AssertionError` fails the test: under valid fixtures, duplicate keys must be rejected.
+5. `ErrorReport` clones the counts array so callers cannot mutate diagnostic info; this reflects only the **driver report**, not commit state.
 
-Ví dụ trên dùng thêm `java.util.Arrays` ở danh sách import nhưng không cần sử dụng trong helper; có thể bỏ import đó khi đưa vào codebase. Nó không ảnh hưởng ngữ nghĩa JDBC.
+Note that `java.util.Arrays` is listed in the imports above without being used inside the helper; it can be removed when adopting this into a codebase. It does not affect JDBC semantics.
 
-### 5.2. Helper quan sát những hàng thực sự còn trong DB
+### 5.2. Helper to Observe Rows Actually Remaining in the DB
 
-Để xác minh kết quả **sau khi kết nối ghi đã đóng**, dùng một Connection **khác** từ DataSource:
+To verify state **after the writer connection closed**, open a **different** Connection from `DataSource`:
 
 ```java
 import javax.sql.DataSource;
@@ -316,23 +316,23 @@ public final class BatchStateReader {
 }
 ```
 
-Hàm trên trả các ID tồn tại sau khi query kết thúc; caller không giữ `ResultSet` sống ngoài phạm vi `try-with-resources`. Để suy ra dữ liệu do **batch hiện tại** tạo, test phải bảo đảm các khóa trong vùng `base+1..base+3` **chưa tồn tại từ trước** và không có writer khác xen vào. Nếu có dữ liệu nền, nên so sánh snapshot **trước/sau** thay vì chỉ kiểm tra tập ID cuối.
+This method returns present IDs after the query finishes; callers do not hold an open `ResultSet` outside `try-with-resources`. To attribute rows strictly to the **current batch**, tests must ensure keys in `base+1..base+3` **did not exist beforehand** and no other writer intervenes. When baseline rows exist, compare **before/after** snapshots rather than checking only final IDs.
 
-## 6. Kiểm thử all-or-nothing: autoCommit=false và rollback
+## 6. Testing All-or-Nothing: autoCommit=false and Rollback
 
-### 6.1. Kịch bản
+### 6.1. Scenario
 
-Mục tiêu: một batch gồm những phần tử đầu hợp lệ và một phần tử vi phạm khóa chính phải khiến **toàn bộ những thao tác thuộc transaction đó được hoàn tác** khi code gọi `rollback()`.
+Goal: a batch with valid initial entries followed by a primary-key violation must **undo every operation in that transaction** when `rollback()` runs.
 
-Điều kiện:
+Preconditions:
 
-- Database/table hỗ trợ transaction đúng cho loại `INSERT` đang thử.
-- Connection chỉ dùng cho transaction test này.
-- Auto-commit được tắt trước khi thực thi batch.
-- Dù driver dừng hay tiếp tục sau lỗi, code **không commit** mà rollback.
-- Kiểm tra lại sau khi rollback và đóng connection.
+- Database/table supports transactions for this `INSERT`.
+- Connection is dedicated solely to this test transaction.
+- Auto-commit is disabled prior to executing the batch.
+- Regardless of whether the driver stops or continues on error, code **rolls back** instead of committing.
+- State is re-checked after rolling back and closing the connection.
 
-### 6.2. Phương thức kiểm tra rollback
+### 6.2. Rollback Verification Method
 
 ```java
 import javax.sql.DataSource;
@@ -349,10 +349,10 @@ public final class AtomicBatchCheck {
 
     public BatchFailureProbe.ErrorReport verifyRollback(long base)
             throws SQLException {
-        // Fixture phải có vùng ID trống trước khi gọi.
+        // Fixture must have an empty ID range beforehand.
         if (!BatchStateReader.presentIds(dataSource, base).isEmpty()) {
             throw new AssertionError(
-                    "Fixture không trống ở vùng ID " + base);
+                    "Fixture not empty in ID range " + base);
         }
 
         BatchFailureProbe.ErrorReport report;
@@ -360,7 +360,7 @@ public final class AtomicBatchCheck {
         try (Connection connection = dataSource.getConnection()) {
             if (!connection.getAutoCommit()) {
                 throw new SQLException(
-                        "Fixture này yêu cầu autoCommit ban đầu là true");
+                        "This fixture requires initial autoCommit=true");
             }
 
             connection.setAutoCommit(false);
@@ -369,11 +369,11 @@ public final class AtomicBatchCheck {
                 report = BatchFailureProbe.runExpectedFailure(
                         connection, base);
             } finally {
-                // Luôn cố gắng rollback, ngay cả khi helper hoặc
-                // một assertion bên trong gặp lỗi.
+                // Always attempt rollback, even if the helper or
+                // an inner assertion fails.
                 connection.rollback();
 
-                // Chỉ đến đây khi rollback thành công.
+                // Reached only when rollback succeeds.
                 connection.setAutoCommit(true);
             }
         }
@@ -383,28 +383,28 @@ public final class AtomicBatchCheck {
 
         if (!persisted.isEmpty()) {
             throw new AssertionError(
-                    "Rollback không hoàn tác toàn bộ: " + persisted);
+                    "Rollback did not undo everything: " + persisted);
         }
         return report;
     }
 }
 ```
 
-Ví dụ này đủ cho một **integration check cơ bản**: lệnh rollback được thực hiện trong `finally`; nếu rollback ném lỗi, test không đi tới assertion “không còn hàng” và phải được báo thất bại. Sau khi đóng connection, một Connection mới truy vấn lại vùng khóa để xác nhận không có thay đổi từ lô.
+This example suffices for a **basic integration check**: rollback runs in `finally`; if rollback throws, the test skips the "no rows left" check and reports failure. After closing the connection, a fresh Connection queries the key range to confirm zero batch writes persisted.
 
-**Không nên đơn giản hóa thành** `assertThrows(BatchUpdateException.class, ...)` mà bỏ bước kiểm tra DB. Test đó chỉ cho biết driver báo lỗi, không kiểm chứng all-or-nothing của ứng dụng.
+**Do not simplify this into** `assertThrows(BatchUpdateException.class, ...)` without checking the DB. That only proves the driver reported an error, not that the application preserved all-or-nothing atomicity.
 
-### 6.3. Giới hạn của mẫu và điểm cần tăng cường
+### 6.3. Limitations of This Pattern and How to Strengthen It
 
-- Nếu `rollback()` lỗi, trạng thái transaction có thể chưa rõ. Mẫu trên để lỗi đi lên, không bật `autoCommit(true)` nếu rollback không hoàn tất. Trong production cần giữ **nguyên nhân ban đầu** và thêm lỗi rollback bằng `addSuppressed(...)` khi có cả hai; không để cleanup che mất nguyên nhân gốc.
-- Nếu code product của bạn sử dụng `DataSource` có pool mặc định `autoCommit=false`, ví dụ từ chối để tránh vô tình chiếm một transaction có sẵn. Hãy viết runner riêng theo hợp đồng pool/framework.
-- Test này kiểm tra dữ liệu sau khi rollback, nhưng không chứng minh driver nhất thiết đã **thực thi hai lệnh đầu** trước lỗi. Cần kết hợp counts và kiểm thử riêng theo driver nếu muốn xác minh chế độ dừng/tiếp tục.
-- Một số loại DDL, engine/table không hỗ trợ transaction hoặc stored procedure có commit riêng có thể không rollback như mong đợi. Đừng suy từ một database thử nghiệm khác sang production.
-- Nếu ứng dụng có nhiều thao tác trong cùng transaction, phải kiểm tra **tất cả bảng** bị ảnh hưởng, không chỉ `jdbc_batch_test_items`.
+- If `rollback()` fails, transaction state may be uncertain. The sample propagates the error without restoring `autoCommit(true)` if rollback fails. In production, preserve the **original root cause** and attach rollback failures via `addSuppressed(...)` when both happen so cleanup never hides the first error.
+- If your production `DataSource` pool defaults to `autoCommit=false`, this example rejects it to avoid accidentally hijacking an existing transaction. Write a runner matching your pool/framework contract.
+- This test checks post-rollback state without proving the driver necessarily **executed the first two commands** before failing. Inspect counts and write driver-specific checks if stop/continue mode must be proven.
+- Certain DDL, non-transactional table engines, or self-committing stored procedures may not roll back as expected. Never extrapolate from a different test DB to production.
+- If an application performs multiple operations in one transaction, verify **every affected table**, not just `jdbc_batch_test_items`.
 
-### 6.4. JUnit 5 có thể dùng helper như thế nào?
+### 6.4. How JUnit 5 Can Use the Helper
 
-Trong một integration test đã có `testDataSource` từ fixture riêng:
+Inside an integration test given `testDataSource` by its fixture:
 
 ```java
 @Test
@@ -424,25 +424,25 @@ void batchFailureRollsBackAllRows() throws SQLException {
 }
 ```
 
-Đây là **đoạn mã trong lớp JUnit 5**, sử dụng các phương thức static của `org.junit.jupiter.api.Assertions` và annotation `org.junit.jupiter.api.Test`. `fixture.allocateUnusedIdBlock()` là hàm do test suite cung cấp, phải cấp các ID không trùng với test chạy song song; `testDataSource` là DataSource nối tới database test. Không tồn tại một factory DataSource chuẩn trong JDK để tự động tạo DB thật mà không cần driver/cấu hình.
+This snippet belongs **inside a JUnit 5 test class** importing `org.junit.jupiter.api.Assertions` static methods and `org.junit.jupiter.api.Test`. `fixture.allocateUnusedIdBlock()` is a suite-supplied method issuing IDs isolated from parallel tests; `testDataSource` connects to the test database. There is no built-in JDK factory that automatically spins up a real database without a driver and configuration.
 
-Mẫu không hardcode số phần tử hay giá trị counts cụ thể; mục tiêu ở đây là bảo đảm **sau rollback dữ liệu không còn**.
+The test avoids hardcoding item counts or exact update-count shapes; the goal here is ensuring **no rows remain after rollback**.
 
-## 7. Kiểm thử cập nhật một phần với autoCommit=true
+## 7. Testing Partial Updates with autoCommit=true
 
-### 7.1. Điều gì có thể xảy ra?
+### 7.1. What Can Happen?
 
-Khi không bao transaction tường minh, driver và DB có thể xử lý các thao tác batch theo cách khác nhau:
+Without an explicit transaction wrapper, drivers and DBs process batch items differently:
 
-- Một số lệnh được thực thi và commit, rồi batch gặp lỗi.
-- Driver dừng ở phần tử lỗi, chưa thử các phần tử sau.
-- Driver tiếp tục gửi phần tử sau và báo `EXECUTE_FAILED` cho một hoặc nhiều phần tử.
-- Driver tối ưu hóa nhiều bộ tham số thành một SQL nhiều hàng; DB có thể từ chối nguyên statement, làm không có hàng mới nào từ nhóm đó.
-- Mất kết nối khi thực thi hoặc ở ranh giới commit khiến trạng thái một số thao tác **không thể suy ra hoàn toàn từ counts**.
+- Some commands execute and commit before the failing item hits an error.
+- The driver stops at the failing entry without attempting later entries.
+- The driver continues sending later entries and marks one or more with `EXECUTE_FAILED`.
+- The driver rewrites multiple parameter sets into a single multi-row SQL statement; the DB may reject the whole statement, persisting zero rows from that group.
+- Disconnecting during execution or around commit leaves several entries in a state **impossible to deduce completely from counts**.
 
-Vì vậy, test portability **không được** đặt assertion rằng với bốn input `A, B, B, C`, chắc chắn hai hàng đầu phải tồn tại sau lỗi. Đó có thể là hành vi của một cấu hình cụ thể, không phải hợp đồng chung.
+Consequently, portable tests **must not** assert that for inputs `A, B, B, C`, the first two rows always exist after the failure. That may be true for one configuration, not a universal contract.
 
-### 7.2. Hàm quan sát thay vì ép một kết quả
+### 7.2. An Observation Helper Instead of Forcing One Outcome
 
 ```java
 import javax.sql.DataSource;
@@ -466,7 +466,7 @@ public final class AutoCommitBatchCheck {
             throws SQLException {
         if (!BatchStateReader.presentIds(dataSource, base).isEmpty()) {
             throw new AssertionError(
-                    "Vùng ID của fixture đã có dữ liệu");
+                    "Fixture ID range already contains data");
         }
 
         BatchFailureProbe.ErrorReport report;
@@ -474,14 +474,14 @@ public final class AutoCommitBatchCheck {
         try (Connection connection = dataSource.getConnection()) {
             if (!connection.getAutoCommit()) {
                 throw new SQLException(
-                        "Kịch bản này cần autoCommit=true");
+                        "This scenario requires autoCommit=true");
             }
 
             report = BatchFailureProbe.runExpectedFailure(
                     connection, base);
         }
 
-        // Quan sát kết quả sau khi đóng connection ghi.
+        // Observe outcome after closing the writer connection.
         Set<Long> persisted =
                 BatchStateReader.presentIds(dataSource, base);
 
@@ -490,7 +490,7 @@ public final class AutoCommitBatchCheck {
 }
 ```
 
-Ví dụ gọi trong một test chẩn đoán:
+Usage inside a diagnostic test:
 
 ```java
 AutoCommitBatchCheck.Observation observed =
@@ -505,68 +505,68 @@ System.out.println(
         "persisted=" + observed.persistedIds());
 ```
 
-Ở đoạn này `testDataSource` và `base` do fixture cấp; import `java.util.Arrays`. Trong CI, thay `System.out` bằng logger/test report để giữ được phiên bản DB/driver, trạng thái auto-commit, bật/tắt batch rewrite và số ID thực sự còn trong DB.
+Here `testDataSource` and `base` come from the fixture; import `java.util.Arrays`. In CI, replace `System.out` with structured logging/test reports capturing DB/driver versions, auto-commit mode, batch rewrite settings, and actual persisted IDs.
 
-**Đây là một phép quan sát.** Khi xây dựng bộ test hồi quy cho **driver/version cụ thể đã được chọn**, đội dự án có thể chốt kỳ vọng đã kiểm chứng, chẳng hạn một vài hàng có thể đã được commit. Nhưng kỳ vọng đó phải được ghi là **hợp đồng riêng của tổ hợp cấu hình**, không nâng thành luật chung của JDBC.
+**This is an observation probe.** When building regression suites for a **specific chosen driver/version**, teams can lock in verified expectations—such as certain rows being committed. Document that expectation as **a contract of that specific configuration**, not a general rule of JDBC.
 
-### 7.3. Test phải dọn phần đã commit thật
+### 7.3. Tests Must Clean Up Actually Committed Rows
 
-Sau kịch bản auto-commit, những hàng của vùng `base` có thể vẫn tồn tại. Cleanup nên:
+After an auto-commit run, rows in the `base` range may remain persisted. Cleanup should:
 
-1. Dùng **kết nối mới** (không tái sử dụng connection có trạng thái lỗi).
-2. Xóa **chỉ** vùng ID của fixture, không chạy `DELETE` thiếu điều kiện hoặc `TRUNCATE` trên bảng dùng chung.
-3. Nếu cleanup có lỗi, **fail test** hoặc báo trạng thái fixture bẩn để tránh làm lượt sau sai.
-4. Bảo đảm test không chạy trên production và không xóa dữ liệu của test song song.
+1. Use a **fresh connection** (never reuse a connection left in an error state).
+2. Delete **only** the fixture's ID range; never run unfiltered `DELETE` or `TRUNCATE` on a shared table.
+3. If cleanup fails, **fail the test** or mark the fixture dirty so subsequent runs are not poisoned.
+4. Ensure tests never target production and never delete rows belonging to concurrent tests.
 
-Một chiến lược tốt hơn là mỗi suite được cấp schema/bảng riêng, có cơ chế tạo và dọn rõ ràng, và có thể tái tạo môi trường test khi lỗi quá nặng. Vì bản ghi auto-commit có thể đã lưu, **rollback được gọi sau đó trên một transaction mới không tự xóa phần đã commit**.
+An even stronger strategy gives each suite its own schema/tables with explicit setup/teardown and full environment recreation after severe failures. Since auto-committed rows are already durable, **rolling back later in a new transaction does not erase earlier auto-committed rows**.
 
-## 8. Kiểm thử chính sách “cho phép thành công một phần”
+## 8. Testing Policies That Intentionally Allow Partial Success
 
-Cập nhật một phần có thể là **lỗi ngoài ý muốn**, nhưng cũng có thể là **quy tắc nghiệp vụ hợp lệ**: nhập 10.000 hàng CSV và chấp nhận các hàng đúng, trả báo cáo những hàng sai.
+Partial updates can be an **accidental bug**, or an **intentional business policy**: importing 10,000 CSV rows, accepting valid rows, and reporting invalid rows.
 
-Không nên dựa vào việc driver “có thể tiếp tục sau lỗi” để thiết kế chính sách này. Thay vào đó, chọn **đơn vị commit rõ ràng**.
+Never build this policy by relying on a driver "continuing after error." Instead, pick an **explicit commit unit**.
 
-### 8.1. Ba chính sách và điều cần kiểm thử
+### 8.1. Three Policies and What to Test
 
-| Chính sách | Ranh giới transaction | Assertion chính |
+| Policy | Transaction Boundary | Key Assertion |
 |---|---|---|
-| **All-or-nothing** | Một transaction cho toàn batch | Lỗi một item → không thay đổi nào của batch được commit |
-| **Từng chunk** | Mỗi chunk có transaction riêng | Chunk đã commit giữ nguyên; chunk thất bại rollback toàn bộ chunk |
-| **Từng item** | Mỗi item dùng transaction riêng | Item hợp lệ được commit; item sai bị rollback và báo lỗi độc lập |
+| **All-or-nothing** | One transaction for the whole batch | One item fails → zero batch changes committed |
+| **Per-chunk** | One transaction per chunk | Committed chunks stay; failing chunk rolls back completely |
+| **Per-item** | One transaction per item | Valid items commit; bad items roll back and report errors independently |
 
-Khi chuyển từ tất-cả-hoặc-không sang từng chunk/từng item, kết quả “một phần đã lưu” là hành vi **thiết kế có chủ đích**, không phải tình cờ do driver.
+Moving from all-or-nothing to per-chunk or per-item makes "partially saved" an **intentional design**, not a driver accident.
 
-### 8.2. Kiểm thử chunk nguyên tử
+### 8.2. Testing Atomic Chunks
 
-Giả sử sáu input được chia làm hai chunk:
+Suppose six inputs are split into two chunks:
 
 ```text
 Chunk 1 (transaction T1):
-    item 1 hợp lệ
-    item 2 hợp lệ
-    item 3 hợp lệ
+    item 1 valid
+    item 2 valid
+    item 3 valid
     -> commit T1
 
 Chunk 2 (transaction T2):
-    item 4 hợp lệ
-    item 5 trùng khóa
-    item 6 hợp lệ
+    item 4 valid
+    item 5 duplicate key
+    item 6 valid
     -> rollback T2
 ```
 
-Sau khi job kết thúc, dùng Connection mới xác nhận:
+Once the job finishes, use a fresh Connection to verify:
 
-- Ba item của chunk 1 tồn tại (nếu test bắt đầu với vùng ID trống).
-- Không item mới nào của chunk 2 còn tồn tại.
-- Số chunk thành công/thất bại khớp báo cáo nghiệp vụ.
-- Nếu chunk 2 có `BatchUpdateException`, mảng update counts được ghi lại để phân tích nhưng **không** được dùng thay việc kiểm tra DB.
-- Retry chunk 2 chỉ sau khi lỗi dữ liệu đã được sửa hoặc đã có chính sách bỏ/đánh dấu item lỗi.
+- All three items from chunk 1 exist (starting from an empty ID range).
+- Zero new items from chunk 2 exist.
+- Success/failure chunk counts match the business report.
+- If chunk 2 threw `BatchUpdateException`, log the update counts for analysis without substituting them for DB checks.
+- Retry chunk 2 only after fixing bad rows or applying a skip/mark-failed policy.
 
-**Không** khẳng định toàn job là một transaction: chunk 1 đã commit nên không thể được `rollback()` trên Connection của chunk 2.
+**Never** claim the whole job is one transaction: chunk 1 already committed and cannot be `rollback()`ed via chunk 2's Connection.
 
-### 8.3. Kiểm thử từng item với transaction độc lập
+### 8.3. Testing Per-Item with Independent Transactions
 
-Một phương án đơn giản khi số item không quá lớn:
+A straightforward approach when item counts are modest:
 
 ```java
 for (InputRow item : items) {
@@ -590,13 +590,13 @@ for (InputRow item : items) {
 }
 ```
 
-Đây là **pseudocode Java minh họa chính sách**: `InputRow`, `items`, `repository`, `outcomes`, `success`, `rejected` và `unknown` là các thành phần ứng dụng tự định nghĩa. Mã production phải kiểm tra kết nối ban đầu/khôi phục trạng thái, phân biệt lỗi `commit()` không chắc chắn với lỗi SQL trước commit, và bảo đảm resource cleanup. Đặc biệt, nếu `commit()` ném exception sau khi server có thể đã commit, **không được lập tức coi item là REJECTED** chỉ vì `rollback()` tiếp theo thành công hoặc được thử.
+This is **illustrative Java pseudocode**: `InputRow`, `items`, `repository`, `outcomes`, `success`, `rejected`, and `unknown` are application-defined types/helpers. Production code must validate initial connection state / reset state, separate uncertain `commit()` failures from pre-commit SQL errors, and guarantee resource cleanup. In particular, if `commit()` throws after the server may already have committed, **do not immediately label the item REJECTED** just because a subsequent `rollback()` ran or succeeded.
 
-Test cần xác minh **outcome model** có ít nhất ba trạng thái khi cần độ tin cậy cao: `COMMITTED`, `REJECTED` và `UNKNOWN`. Một lỗi mạng quanh commit đòi hỏi đối soát bằng ID nghiệp vụ; không thể suy ra chắc chắn chỉ từ exception.
+Tests should verify an **outcome model** with at least three states when high reliability is required: `COMMITTED`, `REJECTED`, and `UNKNOWN`. Network drops around commit require reconciliation by business ID; exceptions alone cannot settle it.
 
-### 8.4. Savepoint không phải transaction con độc lập
+### 8.4. Savepoints Are Not Independent Sub-Transactions
 
-Nếu muốn thử một số item riêng trong **một transaction** và bỏ qua item xấu, JDBC có `Savepoint`:
+If you want to try individual items inside **one transaction** while skipping bad items, JDBC offers `Savepoint`:
 
 ```java
 Savepoint point = connection.setSavepoint();
@@ -605,20 +605,20 @@ try {
     insertOne(connection, item);
 } catch (SQLException itemError) {
     connection.rollback(point);
-    // Chỉ tiếp tục nếu rollback tới savepoint thành công
-    // và chính sách nghiệp vụ cho phép bỏ item này.
+    // Continue only if rollback to savepoint succeeds
+    // and business policy allows skipping this item.
 }
 ```
 
-Đoạn này giả định `connection` đang ở chế độ `autoCommit=false`, DB hỗ trợ savepoints, `insertOne` và `item` do ứng dụng định nghĩa. Savepoint không tự commit những phần trước; toàn transaction vẫn cần kết thúc sau khi xử lý các item.
+This snippet assumes `connection` has `autoCommit=false`, the DB supports savepoints, and `insertOne` and `item` are application-defined. Savepoints never commit prior work; the outer transaction still has to end after processing items.
 
-Kiểm thử savepoint nên xác nhận item lỗi bị hoàn tác, các item trước/sau được lưu **chỉ khi outer transaction commit**, và rollback toàn bộ outer transaction vẫn xóa tất cả thay đổi thuộc nó. Không dùng savepoint để “chữa” lỗi connection bị mất hoặc trạng thái commit không rõ.
+Savepoint tests should confirm bad items are undone, prior/subsequent items persist **only if the outer transaction commits**, and a full outer rollback still erases every change within it. Never use savepoints to "recover" from a dropped connection or indeterminate commit state.
 
-## 9. Kiểm thử logic phân tích counts mà không phụ thuộc DB
+## 9. Testing Count-Classification Logic Without a DB
 
-Một phần của batch testing có thể tách thành **unit test thuần Java**, không cần DB: phân loại các mã update counts. Đây là việc mock hoặc mảng giả lập làm tốt.
+One slice of batch testing belongs cleanly in **pure Java unit tests**, needing no DB: classifying update count codes. Mocks or plain arrays excel here.
 
-### 9.1. Bộ phân tích đơn giản
+### 9.1. A Simple Classifier
 
 ```java
 import java.sql.Statement;
@@ -644,7 +644,7 @@ public final class UpdateCountClassifier {
         if (submitted < 0 || counts == null
                 || counts.length > submitted) {
             throw new IllegalArgumentException(
-                    "Input của bộ phân tích không hợp lệ");
+                    "Invalid classifier input");
         }
 
         List<Entry> result = new ArrayList<>();
@@ -677,13 +677,13 @@ public final class UpdateCountClassifier {
 }
 ```
 
-**Lưu ý về ý nghĩa:** `REPORTED_SUCCESS` cho count không âm, kể cả `0`, chỉ có nghĩa driver báo SQL đã được xử lý. Nó **không khẳng định** item đã đạt hợp đồng nghiệp vụ (ví dụ `UPDATE` phải tác động đúng một hàng) hoặc đã commit.
+**Note on semantics:** `REPORTED_SUCCESS` for non-negative counts—including `0`—only means the driver reported the SQL was processed. It **does not assert** the item met its business contract (e.g., an `UPDATE` requiring one affected row) or committed.
 
-`NOT_REPORTED` nghĩa là không có phần tử tương ứng trong mảng counts. Khi driver dừng theo quy tắc chuẩn, nó liên quan các lệnh từ vị trí lỗi trở đi; nhưng thiếu thông tin do mất kết nối hoặc rewrite yêu cầu chẩn đoán thêm. Không tự đánh dấu mọi `NOT_REPORTED` là “chắc chắn chưa chạy và an toàn retry”.
+`NOT_REPORTED` means no entry existed in the counts array. When a driver stops per standard rules, this covers commands from the error point onward; however, missing info from dropped connections or rewrites needs deeper diagnosis. Never label every `NOT_REPORTED` item as "definitely unexecuted and safe to retry."
 
-### 9.2. Các unit test minh họa
+### 9.2. Illustrative Unit Tests
 
-Với JUnit 5:
+With JUnit 5:
 
 ```java
 @Test
@@ -728,49 +728,49 @@ void zeroCountIsNotExecuteFailed() {
 }
 ```
 
-Các đoạn trên nằm trong một lớp JUnit đã import `org.junit.jupiter.api.Test`, các assertion từ `org.junit.jupiter.api.Assertions` và `java.sql.Statement`. Unit test này xác minh **quy tắc diễn giải**, không kiểm tra DB đã commit hoặc driver có thực sự trả mảng như vậy.
+These snippets live inside a JUnit class importing `org.junit.jupiter.api.Test`, assertions from `org.junit.jupiter.api.Assertions`, and `java.sql.Statement`. These unit tests verify **interpretation rules**, not whether the DB committed or whether a driver actually produces such arrays.
 
-## 10. Các loại lỗi batch cần đưa vào integration test
+## 10. Failure Types to Include in Batch Integration Tests
 
-### 10.1. Vi phạm ràng buộc
+### 10.1. Constraint Violations
 
-- **PRIMARY KEY/UNIQUE:** hai item cùng khóa, như fixture ở mục 4.
-- **FOREIGN KEY:** insert dòng con tham chiếu khóa cha không tồn tại.
-- **NOT NULL:** gửi SQL NULL vào cột bắt buộc có giá trị.
-- **CHECK:** nhập số lượng âm vào cột ràng buộc `quantity > 0`.
+- **PRIMARY KEY / UNIQUE:** two items sharing a key, as in Section 4's fixture.
+- **FOREIGN KEY:** inserting a child row referencing a nonexistent parent key.
+- **NOT NULL:** sending SQL NULL to a required column.
+- **CHECK:** supplying a negative quantity to a `quantity > 0` column.
 
-Lỗi ràng buộc thường được phân loại vào SQLState class `23`, nhưng mã cụ thể phụ thuộc DB. PostgreSQL, MySQL và SQL Server có mã vendor và cách viết thông điệp khác nhau; **đừng hardcode mã PostgreSQL `23505` trong bộ test dùng nhiều DB**.
+Constraint errors typically carry SQLState class `23`, though exact codes vary by DB. PostgreSQL, MySQL, and SQL Server differ in vendor codes and message formatting; **do not hardcode PostgreSQL's `23505` inside multi-DB test suites**.
 
-Kiểm tra thêm tình huống constraint **deferrable**, nếu DB hỗ trợ. Với ràng buộc được trì hoãn đến commit, `executeBatch()` có thể báo thành công nhưng `commit()` mới thất bại. Test phải bao gồm ranh giới commit, không chỉ assert ở `executeBatch()`.
+Also test **deferrable** constraints if your DB supports them. With constraints deferred until commit, `executeBatch()` may report success while `commit()` fails. Tests must span the commit boundary rather than asserting only around `executeBatch()`.
 
-### 10.2. Lỗi chuyển kiểu và giới hạn dữ liệu
+### 10.2. Type Conversion and Data Limit Errors
 
-Ví dụ gửi chuỗi dài hơn cột `VARCHAR(80)` hoặc số vượt miền giá trị. Một số DB từ chối, một số cơ chế có cảnh báo/cắt dữ liệu theo cấu hình SQL mode. Nếu mục tiêu test là một lỗi chắc chắn, hãy chọn ràng buộc **được DB mục tiêu thực thi xác định**, tránh trông chờ vào hành vi cắt chuỗi không đồng nhất.
+For example, sending strings longer than `VARCHAR(80)` or out-of-range numbers. Some DBs reject them, while others warn or truncate depending on SQL mode. When a test expects a guaranteed failure, pick a constraint **enforced deterministically by the target DB** instead of relying on inconsistent truncation rules.
 
-SQLState class `22` thường biểu diễn lỗi dữ liệu/chuyển đổi; nếu exception là `SQLDataException` thì đó là một tín hiệu, nhưng driver có thể dùng subclass khác.
+SQLState class `22` typically represents data/conversion errors; an exception of type `SQLDataException` is one signal, though drivers may throw other subclasses.
 
-### 10.3. Lỗi cú pháp
+### 10.3. Syntax Errors
 
-Nếu SQL trong `PreparedStatement` sai cú pháp hoặc tên cột không tồn tại, câu lệnh có thể thất bại **trước khi batch thực sự được gửi**, trong `prepareStatement()` hoặc khi `executeBatch()` tùy driver. Test “lỗi giữa batch” nên ưu tiên dùng ràng buộc dữ liệu chứ không dùng lỗi cú pháp, bởi lỗi cú pháp có thể làm toàn bộ batch không chạy từ đầu.
+If the SQL in `PreparedStatement` has invalid syntax or references a nonexistent column, it may fail **before the batch even runs**—at `prepareStatement()` or `executeBatch()`, depending on the driver. "Mid-batch failure" tests should trigger data constraint violations rather than syntax errors, since syntax errors can prevent the entire batch from executing at all.
 
-### 10.4. Lỗi kết nối, timeout và cancellation
+### 10.4. Connection Losses, Timeouts, and Cancellation
 
-Khi connection bị ngắt, `SQLException` có thể không chứa đầy đủ counts, hoặc transaction outcome không xác định. Thử nghiệm cần mô phỏng có kiểm soát:
+When a connection drops, `SQLException` may lack complete counts, or the transaction outcome may be uncertain. Controlled simulations should test:
 
-- Mất kết nối trước khi gửi batch.
-- Mất kết nối sau khi driver đã gửi một phần.
-- Connection bị ngắt trong `executeBatch()`.
-- Timeout/hủy statement trong lúc DB thực thi.
-- Mất mạng ngay khi `commit()` hoặc đọc phản hồi commit.
-- Lỗi `rollback()` hoặc `close()` sau lỗi chính.
+- Connection drop before sending the batch.
+- Connection drop after the driver sent part of the batch.
+- Connection drop inside `executeBatch()`.
+- Statement timeout/cancellation while the DB is executing.
+- Network loss right during `commit()` or while reading the commit response.
+- Failing `rollback()` or `close()` following a primary error.
 
-Không thể suy ra từ một thử nghiệm mất mạng đơn lẻ rằng mọi hệ quản trị có hành vi giống nhau. Dùng **fault injection** trong môi trường cô lập, không cố tình chặn kết nối production.
+Never assume from a single disconnect experiment that every DBMS behaves identically. Use **fault injection** in an isolated test environment—never intentionally disrupt production connectivity.
 
-## 11. Driver rewrite và vì sao ánh xạ từng input có thể phức tạp
+## 11. Driver Rewrites and Why Per-Item Mapping Gets Tricky
 
-Một số JDBC driver có tùy chọn tối ưu batch, ví dụ gộp nhiều bộ tham số `INSERT` thành lệnh SQL nhiều hàng. Tùy chọn này có thể giúp hiệu năng nhưng cũng thay đổi cách DB báo lỗi, số counts và số khóa sinh.
+Some JDBC drivers support batch optimizations—for example, rewriting multiple `INSERT` parameter sets into a single multi-row SQL statement. This improves throughput yet changes error reporting, update counts, and generated keys.
 
-Ví dụ logic ban đầu:
+Original logical statements:
 
 ```sql
 INSERT INTO items (id, label) VALUES (?, ?); -- item 0
@@ -778,110 +778,110 @@ INSERT INTO items (id, label) VALUES (?, ?); -- item 1
 INSERT INTO items (id, label) VALUES (?, ?); -- item 2
 ```
 
-Driver có thể chọn một hình thức tương đương với:
+A driver may rewrite them into something equivalent to:
 
 ```sql
 INSERT INTO items (id, label)
 VALUES (?, ?), (?, ?), (?, ?);
 ```
 
-Nếu một hàng trong SQL nhiều hàng vi phạm constraint, DB có thể từ chối **cả statement đó**. Vì thế, kết quả không nhất thiết giống việc gửi ba statement độc lập với `autoCommit=true`.
+If one row in the multi-row statement violates a constraint, the DB can reject **that entire statement**. Consequently, outcomes may differ from executing three standalone statements under `autoCommit=true`.
 
-Trong test, cần ghi lại:
+In tests, record:
 
-| Yếu tố | Ý nghĩa |
+| Factor | Significance |
 |---|---|
-| Phiên bản JDBC driver | Nhiều hành vi batching có thể đổi qua phiên bản |
-| Thuộc tính rewrite/batch optimize | Ảnh hưởng số statement SQL thực sự gửi |
-| DB engine/version | Ngữ nghĩa transaction, constraint, update count |
-| Auto-commit và isolation | Quyết định phạm vi có thể rollback |
-| Số item và kiểu SQL | Insert một hàng, upsert, update hoặc stored procedure |
-| Có generated keys hay không | Có thể ảnh hưởng cách driver rewrite |
-| Kích thước chunk | Driver có thể tách batch ở ngưỡng riêng |
+| JDBC driver version | Batching behavior often changes across versions |
+| Rewrite / batch-optimization properties | Controls actual SQL statements transmitted |
+| DB engine/version | Transaction, constraint, and update-count semantics |
+| Auto-commit and isolation | Determines rollback scope |
+| Item count and SQL kind | Single-row insert, upsert, update, or stored procedure |
+| Whether generated keys are requested | Can alter whether driver rewrites batches |
+| Chunk size | Driver may split batches at internal thresholds |
 
-Nếu ứng dụng phải biết chính xác item nào hợp lệ, một batch thất bại với counts không đủ chi tiết có thể cần **rollback chunk rồi kiểm tra lại từng item trong transaction riêng**, hoặc validation trước đó, thay vì suy đoán từ mảng `getUpdateCounts()`.
+If an application must know exactly which items succeeded, a failed batch with coarse counts may require **rolling back the chunk and re-evaluating items in separate transactions**, or pre-validating inputs, rather than guessing from `getUpdateCounts()`.
 
-### 11.1. Generated keys khi batch lỗi
+### 11.1. Generated Keys on Failed Batches
 
-Nếu câu insert dùng `Statement.RETURN_GENERATED_KEYS`, một số driver hỗ trợ lấy khóa sinh bằng `getGeneratedKeys()` sau batch. Nhưng với batch lỗi, tiếp tục sau lỗi, hoặc rewrite, **không** mặc định số khóa được trả bằng số input thành công hay thứ tự khớp 1–1.
+When inserts request `Statement.RETURN_GENERATED_KEYS`, some drivers return generated keys via `getGeneratedKeys()` after a batch. Yet on failed batches, continue-on-error runs, or rewrites, **never** assume the returned key count matches successful inputs or aligns 1–1 in input order.
 
-Với nhu cầu idempotency/đối soát, nên dùng **mã yêu cầu ổn định do ứng dụng cấp** bên cạnh khóa sinh. Test phải xác minh mapping theo hợp đồng driver thực tế, không ghép mù danh sách generated keys với thứ tự input.
+For idempotency and reconciliation, maintain an **application-supplied stable request ID** alongside generated keys. Tests must verify key mapping per the actual driver contract instead of zipping generated keys blindly with input indices.
 
-## 12. Kiểm thử retry sau khi batch thất bại
+## 12. Testing Retries After Batch Failures
 
-### 12.1. Không retry theo phản xạ
+### 12.1. Never Retry Reflexively
 
-| Nguyên nhân | Có nên retry nguyên batch? | Lý do |
+| Root Cause | Retry Whole Batch? | Reason |
 |---|---|---|
-| Vi phạm `UNIQUE` | Không mặc định | Dữ liệu trùng vẫn trùng |
-| Vi phạm `CHECK`/`NOT NULL` | Không | Đầu vào vi phạm hợp đồng dữ liệu |
-| Sai SQL/cột/schema | Không | Phải sửa code/migration |
-| Deadlock hoặc serialization failure | Có thể | Chỉ sau khi transaction cũ được xử lý, mở transaction mới, giới hạn retry |
-| Mất kết nối trước khi thực thi SQL | Có thể | Nếu chắc chắn chưa có tác động, cân nhắc backoff |
-| Mất kết nối trong batch hoặc quanh commit | Không mù quáng | Có thể có thay đổi đã commit hoặc outcome chưa biết |
-| Batch theo chunk, chunk trước đã commit | Không tự gửi lại toàn job | Cần checkpoint và idempotency theo chunk/item |
+| `UNIQUE` violation | Not blindly | Duplicate data stays duplicate |
+| `CHECK` / `NOT NULL` violation | No | Input violates data contract |
+| Bad SQL / column / schema | No | Fix code or migration |
+| Deadlock or serialization failure | Possibly | Only after disposing old transaction, in a new transaction, with bounded retries |
+| Connection lost before SQL ran | Possibly | If zero impact is certain, retry with backoff |
+| Connection lost mid-batch or around commit | Not blindly | Writes may have committed or outcome is unknown |
+| Chunked batch where prior chunk committed | Never resend full job | Use checkpoints and per-chunk/item idempotency |
 
-`SQLTransientException` chỉ gợi ý một lỗi có thể tạm thời. Nó **không chứng minh** một `INSERT` đã gửi là an toàn khi thực hiện lại.
+`SQLTransientException` only hints that an error *might* be temporary. It **does not prove** an already-sent `INSERT` is safe to repeat.
 
-### 12.2. Kiểm thử idempotency bằng khóa yêu cầu
+### 12.2. Testing Idempotency with Request Keys
 
-Một thiết kế import đáng tin cậy nên có `request_id` hoặc khóa nghiệp vụ ổn định, lưu trạng thái/xử lý phù hợp. Trong test:
+A reliable import design uses a `request_id` or stable business key storing processing status. In tests:
 
-1. Gửi một batch hợp lệ có request IDs xác định, commit thành công.
-2. Giả lập caller **không nhận được** phản hồi cuối; đừng xóa dữ liệu để làm test trông sạch.
-3. Gửi lại cùng yêu cầu theo chính sách idempotency của ứng dụng.
-4. Xác minh số bản ghi hoặc tác động nghiệp vụ **không bị nhân đôi**.
-5. Gửi lại cùng request ID với payload **khác**; xác minh ứng dụng phát hiện xung đột thay vì âm thầm coi là cùng một yêu cầu.
-6. Kiểm tra trạng thái “đang xử lý/đã hoàn tất/không rõ kết quả” nếu workflow có các trạng thái đó.
+1. Submit a valid batch with deterministic request IDs and commit.
+2. Simulate the caller **missing** the final response; do not delete rows to make the test look clean.
+3. Resubmit the exact same request under the application's idempotency policy.
+4. Verify records and business side effects **are not duplicated**.
+5. Resubmit the same request ID with a **different** payload; verify the app detects the conflict instead of silently treating it as identical.
+6. Verify "in-progress / completed / unknown" states if your workflow models them.
 
-Chỉ thêm constraint `UNIQUE(request_id)` có thể ngăn trùng hàng, nhưng **chưa đủ** để bảo đảm mọi tác động phụ của nghiệp vụ không chạy hai lần. Nếu import cộng tồn kho, phát thông báo hay ghi sang hệ thống khác, phải kiểm tra toàn bộ chuỗi tác động.
+Adding a `UNIQUE(request_id)` constraint prevents duplicate rows, yet is **not enough** to stop all business side effects from running twice. If an import updates inventory, sends notifications, or writes downstream systems, test the full chain of effects.
 
-## 13. Kiểm thử ở ba cấp độ
+## 13. Testing Across Three Levels
 
-| Cấp độ | Kiểm tra gì? | Không thay thế được |
+| Level | What It Verifies | What It Cannot Replace |
 |---|---|---|
-| **Unit test** | Phân loại counts, mapping lỗi, quyết định retry, gọi `rollback()` ở tầng điều phối bằng mock | Hành vi thực của database và driver |
-| **Integration test DB thật** | Constraint, counts do driver trả, transaction rollback/commit, dữ liệu tồn tại sau lỗi | Hệ thống vận hành dưới tải lớn hoặc lỗi mạng đa dạng |
-| **Fault/load test có kiểm soát** | Mất kết nối, timeout, batch rewrite, contention, pool exhaustion, kết quả commit chưa rõ | Kiểm thử tính đúng đắn của logic từng câu SQL |
+| **Unit tests** | Count classification, error mapping, retry decisions, mocked orchestrator `rollback()` calls | Real database and driver behavior |
+| **Real-DB integration tests** | Constraints, driver-reported counts, transaction rollback/commit, surviving rows after errors | Behavior under heavy load or diverse network faults |
+| **Controlled fault/load tests** | Disconnects, timeouts, batch rewrites, contention, pool exhaustion, uncertain commits | Correctness of individual SQL logic |
 
-### 13.1. Ma trận integration test tối thiểu
+### 13.1. Minimum Integration Test Matrix
 
-| Kịch bản | Cấu hình | Assertion quan trọng |
+| Scenario | Setup | Key Assertions |
 |---|---|---|
-| Batch thành công toàn bộ | `autoCommit=false`, không có lỗi | Kết quả sau commit có đủ hàng, kiểm tra số hàng và dữ liệu |
-| Lỗi index đầu tiên | Trùng khóa ở item 0 | Không giả định các item sau đã được thử; rollback và kiểm tra DB |
-| Lỗi index giữa | Item 2 trùng khóa | Ghi counts, rollback toàn bộ và xác minh không hàng mới |
-| Lỗi index cuối | Item cuối trùng khóa | Dù có counts trước đó, rollback loại mọi thay đổi của transaction |
-| Driver dừng | Driver/config có chính sách dừng | Counts tiền tố như hợp đồng driver; item sau không được kết luận chung |
-| Driver tiếp tục | Driver/config thực sự hỗ trợ | `EXECUTE_FAILED` hoặc diagnostic phù hợp; kiểm chứng DB |
-| `SUCCESS_NO_INFO` | Driver/config tạo tín hiệu này | Không tính `-2` thành số hàng; vẫn xem là reported success |
-| `UPDATE` ảnh hưởng 0 hàng | `WHERE` không khớp | Xử lý theo hợp đồng nghiệp vụ, không nhầm là lỗi SQL |
-| Partial commit ở auto-commit | Không có transaction bao toàn batch | Quan sát những hàng thực sự đã lưu; không khẳng định chung một tập |
-| All-or-nothing | Transaction bao toàn batch | Rollback thành công → không còn thay đổi mới |
-| Chia chunk | Chunk 1 commit, chunk 2 lỗi | Giữ chunk 1, rollback chunk 2 |
-| Từng item | Lỗi một item, item sau hợp lệ | Bản ghi hợp lệ được lưu nếu chính sách cho phép |
-| Lỗi ở commit | Constraint deferrable hoặc fault injection | Kiểm tra outcome, không chỉ exception từ executeBatch |
-| Mất kết nối ở giữa | Fault injection | Không suy đoán phần nào commit từ counts thiếu |
-| Retry sau rollback | Lỗi tạm thời có thể phục hồi | Chỉ chạy transaction mới, đúng chính sách retry |
-| Retry khi commit chưa rõ | Idempotency key và đối soát | Không nhân đôi tác động nghiệp vụ |
-| Hai test cùng chạy | Fixture ID/bảng tách biệt | Không nhiễu dữ liệu hoặc cleanup của nhau |
-| Driver rewrite bật/tắt | Cùng query/dataset, khác cấu hình | Ghi rõ khác biệt counts và trạng thái cuối |
+| Full batch succeeds | `autoCommit=false`, no errors | Post-commit rows complete; verify count and values |
+| Failure at first index | Duplicate key at item 0 | Do not assume later items ran; roll back and check DB |
+| Failure at middle index | Duplicate key at item 2 | Record counts, roll back all, verify zero new rows |
+| Failure at last index | Duplicate key at final item | Despite earlier counts, rollback removes every transaction change |
+| Stopping driver | Driver/config with stop policy | Prefix counts per driver contract; make no universal claims on later items |
+| Continuing driver | Driver/config genuinely supporting it | `EXECUTE_FAILED` or proper diagnostics; check DB state |
+| `SUCCESS_NO_INFO` | Driver/config emitting it | Do not add `-2` into row sums; still treat as reported success |
+| `UPDATE` affecting 0 rows | Non-matching `WHERE` | Handle per business contract without mistaking for SQL error |
+| Partial commit under auto-commit | No transaction wrapping batch | Observe actually persisted rows; avoid one rigid cross-DB expectation |
+| All-or-nothing | Transaction wrapping batch | Rollback succeeds → zero new changes remain |
+| Chunked batches | Chunk 1 commits, chunk 2 fails | Chunk 1 retained, chunk 2 rolled back |
+| Per-item | One item fails, later items valid | Valid rows persisted when policy allows |
+| Failure at commit | Deferrable constraint or fault injection | Verify outcome, not just exceptions at executeBatch |
+| Mid-batch disconnect | Fault injection | Never infer committed subset from incomplete counts |
+| Retry after rollback | Recoverable transient error | Runs only in a fresh transaction per retry policy |
+| Retry on uncertain commit | Idempotency key and reconciliation | Zero duplicate business side effects |
+| Two tests running concurrently | Isolated fixture IDs/tables | No interference with each other's rows or cleanup |
+| Driver rewrite on/off | Same query/dataset, toggled setting | Document differences in counts and final state |
 
-### 13.2. Assertion âm và dương đều quan trọng
+### 13.2. Both Negative and Positive Assertions Matter
 
-Ví dụ với transaction bị rollback:
+For a rolled-back transaction:
 
-- **Dương:** xác nhận đã có `SQLException` tại lệnh trùng khóa; ghi nhận SQLState/vendor code của driver.
-- **Âm:** xác nhận **không có** hàng mới thuộc vùng test sau rollback.
-- **Cấu trúc:** xác nhận Connection đã đóng/trả pool; không có `ResultSet` hoặc statement rò rỉ.
-- **Nghiệp vụ:** nếu thao tác cùng transaction còn ghi bảng audit hoặc thay đổi tồn kho, xác nhận chúng cũng không còn tác động.
-- **Tái lập:** chạy lại trên một vùng ID mới; kết quả không phụ thuộc lần test trước.
+- **Positive:** confirm `SQLException` occurred on the duplicate-key entry; record driver SQLState/vendor code.
+- **Negative:** confirm **zero** new rows exist in the test range after rollback.
+- **Structural:** confirm Connection closed/returned to pool; no leaked `ResultSet` or statement.
+- **Business:** if the transaction also touched audit tables or inventory, verify those effects vanished too.
+- **Repeatable:** re-run on a fresh ID block; outcomes must not depend on prior runs.
 
-Bộ kiểm thử chỉ có assertion “ném exception” dễ bỏ lọt bug như gọi `commit()` trong `catch`, trả connection về pool khi còn transaction chưa rollback, hoặc tự mở connection mới cho một phần batch.
+A suite asserting only "exception thrown" easily misses bugs like calling `commit()` inside `catch`, returning a connection with an open transaction to the pool, or opening a second connection mid-batch.
 
-## 14. Kiểm soát transaction cleanup và lỗi thứ cấp
+## 14. Controlling Transaction Cleanup and Secondary Failures
 
-Một tình huống khó là `executeBatch()` đã ném `BatchUpdateException`, sau đó `rollback()` lại thất bại. Tầng điều phối nên giữ **nguyên nhân đầu tiên** và gắn lỗi cleanup:
+A tricky case occurs when `executeBatch()` throws `BatchUpdateException` and then `rollback()` also fails. Coordination code should preserve **the primary cause** and attach the cleanup failure:
 
 ```java
 SQLException primary = null;
@@ -902,74 +902,74 @@ try {
 }
 ```
 
-Đây là ví dụ trích đoạn trong một transaction do caller đã tạo; `statement` và `connection` vẫn phải được đóng đúng cách bởi tầng sở hữu. Nếu `commit()` đã thành công rồi cleanup sau đó thất bại, caller có thể nhận lỗi dù thay đổi đã lưu; đừng gộp mọi exception vào “transaction chắc chắn thất bại”.
+This excerpt sits inside a caller-created transaction; `statement` and `connection` must still be closed properly by their owner. If `commit()` succeeded and subsequent cleanup failed, the caller might receive an exception despite persisted writes; never classify every exception as "transaction definitely failed."
 
-Trong test, mô phỏng:
+In tests, simulate:
 
-- Lỗi `executeBatch()` rồi rollback thành công.
-- Lỗi `executeBatch()` rồi rollback cũng lỗi.
-- Commit báo lỗi do mất mạng.
-- Đóng statement/connection gặp lỗi sau khi commit.
-- Hệ quản trị đánh dấu transaction bị abort sau lỗi SQL và từ chối lệnh tiếp theo cho đến rollback.
+- `executeBatch()` fails, followed by successful rollback.
+- `executeBatch()` fails, followed by failing rollback.
+- `commit()` throws due to network drop.
+- Closing statement/connection throws after commit.
+- DBMS marks transaction aborted after an SQL error and rejects further commands until rollback.
 
-**Không bao giờ** bật `autoCommit(true)` để “reset” connection nếu transaction còn chưa được giải quyết: theo hợp đồng JDBC, chuyển auto-commit trong khi transaction đang hoạt động có thể dẫn tới commit. Nếu connection không rõ trạng thái, pool/driver cần có chính sách loại bỏ hoặc xử lý an toàn.
+**Never** set `autoCommit(true)` to "reset" a connection while a transaction remains unresolved: per JDBC, switching auto-commit during an active transaction can commit it. If connection state is uncertain, the pool/driver must safely evict or reset it.
 
-Cũng cần phân biệt kiểm thử “rollback thành công” với “rollback đã được gọi”: mock xác nhận một lời gọi `rollback()` không chứng minh DB đã thực sự hoàn tác.
+Also distinguish testing "rollback succeeded" from "rollback was called": a mock verifying `rollback()` never proves the DB undid changes.
 
-## 15. Đo hiệu năng trong kịch bản lỗi, không chỉ happy path
+## 15. Measuring Performance Under Failure Scenarios, Not Only Happy Paths
 
-Batch processing thường được chọn để giảm round-trip và tăng throughput. Nhưng nếu 1% phần tử lỗi, hiệu năng toàn hệ thống có thể khác nhiều so với benchmark chỉ toàn hàng hợp lệ.
+Batching is often chosen to cut round trips and boost throughput. Yet if 1% of entries fail, total throughput can behave completely differently than in an all-valid benchmark.
 
-Các biến cần đo:
+Variables to measure:
 
-| Biến | Giá trị thử | Điều cần quan sát |
+| Variable | Values to Test | What to Observe |
 |---|---|---|
-| Kích thước batch | 10, 100, 1.000 | Thời gian gửi, rollback, khả năng truy lỗi |
-| Vị trí item lỗi | Đầu, giữa, cuối | Số lệnh đã thử và chi phí mất đi |
-| Tỷ lệ lỗi | 0%, 0,1%, 1%, 10% | Throughput thực, số item được commit |
-| Loại lỗi | Constraint, chuyển kiểu, deadlock, connection | Retry/rollback khác nhau |
-| Auto-commit | `true` so với `false` | Ngữ nghĩa partial commit |
-| Rewrite | Bật/tắt nếu driver hỗ trợ | SQL thực thi, counts, tốc độ và atomicity |
-| Concurrency | 1, 5, 20 worker | Lock wait, deadlock, pool wait |
-| Dữ liệu | Nhỏ, lớn, có skew theo khóa | Tác động index/lock và độ dài transaction |
+| Batch size | 10, 100, 1,000 | Send time, rollback cost, error pinpointability |
+| Failing entry position | Beginning, middle, end | Attempted commands and wasted work |
+| Failure rate | 0%, 0.1%, 1%, 10% | Effective throughput, actually committed items |
+| Error kind | Constraint, conversion, deadlock, connection | Differing retry/rollback paths |
+| Auto-commit | `true` vs. `false` | Partial commit semantics |
+| Rewrite | On/off if supported by driver | Executed SQL, counts, speed, and atomicity |
+| Concurrency | 1, 5, 20 workers | Lock waits, deadlocks, pool waits |
+| Data skew | Small, large, skewed keys | Index/lock impact and transaction duration |
 
-Chỉ số hữu ích gồm: hàng/giây **được commit thành công**, số batch lỗi, thời gian rollback, p95/p99, thời gian chiếm connection, số retry và số item phải kiểm tra lại. Không chỉ đo số lệnh `executeBatch()` được gọi mỗi giây.
+Useful metrics include: **successfully committed** rows/second, failed batch count, rollback latency, p95/p99, connection hold duration, retry count, and items needing reconciliation. Do not measure `executeBatch()` calls per second alone.
 
-Nếu benchmark bỏ qua cleanup giữa các lượt, các ID sẽ dần trùng khóa và kết quả sau khác trước; khi đó phép đo không còn tái lập. Cũng không chạy fault injection làm mất kết nối trên DB production.
+If benchmarks skip cleanup between runs, keys collide over time and later measurements diverge, ruining repeatability. Also never run disconnect fault injection against production DBs.
 
-## 16. Những anti-pattern nên phát hiện qua code review
+## 16. Anti-Patterns to Spot in Code Reviews
 
-| Anti-pattern | Vì sao sai | Cách kiểm thử/phòng tránh |
+| Anti-Pattern | Why It Is Wrong | How to Test / Prevent |
 |---|---|---|
-| `catch(BatchUpdateException) { log; }` rồi `commit()` | Có thể commit phần dữ liệu không mong muốn hoặc DB đang transaction lỗi | Integration test lỗi ở giữa và kiểm tra toàn bộ bảng |
-| `counts.length == items.size()` là điều bắt buộc trên mọi lỗi | Driver dừng có thể trả mảng ngắn | Test cả stop-vs-continue, không hardcode hình dạng |
-| `counts[i] > 0` nghĩa là item đã commit | Count chỉ nói kết quả thực thi | Kiểm tra sau commit/rollback bằng connection khác |
-| `SUCCESS_NO_INFO == lỗi` | `-2` có nghĩa thành công không rõ số hàng | Unit test phân loại counts |
-| `EXECUTE_FAILED == -3 hàng` | Mã trạng thái, không phải số hàng | Không cộng vào tổng |
-| `executeBatch()` lỗi thì mặc nhiên tự rollback | Auto-commit, driver rewrite và DB khác nhau | Test dữ liệu sau lỗi với autoCommit=true/false |
-| Sau lỗi trong transaction vẫn chạy SQL tiếp | DB có thể ở trạng thái aborted | Rollback toàn bộ hoặc về savepoint hợp lệ |
-| Dùng connection khác cho một bước trong transaction | Thay đổi nằm ngoài transaction của batch | Test rollback cả các bảng/liên quan |
-| Gửi lại toàn batch sau timeout | Có thể ghi trùng nếu kết quả commit chưa rõ | Idempotency và kiểm thử retry |
-| Chỉ mock JDBC rồi khẳng định rollback đúng | Mock không mô phỏng transaction DB thật | Integration test đúng engine/driver |
-| Cleanup test bằng `TRUNCATE` trên bảng chung | Phá dữ liệu test khác, có thể có commit implicit | Schema/ID riêng và cleanup có phạm vi |
-| Bỏ qua lỗi rollback/close | Che lỗi ban đầu hoặc che trạng thái không rõ | Kiểm tra suppressed exceptions và outcome |
-| Đo batch lỗi trên 10 hàng khi production hàng triệu | Không thấy skew, index và tải đồng thời | Dữ liệu đại diện và stress/fault test |
+| `catch(BatchUpdateException) { log; }` then `commit()` | May commit unintended partial rows or hit aborted transaction state | Integration test mid-batch failures and inspect all tables |
+| Requiring `counts.length == items.size()` on all errors | Stopping drivers return shorter arrays | Test both stop and continue behaviors; avoid hardcoding shapes |
+| Treating `counts[i] > 0` as committed | Counts report execution only | Re-read after commit/rollback on a fresh connection |
+| Treating `SUCCESS_NO_INFO == failure` | `-2` means success without row count | Unit test count classification |
+| Treating `EXECUTE_FAILED == -3 rows` | It is a status code, not a row count | Never add status codes into totals |
+| Assuming `executeBatch()` error auto-rolls back | Auto-commit, rewrites, and DBs vary | Test post-error data with `autoCommit=true/false` |
+| Running more SQL after a transaction error | DB may mark transaction aborted | Roll back fully or to a valid savepoint |
+| Using another connection for one transaction step | Changes sit outside the batch's transaction | Test rollback across all related tables |
+| Resending entire batch after timeout | Can duplicate rows if commit status was unclear | Idempotency and retry tests |
+| Claiming rollback works using JDBC mocks | Mocks do not simulate DB transactions | Integration tests on real engine/driver |
+| Cleaning tests via `TRUNCATE` on a shared table | Wipes other tests' rows and may implicitly commit | Dedicated schemas/IDs and scoped cleanup |
+| Ignoring rollback/close exceptions | Hides primary error or uncertain state | Test suppressed exceptions and outcome models |
+| Benchmarking failed batches on 10 rows vs. millions | Misses skew, indexes, and concurrent load | Representative datasets and stress/fault tests |
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài 1 — Chứng minh rollback toàn batch
+### Exercise 1 — Prove Full-Batch Rollback
 
-Tạo bảng `jdbc_batch_test_items` ở database thử nghiệm, chọn một vùng ID chưa dùng rồi:
+Create `jdbc_batch_test_items` in a test database, pick an unused ID range, then:
 
-1. Gọi `AtomicBatchCheck.verifyRollback(base)`.
-2. Ghi loại `SQLException`, `SQLState`, vendor code và `reportedCounts`.
-3. Kiểm tra `BatchStateReader.presentIds(dataSource, base)` là tập rỗng.
-4. Đổi vị trí phần tử lỗi thành đầu hoặc cuối batch và kiểm tra rollback lại.
-5. Giải thích vì sao counts có thể có hai phần tử thành công nhưng DB vẫn không chứa hai hàng đó sau rollback.
+1. Call `AtomicBatchCheck.verifyRollback(base)`.
+2. Record `SQLException` class, `SQLState`, vendor code, and `reportedCounts`.
+3. Verify `BatchStateReader.presentIds(dataSource, base)` is empty.
+4. Move the failing entry to the start or end of the batch and re-verify rollback.
+5. Explain why counts can report two successful entries while the DB contains zero rows after rollback.
 
-### Bài 2 — Quan sát cập nhật một phần
+### Exercise 2 — Observe Partial Updates
 
-Chạy `AutoCommitBatchCheck.observePartialExecution(base)` trên **vùng ID khác**. Lưu bản báo cáo:
+Run `AutoCommitBatchCheck.observePartialExecution(base)` on a **different ID block**. Save a report:
 
 ```text
 DB / driver version:
@@ -981,42 +981,42 @@ persisted IDs from new Connection:
 conclusion:
 ```
 
-Sau đó:
+Then:
 
-1. Kiểm tra tất cả ID mà driver báo và tất cả ID thực tế đang tồn tại.
-2. Đổi tùy chọn rewrite nếu driver hỗ trợ và đo lại trên vùng ID mới.
-3. Không ép kết quả của driver này thành kết luận cho mọi DB.
-4. Cleanup dữ liệu đã commit bằng fixture có phạm vi và chạy lại để chứng minh test tái lập.
+1. Compare every ID reported by the driver with every ID actually present.
+2. Toggle rewrite options if supported by your driver and re-measure on a fresh ID block.
+3. Never generalize this driver's outcome into a rule for every DB.
+4. Clean up committed rows with a scoped fixture and re-run to verify repeatability.
 
-### Bài 3 — Định nghĩa rõ kết quả thành công từng phần
+### Exercise 3 — Explicitly Define Partial Success Outcomes
 
-Tạo hai phiên bản import:
+Build two import variants:
 
-- **Chunk transaction:** chunk 1 gồm hàng hợp lệ; chunk 2 chứa một hàng trùng khóa.
-- **Per-item transaction:** mỗi hàng độc lập; lỗi một hàng không loại bỏ các hàng hợp lệ đã commit.
+- **Chunk transactions:** chunk 1 has valid rows; chunk 2 contains a duplicate key.
+- **Per-item transactions:** each row is independent; one bad row does not discard valid committed rows.
 
-Viết test đếm hàng mới của từng nhóm bằng Connection mới. Bổ sung một test mất kết nối ở giai đoạn commit (trong môi trường fault injection) và diễn giải vì sao cần `UNKNOWN` thay cho kết luận “thất bại chắc chắn”.
+Write tests counting new rows per group from a fresh Connection. Add a disconnect test at commit (under fault injection) and explain why `UNKNOWN` is required instead of "definitely failed."
 
-### Bài 4 — Unit test bộ phân tích counts
+### Exercise 4 — Unit Test the Count Classifier
 
-Kiểm tra `UpdateCountClassifier.classify()` với các mảng:
+Test `UpdateCountClassifier.classify()` with:
 
 ```text
-[1, 1]               cho 4 input
-[1, 1, -3, 1]         cho 4 input
-[-2, 0, -3]          cho 3 input
-[]                    cho 4 input
+[1, 1]               for 4 inputs
+[1, 1, -3, 1]        for 4 inputs
+[-2, 0, -3]          for 3 inputs
+[]                   for 4 inputs
 ```
 
-Xác minh các kết quả không được báo **không** bị gán nhãn chắc chắn đã rollback hoặc có thể retry. Từ các kết quả phân tích, thiết kế báo cáo có **hai trường độc lập**: trạng thái driver và trạng thái transaction.
+Verify unreported items are **not** labeled guaranteed rolled back or safe to retry. From the classified entries, design a report with **two independent fields**: driver status and transaction status.
 
-## 18. Tổng kết
+## 18. Summary
 
-- **Kiểm thử batch thất bại phải quan sát cả exception, update counts và dữ liệu sau transaction**, không chỉ assert `executeBatch()` ném lỗi.
-- **`BatchUpdateException.getUpdateCounts()` có thể là tiền tố ngắn hoặc mảng chứa `EXECUTE_FAILED`**, tùy chính sách dừng/tiếp tục của driver; `SUCCESS_NO_INFO` là báo thành công nhưng thiếu số hàng cụ thể.
-- **Đã thực thi không đồng nghĩa đã commit.** Với transaction phù hợp và rollback thành công, phần đã chạy trước lỗi vẫn bị hoàn tác.
-- **Auto-commit có thể để lại dữ liệu một phần**, nhưng không được áp đặt chính xác những hàng nào tồn tại trên mọi engine/driver. Hãy kiểm tra bằng connection mới.
-- **Muốn chấp nhận partial success thì định nghĩa đơn vị commit rõ ràng**: từng chunk hoặc từng bản ghi, cùng mô hình outcome và cleanup/retry tương ứng.
-- **Lỗi mạng/quanh commit có thể khiến kết quả không chắc chắn**; cần mã yêu cầu ổn định, idempotency, đối soát và retry có giới hạn.
-- **Integration test trên đúng DB/driver là bắt buộc** để xác nhận transaction, batch rewrite, constraint và phần đã lưu; mock chỉ phù hợp kiểm tra logic thuần Java.
-- **Fixture độc lập và dữ liệu đại diện** giúp test vừa tái lập vừa an toàn; luôn kiểm tra cả trường hợp lỗi ở đầu/giữa/cuối và tài nguyên JDBC được đóng đúng.
+- **Testing failed batches must observe exceptions, update counts, and post-transaction database state**—not merely assert `executeBatch()` threw an error.
+- **`BatchUpdateException.getUpdateCounts()` may be a short prefix or an array containing `EXECUTE_FAILED`**, depending on driver stop/continue policy; `SUCCESS_NO_INFO` signals success without a specific row count.
+- **Executed does not mean committed.** With proper transactions and successful rollback, work run prior to the failure is undone.
+- **Auto-commit can leave partial rows behind**, though exact surviving rows must not be assumed across all engines/drivers. Always inspect via a fresh connection.
+- **To accept partial success, define explicit commit units**: per chunk or per record, paired with clear outcome models and matching cleanup/retry policies.
+- **Network/commit failures can leave outcomes uncertain**; use stable request IDs, idempotency, reconciliation, and bounded retries.
+- **Integration tests on the exact DB/driver are mandatory** to verify transactions, batch rewrites, constraints, and persisted state; mocks fit pure Java logic only.
+- **Independent fixtures and representative data** keep tests repeatable and safe; always test start/middle/end errors and verify JDBC resources close properly.

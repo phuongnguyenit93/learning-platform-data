@@ -1,20 +1,20 @@
-# So sánh cấu trúc JSON thay vì chỉ so sánh chuỗi ký tự
+# Structural JSON Comparison Instead of Plain String Comparison
 
-Trong kiểm thử serialization, một cách làm dễ viết là serialize object thành JSON rồi so sánh chuỗi kết quả với một chuỗi mong đợi. Cách này có thể tạo test giòn: hai JSON có cùng dữ liệu vẫn khác nhau vì thứ tự property, khoảng trắng, xuống dòng hoặc cách escape ký tự. Ngược lại, chỉ chuẩn hóa chuỗi rồi so sánh cũng không giúp hiểu rõ khác biệt về kiểu dữ liệu, field bị thiếu, null hay thứ tự phần tử.
+In serialization testing, a straightforward approach to write is serializing an object to JSON and comparing the resulting string against an expected string. This approach can produce brittle tests: two JSON documents representing the exact same data can differ in property order, whitespace, line breaks, or character escaping. Conversely, simply normalizing strings before comparison does not give clear insight into differences in data types, missing fields, nulls, or element ordering.
 
-JSON là một cấu trúc dữ liệu. Object là tập hợp các member có tên; array là dãy phần tử có thứ tự; string, number, boolean và null là các giá trị scalar. Vì vậy, với phần lớn kiểm thử Jackson, nên **parse JSON mong đợi và JSON thực tế thành cây dữ liệu, sau đó so sánh cấu trúc**. Jackson Tree Model cung cấp JsonNode, ObjectNode và ArrayNode để thực hiện việc này.
+JSON is a data structure. An object is a collection of named members; an array is an ordered sequence of elements; strings, numbers, booleans, and null are scalar values. Therefore, for most Jackson tests, you should **parse both expected and actual JSON into a data tree, then compare structures**. The Jackson Tree Model provides `JsonNode`, `ObjectNode`, and `ArrayNode` for this purpose.
 
-So sánh cấu trúc giúp bỏ qua khác biệt trình bày không có ý nghĩa, đồng thời vẫn giữ những khác biệt có ý nghĩa như kiểu string so với number, null so với field không tồn tại và thứ tự array. Khi contract có quy tắc đặc biệt, ví dụ array được xem như tập hợp hoặc số 1 và 1.0 phải được coi là tương đương, hãy chuẩn hóa hoặc so sánh riêng theo quy tắc đó thay vì làm lỏng toàn bộ phép so sánh.
+Structural comparison ignores insignificant presentation differences while still preserving meaningful differences such as string versus number types, null versus non-existent fields, and array ordering. When a contract has special rules—for example, an array treated as an unordered set, or `1` and `1.0` considered equivalent—normalize or compare specifically according to those rules rather than relaxing the entire comparison.
 
-## 1. Vì sao so sánh JSON string dễ tạo test giòn?
+## 1. Why Comparing JSON Strings Produces Brittle Tests
 
-Giả sử serializer tạo ra:
+Suppose a serializer outputs:
 
 ~~~json
 {"id":42,"name":"An","active":true}
 ~~~
 
-Chuỗi mong đợi trong test lại là:
+While the expected string in the test is:
 
 ~~~json
 {
@@ -24,52 +24,52 @@ Chuỗi mong đợi trong test lại là:
 }
 ~~~
 
-Hai văn bản khác nhau về khoảng trắng, xuống dòng và thứ tự property, nhưng biểu diễn cùng một JSON object. Nếu dùng phép so sánh chuỗi:
+Both texts differ in whitespace, line breaks, and property order, yet they represent the exact same JSON object. If you use string comparison:
 
 ~~~java
 assertEquals(expectedJson, actualJson);
 ~~~
 
-test sẽ thất bại dù dữ liệu JSON có cùng ý nghĩa.
+the test will fail even though the JSON data has the same meaning.
 
-Một ví dụ khác là escape string:
+Another example is string escaping:
 
 ~~~json
 {"message":"A"}
 ~~~
 
-và:
+and:
 
 ~~~json
 {"message":"\u0041"}
 ~~~
 
-Sau khi parse, cả hai đều chứa cùng một string. Cách viết trong văn bản khác nhau nhưng giá trị string giống nhau.
+After parsing, both contain the same string. Their textual representation differs, but the string value is identical.
 
-Các khác biệt trình bày thường không phải điều test muốn kiểm tra:
+Presentation differences are usually not what the test intends to verify:
 
-- Khoảng trắng giữa token.
-- Xuống dòng và indentation.
-- Thứ tự member của object.
-- Cách viết escape cho cùng một ký tự.
-- Một số khác biệt về cách formatter trình bày số.
+- Whitespace between tokens.
+- Newlines and indentation.
+- Order of object members.
+- Escape sequences for the same character.
+- Certain differences in how a formatter prints numbers.
 
-Nếu mục tiêu là xác nhận hợp đồng JSON, hãy so sánh cây dữ liệu. Nếu mục tiêu thật sự là kiểm tra output phải có format cụ thể, ví dụ một file snapshot được ký hoặc một giao thức yêu cầu byte chính xác, lúc đó mới so sánh văn bản/byte theo yêu cầu đó.
+If the goal is to verify the JSON contract, compare the data trees. Only compare text or bytes directly when the goal is truly to verify a specific output format, such as a signed snapshot file or a protocol requiring exact bytes.
 
-## 2. Object, array và scalar có quy tắc so sánh khác nhau
+## 2. Objects, Arrays, and Scalars Have Different Comparison Rules
 
-Cần hiểu semantics của từng loại node trước khi viết assertion:
+Understand the semantics of each node kind before writing assertions:
 
-| JSON node | Quy tắc cấu trúc thường dùng |
+| JSON node | Common structural rule |
 |---|---|
-| Object | So sánh tập member theo tên và giá trị; thứ tự member không có ý nghĩa |
-| Array | So sánh phần tử theo vị trí; thứ tự có ý nghĩa |
-| String | So sánh nội dung string sau khi parse |
-| Number | So sánh theo node/value và chính sách số của ứng dụng |
-| Boolean | true chỉ bằng true; false chỉ bằng false |
-| Null | Phải phân biệt với field không tồn tại |
+| Object | Compare member set by name and value; member order is insignificant |
+| Array | Compare elements by position; order is significant |
+| String | Compare string content after parsing |
+| Number | Compare by node/value and the application's numeric policy |
+| Boolean | `true` equals only `true`; `false` equals only `false` |
+| Null | Must be distinguished from a non-existent field |
 
-Ví dụ hai object sau có cấu trúc tương đương:
+For example, these two objects have equivalent structure:
 
 ~~~json
 {
@@ -91,7 +91,7 @@ Ví dụ hai object sau có cấu trúc tương đương:
 }
 ~~~
 
-Nhưng hai array sau không tương đương nếu thứ tự là một phần của contract:
+However, these two arrays are not equivalent if order is part of the contract:
 
 ~~~json
 ["created", "validated", "published"]
@@ -101,11 +101,11 @@ Nhưng hai array sau không tương đương nếu thứ tự là một phần c
 ["published", "created", "validated"]
 ~~~
 
-Không nên áp dụng một quy tắc bỏ qua thứ tự cho toàn bộ JSON. Object và array có semantics khác nhau.
+Do not apply a blanket rule that ignores order across all JSON. Objects and arrays have different semantics.
 
-## 3. Dùng JsonNode để so sánh cấu trúc
+## 3. Using JsonNode for Structural Comparison
 
-Jackson có thể parse cả JSON mong đợi lẫn JSON thực tế thành JsonNode:
+Jackson can parse both expected and actual JSON into `JsonNode`:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -128,9 +128,9 @@ JsonNode actual = mapper.readTree("""
 assertEquals(expected, actual);
 ~~~
 
-JsonNode triển khai equals() theo cấu trúc node. Với object, các member được so sánh theo tên và value nên thứ tự ghi trong JSON không làm assertion thất bại. Với array, các phần tử được so sánh theo thứ tự và số lượng. Các node lồng nhau được so sánh đệ quy.
+`JsonNode` implements `equals()` structurally. For objects, members are compared by name and value, so property serialization order does not cause assertion failures. For arrays, elements are compared by order and count. Nested nodes are compared recursively.
 
-Đây là cách phù hợp cho phần lớn test kiểm tra serializer:
+This approach fits most serializer tests:
 
 ~~~java
 String actualJson = mapper.writeValueAsString(response);
@@ -148,11 +148,11 @@ JsonNode actual = mapper.readTree(actualJson);
 assertEquals(expected, actual);
 ~~~
 
-Test xác nhận JSON output có đúng dữ liệu và cấu trúc. Nó không phụ thuộc vào pretty printing hoặc thứ tự property do reflection/annotation tạo ra.
+The test confirms that the JSON output has the right data and structure. It does not depend on pretty printing or property order produced by reflection or annotations.
 
-### 3.1. Tạo helper để tái sử dụng
+### 3.1. Creating a Reusable Helper
 
-Nếu nhiều test cần so sánh JSON, có thể tạo helper nhỏ:
+If many tests compare JSON, you can create a small helper:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -184,15 +184,15 @@ public final class JsonAssertions {
 }
 ~~~
 
-Helper parse hai văn bản và so sánh tree. Pretty output chỉ được dùng trong thông báo lỗi để người đọc dễ tìm khác biệt; nó không tham gia phép so sánh.
+The helper parses both texts and compares trees. Pretty output is used only in the error message to help readers spot differences; it does not participate in the comparison itself.
 
-Trong dự án thực tế, helper có thể nhận ObjectMapper được cấu hình của ứng dụng thay vì tạo mapper mới. Điều này quan trọng nếu test cần cùng module, coercion, custom node factory hoặc parser policy với code production.
+In real projects, the helper can accept the application's configured `ObjectMapper` instead of creating a new mapper. This matters when tests need the same modules, coercions, custom node factories, or parser policies as production code.
 
-## 4. So sánh JSON output của serializer
+## 4. Comparing Serializer JSON Output
 
-Một test serializer nên tạo object Java, serialize thành JSON, parse kết quả và so sánh với JSON contract mong đợi.
+A serializer test should create a Java object, serialize it to JSON, parse the result, and compare it against the expected JSON contract.
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record PaymentResponse(
@@ -233,13 +233,13 @@ void serializesPaymentResponseWithExpectedStructure() throws Exception {
 }
 ~~~
 
-Test này kiểm tra tên property, giá trị, kiểu JSON, field bắt buộc và member dư/thiếu. Nếu serializer vô tình đổi amount thành string, tree comparison sẽ phát hiện khác biệt giữa TextNode và node số. Nếu thêm property ngoài contract, object equality cũng phát hiện member dư.
+This test verifies property names, values, JSON types, required fields, and extra/missing members. If the serializer accidentally turns `amount` into a string, tree comparison detects the difference between a `TextNode` and a numeric node. If an out-of-contract property is added, object equality catches the extra member as well.
 
-## 5. So sánh JSON input sau deserialization
+## 5. Comparing JSON Input After Deserialization
 
-Với deserializer, có thể đọc JSON thành object Java rồi serialize lại thành tree để so sánh representation chuẩn. Tuy nhiên, nên kiểm tra cả object Java và JSON output, vì chỉ round-trip có thể che giấu lỗi nếu serializer và deserializer cùng mắc một giả định sai.
+For deserializers, you can read JSON into a Java object and serialize it back into a tree to compare the canonical representation. However, inspect both the Java object and the JSON output, because round-trip alone can hide bugs when serializer and deserializer share an incorrect assumption.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -261,7 +261,7 @@ void deserializesRequestAndProducesExpectedDomainValues() throws Exception {
 }
 ~~~
 
-Nếu cần xác nhận representation sau khi bind và ghi lại:
+If you want to verify the representation after binding and re-writing:
 
 ~~~java
 JsonNode actualTree = mapper.valueToTree(request);
@@ -276,54 +276,54 @@ JsonNode expectedTree = mapper.readTree("""
 assertEquals(expectedTree, actualTree);
 ~~~
 
-valueToTree() hữu ích để chuyển object thành cây JSON theo serializer đang cấu hình. Với test tích hợp serialization, vẫn có thể dùng writeValueAsString() rồi readTree() để đi qua toàn bộ đường ghi text.
+`valueToTree()` is useful for converting an object into a JSON tree using the configured serializer. For serialization integration tests, you can still use `writeValueAsString()` followed by `readTree()` to exercise the full text-writing path.
 
-## 6. Object member order không có ý nghĩa, array order có ý nghĩa
+## 6. Object Member Order Is Insignificant, Array Order Is Significant
 
-Theo mô hình JSON, object là tập member; không nên dựa vào thứ tự member để biểu đạt nghiệp vụ. Array là dãy có thứ tự nên vị trí phần tử có ý nghĩa.
+Under the JSON model, an object is a set of members; you should not rely on member order to convey business meaning. An array is an ordered sequence, so element position is meaningful.
 
-Ví dụ object:
+Example objects:
 
 ~~~json
 {"firstName":"An","lastName":"Nguyen"}
 ~~~
 
-và:
+and:
 
 ~~~json
 {"lastName":"Nguyen","firstName":"An"}
 ~~~
 
-có thể so sánh bằng tree equality và vẫn bằng nhau.
+can be compared with tree equality and still match.
 
-Ngược lại:
+Conversely:
 
 ~~~json
 {"steps":["validate","charge","notify"]}
 ~~~
 
-khác:
+differs from:
 
 ~~~json
 {"steps":["charge","validate","notify"]}
 ~~~
 
-nếu quy trình yêu cầu validate trước charge.
+if the workflow requires `validate` before `charge`.
 
-Khi một test tree comparison thất bại ở array, đừng vội bỏ qua thứ tự. Hãy hỏi xem thứ tự có phải một phần của contract không. Nếu có, assertion hiện tại đang làm đúng việc.
+When a tree comparison test fails on an array, do not rush to ignore order. Ask whether order is part of the contract. If it is, the assertion is doing its job.
 
-## 7. Khi array mang ý nghĩa tập hợp không thứ tự
+## 7. When an Array Represents an Unordered Set
 
-Một số API dùng array để truyền tập hợp phần tử mà thứ tự không quan trọng, ví dụ danh sách role hoặc tập permission. JSON vẫn định nghĩa array có thứ tự; ý nghĩa không thứ tự là quy ước của contract ứng dụng.
+Some APIs use arrays to transfer sets of elements whose order does not matter, such as a list of roles or a set of permissions. JSON still defines arrays as ordered; the unordered meaning is an application-level contract convention.
 
-Có hai cách kiểm thử phù hợp:
+There are two appropriate testing approaches:
 
-1. Chuẩn hóa array theo một khóa ổn định trước khi so sánh.
-2. Chuyển các phần tử thành map/set theo khóa nghiệp vụ rồi so sánh tập giá trị.
+1. Normalize the array by a stable key before comparing.
+2. Convert elements into a map/set by business key and compare the value sets.
 
-Không nên xóa thứ tự array toàn cục vì sẽ làm mất khả năng phát hiện lỗi ở những array thực sự có thứ tự.
+Do not discard array ordering globally, because that removes the ability to detect bugs in arrays that genuinely require order.
 
-Ví dụ chuẩn hóa array object theo id:
+Example of normalizing an array of objects by `id`:
 
 ~~~java
 private ArrayNode sortById(ArrayNode source) {
@@ -363,11 +363,11 @@ assertEquals(
 );
 ~~~
 
-Cách này chỉ phù hợp khi id là khóa duy nhất và thứ tự không có ý nghĩa. Nếu có phần tử trùng id, helper nên phát hiện và báo lỗi thay vì âm thầm tạo một kết quả so sánh mơ hồ.
+This approach is only suitable when `id` is a unique key and order is insignificant. If duplicate `id` elements exist, the helper should detect and fail rather than silently producing an ambiguous comparison.
 
-Một lựa chọn khác là dùng Set sau khi chuyển từng phần tử thành key/value domain phù hợp. Hãy bảo đảm phép chuyển đổi không làm mất duplicate nếu duplicate là điều cần kiểm tra.
+Another option is using a `Set` after mapping each element to an appropriate domain key/value type. Ensure the conversion does not drop duplicates if duplicate detection is required.
 
-## 8. Phân biệt field bị thiếu với field có giá trị null
+## 8. Distinguishing Missing Fields from Null Fields
 
 JSON A:
 
@@ -381,9 +381,9 @@ JSON B:
 {"userId": "u-1", "middleName": null}
 ~~~
 
-Hai object không có cùng cấu trúc: JSON B có member middleName với giá trị null; JSON A không có member đó.
+The two objects do not have the same structure: JSON B has a `middleName` member with value `null`; JSON A has no such member.
 
-Với JsonNode:
+With `JsonNode`:
 
 ~~~java
 JsonNode node = mapper.readTree(json);
@@ -391,7 +391,7 @@ JsonNode node = mapper.readTree(json);
 assertFalse(node.has("middleName"));
 ~~~
 
-Với field hiện diện và null:
+For a present and null field:
 
 ~~~java
 assertTrue(node.has("middleName"));
@@ -399,22 +399,22 @@ assertTrue(node.get("middleName").isNull());
 assertFalse(node.hasNonNull("middleName"));
 ~~~
 
-Một số API Jackson hữu ích:
+Useful Jackson APIs:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| get("field") | Trả node hoặc Java null nếu field không tồn tại |
-| path("field") | Trả MissingNode nếu field không tồn tại |
-| has("field") | Kiểm tra member có hiện diện, kể cả giá trị JSON null |
-| hasNonNull("field") | Chỉ true khi member hiện diện và không phải JSON null |
-| isNull() | Kiểm tra node là JSON null |
-| isMissingNode() | Kiểm tra node là MissingNode |
+| `get("field")` | Returns the node or Java `null` if the field does not exist |
+| `path("field")` | Returns a `MissingNode` if the field does not exist |
+| `has("field")` | Checks whether the member is present, including JSON `null` values |
+| `hasNonNull("field")` | `true` only when the member is present and not JSON `null` |
+| `isNull()` | Checks whether the node is JSON `null` |
+| `isMissingNode()` | Checks whether the node is `MissingNode` |
 
-Đừng dùng asText() hoặc asInt() một cách tùy tiện để kiểm tra presence. Các phương thức chuyển đổi có thể trả giá trị mặc định cho node thiếu hoặc sai kiểu, làm test bỏ sót lỗi.
+Do not casually call `asText()` or `asInt()` to check presence. Conversion methods can return default values for missing or mistyped nodes, causing tests to overlook bugs.
 
-## 9. Kiểm tra kiểu JSON, không chỉ giá trị hiển thị
+## 9. Checking JSON Types, Not Just Displayed Values
 
-Các giá trị sau không giống nhau về kiểu:
+The following values are not of the same type:
 
 ~~~json
 {"id": 42}
@@ -424,7 +424,7 @@ Các giá trị sau không giống nhau về kiểu:
 {"id": "42"}
 ~~~
 
-Tương tự:
+Similarly:
 
 ~~~json
 {"enabled": true}
@@ -434,7 +434,7 @@ Tương tự:
 {"enabled": "true"}
 ~~~
 
-Nếu parse thành tree, có thể kiểm tra kiểu rõ ràng:
+When parsed into a tree, you can assert types explicitly:
 
 ~~~java
 JsonNode root = mapper.readTree(actualJson);
@@ -444,7 +444,7 @@ assertTrue(root.path("enabled").isBoolean());
 assertTrue(root.path("name").isTextual());
 ~~~
 
-Với property có thể null:
+For a nullable property:
 
 ~~~java
 JsonNode nickname = root.get("nickname");
@@ -453,15 +453,15 @@ assertNotNull(nickname);
 assertTrue(nickname.isNull());
 ~~~
 
-Điều này hữu ích khi kiểm tra custom serializer, coercion hoặc DTO có kiểu dữ liệu không rõ. Một test chỉ gọi asText() có thể khiến số 42 và string "42" đều cho kết quả nhìn giống nhau; kiểm tra node type giúp giữ đúng contract.
+This is helpful when testing custom serializers, coercions, or loosely typed DTOs. A test that only calls `asText()` can make the number `42` and the string `"42"` look identical; checking node types preserves the contract.
 
-## 10. So sánh số: chú ý representation và precision
+## 10. Comparing Numbers: Mind Representation and Precision
 
-JSON có một loại cú pháp number, nhưng parser Jackson có thể tạo các loại node số khác nhau như IntNode, LongNode, BigIntegerNode, FloatNode, DoubleNode hoặc DecimalNode tùy giá trị và cấu hình.
+JSON has a single number syntax, but Jackson parsers can instantiate different numeric node classes such as `IntNode`, `LongNode`, `BigIntegerNode`, `FloatNode`, `DoubleNode`, or `DecimalNode` depending on the value and configuration.
 
-Vì vậy, không nên giả định mọi cách viết số tương đương về mặt toán học sẽ luôn bằng nhau theo JsonNode.equals(). Ví dụ 1 và 1.0 có thể được parse thành các concrete numeric node khác nhau; precision và scale của BigDecimal cũng có thể ảnh hưởng tùy node factory/cấu hình.
+Therefore, do not assume every mathematically equivalent way of writing a number will always compare equal under `JsonNode.equals()`. For instance, `1` and `1.0` may parse into different concrete numeric nodes; `BigDecimal` precision and scale can also affect equality depending on node factory/configuration.
 
-Nếu contract yêu cầu so sánh đúng representation số mà Jackson tạo ra, tree equality là phù hợp. Nếu contract yêu cầu so sánh giá trị thập phân theo toán học, hãy kiểm tra rõ bằng BigDecimal:
+If the contract requires comparing the exact numeric representation Jackson produces, tree equality fits well. If the contract requires comparing decimal values mathematically, assert explicitly with `BigDecimal`:
 
 ~~~java
 JsonNode actual = mapper.readTree("""
@@ -476,51 +476,51 @@ BigDecimal actualAmount = actual.path("amount").decimalValue();
 assertEquals(0, expectedAmount.compareTo(actualAmount));
 ~~~
 
-BigDecimal.compareTo() so sánh giá trị số và bỏ qua khác biệt scale; BigDecimal.equals() thì xét cả scale. Vì vậy 1.0 và 1.00 có thể không bằng nhau theo equals() dù cùng giá trị số.
+`BigDecimal.compareTo()` compares numeric values and ignores scale differences; `BigDecimal.equals()` takes scale into account. Thus `1.0` and `1.00` may not compare equal with `equals()` despite having the same numeric value.
 
-### 10.1. Khi nào representation số quan trọng?
+### 10.1. When Does Numeric Representation Matter?
 
-Một số contract cần giữ kiểu số nguyên hay thập phân, hoặc cần giữ scale cho mục đích hiển thị/định dạng. Ví dụ tiền tệ có thể cần hai chữ số thập phân khi ghi ra JSON. Trong trường hợp đó, test nên xác nhận đúng node type/scale/format đã thỏa thuận.
+Some contracts need to preserve integer versus decimal types, or preserve scale for display/formatting. For example, currency amounts might require two decimal places when serialized to JSON. In those cases, tests should assert the agreed node type/scale/format.
 
-Một contract khác chỉ quan tâm giá trị số. Khi đó, dùng decimalValue() và compareTo() ở các field số cần so sánh, trong khi vẫn so sánh phần object còn lại bằng tree equality.
+Other contracts care only about numeric value. In that case, use `decimalValue()` and `compareTo()` on the numeric fields being checked, while comparing the rest of the object with tree equality.
 
-Không chuyển số qua double nếu cần độ chính xác thập phân. Với tiền và phép so sánh chính xác, BigDecimal thường phù hợp hơn.
+Do not convert numbers through `double` when decimal precision is required. For money and exact comparisons, `BigDecimal` is generally more appropriate.
 
-## 11. Escape string và Unicode
+## 11. String Escaping and Unicode
 
-Khi parse JSON, escape sequence được giải mã thành nội dung string. Do đó:
+When parsing JSON, escape sequences are decoded into string content. Thus:
 
 ~~~json
 {"letter":"A"}
 ~~~
 
-và:
+and:
 
 ~~~json
 {"letter":"\u0041"}
 ~~~
 
-có thể cho cùng TextNode.
+can yield the exact same `TextNode`.
 
-Nhưng không nên tự động coi mọi chuỗi trông giống nhau là tương đương. Ví dụ một ký tự có thể được mã hóa bằng một code point dựng sẵn hoặc bằng chuỗi code point kết hợp dấu. Hai chuỗi Unicode này có thể hiển thị giống nhau nhưng có dãy code point khác nhau.
+However, do not automatically treat every visually identical string as equivalent. For example, a character can be encoded as a single precomposed code point or as a base code point followed by a combining accent. Those two Unicode strings look the same but have different code point sequences.
 
-Nếu hợp đồng yêu cầu chuẩn hóa Unicode, hãy thực hiện normalization rõ ràng, ví dụ NFC, ở đúng tầng dữ liệu và kiểm thử chính sách đó. Không âm thầm normalize trong helper JSON chung vì điều đó có thể làm thay đổi giá trị string có ý nghĩa chính xác.
+If the contract requires Unicode normalization, perform normalization explicitly—such as NFC—at the appropriate data layer and test that policy. Do not silently normalize inside a general-purpose JSON helper, because doing so could alter string values whose exact representation is meaningful.
 
-Whitespace bên ngoài string không có ý nghĩa với cấu trúc JSON; whitespace bên trong string là dữ liệu và phải được giữ:
+Whitespace outside strings has no effect on JSON structure; whitespace inside strings is data and must be preserved:
 
 ~~~json
 {"message":"hello world"}
 ~~~
 
-khác:
+differs from:
 
 ~~~json
 {"message":"helloworld"}
 ~~~
 
-## 12. So sánh một phần cây JSON bằng JSON Pointer
+## 12. Comparing Part of a JSON Tree with JSON Pointer
 
-Không phải lúc nào test cũng cần so sánh toàn bộ payload. Có thể lấy một subtree bằng JSON Pointer:
+Tests do not always need to compare the entire payload. You can select a subtree using JSON Pointer:
 
 ~~~java
 JsonNode metadata = actual.at("/metadata");
@@ -528,7 +528,7 @@ JsonNode customer = actual.at("/order/customer");
 JsonNode firstLine = actual.at("/order/lines/0");
 ~~~
 
-Sau đó so sánh subtree:
+Then compare the subtree:
 
 ~~~java
 assertEquals(
@@ -537,9 +537,9 @@ assertEquals(
 );
 ~~~
 
-JSON Pointer dùng dấu slash để đi qua object property và array index. Nếu property name chứa ký tự đặc biệt như slash hoặc tilde, cần escape theo quy tắc JSON Pointer.
+JSON Pointer uses slashes to traverse object properties and array indices. If a property name contains special characters like slashes or tildes, escape them according to JSON Pointer rules.
 
-Nếu chỉ quan tâm một số field, assertion trực tiếp cũng được:
+If you only care about a few fields, direct assertions also work:
 
 ~~~java
 assertEquals("PAID", actual.at("/payment/status").textValue());
@@ -547,7 +547,7 @@ assertEquals("ORD-42", actual.at("/order/id").textValue());
 assertTrue(actual.at("/payment/confirmed").asBoolean());
 ~~~
 
-Tuy nhiên, assertion dùng asText()/asBoolean() nên đi kèm kiểm tra node type nếu kiểu JSON là một phần của contract:
+However, assertions using `asText()`/`asBoolean()` should be paired with node-type checks if the JSON type is part of the contract:
 
 ~~~java
 JsonNode status = actual.at("/payment/status");
@@ -555,9 +555,9 @@ assertTrue(status.isTextual());
 assertEquals("PAID", status.textValue());
 ~~~
 
-## 13. So sánh JSON nhưng bỏ qua field biến động
+## 13. Comparing JSON While Ignoring Dynamic Fields
 
-Một số response có field thay đổi theo mỗi lần chạy, ví dụ generatedAt, requestId hoặc traceId. Nếu test không nhằm kiểm tra những field đó, có thể tạo bản sao tree và loại field trước khi so sánh.
+Some responses include fields that change on every run, such as `generatedAt`, `requestId`, or `traceId`. If the test is not intended to verify those fields, you can copy the trees and remove those fields before comparing.
 
 ~~~java
 ObjectNode expectedComparable = expected.deepCopy();
@@ -572,39 +572,39 @@ actualComparable.remove("traceId");
 assertEquals(expectedComparable, actualComparable);
 ~~~
 
-Dùng deepCopy() để không làm thay đổi tree gốc. Không xóa field khỏi actual rồi bỏ qua việc kiểm tra field có tồn tại hay có format hợp lệ; hãy viết assertion riêng cho field biến động nếu contract vẫn yêu cầu nó.
+Use `deepCopy()` so you do not mutate the original trees. Do not strip a field from `actual` and skip checking whether it exists or has a valid format; write separate assertions for dynamic fields if the contract still requires them.
 
-Với field lồng nhau, lấy ObjectNode con rồi remove field tại đúng vị trí. Với array, cần xác định phần tử nào chứa field và dùng index hoặc khóa nghiệp vụ phù hợp.
+For nested fields, navigate to the child `ObjectNode` and remove the field at that exact location. For arrays, locate the elements containing the field using indices or appropriate business keys.
 
-Không nên tạo helper ignore-all-unknown dùng cho mọi test. Việc bỏ qua field dư có thể che giấu việc serializer vô tình công bố dữ liệu nội bộ hoặc thay đổi contract.
+Do not create an ignore-all-unknown helper for every test. Ignoring extra fields can mask a serializer accidentally exposing internal data or changing the contract.
 
-## 14. So sánh toàn bộ object và kiểm tra subset là hai mục tiêu khác nhau
+## 14. Full Object Comparison and Subset Checking Have Different Goals
 
-So sánh toàn bộ tree yêu cầu không có member dư hoặc thiếu. Đây là lựa chọn tốt khi test JSON contract của một response DTO.
+Full-tree comparison requires no extra or missing members. This is a good choice when testing the JSON contract of a response DTO.
 
-Nếu chỉ muốn kiểm tra một phần payload, hãy viết test thể hiện rõ đó là subset assertion:
+If you only want to check part of a payload, write tests that make it clear they are subset assertions:
 
 ~~~java
 assertEquals("PAID", actual.path("status").textValue());
 assertEquals("ORD-42", actual.path("orderId").textValue());
 ~~~
 
-Hoặc so sánh subtree có ý nghĩa:
+Or compare a meaningful subtree:
 
 ~~~java
 assertEquals(expectedCustomer, actual.path("customer"));
 ~~~
 
-Không dùng một JSON expected nhỏ rồi so sánh với toàn bộ actual nếu actual có nhiều field hợp lệ hơn. Ngược lại, không dùng subset assertion cho test contract cần phát hiện field ngoài dự kiến.
+Do not take a small expected JSON and compare it against the whole `actual` if `actual` validly contains more fields. Conversely, do not use subset assertions for contract tests meant to catch unexpected fields.
 
-Có thể tổ chức hai lớp test:
+You can structure two test layers:
 
-- Test contract đầy đủ: so sánh toàn bộ JSON tree để phát hiện mọi field thiếu/dư.
-- Test hành vi tập trung: kiểm tra các field/subtree liên quan đến một quy tắc cụ thể.
+- Full contract tests: compare the entire JSON tree to catch all missing/extra fields.
+- Focused behavior tests: check fields/subtrees relevant to a specific rule.
 
-## 15. So sánh object lồng nhau và collection
+## 15. Comparing Nested Objects and Collections
 
-Tree equality xử lý đệ quy nên không cần viết assertion cho từng cấp nếu muốn kiểm tra toàn bộ cấu trúc:
+Tree equality works recursively, so you do not need assertions at every level when verifying the whole structure:
 
 ~~~json
 {
@@ -628,9 +628,9 @@ Tree equality xử lý đệ quy nên không cần viết assertion cho từng c
 }
 ~~~
 
-Chỉ cần parse expected và actual rồi assertEquals. Nếu test thất bại, in hai tree đã pretty-print để thấy vị trí khác biệt.
+Simply parse expected and actual and call `assertEquals`. If the test fails, print both trees pretty-printed to locate the mismatch.
 
-Nếu muốn kiểm tra chi tiết một phần tử, có thể dùng pointer:
+If you want to inspect a single element in detail, you can use JSON Pointer:
 
 ~~~java
 assertEquals(
@@ -644,11 +644,11 @@ assertEquals(
 );
 ~~~
 
-Cần nhớ array index phụ thuộc thứ tự. Nếu phần tử là tập hợp không thứ tự, hãy chuẩn hóa theo khóa như phần trước.
+Remember that array indices are order-dependent. If elements form an unordered set, normalize by key as shown earlier.
 
-## 16. Duplicate object keys cần được phát hiện trước khi so sánh tree
+## 16. Duplicate Object Keys Must Be Caught Before Tree Comparison
 
-JSON object nên có tên member duy nhất. Một văn bản như sau có duplicate key:
+JSON objects should have unique member names. A document like this has duplicate keys:
 
 ~~~json
 {
@@ -657,9 +657,9 @@ JSON object nên có tên member duy nhất. Một văn bản như sau có dupli
 }
 ~~~
 
-Nếu parser chấp nhận input và tree model chỉ giữ một giá trị cho key, phép so sánh tree sau đó không còn thấy đầy đủ văn bản ban đầu. Hành vi xử lý duplicate key có thể khác nhau giữa parser và cấu hình.
+If the parser accepts the input and the tree model retains only one value for the key, subsequent tree comparison will no longer see the full original text. Duplicate key behavior can vary across parsers and configurations.
 
-Nếu duplicate key không được phép, hãy bật strict duplicate detection ở parser:
+If duplicate keys are disallowed, enable strict duplicate detection on the parser:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -686,11 +686,11 @@ assertThrows(JsonProcessingException.class, () ->
 );
 ~~~
 
-Strict duplicate detection là một chính sách parse, không phải tính năng so sánh tree. Bật nó ở mapper dùng cho input cần schema chặt và kiểm tra tương thích với phiên bản Jackson đang dùng.
+Strict duplicate detection is a parsing policy, not a tree comparison feature. Enable it on mappers handling inputs requiring strict schemas, and verify compatibility with your Jackson version.
 
-## 17. Test serializer và deserializer riêng, rồi mới test round-trip
+## 17. Test Serializers and Deserializers Separately Before Round-Trip
 
-Round-trip test thường có dạng:
+A round-trip test typically looks like:
 
 ~~~java
 String json = mapper.writeValueAsString(value);
@@ -699,15 +699,15 @@ MyType restored = mapper.readValue(json, MyType.class);
 assertEquals(value, restored);
 ~~~
 
-Test này hữu ích để xác nhận một object có thể đi qua cả hai chiều. Tuy nhiên, nó không chứng minh JSON contract đúng. Serializer có thể ghi sai tên field và deserializer cũng đọc theo đúng tên sai đó; round-trip vẫn pass.
+This test helps confirm an object can survive both directions. However, it does not prove the JSON contract is right. A serializer could write a wrong field name and the deserializer could read that same wrong name; the round-trip would still pass.
 
-Nên tách test:
+Separate your tests:
 
-1. Serializer: object Java tạo ra JSON tree đúng với contract mong đợi.
-2. Deserializer: JSON input chuẩn tạo ra object Java có field/semantics đúng.
-3. Round-trip: nếu ứng dụng cần, kiểm tra thêm khả năng ghi rồi đọc lại mà không mất dữ liệu.
+1. Serializer: the Java object produces a JSON tree matching the expected contract.
+2. Deserializer: canonical JSON input produces a Java object with the expected fields and semantics.
+3. Round-trip: if required by the application, additionally verify writing and reading back without data loss.
 
-Ví dụ serializer test:
+Serializer test example:
 
 ~~~java
 JsonNode actual = mapper.readTree(mapper.writeValueAsString(value));
@@ -722,84 +722,84 @@ assertEquals(expectedId, restored.id());
 assertEquals(expectedStatus, restored.status());
 ~~~
 
-Cách chia này giúp biết lỗi nằm ở chiều ghi, chiều đọc hay ở semantics của domain model.
+This separation reveals whether a defect lies in writing, reading, or domain model semantics.
 
-## 18. Kiểm tra property order khi nó thật sự là yêu cầu
+## 18. Testing Property Order When It Is Truly a Requirement
 
-Về semantics JSON, thứ tự object member không nên được xem là dữ liệu. Vì vậy, không nên dùng chuỗi JSON để kiểm tra thứ tự field chỉ vì output hiện tại đang có thứ tự ổn định.
+In JSON semantics, object member order should not be treated as data. Therefore, do not use JSON strings to test field order just because the current output happens to have a stable order.
 
-Có một số trường hợp thứ tự byte có thể quan trọng với hệ thống bên ngoài, ví dụ:
+There are some cases where byte order matters to an external system, such as:
 
-- Một giao thức legacy yêu cầu thứ tự văn bản cụ thể.
-- Snapshot text được quản lý như artifact có format chính xác.
-- JSON được ký hoặc hash dưới dạng byte.
-- Một tool downstream có lỗi và phụ thuộc thứ tự property.
+- A legacy protocol requiring a specific textual order.
+- Text snapshots managed as exact-format artifacts.
+- JSON signed or hashed as bytes.
+- A buggy downstream tool depending on property order.
 
-Trong các trường hợp đó, cần nêu rõ yêu cầu và test ở tầng output text/byte. Có thể cấu hình JsonPropertyOrder hoặc SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS khi phù hợp, nhưng thứ tự field của POJO và thứ tự key của Map là hai vấn đề khác nhau.
+In those cases, document the requirement explicitly and test at the text/byte output layer. You can configure `@JsonPropertyOrder` or `SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS` when appropriate, keeping in mind that POJO field order and `Map` key order are separate concerns.
 
-Nếu cần ký JSON, không nên chỉ sort key rồi tự cho rằng đã có canonical JSON. Cần dùng implementation của một quy tắc canonicalization được chuẩn hóa, chẳng hạn JSON Canonicalization Scheme (RFC 8785), bao gồm cả quy tắc number và string escaping. Tree equality không tạo ra canonical byte representation.
+If you need to sign JSON, do not merely sort keys and assume you have canonical JSON. Use an implementation of a standardized canonicalization rule, such as JSON Canonicalization Scheme (RFC 8785), which covers number and string-escaping rules too. Tree equality does not produce a canonical byte representation.
 
-## 19. Dùng JSON assertion library khi cần quy tắc so sánh nâng cao
+## 19. Using a JSON Assertion Library for Advanced Rules
 
-JsonNode equality đáp ứng nhiều trường hợp mà không cần dependency thêm. Khi test cần DSL dễ đọc hoặc quy tắc linh hoạt, có thể cân nhắc thư viện chuyên so sánh JSON như JsonUnit hoặc JSONassert.
+`JsonNode` equality handles many cases without extra dependencies. When tests need a readable DSL or flexible rules, consider a specialized JSON comparison library such as JsonUnit or JSONassert.
 
-Các tính năng có thể hữu ích:
+Potentially useful features:
 
-- So sánh theo JSON path.
-- Bỏ qua field được chỉ định.
-- Bỏ qua thứ tự array ở một số path.
-- So sánh số theo tolerance hoặc quy tắc numeric cụ thể.
-- Thông báo diff chi tiết hơn.
+- Comparing by JSON path.
+- Ignoring specified fields.
+- Ignoring array order at specific paths.
+- Comparing numbers with tolerance or specific numeric rules.
+- More detailed diff output.
 
-Cần đọc rõ semantics của chế độ so sánh. Một chế độ lenient có thể cho phép field dư hoặc bỏ qua thứ tự array; điều đó có thể làm test yếu đi nếu contract cần chặt. Không bật chế độ bỏ qua toàn cục chỉ để một test pass.
+Read the semantics of comparison modes carefully. A lenient mode may allow extra fields or ignore array order, weakening tests when the contract needs to be strict. Do not enable global ignore modes just to make one test pass.
 
-Nếu chỉ cần bỏ qua whitespace và object member order, Jackson tree comparison thường đơn giản và đủ rõ.
+When you only need to ignore whitespace and object member order, Jackson tree comparison is usually simpler and clear enough.
 
-## 20. Những lỗi thường gặp khi so sánh JSON
+## 20. Common Pitfalls When Comparing JSON
 
-### 20.1. So sánh raw string cho mọi test
+### 20.1. Comparing Raw Strings in Every Test
 
-Test thất bại vì indentation, newline hoặc property order dù dữ liệu giống nhau. Parse thành JsonNode và so sánh cấu trúc.
+Tests fail due to indentation, newlines, or property order even when the data matches. Parse into `JsonNode` and compare structurally.
 
-### 20.2. Bỏ qua thứ tự array không có chọn lọc
+### 20.2. Ignoring Array Order Indiscriminately
 
-Array có thể biểu diễn workflow, thứ tự ưu tiên hoặc lịch sử. Chỉ chuẩn hóa array khi contract nói thứ tự không quan trọng.
+Arrays may represent workflows, priority order, or history. Only normalize arrays when the contract specifies order does not matter.
 
-### 20.3. Không phân biệt null với missing
+### 20.3. Failing to Distinguish Null from Missing
 
-Field có null và field không tồn tại có thể mang nghĩa khác nhau. Dùng has(), hasNonNull(), isNull() và isMissingNode().
+A `null` field and an absent field can carry different meanings. Use `has()`, `hasNonNull()`, `isNull()`, and `isMissingNode()`.
 
-### 20.4. So sánh số bằng asText()
+### 20.4. Comparing Numbers via `asText()`
 
-Cách này có thể làm number và string trông giống nhau. Kiểm tra isNumber()/isTextual() rồi dùng decimalValue() hoặc kiểu số phù hợp.
+This can make numbers and strings look alike. Check `isNumber()`/`isTextual()`, then use `decimalValue()` or an appropriate numeric type.
 
-### 20.5. Dùng equals() của BigDecimal mà quên scale
+### 20.5. Using `BigDecimal.equals()` While Ignoring Scale
 
-BigDecimal.equals() xét scale. Nếu chỉ quan tâm giá trị số, dùng compareTo().
+`BigDecimal.equals()` accounts for scale. If you care only about numeric value, use `compareTo()`.
 
-### 20.6. Bỏ qua field dư trong test contract
+### 20.6. Ignoring Extra Fields in Contract Tests
 
-Nếu expected tree chỉ là subset hoặc test dùng chế độ lenient, serializer có thể vô tình thêm field nhạy cảm mà test không phát hiện. Dùng full-tree equality cho contract test.
+If the expected tree is only a subset or the test runs in lenient mode, a serializer could accidentally expose sensitive fields undetected. Use full-tree equality for contract tests.
 
-### 20.7. Chỉ test round-trip
+### 20.7. Testing Only Round-Trips
 
-Serializer và deserializer có thể cùng hiểu sai contract theo một cách nhất quán. Kiểm tra từng chiều độc lập bằng expected JSON và expected domain values.
+The serializer and deserializer can misinterpret the contract consistently. Test each direction independently using expected JSON and expected domain values.
 
-### 20.8. Không kiểm tra duplicate keys
+### 20.8. Not Checking for Duplicate Keys
 
-Sau khi parse thành tree, duplicate key có thể đã bị xử lý. Bật strict duplicate detection nếu input không cho phép key trùng.
+Once parsed into a tree, duplicate keys may already have been resolved. Enable strict duplicate detection if duplicate keys are prohibited in input.
 
-### 20.9. Dùng helper normalize quá rộng
+### 20.9. Using Overly Broad Normalization Helpers
 
-Helper tự động xóa null, sort mọi array hoặc bỏ field không biết có thể che giấu lỗi thật. Mỗi quy tắc normalization phải gắn với một contract cụ thể.
+A helper that automatically strips nulls, sorts all arrays, or drops unknown fields can hide real bugs. Every normalization rule must tie directly to a specific contract.
 
-### 20.10. Dùng structural equality cho bài toán canonical bytes
+### 20.10. Using Structural Equality for Canonical Byte Requirements
 
-Hai tree bằng nhau không đồng nghĩa chuỗi/byte giống nhau. Nếu chữ ký số hoặc hash phụ thuộc byte, dùng canonicalization chuẩn và byte comparison riêng.
+Two equal trees do not imply identical strings or bytes. If digital signatures or hashes depend on bytes, use standard canonicalization and separate byte comparison.
 
-## 21. Một bộ test mẫu cho contract JSON
+## 21. Sample Test Suite for a JSON Contract
 
-Ví dụ một response có field biến động requestId, array lines có thứ tự theo contract và amount cần so sánh theo giá trị decimal:
+Consider a response with a dynamic `requestId` field, a contract-ordered `lines` array, and an `amount` compared by decimal value:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -855,80 +855,80 @@ class OrderResponseJsonTest {
 }
 ~~~
 
-Đây là minh họa cho cách kết hợp full-tree equality sau khi loại field biến động có chủ đích với assertion riêng cho numeric semantics và thứ tự array. Trong code thực tế, helper có thể nhận field ignore theo danh sách cố định và kiểm tra root node đúng loại trước khi cast sang ObjectNode.
+This illustrates combining full-tree equality—after deliberately removing a dynamic field—with dedicated assertions for numeric semantics and array ordering. In production tests, a helper can accept a fixed list of ignored fields and check the root node type before casting to `ObjectNode`.
 
-Không nên copy nguyên helper bỏ field cho mọi endpoint. Một response có thể cần kiểm tra requestId có mặt và đúng format, dù giá trị không cố định. Hãy assertion riêng cho field đó trước hoặc sau phép so sánh normalized.
+Do not copy the same field-ignoring helper blindly to every endpoint. A response might still need verification that `requestId` is present and properly formatted even if its value varies. Assert those requirements explicitly before or after the normalized comparison.
 
-## 22. Chuẩn hóa JSON trước khi so sánh: làm có chủ đích
+## 22. Normalizing JSON Before Comparison: Do It Intentionally
 
-Normalization là bước biến hai representation về cùng một quy ước trước khi so sánh. Một số phép chuẩn hóa hợp lý khi contract cho phép:
+Normalization converts two representations to a shared convention before comparison. Reasonable normalizations when permitted by the contract include:
 
-- Bỏ field thời gian sinh tự động khỏi phép so sánh chính và kiểm tra riêng format.
-- Sort một array được định nghĩa là tập hợp theo khóa ổn định.
-- So sánh số bằng BigDecimal.compareTo() cho một field tiền.
-- Chuẩn hóa Unicode theo NFC nếu contract quy định.
-- Chuyển timezone về UTC nếu contract quy định thời điểm tuyệt đối theo UTC.
+- Removing auto-generated timestamp fields from the main comparison and checking their format separately.
+- Sorting an array defined as an unordered set by a stable key.
+- Comparing numbers with `BigDecimal.compareTo()` for monetary fields.
+- Normalizing Unicode to NFC if mandated by the contract.
+- Converting timezones to UTC if the contract defines instants in UTC.
 
-Những phép chuẩn hóa không nên áp dụng tùy tiện:
+Normalizations you should not apply arbitrarily:
 
-- Xóa tất cả field null.
-- Xóa mọi field không có trong expected.
-- Sort tất cả array.
-- Chuyển tất cả number thành string.
-- Trim mọi string.
-- Chuyển mọi missing field thành null.
+- Removing all null fields.
+- Removing all fields absent from expected.
+- Sorting all arrays.
+- Converting all numbers to strings.
+- Trimming all strings.
+- Converting all missing fields to null.
 
-Các thao tác đó có thể làm mất khác biệt mà consumer thực sự quan sát được. Normalization nên được đặt tên theo contract, ví dụ normalizeUnorderedPermissions(), chứ không phải một hàm normalizeJson() tổng quát không có chính sách rõ ràng.
+Those operations can erase differences that real consumers actually observe. Normalization helpers should be named after their contract, such as `normalizeUnorderedPermissions()`, rather than a generic `normalizeJson()` function with no clear policy.
 
-## 23. Cây JSON không phải văn bản JSON canonical
+## 23. A JSON Tree Is Not Canonical JSON Text
 
-Sau khi parse, JsonNode giữ cấu trúc dữ liệu để so sánh. Nó không bảo toàn chính xác cách viết ban đầu:
+Once parsed, `JsonNode` holds the data structure for comparison. It does not preserve exact original formatting:
 
-- Khoảng trắng và xuống dòng bị loại bỏ.
-- Object member order không phải mục tiêu so sánh.
-- Escape sequence được giải mã.
-- Cách viết số có thể được parse thành numeric node.
-- Comment không thuộc JSON chuẩn và không nằm trong tree.
-- Duplicate key có thể bị xử lý ở parser trước khi tree được tạo.
+- Whitespace and newlines are stripped.
+- Object member order is not part of the comparison.
+- Escape sequences are decoded.
+- Numeric literals may be parsed into numeric nodes.
+- Comments are not standard JSON and do not appear in the tree.
+- Duplicate keys may be resolved by the parser before tree construction.
 
-Vì vậy, tree equality phù hợp với kiểm thử semantics. Nó không phù hợp để chứng minh hai file giống hệt từng byte, bảo toàn format nguồn hoặc tạo chữ ký trên văn bản gốc.
+Therefore, tree equality fits semantic verification. It does not prove two files are byte-identical, preserve source formatting, or generate signatures over original text.
 
-Nếu cần giữ raw input để audit, lưu byte/string gốc riêng cùng với kết quả parse. Nếu cần canonical output, dùng một quy trình canonicalization riêng và test theo chuẩn đã chọn.
+If raw input must be retained for auditing, store the original bytes/string alongside the parsed result. If canonical output is required, use a separate canonicalization process and test against the chosen standard.
 
-## 24. Quy trình viết test so sánh JSON
+## 24. Workflow for Writing JSON Comparison Tests
 
-Khi kiểm tra output hoặc input của Jackson, có thể đi theo các bước:
+When testing Jackson output or input, you can follow these steps:
 
-1. **Xác định mục tiêu:** test semantics của JSON hay byte/text format?
-2. **Viết expected JSON rõ ràng:** dùng text block để dễ đọc.
-3. **Parse expected và actual:** dùng cùng parser policy phù hợp.
-4. **So sánh toàn tree:** dùng JUnit assertEquals với JsonNode khi contract cần chính xác toàn bộ.
-5. **Kiểm tra khác biệt có chủ đích:** array order, numeric precision, null/missing và field biến động.
-6. **Dùng JSON Pointer cho subtree:** tránh lặp code truy cập nested path.
-7. **Chỉ normalize theo contract:** không bỏ qua field hoặc sort array toàn cục.
-8. **Kiểm tra duplicate key:** bật strict detection cho input nếu key trùng bị cấm.
-9. **Tách serializer/deserializer test:** tránh chỉ dựa vào round-trip.
-10. **Dùng text/byte comparison riêng:** chỉ khi thứ tự, whitespace hoặc canonical bytes thật sự là yêu cầu.
+1. **Define the goal:** Are you testing JSON semantics or byte/text formatting?
+2. **Write clear expected JSON:** Use text blocks for readability.
+3. **Parse expected and actual:** Use the same appropriate parser policy.
+4. **Compare the full tree:** Use JUnit `assertEquals` on `JsonNode` when the contract requires full precision.
+5. **Check intentional differences:** Array order, numeric precision, null/missing, and dynamic fields.
+6. **Use JSON Pointer for subtrees:** Avoid repetitive nested path traversal code.
+7. **Normalize only per contract:** Never ignore fields or sort arrays globally.
+8. **Check duplicate keys:** Enable strict detection on inputs if duplicate keys are forbidden.
+9. **Separate serializer and deserializer tests:** Avoid relying solely on round-trip tests.
+10. **Use separate text/byte comparison:** Only when ordering, whitespace, or canonical bytes are genuinely required.
 
-## 25. Chọn phương pháp theo mục tiêu
+## 25. Choosing the Right Approach by Goal
 
-| Mục tiêu kiểm thử | Phương pháp phù hợp |
+| Testing goal | Appropriate approach |
 |---|---|
-| Bỏ qua whitespace và thứ tự object member | Parse thành JsonNode rồi assertEquals |
-| Kiểm tra toàn bộ response contract, gồm field dư/thiếu | Full-tree equality |
-| Kiểm tra một field/subtree | JSON Pointer hoặc assertion trực tiếp |
-| Kiểm tra null khác missing | has(), hasNonNull(), isNull(), isMissingNode() |
-| Kiểm tra kiểu JSON | isTextual(), isNumber(), isBoolean(), isArray(), isObject() |
-| Array có thứ tự nghiệp vụ | Tree equality theo index |
-| Array được contract định nghĩa là tập hợp | Normalize theo khóa hoặc so sánh Set/Map có kiểm tra duplicate |
-| Số thập phân theo giá trị toán học | decimalValue() và BigDecimal.compareTo() |
-| Bỏ qua field biến động | deepCopy() rồi remove đúng field; assertion riêng nếu cần |
-| Phát hiện duplicate object key | StreamReadFeature.STRICT_DUPLICATE_DETECTION |
-| Kiểm tra format byte/canonical signature | Canonicalization chuẩn hoặc byte comparison riêng |
-| Test cả chiều ghi và chiều đọc | Serializer contract test, deserializer behavior test và round-trip bổ sung |
+| Ignore whitespace and object member order | Parse to `JsonNode` and call `assertEquals` |
+| Verify full response contract, including extra/missing fields | Full-tree equality |
+| Verify a single field or subtree | JSON Pointer or direct assertion |
+| Verify `null` differs from missing | `has()`, `hasNonNull()`, `isNull()`, `isMissingNode()` |
+| Verify JSON types | `isTextual()`, `isNumber()`, `isBoolean()`, `isArray()`, `isObject()` |
+| Array with business ordering | Tree equality by index |
+| Array defined as a set by contract | Normalize by key or compare `Set`/`Map` with duplicate checks |
+| Decimals by mathematical value | `decimalValue()` and `BigDecimal.compareTo()` |
+| Ignore dynamic fields | `deepCopy()`, remove specific fields, and assert separately if needed |
+| Detect duplicate object keys | `StreamReadFeature.STRICT_DUPLICATE_DETECTION` |
+| Verify byte format or canonical signature | Standard canonicalization or separate byte comparison |
+| Test both write and read directions | Serializer contract test, deserializer behavior test, and supplementary round-trip |
 
-## 26. Kết luận
+## 26. Conclusion
 
-JSON là cấu trúc dữ liệu, vì vậy phần lớn kiểm thử Jackson nên so sánh cấu trúc thay vì so sánh raw string. Parse expected và actual bằng Jackson thành JsonNode rồi dùng equality để bỏ qua whitespace, escape presentation và thứ tự object member trong khi vẫn kiểm tra đệ quy các giá trị, kiểu node và array order. Với array được định nghĩa là tập hợp, hãy chuẩn hóa theo khóa nghiệp vụ tại đúng path; với số cần so sánh theo giá trị toán học, dùng BigDecimal.compareTo(); với field biến động, loại khỏi bản sao tree và kiểm tra riêng nếu contract yêu cầu.
+JSON is a data structure, so most Jackson tests should compare structures rather than raw strings. Parse expected and actual payloads with Jackson into `JsonNode` and use equality to ignore whitespace, escape presentation, and object member order while still checking values, node types, and array order recursively. For arrays defined as sets, normalize by business key at the specific path; for numbers compared mathematically, use `BigDecimal.compareTo()`; for dynamic fields, remove them from a tree copy and assert them separately if required by the contract.
 
-Hãy luôn phân biệt null với missing, string với number, object với array và thứ tự array có ý nghĩa với thứ tự không có ý nghĩa. Full-tree equality phù hợp cho contract test chặt; JSON Pointer và assertion theo field phù hợp cho test tập trung. Bật strict duplicate detection nếu key trùng không được phép, tách test serializer khỏi deserializer và chỉ so sánh chuỗi/byte khi format văn bản hoặc canonical bytes thật sự là một phần của hợp đồng.
+Always distinguish `null` from missing, strings from numbers, objects from arrays, and meaningful array order from unordered sets. Full-tree equality suits strict contract tests; JSON Pointer and field-level assertions suit focused tests. Enable strict duplicate detection when duplicate keys are disallowed, separate serializer tests from deserializer tests, and compare strings/bytes only when textual formatting or canonical bytes are genuinely part of the contract.

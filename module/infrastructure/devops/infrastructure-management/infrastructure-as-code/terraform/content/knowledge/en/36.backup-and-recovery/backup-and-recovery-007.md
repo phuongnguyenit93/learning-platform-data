@@ -1,24 +1,24 @@
-# Đối soát tài nguyên và import lại khi không thể khôi phục state đầy đủ
+# Reconciling Resources and Re-Importing When State Cannot Be Fully Restored
 
-Terraform state lưu ánh xạ giữa địa chỉ resource trong cấu hình và đối tượng thật trên nền tảng. Khi state bị mất, hỏng hoặc chỉ còn một phần, tài nguyên trên cloud vẫn có thể đang chạy bình thường nhưng Terraform không còn biết mình quản lý chúng. Nếu chạy `terraform apply` ngay, Terraform có thể đề xuất tạo lại tài nguyên đã tồn tại, hoặc thay đổi những đối tượng đang phục vụ.
+Terraform state stores the mapping between resource addresses in configuration and real objects on the platform. When state is lost, corrupted, or only partially intact, cloud resources may still be running normally, yet Terraform no longer knows it manages them. Running `terraform apply` immediately may cause Terraform to propose recreating existing resources or modifying live objects.
 
-Khôi phục state cần bắt đầu bằng việc xác định đúng backend, workspace và phạm vi tài nguyên. Nếu có bản sao lưu đáng tin cậy, hãy đánh giá khả năng phục hồi bản sao đó. Nếu không thể khôi phục đầy đủ, hãy đối soát cấu hình với inventory từ nhà cung cấp rồi import từng tài nguyên cần quản lý vào đúng địa chỉ Terraform. Import khôi phục mối liên kết trong state; nó không tự tạo cấu hình mong muốn và cũng không chứng minh cấu hình hiện tại khớp với tài nguyên thật.
+State recovery must begin by verifying the right backend, workspace, and resource scope. If a trustworthy backup exists, evaluate restoring it. When full restoration is not possible, reconcile configuration against provider inventory and import each resource needing management into its exact Terraform address. Import restores the link in state; it does not automatically generate the desired configuration, nor does it prove current configuration matches real resources.
 
-## 1. Phân biệt mất state, sai workspace và drift
+## 1. Distinguishing Lost State, Wrong Workspace, and Drift
 
-Một tài nguyên xuất hiện trong console nhưng không xuất hiện trong `terraform state list` có thể do nhiều nguyên nhân. State có thể bị mất, backend hoặc workspace đang chọn có thể sai, tài nguyên có thể do một state khác quản lý, hoặc tài nguyên đã được tạo thủ công bên ngoài Terraform.
+A resource appearing in the console but missing from `terraform state list` can have several causes. State may be lost, the selected backend or workspace may be wrong, the resource may be managed by another state, or the resource was created manually outside Terraform.
 
-| Hiện tượng | Khả năng cần kiểm tra | Bằng chứng cần thu thập |
-| --- | --- | --- |
-| Nhiều resource cùng biến mất khỏi `terraform state list` | Sai backend, workspace, key hoặc state bị mất | Cấu hình backend, workspace hiện tại, đường dẫn/key state và lịch sử backend |
-| Chỉ một số resource không còn trong state | State bị ghi thiếu, thao tác `state rm`, import chưa hoàn tất hoặc resource thuộc state khác | Lịch sử thay đổi state, pipeline gần nhất, địa chỉ resource và owner của tài nguyên |
-| Resource còn trong state nhưng thuộc tính khác với cloud | Drift hoặc dữ liệu state cũ | `terraform state show`, refresh-only plan và thông tin đọc trực tiếp từ API |
-| Plan đề xuất tạo resource đã tồn tại | Terraform không có binding cho địa chỉ đó hoặc đang dùng sai ID/phạm vi | Địa chỉ trong plan, account/project, region, workspace và inventory từ xa |
-| Plan đề xuất thay thế nhiều resource bất thường | Cấu hình, provider alias, workspace hoặc state không khớp môi trường | Provider/version, biến đầu vào, module source, state lineage và plan chi tiết |
+| Symptom | Possibilities to check | Evidence to collect |
+|---|---|---|
+| Multiple resources vanish together from `terraform state list` | Wrong backend, workspace, key, or lost state | Backend config, current workspace, state path/key, and backend history |
+| Only some resources are missing from state | Incomplete state write, `state rm`, unfinished import, or resource belongs to another state | State change history, latest pipeline, resource addresses, and resource owners |
+| Resource is in state but attributes differ from cloud | Drift or outdated state data | `terraform state show`, refresh-only plan, and data read directly from APIs |
+| Plan proposes creating an already-existing resource | Terraform lacks a binding for that address or uses the wrong ID/scope | Address in plan, account/project, region, workspace, and remote inventory |
+| Plan proposes replacing unusually many resources | Configuration, provider alias, workspace, or state mismatches environment | Provider/version, input variables, module sources, state lineage, and detailed plan |
 
-Trước khi kết luận state đã mất, xác nhận Terraform đang dùng đúng cấu hình backend, đúng workspace và đúng thông tin xác thực. Với backend có nhiều key hoặc prefix, kiểm tra chính xác nơi lưu state. Một state trống ở workspace mới không có nghĩa state của môi trường production đã bị xóa.
+Before concluding state is lost, confirm Terraform is using the right backend configuration, workspace, and authentication credentials. For backends with multiple keys or prefixes, inspect the exact state storage location. An empty state in a new workspace does not mean the production environment's state was deleted.
 
-Các lệnh chỉ đọc hữu ích trong bước đầu:
+Read-only commands useful in initial steps:
 
 ```bash
 terraform workspace show
@@ -26,55 +26,55 @@ terraform state list
 terraform state pull > state-before-reconcile.json
 ```
 
-`terraform state pull` xuất nội dung state hiện tại, bao gồm các thuộc tính nhạy cảm mà provider đã lưu. File kết quả phải được bảo vệ như một bí mật: lưu trong vị trí hạn chế quyền truy cập, mã hóa theo chính sách và không commit vào Git hoặc đính kèm issue công khai. Nếu đang dùng state backend từ xa, lệnh này tải state của backend/workspace đang được chọn; nó không tìm kiếm các workspace khác thay bạn.
+`terraform state pull` exports current state contents, including sensitive attributes stored by providers. The resulting file must be protected like a secret: stored in an access-restricted location, encrypted per policy, and never committed to Git or attached to public issues. With a remote state backend, this command downloads the state of the selected backend/workspace; it does not search other workspaces for you.
 
-## 2. Đóng băng thay đổi và bảo toàn bằng chứng
+## 2. Freezing Changes and Preserving Evidence
 
-Khi phát hiện state không đầy đủ, tạm dừng các pipeline có thể ghi vào cùng state và thống nhất một cửa sổ bảo trì với người quản lý môi trường. Giữ cơ chế khóa state của backend hoạt động; không tắt locking để nhiều người cùng sửa trong lúc đối soát. Các nhóm khác vẫn có thể quản lý tài nguyên bằng state riêng, vì vậy cần xác định ranh giới ownership trước khi import.
+When incomplete state is detected, pause pipelines capable of writing to the same state and agree on a maintenance window with environment owners. Keep backend state locking enabled; never disable locking to let multiple people edit simultaneously during reconciliation. Other teams may still manage resources with separate states, so establish ownership boundaries before importing.
 
-Ghi lại tối thiểu các thông tin sau trước khi chỉnh sửa:
+Record at least the following before making edits:
 
-- Module, commit cấu hình và phiên bản Terraform CLI đang dùng.
-- Phiên bản provider trong lock file và các provider alias liên quan.
-- Backend, workspace, key/prefix, account/project/subscription và region.
-- Thời điểm phát hiện sự cố, lần apply gần nhất và các thao tác state đã thực hiện.
-- Bản sao state hiện tại, các snapshot/version lịch sử của backend và log pipeline liên quan.
-- Inventory tài nguyên từ API hoặc console, kèm ID, tên, tag, vùng và trạng thái hiện tại.
+- Module, configuration commit, and Terraform CLI version in use.
+- Provider versions in the lock file and relevant provider aliases.
+- Backend, workspace, key/prefix, account/project/subscription, and region.
+- Incident discovery time, last apply run, and any state operations already performed.
+- Copy of current state, backend historical snapshots/versions, and related pipeline logs.
+- Resource inventory from API or console, including IDs, names, tags, regions, and current status.
 
-Với backend từ xa, kiểm tra tính năng versioning hoặc lịch sử snapshot của chính dịch vụ lưu state. Nếu có bản sao, xác minh nó thuộc đúng workspace và môi trường, được tạo trước hay sau thay đổi nào, và có chứa các resource đang được quản lý hay không. Không khôi phục một snapshot chỉ vì nó là bản gần nhất: một snapshot cũ có thể không biết các resource mới đã được tạo sau thời điểm đó.
+With a remote backend, check the state storage service's own versioning or snapshot history. If a copy exists, verify it belongs to the right workspace and environment, note which changes occurred before or after it, and check whether it contains active managed resources. Never restore a snapshot simply because it is the closest one: an older snapshot may not know about newer resources created afterward.
 
-Nếu dùng bản sao lưu để phục hồi, hãy theo quy trình phục hồi chính thức của backend và bảo đảm chỉ một tiến trình được phép ghi state. So sánh nội dung và metadata state trước khi thay thế bản đang dùng. `terraform state push` có thể ghi đè state từ xa và có kiểm tra an toàn riêng; không dùng `-force` để vượt qua cảnh báo lineage hoặc serial trong một quy trình ứng phó thông thường. Khi không thể chứng minh snapshot phù hợp, giữ nguyên bản hiện tại và chuyển sang đối soát/import có kiểm soát.
+If restoring from a backup, follow the backend's official restore workflow and ensure only one process can write state. Compare state content and metadata before replacing the active copy. `terraform state push` can overwrite remote state and has its own safety checks; never use `-force` to bypass lineage or serial warnings in routine incident response. When a snapshot cannot be proven suitable, keep the current copy and proceed to controlled reconciliation/import.
 
-## 3. Lập inventory và xác định quyền sở hữu
+## 3. Building an Inventory and Determining Ownership
 
-Khi không thể khôi phục đầy đủ state, cần lập danh sách tài nguyên thực tế từ API của nhà cung cấp. Inventory phải phản ánh đúng account/project và region của môi trường. Tùy dịch vụ, có thể dùng API, CLI của cloud, console hoặc công cụ kiểm kê tài sản của tổ chức.
+When state cannot be fully restored, build a list of real resources from provider APIs. The inventory must reflect the environment's exact account/project and region. Depending on the service, use APIs, cloud CLIs, consoles, or organizational asset inventory tools.
 
-Với mỗi đối tượng, ghi nhận:
+For each object, record:
 
-1. Loại tài nguyên và định danh duy nhất mà provider dùng để import.
-2. ID, tên, vùng, project/account, trạng thái và các thuộc tính quan trọng.
-3. Tag/label nhận diện môi trường, module, nhóm sở hữu hoặc hệ thống tạo ra nó.
-4. Các quan hệ với tài nguyên khác như network, subnet, security group, role, policy, disk hoặc database.
-5. Địa chỉ resource Terraform dự kiến quản lý đối tượng đó.
-6. State/workspace nào hiện đang quản lý đối tượng, nếu có.
+1. Resource type and the unique identifier used by the provider for import.
+2. ID, name, region, project/account, status, and key attributes.
+3. Tags/labels identifying environment, module, owning team, or creating system.
+4. Relationships with other resources such as networks, subnets, security groups, roles, policies, disks, or databases.
+5. Intended Terraform resource address to manage that object.
+6. Which state/workspace currently manages the object, if any.
 
-Không import mọi thứ nhìn thấy trong account. Một tài nguyên có thể thuộc một workspace khác, được quản lý bởi một nhóm khác, hoặc được tạo và quản lý bởi một dịch vụ chuyên dụng. Cùng một đối tượng từ xa không nên bị gắn đồng thời với hai địa chỉ resource trong cùng hoặc các state khác nhau. Việc hai state cùng quản lý một ID có thể khiến các lần apply độc lập cập nhật hoặc xóa tài nguyên của nhau.
+Do not import everything visible in the account. A resource may belong to another workspace, be managed by another team, or be created and managed by a specialized service. Never bind the same remote object simultaneously to two resource addresses within the same or different states. Two states managing one ID can cause independent applies to update or delete each other's resources.
 
-Một bảng đối soát có thể dùng cấu trúc sau:
+A reconciliation table can use this structure:
 
-| Loại tài nguyên | ID từ nhà cung cấp | Địa chỉ Terraform dự kiến | Owner/state | Kết quả |
-| --- | --- | --- | --- | --- |
-| VM | `i-0abc1234` | `aws_instance.app` | `terraform-prod` | Đã xác minh, chờ import |
-| Security group | `sg-0123abcd` | `aws_security_group.app` | `terraform-prod` | Đã xác minh, chờ import |
-| Database | `db-prod-01` | `aws_db_instance.app` | Nhóm dữ liệu | Không import vào state này |
+| Resource type | Provider ID | Intended Terraform address | Owner/state | Result |
+|---|---|---|---|---|
+| VM | `i-0abc1234` | `aws_instance.app` | `terraform-prod` | Verified, pending import |
+| Security group | `sg-0123abcd` | `aws_security_group.app` | `terraform-prod` | Verified, pending import |
+| Database | `db-prod-01` | `aws_db_instance.app` | Data team | Do not import into this state |
 
-Các ID trong bảng chỉ minh họa định dạng. Dùng ID thật lấy từ inventory và tài liệu import của đúng provider; không suy ra ID từ tên hiển thị hoặc tên resource trong HCL.
+The IDs in the table illustrate format only. Use real IDs obtained from inventory and the exact provider's import documentation; never infer IDs from display names or HCL resource names.
 
-## 4. Chuẩn bị cấu hình khớp với tài nguyên hiện có
+## 4. Preparing Configuration Matching Existing Resources
 
-Trước khi import, cấu hình Terraform phải có resource block tương ứng với đối tượng thật. Khối cấu hình xác định loại resource, provider, địa chỉ và trạng thái mong muốn. Import chỉ thiết lập binding trong state; nó không tự sinh toàn bộ HCL và không tự điều chỉnh biến, module hoặc provider alias cho đúng môi trường.
+Before importing, the Terraform configuration must contain a resource block corresponding to the real object. The configuration block defines resource type, provider, address, and desired state. Import only establishes the binding in state; it does not auto-generate full HCL and does not adjust variables, modules, or provider aliases for the environment.
 
-Ví dụ, nếu inventory xác nhận một EC2 instance đang tồn tại, cấu hình cần khai báo resource tại địa chỉ sẽ quản lý instance đó:
+For example, if inventory confirms an EC2 instance exists, the configuration must declare a resource at the address that will manage it:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -89,7 +89,7 @@ resource "aws_instance" "app" {
 }
 ```
 
-Giá trị cấu hình cần phản ánh trạng thái mong muốn của hệ thống và các thuộc tính thực tế của đối tượng. Kiểm tra provider alias nếu resource nằm ở region hoặc account khác:
+Configuration values must reflect the system's desired state and the object's actual attributes. Check provider aliases if the resource resides in another region or account:
 
 ```hcl
 provider "aws" {
@@ -109,42 +109,42 @@ resource "aws_instance" "secondary_app" {
 }
 ```
 
-Địa chỉ import phải trỏ đến đúng resource block và provider configuration. Nếu import nhầm account, region hoặc alias, Terraform có thể không tìm thấy đối tượng hoặc có thể đọc một đối tượng khác có ID trùng định dạng trong phạm vi khác.
+The import address must point to the exact resource block and provider configuration. Importing with the wrong account, region, or alias may prevent Terraform from finding the object or cause it to read a different object sharing an ID format in another scope.
 
-Đối với resource nằm trong module, xác định đúng địa chỉ đầy đủ, ví dụ `module.compute.aws_instance.app`. Nếu dùng `count` hoặc `for_each`, địa chỉ cần có index hoặc key tương ứng. Không đổi cấu trúc module chỉ để làm cho câu lệnh import ngắn hơn; hãy giữ địa chỉ phản ánh thiết kế cấu hình thực tế.
+For resources inside modules, specify the full address, such as `module.compute.aws_instance.app`. If using `count` or `for_each`, the address must include the corresponding index or key. Do not alter module structure just to shorten import commands; keep addresses reflecting actual configuration design.
 
-## 5. Import lại tài nguyên vào state
+## 5. Re-Importing Resources into State
 
-Terraform hỗ trợ hai cách phổ biến để import một tài nguyên đã tồn tại:
+Terraform supports two common ways to import an existing resource:
 
-- Lệnh `terraform import ADDRESS ID` thực hiện import vào state đang được chọn. Cấu hình resource phải tồn tại trước; lệnh không tạo HCL tương ứng.
-- Khối `import` trong cấu hình (Terraform 1.5 trở lên) mô tả địa chỉ đích và ID. Terraform đưa thao tác import vào plan để có thể xem xét trước khi apply.
+- The `terraform import ADDRESS ID` command imports into the active state. Resource configuration must exist first; the command does not generate matching HCL.
+- An `import` block in configuration (Terraform 1.5 and later) specifies the target address and ID. Terraform includes the import operation in the plan for review prior to apply.
 
-### Import bằng CLI
+### Importing via CLI
 
-Ví dụ import một instance đã được xác minh vào `aws_instance.app`:
+Example importing a verified instance into `aws_instance.app`:
 
 ```bash
 terraform import aws_instance.app i-0abc1234
 ```
 
-Với resource dùng `for_each`, địa chỉ có key phải được đặt trong dấu nháy để shell không diễn giải dấu ngoặc:
+For resources using `for_each`, addresses containing keys must be quoted so the shell does not interpret brackets:
 
 ```bash
 terraform import 'aws_instance.app["worker-a"]' i-0abc1234
 ```
 
-Với resource nằm trong child module:
+For resources inside child modules:
 
 ```bash
 terraform import 'module.compute.aws_instance.app' i-0abc1234
 ```
 
-ID ở cuối lệnh là định danh import theo quy định của provider. Một số resource dùng ID đơn, một số dùng chuỗi ghép nhiều trường như project/region/name, và một số loại có quy tắc riêng. Tra cứu tài liệu import của đúng resource và phiên bản provider trước khi thực hiện. Sau mỗi lần import, dùng `terraform state show ADDRESS` để kiểm tra binding và các thuộc tính provider đã đọc được.
+The ID at the end of the command is the import identifier specified by the provider. Some resources use a single ID, some use a composite string such as project/region/name, and some types have custom rules. Consult the import documentation for the exact resource and provider version before executing. After each import, run `terraform state show ADDRESS` to inspect the binding and attributes read by the provider.
 
-### Import bằng khối cấu hình
+### Importing via Configuration Block
 
-Khối import giúp đưa thao tác vào plan và lưu lại ý định import cùng cấu hình:
+An `import` block puts the operation into the plan and preserves import intent alongside configuration:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -159,13 +159,13 @@ import {
 }
 ```
 
-Chạy `terraform plan` để xem resource sẽ được import vào địa chỉ nào và các thay đổi nào còn được đề xuất. Nếu plan hợp lý, `terraform apply` thực hiện import và cập nhật state. Nếu plan cho thấy thay thế hoặc xóa tài nguyên đang phục vụ, dừng lại để đối soát cấu hình, provider, ID và các giá trị đầu vào trước khi tiếp tục.
+Run `terraform plan` to see which address the resource will be imported into and any remaining proposed changes. If the plan is reasonable, `terraform apply` performs the import and updates state. If the plan shows replacing or deleting live resources, stop to reconcile configuration, provider, ID, and input values before proceeding.
 
-Import block không bỏ qua yêu cầu resource block phải tồn tại và provider phải có khả năng import loại tài nguyên đó. Khi import nhiều resource, có thể khai báo nhiều khối import, nhưng vẫn cần kiểm tra từng ánh xạ ID/địa chỉ và kết quả plan. Không dùng một ID hoặc một địa chỉ cho nhiều đối tượng khác nhau.
+Import blocks do not bypass the requirement that the resource block must exist and the provider must support importing that resource type. When importing multiple resources, multiple import blocks can be declared, but each ID/address mapping and the resulting plan must still be verified. Never use one ID or one address for multiple distinct objects.
 
-## 6. Đối soát sau import và xử lý khác biệt
+## 6. Post-Import Reconciliation and Handling Differences
 
-Sau khi import, Terraform đã biết đối tượng từ xa gắn với địa chỉ resource nào. Bước tiếp theo là xác minh dữ liệu trong state và so sánh với cấu hình:
+After importing, Terraform knows which remote object binds to which resource address. Next, verify data in state and compare with configuration:
 
 ```bash
 terraform state list
@@ -174,58 +174,58 @@ terraform plan -refresh-only
 terraform plan
 ```
 
-`terraform state show` giúp kiểm tra một binding cụ thể. Refresh-only plan yêu cầu provider đọc lại các resource đang có trong state và hiển thị thay đổi quan sát được; chỉ khi áp dụng refresh-only thì state mới được cập nhật theo kết quả đó. Refresh-only không phát hiện một resource hoàn toàn chưa có binding trong state, nên nó không thay thế inventory và import.
+`terraform state show` helps inspect a specific binding. A refresh-only plan instructs the provider to re-read resources already in state and displays observed changes; state is updated with those results only when refresh-only is applied. Refresh-only does not detect a resource completely absent from state, so it does not replace inventory and import.
 
-Đọc normal plan sau import để phân loại khác biệt:
+Read the normal plan after import to classify differences:
 
-| Kết quả plan | Ý nghĩa có thể có | Hành động |
-| --- | --- | --- |
-| Không có thay đổi | Cấu hình và trạng thái quan sát được đã khớp | Ghi nhận đối soát hoàn tất và tiếp tục quy trình quản lý bình thường |
-| In-place update | Một hoặc nhiều thuộc tính cấu hình khác trạng thái hiện tại | Xác định đó là trạng thái mong muốn hay cần sửa HCL/biến đầu vào |
-| Replace | Có thuộc tính không thể cập nhật tại chỗ hoặc provider phát hiện thay đổi yêu cầu thay thế | Xem kỹ tác động, dữ liệu và downtime; không apply tự động |
-| Create cho tài nguyên đã tồn tại | Import sai địa chỉ/ID, sai provider scope hoặc binding chưa được lưu | Kiểm tra state, account, region và ID trước khi chạy lại |
-| Delete ngoài dự kiến | Cấu hình không còn resource hoặc state ánh xạ nhầm đối tượng | Dừng và xác minh ownership, địa chỉ module và cấu hình |
+| Plan result | Possible meaning | Action |
+|---|---|---|
+| No changes | Configuration and observed state match | Record reconciliation complete and resume normal management workflow |
+| In-place update | One or more configured attributes differ from current status | Determine whether current status is desired or HCL/input variables need fixing |
+| Replace | An attribute cannot be updated in place or provider detects a change requiring replacement | Carefully inspect impact, data, and downtime; do not auto-apply |
+| Create for an existing resource | Imported wrong address/ID, wrong provider scope, or binding not saved | Check state, account, region, and ID before retrying |
+| Unexpected delete | Configuration lacks the resource or state mapped the wrong object | Stop and verify ownership, module address, and configuration |
 
-Mục tiêu là để cấu hình phản ánh trạng thái mong muốn và state phản ánh đối tượng thật. Nếu tài nguyên hiện có được xem là chuẩn, điều chỉnh HCL và biến đầu vào cho phù hợp sau khi review. Nếu cấu hình là chuẩn và cần thay đổi tài nguyên, hãy xem plan như một thay đổi hạ tầng bình thường, đánh giá tác động và xin phê duyệt theo quy trình triển khai của nhóm.
+The goal is for configuration to reflect desired state and state to reflect real objects. If the existing resource is considered the standard, adjust HCL and input variables accordingly after review. If configuration is the standard and the resource must change, treat the plan as a normal infrastructure change, assess impact, and seek approval via the team's deployment process.
 
-## 7. Xử lý địa chỉ sai, binding trùng và resource không import được
+## 7. Handling Wrong Addresses, Duplicate Bindings, and Non-Importable Resources
 
-Import phù hợp khi đối tượng thật đã tồn tại nhưng chưa được gắn với địa chỉ resource cần quản lý. Nếu đối tượng đã có trong state ở địa chỉ cũ và chỉ cần đổi vị trí trong cấu trúc module, cân nhắc `moved` block hoặc `terraform state mv` theo quy trình refactor. Không import lần nữa để giải quyết một thay đổi địa chỉ khi binding cũ vẫn đúng.
+Import applies when a real object already exists without being bound to the target resource address. If the object is already in state under an old address and only needs relocating in module structure, consider a `moved` block or `terraform state mv` following refactoring procedures. Do not re-import to solve an address change when the old binding is still valid.
 
-Nếu phát hiện cùng một đối tượng từ xa đang được gắn với hai địa chỉ, dừng các lần apply liên quan và xác định địa chỉ/state nào là owner. Việc chuyển binding hoặc bỏ binding cũ phải được thực hiện có kế hoạch, có bản sao state và kiểm tra plan sau thay đổi. `terraform state rm` chỉ bỏ binding khỏi state; nó không xóa tài nguyên thật và cũng không phải thao tác phục hồi tổng quát. Chỉ dùng khi chủ đích là ngừng quản lý binding đó hoặc chuẩn bị chuyển giao ownership theo quy trình rõ ràng.
+If you discover the same remote object is bound to two addresses, stop related applies and determine which address/state is the owner. Moving a binding or removing the old binding must be planned, preceded by a state backup, and verified with `plan` afterward. `terraform state rm` only removes the binding from state; it does not delete the real resource and is not a general recovery action. Use it only when intentionally stopping management of that binding or preparing an ownership handoff under a clear procedure.
 
-Không phải mọi loại tài nguyên đều hỗ trợ import. Khả năng import, định dạng ID và những thuộc tính được đọc vào state phụ thuộc vào provider/resource. Nếu resource không hỗ trợ import, xem xét các lựa chọn được nhà cung cấp và provider hỗ trợ, chẳng hạn chuyển giao ownership, thay thế có kế hoạch hoặc quản lý bằng một cơ chế phù hợp hơn. Không tạo resource mới cùng tên khi đối tượng cũ vẫn tồn tại nếu điều đó có thể gây xung đột hoặc gián đoạn.
+Not all resource types support import. Import support, ID format, and attributes read into state depend on the provider/resource. If a resource does not support import, evaluate vendor- and provider-supported options such as ownership transfer, planned replacement, or managing via a more suitable mechanism. Never create a new resource with the same name while the old object exists if doing so could cause conflicts or outages.
 
-Một số dịch vụ có tài nguyên con hoặc quan hệ được quản lý riêng. Import một resource cha không có nghĩa mọi resource con đều tự động trở thành binding riêng trong state. Đọc tài liệu provider để biết chính xác phạm vi import và inventory các thành phần cần quản lý độc lập.
+Some services have child resources or separately managed associations. Importing a parent resource does not mean every child resource automatically becomes an independent binding in state. Read provider documentation to know exact import scope and inventory components requiring independent management.
 
-## 8. Quy trình phục hồi có kiểm soát
+## 8. Controlled Recovery Workflow
 
-Khi không thể phục hồi state đầy đủ, có thể áp dụng trình tự sau cho từng workspace:
+When state cannot be fully restored, apply this sequence per workspace:
 
-1. Dừng các pipeline có thể ghi vào state và xác nhận backend, workspace, account/project, region cùng provider version.
-2. Sao lưu state hiện tại và lưu log; kiểm tra snapshot lịch sử trước khi quyết định có thể phục hồi hay không.
-3. Thu thập inventory từ API và phân loại tài nguyên theo owner, ID, vùng và quan hệ phụ thuộc.
-4. Đối chiếu từng tài nguyên với cấu hình hiện tại và địa chỉ Terraform dự kiến; loại khỏi danh sách những đối tượng do state hoặc nhóm khác quản lý.
-5. Bổ sung hoặc sửa resource block, provider alias và biến đầu vào để mô tả đúng đối tượng cần quản lý.
-6. Import theo nhóm nhỏ hoặc theo từng tài nguyên; sau mỗi lần import kiểm tra `terraform state show` và lưu lại bằng chứng.
-7. Chạy refresh-only plan nếu cần cập nhật các binding đã có, sau đó chạy normal plan để xem đầy đủ thay đổi còn lại.
-8. Xử lý mọi đề xuất create, delete hoặc replace ngoài dự kiến; chỉ apply các thay đổi đã được review và phê duyệt.
-9. Chạy plan lần cuối, xác nhận không còn resource bị bỏ sót trong phạm vi ownership và cập nhật tài liệu vận hành.
-10. Mở lại pipeline sau khi state, cấu hình và ownership đã được xác minh.
+1. Stop pipelines capable of writing to state and verify backend, workspace, account/project, region, and provider version.
+2. Back up current state and save logs; inspect historical snapshots before deciding whether restoration is viable.
+3. Collect inventory from APIs and classify resources by owner, ID, region, and dependency relationships.
+4. Match each resource against current configuration and intended Terraform address; exclude objects managed by other states or teams.
+5. Add or adjust resource blocks, provider aliases, and input variables to accurately describe objects needing management.
+6. Import in small batches or individually; inspect `terraform state show` and save evidence after each import.
+7. Run a refresh-only plan if existing bindings need updating, then run a normal plan to see all remaining changes.
+8. Resolve any unexpected create, delete, or replace proposals; apply only reviewed and approved changes.
+9. Run a final plan, confirm no resources within ownership scope were missed, and update operational documentation.
+10. Re-enable pipelines after state, configuration, and ownership are verified.
 
-Nếu phải import số lượng lớn, chia theo nhóm có thể kiểm tra độc lập, chẳng hạn network trước, compute sau, rồi database hoặc dịch vụ phụ thuộc. Thứ tự này giúp người vận hành dễ đối chiếu các tham chiếu và phát hiện lỗi sớm; provider vẫn quyết định khả năng đọc và import theo schema của từng resource.
+When importing in large numbers, group into independently verifiable batches—such as networking first, compute next, then databases or dependent services. This order helps operators cross-reference dependencies and catch errors early; providers still govern read and import behavior per each resource's schema.
 
-## 9. Ví dụ tình huống
+## 9. Scenario Example
 
-Một backend production bị mất một phần state sau sự cố lưu trữ. Các máy ảo và security group vẫn hoạt động trên cloud. Bản snapshot gần nhất được tạo trước lần triển khai tuần trước, trong khi một số instance mới đã được thêm sau đó. Nhóm vận hành có cấu hình HCL trong Git nhưng không chắc toàn bộ resource còn được state quản lý.
+A production backend loses part of its state after a storage incident. VMs and security groups continue running in the cloud. The latest snapshot was taken before last week's deployment, while several new instances were added afterward. The operations team has HCL configurations in Git but is unsure whether all resources are still managed by state.
 
-Hãy lập phương án xử lý và giải thích:
+Build a response plan and explain:
 
-1. Những thông tin nào cần xác nhận trước khi chọn workspace và backend để kiểm tra?
-2. Vì sao không nên khôi phục snapshot cũ ngay mà không so sánh inventory?
-3. Cần thu thập những trường nào để phân biệt resource thuộc state production với resource của nhóm khác?
-4. Với một instance không có binding trong state, cần chuẩn bị HCL và xác minh import ID ra sao?
-5. Sau import, plan đề xuất thay thế instance do `subnet_id` trong cấu hình khác với giá trị thật. Bạn sẽ kiểm tra điều gì trước khi quyết định?
-6. Nếu instance đã nằm trong state ở địa chỉ cũ sau khi module được tái cấu trúc, vì sao `moved` block có thể phù hợp hơn import?
+1. What information must be confirmed before selecting a workspace and backend to inspect?
+2. Why should the old snapshot not be restored immediately without comparing inventory?
+3. Which fields should be collected to distinguish resources belonging to production state from those of other teams?
+4. For an instance lacking a binding in state, how should HCL be prepared and the import ID verified?
+5. After import, `plan` proposes replacing the instance because `subnet_id` in configuration differs from the actual value. What should you check before deciding?
+6. If an instance is already in state under an old address after module refactoring, why might a `moved` block be more suitable than `import`?
 
-Một quy trình phục hồi tốt phải chứng minh được mỗi binding gắn đúng một đối tượng, mỗi đối tượng có owner rõ ràng, và plan cuối cùng không chứa hành động ngoài dự kiến. Khi không thể chứng minh những điều đó, tiếp tục giữ môi trường ở trạng thái bảo trì và thu thập thêm bằng chứng trước khi cho phép apply.
+A sound recovery process must prove every binding attaches to exactly one object, every object has a clear owner, and the final plan contains no unexpected actions. When these cannot be proved, keep the environment in maintenance mode and gather further evidence before allowing apply.

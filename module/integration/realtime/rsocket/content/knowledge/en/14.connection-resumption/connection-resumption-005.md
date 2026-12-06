@@ -1,225 +1,225 @@
-# Trình tự RESUME, RESUME_OK và đồng bộ vị trí frame đã tiếp nhận
+# RESUME, RESUME_OK sequence and syncing received frame positions
 
-RSocket có thể duy trì một tương tác khi kết nối TCP hoặc WebSocket bị gián đoạn rồi được thiết lập lại. Cơ chế này gọi là *connection resumption* (phục hồi kết nối). Thay vì tạo một phiên RSocket hoàn toàn mới, client gửi frame `RESUME` để yêu cầu tiếp tục phiên trước. Server kiểm tra phiên và vùng frame còn được lưu; nếu có thể tiếp tục, server trả `RESUME_OK`. Hai phía dùng vị trí frame đã tiếp nhận để xác định phần dữ liệu cần phát lại.
+RSocket can sustain an interaction when a TCP or WebSocket connection drops and is subsequently re-established. This mechanism is called *connection resumption*. Rather than creating a brand-new RSocket session, the client sends a `RESUME` frame requesting to continue the previous session. The server inspects the session and retained frame window; if continuation is possible, it replies with `RESUME_OK`. Both sides use received frame positions to determine which data needs to be replayed.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, cơ chế này hữu ích cho stream realtime chạy lâu, chẳng hạn telemetry, trạng thái thiết bị hoặc cập nhật thị trường. Tuy nhiên, resume là khả năng tùy chọn và mang tính lạc quan: nó chỉ thành công khi cả hai phía còn giữ đủ trạng thái và frame cần thiết. Resume duy trì luồng frame của giao thức; nó không tự bảo đảm một giao dịch nghiệp vụ chỉ được thực hiện đúng một lần.
+In the `INTEGRATION_REALTIME_RSOCKET` module, this mechanism is useful for long-lived realtime streams such as telemetry, device status, or market updates. However, resume is optional and optimistic: it succeeds only if both sides still retain enough state and required frames. Resume preserves the protocol's frame stream; it does not automatically guarantee that a business transaction executes exactly once.
 
-## 1. Resume giải quyết tình huống nào?
+## 1. What scenario does resume solve?
 
-Giả sử client đang nhận một request-stream. Server đã gửi một số payload, nhưng Wi-Fi của client mất kết nối trong vài giây. Nếu chỉ reconnect theo cách thông thường, client tạo một kết nối và session mới. Những stream cũ không tự động tiếp tục; ứng dụng phải mở lại tương tác và tự xác định dữ liệu nào cần truy vấn hoặc gửi lại.
+Suppose a client is consuming a request-stream. The server has already sent several payloads, but the client's Wi-Fi drops for a few seconds. With a conventional reconnect, the client creates a new connection and a new session. Old streams do not continue automatically; the application must reopen interactions and figure out on its own what data needs to be queried or resent.
 
-Với resume, client và server giữ trạng thái của session cũ trong một khoảng thời gian. Khi transport được tạo lại, client gửi `RESUME` kèm token nhận diện session và vị trí frame. Nếu server còn đủ dữ liệu để phát lại phần client chưa nhận, server chấp nhận bằng `RESUME_OK` và hai phía tiếp tục trao đổi trên session đã được giữ.
+With resume, the client and server retain the old session's state for a configured period. Once the transport is re-established, the client sends `RESUME` carrying the session identification token and frame positions. If the server still has enough data to replay what the client missed, it accepts with `RESUME_OK` and both sides continue exchanging frames on the retained session.
 
 ```mermaid
 sequenceDiagram
     participant C as RSocket client
     participant S as RSocket server
-    C->>S: SETUP (bật resume, gửi resume token)
-    S-->>C: Kết nối/session được thiết lập
+    C->>S: SETUP (enable resume, send resume token)
+    S-->>C: Connection/session established
     S-->>C: PAYLOAD 1
     S-->>C: PAYLOAD 2
-    Note over C,S: Transport bị ngắt; hai phía giữ session và frame buffer
-    C->>S: Mở transport mới
-    C->>S: RESUME (token và vị trí)
-    S-->>C: RESUME_OK (vị trí server đã nhận từ client)
-    S-->>C: Phát lại frame server chưa được client xác nhận đã nhận
-    C->>S: Phát lại frame client chưa được server xác nhận đã nhận
-    Note over C,S: Tiếp tục các stream cũ
+    Note over C,S: Transport interrupted; both sides retain session and frame buffer
+    C->>S: Open new transport
+    C->>S: RESUME (token and positions)
+    S-->>C: RESUME_OK (position server received from client)
+    S-->>C: Replay frames not yet acknowledged as received by client
+    C->>S: Replay frames not yet acknowledged as received by server
+    Note over C,S: Continue existing streams
 ```
 
-Resume phù hợp với gián đoạn transport ngắn khi trạng thái của cả hai phía vẫn còn. Nó không phải cơ chế khôi phục sau mọi loại sự cố. Nếu server khởi động lại và chỉ giữ session trong bộ nhớ, hoặc frame cần phát lại đã bị loại khỏi buffer, resume có thể bị từ chối.
+Resume is suited for brief transport interruptions when both sides' state remains intact. It is not a recovery mechanism for every kind of failure. If the server restarts while holding sessions only in memory, or if the frames needing replay have already been evicted from the buffer, resume may be rejected.
 
-## 2. Điều kiện để một session có thể resume
+## 2. Conditions for a session to be resumable
 
-Resume là tính năng tùy chọn trong RSocket. Client cần yêu cầu khả năng này trong `SETUP`; server cũng phải hỗ trợ và bật resume. Khi một trong hai phía không hỗ trợ, client không thể tự biến một kết nối thông thường thành phiên có thể resume sau khi đã mất kết nối.
+Resume is an optional feature in RSocket. The client must request this capability in `SETUP`, and the server must support and enable resume as well. When either side lacks support, a client cannot retroactively turn an ordinary connection into a resumable session after disconnecting.
 
-Để resume thành công, thường cần giữ các trạng thái sau:
+For resume to succeed, the following state must typically be preserved:
 
-- Resume token dùng để nhận diện session cũ.
-- Trạng thái giao thức của các stream đang hoạt động.
-- Vị trí frame đã gửi và đã nhận theo từng chiều.
-- Các frame đã gửi nhưng chưa được peer xác nhận đã nhận, để có thể phát lại.
-- Thời hạn session còn hiệu lực và chính sách retry khi tạo lại transport.
+- The resume token identifying the old session.
+- Protocol state of active streams.
+- Sent and received frame positions for each direction.
+- Frames sent but not yet acknowledged as received by the peer, for replay.
+- An unexpired session lifetime and a retry policy when recreating the transport.
 
-Hai phía cần giữ trạng thái xuyên suốt khoảng mất kết nối. Nếu một phía mất session hoặc không còn frame cần thiết, quá trình resume không thể khôi phục đầy đủ luồng cũ.
+Both sides must preserve state throughout the disconnection period. If either side loses the session or no longer holds the required frames, resume cannot fully restore the old streams.
 
-Resume cũng giả định hợp đồng kết nối không thay đổi trong lúc gián đoạn. Client không được đổi protocol version, data MIME type, metadata MIME type hoặc các tham số định dạng như thể đang tạo session mới. Những thông tin đó đã được thống nhất trong `SETUP` ban đầu.
+Resume also assumes the connection contract did not change during the interruption. The client must not alter the protocol version, data MIME type, metadata MIME type, or framing parameters as if starting a new session. Those parameters were already agreed upon during initial `SETUP`.
 
-## 3. Resume token được tạo và sử dụng như thế nào?
+## 3. How is a resume token created and used?
 
-Khi client gửi `SETUP` ban đầu, nó có thể bật cờ resume và gửi một *Resume Identification Token*. Token này được gửi lại nguyên vẹn trong `RESUME` để server tìm session tương ứng. Token là mã nhận diện mờ (opaque identifier): client không cần biết cấu trúc nội bộ và server không nên phụ thuộc vào cách client tạo token.
+When the client sends the initial `SETUP`, it can set the resume flag and supply a *Resume Identification Token*. This token is sent back verbatim in `RESUME` so the server can locate the corresponding session. The token is an opaque identifier: the client does not need to know any internal structure, and the server should not depend on how the client constructs it.
 
-Token nên đáp ứng các yêu cầu sau:
+The token should satisfy these requirements:
 
-- Nhận diện duy nhất một session trên server trong thời gian session còn hiệu lực.
-- Khó đoán và chống việc bên thứ ba tự tạo token hợp lệ.
-- Chỉ có hiệu lực trong vòng đời của một kết nối RSocket cụ thể.
-- Có khả năng chống replay ngoài ngữ cảnh session dự kiến.
-- Không bị dùng đồng thời để tạo nhiều session độc lập ngoài chính sách của server.
+- Uniquely identify a single session on the server while the session remains valid.
+- Be unpredictable and resistant to third parties forging valid tokens.
+- Remain valid only for the lifetime of one specific RSocket connection.
+- Resist replay outside the intended session context.
+- Not be used concurrently to spin up multiple independent sessions outside server policy.
 
-Server không nên chấp nhận một `SETUP` mới dùng token đang gắn với session còn hoạt động. Resume token không phải bằng chứng thay thế cho authentication hoặc authorization. Server vẫn phải ràng buộc session với principal đã được xác thực và áp dụng chính sách bảo mật phù hợp; dùng TLS để bảo vệ token trên đường truyền. Không ghi token vào log thông thường, không đưa token vào metric label và không gửi token cho client khác.
+The server should not accept a new `SETUP` using a token already attached to an active session. A resume token is not a substitute for authentication or authorization credentials. The server must still bind the session to an authenticated principal and enforce appropriate security policies; use TLS to protect the token in transit. Never write the token to routine logs, include it in metric labels, or expose it to other clients.
 
-## 4. Vị trí frame (implied position) là gì?
+## 4. What is implied frame position?
 
-Để biết frame nào đã được peer nhận, RSocket duy trì một vị trí tích lũy riêng cho mỗi chiều của kết nối. Đây là *implied position*: vị trí không được ghi trong từng frame thông thường mà được suy ra từ thứ tự frame và độ dài đã mã hóa.
+To know which frames the peer has received, RSocket maintains a separate cumulative position for each direction of the connection. This is an *implied position*: the position is not written inside each regular frame, but inferred from frame ordering and encoded lengths.
 
-Các điểm quan trọng:
+Key points:
 
-1. Mỗi phía duy trì vị trí frame đã gửi và vị trí frame đã nhận theo chiều tương ứng.
-2. Vị trí bắt đầu từ `0` và tăng dần theo dữ liệu frame được tính vào resume.
-3. Vị trí được tính theo độ dài frame đã mã hóa, không tính trường frame-length prefix; nếu có fragmentation thì tính sau khi áp dụng fragmentation.
-4. Đây là vị trí byte tích lũy trong luồng frame của một chiều, không phải số thứ tự message, số request hoặc sequence nghiệp vụ.
-5. Vị trí không tạo thành một bộ đếm chung cho hai chiều. Client → server và server → client có các vị trí độc lập.
+1. Each side maintains its sent frame position and received frame position for the corresponding direction.
+2. Positions start at `0` and increment by the frame data counted toward resume.
+3. Positions are measured by encoded frame length, excluding the frame-length prefix field; if fragmentation is used, it is calculated after fragmentation is applied.
+4. This is a cumulative byte offset in one direction's frame stream—not a message count, request count, or business sequence.
+5. Positions do not form a shared counter across both directions. Client → server and server → client have independent positions.
 
-Các frame tương tác được tính vào vị trí resume gồm các frame request (`REQUEST_RESPONSE`, `REQUEST_FNF`, `REQUEST_STREAM`, `REQUEST_CHANNEL`), `REQUEST_N`, `CANCEL`, `ERROR` và `PAYLOAD`. Những frame điều khiển khác như `SETUP`, `KEEPALIVE`, `RESUME`, `RESUME_OK` và `METADATA_PUSH` không làm tăng implied position theo quy tắc này.
+Interaction frames counted toward the resume position include request frames (`REQUEST_RESPONSE`, `REQUEST_FNF`, `REQUEST_STREAM`, `REQUEST_CHANNEL`), `REQUEST_N`, `CANCEL`, `ERROR`, and `PAYLOAD`. Other control frames such as `SETUP`, `KEEPALIVE`, `RESUME`, `RESUME_OK`, and `METADATA_PUSH` do not advance the implied position under this rule.
 
-Do vị trí được suy ra từ luồng frame liên tục, transport phải giao dữ liệu theo thứ tự và không đưa frame chưa hoàn chỉnh cho tầng xử lý. TCP và WebSocket đáp ứng yêu cầu truyền dữ liệu có thứ tự này khi được đóng khung đúng cách.
+Because positions are inferred from a contiguous frame stream, the transport must deliver data in order and never pass incomplete frames to the processing layer. TCP and WebSocket satisfy this ordered-delivery requirement when properly framed.
 
-## 5. RESUME frame mang những thông tin gì?
+## 5. What information does the RESUME frame carry?
 
-`RESUME` là frame cấp connection, luôn dùng stream ID bằng `0`. Client gửi frame này ngay sau khi tạo transport mới để yêu cầu tiếp tục session cũ. Trong lúc chờ kết quả, client không được gửi các frame tương tác thông thường khác.
+`RESUME` is a connection-level frame, always using stream ID `0`. The client sends this frame immediately after opening a new transport to request continuation of the old session. While awaiting the outcome, the client must not send other regular interaction frames.
 
-Các trường chính của `RESUME`:
+Main fields of `RESUME`:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Major/Minor Version | Phiên bản giao thức của session đang resume. |
-| Resume Identification Token | Token đã được sử dụng trong `SETUP` ban đầu. |
-| Last Received Server Position | Vị trí cuối cùng mà client đã nhận thành công từ server trên session cũ. |
-| First Available Client Position | Vị trí sớm nhất của frame client vẫn còn giữ để có thể phát lại. |
+| Major/Minor Version | Protocol version of the session being resumed. |
+| Resume Identification Token | The token used in the initial `SETUP`. |
+| Last Received Server Position | The last position the client successfully received from the server on the old session. |
+| First Available Client Position | The earliest client frame position still retained for potential replay. |
 
-Hai vị trí này phục vụ hai hướng khác nhau. `Last Received Server Position` cho server biết client đã nhận đến đâu trong chiều server → client. `First Available Client Position` cho server biết client còn có thể phát lại dữ liệu từ mốc nào trong chiều client → server.
+These two positions serve opposite directions. `Last Received Server Position` tells the server how far the client has received in the server → client direction. `First Available Client Position` tells the server from what mark the client can still replay data in the client → server direction.
 
-`RESUME` không mang một danh sách request cần chạy lại ở cấp ứng dụng. Nó mang thông tin nhận diện session và mốc vị trí để hai phía khôi phục luồng frame đã tồn tại.
+`RESUME` does not carry an application-level list of requests to rerun. It carries session identification and position markers so both sides can restore the existing frame streams.
 
-## 6. RESUME_OK xác nhận mốc nào?
+## 6. Which marker does RESUME_OK confirm?
 
-Nếu server xác định session còn hợp lệ và dữ liệu cần thiết vẫn được lưu, server trả `RESUME_OK`. Đây cũng là frame cấp connection với stream ID bằng `0`.
+If the server determines the session is still valid and required data remains stored, it replies with `RESUME_OK`. This is also a connection-level frame with stream ID `0`.
 
-`RESUME_OK` mang trường `Last Received Client Position`: vị trí cuối cùng mà server đã nhận thành công từ client trong session trước. Client dùng mốc này để xác định phần frame client → server cần phát lại.
+`RESUME_OK` carries the `Last Received Client Position` field: the last position the server successfully received from the client during the previous session. The client uses this marker to determine which client → server frames need to be replayed.
 
-Có thể nhớ quan hệ giữa hai frame như sau:
+You can remember the relationship between the two frames as follows:
 
-| Frame | Vị trí được gửi | Bên nhận dùng để biết |
+| Frame | Position sent | Recipient uses it to know |
 | --- | --- | --- |
-| `RESUME` | Last Received Server Position | Client đã nhận từ server đến đâu. |
-| `RESUME` | First Available Client Position | Client còn giữ frame client → server từ mốc nào. |
-| `RESUME_OK` | Last Received Client Position | Server đã nhận từ client đến đâu. |
+| `RESUME` | Last Received Server Position | How far the client received from the server. |
+| `RESUME` | First Available Client Position | From what marker the client still retains client → server frames. |
+| `RESUME_OK` | Last Received Client Position | How far the server received from the client. |
 
-Sau `RESUME_OK`, hai phía tiếp tục dùng các vị trí đã đồng bộ. Client có thể phát lại frame client → server bắt đầu từ mốc server xác nhận; server có thể phát lại frame server → client bắt đầu từ mốc client đã báo. Frame mới tiếp tục nối vào vị trí đã có, không khởi động lại bộ đếm từ đầu session.
+After `RESUME_OK`, both sides continue using the synchronized positions. The client can replay client → server frames starting from the marker confirmed by the server; the server can replay server → client frames starting from the marker reported by the client. New frames append to existing positions rather than resetting counters to the start of the session.
 
-## 7. Trình tự RESUME và RESUME_OK từng bước
+## 7. Step-by-step RESUME and RESUME_OK sequence
 
-Quá trình resume có thể chia thành các bước sau:
+The resume process can be broken down into these steps:
 
-1. **Tạo session ban đầu:** client gửi `SETUP` với cờ resume và token. Hai phía khởi tạo trạng thái session, bộ đếm vị trí và frame store.
-2. **Trao đổi bình thường:** hai phía gửi/nhận các frame thuộc session. Frame gửi đi được lưu để có thể phát lại cho đến khi peer xác nhận đã nhận.
-3. **Phát hiện transport bị mất:** TCP/WebSocket cũ đóng hoặc lỗi. Client giữ token và trạng thái session trong thời gian cho phép; server cũng giữ session tương ứng.
-4. **Tạo transport mới:** client mở kết nối TCP/WebSocket mới tới server có thể tìm thấy session cũ.
-5. **Gửi RESUME:** đây là frame đầu tiên của kết nối mới. Client gửi token, vị trí cuối cùng đã nhận từ server và vị trí sớm nhất còn giữ ở chiều client.
-6. **Server kiểm tra:** server xác minh token, thời hạn session, trạng thái stream và khả năng phát lại các frame cần thiết ở cả hai chiều.
-7. **Phản hồi:** nếu có thể tiếp tục, server gửi `RESUME_OK` cùng vị trí cuối cùng đã nhận từ client. Nếu không thể, server gửi lỗi phù hợp, thường là `REJECTED_RESUME` hoặc `CONNECTION_ERROR`.
-8. **Phát lại và tiếp tục:** sau `RESUME_OK`, hai phía phát lại phần frame còn thiếu theo các mốc đã thống nhất rồi tiếp tục trao đổi mới.
+1. **Initial session creation:** the client sends `SETUP` with the resume flag and token. Both sides initialize session state, position counters, and frame stores.
+2. **Normal exchange:** both sides send/receive frames belonging to the session. Outbound frames are stored for potential replay until the peer acknowledges receipt.
+3. **Transport loss detected:** the old TCP/WebSocket closes or errors. The client retains the token and session state within the allowed window; the server likewise retains the corresponding session.
+4. **New transport created:** the client opens a new TCP/WebSocket connection to a server that can locate the old session.
+5. **Send RESUME:** this is the first frame on the new connection. The client sends the token, the last position received from the server, and the earliest position still retained on the client side.
+6. **Server validation:** the server verifies the token, session expiration, stream state, and ability to replay required frames in both directions.
+7. **Response:** if continuation is possible, the server sends `RESUME_OK` with the last position received from the client. If not, the server sends an appropriate error, typically `REJECTED_RESUME` or `CONNECTION_ERROR`.
+8. **Replay and continue:** after `RESUME_OK`, both sides replay missing frames according to the agreed markers, then resume exchanging new frames.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    Note over C,S: Session cũ đã có token và frame buffer
-    C->>S: Transport mới
+    Note over C,S: Old session has token and frame buffer
+    C->>S: New transport
     C->>S: RESUME(token, lastServer=760, firstClient=320)
-    S->>S: Tìm session và kiểm tra buffer hai chiều
+    S->>S: Locate session and check bidirectional buffers
     S-->>C: RESUME_OK(lastClient=500)
-    C->>S: Phát lại frame client sau mốc 500
-    S-->>C: Phát lại frame server sau mốc 760
-    Note over C,S: Tiếp tục cùng session
+    C->>S: Replay client frames after position 500
+    S-->>C: Replay server frames after position 760
+    Note over C,S: Continue same session
 ```
 
-Thứ tự truyền các frame replay cụ thể được runtime quản lý. Ứng dụng không nên tự tạo `RESUME` hoặc tự gửi lại frame thô khi đang dùng thư viện RSocket; hãy bật resume ở connector và để implementation quản lý giao thức.
+The exact transmission order of replayed frames is managed by the runtime. The application should not manually construct `RESUME` or resend raw frames when using an RSocket library; enable resume on the connector and let the implementation handle the protocol.
 
-## 8. Ví dụ đồng bộ vị trí frame bằng số liệu
+## 8. Numerical example of syncing frame positions
 
-Giả sử trước khi mất kết nối:
+Suppose before disconnecting:
 
-- Server đã nhận từ client đến vị trí `500`.
-- Client vẫn còn giữ frame chiều client → server từ vị trí `320` trở đi.
-- Client đã nhận từ server đến vị trí `760`.
-- Server vẫn còn giữ frame chiều server → client từ vị trí `700` trở đi.
+- The server had received from the client up to position `500`.
+- The client still retains client → server frames from position `320` onward.
+- The client had received from the server up to position `760`.
+- The server still retains server → client frames from position `700` onward.
 
-Client gửi `RESUME` với:
+The client sends `RESUME` with:
 
 ```text
 Last Received Server Position = 760
 First Available Client Position = 320
 ```
 
-Server kiểm tra chiều server → client: server còn frame từ `700`, nên có thể phát lại phần sau mốc `760` mà client chưa xác nhận đã nhận.
+The server checks the server → client direction: the server retains frames starting from `700`, so it can replay everything after marker `760` that the client has not yet acknowledged receiving.
 
-Server kiểm tra chiều client → server: server đã nhận đến `500`, còn client giữ frame từ `320`, nên client vẫn có thể phát lại phần sau mốc `500` mà server chưa xác nhận đã nhận.
+The server checks the client → server direction: the server received up to `500`, while the client retains frames from `320`, so the client can still replay everything after marker `500` that the server has not yet acknowledged receiving.
 
-Server trả:
+The server replies:
 
 ```text
 RESUME_OK
 Last Received Client Position = 500
 ```
 
-Sau phản hồi này, client phát lại các frame client → server sau mốc `500`; server phát lại các frame server → client sau mốc `760`. Các con số trên chỉ minh họa quan hệ vị trí tích lũy; trong thực tế chúng được tính từ độ dài frame đã mã hóa, không phải do ứng dụng tự gán sequence.
+After this response, the client replays client → server frames past marker `500`; the server replays server → client frames past marker `760`. These numbers merely illustrate cumulative position relationships; in practice they are computed from encoded frame lengths, not application-assigned sequences.
 
-Nếu client chỉ còn giữ frame từ `600` trong khi server mới nhận đến `500`, client đã mất một đoạn frame cần phát lại. Nếu server chỉ còn giữ frame từ `800` trong khi client mới nhận đến `760`, server cũng đã mất một đoạn cần thiết. Trong cả hai trường hợp, hai phía không thể đảm bảo tiếp tục không có khoảng trống nên server có thể từ chối resume.
+If the client only retained frames from `600` while the server had only received up to `500`, the client has lost a segment needing replay. If the server only retained frames from `800` while the client had only received up to `760`, the server has likewise lost a needed segment. In either case, the two sides cannot guarantee gapless continuation, so the server may reject resume.
 
-## 9. Frame buffer và thời hạn session
+## 9. Frame buffer and session duration
 
-Resume cần lưu frame chưa được peer xác nhận đã nhận. Khi peer báo vị trí đã nhận tiến lên, các frame cũ hơn có thể được giải phóng khỏi retransmission buffer. Nếu không giữ frame, server không thể phát lại dữ liệu mà client chưa nhận; nếu giữ vô hạn, bộ nhớ có thể tăng không giới hạn.
+Resume requires storing frames not yet acknowledged as received by the peer. As the peer reports advancing received positions, older frames can be evicted from the retransmission buffer. Without retaining frames, the server cannot replay data the client missed; retaining them indefinitely can grow memory without bound.
 
-Một `ResumableFramesStore` trong RSocket Java cung cấp các thao tác chính như lưu frame, cung cấp luồng frame để replay, theo dõi vị trí và giải phóng frame khi peer đã nhận. `InMemoryResumableFramesStore` là một triển khai lưu trong bộ nhớ. Store có thể được thay bằng triển khai khác nếu hệ thống cần chính sách lưu trữ riêng và phiên bản thư viện hỗ trợ.
+A `ResumableFramesStore` in RSocket Java provides core operations such as saving frames, providing a frame stream for replay, tracking positions, and releasing frames once acknowledged by the peer. `InMemoryResumableFramesStore` is an in-memory implementation. The store can be swapped for a custom implementation if the system needs specialized storage policies and the library version supports it.
 
-Hai tham số vận hành quan trọng:
+Two key operational parameters:
 
-- **Session duration:** thời gian server giữ session sau khi transport mất. Hết thời hạn, token có thể không còn ánh xạ tới session hợp lệ.
-- **Buffer capacity:** lượng frame hoặc byte được giữ để phát lại. Buffer quá nhỏ làm resume thất bại khi gián đoạn dài hoặc lưu lượng lớn; buffer quá lớn tăng chi phí bộ nhớ và lưu trữ.
+- **Session duration:** how long the server keeps a session after transport loss. Once expired, the token may no longer map to a valid session.
+- **Buffer capacity:** the amount of frames or bytes kept for replay. Too small a buffer causes resume to fail on long outages or high throughput; too large a buffer increases memory and storage costs.
 
-Thiết kế cần cân bằng thời gian gián đoạn muốn hỗ trợ, lưu lượng frame trung bình, kích thước payload và số session đồng thời. Cần có giới hạn tổng bộ nhớ, giới hạn theo session và metric cho số byte đang giữ.
+Design must balance target outage tolerance, average frame rate, payload size, and concurrent session count. Set total memory limits, per-session limits, and metrics for retained bytes.
 
-## 10. Vai trò của KEEPALIVE trong đồng bộ vị trí
+## 10. Role of KEEPALIVE in position syncing
 
-Frame `KEEPALIVE` có trường `Last Received Position` để bên gửi thông báo vị trí frame mà nó đã nhận từ peer. Trường này giúp peer cập nhật tiến độ nhận và có thể giải phóng phần frame retransmission buffer đã được xác nhận.
+The `KEEPALIVE` frame carries a `Last Received Position` field so the sender can report the frame position it has received from the peer. This field helps the peer update receive progress and trim acknowledged segments from the retransmission buffer.
 
-KEEPALIVE không phải `RESUME_OK` và không khởi tạo quá trình resume. Nó là cơ chế duy trì/phát hiện trạng thái connection và có thể mang thông tin vị trí hữu ích trong lúc kết nối bình thường. Khi transport bị ngắt, `RESUME` và `RESUME_OK` thực hiện đồng bộ mốc cần thiết để tiếp tục session.
+`KEEPALIVE` is not `RESUME_OK` and does not initiate resumption. It is a connection health-maintenance/detection mechanism that can carry useful position progress during normal operation. When the transport drops, `RESUME` and `RESUME_OK` perform the marker synchronization needed to continue the session.
 
-Không dùng vị trí KEEPALIVE như xác nhận nghiệp vụ. Nó cho biết frame đã được nhận ở tầng giao thức; nó không chứng minh ứng dụng đã commit giao dịch hoặc xử lý xong side effect.
+Never treat a `KEEPALIVE` position as a business confirmation. It indicates that frames were received at the protocol layer; it does not prove the application committed a transaction or finished processing side effects.
 
-## 11. Resume thất bại trong những trường hợp nào?
+## 11. In what cases does resume fail?
 
-Resume có thể bị từ chối hoặc không thể hoàn tất trong các tình huống:
+Resume can be rejected or fail to complete in these situations:
 
-- Server không hỗ trợ resume hoặc chưa bật resume.
-- Resume token không tồn tại, hết hạn, không khớp session hoặc không được phép sử dụng.
-- Session đã bị dọn khỏi server do vượt thời hạn.
-- Client hoặc server không còn giữ đủ frame cần phát lại.
-- Client kết nối đến instance khác không có session state tương ứng.
-- Một phía đã mất trạng thái stream hoặc frame store bị lỗi.
-- Phiên bản hoặc các tham số định dạng không tương thích với session cũ.
+- The server does not support resume or does not have resume enabled.
+- The resume token does not exist, has expired, does not match the session, or is not permitted.
+- The session was evicted from the server due to exceeding its duration.
+- Either the client or the server no longer holds enough frames for replay.
+- The client connects to a different instance lacking the corresponding session state.
+- Either side lost stream state or the frame store failed.
+- Protocol version or framing parameters are incompatible with the old session.
 
-Server có thể trả `ERROR[REJECTED_RESUME]` khi không chấp nhận yêu cầu resume. Theo protocol, sau khi nhận `REJECTED_RESUME`, client không được tiếp tục thử resume lại cùng session. Nếu ứng dụng vẫn cần liên lạc, nó có thể tạo một session mới bằng `SETUP` sau khi quyết định cách đồng bộ trạng thái nghiệp vụ; đây là kết nối mới, không phải tiếp tục session cũ.
+The server can return `ERROR[REJECTED_RESUME]` when it cannot accept a resume request. Per the protocol, after receiving `REJECTED_RESUME`, the client must not keep attempting to resume the same session. If the application still needs to communicate, it can establish a new session via `SETUP` after deciding how to synchronize business state; this is a new connection, not a continuation of the old session.
 
-`CONNECTION_ERROR` có thể báo lỗi trong quá trình thiết lập lại. Client cần phân loại nguyên nhân và tránh vòng lặp resume vô hạn. Chính sách retry transport nên có backoff, jitter và giới hạn thời gian.
+`CONNECTION_ERROR` may report errors during re-establishment. The client needs to classify causes and avoid infinite resume loops. The transport retry policy should include backoff, jitter, and a time limit.
 
-## 12. Reconnect, retry và resume khác nhau
+## 12. Differences between reconnect, retry, and resume
 
-Ba cơ chế này thường được nhắc cùng nhau nhưng không thay thế cho nhau:
+These three mechanisms are often mentioned together, but they are not interchangeable:
 
-| Cơ chế | Điều được khôi phục | Điều ứng dụng cần làm |
+| Mechanism | What is restored | What the application must do |
 | --- | --- | --- |
-| Retry | Một thao tác được gửi lại. | Bảo đảm thao tác an toàn khi lặp, dùng request ID/idempotency key. |
-| Reconnect | Một transport/connection mới và session mới. | Tạo lại request/stream cần thiết, truy vấn checkpoint và đồng bộ trạng thái nghiệp vụ. |
-| Resume | Session RSocket cũ cùng các stream/frame state còn được giữ. | Cấu hình cả hai phía và bảo đảm session/buffer tồn tại; xử lý fallback nếu resume bị từ chối. |
+| Retry | An operation is resent. | Ensure the operation is safe to repeat; use request IDs/idempotency keys. |
+| Reconnect | A new transport/connection and a new session. | Recreate needed requests/streams, query checkpoints, and sync business state. |
+| Resume | The old RSocket session along with retained stream/frame state. | Configure both sides and ensure session/buffers survive; handle fallback if resume is rejected. |
 
-Trong RSocket Java, `RSocketConnector.reconnect(Retry)` và `RSocketConnector.resume(Resume)` là hai chế độ cấu hình khác nhau; API mô tả chúng là mutually exclusive và resume được ưu tiên nếu cả hai cùng được đặt. Chọn resume khi cần tiếp tục các stream đang chạy và chấp nhận chi phí lưu frame. Chọn reconnect khi server không hỗ trợ resume hoặc ứng dụng chủ động mở session mới.
+In RSocket Java, `RSocketConnector.reconnect(Retry)` and `RSocketConnector.resume(Resume)` are distinct configuration modes; the API documents them as mutually exclusive, with resume taking precedence if both are set. Choose resume when you need to continue active streams and accept frame-storage overhead. Choose reconnect when the server does not support resume or the application intentionally opens a fresh session.
 
-## 13. Cấu hình resume trong Java và Spring Boot
+## 13. Configuring resume in Java and Spring
 
-Trong RSocket Java, `Resume` cấu hình thời gian giữ session, chính sách retry và frame store. Client và server đều cần bật resume. Ví dụ sau minh họa cách cấu hình client qua `RSocketRequester` trong Spring:
+In RSocket Java, `Resume` configures session retention duration, retry policy, and frame store. Both client and server must enable resume. The following example illustrates configuring a client via `RSocketRequester` in Spring:
 
 ```java
 import java.time.Duration;
@@ -236,9 +236,9 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 7000);
 ```
 
-Đoạn code minh họa API của Spring Framework và RSocket Java có hỗ trợ `resume`; chữ ký chi tiết có thể thay đổi theo phiên bản dependency. Server cũng phải bật resume trong cấu hình `RSocketServer` hoặc customizer tương ứng của Spring Boot. Chỉ bật ở client không đủ để phục hồi session.
+This code illustrates the Spring Framework and RSocket Java APIs that support `resume`; exact signatures may vary across dependency versions. The server must also enable resume in `RSocketServer` configuration or the corresponding Spring Boot customizer. Enabling it only on the client is not enough to restore a session.
 
-Ví dụ ở mức RSocket Java server:
+Server-level RSocket Java example:
 
 ```java
 import io.rsocket.core.Resume;
@@ -255,100 +255,100 @@ RSocketServer.create()
     .block();
 ```
 
-Ví dụ server lược bỏ cấu hình acceptor và lifecycle của ứng dụng để tập trung vào điểm bật resume. Trong môi trường Spring Boot, có thể cấu hình thông qua hook `RSocketServerCustomizer` của phiên bản Spring Boot đang dùng. Cần đảm bảo client và server dùng cấu hình session duration và store phù hợp với mục tiêu phục hồi.
+The server example omits acceptor setup and application lifecycle to highlight where resume is enabled. In Spring Boot, this can be configured through the `RSocketServerCustomizer` hook of your Spring Boot version. Make sure client and server use session durations and stores aligned with recovery goals.
 
-## 14. Bảo toàn trạng thái khi chạy nhiều instance
+## 14. Preserving state in multi-instance deployments
 
-Một lỗi triển khai phổ biến là client reconnect qua load balancer và được chuyển tới một server instance khác. Nếu session và frame buffer chỉ nằm trong bộ nhớ instance ban đầu, instance mới không tìm thấy token hoặc trạng thái cần thiết nên từ chối resume.
+A common deployment pitfall is when a client reconnects through a load balancer and is routed to a different server instance. If sessions and frame buffers live only in the original instance's memory, the new instance cannot locate the token or required state and rejects resume.
 
-Có một số cách giải quyết:
+Several solutions exist:
 
-- **Sticky routing:** đưa kết nối resume trở lại đúng instance đang giữ session.
-- **Shared session/frame store:** các instance có thể truy cập cùng trạng thái session và frame buffer theo token.
-- **Durable store/session recreation:** lưu đủ dữ liệu để khôi phục session qua restart, nếu implementation và thiết kế ứng dụng hỗ trợ.
-- **Fallback có kiểm soát:** nếu không thể tiếp tục session, tạo session mới và đồng bộ nghiệp vụ từ checkpoint.
+- **Sticky routing:** direct resume connections back to the exact instance holding the session.
+- **Shared session/frame store:** instances can access the same session state and frame buffer by token.
+- **Durable store/session recreation:** persist enough data to restore sessions across restarts, if the implementation and application design support it.
+- **Controlled fallback:** if the session cannot continue, open a new session and synchronize business state from a checkpoint.
 
-Store trong bộ nhớ không tự tồn tại sau khi tiến trình server dừng. Dùng Redis hoặc database làm nơi lưu frame không tự động biến resume thành khả năng khôi phục sau mọi crash; implementation phải bảo đảm tính liên tục của vị trí, thứ tự frame, session metadata và trạng thái stream. Cần kiểm thử tình huống server restart và chuyển node riêng biệt.
+In-memory stores do not survive server process termination. Putting Redis or a database in place to store frames does not automatically turn RSocket Resume into crash-proof recovery; the implementation must preserve continuity of positions, frame order, session metadata, and stream state. Test server restarts and node failover scenarios separately.
 
-## 15. Resume không bảo đảm exactly-once cho nghiệp vụ
+## 15. Resume does not guarantee business exactly-once
 
-Resume đồng bộ việc nhận frame ở tầng giao thức. Nó không biết một handler đã commit database hay chưa, một lệnh thiết bị đã được thực thi hay chưa hoặc một event đã kích hoạt side effect ở hệ thống ngoài chưa.
+Resume synchronizes frame reception at the protocol layer. It does not know whether a handler committed to a database, whether a device command executed, or whether an event triggered an external side effect.
 
-Ví dụ, server nhận một frame chứa lệnh `capture-payment`, thực hiện commit thành công rồi mất kết nối trước khi trạng thái nhận frame được phản ánh đầy đủ về client. Khi resume, frame có thể được phát lại để bảo đảm không mất dữ liệu ở tầng giao thức. Nếu handler không nhận diện lệnh trùng, khoản thanh toán có thể bị thực hiện hai lần.
+For example, the server receives a frame containing a `capture-payment` command, commits successfully, and then disconnects before frame receipt state is fully reflected back to the client. Upon resume, the frame might be replayed to ensure no protocol-level data loss. If the handler does not recognize duplicate commands, the payment could be captured twice.
 
-Để bảo vệ nghiệp vụ:
+To protect business logic:
 
-1. Mỗi command hoặc event có ID ổn định qua reconnect/resume.
-2. Server lưu trạng thái xử lý hoặc kết quả theo ID và thực hiện idempotent.
-3. Với dữ liệu cần thứ tự, dùng sequence nghiệp vụ theo aggregate hoặc thiết bị.
-4. Ghi nhận commit và trạng thái xử lý trong cùng transaction khi có thể.
-5. Sau resume hoặc fallback reconnect, đối chiếu checkpoint và truy vấn trạng thái các thao tác có kết quả chưa rõ.
+1. Give every command or event a stable ID across reconnect/resume.
+2. Persist processing state or outcome by ID on the server and execute idempotently.
+3. For ordered data, use a business sequence scoped per aggregate or device.
+4. Record the commit and processing state within the same transaction whenever possible.
+5. After resume or fallback reconnect, reconcile checkpoints and query status for operations with unknown outcomes.
 
-Không dùng implied position thay cho event ID hoặc sequence nghiệp vụ. Position là byte offset của frame trong session; sequence là thứ tự nghiệp vụ mà ứng dụng định nghĩa.
+Do not use implied position in place of an event ID or business sequence. Position is a byte offset of frames within a session; sequence is an application-defined business order.
 
-## 16. Lease và định dạng dữ liệu khi resume
+## 16. Lease and data formatting upon resume
 
-Resume tiếp tục session cũ nên không phải lúc để thay đổi data MIME type, metadata MIME type, encoding hoặc protocol version. Hai phía phải tiếp tục diễn giải frame theo hợp đồng ban đầu.
+Resume continues an existing session, so it is not the place to change data MIME types, metadata MIME types, encoding, or protocol version. Both sides must continue interpreting frames according to the original contract.
 
-Lease có một quy tắc riêng: ngữ nghĩa lease không mặc nhiên được mang qua kết nối mới sau resume. Nếu ứng dụng sử dụng LEASE để giới hạn số request được phép gửi, server cần khởi động lại ngữ nghĩa lease trên kết nối mới bằng frame `LEASE` theo protocol. Không giả định quota lease cũ vẫn còn hiệu lực chỉ vì session được resume.
+Lease has a specific rule: lease semantics do not carry over implicitly onto the new connection after resume. If the application uses `LEASE` to bound allowed requests, the server must re-establish lease semantics on the new connection via `LEASE` frames per the protocol. Never assume an old lease quota remains valid simply because the session resumed.
 
-## 17. Kiểm thử trình tự resume và đồng bộ vị trí
+## 17. Testing the resume sequence and position syncing
 
-Kiểm thử cần mô phỏng gián đoạn tại các thời điểm khác nhau, đặc biệt là sau khi một phía đã gửi frame nhưng trước khi nhận được tiến độ xác nhận từ peer.
+Tests should simulate interruptions at various points, especially after one side has sent frames but before receiving position acknowledgement from the peer.
 
-Các tình huống nên kiểm tra:
+Scenarios to verify:
 
-- Client và server cùng bật resume; `SETUP` ban đầu có resume token.
-- Transport bị ngắt khi stream đang hoạt động; client gửi `RESUME` đầu tiên trên transport mới.
-- `RESUME` dùng đúng token ban đầu và Last Received Server Position phản ánh frame cuối cùng client đã nhận.
-- First Available Client Position phản ánh frame sớm nhất client còn giữ.
-- Server trả `RESUME_OK` với Last Received Client Position chính xác.
-- Hai phía replay frame sau các mốc đã xác nhận, không bỏ sót khoảng frame cần thiết.
-- Frame store giải phóng frame cũ khi peer đã nhận và giữ frame chưa được xác nhận.
-- Resume bị từ chối khi token sai, session hết hạn hoặc buffer thiếu frame.
-- Client không tiếp tục gửi frame ứng dụng trước khi nhận `RESUME_OK`.
-- Client không thử resume lại sau `REJECTED_RESUME`; fallback tạo session mới được kiểm tra riêng.
-- Server restart hoặc load balancer chuyển node có hành vi đúng với chiến lược lưu session.
-- KEEPALIVE position cập nhật tiến độ nhận và buffer được trim đúng.
-- Replay không gây side effect nghiệp vụ trùng nhờ idempotency.
-- Lease được thiết lập lại khi cần sau resume.
+- Both client and server enable resume; initial `SETUP` includes a resume token.
+- Transport drops while a stream is active; client sends `RESUME` first on the new transport.
+- `RESUME` uses the original token and `Last Received Server Position` reflects the last frame the client received.
+- `First Available Client Position` reflects the earliest frame the client still retains.
+- Server replies `RESUME_OK` with the accurate `Last Received Client Position`.
+- Both sides replay frames after confirmed markers without leaving gaps.
+- Frame store evicts old frames once acknowledged by the peer and retains unacknowledged frames.
+- Resume is rejected when the token is wrong, session expired, or buffer lacks needed frames.
+- Client does not send application frames before receiving `RESUME_OK`.
+- Client does not retry resuming after `REJECTED_RESUME`; fallback to a new session is tested separately.
+- Server restarts or load-balancer node shifts behave consistently with the session storage strategy.
+- `KEEPALIVE` positions update receive progress and trim buffers correctly.
+- Replay causes no duplicate business side effects thanks to idempotency.
+- Leases are re-issued when needed after resume.
 
-Nên kiểm thử cả TCP và WebSocket nếu hệ thống hỗ trợ hai transport. Cần đo thời gian resume, số byte replay, số lần bị từ chối và kích thước buffer để xác định cấu hình session duration phù hợp.
+Test both TCP and WebSocket if the system supports both transports. Measure resume duration, replayed bytes, rejection counts, and buffer size to determine an appropriate session duration configuration.
 
-## 18. Những lỗi thường gặp
+## 18. Common pitfalls
 
-**Cho rằng resume luôn thành công.** Resume là tùy chọn và lạc quan; token, session hoặc buffer có thể không còn hợp lệ.
+**Assuming resume always succeeds.** Resume is optional and optimistic; tokens, sessions, or buffers may no longer be valid.
 
-**Nhầm position với số thứ tự message.** Implied position được tính từ độ dài frame đã mã hóa theo từng chiều, không phải sequence nghiệp vụ.
+**Confusing position with message count.** Implied position is calculated from encoded frame lengths per direction, not business sequences.
 
-**Đảo nghĩa hai trường trong RESUME.** Last Received Server Position nói client đã nhận từ server đến đâu; First Available Client Position nói client còn giữ frame gửi đi từ đâu.
+**Swapping the meanings of the two fields in RESUME.** `Last Received Server Position` states how far the client received from the server; `First Available Client Position` states from where the client still retains outbound frames.
 
-**Nhầm RESUME_OK.** Last Received Client Position trong `RESUME_OK` là mốc server đã nhận từ client, không phải mốc client đã nhận từ server.
+**Misreading RESUME_OK.** `Last Received Client Position` in `RESUME_OK` is the marker the server received from the client, not what the client received from the server.
 
-**Gửi request ứng dụng trước RESUME_OK.** Client phải chờ server chấp nhận resume trước khi tiếp tục trao đổi frame thông thường.
+**Sending application requests before RESUME_OK.** The client must wait for the server to accept resume before resuming normal frame exchange.
 
-**Chỉ bật resume ở client.** Server cũng phải bật resume và giữ session/frame state tương ứng.
+**Enabling resume only on the client.** The server must also enable resume and retain corresponding session/frame state.
 
-**Dùng frame store không có giới hạn.** Buffer vô hạn có thể làm cạn bộ nhớ; buffer quá nhỏ lại khiến resume thất bại. Cần capacity và session duration rõ ràng.
+**Using an unbounded frame store.** Unbounded buffers can exhaust memory; overly small buffers cause resume failures. Clear capacity and session duration limits are required.
 
-**Cho rằng in-memory store sống qua server restart.** Trạng thái trong heap mất khi tiến trình dừng. Khả năng resume qua restart cần store và session recovery được thiết kế riêng.
+**Assuming an in-memory store survives server restarts.** Heap state disappears when a process stops. Resuming across restarts requires purpose-built storage and session recovery.
 
-**Xem resume là exactly-once.** Frame replay không bảo đảm side effect nghiệp vụ chỉ chạy một lần. Dùng ID và idempotency.
+**Treating resume as exactly-once.** Frame replay does not guarantee business side effects run only once. Use IDs and idempotency.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- Resume là khả năng tùy chọn, do client khởi tạo và server chấp nhận hoặc từ chối.
-- `SETUP` ban đầu phải bật resume và cung cấp token nhận diện session.
-- `RESUME` là frame cấp connection với stream ID `0`; client gửi token, Last Received Server Position và First Available Client Position.
-- `RESUME_OK` là phản hồi cấp connection với Last Received Client Position do server xác nhận.
-- Implied position là vị trí byte tích lũy theo từng chiều, tính từ frame đã mã hóa sau fragmentation và không phải sequence nghiệp vụ.
-- Hai phía cần giữ session state và frame chưa được peer xác nhận; KEEPALIVE position có thể hỗ trợ trim retransmission buffer.
-- Sau `RESUME_OK`, hai phía phát lại phần frame còn thiếu rồi tiếp tục session cũ.
-- `REJECTED_RESUME` kết thúc nỗ lực resume của session đó; fallback bằng `SETUP` tạo session mới và cần đồng bộ nghiệp vụ.
-- Resume không bảo đảm exactly-once; cần idempotency, event ID và checkpoint cho side effect.
-- Trong hệ thống nhiều instance, session/frame store phải được định tuyến hoặc chia sẻ đúng cách; in-memory state không sống qua server restart.
+- Resume is an optional capability initiated by the client and accepted or rejected by the server.
+- Initial `SETUP` must enable resume and supply a session-identifying token.
+- `RESUME` is a connection-level frame with stream ID `0`; the client sends the token, `Last Received Server Position`, and `First Available Client Position`.
+- `RESUME_OK` is a connection-level response carrying `Last Received Client Position` confirmed by the server.
+- Implied position is a cumulative per-direction byte offset computed from encoded frames after fragmentation, not a business sequence.
+- Both sides must retain session state and frames unacknowledged by the peer; `KEEPALIVE` positions can help trim the retransmission buffer.
+- After `RESUME_OK`, both sides replay missing frames and continue the old session.
+- `REJECTED_RESUME` ends resume attempts for that session; falling back via `SETUP` creates a new session and requires business resynchronization.
+- Resume does not guarantee exactly-once; idempotency, event IDs, and checkpoints are needed for side effects.
+- In multi-instance deployments, session/frame stores must be routed or shared properly; in-memory state does not survive server restarts.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol — Resuming Operation](https://rsocket.io/about/protocol/)
 - [Spring Framework — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)

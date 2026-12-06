@@ -1,21 +1,21 @@
-# Phân biệt bộ nhớ đệm bản dựng với bộ nhớ đệm của trình quản lý gói
+# Distinguishing Build Cache from Package-Manager Cache
 
-Khi chạy `docker build` lần thứ hai, bạn thường thấy một số bước hiện `CACHED` và bản dựng hoàn thành rất nhanh. Tuy nhiên, chỉ cần sửa `requirements.txt` hoặc `package-lock.json`, bước cài thư viện chạy lại và có thể phải tải toàn bộ dependency từ Internet. **Vì sao Docker đã có cache mà trình quản lý gói vẫn tải lại?**
+When running `docker build` a second time, you often see several steps print `CACHED` and the build finish very quickly. However, simply editing `requirements.txt` or `package-lock.json` causes the dependency-installation step to rerun and potentially redownload every dependency from the Internet. **Why does the package manager still redownload packages when Docker already has caching?**
 
-Câu trả lời nằm ở hai loại bộ nhớ đệm có **đơn vị lưu trữ và quy tắc tái sử dụng khác nhau**:
+The answer lies in two kinds of cache that have **different storage units and reuse rules**:
 
-1. **Bộ nhớ đệm bản dựng (build cache)**, do Docker builder/BuildKit quản lý, giúp **bỏ qua toàn bộ thao tác build** khi đầu vào tương ứng chưa thay đổi.
-2. **Bộ nhớ đệm của trình quản lý gói (package-manager cache)**, do `pip`, `npm`, `apt`, Maven, Gradle... sử dụng, giúp **tái sử dụng gói hoặc metadata đã tải** khi bước cài đặt thực sự phải chạy lại.
+1. **Build cache**, managed by the Docker builder/BuildKit, **skips the entire build operation** when its corresponding inputs have not changed.
+2. **Package-manager cache**, used by `pip`, `npm`, `apt`, Maven, Gradle, and others, **reuses previously downloaded packages or metadata** when the installation step actually has to rerun.
 
-Bài thuộc chương **Tối ưu bản dựng** của module Docker. Hiểu ranh giới giữa hai cache giúp tối ưu Dockerfile/BuildKit, giảm thời gian build và lưu lượng mạng, kiểm soát kích thước image, biết khi nào phải làm mới dependency để nhận bản vá bảo mật, và chẩn đoán những khác biệt giữa máy phát triển và pipeline CI/CD. Kiến thức cũng áp dụng khi triển khai image qua Docker Compose và quản lý storage/cache của Docker Engine.
+This lesson belongs to the **Build Optimization** chapter of the Docker module. Understanding the boundary between these two caches helps optimize Dockerfiles/BuildKit, cut build times and network traffic, control image size, know when dependencies must be refreshed for security patches, and diagnose differences between developer machines and CI/CD pipelines. This knowledge also applies when deploying images via Docker Compose and managing Docker Engine storage/cache.
 
-## 1. Định nghĩa hai lớp cache
+## 1. Defining the Two Cache Layers
 
-### 1.1. Build cache: tái sử dụng kết quả của một bước build
+### 1.1. Build Cache: Reusing the Result of a Build Step
 
-Dockerfile mô tả quá trình tạo image bằng các chỉ thị như `FROM`, `COPY`, `RUN`. BuildKit chuyển các đầu vào thành đồ thị tác vụ và có thể ghi nhớ **kết quả của tác vụ đã thực hiện**. Nếu tác vụ và các phụ thuộc đầu vào vẫn phù hợp với cache key, builder dùng kết quả đã có thay vì thực hiện lại.
+A Dockerfile describes image creation using instructions such as `FROM`, `COPY`, and `RUN`. BuildKit turns those inputs into a task graph and can record **the result of an executed task**. If the task and its input dependencies still match the cache key, the builder reuses the stored result instead of executing it again.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -26,9 +26,9 @@ COPY app.py .
 CMD ["python", "-u", "app.py"]
 ~~~
 
-Khi chỉ sửa `app.py`, hai bước `COPY requirements.txt .` và `RUN ... pip install` có thể được **tái sử dụng từ build cache**. Điều đó nghĩa là **`pip` không được chạy lại**, nên có hay không có cache tải gói của pip cũng chưa quan trọng trong lần build này.
+When only `app.py` is edited, both `COPY requirements.txt .` and `RUN ... pip install` can be **reused from the build cache**. That means **`pip` is not invoked at all**, so whether pip has a download cache or not does not matter during this build.
 
-Log BuildKit thường có phần gần như:
+BuildKit logs typically look something like:
 
 ~~~text
 #5 [3/5] COPY requirements.txt .
@@ -39,86 +39,86 @@ Log BuildKit thường có phần gần như:
 #7 DONE
 ~~~
 
-Các số bước và định dạng output thay đổi theo builder/phiên bản. Từ khóa `CACHED` cho biết **builder đã bỏ qua thực thi bước đó**.
+Step numbers and output formatting vary by builder and version. The keyword `CACHED` indicates **the builder skipped executing that step**.
 
-### 1.2. Package-manager cache: tái sử dụng dữ liệu tải về
+### 1.2. Package-Manager Cache: Reusing Downloaded Data
 
-Khi `pip install`, `npm ci` hoặc `apt-get install` **phải chạy thật**, trình quản lý gói có thể sử dụng:
+When `pip install`, `npm ci`, or `apt-get install` **actually has to run**, the package manager can use:
 
-- Gói/wheel/tarball đã tải trong cache.
-- HTTP response, metadata registry hoặc package index còn hợp lệ.
-- Các artifact phụ trợ phục vụ giải quyết dependency (tùy công cụ).
+- Previously downloaded packages, wheels, or tarballs in its cache.
+- Still-valid HTTP responses, registry metadata, or package indexes.
+- Auxiliary artifacts supporting dependency resolution (depending on the tool).
 
-Ví dụ `pip` có thể dùng nội dung trong `~/.cache/pip`; `npm` thường dùng thư mục cache `~/.npm`; `apt` có thể dùng các gói `.deb` trong `/var/cache/apt/archives`. Tên đường dẫn phụ thuộc image, user, cấu hình và phiên bản công cụ.
+For instance, `pip` can use contents in `~/.cache/pip`; `npm` typically uses the `~/.npm` cache directory; `apt` can keep `.deb` packages in `/var/cache/apt/archives`. Exact paths depend on the image, user, configuration, and tool version.
 
-Package-manager cache **không đồng nghĩa thư viện đã được cài**:
+Package-manager cache **does not mean the libraries are already installed**:
 
-- `pip` dùng cache để tăng tốc cài lại, nhưng thư viện được cài ở vị trí khác (ví dụ site-packages).
-- `npm` có cache tarball/content trong `~/.npm`, nhưng dependency chạy ứng dụng thường nằm ở `node_modules`.
-- `apt` lưu một số gói tải về trong cache; file thực thi và thư viện được cài vào các thư mục hệ thống.
+- `pip` uses its cache to speed up reinstallation, yet libraries are installed elsewhere (e.g., `site-packages`).
+- `npm` keeps a tarball/content cache in `~/.npm`, yet runtime dependencies generally live in `node_modules`.
+- `apt` stores downloaded packages in its cache; executables and libraries are installed into system directories.
 
-Do đó, bước `RUN pip install` có thể phải chạy lại nhưng **không nhất thiết phải tải lại mọi gói** nếu package-manager cache còn tồn tại và hợp lệ.
+Therefore, `RUN pip install` may have to rerun yet **not necessarily redownload every package** if a valid package-manager cache is present.
 
-### 1.3. Sơ đồ tổng hợp
+### 1.3. Summary Diagram
 
 ~~~mermaid
 flowchart TB
-    SRC["Dockerfile + base image<br/>requirements / lockfile / source"] --> BK["BuildKit: tính cache key"]
+    SRC["Dockerfile + base image<br/>requirements / lockfile / source"] --> BK["BuildKit: compute cache key"]
     BK --> HIT{"Build cache hit?"}
-    HIT -->|Có| REUSE["Tái sử dụng kết quả bước<br/>Không chạy pip/npm/apt"]
-    HIT -->|Không| RUN["Thực thi lệnh RUN"]
-    RUN --> PKG["Trình quản lý gói<br/>pip / npm / apt"]
-    PKG --> FOUND{"Có gói trong<br/>package cache?"}
-    FOUND -->|Có| PC["Đọc artifact đã lưu"]
-    FOUND -->|Không / hết hạn| NET["Tải từ registry / mirror"]
-    PC --> INSTALL["Cài dependency vào filesystem<br/>của bước build"]
+    HIT -->|Yes| REUSE["Reuse step result<br/>Do not run pip/npm/apt"]
+    HIT -->|No| RUN["Execute RUN command"]
+    RUN --> PKG["Package manager<br/>pip / npm / apt"]
+    PKG --> FOUND{"Package present in<br/>package cache?"}
+    FOUND -->|Yes| PC["Read stored artifact"]
+    FOUND -->|No / expired| NET["Download from registry / mirror"]
+    PC --> INSTALL["Install dependencies into<br/>build step filesystem"]
     NET --> INSTALL
-    INSTALL --> RESULT["Kết quả bước build<br/>lưu vào build cache"]
-    REUSE --> IMAGE["Image cuối"]
+    INSTALL --> RESULT["Build step result<br/>saved to build cache"]
+    REUSE --> IMAGE["Final image"]
     RESULT --> IMAGE
-    MOUNT["BuildKit cache mount<br/>--mount=type=cache"] -.->|"Cung cấp thư mục cache<br/>qua các lần thực thi"| PKG
+    MOUNT["BuildKit cache mount<br/>--mount=type=cache"] -.->|"Provides cache directory<br/>across executions"| PKG
 ~~~
 
-Hình thể hiện đường đi logic: **build cache được kiểm tra trước khi bước cài package chạy**. BuildKit cache mount là cầu nối giúp package-manager cache có chỗ lưu **bên ngoài nội dung layer cuối** để vẫn hữu ích khi build cache của bước bị invalidated.
+The diagram shows the logical flow: **the build cache is checked before the package-installation step runs**. BuildKit cache mounts act as the bridge giving the package-manager cache persistent storage **outside the final layer contents**, keeping it useful when a step's build cache invalidates.
 
-## 2. Bảng so sánh: cùng gọi là cache nhưng khác vai trò
+## 2. Comparison Table: Both Called "Cache," Different Roles
 
-| Tiêu chí | Build cache của Docker/BuildKit | Cache của pip/npm/apt |
+| Criterion | Docker/BuildKit build cache | pip/npm/apt cache |
 |---|---|---|
-| Đơn vị tái sử dụng | Kết quả tác vụ, filesystem snapshot, layer hoặc metadata build | Gói tải về, wheel, tarball, metadata/index theo quy tắc công cụ |
-| Ai quyết định cache hit? | Builder dựa trên instruction và các đầu vào liên quan | Trình quản lý gói dựa trên tên, phiên bản, hash, URL, chính sách và độ hợp lệ cache |
-| Khi cache hit | Bỏ qua thực thi tác vụ tương ứng | Tác vụ vẫn chạy nhưng giảm tải mạng/giải quyết gói |
-| Khi sửa lockfile/requirements | Bước `COPY` và các tác vụ phụ thuộc có thể mất cache | Gói không thay đổi vẫn có thể được lấy lại từ package cache |
-| Vị trí thường gặp | Bộ nhớ đệm do builder/BuildKit quản lý | Thư mục như `/root/.cache/pip`, `/root/.npm`, `/var/cache/apt` |
-| Có tự tồn tại qua mỗi lần `RUN` không? | Kết quả được builder lưu theo cơ chế cache | **Không bảo đảm** nếu cache chỉ nằm trong filesystem layer hoặc bước khác |
-| Lệnh kiểm soát | `docker build --no-cache`, `docker builder prune`, `docker buildx du` (tùy builder) | `pip --no-cache-dir`, `npm cache`, thiết lập apt, tùy công cụ |
-| Thời gian sống | Phụ thuộc builder, dung lượng, garbage collection, cache import/export | Phụ thuộc đường dẫn, gói hợp lệ, dọn cache, và cách mount/lưu thư mục |
-| Ảnh hưởng tới image cuối | Kết quả build đã được chọn có thể thành layer/image | Cache tải gói **có thể làm image lớn** nếu để trong layer, trừ khi tách ra đúng cách |
-| Tái sử dụng trong CI | Cần builder/cache nội bộ hoặc nhập cache ngoài | Cần lưu cache của package manager bằng cache mount hoặc cơ chế cache riêng |
+| Unit of reuse | Task result, filesystem snapshot, layer, or build metadata | Downloaded packages, wheels, tarballs, metadata/indexes per tool rules |
+| What decides a cache hit? | Builder based on the instruction and relevant inputs | Package manager based on name, version, hash, URL, policy, and cache validity |
+| On a cache hit | Skips executing the corresponding task | Task still runs, reducing network downloads / package resolution work |
+| When lockfile/requirements change | `COPY` step and dependent tasks may miss cache | Unchanged packages can still be fetched from the package cache |
+| Common location | Cache storage managed by the builder/BuildKit | Directories such as `/root/.cache/pip`, `/root/.npm`, `/var/cache/apt` |
+| Persists automatically across `RUN`s? | Results are stored by the builder per its cache mechanism | **Not guaranteed** if cache resides only inside a filesystem layer or another step |
+| Control commands | `docker build --no-cache`, `docker builder prune`, `docker buildx du` (builder-dependent) | `pip --no-cache-dir`, `npm cache`, apt settings, tool-dependent |
+| Lifetime | Depends on builder, capacity, garbage collection, cache import/export | Depends on path, package validity, cleanup, and how the directory is mounted/persisted |
+| Impact on final image | Selected build results can become image layers | Package download cache **can bloat the image** if left in a layer, unless separated properly |
+| Reuse in CI | Requires local/persistent builder cache or external cache import | Must persist package-manager cache via cache mount or separate CI cache mechanism |
 
-**Câu nhớ nhanh:** *Build cache tiết kiệm một lần chạy lệnh; package-manager cache tiết kiệm việc tải/chuẩn bị gói khi lệnh ấy phải chạy.*
+**Quick mnemonic:** *Build cache saves running the command; package-manager cache saves downloading/preparing packages when that command has to run.*
 
-## 3. Cách BuildKit quyết định bước nào phải chạy lại
+## 3. How BuildKit Decides Which Steps Must Rerun
 
-### 3.1. Cache key không chỉ là dòng lệnh
+### 3.1. Cache Keys Are More Than the Command Line
 
-Một cách đơn giản hóa: cache key của tác vụ phụ thuộc vào **chỉ thị**, **tham số build**, **đầu vào được sử dụng**, **kết quả các bước phụ thuộc** và những cấu hình builder liên quan.
+Simplified: a task's cache key depends on **the instruction**, **build arguments**, **consumed inputs**, **results of upstream dependent steps**, and relevant builder settings.
 
-Với `COPY requirements.txt .`, nội dung và metadata thích hợp của file đầu vào ảnh hưởng khả năng reuse. Với `RUN pip install ...`, nếu kết quả lớp trước thay đổi thì builder có thể phải thực thi lại bước RUN.
+For `COPY requirements.txt .`, contents and relevant metadata of input files affect reuse. For `RUN pip install ...`, if the previous layer's result changes, the builder may need to re-execute the `RUN` step.
 
-Một điểm rất dễ nhầm: **BuildKit không kiểm tra tự động toàn bộ nội dung mới nhất trên Internet để xác định cache hit của một RUN**. Lệnh:
+A common mistake: **BuildKit does not automatically check the latest content on the Internet to determine a `RUN` cache hit.** The command:
 
 ~~~dockerfile
 RUN apt-get update && apt-get install -y curl
 ~~~
 
-có thể được cache nếu đầu vào build không thay đổi, dù package repository đã đăng gói mới. Vì vậy, build cache hit **không chứng minh** dependency đã cập nhật bản vá mới nhất.
+can hit the cache when build inputs have not changed, even if the package repository has published newer packages. Thus, a build cache hit **does not prove** dependencies have the latest patches.
 
-### 3.2. Thay đổi Dockerfile tác động theo thứ tự phụ thuộc
+### 3.2. Dockerfile Changes Propagate by Dependency Order
 
-So sánh hai cách viết Dockerfile Python.
+Compare two ways to write a Python Dockerfile.
 
-**Cách chưa tối ưu:**
+**Unoptimized approach:**
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -128,9 +128,9 @@ RUN python -m pip install --no-cache-dir -r requirements.txt
 CMD ["python", "app.py"]
 ~~~
 
-Khi `app.py` thay đổi, bước `COPY . .` thay đổi; bước cài `pip` sau đó thường không thể dùng lại cache kết quả của lần trước.
+When `app.py` changes, `COPY . .` changes; the subsequent `pip` installation step generally cannot reuse the prior result cache.
 
-**Cách tách dependency trước:**
+**Separating dependencies first:**
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -141,25 +141,25 @@ COPY app.py .
 CMD ["python", "app.py"]
 ~~~
 
-Sửa `app.py` chỉ làm thay đầu vào của `COPY app.py .`; kết quả cài thư viện **có thể được reuse** nếu `requirements.txt`, image nền và các đầu vào khác không đổi.
+Editing `app.py` changes only the input to `COPY app.py .`; the library installation result **can be reused** if `requirements.txt`, the base image, and other inputs have not changed.
 
-### 3.3. Bảng tình huống cache hit/miss
+### 3.3. Cache Hit/Miss Scenarios Table
 
-| Thay đổi | Build cache của `RUN pip install` trong Dockerfile tối ưu | Package-manager cache có hữu ích không? |
+| Change | Build cache of `RUN pip install` in optimized Dockerfile | Is package-manager cache helpful? |
 |---|---|---|
-| Build lại không thay gì | Thường **hit**, `pip` không chạy | Không được truy cập vì bước bị bỏ qua |
-| Chỉ sửa `app.py` ở bước `COPY` sau cài thư viện | Thường **hit**, `pip` không chạy | Không cần |
-| Sửa `requirements.txt` | Có thể **miss**, `pip` chạy lại | Có, nếu cache gói còn sẵn và hợp lệ |
-| Đổi image nền hoặc kiến trúc build | Có thể mất cache các bước phụ thuộc | Có thể hữu ích, nhưng artifact phải phù hợp hệ điều hành/ABI/kiến trúc |
-| Chạy `docker build --no-cache` | Buộc không dùng cache tác vụ Dockerfile cho bản build đó | **Có thể vẫn** dùng cache mount của pip nếu còn; tùy builder |
-| Dùng `pip install --no-cache-dir` | Không tự tắt build cache của Docker | Vô hiệu hóa cache tải gói của pip trong lần chạy đó |
-| Chạy `docker builder prune` | Có thể xóa dữ liệu build cache theo phạm vi lệnh | Cache mount do builder quản lý cũng có thể bị thu hồi |
+| Rebuild with nothing changed | Usually **hits**, `pip` does not run | Not accessed because the step is skipped |
+| Edit only `app.py` in a `COPY` after install | Usually **hits**, `pip` does not run | Not needed |
+| Edit `requirements.txt` | Likely **misses**, `pip` reruns | Yes, if valid cached packages remain available |
+| Change base image or build architecture | Can invalidate cache for dependent steps | May help, though artifacts must match OS/ABI/architecture |
+| Run `docker build --no-cache` | Forces skipping Dockerfile task cache for that build | **May still** use pip's cache mount if present; depends on builder |
+| Use `pip install --no-cache-dir` | Does not disable Docker's build cache | Disables pip's download cache for that run |
+| Run `docker builder prune` | Can delete build cache data within command scope | Builder-managed cache mounts may also be reclaimed |
 
-Cần phân biệt một lần `RUN` **bị chạy lại** với lệnh `pip` **phải tải lại**. Đó là hai câu hỏi độc lập; tối ưu đúng là giảm cả hai nguồn chi phí ở những tình huống tương ứng.
+Distinguish a `RUN` step **rerunning** from `pip` **having to redownload**. These are two independent questions; proper optimization cuts both costs in their respective scenarios.
 
-## 4. Vì sao cache tải gói đôi khi không giúp ở những lần build kế tiếp?
+## 4. Why Package Download Cache Sometimes Fails to Help Subsequent Builds
 
-Giả sử Dockerfile có:
+Suppose a Dockerfile contains:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -168,20 +168,20 @@ COPY requirements.txt .
 RUN python -m pip install -r requirements.txt
 ~~~
 
-`pip` thường lưu HTTP response, wheel hoặc gói trong một thư mục cache của user thực thi. Trong một bước `RUN` bình thường, thư mục ấy có thể trở thành **một phần của filesystem layer kết quả**, làm image lớn thêm. Điều này tạo hai vấn đề:
+`pip` normally stores HTTP responses, wheels, or packages in the executing user's cache directory. In a standard `RUN` step, that directory can become **part of the resulting filesystem layer**, enlarging the image. This creates two problems:
 
-1. **Image final chứa dữ liệu tải về không cần cho runtime.** Các gói đã được cài rồi, nhiều file cache không cần thiết để chạy ứng dụng.
-2. **Một lần rebuild mất cache của bước cũ không bảo đảm dùng được cache tải gói ở layer cũ.** Nếu builder phải chạy một nhánh mới từ trạng thái trước khi cài gói, thư mục cache do bước cài trước tạo ra không đương nhiên nằm trong filesystem đầu vào của bước đó.
+1. **The final image holds download data unnecessary at runtime.** Packages are already installed, so many cache files are useless for running the app.
+2. **A cache-missed rebuild of that step does not automatically see the package download cache from the old layer.** If the builder branches from the state prior to package installation, the cache directory created by the previous install step is not naturally present in the new step's input filesystem.
 
-Giải pháp phổ biến trước đây là dùng `pip install --no-cache-dir` để **không để cache pip vào layer**. Cách này có thể làm image gọn hơn, nhưng khi bước cài chạy lại sẽ **không có cache tải gói của pip** từ bước cài trước.
+A traditional workaround was `pip install --no-cache-dir` to **keep pip cache out of the layer**. While that makes the image leaner, when the install step reruns it **lacks pip's download cache** from earlier installs.
 
-BuildKit giải quyết tốt hơn bằng **cache mount**: lưu cache của trình quản lý gói ở chỗ builder quản lý, **không nhúng nội dung cache đó vào filesystem layer của image**.
+BuildKit solves this cleanly with **cache mounts**: storing package-manager cache in a location managed by the builder, **without baking that cache content into the image filesystem layer**.
 
-## 5. Cache mount của BuildKit: cầu nối giữa hai lớp cache
+## 5. BuildKit Cache Mounts: Bridging the Two Cache Layers
 
-### 5.1. Cú pháp
+### 5.1. Syntax
 
-BuildKit hỗ trợ gắn thư mục cache vào lệnh `RUN`:
+BuildKit supports mounting a cache directory into a `RUN` instruction:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -197,57 +197,57 @@ COPY app.py .
 CMD ["python", "-u", "app.py"]
 ~~~
 
-Khi thực thi bước `RUN`, builder mount một thư mục cache tại `/root/.cache/pip`, nơi pip có thể đọc/ghi nội dung tải về. **Nội dung cache mount không được đưa vào layer kết quả của bước RUN**, dù các thư viện cài vào site-packages vẫn nằm trong kết quả image.
+When executing `RUN`, the builder mounts a cache directory at `/root/.cache/pip`, where `pip` can read and write downloaded content. **Cache mount contents are excluded from the `RUN` step's output layer**, while libraries installed into `site-packages` remain in the resulting image.
 
-Cơ chế này có hai lợi ích riêng:
+This yields two distinct benefits:
 
-- Nếu **build cache hit**, bước `RUN` được bỏ qua hoàn toàn.
-- Nếu **build cache miss**, `pip` chạy lại nhưng có thể tái sử dụng những gói đã tải nằm trong cache mount.
+- On a **build cache hit**, `RUN` is skipped entirely.
+- On a **build cache miss**, `pip` reruns yet can reuse previously downloaded packages sitting in the cache mount.
 
-> Cache mount là công cụ **tăng tốc**, không phải đầu vào bền vững bắt buộc. Build phải hoạt động đúng khi cache mount rỗng, đã bị xóa hoặc không có bản ghi mong muốn.
+> A cache mount is an **acceleration** tool, not a mandatory persistent input. Builds must still succeed when the cache mount is empty, evicted, or missing desired entries.
 
-### 5.2. Ba thứ cần phân biệt trong ví dụ pip
+### 5.2. Three Things to Distinguish in the pip Example
 
-| Thứ | Nằm ở đâu sau một lần build? | Có cần trong image chạy ứng dụng? |
+| Item | Where does it live after a build? | Needed in the runtime app image? |
 |---|---|---|
-| Kết quả `RUN pip install ...` | Snapshot/layer kết quả có thể được BuildKit reuse | Có: các thư viện đã cài cho runtime |
-| Cache tải gói pip | Cache mount ở `/root/.cache/pip` do builder quản lý | Không; image cần các thư viện đã cài, không cần cache wheel/HTTP |
-| Tệp `requirements.txt` | Được `COPY` vào filesystem build/image | Có thể giữ để hỗ trợ kiểm toán, nhưng không bắt buộc cho chạy app trong mọi trường hợp |
+| Result of `RUN pip install ...` | Output snapshot/layer reusable by BuildKit | Yes: the installed runtime libraries |
+| pip package download cache | Cache mount at `/root/.cache/pip` managed by the builder | No; the image needs installed libraries, not wheel/HTTP caches |
+| `requirements.txt` file | `COPY`ed into the build/image filesystem | Can be retained for auditing, though not always required to run the app |
 
-Trong lab, `python:3.12-slim` cài đặt pip với user root trong lúc build và Python app chạy user phù hợp về sau; nếu đổi sang `USER 10001` **trước** lệnh cài, vị trí cache và quyền thư mục phải được điều chỉnh. Không áp dụng máy móc `/root/.cache/pip` cho mọi image.
+In this lab, `python:3.12-slim` runs `pip install` as root at build time and switches to an appropriate runtime user later; if you switch to `USER 10001` **before** installation, adjust the cache path and directory permissions accordingly. Never apply `/root/.cache/pip` mechanically to every image.
 
-### 5.3. Các tham số cache mount hay dùng
+### 5.3. Common Cache Mount Parameters
 
 ~~~dockerfile
 RUN --mount=type=cache,id=pip-cache-lesson,target=/root/.cache/pip,sharing=shared \
     python -m pip install -r requirements.txt
 ~~~
 
-| Tùy chọn | Vai trò |
+| Option | Role |
 |---|---|
-| `type=cache` | Yêu cầu BuildKit cung cấp vùng cache gắn vào RUN |
-| `target=...` | Đường dẫn cache xuất hiện **trong tiến trình build** |
-| `id=...` | Định danh cache, giúp chủ động dùng chung hoặc cô lập giữa các bước/build trên cùng builder |
-| `sharing=shared` | Các bước build có thể truy cập chung cache theo cơ chế đồng thời của builder |
-| `sharing=locked` | Yêu cầu các bước khác chờ để truy cập độc quyền; phù hợp công cụ không an toàn khi ghi đồng thời |
-| `sharing=private` | Dùng cache riêng khi có truy cập đồng thời, tùy cách builder cấp phát |
-| `uid`, `gid`, `mode` | Thiết lập quyền khi thư mục cache được tạo mới, hữu ích với non-root build |
+| `type=cache` | Requests BuildKit to attach a cache region to `RUN` |
+| `target=...` | Cache path exposed **inside the build process** |
+| `id=...` | Cache identifier, enabling explicit sharing or isolation across steps/builds on the same builder |
+| `sharing=shared` | Build steps can access the cache concurrently per builder concurrency rules |
+| `sharing=locked` | Forces other steps to wait for exclusive access; suited to tools unsafe for concurrent writes |
+| `sharing=private` | Allocates a separate cache under concurrent access, depending on builder allocation |
+| `uid`, `gid`, `mode` | Sets permissions when the cache directory is newly created; useful for non-root builds |
 
-Khi cache mount không ghi `id`, builder có thể dùng `target` để định danh. Đặt `id` rõ ràng giúp tránh vô tình dùng chung cache giữa các dự án hoặc bộ dependency khác nhau; vẫn phải hiểu cache thuộc phạm vi **builder**, không phải một volume đặt tên của Docker Engine.
+When a cache mount omits `id`, the builder may default to using `target` as the identifier. Specifying `id` explicitly prevents accidental cache sharing between different projects or dependency sets; remember that the cache is scoped to the **builder**, not a Docker Engine named volume.
 
-**Không dùng cache mount như cơ chế lưu dữ liệu quan trọng**: nó có thể bị garbage collection, prune hoặc thay thế bất kỳ lúc nào. Cũng không phụ thuộc vào trạng thái cache để quyết định nội dung build đúng/sai: kết quả phải xuất phát từ các đầu vào đã khai báo.
+**Do not use a cache mount to store critical data**: it can be garbage-collected, pruned, or replaced at any time. Nor should build correctness depend on cache state: outputs must derive strictly from declared inputs.
 
-## 6. Lab xuyên suốt với pip: nhìn được hai lần tiết kiệm khác nhau
+## 6. End-to-End Lab with pip: Seeing Two Distinct Savings
 
-Bài lab dùng ba Dockerfile để quan sát:
+This lab uses three Dockerfiles to observe:
 
-1. Dockerfile đặt `COPY . .` quá sớm nên thay file ứng dụng dễ invalid cache của bước cài dependency.
-2. Dockerfile tách `requirements.txt` trước nên thay mã ứng dụng không cần chạy lại pip.
-3. Dockerfile có cache mount: khi pip buộc chạy lại, những artifact tải về đã có có thể được dùng lại.
+1. A Dockerfile placing `COPY . .` too early, so editing app files invalidates the dependency-installation cache.
+2. A Dockerfile separating `requirements.txt` first, so editing app code skips rerunning pip.
+3. A Dockerfile with a cache mount: when pip must rerun, previously downloaded artifacts can be reused.
 
-**Điều kiện:** Docker Engine đang chạy Linux containers, BuildKit hoạt động và có kết nối tới Python package index khi cần tải lần đầu. Không dùng cache bí mật hoặc package private trong bài lab. Tạo thư mục `build-cache-lab` trên máy học viên; các file minh họa dưới đây là nội dung **tạo để thực hành**, không phải file của module đang được viết.
+**Prerequisites:** Docker Engine running Linux containers, BuildKit enabled, and connectivity to the Python package index for initial downloads. Do not use secret caches or private packages in this lab. Create a `build-cache-lab` directory on the learner's machine; the sample files below are contents **created for practice**, not files belonging to this documentation repository.
 
-### 6.1. Tạo mã nguồn và dependency
+### 6.1. Create Source Code and Dependencies
 
 `requirements.txt`:
 
@@ -278,11 +278,11 @@ dist/
 build/
 ~~~
 
-`.dockerignore` giảm tệp không cần thiết trong build context và tránh thay đổi ngẫu nhiên làm invalid cache. Việc ignore file bí mật không thay cho quy trình cấp secrets an toàn khi build.
+`.dockerignore` reduces unnecessary files in the build context and prevents stray edits from invalidating cache. Ignoring secret files does not replace secure build-time secret delivery workflows.
 
-### 6.2. Dockerfile.naive — cache bước dễ bị vô hiệu hóa
+### 6.2. Dockerfile.naive — Easily Invalidated Step Cache
 
-Tạo `Dockerfile.naive`:
+Create `Dockerfile.naive`:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -294,26 +294,26 @@ RUN python -m pip install --no-cache-dir -r requirements.txt
 CMD ["python", "-u", "app.py"]
 ~~~
 
-Build lần đầu và lần hai:
+Build the first and second times:
 
 ~~~bash
 docker build --progress=plain -f Dockerfile.naive -t cache-lab:naive .
 docker build --progress=plain -f Dockerfile.naive -t cache-lab:naive .
 ~~~
 
-Quan sát lần thứ hai: bước `RUN pip install` thường hiện `CACHED`, nên không có lệnh pip chạy thực sự.
+Observe the second run: `RUN pip install` usually shows `CACHED`, so pip does not actually execute.
 
-Sửa `app.py`: đổi `demo=v1` thành `demo=v2`, giữ nguyên `requirements.txt`. Build lại:
+Edit `app.py`: change `demo=v1` to `demo=v2`, leaving `requirements.txt` untouched. Rebuild:
 
 ~~~bash
 docker build --progress=plain -f Dockerfile.naive -t cache-lab:naive .
 ~~~
 
-Vì `COPY . .` chứa cả `app.py`, đầu vào của `COPY` đã thay đổi. `RUN pip install` nằm sau nó có thể phải chạy lại dù danh sách gói không đổi. Dockerfile này làm mất cache bước cài dependency không cần thiết.
+Because `COPY . .` includes `app.py`, the input to `COPY` changed. `RUN pip install` downstream has to rerun even though the package list did not change. This Dockerfile wastes the dependency-installation cache unnecessarily.
 
-### 6.3. Dockerfile.layer — tối ưu thứ tự copy
+### 6.3. Dockerfile.layer — Optimized Copy Ordering
 
-Tạo `Dockerfile.layer`:
+Create `Dockerfile.layer`:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -326,26 +326,26 @@ COPY app.py .
 CMD ["python", "-u", "app.py"]
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 docker build --progress=plain -f Dockerfile.layer -t cache-lab:layer .
 docker build --progress=plain -f Dockerfile.layer -t cache-lab:layer .
 ~~~
 
-Bây giờ sửa chỉ dòng `demo=...` trong `app.py` thêm một lần nữa và build lại:
+Now edit only the `demo=...` line in `app.py` once more and rebuild:
 
 ~~~bash
 docker build --progress=plain -f Dockerfile.layer -t cache-lab:layer .
 ~~~
 
-Kết quả mong đợi: `COPY requirements.txt` và bước `RUN pip install` có thể lấy từ **build cache**; chỉ `COPY app.py` và các bước phụ thuộc nó cần cập nhật.
+Expected result: `COPY requirements.txt` and `RUN pip install` hit the **build cache**; only `COPY app.py` and steps depending on it need updating.
 
-**Giới hạn của cách này:** nếu `requirements.txt` thay đổi, bản thân bước cài dependency vẫn chạy lại. Vì dùng `--no-cache-dir`, pip không giữ cache tải gói trong kết quả image; các gói cần thiết có thể bị tải lại.
+**Limitation of this approach:** if `requirements.txt` changes, the dependency-installation step itself must rerun. Because `--no-cache-dir` was used, pip kept no download cache in the image result; needed packages may have to be redownloaded.
 
-### 6.4. Dockerfile.mount — thêm cache tải gói bên ngoài layer
+### 6.4. Dockerfile.mount — Adding an External Package Download Cache
 
-Tạo `Dockerfile.mount`:
+Create `Dockerfile.mount`:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -369,50 +369,50 @@ docker build --progress=plain -f Dockerfile.mount -t cache-lab:mount .
 docker run --rm cache-lab:mount
 ~~~
 
-Output từ ứng dụng in giá trị `demo` hiện tại và phiên bản `requests` đã cài.
+The application prints the current `demo` value and the installed `requests` version.
 
-Để chứng minh khác biệt giữa các cache, có thể thực hiện liên tiếp **hai lần build ép chạy lại lệnh RUN** bằng `--no-cache`:
+To demonstrate the difference between the two caches, run **two consecutive builds forcing `RUN` to re-execute** via `--no-cache`:
 
 ~~~bash
 docker build --no-cache --progress=plain -f Dockerfile.mount -t cache-lab:mount .
 docker build --no-cache --progress=plain -f Dockerfile.mount -t cache-lab:mount .
 ~~~
 
-Trong hai lần này, **build cache của các bước Dockerfile không được sử dụng** theo tùy chọn `--no-cache`. Tuy nhiên, cache mount có `id=cache-lab-pip` vẫn có thể tồn tại trong cùng builder và được pip sử dụng. Vì thế, lần sau có thể thấy pip sử dụng gói/download cache đã có hoặc giảm lượng dữ liệu tải về.
+In both runs, **Dockerfile step build cache is bypassed** due to `--no-cache`. However, the cache mount with `id=cache-lab-pip` can persist in the same builder and be used by pip. Therefore, the second run can show pip using cached packages/downloads or downloading less data.
 
-Kết quả về thời gian **không bảo đảm** chênh lệch một mức cụ thể: còn phụ thuộc mạng, trạng thái pip cache, HTTP headers, wheel sẵn có, BuildKit garbage collection, builder đang chọn và tải hệ thống. Nếu builder vừa đổi hoặc cache đã bị prune thì cache mount có thể rỗng.
+Timing differences are **not guaranteed** to meet a specific threshold: they depend on network, pip cache state, HTTP headers, wheel availability, BuildKit garbage collection, selected builder, and system load. If the builder switched or cache was pruned, the cache mount may be empty.
 
-**Quan sát tối thiểu cần phân biệt:**
+**Minimum observations to distinguish:**
 
-| Quan sát | Diễn giải chính xác |
+| Observation | Accurate interpretation |
 |---|---|
-| Log BuildKit ghi `CACHED` cho bước pip | **Build cache hit**, pip không chạy |
-| BuildKit ghi bước `RUN ...` đang thực thi, pip báo dùng cache | **Build cache miss**, nhưng **package-manager cache hit** ở một số artifact |
-| BuildKit phải chạy pip và pip tải qua mạng | Cả build cache lẫn package cache cho artifact tương ứng đều không được dùng |
-| Image vẫn có thư viện `requests` sau build | Thư viện **đã được cài vào image**, không phải chỉ có trong cache mount |
-| Đổi `app.py` không kích hoạt lại bước pip | Kết quả của **tối ưu thứ tự Dockerfile**, không tự chứng minh pip cache hiệu quả |
+| BuildKit log prints `CACHED` for the pip step | **Build cache hit**; pip did not run |
+| BuildKit shows `RUN ...` executing, and pip reports using cache | **Build cache miss**, yet a **package-manager cache hit** for some artifacts |
+| BuildKit runs pip and pip downloads over the network | Neither build cache nor package cache was used for those artifacts |
+| The `requests` library is still present in the built image | The library **was installed into the image**, not merely sitting in the cache mount |
+| Editing `app.py` does not re-trigger the pip step | Result of **Dockerfile ordering optimization**, not proof of pip cache effectiveness |
 
-**Không kết luận cache mount đã hoạt động chỉ từ việc build lần hai nhanh**: lần đó có thể chỉ đơn giản là BuildKit bỏ qua toàn bộ bước cài dependency.
+**Never conclude a cache mount worked merely because the second build was fast**: that run may simply have skipped the entire dependency step via BuildKit's step cache.
 
-### 6.5. Dọn các image thực hành
+### 6.5. Clean Up Lab Images
 
-Sau khi hoàn tất và chắc chắn chúng không được dự án khác sử dụng:
+Once finished and certain no other project uses them:
 
 ~~~bash
 docker image rm cache-lab:naive cache-lab:layer cache-lab:mount
 ~~~
 
-Lệnh trên chỉ gỡ các tên image lab tương ứng; build cache và cache mount **có thể vẫn được giữ** bởi builder để tăng tốc các lần build sau. Không chạy `docker builder prune` trên máy làm việc chung chỉ để thử nghiệm, vì nó có thể loại bỏ cache đang có ích cho dự án khác.
+This removes only the lab image tags; build cache and cache mounts **may remain** in the builder to accelerate future builds. Do not run `docker builder prune` on a shared workstation solely for testing, as it can wipe caches helpful to other projects.
 
-## 7. npm: phân biệt npm cache, node_modules và Docker layer
+## 7. npm: Distinguishing npm Cache, node_modules, and Docker Layers
 
-Với Node.js, ba thứ thường gây nhầm:
+With Node.js, three things are frequently confused:
 
-- **`node_modules`**: cây package đã cài để chương trình Node chạy hoặc để thực hiện build. Khi cài trong bước Dockerfile và không bị loại bỏ, nó là một phần kết quả layer/stage tương ứng.
-- **Cache npm**, thường tại `/root/.npm` khi dùng root: lưu nội dung tải về của package manager để tăng tốc cài lại. Nó không phải bản sao có thể trực tiếp chạy thay `node_modules`.
-- **BuildKit instruction cache**: nếu bước `RUN npm ci` được reuse, npm không chạy và không cần cache npm.
+- **`node_modules`**: the installed package tree used to run the Node program or perform a build. When installed in a Dockerfile step and not removed, it belongs to the corresponding layer/stage output.
+- **npm cache**, typically at `/root/.npm` when running as root: stores package manager downloads to speed up reinstallation. It is not a directly runnable substitute for `node_modules`.
+- **BuildKit instruction cache**: if `RUN npm ci` is reused, npm does not execute and needs no npm cache.
 
-Một cấu trúc phù hợp:
+A solid structure:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -428,17 +428,17 @@ COPY . .
 CMD ["node", "server.js"]
 ~~~
 
-Ví dụ giả định dự án đã có `package.json`, `package-lock.json` và `server.js` phù hợp; `npm ci` **yêu cầu lockfile hợp lệ, nhất quán với package.json**. Nếu project chỉ có `package.json`, trước hết tạo và commit lockfile bằng quy trình quản lý dependency của dự án.
+This example assumes the project has a valid `package.json`, `package-lock.json`, and `server.js`; `npm ci` **requires a valid lockfile matching `package.json`**. If the project has only `package.json`, generate and commit a lockfile first using your project's dependency-management workflow.
 
-Với Dockerfile trên:
+With the Dockerfile above:
 
-1. Sửa riêng `server.js`: `COPY . .` phía sau thay đổi, nhưng `npm ci` có thể được lấy từ build cache.
-2. Sửa `package-lock.json`: bước `npm ci` cần chạy lại để đồng bộ dependency, nhưng tarball tương ứng với những package không đổi có thể lấy từ cache `/root/.npm`.
-3. Dùng `npm ci --offline` chỉ an toàn khi chắc chắn cache có **đầy đủ** các package được yêu cầu; nó không phải tùy chọn mặc định phù hợp cho build phải hoạt động với cache rỗng.
+1. Editing only `server.js`: downstream `COPY . .` changes, while `npm ci` can come from the build cache.
+2. Editing `package-lock.json`: `npm ci` must rerun to synchronize dependencies, yet tarballs for unchanged packages can come from `/root/.npm`.
+3. Passing `npm ci --offline` is safe only when you are sure the cache holds **all** required packages; it is not a sensible default for builds that must succeed with an empty cache.
 
-`npm ci` còn có hành vi tái tạo sạch `node_modules` theo lockfile; vì vậy **dùng một volume/cache mount ở toàn bộ `node_modules` không tương đương cache tải gói npm** và có thể gây khác biệt không mong muốn giữa các build, đặc biệt khi có native module hoặc đổi kiến trúc.
+`npm ci` also cleanly recreates `node_modules` from the lockfile; hence **mounting a volume or cache mount over `node_modules` itself is not equivalent to caching npm downloads** and can cause unwanted discrepancies between builds, especially with native modules or architecture changes.
 
-Một `.dockerignore` nên loại `node_modules` từ máy host để tránh ghi đè kết quả cài gói trong image bằng file host:
+A `.dockerignore` should exclude host `node_modules` to avoid overwriting or polluting in-image installs with host files:
 
 ~~~text
 node_modules
@@ -449,16 +449,16 @@ dist
 coverage
 ~~~
 
-Nếu dùng multi-stage build, chỉ đưa artifact cần chạy hoặc production dependencies sang stage cuối. Cache npm giúp tăng tốc build; multi-stage giúp **giảm nội dung runtime image**. Đây là hai mục tiêu khác nhau.
+When using multi-stage builds, carry only runnable artifacts or production dependencies into the final stage. npm caching speeds up builds; multi-stage builds **reduce runtime image contents**. Those are two distinct goals.
 
-## 8. apt: cache của trình quản lý gói hệ điều hành
+## 8. apt: Operating System Package-Manager Cache
 
-Với image Debian/Ubuntu, cần phân biệt ít nhất hai vùng:
+With Debian/Ubuntu images, distinguish at least two areas:
 
-- **`/var/lib/apt/lists`:** package index/metadata từ repository.
-- **`/var/cache/apt/archives`:** các file `.deb` đã tải, nếu chính sách apt/image cho phép giữ.
+- **`/var/lib/apt/lists`:** package indexes/metadata from repositories.
+- **`/var/cache/apt/archives`:** downloaded `.deb` files, if apt/image policies allow retaining them.
 
-Một Dockerfile cơ bản:
+A basic Dockerfile:
 
 ~~~dockerfile
 FROM debian:bookworm-slim
@@ -467,16 +467,16 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 ~~~
 
-Ghép `apt-get update` và `apt-get install` trong **cùng RUN** tránh một số trường hợp reuse cache của bước update riêng khiến dữ liệu index lỗi thời so với bước cài. Xóa apt lists khỏi layer kết quả thường giúp giảm kích thước image.
+Combining `apt-get update` and `apt-get install` in the **same `RUN`** avoids cases where reusing a cached `update` layer leaves stale index metadata for an install step. Deleting apt lists from the output layer usually trims image size.
 
-Khi dùng BuildKit cache mount cho apt, có thể thiết lập:
+When using BuildKit cache mounts for apt, you can configure:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
 FROM debian:bookworm-slim
 
-# Một số Docker image Debian có hook tự xóa gói .deb sau cài.
-# Cấu hình cho phép giữ cache tải gói trong cache mount.
+# Some Debian Docker images include a hook that deletes .deb files after install.
+# Configure apt to keep downloaded packages in the cache mount.
 RUN rm -f /etc/apt/apt.conf.d/docker-clean \
     && printf '%s\n' \
        'Binary::apt::APT::Keep-Downloaded-Packages "true";' \
@@ -488,22 +488,22 @@ RUN --mount=type=cache,id=apt-archives-bookworm,target=/var/cache/apt,sharing=lo
     && apt-get install -y --no-install-recommends ca-certificates curl
 ~~~
 
-Ở đây:
+Here:
 
-- `apt-get update` vẫn chạy **mỗi khi bước RUN này thực sự được thực thi**; cache mount không cho phép bỏ qua kiểm tra index một cách vô điều kiện.
-- `sharing=locked` hữu ích vì apt quản lý khóa/database và không nên để nhiều tiến trình cùng sửa cùng cache.
-- Package `.deb` được giữ trong cache mount khi apt được cấu hình phù hợp; nó **không thuộc layer kết quả**.
-- Các package đã cài, chẳng hạn binary `curl` và CA certificates, **nằm trong image runtime**, vì chúng là kết quả mong muốn của bước RUN.
+- `apt-get update` still executes **whenever this `RUN` step runs**; a cache mount does not unconditionally bypass index checks.
+- `sharing=locked` helps because apt manages locks/databases and concurrent processes should not mutate the same cache simultaneously.
+- `.deb` packages stay in the cache mount when apt is configured accordingly; they **do not belong to the output layer**.
+- Installed packages—such as the `curl` binary and CA certificates—**reside in the runtime image**, because they are the intended output of `RUN`.
 
-**Cảnh báo:** nếu BuildKit reuse toàn bộ bước `RUN`, `apt-get update` **không chạy**, dù repository đã cập nhật. Cache mount **không** thay thế lịch tái build, cập nhật image nền và việc quản lý phiên bản/vá lỗi.
+**Warning:** if BuildKit reuses the entire `RUN` step, `apt-get update` **does not run**, even if repositories updated upstream. Cache mounts **do not** replace rebuild schedules, base image updates, and version/patch management.
 
-Việc đưa index vào cache mount có thể giúp giảm tải, nhưng cache index cũ/hỏng hoặc thay đổi repository cũng gây lỗi. Build phải hoạt động đúng khi cache mount rỗng; khi gặp lỗi metadata cần chẩn đoán index, keyring, nguồn repository, đồng hồ và kết nối mạng trước khi xóa bừa toàn bộ cache builder.
+Putting indexes in a cache mount can reduce transfer overhead, yet stale/corrupt index caches or upstream repository changes can also cause errors. Builds must work when the cache mount is empty; when metadata errors occur, inspect indexes, keyrings, repository sources, system clocks, and network connectivity before wiping the entire builder cache.
 
-## 9. Build cache, cache mount và cache từ CI/registry: ba phạm vi
+## 9. Build Cache, Cache Mounts, and CI/Registry Cache: Three Scopes
 
-Trên máy cá nhân, cache BuildKit thường gắn với **builder đang dùng**. Trong CI/CD, mỗi job có thể chạy trên runner mới; nếu builder không được tái sử dụng hoặc không nhập dữ liệu cache, các bước build lại từ đầu.
+On a personal workstation, BuildKit cache usually belongs to the **active builder**. In CI/CD, each job may run on an ephemeral runner; unless a builder is persisted or external cache is imported, steps build from scratch.
 
-Một số cấu hình Buildx có thể **export/import build cache** qua registry hoặc backend khác:
+Certain Buildx configurations can **export/import build cache** via a registry or other backend:
 
 ~~~bash
 docker buildx build \
@@ -513,30 +513,30 @@ docker buildx build \
   --push .
 ~~~
 
-Đây là **mẫu cú pháp minh họa**, không phải lệnh chạy được nếu chưa có registry, thông tin đăng nhập và quyền ghi. Hỗ trợ loại exporter/cache và `mode=max` phụ thuộc builder/driver; kiểm tra môi trường CI của bạn trước khi áp dụng.
+This is an **illustrative syntax template**, not a runnable command without a real registry, credentials, and write permissions. Exporter/cache support and `mode=max` depend on the builder/driver; check your CI environment before adopting it.
 
-Cần hiểu phạm vi từng loại:
+Understand the scope of each cache type:
 
-| Loại cache | Cách phổ biến để tái sử dụng qua môi trường | Giới hạn quan trọng |
+| Cache type | Common way to reuse across environments | Key limitation |
 |---|---|---|
-| Build cache trong builder local | Giữ builder và cache store qua các lần build | Builder mới hoặc garbage collection có thể làm cache mất |
-| Build cache xuất ra registry/CI backend | `--cache-to` và `--cache-from` khi driver hỗ trợ | Phụ thuộc quyền registry, độ tin cậy của nguồn cache và cấu hình exporter |
-| Package-manager cache trong BuildKit cache mount | Dùng lại cùng builder/cache ID và đường dẫn | **Không mặc nhiên được xuất theo** cùng cơ chế export layer cache |
-| Cache của CI bên ngoài Docker build | Lưu/khôi phục cache directory hoặc dùng builder bền vững theo hệ thống CI | Phải thiết kế đường dẫn, quyền, key theo nền tảng; tránh chia sẻ cache sai cách |
-| Image layer trên registry | Pull image hoặc dùng image nền đúng digest | Tải image không tự tương đương cache thư mục pip/npm |
+| Build cache in a local builder | Retain the builder and cache store across builds | Fresh builders or garbage collection wipe the cache |
+| Build cache exported to a registry/CI backend | `--cache-to` and `--cache-from` when driver supports them | Depends on registry permissions, cache source trust, and exporter config |
+| Package-manager cache in a BuildKit cache mount | Reuse the same builder, cache ID, and path | **Not automatically exported** alongside layer cache export |
+| CI cache external to Docker build | Save/restore cache directories or use persistent builders per CI platform | Must design paths, permissions, and keys per platform; avoid unsafe sharing |
+| Image layers on a registry | Pull images or pin base images by digest | Pulling an image is not equivalent to caching pip/npm directories |
 
-**Điểm hay bị nhầm:** export build cache bằng `--cache-to` có thể giúp runner mới **bỏ qua bước cài thư viện** nếu bước khớp cache key. Nhưng khi bước bị invalidated, **không được mặc định cache pip/npm trong `RUN --mount=type=cache` cũng được export theo**. Muốn duy trì package cache qua runner mới cần thiết kế cơ chế riêng được hệ thống builder/CI hỗ trợ.
+**Common pitfall:** exporting build cache with `--cache-to` can help a fresh runner **skip the dependency-installation step** if the cache key matches. Yet when that step invalidates, **do not assume pip/npm caches in `RUN --mount=type=cache` were automatically exported along with it**. Persisting package caches across fresh runners requires a dedicated mechanism supported by your builder/CI platform.
 
-### 9.1. Kích thước, thời gian và chi phí lưu cache
+### 9.1. Size, Time, and Storage Cost of Caching
 
-Cache cũng tiêu thụ tài nguyên:
+Caches consume resources too:
 
-- Cache nhiều giúp build nhanh nhưng chiếm dung lượng đĩa hoặc dung lượng registry.
-- Cache export/import có thể tiêu thụ băng thông và thời gian truyền tải; với dự án nhỏ, lợi ích có thể không đáng chi phí.
-- Cache quá rộng giữa nhiều dự án/kiến trúc có thể tăng nguy cơ nhầm artifact và phức tạp hóa việc dọn.
-- Thao tác prune quá mạnh tiết kiệm đĩa tạm thời nhưng khiến nhiều lần build sau chậm và tải lại dữ liệu.
+- Large caches speed up builds yet consume local disk or registry storage.
+- Cache export/import consumes bandwidth and transfer time; for small projects, overhead may outweigh savings.
+- Overly broad caching across unrelated projects or architectures increases artifact confusion and complicates cleanup.
+- Aggressive pruning saves temporary disk space yet forces subsequent builds to slow down and redownload data.
 
-Theo dõi:
+Monitor usage:
 
 ~~~bash
 docker system df
@@ -544,127 +544,127 @@ docker system df -v
 docker buildx du
 ~~~
 
-`docker buildx du` hiển thị dung lượng cache theo builder được chọn nếu phiên bản Buildx hỗ trợ; không nên coi nó bằng tổng dung lượng toàn bộ Docker Engine. Phạm vi cache và phép đo khác nhau theo driver/snapshotter.
+`docker buildx du` reports cache usage for the selected builder if supported by your Buildx version; do not equate it with total Docker Engine disk usage. Cache scope and accounting vary by driver and snapshotter.
 
-## 10. Tối ưu cache không được làm sai tính tái lập hoặc bảo mật
+## 10. Cache Optimization Must Never Break Reproducibility or Security
 
-### 10.1. Cache là tối ưu, không phải nguồn chân lý
+### 10.1. Cache Is an Optimization, Not a Source of Truth
 
-Một bản dựng tốt phải hoạt động đúng khi **không có cache**. Nếu build chỉ thành công khi cache mount chứa một file được tạo trong lần chạy trước, bạn đã biến cache thành dependency ngầm và đánh mất khả năng tái lập.
+A sound build must work properly **without cache**. If a build succeeds only because a cache mount happens to contain a file created during an earlier run, you have introduced an implicit dependency and broken reproducibility.
 
-Tránh các mẫu sau:
+Avoid patterns like:
 
 ~~~dockerfile
-# Không phù hợp: giả định cache luôn có gói được tạo sẵn
+# Improper: assumes the cache always holds a pre-built file
 RUN --mount=type=cache,target=/cache \
     cp /cache/private-build-output /usr/local/bin/app
 ~~~
 
-Nếu `/cache/private-build-output` không tồn tại trên builder mới, build thất bại. Artifact đầu vào cần đến từ source, package registry với phiên bản/hàm băm đã kiểm tra hoặc một stage build được khai báo rõ ràng.
+If `/cache/private-build-output` does not exist on a new builder, the build fails. Input artifacts must come from source, a package registry with verified versions/hashes, or an explicitly declared build stage.
 
-Các quy tắc có ích:
+Helpful rules:
 
-1. **Pin phiên bản dependency và lưu lockfile** khi hệ sinh thái hỗ trợ; với Python có thể kết hợp constraints hoặc hash để kiểm soát nội dung.
-2. **Pin image nền bằng digest** cho bản build cần kiểm soát chặt; có quy trình định kỳ cập nhật digest đã xác minh, tránh phụ thuộc tag có thể thay đổi.
-3. **Thử build với cache rỗng** trong một môi trường kiểm soát để phát hiện dependency ngầm.
-4. **Kiểm tra nguồn cache bên ngoài:** không import cache từ registry/runner không đáng tin vào pipeline phát hành nhạy cảm.
-5. **Giữ cơ chế build secrets tách biệt** khỏi cache, log và image; dùng BuildKit secret mounts/SSH mounts phù hợp thay vì `ARG` hoặc `COPY` để đưa khóa vào image.
+1. **Pin dependency versions and commit lockfiles** where supported by the ecosystem; in Python, combine constraints or hashes to lock contents.
+2. **Pin base images by digest** for tightly controlled builds; establish a periodic workflow to update verified digests rather than relying on mutable tags.
+3. **Test builds with an empty cache** in a controlled environment to catch hidden dependencies.
+4. **Verify external cache sources:** never import caches from untrusted registries or runners into sensitive release pipelines.
+5. **Keep build secrets isolated** from caches, logs, and images; use BuildKit secret mounts or SSH mounts rather than `ARG` or `COPY` to embed keys.
 
-### 10.2. Vì sao cache có thể che bản vá bảo mật mới?
+### 10.2. Why Can Caching Hide New Security Patches?
 
-Giả sử Dockerfile có:
+Suppose a Dockerfile contains:
 
 ~~~dockerfile
 FROM python:3.12-slim
 RUN python -m pip install some-package
 ~~~
 
-Nếu build cache hit, bước `pip install` không chạy lại, nên không tự tra index để tìm bản mới. Nếu ép chạy lại mà gói không pin, cùng một Dockerfile có thể lấy phiên bản khác vào ngày khác. Hai nguy cơ đi ngược nhau:
+On a build cache hit, `pip install` does not rerun, so it never checks the index for newer releases. Forcing a rerun without pinned versions means the same Dockerfile may pull a different version on another day. Two opposing risks emerge:
 
-- **Cache giữ bản cũ có lỗ hổng** nếu quy trình không thay input hoặc không chủ động rebuild.
-- **Không pin phiên bản làm bản build khó tái lập** ngay cả khi cache đã dọn.
+- **Caching preserves old vulnerable versions** if workflows neither update inputs nor deliberately rebuild.
+- **Unpinned versions make builds hard to reproduce** even after clearing cache.
 
-Giải pháp không phải luôn dùng `--no-cache`, mà là **quản lý vòng đời dependency**: theo dõi bản vá, cập nhật lockfile/base digest có kiểm soát, chạy kiểm tra SBOM/vulnerability scanner và triển khai image mới khi đạt tiêu chí.
+The fix is not running `--no-cache` permanently, but **dependency lifecycle management**: tracking patches, updating lockfiles/base digests deliberately, running SBOM/vulnerability scans, and deploying new images when criteria are met.
 
-### 10.3. Không đưa secrets vào package cache
+### 10.3. Never Put Secrets into Package Cache
 
-Một lệnh cài package từ registry private có thể cần token. Nếu token được nhúng trong URL, file cấu hình rồi copy vào image, hoặc được in trong log, nó có thể rò rỉ qua history, image layer hoặc cache.
+Installing packages from a private registry may require a token. If that token is embedded in a URL, copied into an image config file, or printed to logs, it can leak through history, image layers, or caches.
 
-Cần dùng cơ chế secret trong build để cấp thông tin xác thực **chỉ trong thời gian chạy tác vụ cần thiết**. Không cố biến cache mount thành nơi lưu token; cache có thể được tái sử dụng, chia sẻ hoặc thu hồi bởi builder. Khi phải tải gói private, hãy đánh giá cả khả năng cache chứa nội dung nhạy cảm và chính sách cô lập cache giữa nhóm dự án.
+Use build-time secret mechanisms to supply credentials **only while the required task executes**. Do not turn a cache mount into token storage; caches may be reused, shared, or retained by the builder. When fetching private packages, also evaluate whether the cache holds sensitive contents and apply cache isolation across teams/projects.
 
-### 10.4. Tối ưu kích thước image khác tối ưu thời gian build
+### 10.4. Optimizing Image Size Differs from Optimizing Build Time
 
-Một cache mount có thể **giảm thời gian tải dependency** nhưng không nhất thiết giảm kích thước thư viện được cài vào image. Ngược lại, một image cực nhỏ nhờ multi-stage build chưa chắc build nhanh nếu compiler phải chạy lại toàn bộ.
+A cache mount can **cut dependency download times** without shrinking the installed libraries inside the image. Conversely, a tiny image built with multi-stage builds is not necessarily fast to build if compilation must rerun from scratch.
 
-| Mục tiêu | Công cụ thích hợp |
+| Goal | Appropriate tool |
 |---|---|
-| Không chạy lại bước cài dependency khi chỉ sửa source | Sắp xếp Dockerfile, `COPY` lockfile trước, build cache |
-| Giảm tải mạng khi dependency thay đổi | BuildKit cache mount đúng đường dẫn package-manager cache |
-| Giảm dung lượng runtime image | Multi-stage build, loại build tools/file thừa, `.dockerignore`, chọn image nền phù hợp |
-| Giảm chi phí CI runner mới | Cache export/import hoặc builder bền vững, kiểm tra hiệu quả |
-| Nhận bản vá mới mà vẫn tái lập được | Quản lý phiên bản, lockfile, digest, lịch rebuild và kiểm tra bảo mật |
-| Giảm rủi ro đầy đĩa | Theo dõi build cache, image, volume và lập chính sách garbage collection |
+| Avoid rerunning dependency install on source-only edits | Dockerfile ordering, `COPY` lockfiles first, build cache |
+| Cut network traffic when dependencies change | BuildKit cache mount targeting the package-manager cache path |
+| Shrink runtime image size | Multi-stage builds, omitting build tools/stray files, `.dockerignore`, right base image |
+| Reduce cold-runner overhead in CI | Cache export/import or persistent builders, verified by measurement |
+| Receive patches while staying reproducible | Version pinning, lockfiles, digests, rebuild schedules, and security checks |
+| Lower disk-exhaustion risk | Monitor build cache, images, volumes, and establish garbage-collection policies |
 
-## 11. Chẩn đoán những hiểu lầm thường gặp
+## 11. Diagnosing Common Misconceptions
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra/khắc phục |
+| Symptom | Likely cause | How to check / fix |
 |---|---|---|
-| Đổi `app.py` làm `pip install` chạy lại | `COPY . .` nằm trước `RUN pip` | Tách `COPY requirements.txt` và bước cài trước `COPY app.py` |
-| BuildKit ghi `CACHED` nhưng không thấy pip dùng cache | Bước pip **đã bị bỏ qua** | Đây là cache tác vụ; không phải lần chạy pip với package cache |
-| Chạy `--no-cache` mà pip vẫn báo dùng gói cache | `--no-cache` không nhất thiết xóa BuildKit cache mount | Kiểm tra `RUN --mount=type=cache`, builder và cache ID |
-| `pip install --no-cache-dir` không làm Docker build chậm ở lần 2 | BuildKit vẫn có thể cache toàn bộ bước `RUN` | Phân biệt tùy chọn của pip với cache của Docker builder |
-| Sửa requirements khiến pip tải lại toàn bộ | Thiếu cache mount hoặc cache đã bị GC/đổi builder | Dùng cache mount, kiểm tra path/ID và gói còn hợp lệ |
-| Image lớn dù đã dùng cache mount | Artifact/thư viện cài vào image vẫn lớn hoặc file thừa ở layer khác | Dùng multi-stage, `.dockerignore`, xem image history |
-| `npm ci` chạy nhưng thiếu lockfile | `npm ci` đòi lockfile đồng bộ | Tạo/commit lockfile trước khi build, không thay bằng cache |
-| Mount `node_modules` không cho kết quả mong muốn | Đang cache thư mục đã cài thay vì cache tải gói | Mount `~/.npm` đúng user và dùng `npm ci` |
-| Build apt dùng package list cũ | RUN đã hit build cache; repository bên ngoài đổi | Quản lý lịch rebuild/base image, bảo đảm `apt-get update` chạy khi cần |
-| apt cache mount không giữ `.deb` | Image có hook xóa cache sau cài | Kiểm tra cấu hình apt và đường dẫn mount; không chỉnh bừa hệ thống |
-| `docker buildx du` cho số liệu khác `docker system df` | Phạm vi builder/cache và các loại dữ liệu được đo khác nhau | Xác định builder đang chọn, loại storage/backend, volume và image |
-| CI vẫn tải lại gói dù đã dùng `--cache-to` | Remote export của layer cache không mặc nhiên chứa nội dung cache mount | Thiết kế cache mount/persistence CI riêng hoặc bảo đảm build cache hit |
-| Tắt cache mà build ra kết quả khác | Version chưa pin, dependency ngầm, registry thay đổi | Kiểm tra lockfile, base digest, nguồn gói và input của build |
+| Editing `app.py` reruns `pip install` | `COPY . .` appears before `RUN pip` | Separate `COPY requirements.txt` and install before `COPY app.py` |
+| BuildKit logs `CACHED` yet pip did not report using cache | The pip step **was skipped** | That is task caching, not a pip execution hitting package cache |
+| Running `--no-cache` yet pip still reports cached packages | `--no-cache` does not necessarily clear BuildKit cache mounts | Inspect `RUN --mount=type=cache`, builder, and cache ID |
+| `pip install --no-cache-dir` does not slow down the second Docker build | BuildKit can still cache the entire `RUN` step | Distinguish pip's flag from Docker builder's step cache |
+| Editing requirements makes pip redownload everything | Missing cache mount, GC'd cache, or switched builder | Use a cache mount; verify path, ID, and valid cached packages |
+| Image remains large despite cache mount | Installed artifacts/libraries are large or extra files exist in other layers | Use multi-stage builds, `.dockerignore`, inspect image history |
+| `npm ci` runs yet fails for missing lockfile | `npm ci` requires a synchronized lockfile | Generate/commit the lockfile before building; do not substitute cache |
+| Mounting `node_modules` gives unexpected results | Caching the installed tree instead of package downloads | Mount `~/.npm` for the right user and use `npm ci` |
+| apt build uses stale package lists | `RUN` hit the build cache while external repository changed | Manage rebuild schedules/base images; ensure `apt-get update` runs when needed |
+| apt cache mount fails to retain `.deb` files | Image has a post-install cleanup hook | Check apt config and mount path; avoid haphazard system edits |
+| `docker buildx du` reports different numbers than `docker system df` | Different builder/cache scopes and data categories measured | Identify selected builder, storage backend, volumes, and images |
+| CI still redownloads packages despite `--cache-to` | Remote layer cache export does not automatically carry cache mount contents | Configure dedicated CI cache mount/persistence or ensure build cache hits |
+| Disabling cache produces a different build result | Unpinned versions, hidden dependencies, changed registry | Inspect lockfiles, base digests, package sources, and build inputs |
 
-### 11.1. Quy trình chẩn đoán theo thứ tự
+### 11.1. Ordered Diagnostic Workflow
 
-Khi bản dựng đột ngột chậm, hãy hỏi:
+When a build suddenly slows down, ask:
 
-1. **Bước nào đang chạy lại?** Dùng `docker build --progress=plain`, đọc dòng `CACHED` hoặc output của tác vụ.
-2. **Đầu vào nào khiến bước mất cache?** Xem thứ tự `COPY`/`RUN`, lockfile, build args, base image và build context.
-3. **Trình quản lý gói có chạy không?** Nếu `RUN` được cache, đừng mất thời gian xem cache của pip/npm.
-4. **Khi công cụ chạy, cache nằm ở đâu?** So sánh user, `HOME`, đường dẫn cache, `RUN --mount=type=cache` và cache ID.
-5. **Có đang dùng builder khác không?** Máy phát triển, Docker Desktop, CI runner và Buildx builder có thể có cache riêng.
-6. **Có cần dữ liệu mới do vá lỗi không?** Kiểm tra phiên bản dependency, lockfile, digest image nền và quy trình refresh.
-7. **Tốn thời gian hay tốn đĩa?** Đo cả thời gian build, tải mạng, image size và cache size để chọn tối ưu đúng mục tiêu.
+1. **Which step is rerunning?** Use `docker build --progress=plain` and inspect `CACHED` lines or task outputs.
+2. **Which input caused the cache miss?** Check `COPY`/`RUN` ordering, lockfiles, build args, base image, and build context.
+3. **Did the package manager run at all?** If `RUN` was cached, do not waste time debugging pip/npm's cache.
+4. **When the tool ran, where was its cache?** Check user, `HOME`, cache path, `RUN --mount=type=cache`, and cache ID.
+5. **Are you using a different builder?** Workstations, Docker Desktop, CI runners, and Buildx builders can each have isolated caches.
+6. **Do you need fresh data for patches?** Check dependency versions, lockfiles, base image digests, and refresh workflows.
+7. **Is the bottleneck time or disk?** Measure build duration, network transfer, image size, and cache size to target the right fix.
 
-Không dùng một thao tác như `docker system prune -a --volumes` để thử “sửa cache”. Lệnh dọn phạm vi rộng có thể xóa image và volume của dự án khác. Chỉ xóa cache có chọn lọc khi đã xác nhận quyền sở hữu và hậu quả.
+Never run a broad command like `docker system prune -a --volumes` just to "fix cache." Broad cleanup deletes images and volumes used by other projects. Prune cache selectively only after verifying ownership and impact.
 
-## 12. Bài tập tổng hợp và tiêu chí hoàn thành
+## 12. Synthesis Exercise and Completion Criteria
 
-**Tình huống:** dự án có API Python và frontend Node.js. Pipeline Docker BuildKit hiện mất nhiều thời gian khi lập trình viên chỉ sửa logic ứng dụng; khi đổi một dependency nhỏ, cả pip và npm lại tải nhiều gói. Đội dự án dự tính thêm cache mount, xuất build cache ra registry và tự động xóa cache mỗi đêm. Hãy thiết kế quy trình tối ưu nhưng vẫn bảo đảm bản build có thể tái lập và kiểm soát được chuỗi cung ứng.
+**Scenario:** A project has a Python API and a Node.js frontend. The Docker BuildKit pipeline currently takes a long time when developers edit only application logic; when a small dependency changes, both pip and npm redownload many packages. The team plans to add cache mounts, export build cache to a registry, and auto-wipe cache nightly. Design an optimization workflow that still preserves build reproducibility and supply-chain controls.
 
-Thực hiện và ghi nhận các minh chứng sau:
+Complete and record the following evidence:
 
-| Bước | Việc cần làm | Điều cần giải thích |
+| Step | Action | What to explain |
 |---|---|---|
-| 1 | Vẽ pipeline từ `COPY requirements.txt` đến `RUN pip install` và `COPY app.py` | Đầu vào nào quyết định cache key của bước pip? |
-| 2 | Build Dockerfile naive hai lần, rồi chỉ sửa `app.py` | Vì sao có lần `RUN pip` vẫn chạy dù requirements không đổi? |
-| 3 | Build Dockerfile tối ưu, sửa `app.py`, đọc log `CACHED` | Lần này loại cache nào giúp tiết kiệm thời gian? |
-| 4 | Thêm `RUN --mount=type=cache` cho pip, ép chạy lại bằng `--no-cache` | Vì sao pip vẫn có khả năng dùng gói đã tải? |
-| 5 | Thiết kế Dockerfile Node dùng `COPY package-lock.json` và `npm ci` | Phân biệt `node_modules`, npm cache và build cache |
-| 6 | Xem ví dụ apt có `sharing=locked` | Vì sao cache mount apt cần bảo vệ truy cập đồng thời và vẫn phải chạy update? |
-| 7 | Đề xuất cache cho runner CI mới | Khi nào dùng remote build cache, khi nào phải lưu package-manager cache riêng? |
-| 8 | Đo kết quả trước/sau bằng thời gian, log và dung lượng | Chứng minh lợi ích mà không chỉ dựa trên cảm giác build nhanh |
-| 9 | Thử build sạch bằng môi trường được kiểm soát | Image có hoạt động khi package cache rỗng không? |
-| 10 | Đánh giá chính sách bảo mật | Dependency đã pin chưa? Có lộ secret vào layer/cache/log không? |
+| 1 | Sketch the pipeline from `COPY requirements.txt` to `RUN pip install` and `COPY app.py` | Which inputs determine the cache key of the pip step? |
+| 2 | Build the naive Dockerfile twice, then edit only `app.py` | Why does `RUN pip` rerun even though requirements did not change? |
+| 3 | Build the optimized Dockerfile, edit `app.py`, read `CACHED` logs | Which type of cache saved time this round? |
+| 4 | Add `RUN --mount=type=cache` for pip, force rerun with `--no-cache` | Why can pip still reuse previously downloaded packages? |
+| 5 | Design a Node Dockerfile using `COPY package-lock.json` and `npm ci` | Distinguish `node_modules`, npm cache, and build cache |
+| 6 | Review the apt example with `sharing=locked` | Why does an apt cache mount need concurrency protection and still run update? |
+| 7 | Propose caching for fresh CI runners | When is remote build cache sufficient, and when must package-manager cache be stored separately? |
+| 8 | Measure before/after results via time, logs, and size | Prove benefits quantitatively rather than relying on how fast the build feels |
+| 9 | Test a clean build in a controlled environment | Does the image still build and work when package cache is empty? |
+| 10 | Evaluate security policies | Are dependencies pinned? Are any secrets exposed in layers, caches, or logs? |
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- **BuildKit in `CACHED` cho `RUN npm ci` có nghĩa npm đang dùng cache npm không?** Không. Tác vụ Dockerfile đã được bỏ qua; npm không chạy.
-- **Vì sao thay lockfile có thể cần chạy lại lệnh cài package nhưng không phải tải lại mọi gói?** Cache của package manager có thể giữ lại artifact hợp lệ, nếu được lưu đúng chỗ.
-- **`pip install --no-cache-dir` và `docker build --no-cache` có giống nhau không?** Không. Một tùy chọn điều khiển cache của pip, tùy chọn kia điều khiển cache các bước Dockerfile.
-- **`RUN --mount=type=cache` có làm thư mục cache xuất hiện trong image cuối không?** Không, nội dung mount không được commit vào layer kết quả; thư viện được cài đúng chỗ vẫn vào image.
-- **Vì sao chỉ lưu `node_modules` giữa hai bản build chưa đủ?** Vì nó là cây dependency đã cài, có thể không phù hợp với lockfile, hệ điều hành/kiến trúc hoặc trạng thái cài mới. Cache tarball của npm và `npm ci` là cơ chế khác.
-- **Remote build cache có mặc nhiên đem theo mọi nội dung pip cache mount không?** Không. Cần xác định hỗ trợ và thiết kế lưu package cache riêng khi cần.
-- **Vì sao có thể cần rebuild dù Docker đã cache hoàn toàn?** Vì dependency hoặc image nền có bản vá; cache không tự phát hiện mọi thay đổi trên registry.
-- **Build có cần thành công khi cache trống không?** Có. Cache là tối ưu hiệu năng, không phải đầu vào bắt buộc hoặc nơi lưu artifact nguồn chân lý.
+- **Does BuildKit printing `CACHED` for `RUN npm ci` mean npm is using its npm cache?** No. The Dockerfile task was skipped; npm did not execute.
+- **Why can changing a lockfile force rerunning package installation without redownloading every package?** The package-manager cache can retain valid artifacts if stored appropriately.
+- **Are `pip install --no-cache-dir` and `docker build --no-cache` the same?** No. One controls pip's cache, while the other controls caching of Dockerfile build steps.
+- **Does `RUN --mount=type=cache` cause the cache directory to appear in the final image?** No, mounted contents are not committed into the output layer; properly installed libraries still enter the image.
+- **Why is persisting only `node_modules` between two builds insufficient?** It is an already-installed tree that may not match the lockfile, OS/architecture, or a clean install state. npm's tarball cache and `npm ci` work differently.
+- **Does remote build cache automatically carry all pip cache mount contents?** No. Check support and design dedicated package cache persistence when needed.
+- **Why might a rebuild be needed even when Docker caches everything?** Dependencies or base images may have patches; caching does not automatically detect upstream registry changes.
+- **Must a build succeed when caches are empty?** Yes. Caching is a performance optimization, not a required input or authoritative artifact source.
 
-Khi phân biệt được **“builder có chạy bước này không?”** với **“khi bước chạy, trình quản lý gói có cần tải lại artifact không?”**, bạn đã nắm hai lớp cache quan trọng nhất của tối ưu Dockerfile. Kết hợp sắp xếp bước build, BuildKit cache mounts, lockfile/digest, multi-stage image và chính sách cache của CI sẽ giúp bản dựng nhanh hơn mà vẫn kiểm soát dung lượng, tính tái lập và bảo mật khi triển khai ứng dụng bằng Docker Compose.
+Once you distinguish **"did the builder run this step?"** from **"when the step ran, did the package manager have to redownload artifacts?"**, you have grasped the two most important cache layers in Dockerfile optimization. Combining step ordering, BuildKit cache mounts, lockfiles/digests, multi-stage images, and CI cache policies delivers faster builds while maintaining control over size, reproducibility, and security when deploying applications with Docker Compose.

@@ -1,51 +1,51 @@
-# Kiểm tra các repository mặc định trước khi sử dụng Nexus Repository
+# Inspecting Default Repositories Before Using Nexus Repository
 
-> **Chương:** Quản trị ban đầu  
+> **Chapter:** Initial Administration  
 > **Module:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS`  
-> **Ngữ cảnh:** Sonatype Nexus Repository quản lý và phân phối artifact trong chuỗi build/release, bao gồm hosted, proxy và group repository cho Maven, npm, Docker, cùng các yêu cầu về quyền truy cập, lưu giữ, CI/CD, sao lưu và xử lý sự cố.  
-> **Thời điểm đối chiếu:** 30/11/2026. Tên repository có sẵn có thể thay đổi theo bản phát hành, cách triển khai hoặc cấu hình đã được khôi phục; **danh sách thực tế của instance** là nguồn xác nhận cuối cùng.
+> **Context:** Sonatype Nexus Repository manages and distributes artifacts across build/release pipelines, including hosted, proxy, and group repositories for Maven, npm, and Docker, alongside requirements for access control, retention, CI/CD, backups, and troubleshooting.  
+> **Reference date:** 2026-11-30. Pre-existing repository names may vary by release, deployment method, or restored configuration; **the live instance's repository list** is the final source of truth.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau khi cài Nexus Repository và hoàn tất đăng nhập quản trị ban đầu, không nên ngay lập tức chuyển mọi build job sang Nexus. Cần biết repository nào đang tồn tại, format và type tương ứng, có truy cập được hay không, proxy lấy dữ liệu từ đâu, group trỏ tới những thành viên nào và quyền đọc/ghi đã phù hợp với chính sách nội bộ chưa.
+After installing Nexus Repository and completing initial admin sign-in, do not immediately point every build job to Nexus. You need to know which repositories exist, their formats and types, whether they are reachable, where proxies fetch from, which members groups point to, and whether read/write permissions align with internal policy.
 
-Kết thúc bài, người học có thể:
+By the end of this lesson, you will be able to:
 
-1. Nhận diện các repository Maven và NuGet thường được tạo khi cài Nexus Repository 3 dạng một node.
-2. Phân biệt **hosted**, **proxy**, **group**, cùng cách dùng từng repository cho dependency download và artifact publish.
-3. Kiểm tra danh sách trong giao diện quản trị và lấy inventory bằng REST API chỉ đọc.
-4. Đối chiếu các cấu hình trọng yếu: URL, trạng thái online, remote URL, group member và thứ tự, blob store, version/deployment policy.
-5. Thực hiện một lượt smoke test an toàn trước khi cấu hình Maven, npm và Docker CI/CD, đồng thời nhận diện vấn đề về quyền truy cập, cache hoặc storage.
+1. Identify the Maven and NuGet repositories typically created on a single-node Nexus Repository 3 installation.
+2. Distinguish **hosted**, **proxy**, and **group**, and how each is used for dependency downloads and artifact publishing.
+3. Inspect the repository list in the admin UI and capture an inventory via read-only REST API calls.
+4. Cross-check key settings: URL, online status, remote URL, group members and order, blob store, and version/deployment policy.
+5. Run a safe smoke test before configuring Maven, npm, and Docker CI/CD while spotting access, caching, or storage issues.
 
-**Quy tắc:** “Có repository mặc định” không đồng nghĩa “repository đã phù hợp với production”. Các repository mẫu là điểm khởi đầu để kiểm tra và thiết kế quyền truy cập.
+**Rule:** "Default repositories exist" does not mean "repositories are production-ready." Sample repositories are a starting point for inspection and access design.
 
-## 2. Những repository nào thường có sau khi cài?
+## 2. Which Repositories Normally Exist After Installation?
 
-Tài liệu [Repository Types](https://help.sonatype.com/en/repository-types.html) của Sonatype mô tả **bảy** repository được cấu hình sẵn cho một triển khai Nexus Repository thông thường:
+Sonatype's [Repository Types](https://help.sonatype.com/en/repository-types.html) documentation describes **seven** preconfigured repositories for a typical Nexus Repository installation:
 
-| Tên | Format | Type | Mục đích |
+| Name | Format | Type | Purpose |
 |---|---|---|---|
-| `maven-central` | `maven2` | **proxy** | Tải và lưu cache dependency từ Maven Central cho Maven/Gradle. |
-| `maven-releases` | `maven2` | **hosted** | Lưu phiên bản release ổn định do tổ chức publish. |
-| `maven-snapshots` | `maven2` | **hosted** | Lưu các phiên bản phát triển/SNAPSHOT của tổ chức. |
-| `maven-public` | `maven2` | **group** | Một URL đọc kết hợp `maven-releases`, `maven-snapshots` và `maven-central`. |
-| `nuget.org-proxy` | `nuget` | **proxy** | Truy cập NuGet Gallery qua Nexus. |
-| `nuget-hosted` | `nuget` | **hosted** | Lưu package NuGet nội bộ. |
-| `nuget-group` | `nuget` | **group** | Một điểm truy cập chung cho `nuget-hosted` và `nuget.org-proxy`. |
+| `maven-central` | `maven2` | **proxy** | Downloads and caches dependencies from Maven Central for Maven/Gradle. |
+| `maven-releases` | `maven2` | **hosted** | Stores stable release versions published by the organization. |
+| `maven-snapshots` | `maven2` | **hosted** | Stores development/SNAPSHOT versions for the organization. |
+| `maven-public` | `maven2` | **group** | Single read URL combining `maven-releases`, `maven-snapshots`, and `maven-central`. |
+| `nuget.org-proxy` | `nuget` | **proxy** | Accesses NuGet Gallery through Nexus. |
+| `nuget-hosted` | `nuget` | **hosted** | Stores internal NuGet packages. |
+| `nuget-group` | `nuget` | **group** | Single shared endpoint for `nuget-hosted` and `nuget.org-proxy`. |
 
-Đây là **danh mục kỳ vọng để đối chiếu**, không phải danh sách đảm bảo cho mọi hệ thống. Nếu instance được nâng cấp từ bản cũ, được khôi phục backup, dùng template riêng hoặc đã có người quản trị trước, danh sách và các giá trị cấu hình có thể khác.
+This is an **expected baseline for comparison**, not a guarantee for every system. If the instance was upgraded from an older release, restored from backup, provisioned from custom templates, or previously administered, the list and settings may differ.
 
-### Ngoại lệ quan trọng: HA khởi tạo mới
+### Important Exception: Newly Initialized HA
 
-Theo tài liệu [High Availability Deployment](https://help.sonatype.com/en/high-availability-deployment.html), khi Nexus Repository **được khởi tạo lần đầu với HA bật sẵn**, các repository mặc định và blob store mặc định **không được tạo tự động**. Vì vậy nếu bản HA mới có danh sách rỗng, chưa đủ căn cứ để kết luận cài đặt lỗi; cần kiểm tra topology và kế hoạch tạo repository/blob store cho HA.
+According to [High Availability Deployment](https://help.sonatype.com/en/high-availability-deployment.html), when Nexus Repository **is initialized for the first time with HA enabled**, default repositories and the default blob store **are not created automatically**. Therefore, an empty repository list on a fresh HA deployment is not automatically an installation error; check the topology and the repository/blob store creation plan for HA.
 
-Đối với một node được cài thông thường, các repository khởi tạo mặc định dùng file blob store tên **`default`**, nằm dưới data directory. Đây là lưu trữ nhị phân dùng chung được Sonatype mô tả trong [Storage Guide](https://help.sonatype.com/en/storage-guide.html). Đối với HA, không suy ra blob store `default` tồn tại khi mới cài.
+On a standard single-node installation, default repositories use a file blob store named **`default`** under the data directory. This shared binary storage is described by Sonatype in the [Storage Guide](https://help.sonatype.com/en/storage-guide.html). For HA, do not assume a `default` blob store exists at initial setup.
 
-### npm và Docker có mặc định không?
+### Are npm and Docker Created by Default?
 
-**Đừng mặc định rằng có `npm-hosted`, `npm-proxy`, `docker-hosted` hay `docker-proxy`.** Những tên này thường xuất hiện trong bài hướng dẫn hoặc môi trường đã cấu hình nhưng **không nằm trong bảy repository mặc định** kể trên. Nếu tổ chức sẽ triển khai registry npm hoặc Docker, hãy ghi chúng vào danh sách **repository cần thiết kế/tạo sau**; không lấy một ví dụ blog để khẳng định chúng đã có trên instance.
+**Do not assume `npm-hosted`, `npm-proxy`, `docker-hosted`, or `docker-proxy` exist by default.** Those names frequently appear in tutorials or preconfigured environments, but they are **not among the seven default repositories** listed above. If the organization plans to run npm or Docker registries, list them under **repositories to design/create next**; never cite a blog example as proof they already exist on your instance.
 
-## 3. Hiểu type trước khi kiểm tra
+## 3. Understand Repository Types Before Inspecting
 
 ```mermaid
 flowchart LR
@@ -54,79 +54,79 @@ flowchart LR
   G --> H2["maven-snapshots\n(hosted)"]
   G --> P["maven-central\n(proxy)"]
   P -->|"Cache miss"| U["Maven Central\n(upstream)"]
-  CI["Pipeline publish"] -->|"Deploy release"| H1
+  CI["Publish pipeline"] -->|"Deploy release"| H1
   CI -->|"Deploy SNAPSHOT"| H2
 ```
 
-| Type | Lưu trữ gì? | Thao tác build điển hình | Cần chú ý |
+| Type | What Does It Store? | Typical Build Operation | What to Watch |
 |---|---|---|---|
-| **Hosted** | Artifact do tổ chức upload; Nexus là nơi lưu được quản lý | Publish `com.example:service:1.2.0` hoặc `1.3.0-SNAPSHOT` | Quyền `add`/`edit`, deployment policy, retention, backup |
-| **Proxy** | Bản sao/cache của dependency lấy từ upstream | Download JUnit từ Maven Central qua Nexus | Remote URL, TLS, cache age, proxy connectivity, quota/độ tin cậy upstream |
-| **Group** | Ghép kết quả từ nhiều hosted/proxy thành một endpoint; bản thân group không phải bản sao thứ hai của mọi artifact | Maven/Gradle resolve qua một URL `maven-public` | Thành viên và thứ tự tra cứu; quyền đọc; không nhầm group với đích deploy Maven |
+| **Hosted** | Organization-uploaded artifacts; Nexus is the authoritative store | Publish `com.example:service:1.2.0` or `1.3.0-SNAPSHOT` | `add`/`edit` permissions, deployment policy, retention, backups |
+| **Proxy** | Cached copies of dependencies fetched from upstream | Download JUnit from Maven Central through Nexus | Remote URL, TLS, cache age, proxy connectivity, upstream quota/reliability |
+| **Group** | Aggregates multiple hosted/proxy repos behind one endpoint; not a duplicate copy of every asset | Maven/Gradle resolve via a single `maven-public` URL | Members and lookup order, read permissions, do not confuse group with Maven deploy target |
 
-Nexus lần lượt tìm trong các **group member** theo thứ tự cấu hình và lấy kết quả phù hợp đầu tiên. Sonatype khuyến nghị **hosted đặt trước proxy** để ưu tiên artifact nội bộ và giảm truy vấn ra remote. Nếu một tọa độ Maven tồn tại ở nhiều member với nội dung khác nhau, thứ tự có thể thay đổi file mà client nhận được; cần xử lý xung đột namespace và kiểm soát quyền publish.
+Nexus searches **group members** sequentially in configured order and returns the first match. Sonatype recommends placing **hosted before proxy** to prioritize internal artifacts and reduce remote queries. If the same Maven coordinate exists across multiple members with different contents, member order changes which file clients receive; prevent namespace collisions and control publish rights.
 
-Ví dụ: build sử dụng thư viện `org.junit.jupiter:junit-jupiter-api` từ Maven Central qua `maven-public`. Khi build của chính tổ chức phát hành `com.acme:billing:2.4.0`, việc **publish** phải tới hosted `maven-releases`; pipeline development với `com.acme:billing:2.5.0-SNAPSHOT` tới `maven-snapshots`. Group `maven-public` chủ yếu dùng để **resolve/download**, không dùng thay đích deploy Maven.
+Example: a build fetches `org.junit.jupiter:junit-jupiter-api` from Maven Central via `maven-public`. When the organization's own build releases `com.acme:billing:2.4.0`, **publishing** must target hosted `maven-releases`; a development pipeline with `com.acme:billing:2.5.0-SNAPSHOT` targets `maven-snapshots`. The `maven-public` group is mainly for **resolving/downloading**, not as a Maven deploy destination.
 
-## 4. Chuẩn bị phiên kiểm tra trên instance
+## 4. Preparing an Instance Inspection Session
 
-Trước khi mở Settings, ghi lại bốn thông tin sau:
+Before opening Settings, record four items:
 
-- **Địa chỉ và phạm vi môi trường**: ví dụ `https://nexus.example.internal` của **dev/staging**, **production** hay **HA**; đừng để lẫn endpoint của hai môi trường.
-- **Version và edition**: xem trong giao diện hoặc mục thông tin hệ thống; các tab/khả năng có thể khác nhau theo phiên bản và entitlement.
-- **Quyền tài khoản**: để xem hết cấu hình cần tài khoản quản trị hoặc vai trò quản trị repository phù hợp; tài khoản developer có thể chỉ thấy repository mà họ được phép `browse`.
-- **Trạng thái sau cài đặt**: wizard ban đầu đã đổi mật khẩu `admin` và xác định chính sách anonymous access hay chưa? Những bước này ảnh hưởng trực tiếp đến kiểm thử repository.
+- **Address and environment scope**: e.g., `https://nexus.example.internal` for **dev/staging**, **production**, or **HA**; never mix endpoints across environments.
+- **Version and edition**: check in the UI or system info; available tabs/capabilities vary by version and entitlement.
+- **Account permissions**: viewing full settings requires an admin or repository-admin role; developer accounts may only see repositories they have `browse` rights on.
+- **Post-install status**: has the initial wizard changed the `admin` password and set the anonymous access policy yet? These steps directly affect repository testing.
 
-Trong tài liệu này, các thao tác kiểm tra chỉ **đọc**. Không thử `DELETE` repository, thay đổi thứ tự group, bật anonymous hoặc sửa deployment policy trên production khi chưa có kế hoạch thay đổi.
+In this lesson, inspection actions are **read-only**. Do not run `DELETE` on a repository, reorder group members, toggle anonymous access, or alter deployment policies in production without a change plan.
 
-## 5. Kiểm tra repository qua giao diện web
+## 5. Inspecting Repositories via the Web UI
 
-### Bước 1 — Mở danh sách quản trị
+### Step 1 — Open the Admin List
 
-1. Đăng nhập bằng tài khoản có quyền phù hợp.
-2. Vào **Settings → Repository → Repositories** ở giao diện Classic hoặc **Settings → Repositories** ở Nexus One UI; tên nhóm Settings có thể khác giữa phiên bản.
-3. Ghi lại danh sách **Name, Format, Type, Status, URL, Blob Store**; chú ý cả thông tin **Size**, **Health Check** nếu có.
-4. Đếm các repository theo **format/type**, đối chiếu với bảng ở mục 2; nếu thiếu, khoanh vùng nguyên nhân (HA mới, quyền, cài đặt tùy biến, được xóa trước đó).
-5. Dùng nút xem chi tiết từng repository; **không lưu/chỉnh sửa** nếu đang kiểm tra hiện trạng.
+1. Sign in with an authorized account.
+2. Go to **Settings → Repository → Repositories** in Classic UI or **Settings → Repositories** in Nexus One UI; exact Settings group names can vary by version.
+3. Record **Name, Format, Type, Status, URL, Blob Store**; also note **Size** and **Health Check** if displayed.
+4. Count repositories by **format/type** and compare against Section 2; if any are missing, identify the cause (fresh HA, permissions, custom setup, previously deleted).
+5. Open each repository's detail view; **do not edit or save** while auditing current state.
 
-Các cột được mô tả tại [Repository Management](https://help.sonatype.com/en/repository-management.html). **Size** trên màn hình là ước lượng tổng bytes artifact từ database, không bao gồm toàn bộ file index/metadata; có độ trễ cập nhật và **không thay thế** kiểm tra dung lượng blob store thực tế.
+Columns are documented in [Repository Management](https://help.sonatype.com/en/repository-management.html). **Size** on screen is a database estimate of total artifact bytes excluding some index/metadata files; it updates with latency and **does not replace** actual blob store capacity monitoring.
 
-### Bước 2 — Xác nhận từng repository có đúng format/type
+### Step 2 — Confirm Each Repository's Format/Type
 
-Trên mỗi hàng, kiểm tra:
+Check each row:
 
-| Repository | Điều cần xác minh |
+| Repository | What to Verify |
 |---|---|
-| `maven-central` | Format `maven2`, type `proxy`, status hợp lý, remote URL là Maven Central được phê duyệt |
-| `maven-releases` | Format `maven2`, type `hosted`, version policy **Release**, không cho sửa release ngoài chính sách |
-| `maven-snapshots` | Format `maven2`, type `hosted`, version policy **Snapshot**, áp dụng retention và quyền publish riêng |
-| `maven-public` | Format `maven2`, type `group`, có đủ member dự kiến, hosted trước proxy |
-| `nuget.org-proxy` | Format `nuget`, type `proxy`, remote URL/phiên bản giao thức phù hợp client thực tế |
-| `nuget-hosted` | Format `nuget`, type `hosted`, quyền publish giới hạn theo đội |
-| `nuget-group` | Format `nuget`, type `group`, có `nuget-hosted` và `nuget.org-proxy` theo nhu cầu |
+| `maven-central` | Format `maven2`, type `proxy`, healthy status, remote URL is the approved Maven Central URL |
+| `maven-releases` | Format `maven2`, type `hosted`, version policy **Release**, prohibits unapproved release overwrites |
+| `maven-snapshots` | Format `maven2`, type `hosted`, version policy **Snapshot**, dedicated retention and publish permissions |
+| `maven-public` | Format `maven2`, type `group`, contains expected members, hosted ordered before proxy |
+| `nuget.org-proxy` | Format `nuget`, type `proxy`, remote URL/protocol version matches actual clients |
+| `nuget-hosted` | Format `nuget`, type `hosted`, publish permissions restricted by team |
+| `nuget-group` | Format `nuget`, type `group`, includes `nuget-hosted` and `nuget.org-proxy` as needed |
 
-Nếu repository có tên khớp nhưng type khác, **không coi là đạt**. Chỉ đổi tên một repository không làm nó trở thành proxy hoặc hosted; tên có thể do người quản trị tự đặt.
+If a repository has the expected name yet a different type, **do not pass it**. Renaming a repository does not turn it into a proxy or hosted repository; names can be chosen arbitrarily by administrators.
 
-### Bước 3 — Kiểm tra trạng thái online và kết nối remote
+### Step 3 — Check Online Status and Remote Connectivity
 
-Sonatype phân biệt trạng thái **Online/Offline** ở hosted/group và nhiều trạng thái proxy:
+Sonatype distinguishes **Online/Offline** on hosted/group repos and multiple states on proxies:
 
-| Trạng thái proxy thường gặp | Diễn giải khi kiểm tra |
+| Common Proxy Status | Meaning During Inspection |
 |---|---|
-| **Online – Uninitialized** | Proxy mới tạo, chưa khởi tạo kết nối. |
-| **Online – Ready to Connect** | Sẵn sàng kết nối nhưng chưa có xác nhận kết nối thành công. |
-| **Online – Remote Available** | Đã có kết nối/response thành công với upstream. |
-| **Online – Remote Manually Blocked** | Người quản trị chủ động cấu hình chặn kết nối tới upstream. |
-| **Online – Remote Auto Blocked / Unavailable** | Nexus phát hiện vấn đề với remote, có thể tạm ngừng truy cập để bảo vệ hệ thống. |
-| **Offline** | Repository bị đặt offline, không khả dụng cho client. |
+| **Online – Uninitialized** | Newly created proxy; connection not yet initialized. |
+| **Online – Ready to Connect** | Ready to connect, but no successful connection confirmed yet. |
+| **Online – Remote Available** | Successfully connected/received responses from upstream. |
+| **Online – Remote Manually Blocked** | An administrator intentionally blocked outbound connections to upstream. |
+| **Online – Remote Auto Blocked / Unavailable** | Nexus detected a remote error and may temporarily pause requests to protect the system. |
+| **Offline** | Repository set offline and unavailable to clients. |
 
-**Không suy luận “Online” tức luôn tải được dependency.** Proxy có thể bị chặn, upstream lỗi, thiếu proxy credentials, lỗi DNS/TLS hoặc cache đã cũ. Kiểm tra thông báo trạng thái, log và phép tải artifact có kiểm soát ở mục 7.
+**Do not assume "Online" guarantees dependencies can always be downloaded.** A proxy can be blocked, upstream can fail, proxy credentials may be missing, DNS/TLS may fail, or caches may be stale. Check status messages, logs, and a controlled artifact fetch test in Section 7.
 
-Với proxy, xem **Remote Storage**; riêng Maven Central, tài liệu Maven Repositories đưa URL ví dụ `https://repo1.maven.org/maven2/`. Có các host hợp lệ khác của Maven Central; xác minh host hiện được Sonatype/công ty phê duyệt, TLS và kết nối mạng, tránh tự chỉnh URL theo thói quen. Cache age và chính sách negative cache có thể khiến kết quả kiểm tra khác với upstream ở cùng thời điểm.
+For proxies, check **Remote Storage**; specifically for Maven Central, Maven Repositories documentation shows example URL `https://repo1.maven.org/maven2/`. Other valid Maven Central hosts exist; verify the Sonatype/company-approved host, TLS, and network reachability rather than changing URLs by habit. Cache age and negative cache policies can cause checks to differ from upstream at the same moment.
 
-### Bước 4 — Kiểm tra group member và thứ tự ưu tiên
+### Step 4 — Check Group Members and Priority Order
 
-Mở `maven-public` và quan sát **Group → Member Repositories**:
+Open `maven-public` and inspect **Group → Member Repositories**:
 
 ```text
 maven-public (group; maven2)
@@ -135,54 +135,54 @@ maven-public (group; maven2)
     └── maven-central   (proxy)
 ```
 
-Tên và thứ tự trên là ví dụ minh họa cấu hình hợp lý; hãy **ghi lại thứ tự thực tế** thay vì coi nó là giá trị bất biến. Đảm bảo:
+These names and ordering illustrate a sound configuration; **record the actual order** rather than treating it as fixed. Verify:
 
-- Tất cả member cần thiết xuất hiện **đúng một lần** theo kiến trúc đã định.
-- Thành viên có **cùng format** tương thích với group.
-- **Hosted trước proxy** khi phù hợp; nếu package cùng tên xuất hiện ở nhiều member, ưu tiên của group có thể ảnh hưởng nội dung build nhận được.
-- Không đưa một proxy truy cập registry không được tổ chức cho phép vào group chung.
-- Quyền client được cấp tại **group URL** và/hoặc repository thành viên theo trường hợp sử dụng.
+- Every needed member appears **exactly once** per design.
+- Members share a **compatible format** with the group.
+- **Hosted sits before proxy** where appropriate; if the same package exists in multiple members, group priority affects what builds receive.
+- No proxy pointing to an unapproved registry is placed into the shared group.
+- Client permissions are granted at the **group URL** and/or member repositories as required.
 
-Theo Sonatype, quyền cấp trên group sẽ áp dụng cho các member **khi request đi qua group**; request đi thẳng vào URL của từng member vẫn cần quyền tương ứng. Vì vậy kiểm thử thành công với `maven-public` **không chứng minh** tài khoản có thể đọc trực tiếp `maven-releases`.
+According to Sonatype, permissions granted on a group apply to its members **when requests go through the group**; requests hitting a member URL directly still require permissions on that member. Thus, a successful test against `maven-public` **does not prove** the account can read `maven-releases` directly.
 
-Mở `nuget-group`, xác minh thành viên `nuget-hosted` và `nuget.org-proxy` theo định hướng tổ chức. Nếu công ty không dùng NuGet, ghi lại lý do giữ/khóa truy cập; **không xóa tự động** các repository mẫu.
+Open `nuget-group` and confirm `nuget-hosted` and `nuget.org-proxy` per organizational plans. If the company does not use NuGet, document why the defaults are kept or locked down; **do not auto-delete** sample repositories.
 
-### Bước 5 — Kiểm tra hosted release/snapshot và blob store
+### Step 5 — Check Hosted Release/Snapshot and Blob Store Settings
 
-Các thông số quyết định việc CI publish an toàn:
+Settings that govern safe CI publishing:
 
-| Thiết lập | Tại sao phải kiểm tra |
+| Setting | Why Check It |
 |---|---|
-| **Online** | Hosted tắt không thể phục vụ publish/download bình thường. |
-| **Blob Store** | Xác nhận binaries ghi tới nơi có đủ dung lượng, backup và quyền truy cập. |
-| **Strict Content Type Validation** | Kiểm tra MIME của file theo format, nhưng không phải kiểm tra malware hoặc package provenance. |
-| **Version Policy** với Maven | Release/Snapshot/Mixed ảnh hưởng loại version được nhận. |
-| **Deployment Policy** | “Disable redeploy” ngăn ghi đè cùng component; “Allow redeploy” cho phép theo điều kiện; “Read-only” cấm deploy. |
-| **Cleanup Policy** | Quyết định version cũ có thể bị dọn; cần phù hợp với yêu cầu rollback/lưu giữ. |
+| **Online** | An offline hosted repo cannot serve normal publish/download traffic. |
+| **Blob Store** | Confirms binaries land on storage with enough space, backups, and permissions. |
+| **Strict Content Type Validation** | Checks file MIME types against format rules, though it is not malware or provenance scanning. |
+| **Version Policy** (Maven) | Release/Snapshot/Mixed controls which versions are accepted. |
+| **Deployment Policy** | "Disable redeploy" prevents overwriting the same component; "Allow redeploy" permits it conditionally; "Read-only" blocks deploys. |
+| **Cleanup Policy** | Governs when old versions are purged; must align with rollback/retention needs. |
 
-Ví dụ thiết kế nội bộ thường đặt `maven-releases` theo hướng **không redeploy release**, còn `maven-snapshots` có quy trình dọn phiên bản thử nghiệm cũ. **Không áp dụng chính sách dọn hàng loạt** trước khi phân loại artifact đang phục vụ production hoặc rollback. Nếu giao diện hiển thị blob store `default`, nhớ rằng đó có thể là thư mục trong data directory; kế hoạch vận hành phải tính dung lượng và backup tương ứng.
+Internal designs commonly configure `maven-releases` to **disable redeploying releases**, while `maven-snapshots` uses a policy to prune older test snapshots. **Do not apply bulk cleanup policies** before classifying artifacts needed for production or rollback. If the UI shows blob store `default`, remember it may be a folder under the data directory; capacity and backup plans must cover it accordingly.
 
-## 6. Dùng REST API để lưu inventory mà không đổi cấu hình
+## 6. Using the REST API to Save Inventory Without Changing Config
 
-Nexus Repository cung cấp endpoint liệt kê:
+Nexus Repository provides listing endpoints:
 
-- `GET /service/rest/v1/repositories`: danh sách repository mà **người gọi có quyền browse**; cung cấp tên, format, type, URL và thông tin cơ bản.
-- `GET /service/rest/v1/repositories/{repositoryName}`: thông tin cơ bản cho một repository.
-- `GET /service/rest/v1/repositorySettings`: nhiều chi tiết cấu hình hơn, phụ thuộc quyền truy cập.
-- `GET /service/rest/v1/repositories/{format}/{type}/{repositoryName}`: thông tin chi tiết theo format/type, trong đó group thường có danh sách member và proxy có remote URL.
+- `GET /service/rest/v1/repositories`: repositories the **caller has `browse` permission on**; returns name, format, type, URL, and basic info.
+- `GET /service/rest/v1/repositories/{repositoryName}`: basic details for one repository.
+- `GET /service/rest/v1/repositorySettings`: fuller configuration details depending on permissions.
+- `GET /service/rest/v1/repositories/{format}/{type}/{repositoryName}`: format/type-specific details, where groups typically expose member lists and proxies expose remote URLs.
 
-Đối chiếu API đã được cài trên instance bằng **Nexus One UI → API** hoặc **Classic → Settings → System → API**; đường dẫn Swagger JSON cũng có tại `/service/rest/swagger.json`. Endpoint GET sử dụng để kiểm tra sẽ không chủ động cập nhật configuration.
+Cross-check installed APIs via **Nexus One UI → API** or **Classic → Settings → System → API**; Swagger JSON is also served at `/service/rest/swagger.json`. Read-only GET endpoints do not modify configuration.
 
-### 6.1. Lấy danh sách tên, format, type và URL
+### 6.1. Retrieve Names, Formats, Types, and URLs
 
-Đoạn ví dụ dùng Bash, `curl` và `jq`, giả sử đã đặt:
+This Bash example uses `curl` and `jq`, assuming you have configured:
 
-- `NEXUS_URL`, ví dụ `https://nexus.example.internal`, **không** có dấu `/` cuối.
-- `NEXUS_NETRC` trỏ tới một file `.netrc` được cấp từ kho bí mật/quy trình bảo mật của tổ chức; entry tương ứng host Nexus, file có quyền đọc hạn chế (chẳng hạn `chmod 600` trên Unix).
-- Tài khoản có quyền **browse** các repository cần kiểm tra. **Không nhập password literal** vào câu lệnh lưu trong Git hoặc CI logs.
+- `NEXUS_URL`, e.g. `https://nexus.example.internal`, with **no** trailing `/`.
+- `NEXUS_NETRC` pointing to a `.netrc` file provisioned from your secret store/security workflow with an entry for the Nexus host and restricted permissions (e.g., `chmod 600` on Unix).
+- An account with **browse** permissions on the repositories to inspect. **Never put literal passwords** into commands stored in Git or CI logs.
 
 ```bash
-# Ví dụ giả định NEXUS_URL và NEXUS_NETRC đã được thiết lập an toàn.
+# Assumes NEXUS_URL and NEXUS_NETRC have been configured securely.
 curl --fail --silent --show-error \
   --netrc-file "$NEXUS_NETRC" \
   -H 'Accept: application/json' \
@@ -190,7 +190,7 @@ curl --fail --silent --show-error \
 jq -r '.[] | [.name, .format, .type, .url] | @tsv'
 ```
 
-Ví dụ output mô phỏng (không phải kết quả thật của môi trường):
+Simulated example output (not live environment output):
 
 ```text
 maven-central      maven2  proxy   https://nexus.example.internal/repository/maven-central
@@ -202,38 +202,38 @@ nuget-hosted       nuget   hosted  https://nexus.example.internal/repository/nug
 nuget-group        nuget   group   https://nexus.example.internal/repository/nuget-group
 ```
 
-**Lưu ý khi đối chiếu:** API liệt kê bị **lọc theo quyền của người gọi**. Nếu trả về bốn repo, chưa thể kết luận server chỉ có bốn repo; cần xác minh bằng tài khoản quản trị hoặc quyền inventory được giao. API cũng không bắt buộc trả về đúng thứ tự chữ cái, nên hãy **so sánh tập hợp** chứ không so sánh thứ tự dòng.
+**Comparison note:** the listing API is **filtered by the caller's permissions**. If it returns four repos, you cannot conclude the server only has four repos; verify with an administrative or inventory-scoped account. The API is also not guaranteed to return alphabetical order, so **compare sets** rather than line order.
 
-### 6.2. Kiểm tra riêng proxy, hosted và group
+### 6.2. Inspect Proxy, Hosted, and Group Details Individually
 
 ```bash
-# Xem cấu hình Maven group; field thực tế phụ thuộc Nexus version.
+# View Maven group config; exact fields depend on Nexus version.
 curl --fail --silent --show-error \
   --netrc-file "$NEXUS_NETRC" \
   "$NEXUS_URL/service/rest/v1/repositories/maven/group/maven-public" |
 jq '{name, online, group, storage}'
 
-# Xem Maven Central proxy, gồm remote URL và cache policy nếu API trả về.
+# View Maven Central proxy, including remote URL and cache policy if returned.
 curl --fail --silent --show-error \
   --netrc-file "$NEXUS_NETRC" \
   "$NEXUS_URL/service/rest/v1/repositories/maven/proxy/maven-central" |
 jq '{name, online, proxy, negativeCache, storage, maven}'
 
-# Xem Maven release hosted, gồm quy tắc lưu trữ và Maven policy.
+# View Maven release hosted, including storage rules and Maven policy.
 curl --fail --silent --show-error \
   --netrc-file "$NEXUS_NETRC" \
   "$NEXUS_URL/service/rest/v1/repositories/maven/hosted/maven-releases" |
 jq '{name, online, storage, cleanup, maven}'
 ```
 
-Một phản hồi group thường có cấu trúc `group.memberNames`; proxy thường có `proxy.remoteUrl`, `proxy.contentMaxAge` hoặc `proxy.metadataMaxAge`; hosted thường có `storage.writePolicy`. **Đừng viết script lỗi nếu field không có**: xem schema Swagger của bản thực tế, kiểm tra field trước khi sử dụng. `jq` trong ví dụ hiển thị `null` cho field thiếu; `null` **không** mặc nhiên có nghĩa cấu hình sai.
+A group response usually includes `group.memberNames`; a proxy usually includes `proxy.remoteUrl`, `proxy.contentMaxAge`, or `proxy.metadataMaxAge`; hosted usually includes `storage.writePolicy`. **Do not let scripts fail if a field is absent**: inspect your running version's Swagger schema and validate fields before using them. `jq` prints `null` for missing fields; `null` does **not** automatically mean misconfiguration.
 
-### 6.3. Mẫu kiểm kê phục vụ bàn giao
+### 6.3. Handover Inventory Template
 
-Đối với mỗi repository, lưu ít nhất:
+For each repository, capture at least:
 
 ```text
-Ngày/giờ kiểm tra (timezone): _________________________
+Inspection date/time (timezone): _____________________
 Environment / Nexus URL: _____________________________
 Nexus version / edition / topology: ___________________
 Repository name: _____________________________________
@@ -241,27 +241,27 @@ Format / type: _______________________________________
 Status (online / proxy remote): _______________________
 Client URL: __________________________________________
 Blob store: __________________________________________
-Proxy remote URL + cache policy (nếu có): ______________
-Group members theo thứ tự (nếu có): ____________________
-Maven version/layout policy (nếu có): __________________
-Hosted deployment policy (nếu có): ____________________
-Cleanup/retention và yêu cầu rollback: _________________
-Role có browse/read: __________________________________
-Role có add/edit/delete: ______________________________
-Smoke test: HTTP status / artifact / thời gian: _______
-Sai lệch so với cấu hình mong đợi: ____________________
-Người xử lý / hạn hoàn thành: _________________________
+Proxy remote URL + cache policy (if applicable): ______
+Group members in order (if applicable): _______________
+Maven version/layout policy (if applicable): __________
+Hosted deployment policy (if applicable): _____________
+Cleanup/retention and rollback requirements: __________
+Roles with browse/read: _______________________________
+Roles with add/edit/delete: ___________________________
+Smoke test: HTTP status / artifact / timestamp: _______
+Deviations from expected config: ______________________
+Owner / target due date: ______________________________
 ```
 
-Cảnh báo khi ghi bằng chứng: API cấu hình chi tiết có thể chứa thông tin nhạy cảm về URL, realm hoặc cấu hình upstream. Không đính kèm JSON thô chứa credentials vào ticket công khai; chỉ lưu các field đã được rà soát.
+Evidence warning: detailed configuration APIs may expose sensitive URLs, realms, or upstream settings. Never attach raw JSON containing credentials to public tickets; retain only reviewed fields.
 
-## 7. Smoke test trước khi cho CI/CD sử dụng
+## 7. Smoke Testing Before Allowing CI/CD Usage
 
-Một smoke test tốt cần kiểm tra được **đường download thật**, **quyền truy cập** và sự nhất quán của group. Phải dùng endpoint công khai, artifact cụ thể đã biết; kiểm thử **GET** có thể làm proxy tải và **cache** artifact khi chưa có, vì vậy nó không hoàn toàn “không phát sinh thay đổi dữ liệu”. Thực hiện trước trên môi trường dev/staging hoặc trong phạm vi đã cho phép.
+A solid smoke test verifies the **real download path**, **access control**, and group consistency. Use published endpoints and known specific artifacts; note that **GET** checks can trigger a proxy to fetch and **cache** an uncached artifact, so they are not strictly "zero state change." Run them first in dev/staging or an authorized scope.
 
-### 7.1. Thử đọc artifact Maven Central qua group
+### 7.1. Test Reading a Maven Central Artifact Through the Group
 
-Ví dụ artifact JUnit `junit:junit:4.13.2`, file POM:
+Example using JUnit `junit:junit:4.13.2` POM file:
 
 ```bash
 curl --silent --show-error \
@@ -271,112 +271,112 @@ curl --silent --show-error \
   "$NEXUS_URL/repository/maven-public/junit/junit/4.13.2/junit-4.13.2.pom"
 ```
 
-Nếu được 200 và bytes > 0, đường đọc qua group tới Maven Central đã phục vụ artifact đó. Chạy lại một lần để so sánh thời gian response của cache nóng nếu chính sách cho phép. **Không kết luận mọi Maven dependency đều hoạt động** chỉ từ một artifact; các package khác có thể cần upstream khác, quyền khác hoặc gặp negative cache.
+If HTTP 200 and bytes > 0, the read path through the group to Maven Central served that artifact. Run it a second time to compare warm-cache response time if policy allows. **Do not conclude all Maven dependencies work** from a single artifact; other packages may need different upstreams, permissions, or hit negative caching.
 
-### 7.2. Thử bằng tài khoản có quyền tối thiểu
+### 7.2. Test with Least-Privilege Identities
 
-Thử ba danh tính ở mức phù hợp với môi trường:
+Test three identities appropriate to your environment:
 
-| Danh tính | Đối với `maven-public` | Đối với `maven-releases` / `maven-snapshots` |
+| Identity | Against `maven-public` | Against `maven-releases` / `maven-snapshots` |
 |---|---|---|
-| Read-only build user | Có thể đọc dependency qua group | Chỉ được đọc trực tiếp nếu vai trò cho phép |
-| Publisher CI | Được resolve dependency theo yêu cầu | Được `add` vào hosted đã chỉ định; `edit` chỉ khi quy trình cho phép redeploy |
-| Không xác thực (anonymous) | Chỉ được đọc nếu hệ thống cố ý bật anonymous và role cấp quyền | Không được upload; không được xem private artifact nếu không có quyền |
+| Read-only build user | Can read dependencies via group | Direct read only if role permits |
+| CI publisher | Resolves dependencies as required | Can `add` to designated hosted; `edit` only if redeploy is allowed |
+| Unauthenticated (anonymous) | Read only if anonymous is intentionally enabled and permitted by role | Cannot upload; cannot view private artifacts without permission |
 
-**401** thường chỉ ra chưa được xác thực hoặc cơ chế xác thực không phù hợp; **403** thường chỉ ra danh tính đã bị từ chối thao tác; **404** có thể do artifact không tồn tại, sai repo/path, upstream không có, quyền/bảo mật hoặc cache negative; **5xx/502/503** gợi ý lỗi server/proxy/upstream/backend. Kiểm tra response và log trước khi sửa repository.
+**401** usually indicates missing authentication or an incompatible auth mechanism; **403** usually indicates the identity was denied the action; **404** can mean missing artifact, wrong repo/path, absent upstream package, hidden permissions, or negative cache; **5xx/502/503** suggests server/proxy/upstream/backend errors. Inspect responses and logs before editing repositories.
 
-Theo [Anonymous Access](https://help.sonatype.com/en/anonymous-access.html), vai trò mặc định `nx-anonymous` có quyền **browse/read trên mọi repository** nếu global anonymous access được bật. Sonatype khuyến nghị **tắt anonymous trong production** khi không cần; khi cần thì dùng vai trò tùy chỉnh giới hạn repository được đọc. Trạng thái bật/tắt anonymous là cấu hình toàn cục, không thể kết luận chỉ từ một URL trả 401.
+Per [Anonymous Access](https://help.sonatype.com/en/anonymous-access.html), the default `nx-anonymous` role grants **browse/read across all repositories** when global anonymous access is enabled. Sonatype recommends **disabling anonymous access in production** when unnecessary, or using a custom role scoped strictly to approved readable repositories when needed. Anonymous enablement is a global setting and cannot be inferred from a single URL returning 401.
 
-### 7.3. Kiểm tra publish theo môi trường phù hợp
+### 7.3. Test Publishing in an Appropriate Environment
 
-**Không dùng production làm nơi “test write” ngẫu nhiên.** Để xác minh upload, dùng repository thử nghiệm riêng hoặc phiên bản thử đúng namespace/định dạng được đội vận hành cho phép, đảm bảo:
+**Never use production for ad-hoc "write tests."** To verify uploads, use a dedicated test repository or an approved test namespace/version, confirming:
 
-- Maven release publish vào `maven-releases`; SNAPSHOT vào `maven-snapshots`.
-- Tài khoản CI chỉ có quyền ghi cần thiết tới hosted đó, không có quyền xóa hoặc quản trị cả instance.
-- Pipeline cấu hình `distributionManagement` hoặc deployment plugin chính xác, credentials không nằm trong `pom.xml`/log.
-- Kiểm tra response khi deploy trùng version theo chính sách “Disable redeploy”, hiểu **409 Conflict** hoặc lỗi tương đương là tình trạng cần phân tích, không mặc định do thiếu CPU.
-- Với các repo/npm/Docker tạo mới, kiểm thử bằng client đúng giao thức và quyền phù hợp. Docker có cơ chế registry connector, realm/token và URL khác Maven; không lấy kết quả Maven để chứng minh Docker đã hoạt động.
+- Maven releases publish to `maven-releases`; SNAPSHOTs publish to `maven-snapshots`.
+- The CI account holds only needed write rights on that hosted repo, with no delete or instance-wide admin rights.
+- Pipelines configure `distributionManagement` or deployment plugins accurately without storing credentials in `pom.xml` or logs.
+- Duplicate-version deploys under "Disable redeploy" return **409 Conflict** or equivalent—treat it as a policy behavior to analyze, not a CPU shortage.
+- Newly created npm/Docker repositories are tested with protocol-specific clients and appropriate permissions. Docker uses separate registry connectors, realms/tokens, and URLs; never treat Maven results as proof Docker works.
 
-Smoke test read đúng không chứng minh quyền upload hợp lệ; phải kiểm tra riêng theo từng vai trò và chỉ thực hiện ghi khi được phép.
+A passing read smoke test does not prove upload permissions work; test each role separately and run write tests only where authorized.
 
-## 8. Checklist kiểm tra trước khi đưa vào sản xuất
+## 8. Pre-Production Checklist
 
-| Kiểm tra | Tiêu chí đạt | Khi chưa đạt |
+| Check | Acceptance Criterion | If Not Met |
 |---|---|---|
-| Inventory | Có danh sách name/format/type/URL; đánh dấu khác biệt với baseline | Kiểm tra quyền API/UI, bản HA hoặc cấu hình đã thay đổi |
-| Maven defaults | `maven-central` proxy, `maven-releases` / `maven-snapshots` hosted và `maven-public` group hoạt động theo nhu cầu | Xác minh từng repo và members; thiết kế tạo mới nếu chưa có |
-| NuGet defaults | Có hoặc có quyết định rõ vì sao không dùng; không mở quyền rộng vô tình | Kiểm tra nhu cầu .NET, repo NuGet hiện tại và role |
-| Proxy | Remote URL HTTPS đúng, TLS/DNS hoạt động, cache policy hợp lý | Xem status, logs, upstream, proxy/network |
-| Group | Members đúng; thứ tự được duyệt; hosted trước proxy nếu thích hợp | Ghi nhận sai lệch, đề xuất thay đổi có kiểm thử |
-| Hosted | Version policy, redeploy policy, cleanup và backup phù hợp release/rollback | Thiết kế quy tắc publish và retention |
-| Blob store | Biết backend, capacity, backup, trường hợp HA và giới hạn độ trễ | Đối chiếu Data/Blob Store với sơ đồ hạ tầng |
-| Security | Mật khẩu admin đã thay; anonymous theo chính sách; roles tối thiểu | Hoàn tất bước bảo mật trước khi cấp CI credentials |
-| Client smoke test | GET artifact qua group thành công; log/HTTP status được lưu | Phân tích quyền, URL, proxy, cache |
-| CI/CD | URL đọc và URL publish được phân biệt, có phương án npm/Docker khi cần | Cập nhật cấu hình build và runbook |
+| Inventory | Name/format/type/URL list recorded; baseline differences flagged | Check API/UI permissions, HA mode, or custom changes |
+| Maven defaults | `maven-central` proxy, `maven-releases`/`maven-snapshots` hosted, `maven-public` group work as needed | Verify each repo and members; plan creation if absent |
+| NuGet defaults | Present or documented why unused; no accidental broad access | Review .NET needs, existing NuGet repos, and roles |
+| Proxy | Valid HTTPS remote URL, TLS/DNS working, sensible cache policy | Inspect status, logs, upstream, proxy/network |
+| Group | Right members, reviewed order, hosted before proxy where suitable | Record deviations, propose tested changes |
+| Hosted | Version policy, redeploy policy, cleanup, and backup fit release/rollback | Design publish and retention rules |
+| Blob store | Backend, capacity, backup, HA behavior, and latency limits known | Reconcile Data/Blob Store with infra diagram |
+| Security | `admin` password changed; anonymous aligned with policy; least-privilege roles | Finish security steps before issuing CI credentials |
+| Client smoke test | Artifact GET via group succeeds; logs/HTTP status archived | Troubleshoot permissions, URL, proxy, cache |
+| CI/CD | Read URLs vs. publish URLs separated; npm/Docker plans ready if needed | Update build configs and runbooks |
 
-**Tiêu chí chấp nhận:** có **bảng đối chiếu thực tế**, lý do của mọi khác biệt với cấu hình mặc định, và bằng chứng ít nhất một đường download hợp lệ. Khi chưa có repository mặc định trong HA mới, tiêu chí đạt là **biết rõ cần tạo những repository nào**, không phải ép hệ thống phải giống bản một node.
+**Acceptance criteria:** a **live comparison table**, rationale for every difference from defaults, and evidence of at least one valid download path. On a fresh HA deployment without default repositories, passing means **knowing clearly which repositories must be created**, not forcing it to look like a single-node setup.
 
-## 9. Ví dụ quyết định sau lượt kiểm tra
+## 9. Example Post-Inspection Decisions
 
-Giả sử tổ chức có 12 dự án Java, 6 dự án Node.js và 5 dịch vụ Docker:
+Suppose an organization has 12 Java projects, 6 Node.js projects, and 5 Docker services:
 
-- Danh sách API cho thấy đủ **bảy repository Maven/NuGet mặc định**; `maven-public` dùng được qua HTTPS.
-- `maven-releases` và `maven-snapshots` đang dùng blob store `default` trên ổ có ít dung lượng còn trống.
-- Anonymous access vẫn bật và `nx-anonymous` có read/browse toàn bộ repository; release nội bộ cần bảo vệ.
-- Chưa có npm hoặc Docker repo nhưng pipeline dự kiến chuyển sang Nexus trong tháng tới.
+- The API list shows all **seven default Maven/NuGet repositories**; `maven-public` works over HTTPS.
+- `maven-releases` and `maven-snapshots` use blob store `default` on a disk with low remaining space.
+- Anonymous access is still enabled and `nx-anonymous` has read/browse across all repositories; internal releases need protection.
+- No npm or Docker repositories exist yet, though pipelines plan to migrate to Nexus next month.
 
-Quyết định quản trị hợp lý:
+Sound administrative decisions:
 
-1. **Ghi lại baseline** gồm URL, status, remote URL, member list và số liệu dung lượng. Không phá bỏ repository mẫu đang được build dùng.
-2. **Xử lý quyền truy cập** theo yêu cầu bảo vệ release nội bộ; tách build reader, publish CI và administrator; tắt hoặc giới hạn anonymous theo quy trình.
-3. **Đánh giá blob store** và phương án retention/backup trước khi số lượng image Docker tăng mạnh.
-4. **Thiết kế riêng npm-hosted, npm-proxy, npm-group** và **Docker hosted/proxy/group** theo nhu cầu, cổng/connector, TLS, authentication, cleanup và khả năng restore. Không suy luận các repo này có sẵn.
-5. **Thử Maven read** qua group và thử publish riêng trên repository test. Sau đó mới cập nhật `settings.xml`, `.npmrc` hoặc thông tin registry Docker trong CI.
+1. **Record the baseline** including URLs, status, remote URLs, member lists, and capacity stats. Do not break sample repositories already used by builds.
+2. **Remediate access control** to protect internal releases; separate build readers, CI publishers, and administrators; disable or restrict anonymous access per policy.
+3. **Assess blob storage**, retention, and backups before Docker image volume grows rapidly.
+4. **Design `npm-hosted`, `npm-proxy`, `npm-group`** and **Docker hosted/proxy/group** separately based on needs, connector ports, TLS, authentication, cleanup, and restore capability. Do not assume they exist already.
+5. **Verify Maven reads** through the group and test publishing on a test repo first. Only then update `settings.xml`, `.npmrc`, or Docker registry details in CI.
 
-Ví dụ này minh họa quyết định dựa trên **bằng chứng kiểm tra**, không phải phản ánh cấu hình của instance cụ thể nào.
+This example illustrates **evidence-based decisions**, not the state of any specific live instance.
 
-## 10. Các vấn đề thường gặp và cách khoanh vùng
+## 10. Common Issues and Triage
 
-| Dấu hiệu | Khả năng gây ra | Kiểm tra hợp lý trước tiên |
+| Symptom | Likely Cause | First Check |
 |---|---|---|
-| Danh sách Repositories rỗng trên HA mới | HA không tự tạo defaults khi khởi tạo | Xác nhận topology; thiết kế repo/blob store theo HA |
-| API list ít repository hơn UI admin | Tài khoản API không đủ `browse` privilege | So quyền role của tài khoản đọc |
-| `maven-public` trả 404 nhưng `maven-central` có thể tải dependency | Group thiếu member hoặc thứ tự/permissions/sai path | Kiểm tra member list, quyền và URL artifact |
-| `maven-central` không lấy dependency mới | Remote unreachable, auto-block, proxy URL/TLS, cache | Xem trạng thái proxy, logs, request upstream |
-| Release Maven bị từ chối upload | Trỏ nhầm `maven-public`, thiếu `add`, release policy hoặc redeploy conflict | Xem `distributionManagement`, role, deployment policy |
-| Snapshot Maven đi vào release | Maven version policy hoặc đích publish sai | Kiểm tra `-SNAPSHOT` và `snapshotRepository` |
-| Repo tên đúng nhưng type/format khác mong đợi | Cấu hình tùy biến hoặc đặt tên không phản ánh type | Kiểm tra chi tiết repo, không dựa vào tên |
-| URL qua reverse proxy sai host hoặc schema | Base URL/proxy forwarding không nhất quán | Đối chiếu URL trên UI với URL client sử dụng |
-| HTTP 401/403 khi browse | Anonymous bị chặn hoặc role thiếu read/browse | Thử tài khoản phù hợp; không tự bật anonymous |
-| Docker/npm không thấy trong danh sách | Chưa được cấu hình | Tạo kế hoạch repository riêng theo format |
-| Dung lượng báo trên Repositories thấp hơn disk thực | Size không gồm metadata/index, deleted blobs còn chiếm chỗ | So với Blob Stores và filesystem; kiểm tra cleanup/compact |
-| Group trả dependency ngoài ý muốn | Member order hoặc namespace collision | Kiểm tra thứ tự hosted/proxy, tên package và bản nội bộ |
+| Repositories list empty on fresh HA | HA does not auto-create defaults at init | Confirm topology; plan HA repos/blob stores |
+| API list shows fewer repos than admin UI | API account lacks `browse` privilege | Compare read account's role permissions |
+| `maven-public` returns 404 while `maven-central` downloads | Missing group member, order/permissions, or wrong path | Check member list, permissions, and artifact URL |
+| `maven-central` fails to fetch new dependency | Remote unreachable, auto-blocked, proxy URL/TLS, or cache | Check proxy status, logs, upstream request |
+| Maven release upload rejected | Pointing to `maven-public`, missing `add`, release policy, or redeploy conflict | Check `distributionManagement`, role, deployment policy |
+| Maven snapshot goes to release repo | Maven version policy or wrong publish target | Check `-SNAPSHOT` and `snapshotRepository` |
+| Repo name matches yet type/format differs | Custom config or misleading name | Inspect repo details rather than trusting its name |
+| Reverse-proxy URL shows wrong host or scheme | Base URL / proxy forwarding mismatch | Compare UI URL with URL used by clients |
+| HTTP 401/403 when browsing | Anonymous disabled or role lacks read/browse | Test with authorized account; do not blindly enable anonymous |
+| Docker/npm missing from list | Not yet configured | Plan dedicated repositories per format |
+| Reported size lower than disk usage | Size excludes metadata/index; deleted blobs still consume space | Compare Blob Stores and filesystem; check cleanup/compact |
+| Group serves unintended dependency | Member order or namespace collision | Check hosted/proxy order, package name, and internal version |
 
-## 11. Câu hỏi luyện tập
+## 11. Practice Questions
 
-1. Hãy liệt kê bốn Maven repository thường thấy trên bản Nexus Repository một node mới cài. Repo nào là proxy, hosted và group?
-2. `maven-public` có ba member nhưng artifact lại tồn tại cả ở hosted nội bộ và proxy. Điều gì quyết định phiên bản được trả về?
-3. Vì sao không nên dùng `maven-public` như đích mặc định cho `mvn deploy`?
-4. Một instance HA mới không có repository hay blob store mặc định. Đây có nhất thiết là lỗi cài đặt không?
-5. Vì sao không thể kết luận máy không có `nuget-hosted` chỉ dựa vào `GET /service/rest/v1/repositories` của một tài khoản read-only?
-6. Một build nhận 401 khi gọi Maven proxy. Cần kiểm tra những gì trước khi bật global anonymous access?
-7. `maven-releases` đang cho phép redeploy cùng version. Điều này ảnh hưởng khả năng tái lập build và audit ra sao?
-8. Vì sao thay đổi `Remote Storage` của một proxy cần được xem xét cẩn thận khi đã có cache?
-9. Sau khi download JUnit qua `maven-public` trả 200, vì sao chưa thể khẳng định publishing release và Docker pull đều hoạt động?
-10. Hãy lập mẫu inventory cho Maven group: tên, format, type, status, URL, blob store, members theo thứ tự, quyền role và kết quả smoke test.
+1. List the four Maven repositories typically seen on a newly installed single-node Nexus Repository. Which are proxy, hosted, and group?
+2. `maven-public` has three members and an artifact exists in both internal hosted and proxy. What determines which version is returned?
+3. Why should `maven-public` not be used as the default target for `mvn deploy`?
+4. A new HA instance has no default repositories or blob stores. Is this necessarily an installation failure?
+5. Why can you not conclude the server lacks `nuget-hosted` solely from `GET /service/rest/v1/repositories` called by a read-only account?
+6. A build receives 401 when calling the Maven proxy. What should you check before enabling global anonymous access?
+7. `maven-releases` currently allows redeploying the same version. How does that impact build reproducibility and auditing?
+8. Why does changing `Remote Storage` on a proxy require caution when a cache already exists?
+9. After downloading JUnit through `maven-public` returns 200, why can you not conclude release publishing and Docker pulls both work?
+10. Draft an inventory template entry for a Maven group: name, format, type, status, URL, blob store, ordered members, role permissions, and smoke test results.
 
-## 12. Tài liệu chính thức
+## 12. Official Documentation
 
-Các liên kết dưới đây là nguồn kiểm tra khi triển khai; tài liệu và tên mục giao diện có thể được Sonatype cập nhật theo phiên bản:
+The links below are verification references for deployment; documentation and UI section names may change across Sonatype releases:
 
-1. [Repository Types](https://help.sonatype.com/en/repository-types.html) — các repository Maven/NuGet được cấu hình sẵn, hosted/proxy/group và hành vi group.
-2. [Repository Management](https://help.sonatype.com/en/repository-management.html) — danh sách, trường status, URL, blob store và quyền quản trị.
-3. [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — online, remote storage, group order, Maven policies, cleanup/deployment.
-4. [Repositories API](https://help.sonatype.com/en/repositories-api.html) và [API Reference](https://help.sonatype.com/en/api-reference.html) — liệt kê, lấy thông số, schema và permission của API.
-5. [Maven Repositories](https://help.sonatype.com/en/maven-repositories.html) — Maven Central proxy, releases/snapshots hosted, group `maven-public` và cách tích hợp build.
-6. [Storage Guide](https://help.sonatype.com/en/storage-guide.html) — blob store mặc định và quan hệ repository ↔ blob store.
-7. [High Availability Deployment](https://help.sonatype.com/en/high-availability-deployment.html) — trường hợp HA mới không tự tạo default repository/blob store.
-8. [Anonymous Access](https://help.sonatype.com/en/anonymous-access.html), [Access Control](https://help.sonatype.com/en/access-control.html) và [Administration Best Practices](https://help.sonatype.com/en/administration-best-practices.html) — vai trò, quyền và bảo mật giai đoạn đầu.
-9. [Browsing Repositories](https://help.sonatype.com/en/browsing-repositories.html) — duyệt nội dung theo danh tính/privilege.
+1. [Repository Types](https://help.sonatype.com/en/repository-types.html) — preconfigured Maven/NuGet repositories, hosted/proxy/group roles, and group behavior.
+2. [Repository Management](https://help.sonatype.com/en/repository-management.html) — listing, status fields, URLs, blob stores, and admin permissions.
+3. [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — online state, remote storage, group ordering, Maven policies, cleanup/deployment.
+4. [Repositories API](https://help.sonatype.com/en/repositories-api.html) and [API Reference](https://help.sonatype.com/en/api-reference.html) — listing, fetching details, schemas, and API permissions.
+5. [Maven Repositories](https://help.sonatype.com/en/maven-repositories.html) — Maven Central proxy, releases/snapshots hosted, `maven-public` group, and build integration.
+6. [Storage Guide](https://help.sonatype.com/en/storage-guide.html) — default blob store and repository ↔ blob store relationship.
+7. [High Availability Deployment](https://help.sonatype.com/en/high-availability-deployment.html) — behavior where fresh HA does not auto-create default repositories/blob stores.
+8. [Anonymous Access](https://help.sonatype.com/en/anonymous-access.html), [Access Control](https://help.sonatype.com/en/access-control.html), and [Administration Best Practices](https://help.sonatype.com/en/administration-best-practices.html) — roles, permissions, and early-stage security.
+9. [Browsing Repositories](https://help.sonatype.com/en/browsing-repositories.html) — browsing contents by identity/privilege.
 
-> **Kết quả cần có trước khi sử dụng Nexus trong CI/CD:** xác minh **các repository hiện có**, biết **URL nào dành cho đọc** và **URL nào dành cho publish**, kiểm tra **quyền và blob store**, rồi lưu **inventory + smoke test** làm mốc vận hành ban đầu.
+> **Required outcomes before using Nexus in CI/CD:** verify **existing repositories**, know **which URLs are for reading** and **which are for publishing**, verify **permissions and blob stores**, and save an **inventory + smoke test** as your initial operational baseline.

@@ -1,44 +1,44 @@
-# Kiểm thử số câu SQL và phát hiện N+1 theo từng thao tác trong Hibernate
+# Testing SQL Query Counts and Detecting N+1 Per Operation in Hibernate
 
-## 1. Vì sao phải kiểm thử số truy vấn thay vì chỉ kiểm tra kết quả?
+## 1. Why Test Query Counts Instead of Only Checking Results?
 
-Một endpoint danh sách đơn hàng có thể trả về đúng 50 records và vẫn có hiệu năng rất kém. Test thông thường:
+An order list endpoint can return the exact 50 expected records and still perform terribly. A typical test:
 
 ```java
 List<OrderDto> result = orderService.listOrders();
 assertThat(result).hasSize(50);
 ```
 
-chỉ xác nhận dữ liệu đầu ra. Nó không phát hiện rằng ứng dụng đã chạy 101 câu SELECT để tạo danh sách đó.
+only checks output data. It fails to catch that the application executed 101 SELECT statements to build that list.
 
-Vấn đề thường gặp là **N+1 selects**:
+The common culprit is **N+1 selects**:
 
-- Một câu query tải N entity gốc.
-- Khi code duyệt các entity và truy cập association LAZY, Hibernate tải thêm dữ liệu theo từng entity.
-- Số câu SQL tăng gần tuyến tính theo số bản ghi hoặc số association cần khởi tạo.
+- One query loads N root entities.
+- As code iterates entities and accesses a LAZY association, Hibernate loads extra data per entity.
+- SQL statement count grows nearly linearly with record count or initialized associations.
 
-Một test hiệu năng đơn giản nhưng có giá trị có thể xác nhận rằng use case tải 50 orders chỉ phát một số lượng truy vấn cố định, hoặc tăng theo các batch đã được thiết kế, thay vì tăng một truy vấn cho mỗi order.
+A simple yet valuable performance test confirms that loading 50 orders emits a fixed number of queries—or scales in designed batches—instead of issuing one query per order.
 
-**Kiểm thử query count biến fetch plan thành một thuộc tính có thể kiểm chứng của use case.** Nó không thay thế kiểm tra execution plan hay benchmark, nhưng giúp phát hiện sớm hồi quy N+1 trong CI.
+**Query-count testing turns the fetch plan into a verifiable property of the use case.** It does not replace execution plan inspection or benchmarks, yet catches N+1 regressions early in CI.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt SQL statement, Hibernate query execution, JDBC prepared statement và batch execution.
-2. Dùng Hibernate Statistics để đo số statements, query executions và entity loads.
-3. Dùng JDBC-level instrumentation để đếm SELECT/INSERT/UPDATE/DELETE theo từng thao tác.
-4. Tạo dữ liệu test có cardinality phù hợp để làm lộ N+1.
-5. Tách transaction seed, transaction của use case và phần đo truy vấn.
-6. Kiểm thử N+1 ở to-one, to-many, association lồng nhau và JSON serialization.
-7. Viết assertion có ngưỡng hợp lý, không phụ thuộc một con số tuyệt đối mong manh.
-8. Kiểm thử JOIN FETCH, EntityGraph, DTO projection, batch fetching và pagination.
-9. Tránh false negatives do L1/L2 cache, test transaction, parallel tests hoặc fixture dùng chung association.
-10. Đưa query budgets vào CI và theo dõi hiệu năng theo từng use case.
+1. Distinguish SQL statements, Hibernate query executions, JDBC prepared statements, and batch executions.
+2. Use Hibernate Statistics to measure statement counts, query executions, and entity loads.
+3. Use JDBC-level instrumentation to count SELECT/INSERT/UPDATE/DELETE per operation.
+4. Build test data with cardinality sufficient to expose N+1.
+5. Separate seed transactions, use-case transactions, and query measurement.
+6. Test N+1 on to-one, to-many, nested associations, and JSON serialization.
+7. Write assertions with reasonable thresholds rather than brittle exact numbers.
+8. Test `JOIN FETCH`, `EntityGraph`, DTO projections, batch fetching, and pagination.
+9. Avoid false negatives from L1/L2 caches, test transactions, parallel tests, or fixtures sharing associations.
+10. Bring query budgets into CI and track performance per use case.
 
-## 2. N+1 nhìn từ một thao tác cụ thể
+## 2. N+1 Seen from a Specific Operation
 
-Giả sử một màn hình cần hiển thị danh sách đơn hàng cùng tên khách hàng. Entity:
+Suppose a screen needs to display a list of orders alongside customer names. Entities:
 
 ```java
 @Entity
@@ -76,7 +76,7 @@ public class Customer {
 }
 ```
 
-Repository tải orders:
+Repository loads orders:
 
 ```java
 List<PurchaseOrder> findAllByOrderByIdAsc();
@@ -96,7 +96,7 @@ List<OrderDto> map(List<PurchaseOrder> orders) {
 }
 ```
 
-Nếu Customer chưa được fetch, thao tác tạo DTO có thể phát SQL:
+If Customer was not fetched, constructing DTOs can emit SQL:
 
 ```sql
 SELECT ... FROM purchase_orders ORDER BY id;
@@ -104,103 +104,103 @@ SELECT ... FROM purchase_orders ORDER BY id;
 SELECT ... FROM customers WHERE id = ?;
 SELECT ... FROM customers WHERE id = ?;
 SELECT ... FROM customers WHERE id = ?;
--- tiếp tục cho các customer chưa được load
+-- continues for each unloaded customer
 ```
 
-Với N orders tham chiếu N customers khác nhau, số query có thể gần 1 + N. Nếu nhiều orders dùng chung một customer, persistence context có thể tái sử dụng entity đã load và số query thấp hơn. Vì vậy fixture cần được thiết kế để kiểm tra đúng worst case mà use case có thể gặp.
+With N orders referencing N distinct customers, query count approaches 1 + N. If many orders share one customer, the persistence context reuses the loaded entity and query count drops. Fixtures must therefore be crafted to exercise the realistic worst case the use case can hit.
 
-### 2.1. Test kết quả đúng chưa đủ
+### 2.1. Testing Correct Outputs Is Not Enough
 
-Một test có thể pass cả khi:
+A test can still pass even when:
 
-- Repository chạy 1 SELECT và mapper chạy thêm 50 SELECT.
-- Hibernate load 500 entities không cần thiết.
-- Một JOIN tạo 20.000 SQL rows lặp.
-- Page query fetch collection rồi phân trang trong memory.
-- Serialization kích hoạt lazy loading sau khi service trả về.
+- The repository runs 1 SELECT and the mapper triggers 50 more SELECTs.
+- Hibernate loads 500 unneeded entities.
+- A JOIN generates 20,000 duplicate SQL rows.
+- A page query fetches a collection and paginates in memory.
+- Serialization triggers lazy loading after the service returns.
 
-Query-count tests giúp phát hiện một số vấn đề này, nhưng cần kết hợp assertions về dữ liệu, pagination, rows, cache và latency.
+Query-count tests catch several of these issues, though they must combine with assertions on data, pagination, rows, caches, and latency.
 
-## 3. Định nghĩa rõ thứ đang đếm
+## 3. Define Clearly What Is Being Counted
 
-Cụm từ “số câu SQL” có thể chỉ nhiều counters khác nhau. Trước khi đặt budget, cần xác định metric.
+The phrase "number of SQL queries" can refer to several distinct counters. Before setting a budget, pick the metric.
 
-| Metric | Đếm gì? | Dùng để |
+| Metric | What it counts | Used to |
 |---|---|---|
-| Hibernate query execution count | Các query executions Hibernate thống kê | Theo dõi HQL/JPQL query activity |
-| Hibernate prepared statement count | Prepared statements được Hibernate thống kê | Ước lượng hoạt động JDBC statement |
-| JDBC statement executions | Các lần driver thực thi statement | Quan sát SQL qua JDBC instrumentation |
-| JDBC batch executions | Các lần executeBatch | Đo batching |
-| JDBC batch entries | Số parameter sets được đưa vào batch | Đếm lượng DML được gom |
-| Entity load count | Entity được load vào persistence context | Phát hiện hydrate quá nhiều entity |
-| Entity fetch count | Entity được fetch ngoài một số đường load ban đầu theo Statistics semantics | Quan sát secondary loads |
-| Collection fetch count | Collection được khởi tạo bằng fetch operation | Phát hiện collection loading |
-| Result rows | Số rows database trả | Phát hiện join multiplication/over-fetch |
-| Request DB duration | Thời gian DB work trong một request | Đo latency, không chỉ query count |
+| Hibernate query execution count | Query executions tracked by Hibernate | Track HQL/JPQL query activity |
+| Hibernate prepared statement count | Prepared statements tracked by Hibernate | Estimate JDBC statement activity |
+| JDBC statement executions | Times the driver executes a statement | Observe SQL via JDBC instrumentation |
+| JDBC batch executions | `executeBatch` calls | Measure batching |
+| JDBC batch entries | Parameter sets added to a batch | Count grouped DML volume |
+| Entity load count | Entities loaded into persistence context | Detect over-hydrating entities |
+| Entity fetch count | Entities fetched outside certain initial load paths per Statistics semantics | Observe secondary loads |
+| Collection fetch count | Collections initialized by fetch operations | Detect collection loading |
+| Result rows | Rows returned by database | Detect join multiplication/over-fetching |
+| Request DB duration | Time spent on DB work in a request | Measure latency, not just query count |
 
-**Không coi những counters này là tương đương.** Một HQL query có thể sinh nhiều SQL statements; một JDBC batch có nhiều DML entries nhưng một lần executeBatch; một JOIN có một statement nhưng trả hàng nghìn rows.
+**Never treat these counters as equivalent.** One HQL query can produce multiple SQL statements; one JDBC batch holds many DML entries yet one `executeBatch` call; one JOIN is a single statement yet can return thousands of rows.
 
-### 3.1. Query count khác round trips
+### 3.1. Query Count Differs from Round Trips
 
-Một JDBC proxy có thể đếm statement executions, nhưng network round trips còn phụ thuộc driver, protocol, batching, fetch size và database. Khi nói “2 SQL statements”, hãy xác định đang nói hai executions quan sát được qua JDBC hay hai query executions của Hibernate.
+A JDBC proxy counts statement executions, yet network round trips also depend on the driver, protocol, batching, fetch size, and database. When saying "2 SQL statements," specify whether you mean two JDBC-observed executions or two Hibernate query executions.
 
-### 3.2. Query count khác độ phức tạp
+### 3.2. Query Count Differs from Complexity
 
-Một SELECT có JOIN nhiều bảng, aggregate nặng và trả 100.000 rows có thể chậm hơn 5 SELECT nhỏ có index tốt. Mục tiêu của query-count test là phát hiện sự tăng bất thường theo cardinality, không phải bắt mọi use case chỉ được dùng một câu SQL.
+One SELECT joining many tables, running heavy aggregates, and returning 100,000 rows can be slower than 5 small, well-indexed SELECTs. Query-count tests aim to detect unintended linear growth with cardinality, not force every use case into a single SQL statement.
 
-## 4. Chọn công cụ đo
+## 4. Choosing Measurement Tools
 
-Có hai nhóm công cụ thường dùng.
+Two main tool categories exist.
 
 ### 4.1. Hibernate Statistics
 
-Ưu điểm:
+Pros:
 
-- Có sẵn trong Hibernate.
-- Đo query executions, prepared statements, entity loads/fetches, collection loads/fetches và cache activity.
-- Hữu ích trong integration tests để so sánh fetch plans.
-- Không cần log bind values.
+- Built right into Hibernate.
+- Tracks query executions, prepared statements, entity loads/fetches, collection loads/fetches, and cache activity.
+- Useful in integration tests for comparing fetch plans.
+- Does not require logging bind values.
 
-Hạn chế:
+Limitations:
 
-- Statistics thường ở cấp SessionFactory, không tự cô lập theo request.
-- Bộ đếm có thể bị nhiễu bởi test/request khác chạy song song.
-- Không phải mọi counter đều là số JDBC executions.
-- clear() reset counters toàn SessionFactory, có thể ảnh hưởng monitoring khác.
+- Statistics are usually `SessionFactory`-scoped, not automatically isolated per request.
+- Counters can be polluted by parallel tests/requests.
+- Not every counter corresponds to JDBC executions.
+- `clear()` resets counters across the entire `SessionFactory`, potentially disrupting other monitoring.
 
-### 4.2. JDBC-level instrumentation
+### 4.2. JDBC-Level Instrumentation
 
-Có thể dùng thư viện như datasource-proxy hoặc một DataSource wrapper để đếm statements theo thread/request/test:
+Libraries like `datasource-proxy` or a DataSource wrapper can count statements per thread/request/test:
 
-- Đếm SELECT, INSERT, UPDATE, DELETE.
-- Đo thời gian từng execution.
-- Quan sát batch operations.
-- Gắn thông tin test/request context.
-- Có thể thu SQL text để phân loại, nhưng không cần thu bind values.
+- Count SELECT, INSERT, UPDATE, DELETE.
+- Measure execution duration per statement.
+- Observe batch operations.
+- Attach test/request context metadata.
+- Optionally capture SQL text for classification without logging bind values.
 
-Ưu điểm là gần với JDBC execution hơn Hibernate query counters. Hạn chế là phải cấu hình đúng DataSource mà Spring sử dụng, kiểm soát async/thread context và phân biệt batch với từng statement.
+Pros include being closer to actual JDBC execution than Hibernate query counters. Limitations include ensuring the exact DataSource Spring uses is wrapped, managing async/thread contexts, and distinguishing batches from individual statements.
 
-### 4.3. Kết hợp hai tầng
+### 4.3. Combining Both Layers
 
-Một quy trình hữu ích:
+A useful workflow:
 
-1. Hibernate Statistics cho entity/collection/query counters.
-2. JDBC proxy cho số executions thực tế và thời gian.
-3. SQL DEBUG trên dữ liệu synthetic khi cần hiểu query shape.
-4. Database execution plan cho query chậm.
+1. Hibernate Statistics for entity/collection/query counters.
+2. JDBC proxy for real execution counts and timing.
+3. SQL DEBUG on synthetic data when inspecting query shapes.
+4. Database execution plans for slow queries.
 
-Không cần bật bind TRACE trên dữ liệu production để đo N+1.
+Never enable bind TRACE on production data to hunt N+1.
 
-## 5. Bật Hibernate Statistics trong Spring Boot
+## 5. Enabling Hibernate Statistics in Spring Boot
 
-Trong test configuration:
+In test configuration:
 
 ```properties
 spring.jpa.properties.hibernate.generate_statistics=true
 spring.jpa.open-in-view=false
 ```
 
-Hoặc cấu hình riêng cho test profile:
+Or in a dedicated test profile:
 
 ```yaml
 spring:
@@ -211,9 +211,9 @@ spring:
         generate_statistics: true
 ```
 
-`hibernate.generate_statistics` bật thống kê của SessionFactory. Tùy phiên bản Hibernate, cấu hình này có thể có overhead; thường chỉ bật trong test/diagnostic profile nếu không cần metrics liên tục ở production.
+`hibernate.generate_statistics` turns on `SessionFactory` statistics. Depending on Hibernate version, this carries overhead; typically enable it only in test/diagnostic profiles unless continuous production metrics are intended.
 
-### 5.1. Lấy Statistics từ EntityManagerFactory
+### 5.1. Accessing Statistics from EntityManagerFactory
 
 ```java
 import jakarta.persistence.EntityManagerFactory;
@@ -238,9 +238,9 @@ public class HibernateStatisticsAccess {
 }
 ```
 
-Trong test, có thể inject trực tiếp EntityManagerFactory và unwrap SessionFactory để đo. Không cần thêm component production nếu chỉ dùng trong test.
+In tests, you can inject `EntityManagerFactory` directly and unwrap `SessionFactory` to measure. Avoid adding production components if only needed for tests.
 
-### 5.2. Các counters thường dùng
+### 5.2. Common Counters
 
 ```java
 Statistics stats = entityManagerFactory
@@ -256,9 +256,9 @@ long collectionFetches = stats.getCollectionFetchCount();
 long secondLevelCacheHits = stats.getSecondLevelCacheHitCount();
 ```
 
-Tên và semantics counters cần đối chiếu với Hibernate version đang dùng. Các số này là số tích lũy từ SessionFactory, không mặc định chỉ thuộc method vừa gọi.
+Exact counter names and semantics should be checked against your Hibernate version. These numbers are cumulative across the `SessionFactory`, not scoped by default to the most recent method call.
 
-### 5.3. Reset và đọc counters
+### 5.3. Resetting and Reading Counters
 
 ```java
 stats.setStatisticsEnabled(true);
@@ -270,27 +270,27 @@ long statements = stats.getPrepareStatementCount();
 long loads = stats.getEntityLoadCount();
 ```
 
-Đọc ngay sau operation để hạn chế những query phụ từ test assertions làm tăng số đo. Nếu test chạy song song hoặc nhiều request cùng dùng SessionFactory, stats.clear() không an toàn cho attribution theo từng test.
+Read immediately after the operation to keep extra assertion queries from inflating measurements. If tests run in parallel or multiple requests share the `SessionFactory`, `stats.clear()` is unsafe for per-test attribution.
 
-### 5.4. Statistics có thể hoạt động khi không bật SQL logger
+### 5.4. Statistics Work Without SQL Loggers Enabled
 
-Đây là ưu điểm quan trọng: có thể đo query count mà không in từng câu SQL hoặc parameter values. Khi assertion fail, chỉ log counters và query key đã được phê duyệt; sau đó tái hiện trên dữ liệu giả để xem SQL shape.
+This is a key advantage: you can measure query counts without printing every SQL string or parameter value. On failure, log only counters and approved query keys; then reproduce on synthetic data to inspect SQL shape.
 
-## 6. Test theo từng thao tác: định nghĩa operation boundary
+## 6. Testing Per Operation: Defining the Operation Boundary
 
-Một “thao tác” nên tương ứng với use case mà người dùng gọi, ví dụ:
+An "operation" should align with a user-facing use case, such as:
 
-- GET /orders: lấy trang danh sách.
-- GET /orders/{id}: lấy chi tiết.
-- POST /orders: tạo đơn.
-- PATCH /orders/{id}/status: cập nhật trạng thái.
-- DELETE /orders/{id}: xóa mềm hoặc xóa vật lý theo policy.
+- `GET /orders`: fetch list page.
+- `GET /orders/{id}`: fetch detail.
+- `POST /orders`: create order.
+- `PATCH /orders/{id}/status`: update status.
+- `DELETE /orders/{id}`: soft or physical delete per policy.
 
-Mỗi use case có query budget riêng. Không cộng query count của toàn bộ test suite rồi kết luận một endpoint có N+1.
+Each use case gets its own query budget. Never sum query counts across an entire test suite and conclude an endpoint has N+1.
 
-### 6.1. Đo đúng entry point
+### 6.1. Measure at the Right Entry Point
 
-Nếu muốn kiểm tra transaction boundary của Spring service, gọi bean được Spring inject qua proxy:
+When testing a Spring service's transaction boundary, call the Spring-injected bean through its proxy:
 
 ```java
 @Autowired
@@ -302,80 +302,80 @@ void measuresDetailUseCase() {
 }
 ```
 
-Không gọi new OrderQueryService(...) trong test; làm vậy bỏ qua proxy, transaction management và các interceptors của Spring.
+Never instantiate `new OrderQueryService(...)` in tests; doing so bypasses Spring proxies, transaction management, and interceptors.
 
-### 6.2. Tránh outer test transaction khi đo commit behavior
+### 6.2. Avoid Outer Test Transactions When Measuring Commit Behavior
 
-Nếu test method được đánh dấu `@Transactional`, service method có thể tham gia cùng transaction đang mở. Khi service trả về, transaction chưa commit và flush/commit SQL có thể xảy ra sau lúc bạn đã đọc counters.
+If a test method is annotated with `@Transactional`, the service method may join the open test transaction. When the service returns, the transaction has not committed yet, and flush/commit SQL may fire after you read counters.
 
-Để kiểm tra một use case thực tế qua Spring proxy:
+To test a realistic use case via Spring proxy:
 
-- Không đặt outer @Transactional lên test method.
-- Seed dữ liệu trong transaction riêng đã commit.
-- Gọi service bean.
-- Đọc counters ngay sau khi method transactional hoàn tất.
-- Nếu cần assert raw database state, thực hiện trong transaction mới sau khi đã chụp số đo.
+- Omit outer `@Transactional` on the test method.
+- Seed data in a separate committed transaction.
+- Call the service bean.
+- Read counters immediately after the transactional method finishes.
+- If raw database assertions are needed, run them in a new transaction after capturing measurements.
 
-Với @DataJpaTest, Spring thường bọc test trong transaction và rollback cuối test. Có thể dùng TestTransaction để commit/end transaction có chủ đích, hoặc dùng @SpringBootTest với TransactionTemplate cho ranh giới rõ ràng.
+With `@DataJpaTest`, Spring normally wraps tests in a transaction and rolls back at the end. Use `TestTransaction` to commit/end intentionally, or use `@SpringBootTest` with `TransactionTemplate` for clear boundaries.
 
-### 6.3. Flush không đồng nghĩa commit
+### 6.3. Flush Does Not Mean Commit
 
-Trong test repository, entityManager.flush() buộc Hibernate gửi SQL pending tới database; nó không commit transaction. Nếu đang đo thao tác ghi trong một transaction test, cần quyết định đo đến flush hay đến commit. Với service proxy được gọi ngoài outer transaction, transaction interceptor thường commit/rollback trước khi method trả về.
+In repository tests, `entityManager.flush()` forces Hibernate to send pending SQL to the database; it does not commit the transaction. If measuring a write inside a test transaction, decide whether you are measuring up to flush or up to commit. With a service proxy called outside any outer transaction, the transaction interceptor normally commits/rolls back before the method returns.
 
-## 7. Chuẩn bị fixture để N+1 không bị che
+## 7. Preparing Fixtures So N+1 Is Not Masked
 
-Dữ liệu test quyết định test có bắt được lỗi hay không.
+Test data determines whether the test catches bugs.
 
-### 7.1. Dùng association targets khác nhau
+### 7.1. Use Distinct Association Targets
 
-Nếu 100 orders đều tham chiếu cùng một Customer, Hibernate có thể load Customer một lần rồi tái sử dụng trong L1. Test có thể chỉ thấy 2 statements dù code mapper đang truy cập lazy association theo từng order.
+If 100 orders all reference the same Customer, Hibernate loads that Customer once and reuses it from L1. The test might see only 2 statements even though the mapper accesses the lazy association per order.
 
-Để kiểm tra N+1 to-one, tạo mỗi Order một Customer khác nhau.
+To test to-one N+1, give each Order a distinct Customer.
 
-### 7.2. Dùng collection có cardinality rõ
+### 7.2. Use Collections with Clear Cardinality
 
-Để kiểm tra N+1 to-many:
+To test to-many N+1:
 
-- Tạo 10 orders.
-- Mỗi order có 2–5 lines.
-- Tất cả orders đều có collection được truy cập.
-- Không để collection rỗng khiến mapper bỏ qua getter.
-- Không dựa vào L2 cache từ lần seed.
+- Create 10 orders.
+- Give each order 2–5 lines.
+- Ensure every order's collection is accessed.
+- Avoid empty collections that cause mappers to skip getters.
+- Do not rely on warm L2 cache from seeding.
 
-### 7.3. Tạo dữ liệu lồng nhau đủ đa dạng
+### 7.3. Create Sufficiently Diverse Nested Data
 
-Đối với Order → Lines → Product:
+For Order → Lines → Product:
 
-- Tạo nhiều orders.
-- Mỗi order có nhiều lines.
-- Mỗi line tham chiếu Product khác nhau để làm lộ lazy loads.
-- Nếu muốn test trường hợp product được chia sẻ, tạo một test riêng.
+- Create multiple orders.
+- Give each order multiple lines.
+- Have each line reference a distinct Product to expose lazy loads.
+- If testing shared products, write a separate test.
 
-### 7.4. Tránh fixture chỉ có một bản ghi
+### 7.4. Avoid Single-Record Fixtures
 
-Một test với 1 Order thường không phân biệt được:
+A test with 1 Order often cannot distinguish:
 
-- 1 query tải root + 1 query tải association.
-- 1 query tải root và association bằng JOIN.
+- 1 query loading root + 1 query loading association.
+- 1 query loading root and association via JOIN.
 
-Cả hai đều có thể chỉ là 2 statements. Với 50 records, khác biệt giữa fetch plan tốt và N+1 trở nên rõ rệt.
+Both can produce 2 statements. With 50 records, the difference between a sound fetch plan and N+1 becomes unmistakable.
 
-### 7.5. Seed dữ liệu trước khi reset counters
+### 7.5. Seed Data Before Resetting Counters
 
-Seed thường tạo INSERTs, lấy sequence values, flush và có thể phát SELECT phụ. Nếu reset Statistics trước seed, query count của use case bị cộng thêm fixture work và assertion trở nên sai.
+Seeding emits INSERTs, fetches sequence values, flushes, and may run extra SELECTs. Resetting Statistics before seeding folds fixture work into the use case's query count and breaks assertions.
 
-Thứ tự nên là:
+The order should be:
 
 1. Seed/commit fixture.
-2. Clear L1 context và evict L2 nếu cần.
+2. Clear L1 context and evict L2 if needed.
 3. Reset counters.
-4. Gọi đúng use case.
-5. Chụp counters.
-6. Assert kết quả và budget.
+4. Invoke the exact use case.
+5. Capture counters.
+6. Assert results and budget.
 
-## 8. Tách seed transaction và measured transaction
+## 8. Separating Seed Transactions and Measured Transactions
 
-Ví dụ dùng TransactionTemplate:
+Example using `TransactionTemplate`:
 
 ```java
 @SpringBootTest
@@ -408,35 +408,35 @@ class OrderQueryCountIT {
 }
 ```
 
-Customer, PurchaseOrder constructors và findFirstOrderId() là phần fixture helper giả định. Trong code thực tế, cần tránh truy vấn lấy ID đầu tiên bằng cách lưu ID được sinh ra trong danh sách trước khi clear hoặc query lại sau khi commit.
+`Customer`, `PurchaseOrder` constructors, and `findFirstOrderId()` are assumed fixture helpers. In real code, avoid querying for the first ID by storing generated IDs in a list before clearing or querying after commit.
 
-### 8.1. Tại sao cần clear?
+### 8.1. Why Clear?
 
-EntityManager.clear() detach tất cả entities trong persistence context hiện tại. Khi measured operation chạy trong persistence context mới, Hibernate không thể tái sử dụng các managed objects vừa được seed.
+`EntityManager.clear()` detaches all entities in the current persistence context. When the measured operation runs in a fresh persistence context, Hibernate cannot reuse the managed objects created during seeding.
 
-Nếu test method đang nằm trong một transaction khác, cần đảm bảo context đo thực sự mới; clear ở một context không làm clear context của transaction/service khác.
+If the test method itself sits inside a different transaction, ensure the measured context is truly fresh; clearing one context does not clear another transaction's/service's context.
 
-### 8.2. Evict second-level cache khi cần cold-cache test
+### 8.2. Evict Second-Level Cache for Cold-Cache Tests
 
 ```java
 entityManagerFactory.getCache().evictAll();
 ```
 
-Thao tác này evict entity/collection cache regions qua JPA Cache API ở phạm vi persistence unit. Query cache là cơ chế riêng và có API Hibernate-specific để evict query regions. Cần cân nhắc test chạy song song vì evict cache toàn cục có thể ảnh hưởng test khác.
+This evicts entity/collection cache regions via the JPA Cache API at persistence-unit scope. Query caches are a separate mechanism with Hibernate-specific APIs to evict query regions. Consider parallel tests because global cache eviction can interfere with other tests.
 
-Đơn giản hơn, có thể tắt L2 cache trong test profile nếu mục tiêu là đo fetch plan không phụ thuộc cache.
+Simpler still, disable L2 cache in the test profile if the goal is measuring cache-independent fetch plans.
 
-### 8.3. L1 và L2 có vai trò khác nhau
+### 8.3. L1 and L2 Serve Different Roles
 
-- **L1/persistence context:** cùng một EntityManager/Session; thường làm test bị reuse entity đã load.
-- **L2 cache:** chia sẻ qua SessionFactory; có thể che secondary SELECT khi test chạy lần thứ hai.
-- **Query cache:** cache kết quả query; có thể làm số SQL khác nhau giữa cold/warm run.
+- **L1/persistence context:** single EntityManager/Session; often causes tests to reuse already-loaded entities.
+- **L2 cache:** shared across `SessionFactory`; can hide secondary SELECTs on a second run.
+- **Query cache:** caches query results; can vary SQL counts between cold/warm runs.
 
-Test query plan nên có cold-context scenario; cache behavior có thể được test riêng.
+Fetch-plan tests should include a cold-context scenario; cache behavior can be tested separately.
 
-## 9. Ví dụ test phát hiện N+1 ở to-one association
+## 9. Example Test Detecting N+1 on a To-One Association
 
-Giả sử service hiện tại tải orders rồi map Customer.name:
+Suppose the current service loads orders then maps `Customer.name`:
 
 ```java
 @Service
@@ -466,7 +466,7 @@ DTO:
 public record OrderRowDto(Long id, String customerName) {}
 ```
 
-Test bằng Hibernate Statistics:
+Test with Hibernate Statistics:
 
 ```java
 @SpringBootTest(properties = {
@@ -500,9 +500,9 @@ class OrderQueryCountIT {
 }
 ```
 
-Ngưỡng 2 là kỳ vọng cho query gốc và một lần fetch bổ sung trong một mapping cụ thể; nếu repository, filters hoặc count logic phát thêm query hợp lệ, phải điều chỉnh budget theo thiết kế. Khi test ban đầu còn N+1, số statement có thể gần 51 và assertion sẽ fail.
+Threshold 2 reflects expectations for the root query plus one additional fetch in a given mapping; if repositories, filters, or count logic validly emit extra queries, adjust the budget to match the design. While N+1 remains, statement count will approach 51 and the assertion fails.
 
-### 9.1. Sửa bằng JOIN FETCH
+### 9.1. Fixing with JOIN FETCH
 
 Repository:
 
@@ -516,11 +516,11 @@ Repository:
 List<PurchaseOrder> findAllWithCustomer();
 ```
 
-Sau đó service dùng method này. Test giữ nguyên fixture và assertion query budget. Test xác nhận hành vi ở cấp use case, không gắn với một cách triển khai cụ thể.
+The service then switches to this method. The test keeps the exact same fixture and query budget assertion. The test guards behavior at the use-case level without coupling to one implementation detail.
 
-### 9.2. Sửa bằng DTO projection
+### 9.2. Fixing with DTO Projection
 
-Nếu list chỉ cần ID và tên khách hàng, query có thể trả DTO trực tiếp:
+If the list needs only ID and customer name, the query can project directly to the DTO:
 
 ```java
 @Query("""
@@ -534,9 +534,9 @@ Nếu list chỉ cần ID và tên khách hàng, query có thể trả DTO trự
 List<OrderRowDto> findRows();
 ```
 
-Projection có thể chỉ cần một SELECT, đồng thời không hydrate entities/proxies. Query-count test giúp bảo vệ use case khi ai đó vô tình đổi repository sang entity loading và mapper lazy.
+Projections can need just one SELECT while avoiding hydrating entities/proxies. Query-count tests protect the use case if someone accidentally reverts the repository to entity loading with lazy mapping.
 
-## 10. Ví dụ test N+1 ở to-many collection
+## 10. Example Test for To-Many Collection N+1
 
 Service:
 
@@ -552,11 +552,11 @@ public List<OrderLineCountDto> lineCounts() {
 }
 ```
 
-Nếu mỗi collection chưa được load, SQL có thể là một query orders cộng một query collection cho mỗi order.
+If each collection is unloaded, SQL may consist of one orders query plus one collection query per order.
 
 ### 10.1. Fixture
 
-Tạo 20 orders, mỗi order có ít nhất một line. Nếu chỉ có 3 orders có lines, code có thể tạo query khác nhau tùy cách collection được khởi tạo.
+Create 20 orders, each with at least one line. If only 3 orders have lines, code can generate different query counts depending on collection initialization.
 
 ### 10.2. Test
 
@@ -578,9 +578,9 @@ void collectionAccessShouldNotGrowLinearly() {
 }
 ```
 
-Budget 3 có thể phù hợp nếu dùng root query cộng batch/collection query. Với fetch plan khác, xác định ngưỡng dựa trên SQL thực tế.
+A budget of 3 can fit a root query plus batch/collection queries. For other fetch plans, set the threshold based on actual SQL.
 
-### 10.3. Sửa bằng batch fetching
+### 10.3. Fixing with Batch Fetching
 
 Mapping:
 
@@ -590,17 +590,17 @@ Mapping:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Với 20 owners và batch size 16, Hibernate có thể tải collection theo hai nhóm thay vì 20 truy vấn riêng, tùy access pattern và provider state. Query count test nên dùng ngưỡng phù hợp với số batch dự kiến, không giả định mọi phiên bản đều phát chính xác cùng số statements.
+With 20 owners and batch size 16, Hibernate can load collections in two batches instead of 20 individual queries, depending on access patterns and provider state. Query-count tests should set thresholds aligned with expected batch counts rather than assuming every version emits the exact same statement count.
 
-## 11. Phát hiện N+1 lồng nhau: Order → Lines → Product
+## 11. Detecting Nested N+1: Order → Lines → Product
 
-Một query tải Orders, sau đó tải collection Lines theo từng Order, rồi tải Product theo từng Line có thể tạo nhiều tầng N+1.
+One query loads Orders, then loads Lines per Order, then loads Product per Line, creating multi-level N+1.
 
-### 11.1. Test data phải tránh target reuse vô tình
+### 11.1. Test Data Must Avoid Accidental Target Reuse
 
-Nếu 100 lines cùng tham chiếu một Product, L1 cache có thể làm số Product loads thấp. Để phát hiện worst-case, tạo Product riêng cho mỗi line. Một test khác có thể kiểm tra trường hợp nhiều lines chia sẻ Product.
+If 100 lines all reference one Product, L1 cache keeps Product loads artificially low. To expose worst-case behavior, assign a distinct Product per line. Another test can exercise the shared-Product scenario.
 
-### 11.2. Test output và query count
+### 11.2. Testing Output and Query Count
 
 ```java
 @Test
@@ -621,37 +621,37 @@ void orderDetailsShouldLoadLinesAndProductsInBoundedQueries() {
 }
 ```
 
-Trong implementation có query header + customer và query lines + product, thường có hai SELECT chính. Budget 3 có thể chừa overhead có chủ đích của filters; không nên để ngưỡng rộng đến mức che N+1.
+In an implementation running one header+customer query and one lines+product query, two primary SELECTs usually occur. A budget of 3 leaves deliberate room for filters; never set thresholds so wide they mask N+1.
 
-### 11.3. Query count không tăng theo số lines
+### 11.3. Query Count Does Not Grow with Line Count
 
-Chạy test cùng logic với 5, 20 và 100 lines. Nếu query count tăng từ 2 lên 21 rồi 101, có dấu hiệu Product đang được tải theo từng line. Nếu giữ gần 2 statements nhưng result rows tăng theo lines, đó là tăng dữ liệu tự nhiên của use case.
+Run the same logic with 5, 20, and 100 lines. If query count jumps from 2 to 21 to 101, Product is likely being loaded per line. If statement count holds near 2 while result rows grow with lines, that reflects natural data growth for the use case.
 
-## 12. Kiểm thử theo cardinality: 1, 10, 100
+## 12. Testing Across Cardinalities: 1, 10, 100
 
-Một assertion tuyệt đối đôi khi dễ bị ảnh hưởng bởi count query, sequence lookup, filters hoặc phiên bản Hibernate. Kiểm thử **độ tăng theo cardinality** giúp phát hiện xu hướng N+1.
+An absolute assertion can occasionally be sensitive to count queries, sequence lookups, filters, or Hibernate versions. Testing **growth across cardinalities** exposes N+1 trends.
 
-| Số orders | Fetch plan tốt | N+1 to-one điển hình |
+| Order count | Good fetch plan | Typical to-one N+1 |
 |---:|---:|---:|
 | 1 | 1–2 statements | 2 |
 | 10 | 1–2 statements | 11 |
 | 100 | 1–2 statements | 101 |
 
-### 12.1. Cách so sánh
+### 12.1. How to Compare
 
-1. Seed 1 order với customer riêng, reset counters, chạy use case, ghi count.
-2. Seed 10 orders với 10 customers riêng, reset counters, chạy lại.
-3. Seed 100 orders với 100 customers riêng, reset counters, chạy lại.
-4. So sánh count và output.
-5. Nếu có batch fetching, kỳ vọng count tăng theo số batches, ví dụ ceil(N / batchSize), chứ không theo N.
+1. Seed 1 order with a distinct customer, reset counters, run use case, record count.
+2. Seed 10 orders with 10 distinct customers, reset counters, run again.
+3. Seed 100 orders with 100 distinct customers, reset counters, run again.
+4. Compare counts and outputs.
+5. With batch fetching, expect counts to grow by batch count, e.g., `ceil(N / batchSize)`, not by `N`.
 
-### 12.2. Đừng yêu cầu mọi count phải bằng nhau
+### 12.2. Do Not Require Every Count to Be Identical
 
-Với batch fetching, số queries có thể tăng theo số batch. Với Page, count query có thể được gọi ở page size khác nhau. Với empty result, Hibernate có thể chỉ phát một query hoặc không chạy query phụ.
+With batch fetching, queries grow with batch count. With `Page`, a count query may run depending on page size. With empty results, Hibernate may run a single query and skip secondary queries.
 
-Điều cần bắt là **tăng tuyến tính không có chủ đích**. Có thể đặt upper bound theo batch size hoặc so chênh lệch giữa hai cardinalities.
+What to catch is **unintended linear growth**. Set an upper bound based on batch size or compare the delta between two cardinalities.
 
-### 12.3. Ví dụ assertion theo growth
+### 12.3. Growth-Based Assertion Example
 
 Pseudocode:
 
@@ -663,15 +663,15 @@ assertThat(countFor100 - countFor10)
     .isLessThanOrEqualTo(4);
 ```
 
-Đây là ví dụ cho fetch plan kỳ vọng số query gần cố định. Nếu batch size 32, chênh lệch có thể tăng thêm vài batches và ngưỡng phải phản ánh thiết kế. Không copy con số 4 nếu query plan thực tế có count/child queries khác.
+This illustrates a fetch plan expecting nearly constant queries. If batch size is 32, the difference grows by a few batches and the threshold must match the design. Do not blindly copy 4 if the real query plan has different count/child queries.
 
-## 13. Dùng datasource-proxy để đếm JDBC statements
+## 13. Using datasource-proxy to Count JDBC Statements
 
-Hibernate Statistics tiện nhưng là counters toàn SessionFactory. Khi muốn đếm statements gần JDBC execution và phân loại SELECT/DML, có thể dùng datasource-proxy hoặc công cụ tương đương.
+Hibernate Statistics is convenient yet `SessionFactory`-global. To count statements closer to JDBC execution and categorize SELECT/DML, use `datasource-proxy` or an equivalent tool.
 
-### 13.1. Khái niệm QueryCountHolder
+### 13.1. QueryCountHolder Concept
 
-Một số phiên bản datasource-proxy cung cấp `QueryCountHolder` và `QueryCount` để lấy counts:
+Some versions of `datasource-proxy` provide `QueryCountHolder` and `QueryCount` to retrieve counts:
 
 ```java
 QueryCountHolder.clear();
@@ -686,77 +686,77 @@ long updates = count.getUpdate();
 long deletes = count.getDelete();
 ```
 
-Các imports/API cụ thể phụ thuộc datasource-proxy version và cách cấu hình. Đoạn code minh họa giả định DataSource mà Spring Boot dùng đã được wrap bởi proxy có query-count listener.
+Exact imports/APIs depend on the `datasource-proxy` version and configuration. The snippet assumes Spring Boot's DataSource is wrapped by a proxy with a query-count listener.
 
-### 13.2. Cấu hình proxy đúng DataSource
+### 13.2. Wrapping the Right DataSource
 
-Chỉ thêm dependency không có nghĩa mọi query tự được đếm. Cần bảo đảm:
+Merely adding the dependency does not count queries automatically. Ensure:
 
-- EntityManagerFactory nhận DataSource đã được wrap.
-- Spring transaction manager và Hibernate dùng cùng DataSource đó.
-- Không có một DataSource thứ hai bypass proxy.
-- Listener không log parameter values.
-- Test collector được reset ở đúng thread/context.
-- Async work được tính riêng hoặc có context propagation rõ.
+- `EntityManagerFactory` receives the wrapped DataSource.
+- Spring's transaction manager and Hibernate use that same DataSource.
+- No second DataSource bypasses the proxy.
+- The listener does not log parameter values.
+- The test collector resets on the right thread/context.
+- Async work is counted separately or uses explicit context propagation.
 
-### 13.3. Count theo operation/thread
+### 13.3. Counting Per Operation/Thread
 
-Một request đồng bộ thường chạy trên một thread; thread-local query count có thể hữu ích. Với @Async, scheduler, reactive pipelines hoặc executor pools, query work có thể chạy ở thread khác và không tự cộng vào cùng counter. Dùng trace/request-scoped listener hoặc explicit test context propagation nếu cần đo toàn operation.
+Synchronous requests usually run on one thread; thread-local query counts work nicely. With `@Async`, schedulers, reactive pipelines, or executor pools, query work may run on different threads and miss the counter. Use a trace/request-scoped listener or explicit test context propagation when measuring the full operation.
 
-### 13.4. QueryCountHolder không phải API Hibernate
+### 13.4. QueryCountHolder Is Not a Hibernate API
 
-Đừng import QueryCountHolder từ Hibernate. Đây là API của thư viện datasource-proxy. Pin phiên bản và tham khảo tài liệu chính thức của thư viện trước khi copy code vào dự án.
+Do not import `QueryCountHolder` from Hibernate. It belongs to the `datasource-proxy` library. Pin versions and consult the library's official documentation before copying code into a project.
 
-### 13.5. Đếm batch riêng
+### 13.5. Counting Batches Separately
 
-Một batch có 50 INSERT entries có thể được proxy báo theo số query entries, số batch executions hoặc cả hai tùy listener. Khi test write path, xác định bạn muốn đo:
+A batch of 50 INSERT entries can be reported by a proxy by query entries, batch executions, or both depending on the listener. When testing write paths, decide whether you are measuring:
 
-- Số loại SQL statements.
-- Số parameter sets.
-- Số executeBatch calls.
-- Số rows bị tác động.
+- Distinct SQL statement types.
+- Parameter sets.
+- `executeBatch` calls.
+- Affected rows.
 
-Không so batch count với Hibernate prepared statement count như thể chúng là cùng metric.
+Never compare batch counts with Hibernate prepared statement counts as if they were the same metric.
 
-## 14. Tách SELECT khỏi DML theo từng thao tác
+## 14. Separating SELECTs from DML Per Operation
 
-Một use case tạo đơn hàng có thể hợp lý khi thực hiện:
+An order-creation use case may legitimately perform:
 
-- SELECT để kiểm tra Customer.
-- SELECT tải Product IDs hoặc tồn kho.
+- SELECT to verify Customer.
+- SELECT to load Product IDs or inventory.
 - INSERT Order.
 - INSERT OrderLines.
-- UPDATE inventory hoặc các bảng liên quan.
+- UPDATE inventory or related tables.
 
-Nếu chỉ assert tổng prepared statement count, khó biết regression là do thêm một SELECT N+1 hay do số INSERT tăng theo số child entities như mong đợi.
+Asserting only total prepared statement count makes it hard to tell whether a regression added an N+1 SELECT or expected child INSERTs.
 
-| Loại | Ví dụ | Câu hỏi kiểm thử |
+| Category | Example | Test question |
 |---|---|---|
-| SELECT | Load Customer/Product | Có N+1 không? |
-| INSERT | Tạo Order/Lines | Có batching? Có insert thừa? |
-| UPDATE | Dirty checking/version | Có update lặp không? |
-| DELETE | Xóa vật lý/cascade | Có thao tác ngoài dự kiến? |
-| BATCH | executeBatch | Có gom DML đúng không? |
+| SELECT | Load Customer/Product | Is there N+1? |
+| INSERT | Create Order/Lines | Is it batched? Any extra inserts? |
+| UPDATE | Dirty checking/version | Any repeated updates? |
+| DELETE | Physical/cascade delete | Any unexpected operations? |
+| BATCH | `executeBatch` | Is DML grouped properly? |
 
-### 14.1. Query budget cho write operation
+### 14.1. Query Budget for a Write Operation
 
-Ví dụ tạo Order có 5 lines:
+Example creating an Order with 5 lines:
 
-- 1 SELECT kiểm tra Customer.
-- 1 SELECT tải Products hoặc inventory, tùy query design.
+- 1 SELECT verifying Customer.
+- 1 SELECT loading Products or inventory, per query design.
 - 1 INSERT Order.
-- N INSERT lines, có thể được batch.
-- Các UPDATE inventory theo domain.
+- N line INSERTs, potentially batched.
+- Domain inventory UPDATEs.
 
-Không nên đặt “tối đa 3 SQL statements” cho thao tác này nếu domain bắt buộc ghi 5 lines. Hãy kiểm tra riêng SELECT budget và batching behavior.
+Do not impose "at most 3 SQL statements" on this operation if the domain requires writing 5 lines. Check SELECT budgets and batching behavior separately.
 
-### 14.2. Flush có thể phát DML ở cuối transaction
+### 14.2. Flush Can Emit DML at Transaction End
 
-Hibernate dirty checking thường flush trước commit hoặc khi query cần auto-flush. Nếu đo counters trước khi transaction kết thúc, có thể bỏ sót DML cuối cùng. Gọi service qua proxy và đo sau khi transaction method hoàn tất, hoặc flush rõ ràng khi test repository-level unit of work.
+Hibernate dirty checking normally flushes before commit or when a query requires auto-flush. Measuring counters before the transaction finishes can miss trailing DML. Invoke services through proxies and measure after the transactional method finishes, or flush explicitly when testing repository-level units of work.
 
-## 15. Kiểm thử DTO projection để tránh entity loading không cần thiết
+## 15. Testing DTO Projections to Avoid Unneeded Entity Loading
 
-Một trang list chỉ cần order ID, number, customer name và count lines. DTO:
+A list page needs only order ID, number, customer name, and line count. DTO:
 
 ```java
 public record OrderSummaryDto(
@@ -786,23 +786,23 @@ JPQL:
 List<OrderSummaryDto> findSummaries();
 ```
 
-Test có thể xác nhận:
+Tests can verify:
 
-- Kết quả có đúng số rows.
-- Mỗi DTO có customer name và count đúng.
-- Query executions/statement count nằm trong budget.
-- Entity load count thấp hoặc không tăng đáng kể so với entity-based implementation (tùy provider/projection).
-- Không phát query phụ khi serialize DTO.
+- Result has the expected row count.
+- Each DTO has exact customer name and count.
+- Query executions/statement counts fit the budget.
+- Entity load count is low or negligible compared to an entity-based implementation (per provider/projection).
+- No extra queries fire when serializing the DTO.
 
-### 15.1. Projection không có nghĩa mọi query chỉ có một SQL
+### 15.1. Projection Does Not Mean Every Query Uses One SQL Statement
 
-Page projection có thể có data query và count query. Query có filters/joins hoặc provider behavior khác có thể phát thêm statements. Test theo use case thực tế, không áp “một SELECT” một cách máy móc.
+A Page projection can run a data query and a count query. Queries with filters/joins or differing provider behavior can emit extra statements. Test against the real use case instead of mechanically enforcing "one SELECT."
 
-### 15.2. Test count query đúng
+### 15.2. Verify Count Queries Are Correct
 
-Nếu page query dùng GROUP BY, HAVING hoặc filter theo child association, count query phải đếm đúng root groups. Một query count ít SQL nhưng sai totalElements vẫn là bug.
+If a page query uses GROUP BY, HAVING, or filters on a child association, the count query must count root groups accurately. A count query with low SQL count yet wrong `totalElements` is still a bug.
 
-## 16. Kiểm thử JOIN FETCH và EntityGraph
+## 16. Testing JOIN FETCH and EntityGraph
 
 ### 16.1. JOIN FETCH
 
@@ -816,7 +816,7 @@ Nếu page query dùng GROUP BY, HAVING hoặc filter theo child association, co
 Optional<PurchaseOrder> findWithCustomer(@Param("id") Long id);
 ```
 
-Test đo:
+Measurement test:
 
 ```java
 @Test
@@ -840,13 +840,13 @@ void detailFetchesCustomerWithoutSecondarySelect() {
 Optional<PurchaseOrder> findDetailById(Long id);
 ```
 
-Cùng test use case có thể dùng để bảo vệ query budget. Không assert generated SQL phải có đúng một JOIN cụ thể trừ khi đó là contract kỹ thuật chủ ý; provider có thể dùng secondary selects mà vẫn đạt budget.
+The same use-case test protects the query budget. Do not assert generated SQL must contain one specific JOIN unless that is an intentional technical contract; providers may use secondary selects while still meeting the budget.
 
-### 16.3. Đo cả số rows và query count
+### 16.3. Measure Both Row Count and Query Count
 
-EntityGraph chứa to-many có thể giảm statement count nhưng tạo row multiplication. Nếu performance critical, thêm datasource/database instrumentation để xem rows returned, query plan hoặc response timing.
+An `EntityGraph` containing to-many associations can reduce statement count yet trigger row multiplication. When performance-critical, add datasource/database instrumentation to check rows returned, query plans, or response timing.
 
-## 17. Kiểm thử batch fetching
+## 17. Testing Batch Fetching
 
 Mapping:
 
@@ -860,27 +860,27 @@ public class Customer {
 }
 ```
 
-Hoặc cấu hình:
+Or configuration:
 
 ```properties
 spring.jpa.properties.hibernate.default_batch_fetch_size=32
 ```
 
-Test fixture 100 orders với 100 customers riêng:
+Fixture test with 100 orders and 100 distinct customers:
 
 1. Query orders.
-2. Truy cập customer name của mỗi order trong cùng Session.
-3. Đếm SELECT statements.
-4. So sánh batch size 1 và 32.
-5. Xác nhận số truy vấn giảm gần theo số batch.
+2. Access each order's customer name within the same Session.
+3. Count SELECT statements.
+4. Compare batch size 1 vs. 32.
+5. Confirm query counts drop roughly with batch count.
 
-Không assert chính xác ceil(100/32) nếu có additional query, IDs đã được load, cache, dialect bind limit hoặc Hibernate version behavior khác. Dùng upper bound có lý do và kiểm tra generated SQL trong local synthetic test khi cần.
+Do not assert exact `ceil(100/32)` if extra queries, pre-loaded IDs, caches, dialect bind limits, or Hibernate version differences apply. Use a reasoned upper bound and inspect generated SQL in local synthetic tests when needed.
 
-### 17.1. Batch fetch không phải JDBC DML batching
+### 17.1. Batch Fetch Is Not JDBC DML Batching
 
-`hibernate.default_batch_fetch_size` tối ưu **đọc lazy associations**. `hibernate.jdbc.batch_size` gom INSERT/UPDATE/DELETE. Hai cấu hình có tên gần giống nhưng mục đích khác nhau.
+`hibernate.default_batch_fetch_size` optimizes **reading lazy associations**. `hibernate.jdbc.batch_size` groups INSERT/UPDATE/DELETE statements. Though similarly named, their purposes differ.
 
-## 18. Kiểm thử FetchMode.SUBSELECT
+## 18. Testing FetchMode.SUBSELECT
 
 ```java
 @OneToMany(mappedBy = "order")
@@ -890,17 +890,17 @@ private List<OrderLine> lines;
 
 Test:
 
-- Tải một tập Orders theo cùng query.
-- Truy cập collection của một Order.
-- Đo số statements.
-- Kiểm tra những collections được khởi tạo và tổng số OrderLines đã load.
-- So với @BatchSize và query bulk children.
+- Load a set of Orders with the same query.
+- Access one Order's collection.
+- Measure statement count.
+- Inspect which collections initialized and total OrderLines loaded.
+- Compare against `@BatchSize` and bulk child queries.
 
-SUBSELECT có thể tải collections cho nhiều owners trong tập query ban đầu, kể cả khi code chỉ truy cập một phần. Vì vậy không chỉ assert statement count; hãy xác nhận lượng dữ liệu hydrate không vượt nhu cầu use case.
+SUBSELECT can load collections for many owners from the initial query set even when code accesses only a subset. Do not assert only statement counts; verify hydrated data volume stays within use-case needs.
 
-## 19. Pagination: kiểm thử N+1 và in-memory pagination
+## 19. Pagination: Testing N+1 and In-Memory Pagination
 
-Một query:
+A query:
 
 ```java
 @Query("""
@@ -911,275 +911,275 @@ Một query:
 Page<PurchaseOrder> findPageWithLines(Pageable pageable);
 ```
 
-có nguy cơ phân trang trên joined rows thay vì root orders. Có thể tạo một SELECT nhưng trả quá nhiều rows hoặc Hibernate phải phân trang trong memory.
+risks paginating over joined rows rather than root orders. It may emit one SELECT yet return excessive rows or force Hibernate to paginate in memory.
 
-### 19.1. Fail sớm
+### 19.1. Fail Fast
 
-Trong Hibernate 6, có thể bật:
+In Hibernate 6, you can enable:
 
 ```properties
 spring.jpa.properties.hibernate.query.fail_on_pagination_over_collection_fetch=true
 ```
 
-Cấu hình này giúp fail khi phát hiện pagination trên query có collection fetch trong những trường hợp Hibernate hỗ trợ phát hiện, thay vì âm thầm thực hiện in-memory pagination.
+This fails when Hibernate detects pagination combined with a collection fetch in supported cases, rather than silently performing in-memory pagination.
 
-### 19.2. Kiểm thử chiến lược hai pha
+### 19.2. Testing a Two-Phase Strategy
 
-- Pha 1: Page<Long> IDs theo thứ tự ổn định.
-- Pha 2: tải headers/customer cho tập IDs.
-- Pha 3: tải lines/product cho tập IDs.
-- Group child DTO và trả theo thứ tự IDs.
+- Phase 1: `Page<Long>` IDs in a stable order.
+- Phase 2: load headers/customers for that ID set.
+- Phase 3: load lines/products for that ID set.
+- Group child DTOs and return in ID order.
 
-Query count có thể là một số nhỏ cố định theo page, không tăng theo số parent. Đồng thời assert page content đủ số parent, child collections đầy đủ và thứ tự đúng.
+Query count becomes a small constant per page, independent of parent count. Also assert the page contains all parents, complete child collections, and exact ordering.
 
-### 19.3. Trang rỗng và tập IDs rỗng
+### 19.3. Empty Pages and Empty ID Sets
 
-Nếu page IDs rỗng, service phải trả page rỗng mà không gọi query IN với collection rỗng. Test riêng trường hợp page cuối hoặc filter không có kết quả.
+If page IDs are empty, the service must return an empty page without issuing an IN query with an empty collection. Write a dedicated test for the last page or filters matching zero rows.
 
-### 19.4. Count query và dữ liệu đồng thời
+### 19.4. Count Queries and Concurrent Data
 
-Page query, count query và các query pha 2 có thể quan sát dữ liệu ở các thời điểm khác nhau tùy transaction isolation. Query-count test không chứng minh snapshot consistency; cần test riêng nếu use case đòi hỏi.
+The page query, count query, and phase-2 queries may observe data at different points depending on transaction isolation. Query-count tests do not prove snapshot consistency; write separate tests if the use case demands it.
 
-## 20. Kiểm thử OSIV và serialization
+## 20. Testing OSIV and Serialization
 
-N+1 đôi khi chỉ xuất hiện khi JSON serializer truy cập entity associations.
+N+1 sometimes surfaces only when a JSON serializer touches entity associations.
 
-### 20.1. Tắt OSIV trong integration test
+### 20.1. Disable OSIV in Integration Tests
 
 ```properties
 spring.jpa.open-in-view=false
 ```
 
-Gọi HTTP endpoint bằng MockMvc hoặc WebTestClient (tùy stack). Test method không nên giữ một transaction ngoài bao trùm request nếu mục tiêu là mô phỏng request thật.
+Call HTTP endpoints using MockMvc or WebTestClient (depending on stack). The test method should not hold an outer transaction wrapping the request when simulating a real request.
 
-### 20.2. Đo query count toàn request
+### 20.2. Measure Query Count Across the Entire Request
 
-Nếu dùng JDBC proxy với request-scoped listener, đo từ lúc request bắt đầu đến khi response serialization hoàn tất. Nếu dùng Hibernate Statistics toàn SessionFactory, cô lập test để không có request khác làm nhiễu.
+With a JDBC proxy and a request-scoped listener, measure from request start until response serialization completes. With `SessionFactory`-wide Hibernate Statistics, isolate the test so no concurrent requests interfere.
 
-### 20.3. Xác nhận DTO không kích hoạt SQL sau service
+### 20.3. Confirm DTOs Trigger No SQL After the Service
 
-Service trả OrderDetailDto đã materialize; JSON serializer chỉ đọc fields DTO. Có thể chụp query count sau service và sau serialize, xác nhận serialize không làm count tăng.
+The service returns a materialized `OrderDetailDto`; the JSON serializer reads only DTO fields. Capture query counts after the service and after serialization, confirming serialization adds zero queries.
 
-### 20.4. Không để OSIV che lỗi
+### 20.4. Do Not Let OSIV Hide Bugs
 
-Nếu OSIV bật, endpoint có thể không ném LazyInitializationException nhưng vẫn phát N+1 ở controller/serializer. Một test chỉ kiểm tra HTTP 200 không đủ.
+With OSIV enabled, an endpoint may avoid throwing `LazyInitializationException` yet still emit N+1 in the controller/serializer. A test checking only HTTP 200 is insufficient.
 
-## 21. Test query count theo từng thao tác ghi
+## 21. Testing Query Counts Per Write Operation
 
-N+1 không chỉ có ở SELECT. Cascade, validation và lazy association trong write service cũng có thể phát nhiều queries.
+N+1 is not confined to SELECTs. Cascades, validation, and lazy associations in write services can also emit excessive queries.
 
-### 21.1. Create operation
+### 21.1. Create Operation
 
-Một service tạo Order và nhiều OrderLines có thể cần:
+A service creating an Order and multiple OrderLines may need to:
 
 - Load Customer.
-- Load Products hoặc kiểm tra inventory.
+- Load Products or check inventory.
 - Insert Order.
 - Insert Lines.
 - Update inventory.
 
-Đo SELECT riêng và DML riêng. Số INSERT tăng theo số lines là bình thường; N+1 SELECT tải từng Product có thể không.
+Measure SELECTs separately from DML. INSERT counts scaling with line counts is expected; N+1 SELECTs loading one Product at a time usually is not.
 
-### 21.2. Update operation
+### 21.2. Update Operation
 
-Ví dụ cập nhật status cho một Order:
+Example updating an Order's status:
 
 - SELECT Order.
-- Có thể SELECT association để validate transition.
-- UPDATE Order với version.
-- Có thể UPDATE audit/outbox rows.
+- Possibly SELECT an association to validate the transition.
+- UPDATE Order with version.
+- Possibly UPDATE audit/outbox rows.
 
-Test cần assert status và version đúng, đồng thời kiểm tra query budget. Đừng ép một query nếu business cần validation từ database.
+Tests should assert accurate status and version alongside query budgets. Do not force one query if business rules require database validation.
 
-### 21.3. Delete operation
+### 21.3. Delete Operation
 
-Nếu xóa entity có cascade, Hibernate có thể load collections hoặc phát nhiều DELETE/UPDATE statements. Với soft delete, query path và DML khác physical delete. Test phải đo đúng policy đã chọn và kiểm tra child rows.
+Deleting an entity with cascades can cause Hibernate to load collections or emit many DELETE/UPDATE statements. With soft delete, query paths and DML differ from physical delete. Tests must measure the chosen policy and verify child rows.
 
-### 21.4. Flush và commit
+### 21.4. Flush and Commit
 
-Với method @Transactional được gọi qua Spring proxy, SQL cuối cùng có thể phát ở commit trước khi caller nhận kết quả. Test đo sau khi service method trả về thường bao gồm flush/commit của transaction riêng. Nếu có outer test transaction, không còn đúng boundary đó.
+With a `@Transactional` method invoked through a Spring proxy, final SQL can fire at commit before the caller receives the return value. Measuring right after the service method returns normally captures the separate transaction's flush/commit. An outer test transaction breaks that boundary.
 
-## 22. Tránh test sai vì cache và persistence context
+## 22. Avoiding Skewed Tests from Caches and Persistence Contexts
 
-### 22.1. L1 cache làm giảm số queries
+### 22.1. L1 Cache Reduces Query Counts
 
-Trong cùng Session, cùng entity ID chỉ có một managed instance. Nếu fixture load Customer trước khi đo, mapper không phát SELECT thêm. Reset Statistics không xóa persistence context.
+Within one Session, the same entity ID has only one managed instance. If the fixture loaded Customer before measurement, the mapper issues no extra SELECT. Resetting Statistics does not clear the persistence context.
 
-Cần EntityManager mới hoặc clear đúng context trước operation.
+Use a fresh EntityManager or explicitly clear the context before the operation.
 
-### 22.2. L2 cache làm giảm secondary selects
+### 22.2. L2 Cache Reduces Secondary Selects
 
-Nếu Customer đã cache, lazy proxy có thể được khởi tạo từ L2 mà không có SQL. Test có thể pass query budget dù fetch plan chưa được cải thiện.
+If Customer is cached, a lazy proxy can initialize from L2 with zero SQL. Tests may pass the query budget even though the fetch plan remains unfixed.
 
-Tắt L2 trong test query-plan hoặc evict regions trước từng run.
+Disable L2 in fetch-plan tests or evict regions before each run.
 
-### 22.3. Query cache che SELECT
+### 22.3. Query Cache Masks SELECTs
 
-Nếu query cache được bật và result đã cached, query có thể không phát SQL như cold run. Kiểm tra cache hit/miss và tách cold/warm scenarios.
+If query cache is enabled and results are cached, queries emit less SQL than on a cold run. Check cache hits/misses and separate cold/warm scenarios.
 
-### 22.4. Không xóa cache toàn cục trong test song song
+### 22.4. Do Not Clear Global Caches During Parallel Tests
 
-Cache.evictAll() và Statistics.clear() tác động toàn persistence unit/SessionFactory. Nếu tests chạy song song, chúng có thể làm test khác sai số. Tắt parallelism cho suite đo global counters hoặc dùng JDBC listener có scope riêng.
+`Cache.evictAll()` and `Statistics.clear()` affect the entire persistence unit/`SessionFactory`. Under parallel execution, they can corrupt measurements in sibling tests. Disable parallelism for suites measuring global counters or use scoped JDBC listeners.
 
-## 23. Thiết kế assertion không brittle
+## 23. Designing Non-Brittle Assertions
 
-Một test query-count tốt phải bắt hồi quy nhưng không fail chỉ vì Hibernate đổi cách triển khai nội bộ không ảnh hưởng use case.
+A solid query-count test catches regressions without failing whenever Hibernate alters internal implementation details unrelated to the use case.
 
-### 23.1. Ưu tiên upper bound có lý do
+### 23.1. Prefer Reasoned Upper Bounds
 
-Tốt:
+Good:
 
 ```java
 assertThat(statementCount).isLessThanOrEqualTo(3);
 ```
 
-khi có lý do rõ: 1 query header, 1 query lines và có thể 1 count/filter query.
+when backed by a clear rationale: 1 header query, 1 lines query, and potentially 1 count/filter query.
 
-Kém:
+Brittle:
 
 ```java
 assertThat(statementCount).isEqualTo(2);
 ```
 
-nếu hệ thống có filters, interceptors hoặc count query hợp lệ và số 2 chỉ là chi tiết tình cờ của phiên bản hiện tại.
+when the system uses filters, interceptors, or valid count queries and `2` is merely an incidental detail of the current version.
 
-Tuy nhiên upper bound không được quá rộng. Nếu N+1 tạo 101 statements mà ngưỡng 150, test không bảo vệ được gì.
+Still, upper bounds must not be too loose. If N+1 emits 101 statements and the limit is 150, the test protects nothing.
 
-### 23.2. Assert tăng trưởng theo cardinality
+### 23.2. Assert Growth Across Cardinality
 
-Một fetch plan cố định có thể dùng 2–3 queries cho 10 hoặc 100 records. Batch fetch có thể tăng theo số batches. Test nên phản ánh complexity dự kiến:
+A constant fetch plan uses 2–3 queries for either 10 or 100 records. Batch fetching scales with batch count. Tests should mirror expected complexity:
 
-- Constant: count(100) <= count(10) + smallAllowance.
-- Batched: count(N) không vượt root queries + ceil(N/batchSize) + allowance.
-- Per-parent: tăng gần N, thường là regression nếu không chủ ý.
+- Constant: `count(100) <= count(10) + smallAllowance`.
+- Batched: `count(N)` does not exceed `root queries + ceil(N/batchSize) + allowance`.
+- Per-parent: grows close to `N`, typically an unintended regression.
 
-### 23.3. Tách budget theo loại SQL
+### 23.3. Separate Budgets by SQL Type
 
-Ví dụ:
-- SELECT <= 3.
-- INSERT <= số entity được tạo (hoặc batch entries).
-- UPDATE <= số aggregate transitions.
-- DELETE <= số child rows theo policy.
+Example:
+- `SELECT <= 3`.
+- `INSERT <= created entity count (or batch entries)`.
+- `UPDATE <= aggregate transitions`.
+- `DELETE <= child rows per policy`.
 
-Điều này giúp test failure chỉ rõ loại truy vấn tăng bất thường.
+This lets test failures pinpoint which query category spiked.
 
-### 23.4. Không assert SQL string toàn bộ nếu không cần
+### 23.4. Do Not Assert Full SQL Strings Unless Necessary
 
-SQL alias, whitespace, column order, dialect và Hibernate version có thể đổi. Query-count test nên assert behavior/metrics. Chỉ assert SQL shape cụ thể khi đó là contract quan trọng (ví dụ không được có pagination over collection fetch, có tenant predicate hoặc có index-friendly condition), và viết assertion đủ bền với alias/formatting.
+SQL aliases, whitespace, column order, dialects, and Hibernate versions change. Query-count tests should assert behavior/metrics. Assert specific SQL shapes only when they are critical contracts (e.g., no pagination over collection fetch, tenant predicate present, or index-friendly condition), keeping assertions resilient to aliases/formatting.
 
-### 23.5. Không bỏ qua output correctness
+### 23.5. Do Not Neglect Output Correctness
 
-Một fetch plan có thể giảm query count bằng cách bỏ association hoặc filter sai. Luôn assert DTO fields, collection sizes, ordering, totals và authorization cùng với query budget.
+A fetch plan can lower query counts by dropping associations or filtering incorrectly. Always assert DTO fields, collection sizes, ordering, totals, and authorization alongside the query budget.
 
-## 24. Kiểm thử song song và tính cô lập
+## 24. Parallel Execution and Isolation
 
-Hibernate Statistics là global theo SessionFactory. Nếu JUnit chạy hai tests đồng thời:
+Hibernate Statistics are global per `SessionFactory`. If JUnit runs two tests concurrently:
 
-- Test A gọi stats.clear().
-- Test B đang đo use case.
-- Test A đọc counters trước khi B hoàn tất.
+- Test A calls `stats.clear()`.
+- Test B is measuring a use case.
+- Test A reads counters before B finishes.
 
-Kết quả không còn thuộc riêng test nào.
+Counts no longer belong to either test alone.
 
-Các lựa chọn:
+Options:
 
-1. Chạy query-count suite tuần tự.
-2. Dùng một application context/SessionFactory riêng cho test class cần đo.
-3. Dùng datasource-proxy với request/test scoped listener.
-4. Tạo fixture và đo trong test process riêng.
-5. Tránh reset global counters trong khi traffic khác đang chạy.
+1. Run query-count suites sequentially.
+2. Dedicate a separate application context/`SessionFactory` to measured test classes.
+3. Use `datasource-proxy` with request/test-scoped listeners.
+4. Seed and measure in an isolated test process.
+5. Avoid resetting global counters while other traffic runs.
 
-Không dùng @DirtiesContext cho mọi test chỉ để reset statistics nếu chi phí khởi động Spring context quá lớn; hãy thiết kế instrumentation scope tốt hơn.
+Do not sprinkle `@DirtiesContext` on every test solely to reset statistics if Spring context startup cost is prohibitive; design better instrumentation scoping.
 
-## 25. Kiểm thử bằng Testcontainers và database gần production
+## 25. Testing with Testcontainers and Production-Like Databases
 
-H2 hữu ích cho test nhanh nhưng có thể khác production database về:
+H2 helps keep tests fast yet can diverge from production databases on:
 
-- SQL dialect và syntax.
+- SQL dialects and syntax.
 - Pagination/limit behavior.
 - JDBC driver batching.
-- Type mapping, UUID, JSON, timestamp.
-- Query planner và index usage.
-- Constraint/locking/isolation.
-- Generated SQL và execution plans.
+- Type mappings, UUID, JSON, timestamps.
+- Query planner and index usage.
+- Constraints/locking/isolation.
+- Generated SQL and execution plans.
 
-Với query-count tests, H2 có thể đủ để phát hiện N+1 cơ bản, nhưng performance-sensitive fetch plan nên có integration tests bằng Testcontainers hoặc database engine/version tương thích production.
+For query-count tests, H2 often suffices to expose basic N+1, yet performance-sensitive fetch plans deserve integration tests using Testcontainers or a production-compatible database engine/version.
 
-### 25.1. Count tests không thay benchmark
+### 25.1. Count Tests Do Not Replace Benchmarks
 
-Testcontainers giúp xác nhận hành vi với DB thật, nhưng không tự tạo workload/latency production. Benchmark cần dữ liệu có cardinality/selectivity thực tế, concurrency, warm/cold cache và network conditions phù hợp.
+Testcontainers verifies behavior against a real DB, yet does not create production workloads/latency. Benchmarks require realistic cardinality/selectivity, concurrency, warm/cold caches, and matching network conditions.
 
-### 25.2. Cân nhắc dữ liệu fixture
+### 25.2. Fixture Data Considerations
 
-Dùng dataset synthetic có số lượng và quan hệ rõ. Không cần copy PII production để test N+1. Dữ liệu giả phải đủ đa dạng để tránh L1/L2 reuse che truy vấn.
+Use synthetic datasets with clear counts and relationships. Never copy production PII to test N+1. Synthetic data must be diverse enough to prevent L1/L2 reuse from hiding queries.
 
-## 26. Đưa query budget vào CI
+## 26. Integrating Query Budgets into CI
 
-Một chiến lược thực tế:
+A practical strategy:
 
-- Unit tests: logic mapper/domain, không đo SQL.
-- Repository integration tests: xác nhận query semantics, projections và fetch plans.
-- Service integration tests: đo query count theo use case.
-- API integration tests: kiểm tra serialization với OSIV off.
-- Performance tests: đo latency/rows/throughput trên DB gần production.
-- CI: chạy query-count suite ổn định, tuần tự hoặc với instrumentation cô lập.
+- Unit tests: mapper/domain logic, no SQL counting.
+- Repository integration tests: verify query semantics, projections, and fetch plans.
+- Service integration tests: measure query counts per use case.
+- API integration tests: verify serialization with OSIV off.
+- Performance tests: measure latency/rows/throughput on a production-like DB.
+- CI: run query-count suites stably, sequentially or with isolated instrumentation.
 
-### 26.1. Đặt budget gần use case
+### 26.1. Setting Budgets Near the Use Case
 
-| Use case | Fixture | Budget minh họa |
+| Use case | Fixture | Illustrative budget |
 |---|---|---|
-| Order list DTO | 100 orders | Data + count query <= 2 |
-| Order detail | 1 order, 100 lines | <= 3 SELECT |
-| Order page with lines | 20 orders | Root page + headers + lines + count <= 4 |
-| Customer list | 100 customers | <= 2 SELECT |
-| Create order | 1 order, 5 lines | SELECT budget riêng; DML/batch theo 5 lines |
-| Update order status | 1 order | <= 3 SELECT, <= 2 UPDATE |
+| Order list DTO | 100 orders | Data + count query `<= 2` |
+| Order detail | 1 order, 100 lines | `<= 3` SELECT |
+| Order page with lines | 20 orders | Root page + headers + lines + count `<= 4` |
+| Customer list | 100 customers | `<= 2` SELECT |
+| Create order | 1 order, 5 lines | Separate SELECT budget; DML/batch matching 5 lines |
+| Update order status | 1 order | `<= 3` SELECT, `<= 2` UPDATE |
 
-Các con số là ví dụ. Budget thực tế cần dựa trên fetch plan, count query, filters, interceptors và database dialect.
+Numbers are examples. Real budgets depend on fetch plans, count queries, filters, interceptors, and database dialects.
 
-### 26.2. Failure message phải hữu ích
+### 26.2. Failure Messages Must Be Helpful
 
-Khi test fail, in:
+When a test fails, print:
 
 - Operation/query key.
 - Expected upper bound.
 - Actual SELECT/DML/statement count.
-- Cardinality fixture.
+- Fixture cardinality.
 - Hibernate version/test profile.
-- Có bật L2/query cache không.
+- Whether L2/query cache was enabled.
 
-Không in raw bind values hoặc entity data vào test failure. Nếu cần SQL text, chỉ thu trên fixture synthetic.
+Never print raw bind values or entity data into test failure messages. If SQL text is needed, capture it only against synthetic fixtures.
 
-### 26.3. Khi thêm field vào DTO
+### 26.3. Adding Fields to a DTO
 
-Một thay đổi như thêm customer.address.city có thể làm mapper truy cập thêm lazy association. Query-count test của endpoint phải chạy lại và bắt hồi quy. Vì vậy test budget nên gắn với use case, không chỉ với repository method.
+A change like adding `customer.address.city` can cause a mapper to touch another lazy association. The endpoint's query-count test should re-run and catch the regression. Tie budget tests to use cases, not merely repository methods.
 
-## 27. Quy trình điều tra khi query-count test fail
+## 27. Investigation Workflow When a Query-Count Test Fails
 
-1. Xác định operation nào vượt budget.
-2. Xem số SELECT, INSERT, UPDATE, DELETE riêng.
-3. Kiểm tra test có outer transaction hoặc cache warm không.
-4. Xác nhận fixture có đủ distinct associations và cardinality.
-5. Bật SQL DEBUG trên dữ liệu synthetic trong test cô lập.
-6. Nhóm SQL theo shape: query root, query collection, query to-one.
-7. Xác định mapper/getter/serializer nào kích hoạt lazy loading.
-8. Chọn fetch plan: DTO projection, JOIN FETCH, EntityGraph, batch hoặc query hai pha.
-9. Chạy lại ở cardinality nhỏ/lớn.
-10. Kiểm tra rows returned, ordering, count, authorization và response correctness.
-11. Tắt debug verbosity và giữ lại regression test.
-12. Nếu query count ổn nhưng latency vẫn cao, xem execution plan, index, locks và connection pool.
+1. Identify which operation exceeded the budget.
+2. Inspect SELECT, INSERT, UPDATE, and DELETE counts separately.
+3. Check whether the test had an outer transaction or warm cache.
+4. Confirm the fixture had distinct associations and enough cardinality.
+5. Enable SQL DEBUG on synthetic data inside an isolated test.
+6. Group SQL by shape: root query, collection query, to-one query.
+7. Find which mapper/getter/serializer triggers lazy loading.
+8. Pick the right fetch plan: DTO projection, `JOIN FETCH`, `EntityGraph`, batching, or two-phase queries.
+9. Re-run at small and large cardinalities.
+10. Verify rows returned, ordering, counts, authorization, and response correctness.
+11. Turn off verbose debug logging and keep the regression test.
+12. If query count is low yet latency stays high, inspect execution plans, indexes, locks, and the connection pool.
 
-### 27.1. Không sửa bằng cách tăng budget vô điều kiện
+### 27.1. Do Not Fix by Blindly Raising the Budget
 
-Nếu test báo 51 statements, đổi ngưỡng từ 5 lên 60 chỉ làm mất tín hiệu. Hãy xác định mỗi query phụ có chủ đích không. Nếu là N+1, sửa fetch plan; nếu là một query bắt buộc theo batch, ghi rõ rationale và test complexity.
+If a test reports 51 statements, bumping the threshold from 5 to 60 just destroys the signal. Determine whether each extra query is intentional. If it is N+1, fix the fetch plan; if it is an intentional batched query, document the rationale and test complexity scaling.
 
-### 27.2. Không sửa bằng cách bật EAGER mọi quan hệ
+### 27.2. Do Not Fix by Making Every Relationship EAGER
 
-EAGER có thể chuyển N+1 sang secondary selects hoặc tải dư dữ liệu. Query-count test có thể vẫn fail, hoặc pass nhưng result rows/memory tăng. Thiết kế theo use case thay vì đổi toàn cục.
+EAGER can convert N+1 into secondary selects or load excessive data. Query-count tests may still fail, or pass while blowing up result rows/memory. Design per use case rather than changing globals.
 
-## 28. Ví dụ helper đo Hibernate Statistics
+## 28. Example Helper Measuring Hibernate Statistics
 
-Có thể tạo một helper test nhỏ:
+A small test helper can be built:
 
 ```java
 public final class HibernateQueryCounter {
@@ -1219,7 +1219,7 @@ public final class HibernateQueryCounter {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 counter.reset();
@@ -1234,11 +1234,11 @@ assertThat(snapshot.collectionFetches())
     .isLessThanOrEqualTo(1);
 ```
 
-Helper này không thread-safe theo từng test vì counters global. Dùng trong suite tuần tự hoặc đổi sang JDBC-scoped instrumentation nếu cần parallel tests.
+This helper is not thread-safe across concurrent tests because counters are global. Use in sequential suites or switch to JDBC-scoped instrumentation if parallel tests are needed.
 
-## 29. Ví dụ helper đo datasource-proxy theo query categories
+## 29. Example Helper Measuring datasource-proxy Query Categories
 
-Một số phiên bản datasource-proxy có thể dùng QueryCountHolder:
+Some versions of `datasource-proxy` support `QueryCountHolder`:
 
 ```java
 QueryCountHolder.clear();
@@ -1253,195 +1253,195 @@ assertThat(count.getUpdate()).isZero();
 assertThat(count.getDelete()).isZero();
 ```
 
-Đoạn code giả định:
+Assumptions in this snippet:
 
-- DataSource của Spring đã được wrap bởi datasource-proxy.
-- Query count listener đã được đăng ký.
-- Test chạy trong scope mà QueryCountHolder sử dụng.
-- Không có query phụ từ test framework chen vào cùng scope.
-- Các API methods khớp với version thư viện.
+- Spring's DataSource is wrapped by `datasource-proxy`.
+- A query count listener is registered.
+- The test runs in the scope used by `QueryCountHolder`.
+- No extra test-framework queries intrude into the same scope.
+- API methods match the library version.
 
-Không gọi QueryCountHolder.clear() trong production traffic dùng chung nếu nó reset counters global/thread-local mà một consumer khác đang đọc.
+Never call `QueryCountHolder.clear()` in shared production traffic if it resets global/thread-local counters being read by another consumer.
 
-### 29.1. Chỉ đếm query categories có thể chưa đủ
+### 29.1. Counting Query Categories Alone May Not Suffice
 
-Một operation có thể chạy 1 SELECT rất nặng. Ngoài counts, đo duration và rows nếu tooling hỗ trợ. Đừng ghi parameter values chỉ để phân loại query.
+An operation can run 1 very heavy SELECT. Alongside counts, measure duration and rows if tooling supports it. Do not log parameter values solely to categorize queries.
 
-## 30. Những trường hợp đặc biệt cần test riêng
+## 30. Special Cases to Test Separately
 
-### 30.1. Empty result
+### 30.1. Empty Results
 
-Nếu không có Orders, mapper không chạm association. Query count thường thấp hơn. Test empty result để xác nhận output và không gọi query phụ không cần thiết.
+With no Orders, mappers do not touch associations. Query counts are usually lower. Test empty results to confirm outputs and ensure no unnecessary secondary queries execute.
 
-### 30.2. Nullable to-one
+### 30.2. Nullable To-One
 
-Với left join fetch, Order không có Customer vẫn phải xuất hiện nếu business cho phép. Test null association và response shape.
+With `left join fetch`, an Order lacking a Customer must still appear if business rules allow it. Test null associations and response shapes.
 
-### 30.3. Shared targets
+### 30.3. Shared Targets
 
-Nhiều Orders cùng Customer có thể giảm SELECT nhờ L1 reuse. Test riêng để hiểu workload phổ biến, nhưng đừng chỉ dựa vào fixture này để bắt worst-case N+1.
+Multiple Orders sharing a Customer can lower SELECT counts due to L1 reuse. Test separately to understand typical workloads, yet do not rely solely on this fixture to catch worst-case N+1.
 
-### 30.4. Large collections
+### 30.4. Large Collections
 
-Một Order có 10.000 lines có thể chỉ cần 2 queries nhưng memory/time rất lớn. Cần test pagination/chunking của child collection và response limits.
+An Order with 10,000 lines may emit just 2 queries yet consume huge memory/time. Test pagination/chunking of child collections and response limits.
 
-### 30.5. Lazy basic fields/bytecode enhancement
+### 30.5. Lazy Basic Fields / Bytecode Enhancement
 
-Nếu dùng lazy basic attributes hoặc bytecode enhancement, truy cập field có thể kích hoạt secondary select. Query-count test theo use case cũng có thể phát hiện dạng fetch phụ này.
+If using lazy basic attributes or bytecode enhancement, accessing a field can trigger a secondary select. Use-case query-count tests catch this form of extra fetching as well.
 
-### 30.6. Inheritance và secondary tables
+### 30.6. Inheritance and Secondary Tables
 
-Entity inheritance, @SecondaryTable, formulas hoặc generated attributes có thể làm một entity load tạo nhiều SQL hơn. Budget phải hiểu mapping thực tế, không giả định mọi entity luôn là một row/one SELECT.
+Entity inheritance, `@SecondaryTable`, formulas, or generated attributes can cause one entity load to emit multiple SQL statements. Budgets must reflect real mappings instead of assuming every entity equals one row/one SELECT.
 
-### 30.7. Stored procedures và native queries
+### 30.7. Stored Procedures and Native Queries
 
-Một stored procedure có thể thực hiện nhiều database statements bên trong nhưng JDBC proxy chỉ thấy một CALL. Query count ở ứng dụng không tương đương số statements nội bộ database; dùng DB-side telemetry khi cần.
+A stored procedure can execute many database statements internally while a JDBC proxy observes only one CALL. Application-side query counts do not reflect internal DB statements; use DB-side telemetry when needed.
 
-### 30.8. Cache hits
+### 30.8. Cache Hits
 
-Một lần chạy cache warm có thể không phát SQL cho entity/collection đã cache. Test cold-cache và warm-cache như hai kịch bản riêng, không để kết quả phụ thuộc thứ tự test.
+A warm-cache run may emit zero SQL for cached entities/collections. Test cold-cache and warm-cache as two distinct scenarios without letting outcomes depend on test order.
 
-## 31. Những lỗi thường gặp
+## 31. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Test luôn báo 0 statements | Statistics chưa bật hoặc lấy nhầm SessionFactory | Kiểm tra generate_statistics, unwrap EMF đúng |
-| Query count bao gồm INSERT seed | Reset counters trước khi seed hoàn tất | Seed/commit trước, reset sau |
-| Test không bắt được N+1 | Fixture dùng chung một target entity | Tạo distinct customers/products |
-| Test pass lần đầu, fail lần sau | L2/query cache làm số đo khác | Tách cold/warm scenarios và evict/tắt cache |
-| Statistics bị nhiễu | Tests chạy song song hoặc requests khác | Chạy tuần tự hoặc JDBC scoped listener |
-| Đo thiếu UPDATE cuối transaction | Đọc counter trước flush/commit | Đo sau service proxy transaction hoặc flush rõ |
-| @Transactional test che boundary | Service tham gia outer test transaction | Không outer transaction hoặc dùng TestTransaction |
-| Statement count ít nhưng query chậm | Một JOIN/result set quá lớn | Đo rows, bytes, plan và latency |
-| Batch count không bằng statement count | executeBatch và batch entries khác nhau | Định nghĩa metric riêng |
-| Count query làm budget fail | Page cần count query | Đặt budget theo data + count, cân nhắc Slice |
-| JSON endpoint có nhiều query | Serializer chạm lazy entity | DTO hoàn chỉnh, OSIV off |
-| Batch fetching vẫn tăng query | Batch size nhỏ hoặc access pattern khác | Tính batches và kiểm tra SQL |
-| DTO projection vẫn có 2 queries | Page count query | Điều chỉnh budget, dùng Slice khi không cần total |
-| Test H2 pass nhưng PostgreSQL fail | Dialect/driver/pagination khác | Testcontainers với DB gần production |
-| Test query count pass nhưng dữ liệu sai | Fetch plan lọc thiếu child hoặc join duplicate | Assert content, counts, ordering và semantics |
-| Test phụ thuộc thứ tự chạy | Shared cache/global Statistics | Reset có cô lập hoặc context riêng |
-| SQL DEBUG làm test chậm | Logging IO/formatting overhead | Tắt SQL logs trong suite bình thường |
-| Bật bind TRACE để tìm N+1 | Nhầm query shape với parameter values | Dùng SQL DEBUG/statistics, synthetic data khi thật cần |
-| Nâng ngưỡng làm test pass | Che regression thay vì sửa | Điều tra slope/query pattern |
-| clear() không reset query cache | Hibernate Statistics khác cache regions | Reset/evict đúng loại cache, hoặc tắt trong test |
+| Test always reports 0 statements | Statistics disabled or wrong `SessionFactory` unwrapped | Check `generate_statistics`, unwrap EMF properly |
+| Query count includes seed INSERTs | Counters reset before seeding finished | Seed/commit first, reset afterward |
+| Test fails to catch N+1 | Fixture shares a single target entity | Create distinct customers/products |
+| Test passes first time, fails next | L2/query cache changes measurements | Separate cold/warm scenarios and evict/disable cache |
+| Statistics polluted | Tests run in parallel or other requests execute | Run sequentially or use scoped JDBC listener |
+| Missing trailing UPDATE at transaction end | Counters read before flush/commit | Measure after service proxy transaction or explicit flush |
+| `@Transactional` test masks boundary | Service joins outer test transaction | Omit outer transaction or use `TestTransaction` |
+| Low statement count yet slow query | Huge JOIN/result set | Measure rows, bytes, plans, and latency |
+| Batch count differs from statement count | `executeBatch` vs. batch entries differ | Define separate metrics |
+| Count query breaks budget | `Page` requires a count query | Budget data + count, consider `Slice` |
+| JSON endpoint emits many queries | Serializer touches lazy entities | Complete DTO, OSIV off |
+| Batch fetching still grows queries | Small batch size or different access pattern | Calculate batches and inspect SQL |
+| DTO projection still emits 2 queries | Page count query | Adjust budget, use `Slice` when total is unneeded |
+| H2 test passes yet PostgreSQL fails | Dialect/driver/pagination differences | Testcontainers with production-like DB |
+| Query-count test passes yet data wrong | Fetch plan misses children or duplicates joins | Assert content, counts, ordering, and semantics |
+| Test depends on execution order | Shared cache/global Statistics | Isolated resets or dedicated contexts |
+| SQL DEBUG slows tests down | Logging IO/formatting overhead | Disable SQL logs in normal suites |
+| Enabling bind TRACE to find N+1 | Confusing query shape with parameter values | Use SQL DEBUG/statistics; synthetic data if truly needed |
+| Raising threshold to make test pass | Masking regressions instead of fixing | Investigate slope/query pattern |
+| `clear()` does not reset query cache | Hibernate Statistics vs. cache regions | Reset/evict right cache type, or disable in tests |
 
-## 32. Bài tập thực hành
+## 32. Hands-On Exercises
 
-**Bài 1 — Đo baseline.** Bật Hibernate Statistics, seed 10 Orders và ghi prepareStatementCount, queryExecutionCount, entityLoadCount.
+**Exercise 1 — Measure baseline.** Enable Hibernate Statistics, seed 10 Orders, and record `prepareStatementCount`, `queryExecutionCount`, `entityLoadCount`.
 
-**Bài 2 — Tạo N+1 to-one.** Mỗi Order có một Customer khác nhau; map Customer.name sau khi load Orders. So count với 1, 10 và 100 Orders.
+**Exercise 2 — Trigger to-one N+1.** Give each Order a distinct Customer; map `Customer.name` after loading Orders. Compare counts for 1, 10, and 100 Orders.
 
-**Bài 3 — Sửa JOIN FETCH.** Thêm fetch join Customer, chạy lại cùng fixture và xác nhận query count không tăng tuyến tính.
+**Exercise 3 — Fix with JOIN FETCH.** Add fetch join Customer, re-run the same fixture, and confirm query count does not grow linearly.
 
-**Bài 4 — Tạo N+1 collection.** Duyệt order.getLines() cho mỗi Order. Quan sát collection fetches và statements.
+**Exercise 4 — Trigger collection N+1.** Iterate `order.getLines()` for each Order. Observe collection fetches and statements.
 
-**Bài 5 — Batch fetching.** Đặt batch size 16, đo 100 owners. Giải thích số query theo batch thay vì theo từng owner.
+**Exercise 5 — Batch fetching.** Set batch size 16, measure 100 owners. Explain query count scaling by batches rather than per owner.
 
-**Bài 6 — Association lồng nhau.** Tạo Order → Lines → Product với Product riêng từng line. Đo từng tầng fetch.
+**Exercise 6 — Nested associations.** Create Order → Lines → Product with distinct Products per line. Measure each fetch level.
 
-**Bài 7 — DTO projection.** Tạo Page<OrderSummaryDto> với customer name và line count; test query budget và total count.
+**Exercise 7 — DTO projection.** Create `Page<OrderSummaryDto>` with customer name and line count; test query budget and total count.
 
-**Bài 8 — Pagination collection.** Bật fail_on_pagination_over_collection_fetch, viết test query page có fetch join lines và xác nhận fail; sửa bằng page IDs.
+**Exercise 8 — Collection pagination.** Enable `fail_on_pagination_over_collection_fetch`, write a page query with fetch join lines and confirm it fails; fix with page IDs.
 
-**Bài 9 — Two-phase loading.** Tải IDs, headers và children; test thứ tự page, đầy đủ children và số statements.
+**Exercise 9 — Two-phase loading.** Load IDs, headers, and children; test page order, complete children, and statement counts.
 
-**Bài 10 — L1 cache.** Load Customer trong cùng EntityManager trước khi đo. Quan sát vì sao N+1 có thể bị che.
+**Exercise 10 — L1 cache.** Load Customer in the same EntityManager before measuring. Observe why N+1 can be masked.
 
-**Bài 11 — L2 cache.** Bật cache, chạy hai lần. Tách test cold cache và warm cache.
+**Exercise 11 — L2 cache.** Enable cache, run twice. Separate cold-cache and warm-cache tests.
 
-**Bài 12 — OSIV.** Tắt spring.jpa.open-in-view, gọi endpoint trả DTO. Xác nhận serializer không phát SQL sau service boundary.
+**Exercise 12 — OSIV.** Disable `spring.jpa.open-in-view`, call an endpoint returning DTOs. Confirm the serializer emits no SQL past the service boundary.
 
-**Bài 13 — Write operation.** Tạo Order có 10 lines, đo SELECT riêng với INSERT/batch entries.
+**Exercise 13 — Write operation.** Create an Order with 10 lines; measure SELECTs separately from INSERTs/batch entries.
 
-**Bài 14 — JDBC proxy.** Wrap DataSource bằng datasource-proxy, đếm SELECT/INSERT/UPDATE/DELETE theo một test operation.
+**Exercise 14 — JDBC proxy.** Wrap DataSource with `datasource-proxy`, count SELECT/INSERT/UPDATE/DELETE for a test operation.
 
-**Bài 15 — Parallel tests.** Chạy hai test cùng reset Statistics để quan sát contamination; sau đó tuần tự hóa suite hoặc dùng listener scoped.
+**Exercise 15 — Parallel tests.** Run two tests concurrently resetting Statistics to observe contamination; then serialize the suite or use scoped listeners.
 
-**Bài 16 — Testcontainers.** Chạy query-count test trên database cùng loại/version gần production và so với H2.
+**Exercise 16 — Testcontainers.** Run query-count tests against a database engine/version matching production and compare against H2.
 
-**Bài 17 — Regression.** Thêm customer.address.city vào DTO, xác nhận test query budget bắt fetch mới nếu mapper gây N+1.
+**Exercise 17 — Regression.** Add `customer.address.city` to the DTO, confirm the query-budget test catches the new fetch if the mapper causes N+1.
 
-**Bài 18 — Query budget.** Viết tài liệu budget cho list, detail, create, update, delete; nêu rõ metric và rationale từng ngưỡng.
+**Exercise 18 — Query budget.** Document budgets for list, detail, create, update, and delete; state the metric and rationale for each threshold.
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-Check Questions
 
-**1. Vì sao assert số DTO trả về không phát hiện N+1?**
+**1. Why does asserting DTO count fail to detect N+1?**
 
-Vì kết quả có thể đúng dù Hibernate phát nhiều truy vấn phụ khi mapper truy cập lazy associations.
+Because the output can be accurate even while Hibernate fires numerous secondary queries as the mapper touches lazy associations.
 
-**2. getPrepareStatementCount() có phải network round trips không?**
+**2. Is `getPrepareStatementCount()` equal to network round trips?**
 
-Không nhất thiết; đó là counter Hibernate cho prepared statements, cần phân biệt với JDBC executions và batch calls.
+Not necessarily; it is Hibernate's prepared statement counter, distinct from JDBC executions and batch calls.
 
-**3. Vì sao phải seed dữ liệu trước khi reset Statistics?**
+**3. Why seed data before resetting Statistics?**
 
-Để INSERT/SELECT của fixture không bị tính vào operation đang đo.
+So fixture INSERTs/SELECTs are not counted against the measured operation.
 
-**4. Vì sao fixture nên tạo distinct Customers/Products?**
+**4. Why should fixtures create distinct Customers/Products?**
 
-Để L1 cache không tái sử dụng cùng entity và che lazy loads theo từng parent.
+So the L1 cache does not reuse the same entity and mask per-parent lazy loads.
 
-**5. Vì sao test method không nên có outer @Transactional khi đo service transaction commit?**
+**5. Why should test methods omit outer `@Transactional` when measuring service transaction commits?**
 
-Service có thể tham gia transaction test và commit/flush thực tế xảy ra sau khi method trả về.
+The service can join the test transaction, causing actual commit/flush to occur after the method returns.
 
-**6. Hibernate Statistics có scope theo request không?**
+**6. Are Hibernate Statistics request-scoped?**
 
-Không mặc định; counters thường ở cấp SessionFactory nên có thể bị nhiễu bởi hoạt động khác.
+Not by default; counters are normally `SessionFactory`-wide and can be skewed by concurrent activity.
 
-**7. Khi nào nên dùng datasource-proxy?**
+**7. When should `datasource-proxy` be used?**
 
-Khi cần quan sát JDBC executions, phân loại DML/SELECT hoặc attribution theo thread/request tốt hơn.
+When better observation of JDBC executions, DML/SELECT categorization, or per-thread/request attribution is needed.
 
-**8. Batch fetching có làm query count luôn cố định không?**
+**8. Does batch fetching always keep query counts constant?**
 
-Không; count có thể tăng theo số batches, nhưng không tăng một query cho mỗi entity.
+No; counts can grow with batch count, yet avoid growing by one query per entity.
 
-**9. Một JOIN FETCH có thể vẫn chậm dù chỉ một statement không?**
+**9. Can a JOIN FETCH still be slow with just one statement?**
 
-Có; join nhiều collections có thể tạo Cartesian product và trả hàng nghìn rows lặp.
+Yes; joining multiple collections can produce a Cartesian product and return thousands of duplicate rows.
 
-**10. Vì sao test query count cần assert nội dung DTO?**
+**10. Why must query-count tests assert DTO contents?**
 
-Để tránh một fetch plan nhanh nhưng thiếu fields, thiếu child rows hoặc sai thứ tự.
+To prevent a fast fetch plan that omits fields, drops child rows, or breaks ordering.
 
-**11. Vì sao OSIV nên tắt trong một số integration tests?**
+**11. Why disable OSIV in certain integration tests?**
 
-Để phát hiện mapper/serializer đang phụ thuộc lazy access ngoài service transaction.
+To catch mappers/serializers depending on lazy access outside the service transaction.
 
-**12. Có nên bật bind TRACE để phát hiện N+1 không?**
+**12. Should bind TRACE be enabled to detect N+1?**
 
-Thường không; SQL shape và query counters đủ để phát hiện số truy vấn. Bind TRACE chỉ dùng với dữ liệu synthetic khi cần điều tra parameter binding.
+Usually no; SQL shapes and query counters suffice to expose query counts. Bind TRACE is only for synthetic data when investigating parameter binding.
 
-**13. Query count test có thay performance benchmark không?**
+**13. Do query-count tests replace performance benchmarks?**
 
-Không; benchmark còn đo latency, throughput, rows, memory, locks và database plan.
+No; benchmarks also measure latency, throughput, rows, memory, locks, and database plans.
 
-**14. Vì sao Page DTO có thể phát hai SELECT dù không có N+1?**
+**14. Why can a DTO `Page` emit two SELECTs without N+1?**
 
-Spring Data có thể chạy data query và count query để tính total elements.
+Spring Data may execute both a data query and a count query to calculate total elements.
 
-**15. Vì sao Statistics.clear() nguy hiểm trong test chạy song song?**
+**15. Why is `Statistics.clear()` dangerous in parallel tests?**
 
-Nó reset counters chung của SessionFactory, ảnh hưởng số đo test khác.
+It resets `SessionFactory`-wide shared counters, skewing sibling test measurements.
 
-## 34. Ghi nhớ
+## 34. Key Takeaways
 
-- **Kiểm thử N+1 theo từng use case** bằng query budget, không chỉ assert kết quả trả về.
-- Phân biệt Hibernate query executions, prepared statements, JDBC executions, batch executions và rows returned.
-- Hibernate Statistics là cách nhanh để đo ORM counters; datasource-proxy/JDBC instrumentation hữu ích khi cần đếm executions và phân loại SQL.
-- Seed và commit fixture trước, reset counters sau, gọi service qua Spring proxy rồi đọc counters đúng boundary.
-- Tạo fixture 1/10/100 records với association targets riêng để làm lộ lazy N+1; test shared targets và cache riêng.
-- Test to-one, to-many, nested associations, pagination, DTO projection và serialization.
-- Batch fetching có thể làm query count tăng theo số batch; kiểm tra complexity thay vì ép mọi test bằng một con số.
-- Collection fetch join có thể giảm statements nhưng tạo Cartesian product hoặc phân trang trong memory; đo cả rows và tính đúng đắn.
-- Không để L1/L2/query cache, outer test transaction hoặc parallel tests che hay làm nhiễu kết quả.
-- Với write operations, đo SELECT riêng với INSERT/UPDATE/DELETE và batch entries; flush/commit có thể phát SQL cuối cùng.
-- Dùng upper bounds và growth assertions có rationale, đồng thời luôn kiểm tra dữ liệu, ordering, authorization và count query.
-- Query-count tests là regression guard; performance tests và database execution plans vẫn cần cho các use cases quan trọng.
+- **Test N+1 per use case** using query budgets, not merely output assertions.
+- Distinguish Hibernate query executions, prepared statements, JDBC executions, batch executions, and rows returned.
+- Hibernate Statistics offers a quick way to measure ORM counters; `datasource-proxy`/JDBC instrumentation helps count executions and classify SQL.
+- Seed and commit fixtures first, reset counters afterward, call services through Spring proxies, and capture counters at the right boundary.
+- Build 1/10/100-record fixtures with distinct association targets to expose lazy N+1; test shared targets and caches separately.
+- Test to-one, to-many, nested associations, pagination, DTO projections, and serialization.
+- Batch fetching scales query counts by batches; assert complexity rather than forcing every test to a single magic number.
+- Collection fetch joins reduce statement counts yet risk Cartesian products or in-memory pagination; verify row counts and correctness too.
+- Never let L1/L2/query caches, outer test transactions, or parallel tests hide or pollute results.
+- For write operations, measure SELECTs separately from INSERT/UPDATE/DELETE and batch entries; flush/commit may emit trailing SQL.
+- Use reasoned upper bounds and growth assertions, while always verifying data, ordering, authorization, and count queries.
+- Query-count tests serve as regression guards; performance tests and database execution plans remain necessary for critical use cases.
 
-### Tài liệu tham khảo
+### References
 
 - [Hibernate ORM 6.6 User Guide — Statistics](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#statistics)
 - [Hibernate ORM 6.6 JavaDoc — Statistics](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/stat/Statistics.html)
@@ -1453,4 +1453,3 @@ Nó reset counters chung của SessionFactory, ảnh hưởng số đo test khá
 - [Spring Data JPA Reference — Query Methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html)
 - [datasource-proxy documentation](https://github.com/jdbc-observations/datasource-proxy)
 - [Testcontainers for Java](https://java.testcontainers.org/)
-

@@ -1,23 +1,23 @@
-# 303 See Other để điều hướng tới kết quả khi phù hợp
+# 303 See Other to Direct Clients to Results When Appropriate
 
-## 1. Bài toán: công việc chạy nền hoàn thành thì client lấy kết quả ở đâu?
+## 1. The Problem: Once Background Work Finishes, Where Does the Client Fetch the Result?
 
-Một REST API cho phép người dùng xuất báo cáo doanh thu. Việc tổng hợp nhiều triệu bản ghi có thể mất hàng chục giây hoặc vài phút; giữ kết nối POST chờ tới khi báo cáo xong dễ gây timeout ở client, gateway và load balancer. Cách thiết kế thông thường là **nhận yêu cầu, tạo một công việc nền (job), rồi cho client theo dõi tiến độ**.
+A REST API lets users export revenue reports. Aggregating millions of records can take tens of seconds or several minutes; keeping a POST connection open until the report finishes easily causes timeouts across clients, gateways, and load balancers. The usual design is to **accept the request, create a background job, and let the client monitor progress**.
 
-Khi job chạy xong, có hai tài nguyên khác nhau:
+Once the job finishes, there are two distinct resources:
 
-- **Job resource**, ví dụ **/jobs/job-71**, mô tả tiến độ và kết quả xử lý: QUEUED, RUNNING, SUCCEEDED hoặc FAILED.
-- **Result resource**, ví dụ **/reports/report-92**, chứa báo cáo cuối cùng có thể tải hoặc xem.
+- **Job resource**, e.g., **/jobs/job-71**, describing progress and processing outcome: QUEUED, RUNNING, SUCCEEDED, or FAILED.
+- **Result resource**, e.g., **/reports/report-92**, holding the final report ready for download or viewing.
 
-Một câu hỏi quan trọng là: khi client GET job đã thành công, API nên trả JSON chứa URL hay **chỉ dẫn client chuyển sang GET kết quả**? Mã **303 See Other** là một lựa chọn phù hợp khi server muốn nói: *thông tin cần lấy tiếp nằm ở một tài nguyên khác; hãy truy xuất URI trong Location*.
+An important question arises: when the client GETs a succeeded job, should the API return JSON containing a URL or **direct the client to switch to GETting the result**? Status **303 See Other** is an appropriate option when the server wants to say: *the next information to fetch resides at another resource; retrieve the URI in Location*.
 
-Bài thuộc chương **Xử lý bất đồng bộ** của module **INTEGRATION_API_REST**, đặt trong bối cảnh thiết kế REST API với resource, URI, phương thức, mã trạng thái HTTP, hợp đồng dữ liệu, idempotency, OpenAPI, bảo mật và kiểm thử Java/Spring.
+This lesson belongs to the **Asynchronous Processing** chapter of the `INTEGRATION_API_REST` module, set in the context of REST API design covering resources, URIs, methods, HTTP status codes, data contracts, idempotency, OpenAPI, security, and Java/Spring testing.
 
-**Mục tiêu:** hiểu chính xác 303, chọn đúng thời điểm chuyển hướng, xây hợp đồng 202 → job monitor → 303 → result, xử lý các trạng thái lỗi và thiết kế bảo mật/kiểm thử thực tế. Trọng tâm là **điều hướng tới kết quả của một công việc đã hoàn tất**, không phải khảo sát mọi mô hình queue hay mọi mã chuyển hướng.
+**Objective:** understand 303 accurately, choose the right moment to redirect, build the 202 → job monitor → 303 → result contract, handle error states, and design practical security and tests. The focus is **directing clients to the result of a completed job**, not surveying every queue model or every redirect code.
 
-## 2. Ngữ nghĩa HTTP của 303 See Other
+## 2. HTTP Semantics of 303 See Other
 
-Theo **RFC 9110 (HTTP Semantics)**, **303 See Other** là phản hồi chuyển hướng cho biết server đang chỉ đến một tài nguyên khác qua header **Location**. User agent có thể thực hiện **request truy xuất** tại URI đó, thông thường là **GET** (hoặc HEAD nếu thích hợp), để lấy phản hồi gián tiếp liên quan đến request ban đầu.
+According to **RFC 9110 (HTTP Semantics)**, **303 See Other** is a redirect response indicating that the server is pointing to another resource via the **Location** header. The user agent may perform a **retrieval request** at that URI—typically **GET** (or HEAD if appropriate)—to obtain an indirect response related to the original request.
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -25,31 +25,31 @@ Location: /reports/report-92
 Cache-Control: no-store
 ~~~
 
-Ba ý cần phân biệt:
+Three points to distinguish:
 
-1. **303 không chứa chính kết quả**. Nó chỉ ra nơi kết quả có thể được truy xuất; client cần một request tới Location.
-2. **303 không bảo toàn POST để gửi lại đến đích**. Sau POST, user agent theo 303 thông thường chuyển sang GET/HEAD, không phát lại body POST ở URI mới.
-3. **303 không mặc nhiên tuyên bố một resource vừa được tạo**. Nó nói về *nơi lấy một phản hồi gián tiếp*. Nếu tài nguyên mới đã được tạo trực tiếp, **201 Created + Location** có ngữ nghĩa riêng và thường rõ ràng hơn.
+1. **303 does not contain the result itself**. It indicates where the result can be retrieved; the client must make a request to Location.
+2. **303 does not preserve POST to resend to the target**. After a POST, a user agent following 303 normally switches to GET/HEAD rather than replaying the POST body at the new URI.
+3. **303 does not implicitly declare that a resource was just created**. It states *where to fetch an indirect response*. If a new resource was created directly, **201 Created + Location** has its own semantics and is usually clearer.
 
-URI của Location có thể là URI tương đối; trong ví dụ **/reports/report-92** được phân giải theo URI của request phát sinh phản hồi. Khi công bố absolute URL, server phải dùng origin công khai đã được tin cậy, không ghép từ Host do client tùy ý điều khiển.
+The Location URI can be relative; in the example **/reports/report-92** resolves against the URI of the request that produced the response. When emitting an absolute URL, the server must use a trusted public origin rather than assembling it from an arbitrary client-controlled Host header.
 
-### 2.1. So với những mã gần kề
+### 2.1. Compared with Neighboring Status Codes
 
-| Mã | Nghĩa chính trong luồng này | Khi phù hợp |
+| Code | Primary meaning in this flow | When appropriate |
 | --- | --- | --- |
-| **200 OK** | Truy xuất job hoặc result thành công, có thể kèm representation. | GET job còn RUNNING; GET báo cáo cuối. |
-| **201 Created** | Request đã tạo resource mới. | POST tạo ngay một resource, cần công bố URI mới. |
-| **202 Accepted** | Request đã được chấp nhận nhưng **chưa hoàn tất**; kết quả cuối chưa được bảo đảm. | POST bắt đầu công việc dài chạy nền. |
-| **303 See Other** | Có tài nguyên khác nên truy xuất để lấy phản hồi gián tiếp. | GET job đã SUCCEEDED chuyển sang GET báo cáo cuối. |
-| **302 Found** | Redirect tạm với lịch sử hành vi đổi method không đồng nhất. | Không rõ ràng bằng 303 nếu chủ đích là POST → GET. |
-| **307 Temporary Redirect** | Redirect tạm **giữ nguyên phương thức**. | Không phù hợp để chuyển POST tạo job thành GET báo cáo. |
-| **308 Permanent Redirect** | Redirect lâu dài **giữ nguyên phương thức**. | Không phù hợp cho chuyển tiếp trạng thái job động. |
+| **200 OK** | Job or result retrieved successfully, optionally with representation. | GET job still RUNNING; GET final report. |
+| **201 Created** | Request created a new resource. | POST creates a resource immediately and needs to announce the new URI. |
+| **202 Accepted** | Request accepted but **not yet complete**; final outcome not yet guaranteed. | POST starts long-running background work. |
+| **303 See Other** | Another resource should be retrieved for the indirect response. | GET on a SUCCEEDED job redirects to GET the final report. |
+| **302 Found** | Temporary redirect with historically inconsistent method-changing behavior. | Less clear than 303 when the intent is POST → GET. |
+| **307 Temporary Redirect** | Temporary redirect **preserving the method**. | Unsuitable for turning job-creation POST into report GET. |
+| **308 Permanent Redirect** | Permanent redirect **preserving the method**. | Unsuitable for dynamic job state transitions. |
 
-**Không coi 202 và 303 là hai cách viết tương đương của “đang xử lý”**: 202 có thể đi cùng một tài nguyên theo dõi; 303 nên trỏ tới đích có ý nghĩa để client truy xuất ở giai đoạn đó. Đối với job còn QUEUED/RUNNING, redirect 303 tới báo cáo chưa tồn tại chỉ khiến client gặp 404 hoặc vòng lặp.
+**Do not treat 202 and 303 as equivalent ways to say “processing”**: 202 can accompany a monitoring resource; 303 should point to a target meaningful for the client to retrieve at that stage. For jobs still QUEUED/RUNNING, returning 303 to a report that does not yet exist only sends the client into a 404 or a loop.
 
-## 3. Hợp đồng end-to-end: POST → 202 → GET job → 303 → GET result
+## 3. End-to-End Contract: POST → 202 → GET job → 303 → GET result
 
-### 3.1. Tạo công việc
+### 3.1. Creating the Job
 
 ~~~http
 POST /exports HTTP/1.1
@@ -61,7 +61,7 @@ Content-Type: application/json
 {"format":"csv","period":"2026-10"}
 ~~~
 
-Server lưu nhận yêu cầu và tạo job có thể theo dõi:
+The server persists the accepted request and creates a trackable job:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -77,11 +77,11 @@ Cache-Control: no-store
 }
 ~~~
 
-**202 không hứa job sẽ thành công.** Trong hợp đồng ví dụ, **Location** của phản hồi 202 chỉ tới **job monitor**, không phải báo cáo cuối; đây là quy ước ứng dụng cần được mô tả rõ. Header Location ở 202 **không tự buộc user agent redirect** như phản hồi 303. Client chủ động đọc monitorUrl hoặc Location theo hợp đồng.
+**202 does not promise the job will succeed.** In this example contract, **Location** on the 202 response points to the **job monitor**, not the final report; this is an application convention that must be documented clearly. A Location header on 202 **does not compel user agents to redirect automatically** the way 303 does. Clients explicitly read monitorUrl or Location per the contract.
 
-**pollAfterSeconds** là trường riêng của API để gợi ý khoảng polling, không phải thành viên chuẩn của HTTP. Có hệ thống dùng **Retry-After** cho hướng dẫn polling; nếu sử dụng trên 202/200, phải nói rõ đó là quy ước API, không nên giả định mọi HTTP client tự hiểu và thực thi.
+**pollAfterSeconds** is a custom API field suggesting a polling interval, not a standard HTTP element. Some systems use **Retry-After** for polling hints; if used on 202/200, state clearly that it is an API convention and do not assume every HTTP client understands and executes it automatically.
 
-### 3.2. Job còn chạy
+### 3.2. Job Still Running
 
 ~~~http
 GET /jobs/job-71 HTTP/1.1
@@ -99,11 +99,11 @@ Cache-Control: no-store
 }
 ~~~
 
-**200** có nghĩa GET tài nguyên job thành công, **không có nghĩa báo cáo nghiệp vụ hoàn thành**. Client theo dõi trường state, không coi mọi HTTP 2xx là trạng thái SUCCEEDED.
+**200** means GETting the job resource succeeded, **not that the business report finished**. Clients inspect the state field rather than treating every HTTP 2xx as SUCCEEDED.
 
-### 3.3. Job đã thành công
+### 3.3. Job Succeeded
 
-Ở lần GET sau, server thấy job **SUCCEEDED**, kết quả đã sẵn sàng và có URI được phép truy xuất:
+On a subsequent GET, the server sees the job is **SUCCEEDED**, the result is ready, and an authorized URI exists:
 
 ~~~http
 GET /jobs/job-71 HTTP/1.1
@@ -114,7 +114,7 @@ Location: /reports/report-92
 Cache-Control: no-store
 ~~~
 
-Client theo Location bằng GET:
+The client follows Location via GET:
 
 ~~~http
 GET /reports/report-92 HTTP/1.1
@@ -129,9 +129,9 @@ date,total
 2026-10-01,1200
 ~~~
 
-Ví dụ trên minh họa luồng, không phải một bản ghi kết nối HTTP nguyên khối. **Status 303 nằm trên response GET job**, còn **200 nằm trên GET result**. Đối với file lớn, endpoint result có thể hỗ trợ Range/206 theo hợp đồng tải file; **303 không thay thế** cơ chế đó.
+The snippet illustrates the flow, not a single monolithic HTTP connection trace. **Status 303 belongs on the GET job response**, while **200 belongs on GET result**. For large files, the result endpoint can support Range/206 per file-download contracts; **303 does not replace** those mechanisms.
 
-### 3.4. Sơ đồ sequence
+### 3.4. Sequence Diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -140,40 +140,40 @@ sequenceDiagram
     participant Q as Job Store / Queue
     participant W as Worker
     C->>API: POST /exports + Idempotency-Key
-    API->>Q: Ghi job bền vững
+    API->>Q: Persist job durably
     API-->>C: 202 Location /jobs/71
-    Q->>W: Phân phối công việc
+    Q->>W: Dispatch work
     C->>API: GET /jobs/71
     API-->>C: 200 state RUNNING
-    W->>Q: Lưu result và đánh dấu SUCCEEDED
+    W->>Q: Store result and mark SUCCEEDED
     C->>API: GET /jobs/71
     API-->>C: 303 Location /reports/92
     C->>API: GET /reports/92
     API-->>C: 200 CSV / JSON
 ~~~
 
-**Điều kiện bắt buộc trước 303:** kết quả phải thực sự đọc được, đã commit metadata/đường dẫn cần thiết, và client có thể được phân quyền để lấy result. Nếu đánh dấu SUCCEEDED trước khi file hoặc bản ghi result sẵn sàng, client có thể bị redirect tới 404, tạo race condition ở ranh giới hoàn tất.
+**Precondition before 303:** the result must actually be readable, required metadata/paths must be committed, and the client must be eligible for authorization to fetch the result. Marking SUCCEEDED before the file or result record is ready can redirect clients to a 404, creating a completion-boundary race condition.
 
-## 4. Không phải lúc nào hoàn tất job cũng nên trả 303
+## 4. Not Every Completed Job Should Return 303
 
-Có nhiều thiết kế hợp lệ. **303 là một lựa chọn**, không phải quy định bắt buộc cho mọi API bất đồng bộ.
+Multiple valid designs exist. **303 is an option**, not a mandatory rule for all asynchronous APIs.
 
-| Tình huống | Lựa chọn hợp lý | Đánh đổi |
+| Scenario | Reasonable choice | Trade-off |
 | --- | --- | --- |
-| Job SUCCEEDED và có result resource riêng, truy cập bằng GET. | **303 + Location** khi GET monitor. | Client nhận luôn result nếu HTTP library theo redirect; trạng thái job có thể bị che. |
-| Client cần biết chi tiết job, thời gian chạy, log, lỗi, tiến độ sau khi xong. | **200 OK** với state SUCCEEDED và trường **resultUrl**. | Client phải tự gọi GET result, nhưng luôn nhìn thấy metadata job. |
-| Job hoàn thành ngay trong POST và tạo resource mới. | **201 Created + Location** theo semantics tạo tài nguyên. | Không cần mô hình monitor nếu không có việc nền. |
-| POST là một thao tác cần chuyển sang trang GET xác nhận hoặc kết quả đã có. | **303 ngay sau POST** khi URI đích đã có ý nghĩa truy xuất. | Phù hợp mô hình POST/Redirect/GET, nhưng không có trạng thái queue để theo dõi. |
-| Job FAILED hoặc CANCELLED. | **200** khi GET monitor với trạng thái FAILED/CANCELLED; lỗi nghiệp vụ nằm trong body theo hợp đồng. | Không redirect tới result thành công không tồn tại. |
-| Result hết hạn hoặc đã bị thu hồi. | **404/410/403** theo chính sách vòng đời/quyền, hoặc giữ job metadata và thông báo result không còn. | Không phát 303 trỏ tới resource biết chắc không truy xuất được. |
+| Job SUCCEEDED with a dedicated result resource fetched via GET. | **303 + Location** on GET monitor. | Clients immediately receive the result if the HTTP library follows redirects; job status metadata can be hidden. |
+| Clients need job details, duration, logs, errors, or progress after completion. | **200 OK** with state SUCCEEDED and a **resultUrl** field. | Clients must explicitly call GET result, yet always retain access to job metadata. |
+| Job completes synchronously inside POST and creates a new resource. | **201 Created + Location** per resource-creation semantics. | No monitor pattern needed if no background work exists. |
+| POST is an action needing transition to an existing confirmation/result GET page. | **303 immediately after POST** when the target URI is already meaningful to fetch. | Fits POST/Redirect/GET, with no queued state to track. |
+| Job FAILED or CANCELLED. | **200** on GET monitor with state FAILED/CANCELLED; business error in body per contract. | Avoids redirecting to a nonexistent success result. |
+| Result expired or revoked. | **404/410/403** per lifecycle/permission policy, or keep job metadata showing result is gone. | Never emit 303 pointing to a resource known to be inaccessible. |
 
-### 4.1. 303 ngay sau POST
+### 4.1. 303 Immediately After POST
 
-**POST/Redirect/GET** là một trường hợp khác: server xử lý POST rồi trả **303 + Location** tới trang kết quả/xác nhận đã có để client GET, tránh gửi lại form khi tải lại trang. Nếu POST tạo resource mới trực tiếp, **201** thường rõ hơn; nếu mới nhận job chưa chạy, dùng **202**. Không chọn 303 chỉ vì request là POST.
+**POST/Redirect/GET** is a different case: the server processes POST and returns **303 + Location** to an already-available confirmation/result page for the client to GET, preventing form resubmission on page reload. If POST creates a new resource directly, **201** is usually clearer; if it only accepts a pending job, use **202**. Do not pick 303 merely because the request method is POST.
 
-### 4.2. Khi muốn giữ client ở monitor resource
+### 4.2. When You Want to Keep Clients on the Monitor Resource
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -182,9 +182,9 @@ Content-Type: application/json
 {"id":"job-71","state":"SUCCEEDED","resultUrl":"/reports/report-92"}
 ~~~
 
-Thiết kế này phù hợp dashboard cần lịch sử, thời lượng hoặc checksum. Nếu hỗ trợ cả 200 và 303, phải có hợp đồng hoặc negotiation rõ ràng để SDK không bất ngờ nhận loại phản hồi khác.
+This design suits dashboards needing history, duration, or checksums. If both 200 and 303 are supported, provide an explicit contract or negotiation so SDKs are not surprised by a different response shape.
 
-## 5. Máy trạng thái job và tính nhất quán
+## 5. Job State Machine and Consistency
 
 ~~~mermaid
 stateDiagram-v2
@@ -199,20 +199,20 @@ stateDiagram-v2
     CANCELLED --> [*]
 ~~~
 
-Đây là máy trạng thái minh họa. Dự án có thể có **RETRYING**, **CANCEL_REQUESTED**, **EXPIRED** hoặc trạng thái khác, nhưng cần quy tắc chuyển trạng thái hợp lệ, không lặp/nhảy tùy tiện.
+This is an illustrative state machine. Projects may add **RETRYING**, **CANCEL_REQUESTED**, **EXPIRED**, or other states, provided valid transition rules prevent arbitrary loops or jumps.
 
-### 5.1. Những bất biến quan trọng
+### 5.1. Key Invariants
 
-1. **202** chỉ phát khi đã ghi nhận job đủ bền vững; tránh chỉ lưu vào RAM rồi mất job khi process chết.
-2. **SUCCEEDED/303** chỉ được công bố sau khi result đã publish và sẵn sàng GET cho người có quyền.
-3. Worker có thể nhận job trùng; cần lease, unique constraint hoặc idempotent consumer để tránh tạo tác dụng phụ trùng.
-4. **FAILED** được đọc qua monitor, không chuyển hướng giả; TTL của job/result phải có hợp đồng hết hạn.
+1. **202** is emitted only after durably persisting the job; avoid storing solely in RAM and losing jobs on process crash.
+2. **SUCCEEDED/303** is announced only after the result is published and ready for GET by authorized users.
+3. Workers can receive duplicate job deliveries; use leases, unique constraints, or idempotent consumers to avoid duplicate side effects.
+4. **FAILED** is read via the monitor without fake redirects; job/result TTLs must have explicit expiration contracts.
 
-### 5.2. Lỗi sau khi đã trả 202
+### 5.2. Errors After Returning 202
 
-Khi POST đã kết thúc bằng **202**, worker thất bại về sau không thể thay response đó thành 500. Client biết lỗi qua monitor hoặc callback/webhook đã thỏa thuận.
+Once POST has ended with **202**, a later worker failure cannot turn that response into 500. Clients learn of errors via the monitor or an agreed callback/webhook.
 
-Ví dụ GET job thất bại:
+Example GET on a failed job:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -221,49 +221,49 @@ Content-Type: application/json
 {
   "id": "job-71",
   "state": "FAILED",
-  "error": {"code":"SOURCE_UNAVAILABLE","message":"Không thể đọc nguồn báo cáo."}
+  "error": {"code":"SOURCE_UNAVAILABLE","message":"Unable to read report source."}
 }
 ~~~
 
-**200** là trạng thái GET job thành công; **FAILED** là kết quả nghiệp vụ. Nếu backend monitor hỏng, 5xx mô tả lỗi của chính GET, không phải trạng thái của job.
+**200** is the status of a successful GET job request; **FAILED** is the business outcome. If the monitor backend itself fails, 5xx describes the failure of that GET, not the job's state.
 
-### 5.3. Chống chuyển trạng thái sai thứ tự
+### 5.3. Preventing Out-of-Order State Transitions
 
-Đánh dấu SUCCEEDED bằng ghi có điều kiện, chẳng hạn **UPDATE ... WHERE id = :job_id AND state = 'RUNNING'**, kèm result ID đã xác minh hợp lệ. Nếu dùng object storage khác giao dịch với database, cần bước kiểm chứng kết quả trước khi publish trạng thái và xử lý worker retry/cancellation.
+Mark SUCCEEDED using a conditional write, such as **UPDATE ... WHERE id = :job_id AND state = 'RUNNING'**, along with a verified valid result ID. When object storage does not share a transaction with the database, verify the result before publishing state and handle worker retries/cancellations carefully.
 
-## 6. Client thực sự thấy gì khi theo 303?
+## 6. What Does the Client Actually See When Following 303?
 
-Nhiều HTTP client tự động theo redirect. Khi client thực hiện GET **/jobs/job-71**, thư viện có thể tự gọi tiếp GET **/reports/report-92** và trả cho ứng dụng **200 CSV**, khiến code phía trên **không nhìn thấy response trung gian 303**.
+Many HTTP clients follow redirects automatically. When calling GET **/jobs/job-71**, the library may automatically call GET **/reports/report-92** and hand the application **200 CSV**, causing upper-layer code to **never see the intermediate 303 response**.
 
-Điều đó có thể là trải nghiệm mong muốn cho một nút “tải báo cáo”, nhưng không phù hợp nếu màn hình cần hiển thị **state job**, kiểm tra audit hay nhận biết chính xác lúc nào redirect xảy ra.
+That can be desirable for a “download report” button, yet unsuitable if a screen needs to display **job state**, record audit trails, or observe exactly when the redirect occurred.
 
-### 6.1. Hai chế độ client
+### 6.1. Two Client Modes
 
-Nếu **tự follow**, ứng dụng thường nhận response cuối từ GET result; nếu **tắt redirect**, ứng dụng nhận 303/Location và tự quyết định lúc nào gọi tiếp. Cần chọn một chế độ rõ ràng cho SDK.
+With **auto-follow enabled**, the app usually receives the final response from GET result; with **redirects disabled**, the app receives 303/Location and decides when to call next. Choose an explicit mode for your SDK.
 
-Ví dụ curl:
+curl example:
 
 ~~~bash
-# Xem nguyên phản hồi monitor, bao gồm 303/Location nếu có.
+# Inspect the raw monitor response, including 303/Location if present.
 curl -i \
   -H 'Authorization: Bearer <access-token>' \
   'https://api.example.com/jobs/job-71'
 
-# Theo redirect của GET để tải tài nguyên kết quả.
+# Follow GET redirect to download the result resource.
 curl -i -L \
   -H 'Authorization: Bearer <access-token>' \
   'https://api.example.com/jobs/job-71'
 ~~~
 
-**Lưu ý:** lệnh trên chỉ minh họa trên origin được tin cậy. Tránh kết hợp ép **-X POST** với **-L** khi muốn kiểm thử hành vi POST → 303 → GET, vì việc ép phương thức trong curl có thể làm lệch kỳ vọng redirect. Tài liệu SDK nên nói rõ mặc định thư viện có theo redirect hay không và cách truy cập status/header trung gian.
+**Note:** these commands illustrate trusted-origin usage only. Avoid forcing **-X POST** together with **-L** when testing POST → 303 → GET behavior, as forcing the method in curl can skew redirect expectations. SDK documentation should specify whether redirects are followed by default and how to inspect intermediate statuses/headers.
 
-### 6.2. Phản hồi cuối có thể không phải JSON
+### 6.2. The Final Response Might Not Be JSON
 
-Nếu SDK chỉ parse Job JSON nhưng thư viện tự theo 303 tới **text/csv**, parse sẽ lỗi. Kiểm tra **Content-Type**, URL/redirect history khi cần và xử lý trường hợp GET result trả 403/404/410. Trong browser, **fetch** thường tự theo redirect; việc quan sát Location trung gian, nhất là cross-origin, bị giới hạn bởi chính sách bảo mật.
+If an SDK blindly parses Job JSON while the HTTP library auto-follows 303 to **text/csv**, parsing breaks. Check **Content-Type**, inspect URL/redirect history where needed, and handle 403/404/410 from GET result. In browsers, **fetch** typically follows redirects automatically; observing intermediate Location headers—especially cross-origin—is restricted by security policies.
 
-## 7. Java/Spring MVC: ví dụ controller
+## 7. Java/Spring MVC: Controller Example
 
-Ví dụ Spring Boot 3 minh họa hai endpoint **POST /exports** và **GET /jobs/{id}**. Service và worker queue được giả định đã triển khai; điểm chính là chọn status, Location và bảo mật.
+Spring Boot 3 example illustrating **POST /exports** and **GET /jobs/{id}**. Service and worker queues are assumed implemented; the focus is status selection, Location, and security.
 
 ~~~java
 import java.net.URI;
@@ -323,7 +323,7 @@ class ExportController {
                 principal.getName(), id);
 
         if (job.state() == JobState.SUCCEEDED) {
-            // Chỉ dùng ID kết quả đã được xác nhận ở server.
+            // Use only a server-verified result ID.
             URI result = URI.create("/reports/" + job.resultId());
             return ResponseEntity.status(HttpStatus.SEE_OTHER)
                     .location(result)
@@ -344,18 +344,18 @@ class ExportController {
 }
 ~~~
 
-**Giải thích giới hạn mẫu code:**
+**Explaining the code sample's limits:**
 
-- **ExportJobService.submit** phải xác thực format/period, phạm vi người dùng, idempotency key và ghi job bền vững trước khi controller trả 202.
-- **findAuthorized** phải kiểm tra chủ sở hữu/tenant của job. Kết quả ở **GET /reports/{id}** phải kiểm tra quyền **lần nữa**, không chỉ dựa vào việc client đến từ redirect.
-- Code giả định **resultId != null khi SUCCEEDED**; phải bảo đảm bất biến ở service/database trước khi phát 303.
-- Không lấy đường dẫn Location từ JSON yêu cầu hoặc thông tin do worker ngoài tin cậy trả về mà chưa kiểm tra. Dựng URI theo route nội bộ được phép giúp tránh open redirect.
-- **Principal.getName()** là minh họa định danh actor; hệ thống thật có thể dùng account/tenant/scope từ security principal và quy tắc ủy quyền riêng.
-- Đoạn code chưa cài đặt validator, queue, storage, auth filter hay Problem Details; không xem nó là hệ thống production hoàn chỉnh.
+- **ExportJobService.submit** must validate format/period, user scope, idempotency key, and durably persist the job before the controller returns 202.
+- **findAuthorized** must enforce job owner/tenant checks. The target at **GET /reports/{id}** must verify authorization **again**, rather than trusting that the client arrived via redirect.
+- The code assumes **resultId != null when SUCCEEDED**; enforce this invariant in the service/database prior to emitting 303.
+- Never build Location paths from request JSON or untrusted external worker outputs without validation. Constructing URIs from allowed internal routes prevents open redirects.
+- **Principal.getName()** illustrates an actor identifier; real systems can derive account/tenant/scopes from the security principal and custom authorization rules.
+- The snippet omits validators, queues, storage, auth filters, and Problem Details; do not treat it as a complete production system.
 
-### 7.1. Tầng worker phải commit theo thứ tự
+### 7.1. The Worker Layer Must Commit in Order
 
-Một service có thể làm:
+A service can follow:
 
 ~~~text
 POST handler:
@@ -373,25 +373,25 @@ Worker:
   acknowledge work; retries must not create duplicate effects
 ~~~
 
-Nếu kết quả được lưu ở object storage không cùng transaction với database, phải thiết kế bước publish và xử lý orphan file khi có lỗi. **303 chỉ được phát sau bước publish đáng tin cậy**, không dựa vào việc worker “gần xong”.
+If results live in object storage outside the database transaction, design an explicit publish step and orphan-file cleanup on failure. **303 must only be emitted after reliable publication**, never because the worker is “almost done.”
 
-## 8. Bảo mật: redirect không cấp quyền
+## 8. Security: Redirects Do Not Grant Permission
 
-### 8.1. Chặn truy cập job và result khác tenant
+### 8.1. Blocking Cross-Tenant Access to Jobs and Results
 
-Biết URI **/jobs/job-71** hoặc **/reports/report-92** không có nghĩa được xem dữ liệu. Server phải:
+Knowing **/jobs/job-71** or **/reports/report-92** does not grant access to the data. The server must:
 
-1. Xác thực từng request.
-2. Phân quyền theo actor/tenant/scope khi GET monitor.
-3. Phân quyền độc lập khi GET result, kể cả khi request vừa theo 303.
-4. Không đưa ID, đường dẫn, metadata hoặc tình trạng tài nguyên của tenant khác vào response lỗi.
-5. Dùng 403 hoặc 404 theo chính sách che sự tồn tại, nhất quán giữa monitor và result.
+1. Authenticate every request.
+2. Authorize by actor/tenant/scope on GET monitor.
+3. Authorize independently on GET result, even when the request just followed a 303.
+4. Never leak IDs, paths, metadata, or resource states of another tenant in error responses.
+5. Apply 403 or 404 consistently across both monitor and result per existence-hiding policy.
 
-UUID khó đoán không thay thế authorization. Nếu result là file chứa dữ liệu khách hàng, nên giới hạn thời gian tồn tại, chính sách cache, audit và quyền tải xuống.
+Unguessable UUIDs do not replace authorization. If the result file contains customer data, restrict lifetime, cache policy, auditing, and download permissions.
 
-### 8.2. Open redirect và chuyển token sang host khác
+### 8.2. Open Redirects and Token Forwarding to Other Hosts
 
-Không làm như sau:
+Do not do this:
 
 ~~~http
 GET /jobs/job-71?returnTo=https://attacker.example/collect
@@ -400,24 +400,24 @@ HTTP/1.1 303 See Other
 Location: https://attacker.example/collect
 ~~~
 
-Nếu server copy nguyên **returnTo** từ client vào Location, API có thể trở thành **open redirect**. Nếu HTTP client tự động theo Location, nguy cơ phát sinh truy cập sang host không tin cậy hoặc lộ dữ liệu qua URL/referrer. Với backend HTTP client, theo redirect tới IP nội bộ có thể tạo **SSRF**.
+If the server copies **returnTo** verbatim from the client into Location, the API becomes an **open redirect**. If HTTP clients follow Location automatically, they risk hitting untrusted hosts or leaking data via URLs/Referer. For backend HTTP clients, following redirects to internal IPs can cause **SSRF**.
 
-Đề xuất:
+Recommendations:
 
-- Ưu tiên **relative Location cùng origin** cho result do API quản lý.
-- Nếu bắt buộc cross-origin, dùng allowlist scheme/host và cấu hình redirect trong SDK; đừng tự động chuyển bearer token sang host khác.
-- Nếu dùng pre-signed download URL, coi nó là **credential có hạn sử dụng**: TTL ngắn, scope chỉ một object và tránh log/phát tán URL.
-- Kiểm tra cả redirect thứ hai từ result endpoint nếu client cho phép theo chuỗi.
+- Prefer **same-origin relative Location** for API-managed results.
+- If cross-origin is required, use a scheme/host allowlist and configure SDK redirects; never forward bearer tokens automatically to another host.
+- If using pre-signed download URLs, treat them as **expiring credentials**: short TTL, single-object scope, and avoid logging/distributing URLs.
+- Validate any secondary redirect from the result endpoint if the client allows redirect chaining.
 
-### 8.3. Cache và vòng đời result
+### 8.3. Caching and Result Lifecycle
 
-Với dữ liệu riêng và trạng thái biến động, áp dụng **Cache-Control: private, no-store** cho monitor/303 như ví dụ để tránh redirect cũ. **303 vẫn có thể được cache khi có freshness tường minh phù hợp**; không mặc định mọi 303 đều tự động không cache. Định nghĩa rõ TTL và 404/410 khi kết quả hết hạn, tránh phát 303 tới file đã xóa.
+For private data and mutable states, apply **Cache-Control: private, no-store** to monitor/303 responses as illustrated to avoid stale redirects. **303 can still be cached when appropriate explicit freshness is set**; never assume every 303 is automatically uncacheable. Clearly define TTLs and 404/410 when results expire, avoiding emitting 303 to deleted files.
 
-## 9. Idempotency và retry không được giải quyết bởi 303
+## 9. Idempotency and Retries Are Not Solved by 303
 
-Nếu client POST /exports rồi gặp timeout trước khi nhận 202, request có thể đã được ghi vào queue. Gửi lại POST một cách mù quáng có thể tạo **hai job** và tốn tài nguyên, hoặc tạo hai báo cáo/tác dụng phụ nếu worker không chống trùng.
+If a client calls POST /exports and times out before receiving 202, the request may already be queued. Blindly resending POST can create **two jobs**, waste resources, or produce duplicate reports/side effects if workers do not deduplicate.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /exports HTTP/1.1
@@ -427,17 +427,17 @@ Content-Type: application/json
 {"format":"csv","period":"2026-10"}
 ~~~
 
-Server cần ràng buộc key với actor/tenant và fingerprint yêu cầu, xử lý hai request đồng thời bằng cơ chế nguyên tử, ghi lại job/kết quả theo thời hạn rõ ràng:
+The server must bind the key to actor/tenant and request fingerprint, handle concurrent requests atomically, and retain the job/outcome for an explicit duration:
 
-- **Cùng key + cùng payload:** trả cùng job hoặc kết quả tương đương theo hợp đồng; không tạo job thứ hai.
-- **Cùng key + payload khác:** từ chối rõ ràng, ví dụ **409 Conflict** theo hợp đồng.
-- **Key hết hạn:** nêu rõ liệu có thể tạo job mới; không lẳng lặng hứa exactly-once vĩnh viễn.
+- **Same key + same payload:** return the same job or equivalent outcome per contract; do not create a second job.
+- **Same key + different payload:** reject explicitly, e.g., **409 Conflict** per contract.
+- **Expired key:** document whether a new job can be created; never silently imply eternal exactly-once.
 
-GET monitor và GET result là thao tác truy xuất, có thể retry có giới hạn khi lỗi mạng, nhưng cần xét **429/503 và Retry-After**, backoff, jitter và ngân sách timeout. **303 không thay thế idempotency của POST**; nó chỉ là cách điều hướng tới tài nguyên khác khi server đã quyết định đó là bước tiếp phù hợp.
+GET monitor and GET result are retrieval operations and can use bounded retries on network errors, accounting for **429/503 and Retry-After**, backoff, jitter, and timeout budgets. **303 does not replace POST idempotency**; it is merely how the server directs to another resource once it decides that is the appropriate next step.
 
-## 10. Mô tả bằng OpenAPI 3.1
+## 10. Describing the Contract with OpenAPI 3.1
 
-Một hợp đồng hữu ích cần công bố **202/Location**, trạng thái 200 của monitor, phản hồi **303/Location**, lỗi và kiểu kết quả cuối. Ví dụ rút gọn:
+A useful contract should declare **202/Location**, monitor 200 states, **303/Location** responses, errors, and final result media types. Abridged example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -447,7 +447,7 @@ info:
 paths:
   /exports:
     post:
-      summary: Đặt công việc xuất báo cáo
+      summary: Submit a report export job
       parameters:
         - name: Idempotency-Key
           in: header
@@ -461,19 +461,19 @@ paths:
               $ref: '#/components/schemas/ExportRequest'
       responses:
         '202':
-          description: Job đã được chấp nhận và có URI theo dõi
+          description: Job accepted with a tracking URI
           headers:
             Location:
-              description: URI job monitor, không phải redirect tự động
+              description: Job monitor URI, not an automatic redirect
               schema: {type: string, format: uri-reference}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Job'}
         '409':
-          description: Idempotency key xung đột payload
+          description: Idempotency key payload conflict
   /jobs/{id}:
     get:
-      summary: Theo dõi trạng thái job hoặc điều hướng result
+      summary: Monitor job status or redirect to result
       parameters:
         - in: path
           name: id
@@ -481,22 +481,22 @@ paths:
           schema: {type: string, format: uuid}
       responses:
         '200':
-          description: Trạng thái job, kể cả FAILED nếu xảy ra
+          description: Job status, including FAILED if it occurred
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Job'}
         '303':
-          description: Job hoàn tất và result sẵn sàng truy xuất
+          description: Job completed and result is ready to fetch
           headers:
             Location:
-              description: URI resource kết quả để GET
+              description: Result resource URI to GET
               required: true
               schema: {type: string, format: uri-reference}
         '404':
-          description: Không tồn tại hoặc không được tiết lộ
+          description: Not found or not disclosed
   /reports/{id}:
     get:
-      summary: Tải báo cáo hoàn tất
+      summary: Download completed report
       parameters:
         - in: path
           name: id
@@ -504,12 +504,12 @@ paths:
           schema: {type: string, format: uuid}
       responses:
         '200':
-          description: Nội dung báo cáo
+          description: Report content
           content:
             text/csv:
               schema: {type: string}
         '403':
-          description: Không có quyền tải
+          description: Not authorized to download
 components:
   schemas:
     ExportRequest:
@@ -531,28 +531,28 @@ components:
         errorCode: {type: [string, 'null']}
 ~~~
 
-Đây là **trích đoạn**: production phải bổ sung securitySchemes, Problem Details, 400/401/403/404/410/429, TTL và giới hạn file. OpenAPI khai báo 303 **không bảo đảm SDK nhìn thấy response trung gian** khi thư viện tự follow redirect.
+This is an **excerpt**: production specs must add securitySchemes, Problem Details, 400/401/403/404/410/429, TTLs, and file limits. Declaring 303 in OpenAPI **does not guarantee SDKs observe the intermediate response** when libraries auto-follow redirects.
 
-## 11. Kiểm thử thực tế: status, Location, quyền và race
+## 11. Practical Testing: Status, Location, Permissions, and Races
 
-### 11.1. Ma trận kiểm thử
+### 11.1. Test Matrix
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| A01 | POST hợp lệ | **202**, Location trỏ job, body QUEUED/RUNNING; job đã lưu bền vững. |
-| A02 | GET job chưa chạy xong | **200**, state QUEUED/RUNNING, **không 303**. |
-| A03 | GET job SUCCEEDED, result đã lưu | **303**, Location đúng URI result được phép; không tạo thêm job. |
-| A04 | GET result theo Location | **200**, content type/data đúng; chủ sở hữu được phép đọc. |
-| A05 | Job FAILED | GET job **200** với FAILED/errorCode; không redirect giả. |
-| A06 | Worker chưa publish result hoặc xử lý trùng | Không 303 sớm; không nhân đôi result/tác dụng phụ. |
-| A07 | POST retry đồng thời cùng key, hoặc cùng key khác payload | Chỉ một job logic; payload khác bị từ chối 409. |
-| A08 | Truy cập từ tenant khác vào job/result | 403/404 theo chính sách ở cả hai endpoint. |
-| A09 | Location bị điều khiển hoặc client theo redirect lạ | Không open redirect/SSRF, không gửi token sai host. |
-| A10 | Job/result hết hạn, proxy/cache tham gia | Không 303 tới file đã xóa; không trả redirect cũ cho user khác. |
+| A01 | Valid POST | **202**, Location pointing to job, body QUEUED/RUNNING; job persisted durably. |
+| A02 | GET unfinished job | **200**, state QUEUED/RUNNING, **no 303**. |
+| A03 | GET SUCCEEDED job, result persisted | **303**, Location matches authorized result URI; no extra job created. |
+| A04 | GET result following Location | **200**, valid content type/data; authorized owner can read. |
+| A05 | Job FAILED | GET job **200** with FAILED/errorCode; no bogus redirect. |
+| A06 | Worker has not published result or runs twice | No premature 303; no duplicate results/side effects. |
+| A07 | Concurrent POST retries same key, or same key different payload | Only one logical job; differing payload rejected 409. |
+| A08 | Access from another tenant to job/result | 403/404 per policy on both endpoints. |
+| A09 | Controlled Location or client following strange redirects | No open redirect/SSRF, no token sent to wrong host. |
+| A10 | Expired job/result, proxy/cache involved | No 303 to deleted file; no stale redirect served to another user. |
 
-### 11.2. Spring MockMvc: hoàn thành mới phát 303
+### 11.2. Spring MockMvc: Only Emit 303 Once Completed
 
-Trong test MVC, mock service trả job SUCCEEDED cùng result ID:
+In an MVC test, mock the service returning a SUCCEEDED job with a result ID:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -566,7 +566,7 @@ mockMvc.perform(get("/jobs/{id}", completedJobId)
     .andExpect(header().string("Cache-Control", "no-store"));
 ~~~
 
-Kiểm thử job RUNNING:
+Testing a RUNNING job:
 
 ~~~java
 mockMvc.perform(get("/jobs/{id}", runningJobId)
@@ -576,49 +576,49 @@ mockMvc.perform(get("/jobs/{id}", runningJobId)
     .andExpect(header().doesNotExist("Location"));
 ~~~
 
-Các ID và service mock phải được chuẩn bị trong fixture; nếu ứng dụng có Spring Security, test cần thiết lập **authentication hợp lệ trong security context**, không dựa vào việc gắn Principal đơn thuần để chứng minh authorization.
+IDs and mock services must be prepared in fixtures; if the app uses Spring Security, tests should set up **valid authentication in the security context**, rather than relying on attaching a bare Principal to prove authorization.
 
-### 11.3. Integration test nên xác minh gì?
+### 11.3. What Should Integration Tests Verify?
 
-MockMvc chưa chứng minh được queue và storage có thứ tự commit đúng. Test tích hợp với database/worker hoặc test double kiểm soát được thời điểm:
+MockMvc does not prove that the queue and storage commit in the right order. Test integrated with a database/worker or timing-controlled test doubles:
 
-1. Giữ worker tạm dừng sau khi nhận job: POST đã trả 202 nhưng GET monitor vẫn là QUEUED/RUNNING.
-2. Cho worker ghi file nhưng chưa commit mapping: GET monitor **không trả 303**.
-3. Commit mapping và state SUCCEEDED: GET monitor trả 303, theo Location đọc được file hợp lệ.
-4. Worker cố xử lý trùng: chỉ một result được công bố.
-5. Thử lỗi I/O sau khi POST trả 202: GET monitor hiển thị FAILED, không thành 303.
-6. Kiểm tra same-origin Location, quyền tenant khi gọi monitor **và** result.
-7. Thử hai request POST cùng key đồng thời: DB chỉ chứa một job logic.
+1. Pause the worker after accepting the job: POST already returned 202, yet GET monitor still returns QUEUED/RUNNING.
+2. Have the worker write the file without committing the mapping: GET monitor **does not return 303**.
+3. Commit the mapping and state SUCCEEDED: GET monitor returns 303, and following Location reads a valid file.
+4. Worker attempts duplicate processing: only one result is published.
+5. Trigger an I/O error after POST returns 202: GET monitor shows FAILED, not 303.
+6. Verify same-origin Location and tenant authorization on both monitor **and** result calls.
+7. Send two concurrent POST requests with the same key: DB contains only one logical job.
 
-Đối với SDK, thử cả **redirect disabled** và **redirect enabled** để xác nhận client không cố parse CSV thành Job JSON hoặc đánh mất quyền kiểm soát URL. Khi dùng gateway thật, thử Host header, TLS termination, route prefix và cross-origin redirect.
+For SDKs, test both **redirect disabled** and **redirect enabled** to verify the client does not try to parse CSV as Job JSON or lose control over target URLs. When testing behind a real gateway, check Host headers, TLS termination, route prefixes, and cross-origin redirects.
 
-## 12. Những phản mẫu cần tránh
+## 12. Anti-Patterns to Avoid
 
-| Phản mẫu | Hệ quả | Cách sửa |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| Trả **303 khi job còn QUEUED** hoặc chưa publish result | Client GET result gặp 404. | 202 nhận việc, 200 monitor, 303 chỉ sau publish. |
-| Coi **202** là job thành công | Bỏ qua khả năng FAILED. | Theo dõi trạng thái cuối qua monitor/webhook. |
-| Dùng **307/308** thay 303 để POST → GET | 307/308 giữ nguyên method/body. | Dùng 303 cho truy xuất gián tiếp bằng GET. |
-| Dùng **303** thay mọi **201** | Mất ngữ nghĩa tạo tài nguyên trực tiếp. | Chọn theo kết quả thực của POST. |
-| Client tự theo mọi redirect và parse JSON | Lộ token, SSRF hoặc parse CSV sai. | Kiểm soát origin, Content-Type, redirect policy. |
-| Không chống POST retry hoặc worker chạy trùng | Nhân đôi job/result. | Idempotency-Key và worker claim/unique. |
-| Chia sẻ 303 chứa link riêng qua cache | Lộ result tenant khác. | no-store, phân quyền monitor/result. |
+| Returning **303 while job is QUEUED** or before publishing result | Client GETs result and hits 404. | 202 on acceptance, 200 monitor, 303 only after publish. |
+| Treating **202** as job success | Ignores FAILED possibility. | Track terminal state via monitor/webhook. |
+| Using **307/308** instead of 303 for POST → GET | 307/308 preserve method/body. | Use 303 for indirect retrieval via GET. |
+| Using **303** in place of every **201** | Loses direct resource-creation semantics. | Choose based on the actual outcome of POST. |
+| Client auto-follows every redirect and parses JSON | Leaks tokens, SSRF, or CSV parse errors. | Control origins, Content-Type, redirect policy. |
+| No protection against POST retries or duplicate workers | Duplicate jobs/results. | Idempotency-Key and worker claim/unique checks. |
+| Caching shared 303s containing private links | Exposes another tenant's result. | no-store, authorize both monitor and result. |
 
-## 13. Checklist trước khi dùng 303 cho kết quả bất đồng bộ
+## 13. Checklist Before Using 303 for Asynchronous Results
 
-- [ ] Phân biệt đúng **202 Accepted**, **200 job status**, **303 See Other** và **200 result**.
-- [ ] POST trả 202 sau khi job được ghi nhận đáng tin cậy; không hứa công việc chắc chắn thành công.
-- [ ] **Location** của 202 được tài liệu hóa là monitor URI theo hợp đồng; không giả định client tự redirect.
-- [ ] **303 chỉ xuất hiện khi result sẵn sàng**, có Location đúng URI và phương thức truy xuất GET/HEAD phù hợp.
-- [ ] Job FAILED/CANCELLED có trạng thái đọc được; không dùng 303 dẫn tới result không tồn tại.
-- [ ] Client được thông báo rõ redirect có thể tự động được theo, làm response cuối khác Job JSON.
-- [ ] Không dùng 307/308 thay cho 303 nếu muốn chuyển POST thành GET.
-- [ ] Có idempotency cho POST, chống duplicate worker và cơ chế publish result trước SUCCEEDED.
-- [ ] Monitor và result đều kiểm tra authentication/authorization; không lộ tài nguyên tenant khác.
-- [ ] Location không lấy trực tiếp từ input không tin cậy; redirect cross-origin được giới hạn chặt.
-- [ ] Chính sách Cache-Control, TTL, 404/410 và dữ liệu cá nhân được định nghĩa rõ.
-- [ ] OpenAPI mô tả status 202/200/303, Location, schema job và result.
-- [ ] Test chứng minh job RUNNING không 303, SUCCEEDED chỉ 303 sau commit, Location đọc được, FAILED không redirect.
-- [ ] Test retry POST, worker chạy trùng, quyền tenant, redirect policy ở client và proxy thật.
+- [ ] Properly distinguished **202 Accepted**, **200 job status**, **303 See Other**, and **200 result**.
+- [ ] POST returns 202 after reliably recording the job; never promises guaranteed completion.
+- [ ] **Location** on 202 is documented as the monitor URI per contract; never assume clients auto-redirect.
+- [ ] **303 appears only when the result is ready**, with valid Location URI and appropriate GET/HEAD retrieval.
+- [ ] FAILED/CANCELLED jobs have readable statuses; never use 303 pointing to a nonexistent result.
+- [ ] Clients are clearly informed that redirects may be followed automatically, changing the final response from Job JSON.
+- [ ] Do not substitute 307/308 for 303 when converting POST into GET.
+- [ ] POST idempotency, worker deduplication, and pre-SUCCEEDED result publication are in place.
+- [ ] Both monitor and result enforce authentication/authorization; never leak another tenant's resources.
+- [ ] Location never comes directly from untrusted input; cross-origin redirects are tightly restricted.
+- [ ] Cache-Control, TTL, 404/410, and personal data policies are explicitly defined.
+- [ ] OpenAPI documents 202/200/303 statuses, Location, job schema, and result schema.
+- [ ] Tests prove RUNNING does not 303, SUCCEEDED emits 303 only after commit, Location is readable, and FAILED does not redirect.
+- [ ] Tests cover POST retries, duplicate worker runs, tenant permissions, client redirect policies, and real proxies.
 
-**Kết luận:** **303 See Other** thích hợp khi API muốn chuyển client từ **tài nguyên theo dõi một job đã hoàn tất** sang **tài nguyên kết quả có thể truy xuất**. Nó không thay thế 202 khi công việc còn chạy, không bảo đảm kết quả nghiệp vụ nếu server chưa publish, và không tự giải quyết idempotency hay phân quyền. Thiết kế tốt đặt 303 đúng thời điểm, phát Location an toàn, giữ hợp đồng trạng thái rõ ràng và kiểm thử cả HTTP client lẫn thứ tự commit của worker.
+**Conclusion:** **303 See Other** fits when an API wants to transition clients from **the monitor resource of a completed job** to **a retrievable result resource**. It does not replace 202 while work is running, does not guarantee a business result if the server has not published it yet, and does not solve idempotency or authorization on its own. Good design places 303 at the right moment, emits safe Locations, keeps state contracts explicit, and tests both HTTP clients and worker commit order.

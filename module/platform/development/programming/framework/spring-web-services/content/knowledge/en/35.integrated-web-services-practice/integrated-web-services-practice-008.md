@@ -1,44 +1,44 @@
-# Viết kiểm thử mock cho máy chủ, máy khách và kiểm thử transport thực tế
+# Writing Server Mock Tests, Client Mock Tests, and Real Transport Tests
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong một hệ thống tích hợp doanh nghiệp dùng **Spring Web Services (Spring-WS)**, một lời gọi SOAP đi qua nhiều lớp: XML theo XSD, SOAP Envelope, ánh xạ JAXB, `MessageDispatcher`/`@Endpoint`, các interceptor, SOAP Fault, HTTP và đôi khi cả TLS, chứng chỉ, WS-Security. Một bài kiểm thử chỉ gọi trực tiếp phương thức Java của endpoint không đủ chứng minh hợp đồng SOAP được xử lý chính xác. Ngược lại, mọi kiểm thử đều mở máy chủ thật sẽ chậm, khó xác định nguyên nhân lỗi và phụ thuộc môi trường.
+In an enterprise integration system using **Spring Web Services (Spring-WS)**, a SOAP call traverses many layers: XSD-compliant XML, SOAP Envelope, JAXB mapping, `MessageDispatcher`/`@Endpoint`, interceptors, SOAP Faults, HTTP, and sometimes TLS, certificates, and WS-Security. A test that merely invokes an endpoint's Java method directly cannot prove the SOAP contract is handled properly. Conversely, starting a real server for every single test is slow, makes root causes harder to isolate, and introduces environment coupling.
 
-Bài thực hành sử dụng ba mức kiểm thử bổ sung cho nhau:
+This lab uses three complementary testing tiers:
 
-| Mức | Công cụ chính | Đường đi được kiểm tra | Không kiểm tra |
+| Tier | Primary Tool | Path Exercised | What It Does Not Test |
 | --- | --- | --- | --- |
-| **Mock máy chủ SOAP** | `MockWebServiceClient` | XML request → cấu hình Spring-WS → endpoint → XML response/SOAP Fault | HTTP thực, socket, cổng, TLS |
-| **Mock máy khách SOAP** | `MockWebServiceServer` | Code của SOAP gateway → `WebServiceTemplate` → payload/request → response hoặc Fault giả lập | Máy chủ từ xa, DNS, HTTP/TLS thật |
-| **Transport thực tế** | `@SpringBootTest(RANDOM_PORT)` + `HttpClient`/`WebServiceTemplate` | HTTP → servlet → SOAP → endpoint → HTTP response; kiểm tra status/headers | Đường mạng và chính sách bảo mật của môi trường triển khai bên ngoài |
+| **SOAP server mock** | `MockWebServiceClient` | XML request → Spring-WS config → endpoint → XML response/SOAP Fault | Real HTTP, sockets, ports, TLS |
+| **SOAP client mock** | `MockWebServiceServer` | SOAP gateway code → `WebServiceTemplate` → payload/request → mocked response or Fault | Remote server, DNS, real HTTP/TLS |
+| **Real transport** | `@SpringBootTest(RANDOM_PORT)` + `HttpClient`/`WebServiceTemplate` | HTTP → servlet → SOAP → endpoint → HTTP response; verifies status/headers | Network paths and security policies of external deployment environments |
 
-`MockWebServiceClient` là **máy khách thử nghiệm gửi tới server-side Spring-WS trong bộ nhớ**. `MockWebServiceServer` là **máy chủ giả để chặn lời gọi của client-side `WebServiceTemplate`**. Hai lớp có tên gần giống nhau nhưng phục vụ hai chiều hoàn toàn khác nhau.
+`MockWebServiceClient` is a **test client targeting server-side Spring-WS in memory**. `MockWebServiceServer` is a **mock server intercepting calls from a client-side `WebServiceTemplate`**. Their names look similar, yet they serve opposite directions.
 
 ```mermaid
 flowchart TB
-    subgraph S["Kiểm thử phía máy chủ"]
+    subgraph S["Server-side testing"]
         T1["JUnit"] --> MC["MockWebServiceClient"]
         MC --> MD["MessageDispatcher + Endpoint + Interceptor"]
     end
-    subgraph C["Kiểm thử phía máy khách"]
+    subgraph C["Client-side testing"]
         T2["JUnit"] --> GW["OrderSoapGateway"]
         GW --> WT["WebServiceTemplate"]
         WT --> MS["MockWebServiceServer"]
     end
-    subgraph H["Kiểm thử HTTP thực"]
+    subgraph H["Real HTTP testing"]
         T3["JUnit + HttpClient"] --> HTTP["localhost:randomPort /ws"]
         HTTP --> SERVLET["MessageDispatcherServlet"]
         SERVLET --> ENDPOINT["Endpoint"]
     end
 ```
 
-Kết thúc bài, bạn có thể viết kiểm thử cho cả **happy path**, dữ liệu không hợp lệ và SOAP Fault; xác nhận client không gọi mạng ngoài trong kiểm thử mock; dựng bài kiểm thử HTTP thật với cổng ngẫu nhiên; và nhận biết lỗi xuất phát từ hợp đồng XML, cấu hình Spring-WS, mã client hay transport.
+By the end of this lesson, you will be able to write tests covering the **happy path**, invalid payloads, and SOAP Faults; ensure the client makes no external network calls in mock tests; build a real HTTP test using a random port; and diagnose whether an error originates from the XML contract, Spring-WS configuration, client code, or transport.
 
-## 2. Hợp đồng mẫu và dữ liệu kiểm thử
+## 2. Sample Contract and Test Data
 
-Giả sử hệ thống đơn hàng công bố dịch vụ `GetOrder` theo cách **contract-first**. Namespace nghiệp vụ là `urn:example:orders:v1`, servlet SOAP được ánh xạ tại `/ws/*`. Mọi ví dụ bên dưới dùng cùng một hợp đồng để kết quả giữa ba lớp kiểm thử có thể đối chiếu được.
+Suppose an ordering system publishes a `GetOrder` service **contract-first**. The domain namespace is `urn:example:orders:v1`, and the SOAP servlet is mapped at `/ws/*`. All examples below share the same contract so results across all three testing tiers can be compared directly.
 
-XSD tối thiểu (ví dụ `orders.xsd`):
+Minimal XSD (e.g., `orders.xsd`):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -64,7 +64,7 @@ XSD tối thiểu (ví dụ `orders.xsd`):
 </xs:schema>
 ```
 
-Payload request và response **không bao gồm** SOAP Envelope. Đây là nội dung body mà hai API mock thường nhận để so khớp:
+Request and response payloads **exclude** the SOAP Envelope. These are the body fragments that both mock APIs typically accept for matching:
 
 ```xml
 <!-- Request payload -->
@@ -79,7 +79,7 @@ Payload request và response **không bao gồm** SOAP Envelope. Đây là nội
 </ord:GetOrderResponse>
 ```
 
-Khi gửi qua HTTP bằng SOAP 1.1, payload request nằm trong Envelope:
+When sent over HTTP using SOAP 1.1, the request payload sits inside an Envelope:
 
 ```xml
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
@@ -93,7 +93,7 @@ Khi gửi qua HTTP bằng SOAP 1.1, payload request nằm trong Envelope:
 </soap:Envelope>
 ```
 
-Đặt fixture trong mã kiểm thử để mỗi bài test dùng cùng dữ liệu. Các chuỗi XML đặt trong Java text block, vì vậy ví dụ yêu cầu **Java 17 trở lên**:
+Place shared fixtures in test code so every test uses consistent data. XML strings use Java text blocks, so these examples require **Java 17 or newer**:
 
 ```java
 // src/test/java/com/example/orders/SoapFixtures.java
@@ -130,11 +130,11 @@ public final class SoapFixtures {
 }
 ```
 
-Với dự án contract-first, lớp `GetOrderRequest`/`GetOrderResponse` được **sinh từ XSD qua JAXB/XJC**. Các ví dụ Java sau giả định JAXB đã tạo các lớp này và chúng ánh xạ được trực tiếp thành XML root. Nếu phiên bản XJC của bạn tạo `JAXBElement<T>` thông qua `ObjectFactory`, hãy bọc request và mở response tương ứng khi dùng `marshalSendAndReceive`; không chỉnh tay mã generated.
+In a contract-first project, `GetOrderRequest` and `GetOrderResponse` are **generated from the XSD via JAXB/XJC**. The Java examples below assume JAXB has generated these classes and they map directly as XML roots. If your XJC version emits `JAXBElement<T>` via `ObjectFactory`, wrap the request and unwrap the response accordingly when calling `marshalSendAndReceive`; never edit generated code by hand.
 
-### Dependencies và điều kiện khởi động
+### Dependencies and Startup Prerequisites
 
-Ví dụ Gradle (để Spring Boot BOM quản lý phiên bản phụ thuộc):
+Gradle example (relying on the Spring Boot BOM for dependency versions):
 
 ```kotlin
 dependencies {
@@ -142,11 +142,11 @@ dependencies {
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.ws:spring-ws-test")
-    testImplementation("org.xmlunit:xmlunit-core") // So khớp XML, khi cần
+    testImplementation("org.xmlunit:xmlunit-core") // XML comparison, when needed
 }
 ```
 
-Dự án cần có `@Endpoint`, bean JAXB marshaller/unmarshaller nếu dùng đối tượng generated, và cấu hình Spring-WS thực tế. Với bài kiểm thử HTTP ở phần sau, servlet phải được đăng ký đúng đường dẫn `/ws/*`. Ví dụ cấu hình tường minh:
+The project needs an `@Endpoint`, JAXB marshaller/unmarshaller beans if using generated objects, and active Spring-WS configuration. For the HTTP test later, the servlet must be registered at `/ws/*`. Explicit configuration example:
 
 ```java
 @Configuration
@@ -163,9 +163,9 @@ public class SoapServletConfig {
 }
 ```
 
-Các import tương ứng: `org.springframework.context.ApplicationContext`, `org.springframework.context.annotation.Bean`, `org.springframework.context.annotation.Configuration`, `org.springframework.boot.web.servlet.ServletRegistrationBean`, `org.springframework.ws.transport.http.MessageDispatcherServlet` và `org.springframework.ws.config.annotation.EnableWs`. Nếu ứng dụng đã tự cấu hình servlet của Spring Boot, chỉ cần kiểm tra đường dẫn hiện hành và **không đăng ký trùng servlet**.
+Corresponding imports: `org.springframework.context.ApplicationContext`, `org.springframework.context.annotation.Bean`, `org.springframework.context.annotation.Configuration`, `org.springframework.boot.web.servlet.ServletRegistrationBean`, `org.springframework.ws.transport.http.MessageDispatcherServlet`, and `org.springframework.ws.config.annotation.EnableWs`. If the application already uses Spring Boot's auto-configured servlet, verify the active path and **do not register a duplicate servlet**.
 
-Endpoint cần kiểm thử có dạng rút gọn sau:
+The endpoint under test has this minimal form:
 
 ```java
 @Endpoint
@@ -192,11 +192,11 @@ public interface OrderQueryService {
 }
 ```
 
-Ở đây `OrderEndpoint` dùng các annotation từ `org.springframework.ws.server.endpoint.annotation`. `OrderQueryService` là cổng nghiệp vụ để có thể thay bằng mock trong bài test; không cần truy cập cơ sở dữ liệu. Kiểm thử sẽ xác nhận request được dispatch đúng theo `QName` (namespace + local name), dịch vụ nghiệp vụ được gọi với `ORD-42`, và response được marshal đúng XSD.
+Here `OrderEndpoint` uses annotations from `org.springframework.ws.server.endpoint.annotation`. `OrderQueryService` is a business port that can be mocked in tests without touching a database. Tests verify that requests dispatch properly by `QName` (namespace + local name), the business service is invoked with `ORD-42`, and the response marshals in compliance with the XSD.
 
-## 3. Kiểm thử mock phía máy chủ với MockWebServiceClient
+## 3. Server-Side Mock Testing with MockWebServiceClient
 
-Đây là bài test cho **endpoint của chính ứng dụng**. Không cần mở cổng HTTP; `MockWebServiceClient` gửi request trực tiếp qua hệ thống xử lý message của Spring-WS trong `ApplicationContext`.
+This tests **the application's own endpoint**. No HTTP port is opened; `MockWebServiceClient` feeds requests directly through Spring-WS's message-handling pipeline inside the `ApplicationContext`.
 
 ```java
 package com.example.orders;
@@ -246,25 +246,25 @@ class OrderEndpointMockTest {
 }
 ```
 
-**Giải thích những gì test đã chứng minh:**
+**What this test proves:**
 
-1. `withPayload(...)` tạo SOAP request với payload XML. Với cấu hình SOAP message factory thông thường, Spring-WS tự tạo Envelope để dispatch.
-2. `MockWebServiceClient.createClient(applicationContext)` dùng các endpoint adapter, mapping và interceptor đã đăng ký trong Spring context. `@PayloadRoot` phải khớp cả namespace lẫn tên phần tử.
-3. `noFault()` loại trừ trường hợp server trả SOAP Fault dù HTTP không tồn tại trong lớp kiểm thử này.
-4. `payload(...)` so sánh payload XML trả về, giúp phát hiện sai tên phần tử, namespace hoặc giá trị. Cách so XML phù hợp hơn so chuỗi chứa các prefix ngẫu nhiên do JAXB tạo.
-5. `verify(orders)...` xác nhận endpoint truyền đúng dữ liệu nghiệp vụ cho dependency đã mock.
+1. `withPayload(...)` constructs a SOAP request with an XML payload. With a standard SOAP message factory, Spring-WS wraps it in an Envelope for dispatching.
+2. `MockWebServiceClient.createClient(applicationContext)` exercises the endpoint adapters, mappings, and interceptors registered in the Spring context. `@PayloadRoot` must match both namespace and element name.
+3. `noFault()` rules out a server SOAP Fault even though HTTP does not exist at this test tier.
+4. `payload(...)` compares the returned XML payload, catching wrong element names, namespaces, or values. XML comparison is far safer than comparing raw strings containing arbitrary JAXB-generated prefixes.
+5. `verify(orders)...` confirms the endpoint passed the right business input to the mocked dependency.
 
-`@MockitoBean` thuộc Spring Test phiên bản mới (Spring Framework 6.2+). Nếu dự án dùng bản Spring Boot cũ hơn, thay bằng cơ chế mock bean được phiên bản đó hỗ trợ (chẳng hạn `@MockBean`); các API mock SOAP của Spring-WS không thay đổi về mục đích. Đây là kiểm thử **Spring context + SOAP dispatch**, chưa kiểm tra servlet hoặc HTTP.
+`@MockitoBean` comes from newer Spring Test releases (Spring Framework 6.2+). On older Spring Boot versions, substitute the supported bean-mocking annotation (such as `@MockBean`); Spring-WS's mock SOAP APIs work the same way. This tests **Spring context + SOAP dispatch**, not the servlet or HTTP layer.
 
-### Thử lỗi hợp đồng và SOAP Fault
+### Testing Contract Violations and SOAP Faults
 
-Một hệ thống enterprise cần biết lỗi nào được biến thành SOAP Fault. Ví dụ nếu ứng dụng đã đăng ký `PayloadValidatingInterceptor` để validate request theo `orders.xsd`, gửi request thiếu `orderId` phải dẫn đến Fault thích hợp.
+An enterprise system must know which failures translate into SOAP Faults. For example, if the app registers `PayloadValidatingInterceptor` to validate requests against `orders.xsd`, sending a request missing `orderId` must yield the appropriate Fault.
 
 ```java
 import static org.springframework.ws.test.server.ResponseMatchers.clientOrSenderFault;
 
-// Chỉ đúng khi request validation interceptor đã được bật và
-// cấu hình trả SOAP Sender/Client Fault cho lỗi validate XSD.
+// Valid only when request validation interceptor is enabled and
+// configured to return a SOAP Sender/Client Fault for XSD validation errors.
 @Test
 void rejectsInvalidPayloadWithSoapFault() {
     String invalid = """
@@ -276,15 +276,15 @@ void rejectsInvalidPayloadWithSoapFault() {
 }
 ```
 
-Không suy diễn rằng Spring-WS tự động validate mọi request: **nếu không cấu hình interceptor/schema validation hoặc cơ chế kiểm tra tương đương, test này không có tiền đề đúng**. Tương tự, mã nghiệp vụ ném exception chỉ trả về SOAP Fault theo mapping resolver đã được đăng ký. Nên kiểm tra riêng ba tình huống: dữ liệu vi phạm XSD, nghiệp vụ từ chối yêu cầu, và lỗi không mong muốn.
+Do not assume Spring-WS automatically validates every request: **without a configured validation interceptor or equivalent check, this test lacks its premise**. Likewise, business code throwing exceptions only returns a SOAP Fault when a matching exception resolver is registered. Test three scenarios independently: XSD-violating payloads, business rejections, and unexpected server failures.
 
-Khi cần kiểm tra SOAP Header, WS-Addressing hoặc WS-Security, phải tạo request bao gồm Envelope/Header tương ứng và chắc chắn interceptor thực tế đã được nạp vào context. Test payload đơn thuần không chứng minh chữ ký số, timestamp, khóa hoặc certificate đã được xác thực.
+When testing SOAP Headers, WS-Addressing, or WS-Security, construct requests containing the full Envelope/Header and ensure the real interceptors are loaded in the context. Payload-only tests do not verify digital signatures, timestamps, keys, or certificate validation.
 
-## 4. Kiểm thử mock phía máy khách với MockWebServiceServer
+## 4. Client-Side Mock Testing with MockWebServiceServer
 
-Bây giờ đổi góc nhìn: ứng dụng là **SOAP client** gọi một dịch vụ đơn hàng bên ngoài. Chúng ta muốn kiểm tra logic gọi `WebServiceTemplate` mà không phụ thuộc đối tác bên ngoài hay mạng thật.
+Now flip perspectives: the application acts as a **SOAP client** calling an external order service. We want to test `WebServiceTemplate` invocation logic without depending on external partners or real networks.
 
-Một gateway tối giản:
+A minimal gateway:
 
 ```java
 public final class OrderSoapGateway {
@@ -302,9 +302,9 @@ public final class OrderSoapGateway {
 }
 ```
 
-Gateway sử dụng bean `WebServiceTemplate` đã cấu hình `Jaxb2Marshaller` và `defaultUri`. Trong dự án thực tế hãy thiết kế cách xử lý `SoapFaultClientException`, timeout và dữ liệu không hợp lệ rõ ràng cho caller. Ví dụ trên tập trung vào luồng thông điệp.
+The gateway uses a `WebServiceTemplate` bean configured with `Jaxb2Marshaller` and `defaultUri`. In real projects, design clear handling of `SoapFaultClientException`, timeouts, and invalid responses for callers. The example focuses on the message flow.
 
-Bài test tự cấu hình một template **được dùng thật bởi gateway** và gắn server mock vào template đó:
+The test configures the template **actually used by the gateway** and attaches the mock server to it:
 
 ```java
 package com.example.orders;
@@ -371,24 +371,24 @@ class OrderSoapGatewayTest {
 }
 ```
 
-Thay `com.example.orders.contract` bằng package JAXB đã được sinh từ XSD của ứng dụng và import `GetOrderRequest`/`GetOrderResponse` từ package đó. Nếu XJC trả về `JAXBElement`, cần điều chỉnh gateway cho đúng kiểu root JAXB; bản test vẫn dùng cùng payload XML.
+Replace `com.example.orders.contract` with the JAXB package generated from your application's XSD and import `GetOrderRequest`/`GetOrderResponse` from it. If XJC returns `JAXBElement`, adjust the gateway for that JAXB root type; the test itself uses the exact same XML payloads.
 
-**Điểm quyết định:** `MockWebServiceServer.createServer(template)` gắn mock transport vào **đúng thể hiện** `WebServiceTemplate` mà gateway đang sử dụng. URI `http://example.invalid/ws` chỉ minh họa cấu hình; bài test không thực hiện HTTP tới địa chỉ đó. Nếu gateway tự `new WebServiceTemplate()` bên trong phương thức hoặc dùng một bean template khác, mock sẽ không chặn được lời gọi.
+**Crucial detail:** `MockWebServiceServer.createServer(template)` attaches a mock transport to the **exact `WebServiceTemplate` instance** used by the gateway. The URI `http://example.invalid/ws` is purely illustrative configuration; the test makes no HTTP call to that address. If the gateway calls `new WebServiceTemplate()` inside a method or uses a different template bean, the mock will not intercept the call.
 
-Chu trình kiểm tra phía client:
+Client-side test cycle:
 
-1. `expect(payload(...))` đòi hỏi client serialize đúng nội dung request.
-2. `andRespond(withPayload(...))` đưa response SOAP giả lập cho template giải mã.
-3. Assertion kiểm tra kết quả đã được unmarshal thành đối tượng domain/contract.
-4. `mockServer.verify()` xác nhận các request dự kiến thực sự được gửi đủ. Đặt `verify()` cả trong bài test lỗi.
+1. `expect(payload(...))` verifies the client serializes the expected request content.
+2. `andRespond(withPayload(...))` feeds a mocked SOAP response back to the template for decoding.
+3. Assertions verify the unmarshalled domain/contract object.
+4. `mockServer.verify()` confirms all expected requests were actually sent. Always call `verify()` in fault tests as well.
 
-Một hướng mở rộng là giả lập SOAP Fault Sender/Client để kiểm tra phân loại lỗi nghiệp vụ, hoặc dùng matcher cho `SOAPAction`, SOAP Header và callback interceptor để xác nhận metadata. Lỗi HTTP thuần, kết nối bị từ chối, chứng chỉ không hợp lệ và thời gian chờ phải được kiểm tra bằng lớp transport hoặc cơ chế fake sender chuyên biệt; `withServerOrReceiverFault` chỉ giả lập **SOAP Fault**, không giả lập mạng rớt.
+Further extensions include simulating Sender/Client SOAP Faults to test business error classification, or adding matchers for `SOAPAction`, SOAP Headers, and interceptor callbacks to verify metadata. Raw HTTP errors, connection refusals, invalid certificates, and socket timeouts must be tested at the transport tier or with a specialized fake sender; `withServerOrReceiverFault` simulates a **SOAP Fault**, not a dropped network connection.
 
-## 5. Kiểm thử transport thực với cổng HTTP ngẫu nhiên
+## 5. Real Transport Testing with a Random HTTP Port
 
-Hai lớp mock ở trên không mở socket. Vì vậy chúng có thể đều xanh dù ứng dụng đăng ký sai URL `/ws`, servlet không chạy, SOAP Envelope sai phiên bản, filter HTTP chặn request hoặc phản hồi mang HTTP status bất thường.
+The two mock tiers above do not open sockets. Consequently, both can pass even if the app registers the wrong `/ws` URL, the servlet never starts, the SOAP Envelope uses the wrong version, an HTTP filter blocks requests, or responses carry an unexpected HTTP status.
 
-Để kiểm tra luồng **HTTP thực trên máy đang chạy test**, khởi động ứng dụng với cổng ngẫu nhiên rồi gửi SOAP Envelope qua `java.net.http.HttpClient`. Dùng `RANDOM_PORT` tránh phụ thuộc một cổng cố định, giúp CI chạy nhiều job cùng lúc.
+To test the **real HTTP flow on the test machine**, start the app on a random port and send a SOAP Envelope via `java.net.http.HttpClient`. Using `RANDOM_PORT` avoids fixed-port collisions so CI can run concurrent jobs.
 
 ```java
 package com.example.orders;
@@ -451,8 +451,8 @@ class OrderSoapHttpIT {
                 .toLowerCase(Locale.ROOT)
                 .contains("xml"));
 
-        // Kiểm tra cả SOAP namespace và business namespace;
-        // không phụ thuộc prefix "soap", "ord" mà JAXB sinh.
+        // Verify both the SOAP namespace and business namespace;
+        // do not depend on prefixes like "soap" or "ord" generated by JAXB.
         String status = XPathFactory.newInstance().newXPath().evaluate(
                 "string("
                 + "/*[local-name()='Envelope' and "
@@ -471,17 +471,17 @@ class OrderSoapHttpIT {
 }
 ```
 
-Trong bản test trên, `@MockitoBean` chỉ thay **nguồn dữ liệu nghiệp vụ** để test có kết quả xác định; phần HTTP, servlet, SOAP dispatcher, endpoint và JAXB vẫn đi qua các bean thực. Nó chứng minh một round trip thật trên loopback (`127.0.0.1`). Nếu muốn kiểm tra cả database/message broker thì thay mock nghiệp vụ bằng test fixture hoặc Testcontainers phù hợp.
+In this test, `@MockitoBean` swaps out only the **business data source** for deterministic results; HTTP, the servlet, the SOAP dispatcher, the endpoint, and JAXB all execute through real beans. It proves a real round trip over loopback (`127.0.0.1`). To exercise a real database or message broker too, replace the business mock with test fixtures or Testcontainers.
 
-**Đọc kết quả kiểm thử:** Nếu server mock pass nhưng HTTP test trả `404`, hãy kiểm tra đường dẫn servlet và context path. Nếu `415 Unsupported Media Type`, hãy xem SOAP 1.1/1.2 có khớp `Content-Type` không. Nếu HTTP trả `500` chứa SOAP Fault, hãy đọc `faultcode`/`faultstring` trong body, sau đó kiểm tra mapping, JAXB, schema validation và service exceptions. HTTP `401`/`403` có thể đến từ filter/security trước khi request đi tới Spring-WS endpoint.
+**Interpreting failures:** If the server mock passes yet the HTTP test returns `404`, check the servlet path and context path. On `415 Unsupported Media Type`, verify SOAP 1.1/1.2 matches `Content-Type`. If HTTP returns `500` with a SOAP Fault, inspect `faultcode`/`faultstring` in the body, then check mappings, JAXB, schema validation, and service exceptions. HTTP `401`/`403` may originate from a security filter before the request ever reaches the Spring-WS endpoint.
 
-Ví dụ sử dụng **SOAP 1.1**: `Content-Type: text/xml`, Envelope namespace `http://schemas.xmlsoap.org/soap/envelope/`, và `SOAPAction` tùy theo hợp đồng. Với **SOAP 1.2**, đổi đồng bộ sang `application/soap+xml` và Envelope namespace `http://www.w3.org/2003/05/soap-envelope`; action thường nằm trong tham số `Content-Type`. Không đổi lẻ từng phần rồi coi mọi lỗi là lỗi endpoint.
+This example uses **SOAP 1.1**: `Content-Type: text/xml`, Envelope namespace `http://schemas.xmlsoap.org/soap/envelope/`, and `SOAPAction` per contract. For **SOAP 1.2**, switch consistently to `application/soap+xml` and Envelope namespace `http://www.w3.org/2003/05/soap-envelope`; the action typically moves into a `Content-Type` parameter. Never change one piece in isolation and blame the endpoint for the mismatch.
 
-Khi xử lý XML từ nguồn không tin cậy bằng parser tự tạo, hãy bật chế độ namespace-aware, chặn DTD/external entities và áp dụng giới hạn tài nguyên để tránh XXE. Ở ví dụ trên response đến từ test server nội bộ; trong hệ thống thực, có thể dùng XMLUnit hoặc parser được cấu hình an toàn để kiểm tra cấu trúc đầy đủ.
+When parsing XML from untrusted sources with custom parsers, enable namespace awareness, block DTDs/external entities, and enforce resource limits to prevent XXE. In the test above, the response comes from the local test server; in production code, use XMLUnit or a safely configured parser to validate full structure.
 
-### Kiểm thử transport thật bằng WebServiceTemplate
+### Real Transport Testing with WebServiceTemplate
 
-Nếu mục tiêu là xác nhận **chính SOAP client production** kết nối được qua HTTP, hãy cấu hình `WebServiceTemplate` với URL local thật rồi gọi gateway mà **không gắn `MockWebServiceServer`**. Ví dụ ngắn dưới đây dùng payload `Source` để không phụ thuộc vào generated JAXB:
+If the goal is verifying that **the production SOAP client itself** connects over HTTP, configure `WebServiceTemplate` with the real local URL and invoke the gateway **without attaching `MockWebServiceServer`**. The short example below uses a `Source` payload so it does not depend on generated JAXB classes:
 
 ```java
 @Test
@@ -496,40 +496,40 @@ void webServiceTemplateCanCallLocalHttpServer() {
             result);
 
     assertTrue(hasResponsePayload);
-    // So khớp result.toString() với RESPONSE_PAYLOAD bằng XMLUnit
-    // hoặc XPath có namespace; đừng chỉ dựa vào substring tùy ý.
+    // Compare result.toString() with RESPONSE_PAYLOAD using XMLUnit
+    // or namespace-aware XPath; do not rely on arbitrary substrings.
 }
 ```
 
-Các import liên quan gồm `org.springframework.ws.client.core.WebServiceTemplate`, `org.springframework.xml.transform.StringSource` và `org.springframework.xml.transform.StringResult`. Chỉ cần một kiểm thử như thế này khi muốn chứng minh sender HTTP của `WebServiceTemplate` hoạt động; những case nghiệp vụ chi tiết vẫn nên đặt ở lớp mock để chạy nhanh.
+Relevant imports include `org.springframework.ws.client.core.WebServiceTemplate`, `org.springframework.xml.transform.StringSource`, and `org.springframework.xml.transform.StringResult`. One such test is enough to prove `WebServiceTemplate`'s HTTP sender works; keep detailed business permutations in fast mock tests.
 
-## 6. Tăng độ bao phủ cho lỗi và khả năng tương thích
+## 6. Expanding Coverage for Errors and Compatibility
 
-Nên xây dựng test matrix dựa trên hợp đồng và các rủi ro tích hợp:
+Build a test matrix grounded in the contract and integration risks:
 
-| Tình huống | Mock server | Mock client | HTTP/transport |
+| Scenario | Mock Server | Mock Client | HTTP/Transport |
 | --- | --- | --- | --- |
-| Payload hợp lệ, namespace và response đúng | Xác nhận dispatch/response | Xác nhận request marshalled/response unmarshalled | Xác nhận HTTP 200 + Envelope/body |
-| Thiếu `orderId`, sai thứ tự hoặc sai namespace | Xác nhận validation/Fault nếu interceptor bật | Xác nhận client không tạo payload sai | Xác nhận ứng dụng nhận request lỗi qua HTTP |
-| Không có `@PayloadRoot` tương ứng | Phát hiện không dispatch hoặc SOAP Fault | Không thuộc trách nhiệm chính | Kiểm tra hành vi SOAP+HTTP ngoài thực tế |
-| Máy chủ đối tác trả Sender/Receiver Fault | Có thể kiểm tra exception resolver phía server | `withClientOrSenderFault` / `withServerOrReceiverFault` | Kiểm tra Fault thật và mã trạng thái |
-| SOAP Header, `SOAPAction`, WS-Addressing | Cần request/header phù hợp | Cần expectation/callback phù hợp | Gửi và xác minh headers thực |
-| Interceptor validate XSD, ghi log, security | Có thể chạy nếu interceptor nằm trong context | Có thể kiểm tra interceptor của client | Cần trường hợp end-to-end ở cổng thực |
-| HTTP 401/403/404/415/500; proxy lỗi | Không chứng minh được | Mock SOAP thông thường không chứng minh được | Kiểm tra status, headers và filter |
-| DNS, timeout, TLS handshake, mTLS, chứng chỉ | Không chứng minh được | Cần fake sender để test xử lý lỗi riêng | Cần môi trường tích hợp có transport tương ứng |
-| Phiên bản XSD/WSDL thay đổi | So XML response và schema | So XML request và schema | Gửi bộ fixture từ phiên bản đối tác thực |
+| Valid payload, matching namespace and response | Verify dispatch/response | Verify request marshalled/response unmarshalled | Verify HTTP 200 + Envelope/body |
+| Missing `orderId`, wrong order, or wrong namespace | Verify validation/Fault if interceptor enabled | Verify client never emits invalid payload | Verify app receives error response over HTTP |
+| No matching `@PayloadRoot` | Detect missing dispatch or SOAP Fault | Outside primary scope | Verify real SOAP+HTTP error behavior |
+| Partner returns Sender/Receiver Fault | Test server exception resolver | `withClientOrSenderFault` / `withServerOrReceiverFault` | Verify real Fault and status code |
+| SOAP Header, `SOAPAction`, WS-Addressing | Provide matching request/headers | Add matching expectation/callback | Send and verify live headers |
+| XSD validation, logging, security interceptors | Runs if interceptors are in context | Can test client interceptors | Needs end-to-end test on live port |
+| HTTP 401/403/404/415/500; proxy errors | Cannot verify | Plain SOAP mocks cannot verify | Verify status, headers, and filters |
+| DNS, timeouts, TLS handshake, mTLS, certificates | Cannot verify | Requires fake sender for dedicated error tests | Requires integration environment with matching transport |
+| XSD/WSDL version changes | Compare XML response vs. schema | Compare XML request vs. schema | Send fixture set from real partner versions |
 
-Để hợp đồng thật sự được bảo vệ, chỉ so khớp `status = CONFIRMED` là chưa đủ. Hãy kiểm tra thêm:
+To truly protect the contract, asserting `status = CONFIRMED` is insufficient. Also verify:
 
-- **Namespace URI, tên và kiểu phần tử, cardinality, thứ tự theo XSD.** XML prefix có thể thay đổi mà vẫn tương đương; namespace URI thì không.
-- **SOAP Fault:** phân biệt Sender/Client (request hoặc nghiệp vụ sai) với Receiver/Server (lỗi thực thi), cấu trúc `detail` và khả năng client chuyển Fault thành lỗi phù hợp.
-- **Hành vi bảo mật:** kiểm tra request thiếu hoặc có chữ ký sai, timestamp hết hạn, certificate không tin cậy; kiểm tra độc lập nơi chứa khóa và các điều kiện handshake. Không đưa private key/credential thật vào fixture.
-- **Khả năng tương thích:** lưu fixture đại diện cho khách hàng cũ và mới, thử các trường optional, giá trị enum, namespace và SOAP version theo hợp đồng. Nếu hệ thống phải hỗ trợ phiên bản cũ, chạy cả hai bộ fixture.
-- **Độ bền khi lỗi:** timeout, retry, idempotency và correlation ID. Retry chỉ được bật khi loại thao tác và yêu cầu nghiệp vụ cho phép, tránh vô tình nhân đôi giao dịch.
+- **Namespace URI, element names and types, cardinality, and XSD ordering.** XML prefixes can change while remaining equivalent; namespace URIs cannot.
+- **SOAP Faults:** distinguish Sender/Client (bad request or business rule) from Receiver/Server (execution failure), verify `detail` structure, and test client-side translation into domain errors.
+- **Security behavior:** test missing or tampered signatures, expired timestamps, and untrusted certificates; verify keystores and handshake settings separately. Never store real private keys or credentials in test fixtures.
+- **Compatibility:** keep fixtures representing older and newer clients, testing optional fields, enum values, namespaces, and SOAP versions per contract. If older versions must remain supported, run both fixture suites.
+- **Resilience under failure:** timeouts, retries, idempotency, and correlation IDs. Enable retries only when operation semantics and business rules allow, avoiding accidental duplicate transactions.
 
-### So sánh XML theo cấu trúc thay vì so chuỗi
+### Structural XML Comparison Instead of String Comparison
 
-XML có nhiều biểu diễn hợp lệ: khác prefix, xuống dòng, khoảng trắng giữa các node, vị trí khai báo namespace. Khi cần so khớp payload sau khi đã chạy client/HTTP test, có thể dùng XMLUnit:
+XML permits many valid textual forms: differing prefixes, line breaks, whitespace between nodes, or namespace declaration placement. When comparing payloads after client or HTTP tests, use XMLUnit:
 
 ```java
 import org.xmlunit.builder.DiffBuilder;
@@ -547,36 +547,36 @@ Diff diff = DiffBuilder
 assertFalse(diff.hasDifferences(), diff.toString());
 ```
 
-`checkForSimilar()` thường phù hợp khi cần so khớp XML theo cấu trúc, không ràng buộc trình bày. Tuy nhiên, đừng tùy tiện bật tùy chọn bỏ qua thứ tự phần tử nếu XSD dùng `xs:sequence`; làm vậy có thể che lỗi contract. Với dữ liệu động như timestamp/correlation ID, hãy dùng XPath assertion có namespace và kiểm tra quy tắc cụ thể thay vì bỏ qua toàn bộ node.
+`checkForSimilar()` works well for structural comparison independent of formatting. However, never casually enable element-order ignoring when the XSD uses `xs:sequence`; doing so can mask contract bugs. For dynamic fields such as timestamps or correlation IDs, use namespace-aware XPath assertions checking concrete rules rather than ignoring entire nodes.
 
-## 7. Những sai lầm thường gặp và cách xác định nguyên nhân
+## 7. Common Mistakes and Root-Cause Diagnosis
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách xác minh/sửa |
+| Symptom | Common Cause | How to Verify/Fix |
 | --- | --- | --- |
-| `MockWebServiceClient` không tìm thấy endpoint | Sai `@PayloadRoot`, namespace, component scan, adapter hoặc thiếu bean endpoint | Kiểm tra QName thật trong payload; kiểm tra context đã nạp `@Endpoint` |
-| Mock server test pass nhưng HTTP trả `404` | Servlet URL khác `/ws`, thêm context path, route không được đăng ký | Kiểm tra servlet mapping, log HTTP và URL trên test |
-| `No endpoint mapping found` hoặc SOAP Fault bất ngờ | Request local part/namespace không khớp contract | So QName từ XSD với payload thực; lưu request XML khi lỗi |
-| JAXB marshal/unmarshal thất bại | Thiếu context path, sai generated package, `JAXBElement` root wrapper, namespace khác | Kiểm tra JAXB context và ObjectFactory sinh từ XSD |
-| `MockWebServiceServer` không thấy request | Gateway dùng một `WebServiceTemplate` khác hoặc code không gọi template | Đảm bảo cùng instance template; gọi `verify()` trong test |
-| So payload thất bại dù text giống | Namespace khác, node thiếu/thừa, thứ tự khác, optional value khác | Dùng XMLUnit diff; xem QName và XSD thay vì so chuỗi |
-| Mock Fault pass nhưng môi trường thật trả HTTP 401 | Client chưa gửi credential/chứng chỉ, filter chặn trước Spring-WS | Kiểm tra security chain, TLS/mTLS, header và log server |
-| Kiểm thử HTTP đôi lúc thất bại | Cổng cố định, phụ thuộc dữ liệu dùng chung, thời gian chờ quá ngắn | `RANDOM_PORT`, dữ liệu test riêng, timeout có giới hạn hợp lý |
-| CI treo do gọi dịch vụ ngoài | Mock chỉ gắn vào template khác; cấu hình default URI trỏ thật | Kiểm tra sender/template instance; chặn outbound network trong bộ test mock nếu có điều kiện |
+| `MockWebServiceClient` finds no endpoint | Wrong `@PayloadRoot`, namespace, component scan, adapter, or missing endpoint bean | Print actual payload QName; confirm `@Endpoint` is loaded in context |
+| Server mock passes yet HTTP returns `404` | Servlet URL differs from `/ws`, extra context path, or route not registered | Check servlet mapping, HTTP logs, and test URL |
+| `No endpoint mapping found` or unexpected SOAP Fault | Request local part or namespace disagrees with contract | Compare XSD QName against live payload; capture failing request XML |
+| JAXB marshal/unmarshal failure | Missing context path, wrong generated package, `JAXBElement` root wrapper, namespace mismatch | Verify JAXB context and XSD-generated `ObjectFactory` |
+| `MockWebServiceServer` never sees the request | Gateway uses a different `WebServiceTemplate` or skips calling the template | Ensure identical template instance; always call `verify()` in tests |
+| Payload assertion fails despite identical-looking text | Different namespace, missing/extra node, wrong order, optional value mismatch | Inspect XMLUnit diff; check QNames and XSD instead of plain strings |
+| Mock Fault passes yet live env returns HTTP 401 | Client omits credentials/certificates, filter blocks before Spring-WS | Check security chain, TLS/mTLS, headers, and server logs |
+| Flaky HTTP tests | Fixed port, shared mutable test data, overly tight timeouts | Use `RANDOM_PORT`, isolated test data, and sensible timeouts |
+| CI hangs calling external services | Mock attached to wrong template; default URI points to real host | Inspect sender/template instance; block outbound network in mock suites where possible |
 
-Không dùng `@SpringBootTest(webEnvironment = RANDOM_PORT)` để che mọi vấn đề bằng cách tăng timeout; hãy giữ **ít kiểm thử HTTP có mục tiêu** và nhiều kiểm thử mock cho các nhánh nghiệp vụ. Nếu service thật có XSD validation, security interceptor hoặc SOAP Fault resolver, phải đưa cấu hình ấy vào những bài test liên quan. Dùng cấu hình test quá tối giản có thể cho kết quả xanh nhưng bỏ qua chính thành phần đang cần chứng minh.
+Do not abuse `@SpringBootTest(webEnvironment = RANDOM_PORT)` to hide problems by inflating timeouts; keep **a few targeted HTTP tests** alongside comprehensive mock tests for business branches. If the live service includes XSD validation, security interceptors, or SOAP Fault resolvers, include that same configuration in the relevant tests. Overly stripped-down test configurations can pass green while skipping the very components you need to prove.
 
-## 8. Bài thực hành có tiêu chí hoàn thành
+## 8. Practice Lab with Completion Criteria
 
-Thực hiện theo thứ tự để lỗi từng lớp dễ truy vết:
+Work through the steps in order so failures in each layer are easy to isolate:
 
-1. **Tạo contract và endpoint:** sử dụng XSD `GetOrderRequest`/`GetOrderResponse`, sinh JAXB, ánh xạ `@PayloadRoot` theo `urn:example:orders:v1` và đăng ký servlet `/ws/*`. Xác nhận ứng dụng khởi động và có endpoint được scan.
-2. **Tạo fixture chung:** giữ payload request, payload response và SOAP 1.1 Envelope cho `ORD-42`. Đảm bảo namespace và thứ tự node nhất quán với XSD.
-3. **Chạy mock máy chủ:** viết `OrderEndpointMockTest`; giả lập `OrderQueryService` trả `CONFIRMED`. Bài test phải xác nhận `noFault`, XML response và lời gọi service. Thêm trường hợp request không hợp lệ sau khi cấu hình validation interceptor.
-4. **Chạy mock máy khách:** viết `OrderSoapGatewayTest`; khai báo `MockWebServiceServer` trước khi gọi gateway. Kiểm tra đúng request, đọc response đã unmarshal, thử Sender/Receiver Fault và luôn `verify()`.
-5. **Chạy transport HTTP:** viết `OrderSoapHttpIT` với `RANDOM_PORT`; gửi Envelope bằng `HttpClient` đến `/ws`, khẳng định status/Content-Type và XPath vào body. Thử đổi Content-Type hoặc namespace có chủ ý để xem lỗi khác nhau thế nào.
-6. **Bổ sung trường hợp doanh nghiệp:** SOAP Fault có `detail`, request từ WSDL/XSD phiên bản cũ, SOAPAction, header nghiệp vụ, validation, certificate/WS-Security tùy yêu cầu module. Chạy integration environment khi cần kiểm tra TLS và sự tương thích với đối tác thật.
+1. **Create the contract and endpoint:** use the `GetOrderRequest`/`GetOrderResponse` XSD, generate JAXB classes, map `@PayloadRoot` to `urn:example:orders:v1`, and register the `/ws/*` servlet. Confirm the app starts and discovers the endpoint.
+2. **Create shared fixtures:** keep the request payload, response payload, and SOAP 1.1 Envelope for `ORD-42`. Ensure namespaces and element order match the XSD.
+3. **Run the server mock:** write `OrderEndpointMockTest`, mocking `OrderQueryService` to return `CONFIRMED`. Assert `noFault`, XML response payload, and service invocation. Add an invalid-request test after enabling the validation interceptor.
+4. **Run the client mock:** write `OrderSoapGatewayTest`, configuring `MockWebServiceServer` before invoking the gateway. Verify the outgoing request, read the unmarshalled response, test a Sender/Receiver Fault, and always call `verify()`.
+5. **Run HTTP transport tests:** write `OrderSoapHttpIT` with `RANDOM_PORT`; send the Envelope via `HttpClient` to `/ws`, asserting status, `Content-Type`, and XPath into the body. Deliberately alter `Content-Type` or namespace to observe how errors differ.
+6. **Add enterprise cases:** SOAP Fault with `detail`, requests from an older WSDL/XSD version, `SOAPAction`, business headers, validation, certificates/WS-Security as required by the module. Run against an integration environment when testing TLS and real partner compatibility.
 
-Ví dụ chạy từng lớp qua Gradle trên Windows PowerShell (chỉ chạy khi dự án đã cấu hình Gradle test task):
+Example commands to run each tier with Gradle in Windows PowerShell (only when Gradle test tasks are configured in the project):
 
 ```powershell
 .\gradlew.bat test --tests "*OrderEndpointMockTest"
@@ -584,19 +584,18 @@ Ví dụ chạy từng lớp qua Gradle trên Windows PowerShell (chỉ chạy k
 .\gradlew.bat test --tests "*OrderSoapHttpIT"
 ```
 
-Tên `*IT` có thể được cấu hình để chạy bằng task `integrationTest` riêng. Nếu dự án tách test source set/task, hãy dùng task và bộ lọc `--tests` tương ứng thay vì giả định `test` sẽ tự chạy mọi bài integration.
+`*IT` tests may be configured under a separate `integrationTest` task. If the project splits test source sets or tasks, run the corresponding task and `--tests` filter rather than assuming `test` executes integration suites automatically.
 
-**Một bộ kết quả đạt yêu cầu** phải chứng minh: server nhận đúng QName/payload và trả đúng SOAP response; client marshal/unmarshal đúng và xử lý SOAP Fault; endpoint hoạt động qua HTTP thật; các lỗi schema, namespace, HTTP status và cấu hình bảo mật được phát hiện tại đúng lớp kiểm thử. Mock giúp phản hồi nhanh và xác định lỗi; transport test bảo đảm luồng tích hợp không bị đứt tại ranh giới mạng/protocol.
+**A passing test suite** must prove: the server accepts the right QName/payload and returns a compliant SOAP response; the client marshals/unmarshals accurately and handles SOAP Faults; the endpoint works over real HTTP; and schema, namespace, HTTP status, and security misconfigurations are caught at the appropriate testing tier. Mocks give fast feedback and pinpoint bugs; transport tests ensure the integration flow does not break at network or protocol boundaries.
 
-## 9. Câu hỏi tự đánh giá
+## 9. Self-Assessment Questions
 
-1. Vì sao `MockWebServiceClient` không chứng minh được endpoint đã mở đúng URL HTTP, dù test `@PayloadRoot` pass?
-2. Đặt `MockWebServiceServer` vào một instance `WebServiceTemplate` khác instance gateway sử dụng sẽ gây hiện tượng gì?
-3. Tại sao assert một XML string bằng `contains("CONFIRMED")` có thể bỏ sót lỗi namespace hoặc sai cấu trúc hợp đồng?
-4. Nếu SOAP 1.1 request gửi bằng `application/soap+xml` thay vì `text/xml`, bạn sẽ tìm lỗi ở lớp nào trước?
-5. Khi server yêu cầu mTLS và WS-Security, ba lớp test trong bài chứng minh được phần nào; phần nào cần môi trường có chứng chỉ và transport thật?
-6. Khi một request thiếu phần tử bắt buộc vẫn được endpoint xử lý thành công, bạn cần kiểm tra cấu hình interceptor hoặc schema validation nào?
-7. Bài test nào sẽ phát hiện lỗi SOAP Fault từ đối tác được client xử lý sai, và bài test nào sẽ phát hiện HTTP 401 trước khi có SOAP response?
+1. Why does `MockWebServiceClient` fail to prove the endpoint is exposed at the expected HTTP URL even when `@PayloadRoot` tests pass?
+2. What happens if `MockWebServiceServer` is attached to a different `WebServiceTemplate` instance than the one the gateway actually uses?
+3. Why can asserting an XML string with `contains("CONFIRMED")` miss namespace errors or contract structure violations?
+4. If a SOAP 1.1 request is sent with `application/soap+xml` instead of `text/xml`, which layer would you inspect first?
+5. When a server requires mTLS and WS-Security, what parts do the three test tiers in this lesson prove, and what requires an environment with real certificates and transport?
+6. When a request missing a required element is still processed successfully by an endpoint, which interceptor or schema validation settings should you inspect?
+7. Which test detects a partner SOAP Fault mishandled by the client, and which test catches an HTTP 401 occurring before any SOAP response is produced?
 
-Trả lời được các câu hỏi này, bạn sẽ biết chọn đúng công cụ và phạm vi để xây dựng bộ kiểm thử SOAP contract-first với Spring Web Services có giá trị trong tích hợp hệ thống doanh nghiệp.
-
+Once you can answer these questions, you will know how to choose the right tools and scope to build a contract-first SOAP test suite with Spring Web Services that delivers real value in enterprise system integration.

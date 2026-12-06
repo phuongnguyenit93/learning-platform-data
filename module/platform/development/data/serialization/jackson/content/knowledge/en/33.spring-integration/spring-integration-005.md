@@ -1,14 +1,14 @@
-# Phân biệt lỗi đọc JSON và lỗi Bean Validation
+# Distinguishing JSON Read Errors from Bean Validation Errors
 
-Trong ứng dụng Spring MVC dùng Jackson, một request JSON đi qua ít nhất hai giai đoạn kiểm tra khác nhau. Trước tiên, Spring dùng HTTP message converter và Jackson để đọc JSON rồi tạo Java object. Sau khi object được tạo thành công, Bean Validation mới kiểm tra các constraint như bắt buộc, độ dài, định dạng email hoặc giới hạn số. Hai giai đoạn có mục đích và exception khác nhau.
+In a Spring MVC application using Jackson, a JSON request passes through at least two distinct checking stages. First, Spring uses an HTTP message converter and Jackson to read the JSON and instantiate a Java object. Only after the object is created successfully does Bean Validation check constraints such as required fields, lengths, email format, or numeric bounds. The two stages have different purposes and different exceptions.
 
-Lỗi cú pháp JSON, sai kiểu token hoặc không thể tạo DTO thường được Spring báo qua HttpMessageNotReadableException. JSON có thể đọc được nhưng dữ liệu vi phạm annotation validation thường dẫn đến MethodArgumentNotValidException khi controller dùng @Valid hoặc @Validated phù hợp. Từ Spring Framework 6.1, method validation tích hợp của Spring MVC còn có thể báo HandlerMethodValidationException. Validation ở service qua method-validation proxy có thể báo ConstraintViolationException hoặc MethodValidationException tùy cấu hình.
+JSON syntax errors, wrong token types, or failures to construct the DTO are typically reported by Spring via `HttpMessageNotReadableException`. JSON that can be read but violates validation annotations typically leads to `MethodArgumentNotValidException` when the controller uses `@Valid` or `@Validated` appropriately. Starting in Spring Framework 6.1, Spring MVC's built-in method validation may also report `HandlerMethodValidationException`. Service-layer validation via a method-validation proxy may report `ConstraintViolationException` or `MethodValidationException` depending on configuration.
 
-Phân biệt các lỗi này giúp API trả status và error body nhất quán, log đúng nguyên nhân, đồng thời tránh nhầm lỗi binding với lỗi nghiệp vụ. Bài này tập trung vào Spring MVC, Jackson Databind và Bean Validation; cuối bài có ghi chú riêng cho WebFlux.
+Distinguishing these errors helps the API return consistent statuses and error bodies, log the true root cause, and avoid confusing binding errors with business errors. This lesson focuses on Spring MVC, Jackson Databind, and Bean Validation, with a dedicated note on WebFlux at the end.
 
-## 1. Pipeline từ JSON đến controller
+## 1. Pipeline from JSON to Controller
 
-Với endpoint nhận JSON, luồng xử lý thường là:
+For an endpoint accepting JSON, the processing flow is typically:
 
 ```text
 HTTP request body
@@ -43,9 +43,9 @@ Controller method
 Application service / domain rules
 ```
 
-Jackson phải tạo được DTO trước khi Bean Validation kiểm tra các field trên DTO đó. Nếu JSON bị hỏng hoặc một property không thể chuyển thành kiểu Java, controller thường chưa được gọi và Bean Validation trên DTO không chạy.
+Jackson must be able to create the DTO before Bean Validation checks the fields on that DTO. If the JSON is broken or a property cannot be converted to its Java type, the controller is typically not invoked and Bean Validation on the DTO does not run.
 
-Ví dụ request DTO:
+Example request DTO:
 
 ```java
 public record CreateUserRequest(
@@ -63,33 +63,33 @@ public record CreateUserRequest(
 ) {}
 ```
 
-Các input sau thuộc những tầng khác nhau:
+The following inputs belong to different layers:
 
-| Request body | Tầng lỗi | Nguyên nhân |
+| Request Body | Error Layer | Cause |
 |---|---|---|
-| {"displayName":"An" | JSON parsing | Thiếu dấu đóng hoặc cấu trúc JSON sai |
-| {"age":"many"} | Jackson databinding | String không chuyển được thành Integer theo cấu hình |
-| {"email":"not-an-email"} | Bean Validation | JSON hợp lệ, nhưng email vi phạm @Email |
-| {"displayName":" ","email":"a@example.test","age":17} | Bean Validation | JSON bind thành công, nhưng vi phạm @NotBlank/@Min |
+| `{"displayName":"An"` | JSON parsing | Missing closing brace or invalid JSON structure |
+| `{"age":"many"}` | Jackson databinding | String cannot be converted to `Integer` under current configuration |
+| `{"email":"not-an-email"}` | Bean Validation | Valid JSON, but `email` violates `@Email` |
+| `{"displayName":" ","email":"a@example.test","age":17}` | Bean Validation | JSON binds cleanly, yet violates `@NotBlank`/`@Min` |
 
-Lỗi đầu tiên trong pipeline thường quyết định exception mà API nhận được. Nếu JSON không bind được, ứng dụng không thể thu thập đầy đủ các Bean Validation violations trên DTO.
+The first error encountered in the pipeline usually determines which exception the API receives. If JSON fails to bind, the application cannot collect all Bean Validation violations on the DTO.
 
-## 2. Lỗi đọc JSON: HttpMessageNotReadableException
+## 2. JSON Read Errors: HttpMessageNotReadableException
 
-Trong Spring MVC, @RequestBody được đọc qua HttpMessageConverter. Khi converter không thể đọc body thành kiểu tham số, Spring thường ném HttpMessageNotReadableException.
+In Spring MVC, `@RequestBody` is read through an `HttpMessageConverter`. When the converter cannot read the body into the parameter type, Spring typically throws `HttpMessageNotReadableException`.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- JSON sai cú pháp: thiếu dấu ngoặc, dấu phẩy thừa, chuỗi không đóng.
-- Body rỗng trong khi request body là bắt buộc.
-- Token không phù hợp kiểu đích: string gửi vào integer, object gửi vào string.
-- Giá trị không thể chuyển đổi: số vượt range, enum không biết giá trị, date sai format.
-- Creator property bắt buộc bị thiếu hoặc null theo cấu hình.
-- Unknown property bị từ chối khi FAIL_ON_UNKNOWN_PROPERTIES bật.
-- Custom deserializer hoặc constructor/factory từ chối input.
-- Body bị cắt, sai encoding hoặc không khớp content type/converter.
+- Malformed JSON syntax: missing braces, trailing commas, unclosed strings.
+- Empty body when the request body is required.
+- Token incompatible with target type: string sent for integer, object sent for string.
+- Unconvertible values: out-of-range numbers, unknown enum values, badly formatted dates.
+- Required creator properties missing or null under configuration.
+- Unknown properties rejected when `FAIL_ON_UNKNOWN_PROPERTIES` is enabled.
+- Custom deserializers or constructors/factories rejecting input.
+- Truncated body, wrong encoding, or mismatched content type/converter.
 
-Ví dụ JSON sai cú pháp:
+Malformed JSON example:
 
 ```json
 {
@@ -97,7 +97,7 @@ Ví dụ JSON sai cú pháp:
   "email": "an@example.test"
 ```
 
-Ví dụ sai kiểu:
+Wrong type example:
 
 ```json
 {
@@ -107,7 +107,7 @@ Ví dụ sai kiểu:
 }
 ```
 
-Ví dụ giá trị không hợp lệ cho enum:
+Invalid enum value example:
 
 ```json
 {
@@ -115,48 +115,48 @@ Ví dụ giá trị không hợp lệ cho enum:
 }
 ```
 
-Nếu enum Java không có constant tương ứng và mapper không được cấu hình xử lý unknown enum value, Jackson không thể tạo DTO.
+If the Java enum has no matching constant and the mapper is not configured to handle unknown enum values, Jackson cannot instantiate the DTO.
 
-### 2.1. Các exception Jackson bên trong
+### 2.1. Underlying Jackson exceptions
 
-HttpMessageNotReadableException là exception ở tầng Spring. Cause bên trong có thể là exception Jackson như:
+`HttpMessageNotReadableException` is a Spring-layer exception. Its underlying cause can be a Jackson exception such as:
 
-| Jackson exception | Ý nghĩa thường gặp |
+| Jackson Exception | Common Meaning |
 |---|---|
-| JsonParseException | Parser không đọc được cú pháp JSON |
-| MismatchedInputException | Token không phù hợp kiểu dữ liệu đích |
-| InvalidFormatException | Giá trị có hình thức không chuyển được sang kiểu đích |
-| UnrecognizedPropertyException | JSON có property không được chấp nhận |
-| ValueInstantiationException | Constructor/factory tạo object thất bại |
-| JsonMappingException | Lỗi tổng quát trong quá trình mapping |
+| `JsonParseException` | Parser cannot read JSON syntax |
+| `MismatchedInputException` | Token does not match target data type |
+| `InvalidFormatException` | Value format cannot be converted to target type |
+| `UnrecognizedPropertyException` | JSON contains an unaccepted property |
+| `ValueInstantiationException` | Constructor/factory failed to instantiate the object |
+| `JsonMappingException` | General error during mapping |
 
-Những exception này hữu ích khi chẩn đoán nguyên nhân, nhưng API không nên phụ thuộc quá sâu vào message nội bộ hoặc tên class của mọi phiên bản Jackson. Spring đã cung cấp một exception boundary ổn định hơn cho controller advice: HttpMessageNotReadableException.
+These exceptions are useful when diagnosing causes, but the API should not couple deeply to internal messages or class names of every Jackson version. Spring provides a more stable exception boundary for controller advice: `HttpMessageNotReadableException`.
 
-### 2.2. JSON hợp lệ về cú pháp vẫn có thể lỗi đọc
+### 2.2. Syntactically valid JSON can still fail to read
 
-Không phải mọi HttpMessageNotReadableException đều là JSON syntax error. Ví dụ:
+Not every `HttpMessageNotReadableException` is a JSON syntax error. For example:
 
 ```json
 {"age": "twenty"}
 ```
 
-JSON này hợp lệ theo grammar JSON. Lỗi xảy ra khi Jackson cố chuyển token string thành Integer. Vì vậy, trong API response nên dùng tên như REQUEST_BODY_UNREADABLE hoặc REQUEST_BODY_INVALID thay vì luôn gọi là MALFORMED_JSON.
+This JSON is valid according to the JSON grammar. The error happens when Jackson tries to convert the string token into `Integer`. Therefore, API responses should use codes like `REQUEST_BODY_UNREADABLE` or `REQUEST_BODY_INVALID` rather than always calling it `MALFORMED_JSON`.
 
-### 2.3. Cấu hình Jackson ảnh hưởng kết quả binding
+### 2.3. Jackson configuration affects binding results
 
-Cùng một JSON có thể bind thành công hoặc thất bại tùy mapper:
+The exact same JSON can succeed or fail depending on the mapper:
 
-- FAIL_ON_UNKNOWN_PROPERTIES quyết định field lạ có bị từ chối hay không.
-- Coercion rules quyết định string/number/boolean có được chuyển đổi giữa các token type không.
-- DeserializationFeature quyết định cách xử lý null cho primitive, enum unknown và creator property.
-- @JsonFormat và Java Time module quyết định cách đọc ngày giờ.
-- Custom deserializer có thể thêm quy tắc parsing.
+- `FAIL_ON_UNKNOWN_PROPERTIES` decides whether unknown fields are rejected.
+- Coercion rules decide whether strings/numbers/booleans are coerced across token types.
+- `DeserializationFeature` governs null handling for primitives, unknown enums, and creator properties.
+- `@JsonFormat` and the Java Time module govern date/time parsing.
+- Custom deserializers can add parsing rules.
 
-Test cần dùng ObjectMapper thực tế của ứng dụng. Không dựa vào kết quả từ new ObjectMapper() nếu production có cấu hình khác.
+Tests must use the application's actual `ObjectMapper`. Do not rely on results from `new ObjectMapper()` if production has a different configuration.
 
-## 3. Lỗi Bean Validation: MethodArgumentNotValidException
+## 3. Bean Validation Errors: MethodArgumentNotValidException
 
-Khi Jackson tạo DTO thành công, Spring có thể gọi Bean Validation nếu tham số controller được đánh dấu @Valid hoặc @Validated:
+Once Jackson constructs the DTO successfully, Spring invokes Bean Validation if the controller parameter is annotated with `@Valid` or `@Validated`:
 
 ```java
 @RestController
@@ -171,9 +171,9 @@ public class UserController {
 }
 ```
 
-Nếu DTO có constraint violations và không có BindingResult/Errors được khai báo ngay sau tham số cần kiểm tra, Spring MVC thường ném MethodArgumentNotValidException.
+If the DTO has constraint violations and no `BindingResult`/`Errors` parameter is declared immediately after the validated parameter, Spring MVC typically throws `MethodArgumentNotValidException`.
 
-Ví dụ JSON:
+Example JSON:
 
 ```json
 {
@@ -183,17 +183,17 @@ Ví dụ JSON:
 }
 ```
 
-JSON bind được thành CreateUserRequest. Sau đó validator phát hiện:
+JSON binds into `CreateUserRequest`. The validator then finds:
 
-- displayName vi phạm @NotBlank.
-- email vi phạm @Email.
-- age vi phạm @Min(18).
+- `displayName` violates `@NotBlank`.
+- `email` violates `@Email`.
+- `age` violates `@Min(18)`.
 
-Đây không phải lỗi đọc JSON. Jackson đã làm xong nhiệm vụ của nó; dữ liệu có kiểu Java hợp lệ nhưng không thỏa các constraint được khai báo.
+This is not a JSON read error. Jackson finished its job; the data had valid Java types but failed the declared constraints.
 
-### 3.1. FieldError và ObjectError
+### 3.1. FieldError and ObjectError
 
-MethodArgumentNotValidException cung cấp BindingResult:
+`MethodArgumentNotValidException` exposes `BindingResult`:
 
 ```java
 BindingResult result = exception.getBindingResult();
@@ -202,22 +202,22 @@ List<FieldError> fieldErrors = result.getFieldErrors();
 List<ObjectError> objectErrors = result.getGlobalErrors();
 ```
 
-- FieldError đại diện cho constraint trên một field, ví dụ email hoặc age.
-- ObjectError đại diện cho constraint cấp object, ví dụ hai field startDate/endDate không nhất quán.
+- `FieldError` represents a constraint on a specific field, such as `email` or `age`.
+- `ObjectError` represents an object-level constraint, such as two fields `startDate`/`endDate` being inconsistent.
 
-Thông tin thường hữu ích cho response:
+Information typically useful for the response:
 
-- Field hoặc object path.
-- Validation code ổn định.
-- Message đã resolve/localize.
+- Field or object path.
+- Stable validation code.
+- Resolved/localized message.
 
-Không nhất thiết phải trả rejected value. Field có thể chứa password, token, email cá nhân hoặc dữ liệu nhạy cảm.
+You do not need to return the rejected value. A field might contain a password, token, personal email, or sensitive data.
 
-### 3.2. @Valid và @Validated
+### 3.2. @Valid and @Validated
 
-@Valid là annotation Jakarta Bean Validation dùng để kích hoạt cascade validation cho object và nested object. @Validated là annotation của Spring, hỗ trợ validation groups và được dùng trong một số cơ chế method validation.
+`@Valid` is the Jakarta Bean Validation annotation used to trigger cascade validation for objects and nested objects. `@Validated` is Spring's annotation supporting validation groups and used in certain method validation mechanisms.
 
-Ví dụ nested DTO:
+Nested DTO example:
 
 ```java
 public record AddressRequest(
@@ -231,13 +231,13 @@ public record CreateCustomerRequest(
 ) {}
 ```
 
-@Valid trên address yêu cầu validator đi tiếp vào AddressRequest. Nếu thiếu @Valid, constraint trong AddressRequest có thể không được cascade kiểm tra dù object con đã được Jackson tạo.
+`@Valid` on `address` instructs the validator to descend into `AddressRequest`. Without `@Valid`, constraints inside `AddressRequest` might not be cascade-checked even though Jackson instantiated the nested object.
 
-@Valid không tự định nghĩa constraint. Nó chỉ yêu cầu cascade validation; các field vẫn cần @NotNull, @NotBlank hoặc constraint phù hợp.
+`@Valid` does not define constraints itself. It only triggers cascade validation; fields still need `@NotNull`, `@NotBlank`, or appropriate constraints.
 
 ### 3.3. Validation groups
 
-Một DTO có thể có các constraint khác nhau theo thao tác create/update:
+A DTO can have different constraints depending on create vs. update operations:
 
 ```java
 public interface OnCreate {}
@@ -252,7 +252,7 @@ public record UserCommand(
 ) {}
 ```
 
-Controller có thể chọn group:
+The controller can select the group:
 
 ```java
 @PostMapping
@@ -269,13 +269,13 @@ public UserView update(
 }
 ```
 
-Khi dùng group, test phải xác nhận đúng group được kích hoạt. Nếu không chỉ định group, Bean Validation mặc định dùng Default group; các constraint chỉ gắn với group khác sẽ không tự chạy.
+When using groups, tests must confirm the right group is activated. If no group is specified, Bean Validation uses the `Default` group; constraints bound exclusively to other groups will not run automatically.
 
-## 4. Spring MVC method validation từ Spring 6.1
+## 4. Spring MVC Method Validation Starting in Spring 6.1
 
-Từ Spring Framework 6.1, Spring MVC có cơ chế method validation tích hợp cho constraint đặt trực tiếp trên các tham số hoặc giá trị trả về của controller method. Khi method-level validation được kích hoạt, exception có thể là HandlerMethodValidationException.
+Starting in Spring Framework 6.1, Spring MVC includes built-in method validation for constraints placed directly on controller method parameters or return values. When method-level validation triggers, the exception can be `HandlerMethodValidationException`.
 
-Ví dụ:
+Example:
 
 ```java
 @GetMapping("/{id}")
@@ -286,46 +286,46 @@ public UserView get(
 }
 ```
 
-Nếu id hoặc revision vi phạm constraint, Spring MVC có thể ném HandlerMethodValidationException. Đây là validation ở cấp method argument; nó khác với lỗi Jackson khi đọc request body.
+If `id` or `revision` violates a constraint, Spring MVC can throw `HandlerMethodValidationException`. This is method-argument-level validation; it differs from Jackson errors when reading a request body.
 
-Trong một controller method có cả @Valid request body và constraint trực tiếp trên tham số khác, method validation tích hợp có thể tổng hợp các kết quả validation. Do đó, ở Spring 6.1+, không nên giả định mọi lỗi validation của controller đều luôn là MethodArgumentNotValidException.
+In a controller method having both a `@Valid` request body and constraints directly on other parameters, built-in method validation may aggregate validation results. Thus, in Spring 6.1+, do not assume every controller validation error is always `MethodArgumentNotValidException`.
 
-### 4.1. Không nhầm method validation với conversion error
+### 4.1. Do not confuse method validation with conversion errors
 
-Ví dụ:
+Example:
 
 ```http
 GET /users/abc
 ```
 
-Nếu path variable id có kiểu Long, chuỗi abc không chuyển được thành Long. Đây thường là lỗi conversion của Spring, ví dụ MethodArgumentTypeMismatchException, không phải Bean Validation.
+If path variable `id` has type `Long`, the string `abc` cannot be converted to `Long`. This is typically a Spring conversion error, such as `MethodArgumentTypeMismatchException`, not Bean Validation.
 
-Ngược lại:
+Conversely:
 
 ```http
 GET /users/-1
 ```
 
-Giá trị -1 chuyển thành Long thành công. Sau đó @Positive mới từ chối nó qua method validation.
+The value `-1` converts to `Long` successfully. Then `@Positive` rejects it via method validation.
 
-Sự khác biệt:
+The difference:
 
-| Input | Kết quả |
+| Input | Result |
 |---|---|
-| abc cho tham số Long | Conversion/type mismatch |
-| -1 cho tham số @Positive Long | Bean Validation |
-| JSON age là "many" | Jackson databinding failure |
-| JSON age là 17 với @Min(18) | Bean Validation |
+| `abc` for a `Long` parameter | Conversion/type mismatch |
+| `-1` for a `@Positive Long` parameter | Bean Validation |
+| JSON `age` as `"many"` | Jackson databinding failure |
+| JSON `age` as `17` with `@Min(18)` | Bean Validation |
 
-### 4.2. @Validated ở controller và Spring MVC 6.1
+### 4.2. @Validated on controllers and Spring MVC 6.1
 
-Trong các ứng dụng cũ, @Validated ở cấp class controller thường được dùng để kích hoạt method validation thông qua AOP proxy. Spring MVC 6.1 có method validation tích hợp riêng. Tài liệu Spring khuyến nghị tránh đặt @Validated ở cấp controller nếu muốn dùng cơ chế tích hợp mới, vì class-level @Validated có thể khiến việc kiểm tra đi qua AOP thay vì cơ chế MVC native.
+In older applications, class-level `@Validated` on controllers was commonly used to trigger method validation via an AOP proxy. Spring MVC 6.1 has its own built-in method validation. Spring documentation recommends avoiding class-level `@Validated` on controllers if you want to use the newer built-in mechanism, because class-level `@Validated` can route checks through AOP instead of native MVC handling.
 
-Chọn một cơ chế phù hợp với Spring version và cấu hình của ứng dụng. Kiểm tra exception thực tế bằng MockMvc; đừng viết advice chỉ bắt một exception validation rồi bỏ sót exception còn lại.
+Choose one mechanism matching your Spring version and application configuration. Verify actual exceptions with `MockMvc`; do not write advice catching only one validation exception while missing the other.
 
-## 5. Validation trong service và ConstraintViolationException
+## 5. Validation in Services and ConstraintViolationException
 
-Validation cũng có thể chạy ở application service, không chỉ ở controller. Với method validation dựa trên proxy, service thường được đánh dấu @Validated và các tham số/return value có constraint:
+Validation can also run in application services, not only in controllers. With proxy-based method validation, a service is typically annotated with `@Validated` and parameters/return values carry constraints:
 
 ```java
 @Service
@@ -340,33 +340,33 @@ public class TransferService {
 }
 ```
 
-Khi Spring method validation được cấu hình qua MethodValidationPostProcessor, constraint violation ở method có thể được báo bằng ConstraintViolationException. Với cấu hình adaptation của Spring Framework 6.1+, ứng dụng có thể dùng MethodValidationException để nhận cấu trúc lỗi theo method-validation result.
+When Spring method validation is configured via `MethodValidationPostProcessor`, method constraint violations can be reported with `ConstraintViolationException`. With Spring Framework 6.1+ adaptation settings, applications may use `MethodValidationException` to receive method-validation result structures.
 
-Không coi mọi ConstraintViolationException là lỗi đọc JSON. Nó có thể đến từ service method, scheduled job hoặc bất kỳ điểm nào có gọi validator. Nếu exception xảy ra sau khi controller đã bind request thành công, nguyên nhân thuộc validation ở tầng service/domain boundary.
+Do not treat every `ConstraintViolationException` as a JSON read error. It can originate from a service method, scheduled job, or any point invoking a validator. If the exception occurs after the controller successfully bound the request, the cause belongs to validation at the service/domain boundary.
 
-### 5.1. Phân biệt validation đầu vào với business rule
+### 5.1. Distinguishing input validation from business rules
 
-Bean Validation phù hợp cho constraint cục bộ:
+Bean Validation fits local constraints:
 
-- Field bắt buộc.
-- Độ dài chuỗi.
-- Range số.
-- Format email hoặc mã.
-- Quan hệ giữa field trong cùng DTO.
+- Required fields.
+- String length.
+- Numeric ranges.
+- Email or code formats.
+- Cross-field relationships within the same DTO.
 
-Business rule thường cần trạng thái ngoài DTO:
+Business rules usually require state outside the DTO:
 
-- User có quyền sửa tài nguyên không?
-- Tài khoản có đang hoạt động không?
-- Số dư hiện tại có đủ không?
-- Username đã được người khác sử dụng chưa?
-- Đơn hàng đã chuyển trạng thái chưa?
+- Does the user have permission to edit the resource?
+- Is the account active?
+- Is the current balance sufficient?
+- Is the username already taken by someone else?
+- Has the order already transitioned to another state?
 
-Không chuyển mọi business rule thành Bean Validation chỉ để có một kiểu exception. Quy tắc cần database, actor hoặc transaction nên được kiểm tra trong application/domain service với exception nghiệp vụ riêng.
+Do not turn every business rule into Bean Validation just to have a single exception type. Rules needing databases, actors, or transactions should be checked inside application/domain services with dedicated business exceptions.
 
-## 6. BindingResult: xử lý lỗi validation ngay trong controller
+## 6. BindingResult: Handling Validation Errors Directly in the Controller
 
-Nếu controller cần tự xử lý validation errors, khai báo BindingResult hoặc Errors ngay sau tham số cần kiểm tra:
+If a controller needs to handle validation errors itself, declare `BindingResult` or `Errors` immediately after the parameter being validated:
 
 ```java
 @PostMapping
@@ -383,17 +383,17 @@ public ResponseEntity<?> create(
 }
 ```
 
-Khi Bean Validation thất bại, Spring có thể chuyển lỗi vào BindingResult để controller quyết định response. Vị trí tham số quan trọng: BindingResult phải nằm ngay sau argument cần kiểm tra.
+When Bean Validation fails, Spring can populate `BindingResult` so the controller decides the response. Parameter order matters: `BindingResult` must immediately follow the validated argument.
 
-BindingResult không xử lý lỗi parse/binding của Jackson. Nếu body sai cú pháp hoặc sai kiểu khiến DTO không thể tạo, HttpMessageNotReadableException vẫn được ném trước khi có BindingResult để controller kiểm tra.
+`BindingResult` does not catch Jackson parse/binding errors. If malformed syntax or wrong types prevent instantiating the DTO, `HttpMessageNotReadableException` is still thrown before there is a `BindingResult` for the controller to inspect.
 
-Vì vậy, kể cả khi dùng BindingResult, ứng dụng vẫn cần exception handler cho HttpMessageNotReadableException. Nếu không cần xử lý validation tại từng endpoint, @RestControllerAdvice thường giúp giữ controller gọn và response đồng nhất.
+Therefore, even when using `BindingResult`, the application still needs an exception handler for `HttpMessageNotReadableException`. If endpoint-specific handling is unnecessary, `@RestControllerAdvice` usually keeps controllers cleaner and responses uniform.
 
-## 7. Tạo error response ổn định bằng @RestControllerAdvice
+## 7. Building Stable Error Responses with @RestControllerAdvice
 
-Không nên trả stack trace hoặc exception message nội bộ trực tiếp cho client. Tạo response contract có mã lỗi ổn định, message an toàn và danh sách field violations khi phù hợp.
+Never return stack traces or internal exception messages directly to clients. Build a response contract with stable error codes, safe messages, and a list of field violations where appropriate.
 
-Ví dụ record:
+Example record:
 
 ```java
 public record FieldViolation(
@@ -403,7 +403,7 @@ public record FieldViolation(
 ) {}
 ```
 
-Có thể dùng ProblemDetail của Spring Framework 6+:
+You can use `ProblemDetail` from Spring Framework 6+:
 
 ```java
 @RestControllerAdvice
@@ -450,7 +450,7 @@ public class ApiExceptionHandler {
 }
 ```
 
-Response lỗi đọc JSON có thể có dạng:
+A JSON read error response might look like:
 
 ```json
 {
@@ -462,7 +462,7 @@ Response lỗi đọc JSON có thể có dạng:
 }
 ```
 
-Response Bean Validation có thể có dạng:
+A Bean Validation response might look like:
 
 ```json
 {
@@ -486,11 +486,11 @@ Response Bean Validation có thể có dạng:
 }
 ```
 
-Các message cụ thể phụ thuộc validation provider, message bundle và locale. Nếu API cần contract lâu dài, hãy dùng error code do ứng dụng kiểm soát; message có thể được localize hoặc thay đổi mà không làm client phải parse nội dung văn bản.
+Specific messages depend on the validation provider, message bundle, and locale. For long-lived API contracts, rely on application-controlled error codes; messages can then be localized or adjusted without forcing clients to parse text.
 
-### 7.1. Xử lý HandlerMethodValidationException
+### 7.1. Handling HandlerMethodValidationException
 
-Với Spring MVC 6.1+, thêm handler riêng nếu controller dùng method validation tích hợp:
+With Spring MVC 6.1+, add a dedicated handler if controllers use built-in method validation:
 
 ```java
 @ExceptionHandler(HandlerMethodValidationException.class)
@@ -508,11 +508,11 @@ ResponseEntity<ProblemDetail> handleMethodValidation(
 }
 ```
 
-Ví dụ này trả response tổng quát để không gắn chặt error contract với API nội bộ của Spring. Nếu cần danh sách field/parameter, có thể duyệt getAllValidationResults() và getResolvableErrors() hoặc dùng visitor API của HandlerMethodValidationException. Cách trích xuất phụ thuộc Spring version; viết test cho cả request parameter, path variable và cascaded request body.
+This example returns a general response to avoid coupling the error contract tightly to Spring's internal API. If you need a list of fields/parameters, iterate `getAllValidationResults()` and `getResolvableErrors()`, or use the visitor API of `HandlerMethodValidationException`. Extraction details depend on Spring version; write tests for request parameters, path variables, and cascaded request bodies.
 
-### 7.2. Xử lý ConstraintViolationException ở service boundary
+### 7.2. Handling ConstraintViolationException at the service boundary
 
-Nếu service method validation được bật, có thể ánh xạ ConstraintViolationException thành response validation phù hợp khi nó phát sinh từ input người dùng:
+If service method validation is enabled, you can map `ConstraintViolationException` to a validation response when it originates from user input:
 
 ```java
 @ExceptionHandler(ConstraintViolationException.class)
@@ -530,54 +530,54 @@ ResponseEntity<ProblemDetail> handleConstraintViolation(
 }
 ```
 
-Không nên mặc định mọi ConstraintViolationException đều là lỗi client. Một số violation có thể do bug nội bộ hoặc dữ liệu không hợp lệ từ hệ thống khác. Hãy xác định nguồn phát sinh và error contract; nếu service validation không trực tiếp phản ánh request, có thể cần log/response khác thay vì luôn trả 400.
+Do not assume every `ConstraintViolationException` is a client error. Some violations can stem from internal bugs or invalid data from another system. Identify the source and error contract; if service validation does not directly reflect the request, a different log/response may be needed instead of always returning 400.
 
-### 7.3. Xử lý BindException và lỗi tham số khác
+### 7.3. Handling BindException and other parameter errors
 
-BindException thường liên quan đến binding/validation của @ModelAttribute. MethodArgumentTypeMismatchException thường liên quan đến conversion của query parameter hoặc path variable. MissingRequestParameterException và MissingRequestHeaderException là những lỗi request khác.
+`BindException` typically relates to `@ModelAttribute` binding/validation. `MethodArgumentTypeMismatchException` typically relates to query parameter or path variable conversion. `MissingRequestParameterException` and `MissingRequestHeaderException` are other request contract errors.
 
-Không gom tất cả vào HttpMessageNotReadableException. Hãy xử lý theo boundary để response code chính xác:
+Do not lump everything into `HttpMessageNotReadableException`. Handle errors by boundary so response codes remain accurate:
 
-| Exception | Ví dụ | Phân loại |
+| Exception | Example | Category |
 |---|---|---|
-| HttpMessageNotReadableException | JSON body sai cú pháp hoặc sai kiểu | Body parsing/binding |
-| MethodArgumentNotValidException | DTO JSON vi phạm @NotBlank | DTO Bean Validation |
-| HandlerMethodValidationException | @Positive trên path/query/body method argument ở Spring MVC 6.1+ | Method validation |
-| ConstraintViolationException | Service method validation qua proxy | Method/service validation |
-| BindException | @ModelAttribute binding/validation | Model binding |
-| MethodArgumentTypeMismatchException | /users/abc với Long id | Parameter conversion |
-| MissingServletRequestParameterException | Thiếu query parameter bắt buộc | Request contract |
+| `HttpMessageNotReadableException` | Malformed JSON body or wrong types | Body parsing/binding |
+| `MethodArgumentNotValidException` | JSON DTO violates `@NotBlank` | DTO Bean Validation |
+| `HandlerMethodValidationException` | `@Positive` on path/query/body method argument in Spring MVC 6.1+ | Method validation |
+| `ConstraintViolationException` | Service method validation via proxy | Method/service validation |
+| `BindException` | `@ModelAttribute` binding/validation | Model binding |
+| `MethodArgumentTypeMismatchException` | `/users/abc` for `Long id` | Parameter conversion |
+| `MissingServletRequestParameterException` | Missing required query parameter | Request contract |
 
-## 8. Không trả rejected value hoặc raw JSON cho client
+## 8. Do Not Return Rejected Values or Raw JSON to Clients
 
-FieldError có getRejectedValue(), nhưng không nên đưa giá trị đó vào response một cách mặc định. Nó có thể chứa:
+`FieldError` provides `getRejectedValue()`, but you should not include it in responses by default. It may contain:
 
-- Password hoặc password reset token.
-- Access token, API key hoặc secret.
-- Email, số điện thoại hoặc thông tin cá nhân.
-- Nội dung tài liệu hoặc dữ liệu nghiệp vụ nhạy cảm.
+- Passwords or password reset tokens.
+- Access tokens, API keys, or secrets.
+- Emails, phone numbers, or personal data.
+- Document contents or sensitive business data.
 
-Tương tự, không trả exception.getMessage() của Jackson nguyên văn cho client. Message có thể chứa giá trị input, tên class nội bộ, đường dẫn Java hoặc chi tiết cấu hình. Dùng message tổng quát và error code ổn định; ghi chi tiết có chọn lọc trong log nội bộ.
+Likewise, never return Jackson's `exception.getMessage()` verbatim to clients. Messages can include input values, internal class names, Java paths, or configuration details. Use generic messages and stable error codes; record selective details in internal logs.
 
-Log nên có correlation/request ID, HTTP route, exception category và path/property nếu an toàn. Tránh log toàn bộ body ở production, nhất là endpoint nhận thông tin xác thực hoặc dữ liệu cá nhân.
+Logs should include correlation/request ID, HTTP route, exception category, and safe paths/properties. Avoid logging full bodies in production, especially on endpoints accepting credentials or personal data.
 
-### 8.1. Có nên trích field path từ Jackson exception?
+### 8.1. Should you extract field paths from Jackson exceptions?
 
-Jackson JsonMappingException có path reference giúp xác định property gây lỗi, ví dụ age hoặc items[2].price. Thông tin này có thể hữu ích cho log và diagnostic response.
+Jackson's `JsonMappingException` includes a path reference identifying the offending property, such as `age` or `items[2].price`. This can be helpful for logs and diagnostic responses.
 
-Tuy nhiên:
+However:
 
-- Không phải mọi cause đều là JsonMappingException.
-- Path có thể phản ánh tên property Java hoặc metadata nội bộ.
-- Parser syntax error có thể không có field path.
-- Message/path có thể thay đổi giữa Jackson versions.
-- Trả path chỉ khi nó không tiết lộ cấu trúc nội bộ nhạy cảm.
+- Not every cause is a `JsonMappingException`.
+- Paths may reflect Java property names or internal metadata.
+- Parser syntax errors may have no field path.
+- Messages/paths may vary across Jackson versions.
+- Return paths only when they do not reveal sensitive internal structure.
 
-Nếu API cần field path nhất quán, tạo mapping riêng từ exception category và kiểm thử trên version Jackson được quản lý. Đừng parse chuỗi message bằng regex để xác định field.
+If an API needs consistent field paths, build an explicit mapping from exception categories and test it against your managed Jackson version. Never parse message strings with regex to determine field names.
 
-## 9. Thứ tự xử lý và điều gì không chạy khi binding thất bại
+## 9. Processing Order and What Does Not Run When Binding Fails
 
-Giả sử body:
+Consider this body:
 
 ```json
 {
@@ -587,9 +587,9 @@ Giả sử body:
 }
 ```
 
-Nếu age không thể chuyển thành Integer, Jackson không tạo được CreateUserRequest hoàn chỉnh. Spring ném HttpMessageNotReadableException. Validator không chạy trên DTO này, vì vậy API không trả danh sách @Email và các constraint khác trong cùng request.
+If `age` cannot convert to `Integer`, Jackson cannot construct a complete `CreateUserRequest`. Spring throws `HttpMessageNotReadableException`. The validator does not run on this DTO, so the API does not report `@Email` and other constraints in the same request.
 
-Nếu age được gửi là 17:
+If `age` is sent as `17`:
 
 ```json
 {
@@ -599,21 +599,21 @@ Nếu age được gửi là 17:
 }
 ```
 
-Jackson có thể tạo DTO. Bean Validation chạy và có thể trả nhiều violations cùng lúc: email sai định dạng, age nhỏ hơn 18.
+Jackson can instantiate the DTO. Bean Validation runs and can report multiple violations at once: invalid email format and `age` less than 18.
 
-Đây là lý do test phải tách:
+This is why tests must separate:
 
-1. Body không thể deserialize.
-2. Body deserialize thành công nhưng vi phạm validation.
-3. Body deserialize và validation thành công.
+1. Body cannot be deserialized.
+2. Body deserializes cleanly but fails validation.
+3. Body deserializes and validates successfully.
 
-Không viết một test duy nhất chỉ assert status 400 cho cả ba trường hợp; test đó không chứng minh ứng dụng phân loại đúng nguyên nhân.
+Do not write a single test asserting only status 400 for all three cases; such a test does not prove the application classifies causes correctly.
 
-## 10. Kiểm thử bằng MockMvc
+## 10. Testing with MockMvc
 
-MockMvc giúp kiểm tra toàn bộ đường đi của Spring MVC: HTTP request, message converter/Jackson, Bean Validation, controller advice và response. Đây là nơi phù hợp để xác nhận hai nhóm lỗi có mã lỗi khác nhau.
+`MockMvc` tests the full Spring MVC pipeline: HTTP request, message converter/Jackson, Bean Validation, controller advice, and response. It is the right place to verify that both error categories produce distinct error codes.
 
-Ví dụ test slice:
+Slice test example:
 
 ```java
 @WebMvcTest(UserController.class)
@@ -678,17 +678,17 @@ class UserControllerTest {
 }
 ```
 
-Ví dụ dùng @MockBean theo cách phổ biến trong Spring Boot test. Với các phiên bản Spring Boot mới hơn có thể dùng annotation mock bean tương ứng của Spring Test. Test chỉ minh họa contract; cần bổ sung fixture/service method và response của dự án.
+This example uses `@MockBean` as is common in Spring Boot tests. Newer Spring Boot versions may use Spring Test's newer mock-bean annotation. The test illustrates the contract; adapt fixtures, service methods, and responses to your project.
 
-### 10.1. Vì sao verifyNoInteractions quan trọng?
+### 10.1. Why verifyNoInteractions matters
 
-Với cả lỗi đọc JSON và lỗi Bean Validation, controller method không nên gọi application service. Assertion này xác nhận lỗi được xử lý trước side effect nghiệp vụ.
+For both JSON read errors and Bean Validation errors, the controller method must not invoke the application service. This assertion confirms errors are rejected before business side effects occur.
 
-Nếu test chỉ kiểm tra status 400, service vẫn có thể đã được gọi trước khi lỗi được xử lý trong một custom flow sai thứ tự. Kiểm tra interaction giúp bảo vệ ranh giới giữa input validation và use case execution.
+If a test checks only status 400, the service might still have been invoked prior to error handling in a misordered custom flow. Verifying interactions protects the boundary between input validation and use-case execution.
 
-### 10.2. Kiểm tra field errors cụ thể
+### 10.2. Verifying specific field errors
 
-Ngoài code tổng quát, test có thể xác nhận field:
+Beyond the top-level error code, tests can verify individual fields:
 
 ```java
 mockMvc.perform(post("/users")
@@ -706,13 +706,13 @@ mockMvc.perform(post("/users")
         hasItems("email", "age")));
 ```
 
-Không phụ thuộc thứ tự của field errors nếu thứ tự đó không thuộc API contract. Nếu client cần thứ tự ổn định, sort theo field/code trước khi trả response và test quy tắc đó.
+Do not depend on the ordering of field errors unless ordering is part of the API contract. If clients expect deterministic order, sort by field/code before returning the response and test that rule.
 
-## 11. Kiểm thử riêng Jackson và Validator
+## 11. Testing Jackson and the Validator Independently
 
-MockMvc kiểm tra integration. Ngoài ra, test unit riêng giúp khoanh vùng lỗi.
+`MockMvc` verifies integration. Independent unit tests help isolate bugs faster.
 
-### 11.1. Jackson test chỉ kiểm tra binding
+### 11.1. Jackson tests check binding only
 
 ```java
 class CreateUserRequestBindingTest {
@@ -754,9 +754,9 @@ class CreateUserRequestBindingTest {
 }
 ```
 
-Test Jackson không tự chạy Bean Validation chỉ vì DTO có annotation @NotBlank hoặc @Email. Nếu JSON hợp lệ nhưng email sai định dạng, readValue vẫn có thể trả DTO thành công; validator phải được gọi ở test riêng hoặc qua Spring MVC integration.
+Jackson tests do not automatically run Bean Validation merely because the DTO carries `@NotBlank` or `@Email`. If JSON is valid while the email is malformed, `readValue` still returns the DTO; the validator must be invoked in its own test or through Spring MVC integration.
 
-### 11.2. Validator test chỉ kiểm tra constraints
+### 11.2. Validator tests check constraints only
 
 ```java
 class CreateUserRequestValidationTest {
@@ -785,53 +785,53 @@ class CreateUserRequestValidationTest {
 }
 ```
 
-Test này khởi tạo DTO trực tiếp nên không kiểm tra JSON parsing. Đó là chủ đích: nó kiểm tra validator độc lập với Jackson. Trong ứng dụng thực tế, có thể tái sử dụng Validator từ Spring context thay vì tạo factory mới trong từng test.
+This test constructs the DTO directly and does not test JSON parsing. That is intentional: it isolates the validator from Jackson. In practice, reuse the Spring-managed `Validator` rather than instantiating a new factory in every test.
 
-### 11.3. Integration test là nơi kiểm tra exception thực tế
+### 11.3. Integration tests verify actual exceptions
 
-Nếu cần xác nhận chính xác exception nào Spring MVC ném theo version, cấu hình message converter và method signature, dùng MockMvc. Unit test của Jackson không thể chứng minh Spring sẽ bọc lỗi ra sao; unit test của Validator cũng không thể chứng minh controller đã kích hoạt validation.
+When you need to verify which exact exception Spring MVC throws for a specific version, message converter setup, and method signature, use `MockMvc`. A Jackson unit test cannot prove how Spring wraps errors, and a Validator unit test cannot prove the controller triggered validation.
 
-## 12. Các lỗi thường bị phân loại nhầm
+## 12. Commonly Misclassified Errors
 
-Một số lỗi request không thuộc hai nhóm chính:
+Some request errors fall outside the two main categories:
 
-| Trường hợp | Exception Spring thường gặp | Ý nghĩa |
+| Scenario | Common Spring Exception | Meaning |
 |---|---|---|
-| Body JSON sai cú pháp | HttpMessageNotReadableException | Jackson parse failure |
-| JSON đúng nhưng token sai kiểu | HttpMessageNotReadableException | Jackson binding failure |
-| DTO vi phạm @NotBlank | MethodArgumentNotValidException hoặc HandlerMethodValidationException | Bean Validation |
-| Path variable không chuyển được sang Long | MethodArgumentTypeMismatchException | Spring conversion |
-| Query parameter bắt buộc bị thiếu | MissingServletRequestParameterException | Request contract |
-| Content-Type không được hỗ trợ | HttpMediaTypeNotSupportedException | HTTP media type negotiation |
-| Accept không có representation phù hợp | HttpMediaTypeNotAcceptableException | Response negotiation |
-| @ModelAttribute bind/validate thất bại | BindException hoặc MethodArgumentNotValidException tùy flow | Model binding/validation |
-| Service method parameter vi phạm constraint | ConstraintViolationException hoặc MethodValidationException | Method validation |
+| Malformed JSON body | `HttpMessageNotReadableException` | Jackson parse failure |
+| Valid JSON with wrong token type | `HttpMessageNotReadableException` | Jackson binding failure |
+| DTO violates `@NotBlank` | `MethodArgumentNotValidException` or `HandlerMethodValidationException` | Bean Validation |
+| Path variable fails conversion to `Long` | `MethodArgumentTypeMismatchException` | Spring conversion |
+| Required query parameter missing | `MissingServletRequestParameterException` | Request contract |
+| Unsupported `Content-Type` | `HttpMediaTypeNotSupportedException` | HTTP media type negotiation |
+| `Accept` has no matching representation | `HttpMediaTypeNotAcceptableException` | Response negotiation |
+| `@ModelAttribute` bind/validate fails | `BindException` or `MethodArgumentNotValidException` depending on flow | Model binding/validation |
+| Service method parameter violates constraint | `ConstraintViolationException` or `MethodValidationException` | Method validation |
 
-Đặc biệt, Content-Type không được hỗ trợ không phải JSON syntax error. Nếu client gửi XML đến endpoint chỉ nhận JSON, lỗi thường thuộc media type handling. Hãy để handler riêng hoặc cơ chế mặc định của Spring xử lý chính xác status 415.
+In particular, an unsupported `Content-Type` is not a JSON syntax error. If a client sends XML to an endpoint accepting only JSON, the error belongs to media type handling. Let a dedicated handler or Spring's default handling return `415` accurately.
 
-## 13. Chọn HTTP status code
+## 13. Choosing HTTP Status Codes
 
-Spring MVC thường trả 400 Bad Request cho:
+Spring MVC commonly returns `400 Bad Request` for:
 
-- HttpMessageNotReadableException.
-- MethodArgumentNotValidException.
-- HandlerMethodValidationException khi validation đầu vào thất bại.
-- Nhiều lỗi request parameter conversion/binding.
+- `HttpMessageNotReadableException`.
+- `MethodArgumentNotValidException`.
+- `HandlerMethodValidationException` when input validation fails.
+- Many request parameter conversion/binding errors.
 
-400 là lựa chọn phổ biến vì request không thể được xử lý theo contract. Một số API chọn 422 Unprocessable Content cho dữ liệu đã parse được nhưng vi phạm semantic validation. Cả hai cách có thể dùng được nếu contract nhất quán và được tài liệu hóa.
+`400` is widely used because the request cannot be processed under the contract. Some APIs choose `422 Unprocessable Content` for syntactically parsed data that fails semantic validation. Either approach works if the contract is consistent and documented.
 
-Nếu chọn 422:
+If you choose `422`:
 
-- Lỗi cú pháp JSON hoặc sai token type vẫn nên là 400.
-- Bean Validation sau khi bind thành công có thể là 422.
-- Client phải biết phân biệt và không dựa vào message text.
-- Tất cả endpoint phải dùng cùng policy.
+- JSON syntax errors or wrong token types should still be `400`.
+- Bean Validation after successful binding can be `422`.
+- Clients must know the distinction without relying on message text.
+- Every endpoint must follow the same policy.
 
-Không đổi status chỉ vì exception class khác nhau. Hãy căn cứ vào semantics mà API công bố cho client.
+Do not change HTTP status codes merely because exception classes differ. Base them on the semantics the API publishes to clients.
 
-## 14. Xử lý lỗi parse chi tiết mà không làm rò dữ liệu
+## 14. Handling Detailed Parse Errors Without Leaking Data
 
-Có thể phân loại nguyên nhân trong log nội bộ:
+You can classify causes in internal logs:
 
 ```java
 Throwable cause = exception;
@@ -846,20 +846,20 @@ log.warn(
 );
 ```
 
-Đoạn code trên chỉ minh họa việc xác định root cause type; code production nên có giới hạn độ sâu và logger/context phù hợp. Không log body thô hoặc exception message đầy đủ một cách mặc định.
+This snippet illustrates identifying the root cause type; production code should bound loop depth and include appropriate logger/context. Never log raw bodies or full exception messages by default.
 
-Nếu muốn phân loại parser syntax error và databinding type mismatch để phục vụ metrics:
+If you want to classify parser syntax errors vs. databinding type mismatches for metrics:
 
-- Kiểm tra cause chain có JsonParseException hay không.
-- Kiểm tra cause chain có MismatchedInputException/InvalidFormatException hay không.
-- Giữ một nhóm fallback cho lỗi mapping khác.
-- Không phụ thuộc việc cause chain luôn có cùng độ sâu hoặc cùng exception wrapper.
+- Check whether the cause chain contains `JsonParseException`.
+- Check whether the cause chain contains `MismatchedInputException`/`InvalidFormatException`.
+- Keep a fallback category for other mapping errors.
+- Do not assume the cause chain always has the same depth or exception wrapper.
 
-Các metric nên dùng nhãn có cardinality thấp, ví dụ parse, bind, validation, conversion. Không dùng raw field value, request ID hoặc message làm metric label.
+Metrics should use low-cardinality labels such as `parse`, `bind`, `validation`, `conversion`. Never use raw field values, request IDs, or messages as metric labels.
 
-## 15. Message localization và error code
+## 15. Message Localization and Error Codes
 
-Bean Validation cho phép message template:
+Bean Validation supports message templates:
 
 ```java
 public record CreateUserRequest(
@@ -871,56 +871,56 @@ public record CreateUserRequest(
 ) {}
 ```
 
-Resource bundle có thể cung cấp message theo locale:
+A resource bundle can provide localized messages:
 
 ```properties
 user.displayName.required=Display name is required.
 user.email.invalid=Email address is invalid.
 ```
 
-Spring có thể resolve message qua MessageSource và locale của request. Nếu error response cần hỗ trợ đa ngôn ngữ, dùng message đã resolve thay vì tự nối chuỗi từ annotation.
+Spring can resolve messages via `MessageSource` and the request locale. If error responses must support multiple languages, use resolved messages rather than manually concatenating annotation strings.
 
-Tuy vậy, message là nội dung trình bày. Client nên dựa vào code ổn định như USER_DISPLAY_NAME_REQUIRED hoặc VALIDATION_FAILED, không parse câu tiếng Anh. Có thể ánh xạ constraint code mặc định (NotBlank, Email, Min) sang code ứng dụng nếu API cần contract rõ hơn.
+However, messages are presentation content. Clients should rely on stable codes like `USER_DISPLAY_NAME_REQUIRED` or `VALIDATION_FAILED`, not parse English sentences. You can map default constraint codes (`NotBlank`, `Email`, `Min`) to application codes if the API needs a stricter contract.
 
-## 16. WebFlux có exception boundary khác
+## 16. WebFlux Has Different Exception Boundaries
 
-Bài này tập trung Spring MVC Servlet stack. Với Spring WebFlux, các exception thường gặp có tên khác:
+This lesson focuses on the Spring MVC Servlet stack. In Spring WebFlux, common exceptions have different names:
 
-- ServerWebInputException cho input không thể đọc/chuyển đổi trong WebFlux.
-- WebExchangeBindException cho binding/validation errors của WebFlux.
+- `ServerWebInputException` for unreadable/unconvertible input in WebFlux.
+- `WebExchangeBindException` for WebFlux binding/validation errors.
 
-Không copy nguyên handler MVC rồi kỳ vọng WebFlux dùng cùng exception type. Nếu ứng dụng có cả MVC và WebFlux, xây dựng error contract chung nhưng triển khai adapter/handler riêng cho từng stack, rồi test bằng MockMvc và WebTestClient tương ứng.
+Do not copy an MVC handler verbatim and expect WebFlux to throw the same exception types. If an application uses both MVC and WebFlux, define a shared error contract while implementing separate adapters/handlers for each stack, and test with `MockMvc` and `WebTestClient` respectively.
 
-## 17. Những lỗi thường gặp khi cấu hình exception handling
+## 17. Common Mistakes When Configuring Exception Handling
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| JSON sai cú pháp trả response 500 | Chưa xử lý HttpMessageNotReadableException hoặc advice không được scan | Thêm handler ở @RestControllerAdvice và test MockMvc. |
-| JSON sai kiểu bị gọi là Bean Validation | Gộp mọi lỗi request vào một handler chung | Phân loại HttpMessageNotReadableException riêng. |
-| @NotBlank không chạy | Thiếu @Valid/@Validated hoặc thiếu cascade @Valid | Kiểm tra controller signature và validation provider. |
-| Nested DTO không được validate | Thiếu @Valid trên property lồng | Thêm cascade validation và test nested violation. |
-| Controller nhận DTO rồi vẫn gọi service dù invalid | BindingResult không được kiểm tra | Kiểm tra hasErrors trước khi gọi service. |
-| Spring 6.1 trả exception validation khác dự kiến | Có method-level constraints hoặc controller @Validated qua AOP | Xác định cơ chế validation và xử lý HandlerMethodValidationException phù hợp. |
-| Service ConstraintViolation bị trả như JSON parse error | Catch quá rộng hoặc phân loại theo status chung | Tách service/method validation khỏi message conversion. |
-| Response lộ password/rejected value | Trả toàn bộ FieldError hoặc exception message | Chỉ trả field/code/message đã kiểm soát. |
-| Content-Type sai trả lỗi không rõ | Gộp media type error vào body parse error | Giữ xử lý HttpMediaTypeNotSupportedException riêng. |
-| Test chỉ assert status 400 | Không xác nhận đúng tầng lỗi | Assert error code và verify service không được gọi. |
+| Malformed JSON returns 500 | `HttpMessageNotReadableException` unhandled or advice not scanned | Add handler in `@RestControllerAdvice` and test with `MockMvc`. |
+| Wrong JSON type is labeled Bean Validation | All request errors merged into one handler | Handle `HttpMessageNotReadableException` separately. |
+| `@NotBlank` does not run | Missing `@Valid`/`@Validated` or missing cascade `@Valid` | Check controller signature and validation provider. |
+| Nested DTO is not validated | Missing `@Valid` on nested property | Add cascade validation and test nested violations. |
+| Controller receives DTO and calls service even when invalid | `BindingResult` not checked | Check `hasErrors()` before calling service. |
+| Spring 6.1 returns unexpected validation exception | Method-level constraints or AOP `@Validated` on controller | Identify active validation mechanism and handle `HandlerMethodValidationException`. |
+| Service `ConstraintViolation` returned as JSON parse error | Overly broad catch or status-only classification | Separate service/method validation from message conversion. |
+| Response leaks passwords/rejected values | Returning full `FieldError` or exception message | Return only controlled field/code/message. |
+| Wrong `Content-Type` returns unclear error | Media type error merged into body parse error | Keep `HttpMediaTypeNotSupportedException` handling separate. |
+| Tests assert only status 400 | Fails to verify exact error layer | Assert error code and verify service was not invoked. |
 
-## 18. Quy trình triển khai
+## 18. Implementation Workflow
 
-1. Tạo request DTO riêng, khai báo kiểu field và Bean Validation constraints.
-2. Đảm bảo Jackson mapper production có module/coercion/unknown-property policy được xác định.
-3. Dùng @Valid hoặc @Validated trên @RequestBody; thêm @Valid cho nested DTO.
-4. Xác định Spring version và method-validation mechanism đang dùng.
-5. Xử lý HttpMessageNotReadableException như lỗi đọc/binding body.
-6. Xử lý MethodArgumentNotValidException cho DTO validation.
-7. Với Spring MVC 6.1+, cân nhắc HandlerMethodValidationException cho method argument validation.
-8. Với service method validation, xác định ConstraintViolationException/MethodValidationException và phân loại nguồn phát sinh.
-9. Dùng @RestControllerAdvice để chuẩn hóa error code, status và response shape.
-10. Không trả raw exception message, rejected value hoặc request body.
-11. Viết MockMvc test cho malformed JSON, wrong token type, Bean Validation failure và request hợp lệ.
-12. Verify application service không được gọi khi binding hoặc validation thất bại.
-13. Test riêng conversion error, media type error và các validation groups.
-14. Giữ error contract nhất quán giữa endpoint và ghi rõ status code trong tài liệu API.
+1. Create dedicated request DTOs with field types and Bean Validation constraints.
+2. Ensure the production Jackson mapper has defined module, coercion, and unknown-property policies.
+3. Put `@Valid` or `@Validated` on `@RequestBody`; add `@Valid` on nested DTOs.
+4. Identify the Spring version and method-validation mechanism in use.
+5. Handle `HttpMessageNotReadableException` as a body read/binding error.
+6. Handle `MethodArgumentNotValidException` for DTO validation.
+7. On Spring MVC 6.1+, consider `HandlerMethodValidationException` for method argument validation.
+8. For service method validation, handle `ConstraintViolationException`/`MethodValidationException` and distinguish their origin.
+9. Use `@RestControllerAdvice` to standardize error codes, statuses, and response shapes.
+10. Never return raw exception messages, rejected values, or request bodies.
+11. Write `MockMvc` tests for malformed JSON, wrong token types, Bean Validation failures, and valid requests.
+12. Verify the application service is not called when binding or validation fails.
+13. Separately test conversion errors, media type errors, and validation groups.
+14. Keep error contracts consistent across endpoints and document status codes in the API specification.
 
-Lỗi đọc JSON và lỗi Bean Validation xảy ra ở hai giai đoạn khác nhau. HttpMessageNotReadableException cho biết Spring/Jackson không thể tạo object từ body; MethodArgumentNotValidException cho biết object đã được tạo nhưng vi phạm constraint. Spring MVC 6.1 bổ sung HandlerMethodValidationException cho method validation tích hợp, còn service method validation có exception boundary riêng. Khi phân loại theo đúng giai đoạn, API có thể trả lỗi an toàn, client biết cần sửa cú pháp/kiểu dữ liệu hay giá trị, và application service chỉ chạy sau khi request đã vượt qua các kiểm tra đầu vào cần thiết.
+JSON read errors and Bean Validation errors occur at two separate stages. `HttpMessageNotReadableException` indicates Spring/Jackson could not construct an object from the body; `MethodArgumentNotValidException` indicates the object was constructed yet violated constraints. Spring MVC 6.1 adds `HandlerMethodValidationException` for built-in method validation, while service method validation has its own exception boundaries. Classifying errors by their exact stage lets the API return safe errors, helps clients tell syntax/type mistakes apart from invalid values, and ensures application services execute only after requests pass all required input checks.

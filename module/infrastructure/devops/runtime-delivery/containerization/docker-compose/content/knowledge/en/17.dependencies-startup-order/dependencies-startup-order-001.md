@@ -1,70 +1,70 @@
-# Hiểu `depends_on` mô tả quan hệ giữa các service trong Docker Compose
+# Understanding `depends_on` for Describing Service Relationships in Docker Compose
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một ứng dụng nhiều container thường có quan hệ phụ thuộc: API cần database, web gateway cần API, tác vụ kiểm thử cần web sẵn sàng, hoặc một bước khởi tạo phải chạy xong trước khi ứng dụng chính bắt đầu. Nếu khởi động mọi container mà không mô tả các quan hệ này, ứng dụng có thể thất bại vì dependency chưa được tạo, chưa lắng nghe cổng hoặc chưa hoàn thành khởi tạo dữ liệu.
+A multi-container application typically has dependency relationships: an API needs a database, a web gateway needs an API, a test task needs the web service to be ready, or an initialization step must finish running before the main application starts. If all containers are started without describing these relationships, the application may fail because a dependency has not been created yet, is not listening on its port yet, or has not completed data initialization.
 
-Trong Docker Compose, `depends_on` giúp **mô tả quan hệ phụ thuộc giữa các service**. Từ mô hình đó, Compose biết thứ tự cần tạo/khởi động và dừng/xóa service, và với cú pháp dài có thể đợi một điều kiện cụ thể như dependency đạt trạng thái `healthy` hoặc một job hoàn thành với mã thoát thành công.
+In Docker Compose, `depends_on` helps **describe dependency relationships between services**. From that model, Compose knows the order in which to create/start and stop/remove services, and with the long syntax it can wait for a specific condition such as a dependency reaching the `healthy` state or a job completing with a success exit code.
 
-Điều quan trọng nhất cần học ngay từ đầu là:
+The most important takeaway to learn from the very start is:
 
-> **`depends_on` mô tả thứ tự và điều kiện khởi động; nó không tự tạo kết nối mạng, không bảo đảm mọi thao tác nghiệp vụ thành công và không tự khắc phục toàn bộ lỗi dependency trong suốt thời gian ứng dụng chạy.**
+> **`depends_on` describes startup order and conditions; it does not automatically create network connectivity, does not guarantee every business operation will succeed, and does not automatically resolve all dependency failures throughout the application's runtime.**
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc `depends_on` như một **đồ thị phụ thuộc có hướng** giữa các service.
-- Viết cú pháp ngắn và dài; giải thích `service_started`, `service_healthy` và `service_completed_successfully`.
-- Phân biệt trạng thái *đã chạy* (`running`), *đã sẵn sàng* (`healthy`) và *đã hoàn thành thành công* (`exit 0`).
-- Hiểu thứ tự khởi động và thứ tự dừng ngược chiều phụ thuộc; không dựa vào thứ tự khai báo trong YAML.
-- Dựng một stack thực hành gồm MariaDB, job khởi tạo, HTTP API và job smoke test, có network, volume, runtime secrets và healthcheck.
-- Kiểm tra hiệu lực của cấu hình, quan sát các bước bằng `docker compose ps -a` và `logs`, xử lý lỗi ở CI.
-- Nhận diện các giới hạn của `depends_on`, kể cả restart policy, biến môi trường, Docker DNS, dependency mất kết nối sau khởi động và các tùy chọn Compose khác phiên bản.
+- Read `depends_on` as a **directed dependency graph** between services.
+- Write both short and long syntax; explain `service_started`, `service_healthy`, and `service_completed_successfully`.
+- Distinguish between the *running* (`running`), *ready* (`healthy`), and *successfully completed* (`exit 0`) states.
+- Understand startup order and reverse-dependency shutdown order; avoid relying on declaration order in YAML.
+- Build a hands-on stack consisting of MariaDB, an initialization job, an HTTP API, and a smoke test job, complete with networks, volumes, runtime secrets, and healthchecks.
+- Validate configuration effectiveness, inspect steps with `docker compose ps -a` and `logs`, and handle errors in CI.
+- Identify the limitations of `depends_on`, including restart policies, environment variables, Docker DNS, dependencies losing connectivity after startup, and Compose options across different versions.
 
-> Ví dụ sử dụng Docker Compose v2 (`docker compose`) với Docker Engine chạy Linux containers. Các trường nâng cao như `depends_on.restart` và `depends_on.required` cần phiên bản Compose đủ mới; luôn kiểm tra `docker compose version` và `docker compose config` trên môi trường thực tế.
+> Examples use Docker Compose v2 (`docker compose`) with Docker Engine running Linux containers. Advanced fields such as `depends_on.restart` and `depends_on.required` require a sufficiently recent Compose version; always verify `docker compose version` and `docker compose config` on your actual environment.
 
-## 1. Quan hệ phụ thuộc là một đồ thị, không phải thứ tự dòng YAML
+## 1. Dependency Relationships Are a Graph, Not YAML Line Order
 
-Giả sử một stack có các service:
+Suppose a stack has the following services:
 
-- `db` lưu dữ liệu.
-- `init` tạo tài nguyên cần thiết cho API.
-- `api` phục vụ HTTP, cần `db` và `init`.
-- `smoke` gọi API để xác minh hành vi.
+- `db` stores data.
+- `init` creates resources needed by the API.
+- `api` serves HTTP and requires `db` and `init`.
+- `smoke` calls the API to verify behavior.
 
-Ta nói **api phụ thuộc vào db và init**, còn **smoke phụ thuộc vào api**.
+We say **api depends on db and init**, and **smoke depends on api**.
 
 ~~~mermaid
 flowchart TD
     DB["db<br/>MariaDB"]
-    INIT["init<br/>job khởi tạo"]
+    INIT["init<br/>init job"]
     API["api<br/>HTTP server"]
     SMOKE["smoke<br/>integration test"]
-    DB -->|"đợi DB healthy"| API
-    INIT -->|"đợi job exit 0"| API
-    API -->|"đợi API healthy"| SMOKE
+    DB -->|"wait for DB healthy"| API
+    INIT -->|"wait for job exit 0"| API
+    API -->|"wait for API healthy"| SMOKE
 ~~~
 
-Cách đọc các mũi tên: dependency phải đạt điều kiện được yêu cầu trước khi service phía sau bắt đầu. Ở đây `db` và `init` là **hai nhánh độc lập**, Compose có thể tiến hành chúng song song; không có cam kết `db` luôn bắt đầu trước `init` hoặc ngược lại.
+How to read the arrows: a dependency must reach the required condition before the downstream service starts. Here `db` and `init` are **two independent branches** that Compose can process in parallel; there is no guarantee that `db` always starts before `init` or vice versa.
 
-Một vài quy tắc nền tảng:
+A few foundational rules:
 
-1. `depends_on` nằm **dưới service phụ thuộc**, không phải dưới service được phụ thuộc. `api.depends_on.db` nghĩa là **api chờ db**, không phải db chờ api.
-2. Quan hệ tạo thành một **đồ thị phụ thuộc**. Vòng như `api → worker → api` là cấu hình không hợp lệ về quan hệ khởi động và phải thiết kế lại.
-3. Không nên dựa vào vị trí service trong `compose.yaml`. Viết `api` ở đầu file hay cuối file không thay thế `depends_on`.
-4. Khi Compose điều phối teardown có xét quan hệ phụ thuộc, service phụ thuộc thường được dừng/xóa **trước** dependency: ví dụ API dừng trước database.
-5. Quan hệ phụ thuộc **không tự cấp biến môi trường**, mật khẩu, quyền mount volume hoặc membership network. Các cơ chế đó phải khai báo riêng.
+1. `depends_on` is placed **under the dependent service**, not under the dependency service. `api.depends_on.db` means **api waits for db**, not db waits for api.
+2. Relationships form a **dependency graph**. A cycle such as `api → worker → api` is an invalid startup dependency configuration and must be redesigned.
+3. Do not rely on a service's position in `compose.yaml`. Placing `api` at the top or bottom of the file does not replace `depends_on`.
+4. When Compose orchestrates teardown while considering dependency relationships, dependent services are typically stopped/removed **before** their dependencies: for example, the API stops before the database.
+5. A dependency relationship **does not automatically provide environment variables**, passwords, volume mount permissions, or network membership. Those mechanisms must be declared separately.
 
-### Phân biệt ba câu hỏi
+### Distinguishing Three Questions
 
-| Câu hỏi | Cơ chế chính | Vì sao không giống nhau? |
+| Question | Primary Mechanism | Why They Are Not the Same |
 |---|---|---|
-| Service nào nên được khởi động trước? | `depends_on` | Mô tả quan hệ điều phối giữa các service. |
-| Hai service có thể tìm nhau và trao đổi TCP/HTTP không? | `networks`, tên service DNS và app đang lắng nghe cổng | Cùng project hoặc có `depends_on` chưa chắc đã có mạng chung. |
-| Dependency đã thực sự sẵn sàng phục vụ yêu cầu chưa? | `healthcheck`, phép thử kết nối/transaction, retry ứng dụng | Process chạy không đồng nghĩa database/schema/API đã sẵn sàng. |
+| Which service should be started first? | `depends_on` | Describes orchestration relationships between services. |
+| Can two services find each other and exchange TCP/HTTP traffic? | `networks`, DNS service names, and the app listening on a port | Being in the same project or having `depends_on` does not necessarily mean sharing a network. |
+| Is the dependency actually ready to serve requests? | `healthcheck`, connection/transaction probes, application retries | A running process does not mean the database/schema/API is ready. |
 
-## 2. Cú pháp ngắn: chờ service được khởi động
+## 2. Short Syntax: Waiting for a Service to Start
 
-Dạng cơ bản nhất:
+The most basic form:
 
 ~~~yaml
 services:
@@ -77,9 +77,9 @@ services:
     image: mariadb:11.4
 ~~~
 
-Đây là **trích đoạn mô tả quan hệ**, chưa phải project chạy độc lập vì image `example/api:dev` chỉ minh họa. Khi Compose khởi động API cùng dependency, nó cần khởi động `db` trước. Khi dừng/xóa các service liên quan, API là bên phải được xử lý trước DB.
+This is a **snippet illustrating the relationship**, not a standalone runnable project because the image `example/api:dev` is illustrative only. When Compose starts the API together with its dependencies, it must start `db` first. When stopping/removing the related services, the API must be processed before the DB.
 
-Dạng ngắn về bản chất tương ứng với điều kiện `service_started` trong cú pháp dài:
+The short form is essentially equivalent to the `service_started` condition in long syntax:
 
 ~~~yaml
 services:
@@ -89,13 +89,13 @@ services:
         condition: service_started
 ~~~
 
-**Không suy ra:** `db` đã chấp nhận kết nối SQL khi trạng thái chuyển sang `running`. MariaDB có thể vẫn đang khởi tạo datadir, chạy upgrade, thiết lập account và tạo schema.
+**Do not infer:** that `db` is already accepting SQL connections when its state transitions to `running`. MariaDB may still be initializing the datadir, running upgrades, setting up accounts, and creating schemas.
 
-Nếu API lập tức mở kết nối rồi thoát vì `Connection refused`, Compose đã hoàn thành điều kiện **started** nhưng **ứng dụng vẫn thất bại**. Đó là lý do cần phân biệt thứ tự khởi động với readiness.
+If the API immediately opens a connection and exits due to `Connection refused`, Compose has fulfilled the **started** condition, yet **the application still fails**. That is why startup order must be distinguished from readiness.
 
-### Ví dụ thứ tự dừng
+### Shutdown Order Example
 
-Giả sử:
+Suppose:
 
 ~~~yaml
 services:
@@ -111,13 +111,13 @@ services:
     image: mariadb:11.4
 ~~~
 
-Với các service có định nghĩa runnable phù hợp, chuỗi quan hệ là `gateway → api → db`. Compose bảo đảm xử lý dependency trước dependent khi khởi động, còn khi dừng/xóa stack thì điều phối theo thứ tự ngược: xử lý `gateway` trước `api`, rồi `db`.
+With runnable service definitions in place, the dependency chain is `gateway → api → db`. Compose ensures dependencies are processed before dependents during startup, while during stack stop/teardown it orchestrates in reverse order: handling `gateway` before `api`, then `db`.
 
-Điều này hữu ích để giảm khả năng gateway gọi API đang dừng hoặc API ghi vào DB đã bị dừng. Nhưng **nó không thay thế graceful shutdown**: ứng dụng vẫn cần xử lý SIGTERM, hoàn tất giao dịch đang thực hiện và dừng nhận request đúng cách.
+This helps reduce the chance of the gateway calling an API that is shutting down or the API writing to a DB that has already stopped. However, **it does not replace graceful shutdown**: the application still needs to handle SIGTERM, finish in-flight transactions, and stop accepting requests properly.
 
-## 3. Cú pháp dài: mô tả điều kiện cần đạt
+## 3. Long Syntax: Describing Conditions to Satisfy
 
-Khi yêu cầu phức tạp hơn “đã bắt đầu chạy”, dùng dạng mapping:
+When requirements go beyond "has started running," use the mapping form:
 
 ~~~yaml
 services:
@@ -129,19 +129,19 @@ services:
         condition: service_completed_successfully
 ~~~
 
-Từng dependency có điều kiện riêng; API chỉ nên được bắt đầu khi các dependency bắt buộc đã đạt điều kiện tương ứng.
+Each dependency has its own condition; the API should only be started once its required dependencies have satisfied their respective conditions.
 
-### Ba điều kiện cốt lõi
+### Three Core Conditions
 
-| `condition` | Compose đợi điều gì? | Phù hợp với | Không bảo đảm |
+| `condition` | What Does Compose Wait For? | Suitable For | Does Not Guarantee |
 |---|---|---|---|
-| `service_started` | Dependency đã được khởi động theo ngữ nghĩa của Compose. | Service không cần readiness đặc biệt, hoặc app có retry tốt. | Không bảo đảm port, DB, API hay dữ liệu sẵn sàng. |
-| `service_healthy` | Dependency đạt `healthy` theo **healthcheck** của nó. | Database, HTTP API, cache cần thời gian khởi tạo. | Không bảo đảm mọi chức năng/credential đều hợp lệ; chỉ đúng với nội dung healthcheck. |
-| `service_completed_successfully` | Dependency dạng job đã kết thúc **thành công (exit code 0)**. | Migration, seed, bootstrap/one-shot job. | Không bảo đảm job đã làm đúng nghiệp vụ nếu script báo exit 0 sai. |
+| `service_started` | The dependency has been started according to Compose semantics. | Services that do not need special readiness, or apps with good retries. | Does not guarantee the port, DB, API, or data is ready. |
+| `service_healthy` | The dependency reaches `healthy` according to its **healthcheck**. | Databases, HTTP APIs, caches that need initialization time. | Does not guarantee all functionality/credentials are valid; only as accurate as the healthcheck content. |
+| `service_completed_successfully` | A job-style dependency has finished **successfully (exit code 0)**. | Migrations, seeds, bootstrap/one-shot jobs. | Does not guarantee the job performed business logic correctly if the script returns exit 0 erroneously. |
 
-### 3.1. `service_healthy` cần một healthcheck có ý nghĩa
+### 3.1. `service_healthy` Requires a Meaningful Healthcheck
 
-Để Compose biết DB healthy, service phải có healthcheck phù hợp:
+For Compose to know the DB is healthy, the service must have an appropriate healthcheck:
 
 ~~~yaml
 services:
@@ -161,19 +161,19 @@ services:
         condition: service_healthy
 ~~~
 
-Câu lệnh `healthcheck.sh` trong ví dụ là công cụ có sẵn ở những image MariaDB chính thức phù hợp; khi đổi image/version, hãy kiểm tra công cụ thực tế. Healthcheck chỉ hữu ích nếu nó đo đúng điều mà dependent cần.
+The `healthcheck.sh` command in the example is a utility built into suitable official MariaDB images; when changing images/versions, verify the actual available tool. A healthcheck is only useful if it measures what the dependent actually needs.
 
-**Phân biệt:**
+**Distinguish:**
 
-- `running`: process chính đã chạy.
-- `healthy`: các lần kiểm tra healthcheck gần đây đạt yêu cầu.
-- `ready cho nghiệp vụ`: API có thể mở kết nối bằng credential thật, kiểm tra schema, thực hiện query/transaction; có thể cần phép thử sâu hơn healthcheck.
+- `running`: the main process has started.
+- `healthy`: recent healthcheck runs passed the required check.
+- `business-ready`: the API can open a connection using real credentials, verify the schema, and execute queries/transactions; this may require deeper checks than a healthcheck.
 
-Nếu healthcheck chỉ chạy `echo ok` thì Compose có thể đợi được trạng thái healthy, nhưng đó không chứng minh database hay HTTP service có hoạt động.
+If a healthcheck only runs `echo ok`, Compose can wait for the healthy state, but that does not prove the database or HTTP service is working.
 
-### 3.2. `service_completed_successfully` dành cho job một lần
+### 3.2. `service_completed_successfully` Is for One-Shot Jobs
 
-Một tác vụ khởi tạo khác với service chạy lâu dài:
+An initialization task differs from a long-running service:
 
 ~~~yaml
 services:
@@ -188,24 +188,24 @@ services:
         condition: service_completed_successfully
 ~~~
 
-Job `init` được thiết kế để chạy xong và thoát. Exit code `0` biểu thị thành công theo quy ước; exit code khác `0` làm điều kiện hoàn thành thành công không được thỏa mãn.
+The `init` job is designed to run to completion and exit. Exit code `0` indicates success by convention; a non-zero exit code leaves the successful completion condition unsatisfied.
 
-Không dùng `service_completed_successfully` để chờ MariaDB, web server hoặc worker daemon đang được thiết kế chạy liên tục. Những service ấy không nên thoát thành công chỉ để API bắt đầu.
+Do not use `service_completed_successfully` to wait for MariaDB, a web server, or a worker daemon designed to run continuously. Those services should not exit successfully just so the API can start.
 
-Cũng đừng coi **exit 0** của script khởi tạo là bằng chứng tự động cho tính đúng đắn của migration. Script phải kiểm tra lỗi và trả mã thoát đúng, có log phù hợp và cần bảo đảm idempotent khi chạy lặp lại.
+Also do not treat an initialization script's **exit 0** as automatic proof that a migration is correct. The script must check for errors and return accurate exit codes, produce proper logs, and ensure idempotency across repeated runs.
 
-## 4. Bài lab: database + init job + API + smoke test
+## 4. Lab: Database + Init Job + API + Smoke Test
 
-Bài thực hành này tạo một stack tái sử dụng được trên máy phát triển:
+This hands-on lab creates a reproducible stack on a development machine:
 
-- `db`: MariaDB, có runtime secrets, named volume và healthcheck.
-- `init`: job dùng Alpine ghi file khởi tạo vào named volume rồi thoát `0`.
-- `api`: Python HTTP server chỉ bắt đầu sau khi `db` healthy và `init` hoàn thành thành công.
-- `smoke`: job thuộc profile `tests`, đợi `api` healthy rồi gọi HTTP để kiểm tra file đã được tạo.
+- `db`: MariaDB with runtime secrets, a named volume, and a healthcheck.
+- `init`: an Alpine-based job that writes an initialization file to a named volume and exits `0`.
+- `api`: a Python HTTP server that only starts after `db` is healthy and `init` has completed successfully.
+- `smoke`: a job in the `tests` profile that waits for `api` to be healthy and then sends an HTTP request to verify the created file.
 
-**Lưu ý giới hạn cố ý của lab:** API minh họa bằng Python HTTP server và **chưa thực hiện query SQL**. Quan hệ `api → db` chứng minh Compose chờ healthcheck DB; để kiểm thử nghiệp vụ thật, bạn phải dùng API/driver có kết nối và xác thực SQL. Mô hình phân biệt đúng điều kiện khởi động với readiness nghiệp vụ.
+**Note on the lab's intentional limitation:** The API is demonstrated with Python's HTTP server and **does not perform SQL queries yet**. The `api → db` relationship demonstrates Compose waiting for the DB healthcheck; for real business testing, you must use an API/driver that connects to and authenticates with SQL. This model properly separates startup conditions from business readiness.
 
-### 4.1. Cấu trúc project
+### 4.1. Project Structure
 
 ~~~text
 depends-on-lab/
@@ -217,7 +217,7 @@ depends-on-lab/
     └── db_root_password.txt
 ~~~
 
-Tạo hai file mật khẩu riêng bằng công cụ tạo giá trị ngẫu nhiên phù hợp. Ví dụ trên Linux/macOS/WSL có OpenSSL:
+Create two separate password files using an appropriate random value generator. For example, on Linux/macOS/WSL with OpenSSL:
 
 ~~~bash
 mkdir -p secrets
@@ -225,22 +225,22 @@ openssl rand -hex 24 > secrets/db_password.txt
 openssl rand -hex 24 > secrets/db_root_password.txt
 ~~~
 
-Không sử dụng cùng password ngắn cho tài khoản ứng dụng và root. Các file phải được bảo vệ quyền đọc của host/daemon và không được commit lên Git.
+Do not use the same short password for the application account and root. The files must have restricted read permissions for the host/daemon and must not be committed to Git.
 
-Trong `.gitignore`:
+In `.gitignore`:
 
 ~~~gitignore
 secrets/
 .env.local
 ~~~
 
-Trong `.env` (chỉ chứa giá trị không nhạy cảm):
+In `.env` (containing only non-sensitive values):
 
 ~~~dotenv
 WEB_PORT=8080
 ~~~
 
-### 4.2. File `compose.yaml` đầy đủ
+### 4.2. Full `compose.yaml` File
 
 ~~~yaml
 name: depends-on-lab
@@ -341,9 +341,9 @@ secrets:
     file: ./secrets/db_root_password.txt
 ~~~
 
-Trong cấu hình này, `smoke` có profile nên không chạy khi gọi `docker compose up -d` thông thường. Mục đích là giữ một job kiểm thử có thể chủ động gọi sau khi stack sẵn sàng.
+In this configuration, `smoke` has a profile so it does not run during a normal `docker compose up -d`. The goal is to keep a test job that can be explicitly invoked after the stack is ready.
 
-### 4.3. Diễn giải quan hệ trong lab
+### 4.3. Interpreting the Relationships in the Lab
 
 ~~~mermaid
 flowchart LR
@@ -352,20 +352,20 @@ flowchart LR
     API -->|"service_healthy"| SMOKE["smoke<br/>one-shot test"]
 ~~~
 
-| Service | Có `depends_on` không? | Điều kiện trước khi được bắt đầu |
+| Service | Has `depends_on`? | Condition Before Starting |
 |---|---|---|
-| `db` | Không | Không bị ràng buộc bởi service khác trong mô hình này. |
-| `init` | Không | Không bị ràng buộc; có thể khởi động song song với DB. |
-| `api` | Có: `db` và `init` | DB healthy **và** init hoàn thành thành công. |
-| `smoke` | Có: `api` | API healthy; job chỉ được chạy khi chủ động bật profile/nhắm đúng service. |
+| `db` | No | Not constrained by another service in this model. |
+| `init` | No | Not constrained; can start in parallel with DB. |
+| `api` | Yes: `db` and `init` | DB is healthy **and** init completed successfully. |
+| `smoke` | Yes: `api` | API is healthy; job only runs when profile is explicitly enabled/targeted. |
 
-**Vì sao có `network_mode: "none"` cho init?** Job `init` chỉ ghi file vào named volume, không cần trao đổi mạng. Cấu hình này làm rõ rằng **quan hệ `depends_on` không yêu cầu các service phải chia sẻ network**. `init` cung cấp dữ liệu qua volume, không qua TCP/HTTP. Ngược lại, `api` và `db` cùng ở `backend` để API thực tế có thể truy cập DB qua tên service `db`.
+**Why does `init` have `network_mode: "none"`?** The `init` job only writes a file to a named volume and does not need network communication. This configuration clarifies that **`depends_on` relationships do not require services to share a network**. `init` provides data through a volume, not over TCP/HTTP. Conversely, `api` and `db` are both on `backend` so the API can reach the DB using the service name `db`.
 
-**Vì sao cả DB và init đều liên quan đến api?** Chúng là hai điều kiện khác bản chất: DB là server chạy lâu dài cần readiness, còn init là tác vụ phải kết thúc thành công.
+**Why do both DB and init relate to api?** They represent two fundamentally different conditions: DB is a long-running server needing readiness, while init is a task that must terminate successfully.
 
-### 4.4. Kiểm tra cấu hình trước khi khởi động
+### 4.4. Validating Configuration Before Startup
 
-Từ thư mục lab:
+From the lab directory:
 
 ~~~bash
 docker compose version
@@ -374,7 +374,7 @@ docker compose config
 docker compose config --services
 ~~~
 
-Khi Compose hiểu cú pháp dài, mô hình hiệu lực cho `api` cần giữ các điều kiện:
+When Compose understands the long syntax, the effective model for `api` should retain these conditions:
 
 ~~~yaml
 depends_on:
@@ -384,11 +384,11 @@ depends_on:
     condition: service_completed_successfully
 ~~~
 
-Kết quả của `docker compose config` có thể được chuẩn hóa và thêm một số field mặc định theo phiên bản. Quan trọng là **quan hệ và condition phải còn đúng**.
+The output of `docker compose config` may be normalized and include default fields depending on the version. What matters is that **the relationships and conditions remain accurate**.
 
-`docker compose config -q` trả `0` không chứng minh MariaDB đã tạo schema hay file secret có thể mount trên Docker Engine. Cần kiểm thử runtime tiếp theo.
+`docker compose config -q` returning `0` does not prove MariaDB has created the schema or that secret files can be mounted on Docker Engine. Runtime verification is still required next.
 
-### 4.5. Khởi động stack
+### 4.5. Starting the Stack
 
 ~~~bash
 docker compose up -d
@@ -396,35 +396,35 @@ docker compose ps -a
 docker compose logs --tail=80 db init api
 ~~~
 
-Một diễn tiến hợp lý:
+A reasonable progression:
 
-1. Compose tạo network, named volumes và các container cần thiết.
-2. `db` khởi động; MariaDB có thể cần thời gian khởi tạo datadir, user và database.
-3. `init` chạy lệnh ghi `/seed/index.html` vào volume `site_data` rồi thoát với exit code `0`.
-4. Compose đợi `db` healthy và `init` hoàn thành thành công rồi mới khởi động `api`.
-5. `api` nhận volume `site_data` tại `/srv` và HTTP server cung cấp file `index.html`.
-6. `smoke` không tự chạy vì được đặt trong profile `tests`.
+1. Compose creates the network, named volumes, and required containers.
+2. `db` starts; MariaDB may take time to initialize the datadir, user, and database.
+3. `init` runs its command to write `/seed/index.html` to the `site_data` volume and exits with code `0`.
+4. Compose waits for `db` to become healthy and `init` to complete successfully before starting `api`.
+5. `api` mounts the `site_data` volume at `/srv` and the HTTP server serves `index.html`.
+6. `smoke` does not run automatically because it belongs to the `tests` profile.
 
-Trên `docker compose ps -a`, một kết quả **bình thường** là `db`/`api` đang running (và đạt healthy sau vài chu kỳ), còn `init` ở trạng thái `Exited (0)`. Đừng nhầm việc `init` đã exited với sự cố: đó là kết quả mong đợi của một **one-shot job**.
+In `docker compose ps -a`, a **normal** result shows `db`/`api` running (and reaching healthy after a few intervals), while `init` shows `Exited (0)`. Do not mistake `init` having exited for an issue: that is the expected outcome of a **one-shot job**.
 
-### 4.6. Kiểm tra endpoint HTTP và network
+### 4.6. Testing the HTTP Endpoint and Network
 
-Từ host:
+From the host:
 
 ~~~bash
 docker compose port api 8000
 curl -i http://127.0.0.1:8080/
 ~~~
 
-Nếu `WEB_PORT` không bị ghi đè, request `/` phải trả HTTP `200` và body chứa:
+If `WEB_PORT` is not overridden, the `/` request should return HTTP `200` and a body containing:
 
 ~~~text
 initialized-by-init-job
 ~~~
 
-Nếu Compose publish cổng host khác, sử dụng kết quả `docker compose port api 8000` thay vì đoán cổng. Chẳng hạn `127.0.0.1:8090` nghĩa là phải truy cập `http://127.0.0.1:8090/`. Không dùng `localhost:3306` trong API để kết nối MariaDB: bên trong container, `localhost` chỉ chính container đó. Địa chỉ logic DB là `db:3306` trên network `backend`.
+If Compose publishes a different host port, use the output of `docker compose port api 8000` instead of guessing the port. For instance, `127.0.0.1:8090` means you must access `http://127.0.0.1:8090/`. Do not use `localhost:3306` inside the API to connect to MariaDB: inside a container, `localhost` refers only to that container itself. The logical DB address is `db:3306` on the `backend` network.
 
-Thử kiểm tra DNS và kết nối TCP từ API bằng thư viện chuẩn Python:
+Try verifying DNS and TCP connectivity from the API using Python's standard library:
 
 ~~~bash
 docker compose exec -T api python -c "import socket; print(socket.gethostbyname('db'))"
@@ -432,40 +432,40 @@ docker compose exec -T api python -c "import socket; print(socket.gethostbyname(
 docker compose exec -T api python -c "import socket; s=socket.create_connection(('db',3306),timeout=5); print('db TCP reachable'); s.close()"
 ~~~
 
-Hai phép thử này chứng minh API có thể phân giải tên và mở TCP tới DB. Chúng **không** kiểm tra xác thực SQL hoặc tính đúng của schema; để hoàn thiện integration test của ứng dụng thật, cần một truy vấn database bằng driver và credential hợp lệ.
+These two tests prove that the API can resolve the hostname and open a TCP connection to the DB. They do **not** verify SQL authentication or schema correctness; to complete a real application integration test, you need a database query using a valid driver and credentials.
 
-### 4.7. Chạy smoke test sau khi API healthy
+### 4.7. Running the Smoke Test After the API Is Healthy
 
 ~~~bash
 docker compose --profile tests run --rm -T smoke
 ~~~
 
-Kỳ vọng:
+Expected output:
 
 ~~~text
 smoke passed
 ~~~
 
-Job `smoke` chạy trong network `backend`, truy cập `http://api:8000/` và kiểm tra file do `init` tạo. Nó không dùng host port 8080. Đây là một minh họa trực tiếp cho hai cơ chế khác nhau:
+The `smoke` job runs on the `backend` network, accesses `http://api:8000/`, and checks the file created by `init`. It does not use host port 8080. This is a direct illustration of two distinct mechanisms:
 
-- `depends_on: api: condition: service_healthy` giúp điều phối việc bắt đầu smoke.
-- `wget` và `grep` quyết định **bài kiểm thử có thực sự pass không**, qua mã thoát của job.
+- `depends_on: api: condition: service_healthy` orchestrates when the smoke job starts.
+- `wget` and `grep` determine **whether the test actually passes**, via the job's exit code.
 
-`--rm` xóa container smoke sau khi job kết thúc, nhưng không xóa named volume `site_data` hay database volume `db_data`. Để xem trạng thái đầy đủ sau test, dùng `docker compose ps -a` và `logs` của các service dài hạn.
+`--rm` removes the smoke container after the job finishes, but it does not delete the `site_data` named volume or the `db_data` database volume. To inspect the full status after the test, use `docker compose ps -a` and the `logs` of long-running services.
 
-### 4.8. Dừng stack và lưu ý dữ liệu
+### 4.8. Stopping the Stack and Data Notes
 
 ~~~bash
 docker compose down
 ~~~
 
-`down` bình thường dọn container và network theo project, **giữ named volumes** `db_data` và `site_data`. Không dùng `down -v` nếu bạn muốn giữ dữ liệu database hoặc file của job init giữa các lần chạy.
+A normal `down` cleans up containers and networks for the project, **preserving the named volumes** `db_data` and `site_data`. Do not use `down -v` if you want to keep database data or init job files between runs.
 
-Nếu chạy lại `init`, script đang viết cùng đường dẫn `/seed/index.html` và có thể ghi đè file cũ. Trong hệ thống thực tế, migration/seed job phải có thiết kế **idempotent** (chạy nhiều lần không làm sai dữ liệu), khóa/transaction phù hợp và cơ chế rollback khi cần. `depends_on` không tự cung cấp các bảo đảm đó.
+If `init` runs again, the script writes to the same path `/seed/index.html` and may overwrite the old file. In real systems, migration/seed jobs must be designed to be **idempotent** (running multiple times does not corrupt data), with proper locking/transactions and rollback mechanisms when needed. `depends_on` does not provide those guarantees on its own.
 
-## 5. `service_started`, `service_healthy` và `service_completed_successfully` khác gì trong thực tế?
+## 5. How Do `service_started`, `service_healthy`, and `service_completed_successfully` Differ in Practice?
 
-### Tình huống A — API bị lỗi vì DB mới ở `running`
+### Scenario A — API Fails Because DB Is Only `running`
 
 ~~~yaml
 services:
@@ -474,15 +474,15 @@ services:
       - db
 ~~~
 
-Nếu MariaDB chưa sẵn sàng ở thời điểm API kết nối, API có thể nhận `Connection refused`, `timeout` hoặc lỗi SQL. Cú pháp ngắn không sai; điều kiện của nó chỉ ở mức `service_started`.
+If MariaDB is not ready when the API connects, the API may receive `Connection refused`, `timeout`, or an SQL error. The short syntax is not invalid; its condition is simply at the `service_started` level.
 
-Các hướng xử lý:
+Ways to handle this:
 
-- Có healthcheck DB phù hợp và dùng `condition: service_healthy` khi API thực sự cần DB sẵn sàng trước lúc start.
-- Có retry/backoff khi API mở kết nối để chịu được thời điểm DB khởi động chậm và các lỗi sau startup.
-- Kiểm tra credential, DNS, network và quyền SQL; healthcheck thành công không tự bảo đảm user ứng dụng có quyền truy vấn.
+- Define a proper DB healthcheck and use `condition: service_healthy` when the API truly needs the DB ready before starting.
+- Implement retry/backoff when the API opens connections to tolerate slow DB startup and post-startup disruptions.
+- Verify credentials, DNS, network, and SQL privileges; a passing healthcheck does not automatically guarantee the application user has query permissions.
 
-### Tình huống B — Job khởi tạo trả exit code khác 0
+### Scenario B — Initialization Job Returns a Non-Zero Exit Code
 
 ~~~yaml
 services:
@@ -497,24 +497,24 @@ services:
         condition: service_completed_successfully
 ~~~
 
-Đây là ví dụ mô phỏng lỗi, không phải cấu hình lab chính. Vì `init` trả `23`, nó không hoàn thành thành công; Compose không thể coi điều kiện của API là đã thỏa mãn. Hãy xem `docker compose ps -a` và `docker compose logs init` thay vì sửa API thành `service_started` chỉ để chạy cho qua.
+This is an error simulation example, not the main lab configuration. Because `init` returns `23`, it did not complete successfully; Compose cannot consider the API's condition satisfied. Inspect `docker compose ps -a` and `docker compose logs init` instead of changing the API to `service_started` just to get it running.
 
-Bài học quan trọng: một job **được phép kết thúc**, nhưng cần kết thúc với **exit code đúng**. Mã thoát của process khác với trạng thái healthcheck; one-shot job không cần ở trạng thái `healthy` sau khi đã hoàn thành.
+Key lesson: a job **is expected to terminate**, but it must terminate with the **correct exit code**. A process exit code is different from a healthcheck status; a one-shot job does not need to remain `healthy` after completion.
 
-### Tình huống C — Healthcheck quá nông
+### Scenario C — Overly Shallow Healthcheck
 
 ~~~yaml
 healthcheck:
   test: ["CMD-SHELL", "echo ok"]
 ~~~
 
-Nếu healthcheck luôn trả `0`, container có thể được đánh dấu healthy dù API không lắng nghe HTTP hoặc database không nhận truy vấn. `depends_on` chỉ tin vào trạng thái mà healthcheck cung cấp; nó không tự suy luận readiness.
+If a healthcheck always returns `0`, the container may be marked healthy even though the API is not listening on HTTP or the database is not accepting queries. `depends_on` only trusts the status reported by the healthcheck; it does not infer readiness on its own.
 
-Đối với HTTP service, nên kiểm tra một endpoint phù hợp; đối với database nên dùng công cụ healthcheck của engine, và với yêu cầu nghiệp vụ quan trọng cần kiểm thử xác thực/query khi thích hợp. Thiết kế healthcheck sao cho nó nhanh, có timeout và không in credential ra log.
+For HTTP services, check an appropriate endpoint; for databases, use the engine's healthcheck utility; and for critical business requirements, test authentication/queries where appropriate. Design healthchecks to be fast, use timeouts, and avoid printing credentials to logs.
 
-## 6. `depends_on` không tự tạo network, volume hay secret
+## 6. `depends_on` Does Not Automatically Create Networks, Volumes, or Secrets
 
-Trong thực tế, service phụ thuộc có thể dùng các cơ chế khác nhau:
+In practice, dependent services may rely on various mechanisms:
 
 ~~~yaml
 services:
@@ -550,41 +550,41 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Đây chỉ là một **đoạn minh họa các cơ chế**, không phải stack MariaDB hoàn chỉnh: database còn cần cấu hình init/credential thích hợp, image API phải tồn tại và chủ động đọc `DB_PASSWORD_FILE`. Điều cần rút ra là:
+This is only a **snippet illustrating mechanisms**, not a complete MariaDB stack: the database still needs proper init/credential configuration, and the API image must exist and actively read `DB_PASSWORD_FILE`. The takeaway is:
 
-| Vấn đề | Thuộc tính nào giải quyết? | `depends_on` có làm thay không? |
+| Concern | Which Property Solves It? | Does `depends_on` Handle It? |
 |---|---|---|
-| Thứ tự API khởi động sau DB | `depends_on` | **Có**, đây là mục đích chính. |
-| DB và API có thể phân giải tên nhau | `networks` và Docker DNS | **Không**. |
-| API biết hostname DB | `environment.DB_HOST` | **Không**. |
-| API được đọc password | `services.api.secrets` + nguồn secret + code đọc file | **Không**. |
-| Dữ liệu DB được giữ khi recreate | `volumes.db_data` | **Không**. |
-| DB được đo mức sẵn sàng | `healthcheck` | **Không**, nhưng condition `service_healthy` dựa vào nó. |
-| API chịu được DB mất kết nối sau startup | Retry, reconnect, timeout trong ứng dụng | **Không**. |
+| API startup order after DB | `depends_on` | **Yes**, this is its primary purpose. |
+| DB and API can resolve each other's names | `networks` and Docker DNS | **No**. |
+| API knows the DB hostname | `environment.DB_HOST` | **No**. |
+| API can read the password | `services.api.secrets` + secret source + file-reading code | **No**. |
+| DB data is preserved across recreate | `volumes.db_data` | **No**. |
+| DB readiness is measured | `healthcheck` | **No**, though the `service_healthy` condition relies on it. |
+| API tolerates DB disconnection after startup | Retries, reconnects, timeouts in the application | **No**. |
 
-Đặc biệt, `depends_on` không truyền biến `DB_HOST` hoặc password từ container DB sang API. Trong cùng Compose network, hostname nên là **tên service** `db`, không phải IP tĩnh của container. Runtime secrets phục vụ cấp credential, còn named volume giữ dữ liệu; không nhập nhằng ba trách nhiệm này.
+Specifically, `depends_on` does not pass `DB_HOST` or passwords from the DB container to the API. On the same Compose network, the hostname should be the **service name** `db`, not a static container IP. Runtime secrets provide credentials, while named volumes persist data; do not conflate these three responsibilities.
 
-## 7. Thứ tự shutdown và giới hạn trong vòng đời chạy dài
+## 7. Shutdown Order and Long-Running Lifecycle Limitations
 
-Compose có thể điều phối khởi động và dừng/xóa theo quan hệ phụ thuộc, nhưng startup ordering chỉ là **một giai đoạn** trong vòng đời ứng dụng.
+Compose can orchestrate startup and stop/removal according to dependency relationships, but startup ordering is only **one phase** in an application's lifecycle.
 
-### 7.1. Khi DB tự khởi động lại sau sự cố
+### 7.1. When the DB Restarts Automatically After a Failure
 
-Giả sử sau khi API đã chạy, MariaDB bị crash rồi Docker Engine khởi động lại DB do chính sách restart. `depends_on` **không phải watchdog tự động khởi động lại API**, và cũng không bảo đảm mọi connection pool của API còn hợp lệ.
+Suppose after the API is already running, MariaDB crashes and Docker Engine restarts the DB due to its restart policy. `depends_on` **is not a watchdog that automatically restarts the API**, nor does it guarantee all connections in the API's pool remain valid.
 
-API cần:
+The API needs:
 
-- Timeout khi kết nối/query.
-- Retry có backoff và giới hạn số lần hoặc thời gian.
-- Khôi phục connection pool khi socket cũ hỏng.
-- Healthcheck và readiness phản ánh khả năng phục vụ.
-- Circuit breaker hoặc phương án giảm chức năng nếu dependency tạm thời lỗi, tùy yêu cầu hệ thống.
+- Timeouts on connections and queries.
+- Retries with backoff and a maximum attempt count or time limit.
+- Connection pool recovery when old sockets break.
+- Healthchecks and readiness probes reflecting serving capability.
+- Circuit breakers or graceful degradation if a dependency temporarily fails, depending on system requirements.
 
-**Trạng thái healthy ở lúc start không phải hợp đồng dependency sẽ healthy mãi mãi.**
+**A healthy status at startup is not a contract that the dependency will remain healthy forever.**
 
-### 7.2. `stop_grace_period` và graceful shutdown
+### 7.2. `stop_grace_period` and Graceful Shutdown
 
-Nếu API cần thời gian hoàn tất request hoặc flush dữ liệu, bạn có thể cấu hình:
+If the API needs time to finish in-flight requests or flush data, you can configure:
 
 ~~~yaml
 services:
@@ -595,13 +595,13 @@ services:
       - db
 ~~~
 
-Compose có thể dừng API trước DB theo quan hệ phụ thuộc, nhưng còn cần process API xử lý tín hiệu dừng và giải phóng tài nguyên. `stop_grace_period` đặt thời gian chờ trước khi dừng cưỡng bức theo hỗ trợ của runtime; nó không viết thay logic shutdown của ứng dụng.
+Compose can stop the API before the DB based on the dependency relationship, but the API process still needs to handle stop signals and release resources. `stop_grace_period` sets the wait time before forceful termination as supported by the runtime; it does not write the application's shutdown logic for you.
 
-Với service stateful, thiết kế **shutdown đúng** quan trọng không kém **startup đúng**. Đừng dựa vào `depends_on` để thay thế transaction commit, queue acknowledgment hoặc chính sách dữ liệu.
+For stateful services, designing **proper shutdown** is just as important as **proper startup**. Do not rely on `depends_on` to replace transaction commits, queue acknowledgments, or data policies.
 
-## 8. Hai tùy chọn nâng cao: `restart` và `required` trong dạng dài
+## 8. Two Advanced Options: `restart` and `required` in Long Syntax
 
-Ngoài `condition`, những phiên bản Docker Compose v2 đủ mới hỗ trợ các tùy chọn mô tả quan hệ bổ sung.
+Beyond `condition`, sufficiently recent Docker Compose v2 versions support additional relationship options.
 
 ### 8.1. `depends_on.<service>.restart: true`
 
@@ -615,9 +615,9 @@ services:
         restart: true
 ~~~
 
-Ý nghĩa của thuộc tính `restart: true` **bên trong `depends_on`**: khi Compose thực hiện một thao tác được hỗ trợ cập nhật/khởi động lại dependency theo cách rõ ràng, Compose có thể khởi động lại dependent để nó thiết lập lại kết nối.
+Meaning of `restart: true` **inside `depends_on`**: when Compose performs a supported explicit update/restart operation on a dependency, Compose can restart the dependent so it re-establishes connections.
 
-Đừng nhầm với chính sách:
+Do not confuse this with the policy:
 
 ~~~yaml
 services:
@@ -625,14 +625,14 @@ services:
     restart: unless-stopped
 ~~~
 
-Hai `restart` này có vai trò khác nhau:
+These two `restart` fields serve different roles:
 
-| Vị trí | Ý nghĩa |
+| Location | Meaning |
 |---|---|
-| `services.api.depends_on.db.restart: true` | Điều phối khởi động lại API **theo thao tác Compose có kiểm soát trên DB**, khi implementation hỗ trợ. |
-| `services.api.restart: unless-stopped` | Chính sách của Docker Engine đối với container API khi process dừng hoặc daemon khởi động lại, theo quy tắc runtime. |
+| `services.api.depends_on.db.restart: true` | Orchestrates restarting the API **following a controlled Compose operation on the DB**, when supported by the implementation. |
+| `services.api.restart: unless-stopped` | Docker Engine policy for the API container when its process exits or the daemon restarts, according to runtime rules. |
 
-`depends_on.restart: true` **không kích hoạt khi runtime tự restart dependency sau crash**. Không nên dùng nó thay retry/reconnect của ứng dụng. Tùy chọn này cần Compose phiên bản hỗ trợ (được đưa vào dòng Compose v2 từ khoảng v2.17), và hành vi cụ thể nên được xác minh với câu lệnh Compose thực tế.
+`depends_on.restart: true` **does not trigger when the runtime automatically restarts a dependency after a crash**. It should not be used in place of application-level retry/reconnect logic. This option requires a supporting Compose version (introduced in the Compose v2 line around v2.17), and exact behavior should be verified with actual Compose commands.
 
 ### 8.2. `depends_on.<service>.required: false`
 
@@ -651,22 +651,22 @@ services:
     command: ["/bin/sh", "-c", "sleep 3600"]
 ~~~
 
-Ý định của `required: false` là biến dependency thành **tùy chọn**; Compose có thể cảnh báo nếu dependency không được khởi động/có sẵn, thay vì coi đó là dependency bắt buộc trong các điều kiện được implementation hỗ trợ. Điều này phù hợp cho thành phần quan sát hoặc tính năng phụ, không phù hợp với database bắt buộc để API phục vụ nghiệp vụ.
+The intent of `required: false` is to mark a dependency as **optional**; Compose may warn if the dependency is not started/available rather than treating it as a mandatory dependency under implementation-supported conditions. This suits observability components or auxiliary features, not a mandatory database required for the API to serve business logic.
 
-Cần lưu ý:
+Keep in mind:
 
-- `required` mặc định là `true`.
-- Tùy chọn `required: false` được hỗ trợ trong những phiên bản Docker Compose v2 mới hơn (khoảng v2.20 trở đi); xác minh bằng `docker compose config -q` và tài liệu phiên bản thực tế.
-- Nếu service `metrics` không được bật do profile, tổ hợp `profiles`/`depends_on` cần được kiểm tra với đúng bản Compose; một quan hệ optional không đồng nghĩa mọi cấu hình profile đều tự trở nên hợp lệ.
-- **Ứng dụng API phải hoạt động được khi metrics vắng mặt.** Nếu code vẫn xem metrics là bắt buộc, `required: false` chỉ chuyển lỗi từ Compose sang runtime.
+- `required` defaults to `true`.
+- `required: false` is supported in newer Docker Compose v2 versions (around v2.20 and later); verify with `docker compose config -q` and your version's documentation.
+- If the `metrics` service is disabled by a profile, the `profiles`/`depends_on` combination should be tested against your exact Compose version; an optional relationship does not make every profile configuration automatically valid.
+- **The API application must still function when metrics is absent.** If the code still treats metrics as mandatory, `required: false` merely shifts the error from Compose to runtime.
 
-**Không sử dụng `required: false` cho DB chỉ để che một lỗi healthcheck.** Việc bỏ qua điều kiện dependency không sửa được một hệ thống không thể xử lý request khi DB vắng mặt.
+**Do not use `required: false` for a DB just to mask a healthcheck failure.** Bypassing a dependency condition will not fix a system that cannot handle requests without the DB.
 
-## 9. Profiles, chạy service riêng và đồ thị phụ thuộc hiệu lực
+## 9. Profiles, Running Individual Services, and the Effective Dependency Graph
 
-Compose có thể chứa các job test, debug hoặc observability mà không muốn khởi động trong lần chạy thông thường.
+Compose may contain test, debug, or observability jobs that you do not want to start during normal runs.
 
-Ví dụ trong lab:
+Example from the lab:
 
 ~~~yaml
 smoke:
@@ -676,49 +676,49 @@ smoke:
       condition: service_healthy
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-profile `tests` chưa bật nên `smoke` không tự chạy.
+the `tests` profile is not active, so `smoke` does not start automatically.
 
-Khi muốn chạy job:
+When you want to run the job:
 
 ~~~bash
 docker compose --profile tests run --rm -T smoke
 ~~~
 
-Compose áp dụng profile và quan hệ phụ thuộc phù hợp với lệnh được gọi. Mô hình phải hợp lệ sau khi chọn profile; nếu service bắt buộc bị tắt bởi profile không tương thích, cần bật profile tương ứng hoặc thiết kế lại quan hệ.
+Compose applies the profile and dependency relationships appropriate for the invoked command. The model must be valid after profile selection; if a required service is disabled by an incompatible profile, enable the corresponding profile or redesign the relationship.
 
-### `run --no-deps` bỏ qua việc tự khởi động dependency
+### `run --no-deps` Skips Automatically Starting Dependencies
 
-Nếu muốn chạy một service **mà không yêu cầu Compose tự start các dependency** trong một tình huống có chủ đích, lệnh `docker compose run` có tùy chọn `--no-deps` trong những phiên bản hỗ trợ:
+If you want to run a service **without having Compose automatically start its dependencies** in an intentional scenario, `docker compose run` provides the `--no-deps` option in supporting versions:
 
 ~~~bash
 docker compose --profile tests run --rm -T --no-deps smoke
 ~~~
 
-Ở lab, nếu API chưa chạy, job có thể thất bại vì không truy cập được `api:8000`. Điều này **không chứng minh `depends_on` bị lỗi**; bạn đã yêu cầu lệnh run không tự khởi động dependency.
+In the lab, if the API is not running yet, the job may fail because it cannot reach `api:8000`. This **does not prove `depends_on` is broken**; you explicitly instructed the run command not to start dependencies automatically.
 
-Dùng `--no-deps` khi các dependency đã được quản lý bởi quy trình khác hoặc khi bạn cố ý kiểm thử hành vi lúc thiếu dependency. Không dùng nó làm mặc định cho integration test mà không có bước dựng các service nền.
+Use `--no-deps` when dependencies are already managed by another process or when you intentionally want to test behavior when a dependency is missing. Do not use it as the default for integration tests without a step that brings up the underlying services.
 
-### Một service được nhắm đích có thể kéo theo dependency
+### Targeting One Service Can Pull In Its Dependencies
 
-Khi bạn chạy:
+When you run:
 
 ~~~bash
 docker compose up -d api
 ~~~
 
-Compose có thể tạo/khởi động các dependency `db` và `init` theo đồ thị hiệu lực, dù bạn không liệt kê tên của chúng trong câu lệnh. Đây là lợi ích của việc mô tả quan hệ rõ ràng thay vì viết script thủ công kiểu “start db; sleep 10; start api”.
+Compose can create/start the dependencies `db` and `init` according to the effective graph, even though you did not list their names in the command. This is the benefit of declaring relationships explicitly instead of writing manual scripts like "start db; sleep 10; start api".
 
-Nếu muốn thay đổi quan hệ giữa các môi trường, dùng các file Compose bổ sung và kiểm tra `docker compose -f compose.yaml -f compose.test.yaml config`. Đừng dựa vào việc file override chỉ thêm biến môi trường để sửa được một dependency mà code ứng dụng thực sự yêu cầu.
+If you want to change relationships between environments, use additional Compose files and inspect `docker compose -f compose.yaml -f compose.test.yaml config`. Do not rely on an override file that only adds environment variables to fix a dependency the application code actually requires.
 
-## 10. Cách kiểm tra và chẩn đoán khi khởi động
+## 10. How to Verify and Diagnose Startup Issues
 
-### 10.1. Những lệnh quan sát quan trọng
+### 10.1. Essential Inspection Commands
 
 ~~~bash
 docker compose config -q
@@ -728,66 +728,66 @@ docker compose logs --tail=100 db init api
 docker compose port api 8000
 ~~~
 
-Mỗi lệnh trả lời một câu hỏi riêng:
+Each command answers a different question:
 
-| Lệnh | Giải đáp | Không chứng minh |
+| Command | What It Answers | What It Does Not Prove |
 |---|---|---|
-| `config -q` | YAML và quan hệ Compose được chấp nhận về mặt cấu hình? | Database có đang chạy và healthy không? |
-| `config` | `depends_on` sau khi Compose đọc/gộp file có đúng không? | Healthcheck và init job có thực sự thành công không? |
-| `ps -a` | Container nào đang running, exited, healthy/unhealthy? | Mọi request nghiệp vụ đều đúng không? |
-| `logs db init api` | Process và healthcheck liên quan báo lỗi gì? | Exit code của lệnh logs có đại diện kết quả nghiệp vụ không? |
-| `port api 8000` | Port 8000 bên trong API đã publish ra host ở đâu? | HTTP đã sẵn sàng và nội dung trả đúng không? |
-| `curl /` và test SQL thật | Đường HTTP/SQL có đáp ứng yêu cầu không? | Chỉ kiểm tra đúng phạm vi endpoint/test được gọi. |
+| `config -q` | Are the YAML and Compose relationships valid structurally? | Is the database running and healthy? |
+| `config` | Is `depends_on` accurate after Compose parses/merges files? | Did the healthcheck and init job actually succeed? |
+| `ps -a` | Which containers are running, exited, healthy/unhealthy? | Do all business requests succeed? |
+| `logs db init api` | What errors did the related processes and healthchecks report? | Does the `logs` command's exit code represent business results? |
+| `port api 8000` | Where is port 8000 inside the API published on the host? | Is HTTP ready and returning the right content? |
+| `curl /` and real SQL tests | Does the HTTP/SQL path meet requirements? | Only verifies the scope of the specific endpoint/test called. |
 
-Một lỗi phổ biến là thấy `docker compose logs` trả exit code `0` rồi kết luận ứng dụng không lỗi. `logs` thành công nghĩa là thao tác **đọc log** thành công; nội dung log có thể chứa lỗi nghiêm trọng.
+A common mistake is seeing `docker compose logs` return exit code `0` and concluding the application has no errors. `logs` succeeding means the operation of **reading logs** succeeded; the log contents themselves may contain critical errors.
 
-### 10.2. Bảng lỗi thường gặp
+### 10.2. Common Failure Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Steps |
 |---|---|---|
-| API khởi động trước DB sẵn sàng | Dùng short syntax hoặc `service_started` trong khi API không có retry. | Thêm healthcheck có ý nghĩa và `service_healthy`; bổ sung retry của API. |
-| API không được khởi động vì DB unhealthy | Healthcheck DB báo thất bại, timeout/retries chưa đủ hoặc DB chưa init xong. | Xem `ps -a`, `logs db`, script healthcheck, file secret và named volume. |
-| API chờ init mãi hoặc Compose báo dependency không hoàn thành thành công | `init` exited non-zero hoặc command của job còn chạy. | `docker compose ps -a`, `logs init` và exit code process; không đổi điều kiện bừa bãi. |
-| Init job exited 0 nhưng ứng dụng vẫn lỗi | Job báo success nhưng không thực hiện đúng hoặc không idempotent. | Kiểm tra artifact, file/DB schema và nội dung script. |
-| API healthy nhưng DB query của API lỗi | Healthcheck API chỉ gọi HTTP, không kiểm tra DB credential/SQL. | Thử truy vấn có xác thực và kiểm tra cấu hình DB trong ứng dụng. |
-| API không phân giải được `db` | API và DB không cùng network hoặc sai hostname. | Kiểm tra `service.networks`, Docker DNS, tên service và `socket.gethostbyname`. |
-| API không có password file dù chờ DB healthy | `depends_on` không cấp secret. | Kiểm tra `services.api.secrets`, top-level `secrets`, đường dẫn `_FILE` và quyền. |
-| Thay password file mà API vẫn từ chối xác thực | DB cũ trên volume giữ account/password, hoặc app không reload secret. | Làm rotation đúng phía DB + consumer, không chỉ sửa file nguồn. |
-| Một service restart khiến service khác không tự reconnect | `depends_on` không tự sửa connection pool sau runtime failure. | Thêm retry/reconnect; phân biệt `restart` của Engine và của `depends_on`. |
-| Khi bật profile tests, Compose báo dependency không hợp lệ | Profile/dependency graph hiệu lực không đồng bộ. | Kiểm tra `--profile`, `config --profiles` nếu có và `depends_on` bắt buộc. |
-| Job smoke không chạy khi `up -d` | Job thuộc profile `tests` bị tắt theo mặc định. | Chủ động `--profile tests run --rm -T smoke`. |
-| `docker compose up -d` thành công nhưng integration test thất bại | Up chỉ tạo/khởi động stack, không tự kiểm tra endpoint nghiệp vụ. | Dùng smoke test và kiểm tra mã thoát, logs, healthcheck và SQL/HTTP thật. |
+| API starts before DB is ready | Using short syntax or `service_started` while API lacks retries. | Add a meaningful healthcheck and `service_healthy`; add retries in the API. |
+| API does not start because DB is unhealthy | DB healthcheck fails, timeout/retries too low, or DB hasn't finished init. | Check `ps -a`, `logs db`, healthcheck script, secret files, and named volume. |
+| API waits on init forever or Compose reports dependency did not complete successfully | `init` exited non-zero or the job command is still running. | Check `docker compose ps -a`, `logs init`, and process exit code; do not blindly change the condition. |
+| Init job exited 0 but application still fails | Job reported success without doing the right work or wasn't idempotent. | Check artifacts, files/DB schema, and script contents. |
+| API is healthy but API's DB queries fail | API healthcheck only checks HTTP, not DB credentials/SQL. | Run an authenticated query and check DB configuration in the app. |
+| API cannot resolve `db` | API and DB are not on the same network or wrong hostname. | Check `service.networks`, Docker DNS, service name, and `socket.gethostbyname`. |
+| API lacks password file despite waiting for DB healthy | `depends_on` does not grant secrets. | Check `services.api.secrets`, top-level `secrets`, `_FILE` paths, and permissions. |
+| Changing password file still leaves API authentication rejected | Old DB on volume retains old account/password, or app doesn't reload secret. | Perform proper rotation on both DB and consumer, not just editing the source file. |
+| One service restarts and another does not reconnect | `depends_on` does not automatically repair connection pools after runtime failures. | Add retry/reconnect; distinguish Engine `restart` from `depends_on.restart`. |
+| Enabling tests profile causes Compose to report invalid dependency | Effective profile/dependency graph is inconsistent. | Check `--profile`, `config --profiles` if available, and mandatory `depends_on`. |
+| Smoke job does not run on `up -d` | Job belongs to the `tests` profile, disabled by default. | Explicitly run `--profile tests run --rm -T smoke`. |
+| `docker compose up -d` succeeds but integration tests fail | `up` only creates/starts the stack, it does not test business endpoints. | Use smoke tests and verify exit codes, logs, healthchecks, and real SQL/HTTP. |
 
-### 10.3. Quy trình điều tra theo tầng
+### 10.3. Layered Investigation Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Dependent không khởi động<br/>hoặc request thất bại"] --> B["docker compose config<br/>Kiểm tra tên, depends_on, condition"]
-    B --> C{"Dependency có container?"}
-    C -->|Không| D["Kiểm tra profile, lệnh up,<br/>--no-deps và lỗi tạo resource"]
-    C -->|Có| E{"Condition đã thỏa mãn?"}
-    E -->|Chưa| F["service_started: process?<br/>service_healthy: healthcheck?<br/>completed: exit code?"]
-    E -->|Đã| G["Kiểm tra network/DNS,<br/>secret, volume và app logs"]
-    G --> H["HTTP/TCP/SQL hoặc nghiệp vụ thật"]
-    H --> I{"Test pass?"}
-    I -->|Không| J["Retry/permission/schema/<br/>request và dependency runtime"]
-    I -->|Có| K["Ghi nhận stack sẵn sàng<br/>theo phạm vi phép thử"]
+    A["Dependent does not start<br/>or request fails"] --> B["docker compose config<br/>Check names, depends_on, condition"]
+    B --> C{"Does dependency have a container?"}
+    C -->|No| D["Check profiles, up command,<br/>--no-deps, and resource creation errors"]
+    C -->|Yes| E{"Is condition satisfied?"}
+    E -->|No| F["service_started: process?<br/>service_healthy: healthcheck?<br/>completed: exit code?"]
+    E -->|Yes| G["Check network/DNS,<br/>secrets, volumes, and app logs"]
+    G --> H["HTTP/TCP/SQL or real business operation"]
+    H --> I{"Test passes?"}
+    I -->|No| J["Retries/permissions/schema/<br/>requests and dependency runtime"]
+    I -->|Yes| K["Mark stack ready<br/>within scope of the test"]
 ~~~
 
-## 11. Dùng `depends_on` trong pipeline CI một cách đáng tin cậy
+## 11. Using `depends_on` Reliably in CI Pipelines
 
-Một lỗi thường gặp trong CI là chỉ dùng:
+A common mistake in CI is running only:
 
 ~~~bash
 docker compose up -d
 echo "Integration test passed"
 ~~~
 
-Lệnh `up -d` thành công không có nghĩa job test đã chạy hoặc mọi dependency đã phục vụ request đúng. Đồ thị `depends_on` giúp **sắp thứ tự**, nhưng CI vẫn cần thực hiện phép thử và giữ **mã thoát của test**.
+A successful `up -d` does not mean test jobs ran or every dependency served requests properly. The `depends_on` graph handles **ordering**, but CI must still execute checks and preserve the **test exit code**.
 
-### 11.1. Quy trình test được khuyến nghị cho lab
+### 11.1. Recommended Test Workflow for the Lab
 
-Với Bash:
+With Bash:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -810,93 +810,93 @@ docker compose down || true
 exit "$rc"
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `up -d api` kéo theo dependency `db` và `init`, kiểm tra điều kiện của chúng.
-2. Chỉ khi startup thành công, job `smoke` được chạy và kiểm tra HTTP qua network.
-3. Biến `rc` giữ mã lỗi của lệnh `up` hoặc `smoke`; việc thu log hoặc cleanup sau đó **không che mất lỗi test**.
-4. `down` giữ named volumes theo mặc định; trong CI có thể cần dọn dữ liệu theo chính sách môi trường, nhưng không tự thêm `-v` khi có dữ liệu cần bảo vệ.
-5. Nếu pipeline chạy song song, nên cấp project name riêng cho từng job và cân nhắc port host động/khác nhau để tránh xung đột.
+1. `up -d api` pulls in dependencies `db` and `init` and checks their conditions.
+2. Only if startup succeeds does the `smoke` job run and test HTTP over the network.
+3. The `rc` variable preserves the exit code of `up` or `smoke`; subsequent log collection or cleanup **does not mask test failures**.
+4. `down` preserves named volumes by default; in CI you may clean up data according to environment policy, but do not automatically add `-v` when data needs to be protected.
+5. If pipelines run in parallel, assign a distinct project name to each job and consider dynamic/distinct host ports to avoid conflicts.
 
-Khi chạy script có `set -e` hoặc dùng pipeline qua `tee`, cần cẩn trọng cách bảo toàn exit code; một câu lệnh log/cleanup thành công không được làm báo cáo test chuyển từ fail sang pass.
+When running scripts with `set -e` or piping through `tee`, be careful to preserve exit codes; a succeeding log or cleanup command must never turn a failed test report into a pass.
 
-### 11.2. Cẩn trọng với `up --exit-code-from` khi có job init
+### 11.2. Caution with `up --exit-code-from` When Using an Init Job
 
-Một lựa chọn khác của Compose trong test là `up --exit-code-from SERVICE`, thường kéo theo chế độ abort khi container kết thúc. Điều này phù hợp với stack mà bạn kiểm soát rõ service test là job kết thúc cần được theo dõi.
+Another Compose option in testing is `up --exit-code-from SERVICE`, which typically implies abort-on-container-exit mode. This works well for stacks where you strictly control which test service exits and needs monitoring.
 
-Nhưng ở lab này, **`init` chủ động thoát `0` trước khi `api` bắt đầu**. Nếu kết hợp tùy tiện `docker compose up --exit-code-from smoke` (kèm profile) với một one-shot init, chế độ abort-on-container-exit có thể phản ứng với việc `init` kết thúc quá sớm. Do đó, để người học quan sát quan hệ `service_completed_successfully`, cách rõ ràng hơn là **khởi động dependency ở chế độ detached trước rồi dùng `run --rm` cho smoke** như phần trên.
+In this lab, however, **`init` intentionally exits `0` before `api` starts**. Casually combining `docker compose up --exit-code-from smoke` (with the profile) alongside a one-shot init job can cause abort-on-container-exit to trigger prematurely when `init` finishes. Therefore, to observe `service_completed_successfully` clearly, it is cleaner to **start dependencies in detached mode first and then use `run --rm` for smoke** as shown above.
 
-Nếu bạn chọn `up --exit-code-from` trong hệ thống thật, hãy thiết kế tập service, điều kiện dừng và hành vi job hoàn thành phù hợp; đừng giả định cờ này tương đương với `docker compose run --rm SERVICE`.
+If you choose `up --exit-code-from` in a real system, design the service set, stop conditions, and job completion behavior accordingly; do not assume this flag is equivalent to `docker compose run --rm SERVICE`.
 
-### 11.3. `up --wait` giúp gì?
+### 11.3. How Does `up --wait` Help?
 
-Những bản Compose v2 hỗ trợ:
+Supporting Compose v2 versions provide:
 
 ~~~bash
 docker compose up -d --wait
 ~~~
 
-Tùy chọn này đợi các service đang được điều phối đạt trạng thái running/healthy theo khả năng và mô hình của Compose, thay vì chỉ chờ lệnh tạo container kết thúc. Với stack chứa one-shot job, cần kiểm tra hành vi phiên bản cụ thể và không thay thế việc xác minh exit code của job cũng như request nghiệp vụ.
+This option waits for orchestrated services to reach a running/healthy state according to Compose's capabilities and model, rather than returning as soon as container creation completes. For stacks containing one-shot jobs, verify behavior on your specific version and do not treat it as a replacement for verifying job exit codes and business requests.
 
-**Không nhầm lẫn:**
+**Do not confuse:**
 
-- `depends_on.condition: service_healthy`: ràng buộc **service phụ thuộc** phải đợi một dependency nhất định healthy trước khi khởi động.
-- `up --wait`: điều chỉnh cách **lệnh CLI trả về** sau khi đợi trạng thái của các service được khởi động.
-- Smoke test/SQL test: xác nhận một **hành vi nghiệp vụ hoặc tích hợp** đã thực sự thành công.
+- `depends_on.condition: service_healthy`: constrains a **dependent service** to wait for a specific dependency to become healthy before starting.
+- `up --wait`: adjusts when the **CLI command returns** after waiting for started services' statuses.
+- Smoke test/SQL test: confirms that a **business or integration behavior** actually succeeded.
 
-## 12. Các nguyên tắc thiết kế tốt
+## 12. Good Design Principles
 
-### 12.1. Chỉ khai báo dependency thật sự cần thiết
+### 12.1. Only Declare Truly Necessary Dependencies
 
-Không phải mọi service đều cần `depends_on` tới mọi service khác. Một dashboard chỉ đọc log có thể chạy độc lập; một worker không cần web gateway thì không nên phụ thuộc vào gateway chỉ để “xếp cho đẹp”.
+Not every service needs `depends_on` pointing to every other service. A dashboard that only reads logs can run independently; a worker that does not need the web gateway should not depend on the gateway just to "look tidy."
 
-Các dependency thừa làm đồ thị khó hiểu, tăng thời gian khởi động và khiến lỗi một service không liên quan có thể chặn startup của phần khác. Hãy vẽ luồng yêu cầu thực tế trước khi thêm cạnh vào đồ thị.
+Unnecessary dependencies make the graph harder to understand, increase startup time, and allow failures in unrelated services to block startup elsewhere. Map out actual request flows before adding edges to the graph.
 
-### 12.2. Đừng biến `depends_on` thành thời gian chờ cố định
+### 12.2. Do Not Turn `depends_on` into Fixed Delays
 
-Ví dụ dùng:
+For example, using:
 
 ~~~yaml
 command: ["/bin/sh", "-c", "sleep 30; start-app"]
 ~~~
 
-có thể đôi khi chạy được, nhưng **không phải cơ chế sẵn sàng đáng tin cậy**: trên máy nhanh bạn lãng phí thời gian, trên CI tải cao 30 giây có thể vẫn không đủ.
+may work occasionally, but it is **not a reliable readiness mechanism**: on fast machines you waste time, and under heavy CI load 30 seconds may still not be enough.
 
-Tốt hơn là có healthcheck phản ánh readiness và logic retry của consumer. Cũng không nên tăng `start_period`/`retries` thật lớn để che lỗi schema hoặc credential; trước tiên đọc logs để xác định nguyên nhân.
+It is better to use healthchecks that reflect readiness along with consumer retry logic. Also do not inflate `start_period`/`retries` excessively to hide schema or credential errors; inspect logs first to find the root cause.
 
-### 12.3. Thiết kế job one-shot rõ ràng và idempotent
+### 12.3. Design Clear and Idempotent One-Shot Jobs
 
-Với migration/seed job:
+For migration/seed jobs:
 
-- Script phải trả exit code `0` **chỉ khi hoàn thành yêu cầu**.
-- Trả nonzero khi không thể tiếp tục; đừng thêm `|| true` sau lệnh quan trọng rồi báo success.
-- Nên có khóa hoặc cơ chế loại trừ đồng thời nếu nhiều job có thể chạy chung database.
-- Phải phân biệt “không cần chạy vì đã hoàn thành” với “bị bỏ qua do lỗi”.
-- Tránh ghi đè dữ liệu bền vững khi project restart hoặc một job chạy lại.
+- Scripts must return exit code `0` **only when requirements are fulfilled**.
+- Return non-zero when unable to proceed; do not append `|| true` after critical commands and report success.
+- Use locks or mutual exclusion mechanisms if multiple jobs could operate on the same database.
+- Distinguish between "skipped because already completed" and "skipped due to error."
+- Avoid overwriting persistent data when a project restarts or a job re-runs.
 
-`service_completed_successfully` quản lý **điều kiện kết thúc**, không tự làm migration idempotent.
+`service_completed_successfully` manages the **completion condition**, not migration idempotency.
 
-### 12.4. Tách healthcheck khỏi hành vi nghiệp vụ ở nơi phù hợp
+### 12.4. Separate Healthchecks from Business Behavior Where Appropriate
 
-Một HTTP `/healthz` có thể chỉ cho biết process lắng nghe. Nếu hệ thống cần database để phục vụ request, hãy xác định xem readiness endpoint có nên kiểm tra DB hay không, cân nhắc tránh tạo tải hoặc dependency cascade quá mức. Kết hợp:
+An HTTP `/healthz` endpoint might only indicate the process is listening. If the system needs a database to serve requests, decide whether a readiness endpoint should check the DB, balancing against excessive load or dependency cascades. Combine:
 
-- Liveness: process có cần được restart không?
-- Readiness: service có nhận request được không?
-- Business test: luồng thực tế có đúng không?
+- Liveness: does the process need to be restarted?
+- Readiness: can the service accept requests?
+- Business tests: do real workflows work?
 
-Docker Compose healthcheck thường phản ánh trạng thái container và có một định nghĩa kiểm tra mỗi service; phân chia các lớp này là quyết định thiết kế ứng dụng, không phải các condition riêng của `depends_on`.
+Docker Compose healthchecks typically reflect container state and provide one check definition per service; separating these layers is an application design decision, not separate `depends_on` conditions.
 
-### 12.5. Bảo vệ secrets và dữ liệu
+### 12.5. Protect Secrets and Data
 
-Không đặt plaintext DB password vào `environment` chỉ để lab nhanh. Khi dùng image có hỗ trợ `*_FILE`, cấp secret cho đúng service và bảo vệ file nguồn. Với MariaDB, named volume giữ dữ liệu; đừng xóa bằng `down -v` nếu còn cần dữ liệu, và đừng mong thay file password tự thay credential trong DB đã khởi tạo.
+Do not put plaintext DB passwords in `environment` just for a quick lab. When using images that support `*_FILE`, provide secrets to the appropriate services and secure the source files. With MariaDB, named volumes persist data; do not wipe them with `down -v` if you still need the data, and do not expect editing a password file to automatically update credentials in an already-initialized DB.
 
-Dùng network rõ ràng để giới hạn luồng service, tránh publish DB ra host nếu không có nhu cầu. `depends_on` có ích cho thứ tự nhưng không phải cơ chế bảo mật.
+Use explicit networks to restrict service traffic and avoid publishing the DB to the host unless required. `depends_on` helps with ordering, not security.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-### Bài A — Vẽ đồ thị phụ thuộc
+### Exercise A — Draw the Dependency Graph
 
-Cho cấu hình:
+Given the configuration:
 
 ~~~yaml
 services:
@@ -916,13 +916,13 @@ services:
     image: redis:7-alpine
 ~~~
 
-Đây là trích đoạn mô tả quan hệ; một số image/service khác cần định nghĩa đầy đủ để chạy. Hãy vẽ đồ thị, chỉ ra những service có thể khởi động song song, và giải thích thứ tự dừng hợp lý.
+This is a snippet describing relationships; other images/services need full definitions to run. Draw the graph, identify which services can start in parallel, and explain a sensible shutdown order.
 
-**Tiêu chí đạt:** `db` và `cache` không có cạnh phụ thuộc với nhau; không áp đặt thứ tự tuyệt đối giữa chúng. `gateway` phụ thuộc API, còn `worker` không cần phụ thuộc gateway.
+**Acceptance criteria:** `db` and `cache` have no dependency edge between them; do not impose a strict order between them. `gateway` depends on the API, while `worker` does not need to depend on the gateway.
 
-### Bài B — Phân biệt started và healthy
+### Exercise B — Distinguish Started and Healthy
 
-Trong lab, thay tạm thời điều kiện của API với DB thành:
+In the lab, temporarily change the API's condition on DB to:
 
 ~~~yaml
 depends_on:
@@ -932,40 +932,40 @@ depends_on:
     condition: service_completed_successfully
 ~~~
 
-Dự đoán khả năng API khởi động khi DB chưa healthy. Sau đó khôi phục `condition: service_healthy` và quan sát `docker compose ps -a` cùng `logs db api`.
+Predict how the API might start before the DB is healthy. Then restore `condition: service_healthy` and observe `docker compose ps -a` alongside `logs db api`.
 
-**Tiêu chí đạt:** Giải thích vì sao không thể khẳng định DB đã sẵn sàng chỉ từ việc process started. Không sửa file secret hoặc xóa named volume để tạo lỗi thử nghiệm này.
+**Acceptance criteria:** Explain why DB readiness cannot be guaranteed solely from the process having started. Do not modify secret files or delete the named volume to simulate this test failure.
 
-### Bài C — Tạo một job init thất bại có kiểm soát
+### Exercise C — Create a Controlled Failing Init Job
 
-Trong **bản sao lab thử nghiệm**, đổi command của `init` để kết thúc với `exit 17` thay vì `0`. Tạo lại stack theo quy trình an toàn của project, rồi quan sát:
+In a **copy of the test lab**, change the `init` command to terminate with `exit 17` instead of `0`. Recreate the stack following safe project procedures, then inspect:
 
 ~~~bash
 docker compose ps -a
 docker compose logs --tail=80 init api
 ~~~
 
-**Tiêu chí đạt:** Giải thích vì sao `service_completed_successfully` không được thỏa mãn và API không nên được coi là đã khởi động theo điều kiện. Khôi phục command đúng sau bài; không dùng `down -v` nếu muốn giữ data volume.
+**Acceptance criteria:** Explain why `service_completed_successfully` is not satisfied and why the API should not be considered eligible to start under the condition. Restore the correct command afterward; do not use `down -v` if you want to keep the data volume.
 
-### Bài D — Chứng minh network không được tạo bởi `depends_on`
+### Exercise D — Prove Networks Are Not Created by `depends_on`
 
-Trong bản lab thử nghiệm, tạm bỏ `backend` khỏi `api.networks` hoặc chuyển API sang một mạng không chung với DB, nhưng vẫn giữ `depends_on: db: condition: service_healthy`. Sau khi cấu hình hợp lệ và service khởi động, thử:
+In the test lab, temporarily remove `backend` from `api.networks` or move the API to a network not shared with the DB, while keeping `depends_on: db: condition: service_healthy`. Once the configuration is valid and the services start, test:
 
 ~~~bash
 docker compose exec -T api python -c "import socket; print(socket.gethostbyname('db'))"
 ~~~
 
-**Tiêu chí đạt:** Nêu vì sao Compose có thể thỏa mãn quan hệ startup nhưng API không phân giải/không kết nối DB qua network đã tách. Khôi phục cấu hình và kiểm chứng lại khi hoàn tất.
+**Acceptance criteria:** Explain why Compose can satisfy the startup relationship while the API cannot resolve or connect to the DB across separated networks. Restore the configuration and re-verify when done.
 
-### Bài E — Viết test CI giữ mã lỗi
+### Exercise E — Write a CI Test That Preserves Exit Codes
 
-Từ lab, viết Bash script chạy `docker compose up -d api`, sau đó `docker compose --profile tests run --rm -T smoke`. Khi test fail, thu `ps -a` và `logs`, dọn project, cuối cùng trả **mã thoát của test**.
+From the lab, write a Bash script that runs `docker compose up -d api`, followed by `docker compose --profile tests run --rm -T smoke`. When the test fails, collect `ps -a` and `logs`, clean up the project, and finally return the **test's exit code**.
 
-**Tiêu chí đạt:** Script không báo PASS chỉ vì lệnh `logs` hoặc `down` chạy thành công.
+**Acceptance criteria:** The script must not report PASS simply because `logs` or `down` succeeded.
 
-### Bài F — Phân biệt hai ý nghĩa của `restart`
+### Exercise F — Distinguish Two Meanings of `restart`
 
-So sánh:
+Compare:
 
 ~~~yaml
 services:
@@ -977,36 +977,35 @@ services:
         restart: true
 ~~~
 
-**Tiêu chí đạt:** Giải thích `services.api.restart` do Docker runtime áp dụng, còn `depends_on.db.restart` gắn với thao tác Compose rõ ràng trên dependency; cả hai không thay thế retry/reconnect khi DB mất kết nối.
+**Acceptance criteria:** Explain that `services.api.restart` is enforced by the Docker runtime, while `depends_on.db.restart` ties to explicit Compose operations on the dependency; neither replaces retry/reconnect logic when the DB loses connectivity.
 
-### Bài G — Review một stack production
+### Exercise G — Review a Production Stack
 
-Một API phụ thuộc DB, Redis và dịch vụ telemetry không bắt buộc. Hãy phân loại:
+An API depends on a DB, Redis, and an optional telemetry service. Categorize them:
 
-- DB cần healthy trước khi khởi tạo API; API vẫn cần retry nếu DB lỗi về sau.
-- Redis có thể cần một healthcheck đáp ứng mục tiêu nghiệp vụ.
-- Telemetry có thể được khai báo dependency tùy chọn ở phiên bản hỗ trợ hoặc tách khỏi startup graph, miễn app chịu được việc telemetry vắng mặt.
-- Migration cần là job có exit code đúng, schema version, kiểm soát concurrency và rollback.
-- DB data cần named/external volume phù hợp; mật khẩu qua secrets; network tách nhóm theo luồng thực tế.
+- The DB must be healthy before creating the API; the API still needs retries if the DB fails later.
+- Redis may need a healthcheck aligned with business objectives.
+- Telemetry can be declared as an optional dependency in supporting versions or excluded from the startup graph, provided the app tolerates telemetry being absent.
+- Migrations must be a job with proper exit codes, schema versioning, concurrency control, and rollback.
+- DB data needs appropriate named/external volumes; passwords via secrets; networks segmented according to actual traffic flows.
 
-**Tiêu chí đạt:** Đưa ra lý do cho từng cạnh dependency; không thêm dependency vì các service đơn thuần cùng chạy trong project.
+**Acceptance criteria:** Provide a rationale for each dependency edge; do not add dependencies merely because services run together in the same project.
 
-## Câu hỏi ôn tập
+## Review Questions
 
-1. Khi viết `api.depends_on: [db]`, service nào là dependent, service nào là dependency?
-2. Compose dùng quan hệ `depends_on` để điều phối startup và shutdown ra sao? Nó có quyết định thứ tự giữa hai dependency hoàn toàn độc lập không?
-3. Cú pháp ngắn khác gì `condition: service_healthy`?
-4. `service_completed_successfully` phù hợp với job nào? Vì sao không phù hợp cho database server chạy lâu dài?
-5. Nếu DB healthy lúc API start nhưng sau đó DB crash, `depends_on` có tự sửa connection pool của API không?
-6. Vì sao một API cần `DB_HOST=db` và cùng network với DB dù đã có `depends_on`?
-7. Vì sao top-level `secrets` và `depends_on` chưa đủ để API đọc được DB password?
-8. `depends_on.restart: true` và `services.api.restart: unless-stopped` khác nhau thế nào?
-9. Một job `init` exited `0` có bảo đảm schema đúng không? Nếu không, ai chịu trách nhiệm kiểm tra?
-10. Tại sao `docker compose config -q` trả `0` không chứng minh toàn bộ stack đã sẵn sàng?
-11. Vì sao khi có một one-shot init job, phải cẩn trọng với `up --exit-code-from` và chế độ abort-on-container-exit?
-12. Trong CI, bạn sẽ kết hợp `up`, `ps`, `logs` và job smoke test như thế nào để không che mã lỗi?
-13. Khi nào `required: false` có thể hữu ích, và vì sao không nên dùng nó để bỏ qua database bắt buộc?
-14. Phân biệt vai trò của healthcheck, restart policy, timeout/retry và application readiness trong một hệ thống nhiều container.
+1. When writing `api.depends_on: [db]`, which service is the dependent and which is the dependency?
+2. How does Compose use `depends_on` relationships to orchestrate startup and shutdown? Does it dictate an order between two completely independent dependencies?
+3. How does the short syntax differ from `condition: service_healthy`?
+4. Which types of jobs suit `service_completed_successfully`? Why is it unsuitable for a long-running database server?
+5. If the DB was healthy when the API started but crashes later, does `depends_on` automatically repair the API's connection pool?
+6. Why does an API need `DB_HOST=db` and a shared network with the DB despite having `depends_on`?
+7. Why are top-level `secrets` and `depends_on` alone insufficient for the API to read the DB password?
+8. How do `depends_on.restart: true` and `services.api.restart: unless-stopped` differ?
+9. Does an `init` job exiting `0` guarantee the schema is correct? If not, what is responsible for verifying it?
+10. Why does `docker compose config -q` returning `0` not prove the entire stack is ready?
+11. Why must you be careful with `up --exit-code-from` and abort-on-container-exit mode when a one-shot init job is present?
+12. In CI, how would you combine `up`, `ps`, `logs`, and a smoke test job without masking exit codes?
+13. When might `required: false` be useful, and why should it not be used to bypass a mandatory database?
+14. Distinguish the roles of healthchecks, restart policies, timeouts/retries, and application readiness in a multi-container system.
 
-**Ghi nhớ:** `depends_on` là bản mô tả **đồ thị quan hệ phụ thuộc** của Docker Compose. Dạng ngắn chỉ cung cấp điều phối khởi động cơ bản; dạng dài cho phép đợi dependency `service_started`, `service_healthy` hoặc `service_completed_successfully`. Nhưng **dependency chạy đúng thứ tự không đồng nghĩa toàn bộ ứng dụng đã hoạt động đúng**. Hãy kết hợp network, environment, secrets, volume, healthcheck, retry và các phép thử HTTP/SQL thực tế để dựng một stack phát triển hoặc kiểm thử tích hợp có thể tái tạo và chẩn đoán được.
-
+**Key takeaway:** `depends_on` is Docker Compose's description of the **dependency relationship graph**. Short syntax only provides basic startup orchestration; long syntax lets you wait for dependencies to be `service_started`, `service_healthy`, or `service_completed_successfully`. However, **dependencies starting in the right order does not mean the entire application works properly**. Combine networks, environments, secrets, volumes, healthchecks, retries, and real HTTP/SQL checks to build a reproducible, diagnosable development or integration testing stack.

@@ -1,85 +1,85 @@
-# Đối chiếu phiên bản JDK, framework và môi trường trước khi triển khai
+# Verifying JDK, Framework, and Environment Compatibility Before Deployment
 
-## 1. Vì sao phải kiểm tra tương thích trước khi phát hành?
+## 1. Why Must Compatibility Be Checked Before Release?
 
-Trong module **DATA_PROCESSING**, một pipeline Java có thể đọc dữ liệu từ tệp, cơ sở dữ liệu hoặc message broker; chuẩn hóa, lọc, biến đổi, nhóm, join rồi tổng hợp kết quả. Pipeline có thể chạy đúng trên máy lập trình viên nhưng lỗi ở môi trường kiểm thử hoặc production dù không hề thay đổi mã nguồn. Nguyên nhân thường nằm ở sự khác nhau giữa **JDK dùng để biên dịch**, **framework/thư viện được đóng gói** và **môi trường thực thi**.
+In the **DATA_PROCESSING** module, a Java pipeline may read data from files, databases, or message brokers; normalize, filter, transform, group, join, and aggregate results. A pipeline can pass on a developer's laptop yet fail in staging or production without a single line of source code changing. The root cause often lies in mismatches between the **JDK used to compile**, the **packaged frameworks/libraries**, and the **runtime environment**.
 
-Ví dụ, một chương trình dùng Java Stream API để nhóm đơn hàng chạy được trên JDK 21 của máy phát triển nhưng production chỉ có Java 17. Hoặc một tác vụ batch vượt qua unit test nhưng thất bại khi kết nối Kafka, JDBC, hệ thống tệp hoặc checkpoint store vì phiên bản connector và cấu hình môi trường khác nhau. Vì vậy, đối chiếu phiên bản là **cổng kiểm soát trước khi triển khai**, không phải thao tác kiểm tra `java -version` đơn lẻ.
+For example, a program using the Java Stream API to group orders runs fine on a developer's JDK 21 machine, while production only has Java 17. Or a batch job passes unit tests yet fails connecting to Kafka, JDBC, filesystems, or checkpoint stores due to connector version and environment differences. Therefore, version verification is a **pre-deployment release gate**, not a one-off `java -version` check.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Lập danh mục phiên bản của JDK, công cụ build, framework, thư viện và dịch vụ phụ thuộc.
-- Phân biệt JDK biên dịch, mức Java được phép sử dụng và JVM thực thi.
-- Kiểm chứng tương thích từ bytecode đến thư viện, connector, hệ điều hành, kiến trúc CPU và container.
-- Thiết kế quy trình kiểm tra lặp lại được cho batch, streaming và pipeline xử lý dữ liệu có trạng thái.
-- Đưa ra quyết định **triển khai / chặn triển khai** dựa trên bằng chứng đo được.
+- Inventory versions of the JDK, build tools, frameworks, libraries, and dependent services.
+- Distinguish compile JDK, permitted Java language/API target level, and runtime JVM.
+- Verify compatibility from bytecode down through libraries, connectors, OS, CPU architecture, and containers.
+- Design a repeatable verification workflow for batch, streaming, and stateful data pipelines.
+- Make **deploy / block deployment** decisions grounded in measured evidence.
 
-## 2. Ba lớp tương thích cần đối chiếu
+## 2. Three Compatibility Layers to Reconcile
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ nguyên nhân lỗi |
+| Layer | Questions to Answer | Example Failure Cause |
 | --- | --- | --- |
-| **Build và ngôn ngữ Java** | Build chạy bằng JDK nào? Biên dịch ra bytecode cho phiên bản nào? API Java tối thiểu là gì? | Biên dịch bằng Java 21, phát hành class file cho Java 21 nhưng server chỉ chạy Java 17. |
-| **Framework và thư viện** | Framework có hỗ trợ Java đích? Phiên bản Spring, Gradle/Maven, JDBC driver, Kafka client, Spark/Flink, serializer và các thư viện phụ thuộc có tương thích? | Hai thư viện dùng hai phiên bản API khác nhau gây `NoSuchMethodError`. |
-| **Runtime và hạ tầng dữ liệu** | JVM thực tế trong image/server là gì? CPU, OS, bộ nhớ, DNS, TLS, timezone, broker, database và kho checkpoint có phù hợp? | Batch chạy được ở local nhưng OOM trong container hoặc sai mốc thời gian do timezone. |
+| **Build and Java language** | Which JDK runs the build? What bytecode version is emitted? What is the minimum Java API? | Compiled on Java 21 emitting Java 21 class files, while server runs Java 17. |
+| **Frameworks and libraries** | Does the framework support the target Java? Are Spring, Gradle/Maven, JDBC drivers, Kafka clients, Spark/Flink, serializers, and transitive dependencies compatible? | Two libraries bring incompatible API versions, causing `NoSuchMethodError`. |
+| **Runtime and data infrastructure** | What JVM runs inside the image/host? Do CPU, OS, memory, DNS, TLS, time zone, brokers, databases, and checkpoint stores align? | Batch works locally yet OOMs in a container or shifts dates due to time zone. |
 
-Ba lớp này có quan hệ nối tiếp. Thành công ở lớp build chưa chứng minh framework chạy được; framework khởi động được cũng chưa chứng minh pipeline tạo ra dữ liệu đúng khi xử lý tải và khôi phục trạng thái.
+These three layers depend sequentially on one another. Passing the build does not prove the framework boots; booting the framework does not prove the pipeline produces accurate data under load and state recovery.
 
 ```mermaid
 flowchart LR
-    A[Chốt phiên bản và cấu hình] --> B[Build có kiểm soát]
-    B --> C[Kiểm tra phụ thuộc và bytecode]
-    C --> D[Kiểm thử trên runtime đích]
-    D --> E[Kiểm thử pipeline và dịch vụ thật]
-    E --> F{Đủ bằng chứng?}
-    F -- Có --> G[Triển khai theo đợt và giám sát]
-    F -- Không --> H[Chặn phát hành, sửa và chạy lại]
+    A[Lock versions and config] --> B[Controlled build]
+    B --> C[Check dependencies and bytecode]
+    C --> D[Test on target runtime]
+    D --> E[Test pipeline with real services]
+    E --> F{Sufficient evidence?}
+    F -- Yes --> G[Phased rollout and monitor]
+    F -- No --> H[Block release, fix, and re-run]
     H --> B
 ```
 
-## 3. Chụp trạng thái phiên bản trước khi thay đổi
+## 3. Capture a Version Snapshot Before Changing Anything
 
-Hãy lập một **compatibility inventory** cho đúng commit và artifact chuẩn bị phát hành. Cần ghi ít nhất:
+Create a **compatibility inventory** for the exact commit and artifact slated for release. Record at least:
 
-| Nhóm | Thông tin cần thu thập | Nguồn bằng chứng |
+| Category | Information to Collect | Evidence Source |
 | --- | --- | --- |
-| Java phát triển và CI | JDK vendor, feature version, bản vá, `JAVA_HOME`, JVM mà build tool đang dùng | `java -version`, `javac -version`, `./gradlew --version` hoặc `mvn -version` |
-| Mức Java của ứng dụng | Toolchain, `--release`/`maven.compiler.release`, class-file major version | File cấu hình build, kiểm tra artifact |
-| Framework/build plugins | Phiên bản framework, BOM, Gradle wrapper/Maven, plugin biên dịch, annotation processor | Dependency tree, lockfile, cấu hình build, ma trận chính thức của nhà cung cấp |
-| Thư viện xử lý dữ liệu | JDBC driver, Kafka client, serializer, Avro/Parquet, SDK, Spark/Flink connector nếu dùng | Dependency tree và tài liệu tương thích theo từng phiên bản |
-| Runtime triển khai | Java của container/host, OS, CPU `amd64`/`arm64`, libc, giới hạn CPU/RAM, biến môi trường | Thông tin image và lệnh chạy **trong môi trường triển khai** |
-| Dịch vụ bên ngoài | Broker/database phiên bản nào; endpoint, TLS, quyền truy cập, định dạng schema | Manifest triển khai và kiểm thử kết nối thực tế |
-| Semantics dữ liệu | Timezone, locale, encoding, quy ước timestamp, schema version, partitioning, thứ tự, checkpoint | Hợp đồng dữ liệu và bộ dữ liệu kiểm thử chuẩn |
+| Dev & CI Java | JDK vendor, feature version, patch level, `JAVA_HOME`, JVM used by build tool | `java -version`, `javac -version`, `./gradlew --version` or `mvn -version` |
+| App Java level | Toolchain, `--release`/`maven.compiler.release`, class-file major version | Build config file, artifact inspection |
+| Framework/build plugins | Framework version, BOM, Gradle wrapper/Maven, compiler plugins, annotation processors | Dependency tree, lockfile, build config, vendor support matrix |
+| Data processing libraries | JDBC drivers, Kafka clients, serializers, Avro/Parquet, SDKs, Spark/Flink connectors if used | Dependency tree and per-version compatibility docs |
+| Deployment runtime | Container/host Java, OS, CPU `amd64`/`arm64`, libc, CPU/RAM limits, env vars | Image details and commands executed **inside the deployment environment** |
+| External services | Broker/DB versions; endpoints, TLS, permissions, schema formats | Deployment manifests and live connectivity tests |
+| Data semantics | Time zone, locale, encoding, timestamp conventions, schema version, partitioning, ordering, checkpoints | Data contracts and canonical test datasets |
 
-Ví dụ các lệnh thu thập (chọn theo hệ thống đang sử dụng):
+Example inspection commands (pick what matches your environment):
 
 ```bash
-# Linux/macOS, chạy cả ở máy phát triển, CI và trong image đích
+# Linux/macOS, run on dev machine, CI, and inside target image
 java -version
-javac -version                       # Chỉ có khi cài JDK, không bắt buộc với image JRE
+javac -version                       # Only present in JDK, optional in JRE images
 printf '%s\n' "$JAVA_HOME"
-./gradlew --version                   # Dự án Gradle
-mvn -version                          # Dự án Maven
-uname -m                              # Kiến trúc CPU
+./gradlew --version                   # Gradle project
+mvn -version                          # Maven project
+uname -m                              # CPU architecture
 
-# Chạy trong container đã build để biết JVM thực sự được dùng
-docker run --rm <ten-image>:<tag> java -version
+# Run inside the built container to verify the actual JVM used
+docker run --rm <image-name>:<tag> java -version
 ```
 
-Với PowerShell trên Windows, dùng `java -version`, `javac -version`, `$env:JAVA_HOME` và `.\gradlew.bat --version`. Các lệnh Gradle/Maven chỉ áp dụng khi dự án có tool tương ứng; image chỉ chứa JRE thường không có `javac`. Không ghi mật khẩu, token, connection string hoặc toàn bộ biến môi trường vào log kiểm tra.
+In Windows PowerShell, use `java -version`, `javac -version`, `$env:JAVA_HOME`, and `.\gradlew.bat --version`. Gradle/Maven commands only apply when those tools exist; JRE-only images typically lack `javac`. Never log passwords, tokens, connection strings, or full environment dumps into inspection logs.
 
-**Lưu ý:** `java -version` chạy trên máy build không đại diện cho JVM ở container production. Một `Dockerfile` dùng base image khác, một Kubernetes manifest cũ hoặc một server có nhiều Java installation đều có thể làm runtime thực tế lệch khỏi dự kiến. Hãy thu thập bằng chứng từ artifact/image **sẽ được triển khai**.
+**Note:** Running `java -version` on the build host does not represent the production container's JVM. A `Dockerfile` pointing to a different base image, an outdated Kubernetes manifest, or a server with multiple Java installations can cause runtime drift. Collect evidence directly from the artifact/image **that will actually be deployed**.
 
-## 4. Phân biệt JDK build, `--release` và JVM chạy
+## 4. Distinguishing Build JDK, `--release`, and Runtime JVM
 
-Java có ba khái niệm dễ nhầm:
+Java involves three distinct concepts:
 
-1. **Build JDK:** bộ JDK thực thi compiler và công cụ build, ví dụ JDK 21 trên CI.
-2. **Target release/API:** phiên bản Java tối thiểu mà mã ứng dụng được phép dùng, ví dụ Java 17.
-3. **Runtime JDK/JRE:** JVM thực thi class file, ví dụ Java 17 bên trong container.
+1. **Build JDK:** the JDK executing the compiler and build tool, e.g., JDK 21 on CI.
+2. **Target release/API:** the minimum Java version the application code is allowed to use, e.g., Java 17.
+3. **Runtime JDK/JRE:** the JVM executing class files, e.g., Java 17 inside a container.
 
-Một JDK mới thường biên dịch được chương trình cho Java cũ hơn khi dùng `javac --release N` trong phạm vi release mà compiler hỗ trợ. Cờ này giới hạn đồng thời cú pháp, bytecode và API chuẩn của Java đích. Chỉ dùng `-source N -target N` có thể vẫn vô tình tham chiếu API chỉ tồn tại trên JDK mới, dẫn tới lỗi ở runtime cũ.
+A newer JDK can usually compile for an older Java target via `javac --release N` within supported release ranges. This flag constrains syntax, bytecode, and standard library APIs simultaneously. Using only `-source N -target N` can still accidentally link APIs introduced in newer JDKs, failing on older runtimes.
 
-Ví dụ dưới đây sử dụng API xuất hiện ở Java 21:
+The example below uses an API introduced in Java 21:
 
 ```java
 public class ReleaseTrap {
@@ -89,22 +89,22 @@ public class ReleaseTrap {
 }
 ```
 
-Khi biên dịch trên JDK 21, `javac --release 17 ReleaseTrap.java` sẽ báo lỗi vì `Thread.ofVirtual()` không thuộc API Java 17. Đây là hành vi cần thiết nếu production chạy Java 17. Dùng `--release` còn giúp phát hiện vấn đề sớm trong CI.
+When compiling on JDK 21, `javac --release 17 ReleaseTrap.java` fails because `Thread.ofVirtual()` is not part of the Java 17 API. This safeguard is essential when production runs Java 17, catching mismatches early in CI.
 
-Một vài class-file major version thường gặp:
+Common class-file major versions:
 
-| Java | Major version của `.class` |
+| Java | `.class` Major Version |
 | --- | ---: |
 | 11 | 55 |
 | 17 | 61 |
 | 21 | 65 |
 | 25 | 69 |
 
-Nếu JVM Java 17 nhận một class file major 65, nó không thể tải lớp đó và thường ném `UnsupportedClassVersionError`. Cùng lỗi có thể đến từ **thư viện phụ thuộc** được build cho Java mới hơn, ngay cả khi class của ứng dụng đã dùng `--release 17`.
+If a Java 17 JVM loads a major version 65 class file, it fails and throws `UnsupportedClassVersionError`. The same error can come from **third-party dependency JARs** compiled for a newer Java version, even when application code used `--release 17`.
 
-### Cấu hình mẫu với Gradle
+### Sample Configuration with Gradle
 
-Trong `build.gradle` (Groovy DSL), nếu Java 17 là mức hỗ trợ tối thiểu:
+In `build.gradle` (Groovy DSL), when Java 17 is the minimum supported level:
 
 ```groovy
 plugins {
@@ -122,11 +122,11 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Gradle **toolchain** giúp chọn Java để biên dịch; `options.release` xác định API và bytecode đích. Ngoài ra phải chọn **Gradle wrapper và plugin** có khả năng chạy trên JVM dùng để khởi động Gradle; hỗ trợ JDK của Gradle, toolchain và plugin là những ma trận khác nhau. Khi thay JDK hoặc Gradle, hãy đối chiếu tài liệu của đúng phiên bản đang dùng.
+Gradle **toolchains** select the Java used for compilation; `options.release` enforces target API and bytecode. Also ensure the **Gradle wrapper and plugins** support the JVM launching Gradle itself; Gradle's runtime support matrix, toolchain support, and plugin compatibility are separate matrices. Check the official docs for your exact versions whenever changing JDK or Gradle.
 
-### Cấu hình mẫu với Maven
+### Sample Configuration with Maven
 
-Trong `pom.xml`, khi dự án đã cấu hình Maven Compiler Plugin hỗ trợ `release`:
+In `pom.xml`, when using a Maven Compiler Plugin supporting `release`:
 
 ```xml
 <properties>
@@ -134,74 +134,74 @@ Trong `pom.xml`, khi dự án đã cấu hình Maven Compiler Plugin hỗ trợ 
 </properties>
 ```
 
-Nên cố định phiên bản Maven Compiler Plugin và các build plugin theo phiên bản đã kiểm chứng, dùng Maven Toolchains hoặc cấu hình JDK của CI khi môi trường có nhiều JDK. `mvn -version` cho biết **Java đang chạy Maven**, chưa đủ để khẳng định compiler/JDK được chọn trong cấu hình toolchain. Cũng cần kiểm tra framework và dependency yêu cầu Java tối thiểu nào.
+Pin verified versions of the Maven Compiler Plugin and build plugins, using Maven Toolchains or CI JDK selection when multiple JDKs exist. `mvn -version` reports **the Java running Maven**, which does not by itself prove which compiler/JDK a toolchain selects. Also verify the minimum Java required by frameworks and dependencies.
 
-### Kiểm tra bytecode thật sau build
+### Inspecting Actual Bytecode After Build
 
 ```bash
-# Ví dụ khi bản build sinh class dưới build/classes/java/main
+# Example when build outputs classes under build/classes/java/main
 javap -verbose build/classes/java/main/com/example/processing/Job.class
 
-# Quan sát dòng: major version: 61 (Java 17)
+# Look for line: major version: 61 (Java 17)
 ```
 
-Thay đường dẫn class theo artifact thực tế. Kiểm tra một class chỉ là bước khảo sát: muốn đủ chắc chắn phải xét thêm các JAR phụ thuộc đóng gói/chạy kèm, các JAR multi-release và những thành phần được nạp động. Không suy ra toàn bộ artifact tương thích chỉ từ class chính.
+Adjust the class path to your actual artifact. Inspecting a single class is only a spot check: full confidence requires inspecting packaged/runtime dependency JARs, multi-release JARs, and dynamically loaded components. Never declare an entire artifact compatible based on the main class alone.
 
-## 5. Đối chiếu framework, dependency và connector
+## 5. Reconciling Frameworks, Dependencies, and Connectors
 
-Mỗi framework có **ma trận hỗ trợ chính thức** giữa phiên bản framework, Java, thư viện và nền tảng chạy. Tại thời điểm phát hành, tra đúng tài liệu của bản framework đang sử dụng; không giả định rằng mọi phiên bản Spring, Spark, Flink, Kafka client hoặc JDBC đều hỗ trợ mọi bản Java LTS.
+Every framework publishes an **official support matrix** across framework versions, Java releases, libraries, and runtimes. Consult the exact docs for the version being released; never assume every version of Spring, Spark, Flink, Kafka clients, or JDBC supports every Java LTS release.
 
-### Những điểm đối chiếu quan trọng
+### Key Items to Reconcile
 
-| Thành phần | Điều phải xác minh | Nguy cơ thường gặp |
+| Component | What to Verify | Common Risk |
 | --- | --- | --- |
-| Spring Boot/Spring Framework hoặc framework khác | Phiên bản framework hỗ trợ Java đích; plugin build, auto configuration và starter khớp nhau | Framework khởi động lỗi, thiếu method/class hoặc thay đổi namespace. |
-| Java Collections và Stream API | API Java dùng trong `Stream`, `Collectors`, `CompletableFuture` có thuộc release đích | Mã biên dịch ở JDK mới nhưng lỗi trên JVM cũ. |
-| JDBC/ORM | Driver hỗ trợ JDK và phiên bản database; kiểu ngày/giờ, transaction, connection pool | Lỗi kết nối, sai ánh xạ kiểu dữ liệu hoặc transaction. |
-| Kafka client/serializer | Client, broker, schema registry và serializer tương thích; hỗ trợ cơ chế bảo mật đang cấu hình | Không đọc được message, lỗi deserialization, consumer rebalance liên tục. |
-| Spark/Flink nếu sử dụng | Phiên bản engine, JDK, Scala binary version, connector và format library phù hợp | `ClassNotFoundException`, serialization lỗi, checkpoint không restore được. |
-| JSON/Avro/Parquet | Phiên bản library và schema có tương thích với dữ liệu đang lưu/đẩy đi | Lỗi parse hoặc thay đổi ý nghĩa cột mà build vẫn PASS. |
-| Thư viện native | OS, CPU, libc và native binary có đúng môi trường không | `UnsatisfiedLinkError`, crash hoặc sai kết quả nén/giải nén. |
+| Spring Boot / Spring Framework or other framework | Framework supports target Java; build plugins, auto-configuration, and starters align | Framework fails to boot, missing methods/classes, or namespace shifts. |
+| Java Collections and Stream API | Java APIs used in `Stream`, `Collectors`, `CompletableFuture` exist in target release | Code compiles on newer JDK yet fails on older JVM. |
+| JDBC / ORM | Driver supports JDK and target DB version; date/time types, transactions, connection pools | Connection failures, wrong type mapping, or transaction issues. |
+| Kafka client / serializer | Client, broker, schema registry, and serializers align; configured security mechanisms supported | Unreadable messages, deserialization errors, continuous consumer rebalances. |
+| Spark / Flink if used | Engine version, JDK, Scala binary version, connectors, and format libraries match | `ClassNotFoundException`, serialization errors, unrestorable checkpoints. |
+| JSON / Avro / Parquet | Library and schema versions match stored/streamed data | Parse errors or silent semantic column shifts even though build PASSES. |
+| Native libraries | OS, CPU, libc, and native binaries match runtime environment | `UnsatisfiedLinkError`, crashes, or corrupted compression/decompression. |
 
-Quy trình thực hiện:
+Execution process:
 
-1. Xác định framework/runtime **thực tế** của ứng dụng: Java thuần, Spring Batch, ứng dụng Kafka Streams, job Spark/Flink hay tổ hợp của chúng.
-2. Tra tài liệu hỗ trợ của từng thành phần với **đúng phiên bản**, gồm Java tối thiểu/tối đa, engine/broker/database và plugin.
-3. Xuất cây dependency bằng công cụ build để tìm phiên bản thực tế được giải quyết sau khi áp dụng BOM và các dependency transitively imported.
-4. Đối chiếu những thay đổi phá vỡ tương thích: `javax.*` sang `jakarta.*`, thay đổi signature, serialization format, module access/reflective access, SLF4J/logging binding, API bị loại bỏ.
-5. Khóa phiên bản cần thiết bằng dependency locking/lockfile hoặc cơ chế tương đương; tái build đúng commit để kiểm chứng.
+1. Identify the **actual** framework/runtime stack: plain Java, Spring Batch, Kafka Streams app, Spark/Flink job, or a combination.
+2. Check official support docs for each component at its **exact version**, covering min/max Java, engine/broker/DB versions, and plugins.
+3. Print the resolved dependency tree from the build tool to inspect actual versions resolved after BOMs and transitive dependencies.
+4. Check for breaking changes: `javax.*` to `jakarta.*`, signature changes, serialization format shifts, JPMS reflective module access, SLF4J/logging bindings, and removed APIs.
+5. Lock versions via dependency locking/lockfiles or equivalents; rebuild cleanly from the exact commit to verify.
 
 ```bash
-# Chọn lệnh theo dự án
+# Pick commands matching your build tool
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency kafka-clients --configuration runtimeClasspath
 mvn dependency:tree
 ```
 
-Không chỉ kiểm tra direct dependencies: thư viện tải transitively có thể đưa vào classpath một phiên bản API khác kỳ vọng của framework. `NoSuchMethodError` hoặc `NoClassDefFoundError` khi runtime thường là tín hiệu cần đối chiếu resolved dependencies, classpath/module path và nội dung artifact.
+Do not inspect only direct dependencies: transitive dependencies can pull an unexpected API version onto the classpath. Runtime `NoSuchMethodError` or `NoClassDefFoundError` indicates resolved dependencies, classpath/module path, and artifact contents must be audited.
 
-**Riêng pipeline phân tán:** xác minh version engine và connector ở cả phía client lẫn cluster; kiểm tra classloader isolation, định dạng state/checkpoint và quy trình nâng cấp theo tài liệu của engine. Với connector có native library, thử chạy trên đúng OS/CPU của worker node.
+**For distributed pipelines:** verify engine and connector versions on both client and cluster sides; inspect classloader isolation, state/checkpoint formats, and engine-documented upgrade paths. For connectors bundling native libraries, test directly on the worker nodes' exact OS/CPU.
 
-## 6. Môi trường chạy ảnh hưởng trực tiếp đến kết quả dữ liệu
+## 6. Runtime Environment Directly Affects Data Results
 
-Ngay cả khi mã và thư viện đã tương thích, pipeline vẫn có thể sai kết quả hoặc ngưng hoạt động do thông số môi trường. Cần kiểm tra cả khả năng **chạy** lẫn **tính đúng đắn của dữ liệu**.
+Even when code and libraries align, a pipeline can produce wrong outputs or stall due to environment settings. Verify both **execution** and **data accuracy**.
 
-| Nhóm môi trường | Kiểm tra trước triển khai | Ảnh hưởng đến pipeline |
+| Environment Area | Pre-Deployment Checks | Pipeline Impact |
 | --- | --- | --- |
-| Container và CPU | Base image/JDK vendor, kiến trúc `amd64` hoặc `arm64`, libc; image digest và provenance | Native codec/driver không nạp được; runtime khác CI. |
-| Bộ nhớ và CPU | Giới hạn container, heap, off-heap/direct memory, thread pool, GC, kích thước lô | OOM, GC pause, batch chậm, streaming tụt nhịp hoặc backpressure. |
-| Mạng và TLS | DNS, route, cổng, CA certificate, TLS, IAM/credentials, certificate rotation | Kafka/JDBC/storage không kết nối hoặc hết quyền. |
-| Timezone và locale | `user.timezone`, locale, charset, chuẩn `Instant`/`OffsetDateTime`, múi giờ nghiệp vụ | Windowing lệch ranh giới ngày, join sai thời điểm, lỗi parse số/ngày. |
-| File và storage | Encoding UTF-8, separator, đường dẫn, quyền đọc/ghi, dung lượng, retention | Mất dữ liệu trung gian, checkpoint không lưu, lỗi nhập CSV. |
-| Schema và hợp đồng dữ liệu | Tương thích ngược/thuận của schema, nullability, precision, thứ tự cột, key | Sai số tổng hợp, lỗi deserialize hoặc join thiếu dòng. |
-| Trạng thái và phục hồi | Vị trí checkpoint, format state, checkpoint interval, idempotency, offset/commit strategy | Duplicate, bỏ sót bản ghi, mất state khi restart. |
-| Tải và điều tiết | Input rate, partition count, concurrency, timeout, retry, backoff, queue size | Backpressure, tràn hàng đợi, tạo tải lặp vào hệ thống nguồn. |
+| Container & CPU | Base image/JDK vendor, `amd64` vs. `arm64` architecture, libc; image digest and provenance | Native codecs/drivers fail to load; runtime differs from CI. |
+| Memory & CPU | Container limits, heap, off-heap/direct memory, thread pools, GC, batch sizes | OOMs, GC pauses, slow batches, lagging streaming, or backpressure. |
+| Network & TLS | DNS, routing, ports, CA certificates, TLS, IAM/credentials, cert rotation | Kafka/JDBC/storage connection or auth failures. |
+| Time zone & locale | `user.timezone`, locale, charset, `Instant`/`OffsetDateTime` conventions, business time zone | Windowing shifts day boundaries, joins miss timestamps, number/date parse errors. |
+| Files & storage | UTF-8 encoding, separators, paths, read/write permissions, disk capacity, retention | Lost intermediate files, unsaved checkpoints, CSV import errors. |
+| Schema & data contract | Backward/forward compatibility, nullability, precision, column order, keys | Aggregation inaccuracies, deserialization failures, or dropped join rows. |
+| State & recovery | Checkpoint paths, state formats, checkpoint intervals, idempotency, offset/commit strategy | Duplicates, dropped records, lost state on restart. |
+| Load & throttling | Input rate, partition count, concurrency, timeouts, retries, backoff, queue sizes | Backpressure, queue overflow, retry storms against upstream sources. |
 
-### Ví dụ: lỗi timezone không làm chương trình crash
+### Example: Time-Zone Bugs Without Crashing
 
-Giả sử báo cáo doanh thu phải nhóm theo **ngày kinh doanh tại Việt Nam**. Nếu nơi phát triển dùng `Asia/Ho_Chi_Minh` nhưng container lại chạy theo UTC, biểu thức chuyển timestamp thành `LocalDate` bằng timezone mặc định có thể đưa giao dịch sát nửa đêm vào sai ngày. Không có exception nào xuất hiện, nhưng tổng doanh thu từng ngày không còn đúng.
+Suppose a revenue report must group by **business day in Vietnam**. If development runs in `Asia/Ho_Chi_Minh` while the production container defaults to UTC, converting timestamps to `LocalDate` using the system default time zone assigns near-midnight transactions to the wrong day. Zero exceptions are thrown, yet daily revenue totals become inaccurate.
 
-Với dữ liệu timestamp, hãy lưu thời điểm tuyệt đối bằng `Instant` khi thích hợp, quy định timezone nghiệp vụ trong hợp đồng dữ liệu và truyền `ZoneId` rõ ràng:
+For timestamps, store absolute instants using `Instant` when appropriate, specify the business time zone in the data contract, and pass `ZoneId` explicitly:
 
 ```java
 import java.time.Instant;
@@ -217,107 +217,107 @@ public class BusinessDate {
 }
 ```
 
-Đoạn code này dùng API Java ổn định và tránh phụ thuộc vào timezone mặc định của host. Với streaming window, còn phải định nghĩa **event time hay processing time**, watermark, lateness và cách xử lý dữ liệu đến muộn; việc hai môi trường cùng JDK không bảo đảm cửa sổ cho ra cùng kết quả khi cấu hình những yếu tố này khác nhau.
+This snippet uses stable Java APIs and avoids relying on the host's default time zone. For streaming windows, also specify **event time vs. processing time**, watermarks, lateness, and late-data handling; identical JDKs across two environments do not guarantee identical window outputs if those settings differ.
 
-### Ví dụ: lỗi giới hạn bộ nhớ
+### Example: Memory Limit Failures
 
-Một batch đọc toàn bộ tệp 5 GB vào `List` rồi mới dùng `stream().collect(...)` có thể vượt giới hạn RAM container dù máy cá nhân có đủ bộ nhớ. Kiểm tra heap, bộ nhớ ngoài heap, số worker, kích thước batch và độ lớn cấu trúc trung gian. Nếu dữ liệu lớn, cân nhắc đọc theo lô, xử lý streaming, đẩy aggregation xuống nơi lưu trữ hoặc dùng engine phân tán. Chạy load test với **giới hạn thực của container**, theo dõi peak RSS, heap, GC, throughput, latency và backlog.
+A batch job reading an entire 5 GB file into a `List` before calling `stream().collect(...)` can exceed container RAM limits even though a developer workstation has plenty of memory. Audit heap, off-heap memory, worker counts, batch sizes, and intermediate structures. For large inputs, use chunked reading, streaming, storage-side aggregation pushdown, or a distributed engine. Run load tests under **actual container limits**, tracking peak RSS, heap, GC, throughput, latency, and backlog.
 
-## 7. Thiết kế ma trận tương thích có thể kiểm chứng
+## 7. Designing a Verifiable Compatibility Matrix
 
-Không nhất thiết thử mọi tổ hợp phiên bản; hãy kiểm tra những cấu hình **được hỗ trợ và dự định triển khai**. Ví dụ minh họa cho một pipeline đọc JDBC, chuẩn hóa và gom nhóm bằng Java Stream API:
+You do not need to test every possible combination of versions; test the combinations **supported and slated for deployment**. Illustrative matrix for a pipeline reading JDBC, normalizing, and grouping with the Java Stream API:
 
-| Cấu hình | JDK build | Java release | JVM chạy | Framework/driver | Kết luận sơ bộ |
+| Configuration | Build JDK | Java Release | Runtime JVM | Framework / Driver | Preliminary Verdict |
 | --- | --- | --- | --- | --- | --- |
-| A — môi trường đích | 17 | 17 | 17 | Theo ma trận chính thức, đã khóa version | **Ứng viên hợp lệ**, phải chạy kiểm thử tích hợp. |
-| B — CI dùng JDK mới | 21 | 17 | 17 | Phụ thuộc đều hỗ trợ Java 17 | **Có thể hợp lệ** nếu build dùng `--release 17` và toàn bộ JAR chạy trên Java 17. |
-| C — bytecode quá mới | 21 | 21 | 17 | Bất kỳ | **Chặn**: Java 17 không chạy được class file Java 21. |
-| D — driver không phù hợp | 17 | 17 | 17 | Driver không hỗ trợ phiên bản database đích | **Chặn** đến khi chọn driver hoặc database tương thích. |
-| E — sai cấu hình dữ liệu | 17 | 17 | 17 | Tương thích | **Chặn** nếu timezone/schema làm kết quả nghiệp vụ sai. |
+| A — target environment | 17 | 17 | 17 | Per official matrix, versions locked | **Valid candidate**, must pass integration tests. |
+| B — CI on newer JDK | 21 | 17 | 17 | All dependencies support Java 17 | **Potentially valid** if built with `--release 17` and all JARs run on Java 17. |
+| C — bytecode too new | 21 | 21 | 17 | Any | **Block**: Java 17 cannot load Java 21 class files. |
+| D — incompatible driver | 17 | 17 | 17 | Driver does not support target DB version | **Block** until compatible driver or DB is selected. |
+| E — bad data config | 17 | 17 | 17 | Compatible | **Block** if time zone/schema breaks business accuracy. |
 
-Các hàng trên là **tình huống giả định**, không phải bảng cam kết hỗ trợ của một bản framework, JDBC driver hoặc database cụ thể. Kết luận cuối cùng phải dựa trên phiên bản đã chọn, tài liệu chính thức và kết quả kiểm thử thực tế.
+These rows are **hypothetical scenarios**, not an official support promise for any specific framework, JDBC driver, or database. Final decisions must rest on chosen versions, official documentation, and real test results.
 
-Mỗi ô kiểm tra nên có: `component`, `expectedVersion`, `actualVersion`, `sourceOfTruth`, `testResult`, `owner` và `timestamp`. Lưu inventory cùng build ID, commit SHA, digest của image và báo cáo kiểm thử để người vận hành truy được những gì đã phát hành.
+Each verification entry should record: `component`, `expectedVersion`, `actualVersion`, `sourceOfTruth`, `testResult`, `owner`, and `timestamp`. Store the inventory alongside build ID, commit SHA, image digest, and test reports so operators can trace exactly what shipped.
 
-## 8. Quy trình kiểm tra trước khi triển khai
+## 8. Pre-Deployment Verification Workflow
 
-### Bước 1 — Chốt baseline
+### Step 1 — Lock the Baseline
 
-Ghi nhận Java release tối thiểu, framework, Gradle/Maven wrapper, BOM, phiên bản connector, engine/broker/database và base image. Kiểm tra các thay đổi phiên bản giữa release hiện tại và release sắp triển khai. Nếu nâng đồng thời JDK, framework và connector, cần có lộ trình kiểm thử đủ để khoanh vùng lỗi.
+Record minimum Java release, frameworks, Gradle/Maven wrapper, BOM, connector versions, engine/broker/DB versions, and base images. Review version deltas between the currently deployed release and the candidate release. If upgrading JDK, framework, and connectors together, structure tests so failures can be isolated.
 
-### Bước 2 — Build sạch và kiểm tra artifact
+### Step 2 — Clean Build and Inspect Artifacts
 
-Chạy build từ cùng commit, dùng wrapper và dependency resolution đã kiểm soát. Xác nhận `--release`, class-file versions, manifest, các JAR thư viện và tài nguyên đóng gói. Với ứng dụng sử dụng reflection, annotation processor hoặc native codec, bổ sung smoke test vì chỉ kiểm tra major version chưa phát hiện được các lỗi đó.
+Build from the exact commit using the wrapper and controlled dependency resolution. Verify `--release`, class-file versions, manifests, bundled dependency JARs, and packaged resources. For apps using reflection, annotation processors, or native codecs, run smoke tests because major-version checks alone cannot catch those issues.
 
-### Bước 3 — Kiểm thử trên đúng runtime đích
+### Step 3 — Test on the Exact Target Runtime
 
-Chạy chính artifact/image sắp phát hành bằng JDK, hệ điều hành, kiến trúc CPU và giới hạn tài nguyên tương đương production. Kiểm tra startup, health/readiness, SSL handshake, JDBC/Kafka/storage connectivity, phân giải DNS và việc đọc cấu hình. Không cần chạy production trực tiếp để xác minh, nhưng môi trường kiểm thử phải đại diện cho các thuộc tính ảnh hưởng đến hành vi.
+Run the exact artifact/image slated for release using production-equivalent JDK, OS, CPU architecture, and resource limits. Verify startup, health/readiness, TLS handshakes, JDBC/Kafka/storage connectivity, DNS resolution, and configuration loading. You do not have to run directly in production to verify, but the test environment must faithfully represent behavior-affecting properties.
 
-### Bước 4 — Kiểm thử đúng kết quả pipeline
+### Step 4 — Verify Pipeline Output Accuracy
 
-Tạo bộ dữ liệu vàng có đầu vào và đầu ra kỳ vọng, bao gồm:
+Build a golden dataset with expected inputs and outputs, including:
 
-- Bản ghi hợp lệ, rỗng, trùng khóa, sai schema, sai encoding và bị lỗi parse.
-- Timestamp trước/sau nửa đêm, ngày chuyển tháng, event trễ, dữ liệu lệch thứ tự.
-- Join thiếu khóa, `null`, group/aggregation với số lượng lớn, overflow và làm tròn số.
-- Restart giữa chừng; retry; lỗi nguồn/đích; duplicate; phục hồi checkpoint và offset.
-- Batch lớn hoặc streaming tải tăng đột biến để xem backlog, backpressure và memory.
+- Valid, empty, duplicate-key, malformed-schema, bad-encoding, and unparseable records.
+- Timestamps right before/after midnight, month rollovers, late events, and out-of-order records.
+- Missing join keys, `null`s, high-volume groupings/aggregations, overflows, and rounding.
+- Mid-run restarts; retries; source/sink faults; duplicates; checkpoint and offset recovery.
+- Large batches or streaming load spikes to observe backlog, backpressure, and memory.
 
-So sánh output theo **giá trị nghiệp vụ** (tổng, count, key set, checksum có quy ước, sai số số thực nếu được phép), không dựa vào thứ tự phần tử khi nguồn dữ liệu không cam kết thứ tự. Kiểm chứng cả các invariant như `input = accepted + rejected` trong trường hợp pipeline có đầy đủ phân loại, hoặc tổng tiền trước/sau bước chuẩn hóa phải bằng nhau nếu nghiệp vụ yêu cầu.
+Compare outputs by **business values** (sums, counts, key sets, canonical checksums, allowed floating-point tolerances), not element iteration order when sources make no ordering guarantee. Also verify invariants such as `input = accepted + rejected` for fully classified pipelines, or equal monetary totals before/after normalization where business rules require it.
 
-### Bước 5 — Kiểm thử nâng cấp và quay lui
+### Step 5 — Test Upgrades and Rollback
 
-Nếu pipeline có trạng thái hoặc thay đổi schema, phải thử restore checkpoint từ release trước, đọc dữ liệu cũ, xử lý event mới và quay lui đúng quy trình. Không mặc định checkpoint hay state format luôn tương thích giữa các phiên bản engine. Với batch phải xác định chiến lược chạy lại an toàn, cơ chế idempotency và dấu mốc xử lý để tránh ghi trùng.
+If the pipeline maintains state or alters schemas, test restoring a checkpoint from the prior release, reading older data, processing new events, and rolling back safely. Never assume checkpoints or state formats remain compatible across engine versions. For batches, establish safe rerun strategies, idempotency, and processing markers to prevent duplicate writes.
 
-### Bước 6 — Phát hành có quan sát
+### Step 6 — Observable Rollout
 
-Phát hành theo đợt/canary khi phù hợp; theo dõi error rate, data-quality alerts, throughput, end-to-end latency, consumer lag, CPU/RAM, GC, số retry, checkpoint success và thời gian khôi phục. Quy định trước ngưỡng dừng, rollback và cách xử lý bản ghi đã phát sinh trong lúc rollout. Sự cố dữ liệu có thể xuất hiện **sau** khi ứng dụng báo healthy.
+Use phased/canary rollouts where suitable; monitor error rates, data-quality alerts, throughput, end-to-end latency, consumer lag, CPU/RAM, GC, retry counts, checkpoint success, and recovery duration. Pre-define halt thresholds, rollback steps, and handling for records produced during rollout. Data corruption issues may surface **after** the app reports healthy.
 
-## 9. Các lỗi thường gặp và cách khoanh vùng
+## 9. Common Failures and Isolation Guide
 
-| Triệu chứng | Kiểm tra đầu tiên | Hành động điển hình |
+| Symptom | First Check | Typical Action |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` | So sánh major version của class/JAR và JVM đích | Biên dịch bằng `--release` phù hợp hoặc nâng JVM theo ma trận đã xác nhận. |
-| `NoSuchMethodError`, `NoClassDefFoundError` | Dependency tree, BOM, JAR trong runtime, classpath | Gỡ xung đột phiên bản, khóa lại cây phụ thuộc và build lại. |
-| `InaccessibleObjectException` | Framework/library dùng reflection trên JDK mới; module access | Nâng thư viện/framework tương thích; xem giải pháp mở module chỉ khi đã đánh giá. |
-| `SSLHandshakeException` | Truststore/CA, TLS protocol, hostname, thời hạn certificate | Sửa trust chain/cấu hình TLS đúng môi trường. |
-| `UnsatisfiedLinkError` | Native library, OS, libc, CPU architecture | Dùng binary/image phù hợp và thử trực tiếp trên runtime đích. |
-| OOM hoặc consumer lag tăng | Heap + off-heap, giới hạn container, batch size, concurrency, backpressure | Điều chỉnh tài nguyên và chiến lược xử lý, chạy lại load test. |
-| Output lệch nhưng không lỗi | Timezone, schema, thứ tự, null, độ chính xác, watermark, retry | Chạy golden dataset, so sánh kết quả và hợp đồng dữ liệu. |
-| Không restore được checkpoint | Engine version, định dạng state, cấu hình serializer, đường dẫn và quyền | Dùng quy trình nâng cấp state/checkpoint được engine hỗ trợ, thử rollback. |
+| `UnsupportedClassVersionError` | Compare class/JAR major version with target JVM | Compile with appropriate `--release` or upgrade JVM per verified matrix. |
+| `NoSuchMethodError`, `NoClassDefFoundError` | Dependency tree, BOM, runtime JARs, classpath | Resolve version conflicts, pin dependency tree, rebuild. |
+| `InaccessibleObjectException` | Framework/library reflection on newer JDK; module access | Upgrade compatible library/framework; evaluate module opens only after assessment. |
+| `SSLHandshakeException` | Truststore/CA, TLS protocol, hostname, cert expiry | Fix trust chain or TLS config for the environment. |
+| `UnsatisfiedLinkError` | Native library, OS, libc, CPU architecture | Use matching binary/image and test directly on target runtime. |
+| OOM or rising consumer lag | Heap + off-heap, container limits, batch size, concurrency, backpressure | Tune resources and processing strategy; re-run load tests. |
+| Output drift without errors | Time zone, schema, ordering, nulls, precision, watermarks, retries | Run golden dataset; reconcile outputs against data contract. |
+| Cannot restore checkpoint | Engine version, state format, serializer config, paths, permissions | Follow engine-supported state/checkpoint upgrade procedure; test rollback. |
 
-**Nguyên tắc điều tra:** chụp lại Java thực tế, resolved dependencies, image digest và cấu hình đang chạy trước khi thay đổi. Tách bạch lỗi nạp class, lỗi kết nối, lỗi tài nguyên và lỗi logic dữ liệu; chúng có dấu hiệu và cách khắc phục khác nhau.
+**Investigation rule:** capture actual Java version, resolved dependencies, image digest, and active config before changing anything. Separate classloading errors, connectivity errors, resource errors, and data-logic bugs; each has distinct signatures and remedies.
 
-## 10. Checklist quyết định phát hành
+## 10. Release Decision Checklist
 
-Trước khi chuyển trạng thái từ *ready for test* sang *ready for deployment*, kiểm tra từng cổng sau:
+Before promoting from *ready for test* to *ready for deployment*, verify each gate:
 
-| Cổng | Điều kiện PASS | Bằng chứng tối thiểu |
+| Gate | PASS Condition | Minimum Evidence |
 | --- | --- | --- |
-| **JDK/bytecode** | JVM đích đọc được toàn bộ bytecode và API ứng dụng sử dụng | Build log, cấu hình `--release`, kiểm tra artifact trên runtime đích. |
-| **Framework/connector** | Đúng tổ hợp được nhà cung cấp hỗ trợ; không có xung đột dependency | Ma trận chính thức, BOM/lockfile, dependency report. |
-| **Runtime** | Image/host có đúng Java, CPU, cấu hình bộ nhớ và hệ điều hành | Image digest, `java -version` thực tế, manifest tài nguyên. |
-| **Tích hợp** | Kết nối được tới database/broker/storage qua TLS và quyền chuẩn | Kết quả smoke/integration test không lộ secrets. |
-| **Data correctness** | Bộ dữ liệu vàng, edge cases, kiểm tra invariant đều PASS | Báo cáo so sánh input/output và chỉ số chất lượng dữ liệu. |
-| **Chịu tải/khôi phục** | Đạt mục tiêu tải, xử lý lỗi, retry, restart và checkpoint theo yêu cầu | Load test, failover/restore test, quan sát memory và lag. |
-| **Rollout/rollback** | Có ngưỡng giám sát, người chịu trách nhiệm và quy trình phục hồi đã thử | Kế hoạch phát hành và biên bản thử rollback. |
+| **JDK/bytecode** | Target JVM loads all bytecode and app APIs | Build logs, `--release` config, artifact check on target runtime. |
+| **Framework/connector** | Vendor-supported combination; zero dependency conflicts | Official support matrix, BOM/lockfile, dependency report. |
+| **Runtime** | Image/host has expected Java, CPU, memory limits, and OS | Image digest, actual `java -version`, resource manifests. |
+| **Integration** | Connects to DB/broker/storage via TLS and proper permissions | Smoke/integration test results with secrets redacted. |
+| **Data correctness** | Golden dataset, edge cases, and invariant checks PASS | Input/output reconciliation report and data-quality metrics. |
+| **Load/recovery** | Meets load targets, error handling, retries, restarts, and checkpoints | Load test, failover/restore test, memory and lag telemetry. |
+| **Rollout/rollback** | Monitoring thresholds, owners, and tested recovery plan exist | Release plan and rollback drill record. |
 
-Chỉ khi toàn bộ cổng bắt buộc đạt, release mới đủ điều kiện triển khai. Nếu chưa có dữ liệu cho một cổng quan trọng, trạng thái là **chưa xác minh**, không được mặc định là PASS.
+Only when every mandatory gate passes is the release eligible to deploy. If evidence is missing for any critical gate, its status is **unverified**, never assumed PASS.
 
-## 11. Bài thực hành tự kiểm tra
+## 11. Self-Check Exercise
 
-**Tình huống:** Nhóm phát triển một pipeline xử lý đơn hàng bằng Java Stream API. CI dùng JDK 21, ứng dụng đặt `--release 17`, runtime production dùng Java 17. Sau khi nâng một thư viện serialization, ứng dụng khởi động bình thường nhưng gặp `UnsupportedClassVersionError` khi lần đầu đọc message; trong một lần chạy khác, tổng doanh thu theo ngày bị lệch dù không có exception.
+**Scenario:** A team develops an order processing pipeline with the Java Stream API. CI runs JDK 21, the app sets `--release 17`, and production runs Java 17. After upgrading a serialization library, the app starts cleanly yet throws `UnsupportedClassVersionError` upon reading the first message; in another run, daily revenue totals drift without any exception.
 
-Hãy thực hiện các việc sau:
+Perform these steps:
 
-1. Kiểm tra version thực tế của JVM trong image production và major version của class thuộc JAR serialization bị lỗi.
-2. Xuất dependency tree để xác định JAR nào và đường phụ thuộc nào đã đưa phiên bản mới vào runtime.
-3. Tra ma trận hỗ trợ của thư viện serialization với Java 17; chọn phiên bản tương thích hoặc đề xuất nâng JVM sau khi đánh giá toàn bộ framework.
-4. Lập golden dataset gồm sự kiện sát 00:00 theo `Asia/Ho_Chi_Minh`, xác định dùng event time hay processing time và đối chiếu với kết quả kỳ vọng.
-5. Chạy lại integration test trong image đích, kiểm thử rollback/đọc lại dữ liệu, lưu bằng chứng vào biên bản phát hành.
+1. Check the actual JVM version in the production image and the major version of the failing serialization JAR class.
+2. Export the dependency tree to identify which JAR and dependency path pulled in the newer version.
+3. Check the serialization library's Java 17 support matrix; pick a compatible version or propose upgrading the JVM after evaluating all frameworks.
+4. Build a golden dataset with events near 00:00 `Asia/Ho_Chi_Minh`, clarify event time vs. processing time, and reconcile against expected totals.
+5. Re-run integration tests inside the target image, test rollback/replay, and attach evidence to the release record.
 
-**Hướng phân tích:** `--release 17` chỉ bảo vệ mã **được biên dịch với cấu hình đó**; nó không tự chuyển đổi bytecode của JAR phụ thuộc. `UnsupportedClassVersionError` ở thời điểm nạp một lớp trong thư viện gợi ý dependency có thể yêu cầu JVM mới hơn. Sai số doanh thu theo ngày lại cần kiểm tra timezone, timestamp, event-time window và hợp đồng dữ liệu, không thể kết luận chỉ từ phiên bản JDK.
+**Analysis guide:** `--release 17` only protects code **compiled with that setting**; it does not rewrite bytecode inside third-party dependency JARs. `UnsupportedClassVersionError` when loading a library class indicates that dependency likely requires a newer JVM. Daily revenue discrepancies require checking time zones, timestamps, event-time windows, and data contracts — never conclude based on JDK version alone.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Đối chiếu tương thích cho hệ thống xử lý dữ liệu phải trả lời đồng thời ba câu hỏi: **artifact có chạy được trên JVM đích không; framework/connector có hoạt động với dịch vụ phụ thuộc không; kết quả pipeline có đúng và khôi phục được dưới cấu hình production không?** Bảng phiên bản chỉ là điểm bắt đầu. Quyết định phát hành đáng tin cậy cần build tái lập được, ma trận hỗ trợ đã xác minh, kiểm thử trên môi trường đại diện và bằng chứng về chất lượng dữ liệu.
+Compatibility verification for data processing systems must answer three questions together: **can the artifact run on the target JVM; do frameworks and connectors work with dependent services; are pipeline results accurate and recoverable under production settings?** A version table is only the starting point. Reliable release decisions require reproducible builds, verified support matrices, testing on representative environments, and concrete data-quality evidence.

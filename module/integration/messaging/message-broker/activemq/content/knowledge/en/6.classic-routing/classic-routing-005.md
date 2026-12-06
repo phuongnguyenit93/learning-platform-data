@@ -1,12 +1,12 @@
-# Composite destination và gửi một thông điệp đến nhiều đích
+# Composite destinations and sending one message to multiple targets
 
-> **Chương:** Định tuyến Classic  
-> **Phạm vi:** Apache ActiveMQ **Classic**, sử dụng composite destination để fan-out một thao tác gửi JMS đến nhiều queue/topic. Minh họa bằng Java với client Classic 5.18.x; phân tích cấu hình ở broker, tính bền vững, transaction và cách kiểm chứng.  
-> **Tình huống:** Dịch vụ Order Service phát ra `OrderCreated`. Hệ thống cần chuyển cùng sự kiện đến queue xử lý đơn, queue kiểm toán và topic thông báo mà producer không phải tự gọi `send()` cho từng destination.
+> **Chapter:** Classic Routing  
+> **Scope:** Apache ActiveMQ **Classic**, using composite destinations to fan out a single JMS send operation to multiple queues/topics. Illustrated in Java with the Classic 5.18.x client; analyzes broker configuration, durability, transactions, and verification.  
+> **Scenario:** Order Service emits `OrderCreated`. The system needs to deliver the same event to an order processing queue, an audit queue, and a notification topic without having the producer call `send()` separately for each destination.
 
-## 1. Bài toán định tuyến một-nhiều
+## 1. The one-to-many routing problem
 
-Giả sử thông điệp nghiệp vụ có nội dung:
+Suppose the business message has the payload:
 
 ```json
 {
@@ -17,19 +17,19 @@ Giả sử thông điệp nghiệp vụ có nội dung:
 }
 ```
 
-Ba nhóm xử lý cần nhận sự kiện:
+Three processing groups need to receive the event:
 
-| Đích | Kiểu JMS | Mục đích | Cách nhận |
+| Target | JMS type | Purpose | How it is received |
 | --- | --- | --- | --- |
-| `orders.processing` | Queue | Thực thi quy trình đơn hàng | Một consumer trong nhóm worker xử lý mỗi bản được enqueue |
-| `orders.audit` | Queue | Ghi audit độc lập | Một consumer trong nhóm audit xử lý mỗi bản được enqueue |
-| `orders.notifications` | Topic | Đẩy thông báo cho các subscriber đang quan tâm | Mỗi subscription đủ điều kiện nhận bản tương ứng |
+| `orders.processing` | Queue | Execute order workflow | One consumer in the worker group processes each enqueued copy |
+| `orders.audit` | Queue | Record audit logs independently | One consumer in the audit group processes each enqueued copy |
+| `orders.notifications` | Topic | Push notifications to interested subscribers | Each eligible subscription receives a corresponding copy |
 
-Nếu viết ba lệnh gửi riêng rẽ, producer phải biết cả ba đích và xử lý từng kết quả. **Composite destination của ActiveMQ Classic** cho phép biểu diễn nhiều destination vật lý bằng **một destination logic** hoặc để broker định tuyến ngầm tới nhiều destination.
+If you write three separate send calls, the producer must know all three targets and handle each result. **ActiveMQ Classic composite destinations** allow representing multiple physical destinations with **one logical destination**, or having the broker transparently route to multiple destinations.
 
 ```mermaid
 flowchart LR
-    P["Order Service"] -->|"1 thao tác send"| L["Composite destination"]
+    P["Order Service"] -->|"1 send operation"| L["Composite destination"]
     L --> Q1["Queue: orders.processing"]
     L --> Q2["Queue: orders.audit"]
     L --> T["Topic: orders.notifications"]
@@ -39,20 +39,20 @@ flowchart LR
     T --> S2["Subscriber B"]
 ```
 
-**Điều cốt lõi:** “Một thông điệp đến nhiều đích” nghĩa là **một thao tác gửi logic được broker fan-out vào nhiều destination**. Đây **không phải** một JMS queue có ba consumer, cũng **không** có nghĩa tất cả consumer đã ACK sau khi producer gọi `send()`.
+**Core principle:** “One message to multiple targets” means **one logical send operation fanned out by the broker to multiple destinations**. It is **not** a single JMS queue with three consumers, nor does it mean all consumers have ACKed once the producer calls `send()`.
 
-Trong ActiveMQ Classic có **hai cơ chế liên quan nhưng khác vị trí cấu hình**:
+In ActiveMQ Classic, there are **two related mechanisms that differ in where configuration lives**:
 
-1. **Client-side composite destination:** Producer tạo tên destination chứa danh sách ngăn bằng dấu phẩy, ví dụ `orders.processing,orders.audit,topic://orders.notifications`. Ứng dụng biết rõ các đích vật lý.
-2. **Broker-side composite destination:** Producer gửi một tên ổn định, ví dụ `orders.incoming`; broker dùng `virtualDestinationInterceptor` và `compositeQueue` để chuyển tiếp đến danh sách đích trong cấu hình. Ứng dụng không cần biết danh sách fan-out.
+1. **Client-side composite destination:** The producer creates a destination name containing a comma-separated list, such as `orders.processing,orders.audit,topic://orders.notifications`. The application explicitly knows the physical targets.
+2. **Broker-side composite destination:** The producer sends to one stable name, such as `orders.incoming`; the broker uses `virtualDestinationInterceptor` and `compositeQueue` to forward to the configured target list. The application does not need to know the fan-out list.
 
-Cả hai đều là **tính năng mở rộng của ActiveMQ Classic**, không phải cú pháp quy định chung của đặc tả JMS. Khi đổi broker/provider, phải thiết kế lại routing tương ứng.
+Both are **ActiveMQ Classic extensions**, not standard syntax defined by the JMS specification. When switching brokers/providers, routing must be redesigned accordingly.
 
-## 2. Client-side composite: danh sách đích ngay trong tên JMS Destination
+## 2. Client-side composite: target list directly inside the JMS Destination name
 
-### 2.1. Dấu phẩy và tiền tố kiểu destination
+### 2.1. Commas and destination type prefixes
 
-Cú pháp được ActiveMQ Classic hỗ trợ:
+Syntax supported by ActiveMQ Classic:
 
 ```text
 orders.processing,orders.audit
@@ -60,15 +60,15 @@ orders.processing,orders.audit,topic://orders.notifications
 queue://orders.processing,queue://orders.audit,topic://orders.notifications
 ```
 
-Các quy tắc đọc:
+Reading rules:
 
-- Dấu **`,`** ngăn các destination thành viên.
-- Nếu tạo `ActiveMQQueue("A,B")`, các mục không có tiền tố được xem là **queue**; nếu dùng `ActiveMQTopic(...)` thì các mục không có tiền tố được xem là **topic**.
-- Khi trộn hai kiểu, dùng **`queue://`** hoặc **`topic://`** trước tên thành viên có kiểu cần chỉ định.
-- Dấu `.` trong `orders.processing` chỉ là ký tự phân cấp tên, **không** tạo fan-out. Dấu phẩy mới là ký hiệu composite.
-- Đặt dấu phẩy trong một tên nghiệp vụ có thể vô tình biến thành nhiều destination. Vì thế nên có quy ước đặt tên không chứa dấu phẩy.
+- **`,`** separates member destinations.
+- If created with `ActiveMQQueue("A,B")`, unprefixed entries are treated as **queues**; if using `ActiveMQTopic(...)`, unprefixed entries are treated as **topics**.
+- When mixing types, prefix members requiring a specific type with **`queue://`** or **`topic://`**.
+- The dot `.` in `orders.processing` is merely a hierarchical naming character; it **does not** create fan-out. Commas are the composite delimiter.
+- Putting a comma inside a business name can accidentally turn it into multiple destinations. Therefore, enforce a naming convention without commas.
 
-Ví dụ **đúng** với client Classic dùng `javax.jms`:
+**Correct** example with the Classic client using `javax.jms`:
 
 ```java
 import javax.jms.Destination;
@@ -77,60 +77,60 @@ import org.apache.activemq.command.ActiveMQQueue;
 Destination targets = new ActiveMQQueue(
         "orders.processing,orders.audit,topic://orders.notifications");
 
-// Một lệnh send, ActiveMQ Classic fan-out đến các đích thành viên:
+// One send call, ActiveMQ Classic fans out to the member targets:
 producer.send(targets, textMessage);
 ```
 
-Một cách tương đương qua factory của `Session` với provider Classic:
+An equivalent way via `Session`'s factory with the Classic provider:
 
 ```java
 Queue compositeQueue = session.createQueue(
         "orders.processing,orders.audit,topic://orders.notifications");
 ```
 
-**Không dùng tên trộn kiểu mà thiếu `topic://`:**
+**Do not mix types without `topic://`:**
 
 ```java
-// Cả ba bị diễn giải là queue nếu tạo bằng ActiveMQQueue:
+// All three are interpreted as queues when created via ActiveMQQueue:
 new ActiveMQQueue(
     "orders.processing,orders.audit,orders.notifications");
 ```
 
-Khi đó `orders.notifications` sẽ là **queue**, không phải topic, làm sai hợp đồng pub/sub.
+In that case `orders.notifications` becomes a **queue**, not a topic, breaking the pub/sub contract.
 
-### 2.2. Khác gì gọi ba lần `send()`?
+### 2.2. How does this differ from calling `send()` three times?
 
 ```java
-// Cách 1: producer tự gửi ba lần:
+// Approach 1: producer sends three times explicitly:
 producer.send(processing, msg1);
 producer.send(audit, msg2);
 producer.send(notifications, msg3);
 
-// Cách 2: một thao tác gửi logic với ActiveMQ Classic:
+// Approach 2: one logical send operation with ActiveMQ Classic:
 producer.send(new ActiveMQQueue(
         "orders.processing,orders.audit,topic://orders.notifications"), msg);
 ```
 
-Cách 2 giảm danh sách thao tác tại lớp nghiệp vụ và tận dụng fan-out của provider, nhưng **không tạo phép màu "exactly once"**. Các destination vẫn có hàng chờ, subscription, tốc độ consumer, ACK, TTL và DLQ **riêng**. Trong giao dịch producer, cần commit; sau khi fan-out thành công, mỗi consumer tiếp tục thực hiện giao dịch xử lý độc lập.
+Approach 2 reduces repetitive operations in business code and leverages provider-level fan-out, but **it creates no “exactly once” magic**. Each destination still has its **own** queue/subscriptions, consumer throughput, ACK, TTL, and DLQ. Inside a producer transaction, you still must commit; after fan-out succeeds, each consumer executes its own independent processing transaction.
 
-Thứ tự phân phối giữa các queue/topic không phải một hợp đồng toàn cục. Không thiết kế luồng mà service Audit phải nhận **trước** service Processing chỉ vì tên queue audit đứng trước trong composite.
+Delivery order across queues/topics is not a global contract. Never design a flow where the Audit service must receive **before** the Processing service simply because the audit queue name appears first in the composite string.
 
-### 2.3. Khi nào nên dùng client-side?
+### 2.3. When should you use client-side composite?
 
-Phù hợp nếu danh sách đích ngắn, cố định theo ứng dụng, producer kiểm soát hợp đồng phát sự kiện và có chấp nhận coupling trực tiếp với các tên queue/topic. Không phù hợp nếu đội vận hành thường xuyên thêm/xóa người nhận mà không muốn phát hành lại ứng dụng; khi đó broker-side mapping hoặc virtual topic có thể thích hợp hơn.
+Appropriate when the target list is short, fixed to the application, the producer owns the event publishing contract, and direct coupling to queue/topic names is acceptable. Not suitable if operations teams frequently add/remove recipients without redeploying the application; in that case, broker-side mapping or virtual topics are usually better.
 
-## 3. Ví dụ Java hoàn chỉnh: hai queue và một topic
+## 3. Complete Java example: two queues and one topic
 
-Ví dụ này sử dụng **Apache ActiveMQ Classic 5.18.x**, API **`javax.jms`** và broker chạy thành **tiến trình độc lập**. Mục đích là quan sát fan-out: một lần producer gửi, hai queue nhận mỗi queue một thông điệp và một subscriber topic đang hoạt động nhận một thông điệp.
+This example uses **Apache ActiveMQ Classic 5.18.x**, the **`javax.jms`** API, and a broker running as an **independent process**. The goal is to observe fan-out: one producer send delivers one message to each of two queues and one message to an active topic subscriber.
 
-### 3.1. Khởi tạo môi trường
+### 3.1. Environment setup
 
-Cần có:
+Prerequisites:
 
-- JDK 17, Maven và **broker ActiveMQ Classic 5.18.x** đang lắng nghe `tcp://127.0.0.1:61616`.
-- Có quyền gửi/nhận các đích `orders.processing`, `orders.audit` và `orders.notifications`. Với broker phát triển có auto-create destination, các đích có thể được tạo khi lần đầu sử dụng; production nên kiểm soát quyền tạo destination.
-- Vì ví dụ dùng **topic subscription không durable**, chương trình sẽ đăng ký consumer và mở connection **trước khi gửi**. Nếu subscriber chưa tồn tại khi gửi, nó không nhận lại message cũ như queue.
-- Nếu broker đòi xác thực, đặt `BROKER_USER` và `BROKER_PASSWORD` trong môi trường.
+- JDK 17, Maven, and an **ActiveMQ Classic 5.18.x broker** listening on `tcp://127.0.0.1:61616`.
+- Permission to send/receive on `orders.processing`, `orders.audit`, and `orders.notifications`. On a dev broker with auto-create destinations enabled, destinations are created on first use; production should restrict destination creation permissions.
+- Because the example uses a **non-durable topic subscription**, the program registers the consumer and starts the connection **before sending**. If the subscriber does not exist when sent, it does not receive historical messages like a queue.
+- If the broker requires authentication, set `BROKER_USER` and `BROKER_PASSWORD` in the environment.
 
 File `pom.xml`:
 
@@ -173,11 +173,11 @@ File `pom.xml`:
 </project>
 ```
 
-`5.18.3` là phiên bản **cụ thể phục vụ ví dụ**, không hàm ý đây là phiên bản mới nhất hoặc nên dùng mặc định trong production. Với Classic 6.x, namespace JMS và artifact/version cần được lựa chọn đúng theo stack Jakarta của nhánh 6; không trộn `javax.jms` và `jakarta.jms`.
+`5.18.3` is a **concrete version for the example**, not implying it is the latest release or the default recommendation for production. For Classic 6.x, the JMS namespace and artifact/version must match the Jakarta stack of the 6.x line; do not mix `javax.jms` and `jakarta.jms`.
 
-### 3.2. Producer và ba consumer minh họa
+### 3.2. Illustrative producer and three consumers
 
-Tạo file `src/main/java/example/activemq/CompositeClientDemo.java`:
+Create `src/main/java/example/activemq/CompositeClientDemo.java`:
 
 ```java
 package example.activemq;
@@ -217,10 +217,10 @@ public final class CompositeClientDemo {
                 : factory.createConnection(user, password);
 
         try {
-            // Producer dùng JMS transaction để commit thao tác gửi.
+            // Producer uses a JMS transaction to commit the send operation.
             Session sendSession = connection.createSession(
                     true, Session.SESSION_TRANSACTED);
-            // Consumer dùng một session riêng cho ví dụ nhận đồng bộ.
+            // Consumers use a separate session for synchronous receive demo.
             Session receiveSession = connection.createSession(
                     false, Session.AUTO_ACKNOWLEDGE);
             try {
@@ -238,7 +238,7 @@ public final class CompositeClientDemo {
                 MessageConsumer topicSubscriber =
                         receiveSession.createConsumer(notifications);
 
-                // Đăng ký topic subscription rồi start trước khi gửi.
+                // Register topic subscription and start before sending.
                 connection.start();
 
                 Destination composite = new ActiveMQQueue(
@@ -257,7 +257,7 @@ public final class CompositeClientDemo {
                     message.setStringProperty("eventId", eventId);
                     message.setStringProperty("region", "HN");
 
-                    // MỘT thao tác gửi tới composite destination.
+                    // ONE send operation to the composite destination.
                     producer.send(composite, message);
                     sendSession.commit();
 
@@ -303,13 +303,13 @@ public final class CompositeClientDemo {
 }
 ```
 
-Chạy khi broker đã sẵn sàng:
+Run once the broker is ready:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=example.activemq.CompositeClientDemo
 ```
 
-Kết quả điển hình:
+Typical output:
 
 ```text
 Committed eventId=...
@@ -318,28 +318,28 @@ audit: ... => {"eventId":"...","orderId":"ORD-1001","eventType":"OrderCreated"}
 notifications: ... => {"eventId":"...","orderId":"ORD-1001","eventType":"OrderCreated"}
 ```
 
-**Cần hiểu chính xác các giả định của ví dụ:**
+**Assumptions in the example to understand accurately:**
 
-- Cả ba consumer được tạo trước khi gửi; queue chưa có consumer thì vẫn có thể giữ message, còn **topic non-durable** thông thường chỉ giao đến subscriber đang hoạt động.
-- Mỗi queue nhận **một bản logic** cho sự kiện; nếu thêm hai consumer cùng đọc `orders.processing`, họ **tranh nhau** message của queue, không phải cả hai đều tự nhận một bản.
-- Nếu thêm hai subscriber độc lập trên `orders.notifications` và cả hai đăng ký đúng thời điểm, topic có thể giao tới **cả hai subscription**.
-- Lệnh `send()` nằm trong transacted session; **`sendSession.commit()`** mới là mốc hoàn tất JMS transaction của producer. Dù commit thành công, nó vẫn **không đồng nghĩa** ba consumer đã xử lý nghiệp vụ.
-- `eventId` là mã sự kiện ở mức nghiệp vụ; các message chuyển tiếp có thể mang cùng giá trị property này. Dùng nó khi đối soát và thiết kế idempotency; không dựa vào việc `JMSMessageID` của mọi bản sao có giống nhau hay không.
+- All three consumers are created before sending; queues without consumers can still retain messages, whereas a **non-durable topic** generally delivers only to active subscribers.
+- Each queue receives **one logical copy** of the event; if you add two consumers reading `orders.processing`, they **compete** for queue messages rather than both receiving a copy.
+- If you add two independent subscribers on `orders.notifications` and both subscribe in time, the topic can deliver to **both subscriptions**.
+- `send()` runs inside a transacted session; **`sendSession.commit()`** marks completion of the producer's JMS transaction. Even after commit succeeds, it **does not mean** the three consumers have finished business processing.
+- `eventId` is the business-level event identifier; forwarded copies can carry the same property value. Use it for reconciliation and idempotency; do not rely on whether `JMSMessageID` is identical across copies.
 
-### 3.3. Kiểm tra bằng broker metrics
+### 3.3. Verifying via broker metrics
 
-Có thể mở ActiveMQ Classic Web Console/JMX trong môi trường cho phép, xem:
+You can open the ActiveMQ Classic Web Console/JMX where permitted and inspect:
 
-- `orders.processing` và `orders.audit`: **Enqueue Count** tăng cho mỗi lần gửi; **Dequeue Count** tăng khi consumer xác nhận thành công.
-- **Queue Size** có thể về 0 sau khi consumer đọc; quan sát thực tế phụ thuộc dispatch, ACK và thời điểm refresh metrics.
-- Topic `orders.notifications`: theo dõi topic statistics và subscription state; một subscriber non-durable không hiện diện khi gửi sẽ không nhận lại sự kiện vừa bỏ lỡ.
-- Đừng lấy thông số broker tích lũy làm kết luận “mỗi lần gửi nhận đúng 1 bản” khi destination đã có backlog hoặc producer khác. Dùng `eventId` độc nhất trong lần test để đối soát.
+- `orders.processing` and `orders.audit`: **Enqueue Count** increments per send; **Dequeue Count** increments when consumers acknowledge successfully.
+- **Queue Size** can drop to 0 after consumers read; exact observation depends on dispatch, ACK, and metrics refresh timing.
+- Topic `orders.notifications`: monitor topic statistics and subscription state; a non-durable subscriber not present during send will not retroactively receive the missed event.
+- Do not use cumulative broker counters to conclude “each send delivered exactly 1 copy” if destinations already had a backlog or other producers. Use a unique `eventId` per test run to reconcile.
 
-Để kiểm tra “queue lưu khi không có consumer”, bỏ phần tạo consumer queue, gửi rồi khởi chạy consumer riêng sau đó. Để kiểm tra “topic non-durable chỉ nhận lúc active”, tạo subscriber **sau** commit của producer và quan sát không nhận lại sự kiện cũ. Các thử nghiệm này không yêu cầu sửa broker-side config.
+To verify “queues retain messages without consumers”, omit creating queue consumers, send, and start a separate consumer afterward. To verify “non-durable topics deliver only while active”, create the subscriber **after** the producer commits and observe it does not receive past events. These tests require no broker-side config changes.
 
-## 4. Broker-side composite: producer chỉ gửi một tên logic
+## 4. Broker-side composite: producer sends only one logical name
 
-Nếu producer không nên biết danh sách đích, cấu hình **virtual destination tại broker** là lựa chọn phù hợp.
+If the producer should not know the target list, configuring a **virtual destination on the broker** is the right choice.
 
 ```mermaid
 flowchart LR
@@ -350,11 +350,11 @@ flowchart LR
     I --> T["orders.notifications (topic)"]
 ```
 
-Producer chỉ biết `orders.incoming`. Broker áp dụng mapping một-nhiều tới các đích vật lý. Khi thêm/bớt một destination nhận, đội vận hành sửa quy tắc broker, thay vì phải đổi mọi producer.
+The producer knows only `orders.incoming`. The broker applies a one-to-many mapping to physical targets. When adding/removing a recipient destination, operations updates the broker rule instead of modifying every producer.
 
-### 4.1. Cấu hình `compositeQueue` với `forwardOnly=true`
+### 4.1. Configuring `compositeQueue` with `forwardOnly=true`
 
-Trong file `conf/activemq.xml` của một bản phân phối Classic dùng cấu hình XBean, đặt **đoạn sau bên trong phần tử `<broker>` hiện có**, cùng cấp với các khối broker configuration phù hợp:
+In `conf/activemq.xml` of a Classic distribution using XBean configuration, place **the following snippet inside the existing `<broker>` element**, alongside other broker configuration blocks:
 
 ```xml
 <destinationInterceptors>
@@ -372,18 +372,18 @@ Trong file `conf/activemq.xml` của một bản phân phối Classic dùng cấ
 </destinationInterceptors>
 ```
 
-`forwardOnly="true"` là hành vi mặc định của composite destination. Với cấu hình trên:
+`forwardOnly="true"` is the default behavior of composite destinations. With the configuration above:
 
-1. Producer gửi **một** message đến `orders.incoming`.
-2. Broker định tuyến bản của sự kiện đến hai queue và một topic trong `<forwardTo>`.
-3. **Không có một bản message chờ xử lý ở queue vật lý `orders.incoming`** chỉ vì producer gửi tên đó; đây là tên nguồn logic chỉ dùng để forward.
-4. Consumer phải đọc `orders.processing`, `orders.audit` hoặc subscribe `orders.notifications` tùy chức năng; không đọc `orders.incoming` để nhận message trong chế độ forward-only.
+1. The producer sends **one** message to `orders.incoming`.
+2. The broker routes copies of the event to the two queues and one topic in `<forwardTo>`.
+3. **There is no pending message waiting in a physical `orders.incoming` queue** merely because the producer sent to that name; it is a logical source name used solely for forwarding.
+4. Consumers must read `orders.processing`, `orders.audit`, or subscribe to `orders.notifications` depending on their role; do not consume `orders.incoming` to receive messages in forward-only mode.
 
-Đoạn XML là trích đoạn cấu hình hợp lệ theo ActiveMQ Classic; **không** tạo một `<broker>` thứ hai. Nếu file hiện đã có `<destinationInterceptors>` hoặc `<virtualDestinationInterceptor>`, cần gộp vào cấu trúc hiện có thay vì nhân đôi một cách tùy tiện. Khởi động lại broker sau khi đổi cấu hình và kiểm tra log để biết interceptor đã nạp.
+The XML snippet is a valid ActiveMQ Classic configuration fragment; **do not** create a second `<broker>`. If the file already contains `<destinationInterceptors>` or `<virtualDestinationInterceptor>`, merge into the existing structure instead of duplicating it blindly. Restart the broker after configuration changes and inspect logs to confirm the interceptor loaded.
 
-### 4.2. Producer lúc này đơn giản hơn
+### 4.2. The producer is now simpler
 
-Với cấu hình broker-side ở trên, đoạn producer dùng Classic có thể chỉ viết:
+With the broker-side configuration above, Classic producer code can simply be:
 
 ```java
 Queue incoming = sendSession.createQueue("orders.incoming");
@@ -394,11 +394,11 @@ producer.send(incoming, message);
 sendSession.commit();
 ```
 
-Không có dấu phẩy hay `topic://` trong tên `orders.incoming`. Đây là khác biệt rõ nhất giữa broker-side và client-side.
+There are no commas or `topic://` prefixes in `orders.incoming`. This is the clearest difference between broker-side and client-side composite destinations.
 
-### 4.3. Đổi `forwardOnly="false"` để lưu cả ở queue gốc
+### 4.3. Setting `forwardOnly="false"` to also retain on the original queue
 
-Một nhu cầu khác: chính queue `orders.incoming` cần có worker xử lý, đồng thời mọi message còn phải được gửi tới queue audit hoặc topic notification. Đây thường được gọi là mô hình **wire tap**.
+Another requirement: the `orders.incoming` queue itself needs workers processing it, while every message must also be sent to an audit queue or notification topic. This is commonly called the **wire tap** pattern.
 
 ```xml
 <destinationInterceptors>
@@ -415,38 +415,38 @@ Một nhu cầu khác: chính queue `orders.incoming` cần có worker xử lý,
 </destinationInterceptors>
 ```
 
-Khi producer gửi một message đến `orders.incoming`, broker thực hiện logic:
+When a producer sends a message to `orders.incoming`, the broker executes this logic:
 
 ```text
-orders.incoming (queue vật lý)    -> workers xử lý đơn
+orders.incoming (physical queue)  -> order processing workers
     + orders.audit (queue)        -> audit worker
-    + orders.notifications (topic)-> subscriber đang active
+    + orders.notifications (topic)-> active subscribers
 ```
 
-**Khác biệt quyết định:**
+**Crucial distinction:**
 
-| Cấu hình | `orders.incoming` có bản vật lý để consumer đọc? | Đích trong `forwardTo` nhận bản? |
+| Configuration | Does `orders.incoming` hold a physical copy for consumers? | Do targets in `forwardTo` receive copies? |
 | --- | --- | --- |
-| `forwardOnly="true"` hoặc bỏ thuộc tính | Không | Có |
-| `forwardOnly="false"` với `compositeQueue` | Có | Có |
+| `forwardOnly="true"` or attribute omitted | No | Yes |
+| `forwardOnly="false"` with `compositeQueue` | Yes | Yes |
 
-Vì vậy, khi dự định **vừa xử lý tại queue nguồn vừa gửi audit**, phải đặt `forwardOnly="false"`. Nếu quên thuộc tính, consumer của `orders.incoming` có thể chờ mãi, dù các đích đích đã nhận đúng.
+Therefore, when you intend to **both process at the source queue and send to audit**, you must set `forwardOnly="false"`. If you omit the attribute, consumers of `orders.incoming` can wait forever even while forwarded targets receive properly.
 
-Tài liệu Classic cũng có `compositeTopic`. Khi `forwardOnly="true"`, nó tương tự `compositeQueue` về vai trò tên logic; còn khi `forwardOnly="false"`, việc chọn **composite queue** hay **composite topic** quyết định kiểu destination vật lý tương ứng ở nguồn.
+Classic documentation also includes `compositeTopic`. When `forwardOnly="true"`, it acts similarly to `compositeQueue` as a logical alias; when `forwardOnly="false"`, choosing **composite queue** vs **composite topic** determines the corresponding physical destination type at the source.
 
-### 4.4. `copyMessage` và header gốc
+### 4.4. `copyMessage` and original headers
 
-Thuộc tính `copyMessage` của `compositeQueue`/`compositeTopic` mặc định là `true`. Khi forward, broker có thể tạo/cập nhật bản sao message để đích nhận có header destination phù hợp với destination vật lý.
+The `copyMessage` attribute on `compositeQueue`/`compositeTopic` defaults to `true`. When forwarding, the broker can create/update message copies so receiving targets see destination headers matching their physical destination.
 
-Điều này có nghĩa consumer ở `orders.audit` có thể thấy `JMSDestination` là `orders.audit`, không phải tên logic `orders.incoming`. Nếu nghiệp vụ cần lưu “message đến từ quy tắc nào”, hãy thêm một property rõ ràng như `sourceEvent` hoặc `eventId` ngay từ producer. **Không dựa vào một trường header nội bộ hoặc `JMSMessageID` để thay thế event ID nghiệp vụ**.
+This means a consumer on `orders.audit` may see `JMSDestination` as `orders.audit`, rather than the logical name `orders.incoming`. If business logic needs to know “which rule produced this message”, attach an explicit property such as `sourceEvent` or `eventId` at the producer. **Do not rely on an internal header field or `JMSMessageID` as a substitute for a business event ID**.
 
-Thay đổi `copyMessage` sang `false` có thể tác động cách lưu/chia sẻ và header của message; chỉ thực hiện khi hiểu cụ thể version broker, đã kiểm thử và có lý do đo được về hiệu năng. Ví dụ trong bài giữ mặc định.
+Changing `copyMessage` to `false` can affect storage/sharing and message headers; do so only when you understand the exact broker version, have tested it, and have a measured performance reason. Examples in this lesson keep the default.
 
-## 5. Filtered destination: chỉ forward đến đích phù hợp thuộc tính
+## 5. Filtered destinations: forwarding only to targets matching properties
 
-Composite broker-side hỗ trợ lọc tại từng nhánh chuyển tiếp bằng `filteredDestination` và một **selector** JMS. Điều này hữu ích khi cùng một nguồn `orders.incoming` nhưng chỉ đơn hàng miền Bắc đến đội xử lý khu vực Bắc, còn audit thì luôn nhận.
+Broker-side composite destinations support per-branch filtering using `filteredDestination` and a JMS **selector**. This is useful when sharing a single `orders.incoming` entry point while routing northern orders only to the northern processing team, and always sending to audit.
 
-### 5.1. XML có điều kiện
+### 5.1. Conditional XML
 
 ```xml
 <destinationInterceptors>
@@ -468,57 +468,57 @@ Composite broker-side hỗ trợ lọc tại từng nhánh chuyển tiếp bằn
 </destinationInterceptors>
 ```
 
-Producer gửi:
+Producer sends:
 
 ```java
 Queue incoming = session.createQueue("orders.incoming");
 TextMessage message = session.createTextMessage(
         "{\"orderId\":\"ORD-1001\",\"region\":\"HN\"}");
 
-// Selector so khớp với JMS property, không parse JSON body:
+// Selector matches against JMS properties, not by parsing the JSON body:
 message.setStringProperty("region", "HN");
 
 producer.send(incoming, message);
 ```
 
-Kết quả mong đợi cho event với `region=HN`:
+Expected outcome for an event with `region=HN`:
 
-- `orders.audit` nhận một bản (nhánh chuyển tiếp không điều kiện).
-- `orders.processing.hn` nhận một bản (selector đúng).
-- `orders.processing.hcm` **không** nhận bản này (selector sai).
-- `orders.incoming` không giữ bản vật lý, vì `forwardOnly="true"`.
+- `orders.audit` receives a copy (unconditional forward branch).
+- `orders.processing.hn` receives a copy (selector matches).
+- `orders.processing.hcm` **does not** receive this copy (selector does not match).
+- `orders.incoming` keeps no physical copy, because `forwardOnly="true"`.
 
-**Lưu ý selector:** `selector="region = 'HN'"` kiểm tra **JMS message property** tên `region`. Nếu chỉ có `"region":"HN"` trong JSON body mà **không** gọi `setStringProperty("region","HN")`, nhánh HN sẽ không được chọn. `null`/property vắng mặt, kiểu dữ liệu không khớp hoặc cú pháp selector sai có thể khiến filter không match hoặc cấu hình không khởi động đúng; cần kiểm thử với message mẫu.
+**Selector note:** `selector="region = 'HN'"` evaluates the **JMS message property** named `region`. If `"region":"HN"` appears only inside the JSON body without calling `setStringProperty("region","HN")`, the HN branch will not match. `null`/missing properties, mismatched types, or invalid selector syntax can prevent matching or prevent startup; test with sample messages.
 
-### 5.2. Tránh nhầm filter tại router với filter tại consumer
+### 5.2. Avoid confusing router filtering with consumer filtering
 
-- **Filtered destination:** Broker **quyết định có chuyển tiếp vào destination đó hay không**. Nếu không match, queue đích không nhận bản sao.
-- **Consumer selector:** Message vẫn có thể được lưu trên queue, nhưng consumer chỉ chọn message có property match. Message không match có thể tiếp tục chờ consumer khác.
-- **TTL/expiration:** Cơ chế hết hạn sau khi message đã được gửi/định tuyến, không phải cách thay thế selector routing.
+- **Filtered destination:** The broker **decides whether to forward into that target destination at all**. If it does not match, the target queue receives no copy.
+- **Consumer selector:** Messages may still be stored on the queue, while a consumer picks only messages matching its properties. Non-matching messages remain waiting for other consumers.
+- **TTL/expiration:** An expiration mechanism applied after a message has been sent/routed, not a substitute for selector routing.
 
-Chọn đúng nơi lọc ảnh hưởng dung lượng queue, hành vi retry và khả năng giải thích “vì sao queue không có message”.
+Choosing where to filter affects queue capacity, retry behavior, and your ability to explain “why the queue has no messages”.
 
-## 6. Những nhầm lẫn thường gây lỗi routing
+## 6. Common mistakes that cause routing failures
 
-| Nhầm lẫn | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `new ActiveMQQueue("A,B,C")` nhưng C thực ra phải là topic | C bị gửi như queue | Viết `"A,B,topic://C"` |
-| Gửi vào `orders.incoming` rồi consume chính queue đó khi `forwardOnly=true` | Không có bản vật lý tại queue nguồn | Consume queue trong `forwardTo` hoặc đổi `forwardOnly=false` |
-| Cấu hình broker-side mapping nhưng producer vẫn gửi composite chứa cả alias và đích forwarded | Một đích có thể nhận nhiều bản logic | Định nghĩa một hợp đồng entry point duy nhất |
-| Tạo topic subscriber sau khi producer gửi | Subscriber non-durable bỏ lỡ event cũ | Tạo subscriber trước hoặc dùng durable subscription/queue |
-| Dùng `filteredDestination` nhưng chỉ đưa điều kiện vào JSON body | Selector không đọc body | Đặt JMS properties đúng tên và kiểu |
-| Tưởng một lệnh `send()` nghĩa là mọi consumer đã ACK | Đánh giá sai độ tin cậy | Đo riêng producer commit, queue depth, consumer ACK |
-| Tưởng composite tự chuyển qua các broker khác nhau | Mapping chỉ đến destinations theo cơ chế broker hiện có | Cấu hình network of brokers riêng nếu cần liên broker |
-| Tự động retry ngay khi connection timeout | Có thể gửi trùng nếu broker đã commit | Tái dùng eventId + idempotent consumer |
-| Có bản sao tại hai queue và cùng xử lý tác dụng phụ không idempotent | Một tác vụ có thể bị thực hiện hai lần ở hai service | Tách rõ trách nhiệm destination; kiểm soát side effect theo eventId |
+| `new ActiveMQQueue("A,B,C")` when C is actually meant to be a topic | C is sent as a queue | Write `"A,B,topic://C"` |
+| Sending to `orders.incoming` and consuming that same queue while `forwardOnly=true` | No physical copy exists on the source queue | Consume targets in `forwardTo` or set `forwardOnly=false` |
+| Configuring broker-side mapping while the producer also sends a composite containing both the alias and a forwarded target | A target can receive multiple logical copies | Define a single entry-point contract |
+| Creating a topic subscriber after the producer sends | Non-durable subscriber misses prior events | Create subscriber beforehand or use durable subscription/queue |
+| Using `filteredDestination` while placing the condition only in the JSON body | Selectors do not read message bodies | Set JMS properties with exact names and types |
+| Assuming one `send()` means all consumers have ACKed | Misjudging reliability | Measure producer commit, queue depth, and consumer ACK separately |
+| Assuming composite destinations automatically span multiple brokers | Mapping applies to destinations per current broker mechanisms | Configure a network of brokers separately for cross-broker routing |
+| Immediately retrying on connection timeout | Can send duplicates if the broker already committed | Reuse `eventId` + idempotent consumers |
+| Delivering copies to two queues that both execute non-idempotent side effects | An action can run twice across two services | Clearly separate destination responsibilities; guard side effects by `eventId` |
 
-**Cẩn trọng với cấu hình kép:** Nếu broker định nghĩa `orders.incoming -> orders.audit` và client gửi `"orders.incoming,orders.audit"`, nhánh audit có thể nhận **một bản từ client và một bản từ alias forwarded**. Kiểm chứng cấu trúc fan-out và tránh trùng đường chuyển tiếp. Tương tự, không thiết kế composite vòng lặp kiểu `A -> B -> A`.
+**Beware of double configuration:** if the broker defines `orders.incoming -> orders.audit` and the client sends `"orders.incoming,orders.audit"`, the audit branch can receive **one copy directly from the client and one copy from the forwarded alias**. Verify fan-out topology and avoid duplicate forwarding paths. Likewise, never create composite loops like `A -> B -> A`.
 
-## 7. Transaction, bảo đảm gửi và ACK khi fan-out
+## 7. Transactions, delivery guarantees, and ACKs during fan-out
 
-### 7.1. Producer transaction và fan-out
+### 7.1. Producer transactions and fan-out
 
-Một `send()` vào composite **không** đồng nghĩa “giao dịch nghiệp vụ phân tán”. Với transacted JMS session, producer cần:
+A `send()` to a composite destination **does not** equal a “distributed business transaction”. With a transacted JMS session, the producer must do:
 
 ```java
 Session tx = connection.createSession(true, Session.SESSION_TRANSACTED);
@@ -542,151 +542,151 @@ try {
 }
 ```
 
-Giao dịch JMS này điều khiển hoạt động gửi trong session với **một broker** theo semantics và cấu hình client/broker tương ứng. Nó **không** tự bảo đảm database commit ở hai consumer, chuyển tiếp qua network connector đến broker khác, hay tác vụ HTTP/email bên ngoài đều thành công nguyên tử.
+This JMS transaction governs send operations within the session against **one broker** according to client/broker semantics and configuration. It **does not** automatically guarantee that database commits in two consumers, forwarding across a network connector to another broker, or external HTTP/email calls succeed atomically.
 
-**Ghi chú kỹ thuật:** Classic có các tùy chọn về fan-out/concurrent send và tối ưu broker; cách báo lỗi giữa chừng, thứ tự forward và tác động của restart phải được kiểm chứng trên **đúng phiên bản và cấu hình**. Không mô tả một lần `send()` đơn thuần như một bảo đảm tất cả đích đều durable sau mọi kiểu sự cố. Khi nghiệp vụ đòi hỏi atomicity chặt chẽ, dùng transaction với kiểm thử failure injection và đối soát, thay vì chỉ dựa vào việc API có một tham số composite.
+**Technical note:** Classic has options for concurrent fan-out sends and broker optimizations; mid-operation failure reporting, forwarding order, and restart behavior must be verified on **your exact version and configuration**. Do not describe a bare `send()` call as a guarantee that all targets are durable under every failure mode. When business logic demands strict atomicity, combine transactions with failure-injection testing and reconciliation rather than relying solely on a composite API parameter.
 
-### 7.2. Các consumer ACK độc lập
+### 7.2. Consumers ACK independently
 
-Giả sử producer đã commit và hai queue đều có event `evt-1001`:
+Suppose the producer committed and both queues hold event `evt-1001`:
 
 ```text
-orders.processing --Worker A--> DB ghi thành công --> ACK
-orders.audit      --Worker B--> lỗi DB         --> rollback/redelivery
+orders.processing --Worker A--> DB write succeeds --> ACK
+orders.audit      --Worker B--> DB error          --> rollback/redelivery
 ```
 
-ACK của Worker A **không xác nhận thay** event ở `orders.audit`. Worker B có thể nhận lại thông điệp sau rollback hoặc mất kết nối, được điều khiển bởi redelivery policy và DLQ của destination. Nếu thông điệp vượt giới hạn retry, bản ở một queue có thể bị đưa vào **DLQ** trong khi queue còn lại đã xử lý xong.
+Worker A's ACK **does not acknowledge** the event in `orders.audit`. Worker B can receive the message again after a rollback or disconnect, governed by destination redelivery policies and DLQs. If a message exceeds the retry limit, the copy in one queue can move to the **DLQ** while the other queue has already completed processing.
 
-Với topic, các subscription cũng có state độc lập: một subscriber ACK thành công không đồng nghĩa các subscriber khác đã hoàn tất.
+For topics, subscriptions also maintain independent state: one subscriber ACKing successfully does not mean other subscribers have finished.
 
-### 7.3. Độ bền message và topic
+### 7.3. Message persistence and topics
 
-Dùng `DeliveryMode.PERSISTENT` giúp broker sử dụng cơ chế storage bền theo cấu hình. Tuy nhiên:
+Using `DeliveryMode.PERSISTENT` instructs the broker to use durable storage per configuration. However:
 
-- **Queue:** Có thể tồn tại message đang chờ consumer, kể cả khi chưa có consumer online.
-- **Topic non-durable:** Không giữ lại lịch sử cho subscriber xuất hiện sau khi message được phát.
-- **Topic durable:** Giữ phần message cần thiết cho durable subscription đã đăng ký, theo semantics, retention và cấu hình.
+- **Queues:** can hold messages waiting for consumers even when no consumer is online.
+- **Non-durable topics:** do not retain history for subscribers that appear after the message was published.
+- **Durable topics:** retain needed messages for already-registered durable subscriptions, per semantics, retention, and configuration.
 
-Composite **không biến topic non-durable thành durable topic**. Nếu mọi team phải có backlog độc lập và có nhiều worker cạnh tranh trong từng team, có thể cân nhắc fan-out vào **các queue riêng**, hoặc **virtual topic** khi tập consumer thay đổi động.
+Composite destinations **do not turn a non-durable topic into a durable topic**. If every team needs an independent backlog with multiple competing workers per team, consider fanning out to **separate queues**, or using **virtual topics** when the consumer set changes dynamically.
 
-### 7.4. Retry và chống trùng
+### 7.4. Retries and deduplication
 
-Failure window thường gặp:
+Common failure window:
 
 ```text
 producer -> broker: send + commit
-broker:       đã ghi/commit nhánh composite
-mạng:         mất response trước khi producer nhận
-producer:     timeout, không biết commit đã thành công chưa
-producer:     retry => event có thể xuất hiện lại
+broker:       wrote/committed composite branches
+network:      response lost before reaching producer
+producer:     times out, uncertain whether commit succeeded
+producer:     retries => event may appear again
 ```
 
-Thiết kế an toàn hơn:
+Safer design:
 
-1. Tạo `eventId` từ bản ghi event/outbox ổn định; **giữ cùng ID khi retry**.
-2. Consumer của từng queue sử dụng `eventId` để deduplicate trong nghiệp vụ của mình (ví dụ unique constraint).
-3. Đừng dùng riêng `JMSMessageID` để kiểm tra business duplicate khi resend, vì message mới có thể mang JMS ID mới.
-4. Với lỗi lâu dài, cấu hình redelivery và DLQ theo từng nhóm consumer, lưu ngữ cảnh lỗi để xử lý lại có kiểm soát.
+1. Generate `eventId` from a stable event/outbox record; **keep the same ID across retries**.
+2. Consumers of each queue use `eventId` to deduplicate within their own business logic (for example via a unique constraint).
+3. Do not rely solely on `JMSMessageID` for business duplicate detection on resends, as a resent message can carry a new JMS ID.
+4. For persistent failures, configure redelivery and DLQs per consumer group, capturing failure context for controlled replay.
 
-Composite giúp đơn giản hóa fan-out, **không thay thế** outbox/inbox, transactional acknowledgment hay chiến lược recovery.
+Composite destinations simplify fan-out, **without replacing** outbox/inbox patterns, transactional acknowledgments, or recovery strategies.
 
-## 8. Composite destination so với virtual topic
+## 8. Composite destinations vs virtual topics
 
-Cả hai đều là công cụ routing của ActiveMQ Classic nhưng phù hợp các thay đổi topology khác nhau.
+Both are ActiveMQ Classic routing tools, suited to different topology dynamics.
 
-| Tiêu chí | Composite destination | Virtual topic |
+| Criterion | Composite destination | Virtual topic |
 | --- | --- | --- |
-| Danh sách đích | Client khai báo trong tên composite hoặc broker cấu hình `forwardTo` tĩnh | Consumer queue có thể tham gia động theo mẫu tên `Consumer.*.VirtualTopic.>` |
-| Producer gửi | Tên composite nhiều thành viên hoặc alias broker-side | Tên topic logic, thường `VirtualTopic.Orders` |
-| Receiver | Queue/topic nằm trong danh sách đích | Các queue consumer theo naming convention |
-| Phối hợp queue và topic | Có thể trộn trong cùng mapping | Tập trung vào fan-out từ topic sang consumer queues |
-| Thay đổi nhóm nhận | Thường sửa mã producer hoặc cấu hình broker | Có thể tạo consumer queue theo quy ước mà không sửa từng mapping |
-| Tình huống phù hợp | Gửi audit, wire tap, gửi đến số ít đích cố định | Nhiều nhóm consumer độc lập, thay đổi theo thời gian |
+| Target list | Client lists in composite name or broker configures static `forwardTo` | Consumer queues can join dynamically via `Consumer.*.VirtualTopic.>` naming |
+| Producer sends to | Multi-member composite name or broker-side alias | Logical topic name, typically `VirtualTopic.Orders` |
+| Receivers | Queues/topics in the target list | Consumer queues following naming convention |
+| Mixing queues and topics | Can mix in the same mapping | Focuses on fan-out from a topic to consumer queues |
+| Changing recipient groups | Often requires editing producer code or broker config | Can create a convention-compliant consumer queue without editing mappings |
+| Best suited for | Audit taps, wire taps, sending to a small fixed set of targets | Many independent consumer groups changing over time |
 
-**Ví dụ quyết định:** Hệ thống luôn cần một bản cho `orders.processing` và một bản cho `orders.audit` ⇒ broker-side composite queue dễ hiểu. Hệ thống có hàng chục đội nghiệp vụ muốn tự thêm queue subscriber, mỗi đội có nhiều worker ⇒ virtual topic thường phù hợp hơn. Không nên dùng song song cả hai mô hình fan-out trên cùng một message nếu chưa kiểm soát được bản sao và network bridge.
+**Decision example:** The system always needs one copy for `orders.processing` and one for `orders.audit` ⇒ broker-side composite queue is straightforward. The system has dozens of business teams adding their own subscriber queues, each with multiple workers ⇒ virtual topics are usually a better fit. Avoid stacking both fan-out mechanisms on the same message unless copy counts and network bridges are carefully controlled.
 
-## 9. Bảo mật, hiệu năng và khả năng quan sát
+## 9. Security, performance, and observability
 
-### 9.1. Phân quyền
+### 9.1. Authorization
 
-Producer gửi vào alias `orders.incoming`, trong khi broker forward đến `orders.processing`, `orders.audit` và `orders.notifications`. Khi triển khai:
+The producer sends to alias `orders.incoming`, while the broker forwards to `orders.processing`, `orders.audit`, and `orders.notifications`. During deployment:
 
-- Kiểm thử **quyền SEND thực tế** của principal đối với alias và tác động trên các đích được forward, vì chi tiết authorization qua virtual destination phụ thuộc cơ chế security và phiên bản broker.
-- Phân quyền CONSUME riêng cho các nhóm; service xử lý đơn không cần đọc queue audit.
-- Hạn chế quyền tạo destination tự động; chống typo hoặc một composite tùy ý tạo quá nhiều queue ngoài kiểm soát.
-- Dùng TLS, credentials và log audit phù hợp; không đưa payload nhạy cảm lên notification topic chỉ vì dễ thêm fan-out.
+- Test the principal's **actual SEND permission** on the alias and its effect on forwarded targets, as authorization details across virtual destinations depend on the security plugin and broker version.
+- Grant CONSUME permissions separately per group; the order processing service does not need read access to the audit queue.
+- Restrict automatic destination creation; prevent typos or arbitrary composites from spawning uncontrolled queues.
+- Use TLS, credentials, and audit logging; do not publish sensitive payloads to notification topics simply because fan-out is convenient.
 
-### 9.2. Hiệu năng
+### 9.2. Performance
 
-Một send tới nhiều đích có thể làm **số bản cần lưu/dispatch tăng theo số đích**. Ví dụ một message 32 KB fan-out vào 5 queue persistent dẫn đến áp lực lưu trữ và số ACK/consumer state lớn hơn nhiều so với một queue đơn, dù broker có thể tối ưu lưu payload/reference tùy adapter và phiên bản.
+One send to many targets can multiply **the copies stored/dispatched by the target count**. For instance, fanning out a 32 KB message to 5 persistent queues increases storage pressure and ACK/consumer-state overhead substantially compared to a single queue, even though the broker may optimize payload/reference storage depending on adapter and version.
 
-Những thứ cần đo: **throughput gửi và nhận, latency `commit()`, journal/disk I/O, pending/inflight trên từng queue, backlog theo subscriber, memory/store usage, redelivery và DLQ**. Khi một queue nhận chậm, nó có thể giữ nhiều message và làm tăng mức sử dụng disk dù các nhóm khác đã ACK.
+Metrics to track: **send and receive throughput, `commit()` latency, journal/disk I/O, pending/inflight per queue, per-subscriber backlog, memory/store usage, redeliveries, and DLQs**. If one receiving queue is slow, it can hold back messages and raise disk usage even while other groups keep ACKing.
 
-Tùy phiên bản, Classic có tùy chọn xử lý fan-out đồng thời (`concurrentSend`) và các chính sách resource. Đó là tối ưu có đánh đổi về thứ tự, luồng thực thi và áp lực I/O; cần đo bằng workload thật trước khi bật.
+Depending on version, Classic supports concurrent fan-out options (`concurrentSend`) and resource policies. Those are optimizations with trade-offs in ordering, execution threads, and I/O pressure; benchmark with realistic workloads before enabling.
 
-### 9.3. Checklist kiểm thử sau khi đổi routing
+### 9.3. Post-routing-change test checklist
 
-| Bước | Kiểm tra | Kỳ vọng |
+| Step | Check | Expected |
 | --- | --- | --- |
-| 1 | Broker nạp XML và khởi động thành công | Không lỗi parse/XBean/virtual destination |
-| 2 | Producer gửi một event với `eventId` duy nhất | Send/commit theo đúng cấu hình |
-| 3 | Kiểm tra enqueue count của từng queue đích | Mỗi queue cần nhận có một message logic |
-| 4 | Đăng ký topic subscriber **trước** khi gửi | Subscriber nhận event của phiên test |
-| 5 | Với `forwardOnly=true`, kiểm tra queue alias nguồn | Không có bản vật lý cần consume tại alias |
-| 6 | Với `forwardOnly=false`, kiểm tra alias nguồn | Có thể consume bản tại queue gốc |
-| 7 | Với `filteredDestination`, thay property `region` | Chỉ nhánh match nhận bản được forward |
-| 8 | Cố ý làm một consumer rollback | Chỉ destination/subscription đó redeliver theo policy |
-| 9 | Tắt/mở broker khi có message persistent chưa ACK | Quan sát behavior recovery theo cấu hình |
-| 10 | Mô phỏng timeout producer rồi retry cùng `eventId` | Consumer không thực hiện side effect trùng |
+| 1 | Broker loads XML and starts cleanly | No parse/XBean/virtual-destination errors |
+| 2 | Producer sends an event with a unique `eventId` | Send/commit behaves as configured |
+| 3 | Check enqueue count on each target queue | Each intended queue gets one logical message |
+| 4 | Register topic subscriber **before** sending | Subscriber receives the test run's event |
+| 5 | With `forwardOnly=true`, inspect source alias queue | No physical copy left to consume on the alias |
+| 6 | With `forwardOnly=false`, inspect source alias | Copy is consumable on the original queue |
+| 7 | With `filteredDestination`, vary the `region` property | Only the matching branch receives forwarded copies |
+| 8 | Intentionally make one consumer roll back | Only that destination/subscription redelivers per policy |
+| 9 | Restart broker with un-ACKed persistent messages | Observe recovery behavior per configuration |
+| 10 | Simulate producer timeout and retry with the same `eventId` | Consumers do not perform duplicate side effects |
 
-Bước đo nên dùng eventId riêng của từng lần thử, thay vì chỉ nhìn tổng message trên console. Nếu có nhiều producer chạy song song, ghi lại mốc thời gian và destination để tránh kết luận nhầm.
+Checks should use a unique `eventId` per test run rather than relying solely on aggregate console totals. If multiple producers run concurrently, record timestamps and destinations to avoid misinterpretation.
 
-## 10. Bài tập thực hành
+## 10. Hands-on exercises
 
-### Bài tập 1 — Client-side: phân biệt queue và topic
+### Exercise 1 — Client-side: distinguishing queues and topics
 
-Viết `ActiveMQQueue` chứa ba đích `billing.queue`, `audit.queue` và topic `orders.notify`. Tạo một consumer ở mỗi queue và **hai** subscriber cho topic.
+Construct an `ActiveMQQueue` containing three targets: `billing.queue`, `audit.queue`, and topic `orders.notify`. Create one consumer on each queue and **two** subscribers on the topic.
 
-**Câu hỏi:** Nếu producer gửi một event và tất cả consumer/subscriber đã kết nối, mỗi đối tượng nhận bao nhiêu bản?
+**Question:** If the producer sends one event while all consumers/subscribers are connected, how many copies does each receive?
 
-**Đáp án định hướng:** Dùng `"billing.queue,audit.queue,topic://orders.notify"`. Mỗi queue nhận một bản logic để một consumer trong nhóm xử lý; hai subscription topic đủ điều kiện có thể mỗi subscription nhận một bản.
+**Guided answer:** Use `"billing.queue,audit.queue,topic://orders.notify"`. Each queue receives one logical copy for one consumer in its group to handle; both eligible topic subscriptions can each receive one copy.
 
-### Bài tập 2 — Broker-side: wire tap
+### Exercise 2 — Broker-side: wire tap
 
-Producer hiện chỉ gửi vào `orders.incoming`. Cần giữ message ở queue đó cho worker, đồng thời chuyển bản đến `orders.audit` và topic `orders.events` mà không sửa producer.
+The producer currently sends only to `orders.incoming`. You need to keep messages on that queue for workers while also copying them to `orders.audit` and topic `orders.events` without changing the producer.
 
-**Yêu cầu:** Cấu hình `compositeQueue` với tên phù hợp, liệt kê `forwardTo` và đặt thuộc tính nào để consumer vẫn đọc được `orders.incoming`?
+**Requirement:** Configure `compositeQueue` with the appropriate name, list `forwardTo`, and which attribute lets consumers still read `orders.incoming`?
 
-**Đáp án định hướng:** `forwardOnly="false"`; khai báo queue audit và topic events trong `<forwardTo>`.
+**Guided answer:** `forwardOnly="false"`; declare the audit queue and events topic inside `<forwardTo>`.
 
-### Bài tập 3 — Lọc theo khu vực
+### Exercise 3 — Regional filtering
 
-Chỉ forward đơn có JMS property `region = 'HN'` tới `orders.hn`, còn `orders.audit` nhận mọi message. Gửi hai message: một có `region="HN"`, một có `region="HCM"`.
+Forward only orders with JMS property `region = 'HN'` to `orders.hn`, while `orders.audit` receives every message. Send two messages: one with `region="HN"`, one with `region="HCM"`.
 
-**Kỳ vọng:** Audit nhận hai bản; HN chỉ nhận một; HCM không vào queue HN. Nếu chỉ sửa JSON body mà không đặt JMS property, HN không nhận message.
+**Expected:** Audit receives two copies; HN receives only one; HCM does not enter the HN queue. If you only change the JSON body without setting the JMS property, HN receives nothing.
 
-### Bài tập 4 — Debug trùng bản
+### Exercise 4 — Debugging duplicates
 
-Broker định nghĩa alias `orders.incoming` forward đến `orders.audit`. Client gửi composite `"orders.incoming,orders.audit"` và thấy audit nhận hai message cùng `eventId`.
+The broker defines alias `orders.incoming` forwarding to `orders.audit`. The client sends to composite `"orders.incoming,orders.audit"` and sees audit receiving two messages with the same `eventId`.
 
-**Câu hỏi:** Có phải broker lỗi lưu trữ? Sửa ở đâu?
+**Question:** Is this a broker storage bug? Where do you fix it?
 
-**Đáp án định hướng:** Một nhánh đi trực tiếp từ client đến audit, nhánh còn lại từ alias broker-side. Đây là cấu hình hai đường fan-out. Chọn gửi chỉ `orders.incoming` hoặc bỏ trùng alias/đích trong composite.
+**Guided answer:** One branch goes directly from client to audit, and the other comes from the broker-side alias. This is a dual fan-out configuration. Either send only to `orders.incoming` or remove the redundant alias/target from the composite string.
 
-### Bài tập 5 — ACK và DLQ
+### Exercise 5 — ACKs and DLQs
 
-Sau khi producer commit fan-out vào processing và audit, consumer processing commit thành công; consumer audit rollback nhiều lần rồi message chuyển DLQ.
+After the producer commits fan-out to processing and audit, the processing consumer commits successfully; the audit consumer rolls back repeatedly until the message moves to the DLQ.
 
-**Câu hỏi:** ACK của processing có nên xóa message audit không? Producer có phải gửi lại toàn bộ event không?
+**Question:** Should processing's ACK delete the audit message? Must the producer resend the entire event?
 
-**Đáp án định hướng:** Không. State tiêu thụ/ACK của mỗi queue độc lập. Cần xử lý audit/DLQ theo cơ chế kiểm soát retry; gửi lại toàn bộ composite khi không cần thiết có thể tạo bản sao ở processing. Dùng `eventId` để đối soát và phương án replay có chủ đích.
+**Guided answer:** No. Consumption/ACK state for each queue is independent. Handle audit/DLQ via controlled retry mechanisms; resending the entire composite unnecessarily can duplicate processing. Use `eventId` for reconciliation and targeted replay.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-1. Apache ActiveMQ Classic — [Composite Destinations](https://activemq.apache.org/components/classic/documentation/composite-destinations): dấu phẩy, `ActiveMQQueue`, phối hợp `queue://` và `topic://`, client-side composite.
-2. Apache ActiveMQ Classic — [Virtual Destinations](https://activemq.apache.org/components/classic/documentation/virtual-destinations): `compositeQueue`/`compositeTopic`, `forwardTo`, `forwardOnly`, `filteredDestination` và ví dụ XML.
-3. Apache ActiveMQ Classic — [What is the difference between a Virtual Topic and a Composite Destination?](https://activemq.apache.org/components/classic/documentation/what-is-the-difference-between-a-virtual-topic-and-a-composite-destination): topology danh sách đích tĩnh so với virtual topic dynamic.
-4. Apache ActiveMQ Classic — [XBean XML Reference](https://activemq.apache.org/components/classic/documentation/xbean-xml-reference-50): các thuộc tính `copyMessage`, `forwardOnly`, `forwardTo` của composite.
-5. Apache ActiveMQ Classic — [How do I create new destinations?](https://activemq.apache.org/components/classic/documentation/how-do-i-create-new-destinations): phân biệt tên Destination phía client với destination vật lý phía broker và quyền auto-create.
+1. Apache ActiveMQ Classic — [Composite Destinations](https://activemq.apache.org/components/classic/documentation/composite-destinations): commas, `ActiveMQQueue`, combining `queue://` and `topic://`, client-side composites.
+2. Apache ActiveMQ Classic — [Virtual Destinations](https://activemq.apache.org/components/classic/documentation/virtual-destinations): `compositeQueue`/`compositeTopic`, `forwardTo`, `forwardOnly`, `filteredDestination`, and XML examples.
+3. Apache ActiveMQ Classic — [What is the difference between a Virtual Topic and a Composite Destination?](https://activemq.apache.org/components/classic/documentation/what-is-the-difference-between-a-virtual-topic-and-a-composite-destination): static target-list topologies vs dynamic virtual topics.
+4. Apache ActiveMQ Classic — [XBean XML Reference](https://activemq.apache.org/components/classic/documentation/xbean-xml-reference-50): `copyMessage`, `forwardOnly`, and `forwardTo` attributes on composites.
+5. Apache ActiveMQ Classic — [How do I create new destinations?](https://activemq.apache.org/components/classic/documentation/how-do-i-create-new-destinations): distinguishing client Destination names from physical broker destinations and auto-create permissions.
 
-> **Ghi nhớ:** Trong **ActiveMQ Classic**, client-side composite định tuyến bằng **danh sách phân tách dấu phẩy**; broker-side composite định tuyến bằng **`virtualDestinationInterceptor` và `forwardTo`**. `forwardOnly` quyết định có giữ bản tại nguồn hay không; `filteredDestination` quyết định nhánh forward theo property. Fan-out giúp **một thao tác gửi** phục vụ **nhiều destination**, nhưng transaction của producer, ACK của từng consumer và chống xử lý trùng vẫn phải được thiết kế, kiểm thử độc lập.
+> **Remember:** In **ActiveMQ Classic**, client-side composites route using **comma-separated lists**; broker-side composites route using **`virtualDestinationInterceptor` and `forwardTo`**. `forwardOnly` determines whether a copy stays at the source; `filteredDestination` selects forwarding branches by properties. Fan-out lets **one send operation** feed **multiple destinations**, yet producer transactions, per-consumer ACKs, and deduplication still require independent design and testing.

@@ -1,57 +1,57 @@
-# Cordon, uncordon và phân biệt với drain trong Kubernetes
+# Cordon, Uncordon, and Distinguishing Them from Drain in Kubernetes
 
-Trong vận hành Kubernetes, một node có thể cần được bảo trì vì nâng cấp hệ điều hành, thay kubelet, sửa ổ đĩa, xử lý lỗi phần cứng hoặc giảm tải. Khi đó, câu hỏi không chỉ là “làm sao ngừng dùng node?”, mà còn là **có cho phép Pod mới đến node hay không**, **có cần di chuyển các workload đang chạy không** và **khi nào node được phép nhận workload trở lại**.
+In Kubernetes operations, a node may require maintenance for an OS upgrade, kubelet replacement, disk repair, hardware failure handling, or load reduction. The question is not simply "how do we stop using the node?", but also **whether new Pods should be allowed onto the node**, **whether running workloads need to be moved**, and **when the node is permitted to accept workloads again**.
 
-Ba lệnh `kubectl cordon`, `kubectl drain` và `kubectl uncordon` giải quyết những phần khác nhau của quy trình. Dùng nhầm chúng có thể khiến node vẫn còn Pod quan trọng khi chuẩn bị tắt máy, hoặc khiến ứng dụng gián đoạn do bị xóa Pod quá nhanh. Bài này thuộc chương **Vận hành node** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, kết nối cơ chế scheduler, controller trạng thái mong muốn, PodDisruptionBudget (PDB), Service networking và các nguyên tắc bảo trì an toàn.
+Three commands—`kubectl cordon`, `kubectl drain`, and `kubectl uncordon`—address different parts of this workflow. Using the wrong one can leave critical Pods on a node about to be powered off, or disrupt applications by deleting Pods too abruptly. This lesson belongs to the **Node Operations** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module, connecting scheduler mechanics, desired-state controllers, PodDisruptionBudgets (PDBs), Service networking, and safe maintenance principles.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `spec.unschedulable` của Node và ý nghĩa của `SchedulingDisabled` khi xem `kubectl get nodes`.
-- Phân biệt chính xác việc **chặn lập lịch Pod mới** (`cordon`), **yêu cầu di dời Pod hiện có** (`drain`) và **mở lại khả năng lập lịch** (`uncordon`).
-- Hiểu vì sao drain thường sử dụng Eviction API, có thể bị PDB chặn và không bảo đảm Pod thay thế sẽ Ready.
-- Chọn đúng cách xử lý DaemonSet, Pod không có controller, `emptyDir`, workload stateful và node không đủ năng lực tiếp nhận.
-- Thực hiện một quy trình bảo trì có bước kiểm tra trước, theo dõi trong lúc thực hiện và xác nhận sau khi đưa node trở lại.
-- Chẩn đoán trường hợp node còn `SchedulingDisabled`, drain bị kẹt, Pod Pending hoặc workload không được lập lịch lại.
+- Explain a Node's `spec.unschedulable` field and the meaning of `SchedulingDisabled` in `kubectl get nodes`.
+- Accurately distinguish **blocking new Pod scheduling** (`cordon`), **requesting relocation of existing Pods** (`drain`), and **re-enabling scheduling** (`uncordon`).
+- Understand why drain normally uses the Eviction API, can be blocked by PDBs, and does not guarantee replacement Pods will become Ready.
+- Choose the right handling for DaemonSets, Pods without controllers, `emptyDir`, stateful workloads, and insufficient cluster capacity.
+- Execute a maintenance workflow with preflight checks, in-progress monitoring, and post-return verification.
+- Diagnose cases where a node remains `SchedulingDisabled`, drain stalls, Pods stay Pending, or workloads do not get rescheduled back.
 
-## 2. Bức tranh tổng thể: scheduler và controller làm gì?
+## 2. The Big Picture: What Do the Scheduler and Controllers Do?
 
-Kubernetes duy trì trạng thái mong muốn bằng các controller, ví dụ Deployment muốn có 4 replica, StatefulSet muốn có 3 Pod có danh tính ổn định. **Scheduler** chọn node cho những Pod chưa được gắn node. **Kubelet** trên node vận hành các Pod đã được gắn vào node ấy.
+Kubernetes maintains desired state using controllers—for example, a Deployment wanting 4 replicas or a StatefulSet wanting 3 Pods with stable identities. The **scheduler** selects nodes for Pods that have not yet been assigned a node. **Kubelet** on each node runs the Pods assigned to that node.
 
-Khi thực hiện `cordon`, Kubernetes đánh dấu Node không đủ điều kiện nhận Pod mới qua scheduling thông thường. Các Pod đã chạy trên node **không bị tự động evict hay restart chỉ vì thao tác cordon**. Khi drain, công cụ cố gắng yêu cầu evict/xóa các Pod phù hợp; controller của workload có thể tạo Pod thay thế để khôi phục số replica. Khi uncordon, scheduler có thể chọn node trở lại nếu các điều kiện khác cho phép.
+When running `cordon`, Kubernetes marks the Node ineligible to receive new Pods via normal scheduling. Pods already running on the node are **not automatically evicted or restarted solely because of cordon**. When draining, the tool attempts to request eviction/deletion of eligible Pods; workload controllers can create replacement Pods to restore the desired replica count. When uncordoning, the scheduler can select the node again if other conditions permit.
 
 ```mermaid
 flowchart TD
-    A["Node đang nhận Pod mới"] -->|"kubectl cordon"| B["spec.unschedulable=true"]
-    B --> C["Pod đang chạy vẫn ở lại"]
-    C -->|"kubectl drain"| D["Cordon + yêu cầu evict Pod đủ điều kiện"]
-    D --> E{"Eviction được cho phép?"}
-    E -->|"Có"| F["Pod kết thúc; controller tạo/thay replica"]
-    E -->|"Bị PDB hoặc điều kiện khác chặn"| G["Drain chờ / báo lỗi; Pod còn lại"]
-    F --> H["Scheduler tìm node khác phù hợp"]
-    H --> I["Pod thay thế Ready khi điều kiện đáp ứng"]
-    G --> J["Khắc phục rồi tiếp tục drain"]
-    I --> K["Bảo trì node"]
+    A["Node accepting new Pods"] -->|"kubectl cordon"| B["spec.unschedulable=true"]
+    B --> C["Running Pods remain"]
+    C -->|"kubectl drain"| D["Cordon + request eviction of eligible Pods"]
+    D --> E{"Eviction allowed?"}
+    E -->|"Yes"| F["Pod terminates; controller creates/replaces replica"]
+    E -->|"Blocked by PDB or other condition"| G["Drain waits / errors; Pod remains"]
+    F --> H["Scheduler finds another suitable node"]
+    H --> I["Replacement Pod Ready when conditions are met"]
+    G --> J["Resolve blocker then resume drain"]
+    I --> K["Node maintenance"]
     K -->|"kubectl uncordon"| L["spec.unschedulable=false"]
-    L --> M["Node có thể nhận Pod mới nếu Ready và hợp lệ"]
+    L --> M["Node can accept new Pods if Ready and eligible"]
 ```
 
-Các thao tác này là **điều khiển thông qua Kubernetes API**. Chúng không tự sửa kernel, reboot máy, gỡ taint, thay cấu hình ứng dụng hay tạo thêm CPU/RAM.
+These operations are **control actions through the Kubernetes API**. They do not fix kernels, reboot machines, remove taints, change application configs, or add CPU/RAM.
 
-## 3. Bảng phân biệt cordon, drain và uncordon
+## 3. Comparison Table: Cordon, Drain, and Uncordon
 
-| Lệnh | Thay đổi cốt lõi | Ảnh hưởng Pod đã chạy | Ảnh hưởng Pod mới | Dùng khi |
+| Command | Core change | Impact on running Pods | Impact on new Pods | When to use |
 | --- | --- | --- | --- | --- |
-| `kubectl cordon NODE` | Đặt `Node.spec.unschedulable=true`. | Pod hiện có vẫn chạy; không evict chỉ vì cordon. | Scheduler thông thường tránh chọn node này cho Pod chưa được gắn node. | Muốn ngăn workload mới tới node trong lúc đánh giá/bảo trì. |
-| `kubectl drain NODE` | Cordon node rồi cố gắng evict/xóa các Pod có thể di dời. | Pod được chọn sẽ bắt đầu kết thúc khi yêu cầu được chấp nhận; một số loại Pod được bỏ qua hoặc chặn drain. | Node vẫn không nhận Pod mới từ scheduler thông thường. | Cần sơ tán workload trước khi đưa node ra khỏi dịch vụ hoặc reboot. |
-| `kubectl uncordon NODE` | Đặt `Node.spec.unschedulable=false`. | Không đưa Pod trước đó trở về; không khởi động lại Pod hiện có. | Scheduler có thể chọn node lại, nếu Ready và thỏa điều kiện lập lịch. | Kết thúc bảo trì và muốn node tham gia nhận workload mới. |
+| `kubectl cordon NODE` | Sets `Node.spec.unschedulable=true`. | Existing Pods keep running; not evicted just because of cordon. | Normal scheduler avoids selecting this node for unassigned Pods. | When wanting to stop new workloads from landing on the node during investigation/maintenance. |
+| `kubectl drain NODE` | Cordons the node, then attempts to evict/delete movable Pods. | Selected Pods begin terminating once accepted; some Pod types are skipped or block drain. | Node still receives no new Pods from the normal scheduler. | When workloads must be evacuated before taking a node out of service or rebooting. |
+| `kubectl uncordon NODE` | Sets `Node.spec.unschedulable=false`. | Does not move previous Pods back; does not restart existing Pods. | Scheduler can pick the node again if Ready and scheduling constraints are met. | When maintenance is finished and the node should rejoin scheduling for new workloads. |
 
-**Điều rất dễ nhầm:** `uncordon` không phải “đảo ngược drain”. Drain đã khiến Pod bị loại khỏi node; các Pod do controller quản lý có thể đang chạy trên node khác và không tự chuyển ngược khi bạn uncordon.
+**Common misconception:** `uncordon` is not "undo drain." Drain caused Pods to be removed from the node; controller-managed Pods may now be running on other nodes and will not automatically migrate back when you uncordon.
 
-## 4. Hiểu đúng trạng thái node: `Ready` khác `SchedulingDisabled`
+## 4. Understanding Node Status Correctly: `Ready` vs. `SchedulingDisabled`
 
-Ví dụ kết quả:
+Example output:
 
 ```text
 NAME       STATUS                     ROLES    AGE    VERSION
@@ -60,14 +60,14 @@ worker-b   Ready,SchedulingDisabled   <none>   20d    v1.xx.x
 worker-c   NotReady                   <none>   20d    v1.xx.x
 ```
 
-Các giá trị và tên chỉ là minh họa.
+Values and names are illustrative only.
 
-- `Ready` là Node condition do kubelet và control plane phản ánh khả năng hoạt động của node; không đơn giản là công tắc lập lịch.
-- `SchedulingDisabled` là cách `kubectl get nodes` biểu diễn việc Node bị đánh dấu `spec.unschedulable=true`. **Nó không phải một Node condition tên “SchedulingDisabled”.**
-- Một node có thể đồng thời `Ready` và `SchedulingDisabled`: node còn hoạt động, Pod cũ có thể vẫn phục vụ, nhưng scheduler không đặt Pod mới thông thường vào đó.
-- Một node `NotReady` có thể có `spec.unschedulable=false`; uncordon sẽ không sửa lỗi kubelet, mạng hoặc health của node. Scheduler còn xét điều kiện và taint liên quan.
+- `Ready` is a Node condition reported by kubelet and the control plane reflecting node operational health; it is not simply a scheduling toggle.
+- `SchedulingDisabled` is how `kubectl get nodes` displays that a Node has `spec.unschedulable=true`. **It is not a Node condition named "SchedulingDisabled."**
+- A node can be both `Ready` and `SchedulingDisabled`: the node is operational and old Pods may still serve traffic, but the scheduler does not place new regular Pods there.
+- A `NotReady` node can have `spec.unschedulable=false`; uncordoning it will not fix kubelet, network, or node health errors. The scheduler also evaluates related conditions and taints.
 
-Kiểm tra cụ thể:
+Inspect specifically:
 
 ```bash
 kubectl get nodes -o wide
@@ -76,25 +76,25 @@ kubectl get node worker-a -o jsonpath='{.spec.unschedulable}{"\n"}'
 kubectl get node worker-a -o yaml
 ```
 
-Giá trị `spec.unschedulable` có thể là `true`, `false` hoặc không được hiển thị nếu trường chưa khai báo; điều quan trọng là hành vi scheduling.
+The `spec.unschedulable` value can be `true`, `false`, or omitted if unset; what matters is scheduling behavior.
 
-### 4.1. Cordon không giống taint
+### 4.1. Cordon Is Not the Same as a Taint
 
-Taint như `node.kubernetes.io/not-ready:NoSchedule` hay `dedicated=infra:NoSchedule` là một cơ chế điều kiện lập lịch riêng, kết hợp với toleration của Pod. Cordon dùng trường `spec.unschedulable` trên Node. Một Pod có toleration phù hợp với một taint **không đồng nghĩa** nó vượt qua mọi ràng buộc `unschedulable`, affinity, tài nguyên hoặc policy.
+Taints like `node.kubernetes.io/not-ready:NoSchedule` or `dedicated=infra:NoSchedule` are a separate scheduling constraint mechanism paired with Pod tolerations. Cordon uses the `spec.unschedulable` field on the Node. A Pod with a toleration matching a taint **does not automatically bypass** `unschedulable`, affinity, resource, or policy constraints.
 
-DaemonSet và một số đường đặt Pod đặc biệt có ngoại lệ trong thực tế: DaemonSet controller thường thiết lập toleration cần thiết để quản lý Pod trên node; Pod được gắn trực tiếp bằng `spec.nodeName` có thể bỏ qua bước quyết định của scheduler. Vì vậy, đừng coi cordon là cơ chế cô lập tuyệt đối hoặc một biện pháp an ninh ngăn mọi Pod xuất hiện trên node.
+DaemonSets and certain special Pod placement paths have practical exceptions: the DaemonSet controller typically sets tolerations needed to manage Pods on nodes, and Pods bound directly via `spec.nodeName` bypass scheduler selection. Therefore, do not treat cordon as absolute isolation or a security control preventing any Pod from appearing on a node.
 
-### 4.2. Cordon không ngắt traffic đến Pod đang chạy
+### 4.2. Cordon Does Not Cut Traffic to Running Pods
 
-Service định tuyến đến các endpoint đủ điều kiện, thường gắn với Pod Ready. Một Pod vẫn Ready trên node vừa cordon có thể tiếp tục nhận request bình thường. Cordon không tự đánh dấu Pod NotReady, không rút Pod khỏi EndpointSlice và không ra lệnh cho ứng dụng ngừng phục vụ.
+Services route to eligible endpoints, usually tied to Ready Pods. A Pod that remains Ready on a newly cordoned node can continue receiving requests normally. Cordon does not mark Pods NotReady, remove Pods from EndpointSlices, or instruct the application to stop serving.
 
-Nếu muốn bảo trì có tắt máy hoặc khởi động lại node, chỉ cordon thường **chưa đủ**; cần kế hoạch sơ tán workload và kiểm tra tác động khi chúng ngừng hoạt động.
+If maintenance involves shutting down or rebooting the node, cordon alone is usually **not enough**; you need a plan to evacuate workloads and assess impact when they stop running.
 
-## 5. `kubectl cordon`: khi nào và kiểm tra ra sao?
+## 5. `kubectl cordon`: When to Use and How to Verify
 
-### 5.1. Chặn scheduling trước khi bắt đầu thay đổi
+### 5.1. Blocking Scheduling Before Making Changes
 
-Trong ví dụ sau, `worker-a` là node dự kiến bảo trì:
+In the following example, `worker-a` is scheduled for maintenance:
 
 ```bash
 kubectl cordon worker-a
@@ -102,41 +102,41 @@ kubectl get node worker-a
 kubectl get node worker-a -o jsonpath='{.spec.unschedulable}{"\n"}'
 ```
 
-Khi thành công, node được đánh dấu không cho scheduling thông thường. Các Pod hiện tại vẫn tồn tại:
+When successful, the node is marked unschedulable for regular scheduling. Existing Pods remain:
 
 ```bash
 kubectl get pods -A -o wide --field-selector spec.nodeName=worker-a
 ```
 
-Tập Pod trả về có thể bao gồm Deployment, StatefulSet, DaemonSet, static Pod, các Pod đang kết thúc hoặc các loại workload khác. **Không kết luận node đã trống chỉ từ kết quả cordon.**
+Returned Pods may include Deployments, StatefulSets, DaemonSets, static Pods, terminating Pods, or other workload types. **Never conclude a node is empty solely from cordon output.**
 
-### 5.2. Dùng cordon để điều tra hoặc giữ node ổn định
+### 5.2. Using Cordon to Investigate or Stabilize a Node
 
-Ví dụ node có dấu hiệu lỗi disk hoặc mạng. Cordon có thể hạn chế scheduler đẩy thêm Pod thông thường vào node trong lúc kiểm tra, giảm biến động trạng thái. Tuy nhiên, nếu node đang chứa Pod nhạy cảm, những Pod đó vẫn chịu rủi ro cho tới khi được di dời hoặc khôi phục bằng chiến lược phù hợp.
+For example, if a node shows signs of disk or network trouble, cordon can prevent the scheduler from pushing additional regular Pods onto the node during inspection, reducing state churn. However, if the node hosts sensitive Pods, those Pods remain at risk until relocated or recovered through an appropriate strategy.
 
-Cordon là thao tác có thể lặp lại về mặt trạng thái mong muốn: khi node đã `unschedulable=true`, mục đích vẫn là giữ node không nhận scheduling mới. Khi làm việc nhóm, nên ghi lại lý do và thời gian bảo trì qua quy trình quản lý thay đổi để tránh node bị cordon rồi bị bỏ quên.
+Cordon is idempotent with respect to desired state: if a node already has `unschedulable=true`, the goal remains keeping new scheduled Pods off it. In team environments, record the reason and maintenance window in change management so cordoned nodes are not left forgotten.
 
-## 6. `kubectl drain`: vì sao khác cordon?
+## 6. `kubectl drain`: Why Does It Differ from Cordon?
 
-`kubectl drain` được dùng trước các tác vụ cần đưa node ra khỏi dịch vụ, thường là bảo trì hoặc thay thế node. Lệnh này thực hiện **cordon node** trước rồi tìm cách loại các Pod hiện có theo loại và điều kiện phù hợp. Đường mặc định cho các Pod có thể eviction là **Eviction API**, cho phép hệ thống đánh giá PDB liên quan.
+`kubectl drain` is used before tasks that take a node out of service, usually maintenance or node replacement. The command first **cordons the node**, then attempts to remove existing Pods based on their type and eligibility. The default path for evictable Pods is the **Eviction API**, allowing the system to evaluate applicable PDBs.
 
-Ví dụ lệnh thường gặp khi đã kiểm tra an toàn:
+Common command after safety checks:
 
 ```bash
 kubectl drain worker-a --ignore-daemonsets --timeout=10m
 ```
 
-Giải thích:
+Explanation:
 
-1. Node bị đặt `SchedulingDisabled`, tránh scheduler đưa thêm workload thông thường vào node đang sơ tán.
-2. Drain liệt kê Pod trên node, nhận diện Pod được quản lý bởi controller và các trường hợp đặc biệt.
-3. Với Pod đủ điều kiện, drain gửi yêu cầu eviction. Nếu PDB không cho phép, API có thể từ chối; drain chờ/thử lại cho đến khi ngân sách cho phép hoặc timeout.
-4. Sau eviction, Pod bắt đầu kết thúc theo cơ chế lifecycle; controller của Deployment/StatefulSet có thể tạo/thay Pod để duy trì số replica mong muốn.
-5. Scheduler tìm node khác hợp lệ. Nếu thiếu tài nguyên, ràng buộc node affinity, topology hoặc volume, Pod thay thế có thể Pending; drain có thể không tiến triển như kế hoạch.
+1. The node is set to `SchedulingDisabled`, preventing the scheduler from placing new regular workloads onto the draining node.
+2. Drain lists Pods on the node and identifies controller-managed Pods as well as special cases.
+3. For eligible Pods, drain sends eviction requests. If a PDB disallows it, the API may reject the request; drain waits/retries until the budget allows or timeout expires.
+4. After eviction, the Pod begins terminating via lifecycle hooks; the Deployment/StatefulSet controller can create/replace Pods to maintain the desired replica count.
+5. The scheduler finds other eligible nodes. If resources, node affinity, topology, or volume constraints are lacking, replacement Pods may stay Pending, and drain may stall.
 
-### 6.1. Eviction API và PodDisruptionBudget
+### 6.1. Eviction API and PodDisruptionBudget
 
-PDB giới hạn số gián đoạn tự nguyện thông qua Eviction API. Giả sử Deployment có 4 replica Ready, PDB `minAvailable: 3`. Ngân sách thường cho phép **1 Pod bị evict** tại một thời điểm. Khi một Pod bị evict và chưa có Pod thay thế Ready, số Pod khỏe còn 3, ngân sách thường giảm về 0; eviction tiếp theo phải chờ.
+A PDB limits voluntary disruptions through the Eviction API. Suppose a Deployment has 4 Ready replicas and a PDB with `minAvailable: 3`. The budget typically allows **1 Pod to be evicted** at a time. Once one Pod is evicted and no replacement Pod is Ready yet, healthy Pods drop to 3 and the budget usually drops to 0; the next eviction must wait.
 
 ```yaml
 apiVersion: policy/v1
@@ -151,9 +151,9 @@ spec:
       app: orders
 ```
 
-PDB trên là ví dụ, yêu cầu namespace `shop` và workload được gắn nhãn `app: orders`. Selector cần khớp đúng Pod cần bảo vệ; PDB không tự tạo replica, không khắc phục Pod lỗi readiness và không bảo đảm có node khác chứa Pod thay thế.
+The PDB above is an example, assuming namespace `shop` and a workload labeled `app: orders`. The selector must accurately match the protected Pods; a PDB does not create replicas, fix failing readiness probes, or guarantee another node can host replacements.
 
-Theo dõi:
+Monitor with:
 
 ```bash
 kubectl get pdb -n shop
@@ -162,44 +162,44 @@ kubectl get pdb orders-pdb -n shop -o yaml
 kubectl get pods -n shop -l app=orders -o wide
 ```
 
-Các trường `status.currentHealthy`, `status.desiredHealthy` và `status.disruptionsAllowed` giúp giải thích drain có thể thực hiện bao nhiêu eviction. Không chỉ dùng công thức trên giấy: controller còn tính Pod đang trong quá trình eviction và trạng thái đồng bộ. Khi PDB bằng 0, cần điều tra ứng dụng, node và scheduling trước khi nới ngân sách.
+`status.currentHealthy`, `status.desiredHealthy`, and `status.disruptionsAllowed` explain how many evictions drain can perform. Do not rely purely on paper math: the controller also accounts for in-flight evictions and sync state. When the PDB budget is 0, investigate the application, nodes, and scheduling before relaxing the budget.
 
-### 6.2. Những Pod nào cần xử lý đặc biệt?
+### 6.2. Which Pods Require Special Handling?
 
-| Trường hợp | Hành vi/thách thức khi drain | Hướng xử lý |
+| Case | Behavior/challenge during drain | Handling approach |
 | --- | --- | --- |
-| Pod thuộc Deployment/ReplicaSet/StatefulSet | Thường có controller thay replica; eviction có thể chịu PDB. | Xác nhận replica thay thế có thể chạy và Ready, volume/quorum phù hợp. |
-| Pod DaemonSet | Drain không loại chúng như Pod workload thông thường; nếu có DaemonSet, cần `--ignore-daemonsets` để bỏ qua và tiếp tục. | Chấp nhận DaemonSet Pod còn trên node cho tới khi node thật sự ngừng hoạt động/được xử lý riêng. |
-| Static Pod hoặc mirror Pod | Không thể được quản lý/xóa giống Pod do API controller tạo; drain bỏ qua mirror Pod. | Kiểm tra manifest static Pod và vai trò node, nhất là control plane. |
-| Pod không có controller phù hợp | Drain thường từ chối vì xóa sẽ không có controller tự thay. | Chỉ cân nhắc `--force` khi hiểu rõ cách khôi phục Pod/dữ liệu; cần kế hoạch cụ thể. |
-| Pod dùng `emptyDir` | Dữ liệu `emptyDir` gắn với vòng đời Pod, có thể mất khi Pod bị xóa. | Kiểm tra dữ liệu; nếu chấp nhận mất mới dùng `--delete-emptydir-data`. |
-| Pod có PVC/PV | Volume cần detach/attach hoặc tuân thủ zone/node affinity; StatefulSet có thể cần thời gian. | Kiểm tra topology lưu trữ, quyền truy cập, tiến trình flush và khả năng khôi phục. |
-| Pod không Ready | Có thể khiến PDB không còn ngân sách; policy eviction của Pod không khỏe có ảnh hưởng. | Kiểm tra readiness/log và `unhealthyPodEvictionPolicy` trước khi quyết định. |
+| Deployment/ReplicaSet/StatefulSet Pod | Usually has a controller to replace replicas; eviction may be governed by PDB. | Confirm replacement replicas can run and become Ready, and volumes/quorum are appropriate. |
+| DaemonSet Pod | Drain does not remove these like regular workload Pods; if present, `--ignore-daemonsets` is required to skip and continue. | Accept that DaemonSet Pods stay on the node until the node actually shuts down/is handled separately. |
+| Static Pod or mirror Pod | Cannot be managed/deleted like API-controller-created Pods; drain skips mirror Pods. | Inspect static Pod manifests and node role, especially control plane nodes. |
+| Pod without a recognized controller | Drain normally refuses because deletion has no controller to recreate it. | Consider `--force` only when recovery of the Pod/data is understood and planned. |
+| Pod using `emptyDir` | `emptyDir` data is tied to the Pod lifecycle and may be lost when the Pod is deleted. | Inspect the data; use `--delete-emptydir-data` only if data loss is acceptable. |
+| Pod with PVC/PV | Volumes must detach/attach or obey zone/node affinity; StatefulSets may need time. | Verify storage topology, access permissions, flush progress, and recoverability. |
+| Unready Pod | Can leave PDB with zero budget; unhealthy Pod eviction policy affects behavior. | Check readiness/logs and `unhealthyPodEvictionPolicy` before deciding. |
 
-**Đừng đồng nhất một flag với “bỏ qua mọi bảo vệ”:**
+**Do not equate any flag with "bypass all protections":**
 
-- `--ignore-daemonsets`: bỏ qua sự hiện diện của DaemonSet Pod để quá trình drain tiếp tục; nó **không di dời DaemonSet Pod**.
-- `--force`: cho phép tiếp tục xử lý Pod không được quản lý bởi các controller mà drain nhận diện; không phải lựa chọn mặc định để vượt PDB.
-- `--delete-emptydir-data`: chấp nhận xóa Pod có dữ liệu `emptyDir`, nghĩa là chấp nhận rủi ro mất dữ liệu cục bộ đó.
-- `--disable-eviction`: dùng thao tác xóa Pod thay cho Eviction API và do đó **bỏ qua kiểm tra PDB**; có thể gây gián đoạn dịch vụ, không nên dùng để xử lý nhanh drain bị chặn.
-- `--timeout=10m`: giới hạn thời gian đợi của lệnh; nếu hết thời gian, drain có thể mới hoàn thành một phần.
+- `--ignore-daemonsets`: skips DaemonSet Pods so drain can proceed; it **does not move DaemonSet Pods**.
+- `--force`: allows proceeding with Pods not managed by controllers recognized by drain; not a default option for bypassing PDBs.
+- `--delete-emptydir-data`: accepts deleting Pods with `emptyDir` data, meaning accepting the risk of losing that local data.
+- `--disable-eviction`: uses Pod deletion instead of the Eviction API and thus **bypasses PDB checks**; can cause service outages and should not be used as a shortcut around blocked drains.
+- `--timeout=10m`: limits how long the command waits; if it expires, drain may only be partially complete.
 
-Các flag có thể khác giữa các phiên bản `kubectl`; xem `kubectl drain --help` trên máy vận hành nếu cần. Không thêm `--force`, `--delete-emptydir-data` hay `--disable-eviction` chỉ vì lệnh mặc định báo lỗi.
+Flags may vary across `kubectl` versions; check `kubectl drain --help` on your operator workstation if needed. Do not add `--force`, `--delete-emptydir-data`, or `--disable-eviction` merely because the default command reported an error.
 
-### 6.3. Drain không phải thao tác “một lần là xong”
+### 6.3. Drain Is Not an "All-or-Nothing One-Shot" Operation
 
-Một node có 5 Pod có thể đã evict thành công 2 Pod rồi bị PDB hoặc Pod không được quản lý chặn ở Pod thứ ba. Khi đó:
+A node with 5 Pods might successfully evict 2 Pods and then get blocked by a PDB or an unmanaged Pod on the third. At that point:
 
-- Node **đã bị cordon** và có thể vẫn còn Pod khác.
-- Hai Pod bị evict không tự quay lại node khi drain thất bại.
-- Một số replica thay thế có thể đã chạy trên node khác, hoặc vẫn Pending.
-- Lệnh timeout không tự rollback workload và cũng không tự uncordon node.
+- The node is **already cordoned** and may still hold remaining Pods.
+- The two evicted Pods do not automatically return to the node when drain fails.
+- Some replacement replicas may already be running on other nodes, or remain Pending.
+- A command timeout does not roll back workloads or uncordon the node.
 
-Vì vậy, khi drain không hoàn tất, phải **đọc lại hiện trạng** trước khi chạy lại lệnh hoặc khôi phục node vào phục vụ.
+Therefore, whenever drain does not finish, **re-read current state** before re-running the command or returning the node to service.
 
-## 7. `kubectl uncordon`: mở lại scheduling, không hoàn tác việc di dời
+## 7. `kubectl uncordon`: Re-enabling Scheduling Without Undoing Relocation
 
-Sau khi hạ tầng đã được kiểm tra và node đủ điều kiện nhận workload, dùng:
+Once infrastructure has been checked and the node is eligible to receive workloads, run:
 
 ```bash
 kubectl uncordon worker-a
@@ -207,20 +207,20 @@ kubectl get node worker-a -o wide
 kubectl get node worker-a -o jsonpath='{.spec.unschedulable}{"\n"}'
 ```
 
-Uncordon đặt `spec.unschedulable=false`. Scheduler có thể xem node như một lựa chọn trở lại **nếu node Ready, đủ tài nguyên và thỏa các ràng buộc khác**. Thao tác này:
+Uncordon sets `spec.unschedulable=false`. The scheduler can consider the node again **if it is Ready, has sufficient resources, and satisfies other constraints**. This operation:
 
-- Không tự khôi phục Pod đã bị drain về node cũ.
-- Không tự sửa `NotReady`, taint, lỗi kubelet/CNI, disk pressure, memory pressure hoặc volume lỗi.
-- Không bảo đảm Pod Pending được chọn lên node ngay lập tức; scheduler còn phải xét affinity, topology, resource request, taint/toleration và các điều kiện khác.
-- Không thay đổi số replica mong muốn của Deployment/StatefulSet.
+- Does not move previously drained Pods back to the old node.
+- Does not fix `NotReady`, taints, kubelet/CNI errors, disk pressure, memory pressure, or volume failures.
+- Does not guarantee Pending Pods will immediately be placed on the node; the scheduler still evaluates affinity, topology, resource requests, taints/tolerations, and other constraints.
+- Does not alter the desired replica count of Deployments/StatefulSets.
 
-Nếu một node từng bị cordon để cách ly vì lỗi chưa được khắc phục, uncordon sớm có thể khiến Pod mới tiếp tục rơi vào node lỗi. Cần xem lại reason ban đầu và các tín hiệu quan sát trước khi mở scheduling.
+If a node was cordoned to isolate an unresolved issue, uncordoning prematurely can cause new Pods to land on a broken node. Review the original reason and observability signals before re-enabling scheduling.
 
-## 8. Runbook bảo trì node an toàn
+## 8. Safe Node Maintenance Runbook
 
-Giả sử cluster có các worker `worker-a`, `worker-b`, `worker-c`. Deployment `orders` trong namespace `shop` có 4 replica, PDB yêu cầu `minAvailable: 3`. Mục tiêu là bảo trì `worker-a` với gián đoạn tối thiểu.
+Suppose a cluster has workers `worker-a`, `worker-b`, `worker-c`. Deployment `orders` in namespace `shop` has 4 replicas, with a PDB requiring `minAvailable: 3`. The goal is to maintain `worker-a` with minimal disruption.
 
-### Bước 1: Xác định node và phạm vi ảnh hưởng
+### Step 1: Identify the Node and Blast Radius
 
 ```bash
 kubectl get nodes -o wide
@@ -231,11 +231,11 @@ kubectl get deployment,statefulset -n shop
 kubectl get pods -n shop -o wide
 ```
 
-Ghi nhận node đang `Ready` hay `NotReady`, hiện có bao nhiêu Pod và loại controller nào, PDB đang bảo vệ workload nào. Xác nhận tên node để tránh cordon/drain nhầm hệ thống. Đặc biệt cẩn thận với node control plane có static Pod quan trọng; không mặc định áp dụng cùng quy trình worker node.
+Record whether the node is `Ready` or `NotReady`, how many Pods are running and their controller types, and which PDBs protect which workloads. Confirm the exact node name to avoid cordoning/draining the wrong machine. Be especially careful with control-plane nodes running critical static Pods; do not blindly apply the same worker node procedure.
 
-### Bước 2: Xác minh năng lực tiếp nhận
+### Step 2: Verify Replacement Capacity
 
-Kiểm tra các node còn lại có đủ CPU, memory, disk, mạng, đường tới registry, quota và điều kiện đặt Pod hay không. Resource requests, node affinity, taints/tolerations, topology spread, PVC/PV zone và anti-affinity có thể khiến Pod thay thế không có nơi chạy dù cluster còn tổng tài nguyên.
+Check whether remaining nodes have sufficient CPU, memory, disk, networking, registry reachability, quota, and placement eligibility. Resource requests, node affinity, taints/tolerations, topology spread, PVC/PV zones, and anti-affinity can prevent replacement Pods from running even if total cluster resources remain.
 
 ```bash
 kubectl describe node worker-b
@@ -244,9 +244,9 @@ kubectl get pods -n shop -l app=orders -o wide
 kubectl describe pdb orders-pdb -n shop
 ```
 
-Nếu cluster có Metrics API, `kubectl top nodes` và `kubectl top pods -n shop` giúp xem mức dùng tài nguyên hiện tại. Tuy vậy, **scheduler quyết định từ resource requests và các ràng buộc**, không chỉ từ CPU/RAM đang sử dụng tại một thời điểm.
+If the cluster has the Metrics API, `kubectl top nodes` and `kubectl top pods -n shop` help view current resource consumption. Still, **the scheduler decides from resource requests and constraints**, not solely from point-in-time CPU/RAM usage.
 
-### Bước 3: Cordon node
+### Step 3: Cordon the Node
 
 ```bash
 kubectl cordon worker-a
@@ -254,17 +254,17 @@ kubectl get nodes
 kubectl get pods -A -o wide --field-selector spec.nodeName=worker-a
 ```
 
-Node chuyển sang `Ready,SchedulingDisabled` nếu vẫn Ready. Quan sát Pod hiện có để xác nhận cordon chưa di dời chúng. Trước khi tiếp tục, kiểm tra workload nhạy cảm có replica đủ khỏe và storage phù hợp.
+The node transitions to `Ready,SchedulingDisabled` if still Ready. Observe existing Pods to confirm cordon did not move them. Before continuing, verify sensitive workloads have sufficient healthy replicas and compatible storage.
 
-### Bước 4: Drain và quan sát liên tục
+### Step 4: Drain and Continuously Observe
 
-Khi điều kiện bảo trì đã thỏa:
+Once maintenance conditions are met:
 
 ```bash
 kubectl drain worker-a --ignore-daemonsets --timeout=10m
 ```
 
-Ở cửa sổ terminal khác, theo dõi:
+In another terminal window, monitor:
 
 ```bash
 kubectl get pods -n shop -l app=orders -w
@@ -272,18 +272,18 @@ kubectl get pdb orders-pdb -n shop -w
 kubectl get events -n shop --sort-by=.metadata.creationTimestamp
 ```
 
-Một luồng khả thi với PDB `minAvailable: 3`:
+A plausible sequence with PDB `minAvailable: 3`:
 
-| Mốc | Số Pod `orders` Ready | PDB thường còn cho phép | Diễn biến |
+| Milestone | Ready `orders` Pods | Remaining PDB allowance | What happens |
 | --- | ---: | ---: | --- |
-| Trước drain | 4 | 1 | Có thể chấp nhận một eviction. |
-| Eviction một Pod đã được chấp nhận | Khoảng 3 | 0 | Chờ replica thay thế. |
-| Pod mới lên node còn lại và Ready | 4 | 1 | Có thể evict tiếp Pod phù hợp nếu cần. |
-| Có lỗi scheduling, Pod mới Pending | 3 hoặc ít hơn | 0 | Drain bị chặn cho đến khi phục hồi điều kiện. |
+| Before drain | 4 | 1 | Can accept one eviction. |
+| One Pod eviction accepted | About 3 | 0 | Waiting for replacement replica. |
+| New Pod scheduled on another node and Ready | 4 | 1 | Can proceed to evict next eligible Pod if needed. |
+| Scheduling failure, new Pod Pending | 3 or fewer | 0 | Drain blocked until condition recovers. |
 
-Đây là mô hình minh họa. `status.disruptionsAllowed` có thể giảm ngay khi eviction được chấp nhận, trước khi cột `READY` thay đổi. Không dựa trên đồng hồ cố định để tính khi nào được evict tiếp.
+This is an illustrative model. `status.disruptionsAllowed` may drop as soon as an eviction is accepted, before the `READY` column updates. Never rely on a fixed wall-clock timer to guess when the next eviction is allowed.
 
-### Bước 5: Xác nhận node được sơ tán phù hợp
+### Step 5: Confirm Appropriate Node Evacuation
 
 ```bash
 kubectl get pods -A -o wide --field-selector spec.nodeName=worker-a
@@ -292,15 +292,15 @@ kubectl get pdb orders-pdb -n shop -o yaml
 kubectl get endpointslice -n shop -l kubernetes.io/service-name=orders
 ```
 
-Sau drain thành công, một số Pod thuộc DaemonSet hoặc static Pod có thể còn xuất hiện; hiểu rõ loại và vai trò của chúng. Kiểm tra workload ứng dụng đủ Ready, EndpointSlice có backend ready và request thực tế qua Service/Ingress/Gateway vẫn thành công. Việc drain báo hoàn thành **không đảm bảo SLA** nếu ứng dụng lỗi hoặc backend không phục vụ được.
+After a successful drain, some DaemonSet or static Pods may still appear; understand their type and role. Verify application workloads are sufficiently Ready, EndpointSlices have ready backends, and real requests via Service/Ingress/Gateway succeed. Drain reporting completion **does not guarantee SLA** if the application errors out or backends cannot serve traffic.
 
-### Bước 6: Bảo trì node theo quy trình hạ tầng
+### Step 6: Perform Node Maintenance via Infrastructure Procedures
 
-Chỉ lúc này mới thực hiện thao tác ngoài Kubernetes như reboot, cập nhật OS, thay ổ, nâng cấp runtime/kubelet hoặc sửa network theo quy trình tổ chức. Với node đặc biệt (control plane, storage chuyên dụng), cần runbook riêng phù hợp khả năng chịu lỗi của hệ thống.
+Only at this point perform out-of-cluster actions such as rebooting, OS patching, disk replacement, runtime/kubelet upgrades, or network repairs according to organizational procedures. Specialized nodes (control plane, dedicated storage) require dedicated runbooks matching the system's fault tolerance.
 
-### Bước 7: Đưa node trở lại và kiểm chứng
+### Step 7: Return the Node and Verify
 
-Khi node đã khởi động ổn định, `Ready`, runtime/CNI/storage/agent cần thiết hoạt động và không còn lỗi hạ tầng đang điều tra:
+Once the node boots cleanly, is `Ready`, required runtime/CNI/storage/agents are active, and no investigated infrastructure errors remain:
 
 ```bash
 kubectl get node worker-a -o wide
@@ -311,32 +311,32 @@ kubectl get pods -n shop -o wide
 kubectl get pdb orders-pdb -n shop
 ```
 
-Sau uncordon, quan sát trong một khoảng phù hợp: Pod mới có thể đặt vào node bình thường, các Pod hiện có vẫn khỏe, tỷ lệ lỗi và độ trễ phục vụ request ổn định, PDB không còn bị mắc kẹt vì sự cố. Không kỳ vọng các Pod đã di dời quay trở lại `worker-a` ngay.
+After uncordoning, observe for an appropriate period: new Pods can land normally on the node, existing Pods stay healthy, request error rate and latency remain stable, and PDBs are no longer stuck from the maintenance event. Do not expect previously moved Pods to immediately shift back to `worker-a`.
 
-## 9. Chẩn đoán khi các thao tác không đạt kỳ vọng
+## 9. Diagnosing Unexpected Behavior
 
-### 9.1. Cordon thành công nhưng vẫn thấy Pod mới xuất hiện
+### 9.1. Cordon Succeeded Yet New Pods Still Appear
 
-**Dấu hiệu:** Node hiển thị `SchedulingDisabled` nhưng vẫn có Pod mới được tạo trên node.
+**Symptom:** Node shows `SchedulingDisabled`, yet new Pods are created on the node.
 
-**Kiểm tra:** đó là Pod DaemonSet, static Pod, Pod gắn trực tiếp `spec.nodeName` hay Pod đã được gắn node trước khi cordon nhưng sau đó mới chạy? Đối chiếu `metadata.creationTimestamp`, `spec.nodeName`, `ownerReferences` và Events. Cordon ngăn quyết định lập lịch thông thường của scheduler; nó không chặn mọi cơ chế tạo/bắt đầu Pod.
+**Check:** Is it a DaemonSet Pod, static Pod, a Pod directly bound via `spec.nodeName`, or a Pod bound before cordon that only started later? Compare `metadata.creationTimestamp`, `spec.nodeName`, `ownerReferences`, and Events. Cordon prevents normal scheduler placement decisions; it does not block every Pod creation/startup mechanism.
 
 ```bash
 kubectl get pods -A -o wide --field-selector spec.nodeName=worker-a
 kubectl describe pod POD_NAME -n NAMESPACE
 ```
 
-### 9.2. Drain báo vi phạm PodDisruptionBudget
+### 9.2. Drain Reports PodDisruptionBudget Violation
 
-**Dấu hiệu:**
+**Symptom:**
 
 ```text
 Cannot evict pod as it would violate the pod's disruption budget
 ```
 
-**Lý do:** một lần eviction nữa sẽ không đáp ứng ngân sách PDB, thường vì số Pod Ready không đủ hoặc đã có eviction đang xử lý.
+**Cause:** one more eviction would violate the PDB budget, usually because too few Pods are Ready or another eviction is already in flight.
 
-**Điều tra:**
+**Investigate:**
 
 ```bash
 kubectl get pdb -A
@@ -345,29 +345,29 @@ kubectl get pods -n shop -l app=orders -o wide
 kubectl get events -n shop --sort-by=.metadata.creationTimestamp
 ```
 
-Kiểm tra số replica mong muốn, Pod `Ready`, Pod `Pending`, tình trạng startup/probe, scheduler Events và cấu hình PDB. Nếu nguồn gốc là thiếu node phù hợp, bổ sung năng lực/khắc phục scheduling hoặc trì hoãn bảo trì. Thay `minAvailable` hay bỏ PDB chỉ phù hợp khi đã tính toán được tác động đến mức độ sẵn sàng; không dùng `--disable-eviction` để vượt chặn theo phản xạ.
+Check desired replicas, `Ready` Pods, `Pending` Pods, startup/probe health, scheduler Events, and PDB configuration. If the root cause is a lack of eligible nodes, add capacity/fix scheduling or defer maintenance. Changing `minAvailable` or removing the PDB is appropriate only after evaluating availability impact; never reflexively use `--disable-eviction` to bypass the block.
 
-### 9.3. Drain từ chối vì Pod không có controller
+### 9.3. Drain Refuses Because a Pod Has No Controller
 
-**Dấu hiệu:** công cụ cảnh báo Pod không thuộc ReplicationController, ReplicaSet, StatefulSet, DaemonSet, Job hoặc controller mà công cụ nhận diện.
+**Symptom:** the tool warns that a Pod does not belong to a ReplicationController, ReplicaSet, StatefulSet, DaemonSet, Job, or recognized controller.
 
-**Lý do:** xóa một Pod đơn lẻ có thể làm workload mất hẳn, không có controller tạo lại. **`--force` không biến Pod đó thành Pod có replica tự phục hồi.**
+**Cause:** deleting a standalone Pod can permanently lose the workload with no controller to recreate it. **`--force` does not turn that Pod into a self-healing replicated Pod.**
 
-**Điều tra:** xem `ownerReferences`, manifest khởi tạo, Service và dữ liệu đi kèm. Chuyển workload vào controller phù hợp hoặc chuẩn bị phương án thay thế/khôi phục rồi mới quyết định xóa.
+**Investigate:** check `ownerReferences`, creation manifest, Service, and attached data. Move the workload under an appropriate controller or prepare a replacement/recovery plan before deciding to delete it.
 
-### 9.4. Drain yêu cầu xử lý Pod dùng `emptyDir`
+### 9.4. Drain Requires Handling a Pod Using `emptyDir`
 
-**Dấu hiệu:** drain từ chối xóa Pod chứa dữ liệu local `emptyDir` khi chưa được cho phép.
+**Symptom:** drain refuses to delete a Pod containing `emptyDir` local storage unless permitted.
 
-**Lý do:** dữ liệu `emptyDir` tồn tại trong vòng đời Pod; xóa Pod thường mất dữ liệu đó. Cần phân biệt cache có thể tái tạo với dữ liệu tạm chưa được ghi ra nơi lưu bền vững.
+**Cause:** `emptyDir` data lives only for the Pod's lifecycle; deleting the Pod typically loses that data. Distinguish regenerable caches from temporary data not yet flushed to durable storage.
 
-**Điều tra:** đọc Pod volumes/mounts, xác định ứng dụng có flush dữ liệu và cơ chế khôi phục không. Chỉ khi thật sự chấp nhận mất dữ liệu local mới cân nhắc `--delete-emptydir-data`.
+**Investigate:** read Pod volumes/mounts and check whether the application flushes data or has recovery mechanisms. Consider `--delete-emptydir-data` only when losing local data is genuinely acceptable.
 
-### 9.5. Pod thay thế Pending sau drain
+### 9.5. Replacement Pod Is Pending After Drain
 
-**Dấu hiệu:** Deployment vẫn `replicas: 4` nhưng có 1–2 Pod Pending, PDB `disruptionsAllowed: 0`.
+**Symptom:** Deployment still has `replicas: 4`, but 1–2 Pods are Pending and PDB shows `disruptionsAllowed: 0`.
 
-**Lý do có thể:** không đủ resource requests, taint/toleration, nodeSelector/affinity, topology spread, PVC zone mismatch, quota hoặc scheduler/controller chưa hội tụ.
+**Possible causes:** insufficient resource requests, taint/toleration mismatch, nodeSelector/affinity, topology spread, PVC zone mismatch, quota, or scheduler/controller not yet converged.
 
 ```bash
 kubectl get pods -n shop -o wide
@@ -377,82 +377,82 @@ kubectl describe node worker-b
 kubectl get pvc -n shop
 ```
 
-Đọc `FailedScheduling` trong Events và giải quyết đúng nguyên nhân. Uncordon một node đã được sửa chữa có thể tăng lựa chọn của scheduler, nhưng nếu node đang bảo trì chưa an toàn, cần ưu tiên bổ sung/thay đổi capacity phù hợp thay vì mở node lỗi.
+Read `FailedScheduling` in Events and fix the root cause. Uncordoning a repaired node can give the scheduler another candidate, but if the node under maintenance is not yet safe, prioritize adding/adjusting proper capacity rather than reopening a broken node.
 
-### 9.6. Uncordon xong nhưng không có Pod nào quay lại
+### 9.6. No Pods Return After Uncordon
 
-Đó có thể là **hành vi đúng**. Kubernetes không tự cân bằng lại tất cả Pod đang chạy chỉ vì một node mới khả dụng. Nếu ứng dụng hiện đáp ứng trạng thái mong muốn, controller không có lý do tạo thêm Pod chỉ để phủ đều các node.
+That can be **expected behavior**. Kubernetes does not automatically rebalance all running Pods just because a node becomes available again. If the application currently meets its desired state, controllers have no reason to spin up new Pods just to spread evenly across nodes.
 
-Muốn đạt mục tiêu phân bố từ đầu, thiết kế `topologySpreadConstraints` hoặc affinity/anti-affinity theo yêu cầu. Các chiến lược điều phối lại Pod đang chạy (nếu có) là một quy trình riêng, cần đánh giá chi phí và PDB; đừng cố xóa Pod thủ công hàng loạt chỉ để nhìn node cân bằng.
+To achieve distribution goals upfront, configure `topologySpreadConstraints` or affinity/anti-affinity as required. Rebalancing running Pods (if desired) is a separate process requiring cost and PDB evaluation; do not manually delete Pods in bulk just to make node distribution look balanced.
 
-### 9.7. Node NotReady nhưng đã uncordon
+### 9.7. Node Is NotReady Despite Being Uncordoned
 
-`uncordon` chỉ thay `spec.unschedulable`. Nếu Node `NotReady` do kubelet ngừng báo heartbeat, lỗi mạng, mất runtime/CNI, áp lực tài nguyên hoặc lỗi hạ tầng, hãy khắc phục nguyên nhân đó. Node condition/taint vẫn có thể khiến scheduler tránh node. Khi kiểm tra cần phân biệt lỗi node với giới hạn scheduling của Pod.
+`uncordon` only modifies `spec.unschedulable`. If the Node is `NotReady` due to stopped kubelet heartbeats, network failure, lost runtime/CNI, resource pressure, or infrastructure failure, resolve that underlying cause. Node conditions/taints may still keep the scheduler away. Always separate node health errors from Pod scheduling constraints during inspection.
 
-## 10. Các tình huống thực tế để chọn đúng lệnh
+## 10. Practical Scenarios for Choosing the Right Command
 
-| Tình huống | Hành động phù hợp | Vì sao |
+| Scenario | Appropriate action | Why |
 | --- | --- | --- |
-| Muốn tạm ngăn scheduler thêm Pod lên node đang bị nghi lỗi disk, chưa sẵn sàng di dời | `cordon`, sau đó thu thập bằng chứng | Giữ Pod cũ để điều tra, giảm thêm workload mới. |
-| Chuẩn bị reboot worker node cho bản vá OS | Kiểm tra capacity/PDB → `cordon`/`drain` → bảo trì → `uncordon` | Đưa workload có thể di dời đi trước khi node tắt. |
-| Node đã drain xong và đã sửa xong, muốn nhận Pod mới | `uncordon` sau khi xác nhận node Ready | Mở scheduling trở lại; không cần kéo Pod cũ về. |
-| Node có DaemonSet agent chạy, drain báo cần `--ignore-daemonsets` | Kiểm tra loại Pod rồi dùng flag phù hợp | DaemonSet quản lý Pod cấp node; drain không thay chúng bằng replica ở node khác như Deployment. |
-| Drain báo PDB violation | Kiểm tra Ready, PDB, Pending/scheduling, khôi phục capacity | PDB đang bảo vệ ngưỡng khả dụng; phải hiểu rủi ro trước khi bỏ qua. |
-| Một node chứa StatefulSet có volume ràng buộc một zone | Kiểm tra PVC/PV, zone, quorum, shutdown rồi mới drain | Pod thay thế có thể không khởi động trên node khác ngay. |
-| Cluster chỉ có một replica của dịch vụ thiết yếu | Tăng độ dư thừa hoặc lập kế hoạch downtime | Cordon không di dời, drain có thể làm dịch vụ ngừng. |
+| Temporarily prevent the scheduler from placing new Pods on a node suspected of disk errors, not yet ready to evacuate | `cordon`, then gather evidence | Keeps existing Pods running for investigation while limiting new workload additions. |
+| Preparing to reboot a worker node for OS patches | Verify capacity/PDB → `cordon`/`drain` → maintain → `uncordon` | Moves evictable workloads off before the node shuts down. |
+| Node is drained and repaired, ready for new Pods | `uncordon` after confirming node is Ready | Re-enables scheduling; no need to pull old Pods back. |
+| Node runs a DaemonSet agent and drain asks for `--ignore-daemonsets` | Verify the Pod type then use the appropriate flag | DaemonSets manage node-level Pods; drain does not replace them on other nodes like Deployments. |
+| Drain reports PDB violation | Check Ready status, PDB, Pending/scheduling, restore capacity | PDB is protecting the availability threshold; understand risks before bypassing. |
+| A node runs a StatefulSet with a zone-bound volume | Check PVC/PV, zone, quorum, shutdown before draining | Replacement Pod may not be able to start on another node immediately. |
+| Cluster runs only a single replica of an essential service | Increase redundancy or plan downtime | Cordon does not move it, and drain will stop the service. |
 
-## 11. Những giới hạn vận hành cần nhớ
+## 11. Operational Boundaries to Remember
 
-### 11.1. Không dùng drain như công cụ “cân bằng lại” đơn thuần
+### 11.1. Do Not Use Drain Merely as a "Rebalancer"
 
-Drain là thao tác phá vỡ vị trí chạy hiện tại của workload, có thể gây churn, mất cache, gián đoạn kết nối và attach/detach volume. Nếu mục tiêu là tối ưu sử dụng tài nguyên hoặc phân bố replica, hãy xem scheduling constraints và cơ chế điều phối phù hợp. Drain để bảo trì nên có lý do hạ tầng cụ thể.
+Drain disrupts current workload placement and can cause churn, cache loss, dropped connections, and volume attach/detach cycles. If your goal is optimizing resource utilization or replica spread, review scheduling constraints and appropriate orchestration mechanisms. Draining for maintenance should have a concrete infrastructure reason.
 
-### 11.2. Số replica và PDB chưa đủ nếu không có capacity
+### 11.2. Replica Count and PDB Are Insufficient Without Capacity
 
-Deployment có 4 replica và PDB `minAvailable: 3` chỉ giúp giới hạn eviction tự nguyện. Nếu cả 4 replica đang ở một node, node đó gặp sự cố đột ngột vẫn có thể làm gián đoạn toàn bộ. Thiết kế thêm topology spread, nhiều node/zone, đủ tài nguyên dự phòng, kiểm tra readiness và đường mạng để bảo vệ tính khả dụng.
+A Deployment with 4 replicas and PDB `minAvailable: 3` only limits voluntary evictions. If all 4 replicas sit on one node, an unexpected failure of that node can still take down the entire service. Also design topology spread, multi-node/zone distribution, spare capacity, readiness checks, and network paths to protect availability.
 
-### 11.3. Rolling update, scaling và drain là các luồng khác nhau
+### 11.3. Rolling Updates, Scaling, and Drain Are Separate Flows
 
-Deployment controller thực hiện rolling update theo `maxSurge`/`maxUnavailable` của Deployment; PDB không trực tiếp giới hạn từng bước rolling update như với Eviction API. Scaling/HPA cũng thay đổi số replica theo cơ chế riêng. Các thao tác đó có thể làm số Pod Ready giảm, khiến PDB tạm thời hết ngân sách và **drain bị chặn gián tiếp**. Tránh lên lịch rollout lớn cùng lúc với bảo trì nhiều node nếu không có kiểm soát khả dụng.
+The Deployment controller performs rolling updates per the Deployment's `maxSurge`/`maxUnavailable`; PDBs do not directly gate each rolling update step the way they do the Eviction API. Scaling/HPA also changes replica counts independently. Those operations can reduce Ready Pod counts, temporarily exhausting the PDB budget and **indirectly blocking drain**. Avoid scheduling major rollouts concurrently with multi-node maintenance without availability controls.
 
-### 11.4. Graceful termination vẫn do ứng dụng chịu trách nhiệm
+### 11.4. Graceful Termination Remains the Application's Responsibility
 
-Eviction chấp thuận không có nghĩa request đang xử lý được hoàn tất. Ứng dụng cần xử lý `SIGTERM`, thời gian `terminationGracePeriodSeconds` phù hợp, readiness và đóng kết nối. Service/EndpointSlice và các proxy có thể cần một khoảng để ngừng chuyển request tới Pod kết thúc. Với workload stateful, cần xét cơ chế flush, transaction, replication và quorum.
+An accepted eviction does not mean in-flight requests automatically finish. Applications must handle `SIGTERM`, use an appropriate `terminationGracePeriodSeconds`, configure readiness, and drain connections. Services/EndpointSlices and proxies may need time to stop routing requests to terminating Pods. Stateful workloads require considering flushes, transactions, replication, and quorum.
 
-### 11.5. Quyền truy cập và audit
+### 11.5. Access Permissions and Auditing
 
-Cordon/uncordon làm thay đổi tài nguyên `nodes`; drain còn tác động đến Pod thông qua eviction/deletion và có thể liên quan quyền đọc nhiều namespace. RBAC có thể chặn một phần thao tác dù người vận hành xem được node. Nếu gặp `Forbidden`, xác minh quyền được phân bổ cho tài khoản vận hành và theo quy trình cấp quyền tối thiểu; không mở rộng `cluster-admin` như cách sửa nhanh.
+Cordon/uncordon modify `nodes` resources; drain also affects Pods via eviction/deletion and may require read access across multiple namespaces. RBAC can partially block operations even if an operator can view nodes. If encountering `Forbidden`, verify permissions assigned to the operational account and follow least-privilege processes; do not escalate to `cluster-admin` as a quick fix.
 
-Ghi lại người thực hiện, node, giờ bắt đầu/kết thúc, lý do bảo trì, tình trạng PDB/replica trước và sau. Đây là bằng chứng hữu ích khi cần điều tra sự cố hoặc khôi phục kế hoạch.
+Record the operator, node, start/end timestamps, maintenance reason, and before/after PDB/replica states. This serves as essential evidence when investigating incidents or resuming plans.
 
-## 12. Bài thực hành
+## 12. Practice Exercises
 
-### Bài 1: Dự đoán trạng thái sau từng lệnh
+### Exercise 1: Predict State After Each Command
 
-Cluster có 3 node worker. Node `worker-a` đang `Ready`, chứa 2 Pod của Deployment `api` và 1 DaemonSet Pod. Deployment `api` có 4 replica tổng cộng, PDB `minAvailable: 3`; cả 4 Pod đang Ready.
+A cluster has 3 worker nodes. Node `worker-a` is `Ready`, hosting 2 Pods from Deployment `api` and 1 DaemonSet Pod. Deployment `api` has 4 total replicas and a PDB with `minAvailable: 3`; all 4 Pods are Ready.
 
-1. Sau `kubectl cordon worker-a`, có bao nhiêu Pod trên node bị evict ngay? Service còn có thể gửi request đến 2 Pod trên `worker-a` hay không?
-2. Khi chạy `kubectl drain worker-a --ignore-daemonsets`, có thể evict cả 2 Pod `api` cùng lúc khi chưa có Pod nào thay thế Ready không? Vì sao?
-3. Drain hoàn tất thì DaemonSet Pod có nhất thiết bị xóa không?
-4. Sau khi bảo trì và `uncordon worker-a`, 2 Pod `api` có tự quay lại node không?
+1. After `kubectl cordon worker-a`, how many Pods on the node are immediately evicted? Can the Service still send requests to the 2 Pods on `worker-a`?
+2. When running `kubectl drain worker-a --ignore-daemonsets`, can both `api` Pods be evicted simultaneously before any replacement Pod becomes Ready? Why?
+3. Once drain completes, is the DaemonSet Pod necessarily deleted?
+4. After maintenance and `uncordon worker-a`, do the 2 `api` Pods automatically return to the node?
 
-**Đáp án định hướng:** (1) Không Pod nào bị evict chỉ vì cordon; nếu Ready, Pod cũ vẫn có thể nhận traffic. (2) Với `minAvailable: 3`, thường chỉ cho phép một eviction khi cả 4 Ready; cần chờ Pod thay thế Ready trước khi cho phép thêm lần nữa. (3) DaemonSet Pod có thể còn, vì `--ignore-daemonsets` bỏ qua nó. (4) Không có cơ chế tự đưa Pod cũ trở về; node chỉ được mở khả năng lập lịch lại.
+**Guided answers:** (1) Zero Pods are evicted solely due to cordon; while Ready, existing Pods can still receive traffic. (2) With `minAvailable: 3`, normally only one eviction is allowed when all 4 are Ready; the next must wait until a replacement Pod becomes Ready. (3) The DaemonSet Pod can remain, because `--ignore-daemonsets` skips it. (4) There is no mechanism to automatically move old Pods back; the node is simply re-opened for scheduling.
 
-### Bài 2: Drain bị chặn vì thiếu node phù hợp
+### Exercise 2: Drain Blocked by Lack of Eligible Nodes
 
-Một StatefulSet cần 3 replica, mỗi Pod dùng PVC có ràng buộc zone. Node `worker-a` thuộc zone `z1` sắp bảo trì; chỉ có các node còn lại ở zone `z2`. Sau một lần eviction, Pod thay thế Pending, Event báo không tìm thấy node phù hợp với volume node affinity; PDB yêu cầu `minAvailable: 2`.
+A StatefulSet requires 3 replicas, each using a zone-constrained PVC. Node `worker-a` in zone `z1` is about to undergo maintenance; the only remaining nodes are in zone `z2`. After one eviction, the replacement Pod stays Pending, Events report no node matching volume node affinity, and the PDB requires `minAvailable: 2`.
 
-Hãy cho biết:
+Determine:
 
-- Nguyên nhân gốc nằm ở PDB hay ở yêu cầu scheduling/storage?
-- Vì sao giảm PDB từ 2 xuống 1 có thể khiến dịch vụ rơi dưới ngưỡng cần thiết?
-- Trước khi drain tiếp, cần thêm node trong zone phù hợp, di chuyển dữ liệu/volume theo khả năng storage hay thay đổi kế hoạch bảo trì?
+- Is the root cause in the PDB or in scheduling/storage requirements?
+- Why could lowering the PDB from 2 to 1 drop the service below its required threshold?
+- Before continuing the drain, should you add a node in the matching zone, migrate data/volumes per storage capabilities, or revise the maintenance plan?
 
-**Đáp án định hướng:** PDB đang ngăn thêm gián đoạn khi replica thay thế chưa khỏe; nguyên nhân phục hồi chậm là placement của volume và capacity. Cần giải quyết khả năng lên lịch/attach volume, kiểm tra quorum và khả năng phục hồi trước khi hạ ngưỡng. Một lệnh uncordon lên node chưa bảo trì xong không phải giải pháp an toàn.
+**Guided answers:** The PDB is preventing further disruption while the replacement replica is unhealthy; the slow recovery root cause is volume placement and capacity. You must resolve scheduling/volume attachment, verify quorum, and restore recoverability rather than lowering the threshold. Uncordoning a node whose maintenance is incomplete is not a safe solution.
 
-### Bài 3: Đọc sự cố từ trạng thái
+### Exercise 3: Reading an Incident from Status
 
-Bạn thấy:
+You observe:
 
 ```text
 NAME       STATUS                     ROLES    AGE
@@ -460,23 +460,23 @@ worker-a   Ready,SchedulingDisabled   <none>   18d
 worker-b   Ready                      <none>   18d
 ```
 
-Trên `worker-a` vẫn còn DaemonSet Pod và một Pod không có controller. Đồng thời một ReplicaSet có Pod Pending vì thiếu CPU.
+On `worker-a`, a DaemonSet Pod and a Pod without a controller remain. Meanwhile, a ReplicaSet has a Pod Pending due to insufficient CPU.
 
-**Câu hỏi:** Có thể kết luận drain đã thành công hay không? Cần đọc gì trước khi uncordon?
+**Question:** Can you conclude drain succeeded? What must you inspect before uncordoning?
 
-**Đáp án định hướng:** Không thể kết luận chỉ từ `SchedulingDisabled`. Cần xem lịch sử drain, Pod còn lại và chủ sở hữu, kết quả Eviction API, PDB, Pod Pending Events, năng lực node và tình trạng bảo trì. `SchedulingDisabled` có thể do cordon đơn lẻ hoặc drain chưa hoàn tất. Chỉ uncordon khi hạ tầng và kế hoạch vận hành cho phép.
+**Guided answers:** You cannot conclude success from `SchedulingDisabled` alone. Check drain history, remaining Pods and their owners, Eviction API results, PDBs, Pending Pod Events, node capacity, and maintenance status. `SchedulingDisabled` could result from a standalone cordon or an incomplete drain. Uncordon only when infrastructure and operational plans permit.
 
-## 13. Checklist thao tác tại hiện trường
+## 13. Field Operations Checklist
 
-- [ ] Xác nhận đúng tên node, lý do bảo trì, thời gian và người chịu trách nhiệm.
-- [ ] Phân biệt Node `Ready/NotReady` với `spec.unschedulable` và `SchedulingDisabled`.
-- [ ] Liệt kê Pod trên node, controller sở hữu và dữ liệu/phụ thuộc quan trọng.
-- [ ] Xác minh PDB, replica Ready, capacity của node còn lại, taint/affinity/topology và volume.
-- [ ] Dùng `cordon` để ngăn scheduling mới trước thao tác cần ổn định node.
-- [ ] Dùng `drain` khi thực sự cần sơ tán workload; hiểu tác động của Eviction API, DaemonSet, Pod không controller, `emptyDir`.
-- [ ] Nếu drain lỗi hoặc timeout, kiểm tra Pod đã bị evict và phần còn lại; không giả định rollback.
-- [ ] Chỉ bắt đầu bảo trì hạ tầng khi mức độ sơ tán và khả dụng đáp ứng yêu cầu.
-- [ ] Chỉ `uncordon` khi node đã sửa xong, Ready và không còn nguyên nhân cách ly.
-- [ ] Kiểm chứng Pod Ready, EndpointSlice/Service, PDB, request thật, độ trễ và tỷ lệ lỗi sau bảo trì.
+- [ ] Confirm exact node name, maintenance reason, time window, and accountable owner.
+- [ ] Distinguish Node `Ready/NotReady` from `spec.unschedulable` and `SchedulingDisabled`.
+- [ ] Inventory Pods on the node, owning controllers, and critical data/dependencies.
+- [ ] Verify PDBs, Ready replicas, remaining node capacity, taints/affinity/topology, and volumes.
+- [ ] Use `cordon` to stop new scheduling before operations needing node stability.
+- [ ] Use `drain` when workloads truly must be evacuated; understand Eviction API, DaemonSets, unmanaged Pods, and `emptyDir` impacts.
+- [ ] If drain fails or times out, inspect evicted vs. remaining Pods; do not assume rollback.
+- [ ] Begin infrastructure maintenance only when evacuation level and availability meet requirements.
+- [ ] `uncordon` only after the node is repaired, Ready, and no longer isolated for an unresolved issue.
+- [ ] Verify Pod Ready status, EndpointSlices/Services, PDBs, real requests, latency, and error rates after maintenance.
 
-**Ghi nhớ:** `cordon` là **khóa cửa nhận Pod mới**, `drain` là **sơ tán Pod đang có bằng các quy tắc an toàn**, và `uncordon` là **mở lại khả năng nhận Pod mới**. Hiểu đúng ba thao tác này giúp bảo trì node mà vẫn tôn trọng trạng thái mong muốn, PDB, scheduling và giới hạn phục hồi thực tế của workload.
+**Remember:** `cordon` **closes the door to new Pods**, `drain` **evacuates existing Pods using safety rules**, and `uncordon` **re-opens eligibility for new Pods**. Understanding these three operations properly enables maintaining nodes while respecting desired state, PDBs, scheduling, and real workload recovery limits.

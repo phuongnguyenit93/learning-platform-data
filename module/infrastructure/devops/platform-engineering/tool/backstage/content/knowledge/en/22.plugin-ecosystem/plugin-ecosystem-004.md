@@ -1,41 +1,41 @@
-# Phân biệt cài package, đăng ký backend và ghép giao diện
+# Distinguishing Package Installation, Backend Registration, and Frontend Wiring
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Một Backstage plugin thường được phân phối qua một hoặc nhiều package npm. Tuy nhiên, thêm package vào workspace mới chỉ làm mã nguồn có mặt trong dependency graph của ứng dụng. Để plugin thực sự hoạt động, cần đưa đúng package vào đúng runtime, đăng ký phần backend nếu plugin có xử lý phía server và ghép các page, card, tab hoặc navigation extension vào frontend.
+A Backstage plugin is typically distributed across one or more npm packages. However, adding a package to a workspace only places its source code into the application's dependency graph. For a plugin to actually work, you must place the right packages into the right runtimes, register the backend portion if the plugin handles server-side processing, and wire pages, cards, tabs, or navigation extensions into the frontend.
 
-Ba thao tác này có liên quan nhưng không thay thế nhau:
+These three actions are related but do not replace one another:
 
-1. **Cài package**: khai báo dependency trong workspace phù hợp, thường là packages/app cho frontend và packages/backend cho backend.
-2. **Đăng ký backend**: thêm backend plugin hoặc backend module vào instance backend để nó được khởi tạo và cung cấp API.
-3. **Ghép giao diện**: đưa frontend plugin/extension vào app, kết nối route và bố trí nội dung trên trang phù hợp.
+1. **Install packages**: declare dependencies in the appropriate workspace—usually `packages/app` for frontend and `packages/backend` for backend.
+2. **Register backend**: add the backend plugin or backend module to the backend instance so it initializes and serves APIs.
+3. **Wire frontend**: bring the frontend plugin/extensions into the app, connect routes, and place content on the appropriate pages.
 
-Một plugin có thể chỉ có frontend, chỉ có backend hoặc có cả hai. Ví dụ, một trang Tech Radar đơn giản có thể chỉ cần frontend; một API đồng bộ hệ thống bên ngoài cần backend; plugin Kubernetes thường cần frontend để hiển thị và backend để truy vấn cluster. Hiểu rõ cấu trúc package giúp tránh tình trạng giao diện đã xuất hiện nhưng API chưa được bật, hoặc backend đã chạy nhưng người dùng không có đường dẫn để mở chức năng.
+A plugin can be frontend-only, backend-only, or both. For instance, a simple Tech Radar page may only require a frontend; an API syncing external systems needs a backend; the Kubernetes plugin typically needs a frontend for rendering and a backend for querying clusters. Understanding package structure prevents situations where the UI renders but APIs are disabled, or the backend runs but users have no navigation path to open the feature.
 
-Bài học thuộc chương **Hệ sinh thái plugin** của module **DEVOPS_BACKSTAGE**. Module xây dựng cổng thông tin lập trình viên bằng Software Catalog, metadata sở hữu, Software Templates và TechDocs; các plugin bổ sung kết nối CI/CD, giám sát, cloud, kiểm thử và công cụ DevOps vào trải nghiệm tự phục vụ. Sau bài này, bạn có thể:
+This lesson is part of the **Plugin Ecosystem** chapter of the **DEVOPS_BACKSTAGE** module. The module builds a developer portal using the Software Catalog, ownership metadata, Software Templates, and TechDocs; plugins add connections to CI/CD, monitoring, cloud, testing, and DevOps tools for a self-service experience. After this lesson, you will be able to:
 
-- Giải thích vai trò của package frontend, backend, common và library package.
-- Xác định package cần cài vào app hay backend workspace.
-- Phân biệt cài dependency với đăng ký runtime feature.
-- Đăng ký backend plugin và backend module trong New Backend System.
-- Ghép frontend plugin vào New Frontend System bằng feature discovery hoặc import thủ công.
-- Tích hợp plugin vào app dùng Legacy Frontend System.
-- Kết nối route giữa plugin và bố trí page, sidebar, entity content.
-- Cấu hình plugin, credential, authentication và permission theo tài liệu của plugin.
-- Kiểm tra tương thích, bảo trì, bảo mật và chất lượng của plugin bên thứ ba.
-- Kiểm thử plugin từ dependency đến API và giao diện sau khi triển khai.
+- Explain the roles of frontend, backend, common, and library packages.
+- Determine whether a package belongs in the app or backend workspace.
+- Distinguish installing a dependency from registering a runtime feature.
+- Register backend plugins and backend modules in the New Backend System.
+- Wire frontend plugins into the New Frontend System via feature discovery or manual imports.
+- Integrate plugins into apps using the Legacy Frontend System.
+- Connect routes between plugins and lay out pages, sidebars, and entity content.
+- Configure plugins, credentials, authentication, and permissions per plugin documentation.
+- Check compatibility, maintenance, security, and quality of third-party plugins.
+- Test a plugin end-to-end from dependencies to APIs and UI after deployment.
 
-## 2. Hiểu cấu trúc plugin trước khi cài
+## 2. Understanding Plugin Structure Before Installing
 
-### 2.1. App, backend và plugin
+### 2.1. App, Backend, and Plugins
 
-Backstage có ba phần chính:
+Backstage has three main parts:
 
-- **Core** cung cấp các chức năng nền tảng của framework.
-- **App** là frontend portal mà tổ chức cấu hình và triển khai.
-- **Plugins** bổ sung chức năng cho app, có thể là plugin mã nguồn mở hoặc plugin nội bộ.
+- **Core** provides the foundational framework capabilities.
+- **App** is the frontend portal configured and deployed by the organization.
+- **Plugins** add features to the app, whether open-source or internal.
 
-App và backend là hai entry point của một Backstage project. App tập hợp các frontend plugin và tùy biến trải nghiệm người dùng. Backend chạy backend plugin, core services và tích hợp hệ thống. Một triển khai có thể tách nhiều backend service để cô lập hoặc mở rộng từng nhóm chức năng.
+App and backend are the two entry points of a Backstage project. The app brings together frontend plugins and customizes user experience. The backend runs backend plugins, core services, and system integrations. A deployment can split out multiple backend services to isolate or scale specific functional groups.
 
 ```mermaid
 flowchart TD
@@ -49,89 +49,89 @@ flowchart TD
     F --> T["TechDocs / Search / Scaffolder"]
 ```
 
-Một frontend plugin không tự động tạo API phía server. Một backend plugin cũng không tự động tạo page, sidebar item hoặc entity card. App phải có đúng phần giao diện, backend phải có đúng API, và hai phần phải dùng hợp đồng tương thích.
+A frontend plugin does not automatically create server-side APIs. A backend plugin does not automatically create pages, sidebar items, or entity cards. The app must have the right UI pieces, the backend must have the right APIs, and both sides must share a compatible contract.
 
-### 2.2. Các loại package thường gặp
+### 2.2. Common Package Types
 
-Một plugin có thể được chia thành nhiều package để tái sử dụng code và tách trách nhiệm:
+A plugin can be split into multiple packages to reuse code and separate concerns:
 
-| Hậu tố package | Vai trò | Thường được dùng ở đâu |
+| Package suffix | Role | Typically used in |
 | --- | --- | --- |
-| plugin-<id> | Frontend plugin chính, page và extension | packages/app |
-| plugin-<id>-backend | Backend plugin chính, API và logic server | packages/backend |
-| plugin-<id>-react | Component, hook hoặc tiện ích React dùng chung | Frontend plugin khác |
-| plugin-<id>-node | Utility cho Node.js/backend dùng chung | Backend plugin khác |
-| plugin-<id>-common | Type, model, client hoặc tiện ích dùng được nhiều môi trường | Frontend/backend |
-| plugin-<id>-backend-module-<name> | Module mở rộng một backend plugin qua extension point | packages/backend |
-| plugin-<id>-module-<name> | Module hoặc phần mở rộng frontend tùy kiến trúc plugin | packages/app |
+| `plugin-<id>` | Main frontend plugin, pages, and extensions | `packages/app` |
+| `plugin-<id>-backend` | Main backend plugin, APIs, and server logic | `packages/backend` |
+| `plugin-<id>-react` | Shared React components, hooks, or utilities | Other frontend plugins |
+| `plugin-<id>-node` | Shared Node.js/backend utilities | Other backend plugins |
+| `plugin-<id>-common` | Types, models, clients, or cross-environment utilities | Frontend/backend |
+| `plugin-<id>-backend-module-<name>` | Module extending a backend plugin via an extension point | `packages/backend` |
+| `plugin-<id>-module-<name>` | Frontend module or extension depending on plugin architecture | `packages/app` |
 
-Tên package là quy ước phổ biến, không phải bảo đảm rằng mọi plugin đều phát hành đủ các loại package trên. Có plugin chỉ có frontend, plugin chỉ có backend, hoặc nhiều package tùy nhu cầu. Luôn đọc README và package metadata của đúng plugin version.
+Package naming is a common convention, not a guarantee that every plugin publishes all of these package types. Some plugins are frontend-only, backend-only, or structured across multiple packages as needed. Always read the README and package metadata for the exact plugin version.
 
-### 2.3. Plugin và module khác nhau thế nào?
+### 2.3. How Do Plugins and Modules Differ?
 
-**Plugin** cung cấp một chức năng nền tảng có ID riêng. Ví dụ Catalog backend cung cấp API quản lý entity. **Module** bổ sung hành vi cho một plugin hiện có thông qua extension point mà plugin đó công bố.
+A **plugin** provides a foundational capability with its own ID. For example, the Catalog backend provides entity management APIs. A **module** adds behavior to an existing plugin through an extension point exposed by that plugin.
 
-Ví dụ, Catalog backend có thể được mở rộng bằng module cung cấp processor hoặc entity provider. Module không phải một backend plugin độc lập có thể thay thế Catalog; nó phụ thuộc vào extension point của plugin đích. Trong New Backend System, module phải được đăng ký trong backend để extension point được cấu hình trước khi plugin đích khởi tạo.
+For example, the Catalog backend can be extended by a module providing a processor or entity provider. A module is not a standalone backend plugin capable of replacing the Catalog; it depends on the target plugin's extension point. In the New Backend System, the module must be registered in the backend so the extension point is configured before the target plugin initializes.
 
-Khi đọc hướng dẫn cài đặt, hãy xác định package được tài liệu gọi là:
+When reading installation instructions, note whether documentation refers to a package as:
 
-- Frontend plugin.
-- Backend plugin.
-- Backend module.
-- Frontend extension hoặc frontend module.
-- Library package chỉ cung cấp API, type hoặc component.
+- A frontend plugin.
+- A backend plugin.
+- A backend module.
+- A frontend extension or frontend module.
+- A library package providing only APIs, types, or components.
 
-Cài một library package không đồng nghĩa đã cài plugin có page hoặc API.
+Installing a library package does not mean you have installed a plugin with pages or APIs.
 
-## 3. Bước một: cài package vào đúng workspace
+## 3. Step One: Installing Packages in the Right Workspace
 
-### 3.1. Frontend package
+### 3.1. Frontend Packages
 
-Frontend package được thêm làm dependency của app:
+Frontend packages are added as dependencies of the app:
 
 ```bash
 yarn --cwd packages/app add @backstage-community/plugin-tech-radar
 ```
 
-Không thêm frontend plugin vào packages/backend chỉ vì muốn backend biết tới plugin. App là nơi biên dịch và đóng gói giao diện. Khi package được cài, package manager cập nhật dependency và lockfile; bước tiếp theo phụ thuộc frontend system mà app đang dùng.
+Do not add frontend plugins to `packages/backend` just because you want the backend to know about them. The app is what compiles and bundles the UI. When the package is installed, the package manager updates dependencies and the lockfile; the next step depends on which frontend system your app uses.
 
-### 3.2. Backend package
+### 3.2. Backend Packages
 
-Backend package được thêm vào backend workspace:
+Backend packages are added to the backend workspace:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-kubernetes-backend
 ```
 
-Lệnh này tải dependency và cập nhật lockfile. Với New Backend System, package vẫn cần được đăng ký bằng backend.add(...) trong entry point backend. Với một số legacy backend plugin, việc cài package phải đi cùng cách khởi tạo router và mount route của backend cũ.
+This command downloads dependencies and updates the lockfile. With the New Backend System, the package still needs to be registered using `backend.add(...)` in the backend entry point. With some legacy backend plugins, installing the package must be paired with legacy router initialization and route mounting.
 
-### 3.3. Package dùng chung
+### 3.3. Shared Packages
 
-Một số plugin khác phụ thuộc vào package -react, -node hoặc -common. Các package này thường là dependency của plugin khác và không tạo ra page hay API độc lập.
+Other plugins depend on `-react`, `-node`, or `-common` packages. These packages are typically dependencies of other plugins and do not create standalone pages or APIs.
 
-Không nên tự cài tất cả package có cùng prefix nếu tài liệu không yêu cầu. Hãy dùng đúng package entry point được hướng dẫn, để package manager giải quyết các dependency gián tiếp và tránh nhiều phiên bản library không cần thiết.
+Do not manually install every package sharing a prefix unless documentation instructs you to. Use the documented entry-point packages and let the package manager resolve indirect dependencies to avoid duplicate library versions.
 
-### 3.4. Dependency được cài chưa có nghĩa chức năng đã bật
+### 3.4. Installed Dependencies Do Not Mean Features Are Active
 
-Có thể hình dung trạng thái theo từng lớp:
+You can think of state across layers:
 
-| Thao tác | Điều đã có | Điều chưa chắc đã có |
+| Action | What is in place | What is not guaranteed yet |
 | --- | --- | --- |
-| Cài frontend package | Mã frontend nằm trong dependency graph | Page đã được bật nếu app không dùng feature discovery; route và extension đã được cấu hình |
-| Cài backend package | Mã backend nằm trong dependency graph | Plugin đã được khởi tạo và API đã được mount |
-| Đăng ký backend plugin | Backend feature được khởi tạo | Frontend có page hoặc card để hiển thị |
-| Ghép frontend page | Người dùng có thể mở page | API, credential và dữ liệu backend đã sẵn sàng |
-| Cấu hình plugin | Runtime nhận giá trị cấu hình | Credential có quyền đúng hoặc hệ thống ngoài có thể truy cập |
+| Install frontend package | Frontend code is in the dependency graph | Page is enabled (if app doesn't use feature discovery); routes and extensions are configured |
+| Install backend package | Backend code is in the dependency graph | Plugin is initialized and APIs are mounted |
+| Register backend plugin | Backend feature is initialized | Frontend has a page or card to display it |
+| Wire frontend page | Users can open the page | Backend APIs, credentials, and data are ready |
+| Configure plugin | Runtime receives config values | Credentials have correct permissions or external system is reachable |
 
-Vì vậy, sau mỗi thao tác cần kiểm tra đúng dấu hiệu tương ứng: dependency trong workspace, plugin registration trong backend, route/extension trong app và kết nối thật tới hệ thống ngoài.
+Therefore, verify the corresponding signal after each step: workspace dependency, plugin registration in the backend, routes/extensions in the app, and live connectivity to external systems.
 
-## 4. Bước hai: đăng ký backend plugin
+## 4. Step Two: Registering Backend Plugins
 
 ### 4.1. New Backend System
 
-New Backend System là hệ thống được khuyến nghị cho các triển khai Backstage hiện đại. Nó tạo backend instance bằng createBackend, sau đó thêm các plugin/module muốn chạy bằng backend.add.
+The New Backend System is recommended for modern Backstage deployments. It creates a backend instance with `createBackend`, then adds plugins/modules to run via `backend.add`.
 
-Ví dụ đăng ký Kubernetes backend:
+Example registering the Kubernetes backend:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -143,13 +143,13 @@ backend.add(import('@backstage/plugin-kubernetes-backend'));
 backend.start();
 ```
 
-backend.add(import(...)) cho phép backend nạp feature từ package. Việc gọi backend.start() khởi động backend sau khi đã khai báo các feature cần thiết.
+`backend.add(import(...))` lets the backend load features from packages. Calling `backend.start()` starts the backend once required features are declared.
 
-Đối với plugin tự viết, package thường export plugin instance làm default export; vì vậy có thể đăng ký bằng dynamic import tương tự. ID plugin phải duy nhất trong backend.
+For custom-built plugins, the package usually default-exports the plugin instance, allowing similar dynamic import registration. Plugin IDs must be unique within a backend.
 
-### 4.2. Đăng ký backend module
+### 4.2. Registering Backend Modules
 
-Nếu plugin yêu cầu module mở rộng, cài module package riêng rồi đăng ký cả plugin đích lẫn module:
+If a plugin requires an extension module, install the module package separately and register both the target plugin and the module:
 
 ```ts
 const backend = createBackend();
@@ -162,13 +162,13 @@ backend.add(
 backend.start();
 ```
 
-Tên module ở ví dụ là minh họa; hãy thay bằng package thực tế mà plugin cung cấp. Module thường mở rộng extension point của plugin đích, ví dụ thêm entity provider, processor hoặc route integration.
+The module name in this example is illustrative; substitute the actual package provided by the plugin. Modules typically extend an extension point on the target plugin, such as adding an entity provider, processor, or route integration.
 
-Cài module nhưng quên backend.add có thể khiến tính năng mở rộng không được khởi tạo. Đăng ký module nhưng thiếu plugin đích hoặc phiên bản extension point không tương thích cũng có thể làm backend khởi động lỗi.
+Installing a module while forgetting `backend.add` can leave the extension uninitialized. Registering a module without the target plugin or with an incompatible extension point version can cause backend startup failures.
 
-### 4.3. Cấu hình backend plugin
+### 4.3. Configuring Backend Plugins
 
-Plugin backend thường đọc cấu hình từ app-config.yaml, theo namespace gắn với plugin ID. Ví dụ minh họa:
+Backend plugins typically read configuration from `app-config.yaml` under a namespace tied to the plugin ID. Illustrative example:
 
 ```yaml
 example:
@@ -177,54 +177,54 @@ example:
     seconds: 10
 ```
 
-Cấu trúc key và kiểu dữ liệu phải theo schema/tài liệu của plugin. Không tự đặt tên field rồi kỳ vọng plugin hiểu. Nếu plugin cần token, password hoặc private key, tham chiếu secret qua biến môi trường/secret manager và cấp quyền tối thiểu.
+Key names and data types must match the plugin's schema/documentation. Never invent field names expecting the plugin to recognize them. If the plugin needs tokens, passwords, or private keys, reference secrets via environment variables/secret managers and grant least-privilege permissions.
 
-Sau khi đăng ký và cấu hình, cần khởi động lại hoặc triển khai lại backend theo quy trình của tổ chức. Kiểm tra log startup để xác nhận plugin đã khởi tạo, route được đăng ký và credential có thể truy cập.
+After registering and configuring, restart or redeploy the backend according to organizational procedures. Inspect startup logs to verify the plugin initialized, routes registered, and credentials are accessible.
 
-### 4.4. Kiểm tra API của backend plugin
+### 4.4. Verifying Backend Plugin APIs
 
-Một backend plugin thường cung cấp API dưới namespace riêng, ví dụ /api/<plugin-id>. Kiểm tra endpoint health hoặc endpoint được README công bố:
+A backend plugin usually exposes APIs under its own namespace, such as `/api/<plugin-id>`. Check the health endpoint or an endpoint documented in the README:
 
 ```bash
 curl http://localhost:7007/api/example/health
 ```
 
-Đường dẫn và response trên chỉ là ví dụ; dùng đúng API của plugin thực tế. Kiểm tra:
+The path and response above are illustrative; use the actual API of your plugin. Check:
 
-- Endpoint có được mount đúng prefix không.
-- Backend có trả lỗi authentication/authorization không.
-- Plugin có kết nối được database hoặc external service không.
-- Log có lỗi cấu hình hoặc dependency version không.
-- API response có đúng contract mà frontend plugin mong đợi không.
+- Is the endpoint mounted at the right prefix?
+- Does the backend return authentication/authorization errors?
+- Can the plugin connect to databases or external services?
+- Do logs show configuration errors or dependency version mismatches?
+- Does the API response match the contract expected by the frontend plugin?
 
-Nếu package được cài nhưng backend chưa đăng ký, request thường không tới plugin route. Nếu route tồn tại nhưng API trả 401/403, cần kiểm tra token, identity, permission policy và quyền của service account.
+If the package is installed but not registered in the backend, requests will usually not reach the plugin route. If the route exists but returns 401/403, inspect tokens, identity, permission policies, and service account privileges.
 
-### 4.5. Legacy backend
+### 4.5. Legacy Backend
 
-Một số plugin cũ chưa chuyển sang New Backend System. Tài liệu của plugin có thể hướng dẫn tạo router bằng createRouter và mount qua service builder của backend legacy. Khi gặp trường hợp này:
+Some older plugins have not migrated to the New Backend System. Their docs may direct you to create routers with `createRouter` and mount them via the legacy backend's service builder. In this case:
 
-1. Xác định plugin version hỗ trợ backend system nào.
-2. Làm theo đúng entry point và lifecycle API mà plugin công bố.
-3. Mount router tại prefix đúng.
-4. Kiểm tra thứ tự router và middleware.
-5. Lập kế hoạch chuyển sang New Backend System khi plugin đã hỗ trợ.
+1. Identify which backend system the plugin version supports.
+2. Follow the exact entry point and lifecycle API published by the plugin.
+3. Mount the router at the correct prefix.
+4. Check router and middleware ordering.
+5. Plan to migrate to the New Backend System once the plugin supports it.
 
-Không trộn ví dụ legacy createRouter/addRouter vào backend mới chỉ bằng cách sao chép code. Hai hệ thống có cơ chế dependency injection, service và đăng ký feature khác nhau.
+Do not paste legacy `createRouter`/`addRouter` examples into a new backend. The two systems use different dependency injection, service, and feature registration mechanisms.
 
-## 5. Bước ba: ghép giao diện với New Frontend System
+## 5. Step Three: Wiring UI with the New Frontend System
 
-### 5.1. Feature discovery
+### 5.1. Feature Discovery
 
-New Frontend System hỗ trợ tự phát hiện frontend plugin từ dependency của app. Với app mới, app.packages: all là cấu hình mặc định và được khuyến nghị:
+The New Frontend System supports auto-discovering frontend plugins from app dependencies. For new apps, `app.packages: all` is the default and recommended configuration:
 
 ```yaml
 app:
   packages: all
 ```
 
-Khi cài frontend plugin vào packages/app, Backstage CLI sẽ phát hiện feature tương thích và đưa vào app. Phần lớn trường hợp không cần import plugin thủ công hoặc thêm route bằng tay.
+When a frontend plugin is installed into `packages/app`, the Backstage CLI detects compatible features and adds them to the app. In most cases, manually importing plugins or adding routes by hand is unnecessary.
 
-Có thể dùng include hoặc exclude để giới hạn package được phát hiện:
+You can use `include` or `exclude` to limit discovered packages:
 
 ```yaml
 app:
@@ -234,7 +234,7 @@ app:
       - '@backstage/plugin-search'
 ```
 
-Hoặc loại trừ package:
+Or exclude packages:
 
 ```yaml
 app:
@@ -243,11 +243,11 @@ app:
       - '@backstage/plugin-example'
 ```
 
-Feature discovery cần app được build bằng @backstage/cli. Đây là cách build mặc định của Backstage app. Khi dùng include/exclude, hãy kiểm tra package có nằm trong danh sách cho phép hay không nếu plugin đã cài nhưng không xuất hiện.
+Feature discovery requires building the app with `@backstage/cli`, which is the default Backstage app setup. When using `include`/`exclude`, verify the package is permitted if an installed plugin fails to appear.
 
-### 5.2. Import plugin thủ công
+### 5.2. Manually Importing Plugins
 
-Khi muốn kiểm soát thứ tự, cấu hình hoặc app chưa bật feature discovery, có thể import plugin vào features của createApp:
+When you need to control ordering, configuration, or if feature discovery is disabled, import the plugin into `features` of `createApp`:
 
 ```ts
 import { createApp } from '@backstage/frontend-defaults';
@@ -260,13 +260,13 @@ const app = createApp({
 export default app.createRoot();
 ```
 
-Plugin import cần là frontend feature export đúng của package và tương thích với frontend system đang dùng. Không import backend package vào features.
+The imported plugin must be a valid frontend feature export compatible with the frontend system in use. Never import backend packages into `features`.
 
-### 5.3. Page và navigation tự động
+### 5.3. Automatic Pages and Navigation
 
-Trong New Frontend System, plugin cung cấp page extension có thể tự đăng ký route và navigation item. Sidebar mặc định được tạo từ các page extension; thường không cần thêm SidebarItem thủ công.
+In the New Frontend System, plugins providing page extensions can automatically register routes and navigation items. The sidebar is generated by default from page extensions; manually adding a `SidebarItem` is usually unnecessary.
 
-Có thể cấu hình extension qua app.extensions trong app-config.yaml, ví dụ thay đổi path của page:
+You can configure extensions via `app.extensions` in `app-config.yaml`, such as overriding a page path:
 
 ```yaml
 app:
@@ -276,40 +276,40 @@ app:
           path: /engineering/radar
 ```
 
-ID extension và key cấu hình phụ thuộc plugin thực tế. Đọc tài liệu extension của plugin trước khi cấu hình. Nếu muốn đổi thứ tự, nhóm hoặc thêm mục navigation, hãy tùy biến extension app/nav theo New Frontend System thay vì sửa một Sidebar component theo hướng legacy.
+Extension IDs and config keys depend on the actual plugin. Read the plugin's extension docs before configuring. To reorder, group, or add navigation items, customize `app/nav` extensions following the New Frontend System rather than editing a legacy `Sidebar` component.
 
-### 5.4. Route references và liên kết giữa plugin
+### 5.4. Route References and Linking Between Plugins
 
-Plugin không nên phụ thuộc cứng vào URL nội bộ của plugin khác. New Frontend System dùng route reference để tạo liên kết giữa các plugin mà không cần biết path cụ thể của nhau.
+Plugins should not hard-code internal URLs of other plugins. The New Frontend System uses route references to link across plugins without knowing concrete paths.
 
-- routes là các route mà plugin cung cấp cho plugin khác liên kết tới.
-- externalRoutes là các route mà plugin muốn liên kết tới, được app binding với route đích.
-- App integrator có thể cấu hình path cụ thể cho route reference.
+- `routes` are routes a plugin exposes for other plugins to link to.
+- `externalRoutes` are routes a plugin wants to link to, bound by the app to target routes.
+- App integrators can configure specific paths for route references.
 
-Khi ghép nhiều plugin, kiểm tra các external route mà README yêu cầu bind. Nếu không bind, trang chính có thể mở được nhưng các liên kết nội bộ như “View in Catalog” hoặc “Open TechDocs” có thể không hoạt động.
+When wiring multiple plugins, check which external routes the README requires binding. Without bindings, the main page may open, yet internal links such as "View in Catalog" or "Open TechDocs" may fail to work.
 
-### 5.5. Extension trong trang entity
+### 5.5. Extensions on Entity Pages
 
-Một số plugin không cung cấp trang độc lập mà thêm card, tab hoặc content vào trang entity của Catalog. Ví dụ, plugin Kubernetes hiển thị thông tin cluster cho Component có annotation phù hợp; plugin API Docs hiển thị định nghĩa API; plugin TechDocs gắn tài liệu vào entity.
+Some plugins do not provide standalone pages; instead, they add cards, tabs, or content to Catalog entity pages. For example, the Kubernetes plugin displays cluster details for annotated Components; API Docs renders API definitions; TechDocs attaches documentation to entities.
 
-Trong New Frontend System, những phần này thường được cung cấp dưới dạng extension, có thể được phát hiện và cấu hình riêng. Vì vậy cần phân biệt:
+In the New Frontend System, these parts are typically delivered as extensions that can be discovered and configured individually. Distinguish among:
 
-- Plugin page độc lập.
-- Entity content hoặc entity card.
-- Search result item.
-- Homepage widget.
-- Sidebar/navigation extension.
-- API frontend hoặc hook dùng chung.
+- Standalone plugin pages.
+- Entity content or entity cards.
+- Search result items.
+- Homepage widgets.
+- Sidebar/navigation extensions.
+- Shared frontend APIs or hooks.
 
-Một package đã cài không có nghĩa mọi extension của nó đều được bật. Hãy xem danh sách extension và cách cấu hình trong tài liệu plugin.
+Installing a package does not mean all of its extensions are enabled. Review the extension list and configuration instructions in the plugin docs.
 
-## 6. Ghép giao diện với Legacy Frontend System
+## 6. Wiring UI with the Legacy Frontend System
 
-### 6.1. Khi nào dùng cách legacy?
+### 6.1. When Is the Legacy Approach Used?
 
-Các Backstage app cũ có thể vẫn dùng createApp, FlatRoutes, Route, EntityPage và Root.tsx. Trong mô hình này, cài frontend package chưa tự ghép route. Người phát triển phải import component và đưa vào cấu trúc app.
+Older Backstage apps may still use `createApp`, `FlatRoutes`, `Route`, `EntityPage`, and `Root.tsx`. In this model, installing a frontend package does not automatically wire routes. Developers must import components and place them into the app structure.
 
-Ví dụ thêm một page Tech Radar:
+Example adding a Tech Radar page:
 
 ```tsx
 import { FlatRoutes, Route } from '@backstage/core-app-api';
@@ -325,17 +325,17 @@ const routes = (
 );
 ```
 
-Đây là ví dụ cho plugin Tech Radar theo hướng dẫn Legacy Frontend System. Import và component cụ thể phải khớp phiên bản plugin đang dùng.
+This is a Tech Radar example following Legacy Frontend System instructions. Exact imports and components must match the plugin version in use.
 
-### 6.2. Thêm mục Sidebar
+### 6.2. Adding a Sidebar Item
 
-Trong app legacy, sidebar thường được định nghĩa ở packages/app/src/components/Root/Root.tsx. Sau khi thêm route, cần thêm mục điều hướng để người dùng tìm thấy page:
+In legacy apps, the sidebar is typically defined in `packages/app/src/components/Root/Root.tsx`. After adding a route, add a navigation item so users can find the page:
 
 ```tsx
 import RadarIcon from '@material-ui/icons/Assessment';
 import { SidebarItem } from '@backstage/core-components';
 
-// Bên trong Sidebar
+// Inside Sidebar
 <SidebarItem
   icon={RadarIcon}
   to="tech-radar"
@@ -343,11 +343,11 @@ import { SidebarItem } from '@backstage/core-components';
 />
 ```
 
-to trỏ tới route tương ứng trong app. Nếu thêm SidebarItem nhưng route chưa tồn tại, người dùng có thể bấm vào mục điều hướng nhưng không mở được page.
+`to` points to the corresponding route in the app. If you add a `SidebarItem` without creating the route, users can click the nav item but cannot open the page.
 
-### 6.3. Thêm plugin vào EntityPage
+### 6.3. Adding Plugins to `EntityPage`
 
-Với plugin cung cấp card hoặc tab cho Catalog entity, app legacy thường cần chỉnh packages/app/src/components/catalog/EntityPage.tsx:
+For plugins providing cards or tabs on Catalog entities, legacy apps typically edit `packages/app/src/components/catalog/EntityPage.tsx`:
 
 ```tsx
 import { EntityLayout } from '@backstage/plugin-catalog';
@@ -364,277 +364,277 @@ const entityPage = (
 );
 ```
 
-Tên component trong ví dụ là placeholder minh họa. Thay bằng content extension mà plugin thực tế export. Đảm bảo route chỉ được hiển thị cho entity phù hợp bằng predicate hoặc entity switch mà plugin yêu cầu.
+Component names in this example are placeholders. Substitute the actual content extensions exported by your plugin. Ensure routes only appear for relevant entities using predicates or entity switches required by the plugin.
 
-### 6.4. Không trộn hai cách ghép giao diện
+### 6.4. Do Not Mix the Two UI Wiring Approaches
 
-| Tác vụ | New Frontend System | Legacy Frontend System |
+| Task | New Frontend System | Legacy Frontend System |
 | --- | --- | --- |
-| Cài frontend package | Dependency trong packages/app | Dependency trong packages/app |
-| Đưa plugin vào app | Feature discovery hoặc features | Import component/extension vào app |
-| Route | Page extension và route reference | FlatRoutes và Route |
-| Sidebar | Navigation extension tự sinh, có thể override app/nav | SidebarItem trong Root.tsx |
-| Entity page | Entity extensions | Ghép content trong EntityPage.tsx |
-| Cấu hình UI | app.extensions và plugin config | Props, app config và code app |
+| Install frontend package | Dependency in `packages/app` | Dependency in `packages/app` |
+| Add plugin to app | Feature discovery or `features` | Import component/extension into app |
+| Routes | Page extensions and route references | `FlatRoutes` and `Route` |
+| Sidebar | Auto-generated navigation extension, overridable via `app/nav` | `SidebarItem` in `Root.tsx` |
+| Entity page | Entity extensions | Wire content in `EntityPage.tsx` |
+| UI configuration | `app.extensions` and plugin config | Props, app config, and app code |
 
-Xác định frontend system trước khi làm theo tutorial. Một số trang hướng dẫn cũ vẫn có thể tìm thấy trên mạng; nếu dùng nhầm ví dụ, app có thể lỗi import hoặc cấu hình trùng.
+Confirm your frontend system before following any tutorial. Outdated guides still appear online; using the wrong example can cause import errors or duplicate configurations.
 
-## 7. Ghép đầy đủ frontend và backend
+## 7. Full Frontend and Backend Wiring
 
-### 7.1. Ma trận yêu cầu theo loại plugin
+### 7.1. Requirements Matrix by Plugin Type
 
-| Loại plugin | Cài package | Đăng ký backend | Ghép giao diện |
+| Plugin type | Install package | Register backend | Wire frontend |
 | --- | --- | --- | --- |
-| Frontend-only | packages/app | Không | Page/extension theo frontend system |
-| Backend-only | packages/backend | Có | Không có UI; consumer khác gọi API |
-| Full-stack | App và backend package tương ứng | Có | Page/card/extension |
-| Backend module | packages/backend | Có, cùng plugin đích | Thường không có UI riêng |
-| Frontend library | Dependency của app/plugin khác | Không | Component/hook được plugin khác sử dụng |
-| Common library | Dependency của package cần dùng | Không tự đăng ký | Không tự tạo UI |
+| Frontend-only | `packages/app` | No | Page/extension per frontend system |
+| Backend-only | `packages/backend` | Yes | No UI; other consumers call the API |
+| Full-stack | Corresponding app and backend packages | Yes | Page/card/extension |
+| Backend module | `packages/backend` | Yes, alongside target plugin | Typically no dedicated UI |
+| Frontend library | Dependency of app/other plugins | No | Components/hooks used by other plugins |
+| Common library | Dependency of consuming packages | Not registered directly | Does not create UI directly |
 
-Không phải mọi plugin đều cần đủ ba bước. Với plugin frontend-only, chỉ cần cài và ghép giao diện. Với backend-only, cần cài và đăng ký backend. Với full-stack, cần hoàn thành cả hai phía và xác minh contract API.
+Not every plugin requires all three steps. Frontend-only plugins only need installation and UI wiring. Backend-only plugins need installation and backend registration. Full-stack plugins require both sides plus API contract verification.
 
-### 7.2. Ví dụ tích hợp Kubernetes
+### 7.2. Kubernetes Integration Example
 
-Kubernetes là ví dụ về plugin cần cả frontend lẫn backend:
+Kubernetes is an example of a plugin requiring both frontend and backend:
 
-1. Cài frontend package vào app.
-2. Cài backend package vào backend.
-3. Đăng ký Kubernetes backend trong New Backend System.
-4. Cấu hình cluster supplier, credential và API access theo tài liệu Kubernetes plugin.
-5. Bật Kubernetes entity content trong app theo frontend system đang sử dụng.
-6. Thêm annotation Kubernetes ID vào entity Catalog tương ứng.
-7. Mở trang Component để xác minh dữ liệu cluster hiển thị.
+1. Install the frontend package into the app.
+2. Install the backend package into the backend.
+3. Register the Kubernetes backend in the New Backend System.
+4. Configure cluster suppliers, credentials, and API access per the Kubernetes plugin docs.
+5. Enable Kubernetes entity content in the app per your frontend system.
+6. Add Kubernetes ID annotations to the corresponding Catalog entities.
+7. Open a Component page to verify cluster data renders.
 
-Cài riêng frontend package có thể làm UI được biên dịch nhưng API backend không sẵn sàng. Cài riêng backend package có thể làm API hoạt động nhưng người dùng không có entity content để xem dữ liệu.
+Installing only the frontend package allows the UI to compile, but backend APIs remain unavailable. Installing only the backend package makes APIs work, but users have no entity content to view the data.
 
-### 7.3. Cấu hình plugin và kết nối hệ thống ngoài
+### 7.3. Configuring Plugins and External Connections
 
-Plugin có thể yêu cầu thêm các cấu hình:
+Plugins may require additional settings:
 
-- Base URL hoặc endpoint của hệ thống ngoài.
-- Integration token hoặc OAuth provider.
-- Danh sách cluster/project/tenant được phép truy cập.
-- Entity annotation hoặc label để liên kết dữ liệu.
-- Permission policy và role mapping.
-- Timeout, retry, pagination hoặc cache.
-- Database hoặc storage riêng.
+- Base URL or endpoint of the external system.
+- Integration tokens or OAuth providers.
+- Lists of permitted clusters/projects/tenants.
+- Entity annotations or labels to link data.
+- Permission policies and role mappings.
+- Timeouts, retries, pagination, or caching.
+- Dedicated databases or storage.
 
-Các cấu hình này không tự được suy ra từ việc cài package. Hãy dùng schema và ví dụ của đúng plugin release, đặt secret trong secret manager/environment và giới hạn quyền của backend identity.
+These configurations cannot be inferred automatically from installing a package. Follow schemas and examples for your exact plugin release, store secrets in a secret manager/environment, and limit permissions on the backend identity.
 
-### 7.4. Xác minh contract frontend-backend
+### 7.4. Verifying the Frontend–Backend Contract
 
-Khi frontend gọi backend, kiểm tra:
+When the frontend calls the backend, check:
 
-- API base path và route prefix.
-- Auth token được gửi đúng cách.
-- Backend có xác thực user hoặc service identity phù hợp.
-- Response shape khớp phiên bản frontend.
-- CORS/proxy và URL môi trường đúng.
-- Permission policy cho phép thao tác.
-- Error được hiển thị rõ thay vì biến thành trang trống.
+- API base path and route prefix.
+- Auth tokens are sent properly.
+- Backend authenticates the user or service identity appropriately.
+- Response shape matches the frontend version.
+- CORS/proxy and environment URLs are correct.
+- Permission policies allow the operation.
+- Errors display clearly instead of rendering a blank page.
 
-Không coi việc page render thành công là bằng chứng plugin đã tích hợp đầy đủ. Hãy thử một luồng nghiệp vụ thực tế, ví dụ mở entity, xem dữ liệu, thao tác hoặc tải tài nguyên.
+Do not treat a page rendering cleanly as proof that a plugin is fully integrated. Walk through a realistic business flow, such as opening an entity, inspecting data, performing an action, or loading resources.
 
-## 8. Đánh giá plugin bên thứ ba trước khi đưa vào portal
+## 8. Vetting Third-Party Plugins Before Adding to the Portal
 
-### 8.1. Kiểm tra nguồn và mức độ bảo trì
+### 8.1. Checking Provenance and Maintenance
 
-Trước khi cài plugin, kiểm tra:
+Before installing a plugin, check:
 
-- Plugin có nằm trong Backstage Plugin Directory hoặc Community Plugins Repository không.
-- Repository có release gần đây, issue/PR được phản hồi và maintainer rõ ràng không.
-- Package hỗ trợ Backstage version và frontend/backend system của app không.
-- Có README, config schema, migration notes và hướng dẫn production không.
-- Có test, type definitions và build pipeline không.
-- License có phù hợp chính sách tổ chức không.
-- Dependency tree có package lỗi thời hoặc có lỗ hổng không.
+- Is the plugin in the Backstage Plugin Directory or Community Plugins repository?
+- Does the repository have recent releases, responsive issue/PR handling, and clear maintainers?
+- Does the package support your app's Backstage version and frontend/backend systems?
+- Are there README docs, config schemas, migration notes, and production guidance?
+- Are there tests, type definitions, and a build pipeline?
+- Does the license comply with organizational policy?
+- Does the dependency tree contain outdated or vulnerable packages?
 
-Plugin cộng đồng vẫn cần được đánh giá như dependency bên thứ ba. Việc xuất hiện trong directory không thay thế security review hoặc kiểm thử tương thích.
+Community plugins still require evaluation as third-party dependencies. Listing in a directory does not replace security reviews or compatibility testing.
 
-### 8.2. Kiểm tra package và compatibility
+### 8.2. Checking Packages and Compatibility
 
-Xem package.json của plugin:
+Inspect the plugin's `package.json`:
 
-- peerDependencies cho biết phiên bản Backstage/core mà plugin kỳ vọng.
-- dependencies cho biết package runtime cần cài.
-- exports cho biết entry point được hỗ trợ, ví dụ /alpha.
-- backstage.role hoặc metadata liên quan có thể giúp nhận diện loại package.
-- Các package frontend/backend đi kèm có version và release đồng bộ không.
+- `peerDependencies` indicate expected Backstage/core versions.
+- `dependencies` list runtime packages that will be installed.
+- `exports` show supported entry points, such as `/alpha`.
+- `backstage.role` or related metadata can help identify the package type.
+- Accompanying frontend/backend packages share synchronized versions and releases.
 
-Không tự ép cài một phiên bản core package khác chỉ để giải quyết peer dependency warning. Kiểm tra release notes và version matrix trước khi override. Các export có /alpha là API thử nghiệm; cần chấp nhận khả năng thay đổi và theo dõi migration.
+Never force-install a different core package version just to silence a peer dependency warning. Check release notes and version matrices before overriding. `/alpha` exports are experimental APIs; be prepared for changes and track migrations.
 
-### 8.3. Bảo mật và quyền hạn
+### 8.3. Security and Privileges
 
-Plugin có thể chạy code trong browser hoặc backend process. Trước khi cấp quyền, đánh giá:
+Plugins can execute code inside the browser or the backend process. Before granting access, evaluate:
 
-- Backend plugin cần đọc/ghi hệ thống nào.
-- Credential có phạm vi rộng hơn nhu cầu không.
-- Frontend plugin có gửi dữ liệu nhạy cảm tới endpoint bên ngoài không.
-- API có kiểm tra authentication và authorization không.
-- Plugin có ghi log token hoặc payload nhạy cảm không.
-- Có endpoint cho phép thao tác phá hủy hoặc thay đổi production không.
-- Cấu hình có cho phép người dùng không tin cậy điều khiển URL hoặc query không.
+- Which systems does the backend plugin need to read/write?
+- Are credentials scoped more broadly than needed?
+- Does the frontend plugin send sensitive data to external endpoints?
+- Do APIs enforce authentication and authorization?
+- Does the plugin log tokens or sensitive payloads?
+- Are there endpoints enabling destructive or production-modifying operations?
+- Does configuration allow untrusted users to control URLs or queries?
 
-Không đưa secret vào frontend config công khai. Credential dùng để truy cập hệ thống ngoài phải nằm ở backend hoặc secret manager, trừ trường hợp tài liệu plugin xác định rõ đó là public client configuration.
+Never place secrets in public frontend config. Credentials for external systems must stay in the backend or secret manager unless plugin documentation explicitly specifies public client configuration.
 
-### 8.4. Kiểm soát version và dependency drift
+### 8.4. Controlling Versions and Dependency Drift
 
-Dùng package manager và lockfile của repository để quản lý version. Khi nâng cấp:
+Use your repository's package manager and lockfile to control versions. When upgrading:
 
-1. Đọc release notes của plugin và Backstage.
-2. Kiểm tra breaking changes và migration.
-3. Cập nhật các package cùng họ nếu plugin yêu cầu version đồng bộ.
-4. Chạy typecheck, lint và test phù hợp.
-5. Build frontend/backend.
-6. Smoke test route, API và entity extension.
-7. Deploy theo canary/staging trước production nếu hệ thống có quy trình đó.
+1. Read release notes for the plugin and Backstage.
+2. Check breaking changes and migrations.
+3. Update sibling packages together if the plugin requires synchronized versions.
+4. Run appropriate type checks, lints, and tests.
+5. Build frontend and backend.
+6. Smoke test routes, APIs, and entity extensions.
+7. Deploy through canary/staging before production if your process supports it.
 
-Tránh trộn plugin được phát hành cho các Backstage release cách xa nhau mà chưa xác minh tương thích. Plugin cũ có thể còn import API đã deprecated hoặc phụ thuộc frontend system legacy.
+Avoid mixing plugins released for widely divergent Backstage releases without verifying compatibility. Older plugins may import deprecated APIs or depend on the legacy frontend system.
 
-## 9. Quy trình tích hợp plugin có thể lặp lại
+## 9. Repeatable Plugin Integration Workflow
 
-### 9.1. Checklist trước khi bắt đầu
+### 9.1. Pre-Start Checklist
 
-| Hạng mục | Cần xác định |
+| Item | What to determine |
 | --- | --- |
-| Mục tiêu | Người dùng cần chức năng nào? |
-| Plugin package | Frontend, backend, full-stack hay module? |
-| Compatibility | Backstage version và system nào được hỗ trợ? |
-| Dependencies | Cần cài package nào, ở workspace nào? |
-| Registration | Backend plugin/module nào phải được add? |
-| UI integration | Page, sidebar, entity card, tab hay search result? |
-| Configuration | Những key nào bắt buộc? |
-| Security | Credential, permission, endpoint và data scope? |
-| Verification | API, route, UI và dữ liệu cần test ra sao? |
-| Operations | Log, metrics, timeout, retry và upgrade owner? |
+| Goal | Which capability do users need? |
+| Plugin packages | Frontend, backend, full-stack, or module? |
+| Compatibility | Which Backstage versions and systems are supported? |
+| Dependencies | Which packages need to be installed, and in which workspaces? |
+| Registration | Which backend plugins/modules must be added? |
+| UI integration | Page, sidebar, entity card, tab, or search result? |
+| Configuration | Which keys are mandatory? |
+| Security | Credentials, permissions, endpoints, and data scope? |
+| Verification | How will APIs, routes, UI, and data be tested? |
+| Operations | Logs, metrics, timeouts, retries, and upgrade owner? |
 
-### 9.2. Thứ tự triển khai
+### 9.2. Implementation Sequence
 
 ```mermaid
 flowchart TD
-    A["Chọn plugin và đọc docs"] --> B["Kiểm tra compatibility / security"]
-    B --> C["Cài package đúng workspace"]
-    C --> D{"Có backend package?"}
-    D -->|"Có"| E["Đăng ký plugin/module"]
-    D -->|"Không"| F["Bỏ qua backend registration"]
-    E --> G["Cấu hình credential và service"]
-    F --> H["Ghép frontend nếu có UI"]
+    A["Select plugin and read docs"] --> B["Check compatibility / security"]
+    B --> C["Install packages in right workspace"]
+    C --> D{"Has backend package?"}
+    D -->|"Yes"| E["Register plugin/module"]
+    D -->|"No"| F["Skip backend registration"]
+    E --> G["Configure credentials and service"]
+    F --> H["Wire frontend if UI exists"]
     G --> H
-    H --> I["Build và test API / route / entity"]
-    I --> J{"Kiểm tra đạt?"}
-    J -->|"Chưa"| K["Sửa config hoặc version"]
+    H --> I["Build and test API / route / entity"]
+    I --> J{"Checks pass?"}
+    J -->|"Not yet"| K["Fix config or version"]
     K --> I
-    J -->|"Đạt"| L["Deploy và theo dõi"]
+    J -->|"Pass"| L["Deploy and monitor"]
 ```
 
-### 9.3. Smoke test sau khi tích hợp
+### 9.3. Post-Integration Smoke Tests
 
-Một bộ smoke test tối thiểu:
+A minimal smoke test suite:
 
-- Backend khởi động thành công, không có lỗi module resolution.
-- Log xác nhận backend plugin/module đã được khởi tạo.
-- API endpoint phản hồi đúng và có auth.
-- Frontend build thành công, không lỗi import/export.
-- Route hiển thị hoặc extension xuất hiện trên đúng trang.
-- Sidebar hoặc link điều hướng tới đúng path.
-- Entity annotation/metadata được đọc đúng nếu plugin phụ thuộc Catalog.
-- Người dùng có quyền xem và thực hiện thao tác theo role.
-- Lỗi hệ thống ngoài được hiển thị có kiểm soát.
-- Không có credential hoặc dữ liệu nhạy cảm trong browser bundle/log.
+- Backend starts cleanly with no module resolution errors.
+- Logs confirm the backend plugin/module initialized.
+- API endpoints respond properly with auth enforced.
+- Frontend builds cleanly with no import/export errors.
+- Routes render or extensions appear on the intended pages.
+- Sidebars or nav links route to the correct paths.
+- Entity annotations/metadata are read correctly if the plugin depends on the Catalog.
+- Authorized users can view and execute actions per their roles.
+- External system errors are displayed gracefully.
+- No credentials or sensitive data appear in browser bundles or logs.
 
 ## 10. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution direction |
 | --- | --- | --- |
-| Package cài thành công nhưng page không xuất hiện | Feature discovery chưa bật, package bị exclude hoặc app dùng legacy system | Kiểm tra app.packages, import feature hoặc cấu hình route legacy |
-| Backend API trả 404 | Package chưa được đăng ký hoặc route prefix sai | Kiểm tra backend.add, plugin ID và API path |
-| Page mở nhưng không có dữ liệu | Backend chưa cài, API lỗi hoặc entity chưa có annotation | Kiểm tra backend plugin, network và Catalog metadata |
-| Module not found khi build | Package cài sai workspace hoặc export path không tồn tại | Kiểm tra dependency và entry point đúng version |
-| peer dependency warning | Plugin/core version không tương thích | Kiểm tra peerDependencies và release notes |
-| Sidebar không có mục plugin | Plugin không cung cấp page extension hoặc đang dùng legacy app | Kiểm tra extension hoặc thêm SidebarItem ở app legacy |
-| Link giữa hai plugin không hoạt động | External route chưa được bind hoặc route path hard-code | Kiểm tra route references và app route config |
-| Entity card không hiển thị | Chưa cài entity extension hoặc filter không khớp entity | Kiểm tra extension ID, predicate và annotation |
-| API trả 401 | Token thiếu, hết hạn hoặc auth provider chưa cấu hình | Kiểm tra identity và token flow |
-| API trả 403 | User/service identity thiếu permission | Kiểm tra permission policy và quyền nguồn |
-| Backend crash lúc startup | Plugin/module version lệch hoặc config schema sai | Đọc log init, kiểm tra dependency và config schema |
-| Frontend lỗi runtime | Component/export không tương thích hoặc extension dependency thiếu | Kiểm tra package release, browser console và feature registration |
-| Plugin chạy local nhưng lỗi production | Environment variables, network, CORS hoặc secret khác nhau | So sánh cấu hình runtime và endpoint thực tế |
-| Nâng cấp plugin làm app mất route | Breaking change, route ref hoặc extension ID thay đổi | Đọc migration guide và cập nhật app bindings |
+| Package installs cleanly but page does not appear | Feature discovery disabled, package excluded, or app uses legacy system | Check `app.packages`, feature imports, or legacy route config |
+| Backend API returns 404 | Package not registered or wrong route prefix | Check `backend.add`, plugin ID, and API path |
+| Page opens but shows no data | Backend not installed, API error, or entity missing annotations | Check backend plugin, network, and Catalog metadata |
+| Module not found during build | Package installed in wrong workspace or export path missing | Check dependencies and version-appropriate entry points |
+| Peer dependency warning | Plugin/core versions incompatible | Check `peerDependencies` and release notes |
+| Sidebar lacks plugin entry | Plugin has no page extension or app is legacy | Check extensions or add `SidebarItem` in legacy apps |
+| Link between two plugins fails | External route unbound or route path hard-coded | Check route references and app route config |
+| Entity card does not render | Entity extension missing or filter doesn't match entity | Check extension ID, predicate, and annotations |
+| API returns 401 | Token missing, expired, or auth provider unconfigured | Check identity and token flow |
+| API returns 403 | User/service identity lacks permission | Check permission policy and upstream permissions |
+| Backend crashes at startup | Plugin/module version mismatch or invalid config schema | Read init logs; check dependencies and config schema |
+| Frontend runtime error | Incompatible component/export or missing extension dependency | Check package release, browser console, and feature registration |
+| Plugin works locally but fails in production | Differing environment variables, network, CORS, or secrets | Compare effective runtime config and real endpoints |
+| Plugin upgrade breaks app route | Breaking change, route ref, or extension ID changed | Read migration guide and update app bindings |
 
-## 11. Bài thực hành: tích hợp một plugin full-stack vào Developer Portal
+## 11. Lab Exercise: Integrating a Full-Stack Plugin into the Developer Portal
 
-### Bối cảnh
+### Scenario
 
-Nhóm Platform Engineering muốn đưa thông tin Kubernetes vào trang Component để lập trình viên xem workload và trạng thái cluster. App hiện dùng New Backend System và New Frontend System. Catalog đã có entity service nhưng chưa có Kubernetes integration.
+The Platform Engineering team wants to surface Kubernetes information on Component pages so developers can view workloads and cluster status. The app currently uses the New Backend System and New Frontend System. The Catalog already contains service entities but has no Kubernetes integration yet.
 
-### Các bước thực hiện
+### Steps
 
-1. Đọc tài liệu Kubernetes plugin và xác định frontend package, backend package, cấu hình cluster và annotation cần dùng.
-2. Kiểm tra phiên bản Backstage, peer dependencies và các release note của plugin.
-3. Cài frontend package vào packages/app.
-4. Cài backend package vào packages/backend.
-5. Thêm backend plugin vào packages/backend/src/index.ts bằng backend.add(import(...)).
-6. Cấu hình cluster supplier, API endpoint, credential và quyền truy cập theo tài liệu plugin.
-7. Bật frontend feature/extension theo New Frontend System.
-8. Cập nhật một entity thử nghiệm trong Catalog với annotation Kubernetes ID phù hợp.
-9. Khởi động backend và frontend, kiểm tra log startup.
-10. Kiểm tra API backend và xác nhận request có authentication.
-11. Mở trang Component, xác nhận Kubernetes content hiển thị và dữ liệu đúng cluster.
-12. Thử với user không có quyền để xác minh authorization.
-13. Thử khi cluster không truy cập được để kiểm tra error state.
-14. Ghi lại package versions, config keys, quyền cần cấp và quy trình upgrade.
+1. Read the Kubernetes plugin documentation and identify the frontend package, backend package, cluster config, and required annotations.
+2. Check the Backstage version, peer dependencies, and plugin release notes.
+3. Install the frontend package in `packages/app`.
+4. Install the backend package in `packages/backend`.
+5. Add the backend plugin in `packages/backend/src/index.ts` via `backend.add(import(...))`.
+6. Configure the cluster supplier, API endpoints, credentials, and access permissions per the plugin docs.
+7. Enable the frontend feature/extension per the New Frontend System.
+8. Update a test entity in the Catalog with appropriate Kubernetes ID annotations.
+9. Start the backend and frontend; inspect startup logs.
+10. Test backend APIs and verify requests carry authentication.
+11. Open the Component page, confirm Kubernetes content renders, and verify data comes from the right cluster.
+12. Test with an unauthorized user to verify authorization.
+13. Test when the cluster is unreachable to inspect the error state.
+14. Document package versions, config keys, required permissions, and upgrade procedures.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Xác định đúng frontend và backend package.
-- Dependency được cài vào đúng workspace.
-- Backend plugin được đăng ký và khởi tạo thành công.
-- Frontend extension được phát hiện và ghép đúng trang.
-- Catalog entity được liên kết tới cluster qua metadata hợp lệ.
-- API hoạt động với authentication và authorization đúng.
-- User không có quyền không xem được dữ liệu ngoài phạm vi.
-- Có smoke test cho startup, API, UI và lỗi external system.
-- Có tài liệu cấu hình và quy trình nâng cấp plugin.
+- Correctly identified frontend and backend packages.
+- Dependencies installed into the right workspaces.
+- Backend plugin registered and initialized cleanly.
+- Frontend extension discovered and wired onto the proper page.
+- Catalog entity linked to the cluster via valid metadata.
+- APIs work with proper authentication and authorization.
+- Unauthorized users cannot view out-of-scope data.
+- Smoke tests cover startup, APIs, UI, and external system failures.
+- Configuration docs and plugin upgrade procedures exist.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao cài package không đồng nghĩa plugin đã hoạt động?
-2. Frontend package thường được cài vào workspace nào?
-3. Backend package thường được cài vào workspace nào?
-4. backend.add(import(...)) thực hiện vai trò gì?
-5. Backend module khác backend plugin ở điểm nào?
-6. Feature discovery hoạt động như thế nào trong New Frontend System?
-7. Khi nào cần import plugin thủ công vào features?
-8. Vì sao Legacy Frontend System cần ghép route và sidebar bằng code?
-9. Route reference giúp giảm phụ thuộc giữa các plugin ra sao?
-10. Vì sao một page có thể mở được nhưng vẫn không hiển thị dữ liệu?
-11. Cần kiểm tra gì trước khi đưa plugin community vào production?
-12. Vì sao không được đặt secret trong frontend configuration?
+1. Why does installing a package not mean the plugin is working?
+2. Which workspace is a frontend package typically installed into?
+3. Which workspace is a backend package typically installed into?
+4. What role does `backend.add(import(...))` perform?
+5. How does a backend module differ from a backend plugin?
+6. How does feature discovery work in the New Frontend System?
+7. When do you need to manually import a plugin into `features`?
+8. Why does the Legacy Frontend System require wiring routes and sidebars in code?
+9. How do route references reduce coupling between plugins?
+10. Why might a page open cleanly yet display no data?
+11. What must be checked before promoting a community plugin to production?
+12. Why must secrets never be placed in frontend configuration?
 
-## 12. Nguyên tắc tích hợp plugin
+## 12. Plugin Integration Principles
 
-- Đọc tài liệu và xác định đúng loại package trước khi cài.
-- Cài frontend package vào app workspace và backend package vào backend workspace.
-- Phân biệt dependency installation với runtime registration.
-- Đăng ký backend plugin/module bằng cơ chế phù hợp với backend system đang dùng.
-- Dùng feature discovery của New Frontend System khi phù hợp.
-- Ghép route, sidebar và entity content theo đúng frontend system; không trộn ví dụ legacy với new system.
-- Kiểm tra route references và extension bindings khi plugin liên kết với plugin khác.
-- Cấu hình endpoint, credential, permission và entity metadata theo tài liệu plugin.
-- Đánh giá nguồn gốc, maintenance, compatibility, dependency và security trước khi dùng plugin cộng đồng.
-- Kiểm thử backend, frontend và luồng dữ liệu thật sau khi cài.
-- Pin version, đọc migration notes và kiểm thử trước khi nâng cấp production.
-- Theo dõi log, API errors, frontend runtime và tình trạng hệ thống ngoài sau triển khai.
+- Read documentation and identify exact package types before installing.
+- Install frontend packages in the app workspace and backend packages in the backend workspace.
+- Distinguish dependency installation from runtime registration.
+- Register backend plugins/modules using the mechanism matching your backend system.
+- Use New Frontend System feature discovery when appropriate.
+- Wire routes, sidebars, and entity content according to the proper frontend system; never mix legacy and new system examples.
+- Check route references and extension bindings when plugins link to other plugins.
+- Configure endpoints, credentials, permissions, and entity metadata per plugin docs.
+- Vet provenance, maintenance, compatibility, dependencies, and security before adopting community plugins.
+- Test backend, frontend, and real data flows after installation.
+- Pin versions, read migration notes, and test before upgrading production.
+- Monitor logs, API errors, frontend runtime, and external system health post-deployment.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Architecture Overview](https://backstage.io/docs/overview/architecture-overview/): quan hệ giữa core, app, frontend, backend và plugin.
-- [Backstage — Installing Plugins](https://backstage.io/docs/frontend-system/building-apps/installing-plugins/): cài frontend package, feature discovery, include/exclude và manual installation.
-- [Backstage — Configuring App with Plugins](https://backstage.io/docs/getting-started/configure-app-with-plugins/): quy trình cài plugin frontend trong New Frontend System.
-- [Backstage — Configuring App with Plugins (Old Frontend System)](https://backstage.io/docs/next/getting-started/configure-app-with-plugins--old/): route và sidebar trong app legacy.
-- [Backstage — Backend System: Building Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/index/): tạo backend plugin và module.
-- [Backstage — New Backend System](https://backstage.io/docs/plugins/new-backend-system/): đăng ký backend features và trạng thái migration.
-- [Backstage — Frontend Plugins](https://backstage.io/docs/frontend-system/architecture/plugins/): plugin, extension, route và external route.
-- [Backstage — Frontend Routes](https://backstage.io/docs/next/frontend-system/architecture/routes/): route reference và điều hướng giữa plugin.
-- [Backstage — Migrating Apps](https://backstage.io/docs/frontend-system/building-apps/migrating/): chuyển từ Legacy Frontend System sang New Frontend System.
+- [Backstage — Architecture Overview](https://backstage.io/docs/overview/architecture-overview/): relationships among core, app, frontend, backend, and plugins.
+- [Backstage — Installing Plugins](https://backstage.io/docs/frontend-system/building-apps/installing-plugins/): installing frontend packages, feature discovery, include/exclude, and manual installation.
+- [Backstage — Configuring App with Plugins](https://backstage.io/docs/getting-started/configure-app-with-plugins/): workflow for installing frontend plugins in the New Frontend System.
+- [Backstage — Configuring App with Plugins (Old Frontend System)](https://backstage.io/docs/next/getting-started/configure-app-with-plugins--old/): routes and sidebar in legacy apps.
+- [Backstage — Backend System: Building Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/index/): creating backend plugins and modules.
+- [Backstage — New Backend System](https://backstage.io/docs/plugins/new-backend-system/): registering backend features and migration status.
+- [Backstage — Frontend Plugins](https://backstage.io/docs/frontend-system/architecture/plugins/): plugins, extensions, routes, and external routes.
+- [Backstage — Frontend Routes](https://backstage.io/docs/next/frontend-system/architecture/routes/): route references and cross-plugin navigation.
+- [Backstage — Migrating Apps](https://backstage.io/docs/frontend-system/building-apps/migrating/): migrating from the Legacy Frontend System to the New Frontend System.

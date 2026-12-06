@@ -1,77 +1,77 @@
-# Phân biệt scale thủ công với autoscaling và tự phục hồi đa máy
+# Distinguishing Manual Scaling from Autoscaling and Multi-Host Self-Healing
 
-Khi một ứng dụng Docker Compose bị quá tải, người vận hành có thể chạy `docker compose up -d --scale api=3` để tăng từ một lên ba container của service `api`. Đây là **scale thủ công**: người hoặc một hệ thống bên ngoài đưa ra số lượng replica cần chạy. Nó **không đồng nghĩa autoscaling**, tức cơ chế tự theo dõi tải rồi thay đổi số replica theo một chính sách; và càng **không đồng nghĩa tự phục hồi đa máy**, tức hệ điều phối có thể phát hiện một máy bị lỗi rồi bố trí workload lên những máy còn đủ năng lực.
+When a Docker Compose application becomes overloaded, an operator can run `docker compose up -d --scale api=3` to scale from one to three containers of the `api` service. That is **manual scaling**: a human or external system specifies the desired replica count. It **does not mean autoscaling**—a mechanism that monitors load and adjusts replica counts according to a policy—and it **certainly does not mean multi-host self-healing**, where an orchestrator detects a failed machine and reschedules workloads onto healthy nodes with sufficient capacity.
 
-Một nhầm lẫn phổ biến khác là: “Tôi đặt `restart: always` và `healthcheck` nên Compose sẽ tự tăng replica, thay container unhealthy và chuyển container sang máy khác khi host chết”. Ba kết luận này đều không đúng với mô hình **`docker compose up` trên một Docker Engine độc lập**. Restart policy thường chỉ hỗ trợ khởi động lại container trên **daemon hiện tại** khi tiến trình thoát theo điều kiện chính sách; healthcheck cung cấp **tín hiệu trạng thái**, không tự biến Compose thành bộ điều phối cluster.
+Another common misconception is: "I set `restart: always` and `healthcheck`, so Compose will automatically add replicas, replace unhealthy containers, and move containers to another machine if the host dies." All three assumptions are false for the **`docker compose up` model on a standalone Docker Engine**. A restart policy generally only restarts a container on **the current daemon** when its process exits under policy rules; healthchecks provide **status signals**, not cluster orchestration.
 
-Bài thuộc chương **Quy mô và tài nguyên** của module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu là dùng Compose khai báo và vận hành ứng dụng nhiều container có service, network, volume, biến môi trường và healthcheck, đồng thời biết giới hạn thực tế của phép scale trong stack phát triển/kiểm thử tích hợp có thể tái tạo. Sau bài này, bạn sẽ phân biệt được **số replica mong muốn**, **restart cùng host**, **autoscaling theo metrics**, **tự phục hồi theo trạng thái mong muốn** và **di chuyển workload giữa các máy**, rồi chọn công cụ phù hợp thay vì gán cho Compose những chức năng nó không có.
+This lesson belongs to the **Scaling and Resources** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The goal is using Compose to declare and operate multi-container apps with services, networks, volumes, environment variables, and healthchecks while knowing the practical limits of scaling in reproducible dev/integration-testing stacks. After this lesson, you will be able to distinguish **desired replica count**, **same-host restarts**, **metric-driven autoscaling**, **desired-state self-healing**, and **cross-machine workload rescheduling**, and pick the right tool instead of attributing capabilities to Compose that it does not possess.
 
-> **Phạm vi:** Những lệnh trong bài dùng Docker Compose V2, Docker Engine Linux containers và project lab riêng. Các chính sách restart, giới hạn tài nguyên và cách Docker Engine báo trạng thái có thể khác theo phiên bản/nền tảng. Đây là bài hướng dẫn; chưa có thao tác Docker runtime nào được thực hiện trong quá trình soạn STEP 4.
+> **Scope:** Commands in this lesson target Docker Compose V2, Docker Engine Linux containers, and an isolated lab project. Restart policies, resource limits, and how Docker Engine reports status may vary by version/platform. This is an instructional guide; no Docker runtime actions were executed while authoring STEP 4.
 
-## 1. Năm khái niệm cần tách riêng
+## 1. Five concepts to keep separate
 
 ```text
-              Nhu cầu tăng/giảm tải
-                       │
-       ┌───────────────┴───────────────────┐
-       ▼                                   ▼
- Người vận hành chọn N             Controller đo metrics
-       │                                   │
-       ▼                                   ▼
- docker compose --scale=N          Autoscaling quyết định N
-       │                                   │
-       ▼                                   ▼
- N container trên daemon             N workload theo chính sách
- Compose đang kết nối                của một orchestrator
+             Load rises / drops
+                     │
+       ┌─────────────┴─────────────────┐
+       ▼                               ▼
+ Operator picks N              Controller reads metrics
+       │                               │
+       ▼                               ▼
+ docker compose --scale=N      Autoscaling decides N
+       │                               │
+       ▼                               ▼
+ N containers on connected     N workloads per orchestrator
+ Compose daemon                policy
 
-       Khi một tiến trình lỗi          Khi một NODE bị mất
+       When a process crashes          When a NODE is lost
                  │                             │
                  ▼                             ▼
-        restart policy Docker           Cluster scheduler và
-        trên cùng daemon/host            reconciliation đa node
+        Docker restart policy           Cluster scheduler and
+        on the same daemon/host         multi-node reconciliation
 ```
 
-| Khái niệm | Tín hiệu đầu vào | Hành động | Compose standalone có tự làm không? |
+| Concept | Input signal | Action | Does standalone Compose do it? |
 | --- | --- | --- | --- |
-| **Scale thủ công** | Người/CI chọn `N` | Tăng/giảm số container của một service | **Có**, bằng `docker compose up --scale service=N`. |
-| **Giới hạn tài nguyên** | `cpus`, `mem_limit`, `pids_limit` | Giới hạn tài nguyên mỗi container | Có, trong phạm vi engine/nền tảng hỗ trợ; **không** đổi `N`. |
-| **Restart khi tiến trình thoát** | Container exit và `restart` policy | Khởi động lại container cùng daemon | Docker Engine hỗ trợ theo policy, không phải chức năng đa máy. |
-| **Autoscaling** | CPU, memory, queue length, latency, RPS… | Controller tự tính số replica cần chạy | **Không có vòng điều khiển autoscale tích hợp** trong `docker compose up`. |
-| **Tự phục hồi đa máy** | Task/node mất, sai trạng thái mong muốn | Scheduler tạo task/workload thay thế ở node còn sống | **Không** với một Docker Engine độc lập và Compose local. |
+| **Manual scaling** | Human/CI chooses `N` | Increases/decreases container count of a service | **Yes**, via `docker compose up --scale service=N`. |
+| **Resource limits** | `cpus`, `mem_limit`, `pids_limit` | Constrains resources per container | Yes, within Engine/platform support; **does not** change `N`. |
+| **Restart on process exit** | Container exit and `restart` policy | Restarts container on the same daemon | Supported by Docker Engine per policy; not a multi-host feature. |
+| **Autoscaling** | CPU, memory, queue length, latency, RPS… | Controller computes target replica count | **No built-in autoscale control loop** in `docker compose up`. |
+| **Multi-host self-healing** | Lost task/node, drift from desired state | Scheduler spawns replacement tasks on healthy nodes | **No** with a single standalone Docker Engine and local Compose. |
 
-Đừng gộp **high availability (HA)** với **scale**. Ba replica trên **cùng một host** vẫn cùng chịu rủi ro mất host, nguồn điện, ổ đĩa hoặc Docker daemon. Ba replica trên nhiều host có thể giảm rủi ro một host, nhưng còn cần ingress/load balancing, dữ liệu bền vững, quorum, readiness và cơ chế phát hiện lỗi.
+Never conflate **high availability (HA)** with **scale**. Three replicas on **the same host** still share the same risk of losing the host, power, disk, or Docker daemon. Three replicas across multiple hosts reduce single-host risk, yet still require ingress/load balancing, persistent data replication, quorum, readiness, and failure detection.
 
-### Một ví dụ với tải tăng đột ngột
+### An example with a sudden traffic spike
 
-Giả sử service API đang có một replica:
+Suppose an API service currently has one replica:
 
-- Người vận hành thấy CPU cao và gõ `--scale api=3`: **manual scaling**, dù lý do đến từ metrics.
-- Một script do team tự viết cứ 30 giây đọc metrics rồi gọi `docker compose up --scale ...`: **một hệ điều khiển bên ngoài do team tự xây**, không phải tính năng autoscaling có sẵn của Compose. Script vẫn bị giới hạn vào daemon mà Compose điều khiển.
-- Kubernetes HPA có metrics pipeline và policy để điều chỉnh số pod của Deployment: đây là **autoscaling** khi đã được cấu hình.
-- Docker Swarm hoặc Kubernetes bố trí lại task/pod khi node hỏng trong cluster phù hợp: đây là **khôi phục workload đa node**, nhưng không bảo đảm tức thì, không tự chuyển dữ liệu cục bộ và không đồng nghĩa tự tăng số replica theo tải.
+- An operator sees high CPU and types `--scale api=3`: **manual scaling**, even though triggered by metrics.
+- A team-written script polls metrics every 30 seconds and runs `docker compose up --scale ...`: **an external custom control loop built by the team**, not a built-in Compose autoscaler. It remains confined to the daemon Compose controls.
+- Kubernetes HPA uses a metrics pipeline and policy to adjust Deployment pod counts: that is **autoscaling** once configured.
+- Docker Swarm or Kubernetes reschedules tasks/pods when a node fails in a suitable cluster: that is **multi-node workload recovery**, though it is not instantaneous, does not automatically migrate local data, and does not automatically increase replicas under load.
 
-## 2. `docker compose up --scale` thực sự làm gì?
+## 2. What does `docker compose up --scale` actually do?
 
-Với một service tên `api`, cú pháp chính:
+For a service named `api`, the main syntax is:
 
 ```bash
 docker compose -p scale-manual-lab -f compose.yaml up -d --scale api=3 api
 ```
 
-Ý nghĩa: Compose đối chiếu project và cấu hình hiệu lực, rồi cố duy trì **ba container của service `api` trên Docker daemon mà CLI đang kết nối**. Nếu trước đó có một container, lệnh có thể tạo thêm hai; nếu đang có năm, giảm xuống ba sẽ yêu cầu loại bỏ hai container thừa theo hành vi Compose. Đây là một quyết định **tại thời điểm chạy lệnh**, không phải policy tự đo tải CPU để tăng/giảm tiếp về sau.
+Meaning: Compose reconciles the project and effective configuration, then tries to maintain **three containers of `api` on the Docker daemon the CLI connects to**. If one existed previously, it creates two more; if five existed, scaling down to three removes two excess containers per Compose behavior. This is a decision **at command execution time**, not an ongoing policy that monitors CPU to scale up/down later.
 
-Lệnh cũng có thể chỉ định nhiều service:
+The command can target multiple services:
 
 ```bash
 docker compose -p scale-manual-lab -f compose.yaml up -d \
   --scale api=3 --scale worker=2
 ```
 
-Đoạn này chỉ là **ví dụ cú pháp**, yêu cầu tệp Compose thật có cả `api` và `worker`. Không chạy nguyên lệnh khi project chỉ định nghĩa một service; trong lab chính bên dưới chúng ta chỉ scale `api`.
+This is a **syntax example only**, requiring a Compose file that defines both `api` and `worker`. Do not run it verbatim when a project defines only one service; in the main lab below we scale only `api`.
 
-### Khác biệt giữa `--scale` và `deploy.replicas`
+### Difference between `--scale` and `deploy.replicas`
 
-Compose Specification cũng mô tả trường `deploy.replicas`:
+Compose Specification also defines `deploy.replicas`:
 
 ```yaml
 services:
@@ -81,18 +81,18 @@ services:
       replicas: 3
 ```
 
-Trường `deploy` biểu diễn mong muốn triển khai ở mức mô hình và được hiện thực tùy nền tảng/Compose CLI. Với Docker Compose V2 có hỗ trợ replicas, nó có thể ảnh hưởng số container khi `up`; cờ `--scale` tường minh của lệnh có quyền ưu tiên trong lần thao tác tương ứng. **Không** suy rằng chỉ cần `deploy.replicas: 3` là bạn đã có Swarm, Kubernetes scheduler, multi-node HA hoặc autoscaling.
+`deploy` expresses deployment intent in the model and is implemented according to platform/Compose CLI support. In Docker Compose V2 supporting replicas, it can govern container count on `up`, while the explicit `--scale` CLI flag takes precedence for that run. **Do not** assume setting `deploy.replicas: 3` gives you Swarm, a Kubernetes scheduler, multi-node HA, or autoscaling.
 
-Đối với bài lab kiểm chứng **scale thủ công**, dùng `--scale` để thấy rõ người vận hành chọn số lượng. Khi làm production, kiểm tra hỗ trợ `deploy` trên đúng backend và dùng mô hình vận hành phù hợp với nền tảng, thay vì trộn lẫn ý nghĩa của `docker compose up` và `docker stack deploy`.
+In this lab verifying **manual scaling**, use `--scale` so operator choice of count is explicit. In production, verify `deploy` support on your target backend and match operational patterns to the platform rather than conflating `docker compose up` with `docker stack deploy`.
 
-### Vì sao có service scale được, service khác không?
+### Why can some services scale while others cannot?
 
-Một replica của API thường là một tiến trình phục vụ request tương đối độc lập. Ba replica cùng image, command, environment có thể cùng lắng nghe **cổng 8000 bên trong mỗi container** vì mỗi container có network namespace riêng.
+An API replica is usually a fairly independent request-serving process. Three replicas sharing the same image, command, and environment can all listen on **port 8000 inside each container** because each container has its own network namespace.
 
-Ngược lại, hai khai báo dưới đây dễ ngăn scale:
+Conversely, these two declarations block scaling:
 
 ```yaml
-# PHẢN VÍ DỤ: container_name cố định cản trở scale > 1.
+# ANTI-PATTERN: fixed container_name blocks scale > 1.
 services:
   api:
     image: example/api:1.0
@@ -100,7 +100,7 @@ services:
 ```
 
 ```yaml
-# PHẢN VÍ DỤ: nhiều replica tranh một host IP/protocol/port.
+# ANTI-PATTERN: multiple replicas contend for one host IP/protocol/port.
 services:
   api:
     image: example/api:1.0
@@ -108,19 +108,19 @@ services:
       - "127.0.0.1:18080:8000"
 ```
 
-`container_name` cố định khiến Compose không thể tạo nhiều container cùng tên service bằng cách scale như thông thường. Host port cố định `127.0.0.1:18080` cũng không thể đồng thời được bind bởi nhiều container trên cùng IP/protocol/port.
+A fixed `container_name` prevents Compose from creating multiple containers for that service. A fixed host port `127.0.0.1:18080` cannot be bound simultaneously by multiple containers on the same IP/protocol/port.
 
-**Thiết kế dễ scale hơn:** Để Compose tự đặt tên container, cho backend nghe cổng **nội bộ**, không publish một host port cố định ở mỗi replica; nếu cần một địa chỉ client, đặt gateway/reverse proxy ở phía trước với cơ chế discovery/load balancing phù hợp. `expose` không bắt buộc để các service cùng network kết nối tới cổng container; Docker network và tiến trình lắng nghe mới là điều kiện chính.
+**More scalable design:** let Compose auto-name containers, have backends listen on an **internal** port without fixed host ports per replica, and if clients need a single address, place a gateway/reverse proxy in front with proper discovery/load balancing. `expose` is not required for services on the same network to reach a container port; the Docker network and an active listener are what matter.
 
-## 3. Ba replica không tự mang lại cân bằng tải đúng
+## 3. Three replicas do not automatically deliver proper load balancing
 
-Giả sử `api` có ba container, cùng đăng ký tên service trên một network Compose:
+Suppose `api` has three containers registered under the service name on a Compose network:
 
 ```text
-Client ngoài Docker
+External client
         │
         ▼
-gateway :80 (một cổng host)
+gateway :80 (single host port)
         │   service DNS / upstream discovery
         ├────────► api-1 :8000
         ├────────► api-2 :8000
@@ -129,27 +129,27 @@ gateway :80 (một cổng host)
                  database / queue
 ```
 
-Docker networking có service-name DNS; khi nhiều replica thuộc cùng service, truy vấn tên `api` có thể trả nhiều địa chỉ container. Tuy nhiên, **có nhiều địa chỉ DNS không có nghĩa mọi HTTP client/proxy sẽ chia traffic đều, loại endpoint unhealthy hoặc tự cập nhật IP đúng lúc**. Cách client cache DNS, giữ keep-alive connection, thời điểm resolve và thuật toán chọn upstream đều ảnh hưởng kết quả.
+Docker networking provides service-name DNS; when a service has multiple replicas, querying `api` can return multiple container addresses. However, **having multiple DNS records does not guarantee HTTP clients/proxies split traffic evenly, eject unhealthy endpoints, or refresh changed IPs promptly**. Client DNS caching, keep-alive connection reuse, resolution timing, and upstream selection algorithms all affect behavior.
 
-Ví dụ một Nginx cấu hình `proxy_pass http://api:8000;` theo cách resolve tĩnh có thể giữ một địa chỉ upstream trong suốt vòng đời cấu hình. Sau khi container API được recreate và IP thay đổi, gateway có thể trả `502` dù ba container mới đều healthy. Muốn hỗ trợ scale/recreate liên tục phải thiết kế **dynamic upstream resolution/service discovery** hoặc reload/đổi cấu hình proxy theo nền tảng được chọn, không suy ra load balancing chỉ vì tên DNS giống nhau.
+For example, an Nginx config using static `proxy_pass http://api:8000;` can pin a single resolved upstream IP for the lifetime of that config load. After an API container is recreated with a new IP, the gateway may return `502` even while all three new containers are healthy. Supporting continuous scaling/recreation requires **dynamic upstream resolution/service discovery** or reloading/updating proxy config per platform—never assume load balancing just from sharing a DNS name.
 
-### Điều kiện để ứng dụng thực sự có thể nhân bản
+### Prerequisites for an application to replicate safely
 
-| Chủ đề | Một replica | Nhiều replica và rủi ro |
+| Concern | Single replica | Multiple replicas and risks |
 | --- | --- | --- |
-| Session | Có thể giữ session trong RAM | Request tới replica khác mất session; dùng session store chung hoặc token phù hợp. |
-| File upload | Có thể lưu trong container | Replica khác không thấy file; dùng object storage/shared storage có thiết kế đúng. |
-| Cache | Cache trong RAM tiến trình | Mỗi replica có cache riêng; cần xử lý consistency/invalidation. |
-| Cron/job định kỳ | Một tiến trình chạy một lần | Nhân bản thành ba có thể chạy job **ba lần**; tách job hoặc dùng lock/leader election. |
-| Worker queue | Một worker consume job | Nhiều worker cần queue/ack/idempotency để tránh xử lý trùng. |
-| DB connection | Một pool | N pool có thể vượt `max_connections`; tính tổng và giới hạn từng pool. |
-| Tài nguyên CPU/RAM | Một container | N container cùng tranh host; tăng replica không tạo thêm CPU/RAM vật lý. |
+| Sessions | Can store in RAM | Requests hitting another replica lose sessions; use shared session stores or tokens. |
+| File uploads | Can save inside container | Other replicas cannot see files; use object storage or properly designed shared storage. |
+| Cache | Process-local RAM cache | Each replica has an independent cache; handle consistency/invalidation. |
+| Cron/periodic jobs | One process runs once | Replicating to three runs jobs **three times**; isolate jobs or use locks/leader election. |
+| Queue workers | One worker consumes | Multiple workers require queues/acks/idempotency to prevent duplicate work. |
+| DB connections | One pool | N pools can exceed `max_connections`; budget totals and cap each pool. |
+| CPU/RAM resources | One container | N containers contend on the same host; adding replicas creates no physical CPU/RAM. |
 
-Không scale một database stateful bằng `--scale db=3` rồi nghĩ đó là cụm PostgreSQL có replication. Ba process PostgreSQL độc lập không tự chia sẻ leader, WAL, dữ liệu và failover an toàn. Database HA cần mô hình chuyên dụng và volume/replication/quorum, thường không phù hợp với một thao tác scale đơn giản.
+Never scale a stateful database with `--scale db=3` thinking that builds a replicated PostgreSQL cluster. Three independent PostgreSQL processes do not share leaders, WAL, data, and safe failover automatically. Database HA requires dedicated designs and volume/replication/quorum architectures, rarely achievable with a simple scale flag.
 
-## 4. Tài nguyên mỗi container khác với quyết định autoscale
+## 4. Per-container resource limits differ from autoscaling decisions
 
-Một service Compose có thể khai báo giới hạn:
+A Compose service can declare limits:
 
 ```yaml
 services:
@@ -160,16 +160,16 @@ services:
     pids_limit: 128
 ```
 
-Các giá trị được hiểu **trên từng container** nếu Docker Engine và nền tảng hỗ trợ:
+Values are interpreted **per container** where supported by Docker Engine and the platform:
 
-- `cpus: "0.50"` đặt giới hạn thời lượng CPU tương đương khoảng nửa core khi có tải và điều kiện scheduler tương ứng; không đặt trước/chỉ định độc quyền một nửa core vật lý.
-- `mem_limit: 256m` đặt trần bộ nhớ cho container; vượt giới hạn có thể gây OOM kill. Không phải **256 MiB luôn được cấp sẵn** cho mỗi container.
-- `pids_limit: 128` giới hạn số PID/task trong namespace theo cơ chế kernel; hữu ích để tránh một process tự sinh quá nhiều child processes, nhưng phải phù hợp đặc tính ứng dụng.
+- `cpus: "0.50"` caps CPU time at roughly half a core under load and supporting schedulers; it does not pre-reserve or pin half a physical core.
+- `mem_limit: 256m` sets a memory ceiling; exceeding it can trigger OOM kills. It does **not mean 256 MiB is always pre-allocated** per container.
+- `pids_limit: 128` caps PIDs/tasks in the namespace via kernel controls; helpful against runaway child-process spawning, provided it fits app behavior.
 
-Nếu có **ba replica**, tổng khả năng tiêu thụ theo các giới hạn có thể lên tới khoảng **3 × 0,5 = 1,5 CPU** và **3 × 256 MiB = 768 MiB** (không tính toàn bộ overhead của image, network, daemon và các service khác). Đây là phép tính **trần/nhu cầu có thể xảy ra**, không phải CPU/RAM được Docker tự tạo thêm.
+With **three replicas**, combined limit ceilings can reach roughly **3 × 0.5 = 1.5 CPU** and **3 × 256 MiB = 768 MiB** (excluding image, network, daemon, and sibling service overhead). This is a **ceiling/potential demand calculation**, not extra CPU/RAM conjured by Docker.
 
 ```text
-Một host có tài nguyên hữu hạn
+One host with finite resources
           CPU/RAM
             │
     ┌───────┼────────┐
@@ -179,24 +179,24 @@ Một host có tài nguyên hữu hạn
   256m    256m     256m    (limit/replica)
 ```
 
-Các giới hạn **không phải autoscaling threshold**. Khi API có CPU usage 90%, Compose không tự tăng từ ba lên bốn container. Nếu cả ba cùng bị memory pressure, host có thể rơi vào swap/thrashing/OOM và hệ thống còn chậm hơn sau khi tăng replica.
+Limits **are not autoscaling thresholds**. If the API hits 90% CPU usage, Compose will not scale from three to four containers. If all three experience memory pressure, the host can enter swapping/thrashing/OOM and become even slower after scaling up.
 
-### Kiểm tra giới hạn và mức dùng thực tế
+### Checking limits and actual consumption
 
 ```bash
 docker compose -p scale-manual-lab -f compose.yaml ps -a
 docker stats
 ```
 
-`docker stats` quan sát CPU/memory/network/I/O hiện tại của các container Docker được daemon cung cấp; có thể có cả container **không thuộc project lab**. Không dùng kết quả một thời điểm làm bằng chứng đủ để định kích thước production. Trên Docker Desktop, CPU/RAM của VM chứa Docker cũng là giới hạn quan trọng.
+`docker stats` displays live CPU/memory/network/I/O for containers reported by the daemon, potentially including containers **outside the lab project**. Never use a single point-in-time reading as sufficient proof for production sizing. On Docker Desktop, VM CPU/RAM limits are also an important ceiling.
 
-Khi cần xác minh resource limit cụ thể, lấy container ID từ `docker compose ps -q api` rồi dùng `docker inspect`. Một số thuộc tính resource và cách enforcement khác nhau theo kernel/cgroup/Engine; kiểm chứng từ container thật thay vì chỉ đọc YAML.
+To verify specific resource limits, grab container IDs with `docker compose ps -q api` and run `docker inspect`. Certain resource fields and enforcement vary across kernels/cgroups/Engines; verify on real containers rather than reading YAML alone.
 
-## 5. Restart policy và healthcheck không phải bộ điều phối tự phục hồi
+## 5. Restart policies and healthchecks are not a self-healing orchestrator
 
-### `restart: on-failure` phản ứng với tiến trình thoát lỗi
+### `restart: on-failure` reacts to process error exits
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -205,22 +205,22 @@ services:
     restart: "on-failure:3"
 ```
 
-Khi **tiến trình chính** của container thoát với mã lỗi khác 0 vì ứng dụng crash, Docker Engine có thể restart container theo policy, tối đa số lần thử được cấu hình. Tình huống này khác với người vận hành chủ động chạy `docker compose stop`: thao tác dừng có chủ đích thường làm Docker tạm bỏ qua restart policy cho đến khi container/daemon được khởi động lại theo quy tắc của Engine.
+When the container's **main process** exits non-zero from a crash, Docker Engine can restart the container per policy up to the configured retry limit. This differs from an operator explicitly running `docker compose stop`: intentional stops generally suppress restart policies until the container/daemon is restarted under Engine rules.
 
-Các policy phổ biến:
+Common policies:
 
-| Policy | Ý nghĩa chính | Không bảo đảm |
+| Policy | Main meaning | What it does not guarantee |
 | --- | --- | --- |
-| `"no"` | Không tự restart theo policy | Không tự phục hồi process crash. |
-| `always` | Cố gắng restart theo quy tắc Engine khi container dừng, trừ các trường hợp dừng thủ công có hành vi đặc biệt | Không chuyển container sang host khác. |
-| `unless-stopped` | Tương tự `always`, nhưng tôn trọng trạng thái dừng thủ công qua daemon restart theo quy tắc policy | Không thay thế health-aware cluster scheduler. |
-| `"on-failure:3"` | Restart khi PID 1 exit nonzero, với giới hạn số lần | Không restart chỉ vì healthcheck `unhealthy`. |
+| `"no"` | Never auto-restart per policy | No recovery from process crashes. |
+| `always` | Attempts to restart per Engine rules whenever stopped, except special manual stop handling | Does not move containers to another host. |
+| `unless-stopped` | Like `always`, but honors manual stop state across daemon restarts per policy rules | Does not replace a health-aware cluster scheduler. |
+| `"on-failure:3"` | Restarts when PID 1 exits non-zero, up to max attempts | Does not restart merely because healthcheck is `unhealthy`. |
 
-Các policy thuộc **cơ chế restart của Docker Engine trên daemon hiện tại**. Nếu cả host bị mất điện hoặc máy không thể khởi động, không có Docker Compose standalone nào tự di chuyển workload của host đó sang máy khác.
+These belong to **the Docker Engine's restart mechanism on the active daemon**. If the entire host loses power or fails to boot, standalone Docker Compose cannot migrate that host's workloads to another machine.
 
-### `healthcheck` phát tín hiệu trạng thái, không tự đổi số replica
+### `healthcheck` emits a status signal, not replica adjustments
 
-Một healthcheck có thể chạy:
+A healthcheck might run:
 
 ```yaml
 healthcheck:
@@ -234,27 +234,27 @@ healthcheck:
   retries: 3
 ```
 
-Khi endpoint trả HTTP 503, container có thể chuyển sang `unhealthy` nhưng **tiến trình vẫn chạy**. Trong `docker compose up` trên Docker Engine standalone, **Engine không mặc định restart một container chỉ do healthcheck unhealthy**, và Compose không liên tục reconcile bằng cách thay nó hoặc scale thêm replica. Cơ chế giám sát bên ngoài có thể đọc health status và quyết định hành động, nhưng đó là tính năng bổ sung mà bạn phải thiết kế.
+When the endpoint returns HTTP 503, the container can transition to `unhealthy` while **its process keeps running**. Under `docker compose up` on standalone Docker Engine, **the Engine does not restart a container by default just for being `unhealthy`**, nor does Compose continuously reconcile by replacing it or scaling up. External monitors can read health status and act, but that is extra machinery you must build.
 
-Nếu app chết hẳn và PID 1 exit nonzero, restart policy có thể hoạt động. Nếu app deadlock nhưng vẫn còn PID 1 và healthcheck fail, policy `on-failure` không được kích hoạt chỉ bởi nhãn `unhealthy`.
+If the app crashes completely and PID 1 exits non-zero, the restart policy can fire. If the app deadlocks while PID 1 stays alive and healthchecks fail, `on-failure` is not triggered by the `unhealthy` label alone.
 
-### Tự phục hồi không đồng nghĩa dữ liệu luôn nhất quán
+### Self-healing does not automatically mean data consistency
 
-Ngay cả khi một container tự restart thành công, application state trong RAM bị mất, request đang xử lý có thể gián đoạn, queue job có thể được nhận lại và connection pool cần reconnect. Khả năng phục hồi đúng đòi hỏi **readiness, retry có giới hạn, idempotency, queue ack, transaction và graceful shutdown**. Restart policy chỉ là một mảnh nhỏ.
+Even when a container restarts cleanly, in-RAM application state is lost, in-flight requests may abort, queue jobs may be redelivered, and connection pools must reconnect. True resilience requires **readiness, bounded retries, idempotency, queue acks, transactions, and graceful shutdown**. Restart policies are only one small piece.
 
-## 6. Phòng lab: scale ba API replica trên một daemon
+## 6. Lab: scale three API replicas on a single daemon
 
-Lab chỉ dùng **một file `compose.yaml`** và image `python:3.12-alpine`, không cần build image riêng, không dùng database, không publish host port và không có volume cần bảo vệ. Service `api` cung cấp ba nhóm endpoint:
+The lab uses only **one `compose.yaml` file** and `python:3.12-alpine`—no custom image builds, no database, no published host ports, and no volumes needing preservation. The `api` service exposes three endpoint groups:
 
-- `GET /id`: trả hostname của container để nhận diện replica.
-- `GET /health`: trả HTTP 200 khi bình thường; có thể được đặt thành 503 để mô phỏng `unhealthy`.
-- `POST /debug/unhealthy`, `POST /debug/healthy` và `POST /debug/crash`: **chỉ dành cho lab** để tạo tình huống healthcheck thất bại hoặc PID 1 thoát lỗi.
+- `GET /id`: returns the container's hostname to identify the replica.
+- `GET /health`: returns HTTP 200 normally; can be toggled to 503 to simulate `unhealthy`.
+- `POST /debug/unhealthy`, `POST /debug/healthy`, and `POST /debug/crash`: **lab-only endpoints** to trigger failing healthchecks or a non-zero PID 1 exit.
 
-Service `probe` là client Python one-off cùng network, thuộc profile `tools`; bạn có thể gọi nó trực tiếp bằng `docker compose run --rm -T probe` mà không bật toàn bộ profile. **Không giữ các endpoint debug/crash trong production.** Trên Docker context có người dùng khác hoặc dữ liệu thật, không thực hiện thử nghiệm crash.
+The `probe` service is a one-off Python client on the same network under profile `tools`; invoke it directly via `docker compose run --rm -T probe` without enabling the whole profile. **Never leave debug/crash endpoints in production.** Never run crash experiments on Docker contexts shared with other users or real data.
 
-### Bước 1 — Tạo `compose.yaml`
+### Step 1 — Create `compose.yaml`
 
-Trong một thư mục mới, lưu:
+In a fresh directory, save:
 
 ```yaml
 services:
@@ -337,20 +337,20 @@ networks:
   lab_net: {}
 ```
 
-**Vì sao ví dụ này có thể scale:**
+**Why this example can scale:**
 
-1. `api` không có `container_name` cố định.
-2. Mỗi container đều nghe `0.0.0.0:8000` **bên trong namespace riêng**, không publish một host port chung.
-3. Các replica dùng cùng image và cấu hình, nhưng hostname/container ID khác nhau. Biến `healthy` chỉ nằm trong RAM của **từng process**, nên có thể làm một replica unhealthy mà không thay các replica khác.
-4. `restart: "on-failure:3"` minh họa restart khi tiến trình chính cố ý `exit 17`; không phải bộ autoscaler.
-5. Resource limits áp dụng cho mỗi instance theo hỗ trợ của Engine. Không có `deploy.replicas`, vì người học sẽ quyết định số replica bằng CLI.
-6. `probe` dùng network cùng `api` và gọi bằng service name; không có host port hay credential nhạy cảm.
+1. `api` has no fixed `container_name`.
+2. Each container listens on `0.0.0.0:8000` **inside its own network namespace**, without publishing a shared host port.
+3. Replicas share the same image and config, with distinct hostnames/container IDs. The `healthy` flag lives in **each process's RAM**, so one replica can become unhealthy without affecting others.
+4. `restart: "on-failure:3"` demonstrates restarting when PID 1 intentionally executes `exit 17`; it is not an autoscaler.
+5. Resource limits apply per instance within Engine support. There is no `deploy.replicas`, since you specify replica count via CLI.
+6. `probe` shares `lab_net` with `api` and connects by service name; no host ports or sensitive credentials exist.
 
-Các path `/debug/*` làm thay đổi trạng thái ứng dụng hoặc kết thúc process, **không được publish/đưa vào hệ thống thật**. Trên lab, chỉ những container cùng network `lab_net` mới được thiết kế để sử dụng chúng; đây vẫn không phải phân quyền có xác thực.
+The `/debug/*` routes alter app state or terminate the process and **must never be published or shipped in real systems**. In the lab, only containers on `lab_net` are meant to reach them; even so, there is no authentication.
 
-### Bước 2 — Kiểm tra cấu hình hiệu lực và bắt đầu với một replica
+### Step 2 — Validate effective config and start with one replica
 
-Từ thư mục chứa `compose.yaml`:
+From the directory containing `compose.yaml`:
 
 ```bash
 docker context show
@@ -360,24 +360,24 @@ docker compose -p scale-manual-lab -f compose.yaml up -d api
 docker compose -p scale-manual-lab -f compose.yaml ps -a
 ```
 
-Trước khi chạy, xác nhận Docker context đúng là môi trường thực hành, không phải daemon production/shared chứa workload quan trọng. Kỳ vọng chỉ có một container `api` được tạo và sau vài chu kỳ healthcheck chuyển `healthy`. `probe` chưa chạy vì có profile `tools` và ta chưa target nó.
+Before running, confirm your Docker context points to a practice environment, not a production/shared daemon with critical workloads. Expect one `api` container to be created and turn `healthy` after a few healthcheck intervals. `probe` has not run because it uses profile `tools` and was not targeted.
 
-Kiểm tra kết nối từ một container client mới:
+Test connectivity from a fresh client container:
 
 ```bash
 docker compose -p scale-manual-lab -f compose.yaml run --rm -T --no-deps probe \
   python -c 'import urllib.request; print(urllib.request.urlopen("http://api:8000/id", timeout=3).read().decode())'
 ```
 
-Kỳ vọng là JSON dạng:
+Expect JSON like:
 
 ```json
 {"container": "some-container-hostname"}
 ```
 
-`--no-deps` ở đây chỉ nhằm chứng minh client **không yêu cầu Compose tự start dependency**; `api` đã được dựng ở bước trước. Nó không là biện pháp làm tăng mức cô lập network hay bỏ qua healthcheck của API.
+`--no-deps` is used here solely to show the client **does not need Compose to start dependencies** (`api` is already up from the prior step). It is not a network isolation mechanism and does not bypass API healthchecks.
 
-### Bước 3 — Scale thủ công từ một lên ba replica
+### Step 3 — Manually scale from one to three replicas
 
 ```bash
 docker compose -p scale-manual-lab -f compose.yaml \
@@ -387,9 +387,9 @@ docker compose -p scale-manual-lab -f compose.yaml ps -a
 docker compose -p scale-manual-lab -f compose.yaml ps -q api
 ```
 
-Kỳ vọng có **ba container `api`** trong cùng project trên cùng Docker Engine. Thời điểm mỗi replica chuyển `healthy` có thể khác nhau. Lệnh `ps -q api` giúp kiểm tra có ba container ID, không nên chỉ nhìn số dòng in ra của `docker compose config --services` (nó liệt kê service definition, không liệt kê replica).
+Expect **three `api` containers** in the same project on the same Docker Engine. Each replica may become `healthy` at slightly different times. `ps -q api` verifies three container IDs—do not rely on counting lines in `docker compose config --services` (which lists service definitions, not replicas).
 
-Quan sát từng replica qua `exec --index` của Docker Compose V2:
+Inspect each replica via Docker Compose V2's `exec --index`:
 
 ```bash
 docker compose -p scale-manual-lab -f compose.yaml exec -T --index 1 api \
@@ -402,24 +402,24 @@ docker compose -p scale-manual-lab -f compose.yaml exec -T --index 3 api \
   python -c 'import socket; print(socket.gethostname())'
 ```
 
-Kết quả phải là **các hostname khác nhau**, vì đó là ba container riêng. Nếu một index chưa sẵn sàng hoặc Compose CLI cũ không có tùy chọn tương ứng, kiểm tra `docker compose ps -a` và nâng/điều chỉnh CLI thay vì kết luận scale thất bại.
+Expect **three distinct hostnames**, as they are three separate containers. If an index is not ready yet or an older Compose CLI lacks the option, inspect `docker compose ps -a` and update/adjust your CLI rather than assuming scaling failed.
 
-### Bước 4 — Quan sát service DNS và truy cập từng replica
+### Step 4 — Inspect service DNS and reach each replica
 
-Chạy client `probe` sau khi ba replica đang hoạt động:
+Run `probe` while all three replicas are running:
 
 ```bash
 docker compose -p scale-manual-lab -f compose.yaml run --rm -T --no-deps probe \
   python -c 'import socket,urllib.request; ips=sorted({x[4][0] for x in socket.getaddrinfo("api",8000,type=socket.SOCK_STREAM)}); print("addresses:",ips); [print(ip,urllib.request.urlopen("http://"+ip+":8000/id",timeout=3).read().decode().strip()) for ip in ips]'
 ```
 
-Trong mạng Compose thông thường, DNS của tên `api` có thể trả nhiều địa chỉ gắn với các replica. Nếu truy vấn trả một tập con vì thời điểm/caching/implementation, vẫn cần dùng `ps` và inspect container/network để khẳng định số replica; **đừng dựa vào việc một câu lệnh DNS luôn trả đúng ba record**.
+On a standard Compose network, DNS for `api` can return multiple addresses corresponding to replicas. If a query returns a subset due to timing, caching, or implementation, still use `ps` and container/network inspection to confirm replica count; **never rely on a single DNS call always returning three records**.
 
-Đoạn code gọi trực tiếp IP **chỉ để chẩn đoán** và minh họa mỗi IP có hostname riêng. Trong ứng dụng thật không lưu hard-code địa chỉ container vì chúng có thể đổi khi recreate. Hãy dùng service discovery và HTTP client/load balancer có thể cập nhật upstream.
+Calling direct IPs here is **strictly for diagnostics** to prove each IP serves a distinct hostname. Real applications should never hard-code container IPs because they change on recreate; use service discovery and HTTP clients/load balancers that refresh upstreams.
 
-### Bước 5 — Tăng tải không làm Compose tự scale
+### Step 5 — Adding traffic does not make Compose autoscale
 
-Bạn có thể chạy thêm nhiều request đọc `/id` từ client:
+Send multiple requests to `/id` from the client:
 
 ```bash
 docker compose -p scale-manual-lab -f compose.yaml run --rm -T --no-deps probe \
@@ -428,13 +428,13 @@ docker compose -p scale-manual-lab -f compose.yaml run --rm -T --no-deps probe \
 docker compose -p scale-manual-lab -f compose.yaml ps -q api
 ```
 
-Kỳ vọng số container vẫn là **ba**, không tự tăng lên bốn hay năm. Đây **không phải benchmark tải**: 20 request rất nhẹ, có thể cùng đi vào một replica do DNS/connection; nó chỉ minh họa rằng lệnh gửi request **không kích hoạt cơ chế autoscaling trong Compose**. Muốn phân tích capacity cần công cụ load test và đo latency/CPU/RPS, không suy từ ví dụ này rằng ứng dụng chịu được một mức tải cụ thể.
+Expect the container count to stay **three**, not climb to four or five. This is **not a load benchmark**: 20 requests are trivial and may all hit one replica due to DNS/connections; it simply demonstrates that sending traffic **triggers no autoscaling in Compose**. Capacity analysis requires proper load-testing tools measuring latency, CPU, and RPS.
 
-## 7. Phòng lab: unhealthy không đồng nghĩa crash, crash không đồng nghĩa multi-node
+## 7. Lab: unhealthy is not a crash, and a crash is not multi-node recovery
 
-### Bước 1 — Cố tình làm một replica `unhealthy`
+### Step 1 — Intentionally make one replica `unhealthy`
 
-Nhắm chính xác **replica thứ hai** bằng `exec --index 2`:
+Target **the second replica** specifically with `exec --index 2`:
 
 ```bash
 docker compose -p scale-manual-lab -f compose.yaml exec -T --index 2 api \
@@ -443,11 +443,11 @@ docker compose -p scale-manual-lab -f compose.yaml exec -T --index 2 api \
 docker compose -p scale-manual-lab -f compose.yaml ps -a
 ```
 
-Sau đủ số lần healthcheck thất bại, một replica có thể báo `unhealthy` nhưng container của nó **vẫn running**, vì Python process chưa thoát. Hai replica còn lại vẫn có thể healthy. **Docker Engine không tự restart container chỉ vì healthcheck trả unhealthy**, và Docker Compose local không tự tạo replica mới để thay thế như một orchestrator có bộ điều khiển health-aware.
+After enough failed healthchecks, that replica reports `unhealthy` while its container **stays running**, because the Python process did not exit. The other two replicas stay healthy. **Docker Engine does not restart a container merely because healthcheck returns unhealthy**, and local Docker Compose does not spawn a replacement replica like a health-aware orchestrator.
 
-Đừng kết luận ngay khi vừa gửi request mà `ps` vẫn báo `healthy`: Docker cần chạy healthcheck theo `interval`, `timeout` và `retries`. Có thể xem logs healthcheck bằng `docker inspect` trên đúng container ID.
+Do not conclude immediately after sending the request if `ps` still shows `healthy`: Docker runs healthchecks according to `interval`, `timeout`, and `retries`. Inspect health logs with `docker inspect` on that container ID.
 
-Khôi phục trạng thái của replica thứ hai:
+Restore the second replica's status:
 
 ```bash
 docker compose -p scale-manual-lab -f compose.yaml exec -T --index 2 api \
@@ -456,36 +456,36 @@ docker compose -p scale-manual-lab -f compose.yaml exec -T --index 2 api \
 docker compose -p scale-manual-lab -f compose.yaml ps -a
 ```
 
-Sau chu kỳ healthcheck thành công, replica có thể trở lại `healthy` mà **không hề được recreate hoặc di chuyển sang host khác**.
+After a passing healthcheck interval, the replica returns to `healthy` **without being recreated or moved to another host**.
 
-### Bước 2 — Cố tình làm PID 1 thoát lỗi
+### Step 2 — Intentionally force PID 1 to exit with an error
 
-Chỉ thực hiện trong **project lab disposable**. Endpoint `/debug/crash` gọi `os._exit(17)`, làm tiến trình Python chính thoát với mã khác 0:
+Perform this only inside a **disposable lab project**. `/debug/crash` calls `os._exit(17)`, terminating the main Python process with a non-zero exit code:
 
 ```bash
 docker compose -p scale-manual-lab -f compose.yaml exec -T --index 2 api \
   python -c 'import urllib.request; u="http://127.0.0.1:8000/debug/crash"; urllib.request.urlopen(urllib.request.Request(u,data=b""),timeout=3).read()'
 ```
 
-**Lệnh `exec` có thể trả lỗi hoặc bị ngắt** khi container/process bị kết thúc; đó là tác động được cố tình tạo trong lab, không phải bằng chứng HTTP endpoint hoạt động sai. Chờ Docker Engine xử lý restart policy rồi quan sát:
+**The `exec` command may error or disconnect** when the container/process terminates; that is the intended effect of the lab, not a broken HTTP endpoint. Wait for Docker Engine to evaluate the restart policy, then observe:
 
 ```bash
 docker compose -p scale-manual-lab -f compose.yaml ps -a
 docker compose -p scale-manual-lab -f compose.yaml logs --tail=60 api
 ```
 
-Với `restart: "on-failure:3"`, khi PID 1 thoát lỗi và đủ điều kiện policy, Docker Engine thường restart **chính container đó trên cùng daemon**, không tạo replica trên máy khác. Trong logs của một replica có thể thấy `intentional nonzero exit` và `API started; hostname=...` sau lần start lại. Bạn có thể xem `RestartCount` của container bằng Docker inspect:
+With `restart: "on-failure:3"`, when PID 1 exits with an error and meets policy conditions, Docker Engine restarts **that same container on the same daemon**—it does not create a replica on another machine. Logs for one replica will show `intentional nonzero exit` followed by `API started; hostname=...` after restarting. Inspect `RestartCount` on that container with `docker inspect`:
 
 ```bash
 docker compose -p scale-manual-lab -f compose.yaml ps -q api
 docker inspect CONTAINER_ID --format 'restarts={{.RestartCount}} status={{.State.Status}}'
 ```
 
-Thay `CONTAINER_ID` bằng ID của replica đã crash; `ps -q api` trả nhiều ID nên cần chọn đúng qua `ps -a` và tên/label container. Không dùng `docker kill` trên production để thử policy, và không suy rằng thao tác dừng thủ công luôn kích hoạt cùng chính sách restart như crash tự nhiên.
+Replace `CONTAINER_ID` with the ID of the crashed replica; `ps -q api` returns multiple IDs, so identify the right one using `ps -a` and container names/labels. Never run `docker kill` in production to test restart policies, and never assume manual stops trigger the same restart behavior as natural crashes.
 
-**Bài học:** restart cùng host có thể phục hồi PID 1, nhưng không tăng số replica ngoài mục tiêu `3`, không bảo đảm healthcheck luôn xanh, không thay thế readiness ứng dụng và không có khả năng cứu workload nếu host hoàn toàn biến mất.
+**Takeaway:** same-host restarts can revive PID 1, yet they do not increase replicas beyond the target `3`, guarantee green healthchecks, replace app readiness, or save workloads if the entire host disappears.
 
-### Bước 3 — Scale xuống một replica và dọn lab
+### Step 3 — Scale down to one replica and clean up the lab
 
 ```bash
 docker compose -p scale-manual-lab -f compose.yaml \
@@ -495,39 +495,39 @@ docker compose -p scale-manual-lab -f compose.yaml ps -a
 docker compose -p scale-manual-lab -f compose.yaml down
 ```
 
-Lệnh scale xuống yêu cầu Compose dừng/gỡ các replica dư theo quá trình hội tụ về một container; **không phải hệ autoscaler kết luận tải đã thấp**. Khi một replica đang xử lý request hoặc job, giảm số replica có thể cắt công việc đang chạy nếu app không xử lý stop signal, drain và retry đúng cách.
+Scaling down instructs Compose to stop/remove excess replicas to converge to one container; **it is not an autoscaler concluding load dropped**. When a replica is handling requests or jobs, scaling down can sever in-flight work unless the app handles stop signals, draining, and retries properly.
 
-Lab không có named volume nên `down` không cần `--volumes`. Trong stack thật, không dùng `down --volumes` để “scale lại từ đầu” nếu có database/queue/uploads cần giữ.
+This lab has no named volumes, so `down` needs no `--volumes`. In real stacks, never pass `down --volumes` to "reset scale from scratch" when databases/queues/uploads need preservation.
 
-## 8. Autoscaling thực sự cần một vòng điều khiển
+## 8. True autoscaling requires a control loop
 
-Một hệ autoscaler theo metrics thường có các bước:
+A metric-driven autoscaling system generally follows these steps:
 
 ```text
 Metrics collector (CPU / RPS / queue lag / latency)
                      │
                      ▼
-              Controller tính N
+              Controller computes N
               min / max / target
                      │
                      ▼
            Scheduler/Orchestrator
-             tạo hoặc gỡ workload
+             creates or removes workloads
                      │
                      ▼
             Readiness / traffic
-            cập nhật endpoints
+            updates endpoints
                      │
                      ▼
-           Quan sát tải sau thay đổi
-                 (vòng lặp)
+           Observe load after change
+                 (loop)
 ```
 
-Compose `up --scale api=3` chỉ thực hiện **một lệnh điều chỉnh số replica**, không có sẵn các bước đo metrics, tính toán, ngưỡng hysteresis, cooldown, chống dao động, quota hoặc phân bổ đa node liên tục như một autoscaler đầy đủ.
+Compose `up --scale api=3` performs **a single manual replica-count adjustment**; it has no built-in metric collection, calculations, hysteresis thresholds, cooldowns, anti-flapping, quotas, or continuous multi-node placement like a full autoscaler.
 
-### Ví dụ tính số replica (minh họa)
+### Replica calculation example (illustrative)
 
-Trong mô hình autoscaling theo CPU utilization, một cách tính **xấp xỉ để hiểu ý tưởng** là:
+In CPU-utilization autoscaling, a **rough approximation** to grasp the idea is:
 
 \[
 \text{desiredReplicas} \approx
@@ -535,47 +535,47 @@ Trong mô hình autoscaling theo CPU utilization, một cách tính **xấp xỉ
 \times \frac{\text{currentUtilization}}{\text{targetUtilization}} \right\rceil
 \]
 
-Giả sử đang có `3` replica, utilization đo được `80%` trên mục tiêu `50%`:
+Suppose `3` replicas are running at `80%` utilization against a `50%` target:
 
 \[
 \lceil 3 \times 80/50 \rceil = \lceil 4.8 \rceil = 5
 \]
 
-Một controller **có thể** đề xuất tăng lên `5` replica, sau khi xét min/max, metric windows, điều kiện readiness, giới hạn tài nguyên và chính sách ổn định. Ví dụ này minh họa gần với tư duy HPA dựa metrics trong Kubernetes; **không phải công thức mà Docker Compose tự chạy**. Kubernetes HPA thật có thuật toán, dung sai, dữ liệu metrics bị thiếu và cơ chế stabilization; không dùng phép tính đơn giản này để ước lượng chính xác hành vi production.
+A controller **might** propose scaling up to `5` replicas after checking min/max bounds, metric windows, readiness conditions, resource limits, and stabilization policies. This illustrates the mental model behind metrics-based Kubernetes HPA; **it is not a formula executed by Docker Compose**. Real Kubernetes HPA includes tolerances, missing-metric handling, and stabilization windows; never use this simplified formula to predict exact production behavior.
 
-### CPU, queue length và latency có phù hợp như nhau?
+### Are CPU, queue length, and latency equally suitable?
 
-| Workload | Tín hiệu có thể hữu ích | Rủi ro khi autoscale |
+| Workload | Potentially useful signals | Risks when autoscaling |
 | --- | --- | --- |
-| HTTP API stateless | CPU utilization, RPS/replica, latency và error rate | Replica mới có thời gian warm-up; DB connection pool bị nhân lên. |
-| Worker xử lý queue | Số message đang chờ, độ trễ xử lý, throughput | Retry/ack và idempotency phải đúng; không scale vượt quota downstream. |
-| WebSocket / kết nối dài | Concurrent connections, memory/session state | Scale-down cần drain và quản lý sticky routing nếu có. |
-| Job CPU-bound | CPU utilization và backlog | Có thể bị giới hạn CPU host trước khi thêm replica giúp được. |
-| Database stateful | Throughput, replication lag, connection utilization | Không scale bằng cách nhân container một cách đơn giản; cần topology và cơ chế dữ liệu chuyên dụng. |
+| Stateless HTTP API | CPU utilization, RPS/replica, latency, error rate | New replicas need warm-up time; DB connection pools multiply. |
+| Queue-processing worker | Pending message count, processing lag, throughput | Retries/acks/idempotency must be solid; don't exceed downstream quotas. |
+| WebSocket / long-lived connections | Concurrent connections, memory/session state | Scale-down needs draining and sticky-routing awareness if used. |
+| CPU-bound jobs | CPU utilization and backlog | May saturate host CPU before more replicas help. |
+| Stateful database | Throughput, replication lag, connection utilization | Never scale simply by multiplying containers; requires dedicated DB topology and data mechanisms. |
 
-Một HPA thay đổi số pod/workload không đồng nghĩa cluster tự có đủ **node**. Khi node thiếu CPU/RAM, workload mới có thể pending. Mở rộng **số node** là một lớp khác, có thể cần Cluster Autoscaler, Karpenter hoặc cơ chế cloud/cluster tương ứng — không tự suy rằng HPA đã giải quyết cả hai.
+An HPA changing pod/workload counts does not mean the cluster automatically has enough **nodes**. When nodes lack CPU/RAM, new workloads remain pending. Scaling **node count** is a separate layer—often handled by Cluster Autoscaler, Karpenter, or cloud/cluster tooling—never assume HPA solves both.
 
-## 9. Tự phục hồi đa máy: phải có cluster scheduler và trạng thái mong muốn
+## 9. Multi-host self-healing requires a cluster scheduler and desired state
 
-### Một daemon đơn lẻ không thể bảo vệ trước lỗi cả host
+### A single daemon cannot protect against full-host failure
 
 ```text
-       Docker Engine trên host A
+       Docker Engine on Host A
              ┌───────────────┐
              │ api-1 api-2   │
              │ api-3 db      │
              └───────────────┘
                       │
-                  Host A mất
+                  Host A lost
                       │
                       ▼
-          Cả 3 replica và DB đều
-          không còn phục vụ trên host A
+          All 3 replicas and DB are
+          unavailable on Host A
 ```
 
-`restart: unless-stopped` không làm container tự xuất hiện trên host B. `docker compose up` khi kết nối daemon A cũng không có cluster scheduler để chọn B. Nếu A hoàn toàn offline, daemon của A không thể thực hiện lệnh restart ở đó.
+`restart: unless-stopped` will not make containers appear on Host B. `docker compose up` talking to daemon A has no cluster scheduler to pick B. If A goes completely offline, A's daemon cannot execute restarts at all.
 
-### Multi-node orchestrator điều phối replica theo trạng thái mong muốn
+### Multi-node orchestrators reconcile replicas toward desired state
 
 ```text
           Orchestrator control plane
@@ -586,187 +586,187 @@ Một HPA thay đổi số pod/workload không đồng nghĩa cluster tự có �
         host A      host B      host C
          api-1       api-2       api-3
           │
-     host A mất
+     host A lost
           │
           ▼
-  Controller phát hiện task/pod thiếu
-      và tìm node còn năng lực
+  Controller detects missing task/pod
+      and finds a node with capacity
           │
           ▼
-  api thay thế được schedule
-  trên node khả dụng nếu phù hợp
+  Replacement api is scheduled
+  on an available node if eligible
 ```
 
-Trong Docker Swarm, hệ thống `service` có desired replica count, manager và scheduler quản lý các tasks trong cluster. Trong Kubernetes, Deployment/ReplicaSet duy trì số pod mong muốn, scheduler chọn node cho pod mới; HPA (nếu triển khai và có metrics phù hợp) có thể **điều chỉnh số replica mục tiêu** dựa trên tải. Hai nền tảng có chức năng/cú pháp/semantics khác nhau, nhưng đều khác với `docker compose up` quản lý container trực tiếp trên một daemon.
+In Docker Swarm, a `service` has a desired replica count managed by managers and a scheduler placing tasks across the cluster. In Kubernetes, a Deployment/ReplicaSet maintains desired pod counts while the scheduler places pods onto nodes, and HPA (if deployed with metrics) can **adjust the target replica count** under load. Both platforms differ in features, syntax, and semantics, yet both are fundamentally distinct from `docker compose up` managing containers directly on one daemon.
 
-**Điều kiện và giới hạn:**
+**Conditions and limits:**
 
-- Cluster phải có **nhiều node còn hoạt động và đủ tài nguyên**; nếu tất cả node đều hỏng hoặc không đủ capacity, pod/task có thể không được tạo thành công.
-- Control plane/quorum và hạ tầng mạng, image registry, DNS, ingress/load balancing phải hoạt động. Khi control plane gặp sự cố, hành vi recovery có thể bị giới hạn.
-- Node failure detection có độ trễ; không nên hứa “zero downtime” chỉ vì có ba replica.
-- Workload cần health/readiness, graceful shutdown, retry và xử lý mất connection; scheduler không tự sửa bug nghiệp vụ.
-- **Dữ liệu cục bộ không tự di chuyển giữa máy.** Nếu replica gắn host-path hoặc local volume, task được reschedule sang node khác có thể không thấy dữ liệu cũ. Stateful workloads cần storage topology, replication/backup và cơ chế failover riêng.
-- Nên phân bố replica qua **failure domains** (node/rack/zone) thay vì cùng một máy, có placement/anti-affinity thích hợp; nếu mọi replica tập trung một node thì mất node vẫn mất toàn bộ service.
+- The cluster must have **multiple healthy nodes with spare capacity**; if all nodes fail or lack capacity, replacement pods/tasks cannot start.
+- The control plane/quorum, networking, image registry, DNS, and ingress/load balancing must stay healthy. Control-plane outages limit recovery behavior.
+- Node failure detection takes time; never promise "zero downtime" just because you have three replicas.
+- Workloads still need health/readiness probes, graceful shutdown, retries, and connection-loss handling; schedulers do not fix application bugs.
+- **Local data does not automatically move across machines.** If a replica mounts a host path or local volume, a task rescheduled to another node will not see the old local data. Stateful workloads need dedicated storage topology, replication/backups, and failover.
+- Spread replicas across **failure domains** (nodes/racks/zones) using placement/anti-affinity rules rather than piling them on one machine; if all replicas sit on one node, losing that node still takes down the whole service.
 
-### Docker Swarm không tự nhiên có HPA CPU
+### Docker Swarm does not natively include CPU HPA
 
-Docker Swarm có thể giữ desired replicas cho service, reschedule task và hỗ trợ update/rollback theo cấu hình phù hợp. Nhưng bản thân việc khai báo `deploy.replicas` trong một stack Swarm **không có nghĩa Swarm sẽ tự tăng replicas dựa trên CPU/queue length** như Kubernetes HPA. Nếu muốn autoscaling theo metrics với Swarm, thường cần một controller/công cụ bên ngoài và quy trình vận hành rõ ràng.
+Docker Swarm maintains desired service replicas, reschedules failed tasks, and supports updates/rollbacks per configuration. However, setting `deploy.replicas` in a Swarm stack **does not mean Swarm automatically scales replicas up/down based on CPU or queue length** like Kubernetes HPA. Metric-driven autoscaling in Swarm generally requires an external controller/tool and explicit operational workflows.
 
-Docker Compose file có thể chứa trường `deploy`, nhưng lệnh **`docker stack deploy`** của Swarm và **`docker compose up`** của Compose standalone không phải hai cách gọi tương đương của cùng một bộ điều phối.
+A Docker Compose file can contain `deploy`, yet Swarm's **`docker stack deploy`** and standalone Compose's **`docker compose up`** are not equivalent invocations of the same orchestrator.
 
-## 10. So sánh Compose, Swarm và Kubernetes theo nhu cầu vận hành
+## 10. Comparing Compose, Swarm, and Kubernetes by operational need
 
-| Tiêu chí | Docker Compose trên một Engine | Docker Swarm service | Kubernetes Deployment + HPA (nếu cấu hình) |
+| Criterion | Docker Compose on one Engine | Docker Swarm service | Kubernetes Deployment + HPA (if configured) |
 | --- | --- | --- | --- |
-| Đối tượng quản lý | Container thuộc project | Tasks/services trong cluster | Pods/controllers trong cluster |
-| Tăng/giảm số instance | `up --scale service=N` do người/CI gọi | Chỉnh desired replica count | Chỉnh `replicas` thủ công hoặc HPA tự chỉnh |
-| Autoscale theo CPU/queue mặc định | **Không** | Không có HPA CPU built-in tương đương | Có thể dùng HPA với metrics pipeline và policy phù hợp |
-| Restart khi process crash | Docker Engine restart policy | Orchestrator xử lý task theo trạng thái service | Pod/container restart & controller replacement theo chính sách |
-| Thay workload trên node khác | **Không** qua Compose local | Có thể khi cluster còn node đủ điều kiện | Có thể khi scheduler/controller và cluster đủ điều kiện |
-| Healthcheck và routing | Health signal; proxy/discovery phải thiết kế | Service discovery/routing theo Swarm | Probes, Service/Endpoints và ingress theo cấu hình |
-| Stateful storage đa node | Không tự cung cấp | Cần backend storage/replication phù hợp | Cần PVC/storage class/StatefulSet hoặc DB service phù hợp |
-| Phù hợp nhất | Dev, integration test, demo, host nhỏ/quản trị đơn giản | Một số cluster triển khai Docker service | Hệ thống cần orchestration/hệ sinh thái policy/metrics đa node |
+| Managed unit | Containers in a project | Cluster tasks/services | Cluster pods/controllers |
+| Adjusting instance count | `up --scale service=N` invoked by human/CI | Updating desired replica count | Manual `replicas` update or automatic HPA adjustment |
+| Built-in CPU/queue autoscale | **No** | No built-in CPU HPA equivalent | Available via HPA with metrics pipeline and policies |
+| Restart on process crash | Docker Engine restart policy | Orchestrator handles tasks per service state | Pod/container restarts & controller replacement per policy |
+| Reschedule onto another node | **No** via local Compose | Possible when cluster has eligible nodes | Possible when scheduler/controllers and cluster qualify |
+| Healthcheck and routing | Health signal; proxy/discovery must be designed | Swarm service discovery/routing | Probes, Service/Endpoints, and configured ingress |
+| Multi-node stateful storage | Not provided automatically | Needs compatible storage/replication backend | Needs PVC/storage class/StatefulSet or suitable DB service |
+| Best suited for | Dev, integration tests, demos, small/simple single-host ops | Certain Docker service clusters | Systems needing multi-node orchestration/policy/metrics ecosystem |
 
-Bảng này là **so sánh khái niệm**, không phải khuyến nghị luôn chọn Kubernetes. Một ứng dụng nội bộ tải thấp trên một host có thể dùng Compose hiệu quả nếu downtime/khôi phục thủ công chấp nhận được và có backup/monitoring. Ngược lại, thêm ba replica trong một file Compose không giải quyết yêu cầu SLA đa zone, failover tự động và autoscaling theo queue.
+This table is a **conceptual comparison**, not a recommendation to always pick Kubernetes. A low-traffic internal tool on one host can run effectively with Compose if brief downtime and manual recovery are acceptable and backups/monitoring are in place. Conversely, putting three replicas in a Compose file will not satisfy multi-zone SLAs, automatic node failover, and queue-based autoscaling.
 
-### Ba câu hỏi khi chọn nền tảng
+### Three questions when choosing a platform
 
-1. **Nếu CPU tăng gấp đôi, ai sẽ quyết định số replica mới?** Nếu đáp án là người vận hành/CI, đó vẫn là manual scaling trừ khi bạn có controller tự động.
-2. **Nếu Docker host đang chạy mọi replica mất hoàn toàn, workload sẽ xuất hiện ở đâu?** Nếu không có scheduler trên cluster khác, đó không phải multi-node self-healing.
-3. **Nếu một replica bị đánh dấu unhealthy nhưng process chưa thoát, ai sẽ loại nó khỏi traffic và thay nó?** Nếu chỉ có Compose/Engine standalone, cần hệ thống ngoài hoặc can thiệp; healthcheck không tự làm tất cả.
+1. **If CPU doubles, who decides the new replica count?** If the answer is an operator or CI script, it is still manual scaling unless an automated controller exists.
+2. **If the Docker host running every replica dies completely, where do workloads reappear?** Without a scheduler on another cluster node, there is no multi-node self-healing.
+3. **If a replica turns unhealthy while its process stays alive, who removes it from traffic and replaces it?** With standalone Compose/Engine alone, external tooling or manual intervention is needed; healthcheck alone does not do everything.
 
-## 11. Các bẫy thường gặp khi scale service trong Compose
+## 11. Common pitfalls when scaling services in Compose
 
-### Tên tài nguyên cố định và host port
+### Fixed resource names and host ports
 
-Như đã thấy, `container_name` cố định và host port cố định thường cản trở scale. Các biến thể cũng cần review:
+As seen earlier, fixed `container_name` and fixed host ports usually block scaling. Watch for variants too:
 
-- `hostname` tùy chỉnh giống nhau ở mọi replica có thể làm logs khó phân biệt; không dùng hostname như identity duy nhất nếu bạn chủ động đặt trùng.
-- `volumes.name` cố định hoặc external volume có thể khiến các replica **dùng chung dữ liệu mà chưa thiết kế concurrency**.
-- Bind mount vào cùng thư mục host có thể tạo tranh chấp file và quyền, nhất là khi nhiều process cùng ghi.
-- Một backend có thể có `expose: ["8000"]` mà không có `ports`; service cùng network vẫn truy cập được bằng `api:8000` khi ứng dụng lắng nghe đúng địa chỉ.
+- Identical custom `hostname` across replicas makes logs hard to tell apart; never rely on hostname as a unique identity if you intentionally set a shared value.
+- Fixed `volumes.name` or external volumes can cause replicas to **share data without concurrency control**.
+- Bind-mounting the same host directory can create file and permission races, especially with multiple concurrent writers.
+- A backend can declare `expose: ["8000"]` without `ports`; services on the same network can still reach `api:8000` when the app listens on the right address.
 
-### `depends_on` và healthcheck không thay autoscaler
+### `depends_on` and healthchecks do not replace an autoscaler
 
-`depends_on.condition: service_healthy` có thể giúp service phụ thuộc start sau khi API/DB healthy theo mô hình Compose. Nó không theo dõi từng instance để luôn giữ `3` replica healthy, không đo CPU và không thay đổi số instance khi throughput giảm.
+`depends_on.condition: service_healthy` helps dependent services wait at startup until the API/DB is healthy per the Compose model. It does not continuously monitor instances to keep `3` replicas healthy, measure CPU, or adjust counts when throughput drops.
 
-Khi scale backend, healthcheck từng container giúp chẩn đoán. Tuy nhiên gateway/proxy cần có **cơ chế chọn endpoint healthy**; một proxy chỉ cache một IP có thể gây lỗi ngay cả khi nhiều replica đang running.
+When scaling backends, per-container healthchecks help diagnostics. However, the gateway/proxy needs a **mechanism to pick healthy endpoints**; a proxy caching a single stale IP will error even while new replicas are running.
 
-### Stateful service, database và volume
+### Stateful services, databases, and volumes
 
-**Không chạy `docker compose up --scale postgres=3` để “tạo PostgreSQL cluster HA”**. Các replica cần:
+**Never run `docker compose up --scale postgres=3` to "build an HA PostgreSQL cluster."** Database replicas require:
 
-1. Một giao thức replication và vai trò primary/replica phù hợp.
-2. Quản lý WAL, conflict, failover và split-brain theo giải pháp database.
-3. Storage tách biệt/replicated đúng thiết kế, backup/restore đã kiểm thử.
-4. Client routing tới primary và cơ chế failover.
+1. A proper replication protocol and primary/replica roles.
+2. WAL, conflict, failover, and split-brain management per database design.
+3. Separate/properly replicated storage plus tested backup/restore.
+4. Client routing to the primary and failover handling.
 
-Nếu vô tình cho ba tiến trình PostgreSQL cùng truy cập một data directory qua shared volume mà không có giải pháp được DB hỗ trợ, rủi ro hỏng dữ liệu rất lớn. Dữ liệu bền vững và distributed database là hai bài toán khác với manual horizontal scaling của stateless API.
+Accidentally letting three PostgreSQL processes share one data directory over a shared volume without DB-supported clustering creates high risk of data corruption. Durable state and distributed databases are a very different problem from manually scaling stateless APIs horizontally.
 
-### Scale không tạo thêm năng lực downstream
+### Scaling does not add downstream capacity
 
-Khi tăng API từ 1 lên 5 replica, mỗi replica có pool 20 connection thì tối đa có thể tới **100 connection** từ API, chưa kể worker và tool khác. Nếu database cho phép ít connection hơn hoặc trở thành bottleneck, latency có thể xấu đi. Tương tự, scale worker không giúp khi queue đã bị giới hạn throughput hay gọi một external API có rate limit thấp.
+Scaling an API from 1 to 5 replicas, each with a 20-connection pool, can open up to **100 connections** from the API alone, excluding workers and admin tools. If the database permits fewer connections or becomes the bottleneck, latency gets worse. Likewise, scaling workers does not help when the queue itself or a rate-limited external API caps throughput.
 
-Một kế hoạch scale phải xem **capacity toàn chuỗi**, không chỉ số container:
+A scaling plan must evaluate **end-to-end chain capacity**, not just container counts:
 
 ```text
 HTTP clients → gateway → N API replicas → DB pool → PostgreSQL
                                       ↘ queue → workers
 ```
 
-Đo throughput/latency/error rate ở các bước, đặt resource limits, và kiểm tra concurrency/idempotency thay vì cho rằng tăng N luôn tăng năng lực tuyến tính.
+Measure throughput, latency, and error rates along the chain, set resource limits, and verify concurrency/idempotency rather than assuming increasing N scales capacity linearly.
 
-## 12. Ma trận chẩn đoán scaling, restart và recovery
+## 12. Diagnostic matrix for scaling, restarts, and recovery
 
-| Triệu chứng | Khả năng cao | Cách kiểm tra hoặc xử lý |
+| Symptom | Likely cause | How to check or fix |
 | --- | --- | --- |
-| `--scale api=3` nhưng chỉ một container tạo được | `container_name` cố định, config lỗi, image/start fail hoặc thiếu tài nguyên | `docker compose config`, `ps -a`, logs và kiểm tra tên/container resource. |
-| Replica thứ hai lỗi publish port | Mọi replica tranh cùng host port cố định | Bỏ host port backend; dùng một gateway và discovery phù hợp. |
-| `docker compose config --services` chỉ có một dòng `api` | Nó liệt kê tên **service**, không phải replica | Dùng `docker compose ps -q api` và `ps -a` để đếm container. |
-| Có ba replica nhưng request vẫn đến một replica | DNS/proxy cache, keep-alive/sticky routing | Kiểm tra service DNS, gateway dynamic resolver và phân phối traffic bằng công cụ quan sát thật. |
-| Scale lên rồi CPU host vẫn 100% | Tất cả replica dùng cùng host, quá tải CPU vật lý hoặc downstream | `docker stats`, capacity host và profile ứng dụng; thêm node cần nền tảng khác. |
-| `mem_limit` bật nhưng container bị OOM | Limit quá thấp hoặc memory leak | Inspect OOMKilled, logs, memory profile; không chỉ tăng replica. |
-| Healthcheck báo unhealthy mà không tự restart | Process vẫn running; restart policy không kích hoạt theo health | Xem health output và sửa nguyên nhân; cần controller nếu muốn replace theo health. |
-| Process crash rồi restart liên tục | `restart` policy đang phản ứng nhưng bug chưa sửa | Xem exit code/RestartCount và logs; đừng coi vòng lặp restart là phục hồi thành công. |
-| Docker host chết làm mất mọi replica | Toàn bộ replica cùng host, không có multi-node scheduler | Xem kiến trúc HA/cluster, failure domains, backup và failover. |
-| Scale database làm phát sinh dữ liệu khác nhau | Tạo nhiều DB độc lập hoặc shared storage sai cách | Dừng thử nghiệm, bảo vệ volume, thiết kế replication/failover DB chuyên dụng. |
-| Giảm replica làm mất job | App chưa drain/ack/checkpoint khi dừng | `stop_grace_period`, signal handler, queue retry/idempotency và kiểm tra nghiệp vụ. |
-| Autoscaler đề xuất N mới nhưng pod pending | Cluster không có node đủ CPU/RAM hoặc placement không hợp lệ | Xem scheduler events, quota, node autoscaler/capacity, không coi replica count là đã chạy. |
-| `--scale api=3` chạy trên daemon khác | Docker context/endpoint bị thay | `docker context show`, `docker info`; không suy từ directory hay project name. |
-| Docker Swarm không tự tăng replicas theo CPU | Swarm không có HPA built-in như Kubernetes | Xây/dùng controller metrics phù hợp, có rate limit/cooldown; phân biệt desired count và autoscale. |
+| `--scale api=3` creates only one container | Fixed `container_name`, config error, image/startup crash, or insufficient resources | `docker compose config`, `ps -a`, logs, inspect names/container resources. |
+| Second replica fails on port publishing | All replicas contend for the same fixed host port | Remove backend host ports; add a gateway and proper discovery. |
+| `docker compose config --services` shows one `api` line | Lists **service** names, not replicas | Use `docker compose ps -q api` and `ps -a` to count containers. |
+| Three replicas exist yet requests hit only one | DNS/proxy caching, keep-alive/sticky routing | Inspect service DNS, gateway dynamic resolver, and real traffic distribution metrics. |
+| Scaled up yet host CPU stays 100% | All replicas share one host; physical CPU or downstream saturated | `docker stats`, host capacity, app profiling; adding nodes needs another platform. |
+| `mem_limit` set yet container OOMs | Limit too low or memory leak | Inspect `OOMKilled`, logs, memory profiles; do not just add replicas. |
+| Healthcheck reports `unhealthy` without restarting | Process is still running; restart policy does not trigger on health | Read health output and fix root cause; use a controller if health-driven replacement is needed. |
+| Process crashes and restarts repeatedly | `restart` policy is firing, bug remains unfixed | Check exit codes/`RestartCount` and logs; never treat restart loops as recovery. |
+| Docker host dies, taking all replicas down | All replicas sat on one host with no multi-node scheduler | Review HA/cluster architecture, failure domains, backups, and failover. |
+| Scaling DB produces diverging data | Created independent DBs or unsafe shared storage | Stop experiment, protect volumes, design proper DB replication/failover. |
+| Scaling down drops jobs | App lacks stop draining/ack/checkpointing | `stop_grace_period`, signal handlers, queue retries/idempotency, business validation. |
+| Autoscaler requests new N yet pods stay `Pending` | Cluster lacks nodes with free CPU/RAM or invalid placement | Check scheduler events, quotas, node autoscaler/capacity; do not assume requested count is running. |
+| `--scale api=3` runs on the wrong daemon | Docker context/endpoint was switched | `docker context show`, `docker info`; never infer from directory or project name alone. |
+| Docker Swarm does not autoscale replicas on CPU | Swarm lacks Kubernetes-style built-in CPU HPA | Deploy/use a suitable metrics controller with rate limits/cooldowns; separate desired count from autoscaling. |
 
-### Quy trình điều tra nên theo lớp
+### Layered investigation sequence
 
 ```bash
-# 1. Xác nhận đang làm việc với daemon/project nào
+# 1. Confirm which daemon and project you are operating on
 docker context show
 docker compose -p scale-manual-lab -f compose.yaml config --quiet
 
-# 2. Xem container và sức khỏe từng replica
+# 2. Inspect containers and each replica's health
 docker compose -p scale-manual-lab -f compose.yaml ps -a
 docker compose -p scale-manual-lab -f compose.yaml ps -q api
 
-# 3. Xem log service sau khi scale/crash
+# 3. Read service logs after scaling or crashes
 docker compose -p scale-manual-lab -f compose.yaml logs --tail=80 api
 
-# 4. Quan sát tài nguyên nếu lab vẫn còn chạy
+# 4. Watch live resources if the lab is still running
 docker stats
 ```
 
-Phân biệt **số replica mong muốn từ lệnh gần nhất**, **số container đang tồn tại**, **số container running** và **số replica healthy/ready thực sự phục vụ**. Chúng có thể khác nhau trong quá trình tạo, chờ readiness, crash/restart, hoặc do người vận hành chưa chạy lệnh scale lại.
+Distinguish **desired replicas from the last command**, **existing containers**, **running containers**, and **healthy/ready replicas actually serving traffic**. These counts can diverge during creation, readiness checks, crashes/restarts, or if an operator forgot to re-apply the scale flag.
 
-## 13. Thiết kế kiểm thử tải và tài nguyên có thể tái tạo trong CI
+## 13. Designing reproducible load and resource tests in CI
 
-Trong môi trường CI, một bài test scaling có thể có các giai đoạn:
+In CI, a scaling test pipeline might include these stages:
 
-1. **Cô lập daemon và project:** chọn Docker context kiểm thử, tên project duy nhất theo job; không nhầm production endpoint hay xóa volume thật.
-2. **Kiểm tra cấu hình:** chạy `docker compose config --quiet`, xác minh không có `container_name` cố định/host port tranh chấp khi scale.
-3. **Dựng một replica:** xác nhận endpoint `/id` và healthcheck của container hoạt động.
-4. **Scale lên N:** gọi `up -d --scale api=N api` với N cố định, có giới hạn tài nguyên runner; xác minh thực tế có N container và cả N đạt điều kiện sẵn sàng sau deadline hợp lý.
-5. **Thử phân phối traffic:** dùng client/gateway đúng con đường thật; đo ID replica đã phục vụ và latency/error rate. **Không dùng chỉ một request** để kết luận load balancer phân phối đúng.
-6. **Thử lỗi trong môi trường disposable:** làm một instance unhealthy rồi kiểm chứng Compose không tự thay nó; chủ động làm một process exit nonzero và kiểm chứng restart policy ở cùng host.
-7. **Scale xuống:** quan sát stop/drain, bảo đảm request hoặc queue job đang xử lý không bị mất trái hợp đồng ứng dụng.
-8. **Thu bằng chứng:** logs, health states, CPU/memory và kết quả test; che secrets, không in credential của database/cloud.
-9. **Dọn đúng scope:** `docker compose down` trên project lab; không xóa named volume bừa bãi.
+1. **Isolate daemon and project:** select a test Docker context and a unique per-job project name; never hit production endpoints or delete real volumes.
+2. **Validate config:** run `docker compose config --quiet` and verify no fixed `container_name` or conflicting host ports block scaling.
+3. **Start one replica:** confirm `/id` and container healthchecks work.
+4. **Scale to N:** run `up -d --scale api=N api` with a fixed N within runner resource limits; verify N containers exist and all N become ready within a reasonable deadline.
+5. **Test traffic distribution:** route requests through the real client/gateway path; record served replica IDs and latency/error rates. **Never rely on a single request** to claim load balancing works.
+6. **Fault-test in a disposable environment:** mark one instance unhealthy and verify Compose does not replace it automatically; force one process to exit non-zero and verify same-host restart policy behavior.
+7. **Scale down:** verify stop/drain behavior so in-flight requests or queue jobs are not lost against application guarantees.
+8. **Collect evidence:** logs, health states, CPU/memory, and test outcomes; redact secrets and never print DB/cloud credentials.
+9. **Clean up in scope:** `docker compose down` on the lab project; never delete named volumes carelessly.
 
-**Một file Compose test không phải tài liệu chứng minh autoscaling.** Muốn kiểm thử autoscaler thật, phải dựng controller và metrics pipeline, mô phỏng tải đủ điều kiện, quan sát quyết định thay `replicas`, việc scheduler tạo workload, readiness, load distribution và scale-down stabilization. Đó là một bài kiểm thử **nền tảng orchestration**, khác phép thử `up --scale` thủ công.
+**A Compose test file does not prove autoscaling.** Testing a real autoscaler requires deploying the controller and metrics pipeline, generating qualifying load, observing `replicas` updates, scheduler placement, readiness, load distribution, and scale-down stabilization. That is an **orchestration-platform test**, distinct from manual `up --scale`.
 
-### Không cố chứng minh multi-node HA trên một host
+### Do not try to prove multi-node HA on a single host
 
-Nếu CI chỉ có một daemon, bạn có thể xác minh syntax Compose, scale và restart policy local. Nhưng **không thể chứng minh failover qua mất node** chỉ bằng việc kill một container trên host đó. Bài kiểm thử multi-node HA cần cluster ít nhất nhiều node, phân tán replica, kịch bản node failure được kiểm soát, theo dõi recovery và xác minh storage/ingress. Chỉ thử khi được phép vận hành môi trường test tương ứng.
+If CI has only one daemon, you can validate Compose syntax, manual scaling, and local restart policies. However, **you cannot prove node-loss failover** by killing a container on that single host. Multi-node HA testing requires an actual multi-node cluster, spread replicas, controlled node failure injection, recovery monitoring, and storage/ingress verification—only run where authorized.
 
-## 14. Checklist vận hành và câu hỏi tự kiểm tra
+## 14. Operational checklist and self-check questions
 
-- [ ] Phân biệt scale thủ công `docker compose up --scale service=N` với controller autoscaling theo metrics.
-- [ ] Biết Compose standalone tạo nhiều container trên **daemon đang kết nối**, không tự chia workload qua nhiều host.
-- [ ] Không gắn `container_name` cố định hoặc host port cố định cho service muốn scale nhiều replica.
-- [ ] Biết cùng service name trên Docker network không bảo đảm load balancing/health-aware proxy đúng.
-- [ ] Kiểm tra ứng dụng có stateless hoặc quản lý session, cache, uploads và job concurrency phù hợp trước khi tăng N.
-- [ ] Hiểu `cpus`, `mem_limit` và `pids_limit` là giới hạn tài nguyên, không phải trigger autoscaling.
-- [ ] Tính capacity tổng của nhiều replica và downstream như database connection pool, queue, external API.
-- [ ] Phân biệt `restart` policy khi process thoát với healthcheck trạng thái `unhealthy`.
-- [ ] Không coi restart cùng daemon là tự phục hồi khi **cả host** bị mất.
-- [ ] Không scale database bằng cách nhân container nếu chưa có topology replication/HA được DB hỗ trợ.
-- [ ] Biết autoscaling cần metrics, controller, min/max, stabilization, scheduler và capacity.
-- [ ] Hiểu Swarm/Kubernetes có desired state reconciliation, nhưng autoscaling CPU của Swarm không mặc định như HPA.
-- [ ] Phân biệt pod/workload autoscaling với **node autoscaling**.
-- [ ] Có kế hoạch graceful stop, retry, readiness và data durability khi scale lên/xuống hoặc phục hồi lỗi.
-- [ ] Dùng project/daemon test riêng, quan sát `ps`/logs/metrics và dọn tài nguyên đúng phạm vi.
+- [ ] Distinguish manual scaling (`docker compose up --scale service=N`) from a metric-driven autoscaling controller.
+- [ ] Know that standalone Compose spawns containers on **the connected daemon**, not across multiple hosts automatically.
+- [ ] Avoid fixed `container_name` or fixed host ports on services meant to scale across replicas.
+- [ ] Know that sharing a service name on a Docker network does not guarantee proper load balancing or health-aware proxying.
+- [ ] Confirm the app is stateless or handles sessions, caches, uploads, and job concurrency safely before raising N.
+- [ ] Understand `cpus`, `mem_limit`, and `pids_limit` are resource caps, not autoscaling triggers.
+- [ ] Budget combined capacity across replicas plus downstream dependencies such as DB connection pools, queues, and external APIs.
+- [ ] Distinguish `restart` policies on process exit from `unhealthy` healthcheck status.
+- [ ] Never equate same-daemon restarts with self-healing when **an entire host** goes down.
+- [ ] Never scale databases by multiplying containers without DB-supported replication/HA topology.
+- [ ] Understand autoscaling needs metrics, a controller, min/max bounds, stabilization, a scheduler, and cluster capacity.
+- [ ] Know Swarm/Kubernetes offer desired-state reconciliation, while Swarm lacks built-in CPU HPA like Kubernetes.
+- [ ] Distinguish pod/workload autoscaling from **node autoscaling**.
+- [ ] Plan graceful stops, retries, readiness, and data durability across scale up/down and failure recovery.
+- [ ] Use isolated test projects/daemons, observe `ps`/logs/metrics, and clean up within the proper scope.
 
-**Câu hỏi 1:** Bạn chạy `docker compose up -d --scale api=3`. Nếu lưu lượng tăng gấp đôi sau đó, Compose có tự tạo replica thứ tư không? **Không.** Lệnh chỉ đặt số replica tại lần thao tác đó. Cần người vận hành hoặc một controller bên ngoài đưa ra quyết định mới.
+**Question 1:** You run `docker compose up -d --scale api=3`. If traffic doubles later, will Compose automatically create a fourth replica? **No.** That command only sets the replica count for that run. An operator or an external controller must make a new scaling decision.
 
-**Câu hỏi 2:** Đặt `restart: always` có bảo đảm API chuyển từ host A sang host B khi A mất điện không? **Không.** Restart policy do daemon hiện tại thực thi; cần hệ điều phối đa node và hạ tầng còn hoạt động để có khả năng reschedule.
+**Question 2:** Does setting `restart: always` ensure the API moves from Host A to Host B if A loses power? **No.** Restart policies are executed by the local daemon; rescheduling requires a multi-node orchestrator and surviving cluster infrastructure.
 
-**Câu hỏi 3:** API có `healthcheck` trả unhealthy nhưng process vẫn chạy. Docker Compose local có tự kill và replace replica không? **Không mặc định.** Health status là tín hiệu; Engine restart policy không kích hoạt chỉ vì unhealthy.
+**Question 3:** An API has a `healthcheck` returning unhealthy while its process keeps running. Does local Docker Compose automatically kill and replace that replica? **Not by default.** Health status is a signal; Engine restart policies do not fire solely on `unhealthy`.
 
-**Câu hỏi 4:** Vì sao ba container `api` cùng publish `127.0.0.1:18080:8000` không cùng hoạt động trên một host? **Vì tranh một host IP/protocol/port**. Để backend nghe cổng nội bộ và có gateway/load balancer riêng.
+**Question 4:** Why cannot three `api` containers all publish `127.0.0.1:18080:8000` on one host? **Because they contend for the same host IP/protocol/port.** Have backends listen on an internal port behind a dedicated gateway/load balancer.
 
-**Câu hỏi 5:** Nếu chạy ba replica với `mem_limit: 256m`, có phải Docker đã dành sẵn chính xác 768 MiB cho chúng? **Không.** Đó là trần cấu hình có thể cộng lại, không phải bộ nhớ đã được reserve hay capacity của host tự tăng.
+**Question 5:** If you run three replicas with `mem_limit: 256m`, has Docker pre-reserved exactly 768 MiB for them? **No.** That is the sum of configured ceilings, not pre-reserved memory or increased host capacity.
 
-**Câu hỏi 6:** Kubernetes HPA tăng số replica từ 3 lên 5, nhưng cluster không còn node đủ tài nguyên. Kết quả nào có thể xảy ra? **Pod mới có thể pending**, vì tăng replica count không đồng nghĩa tự có thêm node. Cần capacity/node autoscaling phù hợp.
+**Question 6:** Kubernetes HPA scales replicas from 3 to 5, yet the cluster has no node with sufficient free resources. What happens? **New pods remain pending**, because raising replica counts does not add nodes. Proper capacity or node autoscaling is needed.
 
-**Câu hỏi 7:** Có thể scale PostgreSQL bằng `--scale db=3` để có HA database không? **Không.** Multi-primary/replication/failover/storage cần thiết kế chuyên dụng; nhân ba container database có thể tạo ba DB độc lập hoặc rủi ro dữ liệu nghiêm trọng nếu dùng chung PGDATA sai cách.
+**Question 7:** Can you scale PostgreSQL with `--scale db=3` to get an HA database? **No.** Multi-primary/replication/failover/storage require specialized designs; tripling database containers creates three separate DBs or risks severe data corruption if they share PGDATA improperly.
 
-**Câu hỏi 8:** Lệnh `docker compose up --scale api=3` thành công nhưng Nginx tiếp tục gửi mọi request tới một IP cũ. Có chắc scaling đã thất bại không? **Chưa đủ kết luận.** Kiểm tra số container/health bằng Compose, rồi xem cơ chế DNS/upstream cache và load balancing của proxy.
+**Question 8:** `docker compose up --scale api=3` succeeds, yet Nginx keeps sending all requests to one old IP. Does that prove scaling failed? **Insufficient to conclude.** Verify container count and health via Compose, then inspect the proxy's DNS/upstream caching and load-balancing config.
 
-**Kết luận:** **Scale thủ công** bằng Docker Compose điều chỉnh số container của một service trên Docker daemon hiện tại. **Autoscaling** cần metrics và controller chủ động thay đổi số replica theo tải; **tự phục hồi đa máy** cần cluster scheduler, nhiều node và reconciliation khi workload/node hỏng. `restart` và `healthcheck` trong Compose hữu ích cho vận hành một host nhưng không tự biến nó thành hệ thống HA đa node. Hãy thiết kế ứng dụng có thể nhân bản, quản lý tài nguyên và dữ liệu đúng cách, rồi chọn Compose, Swarm hoặc Kubernetes dựa trên nhu cầu thực tế về capacity, uptime và độ phức tạp vận hành.
+**Conclusion:** **Manual scaling** with Docker Compose adjusts a service's container count on the active Docker daemon. **Autoscaling** requires metrics and a controller that actively adjusts replica counts under load; **multi-host self-healing** requires a cluster scheduler, multiple nodes, and reconciliation when workloads or nodes fail. `restart` and `healthcheck` in Compose are valuable for single-host operations, yet they do not turn a single host into a multi-node HA system. Design applications to be safely replicable, manage resources and data carefully, and choose Compose, Swarm, or Kubernetes based on real capacity, uptime, and operational complexity needs.

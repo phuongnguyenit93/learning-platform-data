@@ -1,80 +1,80 @@
-# Kích thước yêu cầu, phản hồi và ảnh hưởng của nén
+# Request Size, Response Size, and Compression Impact
 
-Một ứng dụng di động gửi `GET /products` và nhận JSON 2 MiB. Khi kết nối Wi‑Fi tốt, thời gian tải có thể chấp nhận được; trên mạng di động độ trễ cao, body lớn khiến người dùng chờ lâu và tốn dữ liệu. Bật `Content-Encoding: gzip` có thể thu nhỏ JSON còn vài trăm KiB, nhưng lại cần CPU để nén/giải nén. Nếu body đã là JPEG hoặc ZIP, nén thêm có thể **không tiết kiệm được byte nào**, thậm chí khiến response lớn hơn. Với request upload, câu chuyện đảo chiều: server phải nhận, giới hạn, giải mã và kiểm tra dữ liệu **do client gửi**, có nguy cơ bị khai thác nếu tin vào kích thước khai báo.
+A mobile app sends `GET /products` and receives 2 MiB of JSON. Over fast Wi‑Fi, the download time may be acceptable; over a high-latency cellular link, the large body keeps users waiting and consumes data. Enabling `Content-Encoding: gzip` can shrink the JSON down to a few hundred KiB, yet costs CPU to compress and decompress. If the body is already a JPEG or ZIP file, compressing it again may **save zero bytes**—or even make the response larger. For uploads, the story flips: the server must receive, bound, decode, and validate **client-supplied** data, risking exploitation if it blindly trusts declared sizes.
 
-Bài **“Kích thước yêu cầu, phản hồi và ảnh hưởng của nén”** thuộc chương **Hiệu năng** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Ta tiếp tục hành trình URL → HTTP method → request headers/body → gateway/server → response status/headers/body → client trên HTTP/1.1, HTTP/2 và HTTP/3. Trọng tâm là **đo đúng kích thước ở từng lớp, thương lượng nén bằng `Accept-Encoding`/`Content-Encoding`, quyết định khi nào nên nén, bảo vệ server khỏi payload quá lớn và giải nén phình to**, cùng bài thực hành Java 17, browser Fetch và `curl`.
+The lesson **"Request Size, Response Size, and Compression Impact"** belongs to the **Performance** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. We continue along the URL → HTTP method → request headers/body → gateway/server → response status/headers/body → client journey across HTTP/1.1, HTTP/2, and HTTP/3. The focus is **measuring sizes accurately at each layer, negotiating compression with `Accept-Encoding`/`Content-Encoding`, deciding when to compress, and protecting servers against oversized payloads and decompression bombs**, accompanied by hands-on Java 17, browser Fetch, and `curl` exercises.
 
-> **Phạm vi:** Các số byte, độ trễ, tỷ lệ nén, giới hạn body và cấu hình trong bài là **giả định minh họa**. Phần ví dụ localhost được giới hạn kích thước và số requests; không phải khuyến nghị bật nén mọi payload hoặc thử tải vào hệ thống thật.
+> **Scope:** Byte counts, latencies, compression ratios, body caps, and configurations in this lesson are **illustrative assumptions**. Localhost examples are bounded in size and request count; they are not recommendations to enable compression on every payload or load-test live systems.
 
-## 1. Một request/response HTTP có nhiều loại “kích thước”
+## 1. An HTTP Request/Response Has Multiple Kinds of "Size"
 
-Cùng một HTTP exchange có nhiều cách đếm byte, không được gọi tất cả là “body size”:
+A single HTTP exchange has several byte counts; never call all of them "body size":
 
-| Đại lượng | Đếm thứ gì? | Vì sao quan trọng? |
+| Metric | What Does It Count? | Why Does It Matter? |
 |---|---|---|
-| **Request URL/target length** | Path + query, bao gồm các ký tự đã percent-encode | Có thể gặp giới hạn request-line/`:path` và thông tin nhạy cảm trong URL |
-| **Request headers size** | Tên, giá trị các fields; serialization/framing tùy giao thức | Header/cookie/token quá lớn có thể bị từ chối |
-| **Request body encoded size** | Bytes của representation **sau content coding**, trước/sau transfer framing tùy metric | Giới hạn upload qua gateway và network |
-| **Request body decoded size** | Bytes khi bỏ `Content-Encoding` nếu có | Memory/CPU, parser và validation |
-| **Response headers size** | Fields `Content-Type`, `Cache-Control`, `Set-Cookie`, v.v. | Nhiều cookies/metadata có thể tốn bytes/latency |
-| **Response body encoded size** | Body representation sau gzip/br/zstd nếu áp dụng | Dung lượng truyền thực tế ở HTTP content layer |
-| **Response body decoded size** | Body sau khi giải content coding | RAM, parse và kết quả ứng dụng dùng |
-| **Transfer/framing overhead** | HTTP/1.1 chunk framing, HTTP/2/3 frame metadata | Bytes trên transport có thể lớn hơn encoded representation |
-| **Transport/security overhead** | TCP/IP/TLS hoặc QUIC/UDP/IP packets | Tổng wire bytes lớn hơn HTTP payload |
-| **Application object size** | Object/map/DOM/image pixels sau parse | Không nhất thiết bằng JSON bytes hoặc body decoded size |
+| **Request URL/target length** | Path + query, including percent-encoded characters | Can hit request-line/`:path` limits and expose sensitive info in URLs |
+| **Request headers size** | Field names and values; protocol-specific serialization/framing | Oversized headers/cookies/tokens can be rejected |
+| **Request body encoded size** | Representation bytes **after content coding**, before/after transfer framing per metric | Upload caps across gateways and networks |
+| **Request body decoded size** | Bytes after stripping `Content-Encoding` if present | Memory/CPU, parsers, and validation |
+| **Response headers size** | Fields like `Content-Type`, `Cache-Control`, `Set-Cookie`, etc. | Numerous cookies/metadata cost bytes and latency |
+| **Response body encoded size** | Representation body after gzip/br/zstd if applied | Actual payload transferred at the HTTP content layer |
+| **Response body decoded size** | Body after decoding content coding | RAM, parsing, and application-usable data |
+| **Transfer/framing overhead** | HTTP/1.1 chunk framing, HTTP/2/3 frame metadata | Bytes on transport can exceed the encoded representation |
+| **Transport/security overhead** | TCP/IP/TLS or QUIC/UDP/IP packets | Total wire bytes exceed HTTP payload |
+| **Application object size** | Objects/maps/DOM/image pixels after parsing | Need not match JSON bytes or decoded body size |
 
-Một response có **`Content-Length: 50000`** không có nghĩa ứng dụng chỉ dùng 50 KB RAM: JSON parser có thể tạo hàng nghìn objects, hoặc ảnh nén 50 KB có thể giải thành hàng chục MiB pixels.
+A response with **`Content-Length: 50000`** does not mean the application uses only 50 KB of RAM: a JSON parser can allocate thousands of objects, or a 50 KB compressed image can decode into tens of MiB of pixels.
 
-## 2. Những lớp biến đổi trên đường đi từ object tới wire
+## 2. Transformation Layers Along the Path from Object to Wire
 
-Một JSON response có thể đi qua:
+A JSON response may pass through:
 
 ```mermaid
 flowchart LR
-    A["Object / dữ liệu DB"] --> B["Serialize JSON UTF-8"]
-    B --> C["Content coding: gzip/br/zstd (tùy chọn)"]
+    A["Objects / DB data"] --> B["Serialize UTF-8 JSON"]
+    B --> C["Content coding: gzip/br/zstd (optional)"]
     C --> D["HTTP message/frames"]
-    D --> E["TLS/QUIC và network packets"]
-    E --> F["Client nhận encoded body"]
-    F --> G["Giải Content-Encoding"]
-    G --> H["Parse JSON/validate schema"]
+    D --> E["TLS/QUIC and network packets"]
+    E --> F["Client receives encoded body"]
+    F --> G["Decode Content-Encoding"]
+    G --> H["Parse JSON / validate schema"]
     H --> I["Application objects"]
 ```
 
-Với request, chuỗi tương tự đi theo chiều ngược: client serialize → có thể nén → gửi → server nhận encoded bytes → giải nén → parse/validate → xử lý.
+For requests, the chain runs in reverse: client serializes → optionally compresses → sends → server receives encoded bytes → decompresses → parses/validates → processes.
 
-### Phân biệt ba thao tác
+### Distinguish Three Operations
 
-- **Serialization** chuyển cấu trúc dữ liệu thành representation bytes, chẳng hạn object Java → UTF-8 JSON.
-- **Compression (content coding)** biến đổi bytes để giảm kích thước representation, ví dụ gzip/br; bên nhận giải mã trước khi parse JSON.
-- **Encryption** bảo vệ kênh liên lạc như TLS, **không phải nén**. Dữ liệu đã mã hóa thường không nén hiệu quả, vì vậy nội dung nên được nén **trước** khi TLS bảo vệ ở phía gửi.
+- **Serialization** converts data structures into representation bytes, such as Java objects → UTF-8 JSON.
+- **Compression (content coding)** transforms bytes to shrink representation size, such as gzip/br; the receiver decodes before parsing JSON.
+- **Encryption** protects the communication channel via TLS, and **is not compression**. Encrypted data typically resists compression, so content should be compressed **before** TLS protects it on the sender side.
 
-HTTP/2 dùng **HPACK** và HTTP/3 dùng **QPACK** để nén **header fields**. Chúng **khác** `Content-Encoding: gzip` dùng cho **body**. Bật HTTP/2/3 không tự bảo đảm body JSON được nén.
+HTTP/2 uses **HPACK** and HTTP/3 uses **QPACK** to compress **header fields**. They **differ from** `Content-Encoding: gzip` used for **bodies**. Enabling HTTP/2/3 does not automatically compress JSON bodies.
 
-## 3. Đơn vị KB, KiB, MB và MiB
+## 3. KB, KiB, MB, and MiB Units
 
-Hai hệ đơn vị thường gặp:
+Two unit systems are common:
 
-| Đơn vị | Số byte |
+| Unit | Byte Count |
 |---|---:|
-| 1 kB | 1.000 |
-| 1 KiB | 1.024 |
-| 1 MB | 1.000.000 |
-| 1 MiB | 1.048.576 |
+| 1 kB | 1,000 |
+| 1 KiB | 1,024 |
+| 1 MB | 1,000,000 |
+| 1 MiB | 1,048,576 |
 
-Một file `1 MiB` có 1.048.576 bytes, **không phải** 1.000.000 bytes. Khi giới hạn request size, ghi rõ dạng bytes hoặc MiB để tránh sự cố ở biên.
+A `1 MiB` file contains 1,048,576 bytes, **not** 1,000,000 bytes. When specifying request size limits, state bytes or MiB explicitly to prevent off-by-unit boundary issues.
 
-Ví dụ API giới hạn **1 MiB**:
+Example API cap of **1 MiB**:
 
 ```text
 maxDecodedBodyBytes = 1_048_576
 ```
 
-Giới hạn đó cần được áp dụng ở **đúng tầng và đúng đại lượng**. Một reverse proxy có thể giới hạn **bytes nhận trên mạng/encoded body**, trong khi JSON decoder cần giới hạn **decoded body** sau giải nén.
+That limit must be enforced at **the right layer on the right quantity**. A reverse proxy may cap **network-received / encoded body bytes**, while the JSON decoder needs to cap **decoded body bytes** after decompression.
 
-### Ký tự khác byte
+### Characters Differ from Bytes
 
-Một chuỗi có dấu tiếng Việt thường cần nhiều hơn một byte/ký tự trong UTF-8. `Content-Length` nói về **octets**, không phải số lượng ký tự Unicode hay số ký tự hiển thị. Không dùng `String.length()` của Java để đặt `Content-Length` cho chuỗi UTF-8.
+A string with Vietnamese diacritics often takes more than one byte per character in UTF-8. `Content-Length` counts **octets**, not Unicode characters or grapheme clusters. Never use Java's `String.length()` to set `Content-Length` for a UTF-8 string.
 
 ```java
 String text = "Xin chào HTTP";
@@ -87,29 +87,29 @@ System.out.println(charactersInUtf16);
 System.out.println(bytesInUtf8);
 ```
 
-Số byte có thể khác số code units vì dấu và Unicode. Với HTTP message framing, hãy đo **bytes thực tế gửi**.
+Byte counts can differ from code units due to accents and Unicode. For HTTP message framing, measure **actual bytes transmitted**.
 
-## 4. Vì sao body lớn tác động tới latency và throughput?
+## 4. Why Do Large Bodies Affect Latency and Throughput?
 
-Để hình dung chi phí tải body, dùng phép ước lượng đơn giản:
+To picture body download cost, use a simple estimate:
 
 \[
 T_{\mathrm{transfer}}\ \gtrsim\
 \frac{S_{\mathrm{wire}}\times 8}{B_{\mathrm{effective}}}
 \]
 
-Trong đó `S_wire` là số bytes truyền hữu ích ở tầng đo, `B_effective` là băng thông hữu hiệu tính bằng bits/s. Dấu `≳` nhắc rằng còn RTT, retransmission, protocol overhead, scheduling, flow control và congestion.
+Where `S_wire` is useful bytes transferred at the measured layer and `B_effective` is effective bandwidth in bits/s. The `≳` symbol reminds us that RTT, retransmissions, protocol overhead, scheduling, flow control, and congestion also apply.
 
-Ví dụ tải 2 MiB trên đường truyền đạt hiệu dụng **4 Mbit/s**:
+Example downloading 2 MiB over a link achieving **4 Mbit/s** effective bandwidth:
 
 \[
 2\times 1{,}048{,}576 \times 8 / 4{,}000{,}000
-\approx 4{,}19\ \mathrm{s}.
+\approx 4.19\ \mathrm{s}.
 \]
 
-Nếu content coding giảm body xuống 250 KiB, thời gian truyền tương tự có thể gần **0,52 s** theo mô hình lý tưởng; vẫn phải tính chi phí nén/giải nén, network setup và server time.
+If content coding shrinks the body to 250 KiB, transfer time under the ideal model drops near **0.52 s**; you still must count compression/decompression cost, network setup, and server time.
 
-### Mô hình tổng hợp có chi phí nén
+### Composite Model Including Compression Costs
 
 \[
 T_{\mathrm{total}}
@@ -121,22 +121,22 @@ T_{\mathrm{total}}
 + T_{\mathrm{parse}}.
 \]
 
-Từng phần có thể overlap trong streaming; đây không phải một công thức bắt buộc cộng tuần tự cho mọi implementation.
+Phases can overlap when streaming; this is not a strict sequential addition formula for every implementation.
 
-**Kết luận quan trọng:** body nén nhỏ hơn không tự đồng nghĩa response nhanh hơn. Nếu response gốc chỉ 200 bytes và server tốn 5 ms để nén, CPU overhead có thể lớn hơn lợi ích tải mạng.
+**Key takeaway:** a smaller compressed body does not automatically mean a faster response. If the raw response is only 200 bytes and the server spends 5 ms compressing it, CPU overhead can outweigh any network savings.
 
-## 5. Tỷ lệ nén và phần trăm tiết kiệm: hai công thức khác nhau
+## 5. Compression Ratio and Savings Percentage: Two Different Formulas
 
-Giả sử JSON UTF-8 1.000.000 bytes, gzip còn 250.000 bytes:
+Suppose raw UTF-8 JSON is 1,000,000 bytes, and gzip produces 250,000 bytes:
 
-**Tỷ lệ kích thước đã nén / gốc:**
+**Encoded-to-raw ratio:**
 
 \[
 r=\frac{S_{\mathrm{encoded}}}{S_{\mathrm{raw}}}
-=\frac{250000}{1000000}=0{,}25.
+=\frac{250000}{1000000}=0.25.
 \]
 
-**Phần trăm giảm kích thước:**
+**Size reduction percentage:**
 
 \[
 \mathrm{savings}=
@@ -145,7 +145,7 @@ r=\frac{S_{\mathrm{encoded}}}{S_{\mathrm{raw}}}
 =75\%.
 \]
 
-**Hệ số phình khi giải nén:**
+**Decompression expansion factor:**
 
 \[
 \mathrm{expansion\ factor}
@@ -153,43 +153,43 @@ r=\frac{S_{\mathrm{encoded}}}{S_{\mathrm{raw}}}
 =4.
 \]
 
-Cần nói rõ đang dùng “compression ratio 4:1” (raw/encoded), “encoded ratio 25%” hay “savings 75%”. Các nhóm metric khác nhau có thể dùng định nghĩa “ratio” khác nhau.
+Always specify whether you mean "compression ratio 4:1" (raw/encoded), "encoded ratio 25%", or "savings 75%". Different metric tools define "ratio" differently.
 
-### Một ví dụ thứ hai
+### A Second Example
 
-Body 1.000 bytes, gzip thành 1.040 bytes:
+A 1,000-byte body becomes 1,040 bytes after gzip:
 
-- `r=104%`;
-- `savings=-4%`;
-- Nén **làm body lớn hơn** 40 bytes, chưa tính header/framing.
+- `r = 104%`;
+- `savings = -4%`;
+- Compression **made the body 40 bytes larger**, before headers/framing.
 
-Vì vậy server có thể chọn **không nén response nhỏ hoặc khó nén**, ngay cả khi client đã liệt kê `gzip` là encoding nó chấp nhận.
+Hence a server may choose **not to compress small or incompressible responses**, even when the client advertised `gzip` as an acceptable encoding.
 
-## 6. Dữ liệu nào thường nén tốt, dữ liệu nào nén kém?
+## 6. Which Data Compresses Well vs. Poorly?
 
-| Kiểu nội dung | Mức độ nén thường gặp | Cần lưu ý |
+| Content Type | Typical Compressibility | Things to Watch |
 |---|---|---|
-| JSON nhiều key lặp lại | Thường tốt | Parse CPU, kích thước object sau decode |
-| HTML/CSS/JavaScript | Thường tốt | CDN/precompressed assets, cache variants |
-| CSV và text log | Thường tốt | Dữ liệu lặp và cấu trúc dòng |
-| XML | Thường tốt | XML parser và giới hạn expansion riêng |
-| SVG | Thường tốt | Có thể có `image/svg+xml`, nội dung văn bản |
-| JSON ngắn vài chục byte | Có thể không đáng nén | gzip framing/CPU/header overhead |
-| JPEG/PNG/WebP/AVIF | Thường đã nén/entropy cao | Nén gzip thêm có thể tăng size |
-| MP4/MP3 | Thường đã nén | Trade-off thấp nếu nén lại |
-| ZIP/gzip archive | Đã nén | Gzip bên ngoài ít lợi, có thể làm lớn hơn |
-| Dữ liệu random/crypto ciphertext | Gần như không nén được | Không dự đoán dựa riêng vào `Content-Type` |
-| PDF | Phụ thuộc cấu trúc/stream bên trong | Đo thay vì giả định luôn tốt/xấu |
+| JSON with repeated keys | Usually good | Parse CPU, post-decode object size |
+| HTML/CSS/JavaScript | Usually good | CDN/precompressed assets, cache variants |
+| CSV and text logs | Usually good | Repeated values and line structure |
+| XML | Usually good | XML parsers and separate expansion limits |
+| SVG | Usually good | Often `image/svg+xml`, text-based content |
+| Tiny JSON of a few dozen bytes | Often not worth compressing | gzip framing/CPU/header overhead |
+| JPEG/PNG/WebP/AVIF | Already compressed / high entropy | Extra gzip can inflate size |
+| MP4/MP3 | Already compressed | Low benefit if recompressed |
+| ZIP/gzip archives | Already compressed | Outer gzip adds little benefit, may bloat |
+| Random/encrypted ciphertext | Virtually incompressible | Never predict solely from `Content-Type` |
+| PDF | Depends on internal streams/structure | Measure instead of assuming always good/bad |
 
-**Content-Type là dấu hiệu, không phải oracle.** Hai `application/json` khác nhau có thể có compressibility rất khác. Cần benchmark với payload đại diện và tính cả CPU.
+**Content-Type is a hint, not an oracle.** Two `application/json` payloads can have wildly different compressibility. Benchmark with representative payloads and include CPU costs.
 
-### Khi nào nên có minimum size threshold?
+### When Should You Set a Minimum Size Threshold?
 
-Một số server chỉ nén body từ một ngưỡng, ví dụ `≥1 KiB`, và chỉ giữ kết quả nén nếu nhỏ hơn raw đáng kể. Ngưỡng là **policy vận hành**, không phải giá trị chuẩn HTTP. Một response 500 bytes nén được 90% vẫn có thể đáng nén trên mạng có RTT/bandwidth hạn chế; điều quan trọng là **đo kết quả và CPU**.
+Some servers compress only above a threshold—for instance `≥1 KiB`—and keep the compressed output only if it is meaningfully smaller than raw. Any threshold is an **operational policy**, not an HTTP standard rule. A 500-byte response that shrinks by 90% might still be worth compressing over severely RTT/bandwidth-constrained links; what matters is **measuring output size and CPU**.
 
-## 7. Request và response: ai có quyền chọn nén?
+## 7. Request and Response: Who Gets to Choose Compression?
 
-Thông thường response compression bắt đầu từ khả năng của client:
+Normally response compression starts with what the client accepts:
 
 ```http
 GET /catalog HTTP/1.1
@@ -198,7 +198,7 @@ Accept: application/json
 Accept-Encoding: gzip, br
 ```
 
-Server có thể chọn representation được nén:
+The server may choose a compressed representation:
 
 ```http
 HTTP/1.1 200 OK
@@ -207,16 +207,16 @@ Content-Encoding: gzip
 Vary: Accept-Encoding
 Content-Length: 13248
 
-... 13248 bytes gzip ...
+... 13248 gzip bytes ...
 ```
 
-**`Content-Length: 13248` trong ví dụ là độ dài encoded representation** gửi trong body, không phải JSON đã giải nén. Con số illustrative; không nên dùng khối text thay cho 13.248 bytes gzip thật trong một HTTP transcript thực thi.
+**`Content-Length: 13248` in the example is the length of the encoded representation** carried in the body, not the decompressed JSON. This number is illustrative; do not substitute placeholder text for 13,248 real gzip bytes in an executable HTTP transcript.
 
-Sau khi nhận, client kiểm tra `Content-Encoding: gzip`, **giải content coding** và mới parse JSON theo `Content-Type`.
+Upon receipt, the client checks `Content-Encoding: gzip`, **decodes the content coding**, and then parses JSON according to `Content-Type`.
 
-### Còn request compression?
+### What About Request Compression?
 
-Client có thể chủ động gửi request body đã nén:
+A client can proactively send a compressed request body:
 
 ```http
 POST /bulk-events HTTP/1.1
@@ -225,25 +225,25 @@ Content-Type: application/json
 Content-Encoding: gzip
 Content-Length: 8342
 
-... 8342 bytes gzip của request JSON ...
+... 8342 gzip bytes of request JSON ...
 ```
 
-Nhưng **không được giả định mọi HTTP server/route hỗ trợ compressed requests** chỉ vì nó có thể trả compressed responses. Hệ thống phải **công bố contract**: coding nào được chấp nhận, encoded/decoded byte caps, schema, authentication và lỗi khi không hỗ trợ.
+However, **never assume every HTTP server/route supports compressed requests** just because it returns compressed responses. The system must **publish an explicit contract**: which codings are accepted, encoded/decoded byte caps, schemas, authentication, and errors for unsupported codings.
 
-**`Accept-Encoding` trong một request** thông báo coding client chấp nhận cho **response**. Nó **không tự bảo server chấp nhận gzip ở request body**.
+**`Accept-Encoding` in a request** advertises codings the client accepts for the **response**. It **does not automatically mean the server accepts gzip in a request body**.
 
-## 8. `Content-Type` khác `Content-Encoding` và `Transfer-Encoding`
+## 8. `Content-Type` Differs from `Content-Encoding` and `Transfer-Encoding`
 
-Ba trường này giải quyết các câu hỏi riêng:
+These three fields answer separate questions:
 
-| Trường | Trả lời | Ví dụ |
+| Field | Answers | Examples |
 |---|---|---|
-| `Content-Type` | Representation là kiểu dữ liệu gì, charset nào nếu có? | `application/json`, `text/plain; charset=utf-8` |
-| `Content-Encoding` | Representation đã được áp dụng content coding nào? | `gzip`, `br`, `zstd` |
-| `Transfer-Encoding` (HTTP/1.1) | Framing/transfer coding để mang message trên một hop | `chunked` |
-| `Accept-Encoding` | Client chấp nhận response content codings nào, với ưu tiên nào? | `gzip;q=1, br;q=0.8` |
+| `Content-Type` | What data type and charset (if any) is the representation? | `application/json`, `text/plain; charset=utf-8` |
+| `Content-Encoding` | Which content codings were applied to the representation? | `gzip`, `br`, `zstd` |
+| `Transfer-Encoding` (HTTP/1.1) | Hop-by-hop framing/transfer coding carrying the message | `chunked` |
+| `Accept-Encoding` | Which response content codings does the client accept, and with what preference? | `gzip;q=1, br;q=0.8` |
 
-Một response hợp lệ có thể là **JSON được gzip** và **HTTP/1.1 chunked transfer**:
+A valid response can be **gzipped JSON** over **HTTP/1.1 chunked transfer**:
 
 ```http
 HTTP/1.1 200 OK
@@ -252,70 +252,70 @@ Content-Encoding: gzip
 Transfer-Encoding: chunked
 Vary: Accept-Encoding
 
-... chunks chứa bytes gzip ...
+... chunks containing gzip bytes ...
 ```
 
-Client phải bỏ HTTP/1.1 chunk framing trước, rồi giải gzip content coding, rồi parse JSON. **Chunked không phải nén**.
+The client strips HTTP/1.1 chunk framing first, decodes gzip content coding second, and parses JSON third. **Chunked is not compression.**
 
-### HTTP/2 và HTTP/3 có khác gì?
+### How Do HTTP/2 and HTTP/3 Differ?
 
-HTTP/2/3 dùng frame/stream framing riêng; `Transfer-Encoding: chunked` **không được dùng theo cách HTTP/1.1**. Nhưng **`Content-Encoding: gzip/br/zstd` vẫn có ý nghĩa content coding ở tầng HTTP representation** nếu đã được thương lượng.
+HTTP/2 and HTTP/3 use their own frame/stream framing; `Transfer-Encoding: chunked` **is not used the HTTP/1.1 way**. Still, **`Content-Encoding: gzip/br/zstd` retains its HTTP representation meaning** once negotiated.
 
-Đừng kết luận “HTTP/2 tự nén body” vì nó có **HPACK** header compression; HTTP/3 dùng **QPACK** cho headers chứ không tự thay gzip của response body.
+Never conclude "HTTP/2 compresses the body automatically" because it has **HPACK** header compression; HTTP/3 uses **QPACK** for headers and likewise does not replace gzip on response bodies.
 
-## 9. Các content coding quan trọng: gzip, br, zstd và identity
+## 9. Key Content Codings: gzip, br, zstd, and identity
 
-| Coding token | Cơ chế | Điểm thường gặp |
+| Coding Token | Mechanism | Typical Traits |
 |---|---|---|
-| `gzip` | DEFLATE trong container gzip | Tương thích rộng, phù hợp text/JSON |
-| `br` | Brotli | Nén tốt nhiều text/static assets, chi phí tùy level |
-| `zstd` | Zstandard | Trade-off throughput/ratio tốt trong nhiều workload; cần client/server hỗ trợ |
-| `deflate` | Coding `deflate` theo HTTP | Lịch sử interoperability có nuance; không đồng nhất raw DEFLATE với gzip |
-| `identity` | Không áp content coding | Hữu ích cho body quá nhỏ/đã nén/không đáng nén |
-| Multiple codings | Có thể xếp chuỗi codings theo thứ tự | Phải khai báo và giải mã đúng thứ tự |
+| `gzip` | DEFLATE inside a gzip container | Wide compatibility, solid for text/JSON |
+| `br` | Brotli | Strong compression on text/static assets, CPU depends on level |
+| `zstd` | Zstandard | Strong throughput/ratio trade-off across many workloads; requires client/server support |
+| `deflate` | HTTP `deflate` coding | Historical interoperability nuances; do not equate raw DEFLATE with gzip |
+| `identity` | No content coding applied | Useful for tiny, already-compressed, or incompressible bodies |
+| Multiple codings | Layered codings applied in order | Must declare and decode in matching order |
 
-Không có coding nào **luôn tốt nhất**. Quyết định phụ thuộc loại dữ liệu, response size, CPU server/client, băng thông, latency, static/dynamic content và support của HTTP library.
+No coding is **always best**. Choices depend on data type, response size, server/client CPU, bandwidth, latency, static vs. dynamic content, and HTTP library support.
 
-### Dynamic vs precompressed static assets
+### Dynamic vs. Precompressed Static Assets
 
-Một CDN/web server có thể **nén trước** JavaScript/CSS/HTML tĩnh khi build và lưu các variants, tránh nén lại mỗi request. Với JSON động, nén tại request time tốn CPU hoặc memory, nhưng có thể giảm bytes đáng kể.
+A CDN or web server can **precompress** static JavaScript/CSS/HTML at build time and store variants, avoiding recompression on every request. For dynamic JSON, on-the-fly compression spends CPU/memory at request time yet can cut wire bytes drastically.
 
-**Brotli chất lượng nén cao** phù hợp nhiều static assets nhưng đôi khi chi phí nén cao không đáng cho dynamic response latency-sensitive. Zstd/gzip có các trade-off khác; benchmark trên workload thực.
+**High-level Brotli** works great for static assets, yet its CPU cost can hurt latency-sensitive dynamic responses. Zstd and gzip offer other trade-offs; benchmark on real workloads.
 
-## 10. `Accept-Encoding` và `q`: “hỗ trợ” khác “muốn dùng nhất”
+## 10. `Accept-Encoding` and `q`: "Supported" Differs from "Most Preferred"
 
-Ví dụ client:
+Client example:
 
 ```http
 Accept-Encoding: br;q=1.0, gzip;q=0.8, identity;q=0.5
 ```
 
-Ngữ nghĩa tổng quát:
+General semantics:
 
-- `br` được chấp nhận với preference cao nhất trong ví dụ;
-- `gzip` cũng được chấp nhận, `q=0.8`;
-- `identity` được chấp nhận, `q=0.5`;
-- `q=0` biểu thị một coding **không chấp nhận** theo các quy tắc lựa chọn tương ứng.
+- `br` is accepted with the highest preference in this example;
+- `gzip` is also accepted, `q=0.8`;
+- `identity` is accepted, `q=0.5`;
+- `q=0` indicates a coding is **not acceptable** under selection rules.
 
-`q` là **quality/preference weight**, **không phải phần trăm body bị nén**. `gzip;q=0.8` không có nghĩa server phải nén 80% bytes.
+`q` is a **quality/preference weight**, **not a percentage of the body to compress**. `gzip;q=0.8` does not tell the server to compress 80% of the bytes.
 
-### Các trường hợp cần hiểu
+### Cases to Understand
 
-| Header client | Điều cần hiểu |
+| Client Header | What to Know |
 |---|---|
-| Không có `Accept-Encoding` | Theo HTTP semantics, không giới hạn coding bởi header này, nhưng thực tế server thường chọn identity để tương thích; không tự suy gzip |
-| `Accept-Encoding: gzip` | Client khai báo chấp nhận gzip; identity thường vẫn có thể dùng nếu không bị loại |
-| `Accept-Encoding: gzip;q=0` | Không chọn gzip bằng cách bỏ qua `q=0` |
-| `Accept-Encoding: br, gzip;q=0.7` | Có thể chọn br hoặc gzip hợp lệ |
-| `Accept-Encoding: identity;q=0, gzip` | Client không chấp nhận identity; nếu chỉ đáp ứng identity có thể cần `406` theo negotiation |
-| `Accept-Encoding: *;q=0` | Cần xét wildcard và quy tắc identity/default; không suy mọi trường hợp giống nhau |
-| Empty header `Accept-Encoding:` | Theo RFC 9110, biểu thị client không muốn bất kỳ content coding nào |
+| No `Accept-Encoding` | Under HTTP semantics, no coding restriction is expressed by this header, though servers typically choose identity for compatibility; do not assume gzip |
+| `Accept-Encoding: gzip` | Client declares gzip is acceptable; identity usually remains usable unless excluded |
+| `Accept-Encoding: gzip;q=0` | Do not pick gzip by ignoring `q=0` |
+| `Accept-Encoding: br, gzip;q=0.7` | Either br or gzip is a valid choice |
+| `Accept-Encoding: identity;q=0, gzip` | Client rejects identity; if only identity is available, `406` may be needed per negotiation |
+| `Accept-Encoding: *;q=0` | Must evaluate wildcard and identity/default rules carefully; do not assume identical handling everywhere |
+| Empty header `Accept-Encoding:` | Per RFC 9110, indicates the client wants no content coding at all |
 
-Server **không bắt buộc chọn encoding có q cao nhất** nếu resource/policy khác, nhưng chỉ nên chọn coding được chấp nhận; có thể trả identity khi hợp lệ. Phải parse đúng coding token và q-value, không chỉ kiểm tra `header.contains("gzip")`, vì cách đó sẽ nén cả khi client gửi `gzip;q=0`.
+The server is **not forced to pick the highest-q encoding** if resources/policies dictate otherwise, yet must pick only an acceptable coding; it can return identity when valid. Parse coding tokens and q-values properly rather than writing `header.contains("gzip")`, which wrongly compresses even when the client sends `gzip;q=0`.
 
-## 11. `Content-Length` là độ dài encoded body, không phải decoded JSON
+## 11. `Content-Length` Is Encoded Body Length, Not Decoded JSON
 
-Ví dụ raw JSON có 100.000 UTF-8 bytes, gzip thành 18.000 bytes. Server trả:
+Suppose raw JSON is 100,000 UTF-8 bytes and gzip shrinks it to 18,000 bytes. The server sends:
 
 ```http
 HTTP/1.1 200 OK
@@ -327,49 +327,49 @@ Vary: Accept-Encoding
 ... 18000 encoded bytes ...
 ```
 
-Với response kiểu này, `Content-Length` (nếu được gửi hợp lệ) nói về **số octets của encoded content**, không phải 100.000 decoded bytes. Một library/browser có thể **tự giải nén trước khi trả body cho ứng dụng**, do đó:
+For this response, `Content-Length` (when validly sent) gives the **octet count of the encoded content**, not 100,000 decoded bytes. A library or browser may **automatically decompress before handing the body to the application**, so:
 
 ```text
 HTTP Content-Length           = 18,000 bytes
 Application decoded JSON      = 100,000 bytes
-Parsed object memory          = tùy parser, có thể lớn hơn rất nhiều
+Parsed object memory          = parser-dependent, can be much larger
 ```
 
-### Nếu `Content-Length` thiếu?
+### What If `Content-Length` Is Missing?
 
-HTTP/1.1 có thể dùng chunked framing cho body dài chưa xác định, hoặc quy tắc kết thúc khác theo semantics. HTTP/2/3 dùng stream framing. **Không có `Content-Length` không có nghĩa body dài 0**.
+HTTP/1.1 can use chunked framing for unknown-length bodies, or other termination rules per semantics. HTTP/2/3 use stream framing. **Missing `Content-Length` does not mean the body is 0 bytes long.**
 
-### Nếu độ dài không khớp?
+### What If Lengths Mismatch?
 
-- Ít bytes hơn đã khai báo → message incomplete/truncated.
-- Nhiều bytes hơn hoặc framing mâu thuẫn → lỗi protocol/framing; có rủi ro request smuggling nếu trung gian hiểu khác nhau.
-- Với gzip body, có thể nhận đủ encoded bytes nhưng **gzip trailer/checksum sai** → decoder phải coi là lỗi integrity.
-- Một response `200` kèm body thiếu **không được xem là ứng dụng thành công** chỉ vì status đến trước.
+- Fewer bytes than declared → incomplete/truncated message.
+- More bytes or conflicting framing → protocol/framing error; creates request-smuggling risks if intermediaries disagree.
+- With gzip bodies, all encoded bytes might arrive yet the **gzip trailer/checksum fails** → the decoder must treat this as an integrity error.
+- A `200` response with missing body bytes **must never be treated as application success** merely because status arrived first.
 
-Không gửi `Content-Length` và `Transfer-Encoding` theo cách gây ambiguity ở HTTP/1.1; proxy và server phải tuân RFC 9112 về message framing.
+Never emit conflicting `Content-Length` and `Transfer-Encoding` headers in HTTP/1.1; proxies and servers must obey RFC 9112 framing rules.
 
-## 12. `Vary: Accept-Encoding` là điều kiện để cache chọn đúng representation
+## 12. `Vary: Accept-Encoding` Ensures Caches Pick the Right Representation
 
-Một tài nguyên `GET /catalog` có thể có **nhiều representations**:
+A resource `GET /catalog` can have **multiple representations**:
 
 ```text
 URL: /catalog
-  ├─ identity (không content coding)
+  ├─ identity (no content coding)
   ├─ gzip
   └─ br
 ```
 
-Giả sử shared CDN cache lưu bản gzip theo request của client A, rồi client B **không hỗ trợ gzip**. Nếu cache bỏ qua `Accept-Encoding` trong cache key/variant selection, nó có thể trả body gzip cho B, làm client B không giải được.
+Suppose a shared CDN cache stores the gzip variant from client A, then client B arrives **not supporting gzip**. If the cache ignores `Accept-Encoding` in its cache key / variant selection, it may serve the gzip body to B, breaking B's parser.
 
-Header response:
+Response header:
 
 ```http
 Vary: Accept-Encoding
 ```
 
-thông báo cho cache biết **cách lựa chọn representation phụ thuộc vào request header `Accept-Encoding`**. Cache phải dùng những field được nêu trong `Vary` theo semantics RFC 9111 khi xác định stored response có phù hợp để tái sử dụng không.
+tells caches that **representation selection depends on the `Accept-Encoding` request header**. Caches must use all fields listed in `Vary` per RFC 9111 when checking if a stored response can be reused.
 
-### Một ví dụ HTTP
+### An HTTP Example
 
 Request A:
 
@@ -400,26 +400,26 @@ Host: static.example.test
 Accept-Encoding: identity
 ```
 
-Cache không nên tùy tiện đưa body gzip của A cho B nếu không tương thích negotiation. Nó có thể dùng cached **identity variant** khác, revalidate hoặc tới origin.
+The cache must not hand A's gzip body to B if negotiation is incompatible. It can serve a cached **identity variant**, revalidate, or fetch from the origin.
 
-### `Vary` không làm nội dung được nén
+### `Vary` Does Not Compress Anything Itself
 
-`Vary: Accept-Encoding` chỉ cho biết điều kiện lựa chọn representation, **không tự tạo gzip**. Cần có một server/CDN thực sự nén và `Content-Encoding` tương ứng.
+`Vary: Accept-Encoding` only declares variant selection criteria; **it does not create gzip output**. A server or CDN must actually perform compression and emit the matching `Content-Encoding`.
 
-### CDN “tự nén” có làm thay đổi body?
+### Does CDN "Auto-Compression" Change Body Size?
 
-Có. Một intermediary được phép transform representation theo cấu hình và HTTP semantics có thể nén lại response tại edge. Do vậy:
+Yes. An authorized intermediary transforming a representation per configuration and HTTP semantics can compress the response at the edge. Thus:
 
-- Body và `Content-Length` nhìn thấy ở **browser** có thể khác body ở **origin**.
-- Client-to-CDN compressed bytes khác CDN-to-origin bytes.
-- CDN có thể lưu precompressed variants hoặc nén on-the-fly.
-- Cache hit rate thay đổi RPS/CPU origin.
+- Body and `Content-Length` seen at the **browser** can differ from those at the **origin**.
+- Client-to-CDN compressed bytes differ from CDN-to-origin bytes.
+- CDNs may store precompressed variants or compress on the fly.
+- Cache hit rates alter origin RPS and CPU.
 
-Không suy “origin trả 2 MiB” nghĩa browser nhận 2 MiB trên wire. Cần đo từng hop.
+Never assume "origin sent 2 MiB" means "browser received 2 MiB on the wire". Measure per hop.
 
-## 13. `ETag`, `304` và content-coding variants
+## 13. `ETag`, `304`, and Content-Coding Variants
 
-HTTP conditional requests dùng validators như `ETag` để kiểm tra representation đã cache.
+HTTP conditional requests use validators such as `ETag` to verify cached representations.
 
 ```http
 GET /catalog HTTP/1.1
@@ -427,7 +427,7 @@ If-None-Match: "catalog-gzip-v4"
 Accept-Encoding: gzip
 ```
 
-Nếu bản đã lưu của client vẫn hợp lệ theo negotiation, server có thể trả:
+If the client's stored copy remains valid under negotiation, the server can reply:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -436,47 +436,47 @@ Vary: Accept-Encoding
 Cache-Control: private, max-age=60
 ```
 
-**`304` không mang representation body mới**; client/cache phải kết hợp metadata response với stored representation phù hợp. Không parse body `304` như JSON mới, cũng không suy “server trả lỗi nén vì không có body”.
+**`304` carries no new representation body**; the client/cache merges the response metadata with the matching stored representation. Never parse a `304` body as fresh JSON, and never assume "the server broke compression because there is no body".
 
-### Strong và weak ETags cần xét coding
+### Strong and Weak ETags Must Account for Coding
 
-Một **strong ETag** xác nhận byte-level equivalence của selected representation theo HTTP semantics. **Gzip variant và identity variant có bytes khác nhau**, nên không nên dùng **cùng strong ETag** để khẳng định chúng tương đương byte-for-byte.
+A **strong ETag** asserts byte-level equivalence of the selected representation per HTTP semantics. **A gzip variant and an identity variant have different bytes**, so **the same strong ETag** should not assert they are byte-for-byte identical.
 
-Ví dụ minh họa:
+Illustrative examples:
 
 ```http
 ETag: "catalog-identity-v4"
 ```
 
-so với:
+versus:
 
 ```http
 ETag: "catalog-gzip-v4"
 ```
 
-Một weak validator như:
+A weak validator such as:
 
 ```http
 ETag: W/"catalog-v4"
 ```
 
-có thể biểu đạt tương đương về ngữ nghĩa khi được thiết kế hợp lý, nhưng **weak validator không dùng cho các điều kiện đòi hỏi strong comparison**, điển hình một số trường hợp range requests.
+can express semantic equivalence when properly designed, yet **weak validators cannot satisfy operations requiring strong comparison**, notably certain range requests.
 
-**Không tự thay đổi `ETag`, `Content-Encoding` hoặc `Content-Length` tại proxy một cách không nhất quán.** Một cache/proxy nén lại content mà giữ metadata mô tả bytes cũ có thể làm client tải lỗi.
+**Never modify `ETag`, `Content-Encoding`, or `Content-Length` inconsistently at a proxy.** A cache/proxy that recompresses content while leaving metadata describing old bytes can corrupt client downloads.
 
-### Lợi ích của revalidation
+### Benefit of Revalidation
 
-`304` có thể tiết kiệm **body transfer bytes** dù vẫn tốn RTT/request processing. Nó là **một tối ưu khác** với nén:
+`304` saves **body transfer bytes** while still costing an RTT and request processing. It is a **distinct optimization** from compression:
 
-- Compression giảm kích thước **khi có body mới phải gửi**.
-- Conditional request có thể **không gửi body mới** khi representation vẫn còn hợp lệ.
-- Cache hit còn fresh có thể **không gửi HTTP request tới origin**.
+- Compression shrinks bytes **when a new body must be sent**.
+- Conditional requests **avoid sending a new body** when the representation is still valid.
+- Fresh cache hits **avoid sending an HTTP request to the origin**.
 
-Ba cơ chế có trade-off latency/CPU/cache riêng.
+All three mechanisms carry distinct latency, CPU, and caching trade-offs.
 
-## 14. `Range`, `206 Partial Content` và nội dung được nén
+## 14. `Range`, `206 Partial Content`, and Compressed Content
 
-Khi download file lớn, client có thể yêu cầu một byte range:
+When downloading a large file, a client can request a byte range:
 
 ```http
 GET /video.mp4 HTTP/1.1
@@ -485,7 +485,7 @@ Range: bytes=1000-1999
 Accept-Encoding: identity
 ```
 
-Một response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -496,33 +496,33 @@ Content-Length: 1000
 ... 1000 bytes ...
 ```
 
-Ở đây request dùng **`identity`** để ví dụ phạm vi byte dễ hiểu. Khi representation có **`Content-Encoding`**, HTTP byte range liên quan **encoded representation bytes** theo semantics range request; offsets không tự là offsets trong **file đã giải nén** hoặc ứng dụng object.
+Here the request uses **`identity`** to make byte offsets clear. When a representation carries **`Content-Encoding`**, HTTP byte ranges refer to **the encoded representation's bytes** under range request semantics; offsets do not map directly to offsets inside the **decompressed file** or application object.
 
-### Resume download và validators
+### Resuming Downloads and Validators
 
-Nếu client muốn resume file, cần xem:
+To resume a file download safely, check:
 
-- `Accept-Ranges`/`Range` và server có hỗ trợ `206` không;
-- `Content-Range` và tổng representation length;
-- `ETag`/`Last-Modified`, `If-Range` khi thích hợp;
-- Content coding variant và cache consistency;
-- Body integrity sau khi ghép các ranges.
+- `Accept-Ranges`/`Range` and whether the server supports `206`;
+- `Content-Range` and total representation length;
+- `ETag`/`Last-Modified`, plus `If-Range` where appropriate;
+- Content coding variants and cache consistency;
+- Body integrity after stitching ranges.
 
-**Không lấy offset của decoded file rồi áp trực tiếp lên gzip encoded bytes**. Gzip stream cũng không luôn hỗ trợ giải nén tùy ý từ giữa stream.
+**Never take decoded file offsets and apply them directly to gzip-encoded bytes.** Nor do gzip streams generally support random decompression starting mid-stream.
 
-### Vì sao file tải lớn thường tránh gzip “bọc ngoài”?
+### Why Do Large Downloads Usually Avoid Outer Gzip?
 
-Nhiều định dạng media đã nén sẵn; gzip bên ngoài có thể không giúp giảm size và làm byte-range/seek/resume khó hơn. CDN/file server thường chọn identity cho các loại tài nguyên ấy, tùy contract và đo lường.
+Many media formats are already compressed; wrapping them in gzip rarely shrinks size while complicating byte-range requests, seeking, and resuming. CDNs and file servers typically serve such assets as identity, based on contract and measurement.
 
-## 15. Các response không có body và vai trò của `HEAD`
+## 15. Responses Without Bodies and the Role of `HEAD`
 
-Một số HTTP responses theo semantics **không có content/body mới**, chẳng hạn:
+Certain HTTP responses semantically **carry no new content/body**, such as:
 
 - `204 No Content`;
 - `304 Not Modified`;
-- `HEAD`: response có headers mô tả representation mà `GET` tương ứng có thể trả, nhưng không truyền body.
+- `HEAD`: returns headers describing the representation an equivalent `GET` would return, without transmitting the body.
 
-Ví dụ:
+Example:
 
 ```http
 HEAD /assets/app.js HTTP/1.1
@@ -530,7 +530,7 @@ Host: static.example.test
 Accept-Encoding: gzip
 ```
 
-Response (minh họa):
+Response (illustrative):
 
 ```http
 HTTP/1.1 200 OK
@@ -540,15 +540,15 @@ Vary: Accept-Encoding
 Content-Length: 14680
 ```
 
-`HEAD` không có response body, nhưng `Content-Length` **có thể** cho biết độ dài content của response `GET` tương đương nếu xác định được theo semantics. **Không lấy số bytes download của HEAD** làm bytes của GET. Một số server có thể không gửi `Content-Length` cho HEAD nếu không xác định trước.
+`HEAD` has no response body, yet `Content-Length` **may** report the content length of the equivalent `GET` response if known per semantics. **Never report HEAD's downloaded byte count** as GET's body size. Some servers omit `Content-Length` on HEAD if unknown upfront.
 
-Để benchmark độ lớn representation thực tế, dùng GET và đọc body đầy đủ; HEAD chỉ hữu ích khi server support và metadata đáng tin.
+To benchmark real representation size, run GET and read the full body; HEAD is only useful when supported by the server and metadata is trustworthy.
 
-## 16. Nén request body: cơ hội tiết kiệm upload và các rủi ro
+## 16. Request Body Compression: Upload Savings and Risks
 
-Một client cần gửi 10.000 events JSON bằng `POST /bulk-events`. Body raw có thể lớn do keys lặp lại, nên request gzip giảm số bytes upload. Nhưng server phải **công khai hỗ trợ** `Content-Encoding: gzip` trên endpoint này.
+Suppose a client needs to send 10,000 JSON events via `POST /bulk-events`. The raw body may be large due to repeated keys, so gzipping the request shrinks upload bytes. However, the server must **explicitly support** `Content-Encoding: gzip` on that endpoint.
 
-### Client gửi request đã nén
+### Client Sending a Compressed Request
 
 ```http
 POST /bulk-events HTTP/1.1
@@ -561,19 +561,19 @@ Authorization: Bearer <redacted>
 ... 12288 encoded bytes ...
 ```
 
-Server cần:
+The server must:
 
-1. Authenticate/authorize trước khi thực hiện xử lý đắt tiền tùy thiết kế request pipeline.
-2. Xác nhận endpoint/method/content type/content encoding được hỗ trợ.
-3. Giới hạn **encoded bytes** đến từ network.
-4. Giải nén có **decoded bytes cap**, CPU/time deadline và expansion limits.
-5. Parse JSON có cấu trúc/schema/depth/array limits.
-6. Validate idempotency/side effects trước khi persist.
-7. Trả response với HTTP status và body đúng contract.
+1. Authenticate/authorize prior to expensive processing depending on pipeline design.
+2. Verify endpoint, method, content type, and content encoding are supported.
+3. Cap **encoded bytes** arriving from the network.
+4. Decompress with a **decoded bytes cap**, CPU/time deadline, and expansion limits.
+5. Parse JSON with structure, schema, depth, and array caps.
+6. Validate idempotency/side effects before persisting.
+7. Respond with HTTP status and body matching the contract.
 
-### Không hỗ trợ coding đã gửi
+### Unsupported Request Coding
 
-HTTP `415 Unsupported Media Type` có thể được dùng khi request content format không được server hỗ trợ, bao gồm content coding không hỗ trợ theo semantics RFC 9110. Một response `415` có thể quảng bá codings được chấp nhận theo cách HTTP định nghĩa, ví dụ `Accept-Encoding` **trong response** trong tình huống phù hợp.
+HTTP `415 Unsupported Media Type` is appropriate when the request content format is unsupported, including unsupported content codings under RFC 9110 semantics. A `415` response may advertise accepted codings per HTTP semantics, e.g., `Accept-Encoding` **in the response** where appropriate.
 
 ```http
 HTTP/1.1 415 Unsupported Media Type
@@ -583,19 +583,19 @@ Content-Type: application/problem+json
 {"title":"Unsupported request content coding"}
 ```
 
-**`Accept-Encoding` trong response `415` có vai trò khác `Accept-Encoding` trong request**: nó có thể nêu những request content codings server chấp nhận, không phải server đang bắt client giải gzip cho response ấy.
+**`Accept-Encoding` in a `415` response differs in role from `Accept-Encoding` in a request**: it can list the request content codings the server accepts, rather than telling the client to decompress a gzipped `415` body.
 
-Nếu **`Content-Type` không hỗ trợ**, cũng có thể dùng `415` theo contract; nếu JSON nén giải được nhưng syntax sai, `400 Bad Request` thường phù hợp hơn.
+If **`Content-Type` is unsupported**, `415` may also fit per contract; if gzipped JSON decompresses cleanly yet has broken syntax, `400 Bad Request` is generally more appropriate.
 
-### Không “tự động” hỗ trợ gzip upload
+### Request Compression Is Not "Automatic"
 
-Browser Fetch và Java HttpClient có thể gửi bytes gzip nếu ứng dụng tạo đúng bytes/header. Nhưng **server framework không mặc định giải nén request body** chỉ vì response compression đã bật. Cần middleware, limits và integration tests.
+Browser Fetch and Java HttpClient can send gzipped bytes if the app constructs the right bytes and headers. Yet **server frameworks do not decompress request bodies by default** just because response compression is enabled. You need explicit middleware, limits, and integration tests.
 
-## 17. Cạn tài nguyên do giải nén phình to: compression bomb
+## 17. Resource Exhaustion from Decompression Expansion: Compression Bombs
 
-Một encoded payload rất nhỏ có thể giải nén thành lượng dữ liệu khổng lồ.
+A tiny encoded payload can decompress into a massive volume of data.
 
-Giả sử request gzip 50 KiB nhưng decoded body 500 MiB:
+Suppose a 50 KiB gzip request expands to a 500 MiB decoded body:
 
 \[
 \mathrm{expansion}=
@@ -603,34 +603,34 @@ Giả sử request gzip 50 KiB nhưng decoded body 500 MiB:
 =10{,}240.
 \]
 
-Nếu server chỉ kiểm tra `Content-Length ≤1MiB` rồi giải toàn bộ vào memory, attacker có thể khiến server cấp phát hàng trăm MiB, dùng CPU lớn và cạn tài nguyên.
+If the server checks only `Content-Length ≤ 1 MiB` and then decompresses into memory unrestricted, an attacker can force hundreds of MiB of allocations, heavy CPU burn, and resource exhaustion.
 
-### Hàng rào theo từng lớp
+### Layered Defenses
 
-| Hàng rào | Vì sao cần |
+| Defense | Why It Is Needed |
 |---|---|
-| Maximum **encoded** bytes | Giới hạn network/input buffers |
-| Maximum **decoded** bytes | Ngăn phình memory sau giải mã |
-| Maximum expansion ratio | Phát hiện compressed payload bất thường, kết hợp absolute cap |
-| Maximum decompression time/CPU | Ngăn payload nhỏ nhưng tính toán đắt |
-| Request overall deadline | Không xử lý công việc đã hết hạn |
-| JSON depth/field/array/item caps | Decoded body nhỏ nhưng object count/depth vẫn lớn |
-| Streaming parser với quotas | Không bắt buộc giữ toàn bộ object graph |
-| Connection/worker concurrency caps | Giảm tác động đồng thời của nhiều payload |
-| Authentication/rate limit | Không cho caller bất kỳ tạo tải unbounded |
-| Error cleanup | Giải phóng stream/temporary file/permit ở mọi nhánh lỗi |
+| Maximum **encoded** bytes | Bounds network and input buffers |
+| Maximum **decoded** bytes | Prevents memory explosion after decoding |
+| Maximum expansion ratio | Flags anomalous compressed payloads, paired with an absolute cap |
+| Maximum decompression time/CPU | Stops small payloads that burn excessive CPU |
+| Request overall deadline | Prevents processing expired work |
+| JSON depth/field/array/item caps | Small decoded bodies can still have huge object counts or nesting |
+| Streaming parser with quotas | Avoids holding an entire object graph in RAM |
+| Connection/worker concurrency caps | Limits blast radius across concurrent payloads |
+| Authentication / rate limits | Stops arbitrary callers from generating unbounded load |
+| Error cleanup | Releases streams, temp files, and permits on every error path |
 
-**Một mình ratio cap không đủ**: nếu 500 MiB đã nén thành 250 MiB (ratio 2:1), decoded size vẫn có thể vượt memory budget. Cần **absolute decoded cap**.
+**A ratio cap alone is insufficient**: 500 MiB compressed to 250 MiB (2:1 ratio) can still blow past your memory budget. An **absolute decoded cap** is essential.
 
-### Có thể từ chối `413 Content Too Large`
+### Rejecting with `413 Content Too Large`
 
-Nếu request content vượt giới hạn nhận của server, HTTP `413 Content Too Large` có thể phù hợp. Trong các deployments, proxy có thể trả `413` khi encoded size quá lớn **trước khi request tới app**, còn app trả `413` khi decoded bytes vượt giới hạn sau giải nén.
+When request content exceeds server limits, HTTP `413 Content Too Large` can be appropriate. In real deployments, proxies may return `413` if encoded size exceeds their cap **before reaching the app**, while the app returns `413` if decoded bytes exceed its cap during decompression.
 
-Không tự dùng `413` cho mọi JSON schema error: phân biệt **size limit**, **unsupported coding** (`415`), **bad JSON** (`400`), **rate limit** (`429`) và **server failure** (`5xx`).
+Never return `413` for generic JSON schema errors: distinguish **size limits**, **unsupported coding** (`415`), **malformed JSON** (`400`), **rate limits** (`429`), and **server failures** (`5xx`).
 
-## 18. Byte limits theo nhiều hop: proxy, backend, decoder
+## 18. Byte Limits Across Multiple Hops: Proxy, Backend, Decoder
 
-Một request upload đi qua:
+An upload request travels through:
 
 ```text
 Mobile app
@@ -642,7 +642,7 @@ Mobile app
   → business storage
 ```
 
-Các tầng có thể định nghĩa:
+Layers can define:
 
 ```text
 CDN max request body:       10 MiB encoded
@@ -653,36 +653,36 @@ JSON item count:            10,000
 Request deadline:            5 seconds
 ```
 
-Những giá trị chỉ minh họa. Nếu caller gửi encoded 9 MiB, CDN có thể nhận nhưng gateway từ chối; nếu gửi gzip 2 MiB phình thành 100 MiB, gateway encoded cap chưa chặn nhưng application decoded cap phải chặn.
+Values are illustrative. If a caller sends 9 MiB encoded, the CDN passes it and the gateway rejects it; if it sends 2 MiB of gzip expanding to 100 MiB, the gateway's encoded cap misses it, so the application's decoded cap must stop it.
 
-### Đừng tin `Content-Length` như nguồn kiểm tra duy nhất
+### Never Trust `Content-Length` as the Sole Check
 
-`Content-Length` giúp từ chối sớm một số requests khi vượt limit, nhưng:
+`Content-Length` enables early rejection when over limit, yet:
 
-- Không phải mọi message đều có `Content-Length`.
-- HTTP/1.1 chunked hoặc HTTP/2/3 streaming có thể không biết toàn body size ban đầu.
-- Client độc hại có thể gửi framing lỗi/connection ngắt.
-- Encoded length **khác** decoded length.
-- Proxy có thể buffer, reframe hoặc transform content.
+- Not every message includes `Content-Length`.
+- HTTP/1.1 chunked or HTTP/2/3 streaming may not know total body size upfront.
+- Malicious clients can send malformed framing or drop connections mid-upload.
+- Encoded length **differs from** decoded length.
+- Proxies can buffer, reframe, or transform content.
 
-Server phải **đếm bytes thực nhận khi streaming**, không chỉ parse header rồi cấp phát memory theo số đó.
+The server must **count actual received bytes while streaming**, never trusting a header value to preallocate memory blindly.
 
-### Request body buffering ở proxy
+### Request Body Buffering at Proxies
 
-Một reverse proxy có thể buffer toàn bộ request body trước khi forward. Điều này có thể:
+A reverse proxy may buffer the entire request body before forwarding. This can:
 
-- Giảm áp lực do client upload chậm lên backend;
-- Tăng memory/disk usage ở proxy;
-- Thêm latency trước khi backend nhận request;
-- Làm mất khả năng application streaming sớm.
+- Shield the backend from slow-uploading clients;
+- Increase memory/disk consumption on the proxy;
+- Add latency before the backend receives the request;
+- Prevent early application-level streaming.
 
-Nếu tắt buffering, backend có thể nhận upload stream sớm nhưng phải tự chống slow-client và apply size/idle/total deadlines. Đây là trade-off kiến trúc, không phải một công tắc luôn tốt.
+Disabling proxy buffering lets the backend read upload streams early, requiring the backend to defend against slow clients and enforce size, idle, and total deadlines itself. It is an architectural trade-off, not an always-good toggle.
 
-## 19. Phía response cũng cần giới hạn **encoded và decoded**
+## 19. Responses Also Need **Encoded and Decoded** Limits
 
-Nhiều ứng dụng chỉ giới hạn request upload mà quên rằng **HTTP client** đang tải dữ liệu từ dịch vụ khác cũng có thể gặp compressed response bất thường.
+Many applications cap request uploads yet forget that an **HTTP client** fetching data from another service can also hit an abnormally compressed response.
 
-Ví dụ một Java service gọi URL external:
+Suppose a Java service calls an external URL:
 
 ```text
 Response Content-Length: 40 KiB
@@ -690,134 +690,134 @@ Content-Encoding: gzip
 Decoded payload: 200 MiB
 ```
 
-Nếu Java client tự động hoặc thủ công giải nén vào `byte[]`/`String` không có cap, service client có thể OOM dù response wire rất nhỏ. Hệ thống còn phải giới hạn:
+If the Java client automatically or manually decompresses into `byte[]`/`String` with no cap, the client service can OOM even though the wire response was tiny. The client must also enforce:
 
-- URL/origin allowlist để ngăn SSRF;
-- Accepted content encodings và Content-Type;
-- Encoded bytes cap từ network;
-- Decoded bytes cap và expansion ratio;
-- Response body read/overall deadline;
+- URL/origin allowlists to mitigate SSRF;
+- Accepted content codings and Content-Type checks;
+- Encoded bytes cap from the network;
+- Decoded bytes cap and expansion ratio;
+- Response body read and overall deadlines;
 - Parser nesting/item/field caps;
-- Retry policy và redirect count;
-- Cancellation/stream cleanup.
+- Retry policies and redirect caps;
+- Cancellation and stream cleanup.
 
-**Ứng dụng client cũng là bên nhận nội dung không đáng tin.** Việc downstream là một “internal service” không thay cho validation nếu bug hoặc compromised service có thể phát body rất lớn.
+**A client application is also a consumer of untrusted content.** Even calling an "internal service" does not replace validation if a bug or compromised service can emit a massive body.
 
-## 20. Nén và streaming: nhanh byte đầu hay nhanh byte cuối?
+## 20. Compression and Streaming: Fast First Byte vs. Fast Last Byte?
 
-Một response 10 MiB có thể được:
+A 10 MiB response can be:
 
-1. Serialize toàn bộ vào RAM;
-2. Nén toàn bộ;
-3. Sau đó mới gửi headers và body.
+1. Serialized entirely into RAM;
+2. Compressed as one whole block;
+3. Only then written as headers and body.
 
-Cách này có thể giảm **wire bytes** nhưng tăng **TTFB và peak memory** vì client phải đợi hết serialize/compress.
+This can shrink **wire bytes**, yet increases **TTFB and peak memory** since the client waits for full serialization and compression.
 
-Một cách khác là **streaming serialization + streaming compression + flushing có kiểm soát**:
+An alternative is **streaming serialization + streaming compression + controlled flushing**:
 
 ```text
-Ứng dụng tạo JSON chunks
+Application emits JSON chunks
   → GZIPOutputStream/encoder
   → HTTP response stream
   → client decompress stream
   → parser/consumer
 ```
 
-Ưu điểm có thể là TTFB thấp hơn và memory ít hơn; nhưng:
+Advantages include lower TTFB and lower peak memory; however:
 
-- Compression ratio có thể kém khi flush quá thường xuyên;
-- Gzip có internal buffers; “flush từng byte” tăng overhead;
-- Proxy buffering/CDN có thể giữ dữ liệu trước khi gửi;
-- HTTP/1.1 có thể dùng chunked framing, HTTP/2/3 dùng frames;
-- Server khó biết `Content-Length` encoded trước;
-- Client phải có cơ chế xử lý **stream incomplete** nếu timeout/reset giữa chừng;
-- JSON parser/contract cần hỗ trợ streaming hoặc NDJSON/JSON-seq/SSE phù hợp, không tự parse mảnh JSON như object hoàn chỉnh.
+- Compression ratios can drop if flushed too aggressively;
+- Gzip keeps internal buffers; "flushing every byte" adds heavy overhead;
+- Proxy/CDN buffering may still hold data before forwarding;
+- HTTP/1.1 may use chunked framing while HTTP/2/3 use frames;
+- The server cannot easily know encoded `Content-Length` upfront;
+- Clients must handle **incomplete streams** on mid-transfer timeouts or resets;
+- JSON parsers/contracts must support streaming or NDJSON/JSON-seq/SSE rather than assuming partial JSON is a complete object.
 
-**Một response đã gửi `200 OK` và một phần body không thể đổi thành `503`/`504` về sau** trên cùng HTTP message. Khi streaming lỗi, client thấy truncated/incomplete body hoặc stream reset theo protocol.
+**A response that has already sent `200 OK` and part of its body cannot switch to `503`/`504` later** in the same HTTP message. When streaming fails mid-way, the client sees a truncated/incomplete body or protocol stream reset.
 
-## 21. CPU, memory, bandwidth và concurrency: nén chuyển chi phí từ nơi này sang nơi khác
+## 21. CPU, Memory, Bandwidth, and Concurrency: Compression Shifts Costs
 
-Giả sử server có 8 CPU cores, bình thường JSON serialization mất 5 ms CPU/request. Bật một encoder mức nén cao có thể thêm 12 ms CPU/request, nhưng giảm body từ 300 KiB xuống 60 KiB.
+Suppose a server has 8 CPU cores and JSON serialization takes 5 ms CPU/request. Enabling a high compression level adds 12 ms CPU/request while shrinking the body from 300 KiB to 60 KiB.
 
-Kết quả phụ thuộc:
+The net outcome depends on:
 
-- Server đang **CPU-bound** hay **network-bound**?
-- Client là browser desktop hay điện thoại cấu hình thấp?
-- Có bao nhiêu requests đang nén song song?
-- Payload có thể cache/precompress không?
-- Cỡ body ban đầu và mạng người dùng thực tế?
-- Compression library có mức chất lượng/level nào?
-- API p95/p99/overall deadline có đủ margin?
+- Is the server **CPU-bound** or **network-bound**?
+- Is the client a desktop browser or a low-power phone?
+- How many requests are compressing concurrently?
+- Can payloads be cached or precompressed?
+- What are typical body sizes and real user link speeds?
+- What compression levels/algorithms does the library support?
+- Do p95/p99 and overall API deadlines have enough margin?
 
-Một tối ưu bytes có thể **làm giảm throughput thành công** nếu CPU nén trở thành nút thắt. Ngược lại, nén mức vừa có thể tăng throughput tổng khi server trước đó bị nghẽn bandwidth.
+Saving wire bytes can **reduce successful throughput** if compression CPU saturates. Conversely, moderate compression can raise total throughput when the server was previously bandwidth-bound.
 
-### Một phép tính workload minh họa
+### Illustrative Workload Calculation
 
-| Chỉ số | Identity | Gzip |
+| Metric | Identity | Gzip |
 |---|---:|---:|
-| Body trung bình | 300 KiB | 60 KiB |
+| Average body | 300 KiB | 60 KiB |
 | Extra compression CPU | 0 ms | 3 ms |
-| Download ở 3 MiB/s (ước tính) | 100 ms | 20 ms |
+| Download at 3 MiB/s (approx.) | 100 ms | 20 ms |
 | Extra decompression CPU | 0 ms | 1 ms |
-| Tổng overhead các pha được xét | 100 ms | 24 ms |
+| Total overhead of considered phases | 100 ms | 24 ms |
 
-Các con số **giả định** và **chưa tính RTT/server/base compute**. Trong tình huống này gzip tiết kiệm được nhiều thời gian; nhưng trên đường LAN 500 MiB/s, lợi ích transfer có thể nhỏ hơn compression overhead.
+Numbers are **hypothetical** and **exclude RTT, server base compute, etc.** In this scenario gzip saves considerable time; on a 500 MiB/s LAN, transfer savings can be smaller than compression overhead.
 
-### Đừng quên concurrency
+### Do Not Forget Concurrency
 
-Nếu 1.000 requests cùng nén body lớn trong memory, server có thể có:
+If 1,000 requests compress large bodies in memory simultaneously, the server incurs:
 
-- Nhiều compression buffers;
-- Nhiều object graphs/byte arrays;
+- Numerous compression buffers;
+- Large object graphs and byte arrays;
 - GC pressure;
-- CPU contention và executor queue;
-- Dòng output bị chặn vì client tải chậm.
+- CPU contention and executor queues;
+- Output backpressure from slow-downloading clients.
 
-Nên áp **size threshold, bounded concurrency, streaming và backpressure** phù hợp, không nén vô hạn mọi response.
+Apply **size thresholds, bounded concurrency, streaming, and backpressure** rather than compressing everything unboundedly.
 
-## 22. Rủi ro nén cùng secret và attacker-controlled input
+## 22. Risks of Compressing Secrets Alongside Attacker-Controlled Input
 
-Nén có thể làm rò thông tin qua **độ dài ciphertext/encoded response** khi secret và dữ liệu do attacker kiểm soát được đặt chung trong một ngữ cảnh nén, rồi attacker có thể quan sát kích thước nhiều lần. Đây là lớp rủi ro gắn với các tấn công kiểu **BREACH** ở HTTP compression và **CRIME** trong bối cảnh nén TLS lịch sử.
+Compression can leak information through **ciphertext/encoded response length** when secrets and attacker-controlled data share the same compression context and an attacker can observe lengths across repeated queries. This risk class underlies **BREACH** in HTTP compression and **CRIME** in historical TLS compression.
 
-Ví dụ nguy hiểm về thiết kế:
+Dangerous design example:
 
 ```text
-HTTP response HTML:
-  token bí mật của user + chuỗi tìm kiếm do attacker quyết định
+HTML HTTP response:
+  user secret token + attacker-controlled search string
 
-Cả hai được nén chung trong response.
-Attacker quan sát response length trong nhiều lần thử.
+Both are compressed together in the response.
+Attacker observes response lengths across repeated probes.
 ```
 
-**HTTPS/TLS không tự che giấu độ dài dữ liệu truyền**. Compression ratio có thể làm độ dài thay đổi theo mức độ khớp chuỗi.
+**HTTPS/TLS does not automatically hide transmitted payload lengths.** Compression ratios vary with how well strings match.
 
-### Biện pháp cần xem theo threat model
+### Mitigations by Threat Model
 
-- Tránh đặt **secret nhạy cảm** cạnh attacker-controlled reflection trong cùng response có thể nén khi kẻ tấn công quan sát được độ dài.
-- Dùng CSRF protections/secret isolation và kiểm soát khả năng attacker gây nhiều requests quan sát.
-- Cân nhắc tắt **response body compression ở routes nhạy cảm** nếu nguy cơ phù hợp.
-- Có thể xem padding/randomization như một lớp bổ sung, nhưng không mặc định là giải pháp đầy đủ.
-- **Không bật lại TLS-level compression cũ** để “tiết kiệm bandwidth”.
-- Không nhầm **HPACK/QPACK header compression** với việc mọi header chứa secret đều có thể nén tùy ý không cần bảo vệ; protocol có cơ chế xử lý thông tin nhạy cảm và implementation policy riêng.
+- Avoid placing **sensitive secrets** alongside attacker-controlled reflection inside the same compressible response when length side channels are observable.
+- Use CSRF protections / secret isolation and restrict an attacker's ability to trigger repeated observable probes.
+- Consider disabling **response body compression on sensitive routes** where the threat model warrants it.
+- Padding/randomization can add a layer, though it is not automatically a complete cure.
+- **Never re-enable legacy TLS-level compression** to "save bandwidth".
+- Do not confuse **HPACK/QPACK header compression** with freely compressing arbitrary secret headers unprotected; those protocols include dedicated sensitive-field mechanisms and implementation policies.
 
-**Bảo mật là tiêu chí lựa chọn nén**, không chỉ tỷ lệ bytes. Đừng bật gzip cho response chứa secret nhạy cảm mà không xét threat model thực.
+**Security is a compression selection criterion**, not just byte ratio. Never enable gzip on responses containing sensitive secrets without assessing the real threat model.
 
-## 23. Java 17 HttpServer localhost: chọn nén theo `Accept-Encoding`
+## 23. Java 17 HttpServer Localhost: Choosing Compression per `Accept-Encoding`
 
-Ta dựng một server nhỏ, chỉ bind `127.0.0.1:8104`, có hai chức năng:
+Let us build a small server bound solely to `127.0.0.1:8104` with two endpoints:
 
-| Endpoint | Contract demo |
+| Endpoint | Demo Contract |
 |---|---|
-| `GET /data?size=32768&kind=repeat` | Sinh body text lặp lại, 128–65.536 bytes; có thể gzip |
-| `GET /data?size=32768&kind=random` | Sinh bytes giả ngẫu nhiên cố định; thường khó nén |
-| `POST /ingest` | Nhận `text/plain` identity hoặc gzip, đếm decoded bytes với caps |
-| `Accept-Encoding` response | Hỗ trợ explicit `gzip`, `identity` và wildcard q ở mức tối giản |
-| `Content-Encoding` request | Chấp nhận `gzip` hoặc `identity`; coding khác trả `415` |
+| `GET /data?size=32768&kind=repeat` | Generates repeated text body, 128–65,536 bytes; eligible for gzip |
+| `GET /data?size=32768&kind=random` | Generates fixed pseudo-random bytes; typically hard to compress |
+| `POST /ingest` | Accepts `text/plain` identity or gzip, counts decoded bytes with caps |
+| Response `Accept-Encoding` | Minimal support for explicit `gzip`, `identity`, and wildcard q |
+| Request `Content-Encoding` | Accepts `gzip` or `identity`; other codings return `415` |
 | Encoded upload cap | 32 KiB |
 | Decoded upload cap | 64 KiB |
-| Response | Giới hạn tối đa 64 KiB raw trước khi nén |
+| Response | Capped at 64 KiB raw before compression |
 
-**Tất cả số lượng chỉ để học**. Server không có authentication, data persistence, proxy, TLS hoặc workload thực. Nó không phải một HTTP production compression middleware.
+**All numbers are for learning only.** The server has no authentication, persistence, proxy, TLS, or production workload. It is not a production HTTP compression middleware.
 
 ### Code `CompressionSizeServerDemo.java`
 
@@ -852,9 +852,9 @@ public final class CompressionSizeServerDemo {
         return buffer.toByteArray();
     }
 
-    // Parser quality tối giản cho bài học. Không phải
-    // HTTP header parser production đầy đủ.
-    // Trả -1 nếu token không được liệt kê.
+    // Minimal quality parser for learning. Not a full
+    // production HTTP header parser.
+    // Returns -1 if the token is not listed.
     static double explicitQuality(
         String header, String coding
     ) {
@@ -926,7 +926,7 @@ public final class CompressionSizeServerDemo {
             "Cache-Control", "no-store"
         );
 
-        // Với demo, các response đều có body > 0 bytes.
+        // In this demo, all responses have body > 0 bytes.
         exchange.sendResponseHeaders(status, body.length);
 
         try (var out = exchange.getResponseBody()) {
@@ -999,8 +999,8 @@ public final class CompressionSizeServerDemo {
             acceptEncoding, "*"
         );
 
-        // Nếu client không nêu gzip, chỉ sử dụng wildcard
-        // khi nó nêu rõ q>0. Không tự nén khi header absent.
+        // If client omits gzip, use wildcard only when it
+        // explicitly specifies q>0. Do not gzip when header is absent.
         double effectiveGzipQ = gzipQ >= 0 ? gzipQ
             : Math.max(0.0, wildcardQ);
         double effectiveIdentityQ = identityQ >= 0
@@ -1038,8 +1038,8 @@ public final class CompressionSizeServerDemo {
             );
         }
 
-        // X-Demo-* chỉ để quan sát trong localhost:
-        // KHÔNG phải header chuẩn hay chứng cứ body an toàn.
+        // X-Demo-* headers are for localhost observation only:
+        // NOT standard headers or proof of safe body size.
         exchange.getResponseHeaders().set(
             "X-Demo-Raw-Bytes", Integer.toString(raw.length)
         );
@@ -1150,8 +1150,8 @@ public final class CompressionSizeServerDemo {
             error(exchange, 400, "Invalid gzip body");
             return;
         } catch (IOException truncatedOrInvalidBody) {
-            // Ví dụ: gzip trailer thiếu hoặc upload bị cắt.
-            // Nếu peer đã ngắt, ghi response 400 cũng có thể lỗi.
+            // Example: missing gzip trailer or truncated upload.
+            // If peer already disconnected, writing 400 may also fail.
             error(exchange, 400, "Incomplete or invalid body");
             return;
         }
@@ -1194,45 +1194,45 @@ public final class CompressionSizeServerDemo {
         System.out.println(
             "Demo at http://127.0.0.1:8104/data"
         );
-        // Dừng bằng Ctrl+C sau bài thử.
+        // Stop with Ctrl+C after testing.
     }
 }
 ```
 
-### Những quyết định trong server demo
+### Design Choices in the Demo Server
 
-- **Chỉ gzip khi client chấp nhận**, và với identity cũng được phép thì server chỉ chọn gzip khi body đủ lớn và nén đem lại lợi ích đáng kể.
-- **`gzip;q=0` không được coi là hỗ trợ gzip**. Parser q-value có chủ đích tối giản; không đủ để chấp nhận grammar/duplicated headers phức tạp ngoài production.
-- **`Vary: Accept-Encoding`** được phát để cache chọn đúng variant; demo thêm `Cache-Control: no-store` nhằm tránh cache gây nhầm khi đo.
-- **`Content-Length`** được JDK HttpServer tính từ `encoded.length` thông qua `sendResponseHeaders`, không lấy raw byte size.
-- **`/data` chỉ sinh tối đa 64 KiB raw** và chỉ có hai dạng predictable text/random để học.
-- **`/ingest` giới hạn riêng encoded 32 KiB và decoded 64 KiB**, không dựa duy nhất vào Content-Length header.
-- **`X-Demo-Raw-Bytes` và `X-Demo-Encoded-Bytes`** là header thử nghiệm, có thể bị giả mạo nếu đến từ server không tin cậy; client không dùng chúng thay quota tự áp.
-- **`FilterInputStream` cap** giới hạn bytes đọc ở Java; demo chưa xử lý mọi nuance của abort/deadline, content checksum ở nhiều concatenated gzip members, proxy buffering hoặc slow-client. Production cần framework/middleware được kiểm thử đầy đủ.
-- **`HttpServer` phục vụ HTTP/1.1 plain trên loopback**, không TLS, không Brotli/Zstd hoặc HTTP/2/3.
-- **Không chạy ở Internet/public interface** vì server không có auth, quotas/anti-DoS tổng thể và graceful shutdown.
+- **Only gzip when accepted by the client**, and when identity is also allowed, gzip only if the body is large enough and compression saves meaningful bytes.
+- **`gzip;q=0` is not treated as gzip support**. The q-value parser is intentionally minimal and not sufficient for complex production header grammars or duplicated headers.
+- **`Vary: Accept-Encoding`** is emitted so caches choose variants correctly; the demo adds `Cache-Control: no-store` to avoid caching skewing measurements.
+- **`Content-Length`** is set by JDK HttpServer from `encoded.length` via `sendResponseHeaders`, not raw byte size.
+- **`/data` generates at most 64 KiB raw** with just two predictable text/random modes for learning.
+- **`/ingest` separately bounds encoded 32 KiB and decoded 64 KiB**, rather than relying solely on `Content-Length`.
+- **`X-Demo-Raw-Bytes` and `X-Demo-Encoded-Bytes`** are test headers that untrusted servers could forge; clients must never trust them over self-enforced quotas.
+- **`FilterInputStream` cap** bounds bytes read in Java; the demo skips nuances such as aborts/deadlines, concatenated gzip member checksums, proxy buffering, and slow clients. Production requires battle-tested frameworks/middleware.
+- **`HttpServer` serves plain HTTP/1.1 on loopback**, with no TLS, Brotli, Zstd, or HTTP/2/3.
+- **Never run on Internet/public interfaces**, as the server lacks auth, full anti-DoS quotas, and graceful shutdown.
 
-### Biên test nên thử
+### Boundary Tests to Try
 
-| Request | Kết quả mong đợi |
+| Request | Expected Outcome |
 |---|---|
-| `GET /data?size=32768&kind=repeat` + `gzip` | Thường được gzip; `Content-Encoding: gzip` |
-| `GET /data?size=32768&kind=random` + `gzip` | Thường chọn identity vì random khó nén |
-| `GET /data?size=128&kind=repeat` + `gzip` | Thường identity do size threshold/overhead |
-| `GET /data?size=32768&kind=repeat` + `gzip;q=0` | Không gzip |
-| `GET /data?...` + `identity;q=0, gzip;q=1` | Bắt buộc gzip nếu server có thể đáp |
+| `GET /data?size=32768&kind=repeat` + `gzip` | Usually gzipped; `Content-Encoding: gzip` |
+| `GET /data?size=32768&kind=random` + `gzip` | Usually identity since random resists compression |
+| `GET /data?size=128&kind=repeat` + `gzip` | Usually identity due to threshold/overhead |
+| `GET /data?size=32768&kind=repeat` + `gzip;q=0` | Not gzipped |
+| `GET /data?...` + `identity;q=0, gzip;q=1` | Must gzip if server can fulfill |
 | `GET /data?...` + `identity;q=0, gzip;q=0` | `406 Not Acceptable` |
-| `GET /data?size=999999` | `400 Bad Request` theo range demo |
+| `GET /data?size=999999` | `400 Bad Request` per demo bounds |
 | `POST /ingest` + unknown Content-Encoding | `415 Unsupported Media Type` |
-| Gzip POST decoded vượt 64 KiB | `413 Content Too Large` theo policy demo |
+| Gzip POST decoded over 64 KiB | `413 Content Too Large` per demo policy |
 
-### Một giới hạn cần nêu rõ
+### An Important Distinction
 
-Server có thể trả `400` cho `size=999999` dù đây là limit của **query parameter yêu cầu kích thước generated response**, không phải server nhận một **request body** 999.999 bytes. Hai loại giới hạn khác nhau.
+The server returns `400` for `size=999999` because that limit bounds **a query parameter specifying generated response size**, not the server receiving a 999,999-byte **request body**. Those are two distinct limits.
 
-## 24. Java 17 HttpClient: đo raw bytes, encoded bytes và giải gzip
+## 24. Java 17 HttpClient: Measuring Raw Bytes, Encoded Bytes, and Gzip Decoding
 
-Một điểm cần nhớ: **hành vi tự động giải nén khác nhau giữa các HTTP client libraries và versions**. Trong ví dụ này, ta yêu cầu `Accept-Encoding: gzip`, đọc response dưới dạng bytes, kiểm tra `Content-Encoding` và **chủ động giải nén gzip** để dễ thấy kích thước.
+Remember: **automatic decompression behavior varies across HTTP client libraries and versions**. In this example, we explicitly send `Accept-Encoding: gzip`, read the response as raw bytes, inspect `Content-Encoding`, and **decompress gzip explicitly** so sizes are clearly visible.
 
 ### Code `CompressionSizeClientDemo.java`
 
@@ -1461,7 +1461,7 @@ public final class CompressionSizeClientDemo {
 }
 ```
 
-### Chạy hai demo
+### Running Both Demos
 
 Terminal A:
 
@@ -1475,32 +1475,32 @@ Terminal B:
 java CompressionSizeClientDemo.java
 ```
 
-**Đừng coi kết quả timing của một lần chạy localhost là benchmark production.** Body nhỏ và RTT gần 0 nên gzip có thể tăng hoặc giảm elapsed tùy JIT, scheduling, CPU và GC.
+**Do not treat timing from one localhost run as a production benchmark.** Bodies are small and RTT is near zero, so gzip can raise or lower elapsed time depending on JIT, scheduling, CPU, and GC.
 
-### Cách phân tích kết quả
+### How to Interpret Results
 
-- `repeat/plain` trả 32.768 bytes ở dạng identity.
-- `repeat/gzip` thường trả body gzip nhỏ hơn nhiều; sau giải phải **bằng đúng** body identity.
-- `random/gzip?` thường **không nén**, dù client cho phép gzip, vì dữ liệu giả ngẫu nhiên khó nén.
-- `tiny/gzip?` thường identity vì chính sách minimum body size.
-- Hai `POST /ingest` chứa nội dung tương đương nhưng upload gzip có thể truyền ít bytes hơn. Server trả `decodedBytes` như nhau nếu body giải đúng.
-- `elapsedMs` đo từ trước `CLIENT.send` đến lúc `BodyHandlers.ofByteArray()` hoàn tất, **chưa bao gồm** thời gian `decodeGzipBounded` và parse sau đó; để đo end-to-end dùng được dữ liệu, cần tính cả giải nén/parse.
-- Cùng một `HttpClient` được tái sử dụng, giảm nhiễu do tạo mới connection mỗi lần, nhưng request lần đầu vẫn có thể có setup cost.
+- `repeat/plain` returns 32,768 bytes as identity.
+- `repeat/gzip` typically returns a much smaller gzip body; after decoding, it must **match the identity body byte-for-byte**.
+- `random/gzip?` typically stays **uncompressed** even though the client accepted gzip, because pseudo-random data resists compression.
+- `tiny/gzip?` typically stays identity due to the minimum body size policy.
+- Both `POST /ingest` calls carry equivalent content, while the gzipped upload sends fewer bytes. The server returns identical `decodedBytes` if decoded properly.
+- `elapsedMs` spans from before `CLIENT.send` until `BodyHandlers.ofByteArray()` returns, **excluding** `decodeGzipBounded` and later parsing; measure end-to-end usability by including decompression and parsing.
+- Reusing one `HttpClient` cuts noise from opening fresh connections each time, though the very first request may still pay setup cost.
 
-### Giới hạn an toàn của client demo
+### Safety Limits of the Client Demo
 
-- `BodyHandlers.ofByteArray()` **buffer toàn bộ encoded response trước khi code áp giới hạn decoded size**. Chỉ chấp nhận điều này vì endpoint localhost đã giới hạn tối đa 64 KiB raw. Với response external không tin cậy, dùng streaming body handler, **encoded byte cap trước khi buffer**, decoded cap khi giải nén và overall deadline.
-- `decodeGzipBounded` bảo vệ **decoded memory**, nhưng không tự giới hạn CPU/time và encoded bytes; khi untrusted cần lớp phòng vệ bổ sung.
-- Code ví dụ xử lý `gzip` và `identity`, **không tự hỗ trợ Brotli/Zstd** vì JDK chuẩn ở ví dụ không có decoder tương ứng.
-- Một số HTTP client libraries tự giải gzip/đổi headers trước khi application thấy body; **không giải nén hai lần** nếu library đã thực hiện.
-- `POST` trong demo chỉ đếm bytes và không persist; ngoài đời cần contract idempotency, authorization, integrity và schema validation.
-- `HttpRequest.timeout` không thay overall operation deadline nếu còn retry/parse/streaming bên ngoài call.
+- `BodyHandlers.ofByteArray()` **buffers the entire encoded response before code checks decoded size**. This is acceptable here only because the localhost endpoint caps raw payloads at 64 KiB. Against untrusted external endpoints, use a streaming body handler, **encoded byte caps before buffering**, decoded caps during decompression, and an overall deadline.
+- `decodeGzipBounded` bounds **decoded memory**, yet does not by itself bound CPU/time or encoded bytes; untrusted inputs need extra guards.
+- The demo handles `gzip` and `identity`, **without Brotli/Zstd** because standard JDK classes shown lack those decoders.
+- Some HTTP client libraries automatically decompress gzip and alter headers before application code sees the body; **never decompress twice** if the library already did it.
+- Demo `POST` only counts bytes without persistence; real endpoints need idempotency, authorization, integrity, and schema validation.
+- `HttpRequest.timeout` does not replace an overall operation deadline across external retries, parsing, or streaming.
 
-## 25. Thực hành `curl`: xem gzip trên wire và body sau giải mã
+## 25. `curl` Practice: Inspecting Gzip on the Wire vs. Decoded Body
 
-Bật `CompressionSizeServerDemo.java` trong terminal A, rồi dùng terminal B gọi các URL chỉ trên `127.0.0.1:8104`.
+Keep `CompressionSizeServerDemo.java` running in terminal A, and run commands from terminal B targeting `127.0.0.1:8104` only.
 
-### A. Không yêu cầu nén
+### A. Without Requesting Compression
 
 ```bash
 curl --http1.1 --silent --show-error \
@@ -1510,9 +1510,9 @@ curl --http1.1 --silent --show-error \
   'http://127.0.0.1:8104/data?size=32768&kind=repeat'
 ```
 
-Với server demo, response identity có body **32.768 bytes**. `--output /dev/null` bỏ payload ra khỏi màn hình nhưng curl vẫn thực hiện transfer và đo timing.
+Against the demo server, the identity response has a **32,768-byte** body. `--output /dev/null` discards output from the terminal while curl still downloads the transfer and measures timing.
 
-### B. Yêu cầu gzip và để curl tự giải nén
+### B. Requesting Gzip and Letting curl Decompress Automatically
 
 ```bash
 curl --http1.1 --silent --show-error \
@@ -1523,7 +1523,7 @@ curl --http1.1 --silent --show-error \
   'http://127.0.0.1:8104/data?size=32768&kind=repeat'
 ```
 
-`--compressed` yêu cầu các content codings mà bản curl hỗ trợ và **giải content coding tự động** khi nhận một representation được nén. Response thường chứa:
+`--compressed` advertises content codings curl supports and **automatically decodes** compressed representations. The response typically contains:
 
 ```http
 Content-Encoding: gzip
@@ -1533,11 +1533,11 @@ X-Demo-Raw-Bytes: 32768
 X-Demo-Encoded-Bytes: ...
 ```
 
-**Không giả định `size_download` của mọi phiên bản/tool là cùng số bytes raw, encoded hoặc after-decoding.** Đọc manpage/metric semantics và so trực tiếp `Content-Length` với số bytes encoded được server gửi. `--compressed` làm output file trở thành **body đã giải content coding**, nên dung lượng file ghi ra có thể lớn hơn `Content-Length`.
+**Never assume `size_download` across every tool/version means the same raw, encoded, or decoded byte count.** Check the manpage/metric definition and compare `Content-Length` directly against encoded bytes sent by the server. `--compressed` causes output files to contain the **decoded body**, so the saved file size can exceed `Content-Length`.
 
-### C. Giữ nguyên bytes gzip thay vì tự giải mã
+### C. Keeping Raw Gzip Bytes Instead of Auto-Decoding
 
-Để quan sát payload encoded của demo:
+To observe the demo's encoded payload:
 
 ```bash
 curl --http1.1 --silent --show-error \
@@ -1548,11 +1548,11 @@ curl --http1.1 --silent --show-error \
   'http://127.0.0.1:8104/data?size=32768&kind=repeat'
 ```
 
-Lệnh này tạo hai file `response.gzip` và `headers.txt` **trong thư mục terminal của người học**, chỉ dùng trên máy/test workspace được phép. `--raw` tắt các bước HTTP content/transfer decoding bên trong curl để giữ dạng raw phù hợp khi thí nghiệm; nếu server trả identity, file không phải gzip. Luôn kiểm tra **`Content-Encoding`** trước khi thử giải mã.
+This creates `response.gzip` and `headers.txt` **in your terminal directory**; run only in authorized local workspaces. `--raw` disables curl's internal HTTP content/transfer decoding so you preserve raw wire bytes for inspection; if the server chose identity, the file is not gzip. Always inspect **`Content-Encoding`** before attempting to decode.
 
-Khi muốn xem body được giải mã qua curl, dùng `--compressed` và `--output response.txt` để lưu decoded output, rồi so kích thước **response.gzip** và **response.txt**. Cách đo này vẫn chưa bao gồm IP/TCP/TLS framing overhead.
+To view the decoded body via curl, use `--compressed` and `--output response.txt` to save decoded output, then compare the sizes of **response.gzip** and **response.txt**. Neither measurement includes IP/TCP/TLS framing overhead.
 
-### D. Chỉ nêu `gzip;q=0` phải không được gzip
+### D. Specifying `gzip;q=0` Must Not Be Gzipped
 
 ```bash
 curl --http1.1 --silent --show-error \
@@ -1562,9 +1562,9 @@ curl --http1.1 --silent --show-error \
   'http://127.0.0.1:8104/data?size=32768&kind=repeat'
 ```
 
-Theo contract demo, server phải không dùng gzip. Nếu chỉ kiểm tra `Accept-Encoding.contains("gzip")`, server sẽ sai trong trường hợp này.
+Per the demo contract, the server must skip gzip. A naive check like `Accept-Encoding.contains("gzip")` would get this wrong.
 
-### E. Body nhỏ hoặc khó nén
+### E. Small or Hard-to-Compress Bodies
 
 ```bash
 curl --http1.1 --silent --show-error \
@@ -1580,11 +1580,11 @@ curl --http1.1 --silent --show-error \
   'http://127.0.0.1:8104/data?size=32768&kind=random'
 ```
 
-Server sẽ có thể chọn identity vì nén **không đủ lợi**, dù client có thể giải gzip. Đây là **quyết định policy được cho phép** khi identity được chấp nhận.
+The server can choose identity because compression **yields insufficient savings**, even though the client accepts gzip. That is a **valid policy choice** when identity is acceptable.
 
-### F. Kiểm tra `415` và `413` theo hợp đồng upload
+### F. Verifying `415` and `413` Under the Upload Contract
 
-Một request content coding không hỗ trợ:
+Unsupported request content coding:
 
 ```bash
 curl --http1.1 --silent --show-error --include \
@@ -1595,9 +1595,9 @@ curl --http1.1 --silent --show-error --include \
   'http://127.0.0.1:8104/ingest'
 ```
 
-Server demo trả `415`. Với gzip request hợp lệ, Java client ở mục 24 minh họa đường gửi compressed bytes chính xác.
+The demo server returns `415`. For valid gzip uploads, the Java client in Section 24 demonstrates sending properly compressed bytes.
 
-Trên hệ POSIX có lệnh `gzip`, có thể thử upload gzip nhỏ:
+On POSIX systems with the `gzip` CLI, you can test a small gzip upload:
 
 ```bash
 printf 'hello repeated repeated repeated\n' | gzip -c | \
@@ -1609,26 +1609,26 @@ curl --http1.1 --silent --show-error --include \
   'http://127.0.0.1:8104/ingest'
 ```
 
-`--data-binary @-` đọc bytes stdin **không biến đổi nội dung text**. Không dùng `-d` theo cách vô tình thay đổi newlines/encoding khi muốn gửi binary gzip.
+`--data-binary @-` reads stdin bytes **without altering text/newlines**. Never use `-d` when sending binary gzip data if it might strip newlines or corrupt encoding.
 
-**Windows PowerShell:** thường gọi `curl.exe` thay vì alias `curl`, dùng `--output NUL` thay `/dev/null`, và có thể dùng Java client demo thay pipeline POSIX `gzip` nếu công cụ chưa cài.
+**Windows PowerShell:** typically invoke `curl.exe` instead of the `curl` alias, use `--output NUL` instead of `/dev/null`, and run the Java demo client instead of a POSIX `gzip` pipe if `gzip` is not installed.
 
-### G. Curl exit code khác HTTP status
+### G. Curl Exit Code Differs from HTTP Status
 
-| Kết quả | Diễn giải |
+| Result | Interpretation |
 |---|---|
-| `http=200 exit=0` | HTTP 200 và curl xem transfer thành công |
-| `http=415 exit=0` | HTTP 415 thật; curl mặc định không fail chỉ vì 4xx |
-| `http=413 exit=0` | HTTP 413 thật theo size policy |
-| `http=000 exit=28` | Local timeout trước khi có status phù hợp |
-| `http=200 exit=18` | Có thể nhận status 200 nhưng body thiếu theo framing |
-| `http=502 exit=0` | Gateway thực sự trả 502, khác lỗi client DNS/TLS |
+| `http=200 exit=0` | HTTP 200 and curl considers the transfer complete |
+| `http=415 exit=0` | Real HTTP 415; curl does not fail on 4xx by default |
+| `http=413 exit=0` | Real HTTP 413 per size policy |
+| `http=000 exit=28` | Local timeout before receiving an appropriate status |
+| `http=200 exit=18` | Status 200 arrived, yet body was truncated relative to framing |
+| `http=502 exit=0` | Gateway actually returned 502, distinct from client DNS/TLS errors |
 
-`--fail-with-body` có thể làm curl trả nonzero cho HTTP 4xx/5xx trên phiên bản hỗ trợ; nó không biến một local timeout thành HTTP response.
+`--fail-with-body` makes curl return nonzero on HTTP 4xx/5xx in supported versions; it does not turn a local timeout into an HTTP response.
 
-## 26. Browser Fetch và Resource Timing: encoded khác decoded
+## 26. Browser Fetch and Resource Timing: Encoded vs. Decoded
 
-Trong browser hiện đại, network stack thường **tự thương lượng và giải content coding** trước khi JavaScript đọc response. Với Fetch:
+In modern browsers, the network stack typically **negotiates and decodes content codings automatically** before JavaScript reads the response. With Fetch:
 
 ```javascript
 const response = await fetch(
@@ -1639,13 +1639,13 @@ const decoded = await response.arrayBuffer();
 console.log(decoded.byteLength);
 ```
 
-Trên trang cùng origin của demo, `decoded.byteLength` sẽ thường là **32.768**, dù response wire đã được gzip nhỏ hơn nhiều.
+On a same-origin demo page, `decoded.byteLength` will typically be **32,768**, even though the wire response was gzipped much smaller.
 
-**JavaScript browser không điều khiển tùy ý `Accept-Encoding`**: đây là một forbidden request header name theo browser Fetch security model; browser quản lý coding negotiation. Đừng viết `fetch(url,{headers:{"Accept-Encoding":"gzip"}})` rồi tin là sẽ hoạt động trong mọi browser.
+**Browser JavaScript cannot arbitrarily set `Accept-Encoding`**: it is a forbidden request header name in the Fetch security model; the browser controls coding negotiation. Never write `fetch(url, {headers: {"Accept-Encoding": "gzip"}})` expecting it to take effect across browsers.
 
-### Ví dụ Resource Timing cùng origin
+### Same-Origin Resource Timing Example
 
-Mở `http://127.0.0.1:8104/data?size=128&kind=repeat` trong browser, rồi chạy trong DevTools Console:
+Open `http://127.0.0.1:8104/data?size=128&kind=repeat` in a browser, then run in DevTools Console:
 
 ```javascript
 async function inspectBodySizes() {
@@ -1668,7 +1668,7 @@ async function inspectBodySizes() {
     throw new Error("HTTP " + response.status);
   }
 
-  // Browser thường trả body đã decode content coding.
+  // Browser usually returns body after decoding content coding.
   const decodedBytes =
     (await response.arrayBuffer()).byteLength;
 
@@ -1705,56 +1705,56 @@ async function inspectBodySizes() {
 await inspectBodySizes();
 ```
 
-### Các khái niệm Resource Timing
+### Resource Timing Fields
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `encodedBodySize` | Payload body bytes trước khi bỏ content codings theo Resource Timing |
-| `decodedBodySize` | Payload body bytes sau khi bỏ content codings |
-| `transferSize` | Kích thước resource transfer theo API, gồm headers và encoded body trong trường hợp network transfer phù hợp |
-| `duration` | Thời gian từ `startTime` tới `responseEnd` của resource |
-| `responseStart`/`responseEnd` | Mốc byte đầu/đến cuối response theo Resource Timing |
-| `nextHopProtocol` | Protocol báo cáo như `http/1.1`/`h2`/`h3` nếu có |
+| `encodedBodySize` | Payload body bytes before removing content codings per Resource Timing |
+| `decodedBodySize` | Payload body bytes after removing content codings |
+| `transferSize` | Resource transfer size per API, including headers and encoded body for applicable network transfers |
+| `duration` | Elapsed time from `startTime` to `responseEnd` for the resource |
+| `responseStart`/`responseEnd` | First-byte and last-byte milestones per Resource Timing |
+| `nextHopProtocol` | Reported protocol such as `http/1.1`/`h2`/`h3` if exposed |
 
-**Không mặc định `transferSize = encodedBodySize`.** Transfer size có thể gồm HTTP response headers và bị ảnh hưởng cache/service worker/privacy policy.
+**Never assume `transferSize = encodedBodySize`.** Transfer size can include HTTP response headers and is affected by caching, service workers, and privacy policies.
 
-### Điều kiện khiến các fields không phản ánh trực tiếp wire
+### Conditions Where Fields Do Not Directly Reflect Wire Traffic
 
-- Browser HTTP cache có thể trả body mà không tải lại; các size fields có thể khác hoặc bằng 0 theo trường hợp.
-- Cross-origin Resource Timing bị hạn chế khi không có `Timing-Allow-Origin` phù hợp.
-- Service workers, CDN/forward proxies có thể thay đổi cách fetch thực tế.
-- Browser có thể chọn HTTP/2/3, connection reuse và xử lý timing khác.
-- `Content-Length` có thể không có (streaming/chunked) hoặc mô tả encoded bytes.
-- Browser giải content coding trước khi JavaScript thấy body; đừng chạy `DecompressionStream("gzip")` thêm lần nữa trên body đã giải.
+- Browser HTTP cache can serve the body without re-fetching; size fields may differ or report 0 depending on case.
+- Cross-origin Resource Timing is restricted unless `Timing-Allow-Origin` permits it.
+- Service workers, CDNs, and forward proxies can alter the actual fetch path.
+- Browsers may pick HTTP/2/3, connection reuse, and different timing granularities.
+- `Content-Length` may be absent (streaming/chunked) or describe encoded bytes.
+- The browser decodes content coding before JS reads the body; never pass an already-decoded body through `DecompressionStream("gzip")` a second time.
 
-**Nếu mục tiêu là đo toàn bộ tương tác**, còn phải tính `JSON.parse`, validation, UI render và application state updates sau khi Fetch trả body.
+**If your goal is measuring the full user interaction**, also include `JSON.parse`, validation, UI rendering, and application state updates after Fetch resolves.
 
-## 27. CDN, proxy và cấu hình nén ở nhiều tầng
+## 27. CDNs, Proxies, and Multi-Tier Compression Configuration
 
-Một kiến trúc phổ biến:
+A common architecture:
 
 ```text
 Browser
   ⇄ HTTPS + gzip/br
 CDN
-  ⇄ HTTPS/HTTP, có thể identity hoặc gzip
+  ⇄ HTTPS/HTTP, possibly identity or gzip
 Reverse proxy
   ⇄ HTTP + upstream body variant
 Application
 ```
 
-Một CDN có thể nén từ identity ở origin rồi gửi gzip/br tới browser. Một proxy khác có thể giải nén trước khi kiểm tra nội dung hoặc ghi log. Vì vậy:
+A CDN may compress an identity response from the origin and send gzip/br to the browser. Another proxy might decompress to inspect content or log requests. Therefore:
 
-- Kích thước body từ **origin** và **edge** có thể khác.
-- Cache keys/`Vary` phải tương thích với transformations.
-- `Content-Length` phải mô tả đúng encoded content tại **hop response thực**.
-- `ETag`/conditional request phải giữ validators nhất quán với representation variants.
-- Request upload compressed có thể bị gateway từ chối hoặc giải nén theo policy trước khi backend nhận.
-- Gzip double-compression có thể tăng CPU/size và gây lỗi nếu metadata không đúng.
+- Body sizes at the **origin** and **edge** can differ.
+- Cache keys / `Vary` must stay consistent with transformations.
+- `Content-Length` must match the encoded content at the **actual hop response**.
+- `ETag`/conditional requests must keep validators consistent across representation variants.
+- Compressed request uploads may be rejected or decompressed by a gateway per policy before reaching the backend.
+- Accidental double-compression wastes CPU/bytes and breaks decoders if metadata disagrees.
 
-### NGINX gzip: cấu hình minh họa
+### Illustrative NGINX Gzip Configuration
 
-**Không copy nguyên vào production**; hãy chọn thresholds/types theo đo lường và chính sách bảo mật.
+**Never copy verbatim into production**; tune thresholds and types based on measurements and security policy.
 
 ```nginx
 server {
@@ -1763,7 +1763,7 @@ server {
     location /api/ {
         proxy_pass http://127.0.0.1:8104;
 
-        # Giới hạn request body NGINX nhận trên hop này.
+        # Limits request body NGINX accepts on this hop.
         client_max_body_size 1m;
     }
 
@@ -1779,58 +1779,58 @@ server {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `gzip_min_length` liên quan điều kiện triển khai NGINX, không phải một RFC timeout/body limit universal.
-- `gzip_types` nêu content types có thể nén ngoài một số built-in behavior; danh sách MIME nên phù hợp ứng dụng. **Đừng gzip mọi binary/media**.
-- `gzip_comp_level` cao hơn có thể tốn CPU hơn; ratio và performance cần benchmark.
-- `gzip_vary on` giúp thêm `Vary: Accept-Encoding` theo hành vi module; cache vẫn cần cấu hình variant selection đúng.
-- `client_max_body_size` giới hạn request body tại proxy theo semantics module, **không thay application decoded-body cap**.
-- NGINX có thể không nén response đã `Content-Encoding` hoặc status/content type không phù hợp; đọc module docs và xác minh headers thật.
+- `gzip_min_length` is an NGINX module condition, not a universal RFC timeout or body limit.
+- `gzip_types` lists compressible MIME types beyond built-in defaults; keep the list tailored to your app. **Never gzip arbitrary binaries/media.**
+- Higher `gzip_comp_level` burns more CPU; benchmark ratio vs. performance.
+- `gzip_vary on` emits `Vary: Accept-Encoding` per module behavior; caches still need proper variant-selection rules.
+- `client_max_body_size` caps request body size at the proxy per module semantics, **not replacing the application's decoded-body cap**.
+- NGINX may skip compressing responses that already carry `Content-Encoding` or ineligible statuses/content types; read module docs and inspect actual headers.
 
 ### `Cache-Control: no-transform`
 
-Trong một số tình huống, origin có thể dùng:
+In certain cases, an origin can send:
 
 ```http
 Cache-Control: no-transform
 ```
 
-để hạn chế intermediaries biến đổi representation theo semantics của HTTP caching. Điều này hữu ích khi cần giữ integrity/format/range behavior hoặc policy đặc thù, nhưng **không thay validation TLS, content encoding và size checks ở client**.
+to restrict intermediaries from transforming representations under HTTP caching semantics. This helps preserve integrity, format, or byte-range semantics, yet **does not replace TLS validation, content coding checks, or size caps at the client**.
 
-### Phía upload qua CDN/gateway
+### Uploads Through a CDN or Gateway
 
-Nếu CDN trả `413` trước khi forward, application có thể **không có log request**. Nếu application trả `415` do `Content-Encoding` không hỗ trợ, gateway logs có thể vẫn hiện 415 nhưng lý do nằm ở decoder. Correlate request IDs/traces và **source of status** để xác định tầng từ chối.
+If the CDN returns `413` before forwarding, the application may **have zero logs of the request**. If the application returns `415` for an unsupported `Content-Encoding`, gateway logs show `415` while the decision occurred in the decoder. Correlate request IDs/traces and **status source** to identify which tier rejected the request.
 
-## 28. Bộ metrics để chứng minh nén có lợi
+## 28. Metrics Suite to Prove Compression Helps
 
-Một kế hoạch đo nên thu thập **cả bytes và chi phí CPU/latency**:
+A measurement plan should capture **both bytes and CPU/latency cost**:
 
-| Metric khái niệm | Phạm vi |
+| Conceptual Metric | Scope |
 |---|---|
-| `http_request_encoded_bytes` | Bytes request nhận từ network ở hop |
-| `http_request_decoded_bytes` | Bytes sau bỏ content coding |
-| `http_response_raw_bytes` | Representation trước nén |
-| `http_response_encoded_bytes` | Representation sau content coding |
-| `http_compression_ratio` | Quy ước encoded/raw hay raw/encoded **phải ghi rõ** |
-| `http_compression_cpu_seconds` | CPU time encoder |
-| `http_decompression_cpu_seconds` | CPU time decoder |
-| `http_compression_skipped_total` | Không nén vì nhỏ/không đáng/không được chấp nhận |
-| `http_request_413_total` | Requests bị chặn do quá size limit |
-| `http_request_415_total` | Request coding/type không hỗ trợ |
-| `http_decoder_failures_total` | Gzip corrupt/truncated/unknown format |
-| `http_client_body_incomplete_total` | Có headers nhưng body không hoàn chỉnh |
-| `http_request_duration_seconds` | Latency total theo endpoint |
+| `http_request_encoded_bytes` | Request bytes received from the network at that hop |
+| `http_request_decoded_bytes` | Bytes after removing content coding |
+| `http_response_raw_bytes` | Representation prior to compression |
+| `http_response_encoded_bytes` | Representation after content coding |
+| `http_compression_ratio` | Must **document** whether encoded/raw or raw/encoded |
+| `http_compression_cpu_seconds` | Encoder CPU time |
+| `http_decompression_cpu_seconds` | Decoder CPU time |
+| `http_compression_skipped_total` | Skipped due to small size, low savings, or unaccepted |
+| `http_request_413_total` | Requests rejected for exceeding size limits |
+| `http_request_415_total` | Requests with unsupported coding/type |
+| `http_decoder_failures_total` | Corrupt, truncated, or unknown gzip format |
+| `http_client_body_incomplete_total` | Headers arrived without complete body |
+| `http_request_duration_seconds` | Total latency per endpoint |
 | `http_ttfb_seconds` | Headers/first-byte latency |
-| `http_body_download_seconds` | Thời gian nhận body |
-| `http_successful_requests_per_second` | Throughput thành công |
-| `cpu_utilization`/`gc_pause_seconds` | CPU/GC pressure sau khi bật nén |
-| `cdn_cache_hit_ratio` | Body từ edge hay origin |
-| `http_response_content_coding` | Gzip/br/zstd/identity variant |
+| `http_body_download_seconds` | Time receiving body |
+| `http_successful_requests_per_second` | Successful throughput |
+| `cpu_utilization`/`gc_pause_seconds` | CPU/GC pressure after enabling compression |
+| `cdn_cache_hit_ratio` | Edge vs. origin body serving |
+| `http_response_content_coding` | gzip/br/zstd/identity variant |
 
-Các tên ở đây **là gợi ý instrumentation**, không cam kết sẵn trong Prometheus/OpenTelemetry/JDK. Cần xác định **các mốc byte tương ứng**: trước/sau content coding, trước/sau TLS, được tải vào memory hay đã parse.
+These names **are instrumentation suggestions**, not guaranteed built-in names in Prometheus, OpenTelemetry, or JDK. Define exact **byte boundaries**: before/after content coding, before/after TLS, buffered in memory, or parsed.
 
-### Tracing từng hop
+### Hop-by-Hop Tracing
 
 ```text
 operation_id=catalog-874
@@ -1850,52 +1850,52 @@ response_body_complete=true
 cache_result=MISS
 ```
 
-Đây là record **minh họa**; không nêu số như benchmark thực. Các trường `raw_body_bytes` và `encoded_body_bytes` phải được lấy ở nơi có instrumentation đúng, không đoán từ `Content-Length` của một hop khác.
+This record is **illustrative**; do not cite numbers as real benchmarks. `raw_body_bytes` and `encoded_body_bytes` must come from instrumentation at the right layer, not guessed from another hop's `Content-Length`.
 
-### Tránh high-cardinality labels và dữ liệu nhạy cảm
+### Avoid High-Cardinality Labels and Sensitive Data
 
-Không đưa raw URL chứa user IDs/token, HTTP authorization headers, cookies hoặc full payload vào metrics labels. Dùng route templates, content type chuẩn hóa, content coding, status class, region và payload size buckets. Body size có thể tiết lộ hành vi người dùng ở một số trường hợp; kiểm soát quyền xem logs/traces.
+Never put raw URLs containing user IDs/tokens, HTTP authorization headers, cookies, or full payloads into metric labels. Use route templates, normalized content types, content codings, status classes, regions, and payload size buckets. Body size itself can reveal user behavior in certain contexts; restrict access to logs and traces.
 
-## 29. Ba kịch bản hiệu năng khác nhau
+## 29. Five Different Performance Scenarios
 
-### Kịch bản A — JSON lớn trên mạng chậm
+### Scenario A — Large JSON Over a Slow Network
 
 ```text
 Raw JSON         = 1.5 MiB
 Gzip JSON        = 230 KiB
 Network          = 5 Mbit/s effective
-Extra codec CPU  = 7ms cả hai đầu (minh họa)
+Extra codec CPU  = 7ms across both ends (illustrative)
 ```
 
-Phần truyền payload ước tính:
+Estimated payload transfer portion:
 
-- Identity: `1.5 × 1,048,576 × 8 / 5,000,000 ≈ 2.52s`;
-- Gzip: `230 × 1,024 × 8 / 5,000,000 ≈ 0.38s`.
+- Identity: `1.5 × 1,048,576 × 8 / 5,000,000 ≈ 2.52 s`;
+- Gzip: `230 × 1,024 × 8 / 5,000,000 ≈ 0.38 s`.
 
-Gzip có thể cải thiện đáng kể end-to-end; vẫn cần đo DNS/TLS/TTFB, serialization, decoding/parse. Kết quả mô hình không phải lời hứa production.
+Gzip can improve end-to-end latency substantially; still measure DNS/TLS/TTFB, serialization, and decoding/parsing. Model results are not production guarantees.
 
-### Kịch bản B — JSON tiny trên LAN nhanh
+### Scenario B — Tiny JSON Over a Fast LAN
 
 ```text
 Raw JSON:      180 bytes
 Gzip JSON:     200 bytes
-Server CPU:    thêm 0.1ms
-Network:       LAN nhanh
+Server CPU:    +0.1ms
+Network:       fast LAN
 ```
 
-Gzip **làm lớn hơn** và mất CPU; chọn identity thường hợp lý. Không phải mọi request/response đều cần nén.
+Gzip **inflates size** and spends CPU; choosing identity makes more sense. Not every request or response benefits from compression.
 
-### Kịch bản C — 100 MiB video đã nén
+### Scenario C — 100 MiB Pre-Compressed Video
 
 ```text
-Media file MP4:      100 MiB
-Gzip bên ngoài:      gần 100 MiB hoặc lớn hơn
-HTTP Range:          cần resume/seek
+MP4 media file:      100 MiB
+Outer gzip:          ~100 MiB or larger
+HTTP Range:          needed for resume/seek
 ```
 
-Gzip thêm có thể không giúp network, tăng CPU và làm range semantics/seek phức tạp. Giữ `Content-Type`/range/validators đúng, dùng CDN và adaptive media delivery phù hợp hơn.
+Adding gzip likely gives zero network gain, burns CPU, and complicates range semantics and seeking. Keep proper `Content-Type`, byte ranges, and validators, and use CDNs with adaptive media delivery instead.
 
-### Kịch bản D — Request gzip nhỏ nhưng decoded khổng lồ
+### Scenario D — Tiny Gzip Request Expanding Huge
 
 ```text
 Encoded request:       50 KiB
@@ -1904,96 +1904,96 @@ Gateway encoded limit: 1 MiB
 App decoded limit:     16 MiB
 ```
 
-Gateway không chặn vì 50 KiB `< 1 MiB`, nhưng application **phải dừng khi giải nén vượt 16 MiB** và trả lỗi theo contract (thường `413` nếu còn có thể gửi response). Không giữ 500 MiB decoded object trong RAM trước khi kiểm tra.
+The gateway passes it because 50 KiB `< 1 MiB`, so the application **must abort decompression once it exceeds 16 MiB** and return a contract error (typically `413` if a response can still be sent). Never allocate a 500 MiB decoded object in RAM before checking.
 
-### Kịch bản E — CPU nén trở thành nút thắt
+### Scenario E — Compression CPU Becomes the Bottleneck
 
 ```text
-Trước gzip:
+Before gzip:
   success RPS = 1000
   network utilization = 95%
   CPU utilization = 40%
 
-Sau gzip level quá cao:
+After overly high gzip level:
   success RPS = 850
   network utilization = 45%
   CPU utilization = 99%
-  p99 tăng
+  p99 rises
 ```
 
-Đây là số liệu **giả định**: nén giảm network bytes nhưng giảm successful throughput vì CPU bão hòa. Thử mức nén thấp hơn, precompress static content, threshold theo size/type hoặc tăng/điều phối resources có đo đạc.
+These are **hypothetical numbers**: compression cut network bytes yet lowered successful throughput because CPU saturated. Test a lower compression level, precompress static assets, enforce size/type thresholds, or scale resources based on measurements.
 
-## 30. Ma trận kiểm thử kích thước và nén trong HTTP
+## 30. HTTP Size and Compression Test Matrix
 
-Chạy các ca sau **chỉ trên localhost hoặc staging được phép**, với byte limits và deadline rõ ràng. Không cố tạo compression bomb cực lớn hoặc gửi tải phá hoại tới production.
+Run these cases **strictly on localhost or authorized staging**, with clear byte limits and deadlines. Never launch massive compression bombs or disruptive loads against production.
 
-| Ca | Tình huống | Điều cần chứng minh |
+| Case | Scenario | What to Verify |
 |---|---|---|
-| **A. Identity text** | GET text 32 KiB, `Accept-Encoding: identity` | Raw body bytes bằng encoded bytes |
-| **B. Gzip text** | GET text 32 KiB, `Accept-Encoding: gzip` | Content-Encoding đúng, encoded bytes nhỏ hơn, decoded bytes khớp |
-| **C. `gzip;q=0`** | Client từ chối gzip | Server không gzip |
-| **D. Identity bị từ chối** | `identity;q=0, gzip;q=1` | Chọn gzip khi hỗ trợ |
-| **E. Không coding chấp nhận** | `identity;q=0, gzip;q=0` | `406` theo contract demo |
-| **F. Content nhỏ** | GET text 128 bytes | Identity thường tối ưu hơn |
-| **G. Random data** | GET 32 KiB giả ngẫu nhiên | Gzip thường không đáng, tránh size inflation |
-| **H. JSON lớn** | Gzip JSON representative ở staging | Đo ratio, CPU, total latency, p95/p99 |
-| **I. Đã nén sẵn** | Image/ZIP/MP4 | Không mặc định gzip tốt |
-| **J. Vary** | Một URL, gzip và identity clients | CDN/cache không trả sai variant |
-| **K. Strong ETag** | Identity vs gzip variants | Không dùng validator mạnh không nhất quán byte representation |
-| **L. Conditional GET** | `If-None-Match` và `304` | Không parse body mới cho 304 |
-| **M. HEAD** | HEAD cùng `Accept-Encoding` | Không có body, metadata theo GET tương đương nếu cung cấp |
-| **N. Range** | `Range` + identity | `206`, `Content-Range`/length nhất quán |
-| **O. Encoded Range** | Range trên coded representation | Không lấy offset raw áp vào gzip bytes |
-| **P. HTTP/1.1 chunked** | Content-Encoding gzip + chunk framing | Bỏ chunk framing trước khi decode gzip |
-| **Q. HTTP/2/3** | Content-Encoding và header compression | Phân biệt body coding với HPACK/QPACK |
-| **R. POST gzip hợp lệ** | Client chủ động nén request | Server giải, decoded count/semantics đúng |
-| **S. POST coding không hỗ trợ** | `Content-Encoding: br` tới server chỉ hỗ trợ gzip | `415`; không parse bytes sai |
-| **T. Encoded upload quá lớn** | Vượt encoded cap | Từ chối sớm/theo streaming, thường `413` |
-| **U. Decoded upload quá lớn** | Gzip nhỏ nhưng phình quá cap | Ngừng giải nén và từ chối, không OOM |
-| **V. Gzip bị cắt/trailer sai** | Bytes gzip không hoàn chỉnh | Báo decode error, không đánh success |
-| **W. Response truncation** | `200` + `Content-Length` thiếu bytes | Không parse/commit dựa chỉ vào headers |
-| **X. Compression stream flush** | JSON stream + proxy buffering | TTFB/last-byte và memory đúng expectation |
-| **Y. Browser Fetch** | `arrayBuffer()` và Resource Timing | Decoded body khác encoded body khi gzip |
-| **Z. Curl auto decoding** | `--compressed` vs `--raw` | Không so lẫn output decoded với wire encoding |
-| **AA. Proxy transformation** | CDN gzip identity origin | `Content-Length`, `Vary`/ETag và Content-Encoding nhất quán |
-| **AB. Redirects** | 301/302 sang origin khác | Đếm đúng HTTP exchanges và size budgets |
-| **AC. Cache hit** | Fresh cached variant | Origin RPS/bytes khác edge RPS/bytes |
-| **AD. Timeout** | Deadline nhỏ hơn thời gian nén/body transfer | Phân biệt local timeout vs HTTP status thật |
-| **AE. Secret reflection** | Secret + attacker-controlled text | Kiểm tra threat model trước khi nén |
-| **AF. High CPU** | Tăng compression level trong staging | Không giảm successful RPS/tăng tail vô kiểm soát |
-| **AG. Low bandwidth** | Mô phỏng mạng chậm được phép | Đo lợi ích giảm wire bytes đúng boundary |
-| **AH. Content-Type** | Response gzip JSON vs octet-stream | Giải content coding trước, parse theo media type |
-| **AI. Large decoded parser tree** | JSON nhiều phần tử/độ sâu lớn | Áp schema/depth/item caps sau giải nén |
-| **AJ. Duplicate headers** | `Content-Length` mâu thuẫn hoặc coding header dị thường | Parser/proxy fail-safe, không request smuggling |
+| **A. Identity text** | GET 32 KiB text, `Accept-Encoding: identity` | Raw body bytes equal encoded bytes |
+| **B. Gzip text** | GET 32 KiB text, `Accept-Encoding: gzip` | Proper Content-Encoding, smaller encoded bytes, matching decoded bytes |
+| **C. `gzip;q=0`** | Client rejects gzip | Server does not gzip |
+| **D. Identity rejected** | `identity;q=0, gzip;q=1` | Picks gzip when supported |
+| **E. No acceptable coding** | `identity;q=0, gzip;q=0` | `406` per demo contract |
+| **F. Tiny content** | GET 128-byte text | Identity is usually preferable |
+| **G. Random data** | GET 32 KiB pseudo-random | Skip gzip to avoid size inflation |
+| **H. Large JSON** | Gzip representative JSON in staging | Measure ratio, CPU, total latency, p95/p99 |
+| **I. Already compressed** | Images/ZIP/MP4 | Do not blindly assume gzip helps |
+| **J. Vary** | One URL, gzip and identity clients | CDN/cache never returns wrong variant |
+| **K. Strong ETag** | Identity vs. gzip variants | Never reuse strong validator across byte-different representations |
+| **L. Conditional GET** | `If-None-Match` and `304` | Never parse a new body on 304 |
+| **M. HEAD** | HEAD with `Accept-Encoding` | No body, metadata matches equivalent GET if provided |
+| **N. Range** | `Range` + identity | `206`, consistent `Content-Range`/length |
+| **O. Encoded Range** | Range on coded representation | Never apply raw offsets to gzip bytes |
+| **P. HTTP/1.1 chunked** | Content-Encoding gzip + chunk framing | Strip chunk framing before gzip decode |
+| **Q. HTTP/2/3** | Content-Encoding and header compression | Separate body coding from HPACK/QPACK |
+| **R. Valid gzip POST** | Client compresses request body | Server decodes, decoded count/semantics match |
+| **S. Unsupported POST coding** | `Content-Encoding: br` to gzip-only server | `415`; never parse wrong bytes |
+| **T. Oversized encoded upload** | Exceeds encoded cap | Reject early / during streaming, typically `413` |
+| **U. Oversized decoded upload** | Small gzip expanding past cap | Abort decompression and reject without OOM |
+| **V. Truncated gzip / bad trailer** | Incomplete gzip bytes | Report decode error, never mark success |
+| **W. Response truncation** | `200` + `Content-Length` missing bytes | Never parse/commit based on headers alone |
+| **X. Compression stream flush** | JSON stream + proxy buffering | TTFB/last-byte and memory match expectations |
+| **Y. Browser Fetch** | `arrayBuffer()` and Resource Timing | Decoded body differs from encoded body when gzipped |
+| **Z. Curl auto decoding** | `--compressed` vs. `--raw` | Never confuse decoded output with wire encoding |
+| **AA. Proxy transformation** | CDN gzips identity origin | `Content-Length`, `Vary`/ETag, and Content-Encoding stay consistent |
+| **AB. Redirects** | 301/302 to different origin | Count all HTTP exchanges and size budgets |
+| **AC. Cache hit** | Fresh cached variant | Origin RPS/bytes differ from edge RPS/bytes |
+| **AD. Timeout** | Deadline shorter than compression/transfer time | Separate local timeouts from real HTTP statuses |
+| **AE. Secret reflection** | Secret + attacker-controlled text | Evaluate threat model before compressing |
+| **AF. High CPU** | Raise compression level in staging | Must not cut successful RPS or spike tail unchecked |
+| **AG. Low bandwidth** | Authorized slow-network simulation | Measure wire-byte savings at the right boundary |
+| **AH. Content-Type** | Gzipped JSON vs. octet-stream response | Decode content coding first, parse per media type |
+| **AI. Huge decoded parser tree** | Deep/dense JSON elements | Apply schema/depth/item caps post-decompression |
+| **AJ. Duplicate headers** | Conflicting `Content-Length` or anomalous coding headers | Parser/proxy fails safe without request smuggling |
 
-### Xác minh bốn tầng độc lập
+### Four Independent Verification Layers
 
-Một bài test nén thành công không chỉ là “response có gzip header”. Cần kiểm tra:
+A passing compression test is more than "response has a gzip header". Verify:
 
-1. **Wire/encoded representation** hợp lệ và có kích thước đúng.
-2. **Decoded representation** khớp nội dung raw/expected, không bị thiếu byte/trailer/checksum.
-3. **HTTP semantics** đúng: method, status, `Content-Type`, `Content-Encoding`, `Vary`, `Content-Length`, cache/ETag/range.
-4. **Hiệu năng và an toàn**: latency, successful throughput, CPU/memory, encoded/decoded limits, timeout và concurrency.
+1. **Wire/encoded representation** is valid and sized accurately.
+2. **Decoded representation** matches raw/expected content with valid trailers and checksums.
+3. **HTTP semantics** hold: method, status, `Content-Type`, `Content-Encoding`, `Vary`, `Content-Length`, caching/ETag/range.
+4. **Performance and safety:** latency, successful throughput, CPU/memory, encoded/decoded caps, timeouts, and concurrency.
 
-## 31. Quy trình chọn chiến lược nén cho một endpoint
+## 31. Process for Choosing a Compression Strategy per Endpoint
 
-### Bước 1 — Xác định dữ liệu thực
+### Step 1 — Characterize Real Payloads
 
-Thu thập mẫu payload đại diện (đã loại thông tin nhạy cảm) theo:
+Collect representative payload samples (stripped of sensitive data) categorized by:
 
-- Route và HTTP method;
+- Route and HTTP method;
 - `Content-Type`, charset, response status;
-- Size buckets: vài trăm bytes, 1–16 KiB, 16–256 KiB, trên 256 KiB;
-- Dạng repeated text, JSON, media, file binary;
-- Client: browser, mobile, internal Java service, CLI;
-- Edge/origin/cache hit/miss;
-- Network bandwidth/RTT các vùng thực tế.
+- Size buckets: hundreds of bytes, 1–16 KiB, 16–256 KiB, over 256 KiB;
+- Content nature: repetitive text, JSON, media, binary files;
+- Clients: browsers, mobile apps, internal Java services, CLIs;
+- Edge/origin/cache hit vs. miss;
+- Real-world regional network bandwidth and RTT.
 
-Không benchmark chỉ một response JSON lặp chuỗi cực nhiều rồi áp ratio đó cho mọi endpoint.
+Never benchmark a single hyper-repetitive JSON payload and apply that ratio to every endpoint.
 
-### Bước 2 — Đo baseline identity
+### Step 2 — Measure the Identity Baseline
 
-Ghi:
+Record:
 
 ```text
 route=/catalog
@@ -2007,245 +2007,245 @@ gateway_bytes_out_per_second=...
 cache_hit_ratio=...
 ```
 
-Các field là schema minh họa. Cần nêu sample count/time window và **bao gồm errors/timeouts** trong đánh giá.
+These fields are an illustrative schema. Specify sample count and time window, and **include errors and timeouts** in the evaluation.
 
-### Bước 3 — Thử encoding và level có giới hạn
+### Step 3 — Test Bounded Encodings and Levels
 
-So sánh gzip/br/zstd nếu client và server thực sự hỗ trợ. Một bảng lựa chọn:
+Compare gzip/br/zstd where client and server genuinely support them. A selection guide:
 
-| Lựa chọn | Khi nào đáng xem xét |
+| Option | When Worth Considering |
 |---|---|
-| Identity | Tiny body, precompressed assets, security-sensitive route, CPU đã nghẽn |
-| gzip mức vừa | JSON/text động, tương thích rộng |
-| Brotli cho static asset | CSS/JS/HTML precompressed, cache được lâu |
-| Brotli/Zstd cho dynamic | Khi đo chứng minh ratio/CPU/latency tốt với runtime cụ thể |
-| Không nén response có secrets trộn user input | Khi threat model có length side channel |
-| Nén request bulk upload | Khi server đã công bố support, có encoded/decoded quotas |
+| Identity | Tiny bodies, precompressed assets, security-sensitive routes, CPU already saturated |
+| Moderate-level gzip | Dynamic JSON/text, broad compatibility |
+| Brotli for static assets | Precompressed CSS/JS/HTML cached long-term |
+| Brotli/Zstd for dynamic | When measurements prove favorable ratio/CPU/latency on your specific runtime |
+| No compression with secrets + user input | When the threat model includes length side channels |
+| Request compression for bulk uploads | When server explicitly supports it with encoded/decoded quotas |
 
-Không mặc định chọn một cấu hình duy nhất cho mọi request/response; có thể chọn theo `Content-Type`, status, size threshold và policy.
+Do not force one setting across every request/response; tailor by `Content-Type`, status, size threshold, and security policy.
 
-### Bước 4 — Đo cả CPU và tail latency
+### Step 4 — Measure Both CPU and Tail Latency
 
-Bật nén có thể giảm body bytes nhưng tăng:
+Enabling compression can shrink body bytes while increasing:
 
-- TTFB nếu nén toàn bộ trước khi gửi;
-- Server CPU/GC;
-- Client CPU/decode/parse;
-- Concurrent buffers/memory;
-- Timeouts khi tải tăng;
-- Cache variants và cache storage.
+- TTFB if buffering the entire response to compress before sending;
+- Server CPU and GC;
+- Client CPU for decoding and parsing;
+- Concurrent buffers and memory;
+- Timeouts under rising load;
+- Cache variants and cache storage.
 
-Một thay đổi chỉ được coi là tốt theo tiêu chí đã nêu nếu **user-perceived latency, successful throughput, reliability và resource cost** tốt hơn ở workload mục tiêu.
+A change succeeds under your criteria only if **user-perceived latency, successful throughput, reliability, and resource costs** improve on the target workload.
 
-### Bước 5 — Đặt limits và theo dõi sau deploy
+### Step 5 — Enforce Limits and Monitor Post-Deploy
 
-- Áp **request encoded/decoded size limits** theo route/tenant;
-- Áp **response encoded/decoded caps** ở HTTP clients gọi downstream;
-- Bảo đảm `Vary`/ETag/content coding đúng qua CDN;
-- Dùng overall deadline, cancellation và cleanup cho streaming;
-- Quan sát 413/415/406 và decoder failures;
-- Theo dõi ratio distribution và CPU sau rollout;
-- Có rollback nếu p95/p99 hoặc successful throughput xấu đi.
+- Enforce **request encoded/decoded size limits** per route/tenant;
+- Enforce **response encoded/decoded caps** on HTTP clients calling downstreams;
+- Ensure `Vary`, ETag, and content codings stay consistent through CDNs;
+- Apply overall deadlines, cancellation, and cleanup for streaming;
+- Monitor 413/415/406 and decoder failure counts;
+- Track compression ratio distributions and CPU post-rollout;
+- Keep rollback ready if p95/p99 or successful throughput degrades.
 
-## 32. Những sai lầm thường gặp
+## 32. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right Approach |
 |---|---|---|
-| “Content-Length là kích thước JSON sau giải nén” | Đọc sai bytes/limit | Với content coding, length mô tả encoded content |
-| “`Content-Encoding` là MIME type” | Parse sai dữ liệu | `Content-Type` là media type; content coding khác |
-| “gzip = chunked” | Nhầm transfer framing với nén | Tách `Transfer-Encoding` và `Content-Encoding` |
-| “HTTP/2 tự gzip JSON” | Đo sai hiệu năng | HPACK chỉ nén headers, body dùng content coding riêng |
-| “QPACK nén response body HTTP/3” | Nhầm protocol | QPACK áp header field section |
-| “`gzip;q=0` vẫn có gzip chữ nên nén” | Vi phạm negotiation | Parse q-values đúng |
-| “Server phải nén khi client gửi gzip” | Nén tiny/random tốn CPU/bytes | Có thể dùng identity nếu acceptable |
-| “Nén luôn làm body nhỏ hơn” | Negative savings | Đo encoded/raw ratio |
-| “Brotli level cao luôn tối ưu” | CPU/TTFB và p99 tăng | Benchmark theo workload |
-| “JPEG/ZIP phải gzip thêm cho chắc” | Không lợi hoặc lớn hơn | Tránh redundant compression |
-| “Accept-Encoding của browser JS tự đặt được” | Fetch cấm header | Browser tự thương lượng |
-| “Client gửi gzip POST thì mọi server hiểu” | 415 hoặc parse sai | Request compression phải có contract |
-| “`Vary: Accept-Encoding` không cần với CDN” | Cache trả sai variant | Cấu hình variant selection đúng |
-| “Một strong ETag dùng chung mọi coded bytes” | Invalid byte-level equivalence | Strong validators theo representation |
-| “304 là lỗi JSON body rỗng” | Parse failure giả | 304 không có content body mới |
-| “HEAD trả Content-Length thì có body” | Đo sai bytes | HEAD không truyền body |
-| “Range offsets áp lên bytes đã giải gzip” | Resume sai/hỏng file | Range theo selected encoded representation |
-| “Chỉ giới hạn Content-Length là an toàn” | Chunked/decoded bomb bypass | Đếm streaming encoded và decoded bytes |
-| “Decoded ratio cap thay absolute size cap” | Payload đủ lớn vẫn OOM | Cả absolute caps và optional ratio guard |
-| “Trả 200 trước khi giải gzip xong là thành công” | Trailer/checksum/truncation lỗi | Validate body completion và decoder |
-| “Body nén nhỏ nên RAM luôn nhỏ” | Parser object graph lớn | Giới hạn decoded bytes/schema/depth |
-| “TTFB thấp nghĩa download nhanh” | Body còn kéo dài | Đo full body và parse |
-| “TransferSize trong Resource Timing là decoded bytes” | Đo sai bytes/cache | Đọc đúng encoded/decoded/transfer fields |
-| “curl --compressed vẫn lưu gzip raw file” | Output đã tự decode | Dùng `--raw` khi cần encoded bytes |
-| “curl exit 28 là HTTP 504” | Log sai nguồn lỗi | Local tool error khác HTTP status |
-| “Gateway và origin có cùng body size” | Proxy/CDN có thể transform | Đo theo từng hop |
-| “Nén secrets cùng attacker text không có rủi ro” | Length side channels | Threat model BREACH/CRIME và isolation |
-| “Tắt TLS certificate validation để giảm nén overhead” | Không liên quan và mất bảo mật | Giữ TLS validation |
-| “Bật gzip mọi request giải quyết network bottleneck” | Upload support khác response | Contract ở cả client và server |
-| “Tăng pool size khi CPU nén bão hòa” | Nhiều tasks tranh CPU, queue lớn | Giảm nén CPU, giới hạn concurrency |
-| “P95 success tốt lên nên triển khai ổn” | Timeout/error có thể tăng | Đọc successful RPS, errors và p95/p99 cùng nhau |
-| “Thử compression bomb cực lớn trên production để kiểm tra” | Nguy cơ outage | Dùng fixture nhỏ, mocks và staging có quota |
+| "Content-Length is the decompressed JSON size" | Wrong byte counts and caps | With content coding, length describes encoded content |
+| "`Content-Encoding` is the MIME type" | Broken data parsing | `Content-Type` is media type; content coding is separate |
+| "gzip = chunked" | Confuses transfer framing with compression | Separate `Transfer-Encoding` and `Content-Encoding` |
+| "HTTP/2 automatically gzips JSON" | Misjudges performance | HPACK compresses headers only; bodies need content coding |
+| "QPACK compresses HTTP/3 response bodies" | Protocol confusion | QPACK applies only to header field sections |
+| "`gzip;q=0` contains 'gzip' so compress anyway" | Violates negotiation | Parse q-values properly |
+| "Server must compress whenever client sends gzip" | Wastes CPU/bytes on tiny/random payloads | Choose identity when acceptable |
+| "Compression always shrinks the body" | Negative savings | Measure encoded/raw ratio |
+| "Highest Brotli level is always optimal" | CPU, TTFB, and p99 climb | Benchmark per workload |
+| "Always gzip JPEG/ZIP just in case" | Zero savings or bloat | Avoid redundant compression |
+| "Browser JS can set Accept-Encoding freely" | Forbidden header in Fetch | Let the browser negotiate |
+| "Any server accepts gzipped POSTs" | 415 or broken parsing | Request compression needs an explicit contract |
+| "`Vary: Accept-Encoding` is unneeded with CDNs" | Cache serves wrong variant | Configure variant selection properly |
+| "One strong ETag fits all coded bytes" | Breaks byte-level equivalence | Issue strong validators per representation |
+| "304 means an empty-JSON-body error" | False parse failure | 304 carries no new content body |
+| "HEAD returning Content-Length means a body came back" | Wrong byte accounting | HEAD transmits no body |
+| "Apply decoded offsets in Range on gzipped bytes" | Corrupt resumes/files | Range operates on the selected encoded representation |
+| "Checking Content-Length alone is safe" | Chunked/decoded bombs bypass it | Count streaming encoded and decoded bytes |
+| "Ratio cap replaces absolute decoded byte cap" | Large low-ratio payloads still OOM | Enforce both absolute caps and optional ratio guards |
+| "200 arrived before gzip finished means success" | Misses bad trailers/checksums/truncation | Validate body completion and decoder state |
+| "Small compressed body means tiny RAM use" | Huge parsed object graphs | Cap decoded bytes, schema depth, and item counts |
+| "Low TTFB means fast download" | Body can drag on | Measure full body and parsing |
+| "Resource Timing transferSize equals decoded bytes" | Misreads bytes and caching | Read encoded/decoded/transfer fields accurately |
+| "curl --compressed saves raw gzip bytes" | Output is already decoded | Use `--raw` when inspecting encoded bytes |
+| "curl exit 28 is HTTP 504" | Wrong error attribution | Local tool errors differ from HTTP statuses |
+| "Gateway and origin always see equal body sizes" | Proxies/CDNs may transform | Measure per hop |
+| "Compressing secrets with attacker input is harmless" | Length side channels | Assess BREACH/CRIME threat models and isolate |
+| "Disable TLS cert verification to offset codec overhead" | Unrelated and insecure | Keep TLS validation enabled |
+| "Gzipping every request fixes network bottlenecks" | Upload support differs from responses | Enforce contracts on both client and server |
+| "Grow pool size when compression CPU saturates" | More tasks fight for CPU, queues grow | Cut compression CPU and bound concurrency |
+| "Success p95 dropped so rollout is healthy" | Timeouts/errors may have jumped | Read successful RPS, errors, and p95/p99 together |
+| "Test huge compression bombs in production" | Outage risk | Use small fixtures, mocks, and capped staging |
 
-## 33. Bài tập tự kiểm tra
+## 33. Self-Check Exercises
 
-**Câu 1.** Response raw JSON 1.000.000 bytes, gzip còn 250.000 bytes. Phần trăm giảm kích thước là bao nhiêu?
+**Question 1.** Raw JSON response is 1,000,000 bytes, and gzip shrinks it to 250,000 bytes. What is the size reduction percentage?
 
-**Đáp án:** `(1−250000/1000000)×100%=75%`.
+**Answer:** `(1 − 250000/1000000) × 100% = 75%`.
 
-**Câu 2.** Hai số `encodedBodySize` và `decodedBodySize` khác nhau ở đâu?
+**Question 2.** How do `encodedBodySize` and `decodedBodySize` differ?
 
-**Đáp án:** Encoded là body trước khi bỏ content coding; decoded là body sau giải content coding. Chúng có thể bằng nhau nếu identity.
+**Answer:** Encoded is the body before stripping content codings; decoded is the body after decoding content codings. They can be equal for identity.
 
-**Câu 3.** Vì sao một file JPEG nén gzip có thể lớn hơn file gốc?
+**Question 3.** Why can gzipping a JPEG file make it larger than the original?
 
-**Đáp án:** JPEG đã được nén, dữ liệu có entropy cao; gzip thêm container/metadata nhưng ít mẫu lặp để tiết kiệm.
+**Answer:** JPEG is already compressed with high entropy; gzip adds container/metadata overhead while finding few repeated patterns to save space.
 
-**Câu 4.** `Content-Type: application/json` và `Content-Encoding: gzip` cho biết phải parse body theo thứ tự nào?
+**Question 4.** `Content-Type: application/json` and `Content-Encoding: gzip` tell you to parse the body in what order?
 
-**Đáp án:** Giải gzip content coding trước, sau đó parse JSON theo media type/charset contract.
+**Answer:** Decode gzip content coding first, then parse JSON per the media type and charset contract.
 
-**Câu 5.** `Content-Length: 18000` trên response gzip có nghĩa JSON sau giải chỉ 18.000 bytes không?
+**Question 5.** Does `Content-Length: 18000` on a gzipped response mean the decoded JSON is only 18,000 bytes?
 
-**Đáp án:** Không. Đó là encoded content length của HTTP message khi header hợp lệ; decoded JSON có thể lớn hơn nhiều.
+**Answer:** No. When the header is valid, that is the encoded content length of the HTTP message; decoded JSON can be far larger.
 
-**Câu 6.** HTTP/2 HPACK có tự nén response body JSON không?
+**Question 6.** Does HTTP/2 HPACK automatically compress JSON response bodies?
 
-**Đáp án:** Không. HPACK nén header field sections; body compression dùng content coding như gzip/br.
+**Answer:** No. HPACK compresses header field sections; body compression uses content codings like gzip/br.
 
-**Câu 7.** HTTP/3 QPACK có đồng nghĩa `Content-Encoding: zstd` không?
+**Question 7.** Is HTTP/3 QPACK the same as `Content-Encoding: zstd`?
 
-**Đáp án:** Không. QPACK xử lý headers, zstd là content coding cho representation bytes.
+**Answer:** No. QPACK compresses headers, while zstd is a content coding for representation bytes.
 
-**Câu 8.** `Transfer-Encoding: chunked` trong HTTP/1.1 có phải cơ chế giảm body size không?
+**Question 8.** Is `Transfer-Encoding: chunked` in HTTP/1.1 a mechanism to shrink body size?
 
-**Đáp án:** Không. Nó là transfer framing; có thể thêm framing overhead, không phải gzip.
+**Answer:** No. It is transfer framing, which adds slight framing overhead rather than compressing bytes.
 
-**Câu 9.** `Accept-Encoding: gzip;q=0` có cho phép server chọn gzip không?
+**Question 9.** Does `Accept-Encoding: gzip;q=0` permit the server to pick gzip?
 
-**Đáp án:** Không cho phép gzip theo phần tử `q=0` đó. Server phải xét coding/identity khác hợp lệ hoặc phản hồi negotiation phù hợp.
+**Answer:** No, `q=0` forbids gzip. The server must choose another acceptable coding/identity or reply according to negotiation failure semantics.
 
-**Câu 10.** `gzip;q=0.8` có nghĩa server phải nén 80% body không?
+**Question 10.** Does `gzip;q=0.8` mean the server must compress 80% of the body?
 
-**Đáp án:** Không. `q` là preference weight trong negotiation, không phải ratio hay yêu cầu nén một phần payload.
+**Answer:** No. `q` is a preference weight in negotiation, not a ratio or partial-compression instruction.
 
-**Câu 11.** Vì sao `Vary: Accept-Encoding` quan trọng với shared CDN cache?
+**Question 11.** Why does `Vary: Accept-Encoding` matter for a shared CDN cache?
 
-**Đáp án:** Để cached response chỉ được chọn/tái sử dụng khi request header tương ứng phù hợp; tránh trả gzip body cho client không hỗ trợ.
+**Answer:** So cached responses are selected/reused only when the request header matches, preventing a gzipped body from being served to a client that does not support it.
 
-**Câu 12.** Identity và gzip variants có cùng bytes không? Có nên dùng cùng strong ETag để khẳng định chúng giống từng byte không?
+**Question 12.** Do identity and gzip variants have identical bytes? Should they share the same strong ETag asserting byte equivalence?
 
-**Đáp án:** Bytes khác nhau, nên không dùng cùng strong validator cho hai selected representations khác byte.
+**Answer:** Their bytes differ, so never reuse the same strong validator across byte-different selected representations.
 
-**Câu 13.** `304 Not Modified` có body JSON mới cần giải gzip không?
+**Question 13.** Does `304 Not Modified` carry a new JSON body needing gzip decompression?
 
-**Đáp án:** Không. 304 không mang representation body mới; client/cache sử dụng stored representation phù hợp.
+**Answer:** No. 304 carries no new representation body; the client/cache uses its matching stored representation.
 
-**Câu 14.** Với request `HEAD`, browser nhận `Content-Length: 12000` có nghĩa nó đã tải 12.000 body bytes không?
+**Question 14.** For a `HEAD` request, if the browser receives `Content-Length: 12000`, did it download 12,000 body bytes?
 
-**Đáp án:** Không. HEAD không có body; header có thể mô tả GET tương đương.
+**Answer:** No. HEAD carries no body; the header describes what an equivalent GET would have.
 
-**Câu 15.** Có thể dùng raw file byte offset 1000 để gửi `Range: bytes=1000-1999` trên gzip encoded representation và kỳ vọng lấy raw bytes 1000–1999 không?
+**Question 15.** Can you take raw file byte offset 1000, send `Range: bytes=1000-1999` on a gzip-encoded representation, and expect raw decoded bytes 1000–1999?
 
-**Đáp án:** Không. Range của coded representation hoạt động trên bytes của selected encoded representation, không tự map decoded offsets.
+**Answer:** No. Range requests on a coded representation operate over the bytes of that selected encoded representation, not raw decoded offsets.
 
-**Câu 16.** Browser Fetch có thể trực tiếp set `Accept-Encoding: gzip` như header tùy ý không?
+**Question 16.** Can browser Fetch freely set `Accept-Encoding: gzip` as an arbitrary custom header?
 
-**Đáp án:** Không trong browser Fetch bình thường; browser quản lý forbidden header này và content decoding.
+**Answer:** No, not in normal browser Fetch; the browser controls this forbidden header and content decoding.
 
-**Câu 17.** `fetch(...).arrayBuffer()` với response gzip thường trả encoded hay decoded body?
+**Question 17.** Does `fetch(...).arrayBuffer()` on a gzipped response normally return the encoded or decoded body?
 
-**Đáp án:** Browser thường tự giải content coding nên arrayBuffer của JS là decoded body.
+**Answer:** Browsers normally decode content codings automatically, so the JS arrayBuffer holds the decoded body.
 
-**Câu 18.** Curl dùng `--compressed` rồi `--output body.txt` có bảo đảm file body.txt là gzip raw bytes không?
+**Question 18.** Does running curl with `--compressed` and `--output body.txt` save raw gzip bytes in `body.txt`?
 
-**Đáp án:** Không. `--compressed` yêu cầu và tự giải content coding; muốn raw encoded bytes cần dùng tùy chọn phù hợp như `--raw` và kiểm tra headers.
+**Answer:** No. `--compressed` requests and automatically decodes content codings; to keep raw encoded bytes, use `--raw` and inspect headers.
 
-**Câu 19.** Server chỉ nén khi body ≥1 KiB. Đó là luật bắt buộc từ HTTP RFC không?
+**Question 19.** A server compresses only bodies `≥1 KiB`. Is that a mandatory HTTP RFC rule?
 
-**Đáp án:** Không. Threshold là policy tối ưu tài nguyên; cần đo theo workload.
+**Answer:** No. Minimum size thresholds are operational tuning policies; calibrate against real workloads.
 
-**Câu 20.** Một request gzip 10 KiB giải thành 100 MiB, nhưng proxy giới hạn encoded body 1 MiB. Proxy có chắc ngăn nguy cơ giải nén phình không?
+**Question 20.** A 10 KiB gzip request expands to 100 MiB, while the proxy caps encoded bodies at 1 MiB. Does the proxy prevent decompression exhaustion?
 
-**Đáp án:** Không. Encoded size nhỏ hơn 1 MiB, cần application decoded-body cap/CPU-time guard.
+**Answer:** No. Encoded size is well under 1 MiB, so the application needs decoded-body caps and CPU/time guards.
 
-**Câu 21.** Nên chỉ giới hạn expansion ratio mà bỏ decoded-byte cap không?
+**Question 21.** Should you enforce only an expansion ratio cap and omit a decoded-byte cap?
 
-**Đáp án:** Không. Payload encoded lớn với ratio thấp vẫn có thể tạo decoded size khổng lồ; cần absolute size cap.
+**Answer:** No. A large encoded payload with a modest ratio can still produce a massive decoded body; enforce an absolute size cap too.
 
-**Câu 22.** Request mang `Content-Encoding: br` tới server chỉ hỗ trợ gzip. Status nào thường phù hợp cho unsupported content coding?
+**Question 22.** A request carries `Content-Encoding: br` to a server supporting only gzip. Which status typically fits unsupported content coding?
 
-**Đáp án:** `415 Unsupported Media Type` khi đó là request content coding server không hỗ trợ, theo contract và RFC semantics.
+**Answer:** `415 Unsupported Media Type` when the request uses an unsupported content coding under the contract and RFC semantics.
 
-**Câu 23.** Client gửi encoded body vượt upload limit, HTTP status nào thường phù hợp?
+**Question 23.** A client sends an encoded body exceeding the upload limit; which HTTP status usually applies?
 
-**Đáp án:** `413 Content Too Large` khi server còn có thể gửi response.
+**Answer:** `413 Content Too Large` when the server can still return a response.
 
-**Câu 24.** Vì sao `400` có thể khác `413` trong xử lý gzip POST?
+**Question 24.** Why do `400` and `413` differ when handling gzipped POSTs?
 
-**Đáp án:** `400` có thể báo gzip body lỗi hoặc JSON syntax sai; `413` báo content vượt size limit theo contract.
+**Answer:** `400` can indicate a corrupt gzip stream or invalid JSON syntax; `413` indicates content exceeding size limits per contract.
 
-**Câu 25.** HTTP status 200 tới client nhưng gzip trailer checksum sai. Có tính operation thành công không?
+**Question 25.** HTTP status 200 reaches the client, yet the gzip trailer checksum fails. Should the operation count as successful?
 
-**Đáp án:** Không. Decoder không xác nhận body integrity; application chưa nhận representation đầy đủ/hợp lệ.
+**Answer:** No. The decoder failed integrity validation; the application did not receive a complete, valid representation.
 
-**Câu 26.** Tại sao nén toàn bộ body trước khi gửi có thể tăng TTFB?
+**Question 26.** Why can compressing the entire body before sending increase TTFB?
 
-**Đáp án:** Client phải đợi server serialize và compress xong trước khi nhận byte response đầu tiên; streaming có thể giảm thời gian này với trade-off.
+**Answer:** The client waits until the server finishes serializing and compressing everything before receiving the first response byte; streaming can reduce that wait with trade-offs.
 
-**Câu 27.** Nén JSON từ 300 KiB xuống 60 KiB nhưng tốn thêm 20ms CPU trong mạng LAN nhanh có chắc cải thiện latency không?
+**Question 27.** Compressing JSON from 300 KiB down to 60 KiB costs an extra 20 ms CPU on a fast LAN. Will latency definitely improve?
 
-**Đáp án:** Không. Lợi ích truyền tải có thể nhỏ hơn CPU, scheduling và memory overhead; phải đo.
+**Answer:** No. Transfer savings can be smaller than CPU, scheduling, and memory overhead; measure directly.
 
-**Câu 28.** Một CDN gzip response còn origin gửi identity. Kích thước encoded response do origin ghi log có chắc bằng browser nhìn thấy không?
+**Question 28.** A CDN gzips a response while the origin sent identity. Will encoded response sizes logged at the origin equal what the browser sees?
 
-**Đáp án:** Không. CDN có thể transform representation ở hop của nó; đo edge và origin riêng.
+**Answer:** No. The CDN can transform the representation at its hop; measure edge and origin separately.
 
-**Câu 29.** Compression có thể gây side-channel với TLS dù dữ liệu được mã hóa không?
+**Question 29.** Can compression create a side channel even over TLS encryption?
 
-**Đáp án:** Có. Độ dài ciphertext/encoded response có thể tiết lộ thông tin khi secret và attacker-controlled input được nén chung dưới threat model thích hợp.
+**Answer:** Yes. Ciphertext/encoded response lengths can leak data when secrets and attacker-controlled inputs are compressed together under an applicable threat model.
 
-**Câu 30.** `Cache-Control: no-transform` có thay thế response body validation không?
+**Question 30.** Does `Cache-Control: no-transform` replace response body validation?
 
-**Đáp án:** Không. Nó là directive ảnh hưởng transformations bởi intermediaries theo HTTP semantics; vẫn cần integrity, content coding và decoded caps ở bên nhận.
+**Answer:** No. It is a directive constraining intermediary transformations under HTTP semantics; the receiver still needs integrity, content-coding, and decoded-size checks.
 
-**Câu 31.** Muốn đánh giá một tối ưu gzip, ngoài encoded bytes cần thêm các metrics nào?
+**Question 31.** To evaluate a gzip optimization properly, what metrics besides encoded bytes should you collect?
 
-**Đáp án:** CPU compress/decompress, memory, client full-body latency, p95/p99, TTFB, successful RPS, errors/timeouts, cache hit/miss và payload size distribution.
+**Answer:** Compression/decompression CPU, memory, client full-body latency, p95/p99, TTFB, successful RPS, errors/timeouts, cache hit/miss rates, and payload size distributions.
 
-**Câu 32.** Với payload raw 2 MiB và network hiệu dụng 4 Mbit/s, thời gian truyền phần body theo mô hình lý tưởng xấp xỉ?
+**Question 32.** With a 2 MiB raw payload over an effective 4 Mbit/s link, roughly what is the ideal body transfer time?
 
-**Đáp án:** `2×1.048.576×8/4.000.000 ≈4,19 giây`, chưa tính overhead/RTT/CPU.
+**Answer:** `2 × 1,048,576 × 8 / 4,000,000 ≈ 4.19 seconds`, excluding overhead, RTT, and CPU.
 
-**Câu 33.** Vì sao không dùng `String.length()` trong Java để đặt HTTP Content-Length cho tiếng Việt UTF-8?
+**Question 33.** Why shouldn't Java code use `String.length()` to set HTTP `Content-Length` for UTF-8 Vietnamese text?
 
-**Đáp án:** Java String.length() đếm UTF-16 code units, còn Content-Length phải đếm **bytes** của encoded representation.
+**Answer:** Java's `String.length()` counts UTF-16 code units, whereas `Content-Length` must count **bytes** of the encoded representation.
 
-**Câu 34.** Body `Content-Length` 1000 nhưng transfer chỉ 800 bytes rồi socket đóng. Có thể coi body hợp lệ nếu prefix parse được một phần không?
+**Question 34.** A body declares `Content-Length` 1000, yet the socket closes after 800 bytes. Can it be treated as valid if the prefix parses partially?
 
-**Đáp án:** Không. Message framing incomplete; phải báo lỗi/không xác nhận full representation.
+**Answer:** No. Message framing is incomplete; treat it as an error and never confirm a complete representation.
 
-**Câu 35.** Vì sao một server nên áp giới hạn response size cả trên HTTP clients gọi downstream?
+**Question 35.** Why should a server enforce response size caps on its own outbound HTTP clients too?
 
-**Đáp án:** Client cũng nhận dữ liệu không hoàn toàn đáng tin; response compressed nhỏ có thể giải phình lớn và gây OOM/CPU exhaustion.
+**Answer:** Clients also consume potentially untrusted data; a tiny compressed response can expand massively and trigger OOM or CPU exhaustion.
 
-## 34. Ghi nhớ và tài liệu tham khảo
+## 34. Key Takeaways and References
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Kích thước HTTP không có một con số duy nhất:** URL, headers, encoded/decoded body, framing, TLS/QUIC packets và parsed object memory khác nhau.
-- **`Content-Type` mô tả media type; `Content-Encoding` mô tả content coding; `Transfer-Encoding` là transfer framing của HTTP/1.1.** Đừng trộn gzip, chunked, HPACK và QPACK.
-- **`Content-Length` với content coding phản ánh encoded representation bytes**, không phải decoded JSON hoặc kích thước object trong RAM.
-- **`Accept-Encoding` + q-values** hướng dẫn server chọn response coding. `gzip;q=0` không cho phép dùng gzip, và server có thể chọn identity khi được chấp nhận.
-- **Gzip/br/zstd giảm bytes khi dữ liệu nén được**, nhưng có chi phí CPU, memory, buffering, TTFB và decoder; body nhỏ hoặc đã nén sẵn có thể không hưởng lợi.
-- **`Vary: Accept-Encoding` là điều kiện quan trọng cho cache variants**. Strong ETag, `304`, `HEAD` và `Range` phải được xử lý nhất quán với selected representation.
-- **Request compression là hợp đồng riêng:** client chủ động gửi `Content-Encoding` nhưng server/endpoint phải hỗ trợ và validate. Unsupported coding có thể trả `415`.
-- **Áp giới hạn encoded bytes và decoded bytes ở cả request và response.** Chỉ đọc `Content-Length` không chống được gzip bomb, chunked upload hoặc stream dữ liệu sai.
-- **`413 Content Too Large`** phù hợp cho body vượt size policy; `400` cho malformed input; `406` cho negotiation không đáp ứng được theo contract; `415` cho coding/type request không được hỗ trợ.
-- **HTTP `200` không bảo đảm body hoàn chỉnh.** Gzip checksum/trailer, Content-Length và transfer framing phải hợp lệ, đặc biệt khi timeout/reset giữa body.
-- **Browser Fetch thường tự giải content coding**, còn Java/curl có behavior tùy library và cờ. Đừng giải gzip hai lần; hiểu `encodedBodySize`, `decodedBodySize` và `transferSize` trong Resource Timing.
-- **Nén không thay thế cache, pagination hoặc thiết kế representation hợp lý.** JSON 20 MiB dù gzip còn 1 MiB có thể tốn parser RAM/CPU rất lớn.
-- **Xét bảo mật độ dài dữ liệu** khi secret và attacker-controlled input cùng được nén; không chỉ tối ưu bytes.
-- **Đo hiệu năng theo hop và workload**, gồm raw/encoded bytes, CPU nén/giải, full-body latency, p95/p99, successful throughput, errors và resource caps.
+- **HTTP size is never one single number:** URLs, headers, encoded/decoded bodies, framing, TLS/QUIC packets, and parsed objects in memory all differ.
+- **`Content-Type` describes media type; `Content-Encoding` describes content coding; `Transfer-Encoding` is HTTP/1.1 transfer framing.** Never mix up gzip, chunked, HPACK, and QPACK.
+- **`Content-Length` with content coding measures encoded representation bytes**, not decoded JSON or RAM object size.
+- **`Accept-Encoding` + q-values** guide server coding selection. `gzip;q=0` forbids gzip, and the server may return identity when acceptable.
+- **gzip/br/zstd shrink compressible payloads** at the cost of CPU, memory, buffering, TTFB, and decoding; tiny or already-compressed bodies rarely benefit.
+- **`Vary: Accept-Encoding` is vital for cache variants.** Strong ETags, `304`, `HEAD`, and `Range` must align consistently with the selected representation.
+- **Request compression is an explicit contract:** clients can send `Content-Encoding`, yet endpoints must support and validate it. Unsupported codings can return `415`.
+- **Enforce both encoded and decoded byte caps on requests and responses.** Relying on `Content-Length` alone fails against gzip bombs, chunked uploads, and malformed streams.
+- **`413 Content Too Large`** fits bodies exceeding size limits; `400` fits malformed inputs; `406` fits unfulfillable negotiation; `415` fits unsupported request codings/types.
+- **HTTP `200` does not guarantee a complete body.** Gzip checksums/trailers, `Content-Length`, and framing must validate cleanly, especially after mid-body timeouts or resets.
+- **Browser Fetch normally decodes content codings automatically**, while Java and curl depend on libraries and flags. Never double-decode; read Resource Timing's `encodedBodySize`, `decodedBodySize`, and `transferSize` accurately.
+- **Compression does not replace caching, pagination, or lean representation design.** Even 20 MiB of JSON shrunk to 1 MiB of gzip still burns huge parser RAM and CPU.
+- **Consider length-leakage security** whenever secrets and attacker-controlled inputs are compressed together—do not optimize bytes blindly.
+- **Measure performance per hop and workload**, covering raw/encoded bytes, codec CPU, full-body latency, p95/p99, successful throughput, errors, and resource caps.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 9110 — HTTP Semantics: Content-Encoding, Accept-Encoding, Content-Length, 413/415/406, 206/304, Range](https://www.rfc-editor.org/rfc/rfc9110.html)
 - [RFC 9111 — HTTP Caching: Vary, validators, Cache-Control, 304](https://www.rfc-editor.org/rfc/rfc9111.html)

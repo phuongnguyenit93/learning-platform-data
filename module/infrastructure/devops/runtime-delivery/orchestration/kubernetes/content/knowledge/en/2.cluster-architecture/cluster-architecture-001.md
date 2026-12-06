@@ -1,55 +1,55 @@
-# Vai trò kube-apiserver trong truy cập và thay đổi trạng thái cụm
+# The Role of kube-apiserver in Cluster Access and State Changes
 
-Trong kiến trúc cụm Kubernetes, **kube-apiserver** là điểm tiếp nhận yêu cầu tới Kubernetes API và là cửa ngõ của **control plane**. Khi người vận hành triển khai một Deployment, khi scheduler gán Pod vào node, hoặc khi kubelet báo tình trạng Pod, các thành phần đó đều làm việc thông qua API server. Hiểu đúng vai trò này giúp phân biệt việc **ghi nhận trạng thái mong muốn** với việc **workload thực sự đã chạy**, đồng thời giúp chẩn đoán lỗi truy cập, phân quyền và cập nhật tài nguyên.
+In a Kubernetes cluster architecture, **kube-apiserver** is the entry point for requests to the Kubernetes API and the gateway to the **control plane**. When an operator deploys a Deployment, when the scheduler assigns a Pod to a node, or when the kubelet reports Pod status, all of these components work through the API server. Understanding this role properly helps distinguish **recording the desired state** from **the workload actually running**, while also helping diagnose access, authorization, and resource update errors.
 
-Bài học thuộc chương **Kiến trúc cụm** của lộ trình điều phối Kubernetes, nối kiến thức về Pod, Deployment và Service với networking, lưu trữ, scheduling, RBAC, autoscaling và vận hành cluster theo cơ chế đối soát trạng thái.
+This lesson belongs to the **Cluster Architecture** chapter of the Kubernetes orchestration path, connecting knowledge of Pods, Deployments, and Services with networking, storage, scheduling, RBAC, autoscaling, and cluster operations under the state reconciliation mechanism.
 
-## 1. Sau bài học, bạn có thể làm gì?
+## 1. What will you be able to do after this lesson?
 
-- Giải thích kube-apiserver nằm ở đâu và giao tiếp với những thành phần nào trong control plane và trên worker node.
-- Mô tả một yêu cầu đọc/ghi API đi qua xác thực, phân quyền, admission, kiểm tra hợp lệ và lưu trữ như thế nào.
-- Phân biệt các trường **spec**, **status**, **metadata.generation**, **metadata.resourceVersion** và ý nghĩa của chúng khi theo dõi trạng thái.
-- Theo dấu một lệnh cập nhật Deployment từ khi API server chấp nhận đến lúc controller, scheduler và kubelet tạo ra trạng thái thực tế.
-- Dùng kubectl để kiểm tra quyền, xem kết quả cập nhật, xác định lỗi API phổ biến và thao tác an toàn.
+- Explain where kube-apiserver sits and which components it communicates with in the control plane and on worker nodes.
+- Describe how an API read/write request passes through authentication, authorization, admission, validation, and storage.
+- Distinguish the fields **spec**, **status**, **metadata.generation**, and **metadata.resourceVersion**, and understand their meaning when monitoring state.
+- Trace a Deployment update command from when the API server accepts it until controllers, the scheduler, and the kubelet produce the actual state.
+- Use kubectl to check permissions, inspect update results, identify common API errors, and operate safely.
 
-## 2. kube-apiserver ở đâu trong kiến trúc cluster?
+## 2. Where is kube-apiserver in the cluster architecture?
 
-Một cluster thường gồm **control plane** và các **worker node**. Trong control plane, kube-apiserver công bố Kubernetes API qua HTTPS; **etcd** là kho dữ liệu khóa–giá trị lưu trạng thái Kubernetes; **kube-controller-manager** chạy các vòng điều khiển; **kube-scheduler** chọn node cho Pod chưa được gán. Trên worker node, **kubelet** quản lý vòng đời Pod thông qua container runtime.
+A cluster typically consists of a **control plane** and **worker nodes**. In the control plane, kube-apiserver exposes the Kubernetes API over HTTPS; **etcd** is the key-value data store that persists Kubernetes state; **kube-controller-manager** runs control loops; **kube-scheduler** selects nodes for unassigned Pods. On worker nodes, **kubelet** manages Pod lifecycles through the container runtime.
 
 ~~~mermaid
 flowchart LR
-    U["kubectl / CI-CD / ứng dụng"] <-->|"HTTPS Kubernetes API"| API["kube-apiserver"]
-    CM["kube-controller-manager"] <-->|"watch và cập nhật"| API
-    S["kube-scheduler"] <-->|"watch và binding"| API
-    K["kubelet trên worker node"] <-->|"nhận Pod và báo status"| API
-    API <-->|"đọc / ghi trạng thái"| E[("etcd")]
+    U["kubectl / CI-CD / applications"] <-->|"HTTPS Kubernetes API"| API["kube-apiserver"]
+    CM["kube-controller-manager"] <-->|"watch and update"| API
+    S["kube-scheduler"] <-->|"watch and binding"| API
+    K["kubelet on worker node"] <-->|"receive Pod and report status"| API
+    API <-->|"read / write state"| E[("etcd")]
     K --> CR["Container runtime"]
-    CR --> P["Các container / Pod"]
+    CR --> P["Containers / Pods"]
 ~~~
 
-| Thành phần | Trách nhiệm chính | Quan hệ với kube-apiserver |
+| Component | Primary responsibility | Relationship with kube-apiserver |
 | --- | --- | --- |
-| kubectl, pipeline CI/CD, operator | Gửi yêu cầu xem, tạo, sửa, xóa tài nguyên | Là API client; dùng kubeconfig, token hoặc thông tin xác thực phù hợp |
-| kube-apiserver | Cung cấp API, kiểm soát yêu cầu và điều phối việc truy cập trạng thái | Tiếp nhận yêu cầu, thực thi các bước bảo vệ/hợp lệ và làm việc với hệ thống lưu trữ |
-| etcd | Lưu dữ liệu trạng thái cluster | Thông thường các thành phần Kubernetes truy cập dữ liệu này qua API server, không tự sửa etcd |
-| Controller manager / custom controller | Quan sát tài nguyên rồi đối soát trạng thái mong muốn | Watch các thay đổi; tạo hoặc cập nhật đối tượng qua API |
-| Scheduler | Tìm node phù hợp cho Pod chưa được gán | Đọc Pod và Node qua API; ghi quyết định gán Pod qua API |
-| Kubelet | Đảm bảo container của các Pod được giao hoạt động trên node | Theo dõi Pod được gán; báo Pod/Node status về API |
+| kubectl, CI/CD pipelines, operators | Send requests to view, create, modify, or delete resources | Act as API clients; use kubeconfig, tokens, or appropriate authentication credentials |
+| kube-apiserver | Expose the API, validate and control requests, and coordinate state access | Receives requests, executes protection/validation steps, and interacts with the storage system |
+| etcd | Store cluster state data | Typically Kubernetes components access this data through the API server and do not modify etcd directly |
+| Controller manager / custom controllers | Observe resources and reconcile desired state | Watch changes; create or update objects through the API |
+| Scheduler | Find suitable nodes for unassigned Pods | Reads Pods and Nodes via the API; writes Pod assignment decisions via the API |
+| Kubelet | Ensure containers of assigned Pods run on the node | Watches assigned Pods; reports Pod/Node status back to the API |
 
-**Giới hạn trách nhiệm quan trọng:** kube-apiserver không trực tiếp chạy container, chọn node, dựng volume hay thực thi ReplicaSet. Nó cũng không phải thành phần cân bằng lưu lượng ứng dụng đi qua Kubernetes Service. Một số thao tác quản trị như logs hoặc exec đi qua Kubernetes API, nhưng luồng dữ liệu giữa người dùng ứng dụng và Pod thuộc phần networking/data plane của cluster.
+**Important boundary of responsibility:** kube-apiserver does not directly run containers, select nodes, provision volumes, or execute ReplicaSets. It is also not the component that load-balances application traffic going through a Kubernetes Service. Certain administrative operations such as logs or exec go through the Kubernetes API, but the data flow between application users and Pods belongs to the cluster's networking/data plane.
 
-Trong triển khai có tính sẵn sàng cao, nhiều bản sao kube-apiserver có thể chạy sau load balancer. Người dùng vẫn truy cập một API endpoint logic; tính nhất quán của quá trình điều khiển dựa trên tài nguyên lưu trong etcd và các vòng đối soát, không dựa trên việc một tiến trình API server tự ghi nhớ trạng thái ở RAM.
+In high-availability deployments, multiple replicas of kube-apiserver can run behind a load balancer. Users still access a single logical API endpoint; consistency of the control process relies on resources stored in etcd and reconciliation loops, rather than an individual API server process holding state in RAM.
 
-## 3. Kubernetes API quản lý những đối tượng nào?
+## 3. Which objects does the Kubernetes API manage?
 
-Kubernetes biểu diễn tài nguyên thành **API object**. Một đối tượng thường có các thành phần:
+Kubernetes represents resources as **API objects**. An object typically has the following parts:
 
-- **apiVersion** và **kind**: phiên bản API và loại tài nguyên, ví dụ Deployment thuộc nhóm API apps/v1.
-- **metadata**: tên, namespace, labels, annotations và thông tin quản lý phiên bản.
-- **spec**: trạng thái **mong muốn** do người dùng hoặc một controller khai báo.
-- **status**: trạng thái **quan sát được** do các controller hoặc thành phần liên quan cập nhật, tùy loại tài nguyên.
+- **apiVersion** and **kind**: API version and resource type; for example, Deployment belongs to the apps/v1 API group.
+- **metadata**: name, namespace, labels, annotations, and version management information.
+- **spec**: the **desired** state declared by a user or a controller.
+- **status**: the **observed** state updated by controllers or relevant components, depending on the resource type.
 
-Với tài nguyên có namespace, các đường dẫn API minh họa là:
+For namespaced resources, illustrative API paths are:
 
 ~~~text
 GET   /api/v1/namespaces/demo/pods
@@ -58,61 +58,61 @@ PATCH /apis/apps/v1/namespaces/demo/deployments/web
 GET   /apis/apps/v1/namespaces/demo/deployments/web/status
 ~~~
 
-**Core API** như Pod, Service và ConfigMap sử dụng đường dẫn /api/v1. Các nhóm API khác như apps/v1 sử dụng /apis/{group}/{version}. Không phải tài nguyên nào cũng có namespace: Node và Namespace là ví dụ có phạm vi cluster.
+**Core API** resources such as Pod, Service, and ConfigMap use the /api/v1 path. Other API groups such as apps/v1 use /apis/{group}/{version}. Not all resources are namespaced: Node and Namespace are examples of cluster-scoped resources.
 
-Kubernetes còn có **subresource**: chẳng hạn subresource status cho phép thành phần có quyền thích hợp cập nhật tình trạng mà không phải thay đổi spec; subresource scale cung cấp giao diện cập nhật số bản sao cho những workload hỗ trợ nó. Việc phân quyền tới resource và subresource có thể khác nhau.
+Kubernetes also has **subresources**: for instance, the status subresource allows an appropriately authorized component to update status without modifying spec; the scale subresource provides an interface for updating replica counts on workloads that support it. Permissions to a resource and its subresources can differ.
 
-### Các trường hỗ trợ hiểu thay đổi
+### Fields that help understand changes
 
-| Trường | Ý nghĩa trong thực hành |
+| Field | Practical meaning |
 | --- | --- |
-| spec | Ý định được khai báo, ví dụ một Deployment cần 3 replicas |
-| status | Thông tin quan sát được, ví dụ số replicas đã sẵn sàng |
-| metadata.generation | Thường tăng khi phần trạng thái mong muốn của đối tượng thay đổi |
-| status.observedGeneration | Nếu controller công bố trường này, cho biết thế hệ spec mà controller đã xử lý |
-| metadata.resourceVersion | Mã phiên bản tài nguyên dùng cho watch và điều kiện đồng thời; xem là giá trị **opaque**, không tự cộng hoặc so sánh số học |
-| metadata.managedFields | Thông tin các field manager quản lý trường nào, đặc biệt hữu ích khi dùng server-side apply |
+| spec | Declared intent, for example a Deployment needing 3 replicas |
+| status | Observed information, for example the number of ready replicas |
+| metadata.generation | Typically increments when the desired state portion of the object changes |
+| status.observedGeneration | If published by a controller, indicates the spec generation the controller has processed |
+| metadata.resourceVersion | Resource version token used for watches and optimistic concurrency; treat as an **opaque** value, do not increment or compare numerically |
+| metadata.managedFields | Information about which field manager manages which fields, especially useful when using server-side apply |
 
-Không nên giả định cứ thấy **spec.replicas = 3** thì đã có ba Pod sẵn sàng. API server có thể đã lưu bản spec mới, còn controller, scheduler và kubelet vẫn cần thời gian thực hiện.
+Do not assume that seeing **spec.replicas = 3** means three Pods are already ready. The API server may have saved the new spec, while controllers, the scheduler, and the kubelet still need time to carry it out.
 
-## 4. Một yêu cầu đi qua kube-apiserver như thế nào?
+## 4. How does a request pass through kube-apiserver?
 
-Xét người vận hành gửi lệnh tạo hoặc sửa Deployment. Về mặt khái niệm, một yêu cầu ghi trải qua các lớp sau:
+Consider an operator sending a command to create or modify a Deployment. Conceptually, a write request goes through the following layers:
 
-1. **Kết nối và định tuyến:** client kết nối HTTPS tới địa chỉ API server, chỉ rõ HTTP method, endpoint và nội dung yêu cầu.
-2. **Authentication (xác thực):** API server xác định danh tính yêu cầu, ví dụ người dùng trong kubeconfig, chứng chỉ client, token ServiceAccount hoặc cơ chế xác thực được cấu hình.
-3. **Authorization (phân quyền):** API server kiểm tra danh tính đó có quyền thực hiện động từ tương ứng trên resource/subresource trong namespace hay không. **RBAC** là cơ chế thường gặp.
-4. **Admission và kiểm tra hợp lệ:** đối với thao tác phù hợp, các cơ chế admission có thể thay đổi (mutating) hoặc từ chối (validating) đối tượng theo chính sách cluster. API server cũng thực hiện defaulting và kiểm tra schema, kiểu dữ liệu, điều kiện hợp lệ của tài nguyên. Các bước chi tiết có thể khác tùy loại yêu cầu.
-5. **Lưu trạng thái:** khi được chấp nhận, thay đổi được ghi vào hệ thống lưu trữ của Kubernetes, thông thường là etcd.
-6. **Thông báo tới thành phần quan sát:** các client sử dụng LIST/WATCH có thể nhận thay đổi để xử lý tiếp; API server trả phản hồi cho client theo kết quả của yêu cầu.
+1. **Connection and routing:** the client connects over HTTPS to the API server address, specifying the HTTP method, endpoint, and request body.
+2. **Authentication:** the API server identifies the requester's identity, such as a user in kubeconfig, client certificate, ServiceAccount token, or configured authentication mechanism.
+3. **Authorization:** the API server checks whether that identity has permission to perform the corresponding verb on the resource/subresource in the namespace. **RBAC** is a common mechanism.
+4. **Admission and validation:** for applicable operations, admission mechanisms can mutate or validate/reject the object according to cluster policies. The API server also performs defaulting and validates the resource's schema, data types, and constraints. Detailed steps may vary depending on the request type.
+5. **State persistence:** once accepted, the change is written to Kubernetes' storage system, typically etcd.
+6. **Notification to watchers:** clients using LIST/WATCH can receive the change for further processing; the API server returns a response to the client according to the outcome of the request.
 
 ~~~mermaid
 flowchart TD
-    R["Yêu cầu gửi tới Kubernetes API"] --> A{"Authentication hợp lệ?"}
-    A -->|Không| E401["401 Unauthorized"]
-    A -->|Có| Z{"Authorization cho phép?"}
-    Z -->|Không| E403["403 Forbidden"]
-    Z -->|Có| V["Admission, defaulting và validation phù hợp"]
-    V -->|Không hợp lệ / bị từ chối| E4["Phản hồi lỗi 4xx"]
-    V -->|Hợp lệ| DB["Ghi trạng thái vào etcd"]
-    DB --> OK["Trả kết quả; client watch quan sát thay đổi"]
+    R["Request sent to Kubernetes API"] --> A{"Valid authentication?"}
+    A -->|No| E401["401 Unauthorized"]
+    A -->|Yes| Z{"Allowed by authorization?"}
+    Z -->|No| E403["403 Forbidden"]
+    Z -->|Yes| V["Applicable admission, defaulting, and validation"]
+    V -->|Invalid / rejected| E4["4xx error response"]
+    V -->|Valid| DB["Persist state to etcd"]
+    DB --> OK["Return response; watch clients observe change"]
 ~~~
 
-Đối với các lệnh chỉ đọc như **GET**, API server vẫn kiểm tra xác thực và phân quyền, nhưng các admission controller thông thường không chạy như một chuỗi kiểm tra ghi đối tượng. Các thao tác đặc biệt như CONNECT có quy tắc riêng. Trình tự trên là mô hình để hiểu trách nhiệm, không phải bảng kiểm cố định cho mọi endpoint và mọi plugin.
+For read-only commands such as **GET**, the API server still checks authentication and authorization, but admission controllers typically do not run as an object-write validation chain. Special operations such as CONNECT follow their own rules. The sequence above is a mental model for understanding responsibilities, not a rigid checklist for every endpoint and every plugin.
 
-### Authentication khác Authorization
+### Authentication vs. Authorization
 
-Một token ServiceAccount hợp lệ có thể giúp yêu cầu vượt qua authentication, nhưng vẫn nhận **403 Forbidden** nếu ServiceAccount không có Role hoặc ClusterRole phù hợp. Ngược lại, lỗi **401 Unauthorized** thường liên quan đến thông tin xác thực thiếu, sai hoặc không được chấp nhận. Cả hai đều xảy ra trước khi yêu cầu được phép thay đổi trạng thái cluster.
+A valid ServiceAccount token can get a request past authentication, yet still receive **403 Forbidden** if the ServiceAccount lacks an appropriate Role or ClusterRole. Conversely, a **401 Unauthorized** error usually relates to missing, incorrect, or unaccepted authentication credentials. Both occur before the request is allowed to change cluster state.
 
-### Admission bảo vệ cluster theo chính sách
+### Admission protects the cluster by policy
 
-Ví dụ, một cluster có thể dùng **ResourceQuota** để giới hạn tài nguyên theo namespace, **Pod Security Admission** để thực thi mức bảo mật Pod, hoặc **ValidatingAdmissionPolicy / admission webhook** để kiểm tra quy tắc tổ chức. Các chính sách này có thể từ chối một Deployment/Pod dù người dùng đã có quyền RBAC. Một số webhook còn có khả năng bổ sung hoặc biến đổi thông tin đối tượng trước khi được lưu.
+For example, a cluster may use **ResourceQuota** to limit resources per namespace, **Pod Security Admission** to enforce Pod security standards, or **ValidatingAdmissionPolicy / admission webhooks** to enforce organizational rules. These policies can reject a Deployment/Pod even when the user already has RBAC permissions. Some webhooks can also add or transform object fields before persistence.
 
-**Kết quả API thành công không có nghĩa ứng dụng đã chạy thành công.** Nó trước tiên xác nhận thao tác API đã được xử lý theo semantics của endpoint. Các controller tiếp tục làm việc bất đồng bộ để đưa cluster tới trạng thái mong muốn.
+**A successful API response does not mean the application is already running successfully.** It first confirms that the API operation was processed according to the endpoint's semantics. Controllers continue working asynchronously to bring the cluster toward the desired state.
 
-## 5. Từ lệnh apply đến Pod chạy: ai thực sự thay đổi trạng thái?
+## 5. From apply to running Pods: who actually changes state?
 
-Giả sử trong namespace **demo** có Deployment tên **web** với hai bản sao. Tập tin **web.yaml**:
+Suppose in the **demo** namespace there is a Deployment named **web** with two replicas. The **web.yaml** file:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -145,7 +145,7 @@ spec:
               memory: 128Mi
 ~~~
 
-Hình dung người vận hành gửi yêu cầu tạo Deployment bằng **kubectl apply**. Quy trình sau tiếp tục diễn ra:
+Imagine an operator submits a request to create the Deployment with **kubectl apply**. The following workflow proceeds:
 
 ~~~mermaid
 sequenceDiagram
@@ -155,70 +155,70 @@ sequenceDiagram
     participant C as Deployment / ReplicaSet controllers
     participant S as Scheduler
     participant K as Kubelet
-    U->>API: Tạo/cập nhật Deployment (replicas=2)
-    Note over API: Xác thực, phân quyền, admission, validation
-    API->>E: Lưu Deployment
-    E-->>API: Đã ghi
-    API-->>U: Phản hồi thành công của thao tác API
-    API-->>C: Watch báo thay đổi
-    C->>API: Tạo/cập nhật ReplicaSet và Pod
-    API-->>S: Watch thấy Pod chưa được gán node
-    S->>API: Gửi quyết định gán Pod vào node
-    API-->>K: Pod được gán xuất hiện qua API
-    K->>K: Chạy container bằng runtime
-    K->>API: Cập nhật tình trạng Pod
-    C->>API: Cập nhật tình trạng Deployment
+    U->>API: Create/update Deployment (replicas=2)
+    Note over API: Authentication, authorization, admission, validation
+    API->>E: Save Deployment
+    E-->>API: Persisted
+    API-->>U: API operation success response
+    API-->>C: Watch notifies change
+    C->>API: Create/update ReplicaSet and Pods
+    API-->>S: Watch sees unassigned Pods
+    S->>API: Send Pod-to-node binding decision
+    API-->>K: Assigned Pod appears via API
+    K->>K: Run container via runtime
+    K->>API: Update Pod status
+    C->>API: Update Deployment status
 ~~~
 
-Diễn giải theo từng lớp:
+Interpreted layer by layer:
 
-1. **kube-apiserver** chấp nhận, kiểm tra và lưu Deployment có **spec.replicas = 2**.
-2. **Deployment controller** quan sát Deployment và điều chỉnh ReplicaSet tương ứng.
-3. **ReplicaSet controller** đối soát số Pod theo template và số lượng mong muốn.
-4. **Scheduler** chọn node cho Pod chưa được gán, nếu có node thỏa ràng buộc.
-5. **Kubelet** tại node được chọn kéo image, phối hợp runtime/volume/network plugin và quản lý container.
-6. **Các controller và kubelet** báo trạng thái trở lại qua Kubernetes API; người vận hành đọc status và events để biết tiến độ.
+1. **kube-apiserver** accepts, validates, and stores the Deployment with **spec.replicas = 2**.
+2. **Deployment controller** observes the Deployment and adjusts the corresponding ReplicaSet.
+3. **ReplicaSet controller** reconciles the number of Pods according to the template and desired count.
+4. **Scheduler** selects a node for unassigned Pods, if a node satisfies the constraints.
+5. **Kubelet** on the selected node pulls the image, coordinates with runtime/volume/network plugins, and manages the container.
+6. **Controllers and kubelet** report status back via the Kubernetes API; the operator reads status and events to track progress.
 
-Đây là cốt lõi của nguyên tắc **desired state + reconciliation loop**. Nếu một Pod chết hoặc bị xóa, ReplicaSet controller có thể tạo Pod thay thế để duy trì số lượng đã khai báo. Nếu cluster thiếu CPU, node có taint không phù hợp hoặc image không kéo được, yêu cầu API vẫn có thể thành công trong khi Pod ở trạng thái Pending hoặc ImagePullBackOff. Lúc này cần kiểm tra trạng thái và sự kiện, thay vì lặp lại lệnh apply một cách mù quáng.
+This is the core of the **desired state + reconciliation loop** principle. If a Pod dies or is deleted, the ReplicaSet controller can create a replacement Pod to maintain the declared count. If the cluster lacks CPU, nodes have incompatible taints, or the image cannot be pulled, the API request can still succeed while the Pod stays in Pending or ImagePullBackOff. At that point, inspect status and events rather than blindly repeating the apply command.
 
-### Lệnh scale ghi điều gì?
+### What does the scale command write?
 
 ~~~bash
 kubectl -n demo scale deployment/web --replicas=3
 ~~~
 
-Lệnh trên cập nhật số replica mong muốn của Deployment qua Kubernetes API. Nó **không** tự tạo container trên node. Các controller tiếp nhận thay đổi rồi thực hiện những bước thích hợp. Nếu HPA, GitOps hay một controller khác cũng quản lý replicas, giá trị có thể tiếp tục được điều chỉnh theo cơ chế quản lý của hệ thống; cần xác định bên sở hữu cấu hình trước khi scale trong môi trường thật.
+This command updates the Deployment's desired replica count via the Kubernetes API. It does **not** directly create containers on nodes. Controllers pick up the change and perform the appropriate actions. If HPA, GitOps, or another controller also manages replicas, the value may be adjusted again by that management mechanism; identify the configuration owner before scaling in a real environment.
 
-## 6. Đọc, ghi, watch và xử lý cập nhật đồng thời
+## 6. Reads, writes, watches, and handling concurrent updates
 
-Các thao tác API phổ biến tương ứng với những nhu cầu khác nhau:
+Common API operations map to different needs:
 
-| Thao tác | Ý nghĩa | Ví dụ |
+| Operation | Meaning | Example |
 | --- | --- | --- |
-| GET / LIST | Đọc một hoặc nhiều tài nguyên | Xem Deployment, Pod, Service |
-| POST | Tạo tài nguyên mới | Tạo Deployment |
-| PUT | Thay thế nội dung theo semantics của endpoint | Cập nhật toàn bộ representation phù hợp |
-| PATCH | Sửa một phần đối tượng | Scale, thay đổi image, apply |
-| DELETE | Yêu cầu xóa đối tượng | Xóa Deployment |
-| WATCH | Nhận các sự kiện thay đổi theo luồng | Controller theo dõi Pod và Deployment |
+| GET / LIST | Read one or more resources | View Deployment, Pod, Service |
+| POST | Create a new resource | Create Deployment |
+| PUT | Replace content according to endpoint semantics | Update the full matching representation |
+| PATCH | Modify part of an object | Scale, change image, apply |
+| DELETE | Request deletion of an object | Delete Deployment |
+| WATCH | Receive a stream of change events | Controllers watching Pods and Deployments |
 
-Các vòng điều khiển thường kết hợp **LIST** để có ảnh chụp trạng thái hiện có và **WATCH** để theo dõi thay đổi tiếp theo. Khi luồng watch gián đoạn hoặc resourceVersion quá cũ, client cần xử lý kết nối lại và có thể phải LIST lại theo giao thức API. Watch không phải cơ chế đảm bảo rằng một sự kiện chỉ phát đúng một lần; controller phải đối soát dựa trên trạng thái.
+Control loops typically combine **LIST** to obtain a snapshot of existing state and **WATCH** to follow subsequent changes. When a watch stream is interrupted or resourceVersion becomes too old, the client must handle reconnection and may need to re-LIST per the API protocol. Watch does not guarantee exactly-once event delivery; controllers must reconcile based on state.
 
-Hai client có thể cố sửa cùng một đối tượng. Kubernetes hỗ trợ **optimistic concurrency** dựa trên **resourceVersion**. Nếu điều kiện phiên bản không còn phù hợp, API có thể trả **409 Conflict**. Client cần đọc lại bản hiện hành, xử lý sự khác biệt rồi thử lại an toàn; không nên ghi đè bừa.
+Two clients may attempt to modify the same object. Kubernetes supports **optimistic concurrency** based on **resourceVersion**. If the version condition no longer matches, the API can return **409 Conflict**. The client should re-read the current object, resolve differences, and retry safely rather than blindly overwriting.
 
-**Server-side apply (SSA)** cho phép API server quản lý quyền sở hữu các trường thông qua **field manager**. Chẳng hạn:
+**Server-side apply (SSA)** lets the API server manage field ownership through **field managers**. For example:
 
 ~~~bash
 kubectl apply --server-side --field-manager=lesson-demo -f web.yaml
 ~~~
 
-Nếu manager khác đang sở hữu một trường và có xung đột thay đổi, SSA có thể báo conflict. Cần xem chủ sở hữu trường và thiết kế luồng GitOps/Helm/HPA/operator thống nhất, thay vì mặc định dùng tùy chọn ép ghi. **kubectl apply** mặc định và **kubectl apply --server-side** không có cùng cơ chế ghi nhận field ownership.
+If another manager owns a field and there is a conflicting change, SSA can report a conflict. Inspect the field owner and design a consistent GitOps/Helm/HPA/operator workflow instead of defaulting to force-overwrite flags. Default **kubectl apply** and **kubectl apply --server-side** do not share the same field-ownership tracking mechanism.
 
-## 7. API server là điểm kiểm soát truy cập và bảo mật
+## 7. The API server as the access control and security checkpoint
 
-Tất cả các client cần dùng **đúng cluster context** và thông tin xác thực phù hợp. kubeconfig thường chứa endpoint, CA/cơ chế xác minh TLS và thông tin giúp client xác thực. Đối với workload chạy trong cluster, ServiceAccount là một danh tính phổ biến; quyền của ServiceAccount vẫn phải được cấp tường minh theo nhu cầu.
+All clients must use the **right cluster context** and appropriate credentials. A kubeconfig typically contains the endpoint, CA/TLS verification settings, and credentials for client authentication. For workloads running inside the cluster, ServiceAccounts are a common identity; ServiceAccount permissions must still be granted explicitly as needed.
 
-Kiểm tra context và quyền hiện tại:
+Check the current context and permissions:
 
 ~~~bash
 kubectl config current-context
@@ -227,7 +227,7 @@ kubectl auth can-i create deployments -n demo
 kubectl auth can-i update deployments -n demo
 ~~~
 
-Trong RBAC, một **Role** có phạm vi namespace có thể cấp quyền chỉ đọc Deployment. Ví dụ sau gắn quyền cho ServiceAccount **viewer** trong namespace demo (ServiceAccount và namespace cần tồn tại):
+In RBAC, a namespace-scoped **Role** can grant read-only access to Deployments. The following example binds permissions to the **viewer** ServiceAccount in the demo namespace (the ServiceAccount and namespace must exist):
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -255,21 +255,21 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Role này không cấp quyền tạo, cập nhật hay xóa Deployment. Nó cũng không tự động cho phép đọc Secret hoặc mọi resource trong namespace. Nếu quyền liên quan đến **deployments/status**, **deployments/scale** hay resource khác, cần xét đúng subresource/resource và verb. **ClusterRole** và **ClusterRoleBinding** dành cho những trường hợp phạm vi quyền khác; không nên cấp cluster-admin chỉ để khắc phục một lỗi 403 đơn lẻ.
+This Role does not grant permission to create, update, or delete Deployments. Nor does it automatically allow reading Secrets or all resources in the namespace. If permissions involve **deployments/status**, **deployments/scale**, or other resources, specify the exact subresource/resource and verbs. **ClusterRole** and **ClusterRoleBinding** are for different permission scopes; do not grant cluster-admin just to bypass a single 403 error.
 
-Các nguyên tắc vận hành gắn với API server:
+Operational principles tied to the API server:
 
-- Bật xác minh TLS và quản lý kubeconfig, chứng chỉ, token như thông tin nhạy cảm; tránh lưu token có quyền cao trong repository.
-- Áp dụng **least privilege** cho người dùng, pipeline và ServiceAccount; tách quyền quan sát khỏi quyền thay đổi.
-- Sử dụng admission policy phù hợp để chặn cấu hình vi phạm yêu cầu an toàn.
-- Cấu hình và khai thác **audit logs** khi cần biết ai đã làm gì với tài nguyên; log truy cập API, Kubernetes Events và log ứng dụng phục vụ các mục đích khác nhau.
-- Bảo vệ và sao lưu etcd theo quy trình vận hành cluster; không sửa trực tiếp dữ liệu etcd để “đi đường tắt” qua các kiểm tra của API server.
+- Enable TLS verification and treat kubeconfig, certificates, and tokens as sensitive credentials; avoid storing high-privilege tokens in repositories.
+- Apply **least privilege** to users, pipelines, and ServiceAccounts; separate read/observability permissions from mutating permissions.
+- Use appropriate admission policies to block configurations that violate security requirements.
+- Configure and leverage **audit logs** when you need to know who did what to resources; API audit logs, Kubernetes Events, and application logs serve different purposes.
+- Protect and back up etcd according to cluster operations procedures; do not directly edit etcd data as a "shortcut" around API server checks.
 
-## 8. Thực hành: xác minh một thay đổi đã được ghi và được thực thi
+## 8. Hands-on: verify that a change was recorded and executed
 
-**Điều kiện:** Có cluster thử nghiệm, kubectl đã trỏ đúng context, và tài khoản có quyền tạo namespace/Deployment hoặc được cấp namespace sẵn. Ví dụ sử dụng file **web.yaml** ở mục 5. Không thực hiện trên namespace dùng chung nếu chưa xác nhận phạm vi thao tác.
+**Prerequisites:** A test cluster, kubectl pointing to the right context, and an account with permission to create namespaces/Deployments or an already provisioned namespace. The examples use the **web.yaml** file from section 5. Do not perform this in a shared namespace without confirming the scope of operations.
 
-### Bước 1 — Chọn cluster và chuẩn bị namespace
+### Step 1 — Select the cluster and prepare the namespace
 
 ~~~bash
 kubectl config current-context
@@ -277,18 +277,18 @@ kubectl cluster-info
 kubectl create namespace demo
 ~~~
 
-Nếu namespace demo đã tồn tại, có thể bỏ qua lệnh tạo. Kiểm tra context trước khi chạy lệnh ghi hoặc xóa để tránh tác động nhầm cluster.
+If the demo namespace already exists, you can skip creating it. Check the context before running write or delete commands to avoid affecting the wrong cluster.
 
-### Bước 2 — Để API server kiểm tra manifest trước khi ghi
+### Step 2 — Have the API server validate the manifest before writing
 
 ~~~bash
 kubectl apply --server-side --dry-run=server -f web.yaml
 kubectl diff --server-side -f web.yaml
 ~~~
 
-**--dry-run=server** yêu cầu API server xử lý phép thử nhưng không lưu thay đổi; một admission webhook không tương thích dry-run có thể khiến phép thử bị từ chối. **kubectl diff** hiển thị sự khác biệt dự kiến; mã thoát 1 có thể chỉ có nghĩa là có khác biệt, không nhất thiết là lỗi triển khai. Cả hai công cụ đều hữu ích để tránh thao tác sai ý định.
+**--dry-run=server** asks the API server to process the trial request without persisting changes; an admission webhook that does not support dry-run can cause the check to be rejected. **kubectl diff** displays the expected differences; an exit code of 1 may simply mean differences exist, not necessarily a deployment error. Both tools help prevent unintended changes.
 
-### Bước 3 — Ghi trạng thái mong muốn
+### Step 3 — Write the desired state
 
 ~~~bash
 kubectl apply --server-side --field-manager=lesson-demo -f web.yaml
@@ -296,9 +296,9 @@ kubectl -n demo get deployment web -o wide
 kubectl -n demo get deployment web -o yaml
 ~~~
 
-Trong kết quả YAML, đối chiếu **spec.replicas** với **status.replicas**, **status.availableReplicas**, **metadata.generation** và **status.observedGeneration** (khi có). Sự khác nhau là dấu hiệu các controller chưa hoàn tất việc đối soát hoặc workload đang gặp vấn đề.
+In the YAML output, compare **spec.replicas** with **status.replicas**, **status.availableReplicas**, **metadata.generation**, and **status.observedGeneration** (when present). A mismatch indicates that controllers have not finished reconciling or that the workload has an issue.
 
-### Bước 4 — Quan sát vòng đối soát
+### Step 4 — Observe the reconciliation loop
 
 ~~~bash
 kubectl -n demo get replicasets,pods -l app=web
@@ -307,9 +307,9 @@ kubectl -n demo describe deployment web
 kubectl -n demo get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Dùng **rollout status** để theo dõi tiến độ Deployment thay vì coi phản hồi “applied” là đã sẵn sàng. Nếu Pod vẫn Pending, xem phần **Events** trong **kubectl describe pod** để xác định vấn đề scheduling, quota hoặc volume. Nếu Pod báo lỗi kéo image, kiểm tra image, quyền registry và kết nối mạng của node.
+Use **rollout status** to track Deployment progress instead of treating an "applied" response as ready. If Pods stay Pending, check the **Events** section in **kubectl describe pod** to identify scheduling, quota, or volume issues. If a Pod reports image pull errors, check the image name, registry permissions, and node network connectivity.
 
-### Bước 5 — Thay đổi số replica và quan sát kết quả
+### Step 5 — Change the replica count and observe the result
 
 ~~~bash
 kubectl -n demo scale deployment/web --replicas=3
@@ -317,66 +317,66 @@ kubectl -n demo get deployment web
 kubectl -n demo get pods -l app=web -o wide
 ~~~
 
-Bạn vừa gửi một yêu cầu API làm thay đổi desired state; việc xuất hiện Pod thứ ba đến từ các controller, scheduler và kubelet. Nếu muốn trả lại số lượng ban đầu theo manifest, áp dụng lại manifest với manager/chiến lược quản lý trường nhất quán, và kiểm tra xung đột sở hữu trường nếu có.
+You just sent an API request changing the desired state; the appearance of the third Pod comes from controllers, the scheduler, and the kubelet. If you want to return to the original manifest count, re-apply the manifest with a consistent field manager/management strategy, and inspect any field ownership conflicts if they occur.
 
-### Bước 6 — Dọn tài nguyên thử nghiệm khi đã xác nhận đúng phạm vi
+### Step 6 — Clean up test resources after confirming scope
 
 ~~~bash
 kubectl -n demo delete deployment web
 ~~~
 
-Chỉ xóa namespace demo nếu namespace này do bạn tạo riêng cho bài lab và không chứa tài nguyên của người khác. Việc xóa namespace sẽ xóa các tài nguyên có namespace thuộc phạm vi đó.
+Only delete the demo namespace if you created it specifically for this lab and it contains no resources belonging to others. Deleting a namespace deletes all namespaced resources within its scope.
 
-## 9. Phân tích lỗi từ góc nhìn kube-apiserver
+## 9. Troubleshooting errors from the kube-apiserver perspective
 
-| Dấu hiệu | Lớp cần kiểm tra trước | Hướng xác minh |
+| Symptom | Layer to check first | Verification approach |
 | --- | --- | --- |
-| Không kết nối được API endpoint, lỗi TLS hoặc timeout | Kết nối tới API server, DNS/load balancer, chứng chỉ, control plane | Kiểm tra kubeconfig/context, mạng tới endpoint và tình trạng API server |
-| 401 Unauthorized | Authentication | Kiểm tra thời hạn token, cấu hình certificate và cơ chế login |
-| 403 Forbidden | Authorization/RBAC hoặc chính sách có liên quan | Dùng kubectl auth can-i; xem resource, subresource, verb, namespace và thông báo lỗi |
-| 404 Not Found | Đường dẫn API, resource, tên hoặc namespace | Kiểm tra apiVersion/kind, namespace và resource hiện có; đọc thông điệp lỗi |
-| 409 Conflict | Cập nhật đồng thời, resourceVersion hoặc field ownership | Đọc lại đối tượng và managedFields; phân giải conflict trước khi cập nhật |
-| 422 Unprocessable Entity | Nội dung đối tượng không hợp lệ | Đọc lỗi validation, schema, selector và các ràng buộc của API |
-| 429 Too Many Requests | Hạn chế lưu lượng/ưu tiên công bằng phía API | Giảm truy vấn dồn dập, retry có backoff, xem sức tải control plane |
-| API ghi thành công nhưng Pod không Ready | Reconciliation, scheduler, kubelet, runtime hoặc phụ thuộc workload | Xem status, conditions, events, describe Pod, logs và tình trạng Node |
+| Cannot reach API endpoint, TLS error, or timeout | Connectivity to API server, DNS/load balancer, certificates, control plane | Check kubeconfig/context, network path to endpoint, and API server health |
+| 401 Unauthorized | Authentication | Check token expiration, certificate configuration, and login mechanism |
+| 403 Forbidden | Authorization/RBAC or related policy | Use kubectl auth can-i; inspect resource, subresource, verb, namespace, and error message |
+| 404 Not Found | API path, resource, name, or namespace | Check apiVersion/kind, namespace, and existing resources; read error message |
+| 409 Conflict | Concurrent updates, resourceVersion, or field ownership | Re-read object and managedFields; resolve conflict before updating |
+| 422 Unprocessable Entity | Invalid object content | Read validation errors, schema, selector, and API constraints |
+| 429 Too Many Requests | API-side rate limiting / priority and fairness | Reduce burst queries, retry with backoff, check control plane load |
+| API write succeeded but Pod is not Ready | Reconciliation, scheduler, kubelet, runtime, or workload dependencies | Inspect status, conditions, events, describe Pod, logs, and Node health |
 
-Các mã HTTP là gợi ý điểm bắt đầu; nguyên nhân chính xác phải được xác định từ thông điệp lỗi và bối cảnh cluster. Ví dụ, thông báo **Forbidden** của admission policy có thể khác với từ chối RBAC và không nên tự động kết luận mọi 403 đều xuất phát từ một RoleBinding thiếu.
+HTTP status codes are a starting clue; the exact root cause must be determined from the error message and cluster context. For instance, a **Forbidden** message from an admission policy differs from an RBAC denial, and you should not automatically assume every 403 stems from a missing RoleBinding.
 
-Nếu quản trị control plane, có thể kiểm tra các endpoint sức khỏe được cấp quyền, ví dụ:
+If you administer the control plane, you can check authorized health endpoints, for example:
 
 ~~~bash
 kubectl get --raw='/readyz?verbose'
 kubectl get --raw='/livez'
 ~~~
 
-**readyz** phản ánh mức độ sẵn sàng phục vụ yêu cầu, trong khi **livez** tập trung vào tính sống của tiến trình. Khả năng truy cập endpoint phụ thuộc cấu hình và quyền. Đối với cluster do nhà cung cấp quản lý, cách xem API server logs, audit logs, metrics và tình trạng etcd phụ thuộc dịch vụ; không mặc định mọi người dùng đều có quyền đọc Pod control plane.
+**readyz** reflects readiness to serve requests, while **livez** focuses on process liveness. Endpoint accessibility depends on configuration and permissions. On managed clusters, how you view API server logs, audit logs, metrics, and etcd status depends on the provider; do not assume every user has permission to read control plane Pods.
 
-### Ví dụ chẩn đoán nhanh
+### Quick diagnostic scenarios
 
-**Tình huống A — “deployments.apps is forbidden”:** Xác nhận context, identity, namespace và dùng **kubectl auth can-i create deployments -n demo**. Nếu thiếu quyền, xin cấp đúng Role/RoleBinding cho hành động cần thiết. Không giải quyết bằng cách tăng quyền rộng vô điều kiện.
+**Scenario A — "deployments.apps is forbidden":** Confirm context, identity, and namespace, and run **kubectl auth can-i create deployments -n demo**. If permissions are missing, request the exact Role/RoleBinding for the required action. Do not solve it by granting overly broad permissions unconditionally.
 
-**Tình huống B — “deployment configured” nhưng không có Pod Ready:** API server đã nhận thao tác ghi. Tiếp tục kiểm tra Deployment/ReplicaSet/Pod và events; tìm lỗi scheduling, image, resource requests, readiness hoặc quota. Không kết luận kube-apiserver hỏng chỉ vì ứng dụng chưa Ready.
+**Scenario B — "deployment configured" but no Ready Pods:** The API server accepted the write operation. Continue by inspecting Deployment/ReplicaSet/Pod and events; look for scheduling, image, resource requests, readiness, or quota errors. Do not conclude kube-apiserver is broken simply because the application is not Ready.
 
-**Tình huống C — sửa replicas liên tục nhưng số lượng tự đổi lại:** Kiểm tra HPA, GitOps, operator và **metadata.managedFields**. Có thể nhiều bên cùng quản lý một trường; cần xác định nguồn cấu hình chính và quy tắc quản lý thay đổi.
+**Scenario C — repeatedly editing replicas but the count changes back:** Check HPA, GitOps, operators, and **metadata.managedFields**. Multiple actors may be managing the same field; identify the authoritative configuration source and change-management rules.
 
-## 10. Những nhầm lẫn dễ gặp
+## 10. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “kube-apiserver chạy Pod” | Kubelet cùng container runtime mới thực thi container; API server quản lý quyền truy cập và trạng thái API |
-| “kubectl apply thành công nghĩa là dịch vụ hoạt động” | Thành công của API write và trạng thái Ready của workload là hai mốc riêng |
-| “etcd là API cho mọi thành phần tự ghi” | Kubernetes chủ yếu trao đổi trạng thái thông qua API server để dùng các lớp kiểm soát và semantics chung |
-| “spec và status luôn trùng nhau” | spec biểu thị mục tiêu; status biểu thị tiến độ và quan sát thực tế |
-| “đã đăng nhập thì có quyền làm mọi việc” | Authentication xác nhận danh tính; authorization quyết định quyền với từng yêu cầu |
-| “khi hai người cùng chỉnh, ghi cuối luôn an toàn” | Phải xét resourceVersion, conflict và field ownership; cập nhật không kiểm soát có thể làm mất ý định của bên khác |
-| “Service gửi traffic người dùng qua API server” | Service networking do các thành phần data plane đảm nhiệm; API server quản lý đối tượng Service và các tài nguyên liên quan |
+| "kube-apiserver runs Pods" | Kubelet together with the container runtime executes containers; the API server manages access control and API state |
+| "kubectl apply succeeding means the service is working" | API write success and workload Ready status are two separate milestones |
+| "etcd is an API for any component to write to directly" | Kubernetes primarily exchanges state through the API server to enforce common control layers and semantics |
+| "spec and status always match" | spec expresses intent; status expresses progress and actual observation |
+| "Once authenticated, you can do everything" | Authentication verifies identity; authorization determines permissions for each request |
+| "When two people edit at the same time, the last write is always safe" | resourceVersion, conflicts, and field ownership must be considered; uncontrolled writes can overwrite another actor's intent |
+| "Service sends user traffic through the API server" | Service networking is handled by data-plane components; the API server manages the Service object and related resources |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-1. Một Deployment được tạo qua API và trả phản hồi thành công, nhưng Pod vẫn Pending. Những thành phần nào tiếp tục xử lý sau kube-apiserver và bạn xem thông tin ở đâu?
-2. Vì sao một ServiceAccount có token hợp lệ vẫn không được phép cập nhật Deployment?
-3. Khi **spec.replicas** là 4 nhưng **status.availableReplicas** là 2, có thể kết luận gì và chưa thể kết luận gì?
-4. Khi một pipeline và một operator cùng cập nhật Deployment, **resourceVersion** và **managedFields** giúp bạn phân tích vấn đề thế nào?
-5. Vì sao cần phân biệt lỗi API endpoint với lỗi scheduling, image pull hoặc readiness khi khắc phục sự cố?
+1. A Deployment is created through the API and returns success, yet Pods remain Pending. Which components continue processing after kube-apiserver, and where do you inspect their output?
+2. Why can a ServiceAccount with a valid token still be denied permission to update a Deployment?
+3. When **spec.replicas** is 4 but **status.availableReplicas** is 2, what can you conclude and what can you not yet conclude?
+4. When both a pipeline and an operator update a Deployment, how do **resourceVersion** and **managedFields** help you analyze the issue?
+5. Why should you distinguish API endpoint errors from scheduling, image pull, or readiness errors during troubleshooting?
 
-**Điểm cần nhớ:** kube-apiserver là giao diện kiểm soát truy cập và thay đổi trạng thái Kubernetes; etcd lưu trạng thái, còn controller, scheduler và kubelet liên tục đối soát để hiện thực hóa trạng thái mong muốn. Vận hành an toàn đòi hỏi đọc đúng **quyền truy cập**, **kết quả API write** và **trạng thái thực tế** của workload.
+**Key takeaway:** kube-apiserver is the interface that controls access and state changes in Kubernetes; etcd stores state, while controllers, the scheduler, and kubelet continuously reconcile to realize the desired state. Safe operations require accurately reading **access permissions**, **API write results**, and **actual workload status**.

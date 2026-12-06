@@ -1,34 +1,34 @@
-# Định nghĩa vòng đời khởi động hoặc dừng và kiểm thử router
+# Defining Startup or Shutdown Lifecycles and Testing Routers
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** thành trải nghiệm tự phục vụ cho lập trình viên. Các backend plugin kết nối portal với SCM, CI/CD, Kubernetes, hệ thống phát hành và API nội bộ. Một plugin production cần quản lý tài nguyên theo đúng vòng đời của backend, dừng tác vụ nền an toàn khi process kết thúc và cung cấp HTTP API có thể kiểm thử độc lập.
+In the **DEVOPS_BACKSTAGE** module, Backstage combines the **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** into a self-service developer experience. Backend plugins connect the portal with SCM, CI/CD, Kubernetes, release systems, and internal APIs. A production plugin must manage resources across the backend's lifecycle, stop background tasks safely when the process shuts down, and provide an HTTP API that can be tested independently.
 
-Bài học tập trung vào hai năng lực:
+This lesson focuses on two core capabilities:
 
-- **Lifecycle:** khởi tạo plugin, đăng ký startup hook, dừng worker, timer, consumer và connection khi backend shutdown.
-- **Router testing:** kiểm tra HTTP route thật qua test backend harness, xác minh status code, response, authentication, validation và lỗi từ dịch vụ phụ thuộc.
+- **Lifecycle:** initializing plugins, registering startup hooks, and stopping workers, timers, consumers, and connections during backend shutdown.
+- **Router testing:** testing real HTTP routes through the backend test harness, verifying status codes, responses, authentication, validation, and failures from dependent services.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt plugin initialization, startup hook, shutdown hook và before-shutdown hook.
-2. Dùng `coreServices.lifecycle` để đăng ký công việc cần dọn dẹp.
-3. Hiểu khi nào cần `coreServices.rootLifecycle`.
-4. Thiết kế worker nền có cơ chế dừng và drain an toàn.
-5. Phân biệt readiness với liveness và cấu hình graceful shutdown.
-6. Tạo Express router theo HTTP Router service của Backstage.
-7. Kiểm thử route bằng `startTestBackend` và `supertest`.
-8. Mock core services và HTTP service bên ngoài bằng MSW.
-9. Kiểm tra error path, authentication và shutdown behavior.
+1. Distinguish plugin initialization, startup hooks, shutdown hooks, and before-shutdown hooks.
+2. Use `coreServices.lifecycle` to register cleanup work.
+3. Understand when `coreServices.rootLifecycle` is needed.
+4. Design background workers with safe stopping and draining mechanisms.
+5. Distinguish readiness from liveness and configure graceful shutdown.
+6. Build an Express router compatible with Backstage's HTTP Router service.
+7. Test routes using `startTestBackend` and `supertest`.
+8. Mock core services and external HTTP services using MSW.
+9. Verify error paths, authentication, and shutdown behavior.
 
-## 2. Hai vòng đời cần quản lý
+## 2. Two Lifecycles to Manage
 
-Backend plugin có hai lớp vòng đời liên quan:
+A backend plugin participates in two related lifecycles:
 
-1. **Vòng đời feature:** backend resolve service dependency, khởi tạo module và plugin, rồi mới xem backend đã sẵn sàng phục vụ.
-2. **Vòng đời process:** backend nhận tín hiệu dừng, đánh dấu readiness không còn đạt, cho load balancer ngừng gửi traffic, chạy các hook cleanup và đóng các tài nguyên còn lại.
+1. **Feature lifecycle:** the backend resolves service dependencies, initializes modules and plugins, and only then considers the backend ready to serve.
+2. **Process lifecycle:** the backend receives a stop signal, marks readiness unhealthy, lets load balancers stop sending traffic, executes cleanup hooks, and closes remaining resources.
 
-Không nên dùng một callback duy nhất để làm mọi việc. `init` phù hợp với công việc cần hoàn thành để plugin được khởi tạo; startup hook phù hợp với công việc cần chạy sau khi plugin hoặc toàn backend đã khởi tạo; shutdown hook dành cho cleanup.
+Do not rely on a single callback for everything. `init` is for work required to initialize the plugin; startup hooks are for work that runs after the plugin or entire backend finishes initializing; and shutdown hooks are for cleanup.
 
 ~~~mermaid
 flowchart TD
@@ -46,13 +46,13 @@ flowchart TD
   L --> M["Process exits"]
 ~~~
 
-Sơ đồ mô tả luồng khái quát. Framework quản lý thứ tự hook và service; plugin chỉ đăng ký callback và phải bảo đảm callback của mình hoàn tất hoặc trả lỗi có thể quan sát được.
+This diagram illustrates the overall flow. The framework manages hook and service ordering; plugins simply register callbacks and must ensure those callbacks complete or surface observable errors.
 
-## 3. Initialization không giống startup hook
+## 3. Initialization Is Not a Startup Hook
 
-Plugin được định nghĩa bằng `createBackendPlugin`. Trong `register`, plugin gọi `env.registerInit` để khai báo dependency và hàm `init`.
+A plugin is defined via `createBackendPlugin`. Inside `register`, the plugin calls `env.registerInit` to declare dependencies and its `init` function.
 
-Ví dụ:
+Example:
 
 ~~~ts
 import {
@@ -69,35 +69,35 @@ export const releaseHistoryPlugin = createBackendPlugin({
       },
       async init({ logger }) {
         logger.info('Initializing Release History plugin');
-        // Tạo service, router hoặc resource cần thiết ở đây.
+        // Create services, routers, or required resources here.
       },
     });
   },
 });
 ~~~
 
-Backend khởi tạo service dependency trước khi truyền chúng vào `init`. Backend chờ quá trình khởi tạo feature hoàn tất trước khi xem startup thành công. Nếu `init` reject, backend ghi nhận lỗi startup và có thể dừng quá trình khởi động.
+The backend instantiates service dependencies before passing them to `init`. The backend waits for feature initialization to finish before considering startup successful. If `init` rejects, the backend records a startup failure and may abort startup.
 
-### 3.1. Việc nào thuộc init?
+### 3.1. What Belongs in init?
 
-Đặt trong `init` những công việc cần hoàn thành để plugin sẵn sàng:
+Place work required for the plugin to become operational inside `init`:
 
-- Tạo service instance và client.
-- Đăng ký HTTP router.
-- Kiểm tra cấu hình bắt buộc.
-- Chuẩn bị schema hoặc migration theo cơ chế của plugin.
-- Đăng ký module extension point và resource.
-- Khởi tạo worker nếu plugin cần worker hoạt động ngay khi instance chạy.
+- Creating service instances and clients.
+- Registering HTTP routers.
+- Validating required configuration.
+- Preparing schemas or running plugin migrations.
+- Registering module extension points and resources.
+- Starting workers if the plugin requires active workers once running.
 
-Nếu bước khởi tạo thất bại và plugin không thể phục vụ đúng, hãy để lỗi được báo về startup. Không nuốt lỗi rồi để backend báo healthy trong khi chức năng chính chưa sẵn sàng.
+If initialization fails and the plugin cannot serve properly, let the error propagate to startup. Never swallow errors and let the backend report healthy while core capabilities remain broken.
 
-### 3.2. Việc nào thuộc startup hook?
+### 3.2. What Belongs in a Startup Hook?
 
-`coreServices.lifecycle.addStartupHook` đăng ký callback chạy khi plugin đã được khởi tạo. Dùng hook này khi công việc cần chạy sau init, ví dụ làm nóng cache, bắt đầu hoạt động phụ thuộc trạng thái đã khởi tạo hoặc phát thông báo nội bộ sau khi plugin sẵn sàng.
+`coreServices.lifecycle.addStartupHook` registers a callback that runs once the plugin has initialized. Use this hook for tasks that must wait until after init—such as warming caches, starting work that depends on initialized state, or emitting internal readiness notifications.
 
-Plugin-scoped startup hook chờ plugin tương ứng được khởi tạo. Root-scoped startup hook chờ tất cả plugin đã khởi tạo. Đừng dựa vào thứ tự `backend.add` để suy ra plugin A luôn hoàn tất trước plugin B; các plugin có thể khởi tạo đồng thời.
+Plugin-scoped startup hooks wait for that specific plugin to finish initializing. Root-scoped startup hooks wait for all plugins to finish initializing. Never rely on the order of `backend.add` calls to assume plugin A always finishes before plugin B; plugins may initialize concurrently.
 
-Ví dụ:
+Example:
 
 ~~~ts
 import {
@@ -116,7 +116,7 @@ export const releaseHistoryPlugin = createBackendPlugin({
       async init({ lifecycle, logger }) {
         lifecycle.addStartupHook(async () => {
           logger.info('Release History plugin initialization is complete');
-          // Chạy tác vụ cần plugin đã được khởi tạo.
+          // Run tasks that require the plugin to be initialized.
         });
       },
     });
@@ -124,21 +124,21 @@ export const releaseHistoryPlugin = createBackendPlugin({
 });
 ~~~
 
-Startup hook có thể trả Promise. Backend đợi hook hoàn tất trước khi đánh dấu quá trình startup tương ứng hoàn thành. Không đặt tác vụ vô hạn trong startup hook; chỉ khởi động worker rồi trả về, sau đó quản lý worker qua shutdown hook.
+Startup hooks may return a Promise. The backend awaits the hook before marking that startup phase complete. Do not run infinite loops inside a startup hook; start workers and return, then manage those workers via shutdown hooks.
 
-## 4. Dùng Lifecycle Service để dọn dẹp tài nguyên
+## 4. Using the Lifecycle Service to Clean Up Resources
 
-`coreServices.lifecycle` là service dành cho plugin. Nó cho phép đăng ký callback chạy khi plugin/backend đang shutdown. Đây là nơi dọn dẹp:
+`coreServices.lifecycle` is a plugin-scoped service. It lets plugins register callbacks executed during plugin/backend shutdown. Use it to clean up:
 
-- `setInterval` hoặc `setTimeout` lặp.
-- Background worker hoặc queue consumer.
-- Message broker subscription.
-- WebSocket hoặc stream đang mở.
-- Client có connection pool riêng.
-- File watcher và listener.
-- Tác vụ định kỳ do plugin tự quản lý.
+- `setInterval` or recurring `setTimeout` timers.
+- Background workers or queue consumers.
+- Message broker subscriptions.
+- Open WebSockets or streams.
+- Clients managing dedicated connection pools.
+- File watchers and event listeners.
+- Periodic tasks managed directly by the plugin.
 
-Ví dụ worker có thể dừng:
+Example of a stoppable worker:
 
 ~~~ts
 import {
@@ -151,10 +151,10 @@ type Worker = {
 };
 
 async function startReleaseWorker(): Promise<Worker> {
-  // Khởi tạo consumer/worker thật tại đây.
+  // Initialize the real consumer/worker here.
   return {
     async stop() {
-      // Ngừng nhận việc mới và chờ công việc đang chạy hoàn tất.
+      // Stop accepting new work and wait for in-flight work to finish.
     },
   };
 }
@@ -182,11 +182,11 @@ export const releaseHistoryPlugin = createBackendPlugin({
 });
 ~~~
 
-Đăng ký shutdown hook ngay sau khi tài nguyên được tạo thành công. Nếu khởi tạo worker thất bại trước khi có handle, không đăng ký callback giả. Nếu một init có nhiều bước tạo tài nguyên, hãy cleanup các bước đã thành công khi bước tiếp theo thất bại.
+Register the shutdown hook right after the resource is successfully created. If creating the worker fails before obtaining a handle, do not register a dummy callback. If `init` creates multiple resources sequentially, clean up already-created resources if a later step fails.
 
-### 4.1. Dừng timer và tránh callback chạy sau shutdown
+### 4.1. Stopping Timers and Preventing Callbacks After Shutdown
 
-Ví dụ timer:
+Timer example:
 
 ~~~ts
 const timer = setInterval(() => {
@@ -200,13 +200,13 @@ lifecycle.addShutdownHook(() => {
 });
 ~~~
 
-`clearInterval` ngăn các lần chạy mới. Nếu callback đang chạy, cần thêm cơ chế drain hoặc cancellation để không đóng database/HTTP client trong khi callback vẫn đang sử dụng chúng.
+`clearInterval` prevents future ticks. If a callback is currently running, also implement draining or cancellation so database/HTTP clients are not closed while the callback is still using them.
 
-Không tạo timer hoặc promise nền mà không có cách theo dõi lỗi. Promise reject không được xử lý có thể tạo unhandled rejection và làm quá trình vận hành khó chẩn đoán.
+Never create timers or background promises without error tracking. Unhandled rejected promises produce unhandled rejections and make operations difficult to diagnose.
 
-### 4.2. Shutdown hook phải idempotent
+### 4.2. Shutdown Hooks Must Be Idempotent
 
-Một callback cleanup nên an toàn nếu được gọi nhiều lần:
+Cleanup callbacks should be safe if invoked more than once:
 
 ~~~ts
 let stopped = false;
@@ -223,75 +223,75 @@ async function stopWorker() {
 lifecycle.addShutdownHook(stopWorker);
 ~~~
 
-Đừng giả định process luôn kết thúc theo một đường duy nhất. Container có thể nhận SIGTERM, operator có thể chủ động stop backend trong test hoặc một thành phần quản lý có thể gọi cleanup nhiều lần. Idempotent cleanup giúp tránh đóng resource lặp và giảm lỗi khi shutdown.
+Never assume the process terminates through only one path. Containers may receive SIGTERM, operators or tests may explicitly stop the backend, or a supervisor may invoke cleanup repeatedly. Idempotent cleanup prevents double-closing resources and reduces shutdown errors.
 
-### 4.3. Timeout và công việc dừng lâu
+### 4.3. Timeouts and Long-Running Shutdown Work
 
-Shutdown hook cần kết thúc trong giới hạn thời gian process được cấp. Khi dừng worker:
+Shutdown hooks must complete within the time limit granted to the process. When stopping a worker:
 
-1. Ngừng nhận message/job mới.
-2. Đánh dấu consumer không còn nhận việc.
-3. Chờ công việc đang chạy trong một khoảng thời gian có giới hạn.
-4. Hủy request hoặc đóng connection còn lại nếu hết thời gian.
-5. Ghi log số việc hoàn tất, bị hủy hoặc còn tồn.
+1. Stop accepting new messages or jobs.
+2. Mark the consumer as no longer accepting work.
+3. Wait for in-flight work for a bounded period.
+4. Abort remaining requests or close connections if the timeout expires.
+5. Log counts of completed, canceled, and remaining items.
 
-Không đợi vô hạn một API ngoài hoặc queue consumer. Đặt timeout cho network request và drain operation; timeout phải thấp hơn grace period mà orchestrator cấp cho container.
+Never wait indefinitely on an external API or queue consumer. Enforce timeouts on network requests and drain operations; the timeout must be shorter than the orchestrator's grace period for the container.
 
-## 5. Plugin lifecycle và root lifecycle
+## 5. Plugin Lifecycle and Root Lifecycle
 
-Backstage cung cấp hai service có mục đích khác nhau:
+Backstage provides two services with distinct purposes:
 
-| Service | Scope | Mục đích |
+| Service | Scope | Purpose |
 | --- | --- | --- |
-| `coreServices.lifecycle` | Plugin | Startup hook và shutdown hook của plugin |
-| `coreServices.rootLifecycle` | Root | Startup, before-shutdown và shutdown hook của backend instance |
+| `coreServices.lifecycle` | Plugin | Plugin-level startup and shutdown hooks |
+| `coreServices.rootLifecycle` | Root | Backend-instance startup, before-shutdown, and shutdown hooks |
 
-Plugin thông thường nên dùng `coreServices.lifecycle`. Không inject `rootLifecycle` vào plugin chỉ để có một callback dừng process; làm vậy sẽ trộn trách nhiệm cấp plugin với trách nhiệm điều phối toàn backend.
+Regular plugins should use `coreServices.lifecycle`. Never inject `rootLifecycle` into a plugin solely to register a process stop callback; doing so mixes plugin responsibilities with backend-wide orchestration.
 
-### 5.1. Root lifecycle
+### 5.1. Root Lifecycle
 
-Root service có thể dùng `coreServices.rootLifecycle` để đăng ký hook ở cấp backend instance:
+Root services can use `coreServices.rootLifecycle` to register hooks at the backend-instance level:
 
-- `addStartupHook`: chạy sau khi tất cả plugin đã khởi tạo.
-- `addBeforeShutdownHook`: chạy ngay khi backend bắt đầu shutdown.
-- `addShutdownHook`: chạy trong giai đoạn root shutdown sau các plugin shutdown hook.
+- `addStartupHook`: runs after all plugins have initialized.
+- `addBeforeShutdownHook`: runs as soon as the backend begins shutting down.
+- `addShutdownHook`: runs during root shutdown after plugin shutdown hooks.
 
-`addBeforeShutdownHook` hữu ích cho hành động cần xảy ra ngay khi nhận tín hiệu dừng, ví dụ đánh dấu hệ thống không nhận công việc mới. Hook này không thay thế cleanup cuối cùng của từng plugin.
+`addBeforeShutdownHook` is useful for actions that must happen immediately on receiving a stop signal, such as marking the system unable to accept new work. It does not replace individual plugins' final cleanup.
 
-Chỉ root-scoped service mới nên inject `coreServices.rootLifecycle`. Phần lớn plugin không cần override root lifecycle service; hãy dùng implementation mặc định và đăng ký cleanup qua plugin lifecycle.
+Only root-scoped services should inject `coreServices.rootLifecycle`. Most plugins do not need to override the root lifecycle service; rely on the default implementation and register cleanup through plugin lifecycle.
 
-### 5.2. Không dùng startup hook để tạo dependency giữa plugin
+### 5.2. Do Not Use Startup Hooks to Model Inter-Plugin Dependencies
 
-Các plugin khởi tạo độc lập và có thể chạy song song. Nếu plugin A cần API của plugin B:
+Plugins initialize independently and may run in parallel. If plugin A needs plugin B's API:
 
-- Dùng HTTP client và discovery service để gọi API của B.
-- Đảm bảo B đã sẵn sàng theo cơ chế retry/backoff phù hợp.
-- Không dựa vào thứ tự khai báo `backend.add`.
-- Không import private service implementation từ package backend của B.
+- Use an HTTP client and discovery service to call B's API.
+- Ensure B readiness is handled via appropriate retries/backoff.
+- Never rely on the declaration order of `backend.add`.
+- Never import private service implementations from B's backend package.
 
-Nếu capability cần được chia sẻ trong cùng plugin, thiết kế extension point/module. Nếu cần phối hợp ở cấp backend, dùng root service có trách nhiệm rõ ràng.
+If a capability must be shared within the same plugin, design an extension point and module. If coordination is needed across the whole backend, use a root service with clearly scoped responsibilities.
 
-## 6. Readiness, liveness và graceful shutdown
+## 6. Readiness, Liveness, and Graceful Shutdown
 
-Backstage backend system cung cấp Root Health Service. Mặc định, root HTTP router expose:
+The Backstage backend system provides the Root Health Service. By default, the root HTTP router exposes:
 
-| Endpoint | Ý nghĩa |
+| Endpoint | Meaning |
 | --- | --- |
-| `/.backstage/health/v1/liveness` | Process backend còn sống |
-| `/.backstage/health/v1/readiness` | Backend sẵn sàng nhận traffic |
+| `/.backstage/health/v1/liveness` | Backend process is alive |
+| `/.backstage/health/v1/readiness` | Backend is ready to receive traffic |
 
-Readiness và liveness trả lời hai câu hỏi khác nhau:
+Readiness and liveness answer different questions:
 
-- **Liveness:** process có còn hoạt động không? Nếu liveness fail kéo dài, orchestrator có thể restart container.
-- **Readiness:** instance có thể nhận request mới không? Nếu readiness fail, load balancer nên ngừng gửi traffic tới instance.
+- **Liveness:** is the process still functioning? If liveness fails persistently, the orchestrator may restart the container.
+- **Readiness:** can this instance accept new requests? If readiness fails, the load balancer should stop routing traffic to the instance.
 
-Không nên làm liveness phụ thuộc mọi hệ thống ngoài. Nếu một API phụ trợ tạm thời lỗi, restart liên tục Backstage có thể làm sự cố lan rộng. Readiness có thể phản ánh việc instance không thể phục vụ, theo cách phù hợp với kiến trúc và health service.
+Do not tie liveness to every external dependency. If an auxiliary API fails temporarily, repeatedly restarting Backstage can amplify an outage. Readiness can reflect inability to serve traffic in a manner aligned with your architecture and health service.
 
-### 6.1. Readiness khi shutdown
+### 6.1. Readiness During Shutdown
 
-Từ Backstage 1.34, readiness mặc định chuyển sang HTTP 503 ngay khi process được yêu cầu shutdown. Điều này cho phép load balancer ngừng gửi traffic mới trước khi backend đóng các tài nguyên.
+Starting in Backstage 1.34, readiness defaults to HTTP 503 as soon as the process is asked to shut down. This lets load balancers stop sending new traffic before the backend tears down resources.
 
-Có thể cấu hình khoảng delay để traffic được drain:
+You can configure a delay so in-flight traffic drains:
 
 ~~~yaml
 backend:
@@ -299,11 +299,11 @@ backend:
     serverShutdownDelay: { seconds: 20 }
 ~~~
 
-Trong khoảng delay này, health check đã báo unhealthy để orchestrator/load balancer loại instance khỏi pool. Sau đó backend tiếp tục các bước shutdown hook.
+During this delay, health checks already report unhealthy so orchestrators/load balancers remove the instance from rotation. Afterward, the backend proceeds through shutdown hooks.
 
-### 6.2. Request đến trong lúc startup
+### 6.2. Requests Arriving During Startup
 
-Backend có thể tạm dừng request cho tới khi startup hoàn tất. Thời gian chờ mặc định là 5 giây; có thể điều chỉnh:
+The backend can pause incoming requests until startup completes. The default wait is 5 seconds and can be tuned:
 
 ~~~yaml
 backend:
@@ -311,13 +311,13 @@ backend:
     startupRequestPauseTimeout: { seconds: 10 }
 ~~~
 
-Nếu startup kéo dài hơn timeout, request bị từ chối thay vì chờ vô hạn. Điều chỉnh timeout không thay thế việc tối ưu init; hãy giữ init ngắn, tránh tải dữ liệu lớn hoặc gọi API không giới hạn trong quá trình startup.
+If startup exceeds the timeout, requests are rejected instead of hanging forever. Adjusting the timeout does not replace optimizing `init`; keep `init` short and avoid loading huge datasets or making unbounded API calls during startup.
 
-### 6.3. Cấu hình deployment
+### 6.3. Deployment Configuration
 
-Khi chạy trong Kubernetes, grace period của Pod cần đủ cho readiness chuyển unhealthy, load balancer/Ingress cập nhật endpoint, `serverShutdownDelay`, plugin shutdown hooks và worker drain, process hoàn tất trước `terminationGracePeriodSeconds`.
+When running in Kubernetes, the Pod's grace period must cover readiness flipping unhealthy, load balancer/Ingress endpoint updates, `serverShutdownDelay`, plugin shutdown hooks, and worker draining—so the process exits cleanly before `terminationGracePeriodSeconds`.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~yaml
 spec:
@@ -330,13 +330,13 @@ spec:
             command: ['/bin/sh', '-c', 'sleep 5']
 ~~~
 
-Đây là cấu hình minh họa, không phải yêu cầu bắt buộc cho mọi cluster. Cần tính toán delay theo hạ tầng ingress/service mesh và thời gian cleanup thật. Không đặt `serverShutdownDelay` cộng với cleanup lâu hơn grace period; orchestrator có thể kill process trước khi hook hoàn tất.
+This is an illustrative example, not a mandatory configuration for all clusters. Size delays to match your ingress/service mesh propagation and actual cleanup time. Never configure `serverShutdownDelay` plus cleanup longer than the grace period, or the orchestrator may kill the process before hooks finish.
 
-## 7. Thiết kế router có thể kiểm thử
+## 7. Designing a Testable Router
 
-Router nên là một module riêng, nhận các dependency cần thiết qua options. Tách route khỏi plugin factory giúp test handler mà không phải khởi động toàn bộ backend, thay service bằng mock, kiểm tra request validation và response schema, giữ logic nghiệp vụ trong service layer và dùng cùng router trong development lẫn production.
+The router should live in a separate module receiving its dependencies via options. Decoupling routes from plugin registration makes it easy to test handlers without booting the entire backend, swap services for mocks, verify request validation and response schemas, keep business logic in the service layer, and share the exact same router across development and production.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ~~~text
 plugins/release-history-backend/src/
@@ -350,7 +350,7 @@ plugins/release-history-backend/src/
     └── ReleaseService.test.ts
 ~~~
 
-### 7.1. Tạo router factory
+### 7.1. Creating a Router Factory
 
 ~~~ts
 // src/router/createRouter.ts
@@ -398,9 +398,9 @@ export async function createRouter(
 }
 ~~~
 
-Router factory không tự mở cổng và không tạo process listener. Nó chỉ trả Express Router để plugin đăng ký qua HTTP Router service.
+The router factory does not open ports or register process listeners. It simply returns an Express Router for the plugin to mount via the HTTP Router service.
 
-### 7.2. Gắn router vào backend plugin
+### 7.2. Mounting the Router in the Backend Plugin
 
 ~~~ts
 // src/plugin.ts
@@ -439,28 +439,28 @@ export const releaseHistoryPlugin = createBackendPlugin({
 });
 ~~~
 
-Trong ví dụ, `stop` là phương thức tùy chọn minh họa nếu service giữ tài nguyên nền. Nếu service chỉ thực hiện request stateless, không cần thêm shutdown hook giả.
+In this example, `stop` is an optional method illustrating cleanup if the service holds background resources. If the service handles only stateless requests, do not add a dummy shutdown hook.
 
-Với plugin ID `release-history`, router được mount dưới prefix:
+With plugin ID `release-history`, the router is mounted under the prefix:
 
 ~~~text
 /api/release-history
 ~~~
 
-Các URL:
+The URLs are:
 
 ~~~text
 GET /api/release-history/health
 GET /api/release-history/releases
 ~~~
 
-Không thêm lại prefix `/api/release-history` bên trong router. Dùng `coreServices.httpRouter` để giữ cơ chế authentication, middleware và route registration chuẩn của Backstage.
+Do not repeat the `/api/release-history` prefix inside the router. Use `coreServices.httpRouter` to retain Backstage's standard authentication, middleware, and route registration.
 
-## 8. Authentication và router test
+## 8. Authentication and Router Testing
 
-HTTP Router service bảo vệ endpoint bằng authentication mặc định. Test backend harness cung cấp mock services để route có thể được gọi trong môi trường test. Trong production, request vẫn phải có Backstage credentials hợp lệ.
+The HTTP Router service secures endpoints with authentication by default. The backend test harness supplies mock services so routes can be called in test environments. In production, requests must still carry valid Backstage credentials.
 
-Nếu endpoint chỉ dùng cho health probe không có token, chỉ mở đúng route health bằng auth policy:
+If an endpoint is used only by unauthenticated health probes without tokens, open only that exact health route via auth policy:
 
 ~~~ts
 httpRouter.addAuthPolicy({
@@ -469,13 +469,13 @@ httpRouter.addAuthPolicy({
 });
 ~~~
 
-Không mở unauthenticated cho `/releases` hoặc route chứa dữ liệu nội bộ. Authentication xác nhận danh tính request; authorization vẫn cần kiểm tra khi user chỉ được phép xem release của team hoặc component mà họ sở hữu.
+Never open `/releases` or routes exposing internal data as unauthenticated. Authentication verifies the request's identity; authorization checks remain necessary when users may view only releases belonging to their team or owned components.
 
-## 9. Kiểm thử router bằng startTestBackend và supertest
+## 9. Testing Routers with startTestBackend and supertest
 
-Package `@backstage/backend-test-utils` cung cấp `startTestBackend`. Hàm này khởi động một backend test harness, cung cấp mock core services và trả về HTTP server. Kết hợp server với `supertest` để test route thật qua HTTP.
+The `@backstage/backend-test-utils` package provides `startTestBackend`. It starts a backend test harness with mocked core services and returns an HTTP server. Pair that server with `supertest` to test real routes over HTTP.
 
-Ví dụ test endpoint của plugin có implementation service mặc định không gọi hệ thống bên ngoài:
+Example testing a plugin endpoint whose default service implementation makes no external calls:
 
 ~~~ts
 import {
@@ -504,11 +504,11 @@ describe('releaseHistoryPlugin router', () => {
 });
 ~~~
 
-Ví dụ trên giả định plugin được cấu hình để trả danh sách rỗng nếu chưa có dữ liệu. Nếu plugin cần service phụ thuộc, hãy inject fake implementation qua service factory hoặc extension point. Không để test vô tình gọi API production.
+The example assumes the plugin is configured to return an empty list when no data exists. If the plugin requires dependent services, inject fake implementations via service factories or extension points. Never allow tests to hit production APIs accidentally.
 
-### 9.1. Mock service dependency
+### 9.1. Mocking Service Dependencies
 
-`mockServices` cung cấp mock factory cho các core service. Ví dụ:
+`mockServices` provides mock factories for core services. Example:
 
 ~~~ts
 const mockLogger = mockServices.logger.mock();
@@ -529,11 +529,11 @@ const { server } = await startTestBackend({
 });
 ~~~
 
-Có thể override method cụ thể trong mock service để kiểm tra plugin gọi service đúng tham số. Với dependency nghiệp vụ do plugin tự định nghĩa, tạo service reference/factory hoặc extension point để test có thể thay implementation.
+You can override specific methods on mock services to verify the plugin calls services with expected arguments. For custom domain dependencies defined by the plugin, create a service reference/factory or extension point so tests can swap implementations.
 
-### 9.2. Test router trực tiếp
+### 9.2. Testing the Router Directly
 
-Khi muốn test handler nhanh mà không cần toàn backend:
+When you want fast handler tests without booting the whole backend:
 
 ~~~ts
 import express from 'express';
@@ -572,16 +572,16 @@ describe('createRouter', () => {
 });
 ~~~
 
-Trong code test thật, khởi tạo `mockLogger` bằng logger mock của dự án hoặc một logger test đơn giản có đủ method được router sử dụng. Test trực tiếp router phù hợp với handler/response; test backend harness vẫn cần thiết để xác minh route prefix, auth middleware, service injection và đăng ký plugin.
+In real test code, construct `mockLogger` using your project's logger mock or a simple test logger implementing the methods used by the router. Direct router tests validate handlers and responses quickly; `startTestBackend` integration tests are still required to verify route prefixes, auth middleware, service injection, and plugin registration.
 
-## 10. Test lifecycle hook
+## 10. Testing Lifecycle Hooks
 
-Lifecycle cần test ở hai cấp:
+Lifecycle behavior should be tested at two levels:
 
-1. Unit test kiểm tra plugin đã đăng ký callback cleanup và callback thực hiện đúng hành động.
-2. Integration/smoke test chạy backend process, gửi SIGTERM và xác nhận log/resource được dọn trước khi process kết thúc.
+1. Unit tests verifying the plugin registers cleanup callbacks and those callbacks execute expected actions.
+2. Integration/smoke tests running the backend process, sending SIGTERM, and confirming logs/resources clean up before exit.
 
-Ví dụ unit test capture callback:
+Example unit test capturing a callback:
 
 ~~~ts
 import {
@@ -611,11 +611,11 @@ describe('releaseHistoryPlugin lifecycle', () => {
 });
 ~~~
 
-Đây là kiểm tra việc đăng ký callback. Để xác minh logic cleanup, gọi callback đã capture trong unit test riêng hoặc dùng worker/service giả lập để xác nhận `stop` được gọi. Test process-level cần chạy backend trong tiến trình test riêng, gửi SIGTERM và quan sát kết quả; không nên giả lập SIGTERM trong cùng Jest process vì có thể dừng cả test runner.
+This tests callback registration. To verify cleanup logic, invoke the captured callback in a dedicated unit test or use a fake worker/service to confirm `stop` is called. Process-level tests should launch the backend in a separate child process, send SIGTERM, and observe exit behavior; never send SIGTERM inside the Jest process itself, as that can terminate the test runner.
 
-### 10.1. Test startup hook
+### 10.1. Testing Startup Hooks
 
-Nếu plugin đăng ký startup hook như ví dụ router ở trên, có thể dùng mock logger để xác minh hook chạy sau init:
+If a plugin registers a startup hook like the router example above, you can use a mock logger to verify the hook ran after init:
 
 ~~~ts
 const mockLogger = mockServices.logger.mock();
@@ -632,28 +632,28 @@ expect(mockLogger.info).toHaveBeenCalledWith(
 );
 ~~~
 
-Thông điệp và số lần gọi phải khớp implementation thực tế. Không kiểm tra thứ tự khởi tạo giữa các plugin độc lập trừ khi có hợp đồng dependency cụ thể.
+Messages and call counts must match the real implementation. Never assert initialization order between independent plugins unless an explicit dependency contract exists.
 
-## 11. Kiểm thử HTTP lỗi và validation
+## 11. Testing HTTP Errors and Validation
 
-Một router production cần kiểm tra cả response thành công lẫn lỗi:
+A production router must test both success and error responses:
 
-| Trường hợp | Kết quả cần xác minh |
+| Case | Outcome to Verify |
 | --- | --- |
-| Request hợp lệ | HTTP 200 và schema đúng |
-| Query param thiếu/sai | HTTP 400 với thông báo an toàn |
-| Không tìm thấy release | HTTP 404 nếu nghiệp vụ định nghĩa resource not found |
-| User chưa xác thực | HTTP 401 |
-| User không đủ quyền | HTTP 403 |
-| Upstream timeout | HTTP 502/503 tùy contract của plugin |
-| Upstream lỗi không dự kiến | HTTP 500, không lộ stack trace/secret |
-| Method không hỗ trợ | HTTP 404/405 theo router contract |
+| Valid request | HTTP 200 and accurate schema |
+| Missing/invalid query param | HTTP 400 with safe error message |
+| Release not found | HTTP 404 when business logic defines resource not found |
+| Unauthenticated user | HTTP 401 |
+| Unauthorized user | HTTP 403 |
+| Upstream timeout | HTTP 502/503 per plugin contract |
+| Unexpected upstream failure | HTTP 500 without leaking stack traces/secrets |
+| Unsupported HTTP method | HTTP 404/405 per router contract |
 
-Không trả nguyên văn exception nội bộ hoặc response có token từ upstream về frontend. Log đầy đủ ở server theo chính sách redaction; response chỉ chứa mã lỗi và thông tin đủ để người dùng xử lý.
+Never return raw internal exceptions or upstream responses containing tokens to the frontend. Log complete details server-side under redaction policies; responses should contain only error codes and actionable details for users.
 
-### 11.1. Kiểm thử lỗi upstream bằng MSW
+### 11.1. Testing Upstream Errors with MSW
 
-Nếu `ReleaseService` gọi API bên ngoài, dùng MSW để chặn HTTP request:
+If `ReleaseService` calls external APIs, use MSW to intercept HTTP requests:
 
 ~~~ts
 import { registerMswTestHooks } from '@backstage/backend-test-utils';
@@ -673,16 +673,16 @@ it('handles upstream service failure', async () => {
     ),
   );
 
-  // Gọi router/backend như test thông thường.
-  // Xác minh status và response contract của plugin.
+  // Call the router/backend like a normal test.
+  // Verify status code and plugin response contract.
 });
 ~~~
 
-MSW hooks của Backstage thiết lập và dọn mock server theo lifecycle của Jest. Chế độ reject request không khớp mock rule giúp test không vô tình gọi ra Internet hoặc môi trường production.
+Backstage's MSW hooks initialize and tear down the mock server alongside Jest's lifecycle. Rejecting requests that do not match a mock rule prevents tests from accidentally calling the Internet or production environments.
 
-### 11.2. Test request validation
+### 11.2. Testing Request Validation
 
-Nếu route nhận `environment`:
+If a route accepts `environment`:
 
 ~~~ts
 router.get('/releases', async (req, res, next) => {
@@ -718,135 +718,135 @@ expect(response.status).toBe(400);
 expect(response.body).toEqual({ error: 'Invalid environment' });
 ~~~
 
-Validate input ở biên router trước khi gọi service. Nếu có nhiều route dùng chung schema, đưa validation vào helper hoặc schema validator để tránh logic không nhất quán.
+Validate input at the router boundary before invoking the service. If multiple routes share a schema, extract validation into a helper or validator to avoid inconsistent rules.
 
-## 12. Quản lý test server và tài nguyên
+## 12. Managing Test Servers and Resources
 
-`startTestBackend` tạo backend harness và HTTP server phục vụ test. Dùng harness để kiểm tra integration của plugin; router unit test có thể tạo Express app riêng để chạy nhanh.
+`startTestBackend` creates a backend harness and HTTP server for tests. Use the harness for plugin integration tests; router unit tests can build a lightweight Express app for speed.
 
-Khi test tạo worker, interval hoặc external connection:
+When tests spawn workers, intervals, or external connections:
 
-- Dùng mock service để không mở kết nối thật.
-- Nếu test cần chạy worker thật, phải có cách dừng worker trong test cleanup.
-- Không để timer hoặc listener sống qua test suite.
-- Không dùng port cố định nếu không cần; server test có thể bind port động.
-- Không chia sẻ cùng một backend test server giữa các test có state mutable.
-- Reset MSW handlers và mock state giữa các test.
+- Use mock services so real connections are not opened.
+- If a test must run a real worker, ensure the worker stops during test cleanup.
+- Never leave timers or listeners alive past the test suite.
+- Avoid fixed ports unless required; test servers can bind dynamically.
+- Never share a single backend test server across tests that mutate state.
+- Reset MSW handlers and mock state between tests.
 
-Nếu test tạo database, dùng `TestDatabases` của backend test utils hoặc database fixture riêng. Dọn database sau test và không dùng database production/shared để chạy destructive test.
+If tests create databases, use `TestDatabases` from backend test utils or isolated test fixtures. Clean up databases afterward and never run destructive tests against production or shared databases.
 
-## 13. Quan sát lifecycle và router trong production
+## 13. Observing Lifecycle and Routers in Production
 
-Nên ghi log có cấu trúc tại các điểm:
+Write structured logs at key points:
 
-- Plugin bắt đầu init và hoàn tất init.
-- Worker bắt đầu chạy và số worker active.
-- Startup hook hoàn tất.
-- Shutdown signal nhận được.
-- Readiness chuyển unhealthy.
-- Worker ngừng nhận job mới.
-- Số job đang drain và thời gian drain.
-- Shutdown hook thành công/thất bại.
-- Router status code, latency và upstream failure.
+- Plugin init started and init completed.
+- Worker started and active worker count.
+- Startup hook completed.
+- Shutdown signal received.
+- Readiness transitioned to unhealthy.
+- Worker stopped accepting new jobs.
+- Count of draining jobs and drain duration.
+- Shutdown hook success/failure.
+- Router status codes, latency, and upstream failures.
 
-Không log authorization header, access token, secret hoặc toàn bộ request body có dữ liệu nhạy cảm.
+Never log authorization headers, access tokens, secrets, or full request bodies with sensitive data.
 
-Một số tín hiệu vận hành:
+Operational signals to monitor:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Startup duration | Thời gian init plugin và backend |
-| Startup failure count | Số lần plugin không khởi tạo được |
-| Shutdown hook duration | Thời gian cleanup |
-| Shutdown hook failure count | Số callback cleanup thất bại |
-| Active worker/jobs | Công việc còn chạy khi shutdown |
-| Router request count | Lưu lượng theo route/status |
-| Router latency | Thời gian phản hồi |
-| Upstream error/timeout | Độ ổn định dịch vụ phụ thuộc |
-| Readiness/liveness status | Tình trạng instance trong orchestrator |
+| Startup duration | Plugin and backend init duration |
+| Startup failure count | Number of plugin initialization failures |
+| Shutdown hook duration | Cleanup duration |
+| Shutdown hook failure count | Number of failed cleanup callbacks |
+| Active workers/jobs | Work still running during shutdown |
+| Router request count | Traffic per route/status |
+| Router latency | Response latency |
+| Upstream errors/timeouts | Stability of dependent services |
+| Readiness/liveness status | Instance health in the orchestrator |
 
 ## 14. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Backend không chuyển sang ready | Plugin init bị treo hoặc dependency không resolve | Xem startup log, timeout và dependency graph |
-| Plugin không chạy startup hook | Hook chưa được đăng ký trong init hoặc init thất bại | Kiểm tra `registerInit` và startup result |
-| Worker vẫn chạy sau shutdown | Thiếu shutdown hook hoặc callback không dừng worker | Đăng ký hook ngay sau khi tạo worker và test cleanup |
-| Shutdown kéo dài | Drain không có timeout hoặc API ngoài bị treo | Đặt timeout, cancellation và giới hạn thời gian drain |
-| Readiness không chuyển 503 khi dừng | Health service/version/config khác kỳ vọng | Kiểm tra Backstage version và Root Health Service |
-| Container bị kill trước cleanup | `terminationGracePeriodSeconds` quá ngắn | Tăng grace period hoặc rút ngắn shutdown delay |
-| Router trả 404 | Sai plugin ID prefix hoặc router chưa mount | Kiểm tra `httpRouter.use` và URL `/api/<pluginId>` |
-| Router trả 401 | Request thiếu Backstage credentials | Kiểm tra HTTP auth và test auth fixture |
-| Router trả 403 | Authorization từ chối user | Kiểm tra permission policy và ownership context |
-| Router trả 500 | Handler throw hoặc upstream response không được xử lý | Xem server log, map lỗi và response contract |
-| Test treo sau khi chạy | Timer, listener hoặc server chưa được dọn | Kiểm tra lifecycle cleanup và test hooks |
-| Test gọi API thật | Thiếu MSW handler hoặc request chưa bị chặn | Dùng `registerMswTestHooks` và reject unmatched requests |
-| Test khác nhau giữa local/CI | Database engine hoặc concurrency khác nhau | Chạy `TestDatabases` theo các engine được hỗ trợ |
-| Test route pass nhưng plugin production lỗi | Chỉ test router riêng, chưa test backend wiring | Bổ sung `startTestBackend` integration test |
+| Backend never becomes ready | Plugin init hangs or dependency fails to resolve | Inspect startup logs, timeouts, and dependency graph |
+| Plugin startup hook does not run | Hook not registered in init or init failed | Check `registerInit` and startup result |
+| Worker keeps running after shutdown | Missing shutdown hook or callback fails to stop worker | Register hook right after creating worker and test cleanup |
+| Shutdown takes too long | Drain has no timeout or external API hangs | Add timeouts, cancellation, and bounded drain periods |
+| Readiness does not flip to 503 on stop | Health service, Backstage version, or config differs from expectation | Check Backstage version and Root Health Service |
+| Container killed before cleanup finishes | `terminationGracePeriodSeconds` is too short | Increase grace period or shorten shutdown delay |
+| Router returns 404 | Wrong plugin ID prefix or router not mounted | Check `httpRouter.use` and `/api/<pluginId>` URL |
+| Router returns 401 | Request lacks Backstage credentials | Check HTTP auth and test auth fixtures |
+| Router returns 403 | Authorization denies the user | Check permission policy and ownership context |
+| Router returns 500 | Handler throws or upstream response unhandled | Inspect server logs, error mapping, and response contract |
+| Tests hang after finishing | Uncleaned timers, listeners, or servers | Inspect lifecycle cleanup and test hooks |
+| Tests hit real APIs | Missing MSW handler or unmatched requests not blocked | Use `registerMswTestHooks` and reject unmatched requests |
+| Tests differ between local and CI | Different database engines or concurrency | Run `TestDatabases` across supported engines |
+| Router tests pass yet production fails | Only router tested in isolation without backend wiring | Add `startTestBackend` integration tests |
 
-### Quy trình chẩn đoán
+### Diagnostic Procedure
 
-1. Đọc startup result và log của backend.
-2. Xác định plugin init đã hoàn tất chưa.
-3. Kiểm tra startup/shutdown hook có được đăng ký đúng scope không.
-4. Kiểm tra health endpoint readiness và liveness.
-5. Xác nhận URL router có prefix đúng plugin ID.
-6. Test route bằng `supertest` trong router unit test.
-7. Test lại qua `startTestBackend` để kiểm tra wiring và middleware.
-8. Mock API ngoài bằng MSW và xác minh error mapping.
-9. Chạy process-level shutdown test để kiểm tra drain và cleanup.
+1. Inspect the backend startup result and logs.
+2. Confirm whether plugin init completed.
+3. Verify startup/shutdown hooks are registered in the proper scope.
+4. Check readiness and liveness health endpoints.
+5. Confirm router URLs carry the exact plugin ID prefix.
+6. Test routes with `supertest` in router unit tests.
+7. Re-test through `startTestBackend` to verify wiring and middleware.
+8. Mock external APIs with MSW and verify error mapping.
+9. Run process-level shutdown tests to verify draining and cleanup.
 
-## 15. Bài tập thực hành
+## 15. Hands-on Exercise
 
-**Tình huống:** DEVOPS_BACKSTAGE có plugin `release-history` cung cấp API đọc danh sách release và một worker đồng bộ trạng thái từ CI/CD mỗi phút. Khi deploy phiên bản mới, Pod nhận SIGTERM nhưng đôi lúc worker vẫn ghi dữ liệu sau khi process bắt đầu shutdown. Router cũng chưa có test cho trường hợp upstream timeout.
+**Scenario:** DEVOPS_BACKSTAGE has a `release-history` plugin providing an API to read release lists and a worker syncing status from CI/CD every minute. During rolling deploys, Pods receive SIGTERM, yet the worker occasionally writes records after shutdown begins. The router also lacks tests for upstream timeouts.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tách router factory, service và plugin registration.
-2. Inject `coreServices.lifecycle`, logger và HTTP router.
-3. Đăng ký route `/health` và `/releases`.
-4. Khởi động worker trong init và đăng ký shutdown hook.
-5. Khi shutdown, ngừng nhận job mới, drain job đang chạy và đóng client.
-6. Bảo đảm shutdown callback idempotent và có timeout.
-7. Phân biệt plugin lifecycle với root lifecycle.
-8. Kiểm tra readiness/liveness endpoint của backend.
-9. Cấu hình `serverShutdownDelay` và Kubernetes termination grace period phù hợp.
-10. Viết router test bằng Express + supertest.
-11. Viết integration test bằng `startTestBackend`.
-12. Mock HTTP upstream bằng MSW và test response 200, 400, 401, 403, 503.
-13. Capture shutdown hook trong unit test và xác minh worker stop được gọi.
-14. Thực hiện process-level smoke test gửi SIGTERM và kiểm tra log drain.
+1. Separate the router factory, service, and plugin registration.
+2. Inject `coreServices.lifecycle`, logger, and HTTP router.
+3. Register `/health` and `/releases` routes.
+4. Start the worker in init and register a shutdown hook.
+5. On shutdown, stop accepting new jobs, drain in-flight jobs, and close clients.
+6. Ensure shutdown callbacks are idempotent and bounded by a timeout.
+7. Distinguish plugin lifecycle from root lifecycle.
+8. Check the backend's readiness and liveness endpoints.
+9. Configure `serverShutdownDelay` and an appropriate Kubernetes termination grace period.
+10. Write router tests using Express + supertest.
+11. Write integration tests using `startTestBackend`.
+12. Mock HTTP upstreams with MSW and test 200, 400, 401, 403, and 503 responses.
+13. Capture the shutdown hook in a unit test and verify worker stop is called.
+14. Run a process-level smoke test sending SIGTERM and inspect drain logs.
 
-**Tiêu chí hoàn thành:** Router trả đúng response contract; test không gọi hệ thống thật; worker không nhận việc mới khi shutdown; công việc đang chạy được drain trong giới hạn; readiness chuyển unhealthy trước khi instance dừng; backend hoàn tất cleanup trong grace period.
+**Completion criteria:** The router adheres to the response contract; tests never call real systems; workers stop accepting new work on shutdown; in-flight work drains within bounds; readiness flips unhealthy before the instance stops; and the backend completes cleanup inside the grace period.
 
-## 16. Checklist trước production
+## 16. Production Checklist
 
-- [ ] Plugin init chỉ chứa công việc cần hoàn tất trước khi phục vụ.
-- [ ] Startup hook chỉ dùng cho công việc cần chạy sau init.
-- [ ] Plugin dùng `coreServices.lifecycle` cho cleanup của chính plugin.
-- [ ] Root service dùng `coreServices.rootLifecycle` khi cần điều phối toàn backend.
-- [ ] Worker/timer/consumer có shutdown hook.
-- [ ] Shutdown callback idempotent, có timeout và log.
-- [ ] Worker ngừng nhận việc mới trước khi drain.
-- [ ] Readiness và liveness được cấu hình đúng mục đích.
-- [ ] `serverShutdownDelay` phù hợp với ingress/load balancer.
-- [ ] Orchestrator grace period đủ cho traffic drain và cleanup.
-- [ ] Router được mount qua `coreServices.httpRouter`.
-- [ ] Route không tự lặp prefix `/api/<pluginId>`.
-- [ ] Authentication mặc định được giữ; public health chỉ mở đúng route nếu cần.
-- [ ] Router có validation và error mapping.
-- [ ] Có router unit test bằng supertest.
-- [ ] Có backend integration test bằng `startTestBackend`.
-- [ ] HTTP ngoài được mock bằng MSW và request unmatched bị chặn.
-- [ ] Test cleanup không để server, timer hoặc listener tồn tại.
-- [ ] Có process-level smoke test cho SIGTERM/shutdown.
-- [ ] Log và metrics đủ để điều tra startup, router và shutdown.
+- [ ] Plugin init includes only work required before serving.
+- [ ] Startup hooks are used only for work that runs after init.
+- [ ] Plugins use `coreServices.lifecycle` for their own cleanup.
+- [ ] Root services use `coreServices.rootLifecycle` when backend-wide coordination is needed.
+- [ ] Workers, timers, and consumers have shutdown hooks.
+- [ ] Shutdown callbacks are idempotent, bounded by timeouts, and logged.
+- [ ] Workers stop accepting new jobs before draining.
+- [ ] Readiness and liveness are configured for their distinct purposes.
+- [ ] `serverShutdownDelay` aligns with ingress/load balancer behavior.
+- [ ] Orchestrator grace periods accommodate traffic draining and cleanup.
+- [ ] Routers are mounted via `coreServices.httpRouter`.
+- [ ] Routes do not duplicate the `/api/<pluginId>` prefix.
+- [ ] Default authentication is kept; public health opens only the exact route if needed.
+- [ ] Routers perform input validation and error mapping.
+- [ ] Router unit tests use supertest.
+- [ ] Backend integration tests use `startTestBackend`.
+- [ ] External HTTP calls are mocked with MSW and unmatched requests are rejected.
+- [ ] Test cleanup leaves no active servers, timers, or listeners.
+- [ ] Process-level smoke tests verify SIGTERM/shutdown handling.
+- [ ] Logs and metrics are sufficient to troubleshoot startup, routing, and shutdown.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-`init` khởi tạo plugin và đăng ký resource cần thiết; `addStartupHook` chạy sau khi plugin hoặc backend đã khởi tạo; `addShutdownHook` dọn dẹp tài nguyên của plugin; `addBeforeShutdownHook` thuộc root lifecycle và phù hợp với hành động cần thực hiện ngay khi backend bắt đầu dừng. Plugin thường dùng `coreServices.lifecycle`, còn root service dùng `coreServices.rootLifecycle`. Root Health Service cung cấp readiness/liveness để orchestrator quản lý traffic. Router nên được tách thành factory, mount qua HTTP Router service và kiểm thử ở cả hai mức: unit test bằng Express/supertest và integration test bằng `startTestBackend`. Với DEVOPS_BACKSTAGE, quản lý worker có thể dừng, graceful shutdown và test error path giúp các backend integration hoạt động ổn định qua mỗi lần deploy.
+`init` initializes the plugin and registers required resources; `addStartupHook` runs after plugin or backend initialization completes; `addShutdownHook` cleans up plugin resources; and `addBeforeShutdownHook` belongs to root lifecycle for actions needed as soon as the backend begins stopping. Plugins normally use `coreServices.lifecycle`, while root services use `coreServices.rootLifecycle`. The Root Health Service exposes readiness and liveness probes so orchestrators manage traffic cleanly. Routers should be extracted into factories, mounted via the HTTP Router service, and tested at both levels: unit tests with Express/supertest and integration tests with `startTestBackend`. For DEVOPS_BACKSTAGE, stoppable workers, graceful shutdown, and thorough error-path testing keep backend integrations reliable across every deployment.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Lifecycle Service](https://backstage.io/docs/backend-system/core-services/lifecycle/)
 - [Backstage — Root Lifecycle Service](https://backstage.io/docs/backend-system/core-services/root-lifecycle/)

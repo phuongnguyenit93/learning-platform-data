@@ -1,329 +1,329 @@
-# Chọn chỉ báo nghiệp vụ đại diện cho tác động tới người dùng
+# Selecting Business Indicators That Represent User Impact
 
-> **Chương: Quan sát và phân tích.** Trong module DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này hướng dẫn chọn **chỉ báo nghiệp vụ (business indicators) phản ánh trực tiếp điều người dùng cần hoàn thành**, kết hợp với metric kỹ thuật để đánh giá release và quyết định tiếp tục, tạm dừng hoặc rollback.
+> **Chapter: Observability and Analysis.** In module DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime requirements, resources, and risk; and practice traffic shifting, health checking, release observation, data compatibility, and rollback on Kubernetes or cloud. This lesson guides selecting **business indicators that directly reflect what users need to accomplish**, combined with technical metrics to evaluate releases and decide whether to continue, pause, or rollback.
 
-## 1. Vì sao cần chỉ báo nghiệp vụ?
+## 1. Why Are Business Indicators Needed?
 
-Một bản phát hành có thể có Pod Ready, CPU thấp, HTTP 5xx gần như không đổi nhưng vẫn làm người dùng gặp vấn đề. Ví dụ:
+A release can have Ready Pods, low CPU, and virtually unchanged HTTP 5xx rates while still breaking the user experience. For example:
 
-- Trang checkout tải thành công nhưng người dùng không thể hoàn tất thanh toán.
-- API trả HTTP 200 nhưng đơn hàng không được ghi nhận.
-- Search response nhanh hơn nhưng kết quả không liên quan, người dùng không tìm được sản phẩm.
-- Tỷ lệ request thành công cao nhưng số giao dịch hoàn tất giảm.
-- Ứng dụng mới không crash nhưng người dùng phải đăng nhập lại nhiều lần.
+- The checkout page loads successfully, yet users cannot complete payment.
+- The API returns HTTP 200, yet orders are not recorded.
+- Search responses are faster, yet results are irrelevant and users cannot find products.
+- Request success rates are high, yet completed transactions drop.
+- The new application does not crash, yet users are forced to log in repeatedly.
 
-Metric hạ tầng và ứng dụng cho biết hệ thống đang vận hành thế nào; chỉ báo nghiệp vụ cho biết **người dùng có đạt được kết quả họ mong muốn hay không**. Cả hai lớp đều cần thiết:
+Infrastructure and application metrics show how the system is operating; business indicators show **whether users are achieving their desired outcomes**. Both layers are required:
 
-| Lớp quan sát | Ví dụ | Câu hỏi trả lời |
+| Observability layer | Examples | Question answered |
 | --- | --- | --- |
-| Hạ tầng | CPU, memory, disk, network, Pod restart | Tài nguyên và workload có ổn định không? |
-| Kỹ thuật dịch vụ | Request rate, 5xx, timeout, p95/p99 latency | API/service có phản hồi đúng và nhanh không? |
-| Dependency | DB query, cache hit, queue lag, payment provider error | Thành phần phụ thuộc có làm gián đoạn xử lý không? |
-| Nghiệp vụ | Checkout completion, payment success, order accuracy | Người dùng có hoàn tất đúng công việc không? |
-| Trải nghiệm | Task success, abandonment, time to complete, support contact | Người dùng có gặp trở ngại hoặc mất thêm công sức không? |
+| Infrastructure | CPU, memory, disk, network, Pod restarts | Are resources and workloads stable? |
+| Service technical | Request rate, 5xx, timeouts, p95/p99 latency | Is the API/service responding correctly and fast? |
+| Dependency | DB queries, cache hits, queue lag, payment provider errors | Are dependencies disrupting processing? |
+| Business | Checkout completion, payment success, order accuracy | Are users completing their intended tasks accurately? |
+| Experience | Task success, abandonment, time to complete, support contacts | Are users hitting friction or extra effort? |
 
-Không thể dùng một metric kỹ thuật đơn lẻ làm đại diện cho toàn bộ trải nghiệm. Ngược lại, một business metric giảm cũng chưa đủ chứng minh release là nguyên nhân; cần đối chiếu baseline, cohort, traffic mix, thay đổi bên ngoài và dữ liệu kỹ thuật.
+No single technical metric represents the entire user experience. Conversely, a dip in a business metric alone does not prove the release caused it; you must cross-check baselines, cohorts, traffic mix, external changes, and technical data.
 
-## 2. Bắt đầu từ mục tiêu người dùng, không bắt đầu từ dashboard
+## 2. Start from User Goals, Not from Dashboards
 
-Chỉ báo tốt bắt nguồn từ một câu hỏi cụ thể: người dùng đang cố hoàn thành việc gì, và release có thể làm thay đổi kết quả đó ở đâu?
+Good indicators start with a concrete question: what are users trying to accomplish, and where could the release alter that outcome?
 
-Ví dụ với ứng dụng đặt hàng:
+For example, in an ordering application:
 
-1. Người dùng mở danh mục hoặc tìm kiếm.
-2. Xem chi tiết sản phẩm.
-3. Thêm sản phẩm vào giỏ.
-4. Nhập địa chỉ và chọn giao hàng.
-5. Thanh toán.
-6. Nhận xác nhận đơn hàng.
-7. Theo dõi trạng thái giao hàng.
+1. Users browse the catalog or search.
+2. View product details.
+3. Add items to the cart.
+4. Enter an address and select shipping.
+5. Pay.
+6. Receive order confirmation.
+7. Track delivery status.
 
-Mỗi bước có thể tạo ra một loại lỗi khác nhau. Chỉ nhìn số request thành công sẽ không cho biết người dùng bị rơi ở bước nào. Cần đo kết quả cuối cùng và các bước trung gian:
+Each step can fail differently. Looking only at successful request counts will not reveal which step loses users. Measure both the final outcome and intermediate steps:
 
-| Bước hành trình | Chỉ báo có thể đo | Ý nghĩa với người dùng |
+| Journey step | Measurable indicators | Meaning to users |
 | --- | --- | --- |
-| Tìm kiếm | Search success, zero-result rate, time to first relevant result | Có tìm được thứ cần tìm không? |
-| Chi tiết sản phẩm | Product detail load success, content completeness | Có đủ thông tin để ra quyết định không? |
-| Giỏ hàng | Add-to-cart success, cart restore success | Sản phẩm có được lưu đúng không? |
-| Checkout | Checkout completion, validation failure, abandonment | Có hoàn tất quy trình mua không? |
-| Thanh toán | Payment authorization/capture success, duplicate charge rate | Tiền có được xử lý đúng một lần không? |
-| Xác nhận | Order confirmation delivery, order state correctness | Người dùng có nhận xác nhận đúng không? |
-| Theo dõi | Status freshness, tracking lookup success | Thông tin trạng thái có cập nhật không? |
+| Search | Search success, zero-result rate, time to first relevant result | Can they find what they need? |
+| Product detail | Product detail load success, content completeness | Is enough information available to decide? |
+| Cart | Add-to-cart success, cart restore success | Are items saved properly? |
+| Checkout | Checkout completion, validation failure, abandonment | Can they complete the purchase flow? |
+| Payment | Payment authorization/capture success, duplicate charge rate | Is money processed accurately once? |
+| Confirmation | Order confirmation delivery, order state correctness | Do users receive accurate confirmation? |
+| Tracking | Status freshness, tracking lookup success | Is status information up to date? |
 
-Hãy chọn một outcome chính gắn với mục tiêu release, sau đó chọn một số chỉ báo dẫn dắt và guardrail để giải thích thay đổi. Không cần đưa mọi event lên release dashboard.
+Select one primary outcome tied to the release goal, plus a few driver and guardrail indicators to explain shifts. Do not clutter the release dashboard with every event.
 
-## 3. Phân biệt outcome, driver và guardrail
+## 3. Distinguishing Outcome, Driver, and Guardrail
 
-Một bộ chỉ báo nghiệp vụ nên có ba vai trò:
+A business indicator suite should cover three roles:
 
-- **Outcome metric:** kết quả cuối cùng mà người dùng hoặc doanh nghiệp muốn đạt. Ví dụ tỷ lệ đơn hàng được tạo và xác nhận thành công.
-- **Driver metric:** bước hoặc hành vi có thể giải thích outcome thay đổi. Ví dụ add-to-cart success, checkout step completion, payment authorization latency.
-- **Guardrail metric:** giới hạn không được xấu đi khi tối ưu outcome. Ví dụ duplicate payment, refund rate, fraud rate, data integrity violation hoặc support contact rate.
+- **Outcome metric:** the end result users or the business want to achieve. For example, the rate of successfully created and confirmed orders.
+- **Driver metric:** intermediate steps or behaviors explaining why the outcome changed. For example, add-to-cart success, checkout step completion, payment authorization latency.
+- **Guardrail metric:** safety bounds that must not degrade while optimizing the outcome. For example, duplicate payments, refund rate, fraud rate, data integrity violations, or support contact rate.
 
-Ví dụ:
+Examples:
 
-| Vai trò | Metric | Cách sử dụng |
+| Role | Metric | Usage |
 | --- | --- | --- |
-| Outcome | Orders completed per eligible checkout | Đánh giá người dùng có hoàn tất mua hàng |
-| Driver | Payment step completion | Tìm vị trí funnel bị giảm |
-| Driver | Address validation success | Phát hiện lỗi nhập/chuẩn hóa địa chỉ |
-| Guardrail | Duplicate charge rate | Bảo vệ người dùng khỏi bị trừ tiền hai lần |
-| Guardrail | Order data mismatch | Bảo đảm trạng thái đơn và thanh toán nhất quán |
-| Guardrail | p95 checkout latency | Bảo vệ trải nghiệm tốc độ |
+| Outcome | Orders completed per eligible checkout | Evaluate whether users complete purchases |
+| Driver | Payment step completion | Pinpoint where the funnel drops |
+| Driver | Address validation success | Detect address entry/normalization failures |
+| Guardrail | Duplicate charge rate | Protect users from double billing |
+| Guardrail | Order data mismatch | Ensure order and payment states remain consistent |
+| Guardrail | p95 checkout latency | Protect speed experience |
 
-Không chọn quá nhiều outcome chính. Nếu có mười metric cùng được xem là “metric quyết định”, nhóm có thể chỉ chọn metric thuận lợi sau khi nhìn kết quả. Chốt metric chính, guardrail, định nghĩa và cửa sổ đo trước khi rollout.
+Do not pick too many primary outcomes. If ten metrics are treated as "deciding metrics," teams may cherry-pick favorable ones after seeing results. Lock down the primary metric, guardrails, definitions, and observation window before rollout.
 
-## 4. Đặc điểm của một business indicator tốt
+## 4. Characteristics of a Good Business Indicator
 
-Một chỉ báo nghiệp vụ có giá trị cho quyết định release nên đáp ứng các tiêu chí:
+A business indicator useful for release decisions should meet these criteria:
 
-1. **Gắn với người dùng:** phản ánh kết quả hoặc trở ngại người dùng thực sự trải nghiệm.
-2. **Có định nghĩa rõ:** sự kiện nào là thành công, ai thuộc mẫu số và cửa sổ đo là bao lâu.
-3. **Có thể hành động:** nếu metric xấu đi, nhóm biết cần điều tra luồng hoặc thành phần nào.
-4. **Đủ nhạy:** phát hiện thay đổi có ý nghĩa trong thời gian rollout.
-5. **Đủ đại diện:** không chỉ phản ánh một nhóm user hoặc một loại traffic nhỏ.
-6. **Có thể phân tách:** xem được theo release, cohort, region, client version và loại workflow.
-7. **Khó bị làm đẹp giả tạo:** không tăng chỉ vì thay đổi cách đếm hoặc loại bỏ người dùng thất bại.
-8. **Có guardrail:** tránh cải thiện một mục tiêu bằng cách gây hại cho kết quả khác.
+1. **User-centered:** reflects outcomes or friction users actually experience.
+2. **Clearly defined:** specifies what counts as success, who is in the denominator, and the measurement window.
+3. **Actionable:** when the metric degrades, the team knows which flow or component to investigate.
+4. **Sufficiently sensitive:** detects meaningful changes within the rollout timeframe.
+5. **Representative:** does not reflect only a narrow user slice or minor traffic subset.
+6. **Segmentable:** breakable by release, cohort, region, client version, and workflow type.
+7. **Hard to game:** does not improve merely due to counting changes or dropping failed users.
+8. **Protected by guardrails:** prevents optimizing one goal at the expense of other outcomes.
 
-### 4.1. Vanity metric và actionable metric
+### 4.1. Vanity Metrics vs. Actionable Metrics
 
-| Vanity metric dễ gây hiểu nhầm | Chỉ báo hữu ích hơn |
+| Misleading vanity metrics | More useful indicators |
 | --- | --- |
-| Tổng page view | Tỷ lệ user hoàn thành tác vụ mục tiêu |
-| Số click nút thanh toán | Tỷ lệ checkout hoàn tất và payment success |
-| Tổng API request | Tỷ lệ nghiệp vụ thành công trên số lượt đủ điều kiện |
-| Số người mở ứng dụng | Tỷ lệ user hoạt động thực hiện được công việc chính |
-| Số message đã consume | Tỷ lệ job hoàn tất đúng hạn và không tạo side effect trùng |
-| Số file export được tạo | Tỷ lệ người dùng tải và sử dụng được file hợp lệ |
+| Total page views | Percentage of users completing the target task |
+| Payment button clicks | Checkout completion and payment success rates |
+| Total API requests | Business success rate over eligible attempts |
+| App opens | Percentage of active users completing core tasks |
+| Messages consumed | Percentage of jobs completed on time without duplicate side effects |
+| Export files generated | Percentage of users successfully downloading and using valid files |
 
-Một số vanity metric vẫn hữu ích để chẩn đoán, nhưng không nên dùng làm tiêu chí duy nhất để tuyên bố release thành công.
+Some vanity metrics remain helpful for diagnostics, but should never be the sole criterion for declaring a release successful.
 
-## 5. Định nghĩa metric: tử số, mẫu số và cửa sổ thời gian
+## 5. Defining Metrics: Numerator, Denominator, and Time Window
 
-Metric có tên giống nhau vẫn có thể đo những điều khác nhau nếu định nghĩa không rõ. Với mỗi business indicator, hãy ghi:
+Metrics sharing the same name can measure different things if poorly defined. For each business indicator, document:
 
-- Tên và mục đích.
-- Đơn vị phân tích: request, session, user, tenant, order hay transaction.
-- Tử số: điều kiện được tính là thành công.
-- Mẫu số: tập đủ điều kiện được đo.
-- Cửa sổ thời gian: tính trong bao lâu sau exposure.
-- Quy tắc loại trừ: bot, test traffic, duplicate event và internal account.
-- Nguồn dữ liệu và độ trễ cập nhật.
-- Phân đoạn cần quan sát.
-- Owner và ngưỡng hành động.
+- Name and purpose.
+- Unit of analysis: request, session, user, tenant, order, or transaction.
+- Numerator: conditions counted as success.
+- Denominator: eligible population being measured.
+- Time window: duration after exposure.
+- Exclusion rules: bots, test traffic, duplicate events, and internal accounts.
+- Data source and ingestion lag.
+- Segments to observe.
+- Owner and action thresholds.
 
-### 5.1. Ví dụ checkout completion rate
+### 5.1. Example: Checkout Completion Rate
 
-\`\`\`text
+```text
 Checkout completion rate =
-  số checkout đủ điều kiện có order được xác nhận
-  ------------------------------------------------
-  tổng số checkout đủ điều kiện đã bắt đầu
+  eligible checkouts resulting in a confirmed order
+  -------------------------------------------------
+  total eligible checkouts started
   x 100%
-\`\`\`
+```
 
-Phải định nghĩa “đủ điều kiện” và “được xác nhận”. Nếu người dùng nhấn nút thanh toán nhưng request timeout, sau đó retry thành công, quy tắc đếm cần bảo đảm một checkout không bị tính hai lần. Nếu order được tạo nhưng payment chưa được capture, không nên tự động tính là checkout hoàn tất nếu mục tiêu là giao dịch đã thanh toán.
+Define "eligible" and "confirmed" explicitly. If a user clicks pay, times out, and then retries successfully, counting rules must ensure one checkout is not counted twice. If an order is created before payment is captured, do not count it as a completed checkout if the goal is paid transactions.
 
-### 5.2. Ví dụ payment success rate
+### 5.2. Example: Payment Success Rate
 
-\`\`\`text
+```text
 Payment success rate =
-  số payment attempt kết thúc ở trạng thái thành công hợp lệ
-  ---------------------------------------------------------
-  số payment attempt đủ điều kiện đã được gửi tới provider
+  payment attempts ending in a valid success state
+  ------------------------------------------------
+  eligible payment attempts sent to the provider
   x 100%
-\`\`\`
+```
 
-Phân biệt payment attempt với order. Một order có thể có nhiều attempt do retry hoặc đổi phương thức. Mẫu số có thể loại test transaction, nhưng không được loại các attempt thất bại do release gây ra chỉ để metric đẹp hơn.
+Distinguish payment attempts from orders. One order can have multiple attempts due to retries or switching payment methods. The denominator may exclude test transactions, but never exclude release-induced failed attempts just to make metrics look better.
 
-### 5.3. Chọn đơn vị phân tích đúng
+### 5.3. Choosing the Right Unit of Analysis
 
-| Đơn vị | Khi nào phù hợp | Bẫy thường gặp |
+| Unit | When suitable | Common pitfalls |
 | --- | --- | --- |
-| Request | Đánh giá lỗi giao thức, latency hoặc API behavior | Nhiều request từ một user không tương đương nhiều user |
-| Session | Đánh giá một lần tương tác có ranh giới | Một user có nhiều session và có thể nhận nhiều variant |
-| User | Đánh giá kết quả theo người dùng | Một user có thể có nhiều tài khoản/thiết bị |
-| Tenant | Đánh giá workflow cấp tổ chức | User trong cùng tenant có tương quan; tenant size khác nhau |
-| Order/transaction | Đánh giá tính đúng của giao dịch | Một đơn có nhiều lần thử hoặc event duplicate |
+| Request | Evaluating protocol errors, latency, or API behavior | Many requests from one user do not equal many users |
+| Session | Evaluating a bounded interaction | One user can have multiple sessions and receive different variants |
+| User | Evaluating per-user outcomes | One user can have multiple accounts/devices |
+| Tenant | Evaluating organization-level workflows | Users in the same tenant are correlated; tenant sizes vary |
+| Order/transaction | Evaluating transaction correctness | One order may have multiple attempts or duplicate events |
 
-Đơn vị metric nên phù hợp với cách treatment được gán và nơi kết quả phát sinh. Nếu Canary được phân theo tenant, phân tích user như các quan sát độc lập có thể đánh giá thấp tương quan trong cùng tenant.
+The metric unit should align with how treatment is assigned and where outcomes occur. If Canary is bucketed by tenant, analyzing users as independent observations can underestimate intra-tenant correlation.
 
-## 6. Xây dựng bộ chỉ báo theo user journey
+## 6. Building Indicators Along the User Journey
 
-Một bộ chỉ báo hiệu quả không nhất thiết đo mọi bước. Hãy chọn outcome chính và một số driver đủ để định vị nguyên nhân.
+An effective indicator set does not need to measure every step. Choose a primary outcome and enough drivers to locate root causes.
 
-### 6.1. Ví dụ funnel checkout
+### 6.1. Checkout Funnel Example
 
-| Giai đoạn | Event cần ghi | Chỉ báo |
+| Stage | Events to record | Indicator |
 | --- | --- | --- |
-| Bắt đầu | checkout_started | Số checkout đủ điều kiện |
-| Địa chỉ | address_submitted / address_accepted | Address validation success |
-| Vận chuyển | shipping_option_selected | Shipping selection completion |
-| Thanh toán | payment_attempted / payment_succeeded | Payment success rate |
-| Tạo đơn | order_created / order_confirmed | Order completion rate |
-| Kết thúc | checkout_completed | End-to-end checkout completion |
+| Start | `checkout_started` | Eligible checkout count |
+| Address | `address_submitted` / `address_accepted` | Address validation success |
+| Shipping | `shipping_option_selected` | Shipping selection completion |
+| Payment | `payment_attempted` / `payment_succeeded` | Payment success rate |
+| Order creation | `order_created` / `order_confirmed` | Order completion rate |
+| Completion | `checkout_completed` | End-to-end checkout completion |
 
-Từ funnel này có thể xác định release gây giảm ở bước nào. Tuy nhiên, cần có correlation ID để liên kết event trong cùng checkout và quy tắc xử lý retry/duplicate.
+This funnel identifies which step drops during a release. However, correlation IDs are needed to link events within the same checkout along with rules for handling retries/duplicates.
 
-### 6.2. Đo abandonment có đúng không?
+### 6.2. Measuring Abandonment Properly
 
-Abandonment không đơn giản là user rời trang. Người dùng có thể:
+Abandonment is not simply leaving a page. Users might:
 
-- Mở checkout rồi quay lại sau.
-- Chuyển sang thiết bị khác.
-- Đóng tab do mất mạng.
-- Hoàn tất bằng kênh khác.
-- Được hệ thống đánh dấu timeout dù đã thanh toán thành công ở provider.
+- Open checkout and return later.
+- Switch to another device.
+- Close the tab due to network loss.
+- Complete via another channel.
+- Be marked as timed out by the system despite succeeding at the payment provider.
 
-Định nghĩa abandonment bằng một cửa sổ và trạng thái rõ, ví dụ checkout không có kết quả terminal sau 30 phút. Cửa sổ phải phù hợp với thời gian nghiệp vụ; với giao dịch có xác minh ngân hàng kéo dài, 30 phút có thể quá ngắn.
+Define abandonment using an explicit window and state, e.g., checkouts with no terminal outcome after 30 minutes. The window must fit business timing; for transactions with lengthy bank verification, 30 minutes may be too short.
 
-## 7. Chọn chỉ báo theo loại release
+## 7. Selecting Indicators by Release Type
 
-Không phải release nào cũng cần cùng business metric. Hãy gắn metric với thay đổi người dùng có thể cảm nhận.
+Not every release needs the same business metrics. Tie metrics to changes users can actually feel.
 
-| Loại thay đổi | Outcome indicator | Driver/guardrail phù hợp |
+| Change type | Outcome indicator | Suitable drivers/guardrails |
 | --- | --- | --- |
 | Checkout UI | Checkout completion per eligible user | Step completion, abandonment, accessibility errors |
-| Payment integration | Payment success per valid attempt | Provider timeout, duplicate charge, reconciliation mismatch |
-| Search ranking | Successful search sessions hoặc result engagement chất lượng | Zero-result rate, reformulation, time to relevant result |
-| Login/session | Successful authenticated sessions | Login retry, forced logout, session restore failure, account lockout |
-| File export | Valid export downloaded successfully | Generation failure, file corruption, queue age, access denial |
-| Background worker | Jobs completed within SLA | Queue lag, retry, DLQ, duplicate side effect |
-| Mobile client | Task completion on supported devices | Crash-free sessions, update failure, battery/network overhead |
-| API performance | User task completion và latency theo route | Timeout, p95/p99, saturation, dependency errors |
+| Payment integration | Payment success per valid attempt | Provider timeouts, duplicate charges, reconciliation mismatches |
+| Search ranking | Successful search sessions or quality result engagement | Zero-result rate, reformulation, time to relevant result |
+| Login/session | Successful authenticated sessions | Login retries, forced logouts, session restore failures, account lockouts |
+| File export | Valid exports downloaded successfully | Generation failures, file corruption, queue age, access denials |
+| Background worker | Jobs completed within SLA | Queue lag, retries, DLQ, duplicate side effects |
+| Mobile client | Task completion on supported devices | Crash-free sessions, update failures, battery/network overhead |
+| API performance | User task completion and latency by route | Timeouts, p95/p99, saturation, dependency errors |
 
-Ví dụ, thay đổi cache có thể không làm thay đổi conversion ngay, nhưng có thể cải thiện time-to-content và giảm timeout. Trong trường hợp đó, metric trải nghiệm tốc độ là outcome gần với mục tiêu release, còn conversion có thể là guardrail dài hạn.
+For instance, a caching change might not immediately shift conversion, yet it can improve time-to-content and cut timeouts. In that case, speed experience is the outcome closest to the release goal, while conversion serves as a longer-term guardrail.
 
-## 8. Phân biệt metric nghiệp vụ với metric kỹ thuật
+## 8. Distinguishing Business Metrics from Technical Metrics
 
-Metric kỹ thuật thường là leading indicator giúp phát hiện nguyên nhân sớm; metric nghiệp vụ thường là outcome thể hiện tác động cuối cùng. Không nên chờ business metric giảm mới phát hiện lỗi, nhưng cũng không nên dừng release chỉ vì một metric tài nguyên dao động nhỏ mà không có ảnh hưởng.
+Technical metrics are often leading indicators enabling early root-cause detection; business metrics are typically outcomes showing final impact. Do not wait for business metrics to drop before catching failures, yet do not halt a release over minor resource fluctuations with no user impact.
 
-| Tín hiệu kỹ thuật | Business indicator có thể bị ảnh hưởng | Cách diễn giải |
+| Technical signal | Potentially impacted business indicator | Interpretation |
 | --- | --- | --- |
-| p95 API latency tăng | Task completion giảm, abandonment tăng | Người dùng chờ lâu hơn và có thể bỏ cuộc |
-| DB pool exhausted | Order creation/payment completion giảm | Request có thể thất bại ở bước ghi |
-| Cache miss tăng | Time to first result tăng | Kết quả đến chậm dù API vẫn trả 200 |
-| Queue oldest age tăng | Job completion within SLA giảm | Công việc nền hoàn tất muộn |
-| Consumer retry/DLQ tăng | Invoice/email/export không hoàn tất | Message không được xử lý đúng |
-| Client crash tăng | Active user task completion giảm | Người dùng không thể tiếp tục tác vụ |
-| Session lookup error tăng | Login success/session restore giảm | User bị yêu cầu đăng nhập lại hoặc mất tiến trình |
+| p95 API latency rises | Task completion drops, abandonment rises | Users wait longer and may drop off |
+| DB pool exhausted | Order creation/payment completion drops | Requests may fail at write steps |
+| Cache misses rise | Time to first result rises | Results arrive slowly even though API returns 200 |
+| Queue oldest age rises | Job completion within SLA drops | Background tasks finish late |
+| Consumer retries/DLQ rise | Invoices/emails/exports fail to complete | Messages are not processed properly |
+| Client crashes rise | Active user task completion drops | Users cannot continue workflows |
+| Session lookup errors rise | Login success/session restore drops | Users are forced to re-login or lose progress |
 
-Quan hệ này là giả thuyết cần xác minh bằng trace, cohort và event. Ví dụ p95 tăng có thể chưa tác động nếu vẫn dưới ngưỡng người dùng cảm nhận; ngược lại, một lỗi payment hiếm có thể gây hậu quả lớn dù metric latency tổng vẫn đẹp.
+These relationships are hypotheses to verify with traces, cohorts, and events. For example, a p95 increase may have no impact if still below user-perceptible thresholds; conversely, a rare payment bug can cause severe impact even when aggregate latency looks great.
 
-## 9. Phân đoạn để bảo đảm tính đại diện
+## 9. Segmenting to Ensure Representativeness
 
-Metric tổng có thể che khuất sự cố ở một nhóm người dùng. Hãy xem xét các chiều phân đoạn có ý nghĩa:
+Aggregate metrics can mask failures in a subset of users. Consider meaningful segmentation dimensions:
 
-- Release version/build và feature flag variant.
-- Region, zone và network path.
+- Release version/build and feature flag variant.
+- Region, zone, and network path.
 - Client platform, OS version, device class.
-- User cohort, tenant plan và tenant size.
-- New user so với returning user.
-- Loại payment method, workflow hoặc product category.
-- API route, dependency và data/schema version.
+- User cohort, tenant plan, and tenant size.
+- New users vs. returning users.
+- Payment method, workflow, or product category.
+- API route, dependency, and data/schema version.
 
-Không cần phân tích mọi tổ hợp cùng lúc. Chọn các segment có rủi ro kỹ thuật hoặc nghiệp vụ cao, và tránh tạo quá nhiều nhóm nhỏ đến mức metric không còn đủ mẫu.
+Do not analyze every combination simultaneously. Pick segments carrying high technical or business risk, and avoid splitting into tiny groups lacking sufficient sample size.
 
-### 9.1. Simpson's paradox
+### 9.1. Simpson's Paradox
 
-Một chỉ số tổng có thể cải thiện dù từng phân khúc đều xấu đi, hoặc ngược lại, do tỷ trọng traffic giữa các nhóm thay đổi.
+An aggregate metric can improve even as every subgroup degrades—or vice versa—when traffic proportions shift across groups.
 
-Ví dụ:
+Example:
 
-| Nhóm | Stable: success / attempts | Stable rate | Canary: success / attempts | Canary rate |
+| Group | Stable: success / attempts | Stable rate | Canary: success / attempts | Canary rate |
 | --- | ---: | ---: | ---: | ---: |
 | Mobile | 90 / 100 | 90% | 18 / 20 | 90% |
 | Desktop | 18 / 20 | 90% | 72 / 100 | 72% |
-| Tổng | 108 / 120 | 90% | 90 / 120 | 75% |
+| Total | 108 / 120 | 90% | 90 / 120 | 75% |
 
-Trong ví dụ này, Canary có tỷ trọng desktop lớn hơn và desktop có tỷ lệ thành công thấp hơn. Metric tổng giảm một phần do traffic mix, nhưng phân tích theo platform cho thấy desktop Canary thực sự kém hơn. Nếu chỉ nhìn tổng, không thể biết thay đổi do release hay do cơ cấu người dùng.
+In this example, Canary has a higher desktop share and desktop has a lower success rate. The aggregate drop stems partly from traffic mix, while platform breakdown confirms desktop Canary actually performs worse. Looking only at the total hides whether the change came from the release or user composition.
 
-Khi so sánh, hãy:
+When comparing, always:
 
-1. So sánh Stable và Canary trong cùng segment.
-2. Kiểm tra traffic mix và eligibility.
-3. Chuẩn hóa theo trọng số baseline nếu cần một metric tổng so sánh công bằng.
-4. Giữ cả metric thô và metric đã chuẩn hóa, nêu rõ cách tính.
+1. Compare Stable and Canary within the same segment.
+2. Check traffic mix and eligibility.
+3. Normalize by baseline weights if a fair aggregate comparison metric is needed.
+4. Keep both raw and normalized metrics, documenting the calculation method.
 
-## 10. Baseline và counterfactual
+## 10. Baselines and Counterfactuals
 
-Một business metric thay đổi không có nghĩa release gây ra thay đổi. Có thể có:
+A change in a business metric does not mean the release caused it. Influences include:
 
-- Ngày trong tuần, mùa vụ hoặc chiến dịch marketing.
-- Thay đổi giá, tồn kho, đối tác thanh toán hoặc vận chuyển.
-- Traffic mix khác nhau theo region/device.
-- Sự cố độc lập ở dependency.
-- Thay đổi sản phẩm khác diễn ra cùng lúc.
+- Day of week, seasonality, or marketing campaigns.
+- Pricing, inventory, payment partner, or shipping changes.
+- Different traffic mixes by region/device.
+- Independent dependency outages.
+- Concurrent product changes.
 
-Baseline nên được lấy từ khoảng thời gian tương đương và cùng điều kiện. Khi có thể, giữ một control group chạy phiên bản ổn định để ước lượng điều gì có thể xảy ra nếu không phát hành.
+Baselines should come from equivalent periods and matching conditions. Whenever possible, retain a control group running the stable version to estimate what would have happened without the release.
 
-### 10.1. Cách so sánh
+### 10.1. Comparison Methods
 
-| Phương pháp | Cách dùng | Giới hạn |
+| Method | Usage | Limitations |
 | --- | --- | --- |
-| Trước/sau | So metric trước và sau release | Dễ bị ảnh hưởng bởi mùa vụ, traffic mix và thay đổi khác |
-| Stable vs Canary cùng thời điểm | So nhóm nhận phiên bản mới với nhóm giữ phiên bản cũ | Cần cohort tương đương và assignment đúng |
-| A/B randomized | Randomize user/tenant vào control/treatment | Cần sample size, tránh contamination và thiết kế thống kê |
-| Difference-in-differences | So thay đổi theo thời gian giữa nhóm treatment và control | Cần giả định xu hướng song song và kiểm tra confounder |
+| Before/after | Compare metrics before and after release | Vulnerable to seasonality, traffic mix, and concurrent changes |
+| Concurrent Stable vs. Canary | Compare group getting new version against group keeping old version | Requires comparable cohorts and proper assignment |
+| A/B randomized | Randomize users/tenants into control/treatment | Requires sample size, avoiding contamination, and statistical design |
+| Difference-in-differences | Compare change over time between treatment and control | Requires parallel-trends assumption and confounder checks |
 
-Không phải mọi deployment đều là experiment ngẫu nhiên. Canary theo region hoặc tenant có thể có selection bias. Ghi rõ phương pháp và giới hạn khi kết luận.
+Not every deployment is a randomized experiment. Regional or tenant Canaries can carry selection bias. State the method and its limitations when drawing conclusions.
 
-### 10.2. Baseline theo mùa vụ
+### 10.2. Seasonal Baselines
 
-Với giao dịch thương mại, so thứ Hai tuần này với Chủ nhật tuần trước có thể sai. Nên so với cùng thứ trong tuần, cùng khung giờ, cùng chiến dịch và cùng phân khúc nếu dữ liệu cho phép. Với batch cuối tháng, baseline cần bao phủ chu kỳ cuối tháng.
+For commercial transactions, comparing this Monday to last Sunday can mislead. Compare against the same day of week, same time of day, same campaign context, and same segments where data permits. For month-end batch jobs, baselines must span month-end cycles.
 
-## 11. Cỡ mẫu, độ trễ và độ tin cậy của metric
+## 11. Sample Size, Lag, and Metric Reliability
 
-Business event thường ít hơn request kỹ thuật. Một Canary 1% có thể tạo đủ hàng triệu request nhưng chỉ có vài chục giao dịch thành công. Không nên quyết định promotion dựa trên metric có mẫu quá nhỏ.
+Business events occur less frequently than technical requests. A 1% Canary can generate millions of requests yet yield only dozens of completed transactions. Do not make promotion decisions on metrics with tiny sample sizes.
 
-Cần xác định:
+Determine:
 
-- Số đơn vị độc lập: user, tenant, session hoặc transaction.
-- Tỷ lệ nền (baseline rate).
-- Mức thay đổi tối thiểu có ý nghĩa nghiệp vụ.
-- Độ biến thiên giữa các nhóm.
-- Thời gian cần để event hoàn tất.
-- Độ trễ ingestion và khả năng event đến muộn.
-- Quy tắc dừng sớm và cách xử lý multiple metrics.
+- Number of independent units: users, tenants, sessions, or transactions.
+- Baseline rate.
+- Minimum business-meaningful change.
+- Variance across groups.
+- Time needed for events to finalize.
+- Ingestion lag and likelihood of late-arriving events.
+- Early-stopping rules and handling of multiple metrics.
 
-### 11.1. Không coi request là số mẫu của user outcome
+### 11.1. Do Not Treat Request Count as Sample Size for User Outcomes
 
-Một user có thể tạo hàng trăm request nhưng chỉ một checkout. Nếu release được gán theo user, số lượng độc lập gần với số user hơn là số request. Nếu gán theo tenant, user trong cùng tenant có thể tương quan.
+One user can generate hundreds of requests but only one checkout. If the release is assigned per user, the independent sample count is closer to the number of users than requests. If assigned per tenant, users within the same tenant can be correlated.
 
-Phải phân biệt:
+Distinguish:
 
-- Assignment unit: thực thể được gán vào phiên bản/variant.
-- Exposure unit: thực thể thực sự thấy hoặc dùng thay đổi.
-- Observation unit: đơn vị ghi nhận outcome.
-- Analysis unit: đơn vị thống kê dùng để kết luận.
+- Assignment unit: entity bucketed into a version/variant.
+- Exposure unit: entity actually seeing or using the change.
+- Observation unit: unit recording the outcome.
+- Analysis unit: statistical unit used to draw conclusions.
 
-### 11.2. Event đến muộn và cửa sổ quy kết
+### 11.2. Late-Arriving Events and Attribution Windows
 
-Payment có thể xác nhận sau vài phút; shipment có thể cập nhật sau nhiều giờ. Nếu dashboard chỉ tính event đã ingest, nhóm Canary gần đây có vẻ kém vì outcome chưa kịp đến.
+Payments can confirm minutes later; shipments can update hours later. If dashboards only count ingested events, recent Canary cohorts look artificially worse because outcomes have not arrived yet.
 
-Định nghĩa attribution window và watermark:
+Define attribution windows and watermarks:
 
-- Thời gian từ exposure tới outcome được tính.
-- Thời gian chờ event đến muộn trước khi chốt cửa sổ.
-- Cách xử lý event trùng, đến sai thứ tự hoặc được sửa lại.
-- Khi nào metric được coi là provisional và khi nào finalized.
+- Time from exposure to outcome eligibility.
+- Wait time for late events before finalizing a window.
+- Handling of duplicate, out-of-order, or corrected events.
+- When a metric is considered provisional vs. finalized.
 
-Không so sánh một cohort đã có 24 giờ hoàn tất với cohort mới chỉ chạy 10 phút mà không điều chỉnh.
+Do not compare a cohort with 24 hours of completion against a new cohort running for only 10 minutes without adjustment.
 
-## 12. Thiết kế instrumentation để metric đáng tin
+## 12. Designing Instrumentation for Reliable Metrics
 
-Metric tốt cần event tốt. Mỗi event nên có schema và semantics ổn định:
+Good metrics require good events. Each event should have a stable schema and semantics:
 
-- Event name và version.
-- Event timestamp và ingestion timestamp.
+- Event name and version.
+- Event timestamp and ingestion timestamp.
 - Release/build version.
-- Experiment/feature flag variant nếu có.
-- Region/platform/tenant segment cần thiết.
-- Correlation ID hoặc business entity ID dạng phù hợp.
-- Outcome/status và reason code.
+- Experiment/feature flag variant if applicable.
+- Necessary region/platform/tenant segments.
+- Correlation ID or appropriate business entity ID.
+- Outcome/status and reason code.
 
-Ví dụ event:
+Event example:
 
 ~~~json
 {
@@ -341,209 +341,209 @@ Ví dụ event:
 }
 ~~~
 
-Đây là payload minh họa. Không đưa email, số điện thoại, access token, session secret hoặc raw PII vào event/metric label. Dùng ID giả danh, hạn chế trường dữ liệu và áp dụng retention/access control phù hợp.
+This payload is illustrative. Do not put emails, phone numbers, access tokens, session secrets, or raw PII into events/metric labels. Use pseudonymous IDs, minimize fields, and apply appropriate retention/access controls.
 
-### 12.1. Đảm bảo không đếm trùng
+### 12.1. Preventing Double Counting
 
-Một event có thể được gửi lại do retry, mobile offline hoặc consumer redelivery. Dùng event ID ổn định, deduplication và quy tắc upsert/aggregation. Không đếm mỗi lần retry là một checkout mới.
+An event can be resent due to retries, mobile offline sync, or consumer redelivery. Use stable event IDs, deduplication, and upsert/aggregation rules. Never count each retry as a new checkout.
 
-### 12.2. Kiểm tra tracking trước release
+### 12.2. Validating Tracking Before Release
 
-- Contract test cho event schema.
-- Kiểm tra event được phát ở đúng bước và đúng outcome.
-- So sánh số event với nguồn nghiệp vụ chuẩn.
-- Theo dõi dropped event, ingestion lag và duplicate rate.
-- Xác nhận event không mất ở một platform/version.
-- Kiểm tra timezone và clock skew.
+- Contract tests for event schemas.
+- Verify events fire at the right step with the right outcome.
+- Reconcile event counts against authoritative business records.
+- Monitor dropped events, ingestion lag, and duplicate rates.
+- Confirm events are not lost on specific platforms/versions.
+- Check timezones and clock skew.
 
-Nếu tracking bị lỗi sau release, business metric có thể giảm giả tạo. Vì vậy instrumentation health là một guardrail riêng.
+If tracking breaks after a release, business metrics can drop artificially. Instrumentation health is therefore a dedicated guardrail.
 
-## 13. Từ metric tới quyết định release
+## 13. From Metrics to Release Decisions
 
-Một release gate nên kết hợp metric kỹ thuật và nghiệp vụ, có điều kiện continue/pause/rollback được xác định trước.
+A release gate should combine technical and business metrics with pre-defined continue/pause/rollback criteria.
 
-| Quyết định | Tín hiệu | Hành động |
+| Decision | Signal | Action |
 | --- | --- | --- |
-| Continue | Outcome ổn định/cải thiện; guardrail đạt; đủ mẫu; SLI kỹ thuật đạt | Tăng traffic hoặc mở ring tiếp |
-| Pause | Metric thiếu mẫu, event ingestion trễ, traffic mix lệch hoặc tín hiệu bất thường chưa rõ | Giữ tỷ lệ hiện tại, điều tra và chờ thêm dữ liệu |
-| Rollback/disable | Outcome giảm vượt ngưỡng, guardrail nghiêm trọng vi phạm hoặc dữ liệu sai | Rút traffic, tắt feature hoặc quay lại phiên bản ổn định |
+| Continue | Outcome stable/improved; guardrails met; sufficient samples; technical SLIs met | Increase traffic or open next ring |
+| Pause | Insufficient samples, delayed event ingestion, skewed traffic mix, or ambiguous anomalies | Hold current ratio, investigate, and await more data |
+| Rollback/disable | Outcome drops past threshold, critical guardrail violated, or data corrupted | Drain traffic, disable feature, or revert to stable version |
 
-### 13.1. Ví dụ release gate cho checkout
+### 13.1. Example Release Gate for Checkout
 
-Giả sử release v5.4 cải tiến checkout. Gate minh họa:
+Suppose release v5.4 updates checkout. Illustrative gate:
 
-| Chỉ báo | Continue | Pause | Rollback/Abort |
+| Indicator | Continue | Pause | Rollback/Abort |
 | --- | --- | --- | --- |
-| Checkout completion | Không giảm quá 1 điểm phần trăm so với control sau khi đủ mẫu | Chênh lệch chưa rõ hoặc mẫu chưa đủ | Giảm từ 3 điểm phần trăm trở lên trong cửa sổ đủ mẫu |
-| Duplicate charge | Không tăng so với baseline | Có tín hiệu cần reconcile | Bất kỳ xác nhận duplicate charge nghiêm trọng nào |
-| Order/payment mismatch | Không có vi phạm invariant | Event/data chưa đối soát xong | Có sai lệch dữ liệu xác nhận |
-| p95 checkout latency | Trong SLO | Gần ngưỡng hoặc tăng chưa ổn định | Vượt SLO kéo dài |
-| 5xx rate | Trong ngưỡng | Tăng nhẹ, cần phân tích | Vượt hard threshold |
-| Event tracking completeness | Đạt ngưỡng kiểm soát | Ingestion lag hoặc thiếu event | Không đủ dữ liệu để đánh giá nhưng rollout vẫn mở rộng |
+| Checkout completion | Drop no more than 1 percentage point vs. control after sufficient samples | Difference unclear or insufficient samples | Drop of 3 percentage points or more in a sufficient-sample window |
+| Duplicate charge | No increase vs. baseline | Signals requiring reconciliation | Any confirmed critical duplicate charge |
+| Order/payment mismatch | Zero invariant violations | Events/data not yet reconciled | Confirmed data discrepancy |
+| p95 checkout latency | Within SLO | Near threshold or unstable increase | Sustained SLO breach |
+| 5xx rate | Within threshold | Slight increase requiring analysis | Exceeds hard threshold |
+| Event tracking completeness | Meets control threshold | Ingestion lag or missing events | Insufficient data to evaluate while rollout keeps expanding |
 
-Các con số là ví dụ để minh họa cách viết gate, không phải ngưỡng dùng chung. Ngưỡng thực tế cần dựa trên baseline, SLO, mức tác động người dùng, sample size và risk appetite. Duplicate charge/data integrity có thể là hard stop dù tỷ lệ rất thấp.
+Numbers are examples illustrating how to write a gate, not universal defaults. Real thresholds must reflect baselines, SLOs, user impact, sample size, and risk appetite. Duplicate charges/data integrity can be hard stops even at very low rates.
 
-### 13.2. Tách quyết định kỹ thuật và nghiệp vụ
+### 13.2. Separating Technical and Business Decisions
 
-Một release có thể đạt health check nhưng fail business gate. Khi đó không nên promotion chỉ vì Pod Ready. Ngược lại, một business metric dao động do campaign hoặc tồn kho có thể không phải lỗi code; cần kiểm tra control group và nguyên nhân trước khi rollback.
+A release can pass health checks yet fail business gates. In that case, do not promote merely because Pods are Ready. Conversely, a business metric dip caused by a marketing campaign or inventory shortage might not be a code bug; inspect the control group and root cause before rolling back.
 
-Quyết định cần ghi:
+Record decisions with:
 
-- Release/version và cohort.
-- Metric chính, guardrail và định nghĩa.
-- Cửa sổ quan sát, số mẫu và baseline/control.
-- Phân khúc bị ảnh hưởng.
-- Hành động và lý do.
-- Người phê duyệt và thời điểm đánh giá lại.
+- Release/version and cohort.
+- Primary metric, guardrails, and definitions.
+- Observation window, sample size, and baseline/control.
+- Impacted segments.
+- Action taken and rationale.
+- Approver and review timestamp.
 
-## 14. Kết hợp business indicators với từng deployment strategy
+## 14. Combining Business Indicators with Deployment Strategies
 
 ### 14.1. Recreate
 
-Trong Recreate, thời gian không có instance phục vụ có thể làm gián đoạn toàn bộ user nếu không có vùng/replica khác. Chỉ báo cần theo dõi:
+In Recreate, having no serving instances interrupts all users unless other regions/replicas exist. Indicators to track:
 
-- Tỷ lệ tác vụ thất bại trong maintenance window.
-- Thời gian từ lúc dừng service tới khi outcome thành công trở lại.
-- Số transaction retry/abandoned.
-- Tính toàn vẹn của dữ liệu và giao dịch đang xử lý.
+- Failed task rate during the maintenance window.
+- Time from stopping the service until successful business outcomes resume.
+- Retried/abandoned transactions.
+- Integrity of in-flight data and transactions.
 
-Nếu có downtime dự kiến, phải đo theo user impact và đối chiếu với maintenance policy, không chỉ nhìn thời gian Pod khởi động.
+When downtime is planned, measure it by user impact against maintenance policy rather than only Pod startup time.
 
 ### 14.2. Rolling Update
 
-Các phiên bản cùng phục vụ trong một thời gian. Theo dõi:
+Old and new versions serve concurrently for a period. Monitor:
 
-- Outcome theo release version/Pod cohort.
-- Session restore và request retry.
-- Lỗi chỉ xuất hiện khi client đi qua Pod khác.
-- Data/API compatibility giữa version cũ và mới.
-- Business outcome trong lúc capacity giảm tạm thời.
+- Outcomes by release version/Pod cohort.
+- Session restore and request retries.
+- Errors occurring only when clients cross between different Pods.
+- Data/API compatibility between old and new versions.
+- Business outcomes while capacity is temporarily reduced.
 
 ### 14.3. Blue-Green
 
-Green có thể được kiểm tra trước cutover bằng synthetic transaction và nhóm người dùng nội bộ. Sau khi chuyển traffic:
+Green can be verified prior to cutover using synthetic transactions and internal user groups. After shifting traffic:
 
-- So outcome Blue/Green nếu có thể giữ control phù hợp.
-- Theo dõi duplicate side effect và dữ liệu được ghi bởi Green.
-- Xác minh Blue còn có thể đọc dữ liệu nếu cần rollback.
-- Không chỉ dựa trên smoke test trả HTTP 200.
+- Compare Blue/Green outcomes while keeping an appropriate control if possible.
+- Watch for duplicate side effects and data written by Green.
+- Verify Blue can still read data if rollback is required.
+- Do not rely solely on smoke tests returning HTTP 200.
 
 ### 14.4. Canary
 
-Canary phù hợp để so sánh một phần user/tenant/traffic với Stable. Cần:
+Canary fits comparing a subset of users/tenants/traffic against Stable. Ensure:
 
-- Gắn release/variant vào event và trace.
-- Phân bổ cohort có tính đại diện.
-- So metric trong cùng phân khúc và cùng thời điểm.
-- Đảm bảo assignment ổn định nếu mục tiêu đo theo user/tenant.
-- Chờ đủ mẫu và outcome hoàn tất trước promotion.
-- Có guardrail cứng cho thanh toán, quyền truy cập và data integrity.
+- Release/variant tags on events and traces.
+- Representative cohort allocation.
+- Metric comparisons within the same segment and timeframe.
+- Stable assignment when measuring per user/tenant.
+- Waiting for sufficient samples and outcome completion before promotion.
+- Hard guardrails for payments, authorization, and data integrity.
 
-Nếu Canary chỉ nhận 1% request nhưng được chọn từ một region đặc biệt, kết quả không đại diện cho toàn bộ người dùng. Tỷ lệ traffic nhỏ không đồng nghĩa với mẫu đại diện.
+If Canary receives 1% of requests exclusively from one special region, results are not representative of all users. Small traffic share does not automatically mean a representative sample.
 
-## 15. Dashboard phân tích release
+## 15. Release Analysis Dashboard
 
-Một dashboard nên giúp trả lời nhanh:
+A dashboard should quickly answer:
 
-1. Ai đang dùng release mới?
-2. Họ có hoàn tất tác vụ chính không?
-3. Nếu thất bại, họ rơi ở bước nào?
-4. Nhóm nào bị ảnh hưởng?
-5. Có metric kỹ thuật nào giải thích thay đổi?
-6. Dữ liệu có đủ mới và đủ đầy để kết luận không?
-7. Có nên continue, pause hay rollback?
+1. Who is using the new release?
+2. Are they completing core tasks?
+3. If failing, at which step do they drop off?
+4. Which groups are impacted?
+5. Do any technical metrics explain the change?
+6. Is data fresh and complete enough to conclude?
+7. Should we continue, pause, or rollback?
 
-### 15.1. Bố cục dashboard gợi ý
+### 15.1. Suggested Dashboard Layout
 
-| Khu vực | Nội dung |
+| Section | Contents |
 | --- | --- |
 | Release context | Release ID, version, rollout %, ring/cohort, start time |
-| User outcome | Primary business metric so với baseline/control |
-| Funnel/driver | Tỷ lệ hoàn tất từng bước và reason code |
-| Guardrails | Data integrity, duplicate, fraud, support contact, latency |
+| User outcome | Primary business metric vs. baseline/control |
+| Funnel/driver | Step-by-step completion rates and reason codes |
+| Guardrails | Data integrity, duplicates, fraud, support contacts, latency |
 | Technical signals | 5xx, p95/p99, CPU, DB pool, queue lag |
-| Segmentation | Region, platform, tenant plan/size, new/returning user |
+| Segmentation | Region, platform, tenant plan/size, new/returning users |
 | Data quality | Event completeness, duplicate rate, ingestion lag, sample count |
-| Decision | Continue/Pause/Rollback, owner, evidence và timestamp |
+| Decision | Continue/Pause/Rollback, owner, evidence, and timestamp |
 
-Không đặt tất cả metric ở cùng độ ưu tiên. Primary outcome và hard guardrails cần nổi bật; metric chẩn đoán có thể nằm ở phần drill-down.
+Do not give every metric equal visual priority. Primary outcomes and hard guardrails must stand out; diagnostic metrics belong in drill-down sections.
 
-### 15.2. Dashboard không thay thế điều tra
+### 15.2. Dashboards Do Not Replace Investigation
 
-Một biểu đồ có thể cho thấy conversion giảm nhưng không chỉ ra nguyên nhân. Khi có bất thường, drill-down theo correlation ID, reason code, route, dependency, release version và cohort. Kiểm tra log/trace có kiểm soát, không sao chép dữ liệu cá nhân vào báo cáo.
+A chart can show conversion dropping without showing why. When anomalies arise, drill down by correlation ID, reason code, route, dependency, release version, and cohort. Inspect logs/traces securely without copying personal data into reports.
 
-## 16. Bài thực hành: đánh giá release checkout bằng business indicators
+## 16. Lab: Evaluating a Checkout Release Using Business Indicators
 
-### Bối cảnh
+### Context
 
-Một ứng dụng thương mại điện tử triển khai checkout v5.4 cho 10% user đủ điều kiện. Sau 30 phút, dashboard ghi nhận:
+An e-commerce application deploys checkout v5.4 to 10% of eligible users. After 30 minutes, the dashboard reports:
 
-| Chỉ báo | Stable | Canary |
+| Indicator | Stable | Canary |
 | --- | ---: | ---: |
-| Checkout started | 20.000 | 2.000 |
-| Checkout completed | 18.600 | 1.720 |
-| Payment success | 97,5% | 94,0% |
+| Checkout started | 20,000 | 2,000 |
+| Checkout completed | 18,600 | 1,720 |
+| Payment success | 97.5% | 94.0% |
 | Duplicate charge | 0 | 2 |
-| p95 checkout latency | 1,2 giây | 1,0 giây |
-| HTTP 5xx | 0,4% | 0,3% |
-| Address validation failure | 1,0% | 4,5% |
+| p95 checkout latency | 1.2s | 1.0s |
+| HTTP 5xx | 0.4% | 0.3% |
+| Address validation failure | 1.0% | 4.5% |
 
-Canary có latency và 5xx tốt hơn, nhưng checkout completion thấp hơn; duplicate charge xuất hiện và address validation failure tăng.
+Canary shows better latency and 5xx rates, yet checkout completion is lower; duplicate charges appeared and address validation failures rose.
 
-### Nhiệm vụ
+### Tasks
 
-1. Tính checkout completion rate của Stable và Canary.
-2. Chọn primary outcome và guardrail cho release này.
-3. Giải thích vì sao latency tốt hơn không chứng minh trải nghiệm tổng thể tốt hơn.
-4. Xác định bước funnel có dấu hiệu lỗi.
-5. Quyết định Continue, Pause hay Rollback.
-6. Đề xuất segment cần kiểm tra và dữ liệu cần đối soát.
+1. Calculate checkout completion rate for Stable and Canary.
+2. Select primary outcome and guardrails for this release.
+3. Explain why better latency does not prove a better overall experience.
+4. Identify funnel steps showing failure signals.
+5. Decide Continue, Pause, or Rollback.
+6. Propose segments to inspect and data to reconcile.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-Stable completion rate là 18.600 / 20.000 = 93%; Canary là 1.720 / 2.000 = 86%. Canary thấp hơn 7 điểm phần trăm. Payment success cũng giảm từ 97,5% xuống 94%, address validation failure tăng từ 1% lên 4,5%, và đã có hai duplicate charge.
+Stable completion rate is 18,600 / 20,000 = 93%; Canary is 1,720 / 2,000 = 86%. Canary is 7 percentage points lower. Payment success also dropped from 97.5% to 94%, address validation failures jumped from 1% to 4.5%, and two duplicate charges occurred.
 
-Primary outcome có thể là checkout completion trên checkout đủ điều kiện. Guardrail cứng gồm duplicate charge và order/payment mismatch; driver cần điều tra là address validation và payment success. Latency tốt hơn chỉ cho biết phản hồi nhanh hơn, không chứng minh người dùng hoàn tất giao dịch đúng. Với duplicate charge đã xác nhận, cần dừng mở rộng ngay và kích hoạt quy trình xử lý/đối soát. Tùy mức độ xác minh, rollback hoặc tắt nhánh checkout mới; không tiếp tục Canary chỉ vì 5xx thấp hơn.
+The primary outcome can be checkout completion over eligible checkouts. Hard guardrails include duplicate charges and order/payment mismatches; drivers to investigate are address validation and payment success. Better latency only means faster responses, not that users complete transactions accurately. Given confirmed duplicate charges, halt expansion immediately and trigger the incident/reconciliation procedure. Depending on verification depth, rollback or disable the new checkout branch; never continue Canary merely because 5xx is lower.
 
-Phân đoạn theo platform, region, payment method, địa chỉ/định dạng địa phương, user cohort và release version. Đối soát payment provider với order database để xác định hai khoản trùng, bảo đảm không có thêm giao dịch bị ảnh hưởng và xử lý hoàn tiền/điều chỉnh theo quy trình nghiệp vụ.
+Segment by platform, region, payment method, address/locale format, user cohort, and release version. Reconcile the payment provider against the order database to identify the two duplicate charges, ensure no additional transactions are impacted, and issue refunds/adjustments per business process.
 
-## 17. Checklist chọn business indicators
+## 17. Business Indicator Selection Checklist
 
-### Mục tiêu và định nghĩa
+### Goals and Definitions
 
-- [ ] Nêu rõ người dùng đang cố hoàn thành tác vụ gì.
-- [ ] Chọn một primary outcome gắn với mục tiêu release.
-- [ ] Có driver metric giúp định vị bước lỗi.
-- [ ] Có guardrail bảo vệ dữ liệu, tiền, quyền và trải nghiệm.
-- [ ] Định nghĩa tử số, mẫu số, đơn vị phân tích và attribution window.
+- [ ] Clearly state what task users are trying to complete.
+- [ ] Select one primary outcome tied to the release goal.
+- [ ] Include driver metrics to pinpoint failing steps.
+- [ ] Include guardrails protecting data, money, permissions, and experience.
+- [ ] Define numerator, denominator, unit of analysis, and attribution window.
 
-### Tính đại diện
+### Representativeness
 
-- [ ] Metric gắn với user journey thực tế.
-- [ ] Cohort/segment phản ánh region, platform, tenant và workflow có rủi ro.
-- [ ] Kiểm tra traffic mix và selection bias.
-- [ ] Không dùng request count thay cho số user/tenant/transaction độc lập.
-- [ ] Xem metric theo segment để tránh Simpson's paradox.
+- [ ] Metrics tie to the real user journey.
+- [ ] Cohorts/segments reflect high-risk regions, platforms, tenants, and workflows.
+- [ ] Check traffic mix and selection bias.
+- [ ] Do not substitute request count for independent users/tenants/transactions.
+- [ ] View metrics by segment to guard against Simpson's paradox.
 
-### Chất lượng dữ liệu
+### Data Quality
 
-- [ ] Event schema có version và semantics ổn định.
-- [ ] Có deduplication và correlation ID phù hợp.
-- [ ] Đo event completeness, ingestion lag và event đến muộn.
-- [ ] Không ghi PII/secret vào metric label hoặc log không cần thiết.
-- [ ] Đối chiếu event với nguồn nghiệp vụ chuẩn.
+- [ ] Event schemas have stable versions and semantics.
+- [ ] Proper deduplication and correlation IDs are present.
+- [ ] Measure event completeness, ingestion lag, and late-arriving events.
+- [ ] Do not log PII/secrets in metric labels or unnecessary logs.
+- [ ] Reconcile events against authoritative business records.
 
-### Quyết định release
+### Release Decisions
 
-- [ ] Baseline/control và observation window được xác định.
-- [ ] Sample size đủ cho outcome và guardrail.
-- [ ] Có ngưỡng Continue/Pause/Rollback trước khi mở rộng.
-- [ ] Hard guardrail có thể dừng ngay khi vi phạm.
-- [ ] Dashboard tách theo version/cohort/region.
-- [ ] Quyết định có owner, timestamp và bằng chứng.
+- [ ] Baseline/control and observation window are defined.
+- [ ] Sample size is sufficient for outcomes and guardrails.
+- [ ] Continue/Pause/Rollback thresholds exist prior to expansion.
+- [ ] Hard guardrails can halt immediately upon violation.
+- [ ] Dashboards break down by version/cohort/region.
+- [ ] Decisions include owner, timestamp, and evidence.
 
-## Ghi nhớ
+## Key Takeaways
 
-Chỉ báo nghiệp vụ phải phản ánh kết quả người dùng cần đạt, không chỉ phản ánh hệ thống đã trả lời request. Bắt đầu từ user journey, chọn một primary outcome, thêm driver để tìm vị trí lỗi và guardrail để bảo vệ những kết quả không được phép suy giảm.
+Business indicators must reflect the outcomes users need to accomplish, not simply whether the system answered requests. Start from the user journey, select one primary outcome, add drivers to locate faults, and add guardrails to protect non-negotiable results.
 
-Định nghĩa rõ tử số, mẫu số, đơn vị phân tích, cửa sổ quy kết và phân khúc. So sánh cùng thời điểm với baseline/control khi có thể, kiểm tra traffic mix, sample size và chất lượng event. Khi triển khai Recreate, Rolling Update, Blue-Green hoặc Canary, chỉ promotion khi cả tín hiệu kỹ thuật lẫn business outcome đạt release gate; Pod Ready hay latency thấp không thể thay thế bằng chứng người dùng hoàn tất công việc đúng.
+Define numerators, denominators, units of analysis, attribution windows, and segments clearly. Compare concurrently against baselines/controls where possible, verify traffic mix, sample size, and event quality. When deploying with Recreate, Rolling Update, Blue-Green, or Canary, promote only when both technical signals and business outcomes pass the release gate; Ready Pods or low latency cannot replace evidence that users are completing their tasks correctly.

@@ -1,57 +1,57 @@
-# Theo dõi kết nối đang dùng, kết nối nhàn rỗi và hàng chờ pool trong JDBC
+# Monitoring Active Connections, Idle Connections, and Pool Wait Queues in JDBC
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một ứng dụng **JDBC** có thể dùng `DataSource` để lấy `Connection`, thực thi SQL tham số hóa bằng `PreparedStatement`, đọc `ResultSet`, ghi dữ liệu CRUD và quản lý transaction. Trong môi trường vận hành, các kết nối thường được cấp bởi **connection pool** thay vì tạo kết nối vật lý mới cho từng yêu cầu. Pool giúp tái sử dụng kết nối, nhưng cũng là một **tài nguyên hữu hạn**: khi tất cả kết nối đều đang được mượn, các yêu cầu mới có thể phải xếp hàng, hết thời gian chờ hoặc thất bại.
+A **JDBC** application can use a `DataSource` to obtain a `Connection`, execute parameterized SQL with `PreparedStatement`, read a `ResultSet`, write CRUD data, and manage transactions. In production environments, connections are typically supplied by a **connection pool** rather than creating a new physical connection for every request. A pool enables connection reuse, but it is also a **finite resource**: when all connections are borrowed, new requests may have to queue, time out, or fail.
 
-Vì vậy, giám sát pool không thể dừng ở câu hỏi “database còn sống không?”. Một dịch vụ vẫn kết nối được tới DBMS nhưng phần lớn request đang đợi `getConnection()` quá lâu. Ngược lại, một pool có nhiều connection nhàn rỗi chưa chắc có vấn đề, nếu cấu hình chủ đích dự trữ kết nối cho lưu lượng đỉnh.
+Therefore, pool monitoring cannot stop at the question “is the database still alive?”. A service may still be able to reach the DBMS while most requests wait too long on `getConnection()`. Conversely, a pool with many idle connections does not necessarily indicate a problem if it is intentionally configured to keep connections in reserve for peak traffic.
 
-Bài thuộc chương **Giám sát vận hành** này tập trung vào bốn chỉ số:
+This lesson in the **Operational Monitoring** chapter focuses on four metrics:
 
-- **Active / borrowed / in-use:** kết nối đang được ứng dụng mượn.
-- **Idle / available:** kết nối đã có trong pool và đang sẵn sàng cho mượn.
-- **Total:** tổng số kết nối pool đang quản lý tại thời điểm quan sát.
-- **Pending / awaiting:** số yêu cầu đang đợi được cấp connection từ pool.
+- **Active / borrowed / in-use:** connections currently borrowed by the application.
+- **Idle / available:** connections already present in the pool and ready to be borrowed.
+- **Total:** total number of connections managed by the pool at the time of observation.
+- **Pending / awaiting:** number of requests waiting to be granted a connection from the pool.
 
-Bạn sẽ học cách đọc chúng đúng với bối cảnh JDBC, xây biểu đồ và cảnh báo có ý nghĩa, phân biệt pool cạn do truy vấn chậm với rò rỉ kết nối, dự toán sức chứa theo số instance, và kiểm tra bằng tải thực tế thay vì chỉ nhìn một ảnh chụp.
+You will learn how to read them accurately in a JDBC context, build meaningful charts and alerts, distinguish pool exhaustion caused by slow queries from connection leaks, estimate capacity across instances, and validate under realistic load rather than relying on a single snapshot.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Diễn giải `active`, `idle`, `total`, `pending` và giới hạn tối đa của pool mà không nhầm với số SQL query đang chạy.
-2. Đo **thời gian chờ cấp connection** và **thời gian giữ connection** bên cạnh số lượng kết nối.
-3. Thu thập chỉ số qua API riêng của pool, JMX hoặc thư viện metrics, đồng thời hiểu rằng interface JDBC `DataSource` không tự cung cấp các số đo này.
-4. Phân loại các biểu hiện bão hòa, truy vấn chậm, transaction dài, lỗi mở kết nối mới và connection leak.
-5. Thiết kế dashboard, ngưỡng cảnh báo và runbook ứng phó với lượng kết nối có hạn.
-6. Ước lượng ngân sách kết nối toàn cụm và kiểm chứng cấu hình bằng kịch bản tăng tải, burst và lỗi mạng.
+1. Interpret `active`, `idle`, `total`, `pending`, and the pool's maximum limit without confusing them with the number of running SQL queries.
+2. Measure **connection acquisition wait time** and **connection hold time** alongside connection counts.
+3. Collect metrics through pool-specific APIs, JMX, or metrics libraries, while understanding that the JDBC `DataSource` interface does not provide these measurements itself.
+4. Classify symptoms of saturation, slow queries, long transactions, failures when opening new connections, and connection leaks.
+5. Design dashboards, alert thresholds, and runbooks for operating with a bounded number of connections.
+6. Estimate fleet-wide connection budgets and verify configuration using ramp-up, burst, and network-failure test scenarios.
 
-## 1. Một connection pool hoạt động như thế nào?
+## 1. How Does a Connection Pool Work?
 
-Trong JDBC chuẩn, `javax.sql.DataSource` mô tả cách ứng dụng **xin kết nối**; bản thân interface này không bắt buộc cung cấp cơ chế pool hoặc metrics. Pool là tầng triển khai bổ sung, có thể do application server, framework hay thư viện như **HikariCP** đảm nhiệm.
+In standard JDBC, `javax.sql.DataSource` describes how an application **requests a connection**; the interface itself does not mandate pooling or metrics mechanisms. A pool is an additional implementation layer, which may be provided by an application server, a framework, or a library such as **HikariCP**.
 
-Một vòng đời mượn/trả thường như sau:
+A typical borrow/return lifecycle looks like this:
 
 ```mermaid
 flowchart TD
-    A["Request / job JDBC"] --> B["dataSource.getConnection()"]
-    B --> C{"Pool có connection sẵn?"}
-    C -->|Có| D["Cho mượn logical Connection"]
-    C -->|"Không; còn khả năng tạo"| E["Tạo/xác thực physical Connection"]
-    C -->|"Không; đã chạm giới hạn"| F["Chờ trong pool"]
+    A["JDBC request / job"] --> B["dataSource.getConnection()"]
+    B --> C{"Does the pool have an available connection?"}
+    C -->|Yes| D["Borrow logical Connection"]
+    C -->|"No; capacity to create remains"| E["Create/validate physical Connection"]
+    C -->|"No; limit reached"| F["Wait in pool"]
     E --> D
-    F -->|"Có connection được trả"| D
-    F -->|"Hết acquisition timeout"| G["Báo lỗi lấy Connection"]
+    F -->|"A connection is returned"| D
+    F -->|"Acquisition timeout expired"| G["Throw Connection acquisition error"]
     D --> H["PreparedStatement / ResultSet / transaction"]
     H --> I["Connection.close()"]
-    I --> J["Pool reset/kiểm tra và đưa về idle hoặc loại bỏ"]
+    I --> J["Pool resets/validates and returns to idle or discards"]
 ```
 
-Khi dùng pool, `Connection.close()` được gọi trên đối tượng logic thông thường **trả connection cho pool**, không nhất thiết đóng socket vật lý. Việc pool có giữ lại kết nối, kiểm tra tình trạng, reset session hay loại bỏ kết nối hỏng phụ thuộc triển khai.
+When using a pool, calling `Connection.close()` on the logical object normally **returns the connection to the pool**, rather than necessarily closing the physical socket. Whether the pool retains the connection, validates its health, resets the session, or discards a broken connection depends on the implementation.
 
-Một connection vật lý có thể lần lượt phục vụ nhiều request; trong mỗi lần mượn, ứng dụng có thể chạy nhiều statement hoặc một transaction gồm nhiều DML.
+A single physical connection can sequentially serve many requests; during each borrow, the application may execute multiple statements or a transaction containing multiple DML operations.
 
-### 1.1. Khác biệt giữa một lần mượn và một truy vấn
+### 1.1. Difference Between One Borrow and One Query
 
-Ví dụ service thực hiện:
+For example, a service executes:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
@@ -61,175 +61,175 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Ba lời gọi là các phương thức ứng dụng giả định; ví dụ chỉ minh họa quyền sở hữu connection. Một lần `getConnection()` có thể bao trùm **ba câu SQL**. Trong khi service đang xử lý kết quả hoặc làm công việc CPU giữa các statement, connection vẫn là **active** dù DBMS không thực thi query tại đúng thời điểm đó.
+The three calls are hypothetical application methods; the example only illustrates connection ownership. One `getConnection()` call may span **three SQL statements**. While the service is processing results or performing CPU work between statements, the connection remains **active** even though the DBMS is not executing a query at that exact moment.
 
-Do đó:
+Therefore:
 
 > **Active connections ≠ concurrent SQL queries ≠ active database sessions.**
 
-Số liệu active thuộc **pool phía ứng dụng**. DBMS có thể báo session đang idle-in-transaction, đang chờ lock hoặc đang chạy câu SQL; đó là các góc nhìn khác.
+Active counts belong to the **application-side pool**. The DBMS may report sessions as idle-in-transaction, waiting on locks, or executing a SQL statement; those are different perspectives.
 
-## 2. Định nghĩa bốn chỉ số cốt lõi
+## 2. Definitions of the Four Core Metrics
 
-| Chỉ số | Ý nghĩa trong một pool | Cách hiểu đúng |
+| Metric | Meaning in a pool | Correct interpretation |
 | --- | --- | --- |
-| `active` | Kết nối đã cấp cho caller nhưng chưa được trả | Bao gồm cả thời gian Java xử lý khi connection vẫn mở, không chỉ lúc SQL thực thi |
-| `idle` | Kết nối vật lý đang được pool giữ và sẵn sàng cho mượn | Không đồng nghĩa database không có việc; chỉ nói về pool đó |
-| `total` | Tổng số kết nối pool đang quản lý | Thường xấp xỉ `active + idle` tại cùng thời điểm quan sát |
-| `pending` | Những yêu cầu đang đợi pool cấp connection | Thường phản ánh queue/waiter ở pool, không phải mọi request đang chờ trong ứng dụng |
-| `max` | Giới hạn trên được cấu hình của pool | Trần cấu hình, không phải năng lực DBMS thật |
-| `minIdle` hoặc mức tối thiểu tương ứng | Số kết nối idle mà pool cố duy trì nếu hỗ trợ | Không phải số connection phải luôn tồn tại tại mọi khoảnh khắc |
+| `active` | Connections leased to callers and not yet returned | Includes Java processing time while the connection remains open, not just SQL execution time |
+| `idle` | Physical connections held by the pool and ready to be borrowed | Does not mean the database has no work; applies only to that pool |
+| `total` | Total number of connections currently managed by the pool | Usually approximately `active + idle` at the same observation time |
+| `pending` | Requests waiting for the pool to grant a connection | Typically reflects the pool's queue/waiters, not every waiting request in the application |
+| `max` | Configured upper limit of the pool | A configuration ceiling, not the true capacity of the DBMS |
+| `minIdle` or equivalent minimum | Number of idle connections the pool tries to maintain if supported | Not a guarantee that this exact number exists at every instant |
 
-**Lưu ý quan trọng:** tên metrics, thời điểm cập nhật và ngữ nghĩa chính xác khác nhau theo pool. Một số pool báo `waiting threads` thay vì `pending requests`; với virtual threads Java 21, tên “threads” cũng chỉ có nghĩa **caller đang chờ**, không cho biết số platform thread đang bị chiếm.
+**Important note:** metric names, update timing, and exact semantics vary by pool. Some pools report `waiting threads` instead of `pending requests`; with Java 21 virtual threads, the name “threads” still just means **waiting callers**, not how many platform threads are blocked.
 
-### 2.1. Quan hệ giữa active, idle và total
+### 2.1. Relationship Between Active, Idle, and Total
 
-Ở một thời điểm lý tưởng, trong **cùng một pool**:
+At an ideal instant, within the **same pool**:
 
 \[
 C_{\mathrm{total}} \approx C_{\mathrm{active}} + C_{\mathrm{idle}}
 \]
 
-và:
+and:
 
 \[
 0 \le C_{\mathrm{active}}, C_{\mathrm{idle}};\qquad
 C_{\mathrm{total}} \le C_{\mathrm{max}}
 \]
 
-Dấu **xấp xỉ** là có chủ đích: pool có thể đang tạo, kiểm tra, thu hồi connection hoặc cập nhật các bộ đếm không đồng thời. Nếu code gọi bốn getter tuần tự, từng giá trị cũng có thể được lấy ở **những thời điểm hơi khác nhau**. Không viết cảnh báo “pool lỗi” chỉ vì một lần sample có chênh lệch 1 kết nối.
+The **approximately** sign is intentional: the pool may be creating, validating, or retiring connections, or updating counters non-atomically. If code calls four getters sequentially, each value may also be read at **slightly different instants**. Do not write an alert claiming “pool bug” just because a single sample differs by 1 connection.
 
-Các chỉ số này thuộc **một instance của một pool**. Nếu có 6 replica, mỗi replica cấu hình tối đa 12 connection, không được đọc biểu đồ của một instance rồi kết luận toàn cụm chỉ dùng tối đa 12.
+These metrics belong to **one instance of one pool**. If there are 6 replicas, each configured with a maximum of 12 connections, you must not look at one instance's chart and conclude the entire fleet uses at most 12.
 
-### 2.2. Pending không phải độ dài của mọi hàng đợi
+### 2.2. Pending Is Not the Length of Every Queue
 
-Giả sử application có semaphore giới hạn 30 công việc trước khi được gọi `getConnection()`. Trong lúc đó, HTTP ingress có thêm 500 yêu cầu chờ semaphore. Pool có thể chỉ báo `pending=5`, vì **495 yêu cầu khác chưa vào hàng chờ của pool**.
+Suppose an application has a semaphore limiting 30 tasks before they are allowed to call `getConnection()`. Meanwhile, HTTP ingress has another 500 requests waiting on the semaphore. The pool might report only `pending=5`, because **the other 495 requests have not entered the pool's wait queue yet**.
 
-Tương tự, một queue công việc bất đồng bộ hoặc message consumer có thể chứa hàng nghìn job nhưng không có tác vụ nào đang gọi `getConnection()`. Cần giám sát **hàng chờ ở từng tầng**, không dùng một gauge `pending` để thay thế mọi chỉ số backlog.
+Similarly, an asynchronous job queue or message consumer may hold thousands of jobs while no task is currently calling `getConnection()`. You must monitor **queues at each layer**, rather than using a single `pending` gauge to represent all backlog.
 
-## 3. Cách đọc các trạng thái pool thường gặp
+## 3. How to Read Common Pool States
 
-Giả sử một pool có `maximumPoolSize = 12`. Những số liệu sau **chỉ là ví dụ minh họa**:
+Suppose a pool has `maximumPoolSize = 12`. The following numbers are **illustrative examples only**:
 
-| Active | Idle | Total | Pending | Diễn giải ban đầu |
+| Active | Idle | Total | Pending | Initial interpretation |
 | ---: | ---: | ---: | ---: | --- |
-| 2 | 10 | 12 | 0 | Nhiều connection sẵn sàng; chưa có dấu hiệu pool chờ |
-| 10 | 2 | 12 | 0 | Pool đang bận nhưng vẫn có headroom nhỏ |
-| 12 | 0 | 12 | 35 | Pool bão hòa, nhiều caller đang chờ cấp connection |
-| 12 | 0 | 12 | 0 | Pool đầy nhưng chưa quan sát thấy hàng chờ; có thể là tải đỉnh bình thường |
-| 5 | 0 | 5 | 12 | Có thể pool đang cố tạo thêm connection, tạo bị chậm/lỗi hoặc bị giới hạn khác |
-| 0 | 0 | 0 | 20 | Cần kiểm tra pool chưa khởi tạo, database không kết nối được hoặc pool đã ngừng |
-| 1 | 11 | 12 | 0 | Có thể dư capacity, nhưng cũng có thể đang giữ kết nối để đáp ứng burst |
+| 2 | 10 | 12 | 0 | Many connections available; no signs of pool waiting |
+| 10 | 2 | 12 | 0 | Pool is busy but still has small headroom |
+| 12 | 0 | 12 | 35 | Pool is saturated; many callers are waiting for connections |
+| 12 | 0 | 12 | 0 | Pool is full but no wait queue observed yet; could be normal peak load |
+| 5 | 0 | 5 | 12 | Pool may be trying to create more connections, creation is slow/failing, or another limit applies |
+| 0 | 0 | 0 | 20 | Check whether the pool is uninitialized, the database is unreachable, or the pool has shut down |
+| 1 | 11 | 12 | 0 | Possible excess capacity, or intentionally keeping connections ready for bursts |
 
-**Không chẩn đoán chỉ bằng một dòng.** Phải quan sát xu hướng theo thời gian, acquire latency, connection timeouts, SQL latency, transaction duration, tình trạng DBMS và mức tải request.
+**Never diagnose from a single row.** You must observe trends over time, acquire latency, connection timeouts, SQL latency, transaction duration, DBMS health, and request load.
 
-### 3.1. Tình huống active = max, idle = 0, pending tăng
+### 3.1. Situation: active = max, idle = 0, pending increasing
 
-Đây là tín hiệu mạnh rằng **nhu cầu mượn connection vượt nguồn cung tức thời**. Nhưng nguyên nhân có thể khác nhau:
+This is a strong signal that **connection borrow demand exceeds immediate supply**. However, root causes can differ:
 
-- SQL chậm hoặc bị lock nên mỗi request giữ connection lâu.
-- Transaction kéo dài qua thao tác không cần DB, chẳng hạn gọi HTTP bên ngoài.
-- `ResultSet` streaming/LOB bị consumer đọc chậm.
-- Không đóng `Connection` ở đường lỗi (*leak*).
-- Có quá nhiều job/batch cùng chạy hoặc retry tạo tải đột biến.
-- Pool đặt quá nhỏ so với nhu cầu trong khi DBMS còn đủ năng lực.
+- Slow SQL or lock waits cause each request to hold its connection for a long time.
+- Transactions span non-DB work, such as external HTTP calls.
+- Streaming `ResultSet` or LOBs are read slowly by the consumer.
+- `Connection` is not closed on error paths (*leak*).
+- Too many concurrent jobs/batches or retries create a traffic spike.
+- The pool is sized too small for demand while the DBMS still has sufficient capacity.
 
-Đừng lập tức tăng `maxPoolSize`. Nếu 12 connection đang kẹt do lock, tăng lên 24 có thể khiến database thêm contention. Cần biết **vì sao connection đang bị giữ**.
+Do not immediately increase `maxPoolSize`. If 12 connections are stuck on locks, raising it to 24 can worsen database contention. You need to know **why connections are being held**.
 
-### 3.2. Tình huống idle nhiều, pending bằng 0
+### 3.2. Situation: high idle, pending equals 0
 
-Thông thường pool còn khả năng đáp ứng yêu cầu mới. Nhưng không tự kết luận cần giảm pool: một số hệ thống chủ động giữ warm connections để đạt latency thấp khi burst tới.
+Normally the pool still has capacity for new requests. However, do not automatically conclude the pool should be shrunk: some systems intentionally keep warm connections for low latency when bursts arrive.
 
-Nếu số idle cao **liên tục** qua nhiều giờ trong mọi replica, DBMS gần giới hạn session và không có burst đáng kể, có thể xem xét giảm minimum idle hoặc pool max sau benchmark. Cần biết pool có cơ chế co giãn và lifetime riêng, vì `max` cao không nhất thiết đồng nghĩa luôn có từng ấy connection vật lý đang mở.
+If idle remains **consistently** high across all replicas for many hours, the DBMS is near its session limit, and there are no significant bursts, you may consider lowering minimum idle or pool max after benchmarking. Understand the pool's own scaling and lifetime mechanics, because a high `max` does not necessarily mean that many physical connections are always open.
 
-### 3.3. Pending tăng nhưng active chưa đạt max
+### 3.3. Pending increases while active has not reached max
 
-Không nên bỏ qua tình huống này. Một số khả năng:
+This situation should not be ignored. Several possibilities exist:
 
-- Pool đang **tạo/xác thực connection vật lý** và chưa cấp được.
-- DBMS từ chối kết nối mới, DNS/TLS/login chậm hoặc network lỗi.
-- Pool đang đóng/đổi một nhóm connection hết hạn.
-- Metrics được sample tại nhiều thời điểm không khớp.
-- Cấu hình/triển khai pool có giới hạn phụ hoặc chính sách cấp connection riêng.
+- The pool is **creating/validating physical connections** and has not handed them out yet.
+- The DBMS is rejecting new connections, or DNS/TLS/login is slow or experiencing network errors.
+- The pool is closing/replacing a batch of expired connections.
+- Metrics were sampled at mismatched timestamps.
+- The pool configuration/implementation has secondary limits or custom allocation policies.
 
-Hãy xem **tốc độ connection creation**, lỗi login/handshake và nhật ký pool được lọc an toàn, không chỉ chỉnh lại giới hạn.
+Check **connection creation rate**, login/handshake errors, and safely filtered pool logs, rather than just tweaking limits.
 
-## 4. Đừng chỉ theo dõi gauge: cần đo thời gian và lỗi
+## 4. Don't Monitor Only Gauges: Measure Timing and Errors
 
-Bốn bộ đếm là ảnh chụp của tài nguyên. Để hiểu tác động tới người dùng, cần thêm các phân phối độ trễ và counter lỗi.
+The four counters are snapshots of resource counts. To understand user impact, you also need latency distributions and error counters.
 
-| Nhóm metrics | Đơn vị thường gặp | Câu hỏi được trả lời |
+| Metric group | Typical units | Questions answered |
 | --- | --- | --- |
-| Active/idle/total/pending | Connection hoặc yêu cầu | Tải và sức chứa pool hiện tại |
-| **Connection acquire duration** | ms hoặc giây, p50/p95/p99 | Caller chờ bao lâu từ khi xin tới khi nhận connection? |
-| **Connection usage/hold duration** | ms hoặc giây, p50/p95/p99 | Caller giữ connection trong bao lâu trước khi trả? |
-| Connection creation duration | ms hoặc giây | Mở session vật lý mới có chậm không? |
-| Connection acquisition timeouts | Lần/giây, tổng số | Bao nhiêu caller không lấy được connection trong hạn? |
-| Connection validation failures | Lần/giây | Connection được kiểm tra có bị hỏng/loại không? |
-| Query execute latency | ms hoặc giây | SQL thực thi chậm hay không? |
-| Transaction duration | ms hoặc giây | Giao dịch có bị giữ quá lâu? |
-| DB session/CPU/I/O/locks | Theo DBMS | Nút cổ chai nằm ở database hay phía ứng dụng? |
-| Request rate/error rate/latency | RPS, %, ms | Người dùng có đang chịu ảnh hưởng hay không? |
+| Active/idle/total/pending | Connections or requests | Current pool load and capacity |
+| **Connection acquire duration** | ms or seconds, p50/p95/p99 | How long do callers wait from requesting to receiving a connection? |
+| **Connection usage/hold duration** | ms or seconds, p50/p95/p99 | How long do callers hold a connection before returning it? |
+| Connection creation duration | ms or seconds | Is opening a new physical session slow? |
+| Connection acquisition timeouts | Count/s, total | How many callers failed to acquire a connection within the limit? |
+| Connection validation failures | Count/s | Are validated connections found broken/evicted? |
+| Query execute latency | ms or seconds | Is SQL execution slow? |
+| Transaction duration | ms or seconds | Are transactions held open too long? |
+| DB sessions/CPU/I/O/locks | DBMS-specific | Is the bottleneck in the database or the application? |
+| Request rate/error rate/latency | RPS, %, ms | Are users actually experiencing impact? |
 
-### 4.1. Acquire duration khác connection creation duration
+### 4.1. Acquire Duration Differs from Connection Creation Duration
 
-`DataSource.getConnection()` có thể phải **chờ một connection sẵn có được trả**, hoặc pool có thể quyết định **mở kết nối vật lý mới**. Cả hai tình huống đều làm caller chờ. Do vậy:
+`DataSource.getConnection()` may have to **wait for an existing connection to be returned**, or the pool may decide to **open a new physical connection**. Both cause the caller to wait. Therefore:
 
 \[
 T_{\mathrm{acquire}}
 =
-\text{thời điểm được cấp Connection}
+\text{time Connection is granted}
 -
-\text{thời điểm gọi getConnection()}
+\text{time getConnection() is called}
 \]
 
-Khoảng này không phải luôn là thời gian thực hiện authentication. Nếu acquire p95 tăng, nhưng DBMS báo connection login vẫn nhanh, nguyên nhân có thể là pool thiếu connection vì thời gian giữ quá dài.
+This interval is not always authentication time. If acquire p95 rises while the DBMS reports fast connection logins, the cause may be pool exhaustion due to long hold times.
 
-### 4.2. Connection hold duration khác query duration
+### 4.2. Connection Hold Duration Differs from Query Duration
 
 \[
 T_{\mathrm{hold}}
 =
-\text{thời điểm trả Connection}
+\text{time Connection is returned}
 -
-\text{thời điểm mượn thành công}
+\text{time borrow succeeded}
 \]
 
-Ví dụ:
+Example:
 
 ```text
-GET Connection:                  chờ 450 ms
-SQL SELECT:                      thực thi 25 ms
-Ánh xạ dữ liệu:                  10 ms
-Gọi API bên ngoài (giữ conn):    1.200 ms
-Connection.close():             trả về pool
+GET Connection:                  waited 450 ms
+SQL SELECT:                      executed 25 ms
+Data mapping:                    10 ms
+External API call (holding conn): 1,200 ms
+Connection.close():              returned to pool
 
 Acquire latency = 450 ms
-Connection hold  ≈ 1.235 ms, cộng chi phí close nếu đo tới sau close
+Connection hold  ≈ 1,235 ms, plus close overhead if measured after close
 SQL duration     = 25 ms
 ```
 
-Nếu chỉ có đồ thị thời gian SQL, bạn có thể hiểu sai rằng database còn nhanh nên không có lý do pool bị cạn. Thực tế connection đang bị giữ bởi **1,2 giây I/O bên ngoài**.
+If you only have a SQL duration chart, you might misread that the database is fast so there is no reason for the pool to be exhausted. In reality, the connection is being held by **1.2 seconds of external I/O**.
 
-**Độ trễ request** còn có các phần khác, như chờ admission, xử lý CPU và serialize HTTP. Không cộng những số p95 riêng lẻ rồi coi đó là p95 toàn request: percentile của các phân phối không cộng tuyến tính như vậy.
+**Request latency** also includes other parts, such as admission wait, CPU processing, and HTTP serialization. Do not add individual p95 values together and treat the sum as the end-to-end request p95: percentiles of distributions do not add linearly like that.
 
-## 5. Thu thập metrics: DataSource chuẩn và pool cụ thể
+## 5. Collecting Metrics: Standard DataSource vs. Specific Pools
 
-`javax.sql.DataSource` chỉ định giao diện cấp connection. **Nó không có phương thức chuẩn** như `getActiveConnections()` hoặc `getPendingQueueLength()`. Do đó cách thu thập phụ thuộc vào connection pool mà ứng dụng thực sự sử dụng.
+`javax.sql.DataSource` specifies the connection-acquisition interface. **It has no standard methods** such as `getActiveConnections()` or `getPendingQueueLength()`. Consequently, collection depends on the connection pool implementation your application actually uses.
 
-Các nguồn phổ biến:
+Common sources:
 
-1. **Metrics API riêng của pool:** một số pool có bean/counter cho active, idle, total, pending, wait và usage.
-2. **JMX:** một số pool đăng ký MBean; hệ thống monitoring có thể xuất số đo của bean.
-3. **Micrometer/OpenTelemetry hoặc collector tích hợp:** kết nối với metrics pool và đẩy tới hệ thống giám sát.
-4. **Instrumentation tại tầng ứng dụng:** đo thời gian `getConnection()` và thời gian giữ connection bằng đồng hồ đơn điệu; không thay thế các gauge nội bộ của pool.
-5. **DBMS monitoring:** quan sát session, lock, CPU và SQL chậm để giải thích tại sao pool bị chiếm.
+1. **Pool-specific metrics API:** some pools expose beans/counters for active, idle, total, pending, wait, and usage.
+2. **JMX:** some pools register MBeans; the monitoring system can scrape/export the bean's measurements.
+3. **Micrometer/OpenTelemetry or built-in collector:** hooks into pool metrics and pushes/exposes them to the monitoring backend.
+4. **Application-layer instrumentation:** measures `getConnection()` wait and hold time using a monotonic clock; does not replace internal pool gauges.
+5. **DBMS monitoring:** observes sessions, locks, CPU, and slow SQL to explain why the pool is occupied.
 
-**Chỉ tạo một nơi chịu trách nhiệm đo và export metrics pool** để tránh đếm trùng khi cùng một pool được ghi nhận bởi JMX và thư viện metrics dưới nhiều tên.
+**Designate a single owner responsible for measuring and exporting pool metrics** to avoid double counting when the same pool is recorded by both JMX and a metrics library under different names.
 
-### 5.1. Ví dụ HikariCP: đọc active/idle/total/pending
+### 5.1. HikariCP Example: Reading active/idle/total/pending
 
-**HikariCP** là thư viện connection pool bên ngoài JDBC chuẩn. Với ứng dụng **đã cấu hình một `HikariDataSource`** và có thư viện HikariCP trong dependencies, có thể đọc `HikariPoolMXBean`:
+**HikariCP** is a connection pool library outside standard JDBC. In an application that **already configures a `HikariDataSource`** and has HikariCP on its dependencies, you can read `HikariPoolMXBean`:
 
 ```java
 import com.zaxxer.hikari.HikariDataSource;
@@ -251,7 +251,7 @@ public final class HikariPoolSnapshotReader {
         HikariPoolMXBean pool = dataSource.getHikariPoolMXBean();
         if (pool == null) {
             throw new IllegalStateException(
-                "Pool chưa khởi tạo hoặc không có MXBean"
+                "Pool is not initialized or MXBean is unavailable"
             );
         }
 
@@ -265,20 +265,20 @@ public final class HikariPoolSnapshotReader {
 }
 ```
 
-Ví dụ này chỉ **đọc metrics**, không dùng mật khẩu hoặc chỉnh cấu hình pool. `getThreadsAwaitingConnection()` là cách HikariCP biểu diễn **số caller đang chờ**, không phải yêu cầu tạo thêm platform threads.
+This example only **reads metrics**; it does not use passwords or mutate pool configuration. `getThreadsAwaitingConnection()` is HikariCP's representation of **waiting callers**, not a request to spawn additional platform threads.
 
-Lưu ý:
+Notes:
 
-- Các giá trị là **snapshot tức thời**, không bảo đảm chụp nguyên tử cả bốn số; pool có thể biến đổi giữa các getter.
-- Phương thức `getHikariPoolMXBean()` có thể chưa sẵn sàng trước khi pool được khởi tạo.
-- Đoạn mã **chỉ dành cho HikariCP**. `DataSource` của application server hoặc pool khác không bắt buộc có class/bean này.
-- Nếu dùng JMX exporter, cơ chế đăng ký MBean hoặc metric reporter có thể cần cấu hình riêng. Không tự giả định mọi HikariCP instance đã được public lên monitoring endpoint.
-- Không gọi các API điều khiển pool khi mục tiêu chỉ là thu thập metrics.
-- Đừng dùng các getter này để ra quyết định transaction-critical vì giá trị có thể thay đổi ngay sau khi đọc.
+- Values are an **instantaneous snapshot**, not guaranteed to capture all four numbers atomically; the pool can change between getter calls.
+- `getHikariPoolMXBean()` may not be available before the pool is initialized.
+- This snippet is **HikariCP-specific**. Application server `DataSource`s or other pools do not necessarily expose this class/bean.
+- If using a JMX exporter, MBean registration or metric reporters may require separate configuration. Do not assume every HikariCP instance is automatically exposed on a monitoring endpoint.
+- Do not invoke pool control APIs when the goal is strictly metric collection.
+- Do not use these getters to make transaction-critical decisions, as values may change immediately after reading.
 
-### 5.2. Ví dụ JDBC thuần: đo borrow wait và hold time
+### 5.2. Plain JDBC Example: Measuring Borrow Wait and Hold Time
 
-Ngay cả khi dùng một pool không cung cấp API metrics thuận tiện, ứng dụng có thể đo **đường mượn connection** ở tầng repository. Ví dụ sau nhận một `DataSource` và recorder qua interface riêng do ứng dụng triển khai:
+Even when using a pool without a convenient metrics API, an application can measure the **connection borrow path** at the repository layer. The following example accepts a `DataSource` and a recorder through an application-defined interface:
 
 ```java
 import java.sql.Connection;
@@ -328,53 +328,53 @@ public final class MeasuredOrderRepository {
                 }
             }
         } finally {
-            // finally chạy sau try-with-resources, bao gồm Connection.close().
+            // finally runs after try-with-resources, including Connection.close().
             timings.holdNanos(System.nanoTime() - borrowedAt);
         }
     }
 }
 ```
 
-Đây là ví dụ **Java 9+** vì cú pháp `try (connection)`. `Timings` phải được ứng dụng nối với hệ thống metric recorder phù hợp, thường là histogram cho các duration và counter cho lỗi. **Không log trực tiếp từng lần mượn** ở tải cao, vì log khối lượng lớn có thể tạo nút cổ chai mới và gây lộ dữ liệu.
+This example requires **Java 9+** for the `try (connection)` syntax. `Timings` must be wired by the application to an appropriate metric recorder, typically a histogram for durations and a counter for errors. **Do not log every borrow directly** under high load, as high-volume logging can create a new bottleneck and leak data.
 
-Những giới hạn của mẫu đo:
+Limitations of this measurement pattern:
 
-- `acquisitionNanos` bao gồm cả chờ pool và thời gian tạo/kiểm tra connection nếu pool thực hiện chúng trong `getConnection()`.
-- `holdNanos` đo tới **sau `close()`**, bao gồm thời gian cleanup; nó không xác định chính xác statement nào gây chậm.
-- Đường gọi khác trong ứng dụng có thể mượn connection mà không đi qua repository này. Muốn nhìn toàn bộ, cần instrumentation đủ bao phủ.
-- Khi `getConnection()` ném lỗi, không có hold duration vì không có connection được mượn thành công.
-- Không dùng số yêu cầu `acquisitionFailed()` để thay thế counter timeout riêng của pool: lỗi có thể do authentication, network hoặc cấu hình.
+- `acquisitionNanos` includes both pool wait and connection creation/validation time if the pool performs them inside `getConnection()`.
+- `holdNanos` measures until **after `close()`**, including cleanup overhead; it does not pinpoint which statement was slow.
+- Other code paths in the application may borrow connections without going through this repository. Full visibility requires adequate instrumentation coverage.
+- When `getConnection()` throws, there is no hold duration because no connection was successfully borrowed.
+- Do not treat `acquisitionFailed()` counts as a replacement for pool-specific timeout counters: failures can stem from authentication, network, or configuration.
 
-### 5.3. Không tạo metric labels chứa dữ liệu nhạy cảm
+### 5.3. Never Put Sensitive Data in Metric Labels
 
-Nhãn metric nên có **số lượng giá trị hữu hạn**: tên pool, vai trò read/write, service, môi trường hoặc instance. Tránh dùng:
+Metric labels should have a **bounded set of values**: pool name, read/write role, service, environment, or instance. Avoid using:
 
-- Customer ID, tenant ID có cardinality cực lớn, order ID hoặc request ID.
-- JDBC URL đầy đủ nếu có credential hoặc thông tin hạ tầng cần bảo vệ.
-- SQL statement chứa tham số thật, password, token hoặc email người dùng.
-- Stack trace/lỗi SQL tự do làm metric label.
+- Customer ID, very high-cardinality tenant ID, order ID, or request ID.
+- Full JDBC URLs if they contain credentials or sensitive infrastructure details.
+- SQL statements containing actual parameters, passwords, tokens, or user emails.
+- Free-form stack traces/SQL error messages as metric labels.
 
-Trace có thể giữ correlation ID phù hợp để điều tra một request cụ thể, nhưng metric labels phải có giới hạn cardinality. SQL logging và JDBC tracing cần lọc tham số nhạy cảm trước khi xuất telemetry.
+Traces may retain an appropriate correlation ID for investigating a specific request, but metric labels must remain bounded in cardinality. SQL logging and JDBC tracing must strip sensitive parameters before emitting telemetry.
 
-## 6. Dashboard tối thiểu để vận hành pool
+## 6. Minimum Dashboard for Operating a Pool
 
-Một dashboard hữu ích nên hiển thị **theo thời gian** và **theo từng pool/instance**, không chỉ một con số tổng tại thời điểm mở trang.
+A useful dashboard should display metrics **over time** and **per pool/instance**, not just a single aggregate number at the moment the page is opened.
 
-Gợi ý bố cục:
+Suggested layout:
 
-| Khu vực | Panel | Cách đọc |
+| Area | Panels | How to read |
 | --- | --- | --- |
-| **Capacity** | Active, idle, total, maximum | Pool có headroom hay thường chạm trần? |
-| **Waiting** | Pending, thời gian chờ cấp connection p95/p99 | Hàng chờ có kéo dài và ảnh hưởng request không? |
-| **Failures** | Acquire timeout/error rate, lỗi xác thực và DB network | Có caller không được cấp connection? |
-| **Usage** | Hold time p50/p95/p99, transaction duration | Connection bị giữ lâu do SQL hay code ngoài DB? |
-| **Workload** | Requests/s, in-flight jobs, batch/export count | Tăng tải có tương quan với pending không? |
-| **Database** | DB sessions, CPU/I/O, lock wait, long-running queries | Nút cổ chai phía DBMS có đang giới hạn pool? |
-| **Fleet** | Số replica và tổng max/total của các pool | Toàn cụm có vượt ngân sách connection không? |
+| **Capacity** | Active, idle, total, maximum | Does the pool have headroom or frequently hit the ceiling? |
+| **Waiting** | Pending, connection acquisition wait p95/p99 | Are queues building up and impacting requests? |
+| **Failures** | Acquire timeout/error rate, auth and DB network errors | Are callers failing to receive connections? |
+| **Usage** | Hold time p50/p95/p99, transaction duration | Are connections held long due to SQL or non-DB code? |
+| **Workload** | Requests/s, in-flight jobs, batch/export count | Does traffic growth correlate with pending? |
+| **Database** | DB sessions, CPU/I/O, lock wait, long-running queries | Is a DBMS bottleneck constraining the pool? |
+| **Fleet** | Replica count and sum of pool max/total | Is the whole fleet exceeding the connection budget? |
 
-### 6.1. Prometheus/Micrometer: ví dụ cách đọc tên metric
+### 6.1. Prometheus/Micrometer: Example Metric Naming
 
-Với cấu hình HikariCP và Micrometer phù hợp, tên metric có thể được xuất theo quy ước kiểu:
+With an appropriate HikariCP and Micrometer setup, metrics may be exported under conventions such as:
 
 ```text
 hikaricp_connections_active
@@ -384,178 +384,178 @@ hikaricp_connections
 hikaricp_connections_max
 ```
 
-**Đây là tên thường gặp, không phải API chuẩn của JDBC hoặc cam kết cho mọi exporter/phiên bản.** Kiểm tra tên thực tế, đơn vị và labels của endpoint đang chạy. Một số reporter dùng tên khác hoặc gộp/đổi label.
+**These are common names, not a standard JDBC API or guaranteed across every exporter/version.** Verify the actual metric names, units, and labels exposed by your running endpoint. Some reporters use different names or aggregate/rename labels.
 
-Ví dụ truy vấn PromQL **chỉ khi metrics thực sự mang các tên tương ứng**:
+Example PromQL queries **only when the exported metrics actually carry those matching names**:
 
 ```promql
-# Kiểm tra từng chuỗi theo pool/instance.
+# Inspect each series per pool/instance.
 hikaricp_connections_active
 
-# Số caller đang đợi, quan sát cùng active và max.
+# Number of waiting callers, observed alongside active and max.
 hikaricp_connections_pending
 
-# Khi cần tổng trên các instance nhưng vẫn phân biệt tên pool.
+# When needing a sum across instances while keeping pool names separate.
 sum by (pool) (hikaricp_connections_active)
 ```
 
-Dòng cuối chỉ có nghĩa nếu exporter thật sự có label `pool` và bạn muốn cộng các replica của cùng nhóm pool. Để phân tích một instance bị lệch, phải **giữ nhãn instance/pod**. Không lấy tổng active của nhiều instance chia cho `max` của **một instance** rồi gọi đó là utilization toàn cụm.
+The last line only makes sense if the exporter actually includes a `pool` label and you want to sum replicas belonging to the same pool group. To diagnose a skewed instance, you must **keep the instance/pod label**. Never divide the sum of active connections across multiple instances by the `max` of **one instance** and call it fleet-wide utilization.
 
-### 6.2. Chọn nhịp lấy mẫu và cửa sổ xem
+### 6.2. Choosing Sampling Cadence and Viewing Windows
 
-- Gauge active/idle/pending là **trạng thái tức thời**. Lấy mẫu quá thưa có thể bỏ sót burst ngắn.
-- Histogram acquire/hold time giúp nhìn tail latency mà gauge không thể hiện.
-- Cảnh báo cần cửa sổ thời gian đủ lâu để tránh nhiễu do một lần bùng tải bình thường.
-- Khi phân tích một incident, so sánh **cùng khoảng thời gian** của request rate, pending, pool usage và DBMS locks.
-- Nếu các chỉ số được ghi theo nhiều nguồn đồng hồ, cần cân nhắc sai lệch thời gian và chu kỳ scrape.
+- Active/idle/pending gauges are **point-in-time states**. Sampling too infrequently can miss short bursts.
+- Acquire/hold time histograms reveal tail latency that gauges cannot show.
+- Alerts need a long enough evaluation window to avoid noise from normal brief spikes.
+- When analyzing an incident, compare **the exact same time window** across request rate, pending, pool usage, and DBMS locks.
+- If metrics come from multiple clock sources, account for clock skew and scrape intervals.
 
-Một điểm dữ liệu `active=12` trong một giây không tự chứng minh pool bị quá tải. Một xu hướng `active=12, idle=0, pending>0` kéo dài cùng acquire p99 tăng và timeout mới là tín hiệu đáng hành động.
+A single data point of `active=12` for one second does not by itself prove the pool is overloaded. A sustained trend of `active=12, idle=0, pending>0` paired with rising acquire p99 and timeouts is an actionable signal.
 
-## 7. Thiết kế cảnh báo: phát hiện tác động, không chỉ đạt ngưỡng
+## 7. Alert Design: Detect Impact, Not Just Threshold Crossings
 
-Một cảnh báo tốt trả lời:
+A good alert answers:
 
-1. Ai đang chịu ảnh hưởng?
-2. Tình trạng có kéo dài đủ để cần can thiệp không?
-3. Nhóm vận hành nên kiểm tra metrics và thành phần nào trước?
-4. Có cách giảm tải an toàn không?
+1. Who is impacted?
+2. Has the condition persisted long enough to warrant intervention?
+3. Which metrics and components should operations inspect first?
+4. Is there a safe load-shedding or mitigation path?
 
-### 7.1. Ví dụ quy tắc cảnh báo mang tính hướng dẫn
+### 7.1. Illustrative Alert Rule Guidelines
 
-| Điều kiện minh họa | Ý nghĩa cần đánh giá | Mức phản ứng |
+| Illustrative condition | Meaning to evaluate | Response level |
 | --- | --- | --- |
-| Active/max trên 90% liên tục **và** pending tăng | Pool đang gần bão hòa và có người phải chờ | Cảnh báo sớm, điều tra tải/hold time |
-| Pending dương kéo dài **và** acquire p95 vượt SLO | Người dùng bắt đầu chịu độ trễ do pool | Cảnh báo có tác động |
-| Acquisition timeout rate lớn hơn baseline | Một phần yêu cầu không lấy được connection | Ưu tiên cao nếu ảnh hưởng request quan trọng |
-| Hold p99 tăng đột ngột | Một nhóm request/transaction giữ connection lâu | Tìm SQL chậm, lock hoặc I/O ngoài DB |
-| Total thấp dù active/pending cao | Pool không mở được connection mới | Xem DB session budget, TLS, auth, network |
-| Idle rất cao kéo dài trên tất cả replica | Có khả năng dư connection vật lý | Cơ hội tối ưu, thường không phải paging khẩn cấp |
+| Active/max above 90% continuously **and** pending increasing | Pool is nearing saturation and callers are waiting | Early warning; investigate load/hold time |
+| Sustained positive pending **and** acquire p95 exceeds SLO | Users are beginning to experience pool-induced latency | Impacting alert |
+| Acquisition timeout rate above baseline | Some requests fail to obtain connections | High priority if affecting critical requests |
+| Sudden spike in hold p99 | A subset of requests/transactions is holding connections long | Look for slow SQL, locks, or external I/O |
+| Low total despite high active/pending | Pool cannot open new connections | Check DB session budget, TLS, auth, network |
+| Sustained very high idle across all replicas | Potential excess physical connections | Optimization opportunity; usually not an urgent page |
 
-**90%, p95 và thời gian kéo dài chỉ là ví dụ định hướng**, không phải ngưỡng mặc định phù hợp mọi hệ thống. Chọn ngưỡng dựa trên SLO, burst bình thường, maximum pool, traffic giờ cao điểm và mức độ ưu tiên nghiệp vụ.
+**90%, p95, and duration windows are illustrative guidelines only**, not universal defaults suited to every system. Choose thresholds based on SLOs, normal bursts, pool maximums, peak-hour traffic, and business criticality.
 
-Một alert chỉ có `active/max > 0.9` có thể gây báo động giả khi 10 tác vụ ngắn cùng lúc mượn 10 connection nhưng không ai phải chờ. Ngược lại, pool `active=5/max=20` nhưng tất cả yêu cầu mới bị chặn do lỗi tạo connection hoặc lỗi môi trường vẫn cần xử lý.
+An alert solely on `active/max > 0.9` can produce false positives when 10 short tasks concurrently borrow 10 connections without anyone waiting. Conversely, a pool at `active=5/max=20` where every new request is blocked by connection-creation or environment errors still requires action.
 
-### 7.2. Cảnh báo lỗi đột biến phải xem cả mẫu số
+### 7.2. Spike Error Alerts Must Consider the Denominator
 
-Nếu một instance có 2 acquire timeout trong 5 phút với 10 request tổng, tỷ lệ ảnh hưởng khác rất nhiều so với 2 timeout trên một triệu request. Hãy kết hợp:
+If an instance sees 2 acquire timeouts in 5 minutes out of 10 total requests, the impact rate is vastly different from 2 timeouts out of one million requests. Combine:
 
-- Số lỗi tuyệt đối.
-- Tỷ lệ lỗi trên tổng lần xin connection.
-- Request/error rate của API quan trọng.
-- Số replica bị ảnh hưởng.
-- Độ trễ thu thập metrics.
+- Absolute error count.
+- Error rate over total connection requests.
+- Request/error rate of critical APIs.
+- Number of affected replicas.
+- Metric collection delay.
 
-Đặt cảnh báo theo đơn vị rõ ràng. Không so một metric bằng **milliseconds** với một threshold hiểu là **seconds**, hoặc dùng histogram bucket tùy ý mà chưa xác nhận cách exporter đặt đơn vị.
+Define alerts with explicit units. Do not compare a metric in **milliseconds** against a threshold meant for **seconds**, or query arbitrary histogram buckets without verifying how the exporter defines units.
 
-## 8. Runbook: phân tích khi pool bắt đầu chờ
+## 8. Runbook: Analyzing When a Pool Starts Queuing
 
-Khi dashboard báo pending tăng, áp dụng thứ tự điều tra từ **tác động người dùng** tới **nguồn gốc**.
+When the dashboard shows pending rising, follow an investigation order from **user impact** to **root cause**.
 
 ```mermaid
 flowchart TD
-    A["Acquire p95/timeout tăng"] --> B{"Active gần max?"}
-    B -->|Có| C["Kiểm tra hold duration"]
-    B -->|Không| D["Kiểm tra tạo/xác thực connection"]
-    C --> E{"SQL/DB locks chậm?"}
-    E -->|Có| F["Điều tra query plan, index, lock, transaction"]
-    E -->|Không| G["Tìm xử lý ngoài DB, streaming lâu hoặc leak"]
-    D --> H["Kiểm tra DB connection limit, network, auth, TLS"]
-    F --> I["Giới hạn tải + khắc phục gốc"]
+    A["Acquire p95/timeouts increasing"] --> B{"Active near max?"}
+    B -->|Yes| C["Check hold duration"]
+    B -->|No| D["Check connection creation/validation"]
+    C --> E{"Slow SQL / DB locks?"}
+    E -->|Yes| F["Investigate query plan, indexes, locks, transactions"]
+    E -->|No| G["Look for external work, long streaming, or leak"]
+    D --> H["Check DB connection limit, network, auth, TLS"]
+    F --> I["Shed/limit load + fix root cause"]
     G --> I
     H --> I
-    I --> J["Xác nhận pending, latency và timeout phục hồi"]
+    I --> J["Verify pending, latency, and timeouts recover"]
 ```
 
-### Bước 1 — Xác nhận ảnh hưởng và phạm vi
+### Step 1 — Confirm Impact and Scope
 
-- Request rate có tăng không?
-- Chỉ một pool, một instance hay mọi replica?
-- API đọc hay ghi bị ảnh hưởng? Batch job, export hay request HTTP nào tăng tải?
-- Acquisition timeouts có xuất hiện không? Các request có đang được retry dồn dập?
-- DBMS có báo lock wait, CPU cao, I/O bão hòa hoặc session limit không?
+- Did the request rate increase?
+- Is only one pool, one instance, or all replicas affected?
+- Are read or write APIs impacted? Which batch job, export, or HTTP endpoint increased load?
+- Are acquisition timeouts occurring? Are requests aggressively retrying?
+- Does the DBMS report lock waits, high CPU, I/O saturation, or session limits?
 
-Nếu một replica có active gần max và pending rất cao, trong khi các replica khác bình thường, hãy ưu tiên kiểm tra **lỗi cục bộ, connection leak hoặc phân phối tải lệch**. Nếu toàn cụm cùng tăng, hãy xem lưu lượng và năng lực DBMS.
+If one replica shows active near max and high pending while other replicas look normal, prioritize checking **local errors, a connection leak, or skewed load balancing**. If the whole fleet rises together, inspect traffic and DBMS capacity.
 
-### Bước 2 — Phân biệt pool nhỏ với connection giữ quá lâu
+### Step 2 — Distinguish Undersized Pool from Long-Held Connections
 
-Quan sát hold duration và SQL duration cạnh nhau:
+Compare hold duration and SQL duration side by side:
 
-| Quan sát | Khả năng ưu tiên |
+| Observation | Priority hypothesis |
 | --- | --- |
-| Hold p99 tăng cùng SQL p99 và lock wait | Query/transaction chậm hoặc bị khóa |
-| Hold p99 tăng, SQL p99 ổn định | Code giữ connection khi xử lý ngoài DB, đọc ResultSet chậm hoặc quên đóng |
-| Active duy trì max sau khi traffic về gần 0 | Leak, task treo, transaction/cursor chưa đóng |
-| Active giảm nhanh khi traffic giảm; pending ngắn | Burst bình thường hoặc pool max cần điều chỉnh trong ngân sách |
-| Total thấp, pending tăng và lỗi tạo connection | DBMS/network/auth/TLS hoặc cơ chế pool cấp connection |
+| Hold p99 rises together with SQL p99 and lock waits | Slow query/transaction or lock blocking |
+| Hold p99 rises while SQL p99 stays flat | Code holds connection during non-DB work, slow ResultSet reads, or missed close |
+| Active stays at max after traffic drops near 0 | Leak, hung task, or unclosed transaction/cursor |
+| Active drops quickly when traffic drops; brief pending | Normal burst or pool max needs tuning within budget |
+| Low total, rising pending, and connection creation errors | DBMS/network/auth/TLS or pool connection-provisioning issue |
 
-**Connection leak không đồng nghĩa kết nối có thời gian giữ dài.** Một export 20 phút có thể hợp lệ theo thiết kế nhưng làm pool cạn; ngược lại một code path quên `close()` có thể khiến borrowed connection không bao giờ được trả. Công cụ leak detection của pool thường dựa trên **ngưỡng thời gian mượn**, nên phải điều tra stack trace và nghiệp vụ để xác nhận.
+**A connection leak is not the same as a long connection hold time.** A 20-minute export may be valid by design yet exhaust the pool; conversely, a code path that forgets `close()` can leave a borrowed connection unreturned forever. Pool leak detection tools generally rely on a **borrow duration threshold**, so you must inspect stack traces and business logic to confirm.
 
-### Bước 3 — Tìm code path giữ Connection
+### Step 3 — Locate the Code Path Holding the Connection
 
-Các lỗi phổ biến:
+Common mistakes:
 
-- Trả `ResultSet` hoặc `InputStream` JDBC ra ngoài repository rồi để consumer đọc sau.
-- Gọi dịch vụ HTTP hoặc ghi tệp qua network **trong lúc đã mượn connection** mà không cần transaction.
-- Bắt exception rồi return sớm nhưng không có `try-with-resources`.
-- Quên đóng `ResultSet`, `PreparedStatement`, `Connection` ở một nhánh.
-- Chạy batch hoặc transaction quá lớn, giữ khóa/connection lâu.
-- Gọi `getConnection()` **lần hai** trong khi một công việc đã giữ connection và pool rất nhỏ; có thể tự tạo tình trạng chờ cạn pool.
-- Dùng pool cho health check quá nhiều lần trong thời điểm database chập chờn.
+- Returning a `ResultSet` or JDBC `InputStream` outside the repository and letting the consumer read it later.
+- Calling an HTTP service or writing a network file **while holding a borrowed connection** without needing a transaction.
+- Catching an exception and returning early without `try-with-resources`.
+- Forgetting to close `ResultSet`, `PreparedStatement`, or `Connection` on a branch.
+- Running overly large batches or transactions that hold locks/connections for too long.
+- Calling `getConnection()` **a second time** while a task already holds a connection on a very small pool; this can self-deadlock the pool.
+- Using the pool for overly frequent health checks while the database is degraded.
 
-Đừng sửa leak bằng cách tăng `maximumPoolSize` vô hạn. Điều đó có thể chỉ trì hoãn thời điểm cạn pool.
+Do not fix a leak by raising `maximumPoolSize` indefinitely. That may merely delay when the pool runs dry.
 
-### Bước 4 — Kiểm tra phía DBMS
+### Step 4 — Inspect the DBMS Side
 
-Pool metrics trả lời “connection đang được mượn ở JVM?”, còn DBMS cho biết session đang:
+Pool metrics answer “is the connection borrowed in the JVM?”, whereas the DBMS shows whether the session is:
 
-- Thực thi SQL hay chờ lock?
-- Idle nhưng transaction chưa kết thúc?
-- Bị giới hạn CPU, memory, I/O hay max sessions?
-- Đợi một transaction khác giữ khóa?
-- Bị từ chối vì số lượng kết nối, tài khoản hoặc TLS?
+- Executing SQL or waiting on a lock?
+- Idle with an open transaction?
+- Constrained by CPU, memory, I/O, or max sessions?
+- Waiting on another transaction holding a lock?
+- Rejected due to connection count, account, or TLS?
 
-Tên bảng/view hệ thống để xem session, blocking queries và locks khác nhau giữa PostgreSQL, MySQL, SQL Server, Oracle và các DBMS khác. **Không dùng một cú pháp giám sát của vendor làm chuẩn JDBC chung.** Cần kiểm tra quyền truy cập và tránh log SQL parameters nhạy cảm.
+System tables/views for inspecting sessions, blocking queries, and locks differ across PostgreSQL, MySQL, SQL Server, Oracle, and other DBMSs. **Do not treat one vendor's monitoring syntax as a universal JDBC standard.** Verify permissions and avoid logging sensitive SQL parameters.
 
-### Bước 5 — Giảm tác động trước khi tối ưu
+### Step 5 — Mitigate Impact Before Optimizing
 
-Tùy tình huống, có thể:
+Depending on the situation, you can:
 
-- Giảm tần suất job batch/export không khẩn cấp.
-- Giới hạn số request DB đồng thời bằng admission control.
-- Dừng retry storm và đặt backoff.
-- Xử lý transaction đang chặn nhiều công việc theo quy trình quản trị đã được phép.
-- Tối ưu câu SQL/index hoặc rút ngắn thời gian giữ connection.
-- Điều chỉnh pool max **nếu DBMS còn năng lực và ngân sách kết nối cho phép**.
-- Kiểm tra rollout, connection rotation và trạng thái instance khi có lỗi xác thực.
+- Throttle or pause non-urgent batch/export jobs.
+- Limit concurrent DB requests using admission control.
+- Stop retry storms and enforce backoff.
+- Handle a blocking transaction holding up many tasks under approved administrative procedures.
+- Optimize SQL/indexes or shorten connection hold time.
+- Adjust pool max **if DBMS capacity and connection budget allow**.
+- Check rollouts, connection rotation, and instance state when authentication errors occur.
 
-Không đề xuất tự động “kill mọi session chậm” hoặc “tăng pool” như một phản ứng chung: có thể làm mất tác vụ quan trọng hoặc gia tăng cạnh tranh khóa.
+Never blindly recommend “kill all slow sessions” or “increase pool size” as a blanket response: it can abort critical work or escalate lock contention.
 
-### Bước 6 — Xác nhận phục hồi
+### Step 6 — Verify Recovery
 
-Sau khắc phục, theo dõi:
+After remediation, monitor:
 
-- Pending giảm về baseline.
-- Acquire p95/p99 phục hồi.
-- Acquisition timeout rate giảm.
-- Active/idle phản ánh lại nhịp tải bình thường.
-- Hold duration giảm hoặc có lời giải thích nghiệp vụ.
-- DBMS CPU/locks/session trở về vùng an toàn.
-- Error rate và request latency ở tầng API trở về mục tiêu.
+- Pending returns to baseline.
+- Acquire p95/p99 recovers.
+- Acquisition timeout rate drops.
+- Active/idle reflects normal traffic patterns again.
+- Hold duration decreases or has a clear business explanation.
+- DBMS CPU/locks/sessions return to safe ranges.
+- API-layer error rate and request latency return to targets.
 
-Một cảnh báo tắt chỉ vì tăng acquisition timeout chưa chắc là phục hồi: nhiều người dùng có thể vẫn phải chờ lâu hơn.
+An alert clearing solely because someone increased the acquisition timeout is not necessarily recovery: users may simply be waiting longer.
 
-## 9. Dự toán giới hạn pool theo ngân sách của cả cụm
+## 9. Estimating Pool Limits Against the Fleet-Wide Budget
 
-Kích thước pool không chỉ phụ thuộc vào nhu cầu của một instance. DBMS có giới hạn kết nối toàn hệ thống, bao gồm các dịch vụ, tác vụ quản trị và quá trình triển khai.
+Pool size does not depend solely on one instance's demand. The DBMS has a system-wide connection limit shared across services, administrative tasks, and deployments.
 
-Giả sử:
+Suppose:
 
-- DBMS cho phép tối đa `120` connection.
-- Cần dự phòng `30` connection cho quản trị và failover.
-- Các workload khác có ngân sách `18` connection.
-- Dịch vụ JDBC chạy cao nhất `4` replica, mỗi replica có **một pool**.
+- The DBMS allows at most `120` connections.
+- `30` connections must be reserved for administration and failover.
+- Other workloads have a budget of `18` connections.
+- The JDBC service scales up to `4` replicas, each with **one pool**.
 
-Trần ngân sách bình quân mỗi replica:
+Average budget ceiling per replica:
 
 \[
 P_{\mathrm{max,instance}}
@@ -573,35 +573,35 @@ P_{\mathrm{max,instance}}
 = 18
 \]
 
-**18 là trần từ ví dụ ngân sách, không phải đề xuất mặc định “chọn pool 18”.** DBMS có thể đạt giới hạn CPU hoặc lock trước khi đạt giới hạn session. Một pool nhỏ hơn đôi khi cho throughput tương đương nhưng tail latency tốt hơn.
+**18 is a ceiling from the budget example, not a default recommendation to “pick pool 18”.** The DBMS may hit CPU or lock limits well before hitting session limits. A smaller pool sometimes achieves comparable throughput with better tail latency.
 
-Cần tính đúng số replica **khi scale tối đa**, pool đọc/ghi khác nhau, background workers, migration và instance cũ–mới cùng tồn tại khi rolling deploy. Nếu database dùng connection proxy/broker, vẫn phải kiểm tra giới hạn phía proxy và DBMS, không suy ra số session phía server từ số socket ứng dụng.
+Account accurately for replica count **at maximum scale**, separate read/write pools, background workers, migrations, and old-plus-new instances coexisting during rolling deployments. If the database sits behind a connection proxy/broker, still check both proxy and DBMS limits—do not infer server-side session counts solely from application socket counts.
 
-### 9.1. Dùng Little's Law để ước tính mức active trung bình
+### 9.1. Using Little's Law to Estimate Average Active Connections
 
-Với workload gần trạng thái ổn định:
+For a workload near steady state:
 
 \[
 L \approx \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- `L`: số connection được mượn **trung bình**.
-- `λ`: số **lần mượn connection** mỗi giây của workload đang xét.
-- `W`: **thời gian giữ connection** trung bình (giây).
+- `L`: **average** number of borrowed connections.
+- `λ`: number of **connection borrows** per second for the workload under consideration.
+- `W`: average **connection hold time** (seconds).
 
-Ví dụ một instance có 125 lượt mượn/giây, mỗi lần giữ trung bình 52 ms:
+For example, an instance has 125 borrows/second, each held for an average of 52 ms:
 
 \[
 L \approx 125 \times 0.052 = 6.5
 \]
 
-Gợi ý nhu cầu active trung bình khoảng **6,5 connection**. Không được kết luận pool size 7 chắc chắn đủ: burst, p95/p99 hold time, transaction dài, isolation, deadlocks và DBMS bottleneck vẫn tạo peak cao hơn. Công thức là **điểm khởi đầu để đặt giả thuyết**, không phải bộ tính pool size tự động.
+This suggests an average active demand of about **6.5 connections**. Do not conclude a pool size of 7 is definitely sufficient: bursts, p95/p99 hold time, long transactions, isolation, deadlocks, and DBMS bottlenecks still create higher peaks. The formula is **a starting point for forming hypotheses**, not an automatic pool-size calculator.
 
-### 9.2. Utilization và hàng chờ
+### 9.2. Utilization and Queuing
 
-Một thước đo trực quan:
+An intuitive measure:
 
 \[
 U_{\mathrm{pool}}(t)
@@ -609,17 +609,17 @@ U_{\mathrm{pool}}(t)
 \frac{C_{\mathrm{active}}(t)}{C_{\mathrm{max}}}
 \]
 
-Nếu `U=1` trong một sample, pool đang dùng hết số slot theo giới hạn; nhưng muốn biết mức độ quá tải, xem thêm `pending` và acquire latency. Ngược lại, `U=0.6` không đảm bảo caller không chờ do pool đang tạo connection hoặc có giới hạn khác.
+If `U=1` in a sample, the pool is using all configured slots; to know the severity of overload, check `pending` and acquire latency as well. Conversely, `U=0.6` does not guarantee zero waiting if the pool is still creating connections or another limit applies.
 
-**Không áp dụng công thức cộng ratio sai khi tổng hợp:** để tính utilization toàn cụm, cần cộng số active và **cộng đúng tổng max của các pool cùng nhóm**, rồi mới chia. Tránh lấy trung bình các tỷ lệ instance khi các instance có pool max khác nhau mà không cân nhắc trọng số.
+**Do not apply an incorrect ratio-addition formula when aggregating:** to compute fleet utilization, sum active connections and **sum the exact total max of pools in the same group**, then divide. Avoid averaging per-instance ratios when instances have different pool maxes without proper weighting.
 
-## 10. Transaction dài và ResultSet streaming có thể giữ pool bận
+## 10. Long Transactions and ResultSet Streaming Can Keep the Pool Busy
 
-JDBC transaction và streaming ảnh hưởng trực tiếp tới active connections.
+JDBC transactions and streaming directly affect active connections.
 
-### 10.1. Transaction được sở hữu trong phạm vi ngắn
+### 10.1. Short-Scoped Transaction Ownership
 
-Một mẫu giao dịch có rollback rõ ràng:
+A transaction pattern with explicit rollback:
 
 ```java
 try (Connection c = dataSource.getConnection()) {
@@ -636,18 +636,18 @@ try (Connection c = dataSource.getConnection()) {
         throw error;
     }
 
-    // Không coi SQLException ở commit() là bằng chứng rollback.
+    // Do not treat SQLException on commit() as proof of rollback.
     c.commit();
 }
 ```
 
-Các phương thức DML trong ví dụ do ứng dụng tự định nghĩa và phải dùng **cùng connection**. Không cho rằng `commit()` thất bại chắc chắn đã hủy thay đổi: lỗi mạng ngay lúc commit có thể tạo kết quả chưa xác định.
+The DML methods in the example are application-defined and must use the **same connection**. Do not assume a failed `commit()` definitely reverted changes: a network failure right at commit can leave an indeterminate outcome.
 
-Trong suốt phạm vi trên, connection là **active** dù code Java đang kiểm tra dữ liệu giữa hai statement. Vì vậy, giảm thời gian **ngoài SQL** nằm trong transaction thường có lợi cho cả pool availability và lock contention.
+Throughout the scope above, the connection is **active** even when Java code is validating data between two statements. Therefore, minimizing **non-SQL** time inside a transaction usually benefits both pool availability and lock contention.
 
-### 10.2. Streaming giữ connection đến khi đọc xong
+### 10.2. Streaming Holds the Connection Until Reading Finishes
 
-Ví dụ:
+Example:
 
 ```java
 try (Connection c = dataSource.getConnection();
@@ -666,190 +666,190 @@ try (Connection c = dataSource.getConnection();
 }
 ```
 
-`sendToSlowClient(...)` là hàm minh họa do ứng dụng định nghĩa. Dù `setFetchSize(200)` có hiệu lực, nếu client nhận chậm, **connection vẫn đang được mượn** trong thời gian chờ. Với DBMS dùng server-side cursor/transaction cho streaming, còn có thể phát sinh session hoặc transaction dài.
+`sendToSlowClient(...)` is an illustrative application-defined method. Even when `setFetchSize(200)` takes effect, if the client consumes slowly, **the connection remains borrowed** for the duration of the wait. With DBMSs that use server-side cursors/transactions for streaming, long-lived sessions or transactions can also result.
 
-Nếu consumer chậm:
+If the consumer is slow:
 
-- Đọc một trang dữ liệu có giới hạn vào DTO độc lập, **đóng connection rồi mới gửi trang**.
-- Hoặc spool kết quả ra tệp/kho trung gian trước khi phục vụ client.
-- Giới hạn số export lớn đồng thời.
-- Nếu phải giữ snapshot/cursor dài, đo **hold time** và cấp ngân sách pool riêng hợp lý.
+- Read a bounded page of data into an independent DTO, **close the connection, and then send the page**.
+- Or spool results to a file/intermediate store before serving the client.
+- Cap the number of concurrent large exports.
+- If a long-lived snapshot/cursor is required, measure **hold time** and allocate a dedicated, properly budgeted pool.
 
-Một giải pháp backpressure tốt không chỉ giới hạn `Queue` mà còn phải bảo đảm producer không giữ connection khi queue đầy quá lâu.
+A good backpressure design does not just bound a `Queue`; it also ensures the producer does not hold a connection while the queue stays full for too long.
 
-## 11. Java 21 virtual threads không làm tăng connection vật lý
+## 11. Java 21 Virtual Threads Do Not Multiply Physical Connections
 
-Trong Java 21, `Executors.newVirtualThreadPerTaskExecutor()` cho phép nhiều tác vụ chờ I/O với chi phí quản lý thread thấp hơn. Nhưng nếu pool chỉ có 10 connection, **10.000 virtual threads cũng không làm pool cấp 10.000 connection**.
+In Java 21, `Executors.newVirtualThreadPerTaskExecutor()` allows many tasks to wait on I/O with lower thread overhead. However, if the pool only has 10 connections, **10,000 virtual threads will not make the pool grant 10,000 connections**.
 
-Khi tải tăng:
+When load increases:
 
-- Nhiều virtual thread có thể đợi `getConnection()`.
-- `pending` có thể tăng rất cao mà CPU JVM không cao tương ứng.
-- Connection acquisition timeout vẫn xảy ra.
-- DBMS vẫn có giới hạn session, CPU và locks.
+- Many virtual threads may wait on `getConnection()`.
+- `pending` can climb very high without a corresponding jump in JVM CPU.
+- Connection acquisition timeouts still occur.
+- The DBMS still has session, CPU, and lock limits.
 
-Cần **giới hạn số tác vụ DB in-flight** hoặc admission ở request/job scheduler. Một semaphore có thể giới hạn số tác vụ vào đoạn DB, nhưng nếu application tạo vô hạn virtual threads **trước semaphore**, vẫn có một hàng đợi khác đang lớn lên. Giới hạn cả đầu vào và lượng việc chờ.
+You must **bound in-flight DB tasks** or apply admission control at the request/job scheduler. A semaphore can limit tasks entering the DB section, but if the application spawns unbounded virtual threads **before the semaphore**, another queue is still growing. Bound both ingress and queued work.
 
-### 11.1. Không chia sẻ Connection giữa nhiều virtual threads
+### 11.1. Do Not Share a Connection Across Multiple Virtual Threads
 
-Đừng đặt `Connection` trong field singleton hoặc dùng một connection chung để chạy SQL đồng thời trên nhiều virtual threads khi driver không có hợp đồng thread-safety phù hợp. Mỗi tác vụ nên sở hữu connection mượn trong phạm vi rõ ràng, hoặc một service sở hữu transaction dùng một connection tuần tự cho cả nghiệp vụ.
+Do not place a `Connection` in a singleton field or share a single connection to execute SQL concurrently across multiple virtual threads when the driver has no matching thread-safety contract. Each task should own a borrowed connection within a clear scope, or a service owning a transaction should use one connection sequentially for the business operation.
 
-Metrics active phản ánh **connection đang được mượn**, không phải số virtual threads. Khi phân tích sự cố, xem cả concurrency ở ingress, hàng đợi job và pool.
+Active metrics reflect **borrowed connections**, not virtual thread counts. When analyzing an incident, inspect ingress concurrency, job queues, and the pool together.
 
-## 12. Kiểm thử metrics và kịch bản gây tải có kiểm soát
+## 12. Testing Metrics and Controlled Load Scenarios
 
-Một dashboard chỉ đáng tin khi các con số đã được đối chiếu với hành vi test có chủ đích trên **database kiểm thử**, đúng pool/driver/cấu hình vận hành. Không dùng production để cố tình cạn pool.
+A dashboard is only trustworthy when its numbers have been verified against deliberate test behavior on a **test database**, using the operational pool, driver, and configuration. Never use production to intentionally exhaust a pool.
 
-### 12.1. Các kịch bản tối thiểu
+### 12.1. Minimum Scenarios
 
-| Kịch bản | Cách mô phỏng | Điều mong đợi cần quan sát |
+| Scenario | How to simulate | Expected observation |
 | --- | --- | --- |
-| Pool chưa có tải | Không có request DB sau khi warm-up | Active gần 0; idle/total theo chính sách pool |
-| Một connection đang mượn | Giữ một `Connection` trong scope test | Active tăng khoảng 1 ở đúng pool |
-| Trả connection | Đóng `Connection` vừa mượn | Active giảm; idle có thể tăng hoặc pool loại bỏ connection |
-| Cạn pool nhỏ | Cấu hình max 2; hai task giữ connection; task thứ ba xin connection | Pending xuất hiện; acquisition wait tăng hoặc timeout |
-| Query chậm | Dùng test query/fixture được kiểm soát | Hold time tăng cùng SQL duration |
-| Consumer chậm sau SELECT | Đọc dữ liệu rồi chờ sink khi vẫn giữ connection | Active duy trì; hold tăng dù SQL đã xong |
-| Lỗi trước close | Ném lỗi ở giữa mapping ResultSet | `try-with-resources` vẫn trả connection |
-| Không đóng connection (negative test) | Mô phỏng lỗi trong test cô lập | Leak detector/active không giảm theo kỳ vọng |
-| DB từ chối tạo connection | Chặn tạo mới trong test infrastructure có kiểm soát | Total thấp, pending/error tăng, creation failure |
-| Tăng nhiều replica | Chạy workload qua nhiều instance | Tổng pool max/total không vượt ngân sách |
-| Burst ngắn | Tăng request trong thời gian ngắn | Pending có thể tăng ngắn rồi phục hồi |
-| Hủy request | Ngắt task khi đang đợi pool hoặc truy vấn | Không giữ connection vĩnh viễn; errors được phân loại |
+| Unloaded pool | No DB requests after warm-up | Active near 0; idle/total match pool policy |
+| One borrowed connection | Hold one `Connection` in test scope | Active increases by about 1 in the right pool |
+| Return connection | Close the borrowed `Connection` | Active drops; idle may rise or pool retires connection |
+| Exhaust small pool | Configure max 2; two tasks hold connections; third task requests one | Pending appears; acquisition wait increases or times out |
+| Slow query | Use a controlled test query/fixture | Hold time increases alongside SQL duration |
+| Slow consumer after SELECT | Read data then wait on sink while holding connection | Active stays up; hold rises even though SQL finished |
+| Error before close | Throw an exception mid-ResultSet mapping | `try-with-resources` still returns the connection |
+| Unclosed connection (negative test) | Simulate bug in an isolated test | Leak detector/active fails to drop as expected |
+| DB rejects connection creation | Block new creations in controlled test infrastructure | Low total, rising pending/errors, creation failures |
+| Multi-replica scale-up | Run workload across multiple instances | Sum of pool max/total does not exceed budget |
+| Short burst | Spike requests briefly | Pending may rise briefly then recover |
+| Request cancellation | Interrupt task while waiting on pool or query | Connection not held indefinitely; errors categorized |
 
-**Không coi giá trị gauge sẽ đổi ngay chính xác sau mỗi câu lệnh test.** Pool có cơ chế housekeeping và metrics sampling; test phải chờ trạng thái phù hợp trong một khoảng hữu hạn, tránh assertion flake dựa vào một tick.
+**Do not assume gauge values change instantaneously after every test statement.** Pools have housekeeping cycles and metric sampling intervals; tests should wait for the expected state within a bounded timeout rather than asserting flakily on a single tick.
 
-### 12.2. Ca kiểm thử đơn giản: mượn hai connection
+### 12.2. Simple Test Case: Borrowing Two Connections
 
-Nếu pool test có `maximumPoolSize=2` và không có workload khác cùng dùng pool:
+If a test pool has `maximumPoolSize=2` and no other workload shares it:
 
 ```java
-// Minh họa trong test đã có DataSource của pool test.
+// Illustrated in a test that already has a test pool DataSource.
 try (Connection first = dataSource.getConnection();
      Connection second = dataSource.getConnection()) {
 
-    // Khi cả hai còn mở: pool có thể báo active gần 2.
-    // Kiểm tra bằng API metrics của pool tương ứng.
+    // While both remain open: the pool may report active near 2.
+    // Verify via the corresponding pool's metrics API.
 
-    // Không tạo request thứ ba chờ vô hạn trên cùng thread.
+    // Do not issue a third unbounded wait on the same thread.
 }
-// Sau scope: connection được trả theo contract của pool.
+// After scope: connections are returned per the pool's contract.
 ```
 
-Để test `pending`, nên dùng **tác vụ riêng** xin connection thứ ba với acquisition timeout hữu hạn, rồi đối chiếu trạng thái pending/timeout trước khi trả hai connection đầu. Với virtual threads cũng cần timeout và cleanup nếu task bị hủy; không đợi vô hạn.
+To test `pending`, use a **separate task** requesting a third connection with a finite acquisition timeout, and assert pending/timeout state before returning the first two connections. With virtual threads as well, enforce timeouts and cleanup if tasks are canceled; never wait indefinitely.
 
-### 12.3. Kiểm thử leak bằng đường lỗi
+### 12.3. Testing Leaks on Error Paths
 
-Với code repository:
+In repository code:
 
 ```java
 try (Connection c = dataSource.getConnection();
      PreparedStatement ps = c.prepareStatement(sql);
      ResultSet rs = ps.executeQuery()) {
     while (rs.next()) {
-        mapRow(rs); // Có thể ném SQLException/RuntimeException.
+        mapRow(rs); // May throw SQLException/RuntimeException.
     }
 }
 ```
 
-Nếu `mapRow(...)` ném lỗi, Java vẫn đóng lần lượt `ResultSet`, `PreparedStatement` và `Connection`. Đây là lý do ưu tiên `try-with-resources` thay vì đóng tài nguyên chỉ ở nhánh thành công.
+If `mapRow(...)` throws, Java still closes `ResultSet`, `PreparedStatement`, and `Connection` in reverse order. That is why `try-with-resources` is preferred over closing resources only on the success branch.
 
-Đoạn trên giả định `sql` và `mapRow` thuộc phạm vi phương thức; không phải chương trình độc lập. Với transaction thủ công, đóng connection không thay thế việc xử lý `commit()/rollback()` theo contract: tầng sở hữu transaction phải dọn an toàn trước khi trả pool.
+The snippet assumes `sql` and `mapRow` are in method scope; it is not a standalone program. With manual transactions, closing the connection does not replace handling `commit()/rollback()` per contract: the transaction owner must clean up safely before returning to the pool.
 
-## 13. Những vấn đề giám sát và an toàn vận hành cần tránh
+## 13. Monitoring and Operational Safety Pitfalls to Avoid
 
-### 13.1. Health check có thể làm pool thêm tải
+### 13.1. Health Checks Can Add Load to the Pool
 
-Một probe gọi `dataSource.getConnection()` và `SELECT 1` mỗi giây trên từng replica có thể hữu ích, nhưng khi pool cạn, chính probe đó cũng có thể phải chờ và thêm vào pending. Nếu cả readiness/liveness đều dùng truy vấn database nặng hoặc quá thường xuyên, một sự cố tạm thời có thể tạo vòng restart/retry làm tải tăng.
+A probe that calls `dataSource.getConnection()` and `SELECT 1` every second on every replica can be helpful, yet when the pool is exhausted, the probe itself must wait and adds to pending. If both readiness and liveness run heavy or overly frequent database queries, a transient glitch can trigger a restart/retry loop that amplifies load.
 
-Nên phân biệt:
+Distinguish:
 
-- **Liveness:** tiến trình còn hoạt động; thường không cần phải truy vấn DB mỗi lần.
-- **Readiness:** ứng dụng có thể phục vụ request phụ thuộc database hay không, theo policy đã định.
-- **Monitoring:** dùng metrics để điều tra nguyên nhân, không chỉ health status xanh/đỏ.
+- **Liveness:** the process is alive; normally does not need to query the DB every check.
+- **Readiness:** whether the application can serve database-dependent requests according to defined policy.
+- **Monitoring:** use metrics to investigate root cause, not just green/red health status.
 
-Không biến một lỗi pool ngắn thành việc tự động restart toàn bộ cụm nếu không có thiết kế hồi phục phù hợp.
+Do not turn a brief pool hiccup into an automatic fleet-wide restart without an appropriate recovery design.
 
-### 13.2. Thu thập metrics không được làm lộ credential
+### 13.2. Metric Collection Must Not Leak Credentials
 
-Không xuất username/password hoặc JDBC URL có bí mật trong metric label, log hoặc error page. Nếu cần chẩn đoán kết nối thất bại, ưu tiên ghi:
+Never expose usernames, passwords, or JDBC URLs containing secrets in metric labels, logs, or error pages. When diagnosing connection failures, prefer recording:
 
-- Tên pool và role read/write.
-- SQLState và mã lỗi vendor, đã kiểm tra thông tin nhạy cảm.
-- Loại lỗi connection timeout, authentication, network hoặc pool closed.
-- Correlation ID của request/job phù hợp với policy.
+- Pool name and read/write role.
+- SQLState and vendor error code, checked for sensitive details.
+- Failure category: connection timeout, authentication, network, or pool closed.
+- Request/job correlation ID consistent with policy.
 
-Tránh log toàn bộ `Properties` của kết nối, giá trị tham số SQL và thông điệp lỗi có thể chứa thông tin xác thực. Metrics endpoint phải có quyền truy cập hợp lý; dashboard giám sát hạ tầng có thể tiết lộ tên DB và cấu trúc nội bộ.
+Avoid logging full connection `Properties`, SQL parameter values, and error messages that could contain credentials. Metrics endpoints must have appropriate access controls; infrastructure dashboards can reveal DB names and internal topology.
 
-### 13.3. Pool max là giới hạn, không phải chiến lược retry
+### 13.3. Pool Max Is a Limit, Not a Retry Strategy
 
-Nếu `getConnection()` thất bại do timeout, ứng dụng cần phân loại lỗi và cân nhắc backoff/admission. Gửi ngay hàng trăm retry đồng thời thường làm pending lớn hơn và khiến DBMS khó phục hồi.
+If `getConnection()` fails with a timeout, the application must classify the error and apply backoff/admission control. Immediately firing hundreds of concurrent retries usually grows pending and prevents the DBMS from recovering.
 
-Với thao tác **ghi**, lỗi có thể xuất hiện sau khi lấy connection, nhất là tại `commit()`. Không dùng “pool timeout” làm lý do chung để lặp lại toàn bộ nghiệp vụ bằng request ID mới khi trạng thái commit chưa xác định. Cần idempotency và đối soát đúng giao dịch.
+For **write** operations, failures can happen after acquiring a connection, especially during `commit()`. Never use “pool timeout” as a blanket excuse to replay an entire business operation under a new request ID when commit status is indeterminate. Use idempotency and proper transaction reconciliation.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Vì sao sai? | Cách khắc phục |
+| Mistake | Why is it wrong? | How to fix |
 | --- | --- | --- |
-| “Active là số SQL đang chạy.” | Connection có thể đang giữ nhưng không thực thi SQL | So sánh với DB active queries và hold duration |
-| “Idle cao thì chắc chắn lãng phí.” | Có thể là warm capacity cần cho burst | Đo nhu cầu theo thời gian và ngân sách DB |
-| “Pending = toàn bộ HTTP queue.” | Chỉ là waiter trong pool đó | Đo admission/job/HTTP queues riêng |
-| “Active=max một lần là sự cố.” | Burst ngắn có thể bình thường | Kết hợp pending, acquire latency và timeout |
-| “Pending tăng thì luôn phải tăng pool.” | Gốc có thể là lock, leak hoặc SQL chậm | Điều tra hold time và DBMS trước |
-| “Total thấp nghĩa là ít tải.” | Pool có thể không tạo được connection mới | Xem creation errors, auth, network, DB session limit |
-| “Đóng ResultSet là đủ trả connection.” | Statement/connection có vòng đời riêng | `try-with-resources` đóng đầy đủ |
-| “Connection.close() từ pool là đóng socket.” | Thường chỉ trả logical connection về pool | Hiểu semantics pool |
-| “Hikari metrics là API JDBC chuẩn.” | Thuộc implementation pool | Đặt adapter/instrumentation theo pool |
-| “JDBC query p95 thấp thì pool chắc khỏe.” | Connection có thể chờ acquire hoặc bị giữ ngoài SQL | Đo acquire và hold riêng |
-| “Tăng timeout làm hết bão hòa.” | Chỉ kéo dài thời gian chờ | Admission, tối ưu SQL, capacity đúng |
-| “Một instance max=20 nghĩa toàn cụm max=20.” | Các replica cộng lại có thể vượt DB budget | Tính tổng pool của tất cả replica |
-| “Virtual threads giúp có vô hạn connection.” | Pool/DBMS vẫn hữu hạn | Giới hạn in-flight và backpressure |
-| “Leak detector báo thì chắc chắn quên close.” | Connection hợp lệ nhưng giữ lâu cũng kích hoạt | So stack, workload và thời gian giữ |
-| “Không thấy pending nghĩa không có request chờ.” | Có thể chờ ở semaphore/queue khác | Đo cả hàng chờ upstream |
-| “Biểu đồ tổng đủ để tìm instance lỗi.” | Aggregation che mất bất thường cục bộ | Giữ dashboard theo instance và pool |
+| “Active equals running SQL queries.” | Connection may be held without executing SQL | Compare with DB active queries and hold duration |
+| “High idle definitely means waste.” | Could be warm capacity needed for bursts | Measure demand over time and DB budget |
+| “Pending = entire HTTP queue.” | Only waiters inside that pool | Measure admission/job/HTTP queues separately |
+| “Active=max once is an incident.” | Short bursts can be normal | Combine pending, acquire latency, and timeouts |
+| “Rising pending always means grow the pool.” | Root cause may be locks, leaks, or slow SQL | Investigate hold time and DBMS first |
+| “Low total means low load.” | Pool may be unable to create new connections | Check creation errors, auth, network, DB session limit |
+| “Closing ResultSet is enough to return connection.” | Statement/connection have separate lifecycles | Use `try-with-resources` to close all of them |
+| “Pooled Connection.close() closes the socket.” | Usually only returns logical connection to pool | Understand pool semantics |
+| “Hikari metrics are standard JDBC API.” | They belong to the pool implementation | Build pool-specific adapters/instrumentation |
+| “Low JDBC query p95 means the pool is healthy.” | Connections may wait to acquire or be held outside SQL | Measure acquire and hold separately |
+| “Increasing timeout fixes saturation.” | Only extends wait time | Admission control, SQL optimization, right-sized capacity |
+| “One instance max=20 means fleet max=20.” | Sum across replicas can exceed DB budget | Sum pool maxes across all replicas |
+| “Virtual threads give unlimited connections.” | Pool and DBMS remain finite | Bound in-flight work and apply backpressure |
+| “Leak detector fired means close() was definitely missed.” | Valid long-held connections also trigger it | Check stack trace, workload, and hold duration |
+| “Zero pending means no requests are waiting.” | They may be waiting on another semaphore/queue | Measure upstream queues as well |
+| “Aggregate charts are enough to find a broken instance.” | Aggregation hides local anomalies | Keep dashboards broken down by instance and pool |
 
-## 15. Bài luyện tập
+## 15. Practice Exercises
 
-**Bài 1 — Diễn giải pool.** Một pool có `max=10`, `active=10`, `idle=0`, `pending=25` trong 3 phút; acquire p95 tăng mạnh. Bạn ưu tiên kiểm tra gì trước khi tăng max?
+**Exercise 1 — Interpreting a Pool.** A pool has `max=10`, `active=10`, `idle=0`, `pending=25` for 3 minutes; acquire p95 rises sharply. What do you inspect first before raising max?
 
-*Gợi ý đáp án:* Hold duration, SQL latency, lock wait, transaction dài, stream/consumer chậm và leak. Kiểm tra DBMS còn năng lực rồi mới xem cấu hình pool.
+*Answer hint:* Hold duration, SQL latency, lock waits, long transactions, slow streams/consumers, and leaks. Verify DBMS headroom before adjusting pool settings.
 
-**Bài 2 — Active và query.** Một request đã SELECT xong nhưng đang gọi HTTP API bên ngoài trong khi vẫn giữ `Connection`. Connection đó được tính active hay idle?
+**Exercise 2 — Active vs. Query.** A request finished its SELECT and is calling an external HTTP API while still holding its `Connection`. Is that connection counted as active or idle?
 
-*Đáp án:* Active, vì caller chưa trả connection về pool dù DBMS không đang chạy SELECT.
+*Answer:* Active, because the caller has not returned the connection to the pool even though the DBMS is not running a SELECT.
 
-**Bài 3 — Tổng kết nối.** Dịch vụ có 6 replica, mỗi replica có một pool `max=12`. Chỉ riêng dịch vụ này có thể yêu cầu tối đa bao nhiêu connection từ các pool, nếu mọi pool tăng tới max?
+**Exercise 3 — Total Connections.** A service has 6 replicas, each with one pool at `max=12`. How many connections can this service alone request from its pools at most if every pool scales to max?
 
-*Đáp án:* 6 × 12 = **72 connection**, chưa tính pool khác, DBA hoặc ứng dụng khác.
+*Answer:* 6 × 12 = **72 connections**, excluding other pools, DBAs, or other applications.
 
-**Bài 4 — Little's Law.** Một instance có 100 lượt mượn connection/giây, thời gian giữ trung bình 80 ms. Số connection active trung bình ước tính?
+**Exercise 4 — Little's Law.** An instance averages 100 connection borrows/second with an average hold time of 80 ms. What is the estimated average active connections?
 
-*Đáp án:* 100 × 0,080 = **8 connection**, chưa tính peak và phân phối hold time.
+*Answer:* 100 × 0.080 = **8 connections**, before accounting for peaks and hold-time distribution.
 
-**Bài 5 — Pending và semaphore.** 500 yêu cầu đang chờ semaphore nhưng chỉ 4 yêu cầu đang chờ bên trong pool. Pool có bắt buộc báo `pending=504` không?
+**Exercise 5 — Pending and Semaphore.** 500 requests are waiting on a semaphore while only 4 requests are waiting inside the pool. Must the pool report `pending=504`?
 
-*Đáp án:* Không. Pool thường chỉ biết 4 caller đang chờ `getConnection()`. Hàng đợi semaphore nằm ngoài pool và cần metric riêng.
+*Answer:* No. The pool usually knows only about the 4 callers waiting on `getConnection()`. The semaphore queue sits outside the pool and needs its own metric.
 
-**Bài 6 — Snapshot lệch.** Khi gọi liên tiếp các getter, bạn thu được `active=7`, `idle=4`, `total=10`. Có chắc pool bị hỏng?
+**Exercise 6 — Skewed Snapshot.** Calling getters sequentially yields `active=7`, `idle=4`, `total=10`. Is the pool definitely broken?
 
-*Đáp án:* Không. Pool đang thay đổi giữa các lần đọc; bộ đếm không nhất thiết được chụp nguyên tử. Xem xu hướng, tài liệu pool và đo lại.
+*Answer:* No. The pool changes between reads; counters are not necessarily captured atomically. Look at trends, pool docs, and re-measure.
 
-**Bài 7 — Acquire cao, SQL nhanh.** `getConnection()` p95 là 1,5 giây; `executeQuery()` p95 là 20 ms; hold p95 là 2 giây. Một giả thuyết hợp lý?
+**Exercise 7 — High Acquire, Fast SQL.** `getConnection()` p95 is 1.5 seconds; `executeQuery()` p95 is 20 ms; hold p95 is 2 seconds. What is a plausible hypothesis?
 
-*Đáp án:* Connection bị giữ lâu bởi công việc ngoài DB, streaming, transaction hoặc leak, làm caller mới chờ pool. Cần đo chi tiết đoạn giữ connection.
+*Answer:* Connections are held long by non-DB work, streaming, transactions, or leaks, forcing new callers to wait on the pool. Instrument the hold window in detail.
 
-**Bài 8 — Total thấp.** Pool `max=20` nhưng chỉ có `total=5` và pending tăng. Có thể kết luận pool max quá nhỏ không?
+**Exercise 8 — Low Total.** A pool has `max=20`, yet `total=5` and pending is climbing. Can you conclude pool max is too small?
 
-*Đáp án:* Không. Pool chưa chạm max, có thể tạo connection bị chậm/thất bại vì xác thực, network, TLS, DB session budget hoặc chính sách riêng.
+*Answer:* No. The pool has not reached max; connection creation may be slow or failing due to authentication, network, TLS, DB session budget, or pool policy.
 
-**Bài 9 — Health check.** Vì sao `SELECT 1` chạy rất thường xuyên ở mọi replica có thể khiến sự cố pool trầm trọng hơn?
+**Exercise 9 — Health Checks.** Why can running `SELECT 1` very frequently on every replica worsen a pool incident?
 
-*Đáp án:* Probe cũng cần mượn connection, có thể thêm waiter và tạo tải trong lúc pool/DBMS đang gặp sự cố; nên cân bằng readiness/liveness và tần suất probe.
+*Answer:* Probes also need to borrow connections, adding waiters and load while the pool/DBMS is struggling; balance readiness/liveness design and probe frequency.
 
-**Bài 10 — Lỗi commit.** Một giao dịch JDBC đã ghi dữ liệu, nhưng `commit()` ném lỗi kết nối. Metrics cho thấy connection bị loại bỏ. Có thể khẳng định giao dịch đã rollback không?
+**Exercise 10 — Commit Error.** A JDBC transaction wrote data, then `commit()` threw a connection error. Metrics show the connection was evicted. Can you assert the transaction rolled back?
 
-*Đáp án:* Không. Trạng thái commit có thể chưa xác định. Cần đối soát từ connection mới theo business key/idempotency.
+*Answer:* No. Commit status may be indeterminate. Reconcile from a fresh connection using a business key/idempotency check.
 
-## Kết luận
+## Conclusion
 
-**Theo dõi connection pool trong JDBC phải kết hợp số lượng kết nối và thời gian sử dụng chúng.** `Active` cho biết connection đang được mượn, `idle` là khả năng sẵn sàng, `total` phản ánh số connection pool đang quản lý, còn `pending` biểu diễn các caller đang chờ bên trong pool. Không có chỉ số nào một mình chứng minh database quá tải hoặc ứng dụng rò rỉ connection. Hãy đo thêm acquire p95/p99, hold duration, timeout và SQL/transaction latency; đối chiếu metrics theo **pool, instance và toàn cụm** với session, CPU, I/O và lock của DBMS. Sử dụng `try-with-resources`, rút ngắn phạm vi mượn connection, giới hạn công việc đồng thời và có runbook phân biệt truy vấn chậm, connection leak, lỗi tạo connection với pool size thiếu. Khi dashboard, cảnh báo và phép thử tải cùng phản ánh một hợp đồng rõ ràng, ứng dụng Java có thể khai thác connection pool hiệu quả mà không để hàng chờ âm thầm trở thành sự cố vận hành.
+**Monitoring connection pools in JDBC requires combining connection counts with how long connections are used.** `Active` shows borrowed connections, `idle` reflects immediate availability, `total` tracks connections managed by the pool, and `pending` represents callers waiting inside the pool. No single metric alone proves the database is overloaded or the application is leaking connections. Also measure acquire p95/p99, hold duration, timeouts, and SQL/transaction latency; correlate metrics by **pool, instance, and fleet** with DBMS sessions, CPU, I/O, and locks. Use `try-with-resources`, shorten borrow scopes, bound concurrency, and maintain runbooks distinguishing slow queries, connection leaks, connection-creation failures, and undersized pools. When dashboards, alerts, and load tests all reflect a clear operational contract, Java applications can use connection pools efficiently without letting hidden queues turn into production outages.

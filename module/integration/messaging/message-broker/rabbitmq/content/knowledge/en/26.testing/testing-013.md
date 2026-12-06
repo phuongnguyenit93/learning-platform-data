@@ -1,74 +1,74 @@
-# Làm sạch tài nguyên và tránh kiểm thử ảnh hưởng dữ liệu môi trường khác
+# Cleaning Up Resources and Avoiding Tests Affecting Other Environments' Data
 
-> **Chương:** Kiểm thử  
-> **Phạm vi:** RabbitMQ AMQP 0-9-1, Java, Spring AMQP/Spring Boot, JUnit 5 và Testcontainers. Trọng tâm là cô lập queue, exchange, binding, message và cấu hình broker để bài kiểm thử không làm thay đổi dữ liệu của ứng dụng hay các lần chạy khác.
+> **Chapter:** Testing  
+> **Scope:** RabbitMQ AMQP 0-9-1, Java, Spring AMQP/Spring Boot, JUnit 5, and Testcontainers. Focuses on isolating queues, exchanges, bindings, messages, and broker configurations so tests never mutate data belonging to real applications or other test runs.
 
-## 1. Bài toán: một test xanh nhưng môi trường khác mất dữ liệu
+## 1. Problem: A Green Test Yet Another Environment Loses Data
 
-Giả sử đội phát triển có queue `orders.created` trong môi trường tích hợp. Một bài test RabbitMQ thực hiện:
+Suppose a development team has an `orders.created` queue in an integration environment. A RabbitMQ test executes:
 
 ```java
 rabbitAdmin.purgeQueue("orders.created", false);
 rabbitTemplate.convertAndSend("", "orders.created", "test-order");
 ```
 
-Nếu ứng dụng test kết nối nhầm vào broker chung, lệnh `purgeQueue` sẽ **xóa các message đang đợi** của dịch vụ khác. Nếu test sau đó gọi `deleteQueue("orders.created")`, cả queue, dữ liệu bên trong và các binding liên quan đều bị xóa. Test có thể vẫn chạy thành công nhưng làm gián đoạn hệ thống khác.
+If the test application accidentally connects to the shared broker, `purgeQueue` will **delete pending messages** belonging to other services. If the test subsequently calls `deleteQueue("orders.created")`, the queue, its messages, and its bindings are all destroyed. The test may pass while breaking other systems.
 
-Các nguyên nhân thường gặp gồm dùng chung `localhost:5672`, đọc biến môi trường production trong CI, cố định tên queue giữa nhiều test, purge toàn bộ queue ở `@BeforeEach`, hoặc nhầm rằng `@Transactional` sẽ tự rollback thao tác trên RabbitMQ.
+Common root causes include sharing `localhost:5672`, reading production environment variables in CI, hardcoding queue names across tests, purging all queues in `@BeforeEach`, or mistakenly assuming `@Transactional` rolls back RabbitMQ operations.
 
-Đến cuối bài, bạn có thể:
+By the end of this lesson, you will be able to:
 
-1. Phân loại tài nguyên RabbitMQ mà bài test tạo hoặc có thể làm thay đổi.
-2. Ưu tiên broker/vhost riêng, tên tài nguyên duy nhất và credentials giới hạn quyền.
-3. Phân biệt `purgeQueue`, `deleteQueue`, `deleteExchange`, `removeBinding` và các cơ chế tự hết hạn.
-4. Viết integration test Spring Boot + Testcontainers có **kiểm tra đúng broker** trước mọi thao tác thay đổi trạng thái.
-5. Dọn tài nguyên trong `@AfterEach` kể cả khi assertion thất bại, đồng thời biết giới hạn của cleanup khi tiến trình bị kill.
-6. Giảm nhiễu giữa các test chạy song song và thiết lập bằng chứng kiểm tra sự cô lập trong CI.
+1. Classify RabbitMQ resources that a test creates or can mutate.
+2. Prioritize dedicated brokers/vhosts, unique resource names, and least-privilege credentials.
+3. Distinguish `purgeQueue`, `deleteQueue`, `deleteExchange`, `removeBinding`, and auto-expiration mechanisms.
+4. Write Spring Boot + Testcontainers integration tests that **verify the target broker** before any state-mutating operation.
+5. Clean up resources in `@AfterEach` even when assertions fail, while understanding cleanup limits when processes are killed.
+6. Reduce interference between parallel tests and establish isolation verification evidence in CI.
 
-## 2. Những gì được xem là “tài nguyên” của bài test?
+## 2. What Counts as a Test "Resource"?
 
-RabbitMQ không chỉ có các message. Một bài kiểm thử có thể để lại nhiều loại tài nguyên:
+RabbitMQ holds more than messages. A test can leave behind many kinds of resources:
 
-| Tài nguyên | Ví dụ | Nguy cơ nếu dùng chung |
+| Resource | Example | Risk if shared |
 | --- | --- | --- |
-| Virtual host (vhost) | `/`, `/it-run-123` | Cùng vhost cho phép test thao tác nhầm queue/exchange khác |
-| Exchange | `orders.events`, `it.routing.direct` | Thay binding làm đổi luồng sự kiện thật |
-| Queue | `orders.created` | Purge/delete làm mất message; consumer khác có thể lấy dữ liệu test |
-| Binding | `orders.events -> orders.created` | Test tạo hoặc xóa binding làm route sai |
-| Message | `test-order-123` | Polling/`basic.get` tiêu thụ dữ liệu ngoài phạm vi test |
-| Consumer | `@RabbitListener`, `basic.consume` | Consumer test cạnh tranh với consumer thật, ACK/NACK message |
-| Connection/channel | Spring `CachingConnectionFactory` | Tốn tài nguyên broker; bỏ quên listener gây unacked/backlog |
-| DLX/DLQ, retry queue | `orders.failed` | Thông điệp thử nghiệm lọt vào luồng cảnh báo/vận hành khác |
-| Policy, user, permission | `set_policy`, quyền `configure` | Tác động toàn vhost, khó hoàn nguyên |
-| Plugin/feature flag, cluster config | Federation, shovel, quorum settings | Ảnh hưởng hệ thống chia sẻ rộng hơn một test |
+| Virtual host (vhost) | `/`, `/it-run-123` | Same vhost lets tests accidentally mutate other queues/exchanges |
+| Exchange | `orders.events`, `it.routing.direct` | Altering bindings changes real event flows |
+| Queue | `orders.created` | Purge/delete loses messages; other consumers can pull test data |
+| Binding | `orders.events -> orders.created` | Test adds or removes bindings causing misrouting |
+| Message | `test-order-123` | Polling/`basic.get` consumes data outside test scope |
+| Consumer | `@RabbitListener`, `basic.consume` | Test consumer competes with real consumers, ACKing/NACKing messages |
+| Connection/channel | Spring `CachingConnectionFactory` | Consumes broker resources; forgotten listeners leave unacked/backlogs |
+| DLX/DLQ, retry queues | `orders.failed` | Test messages leak into operational alert/monitoring flows |
+| Policies, users, permissions | `set_policy`, `configure` rights | Vhost-wide impact, hard to revert |
+| Plugins/feature flags, cluster config | Federation, shovel, quorum settings | Affects shared system beyond a single test |
 
-**Nguyên tắc sở hữu:** Mỗi tài nguyên phải có một **chủ sở hữu**, **phạm vi sống** và **quy trình xóa rõ ràng**. Bài test không được thao tác hủy dữ liệu nếu chưa chứng minh rằng tài nguyên thuộc chính lần chạy test hiện tại.
+**Ownership principle:** Every resource must have a single **owner**, **lifetime scope**, and **explicit deletion procedure**. Tests must never run destructive operations without proving the resource belongs to the current test run.
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu integration test"] --> B{"Broker riêng của lần chạy?"}
-    B -->|"Có"| C["Testcontainers / broker cô lập"]
-    B -->|"Không"| D{"Vhost + quyền riêng đã được cấp?"}
-    D -->|"Không"| E["Dừng test: thiếu cách ly"]
-    D -->|"Có"| F["Tên resource có prefix run ID"]
+    A["Start integration test"] --> B{"Dedicated broker for this run?"}
+    B -->|"Yes"| C["Testcontainers / isolated broker"]
+    B -->|"No"| D{"Dedicated vhost + scoped permissions provisioned?"}
+    D -->|"No"| E["Abort test: insufficient isolation"]
+    D -->|"Yes"| F["Resource names prefixed with run ID"]
     C --> F
-    F --> G["Khai báo queue/exchange/binding riêng"]
+    F --> G["Declare dedicated queue/exchange/binding"]
     G --> H["Publish, consume, assert"]
-    H --> I["Đóng consumer / cleanup đúng tên"]
-    I --> J["Xác minh và hủy broker test"]
+    H --> I["Close consumers / clean up exact names"]
+    I --> J["Verify and destroy test broker"]
 ```
 
-## 3. Ba tầng cô lập: broker, vhost và tên resource
+## 3. Three Isolation Tiers: Broker, Vhost, and Resource Names
 
-| Tầng cô lập | Mức bảo vệ | Khi dùng |
+| Isolation tier | Protection level | When to use |
 | --- | --- | --- |
-| **Broker riêng mỗi suite/run** | Mạnh nhất: không có dữ liệu kinh doanh khác trong broker | Integration test tự động, CI, kiểm thử lỗi và chaos |
-| **Vhost riêng cho run** | Queue/exchange/binding được tách namespace theo vhost | Môi trường tích hợp chia sẻ broker nhưng cho phép cấp vhost |
-| **Tên resource riêng** | Giảm xung đột tên và giúp chỉ xóa tài nguyên test sở hữu | Bảo vệ bổ sung ở mọi môi trường; **không thay cho** broker/vhost riêng |
+| **Dedicated broker per suite/run** | Strongest: no other business data exists in the broker | Automated integration tests, CI, fault and chaos testing |
+| **Dedicated vhost per run** | Queues/exchanges/bindings separated into vhost namespaces | Integration environments sharing a broker where vhosts can be provisioned |
+| **Unique resource names** | Reduces name collisions and restricts cleanup to test-owned names | Extra safeguard everywhere; **does not replace** dedicated brokers/vhosts |
 
-Ưu tiên thứ tự: **dedicated broker → dedicated vhost → unique names**. Tên prefix `it.` không ngăn một client có quyền cao purge queue thật trong cùng vhost, vì vậy chỉ prefix chưa phải ranh giới bảo mật.
+Priority order: **dedicated broker → dedicated vhost → unique names**. An `it.` prefix does not stop an over-privileged client from purging a real queue in the same vhost, so prefixes alone are not a security boundary.
 
-Một cách đặt tên có thể kiểm toán:
+An auditable naming convention:
 
 ```text
 it.<suite>.<runId>.<testId>.<resource>
@@ -78,44 +78,44 @@ it.cleanup.7a3e...d92.exchange
 it.retry.7a3e...d92.dlq
 ```
 
-Tên chỉ gồm ký tự không gây khó khăn cho topology và đủ ngắn để quan sát trên Management UI. Dùng `UUID` cho lần chạy hoặc từng test giúp tránh hai pipeline cùng đè queue. Không tái sử dụng tên queue production trong test kể cả khi payload được gắn `test=true`.
+Names should use characters friendly to topology tools and stay concise enough to read in Management UI. Using a `UUID` per run or per test prevents two pipelines from overwriting queues. Never reuse production queue names in tests even if payloads carry `test=true`.
 
-**Vhost riêng:** RabbitMQ quản lý exchange/queue/binding theo vhost, và người dùng phải được phân quyền tương ứng. Với broker dùng chung, tài khoản test chỉ được `configure/write/read` trong vhost test đã cấp. Việc tạo/xóa vhost là thao tác quản trị ở cấp broker; nên do pipeline provisioning quản lý, **không tự xóa vhost "/" hoặc vhost không thuộc run**. Tạo vhost tự động chỉ an toàn nếu có quyền sở hữu rõ ràng và cleanup ngay cả khi job CI thất bại.
+**Dedicated vhosts:** RabbitMQ scopes exchanges/queues/bindings to vhosts, and users receive matching permissions. On a shared broker, the test account should only have `configure/write/read` inside the provisioned test vhost. Creating/deleting vhosts is a broker-level admin operation managed by pipeline provisioning—**never auto-delete `/` or any vhost not owned by the run**. Automated vhost creation is safe only with clear ownership and guaranteed cleanup even on CI failure.
 
-## 4. Hiểu chính xác purge, delete và thời gian sống queue
+## 4. Understanding `purge`, `delete`, and Queue Lifetimes Accurately
 
-### 4.1. Các thao tác Spring AMQP có thể làm mất dữ liệu
+### 4.1. Spring AMQP Operations That Can Destroy Data
 
-`AmqpAdmin` / `RabbitAdmin` có các phương thức:
+`AmqpAdmin` / `RabbitAdmin` exposes:
 
-| Thao tác | Tác động | Nên dùng trong test |
+| Operation | Effect | Recommended in tests |
 | --- | --- | --- |
-| `purgeQueue(queueName, false)` | Xóa các message **đang chờ (ready)** khỏi queue; queue và binding vẫn tồn tại | Chỉ với queue test **đã xác minh quyền sở hữu** |
-| `deleteQueue(queueName)` | Xóa queue và message của queue, loại bỏ binding liên quan | Dọn queue **do chính test tạo** |
-| `deleteQueue(name, unused, empty)` | Yêu cầu broker chỉ xóa khi điều kiện `unused` / `empty` tương ứng đúng | Dọn có điều kiện; cần hiểu test failure có thể để queue không rỗng |
-| `removeBinding(binding)` | Gỡ một binding cụ thể | Khi binding đó thuộc test, không dùng cho binding dùng chung |
-| `deleteExchange(exchangeName)` | Xóa exchange, làm mất các binding liên quan | Dọn exchange chỉ do test tạo |
-| `declareQueue` / `declareExchange` | Khai báo topology; có thể lỗi nếu arguments khác resource đã tồn tại | Dùng tên mới trên broker/vhost test |
+| `purgeQueue(queueName, false)` | Removes **ready** messages from the queue; queue and bindings remain | Only on test queues **with verified ownership** |
+| `deleteQueue(queueName)` | Deletes the queue and its messages, removing associated bindings | Clean up queues **created by the test itself** |
+| `deleteQueue(name, unused, empty)` | Asks the broker to delete only if `unused`/`empty` conditions hold | Conditional cleanup; note failed tests may leave queues non-empty |
+| `removeBinding(binding)` | Removes one specific binding | When that binding belongs to the test; never on shared bindings |
+| `deleteExchange(exchangeName)` | Deletes the exchange, removing associated bindings | Clean up exchanges created strictly by the test |
+| `declareQueue` / `declareExchange` | Declares topology; fails if arguments differ from existing resource | Use fresh names on test broker/vhost |
 
-**Không dùng `purgeQueue` như cách reset trạng thái của một queue production.** Nó không xóa message đã được broker giao nhưng đang `unacked`; những delivery đó có thể quay lại khi consumer mất kết nối. `purgeQueue` cũng không thể hoàn tác bằng `@Rollback` của database.
+**Never use `purgeQueue` to reset state on a production queue.** It does not remove messages already delivered and currently `unacked`; those deliveries can return if consumers drop. Nor can `purgeQueue` be undone by database `@Rollback`.
 
-Trong Spring AMQP, `purgeQueue(queue, false)` chờ kết quả purge đồng bộ. Đừng đặt `noWait=true` ngay trước assertion rồi giả định message chắc chắn đã được xóa khi lệnh trả về.
+In Spring AMQP, `purgeQueue(queue, false)` waits synchronously for the purge result. Never set `noWait=true` right before an assertion and assume messages were definitely cleared when the call returns.
 
-### 4.2. Durable, auto-delete, exclusive và `x-expires` không giống nhau
+### 4.2. `durable`, `auto-delete`, `exclusive`, and `x-expires` Are Not the Same
 
-| Thuộc tính | Hành vi chính | Giới hạn khi dọn test |
+| Attribute | Primary behavior | Limitation for test cleanup |
 | --- | --- | --- |
-| `durable=true` | Định nghĩa queue tồn tại qua broker restart | Không tự xóa sau test; cần delete hoặc hủy broker |
-| `durable=false` | Queue không bền vững qua broker restart | Vẫn tồn tại nếu broker còn chạy; không bảo đảm tự dọn |
-| `exclusive=true` | Queue thuộc một connection; broker xóa khi connection đóng | Connection cache có thể sống đến hết test suite; không tự xóa sau từng method |
-| `autoDelete=true` | Queue đã từng có consumer, rồi consumer cuối rời đi, sẽ bị xóa | Queue chỉ được poll bằng `basic.get`, chưa từng có consumer, có thể **không bị auto-delete** |
-| `x-expires` | Broker xóa queue sau thời gian đủ lâu **không được sử dụng** | Không xóa đúng tức thì khi hết hạn; không dùng thay cho cleanup chủ động |
-| Message TTL (`x-message-ttl`) | Message hết hạn trong queue | **Không xóa queue hoặc binding** |
-| `AnonymousQueue` của Spring | Queue tên duy nhất, thường transient/exclusive/auto-delete | Tốt cho một số listener/reply; cần hiểu lifecycle và việc consumer đang chạy |
+| `durable=true` | Queue definition survives broker restarts | Does not auto-delete after tests; requires explicit delete or broker teardown |
+| `durable=false` | Queue does not survive broker restarts | Persists while broker runs; no auto-cleanup guarantee |
+| `exclusive=true` | Queue belongs to one connection; broker deletes on connection close | Connection caches may live until suite end; does not auto-delete per method |
+| `autoDelete=true` | Queue is deleted after last consumer unsubscribes, if it ever had a consumer | Queues polled only via `basic.get` without ever having a consumer may **never auto-delete** |
+| `x-expires` | Broker deletes queue after being **unused** long enough | Does not delete instantly upon finish; not a replacement for explicit cleanup |
+| Message TTL (`x-message-ttl`) | Messages expire inside the queue | **Does not delete the queue or bindings** |
+| Spring's `AnonymousQueue` | Unique-named queue, usually transient/exclusive/auto-delete | Good for certain listeners/replies; must understand lifecycle and active consumers |
 
-Theo RabbitMQ, `auto-delete` kích hoạt sau khi queue **đã từng có consumer**, rồi consumer cuối cùng bị hủy. Nếu bài test chỉ dùng `RabbitTemplate.receiveAndConvert(queueName)` (polling bằng `basic.get`), `autoDelete` có thể không bao giờ kích hoạt. `x-expires` áp dụng cho trạng thái queue không được sử dụng; hoạt động declare hoặc `basic.get` có thể gia hạn thời hạn.
+Per RabbitMQ, `auto-delete` triggers once a queue **has had at least one consumer** and the last consumer cancels. If a test only uses `RabbitTemplate.receiveAndConvert(queueName)` (polling with `basic.get`), `autoDelete` may never trigger. `x-expires` applies to idle queue time; redeclarations or `basic.get` calls can reset the idle timer.
 
-Ví dụ tạo queue tạm dùng cho listener trong **broker test**:
+Example creating an ephemeral queue for a listener on a **test broker**:
 
 ```java
 Queue transientQueue = QueueBuilder
@@ -126,21 +126,21 @@ Queue transientQueue = QueueBuilder
 rabbitAdmin.declareQueue(transientQueue);
 ```
 
-Queue `exclusive` chỉ được dùng bởi **connection đã khai báo** và thường phù hợp kiểu tên được broker sinh để tránh race. Với các bài test dùng nhiều connection, cần kiểm tra chính xác phạm vi connection. Trong ví dụ chính của bài, ta chọn **queue durable nhưng nằm trong container riêng** và xóa tường minh để chứng minh việc cleanup không phụ thuộc thuộc tính queue.
+An `exclusive` queue can only be accessed by **the connection that declared it** and typically works well with server-generated names to avoid races. In tests using multiple connections, verify exact connection scope. In the main example below, we pick a **durable queue inside an isolated container** and delete it explicitly to show cleanup without relying on queue flags.
 
-## 5. Vì sao Testcontainers là lựa chọn mặc định cho integration test?
+## 5. Why Is Testcontainers the Default Choice for Integration Tests?
 
-Testcontainers khởi tạo RabbitMQ riêng cho vòng đời test suite. Nó giúp:
+Testcontainers starts a dedicated RabbitMQ instance for the test suite lifecycle. It ensures:
 
-- Không phụ thuộc RabbitMQ đang chạy trên laptop hoặc broker tích hợp đang có dữ liệu thật.
-- Có host/port AMQP được ánh xạ **động**; không hardcode `localhost:5672`.
-- Tạo vhost, user, queue và exchange bên trong container mà không đụng môi trường ngoài.
-- Dừng và thu hồi container sau suite, kể cả khi assertion thất bại thông thường.
-- Chạy cùng phiên bản RabbitMQ mong muốn trong laptop và CI.
+- No dependency on RabbitMQ running on a laptop or shared integration brokers holding real data.
+- Dynamically mapped AMQP **host/port**; no hardcoded `localhost:5672`.
+- Creating vhosts, users, queues, and exchanges inside the container without touching external environments.
+- Stopping and reclaiming the container after the suite, even when normal assertions fail.
+- Running the exact desired RabbitMQ version locally and in CI.
 
-**Chốt về quyền truy cập:** Testcontainers kiểm soát tài nguyên Docker, còn Spring Boot `@ServiceConnection` nối ứng dụng test vào container đó. Ta vẫn nên kiểm tra endpoint trước khi chạy bất cứ lệnh `delete/purge` nào, vì cấu hình custom hoặc biến môi trường có thể gây ngộ nhận.
+**Access-control note:** Testcontainers controls Docker resources, while Spring Boot `@ServiceConnection` wires the test app to that container. You should still verify the endpoint before running any `delete/purge`, as custom configs or environment variables can cause surprises.
 
-Dùng Spring Boot 3.5, Java 17+, JUnit 5, Testcontainers **1.x** để các dependency và import của ví dụ thống nhất. `build.gradle` (giả sử Spring Boot plugin/dependency management đã được cấu hình):
+Use Spring Boot 3.5, Java 17+, JUnit 5, and Testcontainers **1.x** so the example dependencies and imports align. `build.gradle` (assuming Spring Boot plugin/dependency management is configured):
 
 ```groovy
 dependencies {
@@ -157,13 +157,13 @@ tasks.named('test') {
 }
 ```
 
-`spring-boot-starter-amqp` ở Spring Boot 3.5 dùng RabbitMQ AMQP 0-9-1; với Spring Boot 4.2+, dùng starter phù hợp là `spring-boot-starter-rabbitmq`. Testcontainers 2.x thay đổi module và package ở một số lớp: cần chọn dependency và import theo BOM đúng phiên bản, tránh sao chép package 1.x vào dự án 2.x.
+`spring-boot-starter-amqp` in Spring Boot 3.5 uses RabbitMQ AMQP 0-9-1; on Spring Boot 4.2+, use `spring-boot-starter-rabbitmq`. Testcontainers 2.x changed modules and packages for several classes: pick dependencies and imports matching your BOM version rather than copying 1.x packages into a 2.x project.
 
-## 6. Ví dụ hoàn chỉnh: test tạo tài nguyên riêng và dọn chắc chắn
+## 6. Complete Example: Tests Creating Isolated Resources and Cleaning Up Reliably
 
-Ví dụ sau dùng broker Testcontainers duy nhất cho class, nhưng **mỗi test method** nhận một tên exchange và queue mới qua UUID. Không có `@RabbitListener` trong test này, để việc đọc bằng `receiveAndConvert` không bị consumer khác tranh message.
+The example uses a single Testcontainers broker for the class, yet **each test method** gets fresh UUID-based exchange and queue names. There is no `@RabbitListener` in this test so `receiveAndConvert` reads without competing consumers.
 
-Lớp `RabbitResourceIsolationTest.java`:
+`RabbitResourceIsolationTest.java`:
 
 ```java
 import java.util.UUID;
@@ -212,7 +212,7 @@ class RabbitResourceIsolationTest {
     private String exchangeName;
     private String queueName;
 
-    // Chỉ true sau khi kiểm tra đúng broker của Testcontainers.
+    // True only after verifying the exact Testcontainers broker.
     private boolean targetVerified;
 
     private void verifyTargetBroker() {
@@ -227,7 +227,7 @@ class RabbitResourceIsolationTest {
                     "Refusing operation: unexpected ConnectionFactory");
         }
 
-        // Dành cho fixture một host/port, không dùng custom addresses/router.
+        // Intended for single-host/port fixtures, not custom addresses/routers.
         assertThat(connectionFactory.getHost())
                 .isEqualTo(rabbit.getHost());
         assertThat(connectionFactory.getPort())
@@ -236,7 +236,7 @@ class RabbitResourceIsolationTest {
 
     @BeforeEach
     void createOwnedResources() {
-        verifyTargetBroker(); // Fail closed trước lệnh declare/delete.
+        verifyTargetBroker(); // Fail closed before declare/delete commands.
 
         String id = UUID.randomUUID().toString().replace("-", "");
         String prefix = "it.cleanup." + id;
@@ -279,11 +279,11 @@ class RabbitResourceIsolationTest {
     @AfterEach
     void deleteOnlyWhatThisTestCreated() {
         if (!targetVerified) {
-            // Nếu @BeforeEach fail trước khi verify thì không xóa gì.
+            // If @BeforeEach failed before verify, delete nothing.
             return;
         }
 
-        // Kiểm tra lại đích trước các thao tác phá hủy.
+        // Re-verify target before destructive operations.
         verifyTargetBroker();
 
         if (!exchangeName.startsWith("it.cleanup.")
@@ -292,7 +292,7 @@ class RabbitResourceIsolationTest {
                     "Refusing cleanup of unowned RabbitMQ resources");
         }
 
-        // Xóa queue trước, sau đó xóa exchange, kể cả khi xóa queue lỗi.
+        // Delete queue first, then exchange, even if queue deletion throws.
         try {
             if (!admin.deleteQueue(queueName)) {
                 throw new IllegalStateException(
@@ -308,23 +308,23 @@ class RabbitResourceIsolationTest {
 }
 ```
 
-### 6.1. Vì sao mã này an toàn hơn purge queue cố định?
+### 6.1. Why Is This Code Safer Than Purging a Fixed Queue?
 
-- `@ServiceConnection` đưa host/port của RabbitMQContainer vào auto-configuration Spring Boot, nên không phải lấy `spring.rabbitmq.host` từ môi trường ngoài.
-- `verifyTargetBroker` kiểm tra container đang chạy và `CachingConnectionFactory` của template trỏ tới **cùng host/port được ánh xạ** trước khi declare hoặc delete.
-- Mỗi method tạo tên có UUID, tránh xung đột giữa test khác đang chạy song song.
-- `@AfterEach` luôn được JUnit gọi sau method test, kể cả khi assertion thất bại thông thường.
-- `targetVerified` ngăn cleanup chạy khi preflight chưa thành công.
-- Cleanup xóa **chỉ những tên do method sở hữu**, theo thứ tự queue rồi exchange.
-- Testcontainers dừng broker riêng sau suite; đây là lớp thu hồi tài nguyên thứ hai nếu test bị gián đoạn.
+- `@ServiceConnection` feeds `RabbitMQContainer`'s host/port into Spring Boot auto-configuration, avoiding external `spring.rabbitmq.host` settings.
+- `verifyTargetBroker` checks the container is running and `CachingConnectionFactory` points to **the exact mapped host/port** prior to declaring or deleting.
+- Each method generates UUID-suffixed names, preventing collisions with other tests running concurrently.
+- `@AfterEach` is always invoked by JUnit after a test method, even when normal assertions fail.
+- `targetVerified` prevents cleanup from running if preflight failed.
+- Cleanup deletes **only the names owned by the method**, in queue-then-exchange order.
+- Testcontainers stops the isolated broker after the suite; that acts as a second reclamation layer if tests are interrupted.
 
-**Giới hạn bảo vệ:** So sánh `getHost()`/`getPort()` chỉ phù hợp fixture `CachingConnectionFactory` đơn địa chỉ ở ví dụ. Với `addresses`, connection factory routing, proxy, TLS hoặc configurer riêng, những getter này có thể không phản ánh toàn bộ endpoint thực tế. Khi dùng cấu hình tùy biến, phải kiểm tra endpoint/vhost/identity của connection thật hoặc thiết kế một fixture chỉ cho phép kết nối vào mạng/container test. Không coi kiểm tra chuỗi host/port là cơ chế bảo mật tổng quát.
+**Guardrail limitation:** Comparing `getHost()`/`getPort()` only fits single-address `CachingConnectionFactory` fixtures as shown here. With `addresses`, routing connection factories, proxies, TLS, or custom configurers, those getters may not reflect the real endpoint. With custom setups, inspect the actual connection's endpoint/vhost/identity or design fixtures that can connect strictly into the test network/container. Never treat host/port string comparisons as a general-purpose security boundary.
 
-**Giới hạn thực thi:** Ví dụ được viết cho môi trường Spring Boot 3.5 + Testcontainers 1.x; cần biên dịch và chạy trên dự án thật để xác minh dependency/BOM. Bài STEP 4 tập trung soạn kiến thức; kết quả test được mô tả là **kỳ vọng**, không phải kết quả vừa chạy.
+**Execution caveat:** This example is written for Spring Boot 3.5 + Testcontainers 1.x; compile and run in a real project to verify dependencies/BOM. This authored knowledge lesson describes test outcomes as **expected**, not freshly executed runs.
 
-### 6.2. Nếu chỉ muốn dùng một queue tạm được broker cấp tên
+### 6.2. When You Only Need a Server-Named Ephemeral Queue
 
-Khi không cần binding tên cố định, `RabbitAdmin.declareQueue()` có thể tạo queue **server-named**, exclusive/auto-delete/non-durable. Dùng giá trị trả về thay vì đoán queue name:
+When a fixed binding name is unnecessary, `RabbitAdmin.declareQueue()` can create a **server-named**, exclusive/auto-delete/non-durable queue. Use the returned object instead of guessing the queue name:
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -337,18 +337,18 @@ String actualQueueName = created.getActualName();
 
 try {
     rabbitTemplate.convertAndSend("", actualQueueName, "test-only");
-    // Assert dựa trên actualQueueName.
+    // Assert based on actualQueueName.
 } finally {
-    // Chỉ khi broker/test identity đã được xác minh:
+    // Only once broker/test identity is verified:
     admin.deleteQueue(actualQueueName);
 }
 ```
 
-Chỉ dùng ví dụ trên với admin kết nối **broker test**. Queue exclusive bị ràng buộc với connection khai báo; nếu test sử dụng nhiều connection factory hoặc connection được tạo lại, có thể gặp `RESOURCE_LOCKED`. Với topology fanout/topic, có thể bind queue được cấp tên tới exchange riêng của test.
+Use the snippet above strictly with an admin connected to a **test broker**. Exclusive queues are bound to the declaring connection; if a test uses multiple connection factories or reconnects, `RESOURCE_LOCKED` can occur. With fanout/topic topologies, you can bind the server-named queue to the test's own exchange.
 
-## 7. Cleanup phải chạy sau assertion thất bại
+## 7. Cleanup Must Run After Assertion Failures
 
-Một test thường có nhiều điểm có thể ném exception: declare, publish, receive, convert, assertion, callback. Vì vậy, **không đặt delete sau assertion như dòng cuối cùng của method**:
+A test typically has multiple points that can throw: declare, publish, receive, convert, assertions, callbacks. Therefore, **never place `delete` after assertions as the last line of the method**:
 
 ```java
 @Test
@@ -358,130 +358,130 @@ void fragileTest() {
 
     assertThat(someResult()).isEqualTo("expected");
 
-    admin.deleteQueue("shared.queue"); // Bị bỏ qua nếu assertion lỗi!
+    admin.deleteQueue("shared.queue"); // Skipped if assertion fails!
 }
 ```
 
-Đặt cleanup ở `@AfterEach` hoặc khối `finally`, đồng thời tạo tài nguyên **sau khi đã xác minh môi trường**. Nếu setup thất bại giữa lúc khai báo exchange và queue, teardown vẫn nên cố dọn phần đã tạo: trong ví dụ chính, `targetVerified=true` trước các lệnh declare và hai tên đã được lưu trước khi gọi broker.
+Put cleanup in `@AfterEach` or `finally`, and create resources **only after verifying the environment**. If setup fails midway between declaring exchange and queue, teardown should still attempt cleaning what was created: in the main example, `targetVerified=true` is set before declarations and both names are saved prior to calling the broker.
 
-Tuy nhiên, một test process bị kill bằng `SIGKILL` hoặc máy CI mất điện sẽ không chạy `@AfterEach`. Đây là lý do cần một lớp cô lập mạnh hơn ở ngoài ứng dụng: container có vòng đời được quản lý, vhost riêng có hạn sử dụng, hoặc job thu gom tài nguyên test theo **run ID được cấp**. Không dùng job cleanup tìm tất cả queue có chữ `test` rồi xóa, vì dễ xóa nhầm tài nguyên do người khác sở hữu.
+However, a test process killed by `SIGKILL` or CI machine power loss will not run `@AfterEach`. That is why a stronger outer isolation layer is needed: lifecycle-managed containers, dedicated vhosts with TTLs, or a reaper job collecting test resources by **assigned run ID**. Never run cleanup jobs matching every queue containing `test`, which easily deletes resources owned by others.
 
-### 7.1. Có cần assert thao tác delete thành công?
+### 7.1. Should Delete Operations Be Asserted to Succeed?
 
-Nếu cleanup thất bại, nên hiển thị **lỗi cleanup** thay vì âm thầm bỏ qua. Test có thể pass chức năng nhưng fail cleanup; pipeline cần nhìn thấy nguồn tài nguyên còn lại. Ví dụ dùng kết quả boolean của `deleteQueue` và `deleteExchange` để báo lỗi.
+If cleanup fails, surface a **cleanup error** instead of silently swallowing it. A test may pass functionally yet fail cleanup; pipelines need visibility into leaked resources. For example, inspect the boolean return of `deleteQueue` and `deleteExchange` to raise errors.
 
-Trong code mẫu, nếu cả xóa queue và xóa exchange đều ném lỗi, exception phát sinh từ `finally` có thể che exception ban đầu. Trong test framework production, dùng bộ quản lý cleanup thu thập mọi lỗi rồi báo gộp/suppressed exception; vẫn giữ nguyên nguyên tắc không thao tác quá phạm vi sở hữu.
+In the sample code, if both deleting the queue and deleting the exchange throw, an exception from `finally` can mask the earlier failure. In production test frameworks, use a cleanup manager that collects all failures and attaches suppressed exceptions, while keeping the rule of never touching outside-ownership resources.
 
-### 7.2. Không tự động hồi sinh topology sau khi xóa
+### 7.2. Avoid Auto-Reviving Topology After Deletion
 
-`RabbitAdmin` có khả năng khai báo lại các bean `Declarable` trong Spring ApplicationContext khi connection được thiết lập mới. Nếu topology test được khai báo thành singleton `@Bean Queue/Exchange/Binding` rồi bạn xóa thủ công trong `@AfterEach`, một lần reconnect sau đó có thể **khai báo lại** đối tượng tưởng đã xóa.
+`RabbitAdmin` can redeclare `Declarable` beans in the Spring `ApplicationContext` whenever a connection re-establishes. If test topology is registered as singleton `@Bean Queue/Exchange/Binding` objects and then deleted manually in `@AfterEach`, a subsequent reconnect may **redeclare** what you thought was deleted.
 
-Đối với tài nguyên tạm chỉ tồn tại trong một test method, tạo bằng `admin.declareQueue`/`admin.declareExchange` trực tiếp như ví dụ và **không** đồng thời cung cấp thành các bean persistent. Nếu đã bật `redeclareManualDeclarations` hoặc có admin custom ghi nhớ khai báo runtime, cần kiểm tra chính sách trước khi quyết định xóa. Trên broker Testcontainers, việc dừng container cuối suite giúp xóa sạch những topology còn tồn tại.
+For ephemeral resources scoped to one test method, declare them directly via `admin.declareQueue`/`admin.declareExchange` as shown here rather than also registering persistent Spring beans. If `redeclareManualDeclarations` is enabled or a custom admin caches runtime declarations, review its policy before deleting. On Testcontainers brokers, stopping the container at suite end wipes any remaining topology.
 
-## 8. Những biện pháp chưa đủ để chứng minh cách ly
+## 8. Measures Insufficient to Prove Isolation
 
-| Biện pháp | Vì sao chưa đủ? | Cách bổ sung |
+| Measure | Why insufficient? | What to add |
 | --- | --- | --- |
-| `@ActiveProfiles("test")` | Test profile vẫn có thể đọc secret/override broker thật | Dedicated broker/endpoint và guard |
-| `@Transactional` + `@Rollback` | Rollback DB không hoàn tác message đã publish, ACK, purge hay declare | Tách broker/vhost và cleanup RabbitMQ riêng |
-| `@DirtiesContext` | Đóng Spring context **không tự xóa** mọi queue/exchange durable trên broker | Delete resource thuộc test hoặc hủy container |
-| `autoDelete=true` | Queue chưa từng có consumer có thể không được tự xóa | Explicit cleanup hoặc queue TTL phù hợp |
-| `durable=false` | Queue vẫn tồn tại khi broker đang chạy | Explicit delete hoặc hủy broker |
-| `message TTL=5s` | Chỉ message hết hạn; exchange/queue/binding vẫn tồn tại | Queue TTL hoặc delete |
-| Đặt tên `test.queue` | Hai pipeline chạy song song vẫn dùng chung tên | Prefix + run ID / UUID |
-| Chỉ `purgeQueue` ở `@BeforeEach` | Phá dữ liệu nếu target sai; unacked không bị purge | Tạo queue mới, không purge shared queue |
-| Assert test method pass | Không kiểm tra resource còn sót, khác với cleanup pass | Teardown + kiểm chứng rò rỉ resource |
+| `@ActiveProfiles("test")` | Test profile can still read real broker secrets/overrides | Dedicated broker/endpoint and guard |
+| `@Transactional` + `@Rollback` | DB rollback does not undo RabbitMQ publishes, ACKs, purges, or declarations | Separate broker/vhost and dedicated RabbitMQ cleanup |
+| `@DirtiesContext` | Closing Spring context **does not delete** durable queues/exchanges on the broker | Delete test-owned resources or destroy container |
+| `autoDelete=true` | Queues that never had a consumer may not auto-delete | Explicit cleanup or suitable queue TTL |
+| `durable=false` | Queue remains while the broker stays running | Explicit delete or destroy broker |
+| `message TTL=5s` | Only messages expire; exchanges/queues/bindings remain | Queue TTL or delete |
+| Naming `test.queue` | Two parallel pipelines still share the same name | Prefix + run ID / UUID |
+| Only `purgeQueue` in `@BeforeEach` | Destroys data if target is wrong; unacked messages are untouched | Create fresh queues, never purge shared queues |
+| Asserting test method passes | Does not check leftover resources, unlike passing cleanup | Teardown + resource leak verification |
 
-**Lưu ý:** RabbitMQ queue `auto-delete` và `x-expires` phục vụ lifecycle của queue, không bảo đảm message đã được consumer xử lý thành công. Các cấu hình retry, dead-letter và quorum queue có các điều kiện riêng; không dùng chúng như cơ chế cleanup tổng quát.
+**Note:** RabbitMQ queue `auto-delete` and `x-expires` govern queue lifecycle, not whether consumers finished processing messages. Retry, dead-letter, and quorum queue settings each have distinct conditions; never use them as a generic cleanup mechanism.
 
-## 9. Kiểm thử song song và tránh nhiễu chéo
+## 9. Parallel Testing and Avoiding Cross-Interference
 
-Hai test chạy cùng lúc sẽ dễ lẫn dữ liệu nếu:
+Two concurrent tests easily mix data if:
 
-- Cả hai dùng một queue tên `it.orders.queue`.
-- Một test purge queue trong lúc test kia chờ message.
-- Hai listener cùng nhận từ queue; một listener lấy message mà test kia đang assert.
-- Một test thay binding hoặc xóa exchange trong khi test kia publish.
-- Callback `RabbitTemplate.setReturnsCallback(...)` bị ghi đè trong context chia sẻ.
-- Test dùng một vhost chung và cùng khai báo policy hay DLX mặc định.
+- Both use a queue named `it.orders.queue`.
+- One test purges the queue while the other awaits a message.
+- Two listeners read the same queue; one steals a message the other test is asserting on.
+- One test swaps bindings or deletes an exchange while the other publishes.
+- `RabbitTemplate.setReturnsCallback(...)` is overwritten in a shared context.
+- Tests share one vhost and overwrite vhost-wide policies or default DLXs.
 
-Cách xử lý:
+Mitigations:
 
-1. **Mỗi test method** có UUID/prefix riêng nếu thay đổi topology hoặc cần kiểm tra queue rỗng.
-2. **Mỗi suite/run** có broker/vhost riêng khi test phá hủy hoặc mô phỏng lỗi.
-3. Không bật listener nghiệp vụ consume queue mà test đang dùng để kiểm tra routing thô. Nếu cần test listener, mỗi test có queue riêng và instance/consumer được quản lý vòng đời.
-4. Khi publish, gắn `messageId` hoặc `correlationId` độc nhất để xác định message thuộc test nào.
-5. Với kiểm thử song song, không dùng biến static mutable lưu `queueName`/`exchangeName` chung giữa các method.
-6. Nếu cần test crash/recovery/chaos, một broker/container **riêng cho test đó**, không chia sẻ với suite chạy bình thường.
-7. Không dùng `Thread.sleep(500)` để đồng bộ hóa cleanup; dùng latch/event, bounded receive và các điều kiện quan sát có timeout.
+1. **Each test method** gets its own UUID/prefix when changing topology or asserting empty queues.
+2. **Each suite/run** gets its own broker/vhost when running destructive or fault tests.
+3. Never let business listeners consume a queue used by a test inspecting raw routing. If testing listeners, give each test its own queue and manage consumer lifecycles.
+4. When publishing, attach a unique `messageId` or `correlationId` to identify which test owns the message.
+5. In parallel tests, never store shared `queueName`/`exchangeName` in static mutable fields across methods.
+6. When testing crashes/recovery/chaos, dedicate a broker/container **to that test alone** rather than sharing with normal suites.
+7. Never use `Thread.sleep(500)` to synchronize cleanup; use latches/events, bounded receives, and observable conditions with timeouts.
 
-Ví dụ lỗi đua:
+Example race condition:
 
 ```text
 Test A: publish A --> queue=it.shared
 Test B: purge it.shared
-Test A: receive timeout
+Test A: receive times out
 Test B: publish B --> it.shared
-Test A: receive B -> assertion sai
+Test A: receives B -> wrong assertion
 
-Nguyên nhân gốc: hai bài test sở hữu cùng queue.
+Root cause: two tests own the same queue.
 ```
 
-Một bảng định danh resource theo test run nên được ghi log có kiểm soát (run ID, queue, exchange, vhost test). Nó giúp truy vết cleanup lỗi nhưng không được lộ credentials.
+Maintain an audit log of resource identifiers per test run without exposing credentials (run ID, queue, exchange, test vhost) to trace cleanup bugs.
 
-## 10. Nếu bắt buộc dùng broker tích hợp chung
+## 10. If You Must Use a Shared Integration Broker
 
-Có tổ chức chưa thể tạo container trong CI. Khi đó, không tự ý dùng tài khoản có quyền trên `/` production và cố gắng “dọn cẩn thận”. Cần thiết kế **vhost riêng cho pipeline**:
+Some organizations cannot spin up containers in CI. In that case, do not use an account with access to production `/` and try to "clean up carefully". Design **dedicated per-pipeline vhosts**:
 
 ```text
-RabbitMQ broker tích hợp
-    /app-shared          <- các dịch vụ tích hợp chung
-    /it-run-20261128-a   <- run A, user A giới hạn quyền
-    /it-run-20261128-b   <- run B, user B giới hạn quyền
+Shared integration RabbitMQ broker
+    /app-shared          <- shared integration services
+    /it-run-20261128-a   <- run A, restricted user A
+    /it-run-20261128-b   <- run B, restricted user B
 ```
 
-Quy trình tối thiểu:
+Minimum workflow:
 
-- Pipeline **provision** vhost test và user test tách biệt; ghi lại tên vhost, run ID và owner.
-- User test chỉ có quyền `configure/write/read` trong vhost của run. Nếu có thể, giới hạn regex tài nguyên chỉ tới prefix `it.<runId>.`.
-- Test chỉ nhận URI/credentials của vhost đã cấp và có guard fail closed nếu thiếu/mismatch.
-- Tạo resource có prefix tương ứng, dọn chúng theo danh sách sở hữu. Khi run kết thúc, pipeline teardown vhost **đúng ID** của run.
-- Khi pipeline chết, một job quản trị riêng thu gom vhost test quá hạn dựa trên metadata/registry tin cậy, có log/audit. Không match toàn broker bằng prefix chung `test`.
-- Cấm thử nghiệm `purgeQueue`, `deleteExchange`, `delete_vhost` hoặc policy toàn cục trên môi trường chung ngoài phạm vi được cấp.
+- Pipeline **provisions** an isolated test vhost and test user, recording vhost name, run ID, and owner.
+- Test user gets `configure/write/read` permissions only inside that run's vhost. Where possible, restrict resource regexes to prefix `it.<runId>.`.
+- Tests receive only the provisioned vhost's URI/credentials and enforce a fail-closed guard on missing/mismatched target.
+- Create prefixed resources and delete them from an ownership list. When the run finishes, the pipeline tears down **only that run's exact vhost ID**.
+- If a pipeline dies, a separate admin janitor reclaims expired test vhosts using trusted metadata/registry with audit logs—never matching across the broker by generic `test` prefixes.
+- Forbid running `purgeQueue`, `deleteExchange`, `delete_vhost`, or global policies on shared environments outside granted scopes.
 
-RabbitMQ AMQP 0-9-1 không cung cấp lệnh tạo vhost trực tiếp cho client bình thường; việc provision vhost thực hiện qua công cụ quản trị/Management API với quyền phù hợp. Đừng nhúng credentials quản trị broker vào test code của mỗi nhóm.
+RabbitMQ AMQP 0-9-1 does not let normal clients create vhosts directly; vhost provisioning runs via admin tools/Management API with elevated permissions. Never embed broker admin credentials in every team's test code.
 
-Nếu không thể cấp vhost riêng lẫn user test giới hạn quyền, chỉ thực hiện unit test/in-process và báo rõ integration test không có môi trường an toàn để chạy.
+If neither dedicated vhosts nor scoped test users can be provisioned, run only unit/in-process tests and explicitly report that no safe integration environment is available.
 
-## 11. Dữ liệu thử nghiệm và rủi ro ở consumer
+## 11. Test Data and Consumer Risks
 
-Ngay cả khi không purge/delete, test vẫn có thể **tiêu thụ dữ liệu môi trường khác**:
+Even without purging or deleting, tests can **consume data from another environment**:
 
 ```java
-// Nếu orders.created là queue chung, đây là một hành động thay đổi trạng thái!
+// If orders.created is a shared queue, this mutates live state!
 Object event = rabbitTemplate.receiveAndConvert("orders.created");
 ```
 
-`receiveAndConvert` đọc và nhận message từ queue; đó không phải thao tác xem trước. Delivery có thể được ACK, khiến consumer nghiệp vụ không còn cơ hội xử lý. Tương tự, một `@RabbitListener(queues = "orders.created")` trong context test có thể trở thành competing consumer với dịch vụ thật.
+`receiveAndConvert` consumes and removes messages from the queue; it is not a read-only peek. Deliveries can be ACKed, depriving real business consumers of processing them. Likewise, a `@RabbitListener(queues = "orders.created")` in a test context can become a competing consumer against real services.
 
-Cách kiểm thử an toàn:
+Safe testing practices:
 
-- Tạo queue **riêng** và bind với exchange **riêng** trên broker test.
-- Không đặt listener test vào queue production, kể cả chỉ để log.
-- Không dùng dữ liệu người dùng thật hoặc payload production nếu không cần thiết; tạo sự kiện tổng hợp có ID riêng.
-- Nếu test cần đọc một mẫu từ hệ thống chia sẻ, dùng API quan sát/metric hoặc bản sao dữ liệu được cấp phép, không `basic.get` trực tiếp trên queue nghiệp vụ.
-- Nếu test lỗi retry/DLQ, dùng DLQ, retry queue, delay exchange của **run**, tránh đẩy message thử nghiệm vào luồng báo động thật.
-- Nếu test publisher confirm/return, kiểm tra correlation ID và chỉ dùng exchange/queue trong vhost test; không đưa request thử vào fanout exchange thật.
+- Create **dedicated** queues bound to **dedicated** exchanges on a test broker.
+- Never attach test listeners to production queues, not even just for logging.
+- Never use real user data or production payloads unnecessarily; generate synthetic events with dedicated IDs.
+- If a test needs sample inspection from a shared system, use observation APIs/metrics or an authorized copy—never `basic.get` on live business queues.
+- For retry/DLQ tests, use the **run's** own DLQ, retry queue, and delay exchange rather than pushing test errors into live alert queues.
+- For confirm/return tests, verify correlation IDs and touch only exchanges/queues in the test vhost; never send test requests into live fanout exchanges.
 
-Đặc biệt, `AcknowledgeMode.NONE`, `AUTO` hay `MANUAL` chỉ quyết định thời điểm ACK, **không biến việc đọc queue thành read-only**.
+Notably, `AcknowledgeMode.NONE`, `AUTO`, or `MANUAL` only govern ACK timing—**none of them turns queue reads into read-only inspection**.
 
-## 12. Dọn đúng cách cho DLQ, retry, TTL và quorum queue
+## 12. Properly Cleaning Up DLQs, Retries, TTLs, and Quorum Queues
 
-Các bài reliability thường tạo nhiều resource liên quan nhau:
+Reliability tests often create multiple interrelated resources:
 
 ```mermaid
 flowchart LR
-    P["Producer test"] --> X{{"it.main.exchange"}}
+    P["Test producer"] --> X{{"it.main.exchange"}}
     X --> Q[("it.main.queue")]
     Q -->|"reject requeue=false"| DX{{"it.dead.exchange"}}
     DX --> DQ[("it.dead.queue")]
@@ -489,93 +489,93 @@ flowchart LR
     RX --> RQ[("it.retry.queue")]
 ```
 
-Một lần test có thể tạo tới ba exchange, ba queue và các binding. Chỉ xóa queue chính sẽ còn lại DLQ, retry queue và exchange cũ.
+One test can create up to three exchanges, three queues, and multiple bindings. Deleting only the main queue leaves orphaned DLQs, retry queues, and exchanges behind.
 
-Đề xuất quản lý **registry tài nguyên sở hữu**, không hardcode lại tên khi cleanup:
+Maintain an **owned-resource registry** instead of re-hardcoding names during cleanup:
 
 ```java
-// Pseudocode: chỉ minh họa nguyên tắc registry.
+// Pseudocode: illustrates the registry principle only.
 Deque<String> ownedQueues = new ArrayDeque<>();
 Deque<String> ownedExchanges = new ArrayDeque<>();
 
-// Khi declare thành công hoặc có thể đã thành công ở broker:
+// When declaration succeeds or may have succeeded on the broker:
 ownedExchanges.push(exchangeName);
 admin.declareExchange(exchange);
 ownedQueues.push(queueName);
 admin.declareQueue(queue);
 
-// @AfterEach trên broker test đã xác minh:
-// 1. Dừng/đóng consumer của run.
-// 2. Xóa các queue được tạo.
-// 3. Xóa các exchange.
-// 4. Ghi lại lỗi cleanup và không xóa tài nguyên không thuộc registry.
+// @AfterEach on verified test broker:
+// 1. Stop/close run's consumers.
+// 2. Delete created queues.
+// 3. Delete exchanges.
+// 4. Log cleanup errors and never delete resources outside the registry.
 ```
 
-Nếu dùng queue type **quorum**, không giả định nó hỗ trợ mọi tổ hợp `exclusive`, `auto-delete` như classic queue. Quorum queue là queue bền vững, không dành cho kiểu queue tạm chỉ phục vụ một request. Khi test quorum, tạo tên riêng trên broker/cluster thử nghiệm rồi xóa đúng resource theo lifecycle của test.
+When using **quorum** queues, do not assume they support every `exclusive`/`auto-delete` combination like classic queues. Quorum queues are durable by design, not ephemeral per-request queues. When testing quorum queues, create unique names on a test broker/cluster and delete them explicitly per test lifecycle.
 
-`x-expires` có ích như **lớp thu hồi dự phòng** cho queue test lâu không dùng, nhưng chỉ xóa queue khi broker xác định nó unused đủ thời gian; không xóa chắc chắn đúng thời điểm assertion xong. Đặt chính sách queue TTL của vhost test với phạm vi rõ ràng; tuyệt đối không đặt policy regex `.*` lên môi trường chung nếu không được phân quyền và phê duyệt cho toàn vhost đó.
+`x-expires` works as a **fallback reclamation layer** for idle test queues, deleting a queue only after RabbitMQ sees it unused long enough; it does not clean up immediately upon assertion finish. Scope test-vhost queue TTL policies narrowly; never apply `.*` regex policies on shared environments without vhost-wide approval.
 
-Nếu dùng message TTL, message expire có thể dead-letter sang DLQ, khiến dữ liệu test vẫn còn ở broker dưới queue khác. Cleanup phải xét toàn bộ tuyến dead-letter.
+With message TTL, expired messages can dead-letter to a DLQ, leaving test data sitting in another queue on the broker. Cleanup must account for the entire dead-letter path.
 
-## 13. Kiểm soát chạy test và CI
+## 13. Controlling Test Execution and CI
 
-Một pipeline integration test đáng tin cậy gồm các bước kiểm soát phạm vi:
+A reliable integration test pipeline enforces scope checks across stages:
 
-| Thời điểm | Việc cần bảo đảm | Bằng chứng |
+| Stage | What to guarantee | Evidence |
 | --- | --- | --- |
-| Trước test | Container/vhost test đã khởi tạo, credentials tách biệt | Container ID, mapped endpoint, vhost |
-| Trước declare/publish | Đích connection đúng môi trường và đúng chủ sở hữu | Guard thành công, run ID rõ |
-| Trước purge/delete | Tên resource nằm trong registry của run | Tên chính xác, không dựa trên wildcard |
-| Trong test | Không có consumer ngoài test tranh queue; callback tách biệt | Consumer count, correlation ID |
-| Sau từng method | Queue/exchange của method được xóa hoặc báo lỗi cleanup | Teardown result |
-| Sau suite | Container/vhost test được thu hồi | Testcontainers lifecycle hoặc provisioner |
-| Sau sự cố CI | Không còn resource stale vượt quá chính sách giữ | Job cleanup theo run ID, audit |
+| Before test | Test container/vhost initialized, isolated credentials | Container ID, mapped endpoint, vhost |
+| Before declare/publish | Connection target matches environment and owner | Guard passes, explicit run ID |
+| Before purge/delete | Resource name is in the run's ownership registry | Exact name match, never wildcards |
+| During test | No external consumer stealing from queue; isolated callbacks | Consumer count, correlation ID |
+| After each method | Method's queues/exchanges deleted or cleanup error raised | Teardown outcome |
+| After suite | Test container/vhost reclaimed | Testcontainers lifecycle or provisioner |
+| After CI failure | No stale resources past retention policy | Cleanup job keyed by run ID, audit logs |
 
-Một số biện pháp triển khai hữu ích:
+Useful implementation practices:
 
-- Tách task `unitTest` và `integrationTest`; integration test có Docker requirement rõ ràng và chỉ đọc môi trường test.
-- Không dùng test container `withReuse(true)` trong CI nếu mục tiêu là mỗi pipeline có broker sạch hoàn toàn.
-- Giữ image/tag RabbitMQ được kiểm soát thay vì tự động đổi sang `latest`; xem xét cập nhật định kỳ có chủ ý.
-- Khi chạy pipeline song song, không dùng chung vhost, queue hay callback namespace.
-- Thu hồi container thuộc run hiện tại, không gọi `docker system prune` hoặc xóa toàn bộ container trên máy CI dùng chung.
-- Chỉ export log và test report đã lọc; không đưa password/URI có credentials vào artifact.
-- Khi broker test không tạo được hoặc guard không khớp, **fail test**; không fallback sang RabbitMQ đang chạy ở `localhost:5672`.
+- Separate `unitTest` and `integrationTest` tasks; integration tests state Docker requirements clearly and read only test config.
+- Do not enable `withReuse(true)` in CI when the goal is a completely clean broker per pipeline.
+- Pin controlled RabbitMQ image tags instead of silently pulling `latest`; schedule deliberate upgrades.
+- When running parallel pipelines, never share vhosts, queues, or callback namespaces.
+- Reclaim only containers owned by the current run; never run `docker system prune` or delete all containers on shared CI runners.
+- Export only sanitized logs and test reports; strip passwords/credential URIs from artifacts.
+- When a test broker cannot start or a guard fails, **fail the test**; never fall back to `localhost:5672`.
 
-**Vì sao không rollback bằng restart context?** Spring context reset có thể đóng connection/consumer nhưng không hoàn tác dữ liệu đã publish. RabbitMQ có thể giữ durable queues và messages sau khi ứng dụng test thoát. Vì vậy cleanup của resource broker phải được xem như một phần của thiết kế test, không chỉ là việc đóng Spring.
+**Why doesn't restarting the context roll back broker state?** Resetting a Spring context closes connections/consumers, yet does not undo published data. RabbitMQ can retain durable queues and messages after the test app exits. Broker resource cleanup must be designed into tests, not assumed from shutting down Spring.
 
-## 14. Quan sát rò rỉ tài nguyên sau test
+## 14. Detecting Resource Leaks After Tests
 
-Một suite có thể pass nhưng vẫn tạo ngày càng nhiều queue trên broker test được giữ lâu. Nên thu thập:
+A suite can pass while steadily accumulating queues on a long-lived test broker. Monitor:
 
-| Metric hoặc tín hiệu | Ý nghĩa khi tăng bất thường |
+| Metric or signal | Meaning on abnormal increase |
 | --- | --- |
-| Số queue/exchange có prefix run đã kết thúc | Tài nguyên không được delete hoặc job cleanup thất bại |
-| Queue `messages_ready` còn sau test | Dữ liệu test chưa được xử lý/dọn |
-| Queue `messages_unacknowledged` | Consumer còn active hoặc ACK bị treo |
-| Số consumer/connection còn sống | Listener không được stop hoặc context không đóng |
-| `RESOURCE_LOCKED` | Queue exclusive đang bị connection khác sử dụng |
-| `PRECONDITION_FAILED` | Test tái sử dụng tên queue với arguments không khớp |
-| `ACCESS_REFUSED` | Sai vhost, user thiếu quyền hoặc test trỏ nhầm môi trường |
-| CI cleanup failures | Test logic có thể đã pass nhưng resource bị rò rỉ |
+| Queues/exchanges prefixed with finished run IDs | Resources not deleted or cleanup job failed |
+| Queue `messages_ready` left after test | Test data not consumed/cleaned |
+| Queue `messages_unacknowledged` | Active consumer left open or hung ACK |
+| Live consumer/connection count | Listener not stopped or context unclosed |
+| `RESOURCE_LOCKED` | Exclusive queue held by another connection |
+| `PRECONDITION_FAILED` | Test reused a queue name with mismatched arguments |
+| `ACCESS_REFUSED` | Wrong vhost, under-privileged user, or wrong target environment |
+| CI cleanup failures | Functional test passed while resources leaked |
 
-**Không dùng danh sách queue production để “kiểm chứng” cleanup** nếu test không có quyền quan sát dữ liệu đó. Trên broker Testcontainers, có thể lấy thông tin từ Management API hoặc `AmqpAdmin.getQueueProperties` cho các queue tên cụ thể thuộc run. Sau khi `deleteQueue`, `getQueueProperties` có thể trả `null` khi queue không còn; nếu nó ném exception do mất kết nối, xử lý thành lỗi infrastructure thay vì tuyên bố cleanup pass.
+**Never list production queues to "verify" cleanup** when tests lack permission to inspect that data. On a Testcontainers broker, query Management API or `AmqpAdmin.getQueueProperties` for specific run-owned queue names. After `deleteQueue`, `getQueueProperties` can return `null` once gone; if it throws due to connection loss, treat that as an infrastructure failure rather than declaring cleanup passed.
 
-Nếu cần đo đầy đủ exchange/binding còn sót, dùng Management API với credential chỉ trong vhost test hoặc quan sát broker/container test. Không dùng quyền admin rộng chỉ để assert một queue đã xóa.
+If you need full checks for leftover exchanges/bindings, query Management API with test-vhost-scoped credentials or inspect the test container. Never grant broad admin rights merely to assert a queue was deleted.
 
-## 15. Thí nghiệm thực hành có tiêu chí kiểm chứng
+## 15. Hands-On Experiments with Verification Criteria
 
-### Thí nghiệm A — mỗi test method có queue riêng
+### Experiment A — Dedicated Queue per Test Method
 
-1. Chạy `RabbitResourceIsolationTest` với Docker/Testcontainers.
-2. Thêm log `exchangeName`/`queueName` không chứa credential.
-3. Kiểm tra hai test method có UUID khác nhau và mỗi method nhận đúng payload.
-4. Khi mỗi method kết thúc, xác nhận queue/exchange tương ứng không còn trong broker test.
+1. Run `RabbitResourceIsolationTest` with Docker/Testcontainers.
+2. Log `exchangeName`/`queueName` (without credentials).
+3. Verify both test methods get distinct UUIDs and each receives only its own payload.
+4. Once each method completes, confirm its queue/exchange no longer exists in the test broker.
 
-**Đạt:** Không có tên resource bị tái sử dụng giữa hai method, không còn queue/exchange của method trước.
+**Pass:** No resource name reused across methods, zero leftover queues/exchanges from prior methods.
 
-### Thí nghiệm B — assertion thất bại vẫn cleanup
+### Experiment B — Cleanup Still Runs After Assertion Failure
 
-Thêm một method trong broker Testcontainers:
+Add a method in the Testcontainers suite:
 
 ```java
 @Test
@@ -583,74 +583,74 @@ void intentionallyFailsToExerciseTeardown() {
     rabbitTemplate.convertAndSend(
             exchangeName, "item.created", "from-failing-test");
 
-    assertThat("actual").isEqualTo("expected"); // Thất bại có chủ đích.
+    assertThat("actual").isEqualTo("expected"); // Intentional failure.
 }
 ```
 
-Sau khi test báo đỏ, kiểm tra teardown `@AfterEach` vẫn chạy và xóa queue/exchange thuộc test. Xóa hoặc disable thí nghiệm này khỏi suite chính sau khi quan sát xong.
+After the test turns red, verify `@AfterEach` teardown still executes and deletes the test's queue/exchange. Remove or disable this experiment from the main suite once verified.
 
-**Đạt:** Test thất bại vì assertion nhưng không để lại queue/exchange của nó.
+**Pass:** The test fails on the assertion without leaving behind its queue/exchange.
 
-### Thí nghiệm C — kiểm tra fail-closed khi đích không hợp lệ
+### Experiment C — Verifying Fail-Closed on Invalid Target
 
-Trong **fixture test cô lập**, cố ý cấu hình `RabbitTemplate` dùng endpoint không trùng Testcontainers. Gọi `verifyTargetBroker()` trước khi declare. Đảm bảo test dừng, không thực hiện delete hay purge. Chỉ thử bằng broker giả hoặc container test thứ hai; **không** dùng credentials/môi trường thật để “thử xóa nhầm”.
+In an **isolated test fixture**, intentionally configure `RabbitTemplate` to point to an endpoint mismatching Testcontainers. Call `verifyTargetBroker()` before declaring. Confirm the test aborts without executing delete or purge. Test only with a dummy broker or a second test container; **never** use real credentials/environments to "test accidental deletion".
 
-**Đạt:** Guard ngăn thao tác thay đổi trạng thái ngay khi phát hiện sai target.
+**Pass:** The guard halts state-mutating operations immediately upon detecting a mismatched target.
 
-### Thí nghiệm D — hai test chạy song song
+### Experiment D — Two Parallel Tests
 
-Chạy hai method độc lập, mỗi method tạo UUID resource riêng. Publish vào queue của từng method với payload chứa run ID riêng, kiểm tra nhận đúng. Sau đó so sánh với thiết kế lỗi dùng tên queue cố định để giải thích race, không cần tạo thao tác purge phá hủy thật.
+Run two independent methods, each generating UUID-named resources. Publish to each method's queue with run-ID-tagged payloads and assert accurate receipt. Compare against the broken design using a fixed queue name to explain the race without needing destructive real purges.
 
-**Đạt:** Không có message lẫn, không có test xóa tài nguyên của test khác.
+**Pass:** Zero mixed messages, neither test deletes the other's resources.
 
-### Thí nghiệm E — auto-delete khác explicit deletion
+### Experiment E — Auto-Delete vs. Explicit Deletion
 
-Tạo một queue `autoDelete=true` không có consumer, chỉ dùng `receiveAndConvert`; quan sát việc không thể dựa vào auto-delete để nó tự biến mất. Dùng `admin.deleteQueue` **trên queue test đó** để thu hồi. Lặp lại với exclusive queue do broker cấp tên và đóng connection riêng, giải thích điều kiện vòng đời khác nhau.
+Create an `autoDelete=true` queue with no consumer, polling only with `receiveAndConvert`; observe that you cannot rely on auto-delete to remove it automatically. Call `admin.deleteQueue` **on that test queue** to reclaim it. Repeat with a server-named exclusive queue and close its connection, explaining the differing lifecycle triggers.
 
-**Đạt:** Nêu được điểm khác giữa auto-delete, exclusive, queue TTL và thao tác delete chủ động.
+**Pass:** Articulate the differences between auto-delete, exclusive, queue TTL, and explicit deletion.
 
-### Thí nghiệm F — DLQ/retry cleanup
+### Experiment F — DLQ/Retry Cleanup
 
-Tạo một tập queue chính, retry queue, DLQ và hai exchange với prefix của run. Đẩy một message lỗi vào DLQ; kiểm tra registry tài nguyên rồi teardown tất cả. Sau suite, xác nhận không còn message test trong bất kỳ queue nào thuộc run.
+Create a set of main queue, retry queue, DLQ, and two exchanges using the run prefix. Route a failed message into the DLQ; inspect the resource registry and tear down everything. After the suite, confirm no test messages remain in any queue owned by the run.
 
-**Đạt:** Không chỉ dọn queue chính rồi bỏ lại DLQ/retry queue.
+**Pass:** Cleanup covers DLQ and retry queues rather than deleting only the main queue.
 
-## 16. Tình huống lựa chọn chiến lược
+## 16. Strategy Selection by Scenario
 
-| Tình huống | Chiến lược nên chọn | Không nên làm |
+| Scenario | Recommended strategy | Avoid |
 | --- | --- | --- |
-| Unit test publisher gọi đúng exchange/key | Mock `RabbitTemplate` hoặc test unit | Khởi động broker rồi purge queue thật |
-| Integration test direct/topic/fanout | Testcontainers, queue/exchange unique mỗi test | Dùng exchange chung và thay binding |
-| Kiểm thử listener và ACK | Queue riêng, listener test riêng, bounded wait | Gắn listener test lên queue business |
-| Test retry và DLQ | Broker/vhost cô lập, đầy đủ retry/DLQ namespace | Dùng DLQ đang phục vụ cảnh báo khác |
-| Test quorum failover, kill node | Cluster thử nghiệm riêng có thể phá hủy | Dừng node trong cluster dùng chung |
-| CI không có Docker nhưng có broker tích hợp | Vhost test được cấp và user giới hạn quyền | Fallback sang vhost `/` mặc định |
-| Chạy parallel nhiều test/suite | UUID/prefix theo run và ownership registry | `purgeQueue("test.queue")` ở `@BeforeEach` |
-| Dữ liệu test cần lưu để debug | Giữ broker/container test theo run và thời hạn rõ | Không xóa resource shared để “reset” |
-| Pipeline bị kill giữa teardown | Container lifecycle + janitor dựa run ID | Quét wildcard xóa mọi queue có từ `test` |
+| Unit test checking publisher calls right exchange/key | Mock `RabbitTemplate` or pure unit test | Starting a broker and purging a real queue |
+| Integration test for direct/topic/fanout | Testcontainers, unique queue/exchange per test | Sharing one exchange and swapping bindings |
+| Testing listeners and ACKs | Dedicated queue, dedicated test listener, bounded wait | Attaching test listeners to business queues |
+| Testing retries and DLQ | Isolated broker/vhost, full retry/DLQ namespace | Using a DLQ that feeds live operational alerts |
+| Testing quorum failover, node kills | Dedicated destructible test cluster | Stopping nodes in a shared cluster |
+| CI lacks Docker yet provides integration broker | Provisioned test vhost and restricted user | Falling back to default `/` vhost |
+| Parallel multi-test/multi-suite execution | Run-scoped UUID/prefix and ownership registry | `purgeQueue("test.queue")` in `@BeforeEach` |
+| Retaining test data for debugging | Keep isolated test broker/container with expiry | Deleting shared resources to "reset" |
+| Pipeline killed mid-teardown | Container lifecycle + janitor keyed by run ID | Wildcard-deleting every queue containing `test` |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao `@Transactional` và `@Rollback` không hoàn tác một lệnh `RabbitAdmin.purgeQueue`?
-2. `purgeQueue` ảnh hưởng `messages_ready` hay cả các message `unacked`?
-3. Điều gì có thể xảy ra khi hai bài test dùng cùng queue cố định và một bài purge ở `@BeforeEach`?
-4. Vì sao đặt prefix `it.` chưa đủ để bảo vệ dữ liệu khi tài khoản có quyền trên vhost chung?
-5. `durable=false` có bảo đảm queue tự xóa ngay sau test không?
-6. Queue `autoDelete=true` nhưng chưa bao giờ có consumer có chắc bị xóa không?
-7. Khi nào nên dùng queue `exclusive` hoặc server-generated name?
-8. Vì sao message TTL không tự dọn exchange và binding?
-9. `@DirtiesContext` có bảo đảm mọi durable queue do test khai báo được xóa không?
-10. Khi `@BeforeEach` khai báo exchange thành công nhưng queue khai báo thất bại, teardown nên xử lý thế nào?
-11. Nếu test fail do sai broker endpoint, cleanup nên xóa tài nguyên nào?
-12. Điều gì có thể xảy ra khi test `receiveAndConvert("orders.created")` trên queue được dịch vụ thật sử dụng?
-13. Vì sao phải kiểm tra tất cả DLQ/retry queue của run thay vì chỉ queue chính?
-14. Testcontainers static container chia sẻ trong class có an toàn cho parallel method không? Còn cần điều kiện gì?
-15. Khi test gặp `PRECONDITION_FAILED` lúc declare một tên queue cũ, nên kiểm tra điều gì trước khi “dọn” bằng cách xóa queue?
-16. Khi nào cần vhost riêng dù đã có Testcontainers, và ai được quyền tạo/xóa vhost?
-17. Một pipeline cleanup bị mất kết nối trước khi xóa resource sẽ để lại trạng thái gì; nên phát hiện ra sao?
-18. Nếu broker tạm không có sẵn, tại sao việc fallback tới `localhost:5672` có thể nguy hiểm?
+1. Why don't `@Transactional` and `@Rollback` undo a `RabbitAdmin.purgeQueue` command?
+2. Does `purgeQueue` affect `messages_ready` or also `unacked` messages?
+3. What can go wrong when two tests share a fixed queue and one purges in `@BeforeEach`?
+4. Why isn't an `it.` prefix enough to protect data when an account has permissions on a shared vhost?
+5. Does `durable=false` guarantee a queue self-deletes right after a test?
+6. Will an `autoDelete=true` queue that never had a consumer definitely be deleted?
+7. When should you use an `exclusive` or server-generated queue name?
+8. Why doesn't message TTL clean up exchanges and bindings?
+9. Does `@DirtiesContext` guarantee all durable queues declared by a test are deleted?
+10. When `@BeforeEach` declares the exchange successfully yet fails declaring the queue, how should teardown behave?
+11. If a test fails because of a wrong broker endpoint, which resources should cleanup delete?
+12. What can happen when a test calls `receiveAndConvert("orders.created")` on a queue used by a live service?
+13. Why must you check all DLQ/retry queues of a run instead of only the main queue?
+14. Is a Testcontainers static container shared across a class safe for parallel methods? What else is required?
+15. When a test hits `PRECONDITION_FAILED` declaring an old queue name, what should you check before "cleaning up" by deleting the queue?
+16. When is a dedicated vhost needed even with Testcontainers, and who should hold permissions to create/delete vhosts?
+17. What state does a cleanup pipeline leave behind if it disconnects before deleting resources, and how should it be detected?
+18. If a test broker is temporarily unavailable, why is falling back to `localhost:5672` dangerous?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AMQP — Configuring the Broker (RabbitAdmin / AmqpAdmin)](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html)
 - [Spring AMQP — Asynchronous Consumer and Auto-delete Queues](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html)

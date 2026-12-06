@@ -1,53 +1,53 @@
-# Che dữ liệu cá nhân, token, thông tin xác thực và nội dung nhạy cảm
+# Masking Personal Data, Tokens, Credentials, and Sensitive Content
 
-Observability giúp đội vận hành hiểu một SOAP request đi qua hệ thống như thế nào, mất bao lâu, lỗi ở tầng nào và có ảnh hưởng đến đối tác nào. Nhưng log, trace, metric, exception và công cụ hỗ trợ cũng có thể trở thành nơi **tập trung bản sao của dữ liệu nhạy cảm**. Một access token chỉ cần xuất hiện trong log HTTP một lần có thể được dùng lại; một SOAP Envelope có thể chứa PII, thông tin tài chính, UsernameToken hoặc tài liệu đính kèm mà nhiều hệ thống downstream tiếp tục lưu trữ.
+Observability helps operations teams understand how a SOAP request flows through the system, how long it takes, which layer failed, and which partners are affected. However, logs, traces, metrics, exceptions, and support tools can also become places that **collect copies of sensitive data**. A single appearance of an access token in an HTTP log can allow it to be reused; a SOAP Envelope can contain PII, financial data, UsernameToken, or attached documents that multiple downstream systems continue to store.
 
-Bài học thuộc chương **Quan sát và chẩn đoán** của module `SPRING_WEB_SERVICES`. Module phát triển SOAP theo hướng contract-first bằng Spring Web Services, thiết kế XSD/WSDL, ánh xạ JAXB, endpoint và client; đồng thời xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Vì thế, việc bảo vệ dữ liệu phải bao phủ **HTTP transport, SOAP Header/Body, attachments, security processing, application logs và telemetry**.
+This lesson belongs to the **Observability and Diagnostics** chapter of the `SPRING_WEB_SERVICES` module. The module develops contract-first SOAP services with Spring Web Services, designing XSD/WSDL, JAXB mappings, endpoints, and clients; it also handles SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing. Therefore, data protection must cover **HTTP transport, SOAP Header/Body, attachments, security processing, application logs, and telemetry**.
 
-**Nguyên tắc chính:** chỉ ghi những trường thật sự cần cho vận hành; dùng allowlist thay cho việc ghi toàn bộ payload rồi cố che bằng regex; loại bỏ hoàn toàn secret có thể dùng lại; giảm/ẩn định danh cá nhân; kiểm tra output cuối cùng bằng test tự động.
+**Core principle:** log only the fields truly needed for operations; use an allowlist instead of logging the entire payload and trying to mask it with regex; completely remove reusable secrets; minimize/mask personal identifiers; verify the final output with automated tests.
 
-Ví dụ hướng tới Java 17+, Spring Boot/Spring Security 6+, Spring-WS 4.1.x và Micrometer/OpenTelemetry. Tên package/config có thể khác theo version và logging stack. Bài không định nghĩa một bộ luật tuân thủ pháp lý cụ thể; tổ chức cần đối chiếu retention, data residency, consent và chính sách ngành của mình. Không có SPECIAL_NOTE bổ sung cho bài này.
+Examples target Java 17+, Spring Boot/Spring Security 6+, Spring-WS 4.1.x, and Micrometer/OpenTelemetry. Package/config names may vary by version and logging stack. This lesson does not define a specific legal compliance framework; organizations must verify retention, data residency, consent, and industry policies. No additional SPECIAL_NOTE applies to this lesson.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại PII, dữ liệu nhạy cảm, authentication secrets, cryptographic material và operational metadata.
-2. Thiết kế allowlist log an toàn cho SOAP operation mà không ghi nguyên Envelope.
-3. Che Bearer/Basic credentials, cookies, UsernameToken, X.509 material, XML signature/encryption và dữ liệu attachment.
-4. Phân biệt mask, redact, truncate, tokenize và pseudonymize/hash; chọn đúng thao tác theo mục đích.
-5. Kiểm soát SOAP Fault, exception, tracing baggage, metrics labels, audit events và support bundles.
-6. Thiết kế retention, access control, encryption và data deletion cho observability storage.
-7. Xây test phát hiện secret/PII rò rỉ trong logs/traces/errors.
-8. Debug production bằng correlation IDs, metadata và quy trình truy cập có kiểm soát mà không yêu cầu đối tác gửi credentials hoặc payload nhạy cảm.
+1. Classify PII, sensitive data, authentication secrets, cryptographic material, and operational metadata.
+2. Design safe log allowlists for SOAP operations without logging the full Envelope.
+3. Mask Bearer/Basic credentials, cookies, UsernameToken, X.509 material, XML signatures/encryption, and attachment data.
+4. Distinguish between mask, redact, truncate, tokenize, and pseudonymize/hash; choose the right operation for each purpose.
+5. Control SOAP Faults, exceptions, tracing baggage, metric labels, audit events, and support bundles.
+6. Design retention, access control, encryption, and data deletion for observability storage.
+7. Build tests that detect secret/PII leakage in logs/traces/errors.
+8. Debug production using correlation IDs, metadata, and controlled access procedures without asking partners to send credentials or sensitive payloads.
 
-## 1. Dữ liệu nào nhạy cảm trong SOAP integration?
+## 1. What Data Is Sensitive in a SOAP Integration?
 
-Một SOAP request không chỉ có dữ liệu nghiệp vụ ở Body. Thông tin có thể nằm trong HTTP headers, SOAP Headers, XML attributes, text nodes, MIME attachments, exception messages và cả URL.
+A SOAP request does not only hold business data in the Body. Information can reside in HTTP headers, SOAP Headers, XML attributes, text nodes, MIME attachments, exception messages, and even URLs.
 
-### 1.1. Phân loại dữ liệu theo cách xử lý
+### 1.1. Data Classification by Handling Strategy
 
-| Nhóm | Ví dụ trong SOAP service | Xử lý mặc định |
+| Group | Examples in a SOAP Service | Default Handling |
 | --- | --- | --- |
-| Authentication secrets | `Authorization: Bearer`, Basic password, API key, refresh token, session cookie | **Không log**; loại bỏ hoàn toàn |
-| Password/credential material | Raw password, password hash, WS-Security PasswordText/PasswordDigest, client secret | Không log; hash lưu trữ cũng không đưa vào telemetry |
-| Cryptographic private material | Private key, keystore password, HSM PIN, symmetric key, decrypted session key | **Tuyệt đối không log/export** |
-| Personal data (PII) | Tên, email, phone, địa chỉ, ngày sinh, government ID | Không log theo mặc định; mask/tokenize nếu có use case được duyệt |
-| Sensitive business data | Account/order details, giá, hợp đồng, medical/financial records, nội dung tài liệu | Chỉ log mã nghiệp vụ không nhạy cảm/aggregate cần thiết |
-| Security metadata | Issuer, auth mechanism, cert fingerprint, validation outcome | Có thể ghi có kiểm soát; không ghi credential/token bytes |
-| Operational metadata | Operation QName, SOAP version, status, latency, payload size, fault category | Thường có thể ghi nếu không kèm định danh nhạy cảm |
+| Authentication secrets | `Authorization: Bearer`, Basic password, API key, refresh token, session cookie | **Never log**; strip completely |
+| Password/credential material | Raw password, password hash, WS-Security PasswordText/PasswordDigest, client secret | Never log; do not send stored hashes to telemetry either |
+| Cryptographic private material | Private key, keystore password, HSM PIN, symmetric key, decrypted session key | **Strictly never log/export** |
+| Personal data (PII) | Name, email, phone, address, date of birth, government ID | Do not log by default; mask/tokenize if an approved use case exists |
+| Sensitive business data | Account/order details, prices, contracts, medical/financial records, document contents | Log only non-sensitive business codes/aggregates as needed |
+| Security metadata | Issuer, auth mechanism, cert fingerprint, validation outcome | Can be logged under control; never log credential/token bytes |
+| Operational metadata | Operation QName, SOAP version, status, latency, payload size, fault category | Usually safe to log if unaccompanied by sensitive identifiers |
 
-Không phải mọi giá trị ID đều là PII, nhưng `customerId`, `buyerId`, `accountNumber`, `orderId` có thể liên kết về cá nhân hoặc tiết lộ hành vi. Cần phân loại dựa vào khả năng liên kết và chính sách nội bộ, không dựa vào tên field trông “kỹ thuật”.
+Not every ID value is PII, but `customerId`, `buyerId`, `accountNumber`, and `orderId` can link back to an individual or reveal behavior. Classify based on linkability and internal policy, not on whether a field name sounds "technical".
 
-### 1.2. Secret có thể dùng lại khác PII
+### 1.2. Reusable Secrets vs. PII
 
-- **Secret có thể dùng lại:** kẻ khác cầm giá trị là có thể xác thực/giải mã/ký. Ví dụ access token còn hạn, refresh token, password, API key, private key. Xóa khỏi log là lựa chọn mặc định.
-- **PII:** có thể cần cho nghiệp vụ, nhưng observability thường chỉ cần biết “đã xử lý khách hàng nào?” ở mức pseudonymous hoặc aggregate.
-- **Business confidential:** không nhất thiết là PII nhưng vẫn có thể gây thiệt hại nếu tiết lộ, ví dụ mức giá hợp đồng, số dư, nội dung đơn hàng.
+- **Reusable secret:** anyone holding the value can authenticate/decrypt/sign. Examples include active access tokens, refresh tokens, passwords, API keys, and private keys. Removing them from logs is the default choice.
+- **PII:** may be needed for business logic, but observability usually only needs to know "which customer was processed?" at a pseudonymous or aggregate level.
+- **Business confidential:** not necessarily PII, yet can still cause harm if exposed, such as contract pricing, account balances, or order contents.
 
-Đối với secret, `[REDACTED]` là thay thế trong log; **không lưu một bản hash của bearer token như field log mặc định**. Nếu cần correlate token trong security analytics, thiết kế một fingerprint riêng có khóa, giới hạn quyền truy cập và thời hạn; không dùng fingerprint để xác thực hoặc chia sẻ ngoài phạm vi được duyệt.
+For secrets, `[REDACTED]` is the replacement in logs; **do not store a hash of a bearer token as a default log field**. If token correlation is needed in security analytics, design a dedicated keyed fingerprint with restricted access and retention; never use the fingerprint for authentication or share it outside approved scope.
 
-### 1.3. Data flow có nhiều điểm rò rỉ
+### 1.3. Data Flows Have Multiple Leakage Points
 
 ~~~mermaid
 flowchart LR
@@ -69,13 +69,13 @@ flowchart LR
     M --> O
 ~~~
 
-Mỗi thành phần có thể tự tạo bản ghi độc lập. Che dữ liệu ở `@Endpoint` không bảo vệ HTTP access log đã ghi Authorization trước đó; filter che Header không che SOAP Body logger; application logger không kiểm soát exception reporter hoặc APM agent.
+Each component can emit records independently. Masking data in `@Endpoint` does not protect HTTP access logs that already recorded `Authorization` earlier; a filter masking Headers does not mask a SOAP Body logger; application loggers do not control exception reporters or APM agents.
 
-## 2. Chính sách ghi log: allowlist thay vì blacklist
+## 2. Logging Policy: Allowlist Instead of Blacklist
 
-### 2.1. Log metadata, không log toàn SOAP Envelope
+### 2.1. Log Metadata, Not the Full SOAP Envelope
 
-Một bản ghi request có ích thường chỉ cần:
+A useful request record typically only needs:
 
 ~~~json
 {
@@ -93,11 +93,11 @@ Một bản ghi request có ích thường chỉ cần:
 }
 ~~~
 
-Giá trị trên là dữ liệu giả. `partnerRef` chỉ nên được dùng nếu là mã kỹ thuật không tiết lộ PII và quyền truy cập phù hợp. Không ghi Authorization, token, full URL có query string, SOAP Body, UsernameToken, certificate content hoặc attachment content.
+The values above are synthetic data. `partnerRef` should only be used if it is a technical code that does not expose PII and access permissions are appropriate. Never log `Authorization`, tokens, full URLs with query strings, SOAP Body, `UsernameToken`, certificate contents, or attachment contents.
 
-### 2.2. Xây event từ các trường cho phép
+### 2.2. Building Events from Allowed Fields
 
-Ví dụ application event với SLF4J:
+Application event example with SLF4J:
 
 ~~~java
 import org.slf4j.Logger;
@@ -116,7 +116,7 @@ public final class SoapAuditLogger {
             long requestBytes,
             String outcome) {
 
-        // Chỉ nhận các field metadata đã duyệt.
+        // Accept only approved metadata fields.
         log.atInfo()
             .addKeyValue("event", "soap.request.completed")
             .addKeyValue("operation", safeOperation(operation))
@@ -147,35 +147,35 @@ public final class SoapAuditLogger {
 }
 ~~~
 
-`OperationNames`, `IdentifierPolicy`, `PartnerRegistry` và `OutcomeNames` là application helpers cần triển khai; `safeId` nên kiểm charset/length và nguồn sinh correlation ID. Không coi structured logging tự động làm an toàn: **giá trị field vẫn cần allowlist và kiểm soát**.
+`OperationNames`, `IdentifierPolicy`, `PartnerRegistry`, and `OutcomeNames` are application helpers to implement; `safeId` should validate charset/length and correlation ID origin. Do not assume structured logging automatically makes logging safe: **field values still require allowlisting and validation**.
 
-### 2.3. Tránh log theo kiểu string concatenation
+### 2.3. Avoid String-Concatenation Style Logging
 
 ~~~java
-// KHÔNG an toàn:
+// UNSAFE:
 log.info("SOAP request: {}", soapEnvelope);
 log.debug("Authorization={}", authorizationHeader);
 log.error("Failed request " + requestXml, exception);
 ~~~
 
-Ngay cả khi log level hiện tại tắt, expression hoặc serialization có thể vẫn được tạo trước khi logger bỏ qua; dùng `isDebugEnabled()` không giải quyết vấn đề secret. Thay vào đó log operation, fault category, duration và correlation ID.
+Even when the current log level is disabled, expressions or serialization may still be evaluated before the logger discards them; checking `isDebugEnabled()` does not solve the secret problem. Instead, log operation, fault category, duration, and correlation ID.
 
-### 2.4. Không dựa vào blacklist field names
+### 2.4. Do Not Rely on a Field-Name Blacklist
 
-Một blacklist có thể che `password`, `token`, `secret`, nhưng bỏ sót:
+A blacklist might mask `password`, `token`, and `secret`, while missing:
 - `credential`, `assertion`, `saml`, `jwt`, `apiKey`, `clientSecret`.
-- SOAP namespace-specific field như `wsse:Password`, `wsse:BinarySecurityToken`.
-- Alias nghiệp vụ như `nationalIdentity`, `taxNo`, `bankAccount`.
-- Dữ liệu nhạy cảm trong nested arrays, Base64 text hoặc attachment.
-- URL/query parameter có tên khác như `sig`, `code`, `access_key`.
+- SOAP namespace-specific fields like `wsse:Password`, `wsse:BinarySecurityToken`.
+- Business aliases like `nationalIdentity`, `taxNo`, `bankAccount`.
+- Sensitive data inside nested arrays, Base64 text, or attachments.
+- URL/query parameters with other names like `sig`, `code`, `access_key`.
 
-Allowlist log fields dễ kiểm chứng hơn: chỉ những trường đã duyệt mới được serialize vào event. Blacklist có thể làm defense-in-depth nhưng không thay allowlist.
+Allowlisting log fields is easier to verify: only approved fields are serialized into the event. A blacklist can serve as defense-in-depth, but never replaces an allowlist.
 
-## 3. Che dữ liệu ở HTTP transport và Servlet layer
+## 3. Masking Data at the HTTP Transport and Servlet Layer
 
-### 3.1. Những HTTP headers cần loại khỏi access log
+### 3.1. HTTP Headers to Exclude from Access Logs
 
-SOAP qua HTTP thường mang credential ngoài Envelope:
+SOAP over HTTP often carries credentials outside the Envelope:
 
 ~~~http
 POST /ws/orders HTTP/1.1
@@ -187,89 +187,89 @@ SOAPAction: "urn:example:orders:SubmitOrder"
 X-Correlation-ID: c-7f31a2
 ~~~
 
-Không ghi toàn bộ request headers. Thiết lập access log/reverse proxy để **chỉ chọn** method, route template, status, bytes, duration, user-agent đã kiểm soát và correlation ID do hệ thống sinh/validate. Loại tối thiểu:
+Do not log all request headers. Configure access logs/reverse proxies to **select only** method, route template, status, bytes, duration, controlled user-agent, and system-generated/validated correlation ID. Exclude at minimum:
 
 - `Authorization`, `Proxy-Authorization`.
 - `Cookie`, `Set-Cookie`.
 - API key/custom auth headers: `X-Api-Key`, `X-Auth-Token`, `X-Client-Secret`.
-- Các header chứa credential do đối tác tự định nghĩa.
-- Query string nếu có thể chứa `token`, `code`, `signature` hoặc dữ liệu người dùng.
+- Partner-defined headers containing credentials.
+- Query strings if they may contain `token`, `code`, `signature`, or user data.
 
-Đặt rule ở **mọi hop**: CDN/WAF, load balancer, ingress, reverse proxy, servlet container, APM agent và application. Che ở app không xóa bản ghi đã tạo ở proxy phía trước.
+Apply rules at **every hop**: CDN/WAF, load balancer, ingress, reverse proxy, servlet container, APM agent, and application. Masking in the app does not erase records already written at an upstream proxy.
 
-### 3.2. Tránh filter tự đọc request body để log
+### 3.2. Avoid Filters That Read the Request Body to Log
 
-Một servlet filter nếu gọi `request.getInputStream()` để log SOAP XML có thể consume stream trước `MessageDispatcherServlet`. Wrapper có caching body có thể cho phép đọc lại nhưng sẽ buffer toàn payload và tăng heap; wrapper không tự động safe với MTOM/multipart hoặc payload lớn.
+A servlet filter calling `request.getInputStream()` to log SOAP XML can consume the stream before `MessageDispatcherServlet`. Body-caching wrappers allow re-reading, but buffer the entire payload and increase heap usage; wrappers are not automatically safe with MTOM/multipart or large payloads.
 
-Nếu cần đo bytes, dùng transport/container metrics hoặc bounded counting stream không giữ nội dung. Nếu cần operation QName, lấy metadata ở một component được thiết kế trong Spring-WS pipeline, sau khi đã xác định trust/security order. Không log raw Body trong filter.
+If byte counts are needed, use transport/container metrics or a bounded counting stream that does not retain content. If the operation QName is needed, extract metadata in a component designed inside the Spring-WS pipeline, after trust/security ordering is established. Never log the raw Body in a filter.
 
-### 3.3. URL và query parameters
+### 3.3. URLs and Query Parameters
 
-Access log thường ghi request target. Nếu WSDL URL hoặc SOAP endpoint nhận query parameter cho routing, đừng để secret/PII xuất hiện trong query string. Dùng path template thay raw path khi path segment có customer/order IDs nhạy cảm; log route name `/ws/orders/{orderId}` thay giá trị thực.
+Access logs typically record the request target. If a WSDL URL or SOAP endpoint accepts query parameters for routing, never allow secrets/PII in query strings. Use path templates instead of raw paths when path segments contain sensitive customer/order IDs; log the route name `/ws/orders/{orderId}` rather than the actual value.
 
-Không tự động ghi `Referer`, `Forwarded` hoặc `X-Forwarded-*` như dữ liệu đáng tin; có thể chứa URL nội bộ hoặc được caller giả mạo nếu proxy trust chưa cấu hình.
+Do not automatically log `Referer`, `Forwarded`, or `X-Forwarded-*` as trusted data; they may contain internal URLs or be spoofed by callers if proxy trust is not configured.
 
-## 4. Che SOAP Envelope và WS-Security
+## 4. Masking SOAP Envelope and WS-Security
 
-### 4.1. Vì sao regex trên XML thường không an toàn?
+### 4.1. Why Regex on XML Is Usually Unsafe
 
 ~~~java
 xml.replaceAll("<Password>.*?</Password>", "<Password>[REDACTED]</Password>");
 ~~~
 
-Nó có thể bỏ sót prefix/namespace khác, attribute, whitespace, CDATA, nested elements, encoding khác, comments và XML entities. Regex đơn giản không xử lý namespace semantics đáng tin; payload attacker-controlled có thể làm logging/redaction code tốn CPU hoặc cắt sai vùng. Nếu chữ ký số áp dụng lên XML, sửa DOM/String để redact trước hoặc sau verify có thể làm signature verification sai và thay đổi evidence.
+It can miss different prefixes/namespaces, attributes, whitespace, CDATA, nested elements, different encodings, comments, and XML entities. Simple regex cannot reliably handle namespace semantics; attacker-controlled payloads can cause logging/redaction code to burn CPU or strip the wrong region. If digital signatures apply to the XML, modifying the DOM/String to redact before or after verification can break signature verification and alter evidence.
 
-### 4.2. Xác định vùng nhạy cảm theo QName và vị trí
+### 4.2. Identifying Sensitive Regions by QName and Location
 
-| Vị trí | Ví dụ | Quy tắc |
+| Location | Examples | Rule |
 | --- | --- | --- |
 | SOAP Header | Custom auth header, session key, customer identifiers | Allowlist header fields; drop credential-bearing nodes |
-| WS-Security | `wsse:UsernameToken/wsse:Password` | Không serialize giá trị |
-| BinarySecurityToken | X.509 certificate bytes | Không ghi token/certificate body; có thể ghi fingerprint đã duyệt |
-| XML Signature | SignatureValue, KeyInfo, references | Không log toàn khối; chỉ security result + algorithm code được phép |
-| XML Encryption | CipherValue, EncryptedKey | Không log ciphertext theo mặc định; metadata cũng cần phân loại |
-| SOAP Body | PII, financial, business records | Không log body; field allowlist ở mapper nếu có need |
-| Fault Detail | Internal IDs, SQL, validation values | Map thành error code an toàn |
-| MTOM/SwA | Document, image, binary attachment | Không đọc/copy vào log |
+| WS-Security | `wsse:UsernameToken/wsse:Password` | Never serialize the value |
+| BinarySecurityToken | X.509 certificate bytes | Do not log token/certificate body; approved fingerprint may be logged |
+| XML Signature | SignatureValue, KeyInfo, references | Do not log entire block; log only security result + approved algorithm code |
+| XML Encryption | CipherValue, EncryptedKey | Do not log ciphertext by default; metadata also needs classification |
+| SOAP Body | PII, financial, business records | Do not log body; field allowlist at mapper if needed |
+| Fault Detail | Internal IDs, SQL, validation values | Map to safe error code |
+| MTOM/SwA | Documents, images, binary attachments | Do not read/copy into logs |
 
-QName gồm namespace URI + local name; đừng match prefix text như `wsse:` vì prefix có thể thay bằng alias. Dùng parser namespace-aware khi thực sự cần structural inspection, với parser hardening và giới hạn resource. Tuy nhiên, **đối với logging, tốt nhất không parse toàn Body để tìm thứ cần che**; chỉ tạo safe event metadata ở ranh giới có typed fields.
+A QName consists of namespace URI + local name; never match text prefixes like `wsse:` because prefixes can be aliased. Use a namespace-aware parser when structural inspection is truly required, with parser hardening and resource limits. However, **for logging, it is best not to parse the entire Body looking for things to mask**; simply construct safe event metadata at boundaries with typed fields.
 
-### 4.3. UsernameToken không được log dù là digest
+### 4.3. Never Log UsernameToken Even When Digested
 
-`wsse:PasswordText` có thể chứa password hoặc password-equivalent; `wsse:PasswordDigest` chứa digest, nonce/timestamp phối hợp theo profile. Digest không phải plaintext nhưng vẫn là authentication material trong một số threat models và không cần thiết cho telemetry. Loại bỏ Password, Nonce và các token identifier nhạy cảm. Có thể log outcome đã chuẩn hóa như `wssec.validation=SUCCESS/FAILED`, mechanism `USERNAME_TOKEN` và failure category đã allowlist.
+`wsse:PasswordText` can contain a password or password-equivalent; `wsse:PasswordDigest` contains a digest, nonce/timestamp combined per profile. A digest is not plaintext, yet remains authentication material in certain threat models and is unnecessary for telemetry. Strip Password, Nonce, and sensitive token identifiers. You can log a normalized outcome such as `wssec.validation=SUCCESS/FAILED`, mechanism `USERNAME_TOKEN`, and an allowlisted failure category.
 
-### 4.4. X.509: fingerprint khác certificate bytes
+### 4.4. X.509: Fingerprints Differ from Certificate Bytes
 
-Không ghi toàn bộ `BinarySecurityToken`, PEM, DER, private key hoặc keystore. Nếu vận hành cần xác định certificate đối tác, có thể log fingerprint SHA-256/serial/issuer **sau khi certificate đã parse và được policy cho phép**, kèm partner ref đã đăng ký. Fingerprint vẫn là security metadata có thể liên kết đối tác; hạn chế quyền/retention. Không log `KeyInfo` hoặc certificate chain nguyên vẹn trong exception.
+Do not log the full `BinarySecurityToken`, PEM, DER, private keys, or keystores. If operations need to identify a partner certificate, you may log its SHA-256 fingerprint/serial/issuer **after the certificate is parsed and approved by policy**, along with a registered partner ref. A fingerprint is still security metadata that can identify a partner; restrict access and retention. Never log intact `KeyInfo` or certificate chains in exceptions.
 
-### 4.5. Signature/encryption không phải lý do để log raw XML
+### 4.5. Signature/Encryption Is No Reason to Log Raw XML
 
-WS-Security signature giúp kiểm integrity/authentication của phần được ký, còn XML Encryption bảo vệ confidentiality trên wire. Khi diagnostics bật payload logging sau decrypt, plaintext có thể xuất hiện trong log và mất lớp bảo vệ ở storage. Khi log trước decrypt, ciphertext, token identifiers và metadata vẫn có thể nhạy cảm. **Không log toàn SOAP message ở cả hai phía**; log outcome/algorithm/reference count nếu được duyệt, không log SignatureValue/CipherValue hay plaintext.
+WS-Security signatures verify integrity/authentication of signed parts, while XML Encryption protects confidentiality on the wire. When diagnostics enable payload logging after decryption, plaintext appears in logs and loses wire protection in storage. When logging before decryption, ciphertext, token identifiers, and metadata can still be sensitive. **Do not log the entire SOAP message on either side**; log outcome/algorithm/reference count if approved, never `SignatureValue`/`CipherValue` or plaintext.
 
-### 4.6. Không thay đổi message chỉ để redaction log
+### 4.6. Do Not Mutate the Real Message Just to Redact Logs
 
-Redaction chỉ dành cho bản sao telemetry, không chỉnh SOAP message thật trước khi endpoint xử lý hoặc trước khi WSS4J verify. Không mutate message tree để “làm sạch” rồi tiếp tục gửi; điều đó có thể phá chữ ký, canonicalization, audit evidence và contract semantics. Safe logging event nên được tạo **song song từ metadata đã chọn**, độc lập với message bytes.
+Redaction applies only to a telemetry copy—never modify the real SOAP message before endpoint processing or before WSS4J verification. Do not mutate the message tree to "sanitize" it and continue forwarding; doing so can break signatures, canonicalization, audit evidence, and contract semantics. Safe logging events should be built **in parallel from selected metadata**, independent of message bytes.
 
-## 5. Redaction strategy: redact, mask, truncate, tokenize
+## 5. Redaction Strategy: Redact, Mask, Truncate, Tokenize
 
-| Kỹ thuật | Hành vi | Ví dụ | Dùng khi |
+| Technique | Behavior | Example | When to Use |
 | --- | --- | --- | --- |
-| Redact/drop | Không ghi giá trị; thay marker | `[REDACTED]` | Token, password, private material |
-| Mask | Giữ một phần để người có quyền nhận diện | `PAN ending 1234` | PII cần hỗ trợ có giới hạn |
-| Truncate | Chỉ giữ phần đầu/đuôi hoặc giới hạn byte | 128 bytes đầu | Safe diagnostics sau allowlist; không áp mù cho secrets |
-| Tokenize | Thay bằng token ngẫu nhiên có mapping ở vault | `cust_ref_8f...` | Correlation cần join mà không lộ identity |
-| Pseudonymize/hash | Biến đổi ổn định/khó đảo theo thuật toán | HMAC của customer key | Thống kê, liên kết sự kiện có kiểm soát |
-| Aggregate | Chỉ lưu số liệu nhóm | Count theo operation/result | Metrics và capacity planning |
+| Redact/drop | Do not record value; replace with marker | `[REDACTED]` | Tokens, passwords, private material |
+| Mask | Keep partial characters for authorized recognition | `PAN ending 1234` | PII needing limited support visibility |
+| Truncate | Keep only head/tail or byte limit | First 128 bytes | Safe diagnostics after allowlist; never apply blindly to secrets |
+| Tokenize | Replace with random token mapped in a vault | `cust_ref_8f...` | Correlation needing joins without exposing identity |
+| Pseudonymize/hash | Deterministic/hard-to-reverse algorithmic transform | HMAC of customer key | Analytics, controlled event correlation |
+| Aggregate | Store grouped metrics only | Count by operation/result | Metrics and capacity planning |
 
-### 5.1. Mask không phù hợp với bearer tokens
+### 5.1. Masking Is Unsuitable for Bearer Tokens
 
-Đối với PAN hoặc số điện thoại, mask có thể giữ vài ký tự nếu chính sách cho phép. Đối với bearer token/password/API key, mask một phần vẫn có thể lộ token prefix/metadata, hỗ trợ khôi phục nếu entropy yếu, tạo giá trị gần giống token bị copy sang ticket/chat hoặc làm nhân viên nhầm bản log là credential có thể dùng lại.
+For PANs or phone numbers, masking may retain a few characters if policy permits. For bearer tokens/passwords/API keys, partial masking can still leak token prefixes/metadata, aid recovery when entropy is low, create lookalike tokens pasted into tickets/chats, or mislead staff into treating log entries as usable credentials.
 
-Secret nên **drop hoàn toàn**, kể cả prefix/suffix, trừ fingerprint độc lập do security design phê duyệt.
+Secrets should be **dropped completely**, including prefix/suffix, unless an independent fingerprint is approved by security design.
 
-### 5.2. Hash thường không đồng nghĩa ẩn danh
+### 5.2. Hashing Usually Does Not Mean Anonymous
 
-Hash email, phone hoặc ID với SHA-256 không salt có thể bị dò bằng dictionary vì không gian giá trị nhỏ. Nếu cần pseudonymous stable join, dùng HMAC với key riêng được quản lý trong KMS, scope/rotation rõ và chỉ log tag không thể dùng để authenticate. HMAC vẫn là pseudonymous personal data khi có thể liên kết/tái nhận diện thông qua key; không mặc định nó đã anonymous.
+Hashing email, phone, or IDs with unsalted SHA-256 can be reversed via dictionary attacks because the value space is small. When stable pseudonymous joins are required, use HMAC with a dedicated key managed in KMS, clear scope/rotation, and log only a tag that cannot be used to authenticate. HMAC remains pseudonymous personal data as long as it can be linked/re-identified via the key; do not assume it is anonymous.
 
 ~~~java
 byte[] digest = hmacSha256(
@@ -279,24 +279,24 @@ byte[] digest = hmacSha256(
 String pseudonymousRef = HexFormat.of().formatHex(digest);
 ~~~
 
-`hmacSha256` và `telemetryKey` là helper/key management giả định. Key phải nằm trong KMS/secret manager, không đặt trong source/log config; quyền truy cập tách khỏi người xem logs. Khi xoay key, quyết định có duy trì correlation cross-version hay tạo namespace/version riêng.
+`hmacSha256` and `telemetryKey` are assumed helper/key management primitives. Keys must reside in KMS/secret manager, never in source/log config; access permissions are separated from log viewers. When rotating keys, decide whether to maintain cross-version correlation or create separate namespaces/versions.
 
-### 5.3. Truncate không thể bảo vệ secret
+### 5.3. Truncation Cannot Protect Secrets
 
-Không ghi “100 bytes đầu” của payload để debug nếu phần đầu thường là SOAP Header chứa token. Byte truncation không nhận biết XML element boundaries hoặc encoding, có thể cắt giữa UTF-8/XML token. Nếu có approved sample, dùng parser/typed mapper có allowlist rồi serialize một **diagnostic projection** giới hạn, không phải prefix bytes của request.
+Do not log "the first 100 bytes" of a payload for debugging if the beginning is usually the SOAP Header containing tokens. Byte truncation is unaware of XML element boundaries or encoding and can cut mid-UTF-8 or mid-XML token. If an approved sample exists, use a parser/typed mapper with an allowlist and serialize a bounded **diagnostic projection**, not prefix bytes of the request.
 
-## 6. SOAP Fault, exception và error reporting
+## 6. SOAP Faults, Exceptions, and Error Reporting
 
-### 6.1. Public Fault khác internal diagnostic
+### 6.1. Public Faults Differ from Internal Diagnostics
 
-Một lỗi nội bộ có thể chứa stack trace, SQL, filesystem path, keystore alias, partner endpoint, payload fragment hoặc cause chain. Không serialize nguyên exception vào SOAP Fault Detail hay response HTTP. Tạo fault contract ổn định gồm:
+An internal error may contain stack traces, SQL, filesystem paths, keystore aliases, partner endpoints, payload fragments, or cause chains. Never serialize raw exceptions into SOAP Fault Details or HTTP responses. Define a stable fault contract containing:
 
-- Fault code/reason đã chuẩn hóa, không chứa internal class/message.
-- Application error code và correlation ID do server kiểm soát.
-- Detail tối thiểu mà client cần để sửa request hoặc quyết định retry.
-- Không có token, password, PII không cần thiết, SQL, stack trace hoặc server path.
+- Normalized fault code/reason without internal class names/messages.
+- Server-controlled application error code and correlation ID.
+- Minimal detail the client needs to fix the request or decide on retries.
+- No tokens, passwords, unnecessary PII, SQL, stack traces, or server paths.
 
-Ví dụ Fault Detail an toàn:
+Safe Fault Detail example:
 
 ~~~xml
 <ord:ServiceError xmlns:ord="urn:example:orders:fault:v1">
@@ -305,105 +305,105 @@ Ví dụ Fault Detail an toàn:
 </ord:ServiceError>
 ~~~
 
-Correlation ID không phải authentication token; nó chỉ dùng tra cứu bản ghi vận hành có quyền. Client không được dùng correlation ID làm quyền truy cập ticket hoặc dữ liệu khác.
+The correlation ID is not an authentication token; it is only used by authorized personnel to look up operational records. Clients must not use a correlation ID as authorization to access tickets or other data.
 
-### 6.2. Phân loại lỗi ở server
+### 6.2. Server-Side Error Classification
 
-| Lớp lỗi | Ví dụ internal | Client-facing result | Log phù hợp |
+| Error Class | Internal Example | Client-Facing Result | Appropriate Log |
 | --- | --- | --- | --- |
-| Transport | TLS handshake, timeout, connection reset | HTTP/transport error, có thể không có SOAP Fault | Error category, peer alias đã allowlist, duration |
-| SOAP parse | Malformed XML, unsupported encoding | Sender/Client Fault nếu stack tạo được response | Parser error category, line/column nếu an toàn |
-| WS-Security | Invalid signature, untrusted cert, expired token | Security Fault/HTTP response theo stack | Validation outcome, mechanism, failure code |
-| Contract validation | XSD missing element/type invalid | SOAP Client/Sender Fault | Schema version, QName, validation code |
-| Authentication | Missing/invalid bearer | Thường HTTP 401 trước SOAP dispatcher | Auth mechanism + reason code; không log token |
-| Authorization | Scope/tenant/resource denial | HTTP 403 hoặc SOAP Fault theo boundary | Policy code, operation, pseudonymous principal ref nếu duyệt |
+| Transport | TLS handshake, timeout, connection reset | HTTP/transport error, possibly no SOAP Fault | Error category, allowlisted peer alias, duration |
+| SOAP parse | Malformed XML, unsupported encoding | Sender/Client Fault if stack can emit response | Parser error category, line/column if safe |
+| WS-Security | Invalid signature, untrusted cert, expired token | Security Fault/HTTP response per stack | Validation outcome, mechanism, failure code |
+| Contract validation | XSD missing element/invalid type | SOAP Client/Sender Fault | Schema version, QName, validation code |
+| Authentication | Missing/invalid bearer | Usually HTTP 401 before SOAP dispatcher | Auth mechanism + reason code; never log token |
+| Authorization | Scope/tenant/resource denial | HTTP 403 or SOAP Fault per boundary | Policy code, operation, pseudonymous principal ref if approved |
 | Business | Order state conflict | Typed SOAP Fault | Domain error code, correlation ID |
-| Internal | DB unavailable, bug | Generic Receiver/Server Fault | Exception class + stack trace trong protected sink, đã scrub |
+| Internal | DB unavailable, bug | Generic Receiver/Server Fault | Exception class + scrubbed stack trace in protected sink |
 
-Không gom mọi lỗi thành một event SUCCESS/FAILED chung; nhưng cũng không để raw exception message thoát ra public logs. Phân loại vừa đủ để điều tra xu hướng, không tiết lộ secret.
+Do not collapse all errors into a generic SUCCESS/FAILED event; nor allow raw exception messages into public logs. Classify just enough to investigate trends without disclosing secrets.
 
-### 6.3. Stack trace cũng có thể chứa secrets
+### 6.3. Stack Traces Can Also Contain Secrets
 
-Exception message có thể chèn raw XML, URL query, SQL bind value, header hoặc token. Stack trace itself thường là code location, nhưng cause/suppressed exceptions và message rất có thể chứa data. Không giả định `log.error("operation failed", ex)` an toàn nếu exception do parser/HTTP client/vendor tạo và nhúng response content.
+Exception messages can embed raw XML, URL queries, SQL bind values, headers, or tokens. A stack trace itself usually shows code locations, but cause/suppressed exceptions and messages are very likely to hold data. Do not assume `log.error("operation failed", ex)` is safe if the exception came from a parser/HTTP client/vendor that embeds response content.
 
-Thiết kế error handler theo hai đường:
+Design error handlers with two paths:
 
-1. **Client response:** fault code/reason/detail đã allowlist và correlation ID.
-2. **Internal diagnostic sink:** exception đã scrub hoặc exception metadata an toàn, chỉ nhóm được cấp quyền đọc.
+1. **Client response:** allowlisted fault code/reason/detail and correlation ID.
+2. **Internal diagnostic sink:** scrubbed exception or safe exception metadata, readable only by authorized teams.
 
-Nếu không thể bảo đảm scrub exception object một cách đáng tin, chỉ log class/category, stack location và correlation ID; giữ raw exception trong secure debugger/session tạm thời theo quy trình incident, không đưa vào log tập trung.
+If an exception object cannot be reliably scrubbed, log only class/category, stack location, and correlation ID; keep the raw exception in a temporary secure debugger/session per incident procedure, not in centralized logs.
 
-### 6.4. Exception mapping không được làm mất nguyên nhân nhưng phải bảo vệ nội dung
+### 6.4. Exception Mapping Must Preserve Root Cause While Protecting Content
 
-Spring-WS có exception resolvers và `@SoapFault`/`SoapFaultMappingExceptionResolver` theo cấu hình. Hãy map application exceptions thành fault contract rõ. Với lỗi trước endpoint (TLS, Servlet authentication, parser hoặc WSS4J), business fault resolver có thể không được gọi; observability phải phân biệt HTTP failure với SOAP Fault. Không trả chi tiết WSS4J, cryptographic provider hoặc DB ra client.
+Spring-WS provides exception resolvers and `@SoapFault`/`SoapFaultMappingExceptionResolver` depending on configuration. Map application exceptions to a clear fault contract. For pre-endpoint errors (TLS, Servlet authentication, parser, or WSS4J), the business fault resolver may not be invoked; observability must distinguish HTTP failures from SOAP Faults. Never return WSS4J, cryptographic provider, or DB details to clients.
 
-## 7. Correlation ID, distributed tracing và baggage
+## 7. Correlation ID, Distributed Tracing, and Baggage
 
-### 7.1. Correlation ID không được caller tự do định nghĩa
+### 7.1. Correlation IDs Must Not Be Freely Defined by Callers
 
-Correlation ID giúp nối một SOAP request qua gateway, service, database và downstream. Có thể nhận external request ID nếu có trust rule, nhưng nên tạo internal trace/correlation ID riêng. Validate độ dài/charset, giới hạn giá trị, loại CR/LF và không cho caller dùng nó để chèn log lines.
+Correlation IDs link a SOAP request across gateways, services, databases, and downstreams. You can accept an external request ID if a trust rule exists, but you should generate a separate internal trace/correlation ID. Validate length/charset, bound values, strip CR/LF, and prevent callers from using it to inject log lines.
 
-Có thể duy trì cả hai:
+Both can be maintained:
 
-| Identifier | Nguồn | Mục đích |
+| Identifier | Source | Purpose |
 | --- | --- | --- |
 | Internal trace ID | Tracing SDK/gateway | Distributed trace |
-| Internal request ID | Application/edge | Tra log event trong một service |
-| External partner reference | Partner, qua validation | Đối soát; coi là untrusted input |
-| SOAP `wsa:MessageID` | SOAP caller | Protocol correlation; không phải identity |
-| Business idempotency key | Client contract | Chống side effect trùng; tránh log raw nếu nhạy cảm |
+| Internal request ID | Application/edge | Query log events within a service |
+| External partner reference | Partner, validated | Reconciliation; treat as untrusted input |
+| SOAP `wsa:MessageID` | SOAP caller | Protocol correlation; not an identity |
+| Business idempotency key | Client contract | Prevent duplicate side effects; avoid raw logging if sensitive |
 
-Không nhầm correlation ID với `wsa:MessageID`, request ID nghiệp vụ hoặc credential. Mỗi giá trị có lifecycle, trust và retention khác nhau.
+Do not confuse a correlation ID with `wsa:MessageID`, business request ID, or credentials. Each has a different lifecycle, trust level, and retention.
 
-### 7.2. W3C Trace Context và HTTP propagation
+### 7.2. W3C Trace Context and HTTP Propagation
 
-HTTP services thường dùng `traceparent`/`tracestate` theo W3C Trace Context. Các giá trị này là metadata tracing, không phải secret, nhưng caller có thể gửi trace context giả để gây trace confusion, sampling manipulation hoặc log injection. Trust gateway policy, validate format, giới hạn kích thước và không sử dụng trace ID làm authorization.
+HTTP services typically use `traceparent`/`tracestate` per W3C Trace Context. These values are tracing metadata, not secrets, yet callers can send forged trace contexts to cause trace confusion, sampling manipulation, or log injection. Trust gateway policies, validate format, limit size, and never use trace IDs for authorization.
 
-Không chuyển `baggage` bất kỳ từ bên ngoài vào toàn bộ downstream calls nếu chưa lọc. Baggage có thể được propagate tới nhiều vendor/service, làm PII lan rộng hơn request ban đầu.
+Do not forward arbitrary external `baggage` into all downstream calls without filtering. Baggage can propagate to multiple vendors/services, spreading PII far beyond the original request.
 
-### 7.3. Baggage và span attributes phải allowlist
+### 7.3. Baggage and Span Attributes Must Be Allowlisted
 
-Nên ghi span attributes như:
+Recommended span attributes include:
 
-- `rpc.system=soap`, service/operation QName đã allowlist.
-- SOAP version, transport protocol và response status class.
-- Payload size bucket thay payload bytes hoặc filename.
-- Fault category, validation result và auth mechanism.
-- Internal correlation ID, nếu đã được sinh/validate.
+- `rpc.system=soap`, allowlisted service/operation QName.
+- SOAP version, transport protocol, and response status class.
+- Payload size bucket instead of exact payload bytes or filename.
+- Fault category, validation result, and auth mechanism.
+- Internal correlation ID, if generated/validated.
 
-Không đưa vào span attributes hoặc baggage:
+Never put into span attributes or baggage:
 
-- Authorization header, JWT, cookies, UsernameToken, API keys.
-- Name/email/phone, account number, customer ID thô hoặc SOAP Body fields.
-- Raw URL query, request/response XML, SQL bind values.
-- Certificate PEM/private key, signature/cipher values hoặc attachment name có PII.
+- Authorization headers, JWTs, cookies, UsernameToken, API keys.
+- Name/email/phone, account numbers, raw customer IDs, or SOAP Body fields.
+- Raw URL queries, request/response XML, SQL bind values.
+- Certificate PEM/private keys, signature/cipher values, or attachment names containing PII.
 
-Span events cũng là telemetry: không đính exception message nguyên trạng hoặc raw SOAP payload. Khi ghi exception, dùng exception type/category, stack trace đã scrub theo policy và không tạo event chứa nội dung nhạy cảm.
+Span events are also telemetry: do not attach verbatim exception messages or raw SOAP payloads. When recording exceptions, use exception type/category, policy-scrubbed stack traces, and never emit events containing sensitive content.
 
-### 7.4. Sampling không phải kiểm soát bảo mật
+### 7.4. Sampling Is Not a Security Control
 
-Head-based hoặc tail-based sampling quyết định trace nào được giữ, không bảo đảm secret đã bị loại khỏi trace được chọn. Không coi 1% sampling nghĩa là 99% payload logs an toàn. Scrub/allowlist phải diễn ra **trước khi telemetry exporter gửi dữ liệu**, ở instrumentation point có thể kiểm soát.
+Head-based or tail-based sampling decides which traces are retained, not whether secrets were stripped from retained traces. Do not assume 1% sampling makes 99% of payload logs safe. Scrubbing/allowlisting must occur **before the telemetry exporter sends data**, at a controllable instrumentation point.
 
-## 8. Metrics labels và audit events
+## 8. Metric Labels and Audit Events
 
-### 8.1. Metrics phải tránh high cardinality
+### 8.1. Metrics Must Avoid High Cardinality
 
-Metrics nên tổng hợp theo route/operation, status class, fault category và payload size bucket. Đừng thêm mỗi customer ID/order ID/request ID vào label: cardinality tăng, query chậm và tạo kho định danh cá nhân dễ tìm kiếm.
+Metrics should aggregate by route/operation, status class, fault category, and payload size bucket. Do not put every customer ID/order ID/request ID into labels: cardinality explodes, queries slow down, and it creates a searchable store of personal identifiers.
 
-| Tốt | Tránh |
+| Good | Avoid |
 | --- | --- |
 | `soap_requests_total{operation='SubmitOrder', outcome='SUCCESS'}` | `soap_requests_total{customerId='...'}` |
 | `soap_request_duration_seconds{operation='GetOrder'}` | `soap_request_duration_seconds{orderId='...'}` |
 | `soap_faults_total{category='VALIDATION'}` | `soap_faults_total{faultDetail='...'}` |
-| `soap_payload_bytes{size_bucket='1-10MiB'}` | Label có filename hoặc document ID |
+| `soap_payload_bytes{size_bucket='1-10MiB'}` | Labels with filenames or document IDs |
 
-Metric label phải có tập giá trị giới hạn và không chứa dữ liệu user-controlled tùy ý. Dù label là operation, nếu QName có dynamic path/tenant, normalize về route/operation template.
+Metric labels must have a bounded value set and contain no arbitrary user-controlled data. Even for an operation label, if a QName contains dynamic paths/tenants, normalize it to a route/operation template.
 
-### 8.2. Audit event khác application debug log
+### 8.2. Audit Events Differ from Application Debug Logs
 
-Audit log ghi hành động có ý nghĩa bảo mật/nghiệp vụ: ai (principal đã xác minh), làm gì, trên resource nào, kết quả nào, khi nào và correlation nào. Audit cần integrity/access/retention riêng; không đơn giản bật DEBUG cho SOAP Body.
+Audit logs record security/business-significant actions: who (verified principal), did what, on which resource, with what outcome, when, and under which correlation. Audit logs need separate integrity/access/retention; never simply turn on `DEBUG` for the SOAP Body.
 
-Ví dụ audit event an toàn:
+Safe audit event example:
 
 ~~~json
 {
@@ -417,60 +417,60 @@ Ví dụ audit event an toàn:
 }
 ~~~
 
-`principalRef`/`resourceRef` là pseudonymous reference, chỉ ghi nếu được chính sách duyệt. Không ghi toàn bộ authorization claims/token hoặc object fields để “chứng minh” audit.
+`principalRef`/`resourceRef` are pseudonymous references, logged only if approved by policy. Do not log full authorization claims/tokens or object fields to "prove" an audit entry.
 
-## 9. Retention, access control và lưu trữ telemetry
+## 9. Retention, Access Control, and Telemetry Storage
 
-### 9.1. Log storage là một data store cần bảo vệ
+### 9.1. Log Storage Is a Data Store That Must Be Protected
 
-Ngay cả khi application đã redact đúng, observability backend vẫn cần:
+Even when the application redacts properly, the observability backend still requires:
 
-- TLS khi truyền và encryption at rest theo security baseline.
-- RBAC theo vai trò: developer, operator, security responder, auditor.
-- Tách tenant/project/index để partner không đọc log của nhau.
-- Audit việc tìm kiếm, export, download và thay đổi retention.
-- Retention tối thiểu đáp ứng mục đích vận hành/audit; tự động expire/delete.
-- Hạn chế export ra laptop, email, chat, issue tracker hoặc vendor support portal.
-- Backup/snapshot cũng phải áp dụng encryption, access và deletion policy tương đương.
+- TLS in transit and encryption at rest per security baseline.
+- Role-based access control (RBAC): developer, operator, security responder, auditor.
+- Tenant/project/index isolation so partners cannot read each other's logs.
+- Auditing of searches, exports, downloads, and retention changes.
+- Minimum retention needed for operational/audit purposes; automatic expiration/deletion.
+- Restrictions on exporting to laptops, email, chat, issue trackers, or vendor support portals.
+- Backups/snapshots must enforce equivalent encryption, access, and deletion policies.
 
-Không dùng một index debug rộng cho tất cả đội ngũ chỉ vì tiện tìm kiếm. Audit/security events có thể cần quyền append-only/tamper-evident và retention khác application debug logs.
+Do not use a single broad debug index for all teams merely for search convenience. Audit/security events may require append-only/tamper-evident permissions and different retention than application debug logs.
 
-### 9.2. Retention cần theo data class và mục đích
+### 9.2. Retention Must Match Data Class and Purpose
 
-| Loại telemetry | Nội dung | Nguyên tắc retention |
+| Telemetry Type | Content | Retention Principle |
 | --- | --- | --- |
-| Metrics aggregate | Counts, latency histograms, size buckets | Có thể giữ dài hơn nếu không định danh cá nhân |
-| Application logs | Operation, status, duration, correlation ID | Giới hạn theo thời gian troubleshooting và policy |
-| Security/audit events | Auth outcome, policy decisions, admin actions | Theo audit/legal policy; access chặt, integrity cao |
-| Sample diagnostics | Diagnostic projection đã allowlist | TTL ngắn, approve rõ, xóa tự động |
-| Raw payload capture | Toàn SOAP/attachment | Tắt mặc định; nếu exception-approved thì isolated, encrypted, TTL rất ngắn |
+| Aggregate metrics | Counts, latency histograms, size buckets | Can be kept longer if no personal identifiers |
+| Application logs | Operation, status, duration, correlation ID | Limited to troubleshooting window and policy |
+| Security/audit events | Auth outcome, policy decisions, admin actions | Per audit/legal policy; strict access, high integrity |
+| Sample diagnostics | Allowlisted diagnostic projection | Short TTL, explicit approval, automatic deletion |
+| Raw payload capture | Full SOAP/attachments | Off by default; if exception-approved, isolated, encrypted, very short TTL |
 
-Retention không nên kéo dài chỉ vì storage rẻ. Càng lâu, phạm vi ảnh hưởng của credential/PII bị ghi nhầm càng lớn.
+Retention should not be extended just because storage is cheap. The longer data is kept, the greater the blast radius if credentials/PII are accidentally logged.
 
-### 9.3. Quy trình debug có kiểm soát
+### 9.3. Controlled Debugging Workflow
 
-Khi không đủ thông tin để xử lý sự cố:
+When information is insufficient to resolve an incident:
 
-1. Bắt đầu bằng trace ID/correlation ID và event metadata đã scrub.
-2. Thu thập SOAP fault code, operation QName, schema version, latency và auth mechanism.
-3. Kiểm tra server-side validation/security category và downstream dependency status.
-4. Nếu cần payload sample, tạo diagnostic projection chỉ chứa field được duyệt ở staging riêng.
-5. Yêu cầu approval, giới hạn người truy cập, TTL, encryption và ghi audit access.
-6. Xóa sample và bản export sau khi đóng incident; giữ lại kết luận không nhạy cảm.
+1. Start with trace ID/correlation ID and scrubbed event metadata.
+2. Gather SOAP fault code, operation QName, schema version, latency, and auth mechanism.
+3. Check server-side validation/security category and downstream dependency status.
+4. If a payload sample is needed, generate a diagnostic projection containing only approved fields in an isolated staging environment.
+5. Require approval, restrict viewers, enforce TTL, encryption, and audit access.
+6. Delete samples and exports after closing the incident; retain only non-sensitive conclusions.
 
-Không yêu cầu đối tác gửi production bearer token, password, private key hoặc full SOAP payload qua email/chat để debug. Có thể yêu cầu họ gửi sanitized fixture, correlation ID, timestamp, partner reference và request shape không chứa dữ liệu thật.
+Never ask partners to send production bearer tokens, passwords, private keys, or full SOAP payloads via email/chat for debugging. You can ask them for sanitized fixtures, correlation IDs, timestamps, partner references, and request shapes without real data.
 
-## 10. Cấu hình và code để bảo vệ logs
+## 10. Configuration and Code to Protect Logs
 
-### 10.1. Tắt raw header/body logging ở production
+### 10.1. Disable Raw Header/Body Logging in Production
 
-Logback/Log4j hoặc access log config cần được kiểm theo version và appender thực tế. Không bật logger category debug cho HTTP client, servlet container, SOAP message tracing hoặc WSS4J rồi mặc định output đã được redacted.
+Logback/Log4j or access log configurations must be verified against your actual version and appenders. Never enable debug logger categories for HTTP clients, servlet containers, SOAP message tracing, or WSS4J and assume output is automatically redacted.
 
-Với cấu hình proxy/container, chọn allowlist header fields và route template; không serialize toàn request headers/body. Với application, dùng logger riêng cho structured audit metadata. Không đặt token vào MDC.
+In proxy/container configs, select allowlisted header fields and route templates; never serialize all request headers/bodies. In the application, use a dedicated logger for structured audit metadata. Never place tokens in MDC.
 
-### 10.2. MDC chỉ chứa identifier đã kiểm soát
+### 10.2. MDC Must Only Hold Controlled Identifiers
 
-Ví dụ với SLF4J MDC:
+Example with SLF4J MDC:
 
 ~~~java
 import org.slf4j.MDC;
@@ -481,24 +481,24 @@ try (var ignored = MDC.putCloseable(
 }
 ~~~
 
-`correlationPolicy.validateOrCreate` là helper ứng dụng giả định. MDC thường theo thread; trong async executor cần propagation/cleanup rõ. Không đặt `Authorization`, username/email, customerId thô hoặc SOAP Body fields vào MDC; giá trị có thể tự động được append vào mọi log event trong thread.
+`correlationPolicy.validateOrCreate` is an assumed application helper. MDC is typically thread-bound; inside async executors, explicit propagation/cleanup is required. Never place `Authorization`, username/email, raw `customerId`, or SOAP Body fields into MDC; values may be automatically appended to every log event on that thread.
 
-### 10.3. Redaction ở exporter là lớp bảo vệ phụ
+### 10.3. Exporter Redaction Is a Secondary Defense
 
-Collector/exporter có thể scrub attributes trước khi gửi log/trace tới vendor; đây là defense-in-depth hữu ích nếu upstream instrumentation không thể đảm bảo. Nhưng dữ liệu có thể đã được ghi vào local file, buffer, queue hoặc collector trước filter. Vì vậy:
+Collectors/exporters can scrub attributes before sending logs/traces to a vendor; this is useful defense-in-depth when upstream instrumentation cannot be guaranteed. However, data may already have been written to local files, buffers, queues, or collectors before the filter. Therefore:
 
-- Ngăn phát sinh sensitive field ở source trước.
-- Lọc tại instrumentation/application boundary.
-- Lọc bổ sung tại collector/exporter.
-- Kiểm cả dead-letter queues, retry buffers, local files và crash dumps.
+- Prevent sensitive fields from being emitted at the source first.
+- Filter at the instrumentation/application boundary.
+- Apply additional filtering at the collector/exporter.
+- Check dead-letter queues, retry buffers, local files, and crash dumps as well.
 
-Không dựa duy nhất vào regex exporter để che SOAP XML; exporter thường không hiểu schema/QName và có thể cắt sai.
+Do not rely solely on exporter regexes to mask SOAP XML; exporters usually do not understand schemas/QNames and can cut incorrectly.
 
-## 11. Kiểm thử redaction và ngăn rò rỉ
+## 11. Testing Redaction and Preventing Leakage
 
-### 11.1. Seed canary values trong test
+### 11.1. Seed Canary Values in Tests
 
-Đưa các giá trị giả dễ nhận biết vào request fixtures:
+Insert easily recognizable synthetic values into request fixtures:
 
 ~~~text
 Bearer token: TEST_BEARER_SECRET_9f8c
@@ -510,25 +510,25 @@ WSSE Password: TEST_WSSE_PASSWORD
 Attachment marker: TEST_PRIVATE_DOCUMENT_CONTENT
 ~~~
 
-Chạy request qua filter, SOAP message factory, interceptor, endpoint, exception handler và trace exporter test. Sau đó thu thập tất cả output sink và assert canary secrets/PII **không xuất hiện** ở logs, trace attributes/events, SOAP Fault, HTTP response hoặc metrics labels.
+Run requests through filters, the SOAP message factory, interceptors, endpoints, exception handlers, and test trace exporters. Then collect all output sinks and assert that canary secrets/PII **do not appear** in logs, trace attributes/events, SOAP Faults, HTTP responses, or metric labels.
 
-### 11.2. Test phải bao phủ nhiều biến thể XML
+### 11.2. Tests Must Cover XML Variations
 
-- Prefix namespace đổi từ `wsse` sang prefix khác nhưng cùng namespace URI.
-- Element/attribute có whitespace, line breaks, nested nodes hoặc CDATA.
-- HTTP Bearer và Cookie được cung cấp ở header thật.
-- UsernameToken PasswordText/PasswordDigest, Nonce và Created.
-- X.509 BinarySecurityToken và KeyInfo.
-- SOAP Fault có internal exception cause.
-- MTOM attachment có filename/content nhạy cảm.
-- XML invalid/malformed, parser exception chứa input excerpt.
-- Request lớn hoặc nested sâu để redaction không tạo DoS.
+- Namespace prefix changed from `wsse` to another prefix with the same namespace URI.
+- Elements/attributes with whitespace, line breaks, nested nodes, or CDATA.
+- HTTP Bearer and Cookie supplied in real headers.
+- UsernameToken PasswordText/PasswordDigest, Nonce, and Created.
+- X.509 BinarySecurityToken and KeyInfo.
+- SOAP Fault with internal exception cause.
+- MTOM attachment with sensitive filename/content.
+- Invalid/malformed XML where parser exception contains input excerpts.
+- Large or deeply nested requests so redaction does not cause DoS.
 
-Không chỉ test helper regex; test toàn pipeline bằng logging configuration và exporter tương tự production.
+Do not only test regex helpers; test the entire pipeline with logging configurations and exporters resembling production.
 
-### 11.3. Test với JUnit và Logback ListAppender
+### 11.3. Testing with JUnit and Logback ListAppender
 
-Ví dụ đơn giản kiểm một event được tạo qua logger allowlist:
+Simple example verifying an event created through an allowlisted logger:
 
 ~~~java
 @Test
@@ -552,124 +552,124 @@ void auditEventDoesNotContainCredentialOrPersonalData() {
 }
 ~~~
 
-Đây là skeleton; `listAppender` phải gắn vào logger/appender trong test và event phải đi qua đúng encoder/layout production. Test minh họa allowlist metadata; thêm test toàn pipeline dùng raw SOAP fixture có các canary values, sau đó kiểm mọi sink. Không chỉ assert một appender nếu app còn gửi telemetry tới console, file, OTLP hoặc queue.
+This is a skeleton; `listAppender` must be attached to the logger/appender in the test, and events must pass through the actual production encoder/layout. The test illustrates allowlisted metadata; add full-pipeline tests using raw SOAP fixtures containing canary values, then check all sinks. Do not assert only one appender if the app also sends telemetry to console, file, OTLP, or queues.
 
-### 11.4. Negative tests và fail-safe behavior
+### 11.4. Negative Tests and Fail-Safe Behavior
 
-- Nếu redaction component lỗi, **không fallback sang log raw request**.
-- Nếu QName/field không nhận diện, drop entire payload section khỏi telemetry.
-- Nếu correlation ID sai format, tạo ID nội bộ mới; không log input thô.
-- Nếu exception message chứa canary, không append nguyên exception vào public log.
-- Nếu diagnostic projection vượt size limit, truncate theo field đã allowlist hoặc drop sample; không cắt raw bytes.
-- Kiểm cấu hình production không bật payload trace/debug ngoài approval window.
+- If the redaction component fails, **do not fall back to logging the raw request**.
+- If a QName/field is unrecognized, drop the entire payload section from telemetry.
+- If a correlation ID has an invalid format, generate a new internal ID; do not log the raw input.
+- If an exception message contains a canary, do not append the verbatim exception to public logs.
+- If a diagnostic projection exceeds the size limit, truncate by allowlisted fields or drop the sample; never slice raw bytes.
+- Verify production configuration does not enable payload tracing/debugging outside an approval window.
 
-## 12. Incident response khi phát hiện secret/PII đã bị log
+## 12. Incident Response When Secrets/PII Are Logged
 
-Phát hiện credential trong log là một security incident, không chỉ là việc chỉnh format logger. Xử lý theo thứ tự:
+Discovering credentials in logs is a security incident, not merely a logger formatting tweak. Follow these steps in order:
 
-1. **Containment:** khóa truy cập index/file/trace liên quan, dừng payload logging hoặc exporter bị lỗi, ngăn tiếp tục ingest.
-2. **Classification:** xác định loại dữ liệu, thời gian xuất hiện, hệ thống/region/backup/queue đã nhận và phạm vi người có quyền đọc.
-3. **Credential response:** revoke access/refresh token, rotate API key/password/client secret/cert hoặc key phù hợp; đánh giá sessions và downstream credentials.
-4. **Data handling:** xóa/expire bản ghi và bản sao theo incident/legal process; nếu immutable backup không thể xóa ngay, hạn chế restore/access và ghi rõ expiry.
-5. **Investigation:** dùng access audit để xác định ai đã xem/export; không copy secret sang ticket mới khi điều tra.
-6. **Prevention:** sửa source logger, proxy/APM config, exporter filters và bổ sung canary tests cho regression.
-7. **Communication:** thông báo security/privacy owner, data owner và partner theo quy trình tổ chức; giữ timeline và quyết định xử lý.
+1. **Containment:** lock down access to affected indices/files/traces, disable the faulty payload logging or exporter, and stop further ingestion.
+2. **Classification:** determine data types, exposure timeframe, receiving systems/regions/backups/queues, and who had read access.
+3. **Credential response:** revoke access/refresh tokens, rotate API keys/passwords/client secrets/certs or keys as appropriate; evaluate active sessions and downstream credentials.
+4. **Data handling:** delete/expire records and copies per incident/legal process; if immutable backups cannot be deleted immediately, restrict restore/access and document expiry.
+5. **Investigation:** use access audits to determine who viewed/exported the data; do not copy secrets into new tickets during investigation.
+6. **Prevention:** fix source loggers, proxy/APM configs, exporter filters, and add canary regression tests.
+7. **Communication:** notify security/privacy owners, data owners, and partners per organizational procedure; maintain timeline and remediation decisions.
 
-Không chỉ xóa dòng log trên dashboard rồi coi incident kết thúc. Cần xem index replicas, object storage, snapshots, collector buffers, SIEM exports, alert payloads và support bundles.
+Do not just delete log lines from a dashboard and consider the incident closed. Check index replicas, object storage, snapshots, collector buffers, SIEM exports, alert payloads, and support bundles.
 
-### 12.1. Khi nào phải rotate credential?
+### 12.1. When Must Credentials Be Rotated?
 
-Nếu access token/password/API key/private key hoặc password-equivalent đã lộ ở nơi không được phép, đánh giá như credential compromise. Rotate/revoke theo loại credential và khả năng sử dụng lại. Với certificate, xem private key có lộ hay chỉ public certificate; public certificate/fingerprint thường không tương đương private key compromise, nhưng vẫn cần kiểm tra policy.
+If an access token/password/API key/private key or password-equivalent was exposed in an unauthorized location, treat it as a credential compromise. Rotate/revoke based on credential type and reusability. For certificates, determine whether the private key was exposed or only the public certificate; public certificates/fingerprints are usually not equivalent to private key compromise, though policy should still be checked.
 
-Đối với PII/business confidential, containment và deletion/access review vẫn cần thiết dù không có credential để revoke.
+For PII/business confidential data, containment and deletion/access review are still required even if there are no credentials to revoke.
 
-## 13. Checklist production
+## 13. Production Checklist
 
 ### Logging
 
-- Có allowlist event fields cho từng SOAP operation?
-- Raw SOAP Envelope/Body/attachments bị tắt trong production logging mặc định?
-- HTTP Authorization/Cookie/API keys và query secrets đã bị loại ở proxy, container và app?
-- Exception messages/cause chains được scrub hoặc chỉ log category/class/location?
-- Redaction failure fail closed?
+- Is there an event field allowlist per SOAP operation?
+- Is raw SOAP Envelope/Body/attachment logging disabled by default in production?
+- Are HTTP Authorization/Cookie/API keys and query secrets stripped at proxy, container, and app?
+- Are exception messages/cause chains scrubbed or logged only as category/class/location?
+- Does redaction failure fail closed?
 
-### WS-Security và SOAP
+### WS-Security and SOAP
 
-- UsernameToken PasswordText/PasswordDigest, Nonce, BinarySecurityToken, KeyInfo và Signature/Cipher values không bị serialize vào logs?
-- Private keys, keystore passwords, HSM PINs và decrypted session keys không vào logs/config dump?
-- Redaction không mutate SOAP message thật hoặc phá signature verification?
-- SOAP Fault chỉ chứa contract error code/reason/detail an toàn?
-- MTOM/SwA attachment content và filenames được bảo vệ?
+- Are UsernameToken PasswordText/PasswordDigest, Nonce, BinarySecurityToken, KeyInfo, and Signature/Cipher values excluded from logs?
+- Are private keys, keystore passwords, HSM PINs, and decrypted session keys excluded from logs/config dumps?
+- Does redaction leave the real SOAP message untouched and signature verification intact?
+- Do SOAP Faults contain only safe contract error codes/reasons/details?
+- Are MTOM/SwA attachment contents and filenames protected?
 
-### Tracing và metrics
+### Tracing and Metrics
 
-- Trace attributes/baggage dùng allowlist và không chứa token/PII?
-- Trace context bên ngoài được validate; không dùng trace ID để authorize?
-- Metric labels không có customer/order/request IDs hoặc arbitrary XML values?
-- Audit events có integrity, access và retention riêng?
+- Do trace attributes/baggage use an allowlist and contain no tokens/PII?
+- Is external trace context validated; are trace IDs never used for authorization?
+- Are metric labels free of customer/order/request IDs or arbitrary XML values?
+- Do audit events have separate integrity, access, and retention controls?
 
-### Storage và vận hành
+### Storage and Operations
 
-- Log/trace storage có TLS, encryption at rest, RBAC và access audit?
-- Retention ngắn nhất phù hợp mục đích; backup/export cũng được kiểm soát?
-- Có quy trình debug production bằng correlation ID và sanitized fixture?
-- Canary tests chạy qua toàn pipeline và mọi sink?
-- Có runbook revoke/rotate credentials và xử lý bản sao telemetry?
+- Does log/trace storage enforce TLS, encryption at rest, RBAC, and access auditing?
+- Is retention as short as operational needs allow; are backups/exports controlled too?
+- Is there a production debugging procedure using correlation IDs and sanitized fixtures?
+- Do canary tests run across the entire pipeline and all sinks?
+- Is there a runbook for revoking/rotating credentials and handling telemetry copies?
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Bài 1.** Một SOAP request mang HTTP Bearer token và PII trong Body. Vì sao che ở `@Endpoint` chưa đủ nếu reverse proxy đã log toàn headers?
+**Exercise 1.** A SOAP request carries an HTTP Bearer token and PII in the Body. Why is masking in `@Endpoint` insufficient if the reverse proxy already logged all headers?
 
-**Bài 2.** Vì sao allowlist log fields an toàn hơn ghi toàn XML rồi dùng regex blacklist?
+**Exercise 2.** Why is allowlisting log fields safer than logging the full XML and applying a regex blacklist?
 
-**Bài 3.** WS-Security `PasswordDigest` không chứa raw password. Vì sao vẫn nên redact cả digest, Nonce và Created?
+**Exercise 3.** WS-Security `PasswordDigest` does not contain the raw password. Why should digest, Nonce, and Created still be redacted?
 
-**Bài 4.** Một XML Signature hợp lệ. Có thể sửa DOM để xóa PII rồi tiếp tục xử lý message đó không? Vì sao?
+**Exercise 4.** An XML Signature is valid. Can you modify the DOM to remove PII and then continue processing that message? Why or why not?
 
-**Bài 5.** Phân biệt redact, mask, truncate, tokenize và pseudonymize. Cách nào phù hợp access token còn hạn?
+**Exercise 5.** Distinguish redact, mask, truncate, tokenize, and pseudonymize. Which is appropriate for an active access token?
 
-**Bài 6.** Vì sao SHA-256 không salt của email/phone chưa đủ để ẩn danh? Khi cần join pseudonymous events thì HMAC giúp gì và còn rủi ro gì?
+**Exercise 6.** Why is unsalted SHA-256 of email/phone insufficient for anonymization? When pseudonymous event joins are needed, how does HMAC help and what risks remain?
 
-**Bài 7.** Vì sao raw exception message từ WSS4J/HTTP client có thể làm lộ dữ liệu dù application không log SOAP Body?
+**Exercise 7.** Why can raw exception messages from WSS4J/HTTP clients leak data even if the application does not log the SOAP Body?
 
-**Bài 8.** Tracing baggage chứa customer email được propagate sang ba downstream services. Hãy nêu cách containment và prevention.
+**Exercise 8.** Tracing baggage containing a customer email was propagated to three downstream services. Describe containment and prevention steps.
 
-**Bài 9.** Một metric có label `orderId`. Những rủi ro về cardinality và privacy là gì? Hãy đề xuất label thay thế.
+**Exercise 9.** A metric has an `orderId` label. What are the cardinality and privacy risks? Propose a replacement label.
 
-**Bài 10.** Client gửi correlation ID chứa CR/LF và nội dung giả dạng log entry. Cần kiểm tra/chuẩn hóa thế nào?
+**Exercise 10.** A client sends a correlation ID containing CR/LF and content mimicking a log entry. How should it be validated/normalized?
 
-**Bài 11.** Khi nào có thể log certificate fingerprint? Những certificate fields/private material nào không được log?
+**Exercise 11.** When can a certificate fingerprint be logged? Which certificate fields/private material must never be logged?
 
-**Bài 12.** Production log đã chứa refresh token. Nêu các bước containment, revoke/rotate, access audit và xử lý replicas/backups.
+**Exercise 12.** Production logs captured a refresh token. Outline containment, revoke/rotate, access audit, and replica/backup handling steps.
 
-**Bài 13.** Viết test canary để chứng minh token/PII không xuất hiện trong logs, trace spans, SOAP Fault và metrics.
+**Exercise 13.** Write a canary test proving tokens/PII do not appear in logs, trace spans, SOAP Faults, and metrics.
 
-**Bài 14.** Một redaction library lỗi giữa request. Hệ thống nên fallback bằng cách nào để vừa debug được vừa không phát raw payload?
+**Exercise 14.** A redaction library fails mid-request. How should the system fall back so debugging remains possible without emitting raw payloads?
 
-**Bài 15.** Thiết kế quy trình support một partner bị `InvalidSecurity` mà không yêu cầu họ gửi private key, password hoặc full production SOAP Envelope.
+**Exercise 15.** Design a support workflow for a partner encountering `InvalidSecurity` without asking them to send private keys, passwords, or full production SOAP Envelopes.
 
-### Gợi ý trả lời cốt lõi
+### Core Answer Hints
 
-- **1–2:** Redaction phải áp dụng ở mọi hop; allowlist giảm số field được phép phát ra.
-- **3–4:** Digest/nonce có thể là authentication material; sửa XML thật có thể làm sai chữ ký/canonicalization.
-- **5–6:** Drop secret hoàn toàn; HMAC hỗ trợ pseudonymous join nhưng vẫn là dữ liệu có thể liên kết.
-- **7–8:** Exception/baggage là telemetry sinks; scrub tại nguồn và giới hạn propagation.
-- **9–10:** Dùng operation/status bucket; validate length/charset và loại CR/LF cho external IDs.
-- **11–12:** Fingerprint public cert có thể được duyệt; credential/private key leak cần containment và rotation; xóa cả bản sao.
-- **13–15:** Test toàn pipeline và mọi sink; fail closed; debug bằng correlation ID, failure category, timestamp và sanitized fixture.
+- **1–2:** Redaction must be applied at every hop; allowlisting minimizes the fields permitted to be emitted.
+- **3–4:** Digest/nonce can be authentication material; mutating real XML can break signatures/canonicalization.
+- **5–6:** Drop secrets completely; HMAC supports pseudonymous joins yet remains linkable data.
+- **7–8:** Exceptions/baggage are telemetry sinks; scrub at the source and restrict propagation.
+- **9–10:** Use operation/status buckets; validate length/charset and strip CR/LF for external IDs.
+- **11–12:** Public cert fingerprints may be approved; credential/private key leaks require containment and rotation; delete copies too.
+- **13–15:** Test the full pipeline and all sinks; fail closed; debug using correlation IDs, failure categories, timestamps, and sanitized fixtures.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — dữ liệu không nên log, sanitization, access và retention.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — lưu trữ, rotation và quản lý secrets.
-- [OWASP Logging Vocabulary Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html) — phân loại sự kiện và dữ liệu logging.
-- [OWASP API Security Top 10](https://owasp.org/API-Security/) — rủi ro dữ liệu/API và authorization.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/) — `traceparent`, `tracestate` và propagation.
-- [W3C Baggage](https://www.w3.org/TR/baggage/) — propagation baggage và giới hạn metadata tracing.
-- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/) — trace context, baggage và propagation boundaries.
-- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/) — span attributes/events và conventions.
-- [Spring Web Services Reference 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — SOAP message processing, interceptors, faults và WS-Security.
-- [Spring Security Reference](https://docs.spring.io/spring-security/reference/) — HTTP authentication, security filters và error handling.
-- [OASIS WS-Security UsernameToken Profile 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-UsernameTokenProfile-v1.1.1-os.html) — UsernameToken và password digest semantics.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — data never to log, sanitization, access, and retention.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — storage, rotation, and secrets management.
+- [OWASP Logging Vocabulary Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html) — classifying logging events and data.
+- [OWASP API Security Top 10](https://owasp.org/API-Security/) — data/API risks and authorization.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/) — `traceparent`, `tracestate`, and propagation.
+- [W3C Baggage](https://www.w3.org/TR/baggage/) — baggage propagation and tracing metadata limits.
+- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/) — trace context, baggage, and propagation boundaries.
+- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/) — span attributes/events and conventions.
+- [Spring Web Services Reference 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — SOAP message processing, interceptors, faults, and WS-Security.
+- [Spring Security Reference](https://docs.spring.io/spring-security/reference/) — HTTP authentication, security filters, and error handling.
+- [OASIS WS-Security UsernameToken Profile 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-UsernameTokenProfile-v1.1.1-os.html) — UsernameToken and password digest semantics.
 
-**Ghi nhớ:** log, trace, metric, fault và support bundle đều là nơi lưu dữ liệu. Hãy **không ghi secret**, dùng allowlist cho metadata, pseudonymize PII khi cần join, không sửa SOAP message thật để redact, lọc baggage/labels, kiểm soát retention/access và chạy canary tests trên mọi sink. Khi phát hiện secret đã bị log, xử lý như incident: containment, revoke/rotate, access audit và xử lý cả replicas/backups.
+**Remember:** logs, traces, metrics, faults, and support bundles are all data stores. **Never log secrets**, use allowlists for metadata, pseudonymize PII when joins are required, never mutate real SOAP messages to redact, filter baggage/labels, enforce retention/access controls, and run canary tests across every sink. When secrets are found in logs, treat it as an incident: containment, revoke/rotate, access audit, and cleanup across replicas/backups.

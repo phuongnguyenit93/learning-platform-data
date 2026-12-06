@@ -1,16 +1,16 @@
-# Phản hồi xung đột và hướng dẫn phía gọi đọc lại hoặc hợp nhất thay đổi
+# Returning Conflict Responses and Guiding Callers to Re-read or Merge Changes
 
-## 1. Vì sao API cần trả lời “có xung đột” thay vì âm thầm ghi đè?
+## 1. Why Must an API Reply “Conflict” Instead of Silently Overwriting?
 
-Một hệ thống quản lý đơn hàng được sử dụng đồng thời bởi cổng quản trị, ứng dụng kho và một đối tác giao vận. Hai nhân viên cùng mở đơn `ord-501` khi ghi chú giao hàng đang là **“Giao buổi sáng”**.
+An order-management system is used concurrently by an admin portal, a warehouse app, and a delivery partner. Two staff members open order `ord-501` at the same time while the delivery note reads **“Morning delivery”**.
 
-- **Client A** đổi ghi chú thành **“Giao sau 15 giờ”**.
-- **Client B** đổi địa chỉ nhận thành một địa chỉ mới, hoặc cũng sửa ghi chú thành **“Gọi trước khi giao”**.
-- Nếu cả hai gửi toàn bộ bản sao đơn được đọc từ đầu, request đến sau có thể **ghi đè thay đổi của request đến trước** mà không ai biết.
+- **Client A** changes the note to **“Deliver after 3 PM”**.
+- **Client B** changes the shipping address to a new address, or also edits the note to **“Call before delivery”**.
+- If both submit the full order copy they originally read, the later request can **overwrite the earlier request's edit** without anyone noticing.
 
-Hiện tượng này gọi là **lost update**. Một phản hồi `200 OK` hoặc `204 No Content` cho mọi lần ghi chưa chắc chứng minh rằng ý định của từng người được giữ lại.
+This phenomenon is called a **lost update**. Returning `200 OK` or `204 No Content` for every write does not prove every caller's intent was preserved.
 
-Ví dụ nguy hiểm khi API cho phép thay thế toàn bộ mà không kiểm tra phiên bản:
+Dangerous example when an API permits full replacement without checking versions:
 
 ~~~http
 PUT /v1/orders/ord-501 HTTP/1.1
@@ -19,84 +19,84 @@ Authorization: Bearer <access-token>
 Content-Type: application/json
 
 {
-  "deliveryNote": "Giao sau 15 giờ",
-  "deliveryAddress": "Địa chỉ cũ"
+  "deliveryNote": "Deliver after 3 PM",
+  "deliveryAddress": "Old address"
 }
 ~~~
 
-Nếu B vừa cập nhật địa chỉ nhưng A không biết và vẫn gửi địa chỉ cũ, dữ liệu mới của B có thể biến mất. **Lỗi không nằm ở JSON sai cú pháp**, mà nằm ở việc hai bên sửa dựa trên **các phiên bản trạng thái khác nhau**.
+If B just updated the address while A is unaware and still submits the old address, B's new data disappears. **The bug is not invalid JSON syntax**, but two parties editing based on **different versions of state**.
 
-Trong module **INTEGRATION_API_FUNDAMENTALS**, API là một **hợp đồng giao tiếp giữa các hệ thống**. Vì vậy, hợp đồng cập nhật phải nói rõ: khi phát hiện xung đột thì server **không được lặng lẽ ghi đè**; response phải cho client biết **xung đột gì, có thể đọc lại ở đâu, nên giữ hay hợp nhất thay đổi thế nào và khi nào được gửi một yêu cầu mới**.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is a **communication contract between systems**. Therefore, update contracts must state explicitly: upon detecting a conflict, the server **must not silently overwrite**; the response must tell the client **what conflicted, where to re-read, how to preserve or merge changes, and when a new request may be sent**.
 
-Bài này thuộc chương **“Tính lũy đẳng, đồng thời và tính nhất quán”**, tập trung vào phản hồi xung đột và cách phục hồi có kiểm soát.
+This lesson belongs to the **“Idempotency, Concurrency, and Consistency”** chapter, focusing on conflict responses and controlled recovery.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Phân biệt xung đột **phiên bản**, xung đột **trạng thái nghiệp vụ** và lỗi **validation**.
-2. Dùng **ETag, If-Match** và **optimistic concurrency control** để tránh lost update.
-3. Phân biệt **409 Conflict**, **412 Precondition Failed** và **428 Precondition Required**.
-4. Thiết kế lỗi có mã ổn định, hướng dẫn **GET lại, so sánh, hợp nhất hoặc yêu cầu người dùng quyết định**.
-5. Hiểu **three-way merge**, xử lý **PUT, PATCH, JSON Patch, JSON Merge Patch** và trường hợp không được tự hợp nhất.
-6. Kiểm tra atomicity ở database, tính idempotent, retry và các giới hạn về bảo mật/tenant.
-7. Xây API contract, client flow, bộ kiểm thử và checklist triển khai.
+1. Distinguish **version** conflicts, **business state** conflicts, and **validation** errors.
+2. Use **ETag, If-Match**, and **optimistic concurrency control** to prevent lost updates.
+3. Distinguish **409 Conflict**, **412 Precondition Failed**, and **428 Precondition Required**.
+4. Design errors with stable codes guiding clients to **re-GET, compare, merge, or prompt the user**.
+5. Understand **three-way merge**, handling **PUT, PATCH, JSON Patch, JSON Merge Patch**, and when auto-merging is forbidden.
+6. Verify database atomicity, idempotency, retries, and security/tenant boundaries.
+7. Build API contracts, client flows, test suites, and implementation checklists.
 
-## 2. Mô hình cơ bản: base, ours, theirs và phiên bản tài nguyên
+## 2. Core Model: Base, Ours, Theirs, and Resource Versions
 
-Để giải quyết xung đột, cần phân biệt **ba trạng thái**:
+To resolve conflicts, distinguish **three states**:
 
-| Thuật ngữ | Nghĩa | Trong ví dụ |
+| Term | Meaning | In the example |
 | --- | --- | --- |
-| **Base** | Phiên bản client đã đọc trước khi bắt đầu chỉnh sửa | `v7`: ghi chú “Giao buổi sáng” |
-| **Ours** | Những thay đổi client muốn áp dụng lên base | A muốn “Giao sau 15 giờ” |
-| **Theirs / Current** | Trạng thái mới nhất mà server đã chấp nhận | `v8`: B vừa đổi địa chỉ hoặc ghi chú |
+| **Base** | Version the client read before starting edits | `v7`: note “Morning delivery” |
+| **Ours** | Changes the client wants to apply atop base | A wants “Deliver after 3 PM” |
+| **Theirs / Current** | Latest state accepted by the server | `v8`: B just changed address or note |
 
-Nếu **ours** và **theirs** thay đổi **cùng trường theo hai cách không tương thích**, hệ thống có một xung đột thực sự cần xử lý. Nếu mỗi bên sửa các trường độc lập, có thể tồn tại cách **hợp nhất an toàn**; nhưng vẫn phải kiểm tra quy tắc nghiệp vụ và các ràng buộc xuyên trường.
+If **ours** and **theirs** alter **the same field in incompatible ways**, the system has a true conflict requiring resolution. If each side edits independent fields, a **safe merge** path may exist — yet business rules and cross-field constraints must still be checked.
 
-### 2.1. Hai loại xung đột hay gặp
+### 2.1. Two Common Conflict Types
 
-**Xung đột kỹ thuật về phiên bản:** Client gửi thay đổi dựa trên ETag `v7`, server đã ở `v8`. Điều kiện cập nhật thất bại. Đây là trường hợp điển hình của **HTTP 412** nếu request dùng precondition `If-Match`.
+**Technical version conflict:** Client sends an edit based on ETag `v7` while the server is already at `v8`. The update precondition fails. This is the classic case for **HTTP 412** when using the `If-Match` precondition.
 
-**Xung đột nghiệp vụ:** Đơn đang ở trạng thái `CANCELLED` nhưng client yêu cầu `confirm`. Dù client có đọc phiên bản mới nhất, hành động vẫn không được phép theo state machine. **HTTP 409** thường phù hợp nếu hành động xung đột với trạng thái hiện tại.
+**Business conflict:** The order is `CANCELLED` yet the client requests `confirm`. Even if the client read the latest version, the state machine forbids the action. **HTTP 409** usually fits when an action conflicts with current state.
 
-### 2.2. Không dùng thời gian client làm bằng chứng phiên bản
+### 2.2. Never Use Client Timestamps as Version Proof
 
-Hai client có thể có đồng hồ khác nhau, timestamp bị làm tròn hoặc dữ liệu được ghi ở nhiều node. Một trường như `updatedAt` hữu ích cho hiển thị/đồng bộ, nhưng nếu dùng để chặn lost update thì server phải định nghĩa **độ chính xác, quy tắc so sánh và cập nhật nguyên tử**.
+Two clients can have skewed clocks, rounded timestamps, or writes across multiple nodes. A field like `updatedAt` helps display and sync, yet if used to block lost updates, the server must define **precision, comparison rules, and atomic updates**.
 
-Một **revision/version do server kiểm soát** hoặc **strong ETag** thường rõ ràng hơn cho điều kiện cập nhật. Không so sánh chuỗi timestamp do client tự tạo như thể đó là bằng chứng toàn cục chắc chắn.
+A **server-controlled revision/version** or **strong ETag** is usually clearer for update preconditions. Never compare client-generated timestamp strings as authoritative global proof.
 
-## 3. Các mã HTTP: đừng gọi mọi lỗi cập nhật là “Conflict”
+## 3. HTTP Codes: Do Not Call Every Update Error “Conflict”
 
-| HTTP status | Khi nào phù hợp | Client nên làm gì |
+| HTTP status | When appropriate | What the client should do |
 | --- | --- | --- |
-| **200 OK** | Thao tác thành công và trả representation/kết quả | Cập nhật trạng thái local từ response |
-| **204 No Content** | Thao tác thành công, không có body | Ghi nhận thành công; dùng metadata/version mới nếu server cung cấp |
-| **400 Bad Request** | Request không thể parse hoặc query sai cú pháp | Sửa request |
-| **401 Unauthorized** | Thiếu/không hợp lệ thông tin xác thực | Xử lý credential hợp lệ, có giới hạn |
-| **403 Forbidden** | Bên gọi không được phép thao tác | Dừng và xử lý quyền |
-| **404 Not Found** | Tài nguyên không tồn tại hoặc không được tiết lộ | Kiểm tra URI/phạm vi quyền |
-| **409 Conflict** | Hành động mâu thuẫn với trạng thái hiện tại hay bất biến nghiệp vụ | Đọc trạng thái, sửa ý định hoặc yêu cầu quyết định |
-| **412 Precondition Failed** | Điều kiện HTTP gửi kèm, như `If-Match`, đánh giá không thành công | Đọc lại version và hợp nhất theo policy |
-| **422 Unprocessable Content** | Nội dung hợp cú pháp nhưng không đạt quy tắc xử lý | Sửa dữ liệu/ràng buộc |
-| **428 Precondition Required** | Server yêu cầu precondition cho cập nhật nhưng client chưa gửi | GET trước, thêm `If-Match` phù hợp |
-| **429 Too Many Requests** | Vượt giới hạn yêu cầu | Chờ theo chính sách, không retry mù |
-| **503 Service Unavailable** | Service tạm không sẵn sàng | Retry có giới hạn nếu an toàn về side effect |
+| **200 OK** | Operation succeeded and returns representation/result | Update local state from response |
+| **204 No Content** | Operation succeeded, no body | Record success; use new metadata/version if provided |
+| **400 Bad Request** | Request unparseable or invalid query syntax | Fix request |
+| **401 Unauthorized** | Missing or invalid credentials | Handle valid credentials within bounds |
+| **403 Forbidden** | Caller lacks permission for operation | Stop and handle permissions |
+| **404 Not Found** | Resource does not exist or is undisclosed | Verify URI/permission scope |
+| **409 Conflict** | Action contradicts current state or business invariants | Read state, revise intent, or request decision |
+| **412 Precondition Failed** | Supplied HTTP precondition, such as `If-Match`, failed | Re-read version and merge per policy |
+| **422 Unprocessable Content** | Syntactically valid content violating processing rules | Fix data/constraints |
+| **428 Precondition Required** | Server requires an update precondition yet client sent none | GET first, include proper `If-Match` |
+| **429 Too Many Requests** | Rate limit exceeded | Wait per policy, no blind retries |
+| **503 Service Unavailable** | Service temporarily unavailable | Bounded retry if safe for side effects |
 
-**Không có quy tắc rằng mọi cạnh tranh ghi phải trả 409.** Khi lỗi trực tiếp là **HTTP precondition thất bại**, 412 mô tả chính xác hơn. Khi yêu cầu sai nội dung, 422/400 phù hợp hơn. Khi một thao tác không hợp lệ với state machine, 409 thường thể hiện rõ vấn đề.
+**There is no rule that every write race must return 409.** When the direct failure is a **failed HTTP precondition**, 412 describes it accurately. When request content is invalid, 422/400 fits better. When an action violates the state machine, 409 expresses the issue clearly.
 
-### 3.1. Mã lỗi nghiệp vụ vẫn cần thiết
+### 3.1. Business Error Codes Are Still Essential
 
-Cùng là `409`, nhưng:
+All `409`, yet:
 
-- `ORDER_ALREADY_CANCELLED`: đơn đã bị hủy.
-- `ORDER_STATE_CONFLICT`: trạng thái không cho thực hiện hành động.
-- `EXTERNAL_REFERENCE_ALREADY_USED`: mã tham chiếu đã thuộc đối tượng khác.
-- `OPERATION_IN_PROGRESS`: một tác vụ cùng loại vẫn đang chạy theo quy ước hệ thống.
+- `ORDER_ALREADY_CANCELLED`: order was canceled.
+- `ORDER_STATE_CONFLICT`: state forbids the action.
+- `EXTERNAL_REFERENCE_ALREADY_USED`: reference ID already belongs to another entity.
+- `OPERATION_IN_PROGRESS`: an identical task is already running per system rules.
 
-Những tình huống này dẫn đến **các hướng phục hồi khác nhau**. Client không nên chỉ có một nhánh `if status==409 then retry()`.
+These lead to **different recovery paths**. Clients must never have a single blanket branch `if status==409 then retry()`.
 
-## 4. ETag: dấu nhận diện phiên bản representation
+## 4. ETag: Version Identifier of a Representation
 
-Một cách thông dụng để hỗ trợ optimistic concurrency qua HTTP là cho server trả **ETag** khi client đọc tài nguyên.
+A common way to support optimistic concurrency over HTTP is having the server return **ETag** when clients read resources.
 
 ~~~http
 GET /v1/orders/ord-501 HTTP/1.1
@@ -114,46 +114,46 @@ Cache-Control: private, no-store
 {
   "id": "ord-501",
   "status": "READY",
-  "deliveryNote": "Giao buổi sáng",
-  "deliveryAddress": "Địa chỉ A"
+  "deliveryNote": "Morning delivery",
+  "deliveryAddress": "Address A"
 }
 ~~~
 
-ETag là **entity tag do server phát hành cho selected representation**. Giá trị `"order-501-v7"` chỉ là **opaque tag minh họa**: client không nên tự tính `v8`, cắt chuỗi hoặc dùng ID/version suy đoán thay cho ETag server đã cấp.
+ETag is an **entity tag issued by the server for the selected representation**. The value `"order-501-v7"` is an **illustrative opaque tag**: clients must not compute `v8`, slice strings, or substitute guessed IDs/versions for server-issued ETags.
 
-### 4.1. Strong ETag và weak ETag
+### 4.1. Strong ETag vs. Weak ETag
 
-Ví dụ:
+Example:
 
 ~~~http
 ETag: "order-501-v7"
 ~~~
 
-là **strong entity tag** theo cú pháp nếu không có tiền tố `W/`. Trong khi:
+is a **strong entity tag** syntactically because it lacks the `W/` prefix. Meanwhile:
 
 ~~~http
 ETag: W/"order-501-v7"
 ~~~
 
-là **weak entity tag**.
+is a **weak entity tag**.
 
-**If-Match sử dụng phép so sánh strong**, vì vậy weak entity tag không phải lựa chọn phù hợp để đảm bảo thay đổi chính xác trên bản đang sửa. Nếu API hỗ trợ conditional update bằng `If-Match`, nên trả **strong ETag** cho representation có thể cập nhật theo hợp đồng.
+**If-Match uses strong comparison**, so weak entity tags are unsuitable for guaranteeing exact matches on editable copies. If an API supports conditional updates via `If-Match`, return a **strong ETag** for the updatable representation per contract.
 
-Không coi ETag đơn thuần là số phiên bản database và tự triển khai tùy tiện: server phải đảm bảo tag phản ánh những thay đổi cần được phát hiện cho selected representation theo ngữ nghĩa HTTP.
+Do not treat ETags arbitrarily as raw DB version numbers: the server must ensure the tag reflects changes needing detection for the selected representation under HTTP semantics.
 
-### 4.2. ETag phụ thuộc representation
+### 4.2. ETags Depend on Representation
 
-ETag có thể khác khi server chọn representation khác qua content negotiation, encoding hoặc projection. Hợp đồng cần xác định **URL/representation nào là nguồn ETag để cập nhật**, thay vì giả định một ETag dùng an toàn cho mọi biến thể của resource.
+ETags can vary when the server picks a different representation via content negotiation, encoding, or projections. Contracts must state **which URL/representation supplies the ETag for updates**, rather than assuming one ETag works safely across every resource variant.
 
-Với API có nhiều dạng response, cần thiết kế rõ cách gắn version cập nhật và tránh dùng ETag của một representation không liên quan.
+For APIs with multiple response shapes, clearly define update-version attachment and avoid using ETags from unrelated representations.
 
-### 4.3. ETag không phải secret hoặc quyền truy cập
+### 4.3. ETag Is Not a Secret or Access Permission
 
-Client vẫn phải gửi credential và server vẫn phải kiểm tra tenant, object-level authorization và field-level authorization. Có ETag đúng **không cấp quyền ghi**. Không dùng ETag làm “mật khẩu bí mật” cho một đối tượng.
+Clients still must send credentials, and servers still enforce tenant, object-level, and field-level authorization. Holding a valid ETag **does not grant write access**. Never use ETags as “secret passwords” for objects.
 
-## 5. If-Match: cập nhật chỉ khi trạng thái chưa đổi
+## 5. If-Match: Update Only When State Has Not Changed
 
-Sau khi đọc `v7`, client gửi PATCH kèm điều kiện:
+After reading `v7`, the client sends a conditional PATCH:
 
 ~~~http
 PATCH /v1/orders/ord-501 HTTP/1.1
@@ -163,11 +163,11 @@ Content-Type: application/merge-patch+json
 If-Match: "order-501-v7"
 
 {
-  "deliveryNote": "Giao sau 15 giờ"
+  "deliveryNote": "Deliver after 3 PM"
 }
 ~~~
 
-Nếu trạng thái vẫn phù hợp với strong ETag `"order-501-v7"`, server có thể thực thi thao tác và trả ETag mới:
+If state still matches strong ETag `"order-501-v7"`, the server executes the operation and returns a new ETag:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -177,12 +177,12 @@ ETag: "order-501-v8"
 {
   "id": "ord-501",
   "status": "READY",
-  "deliveryNote": "Giao sau 15 giờ",
-  "deliveryAddress": "Địa chỉ A"
+  "deliveryNote": "Deliver after 3 PM",
+  "deliveryAddress": "Address A"
 }
 ~~~
 
-Nếu một client khác đã cập nhật resource trước, precondition không còn khớp:
+If another client updated the resource first, the precondition no longer matches:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -191,39 +191,39 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/resource-version-changed",
-  "title": "Tài nguyên đã được thay đổi",
+  "title": "Resource has changed",
   "status": 412,
   "code": "RESOURCE_VERSION_CHANGED",
-  "detail": "Phiên bản dùng để cập nhật không còn là phiên bản hiện tại.",
+  "detail": "The version used for updating is no longer the current version.",
   "resource": "/v1/orders/ord-501"
 }
 ~~~
 
-**Ý nghĩa:** server không thực thi thay đổi dựa trên trạng thái cũ khi precondition thất bại, theo quy tắc HTTP. Một ngoại lệ hẹp của HTTP conditional requests liên quan việc server xác định thao tác tương ứng đã thành công trước đó cần được triển khai đúng chuẩn; không lấy ngoại lệ này làm lý do bỏ qua version check.
+**Meaning:** the server refuses to apply changes atop stale state when the precondition fails per HTTP rules. The narrow HTTP conditional-request exception where a server confirms an equivalent operation already succeeded earlier must be implemented faithfully, never used as an excuse to skip version checks.
 
-### 5.1. Không được “sửa” 412 bằng cách đổi ETag mà giữ nguyên toàn bộ body cũ
+### 5.1. Never “Fix” 412 by Swapping ETag While Keeping the Entire Old Body
 
-Hành vi không an toàn:
+Unsafe behavior:
 
 ~~~text
-PATCH/PUT với If-Match: "v7" -> 412
-GET -> nhận ETag: "v8"
-PUT lại toàn bộ payload cũ nhưng thay If-Match: "v8"
+PATCH/PUT with If-Match: "v7" -> 412
+GET -> receives ETag: "v8"
+Re-PUT the entire old payload while swapping If-Match: "v8"
 ~~~
 
-Nếu PUT chứa bản sao cũ của các field khác, thao tác mới có thể **ghi đè thay đổi mà server vừa nhận ở v8**. **Phải so sánh và hợp nhất dữ liệu**, không chỉ làm mới header.
+If PUT carries stale copies of other fields, the new request **overwrites edits the server just accepted at v8**. **Compare and merge data**, don't just refresh the header.
 
-### 5.2. If-Match: * dùng để làm gì?
+### 5.2. What Is `If-Match: *` For?
 
 ~~~http
 If-Match: *
 ~~~
 
-Theo HTTP, ký hiệu này yêu cầu có representation hiện tại phù hợp để method được thực hiện; **nó không yêu cầu khớp một phiên bản cụ thể**. Vì vậy, `If-Match: *` có thể hữu ích khi không muốn tạo tài nguyên mới nếu tài nguyên chưa tồn tại, nhưng **không thay thế ETag cụ thể để chống lost update**.
+Per HTTP, this requires a matching current representation to exist before executing the method; **it does not require matching a specific version**. Thus `If-Match: *` helps when avoiding creating a new resource if none exists, yet **does not replace specific ETags for preventing lost updates**.
 
-### 5.3. Khi nào phải gửi If-None-Match: *?
+### 5.3. When Must `If-None-Match: *` Be Sent?
 
-Một trường hợp khác là **tạo tại một URI xác định chỉ khi tài nguyên chưa tồn tại**:
+Another case is **creating at a deterministic URI only when no resource exists yet**:
 
 ~~~http
 PUT /v1/orders/external-781 HTTP/1.1
@@ -236,11 +236,11 @@ If-None-Match: *
 }
 ~~~
 
-Nếu tại URI này đã có representation phù hợp, điều kiện không thỏa và server có thể trả **412 Precondition Failed**. Đây là cơ chế **create-if-absent**, khác với **update-if-unchanged** qua `If-Match`.
+If a matching representation already exists at that URI, the condition fails and the server returns **412 Precondition Failed**. This is **create-if-absent**, distinct from **update-if-unchanged** via `If-Match`.
 
-## 6. Diễn tiến của hai client: từ v7 tới xung đột v8
+## 6. Two-Client Progression: From v7 to v8 Conflict
 
-Giả sử A và B cùng đọc phiên bản `v7`.
+Suppose A and B both read version `v7`.
 
 ~~~mermaid
 sequenceDiagram
@@ -257,37 +257,37 @@ sequenceDiagram
     API-->>A: 412 RESOURCE_VERSION_CHANGED
     A->>API: GET /orders/501
     API-->>A: 200 ETag "v8"
-    A->>A: So sánh base, ours, theirs và quyết định
-    A->>API: PATCH đã hợp nhất + If-Match "v8"
+    A->>A: Compare base, ours, theirs and decide
+    A->>API: Merged PATCH + If-Match "v8"
     API-->>A: 200 ETag "v9"
 ~~~
 
-**Điểm quan trọng:** A không cần biết B là ai để phát hiện version đã thay đổi. A cần server bảo vệ thao tác ghi **nguyên tử với việc kiểm tra phiên bản**. Sau đó A có thể giải quyết xung đột theo chính sách trường dữ liệu.
+**Key point:** A does not need to know who B is to detect that the version changed. A needs the server to guard writes **atomically with the version check**. Then A can resolve conflicts per field policy.
 
-### 6.1. Vì sao không dùng chiến lược last-write-wins cho mọi thứ?
+### 6.1. Why Not Use Last-Write-Wins for Everything?
 
-Nếu API chấp nhận request đến sau bất kể version, các thay đổi có thể mất âm thầm. Với trường **ghi chú mang tính cá nhân**, tổ chức có thể chọn một chính sách tương đối linh hoạt. Nhưng với **địa chỉ giao hàng, số lượng, hạn mức, trạng thái thanh toán hoặc quyền**, last-write-wins có thể gây thiệt hại nghiệp vụ.
+If an API accepts later requests regardless of version, edits silently disappear. For **personal notes**, an organization might choose a relatively permissive policy. Yet for **shipping addresses, quantities, credit limits, payment statuses, or permissions**, last-write-wins causes real business damage.
 
-Last-write-wins là **một chính sách xung đột có chủ ý**, không phải mặc định an toàn.
+Last-write-wins is an **intentional conflict policy**, not a safe default.
 
-### 6.2. Version check không thay quy tắc trạng thái
+### 6.2. Version Checks Do Not Replace State Rules
 
-Ngay cả khi A GET v8 và có ETag mới, nếu B đã **hủy đơn**, PATCH đổi thông tin giao có thể bị từ chối vì đơn không cho sửa nữa. Khi đó server có thể trả 409 theo quy tắc state machine sau khi precondition hợp lệ.
+Even after A GETs v8 and obtains the new ETag, if B **canceled the order**, a PATCH updating delivery details may still be rejected because canceled orders forbid edits. Then the server returns 409 per state-machine rules after the precondition passes.
 
-## 7. 428 Precondition Required: bắt client đọc trước khi sửa
+## 7. 428 Precondition Required: Forcing Clients to Read Before Editing
 
-Một API muốn bảo vệ cập nhật bằng điều kiện phiên bản có thể **bắt buộc `If-Match`** cho PUT/PATCH/DELETE.
+An API protecting updates with version preconditions can **require `If-Match`** on PUT/PATCH/DELETE.
 
-Request thiếu precondition:
+Request missing precondition:
 
 ~~~http
 PATCH /v1/orders/ord-501 HTTP/1.1
 Content-Type: application/merge-patch+json
 
-{ "deliveryNote": "Giao sau 15 giờ" }
+{ "deliveryNote": "Deliver after 3 PM" }
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 428 Precondition Required
@@ -295,28 +295,28 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/precondition-required",
-  "title": "Thiếu điều kiện cập nhật",
+  "title": "Missing update precondition",
   "status": 428,
   "code": "IF_MATCH_REQUIRED",
-  "detail": "Hãy GET tài nguyên, lấy ETag và gửi lại cập nhật với If-Match."
+  "detail": "GET the resource, extract ETag, and resend update with If-Match."
 }
 ~~~
 
-**428 không có nghĩa tài nguyên chắc chắn bị sửa bởi người khác**. Nó chỉ cho biết **request chưa cung cấp điều kiện** mà server yêu cầu.
+**428 does not mean someone else necessarily edited the resource.** It only states **the request lacked the precondition** required by the server.
 
-### 7.1. Hành động phía gọi với 428
+### 7.1. Caller Action on 428
 
-1. GET tài nguyên theo quyền hiện tại.
-2. Lưu **ETag đúng representation** và trạng thái base.
-3. Áp dụng thay đổi mong muốn lên base.
-4. Gửi request có `If-Match`.
-5. Nếu nhận 412, chuyển sang **luồng đọc lại/hợp nhất** chứ không tự vô hiệu precondition.
+1. GET the resource under current permissions.
+2. Save the **proper representation's ETag** and base state.
+3. Apply desired changes atop base.
+4. Send the request with `If-Match`.
+5. If 412 comes back, switch to the **re-read/merge flow** rather than disabling preconditions.
 
-Một SDK nên hiển thị lỗi `IF_MATCH_REQUIRED` cho tích hợp chưa biết quy tắc, thay vì tự “chữa” bằng `If-Match: *`.
+SDKs should surface `IF_MATCH_REQUIRED` to integrators unfamiliar with the rule rather than silently “fixing” it with `If-Match: *`.
 
-## 8. 409 Conflict: phiên bản có thể đúng nhưng thao tác vẫn trái nghiệp vụ
+## 8. 409 Conflict: Version May Be Valid, Yet Action Violates Business Rules
 
-Ví dụ đối tác muốn xác nhận đơn đã bị hủy:
+Example: a partner tries to confirm an already-canceled order:
 
 ~~~http
 POST /v1/orders/ord-501/confirmations HTTP/1.1
@@ -327,7 +327,7 @@ Content-Type: application/json
 { "confirmedBy": "partner-a" }
 ~~~
 
-Server thấy trạng thái hiện tại là `CANCELLED`. Phản hồi:
+Server sees current state is `CANCELLED`. Response:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -335,54 +335,54 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/order-state-conflict",
-  "title": "Không thể xác nhận đơn",
+  "title": "Cannot confirm order",
   "status": 409,
   "code": "ORDER_STATE_CONFLICT",
-  "detail": "Đơn không ở trạng thái cho phép xác nhận.",
+  "detail": "Order is not in a state allowing confirmation.",
   "currentState": "CANCELLED",
   "allowedActions": []
 }
 ~~~
 
-Trường `currentState` và `allowedActions` là **extension do API minh họa định nghĩa**, chỉ trả khi caller có quyền xem chúng. Không có chuyện cứ thêm một giây rồi POST lại là lệnh sẽ thành công.
+`currentState` and `allowedActions` are **illustrative API-defined extensions**, returned only if the caller is permitted to view them. Waiting one second and re-POSTing will not make this succeed.
 
-### 8.1. Các loại 409 thường gặp
+### 8.1. Common Types of 409
 
-| Code ứng dụng | Nguyên nhân | Hành động đúng |
+| Application code | Cause | Correct action |
 | --- | --- | --- |
-| `ORDER_STATE_CONFLICT` | Transition không hợp lệ | GET trạng thái mới, chọn hành động khác |
-| `RESOURCE_ALREADY_EXISTS` | Tài nguyên/khóa nghiệp vụ đã được dùng | Đối soát đối tượng hiện có, không tạo trùng |
-| `DUPLICATE_EXTERNAL_ID` | Mã tham chiếu nguồn đã thuộc bản ghi khác | Kiểm tra business ID và dữ liệu |
-| `INVENTORY_HOLD_CONFLICT` | Không thể giữ hàng theo điều kiện hiện tại | Đọc tồn/hold, cập nhật ý định |
-| `OPERATION_IN_PROGRESS` | Một operation đang xử lý theo chính sách | Tra cứu operation/status URL, có thể đợi theo contract |
-| `TEMPORARY_RESOURCE_LOCK` | Khóa tạm theo policy ứng dụng | Có thể chờ có giới hạn nếu hợp đồng nói rõ |
+| `ORDER_STATE_CONFLICT` | Invalid transition | GET latest state, pick another action |
+| `RESOURCE_ALREADY_EXISTS` | Business resource/key already taken | Reconcile existing entity, do not duplicate |
+| `DUPLICATE_EXTERNAL_ID` | Source reference already belongs to another record | Check business ID and data |
+| `INVENTORY_HOLD_CONFLICT` | Cannot reserve stock under current conditions | Read inventory/holds, revise intent |
+| `OPERATION_IN_PROGRESS` | Same task is still executing per system rules | Poll operation/status URL, wait per contract |
+| `TEMPORARY_RESOURCE_LOCK` | Temporary application-policy lock | Bounded wait if explicitly documented in contract |
 
-**409 không tự quy định `retryable=true`.** Với xung đột trạng thái vĩnh viễn, retry mù chỉ lãng phí lưu lượng; với khóa tạm, server có thể công bố cách chờ. Client phải phân nhánh theo **error code** và thông tin trạng thái đáng tin.
+**409 does not imply `retryable=true`.** For permanent state conflicts, blind retries waste traffic; for temporary locks, servers can document wait rules. Clients must branch on **error codes** and reliable state information.
 
-## 9. Phân biệt 409, 412, 422 bằng ba câu hỏi
+## 9. Distinguishing 409, 412, and 422 with Three Questions
 
-Một request cập nhật có thể thất bại vì nhiều nguyên nhân. Hãy hỏi theo thứ tự khái niệm:
+An update request can fail for several reasons. Ask conceptually in order:
 
-1. **HTTP precondition có được cung cấp và có khớp không?** Nếu không, **412** cho precondition thất bại.
-2. **Body có hợp lệ theo schema/ràng buộc dữ liệu không?** Nếu không, **400/422** theo hợp đồng.
-3. **Thao tác có được phép với trạng thái nghiệp vụ hiện tại không?** Nếu không, **409** khi xung đột trạng thái là nguyên nhân phù hợp.
+1. **Was an HTTP precondition supplied and satisfied?** If not, **412** for precondition failure.
+2. **Does the body pass schema/data constraints?** If not, **400/422** per contract.
+3. **Is the action allowed under current business state?** If not, **409** when state conflict is the cause.
 
-Trật tự xử lý trong triển khai còn phụ thuộc **xác thực, phân quyền và các quy tắc đánh giá precondition của HTTP**; bảng trên là **cách phân loại lỗi**, không phải một pipeline tuyệt đối cho mọi middleware.
+Actual middleware order still depends on **authentication, authorization, and HTTP precondition evaluation rules**; the list above is an **error classification guide**, not a rigid pipeline for every middleware stack.
 
-| Request | Trạng thái server | Lỗi điển hình |
+| Request | Server state | Typical error |
 | --- | --- | --- |
-| `PATCH If-Match: "v7"` | ETag hiện tại `"v8"` | **412** |
-| `PATCH` thiếu `If-Match` khi API bắt buộc | Bất kỳ | **428** |
-| `PATCH quantity=-2` | Giá trị vi phạm schema | **422** hoặc 400 |
-| `POST confirm` | Đơn đã `CANCELLED` | **409** |
-| `GET /orders/unknown` | Không có/không được tiết lộ | **404** |
-| `PATCH` không có quyền trên tenant | Trái phạm vi quyền | **403/404** theo policy |
+| `PATCH If-Match: "v7"` | Current ETag `"v8"` | **412** |
+| `PATCH` missing `If-Match` when required | Any | **428** |
+| `PATCH quantity=-2` | Value violates schema | **422** or 400 |
+| `POST confirm` | Order `CANCELLED` | **409** |
+| `GET /orders/unknown` | Missing/undisclosed | **404** |
+| `PATCH` without tenant permissions | Outside permission scope | **403/404** per policy |
 
-Với lỗi đồng thời, **status + mã lỗi ổn định + hành động phục hồi** hữu ích hơn chỉ trả chuỗi “Conflict”.
+For concurrency errors, **status + stable error code + recovery action** helps far more than returning bare “Conflict”.
 
-## 10. Error response nên cung cấp gì để client xử lý được?
+## 10. What Should Conflict Error Responses Provide So Clients Can Recover?
 
-RFC 9457 **Problem Details for HTTP APIs** cung cấp cấu trúc chuẩn cho lỗi HTTP. Một hợp đồng có thể bổ sung metadata hướng dẫn phục hồi:
+RFC 9457 **Problem Details for HTTP APIs** offers a standard error structure. Contracts can add recovery guidance metadata:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -392,200 +392,200 @@ Link: </v1/orders/ord-501>; rel="alternate"
 
 {
   "type": "https://api.example.com/problems/resource-version-changed",
-  "title": "Phiên bản đã thay đổi",
+  "title": "Version has changed",
   "status": 412,
   "code": "RESOURCE_VERSION_CHANGED",
-  "detail": "Dữ liệu đã đổi kể từ lần bạn đọc gần nhất.",
+  "detail": "Data changed since your last read.",
   "resource": "/v1/orders/ord-501",
   "resolution": "REFETCH_AND_MERGE",
   "requestId": "req-901"
 }
 ~~~
 
-**Lưu ý:** `code`, `resource`, `resolution`, `requestId` là **extension members của API**, không phải trường bắt buộc của RFC 9457. `Link` ở ví dụ là một liên kết minh họa; muốn máy khách phụ thuộc vào quan hệ link để phục hồi, hợp đồng phải xác định rõ. Đôi khi chỉ cần `resource` hoặc URI đã gọi.
+**Note:** `code`, `resource`, `resolution`, `requestId` are **API extension members**, not required fields of RFC 9457. The `Link` header is illustrative; if machines rely on link relations for recovery, document them explicitly. Sometimes `resource` or the requested URI suffices.
 
-### 10.1. Nên cung cấp
+### 10.1. What to Provide
 
-- HTTP status phù hợp.
-- `type` và `code` ổn định để client phân nhánh.
-- `title`/`detail` đủ cho con người, không phải thứ client phải parse.
-- Tham chiếu URI có thể **GET lại** nếu caller có quyền.
-- Hướng hành động: `REFETCH_AND_MERGE`, `RESOLVE_BUSINESS_STATE` hoặc `FIX_REQUEST`.
-- `requestId` để điều tra lỗi.
-- Metadata an toàn về phiên bản hoặc trường xung đột, nếu thực sự cần.
+- Appropriate HTTP status.
+- Stable `type` and `code` for programmatic branching.
+- Human-readable `title`/`detail`, not strings clients must parse.
+- URI reference to **re-GET** if the caller is authorized.
+- Action hint: `REFETCH_AND_MERGE`, `RESOLVE_BUSINESS_STATE`, or `FIX_REQUEST`.
+- `requestId` for incident tracing.
+- Safe metadata about version or conflicting fields, only if genuinely needed.
 
-### 10.2. Không nên cung cấp
+### 10.2. What Not to Provide
 
-- Toàn bộ bản ghi mới nhất nếu bên gọi chưa được kiểm tra quyền đọc.
-- Secret, internal notes, access token, dữ liệu tenant khác hoặc stack trace.
-- Chữ ký/khóa nội bộ, nội dung idempotency store không cần thiết.
-- Hướng dẫn “thay ETag bằng giá trị này rồi gửi lại toàn bộ” mà không kiểm tra merge.
-- Chuỗi `retryable=true` mơ hồ khiến client retry thao tác ghi có side effect.
+- The full latest record if the caller's read permissions weren't checked.
+- Secrets, internal notes, access tokens, other tenants' data, or stack traces.
+- Internal keys/signatures or unnecessary idempotency-store internals.
+- Guidance saying “swap ETag to this value and resend everything” without checking merges.
+- Ambiguous `retryable=true` flags enticing clients to blindly retry side-effecting writes.
 
-### 10.3. Có cần trả current ETag ngay trong lỗi không?
+### 10.3. Should the Current ETag Be Returned Directly in Errors?
 
-Có API cung cấp một revision hoặc URI để hỗ trợ đọc lại. Nhưng **ETag dùng cho GET và representation phải có ngữ nghĩa nhất quán**; cách đơn giản, ít mơ hồ là trả hướng dẫn **GET lại**, nhận representation cùng ETag từ response mới, rồi hợp nhất trước khi cập nhật.
+Some APIs return a revision or URI to assist re-reading. However, **ETags used for GET and representations must have consistent semantics**; the simplest, least ambiguous path is instructing clients to **re-GET**, receiving the representation and ETag together from the fresh response, and merging before updating.
 
-Nếu muốn cung cấp current version trong lỗi, phải định nghĩa rõ **nó có được dùng cho If-Match hay chỉ là metadata**, tránh khiến client bỏ qua việc đọc trạng thái mới.
+If returning current version inside errors, explicitly state **whether it may be used in If-Match or is informational metadata only**, preventing clients from skipping reading fresh state.
 
-## 11. Client nên làm gì ngay sau 412? Quy trình đọc lại–so sánh–hợp nhất
+## 11. What Should Clients Do Right After 412? Re-Read–Compare–Merge
 
-Một flow thực dụng:
+A pragmatic flow:
 
 ~~~mermaid
 flowchart TD
-    A["Gửi thay đổi kèm If-Match từ base"] --> B{"HTTP response?"}
-    B -->|"200/204"| S["Thành công, lưu trạng thái/version mới"]
-    B -->|"412"| C["GET resource hiện tại theo quyền"]
-    B -->|"428"| D["Lấy ETag và khởi tạo điều kiện cập nhật"]
+    A["Send edit with If-Match from base"] --> B{"HTTP response?"}
+    B -->|"200/204"| S["Success, save new state/version"]
+    B -->|"412"| C["GET current resource per permissions"]
+    B -->|"428"| D["Fetch ETag and initialize update precondition"]
     D --> C
-    B -->|"409"| E["Đọc error code và trạng thái nghiệp vụ"]
-    B -->|"400/422"| F["Sửa input, không retry nguyên request"]
-    C --> G{"So sánh base / ours / theirs"}
-    G -->|"Độc lập và được policy cho phép"| H["Xây thay đổi đã hợp nhất"]
-    G -->|"Cùng trường hoặc có invariant liên quan"| I["Yêu cầu quyết định/hợp tác người dùng"]
-    H --> J["Gửi request mới với If-Match hiện tại"]
+    B -->|"409"| E["Read error code and business state"]
+    B -->|"400/422"| F["Fix input, do not retry raw request"]
+    C --> G{"Compare base / ours / theirs"}
+    G -->|"Independent and allowed by policy"| H["Build merged change"]
+    G -->|"Same field or coupled invariants"| I["Prompt user decision/collaboration"]
+    H --> J["Send new request with current If-Match"]
     J --> B
-    E --> K["Hủy thao tác, đổi quy trình hoặc đối soát"]
+    E --> K["Cancel action, switch workflow, or reconcile"]
 ~~~
 
-Sơ đồ giản lược. Trong triển khai phải có **giới hạn số vòng giải quyết xung đột**, deadline, quyền dữ liệu và khả năng abort. Không để client lặp GET/PATCH vô hạn khi tài nguyên đang thay đổi liên tục.
+Simplified diagram. Real implementations need **bounded conflict-resolution loops**, deadlines, permission checks, and abort paths. Never let clients spin GET/PATCH infinitely on rapidly changing resources.
 
-### 11.1. Các bước chi tiết
+### 11.1. Detailed Steps
 
-1. **Lưu base và ý định** khi người dùng bắt đầu sửa; không chỉ giữ JSON mới.
-2. Gửi request với `If-Match` hoặc điều kiện đã công bố.
-3. Nếu thành công, cập nhật local state từ response/metadata.
-4. Nếu **412**, không coi đây là lỗi mạng tạm thời. **GET** bản mới theo URI/caller hiện tại.
-5. Nếu GET trả **403/404**, dừng: quyền hoặc tài nguyên có thể đã đổi.
-6. So sánh **base → ours** để xác định field mà người dùng thật sự thay đổi.
-7. So sánh **base → theirs** để xác định field thay đổi từ server.
-8. Nếu không xung đột và các bất biến nghiệp vụ còn đúng, tạo payload **hợp nhất**.
-9. Nếu xung đột thật, trình bày cho người có quyền chọn **giữ bản đang có, áp dụng ý định mới, sửa thủ công hoặc hủy**.
-10. Gửi request mới với **ETag mới**, kiểm tra response một lần nữa.
-11. Nếu lại nhận 412, xử lý có giới hạn; có thể yêu cầu người dùng tải lại hoặc chuyển phối hợp.
-12. Ghi nhận các quyết định ở mức audit thích hợp, tránh log payload nhạy cảm.
+1. **Persist base and intent** when editing starts; don't keep only the new JSON.
+2. Send request with `If-Match` or published precondition.
+3. On success, update local state from response/metadata.
+4. On **412**, do not treat as a transient network error. **GET** the latest copy for the URI/caller.
+5. If GET returns **403/404**, stop: permissions or resource existence may have changed.
+6. Diff **base → ours** to pinpoint fields the user intentionally modified.
+7. Diff **base → theirs** to pinpoint fields modified on the server.
+8. If non-conflicting and business invariants hold, construct a **merged** payload.
+9. On real conflicts, let an authorized user choose **keep existing, apply new intent, edit manually, or cancel**.
+10. Send the new request with the **new ETag** and inspect the response again.
+11. If 412 occurs again, handle within bounded attempts; prompt reload or manual coordination.
+12. Audit decisions safely without logging sensitive payloads.
 
-### 11.2. Không tự động áp dụng ý định đã lỗi thời
+### 11.2. Never Automatically Re-Apply Stale Intents
 
-Ví dụ người dùng chọn **hủy đơn** nhưng sau lần GET mới đơn đã **SHIPPED**. Không thể đơn giản rebase một lệnh hủy bằng ETag mới và gửi lại; phải kiểm tra state machine và chính sách hoàn trả/chuyển giao.
+Suppose a user chose **cancel order**, yet after re-GETting the order is **SHIPPED**. You cannot simply rebase a cancel command onto the new ETag and resend; check the state machine and return/handoff policies.
 
-**Refresh state** là điều kiện cần để hiểu xung đột, không phải giấy phép gửi lại mọi ý định.
+**Refreshing state** is necessary to understand conflicts, not a license to replay every intent.
 
-## 12. Three-way merge: phân biệt trường độc lập và trường xung đột
+## 12. Three-Way Merge: Distinguishing Independent vs. Conflicting Fields
 
-**Three-way merge** là so sánh ba bản `base`, `ours`, `theirs` để quyết định kết quả mong muốn.
+**Three-way merge** compares `base`, `ours`, and `theirs` to determine the desired outcome.
 
-### 12.1. Ví dụ hai bên sửa các field độc lập
+### 12.1. Example Where Two Sides Edit Independent Fields
 
 Base `v7`:
 
 ~~~json
 {
-  "deliveryNote": "Giao buổi sáng",
-  "deliveryAddress": "Địa chỉ A",
+  "deliveryNote": "Morning delivery",
+  "deliveryAddress": "Address A",
   "receiverPhone": "000-000-000"
 }
 ~~~
 
-Client A muốn:
+Client A wants:
 
 ~~~json
 {
-  "deliveryNote": "Giao sau 15 giờ",
-  "deliveryAddress": "Địa chỉ A",
+  "deliveryNote": "Deliver after 3 PM",
+  "deliveryAddress": "Address A",
   "receiverPhone": "000-000-000"
 }
 ~~~
 
-Server `v8` sau khi B sửa:
+Server `v8` after B's edit:
 
 ~~~json
 {
-  "deliveryNote": "Giao buổi sáng",
-  "deliveryAddress": "Địa chỉ B",
+  "deliveryNote": "Morning delivery",
+  "deliveryAddress": "Address B",
   "receiverPhone": "000-000-000"
 }
 ~~~
 
-Chỉ khi nghiệp vụ cho phép kết hợp hai thay đổi độc lập, A có thể chuẩn bị trạng thái mới:
+Only when business rules permit combining independent edits may A prepare:
 
 ~~~json
 {
-  "deliveryNote": "Giao sau 15 giờ",
-  "deliveryAddress": "Địa chỉ B",
+  "deliveryNote": "Deliver after 3 PM",
+  "deliveryAddress": "Address B",
   "receiverPhone": "000-000-000"
 }
 ~~~
 
-và gửi với `If-Match` của **v8**, không phải v7. Với PATCH, có thể chỉ gửi trường `deliveryNote` sau khi đã kiểm tra tình trạng hiện tại; với PUT full replacement, phải dùng **toàn bộ dữ liệu đã hợp nhất**.
+and submit with **`If-Match` for v8**, not v7. With PATCH, A can send only `deliveryNote` after verifying current state; with full-replacement PUT, A must send the **entire merged object**.
 
-### 12.2. Bảng quyết định field-level
+### 12.2. Field-Level Decision Table
 
-| Base | Ours | Theirs | Xử lý gợi ý |
+| Base | Ours | Theirs | Suggested handling |
 | --- | --- | --- | --- |
-| `A` | `A` | `B` | A không đổi field; dùng `B` |
-| `A` | `B` | `A` | Chỉ ours đổi; có thể dùng `B` |
-| `A` | `B` | `B` | Cả hai cùng đặt `B`; thường không xung đột |
-| `A` | `B` | `C` | Hai ý định khác nhau; phải quyết định |
-| `A` | *xóa field* | `B` | Xóa vs cập nhật, thường cần giải quyết |
-| `A` | `B` | *xóa field* | Cập nhật vs xóa, thường cần giải quyết |
+| `A` | `A` | `B` | A didn't change field; keep `B` |
+| `A` | `B` | `A` | Only ours changed; `B` may apply |
+| `A` | `B` | `B` | Both set `B`; usually no conflict |
+| `A` | `B` | `C` | Two distinct intents; must resolve |
+| `A` | *deleted field* | `B` | Delete vs. update, usually needs resolution |
+| `A` | `B` | *deleted field* | Update vs. delete, usually needs resolution |
 
-Đây là **heuristic của merge dữ liệu**. Kết quả còn phụ thuộc field là tiền, trạng thái, quyền, danh sách, timestamp hay dữ liệu mô tả. Một merge “không trùng tên field” vẫn có thể sai nếu hai field có quan hệ nghiệp vụ.
+These are **data-merge heuristics**. Correctness still depends on whether fields represent money, statuses, permissions, lists, timestamps, or descriptions. Even “disjoint field names” can conflict if coupled by business rules.
 
-### 12.3. Xung đột cùng trường
+### 12.3. Same-Field Conflicts
 
-Nếu base note là `"Giao sáng"`, A đổi thành `"Giao tối"` và B đổi thành `"Gọi trước 30 phút"`, không có một đáp án tự động đúng. Có thể:
+If base note is `"Morning"`, A changes to `"Evening"`, and B changes to `"Call 30 mins ahead"`, there is no single automatic winner. Options:
 
-- Giữ bản hiện tại của B.
-- Người dùng xác nhận ghi đè bằng giá trị A **sau khi đã thấy bản B**.
-- Kết hợp thành một câu mới do người dùng biên tập.
-- Hủy thao tác và nhờ hai bên phối hợp.
+- Keep B's current value.
+- User confirms overwriting with A's value **after seeing B's edit**.
+- User edits a combined note manually.
+- Cancel and coordinate between both parties.
 
-**Không nên dùng thời điểm gửi request làm tiêu chí ưu tiên duy nhất** cho các quyết định có ảnh hưởng người nhận và vận hành.
+**Do not use request arrival time as the sole priority rule** for decisions affecting recipients and operations.
 
-## 13. Không phải mọi kiểu dữ liệu đều merge giống nhau
+## 13. Not All Data Types Merge the Same Way
 
-### 13.1. Chuỗi tự do
+### 13.1. Freeform Strings
 
-Ghi chú, mô tả có thể được **merge thủ công** hoặc bằng một thuật toán chuyên dụng nếu phạm vi cho phép; nối hai chuỗi tự động có thể làm câu sai nghĩa.
+Notes or descriptions can be **merged manually** or via specialized algorithms if scoped appropriately; blindly concatenating two strings can corrupt meaning.
 
-### 13.2. Danh sách và thứ tự
+### 13.2. Lists and Ordering
 
-Giả sử hai client cùng sửa `items` của đơn. A xóa SKU X, B tăng số lượng SKU X. “Hợp nhất mảng theo vị trí” dễ sai nếu item đã bị thêm, xóa hoặc đổi thứ tự.
+Suppose two clients edit an order's `items`. A deletes SKU X while B raises SKU X's quantity. “Index-based array merging” easily breaks if items were added, removed, or reordered.
 
-Thường cần định danh phần tử theo **SKU/lineItemId**, phân tích ý định thay đổi và kiểm tra lại tổng tiền, tồn kho, thuế và ràng buộc đơn hàng.
+Identify elements by **SKU/lineItemId**, analyze edit intent, and re-verify totals, stock, taxes, and order constraints.
 
-### 13.3. Số lượng và phép cộng
+### 13.3. Quantities and Additive Edits
 
-Hai request `quantity = 8` từ base `quantity = 5` không có nghĩa tổng đúng là 16 hay 11. Cần phân biệt:
+Two requests sending `quantity = 8` from base `quantity = 5` do not mean the true total is 16 or 11. Distinguish:
 
-- **Set:** đặt giá trị tuyệt đối thành 8.
-- **Increment:** cộng thêm 3 so với thời điểm base.
-- **Reserve:** giảm khả dụng nếu đủ tồn theo điều kiện nguyên tử.
+- **Set:** assign absolute value 8.
+- **Increment:** add 3 relative to base time.
+- **Reserve:** decrement availability atomically if sufficient stock exists.
 
-Với counter/đếm không yêu cầu duyệt thủ công, server có thể cung cấp operation **increment có tính nguyên tử**; nhưng client không nên tự biến PUT thành increment dựa trên suy đoán.
+For counters not needing human review, servers may offer atomic **increment** operations; clients must never turn PUT into an implied increment by guessing.
 
-### 13.4. Trạng thái và tiền
+### 13.4. Statuses and Money
 
-Những field như `status=PAID`, `refundAmount`, `availableStock`, `creditLimit` phải chịu **business invariants**. Kể cả khi hai người sửa field khác nhau, tổ hợp mới có thể không hợp lệ.
+Fields like `status=PAID`, `refundAmount`, `availableStock`, and `creditLimit` carry **business invariants**. Even when two users edit different fields, the combined state may be invalid.
 
-**Tự động merge chỉ nên áp dụng cho những field được hợp đồng công bố là có thể merge**, sau khi validate lại tài nguyên cuối.
+**Auto-merge only fields explicitly permitted by contract**, after re-validating the resulting resource.
 
-## 14. PUT và PATCH: cùng cần kiểm soát xung đột nhưng khác ngữ nghĩa
+## 14. PUT and PATCH: Both Need Conflict Control, Yet Differ in Semantics
 
-| Thao tác | Ý nghĩa theo hợp đồng | Rủi ro khi dùng dữ liệu cũ |
+| Operation | Contractual meaning | Risk with stale data |
 | --- | --- | --- |
-| **PUT** | Tạo/thay thế state tại URI theo ngữ nghĩa API | Full representation cũ có thể ghi đè nhiều field mới |
-| **PATCH** | Áp dụng tập thay đổi theo patch media type | Có thể ghi đè một field vừa bị người khác sửa hoặc phá invariant |
-| **POST action** | Yêu cầu thực hiện nghiệp vụ, ví dụ confirm/cancel | Có thể lặp side effect hoặc transition sai trạng thái |
-| **DELETE** | Yêu cầu xóa tài nguyên | Có thể xóa tài nguyên đã đổi/hợp đồng cần precondition |
+| **PUT** | Create/replace state at URI per API semantics | Stale full representation overwrites multiple new fields |
+| **PATCH** | Apply delta per patch media type | May overwrite a field edited by someone else or break invariants |
+| **POST action** | Execute business command, e.g., confirm/cancel | May repeat side effects or make invalid state transitions |
+| **DELETE** | Delete resource | May delete changed resource / contract requires precondition |
 
-**PATCH không tự động giải quyết concurrency.** Việc chỉ gửi một field giảm phạm vi ghi đè, nhưng hai client vẫn có thể sửa **cùng field** hoặc tạo thay đổi xuyên field mâu thuẫn.
+**PATCH does not automatically solve concurrency.** Sending one field shrinks overwrite scope, yet two clients can still edit the **same field** or introduce conflicting cross-field changes.
 
-### 14.1. JSON Merge Patch theo RFC 7386
+### 14.1. JSON Merge Patch per RFC 7386
 
-Request dùng `application/merge-patch+json`:
+Request using `application/merge-patch+json`:
 
 ~~~http
 PATCH /v1/orders/ord-501 HTTP/1.1
@@ -593,13 +593,13 @@ Content-Type: application/merge-patch+json
 If-Match: "order-501-v8"
 
 {
-  "deliveryNote": "Giao sau 15 giờ"
+  "deliveryNote": "Deliver after 3 PM"
 }
 ~~~
 
-Với JSON Merge Patch, field vắng mặt trong patch thường có nghĩa **không thay đổi field đó**. Giá trị `null` trong object patch có ngữ nghĩa **xóa member** theo thuật toán Merge Patch, không đơn giản là đặt dữ liệu nghiệp vụ thành JSON null.
+In JSON Merge Patch, absent fields typically mean **leave unchanged**. A `null` value inside a patch object means **delete the member** per the Merge Patch algorithm, not simply storing business data as JSON null.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -607,13 +607,13 @@ Ví dụ:
 }
 ~~~
 
-có thể có nghĩa **xóa trường `deliveryNote`**, tùy schema/đường xử lý của API. Nếu nghiệp vụ cần phân biệt “xóa field” và “giá trị null thật”, Merge Patch có những hạn chế cần cân nhắc.
+can mean **removing the `deliveryNote` field**, depending on schema/API handling. If domains distinguish “remove field” from “real null value,” Merge Patch has trade-offs to weigh.
 
-**Mảng trong Merge Patch không tự merge theo phần tử**: một array trong patch thường thay thế array tương ứng. Vì vậy cần đặc biệt cẩn thận khi cập nhật items/tags.
+**Arrays in Merge Patch do not merge element-wise**: an array in the patch replaces the entire target array. Exercise extra care when updating items or tags.
 
-### 14.2. JSON Patch theo RFC 6902
+### 14.2. JSON Patch per RFC 6902
 
-JSON Patch mô tả một danh sách thao tác cụ thể:
+JSON Patch specifies an explicit list of operations:
 
 ~~~http
 PATCH /v1/orders/ord-501 HTTP/1.1
@@ -624,40 +624,40 @@ If-Match: "order-501-v8"
   {
     "op": "test",
     "path": "/deliveryNote",
-    "value": "Giao buổi sáng"
+    "value": "Morning delivery"
   },
   {
     "op": "replace",
     "path": "/deliveryNote",
-    "value": "Giao sau 15 giờ"
+    "value": "Deliver after 3 PM"
   }
 ]
 ~~~
 
-`test` cho phép client yêu cầu **giá trị tại một JSON Pointer phải giống giá trị mong đợi** trước khi replace. Tuy nhiên:
+`test` lets the client assert **the value at a JSON Pointer equals an expected value** before replacing. However:
 
-- `test` kiểm tra đúng path/value đã nêu, không thay version control cho toàn bộ resource nếu đó là yêu cầu nghiệp vụ.
-- `If-Match` vẫn hữu ích để bảo vệ tính nhất quán tổng thể.
-- Nếu `test` thất bại, status cụ thể phải do API quy định phù hợp ngữ nghĩa (ví dụ 409 hoặc 422 tùy bối cảnh); **không mặc nhiên gọi là 412 nếu không có HTTP precondition thất bại**.
-- HTTP PATCH phải áp dụng thay đổi như **một tập nguyên tử**, không để client thấy tài nguyên bị cập nhật nửa vời.
+- `test` verifies only the stated path/value, not replacing resource-wide version control if required by domain rules.
+- `If-Match` remains valuable for whole-resource consistency.
+- If `test` fails, the exact status must follow API semantics (e.g., 409 or 422 depending on context); **do not assume 412 when no HTTP precondition failed**.
+- HTTP PATCH must apply changes **atomically as one unit**, never exposing partially applied updates.
 
-### 14.3. JSON Pointer và mảng
+### 14.3. JSON Pointers and Arrays
 
-Đường dẫn `/items/0/quantity` gắn với **vị trí trong array**, có thể đổi khi người khác chèn/xóa item. Với nghiệp vụ phức tạp, một endpoint theo ID item hoặc operation rõ nghĩa có thể an toàn hơn:
+A path `/items/0/quantity` ties to an **array index**, which shifts if someone inserts or deletes items. For complex domains, an item-ID endpoint or explicit operation can be safer:
 
 ~~~http
-PATCH /v1/orders/ord-501/items/item-7 HTTP/1.1
+PATCH /v1/orders/ord_501/items/item-7 HTTP/1.1
 Content-Type: application/merge-patch+json
 If-Match: "item-7-v3"
 
 { "quantity": 2 }
 ~~~
 
-Đây là endpoint **minh họa**, chỉ phù hợp nếu item có vòng đời và version độc lập theo thiết kế hệ thống. Không tự tạo endpoint con nếu tài nguyên không có ngữ nghĩa độc lập.
+This is an **illustrative endpoint**, suitable only when items have independent lifecycles and versions by design. Never invent sub-endpoints if resources lack independent semantics.
 
-## 15. Merge tự động: điều kiện cần trước khi cho phép
+## 15. Auto-Merge: Prerequisites Before Allowing It
 
-Một SDK muốn tự hợp nhất trường không trùng nhau có thể làm như sau:
+An SDK attempting to auto-merge disjoint fields might work like this:
 
 ~~~text
 base    = localSnapshotAtEditStart
@@ -677,46 +677,46 @@ else:
     requireConflictResolution()
 ~~~
 
-Đây là **pseudocode**, không phải thuật toán tổng quát có thể áp dụng cho mọi JSON. Một thay đổi ở `discountCode` có thể làm `totalAmount` cần tính lại dù khác field; một thay đổi `address` có thể làm phương thức vận chuyển không còn hợp lệ.
+This is **pseudocode**, not a universal algorithm for arbitrary JSON. Changing `discountCode` may force `totalAmount` recalculation despite touching different fields; changing `address` may invalidate `shippingMethod`.
 
-### 15.1. Khi nào có thể tự merge?
+### 15.1. When Can Auto-Merge Be Considered?
 
-Cân nhắc auto-merge nếu:
+Consider auto-merge only if:
 
-- Cả hai phía có base xác định.
-- Những field thay đổi là **độc lập theo nghiệp vụ**, không chỉ khác tên.
-- Không liên quan quyền, thanh toán, số lượng hoặc state transition nhạy cảm.
-- Thuật toán merge được **công bố và kiểm thử**.
-- Server vẫn xác minh version và mọi invariant tại thời điểm commit.
-- Có giới hạn vòng retry nếu phát sinh xung đột tiếp.
+- Both sides share a known base.
+- Modified fields are **semantically independent**, not just differently named.
+- No sensitive permissions, payments, quantities, or state transitions are involved.
+- The merge algorithm is **published and tested**.
+- The server still verifies versions and all invariants at commit time.
+- Retry loops are bounded if subsequent conflicts arise.
 
-### 15.2. Khi nào nên dừng và hỏi người dùng?
+### 15.2. When Should You Stop and Ask the User?
 
-- Hai bên cùng sửa một field với giá trị khác nhau.
-- Một bên xóa, bên kia sửa cùng dữ liệu.
-- Danh sách có ý nghĩa thứ tự hoặc giá trị tính toán.
-- Có thay đổi tài nguyên/tenant/quyền.
-- Trạng thái đã chuyển sang bước nghiệp vụ không thể đảo lại.
-- Có tác động tài chính, giao hàng hoặc pháp lý cần phê duyệt.
+- Both parties changed the same field differently.
+- One deleted while the other modified the same data.
+- Ordered lists or computed values are affected.
+- Resource/tenant/permission ownership changed.
+- State transitioned past an irreversible business step.
+- Financial, shipping, or legal impacts require approval.
 
-Một thông báo tốt cần nói **trường nào thay đổi** và đưa phương án rõ; không chỉ hiện “Conflict 409” cho người dùng cuối.
+A helpful message states **which fields changed** and presents clear choices; never show raw “Conflict 409” to end users.
 
-## 16. Server phải kiểm tra phiên bản và ghi dữ liệu theo cách nguyên tử
+## 16. The Server Must Check Versions and Write Atomically
 
-Nếu server thực hiện:
+If a server does:
 
 ~~~text
-1. Đọc version hiện tại.
-2. Thấy version đúng.
-3. Một request khác cập nhật.
-4. Request đầu ghi đè bản mới.
+1. Read current version.
+2. Observe version matches.
+3. Another request updates.
+4. First request overwrites newer state.
 ~~~
 
-thì dù đã kiểm tra version, hệ thống vẫn có **time-of-check to time-of-use race (TOCTOU)**.
+then despite checking the version, the system suffers a **time-of-check to time-of-use race (TOCTOU)**.
 
-### 16.1. Conditional update ở database
+### 16.1. Conditional Database Updates
 
-Ví dụ SQL:
+SQL example:
 
 ~~~sql
 UPDATE orders
@@ -727,47 +727,47 @@ WHERE id = :orderId
   AND version = :expectedVersion;
 ~~~
 
-Server phải kiểm tra **affected row count**. Nếu đúng một row được cập nhật, operation đã thắng điều kiện ở thời điểm ghi. Nếu 0 row, có thể vì:
+The server must inspect the **affected row count**. If exactly one row updated, the operation won the write-time check. If 0 rows, possible reasons include:
 
-- Không tồn tại ID.
-- Caller không có quyền trong tenant.
-- Version không còn khớp.
-- Bản ghi không thỏa một điều kiện nghiệp vụ khác.
+- ID does not exist.
+- Caller lacks permissions in that tenant.
+- Version no longer matches.
+- Record violates another business predicate.
 
-Cần phân loại theo policy **mà không làm lộ tài nguyên ngoài quyền**. Không nên suy diễn mọi update 0 row là 412 trước khi biết precondition và ngữ cảnh phù hợp.
+Classify per policy **without leaking unauthorized resources**. Never assume every 0-row update is 412 before checking preconditions and context.
 
-### 16.2. Cập nhật nhiều bảng
+### 16.2. Multi-Table Updates
 
-Một thao tác đổi địa chỉ, tính lại phí giao hàng và ghi audit có thể liên quan nhiều bảng hoặc service. Hệ thống cần thiết kế transaction/coordination để tránh ghi nửa vời và trả 200 khi thực tế chỉ một phần được cập nhật.
+Changing an address, recalculating shipping fees, and writing an audit entry may span multiple tables or services. Design transactions/coordination to avoid partial writes returning 200 when only half persisted.
 
-Trong cùng một database, transaction và constraint có thể bảo vệ nhiều bất biến. Qua nhiều service, có thể cần saga, outbox, retry có idempotency và đối soát. **ETag tự nó không cung cấp atomicity xuyên nhiều hệ thống**.
+Within one database, transactions and constraints protect multiple invariants. Across services, sagas, outboxes, idempotent retries, and reconciliation may be required. **ETag itself never provides cross-system atomicity.**
 
-### 16.3. Mất kết nối sau commit
+### 16.3. Disconnecting After Commit
 
-Server có thể đã commit bản `v8` nhưng response bị mất. Client nhận timeout và không biết operation thành công hay chưa. Đây **không phải 412/409** vì không có HTTP response nào nhận được; cần:
+The server may commit `v8` while the response drops. The client hits a timeout without knowing whether the operation succeeded. This **is not a 412/409** because no HTTP response arrived; instead:
 
-1. Tra cứu resource hoặc operation status.
-2. So sánh trạng thái hiện tại với **ý định** đã gửi.
-3. Dùng idempotency hoặc version policy để tránh gửi lại side effect ngoài ý muốn.
-4. Nếu không thể kết luận, ghi trạng thái **cần đối soát** thay vì tự giả định failed.
+1. Query resource or operation status.
+2. Compare current state against the sent **intent**.
+3. Use idempotency or version policies to avoid unintended duplicate side effects.
+4. If inconclusive, mark **needs reconciliation** rather than assuming failure.
 
-## 17. Tính lũy đẳng khác kiểm soát đồng thời
+## 17. Idempotency Differs from Concurrency Control
 
-**Idempotency** hỏi: gửi lại **cùng ý định** có tạo thêm tác dụng phụ hay không?
+**Idempotency** asks: does resending **the same intent** create additional side effects?
 
-**Optimistic concurrency** hỏi: liệu có ai đã thay đổi trạng thái giữa lần đọc và lần ghi hay không?
+**Optimistic concurrency** asks: did anyone change state between my read and my write?
 
-Hai khái niệm bổ sung nhưng **không thay thế nhau**.
+The two concepts complement yet **do not replace each other**.
 
-| Cơ chế | Bảo vệ chủ yếu | Không tự giải quyết |
+| Mechanism | Primary protection | What it does not solve |
 | --- | --- | --- |
-| `If-Match` + ETag | Chặn cập nhật trên representation đã thay đổi | Không đảm bảo POST tạo tác dụng phụ không lặp |
-| `Idempotency-Key` | Chống lặp một ý định nghiệp vụ khi client retry theo contract | Không mặc nhiên phát hiện hai client sửa các field khác nhau |
-| Database unique constraint | Ngăn trùng giá trị định danh theo ràng buộc | Không giải thích cách hợp nhất thay đổi |
-| Transaction/CAS | Thực thi điều kiện và cập nhật nguyên tử | Không quyết định chính sách nghiệp vụ khi có xung đột |
-| Business state machine | Chỉ cho chuyển trạng thái hợp lệ | Không tự bảo vệ mọi race nếu không nguyên tử |
+| `If-Match` + ETag | Blocks updates on changed representations | Does not stop side-effecting POSTs from repeating |
+| `Idempotency-Key` | Stops repeating one business intent on contractual retry | Does not automatically detect two clients editing different fields |
+| Database unique constraint | Prevents duplicate identifier values per rule | Does not explain how to merge edits |
+| Transaction/CAS | Executes conditions and updates atomically | Does not pick business policy on conflicts |
+| Business state machine | Permits only valid state transitions | Does not prevent races unless executed atomically |
 
-### 17.1. Same key, same intent
+### 17.1. Same Key, Same Intent
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -781,13 +781,13 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu response bị mất và client gửi lại **cùng key, cùng payload theo policy**, server có thể trả lại kết quả của intent đã xử lý mà không tạo đơn thứ hai.
+If the response is lost and the client resends **same key, same payload per policy**, the server returns the processed intent's outcome without creating a second order.
 
-### 17.2. Same key, different payload
+### 17.2. Same Key, Different Payload
 
-Nếu client dùng lại `Idempotency-Key: create-order-781` nhưng đổi `quantity` từ 2 thành 5, nhiều API chọn **409 Conflict** hoặc lỗi khác theo hợp đồng. Đây là **xung đột giữa ý định và khóa idempotency**, không phải ETag version mismatch.
+If the client reuses `Idempotency-Key: create-order-781` while changing `quantity` from 2 to 5, many APIs return **409 Conflict** or another contractual error. That is an **intent vs. idempotency-key conflict**, not an ETag version mismatch.
 
-Error minh họa:
+Illustrative error:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -795,32 +795,32 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/idempotency-key-conflict",
-  "title": "Khóa idempotency đã được sử dụng cho yêu cầu khác",
+  "title": "Idempotency key already used for a different request",
   "status": 409,
   "code": "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST"
 }
 ~~~
 
-Hợp đồng cần xác định **phạm vi khóa, thời hạn lưu, cách so sánh payload, xử lý đồng thời và trả lại kết quả**. Không dùng key chỉ để “xóa” mọi xung đột trạng thái.
+Contracts must define **key scope, retention duration, payload comparison, concurrent handling, and result replay**. Never use keys merely to “erase” state conflicts.
 
-## 18. Retry: xung đột không giống quá tải tạm thời
+## 18. Retries: Conflicts Are Not Temporary Overload
 
-Một client có thể được phép retry lỗi tạm như `503` hoặc `429` sau chờ phù hợp. Nhưng:
+Clients may retry transient errors like `503` or `429` after appropriate waits. However:
 
-- **412:** phải đọc lại state/merge; cùng If-Match cũ thường tiếp tục thất bại.
-- **409 state conflict:** phải xử lý workflow, không gửi lại mù.
-- **428:** phải bổ sung điều kiện cập nhật.
-- **422:** phải sửa dữ liệu.
-- **Timeout không có response:** kết quả chưa rõ; phải kiểm tra tác dụng phụ.
-- **503/429:** có thể chờ/backoff và retry **chỉ khi an toàn với operation**.
+- **412:** must re-read state/merge; retrying with the same stale `If-Match` keeps failing.
+- **409 state conflict:** fix workflow, do not blindly resend.
+- **428:** supply the required update precondition.
+- **422:** fix input data.
+- **Timeout with no response:** outcome unknown; inspect side effects.
+- **503/429:** wait/backoff and retry **only if safe for the operation**.
 
-### 18.1. Retry-After không phải công cụ chung cho 409
+### 18.1. Retry-After Is Not a Universal 409 Tool
 
-`Retry-After` thường dùng với các tình huống server yêu cầu chờ như 503 hoặc 429. Có thể một API riêng công bố thời gian chờ cho **lock tạm**; nhưng **không suy ra mọi 409 cần Retry-After** hoặc “chờ N giây là tự hết”.
+`Retry-After` normally accompanies server wait requests like 503 or 429. A specific API might publish wait times for a **temporary lock**, yet **never assume every 409 implies `Retry-After`** or “waiting N seconds fixes it.”
 
-### 18.2. Retry có hạn mức và deadline
+### 18.2. Bounded Retries and Deadlines
 
-Ngay cả auto-merge hợp lệ có thể gặp 412 liên tiếp nếu nhiều bên cùng sửa. Cần giới hạn:
+Even valid auto-merges can hit repeated 412s when multiple parties edit concurrently. Enforce limits:
 
 ~~~text
 maxAutomaticConflictResolutions = 2
@@ -833,13 +833,13 @@ on 412:
         refetchAndEvaluateMerge()
 ~~~
 
-Các con số chỉ minh họa. **Không tạo loop GET/PATCH vô hạn** vì một tài nguyên quá nóng; có thể cần chiến lược khóa ứng dụng hoặc quy trình quản lý sửa đổi khác.
+Numbers are illustrative. **Avoid infinite GET/PATCH loops** on hot resources; application locks or alternative editing workflows may be needed.
 
-## 19. Conflict response cho thao tác bất đồng bộ và trạng thái đang xử lý
+## 19. Conflict Responses for Asynchronous Operations and In-Progress States
 
-Không phải mọi hành động hoàn tất ngay trong một request. Ví dụ `POST /v1/orders/ord-501/confirmations` tạo một operation xác nhận dài.
+Not every action finishes in a single request. For instance, `POST /v1/orders/ord-501/confirmations` starts a long confirmation operation.
 
-Nếu server chấp nhận để xử lý:
+If accepted for processing:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -852,7 +852,7 @@ Content-Type: application/json
 }
 ~~~
 
-Client tra cứu:
+Client queries:
 
 ~~~http
 GET /v1/operations/op-701 HTTP/1.1
@@ -860,25 +860,25 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Một request confirm khác tới cùng đơn trong khi operation cũ chạy có thể được xử lý bằng cơ chế idempotency, trả trạng thái operation đang xử lý hoặc **409 `OPERATION_IN_PROGRESS`**, tùy hợp đồng.
+Another confirm request arriving for the same order while the first runs can be handled via idempotency, returning the running operation status or **409 `OPERATION_IN_PROGRESS`**, per contract.
 
-**Đừng yêu cầu client POST lại lệnh confirm chỉ vì response 202 chưa phải SUCCESS**. 202 nghĩa yêu cầu đã được chấp nhận để xử lý, không phải thất bại. Cần phân biệt **poll status** với **retry tạo operation**.
+**Never tell clients to re-POST confirm just because 202 is not SUCCESS.** 202 means accepted for processing, not failure. Separate **status polling** from **operation-creation retries**.
 
-## 20. Thông tin xung đột: trả gì để vừa hữu ích vừa không lộ dữ liệu?
+## 20. Conflict Details: What to Return That Helps Without Leaking Data?
 
-Một API nhiều tenant phải trả hướng dẫn khôi phục mà **không tiết lộ bản ghi ngoài quyền**.
+Multi-tenant APIs must offer recovery guidance **without exposing unauthorized records**.
 
-### 20.1. Quy tắc tối thiểu
+### 20.1. Minimum Rules
 
-- Chỉ trả `currentState` hoặc `conflictingFields` khi caller **có quyền đọc chúng**.
-- Không cho ETag hoặc revision trở thành cách thăm dò sự tồn tại tài nguyên ngoài quyền.
-- GET bản mới phải tiếp tục kiểm tra token, tenant, object-level và field-level authorization.
-- Mã lỗi nên ổn định; `detail` không echo toàn bộ payload cũ/mới.
-- Tránh trả thông tin về người sửa trước nếu không cần nghiệp vụ.
-- Dùng `Cache-Control` phù hợp với dữ liệu cá nhân; không để shared cache trộn tenant.
-- Audit cần ghi **actor, action, resource reference, version, outcome** ở mức được phép, không log raw secret hoặc bản ghi nhạy cảm.
+- Only include `currentState` or `conflictingFields` when the caller **has permission to read them**.
+- Never let ETags or revisions become existence probes for unauthorized resources.
+- Re-GETting the latest copy must still verify tokens, tenant, object-level, and field-level authorization.
+- Keep error codes stable; `detail` must not echo full old/new payloads.
+- Avoid disclosing who edited earlier unless business requires it.
+- Use `Cache-Control` appropriate for personal data; never let shared caches mix tenants.
+- Audits record **actor, action, resource reference, version, outcome** at permitted levels, never logging raw secrets or sensitive payloads.
 
-### 20.2. Response “ít tiết lộ” vẫn có thể giúp phục hồi
+### 20.2. “Low-Disclosure” Responses Can Still Aid Recovery
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -887,7 +887,7 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/order-state-conflict",
-  "title": "Không thể thực hiện hành động ở trạng thái hiện tại",
+  "title": "Action cannot be performed in current state",
   "status": 409,
   "code": "ORDER_STATE_CONFLICT",
   "resolution": "REFETCH_RESOURCE",
@@ -895,11 +895,11 @@ Cache-Control: no-store
 }
 ~~~
 
-Một người dùng có quyền xem trạng thái có thể GET lại để biết chi tiết. Người không có quyền không cần nhận bản copy dữ liệu khác tenant trong error response.
+Authorized users can re-GET for details. Unauthorized callers need not receive copies of other tenants' data in error responses.
 
-## 21. OpenAPI 3.1: mô tả precondition và lỗi xung đột
+## 21. OpenAPI 3.1: Documenting Preconditions and Conflict Errors
 
-Ví dụ rút gọn cho PATCH ghi chú giao hàng:
+Abbreviated example for PATCHing delivery notes:
 
 ~~~yaml
 openapi: 3.1.0
@@ -909,7 +909,7 @@ info:
 paths:
   /v1/orders/{orderId}:
     get:
-      summary: Đọc đơn kèm ETag
+      summary: Read order with ETag
       parameters:
         - name: orderId
           in: path
@@ -918,10 +918,10 @@ paths:
             type: string
       responses:
         "200":
-          description: Trạng thái hiện tại của đơn
+          description: Current state of the order
           headers:
             ETag:
-              description: Strong ETag cho cập nhật có điều kiện
+              description: Strong ETag for conditional updates
               schema:
                 type: string
           content:
@@ -929,13 +929,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Order'
         "404":
-          description: Không tìm thấy hoặc không tiết lộ tài nguyên
+          description: Resource not found or undisclosed
     patch:
-      summary: Cập nhật có điều kiện để tránh lost update
+      summary: Conditional update to prevent lost updates
       description: >
-        Client GET trước, lưu base/ETag, gửi If-Match với strong ETag.
-        Khi nhận 412 phải GET lại và hợp nhất thay đổi theo policy,
-        không tự thay ETag rồi gửi lại bản cũ.
+        Client GETs first, saves base/ETag, sends If-Match with strong ETag.
+        On 412, must re-GET and merge changes per policy rather than
+        swapping ETag and resending the stale payload.
       parameters:
         - name: orderId
           in: path
@@ -945,7 +945,7 @@ paths:
         - name: If-Match
           in: header
           required: true
-          description: Strong ETag lấy từ GET tài nguyên hiện tại
+          description: Strong ETag obtained from current resource GET
           schema:
             type: string
       requestBody:
@@ -963,10 +963,10 @@ paths:
                   type: string
       responses:
         "200":
-          description: Cập nhật thành công
+          description: Update succeeded
           headers:
             ETag:
-              description: Strong ETag sau cập nhật
+              description: Strong ETag after update
               schema:
                 type: string
           content:
@@ -974,13 +974,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Order'
         "409":
-          description: Xung đột trạng thái nghiệp vụ
+          description: Business state conflict
         "412":
-          description: If-Match không còn khớp
+          description: If-Match no longer matches
         "428":
-          description: Thiếu precondition bắt buộc
+          description: Missing required precondition
         "422":
-          description: Nội dung cập nhật không hợp lệ
+          description: Invalid update content
 components:
   schemas:
     Order:
@@ -997,25 +997,25 @@ components:
           type: string
 ~~~
 
-Đây là **OpenAPI học tập**, chưa có security scheme, Problem Details schemas và toàn bộ quy tắc cập nhật. Đặc biệt, để hỗ trợ **xóa field bằng null** trong Merge Patch, schema và nghiệp vụ phải định nghĩa rõ; ví dụ chỉ mô tả cập nhật chuỗi, không công bố tác vụ xóa.
+This is **pedagogical OpenAPI**, omitting security schemes, Problem Details schemas, and full update rules. Specifically, supporting **field deletion via null** in Merge Patch requires explicit schema and domain definition; this example only describes string updates, not deletion.
 
-### 21.1. Tài liệu cần ghi rõ hơn header
+### 21.1. Documentation Must Go Beyond Headers
 
-- Cách GET ETag đúng representation.
-- PATCH media type được hỗ trợ.
-- Có bắt buộc `If-Match` cho DELETE/PUT/PATCH hay không.
-- 409 vs 412/428/422 được phân biệt thế nào.
-- Trường nào được auto-merge và trường nào cần xác nhận.
-- Có `conflictingFields`, `currentVersion` hoặc read link không.
-- Có endpoint operation status khi tác vụ đang chạy không.
-- Version/ETag có bị ảnh hưởng bởi thay đổi field ẩn, cập nhật nền hay không.
-- Các rule bảo mật/tenant và hạn mức xử lý khi nhiều client ghi đồng thời.
+- How to GET the ETag of the right representation.
+- Supported PATCH media types.
+- Whether `If-Match` is required for DELETE/PUT/PATCH.
+- How 409 vs. 412/428/422 are distinguished.
+- Which fields auto-merge and which require confirmation.
+- Whether `conflictingFields`, `currentVersion`, or read links appear.
+- Whether an operation-status endpoint exists for in-progress tasks.
+- Whether versions/ETags are affected by hidden-field edits or background updates.
+- Security/tenant rules and rate/concurrency limits on concurrent writes.
 
-## 22. Tình huống xuyên suốt: A sửa ghi chú, B sửa địa chỉ, C hủy đơn
+## 22. Running Scenario: A Edits Note, B Edits Address, C Cancels Order
 
-Giả sử ba hệ thống cùng thao tác trên đơn `ord-501`.
+Suppose three systems act concurrently on `ord-501`.
 
-### 22.1. Trạng thái ban đầu
+### 22.1. Initial State
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1025,113 +1025,113 @@ ETag: "order-501-v7"
 {
   "id": "ord-501",
   "status": "READY",
-  "deliveryNote": "Giao buổi sáng",
-  "deliveryAddress": "Địa chỉ A"
+  "deliveryNote": "Morning delivery",
+  "deliveryAddress": "Address A"
 }
 ~~~
 
-A muốn sửa note; B muốn sửa address; C có quyền hủy đơn khi các điều kiện được thỏa.
+A wants to edit note; B wants to edit address; C is authorized to cancel when conditions hold.
 
-### 22.2. B cập nhật trước
+### 22.2. B Updates First
 
 ~~~http
 PATCH /v1/orders/ord-501 HTTP/1.1
 Content-Type: application/merge-patch+json
 If-Match: "order-501-v7"
 
-{ "deliveryAddress": "Địa chỉ B" }
+{ "deliveryAddress": "Address B" }
 ~~~
 
-Server ghi thành `v8`. A còn giữ base v7 nên nhận 412 khi gửi note kèm `If-Match: "order-501-v7"`.
+Server writes `v8`. A still holds base v7 and gets 412 when sending note with `If-Match: "order-501-v7"`.
 
-### 22.3. A GET lại và merge
+### 22.3. A Re-GETs and Merges
 
-A GET thấy `status=READY`, `deliveryAddress="Địa chỉ B"`, `deliveryNote` vẫn là “Giao buổi sáng”, ETag `v8`. Client xác định **A chỉ sửa note**; B chỉ sửa address, hai field được phép hợp nhất theo chính sách.
+A GETs `status=READY`, `deliveryAddress="Address B"`, `deliveryNote` still `"Morning delivery"`, ETag `v8`. The client sees **A only edited note** while B only edited address; both fields are mergeable per policy.
 
 ~~~http
 PATCH /v1/orders/ord-501 HTTP/1.1
 Content-Type: application/merge-patch+json
 If-Match: "order-501-v8"
 
-{ "deliveryNote": "Giao sau 15 giờ" }
+{ "deliveryNote": "Deliver after 3 PM" }
 ~~~
 
-Nếu server chấp nhận, version thành `v9`, cả note và address mới được giữ.
+If accepted, version becomes `v9`, preserving both the new note and address.
 
-### 22.4. C hủy đơn sau đó
+### 22.4. C Cancels the Order Afterward
 
-Client C yêu cầu hủy theo operation được cấp quyền; server ghi `status=CANCELLED`, version `v10`. A còn màn hình từ v9 và muốn sửa note lần nữa.
+Client C invokes the authorized cancel operation; the server writes `status=CANCELLED`, version `v10`. A still has a screen from v9 and tries editing the note again.
 
-- Nếu A gửi `If-Match: "v9"`, server trả **412** vì version đã đổi.
-- A đọc lại thấy đơn `CANCELLED`.
-- Nếu policy cấm sửa ghi chú sau khi hủy, A **không auto-merge**, dù chỉ sửa một field.
-- Nếu A gửi ý định sửa theo version v10, server từ chối **409** vì state machine không cho phép.
-- UI giải thích “Đơn đã hủy, không thể sửa ghi chú” thay vì “Thử lại sau”.
+- If A sends `If-Match: "v9"`, the server returns **412** because the version changed.
+- A re-reads and sees the order is `CANCELLED`.
+- Since policy forbids editing notes after cancellation, A **does not auto-merge**, even though it's one field.
+- If A attempts the edit against v10, the server rejects with **409** per state-machine rules.
+- The UI explains “Order canceled, delivery note cannot be edited” instead of “Try again later.”
 
-Đây là ví dụ cho thấy **xung đột phiên bản và xung đột nghiệp vụ nối tiếp nhau nhưng không giống nhau**.
+This shows **version conflicts and business conflicts occurring sequentially yet remaining distinct**.
 
-### 22.5. Nếu A không nhận được response thành công
+### 22.5. If A Misses the Success Response
 
-Nếu request ghi note v9 đã được commit nhưng kết nối bị ngắt, A phải **GET và đối soát** trước khi quyết định gửi lại; đừng tự tạo một operation mới gây tác dụng phụ như gửi thông báo giao vận hai lần.
+If writing note v9 committed yet the connection dropped, A must **GET and reconcile** before deciding to resend; never blindly spawn a new operation causing duplicate side effects like sending delivery alerts twice.
 
-## 23. Kiểm thử tích hợp và concurrency
+## 23. Integration and Concurrency Testing
 
-| Trường hợp | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| GET tài nguyên đang tồn tại và được phép | 200 + strong ETag phù hợp |
-| PATCH với ETag hiện tại | 200/204 và state đúng |
-| Hai client cùng dùng ETag v7, chỉ một ghi trước | Client còn lại nhận 412 |
-| PATCH thiếu If-Match trong API bắt buộc | 428 có mã lỗi ổn định |
-| PATCH với weak ETag không đáp ứng strong comparison | Không được cập nhật theo điều kiện không khớp |
-| PATCH với `If-Match: *` | Theo ngữ nghĩa tồn tại, không giả vờ chống lost update |
-| PUT create-if-absent với `If-None-Match: *` khi URI tồn tại | 412, không ghi đè |
-| PUT toàn bộ body cũ sau khi chỉ làm mới ETag | Test phải phát hiện nguy cơ lost update |
-| GET sau 412 | Lấy được version mới nếu caller vẫn có quyền |
-| A/B sửa hai field độc lập | Có thể merge khi policy cho phép và invariant đạt |
-| A/B cùng sửa một field khác giá trị | Không auto-merge nếu không có quy tắc rõ |
-| A xóa, B sửa cùng field | Yêu cầu giải quyết xung đột |
-| JSON Merge Patch đặt null | Kiểm tra ngữ nghĩa xóa member theo contract |
-| JSON Merge Patch với array | Không nhầm là merge từng phần tử |
-| JSON Patch `test` không đạt | Không áp dụng nửa patch, trả lỗi theo contract |
-| Cập nhật item theo index sau reorder | Không sửa nhầm item |
-| Chuyển trạng thái từ CANCELLED sang CONFIRMED trái rule | 409 |
-| Quantity âm hoặc field không hợp lệ | 400/422 theo policy, không coi là 409 |
-| Sai tenant hoặc không có quyền đọc current | 403/404; lỗi không tiết lộ state trái quyền |
-| 2 request đồng thời check version | Chỉ một ghi thắng CAS theo DB transaction |
-| Update liên quan nhiều bảng có lỗi giữa chừng | Không để state nửa vời/200 sai |
-| Timeout sau commit | GET/đối soát, không giả định failed |
-| Retry cùng idempotency key + payload | Không nhân business effect |
-| Cùng key nhưng payload khác | Lỗi conflict theo policy |
-| Client nhận 409 operation đang xử lý | Đọc operation status, không tạo operation mới tùy tiện |
-| 412 liên tiếp vì tài nguyên nóng | Giới hạn auto-merge loop và yêu cầu quyết định |
-| Version trong lỗi không có quyền xem | Không lộ nội dung ngoài quyền |
-| Error response chứa requestId | Có thể truy vết mà không lộ payload |
-| Cache trả bản stale hoặc sai tenant | Không dùng làm căn cứ ghi trái quyền |
-| Nhiều SDK/language cùng thực thi | Đều tôn trọng If-Match, 409/412/428 và schema |
+| GET existing authorized resource | 200 + matching strong ETag |
+| PATCH with current ETag | 200/204 and accurate state |
+| Two clients both use ETag v7; one writes first | Second gets 412 |
+| PATCH missing If-Match in required API | 428 with stable error code |
+| PATCH with weak ETag failing strong comparison | Rejected under mismatched condition |
+| PATCH with `If-Match: *` | Existence semantics, never pretends to block lost updates |
+| PUT create-if-absent with `If-None-Match: *` when URI exists | 412, no overwrite |
+| PUT full old body after only refreshing ETag | Tests detect lost-update hazard |
+| GET after 412 | Obtains new version if caller still has permission |
+| A/B edit two independent fields | Merges when policy allows and invariants hold |
+| A/B edit same field differently | Does not auto-merge without explicit rule |
+| A deletes, B edits same field | Prompts conflict resolution |
+| JSON Merge Patch sets null | Verifies member deletion semantics per contract |
+| JSON Merge Patch with arrays | Does not mistake for element-wise merge |
+| JSON Patch `test` fails | Does not half-apply patch; errors per contract |
+| Update item by index after reorder | Does not edit wrong item |
+| Transition from CANCELLED to CONFIRMED against rules | 409 |
+| Negative quantity or invalid field | 400/422 per policy, never treated as 409 |
+| Wrong tenant or no read permission on current | 403/404; error leaks no unauthorized state |
+| Two concurrent requests check version | Only one write wins CAS per DB transaction |
+| Multi-table update fails partway | Never leaves half-state / false 200 |
+| Timeout after commit | GET/reconcile, never assume failed |
+| Retry same idempotency key + payload | Never duplicates business effect |
+| Same key, different payload | Conflict error per policy |
+| Client receives 409 operation in progress | Polls operation status, never arbitrarily creates new operation |
+| Repeated 412s on hot resource | Caps auto-merge loop and prompts decision |
+| Version in errors when unauthorized | Never leaks unauthorized content |
+| Error response includes requestId | Traceable without leaking payload |
+| Cache returns stale or cross-tenant copy | Never used to authorize improper writes |
+| Multiple SDKs/languages executing | All respect If-Match, 409/412/428, and schemas |
 
-**Kiểm thử hai request đồng thời quan trọng hơn việc chỉ gọi tuần tự.** Nên dùng môi trường và dữ liệu tổng hợp, kiểm tra kết quả cuối cùng và affected rows, không chỉ status code.
+**Testing two concurrent requests matters more than sequential calls.** Use synthetic test environments/data and inspect final state and affected row counts, not status codes alone.
 
-## 24. Observability: phân biệt cạnh tranh bình thường với lỗi hệ thống
+## 24. Observability: Distinguishing Normal Contention from System Outages
 
-Một hệ thống nhiều người sửa cùng tài nguyên có thể có 412 **bình thường**, không nhất thiết là sự cố hạ tầng. Nhưng tỷ lệ 412 cao hoặc kéo dài có thể cho thấy thiết kế update kém, UI giữ dữ liệu quá lâu hoặc API thiếu cơ chế phối hợp.
+A multi-editor system normally produces **some 412s**, not necessarily indicating infrastructure failure. However, high or sustained 412 spikes point to poor update design, UIs holding stale snapshots too long, or missing coordination.
 
-### 24.1. Những metric hữu ích
+### 24.1. Useful Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| 409 theo error code/operation | State conflicts hay duplicate business identifiers? |
-| 412 theo resource type/endpoint | Mức độ stale update/cạnh tranh |
-| 428 | Client chưa tuân theo precondition contract |
-| Số vòng auto-merge và tỷ lệ thành công | Chiến lược merge có hữu ích không? |
-| Thời gian từ GET base đến PATCH | UI/SDK có giữ snapshot quá lâu không? |
-| Số request thất bại với affected rows = 0 | Kiểm tra concurrency/tenant logic |
-| Tỷ lệ lost update được phát hiện trong test | Độ an toàn trước regression |
-| Timeout sau write và tác vụ đối soát | Theo dõi UNKNOWN OUTCOME |
-| Idempotency key conflicts | Tái sử dụng key sai hoặc thử lại bất thường |
+| 409 by error code/operation | State conflicts vs. duplicate business identifiers? |
+| 412 by resource type/endpoint | Rate of stale updates / contention |
+| 428 | Clients not complying with precondition contract |
+| Auto-merge rounds and success rate | Is the merge strategy effective? |
+| Time from GET base to PATCH | Are UIs/SDKs holding snapshots too long? |
+| Requests failing with affected rows = 0 | Check concurrency/tenant logic |
+| Lost updates caught in tests | Protection against regressions |
+| Post-write timeouts and reconciliation jobs | Track `UNKNOWN OUTCOME` |
+| Idempotency key conflicts | Improper key reuse or abnormal retries |
 
-### 24.2. Logging an toàn
+### 24.2. Safe Logging
 
-Có thể ghi:
+Record safely:
 
 ~~~json
 {
@@ -1145,115 +1145,115 @@ Có thể ghi:
 }
 ~~~
 
-Không log raw token, địa chỉ, nội dung ghi chú hoặc toàn bộ bản ghi chỉ để điều tra xung đột. Khi cần audit thay đổi, nên dùng hệ thống có quyền truy cập, retention và khả năng liên kết phù hợp.
+Never log raw tokens, addresses, note texts, or full records merely to investigate conflicts. For change audits, use an access-controlled, retention-bounded, properly correlated audit store.
 
-### 24.3. Không tự động cảnh báo mọi 412
+### 24.3. Do Not Alert Blindly on Every 412
 
-Cần phân biệt **xung đột hợp lệ do người dùng cùng chỉnh sửa** với **sự cố do bug** như mọi request đều mang ETag cũ sau một phiên bản triển khai. Đặt cảnh báo theo tỷ lệ, endpoint, thay đổi đột biến và tác động tới người dùng.
+Distinguish **legitimate user edit collisions** from **bugs**, such as every request sending an outdated ETag after a bad deployment. Trigger alerts on ratios, endpoints, sudden spikes, and user impact.
 
-## 25. Những ngộ nhận cần tránh
+## 25. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “409 nghĩa là thử lại sau một giây.” | Nhiều 409 cần sửa quy trình hoặc đọc state, không tự hết |
-| “412 và 409 là một.” | 412 gắn với HTTP precondition thất bại; 409 thường là state conflict |
-| “428 có nghĩa server bị lỗi.” | 428 yêu cầu client bổ sung precondition |
-| “Có ETag đúng thì người dùng chắc chắn có quyền.” | ETag không thay authentication/authorization |
-| “ETag luôn là một số version client có thể tăng.” | ETag opaque, do server phát hành cho representation |
-| “Weak ETag đủ cho If-Match để tránh lost update.” | If-Match dùng strong comparison |
-| “If-Match: * chống sửa đè.” | Nó chủ yếu kiểm tra sự tồn tại, không ràng phiên bản cụ thể |
-| “Đổi If-Match sang version mới là sửa xong xung đột.” | Còn phải đọc lại và hợp nhất payload đúng |
-| “PATCH không bao giờ gây lost update.” | Hai client vẫn có thể sửa cùng field hoặc phá invariant |
-| “PUT idempotent nên luôn retry an toàn.” | Có thể ghi đè thay đổi mới nếu không dùng precondition |
-| “Merge hai field khác nhau luôn hợp lệ.” | Có thể tồn tại ràng buộc nghiệp vụ xuyên field |
-| “Last-write-wins luôn là cách dễ nhất và đúng.” | Có thể làm mất ý định/tiền/hàng/quyền |
-| “JSON Merge Patch null là luôn đặt field thành null.” | Trong Merge Patch, null dùng để xóa member |
-| “JSON Patch test tự thay mọi version check.” | test chỉ kiểm tra những path/value khai báo |
-| “Cứ nhận timeout là chưa commit.” | Có thể đã ghi thành công nhưng response mất |
-| “Idempotency key giải quyết mọi xung đột concurrent edit.” | Nó chống lặp intent, không tự merge hai ý định khác nhau |
-| “409 response nên trả toàn bộ bản mới nhất.” | Phải cân nhắc quyền/tenant và dữ liệu nhạy cảm |
-| “Tất cả xung đột có thể tự giải quyết trong SDK.” | Nhiều xung đột cần quyết định người dùng hoặc quy tắc nghiệp vụ |
-| “Một SELECT version rồi UPDATE là atomic.” | Có race nếu không ràng version trong update/transaction |
-| “Hai client nhận 200 là bằng chứng không có lost update.” | Cần test final state và precondition |
+| “409 means retry in one second.” | Many 409s need workflow fixes or state reads, never resolving automatically |
+| “412 and 409 are the same.” | 412 signals failed HTTP preconditions; 409 usually signals state conflicts |
+| “428 means the server crashed.” | 428 asks the client to supply a required precondition |
+| “Having a valid ETag proves user permission.” | ETags never replace authentication/authorization |
+| “ETag is always a version integer the client can increment.” | ETags are opaque server-issued validators for representations |
+| “A weak ETag suffices for If-Match against lost updates.” | If-Match uses strong comparison |
+| “If-Match: * stops overwrites.” | It checks existence only, not specific versions |
+| “Swapping If-Match to the new version resolves conflicts.” | You must still re-read and merge payloads properly |
+| “PATCH never causes lost updates.” | Two clients can still edit the same field or violate invariants |
+| “PUT is idempotent so retries are always safe.” | Without preconditions, retries can overwrite newer edits |
+| “Merging two different fields is always valid.” | Cross-field business constraints may exist |
+| “Last-write-wins is always easiest and right.” | It silently loses intents, money, stock, or permissions |
+| “JSON Merge Patch null always sets a field to JSON null.” | In Merge Patch, null deletes the member |
+| “JSON Patch test replaces all version checks.” | `test` checks only explicitly listed paths/values |
+| “Timeout always means uncommitted.” | Server may have committed while the response was lost |
+| “Idempotency keys solve all concurrent edit conflicts.” | They prevent duplicate intents, not merging two different intents |
+| “409 responses should return the entire latest record.” | Must guard permissions/tenants and sensitive data |
+| “Every conflict can be auto-resolved in an SDK.” | Many require user decisions or business rules |
+| “SELECT version then UPDATE is atomic.” | Races occur unless version is bound into update/transaction |
+| “Two clients getting 200 proves zero lost updates.” | Verify final state and preconditions |
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-**Câu 1.** Client GET đơn với ETag `"v7"`, sau đó PATCH `If-Match: "v7"` và nhận 412. Có nên thay bằng `"v8"` rồi gửi lại full PUT body cũ?
+**Q1.** A client GETs an order with ETag `"v7"`, PATCHes with `If-Match: "v7"`, and gets 412. Should it replace `"v7"` with `"v8"` and resend the old full PUT body?
 
-**Trả lời:** Không. GET bản mới, so sánh base/ours/theirs, tạo payload đã hợp nhất; chỉ gửi lại với ETag mới khi business policy cho phép.
+**Answer:** No. GET the latest copy, compare base/ours/theirs, build a merged payload, and resend with the new ETag only if business rules allow.
 
-**Câu 2.** PATCH không có `If-Match` trong API yêu cầu conditional update. Status nào phù hợp?
+**Q2.** PATCH arrives without `If-Match` on an API requiring conditional updates. Which status fits?
 
-**Trả lời:** **428 Precondition Required**, với hướng dẫn đọc tài nguyên rồi gửi điều kiện phù hợp.
+**Answer:** **428 Precondition Required**, instructing the client to read the resource and resend with the proper precondition.
 
-**Câu 3.** Đơn ở `CANCELLED`, client gửi `confirm`. Đây nhất thiết là 412 không?
+**Q3.** An order is `CANCELLED`, and the client sends `confirm`. Should this necessarily be 412?
 
-**Trả lời:** Không. Nếu nguyên nhân là state machine không cho transition, **409 Conflict** phù hợp hơn; 412 dành cho HTTP precondition thất bại.
+**Answer:** No. When the state machine forbids the transition, **409 Conflict** fits better; 412 is for failed HTTP preconditions.
 
-**Câu 4.** A sửa note, B sửa address. Có thể auto-merge không?
+**Q4.** A edits `note`, B edits `address`. Can they auto-merge?
 
-**Trả lời:** Có thể nếu các thay đổi độc lập theo **ngữ nghĩa nghiệp vụ**, không vi phạm invariant và server ghi với precondition/version mới. Không auto-merge chỉ dựa vào tên field khác nhau.
+**Answer:** Possibly, if the changes are **semantically independent**, preserve invariants, and the server writes with the new version/precondition. Never auto-merge solely because field names differ.
 
-**Câu 5.** `If-Match: *` khác gì `If-Match: "v7"`?
+**Q5.** How does `If-Match: *` differ from `If-Match: "v7"`?
 
-**Trả lời:** `*` kiểm tra có representation phù hợp tồn tại; ETag cụ thể ràng với phiên bản selected representation, thích hợp hơn để phát hiện cập nhật đồng thời.
+**Answer:** `*` checks whether any matching representation exists; a specific ETag binds to a specific selected-representation version, suited to detecting concurrent updates.
 
-**Câu 6.** JSON Merge Patch `{"deliveryNote": null}` luôn có nghĩa đặt note thành JSON null?
+**Q6.** Does JSON Merge Patch `{"deliveryNote": null}` always mean setting `deliveryNote` to JSON null?
 
-**Trả lời:** Không. Theo Merge Patch, null trong object patch biểu thị **xóa member**; cần chọn patch format/contract phù hợp nếu muốn lưu null thật.
+**Answer:** No. In Merge Patch, null in a patch object indicates **deleting the member**; choose an appropriate patch format/contract if real null values are needed.
 
-**Câu 7.** Nếu server nhận hai request cùng version, chỉ kiểm tra version bằng SELECT trước UPDATE có đủ không?
+**Q7.** If the server receives two same-version requests, is checking version with SELECT before UPDATE enough?
 
-**Trả lời:** Chưa. Cần CAS/conditional update nguyên tử hoặc transaction/lock phù hợp để tránh TOCTOU.
+**Answer:** No. Atomic CAS/conditional update or suitable transactions/locks are required to prevent TOCTOU races.
 
-**Câu 8.** Cùng một idempotency key được dùng với body khác nhau, server trả 409. Có phải lỗi ETag?
+**Q8.** The same idempotency key is sent with a different body, and the server returns 409. Is that an ETag error?
 
-**Trả lời:** Không. Đây là **idempotency intent conflict** theo hợp đồng, khác việc precondition phiên bản không khớp.
+**Answer:** No. That is an **idempotency intent conflict** per contract, distinct from a version precondition mismatch.
 
-**Câu 9.** Client nhận timeout sau PATCH. Có thể kết luận update đã thất bại không?
+**Q9.** A client hits a timeout after PATCH. Can it conclude the update failed?
 
-**Trả lời:** Không. Có thể server đã commit nhưng response bị mất; cần đọc lại/đối soát trước khi quyết định tái gửi.
+**Answer:** No. The server may have committed and lost the response; re-read/reconcile before deciding to resend.
 
-**Câu 10.** Một người dùng có quyền sửa đơn nhưng không có quyền xem ghi chú nội bộ. Response 409 có thể trả toàn bộ bản hiện tại để người dùng merge không?
+**Q10.** A user can edit orders yet lacks permission to read internal notes. Can 409 return the entire current record for merging?
 
-**Trả lời:** Không. Error và GET đều phải áp dụng object/field authorization; chỉ trả thông tin đủ trong phạm vi quyền, có thể yêu cầu xử lý bởi người có quyền.
+**Answer:** No. Errors and GETs must both enforce object/field authorization; disclose only permitted data, escalating to authorized users if needed.
 
-## 27. Checklist thiết kế API xung đột và phục hồi
+## 27. Conflict and Recovery API Design Checklist
 
-- [ ] Đã phân biệt **version conflict**, **business state conflict**, **validation error** và **unknown outcome**.
-- [ ] GET tài nguyên phục vụ chỉnh sửa trả **strong ETag** hoặc cơ chế version rõ ràng.
-- [ ] API xác định rõ **PUT/PATCH/DELETE** nào bắt buộc `If-Match`.
-- [ ] Client thiếu precondition nhận **428** nếu đó là policy.
-- [ ] Precondition không khớp được xử lý bằng **412**, không âm thầm ghi đè.
-- [ ] `If-Match: *` và `If-None-Match: *` được hiểu đúng vai trò.
-- [ ] Error response dùng **Problem Details**, mã lỗi ổn định và hướng hành động.
-- [ ] 409 state conflict có mã nghiệp vụ rõ, không được coi mặc định retryable.
-- [ ] 422/400 cho input sai không bị gộp thành 409.
-- [ ] Client giữ **base snapshot, ý định sửa, ETag** để có thể three-way merge.
-- [ ] Sau 412 client **GET lại**, kiểm tra quyền và trạng thái mới trước khi rebase.
-- [ ] Auto-merge chỉ áp dụng field/operation **được policy cho phép**.
-- [ ] Trường tiền, tồn kho, trạng thái, quyền và ràng buộc xuyên field không bị auto-merge mù.
-- [ ] Có cách trình bày/giải quyết xung đột cho người dùng khi hai ý định khác nhau.
-- [ ] JSON Merge Patch/JSON Patch được xử lý theo đúng media type và ngữ nghĩa.
-- [ ] PUT full replacement không làm rơi field mới của server.
-- [ ] Conditional update được thực thi **nguyên tử** ở DB/transaction.
-- [ ] Các side effect xuyên service có coordination/idempotency/đối soát phù hợp.
-- [ ] Retry có deadline, giới hạn lần và **không dùng lại payload cũ để ghi đè**.
-- [ ] Idempotency key được định nghĩa riêng với version/ETag.
-- [ ] Timeout sau commit được mô hình là **outcome chưa biết**, không tự gán FAILED.
-- [ ] Resource/field/tenant authorization được áp dụng cả khi GET lại và trả lỗi.
-- [ ] Không log raw token, payload nhạy cảm hoặc toàn bộ bản ghi trong error.
-- [ ] OpenAPI và SDK cùng hiểu `409`, `412`, `428`, ETag, If-Match và patch format.
-- [ ] Có kiểm thử **hai request đồng thời**, xung đột cùng field, field độc lập và state transition.
-- [ ] Giám sát tỷ lệ conflict, auto-merge, requestId và tác động đến người dùng.
-- [ ] Thay đổi chính sách version/merge/error code được xem xét như **thay đổi hợp đồng**.
+- [ ] Distinguished **version conflicts**, **business state conflicts**, **validation errors**, and **unknown outcomes**.
+- [ ] Editable resource GETs return **strong ETags** or explicit version mechanisms.
+- [ ] API specifies which **PUT/PATCH/DELETE** operations require `If-Match`.
+- [ ] Missing preconditions return **428** when mandated by policy.
+- [ ] Mismatched preconditions return **412**, never silently overwriting.
+- [ ] Roles of `If-Match: *` and `If-None-Match: *` are clearly understood.
+- [ ] Error responses use **Problem Details**, stable error codes, and recovery hints.
+- [ ] 409 state conflicts carry clear business codes and are not treated as retryable by default.
+- [ ] 422/400 for invalid input are kept separate from 409.
+- [ ] Clients persist **base snapshot, edit intent, and ETag** to support three-way merges.
+- [ ] After 412, clients **re-GET**, verify permissions and fresh state before rebasing.
+- [ ] Auto-merge applies only to fields/operations **explicitly permitted by policy**.
+- [ ] Money, stock, statuses, permissions, and cross-field constraints are never blindly auto-merged.
+- [ ] Conflict presentation/resolution UX exists when two intents clash.
+- [ ] JSON Merge Patch / JSON Patch are processed strictly per media type and semantics.
+- [ ] Full-replacement PUTs never drop newer server fields.
+- [ ] Conditional updates execute **atomically** in DB/transactions.
+- [ ] Cross-service side effects have appropriate coordination, idempotency, and reconciliation.
+- [ ] Retries enforce deadlines, attempt limits, and **never overwrite with stale payloads**.
+- [ ] Idempotency keys are defined separately from versions/ETags.
+- [ ] Timeouts after commit are modeled as **unknown outcomes**, never assumed FAILED.
+- [ ] Resource/field/tenant authorization applies on both re-GETs and error responses.
+- [ ] Never logs raw tokens, sensitive payloads, or full records inside error telemetry.
+- [ ] OpenAPI and SDKs align on `409`, `412`, `428`, ETag, If-Match, and patch formats.
+- [ ] Tests cover **two concurrent requests**, same-field conflicts, independent fields, and state transitions.
+- [ ] Monitors conflict rates, auto-merges, `requestId`s, and user impact.
+- [ ] Version/merge/error-code policy changes are treated as **contract changes**.
 
-## 28. Ghi nhớ
+## 28. Takeaway
 
-**Xung đột không phải lỗi cần “thử lại cho đến khi thành công”.** Nó thường là tín hiệu rằng **trạng thái client đang dùng không còn đúng** hoặc **hành động đã mâu thuẫn với nghiệp vụ**. Với HTTP precondition, `If-Match` và strong ETag giúp server phát hiện lost update; **412** nghĩa điều kiện không thỏa, **428** nghĩa thiếu điều kiện bắt buộc, còn **409** thường phản ánh xung đột trạng thái hoặc định danh nghiệp vụ.
+**Conflicts are not errors to “retry until they succeed.”** They signal that **the state a client relied on is no longer current** or **the action contradicts business state**. With HTTP preconditions, `If-Match` and strong ETags help servers detect lost updates; **412** means a precondition failed, **428** means a required precondition was omitted, and **409** typically reflects business state or identifier conflicts.
 
-Một client đúng phải biết **đọc lại trạng thái**, so sánh **base–ours–theirs**, kiểm tra **có thể merge hay phải hỏi người dùng**, và chỉ gửi **request mới với version mới** khi các điều kiện vẫn hợp lệ. PATCH không tự giải quyết mọi xung đột; PUT không được ghi đè dữ liệu mới chỉ vì đã làm mới ETag; idempotency không thay thế kiểm soát đồng thời.
+A well-behaved client knows to **re-read state**, compare **base–ours–theirs**, determine whether **auto-merging is safe or user input is needed**, and submit a **new request with the fresh version** only while preconditions and rules hold. PATCH does not eliminate all conflicts; PUT must not clobber newer data merely after refreshing an ETag; idempotency does not replace concurrency control.
 
-Trong hợp đồng API tích hợp, hãy mô tả **status, error code, precondition, ETag, patch semantics, business invariants, hướng phục hồi, quyền dữ liệu và kiểm thử concurrency**. Đó là cách biến xung đột từ một sự cố khó đoán thành một tình huống có thể xử lý rõ ràng, an toàn và đáng tin.
+In integration API contracts, specify **statuses, error codes, preconditions, ETags, patch semantics, business invariants, recovery flows, data permissions, and concurrency tests**. That turns conflicts from unpredictable failures into clear, safe, and reliable workflows.
 
-**Tài liệu tham khảo định hướng:** RFC 9110 (*HTTP Semantics*, conditional requests, ETag, If-Match và status 409/412); RFC 6585 (*Additional HTTP Status Codes*, 428); RFC 5789 (*PATCH Method for HTTP*); RFC 6902 (*JSON Patch*); RFC 7386 (*JSON Merge Patch*); RFC 9457 (*Problem Details for HTTP APIs*); OpenAPI Specification 3.1. Các URI, trường mở rộng, version, chính sách merge và thao tác nghiệp vụ trong bài là ví dụ học tập; cần xác nhận với hợp đồng và hệ thống thực tế trước khi triển khai.
+**Guiding References:** RFC 9110 (*HTTP Semantics*, conditional requests, ETag, If-Match, and statuses 409/412); RFC 6585 (*Additional HTTP Status Codes*, 428); RFC 5789 (*PATCH Method for HTTP*); RFC 6902 (*JSON Patch*); RFC 7386 (*JSON Merge Patch*); RFC 9457 (*Problem Details for HTTP APIs*); OpenAPI Specification 3.1. URIs, extension fields, versions, merge policies, and business operations here are pedagogical examples; confirm against real contracts and systems before implementation.

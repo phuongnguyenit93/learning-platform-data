@@ -1,49 +1,49 @@
-# Phân tầng kiểm thử: hàm xử lý, giao thức, tích hợp và toàn tuyến
+# Testing Pyramid: Handler Methods, Protocol, Integration, and End-to-End
 
-Một ứng dụng RSocket có nhiều lớp cùng tham gia xử lý một request: logic nghiệp vụ, reactive pipeline, protocol frame, transport TCP/WebSocket, codec, metadata, bảo mật và hạ tầng triển khai. Một bài test chỉ gọi trực tiếp service không thể phát hiện route sai hoặc MIME type không tương thích; ngược lại, chỉ chạy end-to-end test khiến lỗi nhỏ khó định vị và làm vòng phản hồi chậm.
+An RSocket application has multiple layers participating in handling a single request: business logic, reactive pipelines, protocol frames, TCP/WebSocket transport, codecs, metadata, security, and deployment infrastructure. A test that only calls a service directly cannot detect a wrong route or an incompatible MIME type; conversely, running only end-to-end tests makes small bugs hard to pinpoint and slows down the feedback loop.
 
-Chiến lược hiệu quả là phân tầng kiểm thử. Mỗi tầng có phạm vi, công cụ và loại lỗi cần phát hiện riêng:
+An effective strategy is a testing pyramid. Each layer has its own scope, tools, and classes of defects to catch:
 
-| Tầng | Đối tượng kiểm thử | Hạ tầng cần có | Mục tiêu |
+| Layer | Subject Under Test | Required Infrastructure | Goal |
 | --- | --- | --- | --- |
-| Unit / hàm xử lý | Service, handler method, mapper, validator, reactive operator | JUnit, Mockito, Reactor Test | Kiểm tra logic nhanh, cô lập dependency |
-| Protocol | RSocket interaction, frame semantics, demand, cancel, error, setup | RSocket Java client/server, test transport | Kiểm tra hai peer tuân thủ hợp đồng giao thức |
-| Integration | Spring `@MessageMapping`, codec, metadata, security, transport và service thật | Spring Boot test, RSocketRequester | Kiểm tra các thành phần ứng dụng kết nối đúng với nhau |
-| End-to-end | Browser/mobile/gateway, service, discovery, proxy, TLS và hệ thống phụ thuộc | Môi trường triển khai gần production | Xác minh hành vi thực tế trên toàn tuyến |
+| Unit / handler methods | Service, handler method, mapper, validator, reactive operator | JUnit, Mockito, Reactor Test | Test logic quickly, isolate dependencies |
+| Protocol | RSocket interaction, frame semantics, demand, cancel, error, setup | RSocket Java client/server, test transport | Verify both peers conform to the protocol contract |
+| Integration | Spring `@MessageMapping`, codec, metadata, security, real transport and service | Spring Boot test, RSocketRequester | Verify application components wire together properly |
+| End-to-end | Browser/mobile/gateway, service, discovery, proxy, TLS, and dependent systems | Production-like deployment environment | Verify actual behavior end to end |
 
-Không cần chạy mọi kịch bản ở mọi tầng. Hãy đặt test ở tầng thấp nhất có thể xác minh được hành vi, rồi bổ sung một số test ở tầng cao hơn cho các ranh giới quan trọng.
+You do not need to run every scenario at every layer. Place each test at the lowest layer capable of verifying that behavior, then add targeted tests at higher layers for critical boundaries.
 
-## 1. Bức tranh tổng thể của test pyramid
+## 1. Overall Picture of the Test Pyramid
 
 ```text
                  /\
                 /  \       End-to-end
-               /    \      Ít test, chi phí cao
+               /    \      Few tests, high cost
               /------\
              /        \    Integration
-            /----------\   Kiểm tra các thành phần kết nối
+            /----------\   Verify wired components
            /            \
           /--------------\ Protocol
-         /                \ Kiểm tra interaction và transport
+         /                \ Verify interactions and transport
         /------------------\
        /                    \ Unit
-      /______________________\ Nhiều test, chạy nhanh
+      /______________________\ Many tests, fast execution
 ```
 
-Unit test nên chiếm phần lớn vì nhanh và dễ chẩn đoán. Protocol test tập trung vào những đặc tính của RSocket mà mock không thể xác minh. Integration test kiểm tra cấu hình Spring, encoder/decoder, metadata và bảo mật. End-to-end test ít hơn nhưng phải đại diện cho các đường đi quan trọng của người dùng và vận hành.
+Unit tests should make up the majority because they are fast and easy to diagnose. Protocol tests focus on RSocket characteristics that mocks cannot verify. Integration tests verify Spring configuration, encoders/decoders, metadata, and security. End-to-end tests are fewer in number but must represent critical user and operational paths.
 
-Ví dụ với route `orders.create`:
+For example, with the `orders.create` route:
 
-1. Unit test xác minh `OrderService` kiểm tra tồn kho, lưu đơn và phát event đúng.
-2. Protocol test xác minh request-response gửi một payload và nhận tối đa một payload phản hồi; stream tôn trọng demand và cancel.
-3. Integration test gửi request qua `RSocketRequester`, xác minh route, JSON decoder, Bean Validation, security và handler Spring.
-4. End-to-end test đăng nhập từ web app, mở WSS qua proxy, tạo đơn và xác minh trạng thái xuất hiện trong hệ thống downstream.
+1. Unit tests verify `OrderService` checks inventory, saves the order, and emits the right event.
+2. Protocol tests verify request-response sends one payload and receives at most one response payload; streams honor demand and cancel.
+3. Integration tests send a request through `RSocketRequester`, verifying the route, JSON decoder, Bean Validation, security, and Spring handler.
+4. End-to-end tests sign in from the web app, open WSS through the proxy, create an order, and verify the state appears in downstream systems.
 
-## 2. Chuẩn bị dependency kiểm thử
+## 2. Preparing Testing Dependencies
 
-Với Spring Boot, bộ test cơ bản thường đã bao gồm JUnit Jupiter, AssertJ, Mockito và Spring Test. Thêm `reactor-test` để kiểm tra `Mono`/`Flux`.
+With Spring Boot, the base test starter typically already includes JUnit Jupiter, AssertJ, Mockito, and Spring Test. Add `reactor-test` to test `Mono`/`Flux`.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```kotlin
 dependencies {
@@ -52,7 +52,7 @@ dependencies {
 }
 ```
 
-Nếu không dùng Spring Boot starter, khai báo các dependency test tương ứng:
+If you are not using a Spring Boot starter, declare the corresponding test dependencies:
 
 ```kotlin
 dependencies {
@@ -63,15 +63,15 @@ dependencies {
 }
 ```
 
-Giữ version Reactor Test tương thích với Reactor Core trong dependency management của ứng dụng. Không nâng riêng `reactor-test` lên một dòng version khác với Reactor Core chỉ để lấy API mới.
+Keep the Reactor Test version compatible with Reactor Core in the application's dependency management. Do not upgrade `reactor-test` independently to a different version line than Reactor Core just to get a new API.
 
-Khi test transport thực, cần dependency transport mà ứng dụng dùng, thường là `rsocket-transport-netty`. Nếu muốn dùng local transport cho test thuần protocol, thêm `rsocket-transport-local` cùng version với `rsocket-core`. Không cần thêm test transport nếu toàn bộ integration test đã chạy qua TCP/WebSocket thật.
+When testing a real transport, you need the transport dependency the application uses, usually `rsocket-transport-netty`. If you want to use local transport for pure protocol tests, add `rsocket-transport-local` at the same version as `rsocket-core`. You do not need to add a test transport if all integration tests already run over real TCP/WebSocket.
 
-## 3. Unit test cho service và handler
+## 3. Unit Testing Services and Handlers
 
-Unit test tập trung vào quyết định nghiệp vụ. Không mở socket, không tạo Spring ApplicationContext và không cần serialize payload qua mạng.
+Unit tests focus on business decisions. They do not open sockets, create a Spring ApplicationContext, or serialize payloads over the network.
 
-Ví dụ service nhận một reading, kiểm tra giới hạn và lưu repository:
+Example of a service that receives a reading, checks bounds, and saves to a repository:
 
 ```java
 public record SensorReading(
@@ -108,7 +108,7 @@ public class SensorService {
 }
 ```
 
-Test service với mock repository:
+Testing the service with a mock repository:
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -150,9 +150,9 @@ class SensorServiceTest {
 }
 ```
 
-`StepVerifier` đăng ký vào publisher và xác minh các tín hiệu theo thứ tự. Test không gọi `block()` trên production pipeline và không cần sleep để chờ kết quả.
+`StepVerifier` subscribes to the publisher and verifies signals in order. The test does not call `block()` on production pipelines and does not need to sleep while waiting for results.
 
-Handler có thể được test trực tiếp nếu mục tiêu chỉ là kiểm tra cách nó điều phối service:
+A handler can be tested directly if the goal is only to verify how it delegates to the service:
 
 ```java
 @Controller
@@ -198,19 +198,19 @@ class SensorMessageHandlerTest {
 }
 ```
 
-Gọi trực tiếp `handler.receive(...)` không kiểm tra Spring route, argument resolver, `@Valid`, codec hoặc security interceptor. Các hành vi đó thuộc integration test.
+Calling `handler.receive(...)` directly does not test the Spring route, argument resolvers, `@Valid`, codecs, or security interceptors. Those behaviors belong in integration tests.
 
-## 4. Kiểm tra reactive pipeline với Reactor Test
+## 4. Testing Reactive Pipelines with Reactor Test
 
-Reactor Test cung cấp ba công cụ quan trọng:
+Reactor Test provides three key tools:
 
-- `StepVerifier`: mô tả kịch bản tín hiệu, demand, error, completion và cancellation.
-- `TestPublisher`: chủ động phát `onNext`, `onError`, `onComplete` để kiểm tra consumer hoặc operator.
-- `PublisherProbe`: xác minh một nhánh publisher có được subscribe, request hoặc cancel hay không.
+- `StepVerifier`: describes a script of signals, demand, errors, completion, and cancellation.
+- `TestPublisher`: programmatically emits `onNext`, `onError`, and `onComplete` to test consumers or operators.
+- `PublisherProbe`: verifies whether a publisher branch was subscribed to, requested, or cancelled.
 
-### 4.1. Kiểm tra demand và cancellation
+### 4.1. Testing Demand and Cancellation
 
-Ví dụ service chuyển đổi một stream readings. Test bắt đầu với demand bằng 0, sau đó chủ động yêu cầu từng phần tử:
+Example of a service transforming a stream of readings. The test starts with zero demand, then explicitly requests elements:
 
 ```java
 @Test
@@ -235,11 +235,11 @@ void respectsDemandAndCancelsUpstream() {
 }
 ```
 
-Test này xác minh subscriber không nhận dữ liệu trước khi yêu cầu. Sau `thenCancel()`, cancellation được truyền ngược tới source. Dùng `TestPublisher` để kiểm tra backpressure ở tầng reactive; cần thêm protocol test để xác minh demand được truyền qua RSocket thành `REQUEST_N`.
+This test verifies the subscriber receives no data before requesting it. After `thenCancel()`, cancellation propagates upstream to the source. Use `TestPublisher` to test backpressure at the reactive layer; add protocol tests to verify that demand is transmitted over RSocket as `REQUEST_N`.
 
-### 4.2. Kiểm tra nhánh fallback
+### 4.2. Testing Fallback Branches
 
-`PublisherProbe` hữu ích khi service có fallback hoặc nhánh điều kiện:
+`PublisherProbe` is useful when a service has fallback or conditional branches:
 
 ```java
 @Test
@@ -264,11 +264,11 @@ void usesFallbackWhenReadingIsMissing() {
 }
 ```
 
-Không chỉ xác minh giá trị cuối; hãy kiểm tra nhánh fallback thật sự được dùng nếu đó là điều cần bảo đảm.
+Do not assert only the final value; verify that the fallback branch was actually used if that is a guarantee you need.
 
-### 4.3. Kiểm tra timeout và retry bằng virtual time
+### 4.3. Testing Timeout and Retry with Virtual Time
 
-Không cần chờ nhiều giây hoặc nhiều phút để test timeout/retry. `StepVerifier.withVirtualTime` cho phép điều khiển thời gian của Reactor:
+You do not need to wait seconds or minutes to test timeouts or retries. `StepVerifier.withVirtualTime` lets you control Reactor's time:
 
 ```java
 @Test
@@ -282,17 +282,17 @@ void timesOutWithoutWaitingInRealTime() {
 }
 ```
 
-Publisher phải được tạo bên trong supplier của `withVirtualTime`; nếu tạo trước đó, operator có thể đã giữ scheduler thật và không phản ứng với virtual clock. Virtual time chỉ điều khiển các operator dùng scheduler được Reactor thay thế. Nó không tua nhanh thời gian của TCP socket, WebSocket handshake, Netty event loop hoặc server bên ngoài.
+The publisher must be created inside the `withVirtualTime` supplier; if created beforehand, an operator may already have captured a real scheduler and will not react to the virtual clock. Virtual time only controls operators that use schedulers replaced by Reactor. It does not fast-forward TCP sockets, WebSocket handshakes, the Netty event loop, or external servers.
 
-### 4.4. Luôn đặt timeout cho test bất đồng bộ
+### 4.4. Always Set Timeouts on Asynchronous Tests
 
-`verify()` có thể chờ vô hạn nếu publisher không phát terminal signal. Trong test có khả năng treo, dùng `verify(Duration.ofSeconds(...))` hoặc cấu hình default timeout ở cấp test suite. Không dùng timeout quá ngắn khiến CI chậm hoặc máy tải cao sinh false negative.
+`verify()` can wait indefinitely if the publisher never emits a terminal signal. In tests that could hang, use `verify(Duration.ofSeconds(...))` or configure a default timeout at the test-suite level. Do not use overly short timeouts that cause false negatives on slow CI runners or heavily loaded machines.
 
-## 5. Protocol test: kiểm tra hành vi RSocket trực tiếp
+## 5. Protocol Tests: Testing RSocket Behavior Directly
 
-Protocol test kiểm tra hai peer RSocket giao tiếp qua transport mà không cần Spring `@MessageMapping`. Đây là tầng phù hợp để xác minh interaction model, metadata, demand, cancel, lỗi protocol và các extension.
+Protocol tests verify two RSocket peers communicating over a transport without Spring `@MessageMapping`. This is the right layer to verify interaction models, metadata, demand, cancellation, protocol errors, and extensions.
 
-Có thể dùng `RSocketServer`, `SocketAcceptor`, `RSocketConnector` và transport Netty. Ví dụ dưới đây dùng TCP trên cổng test được cấp riêng cho test case:
+You can use `RSocketServer`, `SocketAcceptor`, `RSocketConnector`, and the Netty transport. The example below uses TCP on a test port allocated per test case:
 
 ```java
 class RSocketProtocolTest {
@@ -342,15 +342,15 @@ class RSocketProtocolTest {
 }
 ```
 
-Ví dụ sử dụng `ServerSocket(0)` để tìm một cổng trống rồi đóng socket giữ chỗ trước khi bind RSocket. Trong suite chạy song song hoặc môi trường nhiều process, vẫn có một khoảng đua nhỏ giữa lúc nhả cổng và lúc RSocket bind; ưu tiên local test transport hoặc test port allocator có cơ chế quản lý nếu dự án đã có. Không dùng một cổng cố định chung cho mọi test.
+The example uses `ServerSocket(0)` to find a free port and then closes the reservation socket before binding RSocket. In parallel test suites or multi-process environments, there is still a small race window between releasing the port and RSocket binding; prefer the local test transport or a managed test port allocator if the project provides one. Do not share a single fixed port across all tests.
 
-Test này kiểm tra RSocket `SETUP`, TCP transport, `REQUEST_RESPONSE` và `PAYLOAD` response. Nó không kiểm tra Spring codec, route hay authorization vì server chỉ dùng một `SocketAcceptor` cấp thấp.
+This test verifies RSocket `SETUP`, TCP transport, `REQUEST_RESPONSE`, and the `PAYLOAD` response. It does not test Spring codecs, routes, or authorization because the server uses only a low-level `SocketAcceptor`.
 
-Các ví dụ Request-Stream, Fire-and-Forget và Request-Channel tiếp theo là những phần thân test method khác trong cùng `RSocketProtocolTest`; mỗi method gọi `startServerAndClient(acceptor)` với handler tương ứng trước khi sử dụng `client`. Vì helper bind một cổng động, các method khai báo `throws IOException`.
+The following Request-Stream, Fire-and-Forget, and Request-Channel examples are bodies of other test methods in the same `RSocketProtocolTest`; each method calls `startServerAndClient(acceptor)` with the corresponding handler before using `client`. Because the helper binds a dynamic port, those methods declare `throws IOException`.
 
-### 5.1. Kiểm tra Request-Stream và demand
+### 5.1. Testing Request-Stream and Demand
 
-Server có thể trả một stream gồm nhiều payload:
+The server can return a stream of multiple payloads:
 
 ```java
 SocketAcceptor acceptor = SocketAcceptor.forRequestStream(request ->
@@ -360,7 +360,7 @@ SocketAcceptor acceptor = SocketAcceptor.forRequestStream(request ->
 startServerAndClient(acceptor);
 ```
 
-Client yêu cầu từng nhóm phần tử:
+The client requests elements in batches:
 
 ```java
 Flux<String> stream = client
@@ -377,11 +377,11 @@ StepVerifier.create(stream, 0)
         .verify(Duration.ofSeconds(5));
 ```
 
-Test xác minh client không nhận quá demand đã yêu cầu và stream hoàn tất đúng thứ tự. Nếu cần xác minh server không tạo dữ liệu vượt demand, gắn `doOnRequest`/`doOnNext` vào publisher server và quan sát số lượng phát ra; không chỉ kiểm tra số phần tử cuối cùng ở client.
+The test verifies the client receives no more than the requested demand and the stream completes in order. If you need to verify the server does not generate data beyond demand, attach `doOnRequest`/`doOnNext` to the server publisher and observe the emitted counts; do not check only the final item count on the client.
 
-### 5.2. Kiểm tra Fire-and-Forget đúng semantics
+### 5.2. Testing Fire-and-Forget Semantics Properly
 
-Fire-and-Forget không có response payload. `Mono<Void>` phía requester hoàn tất khi thao tác gửi được xác nhận ở phía client/transport; điều đó không chứng minh server đã xử lý xong message.
+Fire-and-Forget has no response payload. The requester-side `Mono<Void>` completes when the send operation is confirmed on the client/transport side; that does not prove the server has finished processing the message.
 
 ```java
 CountDownLatch handled = new CountDownLatch(1);
@@ -393,7 +393,7 @@ SocketAcceptor acceptor = SocketAcceptor.forFireAndForget(payload ->
             handled.countDown();
         }));
 
-// Khởi chạy server với acceptor trên test transport trước khi tạo client.
+// Start the server with the acceptor on the test transport before creating the client.
 startServerAndClient(acceptor);
 client.fireAndForget(DefaultPayload.create("sensor-online"))
         .block(Duration.ofSeconds(5));
@@ -402,11 +402,11 @@ assertThat(handled.await(2, TimeUnit.SECONDS)).isTrue();
 assertThat(received).hasValue("sensor-online");
 ```
 
-Đoạn code phần handler minh họa cách xác nhận server thực sự xử lý. Trong test hoàn chỉnh, tạo server với `acceptor` này và đóng cả client/server sau assertion. Không chỉ assert `fireAndForget(...).block()` hoàn tất rồi kết luận business handler đã chạy; nếu cần acknowledgment nghiệp vụ, hãy dùng Request-Response hoặc một route tra cứu trạng thái riêng.
+The handler snippet demonstrates how to confirm the server actually processed the request. In a complete test, start the server with this `acceptor` and close both client and server after the assertions. Do not assert only that `fireAndForget(...).block()` completes and conclude the business handler ran; if you need business acknowledgment, use Request-Response or a dedicated status lookup route.
 
-### 5.3. Kiểm tra Request-Channel
+### 5.3. Testing Request-Channel
 
-Request-Channel cho phép requester gửi một stream payload và responder cũng trả một stream payload. Test cần xác minh cả hai hướng:
+Request-Channel allows the requester to send a stream of payloads and the responder to return a stream of payloads as well. Tests need to verify both directions:
 
 ```java
 SocketAcceptor acceptor = SocketAcceptor.forRequestChannel(requests ->
@@ -430,15 +430,15 @@ StepVerifier.create(responses)
                 .verify(Duration.ofSeconds(5));
 ```
 
-Test thực tế nên bổ sung trường hợp requester gửi chậm, responder trả chậm, một phía cancel và một phía phát lỗi. Channel không phải ba request-response độc lập; nó là một interaction có hai luồng payload gắn với cùng stream ID.
+Real-world tests should also cover a slow requester, a slow responder, one side cancelling, and one side emitting an error. A channel is not three independent request-responses; it is a single interaction with two payload streams bound to the same stream ID.
 
-## 6. Integration test với Spring Boot và RSocketRequester
+## 6. Integration Testing with Spring Boot and RSocketRequester
 
-Integration test khởi động Spring ApplicationContext cùng RSocket server thật, sau đó gọi endpoint qua `RSocketRequester`. Đây là nơi kiểm tra route, argument resolver, encoder/decoder, metadata extraction, validation, exception handler, security và service wiring.
+Integration tests start a real Spring ApplicationContext alongside a real RSocket server, then invoke endpoints through `RSocketRequester`. This is the place to test routing, argument resolvers, encoders/decoders, metadata extraction, validation, exception handlers, security, and service wiring.
 
-Spring Boot có thể bind server vào cổng ngẫu nhiên bằng `spring.rsocket.server.port=0`. `@LocalRSocketServerPort` inject cổng được cấp khi chạy test.
+Spring Boot can bind the server to a random port using `spring.rsocket.server.port=0`. `@LocalRSocketServerPort` injects the port assigned at test runtime.
 
-Ví dụ test Request-Response:
+Request-Response test example:
 
 ```java
 @SpringBootTest(properties = {
@@ -481,11 +481,11 @@ class SensorRSocketIntegrationTest {
 }
 ```
 
-Ví dụ giả định ứng dụng có `@MessageMapping("sensors.reading")` và codec JSON tương thích với DTO. Dependency test cần có Spring Boot Test và starter RSocket/WebFlux phù hợp. `@LocalRSocketServerPort` có trong Spring Boot từ 2.7; ở bản cũ hơn, dùng property `local.rsocket.server.port` nếu test support của phiên bản cung cấp.
+The example assumes the application defines `@MessageMapping("sensors.reading")` and a JSON codec compatible with the DTOs. Test dependencies need Spring Boot Test and the appropriate RSocket/WebFlux starters. `@LocalRSocketServerPort` is available from Spring Boot 2.7 onward; on older versions, use the `local.rsocket.server.port` property if supported by that version's test utilities.
 
-`RSocketRequester.Builder` là prototype bean có trạng thái cấu hình. Hãy tạo requester riêng cho test hoặc cho một cấu hình kết nối cụ thể; không mutate cùng builder dùng chung cho nhiều test song song.
+`RSocketRequester.Builder` is a stateful prototype bean. Create a dedicated requester per test or per specific connection configuration; do not mutate the same shared builder across concurrent tests.
 
-Nếu production dùng WebSocket, cần một integration test chạy server WebFlux trên cổng HTTP ngẫu nhiên và mở đúng mapping path:
+If production uses WebSocket, add an integration test that starts the WebFlux server on a random HTTP port and opens the matching mapping path:
 
 ```java
 @SpringBootTest(
@@ -516,24 +516,24 @@ class SensorWebSocketIntegrationTest {
 }
 ```
 
-Ví dụ giả định ứng dụng có route `health.ping` trả về `pong`. Test này kiểm tra HTTP Upgrade, WebSocket transport, RSocket SETUP và route qua mapping path. Trong môi trường production dùng TLS, bổ sung một E2E test qua `wss://` và reverse proxy; test local `ws://` không kiểm tra chứng thư, TLS termination hoặc CSP.
+The example assumes the application has a `health.ping` route returning `pong`. This test checks HTTP Upgrade, WebSocket transport, RSocket SETUP, and routing through the mapping path. When production uses TLS, add an E2E test over `wss://` and the reverse proxy; local `ws://` tests do not verify certificates, TLS termination, or CSP.
 
-### 6.1. Kiểm tra route và codec
+### 6.1. Testing Routes and Codecs
 
-Gửi DTO qua `.data(dto)` rồi nhận bằng `.retrieveMono(Response.class)` để xác minh encoder/decoder hai phía. Thêm test với:
+Send a DTO via `.data(dto)` and receive it with `.retrieveMono(Response.class)` to verify both sides' encoders and decoders. Add tests for:
 
-- Data MIME type đúng và không đúng.
-- Payload thiếu field hoặc sai kiểu.
-- Metadata route không tồn tại.
-- Custom metadata thiếu decoder.
-- Payload lớn hơn giới hạn cấu hình.
-- DTO lồng nhau có validation constraint.
+- Valid and invalid data MIME types.
+- Payloads missing fields or having wrong types.
+- Non-existent route metadata.
+- Custom metadata lacking a decoder.
+- Payloads exceeding configured limits.
+- Nested DTOs with validation constraints.
 
-Nếu test route sai, xác minh client nhận lỗi route phù hợp và service không bị gọi. Nếu test decode lỗi, gửi raw bytes hoặc payload được encode bằng MIME type khác; `.data(dto)` qua encoder bình thường không tạo ra JSON sai cú pháp.
+When testing a wrong route, verify the client receives an appropriate routing error and the service is not invoked. When testing decode errors, send raw bytes or a payload encoded with a different MIME type; `.data(dto)` through the normal encoder will not produce malformed JSON.
 
-### 6.2. Kiểm tra Bean Validation và error mapping
+### 6.2. Testing Bean Validation and Error Mapping
 
-Gửi payload có cấu trúc decode được nhưng vi phạm constraint để xác minh `@Valid` được thực thi trước khi vào business handler:
+Send a structurally decodable payload that violates constraints to verify `@Valid` runs before entering the business handler:
 
 ```java
 @Test
@@ -553,79 +553,79 @@ void rejectsInvalidPayloadBeforeCallingService() {
 }
 ```
 
-Test giả định ứng dụng biểu diễn lỗi validation thành `ApiError` response payload qua `@MessageExceptionHandler`. Nếu hợp đồng của ứng dụng dùng terminal RSocket error, hãy thay assertion bằng `expectError...`. Không trộn hai cách biểu diễn lỗi trong cùng một contract mà không có quy tắc rõ ràng.
+The test assumes the application maps validation errors into an `ApiError` response payload via `@MessageExceptionHandler`. If your application's contract uses a terminal RSocket error, replace the assertion with `expectError...`. Do not mix both error representations in the same contract without clear rules.
 
-### 6.3. Kiểm tra authentication và authorization
+### 6.3. Testing Authentication and Authorization
 
-Tạo test riêng cho:
+Write dedicated tests for:
 
-- Thiếu credential ở `SETUP` khi policy yêu cầu xác thực kết nối.
-- JWT sai chữ ký, sai issuer, hết hạn hoặc audience không hợp lệ.
-- Token hợp lệ nhưng thiếu authority của route.
-- User A gửi request tới tài nguyên thuộc user B.
-- Kết nối dùng chung với token riêng trên từng request.
-- Logout, token refresh và thu hồi quyền theo chính sách.
+- Missing credentials in `SETUP` when policy requires connection authentication.
+- JWTs with an invalid signature, wrong issuer, expired timestamp, or invalid audience.
+- Valid tokens lacking the required route authority.
+- User A sending a request for a resource owned by User B.
+- Shared connections with per-request tokens.
+- Logout, token refresh, and privilege revocation according to policy.
 
-Với test bảo mật, dùng credential giả lập trong test profile. Không commit token production hoặc secret thật vào source/test report.
+For security tests, use mock/test credentials in a test profile. Never commit production tokens or real secrets into source or test reports.
 
-## 7. Kiểm tra các interaction model và semantics
+## 7. Testing Interaction Models and Semantics
 
-Mỗi interaction có contract khác nhau. Test phải phản ánh đúng contract thay vì chỉ xác minh rằng không có exception.
+Each interaction has a different contract. Tests must reflect the exact contract rather than merely checking that no exception was thrown.
 
-| Interaction | Test tối thiểu | Điều cần tránh hiểu sai |
+| Interaction | Minimum Test | Misconception to Avoid |
 | --- | --- | --- |
-| Request-Response | Một request nhận một response hoặc lỗi | Không nhận nhiều response |
-| Fire-and-Forget | Server nhận và xử lý message; xác minh bằng signal/trạng thái phía server | Client send hoàn tất không có nghĩa handler đã hoàn tất |
-| Request-Stream | Kiểm tra thứ tự, demand, completion, error và cancel | Không yêu cầu vô hạn trong test backpressure |
-| Request-Channel | Kiểm tra cả stream request và stream response | Không coi từng payload channel là một interaction mới |
-| Metadata-Push | Kiểm tra metadata gắn với kết nối và responder nhận được | Không nhầm metadata-push với metadata của một request |
+| Request-Response | One request receives one response or error | Does not receive multiple responses |
+| Fire-and-Forget | Server receives and processes message; verify via server-side signal/state | Client send completion does not mean the handler has finished |
+| Request-Stream | Verify order, demand, completion, error, and cancel | Do not request unbounded demand in backpressure tests |
+| Request-Channel | Verify both the request stream and the response stream | Do not treat each channel payload as a new interaction |
+| Metadata-Push | Verify metadata is connection-scoped and received by responder | Do not confuse metadata-push with per-request metadata |
 
-Với stream/channel, cần kiểm tra terminal error và cancellation ở cả hai phía. Một subscriber hủy không nên để lại producer hoặc task nền chạy vô hạn nếu ứng dụng yêu cầu hủy lan truyền.
+For streams and channels, test terminal errors and cancellation on both sides. A cancelled subscriber should not leave producers or background tasks running indefinitely when the application expects cancellation propagation.
 
-## 8. Kiểm tra protocol setup, metadata và lỗi
+## 8. Testing Protocol Setup, Metadata, and Errors
 
-Một connection RSocket bắt đầu bằng `SETUP`. Integration test cần xác minh:
+An RSocket connection starts with `SETUP`. Integration tests should verify:
 
-- Data MIME type và metadata MIME type hai phía thống nhất.
-- Setup metadata được giải mã đúng.
-- Server từ chối SETUP khi credential hoặc protocol setting không hợp lệ.
-- Route metadata được trích xuất đúng key.
-- Metadata tùy chỉnh có decoder tương ứng.
-- Metadata quá lớn hoặc sai định dạng bị từ chối có kiểm soát.
-- `METADATA_PUSH` được xử lý ở cấp kết nối, không gắn nhầm vào request hiện tại.
+- Both sides agree on data MIME type and metadata MIME type.
+- Setup metadata is decoded properly.
+- The server rejects SETUP when credentials or protocol settings are invalid.
+- Route metadata is extracted under the right key.
+- Custom metadata has a matching decoder.
+- Oversized or malformed metadata is rejected in a controlled way.
+- `METADATA_PUSH` is handled at the connection level rather than attached to an active request.
 
-Khi test lỗi, phân biệt lỗi ở các tầng:
+When testing errors, distinguish errors across layers:
 
-| Lỗi | Nơi thường quan sát | Test cần xác minh |
+| Error | Typically Observed At | What the Test Should Verify |
 | --- | --- | --- |
-| SETUP bị từ chối | `connect`/connection close | Không có request nào được xử lý |
-| Route không tồn tại | Request error | Handler/service không chạy |
-| Decode lỗi | Message conversion/decode error | Không gọi business service |
-| Validation lỗi | Handler argument resolution | Trả lỗi theo contract, không lưu dữ liệu |
-| Business error | Service/handler | Mã lỗi nghiệp vụ ổn định |
-| Transport reset | `onClose`, request/stream error | Cleanup và reconnect policy |
-| Protocol violation | Protocol error/connection close | Không tiếp tục dùng connection đã lỗi |
+| Rejected SETUP | `connect` / connection close | No requests are processed |
+| Non-existent route | Request error | Handler/service does not run |
+| Decode error | Message conversion/decode error | Business service is not called |
+| Validation error | Handler argument resolution | Error returned per contract, no data persisted |
+| Business error | Service/handler | Stable business error code |
+| Transport reset | `onClose`, request/stream error | Cleanup and reconnect policy |
+| Protocol violation | Protocol error/connection close | Faulted connection is not reused |
 
-Đừng chỉ assert nội dung exception message vì message có thể thay đổi giữa phiên bản. Ưu tiên kiểm tra exception type, protocol error code, error DTO code hoặc trạng thái kết nối.
+Do not assert solely on exception message text because messages can change across versions. Prefer checking the exception type, protocol error code, error DTO code, or connection state.
 
-## 9. Kiểm tra backpressure, cancellation và LEASE
+## 9. Testing Backpressure, Cancellation, and LEASE
 
-RSocket truyền demand của Reactive Streams qua ranh giới mạng. Protocol test nên kiểm tra:
+RSocket propagates Reactive Streams demand across the network boundary. Protocol tests should verify:
 
-1. Client gửi initial request-N khi mở Request-Stream/Channel.
-2. Server không phát quá số lượng đã được cấp demand.
-3. Khi client yêu cầu thêm, server tiếp tục phát.
-4. Khi client cancel, server nhận cancellation và dừng công việc có thể dừng.
-5. Khi một phía phát lỗi, phía kia nhận terminal signal và tài nguyên được giải phóng.
-6. Nếu bật LEASE, request không có lease hợp lệ bị từ chối và được phép sau khi lease mới tới.
+1. The client sends an initial request-N when opening a Request-Stream/Channel.
+2. The server does not emit more items than the granted demand.
+3. When the client requests more, the server resumes emitting.
+4. When the client cancels, the server receives cancellation and stops cancellable work.
+5. When one side emits an error, the other receives the terminal signal and resources are released.
+6. If LEASE is enabled, requests without a valid lease are rejected and are permitted once a new lease arrives.
 
-Test `StepVerifier.create(stream, 0).thenRequest(n)` hữu ích để điều khiển demand phía client. Để xác minh tác động trên wire, dùng server publisher có `doOnRequest` và `doOnCancel` hoặc một test interceptor ghi nhận request/cancel. Không chỉ dựa vào việc client nhận đúng số phần tử; queue trung gian có thể che giấu việc source đã phát quá sớm.
+`StepVerifier.create(stream, 0).thenRequest(n)` is useful for controlling client-side demand. To verify wire-level impact, use a server publisher with `doOnRequest` and `doOnCancel`, or a test interceptor recording requests/cancellations. Do not rely solely on the client receiving the expected count; intermediate queues can hide eager upstream emission.
 
-Không dùng virtual time để giả lập mạng hoặc keepalive thực. Virtual time phù hợp cho timeout/retry operator trong pipeline; keepalive, idle timeout và TCP disconnect cần test transport hoặc môi trường tích hợp với thời gian thực có giới hạn.
+Do not use virtual time to simulate real networking or keepalives. Virtual time is suited for timeout/retry operators within a pipeline; keepalives, idle timeouts, and TCP disconnects require transport tests or integration environments with bounded real time.
 
-## 10. Kiểm tra fragmentation và payload lớn
+## 10. Testing Fragmentation and Large Payloads
 
-Nếu ứng dụng gửi payload lớn, test cả hai phía đã bật fragmentation và giới hạn inbound phù hợp:
+If the application sends large payloads, test both sides with fragmentation enabled and appropriate inbound limits:
 
 ```java
 RSocketServer server = RSocketServer.create(acceptor)
@@ -637,13 +637,13 @@ RSocketConnector connector = RSocketConnector.create()
         .maxInboundPayloadSize(16 * 1024 * 1024);
 ```
 
-Ví dụ dùng giới hạn 16 MiB để đủ lớn hơn frame tối đa mặc định xấp xỉ 16 MiB của transport RSocket Java 1.1.5. Trong cấu hình thực tế, `maxInboundPayloadSize` phải luôn lớn hơn hoặc bằng `Transport.maxFrameLength()`; nếu transport đặt frame limit cao hơn, hãy tăng inbound limit tương ứng. Test gửi payload có kích thước nhỏ hơn, bằng và lớn hơn MTU; xác minh peer nhận được đúng data và metadata sau reassembly. Thêm trường hợp vượt `maxInboundPayloadSize` để xác minh lỗi bị giới hạn trước khi cấp phát bộ nhớ quá lớn.
+The example uses a 16 MiB limit so it is large enough to exceed RSocket Java 1.1.5's default maximum frame size of roughly 16 MiB. In real configurations, `maxInboundPayloadSize` must always be greater than or equal to `Transport.maxFrameLength()`; if the transport configures a higher frame limit, increase the inbound limit accordingly. Test sending payloads smaller than, equal to, and larger than the MTU; verify the peer receives the exact data and metadata after reassembly. Add a case exceeding `maxInboundPayloadSize` to verify errors are bounded before excessive memory allocation.
 
-Khi dùng `PayloadDecoder.ZERO_COPY`, test cần kiểm tra ownership và cleanup của payload trên đường success, error, cancel và discard. Với decoder mặc định, RSocket Java copy data/metadata và không yêu cầu ứng dụng theo dõi reference count của payload nhận theo cùng cách zero-copy.
+When using `PayloadDecoder.ZERO_COPY`, tests must verify payload ownership and cleanup along success, error, cancel, and discard paths. With the default decoder, RSocket Java copies data/metadata and does not require the application to track reference counts of received payloads in the same way zero-copy does.
 
-## 11. End-to-end test trên môi trường gần production
+## 11. End-to-End Tests in a Production-Like Environment
 
-End-to-end test xác minh hệ thống hoạt động qua toàn bộ đường đi thực tế. Một kịch bản có thể gồm:
+End-to-end tests verify the system works across the entire real path. A scenario might include:
 
 ```text
 Browser / Mobile
@@ -666,78 +666,78 @@ RSocket Service Cluster
        +------> Downstream Service
 ```
 
-End-to-end test nên bao gồm các kịch bản đại diện:
+End-to-end tests should cover representative scenarios:
 
-- User đăng nhập, mở WSS connection và gọi Request-Response.
-- User subscribe Request-Stream, nhận event, cancel khi rời màn hình.
-- Hai user dùng chung gateway connection nhưng authorization được tách riêng.
-- Token hết hạn trong khi connection còn mở.
-- Proxy idle timeout hoặc mạng bị ngắt, client reconnect theo backoff.
-- Một server instance bị dừng; request mới được gửi tới instance còn khỏe.
-- Server được khởi động lại và đăng ký lại với discovery.
-- Payload lớn đi qua TLS/proxy mà không bị cắt hoặc vượt giới hạn.
-- Client chậm, queue đạt giới hạn và hệ thống thực hiện chính sách drop/disconnect/backpressure.
-- Metrics, tracing và log có correlation ID xuyên suốt request.
+- User signs in, opens a WSS connection, and calls Request-Response.
+- User subscribes to Request-Stream, receives events, and cancels upon leaving the screen.
+- Two users share a gateway connection while authorization remains isolated.
+- Token expires while the connection is still open.
+- Proxy idle timeout or network drop occurs; client reconnects with backoff.
+- One server instance is stopped; new requests route to healthy instances.
+- Server restarts and re-registers with discovery.
+- Large payloads traverse TLS/proxy without truncation or hitting size limits.
+- Slow client causes the queue to hit its limit, and the system enforces its drop/disconnect/backpressure policy.
+- Metrics, tracing, and logs carry correlation IDs across the request.
 
-Không chạy mọi tổ hợp lỗi trên mỗi commit nếu chi phí quá cao. Chọn một smoke E2E nhỏ cho pull request và chạy bộ resilience/full E2E theo lịch hoặc trước release.
+Do not run every failure combination on every commit if the cost is too high. Pick a small E2E smoke suite for pull requests and run resilience/full E2E suites on a schedule or before release.
 
-## 12. Contract test giữa client và server
+## 12. Contract Testing Between Client and Server
 
-Client và server có thể được phát hành độc lập. Contract test giúp phát hiện thay đổi không tương thích trước khi triển khai:
+Clients and servers may be released independently. Contract tests help detect breaking changes before deployment:
 
-- Route name và route variables.
-- Data MIME type và metadata MIME type.
-- Schema của request/response DTO.
-- Required/optional field và default value.
-- Interaction model của từng route.
-- Error code và cách biểu diễn terminal error.
-- Authentication metadata và authority cần thiết.
-- Giới hạn payload, fragmentation và flow control.
+- Route names and route variables.
+- Data MIME type and metadata MIME type.
+- Request/response DTO schemas.
+- Required/optional fields and default values.
+- Interaction model for each route.
+- Error codes and terminal error representations.
+- Authentication metadata and required authorities.
+- Payload limits, fragmentation, and flow control.
 
-Có thể lưu bộ payload mẫu JSON/CBOR và metadata mẫu như contract fixtures. Client và server build chạy cùng bộ contract test. Với schema thay đổi, test consumer cũ với server mới và client mới với server cũ theo ma trận version được hỗ trợ.
+You can store sample JSON/CBOR payloads and sample metadata as contract fixtures. Both client and server builds run the same contract test suite. When schemas change, test old consumers against the new server and new clients against the old server according to your supported version matrix.
 
-Đừng chỉ so sánh Java class vì hai service có thể dùng ngôn ngữ hoặc serializer khác nhau. Contract là byte format, MIME type, metadata và semantics quan sát được qua protocol.
+Do not compare Java classes alone, because two services may use different languages or serializers. The contract is the wire byte format, MIME types, metadata, and observable protocol semantics.
 
-## 13. Test hạ tầng, transport và fault injection
+## 13. Infrastructure, Transport, and Fault Injection Testing
 
-Một số lỗi chỉ xuất hiện khi có network hoặc hạ tầng thật:
+Some failures only surface with real networking or infrastructure:
 
-| Tình huống | Công cụ/cách tạo lỗi | Điều cần xác minh |
+| Scenario | Tool / Fault Injection Method | What to Verify |
 | --- | --- | --- |
-| TCP reset | Dừng server hoặc proxy ngắt socket | Client nhận lỗi và giải phóng stream |
-| Latency/jitter | Toxiproxy hoặc network emulator | Timeout, queue và backpressure không vượt giới hạn |
-| Packet loss | Network emulator | Keepalive/reconnect và retry có giới hạn |
-| Proxy idle timeout | Cấu hình ingress/test proxy | Keepalive tương thích timeout |
-| TLS certificate lỗi | Test certificate hết hạn/hostname sai | Handshake bị từ chối an toàn |
-| DNS đổi endpoint | Test discovery/DNS fixture | Client reconnect tới endpoint mới |
-| Instance chết | Container stop/kill | Discovery loại target và request mới failover |
-| Registry tạm mất | Stub hoặc container registry dừng | Snapshot stale được xử lý theo policy |
-| Database chậm | Testcontainer hoặc proxy database | Deadline/cancel truyền xuống tầng persistence |
+| TCP reset | Stop server or have proxy drop socket | Client receives error and releases streams |
+| Latency/jitter | Toxiproxy or network emulator | Timeouts, queues, and backpressure stay within bounds |
+| Packet loss | Network emulator | Keepalive/reconnect and retries are bounded |
+| Proxy idle timeout | Configure ingress/test proxy | Keepalive is compatible with timeout |
+| Bad TLS certificate | Expired test certificate / wrong hostname | Handshake is rejected securely |
+| DNS endpoint change | Discovery/DNS test fixture | Client reconnects to the new endpoint |
+| Dead instance | Container stop/kill | Discovery evicts target and new requests fail over |
+| Temporary registry outage | Stop stub or registry container | Stale snapshots are handled per policy |
+| Slow database | Testcontainer or database proxy | Deadline/cancel propagates down to persistence |
 
-Toxiproxy hoặc công cụ tương tự nên được dùng trong integration/resilience suite. Không thêm độ trễ hoặc packet loss ngẫu nhiên vào unit test vì sẽ làm test chậm và khó tái hiện.
+Toxiproxy or similar tools belong in integration/resilience suites. Do not add random delays or packet loss to unit tests, as that makes tests slow and hard to reproduce.
 
-## 14. Test tải và kiểm thử khả năng chịu tải
+## 14. Load Testing and Capacity Testing
 
-Load test trả lời câu hỏi hệ thống xử lý bao nhiêu request/stream với latency và error rate nào. Stress test đẩy hệ thống tới điểm bão hòa. Soak test giữ tải lâu để phát hiện leak, queue tăng và connection churn.
+Load tests answer how many requests/streams the system handles at what latency and error rate. Stress tests push the system to saturation. Soak tests sustain load over time to expose leaks, growing queues, and connection churn.
 
-Các chỉ số nên thu thập:
+Metrics to collect:
 
-- Throughput theo interaction model: request-response, FNF, stream và channel.
-- Latency p50, p95, p99 và timeout rate.
-- Số kết nối và số stream đồng thời.
-- Số request đang pending và queue depth.
-- Tỷ lệ cancel, disconnect, reconnect và protocol error.
-- Heap/direct memory, GC pause và CPU.
-- Số payload bị drop hoặc từ chối do overflow/lease.
-- Tải database và downstream service.
+- Throughput by interaction model: request-response, FNF, stream, and channel.
+- p50, p95, p99 latency and timeout rate.
+- Concurrent connections and concurrent streams.
+- Pending requests and queue depth.
+- Cancel, disconnect, reconnect, and protocol error rates.
+- Heap/direct memory, GC pauses, and CPU.
+- Payloads dropped or rejected due to overflow/lease.
+- Database and downstream service load.
 
-Thiết kế tải phải giống hành vi thật. Một triệu Request-Response nhỏ không đại diện cho một nghìn stream dài hạn. Với stream, cần đo thời gian sống, tốc độ phát, demand và số subscriber chậm. Với FNF, phải có cách xác minh server thực sự xử lý message thay vì chỉ đo tốc độ client gửi frame.
+Load profiles must mirror real behavior. One million tiny Request-Response calls do not represent one thousand long-lived streams. For streams, measure lifetime, emission rate, demand, and slow subscribers. For FNF, provide a way to verify the server actually processed messages rather than measuring only the client's frame-sending rate.
 
-Không dùng một lần benchmark để chọn pool size hoặc keepalive. Chạy nhiều lần với cùng dữ liệu, warm-up, concurrency và môi trường; ghi rõ version client/server và cấu hình transport.
+Never rely on a single benchmark run to size pools or keepalives. Run multiple iterations with consistent data, warm-up, concurrency, and environment; record client/server versions and transport settings.
 
-## 15. Tổ chức test suite trong dự án
+## 15. Organizing the Test Suite in a Project
 
-Một cấu trúc dễ duy trì:
+A maintainable structure:
 
 ```text
 src/test/java/
@@ -754,82 +754,82 @@ src/test/java/
     SensorFlowE2ETest.java
 ```
 
-Có thể dùng suffix để phân loại suite:
+Suffixes can categorize suites:
 
-- `*Test`: unit test nhanh, chạy trong mỗi build.
-- `*ProtocolTest`: test RSocket client/server và interaction semantics.
-- `*IT`: integration test cần Spring context, database hoặc transport thật.
-- `*E2E`: test cần môi trường triển khai hoặc nhiều service.
+- `*Test`: fast unit tests run on every build.
+- `*ProtocolTest`: RSocket client/server and interaction semantics tests.
+- `*IT`: integration tests requiring a Spring context, database, or real transport.
+- `*E2E`: tests requiring a deployed environment or multiple services.
 
-Tên suffix không tự làm Maven/Gradle chạy đúng suite. Cần cấu hình task hoặc plugin để chỉ định pattern nào chạy ở `test`, `integrationTest` hoặc pipeline release.
+Naming suffixes alone do not make Maven/Gradle run the right suites. Configure tasks or plugins to specify which patterns execute in `test`, `integrationTest`, or the release pipeline.
 
-Ví dụ chia pipeline:
+Example pipeline split:
 
-| Giai đoạn CI | Test chạy | Mục tiêu |
+| CI Stage | Tests Executed | Goal |
 | --- | --- | --- |
-| Mỗi commit/PR | Unit + một số protocol test nhanh | Feedback nhanh |
-| Merge vào nhánh chính | Unit + protocol + Spring integration | Xác minh wiring và contract |
-| Nightly | Full integration + fault injection + soak ngắn | Phát hiện lỗi timing và resource |
-| Trước release | E2E, TLS/security, compatibility và load test | Đánh giá khả năng phát hành |
+| Every commit/PR | Unit + selected fast protocol tests | Fast feedback |
+| Merge to main | Unit + protocol + Spring integration | Verify wiring and contracts |
+| Nightly | Full integration + fault injection + short soak | Detect timing and resource bugs |
+| Pre-release | E2E, TLS/security, compatibility, and load tests | Assess release readiness |
 
-## 16. Tránh test flaky và kết quả sai lệch
+## 16. Avoiding Flaky Tests and Misleading Results
 
-Các nguyên tắc thực hành:
+Practical guidelines:
 
-- Không dùng `Thread.sleep` để chờ message; dùng `StepVerifier`, `CountDownLatch` có timeout hoặc Awaitility.
-- Không dùng cổng cố định dùng chung cho nhiều test; ưu tiên random port hoặc local transport.
-- Luôn đóng hoặc dispose kết nối RSocket client/server, scheduler và container sau test; để requester-managed connection kết thúc theo lifecycle của test context.
-- Không chia sẻ mutable `RSocketRequester.Builder` giữa các test chạy song song.
-- Không phụ thuộc thứ tự test hoặc dữ liệu tồn tại từ lần chạy trước.
-- Dùng clock có thể kiểm soát cho logic expiry/token; không giả lập clock của transport bằng Reactor virtual time.
-- Dùng timeout hợp lý cho connect, request và `StepVerifier.verify`.
-- Chỉ dùng retry trong test nếu mục tiêu là kiểm tra retry; không retry assertion thất bại để che flaky behavior.
-- Ghi correlation ID, route và test case ID khi điều tra lỗi protocol.
-- Tắt hoặc làm sạch test data ở database/broker để test có thể chạy lặp lại.
+- Do not use `Thread.sleep` to wait for messages; use `StepVerifier`, a `CountDownLatch` with timeout, or Awaitility.
+- Do not share fixed ports across tests; prefer random ports or local transport.
+- Always close or dispose RSocket client/server connections, schedulers, and containers after tests; let requester-managed connections terminate with the test context lifecycle.
+- Do not share a mutable `RSocketRequester.Builder` across parallel tests.
+- Do not depend on test execution order or leftover data from previous runs.
+- Use a controllable clock for expiry/token logic; do not fake transport clocks with Reactor virtual time.
+- Use reasonable timeouts for connect, requests, and `StepVerifier.verify`.
+- Use retries in tests only when testing retry behavior; never retry failing assertions to mask flakiness.
+- Log correlation ID, route, and test case ID when investigating protocol failures.
+- Clean up or isolate test data in databases/brokers so tests remain repeatable.
 
-Một test xanh không chứng minh hệ thống hoàn toàn đúng. Hãy xem xét coverage theo hành vi, đường lỗi và ranh giới hệ thống; line coverage cao nhưng không có test cancel, timeout, malformed metadata hoặc unauthorized route vẫn có thể bỏ sót lỗi quan trọng.
+A green test does not prove the entire system is correct. Evaluate coverage across behaviors, failure paths, and system boundaries; high line coverage without tests for cancellation, timeouts, malformed metadata, or unauthorized routes can still miss critical bugs.
 
-## 17. Ma trận kiểm thử tối thiểu cho một route
+## 17. Minimum Testing Matrix for a Route
 
-Với mỗi route RSocket, có thể dùng checklist sau:
+For each RSocket route, you can use the following checklist:
 
-| Nhóm | Ca kiểm thử |
+| Category | Test Cases |
 | --- | --- |
-| Input | Hợp lệ, thiếu field, sai kiểu, giá trị ngoài giới hạn, payload quá lớn |
-| Routing | Route đúng, route không tồn tại, route variable sai |
-| Metadata | Có/thiếu metadata bắt buộc, metadata tùy chọn, MIME type sai |
-| Security | Anonymous, token sai, token hết hạn, thiếu authority, truy cập sai tenant |
-| Interaction | Đúng model, response cardinality, stream order, channel hai chiều |
+| Input | Valid, missing field, wrong type, out-of-range value, oversized payload |
+| Routing | Correct route, non-existent route, invalid route variable |
+| Metadata | Required metadata present/missing, optional metadata, wrong MIME type |
+| Security | Anonymous, invalid token, expired token, missing authority, wrong-tenant access |
+| Interaction | Correct model, response cardinality, stream order, bidirectional channel |
 | Reactive | Demand, cancel, timeout, retry, fallback, error propagation |
-| Protocol | SETUP, REQUEST_N, CANCEL, ERROR, fragmentation nếu sử dụng |
+| Protocol | SETUP, REQUEST_N, CANCEL, ERROR, fragmentation if used |
 | Resource | Payload release, connection close, scheduler/queue cleanup |
 | Operations | Reconnect, discovery change, server restart, proxy timeout |
-| Compatibility | Client/server version cũ-mới, codec và schema |
+| Compatibility | Old-new client/server versions, codecs, and schemas |
 
-Không phải route nào cũng cần mọi ca. Đánh dấu các mục áp dụng và lý do bỏ qua trong test plan hoặc contract để reviewer hiểu phạm vi.
+Not every route needs every item. Mark applicable cases and reasons for omissions in the test plan or contract so reviewers understand the scope.
 
-## 18. Checklist trước khi merge và phát hành
+## 18. Pre-Merge and Release Checklist
 
-- [ ] Unit test bao phủ logic thành công, lỗi nghiệp vụ và nhánh fallback.
-- [ ] Reactive test xác minh demand, cancel, timeout và error signal.
-- [ ] Protocol test bao phủ interaction model route sử dụng.
-- [ ] FNF test xác minh xử lý ở server, không chỉ send completion.
-- [ ] Stream/channel test có demand hữu hạn và cancellation.
-- [ ] Integration test chạy qua Spring `RSocketRequester` hoặc raw RSocket client.
-- [ ] Test codec, route metadata, Bean Validation và error mapping.
-- [ ] Test authentication, authorization và tenant isolation.
-- [ ] Test payload lớn, fragmentation và inbound size limit nếu cần.
-- [ ] Test TCP/WebSocket transport mà ứng dụng thực sự triển khai.
-- [ ] Test server down/recovery, reconnect và discovery nếu có.
-- [ ] Test không rò rỉ payload, socket, scheduler hoặc queue.
-- [ ] E2E smoke test chạy qua proxy/TLS trên môi trường gần production.
-- [ ] Test contract giữa client/server và version tương thích.
-- [ ] Test tải có throughput, latency, memory và error-rate threshold.
-- [ ] CI phân tầng test theo thời gian và chi phí phù hợp.
+- [ ] Unit tests cover happy paths, business errors, and fallback branches.
+- [ ] Reactive tests verify demand, cancel, timeout, and error signals.
+- [ ] Protocol tests cover the interaction model used by the route.
+- [ ] FNF tests verify server-side processing, not just send completion.
+- [ ] Stream/channel tests exercise bounded demand and cancellation.
+- [ ] Integration tests run through Spring `RSocketRequester` or a raw RSocket client.
+- [ ] Codec, route metadata, Bean Validation, and error mapping are tested.
+- [ ] Authentication, authorization, and tenant isolation are tested.
+- [ ] Large payloads, fragmentation, and inbound size limits are tested if applicable.
+- [ ] TCP/WebSocket transport actually used in deployment is tested.
+- [ ] Server down/recovery, reconnect, and discovery are tested if applicable.
+- [ ] Tests do not leak payloads, sockets, schedulers, or queues.
+- [ ] E2E smoke tests run through proxy/TLS in a production-like environment.
+- [ ] Client/server contract and version compatibility tests are present.
+- [ ] Load tests define throughput, latency, memory, and error-rate thresholds.
+- [ ] CI tiers tests appropriately by duration and cost.
 
-Phân tầng kiểm thử giúp tìm lỗi ở đúng ranh giới. Unit test xác minh logic nhanh; protocol test xác minh semantics RSocket; integration test xác minh Spring, codec, metadata và bảo mật; end-to-end test xác minh hệ thống khi đi qua mạng và hạ tầng thật. Khi kết hợp các tầng cùng với test tải và fault injection có mục tiêu, nhóm phát triển có thể phát hiện sớm lỗi hợp đồng, lỗi reactive lifecycle và lỗi vận hành mà vẫn giữ được vòng phản hồi nhanh.
+The testing pyramid puts checks at the right boundary. Unit tests verify logic quickly; protocol tests verify RSocket semantics; integration tests verify Spring, codecs, metadata, and security; end-to-end tests verify the system across real networks and infrastructure. By combining these layers with targeted load tests and fault injection, teams catch contract violations, reactive lifecycle bugs, and operational issues early while maintaining fast feedback.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Boot — RSocket](https://docs.spring.io/spring-boot/reference/messaging/rsocket.html)

@@ -1,111 +1,111 @@
-# Khai báo setupRoute, setupData và setupMetadata
+# Declaring setupRoute, setupData, and setupMetadata
 
-Trong RSocket, một connection bắt đầu bằng frame **SETUP**. Frame này mang các tham số khởi tạo session, MIME type cho data và metadata, cùng data hoặc metadata ban đầu nếu requester có cung cấp. Spring Framework cho phép cấu hình phần nội dung đó qua ba phương thức của **RSocketRequester.Builder**: **setupRoute**, **setupData** và **setupMetadata**.
+In RSocket, a connection begins with a **SETUP** frame. This frame carries session initialization parameters, MIME types for data and metadata, as well as initial data or metadata if provided by the requester. Spring Framework lets you configure that content through three methods on **RSocketRequester.Builder**: **setupRoute**, **setupData**, and **setupMetadata**.
 
-Ba phương thức này phục vụ ngữ cảnh cấp connection. Chúng hữu ích khi client cần giới thiệu loại kết nối, gửi thông tin khởi tạo, cung cấp credential hoặc chọn một handler xử lý sự kiện kết nối ở phía server. Chúng không thay thế route, data và metadata của từng request sau khi session đã được thiết lập.
+These three methods serve connection-level context. They are useful when the client needs to introduce the connection type, send initialization info, provide credentials, or select a handler to process connection events on the server side. They do not replace the route, data, and metadata of individual requests after the session has been established.
 
-Bài học đặt các API này trong bối cảnh RSocket realtime qua TCP hoặc WebSocket, với ví dụ Java và Spring Messaging. Trọng tâm là hiểu chính xác thông tin nào thuộc SETUP, cách mã hóa MIME type và cách server nhận dữ liệu bằng **@ConnectMapping**.
+This lesson places these APIs in the context of realtime RSocket over TCP or WebSocket, with Java and Spring Messaging examples. The focus is on understanding precisely which information belongs in SETUP, how MIME types are encoded, and how the server receives data using **@ConnectMapping**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của SETUP frame trong vòng đời RSocket connection.
-- Phân biệt setupRoute, setupData và setupMetadata.
-- Cấu hình data MIME type và metadata MIME type cho connection.
-- Dùng composite metadata khi kết hợp route với nhiều metadata entry.
-- Gửi thông tin khởi tạo bằng RSocketRequester.Builder.
-- Nhận setup data, route và metadata ở server bằng @ConnectMapping.
-- Cấu hình metadata extractor và codec tương ứng.
-- Phân biệt metadata cấp connection với metadata của từng request.
-- Bảo vệ credential và quản lý vòng đời requester.
+- Explain the role of the SETUP frame in the lifecycle of an RSocket connection.
+- Distinguish between setupRoute, setupData, and setupMetadata.
+- Configure the data MIME type and metadata MIME type for a connection.
+- Use composite metadata when combining a route with multiple metadata entries.
+- Send initialization info using RSocketRequester.Builder.
+- Receive setup data, route, and metadata on the server using @ConnectMapping.
+- Configure the corresponding metadata extractor and codecs.
+- Distinguish connection-level metadata from per-request metadata.
+- Protect credentials and manage the requester lifecycle.
 
-## 1. SETUP frame và nội dung khởi tạo connection
+## 1. The SETUP Frame and Connection Initialization Content
 
-Requester thiết lập transport trước, sau đó gửi RSocket SETUP frame để hai phía thống nhất các tham số của session. SETUP có thể khai báo:
+The requester establishes the transport first, then sends an RSocket SETUP frame so both sides agree on the session parameters. SETUP can declare:
 
-- Data MIME type dùng để diễn giải data của connection.
-- Metadata MIME type dùng để diễn giải metadata của connection.
-- Setup data tùy chọn.
-- Setup metadata tùy chọn, có thể chứa route hoặc các metadata entry khác.
+- The data MIME type used to interpret the connection's data.
+- The metadata MIME type used to interpret the connection's metadata.
+- Optional setup data.
+- Optional setup metadata, which may contain a route or other metadata entries.
 
-Luồng khởi tạo:
+Initialization flow:
 
 ~~~mermaid
 sequenceDiagram
     participant C as RSocketRequester
     participant S as RSocket server
     participant H as @ConnectMapping
-    C->>S: Mở TCP hoặc WebSocket transport
+    C->>S: Open TCP or WebSocket transport
     C->>S: SETUP (MIME types, setup data, setup metadata)
-    S->>H: Dispatch sự kiện kết nối và nội dung SETUP
-    H-->>S: Hoàn tất xử lý Mono<Void>
-    S-->>C: Connection sẵn sàng
+    S->>H: Dispatch connection event and SETUP content
+    H-->>S: Complete Mono<Void> processing
+    S-->>C: Connection ready
     C->>S: REQUEST_RESPONSE / REQUEST_STREAM / ...
 ~~~
 
-Setup data và setup metadata đều là tùy chọn. Nếu không có dữ liệu cấp connection cần gửi, requester có thể bỏ qua chúng. Không cần tạo một object rỗng chỉ để lấp đầy SETUP frame.
+Both setup data and setup metadata are optional. If there is no connection-level data to send, the requester can omit them. There is no need to create an empty object just to fill the SETUP frame.
 
-### 1.1. MIME type có phạm vi connection
+### 1.1. Connection-Scoped MIME Types
 
-Data MIME type và metadata MIME type được khai báo trong SETUP và áp dụng cho các message trên connection đó. Điều này giúp hai phía biết cách giải mã data và metadata mà không phải thương lượng lại ở mỗi request.
+The data MIME type and metadata MIME type are declared in SETUP and apply to messages on that connection. This allows both sides to know how to decode data and metadata without renegotiating on every request.
 
-MIME type của data và metadata là hai cấu hình độc lập:
+Data and metadata MIME types are two independent configurations:
 
-| Cấu hình | Dùng để diễn giải |
+| Configuration | Used to Interpret |
 |---|---|
-| dataMimeType | Data trong SETUP và payload của các request/response |
-| metadataMimeType | Metadata trong SETUP và payload của các request/response |
+| dataMimeType | Data in SETUP and request/response payloads |
+| metadataMimeType | Metadata in SETUP and request/response payloads |
 
-Với data, Spring có thể suy ra MIME type từ decoder đã đăng ký. Với metadata, mặc định là composite metadata để có thể mang nhiều entry với MIME type riêng. Thông thường không cần thay đổi hai giá trị mặc định nếu client và server dùng cùng bộ codec.
+For data, Spring can infer the MIME type from registered decoders. For metadata, the default is composite metadata so it can carry multiple entries with their own MIME types. Typically, there is no need to change these two default values if the client and server use the same set of codecs.
 
-## 2. Phân biệt ba phương thức
+## 2. Distinguishing the Three Methods
 
-Ba phương thức cấu hình các phần khác nhau của SETUP:
+The three methods configure different parts of SETUP:
 
-| Phương thức | Nội dung | Ví dụ |
+| Method | Content | Example |
 |---|---|---|
-| setupRoute(route, vars...) | Route trong metadata của SETUP | client.connect.{tenant} |
-| setupData(data) | Data ban đầu của connection | Tên ứng dụng, phiên bản client |
-| setupMetadata(value, mimeType) | Một metadata entry ban đầu | Bearer token, client context |
+| setupRoute(route, vars...) | Route in SETUP metadata | client.connect.{tenant} |
+| setupData(data) | Initial data of the connection | Application name, client version |
+| setupMetadata(value, mimeType) | An initial metadata entry | Bearer token, client context |
 
-### 2.1. setupRoute: route cho sự kiện kết nối
+### 2.1. setupRoute: Route for the Connection Event
 
-setupRoute thêm route vào metadata của SETUP frame. Ở server, route này có thể được dùng để chọn @ConnectMapping tương ứng. Ví dụ:
+setupRoute adds a route to the metadata of the SETUP frame. On the server, this route can be used to select the matching @ConnectMapping. For example:
 
 ~~~java
 .setupRoute("client.connect.{tenant}", tenantId)
 ~~~
 
-Route này mô tả loại connection hoặc nhóm xử lý lúc kết nối. Nó không trở thành route mặc định cho mọi request sau đó. Mỗi request nghiệp vụ vẫn cần route riêng qua requester.route(...).
+This route describes the connection type or handling group at connection time. It does not become the default route for all subsequent requests. Each business request still needs its own route via requester.route(...).
 
-### 2.2. setupData: data ban đầu
+### 2.2. setupData: Initial Data
 
-setupData đưa một giá trị vào data section của SETUP:
+setupData puts a value into the data section of SETUP:
 
 ~~~java
 .setupData("client=dashboard;version=2.4")
 ~~~
 
-Thông tin phù hợp có thể là tên ứng dụng, phiên bản client hoặc cấu hình khởi tạo không nhạy cảm. Server nhận giá trị này trong @ConnectMapping thông qua tham số payload.
+Suitable information can be the application name, client version, or non-sensitive initialization configuration. The server receives this value in @ConnectMapping through the payload parameter.
 
-Không dùng setup data làm nơi gửi truy vấn nghiệp vụ của từng thao tác. Dữ liệu thay đổi theo request phải nằm trong payload của request tương ứng.
+Do not use setup data as a place to send business queries for individual operations. Data that changes per request must go into the payload of the corresponding request.
 
-### 2.3. setupMetadata: metadata ban đầu
+### 2.3. setupMetadata: Initial Metadata
 
-setupMetadata thêm một metadata entry vào SETUP cùng MIME type:
+setupMetadata adds a metadata entry to SETUP along with a MIME type:
 
 ~~~java
 .setupMetadata(accessToken, BEARER_MIME_TYPE)
 ~~~
 
-Metadata phù hợp với thông tin cấp connection như credential, client capability hoặc context được xác định khi mở session. Giá trị phải có encoder tương thích ở client và decoder/extractor tương ứng ở server.
+Metadata is suitable for connection-level information such as credentials, client capabilities, or context determined when opening a session. The value must have a compatible encoder on the client and a corresponding decoder/extractor on the server.
 
-Không gửi trace context của từng request trong setup metadata nếu mỗi request có trace riêng. Thông tin chỉ có ý nghĩa ở một interaction nên được gửi bằng metadata trên request đó.
+Do not send per-request trace context in setup metadata if each request has its own trace. Information that only has meaning for a single interaction should be sent as metadata on that request.
 
-## 3. Cấu hình RSocketRequester.Builder
+## 3. Configuring RSocketRequester.Builder
 
-Ví dụ sau mở connection TCP và gửi đủ route, data cùng hai metadata entry:
+The following example opens a TCP connection and sends a route, data, and two metadata entries:
 
 ~~~java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -146,22 +146,22 @@ public class DeviceConnectionFactory {
 }
 ~~~
 
-Ví dụ dùng chuỗi làm setup data và client context để dễ theo dõi. Nếu dùng BearerTokenMetadata, hãy thêm Spring Security RSocket tương thích vào dependency và cấu hình cơ chế xác thực ở server.
+The example uses strings for setup data and client context for clarity. If using BearerTokenMetadata, add a compatible Spring Security RSocket dependency and configure the authentication mechanism on the server.
 
-Các điểm cần chú ý:
+Points to note:
 
-1. dataMimeType được đặt là text/plain vì ví dụ gửi chuỗi.
-2. metadataMimeType là composite metadata.
-3. setupRoute thêm route cho SETUP.
-4. setupData thêm data ban đầu.
-5. Hai lần gọi setupMetadata thêm hai entry độc lập.
-6. tcp(host, port) tạo requester sử dụng TCP.
+1. dataMimeType is set to text/plain because the example sends a string.
+2. metadataMimeType is composite metadata.
+3. setupRoute adds a route for SETUP.
+4. setupData adds initial data.
+5. Two calls to setupMetadata add two independent entries.
+6. tcp(host, port) creates a requester using TCP.
 
-RSocketRequester có thể được tạo trước khi transport thực sự kết nối. Connection được thiết lập khi ứng dụng bắt đầu gửi request; requester sử dụng connection dùng chung cho các request tiếp theo theo vòng đời của nó.
+RSocketRequester can be created before the transport actually connects. The connection is established when the application starts sending requests; the requester reuses the shared connection for subsequent requests throughout its lifecycle.
 
-### 3.1. Kết nối bằng WebSocket
+### 3.1. Connecting via WebSocket
 
-Cùng cấu hình setup có thể dùng WebSocket thay cho TCP:
+The same setup configuration can use WebSocket instead of TCP:
 
 ~~~java
 RSocketRequester requester = RSocketRequester.builder()
@@ -172,15 +172,15 @@ RSocketRequester requester = RSocketRequester.builder()
                 "https://api.example.com/rsocket"));
 ~~~
 
-Trong Spring Framework hiện hành, phương thức builder là websocket(URI). URI HTTP/HTTPS được dùng làm địa chỉ WebSocket endpoint; HTTPS tương ứng với WebSocket bảo mật ở transport.
+In current Spring Framework, the builder method is websocket(URI). An HTTP/HTTPS URI is used as the WebSocket endpoint address; HTTPS corresponds to transport-secured WebSocket.
 
-Transport chỉ quyết định cách kết nối. Ý nghĩa của setupRoute, setupData và setupMetadata không thay đổi giữa TCP và WebSocket.
+The transport only determines how the connection is made. The meaning of setupRoute, setupData, and setupMetadata does not change between TCP and WebSocket.
 
-## 4. setupRoute và @ConnectMapping ở server
+## 4. setupRoute and @ConnectMapping on the Server
 
-@ConnectMapping xử lý SETUP frame khi connection bắt đầu. Nếu khai báo route pattern, Spring có thể chọn handler dựa trên route được gửi qua setupRoute.
+@ConnectMapping handles the SETUP frame when a connection starts. If a route pattern is declared, Spring can select the handler based on the route sent via setupRoute.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Controller
@@ -205,13 +205,13 @@ public class ConnectionController {
 }
 ~~~
 
-Khi client gửi setupRoute("client.connect.{tenant}", tenantId), Spring dispatch sự kiện setup đến handler có route pattern tương ứng. @DestinationVariable nhận giá trị tenant đã được tách từ route, còn @Payload nhận setup data.
+When the client sends setupRoute("client.connect.{tenant}", tenantId), Spring dispatches the setup event to the handler with the matching route pattern. @DestinationVariable receives the tenant value extracted from the route, and @Payload receives the setup data.
 
-Route chỉ là dữ liệu định tuyến do client gửi. Không coi tenant trong route là bằng chứng client được phép truy cập tenant đó. Server cần xác thực credential và kiểm tra quyền trước khi đăng ký hoặc cấp tài nguyên cho connection.
+The route is only routing data sent by the client. Do not treat the tenant in the route as proof that the client is authorized to access that tenant. The server must verify credentials and check permissions before registering or allocating resources for the connection.
 
-### 4.1. Handler không có route pattern
+### 4.1. Handler Without a Route Pattern
 
-Nếu không khai báo route pattern, @ConnectMapping có thể nhận mọi connection:
+If no route pattern is declared, @ConnectMapping can receive all connections:
 
 ~~~java
 @ConnectMapping
@@ -222,24 +222,24 @@ public Mono<Void> onAnyConnection(
 }
 ~~~
 
-Có thể dùng handler tổng quát để ghi nhận kết nối hoặc áp dụng chính sách chung. Nếu ứng dụng có nhiều loại client, route pattern giúp tách các nhóm setup theo mục đích.
+A general handler can be used to record connections or apply common policies. If the application has multiple client types, route patterns help separate setup groups by purpose.
 
-### 4.2. Quy tắc trả về của @ConnectMapping
+### 4.2. Return Rules for @ConnectMapping
 
-@ConnectMapping là handler ở cấp connection, không phải một request-response endpoint thông thường:
+@ConnectMapping is a connection-level handler, not an ordinary request-response endpoint:
 
-- Method phải trả về void hoặc Mono<Void>.
-- Method không trả response payload.
-- Nếu xử lý setup phát lỗi, connection mới có thể bị từ chối.
-- Việc xử lý setup phải hoàn tất trước khi các request trên connection bắt đầu.
+- The method must return void or Mono<Void>.
+- The method does not return a response payload.
+- If setup processing emits an error, the new connection may be rejected.
+- Setup processing must complete before requests on the connection begin.
 
-Không giữ @ConnectMapping chờ một request khác được gửi qua chính connection vừa thiết lập. Nếu server cần chủ động gửi request đến client sau khi kết nối, hãy khởi chạy công việc đó độc lập sau khi setup handler hoàn tất.
+Do not block @ConnectMapping waiting for another request sent over the newly established connection itself. If the server needs to proactively send requests to the client after connecting, start that work independently after the setup handler completes.
 
-## 5. Nhận setup metadata
+## 5. Receiving Setup Metadata
 
-Metadata trong SETUP có thể chứa nhiều entry. Spring dùng RSocketStrategies và MetadataExtractor để giải mã metadata thành các giá trị có tên, sau đó handler có thể nhận chúng qua @Header hoặc @Headers.
+Metadata in SETUP can contain multiple entries. Spring uses RSocketStrategies and MetadataExtractor to decode metadata into named values, which handlers can then receive via @Header or @Headers.
 
-Ví dụ đăng ký một metadata MIME type tùy chỉnh:
+Example of registering a custom metadata MIME type:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -267,7 +267,7 @@ public class RSocketMetadataConfiguration {
 }
 ~~~
 
-Khi đó @ConnectMapping có thể nhận metadata đã giải mã:
+Then @ConnectMapping can receive the decoded metadata:
 
 ~~~java
 @ConnectMapping("client.connect.{tenant}")
@@ -283,64 +283,64 @@ public Mono<Void> onConnect(
 }
 ~~~
 
-Tên clientContext là tên header do ứng dụng đăng ký trong metadata extractor. MIME type và kiểu dữ liệu phải khớp với giá trị mà requester gửi. Nếu metadata là object phức tạp, cần đăng ký encoder/decoder phù hợp thay vì giả định mọi kiểu Java đều tự serialize được.
+The name clientContext is the header name registered by the application in the metadata extractor. The MIME type and data type must match the value sent by the requester. If metadata is a complex object, register an appropriate encoder/decoder instead of assuming all Java types serialize automatically.
 
-### 5.1. Metadata route có hỗ trợ sẵn
+### 5.1. Built-in Route Metadata Support
 
-Spring RSocket hỗ trợ routing metadata message/x.rsocket.routing.v0 và composite metadata theo mặc định. Route từ setupRoute có thể được dùng cho việc dispatch @ConnectMapping.
+Spring RSocket supports routing metadata message/x.rsocket.routing.v0 and composite metadata by default. The route from setupRoute can be used for @ConnectMapping dispatch.
 
-Với metadata MIME type tùy chỉnh, ứng dụng phải đăng ký cách giải mã. Metadata không được đăng ký extractor có thể không xuất hiện dưới dạng header trong handler.
+For custom metadata MIME types, the application must register how to decode them. Metadata without a registered extractor may not appear as a header in the handler.
 
-## 6. Composite metadata và thứ tự cấu hình
+## 6. Composite Metadata and Configuration Order
 
-Mặc định, metadata MIME type của RSocketRequester là:
+By default, the metadata MIME type of RSocketRequester is:
 
 ~~~text
 message/x.rsocket.composite-metadata.v0
 ~~~
 
-Composite metadata cho phép một metadata section chứa nhiều entry, mỗi entry có MIME type riêng. Ví dụ:
+Composite metadata allows a single metadata section to contain multiple entries, each with its own MIME type. For example:
 
-| Entry | MIME type | Giá trị |
+| Entry | MIME type | Value |
 |---|---|---|
 | Routing | message/x.rsocket.routing.v0 | client.connect.tenant-42 |
 | Authentication | message/x.rsocket.authentication.bearer.v0 | Bearer token |
 | Client context | message/vnd.acme.client-context.v1 | dashboard;version=2.4 |
 
-Composite metadata cần được dùng khi:
+Composite metadata should be used when:
 
-- Gọi setupMetadata nhiều lần.
-- Kết hợp setupRoute với setupMetadata.
-- Cần nhiều loại metadata độc lập trong cùng SETUP frame.
+- Calling setupMetadata multiple times.
+- Combining setupRoute with setupMetadata.
+- Needing multiple independent metadata types in the same SETUP frame.
 
-Nếu đặt metadata MIME type thành một MIME type đơn tùy chỉnh, Spring sẽ giả định route (nếu có) cũng được mã hóa theo MIME type đó. Khi cần route chuẩn cùng các entry khác, giữ composite metadata hoặc cấu hình định dạng mà cả hai phía hiểu.
+If you set the metadata MIME type to a single custom MIME type, Spring will assume the route (if present) is also encoded using that MIME type. When you need standard routing alongside other entries, keep composite metadata or configure a format both sides understand.
 
-### 6.1. Tránh trộn nhiều định dạng không tương thích
+### 6.1. Avoiding Incompatible Format Mixing
 
-Client và server phải thống nhất:
+The client and server must agree on:
 
-- Metadata section có phải composite metadata hay không.
-- MIME type của từng entry.
-- Kiểu dữ liệu sau giải mã.
-- Codec dùng để encode/decode.
-- Tên header được metadata extractor tạo ra.
+- Whether the metadata section is composite metadata or not.
+- The MIME type of each entry.
+- The decoded data type.
+- The codec used for encoding/decoding.
+- The header name produced by the metadata extractor.
 
-Một client gửi chuỗi theo MIME type tùy chỉnh trong khi server chờ JSON object sẽ dẫn đến lỗi giải mã hoặc metadata không được ánh xạ như mong đợi.
+A client sending a string under a custom MIME type while the server expects a JSON object will result in decoding errors or metadata not being mapped as expected.
 
-## 7. Codec cho setup data và metadata
+## 7. Codecs for Setup Data and Metadata
 
-setupData được encode theo data MIME type đã cấu hình. setupMetadata dùng MIME type được truyền ở lời gọi và encoder phù hợp. Do đó, khai báo builder thôi chưa đủ nếu ứng dụng gửi kiểu dữ liệu tùy chỉnh.
+setupData is encoded according to the configured data MIME type. setupMetadata uses the MIME type passed in the call and the matching encoder. Therefore, builder declarations alone are not enough if the application sends custom data types.
 
-Spring RSocket có RSocketStrategies để quản lý encoder, decoder, route matcher và metadata extractor. Các codec cơ bản hỗ trợ những kiểu như String, byte array và ByteBuffer. Với DTO hoặc record, cần thêm codec tương ứng, chẳng hạn Jackson JSON hoặc CBOR khi dependency hỗ trợ.
+Spring RSocket has RSocketStrategies to manage encoders, decoders, route matchers, and metadata extractors. Basic codecs support types such as String, byte array, and ByteBuffer. For DTOs or records, add the corresponding codecs, such as Jackson JSON or CBOR when supported by dependencies.
 
-Ví dụ setup data dạng String không cần định nghĩa DTO riêng:
+Example of String setup data without defining a separate DTO:
 
 ~~~java
 .dataMimeType(MimeTypeUtils.TEXT_PLAIN)
 .setupData("client=dashboard;version=2.4")
 ~~~
 
-Nếu dùng một record:
+If using a record:
 
 ~~~java
 public record ClientSetup(
@@ -350,7 +350,7 @@ public record ClientSetup(
 }
 ~~~
 
-Hãy đăng ký encoder/decoder tương thích trong RSocketStrategies ở requester và server, sau đó dùng:
+Register compatible encoders/decoders in RSocketStrategies on both the requester and the server, then use:
 
 ~~~java
 .setupData(new ClientSetup(
@@ -359,13 +359,13 @@ Hãy đăng ký encoder/decoder tương thích trong RSocketStrategies ở reque
         "vi-VN"))
 ~~~
 
-Không serialize DTO thành JSON thủ công rồi lại để Spring serialize chuỗi JSON lần nữa nếu không có chủ đích. Chọn một biểu diễn dữ liệu và MIME type rõ ràng.
+Do not manually serialize a DTO to JSON and then let Spring serialize the JSON string a second time unless intentional. Choose one clear data representation and MIME type.
 
-## 8. Setup metadata và bảo mật connection
+## 8. Setup Metadata and Connection Security
 
-Setup metadata thường được dùng cho thông tin bảo mật cấp connection, ví dụ bearer token. Tuy nhiên, việc gửi token trong SETUP không tự xác thực client. Server cần cấu hình Spring Security RSocket hoặc một authentication mechanism tương ứng để xác minh credential.
+Setup metadata is commonly used for connection-level security information, such as a bearer token. However, sending a token in SETUP does not automatically authenticate the client. The server needs to configure Spring Security RSocket or an equivalent authentication mechanism to verify credentials.
 
-Ví dụ gửi bearer metadata:
+Example of sending bearer metadata:
 
 ~~~java
 MimeType bearerMimeType =
@@ -378,27 +378,27 @@ RSocketRequester requester = RSocketRequester.builder()
         .tcp("localhost", 7000);
 ~~~
 
-Ở server:
+On the server:
 
-- Xác minh chữ ký hoặc tra cứu token theo cơ chế đã chọn.
-- Kiểm tra issuer, audience, expiration và các claim cần thiết.
-- Tạo Principal/Authentication đã xác thực.
-- Dùng Principal để phân quyền route và tenant.
-- Không dùng tenant, role hoặc user ID tự khai trong setup data làm nguồn cấp quyền.
+- Verify the signature or look up the token according to the chosen mechanism.
+- Check issuer, audience, expiration, and required claims.
+- Create an authenticated Principal/Authentication.
+- Use the Principal to authorize routes and tenants.
+- Do not use self-declared tenant, role, or user ID in setup data as the source of authorization.
 
-Không ghi token vào log. Nếu cần truy vết connection, dùng một connection ID nội bộ hoặc fingerprint an toàn thay cho credential.
+Do not log tokens. If connection tracing is needed, use an internal connection ID or a safe fingerprint instead of credentials.
 
-### 8.1. Metadata cấp connection không phải metadata của từng request
+### 8.1. Connection-Level Metadata Is Not Per-Request Metadata
 
-Setup metadata được gửi khi connection được thiết lập. Nếu token hết hạn hoặc bị thu hồi trong khi connection vẫn mở, việc gửi token mới trong một request không tự thay đổi setup metadata cũ.
+Setup metadata is sent when the connection is established. If a token expires or is revoked while the connection remains open, sending a new token in a request does not automatically change the old setup metadata.
 
-Hệ thống cần có chính sách cho vòng đời credential:
+The system needs a policy for credential lifecycles:
 
-- Giới hạn thời gian sống của connection.
-- Đóng và thiết lập lại connection khi cần thay token.
-- Hoặc dùng cơ chế xác thực theo request nếu mô hình bảo mật yêu cầu.
+- Limit the lifetime of the connection.
+- Close and re-establish the connection when tokens need to be rotated.
+- Or use per-request authentication mechanisms if required by the security model.
 
-Với dữ liệu thay đổi theo từng thao tác như trace ID, correlation ID hoặc deadline, hãy dùng metadata trên request:
+For data that changes with each operation, such as trace ID, correlation ID, or deadline, use per-request metadata:
 
 ~~~java
 requester.route("orders.find")
@@ -407,16 +407,16 @@ requester.route("orders.find")
         .retrieveMono(Order.class);
 ~~~
 
-## 9. Setup route không thay thế request route
+## 9. Setup Route Does Not Replace Request Route
 
-Một lỗi thiết kế phổ biến là nghĩ setupRoute khai báo route mặc định cho mọi message. Trên thực tế:
+A common design mistake is thinking setupRoute declares a default route for all messages. In reality:
 
-| API | Thời điểm | Mục đích |
+| API | Timing | Purpose |
 |---|---|---|
-| setupRoute(...) | SETUP frame | Định tuyến sự kiện kết nối tới @ConnectMapping |
-| route(...) | Mỗi request | Định tuyến request tới @MessageMapping |
+| setupRoute(...) | SETUP frame | Route the connection event to @ConnectMapping |
+| route(...) | Each request | Route the request to @MessageMapping |
 
-Ví dụ:
+Example:
 
 ~~~java
 RSocketRequester requester = RSocketRequester.builder()
@@ -430,35 +430,35 @@ Mono<DeviceStatus> status = requester
         .retrieveMono(DeviceStatus.class);
 ~~~
 
-client.connect.tenant-42 dùng cho xử lý lúc mở connection. devices.status là route của request lấy trạng thái thiết bị. Hai route có vòng đời và mục đích khác nhau.
+client.connect.tenant-42 is used for processing when opening the connection. devices.status is the route of the request to fetch device status. The two routes have different lifecycles and purposes.
 
-## 10. Vòng đời requester và thay đổi setup
+## 10. Requester Lifecycle and Changing Setup
 
-Setup chỉ được gửi một lần khi tạo RSocket session. Vì vậy, các giá trị setup không thể được thay đổi bằng cách gọi lại setupData hoặc setupMetadata trên một requester đã được tạo.
+Setup is sent only once when creating an RSocket session. Therefore, setup values cannot be changed by calling setupData or setupMetadata again on an already-created requester.
 
-Nếu ứng dụng cần thay đổi context cấp connection:
+If the application needs to change connection-level context:
 
-1. Tạo requester mới với setup data/metadata mới.
-2. Thiết lập connection mới.
-3. Chuyển các request mới sang requester mới.
-4. Đóng requester cũ khi không còn interaction cần dùng.
+1. Create a new requester with new setup data/metadata.
+2. Establish the new connection.
+3. Route new requests to the new requester.
+4. Close the old requester once no active interactions depend on it.
 
-Không tạo requester mới cho mỗi request thông thường. Một requester có thể phục vụ nhiều request đồng thời trên cùng connection. Chỉ tạo connection mới khi endpoint, danh tính hoặc context cấp connection thực sự thay đổi.
+Do not create a new requester for every ordinary request. A single requester can serve many concurrent requests on the same connection. Only create a new connection when the endpoint, identity, or connection-level context actually changes.
 
-## 11. Kiểm thử setupRoute, setupData và setupMetadata
+## 11. Testing setupRoute, setupData, and setupMetadata
 
-Một kiểm thử tích hợp nên xác nhận dữ liệu ở cả hai phía:
+An integration test should verify data on both sides:
 
-1. Khởi động RSocket server và đăng ký @ConnectMapping.
-2. Tạo requester với setupRoute có route variable.
-3. Gửi setupData và một hoặc nhiều setupMetadata entry.
-4. Xác minh handler nhận đúng route variable và data.
-5. Xác minh metadata extractor giải mã entry theo MIME type.
-6. Gửi request nghiệp vụ bằng route(...) để chứng minh setupRoute không thay route của request.
-7. Thử MIME type hoặc codec sai để quan sát lỗi setup.
-8. Thử credential sai và xác minh connection bị từ chối theo security policy.
+1. Start the RSocket server and register @ConnectMapping.
+2. Create a requester with a setupRoute containing route variables.
+3. Send setupData and one or more setupMetadata entries.
+4. Verify that the handler receives the exact route variables and data.
+5. Verify that the metadata extractor decodes entries according to their MIME types.
+6. Send a business request using route(...) to prove setupRoute does not replace the request route.
+7. Try an incorrect MIME type or codec to observe setup failures.
+8. Try invalid credentials and verify the connection is rejected according to security policy.
 
-Ví dụ kiểm tra logic đăng ký connection ở cấp service:
+Example of testing connection registration logic at the service level:
 
 ~~~java
 StepVerifier.create(
@@ -469,79 +469,79 @@ StepVerifier.create(
         .verifyComplete();
 ~~~
 
-Đây là unit test cho service được @ConnectMapping gọi. Integration test vẫn cần một RSocket requester thực sự để kiểm tra encoding, transport, SETUP frame và metadata extraction.
+This is a unit test for the service called by @ConnectMapping. Integration tests still need a real RSocket requester to verify encoding, transport, the SETUP frame, and metadata extraction.
 
-### 11.1. Các tình huống cần kiểm tra
+### 11.1. Scenarios to Test
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Có setupRoute phù hợp | @ConnectMapping đúng route được gọi |
-| Không có setupRoute | Handler tổng quát có thể xử lý connection |
-| Setup data là String | Handler nhận đúng nội dung |
-| Có nhiều setupMetadata entry | Composite metadata giải mã được từng entry |
-| MIME type không có decoder | Metadata không giải mã được hoặc setup bị lỗi theo cấu hình |
-| Credential không hợp lệ | Security layer từ chối connection |
-| Setup handler phát lỗi | Connection mới bị từ chối |
-| Request sau setup dùng route khác | @MessageMapping theo request route được gọi |
+| Matching setupRoute present | @ConnectMapping with matching route is invoked |
+| No setupRoute | General handler can process the connection |
+| Setup data is String | Handler receives exact content |
+| Multiple setupMetadata entries | Composite metadata decodes each entry |
+| MIME type without decoder | Metadata fails to decode or setup fails per configuration |
+| Invalid credentials | Security layer rejects the connection |
+| Setup handler emits error | New connection is rejected |
+| Request after setup uses another route | @MessageMapping matching the request route is invoked |
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-### Dùng setupRoute thay cho route của request
+### Using setupRoute Instead of Request Route
 
-setupRoute chỉ gắn route vào SETUP. Mỗi request vẫn cần route(...) nếu server định tuyến bằng route metadata.
+setupRoute only attaches a route to SETUP. Each request still needs route(...) if the server routes by route metadata.
 
-### Dùng setupData cho dữ liệu nghiệp vụ thay đổi liên tục
+### Using setupData for Continuously Changing Business Data
 
-Setup data có vòng đời connection. Query, command hoặc payload thay đổi theo thao tác phải được gửi trong request.
+Setup data has connection scope. Queries, commands, or payloads that vary per operation must be sent in the request.
 
-### Gọi setupMetadata nhiều lần nhưng không dùng composite metadata
+### Calling setupMetadata Multiple Times Without Composite Metadata
 
-Composite metadata là định dạng phù hợp để mang nhiều entry hoặc kết hợp route với metadata khác. Hãy giữ MIME type mặc định hoặc cấu hình tương thích ở cả hai phía.
+Composite metadata is the appropriate format to carry multiple entries or combine a route with other metadata. Keep the default MIME type or compatible configuration on both sides.
 
-### Đặt một MIME type đơn tùy chỉnh rồi vẫn gửi route chuẩn
+### Setting a Single Custom MIME Type While Still Sending a Standard Route
 
-Khi metadata MIME type không phải composite, route nếu có sẽ được giả định mã hóa theo MIME type đó. Điều này có thể khiến server không đọc được routing metadata chuẩn.
+When the metadata MIME type is not composite, the route (if any) is assumed to be encoded under that MIME type. This can prevent the server from reading standard routing metadata.
 
-### Gửi DTO nhưng không đăng ký codec
+### Sending a DTO Without Registering a Codec
 
-RSocketStrategies cần encoder/decoder tương ứng. Kiểm tra data MIME type, metadata MIME type và codec trên cả client lẫn server.
+RSocketStrategies requires corresponding encoders/decoders. Check data MIME type, metadata MIME type, and codecs on both client and server.
 
-### Tin tenant hoặc role trong setup payload
+### Trusting Tenant or Role in Setup Payload
 
-Setup route và data đều do client gửi. Chúng là đầu vào cần kiểm tra, không phải bằng chứng xác thực hoặc phân quyền.
+Both setup route and data are sent by the client. They are inputs that must be validated, not proof of authentication or authorization.
 
-### Giữ token setup quá lâu
+### Keeping Setup Tokens Alive Too Long
 
-Token trong SETUP gắn với session. Có chính sách hết hạn, thu hồi và tái tạo connection phù hợp với vòng đời credential.
+Tokens in SETUP are tied to the session. Have expiration, revocation, and connection recreation policies aligned with the credential lifecycle.
 
-### Làm @ConnectMapping chờ request trên chính connection đó
+### Making @ConnectMapping Wait for Requests on That Same Connection
 
-SETUP cần được xử lý xong trước khi request có thể bắt đầu. Handler chỉ thực hiện công việc connection-level rồi hoàn tất; khởi chạy giao tiếp tiếp theo độc lập.
+SETUP must finish processing before requests can begin. The handler should only perform connection-level work and complete; launch subsequent communication independently.
 
-## 13. Checklist triển khai
+## 13. Deployment Checklist
 
-Trước khi dùng setup APIs trong production, hãy xác nhận:
+Before using setup APIs in production, confirm that:
 
-1. setupRoute chỉ được dùng cho xử lý connection-level.
-2. setupData chứa thông tin khởi tạo phù hợp, không chứa truy vấn nghiệp vụ thay đổi từng request.
-3. setupMetadata có MIME type rõ ràng và codec tương thích.
-4. dataMimeType và metadataMimeType được thống nhất giữa hai phía.
-5. Composite metadata được dùng khi có nhiều entry hoặc kết hợp setupRoute với setupMetadata.
-6. @ConnectMapping nhận đúng route, payload và metadata đã giải mã.
-7. Handler setup trả về void hoặc Mono<Void> và không chờ request trên connection chưa hoàn tất setup.
-8. Credential được xác minh bởi security layer.
-9. Tenant context được kiểm tra quyền dựa trên Principal.
-10. Token và secret không xuất hiện trong log.
-11. Request nghiệp vụ vẫn dùng route/data/metadata riêng.
-12. Có integration test cho SETUP frame và metadata extraction.
+1. setupRoute is only used for connection-level handling.
+2. setupData contains appropriate initialization info, not per-request changing business queries.
+3. setupMetadata has an explicit MIME type and compatible codec.
+4. dataMimeType and metadataMimeType are agreed upon between both sides.
+5. Composite metadata is used when there are multiple entries or setupRoute is combined with setupMetadata.
+6. @ConnectMapping receives the exact route, payload, and decoded metadata.
+7. The setup handler returns void or Mono<Void> and does not wait for requests on a connection whose setup is not yet complete.
+8. Credentials are verified by the security layer.
+9. Tenant context is authorized based on the Principal.
+10. Tokens and secrets do not appear in logs.
+11. Business requests still use their own route/data/metadata.
+12. Integration tests cover the SETUP frame and metadata extraction.
 
-## 14. Tổng kết
+## 14. Summary
 
-setupRoute, setupData và setupMetadata là ba cách cấu hình nội dung của SETUP frame trong RSocketRequester.Builder. setupRoute cung cấp route cho sự kiện kết nối; setupData mang data ban đầu; setupMetadata thêm các entry metadata có MIME type riêng. Các giá trị này có phạm vi connection và được server tiếp nhận qua @ConnectMapping.
+setupRoute, setupData, and setupMetadata are three ways to configure the contents of the SETUP frame in RSocketRequester.Builder. setupRoute provides a route for the connection event; setupData carries initial data; setupMetadata adds metadata entries with their own MIME types. These values are connection-scoped and are received by the server through @ConnectMapping.
 
-Khi kết hợp route với nhiều metadata entry, dùng composite metadata để giữ định dạng định tuyến và các entry độc lập. Cấu hình codec và MIME type nhất quán ở cả hai phía, xác minh credential trước khi tin context và dùng route(), data() cùng metadata() cho từng request nghiệp vụ. Thiết kế đúng ranh giới giữa setup và request giúp RSocket connection mang đủ ngữ cảnh khởi tạo mà vẫn giữ từng interaction rõ ràng.
+When combining a route with multiple metadata entries, use composite metadata to keep the routing format and individual entries independent. Configure codecs and MIME types consistently on both sides, verify credentials before trusting context, and use route(), data(), and metadata() for individual business requests. Designing a clear boundary between setup and request allows the RSocket connection to carry sufficient initialization context while keeping each interaction clean.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework Reference — RSocketRequester và Connection Setup](https://docs.spring.io/spring-framework/reference/rsocket.html)
+- [Spring Framework Reference — RSocketRequester and Connection Setup](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [RSocketRequester.Builder API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/messaging/rsocket/RSocketRequester.Builder.html)

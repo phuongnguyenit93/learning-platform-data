@@ -1,25 +1,25 @@
-# Lỗi dependency javax/Jakarta hoặc thư viện không tương thích
+# javax/Jakarta Dependency Errors and Incompatible Libraries
 
-Một ứng dụng Spring Web Flow có thể biên dịch thành công nhưng thất bại khi khởi động, khi mở màn hình đầu tiên hoặc khi gửi form. Nếu stack trace chứa `javax.servlet`, `jakarta.servlet`, `NoSuchMethodError` hay `LinkageError`, nguyên nhân có thể nằm ở tập thư viện và môi trường chạy, trước cả khi engine xử lý state và transition.
+A Spring Web Flow application can compile cleanly yet fail at startup, when opening the first screen, or when submitting a form. If the stack trace contains `javax.servlet`, `jakarta.servlet`, `NoSuchMethodError`, or `LinkageError`, the cause likely sits in the dependency set and runtime environment—even before the engine processes states and transitions.
 
-Bài học thuộc chương **Chẩn đoán lỗi** của module **SPRING_WEB_FLOW**. Mục tiêu là xác định đúng loại xung đột, lần theo dependency và chọn một tập phiên bản nhất quán để hành trình nhiều bước, binding, validation, scope, tích hợp Spring MVC và kiểm thử hoạt động trên cùng nền tảng.
+Belonging to the **Troubleshooting** chapter of the **SPRING_WEB_FLOW** module, this lesson helps identify the exact conflict type, trace dependencies, and select a consistent version set so multi-step journeys, binding, validation, scopes, Spring MVC integration, and tests all run on one coherent platform.
 
-## 1. Hiểu đúng ranh giới javax và jakarta
+## 1. Understand the `javax` vs. `jakarta` Boundary
 
-Nhiều API Java EE đã chuyển package từ `javax.*` sang `jakarta.*` ở thế hệ Jakarta EE 9. Với tầng web, hai tên sau là hai kiểu Java khác nhau:
+Many Java EE APIs moved packages from `javax.*` to `jakarta.*` starting with Jakarta EE 9. At the web layer, these two are completely distinct Java types:
 
 ```java
 javax.servlet.http.HttpServletRequest
 jakarta.servlet.http.HttpServletRequest
 ```
 
-Tên lớp ngắn giống nhau không tạo ra quan hệ tương thích kiểu. Một filter hoặc adapter được biên dịch cho `javax.servlet` không tự trở thành thành phần dùng `jakarta.servlet` chỉ vì runtime có thêm cả hai JAR API.
+Sharing the same short class name creates zero type compatibility. A filter or adapter compiled against `javax.servlet` does not magically become a `jakarta.servlet` component simply because both API JARs sit on the runtime classpath.
 
-Tomcat mô tả thay đổi namespace này như một thay đổi không tương thích nhị phân, yêu cầu ứng dụng biên dịch lại theo API mới khi chuyển thế hệ tương ứng. Tham khảo [hướng dẫn chuyển từ Tomcat 9 sang Tomcat 10](https://tomcat.apache.org/migration-10.html).
+Tomcat documents this namespace shift as a binary-incompatible change requiring applications to recompile against the new API when moving generations. See the [Tomcat 9 to Tomcat 10 Migration Guide](https://tomcat.apache.org/migration-10.html).
 
-### Không thay toàn bộ javax bằng jakarta
+### Do Not Replace Every `javax` with `jakarta`
 
-Một số package `javax` vẫn thuộc Java SE, ví dụ:
+Several `javax` packages remain part of Java SE, for example:
 
 ```java
 import javax.sql.DataSource;
@@ -28,99 +28,99 @@ import javax.naming.InitialContext;
 import javax.xml.parsers.DocumentBuilderFactory;
 ```
 
-Chúng không phải bằng chứng ứng dụng còn dùng Servlet kiểu cũ. Thao tác thay chuỗi `javax.` thành `jakarta.` trên toàn bộ mã nguồn có thể làm hỏng cả những import vốn đúng.
+They are not evidence of legacy Servlet usage. Blindly running a search-and-replace from `javax.` to `jakarta.` across the entire codebase breaks perfectly valid imports.
 
-Cần phân loại từng API: Servlet, Persistence, Validation, Faces, EL và các thành phần Java EE khác có đường nâng cấp riêng; thư viện Java SE hoặc thư viện độc lập cần được đánh giá theo chính API của nó.
+Classify each API individually: Servlet, Persistence, Validation, Faces, EL, and other Java EE specs follow their own upgrade paths, while Java SE or standalone libraries must be evaluated by their own APIs.
 
-Cũng không nên suy namespace chỉ từ group ID có chữ `jakarta`. Trong giai đoạn chuyển tiếp, một số bản API dưới tọa độ Jakarta vẫn thuộc namespace `javax`. Hãy xem phiên bản và package thực tế trong artifact.
+Nor should you infer the namespace solely from a `jakarta` group ID. During transition releases, some artifacts published under Jakarta coordinates still used `javax` packages. Inspect the actual version and classes inside the JAR.
 
-## 2. Chọn một thế hệ nền tảng nhất quán
+## 2. Choose One Consistent Platform Generation
 
-Các dòng Spring Web Flow gắn với những nền tảng khác nhau:
+Spring Web Flow lines align with distinct baselines:
 
-| Dòng Spring Web Flow | Nền Spring tương ứng | Namespace web | Ý nghĩa khi chẩn đoán |
+| Spring Web Flow Line | Corresponding Spring Baseline | Web Namespace | Diagnostic Implication |
 | --- | --- | --- | --- |
-| 2.5.x | Dòng Spring Framework 5 | `javax.servlet` | Không ghép trực tiếp tầng web này với một container chỉ cung cấp Jakarta Servlet |
-| 3.0.x | Dòng Spring Framework 6 | `jakarta.servlet` | Nâng cả thư viện tích hợp và code ứng dụng sang thế hệ Jakarta phù hợp |
-| 4.0.x | Baseline Spring Framework 7.0 | `jakarta.servlet`, Servlet 6.1 | Cùng namespace Jakarta vẫn phải đáp ứng đúng mức API và container |
+| 2.5.x | Spring Framework 5 line | `javax.servlet` | Do not pair directly with a Jakarta-Servlet-only container |
+| 3.0.x | Spring Framework 6 line | `jakarta.servlet` | Upgrade integration libraries and app code to the matching Jakarta generation |
+| 4.0.x | Spring Framework 7.0 baseline | `jakarta.servlet`, Servlet 6.1 | Even within Jakarta, API level and container level must still match |
 
-Đây là bản đồ thế hệ để khoanh vùng, không phải cam kết rằng mọi bản vá bất kỳ trong cùng hàng đều đã được kiểm chứng với nhau. Cần chọn bộ phiên bản cụ thể theo tài liệu và dependency của bản phát hành đang dùng.
+This generation map narrows triage; it does not promise every arbitrary patch within a row has been jointly tested. Pick concrete versions per the documentation and dependency requirements of your release.
 
-Tài liệu [Spring Web Flow 2.5](https://docs.spring.io/spring-webflow/docs/2.5.0.RELEASE/reference/html/whatsnew.html) mô tả đường nâng cấp lên Spring Framework 5. [Thông báo phát hành Spring Web Flow 3.0.0](https://spring.io/blog/2023/07/13/spring-web-flow-3-0-0-released/) xác định mục tiêu tương thích Spring Framework 6 và Jakarta EE. [Baseline của Spring Web Flow 4.0](https://docs.spring.io/spring-webflow/docs/current/reference/index.html) nêu Java 17 trở lên, Spring Framework 7.0 và Servlet 6.1.
+[Spring Web Flow 2.5 documentation](https://docs.spring.io/spring-webflow/docs/2.5.0.RELEASE/reference/html/whatsnew.html) covers upgrading to Spring Framework 5. The [Spring Web Flow 3.0.0 release announcement](https://spring.io/blog/2023/07/13/spring-web-flow-3-0-0-released/) targets Spring Framework 6 and Jakarta EE compatibility. The [Spring Web Flow 4.0 baseline](https://docs.spring.io/spring-webflow/docs/current/reference/index.html) specifies Java 17+, Spring Framework 7.0, and Servlet 6.1.
 
-Spring Framework 6 cũng yêu cầu Java 17 trở lên và nền Jakarta EE 9 trở lên; việc đổi dependency mà giữ JVM chạy thực tế quá cũ vẫn không đủ. Xem [Spring Framework 6.0 Release Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-6.0-Release-Notes).
+Spring Framework 6 also requires Java 17+ and Jakarta EE 9+; swapping dependencies while leaving the actual JVM too old still fails. See [Spring Framework 6.0 Release Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-6.0-Release-Notes).
 
-### Container có cùng namespace chưa chắc đủ mới
+### Same Namespace Container Is Not Always New Enough
 
-| Dòng Tomcat | Servlet API | Namespace |
+| Tomcat Line | Servlet API | Namespace |
 | --- | --- | --- |
 | 9.0.x | 4.0 | `javax.servlet` |
 | 10.1.x | 6.0 | `jakarta.servlet` |
 | 11.0.x | 6.1 | `jakarta.servlet` |
 
-Bảng đặc tả này được công bố tại [Apache Tomcat: Which Version?](https://tomcat.apache.org/whichversion.html). Ví dụ, một stack đòi Servlet 6.1 không được coi là đáp ứng chỉ vì container cung cấp `jakarta.servlet` ở mức 6.0.
+This specification table is published at [Apache Tomcat: Which Version?](https://tomcat.apache.org/whichversion.html). For example, a stack requiring Servlet 6.1 is not satisfied merely because the container provides `jakarta.servlet` at version 6.0.
 
-Khi ứng dụng dùng Spring Boot, cần xét cả dòng Boot quản lý Spring và embedded container. Web Flow vẫn phải được chọn tương thích với nền đó; không giả định đổi riêng phiên bản Web Flow sẽ nâng đồng bộ mọi thành phần.
+When using Spring Boot, also account for the Boot-managed Spring baseline and embedded container. Web Flow must still be chosen to match that baseline; do not assume bumping Web Flow alone upgrades every related component in sync.
 
-## 3. Phân loại thông báo lỗi trước khi sửa dependency
+## 3. Classify the Error Message Before Editing Dependencies
 
-| Biểu hiện | Hướng điều tra đầu tiên |
+| Symptom | First Investigation Direction |
 | --- | --- |
-| `package javax.servlet... does not exist` khi compile | Code hoặc thư viện sinh mã còn dùng API cũ, trong khi compile classpath theo Jakarta |
-| `package jakarta.servlet... does not exist` khi compile | Thiếu API compile hoặc ứng dụng đang dùng nền javax |
-| `ClassNotFoundException` | Thành phần đang cố nạp một tên lớp không có trong classloader tương ứng |
-| `NoClassDefFoundError: javax/servlet/...` | Bytecode đang tham chiếu API javax nhưng runtime không cung cấp đúng kiểu đó |
-| `NoClassDefFoundError: jakarta/servlet/...` | Kiểm tra API runtime, container, scope dependency và JAR của thư viện gọi |
-| `NoSuchMethodError` | Lớp đã được tìm thấy nhưng bản được nạp không có phương thức mà bytecode mong đợi |
-| `AbstractMethodError` | Implementation không đáp ứng hợp đồng API mà runtime đang dùng |
-| `ClassCastException` hoặc loader constraint violation | Kiểm tra cả namespace và classloader/JAR bị nạp trùng |
-| `UnsupportedClassVersionError` | JVM chạy không đọc được phiên bản bytecode của lớp |
+| `package javax.servlet... does not exist` at compile time | Source or generated code still uses legacy API against a Jakarta compile classpath |
+| `package jakarta.servlet... does not exist` at compile time | Missing compile API or app is still on a `javax` baseline |
+| `ClassNotFoundException` | A component attempted to load a class name absent from the target classloader |
+| `NoClassDefFoundError: javax/servlet/...` | Bytecode references `javax` API, while runtime does not supply that exact type |
+| `NoClassDefFoundError: jakarta/servlet/...` | Check runtime API, container, dependency scope, and calling library JAR |
+| `NoSuchMethodError` | Class was found, yet the loaded version lacks the method expected by bytecode |
+| `AbstractMethodError` | Implementation does not satisfy the API contract used at runtime |
+| `ClassCastException` or loader constraint violation | Check both namespaces and duplicate classloaders/JARs |
+| `UnsupportedClassVersionError` | Running JVM cannot read the class bytecode version |
 
-`NoSuchMethodError` là lỗi liên kết nhị phân, không phải lỗi nhập sai tên phương thức trong biểu thức flow theo nghĩa thông thường. Định nghĩa của JVM được mô tả tại [Java SE API: NoSuchMethodError](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/NoSuchMethodError.html).
+`NoSuchMethodError` is a binary linkage error, not a typo in a flow expression method name. The JVM contract is documented at [Java SE API: NoSuchMethodError](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/NoSuchMethodError.html).
 
-Tuy nhiên, không quy mọi `NoClassDefFoundError` thành “thiếu JAR”. Nếu thông báo là `Could not initialize class`, cần tìm lỗi khởi tạo lớp xuất hiện trước đó, thường liên quan `ExceptionInInitializerError` và nguyên nhân gốc.
+However, do not chalk up every `NoClassDefFoundError` to a "missing JAR". If the message says `Could not initialize class`, look for an earlier static initialization failure, typically wrapped in `ExceptionInInitializerError` with its root cause.
 
-### Đọc stack trace theo chuỗi nguyên nhân
+### Read Stack Traces Along the Cause Chain
 
-Giả sử log rút gọn có dạng:
+Suppose an abbreviated log shows:
 
 ```text
-BeanCreationException: không khởi tạo được bean tích hợp web
+BeanCreationException: failed to instantiate web integration bean
   caused by: NoClassDefFoundError: javax/servlet/http/HttpServletRequest
 ```
 
-Tên bean ở ngoài cùng giúp xác định nơi lỗi lộ ra; tên lớp thiếu ở nguyên nhân bên trong cho biết hợp đồng nhị phân đang bị yêu cầu. Nếu môi trường là Jakarta, câu hỏi tiếp theo là: **JAR nào vẫn được biên dịch với `javax.servlet`?**
+The outermost bean name locates where the failure surfaced; the missing class in the inner cause identifies the required binary contract. In a Jakarta runtime, the next question is: **which JAR was still compiled against `javax.servlet`?**
 
-Đừng sửa `flow.xml` chỉ vì bean lỗi có liên quan Web Flow. Khi class nền còn chưa nạp được, đổi `view-state`, event hay transition thường không tác động tới nguyên nhân.
+Never edit `flow.xml` just because the failing bean relates to Web Flow. When an underlying platform class fails to load, changing `view-state`, events, or transitions rarely touches the root cause.
 
-## 4. Thu thập bằng chứng ở bốn lớp
+## 4. Gather Evidence Across Four Layers
 
-Trước khi thay phiên bản, ghi lại bốn tập thông tin:
+Before altering versions, capture four sets of facts:
 
-1. **Runtime:** JVM thực sự chạy tiến trình, phiên bản container và kiểu triển khai JAR/WAR.
-2. **Dependency đã resolve:** phiên bản được Maven/Gradle chọn, kể cả phụ thuộc bắc cầu và override.
-3. **Artifact đã đóng gói:** JAR nào thật sự nằm trong gói triển khai.
-4. **Class được nạp:** classloader và vị trí nguồn của lớp bị nghi ngờ.
+1. **Runtime:** actual JVM running the process, container version, and JAR/WAR deployment mode.
+2. **Resolved dependencies:** versions selected by Maven/Gradle, including transitive pulls and overrides.
+3. **Packaged artifact:** which JARs actually sit inside the deployment bundle.
+4. **Loaded classes:** classloader and source location of the suspect class.
 
-Bốn lớp này có thể khác nhau. IDE dùng JDK 21 không chứng minh service trên máy chủ cũng chạy JDK 21. Dependency tree sạch không chứng minh thư mục thư viện dùng chung của application server không chứa Spring cũ.
+These four layers can diverge. An IDE running JDK 21 does not prove the server process runs JDK 21. A clean dependency tree does not prove the application server's shared `lib` directory is free of an old Spring JAR.
 
-Một bản ghi chẩn đoán hữu ích:
+Useful diagnostic record:
 
 ```text
-Triệu chứng: mở flow thất bại trước khi render view
-Nguyên nhân sâu: thiếu javax.servlet.http.HttpServletRequest
-JVM runtime: phiên bản lấy từ tiến trình đang chạy
-Container: tên và phiên bản thực tế
-Spring Web Flow: bản đã resolve và JAR thực tế
+Symptom: opening flow fails before rendering view
+Root cause: missing javax.servlet.http.HttpServletRequest
+Runtime JVM: version read from the running process
+Container: actual name and version
+Spring Web Flow: resolved version and actual JAR
 Spring Framework: spring-core, spring-context, spring-webmvc...
-Thư viện nghi ngờ: artifact và đường dependency kéo nó vào
+Suspect library: artifact and dependency path pulling it in
 ```
 
-Không chỉ ghi “đã cập nhật lên Jakarta”. Thông tin cần đủ cụ thể để người khác đối chiếu lại.
+Do not write only "upgraded to Jakarta". Keep notes concrete enough for another engineer to reproduce and verify.
 
-## 5. Lần theo dependency bằng Maven hoặc Gradle
+## 5. Trace Dependencies with Maven or Gradle
 
-Các lệnh dưới là ví dụ dùng trong dự án ứng dụng cần chẩn đoán trên PowerShell. Chọn nhóm lệnh tương ứng với build tool của dự án; không cần chạy cả hai.
+The commands below illustrate PowerShell diagnostics inside the application project. Pick the set matching your project's build tool; you do not need both.
 
 ### Maven
 
@@ -132,11 +132,11 @@ Các lệnh dưới là ví dụ dùng trong dự án ứng dụng cần chẩn 
 .\mvnw.cmd help:effective-pom
 ```
 
-Bản đầy đủ của cây dependency giúp thấy đường kéo vào; bản lọc giúp tập trung vào Spring và Servlet. Effective POM hỗ trợ xác định dependency management hoặc profile đang ảnh hưởng đến phiên bản.
+The full tree reveals transitive pull paths; the filtered tree focuses on Spring and Servlet. Effective POM reveals which dependency management or profile governs versions.
 
-Maven Dependency Plugin cung cấp goal `dependency:tree` và các tùy chọn lọc; tham khảo [tài liệu dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html).
+The Maven Dependency Plugin provides `dependency:tree` and filtering options; see [dependency:tree documentation](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html).
 
-Đừng bỏ qua các thư viện liên quan khi lỗi xuất hiện ở view hoặc validation: `spring-faces`, JSF implementation, JSP/JSTL, EL, Bean Validation, ORM, thư viện layout và filter bảo mật. Bộ lọc ví dụ trên không liệt kê hết chúng.
+Do not overlook adjacent libraries when failures hit views or validation: `spring-faces`, JSF implementations, JSP/JSTL, EL, Bean Validation, ORM, layout libraries, and security filters. The sample filter above does not list all of them.
 
 ### Gradle
 
@@ -150,38 +150,38 @@ Maven Dependency Plugin cung cấp goal `dependency:tree` và các tùy chọn l
 .\gradlew.bat dependencyInsight --dependency servlet-api --configuration runtimeClasspath
 ```
 
-Nếu lỗi chỉ xuất hiện trong test, xem thêm `testRuntimeClasspath`. Nếu compile thất bại nhưng runtime report không có Servlet API, xem `compileClasspath` và dependency `compileOnly` tương ứng.
+If failures happen only in tests, also inspect `testRuntimeClasspath`. If compilation fails yet runtime reports missing Servlet APIs, check `compileClasspath` and corresponding `compileOnly` dependencies.
 
-Với dự án nhiều module, thêm đường task đúng module, chẳng hạn `:web:dependencyInsight`. Không phân tích classpath của một module không được đóng gói vào ứng dụng gặp lỗi.
+In multi-module projects, qualify the task path to the right module, e.g., `:web:dependencyInsight`. Never inspect the classpath of a module that is not even packaged into the failing application.
 
-Gradle phân biệt dependency được yêu cầu với phiên bản được chọn và lý do chọn; `dependencyInsight` giúp truy ra constraint, platform hoặc resolution rule. Xem [Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html).
+Gradle distinguishes requested dependencies from selected versions and selection reasons; `dependencyInsight` traces constraints, platforms, and resolution rules. See [Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html).
 
-### Những điểm cần tìm trong kết quả
+### What to Look For in the Output
 
-- Các module Spring Framework thuộc nhiều dòng hoặc lệch phiên bản ngoài chủ đích.
-- `spring-webflow`, `spring-binding`, `spring-faces` bị trộn giữa các dòng phát hành.
-- Thư viện tích hợp cũ kéo Spring 5 hoặc tham chiếu `javax.servlet` vào ứng dụng Spring 6/7.
-- Hai họ Servlet API cùng xuất hiện ở nơi không có thiết kế cách ly rõ ràng.
-- Dependency trực tiếp ghi đè phiên bản mà BOM hoặc platform đang quản lý.
-- Scope test khác scope chạy ứng dụng, khiến test nạp nhầm một bộ API khác.
+- Spring Framework modules spanning multiple lines or accidentally skewed in versions.
+- `spring-webflow`, `spring-binding`, and `spring-faces` mixed across release lines.
+- Legacy integration libraries pulling Spring 5 or referencing `javax.servlet` into a Spring 6/7 app.
+- Both Servlet API families appearing together without deliberate isolation.
+- Direct dependencies overriding versions managed by a BOM or platform.
+- Test scope diverging from runtime scope, causing tests to load a different API set.
 
-Một cây dependency có phiên bản được resolve duy nhất vẫn có thể không tương thích: build tool chọn được một phiên bản không có nghĩa mọi thư viện đã được biên dịch cho API của phiên bản đó.
+A dependency tree with single resolved versions can still be incompatible: the build tool picking one version does not mean every library was compiled against that version's API.
 
-## 6. Kiểm tra gói triển khai và nguồn lớp runtime
+## 6. Inspect the Deployment Package and Runtime Class Origins
 
-Với WAR, xem các JAR trong `WEB-INF/lib` và thư viện dùng chung của container. Với executable JAR, xem cấu trúc thư viện lồng theo cơ chế đóng gói của framework/build plugin.
+For a WAR, inspect JARs inside `WEB-INF/lib` plus shared container libraries. For an executable JAR, inspect nested libraries per the framework/build plugin packaging layout.
 
-Ví dụ liệt kê nội dung artifact, thay tên tệp bằng artifact thực tế:
+Example artifact listing (substitute your real artifact path):
 
 ```powershell
 jar tf .\target\learning-web.war
 ```
 
-Cây Maven/Gradle không bao gồm mọi JAR được người vận hành đặt ngoài artifact. Ngược lại, một thư viện có mặt trong cây compile có thể được khai báo `provided` và không nằm trong WAR.
+Maven/Gradle trees do not show JARs placed outside the artifact by operators. Conversely, a library present in the compile tree may be marked `provided` and omitted from the WAR.
 
-### In nguồn lớp đang được nạp
+### Print the Origin of Loaded Classes
 
-Có thể dùng tiện ích Java tạm thời ở môi trường chẩn đoán để xem nguồn lớp:
+You can use a temporary Java utility in a diagnostic environment to inspect class origins:
 
 ```java
 import java.net.URL;
@@ -213,7 +213,7 @@ public final class ClasspathProbe {
 }
 ```
 
-Ví dụ các lớp đáng kiểm tra trong ứng dụng Jakarta đã nạp được chúng:
+Example classes worth inspecting in a Jakarta app that already loads them:
 
 ```java
 ClasspathProbe.showOrigin(
@@ -224,67 +224,67 @@ ClasspathProbe.showOrigin(
         jakarta.servlet.http.HttpServletRequest.class);
 ```
 
-Đoạn gọi cuối chỉ phù hợp với nguồn ứng dụng dùng Jakarta. Với ứng dụng javax, chọn lớp Servlet thuộc namespace của ứng dụng đó; không thêm API đối nghịch chỉ để biên dịch tiện ích.
+The last call applies only to a Jakarta-based codebase. On a `javax` application, pick the Servlet class matching that app's namespace; never add the opposing API just to make a diagnostic helper compile.
 
-Metadata phiên bản có thể là `null`; đây không tự là lỗi. Danh sách nhiều resource là dấu hiệu cần điều tra, còn `origin` và classloader giúp xác định lớp đã được chọn. Khi lớp không nạp được ngay từ đầu, dùng stack trace, nội dung JAR hoặc công cụ phân tích bytecode thay vì kỳ vọng tiện ích này vẫn chạy thành công.
+Version metadata can be `null`; that alone is not an error. Multiple candidate resources signal a conflict worth investigating, while `origin` and classloader reveal which class actually won. When a class fails to load at all, inspect stack traces, JAR contents, or bytecode tools instead of expecting this helper to run.
 
-Tránh biến tiện ích chẩn đoán thành một endpoint công khai; thông tin cần thu thập thuộc log hoặc phiên điều tra có kiểm soát của ứng dụng.
+Avoid exposing a diagnostic probe as a public HTTP endpoint; collect these details in logs or controlled diagnostic sessions.
 
-## 7. Các tình huống điển hình trong Spring Web Flow
+## 7. Typical Scenarios in Spring Web Flow
 
-### 7.1. Ứng dụng Jakarta còn thư viện tích hợp javax
+### 7.1. Jakarta App Still Carrying a `javax` Integration Library
 
-**Biểu hiện:** khởi tạo filter, adapter hoặc view resolver thất bại do thiếu lớp `javax.servlet`.
+**Symptom:** initializing a filter, adapter, or view resolver fails with a missing `javax.servlet` class.
 
-**Bằng chứng cần tìm:** thư viện gọi trong stack trace vẫn thuộc dòng javax; container chỉ cung cấp Jakarta Servlet.
+**Evidence to find:** the calling library in the stack trace still targets `javax`, while the container provides only Jakarta Servlet.
 
-**Hướng sửa:** nâng hoặc thay thư viện tích hợp bằng dòng hỗ trợ Jakarta, đồng thời chọn Web Flow và Spring đúng thế hệ. Nếu một thư viện quan trọng chưa có bản phù hợp, phải quyết định phạm vi nâng cấp hoặc thay thành phần; thêm `javax.servlet-api` không biến implementation cũ thành Jakarta implementation.
+**Fix direction:** upgrade or replace the integration library with a Jakarta-compatible release alongside matching Web Flow and Spring generations. If a critical library lacks a compatible release, decide on upgrade scope or component replacement; adding `javax.servlet-api` does not convert an old implementation into a Jakarta implementation.
 
-Không phải mọi thư viện Java cũ đều cần đổi namespace. Chỉ những thành phần phụ thuộc API đã thay đổi hoặc API Spring không còn tương thích mới nằm trong ranh giới phải xử lý.
+Not every older Java library needs a namespace change. Only components depending on migrated EE APIs or incompatible Spring APIs fall inside the migration boundary.
 
-### 7.2. WAR javax được triển khai vào container Jakarta
+### 7.2. `javax` WAR Deployed into a Jakarta Container
 
-**Biểu hiện:** servlet/filter không được tạo, lỗi kiểu không tương thích hoặc thiếu `javax.servlet`.
+**Symptom:** servlets/filters fail to instantiate, type mismatch errors, or missing `javax.servlet`.
 
-**Hướng sửa:** triển khai bộ ứng dụng javax vào container tương ứng, hoặc nâng đồng bộ ứng dụng và thư viện sang Jakarta. Lựa chọn phụ thuộc mục tiêu dự án; không sửa bằng cách chép nhiều bản Servlet API vào `WEB-INF/lib`.
+**Fix direction:** deploy the `javax` application onto a matching container, or upgrade both the app and its libraries together to Jakarta. Choose according to project goals; never "fix" this by copying multiple Servlet API JARs into `WEB-INF/lib`.
 
-Tomcat có công cụ hỗ trợ chuyển đổi cho một số kịch bản, nhưng kết quả vẫn cần được kiểm tra với dependency và tính năng thực tế. Công cụ chuyển package không thay thế việc giải quyết một thư viện dùng API Spring đã bị xóa hoặc thay đổi hợp đồng.
+Tomcat offers a migration tool for certain scenarios, yet results still need verification against real dependencies and features. A package-renaming tool cannot solve a library calling Spring APIs that were removed or changed.
 
-### 7.3. Cùng Jakarta nhưng sai mức Servlet API
+### 7.3. Both Jakarta, Yet Wrong Servlet API Level
 
-**Biểu hiện:** lớp `jakarta.servlet` có tồn tại nhưng phát sinh lỗi phương thức hoặc implementation.
+**Symptom:** `jakarta.servlet` classes exist, yet method or implementation errors appear.
 
-**Bằng chứng cần tìm:** code/thư viện được biên dịch với mức API cao hơn mức container thực thi. Ví dụ stack Web Flow 4.0 yêu cầu Servlet 6.1 nhưng server mới cung cấp Servlet 6.0.
+**Evidence to find:** code/libraries compiled against a higher API level than the container implements. For example, a Web Flow 4.0 stack requiring Servlet 6.1 running on a server providing only Servlet 6.0.
 
-**Hướng sửa:** chọn container đáp ứng baseline hoặc điều chỉnh cả stack về dòng được hỗ trợ trên container hiện có. Đổi riêng JAR API không nâng implementation của server.
+**Fix direction:** use a container meeting the baseline or align the stack to a line supported by the existing container. Swapping the API JAR alone does not upgrade the server implementation.
 
-### 7.4. Các module Spring bị trộn phiên bản
+### 7.4. Mixed Spring Module Versions
 
-**Biểu hiện:** `NoSuchMethodError` ở `org.springframework.*` khi tạo context, đánh giá biểu thức hoặc dựng view.
+**Symptom:** `NoSuchMethodError` in `org.springframework.*` when building the context, evaluating expressions, or rendering views.
 
-**Bằng chứng cần tìm:** `spring-core`, `spring-beans`, `spring-context`, `spring-expression`, `spring-web` và `spring-webmvc` không được quản lý nhất quán; server có bản cũ bên ngoài artifact.
+**Evidence to find:** `spring-core`, `spring-beans`, `spring-context`, `spring-expression`, `spring-web`, and `spring-webmvc` are managed inconsistently; or the server has an older version outside the artifact.
 
-**Hướng sửa:** dùng cơ chế quản lý dependency thống nhất, bỏ override không có căn cứ và kiểm tra lại nguồn lớp. Không chọn một JAR Spring mới hơn ngẫu nhiên cho mỗi lỗi phương thức xuất hiện.
+**Fix direction:** use unified dependency management, remove unfounded overrides, and re-verify class origins. Never pick a random newer Spring JAR for each method error that pops up.
 
-### 7.5. Startup qua nhưng validation hoặc view hỏng
+### 7.5. Startup Succeeds, Yet Validation or Views Break
 
-**Biểu hiện:** annotation không được xử lý như kỳ vọng, thiếu validation provider, lỗi taglib/EL hoặc lỗi khi render lần đầu.
+**Symptom:** annotations are ignored, validation provider is missing, taglib/EL errors, or first-render failures.
 
-**Hướng điều tra:** API Validation và implementation có cùng thế hệ không; annotation trên model thuộc `javax.validation` hay `jakarta.validation`; thư viện view, JSP/JSTL, EL và filter có phù hợp với runtime không.
+**Investigation direction:** do the Validation API and implementation share the same generation; do model annotations use `javax.validation` or `jakarta.validation`; do view libraries, JSP/JSTL, EL, and filters fit the runtime?
 
-Có API trong classpath không đồng nghĩa đã có implementation cung cấp dịch vụ. Ngược lại, thêm provider nhưng giữ annotation thuộc họ API khác cũng chưa bảo đảm validator nhận đúng metadata.
+Having the API on the classpath does not mean an implementation provider is present. Conversely, adding a provider while leaving annotations from the other API namespace fails to give validators the expected metadata.
 
-Với JSF, kiểm tra thêm `spring-faces` và implementation Faces tương ứng. Với ứng dụng chỉ dùng Spring MVC, không thêm `spring-faces` như một cách chữa mọi lỗi view.
+For JSF, also check `spring-faces` and the matching Faces implementation. For a pure Spring MVC app, do not add `spring-faces` as a cure-all for view errors.
 
-Việc nâng Web Flow 3.0 còn có thể yêu cầu thay công nghệ layout cũ; thông báo phát hành nêu việc bỏ Tiles trong sample do chưa chuyển sang Jakarta. Đây là ví dụ cho thấy migration có thể vượt quá thay import. Xem [Spring Web Flow 3.0.0 Released](https://spring.io/blog/2023/07/13/spring-web-flow-3-0-0-released/).
+Upgrading to Web Flow 3.0 can also require replacing legacy layout technologies; the release notes mention dropping Tiles from samples because it had not migrated to Jakarta. That shows migration can go beyond swapping imports. See [Spring Web Flow 3.0.0 Released](https://spring.io/blog/2023/07/13/spring-web-flow-3-0-0-released/).
 
-## 8. Quản lý dependency theo một nguồn quyết định
+## 8. Manage Dependencies from a Single Source of Truth
 
-Nếu dùng Spring Boot, ưu tiên nền dependency management của dòng Boot đã chọn và chỉ override khi có yêu cầu cùng bằng chứng tương thích rõ ràng. Hướng dẫn migration Boot cũng yêu cầu rà soát tọa độ dependency và package khi chuyển sang Jakarta; xem [Spring Boot 3.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-3.0-Migration-Guide).
+When using Spring Boot, prefer your chosen Boot line's dependency management and override only with clear requirements and compatibility evidence. Boot's migration guide likewise stresses auditing dependency coordinates and packages during the Jakarta move; see [Spring Boot 3.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-3.0-Migration-Guide).
 
-Nếu không dùng Boot, có thể dùng Spring Framework BOM để đồng bộ các module thuộc Spring Framework, rồi chọn Web Flow tương thích riêng. Spring Framework BOM không tự quyết định tất cả module của Web Flow hoặc mọi thư viện bên thứ ba.
+Without Boot, use the Spring Framework BOM to align Spring Framework modules, then pick a compatible Web Flow release separately. The Spring Framework BOM does not automatically govern every Web Flow module or third-party library.
 
-Ví dụ Gradle Kotlin DSL sau minh họa cơ chế, chưa gán số phiên bản cụ thể:
+The Gradle Kotlin DSL snippet below illustrates the mechanism without pinning specific version numbers:
 
 ```kotlin
 val springFrameworkVersion: String by project
@@ -301,92 +301,92 @@ dependencies {
 }
 ```
 
-Hai giá trị phải được khai báo trong cấu hình build của dự án và được chọn cùng container/JDK. Đây không phải lời khuyên dùng cùng một số phiên bản cho Spring Framework và Web Flow; hai dự án có chu kỳ và hệ số phiên bản riêng.
+Both properties must be declared in your project's build configuration and chosen alongside your container/JDK. This is not advising identical version numbers for Spring Framework and Web Flow; the two projects follow independent release cycles and numbering.
 
-### Scope Servlet API phụ thuộc kiểu triển khai
+### Servlet API Scope Depends on Deployment Model
 
-- Với WAR triển khai vào container ngoài, Servlet API thường thuộc `provided` của Maven hoặc `compileOnly` của Gradle vì container cung cấp implementation/API khi chạy.
-- Với ứng dụng chạy embedded server, dùng cấu hình starter/plugin và dependency của kiểu đóng gói đó để có runtime đầy đủ.
-- Với test, classpath phải phản ánh nền đang kiểm tra; thư viện mock Servlet cũng cần cùng thế hệ.
+- For a WAR deployed to an external container, Servlet API normally uses Maven `provided` or Gradle `compileOnly` because the container supplies the runtime implementation/API.
+- For an embedded-server application, follow that packaging model's starter/plugin configuration and dependencies for a complete runtime.
+- For tests, the test classpath must mirror the target baseline; Servlet mock libraries must also belong to the same generation.
 
-Không áp dụng quy tắc “mọi Servlet dependency đều phải compileOnly” cho mọi kiểu đóng gói. Điều cần bảo đảm là thành phần cung cấp API và implementation có trách nhiệm rõ ràng, không có bản cũ vô tình che bản đúng.
+Never apply a blanket "all Servlet dependencies must be `compileOnly`" rule across every packaging style. Ensure API and implementation ownership is clear with no stale version shadowing the right one.
 
-### Exclusion và force phải dựa trên nguyên nhân
+### Exclusions and Force Rules Must Follow Root Cause
 
-Exclusion có thể loại một dependency bắc cầu sai, nhưng chỉ an toàn khi thư viện kéo nó vào vẫn tương thích với API thay thế. Một thư viện dùng `javax.servlet` không trở thành thư viện Jakarta sau khi loại `javax.servlet-api` khỏi cây.
+An exclusion removes an unwanted transitive dependency, yet it is safe only when the library pulling it in works with the replacement API. A library compiled against `javax.servlet` does not turn into a Jakarta library just because you excluded `javax.servlet-api`.
 
-Tương tự, `force` hoặc resolution rule có thể làm báo cáo phiên bản gọn hơn nhưng không sửa được bytecode đã tham chiếu phương thức bị xóa. Sau khi dùng override, vẫn phải kiểm chứng behavior và runtime artifact.
+Similarly, `force` or resolution rules tidy up version reports without fixing bytecode that calls removed methods. After any override, verify actual runtime behavior and packaged artifacts.
 
-## 9. Đừng đổi nhầm namespace XML của Spring
+## 9. Do Not Mistakenly Change Spring XML Namespaces
 
-Package Java và namespace XML cấu hình là hai khái niệm khác nhau. Khi chuyển ứng dụng sang Jakarta, định nghĩa flow vẫn dùng namespace Spring Web Flow theo schema của framework:
+Java packages and configuration XML namespaces are separate concepts. When migrating an app to Jakarta, flow definitions continue using Spring Web Flow's own schema namespace:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
       xsi:schemaLocation="http://www.springframework.org/schema/webflow
           https://www.springframework.org/schema/webflow/spring-webflow.xsd">
-    <!-- state và transition của flow -->
+    <!-- flow states and transitions -->
 </flow>
 ```
 
-Không đổi `springframework.org/schema/webflow` sang một URL `jakarta` tự đặt. Ngược lại, descriptor Servlet hoặc descriptor của công nghệ EE có quy tắc schema riêng theo phiên bản; phải làm theo tài liệu tương ứng.
+Never invent a `jakarta` URL to replace `springframework.org/schema/webflow`. By contrast, Servlet deployment descriptors or EE technology descriptors have their own versioned schema rules; follow their corresponding specifications.
 
-Một lỗi “không tìm thấy state” sau khi ứng dụng đã nạp thành công cũng không tự là lỗi Jakarta. Sau khi ranh giới classpath đã đúng, cần tiếp tục chẩn đoán flow ID, resource, event hoặc view theo bằng chứng mới.
+Likewise, a "state not found" error after the application loaded cleanly is not automatically a Jakarta bug. Once classpath boundaries are verified clean, resume diagnosing flow IDs, resources, events, or views based on fresh evidence.
 
-## 10. Quy trình sửa có thể lặp lại
+## 10. Repeatable Remediation Workflow
 
 ```text
-Đọc nguyên nhân gốc
+Read root cause
         ↓
-Xác định namespace, lớp hoặc phương thức bị yêu cầu
+Identify required namespace, class, or method
         ↓
-Ghi nhận JVM + container + dòng Spring/Web Flow
+Record JVM + container + Spring/Web Flow line
         ↓
-Truy ra dependency và nguồn lớp thực tế
+Trace dependencies and actual loaded class origins
         ↓
-Chọn bộ nền tương thích, sửa dependency/import/đóng gói cần thiết
+Select compatible baseline; fix dependencies, imports, and packaging
         ↓
-Build lại artifact và triển khai đúng artifact vừa tạo
+Rebuild artifact and deploy that exact new artifact
         ↓
-Kiểm tra startup rồi chạy hành trình đại diện
+Verify startup, then exercise a representative journey
 ```
 
-Sau khi sửa khai báo, build lại từ nguồn và bảo đảm tiến trình/container không còn dùng artifact cũ. Nếu container có thư viện dùng chung, phải xử lý vị trí đã xác định gây xung đột; việc làm sạch thư mục build của dự án không thay đổi thư viện ngoài đó.
+After editing declarations, rebuild from source and verify the process/container is not still serving a stale artifact. If the container holds shared libraries causing conflicts, fix that external location; cleaning the project build folder will not touch shared server libs.
 
-Không bắt đầu bằng việc xóa toàn bộ cache Maven/Gradle. Cache hỏng là một giả thuyết riêng, cần bằng chứng như artifact sai nội dung hoặc tải lỗi; nó không giải thích được việc hai thế hệ API vốn không tương thích.
+Never start by wiping the entire Maven/Gradle cache. A corrupted cache is a separate hypothesis requiring evidence like bad checksums or download errors; it does not explain two incompatible API generations.
 
-## 11. Kiểm chứng sau khi sửa
+## 11. Post-Fix Verification
 
-Startup thành công là một bước, chưa bao phủ các lớp chỉ được nạp khi render, bind hoặc validate. Chọn các kiểm tra liên quan đến thành phần đã thay đổi:
+Clean startup is only step one; it does not cover classes loaded lazily during rendering, binding, or validation. Pick checks covering every changed area:
 
-| Kiểm tra | Mục đích |
+| Check | Purpose |
 | --- | --- |
-| Khởi động context và Web Flow infrastructure | Xác nhận các bean nền nạp được |
-| Mở flow và render view đầu tiên | Kiểm tra adapter, resolver và view engine |
-| Gửi form hợp lệ | Kiểm tra binding và transition chính |
-| Gửi giá trị sai định dạng và dữ liệu sai validation | Kiểm tra conversion, annotation, provider và thông báo |
-| Quay lại rồi sửa | Kiểm tra model/scope qua request |
-| Hủy và hoàn tất | Kiểm tra outcome và tích hợp MVC sau flow |
-| Gọi subflow nếu ứng dụng có | Kiểm tra hợp đồng tích hợp cha/con |
-| Chạy trên kiểu JAR/WAR và container triển khai thật | Phát hiện khác biệt giữa test classpath và runtime |
+| Start context and Web Flow infrastructure | Confirm foundational beans load |
+| Open flow and render first view | Verify adapter, resolver, and view engine |
+| Submit valid form | Verify binding and main transitions |
+| Submit malformed input and validation-failing data | Verify conversion, annotations, provider, and error messages |
+| Navigate back and edit | Verify models/scopes across requests |
+| Cancel and complete | Verify outcomes and post-flow MVC integration |
+| Invoke subflows if present | Verify parent/child integration contracts |
+| Run on target JAR/WAR layout and real container | Catch gaps between test classpath and runtime |
 
-Nếu đã thay đổi lớp DTO hoặc version của dữ liệu được serialize trong session, execution cũ có thể không còn khôi phục được. Cần kiểm tra chiến lược chuyển phiên/khôi phục của lần triển khai; không mặc định snapshot cũ luôn tương thích sau migration.
+If DTO classes or serialized session data structures changed, old running executions may no longer restore cleanly. Review your deployment's session migration/recovery strategy; never assume old snapshots stay compatible across migrations.
 
-Test flow độc lập có thể qua vì dùng mock view và không nạp đủ Servlet/view stack. Vì vậy lỗi liên quan container hoặc taglib cần kiểm tra tại tầng tích hợp tương ứng, không chỉ chạy lại unit test action.
+Standalone flow tests may pass because they mock views and skip loading the full Servlet/view stack. Container or taglib errors therefore require integration testing at the right layer rather than re-running action unit tests.
 
-## 12. Bài tập chẩn đoán
+## 12. Diagnostic Exercise
 
-Một ứng dụng đang dùng nền Spring Framework 6 và Tomcat 10.1, nhưng sau khi thêm thư viện layout cũ, mở flow báo thiếu `javax.servlet.http.HttpServletRequest`.
+An application runs on Spring Framework 6 and Tomcat 10.1, yet after adding a legacy layout library, opening a flow fails with missing `javax.servlet.http.HttpServletRequest`.
 
-Hãy thực hiện về mặt thiết kế chẩn đoán:
+Work through the diagnostic plan:
 
-1. Tách bean lỗi ngoài cùng khỏi nguyên nhân thiếu lớp bên trong.
-2. Truy đường dependency kéo thư viện layout vào và xác định namespace mà nó yêu cầu.
-3. Xem artifact để biết có JAR cũ ngoài dự kiến không.
-4. Chọn bản layout tương thích hoặc thay thành phần theo hợp đồng giao diện.
-5. Kiểm tra lại render, binding, validation và đường hoàn tất flow.
+1. Separate the outermost failing bean from the inner missing-class cause.
+2. Trace the dependency path pulling in the layout library and identify the namespace it requires.
+3. Inspect the packaged artifact for unexpected legacy JARs.
+4. Choose a Jakarta-compatible layout release or replace the component per your UI contract.
+5. Re-test rendering, binding, validation, and flow completion.
 
-Sau đó xét một tình huống khác: nâng lên Web Flow 4.0 nhưng giữ Tomcat 10.1. Cả hai dùng Jakarta, tuy nhiên mức Servlet 6.0 của container chưa đáp ứng baseline Servlet 6.1 của dòng Web Flow này. Cần đối chiếu nền phiên bản trước khi kết luận rằng mọi lỗi namespace đã được giải quyết.
+Next consider a second scenario: upgrading to Web Flow 4.0 while keeping Tomcat 10.1. Both use Jakarta, yet the container's Servlet 6.0 falls short of this Web Flow line's Servlet 6.1 baseline. Always cross-check platform baselines before assuming all namespace issues are solved.
 
-Nguyên tắc chẩn đoán là xác định **thư viện nào yêu cầu API nào, API nào thực sự được cung cấp và lớp nào đã được nạp**. Khi ba câu trả lời khớp nhau, việc sửa dependency mới có căn cứ và hành trình Spring Web Flow mới được kiểm chứng trên đúng nền chạy.
+The core diagnostic rule is establishing **which library demands which API, which API is actually supplied, and which class was loaded**. Once those three answers align, dependency fixes are grounded in evidence and your Spring Web Flow journey runs on a verified platform.

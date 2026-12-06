@@ -1,14 +1,14 @@
-# Xử lý trường thiếu, trường thừa và thứ tự trường thay đổi
+# Handling Missing Fields, Extra Fields, and Changing Field Order
 
-Khi đọc JSON theo luồng, dữ liệu đến dưới dạng chuỗi token theo đúng thứ tự byte trong tài liệu. Một object JSON có thể chứa property theo nhiều thứ tự khác nhau; producer có thể gửi thêm field mới mà consumer cũ chưa biết; một field mà ứng dụng mong đợi cũng có thể không xuất hiện. Nếu code đọc stream giả định thứ tự cố định hoặc dừng ngay khi gặp tên field lạ, hệ thống dễ hỏng khi schema phát triển.
+When reading JSON as a stream, data arrives as a sequence of tokens in the exact byte order of the document. A JSON object can contain properties in various orders; a producer might send new fields that an older consumer does not yet recognize; and a field expected by the application might not appear at all. If stream-reading code assumes a fixed order or aborts immediately upon seeing an unfamiliar field name, the system easily breaks as schemas evolve.
 
-Jackson cung cấp hai mức xử lý. Databinding dùng ObjectMapper để ánh xạ JSON vào POJO/record và có feature điều khiển field không biết hoặc creator property bị thiếu. Streaming API dùng JsonParser để đọc từng token; code ứng dụng tự quyết định field nào được nhận, field nào bị bỏ qua, field nào bắt buộc và thứ tự xử lý ra sao.
+Jackson provides two levels of handling. Databinding uses ObjectMapper to map JSON into POJOs/records and offers features to control unknown fields or missing creator properties. The Streaming API uses JsonParser to read token by token; application code decides which fields are accepted, which are skipped, which are required, and in what order they are processed.
 
-Điểm cốt lõi là JSON object không quy định ý nghĩa nghiệp vụ theo thứ tự property. Vì vậy, code streaming phải nhận diện property bằng tên, xử lý token value tương ứng và tiếp tục đến hết object. Với field thiếu hoặc field thừa, hãy chọn chính sách rõ ràng theo hợp đồng dữ liệu: chấp nhận, bỏ qua, lưu lại, đặt mặc định hay báo lỗi.
+The core principle is that a JSON object assigns no business meaning to property order. Therefore, streaming code must identify properties by name, handle the corresponding value token, and continue to the end of the object. For missing or extra fields, choose an explicit policy aligned with your data contract: accept, skip, preserve, default, or fail.
 
-## 1. Ba tình huống cần phân biệt
+## 1. Three Scenarios to Distinguish
 
-Ví dụ một client gửi object:
+Suppose a client sends an object:
 
 ```json
 {
@@ -18,19 +18,19 @@ Ví dụ một client gửi object:
 }
 ```
 
-Server mong đợi id, name và active. Có ba tình huống độc lập:
+The server expects id, name, and active. There are three independent scenarios:
 
-| Tình huống | Ví dụ | Câu hỏi cần xử lý |
+| Scenario | Example | Question to Address |
 |---|---|---|
-| Trường thiếu (missing) | Không có active | Dùng giá trị mặc định, xem là null hay từ chối? |
-| Trường thừa/không biết (unknown/extra) | Có thêm nickname | Bỏ qua, giữ trong map mở rộng hay từ chối? |
-| Thứ tự thay đổi | active xuất hiện trước id | Parser tìm field theo tên hay đang giả định thứ tự? |
+| Missing field | active is absent | Use a default value, treat as null, or reject? |
+| Extra/unknown field | nickname is added | Skip, retain in an extension map, or reject? |
+| Changed order | active appears before id | Does the parser match fields by name or assume order? |
 
-Một payload có thể đồng thời chứa cả ba tình huống. Producer mới có thể thêm nickname, bỏ active vì nó trở thành optional, đồng thời sắp xếp property theo alphabet. Consumer cũ cần chính sách tương thích đã được xác định thay vì phụ thuộc thứ tự field.
+A single payload can exhibit all three scenarios at once. A new producer might add nickname, omit active because it became optional, and sort properties alphabetically. An older consumer needs a well-defined compatibility policy instead of relying on field order.
 
-### 1.1. Missing không giống null
+### 1.1. Missing Is Not the Same as Null
 
-Các JSON sau có trạng thái khác nhau:
+The following JSON snippets represent different states:
 
 ```json
 {}
@@ -44,17 +44,17 @@ Các JSON sau có trạng thái khác nhau:
 { "name": "" }
 ```
 
-- Missing: property không xuất hiện trong object.
-- Explicit null: property có mặt và token value là JSON null.
-- Empty string: property có mặt và giá trị là chuỗi rỗng.
+- Missing: the property does not appear in the object.
+- Explicit null: the property is present and its value token is JSON null.
+- Empty string: the property is present and its value is an empty string.
 
-Với POJO mutable thông thường, nếu property bị thiếu, Jackson thường không gọi setter cho property đó; field giữ giá trị đã khởi tạo hoặc giá trị mặc định của Java. Nếu property xuất hiện với null, Jackson xử lý null theo kiểu đích và cấu hình null của property. Với String, mặc định thường gán null; với primitive, hành vi còn phụ thuộc feature và kiểu.
+With a standard mutable POJO, if a property is missing, Jackson normally does not call the setter for that property; the field keeps its initialized value or Java default. If the property appears with null, Jackson handles null based on the target type and the property's null configuration. For String, the default usually assigns null; for primitives, behavior also depends on features and types.
 
-Nếu nghiệp vụ cần phân biệt cả ba trạng thái, không thể chỉ nhìn giá trị cuối cùng của field. Cần dùng cờ seen, wrapper/presence type, JsonNode.has(...) hoặc DTO chuyên biểu diễn trạng thái cập nhật.
+If business logic must distinguish all three states, looking only at the field's final value is insufficient. Use a seen flag, a wrapper/presence type, JsonNode.has(...), or a DTO specifically designed to represent update presence.
 
-## 2. Thứ tự property trong JSON object
+## 2. Property Order in a JSON Object
 
-JSON object là tập hợp các cặp name/value. Theo mô hình dữ liệu JSON, thứ tự các member không mang ý nghĩa nghiệp vụ. Hai payload dưới đây tương đương về nội dung:
+A JSON object is a collection of name/value pairs. According to the JSON data model, member order carries no semantic meaning. The two payloads below are equivalent in content:
 
 ```json
 {
@@ -72,11 +72,11 @@ JSON object là tập hợp các cặp name/value. Theo mô hình dữ liệu JS
 }
 ```
 
-Jackson streaming parser vẫn phát token theo đúng thứ tự vật lý xuất hiện trong input. Điều đó có nghĩa code thủ công sẽ nhìn thấy thứ tự khác nhau, dù ý nghĩa object không đổi.
+Jackson's streaming parser still emits tokens in the exact physical order they appear in the input. That means manual code sees different sequences even though the object's meaning has not changed.
 
-### 2.1. Databinding thông thường không phụ thuộc thứ tự property
+### 2.1. Standard Databinding Does Not Depend on Property Order
 
-Với POJO có setter hoặc field có thể được Jackson gán, databinding ánh xạ theo tên property:
+For a POJO with setters or fields assignable by Jackson, databinding maps by property name:
 
 ```java
 public class UserRequest {
@@ -96,23 +96,23 @@ UserRequest first = mapper.readValue(jsonInOneOrder, UserRequest.class);
 UserRequest second = mapper.readValue(jsonInAnotherOrder, UserRequest.class);
 ```
 
-Hai object có cùng dữ liệu sau deserialize nếu hai JSON chứa cùng property/value và không có logic setter phụ thuộc thứ tự.
+Both objects have identical data after deserialization if both JSON inputs contain the same property/value pairs and setters have no order-dependent logic.
 
-### 2.2. Khi nào thứ tự vẫn có thể ảnh hưởng?
+### 2.2. When Can Order Still Matter?
 
-Một số thiết kế có thể tạo ra phụ thuộc thứ tự ngoài ý muốn:
+Certain designs can introduce unintended order dependencies:
 
-- Setter của property này đọc property khác đã được gán trước đó.
-- Custom deserializer xử lý field theo trình tự và dùng giá trị chưa được đọc.
-- Constructor/factory cần nhiều creator property và code tự viết giả định thứ tự token.
-- Code streaming dừng sau khi đọc một field thay vì đọc hết object.
-- Parser được dùng để đọc cấu trúc có thứ tự như array, nơi vị trí thực sự mang ý nghĩa.
+- One property's setter reads another property that was set earlier.
+- A custom deserializer processes fields sequentially and uses a value that has not been read yet.
+- A constructor/factory needs multiple creator properties and custom code assumes a specific token order.
+- Streaming code stops after reading one field instead of reading the entire object.
+- The parser is reading an ordered structure like an array, where position actually carries meaning.
 
-Nếu cần logic phụ thuộc nhiều property, hãy thu thập giá trị rồi mới tạo object hoặc validate. Đừng để setter có side effect phụ thuộc property nào xuất hiện trước.
+If logic depends on multiple properties, collect all values first before constructing or validating the object. Avoid setters with side effects that depend on which property appears first.
 
-### 2.3. JsonPropertyOrder chỉ điều khiển chiều ghi
+### 2.3. JsonPropertyOrder Only Controls Serialization
 
-Annotation JsonPropertyOrder có thể quy định thứ tự property khi serialize:
+The JsonPropertyOrder annotation can specify property ordering during serialization:
 
 ```java
 @JsonPropertyOrder({ "id", "name", "active" })
@@ -123,13 +123,13 @@ public class UserResponse {
 }
 ```
 
-Annotation này hữu ích cho output ổn định, snapshot test hoặc tài liệu dễ đọc. Nó không yêu cầu parser đầu vào phải nhận property theo thứ tự đó. Không dùng JsonPropertyOrder như cơ chế sửa lỗi đọc stream có thứ tự field thay đổi.
+This annotation is useful for deterministic output, snapshot tests, or readable output. It does not require input parsers to receive properties in that order. Do not use JsonPropertyOrder as a fix for stream-reading code that breaks when field order changes.
 
-## 3. Trường thiếu khi dùng ObjectMapper
+## 3. Missing Fields When Using ObjectMapper
 
-Khi deserialize vào POJO, cách xử lý field thiếu phụ thuộc kiểu đích và cách tạo object.
+When deserializing into a POJO, missing-field handling depends on the target type and how the object is constructed.
 
-### 3.1. Field mutable giữ giá trị khởi tạo
+### 3.1. Mutable Fields Retain Initialized Values
 
 ```java
 public class SearchRequest {
@@ -141,11 +141,11 @@ public class SearchRequest {
 }
 ```
 
-Với JSON {}, nếu Jackson tạo object bằng constructor rồi không nhận property tương ứng, các giá trị khởi tạo có thể vẫn còn: query là "all", tags là collection rỗng và page là 1.
+With JSON {}, if Jackson instantiates the object via constructor and receives no matching properties, the initialized values can remain: query is "all", tags is an empty collection, and page is 1.
 
-Nếu JSON có {"query": null}, giá trị query có thể được gán null theo chính sách null. Missing và null do đó có thể dẫn đến hai trạng thái khác nhau.
+If the JSON has {"query": null}, query may be assigned null according to the null policy. Missing and null can therefore lead to two different states.
 
-### 3.2. Primitive và wrapper
+### 3.2. Primitives and Wrappers
 
 ```java
 public class CounterRequest {
@@ -154,13 +154,13 @@ public class CounterRequest {
 }
 ```
 
-Nếu cả hai property bị thiếu, giá trị Java mặc định lần lượt là 0 và null. Nếu JSON có explicit null cho count, Jackson mặc định có thể chuyển thành giá trị primitive mặc định; bật DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES nếu muốn từ chối.
+If both properties are absent, their Java defaults are 0 and null, respectively. If JSON contains an explicit null for count, Jackson by default may convert it to the primitive default value; enable DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES if you want to reject it.
 
-Nếu nghiệp vụ phải phân biệt “client không gửi count” với “client gửi count = 0”, primitive không đủ để biểu diễn trạng thái presence. Dùng Integer, một kiểu wrapper có cờ presence, hoặc DTO patch riêng.
+If business logic must distinguish "client did not send count" from "client sent count = 0", a primitive cannot represent presence state. Use Integer, a wrapper type with a presence flag, or a dedicated patch DTO.
 
-### 3.3. Creator property bị thiếu
+### 3.3. Missing Creator Properties
 
-Với constructor hoặc record, Jackson cần tạo object từ các tham số creator. Một tham số bị thiếu có thể nhận giá trị mặc định/null tùy kiểu và cấu hình. Có thể bật các feature:
+For constructors or records, Jackson must instantiate the object from creator parameters. A missing parameter may receive a default/null depending on type and configuration. You can enable these features:
 
 ```java
 ObjectMapper strictMapper = new ObjectMapper()
@@ -168,16 +168,16 @@ ObjectMapper strictMapper = new ObjectMapper()
     .enable(DeserializationFeature.FAIL_ON_NULL_CREATOR_PROPERTIES);
 ```
 
-- FAIL_ON_MISSING_CREATOR_PROPERTIES: báo lỗi khi creator property bắt buộc bị thiếu.
-- FAIL_ON_NULL_CREATOR_PROPERTIES: báo lỗi khi creator property nhận null.
+- FAIL_ON_MISSING_CREATOR_PROPERTIES: fails when a required creator property is missing.
+- FAIL_ON_NULL_CREATOR_PROPERTIES: fails when a creator property receives null.
 
-Hai feature này khác nhau. Một property có thể xuất hiện nhưng value là null; đó không phải missing. Nếu bật cả hai, cần chắc rằng mọi creator property của DTO đều thực sự bắt buộc.
+These two features are distinct. A property may be present with a value of null; that is not missing. If you enable both, ensure every creator property on the DTO is genuinely required.
 
-JsonProperty(required = true) chủ yếu cung cấp metadata required cho creator property; không nên giả định annotation đó tự biến mọi field mutable có setter thành bắt buộc trong mọi đường databinding. Với POJO mutable, dùng validation hoặc logic kiểm tra sau deserialize.
+JsonProperty(required = true) primarily provides required metadata for creator properties; do not assume that annotation automatically makes every mutable setter-backed field required across all databinding paths. For mutable POJOs, use validation or post-deserialization checks.
 
-### 3.4. Dùng JsonNode để phân biệt missing và null
+### 3.4. Using JsonNode to Distinguish Missing and Null
 
-Khi cần kiểm tra presence rõ ràng, có thể đọc JSON thành tree:
+When explicit presence checks are needed, read JSON into a tree:
 
 ```java
 JsonNode root = mapper.readTree(json);
@@ -186,21 +186,21 @@ boolean hasName = root.has("name");
 boolean nameIsNonNull = root.hasNonNull("name");
 
 if (!hasName) {
-    // Property không xuất hiện.
+    // Property did not appear.
 } else if (!nameIsNonNull) {
-    // Property xuất hiện với JSON null.
+    // Property appeared with JSON null.
 } else {
-    // Property có giá trị khác null.
+    // Property has a non-null value.
 }
 ```
 
-has("name") trả true cả khi property có explicit null. hasNonNull("name") chỉ trả true khi property tồn tại và không null. Với payload patch, hai kiểm tra này giúp quyết định giữ nguyên, xóa hoặc cập nhật giá trị.
+has("name") returns true even when the property has an explicit null. hasNonNull("name") returns true only when the property exists and is non-null. For patch payloads, these two checks determine whether to keep, clear, or update a value.
 
-## 4. Trường thừa/không biết khi dùng ObjectMapper
+## 4. Extra/Unknown Fields When Using ObjectMapper
 
-Một property được xem là unknown khi Jackson không tìm thấy property tương ứng trong kiểu đích và không có cơ chế xử lý khác như any-setter hoặc ignore rule.
+A property is considered unknown when Jackson finds no matching property on the target type and no other handler such as an any-setter or ignore rule applies.
 
-Ví dụ client mới gửi:
+For example, a new client sends:
 
 ```json
 {
@@ -210,35 +210,35 @@ Ví dụ client mới gửi:
 }
 ```
 
-Model server cũ không có nickname.
+The older server model does not have nickname.
 
 ### 4.1. FAIL_ON_UNKNOWN_PROPERTIES
 
-DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES điều khiển việc Jackson báo lỗi khi gặp property không được nhận diện sau khi đã thử các cơ chế xử lý khác. Feature này được bật theo mặc định trong Jackson databind thông thường, nhưng framework hoặc cấu hình ứng dụng có thể tắt nó.
+DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES controls whether Jackson fails when encountering an unrecognized property after trying other handling mechanisms. This feature is enabled by default in standard Jackson databind, though frameworks or application configs may disable it.
 
-Bật nghiêm ngặt:
+Enable strict mode:
 
 ```java
 ObjectMapper strictMapper = new ObjectMapper()
     .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Khi gặp nickname, deserialize sẽ thất bại nếu không có property, any-setter hoặc ignore rule phù hợp.
+Upon encountering nickname, deserialization fails if there is no matching property, any-setter, or ignore rule.
 
-Tắt để bỏ qua field mới:
+Disable to skip new fields:
 
 ```java
 ObjectMapper tolerantMapper = new ObjectMapper()
     .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Khi đó field không biết được bỏ qua. Đây là cách hỗ trợ forward compatibility cho consumer chỉ cần các field mà nó hiểu.
+Unknown fields are then skipped. This supports forward compatibility for consumers that only need the fields they understand.
 
-Không nên mặc định tắt strict mode ở mọi nơi. Với command hoặc request nhạy cảm, field lạ có thể chỉ ra client gửi sai tên property, sai version hoặc nhầm schema. Bỏ qua nó có thể làm request được xử lý thiếu dữ liệu mà không ai nhận ra.
+Avoid disabling strict mode globally everywhere by default. For sensitive commands or requests, an unknown field might indicate a client sent a misspelled property name, wrong version, or wrong schema. Ignoring it could cause the request to be processed with missing data unnoticed.
 
 ### 4.2. JsonIgnoreProperties(ignoreUnknown = true)
 
-Có thể đặt chính sách bỏ qua unknown field cho một DTO cụ thể:
+You can set an ignore-unknown policy for a specific DTO:
 
 ```java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -249,13 +249,13 @@ public class UserRequest {
 }
 ```
 
-Cách này giới hạn sự khoan dung cho kiểu đó, không cần thay đổi toàn mapper. Nó phù hợp với response DTO đọc từ producer có thể bổ sung field mà consumer không cần sử dụng.
+This scopes tolerance to that type without altering the whole mapper. It fits response DTOs read from a producer that may add fields the consumer does not need.
 
-Annotation ignoreUnknown không làm mất tác dụng của các lỗi parse khác. JSON sai cú pháp, kiểu value không chuyển được hoặc vi phạm creator constraint vẫn có thể gây lỗi.
+The ignoreUnknown annotation does not suppress other parse errors. Malformed JSON, unconvertible value types, or violated creator constraints can still cause errors.
 
-### 4.3. JsonAnySetter để giữ field mở rộng
+### 4.3. JsonAnySetter to Retain Extension Fields
 
-Nếu consumer cần giữ lại field chưa biết để chuyển tiếp hoặc lưu metadata, dùng any-setter:
+If a consumer needs to retain unknown fields for forwarding or metadata storage, use an any-setter:
 
 ```java
 public class ExtensibleUser {
@@ -273,7 +273,7 @@ public class ExtensibleUser {
 }
 ```
 
-Ví dụ JSON:
+JSON example:
 
 ```json
 {
@@ -285,13 +285,13 @@ Ví dụ JSON:
 }
 ```
 
-id được ánh xạ vào property đã biết; nickname và preferences được đưa vào map extra. Dùng JsonNode giúp giữ kiểu JSON tổng quát, bao gồm object, array, number, boolean và null.
+id is mapped to the known property; nickname and preferences are placed into the extra map. Using JsonNode preserves arbitrary JSON shapes, including objects, arrays, numbers, booleans, and null.
 
-JsonAnySetter phù hợp với extension point có chủ đích. Nếu dùng nó cho mọi DTO, lỗi chính tả như userNmae cũng có thể bị lưu như metadata thay vì phát hiện. Hãy xác định namespace hoặc prefix cho field mở rộng nếu hợp đồng cần phân biệt field chính với extension.
+JsonAnySetter suits intentional extension points. Using it on every DTO can cause typos like userNmae to be stored as metadata instead of caught. Define a namespace or prefix for extension fields if the contract needs to separate core fields from extensions.
 
-### 4.4. JsonAlias xử lý tên cũ, không phải field bất kỳ
+### 4.4. JsonAlias Handles Legacy Names, Not Arbitrary Fields
 
-Khi tên property đổi qua các version, JsonAlias có thể cho phép đọc nhiều tên đầu vào:
+When property names change across versions, JsonAlias can allow reading multiple input names:
 
 ```java
 public class AccountRequest {
@@ -303,15 +303,15 @@ public class AccountRequest {
 }
 ```
 
-Các tên user_id, legacyId và tên chính id đều có thể ánh xạ vào cùng property khi deserialize. Khi serialize, tên property chính vẫn được dùng; alias không tạo nhiều field output.
+The names user_id, legacyId, and the primary name id can all map to the same property during deserialization. During serialization, the primary property name is still used; aliases do not produce multiple output fields.
 
-Nếu client gửi đồng thời nhiều alias của cùng một property, kết quả có thể phụ thuộc thứ tự token và cách property được gán. Không nên dùng alias như cơ chế merge nhiều giá trị. Hãy từ chối hoặc định nghĩa rõ quy tắc khi hai tên cùng xuất hiện mà value mâu thuẫn.
+If a client sends multiple aliases of the same property simultaneously, the result can depend on token order and how the property is assigned. Do not use aliases as a multi-value merge mechanism. Reject or define explicit rules when two names appear together with conflicting values.
 
-## 5. Xử lý unknown field ở tầng streaming
+## 5. Handling Unknown Fields at the Streaming Layer
 
-Với JsonParser, không có databinding tự động để quyết định field nào đã biết. Code phải đọc tên field và xử lý token tương ứng.
+With JsonParser, there is no automatic databinding deciding which fields are known. Code must read each field name and handle the corresponding token.
 
-Một object thường có token theo dạng:
+An object typically has tokens in the form:
 
 ```text
 START_OBJECT
@@ -327,13 +327,13 @@ START_OBJECT
 END_OBJECT
 ```
 
-Khi gặp field không biết, phải tiêu thụ toàn bộ value của field đó trước khi đọc field tiếp theo. Value có thể là scalar, object lồng hoặc array; chỉ gọi nextToken() một lần là không đủ nếu value là cấu trúc lồng.
+When encountering an unknown field, you must consume that field's entire value before reading the next field. The value can be a scalar, nested object, or array; calling nextToken() only once is not enough if the value is a nested structure.
 
-### 5.1. Dùng skipChildren() để bỏ qua value lồng
+### 5.1. Using skipChildren() to Skip Nested Values
 
-JsonParser.skipChildren() bỏ qua toàn bộ object hoặc array hiện tại, đưa parser đến token kết thúc cấu trúc tương ứng. Với scalar, nó không cần bỏ qua thêm token.
+JsonParser.skipChildren() skips the entire current object or array, moving the parser to the matching structure-closing token. For scalars, no extra tokens need to be skipped.
 
-Ví dụ unknown field là object:
+Example where an unknown field is an object:
 
 ```json
 {
@@ -346,11 +346,11 @@ Ví dụ unknown field là object:
 }
 ```
 
-Nếu parser chỉ gọi nextToken() để bỏ futureMetadata, nó sẽ đứng ở START_OBJECT; vòng lặp bên ngoài có thể nhầm flags hoặc details là field trực tiếp của user. skipChildren() bảo đảm parser bỏ toàn bộ value lồng và quay lại đúng ranh giới object cha.
+If the parser only called nextToken() to skip futureMetadata, it would land on START_OBJECT; the outer loop could mistake flags or details for direct fields of user. skipChildren() ensures the parser bypasses the entire nested value and returns to the parent object's boundary.
 
-### 5.2. Mẫu đọc object theo tên field
+### 5.2. Pattern for Reading an Object by Field Name
 
-Ví dụ sau minh họa cách đọc thủ công một UserRequest với thứ tự property tùy ý. Field lạ được bỏ qua bằng skipChildren():
+The following example shows manual reading of UserRequest with arbitrary property order. Unknown fields are skipped via skipChildren():
 
 ```java
 public UserRequest readUser(JsonParser parser) throws IOException {
@@ -427,95 +427,95 @@ public UserRequest readUser(JsonParser parser) throws IOException {
 }
 ```
 
-Đây là ví dụ cho Java 17 trở lên vì dùng switch arrow. Với Java cũ hơn, thay bằng switch statement truyền thống. Ví dụ giả định parser đang đứng ở START_OBJECT; nếu được gọi từ custom deserializer, token hiện tại phải được kiểm tra theo đúng contract của deserializer.
+This example targets Java 17 or higher because it uses switch arrows. For older Java versions, replace with a traditional switch statement. The example assumes the parser is already positioned at START_OBJECT; if called from a custom deserializer, verify the current token according to the deserializer's contract.
 
-Điểm quan trọng trong vòng lặp:
+Key steps in the loop:
 
-1. Đọc FIELD_NAME.
-2. Lấy tên field bằng currentName().
-3. Gọi nextToken() để đến value.
-4. Xử lý theo tên và loại token.
-5. Với field không biết, gọi skipChildren() để bỏ toàn bộ value nếu là object/array.
-6. Tiếp tục cho đến END_OBJECT.
+1. Read FIELD_NAME.
+2. Get the field name via currentName().
+3. Call nextToken() to reach the value.
+4. Process based on name and token type.
+5. For unknown fields, call skipChildren() to skip the whole value if it is an object/array.
+6. Continue until END_OBJECT.
 
-Không có nhánh nào yêu cầu id phải xuất hiện trước name hoặc active.
+No branch assumes id must appear before name or active.
 
-### 5.3. Giữ unknown field thay vì bỏ qua
+### 5.3. Keeping Unknown Fields Instead of Skipping
 
-Nếu muốn lưu field chưa biết, có thể đọc chúng thành JsonNode bằng codec:
+If you want to store unknown fields, you can read them as JsonNode via the codec:
 
 ```java
 JsonNode extraValue = parser.getCodec().readTree(parser);
 extraFields.put(fieldName, extraValue);
 ```
 
-Khi gọi readTree(parser), parser tiêu thụ toàn bộ value hiện tại, kể cả object/array lồng. Đây là lựa chọn tiện lợi nếu cần giữ cấu trúc JSON tùy ý. Tuy nhiên, nó tạo tree cho value đó; với payload rất lớn, bỏ qua bằng skipChildren() hoặc xử lý streaming riêng sẽ tiết kiệm bộ nhớ hơn.
+When calling readTree(parser), the parser consumes the entire current value, including nested objects/arrays. This is convenient when preserving arbitrary JSON structures. However, it allocates a tree for that value; for very large payloads, skipping with skipChildren() or custom streaming saves more memory.
 
-## 6. Trường thiếu trong code streaming
+## 6. Missing Fields in Streaming Code
 
-Trong code streaming thủ công, ứng dụng tự quyết định field nào bắt buộc. Cách đơn giản là giữ cờ seen cho từng field:
+In manual streaming code, the application decides which fields are required. A simple technique is maintaining a seen flag per field:
 
 ```java
 boolean idSeen = false;
 boolean nameSeen = false;
 
-// Trong switch:
+// Inside switch:
 case "id" -> {
     idSeen = true;
-    // Đọc giá trị id.
+    // Read id value.
 }
 case "name" -> {
     nameSeen = true;
-    // Đọc giá trị name.
+    // Read name value.
 }
 
-// Sau END_OBJECT:
+// After END_OBJECT:
 if (!idSeen) {
     throw new IllegalArgumentException("Missing id");
 }
 ```
 
-Cờ seen phân biệt:
+The seen flag distinguishes:
 
-- Không có field: seen == false.
-- Có field với null: seen == true, value Java có thể null.
-- Có field với giá trị: seen == true, value khác null.
+- Field absent: seen == false.
+- Field present with null: seen == true, Java value may be null.
+- Field present with a value: seen == true, non-null value.
 
-Nếu chỉ kiểm tra id == null, hai trường hợp đầu sẽ bị gộp lại. Với PATCH, sự khác biệt này thường quyết định giữ nguyên hay xóa dữ liệu.
+Checking only id == null conflates the first two cases. For PATCH operations, that distinction often determines whether to leave data untouched or clear it.
 
-### 6.1. Giá trị mặc định và required field
+### 6.1. Default Values and Required Fields
 
-Mỗi field cần một chính sách được ghi rõ:
+Every field needs a clearly documented policy:
 
-| Field | Missing | Explicit null | Giá trị hợp lệ |
+| Field | Missing | Explicit Null | Valid Value |
 |---|---|---|---|
-| id bắt buộc | Báo lỗi | Báo lỗi | Gán giá trị |
-| description tùy chọn | Giữ default | Gán null hoặc bỏ qua theo hợp đồng | Gán giá trị |
-| active có default true | Giữ true | Báo lỗi hoặc xử lý riêng | Gán true/false |
-| tags collection | Giữ list rỗng | Null, empty hoặc skip theo hợp đồng | Gán collection |
+| Required id | Fail | Fail | Assign value |
+| Optional description | Keep default | Assign null or ignore per contract | Assign value |
+| active defaulting to true | Keep true | Fail or handle specially | Assign true/false |
+| tags collection | Keep empty list | Null, empty, or skip per contract | Assign collection |
 
-Không nên dùng một default chung cho mọi kiểu. 0, false, null và empty collection có thể là dữ liệu hợp lệ khác nhau.
+Do not use a single shared default across all types. 0, false, null, and an empty collection can all represent distinct valid data.
 
-### 6.2. Creator và thứ tự field
+### 6.2. Creators and Field Order
 
-Một custom parser có thể nhận field theo thứ tự bất kỳ bằng cách thu thập giá trị vào biến tạm rồi tạo object sau khi đọc xong:
+A custom parser can accept fields in any order by collecting values into temporary variables and instantiating the object after finishing the read:
 
 ```java
 String id = null;
 String name = null;
 Integer priority = null;
 
-// Đọc các field bất kỳ thứ tự, lưu vào biến tạm.
-// Sau END_OBJECT, validate required/null/range.
+// Read fields in any order, storing into temporary variables.
+// After END_OBJECT, validate required/null/range.
 
 return new Task(id, name, priority);
 ```
 
-Đây là cách an toàn cho constructor bất biến cần nhiều property. Không tạo object ngay khi gặp field đầu tiên nếu constructor cần các field có thể xuất hiện sau đó.
+This is a safe pattern for immutable constructors requiring multiple properties. Do not instantiate the object on the first field if the constructor needs fields that may appear later.
 
-## 7. Nested object và array trong streaming
+## 7. Nested Objects and Arrays in Streaming
 
-Khi field đã biết chứa object lồng, có thể chuyển parser cho databinding:
+When a known field holds a nested object, you can delegate the parser to databinding:
 
 ```java
 case "address" -> {
@@ -529,7 +529,7 @@ case "address" -> {
 }
 ```
 
-Với array:
+For an array:
 
 ```java
 case "roles" -> {
@@ -546,13 +546,13 @@ case "roles" -> {
 }
 ```
 
-readValueAs dùng codec đã gắn với parser để đọc value hiện tại thành kiểu đích. Khi xử lý xong, parser được đưa đến token sau cấu trúc vừa đọc, nhờ vậy vòng lặp object cha tiếp tục đúng ranh giới.
+readValueAs uses the codec attached to the parser to read the current value into the target type. Once finished, the parser is positioned after the structure just read, allowing the parent object's loop to continue on the exact boundary.
 
-Nếu không có codec gắn với parser, có thể dùng ObjectMapper.readValue(parser, type) hoặc tự duyệt token. Trong custom deserializer, parser.getCodec() thường là mapper/codec của lần đọc hiện tại.
+If no codec is attached to the parser, use ObjectMapper.readValue(parser, type) or traverse tokens manually. Inside a custom deserializer, parser.getCodec() is typically the mapper/codec of the active read.
 
-## 8. Duplicate field là tình huống riêng
+## 8. Duplicate Fields Are a Separate Scenario
 
-JSON object có thể xuất hiện cùng một tên property nhiều lần trong input:
+A JSON object can contain the same property name multiple times in the input:
 
 ```json
 {
@@ -561,9 +561,9 @@ JSON object có thể xuất hiện cùng một tên property nhiều lần tron
 }
 ```
 
-Duplicate field không giống unknown field hoặc field order. Nếu consumer không định nghĩa chính sách, các lần gán có thể khiến giá trị sau ghi đè giá trị trước trong một số đường mapping. Điều này có thể gây khác biệt giữa parser, proxy, validator và ứng dụng phía sau.
+Duplicate fields are different from unknown fields or field ordering. If the consumer defines no policy, repeated assignments can cause later values to overwrite earlier ones in some mapping paths. This can create discrepancies across parsers, proxies, validators, and downstream applications.
 
-Có thể bật strict duplicate detection ở JsonFactory:
+You can enable strict duplicate detection on JsonFactory:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -573,42 +573,42 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Với Jackson 2.x, API builder/feature có thể khác đôi chút theo phiên bản; JsonParser.Feature.STRICT_DUPLICATE_DETECTION là cách cấu hình tương ứng ở các API cũ. Hãy dùng API được hỗ trợ bởi dependency đang dùng và kiểm thử với phiên bản thực tế.
+In Jackson 2.x, builder/feature APIs vary slightly across versions; JsonParser.Feature.STRICT_DUPLICATE_DETECTION is the corresponding setting in older APIs. Use the API supported by your dependency and test against the actual version.
 
-Nếu duplicate field không bị từ chối, hãy quy định rõ last-value-wins, first-value-wins hay merge semantics. Với dữ liệu bảo mật, quyền hạn hoặc chữ ký, từ chối duplicate thường là lựa chọn an toàn hơn.
+If duplicate fields are not rejected, specify last-value-wins, first-value-wins, or merge semantics explicitly. For security, authorization, or signature data, rejecting duplicates is generally the safer choice.
 
-## 9. Các chính sách tương thích schema
+## 9. Schema Compatibility Policies
 
-Không có một chính sách đúng cho mọi hệ thống. Consumer nên chọn mức nghiêm ngặt theo loại dữ liệu và vai trò của nó.
+No single policy suits every system. Consumers should choose strictness based on data type and role.
 
-| Chính sách | Khi gặp field thừa | Khi thiếu field tùy chọn | Ưu điểm | Rủi ro |
+| Policy | On Extra Field | On Missing Optional Field | Pros | Risks |
 |---|---|---|---|---|
-| Strict | Báo lỗi | Chấp nhận theo default | Phát hiện schema drift sớm | Producer thêm field có thể làm consumer cũ lỗi. |
-| Ignore unknown | Bỏ qua | Chấp nhận theo default | Hỗ trợ producer thêm field | Có thể che lỗi chính tả hoặc field bắt buộc bị đổi tên. |
-| Capture unknown | Lưu vào extension map | Chấp nhận theo default | Giữ thông tin mới để forward/store | Tăng bộ nhớ và cần namespace rõ. |
-| Version-specific DTO | Theo schema của version | Theo contract version | Hợp đồng rõ, dễ deprecate | Cần duy trì nhiều DTO/mapping. |
+| Strict | Fail | Accept with default | Detects schema drift early | Producer adding a field can break older consumers. |
+| Ignore unknown | Skip | Accept with default | Supports producers adding fields | Can mask typos or renamed required fields. |
+| Capture unknown | Store in extension map | Accept with default | Preserves new info to forward/store | Increases memory and needs clear namespacing. |
+| Version-specific DTO | Follow version schema | Follow version contract | Clear contract, easy deprecation | Must maintain multiple DTOs/mappings. |
 
-### 9.1. Producer thêm field
+### 9.1. Producer Adds a Field
 
-Nếu producer bổ sung field optional và consumer cũ không cần nó, ignore unknown hoặc capture unknown giúp consumer tiếp tục hoạt động. Nếu field mới làm thay đổi semantics của field cũ, bỏ qua field mới có thể không đủ để bảo đảm tương thích.
+If a producer adds an optional field and an older consumer does not need it, ignoring unknown or capturing unknown keeps the consumer running. If the new field alters the semantics of an existing field, simply ignoring the new field may not be enough to maintain compatibility.
 
-### 9.2. Producer bỏ field
+### 9.2. Producer Removes a Field
 
-Nếu consumer vẫn cần field đã bị bỏ, missing field phải được phát hiện bằng required check hoặc validation. Đừng tự gán giá trị mặc định có thể gây hành vi sai, ví dụ isAdmin = false khi field quyền hạn bị thiếu do lỗi producer.
+If a consumer still relies on a removed field, the missing field must be caught by required checks or validation. Do not silently assign a default that causes incorrect behavior, such as isAdmin = false when a permission field is missing due to a producer bug.
 
-### 9.3. Đổi tên field
+### 9.3. Renaming a Field
 
-Có thể dùng JsonAlias trong giai đoạn chuyển đổi để đọc cả tên cũ và tên mới. Output nên dùng tên chuẩn của version hiện tại. Sau khi client cũ được chuyển đổi, loại bỏ alias trong một thay đổi có kiểm soát.
+You can use JsonAlias during a transition window to read both old and new names. Output should use the canonical name of the current version. After old clients migrate, remove the alias in a controlled change.
 
-### 9.4. Thay đổi kiểu field
+### 9.4. Changing a Field's Type
 
-Đổi count từ number sang string, hoặc object sang scalar, thường là breaking change. Không nên dựa vào coercion ngầm để hỗ trợ tất cả payload. Dùng field mới/version mới hoặc custom deserializer có quy tắc rõ và thời hạn kết thúc.
+Changing count from number to string, or object to scalar, is usually a breaking change. Do not rely on implicit coercion to support all payloads. Use a new field/version or a custom deserializer with explicit rules and a deprecation deadline.
 
-## 10. DeserializationProblemHandler cho chính sách dùng chung
+## 10. DeserializationProblemHandler for Shared Policies
 
-Khi nhiều DTO cần xử lý unknown property theo một quy tắc chung, Jackson có DeserializationProblemHandler. Handler có thể được đăng ký với mapper để can thiệp khi gặp unknown property.
+When multiple DTOs need to handle unknown properties with a shared rule, Jackson provides DeserializationProblemHandler. A handler can be registered on the mapper to intercept unknown properties.
 
-Ví dụ:
+Example:
 
 ```java
 public class UnknownFieldHandler extends DeserializationProblemHandler {
@@ -621,28 +621,28 @@ public class UnknownFieldHandler extends DeserializationProblemHandler {
             String propertyName) throws IOException {
 
         parser.skipChildren();
-        // Có thể ghi metric tên field và loại DTO ở đây.
+        // Metrics for field name and DTO type can be recorded here.
         return true;
     }
 }
 ```
 
-Đăng ký:
+Registration:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.addHandler(new UnknownFieldHandler());
 ```
 
-Handler trả true khi đã xử lý property. Nếu trả false, cơ chế xử lý tiếp theo có thể báo lỗi unknown property theo cấu hình. Handler dùng chung nên tránh ghi log toàn bộ value vì có thể chứa dữ liệu nhạy cảm hoặc payload lớn. Chỉ ghi metadata cần thiết như tên field, loại DTO và version.
+The handler returns true when it has handled the property. If it returns false, subsequent handling may fail on the unknown property as configured. Shared handlers should avoid logging full values because they can contain sensitive data or large payloads. Log only necessary metadata such as field name, DTO type, and version.
 
-Nếu chỉ một DTO cần ignore hoặc capture field, annotation JsonIgnoreProperties/JsonAnySetter thường dễ đọc hơn handler toàn mapper.
+If only a single DTO needs to ignore or capture fields, JsonIgnoreProperties/JsonAnySetter annotations are usually easier to read than a mapper-wide handler.
 
-## 11. Đọc nhiều object liên tiếp theo luồng
+## 11. Reading Multiple Consecutive Objects in a Stream
 
-Một số nguồn truyền nhiều JSON document hoặc record liên tiếp thay vì một array bao ngoài. Khi dùng streaming, mỗi record cần được xử lý độc lập và parser phải tiêu thụ hết object hiện tại.
+Some sources stream multiple JSON documents or consecutive records instead of an enclosing array. When streaming, each record must be handled independently and the parser must consume the entire current object.
 
-Ví dụ đọc một JSON array lớn:
+Example reading a large JSON array:
 
 ```java
 try (JsonParser parser = factory.createParser(inputStream)) {
@@ -657,15 +657,15 @@ try (JsonParser parser = factory.createParser(inputStream)) {
 }
 ```
 
-Databinding cho từng phần tử vẫn xử lý property theo tên và theo chính sách unknown/missing đã cấu hình. Nếu thay bằng parser thủ công, phải đọc hết từng object, bao gồm nested values, trước khi chuyển sang record tiếp theo.
+Per-element databinding still matches properties by name and respects the configured unknown/missing policies. If replaced by a manual parser, every object—including nested values—must be completely read before advancing to the next record.
 
-Với nguồn JSON Lines (mỗi dòng một JSON document), cách đọc thường là tách theo dòng rồi tạo parser cho từng record hoặc dùng API đọc sequence phù hợp. Không được giả định newline trong mọi JSON string là ranh giới record nếu format nguồn không phải JSON Lines.
+For JSON Lines sources (one JSON document per line), reading typically splits by line and creates a parser per record, or uses an appropriate sequence-reading API. Do not assume newlines inside arbitrary JSON strings represent record boundaries if the source format is not JSON Lines.
 
-## 12. Kiểm thử missing, extra và order
+## 12. Testing Missing, Extra, and Ordering Cases
 
-Nên tách test theo từng hành vi để biết chính sách nào được áp dụng.
+Split tests by individual behavior so you know which policy is in effect.
 
-### 12.1. Test thứ tự property không ảnh hưởng kết quả
+### 12.1. Testing That Property Order Does Not Affect Results
 
 ```java
 @Test
@@ -686,7 +686,7 @@ void acceptsPropertiesInDifferentOrders() throws Exception {
 }
 ```
 
-### 12.2. Test unknown property strict và lenient
+### 12.2. Testing Strict and Lenient Unknown Properties
 
 ```java
 @Test
@@ -716,9 +716,9 @@ void lenientMapperIgnoresUnknownProperty() throws Exception {
 }
 ```
 
-Nếu DTO có JsonAnySetter hoặc JsonIgnoreProperties, hãy test riêng vì chúng có thể xử lý unknown field trước khi feature toàn mapper quyết định.
+If a DTO uses JsonAnySetter or JsonIgnoreProperties, test them explicitly because they can process unknown fields before the mapper-wide feature takes effect.
 
-### 12.3. Test missing khác explicit null
+### 12.3. Testing Missing vs. Explicit Null
 
 ```java
 @Test
@@ -734,53 +734,53 @@ void distinguishesMissingAndExplicitNullWithTreeModel() throws Exception {
 }
 ```
 
-### 12.4. Test unknown nested value được bỏ qua hoàn toàn
+### 12.4. Testing That Unknown Nested Values Are Completely Skipped
 
-Với streaming parser thủ công, tạo unknown field chứa object và array lồng sâu rồi đặt field đã biết ở phía sau. Test phải xác nhận field phía sau vẫn được đọc đúng. Đây là cách phát hiện lỗi quên gọi skipChildren().
+For manual streaming parsers, construct an unknown field containing deeply nested objects and arrays, and place a known field after it. The test must verify the trailing field is still read properly. This catches forgotten skipChildren() calls.
 
-### 12.5. Test duplicate property
+### 12.5. Testing Duplicate Properties
 
-Nếu bật strict duplicate detection, xác nhận object có hai property cùng tên bị từ chối. Test cả duplicate ở object lồng nhau nếu hợp đồng yêu cầu phát hiện trên toàn bộ document.
+If strict duplicate detection is enabled, verify that an object with two same-named properties is rejected. Also test duplicates inside nested objects if the contract requires whole-document detection.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to Fix |
 |---|---|---|
-| Field bị gán nhầm khi producer đổi thứ tự | Code streaming đọc theo vị trí token | Dispatch theo currentName() và đọc hết object. |
-| Unknown nested object làm parser lệch trạng thái | Chỉ gọi nextToken() một lần để bỏ field | Gọi skipChildren() hoặc đọc toàn bộ value bằng codec. |
-| Consumer cũ lỗi khi producer thêm field | FAIL_ON_UNKNOWN_PROPERTIES đang bật | Chọn ignore/capture/versioning theo hợp đồng. |
-| Sai dữ liệu khi field bị thiếu | Dùng primitive/default mà không validate presence | Dùng wrapper/cờ seen hoặc required creator feature. |
-| Không phân biệt null và missing | Chỉ kiểm tra giá trị Java cuối cùng | Dùng seen, JsonNode.has/hasNonNull hoặc presence wrapper. |
-| Field đổi tên khiến property thành null | Consumer không có alias hoặc version mapping | Dùng JsonAlias có thời hạn hoặc DTO version mới. |
-| Unknown field typo bị âm thầm bỏ qua | Tắt unknown-property strict mode toàn cục | Giới hạn ignore ở DTO phù hợp hoặc giữ strict cho command. |
-| Duplicate property tạo kết quả không rõ | Không có duplicate detection | Bật strict duplicate detection hoặc định nghĩa rõ semantics. |
-| Setter cho kết quả khác theo order | Setter phụ thuộc trạng thái field khác | Thu thập rồi validate/map sau khi đọc xong object. |
+| Fields misassigned when producer changes order | Streaming code reads by token position | Dispatch by currentName() and read the whole object. |
+| Unknown nested object throws parser out of sync | Calling nextToken() only once to skip field | Call skipChildren() or read the whole value via codec. |
+| Old consumer breaks when producer adds a field | FAIL_ON_UNKNOWN_PROPERTIES is enabled | Choose ignore/capture/versioning per contract. |
+| Wrong data when a field is missing | Using primitives/defaults without presence validation | Use wrappers/seen flags or required creator features. |
+| Failing to distinguish null and missing | Checking only the final Java value | Use seen flags, JsonNode.has/hasNonNull, or presence wrappers. |
+| Renamed field leaves property null | Consumer lacks alias or version mapping | Use time-bounded JsonAlias or new versioned DTO. |
+| Typo in unknown field silently ignored | Disabling strict unknown-property mode globally | Scope ignore to suitable DTOs or keep strict for commands. |
+| Duplicate properties produce ambiguous results | No duplicate detection | Enable strict duplicate detection or define explicit semantics. |
+| Setter produces order-dependent results | Setter depends on another field's state | Collect values first, then validate/map after reading the object. |
 
-## 14. Chọn chính sách theo loại consumer
+## 14. Choosing a Policy by Consumer Type
 
-| Consumer | Missing field | Extra field | Field order |
+| Consumer | Missing Field | Extra Field | Field Order |
 |---|---|---|---|
-| Public API command | Validate required; default có chủ đích | Thường strict hoặc chỉ ignore ở extension point | Luôn theo tên property |
-| Public API response client | Theo schema/version | Client nên bỏ qua field chưa biết nếu contract hỗ trợ forward compatibility | Không phụ thuộc order |
-| Event consumer cần forward metadata | Presence-aware | Capture unknown field nếu cần chuyển tiếp | Không phụ thuộc order |
-| Import file do người dùng cung cấp | Validate required và kiểu dữ liệu | Có thể báo lỗi để phát hiện file sai schema | Không phụ thuộc thứ tự object property |
-| High-throughput streaming | Cờ presence tối thiểu, validation đúng mức | skipChildren() cho field không cần | Dispatch theo field name, tránh tạo tree không cần thiết |
+| Public API command | Validate required; intentional defaults | Usually strict, or ignore only at extension points | Always by property name |
+| Public API response client | Per schema/version | Client should skip unknown fields if contract supports forward compatibility | Order-independent |
+| Event consumer needing to forward metadata | Presence-aware | Capture unknown fields if forwarding is required | Order-independent |
+| User-supplied import file | Validate required and data types | Can reject to catch schema-invalid files | Independent of object property order |
+| High-throughput streaming | Minimal presence flags, appropriate validation | skipChildren() for unneeded fields | Dispatch by field name, avoid unnecessary trees |
 
-Không nên áp dụng ignore unknown cho mọi consumer chỉ để giảm lỗi. Với dữ liệu đầu vào do người dùng hoặc command thay đổi trạng thái, báo lỗi sớm có thể tốt hơn việc chấp nhận payload sai. Với response/event do producer độc lập phát triển, bỏ qua field mới có thể là lựa chọn hợp lý nếu các field đã biết vẫn giữ nguyên semantics.
+Do not apply ignore-unknown across every consumer just to suppress errors. For user-supplied input or state-mutating commands, failing fast may be far better than accepting malformed payloads. For responses/events produced independently, skipping new fields can be sensible when existing fields retain their semantics.
 
-## 15. Nguyên tắc triển khai
+## 15. Implementation Principles
 
-1. Phân biệt missing, explicit null, empty value và default.
-2. Không giả định property trong JSON object xuất hiện theo một thứ tự cố định.
-3. Trong streaming code, đọc FIELD_NAME, lấy tên và dispatch value theo tên đó.
-4. Khi bỏ unknown field có object/array lồng, dùng skipChildren() để tiêu thụ toàn bộ value.
-5. Chỉ bỏ unknown field khi hợp đồng cho phép; cân nhắc strict mode cho command và input nhạy cảm.
-6. Dùng JsonAnySetter khi cần giữ extension field; dùng JsonAlias cho tên cũ đã biết.
-7. Với field bắt buộc, kiểm tra presence riêng; đừng suy ra missing chỉ từ giá trị null cuối cùng.
-8. Dùng creator features cho constructor/record khi mọi creator property cần được kiểm soát.
-9. Xem duplicate field là vấn đề riêng và bật strict duplicate detection nếu cần.
-10. Tránh setter có side effect phụ thuộc thứ tự property.
-11. Giữ DTO theo version khi schema hoặc semantics thay đổi không tương thích.
-12. Test payload có field thiếu, field thừa, nested unknown value, thứ tự khác nhau và duplicate field.
+1. Distinguish missing, explicit null, empty values, and defaults.
+2. Never assume properties inside a JSON object appear in a fixed order.
+3. In streaming code, read FIELD_NAME, extract the name, and dispatch the value by that name.
+4. When skipping an unknown field containing nested objects/arrays, use skipChildren() to consume the whole value.
+5. Ignore unknown fields only when the contract permits it; consider strict mode for commands and sensitive inputs.
+6. Use JsonAnySetter when extension fields must be kept; use JsonAlias for known legacy names.
+7. For required fields, check presence separately; do not infer missing solely from a final null value.
+8. Use creator features for constructors/records when all creator properties must be enforced.
+9. Treat duplicate fields as a distinct concern and enable strict duplicate detection if required.
+10. Avoid setters with side effects dependent on property order.
+11. Keep versioned DTOs when schemas or semantics change incompatibly.
+12. Test payloads with missing fields, extra fields, nested unknown values, varying orders, and duplicate fields.
 
-Khi đọc JSON theo luồng, thứ tự token là thứ tự byte trong tài liệu; tên property mới là khóa để diễn giải object. Databinding của Jackson giúp xử lý phần lớn khác biệt thứ tự, còn code streaming thủ công phải tự duy trì nguyên tắc đó. Chính sách missing và unknown cần được chọn theo hợp đồng API, đồng thời được kiểm thử rõ ràng để schema có thể phát triển mà consumer vẫn xử lý dữ liệu đúng.
+When reading JSON as a stream, token order follows the document's byte order; property names are the keys for interpreting objects. Jackson's databinding handles most order differences automatically, while manual streaming code must maintain that discipline itself. Missing and unknown policies should be chosen per API contract and tested explicitly so schemas can evolve while consumers continue processing data accurately.

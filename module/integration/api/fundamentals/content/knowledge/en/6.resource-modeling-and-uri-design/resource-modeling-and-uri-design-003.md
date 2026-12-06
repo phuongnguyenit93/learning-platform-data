@@ -1,168 +1,168 @@
-# Chọn định danh ổn định và tránh để lộ chi tiết lưu trữ
+# Choosing Stable Identifiers and Avoiding Storage Detail Leakage
 
-> **Chương:** Mô hình tài nguyên và thiết kế URI  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** Resource Modeling and URI Design  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-API là **hợp đồng giao tiếp giữa các hệ thống**. Khi API trả mã vận đơn như `shp_7K3P9F`, hệ thống khác có thể lưu mã đó trong đơn hàng, báo cáo, lịch sử giao dịch, webhook hoặc các quy trình đối soát. Mã đã công bố trở thành **điểm tham chiếu lâu dài**, dù bảng dữ liệu hay hạ tầng phía cung cấp thay đổi.
+An API is a **communication contract between systems**. When an API returns a shipment ID such as `shp_7K3P9F`, other systems may store that ID in orders, reports, transaction logs, webhooks, or reconciliation processes. A published code becomes a **long-term reference point**, even if the provider's database tables or infrastructure change.
 
-Giả sử hãng vận chuyển chuyển từ một cơ sở dữ liệu đơn sang nhiều phân vùng. Nếu ID bên ngoài phụ thuộc trực tiếp vào khóa dòng, tên bảng hoặc máy chủ, hệ thống bán hàng có thể không còn tìm được vận đơn đã lưu. Nếu URI chứa địa chỉ email hoặc mã vùng nội bộ, API còn vô tình làm lộ dữ liệu và buộc consumer phụ thuộc vào chi tiết mà provider muốn tự do thay đổi.
+Suppose a shipping carrier migrates from a single database to multiple shards. If the external ID directly depends on a row key, table name, or host, the sales system may no longer find stored shipments. If the URI contains an email address or internal region code, the API also inadvertently leaks data and forces consumers to depend on details the provider wants freedom to change.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **danh tính tài nguyên**, **ID công khai**, **khóa DB nội bộ**, **mã nghiệp vụ**, **mã đối tác** và **URI**.
-2. Chọn định danh ổn định theo phạm vi duy nhất, quyền sở hữu và vòng đời của tài nguyên.
-3. Cân nhắc opaque ID, UUID, mã số, slug, business key và khóa ghép theo nhu cầu tích hợp.
-4. Thiết kế URI không để lộ chi tiết lưu trữ hoặc thông tin cá nhân không cần thiết.
-5. Xử lý tham chiếu khi đổi tên, di chuyển dữ liệu, chuyển tenant, hợp nhất, xóa hoặc đổi phiên bản API.
-6. Viết tiêu chí chấp nhận kiểm tra tính bền vững của ID, phân quyền và khả năng tương thích.
+1. Distinguish **resource identity**, **public ID**, **internal DB key**, **business code**, **partner code**, and **URI**.
+2. Choose stable identifiers based on uniqueness scope, ownership, and resource lifecycle.
+3. Weigh opaque IDs, UUIDs, numeric IDs, slugs, business keys, and composite keys against integration needs.
+4. Design URIs that do not expose storage details or unnecessary personal information.
+5. Handle references during renames, data migrations, tenant transfers, merges, deletions, or API version changes.
+6. Write acceptance criteria testing ID durability, authorization, and compatibility.
 
-## 1. Danh tính tài nguyên khác vị trí lưu tài nguyên
+## 1. Resource identity differs from resource storage location
 
-Một vận đơn có thể có những thông tin sau:
+A shipment may carry the following information:
 
-| Khái niệm | Ví dụ | Ai sử dụng? |
+| Concept | Example | Who uses it? |
 | --- | --- | --- |
-| **Danh tính nghiệp vụ** | Lần giao đầu tiên của đơn `order-8245` | Các quy tắc nghiệp vụ |
-| **Public resource ID** | `shp_7K3P9F` | Consumer gọi API và nhận event |
-| **DB primary key** | `shipment_row_id = 84513` | DB và logic nội bộ |
-| **Vị trí lưu trữ** | Bảng `shipments`, shard 3 | Hạ tầng provider |
-| **URI** | `/v1/shipments/shp_7K3P9F` | Client truy cập tài nguyên |
-| **Representation** | JSON chứa `status`, `trackingCode` | Người đọc response |
+| **Business identity** | First delivery of order `order-8245` | Business rules |
+| **Public resource ID** | `shp_7K3P9F` | Consumers calling APIs and receiving events |
+| **DB primary key** | `shipment_row_id = 84513` | DB and internal logic |
+| **Storage location** | Table `shipments`, shard 3 | Provider infrastructure |
+| **URI** | `/v1/shipments/shp_7K3P9F` | Clients accessing the resource |
+| **Representation** | JSON containing `status`, `trackingCode` | Response readers |
 
-Một tài nguyên vẫn là **cùng vận đơn** khi trạng thái từ `CREATED` chuyển sang `IN_TRANSIT`, tên hiển thị đổi, hoặc bản ghi được chuyển từ DB A sang DB B. Vì vậy, ID được chọn cho hợp đồng nên theo **bản sắc nghiệp vụ bền vững**, thay vì theo địa chỉ vật lý của bản ghi.
+A resource remains **the same shipment** when its status changes from `CREATED` to `IN_TRANSIT`, its display name changes, or the record is moved from DB A to DB B. Therefore, the ID chosen for the contract should follow **durable business identity**, rather than the physical address of the record.
 
-Ví dụ:
+Example:
 
 ```text
-Trước migration:
+Before migration:
 DB A: row_id=84513, public_id=shp_7K3P9F
 
-Sau migration:
+After migration:
 DB B: row_id=301, public_id=shp_7K3P9F
 
-Client vẫn gọi:
+Client still calls:
 GET /v1/shipments/shp_7K3P9F
 ```
 
-Khóa `row_id` có thể thay đổi mà không làm hỏng tham chiếu bên ngoài, vì provider duy trì ánh xạ tới `public_id`.
+The `row_id` key can change without breaking external references, because the provider maintains the mapping to `public_id`.
 
-**Không phải mọi hệ thống đều bắt buộc tách public ID khỏi DB key.** Nếu một khóa DB được chủ động công bố và provider cam kết giữ nó ổn định, khóa đó có thể là ID công khai hợp lệ. Vấn đề là **đừng vô tình biến một chi tiết lưu trữ dễ thay đổi thành lời hứa lâu dài**.
+**Not every system is required to separate the public ID from the DB key.** If a DB key is intentionally published and the provider commits to keeping it stable, that key can be a valid public ID. The point is **not to accidentally turn a mutable storage detail into a long-term promise**.
 
-### 1.1. ID không đồng nghĩa URI hoặc biểu diễn
+### 1.1. An ID is not synonymous with a URI or a representation
 
-ID `shp_7K3P9F` là mã định danh trong phạm vi do hợp đồng quy định. URI `/v1/shipments/shp_7K3P9F` là địa chỉ để truy cập tài nguyên trong một giao diện API cụ thể. JSON trả về là **biểu diễn tại thời điểm đọc**. Một tài nguyên có thể có nhiều representation, ví dụ JSON cho API và PDF cho tài liệu tải xuống.
+The ID `shp_7K3P9F` is an identifier within a scope defined by the contract. The URI `/v1/shipments/shp_7K3P9F` is the address used to access the resource in a specific API interface. The returned JSON is a **representation at the time of reading**. A resource can have multiple representations, such as JSON for APIs and PDF for downloadable documents.
 
-Có thể đổi cách trình bày JSON mà không đổi ID. Việc nâng `/v1` lên `/v2` có thể tạo URI khác nhưng vẫn chỉ cùng tài nguyên. Nếu URI cũ bị ngừng hỗ trợ, cần chính sách tương thích riêng; **ổn định ID không tự bảo đảm mọi URI có chứa ID sống mãi**.
+The JSON layout can change without changing the ID. Upgrading `/v1` to `/v2` may produce a different URI while still pointing to the same resource. If the old URI is deprecated, a separate compatibility policy is needed; **ID stability does not automatically guarantee that every URI containing the ID lives forever**.
 
-## 2. Phân biệt các loại mã khi thiết kế API
+## 2. Distinguishing types of identifiers when designing APIs
 
-| Loại mã | Chức năng | Ví dụ | Có nên coi là ID tài nguyên? |
+| Code type | Function | Example | Should it be treated as a resource ID? |
 | --- | --- | --- | --- |
-| **Public ID** | Định danh tài nguyên do API công bố | `shp_7K3P9F` | Có, nếu đã chốt phạm vi và vòng đời. |
-| **DB primary key** | Khóa dòng hoặc liên kết nội bộ | `84513` | Chỉ khi chủ động đưa vào hợp đồng và bảo đảm ổn định. |
-| **Business key** | Mã theo quy tắc nghiệp vụ | `ORD-2026-00418` | Có thể, nếu duy nhất, ổn định và phù hợp bảo mật. |
-| **Slug** | Tên dễ đọc cho URL nội dung | `thiet-ke-api` | Thường nên là bí danh nếu tên có thể đổi. |
-| **External ID** | Mã do đối tác cấp | `carrier-A:10001` | Không tự động là ID trong hệ thống của mình. |
-| **Client reference** | Mã bên gọi dùng liên kết yêu cầu với nghiệp vụ | `order-8245-attempt-1` | Có thể làm khóa tra cứu theo hợp đồng, khác public ID do provider cấp. |
-| **Idempotency key** | Nhận biết cùng ý định qua nhiều lần gửi | `ship-order-8245-once` | Thường không: khóa có phạm vi và thời hạn xử lý lệnh. |
-| **Request/trace ID** | Truy vết lời gọi hoặc hành trình kỹ thuật | `req-9e82` | Không: không mang danh tính tài nguyên. |
-| **Version / ETag** | Nhận diện phiên bản trạng thái hoặc representation | `"shipment-repr-v17"` | Không: dùng để kiểm soát thay đổi, không phải ID tài nguyên. |
+| **Public ID** | Resource identifier published by the API | `shp_7K3P9F` | Yes, once scope and lifecycle are finalized. |
+| **DB primary key** | Row key or internal link | `84513` | Only when deliberately placed in the contract and guaranteed stable. |
+| **Business key** | Code following business rules | `ORD-2026-00418` | Possibly, if unique, stable, and security-appropriate. |
+| **Slug** | Readable name for content URLs | `thiet-ke-api` | Should usually be an alias if the name can change. |
+| **External ID** | Code issued by a partner | `carrier-A:10001` | Not automatically an ID within one's own system. |
+| **Client reference** | Code used by the caller to link a request to business data | `order-8245-attempt-1` | Can serve as a lookup key per contract, distinct from the provider-issued public ID. |
+| **Idempotency key** | Recognizes the same intent across multiple submissions | `ship-order-8245-once` | Usually not: the key has a command-processing scope and retention period. |
+| **Request/trace ID** | Traces a call or technical journey | `req-9e82` | No: does not carry resource identity. |
+| **Version / ETag** | Identifies a state version or representation | `"shipment-repr-v17"` | No: used for change control, not a resource ID. |
 
-Ví dụ một lệnh tạo vận đơn có thể mang đồng thời:
+For example, a shipment creation command may simultaneously carry:
 
-- `Idempotency-Key: ship-order-8245-once` để tránh tạo trùng khi retry.
-- `X-Request-Id: req-9e82` để điều tra lần gọi HTTP hiện tại.
-- `clientReference: order-8245-attempt-1` để đối soát với đơn hàng.
-- `shipmentId: shp_7K3P9F` do provider trả để truy cập vận đơn sau khi được tạo.
+- `Idempotency-Key: ship-order-8245-once` to prevent duplicate creation on retry.
+- `X-Request-Id: req-9e82` to investigate the current HTTP call.
+- `clientReference: order-8245-attempt-1` to reconcile with the order.
+- `shipmentId: shp_7K3P9F` returned by the provider to access the shipment after creation.
 
-**Bốn giá trị này không nên bị đồng nhất.** Mỗi loại có vòng đời, phạm vi và chủ sở hữu riêng.
+**These four values must not be conflated.** Each has its own lifecycle, scope, and owner.
 
-### 2.1. Phiếu định nghĩa một ID
+### 2.1. An identifier definition sheet
 
-Với mỗi trường định danh công bố, hợp đồng cần trả lời:
+For every published identifier field, the contract should answer:
 
-1. Ai sinh ID: provider, consumer hay bên thứ ba?
-2. ID đại diện cho **đơn hàng**, **lần giao**, **yêu cầu xử lý**, **sự kiện** hay **giao dịch HTTP**?
-3. ID duy nhất toàn cầu, trong tenant, trong đối tác, trong loại tài nguyên hay trong tài nguyên cha?
-4. Có thể thay đổi sau khi được công bố không?
-5. Khi tài nguyên bị xóa hoặc hợp nhất, ID cũ được xử lý ra sao?
-6. Consumer có được phân tích cấu trúc ID không, hay phải coi nó như một chuỗi opaque?
-7. Biết ID có đủ quyền truy cập hay còn cần xác thực và phân quyền?
+1. Who generates the ID: provider, consumer, or third party?
+2. Does the ID represent an **order**, a **delivery**, a **processing request**, an **event**, or an **HTTP transaction**?
+3. Is the ID unique globally, within a tenant, within a partner, within a resource type, or within a parent resource?
+4. Can it change after being published?
+5. When a resource is deleted or merged, how is the old ID handled?
+6. Is the consumer allowed to parse the ID structure, or must it treat the ID as an opaque string?
+7. Is knowing the ID sufficient for access, or are authentication and authorization also required?
 
-Nếu một trường ID chưa có câu trả lời rõ ràng, nguy cơ hai hệ thống hiểu khác nhau thường lớn hơn bất kỳ lợi ích nào của cách đặt tên đẹp.
+If an ID field lacks clear answers, the risk of two systems interpreting it differently usually outweighs any benefit of a nice-looking naming scheme.
 
-## 3. Những thuộc tính của một định danh ổn định
+## 3. Properties of a stable identifier
 
-### 3.1. Duy nhất trong phạm vi đã cam kết
+### 3.1. Unique within the committed scope
 
-Nếu `shipmentId` được công bố là toàn hệ thống, hai vận đơn khác nhau không được dùng cùng giá trị. Nếu chỉ duy nhất trong tenant, thì việc tra cứu phải nhận diện đúng tenant.
+If `shipmentId` is published as system-wide, two different shipments must not share the same value. If it is only unique within a tenant, lookup must accurately identify the tenant.
 
-Ví dụ phạm vi tenant:
+Example of tenant scope:
 
 ```text
 GET /v1/tenants/tnt_A/shipments/shp_102
 GET /v1/tenants/tnt_B/shipments/shp_102
 ```
 
-Hai URI có thể chỉ hai tài nguyên khác nhau **nếu hợp đồng chủ động cho phép `shp_102` trùng giữa các tenant**. Nếu không có phạm vi rõ, một webhook chỉ chứa `shipmentId` có thể cập nhật nhầm bản ghi của tenant khác.
+These two URIs can refer to two different resources **if the contract intentionally allows `shp_102` to overlap across tenants**. Without a clear scope, a webhook containing only `shipmentId` could accidentally update the wrong tenant's record.
 
-### 3.2. Không đổi khi những thuộc tính bình thường thay đổi
+### 3.2. Unchanged when normal attributes change
 
-ID nên giữ nguyên khi sửa tên, mô tả, địa chỉ, trạng thái, nhãn hiển thị, quyền sở hữu nội bộ hoặc nơi lưu trữ, **nếu đối tượng nghiệp vụ vẫn là cùng một tài nguyên**. Một ngoại lệ như cấp ID mới sau hợp nhất hoặc chia tách thực thể phải là quyết định nghiệp vụ được công bố, không phải hệ quả tình cờ của migration.
+An ID should remain unchanged when modifying name, description, address, status, display label, internal ownership, or storage location, **as long as the business object remains the same resource**. An exception such as issuing new IDs after merging or splitting entities must be a published business decision, not an accidental side effect of a migration.
 
-### 3.3. Không tái sử dụng bừa bãi
+### 3.3. Not arbitrarily reused
 
-Một hệ thống khác có thể giữ `shp_7K3P9F` trong lịch sử nhiều năm. Nếu vận đơn A bị xóa rồi mã đó được cấp lại cho B, tham chiếu cũ có thể mở ra thông tin của B. Chính sách thường hợp lý là **không tái cấp public ID cho tài nguyên khác trong phạm vi và vòng đời đã cam kết**.
+Another system may retain `shp_7K3P9F` in history for years. If shipment A is deleted and that code is reissued to B, old references could expose B's information. A generally sound policy is **never to reissue a public ID to another resource within the committed scope and lifecycle**.
 
-Việc tuân thủ chính sách xóa dữ liệu riêng tư vẫn bắt buộc: có thể giữ dấu vết tối thiểu không nhạy cảm về ID đã cấp hoặc sử dụng bộ sinh ID với đặc tính phù hợp, thay vì giữ toàn bộ hồ sơ cá nhân vô thời hạn.
+Compliance with privacy deletion policies remains mandatory: minimal non-sensitive traces of issued IDs can be retained or ID generators with suitable properties can be used, rather than retaining entire personal profiles indefinitely.
 
-### 3.4. Không gắn chặt vào bảng, shard hoặc vùng dữ liệu
+### 3.4. Not tightly coupled to tables, shards, or data regions
 
-Các mã `db3`, `shard-07`, `server-a` và tên bảng là thông tin hạ tầng, trừ trường hợp chúng thực sự là một phần có chủ đích của mô hình tài nguyên. Nếu gắn chúng vào URI, chuyển máy hoặc tái phân vùng có thể gây ảnh hưởng cho consumer. Tốt hơn là để provider duy trì ánh xạ/định tuyến bên trong.
+Codes like `db3`, `shard-07`, `server-a`, and table names are infrastructure details, unless they are an intentional part of the resource model. Embedding them in URIs makes moving machines or resharding impact consumers. It is better for the provider to maintain mapping/routing internally.
 
-### 3.5. Dễ truyền tải và lưu giữ qua nhiều hệ thống
+### 3.5. Easy to transmit and store across systems
 
-ID được gửi trong URI, JSON, event, báo cáo và công cụ hỗ trợ. Cần có quy tắc về kiểu dữ liệu, độ dài, bộ ký tự, phân biệt hoa–thường, canonical form và việc mã hóa khi dùng trong path. Không nên yêu cầu client tự cắt ID hoặc diễn giải số thứ tự trong chuỗi để tìm dữ liệu khác.
+IDs travel in URIs, JSON, events, reports, and support tools. Rules are needed for data type, length, character set, case sensitivity, canonical form, and encoding when used in paths. Clients should not be required to slice IDs or interpret sequence numbers inside strings to find other data.
 
-## 4. So sánh các chiến lược sinh ID
+## 4. Comparing ID generation strategies
 
-**Opaque ID** là ID mà consumer được yêu cầu coi như một giá trị định danh, không dựa vào ý nghĩa của các thành phần bên trong. Opaque ID **không mặc nhiên bí mật hoặc khó đoán**.
+An **opaque ID** is an ID that consumers are asked to treat purely as an identifying value, without relying on the meaning of internal parts. An opaque ID **is not inherently secret or unguessable**.
 
-| Chiến lược | Ví dụ | Điểm thuận lợi | Điểm cần cân nhắc |
+| Strategy | Example | Advantages | Considerations |
 | --- | --- | --- | --- |
-| **Số tự tăng** | `84513` | Ngắn, tiện theo dõi và lập chỉ mục ở một nơi cấp số. | Dễ suy đoán trình tự hoặc quy mô; phải quản trị phạm vi khi mở rộng hệ thống. |
-| **Opaque ID với tiền tố loại** | `shp_7K3P9F` | Dễ phân biệt loại tài nguyên, ít gắn với dữ liệu nội bộ. | Cần sinh duy nhất, định dạng rõ, không để consumer suy ra thông tin không cam kết. |
-| **UUIDv4** | `7fd28f89-6fb7-4b20-a21d-bcbdadcbfd1c` | Có khả năng trùng rất thấp khi sinh đúng; khó đoán với nguồn ngẫu nhiên phù hợp. | Dài, khó đọc; vẫn phải phân quyền. |
-| **UUIDv7** | UUID có thành phần thời gian | Có thể hỗ trợ một số kiểu sắp xếp/chèn theo thời gian. | Có thể tiết lộ metadata thời gian; không là bằng chứng về thứ tự nghiệp vụ toàn cục. |
-| **ULID** | Chuỗi 26 ký tự theo quy ước ULID | Gọn dưới dạng chuỗi và mang đặc tính sắp xếp thời gian. | Cần thống nhất cách sinh/so sánh; thành phần thời gian có thể lộ. |
-| **Mã nghiệp vụ** | `ORD-2026-00418` | Thuận tiện cho con người và đối soát. | Có thể đổi quy tắc, trùng giữa chi nhánh, lộ thông tin thương mại. |
-| **Slug** | `api-fundamentals` | Dễ đọc và phù hợp URL nội dung. | Dễ đổi tên, trùng và phụ thuộc ngôn ngữ. |
-| **Khóa ghép** | `/orders/{orderId}/items/{itemId}` | Thể hiện phạm vi tài nguyên con. | Phụ thuộc quan hệ cha và có thể phức tạp khi chuyển quyền hoặc tách tài nguyên. |
+| **Auto-increment integer** | `84513` | Short, convenient for tracking and indexing at a single allocator. | Easy to guess sequence or scale; scope must be managed as the system scales. |
+| **Type-prefixed opaque ID** | `shp_7K3P9F` | Easy to distinguish resource types, loosely coupled to internal data. | Requires unique generation, clear format, and preventing consumers from inferring uncommitted details. |
+| **UUIDv4** | `7fd28f89-6fb7-4b20-a21d-bcbdadcbfd1c` | Very low collision probability when generated properly; hard to guess with proper randomness. | Long, hard to read; still requires authorization. |
+| **UUIDv7** | Time-ordered UUID | Can support certain time-based sorting/insertion patterns. | Can leak timestamp metadata; not proof of global business ordering. |
+| **ULID** | 26-character string per ULID spec | Compact as a string and lexicographically time-sortable. | Generation/comparison conventions must align; timestamp component can leak. |
+| **Business code** | `ORD-2026-00418` | Convenient for humans and reconciliation. | Rules may change, collide across branches, or leak commercial data. |
+| **Slug** | `api-fundamentals` | Readable and suited for content URLs. | Prone to renames, collisions, and language dependence. |
+| **Composite key** | `/orders/{orderId}/items/{itemId}` | Expresses child resource scope. | Depends on parent relationship and can be complex when transferring ownership or splitting resources. |
 
-Ví dụ UUIDv4 có 122 bit ngẫu nhiên khi được sinh đúng chuẩn. Nó giúp giảm khả năng đoán mò nhưng **không thay thế kiểm tra quyền truy cập theo tài nguyên**. Các loại ID chứa thời gian có thể hữu ích cho hiệu năng, song cần xem mức độ tiết lộ thời điểm tạo.
+For example, UUIDv4 has 122 random bits when generated to spec. It reduces guessability but **does not replace per-resource access control checks**. Time-containing IDs can help performance, but the degree of creation-time exposure should be evaluated.
 
-### 4.1. Vì sao email và số điện thoại thường không nên là ID công khai?
+### 4.1. Why should emails and phone numbers generally not be public IDs?
 
 ```text
 GET /v1/users/nguyen.van.a@example.test
 GET /v1/users/+84901234567
 ```
 
-Email, điện thoại có thể đổi, được tái sử dụng hoặc là thông tin cá nhân. URL còn xuất hiện trong log, lịch sử duyệt, công cụ giám sát và đường dẫn chia sẻ. Một lựa chọn ổn định hơn:
+Emails and phone numbers can change, be recycled, or constitute personal information. URLs also appear in logs, browsing history, monitoring tools, and shared links. A more stable choice:
 
 ```text
 GET /v1/users/usr_9M6H2Q
 ```
 
-Hệ thống vẫn có thể hỗ trợ **tìm kiếm theo email qua một API được phân quyền**, nhưng email không nhất thiết phải trở thành danh tính bất biến.
+The system can still support **searching by email via an authorized API**, without email having to become the immutable identity.
 
-### 4.2. Business key vẫn có thể dùng nếu điều kiện phù hợp
+### 4.2. Business keys can still be used if conditions fit
 
-Một mã chứng từ được quản lý chặt, duy nhất, không bao giờ đổi theo quy định và không gây lộ dữ liệu có thể là public ID hợp lý. Cần kiểm tra điều kiện đó thay vì mặc định mọi business key đều tốt hoặc mọi mã ngữ nghĩa đều xấu.
+A tightly governed document code that is unique, guaranteed by policy never to change, and causes no data leakage can be a reasonable public ID. Verify those conditions rather than assuming every business key is good or every semantic code is bad.
 
-Nếu chưa chắc, tách ID và mã nghiệp vụ:
+When unsure, separate the ID from the business code:
 
 ```json
 {
@@ -172,84 +172,84 @@ Nếu chưa chắc, tách ID và mã nghiệp vụ:
 }
 ```
 
-`shipmentId` là định danh tài nguyên trong API đang thiết kế; `carrierTrackingCode` thuộc hệ mã và chính sách của hãng vận chuyển.
+`shipmentId` is the resource identifier in the API being designed; `carrierTrackingCode` belongs to the carrier's code system and policies.
 
-## 5. URI mô tả tài nguyên, không công bố cấu trúc lưu trữ
+## 5. URIs describe resources, not storage structure
 
-URI nên phản ánh **những tài nguyên mà provider muốn công bố**, ví dụ `/shipments`, `/courses`, `/certificates`, chứ không phản ánh bảng SQL, ổ đĩa hoặc máy chủ hiện tại.
+URIs should reflect **the resources the provider intends to publish**, such as `/shipments`, `/courses`, `/certificates`, rather than SQL tables, disks, or current servers.
 
-| Nhu cầu | URI minh họa | Thiết kế phụ thuộc nội bộ cần tránh |
+| Need | Illustrative URI | Internal-dependent design to avoid |
 | --- | --- | --- |
-| Tra một vận đơn | `GET /v1/shipments/shp_7K3P9F` | `GET /db3/shipment_records/84513` |
-| Liệt kê vận đơn của đơn hàng | `GET /v1/orders/ord_9J4A/shipments` | `GET /tables/order_shipments?fk=84513` |
-| Tra một khóa học | `GET /v1/courses/crs_4Z8B1N` | `GET /catalog_table/course_row/37` |
-| Đọc chứng chỉ đã cấp | `GET /v1/certificates/cert_7X3B` | `GET /files/certificates/2026/27.pdf` |
-| Theo dõi tác vụ cấp chứng chỉ | `GET /v1/certificate-requests/cerq_5R1T` | `GET /worker-node-2/job-table/91` |
+| Look up a shipment | `GET /v1/shipments/shp_7K3P9F` | `GET /db3/shipment_records/84513` |
+| List shipments of an order | `GET /v1/orders/ord_9J4A/shipments` | `GET /tables/order_shipments?fk=84513` |
+| Look up a course | `GET /v1/courses/crs_4Z8B1N` | `GET /catalog_table/course_row/37` |
+| Read an issued certificate | `GET /v1/certificates/cert_7X3B` | `GET /files/certificates/2026/27.pdf` |
+| Track certificate issuance job | `GET /v1/certificate-requests/cerq_5R1T` | `GET /worker-node-2/job-table/91` |
 
-Các danh từ `shipments` và `certificates` là một phần **mô hình tài nguyên công khai có chủ đích**. Điều cần che giấu là **chi tiết triển khai tình cờ**, không phải chính ngữ nghĩa của tài nguyên.
+Nouns like `shipments` and `certificates` are part of the **intentional public resource model**. What needs to be hidden are **incidental implementation details**, not the semantics of the resources themselves.
 
-### 5.1. URI trực tiếp và URI lồng nhau
+### 5.1. Direct URIs vs. nested URIs
 
 ```text
 GET /v1/orders/ord_9J4A/shipments
 GET /v1/shipments/shp_7K3P9F
 ```
 
-Đường dẫn đầu có thể liệt kê các vận đơn liên quan tới đơn hàng. Đường dẫn sau truy cập một vận đơn theo ID riêng. Nếu vận đơn được hệ thống khác tham chiếu độc lập, URI trực tiếp thường giảm phụ thuộc vào quan hệ với đơn hàng.
+The first path can list shipments related to an order. The latter accesses a shipment by its own ID. If shipments are independently referenced by other systems, a direct URI usually reduces coupling to the order relationship.
 
-Lồng theo tài nguyên cha có thể phù hợp khi tài nguyên con chỉ có nghĩa trong cha, ví dụ `/orders/{orderId}/items/{lineId}`. Nhưng cần xem quan hệ cha có thay đổi không. Nếu chuyển tenant, chuyển đơn hoặc tách tài nguyên sẽ làm đổi URI, phải có chính sách canonical và tham chiếu cũ.
+Nesting under a parent resource can be appropriate when the child resource only makes sense within the parent, such as `/orders/{orderId}/items/{lineId}`. However, consider whether the parent relationship can change. If moving tenants, moving orders, or splitting resources would alter the URI, a canonical policy and old-reference handling are required.
 
-### 5.2. Đừng dùng vị trí tệp như danh tính tài nguyên
+### 5.2. Do not use file locations as resource identity
 
-Một chứng chỉ có thể lưu ở object storage A hôm nay và B ngày mai. API có thể công bố:
+A certificate may be stored in object storage A today and B tomorrow. The API can publish:
 
 ```text
 GET /v1/certificates/cert_7X3B
 GET /v1/certificates/cert_7X3B/document
 ```
 
-Một URL tải PDF được ký có thể có thời hạn và thay đổi sau mỗi lần tải. Nó là **đường truy cập tài liệu tạm thời**, không phải ID chứng chỉ dài hạn. Lưu ID chứng chỉ vào bản ghi nghiệp vụ rồi xin URL tải mới khi cần.
+A signed PDF download URL may expire and change on each download. It is a **temporary document access URL**, not a long-term certificate ID. Store the certificate ID in business records and request a fresh download URL when needed.
 
-### 5.3. URI version khác version của tài nguyên
+### 5.3. URI version differs from resource version
 
-`/v1/shipments/shp_7K3P9F` và `/v2/shipments/shp_7K3P9F` có thể đại diện cùng vận đơn dưới hai hợp đồng API. Không suy ra `shp_7K3P9F` phải đổi theo `v1/v2`. Ngược lại, việc giữ ID cũng không có nghĩa endpoint `v1` được duy trì vô thời hạn; vòng đời phiên bản cần được công bố rõ.
+`/v1/shipments/shp_7K3P9F` and `/v2/shipments/shp_7K3P9F` can represent the same shipment under two API contracts. Do not conclude `shp_7K3P9F` must change alongside `v1/v2`. Conversely, preserving the ID does not mean the `v1` endpoint is maintained indefinitely; version lifecycles must be clearly published.
 
-## 6. Quy tắc định dạng ID trong URI và JSON
+## 6. ID formatting rules in URIs and JSON
 
-Khi định nghĩa `shipmentId` là chuỗi, hãy quyết định:
+When defining `shipmentId` as a string, decide:
 
-- Bộ ký tự và độ dài được hỗ trợ; có thể có dấu gạch ngang, gạch dưới hoặc Unicode không?
-- `shp_a1` và `shp_A1` có là cùng một ID không? Hợp đồng có canonical form nào?
-- Có được bỏ số 0 đầu, chuyển sang số hoặc tự chuẩn hóa chuỗi không?
-- Khi dùng trong path, những ký tự nào phải percent-encode?
-- Nếu ID mới có format/độ dài khác, client cũ có còn nhận được không?
+- Supported character set and length; can it contain hyphens, underscores, or Unicode?
+- Are `shp_a1` and `shp_A1` the same ID? Does the contract have a canonical form?
+- Is stripping leading zeros, casting to numbers, or auto-normalizing strings allowed?
+- When used in a path, which characters must be percent-encoded?
+- If new IDs have a different format/length, can older clients still accept them?
 
-Client nên **lưu ID đúng như provider cấp**, coi là chuỗi và chỉ diễn giải cấu trúc được công bố chính thức. Không tự ý tăng ID để tìm đối tượng tiếp theo hay suy ra shard từ tiền tố.
+Clients should **store IDs exactly as issued by the provider**, treat them as strings, and only interpret officially published structure. Do not increment IDs to find the next object or infer shards from prefixes.
 
-Ví dụ JavaScript mã hóa **một path segment**:
+JavaScript example encoding **a single path segment**:
 
 ```js
 const shipmentId = "shp_7K3P9F";
 const url = "/v1/shipments/" + encodeURIComponent(shipmentId);
 ```
 
-Mã hóa URL không thay thế xác thực, phân quyền hoặc quy tắc canonical ở server. Nếu ID chứa ký tự dành riêng, client/server cần xử lý percent-encoding nhất quán, tránh giải mã lặp và nhập nhằng đường dẫn.
+URL encoding does not replace authentication, authorization, or canonical rules on the server. If IDs contain reserved characters, client and server must handle percent-encoding consistently, avoiding double decoding and path ambiguity.
 
-### 6.1. ID có tiền tố loại khác ID chứa vị trí máy chủ
+### 6.1. Type-prefixed IDs vs. host-location IDs
 
-Tiền tố `shp_` hữu ích để nhìn ra loại tài nguyên. Nhưng một ID như `shard3-eu-server2-84513` có thể buộc provider giữ topology cũ trong hợp đồng. Nếu thật sự cần định tuyến nội bộ, cân nhắc duy trì bộ phân giải/bản đồ bên server, đồng thời công bố một ID độc lập hơn.
+A `shp_` prefix is useful for recognizing the resource type. However, an ID like `shard3-eu-server2-84513` can lock the provider into keeping old topology in the contract. If internal routing is truly needed, consider maintaining a server-side resolver/map while publishing a more independent ID.
 
-## 7. Ví dụ dữ liệu: tách public ID khỏi khóa lưu trữ
+## 7. Data example: separating public IDs from storage keys
 
-Giả sử provider duy trì hai giá trị:
+Suppose the provider maintains two values:
 
-- `row_id` dùng làm khóa và quan hệ nội bộ trong cơ sở dữ liệu hiện tại.
-- `public_id` được gửi trong API, webhook và tài liệu hỗ trợ.
+- `row_id` used as the internal key and relationships in the current database.
+- `public_id` sent in APIs, webhooks, and support documentation.
 
-Lược đồ minh họa:
+Illustrative schema:
 
 ```sql
--- Ví dụ khái niệm; kiểu/cú pháp có thể đổi tùy hệ quản trị.
+-- Conceptual example; types/syntax may vary by DBMS.
 CREATE TABLE shipments (
     row_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     public_id VARCHAR(64) NOT NULL UNIQUE,
@@ -259,37 +259,37 @@ CREATE TABLE shipments (
 );
 ```
 
-Khi nhận `GET /v1/shipments/shp_7K3P9F`, provider xác thực người gọi, lấy ngữ cảnh tenant tin cậy, tra tài nguyên theo `public_id` trong phạm vi thích hợp rồi phân quyền. Cuối cùng nó trả representation chứa `shipmentId` là public ID, không phải `row_id`.
+Upon receiving `GET /v1/shipments/shp_7K3P9F`, the provider authenticates the caller, obtains a trusted tenant context, looks up the resource by `public_id` within the appropriate scope, and authorizes access. Finally, it returns a representation containing `shipmentId` as the public ID, not `row_id`.
 
-**Ví dụ SQL đã lược bỏ tenant để dễ nhìn.** Nếu ID chỉ duy nhất trong tenant, cần chọn ràng buộc như `UNIQUE(tenant_id, public_id)` và đảm bảo mọi truy vấn đều dùng ngữ cảnh tenant đúng. Nếu public ID toàn cục, vẫn phải kiểm tra quyền của tenant khi đọc.
+**The SQL example omits tenant for readability.** If IDs are only unique within a tenant, choose a constraint like `UNIQUE(tenant_id, public_id)` and ensure every query uses the proper tenant context. Even if public IDs are global, tenant authorization must still be checked on read.
 
-### 7.1. Chuyển DB mà không đổi public ID
+### 7.1. Migrating DBs without changing public IDs
 
-Trước migration:
+Before migration:
 
-| `row_id` DB cũ | `public_id` | `status` |
+| Old DB `row_id` | `public_id` | `status` |
 | --- | --- | --- |
 | `84513` | `shp_7K3P9F` | `IN_TRANSIT` |
 | `84514` | `shp_9Q2M4B` | `PENDING` |
 
-Sau migration:
+After migration:
 
-| `row_id` DB mới | `public_id` | `status` |
+| New DB `row_id` | `public_id` | `status` |
 | --- | --- | --- |
 | `301` | `shp_7K3P9F` | `IN_TRANSIT` |
 | `302` | `shp_9Q2M4B` | `PENDING` |
 
-URI cũ vẫn phải chỉ đúng vận đơn theo hợp đồng. Việc này đòi quá trình migration bảo toàn ánh xạ, kiểm tra các khóa duy nhất, quyền, trạng thái và các tham chiếu ngoài hệ thống. **Chỉ sao chép dữ liệu mà không kiểm thử lookup theo ID đã công bố là chưa đủ**.
+Old URIs must still resolve to the right shipments per contract. This requires a migration process that preserves mappings and verifies uniqueness constraints, permissions, states, and external system references. **Merely copying data without testing lookups by published ID is insufficient**.
 
-### 7.2. Đổi cách sinh ID cho tài nguyên mới
+### 7.2. Changing ID generation for new resources
 
-Nếu phiên bản đầu sinh `shp_...` và sau này muốn sinh UUIDv7 cho vận đơn mới, provider không nên âm thầm tái định danh vận đơn cũ. Khả năng consumer cũ chấp nhận định dạng mới còn phụ thuộc hợp đồng: nếu đã hứa ID luôn dài 10 ký tự hoặc khớp một regex nhất định, thay đổi định dạng có thể phá tương thích.
+If version 1 generated `shp_...` and later you want UUIDv7 for new shipments, the provider should not silently re-identify existing shipments. Whether older consumers accept the new format depends on the contract: if you promised IDs are always 10 characters long or match a specific regex, changing the format can break compatibility.
 
-Nên công bố ID là **opaque string** với các ràng buộc thực sự cần thiết, chuẩn bị kiểm thử consumer và có kế hoạch nâng version khi cần.
+Publish IDs as **opaque strings** with only genuinely necessary constraints, prepare consumer tests, and plan version bumps when needed.
 
-## 8. Hành trình request–response: tạo tài nguyên và trả ID
+## 8. Request–response journey: creating a resource and returning an ID
 
-Giả định hãng vận chuyển xử lý tạo vận đơn **đồng bộ** và cấp một public ID:
+Assume the carrier processes shipment creation **synchronously** and issues a public ID:
 
 ```http
 POST /v1/shipments HTTP/1.1
@@ -320,15 +320,15 @@ Location: /v1/shipments/shp_7K3P9F
 }
 ```
 
-Ba loại thông tin cần tách:
+Three pieces of information must be kept separate:
 
-- **`shipmentId`**: ID công khai cho vận đơn đã được tạo.
-- **`clientReference`**: mã liên kết với ý định của consumer; phạm vi duy nhất do hai bên thỏa thuận.
-- **`Idempotency-Key`**: khóa chống tạo trùng qua retry, với thời hạn và cách xử lý payload khác nhau đã được provider công bố.
+- **`shipmentId`**: public ID for the created shipment.
+- **`clientReference`**: code linked to consumer intent; uniqueness scope agreed upon by both sides.
+- **`Idempotency-Key`**: key preventing duplicate creation across retries, with retention period and differing-payload handling published by the provider.
 
-`Location` cho biết URI tài nguyên được tạo. Nếu công việc chỉ mới được tiếp nhận để làm sau, provider có thể dùng `202 Accepted` cùng một ID yêu cầu để theo dõi; không nên báo `201 Created` nếu ý nghĩa nghiệp vụ của “tạo thành công” chưa đạt theo hợp đồng.
+`Location` indicates the URI of the created resource. If the work was only accepted for later processing, the provider can use `202 Accepted` with a request ID for tracking; do not report `201 Created` if the business meaning of "successfully created" has not yet been achieved per contract.
 
-Truy vấn sau đó:
+Subsequent query:
 
 ```http
 GET /v1/shipments/shp_7K3P9F HTTP/1.1
@@ -337,7 +337,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-JSON có thể cập nhật trạng thái mà **không đổi ID**:
+JSON can update the status **without changing the ID**:
 
 ```json
 {
@@ -347,299 +347,299 @@ JSON có thể cập nhật trạng thái mà **không đổi ID**:
 }
 ```
 
-Một webhook `ShipmentStatusChanged` nên tham chiếu cùng `shipmentId` để consumer ghép sự kiện vào đúng vận đơn. `eventId` dùng nhận biết thông điệp trùng, `sourceVersion` dùng kiểm tra thứ tự khi nguồn hỗ trợ; hai mã đó cũng không thay thế ID tài nguyên.
+A `ShipmentStatusChanged` webhook should reference the same `shipmentId` so consumers correlate the event to the right shipment. `eventId` is used to detect duplicate messages, and `sourceVersion` is used to check ordering when supported by the source; those two codes do not replace the resource ID either.
 
-### 8.1. Sơ đồ các lớp định danh
+### 8.1. Sequence of identifier layers
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as Order Service
     participant A as Shipping API
-    participant D as DB nội bộ
+    participant D as Internal DB
     C->>A: POST /v1/shipments + Idempotency-Key K
-    A->>A: Kiểm tra quyền và ý định K
-    A->>D: Lưu row_id nội bộ và public_id=shp_7K3P9F
-    D-->>A: Ghi thành công
+    A->>A: Check permissions and intent K
+    A->>D: Save internal row_id and public_id=shp_7K3P9F
+    D-->>A: Write succeeded
     A-->>C: 201 Created + Location + shipmentId
-    C->>C: Lưu shipmentId cho lần giao
+    C->>C: Store shipmentId for delivery
     C->>A: GET /v1/shipments/shp_7K3P9F
-    A->>D: Tra cứu public ID với phạm vi quyền
-    D-->>A: Dữ liệu hiện tại
-    A-->>C: 200 OK với cùng shipmentId
-    Note over A,D: DB và row_id có thể đổi về sau
-    Note over C,A: Public ID ổn định theo hợp đồng
+    A->>D: Look up public ID within permission scope
+    D-->>A: Current data
+    A-->>C: 200 OK with same shipmentId
+    Note over A,D: DB and row_id can change later
+    Note over C,A: Public ID is stable by contract
 ```
 
-ID tài nguyên giúp **tra đúng tài nguyên**; idempotency key giúp **không thực hiện lệnh trùng ý định**; request/trace ID giúp **điều tra một lần gọi**. Mỗi loại phải có phạm vi rõ.
+The resource ID helps **look up the right resource**; the idempotency key helps **avoid executing duplicate-intent commands**; the request/trace ID helps **investigate a single call**. Each must have a clear scope.
 
-## 9. Tránh tiết lộ chi tiết lưu trữ và dữ liệu nhạy cảm
+## 9. Avoiding disclosure of storage details and sensitive data
 
-| Chi tiết đưa vào URI hoặc ID | Rủi ro |
+| Detail placed in URI or ID | Risk |
 | --- | --- |
-| Tên bảng, cột, mã shard, server | Client phụ thuộc kiến trúc nội bộ; migration khó hơn. |
-| Khóa tuần tự dễ đoán | Có thể hỗ trợ hành vi liệt kê; có thể hé lộ tốc độ tăng số bản ghi. |
-| Email, số điện thoại, thông tin cá nhân | Có thể xuất hiện ở log, lịch sử, link chia sẻ và công cụ giám sát. |
-| Tên khách hàng hoặc hợp đồng | Có thể lộ quan hệ thương mại và trở nên sai khi đổi tên. |
-| Timestamp hoặc khu vực mã hóa trong ID | Có thể bộc lộ thời điểm hoặc vị trí tạo tài nguyên. |
-| Đường dẫn storage thực tế | Client phụ thuộc cấu trúc lưu trữ và URL có thể hết hạn. |
-| Quy luật cộng một để tìm ID kế tiếp | Consumer dựng URL ngoài hợp đồng, gây rủi ro liệt kê và phụ thuộc. |
+| Table name, column, shard code, server | Clients depend on internal architecture; migrations are harder. |
+| Predictable sequential keys | Can facilitate enumeration; can reveal record growth rates. |
+| Email, phone number, personal information | Can appear in logs, history, shared links, and monitoring tools. |
+| Customer or contract name | Can leak commercial relationships and become wrong on rename. |
+| Timestamp or region encoded in ID | Can expose creation time or location of the resource. |
+| Actual storage path | Clients depend on storage layout and URLs may expire. |
+| Increment-by-one rule to find next ID | Consumers construct out-of-contract URLs, causing enumeration and coupling risks. |
 
-### 9.1. ID khó đoán không thay thế phân quyền
+### 9.1. Hard-to-guess IDs do not replace authorization
 
-Một UUID khó đoán vẫn có thể bị lộ qua log, email hoặc link. Nếu chỉ cần biết ID là đọc được vận đơn của người khác, API có lỗi phân quyền cấp đối tượng (*broken object-level authorization*).
+An unguessable UUID can still leak via logs, emails, or links. If merely knowing an ID allows reading someone else's shipment, the API suffers from *broken object-level authorization*.
 
-Với mỗi request nhạy cảm:
+For every sensitive request:
 
-1. Xác thực danh tính hoặc quyền ủy quyền.
-2. Xác định tenant/phạm vi từ nguồn đáng tin, không chỉ từ chuỗi trong URL.
-3. Kiểm tra **quyền với chính tài nguyên đang được yêu cầu**.
-4. Giới hạn trường dữ liệu được trả theo quyền.
-5. Trả lỗi nhất quán, tránh tiết lộ tài nguyên thuộc tenant khác khi không cần thiết.
+1. Authenticate the identity or delegated authority.
+2. Determine the tenant/scope from a trusted source, not solely from strings in the URL.
+3. Check **permissions against the specific resource being requested**.
+4. Restrict returned data fields according to permissions.
+5. Return consistent errors, avoiding unnecessarily disclosing resources belonging to other tenants.
 
-Biết `shipmentId` **không phải credential**. Nếu một sản phẩm cần liên kết “ai có URL cũng có quyền”, đó là thiết kế capability token/link riêng với yêu cầu về độ khó đoán, hạn dùng, thu hồi và giám sát; không nên đánh đồng với ID tài nguyên thông thường.
+Knowing `shipmentId` **is not a credential**. If a product needs a link where "anyone with the URL has access", that is a dedicated capability token/link design with requirements for unpredictability, expiration, revocation, and monitoring; it should not be equated with ordinary resource IDs.
 
-### 9.2. Chọn 403 hay 404?
+### 9.2. Choosing 403 or 404?
 
-Một API có thể trả `403 Forbidden` khi người gọi đã xác thực nhưng không có quyền, hoặc `404 Not Found` để tránh tiết lộ sự tồn tại của tài nguyên ngoài phạm vi. Lựa chọn phụ thuộc chính sách bảo mật và hợp đồng. Điều quan trọng là không để những khác biệt về lỗi hoặc thời gian phản hồi tạo ra kênh dò thông tin ngoài ý muốn.
+An API may return `403 Forbidden` when the caller is authenticated but unauthorized, or `404 Not Found` to avoid disclosing the existence of out-of-scope resources. The choice depends on security policy and the contract. What matters is not letting error differences or response timings create unintended information-probing channels.
 
-## 10. ID trong hệ thống đa tenant và nhiều đối tác
+## 10. IDs in multi-tenant and multi-partner systems
 
-Một lần giao có thể liên quan nhiều mã:
+A single delivery may involve several codes:
 
-| Hệ thống cấp | Loại mã | Ví dụ |
+| Issuing system | Code type | Example |
 | --- | --- | --- |
-| Nền tảng bán hàng | `orderId` | `ord_9J4A` |
-| Dịch vụ điều phối | `shipmentAttemptId` | `sat_1X7C` |
-| API hãng vận chuyển | `shipmentId` | `shp_7K3P9F` |
-| Hãng giao chặng cuối | `trackingCode` | `TRK-2026-001582` |
-| Công cụ truy vết | `requestId` | `req-9e82` |
+| Sales platform | `orderId` | `ord_9J4A` |
+| Dispatch service | `shipmentAttemptId` | `sat_1X7C` |
+| Carrier API | `shipmentId` | `shp_7K3P9F` |
+| Last-mile carrier | `trackingCode` | `TRK-2026-001582` |
+| Tracing tool | `requestId` | `req-9e82` |
 
-Không nên ép các mã này bằng nhau cho tiện. Mỗi bên sở hữu **không gian định danh** riêng.
+Do not force these codes to be equal for convenience. Each party owns its own **identifier namespace**.
 
-### 10.1. Mã đối tác có thể trùng
+### 10.1. Partner codes can collide
 
-Hai hãng cùng cấp mã `10001`:
+Two carriers both issue code `10001`:
 
 ```text
 (provider="carrier-A", externalId="10001")
 (provider="carrier-B", externalId="10001")
 ```
 
-Đây là hai khóa ánh xạ khác nhau. Nếu một hãng có nhiều tài khoản con hoặc tenant, có thể cần thêm cả ngữ cảnh tài khoản. Một event chỉ chứa `externalId: "10001"` nhưng thiếu nguồn có thể khiến hệ thống cập nhật nhầm.
+These are two distinct mapping keys. If a carrier has multiple sub-accounts or tenants, the account context may also be needed. An event containing only `externalId: "10001"` without the source could cause the system to update the wrong record.
 
-### 10.2. Chọn toàn cục hay theo tenant?
+### 10.2. Choosing global vs. per-tenant?
 
-| Phương án | Lợi ích | Điểm cần lưu ý |
+| Option | Benefits | Caveats |
 | --- | --- | --- |
-| **ID duy nhất toàn hệ thống** | Thuận tiện tham chiếu trong webhook, log và nhiều service. | Vẫn phải phân quyền theo tenant và tài nguyên. |
-| **ID duy nhất trong từng tenant** | Hỗ trợ mã cục bộ đã tồn tại trong nghiệp vụ. | Mọi lookup và event cần ngữ cảnh tenant đáng tin cậy. |
-| **URI chứa tenant + ID toàn cục** | Thể hiện phạm vi quản lý và khả năng điều hướng. | URI có thể đổi khi tài nguyên chuyển tenant; cần quyết định canonical và alias. |
+| **System-wide unique ID** | Convenient to reference in webhooks, logs, and across services. | Must still enforce authorization per tenant and resource. |
+| **Per-tenant unique ID** | Supports existing local business codes. | Every lookup and event requires a trusted tenant context. |
+| **URI containing tenant + global ID** | Shows management scope and routing capability. | URI may change if the resource transfers tenants; canonical and alias policies needed. |
 
-Nếu tài nguyên chuyển tenant, hãy xác định đó vẫn là **cùng tài nguyên đổi chủ**, hay thực sự là tài nguyên mới. Quyết định ảnh hưởng đến ID, quyền truy cập, lịch sử và audit; không nên để kiểu URI tự động quyết định thay cho nghiệp vụ.
+If a resource transfers tenants, determine whether it remains **the same resource changing owners**, or is truly a new resource. This decision affects IDs, access permissions, history, and audit; do not let URI style decide on behalf of the business domain.
 
-## 11. Đổi tên, slug, di chuyển và hợp nhất tài nguyên
+## 11. Renames, slugs, moves, and resource merges
 
-### 11.1. Slug có thể là alias
+### 11.1. Slugs can act as aliases
 
-Một khóa học tên “API căn bản” có slug `api-can-ban`. Khi đổi tên thành “Thiết kế API tích hợp”, slug có thể thành `thiet-ke-api-tich-hop`. Nếu API dùng ID độc lập:
+A course named "API Fundamentals" has slug `api-can-ban`. When renamed to "Integration API Design", the slug may become `thiet-ke-api-tich-hop`. If the API uses an independent ID:
 
 ```text
 GET /v1/courses/crs_4Z8B1N
 ```
 
-thì đổi tên không làm hỏng tham chiếu của hệ thống khác. Trang nội dung công khai có thể hỗ trợ:
+then renaming does not break references in other systems. Public content pages can support:
 
 ```text
-/courses/api-can-ban                 (alias cũ)
-/courses/thiet-ke-api-tich-hop      (alias mới)
-/v1/courses/crs_4Z8B1N              (URI API theo ID)
+/courses/api-can-ban                 (old alias)
+/courses/thiet-ke-api-tich-hop      (new alias)
+/v1/courses/crs_4Z8B1N              (ID-based API URI)
 ```
 
-Khi có alias, cần chỉ rõ **canonical URI**, chính sách đổi slug, tên trùng, vòng đời alias và chuyển hướng. Với HTTP, `301 Moved Permanently` có thể phù hợp cho một URL GET chuyển lâu dài; `308 Permanent Redirect` giữ nguyên method/body. Không tự áp dụng redirect cho các thao tác ghi nếu chưa xem xét client, an toàn retry và hợp đồng.
+When aliases exist, clearly specify the **canonical URI**, slug-change policy, name collisions, alias lifecycle, and redirects. Over HTTP, `301 Moved Permanently` can suit a permanently moved GET URL; `308 Permanent Redirect` preserves method/body. Do not automatically apply redirects to write operations without reviewing clients, retry safety, and the contract.
 
-### 11.2. Đổi phiên bản URI nhưng giữ ID
+### 11.2. Changing URI versions while keeping the ID
 
-Provider có thể chuyển `/v1/parcels/{id}` thành `/v2/shipments/{id}`. Nếu cùng tài nguyên, không nhất thiết phải cấp ID mới. Tuy nhiên, API `v1` có vòng đời hỗ trợ riêng: có thể duy trì endpoint cũ trong giai đoạn chuyển tiếp, công bố ánh xạ hoặc cơ chế redirect thích hợp, rồi ngừng hỗ trợ theo chính sách được thông báo.
+A provider may migrate `/v1/parcels/{id}` to `/v2/shipments/{id}`. If it is the same resource, a new ID is not necessarily required. However, the `v1` API has its own support lifecycle: old endpoints may be maintained during a transition period, mappings or appropriate redirects published, and then retired per announced policy.
 
-**ID ổn định và URI ổn định là hai cam kết khác nhau.** Cần ghi rõ mỗi cam kết, không hứa ngầm tất cả phiên bản endpoint tồn tại mãi mãi.
+**Stable IDs and stable URIs are two different commitments.** State each commitment explicitly rather than implicitly promising all endpoint versions will exist forever.
 
-### 11.3. Hợp nhất hai hồ sơ
+### 11.3. Merging two records
 
-Nếu hai tài nguyên bị phát hiện trùng rồi hợp nhất, nghiệp vụ cần quyết định:
+If two resources are found to be duplicates and merged, the business must decide:
 
-- ID nào tiếp tục là định danh chính?
-- ID cũ trở thành alias, dấu vết đã hợp nhất hay ngừng truy cập?
-- Những consumer lưu ID cũ có đường tìm kết quả mới không?
-- Có được công bố quan hệ hợp nhất hay bị hạn chế bởi quyền riêng tư?
-- Các sự kiện và báo cáo lịch sử tham chiếu ID cũ sẽ được giải thích thế nào?
+- Which ID continues as the primary identifier?
+- Does the old ID become an alias, a merged tombstone, or stop being accessible?
+- Do consumers storing the old ID have a path to find the new result?
+- Can the merge relationship be disclosed or is it restricted by privacy?
+- How will historical events and reports referencing the old ID be interpreted?
 
-Không âm thầm thay ID nếu các hệ thống khác đang lưu tham chiếu. Nếu dùng alias, tránh vòng lặp, ánh xạ sai và vượt quyền khi truy cập sau hợp nhất.
+Do not silently replace IDs if other systems store references. If aliases are used, prevent loops, mis-mappings, and privilege escalation when accessing post-merge.
 
-## 12. Xóa tài nguyên và chính sách vòng đời ID
+## 12. Resource deletion and ID lifecycle policies
 
-| Tình huống | Response/ứng xử có thể xem xét | Lưu ý |
+| Situation | Possible response/behavior to consider | Notes |
 | --- | --- | --- |
-| Không có tài nguyên trong phạm vi được phép | `404 Not Found` | Có thể dùng để ẩn sự tồn tại của tài nguyên ngoài quyền. |
-| Tài nguyên đã bị xóa vĩnh viễn và provider muốn công bố điều đó | `410 Gone` | Chỉ khi biết và chủ động công bố trạng thái đã xóa. |
-| Tài nguyên không còn hoạt động nhưng giữ lịch sử | Representation chứa `CANCELLED` hoặc `ARCHIVED` | Không nhầm hủy nghiệp vụ với xóa bản ghi. |
-| Tài nguyên đổi URI | Alias, endpoint tương thích hoặc redirect | Cần xem method, cache và vòng đời chuyển tiếp. |
-| Cần xóa dữ liệu vì chính sách riêng tư | Xóa dữ liệu đúng nghĩa vụ và tránh tái cấp ID theo cơ chế phù hợp | Không giữ PII vô hạn chỉ để giữ alias. |
+| No resource in permitted scope | `404 Not Found` | Can be used to hide existence of unauthorized resources. |
+| Resource permanently deleted and provider wants to announce it | `410 Gone` | Only when known and intentionally disclosing deleted status. |
+| Resource no longer active but history retained | Representation containing `CANCELLED` or `ARCHIVED` | Do not confuse business cancellation with record deletion. |
+| Resource URI changed | Alias, compatibility endpoint, or redirect | Consider method, cache, and transition lifecycle. |
+| Data must be deleted for privacy policy | Delete data per obligation and avoid reissuing IDs appropriately | Do not retain PII indefinitely just to keep aliases. |
 
-Không bắt buộc trả `410` trong mọi trường hợp. `404` có thể hợp lý vì bảo mật hoặc giới hạn lưu dấu vết. Nhưng **không nên cấp lại ID của vận đơn A cho vận đơn B** trong phạm vi đã cam kết; tham chiếu lịch sử tới A có thể truy nhầm dữ liệu B.
+Returning `410` is not mandatory in every case. `404` may be sensible for security or minimizing trace retention. However, **never reassign shipment A's ID to shipment B** within the committed scope; historical references to A could accidentally access B's data.
 
-## 13. Đổi hạ tầng mà vẫn giữ hiệu năng và hợp đồng
+## 13. Changing infrastructure while preserving performance and contracts
 
-Tách public ID khỏi DB key mang lại tính linh hoạt, nhưng cần quản trị index, uniqueness, lookup và migration.
+Separating public IDs from DB keys provides flexibility, but requires managing indexes, uniqueness, lookups, and migrations.
 
 ```mermaid
 flowchart TD
-    A[Client gọi URI bằng public ID] --> B[API]
-    B --> C[Xác thực và xác định ngữ cảnh tenant]
-    C --> D[Tra public ID trong phạm vi phù hợp]
-    D --> E{Có tài nguyên và quyền?}
-    E -- Không --> F[Phản hồi 403/404 theo chính sách]
-    E -- Có --> G[Đọc trạng thái nội bộ]
-    G --> H[Trả representation với public ID ổn định]
+    A[Client calls URI with public ID] --> B[API]
+    B --> C[Authenticate and determine tenant context]
+    C --> D[Look up public ID in appropriate scope]
+    D --> E{Resource exists and authorized?}
+    E -- No --> F[Respond 403/404 per policy]
+    E -- Yes --> G[Read internal state]
+    G --> H[Return representation with stable public ID]
 ```
 
-Trong triển khai thật, lookup và kiểm tra quyền có thể được gộp trong một truy vấn theo tenant để tránh đọc nhầm và tiết kiệm chi phí. Không tra ID toàn hệ thống rồi trả thông tin nhạy cảm trước khi kiểm tra quyền.
+In real implementations, lookup and authorization checks can be combined in a single tenant-scoped query to prevent misreads and save cost. Do not look up an ID system-wide and return sensitive details before checking permissions.
 
-### 13.1. Hiệu năng index
+### 13.1. Index performance
 
-ID số ngắn, UUID ngẫu nhiên và ID có thứ tự thời gian có đặc tính lưu trữ/index khác nhau tùy DB. Không nên chọn chỉ bằng nhận định “UUID luôn chậm” hoặc “ID tuần tự luôn tốt”. Hãy đo trong tải, index, số lượng dòng và mô hình truy cập thực tế. Có thể dùng khóa DB gọn bên trong và public ID riêng bên ngoài.
+Short numeric IDs, random UUIDs, and time-ordered IDs have different storage/index characteristics depending on the DB. One should not choose purely on assertions like "UUIDs are always slow" or "sequential IDs are always best". Measure under actual load, indexes, row counts, and access patterns. A compact DB key can be used internally with a separate public ID externally.
 
-Cần đặt **ràng buộc duy nhất ở nơi ghi có thẩm quyền** cho ID theo scope đã chốt, xử lý va chạm nếu phát sinh, không chỉ tin rằng thuật toán sinh ID chắc chắn không trùng.
+Place a **uniqueness constraint at the authoritative write store** for IDs in the finalized scope and handle collisions if they arise, rather than merely trusting that an ID generation algorithm will never collide.
 
-### 13.2. Checklist migration ID
+### 13.2. ID migration checklist
 
-1. Kiểm kê ID đã phát hành qua HTTP, webhook, export và hệ thống đối tác.
-2. Bảo toàn hoặc ánh xạ chính xác public ID, tenant, các quan hệ và trạng thái.
-3. Kiểm tra không mất bản ghi, không sinh trùng ID sau chuyển.
-4. Kiểm thử URI cũ vẫn trả đúng tài nguyên **và đúng quyền truy cập**.
-5. Thử đối soát event cũ hoặc ID đã lưu ở consumer từ trước.
-6. Theo dõi tăng bất thường của `404`, lỗi lookup, độ trễ và lỗi ánh xạ sau cutover.
+1. Inventory IDs issued via HTTP, webhooks, exports, and partner systems.
+2. Preserve or accurately map public IDs, tenants, relationships, and states.
+3. Verify zero lost records and zero duplicate IDs post-migration.
+4. Test that old URIs still return the right resource **and enforce the right access permissions**.
+5. Test reconciliation against historical events or IDs previously stored by consumers.
+6. Monitor abnormal spikes in `404`s, lookup errors, latency, and mapping failures after cutover.
 
-Consumer không nên phải biết provider chuyển sang hệ quản trị dữ liệu hoặc vùng lưu trữ nào.
+Consumers should not have to know which database management system or storage region the provider migrated to.
 
-## 14. Tương thích khi định dạng ID hoặc URI thay đổi
+## 14. Compatibility when ID formats or URIs change
 
-| Thay đổi | Rủi ro | Cách quản lý |
+| Change | Risk | Management approach |
 | --- | --- | --- |
-| `shipmentId` từ số JSON thành chuỗi | Client có kiểu cố định có thể lỗi parse. | Công bố kiểu chuỗi khi có thể; migration/version nếu đã phát hành kiểu số. |
-| Thêm prefix hoặc tăng độ dài ID | Client kiểm tra regex cũ sẽ từ chối. | Chốt format tối thiểu cần thiết và kiểm thử consumer trước thay đổi. |
-| Đổi quy tắc chữ hoa/thường | Client tự lowercase có thể truy sai. | Công bố canonical form và duy trì hành vi nhất quán. |
-| Thay slug thành ID trong URI | Bookmark và tích hợp cũ bị hỏng. | Alias hoặc redirect/endpoint tương thích trong thời hạn được chốt. |
-| Đổi ID khi chuyển DB | Các hệ thống bên ngoài mất liên kết. | Bảo toàn public ID hoặc có ánh xạ chuyển tiếp được kiểm chứng. |
-| ID toàn cục chuyển thành ID theo tenant | Một giá trị ID không còn tự xác định tài nguyên. | Cập nhật hợp đồng scope, quyền và migration. |
-| Tái dùng ID sau khi xóa | Tham chiếu cũ có thể mở tài nguyên mới. | Không tái cấp trong phạm vi và vòng đời cam kết. |
-| Đổi mã theo hãng vận chuyển | Consumer nhầm tracking code với resource ID. | Giữ public ID riêng và mapping có nguồn/phạm vi. |
+| `shipmentId` from JSON number to string | Strongly typed clients may fail parsing. | Publish string type where possible; migrate/version if numeric was already released. |
+| Adding a prefix or increasing ID length | Clients validating old regexes will reject it. | Commit only minimal necessary format constraints and test consumers before changing. |
+| Changing uppercase/lowercase rules | Clients auto-lowercasing may query wrong records. | Publish canonical form and maintain consistent behavior. |
+| Replacing slug with ID in URI | Old bookmarks and integrations break. | Aliases or redirects/compatibility endpoints for an agreed window. |
+| Changing IDs during DB migration | External systems lose links. | Preserve public IDs or provide verified forwarding mappings. |
+| Global ID switched to per-tenant ID | A single ID value no longer self-identifies the resource. | Update scope contract, permissions, and migration. |
+| Reusing IDs after deletion | Old references may open new resources. | Do not reissue within committed scope and lifecycle. |
+| Changing carrier-specific codes | Consumers confuse tracking codes with resource IDs. | Keep separate public IDs and source/scope-qualified mappings. |
 
-Một thay đổi về **ngữ nghĩa ID** có thể phá tương thích dù URL không đổi. Hãy mô tả ID là opaque string nếu phù hợp, để dành quyền thay đổi thuật toán sinh mà không buộc consumer diễn giải ký tự bên trong.
+A change in **ID semantics** can break compatibility even if the URL does not change. Describe IDs as opaque strings where appropriate, reserving the right to change generation algorithms without forcing consumers to interpret internal characters.
 
-## 15. Ma trận quyết định khi chọn định danh
+## 15. Decision matrix when choosing identifiers
 
-| Câu hỏi | Hướng lựa chọn | Cần kiểm chứng |
+| Question | Choice direction | Needs verification |
 | --- | --- | --- |
-| Các hệ thống khác sẽ lưu tham chiếu lâu dài? | Public ID ổn định, độc lập lưu trữ. | Vòng đời và khả năng tra cứu sau migration. |
-| Có business key bất biến, duy nhất, không nhạy cảm? | Có thể dùng làm ID hoặc trường tra cứu phụ. | Quy tắc cấp, sửa, hủy, phân phạm vi. |
-| Tên hoặc slug có thể đổi? | ID độc lập, slug làm alias. | Canonical URI và đường dẫn cũ. |
-| Dữ liệu có nhiều tenant? | Chốt ID toàn cục hoặc theo tenant. | Scope uniqueness và authorization. |
-| Có nhiều đối tác cùng cấp mã? | Public ID riêng và mapping external ID kèm nguồn. | Không trùng nhầm giữa đối tác/tài khoản. |
-| Có khả năng tách DB hoặc shard? | Không mã hóa vị trí lưu trữ thành ID. | Lookup/index và migration. |
-| ID khó đoán có cần thiết? | Cân nhắc opaque ID với entropy phù hợp. | Vẫn xác thực, phân quyền và rate limit. |
-| Có xóa, hợp nhất, chuyển chủ sở hữu? | Quy định alias/tombstone và vòng đời tham chiếu. | Không tái sử dụng ID gây sai lịch sử. |
-| Cần tối ưu lưu trữ? | Đo thực tế và dùng khóa nội bộ riêng nếu hợp lý. | Không đánh đổi hợp đồng lâu dài chỉ vì tối ưu cục bộ. |
+| Will other systems store long-term references? | Stable public ID, storage-independent. | Lifecycle and lookup ability post-migration. |
+| Is there an immutable, unique, non-sensitive business key? | Can be used as ID or secondary lookup field. | Issuance, edit, cancellation, and scoping rules. |
+| Can name or slug change? | Independent ID, slug as alias. | Canonical URI and legacy paths. |
+| Is data multi-tenant? | Decide global vs. per-tenant ID. | Uniqueness scope and authorization. |
+| Do multiple partners issue codes? | Separate public ID and source-qualified external ID mapping. | No cross-partner/account confusion. |
+| Possibility of splitting DBs or sharding? | Do not encode storage location into ID. | Lookups/indexes and migration. |
+| Are hard-to-guess IDs needed? | Consider opaque IDs with suitable entropy. | Still authenticate, authorize, and rate-limit. |
+| Will there be deletes, merges, ownership transfers? | Define aliases/tombstones and reference lifecycles. | No ID reuse corrupting history. |
+| Need storage optimization? | Benchmark realistically and use separate internal keys if justified. | Do not trade away long-term contract for local optimization. |
 
-## 16. Tiêu chí chấp nhận kiểm tra tính ổn định và quyền truy cập
+## 16. Acceptance criteria for testing stability and access control
 
-### AC-01 — Đổi tên không đổi danh tính
-
-```gherkin
-Given khóa học có courseId crs_4Z8B1N
-When người quản trị đổi tên và slug của khóa học
-Then GET /v1/courses/crs_4Z8B1N vẫn trỏ đúng tài nguyên cũ
-And courseId trong response vẫn là crs_4Z8B1N
-And alias/slug cũ được xử lý theo chính sách đã công bố
-```
-
-### AC-02 — Chuyển DB vẫn tra bằng ID cũ
+### AC-01 — Renaming does not change identity
 
 ```gherkin
-Given consumer đã lưu shipmentId shp_7K3P9F
-When provider chuyển bản ghi sang DB có row_id nội bộ khác
-Then GET /v1/shipments/shp_7K3P9F vẫn trả đúng vận đơn theo hợp đồng
-And response không tiết lộ row_id hoặc mã shard mới
-And phân quyền đối với tài nguyên vẫn có hiệu lực
+Given a course has courseId crs_4Z8B1N
+When an administrator changes the course name and slug
+Then GET /v1/courses/crs_4Z8B1N still points to the same old resource
+And courseId in the response is still crs_4Z8B1N
+And old aliases/slugs are handled according to published policy
 ```
 
-### AC-03 — Biết ID không đồng nghĩa có quyền đọc
+### AC-02 — DB migration still resolves by old ID
 
 ```gherkin
-Given tenant A sở hữu vận đơn shp_7K3P9F
-And consumer tenant B biết giá trị ID đó
-When consumer B gọi GET /v1/shipments/shp_7K3P9F
-Then API áp chính sách từ chối hoặc ẩn tài nguyên
-And không tiết lộ thông tin vận đơn của tenant A
+Given the consumer has stored shipmentId shp_7K3P9F
+When the provider migrates the record to a DB with a different internal row_id
+Then GET /v1/shipments/shp_7K3P9F still returns the right shipment per contract
+And the response does not expose the new row_id or shard code
+And authorization for the resource remains in effect
 ```
 
-### AC-04 — External ID trùng giữa đối tác
+### AC-03 — Knowing an ID does not grant read permission
 
 ```gherkin
-Given carrier A có externalId 10001
-And carrier B có externalId 10001
-When hệ thống nhận dữ liệu từ từng carrier
-Then mỗi mã được ánh xạ theo đúng nguồn và phạm vi tài khoản
-And không cập nhật nhầm vận đơn của carrier còn lại
+Given tenant A owns shipment shp_7K3P9F
+And consumer tenant B knows that ID value
+When consumer B calls GET /v1/shipments/shp_7K3P9F
+Then the API applies its deny or hide-resource policy
+And does not disclose tenant A's shipment information
 ```
 
-### AC-05 — Retry không làm đổi ID tài nguyên đã tạo
+### AC-04 — Colliding external IDs across partners
 
 ```gherkin
-Given provider đã tạo vận đơn và cấp shipmentId shp_7K3P9F
-And response chứa ID bị mất trên mạng
-When consumer gửi lại cùng ý định với Idempotency-Key theo hợp đồng
-Then provider không tạo thêm vận đơn cho cùng lần giao
-And consumer nhận hoặc tra cứu được shipmentId đã phát hành
+Given carrier A has externalId 10001
+And carrier B has externalId 10001
+When the system receives data from each carrier
+Then each code is mapped by its exact source and account scope
+And does not mistakenly update the other carrier's shipment
 ```
 
-### AC-06 — Không tái cấp ID sau xóa
+### AC-05 — Retry does not change the ID of a created resource
 
 ```gherkin
-Given public ID shp_7K3P9F từng thuộc vận đơn A
-And vận đơn A bị xóa theo chính sách lưu giữ
-When provider tạo vận đơn B khác
-Then provider không tái cấp shp_7K3P9F cho vận đơn B
-And truy cập ID cũ theo đúng chính sách vòng đời và phân quyền
+Given the provider created a shipment and issued shipmentId shp_7K3P9F
+And the response containing the ID was lost on the network
+When the consumer resends the same intent with Idempotency-Key per contract
+Then the provider does not create an extra shipment for the same delivery
+And the consumer receives or can look up the issued shipmentId
 ```
 
-## 17. Bài thực hành: thiết kế ID cho khóa học và chứng chỉ
+### AC-06 — No ID reissuance after deletion
 
-**Bối cảnh:** Nền tảng học trực tuyến tích hợp với hệ thống nhân sự và dịch vụ cấp chứng chỉ. Ban đầu dữ liệu khóa học nằm trong bảng có khóa tự tăng. Tên khóa có thể đổi; học viên có thể học lại để được cấp chứng chỉ mới theo quy tắc; dữ liệu dự kiến tách theo tổ chức.
+```gherkin
+Given public ID shp_7K3P9F previously belonged to shipment A
+And shipment A was deleted per retention policy
+When the provider creates a different shipment B
+Then the provider does not reissue shp_7K3P9F to shipment B
+And accesses to the old ID follow lifecycle and authorization policy
+```
 
-**Nhiệm vụ:**
+## 17. Practice exercise: designing IDs for courses and certificates
 
-1. Xác định các tài nguyên cần ID công khai: khóa học, lần hoàn thành, yêu cầu cấp chứng chỉ, chứng chỉ đã cấp.
-2. Phân biệt public ID với khóa DB, external HR ID, idempotency key và request ID.
-3. Đề xuất URI tra cứu các tài nguyên và giải thích khi nào nên dùng URI lồng.
-4. Chọn cơ chế sinh ID, nêu scope duy nhất, canonical form, chính sách không tái cấp và cách kiểm tra quyền.
-5. Mô tả hệ quả khi đổi tên khóa học, chuyển DB, chuyển học viên giữa hai tổ chức hoặc thu hồi chứng chỉ.
-6. Viết ba bài kiểm thử: đổi tên, đổi DB row ID, truy cập sai tenant.
-7. Chỉ ra thông tin cá nhân hoặc vị trí storage cần tránh trong URI.
+**Context:** An e-learning platform integrates with an HR system and a certificate issuance service. Initially, course data resides in a table with an auto-increment key. Course names can change; learners can retake courses to earn new certificates under rules; data is expected to be partitioned by organization.
 
-**Một phương án tham khảo:**
+**Tasks:**
 
-| Tài nguyên / mục đích | ID minh họa | Quy tắc |
+1. Identify resources needing public IDs: course, completion, certificate request, issued certificate.
+2. Distinguish public IDs from DB keys, external HR IDs, idempotency keys, and request IDs.
+3. Propose lookup URIs for the resources and explain when nested URIs should be used.
+4. Choose an ID generation mechanism, specifying uniqueness scope, canonical form, non-reissuance policy, and permission checks.
+5. Describe consequences when renaming a course, migrating DBs, transferring a learner between two organizations, or revoking a certificate.
+6. Write three test cases: rename, DB row ID change, wrong-tenant access.
+7. Point out personal data or storage locations to avoid in URIs.
+
+**A reference solution:**
+
+| Resource / purpose | Illustrative ID | Rule |
 | --- | --- | --- |
-| Khóa học | `crs_4Z8B1N` | Không đổi khi sửa tên hoặc chuyển DB. |
-| Lần hoàn thành | `cmp_1V6D` | Phân biệt lần hoàn thành cũ và lần học lại hợp lệ. |
-| Yêu cầu cấp chứng chỉ | `cerq_5R1T` | Theo dõi một lần xử lý bất đồng bộ. |
-| Chứng chỉ | `cert_7X3B` | Giữ nguyên khi trạng thái từ `ISSUED` sang `REVOKED`. |
-| External HR ID | `HR-COURSE-1001` | Lưu kèm nguồn và phạm vi, không đồng nhất với ID khóa học. |
-| Idempotency key | `issue-cmp_1V6D` | Giữ ổn định qua retry cùng ý định. |
-| HTTP request ID | `req-a8d2` | Đổi theo lời gọi để hỗ trợ truy vết. |
+| Course | `crs_4Z8B1N` | Unchanged when editing name or migrating DB. |
+| Completion | `cmp_1V6D` | Distinguishes an earlier completion from a valid retake. |
+| Certificate request | `cerq_5R1T` | Tracks an asynchronous processing run. |
+| Certificate | `cert_7X3B` | Preserved when status changes from `ISSUED` to `REVOKED`. |
+| External HR ID | `HR-COURSE-1001` | Stored with source and scope, not conflated with course ID. |
+| Idempotency key | `issue-cmp_1V6D` | Kept stable across retries of the same intent. |
+| HTTP request ID | `req-a8d2` | Changes per call to aid tracing. |
 
-URI có thể là:
+URIs could be:
 
 ```text
 GET /v1/courses/crs_4Z8B1N
@@ -649,41 +649,41 @@ GET /v1/certificates/cert_7X3B
 GET /v1/certificates/cert_7X3B/document
 ```
 
-Các tên trên minh họa một thiết kế có thể kiểm tra. **Câu hỏi phải xác nhận với nghiệp vụ:** một lần hoàn thành được cấp tối đa một chứng chỉ hay có thể cấp lại bản thay thế? Chuyển tổ chức có đổi phạm vi truy cập không? Khi hai khóa được hợp nhất, ID nào là canonical? Những quyết định đó xác định bản sắc tài nguyên và hợp đồng, không phải tên cột DB.
+These names illustrate a testable design. **Questions to confirm with the business:** can a single completion yield at most one certificate or can a replacement be reissued? Does transferring organizations change access scope? When two courses are merged, which ID is canonical? Those decisions define resource identity and the contract, not DB column names.
 
-## 18. Những lỗi thiết kế thường gặp
+## 18. Common design mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đưa tên bảng hoặc `row_id` lên URI một cách tình cờ | Di chuyển DB làm hỏng API. | Chọn public ID có chủ đích hoặc bảo đảm ánh xạ ổn định. |
-| Dùng email/điện thoại làm ID chính | Lộ PII, hỏng liên kết khi đổi thông tin. | Dùng ID ổn định và endpoint tìm kiếm có phân quyền khi cần. |
-| Dùng slug đổi được làm khóa bất biến | Link cũ gãy khi đổi tên. | Slug là alias hoặc có redirect rõ ràng. |
-| Dùng số tự tăng và quên phân quyền | Có thể dễ liệt kê tài nguyên ngoài quyền. | Kiểm tra quyền theo đối tượng và giới hạn truy cập. |
-| Dùng UUID rồi coi đó là bí mật | Vẫn lộ khi chia sẻ ID, bỏ qua authorization. | Phân biệt ID với token xác thực/quyền truy cập. |
-| Dùng ID đối tác làm ID duy nhất | Đổi hãng hoặc gặp mã trùng gây sai ánh xạ. | Mapping theo provider và scope, cấp public ID riêng. |
-| Dùng request ID làm ID tài nguyên | Retry tạo request ID mới, khó đối soát. | Tách ID nghiệp vụ, idempotency và trace. |
-| Client tự phân tích prefix của opaque ID | Format mới làm client hỏng. | Lưu/tra ID theo hợp đồng, không dựa cấu trúc ngầm. |
-| Tái dùng ID đã xóa | Tham chiếu lịch sử trỏ nhầm tài nguyên mới. | Chính sách không tái sử dụng trong phạm vi cam kết. |
-| Đổi toàn bộ public ID khi migration | Mất liên kết ở hệ thống ngoài. | Duy trì ID và kiểm thử ánh xạ sau chuyển. |
-| Lấy URL tải tạm làm danh tính file | URL hết hạn, đổi storage khiến link hỏng. | ID tài nguyên riêng, tạo URL tải theo nhu cầu. |
-| Gắn tenant vào path rồi bỏ kiểm tra quyền | Dễ sửa URL để dò tài nguyên tenant khác. | Backend phân quyền theo danh tính và đối tượng. |
+| Accidentally exposing table names or `row_id` in URIs | DB migration breaks the API. | Choose public IDs intentionally or guarantee stable mappings. |
+| Using email/phone as primary ID | Leaks PII, breaks links when contact info changes. | Use stable IDs and authorized search endpoints when needed. |
+| Using mutable slugs as immutable keys | Old links break on rename. | Treat slugs as aliases or provide explicit redirects. |
+| Using auto-increment integers without authorization | Makes unauthorized resource enumeration easy. | Enforce object-level authorization and access limits. |
+| Using UUIDs and treating them as secrets | Still leaks when IDs are shared; skips authorization. | Distinguish IDs from auth tokens/access permissions. |
+| Using partner ID as sole ID | Switching carriers or hitting duplicate codes breaks mapping. | Map by provider and scope; issue own public IDs. |
+| Using request ID as resource ID | Retries generate new request IDs, hard to reconcile. | Separate business IDs, idempotency, and trace IDs. |
+| Clients parsing opaque ID prefixes | New formats break clients. | Store/look up IDs per contract without relying on hidden structure. |
+| Reusing deleted IDs | Historical references point to wrong new resources. | Non-reuse policy within committed scope. |
+| Changing all public IDs during migration | External systems lose links. | Preserve IDs and test lookups post-migration. |
+| Treating temporary download URLs as file identity | Expiring URLs or storage moves break links. | Dedicated resource ID; generate download URLs on demand. |
+| Putting tenant in path and skipping permission checks | Easy to tamper with URL to probe other tenants' resources. | Backend authorization by identity and object. |
 
-## 19. Checklist trước khi công bố URI và ID
+## 19. Pre-publication URI and ID checklist
 
-- [ ] Đã xác định tài nguyên nghiệp vụ và hệ thống sở hữu danh tính.
-- [ ] Phân biệt public ID, DB PK, business key, external ID, request ID, idempotency key và version.
-- [ ] Biết ai cấp ID, phạm vi duy nhất và cơ chế chống va chạm.
-- [ ] ID không đổi khi sửa thuộc tính hoặc di chuyển dữ liệu, nếu vẫn là cùng tài nguyên.
-- [ ] Có chính sách không tái sử dụng ID và xử lý tài nguyên bị xóa/hợp nhất.
-- [ ] URI công bố ngữ nghĩa tài nguyên, không vô tình lộ tên bảng, shard, đường dẫn file hoặc topology.
-- [ ] Tránh dùng PII hoặc thông tin thương mại nhạy cảm trong path khi không thật sự cần.
-- [ ] Hợp đồng nêu kiểu dữ liệu, độ dài/bộ ký tự cần thiết, canonical form, case sensitivity và percent-encoding.
-- [ ] Có quy tắc alias/slug, canonical URI và chuyển hướng khi đổi tên.
-- [ ] ID toàn cục hay theo tenant đã rõ; mỗi request kiểm tra quyền tài nguyên.
-- [ ] External ID được ánh xạ theo nguồn và scope.
-- [ ] API tạo tài nguyên trả ID/URI có ngữ nghĩa, kể cả khi công việc bất đồng bộ.
-- [ ] Chính sách version/compatibility được chốt trước khi đổi định dạng ID.
-- [ ] Tính ổn định sau migration, phân quyền và retry được kiểm thử.
-- [ ] Consumer được hướng dẫn coi ID opaque theo hợp đồng và không suy ra cấu trúc nội bộ.
+- [ ] Business resources and the identity-owning system are identified.
+- [ ] Public ID, DB PK, business key, external ID, request ID, idempotency key, and version are distinguished.
+- [ ] ID issuer, uniqueness scope, and collision-prevention mechanism are known.
+- [ ] ID does not change when editing attributes or migrating data, if it remains the same resource.
+- [ ] Policy exists against reusing IDs and for handling deleted/merged resources.
+- [ ] URIs publish resource semantics without inadvertently exposing table names, shards, file paths, or topology.
+- [ ] PII or commercially sensitive info is avoided in paths unless truly necessary.
+- [ ] Contract specifies data type, needed length/charset, canonical form, case sensitivity, and percent-encoding.
+- [ ] Rules exist for aliases/slugs, canonical URIs, and redirects on rename.
+- [ ] Global vs. per-tenant ID scope is clear; every request checks resource permissions.
+- [ ] External IDs are mapped with source and scope.
+- [ ] Resource-creation APIs return meaningful IDs/URIs, even when work is asynchronous.
+- [ ] Versioning/compatibility policy is finalized before changing ID formats.
+- [ ] Stability after migration, authorization, and retries is tested.
+- [ ] Consumers are instructed to treat IDs as opaque per contract and not infer internal structure.
 
-**Ghi nhớ:** định danh công khai nên nói **“đây là tài nguyên nào”**, thay vì **“nó hiện nằm ở đâu trong cơ sở dữ liệu”**. Khi chủ động xác định phạm vi duy nhất, quyền sở hữu, vòng đời, định dạng và URI, chúng ta giữ được khả năng đổi kiến trúc bên trong mà vẫn bảo toàn hợp đồng request–response, dữ liệu, lỗi, phiên bản, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích của tích hợp.
+**Remember:** a public identifier should say **"which resource is this"** rather than **"where it currently sits in the database"**. By deliberately defining uniqueness scope, ownership, lifecycle, format, and URIs, we preserve the ability to evolve internal architecture while protecting the request–response contract, data, errors, versions, security, reliability, performance, and integration compatibility.

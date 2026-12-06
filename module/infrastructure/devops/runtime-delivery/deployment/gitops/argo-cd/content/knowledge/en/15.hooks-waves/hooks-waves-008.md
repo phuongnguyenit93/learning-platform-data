@@ -1,45 +1,45 @@
-# Xử lý hook lỗi, treo hoặc bị chạy lại
+# Handling Failed, Hanging, or Re-Executed Hooks
 
-Khi một hook không kết thúc như mong muốn, người vận hành cần biết công việc chưa được tạo, đã thất bại, còn đang xử lý hay đã được tạo lại bởi một lượt khác. Những tình huống này có thể cùng xuất hiện dưới một operation Running, nhưng nguyên nhân và cách khôi phục khác nhau.
+When a hook does not finish as expected, operators need to know whether the work was never created, failed, is still progressing, or was recreated by another run. These situations can all appear beneath an operation showing `Running`, yet their root causes and recovery paths differ.
 
-Bài học thuộc chương **Hooks và waves** của module **DEVOPS_ARGO_CD**. Trọng tâm là thu bằng chứng, xác định phạm vi tác động và sửa có truy vết trước khi thử lại, đặc biệt khi hook đã tác động tới database hoặc hệ thống ngoài Kubernetes.
+This lesson belongs to the **Hooks and waves** chapter of the **DEVOPS_ARGO_CD** module. The focus is collecting evidence, bounding blast radius, and fixing with traceability before retrying, especially when a hook has touched a database or off-Kubernetes system.
 
-## 1. Đọc ba loại trạng thái riêng
+## 1. Read Three Types of State Separately
 
-| Lớp | Ví dụ | Câu hỏi nó trả lời |
+| Layer | Examples | Question it answers |
 |---|---|---|
-| Operation Argo CD | Running, Succeeded, Failed, Error | Toàn lần thực thi đang ở đâu? |
-| Hook trong quy trình | PreSync, Sync, PostSync | Công việc thuộc mốc triển khai nào? |
-| Resource thực thi | Job/Pod conditions, exit code, events | Kubernetes đã chạy công việc như thế nào? |
+| Argo CD operation | Running, Succeeded, Failed, Error | Where is the overall execution? |
+| Hook in workflow | PreSync, Sync, PostSync | Which deployment milestone does this task belong to? |
+| Execution resource | Job/Pod conditions, exit code, events | How did Kubernetes run the task? |
 
-Một PostSync hook đang Running không có nghĩa phần workload Sync chưa được apply. Một PreSync hook chưa thành công có thể làm những resource phía sau chưa được xử lý.
+A PostSync hook showing `Running` does not mean the Sync workload failed to apply. A PreSync hook that has not succeeded can leave downstream resources unprocessed.
 
-Nếu PostSync thất bại sau khi workload đã đổi, không mặc định Argo CD đã đưa workload về phiên bản trước. Phase giúp xác định phần nào có thể đã có tác dụng trước lúc lỗi.
+If PostSync fails after the workload has already changed, do not assume Argo CD reverted the workload to the previous version. The phase tells you which parts may already have taken effect before the failure.
 
-### Phân loại tình huống đầu tiên
+### First Triage Classification
 
 ```text
-Không thấy hook resource
-Có hook nhưng chưa có tiến trình chạy
-Có tiến trình nhưng chưa kết thúc
-Job đã Failed hoặc Complete
-Có resource khác mang cùng tên nhưng khác UID
+Hook resource not seen
+Hook exists, no running process yet
+Process exists, has not finished yet
+Job is Failed or Complete
+Another resource exists with the same name but different UID
 ```
 
-Bắt đầu từ một quan sát cụ thể rồi kiểm tra operation liên quan, thay vì sync thêm để xem lần sau có tự hết lỗi không.
+Start from a concrete observation and inspect the related operation, rather than syncing again to see if the error disappears on its own.
 
-## 2. Thu bằng chứng trước khi cleanup hoặc tạo lượt mới
+## 2. Collect Evidence Before Cleanup or Starting a New Run
 
-Một bộ dữ liệu tối thiểu:
+A minimal evidence bundle:
 
-- Argo CD instance, Application và namespace chứa Application.
-- Revision hoặc bộ revision, cấu hình source và operation đang được điều tra.
-- Phase, wave, tên/namespace/UID của hook.
-- Job spec, status, conditions, deadline và các Pod thuộc Job.
-- Logs, exit code, events và thời điểm quan sát.
-- Những tác động ngoài cluster đã xác nhận hoặc chưa xác định.
+- Argo CD instance, Application, and the namespace holding the Application.
+- Revision or revision set, source configuration, and operation under investigation.
+- Phase, wave, and name/namespace/UID of the hook.
+- Job spec, status, conditions, deadline, and Pods belonging to the Job.
+- Logs, exit codes, events, and observation timestamps.
+- Confirmed or undetermined off-cluster side effects.
 
-Lệnh đọc minh họa:
+Illustrative read commands:
 
 ```bash
 argocd app get catalog-staging --show-operation
@@ -49,163 +49,163 @@ kubectl describe job catalog-precheck -n catalog-staging
 kubectl get pods -n catalog-staging -l batch.kubernetes.io/job-name=catalog-precheck
 ```
 
-Thay tên cho đúng tài nguyên thật. `app get` hỗ trợ thông tin operation và output có cấu trúc để nối kết quả với đúng lần thực thi. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
+Substitute the names of your actual resources. `app get` provides operation details and structured output to link results to the exact run. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
 
-### Logs phải thuộc đúng Pod và container
+### Logs Must Belong to the Right Pod and Container
 
 ```bash
 kubectl logs POD_NAME -n catalog-staging -c step --timestamps
 kubectl describe pod POD_NAME -n catalog-staging
 ```
 
-Nếu container trong cùng Pod đã restart và log trước còn được giữ, có thể đọc thêm:
+If a container in the same Pod restarted and previous logs are still retained, you can also read:
 
 ```bash
 kubectl logs POD_NAME -n catalog-staging -c step --previous --timestamps
 ```
 
-`--previous` không lấy log của mọi Pod cũ. Với nhiều Pod của một Job, xác định từng Pod cần đọc; lệnh logs theo Job có thể không đại diện đủ mọi lần thử. [kubectl logs](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/).
+`--previous` does not retrieve logs from every old Pod. When a Job has multiple Pods, identify each Pod to read; `logs` on the Job alone may not represent all attempts. [kubectl logs](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/).
 
-Đối chiếu ownerReferences/UID để không trộn Pod của Job cũ với Job mới cùng tên.
+Cross-check `ownerReferences`/UID so you do not mix up Pods from an old Job and a new Job sharing the same name.
 
-## 3. Dùng một cây quyết định ngắn để chọn hướng điều tra
+## 3. Use a Short Decision Tree to Pick the Investigation Path
 
 ```mermaid
 flowchart TD
-    A[Hook chưa đạt kết quả mong muốn] --> B{Có Job hoặc resource hook?}
-    B -- Không --> C[Scope, phase, render, quyền tạo, cleanup]
-    B -- Có --> D{Job có kết quả cuối?}
-    D -- Failed --> E[Conditions, exit code, events và tác động đã có]
-    D -- Chưa --> F{Pod đã chạy được chưa?}
-    F -- Chưa --> G[Scheduling, image, volume, admission]
-    F -- Rồi --> H[Log tiến độ, dependency, timeout, lock]
-    D -- Complete --> I[Đối chiếu operation, kết quả thực và cleanup]
-    E --> J[Quyết định sửa và thử lại có điều kiện]
+    A[Hook did not reach expected outcome] --> B{Does Job or hook resource exist?}
+    B -- No --> C[Scope, phase, rendering, create permissions, cleanup]
+    B -- Yes --> D{Does Job have a final outcome?}
+    D -- Failed --> E[Conditions, exit code, events, and existing side effects]
+    D -- Not yet --> F{Has the Pod been able to run?}
+    F -- No --> G[Scheduling, image, volumes, admission]
+    F -- Yes --> H[Progress logs, dependencies, timeouts, locks]
+    D -- Complete --> I[Cross-check operation, real outcome, and cleanup]
+    E --> J[Decide fix and conditional retry]
     G --> J
     H --> J
     I --> J
 ```
 
-Cây chỉ định hướng lấy dữ liệu. Một Job có thể trải qua nhiều lỗi theo thời gian; cần đọc message và timestamp thay vì giữ chẩn đoán đầu tiên mãi.
+The tree guides data gathering. A Job can experience multiple errors over time; read messages and timestamps rather than clinging to the initial diagnosis.
 
-Khi hook tác động hệ thống ngoài cluster, thêm một nhánh kiểm tra ở hệ thống đó trước khi kết luận chạy lại là an toàn.
+When a hook affects off-cluster systems, add a verification step against that target system before concluding a retry is safe.
 
-## 4. Không thấy hook: chưa đến lượt hay đã được dọn?
+## 4. Hook Missing: Not Its Turn Yet or Already Cleaned Up?
 
-Những khả năng cần phân biệt:
+Possibilities to distinguish:
 
-| Khả năng | Bằng chứng cần tìm |
+| Possibility | Evidence to look for |
 |---|---|
-| Hook không có trong manifest cuối | Render từ đúng revision, values và overlays |
-| Annotation sai chỗ hoặc sai giá trị | Metadata của resource Argo CD quản lý |
-| Phase/wave trước chưa xong | Operation message và kết quả task trước |
-| Đang sync một resource subset | Scope operation và semantics selective sync |
-| API từ chối tạo Job | Sync result, admission/RBAC message |
-| Job đã được cleanup | Delete policy, operation result, log đã lưu |
-| Đang chờ xóa hook trước khi tạo lượt mới | Deletion timestamp, finalizer, message Pending deletion |
+| Hook absent from final manifests | Render from the exact revision, values, and overlays |
+| Wrong annotation location or value | Metadata of the resource Argo CD manages |
+| Earlier phase/wave not finished | Operation message and prior task results |
+| Syncing a resource subset | Operation scope and selective sync semantics |
+| API rejected creating the Job | Sync result, admission/RBAC message |
+| Job already cleaned up | Delete policy, operation result, saved logs |
+| Waiting to delete old hook before new run | Deletion timestamp, finalizers, Pending deletion message |
 
-Nếu PreSync cần Secret mới nhưng Secret còn là resource thường của phase Sync, hook có thể chưa dùng được dependency đúng phiên bản. Đổi số wave mà không sửa mốc lifecycle chưa chắc giải quyết được.
+If PreSync needs a new Secret while the Secret is still a regular resource in the Sync phase, the hook may lack the right version of its dependency. Changing wave numbers without fixing the lifecycle milestone will probably not solve it.
 
-### Bằng chứng trống không phải kết quả thành công
+### Absent Evidence Is Not a Success Outcome
 
-Không có Job và không có log có thể chỉ là hệ quả cleanup. Hãy lấy kết quả operation hoặc dữ liệu quan sát đã lưu, không điền giả một kết luận “hook chưa chạy”.
+Having no Job and no logs can simply be the result of cleanup. Retrieve the operation result or previously saved observation data instead of filling in a guessed "hook never ran" conclusion.
 
-## 5. Job Failed: phân biệt nguyên nhân ban đầu với cơ chế dừng
+## 5. Job Failed: Separate the Root Cause from the Stop Mechanism
 
-| Dấu hiệu | Cần đọc sâu hơn |
+| Symptom | What to read deeper |
 |---|---|
-| Exit code khác 0 | Lỗi ứng dụng, đầu vào, dependency hoặc kiểm tra nào? |
-| OOMKilled | Giới hạn/tài nguyên và hành vi tiến trình |
-| BackoffLimitExceeded | Những Pod/container nào thất bại trước đó? |
-| DeadlineExceeded | Công việc không xong trong thời hạn vì sao? |
-| Forbidden/admission từ chối | Danh tính và chính sách tại bước nào? |
-| ImagePull hoặc volume error | Công việc đã thực sự chạy code hay chưa? |
+| Non-zero exit code | Which application, input, dependency, or check error occurred? |
+| OOMKilled | Resource limits/requests and process behavior |
+| BackoffLimitExceeded | Which earlier Pods/containers failed? |
+| DeadlineExceeded | Why did the work not finish within the time limit? |
+| Forbidden/admission rejected | Identity and policy at which step? |
+| ImagePull or volume error | Did the task ever actually execute code? |
 
-`BackoffLimitExceeded` và `DeadlineExceeded` mô tả cơ chế kết thúc, chưa thay chẩn đoán nguyên nhân. Cần log và events để tìm lỗi đầu tiên có thể hành động được.
+`BackoffLimitExceeded` and `DeadlineExceeded` describe the termination mechanism, not the root cause. You need logs and events to find the first actionable error.
 
-Kubernetes Job có thể thử lại theo backoff, dùng deadline giới hạn thời gian và có những trường hợp tiến trình được khởi động hơn một lần. Vì thế, Job không cung cấp lời hứa “chạy đúng một lần” cho tác dụng nghiệp vụ. [Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
+A Kubernetes Job can retry per backoff, enforce a deadline, and in some scenarios launch a process more than once. Thus, Jobs do not provide an "exactly once" guarantee for business side effects. [Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
 
-### Không ép exit 0 để vượt gate
+### Do Not Force Exit 0 to Bypass a Gate
 
-Nếu script không đạt tiêu chí nhưng trả 0, Argo CD có thể nhận kết quả thành công của hook trong khi mục tiêu chưa hoàn tất. Sửa tiêu chí và cách báo kết quả thay vì làm mất tín hiệu lỗi.
+If a script fails its criteria yet returns 0, Argo CD may accept a hook success while the objective remains incomplete. Fix the criteria and reporting rather than suppressing failure signals.
 
-Với PostSync smoke test, xác minh phép thử nhắm đúng endpoint, namespace, revision và dữ liệu. Một test cấu hình sai không chứng minh workload lỗi, nhưng vẫn cần được sửa có thể truy vết.
+For a PostSync smoke test, verify the check targets the right endpoint, namespace, revision, and data. A misconfigured test does not prove the workload is broken, yet it still requires a traceable fix.
 
-## 6. Running lâu: xác định công việc có đang tiến triển không
+## 6. Long-Running: Determine Whether the Work Is Making Progress
 
-Trước tiên tìm Pod. Nếu Pod chưa chạy, đọc scheduling, image pull, mount volume, Secret và admission. Nếu container đã chạy, tìm tín hiệu tiến độ thay vì chỉ nhìn duration.
+First find the Pod. If the Pod is not running yet, check scheduling, image pulls, volume mounts, Secrets, and admission. Once the container is running, look for progress signals rather than staring solely at duration.
 
-Bảng điều tra:
+Investigation table:
 
-| Dấu hiệu | Câu hỏi tiếp theo |
+| Symptom | Next question |
 |---|---|
-| Không có Pod | Job controller có tạo được Pod không? |
-| Pending | Thiếu tài nguyên, node phù hợp hay volume? |
-| ContainerCreating | Mount, image hoặc runtime còn chờ gì? |
-| Init container chưa xong | Dependency nào đang chặn trước tiến trình chính? |
-| Log dừng ở kết nối | Có timeout mạng, DNS, credential hay endpoint sai? |
-| Log chờ lock | Ai giữ lock, công việc cũ còn chạy không? |
-| Tiến trình chờ tương tác | Script có đòi nhập mật khẩu/xác nhận không? |
-| Thời gian tăng nhưng không có mốc | Có timeout và log tiến độ đủ để vận hành không? |
+| No Pod | Could the Job controller create a Pod? |
+| Pending | Missing resources, matching nodes, or volumes? |
+| ContainerCreating | What mount, image, or runtime step is still waiting? |
+| Init container unfinished | Which dependency is blocking the main process? |
+| Logs stopped at connection | Network timeout, DNS, credentials, or wrong endpoint? |
+| Logs waiting for lock | Who holds the lock, and is an older job still running? |
+| Process waiting for input | Is the script prompting for a password or confirmation? |
+| Elapsed time rising with no milestones | Are timeouts and progress logs adequate for operations? |
 
-Không tăng wave để sửa một kết nối database đang treo. Wave xác định thứ tự nhóm, không giới hạn thời gian một request mạng.
+Do not raise the wave number to fix a hanging database connection. Waves set group order; they do not bound the duration of a network request.
 
-### Chọn nhiều lớp thời hạn có mục đích
+### Choose Multi-Layer Time Bounds Purposefully
 
 ```text
-Timeout thao tác ngoài: một request hoặc bước cụ thể
-Deadline Job: giới hạn công việc Kubernetes
-Timeout lệnh CLI: thời gian người gọi chờ phản hồi
-Retry operation: chính sách thử lại của Argo CD
+External action timeout: a single request or specific step
+Job deadline:            Kubernetes task limit
+CLI command timeout:     how long the caller waits for a response
+Operation retry:         Argo CD retry policy
 ```
 
-Các lớp có ý nghĩa khác nhau. Lệnh CLI hết thời gian chờ không tự chứng minh Job đã dừng. Deadline Job cũng không chứng minh công việc bên ngoài đã bị hủy nếu request trước đó đã được chấp nhận.
+Each layer means something different. A CLI command timing out does not prove the Job stopped. Nor does a Job deadline prove external work was canceled if an earlier request was already accepted.
 
-Một hook nên kết thúc với thông điệp đủ để biết bước nào chưa đạt, thay vì chờ vô hạn và buộc người vận hành đoán.
+A hook should terminate with a message clear enough to identify which step failed, rather than hanging forever and forcing operators to guess.
 
-## 7. Chạy lại ở tầng nào? So danh tính trước khi sửa
+## 7. Re-Run at Which Layer? Compare Identities Before Fixing
 
-Có ít nhất ba tầng lặp:
+There are at least three repetition layers:
 
-| Tầng | Dấu hiệu phân biệt | Điều nên kiểm tra |
+| Layer | Distinguishing signal | What to inspect |
 |---|---|---|
-| Container/Pod trong Job | Cùng Job UID, container restart hoặc Pod khác | restartPolicy, backoff, node failure |
-| Retry của operation | Cùng ngữ cảnh operation, có thông tin retry | syncPolicy.retry, message, đầu vào đang dùng |
-| Một operation khác | Mốc bắt đầu/revision/người khởi phát mới | Manual sync, auto-sync, self-heal, source change |
+| Container/Pod inside Job | Same Job UID, container restart or another Pod | `restartPolicy`, backoff, node failure |
+| Operation retry | Same operation context, retry metadata present | `syncPolicy.retry`, message, inputs used |
+| A different operation | New start time/revision/initiator | Manual sync, auto-sync, self-heal, source change |
 
-Cùng tên Job không có nghĩa cùng lần chạy. `BeforeHookCreation` có thể dẫn tới Job mới cùng tên nhưng UID khác.
+Same Job name does not mean same run. `BeforeHookCreation` can produce a new Job with the same name but a different UID.
 
-### Ghi một bảng lineage đơn giản
+### Keep a Simple Lineage Table
 
 ```text
-Application + revision/bộ revision
-Operation startedAt + người/cơ chế khởi phát
+Application + revision/revision set
+Operation startedAt + trigger/actor
 Hook namespace/name/UID
 Pod name/UID + container restart count
-Mã công việc hoặc migration ở hệ thống đích
+Job or migration ID in the target system
 ```
 
-Bảng giúp trả lời liệu cùng chương trình đã bị restart, Job được tạo lại hay một lần phát hành khác đang dùng cùng tên hook.
+This table answers whether the same program restarted, the Job was recreated, or another release used the same hook name.
 
-### self-heal và revision mới khác với retry vô hạn
+### self-heal and New Revisions Differ from Infinite Retries
 
-Manual sync, một lần triển khai đầu vào mới hoặc self-heal có thể làm hook được xử lý lại theo operation. Cấu hình retry cũng tạo những lần thử trong phạm vi riêng; các quy tắc tránh lặp cùng revision/tham số vẫn cần được đọc.
+Manual sync, deploying new inputs, or self-heal can cause a hook to be re-processed via a new operation. Retry configuration also creates attempts within its own bounds; rules preventing infinite loops on the same revision/parameters must still be understood.
 
-Đừng suy auto-sync bật thì một lỗi sẽ được thử lại mãi. Xem policy và kết quả lần trước của đúng Application. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+Do not assume enabling auto-sync retries an error forever. Check the policy and prior run results for that specific Application. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-## 8. Cleanup policy ảnh hưởng cả việc chạy lại và bằng chứng
+## 8. Cleanup Policy Affects Both Re-Runs and Evidence
 
-Những lựa chọn thường gặp:
+Common choices:
 
-| Policy | Ý nghĩa cần xét khi điều tra |
+| Policy | Consideration during investigation |
 |---|---|
-| `BeforeHookCreation` | Hook cũ có thể bị xóa trước khi tạo lượt mới |
-| `HookSucceeded` | Hook đủ điều kiện được dọn sau thành công theo lifecycle |
-| `HookFailed` | Hook lỗi có thể bị dọn, cần nguồn log/bằng chứng khác |
+| `BeforeHookCreation` | Old hook may be deleted before creating a new run |
+| `HookSucceeded` | Hook is eligible for cleanup after success per lifecycle |
+| `HookFailed` | Failed hook may be deleted; another log/evidence source is needed |
 
-Trong cơ chế hiện hành, không khai báo policy có thể dẫn tới giả định BeforeHookCreation. Đừng dùng sự thiếu một dòng annotation như bằng chứng object cũ sẽ luôn được giữ. [Hook delete policies](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/hook/delete_policy.go).
+Under current mechanics, omitting a policy can trigger the default `BeforeHookCreation` assumption. Do not treat the absence of an annotation line as proof the old object will always be kept. [Hook delete policies](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/hook/delete_policy.go).
 
-Ví dụ giữ hook thất bại để đọc trước lần tiếp theo:
+Example keeping failed hooks readable until the next run:
 
 ```yaml
 metadata:
@@ -214,93 +214,93 @@ metadata:
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
 ```
 
-Ngay cả với cấu hình này, lần sync tiếp theo có thể xóa bản lỗi trước. Thu log và status trước khi gửi yêu cầu mới.
+Even with this configuration, the next sync can delete the previous failed instance. Collect logs and status before sending a new sync request.
 
-### Không để TTL tranh việc đọc kết quả hook
+### Do Not Let TTL Race with Reading Hook Results
 
-Kubernetes hỗ trợ TTL cleanup cho Job đã kết thúc. [Automatic Cleanup for Finished Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/).
+Kubernetes supports TTL cleanup for finished Jobs. [Automatic Cleanup for Finished Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/).
 
-Với hook Job, nên dùng lifecycle cleanup do Argo CD điều phối. Tài liệu hiện hành lưu ý Job có thể bị TTL dọn trước lúc Argo CD đọc kết quả, làm việc quan sát/xử lý hook khó hơn. [Hook lifecycle and cleanup](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/#hook-lifecycle-and-cleanup).
+For hook Jobs, use Argo CD-coordinated lifecycle cleanup. Current documentation notes that a Job can be deleted by TTL before Argo CD reads its result, making hook observation/handling harder. [Hook lifecycle and cleanup](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/#hook-lifecycle-and-cleanup).
 
-Nếu cần lưu lâu, dùng log tập trung và hồ sơ operation, không để một Job thành nơi lưu duy nhất cho bằng chứng sự cố.
+For long-term retention, use centralized logging and operation records rather than treating a Job object as the sole store of incident evidence.
 
-## 9. Kết thúc operation có phạm vi riêng
+## 9. Terminating an Operation Has Its Own Scope
 
-Sau khi thu bằng chứng và quyết định không tiếp tục operation hiện hành, có thể dùng thao tác điều khiển phù hợp:
+After collecting evidence and deciding not to continue the current operation, you can issue the appropriate control command:
 
 ```bash
 argocd app terminate-op catalog-staging
 argocd app get catalog-staging --show-operation
 ```
 
-Đọc trạng thái sau yêu cầu; đừng coi lệnh trả về là bằng chứng toàn bộ công việc đã chấm dứt. [argocd app terminate-op](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_terminate-op/).
+Inspect status after the request; do not treat the command returning as proof that all work has ceased. [argocd app terminate-op](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_terminate-op/).
 
-Trong implementation hiện hành, termination có xử lý những hook đang chạy, bao gồm việc dọn tài nguyên hook liên quan. Tuy nhiên, tác dụng đã gửi tới hệ thống ngoài không tự được đảo ngược bởi việc xóa Pod/Job. [Terminate hook tasks](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_context.go).
+In the current implementation, termination processes running hooks, including cleaning up related hook resources. However, side effects already sent to external systems are not automatically undone by deleting the Pod/Job. [Terminate hook tasks](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_context.go).
 
-Ví dụ một hook gửi yêu cầu tạo tác vụ database rồi bị dừng: tác vụ đó có thể còn tiến hành ở phía database. Kiểm tra trạng thái đích trước khi tạo thêm một hook làm cùng việc.
+For example, suppose a hook submits a database task and is then terminated: that task may still be running on the database side. Check target state before launching another hook doing the same work.
 
-### Tắt automation không thay thao tác hủy
+### Disabling Automation Is Not Cancellation
 
-Đổi policy tự động điều khiển việc khởi phát tiếp theo, không phải một transaction rollback của operation đã chạy. Nếu Application do lớp cha/ApplicationSet quản lý, thay policy phải đi qua nguồn sở hữu tương ứng.
+Changing automated sync policy governs future triggers; it is not a transaction rollback for an already-running operation. If the Application is managed by a parent/ApplicationSet, policy changes must go through the owning source.
 
-Chỉ xóa Job trực tiếp cũng có thể làm controller xử lý lại hoặc làm mất bằng chứng. Quyết định cleanup cần khớp trạng thái operation và ý định chạy lại.
+Deleting a Job directly can also trigger controller re-processing or destroy evidence. Cleanup decisions must align with operation state and re-run intent.
 
-## 10. Quyết định thử lại theo mức chắc chắn về tác dụng
+## 10. Decide on Retries Based on Certainty of Side Effects
 
-| Tình trạng đã xác minh | Hướng xử lý |
+| Verified state | Handling direction |
 |---|---|
-| Code chưa chạy do image/permission | Sửa dependency rồi kiểm tra lại scope |
-| Công việc đọc thuần thất bại tạm thời | Retry có giới hạn và bằng chứng nguyên nhân |
-| Công việc ghi có mã idempotency đã kiểm tra | Xác nhận trạng thái đích rồi thử theo cùng hợp đồng |
-| Không biết yêu cầu ngoài đã hoàn tất chưa | Tra trạng thái hệ thống đích trước |
-| Đã ghi một phần dữ liệu | Phục hồi/tiếp tục theo quy trình của ứng dụng |
-| Hai tiến trình có thể cùng làm một việc | Giải quyết concurrency/lock trước khi thử thêm |
-| Hook kiểm tra sai tiêu chí | Sửa nguồn và báo riêng kết quả cũ |
+| Code never ran due to image/permission | Fix dependency and re-check scope |
+| Purely read-only work failed transiently | Bounded retry with documented root-cause evidence |
+| Write work has verified idempotency key | Confirm target state then retry under the same contract |
+| Unknown whether external request finished | Reconcile target system state first |
+| Partial data written | Recover or continue per application procedure |
+| Two processes could do the same work | Resolve concurrency/locking before trying again |
+| Hook checked wrong criteria | Fix source and report the old result separately |
 
-Một lần thử lại cần có điều kiện bắt đầu, giới hạn và tiêu chí kết thúc. Bấm Sync liên tiếp không tạo thêm thông tin nếu nguyên nhân và tác dụng vẫn chưa được xác định.
+A retry needs a start condition, bounds, and a termination criterion. Clicking Sync repeatedly adds no new information if the root cause and side effects remain unknown.
 
-### Sửa nguồn theo revision có thể truy lại
+### Fix Source in a Traceable Revision
 
-Nếu lỗi ở script, image, command hoặc dependency khai báo, tạo thay đổi ở nguồn sở hữu. Đọc manifest mới và revision trước khi sync; một commit mới không có tác dụng nếu Application vẫn dùng cấu hình cũ hoặc giá trị bị override.
+If the bug is in the script, image, command, or declared dependency, make the change in the owning source. Verify the new manifests and revision before syncing; a new commit has no effect if the Application still points to an old configuration or an overridden value.
 
-Không sửa status Application/Job để biến thất bại thành thành công. Kết quả thực thi là bằng chứng, không phải nơi nhập kết luận mong muốn.
+Do not edit Application/Job status to turn a failure into a success. Execution outcomes are evidence, not a place to type desired conclusions.
 
-## 11. Thiết kế hook chịu được việc lặp và cạnh tranh
+## 11. Designing Hooks to Tolerate Repetition and Contention
 
-Những thành phần thường cần khi hook thực hiện ghi:
+Components commonly needed when a hook performs writes:
 
-- Khóa nghiệp vụ ổn định cho một công việc, chẳng hạn migration ID.
-- Nơi lưu bền vững kết quả đã hoàn tất.
-- Cơ chế tránh hai tiến trình cùng thực hiện một tác vụ không thể song song.
-- Cách nhận biết và xử lý trạng thái đang làm dở.
-- Timeout, log mốc tiến độ và kết quả kiểm tra sau ghi.
+- A stable business key for a unit of work, such as a migration ID.
+- Persistent storage of completed outcomes.
+- A mechanism preventing two processes from running non-parallelizable work simultaneously.
+- A way to recognize and handle partially completed states.
+- Timeouts, progress milestone logs, and post-write verification results.
 
-Mã giả cho một hợp đồng có chủ đích:
+Pseudocode for an intentional contract:
 
 ```text
-Đọc trạng thái công việc theo business key
-Nếu đã hoàn tất đúng mục tiêu: trả kết quả thành công có kiểm chứng
-Nếu đang do lượt khác xử lý: chờ có giới hạn hoặc báo trạng thái rõ
-Nếu cần thực hiện: giành quyền xử lý theo cơ chế hệ thống đích
-Thực hiện thay đổi và xác minh kết quả
-Lưu kết quả bền vững trước khi báo hoàn tất
+Read task state by business key
+If already completed for the target: return verified success
+If currently handled by another run: wait with bound or report clear status
+If execution is needed: acquire execution lock per target system mechanism
+Perform change and verify result
+Persist completion state before reporting success
 ```
 
-Đây là mô hình thiết kế, không phải một script bảo đảm transaction cho mọi database/API. Cơ chế thật phải dựa trên khả năng của hệ thống đích.
+This is a design pattern, not a script guaranteeing transactions across arbitrary databases/APIs. Real mechanisms must rely on the capabilities of the target system.
 
-### Job UID không phải khóa nghiệp vụ ổn định
+### Job UID Is Not a Stable Business Key
 
-UID mới cho mỗi lượt tạo lại giúp truy vết lần chạy, nhưng nếu dùng nó làm mã nghiệp vụ duy nhất thì hệ thống đích có thể coi mọi retry là công việc mới.
+A new UID on each recreation helps trace runs, but using it as the unique business ID can make the target system treat every retry as brand-new work.
 
-Ngược lại, chỉ dùng tên Application cho mọi migration có thể làm các thay đổi khác nhau bị nhầm thành một. Chọn business key theo tác vụ, dùng operation/Job/Pod ID cho lineage.
+Conversely, using only the Application name for all migrations can cause distinct changes to be mistaken for the same one. Choose the business key per unit of work, and use operation/Job/Pod IDs for lineage.
 
-## 12. Lab: lỗi, deadline, sửa và chạy lại
+## 12. Lab: Failure, Deadline, Fix, and Re-Run
 
-Lab dùng một PreSync Job và ConfigMap ở namespace `gitops-hook-recovery-lab` đã tồn tại. Công việc chỉ in thông tin và kết thúc/chờ; không gọi hệ thống bên ngoài.
+The lab uses a PreSync Job and ConfigMap in an existing `gitops-hook-recovery-lab` namespace. The work only prints messages and exits/waits; it calls no external systems.
 
-### 12.1. Hook thất bại có chủ đích
+### 12.1. Intentionally Failing Hook
 
-Trong path `labs/hook-recovery`, tạo:
+In path `labs/hook-recovery`, create:
 
 ```yaml
 apiVersion: batch/v1
@@ -332,7 +332,7 @@ data:
   release: lab-v1
 ```
 
-Image dùng minh họa; thay bằng artifact được phép/ghim phù hợp và bổ sung policy Pod theo môi trường lab.
+The image is illustrative; substitute an allowed/pinned artifact and add Pod policies per lab environment.
 
 Application:
 
@@ -356,9 +356,9 @@ spec:
       limit: 0
 ```
 
-Thay repository, kiểm tra project/quyền/schema và tạo Application theo mô hình lab. Không bật automated sync; retry được đặt rõ để tách những lượt thử của bài.
+Replace the repository, check project/permissions/schema, and create the Application per lab model. Do not enable automated sync; retry is set explicitly to isolate the exercise's test runs.
 
-Commit/push và ghi SHA A, review rồi sync:
+Commit/push and record SHA A, review, then sync:
 
 ```bash
 argocd app diff hook-recovery-lab --revision REPLACE_WITH_SHA_A
@@ -369,31 +369,31 @@ kubectl logs job/hook-recovery-step -n gitops-hook-recovery-lab -c step --timest
 kubectl get configmap hook-recovery-result -n gitops-hook-recovery-lab
 ```
 
-Với tên mới chưa tồn tại trong lab, ConfigMap phía Sync chưa được tạo sau PreSync lỗi. Ghi Job UID, Pod UID, exit code và message trước lượt tiếp theo.
+With a fresh name not yet present in the lab, the Sync ConfigMap is not created after PreSync fails. Record Job UID, Pod UID, exit code, and message before the next run.
 
-### 12.2. Hook chờ lâu nhưng có deadline
+### 12.2. Long-Waiting Hook Bounded by Deadline
 
-Sau khi operation A đã kết thúc và bằng chứng được giữ, tạo commit B đổi command:
+After operation A finishes and evidence is saved, create commit B changing the command:
 
 ```yaml
 command: ["sh", "-c", "echo lab-waiting; sleep 300; exit 0"]
 ```
 
-Giữ Job deadline 45 giây. Review và sync B. Trong khi Pod đang chạy, lấy log, Job conditions và operation message.
+Keep the 45-second Job deadline. Review and sync B. While the Pod is running, collect logs, Job conditions, and the operation message.
 
-Nếu tiến trình tới được lệnh sleep, deadline của Job dự kiến kết thúc công việc trước khi nó ngủ xong. Đọc reason thực tế thay vì chờ hơn 300 giây rồi cho rằng hook treo vô hạn.
+If the process reaches `sleep`, the Job deadline is expected to terminate the task before the sleep finishes. Read the actual reason instead of waiting over 300 seconds and assuming the hook hung forever.
 
-Nếu Pod chưa chạy vì image/scheduling, kết quả quan sát phải ghi nguyên nhân đó. Một deadline hết hạn chưa chứng minh tiến trình chính đã chạy 45 giây.
+If the Pod never ran due to image/scheduling issues, your observation must record that cause. An expired deadline does not prove the main process ran for 45 seconds.
 
-### 12.3. Sửa thành công qua commit C
+### 12.3. Succeeding Fix via Commit C
 
-Thu bằng chứng B và xác nhận operation đã kết thúc. Tạo commit C:
+Collect evidence from B and verify the operation has ended. Create commit C:
 
 ```yaml
 command: ["sh", "-c", "echo lab-completed; sleep 5; exit 0"]
 ```
 
-Đồng thời đổi ConfigMap thành `release: lab-v2`. Review/sync C và đối chiếu:
+At the same time, change the ConfigMap to `release: lab-v2`. Review/sync C and cross-check:
 
 ```bash
 argocd app sync hook-recovery-lab --revision REPLACE_WITH_SHA_C --async
@@ -401,56 +401,56 @@ argocd app get hook-recovery-lab --show-operation
 kubectl get configmap hook-recovery-result -n gitops-hook-recovery-lab -o yaml
 ```
 
-Hook thành công có thể được dọn theo policy; thu log khi nó còn chạy hoặc dùng kết quả operation đã ghi nhận. Xác nhận ConfigMap lab-v2 và operation cuối thay vì chỉ thấy Job biến mất.
+The succeeding hook may be cleaned up per policy; capture logs while it runs or use the recorded operation results. Verify the `lab-v2` ConfigMap and final operation rather than merely noting the Job vanished.
 
-### 12.4. Sync đầy đủ lại cùng C và quan sát danh tính
+### 12.4. Re-Sync Full Application on Same C and Observe Identities
 
-Sau khi C đã thành công, thực hiện một lượt manual sync đầy đủ nữa trong lab. Không chọn riêng ConfigMap, vì mục tiêu là quan sát lại workflow có hook.
+After C succeeds, run another full manual sync in the lab. Do not select only the ConfigMap, since the goal is to observe the hook-enabled workflow again.
 
-Ghi mốc operation mới và Job UID/Pod UID trong lúc Job chạy. Đối chiếu với lượt C trước để thấy nội dung ConfigMap có thể không đổi nhưng công việc hook vẫn cần được thiết kế chịu lặp theo lifecycle.
+Record the new operation timestamp and Job UID/Pod UID while the Job runs. Compare against the previous run of C to see that ConfigMap contents may remain unchanged yet the hook task must still be designed to tolerate repetition under the lifecycle.
 
-Đừng dùng bài thực hành này để suy rằng một script ghi dữ liệu thật có thể lặp an toàn. Script lab chỉ echo/sleep; ứng dụng thật cần hợp đồng idempotency và concurrency riêng.
+Do not use this exercise to assume a script writing real data can be safely repeated. The lab script only runs `echo`/`sleep`; real applications need dedicated idempotency and concurrency contracts.
 
-## 13. Những cách khắc phục dễ làm mất kiểm soát
+## 13. Reactions That Easily Lose Control
 
-| Phản ứng vội | Vấn đề còn lại |
+| Hasty reaction | Remaining problem |
 |---|---|
-| Sync liên tục khi hook lỗi | Có thể tạo thêm lượt mà chưa hiểu tác dụng |
-| Xóa Job trước khi đọc log | Mất dữ liệu điều tra và có thể kích hoạt xử lý tiếp |
-| Thêm HookFailed để làm sạch ngay | Cần nguồn giữ bằng chứng khác |
-| Tăng mọi timeout | Lỗi dependency có thể vẫn không thể tự hết |
-| Tăng wave để chữa kết nối treo | Thứ tự không sửa được request không có giới hạn |
-| Trả exit 0 dù kiểm tra không đạt | Gate báo thành công sai |
-| Dùng force để sửa mọi lỗi immutable Job | Chưa quyết định đúng lifecycle và khả năng chạy lại |
-| Tắt auto-sync rồi coi mọi tiến trình đã dừng | Operation cũ và công việc ngoài có phạm vi riêng |
-| Xóa finalizer theo thói quen | Có thể bỏ qua cleanup và mất liên hệ trách nhiệm |
-| Dùng Pod UID làm mã tác vụ mới mỗi retry | Có thể thực hiện lại tác dụng nghiệp vụ |
+| Syncing repeatedly when a hook fails | Can trigger additional runs without understanding side effects |
+| Deleting the Job before reading logs | Destroys investigative data and may trigger re-processing |
+| Adding `HookFailed` to clean up immediately | Requires an alternative store to preserve evidence |
+| Increasing every timeout | Dependency bugs may still never resolve on their own |
+| Raising waves to fix a hanging connection | Ordering does not bound an unbounded network request |
+| Returning exit 0 despite failed checks | Gate falsely reports success |
+| Using force to fix every immutable Job error | Leaves lifecycle and re-execution unresolved |
+| Turning off auto-sync and assuming all processes stopped | Existing operations and external tasks have separate scopes |
+| Deleting finalizers out of habit | Can skip cleanup and break ownership tracking |
+| Using Pod UID as a new task ID on every retry | Can replay business side effects |
 
-Một cách sửa tốt phải chỉ ra đã xử lý nguyên nhân nào và vì sao điều kiện thử tiếp theo khác với lần thất bại trước.
+A proper fix must identify which root cause was addressed and why the conditions for the next attempt differ from the failed one.
 
-## 14. Chuẩn bị hook để vận hành được từ trước sự cố
+## 14. Prepare Hooks for Operability Before Incidents Happen
 
-Một hook có thể vận hành nên có chủ sở hữu, mô tả công việc, tiêu chí thành công và cách xử lý thất bại. Mỗi dependency cần có timeout phù hợp; mọi bí mật phải được cấp theo cơ chế được quản lý, không in vào log.
+An operable hook should have an owner, a job description, success criteria, and failure handling. Every dependency needs suitable timeouts; all secrets must be supplied through managed mechanisms and never printed to logs.
 
-Log nên chứa mã tác vụ, mốc bước và kết quả có thể đối chiếu. Những dữ liệu nhạy cảm như credential, token hoặc nội dung riêng của người dùng không cần xuất hiện để chứng minh hook đang hoạt động.
+Logs should contain task IDs, step milestones, and verifiable outcomes. Sensitive data such as credentials, tokens, or private user content does not need to appear to prove the hook is working.
 
-Với công việc rất dài hoặc nhiều bước có trạng thái, cân nhắc controller/workflow thể hiện tiến độ qua API phù hợp thay vì giữ một shell hook chờ vô hạn. Argo CD có thể dùng trạng thái tài nguyên đó trong kế hoạch phân phối, còn chủ công việc quản lý vòng đời thực thi.
+For very long or multi-step stateful work, consider a controller/workflow that exposes progress through an appropriate API rather than keeping a shell hook waiting indefinitely. Argo CD can consume that resource's status in its delivery plan while the task owner manages execution lifecycle.
 
-### Bản ghi bàn giao ngắn
+### Short Handover Record
 
 ```text
-Hook và phase/wave:
-Revision/operation đang điều tra:
-Job/Pod UID và những lần thử đã xác định:
-Nguyên nhân lỗi hoặc bước chờ:
-Tác dụng đã xảy ra/chưa xác định ở hệ thống đích:
-Biện pháp đã áp dụng và nguồn thay đổi:
-Điều kiện thử lại cùng giới hạn:
-Kết quả sau khôi phục và phần việc còn lại:
+Hook and phase/wave:
+Revision/operation under investigation:
+Job/Pod UIDs and identified attempts:
+Failure root cause or waiting step:
+Confirmed/undetermined side effects on target system:
+Remediation applied and change source:
+Conditions and limits for retry:
+Post-recovery outcome and remaining work:
 ```
 
-## 15. Kết quả cần đạt khi xử lý hook sự cố
+## 15. Expected Outcomes When Handling Hook Incidents
 
-Bạn nên giải thích được hook đang ở trạng thái nào, tầng nào gây chạy lại, tác dụng nào đã xảy ra và điều kiện nào cho phép thử tiếp.
+You should be able to explain what state the hook is in, which layer caused re-execution, which side effects occurred, and which conditions allow retrying.
 
-Thu bằng chứng trước cleanup, sửa nguyên nhân trong nguồn sở hữu và kiểm tra kết quả thực giúp một lần khôi phục vẫn có thể truy vết. Hook được thiết kế chịu lặp cùng giới hạn rõ ràng sẽ giúp việc triển khai và xử lý sự cố Kubernetes dễ kiểm soát hơn trong GitOps.
+Collecting evidence before cleanup, fixing root causes in the owning source, and verifying actual outcomes keep recovery traceable. Hooks designed to tolerate repetition with explicit bounds make Kubernetes deployments and incident response far more controllable in GitOps.

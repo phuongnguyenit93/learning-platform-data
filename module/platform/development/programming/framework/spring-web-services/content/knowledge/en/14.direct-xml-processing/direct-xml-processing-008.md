@@ -1,78 +1,78 @@
-# Đọc theo luồng, đọc nhiều lần và ảnh hưởng của payload caching
+# Streaming Reads, Multi-Pass Reads, and the Impact of Payload Caching
 
-Khi phát triển dịch vụ SOAP **contract-first** bằng Spring Web Services (Spring-WS), không phải mọi payload đều cần chuyển ngay thành đối tượng JAXB. Có những trường hợp endpoint trực tiếp xử lý `Source`, StAX, SAX hoặc DOM: chuyển tiếp một thông điệp XML, đọc vài trường trong tài liệu lớn, kiểm tra chữ ký, ghi dấu vết hay thực hiện biến đổi XML. Tuy nhiên, đọc XML **theo luồng** kéo theo một ràng buộc quan trọng: **nguồn dữ liệu đã được tiêu thụ có thể không đọc lại được**. Một interceptor đọc SOAP Body để log, rồi endpoint cố đọc lại cùng payload, có thể gặp stream rỗng hoặc lỗi parser dù XML ban đầu hoàn toàn hợp lệ.
+When building **contract-first** SOAP services with Spring Web Services (Spring-WS), not every payload needs to be converted into JAXB objects right away. Sometimes an endpoint handles `Source`, StAX, SAX, or DOM directly: forwarding an XML message, extracting a few fields from a huge document, checking signatures, tracing, or transforming XML. Yet **streaming** XML reads impose a critical constraint: **an already-consumed data source may not be re-readable**. An interceptor reading the SOAP Body to log it, followed by an endpoint trying to read the same payload, can encounter an empty stream or parser error even when the original XML was completely valid.
 
-Bài thuộc chương **Xử lý XML trực tiếp**, tập trung vào **đọc theo luồng, đọc nhiều lần và ảnh hưởng của payload caching**: xác định loại nguồn XML nào có thể đọc lại, giải thích thời điểm Spring-WS có thể giữ payload trong bộ nhớ, thiết kế interceptor và endpoint không tiêu thụ nhầm dữ liệu, cân nhắc hiệu năng/bảo mật, và kiểm thử hành vi thực tế. Kiến thức này liên quan chặt chẽ đến XSD/WSDL, JAXB/OXM, SOAP client, SOAP Fault, WS-Security và yêu cầu tích hợp doanh nghiệp ổn định.
+This lesson belongs to the **Direct XML Processing** chapter, focusing on **streaming reads, multi-pass reads, and the impact of payload caching**: identifying which XML sources are re-readable, explaining when Spring-WS may buffer payloads in memory, designing interceptors and endpoints that do not accidentally drain data, weighing performance/security trade-offs, and testing real behavior. This connects tightly with XSD/WSDL, JAXB/OXM, SOAP clients, SOAP Faults, WS-Security, and reliable enterprise integration.
 
-## 1. Vấn đề cốt lõi: một SOAP Body nhưng có nhiều người muốn đọc
+## 1. Core Problem: One SOAP Body, Multiple Readers
 
-Một request SOAP qua HTTP có thể đi qua các bước:
+An HTTP SOAP request can pass through several stages:
 
 ```mermaid
 flowchart TD
-    A["HTTP request chứa SOAP Envelope"] --> B["MessageDispatcherServlet + MessageFactory"]
-    B --> C["EndpointInterceptor: log / tracing"]
+    A["HTTP request with SOAP Envelope"] --> B["MessageDispatcherServlet + MessageFactory"]
+    B --> C["EndpointInterceptor: logging / tracing"]
     C --> D["Interceptor: XSD validation / WS-Security"]
     D --> E["EndpointMapping + @Endpoint"]
     E --> F["@RequestPayload Source / JAXB / DOM"]
     F --> G["Application service"]
     G --> H["@ResponsePayload Source / JAXB"]
     H --> I["SOAP response"]
-    C -. "Có thể tiêu thụ payload" .-> X["Nguồn XML đã đọc?"]
-    D -. "Có thể tiêu thụ payload" .-> X
-    F -. "Cần đọc payload" .-> X
+    C -. "May consume payload" .-> X["XML source exhausted?"]
+    D -. "May consume payload" .-> X
+    F -. "Needs to read payload" .-> X
 ```
 
-Sơ đồ mô tả các nhu cầu truy cập XML, **không khẳng định mọi interceptor luôn chạy theo thứ tự này**. Thứ tự kiểm tra bảo mật, validation, endpoint selection và xử lý response tùy loại interceptor và cấu hình Spring-WS. Vấn đề cần giải quyết không phải "có bao nhiêu lớp dùng XML" mà là **chúng có đang chia sẻ một nguồn dữ liệu chỉ đọc được một lần hay không**.
+The diagram shows XML access demands; **it does not assert that every interceptor always runs in this exact order**. The sequence of security checks, validation, endpoint selection, and response handling depends on interceptor types and Spring-WS configuration. The issue to solve is not "how many layers inspect XML", but **whether they are sharing a single-read data source**.
 
-Ví dụ, một interceptor lấy `getPayloadSource()`, áp dụng `Transformer` để ghi XML ra log. Tiếp đó endpoint nhận `@RequestPayload Source` và cố parse. Nếu underlying `Source` lấy từ `InputStream`/StAX reader ở trạng thái *forward-only* và không có cơ chế cache/replay, lần đọc đầu đã đẩy cursor đến cuối luồng. Lần thứ hai có thể trả rỗng, báo "unexpected end of document", hoặc có hành vi khác tùy implementation.
+For example, an interceptor calls `getPayloadSource()` and runs a `Transformer` to log XML. Next, the endpoint receives `@RequestPayload Source` and tries to parse it. If the underlying `Source` wraps a forward-only `InputStream`/StAX reader without caching/replay, the first read moves the cursor to the end. The second read may return empty, throw "unexpected end of document", or fail differently depending on the implementation.
 
-**Không có quy tắc chung rằng "gọi `getPayloadSource()` hai lần luôn thất bại" hoặc "luôn an toàn".** Kết quả phụ thuộc message factory, cách nó lưu SOAP Body, kiểu `Source` được trả về, trạng thái của reader, và việc có bật payload caching hay không.
+**There is no universal rule that "calling `getPayloadSource()` twice always fails" or "is always safe".** Outcome depends on the message factory, how it stores the SOAP Body, the `Source` type returned, reader state, and whether payload caching is active.
 
-## 2. Phân biệt ba khái niệm dễ bị gộp làm một
+## 2. Distinguishing Three Commonly Conflated Concepts
 
-| Khái niệm | Ý nghĩa | Điều không được suy ra |
+| Concept | Meaning | What Must Not Be Inferred |
 | --- | --- | --- |
-| **Streaming** | Dữ liệu XML được xử lý tuần tự, không nhất thiết dựng toàn bộ cây XML | Không tự bảo đảm có thể đọc lần hai |
-| **Buffering / materialization** | Chuyển dữ liệu thành byte array, `String`, DOM hoặc một cấu trúc ở bộ nhớ | Không tự bảo đảm kết quả luôn hợp lệ theo XSD |
-| **Payload caching** | Cơ chế do message factory/ứng dụng giữ lại payload đủ để truy cập lại theo cách được hỗ trợ | Không đồng nghĩa cache toàn bộ Envelope/attachment; không phải tính năng mặc định thống nhất của mọi SOAP implementation |
+| **Streaming** | XML data is processed sequentially without necessarily building a full XML tree | Does not automatically guarantee a second read works |
+| **Buffering / materialization** | Converting data into a byte array, `String`, DOM, or in-memory structure | Does not automatically guarantee XSD compliance |
+| **Payload caching** | Mechanism by the message factory/application retaining the payload enough for supported re-access | Does not automatically mean caching the whole Envelope/attachments; not a uniform default across every SOAP stack |
 
-Một luồng đọc một lần thường tiết kiệm bộ nhớ khi dữ liệu rất lớn. Cache/buffer có thể làm việc đọc lặp dễ dàng nhưng tăng chi phí bộ nhớ, CPU và đôi khi thời gian phản hồi.
+A single-pass stream saves memory when payloads are huge. Caching/buffering enables repeated reads at the cost of memory, CPU, and sometimes latency.
 
-Có hai dạng "đọc lại" cần phân biệt:
+Distinguish two forms of "re-reading":
 
-1. **Đọc lại cùng đối tượng `Source`/reader.** Nếu reader đã đến cuối, phần lớn nguồn kiểu forward-only sẽ không tự đặt cursor về đầu.
-2. **Yêu cầu message factory cung cấp một nguồn đọc mới từ payload đã được lưu.** Điều này *có thể* được hỗ trợ khi payload được cache hoặc biểu diễn bằng cây XML; nó không phải tính năng chung của mọi `Source`.
+1. **Re-reading the same `Source`/reader object.** Once a forward-only reader reaches the end, most implementations will not rewind to the start automatically.
+2. **Asking the message factory for a fresh read source from retained payload data.** This *may* be supported when the payload is cached or backed by an XML tree; it is not a universal property of every `Source`.
 
-Ngay cả khi message cho phép lấy lại `Source`, việc giữ một tham chiếu tới `XMLStreamReader` cũ rồi gọi `next()` lần nữa **không làm nó quay về đầu**.
+Even when a message supports fetching a new `Source`, holding onto an old `XMLStreamReader` reference and calling `next()` again **will not rewind it**.
 
-## 3. Các dạng `Source`, parser và khả năng đọc lặp
+## 3. `Source` Types, Parsers, and Re-Readability
 
-Trong Spring-WS, `WebServiceMessage#getPayloadSource()` trả về một `javax.xml.transform.Source` đại diện cho **SOAP Body payload**, không phải lời hứa về khả năng replay. Các dạng thường gặp:
+In Spring-WS, `WebServiceMessage#getPayloadSource()` returns a `javax.xml.transform.Source` representing the **SOAP Body payload**, not a promise of replayability. Common forms:
 
-| Kiểu / API | Mô hình truy cập | Có thể đọc lại không? | Ghi chú |
+| Type / API | Access Model | Re-Readable? | Notes |
 | --- | --- | --- | --- |
-| `StreamSource(InputStream)` | Byte stream tiến về phía trước | **Thường không**, nếu không rewind/reopen | Reader/InputStream có trạng thái, có thể bị đóng |
-| `StreamSource(Reader)` | Character stream tiến về phía trước | **Thường không** | Reopen Reader hoặc lưu bản sao nếu cần đọc lại |
-| `StAXSource` / `XMLStreamReader` | Kéo sự kiện XML bằng `next()` | **Không tự quay đầu** | Cursor sau khi đọc ở vị trí mới |
-| `SAXSource` | Đẩy sự kiện qua `XMLReader`/`InputSource` | Phụ thuộc khả năng tạo nguồn mới | `InputSource` chứa stream một lần cũng có thể bị tiêu thụ |
-| `DOMSource` | Cây DOM `Node` trong bộ nhớ | **Thường có thể duyệt lại** | Cây bị sửa có thể khiến kết quả các lần đọc khác nhau |
-| `StringSource` (Spring XML) | Chuỗi XML lưu trong bộ nhớ | Có thể tạo lại nguồn từ chuỗi | Tính replay phụ thuộc instance/implementation; tạo `StringSource` mới là cách rõ ràng |
-| JAXB object | Object graph Java | Có thể marshal nhiều lần nếu không bị thay đổi | Đây không phải `Source`; mỗi lần marshal vẫn tốn công chuyển đổi |
+| `StreamSource(InputStream)` | Forward-only byte stream | **Usually no**, unless rewound/reopened | `Reader`/`InputStream` is stateful and may be closed |
+| `StreamSource(Reader)` | Forward-only character stream | **Usually no** | Reopen `Reader` or retain a copy if re-reading is needed |
+| `StAXSource` / `XMLStreamReader` | Pulls XML events via `next()` | **Does not auto-rewind** | Cursor advances after each read |
+| `SAXSource` | Pushes events via `XMLReader`/`InputSource` | Depends on ability to recreate input | An `InputSource` wrapping a one-shot stream gets consumed too |
+| `DOMSource` | In-memory DOM `Node` tree | **Usually re-traversable** | Mutating the tree alters subsequent reads |
+| `StringSource` (Spring XML) | XML string stored in memory | Can create fresh sources from the string | Replayability depends on instance/implementation; creating a new `StringSource` is explicit |
+| JAXB object | Java object graph | Can marshal multiple times if unmodified | Not a `Source`; each marshal still incurs conversion cost |
 
-Đừng suy đoán kiểu của `getPayloadSource()` chỉ từ SOAP version hoặc tên endpoint. Một cấu hình message factory dùng DOM có thể giữ payload như cây XML; một cấu hình tối ưu streaming có thể trả `StAXSource`/nguồn đọc một lần. **Hãy kiểm thử với chính phiên bản Spring-WS và message factory đang triển khai.**
+Never guess the runtime type of `getPayloadSource()` solely from the SOAP version or endpoint name. A DOM-based message factory stores the payload as an XML tree; a streaming-tuned factory may return a `StAXSource`/one-shot source. **Test with your actual Spring-WS version and message factory.**
 
-### StAX và SAX không cùng cách lập trình
+### StAX and SAX Are Different Programming Models
 
-- **StAX (pull):** ứng dụng chủ động gọi `XMLStreamReader.next()`, xem sự kiện `START_ELEMENT`, `CHARACTERS`, `END_ELEMENT`.
-- **SAX (push):** XML reader gọi callback trên handler khi đọc các thẻ và ký tự.
-- **DOM (tree):** toàn bộ nút XML được materialize để truy vấn ngẫu nhiên và chỉnh sửa.
+- **StAX (pull):** the application calls `XMLStreamReader.next()` on demand and inspects `START_ELEMENT`, `CHARACTERS`, `END_ELEMENT`.
+- **SAX (push):** the XML reader invokes handler callbacks as it encounters tags and text.
+- **DOM (tree):** all XML nodes are materialized for random querying and editing.
 
-StAX và SAX thường phù hợp với tài liệu lớn vì có thể xử lý tuần tự; DOM thường thuận tiện hơn khi phải kiểm tra nhiều vị trí hoặc thao tác với chữ ký XML, nhưng cần bộ nhớ tỷ lệ với kích thước và số nút của tài liệu.
+StAX and SAX suit large documents because they process sequentially; DOM is handier when inspecting multiple locations or handling XML signatures, at a memory cost proportional to document size and node count.
 
-## 4. Ví dụ XSD/WSDL và SOAP payload dùng xuyên suốt
+## 4. Sample XSD/WSDL and SOAP Payload Used Throughout
 
-Giả sử hợp đồng dịch vụ tra cứu tài liệu đã công bố XSD với namespace `https://example.com/documents/v1`:
+Suppose a document-lookup service publishes an XSD with namespace `https://example.com/documents/v1`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -100,7 +100,7 @@ Giả sử hợp đồng dịch vụ tra cứu tài liệu đã công bố XSD v
 </xs:schema>
 ```
 
-Một SOAP 1.1 request phù hợp:
+A matching SOAP 1.1 request:
 
 ```xml
 <soap:Envelope
@@ -116,11 +116,11 @@ Một SOAP 1.1 request phù hợp:
 </soap:Envelope>
 ```
 
-WSDL 1.1 cho document/literal thường tham chiếu các **global elements** `doc:ReadDocumentRequest` và `doc:ReadDocumentResponse` tại `wsdl:part/@element`. Vì vậy, dù endpoint dùng JAXB hay StAX, kết quả phải là **payload XML có đúng QName**. Streaming không được phép tự thay đổi namespace, thứ tự phần tử hoặc logic kiểm tra XSD.
+Document/literal WSDL 1.1 references global elements `doc:ReadDocumentRequest` and `doc:ReadDocumentResponse` at `wsdl:part/@element`. Therefore, whether an endpoint uses JAXB or StAX, the output must remain a **valid XML payload with the exact QName**. Streaming must never alter namespaces, element order, or XSD validation logic.
 
-## 5. Đọc tuần tự bằng StAX: hiệu quả nhưng chỉ đi về phía trước
+## 5. Sequential Reading with StAX: Efficient Yet Strictly Forward-Only
 
-Để hiểu semantics của một reader, hãy tách khỏi Spring-WS và đọc **một XML payload** từ `InputStream` đã biết. Ví dụ:
+To understand reader semantics clearly, step outside Spring-WS and read **an XML payload** from a known `InputStream`:
 
 ```java
 import java.io.InputStream;
@@ -132,7 +132,7 @@ public final class StreamingDocumentId {
     public static String readDocumentId(InputStream input)
             throws Exception {
         XMLInputFactory factory = XMLInputFactory.newFactory();
-        // Từ chối DTD và external entity trong dữ liệu không tin cậy.
+        // Reject DTDs and external entities in untrusted data.
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
         factory.setProperty(
                 XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
@@ -158,21 +158,21 @@ public final class StreamingDocumentId {
 }
 ```
 
-Đoạn code minh họa luồng đọc *pull* và cách không phụ thuộc prefix XML. Ở đây `input` có thể là fragment payload XML `<doc:ReadDocumentRequest>...` đã tách khỏi SOAP Envelope. **Không đưa cả SOAP Envelope vào rồi hiểu rằng tìm `documentId` là đủ để validate message**: code chỉ đọc một trường, không kiểm tra root, thứ tự, schema hay quyền truy cập. Khi triển khai thật, cần kiểm tra QName root, cấu trúc, giá trị và sử dụng parser cùng validation phù hợp.
+This snippet illustrates *pull* reading independent of XML prefixes. Here `input` may be a payload XML fragment `<doc:ReadDocumentRequest>...` already unwrapped from the SOAP Envelope. **Never feed an entire SOAP Envelope and assume finding `documentId` validates the message**: the code reads a single field without checking root QName, element order, schema, or authorization. In production, verify root QName, structure, values, and use proper parsers and validation.
 
-Một vài điểm cần nhớ:
+Key points to remember:
 
-1. `next()` **làm thay đổi trạng thái cursor**; `getElementText()` cũng tiêu thụ các sự kiện XML tương ứng đến end element.
-2. Sau khi tìm được `documentId` và `return`, reader **không còn ở vị trí ban đầu**; upstream stream cũng có thể đã đọc trước thêm byte do buffering.
-3. Không có lệnh `resetToStart()` chuẩn trên `XMLStreamReader`; muốn đọc lại cần một reader và nguồn byte mới.
-4. `reader.close()` giải phóng tài nguyên của reader, nhưng quyền sở hữu và việc đóng `InputStream` gốc vẫn cần được quản lý riêng.
-5. Một số `XMLInputFactory` implementation có thể không hỗ trợ một property bảo mật; khi cấu hình yêu cầu, phải xử lý lỗi theo hướng **fail closed**, không âm thầm chạy với external entity bật.
+1. `next()` **mutates cursor state**; `getElementText()` likewise consumes XML events up through the matching end element.
+2. After finding `documentId` and returning, the reader **is no longer at the beginning**; the upstream stream may also have buffered ahead.
+3. `XMLStreamReader` has no standard `resetToStart()`; re-reading requires a new reader and fresh byte source.
+4. `reader.close()` frees reader resources, while ownership and closing of the underlying `InputStream` must still be managed separately.
+5. Some `XMLInputFactory` implementations may not support a given security property; when required by policy, **fail closed** instead of silently running with external entities enabled.
 
-**Đây là ví dụ về StAX thuần Java.** Nó không có nghĩa Spring-WS luôn giao trực tiếp `InputStream` HTTP cho endpoint. SOAP message factory có thể đã parse hoặc materialize Envelope trước khi endpoint được gọi.
+**This is a pure Java StAX example.** It does not mean Spring-WS always hands the raw HTTP `InputStream` directly to your endpoint. The SOAP message factory may have already parsed or materialized the Envelope before the endpoint runs.
 
-## 6. Thế nào là đọc một lần và đọc lần thứ hai?
+## 6. What Happens on a First Read vs. a Second Read?
 
-Xét code kiểu:
+Consider code like:
 
 ```java
 Source source = message.getPayloadSource();
@@ -183,65 +183,65 @@ transformer.transform(source, firstResult);
 transformer.transform(source, secondResult);
 ```
 
-Đây là **đoạn phản ví dụ**, không phải mã mẫu nên dùng trong production. Với `StreamSource` chứa `InputStream` đã đọc hết hoặc `StAXSource` dùng cursor đã di chuyển, lần `transform` thứ hai có thể thất bại. Với `DOMSource`, lần thứ hai có thể chạy được. Kết quả còn phụ thuộc công cụ transform và trạng thái thực tế.
+This is an **anti-pattern**, not production-ready code. With a `StreamSource` backed by an exhausted `InputStream` or a `StAXSource` whose cursor advanced, the second `transform` can fail. With a `DOMSource`, the second call may succeed. Behavior also depends on the transformer and runtime state.
 
-Ngoài ra, **hai lần gọi `message.getPayloadSource()`** chưa chắc trả về cùng một object `Source`. Nếu backend giữ được nội dung payload và cung cấp nguồn mới, có thể đọc lại; nếu backend chỉ giữ một reader tiến về phía trước, không thể suy luận như vậy. Vì thế cần đánh giá **khả năng replay của message backend**, không chỉ nhìn cách gọi API.
+Moreover, **calling `message.getPayloadSource()` twice** is not guaranteed to return the same `Source` object. If the backend retains payload content and yields a fresh source, re-reading works; if it holds a single forward-only reader, it will not. Evaluate **the replay capability of your message backend**, not just API syntax.
 
-Quy tắc an toàn: **mặc định coi nguồn XML đang nhận là one-shot trừ khi giao diện và cấu hình message factory chứng minh điều ngược lại**.
+Safe rule of thumb: **assume an incoming XML source is one-shot unless the message factory interface and configuration explicitly prove otherwise**.
 
-## 7. Cách Spring-WS giữ payload: SAAJ, Axiom và payload caching
+## 7. How Spring-WS Retains Payloads: SAAJ, Axiom, and Payload Caching
 
-Trong các phiên bản/cấu hình Spring-WS khác nhau có thể gặp các message factory và backend khác nhau:
+Across different Spring-WS versions and setups, you encounter distinct message factories and backends:
 
-| Kiểu backend | Đặc điểm chung | Hệ quả cho việc đọc lặp |
+| Backend Type | General Characteristics | Impact on Repeated Reads |
 | --- | --- | --- |
-| **SAAJ** (`SaajSoapMessageFactory`) | Sử dụng mô hình SOAP message dựa trên SAAJ, thường có cấu trúc XML được lưu trong bộ nhớ | Nhiều thao tác đọc lại payload có thể được hỗ trợ, nhưng vẫn phải xác minh từng API; không gán cùng semantics với mọi `Source` |
-| **Apache Axiom** (`AxiomSoapMessageFactory`, *nếu phiên bản ứng dụng còn hỗ trợ*) | Hướng đến xử lý XML lazy/streaming; có cấu hình cache payload trong các nhánh hỗ trợ | Cấu hình caching ảnh hưởng trực tiếp khả năng đọc lại và chi phí bộ nhớ |
-| **Tích hợp message factory khác** | Có thể dùng byte buffer, DOM, stream hoặc parser riêng | Kiểm tra tài liệu, classpath, các extension và hành vi thực tế |
+| **SAAJ** (`SaajSoapMessageFactory`) | Uses SAAJ SOAP message model, typically holding XML structure in memory | Multiple payload reads are often supported, though each API must be verified; never assume identical semantics for every `Source` |
+| **Apache Axiom** (`AxiomSoapMessageFactory`, *where supported by version*) | Aimed at lazy/streaming XML processing; provides payload caching options on supported branches | Caching configuration directly governs re-readability and memory cost |
+| **Other message factory integrations** | May use byte buffers, DOM, streams, or custom parsers | Check docs, classpath, extensions, and actual runtime behavior |
 
-### `payloadCaching` trên `AxiomSoapMessageFactory`
+### `payloadCaching` on `AxiomSoapMessageFactory`
 
-Trong các phiên bản Spring-WS có `AxiomSoapMessageFactory`, option `payloadCaching` ảnh hưởng đến việc payload được giữ lại để có thể đọc nhiều lần:
+In Spring-WS versions providing `AxiomSoapMessageFactory`, the `payloadCaching` setting controls whether the payload is retained for repeated access:
 
 ```java
-// Minh họa API cho nhánh Spring-WS có AxiomSoapMessageFactory.
-// Không phải cấu hình chung được bảo đảm có ở mọi Spring-WS release.
+// API illustration for Spring-WS branches with AxiomSoapMessageFactory.
+// Not a universal configuration guaranteed across every Spring-WS release.
 AxiomSoapMessageFactory factory = new AxiomSoapMessageFactory();
-factory.setPayloadCaching(true);  // Ưu tiên khả năng truy cập lặp
-// factory.setPayloadCaching(false); // Ưu tiên đọc tuần tự, ít cache hơn
+factory.setPayloadCaching(true);  // Favor repeatable access
+// factory.setPayloadCaching(false); // Favor sequential reads, less caching
 ```
 
-Nếu dự án dùng phiên bản Spring-WS **không còn cung cấp lớp này hoặc không cấu hình được Axiom**, đoạn mã chỉ có ý nghĩa lịch sử/kiến trúc; không thể copy rồi biên dịch tùy ý. Trong một dự án mới, hãy xác định rõ **SOAP message factory thực tế**, khả năng streaming/replay và chiến lược giới hạn tài nguyên thay vì tìm cách bật một setter không tồn tại.
+If your project uses a Spring-WS version that **no longer ships this class or cannot configure Axiom**, treat this snippet as historical/architectural reference rather than copy-paste code. In a modern project, verify your **actual SOAP message factory**, its streaming/replay capabilities, and resource-limit strategy instead of hunting for a non-existent setter.
 
-Về mặt hành vi:
+Behaviorally:
 
-- **Caching bật:** nhiều lớp xử lý có thể truy cập lại payload đã được lưu, thuận lợi cho tracing, XSD validation và endpoint processing. Đổi lại, ứng dụng phải trả giá cho bộ nhớ/cấu trúc trung gian và đôi khi thêm CPU.
-- **Caching tắt:** phù hợp những đường xử lý cố ý tiêu thụ payload **một lần**, hạn chế lưu payload lớn. Nhưng interceptor đọc toàn bộ Body trước endpoint có thể làm endpoint không còn dữ liệu để xử lý.
-- **Caching không bảo đảm vô hạn:** giới hạn bộ nhớ, kích thước request, attachments/MTOM, các API truy cập raw stream và lifecycle vẫn phải được kiểm soát.
+- **Caching enabled:** multiple stages can re-read retained payload data, helping tracing, XSD validation, and endpoint execution—at the cost of memory/intermediate structures and sometimes extra CPU.
+- **Caching disabled:** suits pipelines intentionally consuming the payload **once**, avoiding retention of huge payloads. However, an interceptor reading the full Body upstream can starve the endpoint.
+- **Caching is not unbounded:** memory caps, request size limits, attachments/MTOM, raw stream APIs, and lifecycle rules still require strict control.
 
-**Không có một thuộc tính `payloadCaching=true` chung áp dụng cho mọi Spring-WS/SAAJ/DOM implementation.** Không nên thay đổi cấu hình theo lời khuyên trên Internet khi chưa xác nhận phiên bản, class đang sử dụng và các test liên quan.
+**There is no universal `payloadCaching=true` property covering every Spring-WS/SAAJ/DOM implementation.** Never copy configuration snippets blindly without verifying your exact version, classes, and test suite.
 
-## 8. Caching, replay và tài nguyên bộ nhớ
+## 8. Caching, Replay, and Memory Resources
 
-Có thể hình dung hai kiến trúc:
+Compare the two architectures:
 
 ```mermaid
 flowchart LR
-    subgraph Streaming["Không lưu payload để replay"]
-      I1["HTTP XML bytes"] --> P1["Parser một lượt"]
+    subgraph Streaming["No payload retention for replay"]
+      I1["HTTP XML bytes"] --> P1["Single-pass parser"]
       P1 --> B1["Business logic"]
     end
-    subgraph Buffered["Có snapshot / cache payload"]
+    subgraph Buffered["Snapshot / cached payload"]
       I2["HTTP XML bytes"] --> C2["Buffer/DOM/cache"]
       C2 --> V2["Validate"]
-      C2 --> L2["Trace (có lọc)"]
+      C2 --> L2["Trace (redacted)"]
       C2 --> E2["Endpoint"]
     end
 ```
 
-Ví dụ một message có kích thước **5 MiB trên wire** không có nghĩa một DOM tree chỉ chiếm 5 MiB heap. Cây DOM chứa object/metadata, ký tự UTF-16 hoặc các cấu trúc phụ thuộc parser; nhiều bản sao `String`, DOM và byte array có thể đẩy tổng sử dụng bộ nhớ cao hơn đáng kể.
+For instance, a **5 MiB message on the wire** does not mean a DOM tree takes only 5 MiB of heap. DOM trees store node objects/metadata, UTF-16 characters, or parser structures; multiple `String`, DOM, and byte-array copies amplify memory consumption considerably.
 
-Với nhiều request song song, điều quan trọng là **bộ nhớ đang giữ đồng thời**, không chỉ kích thước một message. Tư duy đánh giá gần đúng:
+Under concurrent load, what matters is **simultaneously retained memory**, not just one message's size. Approximate mental model:
 
 ```text
 memory pressure ~ concurrent in-flight messages
@@ -249,59 +249,59 @@ memory pressure ~ concurrent in-flight messages
                 × number of copies/materializations
 ```
 
-Đây chỉ là mô hình khái niệm, **không phải công thức dự báo heap chính xác**; bộ nhớ còn phụ thuộc parser, object graph, GC, response và attachment.
+This is a conceptual model, **not an exact heap formula**; actual usage also depends on the parser, object graphs, GC, responses, and attachments.
 
-| Mục tiêu | Streaming one-pass | Payload cached/buffered |
+| Goal | One-Pass Streaming | Cached / Buffered Payload |
 | --- | --- | --- |
-| Đọc tài liệu rất lớn | Có thể giảm bộ nhớ đỉnh | Rủi ro tăng memory/GC |
-| Truy cập XML nhiều lần | Cần thiết kế pipeline một lượt hoặc nguồn có thể mở lại | Thuận lợi hơn nếu cache cung cấp replay |
-| Kiểm tra XSD + xử lý nghiệp vụ | Phải phối hợp validation và xử lý hoặc có cơ chế replay | Có thể thực hiện các lượt riêng |
-| Logging toàn payload | Vẫn gây tiêu thụ stream và lộ dữ liệu | Dễ thực hiện nhưng có rủi ro dữ liệu và chi phí |
-| Debug độ trễ | Ít thao tác copy nếu được thiết kế đúng | Có thể thêm cost materialization |
-| WS-Security/XML Signature | Phải kiểm tra hỗ trợ thực tế của security stack | Thường dễ tương thích hơn với các thao tác cần truy cập nhiều node |
+| Reading huge documents | Can lower peak memory | Risk of high heap / GC pressure |
+| Accessing XML multiple times | Needs single-pass pipeline or reopenable source | Easier if cache provides replay |
+| XSD validation + business processing | Must coordinate single-pass validation & logic or replay | Can run separate passes |
+| Full payload logging | Still drains stream and risks data leaks | Easy to do, yet carries data & cost risks |
+| Debugging latency | Fewer copies when designed well | Adds materialization overhead |
+| WS-Security / XML Signatures | Must verify actual streaming support in security stack | Usually aligns better with multi-node signature checks |
 
-**Kết luận thiết kế:** không bật cache chỉ vì "cho tiện debug" và cũng không tắt cache chỉ để "tối ưu memory" khi pipeline vẫn có validation, logging hoặc signature verification cần đọc payload nhiều lần.
+**Design conclusion:** never turn caching on solely "for easier debugging", and never turn caching off merely "to save memory" when validation, logging, or signature verification still read the payload multiple times.
 
-## 9. Interceptor là nơi dễ vô tình tiêu thụ payload nhất
+## 9. Interceptors Are Where Payloads Get Accidentally Consumed Most Often
 
-Giả sử một interceptor muốn log body:
+Suppose an interceptor logs the body:
 
 ```java
-// Pseudocode: kiểu logging nguy hiểm với Source one-shot.
+// Pseudocode: dangerous logging style with a one-shot Source.
 Source payload = messageContext.getRequest().getPayloadSource();
 Transformer transformer = transformerFactory.newTransformer();
 transformer.transform(payload, logBuffer);
-return true; // Endpoint tiếp tục, nhưng stream có thể đã bị tiêu thụ.
+return true; // Endpoint proceeds, yet the stream may already be exhausted.
 ```
 
-Đoạn trên minh họa **anti-pattern**, không phải ví dụ chạy độc lập: `messageContext`, `transformerFactory` và `logBuffer` do ứng dụng cung cấp. Nếu message backend đang streaming và không cache, endpoint nhận `@RequestPayload Source` phía sau có thể không còn nội dung.
+This illustrates an **anti-pattern**, not standalone runnable code: `messageContext`, `transformerFactory`, and `logBuffer` come from the app. If the message backend streams without caching, the downstream `@RequestPayload Source` endpoint can receive empty data.
 
-Một số nguy cơ khác:
+Other common hazards:
 
-1. **Hai interceptor cùng đọc Body:** tracer và validator độc lập cùng muốn chuyển `Source` thành XML.
-2. **Interceptor đọc toàn bộ message để debug**: có thể gây copy DOM, tiêu thụ stream và làm lộ SOAP Header chứa token/chữ ký.
-3. **Đọc message trước WS-Security verification**: một bước parse/transform không tương thích có thể làm lệch cách xử lý chữ ký hoặc tài nguyên XML.
-4. **Gọi `Source` rồi chuyển lại cho endpoint**: nếu interceptor không thay thế nguồn bằng bản có thể đọc, nó chỉ truyền tiếp tham chiếu đến luồng đã tiêu thụ.
-5. **Log exception chứa payload**: ngoài vấn đề replay còn có rủi ro lưu thông tin cá nhân và bí mật lên log.
+1. **Two interceptors reading the Body:** an independent tracer and validator both transform `Source` into XML.
+2. **Debug interceptor reading the whole message:** triggers DOM copies, drains streams, and risks exposing SOAP Headers containing tokens/signatures.
+3. **Reading before WS-Security verification:** incompatible parsing/transforming can interfere with signature verification or XML resource limits.
+4. **Reading `Source` and passing it onward to the endpoint:** unless the interceptor replaces it with a readable copy, it hands over an already-drained stream.
+5. **Logging exceptions containing payloads:** besides replay issues, logs risk storing PII and secrets.
 
-### Những phương án an toàn hơn
+### Safer Alternatives
 
-- Ưu tiên log **metadata** như correlation ID, operation, QName root, kích thước, thời gian, fault category; tránh log toàn SOAP Body trong production.
-- Nếu bắt buộc đọc body ở nhiều giai đoạn, chọn message factory/cache strategy có hỗ trợ replay và **kiểm thử rõ** hành vi trước/sau interceptor.
-- Nếu nguồn đầu vào do ứng dụng tự quản lý, có thể **lưu một snapshot có giới hạn** trước khi parse, rồi tạo `InputStream`/reader mới cho từng consumer. Tuy nhiên, với Spring-WS không thể tùy tiện thay `getPayloadSource()` bằng cùng byte array nếu không tuân theo API message factory.
-- Xử lý validation theo cơ chế mà backend và Spring-WS hỗ trợ, thay vì tự "parse rồi trả source cũ" trong interceptor.
-- Dùng công cụ log có cơ chế masking/allowlist các trường nhạy cảm; đặt giới hạn độ dài và tắt trong những đường truyền cần bảo vệ cao.
+- Prefer logging **metadata** such as correlation ID, operation, root QName, size, duration, and fault category; avoid logging full SOAP Bodies in production.
+- If multiple stages truly must read the body, choose a message factory/cache strategy supporting replay and **explicitly test** behavior before/after interceptors.
+- When the application owns the input source, **retain a bounded snapshot** before parsing and provide fresh `InputStream`/readers to each consumer. However, in Spring-WS you cannot arbitrarily swap `getPayloadSource()` with a raw byte array outside the message factory's API.
+- Use Spring-WS and backend-supported validation instead of "parse and return the old source" inside a custom interceptor.
+- Mask/allowlist sensitive fields in logs, enforce length caps, and disable body logging on high-sensitivity routes.
 
-**Caching và logging là hai quyết định độc lập.** Bật cache để validation và endpoint có thể đọc lại payload **không có nghĩa** nên xuất toàn bộ payload vào log.
+**Caching and logging are independent decisions.** Enabling caching so validation and the endpoint can both read the payload **does not mean** you should dump the entire payload into logs.
 
-## 10. Endpoint `@RequestPayload Source`: đọc một lần có kiểm soát
+## 10. `@RequestPayload Source` Endpoints: Controlled Single-Pass Reading
 
-Spring-WS hỗ trợ kiểu tham số `Source` trong những cấu hình endpoint adapter phù hợp. Có hai phong cách thường gặp:
+Spring-WS supports `Source` parameters in compatible endpoint adapter setups. Two patterns are common:
 
-1. **Streaming thật:** dùng API parser tuần tự trên nguồn có khả năng chuyển thành reader/stream; cố gắng giữ một lượt xử lý.
-2. **Materialize có chủ đích:** chuyển `Source` thành DOM một lần, rồi thao tác nhiều lần trên cây DOM. Cách này **không còn streaming thuần** và phải đo bộ nhớ theo tải.
+1. **True streaming:** use sequential parser APIs on a reader/stream-backed source, keeping processing single-pass.
+2. **Intentional materialization:** convert `Source` into DOM once, then query the DOM tree multiple times. This is **no longer pure streaming** and requires load-based memory sizing.
 
-Ví dụ dưới đây dùng cách **thứ hai** để thể hiện rõ vị trí dữ liệu được chuyển từ one-shot source sang tree. Nó nhận `ReadDocumentRequest` dưới dạng `Source` và trả `DOMSource` chứa response payload:
+The example below uses the **second** pattern to show explicitly where data moves from a one-shot source into a tree. It accepts `ReadDocumentRequest` as a `Source` and returns a `DOMSource` response payload:
 
 ```java
 import javax.xml.XMLConstants;
@@ -327,7 +327,7 @@ public class DocumentsXmlEndpoint {
     @PayloadRoot(namespace = NS, localPart = "ReadDocumentRequest")
     @ResponsePayload
     public Source read(@RequestPayload Source payload) throws Exception {
-        // 1. Chuyển Source sang DOM CHỈ MỘT LẦN.
+        // 1. Convert Source to DOM ONLY ONCE.
         DocumentBuilderFactory dbf =
                 DocumentBuilderFactory.newInstance();
         dbf.setNamespaceAware(true);
@@ -340,7 +340,7 @@ public class DocumentsXmlEndpoint {
         Transformer transformer = tf.newTransformer();
         transformer.transform(payload, new DOMResult(in));
 
-        // 2. Từ đây đọc nhiều lần trên DOM, không đọc lại Source.
+        // 2. From here on, read repeatedly from DOM; never re-read Source.
         Element root = in.getDocumentElement();
         if (root == null
                 || !NS.equals(root.getNamespaceURI())
@@ -353,7 +353,7 @@ public class DocumentsXmlEndpoint {
         }
         String documentId = ids.item(0).getTextContent();
 
-        // 3. Tạo mới đúng root QName response từ XSD.
+        // 3. Build a new response with the exact response root QName from XSD.
         Document out = dbf.newDocumentBuilder().newDocument();
         Element response =
                 out.createElementNS(NS, "doc:ReadDocumentResponse");
@@ -372,26 +372,26 @@ public class DocumentsXmlEndpoint {
 }
 ```
 
-Đây là **ví dụ minh họa việc tiêu thụ nguồn một lần**, không phải template production hoàn chỉnh:
+This is an **illustration of single-pass consumption**, not a complete production template:
 
-- Lớp response service thực tế phải kiểm tra `documentId`, phân quyền, lấy dữ liệu thật và tạo SOAP Fault nghiệp vụ khi cần; `FOUND` được hard-code để tập trung vào semantics của `Source`.
-- `getElementsByTagNameNS` có thể tìm cả descendant, không chỉ phần tử con trực tiếp; muốn chấp nhận input không tin cậy cần **XSD validation** và kiểm tra đúng cấu trúc, số lượng, độ dài trường.
-- API `TransformerFactory`/security properties cần được hỗ trợ bởi implementation đang dùng; nếu không có thể báo lỗi khi cấu hình. Không tự bỏ qua lỗi bảo mật để cho XML chạy được.
-- Vì chuyển toàn payload thành DOM, phương án này **tốn bộ nhớ**; không nên quảng bá nó như cách streaming cho tài liệu hàng trăm MiB.
-- Sau khi `transformer.transform(payload, ...)` hoàn thành, **không gọi lại `transform` trên nguồn cũ**. Nếu cần truy cập thêm, đọc từ `in` là cây DOM đã tạo.
+- A real service must validate `documentId`, enforce authorization, fetch real data, and emit business SOAP Faults when appropriate; `FOUND` is hardcoded to keep focus on `Source` semantics.
+- `getElementsByTagNameNS` matches descendants, not just direct children; for untrusted inputs, add **XSD validation** and verify structure, counts, and field lengths.
+- `TransformerFactory` security properties must be supported by the active implementation; otherwise fail configuration cleanly rather than suppressing security errors.
+- Because the full payload is materialized as DOM, this approach **uses heap memory**; never advertise it as streaming for multi-hundred-MiB documents.
+- Once `transformer.transform(payload, ...)` completes, **never call `transform` on the original source again**. Read from the resulting `in` DOM tree instead.
 
-### Khi nào dùng JAXB thay vì Source?
+### When to Prefer JAXB over Source?
 
-Khi XSD định nghĩa ổn định kiểu `ReadDocumentRequest`, JAXB/XJC thường là lựa chọn dễ bảo trì hơn: bean Java biểu diễn các trường, Spring OXM xử lý marshal/unmarshal và validator có thể kiểm tra XSD. Chọn `Source` khi thật sự cần XML-level transform, chuyển tiếp payload hoặc có yêu cầu streaming; **đừng chỉ chọn vì không muốn sinh JAXB class**.
+When the XSD stably defines `ReadDocumentRequest`, JAXB/XJC is usually easier to maintain: Java beans model fields, Spring OXM handles marshalling/unmarshalling, and validators check the XSD. Choose `Source` when XML-level transforms, payload forwarding, or streaming requirements genuinely demand it—**never choose it merely to skip generating JAXB classes**.
 
-## 11. Outbound streaming cũng có lifecycle và replay
+## 11. Outbound Streaming Also Has Lifecycle and Replay Constraints
 
-Một endpoint có thể trả `@ResponsePayload Source`. Với `DOMSource`, cây DOM thường tồn tại đến khi framework serialize response. Với `StreamSource` bọc `Reader` hoặc `InputStream`, cần đặc biệt chú ý vòng đời nguồn:
+An endpoint can return `@ResponsePayload Source`. With `DOMSource`, the DOM tree typically survives until the framework serializes the response. With a `StreamSource` wrapping a `Reader` or `InputStream`, pay close attention to source ownership:
 
 ```java
 @ResponsePayload
 public Source response() {
-    // Ví dụ minh họa: StringReader nằm trên heap, chưa bị đóng.
+    // Illustrative example: StringReader lives on the heap and stays open.
     return new StreamSource(new StringReader(
         "<doc:ReadDocumentResponse " +
         "xmlns:doc=\"https://example.com/documents/v1\">" +
@@ -401,173 +401,173 @@ public Source response() {
 }
 ```
 
-Đây là đoạn minh họa **return type và nguồn XML**, không phải một endpoint đầy đủ: thiếu `@PayloadRoot`/class và imports. Với chuỗi XML tự dựng, cần serializer đúng cách và không nối trực tiếp dữ liệu không tin cậy. `StringReader` ở đây chỉ làm ví dụ; đối với file/network stream, cần cân nhắc rõ **ai sở hữu tài nguyên**.
+This illustrates the **return type and XML source**, not a full endpoint (it omits `@PayloadRoot`, class, and imports). Build XML strings via proper serializers rather than concatenating untrusted data. `StringReader` is only an example; for file/network streams, clearly manage **resource ownership**.
 
-**Lỗi thường gặp:** mở stream trong `try-with-resources` của method endpoint rồi trả `new StreamSource(stream)`. Khi method kết thúc, `try` đã đóng stream nhưng framework có thể **chưa serialize SOAP response**. Kết quả là "stream closed", Body thiếu nội dung hoặc lỗi chuyển đổi. Không được đóng nguồn trước khi consumer cuối đọc xong; tốt hơn dùng cơ chế quản lý tài nguyên/streaming được Spring-WS hỗ trợ rõ ràng.
+**Common bug:** opening a stream inside `try-with-resources` in the endpoint method and returning `new StreamSource(stream)`. When the method returns, `try` closes the stream even though the framework **has not yet serialized the SOAP response**. This triggers "stream closed", truncated Bodies, or conversion errors. Never close a source before the final consumer finishes reading; prefer Spring-WS-supported resource/streaming mechanisms.
 
-Một luồng response đã bị interceptor log tiêu thụ trước khi gửi HTTP có thể gặp vấn đề tương tự inbound. Caching thường cần được cân nhắc **ở đúng giai đoạn output**, không chỉ request.
+An outbound response stream consumed by a logging interceptor before HTTP transmission suffers the same issue as inbound streams. Consider caching/redaction **at the outbound stage too**, not just on requests.
 
-## 12. Payload caching không đồng nghĩa có thể đọc lại mọi thứ
+## 12. Payload Caching Does Not Mean Everything Is Re-Readable
 
-Khi message factory báo payload có thể truy cập lại, phải làm rõ **phạm vi của cache**:
+When a message factory allows re-accessing the payload, clarify **the exact scope of caching**:
 
-| Nội dung | Cần xác minh riêng |
+| Item | Verify Separately |
 | --- | --- |
-| Root element và các nút trong SOAP Body | Message backend có giữ đầy đủ dữ liệu cần parse lại không? |
-| SOAP Header | Message có lưu và cho truy cập lặp các header theo cùng semantics không? |
-| MTOM / XOP attachments | Attachment có thể là dữ liệu ngoài Body; stream của attachment có replay được không? |
-| Dữ liệu đã được ký WS-Security | Có đang xác minh/tiếp tục dùng đúng node và canonicalization không? |
-| InputStream HTTP ban đầu | Có thể đã bị tiêu thụ bởi message factory, dù SOAP payload đã được cache |
-| Kết quả `Source` trả ra endpoint | Return-value handler serialize một lần; interceptor có đọc trước không? |
-| Log/tracing snapshot | Có thể là bản copy, không làm tài nguyên gốc replay được nếu không cấu hình rõ |
+| Root element and nodes inside SOAP Body | Does the message backend retain all data needed to re-parse? |
+| SOAP Headers | Does the message store and allow repeated header access identically? |
+| MTOM / XOP attachments | Attachments may live outside the Body; are attachment streams replayable? |
+| WS-Security-signed data | Are verification and downstream usage operating on the exact signed nodes and canonical form? |
+| Initial HTTP `InputStream` | May already be drained by the message factory even if the SOAP payload is cached |
+| Endpoint-returned `Source` | Return-value handler serializes once; does an interceptor read it earlier? |
+| Log/tracing snapshot | May be a separate copy without making the original resource replayable unless configured |
 
-Đặc biệt với **MTOM**, payload XML có thể chứa `xop:Include` tham chiếu binary attachment. Đọc lại payload XML không đồng nghĩa có thể đọc lại binary `DataHandler`/stream của attachment. Cần test riêng cách marshaller, attachment resolver và transport xử lý tài nguyên lớn.
+Specifically with **MTOM**, the XML payload may hold `xop:Include` pointing to binary attachments. Re-reading the XML payload does not automatically make the binary `DataHandler`/attachment stream replayable. Test how marshallers, attachment resolvers, and transport handle large binaries.
 
-Với **WS-Security**, một số cơ chế xác minh chữ ký XML có thể cần DOM hoặc truy cập nhiều node; bảo mật có thể không tương thích với thiết kế one-shot streaming đơn giản. Không tắt signature verification hoặc schema validation để chỉ nhằm giữ khả năng streaming; hãy chọn thông điệp, parser và chiến lược cache phù hợp yêu cầu bảo mật.
+With **WS-Security**, certain XML Signature verification mechanisms require DOM or multi-node access, making them incompatible with naive one-shot streaming. Never disable signature verification or schema validation just to preserve streaming; pick message factories, parsers, and caching strategies compatible with security requirements.
 
-## 13. Security: hạn chế XXE, entity expansion và payload quá lớn
+## 13. Security: Limiting XXE, Entity Expansion, and Oversized Payloads
 
-Streaming không tự biến XML thành đầu vào an toàn. Nếu ứng dụng trực tiếp tạo parser hoặc transformer:
+Streaming does not automatically make XML safe. Whenever the application creates parsers or transformers directly:
 
-1. **Chặn external entity/DTD** trừ khi có use case tin cậy được kiểm soát. Ví dụ StAX ở phần 5 tắt `SUPPORT_DTD` và `IS_SUPPORTING_EXTERNAL_ENTITIES`.
-2. **Giới hạn external resource** trên JAXP/TransformerFactory khi có hỗ trợ, ví dụ `XMLConstants.ACCESS_EXTERNAL_DTD` và `ACCESS_EXTERNAL_STYLESHEET` bằng chuỗi rỗng.
-3. **Hạn chế kích thước request**, thời gian xử lý, số node/độ sâu XML và số lượng message đồng thời ở transport/parser.
-4. **Không tải schema theo đường dẫn từ client**; XSD phải là artifact đã được ứng dụng quản lý. XML instance có `xsi:schemaLocation` không phải quyền cho phép truy cập URL bất kỳ.
-5. **Kiểm tra tên QName theo namespace**, không chỉ so `getLocalName()` vì có thể xuất hiện phần tử cùng local name nhưng namespace giả.
-6. **Không log token hoặc thông tin nhạy cảm** khi kiểm tra stream; độ dài log cũng cần giới hạn.
-7. **Phân biệt schema validation và security**: XSD bắt sai kiểu/cấu trúc; WS-Security bảo vệ danh tính, chữ ký, mã hóa và timestamp; quyền truy cập là lớp khác.
+1. **Block external entities/DTDs** unless a controlled, trusted use case demands them. Section 5's StAX snippet disables `SUPPORT_DTD` and `IS_SUPPORTING_EXTERNAL_ENTITIES`.
+2. **Restrict external resources** on JAXP/`TransformerFactory` where supported, such as setting `XMLConstants.ACCESS_EXTERNAL_DTD` and `ACCESS_EXTERNAL_STYLESHEET` to `""`.
+3. **Limit request size**, processing time, node counts/XML depth, and concurrent messages at transport/parser layers.
+4. **Never load schemas from client-supplied paths**; XSDs must be application-managed artifacts. `xsi:schemaLocation` in an XML instance is not permission to fetch arbitrary URLs.
+5. **Check QNames with namespaces**, not just `getLocalName()`, to avoid matching elements from forged namespaces.
+6. **Never log tokens or sensitive data** when inspecting streams; enforce log-length caps.
+7. **Distinguish schema validation from security**: XSD catches type/structure violations; WS-Security protects identity, signatures, encryption, and timestamps; authorization is another layer.
 
-Nếu đang xử lý SOAP message có chữ ký, tránh thay đổi hoặc dựng lại node theo cách khiến dữ liệu sau kiểm tra chữ ký **khác** dữ liệu endpoint sử dụng. Cần chống các biến thể XML Signature Wrapping, duy trì quan hệ giữa node được xác minh và node được xử lý.
+When processing signed SOAP messages, avoid mutating or rebuilding nodes in ways that cause post-verification data to **differ** from what the endpoint consumes. Guard against XML Signature Wrapping variants by binding verification strictly to the processed nodes.
 
-**Không cache không phải biện pháp chống DoS đầy đủ.** Stream parser vẫn có thể tiêu thụ CPU, bộ nhớ cho text/event buffer, và một request rất dài vẫn giữ connection/worker trong thời gian dài. Ngược lại, cache không được không giới hạn chỉ vì service yêu cầu đọc nhiều lần.
+**Disabling caching is not a complete DoS defense.** A stream parser still consumes CPU and text/event buffers, and a huge slow request still ties up connections and worker threads. Conversely, caching must never be unbounded merely because multiple stages read the payload.
 
-## 14. Lỗi phát sinh khi stream bị đọc trước và cách chẩn đoán
+## 14. Failures Caused by Pre-Consumed Streams and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Direction |
 | --- | --- | --- |
-| Endpoint báo EOF/empty payload dù HTTP body có XML | Interceptor/transformer đã đọc stream trước | Tắt riêng tính năng đọc body trong test; kiểm tra cache/message factory |
-| Lúc debug được, lúc production lỗi | Logging interceptor và cấu hình message factory khác | So thứ tự interceptor, Spring-WS version và caching |
-| Chỉ lỗi với payload rất lớn | Memory pressure, timeout, parser giới hạn tài nguyên | Đo kích thước, heap, GC, timeout và cơ chế buffer |
-| `Transformer` xử lý lần đầu được, lần hai lỗi | `StreamSource`/`StAXSource` one-shot | Tạo nguồn mới hoặc materialize có giới hạn |
-| `XMLStreamReader` không còn sự kiện cần đọc | Cursor đã tiến qua element, `getElementText()` đã consume | Thiết kế một lượt hoặc tạo reader mới |
-| Lỗi `Stream closed` khi ghi response | Endpoint đóng stream trước khi framework serialize | Kiểm tra ownership/lifecycle của StreamSource |
-| XSD validation chỉ chạy được nếu bật cache | Validator và endpoint cùng đọc payload | Chọn pipeline được hỗ trợ, không bỏ validation |
-| SOAP Fault thay vì business response | XML parse/validation/marshalling fail | Xem root cause và phase; không tự coi là lỗi nghiệp vụ |
-| Tracing làm lộ mật khẩu/token | Ghi toàn SOAP Header/Body | Mask/allowlist, tắt body logging cho dữ liệu nhạy cảm |
-| WS-Security verification fail sau chuyển đổi | Node/canonical form/chữ ký bị ảnh hưởng | Kiểm tra cách parse và mutate message, không sửa payload bừa |
-| MTOM attachment đọc lần hai được 0 byte | Binary stream riêng bị tiêu thụ | Quản lý attachment caching và lifecycle riêng |
-| Client đọc response không được | Response Source lỗi namespace, thứ tự, bị đóng sớm | Validate output XSD và test HTTP thật |
+| Endpoint hits EOF/empty payload despite valid HTTP body | Interceptor/transformer drained the stream earlier | Temporarily disable body-reading interceptors in tests; check cache/message factory |
+| Works in debug, fails in production | Logging interceptor or message factory config differs | Compare interceptor order, Spring-WS version, and caching settings |
+| Fails only on very large payloads | Memory pressure, timeouts, or parser resource limits | Measure size, heap, GC, timeouts, and buffering |
+| `Transformer` succeeds first time, fails second time | One-shot `StreamSource`/`StAXSource` | Create a fresh source or perform bounded materialization |
+| `XMLStreamReader` runs out of expected events | Cursor moved past element or `getElementText()` consumed them | Redesign single-pass traversal or open a fresh reader |
+| `Stream closed` when writing response | Endpoint closed stream before framework serialized | Fix `StreamSource` ownership/lifecycle |
+| XSD validation only works when caching is enabled | Validator and endpoint both read the payload | Pick a pipeline supporting both without dropping validation |
+| SOAP Fault returned instead of business response | XML parse/validation/marshalling failed | Check root cause and phase; do not misclassify as business error |
+| Tracing leaks passwords/tokens | Logging full SOAP Headers/Body | Mask/allowlist; disable body logging for sensitive data |
+| WS-Security verification fails after transform | Nodes/canonical form/signature altered | Review parsing and mutations; never modify signed payloads arbitrarily |
+| MTOM attachment returns 0 bytes on second read | Separate binary stream was consumed | Manage attachment caching and lifecycle separately |
+| Client cannot parse response | Response `Source` has wrong namespace/order or closed early | Validate output XSD and run real HTTP tests |
 
-Đừng chỉ dựa vào thông điệp "XML parse error" để kết luận XSD sai. Nếu cùng request XML chạy thành công khi **không có** tracing interceptor nhưng hỏng khi bật tracing, một bước đã tiêu thụ payload trước endpoint là giả thuyết quan trọng hơn việc thay XSD.
+Never conclude the XSD is broken solely from an "XML parse error". If the exact same request XML succeeds when tracing interceptors are **disabled** and fails when tracing is enabled, premature payload consumption is far more likely than an XSD mistake.
 
-### Quy trình tái hiện có kiểm soát
+### Controlled Reproduction Workflow
 
-1. Giữ nguyên **một request SOAP** và XSD/WSDL; ghi nhận payload length, endpoint QName và phiên bản dịch vụ.
-2. Chạy **không có interceptor đọc Body**; xác minh endpoint đọc/validate request đúng.
-3. Bật interceptor đọc Body; so kết quả và loại lỗi.
-4. Xác định message factory thật, kiểu Source mà API trả, cách nó tạo reader, `payloadCaching` nếu có.
-5. Chạy lại khi có caching được hỗ trợ; ghi nhận memory, GC, thời gian và cách WS-Security/XSD validation vận hành.
-6. Thử message nhỏ, message lớn, concurrent requests và một request có lỗi XML/XSD.
-7. Chốt một chiến lược và tạo regression test, không để tùy cấu hình debug quyết định đúng/sai nghiệp vụ.
+1. Freeze **one SOAP request** and XSD/WSDL; record payload length, endpoint QName, and service version.
+2. Run **without body-reading interceptors**; verify the endpoint reads/validates the request cleanly.
+3. Enable the body-reading interceptor; compare outcomes and exact errors.
+4. Identify the actual message factory, runtime `Source` class, reader creation, and `payloadCaching` if applicable.
+5. Re-run with supported caching enabled; measure memory, GC, latency, and WS-Security/XSD validation behavior.
+6. Test small messages, large messages, concurrent requests, and XML/XSD error cases.
+7. Lock down one strategy with regression tests so debug flags never alter business behavior.
 
-## 15. Kiểm thử hành vi đọc một lần và đọc nhiều lần
+## 15. Testing One-Shot vs. Multi-Pass Reading
 
-Để tránh chỉ kiểm thử với DOMSource (vốn dễ đọc lại), hãy chủ động thiết kế các nhóm test cho **one-shot sources**.
+To avoid testing only with `DOMSource` (which easily allows re-reads), explicitly include test cases for **one-shot sources**.
 
-| Mã | Cấu hình/tình huống | Kết quả cần xác minh |
+| ID | Setup / Scenario | Outcome to Verify |
 | --- | --- | --- |
-| S01 | `StreamSource` từ `InputStream` mới, transform một lượt | Đọc thành công, dữ liệu đúng |
-| S02 | Transform **cùng** `StreamSource` lần hai | Không giả định thành công; test ghi nhận backend behavior |
-| S03 | Tạo hai `InputStream` mới từ **cùng byte[]** hợp lệ | Hai lượt đọc độc lập thành công |
-| S04 | `XMLStreamReader` đọc đến `documentId` | Cursor tiến về phía trước, không reset tự động |
-| S05 | Đọc lại cùng `DOMSource` không sửa DOM | Kết quả tương đương theo cấu trúc XML |
-| S06 | Interceptor đọc Body rồi endpoint nhận Source one-shot | Tái hiện lỗi tiêu thụ stream hoặc cơ chế bảo vệ đã định nghĩa |
-| S07 | Interceptor chỉ log metadata, không đọc Body | Endpoint vẫn nhận đủ payload |
-| S08 | Backend có cơ chế payload caching/replay phù hợp | Validator và endpoint đọc được theo API cam kết |
-| S09 | Backend tắt caching ở nhánh hỗ trợ | Pipeline one-shot được test, không có consumer thừa |
-| S10 | `Source` được materialize thành DOM một lượt | DOM dùng lại được; Source cũ không được reuse |
-| S11 | Trả `StreamSource` từ stream bị đóng trước lúc serialize | Test phát hiện lỗi lifecycle outbound |
-| S12 | Trả `DOMSource` có root QName đúng | Response XSD-valid, client đọc được |
-| S13 | Trả `DOMSource` thiếu namespace | XSD response validation từ chối |
-| S14 | Payload sai `xs:sequence` | Validation từ chối dù parser đọc được XML |
-| S15 | Payload có DTD/external entity | Parser/security policy ngăn truy cập ngoài |
-| S16 | Payload vượt giới hạn kích thước | Từ chối theo giới hạn tài nguyên đã công bố |
-| S17 | Nhiều request lớn cùng lúc, cache bật | Giám sát heap/GC, không phá giới hạn bộ nhớ |
-| S18 | SOAP có WS-Security Signature | Xác minh thành công với message hợp lệ và từ chối chữ ký sai |
-| S19 | SOAP sử dụng MTOM attachment | Kiểm tra stream attachment riêng, không suy từ cache Body |
-| S20 | SOAP client được sinh từ WSDL gọi endpoint | Contract và SOAP Fault tương thích từ góc nhìn đối tác |
+| S01 | `StreamSource` from fresh `InputStream`, single transform | Reads cleanly with accurate data |
+| S02 | Transform the **same** `StreamSource` a second time | Do not assume success; test records backend behavior |
+| S03 | Create two fresh `InputStream`s from the **same valid `byte[]`** | Both independent reads succeed |
+| S04 | `XMLStreamReader` reads up to `documentId` | Cursor advances forward without auto-rewinding |
+| S05 | Re-read unmodified `DOMSource` | Structurally equivalent XML results |
+| S06 | Interceptor reads Body before endpoint receives one-shot `Source` | Reproduces stream-exhaustion bug or verifies safeguard |
+| S07 | Interceptor logs metadata only without reading Body | Endpoint receives full payload |
+| S08 | Backend configured with supported payload caching/replay | Both validator and endpoint read per API guarantees |
+| S09 | Backend with caching disabled on supported branch | Single-pass pipeline verified with no extra consumers |
+| S10 | `Source` materialized once into DOM | DOM is reusable; old `Source` is never reused |
+| S11 | Return `StreamSource` backed by a stream closed before serialization | Test catches outbound lifecycle bug |
+| S12 | Return `DOMSource` with valid root QName | Response is XSD-valid and readable by client |
+| S13 | Return `DOMSource` missing namespace | XSD response validation rejects it |
+| S14 | Payload violates `xs:sequence` | Validation rejects even though parser accepts XML |
+| S15 | Payload contains DTD/external entity | Parser/security policy blocks external access |
+| S16 | Payload exceeds size limit | Rejected per published resource bounds |
+| S17 | Concurrent large requests with caching enabled | Monitor heap/GC; stays within memory budget |
+| S18 | SOAP with WS-Security Signature | Valid messages verify; tampered signatures fail |
+| S19 | SOAP using MTOM attachment | Test attachment stream independently of Body caching |
+| S20 | WSDL-generated SOAP client calls endpoint | Contract and SOAP Faults interoperate from partner's view |
 
-**Lưu ý kỹ thuật:** S02 là test nhằm phát hiện một nguồn **không bảo đảm replay**, không phải yêu cầu mọi implementation phải ném exception lần hai; có implementation chỉ trả rỗng hoặc làm việc khác. S08/S09 phải chạy trên message factory có chính sách cache được xác định, không chỉ trên unit test với `StringSource`.
+**Technical note:** S02 detects a **non-replayable** source rather than requiring every implementation to throw an exception on the second pass; some implementations return empty output or behave differently. S08/S09 must run against a message factory with a well-defined caching policy, not merely unit tests using in-memory `StringSource`.
 
-### Các lớp kiểm thử nên có trong pipeline
+### Test Layers to Include in the Pipeline
 
-- **Unit XML/parser:** tạo payload bằng `ByteArrayInputStream`, thử StAX/SAX/DOM riêng, kiểm tra resource ownership và parse limits.
-- **Spring-WS endpoint:** dùng `MockWebServiceClient` để kiểm tra interceptor, argument handling, response và Fault.
-- **Spring-WS client:** dùng `MockWebServiceServer` hoặc kiểm thử integration cho `WebServiceTemplate` khi gửi/nhận payload.
-- **HTTP integration:** dùng chính `MessageDispatcherServlet`, message factory, reverse proxy/security trong môi trường tương tự production; gửi payload nhỏ/lớn và đồng thời.
-- **Interoperability:** thử client được sinh từ WSDL công bố, đủ các XSD import, chứng chỉ và profile WS-Security được yêu cầu.
+- **XML/parser unit tests:** build payloads via `ByteArrayInputStream`, test StAX/SAX/DOM individually, verify resource ownership and parse limits.
+- **Spring-WS endpoint tests:** use `MockWebServiceClient` to verify interceptors, argument handling, responses, and Faults.
+- **Spring-WS client tests:** use `MockWebServiceServer` or integration tests for `WebServiceTemplate` send/receive behavior.
+- **HTTP integration:** exercise the real `MessageDispatcherServlet`, message factory, reverse proxy/security in a production-like setup with small, large, and concurrent payloads.
+- **Interoperability:** invoke a client generated from the published WSDL with all XSD imports, certificates, and required WS-Security profiles.
 
-Với `MockWebServiceClient`, nhiều request creator có thể giữ sẵn XML trong một nguồn có thể replay. Nếu mục tiêu là tìm lỗi one-shot của HTTP streaming, **mock endpoint không thay thế kiểm thử transport/message factory thật**.
+With `MockWebServiceClient`, many request creators pre-buffer XML in a replayable source. If your goal is catching HTTP streaming one-shot bugs, **mock endpoint tests cannot substitute for real transport/message factory testing**.
 
-## 16. Cây quyết định chọn chiến lược đọc XML
+## 16. Decision Tree for Selecting an XML Reading Strategy
 
 ```mermaid
 flowchart TD
-    A["SOAP payload cần xử lý"] --> B{"Cần truy cập lại Body nhiều lần?"}
-    B -->|"Không"| C{"Có bắt buộc XSD/WS-Security nhiều lượt?"}
-    C -->|"Không"| D["Streaming một lượt có kiểm soát"]
-    C -->|"Có"| E["Chọn pipeline/backend hỗ trợ validation/security"]
-    B -->|"Có"| F{"Message factory hỗ trợ replay rõ ràng?"}
-    F -->|"Có"| G["Cấu hình cache + giới hạn tài nguyên"]
-    F -->|"Không"| H{"Có thể lưu snapshot trong giới hạn?"}
-    H -->|"Có"| I["Buffer một lần, tạo nguồn mới cho mỗi consumer"]
-    H -->|"Không"| J["Thiết kế lại để chỉ đọc một lượt"]
-    D --> K["Kiểm thử cùng backend và client thật"]
+    A["SOAP payload to process"] --> B{"Need to read Body multiple times?"}
+    B -->|"No"| C{"Require multi-pass XSD/WS-Security?"}
+    C -->|"No"| D["Controlled single-pass streaming"]
+    C -->|"Yes"| E["Pick pipeline/backend supporting validation/security"]
+    B -->|"Yes"| F{"Does message factory explicitly support replay?"}
+    F -->|"Yes"| G["Configure caching + resource limits"]
+    F -->|"No"| H{"Can snapshot within memory limits?"}
+    H -->|"Yes"| I["Buffer once, create fresh sources per consumer"]
+    H -->|"No"| J["Redesign for single-pass processing"]
+    D --> K["Test with real backend and client"]
     E --> K
     G --> K
     I --> K
     J --> K
 ```
 
-Gợi ý ra quyết định:
+Decision guidelines:
 
-1. Nếu SOAP Body nhỏ và nhiều interceptor thật sự cần xem nội dung, **cache/replay có giới hạn** có thể là lựa chọn thực dụng.
-2. Nếu payload lớn và chỉ cần trích xuất vài trường, cân nhắc **streaming one-pass** và bỏ các bước log XML đầy đủ.
-3. Nếu cần xác thực XML Signature hoặc XSD validation phức tạp, đừng tắt các bước đó chỉ để dùng streaming; chọn backend hoặc cách xử lý có khả năng hỗ trợ tính toàn vẹn và hợp đồng.
-4. Nếu endpoint dùng JAXB object được tạo từ XSD, đừng tự chuyển payload sang DOM/Source chỉ vì muốn đọc hai lần; kiểm soát các consumer tại biên và để OXM xử lý đúng nhiệm vụ.
-5. Nếu có attachment lớn, xem **lifecycle/caching của binary riêng** chứ không áp một chính sách từ XML Body cho toàn bộ message.
+1. If the SOAP Body is small and multiple interceptors genuinely inspect content, **bounded caching/replay** is pragmatic.
+2. If payloads are large and you only extract a few fields, consider **one-pass streaming** and drop full-XML logging.
+3. If XML Signatures or strict XSD validation are required, never disable them for streaming; pick a backend and processing model supporting integrity and contracts.
+4. If the endpoint uses XSD-generated JAXB objects, never manually convert payloads to DOM/Source solely to read twice; control boundary consumers and let OXM do its job.
+5. With large attachments, manage **binary stream lifecycles/caching separately** instead of applying one XML Body policy across the whole message.
 
-## 17. Bài tập thực hành: tìm lỗi interceptor tiêu thụ payload
+## 17. Hands-On Exercise: Diagnosing a Payload-Consuming Interceptor
 
-**Bối cảnh:** dịch vụ `ReadDocument` đang hoạt động với endpoint `@RequestPayload Source`. Nhóm vận hành thêm một interceptor ghi toàn bộ SOAP Body vào log trước khi endpoint xử lý. Sau triển khai, một số request báo EOF/empty payload. Các request nhỏ trong test lại thường chạy được.
+**Context:** The `ReadDocument` service runs an `@RequestPayload Source` endpoint. Operations adds an interceptor logging the entire SOAP Body before the endpoint runs. After deployment, several requests fail with EOF/empty payload, while small test requests keep passing.
 
-**Yêu cầu:** đề xuất điều tra, ít nhất hai cách sửa và cách chứng minh sửa đúng.
+**Task:** Propose an investigation plan, at least two fixes, and how to verify the fix.
 
-**Hướng giải quyết:**
+**Solution guide:**
 
-1. Trước hết xác định **message factory thực tế** và `Source` endpoint nhận; kiểm tra có sử dụng backend hỗ trợ payload caching hay không, và phương thức đọc của interceptor.
-2. Tắt hoặc thay đổi interceptor để chỉ log **metadata** (operation/QName, correlation ID, thời gian). Nếu endpoint hoạt động ổn định, khả năng interceptor đã tiêu thụ nguồn one-shot cần được điều tra.
-3. Nếu yêu cầu nghiệp vụ bắt buộc đọc Body hai lần, chọn cấu hình **payload caching/replay được backend hỗ trợ**, kiểm thử cùng XML validation và WS-Security, đặt giới hạn kích thước.
-4. Nếu không thể cache toàn bộ message do kích thước, thiết kế lại để xử lý XML **một lượt**, vừa thu thập thông tin cần thiết vừa thực hiện logic, hoặc lưu snapshot có giới hạn từ nguồn mà ứng dụng thực sự sở hữu rồi cấp từng nguồn mới cho các consumer.
-5. Thử `StreamSource` one-shot và `DOMSource` trong unit test để phân biệt lỗi replay; sau đó thử HTTP integration với **factory thật** và cả request lớn/concurrent.
-6. Kiểm tra response XSD, SOAP Fault, thời gian/heap/GC, TLS/WS-Security và masking dữ liệu nhạy cảm trước khi bật lại tracing ở production.
+1. First identify the **actual message factory** and runtime `Source` received by the endpoint; check whether the backend supports payload caching and how the interceptor reads the payload.
+2. Disable or update the interceptor to log **metadata only** (operation/QName, correlation ID, duration). If the endpoint stabilizes, it confirms the interceptor consumed a one-shot source.
+3. If business rules strictly require reading the Body twice, configure **backend-supported payload caching/replay**, test alongside XML validation and WS-Security, and enforce size limits.
+4. If full-message caching is impossible due to size, redesign for **single-pass XML processing**—extracting needed info while executing logic—or retain a bounded snapshot of an application-owned source and supply fresh sources to each consumer.
+5. Test one-shot `StreamSource` vs. `DOMSource` in unit tests to isolate replay behavior, then run HTTP integration tests with the **real factory** under large and concurrent loads.
+6. Verify response XSD, SOAP Faults, latency/heap/GC, TLS/WS-Security, and sensitive-data masking before re-enabling tracing in production.
 
-Một cách sửa **không phù hợp** là bỏ `PayloadValidatingInterceptor` hoặc tắt WS-Security để endpoint có đủ stream đọc; cách đó chỉ đổi vấn đề vận hành lấy một lỗ hổng hợp đồng/bảo mật.
+An **unacceptable fix** is removing `PayloadValidatingInterceptor` or disabling WS-Security so the endpoint gets an unread stream; that merely trades an operational bug for a contract/security vulnerability.
 
-## 18. Checklist trước khi triển khai xử lý XML trực tiếp
+## 18. Pre-Deployment Checklist for Direct XML Processing
 
-1. **Hiểu rõ nguồn nào one-shot**: `InputStream`, `Reader`, `StAXSource`, `XMLStreamReader` không tự replay.
-2. **Phân biệt `Source` với dữ liệu thực tế phía sau**; `DOMSource` có cây XML khác `StreamSource` gắn raw stream.
-3. **Xác định message factory đang dùng**, phiên bản Spring-WS và khả năng caching/replay thực sự, không giả định toàn bộ Spring-WS đều có cùng setter.
-4. **Giữ một lượt tiêu thụ khi dùng streaming**, không cho logging/validator đọc trước một nguồn mà endpoint còn cần.
-5. **Có chiến lược đọc lại rõ ràng** nếu buộc có nhiều consumer: replay được backend hỗ trợ, snapshot có giới hạn hoặc thiết kế lại pipeline.
-6. **Quản lý lifecycle inbound/outbound**, đặc biệt không đóng `StreamSource` trước khi framework serialize response.
-7. **Đo bộ nhớ và độ trễ khi bật cache**, thử concurrency và payload lớn; không suy từ kích thước XML wire ra chính xác heap.
-8. **Không log SOAP Body/Header nguyên vẹn** khi có thông tin cá nhân, chứng chỉ, chữ ký hoặc token.
-9. **Parser/transformer an toàn** trước XXE, external DTD/schema, entity expansion và tài nguyên quá lớn.
-10. **XSD/WSDL vẫn là nguồn hợp đồng**, luôn xác minh QName, thứ tự, kiểu dữ liệu và SOAP Fault khi XML sai.
-11. **WS-Security/TLS/MTOM có kiểm thử riêng**, không hiểu nhầm caching XML Body thành replay mọi attachment.
-12. **Có test một lượt, hai lượt và interceptor tiêu thụ stream**, không chỉ test với DOM hoặc StringSource trong bộ nhớ.
-13. **Thử HTTP integration/client thật** sau khi chọn factory, schema validation và logging, tránh sai khác giữa test và production.
+1. **Know which sources are one-shot:** `InputStream`, `Reader`, `StAXSource`, and `XMLStreamReader` do not auto-replay.
+2. **Distinguish `Source` from its backing data:** `DOMSource` holds a tree, whereas `StreamSource` wraps a raw stream.
+3. **Verify your active message factory,** Spring-WS version, and actual caching/replay behavior; never assume every release shares the same setters.
+4. **Preserve single-pass consumption when streaming:** keep logging/validators from reading ahead of an endpoint that needs the stream.
+5. **Define an explicit re-read strategy** if multiple consumers are unavoidable: backend-supported replay, bounded snapshots, or pipeline redesign.
+6. **Manage inbound/outbound lifecycles carefully:** never close a `StreamSource` before the framework finishes serializing the response.
+7. **Measure memory and latency with caching enabled** under concurrency and large payloads; never equate wire XML size with heap usage.
+8. **Never log raw SOAP Bodies/Headers** containing PII, certificates, signatures, or tokens.
+9. **Harden parsers and transformers** against XXE, external DTDs/schemas, entity expansion, and oversized inputs.
+10. **Keep XSD/WSDL as the source of truth:** always verify QNames, ordering, data types, and SOAP Faults on invalid XML.
+11. **Test WS-Security/TLS/MTOM separately:** never mistake Body XML caching for full attachment replayability.
+12. **Include single-pass, two-pass, and consuming-interceptor tests**—not just in-memory DOM or `StringSource` tests.
+13. **Run real HTTP integration/client tests** after finalizing message factory, schema validation, and logging to prevent test-vs.-production surprises.
 
-**Kết luận:** Streaming giúp đọc XML tuần tự và có thể giảm memory footprint, nhưng một `Source` hoặc `XMLStreamReader` đã bị tiêu thụ thường **không thể đọc lại nguyên vẹn**. Payload caching có thể hỗ trợ nhiều bước xử lý cùng xem SOAP Body, song khả năng đó phụ thuộc message factory và đánh đổi bằng bộ nhớ, CPU cùng rủi ro dữ liệu. Với Spring-WS contract-first, lựa chọn đúng là **biết rõ ai đọc payload, đọc bao nhiêu lần, ở backend nào và bằng cách nào**, rồi kiểm thử chung với XSD validation, JAXB, SOAP Fault, WS-Security và client thực tế.
+**Conclusion:** Streaming reads XML sequentially and can reduce memory footprints, yet an exhausted `Source` or `XMLStreamReader` usually **cannot be re-read intact**. Payload caching lets multiple pipeline stages inspect the SOAP Body, depending on the message factory and at the cost of memory, CPU, and data exposure risks. In contract-first Spring-WS, the right approach is **knowing exactly who reads the payload, how many times, on which backend, and via which mechanism**—then testing together with XSD validation, JAXB, SOAP Faults, WS-Security, and real clients.

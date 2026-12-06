@@ -1,41 +1,41 @@
-# Phân biệt AMQP 0-9-1, AMQP 1.0 và RabbitMQ Stream Protocol
+# Distinguishing AMQP 0-9-1, AMQP 1.0, and RabbitMQ Stream Protocol
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **giao thức truyền thông** với **loại tài nguyên lưu trữ** (queue/stream) và thư viện client khi làm việc với RabbitMQ.
-- Giải thích mô hình exchange/queue/binding của AMQP 0-9-1; mô hình connection/session/link của AMQP 1.0; và mô hình log/offset của RabbitMQ Stream Protocol.
-- Chọn giao thức phù hợp khi tích hợp các dịch vụ Java/Spring, xây dựng hàng đợi tác vụ, giao tiếp đa nền tảng hoặc cần đọc lại luồng sự kiện.
-- Xác định chính xác phạm vi của publisher confirm, consumer acknowledgement, AMQP 1.0 settlement và cơ chế theo dõi offset.
+- Distinguish **communication protocols** from **storage resource types** (queues/streams) and client libraries when working with RabbitMQ.
+- Explain the exchange/queue/binding model of AMQP 0-9-1, the connection/session/link model of AMQP 1.0, and the log/offset model of RabbitMQ Stream Protocol.
+- Choose the appropriate protocol when integrating Java/Spring services, building task queues, communicating across platforms, or replaying event streams.
+- Precisely identify the scope of publisher confirms, consumer acknowledgements, AMQP 1.0 settlement, and offset tracking.
 
-## 1. Vì sao RabbitMQ có nhiều giao thức?
+## 1. Why Does RabbitMQ Have Multiple Protocols?
 
-RabbitMQ là **message broker**: nhận thông điệp từ ứng dụng phát (*publisher/producer*), định tuyến hoặc lưu giữ thông điệp, rồi cung cấp chúng cho ứng dụng nhận (*consumer*). Broker có thể cho phép nhiều loại client truy cập, tùy giao thức mà client và broker cùng hỗ trợ.
+RabbitMQ is a **message broker**: it receives messages from producing applications (*publishers/producers*), routes or stores them, and delivers them to receiving applications (*consumers*). A broker can allow multiple client types to connect depending on which protocols both client and broker support.
 
-Ba tên thường gặp trong hệ sinh thái RabbitMQ là:
+Three names commonly seen in the RabbitMQ ecosystem are:
 
-1. **AMQP 0-9-1:** giao thức hướng thông điệp với các thao tác quen thuộc như khai báo exchange, queue, binding, publish và consume. Đây là giao thức gắn với nhiều ví dụ RabbitMQ Java Client và Spring AMQP.
-2. **AMQP 1.0:** tiêu chuẩn AMQP có mô hình truyền thông khác, xây dựng trên connection, session và link. Nó hướng đến khả năng tương tác giữa các hệ thống hỗ trợ AMQP 1.0.
-3. **RabbitMQ Stream Protocol:** giao thức riêng của RabbitMQ, được tối ưu để ghi và đọc **stream** theo vị trí (*offset*) trong một log có chính sách lưu giữ.
+1. **AMQP 0-9-1:** a message-oriented protocol with familiar operations like declaring exchanges, queues, and bindings, publishing, and consuming. This is the protocol behind most RabbitMQ Java Client and Spring AMQP examples.
+2. **AMQP 1.0:** an AMQP standard with a different communication model built on connections, sessions, and links. It targets interoperability across systems supporting AMQP 1.0.
+3. **RabbitMQ Stream Protocol:** RabbitMQ's native protocol optimized for writing to and reading from a **stream** by position (*offset*) inside a retention-bounded log.
 
-**Điểm cốt lõi:** AMQP 0-9-1 và AMQP 1.0 là **hai giao thức khác nhau trên đường truyền** (*wire protocol*), không phải “cùng API, chỉ đổi số phiên bản”. RabbitMQ Stream Protocol lại là một giao thức thứ ba, không phải tên gọi khác của AMQP 1.0.
+**Core point:** AMQP 0-9-1 and AMQP 1.0 are **two different wire protocols**, not “the same API with a bumped version number”. RabbitMQ Stream Protocol is a third protocol altogether, not another name for AMQP 1.0.
 
-### Phân biệt ba lớp khái niệm
+### Distinguishing Three Conceptual Layers
 
-| Lớp | Câu hỏi nó trả lời | Ví dụ |
+| Layer | Question It Answers | Examples |
 |---|---|---|
-| **Giao thức** | Client và broker gửi những khung dữ liệu/lệnh gì, theo quy tắc nào? | AMQP 0-9-1, AMQP 1.0, RabbitMQ Stream Protocol |
-| **Tài nguyên lưu trữ** | Thông điệp được giữ và cung cấp cho consumer theo mô hình nào? | Classic queue, quorum queue, stream |
-| **Thư viện/API ứng dụng** | Lập trình viên gọi phương thức nào? | RabbitMQ Java Client, Spring AMQP, AMQP 1.0 client, RabbitMQ Java Stream Client |
+| **Protocol** | What frames/commands do client and broker exchange, and by what rules? | AMQP 0-9-1, AMQP 1.0, RabbitMQ Stream Protocol |
+| **Storage resource** | By what model are messages stored and served to consumers? | Classic queue, quorum queue, stream |
+| **Application library/API** | Which methods does the developer call? | RabbitMQ Java Client, Spring AMQP, AMQP 1.0 client, RabbitMQ Java Stream Client |
 
-Ví dụ, **quorum queue** là một loại queue có đặc tính sao chép và độ bền riêng; nó **không phải giao thức thứ tư**. Tương tự, “stream” có thể chỉ **loại tài nguyên lưu trữ** của RabbitMQ, còn “Stream Protocol” chỉ **cách client giao tiếp** với broker. Tùy phiên bản và tính năng hỗ trợ, một số loại tài nguyên có thể được truy cập qua nhiều giao thức; vì vậy không nên suy luận loại tài nguyên chỉ từ tên giao thức.
+For instance, a **quorum queue** is a queue type with specific replication and durability properties; it is **not a fourth protocol**. Similarly, “stream” can refer to RabbitMQ's **storage resource type**, while “Stream Protocol” refers to **how the client communicates** with the broker. Depending on versions and supported features, some resource types can be accessed over multiple protocols; therefore, do not infer the resource type solely from the protocol name.
 
-## 2. AMQP 0-9-1: exchange, binding và queue
+## 2. AMQP 0-9-1: Exchanges, Bindings, and Queues
 
-### 2.1. Mô hình truyền thông
+### 2.1. Communication Model
 
-Trong luồng AMQP 0-9-1 điển hình, producer **publish vào exchange**, không publish trực tiếp vào một consumer. Exchange xét **routing key** và các **binding** để quyết định thông điệp đi vào queue nào; consumer nhận thông điệp từ queue.
+In a typical AMQP 0-9-1 flow, producers **publish to an exchange**, not directly to a consumer. The exchange evaluates the **routing key** and **bindings** to decide which queues receive the message; consumers read messages from queues.
 
 ```mermaid
 flowchart LR
@@ -46,29 +46,29 @@ flowchart LR
     Q2 --> C2[Consumer B]
 ```
 
-- **Connection:** kết nối mạng giữa client và broker.
-- **Channel:** kênh logic chạy bên trong connection; các thao tác AMQP 0-9-1 được thực hiện trên channel.
-- **Exchange:** thành phần nhận thông điệp để định tuyến. Kiểu thường gặp là `direct`, `topic`, `fanout` và `headers`.
-- **Queue:** nơi thông điệp chờ được consumer nhận; cách lưu trữ phụ thuộc loại queue và cấu hình.
-- **Binding:** quy tắc nối exchange với queue.
-- **Routing key:** chuỗi đi kèm publish; exchange sử dụng theo quy tắc của từng loại exchange.
+- **Connection:** a network connection between client and broker.
+- **Channel:** a logical channel running inside a connection; AMQP 0-9-1 operations execute on a channel.
+- **Exchange:** the component receiving messages for routing. Common types are `direct`, `topic`, `fanout`, and `headers`.
+- **Queue:** where messages wait to be consumed; storage semantics depend on queue type and configuration.
+- **Binding:** a rule linking an exchange to a queue.
+- **Routing key:** a string accompanying a publish; the exchange applies it according to exchange-type rules.
 
-Các thao tác đại diện cho AMQP 0-9-1:
+Representative AMQP 0-9-1 operations:
 
-| Mục đích | Thao tác điển hình |
+| Purpose | Typical Operation |
 |---|---|
-| Khai báo topology | `exchange.declare`, `queue.declare`, `queue.bind` |
-| Gửi thông điệp | `basic.publish` |
-| Đăng ký nhận | `basic.consume` |
-| Xác nhận đã xử lý | `basic.ack`, hoặc từ chối với `basic.nack` / `basic.reject` |
-| Giới hạn số thông điệp chưa xác nhận | `basic.qos` (prefetch) |
-| Yêu cầu broker xác nhận publish | Bật chế độ publisher confirm bằng `confirm.select` |
+| Declare topology | `exchange.declare`, `queue.declare`, `queue.bind` |
+| Send a message | `basic.publish` |
+| Subscribe to receive | `basic.consume` |
+| Acknowledge processing | `basic.ack`, or reject with `basic.nack` / `basic.reject` |
+| Limit unacknowledged messages | `basic.qos` (prefetch) |
+| Request broker publish confirms | Enable publisher confirm mode with `confirm.select` |
 
-Ví dụ: exchange `orders.events` kiểu `topic` nhận sự kiện có routing key `order.created`. Queue `billing.orders` có binding `order.created`; queue `analytics.orders` có binding `order.*`. **Cả hai queue** đều được định tuyến thông điệp phù hợp, mỗi nhóm tiêu thụ theo tiến độ riêng.
+Example: the `topic` exchange `orders.events` receives an event with routing key `order.created`. Queue `billing.orders` has binding `order.created`; queue `analytics.orders` has binding `order.*`. **Both queues** are routed matching messages, and each group consumes at its own pace.
 
-### 2.2. Ví dụ publisher bằng RabbitMQ Java Client
+### 2.2. Publisher Example with RabbitMQ Java Client
 
-Ví dụ tối giản sau giả định RabbitMQ đang chạy ở `localhost`, cho phép client kết nối, và dự án có dependency `com.rabbitmq:amqp-client`:
+The minimal example below assumes RabbitMQ is running on `localhost`, permits client connections, and the project includes the `com.rabbitmq:amqp-client` dependency:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -102,98 +102,98 @@ public class Amqp091Publisher {
 }
 ```
 
-Ở đây:
+Here:
 
-- `queueDeclare(..., true, ...)` khai báo queue bền vững; `MessageProperties.PERSISTENT_TEXT_PLAIN` yêu cầu lưu thông điệp theo chế độ persistent.
-- `confirmSelect` và `waitForConfirmsOrDie` cho publisher biết broker đã xác nhận các publish ở phạm vi liên quan.
-- **Publisher confirm không đồng nghĩa consumer đã xử lý**. Nó cũng **không tự bảo đảm thông điệp được định tuyến đến đúng queue mong muốn**. Đối với trường hợp không có route, cần xử lý `mandatory` và `basic.return` hoặc thiết kế alternate exchange nếu thích hợp.
-- Với consumer dùng xác nhận thủ công, chỉ gọi `basicAck(deliveryTag, false)` sau khi tác vụ nghiệp vụ thành công. Consumer có thể nhận lại thông điệp khi xảy ra sự cố trước khi ack; nghiệp vụ cần chống xử lý trùng.
+- `queueDeclare(..., true, ...)` declares a durable queue; `MessageProperties.PERSISTENT_TEXT_PLAIN` requests persistent message storage.
+- `confirmSelect` and `waitForConfirmsOrDie` tell the publisher that the broker confirmed the relevant publishes.
+- **A publisher confirm does not mean a consumer processed the message.** Nor does it **automatically guarantee the message routed to the intended queue**. For unroutable cases, handle `mandatory` and `basic.return`, or design an alternate exchange where appropriate.
+- For consumers using manual acknowledgement, call `basicAck(deliveryTag, false)` only after business work succeeds. A consumer may receive the same message again if a failure occurs before acking; business logic must guard against duplicate processing.
 
-**Spring AMQP** và Spring Boot thường bao bọc mô hình này bằng `RabbitTemplate`, `@RabbitListener`, các bean `Exchange`/`Queue`/`Binding`. Dù API Spring ngắn gọn hơn, hành vi cơ bản vẫn phụ thuộc giao thức và cấu hình RabbitMQ phía dưới.
+**Spring AMQP** and Spring Boot typically wrap this model with `RabbitTemplate`, `@RabbitListener`, and `Exchange`/`Queue`/`Binding` beans. Even though the Spring API is more concise, underlying behavior still depends on the protocol and RabbitMQ configuration beneath it.
 
-### 2.3. Khi nào AMQP 0-9-1 phù hợp?
+### 2.3. When Is AMQP 0-9-1 Appropriate?
 
-AMQP 0-9-1 là lựa chọn tự nhiên khi cần **work queue**, định tuyến theo routing key, phân phát sự kiện bằng nhiều queue, hoặc tích hợp Java/Spring với RabbitMQ theo mô hình exchange/queue/binding. Nó có hệ sinh thái thư viện, tài liệu và cơ chế hỗ trợ retry, dead-letter và publisher confirm rất quen thuộc với RabbitMQ.
+AMQP 0-9-1 is the natural fit when you need **work queues**, routing by routing key, fanout event distribution across multiple queues, or Java/Spring integration with RabbitMQ using the exchange/queue/binding model. It has a rich library ecosystem, documentation, and built-in support for retries, dead-lettering, and publisher confirms familiar to RabbitMQ.
 
-Tuy nhiên, cách tiêu thụ queue thông thường **không được thiết kế như một event log có thể đọc lại tùy ý**: khi một thông điệp hoàn tất vòng đời tiêu thụ/ack, nó không tiếp tục tồn tại như bản ghi lịch sử để consumer mới đọc lại từ đầu.
+However, standard queue consumption **is not designed as an arbitrarily replayable event log**: once a message finishes its consume/ack lifecycle, it does not remain as a historical record for new consumers to re-read from the start.
 
-## 3. AMQP 1.0: tiêu chuẩn với session và link
+## 3. AMQP 1.0: Standard Built on Sessions and Links
 
-### 3.1. AMQP 1.0 không phải AMQP 0-9-1 “nâng cấp nhẹ”
+### 3.1. AMQP 1.0 Is Not a “Minor Upgrade” to AMQP 0-9-1
 
-AMQP 1.0 là một chuẩn giao thức riêng, có mô hình và định dạng khung truyền khác AMQP 0-9-1. Hai phía **phải cùng nói một giao thức tương thích** mới giao tiếp được. Không thể đổi tên client `amqp-client` sang “1.0” rồi giữ nguyên các lệnh `exchangeDeclare`, `queueBind`, `basicPublish` và kỳ vọng hoạt động.
+AMQP 1.0 is a distinct protocol standard with a different model and frame format from AMQP 0-9-1. Both sides **must speak a compatible protocol** to communicate. You cannot rename `amqp-client` to “1.0”, keep calling `exchangeDeclare`, `queueBind`, and `basicPublish`, and expect it to work.
 
-Các khái niệm cốt lõi của AMQP 1.0:
+Core AMQP 1.0 concepts:
 
-- **Connection:** kết nối giữa hai thực thể AMQP.
-- **Session:** ngữ cảnh trao đổi, có thể ghép nhiều session lên một connection.
-- **Link:** kênh truyền thông điệp **một chiều**, được *attach* vào session. Có vai trò **sender** hoặc **receiver**.
-- **Source / Target:** đầu nguồn/đích của link, thường xác định qua một **address** hoặc mô tả terminus.
-- **Delivery / Settlement / Outcome:** trạng thái và kết quả cho từng lần chuyển giao thông điệp. Các kết quả thường gặp là *accepted*, *rejected*, *released*, *modified*.
-- **Link credit:** receiver cấp quyền/khả năng nhận thêm delivery; sender không thể chuyển tùy ý vượt quá credit được cấp.
+- **Connection:** a connection between two AMQP entities.
+- **Session:** an exchange context; multiple sessions can be multiplexed over one connection.
+- **Link:** a **unidirectional** message transfer path *attached* to a session, taking either a **sender** or **receiver** role.
+- **Source / Target:** the origin/destination ends of a link, usually identified by an **address** or terminus description.
+- **Delivery / Settlement / Outcome:** per-transfer state and result. Common outcomes include *accepted*, *rejected*, *released*, and *modified*.
+- **Link credit:** the receiver grants capacity/permission to receive more deliveries; the sender cannot transfer arbitrarily beyond granted credit.
 
 ```mermaid
 flowchart LR
-    S[Ứng dụng gửi] -->|Sender link| B((AMQP 1.0 endpoint))
-    B -->|Receiver link| R[Ứng dụng nhận]
+    S[Sending application] -->|Sender link| B((AMQP 1.0 endpoint))
+    B -->|Receiver link| R[Receiving application]
     A[Connection] --- SS[Session]
     SS --- L[Sender / Receiver links]
 ```
 
-Mô hình link/terminus giúp AMQP 1.0 có thể được các sản phẩm nhắn tin khác nhau triển khai. **Chuẩn AMQP 1.0 không bắt mọi broker phải có cùng một API khai báo exchange/queue/binding như AMQP 0-9-1.** Khi kết nối vào RabbitMQ, địa chỉ của sender/receiver phải tuân theo **quy tắc ánh xạ địa chỉ mà phiên bản RabbitMQ và AMQP 1.0 client đang dùng hỗ trợ**.
+The link/terminus model enables AMQP 1.0 to be implemented across diverse messaging products. **The AMQP 1.0 standard does not require every broker to expose the same exchange/queue/binding declaration API as AMQP 0-9-1.** When connecting to RabbitMQ, sender/receiver addresses must follow the **address mapping rules supported by the RabbitMQ version and AMQP 1.0 client in use**.
 
-### 3.2. Ví dụ luồng ở mức khái niệm
+### 3.2. Conceptual Flow Example
 
-Đây là **mã giả** để minh họa tư duy AMQP 1.0, không phải API của một thư viện Java cụ thể:
+Below is **pseudocode** illustrating AMQP 1.0 thinking, not the API of a specific Java library:
 
 ```text
-connect đến AMQP 1.0 endpoint
-  └─ mở session
+connect to AMQP 1.0 endpoint
+  └─ open session
        ├─ attach sender link -> target address
-       │    └─ transfer message, đợi outcome (ví dụ: accepted)
+       │    └─ transfer message, await outcome (e.g., accepted)
        └─ attach receiver link <- source address
-            ├─ cấp link credit
-            ├─ nhận delivery
-            ├─ xử lý nghiệp vụ
-            └─ settle/accept delivery theo chính sách ứng dụng
+            ├─ grant link credit
+            ├─ receive delivery
+            ├─ process business logic
+            └─ settle/accept delivery per application policy
 ```
 
-Ví dụ tích hợp Java có thể sử dụng một **AMQP 1.0 client** tương thích (một số API JMS có thể được hiện thực bằng AMQP 1.0). Chú ý: **JMS là API ở phía Java, không phải tên của giao thức mạng**; ứng dụng dùng JMS không tự động chứng minh kết nối của nó đang dùng AMQP 1.0.
+Java integrations may use a compatible **AMQP 1.0 client** (some JMS APIs can be backed by an AMQP 1.0 implementation). Note: **JMS is a Java-side API, not the name of a wire protocol**; an application using JMS does not automatically prove its network connection is AMQP 1.0.
 
-AMQP 1.0 hỗ trợ cơ chế xác nhận trạng thái chuyển giao qua disposition/outcome. Tuy nhiên, *accepted* từ phía broker chỉ thể hiện kết quả ở **ranh giới chuyển giao đó**; không thể suy ra ứng dụng nghiệp vụ phía sau đã xử lý xong hay một giao dịch trong database đã commit. Cách bảo đảm và thời điểm settlement cần được kiểm tra theo client/broker cụ thể.
+AMQP 1.0 supports confirming transfer status via disposition/outcome. However, *accepted* from the broker only reflects the outcome at **that transfer boundary**; you cannot infer that downstream business logic finished or that a database transaction committed. Exact guarantees and settlement timing should be verified against your specific client/broker.
 
-### 3.3. Vai trò của AMQP 1.0 trong RabbitMQ
+### 3.3. Role of AMQP 1.0 in RabbitMQ
 
-RabbitMQ có khả năng hỗ trợ AMQP 1.0, nhưng **mức hỗ trợ, cách kích hoạt và cú pháp address phụ thuộc phiên bản broker và client**. Trong hệ thống thực tế cần kiểm tra phiên bản triển khai, listener/giao thức được bật, quyền truy cập, cách ánh xạ địa chỉ và những tính năng topology được client hỗ trợ.
+RabbitMQ can support AMQP 1.0, but **support level, activation steps, and address syntax depend on the broker and client versions**. In production systems, verify the deployed broker version, enabled listeners/protocols, permissions, address mapping, and topology features supported by the client.
 
-Chọn AMQP 1.0 khi có yêu cầu **tương tác với hệ thống đã tiêu chuẩn hóa trên AMQP 1.0**, hoặc phải dùng thư viện giao tiếp AMQP 1.0 xuyên nhiều nền tảng. Đừng chọn chỉ vì số phiên bản “1.0” trông mới hơn “0-9-1”: lợi ích nằm ở **nhu cầu tương thích giao thức và mô hình tích hợp**, không nằm ở tên phiên bản.
+Choose AMQP 1.0 when you must **interoperate with systems standardized on AMQP 1.0**, or when you need an AMQP 1.0 client library across multiple platforms. Do not choose it just because “1.0” looks newer than “0-9-1”: its value lies in **protocol interoperability needs and integration model**, not the version number.
 
-## 4. RabbitMQ Stream Protocol: ghi và đọc log theo offset
+## 4. RabbitMQ Stream Protocol: Writing and Reading Offset-Based Logs
 
-### 4.1. Mô hình stream khác queue tác vụ thông thường
+### 4.1. How the Stream Model Differs from Normal Task Queues
 
-RabbitMQ **stream** là loại tài nguyên lưu dữ liệu theo mô hình **append-only log**: bản ghi mới được ghi nối vào cuối log. Consumer đọc theo **offset** (vị trí trong stream), có thể đọc từ vị trí cũ nếu dữ liệu tại đó vẫn còn trong phạm vi lưu giữ.
+A RabbitMQ **stream** is a resource storing data as an **append-only log**: new records are appended to the end of the log. Consumers read by **offset** (position in the stream) and can read from older positions as long as the data at that offset remains within retention.
 
 ```mermaid
 flowchart LR
     P[Producer] --> L["Stream log: [0] [1] [2] [3] [4] [5]"]
-    L --> A["Consumer A: đang ở offset 5"]
-    L --> B["Consumer B: đang ở offset 2"]
-    L --> C["Consumer mới: đọc lại từ offset 0 nếu còn dữ liệu"]
+    L --> A["Consumer A: currently at offset 5"]
+    L --> B["Consumer B: currently at offset 2"]
+    L --> C["New consumer: replays from offset 0 if data still exists"]
 ```
 
-Khác biệt quan trọng với queue tác vụ:
+Key differences from task queues:
 
-1. **Đọc không xóa bản ghi khỏi log:** consumer A đọc xong không làm consumer B mất quyền đọc cùng bản ghi.
-2. **Vị trí đọc độc lập:** các nhóm consumer có thể tiến theo offset riêng, cho phép nhiều ứng dụng xử lý cùng một lịch sử sự kiện.
-3. **Lưu giữ theo chính sách:** stream giữ dữ liệu theo giới hạn thời gian, dung lượng hoặc chính sách được hỗ trợ/cấu hình; dữ liệu **không phải tồn tại mãi mãi**.
-4. **Đọc lại:** một consumer có thể khởi đầu từ vị trí đã biết, offset đã lưu, từ đầu hoặc mốc khác được client hỗ trợ; chỉ đọc lại được những bản ghi **chưa bị loại theo retention**.
+1. **Reading does not remove records from the log:** Consumer A reading a record does not prevent Consumer B from reading the same record.
+2. **Independent read positions:** consumer groups advance along their own offsets, letting multiple applications process the same event history.
+3. **Policy-based retention:** streams retain data according to configured/supported time, size, or policy limits; data **does not necessarily remain forever**.
+4. **Replay:** a consumer can start from a known position, a stored offset, the beginning, or another client-supported marker; only records **not yet evicted by retention** can be replayed.
 
-**RabbitMQ Stream Protocol** là giao thức native của RabbitMQ cho workload này. Nó hỗ trợ các thao tác gắn với stream như publish hiệu quả, xác nhận publish, tiêu thụ theo offset và các khả năng liên quan đến lưu/khôi phục offset. RabbitMQ Java Stream Client là một lựa chọn khi viết ứng dụng Java; mặc định cổng cho stream listener không TLS thường là **5552** khi tính năng được bật và cấu hình mặc định.
+**RabbitMQ Stream Protocol** is RabbitMQ's native protocol for this workload. It supports stream-oriented operations such as efficient publishing, publish confirmations, offset-based consumption, and offset storage/recovery capabilities. RabbitMQ Java Stream Client is a standard option in Java; when enabled with default configuration, the non-TLS stream listener port is commonly **5552**.
 
-### 4.2. Minh họa với RabbitMQ Java Stream Client
+### 4.2. Illustration with RabbitMQ Java Stream Client
 
-Giả sử đã kích hoạt hỗ trợ RabbitMQ streams, tạo stream `orders.stream` và thêm dependency của RabbitMQ Java Stream Client. Đoạn dưới minh họa hình dạng API thường dùng; phiên bản client cụ thể có thể có thêm tùy chọn:
+Assume RabbitMQ streams support is enabled, the stream `orders.stream` exists, and the RabbitMQ Java Stream Client dependency is added. The snippet below shows the typical API shape; specific client versions may provide additional options:
 
 ```java
 import com.rabbitmq.stream.Consumer;
@@ -202,13 +202,13 @@ import com.rabbitmq.stream.OffsetSpecification;
 import com.rabbitmq.stream.Producer;
 import java.nio.charset.StandardCharsets;
 
-// Tạo kết nối native Stream Protocol.
+// Create a native Stream Protocol connection.
 Environment environment = Environment.builder()
         .host("localhost")
         .port(5552)
         .build();
 
-// Stream "orders.stream" được tạo sẵn.
+// Stream "orders.stream" is already created.
 Producer producer = environment.producerBuilder()
         .stream("orders.stream")
         .build();
@@ -219,7 +219,7 @@ producer.send(
                 .build(),
         confirmation -> {
             if (!confirmation.isConfirmed()) {
-                // Ghi log và xử lý gửi lại theo chính sách.
+                // Log and handle resend according to policy.
             }
         });
 
@@ -227,148 +227,148 @@ Consumer consumer = environment.consumerBuilder()
         .stream("orders.stream")
         .offset(OffsetSpecification.first())
         .messageHandler((context, message) -> {
-            // Xử lý record; theo dõi offset/ID nếu cần chống trùng.
+            // Process record; track offset/ID if deduplication is needed.
         })
         .build();
 
-// Trong ứng dụng chạy lâu dài, giữ các đối tượng này hoạt động.
-// Khi dừng: đóng consumer, producer và environment.
+// In a long-running application, keep these objects active.
+// On shutdown: close consumer, producer, and environment.
 ```
 
-Đoạn mã là **mảnh minh họa trong ngữ cảnh ứng dụng**, không phải lớp `main` đầy đủ; khi triển khai cần quản lý lifecycle, khởi tạo stream và cấu hình offset tracking/khôi phục phù hợp. `OffsetSpecification.first()` yêu cầu bắt đầu từ đầu phần lịch sử **hiện còn lưu**, không bảo đảm đọc được dữ liệu đã hết hạn retention.
+This snippet is an **application-context illustration**, not a complete `main` class; in a real deployment you must manage lifecycle, stream initialization, and proper offset tracking/recovery. `OffsetSpecification.first()` starts from the beginning of the history **currently retained**, and does not guarantee reading data whose retention has expired.
 
-### 4.3. Khi nào Stream Protocol phù hợp?
+### 4.3. When Is Stream Protocol Appropriate?
 
-- Gửi và đọc **lượng lớn sự kiện** theo thứ tự trong một stream hoặc một phân vùng, khi khả năng throughput/retention/replay là yêu cầu chính.
-- Nhiều nhóm consumer cần đọc **độc lập** cùng lịch sử thông điệp.
-- Ứng dụng phân tích, đồng bộ dữ liệu theo sự kiện hoặc cần đọc lại sau khi sửa logic xử lý.
-- Workload phù hợp với stream và client native có thể sử dụng các khả năng tối ưu như batching, quản lý offset hoặc **super streams** (phân chia dữ liệu để mở rộng, với đánh đổi về thứ tự toàn cục).
+- Producing and consuming **large volumes of events** in order within a stream or partition, where throughput, retention, or replay is a primary requirement.
+- Multiple consumer groups needing to read the same message history **independently**.
+- Analytics, event-driven data synchronization, or applications needing replay after fixing processing logic.
+- Workloads suited to streams where native clients can leverage optimizations such as batching, offset management, or **super streams** (partitioning data for scale, with global ordering trade-offs).
 
-Stream có mô hình vận hành, lưu giữ, sao chép và mở rộng riêng. Không nên thay thế mọi work queue bằng stream: với công việc cần “một worker nhận một job và hoàn tất”, queue thông thường thường diễn đạt đúng nghiệp vụ và dễ quản lý vòng đời hơn.
+Streams have their own operational, retention, replication, and scaling model. Do not replace every work queue with a stream: when a task needs “one worker takes one job and finishes it”, a regular queue usually models the domain better and has simpler lifecycle management.
 
-**Lưu ý:** RabbitMQ có thể cung cấp cách truy cập stream qua các giao thức khác trong những phiên bản/cấu hình hỗ trợ. Điều đó **không làm AMQP 0-9-1 hoặc AMQP 1.0 trở thành RabbitMQ Stream Protocol**; những khác biệt về API, tính năng và hiệu năng vẫn cần kiểm tra.
+**Note:** RabbitMQ may allow accessing streams over other protocols in supported versions/configurations. That **does not turn AMQP 0-9-1 or AMQP 1.0 into RabbitMQ Stream Protocol**; differences in API, features, and performance still need to be checked.
 
-## 5. Bảng so sánh ba giao thức
+## 5. Comparison Table of the Three Protocols
 
-| Tiêu chí | AMQP 0-9-1 | AMQP 1.0 | RabbitMQ Stream Protocol |
+| Criterion | AMQP 0-9-1 | AMQP 1.0 | RabbitMQ Stream Protocol |
 |---|---|---|---|
-| Bản chất | Chuẩn giao thức AMQP thế hệ 0-9-1 | Chuẩn AMQP 1.0, khác wire protocol với 0-9-1 | Giao thức native của RabbitMQ cho streams |
-| Mô hình client | Connection → channel → publish/consume | Connection → session → sender/receiver link | Producer/consumer tương tác với stream và offset |
-| Khái niệm định tuyến nổi bật | Exchange, binding, routing key, queue | Source/target, address, link; ánh xạ do broker quy định | Ghi vào stream; đọc từ offset trong stream |
-| Phân phối quen thuộc | Queue cạnh tranh tiêu thụ hoặc nhiều queue fanout | Phụ thuộc endpoint, address và broker triển khai | Log tồn tại theo retention; consumer theo vị trí riêng |
-| Phản hồi khi gửi | Publisher confirms khi bật | Outcome/settlement của delivery | Publisher confirmation của stream client |
-| Phản hồi khi nhận | `basic.ack`/`basic.nack` và prefetch | Disposition/settlement và link credit | Tiến độ đọc/offset tracking; không “ack để xóa record” |
-| Đọc lại lịch sử | Không phải cơ chế chính của queue thông thường | Phụ thuộc loại nguồn và broker | Phù hợp khi lịch sử còn trong retention |
-| Java/Spring điển hình | RabbitMQ Java Client, Spring AMQP | AMQP 1.0 client hoặc API được AMQP 1.0 hiện thực | RabbitMQ Java Stream Client |
-| Chọn khi | Task queue, routing, microservice event fanout | Cần tương tác AMQP 1.0 giữa các hệ thống | Cần throughput lớn, offset và replay |
-| Cần kiểm tra | Exchange/binding, prefetch, ack/confirm, queue type | Client, address, settlement, tương thích broker | Stream listener, retention, offset, replay, partition |
+| Nature | AMQP 0-9-1 generation protocol standard | AMQP 1.0 standard, different wire protocol from 0-9-1 | RabbitMQ's native protocol for streams |
+| Client model | Connection → channel → publish/consume | Connection → session → sender/receiver link | Producer/consumer interacting with streams and offsets |
+| Prominent routing concepts | Exchange, binding, routing key, queue | Source/target, address, link; mapping defined by broker | Append to stream; read from offset in stream |
+| Familiar distribution | Competing queue consumers or multi-queue fanout | Depends on endpoint, address, and broker implementation | Log retained by policy; consumers track independent positions |
+| Send feedback | Publisher confirms when enabled | Delivery outcome/settlement | Stream client publisher confirmation |
+| Receive feedback | `basic.ack`/`basic.nack` and prefetch | Disposition/settlement and link credit | Read progress/offset tracking; no “ack to delete record” |
+| History replay | Not the primary mechanism of regular queues | Depends on source type and broker | Well suited while history remains within retention |
+| Typical Java/Spring | RabbitMQ Java Client, Spring AMQP | AMQP 1.0 client or API backed by AMQP 1.0 | RabbitMQ Java Stream Client |
+| Choose when | Task queues, routing, microservice event fanout | Cross-system AMQP 1.0 interoperability required | High throughput, offsets, and replay needed |
+| What to check | Exchange/binding, prefetch, ack/confirm, queue type | Client, address, settlement, broker compatibility | Stream listener, retention, offset, replay, partitions |
 
-**Không có giao thức nào tự bảo đảm exactly-once end-to-end.** Ở cả ba mô hình, một thao tác nghiệp vụ có thể thực hiện xong nhưng phản hồi xác nhận bị mất, dẫn đến producer gửi lại hoặc consumer xử lý lại. Cần thiết kế idempotency dựa trên message ID/event ID và trạng thái nghiệp vụ.
+**No protocol guarantees end-to-end exactly-once delivery on its own.** Across all three models, a business operation can complete while the confirmation signal is lost, causing the producer to resend or the consumer to reprocess. Design idempotency using message ID/event ID and business state.
 
-## 6. Ba tình huống chọn giao thức
+## 6. Three Protocol Selection Scenarios
 
-### Tình huống A: Xử lý email sau khi đặt hàng
+### Scenario A: Sending Emails After Order Placement
 
-Ứng dụng Đơn hàng phát lệnh `email.send`; nhiều worker cùng đọc queue để gửi email. Mỗi lệnh chỉ nên được một worker thực thi, lỗi tạm thời cần retry, lỗi dai dẳng cần dead-letter.
+An Order application emits `email.send` commands; multiple workers read from a queue to send emails. Each command should be executed by only one worker, transient failures need retries, and persistent failures need dead-lettering.
 
-**Gợi ý:** AMQP 0-9-1 với exchange/queue/binding, consumer manual ack, prefetch, retry và DLQ. Dù RabbitMQ có cơ chế phát lại khi chưa ack, worker vẫn cần ngăn gửi email trùng khi thông điệp bị redeliver.
+**Recommendation:** AMQP 0-9-1 with exchange/queue/binding, consumer manual ack, prefetch, retries, and a DLQ. Even though RabbitMQ redelivers when unacknowledged, workers still must prevent sending duplicate emails on redelivery.
 
-### Tình huống B: Kết nối với một nền tảng bên ngoài chỉ chấp nhận AMQP 1.0
+### Scenario B: Connecting to an External Platform That Only Accepts AMQP 1.0
 
-Một hệ thống đối tác đã dùng AMQP 1.0, đưa ra địa chỉ endpoint và yêu cầu xác nhận delivery bằng trạng thái settlement. Ứng dụng Java cần giao tiếp theo hợp đồng đó.
+A partner system already uses AMQP 1.0, provides an endpoint address, and requires delivery acknowledgement via settlement state. Your Java application must communicate under that contract.
 
-**Gợi ý:** AMQP 1.0 client tương thích, kiểm tra địa chỉ source/target, xử lý outcome, link credit và security. Không dùng trực tiếp `com.rabbitmq.client.Channel#basicPublish` để nói chuyện AMQP 1.0.
+**Recommendation:** a compatible AMQP 1.0 client; verify source/target addresses, outcome handling, link credit, and security. Do not use `com.rabbitmq.client.Channel#basicPublish` directly to speak AMQP 1.0.
 
-### Tình huống C: Nhiều ứng dụng đọc lại sự kiện đơn hàng
+### Scenario C: Multiple Applications Replaying Order Events
 
-Hệ thống phân tích, audit và đồng bộ dữ liệu cần đọc sự kiện `order.created`, `order.paid` độc lập. Sau khi sửa thuật toán tổng hợp, nhóm phân tích muốn xử lý lại dữ liệu trong một khoảng thời gian còn lưu giữ.
+Analytics, audit, and data synchronization systems all need to read `order.created` and `order.paid` events independently. After fixing an aggregation algorithm, the analytics team wants to reprocess data within a retained time window.
 
-**Gợi ý:** RabbitMQ streams và native Stream Protocol, với retention đủ dài, chiến lược quản lý offset và cơ chế replay rõ ràng. Nếu cần phân vùng throughput, đánh giá super streams và bảo đảm thứ tự theo từng phân vùng.
+**Recommendation:** RabbitMQ streams and the native Stream Protocol, with sufficiently long retention, an offset management strategy, and a clear replay mechanism. If throughput partitioning is needed, evaluate super streams and per-partition ordering guarantees.
 
-## 7. Độ tin cậy: những cơ chế không nên đánh đồng
+## 7. Reliability: Mechanisms Not to Equate
 
-### 7.1. Xác nhận ở ba điểm khác nhau
+### 7.1. Confirmation at Three Distinct Points
 
 ```mermaid
 flowchart LR
-    P[Producer] -->|1: gửi dữ liệu| B[(RabbitMQ)]
-    B -->|2: chuyển tới consumer| C[Consumer]
-    C -->|3: ghi DB / thực thi nghiệp vụ| D[(Database hoặc API)]
+    P[Producer] -->|1: send data| B[(RabbitMQ)]
+    B -->|2: deliver to consumer| C[Consumer]
+    C -->|3: write DB / execute business logic| D[(Database or API)]
 ```
 
-1. **Broker nhận publish:** AMQP 0-9-1 publisher confirm, AMQP 1.0 transfer outcome hoặc Stream Protocol publisher confirmation xác nhận ở **ranh giới tương ứng**, không phải bằng chứng nghiệp vụ đã hoàn tất.
-2. **Consumer nhận delivery:** giao thức quyết định cách cấp quyền nhận và cách phản hồi. AMQP 0-9-1 có `basic.ack`; AMQP 1.0 có settlement; stream consumer tiến theo offset.
-3. **Nghiệp vụ hoàn tất:** ghi DB hoặc gọi API là trách nhiệm của ứng dụng. Nếu kết quả đã lưu nhưng mất kết nối trước khi xác nhận, phải dự kiến khả năng xử lý trùng.
+1. **Broker receives publish:** AMQP 0-9-1 publisher confirms, AMQP 1.0 transfer outcomes, or Stream Protocol publisher confirmations confirm at **their respective boundaries**, not that business processing is finished.
+2. **Consumer receives delivery:** each protocol governs how delivery permission is granted and acknowledged. AMQP 0-9-1 uses `basic.ack`; AMQP 1.0 uses settlement; stream consumers advance by offset.
+3. **Business work completes:** writing to a DB or calling an API is the application's responsibility. If results are saved but the connection drops before acknowledgement, expect potential duplicate processing.
 
-Ví dụ với idempotency: mỗi sự kiện có `eventId`. Consumer ghi `eventId` vào bảng sự kiện đã xử lý có ràng buộc unique, cùng transaction với thay đổi dữ liệu nghiệp vụ nếu có thể. Khi sự kiện được gửi lại, ứng dụng nhận biết đã xử lý và bỏ qua tác dụng phụ trùng.
+Idempotency example: each event carries an `eventId`. The consumer inserts `eventId` into a processed-events table with a unique constraint, within the same transaction as the business data change if possible. When an event is redelivered, the application sees it was already processed and skips duplicate side effects.
 
-### 7.2. Durability và quorum queue là câu chuyện khác giao thức
+### 7.2. Durability and Quorum Queues Are Separate from Protocol Choice
 
-**Durable queue**, **persistent message**, **publisher confirm**, **quorum queue**, **stream replication** và **retention** giải quyết các khía cạnh khác nhau. Không thể kết luận “dùng AMQP 1.0 thì bền hơn AMQP 0-9-1” hay “chỉ cần Stream Protocol là không mất dữ liệu”. Cần xét loại tài nguyên, cấu hình broker, tình huống sự cố, replication, chính sách lưu giữ và khả năng phục hồi thực tế.
+**Durable queues**, **persistent messages**, **publisher confirms**, **quorum queues**, **stream replication**, and **retention** solve different dimensions. You cannot conclude “AMQP 1.0 is more durable than AMQP 0-9-1” or “Stream Protocol alone prevents data loss”. You must evaluate the resource type, broker configuration, failure scenarios, replication, retention policy, and actual recovery behavior.
 
-Quorum queue là loại queue RabbitMQ dành cho một số nhu cầu an toàn dữ liệu và chịu lỗi; nó không đồng nghĩa có replay kiểu stream. Stream giữ dữ liệu theo retention và cho phép consumer đọc lại, nhưng record đã bị xóa theo retention thì cũng không thể replay từ broker.
+A quorum queue is a RabbitMQ queue type for specific data safety and fault-tolerance needs; it does not imply stream-style replay. A stream retains data per retention policy and allows consumers to replay, but records evicted by retention cannot be replayed from the broker.
 
-### 7.3. Điều tiết tải theo từng mô hình
+### 7.3. Load Throttling by Model
 
-- **AMQP 0-9-1:** dùng `basic.qos`/prefetch và giới hạn số worker để tránh quá nhiều delivery đang xử lý nhưng chưa ack.
-- **AMQP 1.0:** kiểm soát nhịp chuyển giao qua **link credit**, mức độ đồng thời và giới hạn tài nguyên ở client/broker.
-- **Stream Protocol:** cân bằng tốc độ publish và tốc độ đọc, theo dõi **consumer lag**, retention, disk I/O, dung lượng lưu và phân vùng/super streams khi cần.
+- **AMQP 0-9-1:** use `basic.qos`/prefetch and worker concurrency limits to avoid too many in-flight unacknowledged deliveries.
+- **AMQP 1.0:** pace transfers using **link credit**, concurrency controls, and client/broker resource limits.
+- **Stream Protocol:** balance publish and read rates, monitor **consumer lag**, retention, disk I/O, storage capacity, and partitions/super streams when needed.
 
-Đừng coi hàng đợi hay stream là bộ đệm vô hạn. Khi producer liên tục gửi nhanh hơn khả năng xử lý hoặc khả năng lưu trữ, độ trễ và sử dụng tài nguyên sẽ tăng cho đến khi chạm giới hạn.
+Never treat a queue or stream as an unbounded buffer. When producers persistently send faster than processing or storage capacity, latency and resource usage rise until limits are hit.
 
-## 8. Kết nối và vận hành cần kiểm tra gì?
+## 8. Connection and Operational Checklist
 
-### 8.1. Listener, cổng và thư viện
+### 8.1. Listeners, Ports, and Libraries
 
-- **AMQP 0-9-1:** RabbitMQ thường lắng nghe TCP **5672** ở cấu hình thông dụng; kết nối TLS có thể dùng **5671** nếu được bật và cấu hình.
-- **AMQP 1.0:** kiểm tra rõ phiên bản RabbitMQ, listener/khả năng nhận diện giao thức, yêu cầu kết nối và thư viện AMQP 1.0. Không giả định cùng cổng đồng nghĩa cùng wire protocol.
-- **Stream Protocol:** stream listener mặc định thường dùng TCP **5552** nếu hỗ trợ stream được bật; TLS và cổng tương ứng phụ thuộc cấu hình.
+- **AMQP 0-9-1:** RabbitMQ typically listens on TCP **5672** in common setups; TLS connections may use **5671** when enabled and configured.
+- **AMQP 1.0:** verify the exact RabbitMQ version, listeners/protocol detection support, connection requirements, and AMQP 1.0 client library. Do not assume the same port implies the same wire protocol.
+- **Stream Protocol:** the default stream listener commonly uses TCP **5552** when stream support is enabled; TLS and ports depend on configuration.
 
-Những con số trên là **cổng thường gặp**, không phải hợp đồng bất biến: môi trường Docker/Kubernetes, proxy, load balancer, TLS và chính sách mạng có thể ánh xạ cổng khác. Cần dùng endpoint thực tế và chỉ mở giao thức cần thiết.
+These port numbers are **common defaults**, not immutable contracts: Docker/Kubernetes, proxies, load balancers, TLS, and network policies may map different ports. Always use actual configured endpoints and enable only the protocols needed.
 
-### 8.2. Bảo mật và khả năng quan sát
+### 8.2. Security and Observability
 
-Cho dù chọn giao thức nào, hãy thiết kế xác thực, quyền truy cập theo vhost/tài nguyên khi được hỗ trợ, giới hạn mạng và TLS phù hợp. Theo dõi:
+Whichever protocol you choose, design authentication, per-vhost/resource permissions where supported, network restrictions, and appropriate TLS. Monitor:
 
-- **AMQP 0-9-1:** số message sẵn sàng/chưa ack, publish/deliver/ack rate, unroutable returns, redelivery, retry/DLQ.
-- **AMQP 1.0:** connection/session/link health, credit, settlement/outcome lỗi, throughput và tài nguyên đích.
-- **Stream Protocol:** publish confirm, consumer lag/offset, retention, dung lượng đĩa, replication và tải giữa các node.
+- **AMQP 0-9-1:** ready/unacknowledged message counts, publish/deliver/ack rates, unroutable returns, redeliveries, and retries/DLQ.
+- **AMQP 1.0:** connection/session/link health, credit, settlement/outcome errors, throughput, and target resource health.
+- **Stream Protocol:** publish confirms, consumer lag/offsets, retention, disk space, replication, and load across nodes.
 
-Khi triển khai cụm, kiểm tra khả năng chịu lỗi của **tài nguyên đang dùng** (queue type/stream) và cách client khôi phục kết nối. Giao thức chỉ mô tả cách trao đổi; nó không thay thế thiết kế HA, giám sát và quy trình vận hành.
+When running a cluster, verify the fault tolerance of the **specific resource in use** (queue type/stream) and how clients recover connections. A protocol only defines how peers talk; it does not replace HA design, monitoring, and operational procedures.
 
-## 9. Sai lầm thường gặp
+## 9. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “AMQP 1.0 là bản cập nhật tương thích với AMQP 0-9-1.” | Hai wire protocol khác nhau; cần client và cách kết nối tương ứng. |
-| “AMQP 1.0 luôn nhanh hơn vì số phiên bản lớn hơn.” | Hiệu năng phụ thuộc workload, client, broker và cấu hình; cần đo thực tế. |
-| “AMQP 1.0 có cùng lệnh exchange/queue/binding của 0-9-1.” | AMQP 1.0 định nghĩa link, address, settlement; topology do hệ thống cụ thể ánh xạ. |
-| “Stream là giao thức AMQP 1.0.” | Stream là loại tài nguyên; Stream Protocol là giao thức native riêng. |
-| “RabbitMQ Stream Protocol chỉ là queue có thời gian sống dài hơn.” | Điểm khác biệt là log, offset, replay và nhiều tiến độ tiêu thụ độc lập. |
-| “Publisher confirm/accepted nghĩa là consumer đã xử lý xong.” | Đây là xác nhận tại ranh giới gửi/nhận tương ứng, không phải giao dịch nghiệp vụ cuối cùng. |
-| “Đã có ack thì không bao giờ nhận trùng.” | Kết nối có thể mất trước khi ack đến broker; luôn tính đến redelivery/idempotency. |
-| “Dùng stream thì có thể đọc lại mọi thông điệp từ trước đến nay.” | Chỉ có thể đọc dữ liệu còn trong phạm vi retention. |
+| “AMQP 1.0 is a backward-compatible update to AMQP 0-9-1.” | They are two different wire protocols; matching clients and connection methods are required. |
+| “AMQP 1.0 is always faster because the version number is higher.” | Performance depends on workload, client, broker, and configuration; measure in practice. |
+| “AMQP 1.0 has the same exchange/queue/binding commands as 0-9-1.” | AMQP 1.0 defines links, addresses, and settlement; topology is mapped by each broker implementation. |
+| “Stream is the AMQP 1.0 protocol.” | Stream is a resource type; Stream Protocol is a separate native protocol. |
+| “RabbitMQ Stream Protocol is just a queue with a longer TTL.” | The key differences are append-only logs, offsets, replay, and independent consumer positions. |
+| “Publisher confirm/accepted means the consumer finished processing.” | It is confirmation at the send/ingest boundary, not final business transaction completion. |
+| “With ack enabled, duplicates can never occur.” | Connections can drop before the ack reaches the broker; always plan for redelivery/idempotency. |
+| “Using a stream lets you replay every message ever sent.” | You can only read data still within the configured retention window. |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Câu 1.** Một hệ thống cần phân phối lệnh xử lý ảnh cho 20 worker; mỗi lệnh chỉ cần một worker xử lý. Nên bắt đầu bằng mô hình nào?
+**Question 1.** A system needs to distribute image-processing commands to 20 workers; each command should be processed by only one worker. Which model is the best starting point?
 
-**Gợi ý:** AMQP 0-9-1 với một work queue, nhiều competing consumer, manual ack, prefetch và chính sách lỗi hợp lý.
+**Hint:** AMQP 0-9-1 with a work queue, multiple competing consumers, manual ack, prefetch, and a sound error-handling policy.
 
-**Câu 2.** Một đối tác cung cấp AMQP 1.0 endpoint và yêu cầu sender link, receiver link, settlement. Có thể thay bằng Spring AMQP `RabbitTemplate` không?
+**Question 2.** A partner provides an AMQP 1.0 endpoint and requires sender links, receiver links, and settlement. Can you substitute Spring AMQP `RabbitTemplate` as-is?
 
-**Gợi ý:** Không thể giả định như vậy. `RabbitTemplate` thường dùng mô hình RabbitMQ AMQP 0-9-1; cần client AMQP 1.0 phù hợp và kiểm tra contract với đối tác.
+**Hint:** Do not assume so. `RabbitTemplate` normally uses RabbitMQ's AMQP 0-9-1 model; you need an appropriate AMQP 1.0 client and must verify the partner contract.
 
-**Câu 3.** Hai dịch vụ phân tích muốn xử lý lại sự kiện của bảy ngày trước mà không ảnh hưởng offset của nhau. Loại tài nguyên và giao thức nào đáng đánh giá?
+**Question 3.** Two analytics services want to reprocess events from seven days ago without affecting each other's offsets. Which resource type and protocol are worth evaluating?
 
-**Gợi ý:** RabbitMQ stream và native Stream Protocol với retention đủ dài, offset riêng cho mỗi nhóm và cơ chế chống xử lý trùng.
+**Hint:** RabbitMQ streams and the native Stream Protocol with adequate retention, separate offsets per group, and duplicate-handling safeguards.
 
-**Câu 4.** Publisher vừa nhận được confirm, nhưng consumer chưa cập nhật database. Có thể hiển thị “nghiệp vụ hoàn tất” chưa?
+**Question 4.** The publisher just received a confirm, but the consumer has not updated the database yet. Can you report “business processing complete”?
 
-**Gợi ý:** Chưa. Confirm chỉ phản ánh giai đoạn publish tương ứng; cần theo dõi kết quả xử lý nghiệp vụ từ consumer.
+**Hint:** No. The confirm only reflects the publish stage; you must track actual business processing outcomes from the consumer.
 
-## 11. Tổng kết và định hướng thực hành
+## 11. Summary and Practical Direction
 
-**AMQP 0-9-1** phù hợp với luồng RabbitMQ cổ điển: exchange, queue, binding, routing và tác vụ bất đồng bộ với Spring AMQP/Java Client. **AMQP 1.0** là một giao thức riêng dựa trên connection, session, link và settlement, hữu ích khi cần tương tác giữa các hệ thống hỗ trợ chuẩn này. **RabbitMQ Stream Protocol** dành cho việc ghi/đọc log theo offset, lưu giữ và đọc lại thông điệp qua RabbitMQ streams.
+**AMQP 0-9-1** fits classic RabbitMQ flows: exchanges, queues, bindings, routing, and asynchronous tasks with Spring AMQP/Java Client. **AMQP 1.0** is a distinct protocol based on connections, sessions, links, and settlement, useful when interoperating across systems standardized on it. **RabbitMQ Stream Protocol** is built for offset-based log appending/reading, retention, and message replay via RabbitMQ streams.
 
-Khi lựa chọn, hãy xuất phát từ **hợp đồng tích hợp**, **mô hình tiêu thụ**, **nhu cầu replay**, **khả năng khôi phục**, **độ tương thích client** và **chi phí vận hành**. Ở các bài tiếp theo, việc học sâu về topology, publisher confirms, consumer acknowledgements, retry/dead-letter, quorum queues và giới hạn tải sẽ giúp biến lựa chọn giao thức thành một hệ thống nhắn tin an toàn và vận hành được.
+When choosing, start from your **integration contract**, **consumption pattern**, **replay needs**, **recovery requirements**, **client compatibility**, and **operational cost**. In upcoming lessons, diving deeper into topology, publisher confirms, consumer acknowledgements, retry/dead-lettering, quorum queues, and load limits will help turn your protocol choice into a safe, operable messaging system.

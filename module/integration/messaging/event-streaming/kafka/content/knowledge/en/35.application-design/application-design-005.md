@@ -1,12 +1,12 @@
-# Saga qua Kafka và trách nhiệm xử lý bù
+# Sagas over Kafka and Compensation Responsibilities
 
-Saga là mẫu thiết kế cho giao dịch nghiệp vụ kéo dài qua nhiều service. Mỗi service thực hiện một transaction cục bộ, phát kết quả cho bước tiếp theo và cung cấp hành động bù khi quy trình không thể hoàn tất. Kafka vận chuyển command và event; ứng dụng chịu trách nhiệm lưu state, xử lý duplicate, timeout, retry và compensation.
+A Saga is a design pattern for business transactions spanning multiple services. Each service executes a local transaction, emits the outcome for the next step, and provides a compensating action when the workflow cannot complete. Kafka transports commands and events; the application is responsible for persisting state, handling duplicates, timeouts, retries, and compensation.
 
-Saga không tạo transaction ACID xuyên suốt các service. Compensation là một thao tác nghiệp vụ mới nhằm đưa hệ thống về trạng thái chấp nhận được; nó không phải rollback vật lý hoàn hảo.
+A Saga does not create an ACID transaction across services. Compensation is a new business operation intended to move the system to an acceptable state; it is not a perfect physical rollback.
 
-## 1. Bài toán giao dịch qua nhiều service
+## 1. The Multi-Service Transaction Problem
 
-Giả sử khách hàng đặt một đơn hàng. Quy trình cần tạo đơn ở Order Service, giữ hàng ở Inventory Service, xác thực thanh toán ở Payment Service rồi tạo shipment. Mỗi service sở hữu database riêng. Một transaction SQL trong Order Service không thể tự động commit hoặc rollback transaction của Inventory và Payment. Nếu Payment bị từ chối sau khi Inventory đã giữ hàng, hệ thống phải giải phóng phần hàng đã giữ.
+Suppose a customer places an order. The workflow must create the order in Order Service, reserve stock in Inventory Service, authorize payment in Payment Service, and then create a shipment. Each service owns its own database. An SQL transaction inside Order Service cannot automatically commit or roll back transactions in Inventory and Payment. If Payment declines after Inventory reserved stock, the system must release the reserved inventory.
 
 ~~~mermaid
 sequenceDiagram
@@ -30,11 +30,11 @@ sequenceDiagram
     O->>O: Mark saga COMPENSATED
 ~~~
 
-## 2. Orchestration và choreography
+## 2. Orchestration and Choreography
 
 ### Orchestration
 
-Một orchestrator lưu state machine và gửi command đến từng service. Service thực hiện công việc rồi trả event kết quả. Orchestrator quyết định bước tiếp theo hoặc bắt đầu compensation.
+An orchestrator stores a state machine and sends commands to each service. Each service executes its work and emits a result event. The orchestrator decides the next step or initiates compensation.
 
 ~~~mermaid
 flowchart TD
@@ -48,24 +48,24 @@ flowchart TD
     O -->|Compensation commands| P
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Luồng nghiệp vụ và thứ tự step được nhìn thấy tại một nơi.
-- Dễ xác định step hiện tại, timeout, retry và compensation.
-- Có thể quản lý deadline và trạng thái cuối tập trung.
-- Service tham gia chỉ cần xử lý command và phát event kết quả.
+- The business flow and step ordering are visible in one place.
+- Current step, timeouts, retries, and compensation are easy to track.
+- Deadlines and final states can be managed centrally.
+- Participating services only need to handle commands and emit result events.
 
-Hạn chế:
+Limitations:
 
-- Orchestrator là thành phần nghiệp vụ quan trọng cần scale và phục hồi.
-- Nếu chứa mọi business rule, nó có thể thành bottleneck và tạo coupling.
-- Cần quản lý state machine, version và concurrency khi nhiều event của cùng Saga đến đồng thời.
+- The orchestrator is a critical business component that must scale and recover reliably.
+- If it absorbs all business rules, it can become a bottleneck and introduce coupling.
+- State machine transitions, versioning, and concurrency must be managed when multiple events for the same Saga arrive simultaneously.
 
-Orchestrator không nên gọi đồng bộ trực tiếp mọi service rồi giữ HTTP request mở nhiều phút. Nó nên phát command qua Kafka, lưu trạng thái và tiếp tục khi nhận event.
+An orchestrator should not make synchronous direct calls to every service and hold an HTTP request open for minutes. Instead, it emits commands over Kafka, persists state, and resumes upon receiving events.
 
 ### Choreography
 
-Không có orchestrator trung tâm. Mỗi service subscribe event của service trước, thực hiện local transaction rồi phát event tiếp theo.
+There is no central orchestrator. Each service subscribes to the preceding service's event, performs a local transaction, and emits the next event.
 
 ~~~mermaid
 flowchart LR
@@ -76,65 +76,65 @@ flowchart LR
     I -->|"InventoryReleased"| O
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Các service ít phụ thuộc vào một bộ điều phối trung tâm.
-- Luồng đơn giản có thể mở rộng bằng cách thêm subscriber.
-- Mỗi service sở hữu quyết định và dữ liệu của mình.
+- Services have less dependency on a central coordinator.
+- Simple flows can expand by adding subscribers.
+- Each service owns its own decisions and data.
 
-Hạn chế:
+Limitations:
 
-- Luồng nghiệp vụ bị phân tán qua nhiều topic và consumer.
-- Khó nhìn toàn bộ trạng thái Saga nếu thiếu correlation, event history và state projection.
-- Vòng lặp event hoặc phụ thuộc ngầm có thể làm flow khó hiểu.
-- Timeout, retry và compensation phải được thiết kế rõ ở từng service hoặc process manager.
+- Business flow is scattered across multiple topics and consumers.
+- Seeing overall Saga state is difficult without correlation, event history, and state projections.
+- Event cycles or implicit dependencies can make flows hard to understand.
+- Timeouts, retries, and compensation must be designed explicitly across individual services or a process manager.
 
-Choreography không có nghĩa là không cần lưu state. Service vẫn cần persistence và idempotency nếu phải nhớ event đã nhận, lệnh đã phát hoặc bước cần bù sau restart.
+Choreography does not eliminate the need for state persistence. Services still require persistence and idempotency if they must remember received events, issued commands, or steps needing compensation after a restart.
 
-### So sánh
+### Comparison
 
-| Tiêu chí | Orchestration | Choreography |
+| Criterion | Orchestration | Choreography |
 |---|---|---|
-| Điều khiển flow | Orchestrator gửi command | Service phản ứng với event |
-| Trạng thái toàn Saga | Tập trung | Phân tán, cần projection/audit |
-| Độ dễ quan sát | Step tập trung | Cần correlation và tracing tốt |
-| Coupling | Service biết command contract | Service biết event contract của service khác |
-| Phù hợp | Flow dài, nhiều nhánh, bù phức tạp | Flow ngắn, ít nhánh, event rõ |
-| Rủi ro | Orchestrator phình to | Khó truy vết và đổi thứ tự |
+| Flow control | Orchestrator sends commands | Services react to events |
+| Global Saga state | Centralized | Distributed; requires projections/auditing |
+| Observability | Steps are centralized | Requires strong correlation and tracing |
+| Coupling | Services know command contracts | Services know other services' event contracts |
+| Best fit | Long flows, many branches, complex compensation | Short flows, few branches, clear events |
+| Risk | Orchestrator grows bloated | Hard to trace and change step ordering |
 
-Chọn orchestration khi quy trình có nhiều nhánh, deadline, compensation nhiều bước hoặc cần một nơi chịu trách nhiệm trạng thái toàn cục. Chọn choreography khi các phản ứng độc lập, đơn giản và event là hợp đồng domain tự nhiên. Mỗi Saga cụ thể cần một nguồn quyết định rõ ràng.
+Choose orchestration when workflows involve multiple branches, deadlines, multi-step compensation, or require a single owner for global state. Choose choreography when reactions are independent and simple, and events form natural domain contracts. Every specific Saga needs one clear source of decisions.
 
-## 3. Phân biệt command và event
+## 3. Distinguishing Commands and Events
 
-Command và event đều có thể được gửi qua Kafka, nhưng ý nghĩa khác nhau:
+Both commands and events can travel over Kafka, but their meanings differ:
 
-| Đặc điểm | Command | Event |
+| Characteristic | Command | Event |
 |---|---|---|
-| Ý nghĩa | Yêu cầu thực hiện hành động | Sự kiện đã xảy ra |
-| Cách đặt tên | Mệnh lệnh: `ReserveInventory` | Sự thật đã xảy ra: `InventoryReserved` |
-| Người nhận | Một service/owner chịu trách nhiệm | Có thể có nhiều subscriber |
-| Kết quả | Accepted, rejected hoặc failed | Fact đã được ghi nhận |
-| Retry | Cùng command ID theo idempotency policy | Consumer dedupe theo event ID |
+| Meaning | Requests an action to be performed | A fact that happened |
+| Naming | Imperative: `ReserveInventory` | Past fact: `InventoryReserved` |
+| Recipient | One responsible service/owner | Can have multiple subscribers |
+| Outcome | Accepted, rejected, or failed | Recorded fact |
+| Retry | Same command ID under idempotency policy | Consumer deduplicates by event ID |
 
-Ví dụ: `ReserveInventory` là command gửi đến Inventory Service; `InventoryReserved` là event phát sau khi giữ hàng thành công; `ReleaseInventory` là command bù; `InventoryReleased` xác nhận reservation đã được giải phóng.
+For example: `ReserveInventory` is a command sent to Inventory Service; `InventoryReserved` is an event emitted after stock is reserved; `ReleaseInventory` is a compensating command; `InventoryReleased` confirms the reservation has been released.
 
-Không phát `InventoryReserved` trước khi transaction giữ hàng commit. Nếu phát trước rồi database rollback, service khác có thể tin vào một việc chưa xảy ra. Command cần owner, timeout, kết quả và retry policy; event mô tả fact bất biến, không mang nghĩa “hãy làm điều này”.
+Never emit `InventoryReserved` before the reservation transaction commits. If emitted early and the database rolls back, other services may act on something that never happened. Commands need an owner, timeout, outcome, and retry policy; events describe immutable facts and do not mean "do this."
 
-## 4. ID và message envelope
+## 4. IDs and Message Envelopes
 
-| ID | Mục đích |
+| ID | Purpose |
 |---|---|
-| `sagaId` | Định danh một Saga instance từ đầu đến cuối |
-| `correlationId` | Liên kết request/message cùng business flow hoặc trace |
-| `causationId` | Định danh command/event trực tiếp gây ra message hiện tại |
-| `commandId` | Idempotency key của một command |
-| `eventId` | Định danh duy nhất của event để dedupe |
-| `aggregateId` | Entity nghiệp vụ như `orderId` |
-| `stepId` | Định danh step trong Saga |
+| `sagaId` | Identifies a Saga instance from start to finish |
+| `correlationId` | Links requests/messages belonging to the same business flow or trace |
+| `causationId` | Identifies the command/event that directly caused the current message |
+| `commandId` | Idempotency key for a command |
+| `eventId` | Unique identifier of an event for deduplication |
+| `aggregateId` | Business entity such as `orderId` |
+| `stepId` | Identifies a step within the Saga |
 
-Không dùng correlation ID thay cho event ID. Một Saga có nhiều event cùng correlation ID; inbox cần dedupe theo event ID/message ID duy nhất. Không dùng saga ID thay command ID nếu một Saga có thể gửi nhiều command cùng loại.
+Do not use `correlationId` in place of `eventId`. One Saga generates multiple events sharing the same `correlationId`; the inbox must deduplicate by a unique `eventId`/`messageId`. Do not use `sagaId` in place of `commandId` if a Saga can send multiple commands of the same type.
 
-Ví dụ command:
+Command example:
 
 ~~~json
 {
@@ -151,7 +151,7 @@ Ví dụ command:
 }
 ~~~
 
-Ví dụ event:
+Event example:
 
 ~~~json
 {
@@ -168,23 +168,23 @@ Ví dụ event:
 }
 ~~~
 
-Envelope cần schema version, timestamp và identifier phù hợp. Không đưa credential, dữ liệu thanh toán nhạy cảm hoặc thông tin cá nhân không cần thiết vào event.
+Envelopes need schema versions, timestamps, and appropriate identifiers. Never place credentials, sensitive payment details, or unnecessary personal data in events.
 
-## 5. Kafka key và ordering
+## 5. Kafka Keys and Ordering
 
-Với Saga orchestration, thường dùng `sagaId` làm Kafka key cho message của Saga để chúng vào cùng partition trong một topic. Nếu state được phân vùng theo order, có thể dùng `orderId`; lựa chọn phải thống nhất với ownership của state.
+With Saga orchestration, `sagaId` is commonly used as the Kafka key for Saga messages so they land in the same partition within a topic. If state is partitioned by order, `orderId` can be used; the choice must align with state ownership.
 
-Kafka bảo đảm thứ tự trong một partition, không bảo đảm thứ tự tổng thể giữa hai partition, hai topic, hai producer độc lập hoặc giữa database commit và Kafka publish.
+Kafka guarantees ordering within one partition, not globally across partitions, topics, independent producers, or between a database commit and Kafka publish.
 
-Không giả định `PaymentAuthorized` luôn đến trước timeout event chỉ vì payment xảy ra trước theo thời gian nghiệp vụ. State machine phải kiểm tra `stepId`, `sagaVersion`, trạng thái hiện tại và transition hợp lệ.
+Do not assume `PaymentAuthorized` always arrives before a timeout event simply because payment occurred earlier in business time. The state machine must verify `stepId`, `sagaVersion`, current state, and valid transitions.
 
-Cùng key trên nhiều topic không tạo thứ tự toàn cục xuyên các topic. Dùng version/sequence để loại bỏ event cũ hoặc xử lý event đến muộn. Tăng partition count có thể đổi mapping key sang partition mới; nếu ordering quan trọng, cần migration plan.
+Using the same key across multiple topics does not establish global ordering across topics. Use version/sequence checks to reject stale events or handle late arrivals. Increasing partition counts can alter key-to-partition mappings; if ordering is critical, establish a migration plan.
 
-## 6. State machine và persistence
+## 6. State Machine and Persistence
 
-Saga state phải được lưu bền vững ngoài memory consumer. Sau restart, service cần biết Saga ở trạng thái nào, step nào thành công/đang chờ, command ID nào đã gửi, attempt count, next retry time, deadline, step nào cần bù, version state và lý do thất bại.
+Saga state must be persisted outside consumer memory. After a restart, the service must know what status the Saga is in, which steps succeeded or are waiting, which command IDs were sent, attempt counts, next retry times, deadlines, which steps require compensation, state version, and failure reasons.
 
-Ví dụ bảng Saga:
+Example Saga table:
 
 ~~~sql
 CREATE TABLE saga_instance (
@@ -203,7 +203,7 @@ CREATE TABLE saga_instance (
 );
 ~~~
 
-Ví dụ bảng step:
+Example step table:
 
 ~~~sql
 CREATE TABLE saga_step (
@@ -220,44 +220,44 @@ CREATE TABLE saga_step (
 );
 ~~~
 
-Version hỗ trợ optimistic locking. Mỗi transition phải kiểm tra version hoặc dùng row lock để hai consumer instance không cùng advance một Saga. Có thể lưu bảng history/audit append-only để truy vết transition; không chỉ ghi đè trạng thái mới nhất.
+`version` supports optimistic locking. Every transition must verify `version` or acquire a row lock so two consumer instances cannot advance the same Saga concurrently. Consider maintaining an append-only history/audit table to trace transitions rather than merely overwriting the latest state.
 
-Các trạng thái Saga thường dùng gồm `STARTED`, `RUNNING`, `WAITING`, `COMPENSATING`, `COMPLETED`, `COMPENSATED` và `FAILED_MANUAL_REVIEW`. Trạng thái step nên chi tiết hơn: `PENDING`, `COMMAND_SENT`, `SUCCEEDED`, `RETRY_WAIT`, `TIMED_OUT_UNKNOWN`, `COMPENSATING`, `COMPENSATED` hoặc `FAILED`. Tách trạng thái Saga và trạng thái step giúp biết toàn quy trình đang ở đâu và side effect nào đã xảy ra.
+Common Saga statuses include `STARTED`, `RUNNING`, `WAITING`, `COMPENSATING`, `COMPLETED`, `COMPENSATED`, and `FAILED_MANUAL_REVIEW`. Step statuses should be more granular: `PENDING`, `COMMAND_SENT`, `SUCCEEDED`, `RETRY_WAIT`, `TIMED_OUT_UNKNOWN`, `COMPENSATING`, `COMPENSATED`, or `FAILED`. Separating Saga status from step status shows where the overall workflow stands and which side effects occurred.
 
-| State hiện tại | Input | State tiếp theo | Hành động |
+| Current State | Input | Next State | Action |
 |---|---|---|---|
-| `STARTED` | Saga created | `RUNNING` | Gửi `ReserveInventory` |
-| `RUNNING/RESERVING` | `InventoryReserved` | `RUNNING/PAYING` | Gửi `AuthorizePayment` |
-| `RUNNING/PAYING` | `PaymentAuthorized` | `RUNNING/SHIPPING` | Gửi `CreateShipment` |
-| `RUNNING/PAYING` | `PaymentDeclined` | `COMPENSATING` | Gửi `ReleaseInventory` |
-| `RUNNING/SHIPPING` | `ShipmentCreated` | `COMPLETED` | Xác nhận order |
-| `COMPENSATING` | `InventoryReleased` | `COMPENSATED` | Kết thúc Saga |
+| `STARTED` | Saga created | `RUNNING` | Send `ReserveInventory` |
+| `RUNNING/RESERVING` | `InventoryReserved` | `RUNNING/PAYING` | Send `AuthorizePayment` |
+| `RUNNING/PAYING` | `PaymentAuthorized` | `RUNNING/SHIPPING` | Send `CreateShipment` |
+| `RUNNING/PAYING` | `PaymentDeclined` | `COMPENSATING` | Send `ReleaseInventory` |
+| `RUNNING/SHIPPING` | `ShipmentCreated` | `COMPLETED` | Confirm order |
+| `COMPENSATING` | `InventoryReleased` | `COMPENSATED` | Finish Saga |
 
-Event không khớp state có thể là duplicate, event cũ, đến sớm, đến muộn hoặc lỗi contract. Không bỏ qua im lặng: ghi nhận, phân loại và quyết định ignore có audit, retry hoặc manual review.
+An event that does not match current state may be a duplicate, stale, early, late, or a contract error. Never ignore it silently: log, classify, and decide whether to ignore with audit, retry, or route to manual review.
 
-## 7. Transaction boundary và dual-write
+## 7. Transaction Boundaries and Dual-Writes
 
-Mỗi bước Saga nên là transaction cục bộ ngắn:
+Each Saga step should be a short local transaction:
 
-1. Kiểm tra command/event đã xử lý chưa.
-2. Kiểm tra điều kiện nghiệp vụ.
-3. Cập nhật database của service.
-4. Ghi outbox message trong cùng database transaction.
+1. Check whether the command/event has already been processed.
+2. Validate business preconditions.
+3. Update the service's database.
+4. Write the outbox message in the same database transaction.
 5. Commit.
 
-Không giữ database lock trong lúc chờ Kafka hoặc service khác. Không mở transaction rồi đợi payment response hoặc shipment completion.
+Never hold database locks while waiting on Kafka or another service. Never keep a transaction open while awaiting a payment response or shipment completion.
 
-Nếu code commit database rồi gọi `KafkaTemplate.send()`:
+If code commits to the database and then calls `KafkaTemplate.send()`:
 
-- Database commit thành công nhưng process crash trước publish: state đã đổi, event bị mất.
-- Publish thành công nhưng database rollback: event mô tả thay đổi chưa commit.
-- Publish timeout: producer không biết broker đã nhận record hay chưa; retry có thể tạo duplicate.
+- Database commits, but the process crashes before publishing: state changed, event lost.
+- Publish succeeds, but the database rolls back: the event describes an uncommitted change.
+- Publish times out: the producer does not know whether the broker accepted the record; retries can create duplicates.
 
-Hai hệ thống không tự tạo atomic transaction chỉ vì hai lời gọi nằm trong cùng method Java.
+Two separate systems do not form an atomic transaction simply because both calls sit in the same Java method.
 
 ## 8. Transactional Outbox
 
-Outbox ghi business state và message cần phát vào cùng database transaction. Relay hoặc CDC connector đọc outbox rồi publish sang Kafka.
+Outbox writes business state and outbound messages in the same database transaction. A relay or CDC connector reads the outbox and publishes to Kafka.
 
 ~~~mermaid
 flowchart LR
@@ -284,15 +284,15 @@ CREATE TABLE outbox_message (
 );
 ~~~
 
-Relay đọc row `NEW`, gửi record đến Kafka và đánh dấu `PUBLISHED`. Nếu relay crash sau khi Kafka nhận record nhưng trước khi cập nhật status, record có thể được gửi lại. Outbox loại bỏ nguy cơ mất message do dual-write nhưng không bảo đảm consumer chỉ nhận một lần. Consumer vẫn cần inbox/idempotency.
+The relay reads `NEW` rows, sends records to Kafka, and marks them `PUBLISHED`. If the relay crashes after Kafka accepts the record but before updating status, the record may be sent again. Outbox eliminates message loss from dual-writes, yet does not guarantee consumers receive messages only once. Consumers still require inbox/idempotency.
 
-CDC như Debezium Outbox Event Router có thể đọc thay đổi outbox từ transaction log database. Polling relay đơn giản hơn nhưng phải quản lý locking, batch, retry, ordering và cleanup row. Event ID phải ổn định qua lần publish lại.
+CDC tools such as Debezium Outbox Event Router can read outbox changes from the database transaction log. A polling relay is simpler but must handle locking, batching, retries, ordering, and row cleanup. Event IDs must remain stable across re-publications.
 
-Nếu cần giữ thứ tự event của aggregate, lưu `aggregate_seq` và publish theo sequence. Relay phải tránh nhiều worker phát sequence của cùng aggregate theo thứ tự ngược. Dùng `aggregate_id` làm Kafka key chỉ giúp khi relay đã gửi theo đúng thứ tự.
+If event ordering per aggregate must be preserved, store `aggregate_seq` and publish in sequence. The relay must prevent multiple workers from publishing sequence numbers for the same aggregate out of order. Using `aggregate_id` as the Kafka key only helps when the relay emits records in the right order.
 
-## 9. Inbox và idempotent consumer
+## 9. Inbox and Idempotent Consumers
 
-Kafka thường được xử lý theo semantics at-least-once ở tầng ứng dụng: consumer có thể xử lý lại nếu process crash sau khi commit database nhưng trước khi commit offset. Inbox lưu message ID đã xử lý trong cùng transaction với side effect.
+Kafka is usually handled with at-least-once semantics at the application layer: a consumer can reprocess a record if the process crashes after committing the database transaction but before committing the offset. An inbox stores processed message IDs in the same transaction as side effects.
 
 ~~~sql
 CREATE TABLE inbox_message (
@@ -303,97 +303,97 @@ CREATE TABLE inbox_message (
 );
 ~~~
 
-Một consumer xử lý:
+Consumer processing flow:
 
-1. Bắt đầu DB transaction.
-2. Insert subscriber ID và message ID vào inbox.
-3. Nếu conflict/đã tồn tại, kết thúc mà không lặp side effect.
-4. Nếu mới, cập nhật business data và ghi outbox response/event.
-5. Commit DB transaction.
-6. Sau đó listener mới hoàn tất để offset được commit theo cấu hình container.
+1. Start a DB transaction.
+2. Insert subscriber ID and message ID into the inbox.
+3. On conflict/already exists, exit without repeating side effects.
+4. If new, update business data and write the response/event to the outbox.
+5. Commit the DB transaction.
+6. Only then complete the listener execution so offsets commit per container configuration.
 
-Nếu process crash sau bước 5 nhưng trước bước 6, Kafka giao lại record; inbox phát hiện duplicate và không lặp side effect.
+If the process crashes after step 5 and before step 6, Kafka redelivers the record; the inbox detects the duplicate and prevents repeated side effects.
 
-Idempotency key phải đại diện cho một command/event cụ thể. Không dùng payload hash nếu hai command hợp lệ có cùng payload nhưng là hai lần thực hiện khác nhau.
+Idempotency keys must represent one specific command/event. Do not rely on a payload hash if two valid commands share the same payload yet represent two distinct executions.
 
-## 10. Compensation là hành động nghiệp vụ, không phải rollback
+## 10. Compensation Is a Business Action, Not a Rollback
 
-| Step thành công | Compensation có thể dùng | Giới hạn |
+| Completed Step | Possible Compensation | Limitation |
 |---|---|---|
-| Giữ hàng | Giải phóng reservation | Hàng có thể đã đóng gói hoặc chuyển trạng thái |
-| Authorize payment | Void authorization | Authorization có thể đã capture hoặc hết hạn |
-| Capture payment | Refund | Refund có thể chậm, mất phí hoặc không hoàn đủ |
-| Tạo shipment | Hủy shipment | Không thể hủy nếu hàng đã giao cho hãng vận chuyển |
-| Áp coupon | Khôi phục quota coupon | Chính sách quota và thời hạn có thể đã đổi |
-| Gửi email | Gửi email đính chính | Không thể thu hồi email đã gửi |
+| Reserve inventory | Release reservation | Items may already be packed or transitioned |
+| Authorize payment | Void authorization | Authorization may already be captured or expired |
+| Capture payment | Refund | Refunds can be slow, incur fees, or be partial |
+| Create shipment | Cancel shipment | Cannot cancel once handed over to carrier |
+| Apply coupon | Restore coupon quota | Quota rules or expiration may have changed |
+| Send email | Send correction email | Cannot unsend an already delivered email |
 
-Compensation không nhất thiết đảo ngược chính xác mọi tác động. Hoàn tiền không làm thời gian khách đã chờ biến mất; hủy shipment có thể phát sinh phí; email đã gửi không thể xóa khỏi inbox.
+Compensation does not necessarily undo every impact. A refund does not erase the time a customer waited; cancelling a shipment may incur fees; a sent email cannot be pulled back from an inbox.
 
-Thiết kế compensation cần trả lời business state nào được khôi phục, side effect nào không thể đảo ngược, có cần hoàn tiền/đền bù/thông báo khách không, compensation có thể thất bại hoặc timeout không, chạy hai lần có an toàn không, và step gốc đến muộn sau khi Saga bắt đầu bù thì xử lý thế nào.
+Designing compensation requires answering which business state is restored, which side effects are irreversible, whether refunds/credits/customer notices are needed, whether compensation itself can fail or time out, whether running it twice is safe, and how to handle an original step arriving late after the Saga begins compensating.
 
-Nếu các step thành công theo thứ tự A → B → C và C thất bại, compensation thường chạy B⁻¹ → A⁻¹. Nhưng thứ tự bù phải theo dependency nghiệp vụ, không chỉ đảo danh sách máy móc. Một số compensation có thể chạy song song nếu độc lập; một số phải tuần tự để tránh vi phạm invariant.
+If steps succeed in order A → B → C and C fails, compensation often runs B⁻¹ → A⁻¹. Yet compensation ordering must follow business dependencies, not blindly reverse a list. Some compensations can run concurrently if independent; others must run sequentially to avoid violating invariants.
 
-Không bù step chưa thành công. Nếu trạng thái step chưa rõ vì timeout, cần truy vấn trạng thái nghiệp vụ hoặc gửi command idempotent để xác định kết quả trước khi quyết định bù.
+Never compensate a step that has not succeeded. If step outcome is unknown due to a timeout, query business state or send an idempotent command to determine the result before deciding to compensate.
 
-## 11. Retry, timeout và lỗi không rõ kết quả
+## 11. Retries, Timeouts, and Unknown Outcomes
 
-| Nhóm lỗi | Ví dụ | Hành động |
+| Error Category | Examples | Action |
 |---|---|---|
-| Tạm thời | Network reset, broker unavailable, database deadlock | Retry có giới hạn và backoff |
-| Quá tải | Rate limit, quota, downstream throttling | Backoff, giảm concurrency hoặc chờ quota |
-| Nghiệp vụ từ chối | Không đủ hàng, thẻ bị từ chối | Không retry mù; chuyển nhánh business/compensation |
-| Dữ liệu không hợp lệ | Schema sai, thiếu field | Không retry vô hạn; quarantine/DLQ |
-| Kết quả không rõ | Request timeout sau khi service có thể đã commit | Query theo idempotency key hoặc retry cùng command ID |
-| Lỗi vĩnh viễn | Resource không tồn tại, policy cấm | Dừng step theo business policy |
+| Transient | Network reset, broker unavailable, database deadlock | Bounded retry with backoff |
+| Overload | Rate limit, quota, downstream throttling | Backoff, reduce concurrency, or wait for quota |
+| Business rejection | Insufficient stock, card declined | Do not blindly retry; branch to business/compensation path |
+| Invalid data | Bad schema, missing fields | Do not retry infinitely; quarantine/DLQ |
+| Unknown outcome | Request timed out after service may have committed | Query by idempotency key or retry with same command ID |
+| Permanent error | Missing resource, prohibited by policy | Halt step according to business policy |
 
-Retry dùng exponential backoff và jitter:
+Retries use exponential backoff and jitter:
 
 \[
 delay_n = \min(maxDelay,\ baseDelay \times 2^n) + jitter
 \]
 
-Giới hạn số lần retry, tổng thời gian retry và deadline toàn Saga. Retry topic hoặc scheduler có thể trì hoãn lần thử sau; không giữ consumer thread bằng `Thread.sleep()` trong khi chờ.
+Bound retry attempts, total retry duration, and overall Saga deadline. A retry topic or scheduler can delay subsequent attempts; never block a consumer thread with `Thread.sleep()` while waiting.
 
-### Timeout không đồng nghĩa step thất bại
+### Timeout Does Not Mean Step Failure
 
-Timeout chỉ nói orchestrator chưa nhận kết quả trong thời hạn. Service đích có thể đã hoàn tất side effect nhưng event phản hồi bị chậm hoặc mất.
+A timeout only means the orchestrator has not received a result within the deadline. The target service may already have completed the side effect while the response event was delayed or lost.
 
-Khi timeout:
+On timeout:
 
-1. Đánh dấu step `TIMED_OUT/UNKNOWN`, không vội kết luận side effect chưa xảy ra.
-2. Query service đích bằng command ID/idempotency key nếu có API tra cứu.
-3. Nếu chưa xử lý, gửi lại cùng command ID để service dedupe.
-4. Nếu đã thành công, tiếp tục Saga hoặc bắt đầu compensation theo policy.
-5. Nếu trạng thái không thể xác định, chuyển manual review thay vì thực hiện bù mù.
+1. Mark the step `TIMED_OUT/UNKNOWN`; do not prematurely assume the side effect did not happen.
+2. Query the target service by command ID/idempotency key if a lookup API exists.
+3. If not processed yet, resend with the same command ID so the service deduplicates.
+4. If already succeeded, continue the Saga or trigger compensation per policy.
+5. If status cannot be determined, route to manual review instead of compensating blindly.
 
-Timeout event và success event có thể đến đồng thời. State transition phải dùng version/CAS hoặc row lock để chỉ một nhánh thắng. Event đến sau cần được xử lý như late event có audit.
+A timeout event and a success event can arrive concurrently. State transitions must use version/CAS or row locks so only one branch wins. Late-arriving events must be recorded as late events with an audit trail.
 
-### Lịch timeout
+### Scheduling Timeouts
 
-Kafka không cung cấp timer tổng quát cho mỗi message. Có thể dùng bảng deadline trong database và scheduler/poller, delay topic theo bucket thời gian, retry topic hoặc scheduler bên ngoài phát timeout command/event.
+Kafka does not provide native per-message timers. You can use a database deadline table with a scheduler/poller, time-bucketed delay topics, retry topics, or an external scheduler that emits timeout commands/events.
 
-Không giữ một partition consumer bị chặn bởi message phải chờ nhiều phút. Timer cần bền vững qua restart, có idempotency và kiểm tra Saga vẫn ở đúng step trước khi phát timeout.
+Do not stall a partition consumer on a message waiting for several minutes. Timers must survive restarts, be idempotent, and verify the Saga is still on the expected step before firing a timeout.
 
-## 12. Duplicate, out-of-order và late event
+## 12. Duplicates, Out-of-Order, and Late Events
 
-Một Saga có thể nhận cùng event nhiều lần, event của step cũ sau khi Saga tiến bước, timeout sau khi step thành công, success event sau khi compensation bắt đầu hoặc hai event kết quả khác nhau do retry/race.
+A Saga can receive the same event multiple times, an event for an old step after the Saga progressed, a timeout after a step succeeded, a success event after compensation started, or two conflicting outcome events due to retries or races.
 
-Quy tắc:
+Rules:
 
-1. Dedupe theo event ID/message ID bằng inbox.
-2. Kiểm tra saga ID, step ID và command ID.
-3. Kiểm tra state hiện tại và version.
-4. Chỉ áp dụng transition hợp lệ.
-5. Lưu event đến muộn vào audit.
-6. Nếu late success chứng minh side effect đã xảy ra sau khi bù bắt đầu, phát compensation bổ sung hoặc chuyển manual review.
+1. Deduplicate by event ID/message ID via the inbox.
+2. Verify saga ID, step ID, and command ID.
+3. Verify current state and version.
+4. Apply only valid transitions.
+5. Log late events in an audit record.
+6. If a late success proves a side effect happened after compensation began, emit additional compensation or escalate to manual review.
 
-Không chỉ dựa vào Kafka offset để xác định event mới/cũ ở cấp nghiệp vụ. Offset chỉ có thứ tự trong một partition; nó không mô tả thứ tự giữa các topic hoặc trạng thái database.
+Do not rely solely on Kafka offsets to determine whether an event is new or stale at the business level. Offsets only order records within one partition; they do not establish order across topics or database state.
 
-## 13. Ví dụ Saga orchestration bằng Java và Spring Kafka
+## 13. Saga Orchestration Example with Java and Spring Kafka
 
-Ví dụ sau minh họa ranh giới giữa listener, state machine, outbox và command. Repository/DTO là phần domain adapter cần triển khai theo database và schema của ứng dụng.
+The following example illustrates boundaries between listener, state machine, outbox, and commands. Repositories/DTOs are domain adapters to implement according to your application's database and schema.
 
-### Message contract
+### Message Contracts
 
 ~~~java
 public record ReserveInventory(
@@ -433,9 +433,9 @@ public record ReleaseInventory(
 ) {}
 ~~~
 
-Command có command ID ổn định để Inventory Service dedupe. Event có event ID riêng để orchestrator dedupe. Causation ID liên kết response với command đã tạo ra nó.
+Commands carry a stable `commandId` so Inventory Service can deduplicate. Events carry their own `eventId` so the orchestrator can deduplicate. `causationId` links responses back to the command that triggered them.
 
-### Bắt đầu Saga trong Order Service
+### Starting the Saga in Order Service
 
 ~~~java
 @Service
@@ -477,9 +477,9 @@ public class OrderApplicationService {
 }
 ~~~
 
-Order row, Saga state và outbox command được ghi trong cùng database transaction. Relay publish command sau commit. API có thể trả `202 Accepted` cùng order/saga ID; trạng thái cuối được truy vấn qua API hoặc notification khi Saga hoàn tất.
+Order row, Saga state, and outbox command are written in the same database transaction. The relay publishes the command after commit. The API can return `202 Accepted` with the order/saga ID; final status is queried via an API or pushed via notification once the Saga finishes.
 
-### Nhận event và advance state
+### Receiving Events and Advancing State
 
 ~~~java
 @Component
@@ -497,9 +497,9 @@ public class SagaEventListener {
 }
 ~~~
 
-Một listener nhận envelope rồi dispatch theo message type giúp tránh lỗi khai báo nhiều listener cùng group/topic trong khi mong đợi tất cả listener nhận cùng record. Một consumer group phân phối record cho member; nó không broadcast mỗi record tới mọi listener. Cấu hình topic/group production nên externalize qua properties.
+One listener receiving an envelope and dispatching by message type avoids the bug of declaring multiple listeners on the same group/topic while expecting all listeners to receive the same record. A consumer group distributes records across members; it does not broadcast each record to every listener. Externalize production topic/group configuration via properties.
 
-### Xử lý event bằng transaction cục bộ
+### Handling Events in Local Transactions
 
 ~~~java
 @Service
@@ -572,9 +572,9 @@ public class SagaApplicationService {
 }
 ~~~
 
-Đây là skeleton minh họa. Inbox insert cần unique constraint trong DB; findForUpdate hoặc optimistic version phải bảo vệ concurrent transition; outbox append phải tham gia cùng transaction. Event không khớp state cần được phân loại late/duplicate/unexpected thay vì bỏ qua không log.
+This is an illustrative skeleton. The inbox insert requires a DB unique constraint; `findForUpdate` or optimistic versioning must protect concurrent transitions; outbox append must participate in the same transaction. Events not matching current state should be classified as late/duplicate/unexpected rather than silently ignored without logging.
 
-### Consumer của Inventory Service
+### Inventory Service Consumer
 
 ~~~java
 @KafkaListener(topics = "inventory.commands", groupId = "inventory")
@@ -615,11 +615,11 @@ public class InventoryApplicationService {
 }
 ~~~
 
-Ví dụ giả định `reserveAtomically` bảo đảm không giữ vượt quá tồn kho, ví dụ bằng conditional update/row lock và kiểm tra số row được cập nhật. Không đọc tồn kho rồi update không điều kiện vì hai Saga đồng thời có thể cùng giữ một lượng hàng.
+This example assumes `reserveAtomically` prevents overselling stock, such as via a conditional update or row lock checking affected rows. Never read inventory first and then update unconditionally, because two concurrent Sagas could reserve the same stock.
 
-## 14. Compensation trong Java/Spring Kafka
+## 14. Compensation in Java/Spring Kafka
 
-Inventory Service xử lý command bù bằng cùng quy tắc idempotency:
+Inventory Service handles compensating commands using the same idempotency rules:
 
 ~~~java
 @Transactional
@@ -653,28 +653,28 @@ public void release(ReleaseInventory command) {
 }
 ~~~
 
-Đây là service method rút gọn; listener nên gọi bean service khác để Spring proxy áp dụng `@Transactional` rõ ràng. Code thực tế cần xử lý reservation không tồn tại, đã shipment hoặc đã release; mỗi trạng thái cần kết quả domain rõ ràng.
+This is an abbreviated service method; the listener should invoke a separate Spring bean so `@Transactional` proxying applies cleanly. Production code must handle missing reservations, already-shipped items, or already-released reservations, emitting explicit domain outcomes for each state.
 
-Nếu reservation không thể release vì hàng đã chuyển sang fulfillment, không được giả vờ compensation thành công. Phát event kết quả phù hợp để orchestrator quyết định hủy shipment, yêu cầu return, hoàn tiền hoặc manual review.
+If a reservation cannot be released because goods moved to fulfillment, never pretend compensation succeeded. Emit an appropriate outcome event so the orchestrator can cancel the shipment, initiate a return, issue a refund, or route to manual review.
 
-## 15. Spring transaction và Kafka offset
+## 15. Spring Transactions and Kafka Offsets
 
-`@Transactional` mặc định không tạo transaction phân tán giữa database và Kafka.
+`@Transactional` does not by default create a distributed transaction across a database and Kafka.
 
-Với listener cập nhật database:
+For listeners updating a database:
 
-- DB transaction commit business state + inbox + outbox.
-- Sau khi listener hoàn tất thành công, container commit Kafka offset theo ack mode/container configuration.
-- Nếu process crash giữa DB commit và offset commit, record được giao lại; inbox loại duplicate.
-- Nếu DB transaction rollback, listener ném exception để error handler/retry policy xử lý; không ack record như đã thành công.
+- The DB transaction commits business state + inbox + outbox.
+- After the listener finishes successfully, the container commits the Kafka offset according to ack mode/container configuration.
+- If the process crashes between DB commit and offset commit, the record is redelivered; the inbox rejects duplicates.
+- If the DB transaction rolls back, the listener throws an exception for the error handler/retry policy to handle; never ack the record as succeeded.
 
-Kafka producer transaction có thể atomically ghi output records và consumer offsets trong Kafka, nhưng không bao gồm database transaction tùy ý. Kafka EOS không tự bảo vệ side effect trong PostgreSQL, REST API, payment gateway hoặc hệ thống ngoài Kafka.
+A Kafka producer transaction can atomically write output records and consumer offsets inside Kafka, but does not span arbitrary database transactions. Kafka EOS does not automatically protect side effects in PostgreSQL, REST APIs, payment gateways, or systems external to Kafka.
 
-Không dựa vào hai annotation `@Transactional` để suy luận có atomicity xuyên DB/Kafka. Hãy thiết kế outbox/inbox và xác định rõ ai commit trước, retry ở đâu, dedupe bằng key nào.
+Never assume two `@Transactional` annotations imply atomicity across DB and Kafka. Design outbox/inbox explicitly and clarify which commits first, where retries occur, and which key deduplicates.
 
-## 16. Timeout và retry trong Spring
+## 16. Timeouts and Retries in Spring
 
-Có thể lưu deadline trong step state rồi dùng scheduler phát timeout command. Scheduler phải claim row bằng lock/lease để nhiều instance không phát cùng timeout vô hạn.
+Deadlines can be stored in step state and polled by a scheduler that emits timeout commands. The scheduler must claim rows with a lock/lease so multiple instances do not emit duplicate timeouts indefinitely.
 
 ~~~java
 @Scheduled(fixedDelay = 1000)
@@ -690,154 +690,154 @@ public void publishDueTimeouts() {
 }
 ~~~
 
-`claimExpiredSteps` cần atomic claim/lease và `appendTimeoutIfAbsent` cần unique key. Timeout event phải chứa saga ID, step ID, generation hoặc expected version; handler chỉ áp dụng nếu Saga vẫn chờ đúng generation đó.
+`claimExpiredSteps` requires atomic claim/lease semantics and `appendTimeoutIfAbsent` requires a unique key. Timeout events should carry saga ID, step ID, and generation or expected version; handlers apply them only if the Saga is still waiting on that exact generation.
 
-Với lỗi transient, có thể dùng Spring Kafka retry topic/backoff hoặc outbox scheduler. Retry cùng command ID để consumer dedupe side effect. Nếu là một lần nghiệp vụ mới, tạo command ID mới nhưng vẫn liên kết saga ID và causation ID.
+For transient errors, use Spring Kafka retry topics/backoff or an outbox scheduler. Retry with the same `commandId` so consumers deduplicate side effects. If initiating a fresh business attempt, generate a new `commandId` while preserving `sagaId` and `causationId`.
 
-Không retry lỗi business như “không đủ hàng” vô hạn. Đây là kết quả domain, không phải lỗi hạ tầng.
+Do not retry business rejections such as "insufficient stock" infinitely. That is a domain outcome, not an infrastructure failure.
 
-## 17. Compensation thất bại và manual recovery
+## 17. Failed Compensation and Manual Recovery
 
-Compensation cũng là step phân tán: có command, timeout, retry, idempotency và event kết quả. Nó có thể thất bại do service unavailable, trạng thái nghiệp vụ đã đổi hoặc hệ thống ngoài không hỗ trợ hoàn tác.
+Compensation is itself a distributed step: it has commands, timeouts, retries, idempotency, and result events. It can fail due to service unavailability, changed business state, or external systems that do not support reversal.
 
-Chính sách gợi ý:
+Recommended policy:
 
-1. Retry lỗi transient với giới hạn và backoff.
-2. Query trạng thái trước khi retry nếu kết quả trước đó không rõ.
-3. Không gửi compensation mới với ID mới chỉ vì producer timeout; giữ idempotency key của cùng hành động bù.
-4. Nếu compensation bị từ chối vì business constraint, ghi failure code và chuyển manual review.
-5. Alert theo age/amount/criticality của Saga đang bù.
-6. Cung cấp thao tác vận hành có audit để retry, skip theo policy hoặc hoàn tất thủ công.
+1. Retry transient failures with bounded attempts and backoff.
+2. Query status before retrying if the previous outcome was unknown.
+3. Do not issue a new compensation with a new ID merely because of a producer timeout; keep the idempotency key for the same compensating action.
+4. If compensation is rejected due to business constraints, record a failure code and escalate to manual review.
+5. Alert based on age, amount, and criticality of compensating Sagas.
+6. Provide audited operator tools to retry, skip per policy, or manually complete steps.
 
-Không đánh dấu Saga `COMPENSATED` chỉ vì đã gửi compensation command. Chỉ hoàn tất khi nhận kết quả bù thành công hoặc có quyết định nghiệp vụ được phê duyệt.
+Never mark a Saga `COMPENSATED` simply because a compensation command was sent. Mark it complete only after receiving a successful compensation outcome or an approved business resolution.
 
-## 18. Chọn đúng ranh giới Outbox/Inbox và Kafka transaction
+## 18. Choosing the Right Boundary: Outbox/Inbox vs. Kafka Transactions
 
-| Tình huống | Cơ chế phù hợp | Điều được bảo đảm |
+| Scenario | Appropriate Mechanism | What Is Guaranteed |
 |---|---|---|
-| DB update và cần phát Kafka event | Transactional Outbox | DB state và outbox row commit cùng nhau |
-| Consumer xử lý DB và có thể nhận lại record | Inbox + DB transaction | Side effect DB không lặp theo message ID |
-| Kafka consume-transform-produce thuần Kafka | Kafka transaction/EOS | Output Kafka và input offsets có thể commit nguyên tử trong Kafka |
-| Gọi external API/payment | Idempotency key + trạng thái request + reconciliation | Giảm duplicate; cần API hỗ trợ idempotency hoặc query trạng thái |
-| Gửi email/notification | Outbox + delivery state + dedupe | Retry có kiểm soát; không thể thu hồi side effect đã gửi |
+| DB update needing a Kafka event | Transactional Outbox | DB state and outbox row commit together |
+| Consumer updating DB with possible redelivery | Inbox + DB transaction | DB side effects do not repeat per message ID |
+| Pure Kafka consume-transform-produce | Kafka transactions/EOS | Kafka outputs and input offsets commit atomically inside Kafka |
+| Calling external API/payment | Idempotency key + request state + reconciliation | Reduces duplicates; requires API idempotency or status lookup |
+| Sending email/notification | Outbox + delivery state + deduplication | Controlled retries; already-sent side effects cannot be recalled |
 
-Outbox/inbox không làm external side effect thành exactly-once. Chúng tạo nền tảng at-least-once an toàn hơn bằng stable ID và deduplication. Với payment gateway, gửi payment request ID ổn định và query giao dịch theo ID trước khi quyết định retry hoặc refund.
+Outbox/inbox do not turn external side effects into exactly-once operations. They build a safer at-least-once foundation through stable IDs and deduplication. For payment gateways, pass a stable payment request ID and query transaction status by ID before retrying or refunding.
 
-## 19. Observability cho Saga
+## 19. Observability for Sagas
 
-Log tối thiểu:
+Minimum structured log fields:
 
 - Saga ID, correlation ID, order ID.
 - Event ID/command ID, causation ID, step ID.
-- State trước/sau và Saga version.
-- Attempt count, retry delay, deadline và timeout generation.
+- Previous/next state and Saga version.
+- Attempt count, retry delay, deadline, and timeout generation.
 - Compensation action/result.
-- Failure code và service sở hữu step.
+- Failure code and owning step service.
 
-Không chỉ ghi log “Kafka message processed”. Cần biết message làm Saga nào chuyển từ state nào sang state nào.
+Do not merely log "Kafka message processed." You need to see which message moved which Saga from which state to which state.
 
-Metrics nên có:
+Recommended metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `saga_started_total` | Số Saga bắt đầu |
-| `saga_completed_total` | Số Saga hoàn tất |
-| `saga_compensated_total` | Số Saga bù thành công |
-| `saga_manual_review_total` | Saga cần can thiệp |
-| `saga_step_duration_seconds` | Thời gian từng step |
-| `saga_age_seconds` | Tuổi của Saga chưa kết thúc |
-| `saga_retry_total` | Số lần retry |
-| `saga_compensation_failure_total` | Lỗi compensation |
-| `outbox_oldest_unpublished_seconds` | Tuổi message outbox chưa publish |
-| `inbox_duplicate_total` | Số message bị dedupe |
+| `saga_started_total` | Number of Sagas started |
+| `saga_completed_total` | Number of Sagas completed |
+| `saga_compensated_total` | Number of Sagas compensated successfully |
+| `saga_manual_review_total` | Sagas requiring intervention |
+| `saga_step_duration_seconds` | Duration of each step |
+| `saga_age_seconds` | Age of incomplete Sagas |
+| `saga_retry_total` | Number of retries |
+| `saga_compensation_failure_total` | Compensation failures |
+| `outbox_oldest_unpublished_seconds` | Age of oldest unpublished outbox message |
+| `inbox_duplicate_total` | Number of deduplicated messages |
 
-Không dùng saga ID, order ID hoặc event ID làm metric label vì cardinality tăng không giới hạn. Dùng các ID trong log/trace; metric label nên là step type, service, outcome và error class có cardinality kiểm soát.
+Never use `sagaId`, `orderId`, or `eventId` as metric labels because cardinality grows unboundedly. Keep those IDs in logs and traces; use bounded-cardinality metric labels such as step type, service, outcome, and error class.
 
-Truyền trace context qua Kafka headers. Correlation ID giúp tìm cả Saga; trace/span ID nối các lần xử lý kỹ thuật. Saga có thể kéo dài hàng giờ/ngày, vượt vòng đời một distributed trace; có thể tạo trace mới cho từng step và liên kết bằng span link/correlation ID.
+Propagate trace context in Kafka headers. `correlationId` locates an entire Saga; trace/span IDs connect technical executions. Because Sagas can run for hours or days—outliving a single distributed trace—start new traces per step linked via span links or `correlationId`.
 
-Dashboard nên có số Saga theo state và tuổi, step chờ lâu nhất, retry/DLQ theo service và error class, compensation đang chạy/thất bại, outbox backlog và tuổi row cũ nhất, inbox duplicate rate, consumer lag của topic Saga.
+Dashboards should track Saga counts by state and age, longest-waiting steps, retries/DLQ by service and error class, active/failed compensations, outbox backlog and oldest row age, inbox duplicate rates, and consumer lag on Saga topics.
 
-## 20. Runbook vận hành Saga
+## 20. Saga Operational Runbook
 
-Khi một Saga không tiến triển:
+When a Saga stops progressing:
 
-1. Tìm saga ID hoặc correlation ID trong API/log.
-2. Đọc Saga state và version từ state store.
-3. Kiểm tra step đang chờ, command ID, attempt count và deadline.
-4. Kiểm tra outbox row đã publish chưa; nếu chưa, kiểm tra relay/CDC.
-5. Kiểm tra topic/partition/offset và consumer lag của service đích.
-6. Tìm event theo causation ID/command ID để xác định service đã thực hiện side effect chưa.
-7. Kiểm tra inbox để biết message đã được xử lý trong DB chưa.
-8. Nếu timeout, query service sở hữu step theo idempotency key trước khi retry.
-9. Nếu cần compensation, xác nhận side effect gốc đã xảy ra và compensation còn hợp lệ.
-10. Nếu compensation thất bại hoặc trạng thái không xác định, chuyển `FAILED_MANUAL_REVIEW`, tạo ticket/audit và ngăn Saga retry vô hạn.
-11. Sau sửa chữa, ghi operator ID, lý do, command/event ID và state transition mới.
+1. Locate the `sagaId` or `correlationId` in APIs or logs.
+2. Read the Saga state and version from the state store.
+3. Inspect the pending step, command ID, attempt count, and deadline.
+4. Check whether the outbox row was published; if not, inspect the relay/CDC.
+5. Check topic/partition/offset and consumer lag on the target service.
+6. Search events by `causationId`/`commandId` to verify whether the target service executed the side effect.
+7. Check the inbox to see whether the message was processed in the DB.
+8. On timeout, query the step's owning service by idempotency key before retrying.
+9. If compensation is required, confirm the original side effect occurred and compensation remains valid.
+10. If compensation fails or status is unknown, transition to `FAILED_MANUAL_REVIEW`, open an incident/audit ticket, and stop infinite retries.
+11. After remediation, log the operator ID, reason, command/event ID, and new state transition.
 
-### Payment timeout
+### Payment Timeout
 
-- Không kết luận payment thất bại chỉ vì không nhận response.
-- Query Payment Service/gateway theo payment request ID.
-- Nếu đã authorized, phát bước tiếp theo hoặc void theo policy.
-- Nếu chưa xử lý, retry cùng idempotency key.
-- Nếu trạng thái gateway không xác định, dừng tự động và manual review để tránh charge hai lần.
+- Never conclude payment failed solely because no response arrived.
+- Query Payment Service/gateway using the payment request ID.
+- If already authorized, proceed to the next step or void per policy.
+- If not yet processed, retry using the same idempotency key.
+- If gateway status is unknown, halt automation and escalate to manual review to avoid double charging.
 
-### Compensation release inventory timeout
+### Inventory Release Compensation Timeout
 
-- Query reservation theo reservation ID.
-- Nếu đã release, ghi nhận kết quả và advance Saga dù event phản hồi có thể bị mất.
-- Nếu chưa release và vẫn hợp lệ, retry cùng compensation ID.
-- Nếu hàng đã chuyển fulfillment, không force update tồn kho; chuyển sang quy trình hủy shipment/return hoặc manual review.
+- Query the reservation by reservation ID.
+- If already released, record the outcome and advance the Saga even if the reply event was lost.
+- If not released and still eligible, retry with the same compensation ID.
+- If inventory already moved to fulfillment, do not force-adjust stock; transition to shipment cancellation/return or manual review.
 
-## 21. Các lỗi thiết kế thường gặp
+## 21. Common Design Mistakes
 
-- **Dùng Saga như distributed rollback:** compensation là nghiệp vụ mới, không xóa được mọi side effect.
-- **Không persist state:** restart làm mất step đang chạy và không biết tiếp tục hay bù.
-- **Không có inbox:** redelivery làm giữ hàng, charge hoặc refund nhiều lần.
-- **Publish sau DB commit không có outbox:** crash giữa hai thao tác làm mất event.
-- **Dùng correlation ID làm event ID:** dedupe nhầm nhiều event hợp lệ của cùng Saga.
-- **Retry timeout bằng command ID mới:** side effect cũ có thể đã thành công, dẫn tới thực hiện hai lần.
-- **Timeout đồng nghĩa thất bại:** có thể bù một side effect chưa được xác minh.
-- **Bỏ qua event đến muộn:** có thể bỏ sót side effect cần compensation.
-- **Commit offset trước DB transaction:** crash có thể làm mất xử lý.
-- **Giữ DB transaction khi chờ service khác:** lock lâu, deadlock và coupling.
-- **Không có deadline toàn Saga:** Saga có thể ở RUNNING vô thời hạn.
-- **Không có manual recovery:** compensation thất bại làm trạng thái nghiệp vụ mắc kẹt.
-- **Dùng metric label là saga ID:** cardinality tăng không kiểm soát.
+- **Treating Sagas as distributed rollbacks:** compensation is a new business action, not an erasure of every side effect.
+- **Not persisting state:** restarts lose in-flight steps and leave recovery ambiguous.
+- **Skipping an inbox:** redeliveries cause duplicate reservations, charges, or refunds.
+- **Publishing after DB commit without outbox:** crashes between operations lose events.
+- **Using correlation ID as event ID:** mistakenly deduplicates multiple valid events within the same Saga.
+- **Retrying timeouts with a new command ID:** the earlier attempt may have succeeded, causing double execution.
+- **Equating timeout with failure:** risks compensating an unverified side effect.
+- **Ignoring late events:** risks missing side effects that require compensation.
+- **Committing offsets before DB transactions:** crashes can lose processing.
+- **Holding DB transactions open while waiting for another service:** causes long locks, deadlocks, and coupling.
+- **Omitting global Saga deadlines:** Sagas can stay `RUNNING` indefinitely.
+- **Lacking manual recovery:** failed compensation leaves business state stuck.
+- **Using `sagaId` as a metric label:** causes unbounded cardinality explosion.
 
-## 22. Checklist thiết kế production
+## 22. Production Design Checklist
 
-- [ ] Chọn orchestration hoặc choreography và xác định owner của flow.
-- [ ] Vẽ step, điều kiện thành công/thất bại và compensation cho từng side effect.
-- [ ] Phân biệt command và event; command có owner và idempotency key.
-- [ ] Định nghĩa saga ID, correlation ID, causation ID, command ID, event ID và step ID.
-- [ ] Chọn Kafka key phù hợp để giữ thứ tự trong từng partition.
-- [ ] Persist Saga state, step state, attempt, deadline và version.
-- [ ] Dùng optimistic locking/row lock để chống concurrent transition.
-- [ ] Dùng Outbox cho DB update + Kafka publish.
-- [ ] Dùng Inbox/unique constraint cho consumer deduplication.
-- [ ] Mỗi local transaction ngắn, không giữ transaction khi chờ service khác.
-- [ ] Retry transient có backoff/jitter, max attempts và deadline.
-- [ ] Timeout không được coi là bằng chứng side effect chưa xảy ra.
-- [ ] Compensation idempotent, có timeout/retry và kết quả riêng.
-- [ ] Có xử lý late/out-of-order event và race giữa timeout/success.
-- [ ] Có DLQ/quarantine và quy trình replay có kiểm soát.
-- [ ] Có manual review/repair cho compensation không thể tự hoàn tất.
-- [ ] Có metrics cho Saga age, step duration, outbox backlog và compensation failure.
-- [ ] Log/trace có correlation ID nhưng metric label không có ID cardinality cao.
-- [ ] Runbook có query theo saga/command/reservation/payment ID.
-- [ ] Kiểm thử crash giữa DB commit và Kafka offset commit, duplicate, timeout, late event và compensation failure.
+- [ ] Choose orchestration or choreography and assign flow ownership.
+- [ ] Map steps, success/failure conditions, and compensation for every side effect.
+- [ ] Distinguish commands from events; commands have owners and idempotency keys.
+- [ ] Define `sagaId`, `correlationId`, `causationId`, `commandId`, `eventId`, and `stepId`.
+- [ ] Pick Kafka keys that preserve ordering within partitions.
+- [ ] Persist Saga state, step state, attempt count, deadlines, and version.
+- [ ] Use optimistic locking or row locks against concurrent transitions.
+- [ ] Use Outbox for DB updates + Kafka publishing.
+- [ ] Use Inbox/unique constraints for consumer deduplication.
+- [ ] Keep every local transaction short; never hold transactions while waiting on other services.
+- [ ] Retry transient errors with backoff/jitter, max attempts, and deadlines.
+- [ ] Never treat timeouts as proof a side effect did not occur.
+- [ ] Make compensations idempotent with their own timeouts, retries, and outcomes.
+- [ ] Handle late/out-of-order events and timeout/success races.
+- [ ] Set up DLQs/quarantine and controlled replay procedures.
+- [ ] Provide manual review/repair for compensations that cannot auto-complete.
+- [ ] Track metrics for Saga age, step duration, outbox backlog, and compensation failures.
+- [ ] Include `correlationId` in logs/traces while keeping high-cardinality IDs out of metric labels.
+- [ ] Ensure runbooks support queries by saga, command, reservation, and payment ID.
+- [ ] Test crashes between DB commit and Kafka offset commit, duplicates, timeouts, late events, and compensation failures.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-1. Thiết kế Saga đặt hàng gồm giữ hàng, authorize payment và tạo shipment. Vẽ cả orchestration và choreography.
-2. Định nghĩa command/event envelope có saga ID, correlation ID, causation ID, command ID và event ID.
-3. Tạo bảng Saga/step/outbox/inbox trong PostgreSQL và triển khai state transition có optimistic locking.
-4. Dùng Spring Kafka listener nhận `InventoryReserved`, ghi inbox, cập nhật Saga và ghi `AuthorizePayment` vào outbox trong một transaction.
-5. Cố ý crash sau DB commit nhưng trước Kafka offset commit; xác nhận inbox ngăn side effect lặp.
-6. Cố ý timeout Payment Service sau khi payment đã authorized; query theo idempotency key và quyết định tiếp tục/void.
-7. Làm `ReleaseInventory` được gửi hai lần; xác nhận compensation idempotent.
-8. Gửi event đến muộn sau khi Saga bắt đầu compensation; xác định transition và manual recovery phù hợp.
-9. Làm compensation thất bại nhiều lần; xác nhận Saga chuyển manual review và tạo alert.
-10. Xây dashboard cho Saga age, step latency, retry, outbox backlog và compensation failure.
+1. Design an order placement Saga involving inventory reservation, payment authorization, and shipment creation. Diagram both orchestration and choreography.
+2. Define command/event envelopes carrying `sagaId`, `correlationId`, `causationId`, `commandId`, and `eventId`.
+3. Create Saga, step, outbox, and inbox tables in PostgreSQL and implement state transitions with optimistic locking.
+4. Build a Spring Kafka listener receiving `InventoryReserved`, writing to the inbox, updating the Saga, and appending `AuthorizePayment` to the outbox in one transaction.
+5. Intentionally crash after DB commit but before Kafka offset commit; verify the inbox prevents duplicate side effects.
+6. Intentionally time out Payment Service after payment is authorized; query by idempotency key and decide whether to proceed or void.
+7. Deliver `ReleaseInventory` twice; verify compensation is idempotent.
+8. Send a late event after the Saga starts compensating; determine the right transition and manual recovery behavior.
+9. Force compensation to fail repeatedly; verify the Saga enters manual review and triggers an alert.
+10. Build a dashboard for Saga age, step latency, retries, outbox backlog, and compensation failures.
 
-Saga qua Kafka là một state machine nghiệp vụ chạy trên nhiều transaction cục bộ. Kafka vận chuyển command/event; database của mỗi service giữ sự thật về side effect của service đó. Outbox/inbox, idempotency, timeout có deadline và compensation có persistence giúp quy trình chịu được crash, redelivery và kết quả không rõ. Thiết kế chỉ hoàn chỉnh khi có đường thành công, đường bù, đường manual recovery và runbook để người vận hành xác minh trạng thái trước khi can thiệp.
+A Saga over Kafka is a business state machine running atop local transactions. Kafka transports commands and events; each service's database holds the truth about its own side effects. Outbox/inbox, idempotency, bounded timeouts, and persistent compensation make the workflow resilient to crashes, redeliveries, and ambiguous outcomes. A design is complete only when it covers the happy path, compensation path, manual recovery path, and an operational runbook for verifying state before intervening.

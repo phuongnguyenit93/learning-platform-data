@@ -1,58 +1,58 @@
-# Xử lý quay lui chỉ một phần trong hệ thống nhiều dịch vụ hoặc nhiều vùng
+# Handling Partial Rollbacks in Multi-Service or Multi-Region Systems
 
-Trong một hệ thống phân tán, một release thường cập nhật nhiều service, worker, gateway và database theo các thời điểm khác nhau. Khi phát hiện lỗi, đưa toàn bộ hệ thống về cùng một phiên bản cũ có thể không khả thi: một số service đã ghi dữ liệu theo schema mới, một region đã xử lý giao dịch, consumer đã nhận event mới, hoặc một dependency khác vẫn cần API vừa được nâng cấp. Vì vậy, đội vận hành đôi khi phải **quay lui một phần** — chỉ đưa một service, một nhóm workload hoặc một region về trạng thái trước, trong khi phần còn lại tiếp tục chạy.
+In a distributed system, a release often updates multiple services, workers, gateways, and databases at different times. When a bug is found, reverting the entire system to a single uniform older version may be infeasible: some services already wrote data under a new schema, one region already processed transactions, consumers already received new events, or another dependency still relies on the newly upgraded API. Consequently, operations teams sometimes must perform a **partial rollback**—reverting only one service, one workload group, or one region to a prior state while the rest keep running.
 
-Bài học này thuộc chương **Rollback và Roll-forward** của DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Nội dung hướng dẫn nhận diện phạm vi rollback trong hệ thống nhiều dịch vụ/nhiều vùng, phân tích phụ thuộc và version skew, bảo đảm tương thích API/schema/event, kiểm soát traffic và state, lựa chọn rollback hay roll-forward, cùng điều phối khôi phục theo thứ tự có thể kiểm chứng.
+This lesson belongs to the **Rollback and Roll-forward** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, the module comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level. It covers scoping rollbacks across multi-service/multi-region systems, analyzing dependencies and version skew, ensuring API/schema/event compatibility, controlling traffic and state, choosing rollback vs. roll-forward, and coordinating recovery in a verifiable sequence.
 
-## 1. Vì sao rollback một phần thường cần thiết?
+## 1. Why is partial rollback often necessary?
 
-Một release phân tán hiếm khi là một thao tác nguyên tử. Ví dụ, một thay đổi checkout có thể bao gồm:
+A distributed release is rarely an atomic operation. For example, a checkout change might span:
 
-- API Gateway thay route hoặc header.
-- checkout-api thay đổi logic tạo đơn.
-- pricing-service thay đổi cách tính thuế.
-- inventory-service thay đổi event reservation.
-- payment-worker thay đổi cách gọi payment provider.
-- Database migration thêm schema và backfill.
-- Một số region được rollout trước các region khác.
+- API Gateway changing routes or headers.
+- `checkout-api` changing order creation logic.
+- `pricing-service` changing tax calculation.
+- `inventory-service` changing reservation events.
+- `payment-worker` changing how payment providers are called.
+- Database migrations adding schemas and running backfills.
+- Some regions rolling out ahead of other regions.
 
-Nếu lỗi xuất hiện ở payment-worker nhưng các service còn lại hoạt động bình thường, có thể chỉ cần dừng candidate worker hoặc chuyển traffic của payment sang phiên bản ổn định. Rollback toàn bộ sẽ tạo thêm thay đổi không cần thiết và có thể làm tăng rủi ro.
+If errors occur in `payment-worker` while the rest operate normally, stopping only the candidate worker or shifting payment traffic back to a stable version may suffice. Rolling back everything introduces unnecessary churn and can heighten risk.
 
-Các tình huống thường dẫn tới partial rollback:
+Common triggers for partial rollback include:
 
-- Một microservice có error rate hoặc latency tăng sau deploy.
-- Canary candidate lỗi nhưng stable version vẫn phục vụ tốt.
-- Một region gặp sự cố về network, dependency hoặc cấu hình.
-- Một consumer mới không đọc được event do producer đã phát schema mới.
-- Một service mới ghi dữ liệu mà phiên bản cũ không còn đọc được.
-- Gateway route sai tới một backend hoặc region cụ thể.
-- Một nhóm tenant/cohort bị ảnh hưởng trong khi phần còn lại ổn định.
-- Rollout nhiều cluster tiến độ khác nhau và cần dừng ở một số cluster.
+- One microservice experiences elevated error rates or latency post-deploy.
+- A Canary candidate fails while the stable version serves normally.
+- One region hits network, dependency, or configuration issues.
+- A new consumer fails to parse events emitted under a new producer schema.
+- A new service wrote data that older versions can no longer read.
+- A Gateway misroutes to a specific backend or region.
+- One tenant/cohort group is impacted while others remain stable.
+- Multi-cluster rollouts progress at uneven speeds and must halt in certain clusters.
 
-Partial rollback giảm phạm vi thay đổi, nhưng làm tăng khả năng nhiều phiên bản cùng tồn tại. Vì vậy, điều kiện tiên quyết là hiểu rõ dependency, contract và trạng thái dữ liệu.
+Partial rollback shrinks the scope of change, yet increases the likelihood of multiple versions coexisting. Understanding dependencies, contracts, and data state is therefore a prerequisite.
 
-## 2. Phân biệt rollback toàn phần và rollback một phần
+## 2. Distinguishing full rollback and partial rollback
 
-| Phạm vi | Nội dung | Ví dụ |
-| --- | --- | --- |
-| Artifact rollback | Đưa một workload về image/package trước | checkout-api v2 về v1 |
-| Service rollback | Đưa một service cùng config về release ổn định | pricing-service candidate về stable |
-| Component rollback | Chỉ rollback worker, gateway route hoặc một thành phần | payment-consumer v4 về v3 |
-| Region rollback | Chuyển một region về phiên bản/đường phục vụ ổn định | Region B route về backend cũ |
-| Cohort rollback | Chuyển một tenant/client group khỏi candidate | Chỉ tenant enterprise dùng stable |
-| Traffic rollback | Đổi routing weight/selector về backend cũ | Canary 20% về 0% |
-| Data recovery | Khôi phục hoặc sửa state đã thay đổi | PITR, compensating migration hoặc roll-forward |
-| System-wide rollback | Phối hợp đưa nhiều thành phần về release trước | Toàn bộ stack quay về một release tương thích |
+| Scope | Meaning | Example |
+|---|---|---|
+| Artifact rollback | Revert one workload to a previous image/package | `checkout-api` v2 back to v1 |
+| Service rollback | Revert one service and its config to a stable release | `pricing-service` candidate back to stable |
+| Component rollback | Roll back only a worker, gateway route, or single component | `payment-consumer` v4 back to v3 |
+| Region rollback | Switch one region back to a stable version/serving path | Region B routes back to old backend |
+| Cohort rollback | Move one tenant/client group off the candidate | Enterprise tenants pinned to stable |
+| Traffic rollback | Revert routing weights/selectors to old backends | Canary 20% back to 0% |
+| Data recovery | Restore or repair altered state | PITR, compensating migration, or roll-forward |
+| System-wide rollback | Coordinate reverting multiple components to a prior release | Entire stack reverts to a compatible release |
 
-Những phạm vi này có thể kết hợp. Ví dụ, rollback traffic của một region về backend cũ nhưng vẫn giữ database schema mới vì schema đã được mở rộng và tương thích với cả hai phiên bản.
+These scopes can be combined. For instance, roll back traffic in one region to the old backend while keeping the new database schema because it was expanded and supports both versions.
 
-**Rollback một phần không đồng nghĩa chỉ chạy lệnh undo cho một Deployment.** Cần xem request, event, dữ liệu và các side effect đã đi qua thành phần đó như thế nào.
+**Partial rollback does not mean merely running undo on a single Deployment.** You must examine how requests, events, data, and side effects flowed through that component.
 
-## 3. Hệ thống nhiều dịch vụ và version skew
+## 3. Multi-service systems and version skew
 
-Version skew là trạng thái các thành phần giao tiếp với nhau nhưng đang chạy các phiên bản khác nhau. Nó xuất hiện tự nhiên trong Rolling Update, Canary, Blue-Green, multi-cluster và multi-region deployment.
+Version skew occurs when communicating components run different versions simultaneously. It arises naturally in Rolling Update, Canary, Blue-Green, multi-cluster, and multi-region deployments.
 
-Ví dụ:
+Example:
 
 ~~~text
                     Global Traffic Manager
@@ -75,26 +75,26 @@ Ví dụ:
                          Events/DB
 ~~~
 
-Sơ đồ chỉ minh họa một topology có các version khác nhau; kiến trúc thật có thể dùng database riêng theo region, replication hoặc event backbone khác nhau. Điều quan trọng là các phiên bản có thể cùng tồn tại và phải hiểu contract mà chúng trao đổi.
+This diagram illustrates one mixed-version topology; real architectures may use per-region databases, replication, or separate event backbones. The key takeaway is that versions coexist and must honor the contracts exchanged between them.
 
-### Các chiều tương thích cần kiểm tra
+### Compatibility dimensions to verify
 
-- Client cũ gọi gateway mới và ngược lại.
-- Gateway cũ route tới service mới và gateway mới route tới service cũ.
-- Service A phiên bản mới gọi Service B phiên bản cũ.
-- Service A phiên bản cũ nhận response/event từ Service B phiên bản mới.
-- Worker cũ xử lý message được producer mới phát.
-- Worker mới xử lý message đang tồn tại từ trước release.
-- Region cũ đọc dữ liệu do region mới ghi.
-- Region mới nhận event được phát từ region cũ.
+- Old clients calling new gateways and vice versa.
+- Old gateways routing to new services and new gateways routing to old services.
+- New Service A calling old Service B.
+- Old Service A receiving responses/events from new Service B.
+- Old workers processing messages produced by new producers.
+- New workers processing pre-release backlogged messages.
+- Old regions reading data written by new regions.
+- New regions consuming events emitted by old regions.
 
-Không giả định version N và N-1 luôn tương thích. Cần có contract policy và compatibility matrix cho từng dependency quan trọng.
+Never assume versions N and N-1 are automatically compatible. Maintain contract policies and compatibility matrices for every critical dependency.
 
-## 4. Dependency graph trước khi rollback
+## 4. Mapping the dependency graph before rolling back
 
-Trước khi quyết định rollback một service, lập dependency graph để biết thành phần nào gọi nó, nó gọi thành phần nào và state nào được chia sẻ.
+Before rolling back a service, map its dependency graph to see what calls it, what it calls, and what state is shared.
 
-Ví dụ checkout:
+Checkout example:
 
 ~~~text
 Web / Mobile
@@ -115,71 +115,71 @@ Orders DB                Tax Rules
      +-------> Order Events ---------> Notification Worker
 ~~~
 
-Khi rollback Checkout API, cần biết:
+When rolling back Checkout API, verify:
 
-- Gateway có route được tới phiên bản checkout cũ không?
-- Checkout cũ có gọi được pricing/inventory/payment API hiện tại không?
-- Schema Orders DB có còn tương thích với code cũ không?
-- Event đã phát từ checkout mới có được consumer cũ hiểu không?
-- Payment worker đã thực hiện side effect nào?
-- Các request đang chạy hoặc transaction chưa commit được xử lý thế nào?
+- Can the Gateway route to the old checkout version?
+- Can old checkout call current pricing/inventory/payment APIs?
+- Does the Orders DB schema remain compatible with old code?
+- Do old consumers understand events emitted by new checkout?
+- Which side effects has the payment worker already executed?
+- How will in-flight requests or uncommitted transactions be handled?
 
-### Bảng dependency tối thiểu
+### Minimum dependency table
 
-| Thành phần | Vai trò | Version hiện tại | Contract phụ thuộc | Có thể rollback độc lập? |
-| --- | --- | --- | --- | --- |
-| API Gateway | Entry point/routing | v3 | Route, header, auth, timeout | Có điều kiện |
-| Checkout API | Điều phối tạo đơn | v2 | Pricing, inventory, orders schema | Có điều kiện |
-| Pricing Service | Tính giá/thuế | v2 | Request/response pricing | Phụ thuộc consumer |
-| Payment Worker | Gọi payment provider | v4 | Payment API, event schema | Có điều kiện |
-| Orders DB | State đơn hàng | Schema v7 | Data model | Không phải artifact |
-| Event consumer | Xử lý order event | v3 | Event schema/version | Có điều kiện |
+| Component | Role | Current version | Dependent contracts | Independently rollbackable? |
+|---|---|---|---|---|
+| API Gateway | Entry point/routing | v3 | Routes, headers, auth, timeouts | Conditional |
+| Checkout API | Order orchestration | v2 | Pricing, inventory, orders schema | Conditional |
+| Pricing Service | Price/tax calculation | v2 | Pricing request/response | Depends on consumers |
+| Payment Worker | Calls payment provider | v4 | Payment API, event schema | Conditional |
+| Orders DB | Order state | Schema v7 | Data model | Not an artifact |
+| Event consumer | Processes order events | v3 | Event schema/version | Conditional |
 
-Điền rõ owner, endpoint, schema/event version, state được chia sẻ và recovery path. Nếu không biết consumer nào đang dùng contract cũ, việc rollback có thể làm hỏng các caller chưa được kiểm kê.
+Fill in explicit owners, endpoints, schema/event versions, shared state, and recovery paths. Without knowing which callers rely on which contract, rolling back can break uninventoried consumers.
 
-## 5. Xác định blast radius và phạm vi rollback nhỏ nhất
+## 5. Scoping blast radius and the smallest safe rollback
 
-Blast radius là phạm vi người dùng, dữ liệu, service hoặc region bị ảnh hưởng. Partial rollback nên giảm blast radius mà không tạo trạng thái không tương thích.
+Blast radius is the scope of affected users, data, services, or regions. Partial rollback should narrow blast radius without creating incompatible states.
 
-Đánh giá:
+Evaluate:
 
-1. Lỗi chỉ xảy ra ở một Pod, một release, một service, một region hay toàn hệ thống?
-2. Lỗi tác động tới request nào, tenant nào và workflow nào?
-3. Candidate có ghi dữ liệu hoặc phát event không?
-4. Thành phần nào đang gọi candidate?
-5. Có backend ổn định đủ capacity để nhận lại traffic không?
-6. Việc chuyển traffic có làm tăng tải đột ngột lên stable không?
-7. Các region khác có đang phụ thuộc vào dữ liệu/contract của region lỗi không?
-8. Có cần dừng side effect mới trước khi rollback không?
+1. Does the failure occur in one Pod, one release, one service, one region, or system-wide?
+2. Which requests, tenants, and workflows are impacted?
+3. Has the candidate written data or emitted events?
+4. Which components call the candidate?
+5. Does a stable backend have capacity to absorb returning traffic?
+6. Will shifting traffic overload stable abruptly?
+7. Do other regions depend on the failing region's data/contracts?
+8. Must new side effects be stopped before rolling back?
 
-### Ví dụ chọn phạm vi
+### Example scope selection
 
-| Triệu chứng | Phạm vi có thể phù hợp | Kiểm tra bắt buộc |
-| --- | --- | --- |
-| Một Pod bị lỗi do node | Reschedule Pod/replace replica | Xác minh lỗi không nằm ở release/config chung |
-| Candidate checkout gây 5xx | Traffic rollback candidate checkout | Schema/API state vẫn tương thích với stable |
-| Payment worker mới gửi giao dịch sai | Dừng worker candidate và side effect mới | Tra soát payment đã gửi, in-flight và idempotency |
-| Một region có latency cao do dependency cục bộ | Route traffic vùng đó sang region khỏe | Capacity, data residency, replication lag và session |
-| Một tenant gặp bug do config | Rollback config/cohort riêng | Không ảnh hưởng tenant khác và config có thể phục hồi |
-| Event schema mới không tương thích consumer cũ | Pause producer/consumer hoặc roll-forward adapter | Event đã publish, backlog và replay policy |
+| Symptom | Potentially appropriate scope | Mandatory checks |
+|---|---|---|
+| One Pod fails due to node issue | Reschedule Pod/replace replica | Confirm fault is not in shared release/config |
+| Candidate checkout returns 5xx | Traffic rollback for candidate checkout | Schema/API state remains compatible with stable |
+| New payment worker sends bad charges | Halt candidate worker and new side effects | Audit sent payments, in-flight items, and idempotency |
+| One region has high latency from local dependency | Route that region's traffic to a healthy region | Capacity, data residency, replication lag, and sessions |
+| One tenant hits a config bug | Roll back tenant config/cohort only | No impact on other tenants; config recoverable |
+| New event schema breaks old consumers | Pause producer/consumer or roll forward adapter | Already-published events, backlog, and replay policy |
 
-Không nên rollback rộng hơn phạm vi cần thiết nếu điều đó làm tăng số thành phần thay đổi. Nhưng nếu lỗi đã lan qua shared data/event, phạm vi phục hồi có thể phải rộng hơn service ban đầu.
+Do not roll back wider than necessary if doing so increases moving parts. Yet if errors propagated through shared data/events, recovery scope may have to extend beyond the initial service.
 
-## 6. Tương thích API trong thời gian rollback một phần
+## 6. API compatibility during partial rollback
 
-Trong thời gian version skew, API contract phải cho phép các phiên bản còn hoạt động giao tiếp an toàn.
+During version skew, API contracts must allow active versions to communicate safely.
 
-Các thực hành:
+Practices:
 
-- Thay đổi additive trước khi loại bỏ field cũ.
-- Duy trì endpoint/version cũ trong rollback window.
-- Client xử lý field tùy chọn và enum chưa biết.
-- Không thay đổi semantics của field mà vẫn giữ nguyên tên.
-- Giữ status code/error code và retry semantics ổn định.
-- Gateway route theo contract rõ ràng, không đoán version từ thông tin thiếu.
-- Ghi API version, client version, backend release vào telemetry.
+- Make changes additively before removing old fields.
+- Maintain old endpoints/versions throughout the rollback window.
+- Clients ignore unknown optional fields and unknown enums gracefully.
+- Do not change field semantics while keeping the same field name.
+- Keep status codes/error codes and retry semantics stable.
+- Gateways route via explicit contracts rather than guessing versions from incomplete signals.
+- Emit API version, client version, and backend release into telemetry.
 
-Ví dụ service v2 thêm response field:
+Example of service v2 adding a response field:
 
 ~~~json
 {
@@ -192,77 +192,77 @@ Ví dụ service v2 thêm response field:
 }
 ~~~
 
-Nếu service v1 consumer không chấp nhận field lạ, thêm field cũng có thể phá vỡ tương thích. Cần test consumer thực tế và parser behavior thay vì mặc định mọi client bỏ qua field chưa biết.
+If a v1 consumer uses strict deserialization and rejects unknown fields, even adding a field breaks compatibility. Test real consumers and parser behavior instead of assuming every client ignores unknown fields.
 
-### Gateway có thể giúp nhưng không thay thế contract
+### Gateways can assist, but do not replace contracts
 
-Gateway có thể route theo path/header, áp dụng adapter đơn giản hoặc chuyển đổi format đã định nghĩa. Tuy nhiên, gateway không nên tự suy luận semantics nghiệp vụ, tự tạo giá trị thiếu hoặc che giấu lỗi từ backend. Adapter phải có owner, version, metric và thời hạn loại bỏ.
+Gateways can route by path/header, apply simple adapters, or translate well-defined formats. However, gateways should not infer business semantics, synthesize missing values, or mask backend errors. Any adapter needs an owner, version, metrics, and a retirement deadline.
 
-## 7. Database schema và dữ liệu dùng chung
+## 7. Shared database schemas and data
 
-Database là một trong những lý do khiến rollback service độc lập trở nên khó. Nhiều service/region có thể dùng chung schema hoặc đọc dữ liệu được release mới tạo.
+Databases are a primary reason independent service rollback gets difficult. Multiple services/regions may share schemas or read data created by a new release.
 
-Trước khi rollback code, xác nhận:
+Before rolling back code, confirm:
 
-- Schema hiện tại có còn hỗ trợ phiên bản cũ?
-- Migration đã thêm cột/bảng hay đã xóa/đổi cấu trúc?
-- Candidate đã ghi giá trị mới, enum mới hoặc format mới chưa?
-- Region/service khác có đọc các giá trị đó không?
-- Có dữ liệu bị chuyển đổi mất thông tin không?
-- Có side effect hoặc transaction nào đã commit?
-- Cần roll-forward hay compensating migration thay vì rollback schema?
+- Does the current schema still support the old version?
+- Did the migration add columns/tables, or drop/alter structures?
+- Has the candidate written new values, enums, or formats?
+- Do other regions/services read those values?
+- Was any data lossily transformed?
+- Have transactions or side effects already committed?
+- Is roll-forward or a compensating migration needed instead of schema rollback?
 
 ### Expand–migrate–contract
 
-Để hỗ trợ rollback một phần:
+To enable partial rollback:
 
-1. **Expand:** thêm schema mới nhưng giữ cấu trúc cũ.
-2. **Migrate:** code mới đọc/ghi tương thích, backfill có checkpoint và theo dõi consumer.
-3. **Contract:** chỉ xóa cấu trúc cũ sau khi không còn phiên bản/region nào cần và hết rollback window.
+1. **Expand:** add new schema structures while keeping old ones.
+2. **Migrate:** new code reads/writes compatibly; backfill with checkpoints while monitoring consumers.
+3. **Contract:** drop old structures only after no version/region needs them and the rollback window closes.
 
-Không chạy contract migration cùng lúc với lần promote đầu tiên nếu cần khả năng quay lại service cũ. Việc giữ schema tương thích không có nghĩa phải dual-write vô thời hạn; cần nguồn dữ liệu chuẩn, metric mismatch và kế hoạch kết thúc rõ.
+Do not run contract migrations alongside initial promotion if reverting to old services may be needed. Keeping schemas compatible does not require indefinite dual-writes; define an authoritative source, track mismatch metrics, and set a clear sunset plan.
 
-### Ví dụ
+### Example
 
-Nếu checkout v2 thêm cột delivery_address nhưng vẫn giữ shipping_address, có thể đưa một region về checkout v1 nếu code cũ tiếp tục đọc cột cũ và dữ liệu mới không làm sai nghiệp vụ. Nếu v2 đã xóa cột cũ hoặc ghi giá trị mới mà v1 không hiểu, rollback artifact có thể không an toàn.
+If checkout v2 adds `delivery_address` while retaining `shipping_address`, one region can revert to checkout v1 as long as old code reads the old column and new writes do not corrupt business rules. If v2 already dropped the old column or wrote values v1 cannot understand, artifact rollback may be unsafe.
 
-## 8. Event và message khi chỉ rollback một consumer hoặc producer
+## 8. Events and messages when rolling back only a consumer or producer
 
-Trong hệ thống event-driven, rollback producer không thu hồi message đã publish; rollback consumer không hoàn tác side effect đã thực hiện.
+In event-driven systems, rolling back a producer does not recall published messages; rolling back a consumer does not undo executed side effects.
 
-Ví dụ:
+Example:
 
-1. Orders v3 phát event OrderCreatedV3.
-2. Payment worker v4 đã nhận một phần event.
-3. Notification worker v3 chỉ hiểu schema cũ.
-4. Nhóm rollback Orders về v2.
+1. Orders v3 emits `OrderCreatedV3`.
+2. Payment worker v4 already consumed part of the stream.
+3. Notification worker v3 understands only the old schema.
+4. The team rolls Orders back to v2.
 
-Queue vẫn có thể chứa event v3. Consumer cũ có thể tiếp tục lỗi nếu không hiểu payload. Cần xem:
+Queues may still hold v3 events. Old consumers can keep failing if they cannot parse those payloads. Check:
 
-- Schema version và event ID.
-- Producer version đã phát event.
-- Consumer group/offset hoặc ack state.
-- Message đã xử lý hay mới nhận/in-flight.
-- Side effect đã thực hiện.
-- DLQ, retry và replay policy.
-- Consumer cũ có thể bỏ qua field mới hay cần adapter/roll-forward?
+- Schema version and event IDs.
+- Producer version that emitted the events.
+- Consumer groups/offsets or ack state.
+- Processed vs. newly received/in-flight messages.
+- Side effects already executed.
+- DLQ, retry, and replay policies.
+- Whether old consumers ignore new fields or require an adapter/roll-forward.
 
-### Chiến lược an toàn
+### Safe strategies
 
-- Giữ event schema tương thích ngược trong cửa sổ hỗ trợ.
-- Deploy consumer hiểu cả schema cũ và mới trước khi producer phát schema mới.
-- Version hóa event và dùng schema registry/contract tests khi phù hợp.
-- Dùng idempotency/deduplication để replay không tạo side effect trùng.
-- Có thể pause consumer hoặc quarantine message khi payload lỗi.
-- Chỉ replay theo batch sau khi sửa consumer và xác minh nghiệp vụ.
+- Keep event schemas backward compatible within the support window.
+- Deploy consumers supporting both old and new schemas before producers emit the new schema.
+- Version events and use schema registries/contract tests where appropriate.
+- Use idempotency/deduplication so replays never duplicate side effects.
+- Pause consumers or quarantine malformed payloads when errors occur.
+- Replay in batches only after fixing consumers and verifying business rules.
 
-Không xóa queue hoặc reset offset tùy tiện để “quay lại”. Việc này có thể làm mất công việc hoặc xử lý lại giao dịch đã hoàn tất.
+Never purge queues or arbitrarily reset offsets to "go back." Doing so drops work or re-executes completed transactions.
 
-## 9. Tác động của partial rollback tới giao dịch phân tán
+## 9. Impact of partial rollback on distributed transactions
 
-Một workflow có thể đi qua nhiều service và region. Không có một transaction ACID duy nhất bao phủ toàn bộ side effect. Vì vậy, rollback service chỉ thay đổi code path tương lai; nó không tự đảo trạng thái của workflow đã tiến triển.
+A workflow may span multiple services and regions without a single ACID transaction covering all side effects. Rolling back a service changes only future code paths; it does not revert already-advanced workflow state.
 
-Ví dụ một order flow:
+Order flow example:
 
 ~~~text
 Create Order
@@ -280,321 +280,321 @@ Confirm Order
 Send Notification
 ~~~
 
-Nếu lỗi xảy ra sau bước authorize payment nhưng trước confirm order, rollback checkout không tự giải phóng inventory hoặc hủy authorization. Cần workflow state machine, idempotency và compensating action.
+If failure strikes after authorizing payment but before confirming the order, rolling back checkout does not release inventory or void authorization. You need workflow state machines, idempotency, and compensating actions.
 
-### Saga và compensation
+### Sagas and compensation
 
-Saga chia workflow thành các bước có hành động bù tương ứng:
+Sagas break workflows into steps paired with compensating actions:
 
-| Bước đã thực hiện | Hành động bù có thể có | Giới hạn |
-| --- | --- | --- |
-| Reserve inventory | Release reservation | Có thể hết hạn hoặc hàng đã được xử lý tiếp |
-| Authorize payment | Void authorization | Phụ thuộc provider và trạng thái giao dịch |
-| Capture payment | Refund | Không xóa lịch sử charge; có thể phát sinh phí/thời gian |
-| Create shipment | Cancel shipment | Có thể không hủy được khi hàng đã giao |
-| Send email | Không thể thu hồi email | Có thể gửi thông báo đính chính |
+| Completed step | Possible compensating action | Limitations |
+|---|---|---|
+| Reserve inventory | Release reservation | Reservation may expire or stock may already be picked |
+| Authorize payment | Void authorization | Depends on provider and transaction status |
+| Capture payment | Refund | Does not erase charge history; may incur fees/delay |
+| Create shipment | Cancel shipment | May be impossible once parcel is dispatched |
+| Send email | Cannot recall email | May send corrective notice |
 
-Compensation là một giao dịch nghiệp vụ mới, không phải undo vật lý. Chỉ thực hiện dựa trên trạng thái thực tế và quy tắc nghiệp vụ; không tự động refund/cancel mọi giao dịch chỉ vì service rollback.
+Compensation is a new business transaction, not a physical undo. Execute it only based on verified state and business rules; never blanket-refund/cancel transactions simply because a service rolled back.
 
-## 10. Rollback một region trong hệ thống multi-region
+## 10. Rolling back a single region in multi-region systems
 
-Multi-region có thể dùng active-active, active-passive, home-region theo tenant hoặc mô hình độc lập từng vùng. Cách rollback phụ thuộc routing và dữ liệu.
+Multi-region architectures may run active-active, active-passive, tenant home-region, or region-isolated models. Rollback mechanics depend on routing and data ownership.
 
-Các câu hỏi trước khi chuyển traffic khỏi region:
+Questions before shifting traffic out of a region:
 
-- Region đó có đang ghi dữ liệu authoritative không?
-- Replication lag và consistency hiện tại là bao nhiêu?
-- Region còn lại có đủ capacity nhận thêm traffic không?
-- Session, token, cache và sticky routing có phụ thuộc region không?
-- Có yêu cầu data residency hoặc locality không?
-- Background job/consumer có đang chạy đồng thời ở nhiều region không?
-- DNS/global load balancer có thời gian hội tụ bao lâu?
-- Có nguy cơ split-brain hoặc hai region cùng nhận quyền ghi không?
+- Is that region writing authoritative data?
+- What is the current replication lag and consistency state?
+- Do remaining regions have capacity for extra traffic?
+- Are sessions, tokens, caches, and sticky routing region-bound?
+- Do data residency or locality requirements apply?
+- Are background jobs/consumers running concurrently across regions?
+- How long do DNS/global load balancers take to converge?
+- Is there split-brain risk or two regions taking authoritative writes simultaneously?
 
 ### Active-passive
 
-Trong active-passive, region chính phục vụ traffic và region dự phòng nhận replication/standby. Rollback workload ở region chính có thể đơn giản hơn nếu vẫn giữ nguyên database authority. Nhưng nếu cần failover traffic sang passive, phải xác nhận dữ liệu đã replicate tới mốc cần thiết và promotion database được điều phối đúng.
+In active-passive, the primary region serves traffic while standby receives replication. Rolling back workloads in the primary region can be simpler if database authority stays put. However, failing traffic over to passive requires verifying replication caught up to the target point and coordinating database promotion properly.
 
 ### Active-active
 
-Trong active-active, nhiều region cùng nhận traffic và có thể ghi dữ liệu. Đưa một region về version cũ có thể tạo version skew với các region còn lại. Cần bảo đảm API/event/schema tương thích, conflict resolution và idempotency. Nếu region lỗi vẫn phát event hoặc ghi dữ liệu sai, có thể cần isolate writer trước khi đổi route.
+In active-active, multiple regions serve traffic and write data concurrently. Reverting one region creates version skew against others. Ensure API/event/schema compatibility, conflict resolution, and idempotency. If the failing region keeps emitting bad events or writes, isolate its writers before shifting routes.
 
 ### Home-region / tenant affinity
 
-Nếu mỗi tenant có home region, có thể rollback service trong region đó hoặc chuyển tenant sang region khác. Nhưng việc chuyển tenant cần xét dữ liệu, session, key, encryption, job và quyền ghi; không chỉ đổi DNS.
+If each tenant has a home region, you can roll back the service in that region or migrate tenants elsewhere. Moving tenants requires accounting for data, sessions, keys, encryption, jobs, and write authority—never just DNS changes.
 
-## 11. Điều phối traffic khi rollback một phần
+## 11. Coordinating traffic during partial rollback
 
-Routing là cách phổ biến để giới hạn candidate hoặc region bị lỗi. Tuy nhiên, cần xác định chính xác lớp điều khiển traffic.
+Routing is the common lever to isolate a failing candidate or region. Pinpoint the exact traffic control layer.
 
-| Cơ chế | Phạm vi | Điểm cần xác minh |
-| --- | --- | --- |
-| Kubernetes Service selector | Pod trong một cluster | Label/endpoint và readiness |
-| Ingress/Gateway route | Host/path/header/backend | Route accepted, backend health và cache |
-| Service mesh | Service-to-service, subset/weight | Destination rule, retry, timeout, mTLS và endpoint |
-| Regional load balancer | Backend/zone/region | Health, weight và connection drain |
-| Global traffic manager/DNS | Region hoặc origin | TTL, propagation, health policy và client cache |
-| Feature flag/cohort routing | Tenant/client/feature | Flag consistency, fallback và audit |
+| Mechanism | Scope | What to verify |
+|---|---|---|
+| Kubernetes Service selector | Pods within one cluster | Labels/endpoints and readiness |
+| Ingress/Gateway route | Host/path/header/backend | Route accepted, backend health, caches |
+| Service mesh | Service-to-service, subsets/weights | Destination rules, retries, timeouts, mTLS, endpoints |
+| Regional load balancer | Backends/zones/regions | Health, weights, connection draining |
+| Global traffic manager/DNS | Regions or origins | TTL, propagation, health policies, client caches |
+| Feature flag/cohort routing | Tenants/clients/features | Flag consistency, fallbacks, audit |
 
-### Trình tự route rollback
+### Route rollback sequence
 
-1. Xác định traffic đang đi tới candidate nào và tỷ lệ thực tế.
-2. Dừng tăng traffic và freeze rollout.
-3. Xác nhận stable backend healthy, đủ capacity và tương thích state.
-4. Chuyển traffic theo từng bước hoặc đưa candidate về 0% tùy severity.
-5. Theo dõi route convergence, in-flight request và error/latency.
-6. Giữ candidate isolated để điều tra, tránh xóa trước khi thu thập bằng chứng.
-7. Đối soát request đã vào candidate nhưng chưa hoàn tất.
+1. Determine which candidate receives traffic and actual percentages.
+2. Stop ramping traffic and freeze rollouts.
+3. Confirm stable backends are healthy, have capacity, and are state-compatible.
+4. Shift traffic stepwise or drop candidate to 0% depending on severity.
+5. Watch route convergence, in-flight requests, and errors/latency.
+6. Keep the candidate isolated for investigation rather than deleting before capturing evidence.
+7. Reconcile requests that entered the candidate without completing.
 
-Không giả định thay đổi DNS hoặc load balancer có hiệu lực tức thì. Keep-alive, connection pooling, DNS cache và session affinity có thể giữ request ở backend cũ một thời gian.
+Never assume DNS or load balancer edits take effect instantaneously. Keep-alives, connection pools, DNS caches, and session affinity can keep sending requests to the old backend for a while.
 
-## 12. Thứ tự rollback trong dependency graph
+## 12. Rollback ordering across a dependency graph
 
-Không có thứ tự duy nhất cho mọi hệ thống. Tuy nhiên, một nguyên tắc hữu ích là **ngăn tác động sai tiếp tục trước, sau đó đưa traffic về đường tương thích, cuối cùng mới thay artifact/state**.
+No single ordering fits every architecture. Still, a sound guiding principle is **stop further bad mutations first, route traffic back to compatible paths next, and only then swap artifacts/state**.
 
-Một trình tự tham khảo:
+Reference sequence:
 
-1. Pause promotion và chặn rollout tiếp theo.
-2. Disable feature hoặc dừng producer tạo dữ liệu/event mới nếu đó là nguồn gây lỗi.
-3. Pause consumer/worker có nguy cơ tạo side effect sai; giữ message an toàn.
-4. Xác minh backend stable và dependency còn capacity.
-5. Chuyển traffic/route khỏi candidate hoặc region lỗi.
-6. Rollback service độc lập nếu state và contract cho phép.
-7. Xử lý message, in-flight transaction và workflow đã bắt đầu.
-8. Đánh giá data repair, compensation hoặc roll-forward.
-9. Reconcile các region/service và mở lại traffic theo chặng.
-10. Xác nhận SLO và business invariants trước khi đóng incident.
+1. Pause promotion and block subsequent rollouts.
+2. Disable features or halt producers generating bad data/events if they are the fault source.
+3. Pause consumers/workers risking wrong side effects; preserve messages safely.
+4. Confirm stable backends and dependencies have capacity.
+5. Shift traffic/routes away from failing candidates or regions.
+6. Roll back independent services if state and contracts allow.
+7. Handle backlogged messages, in-flight transactions, and started workflows.
+8. Evaluate data repair, compensation, or roll-forward.
+9. Reconcile across regions/services and reopen traffic in stages.
+10. Confirm SLOs and business invariants before closing the incident.
 
-Trong một số tình huống, phải rollback consumer trước producer; trong tình huống khác, phải dừng producer trước để ngăn thêm event không tương thích. Quyết định dựa trên dependency graph, queue state và side effect. Không áp dụng trình tự máy móc.
+Sometimes consumers must roll back before producers; other times producers must stop first to avoid emitting more incompatible events. Base ordering on the dependency graph, queue state, and side effects—never apply a blind checklist.
 
-## 13. Chọn rollback hay roll-forward cho một phần hệ thống
+## 13. Choosing rollback or roll-forward for part of a system
 
-| Điều kiện | Partial rollback phù hợp khi | Roll-forward thường phù hợp khi |
-| --- | --- | --- |
-| Artifact | Phiên bản cũ còn chạy được và có capacity | Code cũ không còn tương thích với state hiện tại |
-| API/event | Contract cũ vẫn được hỗ trợ | Event/schema mới đã phát và consumer cần hiểu format mới |
-| Database | Schema giữ backward compatibility | Migration phá hủy hoặc dữ liệu đã chuyển không thể đảo |
-| Side effect | Chưa có hoặc đã xác định được cách xử lý | Giao dịch đã xảy ra và cần sửa logic tiếp theo |
-| Region | Region khác có thể nhận traffic an toàn | Dữ liệu/authority chưa sẵn sàng để chuyển |
-| Shared dependency | Stable không bị tải quá mức | Rollback làm tăng tải hoặc gây version conflict |
-| Khả năng kiểm chứng | Có thể đo rõ traffic/state sau rollback | Cần bản sửa mới để đưa toàn bộ thành phần về trạng thái hợp lệ |
+| Dimension | Partial rollback fits when | Roll-forward usually fits when |
+|---|---|---|
+| Artifact | Old version runs cleanly and has capacity | Old code is incompatible with current state |
+| API/events | Old contracts remain supported | New events/schemas emitted and consumers need new handling |
+| Database | Schema kept backward compatibility | Destructive migration or irreversible data transformation ran |
+| Side effects | None occurred or handling is clear | Transactions happened and downstream logic must fix forward |
+| Region | Another region can absorb traffic safely | Data/authority not ready to fail over |
+| Shared dependency | Stable is not overloaded | Rollback increases load or creates version conflicts |
+| Verifiability | Traffic/state post-rollback can be clearly measured | A new fix is needed to align components to valid state |
 
-### Những trường hợp không nên rollback mù quáng
+### Cases where blind rollback must be avoided
 
-- Service cũ không hiểu schema/event mới.
-- Migration đã xóa dữ liệu mà code cũ cần.
-- Producer đã phát event mà consumer cũ không parse được.
-- Payment hoặc side effect đã commit và rollback sẽ tạo giao dịch lặp.
-- Region dự phòng chưa có dữ liệu tới mốc cần thiết.
-- Stable backend không đủ capacity nhận traffic.
-- Phiên bản cũ chứa lỗ hổng bảo mật hoặc đã bị ngừng hỗ trợ.
+- Old service cannot parse new schemas/events.
+- A migration deleted data needed by old code.
+- Producers emitted events old consumers cannot deserialize.
+- Payments or side effects committed and rolling back risks duplicates.
+- Backup region lacks replication up to the needed point.
+- Stable backend lacks capacity for returning traffic.
+- Old version contains security vulnerabilities or is decommissioned.
 
-Trong các trường hợp này, ưu tiên containment, giữ state, roll-forward hoặc migration bù có kiểm soát.
+In these cases, prioritize containment, preserve state, roll forward, or execute controlled compensating migrations.
 
-## 14. Orchestration và quản lý release nhiều service/region
+## 14. Orchestration and release management across services/regions
 
-Một release nhiều thành phần nên có release manifest hoặc record mô tả version mong muốn, dependency và trạng thái thực tế ở từng nơi.
+A multi-component release should have a release manifest/record capturing desired versions, dependencies, and actual state everywhere.
 
-Thông tin nên bao gồm:
+Information to track:
 
-- Release ID và artifact digest của từng service.
-- Cluster/region/namespace và trạng thái rollout.
-- API contract, schema và event version.
-- Dependency graph và thứ tự rollout.
-- Traffic weight/cohort routing.
-- Migration ID và trạng thái data backfill.
-- Feature flag/config version.
-- Gate, soak window và quyết định promote/rollback.
-- Owner của service, region và dữ liệu.
+- Release ID and artifact digest per service.
+- Cluster/region/namespace and rollout status.
+- API contracts, schemas, and event versions.
+- Dependency graph and rollout ordering.
+- Traffic weights/cohort routing.
+- Migration IDs and data backfill progress.
+- Feature flags/config versions.
+- Gates, soak windows, and promote/rollback decisions.
+- Service, region, and data owners.
 
-### Không đồng nhất release ID với một version duy nhất
+### Do not equate a release ID with a single uniform version number
 
-Một release tổng thể có thể chứa nhiều version service khác nhau. Ví dụ:
+An overall release can legitimately comprise heterogeneous service versions. Example:
 
-| Thành phần | Stable | Candidate | Trạng thái sau partial rollback |
-| --- | --- | --- | --- |
+| Component | Stable | Candidate | State after partial rollback |
+|---|---|---|---|
 | Gateway | v2 | v3 | v2 |
 | Checkout | v4 | v5 | v4 |
-| Pricing | v2 | v3 | v3 (giữ lại) |
+| Pricing | v2 | v3 | v3 (kept) |
 | Payment worker | v3 | v4 | v3 |
-| Orders schema | v6 | v7 | v7 (giữ schema mở rộng) |
+| Orders schema | v6 | v7 | v7 (expanded schema kept) |
 
-Đây có thể là một trạng thái hợp lệ nếu Checkout v4 tương thích với Pricing v3 và Orders schema v7. Không cần ép mọi thành phần quay về cùng một số version. Cần ghi lại combination đã được kiểm chứng để vận hành và điều tra.
+This can be a completely valid state if Checkout v4 works with Pricing v3 and Orders schema v7. There is no need to force every component back to the same version number. Document verified combinations for operations and investigation.
 
-### Orchestrator nên có guardrail
+### Orchestrator guardrails
 
-- Chỉ cho phép promote nếu dependency contract đạt.
-- Chặn contract migration khi còn consumer cũ.
-- Không rollback service nếu state compatibility chưa được xác nhận.
-- Có lock/lease để tránh hai pipeline thay route cùng lúc.
-- Ghi audit log cho traffic weight và release state.
-- Hỗ trợ pause/hold theo service hoặc region.
-- Có health gate và timeout rõ ràng.
-- Hiển thị trạng thái partial rollout/partial rollback thay vì một nhãn success/failure tổng quát.
+- Allow promotion only when dependency contracts pass.
+- Block contract migrations while old consumers remain active.
+- Prevent rolling back a service if state compatibility is unverified.
+- Use locks/leases so two pipelines cannot mutate routes concurrently.
+- Audit-log traffic weights and release states.
+- Support per-service or per-region pause/hold.
+- Enforce clear health gates and timeouts.
+- Surface partial rollout/partial rollback states rather than a single coarse pass/fail label.
 
-## 15. Observability khi rollback một phần
+## 15. Observability during partial rollback
 
-Sau partial rollback, dashboard phải cho thấy phiên bản nào đang phục vụ ở đâu và request/event đi qua tổ hợp version nào.
+After a partial rollback, dashboards must show which versions serve where and which version combinations requests/events traverse.
 
-Các chiều telemetry cần có:
+Required telemetry dimensions:
 
-- Service name, service version, release ID và artifact digest.
-- Region, cluster, namespace, zone và route/backend.
-- API version, event schema version và client version.
-- Stable/candidate subset hoặc traffic cohort.
-- Error rate, latency percentile, traffic share và saturation.
-- Dependency call target/version và timeout/retry.
-- Queue lag, oldest message age, DLQ, consumer group/offset.
-- Data replication lag, conflict và reconciliation status.
-- Workflow/transaction state và side effect status.
+- Service name, service version, release ID, and artifact digest.
+- Region, cluster, namespace, zone, and route/backend.
+- API version, event schema version, and client version.
+- Stable/candidate subsets or traffic cohorts.
+- Error rate, latency percentiles, traffic share, and saturation.
+- Dependency call targets/versions and timeouts/retries.
+- Queue lag, oldest message age, DLQs, consumer groups/offsets.
+- Data replication lag, conflicts, and reconciliation status.
+- Workflow/transaction states and side-effect statuses.
 
-### So sánh trước và sau rollback
+### Before-and-after rollback checks
 
-| Chỉ số | Trước rollback | Sau rollback cần xác nhận |
-| --- | --- | --- |
-| Candidate traffic | Tỷ lệ request vào version lỗi | Về 0 hoặc mức được phê duyệt |
-| Stable traffic | Tải trên backend ổn định | Tăng trong capacity và không gây saturation |
-| Errors | Lỗi theo service/region/version | Giảm về baseline |
-| Latency | p95/p99 theo route và region | Phục hồi trong SLO |
-| Dependency | Pool, DB, cache, downstream load | Không bị quá tải do traffic chuyển dồn |
-| Queue/event | Lag, retry, DLQ và in-flight | Consumer progress trở lại, không mất/duplicate |
-| Data | Mismatch, schema version, replication lag | Invariant được xác minh và có recovery owner |
+| Signal | Before rollback | To confirm after rollback |
+|---|---|---|
+| Candidate traffic | Share hitting faulty version | Drops to 0 or approved cap |
+| Stable traffic | Load on stable backends | Rises within capacity without saturation |
+| Errors | Errors by service/region/version | Returns to baseline |
+| Latency | p95/p99 by route and region | Recovers within SLO |
+| Dependencies | Pool, DB, cache, downstream load | Not overloaded by shifted traffic |
+| Queues/events | Lag, retries, DLQs, in-flight | Consumers progress cleanly without loss/duplicates |
+| Data | Mismatches, schema version, replication lag | Invariants verified and recovery owner assigned |
 
-Không chỉ nhìn metric tổng toàn hệ thống. Một region có thể vẫn lỗi trong khi tổng error rate giảm do traffic vùng đó nhỏ.
+Never look solely at global aggregate metrics. One small region can stay broken while the global error rate drops.
 
-## 16. Kiểm soát session, cache và kết nối dài
+## 16. Controlling sessions, caches, and long-lived connections
 
-Partial rollback có thể làm một client liên tục đi tới nhiều version hoặc region khác nhau. Cần đánh giá:
+Partial rollback can cause a client to hit different versions or regions across requests. Evaluate:
 
-- Session có được chia sẻ giữa version/region không?
-- Cookie/token có chứa version, key ID hoặc region affinity không?
-- Cache key có namespace theo schema/version không?
-- Connection pool hoặc keep-alive có giữ kết nối tới backend cũ không?
-- WebSocket/gRPC stream có cần drain hoặc reconnect không?
-- Sticky session có làm user tiếp tục đi tới candidate lỗi không?
-- Distributed lock/lease có owner ở region đang rollback không?
+- Are sessions shared across versions/regions?
+- Do cookies/tokens encode versions, key IDs, or region affinity?
+- Are cache keys namespaced by schema/version?
+- Do connection pools or keep-alives hold connections to old backends?
+- Do WebSocket/gRPC streams require draining or reconnection?
+- Do sticky sessions keep pinning users to a faulty candidate?
+- Do distributed locks/leases have owners in the rolled-back region?
 
-Nếu session format thay đổi, giữ khả năng đọc session cũ trong rollback window. Nếu cache schema thay đổi, dùng namespace/version hoặc dual-read có kiểm soát. Không xóa cache dùng chung chỉ để ép tất cả instance nạp lại nếu việc đó có thể tạo cache stampede.
+If session formats changed, preserve old-session reading within the rollback window. If cache schemas changed, use versioned namespaces or controlled dual-reads. Never wipe shared caches solely to force reloads if doing so risks a cache stampede.
 
-## 17. Rủi ro đặc thù khi rollback region
+## 17. Region-specific rollback risks
 
-| Rủi ro | Tình huống | Kiểm soát |
-| --- | --- | --- |
-| Data loss | Region đích chưa replicate các write mới nhất | Kiểm tra replication position/lag và RPO trước failover |
-| Split-brain | Hai region cùng nhận quyền ghi authoritative | Fencing token, leader/lease và quy trình promote rõ |
-| Duplicate processing | Hai region cùng chạy consumer/job | Idempotency, ownership partition và distributed coordination |
-| Session loss | Session/cache local không có ở region nhận traffic | Shared session hoặc re-auth/recovery flow |
-| Data residency | Tenant bị chuyển sang region không được phép lưu dữ liệu | Policy routing theo residency và legal boundary |
-| Capacity overload | Region khỏe nhận toàn bộ traffic vùng lỗi | Load test, headroom, staged traffic shift và admission control |
-| DNS convergence | Client vẫn kết nối origin cũ | TTL, health-based routing, connection drain và verification |
-| Event ordering | Replication/replay làm event đến sai thứ tự | Sequence/version, idempotency và reconciliation |
+| Risk | Scenario | Control |
+|---|---|---|
+| Data loss | Target region has not replicated latest writes | Check replication position/lag and RPO before failover |
+| Split-brain | Two regions accept authoritative writes simultaneously | Fencing tokens, leader/leases, explicit promotion procedures |
+| Duplicate processing | Two regions run consumers/jobs concurrently | Idempotency, partition ownership, distributed coordination |
+| Session loss | Local sessions/caches missing in receiving region | Shared sessions or re-auth/recovery flows |
+| Data residency | Tenant shifted to region barred from storing its data | Residency-aware routing policies and legal boundaries |
+| Capacity overload | Healthy region receives full traffic from failed region | Load testing, headroom, staged traffic shifts, admission control |
+| DNS convergence | Clients keep hitting old origin | TTLs, health-based routing, connection draining, verification |
+| Event ordering | Replication/replay delivers events out of order | Sequences/versions, idempotency, reconciliation |
 
-Failover và rollback region là hai thao tác liên quan nhưng khác nhau. Failover chuyển phục vụ sang region khác; rollback đưa một phần artifact/config về version trước. Có thể cần failover trước để giảm tác động rồi mới rollback service ở region lỗi.
+Regional failover and regional rollback are related yet distinct. Failover shifts serving to another region; rollback reverts a subset of artifacts/configs to a prior version. Sometimes failover comes first to cut impact before rolling back services in the broken region.
 
-## 18. Runbook cho partial rollback
+## 18. Partial rollback runbook
 
-Runbook cần nêu rõ phạm vi, điều kiện tương thích và thứ tự hành động. Một mẫu có thể dùng:
+Runbooks must specify scope, compatibility checks, and action order. A template:
 
 ### A. Declare and contain
 
-1. Xác định incident, release ID, service/region/cohort bị ảnh hưởng.
-2. Chỉ định incident commander và service/data owners.
-3. Pause rollout/promotion và ngăn pipeline khác thay đổi cùng dependency.
-4. Dừng producer/worker/feature gây side effect sai nếu cần.
-5. Lưu log, trace, event ID, release state và dữ liệu bằng chứng.
+1. Confirm incident, release ID, and affected services/regions/cohorts.
+2. Assign incident commander and service/data owners.
+3. Pause rollouts/promotions and lock other pipelines off shared dependencies.
+4. Halt producers/workers/features emitting bad side effects if needed.
+5. Preserve logs, traces, event IDs, release state, and evidence.
 
 ### B. Assess compatibility
 
-1. Vẽ dependency graph của thành phần lỗi.
-2. Xác định caller/provider version đang hoạt động.
-3. Kiểm tra API, schema, event và cache compatibility.
-4. Xác định transaction, message và side effect đã hoàn tất/in-flight.
-5. Xác nhận backend/region stable có đủ capacity.
-6. Quyết định rollback, roll-forward, compensation hoặc isolate.
+1. Map the dependency graph of the failing component.
+2. Identify active caller/provider versions.
+3. Check API, schema, event, and cache compatibility.
+4. Inventory completed and in-flight transactions, messages, and side effects.
+5. Verify stable backends/regions have sufficient capacity.
+6. Decide on rollback, roll-forward, compensation, or isolation.
 
 ### C. Execute scoped rollback
 
-1. Chọn phạm vi nhỏ nhất đáp ứng mục tiêu giảm tác động.
-2. Chuyển traffic/weight hoặc route theo kế hoạch.
-3. Rollback artifact/config chỉ khi state tương thích.
-4. Pause/replay queue theo policy và kiểm tra idempotency.
-5. Không thay đổi database/region authority nếu chưa có quyết định data owner.
-6. Theo dõi từng bước và dừng nếu metric/data gate không đạt.
+1. Pick the smallest scope meeting impact-reduction goals.
+2. Shift traffic/weights or routes per plan.
+3. Roll back artifacts/configs only when state is compatible.
+4. Pause/replay queues per policy and verify idempotency.
+5. Do not alter database/region authority without data owner approval.
+6. Monitor each step and halt if metrics/data gates fail.
 
 ### D. Reconcile and verify
 
-1. Đối soát request, transaction, event và side effect.
-2. Kiểm tra replication lag, conflict và consistency theo region.
-3. Xác nhận stable/candidate version map đúng dự kiến.
-4. Chạy critical journey và contract tests.
-5. Theo dõi SLO, queue và dependency sau khi chuyển traffic.
-6. Ghi rủi ro còn lại, owner, deadline và điều kiện đóng incident.
+1. Reconcile requests, transactions, events, and side effects.
+2. Check replication lag, conflicts, and per-region consistency.
+3. Confirm actual stable/candidate version maps match intent.
+4. Run critical journeys and contract tests.
+5. Monitor SLOs, queues, and dependencies after traffic shifts.
+6. Document residual risks, owners, deadlines, and closure criteria.
 
-## 19. Ví dụ quyết định: rollback Checkout ở một region
+## 19. Decision example: rolling back Checkout in one region
 
-**Bối cảnh:** hệ thống thương mại điện tử có Region A và Region B. Checkout v5 được rollout ở cả hai vùng. Region A ổn định; Region B có lỗi tạo đơn do v5 gửi field mới delivery_window tới Pricing v2, nhưng Pricing v2 tại Region B chưa hỗ trợ field đó. Orders schema v7 đã được expand và tương thích với checkout v4/v5. Một số đơn test đã được tạo, chưa có payment capture.
+**Context:** An e-commerce platform runs Region A and Region B. Checkout v5 rolled out to both regions. Region A is healthy; Region B fails order creation because v5 sends a new `delivery_window` field to Pricing v2, which in Region B does not support that field yet. Orders schema v7 was expanded and is compatible with both checkout v4 and v5. Some test orders were created, with no payment captures yet.
 
-### Phần A — Đánh giá
+### Part A — Assess
 
-1. Xác nhận lỗi chỉ xảy ra ở Region B và route/request bị ảnh hưởng.
-2. Kiểm tra Pricing v2 và Checkout v4 có tương thích không.
-3. Xác nhận schema v7 vẫn hỗ trợ Checkout v4.
-4. Kiểm tra queue/event đã phát từ Checkout v5 và consumer có hiểu không.
-5. Kiểm tra order test, idempotency và payment state.
-6. Xác nhận Region A không phụ thuộc vào route lỗi của Region B.
+1. Confirm failures occur only in Region B and identify affected routes/requests.
+2. Check compatibility between Pricing v2 and Checkout v4.
+3. Confirm schema v7 still supports Checkout v4.
+4. Inspect queues/events emitted by Checkout v5 and whether consumers understand them.
+5. Check test orders, idempotency, and payment state.
+6. Confirm Region A does not depend on Region B's failing routes.
 
-### Phần B — Chọn phương án
+### Part B — Choose approach
 
-Nếu Checkout v4 có thể đọc/ghi schema v7 và tương thích với Pricing v2, route riêng Region B về Checkout v4. Giữ Region A ở v5 và giữ schema v7. Nếu Checkout v4 không hiểu event đã phát, cần giữ consumer adapter/roll-forward để xử lý event cũ/mới trước khi hoàn tất rollback.
+If Checkout v4 can read/write schema v7 and works with Pricing v2, route Region B exclusively back to Checkout v4. Keep Region A on v5 and keep schema v7. If Checkout v4 cannot parse emitted events, retain a consumer adapter/roll-forward to drain old/new events before completing rollback.
 
-### Phần C — Thực thi
+### Part C — Execute
 
-1. Pause rollout v5 tại Region B.
-2. Giữ Region A ở trạng thái hiện tại.
-3. Đưa traffic Region B về Checkout v4 theo từng bước.
-4. Xác minh gateway/load balancer đã route đúng.
-5. Theo dõi error/latency và capacity của Checkout v4.
-6. Xử lý in-flight request và event v5 theo contract.
-7. Đối soát đơn test và payment sandbox.
+1. Pause v5 rollout in Region B.
+2. Leave Region A untouched.
+3. Shift Region B traffic back to Checkout v4 stepwise.
+4. Verify gateways/load balancers route properly.
+5. Monitor Checkout v4 errors/latency and capacity.
+6. Handle in-flight requests and v5 events per contracts.
+7. Reconcile test orders and sandbox payments.
 
-### Phần D — Xác nhận
+### Part D — Verify
 
-1. Region B không còn request vào Checkout v5 ngoài phạm vi điều tra.
-2. Checkout v4 xử lý thành công với Pricing v2 và Orders schema v7.
-3. Region A tiếp tục phục vụ v5 bình thường.
-4. Queue/consumer không có DLQ hoặc lag bất thường.
-5. Data consistency và SLO đạt.
-6. Ghi version map thực tế và kế hoạch sửa Pricing/Checkout trước lần rollout tiếp theo.
+1. Region B receives zero Checkout v5 requests outside investigation scope.
+2. Checkout v4 succeeds with Pricing v2 and Orders schema v7.
+3. Region A continues serving v5 normally.
+4. Queues/consumers show no DLQ spikes or abnormal lag.
+5. Data consistency and SLOs pass.
+6. Record the actual version map and plan Pricing/Checkout fixes before the next rollout.
 
-### Phiếu ghi kết quả
+### Result log sheet
 
-| Hạng mục | Bằng chứng cần lưu |
-| --- | --- |
-| Scope | Service, region, tenant/cohort và release bị ảnh hưởng |
-| Dependency | Caller/provider graph và các version đang chạy |
-| Compatibility | API/schema/event/cache matrix cho các version còn lại |
-| Traffic | Route/weight trước và sau, backend health, convergence |
-| Data | Migration version, record/event/transaction state |
-| Side effects | Payment, inventory, notification và job đã thực hiện |
-| Recovery | Artifact rollback, route rollback, roll-forward hoặc compensation |
-| Observability | Errors, latency, traffic, saturation, queue và replication |
-| Verification | Critical journey, data reconciliation và SLO |
-| Follow-up | Owner, known risk, deadline và release combination đã xác nhận |
+| Item | Evidence to retain |
+|---|---|
+| Scope | Affected services, regions, tenants/cohorts, and releases |
+| Dependency | Caller/provider graph and running versions |
+| Compatibility | API/schema/event/cache matrix for remaining versions |
+| Traffic | Before/after routes/weights, backend health, convergence |
+| Data | Migration versions, record/event/transaction state |
+| Side effects | Executed payments, inventory, notifications, and jobs |
+| Recovery | Artifact rollback, route rollback, roll-forward, or compensation |
+| Observability | Errors, latency, traffic, saturation, queues, replication |
+| Verification | Critical journeys, data reconciliation, SLOs |
+| Follow-up | Owners, known risks, deadlines, verified release combination |
 
-## 20. Tiêu chí hoàn thành bài thực hành
+## 20. Lab completion criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Giải thích vì sao hệ thống phân tán có thể cần rollback một phần.
-2. Phân biệt artifact, service, component, traffic, region và data rollback.
-3. Lập dependency graph và compatibility matrix cho version skew.
-4. Đánh giá blast radius và chọn phạm vi rollback nhỏ nhất an toàn.
-5. Kiểm tra API, database schema, event và cache compatibility trước rollback.
-6. Xử lý transaction, queue, side effect và saga compensation.
-7. Phân tích khác biệt active-passive, active-active và tenant/home-region khi rollback vùng.
-8. Điều phối traffic qua Service, Gateway, mesh, regional/global load balancer hoặc feature flag.
-9. Chọn rollback hay roll-forward dựa trên state và khả năng tương thích.
-10. Xây runbook, orchestration guardrail và telemetry cho partial rollback.
-11. Đối soát dữ liệu và xác minh SLO sau khi các service/region chạy phiên bản khác nhau.
+1. Explain why distributed systems often require partial rollbacks.
+2. Distinguish artifact, service, component, traffic, region, and data rollbacks.
+3. Build dependency graphs and compatibility matrices for version skew.
+4. Assess blast radius and select the smallest safe rollback scope.
+5. Verify API, database schema, event, and cache compatibility prior to rollback.
+6. Handle distributed transactions, queues, side effects, and saga compensation.
+7. Analyze differences across active-passive, active-active, and tenant/home-region regional rollbacks.
+8. Orchestrate traffic via Services, Gateways, meshes, regional/global load balancers, or feature flags.
+9. Choose rollback vs. roll-forward based on state and compatibility.
+10. Build runbooks, orchestration guardrails, and telemetry for partial rollbacks.
+11. Reconcile data and verify SLOs while services/regions run heterogeneous versions.
 
-Trong hệ thống nhiều dịch vụ hoặc nhiều vùng, trạng thái phục hồi đúng không nhất thiết là mọi thành phần cùng quay về một release number. Điều cần đạt là tổ hợp service, API, schema, event và region còn lại tương thích, traffic đi đúng nơi, dữ liệu nhất quán theo yêu cầu nghiệp vụ và các side effect đã được xử lý. Khi dependency graph, compatibility matrix và runbook được chuẩn bị trước, partial rollback có thể giảm blast radius mà không tạo ra một trạng thái phân tán khó kiểm soát hơn sự cố ban đầu.
+In multi-service or multi-region systems, a valid recovered state does not necessarily mean every component reverted to the same release number. What matters is that the remaining combination of services, APIs, schemas, events, and regions is compatible, traffic flows to the right targets, data matches business invariants, and side effects are accounted for. When dependency graphs, compatibility matrices, and runbooks are prepared ahead of time, partial rollback shrinks blast radius without creating a distributed state harder to control than the original incident.

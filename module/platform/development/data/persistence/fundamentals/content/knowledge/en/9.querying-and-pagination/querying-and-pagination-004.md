@@ -1,73 +1,73 @@
-# Kết hợp dữ liệu và tổng hợp ở mức khái niệm
+# Combining Data and Aggregating Conceptually
 
-## 1. Một câu hỏi nghiệp vụ có thể cần nhiều bảng
+## 1. A Business Question May Require Multiple Tables
 
-Ứng dụng Java quản lý đơn hàng thường lưu **khách hàng**, **đơn hàng** và **dòng hàng** trong các bảng khác nhau. Cách tách bảng này giúp biểu diễn quan hệ và tránh lặp thông tin: tên khách hàng không cần sao chép vào mọi dòng hàng, còn một đơn có thể chứa nhiều sản phẩm.
+A Java order-management application typically stores **customers**, **orders**, and **order lines** in separate tables. Splitting tables models relationships and avoids duplicating information: a customer's name does not need to be copied onto every line item, and a single order can contain many products.
 
-Khi hiển thị trang “Khách hàng và tổng doanh thu đơn đã thanh toán”, ứng dụng phải trả lời đồng thời ba câu hỏi:
+When rendering a "Customers and Paid Order Revenue" page, the application must answer three questions at once:
 
-1. **Khách hàng nào** thuộc tổ chức đang đăng nhập?
-2. **Đơn hàng nào** thuộc mỗi khách hàng và đáp ứng điều kiện đã thanh toán?
-3. **Có bao nhiêu đơn và tổng số tiền là bao nhiêu** cho từng khách hàng?
+1. **Which customers** belong to the currently logged-in organization?
+2. **Which orders** belong to each customer and meet the paid condition?
+3. **How many orders and what total amount** apply to each customer?
 
-Đó là bài toán **kết hợp dữ liệu (JOIN)** và **tổng hợp dữ liệu (aggregation)**. Trong SQL, JOIN xây dựng tập hàng biểu diễn quan hệ giữa các nguồn; các hàm như `COUNT`, `SUM`, `AVG` kết hợp nhiều hàng thành thông tin ở mức nhóm.
+This is the problem of **combining data (JOIN)** and **aggregating data (aggregation)**. In SQL, JOIN constructs a row set representing relationships between sources; functions like `COUNT`, `SUM`, and `AVG` combine multiple rows into group-level information.
 
-Nếu làm thiếu cẩn thận, ứng dụng có thể:
+Without care, the application can:
 
-- Không hiển thị khách hàng chưa có đơn vì chọn sai loại JOIN.
-- Đếm một đơn nhiều lần khi JOIN thêm các dòng hàng.
-- Trả sai tổng tiền dù từng câu SQL riêng lẻ đều chạy thành công.
-- Lọc dữ liệu tenant khác ở Java sau khi đã tải vào bộ nhớ.
-- Phân trang trên **dòng kết quả JOIN** thay vì trên **khách hàng hoặc đơn hàng**.
-- Gọi một truy vấn con cho từng hàng cha và gây N+1.
+- Omit customers with no orders by picking the wrong JOIN type.
+- Count the same order multiple times after joining order lines.
+- Return wrong total amounts even though every individual SQL query executes without errors.
+- Filter out other tenants' data in Java after already loading it into memory.
+- Paginate over **JOIN result rows** instead of over **customers or orders**.
+- Fire a subquery for each parent row and cause N+1 queries.
 
-Bài học thuộc chương **Truy vấn và phân trang** trong module **DATA_PERSISTENCE_FUNDAMENTALS**. Mục tiêu là hiểu ý nghĩa của kết hợp/tổng hợp trước khi tối ưu, đồng thời thấy chúng liên quan thế nào tới thiết kế schema, ranh giới persistence trong Java, an toàn dữ liệu, nhất quán và hiệu năng.
+This lesson belongs to the **Querying and Pagination** chapter in the **DATA_PERSISTENCE_FUNDAMENTALS** module. The goal is to understand the semantics of joining and aggregating before optimizing, while seeing how they relate to schema design, persistence boundaries in Java, data security, consistency, and performance.
 
-> **Câu hỏi nền tảng trước mọi truy vấn:** “Một hàng trong kết quả cuối biểu diễn **một đối tượng gì** — một khách hàng, một đơn, một dòng hàng hay một nhóm thống kê?” Nếu không xác định được **mức hạt (granularity)**, truy vấn rất dễ đếm hoặc cộng sai.
+> **Foundational question before every query:** "What **single entity** does one row in the final result represent — one customer, one order, one line item, or one summary group?" Without knowing the **granularity**, queries easily miscount or over-sum.
 
-## 2. Tư duy theo tập hợp thay vì lặp từng phần tử trong Java
+## 2. Set-Based Thinking Instead of Iterating Element-by-Element in Java
 
-Trong code hướng đối tượng, người mới thường suy nghĩ:
-
-```text
-Lấy danh sách khách hàng
-  -> với từng khách: tìm các đơn đã thanh toán
-      -> với từng đơn: tìm các dòng hàng
-          -> cộng tiền, đếm số đơn
-```
-
-Cách viết này dễ hiểu ở quy mô nhỏ nhưng có thể tạo **N+1 truy vấn**: một SELECT khách hàng cộng thêm một SELECT cho từng khách, rồi cho từng đơn. Database quan hệ lại mạnh ở các phép xử lý **tập hợp**:
+In object-oriented code, newcomers often think like this:
 
 ```text
-Nguồn A (khách hàng) --JOIN theo khóa--> Nguồn B (đơn hàng)
-                                        |
-                                  WHERE / ON
-                                        |
-                                   GROUP BY
-                                        |
-                                  COUNT / SUM
-                                        |
-                               ORDER BY / LIMIT
-                                        |
-                                   DTO Java
+Fetch list of customers
+  -> for each customer: find paid orders
+      -> for each order: find order lines
+          -> sum amounts, count orders
 ```
 
-SQL biểu đạt **điều kiện và kết quả mong muốn**, còn bộ tối ưu truy vấn quyết định nhiều chi tiết thực thi như dùng chỉ mục, hash join hay nested loop. Ứng dụng Java vẫn quan trọng: xác thực tenant, định nghĩa use case, giao dịch, ánh xạ DTO, xử lý lỗi và quyết định dữ liệu tổng hợp có đủ mới hay không.
+This approach is easy to follow at small scale, but it can generate **N+1 queries**: one SELECT for customers, plus one SELECT per customer, and then one per order. Relational databases excel at **set-based** operations:
 
-**Không phải cứ một SQL là nhanh nhất.** Một JOIN tạo hàng triệu hàng hoặc một phép tổng hợp quét toàn bảng cũng có thể đắt. Nhưng nên bắt đầu bằng **mô hình kết quả đúng và truy vấn theo tập hợp**, rồi đo và điều chỉnh thay vì đem toàn bộ dữ liệu về JVM.
+```text
+Source A (customers) --JOIN by key--> Source B (orders)
+                                           |
+                                      WHERE / ON
+                                           |
+                                       GROUP BY
+                                           |
+                                     COUNT / SUM
+                                           |
+                                  ORDER BY / LIMIT
+                                           |
+                                       Java DTO
+```
 
-## 3. Bộ dữ liệu minh họa có thể thực hành trên PostgreSQL
+SQL expresses **the conditions and desired result**, while the query optimizer decides execution details such as indexes, hash joins, or nested loops. The Java application remains critical for authenticating tenants, defining use cases, managing transactions, mapping DTOs, handling errors, and deciding whether aggregated data is fresh enough.
 
-Ta dùng ba bảng thuộc cùng một tenant hoặc nhiều tenant:
+**A single SQL statement is not automatically the fastest.** A JOIN producing millions of rows or an aggregation scanning an entire table can still be expensive. However, you should start with **the right result model and set-based query**, then measure and tune rather than pulling everything into the JVM.
 
-- `demo_customers`: mỗi hàng là một khách hàng.
-- `demo_orders`: mỗi hàng là một đơn, thuộc một khách hàng.
-- `demo_order_lines`: mỗi hàng là một dòng sản phẩm thuộc một đơn.
+## 3. Sample Dataset to Practice on PostgreSQL
 
-Mỗi bảng có `tenant_id`. Khóa ghép giúp diễn đạt quan hệ trong phạm vi tenant, tránh một dòng hàng của tenant này trỏ tới đơn của tenant khác.
+We use three tables belonging to a single or multiple tenants:
+
+- `demo_customers`: each row is a customer.
+- `demo_orders`: each row is an order belonging to a customer.
+- `demo_order_lines`: each row is a product line belonging to an order.
+
+Each table has `tenant_id`. Composite keys express relationships within tenant boundaries, preventing a line item of one tenant from referencing an order of another tenant.
 
 ```sql
--- Chỉ chạy trong database học tập/có thể hủy.
+-- Run only in a learning/disposable database.
 CREATE TABLE demo_customers (
     tenant_id BIGINT NOT NULL,
     id BIGINT NOT NULL,
@@ -101,7 +101,7 @@ CREATE TABLE demo_order_lines (
 );
 ```
 
-### Tạo fixture có kết quả dễ tự tính
+### Creating Fixtures with Easy-to-Verify Results
 
 ```sql
 INSERT INTO demo_customers(tenant_id, id, display_name)
@@ -131,39 +131,39 @@ VALUES
     (2, 2101, 2001, 'BOOK',    1, 99.00);
 ```
 
-Đây là các số tiền **giả định để học truy vấn**. Chưa xét thuế, mã giảm giá, vận chuyển, hoàn tiền hay tỷ giá. Trong nghiệp vụ thật, phải xác định `total` có nghĩa gì trước khi dùng nó trong báo cáo.
+These amounts are **hypothetical figures for practicing queries**. Taxes, coupons, shipping, refunds, and exchange rates are not modeled. In real business logic, define what `total` means before using it in reports.
 
-Để theo dõi kết quả, ghi nhớ tập dữ liệu của **tenant 1**:
+To trace results, keep **tenant 1**'s dataset in mind:
 
-| Khách | Đơn | Trạng thái | Tổng đơn | Số dòng hàng |
+| Customer | Order | Status | Order total | Line count |
 | --- | --- | --- | ---: | ---: |
 | An (101) | 1001 | PAID | 120 | 2 |
 | An (101) | 1002 | NEW | 50 | 1 |
 | Binh (102) | 1003 | PAID | 90 | 1 |
-| Chi (103) | *Chưa có* | — | — | 0 |
+| Chi (103) | *None* | — | — | 0 |
 
-Khách `Dung` và đơn `2001` thuộc **tenant 2**, nên không xuất hiện trong báo cáo của tenant 1.
+Customer `Dung` and order `2001` belong to **tenant 2**, so they do not appear in tenant 1's report.
 
-## 4. Hiểu “mức hạt” của từng kết quả
+## 4. Understanding the "Granularity" of Each Result
 
-Trước khi JOIN hay GROUP BY, xác định một hàng có nghĩa gì:
+Before joining or grouping, define what a row means:
 
-| Tập dữ liệu | Một hàng đại diện | Ví dụ khóa xác định |
+| Dataset | One row represents | Example identifying key |
 | --- | --- | --- |
-| `demo_customers` | Một khách hàng trong tenant | `(tenant_id, id)` |
-| `demo_orders` | Một đơn hàng trong tenant | `(tenant_id, id)` |
-| `demo_order_lines` | Một dòng sản phẩm trong tenant | `(tenant_id, id)` |
-| Khách JOIN đơn | Một cặp khách–đơn phù hợp | Có thể nhiều hàng cho cùng khách |
-| Đơn JOIN dòng hàng | Một cặp đơn–dòng hàng phù hợp | Có thể nhiều hàng cho cùng đơn |
-| Báo cáo GROUP BY khách | Một nhóm khách | `(tenant_id, customer_id)` |
+| `demo_customers` | One customer within a tenant | `(tenant_id, id)` |
+| `demo_orders` | One order within a tenant | `(tenant_id, id)` |
+| `demo_order_lines` | One product line within a tenant | `(tenant_id, id)` |
+| Customers JOIN orders | One matching customer–order pair | May have multiple rows per customer |
+| Orders JOIN order lines | One matching order–line pair | May have multiple rows per order |
+| GROUP BY customer report | One customer group | `(tenant_id, customer_id)` |
 
-Giữa khách và đơn là **một-nhiều**: một khách có thể có nhiều đơn. Giữa đơn và dòng hàng cũng là **một-nhiều**. Khi JOIN, database thường tạo một hàng cho **mỗi cặp khớp điều kiện** chứ không tự giới hạn “một khách một hàng”.
+Between customers and orders is a **one-to-many** relationship: one customer can have many orders. Between orders and line items is also **one-to-many**. When joining, the database normally produces one row for **each matching pair**, rather than automatically limiting to "one row per customer."
 
-Đây không nhất thiết là trùng dữ liệu lỗi. Với An, hai hàng kết quả JOIN khách–đơn là đúng vì khách thực sự có hai đơn. Chỉ khi một báo cáo **yêu cầu mỗi khách đúng một hàng** mà ta quên tổng hợp/khử fan-out thì mới có vấn đề.
+This is not necessarily erroneous duplicate data. For An, two rows from joining customers and orders are accurate because the customer actually has two orders. Problems arise only when a report **requires exactly one row per customer** and we forget to aggregate or eliminate fan-out.
 
-## 5. INNER JOIN: chỉ lấy các cặp có quan hệ khớp
+## 5. INNER JOIN: Taking Only Matching Related Pairs
 
-`INNER JOIN` lấy những cặp hàng từ hai nguồn thỏa điều kiện `ON`:
+`INNER JOIN` takes pairs of rows from two sources that satisfy the `ON` condition:
 
 ```sql
 SELECT c.id AS customer_id,
@@ -179,7 +179,7 @@ WHERE c.tenant_id = 1
 ORDER BY c.id, o.id;
 ```
 
-Kết quả dự kiến:
+Expected result:
 
 | customer_id | display_name | order_id | status | total |
 | ---: | --- | ---: | --- | ---: |
@@ -187,21 +187,21 @@ Kết quả dự kiến:
 | 101 | An | 1002 | NEW | 50 |
 | 102 | Binh | 1003 | PAID | 90 |
 
-**Chi không xuất hiện** vì chưa có đơn nào khớp. `INNER JOIN` có thể viết gọn `JOIN` trong SQL; ý nghĩa ở đây giống nhau.
+**Chi does not appear** because she has no matching orders. `INNER JOIN` can be shortened to `JOIN` in SQL; the meaning here is identical.
 
-### Điều kiện `ON` phải chứa quan hệ đúng
+### The `ON` Condition Must Contain the Full Relationship
 
-`o.customer_id = c.id` chưa đủ nếu ID khách chỉ duy nhất **trong một tenant**. Điều kiện đầy đủ cần cả `o.tenant_id = c.tenant_id`. Nếu bỏ điều kiện tenant và hai tổ chức đều có khách `id = 101`, JOIN có thể ghép nhầm dữ liệu và gây lộ thông tin.
+`o.customer_id = c.id` is insufficient if customer IDs are only unique **within a tenant**. The full condition needs `o.tenant_id = c.tenant_id` as well. If the tenant condition is omitted and two organizations both have a customer with `id = 101`, the JOIN can cross-match data and leak information.
 
-Không dùng `ON 1=1` hoặc bỏ điều kiện JOIN rồi hy vọng `WHERE` ở Java sửa lại: đó là nguy cơ **tích Descartes** — số hàng trung gian có thể gần tích số hàng của hai nguồn.
+Never use `ON 1=1` or omit the join condition hoping a `WHERE` filter in Java will fix it later: that risks a **Cartesian product**—where intermediate rows can approach the product of the two sources' row counts.
 
-### JOIN không có nghĩa là “gộp object”
+### JOIN Does Not Mean "Merging Objects"
 
-SQL trả các hàng. ORM/JDBC có thể ánh xạ các hàng đó thành object phẳng, hoặc gom thành cấu trúc khách có danh sách đơn. Đây là quyết định của tầng mapping, **không phải điều SQL tự hiểu**. Cần xác định API muốn nhiều dòng hay object cha–con.
+SQL returns rows. An ORM or JDBC code can map those rows into flat objects, or assemble them into a customer object containing a list of orders. That is a mapping-layer decision, **not something SQL infers automatically**. Clarify whether the API wants multiple flat rows or parent–child objects.
 
-## 6. LEFT JOIN: giữ cả khách chưa có đơn
+## 6. LEFT JOIN: Keeping Customers Without Orders
 
-Nếu màn hình phải hiển thị **mọi khách hàng** kèm số đơn, `INNER JOIN` sẽ làm mất Chi. Dùng `LEFT JOIN`:
+If the screen must display **every customer** along with order counts, `INNER JOIN` will drop Chi. Use `LEFT JOIN`:
 
 ```sql
 SELECT c.id AS customer_id,
@@ -216,7 +216,7 @@ WHERE c.tenant_id = 1
 ORDER BY c.id, o.id;
 ```
 
-Kết quả:
+Result:
 
 | customer_id | display_name | order_id | status |
 | ---: | --- | ---: | --- |
@@ -225,19 +225,19 @@ Kết quả:
 | 102 | Binh | 1003 | PAID |
 | 103 | Chi | NULL | NULL |
 
-Với Chi, các cột từ nguồn bên phải (`o`) là `NULL` do **không có hàng khớp**. Điều này khác với “có đơn nhưng status null”; trong schema mẫu, `status` không null nên dễ phân biệt hơn.
+For Chi, the columns from the right source (`o`) are `NULL` due to **no matching row**. This differs from "having an order whose status is null"; in the sample schema, `status` is non-null, making it easier to distinguish.
 
-**LEFT JOIN có nghĩa:** giữ từng hàng của nguồn trái **ít nhất một lần**, gắn hàng bên phải nếu khớp; nếu không có hàng bên phải, gắn `NULL` cho những cột đó.
+**LEFT JOIN means:** keep every row from the left source **at least once**, attaching matching rows from the right if found; if no right row matches, pad those columns with `NULL`.
 
-### JOIN và NULL có phải khái niệm như nhau?
+### Are JOIN NULLs and Stored NULLs the Same Concept?
 
-Không. `NULL` có thể biểu thị giá trị chưa biết/không có theo mô hình dữ liệu. Trong `LEFT JOIN`, `NULL` ở cột phía phải còn biểu thị **không tìm thấy quan hệ phù hợp**. Phải đặt câu hỏi “có hàng bên phải hay không” dựa trên **khóa không null** của bên phải, chẳng hạn `o.id`, thay vì mặc định mọi giá trị `NULL` đều có cùng nghĩa.
+No. A stored `NULL` can represent an unknown or absent value in the data model. In a `LEFT JOIN`, `NULL` in right-side columns also signifies **no matching relationship was found**. Answer "is there a right-side row?" using a **non-null key** on the right side, such as `o.id`, rather than assuming every `NULL` value carries the same meaning.
 
-## 7. Bẫy kinh điển: bộ lọc trong WHERE làm mất hàng LEFT JOIN
+## 7. Classic Trap: Filtering in WHERE Drops LEFT JOIN Rows
 
-Giả sử muốn **mọi khách** kèm các **đơn đã thanh toán**.
+Suppose we want **all customers** alongside their **paid orders**.
 
-Cách viết dễ sai:
+Common mistake:
 
 ```sql
 SELECT c.id, c.display_name, o.id AS order_id
@@ -249,9 +249,9 @@ WHERE c.tenant_id = 1
   AND o.status = 'PAID';
 ```
 
-Điều kiện `o.status = 'PAID'` ở `WHERE` làm hàng “Chi + NULL” bị loại vì phép so với `NULL` không cho kết quả TRUE. Với bộ dữ liệu mẫu, chỉ còn An và Binh. Nghĩa nghiệp vụ đã vô tình đổi thành “khách có đơn PAID”, không còn “mọi khách”.
+The `o.status = 'PAID'` condition in `WHERE` eliminates the "Chi + NULL" row because comparing against `NULL` does not evaluate to TRUE. With the sample data, only An and Binh remain. The business meaning accidentally shifted to "customers who have a PAID order," no longer "all customers."
 
-Đặt điều kiện liên quan **hàng bên phải muốn khớp** vào `ON`:
+Place conditions restricting **which right-side rows qualify to match** inside `ON`:
 
 ```sql
 SELECT c.id, c.display_name, o.id AS paid_order_id
@@ -264,28 +264,28 @@ WHERE c.tenant_id = 1
 ORDER BY c.id;
 ```
 
-Khi đó:
+Then:
 
-| Khách | paid_order_id |
+| Customer | paid_order_id |
 | --- | ---: |
 | An | 1001 |
 | Binh | 1003 |
 | Chi | NULL |
 
-Không phải **mọi điều kiện** của `LEFT JOIN` đều phải nằm trong `ON`: điều kiện lọc **nguồn trái** như `c.tenant_id = 1` vẫn ở `WHERE` rất phù hợp. Sự khác biệt nằm ở việc điều kiện **trên nguồn phải** có được phép loại các hàng trái không có quan hệ hay không.
+Not **every** condition of a `LEFT JOIN` belongs in `ON`: predicates filtering the **left source** like `c.tenant_id = 1` belong properly in `WHERE`. The distinction lies in whether a condition **on the right source** is allowed to eliminate unmatched left rows.
 
-## 8. Cần chọn kiểu JOIN nào?
+## 8. Which JOIN Type Should You Choose?
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Need | Typically suitable choice | Reason |
 | --- | --- | --- |
-| Chỉ lấy đơn có khách hợp lệ | `INNER JOIN` | Chỉ quan tâm những cặp khớp |
-| Liệt kê mọi khách kể cả chưa mua | `LEFT JOIN` | Giữ các hàng nguồn trái |
-| Liệt kê mọi đơn kể cả không có dòng hàng | `LEFT JOIN` từ đơn sang dòng | Cho phép tổng dòng bằng 0 |
-| Tìm khách **đã có ít nhất một** đơn PAID | `EXISTS` hoặc JOIN phù hợp | Chỉ cần biết có quan hệ, không cần nhân hàng |
-| Tìm khách **chưa có** đơn PAID | `NOT EXISTS` hoặc anti-join phù hợp | Diễn đạt điều kiện vắng mặt |
-| Kết hợp các giá trị không có quan hệ khóa | `CROSS JOIN` nếu có chủ đích | Tạo mọi cặp, dễ tăng số hàng rất nhanh |
+| Only orders with valid customers | `INNER JOIN` | Only matching pairs matter |
+| List all customers even without purchases | `LEFT JOIN` | Preserves rows from the left source |
+| List all orders even without line items | `LEFT JOIN` from orders to lines | Allows line counts of 0 |
+| Find customers with **at least one** PAID order | `EXISTS` or appropriate JOIN | Only checks relationship presence, avoids multiplying rows |
+| Find customers with **no** PAID orders | `NOT EXISTS` or appropriate anti-join | Expresses absence condition |
+| Combine values without key relationships | `CROSS JOIN` when intentional | Generates all pairs; row count can grow rapidly |
 
-Ví dụ `EXISTS` để tìm khách đã mua:
+Example `EXISTS` to find customers who have made a purchase:
 
 ```sql
 SELECT c.id, c.display_name
@@ -301,9 +301,9 @@ WHERE c.tenant_id = 1
 ORDER BY c.id;
 ```
 
-`EXISTS` không cần trả một hàng cho mỗi đơn. Ngược lại, dùng `JOIN` rồi `DISTINCT c.id` có thể cũng cho danh sách khách duy nhất, nhưng ý nghĩa là **tạo cặp trước, sau đó khử trùng**. Bộ tối ưu có thể chọn kế hoạch tốt trong cả hai trường hợp; nên ưu tiên cách biểu đạt đúng câu hỏi nghiệp vụ và kiểm tra query plan.
+`EXISTS` does not need to emit one row per order. Conversely, using `JOIN` followed by `DISTINCT c.id` can also produce a distinct list of customers, though semantically it **forms pairs first and deduplicates afterward**. The optimizer may pick a good plan in both cases; prefer the expression that clearly states the business question and inspect the query plan.
 
-Ví dụ khách chưa có đơn đã thanh toán:
+Example customers without paid orders:
 
 ```sql
 SELECT c.id, c.display_name
@@ -317,25 +317,25 @@ WHERE c.tenant_id = 1
         AND o.status = 'PAID'
   )
 ORDER BY c.id;
--- Kỳ vọng: Chi; nếu khách chỉ có đơn NEW thì cũng thuộc kết quả.
+-- Expected: Chi; a customer with only NEW orders also matches.
 ```
 
-Tránh tự đổi `NOT EXISTS` thành `NOT IN` khi cột con có thể `NULL` mà chưa hiểu SQL three-valued logic. Trong nhiều bài toán quan hệ “không tồn tại bản ghi phù hợp”, `NOT EXISTS` dễ diễn đạt đúng hơn.
+Avoid casually rewriting `NOT EXISTS` as `NOT IN` when the child column can be `NULL` without understanding SQL three-valued logic. In many relational "no matching record exists" problems, `NOT EXISTS` is easier to get right.
 
-## 9. Tổng hợp: từ nhiều hàng thành một thông tin
+## 9. Aggregation: From Many Rows to One Summary
 
-Các hàm aggregate phổ biến:
+Common aggregate functions:
 
-| Hàm | Ý nghĩa | Lưu ý |
+| Function | Meaning | Note |
 | --- | --- | --- |
-| `COUNT(*)` | Số hàng trong nhóm | Đếm cả hàng có giá trị NULL ở cột khác |
-| `COUNT(column)` | Số hàng mà `column` không null | Khác `COUNT(*)` khi cột nullable hoặc LEFT JOIN |
-| `COUNT(DISTINCT column)` | Số giá trị không null khác nhau của cột | Có thể tốn thêm thao tác dedup |
-| `SUM(column)` | Tổng các giá trị không null | Không có hàng phù hợp có thể trả NULL |
-| `AVG(column)` | Trung bình các giá trị không null | Không được đồng nhất với trung bình của trung bình nếu trọng số khác |
-| `MIN(column)` / `MAX(column)` | Giá trị nhỏ/lớn nhất không null | Cần hiểu kiểu dữ liệu và collation |
+| `COUNT(*)` | Number of rows in the group | Counts rows even if other columns contain NULL |
+| `COUNT(column)` | Number of rows where `column` is non-null | Differs from `COUNT(*)` with nullable columns or LEFT JOIN |
+| `COUNT(DISTINCT column)` | Number of distinct non-null values in the column | May incur extra deduplication cost |
+| `SUM(column)` | Sum of non-null values | Returns NULL if no matching rows exist |
+| `AVG(column)` | Average of non-null values | Must not be equated with average of averages when weights differ |
+| `MIN(column)` / `MAX(column)` | Smallest/largest non-null value | Requires understanding data types and collation |
 
-Trên bảng đơn **chưa JOIN thêm dòng hàng**:
+On the orders table **before joining order lines**:
 
 ```sql
 SELECT status,
@@ -348,30 +348,30 @@ GROUP BY status
 ORDER BY status;
 ```
 
-Kết quả dự kiến:
+Expected result:
 
 | status | order_count | total_amount | average_amount |
 | --- | ---: | ---: | ---: |
 | NEW | 1 | 50 | 50 |
 | PAID | 2 | 210 | 105 |
 
-**GROUP BY status** đổi mức hạt từ **một hàng = một đơn** sang **một hàng = một trạng thái trong tập đã lọc**. Tên `total_amount` là tổng trên các đơn ở nhóm tương ứng; nếu chỉ muốn doanh thu đã thanh toán, phải giới hạn trạng thái và xác định thêm quy tắc hoàn tiền.
+**GROUP BY status** changes granularity from **one row = one order** to **one row = one status within the filtered set**. The alias `total_amount` sums across orders in each group; if only paid revenue is wanted, constrain status and clarify refund rules as well.
 
-### SQL tổng hợp toàn tập mà không GROUP BY
+### SQL Aggregating the Entire Set Without GROUP BY
 
 ```sql
 SELECT COUNT(*) AS paid_orders,
        COALESCE(SUM(total), 0) AS paid_amount
 FROM demo_orders
 WHERE tenant_id = 1 AND status = 'PAID';
--- Kỳ vọng: 2 đơn; tổng 210.
+-- Expected: 2 orders; total 210.
 ```
 
-Khi không có `GROUP BY` và chỉ dùng aggregate, truy vấn tổng hợp toàn bộ tập được chọn thành **một nhóm logic**; với các aggregate thông thường sẽ trả một hàng, dù không có đơn nào khớp.
+When `GROUP BY` is absent and only aggregates are used, the query aggregates the entire selected set into **one logical group**; standard aggregates return one row even if zero orders match.
 
-## 10. COUNT(*) và COUNT(o.id) khác nhau sau LEFT JOIN
+## 10. COUNT(*) and COUNT(o.id) Differ After LEFT JOIN
 
-Xét truy vấn từ khách sang đơn:
+Consider querying from customers to orders:
 
 ```sql
 SELECT c.id AS customer_id,
@@ -387,21 +387,21 @@ GROUP BY c.tenant_id, c.id, c.display_name
 ORDER BY c.id;
 ```
 
-Kết quả:
+Result:
 
-| Khách | joined_rows | actual_orders |
+| Customer | joined_rows | actual_orders |
 | --- | ---: | ---: |
 | An | 2 | 2 |
 | Binh | 1 | 1 |
 | Chi | 1 | 0 |
 
-Vì sao Chi có `joined_rows = 1`? `LEFT JOIN` vẫn tạo **một hàng** cho Chi với `o.id = NULL`, nên `COUNT(*)` đếm 1. Còn `COUNT(o.id)` bỏ qua NULL và trả 0.
+Why does Chi have `joined_rows = 1`? `LEFT JOIN` still produces **one row** for Chi with `o.id = NULL`, so `COUNT(*)` counts 1. Meanwhile, `COUNT(o.id)` skips NULL and returns 0.
 
-**Quy tắc thực hành:** Khi đếm **số hàng con tồn tại** sau `LEFT JOIN`, thường dùng `COUNT(child.primary_key)`. Đừng dùng `COUNT(*)` nếu yêu cầu là “khách này có bao nhiêu đơn”.
+**Practical rule:** When counting **existing child rows** after a `LEFT JOIN`, typically use `COUNT(child.primary_key)`. Do not use `COUNT(*)` if the question is "how many orders does this customer have?"
 
-## 11. GROUP BY khách: đếm đơn và tính tổng tiền đúng
+## 11. GROUP BY Customer: Counting Orders and Summing Amounts Correctly
 
-Mục tiêu: mỗi khách thuộc tenant 1 có **một hàng**, gồm số đơn và tổng số tiền đơn đã thanh toán:
+Goal: each customer in tenant 1 has **one row**, showing the count and total amount of paid orders:
 
 ```sql
 SELECT c.id AS customer_id,
@@ -418,7 +418,7 @@ GROUP BY c.tenant_id, c.id, c.display_name
 ORDER BY paid_total DESC, c.id ASC;
 ```
 
-Kết quả:
+Result:
 
 | customer_id | display_name | paid_order_count | paid_total |
 | ---: | --- | ---: | ---: |
@@ -426,23 +426,23 @@ Kết quả:
 | 102 | Binh | 1 | 90 |
 | 103 | Chi | 0 | 0 |
 
-Tư duy từng bước:
+Step-by-step reasoning:
 
-1. `FROM demo_customers c` lấy tập khách.
-2. `LEFT JOIN ... o.status = 'PAID'` ghép **chỉ các đơn PAID**, nhưng giữ khách không có đơn PAID.
-3. `WHERE c.tenant_id = 1` giới hạn tổ chức có quyền.
-4. `GROUP BY ... c.id ...` gom mọi hàng đã ghép của cùng khách.
-5. `COUNT(o.id)` đếm đúng số đơn đã thanh toán.
-6. `SUM(o.total)` cộng tiền theo đơn; `COALESCE(..., 0)` chuyển kết quả null của khách không có đơn thành 0.
-7. `ORDER BY paid_total DESC, c.id ASC` sắp xếp có khóa phụ để ổn định.
+1. `FROM demo_customers c` retrieves the customer set.
+2. `LEFT JOIN ... o.status = 'PAID'` joins **only PAID orders**, while keeping customers without PAID orders.
+3. `WHERE c.tenant_id = 1` restricts to the authorized organization.
+4. `GROUP BY ... c.id ...` groups all matched rows per customer.
+5. `COUNT(o.id)` counts paid orders accurately.
+6. `SUM(o.total)` sums amounts per order; `COALESCE(..., 0)` converts the null sum for customers without orders to 0.
+7. `ORDER BY paid_total DESC, c.id ASC` sorts with a secondary key for stability.
 
-Với mô hình thực tế, tên `paid_total` chỉ chính xác nếu `total` thực sự là số tiền nghiệp vụ cần cộng, đơn đã thanh toán không bị hoàn tiền ngoài mô hình, và mọi đơn dùng cùng đơn vị tiền. Nếu mỗi đơn có currency khác nhau, **không cộng trực tiếp nhiều loại tiền** mà thiếu phép quy đổi/chính sách.
+In a real model, the name `paid_total` is accurate only if `total` is truly the business amount to sum, paid orders are not refunded outside the model, and all orders share the same currency. If orders have different currencies, **never add multiple currencies directly** without conversion rules or policy.
 
-## 12. WHERE và HAVING: lọc hàng khác lọc nhóm
+## 12. WHERE and HAVING: Filtering Rows vs. Filtering Groups
 
-`WHERE` lọc **các hàng đầu vào trước khi tính nhóm**, còn `HAVING` lọc **các nhóm sau khi aggregate đã được tính**.
+`WHERE` filters **input rows before grouping**, whereas `HAVING` filters **groups after aggregates have been computed**.
 
-Ví dụ tìm khách có ít nhất hai đơn ở tenant 1, bất kể trạng thái:
+For example, finding customers with at least two orders in tenant 1, regardless of status:
 
 ```sql
 SELECT c.id,
@@ -456,29 +456,29 @@ WHERE c.tenant_id = 1
 GROUP BY c.tenant_id, c.id, c.display_name
 HAVING COUNT(o.id) >= 2
 ORDER BY c.id;
--- Kỳ vọng: chỉ An (2 đơn).
+-- Expected: only An (2 orders).
 ```
 
-Nếu muốn khách có **ít nhất hai đơn PAID**, phải thêm `o.status = 'PAID'` vào `ON` trước tổng hợp; với fixture hiện tại không có khách nào đạt điều kiện.
+If you want customers with **at least two PAID orders**, add `o.status = 'PAID'` to `ON` before aggregating; with the current fixture, no customer qualifies.
 
-Một sơ đồ tư duy:
+A mental diagram:
 
 ```text
-WHERE  -> câu hỏi về từng hàng: "Đơn này thuộc tenant 1 và PAID?"
-GROUP  -> gom hàng theo khóa: "Các đơn này thuộc khách nào?"
-HAVING -> câu hỏi về nhóm: "Khách này có >= 2 đơn?"
+WHERE  -> question about each row: "Does this order belong to tenant 1 and PAID?"
+GROUP  -> cluster rows by key: "Which customer do these orders belong to?"
+HAVING -> question about a group: "Does this customer have >= 2 orders?"
 ```
 
-Không đặt `COUNT(o.id) >= 2` trong `WHERE` của cùng mức truy vấn vì đó là điều kiện aggregate của nhóm. Ngoại lệ là khi đã tổng hợp trong subquery/CTE, tầng SQL bên ngoài có thể dùng `WHERE` trên giá trị kết quả được sinh từ truy vấn con.
+Do not put `COUNT(o.id) >= 2` inside `WHERE` at the same query level, because it is an aggregate condition on groups. An exception is when you already aggregated inside a subquery/CTE; the outer SQL layer can then use `WHERE` on the result column produced by the inner query.
 
-## 13. Một JOIN một-nhiều có thể làm cộng tiền sai
+## 13. A One-to-Many JOIN Can Corrupt Sums
 
-Đây là lỗi cần nhận biết khi kết hợp **JOIN và SUM**.
+This is a critical bug to recognize when combining **JOIN and SUM**.
 
-Giả sử cần tổng tiền đơn của An. Nếu JOIN từ khách → đơn → dòng hàng rồi cộng `o.total`:
+Suppose you want the total order amount for An. If you JOIN customer → order → order lines and sum `o.total`:
 
 ```sql
--- SAI về ý nghĩa nghiệp vụ nếu muốn cộng mỗi đơn đúng một lần.
+-- WRONG in business meaning if each order should be summed exactly once.
 SELECT c.id AS customer_id,
        COUNT(o.id) AS naive_order_count,
        SUM(o.total) AS naive_orders_total
@@ -493,46 +493,46 @@ WHERE c.tenant_id = 1 AND c.id = 101
 GROUP BY c.id;
 ```
 
-Vì An có:
+Because An has:
 
-- Đơn 1001 tổng **120**, chứa **2 dòng hàng** ⇒ JOIN tạo hai hàng đều mang `o.total = 120`.
-- Đơn 1002 tổng **50**, chứa **1 dòng hàng** ⇒ JOIN tạo một hàng mang `o.total = 50`.
+- Order 1001 with total **120**, containing **2 order lines** ⇒ JOIN produces two rows both carrying `o.total = 120`.
+- Order 1002 with total **50**, containing **1 order line** ⇒ JOIN produces one row carrying `o.total = 50`.
 
-Kết quả sai: `naive_order_count = 3` và `naive_orders_total = 120 + 120 + 50 = 290`.
+Wrong result: `naive_order_count = 3` and `naive_orders_total = 120 + 120 + 50 = 290`.
 
-Trong khi đúng là **2 đơn**, tổng tiền đơn **170**.
+Whereas the true values are **2 orders** and an order total of **170**.
 
-Sơ đồ mức hạt:
+Granularity diagram:
 
 ```text
-Trước JOIN dòng hàng:
+Before joining order lines:
   O1001(total=120)    O1002(total=50)
 
-Sau JOIN dòng hàng:
+After joining order lines:
   O1001 + L1101 -> total=120
   O1001 + L1102 -> total=120
   O1002 + L1201 -> total=50
 
-SUM(o.total) sau JOIN = 290  <-- cộng lặp!
+SUM(o.total) after JOIN = 290  <-- double-counted!
 ```
 
-Đây là **row multiplication/fan-out**. SQL không tính sai; truy vấn đã yêu cầu cộng trên một tập kết quả có nhiều hàng cho một đơn.
+This is **row multiplication / fan-out**. SQL did not miscalculate; the query asked to sum over a result set containing multiple rows per order.
 
-### COUNT(DISTINCT) chỉ giải quyết một phần
+### COUNT(DISTINCT) Only Solves Part of It
 
-`COUNT(DISTINCT o.id)` có thể trả đúng 2 **đơn khác nhau** trong trường hợp này, nhưng `SUM(DISTINCT o.total)` **không** phải công thức tổng tiền đúng nói chung. Nếu hai đơn hợp lệ cùng có tổng 50, `SUM(DISTINCT o.total)` chỉ cộng 50 một lần.
+`COUNT(DISTINCT o.id)` can return the right count of 2 **distinct orders** in this case, but `SUM(DISTINCT o.total)` is **not** a valid general total-amount formula. If two valid orders both happen to have a total of 50, `SUM(DISTINCT o.total)` adds 50 only once.
 
-**Đừng sửa lỗi nhân hàng bằng `DISTINCT` trên số tiền.** Hãy tổng hợp tại mức hạt đúng hoặc tránh JOIN gây nhân hàng khi không cần dữ liệu con.
+**Do not fix row-multiplication bugs with `DISTINCT` on monetary amounts.** Aggregate at the proper granularity or avoid row-multiplying JOINs when child data is unneeded.
 
-## 14. Cách sửa: tính mỗi chỉ số ở đúng mức hạt
+## 14. How to Fix It: Compute Each Metric at the Right Granularity
 
-### Cách A: không JOIN dòng hàng nếu chỉ cần tiền đơn
+### Approach A: Do Not Join Order Lines If Only Order Totals Are Needed
 
-Muốn tổng tiền đã lưu trong `demo_orders` theo khách, truy vấn ở mục 11 là đủ. **Không JOIN thêm bảng con không liên quan tới phép tính**.
+To get stored order totals from `demo_orders` per customer, the query in section 11 suffices. **Do not join extra child tables unrelated to the calculation.**
 
-### Cách B: tổng hợp dòng hàng thành một hàng trên mỗi đơn trước
+### Approach B: Pre-Aggregate Order Lines to One Row per Order First
 
-Khi cần cả tiền đơn và **tổng giá trị dòng hàng** để đối chiếu:
+When you need both the stored order total and the **sum of line items** to reconcile:
 
 ```sql
 WITH line_summary AS (
@@ -557,9 +557,9 @@ WHERE o.tenant_id = 1
 ORDER BY o.id;
 ```
 
-`line_summary` có đúng **một hàng cho mỗi (tenant_id, order_id)**. JOIN nó vào `demo_orders` không làm một đơn bị nhân theo số dòng hàng nữa.
+`line_summary` has exactly **one row per (tenant_id, order_id)**. Joining it to `demo_orders` no longer multiplies an order by its line count.
 
-Kết quả minh họa:
+Sample output:
 
 | order_id | stored_order_total | line_count | lines_subtotal |
 | ---: | ---: | ---: | ---: |
@@ -567,9 +567,9 @@ Kết quả minh họa:
 | 1002 | 50 | 1 | 50 |
 | 1003 | 90 | 1 | 90 |
 
-### Cách C: tổng hợp ở hai cấp khi báo cáo cần nhiều mức
+### Approach C: Aggregate at Two Levels When a Report Needs Multiple Levels
 
-Giả sử báo cáo yêu cầu mỗi khách có số đơn, tổng tiền đơn và tổng số dòng:
+Suppose a report requires each customer's order count, total order amount, and total line count:
 
 ```sql
 WITH per_order AS (
@@ -599,61 +599,61 @@ GROUP BY c.tenant_id, c.id, c.display_name
 ORDER BY c.id;
 ```
 
-Trong `per_order`, dữ liệu đã được **co lại thành một hàng cho mỗi đơn**. Tầng ngoài mới gom tiếp **một hàng cho mỗi khách**. Cách này giúp tránh cộng `total` lặp, đồng thời giữ khách Chi không có đơn.
+In `per_order`, the data is **collapsed to one row per order**. The outer query then aggregates to **one row per customer**. This avoids summing `total` multiple times while keeping customer Chi who has no orders.
 
-**Lưu ý hiệu năng:** CTE trên là mô hình viết SQL dễ đọc; PostgreSQL có thể tối ưu/inlining khác nhau tùy phiên bản và nội dung. Nếu bảng lớn, cần xem `EXPLAIN` để quyết định có nên lọc tập đơn từ sớm hơn, thêm index hay phân trang trước.
+**Performance note:** The CTE above is a readable SQL pattern; PostgreSQL may optimize/inline it differently depending on version and contents. On large tables, check `EXPLAIN` to decide whether to filter the order set earlier, add indexes, or paginate first.
 
-## 15. Tổng hợp từ dòng hàng không tự bằng số tiền đã thanh toán
+## 15. Line-Item Sums Do Not Automatically Equal Paid Amounts
 
-`SUM(l.quantity * l.unit_price)` trong dữ liệu mẫu bằng `o.total`. Nhưng đó chỉ là **điều kiện của fixture**:
+`SUM(l.quantity * l.unit_price)` equals `o.total` in our sample data. Yet that is merely a **fixture simplification**:
 
 ```text
-Giá trị dòng hàng (subtotal) = Σ(quantity × unit_price)
-Tổng phải trả có thể =
+Line items value (subtotal) = Σ(quantity × unit_price)
+Total payable may equal =
     subtotal
   - discount
   + shipping
   + tax
-  - refund / credit adjustments theo định nghĩa nghiệp vụ
+  - refund / credit adjustments per business definition
 ```
 
-Nếu hệ thống còn trạng thái “đã thanh toán một phần”, nhiều đơn vị tiền tệ hoặc hoàn trả, hai trường có thể không bao giờ nên bằng nhau. Không dùng một truy vấn JOIN để tự suy ra quy tắc kế toán.
+If the system also supports "partially paid" states, multiple currencies, or refunds, the two fields might never be expected to match. Never infer accounting rules from a JOIN query.
 
-Với tiền, trong SQL dùng `NUMERIC/DECIMAL` theo độ chính xác cần thiết; Java dùng `BigDecimal`. Chọn quy tắc làm tròn, loại tiền và thời điểm quy đổi tại **ranh giới nghiệp vụ**, không âm thầm đổi sang `double` trong DTO.
+For money, use `NUMERIC/DECIMAL` at the required precision in SQL and `BigDecimal` in Java. Define rounding rules, currency, and conversion timing at **business boundaries**, rather than silently converting to `double` inside a DTO.
 
-## 16. Thứ tự xử lý logic của SQL giải thích nhiều lỗi
+## 16. SQL Logical Processing Order Explains Many Bugs
 
-Một câu truy vấn có thể được hình dung theo **thứ tự logic**, không phải thứ tự engine bắt buộc thực thi vật lý:
+A query can be pictured in **logical evaluation order**, not necessarily the physical order the engine must execute:
 
 ```text
 FROM / JOIN
-    -> ON (điều kiện ghép)
-    -> WHERE (lọc các hàng)
-    -> GROUP BY (tạo nhóm)
-    -> HAVING (lọc nhóm)
-    -> SELECT (chọn/tính biểu thức kết quả)
-    -> DISTINCT (nếu yêu cầu)
-    -> ORDER BY (sắp xếp kết quả)
-    -> LIMIT / OFFSET (giới hạn phần kết quả)
+    -> ON (join condition)
+    -> WHERE (filter rows)
+    -> GROUP BY (form groups)
+    -> HAVING (filter groups)
+    -> SELECT (select/compute output expressions)
+    -> DISTINCT (if requested)
+    -> ORDER BY (sort results)
+    -> LIMIT / OFFSET (cap result slice)
 ```
 
-Thứ tự này giải thích:
+This order explains why:
 
-- `WHERE` không được trực tiếp lọc kết quả `COUNT` của cùng một mức aggregate, vì nhóm chưa hình thành tại bước đó.
-- `HAVING` có thể kiểm tra `COUNT(*) >= 2`, vì nhóm đã được tính.
-- `LEFT JOIN` có thể mất các hàng nguồn trái khi `WHERE` loại những hàng mà phía phải là `NULL`.
-- `ORDER BY` cần diễn đạt rõ thứ tự trước `LIMIT`; nếu không, “20 khách đầu tiên” không có ý nghĩa ổn định.
-- `LIMIT` sau JOIN có thể giới hạn **hàng đã nhân** chứ không phải số đối tượng cha.
+- `WHERE` cannot directly filter `COUNT` results at the same aggregation level, because groups have not yet formed at that step.
+- `HAVING` can check `COUNT(*) >= 2`, because groups have already been computed.
+- `LEFT JOIN` can lose left-source rows when `WHERE` excludes rows whose right side is `NULL`.
+- `ORDER BY` must establish order before `LIMIT`; otherwise, "top 20 customers" has no stable meaning.
+- `LIMIT` after a JOIN can cap **multiplied rows** rather than parent objects.
 
-Đây là mô hình **ngữ nghĩa logic**, không phải khẳng định PostgreSQL luôn đọc từng bảng/nhóm đúng thứ tự này trên CPU. Query planner có thể đẩy filter, đổi join order, dùng index và rewrite tương đương để tiết kiệm công việc trong khi vẫn giữ kết quả theo semantics SQL.
+This is a **logical semantics** model, not a claim that PostgreSQL always reads tables/groups in this exact CPU sequence. The query planner may push filters down, reorder joins, use indexes, and rewrite equivalents to save work while preserving SQL semantics.
 
-## 17. Phân trang là giới hạn mức hạt nào?
+## 17. Pagination Limits Which Granularity?
 
-Tương tự JOIN, phân trang cần xác định một hàng tương ứng **đối tượng gì**.
+Like JOINs, pagination requires clarifying what a row represents.
 
-### Trang khách hàng đã tổng hợp
+### Paginating Aggregated Customers
 
-Nếu mỗi hàng kết quả là **một khách** với số đơn PAID, có thể phân trang **sau khi tổng hợp**:
+If each result row is **one customer** with a count of PAID orders, you can paginate **after aggregating**:
 
 ```sql
 SELECT c.id AS customer_id,
@@ -670,14 +670,14 @@ ORDER BY paid_order_count DESC, c.id ASC
 LIMIT 2 OFFSET 0;
 ```
 
-Vì `GROUP BY` đã tạo **một hàng trên mỗi khách**, `LIMIT 2` giới hạn đúng hai khách. Dữ liệu mẫu có ba khách, nên trang kế tiếp (offset 2) gồm một khách.
+Because `GROUP BY` creates **one row per customer**, `LIMIT 2` caps at two customers. The sample data has three customers, so the next page (offset 2) contains one customer.
 
-Nhưng để tính tổng số đơn của mọi khách, database vẫn có thể phải đọc và tổng hợp nhiều hàng trước khi chọn hai nhóm đầu. Giới hạn số hàng **trả về** khác với giới hạn **công việc cần xử lý**.
+However, to compute order totals across all customers, the database may still have to read and aggregate many rows before picking the top two groups. Limiting **returned** rows differs from limiting **work processed**.
 
-### Trang đơn rồi JOIN dòng hàng: bẫy LIMIT
+### Paginating Orders Then Joining Order Lines: The LIMIT Trap
 
 ```sql
--- NGUY HIỂM nếu mục tiêu là đúng 2 đơn, mỗi đơn đủ mọi dòng hàng.
+-- DANGEROUS if the goal is exactly 2 orders, each with all of its line items.
 SELECT o.id, l.id AS line_id
 FROM demo_orders o
 LEFT JOIN demo_order_lines l
@@ -688,11 +688,11 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT 2;
 ```
 
-Nếu một đơn có nhiều dòng, `LIMIT 2` áp lên **hai hàng JOIN**, không chắc là hai đơn; còn có nguy cơ chỉ lấy một phần các dòng của một đơn. Đây là một lỗi cấu trúc, không được sửa bằng cách tăng `LIMIT` theo cảm tính.
+If an order has multiple lines, `LIMIT 2` applies to **two joined rows**, not necessarily two orders; it even risks slicing an order's lines in half. This is a structural bug that cannot be fixed by arbitrarily increasing `LIMIT`.
 
-## 18. Phân trang cha trước, lấy dữ liệu con sau
+## 18. Paginate Parent First, Fetch Children Afterward
 
-Giải pháp phổ biến cho trang **2 đơn với các dòng hàng đầy đủ** là chọn tập đơn trước rồi mới JOIN:
+A common solution for a page of **2 orders with complete line items** is to select the order set first and then JOIN:
 
 ```sql
 WITH page_orders AS (
@@ -716,9 +716,9 @@ LEFT JOIN demo_order_lines l
 ORDER BY p.created_at DESC, p.id DESC, l.id ASC;
 ```
 
-`page_orders` đã chọn **hai đơn** theo thứ tự mới nhất. JOIN bên ngoài có thể trả hơn hai hàng do mỗi đơn có nhiều dòng, nhưng **phạm vi đơn** không bị cắt cụt ở mức dòng.
+`page_orders` has already picked **two orders** in newest-first order. The outer JOIN may return more than two rows because each order has multiple lines, yet the **order boundary** is never truncated at the line level.
 
-Ứng dụng Java có thể nhóm kết quả theo `order_id` thành DTO:
+The Java application can group rows by `order_id` into DTOs:
 
 ```text
 OrderDto
@@ -732,31 +732,31 @@ OrderDto
   lines: [BAG]
 ```
 
-Trong fixture này, hai đơn mới nhất là 1003 rồi 1002. Nếu trang chọn đơn 1001, JOIN sẽ trả **hai hàng** cho đơn đó; mapper cần gộp về một `OrderDto` với hai dòng.
+In this fixture, the two newest orders are 1003 then 1002. If a page included order 1001, the JOIN would return **two rows** for that order; the mapper must merge them into one `OrderDto` with two lines.
 
-### Hai truy vấn thay vì một JOIN cũng có thể hợp lý
+### Two Queries Instead of One JOIN Can Also Make Sense
 
-1. Query trang ID của đơn từ `demo_orders`.
-2. Query dòng hàng bằng `WHERE tenant_id = ? AND order_id IN (...)`.
-3. Nhóm dòng hàng theo `order_id` ở Java, dựng DTO theo **thứ tự ID trang đầu**.
+1. Query a page of order IDs from `demo_orders`.
+2. Query order lines with `WHERE tenant_id = ? AND order_id IN (...)`.
+3. Group order lines by `order_id` in Java, assembling DTOs in **the first page's ID order**.
 
-Số SQL thường là hai thay vì `1 + N`. Nếu các quan hệ con lớn hoặc cần nhiều collection độc lập, hai truy vấn có thể tránh **nhân hàng kiểu tích Descartes** do fetch join quá nhiều collection.
+The SQL count stays at two rather than `1 + N`. If child relationships are large or multiple independent collections are needed, two queries can avoid **Cartesian-style row multiplication** caused by fetch-joining multiple collections.
 
-Không giả định `IN (ids)` giữ thứ tự ID đầu vào: muốn thứ tự trang, phải `ORDER BY` phù hợp hoặc sắp lại sau khi nhóm.
+Do not assume `IN (ids)` preserves the input ID order: to preserve page order, use an appropriate `ORDER BY` or re-sort after grouping.
 
-## 19. GROUP BY và điều kiện tổng hợp có tác động tới phân trang
+## 19. GROUP BY and Aggregate Conditions Affect Pagination
 
-Hai nhu cầu sau **không tương đương**:
+The following two requirements are **not equivalent**:
 
-1. **Trang khách hàng**, mỗi khách hiển thị tổng đơn đã thanh toán.
-2. **Trang 20 đơn đã thanh toán**, rồi trong trang đó hiển thị thống kê khách.
+1. **A page of customers**, each displaying their total paid orders.
+2. **A page of 20 paid orders**, then displaying customer statistics within that page.
 
-Ở (1), aggregation diễn ra trên toàn bộ tập đơn khớp điều kiện, rồi giới hạn **khách hàng**. Ở (2), chỉ có tối đa 20 đơn được lấy trước, nên tổng theo khách sẽ là **tổng trong trang**, không phải tổng theo lịch sử đầy đủ.
+In (1), aggregation occurs over the entire matching order set, and then **customers** are capped. In (2), at most 20 orders are selected first, so per-customer sums represent **page totals**, not full historical totals.
 
-Ví dụ dễ sai:
+Common mistake:
 
 ```sql
--- Chỉ tổng hợp trên 2 đơn mới nhất, KHÔNG phải tất cả đơn.
+-- Aggregates only the 2 newest orders, NOT all orders.
 WITH recent_orders AS (
     SELECT tenant_id, customer_id, total
     FROM demo_orders
@@ -769,28 +769,28 @@ FROM recent_orders
 GROUP BY customer_id;
 ```
 
-Tên `total_in_recent_page` cố ý nói rõ mức hạt và phạm vi. Nếu UI ghi nhãn “Tổng chi tiêu toàn thời gian”, truy vấn này sẽ gây hiểu lầm.
+The name `total_in_recent_page` intentionally clarifies granularity and scope. If the UI labels it "Lifetime Spend," this query is misleading.
 
-**Câu hỏi kiểm tra:** Tổng đang tính trên **mọi đơn đủ điều kiện** hay **các đơn được phân trang trước**? Thứ tự lọc, tổng hợp và phân trang là một phần của **định nghĩa chỉ số**, không chỉ là tối ưu.
+**Verification question:** Is the sum computed over **all qualifying orders** or **pre-paginated orders**? The order of filtering, aggregating, and paginating is part of the **metric definition**, not merely optimization.
 
-## 20. Đếm nhóm và đếm hàng là hai con số khác nhau
+## 20. Group Count and Row Count Are Two Different Numbers
 
-Giả sử API trả trang tổng tiền theo khách. Có thể cần:
+Suppose an API returns a page of customer totals. You might need:
 
-- `totalOrders`: số đơn đã thanh toán.
-- `totalCustomers`: số khách có hoặc không có đơn tùy yêu cầu.
-- `totalGroups`: số nhóm được tạo bởi `GROUP BY`.
+- `totalOrders`: number of paid orders.
+- `totalCustomers`: number of customers with or without orders as required.
+- `totalGroups`: number of groups produced by `GROUP BY`.
 
-Chúng khác nhau. Với tenant 1:
+They differ. For tenant 1:
 
-- Có **3 khách**.
-- Có **3 đơn** ở mọi trạng thái, **2 đơn PAID**.
-- Có **2 khách có ít nhất một đơn PAID**.
-- Có **3 nhóm khách** nếu dùng `LEFT JOIN` giữ cả Chi.
+- There are **3 customers**.
+- There are **3 orders** across all statuses, **2 PAID orders**.
+- There are **2 customers with at least one PAID order**.
+- There are **3 customer groups** if using `LEFT JOIN` to retain Chi.
 
-Nếu trang báo cáo có một hàng cho mỗi khách, tổng số trang nên dựa vào **số nhóm khách phù hợp điều kiện**, không phải số đơn hay số hàng đã JOIN.
+If the report page has one row per customer, the total page count should be based on **the number of qualifying customer groups**, not the number of orders or joined rows.
 
-Ví dụ đếm **khách có đơn PAID**:
+Example counting **customers with PAID orders**:
 
 ```sql
 SELECT COUNT(*) AS paid_customer_count
@@ -803,14 +803,14 @@ WHERE c.tenant_id = 1
         AND o.customer_id = c.id
         AND o.status = 'PAID'
   );
--- Kỳ vọng: 2.
+-- Expected: 2.
 ```
 
-Nếu trang hiển thị cả khách chưa mua, tổng số nhóm là số khách thuộc tenant (3), không phải 2. Điều kiện `COUNT` của API phải tương ứng **chính xác với tập đối tượng được phân trang**.
+If the page displays customers without purchases too, the total number of groups is the tenant's customer count (3), not 2. The API's `COUNT` condition must match **the exact object set being paginated**.
 
-## 21. Ranh giới tenant và SQL injection không được lùi về Java
+## 21. Tenant Boundaries and SQL Injection Must Not Be Deferred to Java
 
-Trong hệ đa tenant, truy vấn chỉ có nghĩa nếu bảo toàn phạm vi đọc:
+In a multi-tenant system, a query is only valid if it preserves the read scope:
 
 ```sql
 SELECT c.id, c.display_name, COUNT(o.id) AS order_count
@@ -823,23 +823,23 @@ GROUP BY c.tenant_id, c.id, c.display_name
 ORDER BY c.id;
 ```
 
-`:authenticated_tenant_id` là named parameter minh họa; trong JDBC thuần dùng `?`. **Giá trị tenant** phải được lấy từ phiên/danh tính đã xác thực và kiểm tra quyền, không tin `tenantId` tự khai trong URL hoặc body.
+`:authenticated_tenant_id` is an illustrative named parameter; in raw JDBC use `?`. **The tenant value** must come from an authenticated and authorized session/identity, never trusting a self-declared `tenantId` in the URL or request body.
 
-Những nguyên tắc:
+Rules:
 
-1. Dùng bind parameter cho tenant, trạng thái, giới hạn trang và các giá trị lọc.
-2. Trong JOIN giữa bảng có khóa ghép theo tenant, ghép **cả tenant lẫn khóa nghiệp vụ/khóa ngoại**.
-3. Không mang hàng từ tenant khác về JVM rồi mới lọc bằng `Stream.filter()`.
-4. Khi truy vấn hai bước (cha rồi con), áp dụng scope tenant cả ở câu thứ hai.
-5. Không ghép tên cột `ORDER BY` do client gửi tùy ý; dùng allowlist của API.
-6. Không coi `COUNT` hay `SUM` là “ít rủi ro” vì chỉ trả con số: một phép đếm thiếu tenant có thể tiết lộ mức hoạt động của tổ chức khác.
-7. Nếu hệ dùng Row-Level Security, cần kiểm thử cấu hình role/session và policy thực tế; RLS bổ sung chứ không xóa nhu cầu thiết kế quyền tại ứng dụng.
+1. Use bind parameters for tenant, status, page limits, and filter values.
+2. In JOINs between tenant-keyed tables, join on **both tenant and business/foreign keys**.
+3. Never bring rows from another tenant into the JVM and filter afterward with `Stream.filter()`.
+4. In two-step queries (parent then children), enforce tenant scoping on the second query as well.
+5. Never concatenate client-supplied `ORDER BY` column names; use an API allowlist.
+6. Never treat `COUNT` or `SUM` as "low risk" just because they return numbers: an unscoped count can leak another organization's activity volume.
+7. If the system uses Row-Level Security (RLS), test actual role/session configurations and policies; RLS complements rather than removes application-level authorization design.
 
-## 22. Java/JDBC: trả báo cáo dạng DTO thay vì tải toàn bộ entity
+## 22. Java/JDBC: Returning Reports as DTOs Instead of Loading Full Entities
 
-Một lớp repository có thể trả đúng tập thống kê mà API cần, không phải trả mọi đơn rồi dùng vòng lặp cộng ở Java.
+A repository can return the exact statistics the API needs, rather than returning all orders and summing in a Java loop.
 
-Ví dụ Java 17 với `DataSource` và `PreparedStatement`:
+Java 17 example with `DataSource` and `PreparedStatement`:
 
 ```java
 import java.math.BigDecimal;
@@ -909,22 +909,22 @@ public final class CustomerReportRepository {
 }
 ```
 
-Điều đoạn mã minh họa:
+What the code demonstrates:
 
-- `DataSource` quản lý kết nối; `try-with-resources` đóng connection/statement/result set ngay cả khi lỗi.
-- `PreparedStatement` bind giá trị tenant và giới hạn trang; Java không tự xây điều kiện SQL từ chuỗi không tin cậy.
-- Database thực hiện `JOIN + GROUP BY + SUM + ORDER BY + LIMIT`; Java chỉ ánh xạ mỗi hàng kết quả thành một DTO.
-- `BigDecimal` phù hợp cho số tiền `NUMERIC` hơn `double`.
-- Không có vòng lặp truy vấn riêng cho từng khách, nên tránh một dạng N+1.
-- Result set có tối đa 100 **nhóm khách**, dù database có nhiều đơn.
+- `DataSource` manages connections; `try-with-resources` closes connection/statement/result set even on error.
+- `PreparedStatement` binds tenant and page limit values; Java never builds SQL predicates from untrusted strings.
+- The database performs `JOIN + GROUP BY + SUM + ORDER BY + LIMIT`; Java simply maps each result row into a DTO.
+- `BigDecimal` suits `NUMERIC` money values better than `double`.
+- There is no per-customer query loop, avoiding one form of N+1.
+- The result set contains at most 100 **customer groups**, regardless of how many orders exist in the database.
 
-Với dữ liệu lớn, việc `LIMIT 100` **không bảo đảm** DB chỉ đọc 100 đơn; aggregation vẫn có thể cần xét mọi đơn phù hợp của tenant trước khi sắp xếp nhóm. Đo plan, thêm index hoặc thiết kế báo cáo tổng hợp vật hóa nếu sản phẩm có nhu cầu.
+On large datasets, `LIMIT 100` **does not guarantee** the DB reads only 100 orders; aggregation may still need to examine all qualifying tenant orders before sorting groups. Inspect the plan, add indexes, or design materialized summary reports if the product requires it.
 
-**Giới hạn:** Đây là ví dụ đọc báo cáo, chưa triển khai paging cursor hoặc transaction snapshot cho nhiều SELECT. Tầng API phải xác định tenant từ authentication, timeout, quyền và độ mới dữ liệu. Không suy rằng gọi `Connection.setReadOnly(true)` sẽ tự định tuyến sang read replica.
+**Limitations:** This is a report-read example; it does not implement cursor pagination or multi-SELECT snapshot transactions. The API layer must resolve tenant from authentication, enforce timeouts, authorization, and freshness. Do not assume calling `Connection.setReadOnly(true)` automatically routes queries to a read replica.
 
-## 23. JOIN và GROUP BY trong JPA/Hibernate
+## 23. JOIN and GROUP BY in JPA/Hibernate
 
-JPA hỗ trợ JPQL để JOIN các quan hệ entity và tạo projection. Giả sử mapping có `CustomerEntity.orders` và `OrderEntity.status/total`, ta có thể viết:
+JPA supports JPQL to join entity relationships and produce projections. Assuming mappings for `CustomerEntity.orders` and `OrderEntity.status/total`, we can write:
 
 ```java
 public record CustomerSummary(
@@ -934,7 +934,7 @@ public record CustomerSummary(
         java.math.BigDecimal paidTotal) {}
 ```
 
-JPQL minh họa khi entity mapping, tên package và constructor expression đã được cấu hình đúng:
+Illustrative JPQL once entity mappings, package names, and constructor expressions are properly configured:
 
 ```java
 List<CustomerSummary> results = entityManager.createQuery(
@@ -955,17 +955,17 @@ List<CustomerSummary> results = entityManager.createQuery(
     .getResultList();
 ```
 
-Ví dụ là **fragment giáo dục**, không phải lớp Java độc lập: `CustomerEntity`, `CustomerSummary`, `entityManager` và package `com.example.api` cần tồn tại trong dự án; kiểu `c.id`/`COUNT`/`SUM` phải khớp constructor DTO. Khả năng dùng `JOIN ... ON` trong JPQL và cách provider biên dịch truy vấn phụ thuộc mapping, Jakarta Persistence và phiên bản ORM.
+This example is an **educational fragment**, not a standalone Java class: `CustomerEntity`, `CustomerSummary`, `entityManager`, and the `com.example.api` package must exist in the project; the types of `c.id`/`COUNT`/`SUM` must match the DTO constructor. Support for `JOIN ... ON` in JPQL and how providers compile the query depend on mappings, Jakarta Persistence, and ORM version.
 
-### Không dùng `JOIN FETCH` khi chỉ cần COUNT/SUM
+### Do Not Use `JOIN FETCH` When You Only Need COUNT/SUM
 
-`JOIN FETCH` được dùng để tải quan hệ entity (theo fetch plan), không phải “bật tăng tốc” cho aggregate. Nếu báo cáo chỉ cần một DTO mỗi khách, projection theo SQL/JPQL giúp tránh tải toàn bộ graph entity và tránh N+1 do serializer chạm lazy relation.
+`JOIN FETCH` is meant for loading entity associations (per a fetch plan), not as a "turbo button" for aggregates. If a report only needs one DTO per customer, SQL/JPQL projections avoid loading the entire entity graph and avoid N+1 caused by serializers touching lazy relations.
 
-Đồng thời, `EAGER` không đảm bảo ORM chỉ phát một SELECT; một fetch plan không hợp lý có thể nạp quan hệ thừa. Tốt hơn là xác định **mức hạt và trường dữ liệu cần thiết** ngay từ thiết kế query.
+Likewise, `EAGER` does not guarantee the ORM emits only one SELECT; an ill-suited fetch plan can load unnecessary relationships. It is better to define **the exact granularity and required fields** right in the query design.
 
-## 24. Query plan, index và chi phí thực thi
+## 24. Query Plans, Indexes, and Execution Cost
 
-JOIN và aggregate đúng về mặt logic vẫn có thể chạy chậm nếu dữ liệu lớn hoặc thiếu index phù hợp. Các index ứng viên cho schema minh họa:
+Logically correct JOINs and aggregates can still run slowly on large data or without suitable indexes. Candidate indexes for the sample schema:
 
 ```sql
 CREATE INDEX ix_demo_orders_tenant_customer
@@ -981,12 +981,12 @@ CREATE INDEX ix_demo_lines_tenant_order
 ON demo_order_lines(tenant_id, order_id);
 ```
 
-**Không tạo tất cả các index này vô điều kiện** trong hệ thống thật: nhiều index trùng công dụng làm tăng dung lượng, WAL và chi phí ghi. Lựa chọn dựa trên tần suất truy vấn, mức chọn lọc, kế hoạch JOIN, số hàng/tenant, cập nhật thống kê và tải sản xuất.
+**Do not create all of these indexes unconditionally** in a real system: redundant indexes increase disk usage, WAL traffic, and write overhead. Choose based on query frequency, selectivity, JOIN plans, rows per tenant, statistics freshness, and production load.
 
-Để xem cách PostgreSQL dự kiến thực thi:
+To inspect how PostgreSQL expects to execute the query:
 
 ```sql
--- Chạy trên môi trường có dữ liệu thử nghiệm/được phép.
+-- Run in an environment with test/authorized data.
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT c.id,
        COUNT(o.id) AS paid_orders,
@@ -1001,61 +1001,61 @@ GROUP BY c.tenant_id, c.id
 ORDER BY c.id;
 ```
 
-Khi đọc plan, xem:
+When reading the plan, inspect:
 
-- **Rows estimated/actual:** số hàng sau JOIN và sau GROUP BY có đúng kỳ vọng không?
-- **Join strategy:** nested loop, hash join hay merge join; lựa chọn phụ thuộc số hàng và chỉ mục.
-- **Aggregate strategy:** hash aggregate hoặc group aggregate; có sort/hash dùng bộ nhớ lớn không?
-- **Buffers và I/O:** đọc bao nhiêu dữ liệu, có spill/temp files không?
-- **Sort và LIMIT:** database sắp xếp bao nhiêu nhóm trước khi trả trang?
-- **Execution time:** phân biệt thời gian DB với network và xây DTO ở Java.
+- **Estimated/actual rows:** do row counts after JOIN and after GROUP BY match expectations?
+- **Join strategy:** nested loop, hash join, or merge join; choice depends on row counts and indexes.
+- **Aggregate strategy:** hash aggregate or group aggregate; are sorts or hashes using heavy memory?
+- **Buffers and I/O:** how much data is read, and are there spills or temp files?
+- **Sort and LIMIT:** how many groups does the database sort before returning the page?
+- **Execution time:** separate DB time from network transfer and Java DTO construction.
 
-`EXPLAIN ANALYZE` **thực thi truy vấn** để đo. Với câu `SELECT` minh họa, thao tác đọc vẫn tiêu CPU/I/O; tránh chạy phân tích nặng trên primary production không được phép. **Số SQL ít** không đồng nghĩa **ít hàng hoặc ít công việc**, giống như việc chỉ nhìn số dòng code Java không chứng minh thuật toán tối ưu.
+`EXPLAIN ANALYZE` **executes the query** to measure it. Even for an illustrative `SELECT`, reading still consumes CPU/I/O; avoid running heavy analysis on an unauthorized production primary. **Fewer SQL queries** does not automatically mean **fewer rows or less work**, just as fewer lines of Java code do not prove an algorithm is optimal.
 
-## 25. Nhất quán của kết quả tổng hợp
+## 25. Consistency of Aggregated Results
 
-Một báo cáo có thể gồm **hai truy vấn**:
+A report may consist of **two queries**:
 
-1. SELECT trang khách kèm `paid_total`.
-2. SELECT số nhóm để tính tổng số trang.
+1. SELECT a page of customers with `paid_total`.
+2. SELECT the group count to compute total pages.
 
-Ở PostgreSQL `READ COMMITTED`, hai câu `SELECT` thông thường có snapshot theo từng statement. Nếu giữa chúng có đơn mới được commit, trang và tổng số nhóm/tổng tiền **có thể phản ánh hai thời điểm khác nhau**.
+In PostgreSQL `READ COMMITTED`, two ordinary `SELECT` statements have per-statement snapshots. If a new order commits between them, the page and the group count/total amount **can reflect two different points in time**.
 
-Lựa chọn tùy yêu cầu:
+Choices depending on requirements:
 
-- **Dashboard gần thời gian thực:** chấp nhận biến động nhỏ, công bố độ mới và xử lý UI phù hợp.
-- **Báo cáo tài chính/báo cáo chốt kỳ:** dùng snapshot/transaction isolation tương ứng hoặc dữ liệu snapshot đã chốt theo nghiệp vụ.
-- **Read replica:** có thể trễ so với primary; phép `SUM` trên replica không tự bằng giá trị vừa commit ở primary.
-- **Materialized view/precomputed summary:** giảm chi phí đọc nhưng phải có chiến lược refresh, invalidation, đối soát và nêu rõ độ trễ.
+- **Near-real-time dashboard:** tolerate minor drift, disclose freshness, and handle UI cleanly.
+- **Financial/period-close report:** use an appropriate snapshot/transaction isolation or business-finalized snapshot data.
+- **Read replica:** may lag behind the primary; a `SUM` on a replica does not automatically equal what just committed on the primary.
+- **Materialized view/precomputed summary:** lowers read cost, but requires refresh, invalidation, reconciliation strategies, and explicit lag disclosure.
 
-Nếu cần **cùng snapshot cho nhiều truy vấn trong một lượt xử lý**, một transaction PostgreSQL `REPEATABLE READ` có thể phù hợp; tuy nhiên giữ transaction dài tạo chi phí MVCC/connection và không nên dùng để giữ snapshot xuyên nhiều request HTTP thông thường.
+If you need **the same snapshot across multiple queries within one handling pass**, a PostgreSQL `REPEATABLE READ` transaction can fit; however, holding long transactions incurs MVCC/connection costs and should not be used to preserve a snapshot across ordinary multi-request HTTP browsing.
 
-**Aggregation đúng theo SQL chưa chắc đúng nghiệp vụ nếu nguồn dữ liệu đã không nhất quán**, ví dụ đơn đã thanh toán nhưng event hoàn tiền chưa được áp dụng. Cần kiểm chứng ranh giới dữ liệu có thẩm quyền và hành vi transaction/outbox khi xây dựng chỉ số quan trọng.
+**SQL-accurate aggregation is not automatically business-accurate if the underlying data is inconsistent**, such as a paid order whose refund event has not yet been applied. Verify authoritative data boundaries and transaction/outbox behavior when building critical metrics.
 
-## 26. Những sai lầm thiết kế thường gặp
+## 26. Common Design Mistakes
 
-1. **JOIN khách–đơn nhưng quên khách chưa có đơn.** Dùng `INNER JOIN` khi màn hình yêu cầu mọi khách sẽ làm thiếu khách Chi.
-2. **Lọc bảng phải của `LEFT JOIN` ở `WHERE` ngoài ý định.** Điều kiện `o.status = 'PAID'` có thể loại khách không có đơn.
-3. **Dùng `COUNT(*)` để đếm con sau LEFT JOIN.** Khách không có đơn vẫn có một hàng ghép với NULL.
-4. **Dùng `SUM(o.total)` sau khi JOIN thêm dòng hàng.** Một đơn có nhiều dòng bị cộng lại nhiều lần.
-5. **Dùng `SUM(DISTINCT o.total)` để chữa nhân hàng.** Hai đơn hợp lệ có cùng tổng tiền sẽ bị coi như một giá trị.
-6. **GROUP BY quá nhiều cột làm mức hạt thay đổi.** Muốn một hàng mỗi khách nhưng lại group cả `o.id` sẽ ra nhiều hàng trên khách.
-7. **Thiếu điều kiện tenant khi JOIN khóa ghép.** Nguy cơ ghép nhầm dữ liệu hoặc rò rỉ chéo tổ chức.
-8. **Nhầm `WHERE` với `HAVING`.** Điều kiện nhóm phải được tính sau khi gom hàng.
-9. **Dùng `LIMIT` trên JOIN cha–con để phân trang cha.** Số hàng JOIN không bằng số cha.
-10. **Lọc/phân trang sau khi tải toàn bộ trong Java.** Tạo N+1, chuyển dữ liệu thừa và chiếm heap.
-11. **Lấy `COUNT(*)` của đơn làm số nhóm khách.** Số đơn và số khách không phải cùng mức hạt.
-12. **Không có `ORDER BY` ổn định trước phân trang.** Các trang có thể thiếu/lặp khi thứ tự không xác định.
-13. **Cộng các loại tiền hoặc trạng thái chưa đúng nghĩa “doanh thu”.** SQL cộng số chính xác nhưng chỉ số nghiệp vụ vẫn sai.
-14. **Cho rằng `COALESCE(SUM(...), 0)` làm xuất hiện các nhóm không có hàng.** Nó chỉ thay giá trị null trên **một hàng kết quả đã tồn tại**; cần LEFT JOIN nếu muốn giữ khách không có đơn.
-15. **Tin rằng một query JOIN luôn nhanh hơn hai query.** Fan-out lớn, sort/aggregate và network bytes có thể làm truy vấn một lần rất tốn kém.
-16. **Tin rằng aggregate có thể được tính từ cache/replica mà không cần quy định độ mới.** Báo cáo có thể lệch với primary ngay sau commit.
-17. **Dùng `SELECT *` trong báo cáo.** Tải cột thừa, dễ phát sinh phụ thuộc schema và khó hiểu mức hạt.
-18. **Tin rằng cùng số hàng tức là cùng dữ liệu.** Khi kiểm thử, cần so business key, aggregate đúng và tenant scope, không chỉ tổng `COUNT(*)`.
+1. **Joining customers and orders while forgetting customers without orders.** Using `INNER JOIN` when the screen asks for all customers omits Chi.
+2. **Accidentally filtering the right table of a `LEFT JOIN` in `WHERE`.** Putting `o.status = 'PAID'` in WHERE drops customers with no orders.
+3. **Using `COUNT(*)` to count children after a LEFT JOIN.** Customers without orders still have one NULL-padded row.
+4. **Using `SUM(o.total)` after joining order lines.** An order with multiple lines gets summed multiple times.
+5. **Using `SUM(DISTINCT o.total)` to patch row multiplication.** Two distinct orders with the same total amount get counted only once.
+6. **Grouping by too many columns, changing granularity.** Wanting one row per customer while also grouping by `o.id` produces multiple rows per customer.
+7. **Omitting the tenant condition when joining composite keys.** Risks cross-matching data or cross-organization leaks.
+8. **Confusing `WHERE` with `HAVING`.** Group predicates must be evaluated after grouping rows.
+9. **Using `LIMIT` on a parent–child JOIN to paginate parents.** Joined row count does not equal parent count.
+10. **Filtering/paginating after loading everything into Java.** Causes N+1, excess data transfer, and heap pressure.
+11. **Using `COUNT(*)` of orders as the number of customer groups.** Order count and customer count are not at the same granularity.
+12. **Lacking a deterministic `ORDER BY` before paginating.** Pages can omit or duplicate rows when order is indeterminate.
+13. **Summing different currencies or statuses that do not represent "revenue."** SQL adds numbers accurately while the business metric remains wrong.
+14. **Assuming `COALESCE(SUM(...), 0)` brings missing groups into existence.** It only replaces NULL on **an already-existing result row**; you still need LEFT JOIN to retain customers without orders.
+15. **Believing one JOIN query is always faster than two queries.** Large fan-out, sorting/aggregation, and network bytes can make a single query very costly.
+16. **Assuming aggregates can be served from cache/replicas without defining freshness.** Reports can diverge from the primary right after commit.
+17. **Using `SELECT *` in reports.** Fetches unneeded columns, creates schema coupling, and obscures granularity.
+18. **Assuming equal row counts mean identical data.** In tests, verify business keys, exact aggregates, and tenant scope, not just `COUNT(*)`.
 
-## 27. Thực hành có hướng dẫn: từng bước từ JOIN đến báo cáo
+## 27. Guided Practice: Step-by-Step from JOIN to Report
 
-**Bước 1 — Quan sát dữ liệu gốc.** Chạy:
+**Step 1 — Inspect raw data.** Run:
 
 ```sql
 SELECT id, display_name FROM demo_customers
@@ -1068,95 +1068,95 @@ SELECT id, order_id, quantity, unit_price FROM demo_order_lines
 WHERE tenant_id = 1 ORDER BY id;
 ```
 
-Kỳ vọng: **3 khách, 3 đơn và 4 dòng hàng** của tenant 1.
+Expected: **3 customers, 3 orders, and 4 order lines** for tenant 1.
 
-**Bước 2 — INNER JOIN khách với đơn.** Quan sát An xuất hiện hai lần, Chi không xuất hiện.
+**Step 2 — INNER JOIN customers with orders.** Observe An appears twice and Chi does not appear.
 
-**Bước 3 — LEFT JOIN khách với đơn.** Xác minh Chi xuất hiện và `o.id` là NULL.
+**Step 3 — LEFT JOIN customers with orders.** Verify Chi appears with `o.id` as NULL.
 
-**Bước 4 — Đếm khách có đơn.** So `COUNT(*)` với `COUNT(o.id)`. Giải thích vì sao Chi có 1 và 0.
+**Step 4 — Count orders per customer.** Compare `COUNT(*)` with `COUNT(o.id)`. Explain why Chi shows 1 and 0.
 
-**Bước 5 — Tổng hợp đơn PAID theo khách.** Dùng điều kiện status trong `ON`; kết quả An 120, Binh 90, Chi 0.
+**Step 5 — Aggregate PAID orders by customer.** Put the status condition in `ON`; results should be An 120, Binh 90, Chi 0.
 
-**Bước 6 — Tạo lỗi fan-out có chủ đích.** JOIN thêm `demo_order_lines`, chạy `SUM(o.total)` cho An và quan sát tổng sai 290 thay vì 170.
+**Step 6 — Intentionally trigger a fan-out bug.** Also join `demo_order_lines`, run `SUM(o.total)` for An, and observe the wrong total 290 instead of 170.
 
-**Bước 7 — Sửa bằng mức hạt.** Bỏ JOIN dòng hàng hoặc tiền tổng hợp đơn trước; kiểm chứng tổng 170.
+**Step 7 — Fix by matching granularity.** Remove the line-item join or pre-aggregate per order first; verify total 170.
 
-**Bước 8 — Phân trang theo đối tượng đúng.** Thử `LIMIT 2` sau GROUP BY khách và so với `LIMIT 2` trực tiếp trên JOIN đơn–dòng hàng.
+**Step 8 — Paginate by the right object.** Try `LIMIT 2` after `GROUP BY` customer and compare it to `LIMIT 2` directly on an order–line JOIN.
 
-**Bước 9 — Đưa kết quả vào Java.** Ánh xạ DTO bằng `PreparedStatement`, kiểm tra giới hạn page size và tenant lấy từ authentication.
+**Step 9 — Bring results into Java.** Map to a DTO with `PreparedStatement`, enforcing page-size caps and tenant from authentication.
 
-**Bước 10 — Kiểm thử tính đúng và hiệu năng.** Assert số hàng, tổng, tenant, thứ tự, query plan, khả năng thay đổi khi thêm đơn mới và tác động trên dữ liệu lớn hơn.
+**Step 10 — Test correctness and performance.** Assert row counts, totals, tenant isolation, ordering, query plan, behavior when new orders arrive, and impact on larger datasets.
 
-Với bài thực hành khác, nên tự thiết kế một báo cáo theo `SKU` hoặc `ngày` và luôn viết trước: **khóa nhóm, mức hạt, điều kiện lọc, các trạng thái được tính, cách xử lý không có hàng và thứ tự trang**.
+For further practice, design a report by `SKU` or `day` and always write down upfront: **grouping key, granularity, filter conditions, included statuses, missing-row handling, and page ordering**.
 
-## 28. Bài tập tự kiểm tra
+## 28. Self-Check Exercises
 
-**Câu 1.** Với tenant 1, `INNER JOIN` khách và đơn trả mấy hàng? Vì sao Chi không có trong kết quả?
+**Question 1.** For tenant 1, how many rows does `INNER JOIN` of customers and orders return? Why is Chi missing?
 
-**Câu 2.** `LEFT JOIN` khách và đơn trả bao nhiêu hàng? Hàng của Chi có `order_id` là gì?
+**Question 2.** How many rows does `LEFT JOIN` of customers and orders return? What is `order_id` on Chi's row?
 
-**Câu 3.** Khi dùng `LEFT JOIN`, vì sao `COUNT(*)` của Chi bằng 1 nhưng `COUNT(o.id)` bằng 0?
+**Question 3.** With `LEFT JOIN`, why is `COUNT(*)` equal to 1 for Chi while `COUNT(o.id)` is 0?
 
-**Câu 4.** Muốn mọi khách kèm **chỉ các đơn PAID**, nên đặt `o.status = 'PAID'` trong `ON` hay `WHERE`? Vì sao?
+**Question 4.** To get every customer with **only PAID orders**, should `o.status = 'PAID'` go in `ON` or `WHERE`? Why?
 
-**Câu 5.** Viết ý nghĩa của `GROUP BY status` trên bảng đơn của tenant 1. Kết quả có bao nhiêu nhóm?
+**Question 5.** Explain the meaning of `GROUP BY status` on tenant 1's orders table. How many groups are produced?
 
-**Câu 6.** Tổng các đơn `PAID` của tenant 1 là bao nhiêu, và có bao nhiêu đơn thuộc trạng thái đó?
+**Question 6.** What is the total amount of `PAID` orders for tenant 1, and how many orders have that status?
 
-**Câu 7.** Vì sao `SUM(o.total)` của An thành 290 khi JOIN thêm `demo_order_lines`? Tổng đúng của hai đơn An là bao nhiêu?
+**Question 7.** Why does An's `SUM(o.total)` become 290 when also joining `demo_order_lines`? What is the true total of An's two orders?
 
-**Câu 8.** Có nên dùng `SUM(DISTINCT o.total)` để sửa tổng ở câu 7 không? Nêu một phản ví dụ.
+**Question 8.** Should you use `SUM(DISTINCT o.total)` to fix the total in Question 7? Give a counterexample.
 
-**Câu 9.** `HAVING COUNT(o.id) >= 2` khác `WHERE o.status = 'PAID'` ở điểm nào?
+**Question 9.** How does `HAVING COUNT(o.id) >= 2` differ from `WHERE o.status = 'PAID'`?
 
-**Câu 10.** Viết cấu trúc SQL để giữ khách không có đơn và trả `paid_total = 0` cho họ.
+**Question 10.** Write the SQL structure to keep customers without orders and return `paid_total = 0` for them.
 
-**Câu 11.** Một đơn có 10 dòng hàng. `LEFT JOIN` đơn với dòng rồi `LIMIT 5` có chắc trả đủ đơn đó cùng 10 dòng hàng không?
+**Question 11.** An order has 10 line items. Does `LEFT JOIN` of orders and lines followed by `LIMIT 5` guarantee returning that complete order with all 10 lines?
 
-**Câu 12.** Một trang gồm 20 khách có tổng chi tiêu; để phân trang **khách**, nên áp `LIMIT` ở mức hàng JOIN hay ở mức nhóm khách?
+**Question 12.** A page displays 20 customers with their total spend; to paginate **customers**, should `LIMIT` apply at the joined-row level or the customer-group level?
 
-**Câu 13.** Sau `JOIN`, điều kiện `o.customer_id = c.id` nhưng thiếu `o.tenant_id = c.tenant_id`. Rủi ro là gì?
+**Question 13.** In a `JOIN`, the condition has `o.customer_id = c.id` but omits `o.tenant_id = c.tenant_id`. What is the risk?
 
-**Câu 14.** Muốn tìm khách **không có đơn PAID**, `NOT EXISTS` có lợi thế gì về ý nghĩa so với JOIN rồi lọc/khử trùng?
+**Question 14.** To find customers **with no PAID orders**, what semantic advantage does `NOT EXISTS` have over joining and filtering/deduplicating?
 
-**Câu 15.** Một report tính tổng tiền đơn sau khi đã chọn `LIMIT 20` đơn gần nhất. Chỉ số đó có phải tổng tiền toàn bộ lịch sử không?
+**Question 15.** A report sums order totals after taking `LIMIT 20` most recent orders. Is that metric the lifetime total?
 
-**Câu 16.** Nếu trang kết quả có một hàng mỗi khách, tại sao không dùng `COUNT(*) FROM demo_orders` để tính số trang?
+**Question 16.** If each result page has one row per customer, why shouldn't you use `COUNT(*) FROM demo_orders` to compute the page count?
 
-**Câu 17.** Tại sao `COALESCE(SUM(o.total), 0)` không tự làm một khách biến mất bởi `INNER JOIN` quay lại kết quả?
+**Question 17.** Why doesn't `COALESCE(SUM(o.total), 0)` bring back a customer dropped by an `INNER JOIN`?
 
-**Câu 18.** Một báo cáo trả An 120 ở thời điểm T1; khách vừa thanh toán đơn mới trên primary nhưng report dùng read replica ở T2 vẫn 120. Đó có chắc là lỗi `SUM` không?
+**Question 18.** A report returns 120 for An at T1; the customer just paid a new order on the primary, yet the report reading a read replica at T2 still shows 120. Is that definitely a `SUM` bug?
 
-**Câu 19.** Trong JDBC, vì sao dùng `PreparedStatement` và `BigDecimal` cho một report có tenant và tổng tiền?
+**Question 19.** In JDBC, why use `PreparedStatement` and `BigDecimal` for a report involving tenant and total amounts?
 
-**Câu 20.** Nếu báo cáo có 10.000 đơn nhưng chỉ trả 20 nhóm, `LIMIT 20` có đảm bảo DB chỉ đọc 20 đơn không? Cần công cụ gì để quan sát công việc thực tế?
+**Question 20.** If a report spans 10,000 orders but returns only 20 groups, does `LIMIT 20` guarantee the DB reads only 20 orders? What tool should you use to inspect actual work?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **3 hàng**: An có hai đơn, Binh có một; Chi không có đơn nên không khớp INNER JOIN.
-2. **4 hàng**: hai của An, một của Binh, một của Chi với `order_id = NULL`.
-3. `COUNT(*)` đếm cả hàng “Chi + NULL” mà LEFT JOIN tạo; `COUNT(o.id)` không đếm NULL.
-4. **Trong `ON`** để vẫn giữ khách không có đơn PAID; đặt trong WHERE loại hàng có phía phải là NULL.
-5. Gom các đơn tenant 1 thành **2 nhóm**: `NEW` và `PAID`.
-6. **2 đơn PAID**, tổng **210** (= 120 + 90).
-7. Đơn 1001 có 2 dòng khiến 120 được lặp hai lần; cộng thêm đơn 1002 là 50 thành 290; tổng đúng **170**.
-8. **Không.** Nếu hai đơn độc lập cùng có `total = 50`, `SUM(DISTINCT total)` chỉ cộng 50 một lần.
-9. `WHERE` lọc hàng trước nhóm; `HAVING` lọc nhóm dựa trên giá trị aggregate đã tính.
-10. `FROM customers c LEFT JOIN orders o ON ... AND o.status='PAID' WHERE c.tenant_id=? GROUP BY c.id...`, dùng `COUNT(o.id)` và `COALESCE(SUM(o.total),0)`.
-11. **Không.** LIMIT áp vào hàng JOIN, có thể chỉ trả 5/10 dòng của một đơn.
-12. Áp `LIMIT` **sau khi nhóm theo khách**, hoặc chọn page khách trước rồi tính aggregate cho đúng tập khách.
-13. Có thể ghép sai dữ liệu giữa các tenant khi ID không duy nhất toàn hệ; đây vừa là lỗi kết quả vừa là lỗi bảo mật.
-14. `NOT EXISTS` trực tiếp diễn đạt “không có quan hệ thỏa điều kiện”, không bị nhân hàng bởi nhiều đơn.
-15. **Không.** Đó là tổng trên **20 đơn trong trang**; phải ghi rõ phạm vi chỉ số.
-16. Một khách có thể có nhiều đơn; số hàng đơn khác số nhóm khách được phân trang.
-17. `COALESCE` chỉ thay NULL trên **hàng kết quả đang tồn tại**; INNER JOIN đã loại khách không có đơn trước đó.
-18. **Không chắc.** Read replica có thể chưa replay commit; cần xác minh nguồn đọc, độ trễ và hợp đồng read-your-writes.
-19. `PreparedStatement` bind tenant/lọc an toàn, `BigDecimal` giữ độ chính xác thập phân của `NUMERIC` khi tính tiền.
-20. **Không.** DB có thể phải JOIN/aggregate rất nhiều hàng trước khi giới hạn nhóm; dùng `EXPLAIN (ANALYZE, BUFFERS)` và đo rows/buffers/latency.
+1. **3 rows**: An has two orders, Binh has one; Chi has no orders so she does not match INNER JOIN.
+2. **4 rows**: two for An, one for Binh, and one for Chi with `order_id = NULL`.
+3. `COUNT(*)` counts the "Chi + NULL" row created by LEFT JOIN; `COUNT(o.id)` does not count NULLs.
+4. **In `ON`** so customers without PAID orders are kept; putting it in WHERE drops rows whose right side is NULL.
+5. Groups tenant 1's orders into **2 groups**: `NEW` and `PAID`.
+6. **2 PAID orders**, totaling **210** (= 120 + 90).
+7. Order 1001 has 2 lines, repeating 120 twice; adding order 1002's 50 gives 290; true total is **170**.
+8. **No.** If two distinct orders both have `total = 50`, `SUM(DISTINCT total)` counts 50 only once.
+9. `WHERE` filters rows before grouping; `HAVING` filters groups based on computed aggregate values.
+10. `FROM customers c LEFT JOIN orders o ON ... AND o.status='PAID' WHERE c.tenant_id=? GROUP BY c.id...`, using `COUNT(o.id)` and `COALESCE(SUM(o.total),0)`.
+11. **No.** LIMIT applies to joined rows and may return only 5 of the 10 lines of a single order.
+12. Apply `LIMIT` **after grouping by customer**, or select the customer page first and compute aggregates for that customer set.
+13. It can cross-match data across tenants when IDs are not globally unique; this is both a correctness bug and a security flaw.
+14. `NOT EXISTS` directly expresses "no qualifying relationship exists," without multiplying rows across multiple orders.
+15. **No.** That is the sum over the **20 orders in the slice**; the metric scope must be stated clearly.
+16. One customer can have multiple orders; order row count differs from paginated customer group count.
+17. `COALESCE` only replaces NULL on an **existing result row**; INNER JOIN already eliminated customers with no orders beforehand.
+18. **Not necessarily.** The read replica may not have replayed the commit yet; verify the read source, lag, and read-your-writes contract.
+19. `PreparedStatement` safely binds tenant/filter values, and `BigDecimal` preserves decimal precision of `NUMERIC` for monetary calculations.
+20. **No.** The DB may have to join/aggregate many rows before limiting groups; use `EXPLAIN (ANALYZE, BUFFERS)` and measure rows/buffers/latency.
 
-## Kết luận
+## Conclusion
 
-**JOIN** trả lời “những dữ liệu nào liên hệ với nhau?”, còn **GROUP BY và các hàm tổng hợp** trả lời “muốn tính chỉ số gì trên những nhóm nào?”. Khi kết hợp chúng, yếu tố quan trọng nhất là **mức hạt của từng hàng**: một khách, một đơn, một dòng hàng hay một nhóm báo cáo. Sai mức hạt sẽ dẫn tới đếm trùng, cộng lặp và phân trang sai ngay cả khi SQL không có lỗi cú pháp.
+**JOIN** answers "which pieces of data relate to each other?", while **GROUP BY and aggregate functions** answer "what metrics should be computed over which groups?". When combining them, the most crucial factor is **the granularity of each row**: a customer, an order, a line item, or a report group. Getting granularity wrong leads to double-counting, over-summing, and broken pagination even when SQL has no syntax errors.
 
-Trong **DATA_PERSISTENCE_FUNDAMENTALS**, hãy luôn xác định **khóa quan hệ, phạm vi tenant, loại JOIN, chỗ đặt điều kiện, khóa GROUP BY, ý nghĩa COUNT/SUM, cách xử lý NULL và mức hạt của LIMIT** trước khi đưa kết quả tới Java. Chỉ chọn các cột cần thiết, ưu tiên DTO projection, dùng SQL theo tập hợp để tránh N+1, giữ ranh giới transaction/độ mới phù hợp và kiểm chứng bằng dữ liệu mẫu cùng query plan. Khi hiểu đúng các phép kết hợp và tổng hợp ở mức khái niệm, bạn mới có nền tảng vững để thiết kế truy vấn thực tế, phân trang và tối ưu persistence mà không làm thay đổi ý nghĩa nghiệp vụ.
+In **DATA_PERSISTENCE_FUNDAMENTALS**, always clarify **relationship keys, tenant scope, JOIN type, predicate placement, GROUP BY keys, COUNT/SUM semantics, NULL handling, and LIMIT granularity** before passing results to Java. Select only needed columns, prefer DTO projections, use set-based SQL to prevent N+1, maintain appropriate transaction/freshness boundaries, and verify with sample data and query plans. Only with a solid conceptual grasp of joins and aggregations can you design practical queries, pagination, and persistence optimizations without altering business meaning.

@@ -1,55 +1,55 @@
-# Điều tra giả thuyết bằng metrics, logs và traces
+# Investigate Hypotheses Using Metrics, Logs, and Traces
 
-Trong incident, một biểu đồ lỗi tăng chỉ cho biết có điều bất thường; nó chưa giải thích nguyên nhân. Log có thể cho thấy một request thất bại nhưng không cho biết request đã chờ ở dependency nào. Trace có thể chỉ ra một span chậm, nhưng nếu không đối chiếu với metrics và các request khác thì một trace đơn lẻ chưa chứng minh đó là vấn đề phổ biến. Điều tra tốt kết hợp ba góc nhìn: metrics cho biết xu hướng và phạm vi, logs cho biết sự kiện cụ thể, traces cho biết đường đi và thời gian của một request xuyên qua các thành phần.
+During an incident, a rising error chart only tells you something is abnormal; it does not explain why. Logs may show a request failed, yet fail to reveal which dependency it waited on. A trace may highlight a slow span, but without cross-checking against metrics and other requests, a single trace does not prove a systemic problem. Strong investigations combine all three lenses: metrics reveal trends and scope, logs capture specific events, and traces map a single request's path and latency across components.
 
-Bài thuộc chương **Bài thực hành** của module **DEVOPS_INCIDENT_MANAGEMENT**. Đây là lab điều tra một incident checkout giả lập bằng metrics, logs và distributed traces. Người học sẽ xác định phạm vi, tạo giả thuyết có thể kiểm chứng, truy vấn telemetry, liên kết request qua correlation/trace ID, so sánh evidence ủng hộ và bác bỏ, rồi viết kết luận có mức độ tin cậy và đề xuất bước tiếp theo.
+This lesson belongs to the **Hands-on Exercises** chapter of module **DEVOPS_INCIDENT_MANAGEMENT**. It is a lab on investigating a simulated checkout incident using metrics, logs, and distributed traces. Learners establish scope, formulate falsifiable hypotheses, query telemetry, link requests via correlation/trace IDs, weigh supporting versus refuting evidence, and write a conclusion with confidence levels and recommended next steps.
 
-> **Nguyên tắc:** Bắt đầu từ symptom và câu hỏi có thể kiểm chứng. Không chọn root cause trước rồi tìm dữ liệu xác nhận nó. Metrics, logs và traces phải có cùng service, environment, time window và scope khi so sánh. Một observation đơn lẻ là manh mối; kết luận cần nhiều nguồn evidence độc lập và phải nêu rõ phần còn chưa biết.
+> **Principle:** Start from symptoms and testable questions. Never pick a root cause first and hunt for confirming data afterward. Metrics, logs, and traces must share the same service, environment, time window, and scope when compared. A single observation is a clue; conclusions require multiple independent evidence sources and must state what remains unknown.
 
-Toàn bộ tên service, ID, log, trace, số liệu và truy vấn trong bài là dữ liệu mô phỏng. Thực hiện lab trong sandbox hoặc trên bộ dữ liệu giả lập; không chạy mutation, restart, rollback hay query dữ liệu khách hàng production.
+All service names, IDs, logs, traces, figures, and queries in this lesson are simulated data. Perform the lab in a sandbox or on the mock dataset; never run mutations, restarts, rollbacks, or queries against production customer data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau lab, người học có thể:
+After this lab, learners will be able to:
 
-- Xác nhận incident signal, time window và phạm vi bị ảnh hưởng;
-- Đọc error rate, request volume, p95/p99 latency và saturation metrics;
-- Phân nhóm theo version, region và outcome để tránh che khuất cohort lỗi;
-- Tìm log có cấu trúc và liên kết sự kiện bằng correlation ID;
-- Đọc trace waterfall, phân biệt span duration với dependency wait;
-- Viết nhiều giả thuyết có thể bác bỏ;
-- Dùng evidence để tăng/giảm confidence thay vì khẳng định sớm;
-- Phân biệt symptom, contributing factor và root cause;
-- Đề xuất mitigation an toàn và metric dùng để xác minh;
-- Viết investigation summary có nguồn, timestamp, unknowns và next action.
+- Confirm incident signals, time windows, and affected scope;
+- Read error rates, request volumes, p95/p99 latency, and saturation metrics;
+- Group by version, region, and outcome to avoid masking a failing cohort;
+- Search structured logs and correlate events using correlation IDs;
+- Read trace waterfalls and distinguish span duration from dependency wait time;
+- Formulate multiple falsifiable hypotheses;
+- Use evidence to raise or lower confidence instead of jumping to early conclusions;
+- Distinguish symptoms, contributing factors, and root causes;
+- Propose safe mitigations and the metrics needed to verify them;
+- Write an investigation summary citing sources, timestamps, unknowns, and next actions.
 
-## 2. Kết quả cần nộp
+## 2. Deliverables
 
-Hoàn thành lab khi có đủ các artefact:
+The lab is complete when all of the following artifacts are produced:
 
-1. **Incident snapshot:** symptom, thời điểm bắt đầu, service/region/version và impact đã xác minh;
-2. **Metric findings:** truy vấn, time window, sample count và kết quả;
-3. **Log findings:** query, event/correlation IDs và các sự kiện liên quan;
-4. **Trace findings:** trace ID, span chậm, duration và dependency;
-5. **Hypothesis matrix:** giả thuyết, evidence ủng hộ, evidence phản bác, confidence;
-6. **Conclusion:** nguyên nhân có bằng chứng hỗ trợ, giới hạn và unknowns;
-7. **Next actions:** mitigation/validation đề xuất, owner role và checkpoint;
-8. **Incident update:** bản tóm tắt ngắn cho IC hoặc technical lead.
+1. **Incident snapshot:** symptoms, start time, service/region/version, and verified impact;
+2. **Metric findings:** queries, time windows, sample counts, and results;
+3. **Log findings:** queries, event/correlation IDs, and relevant events;
+4. **Trace findings:** trace IDs, slow spans, durations, and dependencies;
+5. **Hypothesis matrix:** hypotheses, supporting evidence, refuting evidence, confidence;
+6. **Conclusion:** evidence-backed explanation, limitations, and unknowns;
+7. **Next actions:** proposed mitigation/validation, owner roles, and checkpoints;
+8. **Incident update:** brief summary for the IC or technical lead.
 
-Không cần tìm một câu trả lời duy nhất bằng mọi giá. Nếu evidence chưa đủ, kết luận đúng là “chưa xác định”, kèm bước kiểm chứng tiếp theo.
+Do not force a single definitive answer at all costs. If evidence is insufficient, the right conclusion is "undetermined", accompanied by next verification steps.
 
-## 3. Bối cảnh lab: checkout suy giảm sau canary
+## 3. Lab Context: Checkout Degradation After Canary
 
-Một bản phát hành checkout API vừa mở rộng canary tại region `ap-southeast`. Vài phút sau, monitoring ghi nhận error ratio và latency tăng. Nhóm ứng cứu cần xác định:
+A checkout API release recently expanded its canary in region `ap-southeast`. Minutes later, monitoring reports rising error ratios and latency. Responders need to determine:
 
-- Sự cố ảnh hưởng service/region/version nào?
-- Có phải toàn bộ checkout hay chỉ canary cohort?
-- Request chậm ở application, database hay payment provider?
-- Có bằng chứng về connection pool saturation không?
-- Deployment/config change có liên quan không?
-- Có đủ evidence để đề xuất pause rollout và phục hồi config không?
+- Which service, region, and version are affected?
+- Is all of checkout failing, or only the canary cohort?
+- Are requests slowing down in the application, database, or payment provider?
+- Is there evidence of connection pool saturation?
+- Is the deployment/config change involved?
+- Is there enough evidence to recommend pausing rollout and restoring configuration?
 
-### 3.1. Kiến trúc giản lược
+### 3.1. Simplified Architecture
 
 ```mermaid
 flowchart LR
@@ -63,9 +63,9 @@ flowchart LR
     T["Distributed Traces"] -.-> C
 ```
 
-Trong lab, metrics, logs và traces đều có labels/attributes mô phỏng cho service `checkout-api`, environment `production-sim`, region `ap-southeast` và version.
+In this lab, metrics, logs, and traces all carry simulated labels/attributes for service `checkout-api`, environment `production-sim`, region `ap-southeast`, and version.
 
-### 3.2. Initial incident report
+### 3.2. Initial Incident Report
 
 ```text
 [EXERCISE DATA]
@@ -79,61 +79,61 @@ Environment: production-sim
 Region: ap-southeast
 ```
 
-Initial report là trigger điều tra, chưa phải kết luận về nguyên nhân.
+The initial report triggers investigation, not a causal conclusion.
 
-## 4. Quy tắc làm việc với telemetry
+## 4. Telemetry Working Rules
 
-Trước khi truy vấn, thống nhất:
+Before querying, align on:
 
-| Thuộc tính | Giá trị lab |
+| Attribute | Lab Value |
 |---|---|
 | Incident ID | `INC-LAB-042` |
 | Service | `checkout-api` |
 | Environment | `production-sim` |
 | Region | `ap-southeast` |
-| Thời điểm bắt đầu | Khoảng 10:02 UTC |
-| So sánh | 09:45–10:00 UTC với 10:00–10:15 UTC |
+| Start time | ~10:02 UTC |
+| Comparison | 09:45–10:00 UTC vs. 10:00–10:15 UTC |
 | Canary version | `v2.18.4` |
 | Stable version | `v2.18.3` |
 
-Dùng UTC cho mọi timestamp. Khi truy vấn từng nguồn, ghi lại query và thời điểm lấy dữ liệu. Nếu metric dùng cửa sổ 5 phút nhưng log search dùng 15 phút, phải ghi rõ để tránh so sánh sai.
+Use UTC for all timestamps. Record the query and retrieval time for every source. If metrics use a 5-minute window while log searches span 15 minutes, state that explicitly to avoid invalid comparisons.
 
-Không đưa email, user ID, payment token hoặc payload cá nhân vào truy vấn chia sẻ. Dùng trace/correlation ID giả lập.
+Never include emails, user IDs, payment tokens, or personal payloads in shared queries. Use mock trace/correlation IDs.
 
-## 5. Bước 1 — Xác nhận symptom bằng metrics
+## 5. Step 1 — Confirm Symptoms Using Metrics
 
-Bắt đầu với các câu hỏi:
+Start with these questions:
 
-- Request volume có thay đổi không?
-- Error ratio tăng từ khi nào?
-- p95/p99 latency thay đổi ra sao?
-- Vấn đề có giới hạn ở một region hoặc version?
-- Sample count có đủ để diễn giải percentile?
+- Did request volume change?
+- When did the error ratio start rising?
+- How did p95/p99 latency shift?
+- Is the issue confined to one region or version?
+- Is the sample count large enough to interpret percentiles?
 
-Không bắt đầu bằng CPU hoặc memory nếu symptom ban đầu là checkout errors. Trước hết xác nhận user-facing symptom và phân bố theo cohort.
+Do not start with CPU or memory when the initial symptom is checkout errors. Confirm the user-facing symptom and its cohort breakdown first.
 
-### 5.1. Dataset metrics tổng hợp
+### 5.1. Synthetic Metrics Dataset
 
-Khoảng 10:05 UTC, dữ liệu mô phỏng theo version:
+Around 10:05 UTC, simulated data by version:
 
 | Metric | Stable `v2.18.3` | Canary `v2.18.4` |
 |---|---:|---:|
 | Traffic share | 80% | 20% |
 | Request rate | 600 req/s | 150 req/s |
-| 5xx ratio | 0,4% | 18% |
+| 5xx ratio | 0.4% | 18% |
 | p50 latency | 180 ms | 820 ms |
-| p95 latency | 260 ms | 2.400 ms |
-| p99 latency | 480 ms | 4.800 ms |
+| p95 latency | 260 ms | 2,400 ms |
+| p99 latency | 480 ms | 4,800 ms |
 | DB pool active | 36/40 | 10/10 |
-| DB pool wait p95 | 12 ms | 1.650 ms |
+| DB pool wait p95 | 12 ms | 1,650 ms |
 | PostgreSQL query p95 | 18 ms | 19 ms |
 | Payment provider p95 | 120 ms | 122 ms |
 
-Dữ liệu database-wide bổ sung: CPU PostgreSQL là 45% so với baseline 42%; lock-wait p95 là 4 ms so với baseline 3 ms. Hai chỉ số này chưa cho thấy database-wide saturation rõ trong cửa sổ mô phỏng.
+Additional database-wide data: PostgreSQL CPU is 45% vs. a 42% baseline; lock-wait p95 is 4 ms vs. a 3 ms baseline. Neither metric shows clear database-wide saturation during the simulated window.
 
-Dữ liệu gợi ý canary cohort có symptom mạnh hơn stable cohort. Pool của canary chạm giới hạn và wait time cao; query duration và payment latency gần như không đổi. Đây là manh mối, chưa phải bằng chứng cuối cùng.
+The data suggests the canary cohort exhibits much stronger symptoms than the stable cohort. The canary pool is maxed out with high wait times, while query durations and payment latency are virtually unchanged. This is a strong clue, not yet final proof.
 
-### 5.2. Truy vấn PromQL: error ratio theo version
+### 5.2. PromQL Query: Error Ratio by Version
 
 ```promql
 sum by (version) (
@@ -154,9 +154,9 @@ sum by (version) (
 )
 ```
 
-**Câu hỏi:** Version nào có error ratio cao? Tỷ lệ đó có cùng thời điểm canary mở rộng không? Hãy ghi query window và sample volume.
+**Question:** Which version has the higher error ratio? Did that ratio spike at the same time the canary expanded? Record the query window and sample volume.
 
-### 5.3. Truy vấn p95 theo version
+### 5.3. PromQL Query: p95 by Version
 
 ```promql
 histogram_quantile(
@@ -171,9 +171,9 @@ histogram_quantile(
 )
 ```
 
-Đây là ví dụ cho classic Prometheus histogram. Chỉ cộng bucket khi metric semantics và bucket boundaries tương thích. Không lấy trung bình p95 của từng pod.
+This example uses a classic Prometheus histogram. Aggregate buckets by `le` only when metric semantics and bucket boundaries are compatible. Never average per-pod p95 values.
 
-### 5.4. Kiểm tra pool wait và query duration
+### 5.4. Check Pool Wait and Query Duration
 
 ```promql
 histogram_quantile(
@@ -199,56 +199,56 @@ histogram_quantile(
 )
 ```
 
-**Diễn giải:** Nếu pool acquisition wait tăng mạnh nhưng query execution time vẫn bình thường, thời gian bị tiêu tốn trước khi lấy được connection. Cần xác minh với traces và logs.
+**Interpretation:** If pool acquisition wait surges while query execution time stays normal, time is being spent before obtaining a connection. Verify this with traces and logs.
 
-### 5.5. Bài tập metrics
+### 5.5. Metrics Exercise
 
-1. Ghi version có error ratio cao nhất;
-2. So sánh p50, p95 và p99 giữa stable/canary;
-3. Xác định metric nào cho thấy saturation;
-4. So sánh DB pool wait với DB query duration;
-5. Kiểm tra payment provider có dấu hiệu suy giảm không;
-6. Ghi ít nhất một điều chưa thể kết luận chỉ từ metrics.
+1. Record which version has the highest error ratio;
+2. Compare p50, p95, and p99 between stable and canary;
+3. Identify which metric indicates saturation;
+4. Compare DB pool wait against DB query duration;
+5. Check whether the payment provider shows signs of degradation;
+6. Note at least one thing that cannot be concluded from metrics alone.
 
-## 6. Bước 2 — Khoanh vùng theo thời gian và cohort
+## 6. Step 2 — Scope by Time and Cohort
 
-Dùng deployment marker và time series để kiểm tra tương quan:
+Use deployment markers and time series to test correlation:
 
-- Error ratio bắt đầu tăng trước hay sau khi canary mở rộng?
-- Stable và canary có cùng xu hướng?
-- Region khác có cùng symptom không?
-- Có traffic spike hoặc thay đổi request mix không?
-- Sample count có đủ để so sánh?
+- Did the error ratio start climbing before or after the canary expanded?
+- Do stable and canary follow the same trend?
+- Do other regions exhibit the same symptoms?
+- Was there a traffic spike or request mix shift?
+- Are sample counts adequate for comparison?
 
-### 6.1. Timeline giả lập
+### 6.1. Simulated Timeline
 
 | Time UTC | Event |
 |---|---|
-| 09:45 | Baseline stable, canary 5% |
-| 10:00 | Canary bắt đầu mở rộng |
+| 09:45 | Baseline stable; canary at 5% |
+| 10:00 | Canary expansion begins |
 | 10:02 | 5xx alert |
-| 10:04 | Canary đạt 20% |
-| 10:05 | p95/p99 canary tăng rõ |
-| 10:07 | Pool wait p95 vượt guardrail |
-| 10:10 | Điều tra đang diễn ra |
+| 10:04 | Canary reaches 20% |
+| 10:05 | Canary p95/p99 visibly elevated |
+| 10:07 | Pool wait p95 breaches guardrail |
+| 10:10 | Investigation ongoing |
 
-Sự kiện deployment xảy ra trước symptom không chứng minh deployment là nguyên nhân. Cần tìm cơ chế kỹ thuật liên kết change với symptom.
+A deployment occurring prior to symptoms does not prove the deployment is the cause. Find the technical mechanism linking the change to the symptom.
 
-### 6.2. So sánh region và version
+### 6.2. Compare Region and Version
 
-Nếu chỉ region `ap-southeast` bị ảnh hưởng, hãy kiểm tra:
+If only region `ap-southeast` is affected, inspect:
 
-- Version distribution của region đó;
-- Config/secret/feature flag theo region;
+- Version distribution in that region;
+- Per-region config, secrets, and feature flags;
 - Traffic routing;
 - Dependency endpoints;
-- Capacity và database topology.
+- Capacity and database topology.
 
-Không gộp các region vào một query tổng nếu có thể làm mất cohort đang lỗi.
+Do not collapse regions into a single aggregate query if doing so can hide a failing cohort.
 
-## 7. Bước 3 — Tìm log có cấu trúc
+## 7. Step 3 — Search Structured Logs
 
-Log giúp xác định request nào thất bại, event nào xảy ra và context tại thời điểm đó. Ưu tiên structured fields như:
+Logs identify which requests failed, which events occurred, and the surrounding context. Prefer structured fields such as:
 
 - `timestamp`;
 - `service`, `environment`, `region`, `version`;
@@ -256,11 +256,11 @@ Log giúp xác định request nào thất bại, event nào xảy ra và contex
 - `trace_id`, `span_id`, `correlation_id`;
 - `dependency`, `duration_ms`;
 - `retry_count`, `pool_wait_ms`;
-- `incident_id` nếu hệ thống gắn được.
+- `incident_id` if tagged by the system.
 
-Không dựa chỉ vào tìm kiếm chuỗi `error`. Log cần đủ context để liên kết với metric và trace.
+Do not rely solely on plain-text searches for `error`. Logs need enough context to correlate with metrics and traces.
 
-### 7.1. Log sample
+### 7.1. Log Samples
 
 ```json
 {
@@ -332,9 +332,9 @@ Không dựa chỉ vào tìm kiếm chuỗi `error`. Log cần đủ context đ�
 }
 ```
 
-Log cho thấy canary chờ connection tới timeout khi pool active bằng max. Cần kiểm tra xem đây là vài request đơn lẻ hay pattern phổ biến, và so sánh config với stable version.
+The logs show canary waiting for connections until timeout when active pool reaches max. Verify whether this is an isolated request or a systemic pattern, and compare loaded config against the stable version.
 
-### 7.2. Ví dụ truy vấn LogQL
+### 7.2. Example LogQL Queries
 
 ```logql
 {service="checkout-api", environment="production-sim", region="ap-southeast", version="v2.18.4"}
@@ -342,7 +342,7 @@ Log cho thấy canary chờ connection tới timeout khi pool active bằng max.
 | event="db_pool_wait_timeout"
 ```
 
-Tìm theo correlation ID:
+Search by correlation ID:
 
 ```logql
 {service="checkout-api", environment="production-sim"}
@@ -350,37 +350,37 @@ Tìm theo correlation ID:
 | correlation_id="co-lab-1042"
 ```
 
-So sánh cấu hình pool đã nạp giữa các version:
+Compare loaded pool configuration across versions:
 
 ```logql
 {service="checkout-api", environment="production-sim", event="db_pool_config_loaded"}
 | json
 ```
 
-Cú pháp phụ thuộc log backend và parser. Nếu hệ thống dùng Elasticsearch/OpenSearch, Splunk hoặc công cụ khác, chuyển điều kiện tương đương theo schema thực tế.
+Syntax depends on the log backend and parser. If your system uses Elasticsearch/OpenSearch, Splunk, or another tool, translate into the equivalent predicates for your schema.
 
-### 7.3. Bài tập logs
+### 7.3. Logs Exercise
 
-1. Tìm log `db_pool_wait_timeout` trong canary;
-2. Lọc theo `version`, `region` và time window;
-3. Lấy `trace_id` và `correlation_id` của một request;
-4. Tìm event `db_pool_config_loaded`;
-5. So sánh `pool_max` giữa stable và canary;
-6. Ghi nguồn, timestamp và giới hạn của kết quả.
+1. Find `db_pool_wait_timeout` logs in the canary;
+2. Filter by `version`, `region`, and time window;
+3. Extract the `trace_id` and `correlation_id` of a request;
+4. Locate the `db_pool_config_loaded` event;
+5. Compare `pool_max` between stable and canary;
+6. Record the source, timestamps, and limitations of your results.
 
-## 8. Bước 4 — Dùng trace để xác định request chậm ở đâu
+## 8. Step 4 — Use Traces to Pinpoint Where Requests Slow Down
 
-Distributed trace cho biết một request đi qua các service/span nào và thời gian được tiêu tốn ở đâu. Đọc waterfall theo thứ tự:
+Distributed traces show which services/spans a request traverses and where time is spent. Read the waterfall in order:
 
-1. Root span: route và tổng duration;
-2. Child spans: dependency và operation;
-3. Span duration: thời gian thực hiện/đợi trong operation;
-4. Events/attributes: timeout, retry, pool wait, status;
-5. Parent-child relation: span nào nằm trong critical path.
+1. Root span: route and total duration;
+2. Child spans: dependencies and operations;
+3. Span duration: execution vs. waiting time inside an operation;
+4. Events/attributes: timeouts, retries, pool waits, statuses;
+5. Parent-child relationships: which spans lie on the critical path.
 
-Không cộng duration của các span song song một cách máy móc. Root span thường phản ánh elapsed time của request; child spans có thể chồng lấn.
+Never blindly sum durations of parallel spans. The root span usually reflects total elapsed request time, whereas child spans can overlap.
 
-### 8.1. Trace sample
+### 8.1. Trace Sample
 
 ```text
 Trace ID: tr-lab-7f31
@@ -394,9 +394,9 @@ Root: POST /checkout                         2,310 ms
   remaining application work                  502 ms
 ```
 
-Các span có thể chồng lấn hoặc chứa thời gian con; bảng này là waterfall minh họa. Điểm đáng chú ý là `db.pool.acquire` chiếm phần lớn elapsed time, trong khi query và payment span ngắn.
+Spans may overlap or contain sub-timings; this table is an illustrative waterfall. Notably, `db.pool.acquire` accounts for most of the elapsed time, while both the query and payment spans are brief.
 
-### 8.2. Span attributes
+### 8.2. Span Attributes
 
 ```json
 {
@@ -423,155 +423,155 @@ Các span có thể chồng lấn hoặc chứa thời gian con; bảng này là
 }
 ```
 
-### 8.3. Bài tập traces
+### 8.3. Traces Exercise
 
-1. Mở trace `tr-lab-7f31`;
-2. Xác định root duration;
-3. Xác định span chiếm nhiều thời gian nhất trên critical path;
-4. So sánh `db.pool.acquire` với `db.query` và `payment.authorize`;
-5. Kiểm tra attributes có khớp log không;
-6. Tìm một trace từ stable version để đối chiếu;
-7. Ghi rõ trace đại diện cho một request, không tự suy rộng thành toàn bộ traffic.
+1. Open trace `tr-lab-7f31`;
+2. Identify root duration;
+3. Identify the span consuming the most time on the critical path;
+4. Compare `db.pool.acquire` with `db.query` and `payment.authorize`;
+5. Check whether span attributes match the logs;
+6. Locate a trace from the stable version for comparison;
+7. Explicitly note that a single trace represents one request and cannot be generalized to all traffic on its own.
 
-## 9. Bước 5 — Tạo hypothesis matrix
+## 9. Step 5 — Build a Hypothesis Matrix
 
-Dùng evidence để so sánh nhiều khả năng. Không ghi một giả thuyết là root cause trước khi kiểm tra alternative explanations.
+Use evidence to compare multiple explanations. Never record a hypothesis as root cause before testing alternative explanations.
 
-| ID | Giả thuyết | Evidence cần tìm | Điều làm giả thuyết yếu đi |
+| ID | Hypothesis | Evidence to Look For | What Weakens the Hypothesis |
 |---|---|---|---|
-| H1 | PostgreSQL bị quá tải | CPU, locks, query duration, connection saturation | CPU/query/lock bình thường, wait chủ yếu ở app pool |
-| H2 | Payment provider chậm | Provider latency/errors, payment spans | Provider p95 ổn định, span ngắn |
-| H3 | App DB connection pool quá nhỏ | Pool active/max, acquire wait, config diff, trace | Pool còn capacity, acquire wait thấp |
-| H4 | Traffic spike gây quá tải | Request rate, concurrency, workload mix | Canary traffic thấp hơn stable, chỉ canary lỗi |
-| H5 | Region/network issue | Regional errors, network spans, cross-service impact | Stable cohort cùng region khỏe, network spans bình thường |
-| H6 | Release gây regression | Version breakdown, deployment marker, config/artifact diff | Stable và canary có symptom như nhau hoặc không có thay đổi liên quan |
+| H1 | PostgreSQL is overloaded | CPU, locks, query duration, connection saturation | CPU/query/locks normal; waiting occurs mostly in app pool |
+| H2 | Payment provider is slow | Provider latency/errors, payment spans | Provider p95 steady; spans remain short |
+| H3 | App DB connection pool is too small | Pool active/max, acquire wait, config diff, traces | Pool has spare capacity; acquire wait is low |
+| H4 | Traffic spike causing overload | Request rate, concurrency, workload mix | Canary traffic is lower than stable; only canary fails |
+| H5 | Region/network issue | Regional errors, network spans, cross-service impact | Stable cohort in same region healthy; network spans normal |
+| H6 | Release introduced regression | Version breakdown, deployment marker, config/artifact diff | Stable and canary show identical symptoms or no relevant change |
 
-Mỗi hypothesis cần có dự đoán có thể kiểm chứng. Ví dụ H2 dự đoán payment span/metrics tăng; nếu payment latency không đổi thì confidence giảm.
+Every hypothesis must yield testable predictions. For example, H2 predicts elevated payment spans/metrics; if payment latency is flat, confidence drops.
 
-## 10. Bước 6 — Xây dựng chuỗi evidence
+## 10. Step 6 — Construct an Evidence Chain
 
-Một kết luận mạnh hơn khi nhiều nguồn độc lập cùng chỉ về một cơ chế:
+A conclusion is stronger when multiple independent sources point to the same mechanism:
 
-| Evidence | Nguồn | Observation | Ý nghĩa |
+| Evidence | Source | Observation | Meaning |
 |---|---|---|---|
-| E1 | Metrics | Canary error 18%, stable 0,4% | Scope tập trung ở canary |
-| E2 | Metrics | Canary pool active 10/10, wait p95 1.650 ms | Pool chạm giới hạn |
-| E3 | Metrics | DB query p95 19 ms, payment p95 122 ms | Hai dependency không có latency spike tương ứng |
-| E4 | Logs | `db_pool_wait_timeout`, `pool_max=10` | Request không lấy được connection |
-| E5 | Traces | `db.pool.acquire` 1.620 ms, query 22 ms | Wait xảy ra trước query execution |
-| E6 | Config comparison | Canary pool max 10, stable pool max 40 | Có config difference phù hợp symptom |
-| E7 | Timeline | Config revision triển khai ngay trước symptom | Tương quan thời gian, cần xác minh cơ chế |
+| E1 | Metrics | Canary error 18%, stable 0.4% | Impact concentrated in canary |
+| E2 | Metrics | Canary pool active 10/10, wait p95 1,650 ms | Pool hitting its cap |
+| E3 | Metrics | DB query p95 19 ms, payment p95 122 ms | Neither dependency shows matching latency spike |
+| E4 | Logs | `db_pool_wait_timeout`, `pool_max=10` | Requests fail to acquire connections |
+| E5 | Traces | `db.pool.acquire` 1,620 ms, query 22 ms | Wait occurs before query execution |
+| E6 | Config comparison | Canary pool max 10, stable pool max 40 | Config difference aligns with symptoms |
+| E7 | Timeline | Config revision deployed right before symptoms | Temporal correlation; mechanism requires verification |
 
-E1–E7 cùng hỗ trợ H3. E7 một mình chỉ là temporal correlation. E2/E4/E5/E6 tạo chuỗi cơ chế: pool nhỏ → hết connection → wait/timeout → checkout latency/errors.
+E1–E7 collectively support H3. E7 alone is merely temporal correlation. E2/E4/E5/E6 form a mechanistic chain: smaller pool → connection exhaustion → waits/timeouts → checkout latency and errors.
 
-## 11. Bước 7 — Kiểm tra alternative explanations
+## 11. Step 7 — Test Alternative Explanations
 
-Trước khi kết luận, trả lời:
+Before concluding, answer:
 
-- Có DB CPU/lock/query latency tăng không?
-- Payment provider có timeout hoặc error tăng không?
-- Request volume có tăng bất thường không?
-- Stable version trong cùng region có lỗi không?
-- Region khác chạy cùng config có symptom không?
-- Có thay đổi connection pool config ngoài deployment không?
-- Trace có sampling bias hoặc thiếu span không?
-- Log có thể bị duplicate hoặc timestamp lệch không?
+- Did DB CPU, locks, or query latency increase?
+- Did payment provider timeouts or errors increase?
+- Did request volume spike abnormally?
+- Is the stable version in the same region failing?
+- Are other regions running the same config showing symptoms?
+- Were connection pool configs altered outside the deployment?
+- Could traces have sampling bias or missing spans?
+- Could logs be duplicated or have clock skew?
 
-Nếu chưa kiểm tra được một nhánh quan trọng, ghi unknown. Không cần chứng minh mọi khả năng đều sai; cần chứng minh giả thuyết hiện tại giải thích evidence tốt hơn các lựa chọn khác và chỉ rõ giới hạn.
+If an important branch has not been checked, list it as `unknown`. You do not need to disprove every conceivable scenario; you need to show that the leading hypothesis explains the evidence better than alternatives while stating remaining limits.
 
-## 12. Bước 8 — Đề xuất mitigation và cách xác minh
+## 12. Step 8 — Propose Mitigation and Verification
 
-Với dữ liệu lab, một hướng mitigation để đánh giá là pause canary expansion và khôi phục pool config đã biết là hoạt động ổn định, sau khi service owner xác minh tương thích/capacity và người có thẩm quyền phê duyệt.
+Given the lab dataset, one mitigation path to evaluate is pausing canary expansion and restoring the known-good pool configuration after the service owner verifies compatibility/capacity and an authorized approver signs off.
 
-Không thực hiện thay đổi trong lab này. Chỉ viết đề xuất và tiêu chí xác minh:
+Do not execute changes in this lab. Write only the proposal and verification criteria:
 
-- Giữ canary ở cohort hiện tại hoặc pause rollout;
-- Xác minh config revision và expected pool limit;
-- Đề xuất khôi phục config theo change/incident policy;
-- Theo dõi pool active/max và acquire wait;
-- Theo dõi checkout 5xx, p95/p99 và synthetic journey;
-- Kiểm tra DB query và payment metrics không xấu đi;
-- Chỉ mở rộng canary khi guardrails đạt trong stability window được định nghĩa;
-- Ghi residual risk và rollback path.
+- Hold the canary at its current cohort or pause rollout;
+- Verify the config revision and expected pool limit;
+- Propose restoring config per change/incident policy;
+- Monitor pool active/max and acquire wait;
+- Monitor checkout 5xx, p95/p99, and synthetic journeys;
+- Confirm DB query and payment metrics do not worsen;
+- Resume canary expansion only after guardrails hold through the defined stability window;
+- Document residual risk and rollback path.
 
-Một mitigation được “applied” không có nghĩa là “effective”. Chỉ kết luận hiệu quả khi metric và user journey xác nhận.
+"Applied" does not mean "effective". Confirm effectiveness only when metrics and user journeys validate it.
 
-## 13. Cách ghi confidence
+## 13. Expressing Confidence
 
-Dùng thang định tính nhất quán:
+Use a consistent qualitative scale:
 
-| Mức | Diễn giải |
+| Level | Interpretation |
 |---|---|
-| **Low** | Một observation hoặc evidence gián tiếp; nhiều giải thích còn phù hợp |
-| **Medium** | Nhiều evidence hỗ trợ nhưng còn thiếu kiểm tra quan trọng |
-| **High** | Nhiều nguồn độc lập khớp một cơ chế; alternative chính đã được kiểm tra |
-| **Confirmed** | Có xác minh theo tiêu chuẩn của tổ chức, ví dụ controlled validation hoặc owner confirmation |
+| **Low** | Single observation or indirect evidence; multiple explanations still fit |
+| **Medium** | Multiple supporting pieces, but key checks remain incomplete |
+| **High** | Multiple independent sources align on one mechanism; primary alternatives checked |
+| **Confirmed** | Verified per organizational standard, e.g., controlled validation or owner confirmation |
 
-Không dùng “100% chắc chắn” từ một trace. Confidence cần gắn với hypothesis cụ thể, không gắn chung cho toàn bộ incident.
+Never claim "100% certain" from a single trace. Attach confidence to specific hypotheses rather than to the whole incident generically.
 
-## 14. Phân biệt symptom, contributing factor và root cause
+## 14. Distinguishing Symptom, Contributing Factor, and Root Cause
 
-- **Symptom:** checkout 5xx và latency tăng;
-- **Contributing factor:** canary traffic được mở rộng lên 20%, làm nhiều request gặp giới hạn pool hơn;
-- **Root cause candidate:** canary config đặt `pool_max=10`, thấp hơn baseline đã vận hành;
-- **Mechanism:** pool nhanh chóng đạt 10/10, request chờ connection và timeout;
-- **Detection gap:** guardrail chưa cảnh báo pool wait trước khi user-facing errors tăng.
+- **Symptom:** rising checkout 5xx errors and latency;
+- **Contributing factor:** canary traffic expanded to 20%, exposing more requests to the pool limit;
+- **Root cause candidate:** canary config set `pool_max=10`, lower than the operating baseline;
+- **Mechanism:** pool quickly saturated at 10/10, causing requests to wait for connections and time out;
+- **Detection gap:** guardrails did not alert on pool wait before user-facing errors spiked.
 
-Root cause cuối cùng cần theo phương pháp postmortem của tổ chức và xác minh bởi service owner. Tránh biến “deployment gần thời điểm incident” thành kết luận blame.
+Final root cause determination must follow the organization's postmortem process and be confirmed by the service owner. Avoid turning "a deployment happened near the incident" into a blame statement.
 
-## 15. Điều tra có kỷ luật: câu hỏi trước truy vấn
+## 15. Disciplined Investigation: Questions Before Queries
 
-Trước mỗi truy vấn, viết câu hỏi:
+Before running each query, state the question:
 
-- “Lỗi tập trung ở version nào?” → metric breakdown theo version;
-- “Request thất bại vì event gì?” → log filter theo error code;
-- “Thời gian bị tiêu tốn ở đâu?” → trace waterfall;
-- “Config khác nhau ở đâu?” → config/deployment evidence;
-- “Đây là pattern hay một request?” → distribution/sample count và nhiều trace;
-- “Mitigation có hiệu quả không?” → before/after metrics cùng user journey.
+- "Which version has the errors?" → metric breakdown by version;
+- "Which event caused requests to fail?" → log filter by error code;
+- "Where is time spent?" → trace waterfall;
+- "What differs in config?" → config/deployment evidence;
+- "Is this a pattern or one request?" → distribution/sample count and multiple traces;
+- "Did mitigation work?" → before/after metrics plus user journey checks.
 
-Nếu truy vấn không trả lời câu hỏi nào, cân nhắc không chạy hoặc thu hẹp phạm vi.
+If a query does not answer a specific question, reconsider running it or narrow its scope.
 
-## 16. Query workflow và liên kết giữa ba nguồn
+## 16. Query Workflow and Linking Across the Three Pillars
 
-Một workflow thực hành:
+A practical workflow:
 
-1. Tìm symptom trong metrics, ghi time window và cohort;
-2. Chọn một spike/error window có sample count đủ;
-3. Dùng exemplar hoặc log field để lấy trace/correlation ID;
-4. Tìm log theo ID và xác nhận event/error;
-5. Mở trace và xác định critical path;
-6. Quay lại metrics để kiểm tra pattern có phổ biến;
-7. So sánh stable/canary và region;
-8. Ghi hypothesis matrix và evidence references;
-9. Kiểm tra alternative explanations;
-10. Cập nhật incident record và next action.
+1. Spot symptoms in metrics; note time window and cohort;
+2. Pick a spike/error window with sufficient sample count;
+3. Use exemplars or log fields to retrieve a trace/correlation ID;
+4. Search logs by ID to confirm events and errors;
+5. Open the trace and identify the critical path;
+6. Return to metrics to confirm whether the pattern is systemic;
+7. Compare stable vs. canary and across regions;
+8. Populate the hypothesis matrix and evidence references;
+9. Check alternative explanations;
+10. Update the incident record and next actions.
 
-Nếu không có exemplar/correlation ID, dùng timestamp, route và labels để tìm trace mẫu; ghi rõ liên kết không chắc chắn.
+If exemplars or correlation IDs are unavailable, match by timestamp, route, and labels to locate sample traces, and note the weaker linkage explicitly.
 
-## 17. Hạn chế telemetry và false conclusions
+## 17. Telemetry Limitations and False Conclusions
 
 ### 17.1. Sampling
 
-Trace sampling có thể bỏ qua request chậm hoặc lỗi. Một trace nhanh không bác bỏ tail latency; một trace chậm không chứng minh mọi request đều chậm. Đối chiếu với histogram metrics và sample count.
+Trace sampling may drop slow or failing requests. One fast trace does not disprove tail latency; one slow trace does not prove every request is slow. Cross-check against histogram metrics and sample counts.
 
 ### 17.2. Cardinality
 
-Không dùng raw user ID hoặc request ID làm metric label. Dùng route template, version, region và bounded cohort. Correlation IDs thuộc logs/traces, có retention và access control phù hợp.
+Never use raw user IDs or request IDs as metric labels. Use route templates, version, region, and bounded cohorts. Correlation IDs belong in logs and traces with proper retention and access controls.
 
-### 17.3. Clock skew
+### 17.3. Clock Skew
 
-Clock lệch giữa service có thể làm timeline sai. Dùng trace relationship và timestamp có timezone; ghi cả event time và observed time nếu khác nhau.
+Clock drift between services can distort timelines. Rely on trace parent-child relationships and timezone-aware timestamps; record both event time and observed time if they differ.
 
-### 17.4. Missing spans/logs
+### 17.4. Missing Spans/Logs
 
-Không có span hoặc log không chứng minh operation không xảy ra. Có thể instrumentation chưa bao phủ, collector drop hoặc sampling. Ghi rõ coverage gap.
+The absence of a span or log does not prove an operation did not occur. Instrumentation gaps, collector drops, or sampling may be responsible. Explicitly document coverage gaps.
 
-### 17.5. Correlation không phải causation
+### 17.5. Correlation Is Not Causation
 
-Deployment xảy ra trước incident là correlation. Cần tìm cơ chế có thể giải thích symptom, so sánh cohort, xác minh config và kiểm tra kết quả sau mitigation.
+A deployment preceding an incident is correlation. Identify a mechanism that explains the symptom, compare cohorts, verify configuration, and validate results after mitigation.
 
-## 18. Investigation worksheet
+## 18. Investigation Worksheet
 
 ```markdown
 # Investigation Worksheet — INC-LAB-042
@@ -628,7 +628,7 @@ Deployment xảy ra trước incident là correlation. Cần tìm cơ chế có 
 - Next update time:
 ```
 
-## 19. Mẫu incident update sau vòng điều tra đầu
+## 19. Sample Incident Update After Initial Investigation
 
 ```text
 [EXERCISE ONLY] 10:20 UTC | INC-LAB-042 | INVESTIGATING
@@ -654,89 +654,89 @@ Next actions:
 Next update: 10:30 UTC.
 ```
 
-Bản update phân biệt evidence với working hypothesis và không tuyên bố root cause đã được xác nhận.
+This update separates evidence from the working hypothesis and avoids declaring a confirmed root cause.
 
-## 20. Đáp án tham khảo và reasoning
+## 20. Reference Answer Key and Reasoning
 
-Đáp án này dùng để tự đối chiếu sau khi hoàn thành truy vấn, không phải để bỏ qua các bước điều tra.
+Use this answer key for self-review after completing the queries, not to skip investigation steps.
 
-### 20.1. Hypothesis được hỗ trợ mạnh nhất
+### 20.1. Most Strongly Supported Hypothesis
 
-H3 — application DB connection pool của canary quá nhỏ — được hỗ trợ mạnh nhất:
+H3 — canary application DB connection pool is too small — has the strongest support:
 
-- Metrics cho thấy canary pool active 10/10 và acquire wait p95 1.650 ms;
-- Logs ghi `db_pool_wait_timeout`, `pool_max=10`;
-- Trace cho thấy 1.620 ms ở `db.pool.acquire`, trong khi query chỉ 22 ms;
-- Config comparison cho thấy canary dùng max 10, stable dùng max 40;
-- Stable cohort cùng region gần baseline.
+- Metrics show canary pool active 10/10 and acquire wait p95 at 1,650 ms;
+- Logs record `db_pool_wait_timeout` with `pool_max=10`;
+- Traces show 1,620 ms spent in `db.pool.acquire` while query execution took only 22 ms;
+- Config comparison shows canary using max 10 vs. stable max 40;
+- The stable cohort in the same region remains near baseline.
 
-### 20.2. Các giả thuyết yếu đi
+### 20.2. Weakened Hypotheses
 
-- **PostgreSQL overload:** query p95 gần như không đổi và CPU/lock không cho thấy saturation trong dataset;
-- **Payment provider:** latency p95 gần stable, payment span ngắn;
-- **Traffic spike:** canary có request rate thấp hơn stable và lỗi tập trung theo version;
-- **Network/region-wide:** stable version trong cùng region không có cùng mức symptom.
+- **PostgreSQL overload:** query p95 is virtually unchanged and CPU/locks show no saturation in the dataset;
+- **Payment provider:** p95 latency matches stable and payment spans are brief;
+- **Traffic spike:** canary request rate is lower than stable and errors isolate by version;
+- **Network/region-wide:** stable version in the same region does not share the symptom level.
 
-Những giả thuyết này bị suy yếu theo dữ liệu lab; không thể áp kết luận đó cho production nếu chưa kiểm tra các nguồn thực.
+These hypotheses are weakened within the lab dataset; conclusions cannot be applied to production without inspecting live sources.
 
-### 20.3. Kết luận có giới hạn
+### 20.3. Qualified Conclusion
 
-Có bằng chứng mạnh cho thấy config connection pool thấp ở canary gây connection-acquire wait và góp phần tạo checkout errors/latency. Cần service owner xác nhận config provenance, kiểm tra các giới hạn connection phía database và phê duyệt mitigation. Chưa xác định số lượng customer/transaction chính xác và chưa có controlled validation sau khi sửa config.
+Strong evidence indicates that a lower connection pool configuration in the canary caused connection-acquire waits and contributed to checkout errors and latency. The service owner must confirm config provenance, inspect database-side connection limits, and approve mitigation. Exact affected customer/transaction counts remain unknown, and controlled post-fix validation has not yet occurred.
 
-## 21. Rubric tự đánh giá
+## 21. Self-Assessment Rubric
 
-| Năng lực | 0 — Chưa đạt | 1 — Một phần | 2 — Đạt |
+| Competency | 0 — Not Met | 1 — Partial | 2 — Met |
 |---|---|---|---|
-| Metric triage | Không xác định được scope | Có symptom nhưng thiếu cohort/window | Có query, window, sample và breakdown |
-| Log analysis | Tìm log rời rạc | Có error nhưng thiếu correlation | Liên kết event, version và correlation ID |
-| Trace analysis | Chỉ nhìn tổng duration | Tìm span nhưng nhầm wait/execution | Xác định critical path và đối chiếu logs |
-| Hypothesis quality | Chỉ có một kết luận sớm | Có nhiều giả thuyết nhưng thiếu test | Có prediction, evidence ủng hộ/phản bác |
-| Evidence discipline | Không ghi source | Có link nhưng thiếu timestamp/uncertainty | Evidence chain truy vết được |
-| Communication | Khẳng định root cause quá sớm | Có unknown nhưng thiếu next action | Nêu facts, hypothesis, owner và checkpoint |
+| Metric triage | Failed to establish scope | Identified symptom without cohort/window | Included queries, windows, samples, and breakdowns |
+| Log analysis | Disconnected log lookups | Found errors without correlation | Linked events, versions, and correlation IDs |
+| Trace analysis | Viewed total duration only | Found spans but confused wait/execution | Identified critical path and cross-checked logs |
+| Hypothesis quality | Single premature conclusion | Multiple hypotheses without tests | Testable predictions plus supporting/refuting evidence |
+| Evidence discipline | No sources recorded | Links present without timestamps/uncertainty | Traceable evidence chain |
+| Communication | Asserted root cause prematurely | Listed unknowns without next actions | Separated facts, hypotheses, owners, and checkpoints |
 
-Tổng điểm giúp xác định nội dung cần luyện lại; không dùng để đánh giá cá nhân trong incident thật.
+Total score helps identify areas for further practice; never use it to evaluate individuals in real incidents.
 
-## 22. Bài tập mở rộng
+## 22. Extension Exercises
 
-### Bài A — Thêm một region
+### Exercise A — Second Region
 
-Giả sử region `eu-west` cũng có p99 tăng nhưng không có pool wait. Hãy phân tích xem có phải cùng nguyên nhân hay một incident thứ hai.
+Suppose region `eu-west` also exhibits elevated p99 latency without pool wait. Analyze whether this shares the same cause or represents a second incident.
 
-### Bài B — Sampling bias
+### Exercise B — Sampling Bias
 
-Giả sử trace chỉ lưu 1% request và các request lỗi không được sample. Hãy xác định metric/log nào có thể bổ sung và confidence thay đổi thế nào.
+Suppose traces sample only 1% of requests and failing requests are uncaptured. Determine which metrics/logs can compensate and how confidence changes.
 
-### Bài C — Queue backlog
+### Exercise C — Queue Backlog
 
-Thêm queue age p95/p99 và consumer lag. Xác định liệu backlog là nguyên nhân, hậu quả hay contributing factor.
+Add queue age p95/p99 and consumer lag. Determine whether the backlog is a cause, effect, or contributing factor.
 
-### Bài D — Sau mitigation
+### Exercise D — Post-Mitigation
 
-Giả lập pool max được khôi phục về 40. Xác định các metric/log/trace nào phải cải thiện, stability window và điều kiện mở rộng canary.
+Simulate restoring `pool_max` back to 40. Identify which metrics, logs, and traces must improve, define the stability window, and specify conditions to resume canary expansion.
 
-### Bài E — Data integrity
+### Exercise E — Data Integrity
 
-Thêm log payment outcome `UNKNOWN`. Viết next action để tránh retry mù và xác minh transaction state.
+Add a payment outcome log showing `UNKNOWN`. Write next actions to prevent blind retries and verify transaction states.
 
-## 23. Checklist hoàn thành lab
+## 23. Lab Completion Checklist
 
-- [ ] Ghi incident ID, service, environment, region và time window.
-- [ ] Xác nhận symptom bằng error ratio, latency và request volume.
-- [ ] Breakdown theo version/cohort và region.
-- [ ] Ghi sample count và metric query.
-- [ ] Phân biệt p50/p95/p99 và saturation metrics.
-- [ ] Tìm structured logs theo service/version/error code.
-- [ ] Liên kết log với trace/correlation ID.
-- [ ] Đọc root span và critical path.
-- [ ] Phân biệt connection wait với query execution.
-- [ ] So sánh stable và canary.
-- [ ] Viết ít nhất ba giả thuyết có thể kiểm chứng.
-- [ ] Ghi evidence ủng hộ và evidence phản bác.
-- [ ] Kiểm tra alternative explanations.
-- [ ] Nêu confidence và unknowns.
-- [ ] Đề xuất mitigation có approval/owner/guardrails.
-- [ ] Xác định metrics và user journey để validate mitigation.
-- [ ] Viết incident update phân biệt facts và hypothesis.
-- [ ] Lưu query, timestamp và evidence references trong worksheet.
+- [ ] Recorded incident ID, service, environment, region, and time window.
+- [ ] Confirmed symptoms via error ratio, latency, and request volume.
+- [ ] Broke down metrics by version/cohort and region.
+- [ ] Recorded sample counts and metric queries.
+- [ ] Distinguished p50/p95/p99 from saturation metrics.
+- [ ] Searched structured logs by service/version/error code.
+- [ ] Correlated logs with trace/correlation IDs.
+- [ ] Read the root span and critical path.
+- [ ] Distinguished connection wait from query execution.
+- [ ] Compared stable and canary cohorts.
+- [ ] Formulated at least three testable hypotheses.
+- [ ] Recorded both supporting and refuting evidence.
+- [ ] Tested alternative explanations.
+- [ ] Stated confidence levels and unknowns.
+- [ ] Proposed a mitigation with approvals, owner, and guardrails.
+- [ ] Defined metrics and user journeys to validate mitigation.
+- [ ] Drafted an incident update separating facts from hypotheses.
+- [ ] Saved queries, timestamps, and evidence references in the worksheet.
 
-**Ghi nhớ:** Metrics cho biết điều gì đang thay đổi và phạm vi nào bị ảnh hưởng; logs cho biết sự kiện cụ thể; traces cho biết request đã đi qua đâu và thời gian bị tiêu tốn ở đâu. Kết hợp ba nguồn để kiểm tra nhiều giả thuyết, giữ lại cả evidence phản bác và nêu rõ uncertainty. Một kết luận đáng tin cậy phải có chuỗi evidence truy vết được, cùng bước xác minh tiếp theo trước khi thay đổi hệ thống.
+**Remember:** Metrics show what is changing and which scope is affected; logs reveal specific events; traces show where requests traveled and where time was spent. Combine all three sources to test competing hypotheses, retain refuting evidence, and state uncertainty openly. A credible conclusion rests on a traceable evidence chain paired with verification steps before modifying any system.

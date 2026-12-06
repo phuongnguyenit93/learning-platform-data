@@ -1,23 +1,23 @@
-# Hiểu thời điểm đọc data source trong plan và apply
+# Understanding When Data Sources Are Read During Plan and Apply
 
-Terraform dùng resource để quản lý vòng đời tài nguyên và dùng data source để đọc thông tin từ provider hoặc hệ thống bên ngoài. Một data source có thể được đọc ngay trong giai đoạn lập kế hoạch (plan), hoặc được trì hoãn đến giai đoạn thực hiện (apply). Thời điểm đọc phụ thuộc vào việc Terraform đã biết đủ các đối số của data source hay chưa và các phụ thuộc của nó có thay đổi trong kế hoạch hay không.
+Terraform uses resources to manage resource lifecycles and uses data sources to read information from providers or external systems. A data source can be read immediately during the planning phase (plan), or deferred until the execution phase (apply). The read timing depends on whether Terraform already knows all of the data source's arguments and whether any of its dependencies are changing in the plan.
 
-Hiểu thời điểm đọc data source giúp người vận hành giải thích vì sao một giá trị xuất hiện ngay trong plan, vì sao giá trị khác hiển thị là chưa biết cho đến apply, và vì sao resource phụ thuộc vào dữ liệu đó cũng có thuộc tính chưa xác định. Đây là kiến thức quan trọng khi xây dựng hạ tầng Terraform có nhiều resource phụ thuộc, nhiều module và dữ liệu được truy vấn từ cloud API.
+Understanding when data sources are read helps operators explain why one value appears immediately in the plan, why another value shows as unknown until apply, and why resources depending on that data also have undetermined attributes. This is essential knowledge when building Terraform infrastructure with multiple dependent resources, multiple modules, and data queried from cloud APIs.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt resource với data source và hiểu vai trò của thao tác đọc dữ liệu.
-- Giải thích khi nào Terraform có thể đọc data source trong plan.
-- Nhận biết các điều kiện khiến data source bị trì hoãn đến apply.
-- Hiểu cách giá trị unknown lan truyền sang resource, output, `count` và `for_each`.
-- Dùng tham chiếu ngầm và `depends_on` đúng mục đích để mô tả thứ tự phụ thuộc.
-- Đọc thông báo plan và kiểm tra kết quả data source sau apply.
+- Distinguish resources from data sources and understand the role of data-reading operations.
+- Explain when Terraform can read a data source during plan.
+- Identify the conditions that cause a data source to be deferred to apply.
+- Understand how unknown values propagate to resources, outputs, `count`, and `for_each`.
+- Use implicit references and `depends_on` appropriately to express dependency ordering.
+- Read plan messages and inspect data source results after apply.
 
-## 1. Resource và data source khác nhau thế nào?
+## 1. How do resources and data sources differ?
 
-Resource mô tả một đối tượng mà Terraform quản lý vòng đời, chẳng hạn tạo, cập nhật hoặc hủy máy ảo, mạng, bucket hay tài khoản dịch vụ. Data source mô tả một truy vấn để đọc thông tin đã tồn tại hoặc do hệ thống khác quản lý.
+A resource describes an object whose lifecycle Terraform manages, such as creating, updating, or destroying virtual machines, networks, buckets, or service accounts. A data source describes a query to read information that already exists or is managed by another system.
 
-Ví dụ resource:
+Resource example:
 
 ```hcl
 resource "aws_vpc" "application" {
@@ -25,9 +25,9 @@ resource "aws_vpc" "application" {
 }
 ```
 
-Terraform quản lý VPC này. Khi apply, provider có thể tạo VPC và trả về ID do AWS cấp.
+Terraform manages this VPC. During apply, the provider can create the VPC and return the AWS-assigned ID.
 
-Ví dụ data source:
+Data source example:
 
 ```hcl
 data "aws_ami" "ubuntu" {
@@ -41,7 +41,7 @@ data "aws_ami" "ubuntu" {
 }
 ```
 
-Data source này truy vấn AMI phù hợp từ AWS. Terraform không tạo AMI và cũng không quản lý vòng đời của AMI được tìm thấy. Nó nhận kết quả đọc từ provider để cấu hình khác có thể tham chiếu, ví dụ:
+This data source queries AWS for a matching AMI. Terraform does not create the AMI, nor does it manage the lifecycle of the discovered AMI. It receives the read result from the provider so other configurations can reference it, for example:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -50,32 +50,32 @@ resource "aws_instance" "application" {
 }
 ```
 
-Data source thực hiện thao tác đọc thông qua provider. Terraform thường có thể đọc nó trong plan khi đã biết đầy đủ đầu vào. Nếu dữ liệu chỉ có thể truy vấn sau khi một thay đổi khác được thực hiện, Terraform sẽ trì hoãn lần đọc đến apply.
+A data source performs a read operation through the provider. Terraform can usually read it during plan when all inputs are known. If the data can only be queried after another change takes place, Terraform defers the read to apply.
 
-## 2. Khi nào data source được đọc trong plan?
+## 2. When is a data source read during plan?
 
-Terraform có thể đọc data source trong giai đoạn plan khi các đối số cần cho truy vấn đã biết và không có phụ thuộc đang thay đổi buộc thao tác đọc phải chờ. Provider thực hiện truy vấn để trả về các thuộc tính mà cấu hình có thể sử dụng trong kế hoạch.
+Terraform can read a data source during the plan phase when the arguments needed for the query are known and no changing dependency forces the read operation to wait. The provider executes the query to return attributes that the configuration can use in the plan.
 
-Ví dụ, data source AMI ở phần trước có các đầu vào cố định:
+For example, the AMI data source in the previous section has fixed inputs:
 
-- `most_recent` là `true`.
-- `owners` chứa một account ID đã biết.
-- Bộ lọc tên AMI là một chuỗi đã biết.
+- `most_recent` is `true`.
+- `owners` contains a known account ID.
+- The AMI name filter is a known string.
 
-Terraform có đủ thông tin để gửi truy vấn tới AWS ngay trong plan. Nếu truy vấn thành công, `data.aws_ami.ubuntu.id` có thể được biết trước khi apply.
+Terraform has sufficient information to send the query to AWS during plan. If the query succeeds, `data.aws_ami.ubuntu.id` can be known before apply.
 
-Có thể thấy quá trình này trong đầu ra plan, với thông báo tương tự:
+You can see this process in plan output, with messages similar to:
 
 ```text
 data.aws_ami.ubuntu: Reading...
 data.aws_ami.ubuntu: Read complete after 1s [id=ami-0123456789abcdef0]
 ```
 
-Định dạng và thời gian hiển thị thay đổi theo provider, phiên bản Terraform và môi trường. Ý nghĩa của thông báo là provider đã đọc data source trong lúc lập kế hoạch và trả kết quả để Terraform tính các thay đổi phụ thuộc.
+Formatting and displayed duration vary by provider, Terraform version, and environment. The meaning of the message is that the provider read the data source during planning and returned results so Terraform can compute dependent changes.
 
-### Ví dụ sử dụng dữ liệu đã tồn tại
+### Example using existing data
 
-Một cấu hình có thể tìm subnet theo tag trong một VPC đã có sẵn:
+A configuration can look up subnets by tag in an existing VPC:
 
 ```hcl
 variable "existing_vpc_id" {
@@ -99,22 +99,22 @@ output "private_subnet_ids" {
 }
 ```
 
-Nếu `existing_vpc_id` đã được cung cấp và các điều kiện truy vấn khác đều xác định, Terraform có thể đọc danh sách subnet trong plan. Resource hoặc output sử dụng `data.aws_subnets.private.ids` có thể nhận danh sách cụ thể ngay trong kế hoạch.
+If `existing_vpc_id` is supplied and all other query criteria are deterministic, Terraform can read the subnet list during plan. Resources or outputs using `data.aws_subnets.private.ids` can receive the concrete list right in the plan.
 
-Điều này hữu ích khi một module cần tra cứu tài nguyên do nhóm khác hoặc một hệ thống khác quản lý. Cần bảo đảm truy vấn đủ chính xác để chọn đúng tài nguyên, vì thay đổi tag hoặc tài nguyên bên ngoài có thể làm kết quả khác giữa các lần plan.
+This is useful when a module needs to look up resources managed by another team or system. Ensure the query is precise enough to select the right resources, because external tag or resource changes can alter results between plan runs.
 
-## 3. Khi nào data source bị trì hoãn đến apply?
+## 3. When is a data source deferred until apply?
 
-Terraform trì hoãn thao tác đọc data source đến apply khi chưa thể thực hiện truy vấn một cách đáng tin cậy trong plan. Hai tình huống phổ biến là:
+Terraform defers a data source read operation until apply when the query cannot be reliably executed during plan. Two common situations are:
 
-1. Một hoặc nhiều đối số của data source phụ thuộc vào giá trị chưa biết cho đến khi resource được tạo hoặc cập nhật.
-2. Data source có `depends_on` tới managed resource đang có thay đổi cần thực hiện trong plan, khiến Terraform phải chờ resource đó hoàn tất trước khi đọc.
+1. One or more arguments of the data source depend on values unknown until a resource is created or updated.
+2. The data source has `depends_on` referencing a managed resource with pending changes in the plan, forcing Terraform to wait for that resource to complete before reading.
 
-Khi bị trì hoãn, Terraform vẫn ghi nhận data source trong kế hoạch. Các thuộc tính của data source được đánh dấu là chưa biết cho đến khi thao tác đọc thực sự diễn ra ở apply.
+When deferred, Terraform still includes the data source in the plan. Its attributes are marked as unknown until the actual read occurs during apply.
 
-### Trường hợp 1: đối số phụ thuộc vào ID được tạo trong apply
+### Case 1: argument depends on an ID created during apply
 
-Xét cấu hình:
+Consider this configuration:
 
 ```hcl
 resource "aws_vpc" "application" {
@@ -129,22 +129,22 @@ data "aws_subnets" "in_application_vpc" {
 }
 ```
 
-`aws_vpc.application.id` là ID do AWS cấp khi VPC được tạo. Trong plan đầu tiên, Terraform chưa biết ID thực tế này. Vì đối số `values` của data source chưa hoàn chỉnh, Terraform không thể gửi truy vấn subnet với một VPC ID cụ thể.
+`aws_vpc.application.id` is an ID assigned by AWS when the VPC is created. On the initial plan, Terraform does not know this actual ID yet. Because the data source's `values` argument is incomplete, Terraform cannot send a subnet query with a concrete VPC ID.
 
-Terraform sẽ lên kế hoạch tạo VPC trước, sau đó đọc data source khi ID đã được biết trong apply. Đầu ra plan có thể hiển thị thông báo tương tự:
+Terraform plans to create the VPC first, then read the data source once the ID becomes known during apply. Plan output may display a message similar to:
 
 ```text
 # data.aws_subnets.in_application_vpc will be read during apply
 # (config refers to values not yet known)
 ```
 
-Sau khi VPC được tạo, provider mới có thể truy vấn subnet theo ID đó. Trong plan, `data.aws_subnets.in_application_vpc.ids` là unknown; sau apply, Terraform lưu kết quả đọc vào state và các biểu thức phụ thuộc có thể sử dụng giá trị cụ thể.
+After the VPC is created, the provider can query subnets by that ID. In the plan, `data.aws_subnets.in_application_vpc.ids` is unknown; after apply, Terraform saves the read result in state and dependent expressions can use the concrete value.
 
-### Trường hợp 2: có phụ thuộc tường minh bằng `depends_on`
+### Case 2: explicit dependency via `depends_on`
 
-Đôi khi các đối số của data source đều đã biết, nhưng dữ liệu chỉ có ý nghĩa sau khi một resource khác hoàn tất thay đổi. Khi đó có thể dùng `depends_on` để khai báo quan hệ phụ thuộc mà Terraform không thể suy ra trực tiếp từ biểu thức.
+Sometimes all data source arguments are already known, yet the data is only meaningful after another resource finishes changing. In that case, you can use `depends_on` to declare a dependency that Terraform cannot infer directly from expressions.
 
-Ví dụ, một module cần truy vấn danh sách subnet trong VPC sau khi các subnet do một thành phần khác tạo đã sẵn sàng:
+For example, a module needs to query the list of subnets in a VPC after subnets created by another component are ready:
 
 ```hcl
 data "aws_subnets" "available_after_network_setup" {
@@ -157,46 +157,46 @@ data "aws_subnets" "available_after_network_setup" {
 }
 ```
 
-Nếu `module.network_subnets` có thay đổi trong plan, Terraform có thể trì hoãn thao tác đọc data source đến apply để bảo đảm truy vấn diễn ra sau khi module hoàn thành. Khi đó các thuộc tính của data source chưa thể dùng như giá trị đã biết trong plan.
+If `module.network_subnets` has pending changes in the plan, Terraform can defer reading the data source until apply to ensure the query runs after the module completes. Consequently, the data source's attributes cannot be used as known values during plan.
 
-`depends_on` nên được dùng khi tồn tại một phụ thuộc thực sự mà tham chiếu dữ liệu không thể biểu đạt. Nếu có thể tham chiếu trực tiếp thuộc tính của resource, nên ưu tiên tham chiếu đó vì Terraform tự xây dựng dependency graph từ biểu thức. Thêm `depends_on` rộng hoặc không cần thiết có thể làm nhiều thao tác đọc bị trì hoãn và khiến plan có ít thông tin hơn.
+`depends_on` should be used when a real dependency exists that data references cannot express. If you can directly reference a resource's attribute, prefer that reference so Terraform builds the dependency graph from expressions. Adding broad or unnecessary `depends_on` declarations can defer many read operations and make the plan less informative.
 
-## 4. Trình tự đọc data source qua plan và apply
+## 4. Data source read sequence across plan and apply
 
-Terraform xây dựng dependency graph từ các tham chiếu trong cấu hình và những quan hệ `depends_on` được khai báo. Từ đồ thị này, Terraform xác định thao tác nào có thể thực hiện trong plan và thao tác nào cần chờ đến apply.
+Terraform constructs the dependency graph from configuration references and declared `depends_on` relationships. From this graph, Terraform determines which operations can run during plan and which must wait until apply.
 
 ```mermaid
 flowchart TD
-    A[Đọc cấu hình và dependency graph] --> B{Đối số data source đã biết?}
-    B -- Có --> C{Có dependency đang thay đổi cần chờ?}
-    C -- Không --> D[Đọc data source trong plan]
-    C -- Có --> E[Đánh dấu sẽ đọc trong apply]
-    B -- Không --> E
-    D --> F[Đưa giá trị đã đọc vào kế hoạch]
-    E --> G[Apply các resource phụ thuộc trước]
-    G --> H[Đọc data source bằng provider]
-    H --> I[Cập nhật state và tính tiếp các bước apply]
+    A[Read configuration and dependency graph] --> B{Are data source arguments known?}
+    B -- Yes --> C{Any pending dependency changes to wait for?}
+    C -- No --> D[Read data source during plan]
+    C -- Yes --> E[Mark to be read during apply]
+    B -- No --> E
+    D --> F[Include read values in plan]
+    E --> G[Apply dependent resources first]
+    G --> H[Read data source via provider]
+    H --> I[Update state and evaluate remaining apply steps]
     F --> J[Review plan]
-    I --> K[Hoàn tất apply]
+    I --> K[Complete apply]
     J --> K
 ```
 
-Quy trình có thể hiểu theo các bước:
+The flow can be understood step by step:
 
-1. Terraform đọc cấu hình, biến đầu vào, provider requirements và state hiện tại.
-2. Terraform phân tích các tham chiếu để xây dựng thứ tự phụ thuộc.
-3. Với data source có đủ đầu vào và không phải chờ dependency đang thay đổi, Terraform đọc dữ liệu trong plan.
-4. Với data source có đầu vào unknown hoặc phải chờ resource phụ thuộc, Terraform ghi nhận thao tác đọc sẽ diễn ra trong apply.
-5. Khi apply, Terraform thực hiện các thay đổi cần thiết trước, rồi đọc data source khi các điều kiện phụ thuộc đã được đáp ứng.
-6. Kết quả được ghi vào state và được sử dụng cho các thao tác hoặc output tiếp theo.
+1. Terraform reads configuration, input variables, provider requirements, and current state.
+2. Terraform analyzes references to establish dependency ordering.
+3. For data sources with all inputs known and no pending changing dependencies, Terraform reads data during plan.
+4. For data sources with unknown inputs or waiting on dependent resources, Terraform records that reading will happen during apply.
+5. During apply, Terraform performs the required changes first, then reads the data source once dependency conditions are satisfied.
+6. Results are written to state and used for subsequent operations or outputs.
 
-Khi chạy `terraform apply` trực tiếp, Terraform vẫn lập kế hoạch rồi mới thực hiện. Nếu dùng saved plan, ví dụ `terraform plan -out=tfplan` và `terraform apply tfplan`, apply thực hiện kế hoạch đã được tạo và review trước đó; các thao tác đọc bị trì hoãn trong plan sẽ diễn ra trong giai đoạn apply.
+When running `terraform apply` directly, Terraform still plans first before executing. When using a saved plan, such as `terraform plan -out=tfplan` and `terraform apply tfplan`, apply executes the previously created and reviewed plan; reads deferred during plan run during the apply phase.
 
-## 5. Giá trị unknown lan truyền như thế nào?
+## 5. How do unknown values propagate?
 
-Nếu data source chưa được đọc, các thuộc tính của nó chưa có giá trị cụ thể. Terraform biểu diễn chúng là unknown trong plan. Một biểu thức hoặc resource sử dụng những thuộc tính này cũng có thể trở thành unknown.
+If a data source has not been read yet, its attributes do not have concrete values. Terraform represents them as unknown in the plan. An expression or resource using those attributes can also become unknown.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_vpc" "application" {
@@ -215,31 +215,31 @@ output "subnet_ids" {
 }
 ```
 
-Trong plan đầu tiên:
+In the first plan:
 
-- ID của VPC chưa biết vì VPC chưa được tạo.
-- Data source chưa thể truy vấn subnet và sẽ được đọc trong apply.
-- Danh sách `data.aws_subnets.application.ids` chưa biết.
-- Output `subnet_ids` cũng chưa có giá trị cụ thể trong plan.
+- The VPC ID is unknown because the VPC has not been created yet.
+- The data source cannot query subnets yet and will be read during apply.
+- The `data.aws_subnets.application.ids` list is unknown.
+- The `subnet_ids` output also has no concrete value in the plan.
 
-Đây là hành vi bình thường, không nhất thiết là lỗi cấu hình. Sau khi apply tạo VPC và data source đọc xong, Terraform có thể lưu danh sách subnet vào state.
+This is normal behavior, not necessarily a configuration error. After apply creates the VPC and the data source completes its read, Terraform can store the subnet list in state.
 
-### Unknown khác với null và collection rỗng
+### Unknown vs. null and empty collections
 
-| Giá trị | Ý nghĩa | Ví dụ |
+| Value | Meaning | Example |
 | --- | --- | --- |
-| Giá trị cụ thể | Terraform đã biết dữ liệu | `"subnet-123"` |
-| `null` | Không có giá trị theo cấu hình | Một thuộc tính tùy chọn được đặt null |
-| Collection rỗng | Đã biết collection không có phần tử | `[]` hoặc `{}` |
-| Unknown | Terraform chưa thể xác định giá trị tại thời điểm hiện tại | ID resource chỉ được cấp khi apply |
+| Concrete value | Terraform already knows the data | `"subnet-123"` |
+| `null` | Absence of a value per configuration | An optional attribute set to null |
+| Empty collection | Collection known to have zero elements | `[]` or `{}` |
+| Unknown | Terraform cannot determine the value yet | Resource ID assigned only at apply |
 
-Không nên thay unknown bằng chuỗi rỗng hoặc danh sách rỗng để làm plan trông rõ hơn. Những giá trị đó có ý nghĩa khác và có thể khiến cấu hình tạo ra hành vi sai.
+Do not replace unknown with an empty string or empty list just to make the plan look clearer. Those values carry different meanings and can cause the configuration to behave incorrectly.
 
-## 6. Tác động đến `count` và `for_each`
+## 6. Impact on `count` and `for_each`
 
-Một resource có thể nhận một thuộc tính chưa biết trong plan nếu Terraform có thể xác định địa chỉ resource cần quản lý. Tuy nhiên, `count` và các khóa của `for_each` cần được biết đủ sớm để Terraform xác định số lượng và địa chỉ instance.
+A resource can accept an unknown attribute in a plan as long as Terraform can determine the resource address to manage. However, `count` and `for_each` keys must be known early enough for Terraform to determine instance counts and addresses.
 
-Ví dụ dưới đây có thể gặp lỗi khi danh sách subnet chỉ được đọc trong apply:
+The example below can fail when the subnet list is only read during apply:
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -251,20 +251,20 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Nếu `data.aws_subnets.application.ids` là unknown cho đến apply, Terraform không thể xác định các khóa `for_each` trong plan. Terraform cần biết trước các instance nào sẽ tồn tại để lập kế hoạch địa chỉ resource.
+If `data.aws_subnets.application.ids` is unknown until apply, Terraform cannot determine the `for_each` keys during plan. Terraform needs to know in advance which instances will exist to plan resource addresses.
 
-Tương tự, `count = length(data.aws_subnets.application.ids)` cũng không thể dùng khi độ dài danh sách chỉ được biết sau apply, vì Terraform cần biết số instance ngay trong plan.
+Similarly, `count = length(data.aws_subnets.application.ids)` cannot be used when the list length is only known after apply, because Terraform needs to know the instance count during plan.
 
-Nếu data source chỉ được đọc trong apply, Terraform không thể biết số instance cần lập kế hoạch.
+If a data source is only read during apply, Terraform cannot know how many instances to plan.
 
-Các cách thiết kế thường phù hợp hơn:
+More suitable design approaches include:
 
-- Nếu tài nguyên được tạo trong cùng cấu hình, tham chiếu trực tiếp resource thay vì truy vấn lại bằng data source.
-- Nếu cần `for_each`, dùng map hoặc set có khóa đã biết trong plan.
-- Nếu cần tra cứu dữ liệu bên ngoài để xác định số lượng instance, bảo đảm data source có thể được đọc trong plan bằng các đầu vào đã biết.
-- Nếu dữ liệu chỉ tồn tại sau apply, chia quy trình thành các lần apply có chủ đích hoặc thay đổi thiết kế để không cần quyết định số lượng instance từ giá trị unknown.
+- If resources are created in the same configuration, reference the resources directly rather than re-querying with a data source.
+- If `for_each` is needed, use a map or set whose keys are known at plan time.
+- If external data must be queried to determine instance count, ensure the data source can be read during plan using known inputs.
+- If data only exists after apply, split the workflow into intentional apply stages or redesign so instance count does not depend on unknown values.
 
-Ví dụ, nếu Terraform đã tạo subnet trong cùng module, có thể dùng trực tiếp map resource:
+For example, if Terraform creates subnets within the same module, you can use the resource map directly:
 
 ```hcl
 resource "aws_subnet" "private" {
@@ -276,13 +276,13 @@ resource "aws_subnet" "private" {
 }
 ```
 
-Các khóa trong `var.private_subnets` được biết trước, dù `aws_vpc.application.id` chưa biết. Terraform có thể xác định địa chỉ từng subnet và đưa ID VPC unknown vào thuộc tính sẽ được giải quyết khi apply.
+The keys in `var.private_subnets` are known upfront, even though `aws_vpc.application.id` is unknown. Terraform can determine each subnet's address and pass the unknown VPC ID into an attribute that will be resolved during apply.
 
-## 7. Tham chiếu ngầm và `depends_on`
+## 7. Implicit references and `depends_on`
 
-Terraform tự suy ra dependency khi một cấu hình tham chiếu thuộc tính của resource hoặc module khác. Đây là dependency ngầm (implicit dependency).
+Terraform automatically infers a dependency when a configuration references an attribute of another resource or module. This is an implicit dependency.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_vpc" "application" {
@@ -295,9 +295,9 @@ resource "aws_subnet" "private" {
 }
 ```
 
-Vì subnet sử dụng `aws_vpc.application.id`, Terraform biết phải tạo VPC trước khi tạo subnet. Không cần thêm `depends_on` cho quan hệ này.
+Because the subnet uses `aws_vpc.application.id`, Terraform knows to create the VPC before creating the subnet. There is no need to add `depends_on` for this relationship.
 
-`depends_on` là dependency tường minh, dùng khi cần khai báo thứ tự mà tham chiếu thuộc tính không thể thể hiện. Ví dụ, một data source cần được đọc sau khi module thiết lập mạng hoàn thành một thay đổi phụ trợ:
+`depends_on` is an explicit dependency, used when ordering must be declared that attribute references cannot express. For instance, a data source needs to be read after a network setup module finishes an auxiliary change:
 
 ```hcl
 data "aws_subnets" "private" {
@@ -310,69 +310,69 @@ data "aws_subnets" "private" {
 }
 ```
 
-Nếu module có thay đổi trong plan, thao tác đọc có thể được trì hoãn đến apply để bảo đảm thứ tự. Điều này có thể làm kết quả data source unknown trong plan dù `var.vpc_id` đã biết.
+If the module has changes in the plan, reading can be deferred until apply to guarantee ordering. This can make the data source result unknown in the plan even though `var.vpc_id` is known.
 
-### Vì sao không nên lạm dụng `depends_on`?
+### Why avoid overusing `depends_on`?
 
-Khi thêm dependency tường minh, Terraform phải bảo đảm thứ tự theo yêu cầu đó. Với data source, nếu dependency có thay đổi trong plan, Terraform có thể không đọc dữ liệu ngay được. Hệ quả có thể gồm:
+When an explicit dependency is added, Terraform must enforce that ordering. For a data source, if the dependency has pending changes in the plan, Terraform may be unable to read the data right away. Consequences can include:
 
-- Giá trị data source chuyển từ known sang unknown trong plan.
-- Resource sử dụng dữ liệu đó cũng có thêm thuộc tính unknown.
-- Terraform không thể xác định `count` hoặc `for_each` nếu chúng phụ thuộc vào kết quả bị trì hoãn.
-- Plan ít thông tin hơn, khiến người review khó dự đoán một số giá trị.
+- Data source values changing from known to unknown in the plan.
+- Resources using that data also getting more unknown attributes.
+- Terraform being unable to determine `count` or `for_each` if they depend on deferred results.
+- Less informative plans, making it harder for reviewers to predict certain values.
 
-Ưu tiên tham chiếu trực tiếp thuộc tính cần thiết. Chỉ dùng `depends_on` khi có quan hệ phụ thuộc thực sự nhưng không được biểu đạt bằng tham chiếu dữ liệu.
+Prefer referencing the required attributes directly. Only use `depends_on` when a genuine dependency exists that cannot be expressed through data references.
 
-## 8. Đọc thông báo data source trong plan
+## 8. Reading data source messages in a plan
 
-Khi chạy:
+When running:
 
 ```bash
 terraform plan
 ```
 
-Hãy chú ý các thông báo liên quan data source.
+pay attention to messages related to data sources.
 
-**Đọc trong plan:**
+**Read during plan:**
 
 ```text
 data.aws_ami.ubuntu: Reading...
 data.aws_ami.ubuntu: Read complete after 1s [id=ami-0123456789abcdef0]
 ```
 
-Điều này cho biết Terraform đã gọi provider để đọc data source và có kết quả trong giai đoạn plan.
+This indicates Terraform called the provider to read the data source and obtained results during the plan phase.
 
-**Đọc trong apply:**
+**Read during apply:**
 
 ```text
 # data.aws_subnets.application will be read during apply
 # (config refers to values not yet known)
 ```
 
-Điều này cho biết Terraform chưa thể đọc data source trong plan. Các thuộc tính của data source sẽ được xác định sau khi những giá trị phụ thuộc có sẵn trong apply.
+This indicates Terraform could not read the data source during plan. Its attributes will be resolved once the dependent values become available during apply.
 
-Một số phiên bản Terraform hoặc provider có thể trình bày thông báo khác nhau. Hãy tập trung vào ý nghĩa: thao tác đọc đã hoàn tất trong plan hay còn được lên lịch cho apply.
+Some Terraform or provider versions may format messages slightly differently. Focus on the meaning: whether the read completed during plan or is scheduled for apply.
 
-### Dùng saved plan để kiểm tra
+### Using a saved plan to inspect
 
-Có thể lưu plan rồi xem lại:
+You can save a plan and inspect it:
 
 ```bash
 terraform plan -out=tfplan
 terraform show tfplan
 ```
 
-`terraform show` hiển thị kế hoạch đã lưu, gồm các thay đổi resource và các thao tác data source sẽ được đọc trong apply. Có thể dùng định dạng JSON cho công cụ tự động:
+`terraform show` displays the saved plan, including resource changes and data source reads scheduled for apply. You can use JSON format for automated tooling:
 
 ```bash
 terraform show -json tfplan
 ```
 
-Đầu ra JSON có thể chứa giá trị cấu hình hoặc dữ liệu nhạy cảm tùy module và provider. Không đưa plan file hoặc JSON plan lên nơi lưu trữ công khai; hãy bảo vệ chúng theo chính sách bảo mật state và artifact của tổ chức.
+JSON output may contain configuration values or sensitive data depending on the module and provider. Do not upload plan files or JSON plans to public storage; protect them according to your organization's state and artifact security policies.
 
-## 9. Thực hành tổng hợp: tạo VPC rồi truy vấn subnet
+## 9. Comprehensive practice: creating a VPC and querying subnets
 
-Giả sử một module cần tạo VPC và một số subnet nội bộ. Sau khi các subnet đã được tạo, một data source truy vấn lại danh sách subnet trong VPC để hiển thị thông tin tổng hợp. Ví dụ này minh họa cả dependency ngầm qua VPC ID và dependency tường minh để chờ subnet hoàn tất.
+Suppose a module needs to create a VPC and some internal subnets. After the subnets are created, a data source queries the subnet list in the VPC to display summary information. This example illustrates both an implicit dependency via VPC ID and an explicit dependency to wait for subnets to finish.
 
 **variables.tf**
 
@@ -444,17 +444,17 @@ output "queried_private_subnet_ids" {
 }
 ```
 
-Phân tích thời điểm đọc:
+Read timing analysis:
 
-1. Terraform biết trước CIDR của VPC và map `private_subnets`, nên có thể lập kế hoạch địa chỉ các resource.
-2. ID của `aws_vpc.application` chưa biết trước khi VPC được tạo. Đối số filter của data source phụ thuộc vào ID này.
-3. Các subnet phụ thuộc vào VPC ID và được tạo trong apply.
-4. `depends_on` yêu cầu data source chờ các subnet hoàn tất. Khi apply, Terraform đọc danh sách subnet sau các thao tác tạo subnet.
-5. Trong plan, danh sách ID của data source có thể hiển thị unknown hoặc được ghi rõ sẽ đọc trong apply. Sau apply, output có danh sách ID cụ thể.
+1. Terraform knows the VPC CIDR and `private_subnets` map upfront, so it can plan resource addresses.
+2. The ID of `aws_vpc.application` is unknown before the VPC is created. The data source's filter argument depends on this ID.
+3. The subnets depend on the VPC ID and are created during apply.
+4. `depends_on` tells the data source to wait for the subnets to complete. During apply, Terraform reads the subnet list after the subnet creation operations finish.
+5. In the plan, the data source's ID list may show as unknown or be explicitly noted as read during apply. After apply, the output contains the concrete list of IDs.
 
-Trong một module sản xuất, nếu chỉ cần ID của các subnet do chính cấu hình tạo, nên tham chiếu trực tiếp `aws_subnet.private[*].id` hoặc một biểu thức map phù hợp. Data source trong ví dụ có ý nghĩa khi mục tiêu là truy vấn lại tập tài nguyên theo điều kiện, bao gồm cả tài nguyên có thể được tạo bởi thành phần khác. Không nên thêm data source chỉ để đọc lại những giá trị mà resource đã cung cấp trực tiếp.
+In a production module, if you only need the IDs of subnets created by the configuration itself, reference `aws_subnet.private[*].id` or an appropriate map expression directly. The data source in this example makes sense when the goal is to re-query a set of resources by condition, including resources that might be created by another component. Do not add a data source solely to re-read values that a resource already provides directly.
 
-Các lệnh kiểm tra:
+Verification commands:
 
 ```bash
 terraform init
@@ -463,74 +463,74 @@ terraform validate
 terraform plan
 ```
 
-Sau khi review plan và được phép triển khai, chạy apply theo quy trình của môi trường:
+After reviewing the plan and receiving deployment approval, run apply per your environment's process:
 
 ```bash
 terraform apply
 ```
 
-Khi apply hoàn tất, kiểm tra output:
+Once apply completes, check the output:
 
 ```bash
 terraform output queried_private_subnet_ids
 ```
 
-Không cần thực hiện apply trên tài khoản thật chỉ để học cơ chế đọc data source; có thể quan sát bằng ví dụ giả lập hoặc môi trường thực hành được cấp quyền.
+You do not need to run apply against a real account just to learn data source read mechanics; you can observe this using mock examples or an authorized practice environment.
 
-## 10. Các lỗi thường gặp và cách xử lý
+## 10. Common issues and troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Plan hiển thị `will be read during apply` | Đối số data source chứa giá trị unknown hoặc dependency có thay đổi cần chờ. | Lần theo các đối số và dependency để tìm resource/module tạo ra giá trị chưa biết. |
-| Data source không được đọc trong plan dù biến đầu vào đã biết | Có `depends_on` tới managed resource đang thay đổi. | Xác định dependency có cần thiết không; bỏ dependency thừa hoặc giữ lại nếu dữ liệu phải được đọc sau thay đổi. |
-| Resource dùng dữ liệu data source bị unknown | Data source bị trì hoãn, nên thuộc tính đầu ra cũng chưa biết. | Xác nhận đây là unknown hợp lệ; tránh dùng giá trị đó làm khóa `for_each` hoặc `count` trong cùng plan. |
-| `for_each` báo không xác định được khóa | Collection được dùng làm khóa phụ thuộc data source chỉ đọc trong apply. | Dùng khóa đã biết từ input hoặc tham chiếu trực tiếp resource; cân nhắc tách thành các giai đoạn triển khai. |
-| Data source trả về danh sách rỗng | Không có tài nguyên phù hợp, filter sai hoặc truy vấn xảy ra trước khi tài nguyên xuất hiện. | Kiểm tra filter, vùng, tài khoản, tag và dependency; xác nhận dữ liệu có tồn tại. |
-| Data source đọc được trong plan nhưng kết quả khác khi chạy plan lần sau | Dữ liệu bên ngoài thay đổi giữa các lần truy vấn. | Xác định nguồn dữ liệu có ổn định không; review lại plan mới trước khi apply. |
-| Apply lỗi khi đọc data source | Credential, quyền API, endpoint hoặc dependency chưa sẵn sàng. | Kiểm tra quyền đọc, cấu hình provider và thứ tự dependency; không giả định data source chỉ cần quyền đọc state cục bộ. |
+| Plan displays `will be read during apply` | Data source arguments contain unknown values or a dependency has pending changes. | Trace arguments and dependencies to find the resource/module producing the unknown value. |
+| Data source is not read in plan even though input variables are known | Has `depends_on` on a managed resource undergoing changes. | Determine whether the dependency is needed; remove unnecessary dependencies or keep it if data must be read after changes. |
+| Resource using data source output becomes unknown | Data source is deferred, so output attributes are also unknown. | Confirm this is a valid unknown; avoid using that value as `for_each` keys or `count` in the same plan. |
+| `for_each` fails to determine keys | Collection used as keys depends on a data source only read during apply. | Use known keys from inputs or direct resource references; consider splitting into deployment stages. |
+| Data source returns an empty list | No matching resources, incorrect filter, or query ran before resources existed. | Check filters, region, account, tags, and dependencies; confirm the data exists. |
+| Data source reads in plan but results differ on next plan run | External data changed between queries. | Check whether the data source is stable; re-review the new plan before apply. |
+| Apply fails while reading data source | Credentials, API permissions, endpoint, or dependency not ready. | Verify read permissions, provider configuration, and dependency order; do not assume data sources only need local state read access. |
 
-## 11. State, saved plan và dữ liệu nhạy cảm
+## 11. State, saved plans, and sensitive data
 
-Kết quả data source được Terraform lưu trong state để mô tả dữ liệu mà cấu hình đang tham chiếu. Vì vậy, dù data source chỉ thực hiện thao tác đọc, giá trị trả về vẫn có thể được ghi vào state và plan file.
+Data source results are stored by Terraform in state to describe the data the configuration references. Therefore, even though a data source only performs a read operation, returned values can still be written into state and plan files.
 
-Nếu data source truy vấn thông tin nhạy cảm, ví dụ secret version, token hoặc cấu hình chứa thông tin xác thực, cần:
+If a data source queries sensitive information, such as secret versions, tokens, or configurations containing credentials:
 
-- Bảo vệ backend và state bằng quyền truy cập tối thiểu, mã hóa và cơ chế khóa phù hợp.
-- Bảo vệ saved plan và artifact CI/CD có chứa kết quả data source.
-- Dùng thuộc tính `sensitive` ở nơi phù hợp để giảm hiển thị giá trị trong output CLI, đồng thời hiểu rằng sensitive không xóa dữ liệu khỏi state.
-- Tránh in dữ liệu nhạy cảm qua output, debug log hoặc `terraform show -json` trong pipeline dùng chung.
-- Cấp quyền đọc tối thiểu cho identity mà provider sử dụng.
+- Protect the backend and state with least-privilege access, encryption, and proper locking.
+- Protect saved plans and CI/CD artifacts containing data source results.
+- Use the `sensitive` attribute where appropriate to reduce displaying values in CLI output, while understanding that `sensitive` does not remove data from state.
+- Avoid printing sensitive data in outputs, debug logs, or `terraform show -json` in shared pipelines.
+- Grant least-privilege read permissions to the identity used by the provider.
 
-Thời điểm đọc không làm thay đổi yêu cầu bảo vệ dữ liệu. Dù đọc trong plan hay apply, kết quả data source vẫn cần được xử lý theo chính sách bảo mật của module và backend.
+Read timing does not alter data protection requirements. Whether read during plan or apply, data source results must still be handled according to the module and backend security policies.
 
-## 12. Quy trình xác định thời điểm đọc data source
+## 12. Process for determining data source read timing
 
-Khi review một data source, thực hiện lần lượt:
+When reviewing a data source, proceed step by step:
 
-1. **Đọc toàn bộ đối số.** Xác định giá trị đến từ biến, local, resource hay module.
-2. **Tìm giá trị unknown.** Đặc biệt chú ý ID, ARN, endpoint hoặc thuộc tính chỉ được provider cấp khi apply.
-3. **Kiểm tra dependency.** Xem data source có `depends_on` trực tiếp hoặc gián tiếp tới resource đang thay đổi không.
-4. **Đọc thông báo plan.** Xác nhận data source đã được đọc trong plan hay được lên lịch đọc trong apply.
-5. **Lần theo nơi sử dụng kết quả.** Kiểm tra output, resource arguments, `count`, `for_each` và các module nhận giá trị data source.
-6. **Đánh giá dependency graph.** Dùng tham chiếu trực tiếp khi có thể; chỉ thêm `depends_on` khi cần thể hiện quan hệ ẩn.
-7. **Review saved plan.** Đảm bảo các giá trị unknown và thao tác đọc trì hoãn là dự kiến, không làm thay đổi ngoài ý muốn số lượng hoặc địa chỉ resource.
-8. **Bảo vệ dữ liệu.** Xác nhận state, plan và log được bảo vệ nếu kết quả data source chứa thông tin nhạy cảm.
+1. **Read all arguments.** Identify whether values come from variables, locals, resources, or modules.
+2. **Look for unknown values.** Pay special attention to IDs, ARNs, endpoints, or attributes assigned by the provider only during apply.
+3. **Check dependencies.** See if the data source has direct or indirect `depends_on` pointing to changing resources.
+4. **Read plan messages.** Confirm whether the data source was read during plan or scheduled to be read during apply.
+5. **Trace where results are used.** Inspect outputs, resource arguments, `count`, `for_each`, and modules receiving data source values.
+6. **Evaluate the dependency graph.** Use direct references when possible; add `depends_on` only when hidden relationships must be expressed.
+7. **Review the saved plan.** Ensure unknown values and deferred reads are expected and do not unintentionally alter resource counts or addresses.
+8. **Protect data.** Confirm state, plans, and logs are secured if data source results contain sensitive information.
 
 ## 13. Checklist
 
-Trước khi hoàn tất một thay đổi có data source, hãy kiểm tra:
+Before completing a change involving data sources, verify:
 
-- Data source đang đọc tài nguyên bên ngoài hay đang truy vấn lại tài nguyên Terraform đã quản lý?
-- Các đối số của data source đã biết tại thời điểm plan chưa?
-- Có thuộc tính resource nào chưa được tạo nên vẫn unknown không?
-- Data source có `depends_on` tới resource/module đang thay đổi không?
-- Nếu bị trì hoãn đến apply, các resource và output phụ thuộc có được thiết kế để chấp nhận unknown không?
-- Có dùng kết quả unknown làm khóa `for_each` hoặc giá trị `count` không?
-- Dependency được thể hiện bằng tham chiếu ngầm hay cần `depends_on` tường minh?
-- Plan có hiển thị đúng thao tác đọc và đúng vùng/tài khoản/provider không?
-- Kết quả data source có thể thay đổi do hệ thống bên ngoài giữa plan và apply không?
-- State, saved plan và log có được bảo vệ phù hợp không?
+- Is the data source reading an external resource or re-querying a Terraform-managed resource?
+- Are all data source arguments known at plan time?
+- Are any uncreated resource attributes causing values to remain unknown?
+- Does the data source have `depends_on` pointing to a changing resource/module?
+- If deferred to apply, are dependent resources and outputs designed to accept unknown values?
+- Are any unknown results used as `for_each` keys or `count` values?
+- Are dependencies expressed via implicit references, or is explicit `depends_on` genuinely needed?
+- Does the plan show the right read operations and the right region/account/provider?
+- Could data source results be altered by an external system between plan and apply?
+- Are state, saved plans, and logs properly secured?
 
-## Kết luận
+## Conclusion
 
-Terraform đọc data source trong plan khi đã biết đủ các đối số và không phải chờ một dependency đang thay đổi. Nếu đối số phụ thuộc vào giá trị chỉ có sau khi resource được tạo, hoặc có `depends_on` buộc chờ thay đổi khác, thao tác đọc sẽ được trì hoãn đến apply. Khi hiểu cách unknown lan truyền, dùng tham chiếu ngầm và `depends_on` có chủ đích, đồng thời review plan và bảo vệ state, người vận hành có thể xây dựng dependency graph rõ ràng và dự đoán được thời điểm dữ liệu sẵn sàng.
+Terraform reads a data source during plan when all arguments are known and it does not need to wait on a changing dependency. If arguments depend on values only available after a resource is created, or if `depends_on` forces waiting for another change, the read operation is deferred until apply. By understanding how unknown values propagate, using implicit references and `depends_on` deliberately, and reviewing plans while protecting state, operators can build clear dependency graphs and predict when data will be ready.

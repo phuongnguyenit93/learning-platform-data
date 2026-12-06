@@ -1,56 +1,56 @@
-# Vai trò CNI, CSI, DNS và tích hợp nhà cung cấp hạ tầng
+# Role of CNI, CSI, DNS, and Cloud/Infrastructure Integration
 
-> **Chương:** Kiến trúc cụm  
-> **Ngữ cảnh:** Trong Kubernetes, Pod, Deployment và Service mô tả workload và trạng thái mong muốn, nhưng một cluster vận hành được còn cần **mạng Pod**, **khả năng phân giải tên**, **lưu trữ bền vững** và **tích hợp với hạ tầng thực tế**. Các lớp đó thường được hiện thực bởi CNI, DNS, CSI và cloud controller hoặc các giải pháp tương đương. Hiểu đúng ranh giới của chúng giúp triển khai, cập nhật, giám sát và khắc phục sự cố theo bằng chứng, tránh nhầm lỗi ứng dụng với lỗi hạ tầng.
+> **Chapter:** Cluster Architecture  
+> **Context:** In Kubernetes, Pods, Deployments, and Services declare workloads and desired state, yet an operational cluster also requires **Pod networking**, **name resolution**, **durable storage**, and **integration with underlying infrastructure**. These layers are typically implemented by CNI, DNS, CSI, and cloud controllers or equivalent solutions. Understanding their boundaries enables deploying, updating, monitoring, and troubleshooting based on evidence, avoiding mistaking application errors for infrastructure failures.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **CNI (Container Network Interface)**, **CSI (Container Storage Interface)**, **DNS trong cluster** và **tích hợp nhà cung cấp hạ tầng** theo mục đích, thành phần thực thi và tài nguyên liên quan.
-2. Giải thích đường đi của một Pod từ lúc được schedule đến khi có IP, truy cập Service, phân giải tên và gắn volume.
-3. Mô tả vai trò của `kubelet`, container runtime, CNI plugin, CoreDNS, kube-proxy hoặc dataplane thay thế, CSI driver, `cloud-controller-manager` và các controller bổ trợ.
-4. Phân tích tác động của `NetworkPolicy`, `StorageClass`, `PersistentVolumeClaim`, `VolumeSnapshot` và Service `LoadBalancer`, cùng các giới hạn phụ thuộc môi trường.
-5. Thực hành các lệnh `kubectl` để quan sát, xác minh và khoanh vùng sự cố mạng, DNS, storage, cân bằng tải hạ tầng.
-6. Đánh giá tính di động của manifest và phân công trách nhiệm giữa đội ứng dụng, đội vận hành cluster và nhà cung cấp.
+1. Distinguish **CNI (Container Network Interface)**, **CSI (Container Storage Interface)**, **in-cluster DNS**, and **infrastructure provider integration** by purpose, executing components, and related resources.
+2. Explain the journey of a Pod from scheduling until it receives an IP, accesses Services, resolves names, and mounts volumes.
+3. Describe the roles of `kubelet`, container runtime, CNI plugins, CoreDNS, kube-proxy or alternative dataplanes, CSI drivers, `cloud-controller-manager`, and supporting controllers.
+4. Analyze the impact of `NetworkPolicy`, `StorageClass`, `PersistentVolumeClaim`, `VolumeSnapshot`, and `LoadBalancer` Services, along with environment-dependent limitations.
+5. Practice `kubectl` commands to observe, verify, and isolate networking, DNS, storage, and infrastructure load-balancing issues.
+6. Assess manifest portability and division of responsibility across application teams, cluster operations teams, and providers.
 
 ---
 
-## 1. Bốn năng lực khác nhau trong cùng một cluster
+## 1. Four distinct capabilities in one cluster
 
-Một Pod thường cần ít nhất bốn loại năng lực:
+A Pod typically needs at least four capabilities:
 
-- **Kết nối:** Có địa chỉ IP và giao tiếp với Pod khác hoặc dịch vụ bên ngoài. Lớp này liên quan đến CNI và hạ tầng mạng.
-- **Khám phá dịch vụ:** Từ tên như `orders.default.svc.cluster.local` tìm được địa chỉ cần liên hệ. Lớp này liên quan đến DNS, thường do CoreDNS cung cấp.
-- **Lưu trữ:** Gắn một volume vào container, có thể sử dụng dữ liệu sau khi Pod bị thay thế. Lớp này thường do Kubernetes volume controllers và CSI driver phối hợp.
-- **Tài nguyên hạ tầng:** Cung cấp hoặc quản lý node, route, load balancer và dịch vụ cloud tương ứng. Lớp này có thể liên quan đến `cloud-controller-manager`, node provisioner hoặc integration riêng của nhà cung cấp.
+- **Connectivity:** Obtaining an IP address and communicating with other Pods or external services. This layer involves CNI and network infrastructure.
+- **Service discovery:** Finding the target address from a name such as `orders.default.svc.cluster.local`. This layer involves DNS, usually provided by CoreDNS.
+- **Storage:** Mounting a volume into a container so data can persist past Pod replacement. This layer typically involves Kubernetes volume controllers and CSI drivers.
+- **Infrastructure resources:** Provisioning or managing nodes, routes, load balancers, and corresponding cloud services. This layer may involve `cloud-controller-manager`, node provisioners, or provider-specific integrations.
 
-| Công nghệ/cơ chế | Câu hỏi nó giải quyết | Đầu vào/đối tượng liên quan | Điều nó **không** tự giải quyết |
+| Technology/mechanism | Question it solves | Related inputs/objects | What it does **not** solve on its own |
 | --- | --- | --- | --- |
-| **CNI** | Pod được nối vào mạng ra sao? | Pod sandbox, cấu hình mạng và plugin CNI | Tên DNS, lưu lượng HTTP đúng, Service API tự hoạt động |
-| **DNS trong cluster** | Tên Service/Pod phân giải thành địa chỉ nào? | Service, EndpointSlice, chính sách DNS Pod, CoreDNS | Routing, firewall, bảo đảm ứng dụng ở đích khỏe |
-| **CSI** | Volume được cấp phát, attach và mount như thế nào? | StorageClass, PV, PVC, Pod volume, CSI driver | Backup nhất quán giao dịch, replication ứng dụng |
-| **Cloud/infrastructure integration** | Ai cấp node, địa chỉ ngoài, load balancer và kết nối với hạ tầng? | Node, Service `LoadBalancer`, cloud controller, provider API | Logic nghiệp vụ, mọi loại autoscaling hoặc quản trị dữ liệu |
-| **Service dataplane** | Lưu lượng tới Service IP đi vào endpoint nào? | Service, EndpointSlice, kube-proxy hoặc cơ chế tương đương | CNI, DNS hoặc cân bằng tải HTTP tự động thay thế nhau |
+| **CNI** | How is a Pod connected to the network? | Pod sandbox, network configuration, and CNI plugin | DNS names, valid HTTP traffic, Service API functioning automatically |
+| **In-cluster DNS** | What address does a Service/Pod name resolve to? | Service, EndpointSlice, Pod DNS policy, CoreDNS | Routing, firewalls, ensuring the target application is healthy |
+| **CSI** | How are volumes provisioned, attached, and mounted? | StorageClass, PV, PVC, Pod volume, CSI driver | Transaction-consistent backups, application-level replication |
+| **Cloud/infrastructure integration** | Who provisions nodes, external IPs, load balancers, and infrastructure links? | Node, Service `LoadBalancer`, cloud controller, provider API | Business logic, every type of autoscaling, or data management |
+| **Service dataplane** | Which endpoint receives traffic sent to a Service IP? | Service, EndpointSlice, kube-proxy or equivalent | CNI, DNS, or HTTP load balancing substituting for one another |
 
-Các lớp **phối hợp** nhưng không thay thế nhau. Ví dụ, `nslookup` trả đúng IP không chứng minh Pod có thể mở TCP tới IP đó; PVC `Bound` không chứng minh dữ liệu đã được sao lưu; Service có `EXTERNAL-IP` không chứng minh chứng chỉ TLS và ứng dụng đều hoạt động.
+These layers **coordinate**, not replace one another. For instance, `nslookup` returning the right IP does not prove a Pod can open TCP to that IP; a `Bound` PVC does not prove data is backed up; a Service with an `EXTERNAL-IP` does not prove TLS certificates and the application work.
 
-### 1.1. Sơ đồ phân lớp kiến trúc
+### 1.1. Layered architecture diagram
 
 ```mermaid
 flowchart TB
-    C["Client bên ngoài"] --> LB["Load balancer / Gateway của hạ tầng"]
-    LB --> SVC["Service và dataplane"]
+    C["External client"] --> LB["Infrastructure Load Balancer / Gateway"]
+    LB --> SVC["Service and dataplane"]
     subgraph CLUSTER["Kubernetes cluster"]
         API["API server / controllers / scheduler"]
         subgraph NODE["Worker node"]
             K["kubelet + container runtime"]
-            CNI["CNI plugin và mạng Pod"]
-            APP["Pod: ứng dụng"]
+            CNI["CNI plugin and Pod network"]
+            APP["Pod: application"]
             K --> APP
             CNI <--> APP
         end
-        DNS["CoreDNS / DNS cluster"]
+        DNS["CoreDNS / cluster DNS"]
         CSI["CSI controller + CSI node plugin"]
         STORE["Volume / storage backend"]
         API --> K
@@ -59,60 +59,60 @@ flowchart TB
         CSI --> STORE
         STORE --> APP
         SVC --> CNI
-        APP -. truy vấn tên .-> DNS
+        APP -. name query .-> DNS
     end
-    CLOUD["Provider API / cloud controller / hạ tầng"] -. hiện thực LB, node, storage .-> LB
-    CLOUD -. tích hợp .-> API
+    CLOUD["Provider API / cloud controller / infrastructure"] -. provisions LB, nodes, storage .-> LB
+    CLOUD -. integrates .-> API
 ```
 
-Sơ đồ mang tính khái niệm: đường nét không thể hiện toàn bộ các gói tin hay lời gọi API. Nhiều add-on chạy dưới dạng Pod; DNS, CSI controller hoặc LoadBalancer có thể được quản lý bởi dịch vụ bên ngoài cluster.
+This diagram is conceptual: lines do not depict every packet or API call. Many add-ons run as Pods; DNS, CSI controllers, or LoadBalancers can also be managed externally to the cluster.
 
-### 1.2. Nhớ ba ranh giới quan trọng
+### 1.2. Remember three key boundaries
 
-1. **Control plane khai báo và điều phối; dataplane thực thi.** Đối tượng Service được lưu qua API server, nhưng gói tin đi qua cơ chế chuyển tiếp mạng đang dùng; PV/PVC được khai báo qua API, nhưng I/O cuối cùng do filesystem, driver và hệ thống lưu trữ thực hiện.
-2. **Chuẩn giao diện không đồng nghĩa một bản cài đặt cụ thể.** CNI và CSI là giao diện/tập quy ước tích hợp; plugin/driver như các giải pháp mạng hoặc lưu trữ mới hiện thực chức năng. Các triển khai khác nhau có tính năng và giới hạn khác nhau.
-3. **Managed cluster không có cấu hình giống nhau.** Nhà cung cấp có thể quản lý control plane, CNI, CSI hoặc load balancer tùy dịch vụ. Không thể suy ra mọi khả năng chỉ từ việc cluster chạy trên cloud.
+1. **Control plane declares and orchestrates; dataplane executes.** Service objects are stored via the API server, yet packets flow through the active forwarding mechanism; PV/PVCs are declared via the API, yet actual I/O is handled by filesystems, drivers, and storage systems.
+2. **An interface standard does not equal a specific implementation.** CNI and CSI are integration specifications/conventions; plugins/drivers such as specific networking or storage products implement the functionality. Different implementations vary in capabilities and limits.
+3. **Managed clusters do not share identical configurations.** Providers may manage the control plane, CNI, CSI, or load balancers depending on the offering. Never assume identical capabilities simply because a cluster runs in the cloud.
 
 ---
 
-## 2. CNI: kết nối Pod với mạng của cluster
+## 2. CNI: connecting Pods to the cluster network
 
-### 2.1. CNI là gì?
+### 2.1. What is CNI?
 
-**Container Network Interface (CNI)** là tập đặc tả để phần mềm thực thi container yêu cầu plugin thiết lập và dọn dẹp kết nối mạng. Trong Kubernetes, kubelet phối hợp với **container runtime tương thích CRI**; runtime và phần tích hợp mạng sử dụng cấu hình/plugin CNI để tạo network namespace, interface, địa chỉ và route cần thiết cho Pod sandbox.
+The **Container Network Interface (CNI)** is a specification enabling container runtimes to invoke plugins to configure and tear down networking. In Kubernetes, kubelet coordinates with a **CRI-compatible container runtime**; the runtime and network integration use CNI configs/plugins to create the network namespace, interfaces, IP addresses, and routes needed for the Pod sandbox.
 
-CNI không phải tên một sản phẩm cụ thể. Các giải pháp mạng Kubernetes có thể dùng CNI để kết nối Pod, đồng thời triển khai route, overlay, NetworkPolicy hoặc Service dataplane bằng các thành phần bổ sung. Ví dụ thường thấy là Calico, Cilium, Flannel và các plugin của nhà cung cấp; **không được mặc định** chúng có cùng khả năng bảo mật hoặc cùng cơ chế Service.
+CNI is not the name of a single product. Kubernetes networking solutions can use CNI to connect Pods while implementing routes, overlays, NetworkPolicy, or Service dataplanes through additional components. Common examples include Calico, Cilium, Flannel, and provider plugins; **do not assume** they share identical security capabilities or Service mechanisms.
 
-### 2.2. Mô hình mạng Pod của Kubernetes
+### 2.2. Kubernetes Pod networking model
 
-Các giả định mạng nền tảng thường dùng:
+Core networking assumptions commonly relied upon:
 
-- Mỗi Pod có một địa chỉ IP trong mạng Pod tại một thời điểm; container **trong cùng Pod** chia sẻ network namespace, IP và cổng mạng, có thể giao tiếp bằng `localhost`.
-- Pod khác nhau có thể giao tiếp qua IP theo mô hình mạng của cluster, nếu routing và chính sách cho phép. Cơ chế thực tế phụ thuộc CNI, firewall, route và cấu hình hạ tầng.
-- Pod có thể bị xóa và tạo lại với **IP khác**; client nên dùng Service hoặc cơ chế discovery ổn định thay vì lưu cứng Pod IP.
-- NetworkPolicy, firewall, hệ thống mesh hay cấu hình mạng khác có thể giới hạn lưu lượng. Địa chỉ tồn tại không đảm bảo mọi kết nối đều thành công.
+- Each Pod receives an IP address in the Pod network at a given time; containers **in the same Pod** share a network namespace, IP, and ports, and can communicate over `localhost`.
+- Different Pods can communicate by IP under the cluster's networking model, provided routing and policies allow it. Exact mechanics depend on CNI, firewalls, routes, and infrastructure settings.
+- Pods can be deleted and recreated with **different IPs**; clients should use Services or stable discovery rather than hardcoding Pod IPs.
+- NetworkPolicy, firewalls, service meshes, or other network controls can restrict traffic. Having an IP address does not guarantee all connections succeed.
 
-Đừng nhầm **Pod IP** với **Service ClusterIP**:
+Do not confuse **Pod IP** with **Service ClusterIP**:
 
-| Địa chỉ | Ai tạo/quản lý | Tính chất |
+| Address | Who creates/manages it | Properties |
 | --- | --- | --- |
-| **Pod IP** | Mạng Pod/CNI và phần tích hợp cấp địa chỉ | Thuộc vòng đời Pod; thay đổi khi Pod thay thế |
-| **Service ClusterIP** | Kubernetes cấp cho Service qua API; dataplane hiện thực chuyển tiếp | Địa chỉ logic ổn định khi Service tồn tại, không gắn vào một container |
-| **External IP / địa chỉ LoadBalancer** | Provider, LB controller hoặc hệ thống mạng ngoài tùy cấu hình | Cho phép truy cập qua hạ tầng ngoài; không tự tồn tại trên mọi cluster |
-| **Node IP** | Mạng và hạ tầng node | Địa chỉ của máy chạy kubelet/runtime; khác mạng Pod |
+| **Pod IP** | Pod network/CNI and IPAM integration | Tied to Pod lifecycle; changes when a Pod is replaced |
+| **Service ClusterIP** | Allocated to a Service via Kubernetes API; forwarded by dataplane | Stable logical address while Service exists; not bound to one container |
+| **External IP / LoadBalancer address** | Provider, LB controller, or external network per config | Enables access via external infrastructure; not automatic on all clusters |
+| **Node IP** | Node network and infrastructure | Address of host running kubelet/runtime; distinct from Pod network |
 
-CNI chủ yếu giải quyết mạng Pod; việc hiện thực Service IP thường thuộc **kube-proxy hoặc một dataplane thay thế**. Một số giải pháp CNI cung cấp luôn dataplane Service, nhưng đó là năng lực **của sản phẩm triển khai**, không phải yêu cầu chung của giao diện CNI.
+CNI primarily addresses Pod networking; implementing Service IPs usually belongs to **kube-proxy or an alternative dataplane**. Some CNI solutions also provide the Service dataplane, which is a capability **of that specific product**, not a universal requirement of the CNI interface.
 
-### 2.3. Pod nhận mạng vào thời điểm nào?
+### 2.3. When does a Pod receive networking?
 
-Một quy trình điển hình:
+A typical sequence:
 
-1. Deployment/ReplicaSet controller tạo đối tượng Pod.
-2. Scheduler chọn node phù hợp; API server ghi binding.
-3. Kubelet trên node thấy Pod được phân công và yêu cầu runtime chuẩn bị sandbox.
-4. Runtime phối hợp phần CNI để tạo network namespace, gắn interface, cấp IP và route.
-5. Runtime tạo container ứng dụng trong môi trường của Pod; kubelet chạy probe và báo trạng thái.
-6. Khi Pod bị xóa, runtime/CNI thực hiện dọn cấu hình mạng theo cơ chế thích hợp.
+1. Deployment/ReplicaSet controller creates the Pod object.
+2. Scheduler chooses an eligible node; API server writes the binding.
+3. Kubelet on that node sees the assigned Pod and asks the runtime to prepare a sandbox.
+4. The runtime invokes CNI components to create the network namespace, attach interfaces, assign an IP, and configure routes.
+5. The runtime creates application containers in the Pod environment; kubelet runs probes and reports status.
+6. When the Pod is deleted, runtime/CNI cleans up network configuration appropriately.
 
 ```mermaid
 sequenceDiagram
@@ -122,36 +122,36 @@ sequenceDiagram
     participant CRI as Container runtime
     participant CNI as CNI / network plugin
     participant P as Pod container
-    SCH->>API: Gán Pod vào node
-    K->>API: Theo dõi Pod được phân công
-    K->>CRI: Tạo Pod sandbox
-    CRI->>CNI: Thiết lập mạng sandbox
-    CNI-->>CRI: Interface, IP, route
-    CRI->>P: Tạo và chạy container
-    K->>API: Cập nhật Pod status
+    SCH->>API: Bind Pod to node
+    K->>API: Watch assigned Pod
+    K->>CRI: Create Pod sandbox
+    CRI->>CNI: Configure sandbox network
+    CNI-->>CRI: Interface, IP, routes
+    CRI->>P: Create and start container
+    K->>API: Update Pod status
 ```
 
-Đây là luồng khái niệm của triển khai CRI/CNI phổ biến; chi tiết thứ tự lệnh hoặc cách runtime quản lý sandbox thay đổi theo phiên bản và plugin.
+This represents a conceptual flow for common CRI/CNI setups; exact call ordering or sandbox management varies by version and plugin.
 
-**Nếu CNI hỏng, Pod có thể không vượt qua giai đoạn sandbox**, xuất hiện Events như `FailedCreatePodSandBox` hoặc node báo vấn đề về mạng. Lỗi này khác với container ứng dụng `CrashLoopBackOff`, nơi sandbox đã được tạo nhưng tiến trình ứng dụng liên tục thoát hoặc bị restart.
+**If CNI fails, a Pod may never get past sandbox creation**, emitting Events like `FailedCreatePodSandBox` or node network-unavailable conditions. This differs from an application container in `CrashLoopBackOff`, where the sandbox succeeded while the app process repeatedly exits or gets restarted.
 
-### 2.4. Mạng cùng node và khác node
+### 2.4. Same-node vs. cross-node networking
 
-Trong node, plugin có thể sử dụng cặp virtual Ethernet (`veth`), bridge hoặc cơ chế khác để nối Pod vào mạng. Qua nhiều node, triển khai có thể dùng:
+Within a node, plugins may use virtual Ethernet (`veth`) pairs, bridges, or other mechanisms to attach Pods to the network. Across multiple nodes, implementations may use:
 
-- **Overlay/tunneling:** ví dụ đóng gói traffic qua VXLAN hoặc giải pháp tương đương.
-- **Underlay/native routing:** tuyến mạng thực biết được subnet/IP của Pod thông qua routing và quảng bá tuyến thích hợp.
-- **eBPF và tích hợp kernel:** có thể thay đổi cách xử lý gói tin và chính sách, tùy sản phẩm.
+- **Overlay/tunneling:** e.g., encapsulating traffic via VXLAN or equivalent.
+- **Underlay/native routing:** physical/virtual network routes natively know Pod subnets/IPs via routing and route advertisement.
+- **eBPF and kernel integrations:** altering packet processing and policy enforcement depending on the product.
 
-Cả ba chỉ là nhóm cách tiếp cận. Việc chọn giải pháp liên quan MTU, latency, khả năng quan sát, địa chỉ mạng, firewall, kết nối đa vùng và yêu cầu bảo mật. CNI được cài đặt không đồng nghĩa mọi node/vùng đã có route hoạt động.
+All three are broad categories. Choosing among them involves MTU, latency, observability, IP address space, firewalls, multi-zone connectivity, and security requirements. Installing a CNI does not automatically guarantee cross-node/cross-zone routes work.
 
-**Ví dụ lỗi khác node:** hai Pod ở cùng node kết nối được, nhưng hai Pod trên hai node không thể liên hệ. Những nghi vấn chính gồm tunnel bị chặn, route thiếu, MTU không phù hợp, firewall giữa node, địa chỉ IP bị trùng hoặc lỗi agent CNI. DNS không phải nơi đầu tiên nên sửa nếu kết nối **trực tiếp Pod IP** cũng thất bại.
+**Cross-node failure example:** two Pods on the same node can connect, while two Pods on different nodes cannot reach each other. Primary suspects include blocked tunnels, missing routes, MTU mismatches, inter-node firewalls, overlapping IP CIDRs, or CNI agent failures. DNS is not the first thing to change if **direct Pod IP** connections also fail.
 
-### 2.5. NetworkPolicy nằm ở đâu?
+### 2.5. Where does NetworkPolicy fit?
 
-`NetworkPolicy` là **đối tượng Kubernetes API** khai báo chính sách được phép truy cập Pod nào, theo các loại ingress/egress, nguồn/đích và cổng được hỗ trợ. Chính sách chỉ được **thực thi khi CNI/network implementation hỗ trợ và kích hoạt NetworkPolicy**.
+`NetworkPolicy` is a **Kubernetes API object** declaring which Pods are allowed to communicate, by supported ingress/egress directions, sources/destinations, and ports. Policies are **enforced only when the CNI/network implementation supports and enables NetworkPolicy**.
 
-Ví dụ giới hạn ingress đến Pod `app: orders` trên cổng 8080, chỉ cho phép từ các Pod gắn nhãn `app: frontend` **trong cùng namespace**:
+Example restricting ingress to Pods labeled `app: orders` on port 8080, allowing only Pods labeled `app: frontend` **in the same namespace**:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -175,68 +175,68 @@ spec:
           port: 8080
 ```
 
-**Điều cần hiểu:** Khi một Pod được chọn bởi policy có `policyTypes: [Ingress]`, các kết nối ingress vào Pod đó bị giới hạn theo các rule ingress cho phép, kết hợp với các NetworkPolicy khác có thể cũng chọn Pod. Ví dụ trên không cấu hình egress. `NetworkPolicy` dùng các rule **cho phép**, không dùng thứ tự rule kiểu firewall truyền thống.
+**Key behavior:** Once a Pod is selected by a policy with `policyTypes: [Ingress]`, ingress traffic to that Pod is restricted to allowed ingress rules, combined additively with any other NetworkPolicies selecting the Pod. The example above does not restrict egress. `NetworkPolicy` uses **allow rules** rather than ordered deny/allow firewall rule chains.
 
-Không áp dụng trực tiếp ví dụ cho ứng dụng thật trước khi xác nhận CNI hỗ trợ policy, namespace/labels, port, các luồng nội bộ và cơ chế kiểm thử. NetworkPolicy cũng **không thay** authentication/authorization của API nghiệp vụ.
+Do not apply example policies straight to real apps before verifying CNI policy support, namespaces/labels, ports, internal dependencies, and test coverage. NetworkPolicy also **does not replace** application-level API authentication and authorization.
 
-### 2.6. Các lỗi CNI thường gặp
+### 2.6. Common CNI errors
 
-| Dấu hiệu | Điều cần phân biệt | Hướng kiểm tra |
+| Symptom | What to distinguish | Inspection path |
 | --- | --- | --- |
-| Node `NotReady`, báo network plugin chưa sẵn sàng | Network agent hoặc runtime/CNI trên node | `kubectl describe node`, Pod của CNI, log agent/runtime theo quyền |
-| `FailedCreatePodSandBox` | Chưa tạo được môi trường mạng cho Pod | Pod Events, trạng thái CNI ở node, địa chỉ IP còn khả dụng |
-| Pod IP cùng node thông, khác node không thông | Route/tunnel/firewall/MTU liên node | Vị trí Pod, packet path, hạ tầng giữa các node |
-| Pod IP thông nhưng Service IP không thông | Dataplane Service/EndpointSlice/NetworkPolicy | `get service,endpointslice`, kube-proxy hoặc thành phần tương đương |
-| Kết nối IP thông nhưng hostname thất bại | DNS/resolver | `/etc/resolv.conf`, CoreDNS, `nslookup` |
-| Chỉ vài luồng bị chặn | NetworkPolicy, firewall hoặc app | Policy selector, ingress/egress, port thực tế |
+| Node `NotReady`, reporting network plugin not ready | Network agent or runtime/CNI on node | `kubectl describe node`, CNI Pods, agent/runtime logs if permitted |
+| `FailedCreatePodSandBox` | Failed to create Pod network environment | Pod Events, CNI health on node, available Pod IPs |
+| Pod IP works on same node, fails across nodes | Cross-node routing/tunnel/firewall/MTU | Pod placement, packet path, inter-node infrastructure |
+| Pod IP works, Service IP fails | Service dataplane/EndpointSlice/NetworkPolicy | `get service,endpointslice`, kube-proxy or equivalent |
+| IP connections succeed, hostname fails | DNS/resolver | `/etc/resolv.conf`, CoreDNS, `nslookup` |
+| Only specific flows are blocked | NetworkPolicy, firewall, or app | Policy selectors, ingress/egress rules, actual listening ports |
 
-**Giới hạn suy luận:** Một thông báo `FailedCreatePodSandBox` còn có thể liên quan runtime hoặc lỗi node khác. Phải đọc Events và logs cụ thể trước khi kết luận.
+**Inference boundary:** A `FailedCreatePodSandBox` message can also stem from runtime or other node failures. Always read specific Events and logs before concluding.
 
 ---
 
-## 3. DNS: từ tên Service đến địa chỉ cần kết nối
+## 3. DNS: from Service name to target address
 
-### 3.1. DNS làm gì trong Kubernetes?
+### 3.1. What does DNS do in Kubernetes?
 
-Pod và Service có vòng đời động. Một tên như `orders.demo-architecture.svc.cluster.local` giúp ứng dụng khám phá Service mà không cần biết IP các Pod phía sau.
+Pods and Services are dynamic. A name like `orders.demo-architecture.svc.cluster.local` lets applications discover Services without hardcoding backend Pod IPs.
 
-Phần lớn cluster cài **CoreDNS** làm DNS server nội bộ, thường được cung cấp qua một Service tên `kube-dns` trong namespace `kube-system`. Đây là **cách triển khai phổ biến**, không phải yêu cầu mọi cluster phải có đúng tên, địa chỉ, image hoặc domain.
+Most clusters run **CoreDNS** as internal DNS, commonly exposed via a Service named `kube-dns` in namespace `kube-system`. This is a **common convention**, not a requirement that every cluster use that exact name, IP, image, or domain.
 
-Trong quá trình tạo Pod, kubelet thiết lập cấu hình resolver theo `dnsPolicy` và cấu hình cluster. Ứng dụng gửi DNS query tới địa chỉ nameserver được cấu hình. CoreDNS có thể quan sát tài nguyên Service/EndpointSlice qua Kubernetes API và trả bản ghi tên tương ứng.
+During Pod creation, kubelet writes resolver settings based on `dnsPolicy` and cluster configuration. Applications send DNS queries to the configured nameserver. CoreDNS watches Service/EndpointSlice resources via the Kubernetes API and returns corresponding records.
 
 ```mermaid
 sequenceDiagram
-    participant APP as Ứng dụng trong Pod
-    participant RES as Resolver trong Pod
+    participant APP as Application in Pod
+    participant RES as Resolver in Pod
     participant DNS as CoreDNS
     participant API as Kubernetes API
-    participant NET as Mạng / Service dataplane
+    participant NET as Network / Service dataplane
     participant SVC as Service backend
-    APP->>RES: Phân giải orders
-    RES->>DNS: DNS query theo search domains
-    DNS->>API: Watch/cache Service và EndpointSlice
-    DNS-->>RES: Service IP hoặc endpoint IP
-    RES-->>APP: Trả địa chỉ
-    APP->>NET: Kết nối TCP/HTTP tới địa chỉ
-    NET->>SVC: Chuyển tới backend khi áp dụng
+    APP->>RES: Resolve orders
+    RES->>DNS: DNS query using search domains
+    DNS->>API: Watch/cache Service and EndpointSlice
+    DNS-->>RES: Service IP or endpoint IPs
+    RES-->>APP: Return address
+    APP->>NET: TCP/HTTP connect to address
+    NET->>SVC: Forward to backend as applicable
 ```
 
-DNS **chỉ trả thông tin tên**. Bước kết nối tiếp theo phụ thuộc CNI, routing, Service dataplane, NetworkPolicy và tiến trình ứng dụng.
+DNS **only provides name-to-address resolution**. Subsequent connectivity depends on CNI, routing, Service dataplane, NetworkPolicy, and the application process.
 
-### 3.2. Tên DNS thường dùng
+### 3.2. Common DNS names
 
-Với Service tên `orders` ở namespace `demo-architecture` và cluster domain mặc định `cluster.local`:
+For a Service named `orders` in namespace `demo-architecture` with default cluster domain `cluster.local`:
 
-| Tên dùng từ client | Điều kiện/ý nghĩa |
+| Name used by client | Condition / meaning |
 | --- | --- |
-| `orders` | Thường được phân giải như Service trong cùng namespace nhờ DNS search domain của Pod |
-| `orders.demo-architecture` | Có thể phân giải nhờ search suffix trong cấu hình Pod |
-| `orders.demo-architecture.svc.cluster.local` | Tên đầy đủ theo quy ước của cluster domain mặc định |
-| `orders.demo-architecture.svc.cluster.local.` | Tên tuyệt đối, dấu chấm cuối chỉ rõ không áp dụng DNS search suffix |
+| `orders` | Typically resolves as a Service in the same namespace via Pod DNS search domains |
+| `orders.demo-architecture` | Can resolve via search suffixes in Pod DNS configuration |
+| `orders.demo-architecture.svc.cluster.local` | Full name following the default cluster domain convention |
+| `orders.demo-architecture.svc.cluster.local.` | Absolute name; trailing dot skips appending DNS search suffixes |
 
-`cluster.local` **có thể được thay đổi** khi cài cluster. Hãy quan sát `/etc/resolv.conf` thay vì đưa một domain cố định vào mọi môi trường.
+`cluster.local` **can be customized** at cluster creation. Inspect `/etc/resolv.conf` rather than hardcoding one cluster domain across all environments.
 
-Ví dụ `/etc/resolv.conf` trong Pod thường trông tương tự:
+A Pod's `/etc/resolv.conf` typically looks similar to:
 
 ```text
 nameserver 10.x.y.z
@@ -244,17 +244,17 @@ search demo-architecture.svc.cluster.local svc.cluster.local cluster.local
 options ndots:5
 ```
 
-Địa chỉ nameserver và cấu hình có thể khác; khi dùng NodeLocal DNSCache, nameserver có thể trỏ đến địa chỉ cache cục bộ. `ndots` quyết định khi nào resolver thử tên đầy đủ hay thêm các search suffix, có thể ảnh hưởng số lượng query và độ trễ khi ứng dụng gọi tên bên ngoài cluster. Không phải mọi thư viện DNS đều có hành vi hoàn toàn giống nhau.
+Nameserver addresses and options vary; when using NodeLocal DNSCache, `nameserver` may point to a local cache IP. `ndots` controls when the resolver tries a name directly vs. walking search suffixes first, which can affect query volume and latency for external domains. Not all DNS client libraries behave identically.
 
-### 3.3. `ClusterIP`, headless Service và `ExternalName`
+### 3.3. `ClusterIP`, headless Services, and `ExternalName`
 
-**Service loại `ClusterIP`:** truy vấn tên Service thông thường trả ClusterIP (A cho IPv4, AAAA cho IPv6 khi áp dụng). Dataplane Service chọn endpoint phù hợp cho kết nối.
+**`ClusterIP` Service:** querying the Service name typically returns the ClusterIP (A for IPv4, AAAA for IPv6 where applicable). The Service dataplane picks an eligible endpoint per connection.
 
-**Headless Service (`clusterIP: None`):** không cấp ClusterIP. DNS có thể trả địa chỉ các endpoint/Pod liên quan để client tự lựa chọn, tùy selector, readiness và cấu hình. Đây là cơ chế thường dùng cho service discovery của workload stateful; không có cùng đường chuyển tiếp qua ClusterIP như Service thông thường.
+**Headless Service (`clusterIP: None`):** no ClusterIP is allocated. DNS can return matching endpoint/Pod addresses directly for the client to choose from, depending on selector, readiness, and configuration. This is common for stateful workload discovery and does not go through ClusterIP forwarding.
 
-**`ExternalName`:** Kubernetes DNS trả alias kiểu CNAME đến một tên DNS bên ngoài được cấu hình; không tạo proxy hay ánh xạ cổng như Service có endpoint thông thường. Khi dùng HTTP/TLS, phải lưu ý hostname trong yêu cầu và chứng chỉ có thể không khớp với bí danh Service nội bộ.
+**`ExternalName`:** Kubernetes DNS returns a CNAME-style alias pointing to a configured external DNS name; it creates no proxy or port mapping like normal endpoint-backed Services. With HTTP/TLS, beware that the request's Host header and server TLS certificates may not match the internal Service alias.
 
-Ví dụ headless Service:
+Example headless Service:
 
 ```yaml
 apiVersion: v1
@@ -272,38 +272,38 @@ spec:
       targetPort: 5432
 ```
 
-Một Service có port đặt tên cũng có thể tạo bản ghi DNS kiểu SRV. Ví dụ với port tên `tcp`, tên SRV theo dạng `_tcp._tcp.database-headless.demo-architecture.svc.cluster.local` (phần đầu là **tên port**, phần sau là **giao thức TCP**). Cần tra loại bản ghi mà ứng dụng/client hỗ trợ; đa số ứng dụng phổ thông chỉ cần bản ghi A/AAAA.
+A Service with named ports can also publish SRV DNS records. For example, with port name `tcp`, the SRV record follows `_tcp._tcp.database-headless.demo-architecture.svc.cluster.local` (first part is **port name**, second is **TCP protocol**). Verify which record types your client/application supports; most ordinary applications only require A/AAAA records.
 
-### 3.4. Các chính sách DNS cho Pod
+### 3.4. Pod DNS policies
 
-Một số `dnsPolicy` thường gặp:
+Common `dnsPolicy` values:
 
-| Chính sách | Tác dụng chính | Khi dùng |
+| Policy | Main effect | When used |
 | --- | --- | --- |
-| `ClusterFirst` | Ưu tiên DNS cluster cho tên nội bộ, chuyển tiếp truy vấn khác theo cấu hình | Mặc định điển hình với Pod thông thường |
-| `Default` | Kế thừa cách cấu hình DNS từ node theo hành vi kubelet | Khi muốn sử dụng resolver node |
-| `None` | Tự khai báo cấu hình DNS của Pod với `dnsConfig` | Trường hợp yêu cầu DNS tùy chỉnh |
-| `ClusterFirstWithHostNet` | Dùng DNS cluster khi Pod sử dụng `hostNetwork: true` | Khi hostNetwork Pod cần truy vấn tên Service nội bộ |
+| `ClusterFirst` | Prioritizes cluster DNS for internal names, forwards others per cluster config | Typical default for normal Pods |
+| `Default` | Inherits DNS settings from the node per kubelet behavior | When using the node's resolver directly |
+| `None` | Explicitly specifies Pod DNS configuration using `dnsConfig` | When custom DNS settings are needed |
+| `ClusterFirstWithHostNet` | Uses cluster DNS even when the Pod uses `hostNetwork: true` | When a hostNetwork Pod needs to resolve internal Service names |
 
-Tùy chọn `dnsConfig` cho phép bổ sung nameserver, searches và options trong giới hạn được hỗ trợ. Thay DNS tùy tiện có thể làm hỏng discovery Service, nên phải xác nhận yêu cầu rồi kiểm thử.
+`dnsConfig` allows adding nameservers, searches, and options within supported limits. Changing DNS arbitrarily can break Service discovery, so validate requirements and test thoroughly.
 
-### 3.5. Caching, readiness và các tình huống dễ nhầm
+### 3.5. Caching, readiness, and common pitfalls
 
-- **DNS cache:** CoreDNS hoặc NodeLocal DNSCache có thể cache bản ghi; client/runtime cũng có thể cache. Vì vậy khi IP thay đổi, query có thể chưa phản ánh ngay tại mọi nơi tùy TTL và cache.
-- **Pod readiness:** thông tin endpoint của headless Service thường liên quan readiness, ngoại trừ các cấu hình đặc biệt như `publishNotReadyAddresses`. Có DNS name không nghĩa backend đang nhận request.
-- **Thay đổi Service selector:** nếu Service không tìm được Pod phù hợp, ClusterIP có thể vẫn phân giải nhưng không có endpoint để chuyển tiếp.
-- **DNS lỗi với IP vẫn thông:** nếu truy cập trực tiếp IP thành công còn hostname thất bại, ưu tiên xem DNS policy, DNS server, search suffix, cache và đường mạng tới DNS. Đừng sửa lệnh `kubectl apply` hoặc CSI trước khi có bằng chứng.
+- **DNS caching:** CoreDNS or NodeLocal DNSCache may cache records; clients and runtimes can cache too. When IPs change, queries may not update everywhere immediately depending on TTLs and caches.
+- **Pod readiness:** endpoints exposed by headless Services generally reflect readiness unless overridden by settings such as `publishNotReadyAddresses`. Having a DNS record does not guarantee backends are accepting requests.
+- **Changing Service selectors:** if a Service matches no Pods, its ClusterIP may still resolve in DNS even though no backends exist to forward traffic to.
+- **DNS broken while IP works:** if direct IP access succeeds and hostname fails, check DNS policy, DNS server, search suffixes, caching, and network paths to DNS. Do not re-run `kubectl apply` or touch CSI without evidence.
 
-### 3.6. Lệnh kiểm tra DNS
+### 3.6. DNS verification commands
 
-Trên cluster có quyền tạo Pod debug:
+On a cluster where you have permission to run debug Pods:
 
 ```bash
-# Tên Service DNS thường dùng; tùy cluster có thể khác
+# Common DNS Service name; may differ per cluster
 kubectl -n kube-system get service kube-dns
 kubectl -n kube-system get pods -o wide
 
-# Tạo Pod debug trong namespace có sẵn (ví dụ default)
+# Create a debug Pod in an existing namespace (e.g., default)
 kubectl -n default run dns-check \
   --image=busybox:1.36 \
   --restart=Never --command -- sleep 3600
@@ -316,39 +316,39 @@ kubectl -n default exec dns-check -- nslookup kubernetes.default.svc.cluster.loc
 kubectl -n default delete pod dns-check
 ```
 
-Nếu `cluster.local` đã được thay đổi, phép thử FQDN cần sửa theo cluster domain thực. Nếu Pod debug không `Ready`, hãy kiểm tra CNI/scheduling/runtime trước khi kết luận DNS lỗi. Nếu Service `kube-dns` không tồn tại, phải xác minh giải pháp DNS mà cluster đang dùng.
+If `cluster.local` was customized, adjust the FQDN check to match the actual cluster domain. If the debug Pod does not reach `Ready`, troubleshoot CNI/scheduling/runtime before blaming DNS. If Service `kube-dns` does not exist, verify which DNS solution the cluster uses.
 
 ---
 
-## 4. CSI: đưa dữ liệu bền vững vào Pod
+## 4. CSI: bringing persistent storage into Pods
 
-### 4.1. CSI là gì?
+### 4.1. What is CSI?
 
-**Container Storage Interface (CSI)** là giao diện chuẩn để Kubernetes tích hợp hệ thống lưu trữ thông qua driver bên ngoài. Driver có thể làm việc với cloud block storage, network filesystem, hệ thống lưu trữ tại data center hoặc sản phẩm lưu trữ phân tán.
+The **Container Storage Interface (CSI)** is a standard interface allowing Kubernetes to integrate external storage systems through pluggable drivers. Drivers can back onto cloud block storage, network filesystems, data-center arrays, or distributed storage products.
 
-CSI tạo ra sự phân tách:
+CSI introduces clean separation:
 
-- **Kubernetes API** mô tả yêu cầu lưu trữ: `StorageClass`, `PersistentVolumeClaim` (PVC), `PersistentVolume` (PV).
-- **CSI controller và các thành phần hỗ trợ** xử lý những thao tác theo nhu cầu như cấp phát, xóa, attach/detach hoặc snapshot, tùy khả năng driver.
-- **CSI node plugin và kubelet** phối hợp chuẩn bị, stage/publish và mount volume cho Pod trên node.
-- **Storage backend** thực sự lưu dữ liệu, cung cấp throughput, độ bền vững, replication và các giới hạn kỹ thuật theo sản phẩm.
+- **Kubernetes API** expresses storage requests: `StorageClass`, `PersistentVolumeClaim` (PVC), `PersistentVolume` (PV).
+- **CSI controller and helper components** handle control operations as needed—provisioning, deletion, attach/detach, or snapshots depending on driver capabilities.
+- **CSI node plugin and kubelet** coordinate staging, publishing, and mounting volumes for Pods on the node.
+- **Storage backend** stores actual data and provides throughput, durability, replication, and product-specific limits.
 
-CSI không phải database. CSI cũng không tự biết transaction nào đang mở để đảm bảo ứng dụng có thể khôi phục nhất quán.
+CSI is not a database. CSI has no awareness of open application transactions to guarantee consistent recovery by itself.
 
-### 4.2. Các đối tượng lưu trữ liên quan
+### 4.2. Related storage objects
 
-| Đối tượng | Vai trò | Ai khai báo/quản lý |
+| Object | Role | Who declares/manages it |
 | --- | --- | --- |
-| `StorageClass` | Mô tả loại lưu trữ, provisioner, tham số, `reclaimPolicy`, `volumeBindingMode`... | Thường do platform/storage admin cung cấp |
-| `PersistentVolumeClaim` (PVC) | Yêu cầu dung lượng, access mode và StorageClass | Thường do ứng dụng hoặc StatefulSet tạo |
-| `PersistentVolume` (PV) | Tài nguyên volume mà Kubernetes biết, với thông tin storage backend | Cấp sẵn hoặc do provisioner động tạo |
-| `CSIDriver` / `CSINode` | Công bố driver và thông tin tích hợp CSI | CSI driver cùng các thành phần quản lý |
-| `VolumeAttachment` | Theo dõi attach volume vào node nếu driver dùng attach | Thành phần volume/CSI liên quan |
-| `VolumeSnapshotClass` / `VolumeSnapshot` | Mô tả snapshot nếu cluster có Snapshot API/controller hỗ trợ | Admin cung cấp class; ứng dụng/backup tạo yêu cầu |
+| `StorageClass` | Describes storage tier, provisioner, parameters, `reclaimPolicy`, `volumeBindingMode`, etc. | Typically provided by platform/storage admins |
+| `PersistentVolumeClaim` (PVC) | Requests capacity, access modes, and StorageClass | Typically created by applications or StatefulSets |
+| `PersistentVolume` (PV) | Volume resource known to Kubernetes with backend metadata | Pre-provisioned or dynamically created by a provisioner |
+| `CSIDriver` / `CSINode` | Advertises driver and CSI integration info | CSI driver and cluster management components |
+| `VolumeAttachment` | Tracks volume attachment to a node when the driver uses attach | Volume/CSI controllers |
+| `VolumeSnapshotClass` / `VolumeSnapshot` | Requests snapshots if cluster has Snapshot APIs/controllers | Admins provide class; apps/backups create snapshot requests |
 
-Sự tồn tại của một đối tượng API không bảo đảm backend đã sẵn sàng. PVC có thể còn `Pending`; Pod có thể bị chặn ở `ContainerCreating` nếu volume không attach/mount được dù PVC đã `Bound`.
+Existence of an API object does not guarantee the backend is ready. A PVC can stay `Pending`; a Pod can be blocked in `ContainerCreating` if attach/mount fails even after the PVC is `Bound`.
 
-### 4.3. Luồng cấp phát và sử dụng volume
+### 4.3. Volume provisioning and consumption flow
 
 ```mermaid
 sequenceDiagram
@@ -359,65 +359,65 @@ sequenceDiagram
     participant SCH as Scheduler
     participant ATT as Attach/detach controller + CSI
     participant K as Kubelet + CSI node plugin
-    APP->>API: Tạo PVC và Pod
-    API-->>PROV: PVC cần provision
-    PROV->>BACK: Yêu cầu tạo volume
-    BACK-->>PROV: Volume được cấp
-    PROV->>API: Tạo/cập nhật PV-PVC binding
-    SCH->>API: Chọn node theo ràng buộc
-    ATT->>BACK: Attach volume nếu cần
-    K->>BACK: Stage/publish hoặc mount volume
-    K->>API: Pod trạng thái chạy
+    APP->>API: Create PVC and Pod
+    API-->>PROV: PVC needs provisioning
+    PROV->>BACK: Request volume creation
+    BACK-->>PROV: Volume provisioned
+    PROV->>API: Create/update PV-PVC binding
+    SCH->>API: Pick node per constraints
+    ATT->>BACK: Attach volume if required
+    K->>BACK: Stage/publish or mount volume
+    K->>API: Pod running status
 ```
 
-Sơ đồ mô tả **một trường hợp thường gặp**. Thứ tự provision và chọn node có thể thay đổi theo `volumeBindingMode`; không phải driver nào cũng cần attach; volume dạng filesystem hay block có các bước chuẩn bị khác nhau. Không nên xem sơ đồ là một chuỗi RPC đồng bộ cố định.
+This illustrates **one common case**. Provisioning and node-selection order can shift under `volumeBindingMode`; not every driver requires an attach phase; filesystem vs. block volumes follow different preparation steps. Do not view the diagram as a fixed synchronous RPC chain.
 
-### 4.4. `volumeBindingMode`: vì sao PVC có thể chờ mà không bị lỗi?
+### 4.4. `volumeBindingMode`: why can a PVC wait without being broken?
 
-Hai chế độ thường gặp trong StorageClass:
+Two common modes in a StorageClass:
 
-- **`Immediate`:** provision/bind volume sau khi PVC được tạo, không nhất thiết đợi Pod dùng PVC.
-- **`WaitForFirstConsumer`:** trì hoãn quyết định bind/provision đến khi có Pod sử dụng PVC để scheduler xét ràng buộc node, topology, zone, affinity và storage.
+- **`Immediate`:** provisions/binds the volume as soon as the PVC is created, without waiting for a Pod using it.
+- **`WaitForFirstConsumer`:** delays binding/provisioning until a Pod uses the PVC so the scheduler can jointly evaluate node constraints, topology, zones, affinity, and storage.
 
-Ví dụ một cluster có storage volume ràng buộc theo availability zone. Nếu cấp volume quá sớm ở zone A nhưng scheduler đặt Pod ở zone B, Pod có thể không mount được. `WaitForFirstConsumer` cho phép thông tin vị trí Pod tham gia quyết định tạo/chọn volume.
+For instance, a cluster uses zonal storage volumes. If a volume is provisioned prematurely in zone A while the scheduler places the Pod in zone B, the Pod cannot mount it. `WaitForFirstConsumer` lets Pod placement inform volume creation/selection.
 
-Khi dùng `WaitForFirstConsumer`, PVC `Pending` **trước khi có Pod tiêu thụ** có thể là hành vi dự kiến. Hãy xem `kubectl describe pvc`, StorageClass, Events và Pod trước khi gọi đó là sự cố. Cơ chế cụ thể còn tùy scheduler và driver.
+When using `WaitForFirstConsumer`, a `Pending` PVC **before a consuming Pod exists** is expected behavior. Check `kubectl describe pvc`, StorageClass, Events, and the Pod before calling it an error. Exact behavior also depends on the scheduler and driver.
 
-### 4.5. Access mode và hiểu lầm phổ biến
+### 4.5. Access modes and common misconceptions
 
-| Mode | Ý nghĩa chính | Cần nhớ |
+| Mode | Main meaning | Keep in mind |
 | --- | --- | --- |
-| `ReadWriteOnce` (RWO) | Mount read-write theo một node tại một thời điểm | Không nhất thiết chỉ một Pod trên node đó |
-| `ReadOnlyMany` (ROX) | Có thể mount chỉ đọc bởi nhiều node | Cần storage driver/backend hỗ trợ |
-| `ReadWriteMany` (RWX) | Có thể mount read-write bởi nhiều node | Không phải block storage nào cũng hỗ trợ |
-| `ReadWriteOncePod` (RWOP) | Ràng buộc để một Pod duy nhất dùng PVC read-write trong các điều kiện hỗ trợ | Có yêu cầu hỗ trợ CSI/phiên bản và không thay thế khóa dữ liệu ứng dụng |
+| `ReadWriteOnce` (RWO) | Mounted read-write by one node at a time | Not necessarily restricted to a single Pod on that node |
+| `ReadOnlyMany` (ROX) | Can be mounted read-only by multiple nodes | Requires storage driver/backend support |
+| `ReadWriteMany` (RWX) | Can be mounted read-write by multiple nodes | Not supported by most block storage |
+| `ReadWriteOncePod` (RWOP) | Restricts a PVC to read-write access by a single Pod where supported | Requires CSI/version support and does not replace application locking |
 
-Đừng chọn `ReadWriteMany` chỉ vì muốn scale lên nhiều replica: filesystem dùng chung không tự làm ứng dụng/database an toàn khi nhiều process cùng ghi. Ngược lại, RWO không có nghĩa nhiều Pod trên cùng node luôn bị cấm mount. Phải đọc access mode **và** giới hạn driver.
+Do not pick `ReadWriteMany` simply to scale out replicas: a shared filesystem does not magically make an application or database safe for concurrent multi-writer access. Conversely, RWO does not automatically forbid multiple Pods on the same node from mounting. Check both access mode **and** driver limits.
 
-### 4.6. Vòng đời volume, xóa và mở rộng
+### 4.6. Volume lifecycle, deletion, and expansion
 
-Một PV có **reclaim policy** như:
+A PV has a **reclaim policy** such as:
 
-- `Delete`: xóa tài nguyên volume của backend khi PV được thu hồi theo cơ chế provisioner.
-- `Retain`: giữ tài nguyên backend để được xử lý thủ công sau khi claim không còn sử dụng.
+- `Delete`: deletes the backend storage volume when the PV is reclaimed per the provisioner's mechanism.
+- `Retain`: preserves the backend resource for manual cleanup after the claim is released.
 
-Giá trị thực tế chịu ảnh hưởng StorageClass, PV và driver. **Xóa PVC có thể dẫn đến xóa dữ liệu vật lý** nếu PV được cấu hình thu hồi theo `Delete`. Cần xác nhận policy và backup trước thao tác xóa tài nguyên liên quan dữ liệu.
+Actual behavior depends on the StorageClass, PV, and driver. **Deleting a PVC can trigger deletion of physical data** if the PV uses `Delete`. Verify reclaim policies and backups before deleting storage-related resources.
 
-Một số StorageClass cho phép `allowVolumeExpansion`; quy trình mở rộng PVC phụ thuộc driver và filesystem, có thể cần thao tác bổ sung. Không tự giả định mọi PVC có thể thu nhỏ hoặc mở rộng tức thời.
+Some StorageClasses set `allowVolumeExpansion`; PVC expansion depends on the driver and filesystem and may require extra steps. Never assume every PVC can shrink or expand instantaneously.
 
-### 4.7. Snapshot khác backup như thế nào?
+### 4.7. Snapshots vs. backups
 
-Nếu cluster đã cài **VolumeSnapshot API, snapshot-controller và CSI snapshot support**, người vận hành có thể yêu cầu snapshot qua `VolumeSnapshot`. Tuy nhiên:
+If a cluster installs the **VolumeSnapshot API, snapshot-controller, and CSI snapshot support**, operators can request snapshots via `VolumeSnapshot`. However:
 
-- Snapshot có thể chỉ phản ánh dữ liệu ở thời điểm lưu trữ, **chưa bảo đảm transaction-consistent** với database.
-- Snapshot thường phụ thuộc backend hoặc vòng đời lưu trữ gốc; không mặc nhiên là bản sao ngoại tuyến độc lập.
-- Phục hồi phải được kiểm thử, bao gồm schema, secret/key, data format, quyền truy cập và RPO/RTO.
+- A snapshot may only capture point-in-time storage state, **not guaranteeing transaction consistency** for databases.
+- Snapshots often depend on the underlying storage backend or parent volume lifecycle; they are not automatically independent offline copies.
+- Recovery must be tested, covering schemas, secrets/keys, data formats, access permissions, and RPO/RTO.
 
-Với database, backup có thể yêu cầu quiesce, dump logic, WAL/binlog hoặc cơ chế phối hợp ứng dụng. Đó là việc cần thiết kế thêm ngoài PVC/CSI.
+Databases may require quiescing, logical dumps, WAL/binlog shipping, or application-level coordination—design requirements beyond PVC/CSI alone.
 
-### 4.8. YAML minh họa PVC và Pod gắn volume
+### 4.8. Illustrative YAML for PVC and Pod mounting a volume
 
-Ví dụ sau dùng **StorageClass mặc định** nếu cluster có. Nếu không có mặc định, phải chọn một tên thực từ `kubectl get storageclass` và thêm `storageClassName` trong PVC trước khi apply.
+The example below relies on a **default StorageClass** if the cluster has one. If there is no default, pick a real name from `kubectl get storageclass` and set `storageClassName` in the PVC before applying.
 
 ```yaml
 apiVersion: v1
@@ -456,7 +456,7 @@ spec:
         claimName: sample-data
 ```
 
-Lưu thành `storage-demo.yaml`, sau đó:
+Save as `storage-demo.yaml`, then:
 
 ```bash
 kubectl get storageclass
@@ -467,26 +467,26 @@ kubectl -n demo-architecture describe pod storage-check
 kubectl -n demo-architecture exec storage-check -- cat /data/check.txt
 ```
 
-Khi PVC được cấp và mount thành công, file được ghi vào volume. Nếu Pod `Pending` hoặc `ContainerCreating`, kiểm tra Events, StorageClass, CSI driver, attach/mount và topology. **Không dùng dữ liệu quan trọng** trong bài thử; hãy xác nhận reclaim policy trước khi xóa PVC.
+Once the PVC is provisioned and mounted, the file is written to the volume. If the Pod stays `Pending` or `ContainerCreating`, check Events, StorageClass, CSI driver, attach/mount, and topology. **Never use critical data** in this test; confirm the reclaim policy before deleting the PVC.
 
 ---
 
-## 5. Tích hợp nhà cung cấp hạ tầng: cầu nối giữa Kubernetes và tài nguyên bên ngoài
+## 5. Infrastructure provider integration: bridging Kubernetes and external resources
 
-### 5.1. Mô hình cloud controller
+### 5.1. Cloud controller model
 
-Trong kiến trúc tích hợp cloud, `cloud-controller-manager` (CCM) là thành phần kết nối Kubernetes với API của hạ tầng để hiện thực các chức năng phù hợp. Tùy provider và cách triển khai, CCM có thể đảm nhiệm:
+In cloud-integrated architectures, `cloud-controller-manager` (CCM) connects Kubernetes with underlying infrastructure APIs to implement relevant features. Depending on provider and deployment, CCM may handle:
 
-- **Node lifecycle:** lấy thông tin địa chỉ, vùng, loại node hoặc trạng thái node từ hạ tầng.
-- **Service load balancer:** yêu cầu tạo/cập nhật/xóa load balancer theo Service `type: LoadBalancer`.
-- **Route controller:** cấu hình tuyến trong những mô hình mạng/provider còn sử dụng chức năng này.
-- Các vòng điều khiển khác được provider hiện thực.
+- **Node lifecycle:** retrieving addresses, zones, instance types, or node health from infrastructure.
+- **Service load balancers:** creating/updating/deleting load balancers for `type: LoadBalancer` Services.
+- **Route controller:** configuring network routes in providers/models that still rely on it.
+- Other provider-implemented control loops.
 
-Không phải provider nào cũng triển khai đầy đủ mọi nhánh trên. Ở các kiến trúc hiện đại, storage thường được tách sang **CSI driver**, mạng Pod sang **CNI**, DNS ngoài sang công cụ riêng; CCM không “ôm hết” các tích hợp cloud.
+Not every provider implements every loop above. In modern architectures, storage typically belongs to **CSI drivers**, Pod networking to **CNI**, and external DNS to separate tools; CCM does not absorb all cloud integrations.
 
-### 5.2. Service `LoadBalancer` hoạt động thế nào?
+### 5.2. How does a `LoadBalancer` Service work?
 
-Khi khai báo:
+When declared:
 
 ```yaml
 apiVersion: v1
@@ -504,115 +504,115 @@ spec:
       targetPort: 8080
 ```
 
-Kubernetes tạo đối tượng Service. Một controller có khả năng xử lý Service `LoadBalancer` sẽ liên hệ hệ thống cân bằng tải bên ngoài hoặc mô hình tương đương để cung cấp địa chỉ và cấu hình forward. Controller cập nhật `status.loadBalancer.ingress` nếu thành công; `kubectl get svc` có thể hiển thị giá trị ở cột `EXTERNAL-IP`.
+Kubernetes creates the Service object. A controller capable of handling `LoadBalancer` Services contacts the external load balancer system or equivalent mechanism to provision an address and configure forwarding. Upon success, the controller updates `status.loadBalancer.ingress`, and `kubectl get svc` can show a value in the `EXTERNAL-IP` column.
 
-**Tạo Service không bảo đảm địa chỉ ngoài xuất hiện.** Trong cluster local, bare-metal hoặc cluster thiếu quyền/tích hợp load balancer, `EXTERNAL-IP` có thể tiếp tục ở trạng thái `<pending>`. Cũng có cluster dùng `loadBalancerClass` hoặc một controller chuyên dụng thay vì cơ chế mặc định. Tạo LoadBalancer trên cloud có thể phát sinh chi phí; chỉ dùng trong bài thử khi đã được phép.
+**Creating the Service does not guarantee an external IP will appear.** In local, bare-metal, or unintegrated/unprivileged clusters, `EXTERNAL-IP` may remain `<pending>`. Some clusters use `loadBalancerClass` or a specialized controller instead of the default mechanism. Creating cloud LoadBalancers can incur monetary cost; only do so in labs when authorized.
 
-Các chi tiết cần phối hợp gồm subnet, firewall/security group, loại IP nội bộ hay công khai, health check, routing, quota, chính sách giữ IP và quyền gọi API provider. Ứng dụng vẫn phải quản lý HTTP protocol, TLS hoặc authentication ở đúng tầng thiết kế.
+Details requiring coordination include subnets, firewalls/security groups, internal vs. public IP types, health checks, routing, quotas, IP retention policies, and provider API permissions. Applications still remain responsible for HTTP semantics, TLS, and authentication at the appropriate layer.
 
-### 5.3. Cloud integration không đồng nghĩa mọi add-on được cài sẵn
+### 5.3. Cloud integration does not mean all add-ons are preinstalled
 
-Các mảng sau thường do thành phần **riêng** cung cấp:
+The following capabilities are typically provided by **separate** components:
 
-| Năng lực | Thành phần có thể triển khai | Vì sao không đồng nhất với CCM |
+| Capability | Typical component | Why it is distinct from CCM |
 | --- | --- | --- |
-| Mạng Pod | CNI của provider hoặc bên thứ ba | Phụ trách dataplane/route/NetworkPolicy, không chỉ API cloud |
-| Lưu trữ | CSI controller/node plugin của provider | Tích hợp volume, attach/mount và provision |
-| DNS trong cluster | CoreDNS hoặc dịch vụ tương đương | Trả tên Service/Pod; không phải DNS công khai |
-| DNS công khai | DNS provider và công cụ như ExternalDNS nếu triển khai | Quản lý domain ngoài theo các nguồn khai báo |
-| Certificate TLS | cert-manager/CA và Ingress/Gateway integration | CCM không tự cấp/chọn chính sách certificate cho ứng dụng |
-| Autoscale Pod | HPA và nguồn metrics | HPA điều chỉnh replica workload |
-| Autoscale node | Cluster Autoscaler, Karpenter hoặc provider-specific provisioning | Bổ sung/thu hồi capacity node; khác scheduler và HPA |
-| Quan sát | Metrics, logs, traces, alerting stack | Các hành vi và chính sách do tổ chức/provider cấu hình |
+| Pod networking | Provider or third-party CNI | Handles dataplane/routing/NetworkPolicy, not merely cloud APIs |
+| Storage | Provider CSI controller/node plugin | Handles volume provisioning, attach/mount |
+| In-cluster DNS | CoreDNS or equivalent | Resolves Service/Pod names; not public DNS |
+| Public DNS | DNS provider and tools like ExternalDNS if installed | Manages external domains from declared sources |
+| TLS certificates | cert-manager/CA and Ingress/Gateway integration | CCM does not issue/manage app certificate policies |
+| Pod autoscaling | HPA and metrics sources | HPA adjusts workload replicas |
+| Node autoscaling | Cluster Autoscaler, Karpenter, or provider-specific provisioning | Adds/removes node capacity; distinct from scheduler and HPA |
+| Observability | Metrics, logs, traces, alerting stack | Policies and behavior configured by organization/provider |
 
-Việc managed Kubernetes có cài sẵn một công cụ cụ thể cần được kiểm chứng theo phiên bản/gói dịch vụ. Không đưa ra giả định “có cloud là có auto backup, autoscaling và security policy hoàn chỉnh”.
+Whether a managed Kubernetes offering preinstalls a given add-on must be verified for the exact version and service tier. Never assume "using cloud means auto-backups, autoscaling, and security policies are ready out of the box."
 
-### 5.4. Managed, self-managed và bare-metal
+### 5.4. Managed, self-managed, and bare-metal
 
-| Kiểu triển khai | Thường có sẵn | Việc vẫn cần xác nhận |
+| Deployment style | Typically included | Still requires confirmation |
 | --- | --- | --- |
-| **Managed Kubernetes** | Control plane do provider vận hành, một số tích hợp node/network/storage/LB | Quyền API, node pool, network policy, storage classes, loại LB, quota, SLA và chi phí |
-| **Self-managed trên VM cloud** | VM, mạng và dịch vụ cloud API | CCM, CNI, CSI, LB integration, DNS, HA control plane, backup/upgrade |
-| **Bare-metal/on-premises** | Phần cứng và mạng do tổ chức sở hữu | Pod networking, Service external IP, BGP/L2 LB nếu dùng, CSI/NFS/SAN, routing/firewall |
-| **Local cluster** | Cấu hình thuận tiện cho học tập | Không mô phỏng đủ zone, network, storage hoặc LB production |
+| **Managed Kubernetes** | Provider-operated control plane, certain node/network/storage/LB integrations | API permissions, node pools, network policies, storage classes, LB types, quotas, SLA, and costs |
+| **Self-managed on cloud VMs** | VMs, virtual networking, and cloud APIs | CCM, CNI, CSI, LB integration, DNS, control plane HA, backups/upgrades |
+| **Bare-metal/on-premises** | Organization-owned hardware and network | Pod networking, Service external IPs, BGP/L2 LB if used, CSI/NFS/SAN, routing/firewalls |
+| **Local cluster** | Convenient setup for learning | Does not faithfully simulate multi-zone topology, production networking, storage, or LBs |
 
-Một giải pháp như MetalLB có thể hiện thực cấp địa chỉ cho Service `LoadBalancer` trong một số mô hình bare-metal, nhưng cần cấu hình địa chỉ và mạng phù hợp. Nó không thay thế tất cả trách nhiệm CCM hoặc mọi tầng mạng.
+A solution like MetalLB can assign addresses to `LoadBalancer` Services in certain bare-metal setups, yet still requires compatible IP pools and network configuration. It does not replace all CCM responsibilities or every network layer.
 
-### 5.5. Tính di động và sự phụ thuộc provider
+### 5.5. Portability and provider lock-in
 
-Manifest dùng `Deployment`, `Service`, PVC thường có phần chung, nhưng những điểm như sau có thể khóa vào môi trường:
+Manifests using `Deployment`, `Service`, and PVC share a common structure, yet items like the following can tie them to a specific environment:
 
-- `StorageClass.provisioner`, tham số backend, topology và loại access mode.
-- Service annotations, `loadBalancerClass`, loại load balancer, chính sách IP, internal/external.
-- Plugin CNI và khả năng NetworkPolicy, egress, multi-network, dual stack.
-- `nodeSelector`, label region/zone, taint, volume topology.
-- Cơ chế IAM/workload identity, quản lý Secret và quyền truy cập cloud API.
-- DNS public, TLS certificate, chi phí truyền dữ liệu, route liên vùng.
+- `StorageClass.provisioner`, backend parameters, topology, and supported access modes.
+- Service annotations, `loadBalancerClass`, load balancer types, IP policies, internal vs. external exposure.
+- CNI plugins and support for NetworkPolicy, egress control, multi-network, or dual-stack.
+- `nodeSelector`, region/zone labels, taints, and volume topology.
+- IAM/workload identity mechanisms, Secret management, and cloud API permissions.
+- Public DNS, TLS certificates, data-transfer costs, and cross-zone routing.
 
-Khi chuyển cloud hoặc chuyển giữa on-premises và cloud, hãy xem xét **capability contract** (những năng lực ứng dụng thật sự cần), không chỉ việc manifest YAML có hợp lệ.
+When migrating across clouds or between on-premises and cloud, review the **capability contract** (what capabilities the app actually requires), not merely whether the YAML passes schema validation.
 
 ---
 
-## 6. Bốn lớp phối hợp trong một request thực tế
+## 6. Four layers working together in a real request
 
-Giả sử triển khai API `orders` với Service nội bộ và PVC cho vùng dữ liệu cần lưu:
+Suppose you deploy an `orders` API with an internal Service and a PVC for persistent data:
 
 ```text
-Người dùng / hệ thống bên ngoài
-  → DNS public (nếu dùng) → Load balancer / Gateway / Ingress
-  → Service được định tuyến bởi dataplane
-  → CNI / mạng Pod → orders Pod (IP có thể thay đổi)
+External user / system
+  → Public DNS (if used) → Load balancer / Gateway / Ingress
+  → Service routed by dataplane
+  → CNI / Pod network → orders Pod (IP may change)
                             │
-                            ├── DNS cluster phân giải tên database/cache
-                            │      → Service của database → endpoint database
+                            ├── Cluster DNS resolves database/cache name
+                            │      → database Service → database endpoint
                             │
-                            └── Volume đã mount qua CSI → storage backend
+                            └── Volume mounted via CSI → storage backend
 ```
 
-Mỗi thao tác có một **hợp đồng độc lập**:
+Each leg relies on an **independent contract**:
 
-1. **Provisioning ngoài cluster:** cloud hoặc controller LB tạo đường vào thực tế; không có controller thì Service `LoadBalancer` chỉ là khai báo.
-2. **Service discovery:** Pod dùng DNS để tìm tên. DNS trả địa chỉ; không tạo đường mạng.
-3. **Packet delivery:** dataplane của Service và CNI chuyển lưu lượng đến Pod. NetworkPolicy, firewall và ứng dụng quyết định kết nối có được chấp nhận.
-4. **Storage:** CSI giúp volume sẵn sàng trước khi container sử dụng; database/app vẫn chịu trách nhiệm consistency, locking, backup và hành vi khi I/O lỗi.
-5. **Desired state:** Kubernetes controller tạo/thay thế Pod theo khai báo. Pod mới có thể nhận IP mới, cần gắn volume tại node khác và tham gia endpoint của Service khi đủ điều kiện.
-6. **Quan sát và xử lý lỗi:** log/probe/Events và metrics từ mỗi lớp cung cấp bằng chứng để xác định đoạn nào chưa hoạt động.
+1. **External provisioning:** cloud or LB controller establishes the external entry path; without a controller, a `LoadBalancer` Service is merely a declaration.
+2. **Service discovery:** Pods use DNS to look up names. DNS returns an address; it creates no network route.
+3. **Packet delivery:** Service dataplane and CNI carry traffic to the Pod. NetworkPolicy, firewalls, and the app decide whether connections are accepted.
+4. **Storage:** CSI ensures the volume is ready before container use; the database/app remains responsible for consistency, locking, backups, and handling I/O failures.
+5. **Desired state:** Kubernetes controllers create/replace Pods as declared. New Pods can receive new IPs, need volumes attached/mounted on another node, and join Service endpoints once eligible.
+6. **Observability and troubleshooting:** logs, probes, Events, and metrics from each layer provide evidence showing which link failed.
 
-### 6.1. Tại sao một Pod `Running` chưa đủ?
+### 6.1. Why is a `Running` Pod not enough?
 
-`Pod.phase=Running` không chứng minh:
+`Pod.phase=Running` does not prove:
 
-- Tên `database` phân giải được qua DNS.
-- Có route tới Pod database hoặc API bên ngoài.
-- Service có backend `Ready`.
-- Volume đã cung cấp mức durability cần thiết cho nghiệp vụ.
-- Load balancer public đã có địa chỉ/TLS hợp lệ.
-- Transaction ứng dụng trả đúng kết quả.
+- The name `database` resolves via DNS.
+- A network route exists to the database Pod or external APIs.
+- The Service has `Ready` backends.
+- The volume delivers the durability required by the business.
+- The public load balancer has a valid address and TLS certificate.
+- Application transactions return accurate results.
 
-Một Pod có thể chạy bình thường và truy cập được qua ClusterIP nhưng khách hàng ngoài Internet vẫn lỗi vì public DNS hoặc LB. Ngược lại, URL public có thể trả HTTP 200 trong khi ghi dữ liệu bị lỗi. Kiểm tra phải bao phủ **đường đi thực tế của request và dữ liệu**, không chỉ số replica.
+A Pod can run fine and respond over ClusterIP while Internet clients fail due to public DNS or the LB. Conversely, a public URL can return HTTP 200 while database writes fail. Verification must cover **actual request and data paths**, not just replica counts.
 
-### 6.2. Thay Pod và tính liên tục
+### 6.2. Pod replacement and continuity
 
-Khi Deployment rolling update tạo Pod mới:
+When a Deployment rolling update creates a new Pod:
 
-1. Controller tạo Pod mới theo Pod template.
-2. Scheduler xét resource, node và các ràng buộc volume/topology.
-3. Kubelet/runtime phối hợp CNI cấp mạng Pod; CSI mount volume nếu có.
-4. Kubelet chạy readiness; EndpointSlice controller quan sát backend phù hợp.
-5. DNS Service thường giữ tên; dataplane chuyển lưu lượng đến backend thích hợp.
-6. LB/Gateway bên ngoài tiếp tục gửi request theo cấu hình.
+1. Controller creates the new Pod from the Pod template.
+2. Scheduler evaluates resources, nodes, and volume/topology constraints.
+3. Kubelet/runtime coordinates with CNI for Pod networking; CSI mounts volumes if configured.
+4. Kubelet runs readiness checks; EndpointSlice controller tracks eligible backends.
+5. Service DNS keeps the name; the dataplane routes traffic to eligible backends.
+6. External LBs/Gateways continue forwarding per configuration.
 
-Pod cũ có thể còn xử lý request trong lúc Pod mới khởi động. Ứng dụng cần **graceful shutdown**, readiness phù hợp, connection draining khi cần, và khả năng dùng dữ liệu khi nhiều phiên bản cùng hoạt động. Kubernetes không tự kiểm tra tính tương thích schema hay hợp đồng API.
+Old Pods may still be finishing in-flight requests while new Pods boot. Applications need **graceful shutdown**, proper readiness probes, connection draining where needed, and safe data compatibility when multiple versions run concurrently. Kubernetes does not verify database schema or API contract compatibility for you.
 
 ---
 
-## 7. Bài thực hành 1: xác minh CNI, DNS và Service
+## 7. Lab 1: verifying CNI, DNS, and Services
 
-> Sử dụng **cluster thử nghiệm** có quyền tạo Namespace, Deployment, Service và Pod. Các bước quan sát có thể yêu cầu quyền đọc namespace `kube-system`. Kiểm tra context trước khi apply để tránh thao tác nhầm.
+> Use a **test cluster** where you can create Namespaces, Deployments, Services, and Pods. Some inspection steps may require read permissions in `kube-system`. Check your context before applying to avoid targeting the wrong cluster.
 
-### 7.1. Tạo workload mẫu
+### 7.1. Create a sample workload
 
-Lưu thành `architecture-network-demo.yaml`:
+Save as `architecture-network-demo.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -675,7 +675,7 @@ spec:
       targetPort: http
 ```
 
-`nginx:stable-alpine` phù hợp thử nghiệm nhưng là **tag có thể thay đổi**. Trong production, pin image bằng digest và kiểm chứng artifact từ pipeline của bạn. Không tạo LoadBalancer ngoài cluster trong bài này để tránh phụ thuộc hoặc chi phí hạ tầng.
+`nginx:stable-alpine` works for testing yet is a **mutable tag**. In production, pin images by digest and verify artifacts from your pipeline. Do not create an external LoadBalancer in this exercise to avoid infrastructure dependencies or costs.
 
 ```bash
 kubectl config current-context
@@ -686,16 +686,16 @@ kubectl -n demo-architecture get endpointslices \
   -l kubernetes.io/service-name=web
 ```
 
-**Quan sát:**
+**Observations:**
 
-- Pod có IP và cột `NODE` cho biết vị trí scheduler chọn. Hai Pod có thể ở cùng node; ví dụ không ép phân bố đa node.
-- Service có ClusterIP khác với Pod IP.
-- EndpointSlice chứa thông tin backend; readiness ảnh hưởng tính sẵn sàng của endpoint.
-- Nếu Pod `Pending`, cần kiểm tra scheduler/capacity; nếu sandbox fail, kiểm tra runtime/CNI; nếu container lỗi, kiểm tra image/app.
+- Pods get IPs, and the `NODE` column shows scheduler placement. Both Pods may land on the same node; the example does not enforce multi-node spread.
+- The Service receives a ClusterIP distinct from Pod IPs.
+- EndpointSlice holds backend entries; readiness determines endpoint readiness.
+- If Pods are `Pending`, check scheduler/capacity; if sandbox creation fails, check runtime/CNI; if containers crash, check images/app.
 
-### 7.2. Truy vấn DNS và gọi Service
+### 7.2. Query DNS and call the Service
 
-Tạo Pod debug:
+Create a debug Pod:
 
 ```bash
 kubectl -n demo-architecture run network-check \
@@ -711,23 +711,23 @@ kubectl -n demo-architecture exec network-check -- nslookup web.demo-architectur
 kubectl -n demo-architecture exec network-check -- wget -qO- http://web
 ```
 
-Ghi nhận ba lớp riêng:
+Observe three distinct layers:
 
-1. `nslookup` thành công → **DNS discovery** có dữ liệu phù hợp.
-2. `wget http://web` thành công → **DNS + Service dataplane + mạng Pod + ứng dụng** cùng hoạt động cho đường thử này.
-3. `kubectl get pods -o wide` và thử Pod IP (nếu quyền/chính sách cho phép) → giúp khoanh vùng **kết nối trực tiếp Pod**; đây chưa phải kiểm thử đầy đủ routing khác node nếu các Pod đều cùng node.
+1. `nslookup` succeeds → **DNS discovery** has valid records.
+2. `wget http://web` succeeds → **DNS + Service dataplane + Pod networking + app** all work along this test path.
+3. `kubectl get pods -o wide` and testing a Pod IP directly (if policy permits) → isolates **direct Pod connectivity**; note this does not fully test cross-node routing if both Pods share one node.
 
-Để thử kết nối trực tiếp Pod IP, trước tiên ghi lại một Pod IP thực:
+To test direct Pod IP access, record an actual Pod IP first:
 
 ```bash
 kubectl -n demo-architecture get pods -l app=web -o wide
-# Thay <pod-ip> bằng địa chỉ vừa quan sát, không dùng dấu < >
+# Replace <pod-ip> with an observed address without angle brackets
 kubectl -n demo-architecture exec network-check -- wget -qO- http://<pod-ip>/
 ```
 
-Nếu `nslookup web` thành công nhưng `wget` vào tên Service thất bại, cần xem EndpointSlice, dataplane, policy và ứng dụng. Nếu kết nối Pod IP hoạt động nhưng ClusterIP không, hãy tập trung vào Service/dataplane; nếu cả Pod IP không hoạt động, kiểm tra CNI và chính sách trước khi kết luận.
+If `nslookup web` succeeds yet `wget` to the Service name fails, check EndpointSlice, dataplane, policies, and the app. If direct Pod IP succeeds while ClusterIP fails, focus on Service/dataplane; if even Pod IP fails, check CNI and policies first.
 
-### 7.3. Đối chiếu tên đầy đủ và domain thực
+### 7.3. Verify full names and the real cluster domain
 
 ```bash
 kubectl -n demo-architecture exec network-check -- cat /etc/resolv.conf
@@ -737,23 +737,23 @@ kubectl -n demo-architecture get endpointslices \
   -l kubernetes.io/service-name=web -o wide
 ```
 
-Nếu domain của cluster không phải `cluster.local`, các tên đầy đủ cần sửa theo search suffix đã được quan sát. Tên ngắn trong cùng namespace thường thuận tiện nhưng khi client chuyển namespace, nên dùng tên có namespace để tránh phân giải sai Service cùng tên.
+If your cluster domain is not `cluster.local`, adjust FQDNs to match the observed search suffixes. Short names within the same namespace are convenient, while cross-namespace clients should use namespace-qualified names to avoid resolving a same-named Service in the local namespace.
 
-### 7.4. Dọn riêng Pod debug
+### 7.4. Clean up only the debug Pod
 
 ```bash
 kubectl -n demo-architecture delete pod network-check
 ```
 
-Giữ lại Deployment/Service nếu bạn muốn làm tiếp phần quan sát storage và xác nhận đường Service sau cập nhật. Không cần xóa workload ngay giữa bài để tránh mất đối tượng đang so sánh.
+Keep the Deployment/Service if you plan to continue with storage observation and verify Service routing after updates. Avoid deleting the workload mid-lab so you still have comparison objects.
 
 ---
 
-## 8. Bài thực hành 2: quan sát CSI và StorageClass
+## 8. Lab 2: observing CSI and StorageClasses
 
-Bài này **chỉ chạy khi cluster có storage provisioner phù hợp**. Tạo namespace `demo-architecture` ở bài trước hoặc xác minh đã tồn tại.
+Run this section **only if your cluster has a working storage provisioner**. Reuse the `demo-architecture` namespace from the previous lab or ensure it exists.
 
-### 8.1. Khám phá năng lực lưu trữ hiện có
+### 8.1. Discover available storage capabilities
 
 ```bash
 kubectl get storageclass
@@ -762,18 +762,18 @@ kubectl get csinodes
 kubectl get persistentvolumes
 ```
 
-Nếu không được phép xem tài nguyên toàn cluster, bạn có thể nhờ đội platform cung cấp tên StorageClass và đặc tính của nó. Khi `kubectl get csidrivers` trống, không tự kết luận mọi volume đều không hoạt động: cluster có thể dùng driver/cơ chế đặc thù; kiểm tra thực tế và khả năng đã được hỗ trợ.
+If cluster-wide reads are restricted, ask your platform team for the StorageClass name and properties. An empty `kubectl get csidrivers` output does not automatically mean no volumes work: the cluster might use another driver/mechanism; verify actual capabilities and support.
 
-Hãy xác định trước:
+Confirm beforehand:
 
-- Có **StorageClass mặc định** hay không; nếu không, PVC phải chỉ rõ `storageClassName` phù hợp.
-- Provisioner/CSI driver có hỗ trợ access mode, dung lượng, topology theo bài thử không.
-- `reclaimPolicy` thực tế là gì; thử nghiệm dữ liệu không quan trọng.
-- Node/zone của Pod có phù hợp với volume đã provision không.
+- Whether a **default StorageClass** exists; if not, the PVC must explicitly set a valid `storageClassName`.
+- Whether the provisioner/CSI driver supports the requested access mode, size, and topology.
+- What the actual `reclaimPolicy` is; test only with disposable data.
+- Whether the Pod's node/zone aligns with the provisioned volume.
 
-### 8.2. Áp dụng PVC và Pod
+### 8.2. Apply the PVC and Pod
 
-Sử dụng mẫu ở **mục 4.8**, lưu thành `storage-demo.yaml`. Namespace trong mẫu là `demo-architecture`. Nếu cần StorageClass cụ thể, sửa PVC:
+Use the manifest from **section 4.8**, saved as `storage-demo.yaml`. Its namespace is `demo-architecture`. If a specific StorageClass is needed, edit the PVC:
 
 ```yaml
 spec:
@@ -785,7 +785,7 @@ spec:
       storage: 1Gi
 ```
 
-Đoạn trên là **phần `spec` thay thế**, không phải manifest độc lập. Thay `TEN_STORAGECLASS_DA_XAC_NHAN` bằng tên thực trước khi áp dụng.
+This snippet is a **replacement `spec` section**, not a standalone manifest. Replace `TEN_STORAGECLASS_DA_XAC_NHAN` with the verified name before applying.
 
 ```bash
 kubectl -n demo-architecture apply -f storage-demo.yaml
@@ -795,112 +795,112 @@ kubectl -n demo-architecture describe pod storage-check
 kubectl -n demo-architecture exec storage-check -- cat /data/check.txt
 ```
 
-Nếu PVC ở `Pending`, đừng vội sửa Pod: xem `volumeBindingMode`, StorageClass, provisioner, capacity và Events. Với `WaitForFirstConsumer`, một giai đoạn chờ có thể là dự kiến cho đến khi scheduler đủ dữ liệu để đặt Pod.
+If the PVC stays `Pending`, do not immediately blame the Pod: inspect `volumeBindingMode`, StorageClass, provisioner, capacity, and Events. With `WaitForFirstConsumer`, waiting is expected until the scheduler has enough information to place the Pod.
 
-Nếu PVC đã `Bound` nhưng Pod vẫn `ContainerCreating`, xem `FailedAttachVolume`, `FailedMount`, CSI node plugin, node zone và quyền gọi API/storage backend. PVC được bind chỉ giải quyết **một phần** của đường tới volume sẵn sàng sử dụng.
+If the PVC is `Bound` yet the Pod remains `ContainerCreating`, check `FailedAttachVolume`, `FailedMount`, the CSI node plugin, node zone, and backend API permissions. Binding a PVC solves only **part** of getting a volume ready for use.
 
-### 8.3. Dữ liệu sống qua thay thế Pod như thế nào?
+### 8.3. How does data survive Pod replacement?
 
-Khi dùng cùng PVC, Pod mới trên node được phép mount có thể đọc dữ liệu đã ghi. Tuy nhiên, quyền attach/mount phụ thuộc driver, access mode và topology. Không thử xóa PVC để kiểm chứng tính bền vững: **xóa PVC có thể kích hoạt xóa volume backend**.
+When reusing the same PVC, a new Pod on an eligible node can mount and read previously written data. However, attach/mount eligibility depends on the driver, access mode, and topology. Never delete a PVC just to "test" persistence: **deleting a PVC can trigger deletion of the backing volume**.
 
-Với dữ liệu thật, phép kiểm tra cần mở rộng sang backup và restore trên môi trường kiểm thử riêng, xác nhận RPO/RTO và consistency của ứng dụng. Việc nhìn thấy file trong `/data` sau một lần ghi chỉ chứng minh đường mount đang hoạt động ở thời điểm thử nghiệm.
+For real workloads, extend validation to backups and restores in a separate test environment, confirming RPO/RTO and application consistency. Seeing a file in `/data` after one write only proves the mount path worked at that moment.
 
 ---
 
-## 9. Bài thực hành 3: quan sát tích hợp hạ tầng mà không tự cấp tài nguyên ngoài
+## 9. Lab 3: observing infrastructure integration without provisioning paid external resources
 
-Các lệnh đọc sau giúp hiểu cluster hỗ trợ gì; một số có thể cần quyền đọc tài nguyên toàn cluster.
+These read-only commands reveal what the cluster supports; some may require cluster-wide read permissions.
 
 ```bash
-# Quan sát Node và label về topology (nếu được cung cấp)
+# Inspect Nodes and topology labels (if provided)
 kubectl get nodes -o wide --show-labels
 
-# Xem các Service có địa chỉ/loại đặc biệt
+# Inspect Services with special addresses/types
 kubectl get services --all-namespaces
 
-# Tìm những controller đang chạy (tên, namespace tùy triển khai)
+# Locate running controllers (names/namespaces vary by installation)
 kubectl get pods --all-namespaces -o wide
 
-# Xem StorageClass và IngressClass nếu có
+# Inspect StorageClasses and IngressClasses if present
 kubectl get storageclass
 kubectl get ingressclass
 ```
 
-**Cần xác minh theo bằng chứng:**
+**Verify from evidence:**
 
-- Service `LoadBalancer` nào có external IP/hostname, và controller nào cấp phát nó?
-- CNI đang chạy theo mô hình nào; NetworkPolicy có được thực thi không?
-- CSI driver nào cung cấp volume và có ràng buộc zone nào?
-- Cluster có node autoscaling và DNS ngoài tự động không, hay người vận hành quản lý thủ công?
-- Load balancer/volume nào được tính phí theo tài nguyên hoặc lượng sử dụng?
+- Which `LoadBalancer` Services have an external IP/hostname, and which controller provisioned them?
+- Which CNI model is running; are NetworkPolicies enforced?
+- Which CSI drivers provide volumes, and what zone constraints apply?
+- Does the cluster use node autoscaling and automatic external DNS, or manual management?
+- Which load balancers/volumes incur usage or per-resource charges?
 
-Nếu cần thử tạo Service `LoadBalancer`, phải có môi trường, quyền và dự trù chi phí phù hợp. Đối với bài nền tảng này, quan sát các đối tượng có sẵn là đủ để học được cách phân tách API Kubernetes với hạ tầng bên ngoài.
+If you need to test creating a `LoadBalancer` Service, ensure an authorized environment, permissions, and budget approval. For this foundational lesson, observing existing objects suffices to understand the split between Kubernetes APIs and external infrastructure.
 
-### 9.1. Dọn tài nguyên bài thực hành
+### 9.1. Clean up lab resources
 
-Sau khi xác minh đúng context và namespace `demo-architecture` chỉ chứa tài nguyên thử nghiệm của mình:
+After verifying your context and confirming `demo-architecture` holds only your test resources:
 
 ```bash
 kubectl -n demo-architecture get all
 kubectl -n demo-architecture get pvc
-# Chỉ thực hiện nếu đã xác nhận không có dữ liệu cần giữ:
+# Run only once you confirm no data needs to be kept:
 kubectl delete namespace demo-architecture
 ```
 
-Xóa namespace còn có thể xóa PVC và kéo theo xử lý PV/volume theo reclaim policy; vì vậy không dùng lệnh dọn dẹp nếu namespace được dùng chung hoặc storage cần giữ.
+Deleting the namespace also deletes PVCs and can trigger PV/volume deletion per reclaim policy; never run cleanup if the namespace is shared or storage must be retained.
 
 ---
 
-## 10. Troubleshooting: xác định đúng lớp trước khi sửa
+## 10. Troubleshooting: identify the right layer before acting
 
-### 10.1. Bảng triệu chứng → thành phần
+### 10.1. Symptom → component table
 
-| Triệu chứng quan sát | Lớp cần ưu tiên | Bằng chứng/lệnh cần xem | Hướng xử lý phù hợp |
+| Observed symptom | Priority layer | Evidence/commands to inspect | Appropriate remediation |
 | --- | --- | --- | --- |
-| Node `NotReady`, Pod chưa có network sandbox | CNI/runtime/node | `kubectl describe node`, Pod Events, logs plugin | Kiểm tra CNI agent, network config, IPAM, node networking |
-| `FailedCreatePodSandBox` | Runtime/CNI | `kubectl describe pod`, node và runtime Events | Phân biệt plugin timeout với lỗi tạo sandbox khác |
-| Pod IP khác node không liên lạc được | CNI/routing/firewall/MTU | Vị trí Pod, test trực tiếp IP, route/hạ tầng | Kiểm tra tunnel/underlay/firewall trước DNS |
-| Pod IP thông, ClusterIP không | Service dataplane, EndpointSlice | Service selector, EndpointSlice, cơ chế proxy/eBPF | Kiểm tra rule/data plane, policy và port |
-| Service có ClusterIP, endpoint rỗng | Workload selector/readiness | Pod labels, `get endpointslices`, readiness | Sửa selector hoặc lỗi readiness của app |
-| `nslookup` trả NXDOMAIN | DNS tên/namespace, Service, resolver | `/etc/resolv.conf`, tên Service, CoreDNS | Kiểm tra spelling, namespace, FQDN, search domains |
-| DNS truy vấn timeout/SERVFAIL | DNS server, mạng tới DNS, upstream | CoreDNS logs/health, Service DNS, network policies | Khoanh vùng đường DNS trong/ngoài cluster |
-| PVC `Pending`, Pod chờ | StorageClass/provisioner/binding | `describe pvc`, SC, Events, topology | Kiểm tra provisioner, volume binding, quota/capacity |
-| PVC `Bound`, Pod `FailedMount` | CSI/node/storage backend | `describe pod`, VolumeAttachment nếu có, CSI logs | Kiểm tra attach, mount, filesystem, quyền node |
-| Ghi volume lỗi nhưng Pod `Running` | Backend storage hoặc ứng dụng | App logs, mount, filesystem, latency/IO error | Xác minh storage health và cách app xử lý I/O |
-| Service `LoadBalancer` có `<pending>` | Cloud/LB controller/provider/quota | `describe svc`, controller logs, quyền API | Kiểm tra tích hợp LB và giới hạn hạ tầng |
-| External IP có nhưng domain không truy cập được | DNS public, firewall, TLS, LB, gateway, app | DNS ngoài, đường request, logs controller | Test từng đoạn từ bên ngoài vào tới Pod |
-| HPA tăng replicas nhưng Pod mới `Pending` | Scheduler, node capacity, autoscaler | Pod Events, requests, node allocatable | Phân biệt tăng replica với cấp thêm node |
+| Node `NotReady`, Pod lacks network sandbox | CNI/runtime/node | `kubectl describe node`, Pod Events, plugin logs | Check CNI agent, network config, IPAM, node networking |
+| `FailedCreatePodSandBox` | Runtime/CNI | `kubectl describe pod`, node and runtime Events | Distinguish plugin timeouts from other sandbox errors |
+| Cross-node Pod IPs cannot communicate | CNI/routing/firewall/MTU | Pod placement, direct IP tests, routes/infra | Check tunnels/underlay/firewalls before DNS |
+| Pod IP works, ClusterIP fails | Service dataplane, EndpointSlice | Service selector, EndpointSlice, proxy/eBPF mechanism | Check dataplane rules, policies, and ports |
+| Service has ClusterIP, empty endpoints | Workload selector/readiness | Pod labels, `get endpointslices`, readiness | Fix selector or app readiness failure |
+| `nslookup` returns NXDOMAIN | DNS name/namespace, Service, resolver | `/etc/resolv.conf`, Service name, CoreDNS | Check spelling, namespace, FQDN, search domains |
+| DNS queries time out / SERVFAIL | DNS server, network to DNS, upstream | CoreDNS logs/health, DNS Service, network policies | Isolate in-cluster vs. upstream DNS paths |
+| PVC `Pending`, Pod waiting | StorageClass/provisioner/binding | `describe pvc`, SC, Events, topology | Check provisioner, binding mode, quota/capacity |
+| PVC `Bound`, Pod `FailedMount` | CSI/node/storage backend | `describe pod`, VolumeAttachment if any, CSI logs | Check attach, mount, filesystem, node permissions |
+| Volume writes fail while Pod stays `Running` | Storage backend or application | App logs, mounts, filesystem, latency/IO errors | Check storage health and app I/O handling |
+| `LoadBalancer` Service stays `<pending>` | Cloud/LB controller/provider/quota | `describe svc`, controller logs, API permissions | Check LB integration and infrastructure limits |
+| External IP exists, domain unreachable | Public DNS, firewall, TLS, LB, gateway, app | External DNS, request path, controller logs | Test hop by hop from outside into the Pod |
+| HPA scales replicas, new Pods `Pending` | Scheduler, node capacity, autoscaler | Pod Events, requests, node allocatable | Distinguish scaling replicas from adding nodes |
 
-Không nên coi bảng là quy tắc loại trừ tuyệt đối: ví dụ `DNS timeout` cũng có thể do CNI hoặc NetworkPolicy chặn kết nối tới CoreDNS. **Thông báo lỗi và đường kết nối thử thực tế** quyết định nhánh xử lý tiếp theo.
+Do not treat the table as mutually exclusive: for instance, `DNS timeout` can also be caused by CNI or a NetworkPolicy blocking traffic to CoreDNS. **Actual error messages and connectivity tests** dictate the next step.
 
-### 10.2. Quy trình kiểm tra theo chiều từ dưới lên
+### 10.2. Bottom-up verification order
 
-1. **API và đối tượng:** `kubectl get` có hoạt động không? Tài nguyên tồn tại đúng namespace và selector không?
-2. **Node và Pod:** Pod có được schedule, có Pod IP, sandbox chạy và container `Ready` không?
-3. **Kết nối IP:** thử trực tiếp Pod IP (khi cho phép) để phân biệt routing/CNI với Service/DNS.
-4. **Service dataplane:** kiểm tra Service, EndpointSlice, port, targetPort và chính sách.
-5. **DNS:** truy vấn tên ngắn, tên có namespace, FQDN; xem nameserver và CoreDNS.
-6. **Storage:** PVC/PV, StorageClass, attach/mount, node topology, storage backend.
-7. **Đường ngoài:** LoadBalancer/Ingress/Gateway, DNS public, firewall/security group và TLS.
-8. **Ứng dụng:** request logs, tracing, business metrics, dependency, retries, schema và transaction.
+1. **API and objects:** Does `kubectl get` work? Are resources in the right namespace with matching selectors?
+2. **Nodes and Pods:** Is the Pod scheduled, assigned an IP, sandbox running, and container `Ready`?
+3. **IP connectivity:** Test direct Pod IP (where allowed) to separate CNI/routing from Service/DNS.
+4. **Service dataplane:** Inspect Service, EndpointSlice, port, targetPort, and policies.
+5. **DNS:** Query short names, namespace-qualified names, and FQDNs; inspect nameservers and CoreDNS.
+6. **Storage:** PVC/PV, StorageClass, attach/mount, node topology, and storage backend.
+7. **External path:** LoadBalancer/Ingress/Gateway, public DNS, firewalls/security groups, and TLS.
+8. **Application:** Request logs, tracing, business metrics, dependencies, retries, schemas, and transactions.
 
-Thứ tự trên là gợi ý để **thu hẹp giả thuyết**, không phải bắt buộc khi đã có lỗi cụ thể như `FailedMount` hoặc `Forbidden`. Tập trung ngay vào bằng chứng trực tiếp là hiệu quả hơn.
+This order helps **narrow hypotheses** cleanly; it is not mandatory when an explicit error like `FailedMount` or `Forbidden` already points straight to the failing layer. Focus immediately on direct evidence when available.
 
-### 10.3. Bộ lệnh tra cứu
+### 10.3. Diagnostic reference command set
 
 ```bash
-# Pod và node
+# Pods and nodes
 kubectl get nodes -o wide
 kubectl -n demo-architecture get pods -o wide
 kubectl -n demo-architecture describe pod <pod-name>
 kubectl -n demo-architecture get events --sort-by=.lastTimestamp
 
-# Service và endpoint
+# Services and endpoints
 kubectl -n demo-architecture get services
 kubectl -n demo-architecture get endpointslices
 kubectl -n demo-architecture describe service web
 
-# DNS trong cluster (tùy deployment)
+# In-cluster DNS (depends on deployment)
 kubectl -n kube-system get service kube-dns
 kubectl -n kube-system get pods -o wide
 
@@ -910,179 +910,179 @@ kubectl get csidrivers
 kubectl -n demo-architecture get pvc
 kubectl -n demo-architecture describe pvc <pvc-name>
 
-# Service LoadBalancer nếu có
+# LoadBalancer Service if present
 kubectl -n demo-architecture describe service <loadbalancer-service>
 ```
 
-Các chỗ `<pod-name>`, `<pvc-name>` và `<loadbalancer-service>` phải được thay bằng tên thật, không gõ cả dấu `< >` vào shell. Quyền RBAC có thể giới hạn một số lệnh đọc node/storage/kube-system. Trên managed cluster, log control plane và một số controller thường phải xem qua cơ chế quan sát của provider.
+Replace `<pod-name>`, `<pvc-name>`, and `<loadbalancer-service>` with real names without typing angle brackets into the shell. RBAC may restrict reading nodes, storage, or `kube-system`. On managed clusters, control plane and certain controller logs are typically accessed through provider observability tools.
 
 ---
 
-## 11. Tình huống phân tích tổng hợp
+## 11. Capstone diagnostic scenarios
 
-### Tình huống A: Service phân giải được tên, nhưng API trả timeout
+### Scenario A: Service name resolves, yet API calls time out
 
-**Bối cảnh:** Ứng dụng gọi `http://orders.demo-architecture.svc` và nhận timeout, nhưng `nslookup` trả ClusterIP.
+**Context:** An app calls `http://orders.demo-architecture.svc` and times out, while `nslookup` returns the ClusterIP.
 
-Các bước suy luận:
+Reasoning steps:
 
-1. DNS đã trả địa chỉ, nên **chưa có bằng chứng lỗi DNS**.
-2. Kiểm tra `Service.selector`, EndpointSlice và trạng thái `Ready` của Pod.
-3. Nếu không có endpoint sẵn sàng, điều tra readiness, image, container và dependency ứng dụng.
-4. Nếu có endpoint, thử kết nối trực tiếp Pod IP và kiểm tra `port/targetPort`; so sánh với truy cập ClusterIP.
-5. Nếu Pod IP thông còn ClusterIP lỗi, tập trung dataplane Service, NetworkPolicy hoặc đường NAT/forward tương ứng.
-6. Nếu cả Pod IP lỗi, xem CNI, policy và việc ứng dụng có lắng nghe đúng địa chỉ/cổng.
+1. DNS returned an address, so there is **no evidence yet of a DNS failure**.
+2. Inspect `Service.selector`, EndpointSlice, and Pod `Ready` status.
+3. If no ready endpoints exist, investigate readiness, images, containers, and app dependencies.
+4. If endpoints exist, test direct Pod IP connectivity and check `port/targetPort`; compare against ClusterIP behavior.
+5. If Pod IP succeeds while ClusterIP fails, focus on the Service dataplane, NetworkPolicy, or NAT/forwarding paths.
+6. If Pod IP also fails, check CNI, policies, and whether the app is actually listening on the right address/port.
 
-**Bài học:** DNS resolution và connectivity là hai phép thử khác nhau.
+**Lesson:** DNS resolution and network connectivity are two separate checks.
 
-### Tình huống B: PVC `Bound` nhưng Pod chờ `ContainerCreating`
+### Scenario B: PVC is `Bound`, yet the Pod waits in `ContainerCreating`
 
-**Bối cảnh:** `kubectl get pvc` cho `Bound`, Pod Events ghi `FailedMount`.
+**Context:** `kubectl get pvc` shows `Bound`, and Pod Events report `FailedMount`.
 
-Các bước:
+Steps:
 
-1. Xem nội dung `FailedMount`, CSI driver và node Pod đang được gán.
-2. Kiểm tra driver có chạy trên node, volume có bị gắn ở nơi khác hoặc vi phạm topology/access mode không.
-3. Kiểm tra trạng thái backend storage, credentials, quota, thời gian attach/mount.
-4. Nếu lỗi chỉ xuất hiện khi Pod chuyển node, xem zone và cấu hình `WaitForFirstConsumer` hoặc volume đã được provision cố định.
-5. Khi mount thành công mới kiểm tra permission filesystem và lỗi I/O của ứng dụng.
+1. Read the `FailedMount` message, CSI driver name, and node assigned to the Pod.
+2. Check whether the driver is running on that node, whether the volume is still attached elsewhere, or whether topology/access modes are violated.
+3. Check storage backend status, credentials, quotas, and attach/mount timeouts.
+4. If it occurs only when a Pod moves nodes, check zones and `WaitForFirstConsumer` vs. a pre-provisioned zonal volume.
+5. Only after mounting succeeds should you inspect filesystem permissions and application I/O errors.
 
-**Bài học:** PVC/PV binding và volume mounting là **hai giai đoạn khác nhau**.
+**Lesson:** PVC/PV binding and volume mounting are **two distinct phases**.
 
-### Tình huống C: Local cluster không có `EXTERNAL-IP`
+### Scenario C: Local cluster has no `EXTERNAL-IP`
 
-**Bối cảnh:** Service `type: LoadBalancer` mãi hiển thị `<pending>`.
+**Context:** A `type: LoadBalancer` Service stays `<pending>` indefinitely.
 
-Các bước:
+Steps:
 
-1. Kiểm tra cluster có controller hỗ trợ `LoadBalancer` không; bare-metal/local thường không tự cấp external IP.
-2. Xem Events của Service và cấu hình `loadBalancerClass` (nếu dùng).
-3. Nếu dùng cloud, kiểm tra controller, cloud permissions, subnet, quota và thông báo lỗi từ provider.
-4. Nếu cluster dành cho học tập, có thể dùng `kubectl port-forward` để kiểm tra ứng dụng hoặc triển khai giải pháp LB được hỗ trợ nếu đó là mục tiêu thực hành.
+1. Check whether the cluster runs a controller supporting `LoadBalancer`; bare-metal/local clusters usually do not allocate external IPs automatically.
+2. Check Service Events and `loadBalancerClass` configuration (if used).
+3. On cloud, check the controller, cloud IAM permissions, subnets, quotas, and provider error messages.
+4. In a learning cluster, use `kubectl port-forward` to test the app or deploy a supported LB solution if that is your lab objective.
 
-**Bài học:** Service API không tự tạo load balancer bên ngoài nếu không có tích hợp.
+**Lesson:** The Service API does not conjure an external load balancer without underlying integration.
 
-### Tình huống D: Stateful workload hoạt động ở zone A nhưng Pod mới bị `Pending` ở zone B
+### Scenario D: Stateful workload runs in zone A, yet a new Pod stays `Pending` in zone B
 
-**Bối cảnh:** PV gắn với topology của zone A, trong khi node phù hợp với CPU/memory chỉ còn ở zone B.
+**Context:** A PV is bound to zone A's topology, while nodes with free CPU/memory only remain in zone B.
 
-Các bước:
+Steps:
 
-1. Xem điều kiện `FailedScheduling` và ràng buộc PV/PVC.
-2. Kiểm tra `StorageClass.volumeBindingMode`, node affinity/zone và topology constraints của Pod.
-3. Xem khả năng node capacity ở zone phù hợp, khả năng tạo volume khác hoặc phương án replication/restore dữ liệu.
-4. Không tùy tiện xóa PV/PVC để Pod “chạy được”, vì có thể mất dữ liệu.
+1. Read `FailedScheduling` conditions and PV/PVC constraints.
+2. Inspect `StorageClass.volumeBindingMode`, node affinity/zone, and Pod topology constraints.
+3. Check node capacity in the matching zone, or plan data replication/restoration to a new volume.
+4. Never casually delete a PV/PVC just to make a Pod "run," as you risk losing data.
 
-**Bài học:** Scheduling và storage topology phối hợp; CPU rảnh không đủ nếu volume không thể truy cập từ node.
+**Lesson:** Scheduling and storage topology cooperate; free CPU is not enough if the volume cannot be accessed from that node.
 
 ---
 
-## 12. Thiết kế an toàn và vận hành bền vững
+## 12. Safe design and resilient operations
 
 ### 12.1. Networking
 
-- Quản lý Pod CIDR/Service CIDR tránh chồng lấn với mạng nhà cung cấp hoặc hệ thống kết nối qua VPN.
-- Xác minh cross-node/cross-zone routing và MTU bằng test thực tế; không giả định mọi plugin hoạt động giống nhau.
-- Áp dụng NetworkPolicy có kiểm thử, bắt đầu từ luồng thực sự cần thiết; chú ý DNS egress và các dependency.
-- Phân biệt firewall/security group ở hạ tầng, NetworkPolicy và quyền của ứng dụng; mỗi loại kiểm soát một tầng khác nhau.
-- Quan sát packet loss, connection resets, DNS timeout, endpoint count, CNI logs và các sự kiện node.
+- Manage Pod CIDRs and Service CIDRs to avoid overlapping provider networks or VPN-connected networks.
+- Verify cross-node/cross-zone routing and MTU with real tests; never assume all plugins behave identically.
+- Test NetworkPolicies thoroughly, starting with required flows; remember DNS egress and downstream dependencies.
+- Distinguish infrastructure firewalls/security groups, NetworkPolicies, and application authorization; each protects a different layer.
+- Monitor packet loss, connection resets, DNS timeouts, endpoint counts, CNI logs, and node events.
 
 ### 12.2. DNS
 
-- Ưu tiên truy cập Service bằng tên có namespace khi client ở namespace khác.
-- Không lưu cứng IP Pod vào cấu hình ứng dụng; tránh phụ thuộc vào `cluster.local` nếu cluster domain tùy biến.
-- Theo dõi CoreDNS availability, query latency, error ratio và capacity; cân nhắc caching theo nhu cầu thực.
-- Hiểu tác động của TTL, `ndots`, search domains và caching của thư viện/ngôn ngữ client.
-- DNS name tồn tại không phải bằng chứng backend `Ready`; cần kết hợp probe, endpoint và request test.
+- Prefer namespace-qualified Service names when clients span namespaces.
+- Never hardcode Pod IPs into app configs; avoid hardcoding `cluster.local` if cluster domains can be customized.
+- Monitor CoreDNS availability, query latency, error rates, and capacity; evaluate caching where genuinely needed.
+- Understand TTLs, `ndots`, search domains, and client language/library DNS caching behavior.
+- A DNS record existing does not prove a backend is `Ready`; combine probes, endpoints, and request tests.
 
 ### 12.3. Storage
 
-- Chọn StorageClass theo durability, availability zone, IOPS/throughput, latency, access mode và giá thành.
-- Xác minh reclaim policy, quy trình xóa PVC, backup, restore và chính sách encryption trước khi lưu dữ liệu quan trọng.
-- Với database, thiết kế transaction consistency, WAL/log shipping, replication, RPO/RTO và phục hồi được kiểm thử; CSI không thay thế các yêu cầu này.
-- Dùng requests dung lượng có cơ sở, giám sát capacity của volume/backend và lỗi attach/mount.
-- Tránh coi việc mount cùng filesystem từ nhiều Pod là an toàn ghi đồng thời nếu ứng dụng không hỗ trợ.
+- Pick StorageClasses according to durability, availability zones, IOPS/throughput, latency, access modes, and cost.
+- Verify reclaim policies, PVC deletion procedures, backups, restores, and encryption policies before storing critical data.
+- For databases, design transaction consistency, WAL/log shipping, replication, RPO/RTO, and tested recovery; CSI does not replace these.
+- Request storage sizes deliberately, monitoring volume/backend capacity and attach/mount errors.
+- Avoid assuming mounting the same filesystem across multiple Pods makes concurrent writes safe if the application does not coordinate them.
 
-### 12.4. Hạ tầng và quyền
+### 12.4. Infrastructure and permissions
 
-- Cấp quyền hạ tầng tối thiểu cho cloud controller, CSI controller, CNI agent và các integration khác.
-- Kiểm soát tài nguyên ngoài phát sinh từ Service, PVC, snapshot và node autoscaler để tránh chi phí/quota bất ngờ.
-- Xác nhận SLA/backup của managed control plane **riêng** với trách nhiệm bảo vệ dữ liệu ứng dụng.
-- Theo dõi phiên bản/kênh hỗ trợ của plugin và tính tương thích Kubernetes theo quy trình nâng cấp; tránh nâng đồng thời nhiều lớp mà không có rollback plan.
-- Dùng runbook theo lớp: DNS, CNI, Service dataplane, CSI, provider API; ghi rõ ai sở hữu và log nằm ở đâu.
-
----
-
-## 13. Bài kiểm tra kiến thức
-
-**Câu 1.** Vì sao lệnh `nslookup payments.default.svc` thành công nhưng `curl` đến Service vẫn timeout?
-
-*Gợi ý:* DNS chỉ phân giải tên. Kiểm tra EndpointSlice, readiness, Service dataplane, CNI, NetworkPolicy, port và ứng dụng.
-
-**Câu 2.** `NetworkPolicy` đã được tạo thành công nhưng lưu lượng vẫn đi qua. Nguyên nhân có thể là gì?
-
-*Gợi ý:* CNI có hỗ trợ và thực thi policy không? Label selector và `policyTypes` có chọn đúng Pod/chiều lưu lượng không? Có policy khác đang cho phép không?
-
-**Câu 3.** PVC ở `Pending` dù Pod cũng chờ, có thể là trạng thái hợp lệ khi nào?
-
-*Gợi ý:* Xem `StorageClass.volumeBindingMode: WaitForFirstConsumer`, ràng buộc topology và quá trình scheduler chọn node.
-
-**Câu 4.** Phân biệt `ReadWriteOnce` với `ReadWriteOncePod`.
-
-*Gợi ý:* RWO giới hạn mount read-write theo node; RWOP theo một Pod trong điều kiện hỗ trợ. Cả hai không tự giải quyết dữ liệu nhất quán của ứng dụng.
-
-**Câu 5.** Tạo `Service type: LoadBalancer` trên bare-metal có thể nhận `<pending>` mãi vì sao?
-
-*Gợi ý:* Thiếu controller/giải pháp hạ tầng cấp external IP hoặc mạng chưa được cấu hình phù hợp; đối tượng Kubernetes hợp lệ không đủ.
-
-**Câu 6.** Nếu Pod khác node không kết nối qua Pod IP dù DNS hoạt động, nên xem lớp nào trước?
-
-*Gợi ý:* CNI, routing/tunnel, firewall, MTU, node network, chính sách; chưa có lý do ưu tiên sửa CoreDNS.
-
-**Câu 7.** Có `VolumeSnapshot` rồi thì có bảo đảm phục hồi database chính xác tuyệt đối không?
-
-*Gợi ý:* Snapshot có thể không nhất quán với transaction, có thể phụ thuộc backend. Cần kiểm thử restore và cơ chế backup database phù hợp.
-
-**Câu 8.** HPA tăng replica nhưng nhiều Pod `Pending` trong lúc PVC ràng buộc theo zone. Có thể liên quan những lớp nào?
-
-*Gợi ý:* Scheduler cần node đủ tài nguyên và đáp ứng topology của volume; node autoscaler (nếu có), CSI/StorageClass và workload constraints phải phối hợp.
-
-**Câu 9.** CCM và CSI driver khác nhau thế nào?
-
-*Gợi ý:* CCM tích hợp một số chức năng cloud như node và load balancer; CSI hiện thực thao tác volume. Một provider có thể cung cấp cả hai dưới các thành phần tách biệt.
-
-**Câu 10.** Nếu thay CNI, StorageClass và cơ chế LB khi chuyển cloud, cần kiểm thử gì dù Deployment YAML giữ nguyên?
-
-*Gợi ý:* IP/routing/policy, service reachability, DNS, volume topology/access modes, dữ liệu/backup, IAM, địa chỉ ngoài/TLS và khối lượng tải.
+- Grant least-privilege infrastructure permissions to cloud controllers, CSI controllers, CNI agents, and other integrations.
+- Control external resource creation triggered by Services, PVCs, snapshots, and node autoscalers to prevent surprise bills or quota exhaustion.
+- Track managed control plane SLAs/backups **separately** from responsibility for protecting application data.
+- Follow version/support matrices across plugins and Kubernetes during upgrades; avoid upgrading multiple layers simultaneously without a rollback plan.
+- Maintain layered runbooks: DNS, CNI, Service dataplane, CSI, provider APIs—documenting ownership and where logs live.
 
 ---
 
-## 14. Bảng ghi nhớ nhanh
+## 13. Knowledge check
 
-| Câu hỏi vận hành | Nhìn vào lớp nào trước? |
+**Question 1.** Why can `nslookup payments.default.svc` succeed while `curl` to the Service still times out?
+
+*Hint:* DNS only resolves names. Check EndpointSlice, readiness, Service dataplane, CNI, NetworkPolicy, ports, and the application.
+
+**Question 2.** A `NetworkPolicy` was created successfully, yet traffic still passes through. What could be the reasons?
+
+*Hint:* Does the CNI support and enforce policies? Do label selectors and `policyTypes` match the target Pods and direction? Is another policy permitting the traffic?
+
+**Question 3.** When can a `Pending` PVC alongside a waiting Pod be completely valid behavior?
+
+*Hint:* Check `StorageClass.volumeBindingMode: WaitForFirstConsumer`, topology constraints, and the scheduler's node selection flow.
+
+**Question 4.** Distinguish `ReadWriteOnce` from `ReadWriteOncePod`.
+
+*Hint:* RWO limits read-write mounting to one node; RWOP restricts it to a single Pod where supported. Neither automatically ensures application data consistency.
+
+**Question 5.** Why might creating `Service type: LoadBalancer` on bare-metal remain `<pending>` indefinitely?
+
+*Hint:* Missing an infrastructure controller/solution to allocate external IPs or unconfigured networking; a valid Kubernetes API object alone is not enough.
+
+**Question 6.** If Pods on different nodes cannot reach each other by Pod IP even though DNS works, which layer should you inspect first?
+
+*Hint:* CNI, routing/tunnels, firewalls, MTU, node networks, and policies; there is no reason to modify CoreDNS first.
+
+**Question 7.** Does having a `VolumeSnapshot` guarantee exact, consistent database recovery?
+
+*Hint:* Snapshots may not be transaction-consistent and can depend on the backing store. Tested restores and proper database backup procedures are required.
+
+**Question 8.** HPA scales up replicas, yet many Pods stay `Pending` while PVCs are zone-constrained. Which layers may be involved?
+
+*Hint:* The scheduler needs nodes with sufficient resources matching the volume's topology; node autoscalers (if any), CSI/StorageClass, and workload constraints must align.
+
+**Question 9.** How do CCM and CSI drivers differ?
+
+*Hint:* CCM integrates cloud features like nodes and load balancers; CSI implements volume operations. A single provider may ship both as separate components.
+
+**Question 10.** If you change CNI, StorageClass, and LoadBalancer implementations when moving clouds, what must be tested even if Deployment YAML stays unchanged?
+
+*Hint:* IPs/routing/policies, Service reachability, DNS, volume topology/access modes, data/backups, IAM, external IPs/TLS, and load behavior.
+
+---
+
+## 14. Quick-reference cheat sheet
+
+| Operational question | Which layer to inspect first? |
 | --- | --- |
-| Pod không có IP hoặc không tạo được network sandbox | CNI, runtime và mạng node |
-| Pod IP thông nhưng Service IP không thông | Service selector, EndpointSlice, kube-proxy/dataplane |
-| Tên `orders` không phân giải được | DNS Pod, CoreDNS, Service/namespace |
-| Tên phân giải được nhưng TCP timeout | CNI, Service dataplane, policy, ứng dụng |
-| PVC mãi `Pending` | StorageClass, provisioner, topology, CSI |
-| PVC `Bound` nhưng không mount được | Kubelet, CSI node/controller, backend storage |
-| Muốn dữ liệu giữ qua thay thế Pod | PVC/PV phù hợp, CSI, durability ứng dụng; cần backup riêng |
-| Service `LoadBalancer` không có IP ngoài | Cloud/LB controller, provider API, quota và mạng ngoài |
-| Muốn chuyển cluster/provider an toàn | Xác minh capability contract của CNI, DNS, CSI, LB và security |
+| Pod has no IP or fails creating network sandbox | CNI, runtime, and node networking |
+| Pod IP works, Service IP fails | Service selector, EndpointSlice, kube-proxy/dataplane |
+| Name `orders` fails to resolve | Pod DNS, CoreDNS, Service/namespace |
+| Name resolves, TCP times out | CNI, Service dataplane, policies, application |
+| PVC stuck `Pending` | StorageClass, provisioner, topology, CSI |
+| PVC `Bound`, cannot mount | Kubelet, CSI node/controller, storage backend |
+| Want data to persist across Pod replacements | Suitable PVC/PV, CSI, app durability; separate backups needed |
+| `LoadBalancer` Service gets no external IP | Cloud/LB controller, provider API, quotas, external network |
+| Want safe cluster/provider migration | Verify capability contract of CNI, DNS, CSI, LB, and security |
 
-**Kết luận:** CNI đưa Pod vào mạng; DNS biến tên thành địa chỉ; Service dataplane chuyển lưu lượng đến endpoint; CSI đưa volume vào vòng đời Pod; tích hợp nhà cung cấp hiện thực các tài nguyên hạ tầng mà cluster cần. Mỗi lớp có **đối tượng khai báo, thành phần thực thi, dấu hiệu lỗi và chủ sở hữu vận hành** riêng. Khi triển khai Kubernetes theo nguyên tắc trạng thái mong muốn, sự cố được giải quyết nhanh hơn nếu trước tiên xác định **đường đi của gói tin hoặc dữ liệu**, rồi đối chiếu trạng thái ở đúng lớp.
+**Conclusion:** CNI connects Pods to the network; DNS turns names into addresses; the Service dataplane directs traffic to endpoints; CSI brings volumes into Pod lifecycles; infrastructure integration provisions the external resources the cluster needs. Each layer has its own **declarative objects, execution components, error signals, and operational owners**. When operating Kubernetes under desired-state principles, incidents resolve faster when you first trace **the path of packets or data**, then verify state at the exact matching layer.
 
-### Tài liệu tham khảo
+### References
 
-- [Kubernetes Cluster Networking](https://kubernetes.io/docs/concepts/cluster-administration/networking/) — Yêu cầu và phạm vi mạng cluster.
-- [Kubernetes Components](https://kubernetes.io/docs/concepts/overview/components/) — Các thành phần control plane, node và add-on.
-- [Service](https://kubernetes.io/docs/concepts/services-networking/service/) — Service IP và phân phối lưu lượng.
-- [Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) — Policy cho ingress/egress.
-- [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/) — Tên DNS của Service và Pod.
-- [Debugging DNS Resolution](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/) — Quan sát DNS trong cluster.
-- [Storage Classes](https://kubernetes.io/docs/concepts/storage/storage-classes/) — Provisioner, reclaim và binding.
-- [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) — PV/PVC, access mode và lifecycle.
-- [Volume Snapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/) — Snapshot qua CSI.
-- [Cloud Controller Manager](https://kubernetes.io/docs/concepts/architecture/cloud-controller/) — Tích hợp Kubernetes với cloud API.
-- [Container Storage Interface (CSI) documentation](https://kubernetes-csi.github.io/docs/) — Kiến trúc CSI và các thành phần hỗ trợ.
+- [Kubernetes Cluster Networking](https://kubernetes.io/docs/concepts/cluster-administration/networking/) — Cluster networking requirements and scope.
+- [Kubernetes Components](https://kubernetes.io/docs/concepts/overview/components/) — Control plane, node, and add-on components.
+- [Service](https://kubernetes.io/docs/concepts/services-networking/service/) — Service IPs and traffic distribution.
+- [Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) — Ingress/egress policies.
+- [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/) — Service and Pod DNS naming.
+- [Debugging DNS Resolution](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/) — Observing DNS inside a cluster.
+- [Storage Classes](https://kubernetes.io/docs/concepts/storage/storage-classes/) — Provisioners, reclaim, and binding.
+- [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) — PV/PVC, access modes, and lifecycles.
+- [Volume Snapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/) — Snapshots via CSI.
+- [Cloud Controller Manager](https://kubernetes.io/docs/concepts/architecture/cloud-controller/) — Integrating Kubernetes with cloud APIs.
+- [Container Storage Interface (CSI) documentation](https://kubernetes-csi.github.io/docs/) — CSI architecture and supporting components.

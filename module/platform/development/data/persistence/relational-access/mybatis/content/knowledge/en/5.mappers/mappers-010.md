@@ -1,38 +1,38 @@
-# Hạn chế của nạp chồng phương thức dùng chung tên statement
+# Limitations of Method Overloading Sharing the Same Statement Name
 
-## 1. Vấn đề: Java phân biệt chữ ký, MyBatis tra cứu statement theo tên
+## 1. The Problem: Java Distinguishes Signatures, MyBatis Looks Up Statements by Name
 
-Trong module **MYBATIS**, ứng dụng Java chủ động viết SQL và dùng Mapper để ánh xạ lời gọi phương thức sang thao tác dữ liệu. Mapper trông giống một interface Java thông thường, nhưng việc tìm SQL tương ứng có một quy tắc riêng: với cách ánh xạ Mapper thông thường, statement được định danh bằng **namespace và tên statement**, không bằng toàn bộ chữ ký phương thức Java.
+In the **MYBATIS** module, Java applications actively write SQL and use Mappers to map method calls to data operations. A Mapper looks like an ordinary Java interface, yet locating the corresponding SQL follows a specific rule: in standard Mapper mapping, a statement is identified by **namespace and statement name**, not by the full Java method signature.
 
-Bài học thuộc chương **Mapper**, tập trung vào giới hạn của việc nạp chồng phương thức khi nhiều phương thức dùng chung tên statement.
+This lesson belongs to the **Mapper** chapter and focuses on the limitations of method overloading when multiple methods share the same statement name.
 
-Java cho phép:
+Java permits:
 
 ```java
 String findDisplayName(long id);
 String findDisplayName(String email);
 ```
 
-Trình biên dịch phân biệt hai phương thức qua kiểu tham số. Tuy nhiên, nếu cả hai thuộc interface `example.mybatis.AccountMapper`, chúng không tự nhận hai SQL độc lập chỉ nhờ có kiểu đầu vào khác nhau.
+The compiler distinguishes both methods by parameter types. However, if both belong to `example.mybatis.AccountMapper`, they do not automatically receive two independent SQL statements just because their input types differ.
 
-Tên statement được tìm theo quy tắc thông thường là:
+The statement name looked up by the standard rule is:
 
 ```text
 example.mybatis.AccountMapper.findDisplayName
 ```
 
-Vì vậy, cần phân biệt hai nhận định:
+Therefore, separate two claims:
 
-- Java chấp nhận hai khai báo phương thức overload.
-- MyBatis có hai mapped statement độc lập để phục vụ hai phương thức đó.
+- Java accepts two overloaded method declarations.
+- MyBatis has two independent mapped statements serving those two methods.
 
-Nhận định thứ nhất không chứng minh nhận định thứ hai. Đây là lỗi thiết kế có thể dẫn đến khởi tạo thất bại, lỗi bind lúc gọi hoặc kết quả vẫn trả về nhưng không đúng hợp đồng nghiệp vụ.
+The first claim does not prove the second. This is a design error that can cause startup failure, runtime binding errors, or results returning without error yet violating the business contract.
 
-## 2. Nạp chồng trong Java và định danh statement
+## 2. Java Overloading vs. Statement Identification
 
-### 2.1. Java nhìn vào chữ ký phương thức
+### 2.1. Java Inspects Method Signatures
 
-Trong Java, phương thức có thể được nạp chồng bằng cách khác số lượng hoặc kiểu tham số. Chỉ thay kiểu trả về không tạo ra một overload hợp lệ.
+In Java, methods can be overloaded by varying parameter count or types. Changing only the return type does not form a valid overload.
 
 ```java
 String findDisplayName(long id);
@@ -40,11 +40,11 @@ String findDisplayName(String email);
 String findDisplayName(long id, long tenantId);
 ```
 
-Ba phương thức này khác chữ ký Java. Caller có thể được trình biên dịch chọn đúng overload theo lời gọi.
+These three methods have distinct Java signatures. The compiler can pick the right overload at each call site.
 
-### 2.2. Mapped statement không dùng danh sách kiểu tham số làm khóa
+### 2.2. Mapped Statements Do Not Use Parameter Type Lists as Keys
 
-Trong Mapper XML:
+In Mapper XML:
 
 ```xml
 <mapper namespace="example.mybatis.AccountMapper">
@@ -56,47 +56,47 @@ Trong Mapper XML:
 </mapper>
 ```
 
-Khóa định danh đầy đủ là namespace cộng id:
+The full identifier key is namespace plus id:
 
 ```text
 example.mybatis.AccountMapper.findDisplayName
 ```
 
-Nó không tự trở thành:
+It does not automatically become:
 
 ```text
 example.mybatis.AccountMapper.findDisplayName(long)
 example.mybatis.AccountMapper.findDisplayName(String)
 ```
 
-MyBatis có thể giữ thông tin phương thức Java để xử lý tham số và kết quả, nhưng điều đó không biến registry statement thành cơ chế chọn SQL theo mọi chữ ký overload.
+MyBatis may retain Java method metadata to handle parameters and results, but that does not turn the statement registry into an overload-dispatching SQL selector across all signatures.
 
-| Khía cạnh | Java | Statement MyBatis thông thường |
+| Aspect | Java | Standard MyBatis Statement |
 | --- | --- | --- |
-| Phân biệt phương thức | Tên và danh sách kiểu tham số | Namespace và statement id |
-| Vai trò của tên tham số | Không tạo overload | Dùng để tìm giá trị bind theo cấu hình |
-| Vai trò của kiểu trả về | Không đủ để tạo overload | Phục vụ cách nhận và chuyển kết quả |
-| Hệ quả khi trùng tên | Có thể hợp lệ nếu khác tham số | Không tự tạo nhiều statement độc lập |
+| Distinguishing methods | Name and parameter type list | Namespace and statement id |
+| Role of parameter names | Does not create overloads | Used to resolve bound values per configuration |
+| Role of return type | Insufficient to create overloads | Guides result retrieval and conversion |
+| Consequence of duplicate names | Valid if parameters differ | Does not auto-create independent statements |
 
-## 3. Luồng khiến lỗi overload xuất hiện
+## 3. How Overload Bugs Manifest
 
 ```mermaid
 flowchart TD
-    A[Caller chọn một overload Java] --> B[Mapper proxy nhận phương thức]
-    B --> C[Tìm statement theo interface và tên phương thức]
-    C --> D[Một mapped statement được chọn]
-    D --> E[Chuẩn bị ngữ cảnh tham số của overload đã gọi]
-    E --> F[Bind theo SQL của statement]
-    F --> G[Thực thi và ánh xạ kết quả]
+    A[Caller selects a Java overload] --> B[Mapper proxy receives method]
+    B --> C[Locate statement by interface and method name]
+    C --> D[One mapped statement is selected]
+    D --> E[Prepare parameter context for invoked overload]
+    E --> F[Bind against statement SQL]
+    F --> G[Execute and map result]
 ```
 
-Điểm dễ nhầm là bước chọn overload của Java đã thành công, nhưng bước tìm statement vẫn có thể trỏ về cùng một định nghĩa SQL.
+The subtle trap is that Java overload resolution succeeds, while statement lookup still points to the exact same SQL definition.
 
-Một overload có thể cung cấp `id`, overload khác cung cấp `email`. Nếu statement chung chỉ dùng `#{id}`, việc Java đã chọn overload email không khiến MyBatis tự đổi điều kiện thành `WHERE email = ...`.
+One overload supplies `id`, another supplies `email`. If the shared statement only uses `#{id}`, Java picking the email overload does not cause MyBatis to switch the condition to `WHERE email = ...`.
 
-## 4. Ví dụ 1: hai overload, một XML, lỗi tên tham số
+## 4. Example 1: Two Overloads, One XML, Parameter Name Error
 
-### 4.1. Interface biên dịch hợp lệ
+### 4.1. Interface Compiles Cleanly
 
 ```java
 package example.mybatis;
@@ -109,7 +109,7 @@ public interface AccountMapper {
 }
 ```
 
-### 4.2. Chỉ có một statement
+### 4.2. Only One Statement Exists
 
 ```xml
 <mapper namespace="example.mybatis.AccountMapper">
@@ -121,31 +121,31 @@ public interface AccountMapper {
 </mapper>
 ```
 
-Đây là phần nội dung Mapper XML; khi dùng thực tế, đặt trong tài nguyên XML hợp lệ, đăng ký với cấu hình và bảo đảm interface có trên classpath.
+This is Mapper XML content; in practice, place it in a valid XML resource, register it in configuration, and ensure the interface is on the classpath.
 
-### 4.3. Lời gọi theo mã
+### 4.3. Call by ID
 
 ```java
 String name = mapper.findDisplayName(1001L);
 ```
 
-Ngữ cảnh tham số có tên `id`, phù hợp với `#{id}`. Lời gọi có thể chạy đúng nếu các điều kiện kết nối và dữ liệu đều hợp lệ.
+The parameter context contains `id`, matching `#{id}`. The call can run properly if connectivity and data are valid.
 
-### 4.4. Lời gọi theo email
+### 4.4. Call by Email
 
 ```java
 String name = mapper.findDisplayName("an@example.test");
 ```
 
-Java chọn overload có tham số String. Tuy nhiên, statement vẫn là `AccountMapper.findDisplayName`, và SQL vẫn yêu cầu `#{id}`. Ngữ cảnh của overload này cung cấp `email`, không phải `id`.
+Java selects the `String`-parameter overload. However, the statement is still `AccountMapper.findDisplayName`, and the SQL still expects `#{id}`. This overload's context provides `email`, not `id`.
 
-Kết quả thường là lỗi bind như `Parameter not found`, với danh sách tên tham số khả dụng theo phiên bản/cấu hình. Đây không phải lỗi do email không tồn tại trong bảng; đường SQL đã sai trước khi có thể thực hiện đúng tìm kiếm theo email.
+The outcome is typically a binding error such as `Parameter not found`, listing available parameter names depending on version/configuration. This does not mean the email is missing from the table; the SQL path was wrong before any email search could even execute.
 
-Đổi tên `@Param("email")` thành `@Param("id")` chỉ làm hai overload cùng cung cấp một tên tham số. Nó không đổi SQL từ tìm theo khóa chính sang tìm theo email.
+Renaming `@Param("email")` to `@Param("id")` only makes both overloads supply the same parameter name. It does not change the SQL from primary-key lookup to email lookup.
 
-## 5. Ví dụ 2: hai statement XML cùng id không tạo overload
+## 5. Example 2: Two XML Statements with the Same ID Do Not Create Overloads
 
-Một cách sửa sai thường gặp:
+A common mistaken fix:
 
 ```xml
 <select id="findDisplayName" parameterType="long" resultType="string">
@@ -157,20 +157,20 @@ Một cách sửa sai thường gặp:
 </select>
 ```
 
-Hai statement cùng namespace và id không được phân biệt chỉ nhờ `parameterType`. Trong trường hợp đăng ký thông thường này, các định nghĩa trùng có thể làm MyBatis báo lỗi mapped statement đã tồn tại khi dựng cấu hình.
+Two statements with the same namespace and id are not distinguished merely by `parameterType`. In standard registration, duplicate definitions can cause MyBatis to report an already-existing mapped statement while building the configuration.
 
-`parameterType` mô tả kiểu đầu vào phục vụ xử lý tham số; nó không tạo một bảng overload để MyBatis chọn statement theo kiểu của đối số.
+`parameterType` describes the input type for parameter processing; it does not create an overload lookup table for MyBatis to pick statements by argument type.
 
-Tương tự:
+Similarly:
 
-- Đổi `resultType` không tạo hai statement độc lập.
-- Thêm nhiều `@Param` khác tên không đổi khóa statement.
-- Đặt id thành `findDisplayNameLong` nhưng vẫn giữ phương thức tên `findDisplayName` không tự tạo liên kết mới.
-- Cơ chế `databaseId` phục vụ phân biệt SQL theo cơ sở dữ liệu đã cấu hình, không phải bộ phân giải overload Java.
+- Changing `resultType` does not create two independent statements.
+- Adding different `@Param` names does not change the statement key.
+- Naming an id `findDisplayNameLong` while keeping the method named `findDisplayName` does not create a new automatic link.
+- The `databaseId` feature separates SQL per configured database vendor, not Java overload dispatch.
 
-Không thiết kế statement id có hậu tố giả lập chữ ký rồi kỳ vọng Mapper tự hiểu cú pháp đó. Chọn tên phương thức và statement id khớp nhau theo hợp đồng rõ ràng.
+Do not invent statement IDs with signature-like suffixes expecting Mappers to parse that syntax automatically. Match method names and statement IDs under clear contracts.
 
-## 6. Ví dụ 3: hai annotation SQL cùng tên phương thức
+## 6. Example 3: Two SQL Annotations with the Same Method Name
 
 ```java
 public interface AccountMapper {
@@ -182,15 +182,15 @@ public interface AccountMapper {
 }
 ```
 
-Đoạn này có thể biên dịch vì Java chấp nhận overload. Khi đăng ký SQL annotation theo cách thông thường, cả hai định nghĩa lại cần tên statement dựa trên cùng interface và tên phương thức.
+This compiles because Java accepts overloading. When registering SQL annotations under standard rules, both definitions require statement names built from the same interface and method name.
 
-Vì vậy, annotation không tự khắc phục giới hạn định danh: việc đăng ký có thể thất bại do statement trùng. Lỗi có thể xuất hiện lúc bootstrap thay vì tới lúc gọi phương thức.
+Thus, annotations do not bypass the naming limit: registration can fail with a duplicate statement error. Failure may happen at bootstrap rather than waiting until method invocation.
 
-Đổi XML sang annotation hoặc đổi sang SQL provider không nên được coi là một cách tự động bật phân giải overload. Provider có cơ chế cung cấp SQL và ngữ cảnh riêng, nhưng không nên dùng sự phức tạp đó để che một hợp đồng Mapper đang thiếu tên thao tác rõ ràng.
+Switching from XML to annotations or SQL providers should not be treated as enabling automatic overload dispatch. Providers supply dynamic SQL with their own context, but do not use that complexity to mask a Mapper contract lacking clear operation names.
 
-## 7. Ví dụ 4: không ném lỗi nhưng bỏ qua điều kiện nghiệp vụ
+## 7. Example 4: No Exception Thrown, Yet Business Conditions Are Silently Dropped
 
-Một lỗi nghiêm trọng hơn là cả hai overload đều bind được vào cùng SQL:
+A more dangerous failure occurs when both overloads can bind into the same SQL:
 
 ```java
 public interface AccountMapper {
@@ -201,7 +201,7 @@ public interface AccountMapper {
 }
 ```
 
-SQL duy nhất:
+Single SQL statement:
 
 ```xml
 <select id="findDisplayName" resultType="string">
@@ -211,42 +211,42 @@ SQL duy nhất:
 </select>
 ```
 
-Caller gọi:
+Caller invokes:
 
 ```java
 String name = mapper.findDisplayName(1001L, 20L);
 ```
 
-Lời gọi vẫn cung cấp `id`, nên SQL có thể bind và chạy. Nhưng `tenantId` không xuất hiện trong SQL. Nếu caller kỳ vọng chỉ đọc tài khoản thuộc tenant 20, truy vấn hiện tại không thực hiện điều kiện đó.
+The call still supplies `id`, so SQL binds and executes. However, `tenantId` never appears in the SQL. If the caller expects to read only accounts belonging to tenant 20, the current query does not enforce that condition.
 
-| Đầu vào caller | Điều caller có thể kỳ vọng | Điều SQL thực sự làm |
+| Caller Input | What Caller Expects | What SQL Actually Does |
 | --- | --- | --- |
-| `id=1001`, `tenantId=20` | Tìm tài khoản 1001 thuộc tenant 20 | Tìm tài khoản 1001 bất kể tenant |
+| `id=1001`, `tenantId=20` | Find account 1001 within tenant 20 | Finds account 1001 regardless of tenant |
 
-Kết quả có thể hợp lệ về kiểu Java nhưng sai hợp đồng dữ liệu hoặc phạm vi truy cập. Thêm tham số không có nghĩa MyBatis tự thêm điều kiện WHERE.
+The return value may be valid as a Java type while violating data contracts or access scope. Adding a parameter never causes MyBatis to automatically append a WHERE condition.
 
-Kiểm thử chỉ xác nhận “không ném ngoại lệ” sẽ bỏ sót lỗi này. Cần dữ liệu khác tenant và kiểm tra đúng trường hợp phải không tìm thấy.
+Tests that only verify "no exception thrown" will miss this bug. You need multi-tenant fixture data and explicit assertions that cross-tenant records are not returned.
 
-## 8. Không phải mọi overload đều chắc chắn thất bại
+## 8. Not Every Overload Fails Immediately
 
-Ví dụ:
+Example:
 
 ```java
 String findById(@Param("id") long id);
 String findById(@Param("id") Long id);
 ```
 
-Nếu chỉ có một statement `findById`, hai lời gọi có thể cùng dùng SQL đó vì cùng tên tham số và có ngữ nghĩa đầu vào tương thích. Điều này không chứng minh MyBatis đã tạo hai statement hoặc có hai đường SQL theo kiểu primitive/boxed.
+If only one statement `findById` exists, both calls can share that SQL because they use the same parameter name and compatible input semantics. That does not prove MyBatis created two statements or separate SQL paths for primitive vs. boxed types.
 
-Giới hạn cần nhớ là **không thể dựa vào overload để khai báo hai SQL độc lập dưới cùng tên phương thức theo cách ánh xạ thông thường**. Một số trường hợp cùng dùng một SQL có thể chạy, nhưng thường làm API khó hiểu, khó mở rộng và dễ hỏng khi một overload thay đổi hợp đồng.
+The limitation to remember is: **you cannot rely on overloading to declare two independent SQL statements under the same method name in standard mapping**. Some cases sharing a single SQL happen to run, yet they usually make APIs harder to read, harder to extend, and fragile when one overload's contract changes.
 
-Nếu thực sự chỉ có một thao tác tìm theo id, một phương thức có kiểu đầu vào rõ ràng thường đủ. Cách xử lý `null`, kiểm tra id và chuyển đổi kiểu có thể đặt ở tầng gọi phù hợp.
+If there is truly only one lookup-by-id operation, a single method with an explicit input type is usually enough. Null handling, ID validation, and type conversion belong at an appropriate calling boundary.
 
-## 9. Cách sửa ưu tiên: tên phương thức diễn đạt đúng tiêu chí
+## 9. Preferred Fix: Method Names Expressing Exact Criteria
 
-Với bài toán tìm theo id hoặc email trong một tenant, dùng hai tên statement độc lập.
+For looking up by id or email within a tenant, use two independent statement names.
 
-### 9.1. Lược đồ thử có ràng buộc rõ
+### 9.1. Test Schema with Clear Constraints
 
 ```sql
 CREATE TABLE accounts (
@@ -263,9 +263,9 @@ VALUES
     (2001, 20, 'an@example.test', 'Trần Bình');
 ```
 
-Dùng cơ sở dữ liệu thử riêng; script giả định bảng chưa tồn tại. Email được xác định duy nhất trong một tenant, không phải trên toàn bộ bảng.
+Use an isolated test database; the script assumes the table does not yet exist. Email is unique within a tenant, not globally across the entire table.
 
-### 9.2. Interface không overload tên SQL
+### 9.2. Interface Without Overloaded SQL Names
 
 ```java
 package example.mybatis;
@@ -283,7 +283,7 @@ public interface AccountLookupMapper {
 }
 ```
 
-### 9.3. Mapper XML tương ứng
+### 9.3. Corresponding Mapper XML
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -307,7 +307,7 @@ public interface AccountLookupMapper {
 </mapper>
 ```
 
-Đăng ký tài nguyên XML bằng cơ chế phù hợp, chẳng hạn phần `<mappers>` trong cấu hình MyBatis:
+Register the XML resource using an appropriate mechanism, such as the `<mappers>` section in MyBatis configuration:
 
 ```xml
 <mappers>
@@ -315,31 +315,31 @@ public interface AccountLookupMapper {
 </mappers>
 ```
 
-Tài nguyên đặt trên classpath theo đúng đường đã khai báo. Nếu thay bằng đăng ký interface và tự tìm XML, dùng đường quy ước theo tên interface tương ứng.
+Place the resource on the classpath at the exact declared path. If registering the interface with XML auto-discovery instead, use the convention path matching the interface name.
 
-Hai tên đầy đủ giờ khác nhau:
+The two full names are now distinct:
 
 ```text
 example.mybatis.AccountLookupMapper.findDisplayNameById
 example.mybatis.AccountLookupMapper.findDisplayNameByEmail
 ```
 
-### 9.4. Kết quả cần kiểm chứng
+### 9.4. Results to Verify
 
-| Lời gọi | Kết quả với dữ liệu mẫu |
+| Call | Result on Sample Data |
 | --- | --- |
 | `findDisplayNameById(1001, 10)` | `Nguyễn An` |
 | `findDisplayNameById(1001, 20)` | `null` |
 | `findDisplayNameByEmail("an@example.test", 10)` | `Nguyễn An` |
 | `findDisplayNameByEmail("an@example.test", 20)` | `Trần Bình` |
 
-Mã tenant ở tầng ứng dụng phải đến từ ngữ cảnh và quy tắc truy cập đáng tin cậy. Truy vấn có điều kiện tenant không thay thế toàn bộ cơ chế phân quyền; ở đây nó giúp minh họa việc hợp đồng phương thức phải được thể hiện trong SQL.
+Tenant IDs in the application layer must come from a trusted access context and authorization rules. Tenant-filtered queries do not replace full authorization checks; here they illustrate that method contracts must be reflected in SQL.
 
-## 10. Phương án một statement: đối tượng truy vấn có hợp đồng rõ
+## 10. Single-Statement Option: A Query Object with an Explicit Contract
 
-Nếu nghiệp vụ thật sự có một thao tác “tra cứu tài khoản bằng đúng một tiêu chí”, có thể dùng một phương thức với đối tượng đầu vào thay vì overload.
+If business logic genuinely defines one operation "look up an account by exactly one criterion," a single method with an input object can replace overloading.
 
-### 10.1. Đối tượng đầu vào
+### 10.1. Input Object
 
 ```java
 package example.mybatis;
@@ -351,16 +351,16 @@ public final class AccountLookup {
 
     private AccountLookup(long tenantId, Long id, String email) {
         if (tenantId <= 0) {
-            throw new IllegalArgumentException("tenantId phải dương");
+            throw new IllegalArgumentException("tenantId must be positive");
         }
         boolean hasId = id != null;
         boolean hasEmail = email != null && !email.trim().isEmpty();
         if (hasId == hasEmail) {
             throw new IllegalArgumentException(
-                    "Phải có đúng một tiêu chí id hoặc email");
+                    "Exactly one criterion of id or email must be provided");
         }
         if (hasId && id <= 0) {
-            throw new IllegalArgumentException("id phải dương");
+            throw new IllegalArgumentException("id must be positive");
         }
         this.tenantId = tenantId;
         this.id = id;
@@ -389,13 +389,13 @@ public final class AccountLookup {
 }
 ```
 
-### 10.2. Một phương thức, một statement
+### 10.2. One Method, One Statement
 
 ```java
 String findDisplayName(@Param("query") AccountLookup query);
 ```
 
-Giả sử phương thức thuộc namespace của Mapper tương ứng, SQL có thể dùng:
+Assuming the method belongs to the corresponding Mapper namespace, SQL can use:
 
 ```xml
 <select id="findDisplayName" resultType="string">
@@ -413,15 +413,15 @@ Giả sử phương thức thuộc namespace của Mapper tương ứng, SQL có
 </select>
 ```
 
-Caller phải cung cấp query không null; factory method của đối tượng bảo đảm một trong hai tiêu chí hợp lệ. Nếu đầu vào đến từ deserialization hoặc một mô hình DTO khác, cần giữ tương đương quy tắc kiểm tra đó ở ranh giới thích hợp.
+Callers must supply a non-null query; the object's factory methods ensure exactly one valid criterion. If input arrives from deserialization or another DTO model, enforce equivalent validation at an appropriate boundary.
 
-Cách này hợp lệ vì **một statement có chủ đích dùng SQL động**, không phải MyBatis đang chọn giữa nhiều statement trùng tên. Mỗi nhánh SQL vẫn phải được kiểm thử với dữ liệu biên.
+This approach is valid because **a single statement intentionally uses dynamic SQL**, rather than expecting MyBatis to pick among duplicate-named statements. Each SQL branch must still be tested with boundary data.
 
-Không gom mọi thao tác đọc và ghi không liên quan vào một đối tượng “chứa mọi field có thể có”. Chỉ dùng cách này khi hợp đồng nghiệp vụ thật sự là một thao tác thống nhất.
+Do not dump unrelated read and write operations into one object "holding every possible field." Use this approach only when the business contract genuinely represents one unified operation.
 
-## 11. Giữ overload ở tầng Java bao ngoài
+## 11. Keeping Overloads at an Outer Java Layer
 
-Nếu API thuận tiện cho caller cần overload, có thể giữ overload trong service hoặc facade rồi chuyển tới các phương thức Mapper có tên riêng:
+If a convenient caller API requires overloads, keep overloading in a service or facade and delegate to distinctly named Mapper methods:
 
 ```java
 public final class AccountLookupService {
@@ -441,13 +441,13 @@ public final class AccountLookupService {
 }
 ```
 
-Service trong ví dụ chỉ minh họa việc điều phối lời gọi. Ở Java thuần, Mapper truyền vào phải còn trong phạm vi phiên hợp lệ. Trong Spring, Mapper cần là đối tượng được cơ chế tích hợp quản lý đúng cách. Kiểm tra đầu vào và phân quyền đặt ở ranh giới phù hợp của ứng dụng.
+The service in this example only illustrates call delegation. In plain Java, the passed Mapper must remain within a valid session scope. In Spring, the Mapper must be managed properly by the integration layer. Input validation and authorization belong at appropriate application boundaries.
 
-Java giải quyết overload của service; mỗi nhánh sau đó gọi một Mapper statement có tên khác nhau. Cơ chế này không yêu cầu registry statement phân biệt chữ ký overload.
+Java resolves overloading on the service; each branch then calls a Mapper statement with a different name. This does not require the statement registry to distinguish overload signatures.
 
-### Default method là một lựa chọn có chủ đích
+### Default Methods as an Intentional Option
 
-Có thể dùng default method để bọc các phương thức SQL đã có tên riêng trong một Mapper hỗ trợ cơ chế default method phù hợp:
+You can use `default` methods to wrap distinctly named SQL methods inside a Mapper supporting appropriate default method invocation:
 
 ```java
 public interface AccountLookupMapper {
@@ -469,123 +469,123 @@ public interface AccountLookupMapper {
 }
 ```
 
-Các import `@Param` thuộc `org.apache.ibatis.annotations.Param`. Hai phương thức SQL vẫn liên kết với hai statement đã khai báo ở phần trước. Hai phương thức `displayName` là wrapper Java, không gắn SQL annotation và không cần thêm hai XML statement trùng id `displayName`.
+`@Param` imports belong to `org.apache.ibatis.annotations.Param`. The two SQL methods remain linked to the two statements declared earlier. The two `displayName` methods are Java wrappers without SQL annotations and do not need two XML statements sharing id `displayName`.
 
-Cần kiểm tra cả hai wrapper trên bộ MyBatis/JDK mà dự án sử dụng. Không coi ví dụ này là lý do đặt nhiều quy tắc nghiệp vụ phức tạp trong Mapper; service vẫn là nơi tự nhiên để tổ chức ranh giới giao dịch và điều phối nghiệp vụ.
+Test both wrappers on your project's MyBatis/JDK combination. Do not treat this example as a reason to put complex business rules inside Mappers; the service remains the natural place for transaction boundaries and business orchestration.
 
-## 12. Cùng tên ở hai namespace không phải cùng một lỗi
+## 12. Same Name Across Two Namespaces Is Not the Same Error
 
-Hai Mapper khác nhau có thể cùng có phương thức `findById`:
+Two different Mappers can both have a `findById` method:
 
 ```text
 example.mybatis.CustomerMapper.findById
 example.mybatis.ProductMapper.findById
 ```
 
-Hai tên đầy đủ khác nhau nhờ namespace. Đó không phải hai statement trùng khóa trong cùng namespace.
+The two full names differ thanks to their namespaces. That is not two statements sharing the same key within one namespace.
 
-Tuy nhiên, không nên chia một thao tác đơn giản thành nhiều Mapper chỉ để giữ tên overload bằng mọi giá. Chia Mapper theo trách nhiệm dữ liệu hoặc phạm vi ứng dụng hợp lý.
+However, do not split a simple cohesive operation across multiple Mappers just to preserve overloaded names at all costs. Split Mappers according to sensible data responsibilities or application scope.
 
-### Lưu ý với kế thừa Mapper
+### Note on Mapper Inheritance
 
-Interface con có thể kế thừa phương thức từ interface cha. MyBatis có quy tắc tìm statement qua cấu trúc interface, nhưng quy tắc đó không tự biến hai phương thức cùng tên thành hai statement theo chữ ký tham số.
+Child interfaces can inherit methods from parent interfaces. MyBatis has rules for looking up statements across interface hierarchies, yet those rules do not turn two identically named methods into two separate statements keyed by parameter signature.
 
-Nếu interface con thêm một overload cùng tên với thao tác cha, cần kiểm tra toàn bộ hợp đồng thừa kế, namespace được dùng và các caller còn gọi phương thức cũ. Generics hoặc việc override kiểu trả về cũng không thay thế một tên statement riêng khi thật sự cần SQL khác.
+If a child interface adds an overload sharing a name with a parent operation, inspect the entire inheritance contract, active namespace, and callers still invoking the older method. Generics or covariant return-type overrides also do not replace distinct statement names when distinct SQL is genuinely needed.
 
-Một thay đổi thêm `tenantId` qua overload ở interface con có thể để nguyên đường gọi cũ không lọc tenant. Khi yêu cầu truy cập dữ liệu thay đổi, cần rà soát API đang được công bố chứ không chỉ thêm một chữ ký mới.
+Adding `tenantId` via an overload on a child interface can leave the old unfiltered call path intact. When data access requirements change, review the exposed API rather than merely adding a new signature.
 
-## 13. Vì sao một số kiểm tra chưa đủ?
+## 13. Why Certain Checks Are Insufficient
 
-### Chỉ biên dịch Java
+### Java Compilation Alone
 
-Chứng minh cú pháp và kiểu lời gọi hợp lệ, chưa chứng minh các statement được đăng ký duy nhất và đúng SQL.
+Proves syntax and call-site types are valid; does not prove statements are uniquely registered with the right SQL.
 
-### Chỉ dựng SqlSessionFactory
+### Building SqlSessionFactory Alone
 
-Có thể phát hiện một số định nghĩa trùng, nhưng không chứng minh mọi phương thức sẽ bind được mọi đầu vào hoặc áp dụng đủ điều kiện nghiệp vụ.
+Can catch certain duplicate definitions, but does not prove every method binds all inputs properly or enforces all business conditions.
 
-### Chỉ kiểm tra hasStatement
+### Checking hasStatement Alone
 
 ```java
 boolean present = configuration.hasStatement(
         "example.mybatis.AccountMapper.findDisplayName");
 ```
 
-Kết quả `true` chỉ cho thấy có statement với tên đó. Nó không cho thấy có hai statement độc lập cho hai overload và không đối chiếu đủ tham số của mọi đường gọi.
+Returning `true` only shows a statement with that name exists. It does not show two independent statements exist for two overloads and does not verify parameters across all call paths.
 
-### Chỉ gọi một overload
+### Calling Only One Overload
 
-Có thể kiểm tra đúng nhánh id nhưng bỏ sót nhánh email. Cũng có thể cả hai đều chạy nhưng một nhánh bỏ qua điều kiện tenant.
+Might pass the `id` branch while missing the `email` branch. Or both may run while one branch ignores the tenant condition.
 
-### Chỉ mock Mapper
+### Mocking the Mapper Alone
 
-Có thể kiểm tra logic điều phối của service. Nó không kiểm tra registry statement, XML, SQL annotation hoặc cơ chế bind thật của MyBatis.
+Verifies service orchestration logic. It does not test the statement registry, XML, SQL annotations, or real MyBatis parameter binding.
 
-## 14. Ma trận kiểm thử cho thiết kế đã sửa
+## 14. Test Matrix for the Fixed Design
 
-Dùng dữ liệu thử đã biết, có nhiều tenant và các trường hợp không tồn tại:
+Use known test data with multiple tenants and non-existent cases:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 | --- | --- |
-| Tìm đúng id và tenant | Trả đúng tài khoản |
-| Đúng id nhưng sai tenant | Không trả tài khoản thuộc tenant khác |
-| Email giống nhau ở hai tenant | Mỗi tenant nhận đúng dữ liệu của mình |
-| Không có id/email phù hợp | Hợp đồng không có kết quả được giữ |
-| Query có cả hai tiêu chí | Bị từ chối nếu hợp đồng yêu cầu đúng một tiêu chí |
-| Query không có tiêu chí | Bị từ chối thay vì mở rộng truy vấn |
-| Gọi mỗi default wrapper | Chuyển tới đúng statement có tên riêng |
-| Khởi tạo XML/annotation | Không có định nghĩa statement trùng |
+| Match both id and tenant | Returns right account |
+| Matching id, wrong tenant | Does not return another tenant's account |
+| Same email in two tenants | Each tenant receives only its own data |
+| No matching id/email | Absence contract is preserved |
+| Query with both criteria | Rejected when contract requires exactly one criterion |
+| Query with no criteria | Rejected rather than broadening query |
+| Invoke each default wrapper | Routes to the right distinctly named statement |
+| XML/annotation startup | No duplicate statement definitions |
 
-Với phương thức trả một giá trị, cần bảo đảm điều kiện SQL và ràng buộc dữ liệu không vô tình trả nhiều dòng. Nếu tìm email trên toàn bảng trong khi email chỉ duy nhất theo tenant, có thể gặp nhiều kết quả; sửa hợp đồng truy vấn thay vì thêm `LIMIT 1` để che sự mơ hồ.
+For methods returning a single value, verify SQL conditions and data constraints do not accidentally return multiple rows. Searching email globally when email is only unique per tenant can return multiple rows; fix the query contract rather than adding `LIMIT 1` to hide ambiguity.
 
-Khi kiểm tra SQL thực thi lại, kiểm soát phiên và cache để kết quả quan sát không chỉ đến từ local cache. Khi truy vấn có SQL động, kiểm tra từng nhánh và tham số thực tế.
+When verifying actual executed SQL, control sessions and caches so observed outcomes do not come solely from local cache. When queries use dynamic SQL, test each branch and actual parameters.
 
-## 15. Quy trình chuyển đổi Mapper đang có overload
+## 15. Steps to Convert an Overloaded Mapper
 
-1. Liệt kê các phương thức trùng tên trong cùng Mapper, kể cả phương thức kế thừa.
-2. Xác định mỗi phương thức thật sự đại diện cho cùng SQL hay cho tiêu chí nghiệp vụ khác nhau.
-3. Đọc định nghĩa SQL tương ứng và đặt lại tên để thể hiện tiêu chí, chẳng hạn `findById`, `findByEmail`.
-4. Đổi statement id khớp tên phương thức; bảo đảm namespace chính xác.
-5. Cập nhật caller Java và mọi chỗ gọi theo chuỗi statement id nếu có.
-6. Loại bỏ định nghĩa SQL cũ trùng hoặc không còn được sử dụng theo phạm vi thay đổi.
-7. Kiểm thử tất cả đường gọi, đặc biệt điều kiện tenant, `NULL`, đầu vào thiếu và trường hợp không có dữ liệu.
-8. Nếu cần giữ API bao ngoài, dùng service/facade hoặc wrapper rõ ràng để chuyển tới các statement có tên riêng.
+1. List methods sharing names within the same Mapper, including inherited methods.
+2. Determine whether each method truly represents the same SQL or a distinct business criterion.
+3. Read the corresponding SQL definitions and rename methods to express criteria, such as `findById` and `findByEmail`.
+4. Rename statement IDs to match method names; verify namespaces are accurate.
+5. Update Java callers and any direct string statement ID calls.
+6. Remove old duplicate or unused SQL definitions within the change scope.
+7. Test all call paths, especially tenant conditions, `NULL`, missing inputs, and zero-result cases.
+8. If an external overloaded API must remain, use a service/facade or explicit wrapper delegating to distinctly named statements.
 
-Khi Mapper là API cho nhiều module hoặc thư viện khác, cần kế hoạch tương thích phù hợp trước khi xóa chữ ký. Không giả định refactor ở một điểm gọi đã cập nhật mọi người sử dụng.
+When a Mapper serves multiple modules or external libraries, plan backward compatibility before removing old signatures. Do not assume refactoring one caller updated every consumer.
 
-Đổi tên Mapper method ảnh hưởng hợp đồng giữa Java và SQL, nên một kiểm thử tích hợp nhỏ có giá trị hơn việc chỉ sửa tên cho mã biên dịch lại được.
+Renaming a Mapper method changes the contract between Java and SQL, so a small integration test is worth more than merely renaming until code compiles again.
 
-## 16. Bảng tổng hợp những cách không tạo overload SQL
+## 16. Summary Table of Changes That Do Not Create SQL Overloads
 
-| Thay đổi | Có tự tạo SQL độc lập cho từng overload không? | Lý do |
+| Change | Auto-Creates Separate SQL per Overload? | Reason |
 | --- | --- | --- |
-| Đổi kiểu tham số Java | Không | Statement key không tự bao gồm chữ ký đó |
-| Đổi số lượng tham số | Không | SQL vẫn có thể là cùng một statement |
-| Đổi `@Param` | Không | Chỉ thay hợp đồng tên giá trị bind |
-| Đổi `parameterType` | Không | Không phải khóa phân giải overload |
-| Đổi `resultType` | Không | Mô tả kết quả, không chọn statement theo overload |
-| Chuyển XML sang annotation | Không | Vẫn cần định danh statement không trùng |
-| Đặt tên phương thức khác và id khác | Có thể tạo statement độc lập | Tên đầy đủ khác nhau theo hợp đồng ánh xạ |
-| Một query object và SQL động | Một statement với nhiều nhánh | Phân nhánh được thiết kế trong SQL, không phải overload registry |
-| Wrapper Java gọi phương thức SQL riêng | Wrapper không cần SQL trùng tên | Java điều phối trước khi tới statement có tên riêng |
+| Change Java parameter types | No | Statement key does not include that signature |
+| Change parameter count | No | SQL may still target the same statement |
+| Change `@Param` | No | Only changes bound value name contract |
+| Change `parameterType` | No | Not an overload resolution key |
+| Change `resultType` | No | Describes output, does not select statement by overload |
+| Switch XML to annotations | No | Still needs non-colliding statement identifiers |
+| Different method names and different IDs | Can create independent statements | Full names differ per mapping contract |
+| Single query object and dynamic SQL | One statement with multiple branches | Branching is designed inside SQL, not overload registry |
+| Java wrapper calling distinct SQL methods | Wrapper needs no duplicate SQL name | Java dispatches before hitting distinctly named statements |
 
-## 17. Bài thực hành và câu hỏi tự kiểm tra
+## 17. Practice Exercises and Self-Check Questions
 
-Trong dự án thử riêng:
+In an isolated test project:
 
-1. Tạo hai overload như ví dụ id/email và chỉ một statement tìm theo id.
-2. Gọi cả hai để nhận diện lỗi bind của đường email.
-3. Chuyển sang hai tên phương thức và statement riêng.
-4. Bổ sung hai tenant có cùng email để kiểm tra điều kiện phạm vi dữ liệu.
-5. Thử một query object có quy tắc đúng một tiêu chí hoặc một wrapper Java nếu API thật sự cần.
+1. Create two overloads like the id/email example and only one statement looking up by id.
+2. Call both to observe the parameter-binding failure on the email path.
+3. Switch to two separate method names and statements.
+4. Add two tenants sharing the same email to test data-scope conditions.
+5. Try a query object enforcing single-criterion rules or a Java wrapper if the API truly needs it.
 
-Sau đó trả lời:
+Then answer:
 
-- Java và MyBatis dùng hai cách định danh nào trong bài toán này?
-- Vì sao hai `parameterType` không giúp hai `<select>` trùng id cùng tồn tại theo kiểu overload?
-- Vì sao thêm `tenantId` vào chữ ký có thể không làm truy vấn lọc theo tenant?
-- Vì sao overload primitive/boxed chạy được chưa chứng minh có hai SQL?
-- Default method wrapper khác phương thức SQL annotation cùng tên ở điểm nào?
-- Những kiểm thử nào phát hiện được kết quả sai mà không có ngoại lệ?
+- Which two identification mechanisms do Java and MyBatis use in this problem?
+- Why do two `parameterType` attributes not let two `<select>` elements with the same id coexist as overloads?
+- Why might adding `tenantId` to a signature fail to filter queries by tenant?
+- Why does a primitive/boxed overload that runs not prove two SQL statements exist?
+- How does a default wrapper method differ from an SQL-annotated method of the same name?
+- Which tests catch wrong results returned without throwing exceptions?
 
-Nguyên tắc thiết kế là đặt tên rõ cho từng thao tác SQL độc lập. Nếu nhiều đầu vào thật sự thuộc cùng một thao tác, dùng một hợp đồng đầu vào và SQL động có kiểm soát. Cách này giúp Mapper dễ kiểm thử, giữ nhất quán tham số/kết quả và giảm nhầm lẫn khi mở rộng sang giao dịch, TypeHandler, cache hoặc tích hợp Spring Boot.
+The design principle is to give each independent SQL operation a clear name. When multiple inputs genuinely belong to one operation, use one input contract and controlled dynamic SQL. This keeps Mappers testable, maintains consistent parameters and results, and reduces confusion when scaling up to transactions, TypeHandlers, caching, or Spring Boot integration.

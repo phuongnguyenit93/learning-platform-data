@@ -1,14 +1,14 @@
-# Kiểm tra interceptor, mapping và hợp đồng chữ ký endpoint
+# Testing Interceptors, Mappings, and Endpoint Method Signature Contracts
 
-Một Spring Web Services endpoint có thể xử lý đúng khi gọi method trực tiếp trong unit test, nhưng vẫn sai khi nhận SOAP message thật. Nguyên nhân thường nằm ngoài phần nghiệp vụ: EndpointMapping chọn nhầm handler, interceptor không nằm trong invocation chain, request interceptor chặn message không đúng lúc, thứ tự security/validation sai, hoặc chữ ký method không còn tương thích với payload/header mà Spring-WS cần bind.
+A Spring Web Services endpoint can work properly when its Java method is invoked directly in a unit test, yet still fail when receiving real SOAP messages. The root cause often lies outside business logic: `EndpointMapping` selects the wrong handler, an interceptor is missing from the invocation chain, a request interceptor blocks messages at the wrong point, security/validation ordering is wrong, or the method signature is no longer compatible with the payload/headers Spring-WS must bind.
 
-Kiểm thử máy chủ SOAP phải xác nhận cả **đường đi của message**: SOAP request được dispatch theo QName/SOAPAction, interceptor được gọi theo thứ tự, endpoint method được bind đúng tham số, response/Fault được tạo đúng contract. Bài này tập trung Spring-WS server side, đặc biệt EndpointMapping, EndpointInterceptor, EndpointAdapter, endpoint annotations và MockWebServiceClient.
+SOAP server testing must verify the entire **message path**: SOAP requests are dispatched by QName/SOAPAction, interceptors run in order, endpoint method parameters bind properly, and responses/Faults match the contract. This lesson focuses on the Spring-WS server side—specifically `EndpointMapping`, `EndpointInterceptor`, `EndpointAdapter`, endpoint annotations, and `MockWebServiceClient`.
 
-Bài thuộc chương **Kiểm thử máy chủ** của module **SPRING_WEB_SERVICES**: phát triển dịch vụ SOAP contract-first với XSD/WSDL, JAXB/OXM, endpoint và SOAP client; xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Mục tiêu là xây bộ kiểm thử phát hiện lỗi dispatch, sai lifecycle interceptor, sai method signature và hồi quy contract trước khi triển khai tích hợp doanh nghiệp.
+This lesson belongs to the **Server Testing** chapter of the **SPRING_WEB_SERVICES** module: developing contract-first SOAP services with XSD/WSDL, JAXB/OXM, endpoints, and SOAP clients; handling SOAP Faults, interceptors, XML security, WS-Security, certificates, and interoperability testing. The goal is to build a test suite that catches dispatch bugs, broken interceptor lifecycles, invalid method signatures, and contract regressions before enterprise integration.
 
-## 1. Bản đồ xử lý một SOAP request ở server
+## 1. Map of SOAP request processing on the server
 
-Spring-WS MessageDispatcher điều phối request qua các thành phần:
+Spring-WS `MessageDispatcher` routes requests across these components:
 
 ~~~mermaid
 flowchart TD
@@ -16,9 +16,9 @@ flowchart TD
     B --> C["EndpointMapping"]
     C --> D["EndpointInvocationChain"]
     D --> E["EndpointInterceptor.handleRequest"]
-    E --> F{"Còn interceptor?"}
-    F -->|Có| E
-    F -->|Không| G["EndpointAdapter"]
+    E --> F{"More interceptors?"}
+    F -->|Yes| E
+    F -->|No| G["EndpointAdapter"]
     G --> H["Resolve method arguments"]
     H --> I["Invoke @Endpoint method"]
     I --> J["Create response payload"]
@@ -26,47 +26,47 @@ flowchart TD
     K --> L["Transport sends SOAP response"]
 ~~~
 
-EndpointMapping xác định endpoint và có thể cung cấp interceptor chain trong EndpointInvocationChain. Sau khi chain được chọn, MessageDispatcher lần lượt gọi request interceptors; chỉ khi chúng cho phép tiếp tục thì EndpointAdapter mới bind tham số và gọi endpoint. Response interceptors được gọi theo thứ tự ngược lại. Vì vậy unit test gọi thẳng Java method không kiểm được mapping/interceptor lifecycle. [Spring-WS Reference 4.1.4 — Endpoint mappings](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) · [EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html)
+`EndpointMapping` resolves the endpoint and supplies the interceptor chain inside `EndpointInvocationChain`. Once a chain is chosen, `MessageDispatcher` runs request interceptors sequentially; only if all allow proceeding does `EndpointAdapter` bind method arguments and invoke the endpoint. Response interceptors run in reverse order. Consequently, unit tests calling Java methods directly miss mapping and interceptor lifecycles. [Spring-WS Reference 4.1.4 — Endpoint mappings](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) · [EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html)
 
-### 1.1. Các thành phần và trách nhiệm
+### 1.1. Components and responsibilities
 
-| Thành phần | Trách nhiệm | Lỗi cần test |
+| Component | Responsibility | Failures to test |
 | --- | --- | --- |
-| MessageDispatcher | Tìm mapping, thực thi chain và adapter | Không tìm thấy handler |
-| EndpointMapping | Chọn endpoint theo message/metadata | QName/action/path trỏ nhầm |
-| EndpointInvocationChain | Endpoint và interceptor áp dụng | Thiếu interceptor/sai scope |
-| EndpointInterceptor | Pre-process, block, post-process | Sai thứ tự, không block, rò header |
-| EndpointAdapter | Bind method args và invoke endpoint | Không resolve RequestPayload/SoapHeader |
-| @Endpoint method | Xử lý request và trả response | Sai tham số/return type/annotation |
-| EndpointExceptionResolver | Chuyển exception thành SOAP Fault | Fault code/detail sai contract |
+| `MessageDispatcher` | Locates mapping, runs chain and adapter | Handler not found |
+| `EndpointMapping` | Selects endpoint by message/metadata | QName/action/path routes to wrong target |
+| `EndpointInvocationChain` | Endpoint and applicable interceptors | Missing interceptor / wrong scope |
+| `EndpointInterceptor` | Pre-process, block, post-process | Wrong order, fails to block, header leaks |
+| `EndpointAdapter` | Binds method args and invokes endpoint | Fails to resolve `RequestPayload`/`SoapHeader` |
+| `@Endpoint` method | Processes request and returns response | Wrong params/return type/annotations |
+| `EndpointExceptionResolver` | Translates exceptions to SOAP Faults | Fault code/detail violates contract |
 
-### 1.2. Mức kiểm thử
+### 1.2. Testing levels
 
-| Mức | Điều chứng minh | Điều không chứng minh |
+| Level | What it proves | What it does not prove |
 | --- | --- | --- |
-| Unit test endpoint method | Business mapping và Java behavior | SOAP QName, dispatch, interceptor, XML binding |
-| Unit test interceptor | Logic riêng interceptor | Đã đăng ký vào mapping chain |
-| Mapping test | Endpoint được chọn | Adapter bind đúng signature nếu không dispatch thật |
-| MockWebServiceClient | Message qua Spring-WS dispatcher, mapping, interceptor và endpoint trong context | TLS socket, servlet container, proxy |
-| Embedded HTTP/SOAP | HTTP, SOAP envelope, servlet mapping, transport errors | Toàn bộ gateway topology |
-| Partner interoperability | Contract chạy với stack đối tác | Biến thể chưa test của partner |
+| Endpoint method unit test | Business mapping and Java behavior | SOAP QName, dispatch, interceptors, XML binding |
+| Interceptor unit test | Isolated interceptor logic | Registered in mapping chain |
+| Mapping test | Endpoint is selected | Adapter binds signature properly without full dispatch |
+| `MockWebServiceClient` | Message traverses Spring-WS dispatcher, mappings, interceptors, and endpoint in context | TLS sockets, servlet container, proxies |
+| Embedded HTTP/SOAP | HTTP, SOAP envelope, servlet mapping, transport errors | Full gateway topology |
+| Partner interoperability | Contract works with partner stacks | Untested partner variants |
 
-Một suite đáng tin có unit tests nhanh và server integration tests qua MockWebServiceClient; dùng embedded server khi cần kiểm HTTP binding, headers, TLS hoặc container.
+A reliable suite pairs fast unit tests with server integration tests via `MockWebServiceClient`, and uses an embedded server when testing HTTP bindings, headers, TLS, or container wiring.
 
-## 2. Endpoint mapping: chọn đúng handler
+## 2. Endpoint mapping: selecting the right handler
 
-EndpointMapping ánh xạ incoming MessageContext tới endpoint object và có thể trả interceptor chain. Những mapping Spring-WS thường dùng:
+`EndpointMapping` maps an incoming `MessageContext` to an endpoint object and optionally returns an interceptor chain. Common Spring-WS mappings:
 
-- PayloadRootAnnotationMethodEndpointMapping: chọn method theo root QName của SOAP Body, thường qua @PayloadRoot.
-- SoapActionAnnotationMethodEndpointMapping: chọn method theo SOAPAction, thường qua @SoapAction.
-- PayloadRootQNameEndpointMapping: map QName tới endpoint cấu hình.
-- SoapActionEndpointMapping: map SOAPAction tới endpoint cấu hình.
+- `PayloadRootAnnotationMethodEndpointMapping`: selects methods by SOAP Body root QName, typically via `@PayloadRoot`.
+- `SoapActionAnnotationMethodEndpointMapping`: selects methods by SOAPAction, typically via `@SoapAction`.
+- `PayloadRootQNameEndpointMapping`: maps QNames to configured endpoints.
+- `SoapActionEndpointMapping`: maps SOAPAction to configured endpoints.
 
-@EnableWs/annotation-driven infrastructure thường đăng ký mapping annotation theo cấu hình Spring-WS. Không giả định mapping tùy chỉnh tự động có độ ưu tiên như mapping mặc định; cần xem order và request thực tế. [Spring-WS Reference 4.1.4 — Endpoint mappings](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) · [EndpointMapping API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointMapping.html)
+`@EnableWs`/annotation-driven infrastructure registers annotation mappings per Spring-WS defaults. Never assume a custom mapping automatically takes the same precedence as default mappings; verify ordering and real requests. [Spring-WS Reference 4.1.4 — Endpoint mappings](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) · [EndpointMapping API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointMapping.html)
 
-### 2.1. QName, không phải prefix, quyết định payload root
+### 2.1. QName, not prefix, determines the payload root
 
-Hai request có QName giống nhau:
+Two requests with identical QNames:
 
 ~~~xml
 <a:GetOrderRequest xmlns:a="urn:example:orders:v1">
@@ -80,7 +80,7 @@ Hai request có QName giống nhau:
 </ord:GetOrderRequest>
 ~~~
 
-Đổi prefix không đổi namespace URI/local name. Cùng local name nhưng URI khác là message khác:
+Changing prefixes does not change namespace URI or local name. Same local name with a different URI is a different message:
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v2">
@@ -88,9 +88,9 @@ Hai request có QName giống nhau:
 </ord:GetOrderRequest>
 ~~~
 
-Test phải dùng namespace URI đúng và có negative case cho sai namespace, không chỉ so chuỗi GetOrderRequest.
+Tests must use exact namespace URIs and include negative cases for wrong namespaces, rather than merely matching the string `GetOrderRequest`.
 
-### 2.2. Endpoint method qua @PayloadRoot
+### 2.2. Endpoint methods via @PayloadRoot
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -116,7 +116,7 @@ public class OrderEndpoint {
 }
 ~~~
 
-Spring-WS chọn method nhờ @PayloadRoot khớp QName payload root. @RequestPayload nói rằng tham số được bind từ SOAP Body; @ResponsePayload đánh dấu return value trở thành payload response. Các lớp request/response là JAXB/OXM model do project generate/cấu hình. [PayloadRoot API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/annotation/PayloadRoot.html)
+Spring-WS selects the method by matching `@PayloadRoot` against the payload root QName. `@RequestPayload` binds the parameter from the SOAP Body; `@ResponsePayload` marks the return value as the response payload. Request/response classes are JAXB/OXM models generated or configured by the project. [PayloadRoot API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/annotation/PayloadRoot.html)
 
 ### 2.3. SOAPAction mapping
 
@@ -143,32 +143,32 @@ public class LegacyOrderEndpoint {
 }
 ~~~
 
-Khi contract yêu cầu SOAPAction, test giá trị chính xác, thiếu action và action không khớp. Với SOAP 1.1, SOAPAction thường là HTTP header; SOAP 1.2 dùng action parameter trong Content-Type theo binding. Không coi raw HTTP header và QName là một cơ chế.
+When the contract requires `SOAPAction`, test the exact value, missing action, and mismatched action. In SOAP 1.1, `SOAPAction` is usually an HTTP header; SOAP 1.2 uses an `action` parameter in `Content-Type` per binding. Do not treat raw HTTP headers and QNames as the same mechanism.
 
-### 2.4. Xung đột mapping
+### 2.4. Mapping conflicts
 
-Nếu hai mapping cùng có thể nhận một request:
+When two mappings can both match a request:
 
-- Xác định order của từng mapping.
-- Xác định mapping nào thực sự được chọn trước.
-- Test request có QName và SOAPAction mâu thuẫn.
-- Tránh dùng defaultEndpoint để che lỗi route.
-- Assert endpoint được gọi đúng một lần và endpoint khác không được gọi.
+- Verify the `order` of each mapping.
+- Confirm which mapping actually gets picked first.
+- Test requests with conflicting QName and `SOAPAction`.
+- Avoid using `defaultEndpoint` to mask routing mistakes.
+- Assert the intended endpoint is called once and others are not called.
 
-Endpoint mapping có thể trả null khi không match; MessageDispatcher tiếp tục hỏi mapping tiếp theo. Chỉ khi không mapping nào tìm được endpoint mới báo lỗi dispatch. [EndpointMapping API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointMapping.html)
+An endpoint mapping can return `null` when it does not match; `MessageDispatcher` queries the next mapping. Dispatch fails only when no mapping resolves an endpoint. [EndpointMapping API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointMapping.html)
 
-## 3. EndpointInterceptor: request, response và Fault lifecycle
+## 3. EndpointInterceptor: request, response, and Fault lifecycles
 
-EndpointInterceptor là workflow interface để thêm preprocessing/post-processing mà không lặp code trong endpoint:
+`EndpointInterceptor` is the workflow interface for adding pre/post-processing without duplicating code across endpoints:
 
-- handleRequest(MessageContext, Object): chạy trước adapter. Trả true để tiếp tục; false để chặn invocation chain.
-- handleResponse(MessageContext, Object): xử lý response sau khi endpoint đã chạy.
-- handleFault(MessageContext, Object): xử lý SOAP Fault path.
-- afterCompletion(MessageContext, Object, Exception): cleanup sau khi hoàn tất chain.
+- `handleRequest(MessageContext, Object)`: runs before the adapter. Returns `true` to continue; `false` to short-circuit the invocation chain.
+- `handleResponse(MessageContext, Object)`: processes the response after the endpoint executes.
+- `handleFault(MessageContext, Object)`: handles the SOAP Fault path.
+- `afterCompletion(MessageContext, Object, Exception)`: cleanup after the chain finishes.
 
-handleResponse chỉ được gọi nếu handleRequest tương ứng hoàn tất thành công. Response/Fault post-processing áp dụng theo thứ tự ngược với request. Nếu handleRequest trả false, endpoint không được gọi. [EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html)
+`handleResponse` runs only if the corresponding `handleRequest` completed successfully. Response/Fault post-processing executes in reverse request order. If `handleRequest` returns `false`, the endpoint is never invoked. [EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html)
 
-### 3.1. Ví dụ interceptor
+### 3.1. Interceptor example
 
 ~~~java
 import org.springframework.ws.context.MessageContext;
@@ -177,35 +177,35 @@ import org.springframework.ws.server.EndpointInterceptor;
 public class CorrelationInterceptor implements EndpointInterceptor {
     @Override
     public boolean handleRequest(MessageContext context, Object endpoint) {
-        // Đọc/validate correlation header và lọc ký tự/độ dài.
+        // Read/validate correlation header and sanitize characters/length.
         return true;
     }
 
     @Override
     public boolean handleResponse(MessageContext context, Object endpoint) {
-        // Gắn correlation response header nếu contract yêu cầu.
+        // Attach correlation response header if required by contract.
         return true;
     }
 
     @Override
     public boolean handleFault(MessageContext context, Object endpoint) {
-        // Ghi fault category đã lọc, không chèn stack trace.
+        // Record sanitized fault category; do not inject stack traces.
         return true;
     }
 
     @Override
     public void afterCompletion(
             MessageContext context, Object endpoint, Exception ex) {
-        // Cleanup ThreadLocal/resource nếu đã tạo.
+        // Clean up ThreadLocal/resources if allocated.
     }
 }
 ~~~
 
-Nếu dùng ThreadLocal, bắt buộc cleanup trong afterCompletion và test với thread pool reuse. Không giữ MessageContext hoặc dữ liệu request trong singleton interceptor sau khi request kết thúc.
+If using `ThreadLocal`, cleanup in `afterCompletion` is mandatory and must be tested under thread-pool reuse. Never retain `MessageContext` or request data in singleton interceptor fields after a request finishes.
 
-### 3.2. Test chặn request trước endpoint
+### 3.2. Testing request blocking before the endpoint
 
-Interceptor có thể từ chối request bằng cách tạo response/Fault và trả false:
+An interceptor can reject a request by populating a response/Fault and returning `false`:
 
 ~~~java
 public class PartnerGuardInterceptor implements EndpointInterceptor {
@@ -218,13 +218,13 @@ public class PartnerGuardInterceptor implements EndpointInterceptor {
         return true;
     }
 
-    // Implement các method lifecycle khác theo policy.
+    // Implement remaining lifecycle methods per policy.
 }
 ~~~
 
-Đây là pseudocode: hasTrustedPartnerHeader và addClientFault là helper ứng dụng cần triển khai qua SOAP API thích hợp. Test cần khẳng định response là Fault mong muốn và mock domain service không được gọi. Chỉ kiểm tra Fault chưa chứng minh endpoint đã bị chặn trước side effect.
+This is pseudocode: `hasTrustedPartnerHeader` and `addClientFault` are application helpers to implement with the proper SOAP APIs. Tests must assert the response is the expected Fault and verify the mocked domain service is never called. Checking only for a Fault does not prove the endpoint was blocked prior to side effects.
 
-### 3.3. Thứ tự nhiều interceptor
+### 3.3. Ordering multiple interceptors
 
 ~~~text
 1. CorrelationInterceptor
@@ -234,9 +234,9 @@ public class PartnerGuardInterceptor implements EndpointInterceptor {
 5. Endpoint
 ~~~
 
-Request phase chạy theo thứ tự đăng ký. Response/Fault phase đi ngược chain theo lifecycle Spring-WS. Thứ tự minh họa không phải cấu hình security phổ quát; interceptor WS-Security phải theo policy và kiểm chứng bằng message ký thật.
+The request phase executes in registration order. Response/Fault phases unwind in reverse chain order per the Spring-WS lifecycle. This sample order is illustrative, not a universal security configuration; WS-Security interceptors must match policy and be verified with real signed messages.
 
-Test thứ tự bằng probe interceptors ghi event vào list riêng:
+Test ordering using probe interceptors recording events to an isolated list:
 
 ~~~text
 correlation.request
@@ -248,29 +248,29 @@ security.response
 correlation.response
 ~~~
 
-Không phụ thuộc log text framework để chứng minh order; record event và assert sequence cụ thể. Khi Fault xảy ra, test sequence fault path riêng vì handleResponse không thay thế handleFault.
+Do not rely on framework log text to prove ordering; record events and assert the exact sequence. When a Fault occurs, test the fault path sequence separately since `handleResponse` does not substitute for `handleFault`.
 
-## 4. Endpoint signature contract: method parameters và return value
+## 4. Endpoint signature contract: method parameters and return values
 
-DefaultMethodEndpointAdapter hỗ trợ nhiều kiểu tham số. Chữ ký method là một phần của server contract implementation: nếu XML/headers không thể bind vào tham số, adapter có thể lỗi trước khi business method chạy.
+`DefaultMethodEndpointAdapter` supports multiple parameter types. Method signatures form part of the server contract implementation: if XML/headers fail to bind to parameters, the adapter fails before the business method runs.
 
-### 4.1. Các kiểu binding thường gặp
+### 4.1. Common binding types
 
-| Nguồn message | Kiểu tham số | Annotation |
+| Message source | Parameter type | Annotation |
 | --- | --- | --- |
-| SOAP Body | Source/DOMSource/SAXSource/StreamSource | @RequestPayload |
-| SOAP Body | W3C DOM Element | @RequestPayload |
-| SOAP Body | JAXB @XmlRootElement object/JAXBElement | @RequestPayload |
-| SOAP Body | Spring OXM supported type | @RequestPayload |
-| SOAP Body | XPath scalar/Node/NodeList | @XPathParam |
-| SOAP Header | SoapHeader | Tham số SoapHeader được bind toàn header |
-| SOAP Header | SoapHeaderElement/List<SoapHeaderElement> | @SoapHeader với QName của header element |
-| Message-level | MessageContext | Không cần @RequestPayload |
-| Full SOAP message | SoapMessage/SoapEnvelope/SoapBody | Theo supported method argument resolver |
+| SOAP Body | `Source`/`DOMSource`/`SAXSource`/`StreamSource` | `@RequestPayload` |
+| SOAP Body | W3C DOM `Element` | `@RequestPayload` |
+| SOAP Body | JAXB `@XmlRootElement` object/`JAXBElement` | `@RequestPayload` |
+| SOAP Body | Spring OXM supported type | `@RequestPayload` |
+| SOAP Body | XPath scalar/`Node`/`NodeList` | `@XPathParam` |
+| SOAP Header | `SoapHeader` | `SoapHeader` parameter binds entire header |
+| SOAP Header | `SoapHeaderElement`/`List<SoapHeaderElement>` | `@SoapHeader` with header element QName |
+| Message-level | `MessageContext` | No `@RequestPayload` needed |
+| Full SOAP message | `SoapMessage`/`SoapEnvelope`/`SoapBody` | Per supported method argument resolver |
 
-Danh sách hỗ trợ phụ thuộc classpath và cấu hình adapters/unmarshaller. Xem endpoint handling methods và DefaultMethodEndpointAdapter của version dự án. [Spring-WS Reference 4.1.4 — Endpoint handling methods](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/)
+Exact support depends on classpath and adapter/unmarshaller configuration. Check endpoint handling methods and `DefaultMethodEndpointAdapter` for your project's version. [Spring-WS Reference 4.1.4 — Endpoint handling methods](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/)
 
-### 4.2. JAXB payload và SOAP Header cùng method
+### 4.2. JAXB payload and SOAP Header in the same method
 
 ~~~java
 import org.springframework.ws.soap.SoapHeader;
@@ -293,15 +293,15 @@ public class SecureOrderEndpoint {
     public GetOrderResponse getOrder(
             @RequestPayload GetOrderRequest request,
             SoapHeader soapHeader) {
-        // Đọc header qua SoapHeader API.
+        // Read headers via SoapHeader API.
         return service.find(request.getOrderId());
     }
 }
 ~~~
 
-Payload JAXB và SOAP header là hai nguồn binding khác nhau. Tham số SoapHeader nhận toàn bộ SOAP Header; nếu chỉ cần một header element, dùng SoapHeaderElement với @SoapHeader theo QName. Test phải gửi đúng cả Body và Header QName, kiểm trường hợp Header thiếu/bị sai namespace, và xác định header optional hay bắt buộc.
+JAXB payload and SOAP header are two distinct binding sources. A `SoapHeader` parameter receives the entire SOAP Header; if you only need a single header element, use `SoapHeaderElement` with `@SoapHeader` by QName. Tests must supply valid Body and Header QNames, cover missing/wrong-namespace Headers, and verify whether headers are optional or required.
 
-Ví dụ bind một Header element cụ thể:
+Example binding a specific Header element:
 
 ~~~java
 import org.springframework.ws.soap.SoapHeaderElement;
@@ -316,9 +316,9 @@ public GetOrderResponse getOrder(
 }
 ~~~
 
-Đây là phần thân method minh họa. QName trong annotation dùng dạng `{namespace-uri}localPart`; resolver tìm đúng header element đó. Nếu header có thể lặp nhiều lần, có thể bind thành List<SoapHeaderElement> và kiểm tra cardinality theo contract.
+This shows the method signature/body pattern. The QName in the annotation uses `{namespace-uri}localPart`; the resolver locates that exact header element. If the header can repeat, bind it as `List<SoapHeaderElement>` and verify cardinality per contract.
 
-### 4.3. @XPathParam và @Namespace
+### 4.3. @XPathParam and @Namespace
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -344,40 +344,40 @@ public class LightweightOrderEndpoint {
 }
 ~~~
 
-@XPathParam dùng XPath để resolve giá trị; prefix trong XPath phải được bind với namespace URI bằng @Namespace ở method/type/package. Test cần kiểm prefix thay đổi nhưng namespace URI không đổi; kết quả vẫn giống nhau. @PayloadRoot quyết định route theo payload QName độc lập với XPath expression.
+`@XPathParam` resolves values via XPath; XPath prefixes must be bound to namespace URIs with `@Namespace` at the method, class, or package level. Tests should verify changing prefixes with an unchanged namespace URI yields identical results. `@PayloadRoot` routes by payload QName independently of the XPath expression.
 
-### 4.4. Return types và one-way behavior
+### 4.4. Return types and one-way behavior
 
-- @ResponsePayload trên return value cho biết object/Source được dùng làm SOAP Body payload.
-- Method void hoặc không có response payload có thể đại diện operation không trả body theo thiết kế.
-- SoapMessage/MessageContext cho phép kiểm soát message-level, nhưng tăng trách nhiệm serialize/headers cho endpoint.
-- Exception có thể được map thành SOAP Fault qua EndpointExceptionResolver.
+- `@ResponsePayload` on the return value indicates the object/`Source` becomes the SOAP Body payload.
+- A `void` method or absent response payload can represent a one-way operation returning no body by design.
+- `SoapMessage`/`MessageContext` enables message-level control while shifting serialization/header responsibility onto the endpoint.
+- Exceptions can be mapped to SOAP Faults via `EndpointExceptionResolver`.
 
-Không suy ra WSDL MEP chỉ từ void một method riêng lẻ: phải đối chiếu WSDL/binding, SOAP HTTP behavior và endpoint adapter. Test operation one-way và request-response theo contract.
+Never infer WSDL MEP from a single `void` method alone: cross-check WSDL bindings, SOAP HTTP behavior, and endpoint adapters. Test one-way and request-response operations per contract.
 
-## 5. Những lỗi signature cần bắt
+## 5. Signature errors to catch
 
-| Lỗi | Hậu quả | Test |
+| Error | Consequence | Test |
 | --- | --- | --- |
-| Thiếu @RequestPayload trên JAXB/DOM arg | Adapter không bind như dự kiến | Application context + request integration test |
-| JAXB class không có root element/JAXBElement mapping sai | Unmarshal hoặc argument resolution fail | Test generated binding với XML fixture |
-| Method có payload parameters không hỗ trợ/không rõ resolver | Invocation setup fail | Assert context/startup hoặc dispatch failure |
-| @PayloadRoot sai namespace/localPart | Không tìm đúng method | QName negative test |
-| @SoapAction sai hoặc SOAPAction thiếu | Mapping không match | Test SOAP 1.1/1.2 binding |
-| Header parameter không có annotation/resolver phù hợp | Không bind được header | Valid/absent/wrong-QName tests |
-| XPath prefix không khai báo | XPath không match/resolve | Prefix and namespace tests |
-| Return type không được adapter hỗ trợ | Không serialize được response | Response mapping integration test |
-| Thiếu @ResponsePayload trên return payload | Response body không như contract | Assert response QName/content |
-| Exception không map đúng resolver | SOAP Fault generic/sai code | Fault mapping tests |
-| Overloaded method mapping mơ hồ | Dispatch/startup failure | Context load + request routing test |
+| Missing `@RequestPayload` on JAXB/DOM arg | Adapter fails to bind as intended | Application context + request integration test |
+| JAXB class lacks root element / wrong `JAXBElement` mapping | Unmarshalling or argument resolution fails | Test generated bindings with XML fixtures |
+| Unsupported payload parameter / ambiguous resolver | Invocation setup fails | Assert context startup or dispatch failure |
+| `@PayloadRoot` wrong namespace/localPart | Method not found | Negative QName test |
+| Wrong `@SoapAction` or missing `SOAPAction` | Mapping fails to match | Test SOAP 1.1/1.2 bindings |
+| Header parameter lacks matching annotation/resolver | Header fails to bind | Valid/absent/wrong-QName tests |
+| Undeclared XPath prefix | XPath fails to match/resolve | Prefix and namespace tests |
+| Unsupported return type for adapter | Response fails to serialize | Response mapping integration test |
+| Missing `@ResponsePayload` on return payload | Response body violates contract | Assert response QName/contents |
+| Exception not mapped by resolver | Generic SOAP Fault / wrong code | Fault mapping tests |
+| Ambiguous overloaded method mappings | Dispatch/startup failure | Context load + request routing test |
 
-Không chỉ kiểm tra context load. Một số lỗi chỉ xuất hiện khi endpoint adapter resolve method argument trên message cụ thể; cần gửi fixture qua MessageDispatcher.
+Do not check context startup alone. Some binding errors surface only when the endpoint adapter resolves method arguments for a concrete message; send fixtures through `MessageDispatcher`.
 
-## 6. MockWebServiceClient: server-side integration test
+## 6. MockWebServiceClient: server-side integration tests
 
-MockWebServiceClient thuộc package org.springframework.ws.test.server. Nó tạo SOAP request message, gửi qua WebServiceMessageReceiver/MessageDispatcher trong application context Spring-WS, rồi cho phép kiểm response bằng ResponseMatcher. Đây là công cụ trọng tâm để test mapping, interceptors và endpoint pipeline mà không mở HTTP socket. [MockWebServiceClient API 4.1.x](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/MockWebServiceClient.html)
+`MockWebServiceClient` resides in `org.springframework.ws.test.server`. It creates SOAP request messages, dispatches them through `WebServiceMessageReceiver`/`MessageDispatcher` in a Spring-WS application context, and verifies responses with `ResponseMatcher`. It is the primary tool for testing mappings, interceptors, and the endpoint pipeline without opening an HTTP socket. [MockWebServiceClient API 4.1.x](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/MockWebServiceClient.html)
 
-### 6.1. Tạo client và gửi payload
+### 6.1. Creating the client and sending payloads
 
 ~~~java
 import static org.springframework.ws.test.server.RequestCreators.withPayload;
@@ -414,13 +414,13 @@ class OrderEndpointIntegrationTest {
 }
 ~~~
 
-Đây là khung JUnit/TestNG minh họa; bootstrap context phụ thuộc test framework. MockWebServiceClient.createClient(ApplicationContext) dùng receiver/message factory từ context nếu có, nếu không tạo mặc định theo API. Trong test thực, dùng context của MessageDispatcherServlet chứa endpoints, mappings, adapters, interceptors và exception resolvers.
+This is an illustrative JUnit/TestNG skeleton; context bootstrapping depends on your test framework. `MockWebServiceClient.createClient(ApplicationContext)` uses the receiver/message factory from the context if present, otherwise creating defaults per API. In real tests, use the `MessageDispatcherServlet` context containing endpoints, mappings, adapters, interceptors, and exception resolvers.
 
-### 6.2. Kiểm tra response bằng matcher
+### 6.2. Verifying responses with matchers
 
-Có thể chain andExpect(...). Các matcher mặc định nằm trong ResponseMatchers; custom ResponseMatcher có thể inspect request/response, SOAP version/header/Fault hoặc thuộc tính đặc thù. Khi so payload, nên so XML theo namespace/structure thay vì serialization string nếu prefix/whitespace không thuộc contract.
+You can chain `andExpect(...)`. Built-in matchers live in `ResponseMatchers`; custom `ResponseMatcher` implementations can inspect request/response, SOAP version/header/Fault, or specialized properties. When comparing payloads, match XML by namespace and structure rather than serialized strings when prefixes/whitespace are not part of the contract.
 
-### 6.3. Test SOAP Fault
+### 6.3. Testing SOAP Faults
 
 ~~~java
 import static org.springframework.ws.test.server.RequestCreators.withPayload;
@@ -431,26 +431,26 @@ client.sendRequest(withPayload(invalidRequest))
 // verify(orderService, never()).createOrder(any());
 ~~~
 
-Matcher clientOrSenderFault() phù hợp client/sender-class fault; chọn matcher tương ứng khi test server/receiver Fault hoặc viết custom matcher để assert fault code/detail. Không kiểm HTTP 500 thay SOAP Fault: mock server không thực hiện HTTP exchange thật.
+`clientOrSenderFault()` fits client/sender-class faults; choose the matching matcher for server/receiver Faults or write a custom matcher to assert fault codes and details. Never check HTTP 500 instead of a SOAP Fault: the mock server performs no real HTTP exchange.
 
-### 6.4. Kiểm tra SOAP Header
+### 6.4. Testing SOAP Headers
 
-Khi endpoint method bind SOAP Header, request fixture phải tạo envelope/header thực tế. withPayload(...) chỉ tập trung payload và thường không đủ chứng minh header binding. Tạo custom RequestCreator bằng message factory hoặc dùng request creator phù hợp phiên bản để thêm SOAP Header, rồi assert endpoint nhận đúng header QName/value.
+When an endpoint method binds a SOAP Header, the request fixture must build a real envelope/header. `withPayload(...)` focuses on the payload and is usually insufficient to prove header binding. Use a custom `RequestCreator` with the message factory or your version's envelope creator to add SOAP Headers, then assert the endpoint receives the expected header QName and value.
 
-## 7. Kiểm thử interceptor theo lifecycle
+## 7. Testing interceptors across their lifecycle
 
-Tạo probe interceptor cho test, ghi sự kiện vào list riêng:
+Build a test probe interceptor that appends events to a dedicated list:
 
 | Test | Setup | Assertion |
 | --- | --- | --- |
-| Request order | Hai hoặc ba interceptors | handleRequest đúng order |
-| Response order | Request đi hết chain | handleResponse reverse order |
-| Block | Interceptor đầu trả false | Endpoint không được gọi |
-| Request exception | Interceptor ném exception | Endpoint không được gọi; resolver path đúng |
-| Endpoint exception | Endpoint throw | Fault path chạy; kiểm handleFault |
-| Cleanup | Request success/fault | afterCompletion cleanup đúng |
-| Mapping scope | Request tới mapping A và B | Interceptor chỉ chạy với chain được cấu hình |
-| Concurrent requests | Nhiều request song song | Không trộn state/correlation |
+| Request order | Two or three interceptors | `handleRequest` runs in registration order |
+| Response order | Request completes the chain | `handleResponse` runs in reverse order |
+| Blocking | First interceptor returns `false` | Endpoint is never called |
+| Request exception | Interceptor throws exception | Endpoint not called; resolver path executes |
+| Endpoint exception | Endpoint throws | Fault path executes; verify `handleFault` |
+| Cleanup | Success and fault requests | `afterCompletion` cleans up properly |
+| Mapping scope | Requests to mapping A and B | Interceptor runs only on configured chain |
+| Concurrent requests | Parallel requests | No mixed state or correlation IDs |
 
 ### 7.1. Probe interceptor
 
@@ -494,31 +494,31 @@ public class RecordingInterceptor implements EndpointInterceptor {
 }
 ~~~
 
-Trong test, tạo events không static và không share giữa test chạy song song. Đăng ký hai probe, gửi SOAP request qua MockWebServiceClient rồi assert order. Với lỗi giữa request chain, không giả định mọi interceptor sau điểm lỗi đã chạy.
+In tests, keep `events` non-static and unshared across parallel runs. Register two probes, send a SOAP request via `MockWebServiceClient`, and assert the event order. When an error occurs mid-chain, do not assume subsequent interceptors ran.
 
-### 7.2. Mapping scope và SmartEndpointInterceptor
+### 7.2. Mapping scope and SmartEndpointInterceptor
 
-SmartEndpointInterceptor cho phép quyết định interceptor có áp dụng cho message/endpoint cụ thể hay không. Các triển khai như PayloadRootSmartSoapEndpointInterceptor hoặc SoapActionSmartEndpointInterceptor phù hợp khi security/audit chỉ áp dụng cho namespace/action cụ thể. Test positive và negative scope:
+`SmartEndpointInterceptor` lets you decide whether an interceptor applies to a specific message or endpoint. Implementations like `PayloadRootSmartSoapEndpointInterceptor` or `SoapActionSmartEndpointInterceptor` fit cases where security or auditing applies only to specific namespaces or actions. Test both positive and negative scope:
 
-- QName V1: interceptor được gọi.
-- QName V2: không được gọi nếu policy chỉ bảo vệ V1.
-- SOAPAction khác: không áp dụng nếu action ngoài scope.
-- Default endpoint: xác định rõ interceptor scope, không vô tình bỏ qua security.
+- QName V1: interceptor is invoked.
+- QName V2: not invoked if policy only covers V1.
+- Different `SOAPAction`: skipped if action is out of scope.
+- Default endpoint: verify interceptor scope explicitly so security is not accidentally bypassed.
 
-Không dùng SmartEndpointInterceptor để thay authorization policy; selection condition không chứng minh caller được phép dùng operation.
+Never use `SmartEndpointInterceptor` as a substitute for authorization policy; matching a routing condition does not prove the caller is authorized to execute the operation.
 
-## 8. Kiểm tra WS-Security và interceptor ordering
+## 8. Testing WS-Security and interceptor ordering
 
-Nếu endpoint sử dụng Wss4jSecurityInterceptor, chỉ kiểm @Endpoint trả kết quả đúng là chưa đủ. Cần test:
+If an endpoint uses `Wss4jSecurityInterceptor`, testing that `@Endpoint` returns the expected output is not enough. Test that:
 
-1. Message hợp lệ có UsernameToken/Signature/Encryption được chấp nhận.
-2. Security Header thiếu hoặc sai bị từ chối trước endpoint.
-3. Signature validation chạy trước logic nghiệp vụ.
-4. Signed Body/Headers cover đúng dữ liệu được dùng.
-5. SOAP Fault khi validation fail được tạo theo SOAP version.
-6. Không có mapping khác bỏ qua interceptor.
+1. Valid messages with `UsernameToken`/Signature/Encryption are accepted.
+2. Missing or invalid Security Headers are rejected before the endpoint runs.
+3. Signature validation runs before business logic.
+4. Signed Body/Headers cover the exact data consumed.
+5. SOAP Faults on validation failure match the SOAP version.
+6. No alternate mapping bypasses the interceptor.
 
-### 8.1. Negative test: thiếu security header
+### 8.1. Negative test: missing security header
 
 ~~~java
 String requestXml = """
@@ -531,16 +531,16 @@ client.sendRequest(withPayload(new StringSource(requestXml)))
         .andExpect(clientOrSenderFault());
 ~~~
 
-Đoạn trên chỉ tạo Body và cố ý thiếu wsse:Security, phù hợp test required-security khi context bật inbound validation. Bổ sung assertion verify(orderService, never()).find(...). Nếu request không match endpoint mapping, Fault có thể đến từ dispatch chứ không phải WSS4J; positive control phải chứng minh cùng QName/route đi tới endpoint khi security header hợp lệ.
+This snippet builds only the Body and intentionally omits `wsse:Security`, suited for testing required security when inbound validation is active. Pair it with `verify(orderService, never()).find(...)`. Note that if the request fails to match an endpoint mapping, the Fault may come from dispatch rather than WSS4J; a positive control must prove the same QName/route reaches the endpoint when a valid security header is present.
 
-### 8.2. Positive test với signed SOAP thật
+### 8.2. Positive test with a real signed SOAP message
 
-Không tạo một wsse:Security rỗng rồi gọi đó là request đã bảo vệ. Positive integration test cần client ký message bằng test keystore/private key:
+Never create an empty `wsse:Security` element and call it a protected request. Positive integration tests require a client signing the message with a test keystore/private key:
 
 ~~~text
 Test SOAP sender:
   WebServiceTemplate + WSS4J outbound signature
-  private key test + signer certificate
+  test private key + signer certificate
 
 Spring-WS server context:
   same endpoint mapping + Wss4jSecurityInterceptor
@@ -551,58 +551,58 @@ Assertions:
   modified Body/signature -> SOAP Fault, endpoint not called
 ~~~
 
-Test response/Fault cần kiểm signed parts và trust identity, không chỉ có sự hiện diện của ds:Signature.
+Response and Fault tests must verify signed parts and trusted identity, not merely the presence of `ds:Signature`.
 
-### 8.3. Thứ tự bảo vệ message
+### 8.3. Message protection ordering
 
-Nếu interceptor mutate SOAP payload sau signature verification, nội dung nghiệp vụ dùng có thể khác nội dung đã ký. Test tamper và probe order nên chứng minh payload được xác thực là payload được consume, và outbound signature được áp dụng lên response cuối cùng.
+If an interceptor mutates the SOAP payload after signature verification, the business data consumed may differ from what was signed. Tamper tests and probe ordering must prove the verified payload is what gets consumed, and outbound signatures apply to the final response.
 
-TLS/mTLS và WS-Security là hai lớp độc lập. MockWebServiceClient không mở socket TLS; test trust/hostname/mTLS phải dùng embedded HTTPS server hoặc staging test riêng.
+TLS/mTLS and WS-Security are independent layers. `MockWebServiceClient` does not open TLS sockets; test trust, hostnames, and mTLS with an embedded HTTPS server or dedicated staging tests.
 
-## 9. Payload validation và endpoint mapping
+## 9. Payload validation and endpoint mapping
 
-PayloadValidatingInterceptor có thể validate request/response theo schema. Khi đăng ký, cần chỉ rõ:
+`PayloadValidatingInterceptor` validates requests and responses against a schema. When registering it, specify:
 
-- Schema dùng theo version/namespace.
-- Validation xảy ra trước hay sau transformation/interceptor khác.
-- validateRequest/validateResponse bật đúng.
-- Fault path khi XML không hợp lệ.
-- Không gọi domain khi request validation fail.
+- Schema used per version/namespace.
+- Whether validation runs before or after transformations or other interceptors.
+- Proper `validateRequest`/`validateResponse` flags.
+- Fault path on invalid XML.
+- Zero domain invocations when request validation fails.
 
-Một hệ thống phục vụ nhiều version có thể cần mapping riêng/interceptor scope theo version. Không gắn một schema validator toàn cục rồi mặc định mọi payload đều theo cùng XSD.
+Systems serving multiple versions may require per-version mappings or scoped interceptors. Never register a single global schema validator assuming every payload follows the same XSD.
 
-### 9.1. Contract test theo namespace và SOAP version
+### 9.1. Contract tests by namespace and SOAP version
 
-| Case | Request | Kỳ vọng |
+| Case | Request | Expected outcome |
 | --- | --- | --- |
-| V1 valid | QName V1, XSD V1 | Endpoint V1/compatibility chain |
-| V2 valid | QName V2, XSD V2 | Endpoint V2 |
-| Wrong namespace | Local name đúng, URI sai | Không route nhầm |
-| Unknown operation | QName/action không đăng ký | Dispatch Fault |
-| Wrong SOAPAction | Payload đúng, action sai | Mapping/Fault theo contract |
-| SOAP 1.1 | Envelope SOAP 1.1 | SOAP 1.1 semantics |
-| SOAP 1.2 | Envelope SOAP 1.2 | SOAP 1.2 semantics hoặc reject rõ |
-| Malformed XML | Không parse được | Parser/transport error, endpoint không gọi |
-| XSD violation | XML parse được nhưng sai contract | Validation Fault, no side effect |
+| V1 valid | V1 QName, V1 XSD | V1 endpoint / compatibility chain |
+| V2 valid | V2 QName, V2 XSD | V2 endpoint |
+| Wrong namespace | Right local name, wrong URI | Not misrouted |
+| Unknown operation | Unregistered QName/action | Dispatch Fault |
+| Wrong `SOAPAction` | Valid payload, wrong action | Mapping/Fault per contract |
+| SOAP 1.1 | SOAP 1.1 Envelope | SOAP 1.1 semantics |
+| SOAP 1.2 | SOAP 1.2 Envelope | SOAP 1.2 semantics or clear rejection |
+| Malformed XML | Unparseable | Parser/transport error; endpoint not called |
+| XSD violation | Parseable XML violating contract | Validation Fault, no side effects |
 
-MockWebServiceClient kiểm message-level behavior, nhưng HTTP Content-Type, SOAPAction transport header và servlet path cần kiểm ở HTTP integration layer.
+`MockWebServiceClient` exercises message-level behavior, while HTTP `Content-Type`, wire `SOAPAction` headers, and servlet paths must be tested at the HTTP integration layer.
 
-## 10. Exception resolver và Fault contract
+## 10. Exception resolvers and the Fault contract
 
-EndpointExceptionResolver chuyển exception trong server processing thành SOAP Fault. Test cần phân biệt:
+`EndpointExceptionResolver` converts server-processing exceptions into SOAP Faults. Tests must distinguish:
 
-- Validation/input faults: request không hợp lệ.
-- Security faults: WS-Security/authentication không đạt.
-- Authorization faults: identity hợp lệ nhưng không có quyền.
-- Business faults: nghiệp vụ từ chối theo contract.
-- Receiver/server faults: lỗi nội bộ hoặc dependency.
+- Validation/input faults: invalid request.
+- Security faults: failed WS-Security or authentication.
+- Authorization faults: valid identity lacking permissions.
+- Business faults: domain rejection per contract.
+- Receiver/server faults: internal or dependency failures.
 
-Không trả stack trace, SQL, alias keystore hoặc nội dung secret trong Fault detail. Kiểm SOAP 1.1 faultcode/faultstring và SOAP 1.2 Code/Reason/Detail nếu server hỗ trợ hai version.
+Never expose stack traces, SQL, keystore aliases, or secret data inside Fault details. Verify SOAP 1.1 `faultcode`/`faultstring` and SOAP 1.2 `Code`/`Reason`/`Detail` if the server supports both versions.
 
-### 10.1. Test không có side effect khi Fault
+### 10.1. Testing zero side effects on Faults
 
 ~~~text
-Given: endpoint service mock + transaction-aware repository test
+Given: mocked endpoint service + transaction-aware repository test
 When: invalid SOAP message is sent through MockWebServiceClient
 Then:
   expected Fault is returned
@@ -611,35 +611,35 @@ Then:
   no outbox/event is emitted
 ~~~
 
-Với request validation/security failure, domain không được chạy. Với business fault xảy ra sau khi endpoint chạy, transaction semantics phụ thuộc thiết kế; đừng assert rollback mặc định nếu operation cố ý ghi audit/rejection record.
+For request validation and security failures, domain logic must not run. For business faults raised after endpoint execution, transaction semantics depend on design; do not assume rollback if the operation intentionally persists an audit or rejection record.
 
-## 11. Test fixtures và tránh false positives
+## 11. Test fixtures and avoiding false positives
 
-Các lỗi khiến test pass giả:
+Mistakes that produce false-positive passes:
 
-1. QName sai nên endpoint không được tìm thấy; test thấy bất kỳ Fault nào và tưởng interceptor đã chặn.
-2. SOAPAction không khớp nên request rẽ sang mapping khác.
-3. Interceptor không được đăng ký vào mapping chain.
-4. Mock domain service không phải bean mà endpoint thực sự dùng.
-5. @Endpoint không được component-scan nhưng test chỉ gọi method trực tiếp.
-6. SOAP 1.1/1.2 mismatch khiến parser lỗi trước interceptor.
-7. Fault matcher quá rộng, không assert fault code/detail.
-8. Test chỉ kiểm HTTP 500 mà không đọc SOAP Fault.
+1. Wrong QName causes endpoint lookup to fail; test sees any Fault and assumes the interceptor blocked it.
+2. Mismatched `SOAPAction` routes the request to a different mapping.
+3. Interceptor is not registered on the mapping chain.
+4. Mocked domain service is not the bean actually injected into the endpoint.
+5. `@Endpoint` is excluded from component scan while tests call its Java method directly.
+6. SOAP 1.1/1.2 mismatch causes parser failure before interceptors run.
+7. Overly broad Fault matcher fails to assert fault code or detail.
+8. Test checks only HTTP 500 without reading the SOAP Fault.
 
-### 11.1. Positive control và negative control
+### 11.1. Positive controls and negative variants
 
-| Positive control | Negative biến thể |
+| Positive control | Negative variant |
 | --- | --- |
-| QName đúng, endpoint được gọi | QName URI sai |
-| SOAPAction đúng | SOAPAction sai/thiếu |
-| Security Header/Signature hợp lệ | Header thiếu/signature hỏng |
-| Schema hợp lệ | Sai datatype/cardinality |
-| Header hợp lệ | Header missing/wrong namespace |
-| Response JAXB hợp lệ | Endpoint return type không serialize được |
+| Valid QName, endpoint invoked | Wrong QName URI |
+| Valid `SOAPAction` | Wrong/missing `SOAPAction` |
+| Valid Security Header/Signature | Missing header / broken signature |
+| Schema-valid payload | Wrong datatype/cardinality |
+| Valid Header | Missing header / wrong namespace |
+| Valid JAXB response | Unserializable endpoint return type |
 
-Chỉ thay một điều kiện tại một thời điểm. Assert response, endpoint identity, service invocation count và interceptor event trace.
+Change only one condition at a time. Assert the response, endpoint identity, service invocation count, and interceptor event trace.
 
-### 11.2. Test source-of-truth cho endpoint signature
+### 11.2. Source-of-truth fixture layout for endpoint signatures
 
 ~~~text
 src/test/resources/soap/
@@ -656,123 +656,123 @@ src/test/resources/soap/
     receiver-fault.xml
 ~~~
 
-Tên/folder trên là cấu trúc gợi ý. Fixture nên thể hiện SOAP Body/Header thật và được đối chiếu XSD/WSDL. Không generate mọi request fixture từ cùng JAXB class đang test, vì cùng một sai sót model có thể làm producer test và expected result sai giống nhau.
+This folder/file layout is illustrative. Fixtures should represent real SOAP Bodies/Headers cross-checked against XSD/WSDL. Do not generate all request fixtures from the same JAXB classes under test, since a single model defect would corrupt both producer tests and expected fixtures identically.
 
-## 12. Khi nào cần embedded HTTP server?
+## 12. When is an embedded HTTP server needed?
 
-MockWebServiceClient kiểm dispatch/message pipeline trong Spring-WS, không kiểm:
+`MockWebServiceClient` tests dispatching and the Spring-WS message pipeline; it does not test:
 
-- HTTP route/context path trong servlet container.
-- Request Content-Type và SOAPAction trên wire.
-- HTTP authentication, TLS/mTLS, reverse proxy.
-- Connection errors/timeouts và response status.
-- Container filters/compression nếu có.
+- HTTP route/context path in a servlet container.
+- Wire `Content-Type` and `SOAPAction` headers.
+- HTTP authentication, TLS/mTLS, and reverse proxies.
+- Connection errors/timeouts and HTTP status codes.
+- Container filters or compression if configured.
 
-Dùng embedded servlet container hoặc test environment cho các contract transport này. Gửi SOAP bytes/HTTP headers thật, assert response Content-Type/status và parse SOAP envelope/Fault.
+Use an embedded servlet container or dedicated test environment for these transport contracts. Send real SOAP bytes and HTTP headers, assert response `Content-Type` and status, and parse the SOAP envelope/Fault.
 
-### 12.1. Ranh giới test
+### 12.1. Test boundaries
 
-| Điều cần test | Công cụ phù hợp |
+| What to test | Right tool |
 | --- | --- |
-| Endpoint/interceptor/mapping | MockWebServiceClient |
-| Client template request XML | MockWebServiceServer |
+| Endpoints, interceptors, mappings | `MockWebServiceClient` |
+| Client template request XML | `MockWebServiceServer` |
 | JAXB/XSD binding | Marshal/unmarshal/schema tests |
-| HTTP SOAPAction/Content-Type/path | Embedded HTTP server |
-| TLS/mTLS/certificate chain | Embedded HTTPS test setup |
-| WS-Security signature/encryption | WSS4J test keys + SOAP integration |
+| HTTP `SOAPAction`/`Content-Type`/path | Embedded HTTP server |
+| TLS/mTLS/certificate chains | Embedded HTTPS test setup |
+| WS-Security signatures/encryption | WSS4J test keys + SOAP integration |
 | Reverse proxy headers | Staging/contract topology tests |
 
-Không cố dùng mock message context để kết luận TLS hoặc proxy behavior đã được xác minh.
+Never use a mock message context to claim TLS or proxy behavior has been verified.
 
-## 13. Concurrency, state và transaction trong test server
+## 13. Concurrency, state, and transactions in server tests
 
-Spring endpoint/interceptor thường là singleton bean. Vì vậy:
+Spring endpoints and interceptors are typically singleton beans. Therefore:
 
-- Không lưu request-specific mutable state trong field của endpoint/interceptor.
-- MessageContext chỉ có vòng đời trong một exchange.
-- ThreadLocal phải cleanup dù success, Fault hay exception.
-- Test nhiều requests đồng thời để bắt state leakage/correlation mix-up.
-- Transaction boundary phải rõ: interceptor chạy trước endpoint transaction có thể chưa ở trong transaction; post-processing có thể diễn ra sau service transaction theo proxy/lifecycle.
-- Nếu interceptor publish event, dùng outbox/transaction strategy phù hợp; không giả định interceptor Fault tự rollback side effect đã commit.
+- Never store request-specific mutable state in endpoint or interceptor fields.
+- `MessageContext` lives only for a single exchange.
+- `ThreadLocal` values must be cleaned up across success, Fault, and exception paths.
+- Test concurrent requests to catch state leaks or correlation mix-ups.
+- Clarify transaction boundaries: interceptors before the endpoint may run outside the transaction; post-processing may run after the service transaction commits depending on proxies/lifecycle.
+- If an interceptor emits events, use an outbox/transaction strategy; never assume an interceptor Fault rolls back already committed side effects.
 
-Test concurrency có thể dùng executor/latches với số request hữu hạn, service stub có barrier và assertions per request ID. Tránh dùng static event lists làm test flake khi chạy parallel.
+Concurrency tests can use executors/latches with bounded request counts, a service stub with barriers, and per-request-ID assertions. Avoid static event lists that cause flakiness under parallel execution.
 
-## 14. Ma trận kiểm thử server tổng hợp
+## 14. Comprehensive server test matrix
 
-| ID | Kịch bản | Kết quả cần chứng minh |
+| ID | Scenario | Outcome to prove |
 | --- | --- | --- |
-| MAP-01 | QName V1 hợp lệ | Đúng handler V1 |
-| MAP-02 | QName V2 hợp lệ | Đúng handler V2 |
-| MAP-03 | Sai namespace, cùng localPart | Không route nhầm |
-| MAP-04 | SOAPAction đúng/sai | Mapping action đúng |
-| MAP-05 | QName/action mâu thuẫn | Conflict policy rõ, không endpoint tùy tiện |
-| INT-01 | Interceptor request order | Đúng thứ tự chain |
-| INT-02 | Response reverse order | Đúng chiều post-processing |
-| INT-03 | Interceptor trả false | Endpoint không chạy |
-| INT-04 | Interceptor request throws | Resolver/Fault đúng |
-| INT-05 | Endpoint throws | Fault chain và cleanup đúng |
-| INT-06 | Mapping scope | Interceptor chỉ chạy cho endpoint được chỉ định |
-| SIG-01 | JAXB @RequestPayload | DTO được bind đúng |
-| SIG-02 | SOAP Header parameter | Header QName/value bind đúng |
-| SIG-03 | @XPathParam | Namespace binding đúng |
-| SIG-04 | Unsupported signature/return | Dispatch/adapter failure rõ ràng |
-| SEC-01 | Missing WS-Security | Fault, no domain invocation |
-| SEC-02 | Valid signature | Endpoint được gọi đúng một lần |
-| SEC-03 | Tampered signature | Fault, no side effect |
-| VAL-01 | XSD valid | Endpoint tiếp tục |
-| VAL-02 | XSD invalid | Validation Fault, no side effect |
-| FAULT-01 | Business Fault | Correct SOAP fault code/detail |
-| FAULT-02 | Server exception | Generic receiver Fault, no leak |
-| SOAP-01 | SOAP 1.1 | Contract behavior đúng |
-| SOAP-02 | SOAP 1.2 | Contract behavior đúng hoặc reject rõ |
-| HTTP-01 | Wrong Content-Type/SOAPAction | Transport/binding response đúng |
+| MAP-01 | Valid V1 QName | Routes to V1 handler |
+| MAP-02 | Valid V2 QName | Routes to V2 handler |
+| MAP-03 | Wrong namespace, same `localPart` | Not misrouted |
+| MAP-04 | Valid/invalid `SOAPAction` | Action mapping behaves accurately |
+| MAP-05 | Conflicting QName/`SOAPAction` | Clear conflict policy; no arbitrary endpoint |
+| INT-01 | Interceptor request order | Follows chain registration order |
+| INT-02 | Response reverse order | Unwinds in reverse order |
+| INT-03 | Interceptor returns `false` | Endpoint never runs |
+| INT-04 | Interceptor request throws | Endpoint skipped; resolver path runs |
+| INT-05 | Endpoint throws | Fault chain and cleanup execute |
+| INT-06 | Mapping scope | Interceptor runs only on targeted endpoints |
+| SIG-01 | JAXB `@RequestPayload` | DTO binds properly |
+| SIG-02 | SOAP Header parameter | Header QName/value binds properly |
+| SIG-03 | `@XPathParam` | Namespace binding works |
+| SIG-04 | Unsupported signature/return | Clear dispatch/adapter failure |
+| SEC-01 | Missing WS-Security | Fault, zero domain invocations |
+| SEC-02 | Valid signature | Endpoint called exactly once |
+| SEC-03 | Tampered signature | Fault, zero side effects |
+| VAL-01 | XSD valid | Endpoint proceeds |
+| VAL-02 | XSD invalid | Validation Fault, zero side effects |
+| FAULT-01 | Business Fault | Right SOAP fault code/detail |
+| FAULT-02 | Server exception | Generic receiver Fault, no leaks |
+| SOAP-01 | SOAP 1.1 | Contract behavior accurate |
+| SOAP-02 | SOAP 1.2 | Contract behavior accurate or clearly rejected |
+| HTTP-01 | Wrong `Content-Type`/`SOAPAction` | Proper transport/binding response |
 | HTTP-02 | TLS/mTLS | Embedded HTTPS validation |
-| CONC-01 | Concurrent requests | Không rò state/context |
+| CONC-01 | Concurrent requests | Zero state/context leakage |
 
-## 15. Bài tập thực hành
+## 15. Hands-on exercises
 
-1. Tạo endpoint V1/V2 cùng localPart nhưng namespace khác; gửi prefix khác nhau nhưng URI đúng và URI lạ.
-2. Tạo method @SoapAction, kiểm SOAPAction đúng, sai và thiếu; xác định SOAP 1.1/1.2 behavior.
-3. Đăng ký hai RecordingInterceptor, assert request forward và response reverse order; làm endpoint throw để xác minh fault path.
-4. Tạo partner guard interceptor trả false khi Header thiếu; assert Fault và service method không được gọi.
-5. Viết method dùng JAXB @RequestPayload, SoapHeader và @XPathParam; test namespace/prefix.
-6. Cho endpoint trả object chưa được adapter hỗ trợ; xác định lỗi response serialization và Fault.
-7. Gửi signed request hợp lệ và tampered; valid gọi service, invalid Fault và không side effect.
-8. Gửi XML well-formed nhưng vi phạm XSD; xác minh validation interceptor chặn endpoint.
-9. Tạo business Fault và receiver Fault cho SOAP 1.1/1.2; assert code/reason/detail và không rò stack trace.
-10. Đăng ký interceptor chỉ áp dụng namespace V1; test V1 và V2 để xác minh scope.
-11. Khởi động embedded server trên port động; gửi SOAP qua HTTP thật với Content-Type/SOAPAction khác nhau.
-12. Gửi request đồng thời với correlation khác nhau; xác minh không trộn header, principal, MessageContext hoặc event trace.
+1. Build V1/V2 endpoints with the same `localPart` and different namespaces; send requests with varying prefixes and valid vs unknown URIs.
+2. Create a `@SoapAction` method; test valid, wrong, and missing `SOAPAction`; compare SOAP 1.1 and 1.2 behavior.
+3. Register two `RecordingInterceptor`s, assert forward request and reverse response order, then throw from the endpoint to verify the fault path.
+4. Build a partner guard interceptor returning `false` when a Header is missing; assert the Fault and that the service method is never invoked.
+5. Write a method combining JAXB `@RequestPayload`, `SoapHeader`, and `@XPathParam`; test changing prefixes and namespaces.
+6. Have an endpoint return an object unsupported by the adapter; inspect the response serialization error and resulting Fault.
+7. Send valid signed and tampered requests; verify valid calls the service while invalid returns a Fault with no side effects.
+8. Send well-formed XML violating the XSD; confirm the validation interceptor blocks the endpoint.
+9. Trigger business Faults and receiver Faults for SOAP 1.1/1.2; assert code/reason/detail and zero leaked stack traces.
+10. Register an interceptor scoped only to the V1 namespace; test V1 and V2 requests to verify scoping.
+11. Start an embedded server on a random port; send real HTTP SOAP requests with varying `Content-Type` and `SOAPAction` headers.
+12. Send concurrent requests with distinct correlation IDs; verify headers, principals, `MessageContext`, and event traces never bleed across requests.
 
-## 16. Checklist review endpoint và test suite
+## 16. Endpoint and test suite review checklist
 
-| Nhóm | Điều kiện đạt |
+| Group | Acceptance criteria |
 | --- | --- |
-| **Mapping** | QName/SOAPAction/path mapping rõ và có negative tests |
-| **Precedence** | Mapping order/default endpoint không che route lỗi |
-| **Interceptor registration** | Chain gắn đúng mapping/endpoint scope |
-| **Lifecycle** | Request, response, Fault và afterCompletion được kiểm riêng |
-| **Blocking** | handleRequest=false thực sự ngăn endpoint invocation |
-| **Signature** | RequestPayload, SoapHeader, XPathParam và return type đúng adapter |
-| **JAXB/OXM** | Generated models/unmarshaller được cấu hình và test từ XML fixture |
-| **SOAP version** | SOAP 1.1/1.2 behavior được công bố và kiểm thử |
-| **Security** | WS-Security validation trước business logic; signed parts cover data được dùng |
-| **Validation** | XSD source/target phù hợp mapping và validation scope |
-| **Fault handling** | Fault code/detail đúng contract, không rò nội bộ |
-| **Side effects** | Invalid/security failures không gọi domain hoặc commit nghiệp vụ |
-| **Test realism** | MockWebServiceClient cho message pipeline; embedded HTTP/TLS cho transport |
-| **Concurrency** | Singleton endpoint/interceptor không chứa mutable request state |
-| **Observability** | Correlation/mapping/endpoint/error category được log có kiểm soát |
-| **Fixtures** | XML fixtures độc lập DTO, namespace-aware, đại diện contract versions |
+| **Mapping** | QName/SOAPAction/path mappings explicit with negative tests |
+| **Precedence** | Mapping order/default endpoint never masks routing errors |
+| **Interceptor registration** | Chains bound to the right mapping/endpoint scope |
+| **Lifecycle** | Request, response, Fault, and `afterCompletion` tested separately |
+| **Blocking** | `handleRequest=false` genuinely prevents endpoint invocation |
+| **Signature** | `RequestPayload`, `SoapHeader`, `XPathParam`, and return types match adapter |
+| **JAXB/OXM** | Generated models/unmarshaller configured and tested with XML fixtures |
+| **SOAP version** | SOAP 1.1/1.2 behaviors documented and tested |
+| **Security** | WS-Security validation runs before business logic; signed parts cover used data |
+| **Validation** | XSD source/target match mapping and validation scope |
+| **Fault handling** | Fault code/detail match contract with zero internal leaks |
+| **Side effects** | Invalid/security failures never call domain logic or commit changes |
+| **Test realism** | `MockWebServiceClient` for message pipeline; embedded HTTP/TLS for transport |
+| **Concurrency** | Singleton endpoints/interceptors hold no mutable request state |
+| **Observability** | Correlation/mapping/endpoint/error categories logged safely |
+| **Fixtures** | XML fixtures independent of DTOs, namespace-aware, versioned per contract |
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Spring Web Services Reference 4.1.4 — Endpoint mappings](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): EndpointMapping, EndpointInvocationChain, @PayloadRoot, @SoapAction và interceptor chain.
-- [Spring-WS Reference 4.1.4 — Server-side Testing](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): MockWebServiceClient, RequestCreators, ResponseMatchers và integration tests.
-- [MockWebServiceClient API 4.1.x](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/MockWebServiceClient.html): tạo client từ ApplicationContext hoặc receiver/message factory.
-- [EndpointInterceptor API 4.1.x](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html): lifecycle request/response/Fault/afterCompletion.
-- [EndpointMapping API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointMapping.html): endpoint selection và invocation chain.
+- [Spring Web Services Reference 4.1.4 — Endpoint mappings](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): `EndpointMapping`, `EndpointInvocationChain`, `@PayloadRoot`, `@SoapAction`, and interceptor chains.
+- [Spring-WS Reference 4.1.4 — Server-side Testing](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): `MockWebServiceClient`, `RequestCreators`, `ResponseMatchers`, and integration tests.
+- [MockWebServiceClient API 4.1.x](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/MockWebServiceClient.html): creating clients from `ApplicationContext` or receiver/message factory.
+- [EndpointInterceptor API 4.1.x](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html): request/response/Fault/`afterCompletion` lifecycle.
+- [EndpointMapping API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointMapping.html): endpoint selection and invocation chains.
 - [PayloadRoot API 4.1.x](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/annotation/PayloadRoot.html): QName-based method mapping.
-- [W3C SOAP 1.2 Part 1](https://www.w3.org/TR/soap12-part1/): Envelope, Header, Body, processing model và Fault.
+- [W3C SOAP 1.2 Part 1](https://www.w3.org/TR/soap12-part1/): Envelope, Header, Body, processing model, and Fault.
 
-**Kết luận:** Kiểm thử máy chủ Spring-WS phải xác nhận toàn bộ đường dispatch, không chỉ gọi endpoint method trực tiếp. EndpointMapping chọn handler và interceptor chain; interceptor có lifecycle request/response/Fault với thứ tự xác định; EndpointAdapter bind chữ ký method từ payload, SOAP Header hoặc XPath. MockWebServiceClient là công cụ chính để kiểm message pipeline, còn embedded HTTP/TLS tests cần thiết cho transport behavior. Khi suite có positive/negative cases cho QName, SOAPAction, interceptor order/blocking, JAXB/header binding, WS-Security, XSD và Fault, nhóm phát triển có thể phát hiện sớm endpoint route sai, interceptor bị bỏ sót và method signature lệch contract trước khi tích hợp đối tác.
+**Conclusion:** Spring-WS server testing must verify the entire dispatch path, not just direct endpoint method calls. `EndpointMapping` selects the handler and interceptor chain; interceptors follow a deterministic request/response/Fault lifecycle; `EndpointAdapter` binds method signatures from payloads, SOAP Headers, or XPath. `MockWebServiceClient` is the core tool for testing the message pipeline, while embedded HTTP/TLS tests remain essential for transport behavior. When a suite covers positive and negative cases for QNames, `SOAPAction`, interceptor ordering/blocking, JAXB/header binding, WS-Security, XSD, and Faults, teams catch misrouted endpoints, missing interceptors, and signature contract drift early—before partner integration.

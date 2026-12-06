@@ -1,79 +1,79 @@
-# Phân biệt thông tin điều phối kỹ thuật với cập nhật cho quản lý
+# Distinguishing Technical Coordination Info from Management Updates
 
-> **Chương:** Truyền thông nội bộ  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Internal Communications  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-**Tình huống mở đầu.** Một dịch vụ thanh toán đang timeout. Trong kênh điều phối kỹ thuật, các kỹ sư trao đổi về p99, connection pool, retry budget, provider request IDs, circuit breaker và kết quả từng phép kiểm tra. Một quản lý cấp cao hỏi: “Khách hàng đang bị ảnh hưởng thế nào, chúng ta đang làm gì, cần tôi quyết định điều gì và khi nào có cập nhật tiếp theo?” Người trực chuyển nguyên đoạn log và thuật ngữ kỹ thuật vào bản tin quản lý. Người nhận không biết mức độ ảnh hưởng, rủi ro kinh doanh, quyết định cần đưa ra hoặc việc gì đang chặn phục hồi.
+**Opening Scenario.** A payment service is timing out. In the technical coordination channel, engineers discuss p99, connection pools, retry budgets, provider request IDs, circuit breakers, and test outputs. A senior manager asks: “How are customers impacted, what are we doing, what do you need me to decide, and when is the next update?” The on-call pastes raw log snippets and technical jargon into the management update. Recipients cannot tell the severity of impact, business risk, required decisions, or what is blocking recovery.
 
-Trong incident, đội kỹ thuật và quản lý cần cùng một bức tranh sự thật, nhưng họ cần thông tin ở độ chi tiết và cách trình bày khác nhau:
+During an incident, engineering and management need the same factual picture, yet they need information at different depths and in different framing:
 
-- **Thông tin điều phối kỹ thuật** giúp những người đang ứng phó hiểu trạng thái hệ thống, giả thuyết, evidence, hành động, phụ thuộc, giới hạn và bước kiểm tra kế tiếp.
-- **Cập nhật cho quản lý** giúp người có trách nhiệm quản trị hiểu tác động tới khách hàng/dịch vụ, xu hướng, rủi ro, phương án, quyết định cần hỗ trợ, nguồn lực và thời điểm cập nhật tiếp.
+- **Technical coordination info** helps responders understand system state, hypotheses, evidence, actions, dependencies, limits, and next verification steps.
+- **Management updates** help leaders with governance responsibility understand customer/service impact, trends, risks, options, decisions needing support, resources, and next update timing.
 
-Đây là hai góc nhìn của cùng một incident, không phải hai phiên bản sự thật. Cập nhật cho quản lý cần rút gọn chi tiết nhưng vẫn giữ đúng trạng thái xác minh, uncertainty, phạm vi và thời điểm. Không được biến “đang điều tra” thành “đã xác định nguyên nhân”, hoặc biến ETA dự kiến thành lời hứa.
+These are two views of the same incident, not two versions of the truth. Management updates must condense technical details while preserving verification status, uncertainty, scope, and timestamps. Never turn “investigating” into “cause identified,” or turn a rough ETA into a commitment.
 
-Trong DEVOPS_INCIDENT_MANAGEMENT, Incident Commander chịu trách nhiệm duy trì nhịp điều phối và bảo đảm các nhóm có thể hành động. Technical Lead và workstream leads cung cấp dữ liệu kỹ thuật; Communications Lead hoặc incident scribe giúp chuyển thông tin thành bản cập nhật phù hợp; quản lý hỗ trợ quyết định, ưu tiên, nguồn lực và xử lý phụ thuộc vượt quyền của đội ứng phó.
+In DEVOPS_INCIDENT_MANAGEMENT, the Incident Commander is responsible for maintaining coordination cadence and keeping teams able to act. The Technical Lead and workstream leads supply technical data; the Communications Lead or incident scribe helps turn information into tailored updates; management supports decisions, priorities, resources, and resolving dependencies beyond the response team's authority.
 
-**Kết quả học tập:** Sau bài này, người học có thể:
+**Learning Outcomes:** After this lesson, learners will be able to:
 
-1. Giải thích mục đích và audience của thông tin điều phối kỹ thuật và cập nhật cho quản lý.
-2. Chọn đúng mức chi tiết theo vai trò và quyết định cần hỗ trợ.
-3. Tóm tắt technical facts thành customer/service impact, risk và response status.
-4. Phân biệt confirmed facts, observations, hypotheses, unknowns và estimates.
-5. Viết cập nhật quản lý ngắn gọn có trạng thái, tác động, hành động, rủi ro và next update.
-6. Viết cập nhật kỹ thuật có evidence, scope, owner, action và checkpoint.
-7. Duy trì một timeline/decision log chung, tránh hai kênh có hai sự thật.
-8. Thiết lập cadence và trigger cập nhật theo thay đổi có ý nghĩa.
-9. Nêu rõ quyết định cần quản lý hỗ trợ và deadline thực tế.
-10. Tránh đưa raw logs, secrets, PII hoặc chi tiết nhạy cảm vào sai kênh.
-11. Điều phối escalation, handoff và cập nhật khi scope/severity thay đổi.
-12. Kiểm tra chất lượng truyền thông bằng tabletop và review sau incident.
+1. Explain the purpose and audience of technical coordination info and management updates.
+2. Select the right detail level by role and decision needed.
+3. Translate technical facts into customer/service impact, risk, and response status.
+4. Distinguish confirmed facts, observations, hypotheses, unknowns, and estimates.
+5. Write concise management updates with status, impact, actions, risks, and next update.
+6. Write technical updates with evidence, scope, owners, actions, and checkpoints.
+7. Maintain one shared timeline/decision log, avoiding two channels holding two truths.
+8. Set update cadence and triggers around meaningful changes.
+9. Clearly state decisions needing management support and realistic deadlines.
+10. Avoid putting raw logs, secrets, PII, or sensitive details into the wrong channel.
+11. Coordinate escalation, handoffs, and updates when scope/severity changes.
+12. Verify communication quality through tabletops and post-incident reviews.
 
-## 1. Hai nhóm người đọc, hai nhu cầu khác nhau
+## 1. Two Reader Groups, Two Different Needs
 
-Thông tin cần thiết phụ thuộc vào việc người nhận phải làm gì tiếp theo.
+Needed information depends on what the recipient must do next.
 
-| Chiều | Điều phối kỹ thuật | Cập nhật cho quản lý |
+| Dimension | Technical Coordination | Management Update |
 | --- | --- | --- |
 | Audience | IC, Technical Lead, on-call, workstream leads, operators, vendor engineers | Service Owner, engineering/business leaders, executives, risk owners |
-| Mục tiêu | Điều tra, phối hợp, thực hiện và xác minh hành động | Hiểu tác động, đánh giá rủi ro, quyết định ưu tiên/nguồn lực |
-| Câu hỏi chính | Điều gì đang xảy ra trong hệ thống và phép kiểm tra tiếp theo là gì? | Ai/điều gì bị ảnh hưởng, mức độ ra sao và cần quyết định gì? |
-| Chi tiết | Metrics, traces, request IDs, component, hypotheses, commands/results | User journey, scope, severity, trend, mitigation, risk, decision |
-| Ngôn ngữ | Chính xác theo component/protocol/telemetry | Ngôn ngữ dịch vụ, khách hàng, kinh doanh và rủi ro |
-| Nhịp cập nhật | Theo checkpoint kỹ thuật và thay đổi evidence | Theo cadence quản trị và sự kiện làm thay đổi tác động/decision |
-| Đầu ra | Action, owner, evidence, technical decision | Decision/approval, resource allocation, escalation, stakeholder alignment |
+| Goal | Investigate, coordinate, execute, and verify actions | Understand impact, assess risk, decide priorities/resources |
+| Primary question | What is happening in the system and what is the next check? | Who/what is affected, how severely, and what decision is needed? |
+| Details | Metrics, traces, request IDs, components, hypotheses, commands/results | User journey, scope, severity, trend, mitigation, risk, decisions |
+| Language | Precise to component/protocol/telemetry | Service, customer, business, and risk language |
+| Update cadence | Driven by technical checkpoints and evidence changes | Driven by governance cadence and events changing impact/decisions |
+| Output | Actions, owners, evidence, technical decisions | Decisions/approvals, resource allocation, escalation, stakeholder alignment |
 
-### 1.1. Điều phối kỹ thuật cần khả năng hành động
+### 1.1. Technical Coordination Needs Actionability
 
-Một kỹ sư đọc cập nhật kỹ thuật phải biết:
+An engineer reading a technical update must know:
 
-- Thành phần và scope nào đang lỗi;
-- Evidence nào đã xác minh, evidence nào chưa đủ;
-- Giả thuyết nào đang được kiểm tra;
-- Ai đang sở hữu từng workstream;
-- Hành động nào đã chạy và kết quả ra sao;
-- Có rủi ro hoặc dependency nào cần phối hợp;
-- Checkpoint tiếp theo là lúc nào và ai chịu trách nhiệm.
+- Which component and scope are failing;
+- Which evidence is verified vs insufficient;
+- Which hypotheses are being tested;
+- Who owns each workstream;
+- Which actions ran and their results;
+- Which risks or dependencies require coordination;
+- When the next checkpoint is and who is accountable.
 
-### 1.2. Quản lý cần khả năng quyết định
+### 1.2. Management Needs Decision Capability
 
-Một quản lý đọc cập nhật phải biết:
+A manager reading an update must know:
 
-- Dịch vụ hoặc hành trình nào bị ảnh hưởng;
-- Khách hàng, khu vực, giao dịch hoặc nhóm người dùng nào bị tác động;
-- Mức độ và xu hướng đang tăng, giảm hay ổn định;
-- Đội ứng phó đang làm gì để giảm tác động;
-- Rủi ro lớn nhất còn lại;
-- Có quyết định, ưu tiên hoặc nguồn lực nào cần họ hỗ trợ;
-- Khi nào có bản cập nhật tiếp theo.
+- Which service or journey is affected;
+- Which customers, regions, transactions, or user groups are impacted;
+- Severity and trend (worsening, improving, or stable);
+- What the response team is doing to reduce impact;
+- Biggest remaining risks;
+- Whether any decisions, priorities, or resources need their support;
+- When the next update will arrive.
 
-### 1.3. Không phải mọi quản lý đều cần cùng một bản tin
+### 1.3. Not Every Manager Needs the Same Brief
 
-Service Owner có thể cần chi tiết về SLO, dependency và recovery gates. Executive sponsor có thể cần impact, business exposure, customer communication và decision requests. Business continuity/risk owner có thể cần thời gian gián đoạn, phương án thay thế và nghĩa vụ thông báo. Phân nhóm audience thay vì gửi một bản tin quá dài cho tất cả.
+A Service Owner may need SLO, dependency, and recovery gate details. An Executive Sponsor may need impact, business exposure, customer communications, and decision requests. A Business Continuity/Risk Owner may need outage duration, fallback options, and notification obligations. Segment audiences rather than sending one overly long message to everyone.
 
-## 2. Hai góc nhìn nhưng một nguồn sự thật
+## 2. Two Views, One Source of Truth
 
-Không duy trì hai timeline độc lập. Incident cần một nguồn ghi nhận chuẩn cho facts, decisions, actions và timestamps; từ đó tạo các bản cập nhật phù hợp với audience.
+Do not maintain two independent timelines. An incident needs one authoritative record for facts, decisions, actions, and timestamps; from it, generate audience-appropriate updates.
 
 ~~~mermaid
 flowchart TD
@@ -87,152 +87,152 @@ flowchart TD
     B --> G["Customer / stakeholder communications as approved"]
 ~~~
 
-### 2.1. Nguồn chuẩn cần giữ
+### 2.1. Authoritative Source Contents
 
-- Incident ID và severity hiện tại;
-- Thời điểm bắt đầu/ghi nhận và time zone;
+- Incident ID and current severity;
+- Start/detection time and time zone;
 - Scope/affected cohorts;
-- Confirmed facts và nguồn;
-- Hypotheses/unknowns cùng owner;
-- Actions, owners, results và checkpoint;
-- Decisions, approvers, scope và stop conditions;
+- Confirmed facts and sources;
+- Hypotheses/unknowns with owners;
+- Actions, owners, results, and checkpoints;
+- Decisions, approvers, scope, and stop conditions;
 - Current mitigation/recovery stage;
 - Customer/stakeholder update references.
 
-### 2.2. Bản cập nhật là một phép chiếu
+### 2.2. Updates Are Projections
 
-Cập nhật kỹ thuật chọn evidence và hành động cần thiết cho workstream. Cập nhật quản lý chọn impact, trend, risk và decision cần thiết. Hai bản tin có thể khác độ dài và thuật ngữ nhưng không được khác:
+Technical updates project evidence and actions needed for workstreams. Management updates project impact, trend, risk, and needed decisions. The two notices may differ in length and vocabulary, but must never differ on:
 
-- Severity đã được xác nhận;
-- Phạm vi ảnh hưởng;
-- Thời điểm và trạng thái hiện tại;
-- Việc đã hoàn thành/chưa hoàn thành;
-- Rủi ro/unknown;
-- Decision đã được phê duyệt.
+- Confirmed severity;
+- Impact scope;
+- Current timestamp and state;
+- Completed/incomplete work;
+- Risks/unknowns;
+- Approved decisions.
 
-### 2.3. Nếu phát hiện thông tin mâu thuẫn
+### 2.3. When Conflicting Information Is Found
 
-Ghi nhận mâu thuẫn trong incident record, xác định nguồn và thời điểm của từng thông tin, chỉ định owner xác minh. Tạm thời diễn đạt phần chưa chắc chắn là unknown hoặc conflicting evidence. Không tự chọn phiên bản thuận tiện cho bản tin quản lý.
+Log the conflict in the incident record, identify the source and timestamp of each claim, and assign an owner to verify. Temporarily phrase the uncertain item as unknown or conflicting evidence. Do not pick the most convenient version for the management brief.
 
-## 3. Chuyển từ chi tiết kỹ thuật sang tác động dịch vụ
+## 3. Translating Technical Details into Service Impact
 
-Quản lý không cần đọc raw metrics để hiểu tác động. Người viết cần nối technical signal với hành trình hoặc khả năng phục vụ.
+Managers do not need to read raw metrics to understand impact. Writers must connect technical signals to user journeys or service capability.
 
-| Chi tiết kỹ thuật | Cách diễn giải cho quản lý |
+| Technical Detail | Management Translation |
 | --- | --- |
-| p99 authorization latency tăng | Một số khách hàng phải chờ lâu hơn khi thanh toán; tỷ lệ hoàn tất đúng hạn đang giảm |
-| Provider trả 429 theo merchant account | Nhà cung cấp đang giới hạn một phần yêu cầu; khả năng xử lý giao dịch bị giảm trong phạm vi account bị ảnh hưởng |
-| Connection pool wait tăng | Ứng dụng đang phải chờ kết nối tới dependency, làm tăng timeout |
-| Queue oldest age tăng | Một số công việc nền đang chậm xử lý; thông báo/cập nhật có thể đến muộn |
-| Database replication lag tăng | Dữ liệu ở bản sao đọc có thể chưa cập nhật kịp; đội dữ liệu đang giữ các thao tác phụ thuộc consistency |
-| Circuit breaker mở | Hệ thống đang chủ động hạn chế gọi dependency để ngăn lỗi lan rộng |
-| DLQ tăng | Một số message không thể xử lý tự động và cần được phân loại/đối soát |
-| DNS SERVFAIL ở resolver cụ thể | Một số workload không phân giải được địa chỉ dịch vụ qua resolver đó |
+| p99 authorization latency elevated | Some customers wait longer at checkout; on-time completion rate is dropping |
+| Provider returning 429 per merchant account | Provider is throttling part of requests; transaction throughput reduced for affected accounts |
+| Connection pool wait increasing | App is waiting on connections to a dependency, increasing timeouts |
+| Queue oldest age increasing | Some background tasks are delayed; notifications/updates may arrive late |
+| Database replication lag increasing | Read replicas may have stale data; data team is holding consistency-dependent actions |
+| Circuit breaker open | System is proactively limiting dependency calls to stop error propagation |
+| DLQ growing | Some messages cannot process automatically and require triage/reconciliation |
+| DNS SERVFAIL on specific resolver | Certain workloads cannot resolve service addresses through that resolver |
 
-### 3.1. Giữ số đo khi nó giúp quyết định
+### 3.1. Keep Metrics When They Help Decisions
 
-Không loại bỏ mọi số liệu. Tỷ lệ giao dịch hoàn tất, số khách hàng/tenant bị ảnh hưởng, số lượng operation UNKNOWN, thời gian gián đoạn hoặc backlog age có thể quan trọng với quản lý. Chỉ bỏ chi tiết không giúp người nhận hiểu impact hoặc quyết định.
+Do not strip all numbers. Operation completion rate, count of affected customers/tenants, count of UNKNOWN operations, disruption duration, or backlog age can be vital for management. Drop only details that do not help readers understand impact or decide.
 
-### 3.2. Nói rõ mẫu số và phạm vi
+### 3.2. State Denominator and Scope Clearly
 
-“10% lỗi” là thiếu ngữ cảnh. Nêu 10% của logical operations nào, trong thời gian nào, ở region/account nào và sample có đủ lớn không. Không so sánh tỷ lệ attempt với tỷ lệ business operation.
+“10% errors” lacks context. State 10% of which logical operations, over what window, in which region/account, and whether sample size is sufficient. Do not compare attempt ratios with business operation ratios.
 
-### 3.3. Không dùng technical proxy thay customer outcome
+### 3.3. Do Not Use Technical Proxies as Customer Outcomes
 
-CPU trở lại bình thường không đồng nghĩa khách hàng đã thanh toán được. API 200 không đồng nghĩa mọi giao dịch cũ đã được đối soát. Quản lý cần biết user journey và business outcome, bên cạnh trạng thái kỹ thuật.
+CPU returning to normal does not mean customers can pay. HTTP 200 does not mean past transactions are reconciled. Management needs user journey and business outcomes alongside technical state.
 
-## 4. Nội dung của cập nhật điều phối kỹ thuật
+## 4. Contents of a Technical Coordination Update
 
-Một bản cập nhật kỹ thuật nên hỗ trợ người đọc tiếp tục công việc mà không phải hỏi lại những dữ kiện cơ bản.
+A technical update should help readers continue work without re-asking basic facts.
 
-### 4.1. Cấu trúc gợi ý
+### 4.1. Suggested Structure
 
-1. Incident ID, thời điểm cập nhật và severity;
-2. Component, environment, region, tenant/account và operation;
-3. Current symptoms và measured impact;
-4. Confirmed facts cùng nguồn/time window;
-5. Hypotheses, confidence và evidence còn thiếu;
-6. Workstreams, owner và action status;
-7. Thay đổi đã thực hiện và kết quả;
-8. Dependency/blocker/escalation;
-9. Stop conditions và safety constraints;
-10. Next checkpoint và expected output.
+1. Incident ID, update timestamp, and severity;
+2. Component, environment, region, tenant/account, and operation;
+3. Current symptoms and measured impact;
+4. Confirmed facts with source/time window;
+5. Hypotheses, confidence, and missing evidence;
+6. Workstreams, owners, and action status;
+7. Changes made and results;
+8. Dependencies/blockers/escalations;
+9. Stop conditions and safety constraints;
+10. Next checkpoint and expected output.
 
-### 4.2. Viết evidence có thể kiểm tra
+### 4.2. Write Verifiable Evidence
 
-Thay vì “provider chậm”, hãy ghi:
+Instead of “provider is slow,” record:
 
-- Endpoint/method và account alias;
+- Endpoint/method and account alias;
 - Time window/timezone;
 - Request count/sample;
 - Latency/error distribution;
-- Provider reference hoặc correlation ID đã redaction;
-- Nguồn telemetry và thời điểm ingest;
-- Phần nào chưa được quan sát.
+- Redacted provider reference or correlation ID;
+- Telemetry source and ingest time;
+- What has not been observed.
 
-### 4.3. Tách facts khỏi hypotheses
+### 4.3. Separate Facts from Hypotheses
 
-Ví dụ:
+Example:
 
-- **Confirmed:** timeout tăng ở payment adapter trong region A từ 02:10 UTC.
-- **Observed:** 429 tăng trên merchant alias M1.
-- **Hypothesis:** quota account có thể bị giới hạn sau provider recovery.
-- **Unknown:** provider processing region và quota reset time chưa được xác nhận.
-- **Next test:** Vendor Liaison yêu cầu provider xác minh quota cho M1 trước 02:40 UTC.
+- **Confirmed:** timeouts rose in payment adapter in region A from 02:10 UTC.
+- **Observed:** 429s rising on merchant alias M1.
+- **Hypothesis:** account quota may be throttled post provider recovery.
+- **Unknown:** provider processing region and quota reset time unconfirmed.
+- **Next test:** Vendor Liaison requesting provider quota confirmation for M1 before 02:40 UTC.
 
-Không viết “PSP gây ra incident” khi evidence chỉ mới cho thấy PSP trả 429 ở một phạm vi.
+Do not write “PSP caused the incident” when evidence only shows the PSP returning 429s in one scope.
 
-## 5. Nội dung của cập nhật cho quản lý
+## 5. Contents of a Management Update
 
-Một bản tin quản lý thường cần trả lời sáu câu hỏi:
+A management brief usually needs to answer six questions:
 
-1. **Status:** incident đang ở trạng thái nào?
-2. **Impact:** dịch vụ/khách hàng nào bị ảnh hưởng?
-3. **Trend:** tình hình đang tốt lên, xấu đi hay chưa đổi?
-4. **Response:** đội đang làm gì và đã đạt kết quả nào?
-5. **Risk/decision:** rủi ro nào còn lại, cần quản lý quyết định hoặc hỗ trợ gì?
-6. **Next update:** khi nào có thông tin tiếp theo?
+1. **Status:** what state is the incident in?
+2. **Impact:** which services/customers are affected?
+3. **Trend:** getting better, worse, or unchanged?
+4. **Response:** what is the team doing and what results were achieved?
+5. **Risk/decision:** what risks remain, and what decisions or support are needed from management?
+6. **Next update:** when will the next update arrive?
 
-### 5.1. Cấu trúc gợi ý
+### 5.1. Suggested Structure
 
-- Incident ID, severity và as-of timestamp;
-- Một câu tóm tắt;
-- Affected service/journey và phạm vi;
-- Business/customer impact đã đo;
+- Incident ID, severity, and as-of timestamp;
+- One-sentence summary;
+- Affected service/journey and scope;
+- Measured business/customer impact;
 - Current response/mitigation;
 - Key risks/unknowns;
-- Decision/resource request nếu có;
-- ETA hoặc next checkpoint với mức độ tin cậy;
-- Next update time và owner.
+- Decision/resource request if any;
+- ETA or next checkpoint with confidence level;
+- Next update time and owner.
 
-### 5.2. Bắt đầu bằng kết luận quan trọng
+### 5.2. Lead with the Key Conclusion
 
-Ví dụ:
+Example:
 
-“Thanh toán thẻ đang bị suy giảm ở một phần merchant tại region A. Đội đã giới hạn retry để ngăn lỗi lan rộng; giao dịch mới có thể chậm hoặc cần thử lại theo hướng dẫn hỗ trợ. Một số giao dịch phát sinh trong cửa sổ gián đoạn vẫn đang được đối soát. Chưa có ETA phục hồi đầy đủ được xác nhận.”
+“Card payments are degraded for a subset of merchants in region A. The team capped retries to stop error propagation; new transactions may be slow or require retrying per support guidance. Some transactions from the outage window are still being reconciled. No full recovery ETA confirmed yet.”
 
-Sau câu tóm tắt mới thêm các chi tiết hỗ trợ. Không mở đầu bằng stack trace, tên pod hoặc đoạn hội thoại giữa kỹ sư.
+Add supporting details after the summary sentence. Do not open with stack traces, pod names, or engineer chat transcripts.
 
-### 5.3. Nêu rõ điều quản lý cần làm
+### 5.3. State Clearly What Management Needs to Do
 
-Nếu không cần quyết định, ghi “Chưa cần quyết định từ quản lý tại thời điểm này”. Nếu cần:
+If no decision is needed, write “No management decision required at this time.” If needed:
 
-- Quyết định gì;
-- Vì sao cần ngay;
-- Options và trade-off;
-- Khuyến nghị của Incident Commander/Service Owner;
-- Người có thẩm quyền phê duyệt;
-- Thời hạn quyết định và hậu quả nếu chậm.
+- What decision;
+- Why needed now;
+- Options and trade-offs;
+- Recommendation from Incident Commander/Service Owner;
+- Authorized approver;
+- Decision deadline and consequence of delay.
 
-Không gửi một yêu cầu mơ hồ như “cần leadership support”.
+Do not send a vague request like “need leadership support.”
 
-## 6. Thông tin điều phối kỹ thuật không phải nơi tranh luận không cấu trúc
+## 6. Technical Coordination Info Is Not Unstructured Debate
 
-Kênh kỹ thuật cần giữ được tín hiệu trong lượng trao đổi lớn.
+Technical channels must preserve signal amid high message volume.
 
-### 6.1. Dùng format cho workstream update
+### 6.1. Use a Format for Workstream Updates
 
-Mỗi workstream nên cập nhật:
+Each workstream should update:
 
 - Owner;
 - Hypothesis/question;
@@ -242,127 +242,127 @@ Mỗi workstream nên cập nhật:
 - Action/decision needed;
 - Next checkpoint.
 
-### 6.2. Đưa quyết định ra decision log
+### 6.2. Move Decisions to the Decision Log
 
-Không để quyết định chỉ nằm trong chat. Ghi người phê duyệt, scope, lý do, evidence, thời hạn và rollback/stop conditions.
+Do not leave decisions buried in chat. Record approver, scope, rationale, evidence, deadline, and rollback/stop conditions.
 
-### 6.3. Tách discussion khỏi status
+### 6.3. Separate Discussion from Status
 
-Thread/chat có thể dùng để tranh luận kỹ thuật. Incident record giữ status đã tổng hợp. Khi có kết luận mới, cập nhật record và nêu nguồn, tránh để người đọc phải tìm qua hàng trăm tin nhắn.
+Threads/chat can host technical debate. The incident record holds synthesized status. When a new conclusion is reached, update the record and cite the source so readers do not have to search hundreds of messages.
 
-## 7. Mức chi tiết và ngôn ngữ
+## 7. Detail Level and Language
 
-### 7.1. Dùng thuật ngữ theo audience
+### 7.1. Match Terminology to Audience
 
-Trong kênh kỹ thuật, các thuật ngữ như p99, connection pool, circuit breaker, retry budget, replication lag có thể chính xác và cần thiết. Trong bản tin quản lý, giải thích tác động trước; giữ thuật ngữ khi nó giúp quyết định.
+In technical channels, terms like p99, connection pool, circuit breaker, retry budget, and replication lag can be exact and necessary. In management updates, explain impact first; retain jargon only when it aids a decision.
 
-Ví dụ:
+Example:
 
-- Kỹ thuật: “Half-open probe của 3/20 instances thành công; 429 vẫn tăng ở merchant M1.”
-- Quản lý: “Thử nghiệm phục hồi ban đầu cho thấy một phần kết nối hoạt động, nhưng nhà cung cấp vẫn giới hạn yêu cầu ở một merchant. Chúng tôi đang giữ traffic ở mức an toàn.”
+- Technical: “Half-open probes succeeded on 3/20 instances; 429s still rising on merchant M1.”
+- Management: “Initial recovery probes show partial connectivity working, though the provider continues throttling requests for one merchant. We are holding traffic at a safe level.”
 
-### 7.2. Tránh acronym không giải thích
+### 7.2. Avoid Unexplained Acronyms
 
-Nếu phải dùng SLO, RTO, RPO, DLQ, PSP hoặc RUM trong bản tin cho nhóm không chuyên, giải thích ngắn lần đầu hoặc dùng cách diễn đạt theo dịch vụ.
+If you must use SLO, RTO, RPO, DLQ, PSP, or RUM for non-specialist groups, briefly explain them on first use or phrase them in service terms.
 
-### 7.3. Không làm nhẹ tác động bằng từ ngữ mơ hồ
+### 7.3. Do Not Downplay Impact with Vague Words
 
-“Một số vấn đề nhỏ” không có ý nghĩa nếu khách hàng không thanh toán được. Dùng phạm vi đã đo, mức severity và tác động cụ thể. Nếu chưa đo được, nói rõ đang xác minh.
+“Some minor issues” is meaningless if customers cannot pay. Use measured scope, severity level, and concrete impact. If unmeasured yet, state clearly it is being verified.
 
-## 8. Mức độ chắc chắn, ETA và dự báo
+## 8. Certainty, ETA, and Forecasting
 
-### 8.1. Phân biệt trạng thái thông tin
+### 8.1. Distinguish Information States
 
-| Nhãn | Ý nghĩa | Cách dùng |
+| Label | Meaning | Usage |
 | --- | --- | --- |
-| Confirmed | Đã có bằng chứng đủ và scope rõ | Có thể nêu như sự kiện |
-| Observed | Đã thấy trong nguồn cụ thể | Ghi source/time window |
-| Hypothesis | Giả thuyết đang kiểm tra | Nêu confidence và owner |
-| Unknown | Chưa đủ dữ liệu | Ghi câu hỏi và next test |
-| Estimate | Ước tính dựa trên dữ liệu/mô hình | Nêu giả định và độ tin cậy |
-| Commitment | Cam kết được người có thẩm quyền chấp nhận | Ghi owner và điều kiện |
+| Confirmed | Sufficient evidence and clear scope | Can be stated as fact |
+| Observed | Seen in a specific source | State source/time window |
+| Hypothesis | Explanation under test | State confidence and owner |
+| Unknown | Insufficient data | State question and next test |
+| Estimate | Approximation from data/model | State assumptions and confidence |
+| Commitment | Commitment accepted by authorized role | State owner and conditions |
 
-### 8.2. Không bịa ETA
+### 8.2. Do Not Invent an ETA
 
-Nếu chưa có cơ sở, viết “Chưa có ETA đáng tin cậy; cập nhật tiếp theo lúc 03:00 UTC.” Đây là thông tin hữu ích hơn một thời gian khôi phục phỏng đoán.
+If there is no basis, write “No reliable ETA yet; next update at 03:00 UTC.” This is more useful than a guessed recovery time.
 
-### 8.3. Nếu đưa ra estimate
+### 8.3. When Providing an Estimate
 
-Nêu:
+State:
 
-- Estimate là cho mitigation hay full recovery;
-- Căn cứ (vendor estimate, remaining tasks, historical duration);
-- Giả định và phụ thuộc;
+- Whether the estimate is for mitigation or full recovery;
+- Basis (vendor estimate, remaining tasks, historical duration);
+- Assumptions and dependencies;
 - Confidence/uncertainty;
-- Thời điểm review lại.
+- Re-evaluation time.
 
-### 8.4. Phân biệt restored với backlog resolved
+### 8.4. Separate Restored from Backlog Resolved
 
-Dịch vụ nhận request mới được không có nghĩa mọi operation cũ đã hoàn tất. Cập nhật quản lý cần nêu riêng service availability, business completion, pending/UNKNOWN và backlog.
+A service accepting new requests does not mean past operations completed. Management updates should separately state service availability, business completion, pending/UNKNOWN counts, and backlog.
 
-## 9. Cadence cập nhật và event-driven updates
+## 9. Update Cadence and Event-Driven Updates
 
-Cadence cần đủ đều để người nhận tin tưởng, nhưng không tạo quá nhiều thông điệp không có thay đổi.
+Cadence should be steady enough to maintain trust without spamming unchanged messages.
 
-### 9.1. Cadence theo severity/policy
+### 9.1. Cadence by Severity/Policy
 
-Tổ chức có thể quy định tần suất khác nhau theo severity. Playbook nên tham chiếu policy chính thức. Không tự áp một lịch cố định cho mọi incident.
+Organizations may set different frequencies by severity. Playbooks should reference official policy. Do not impose one fixed schedule for every incident.
 
-### 9.2. Cập nhật ngay khi có thay đổi quan trọng
+### 9.2. Update Immediately on Major Changes
 
-Không chờ đến lần update định kỳ nếu:
+Do not wait for the scheduled update if:
 
-- Severity tăng/giảm;
-- Scope mở rộng hoặc thu hẹp đáng kể;
-- Có data/security risk;
-- Mitigation được bật/tắt;
-- Có quyết định cần quản lý phê duyệt;
-- ETA thay đổi đáng kể;
-- Dịch vụ được phục hồi hoặc lỗi tái diễn;
-- Có nghĩa vụ notification theo policy/contract.
+- Severity increases/decreases;
+- Scope expands or narrows significantly;
+- A data/security risk emerges;
+- Mitigation is enabled/disabled;
+- A decision needs management approval;
+- ETA shifts significantly;
+- Service recovers or regresses;
+- Policy/contractual notification obligations apply.
 
-### 9.3. Nếu không có thay đổi
+### 9.3. If Nothing Changed
 
-Vẫn gửi update theo cadence đã cam kết, nhưng nói rõ:
+Still send the update on the committed cadence, stating clearly:
 
-“Chưa có thay đổi về scope hoặc trạng thái kể từ bản cập nhật 02:30 UTC. Workstream network đang chờ kết quả từ vendor; đội giữ mitigation hiện tại. Cập nhật tiếp theo lúc 03:00 UTC.”
+“No change in scope or status since the 02:30 UTC update. Network workstream is awaiting vendor results; team holds current mitigation. Next update at 03:00 UTC.”
 
-### 9.4. Luôn ghi as-of time
+### 9.4. Always Include As-Of Time
 
-Mỗi bản tin có timestamp và timezone. “Hiện tại” sẽ mất nghĩa khi tin được đọc lại hoặc chuyển tiếp.
+Every message needs a timestamp and timezone. “Currently” loses meaning when messages are read later or forwarded.
 
-## 10. Ai soạn, ai duyệt và ai phát hành?
+## 10. Who Drafts, Who Approves, and Who Publishes?
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Technical/workstream leads | Cung cấp facts, scope, evidence, blockers và next actions |
-| Scribe | Duy trì timeline, decision/action records và as-of time |
-| Incident Commander | Xác nhận incident status, severity, priorities và decision |
-| Service/Business Owner | Xác nhận customer/business impact và trade-offs |
-| Communications Lead | Chuyển thông tin thành thông điệp phù hợp audience |
-| Management approver | Quyết định resource, priority hoặc business trade-off thuộc thẩm quyền |
+| Technical/workstream leads | Supply facts, scope, evidence, blockers, and next actions |
+| Scribe | Maintain timeline, decision/action records, and as-of time |
+| Incident Commander | Confirm incident status, severity, priorities, and decisions |
+| Service/Business Owner | Confirm customer/business impact and trade-offs |
+| Communications Lead | Translate information into audience-appropriate messages |
+| Management approver | Decide resources, priorities, or business trade-offs within authority |
 
-### 10.1. Tránh nhiều người phát hành status độc lập
+### 10.1. Avoid Multiple Independent Status Publishers
 
-Chỉ định một owner cho mỗi audience/channel. Các nhóm gửi facts tới owner; không tự phát hành nhiều bản cập nhật quản lý với severity hoặc ETA khác nhau.
+Designate one owner per audience/channel. Teams feed facts to that owner; do not independently publish multiple management updates with differing severities or ETAs.
 
-### 10.2. Không để IC trở thành nút thắt
+### 10.2. Keep the IC from Becoming a Bottleneck
 
-IC không cần tự viết từng câu. Technical Lead xác minh kỹ thuật; Service Owner xác nhận impact; Communications Lead soạn bản tin; IC duyệt status/decision theo policy. Với incident nhỏ, một người có thể giữ nhiều vai trò nhưng trách nhiệm phải rõ.
+The IC does not need to draft every sentence. Technical Lead verifies technical facts; Service Owner confirms impact; Communications Lead drafts the update; IC approves status/decisions per policy. In small incidents, one person may hold multiple roles, provided accountability stays clear.
 
-## 11. Escalation và decision request
+## 11. Escalation and Decision Requests
 
-### 11.1. Khi nào cần escalation lên quản lý?
+### 11.1. When to Escalate to Management
 
-- Cần ưu tiên nguồn lực giữa nhiều service;
-- Cần chấp nhận business trade-off hoặc degraded mode kéo dài;
-- Cần phê duyệt customer remedy/operational policy;
-- Cần liên hệ executive/vendor account escalation;
-- Có nghĩa vụ pháp lý, privacy hoặc regulatory cần owner chuyên trách;
-- Incident kéo dài vượt ngưỡng quản trị;
-- Cần quyết định đóng/mở một chức năng có tác động lớn.
+- Need resource prioritization across services;
+- Need to accept a business trade-off or prolonged degraded mode;
+- Need approval for customer remedies/operational policy;
+- Need executive/vendor account escalation;
+- Legal, privacy, or regulatory obligations need a specialist owner;
+- Incident exceeds governance duration thresholds;
+- Need a decision to enable/disable a high-impact feature.
 
-### 11.2. Decision request cần cụ thể
+### 11.2. Decision Requests Must Be Concrete
 
 ~~~text
 DECISION REQUEST
@@ -380,33 +380,33 @@ Decision deadline:
 Next checkpoint:
 ~~~
 
-### 11.3. Nếu chưa có người quyết định
+### 11.3. When No Decision Maker Is Available
 
-Ghi rõ decision owner đang được xác định, ai đang giữ safe state, và escalation route. Không để một thay đổi vượt quyền chỉ vì quản lý chưa phản hồi.
+State explicitly that the decision owner is being identified, who is maintaining safe state, and the escalation route. Never push an unauthorized change simply because management has not responded.
 
-## 12. Bảo mật và phân loại thông tin
+## 12. Security and Information Classification
 
-Không phải mọi chi tiết kỹ thuật đều phù hợp để chia sẻ rộng.
+Not every technical detail is suitable for broad sharing.
 
-### 12.1. Thông tin cần hạn chế
+### 12.1. Information to Restrict
 
 - Secrets, tokens, private keys, credentials;
-- PII, payment data, account identifiers nhạy cảm;
-- Raw request/response payload;
+- PII, payment data, sensitive account identifiers;
+- Raw request/response payloads;
 - Security findings, exploit details, forensic artifacts;
 - Vendor confidential information;
-- Contract terms hoặc legal advice;
-- Internal access paths có thể bị lạm dụng.
+- Contract terms or legal advice;
+- Internal access paths that could be abused.
 
-### 12.2. Dùng bản tóm tắt đã redaction
+### 12.2. Use Redacted Summaries
 
-Trong bản tin quản lý, ưu tiên service/region/cohort aliases, aggregate metrics và evidence references có quyền truy cập. Không đính kèm raw logs nếu không cần thiết.
+In management briefs, prefer service/region/cohort aliases, aggregate metrics, and access-controlled evidence references. Do not attach raw logs unnecessarily.
 
-### 12.3. Security/privacy incident
+### 12.3. Security/Privacy Incidents
 
-Nếu có nghi ngờ data exposure hoặc credential compromise, tuân theo security/privacy communication policy. Giới hạn audience, giữ evidence và để owner chuyên trách đánh giá notification obligations. Không tự kết luận “không có data breach” chỉ từ việc chưa thấy bằng chứng.
+If data exposure or credential compromise is suspected, follow security/privacy communication policy. Limit the audience, preserve evidence, and let specialist owners assess notification obligations. Never conclude “no data breach” merely from not seeing evidence yet.
 
-## 13. Mẫu cập nhật điều phối kỹ thuật
+## 13. Technical Coordination Update Template
 
 ~~~text
 TECHNICAL INCIDENT UPDATE
@@ -444,11 +444,11 @@ NEXT CHECKPOINT:
 - <time + timezone, owner, expected output>
 ~~~
 
-### 13.1. Khi nào dùng?
+### 13.1. When to Use
 
-Dùng trong incident bridge, kênh kỹ thuật hoặc incident record. Chỉ chia sẻ raw evidence ở nơi có quyền truy cập phù hợp; bản cập nhật nên trỏ tới evidence references thay vì dán payload lớn.
+Use in the incident bridge, technical channel, or incident record. Share raw evidence only where access controls fit; updates should point to evidence references rather than pasting large payloads.
 
-## 14. Mẫu cập nhật cho quản lý
+## 14. Management Update Template
 
 ~~~text
 MANAGEMENT INCIDENT UPDATE
@@ -486,93 +486,93 @@ NEXT UPDATE:
 - <timestamp + timezone, owner, channel>
 ~~~
 
-### 14.1. Bản tin ngắn khi chưa cần quyết định
+### 14.1. Short Notice When No Decision Is Needed
 
 ~~~text
 <INC-ID> | <timestamp UTC> | <severity>
 
-<Service/journey> đang bị ảnh hưởng tại <confirmed scope>.
-Đội ứng phó đã <mitigation/action> và đang <next work>.
-Tác động hiện tại: <measured impact and window>.
-Rủi ro/unknown còn lại: <short statement>.
-Chưa cần quyết định từ quản lý tại thời điểm này.
-Cập nhật tiếp theo: <time UTC>.
+<Service/journey> is affected in <confirmed scope>.
+Response team has <mitigation/action> and is <next work>.
+Current impact: <measured impact and window>.
+Remaining risk/unknown: <short statement>.
+No management decision needed at this time.
+Next update: <time UTC>.
 ~~~
 
-## 15. Ví dụ chuyển đổi cùng một sự kiện sang hai audience
+## 15. Example Translating One Event to Two Audiences
 
-### 15.1. Facts chung
+### 15.1. Shared Facts
 
-- Payment authorization latency p99 tăng ở region A;
-- Merchant alias M1 có tỷ lệ 429 tăng;
-- Retry rate đã được giới hạn;
-- Provider chưa xác nhận quota reset time;
-- Một số operation cũ còn UNKNOWN;
-- Dashboard business completion chưa đủ sample để xác nhận recovery.
+- Payment authorization p99 latency elevated in region A;
+- Merchant alias M1 has elevated 429 rate;
+- Retry rate has been capped;
+- Provider has not confirmed quota reset time;
+- Some older operations remain UNKNOWN;
+- Business completion dashboard lacks sufficient samples to confirm recovery.
 
-### 15.2. Bản điều phối kỹ thuật
+### 15.2. Technical Coordination Version
 
 ~~~text
 02:35 UTC — Payment workstream
 Scope: production authorization, region A, merchant alias M1.
-Observed: p99 latency tăng; 429 rate tăng trong 10-minute window.
-Change: retry budget giảm theo decision DEC-04 lúc 02:28 UTC.
-Result: retry amplification giảm; 429 vẫn còn.
-Unknown: provider quota reset time và trạng thái một số operation UNKNOWN.
+Observed: p99 latency elevated; 429 rate elevated in 10-minute window.
+Change: retry budget reduced per decision DEC-04 at 02:28 UTC.
+Result: retry amplification dropped; 429s persist.
+Unknown: provider quota reset time and state of some UNKNOWN operations.
 Actions:
-- Vendor Liaison yêu cầu quota/status confirmation, checkpoint 02:45 UTC.
-- Data Owner tra cứu UNKNOWN bằng provider references.
-- SRE theo dõi timely completion với sample tối thiểu.
-Stop: không tăng traffic hoặc replay UNKNOWN trước khi gates đạt.
+- Vendor Liaison requesting quota/status confirmation, checkpoint 02:45 UTC.
+- Data Owner looking up UNKNOWNs using provider references.
+- SRE monitoring timely completion toward minimum sample size.
+Stop: do not raise traffic or replay UNKNOWNs before gates pass.
 ~~~
 
-### 15.3. Bản cập nhật quản lý
+### 15.3. Management Update Version
 
 ~~~text
-02:35 UTC — Payment incident, đang Mitigating
+02:35 UTC — Payment incident, Mitigating
 
-Thanh toán thẻ vẫn bị chậm hoặc từ chối ở một phần merchant tại
-region A. Đội đã giới hạn tự động gửi lại yêu cầu để giảm áp lực
-lên nhà cung cấp. Tình trạng lỗi mới đã giảm ở một chỉ số kỹ thuật,
-nhưng chưa đủ dữ liệu để xác nhận tỷ lệ thanh toán hoàn tất đã phục hồi.
+Card payments remain slow or declined for a subset of merchants in
+region A. The team capped automatic retries to reduce pressure on
+the provider. New error rates improved on one technical indicator,
+but data is not yet sufficient to confirm payment completion has recovered.
 
-Một số giao dịch phát sinh trong thời gian gián đoạn vẫn đang được
-đối soát; đội đang kiểm tra trạng thái trước khi cho phép gửi lại.
-Nhà cung cấp chưa xác nhận thời điểm quota trở lại bình thường.
+Some transactions from the outage window are still being reconciled;
+the team is checking status before allowing retries. The provider
+has not confirmed when quota returns to normal.
 
-Hiện chưa cần quyết định bổ sung từ quản lý. Cập nhật tiếp theo
-dự kiến lúc 02:50 UTC.
+No additional management decision is needed at this time. Next update
+expected at 02:50 UTC.
 ~~~
 
-Hai bản tin dùng cùng facts và timestamp. Bản kỹ thuật nêu metric, change ID, owner và stop condition; bản quản lý diễn giải tác động, mitigation, uncertainty và next update.
+Both updates use the exact same facts and timestamp. The technical version specifies metrics, change ID, owners, and stop conditions; the management version translates impact, mitigation, uncertainty, and next update.
 
-## 16. Ví dụ cập nhật khi cần quyết định quản lý
+## 16. Example Update When a Management Decision Is Needed
 
-### 16.1. Tình huống
+### 16.1. Scenario
 
-Mitigation hiện tại giữ payment authorization ở degraded mode. Để phục hồi nhanh hơn, đội cần thêm một nhóm Payments Engineers và sự hỗ trợ của Vendor Account Manager. Quyết định này liên quan ưu tiên nguồn lực giữa hai dự án production.
+Current mitigation keeps payment authorization in degraded mode. To recover faster, the team needs an additional group of Payments Engineers and support from the Vendor Account Manager. This requires prioritizing resources across two production projects.
 
-### 16.2. Bản tin quản lý
+### 16.2. Management Brief
 
 ~~~text
 DECISION REQUIRED — <INC-ID>
 As of: 04:10 UTC
 
 Impact:
-Payment authorization vẫn bị suy giảm tại <confirmed scope>.
-Mitigation đang hạn chế lỗi lan rộng nhưng làm giảm công suất xử lý.
+Payment authorization remains degraded in <confirmed scope>.
+Mitigation limits error spread but reduces processing capacity.
 
 Request:
-Ưu tiên 2 Payments Engineers trong 2 giờ tới và yêu cầu
-Vendor Account Manager tham gia escalation với provider.
+Prioritize 2 Payments Engineers for the next 2 hours and involve
+Vendor Account Manager in provider escalation.
 
 Options:
-A. Giữ nguồn lực hiện tại: rủi ro kéo dài degraded mode.
-B. Chuyển 2 engineers từ workstream không critical: tăng khả năng
-  hoàn tất reconciliation và xác minh recovery gates.
+A. Keep current staffing: risks prolonging degraded mode.
+B. Shift 2 engineers from non-critical workstream: speeds up
+  reconciliation completion and recovery gate verification.
 
 Recommendation:
-Chọn B; Service Owner đánh giá workstream bị hoãn có thể chấp nhận.
+Choose B; Service Owner assessed the delayed workstream as acceptable.
 
 Decision owner:
 <authorized engineering leader>
@@ -580,226 +580,226 @@ Needed by:
 04:25 UTC
 
 Next update:
-04:40 UTC hoặc sớm hơn nếu impact thay đổi đáng kể.
+04:40 UTC or earlier if impact changes materially.
 ~~~
 
-### 16.3. Điều gì làm request có thể quyết định?
+### 16.3. What Makes the Request Decidable?
 
-- Nêu rõ quyết định;
-- Có options và hậu quả;
-- Có recommendation và căn cứ;
-- Chỉ định đúng approver;
-- Có deadline và lý do;
-- Ghi việc gì xảy ra nếu chưa có quyết định.
+- Clear decision stated;
+- Options and consequences provided;
+- Recommendation and rationale included;
+- Exact approver named;
+- Deadline and reason given;
+- Consequence of no decision stated.
 
-## 17. Cách trình bày trend và metric cho quản lý
+## 17. Presenting Trends and Metrics to Management
 
-### 17.1. Ưu tiên metric phản ánh outcome
+### 17.1. Prefer Outcome Metrics
 
-Ví dụ:
+Examples:
 
-- Tỷ lệ logical operations hoàn tất đúng hạn;
-- Số user/tenant/region bị ảnh hưởng;
-- Số operation UNKNOWN/duplicate;
-- Thời gian chờ lâu nhất;
-- Backlog count và oldest age;
-- Thời gian degraded mode;
-- Số customer support contacts nếu có dữ liệu đáng tin cậy.
+- Rate of logical operations completing on time;
+- Number of affected users/tenants/regions;
+- Count of UNKNOWN/duplicate operations;
+- Longest wait time;
+- Backlog count and oldest age;
+- Duration in degraded mode;
+- Customer support contact volume if reliable data exists.
 
-### 17.2. Giữ metric kỹ thuật làm bằng chứng hỗ trợ
+### 17.2. Keep Technical Metrics as Supporting Evidence
 
-Latency, error rate, CPU, pool saturation, queue throughput và provider quota giúp giải thích nguyên nhân hoặc khả năng phục hồi. Đưa chúng vào phần chi tiết hoặc link dashboard khi người nhận cần.
+Latency, error rate, CPU, pool saturation, queue throughput, and provider quota help explain cause or recovery capacity. Put them in detail sections or dashboard links when readers need them.
 
-### 17.3. So sánh đúng baseline
+### 17.3. Compare Against the Right Baseline
 
-Nêu time window, cohort và baseline tương đương. Nếu traffic thấp vì load shedding, error rate có thể giảm nhưng customer demand vẫn chưa được phục vụ. Đừng dùng số liệu đã bị ảnh hưởng bởi mitigation như thể nhu cầu bình thường.
+State time window, cohort, and matching baseline. If traffic is low due to load shedding, error rate may drop while customer demand remains unserved. Do not present mitigation-depressed numbers as normal demand.
 
-### 17.4. Không dùng màu sắc thay nội dung
+### 17.4. Do Not Use Colors Instead of Content
 
-Green/Amber/Red có thể hỗ trợ đọc nhanh, nhưng cần ghi định nghĩa và trạng thái bằng chữ. Màu xanh không thay cho bằng chứng phục hồi; màu đỏ không nói rõ khách hàng nào bị ảnh hưởng.
+Green/Amber/Red can aid scanning, but include written definitions and state. Green does not substitute for recovery evidence; Red does not tell which customers are affected.
 
-## 18. Cadence theo giai đoạn incident
+## 18. Cadence by Incident Phase
 
-| Giai đoạn | Điều phối kỹ thuật | Cập nhật quản lý |
+| Phase | Technical Coordination | Management Update |
 | --- | --- | --- |
-| Detection/triage | Thu thập signals, xác minh scope, mở workstreams | Báo incident được khai báo nếu impact/threshold yêu cầu |
-| Active mitigation | Update theo kết quả test/action và checkpoint | Nêu impact, mitigation, risk và quyết định cần hỗ trợ |
-| Prolonged incident | Workstream status, blockers, hypotheses, shift handoff | Nêu xu hướng, business exposure, resource needs và next update |
-| Recovery | Recovery gates, ramp stage, backlog/data checks | Nêu dịch vụ nào đã phục hồi, phần nào còn pending |
-| Monitoring | Theo dõi regressions và guardrails | Nêu trạng thái monitoring và điều kiện close |
-| Closeout | Evidence, actions, handoff, postmortem | Nêu customer outcome, residual risk và follow-up |
+| Detection/triage | Gather signals, verify scope, open workstreams | Report declared incident if impact/threshold requires |
+| Active mitigation | Update on test/action results and checkpoints | Report impact, mitigation, risk, and needed decisions |
+| Prolonged incident | Workstream status, blockers, hypotheses, shift handoffs | Report trends, business exposure, resource needs, and next update |
+| Recovery | Recovery gates, ramp stage, backlog/data checks | Report which services recovered and what remains pending |
+| Monitoring | Watch regressions and guardrails | Report monitoring state and close criteria |
+| Closeout | Evidence, actions, handoff, postmortem | Report customer outcomes, residual risks, and follow-ups |
 
-### 18.1. Đừng để cadence làm loãng tín hiệu
+### 18.1. Do Not Let Cadence Dilute Signal
 
-Nếu không có thay đổi, dùng bản cập nhật ngắn nêu rõ trạng thái giữ nguyên, blocker và checkpoint. Nếu có sự kiện quan trọng, phát hành update sớm hơn cadence.
+If nothing changed, send a short update stating status unchanged, blockers, and next checkpoint. If a major event occurs, publish early ahead of cadence.
 
-### 18.2. Mỗi cadence cần owner
+### 18.2. Every Cadence Needs an Owner
 
-Ghi ai tổng hợp, ai duyệt, ai phát hành và kênh nào được dùng. Khi đổi ca, handoff cả lịch cập nhật để không bỏ lỡ mốc đã cam kết.
+Record who compiles, who approves, who publishes, and which channel is used. During shift handoff, transfer the update schedule too so committed milestones are not missed.
 
-## 19. Truyền thông khi severity hoặc scope thay đổi
+## 19. Communicating When Severity or Scope Changes
 
-### 19.1. Severity tăng
+### 19.1. Severity Increase
 
-Nêu:
+State:
 
-- Điều kiện/evidence làm severity tăng;
-- Scope mới;
-- Vai trò/nguồn lực đã được gọi;
-- Mitigation/decision thay đổi;
-- Tác động quản lý cần biết.
+- Conditions/evidence driving the increase;
+- New scope;
+- Roles/resources mobilized;
+- Mitigation/decision changes;
+- Management implications.
 
-### 19.2. Scope thu hẹp
+### 19.2. Scope Narrowing
 
-Không nói “đã ổn” nếu chỉ một cohort hồi phục. Nêu cohort nào đã phục hồi, cohort nào còn lỗi và dữ liệu nào đang được xác minh.
+Do not say “all good” if only one cohort recovered. State which cohorts recovered, which remain degraded, and what data is being verified.
 
-### 19.3. Incident tái diễn
+### 19.3. Incident Regression
 
-Nêu thời điểm regression, signal, scope và trạng thái so với lần update trước. Không dùng lại ETA cũ nếu điều kiện đã thay đổi.
+State regression time, signal, scope, and status relative to the previous update. Do not reuse an old ETA if conditions changed.
 
-## 20. Handoff giữa các ca trực
+## 20. Shift Handoffs
 
-Handoff phải giúp ca sau tiếp tục điều phối mà không dựng lại timeline.
+Handoffs must enable the incoming shift to continue coordinating without rebuilding the timeline.
 
-### 20.1. Handoff kỹ thuật
+### 20.1. Technical Handoff
 
 - Current service/component state;
-- Scope, metrics, sources và freshness;
+- Scope, metrics, sources, and freshness;
 - Facts, hypotheses, unknowns;
 - Workstream owners/actions/results;
-- Change/decision IDs và rollback;
+- Change/decision IDs and rollback;
 - Stop conditions;
 - Next tests/checkpoints;
-- Evidence references và access constraints.
+- Evidence references and access constraints.
 
-### 20.2. Handoff cho quản lý
+### 20.2. Management Handoff
 
 - Current severity/status;
-- Customer/business impact và trend;
-- Mitigation đang có;
+- Customer/business impact and trend;
+- Active mitigations;
 - Residual risks/unknowns;
-- Decisions đã được duyệt/chưa được duyệt;
-- Resource/vendor escalation;
-- Customer/stakeholder message đã phát hành;
-- Next update time và owner.
+- Approved/pending decisions;
+- Resource/vendor escalations;
+- Published customer/stakeholder notices;
+- Next update time and owner.
 
-### 20.3. Cùng một timestamp và trạng thái
+### 20.3. Same Timestamp and Status
 
-Handoff kỹ thuật và bản tin quản lý cần dùng cùng incident record và as-of time. Nếu status thay đổi trong lúc viết, cập nhật lại hoặc ghi rõ bản tin phản ánh trạng thái tại thời điểm nào.
+Technical handoff and management brief must use the same incident record and as-of time. If status changes mid-writing, update both or state explicitly what timestamp the message reflects.
 
-## 21. Những lỗi truyền thông thường gặp
+## 21. Common Communication Mistakes
 
-| Lỗi | Tác động | Cách cải thiện |
+| Mistake | Impact | Improvement |
 | --- | --- | --- |
-| Gửi nguyên log/stack trace cho quản lý | Người nhận không thấy impact/decision | Tóm tắt outcome, link evidence |
-| Chỉ nói “đang xử lý” | Không biết tiến độ hay rủi ro | Nêu action, result, blocker, next checkpoint |
-| Đưa ETA không có căn cứ | Mất niềm tin, quyết định sai | Nêu estimate/assumptions hoặc chưa có ETA |
-| Dùng severity không nhất quán | Stakeholder hiểu sai mức độ | Dùng taxonomy chung và as-of time |
-| Bản kỹ thuật và quản lý khác facts | Mất nguồn sự thật | Dùng canonical incident record |
-| Chỉ báo vendor status | Bỏ sót account/local failure | Kết hợp internal user/business metrics |
-| Gọi hệ thống recovered quá sớm | Backlog/UNKNOWN còn tồn | Tách service recovery và business recovery |
-| Không nêu decision owner | Quyết định bị treo | Nêu approver, deadline, risk of delay |
-| Cập nhật quá dày nhưng không có delta | Người nhận bỏ qua thông tin | Nêu change since last update |
-| Dùng từ mơ hồ để giảm nhẹ | Che giấu customer impact | Nêu scope và số đo đã xác minh |
-| Chia sẻ raw data nhạy cảm | Rủi ro security/privacy | Redact và dùng evidence references |
+| Sending raw logs/stack traces to management | Recipients miss impact/decisions | Summarize outcomes, link evidence |
+| Saying only “investigating” | Progress and risk unclear | State actions, results, blockers, next checkpoint |
+| Giving ungrounded ETA | Loss of trust, wrong decisions | State estimates/assumptions or no ETA yet |
+| Inconsistent severity | Stakeholders misread severity | Use shared taxonomy and as-of time |
+| Technical and management notices differ on facts | Loss of source of truth | Use canonical incident record |
+| Reporting only vendor status | Misses account/local failures | Combine with internal user/business metrics |
+| Calling system recovered too early | Backlog/UNKNOWNs remain | Separate service recovery and business recovery |
+| Missing decision owner | Decisions stall | State approver, deadline, risk of delay |
+| Frequent updates with zero delta | Recipients tune out | State change since last update |
+| Vague words to downplay | Masks customer impact | State verified scope and figures |
+| Sharing sensitive raw data | Security/privacy risk | Redact and use evidence references |
 
-## 22. Quy trình tạo một bản cập nhật quản lý từ dữ liệu kỹ thuật
+## 22. Workflow for Creating a Management Update from Technical Data
 
-1. Lấy trạng thái mới nhất từ incident record, không lấy từ một đoạn chat cũ.
-2. Xác nhận as-of timestamp và severity.
-3. Chọn user/business impact đã đo; nêu scope và time window.
-4. Chọn mitigation/actions có kết quả từ lần update trước.
-5. Xác định residual risks, unknowns và điều gì đang chặn.
-6. Xác định có decision/resource request nào cần quản lý.
-7. Nếu có estimate, kiểm tra assumptions và confidence.
-8. Viết summary trước, technical details sau hoặc đưa qua link.
-9. Communications Lead/IC kiểm tra consistency, confidentiality và audience.
-10. Phát hành đúng channel; ghi lại reference và next update owner.
+1. Pull latest state from the incident record, not an old chat thread.
+2. Confirm as-of timestamp and severity.
+3. Select measured user/business impact; state scope and time window.
+4. Select mitigations/actions with results since prior update.
+5. Identify residual risks, unknowns, and blockers.
+6. Check whether any decision/resource request needs management.
+7. If an estimate exists, check assumptions and confidence.
+8. Put summary first, technical details later or behind a link.
+9. Communications Lead/IC verifies consistency, confidentiality, and audience.
+10. Publish to the right channel; log reference and next update owner.
 
-## 23. Quản lý phiên bản và chất lượng thông tin
+## 23. Versioning and Information Quality
 
-### 23.1. Status có thời điểm
+### 23.1. Timestamped Status
 
-Mỗi update cần:
+Each update needs:
 
 - Incident ID;
 - As-of time;
 - Author/owner;
 - Audience/channel;
-- Version hoặc sequence nếu cần;
+- Version or sequence if needed;
 - Source incident record;
 - Next update.
 
-### 23.2. Sửa sai phải có dấu vết
+### 23.2. Audited Corrections
 
-Nếu bản tin trước có thông tin sai, phát hành correction nêu rõ phần được sửa và lý do. Không âm thầm chỉnh một bản đã gửi khiến người nhận không biết nội dung thay đổi.
+If a prior notice had wrong info, publish a correction clearly stating what changed and why. Do not silently edit a sent notice so recipients miss that content changed.
 
-### 23.3. Không sao chép thông tin cũ mà không xác minh
+### 23.3. Do Not Copy Old Info Unverified
 
-Khi dùng template, xóa dữ liệu cũ, kiểm tra severity, scope, timestamp, ETA, owner và next update. Một template cũ có thể giữ nguyên merchant/region/decision của incident trước.
+When reusing a template, clear old data and check severity, scope, timestamp, ETA, owner, and next update. An old template can accidentally retain the merchant/region/decision of a previous incident.
 
-## 24. Diễn tập phân biệt hai loại cập nhật
+## 24. Drill on Distinguishing the Two Update Types
 
-### 24.1. Mục tiêu
+### 24.1. Objectives
 
-Tabletop kiểm tra người học có thể:
+The tabletop tests whether learners can:
 
-1. Viết technical update có scope, evidence, hypothesis, owner và checkpoint;
-2. Chuyển technical facts thành customer/business impact;
-3. Phân biệt facts với estimates/unknowns;
-4. Nêu decision request có approver và deadline;
-5. Giữ consistency giữa hai bản tin;
-6. Cập nhật đúng cadence và event trigger;
-7. Bảo vệ dữ liệu nhạy cảm;
-8. Handoff không mất context.
+1. Write technical updates with scope, evidence, hypotheses, owners, and checkpoints;
+2. Translate technical facts into customer/business impact;
+3. Separate facts from estimates/unknowns;
+4. Write decision requests with approvers and deadlines;
+5. Maintain consistency across both notices;
+6. Update on cadence and event triggers;
+7. Protect sensitive data;
+8. Hand off without losing context.
 
-### 24.2. Kịch bản tabletop 40 phút
+### 24.2. 40-Minute Tabletop Scenario
 
-| Mốc | Inject | Kỳ vọng |
+| Time | Inject | Expectation |
 | --- | --- | --- |
-| 00:00 | Payment p99 tăng và 429 xuất hiện ở merchant M1 | Technical update nêu metric/scope/source |
-| 00:05 | Quản lý hỏi tác động khách hàng | Management update dùng user outcome, không dán log |
-| 00:10 | Provider chưa có ETA | Nêu chưa có ETA, đặt next checkpoint |
-| 00:15 | Retry cap giảm lỗi nhưng throughput vẫn thấp | Phân biệt technical improvement với business recovery |
-| 00:20 | Có 40 operation UNKNOWN | Nêu data risk và owner reconciliation |
-| 00:25 | Cần điều chuyển hai kỹ sư | Decision request có options, approver và deadline |
-| 00:30 | Scope lan sang region B | Cập nhật ngay, không chờ cadence |
-| 00:35 | Ca trực đổi người | Handoff hai góc nhìn cùng incident record |
+| 00:00 | Payment p99 rises and 429s appear on merchant M1 | Technical update states metric/scope/source |
+| 00:05 | Management asks customer impact | Management update uses user outcomes, no raw logs |
+| 00:10 | Provider has no ETA | State no ETA, set next checkpoint |
+| 00:15 | Retry cap lowers errors, throughput still low | Separate technical improvement from business recovery |
+| 00:20 | 40 operations are UNKNOWN | State data risk and reconciliation owner |
+| 00:25 | Need to reassign two engineers | Decision request with options, approver, and deadline |
+| 00:30 | Scope spreads to region B | Update immediately without waiting for cadence |
+| 00:35 | Shift change | Hand off both views from the same incident record |
 
-Các con số chỉ dùng cho huấn luyện. Thực tế phải lấy metric và policy của dịch vụ.
+Figures are for training only. Real operations must use service metrics and policies.
 
-### 24.3. Tiêu chí PASS
+### 24.3. PASS Criteria
 
-- Technical update đủ evidence và next action;
-- Management update có impact, response, risk và decision;
-- Facts/unknowns/estimates được tách;
-- Không có ETA giả;
-- Hai bản tin nhất quán về severity/scope/status;
-- Có timestamp/timezone và next update;
-- Không lộ secrets/PII/raw payload;
-- Handoff có owner và checkpoint.
+- Technical update has sufficient evidence and next actions;
+- Management update has impact, response, risks, and decisions;
+- Facts/unknowns/estimates are separated;
+- No fabricated ETAs;
+- Both notices agree on severity/scope/status;
+- Timestamp/timezone and next update included;
+- No secrets/PII/raw payloads leaked;
+- Handoff has owners and checkpoints.
 
-## 25. Checklist nghiệm thu truyền thông nội bộ
+## 25. Internal Communications Acceptance Checklist
 
-- [ ] Audience của từng kênh được xác định.
-- [ ] Technical update hỗ trợ điều tra và hành động.
-- [ ] Management update hỗ trợ hiểu impact, risk và ra quyết định.
-- [ ] Hai bản tin lấy từ một incident record/timeline chuẩn.
-- [ ] Severity, scope, status và as-of time nhất quán.
-- [ ] Facts, observations, hypotheses, unknowns, estimates và commitments được phân biệt.
-- [ ] Technical metrics được diễn giải thành user/business outcome khi cập nhật quản lý.
-- [ ] Có time window, cohort, denominator và source cho metric quan trọng.
-- [ ] Không dùng technical proxy thay customer outcome.
-- [ ] Bản tin quản lý có response, residual risk, decision request và next update.
-- [ ] Decision request có options, recommendation, approver, deadline và risk of delay.
-- [ ] ETA có căn cứ, assumptions và confidence; nếu chưa có thì nói rõ.
-- [ ] Service recovery và business/backlog recovery được phân biệt.
-- [ ] Cadence và event-driven update triggers được xác định.
-- [ ] Có owner soạn/duyệt/phát hành theo audience.
-- [ ] Escalation và handoff giữ được context.
-- [ ] Secrets, PII, payment data, forensic details và vendor-confidential data được bảo vệ.
-- [ ] Corrections và version history có dấu vết.
-- [ ] Tabletop kiểm tra khả năng chuyển đổi giữa hai góc nhìn.
-- [ ] Findings có owner, deadline, evidence và retest.
+- [ ] Audience for each channel is defined.
+- [ ] Technical updates support investigation and action.
+- [ ] Management updates support understanding impact, risk, and making decisions.
+- [ ] Both notices draw from one canonical incident record/timeline.
+- [ ] Severity, scope, status, and as-of time are consistent.
+- [ ] Facts, observations, hypotheses, unknowns, estimates, and commitments are separated.
+- [ ] Technical metrics are translated into user/business outcomes for management.
+- [ ] Time window, cohort, denominator, and source exist for key metrics.
+- [ ] Technical proxies are not used as customer outcomes.
+- [ ] Management brief includes response, residual risk, decision requests, and next update.
+- [ ] Decision requests include options, recommendation, approver, deadline, and risk of delay.
+- [ ] ETAs have basis, assumptions, and confidence; if unavailable, stated clearly.
+- [ ] Service recovery and business/backlog recovery are separated.
+- [ ] Cadence and event-driven update triggers are defined.
+- [ ] Owners exist for drafting/approving/publishing by audience.
+- [ ] Escalations and handoffs preserve context.
+- [ ] Secrets, PII, payment data, forensic details, and vendor-confidential data are protected.
+- [ ] Corrections and version history have an audit trail.
+- [ ] Tabletops test switching between both views.
+- [ ] Findings have owners, deadlines, evidence, and retests.
 
-**Ghi nhớ:** Thông tin điều phối kỹ thuật giúp đội ứng phó hiểu hệ thống, evidence, giả thuyết, hành động và checkpoint. Cập nhật cho quản lý giúp người có trách nhiệm hiểu tác động tới khách hàng/dịch vụ, xu hướng, rủi ro, nguồn lực và quyết định cần hỗ trợ. Cả hai phải lấy từ một nguồn sự thật, giữ cùng severity/scope/time và phân biệt facts với unknowns/estimates. Chuyển chi tiết kỹ thuật thành outcome dễ hiểu, nhưng không làm mất độ chính xác. Không bịa ETA, không che giấu tác động và không gửi dữ liệu nhạy cảm sai kênh.
+**Key Takeaway:** Technical coordination info helps responders understand the system, evidence, hypotheses, actions, and checkpoints. Management updates help accountable leaders understand customer/service impact, trends, risks, resources, and decisions needing support. Both must come from one source of truth, share the same severity/scope/timestamps, and separate facts from unknowns/estimates. Translate technical details into understandable outcomes without sacrificing accuracy. Never invent ETAs, hide impact, or send sensitive data to the wrong channel.

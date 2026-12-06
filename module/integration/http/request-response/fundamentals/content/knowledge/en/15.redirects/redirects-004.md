@@ -1,6 +1,6 @@
-# 301 và 302: lưu ý về phương thức sau khi chuyển hướng
+# 301 and 302: Method Considerations After Redirection
 
-Một ứng dụng gửi yêu cầu tạo đơn hàng:
+An application sends an order-creation request:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -11,7 +11,7 @@ Content-Length: 25
 {"sku":"BOOK-42","qty":1}
 ~~~
 
-Server trả:
+The server returns:
 
 ~~~http
 HTTP/1.1 302 Found
@@ -19,26 +19,26 @@ Location: /orders/new
 Content-Length: 0
 ~~~
 
-Theo bạn, request tiếp theo sẽ là **POST /orders/new** với JSON cũ hay **GET /orders/new** không có body?
+In your view, will the next request be **POST /orders/new** with the old JSON or **GET /orders/new** with no body?
 
-**Không thể trả lời chỉ bằng việc thấy 302.** HTTP cho phép user agent thay **POST thành GET** khi tự động theo **301 Moved Permanently** hoặc **302 Found**, để tương thích với hành vi lịch sử của nhiều trình duyệt. Nhưng đây là một **quyền được phép**, không phải yêu cầu “mọi client luôn phải đổi POST thành GET”. Một client khác có thể giữ POST, dừng ở response 302, hoặc từ chối theo redirect theo chính sách. Chính sự không đồng nhất đó khiến 301/302 cần được sử dụng cẩn trọng với các API có body và side effect.
+**You cannot answer just from seeing 302.** HTTP permits a user agent to change **POST to GET** when automatically following **301 Moved Permanently** or **302 Found**, for compatibility with the historical behavior of many browsers. But this is a **permitted option**, not a requirement that "every client must always convert POST to GET". Another client may preserve POST, stop at the 302 response, or refuse to follow the redirect based on policy. That inconsistency is precisely why 301/302 must be used carefully with APIs that carry bodies and side effects.
 
-Trong chương **Chuyển hướng** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**, bài học này đi sâu vào **301 và 302: lưu ý về phương thức sau khi chuyển hướng**. Chủ đề gắn với toàn bộ hành trình HTTP request-response: URL đích, HTTP method, status, field Location, headers, body, phiên bản giao thức, kết nối, redirect, cache và cách các client-server thực hiện đúng ngữ nghĩa.
+In the **Redirects** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module, this lesson dives into **301 and 302: method considerations after redirection**. The topic ties into the entire HTTP request-response journey: target URI, HTTP method, status, Location field, headers, body, protocol version, connections, redirects, caching, and how client-server pairs implement the semantics properly.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Đọc chính xác ý nghĩa **301** so với **302** mà không nhầm “lâu dài/tạm thời” với “giữ/chuyển method”.
-- Giải thích vì sao **POST → GET có thể xảy ra** khi theo 301/302, và vì sao không được giả định nó luôn xảy ra.
-- Nêu rõ khi chuyển POST → GET thì **request body và các field mô tả content** không thể được sao chép như cũ.
-- Lựa chọn **303** khi cần xem kết quả sau POST, **307/308** khi cần giữ method, thay vì lạm dụng 301/302.
-- Phân biệt request redirect với **retry**, replay body, idempotency và xử lý tạo trùng.
-- Kiểm tra behavior bằng **curl**, Java **HttpClient**, browser **fetch()** và ví dụ server **Spring MVC**.
-- Dự đoán tác động tới **Location, cache, reverse proxy, Authorization, cookies, CORS và TLS**.
-- Gỡ lỗi bằng cách theo dõi **method của từng hop**, không chỉ status và URL cuối.
+- Read the exact meaning of **301** versus **302** without confusing "permanent/temporary" with "preserve/convert method".
+- Explain why **POST → GET can occur** when following 301/302, and why you must not assume it always occurs.
+- State clearly that when switching POST → GET, the **request body and content-describing fields** cannot be copied as before.
+- Choose **303** when needing to view a result after POST, and **307/308** when needing to preserve the method, rather than misusing 301/302.
+- Distinguish redirect requests from **retries**, body replay, idempotency, and duplicate-creation handling.
+- Test behavior using **curl**, Java **HttpClient**, browser **fetch()**, and **Spring MVC** server examples.
+- Predict the impact on **Location, caching, reverse proxies, Authorization, cookies, CORS, and TLS**.
+- Debug by tracing the **method at each hop**, not just the final status and URL.
 
-## 1. Redirect gồm nhiều request-response, không phải một request được sửa tại chỗ
+## 1. A Redirect Consists of Multiple Request-Responses, Not an In-Place Edited Request
 
-Ví dụ điều hướng tài liệu:
+Documentation navigation example:
 
 ~~~text
 Client                              Server
@@ -49,7 +49,7 @@ Client                              Server
   | 301 Location: /new                 |
   |<-----------------------------------|
   |                                    |
-  | (Client quyết định theo redirect)  |
+  | (Client decides to follow redirect)|
   |                                    |
   | GET /new                           |
   |----------------------------------->|
@@ -58,68 +58,68 @@ Client                              Server
   |<-----------------------------------|
 ~~~
 
-Có **hai request** và **hai response**. Response 301 là kết quả hoàn chỉnh cho request đầu. Nó có thể được cache hoặc chuyển về cho ứng dụng để tự xử lý. Chỉ khi client quyết định theo Location thì một request khác mới được tạo.
+There are **two requests** and **two responses**. The 301 response is the complete result for the first request. It can be cached or handed back to the application for custom handling. Only when the client decides to follow Location is another request created.
 
-Điều cần ghi lại khi phân tích:
+What to note during analysis:
 
-| Phần tử | Request/response đầu | Request/response tiếp theo |
+| Element | First request/response | Next request/response |
 |---|---|---|
-| Target URI | **/old** | Được xác định bằng **Location** và base URI |
-| Method | GET/POST/PUT/... do client chọn | Theo **redirect status và chính sách user agent** |
-| Body | Có thể rỗng hoặc có nội dung | Có thể bị bỏ, giữ hoặc không thể phát lại |
-| Headers | Host, Content-Type, Authorization, Cookie,... | Phải được chọn lại đúng theo URI và method mới |
-| Connection | Kết nối đến origin ban đầu | Có thể cùng hoặc khác origin, TLS, HTTP version |
-| Response status | 301 hoặc 302 | Có thể 2xx, 3xx, 4xx, 5xx; **không bảo đảm 200** |
+| Target URI | **/old** | Determined from **Location** and base URI |
+| Method | GET/POST/PUT/... chosen by client | Follows **redirect status and user-agent policy** |
+| Body | Can be empty or have content | May be dropped, kept, or unreplayable |
+| Headers | Host, Content-Type, Authorization, Cookie, ... | Must be re-selected appropriately for the new URI and method |
+| Connection | Connection to initial origin | May be same or different origin, TLS, HTTP version |
+| Response status | 301 or 302 | Could be 2xx, 3xx, 4xx, 5xx; **200 is not guaranteed** |
 
-### Không phải client nào cũng tự theo redirect
+### Not every client follows redirects automatically
 
-HTTP client có thể có chế độ **NEVER**, **NORMAL**, **ALWAYS**, tùy thư viện; browser có thể dùng redirect mode khác nhau cho fetch. Một response 302 **không buộc mọi API client** lập tức tạo request mới. Nếu client dừng, ứng dụng sẽ đọc status 302 và Location thay vì tự nhận body từ URL đích.
+An HTTP client may have **NEVER**, **NORMAL**, or **ALWAYS** modes depending on the library; browsers can use different redirect modes for fetch. A 302 response **does not force every API client** to immediately issue a new request. If the client stops, the application reads status 302 and Location instead of automatically receiving a body from the target URL.
 
-## 2. 301 và 302 khác nhau ở đâu?
+## 2. How Do 301 and 302 Differ?
 
-| Thuộc tính | **301 Moved Permanently** | **302 Found** |
+| Property | **301 Moved Permanently** | **302 Found** |
 |---|---|---|
-| Quan hệ URI | Tài nguyên được chuyển tới URI mới theo ý nghĩa **lâu dài** | Tài nguyên có vị trí **tạm thời** ở URI khác |
-| URI mà client nên xem là chính về sau | Có thể cập nhật liên kết sang URI mới | Tiếp tục dùng URI cũ cho những lần request sau |
-| Location | URI reference trỏ đích lâu dài | URI reference trỏ đích tạm thời |
-| POST qua redirect | User agent **có thể** đổi POST thành GET | User agent **có thể** đổi POST thành GET |
-| Bảo đảm giữ method | **Không** | **Không** |
-| Khả năng cache | Có thể cache theo HTTP, gồm trường hợp heuristic freshness phù hợp | Có thể cache nếu đáp ứng điều kiện, thường cần freshness tường minh |
-| Trường hợp thường gặp | Đổi URL tài liệu hoặc canonical endpoint | Tạm chuyển đích cho chiến dịch, rollout, phiên bản thử nghiệm |
+| URI relationship | Resource moved to new URI **permanently** | Resource is **temporarily** located at another URI |
+| URI clients should treat as primary going forward | May update links to the new URI | Continue using the old URI for future requests |
+| Location | URI reference pointing to permanent target | URI reference pointing to temporary target |
+| POST across redirect | User agent **may** convert POST to GET | User agent **may** convert POST to GET |
+| Method preservation guarantee | **No** | **No** |
+| Cacheability | Cacheable under HTTP, including suitable heuristic freshness | Cacheable if conditions met, usually needs explicit freshness |
+| Common cases | Changing doc URLs or canonical endpoints | Temporarily redirecting for campaigns, rollouts, beta versions |
 
-### 2.1. “Permanent” không tự quyết định method
+### 2.1. "Permanent" does not dictate the method
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 301 Moved Permanently
 Location: /v2/orders
 ~~~
 
-**301** cho biết sự thay đổi URI là lâu dài; nó **không** có nghĩa “POST cũ phải được gửi lại nguyên vẹn”. Cách tạo request tiếp theo còn theo ngữ nghĩa method conversion và hành vi client.
+**301** indicates the URI change is permanent; it **does not** mean "the old POST must be resent intact". How the next request is built also follows method-conversion semantics and client behavior.
 
-### 2.2. “Temporary” không tự đảm bảo POST được giữ
+### 2.2. "Temporary" does not guarantee POST is preserved
 
 ~~~http
 HTTP/1.1 302 Found
 Location: /temporary/orders
 ~~~
 
-**302** cho biết URI đích tạm thời; nó **không** có nghĩa “request đang là POST thì sau redirect vẫn là POST”. Đây chính là nguồn gây bất ngờ khi developer dùng 302 để chuyển một thao tác ghi dữ liệu.
+**302** indicates the target URI is temporary; it **does not** mean "if the request was POST, after the redirect it stays POST". This is a classic source of surprises when developers use 302 to forward a write operation.
 
-### 2.3. Lâu dài không đồng nghĩa không thể thay đổi
+### 2.3. Permanent does not mean unchangeable
 
-Một hệ thống có thể đổi quyết định sau khi đã trả 301, nhưng browser, client hoặc cache có thể ghi nhớ URI mới. Vì vậy, **đổi lại server config không bảo đảm mọi client sẽ tự quay về URI cũ**.
+A system can reverse a decision after returning 301, yet browsers, clients, or caches may remember the new URI. Therefore, **reverting server config does not guarantee every client will automatically return to the old URI**.
 
-### 2.4. Tạm thời không đồng nghĩa chỉ tồn tại vài giây
+### 2.4. Temporary does not mean lasting only a few seconds
 
-302 có thể được dùng trong nhiều ngày của giai đoạn thử nghiệm nếu URI nguồn vẫn được coi là địa chỉ ổn định. Thời gian cache cụ thể còn phụ thuộc header như **Cache-Control** và quy tắc HTTP caching.
+302 can be used for many days during an experimental rollout if the source URI is still considered the stable address. Actual cache duration also depends on headers like **Cache-Control** and HTTP caching rules.
 
-## 3. Vì sao có ngoại lệ POST → GET? Bối cảnh tương thích lịch sử
+## 3. Why Does the POST → GET Exception Exist? Historical Compatibility Context
 
-Trong lịch sử web, nhiều browser khi tự động theo **301/302** từ một POST đã chuyển sang **GET** ở URI mới. Behavior này phổ biến đến mức HTTP Semantics hiện nay **cho phép** một user agent thay POST thành GET cho các redirect 301/302 theo trường hợp tương thích.
+In web history, many browsers automatically converted POST to **GET** at the new URI when following **301/302**. This behavior became so widespread that HTTP Semantics today **permits** a user agent to change POST to GET for 301/302 redirects in compatibility scenarios.
 
-Hãy xét luồng:
+Consider the flow:
 
 ~~~http
 POST /legacy-checkout HTTP/1.1
@@ -129,7 +129,7 @@ Content-Type: application/json
 {"cartId":"C-42"}
 ~~~
 
-Server trả:
+The server returns:
 
 ~~~http
 HTTP/1.1 302 Found
@@ -137,7 +137,7 @@ Location: /checkout-result
 Content-Length: 0
 ~~~
 
-Một user agent theo redirect theo hướng **POST → GET** sẽ tạo:
+A user agent following the redirect in the **POST → GET** direction will create:
 
 ~~~http
 GET /checkout-result HTTP/1.1
@@ -145,16 +145,16 @@ Host: shop.example.com
 Accept: text/html
 ~~~
 
-Trong ví dụ trên:
+In this example:
 
-- Request đầu **POST /legacy-checkout** có body JSON.
-- Response **302** trả Location, không mang một lệnh bắt buộc phải giữ POST.
-- User agent chọn **GET /checkout-result** theo hành vi được phép.
-- **Body JSON không được gắn lại vào GET mới như thể đó vẫn là POST**.
+- The first request **POST /legacy-checkout** has a JSON body.
+- The **302** response returns Location, carrying no directive forcing POST to be preserved.
+- The user agent chooses **GET /checkout-result** per permitted behavior.
+- **The JSON body is not reattached to the new GET as if it were still POST**.
 
-Một client khác có thể dừng ở 302 hoặc chọn hành vi khác theo chính sách. Do đó, nếu server *đòi hỏi chắc chắn* method mới, 301/302 là lựa chọn thiếu rõ ràng.
+Another client might stop at 302 or choose another behavior per policy. Hence, if the server *requires certainty* about the new method, 301/302 is an ambiguous choice.
 
-### 3.1. 301 có cùng bẫy về method
+### 3.1. 301 carries the same method trap
 
 ~~~http
 POST /api/v1/orders HTTP/1.1
@@ -171,25 +171,25 @@ HTTP/1.1 301 Moved Permanently
 Location: /api/v2/orders
 ~~~
 
-Ứng dụng mong đợi POST ở **/api/v2/orders**, nhưng user agent có thể gửi **GET /api/v2/orders**. Endpoint mới có thể trả **405 Method Not Allowed**, **404 Not Found**, hoặc GET collection thay vì tạo đơn hàng. Ngay cả khi redirect target đúng, **method sau redirect vẫn có thể sai so với hợp đồng nghiệp vụ**.
+The application expects POST at **/api/v2/orders**, yet the user agent may send **GET /api/v2/orders**. The new endpoint might return **405 Method Not Allowed**, **404 Not Found**, or GET the collection instead of creating an order. Even when the redirect target is right, **the post-redirect method can still violate the business contract**.
 
-### 3.2. Không diễn giải “may” thành “must”
+### 3.2. Do not interpret "may" as "must"
 
-Ba câu sau khác nhau:
+These three statements differ:
 
-1. “Client **có thể** chuyển POST sang GET khi theo 301/302.” — đúng theo ngữ nghĩa HTTP.
-2. “Client **phải** chuyển POST sang GET khi theo 301/302.” — sai; không có bảo đảm chung như vậy.
-3. “Client **phải giữ** POST khi theo 301/302.” — cũng sai; 301/302 không bảo đảm giữ.
+1. "Clients **may** switch POST to GET when following 301/302." — accurate per HTTP semantics.
+2. "Clients **must** switch POST to GET when following 301/302." — wrong; there is no universal guarantee.
+3. "Clients **must preserve** POST when following 301/302." — also wrong; 301/302 provide no preservation guarantee.
 
-Nếu hệ thống cần hành vi có thể dự đoán, hãy thiết kế response bằng mã thể hiện rõ ý định: **303**, **307** hoặc **308**.
+If the system needs predictable behavior, design responses using codes that state intent clearly: **303**, **307**, or **308**.
 
-## 4. Khi method thay đổi, body và headers phải được xét lại
+## 4. When the Method Changes, Body and Headers Must Be Re-evaluated
 
-Một request mới là một HTTP message khác. Không thể tạo request kế tiếp bằng cách lấy nguyên request cũ, thay URL rồi sửa mỗi chữ **POST** thành **GET**.
+A new request is a different HTTP message. You cannot create the next request by taking the old request, swapping the URL, and changing only the word **POST** to **GET**.
 
-### 4.1. Body có đi theo khi POST trở thành GET không?
+### 4.1. Does the body tag along when POST becomes GET?
 
-Trong redirect POST → GET, body của request POST trước đó **không tiếp tục được gửi** như body của GET mới theo hành vi redirect đó.
+In a POST → GET redirect, the body of the prior POST request **is not resent** as the body of the new GET under that redirect behavior.
 
 ~~~text
 Request A
@@ -201,16 +201,16 @@ Request A
 Response A
   302 Location: /orders/42
 
-Request B (nếu user agent đổi POST -> GET)
+Request B (if user agent switches POST -> GET)
   GET /orders/42
-  Body: không có body POST gốc
+  Body: no original POST body
 ~~~
 
-Do vậy, đích GET **không** nên đòi nội dung JSON POST cũ để thực hiện công việc của endpoint tạo đơn. Nếu server muốn client xem một resource đã tạo, cần resource đó có thể truy cập riêng; nếu muốn chuyển tiếp thao tác tạo đơn, dùng status giữ method và cân nhắc khả năng replay.
+Accordingly, the GET target should **not** expect the old POST JSON payload to perform the order-creation endpoint's work. If the server wants the client to view a created resource, that resource must be retrievable separately; if forwarding the order-creation operation itself, use a method-preserving status and account for replayability.
 
-### 4.2. Các content-specific fields phải được sửa phù hợp
+### 4.2. Content-specific fields must be updated accordingly
 
-Khi redirect chuyển POST thành GET, những field mô tả content của POST trước đó **không nên bị copy nguyên** sang GET mới:
+When a redirect converts POST to GET, fields describing the previous POST content **must not be copied verbatim** onto the new GET:
 
 ~~~http
 Content-Type: application/json
@@ -218,20 +218,20 @@ Content-Length: 25
 Content-Encoding: gzip
 ~~~
 
-Ví dụ, gửi **GET** không body nhưng giữ **Content-Length: 25** sẽ tạo một thông điệp không nhất quán, có thể khiến server xử lý lỗi hoặc sinh vấn đề framing. Trường **Content-Type: application/json** của body cũ cũng không còn mô tả nội dung nào ở request mới.
+For example, sending a bodyless **GET** while keeping **Content-Length: 25** produces an inconsistent message that can cause server processing errors or framing issues. The old body's **Content-Type: application/json** also no longer describes any content in the new request.
 
-**Phải để HTTP client xây lại thông điệp đúng với method/body mới**, thay vì tự sao chép headers mô tả content của POST.
+**Let the HTTP client rebuild the message properly for the new method/body**, instead of manually copying POST's content-describing headers.
 
-### 4.3. Authorization, Cookie, Host không thể copy vô điều kiện
+### 4.3. Authorization, Cookie, and Host cannot be copied unconditionally
 
-Nếu Location chuyển origin:
+If Location changes origin:
 
 ~~~text
 POST https://api.example.com/orders
 302 Location: https://other.example.net/orders/42
 ~~~
 
-thì method có thể đổi, **và** hostname khác. Không được tùy tiện gửi tiếp:
+then the method may change, **and** the hostname differs. You must not arbitrarily forward:
 
 ~~~http
 Authorization: Bearer <token>
@@ -239,29 +239,29 @@ Cookie: session=<value>
 Host: api.example.com
 ~~~
 
-đến URI **other.example.net**. Client phải chọn Host/authority của đích mới, quản lý credentials theo chính sách origin và cookie scope. Không gắn header bí mật của origin cũ vào mọi request sau redirect.
+to the URI **other.example.net**. The client must select the Host/authority of the new target, manage credentials per origin policy and cookie scope, and avoid attaching secret headers of the old origin to every post-redirect request.
 
-### 4.4. Những field khác cũng phải được xây đúng theo request đích
+### 4.4. Other fields must also be constructed for the target request
 
-**Origin**, **Referer**, **Content-Length**, **Transfer-Encoding**, **Expect** hoặc **Content-Digest** (nếu có) không nên được copy một cách máy móc. Một số được client tính lại, một số phải bỏ hoặc chỉ tiếp tục khi phù hợp với method, body và origin mới.
+**Origin**, **Referer**, **Content-Length**, **Transfer-Encoding**, **Expect**, or **Content-Digest** (if present) should not be copied mechanically. Some are recomputed by the client, while others must be dropped or forwarded only when appropriate for the new method, body, and origin.
 
-Điểm cốt lõi không phải ghi nhớ từng header có hay không, mà là **một redirect tạo request mới với ngữ nghĩa độc lập**. Hãy dựa vào HTTP client đáng tin cậy và policy rõ ràng.
+The core takeaway is not memorizing every header one by one, but understanding that **a redirect creates a new request with independent semantics**. Rely on a trustworthy HTTP client and explicit policies.
 
-## 5. Dùng 303, 307 hoặc 308 khi cần ngữ nghĩa rõ hơn
+## 5. Use 303, 307, or 308 When Clearer Semantics Are Needed
 
-Khi phát hiện 301/302 không mô tả đủ ý định về method, không phải lúc nào cũng cần “sửa client cho giữ POST”. HTTP có các mã chuyển hướng khác nhau để **server nói rõ điều nó muốn**.
+When discovering that 301/302 do not adequately express method intent, you do not always need to "hack the client to keep POST". HTTP provides distinct redirect codes so **the server can state clearly what it wants**.
 
-| Mã | Độ bền URI | Cách dùng nổi bật | POST khi client theo |
+| Code | URI Persistence | Notable Use Case | POST when client follows |
 |---|---|---|---|
-| **301 Moved Permanently** | Lâu dài | Chuyển URL canonical lâu dài | **Có thể** đổi GET |
-| **302 Found** | Tạm thời | Chuyển URL tạm thời | **Có thể** đổi GET |
-| **303 See Other** | Chỉ một resource khác để xem | Xem kết quả thao tác (Post/Redirect/Get) | Thường chuyển sang GET |
-| **307 Temporary Redirect** | Tạm thời | Cần giữ method ở đích mới | **Giữ POST** |
-| **308 Permanent Redirect** | Lâu dài | Cần giữ method ở URI thay thế lâu dài | **Giữ POST** |
+| **301 Moved Permanently** | Permanent | Moving canonical URL long-term | **May** switch to GET |
+| **302 Found** | Temporary | Temporary URL move | **May** switch to GET |
+| **303 See Other** | Points to another resource to view | Viewing operation result (Post/Redirect/Get) | Usually switches to GET |
+| **307 Temporary Redirect** | Temporary | Need to preserve method at new target | **Keeps POST** |
+| **308 Permanent Redirect** | Permanent | Need to preserve method at permanent replacement URI | **Keeps POST** |
 
-### 5.1. 303: khi ý định là “xem kết quả”
+### 5.1. 303: when the intent is "view the result"
 
-Ví dụ client tạo đơn hàng:
+Example of a client creating an order:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -271,7 +271,7 @@ Content-Type: application/json
 {"sku":"BOOK-42"}
 ~~~
 
-Server đã xử lý thao tác và chỉ đến resource biểu diễn kết quả:
+The server processed the operation and points to a resource representing the result:
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -279,7 +279,7 @@ Location: /orders/123/receipt
 Content-Length: 0
 ~~~
 
-Client theo 303 có thể gửi:
+A client following 303 can send:
 
 ~~~http
 GET /orders/123/receipt HTTP/1.1
@@ -287,13 +287,13 @@ Host: shop.example.com
 Accept: text/html
 ~~~
 
-Ở đây **GET là hành vi được server chủ ý hướng tới**, khác với việc dùng **302** rồi *hy vọng* trình duyệt sẽ đổi POST thành GET. Pattern **Post/Redirect/Get** giúp tách request gây side effect khỏi request hiển thị dữ liệu.
+Here **GET is the behavior intentionally directed by the server**, unlike returning **302** and *hoping* the browser converts POST to GET. The **Post/Redirect/Get** pattern separates side-effecting requests from data-display requests.
 
-**303 không đồng nghĩa thao tác POST luôn thành công**: cần xét response và xử lý nghiệp vụ của server. Nó cũng không tự chống việc client gửi lại POST gốc ngoài quy trình redirect.
+**303 does not mean the POST operation always succeeded**: you must consider the response and server business handling. It also does not prevent a client from resending the original POST outside the redirect flow.
 
-### 5.2. 307: redirect tạm thời nhưng giữ method
+### 5.2. 307: temporary redirect that preserves the method
 
-Một gateway muốn tạm chuyển POST sang endpoint mới:
+A gateway wants to temporarily redirect POST to a new endpoint:
 
 ~~~http
 HTTP/1.1 307 Temporary Redirect
@@ -301,11 +301,11 @@ Location: /uploads-node-b
 Content-Length: 0
 ~~~
 
-Nếu client theo redirect, method của request tiếp theo **vẫn là POST**. Trong trường hợp request có body, client phải có khả năng gửi lại nội dung phù hợp; nếu không, nó có thể dừng hoặc báo lỗi.
+If the client follows the redirect, the next request's method **remains POST**. If the request has a body, the client must be able to resend the corresponding content; otherwise, it may stop or report an error.
 
-**Không lẫn lộn:** 302 cũng là temporary nhưng **không bảo đảm giữ POST**; 307 temporary và **bảo đảm không đổi method**.
+**Do not confuse them:** 302 is also temporary, yet **does not guarantee keeping POST**; 307 is temporary and **guarantees not changing the method**.
 
-### 5.3. 308: chuyển URI lâu dài và giữ method
+### 5.3. 308: permanent URI move that preserves the method
 
 ~~~http
 HTTP/1.1 308 Permanent Redirect
@@ -313,55 +313,56 @@ Location: /api/v2/orders
 Content-Length: 0
 ~~~
 
-Nếu một API thay thế endpoint POST/PUT lâu dài mà yêu cầu client không đổi method, **308** mô tả ý định tốt hơn **301**. Tuy nhiên, URI mới phải thực sự hỗ trợ cùng method, body schema, cơ chế auth và hợp đồng nghiệp vụ hoặc có lớp tương thích.
+If an API replaces a POST/PUT endpoint long-term and requires clients not to change the method, **308** states the intent better than **301**. However, the new URI must actually support the same method, body schema, auth mechanism, and business contract, or provide a compatibility layer.
 
-### 5.4. Chọn theo hai câu hỏi độc lập
+### 5.4. Choosing via two independent questions
 
 ~~~text
-                          URI đích
+                          Target URI
                              |
-                   Có phải tài nguyên khác
-                   để GET/xem kết quả?
+                   Is it another resource
+                   to GET/view a result?
                      /             \
-                   Có              Không
+                   Yes              No
                    |                 |
-                  303         URI mới lâu dài?
+                  303         Is new URI permanent?
                                 /          \
-                              Có           Không
+                              Yes           No
                               |              |
-                     Cần giữ method?    Cần giữ method?
+                     Need to keep       Need to keep
+                        method?            method?
                        /        \         /        \
-                     Có         Không    Có       Không
+                     Yes         No     Yes         No
                      |            |      |           |
                     308          301    307         302
 ~~~
 
-Sơ đồ giúp chọn mã trong những trường hợp phổ biến. **Nó không thay thế điều kiện nghiệp vụ, hỗ trợ của client, khả năng replay body và chính sách cache**.
+This diagram helps pick codes in common scenarios. **It does not replace business conditions, client support, body replayability, and cache policy**.
 
-### 5.5. Tại sao không chỉ luôn dùng 307/308?
+### 5.5. Why not just always use 307/308?
 
-Nếu mục đích của server là **POST xong thì GET kết quả**, 307/308 sẽ giữ POST và có thể khiến endpoint kết quả nhận một POST ngoài dự kiến. Khi đó **303** phù hợp hơn.
+If the server's goal is **POST followed by GET for the result**, 307/308 preserves POST and can cause the result endpoint to receive an unexpected POST. In that case, **303** is better suited.
 
-Nếu một tài nguyên GET đơn thuần đã chuyển đường dẫn lâu dài, **301** vẫn là lựa chọn hợp lý; không nhất thiết phải đổi mọi redirect GET thành 308.
+If a pure GET resource changed path permanently, **301** remains a reasonable option; there is no need to change every GET redirect to 308.
 
-## 6. Bảng method: GET, HEAD, POST, PUT, PATCH, DELETE
+## 6. Method Table: GET, HEAD, POST, PUT, PATCH, DELETE
 
-Để tránh “chỉ nhớ POST → GET”, cần nhìn lại ngữ nghĩa của một số method.
+To avoid "only remembering POST → GET", look at the semantics across methods.
 
-### 6.1. Ma trận thực hành
+### 6.1. Practice matrix
 
-| Method gốc | Với 301/302 | Với 303 | Với 307/308 |
+| Original method | With 301/302 | With 303 | With 307/308 |
 |---|---|---|---|
-| **GET** | Thường GET nếu theo | Retrieval tới URI khác | Giữ GET |
-| **HEAD** | Không được tùy tiện đổi thành GET chỉ vì tương thích POST | Có thể dùng HEAD để lấy metadata | Giữ HEAD |
-| **POST** | User agent **có thể** đổi thành GET | Thường dùng GET để xem kết quả | Giữ POST |
-| **PUT** | Không dùng ngoại lệ POST để tùy tiện đổi method | Cần xét ý nghĩa chuyển sang retrieval | Giữ PUT |
-| **PATCH** | Không dùng ngoại lệ POST để tùy tiện đổi method | Cần xét ý nghĩa chuyển sang retrieval | Giữ PATCH |
-| **DELETE** | Không dùng ngoại lệ POST để tùy tiện đổi method | Cần xét ý nghĩa chuyển sang retrieval | Giữ DELETE |
+| **GET** | Usually GET if followed | Retrieval to another URI | Keeps GET |
+| **HEAD** | Must not arbitrarily switch to GET just due to POST compatibility | May use HEAD to fetch metadata | Keeps HEAD |
+| **POST** | User agent **may** switch to GET | Usually uses GET to view result | Keeps POST |
+| **PUT** | Do not apply POST exception to arbitrarily change method | Evaluate semantics of switching to retrieval | Keeps PUT |
+| **PATCH** | Do not apply POST exception to arbitrarily change method | Evaluate semantics of switching to retrieval | Keeps PATCH |
+| **DELETE** | Do not apply POST exception to arbitrarily change method | Evaluate semantics of switching to retrieval | Keeps DELETE |
 
-**Chú ý:** Bảng tổng hợp thông điệp chuẩn và nguyên tắc lựa chọn status; hành vi tự theo hoặc không theo redirect của một thư viện cụ thể phải được kiểm chứng riêng. Không phải mọi client đều hỗ trợ mọi method và mọi trường hợp redirect.
+**Note:** This table summarizes standard messages and status-selection principles; whether a specific library automatically follows or does not follow redirects must be verified separately. Not every client supports every method and redirect scenario.
 
-### 6.2. GET khi theo 301/302
+### 6.2. GET when following 301/302
 
 ~~~text
 GET /articles/old
@@ -371,22 +372,22 @@ GET /articles/old
 GET /articles/new
 ~~~
 
-Đây là tình huống thường thấy và ít rủi ro về mất body. Nhưng vẫn cần kiểm tra target URI mới có cùng origin hay không, có redirect loop, status cuối và cache policy.
+This is a common situation with low risk of losing a body. Still, verify whether the new target URI is same-origin, whether there is a redirect loop, the final status, and the cache policy.
 
-### 6.3. HEAD là một method riêng
+### 6.3. HEAD is a distinct method
 
-Một request **HEAD** được dùng để lấy metadata liên quan representation mà không lấy body như GET. Đừng suy rằng 302 cho HEAD cũng tùy ý biến thành GET và tải representation đầy đủ; ngoại lệ lịch sử thường được bàn đến là **POST → GET**.
+A **HEAD** request is used to retrieve metadata associated with a representation without fetching the body like GET. Do not assume 302 for HEAD also arbitrarily turns into GET and downloads the full representation; the historical exception commonly discussed is **POST → GET**.
 
-Ví dụ:
+Example:
 
 ~~~http
 HEAD /documents/current HTTP/1.1
 Host: docs.example.com
 ~~~
 
-Nếu response redirect, cần kiểm tra user agent có theo HEAD đúng cách không, đặc biệt khi một công cụ dòng lệnh dùng **-I** và một browser dùng GET cho cùng URL.
+If the response redirects, check whether the user agent follows HEAD properly, especially when a CLI tool uses **-I** and a browser uses GET for the same URL.
 
-### 6.4. PUT/PATCH có thể có body lớn hoặc điều kiện
+### 6.4. PUT/PATCH can carry large bodies or preconditions
 
 ~~~http
 PATCH /orders/42 HTTP/1.1
@@ -397,50 +398,50 @@ If-Match: "v7"
 {"status":"paid"}
 ~~~
 
-Khi chuyển URI của endpoint cập nhật, cần giữ **method, body và các điều kiện như If-Match** đúng hợp đồng. Nếu URI mới chỉ cho phép GET hoặc không hiểu ETag cũ, redirect có thể dẫn đến lỗi dù Location hợp lệ.
+When moving an update endpoint's URI, you must preserve **method, body, and preconditions such as If-Match** per contract. If the new URI only allows GET or does not understand the old ETag, the redirect can fail even if Location is valid.
 
-### 6.5. DELETE có thể tạo side effect
+### 6.5. DELETE can cause side effects
 
-Một endpoint **DELETE** không phải truy vấn đọc. Không được viết redirect engine chuyển mọi method sang GET vì “302 thường đổi POST”. Nếu một API muốn thay URI của DELETE mà vẫn bảo toàn method, 307/308 rõ ràng hơn.
+A **DELETE** endpoint is not a read query. Never write a redirect engine that turns every method into GET because "302 usually converts POST". If an API wants to move DELETE's URI while preserving the method, 307/308 is clearer.
 
-**Nguyên tắc:** Method là một phần ngữ nghĩa request HTTP, không phải dữ liệu tùy ý có thể sửa để “đi qua redirect cho xong”.
+**Principle:** The HTTP method is part of request semantics, not arbitrary data you can alter just to "get through a redirect".
 
-## 7. Body replay, retry, idempotency và request trùng lặp
+## 7. Body Replay, Retries, Idempotency, and Duplicate Requests
 
-Việc redirect đúng method vẫn chưa đủ để đảm bảo tính đúng đắn khi thao tác ghi dữ liệu.
+Redirecting with the right method is still not enough to ensure correctness for write operations.
 
-### 7.1. Body có thể đọc lại hay không?
+### 7.1. Can the body be read again?
 
-Ví dụ client upload một tệp lớn:
+For example, a client uploads a large file from a one-shot stream:
 
 ~~~text
 POST /uploads
-Body: stream 500 MB đọc một lần
+Body: 500 MB one-shot stream
 
 Response: 307 Location: /uploads-backup
 ~~~
 
-**307** muốn method giữ nguyên POST, nhưng client có thể đã tiêu thụ stream ban đầu. Một số HTTP clients có cơ chế body publisher cho phép phát lại, số khác thì không. Client có thể ngừng theo redirect thay vì cố gửi lại dữ liệu không đúng.
+**307** wants the method to remain POST, yet the client may have already consumed the original stream. Some HTTP clients have replayable body publishers, while others do not. The client may stop following the redirect rather than attempting to resend incorrect data.
 
-Đây là khác biệt giữa:
+Notice the distinction among:
 
-- **Bảo toàn phương thức về ngữ nghĩa** của status redirect.
-- **Khả năng tái tạo payload** của client tại thời điểm request mới.
-- **Tính an toàn khi thực hiện thao tác thêm một lần** của nghiệp vụ.
+- **Semantic method preservation** of the redirect status.
+- **Payload regeneration capability** of the client when creating the new request.
+- **Safety of executing the operation an additional time** in business terms.
 
-Ba khái niệm đó không đồng nhất.
+Those three concepts are not identical.
 
-### 7.2. Redirect không phải retry, nhưng có thể đi kèm request được gửi lại
+### 7.2. Redirect is not retry, though it can accompany resent requests
 
-- **Redirect:** server trả 3xx kèm Location, hướng client đến URI khác.
-- **Retry:** client lặp lại một request vì timeout, lỗi kết nối hoặc một chiến lược retry.
-- **Replay:** client gửi lại method/body theo redirect hoặc retry.
+- **Redirect:** server returns 3xx with Location, directing the client to another URI.
+- **Retry:** client repeats a request due to timeout, connection error, or a retry strategy.
+- **Replay:** client resends method/body for a redirect or retry.
 
-Nếu request đầu đã tạo một giao dịch nhưng response đến client bị mất, một retry có thể tạo trùng. Một 307/308 đơn thuần không làm thay đổi bài toán đó.
+If the first request already created a transaction while the response to the client was lost, a retry can create a duplicate. A 307/308 alone does not change that problem.
 
-### 7.3. POST không idempotent và Idempotency-Key
+### 7.3. Non-idempotent POST and Idempotency-Key
 
-Giả sử:
+Suppose:
 
 ~~~http
 POST /payments HTTP/1.1
@@ -451,25 +452,25 @@ Content-Type: application/json
 {"amount":1000,"currency":"VND"}
 ~~~
 
-Nếu API hỗ trợ key idempotency, server có thể dùng nó để nhận diện một thao tác nghiệp vụ thay vì tạo giao dịch mới mỗi lần lặp. **Idempotency-Key không phải tính năng tự động của HTTP redirect**; đây là một contract mà API phải triển khai/giải thích rõ.
+If the API supports an idempotency key, the server can use it to recognize a single business operation rather than creating a new transaction on each repetition. **Idempotency-Key is not an automatic feature of HTTP redirects**; it is a contract the API must implement and document clearly.
 
-Nếu request chuyển sang origin khác, phải kiểm tra header này có được phép/chủ ý chuyển và hai backend có chia sẻ cơ chế idempotency tương thích không.
+If the request crosses to another origin, verify that forwarding this header is allowed/intended and that both backends share a compatible idempotency mechanism.
 
-### 7.4. PUT idempotent không đồng nghĩa không có chi phí gửi lại
+### 7.4. Idempotent PUT does not mean zero cost on resend
 
-PUT được định nghĩa là idempotent trong ngữ nghĩa HTTP ở mức *tác động dự định của nhiều request giống nhau*, nhưng không có nghĩa việc upload lại hàng trăm MB là miễn phí hoặc không gây hiệu ứng phụ về log, versioning, billing. Client vẫn cần timeout, replay và chính sách retry phù hợp.
+PUT is defined as idempotent in HTTP semantics regarding the *intended effect of multiple identical requests*, which does not mean re-uploading hundreds of MB is free or causes no side effects in logs, versioning, or billing. Clients still need appropriate timeout, replay, and retry policies.
 
-### 7.5. Response 3xx có thể xuất hiện trước hoặc sau khi body được gửi
+### 7.5. A 3xx response can arrive before or after the body is sent
 
-Tùy thời điểm server/gateway trả response, client có thể **chưa gửi hết request content** hoặc đã gửi toàn bộ. Cơ chế như **Expect: 100-continue** có thể ảnh hưởng cách client gửi body, nhưng không có bảo đảm mọi client/backend sẽ tránh hoàn toàn việc truyền dữ liệu trước khi redirect.
+Depending on when the server/gateway returns the response, the client may **not have finished sending the request content** or may have sent it completely. Mechanisms like **Expect: 100-continue** can influence how clients send bodies, yet there is no guarantee every client/backend avoids transmitting data before a redirect.
 
-Đừng thiết kế một redirect lớn như phương án load balancing duy nhất nếu chi phí truyền lại body là đáng kể; reverse proxy hoặc điều phối upstream có thể phù hợp hơn.
+Do not design large redirects as the sole load-balancing mechanism if body retransmission cost is significant; a reverse proxy or upstream routing may be more suitable.
 
-## 8. Cache: tại sao 301 và 302 khác nhau cả sau request đầu?
+## 8. Caching: Why 301 and 302 Differ Even After the First Request
 
-Ngoài khác biệt URI lâu dài/tạm thời, **301 và 302 có hệ quả khác nhau về caching**, có thể làm việc debug method trở nên phức tạp.
+Beyond the permanent/temporary URI distinction, **301 and 302 have different caching consequences**, which can complicate debugging methods.
 
-### 8.1. 301 có thể được cache
+### 8.1. 301 can be cached
 
 ~~~http
 HTTP/1.1 301 Moved Permanently
@@ -478,17 +479,17 @@ Cache-Control: public, max-age=86400
 Content-Length: 0
 ~~~
 
-Trong ví dụ, **max-age=86400** cho biết freshness 86.400 giây (24 giờ) theo quy tắc HTTP cache nếu response đáp ứng các điều kiện liên quan.
+In this example, **max-age=86400** indicates 86,400 seconds (24 hours) of freshness under HTTP caching rules if the response meets the relevant conditions.
 
-Một cache có thể lưu **response 301 của URI cũ** và tái sử dụng khi được phép. Lần sau client có thể không phải hỏi origin để biết Location nữa.
+A cache can store the **301 response for the old URI** and reuse it when permitted. Next time, the client may not have to ask the origin to learn Location.
 
-### 8.2. 301 thuộc nhóm có thể sử dụng heuristic freshness
+### 8.2. 301 belongs to statuses that can use heuristic freshness
 
-Trong RFC 9111, **301** là một trong những status cho phép cache sử dụng heuristic freshness trong các điều kiện thích hợp. Vì vậy, việc server không gửi **Cache-Control: max-age=...** **không đồng nghĩa** 301 chắc chắn sẽ được hỏi lại ngay mỗi lần.
+In RFC 9111, **301** is one of the statuses for which caches are allowed to use heuristic freshness under appropriate conditions. Hence, the server omitting **Cache-Control: max-age=...** **does not mean** 301 is guaranteed to be re-queried on every visit.
 
-**Permanent** vẫn không có nghĩa “được cache mãi mãi”. Thời gian và điều kiện tái sử dụng phụ thuộc các quy tắc caching và cấu hình thực tế.
+**Permanent** still does not mean "cached forever". Actual reuse duration and conditions depend on caching rules and real-world configuration.
 
-### 8.3. 302 có thể cache nếu freshness rõ ràng
+### 8.3. 302 is cacheable if freshness is explicit
 
 ~~~http
 HTTP/1.1 302 Found
@@ -497,9 +498,9 @@ Cache-Control: public, max-age=60
 Content-Length: 0
 ~~~
 
-Đây là redirect tạm thời, nhưng response có explicit freshness **60 giây**. Không đúng khi nói “302 không bao giờ được cache”.
+This is a temporary redirect, yet the response has explicit freshness of **60 seconds**. It is incorrect to say "302 is never cached".
 
-Mặt khác, nếu redirect được chọn theo user, cookie hoặc trạng thái upstream thay đổi nhanh, nên chọn cache policy thận trọng, ví dụ:
+On the other hand, if a redirect is selected by user, cookie, or fast-changing upstream state, pick a cautious cache policy, for example:
 
 ~~~http
 HTTP/1.1 302 Found
@@ -508,36 +509,36 @@ Cache-Control: private, no-store
 Content-Length: 0
 ~~~
 
-**no-store** ngăn cache lưu response theo HTTP semantics; chỉ dùng khi phù hợp chính sách dữ liệu/vận hành.
+**no-store** instructs caches not to store the response under HTTP semantics; use it when appropriate for data/operational policy.
 
-### 8.4. Cache của redirect khác cache của response cuối
+### 8.4. Caching the redirect differs from caching the final response
 
 ~~~text
 GET /legacy
    |
    | 301 Location: /current
-   | Cache entry A (nếu được phép)
+   | Cache entry A (if permitted)
    v
 GET /current
    |
    | 200 OK + HTML
-   | Cache entry B (nếu được phép)
+   | Cache entry B (if permitted)
    v
-Hiển thị nội dung
+Display content
 ~~~
 
-Một cache lưu 301 **không tự có** HTML của URI **/current**; các response có target URI và policy cache riêng. Nếu response cuối là 404 hoặc 500, việc redirect 301 thành công không khiến thao tác nghiệp vụ thành công.
+A cache storing 301 **does not automatically have** the HTML of **/current**; responses have separate target URIs and cache policies. If the final response is 404 or 500, a successful 301 redirect does not make the business operation succeed.
 
-### 8.5. Vary và query có thể thay Location
+### 8.5. Vary and queries can change Location
 
-Server có thể chuyển:
+A server might redirect:
 
 ~~~text
 /docs?lang=vi -> /vi/docs
 /docs?lang=en -> /en/docs
 ~~~
 
-Hoặc dùng **Accept-Language** để chọn đích:
+Or use **Accept-Language** to pick the target:
 
 ~~~http
 HTTP/1.1 302 Found
@@ -546,31 +547,31 @@ Vary: Accept-Language
 Cache-Control: private, max-age=120
 ~~~
 
-Cache key và response selection phải xét các biến thể phù hợp. Một CDN tự bỏ query hoặc bỏ Vary có thể phục vụ redirect của người khác/ngôn ngữ khác.
+Cache keys and response selection must consider the relevant variants. A CDN that strips queries or ignores Vary can serve someone else's redirect or wrong language.
 
-### 8.6. Vì sao cache ảnh hưởng đến kiểm thử method?
+### 8.6. Why does caching affect testing methods?
 
-Khi một permanent redirect đã được cache, test client có thể **không còn gọi URI cũ tới server**. Nếu chỉ nhìn access log mới của backend, bạn có thể tưởng request không xảy ra.
+Once a permanent redirect has been cached, a test client might **stop calling the old URI on the server**. If you only look at new backend access logs, you might think the request never happened.
 
-Hãy kiểm tra chuỗi redirect từ **client và các cache/proxy**, đặc biệt khi vừa sửa 301 thành 302 hoặc ngược lại. Đồng thời thử riêng GET/POST bằng công cụ HTTP phù hợp; browser đã ghi nhớ redirect lâu dài có thể khiến bạn không nhìn thấy response gốc.
+Inspect the redirect chain from **clients and caches/proxies**, especially right after changing 301 to 302 or vice versa. Also test GET and POST separately with proper HTTP tools; a browser that remembered a permanent redirect may prevent you from seeing the original response.
 
-### 8.7. Đừng suy rằng POST và GET luôn dùng chung cache entry
+### 8.7. Do not assume POST and GET share the same cache entry
 
-HTTP cache dùng **method và target URI** làm những yếu tố cốt lõi của cache key cùng các yếu tố lựa chọn khác. Cơ chế cache các response cho method khác GET có quy tắc riêng.
+HTTP caches use **method and target URI** as core components of the cache key along with other selection factors. Caching responses for methods other than GET has specific rules.
 
-Nếu client đổi **POST → GET** khi theo 301/302, request tiếp theo khác method và target URI so với POST gốc. Không thể suy từ một redirect được cache cho GET rằng mọi POST tới URI cũ sẽ được xử lý giống hệt, nhất là khi server có trạng thái hoặc policy khác.
+If a client switches **POST → GET** when following 301/302, the next request differs in method and target URI from the original POST. You cannot infer from a cached redirect for GET that every POST to the old URI will be handled identically, especially when server state or policies differ.
 
-## 9. Location và URL mới: method đúng nhưng target sai vẫn thất bại
+## 9. Location and the New URL: Right Method with Wrong Target Still Fails
 
-Sau khi chọn status, server phải cung cấp một **Location URI reference** có nghĩa. Client resolve reference theo **target URI của request vừa nhận response**.
+After choosing the status, the server must provide a meaningful **Location URI reference**. Clients resolve the reference against the **target URI of the request that just received the response**.
 
-Giả sử:
+Suppose:
 
 ~~~text
 https://api.example.com/v1/orders/42?view=full
 ~~~
 
-| Location | URL đích sau resolution |
+| Location | Target URL after resolution |
 |---|---|
 | **/v2/orders/42** | https://api.example.com/v2/orders/42 |
 | **43** | https://api.example.com/v1/orders/43 |
@@ -579,7 +580,7 @@ https://api.example.com/v1/orders/42?view=full
 | **//orders.example.net/items/42** | https://orders.example.net/items/42 |
 | **https://other.example.net/a** | https://other.example.net/a |
 
-### 9.1. Dấu slash cuối base là điều quan trọng
+### 9.1. Trailing slash on the base matters
 
 ~~~text
 Base A:     https://example.com/docs
@@ -591,9 +592,9 @@ Location:   next
 Resolved B: https://example.com/docs/next
 ~~~
 
-Không tự thêm hoặc bỏ dấu slash cuối ở base mà không hiểu contract URI. Một **302** có thể hợp lệ nhưng đưa tới path sai nếu server tạo relative Location theo giả định sai.
+Do not add or drop a trailing slash on the base without understanding the URI contract. A **302** can be valid yet lead to the wrong path if the server produces a relative Location under wrong assumptions.
 
-### 9.2. Query-only Location thay query cũ
+### 9.2. Query-only Location replaces old query
 
 ~~~text
 Base:     https://example.com/search?q=java&page=1
@@ -601,17 +602,17 @@ Location: ?page=2
 Resolved: https://example.com/search?page=2
 ~~~
 
-**q=java không tự được giữ lại.** Nếu redirect của một POST hoặc GET cần giữ bộ lọc thì server phải tạo Location chứa đúng query mong muốn.
+**q=java is not preserved automatically.** If a redirect of a POST or GET needs to retain filters, the server must generate a Location containing the desired query.
 
-### 9.3. Fragment inheritance của HTTP redirect
+### 9.3. Fragment inheritance of HTTP redirects
 
-Người dùng mở:
+The user opens:
 
 ~~~text
 https://docs.example.com/old#install
 ~~~
 
-Server trả:
+The server returns:
 
 ~~~http
 HTTP/1.1 301 Moved Permanently
@@ -619,25 +620,25 @@ Location: /new
 Content-Length: 0
 ~~~
 
-Khi Location không chứa fragment, user agent phải xử lý redirect như thể fragment cũ **#install** được kế thừa, nếu có:
+When Location contains no fragment, the user agent must process the redirect as if the old fragment **#install** were inherited, if any:
 
 ~~~text
 https://docs.example.com/new#install
 ~~~
 
-Nếu Location là **/new#overview**, fragment mới được sử dụng. Nếu Location là **/new#** thì fragment rỗng tường minh sẽ **không kế thừa** fragment cũ.
+If Location is **/new#overview**, the new fragment is used. If Location is **/new#**, an explicit empty fragment **does not inherit** the old fragment.
 
-Fragment không được tự động gửi trong HTTP request target; quy tắc kế thừa diễn ra phía client.
+Fragments are not automatically sent in the HTTP request target; inheritance happens client-side.
 
-### 9.4. Network-path reference có thể đổi host
+### 9.4. Network-path reference can change the host
 
 ~~~http
 Location: //auth.example.net/login
 ~~~
 
-Với base HTTPS, URI đích là **https://auth.example.net/login**. Đây không phải đường dẫn trên hostname cũ. Chuyển origin có thể yêu cầu DNS/TLS khác và thay chính sách Authorization, Cookie và CORS.
+With an HTTPS base, the target URI is **https://auth.example.net/login**. This is not a path on the old hostname. Changing origin can require different DNS/TLS and alter Authorization, Cookie, and CORS policies.
 
-### 9.5. Mỗi redirect hop có base URI riêng
+### 9.5. Each redirect hop has its own base URI
 
 ~~~text
 Request A: https://example.com/old
@@ -649,15 +650,15 @@ Request B: https://example.com/docs/
 Request C: https://example.com/docs/next
 ~~~
 
-Không resolve **next** theo **Request A** nữa. Một redirect client thủ công phải dùng URI của **request nhận response mới nhất** làm base cho Location của response đó.
+Do not resolve **next** against **Request A** anymore. A manual redirect client must use the URI of the **request that received the latest response** as the base for that response's Location.
 
-### 9.6. 301/302 có thể thiếu Location hoặc Location không hợp lệ
+### 9.6. 301/302 may lack Location or have an invalid Location
 
-Khi response không chứa URI reference đích hợp lệ, client không có đủ dữ liệu để tự biết URL mới. Không suy đoán đích từ status 301/302. Client có thể trả nguyên response, báo lỗi hoặc dừng follow.
+When a response contains no valid target URI reference, the client lacks enough data to know the new URL. Do not guess the target from status 301/302. The client can return the raw response, report an error, or stop following.
 
-## 10. Phân biệt 301/302 và 201/304 để tránh sai logic
+## 10. Distinguishing 301/302 from 201/304 to Avoid Logic Bugs
 
-### 10.1. 201 Created + Location không phải redirect
+### 10.1. 201 Created + Location is not a redirect
 
 ~~~http
 HTTP/1.1 201 Created
@@ -667,9 +668,9 @@ Content-Type: application/json
 {"id":123,"status":"created"}
 ~~~
 
-Response **201** nói rằng resource đã được tạo. **Location** chỉ tài nguyên chính vừa tạo, không mặc định yêu cầu client gửi **GET mới**. Nếu client muốn lấy representation, nó có thể tự GET sau đó.
+A **201** response says a resource was created. **Location** points to the primary newly created resource and does not implicitly ask the client to send a **new GET**. If the client wants the representation, it can send GET afterward on its own.
 
-### 10.2. 304 Not Modified thuộc nhóm 3xx nhưng không chuyển target
+### 10.2. 304 Not Modified belongs to 3xx but does not switch target
 
 ~~~http
 GET /guide HTTP/1.1
@@ -685,9 +686,9 @@ ETag: "guide-v4"
 Cache-Control: max-age=120
 ~~~
 
-304 là thông tin cho conditional request và cache validation. **Không** tạo GET tới một URI mới chỉ vì status chia 100 được 3.
+304 provides information for conditional requests and cache validation. Do **not** issue a GET to a new URI just because the status divided by 100 equals 3.
 
-### 10.3. Content-Location có ngữ nghĩa riêng
+### 10.3. Content-Location has separate semantics
 
 ~~~http
 HTTP/1.1 200 OK
@@ -697,22 +698,22 @@ Content-Type: application/json
 {"id":123}
 ~~~
 
-**Content-Location** mô tả URI liên quan representation trong response theo HTTP Semantics, **không** phải lệnh chuyển hướng như Location trong 301/302.
+**Content-Location** describes a URI associated with the representation in the response per HTTP Semantics—**not** a redirect directive like Location in 301/302.
 
-### 10.4. 405 Method Not Allowed sau redirect là tín hiệu cần điều tra
+### 10.4. 405 Method Not Allowed after a redirect is an investigation signal
 
-Client gửi POST tới **/legacy/orders**, server trả 301 Location **/v2/orders**, client đổi POST thành GET; endpoint mới chỉ hỗ trợ POST, nên có thể trả:
+The client sends POST to **/legacy/orders**, the server returns 301 Location **/v2/orders**, and the client converts POST to GET; the new endpoint only supports POST, so it may return:
 
 ~~~http
 HTTP/1.1 405 Method Not Allowed
 Allow: POST
 ~~~
 
-405 ở đích mới không tự chứng minh URI sai. **Method đã đổi** có thể là nguyên nhân. Hãy ghi method từng hop và dùng 308 nếu mục đích là giữ POST khi chuyển URI lâu dài.
+A 405 at the new target does not by itself prove the URI is wrong. **The method change** may be the cause. Log the method at every hop and use 308 if the goal is to preserve POST when moving the URI long-term.
 
-## 11. Redirect cross-origin: method conversion và bảo mật cùng xảy ra
+## 11. Cross-Origin Redirects: Method Conversion and Security Occur Together
 
-Một server có thể trả:
+A server can return:
 
 ~~~http
 HTTP/1.1 302 Found
@@ -720,7 +721,7 @@ Location: https://payments.example.net/receipt/42
 Content-Length: 0
 ~~~
 
-cho request:
+for the request:
 
 ~~~http
 POST /checkout HTTP/1.1
@@ -731,74 +732,74 @@ Content-Type: application/json
 {"cartId":"C-42"}
 ~~~
 
-Tại đây có **hai thay đổi độc lập**:
+Here there are **two independent changes**:
 
-1. **Method** có thể đổi **POST → GET** theo chính sách user agent khi theo 302.
-2. **Origin** đổi từ **shop.example.com** sang **payments.example.net**, nên credentials, cookies, kết nối và TLS phải được xét lại.
+1. **Method** may change **POST → GET** per user-agent policy when following 302.
+2. **Origin** changes from **shop.example.com** to **payments.example.net**, so credentials, cookies, connection, and TLS must be re-evaluated.
 
-Ngay cả khi URI đích hợp lệ và method mới là GET, không được copy mọi field của POST gốc sang host mới.
+Even when the target URI is valid and the new method is GET, do not copy all fields of the original POST to the new host.
 
-### 11.1. Kiểm tra origin theo scheme, host và effective port
+### 11.1. Checking origin by scheme, host, and effective port
 
-| URL A | URL B | Cùng origin? |
+| URL A | URL B | Same origin? |
 |---|---|---|
-| https://api.example.com/a | https://api.example.com/b | Có |
-| https://api.example.com/a | https://api.example.com:443/b | Có |
-| https://api.example.com/a | https://api.example.com:8443/b | Không |
-| https://api.example.com/a | http://api.example.com/b | Không |
-| https://api.example.com/a | https://auth.example.com/b | Không |
+| https://api.example.com/a | https://api.example.com/b | Yes |
+| https://api.example.com/a | https://api.example.com:443/b | Yes |
+| https://api.example.com/a | https://api.example.com:8443/b | No |
+| https://api.example.com/a | http://api.example.com/b | No |
+| https://api.example.com/a | https://auth.example.com/b | No |
 
-**Cùng IP không có nghĩa cùng origin.** DNS của hai host có thể trỏ cùng load balancer nhưng ranh giới bảo mật vẫn được quyết định theo URL và các chính sách HTTP/browser liên quan.
+**Same IP does not mean same origin.** DNS for two hosts may point to the same load balancer, yet security boundaries are still determined by the URL and relevant HTTP/browser policies.
 
-### 11.2. Authorization phải được xử lý theo origin mới
+### 11.2. Authorization must be handled per new origin
 
-Một cách cài đặt nguy hiểm:
+A dangerous implementation:
 
 ~~~text
-POST URL-A với Authorization
-  -> nhận 302 Location: URL-B
-  -> tạo GET URL-B
-  -> copy lại Authorization của URL-A
+POST URL-A with Authorization
+  -> receives 302 Location: URL-B
+  -> creates GET URL-B
+  -> copies Authorization from URL-A
 ~~~
 
-Nếu URL-B thuộc domain khác, token có thể bị lộ. Hãy dùng HTTP client quản lý authentication theo chính sách, hoặc kiểm tra rõ origin/host mới trước khi gửi bất kỳ header bí mật nào.
+If URL-B belongs to another domain, the token can leak. Use an HTTP client that manages authentication per policy, or explicitly verify the new origin/host before sending any secret header.
 
-### 11.3. Cookies có phạm vi riêng
+### 11.3. Cookies have their own scope
 
-Browser chọn cookies của request mới theo **Domain, Path, Secure, SameSite** và các quy tắc liên quan. Việc request POST biến thành GET **không có nghĩa** mọi cookie cũ sẽ tiếp tục được gửi.
+Browsers pick cookies for the new request based on **Domain, Path, Secure, SameSite**, and related rules. Converting POST to GET **does not mean** all old cookies will continue to be sent.
 
-Nếu redirect chuyển từ HTTPS sang HTTP, cookie **Secure** không được gửi qua kết nối không được coi là an toàn theo cookie policy. Một login flow có thể thất bại do cookie scope hoặc SameSite mặc dù Location đúng.
+If a redirect goes from HTTPS to HTTP, **Secure** cookies are not sent over a connection not deemed secure under cookie policy. A login flow can fail due to cookie scope or SameSite even though Location is right.
 
-### 11.4. CORS và redirect trong browser
+### 11.4. CORS and redirects in the browser
 
-Browser **fetch()** áp dụng cả redirect policy lẫn CORS. Một response 302 hợp lệ không bảo đảm JavaScript được phép đọc response cuối từ origin mới. Một request cross-origin có thể cần preflight; việc redirect còn chịu những hạn chế riêng của Fetch.
+Browser **fetch()** enforces both redirect policy and CORS. A valid 302 response does not guarantee JavaScript is permitted to read the final response from the new origin. A cross-origin request can require preflight; redirects are also subject to Fetch-specific restrictions.
 
-Không chẩn đoán lỗi CORS chỉ bằng việc nhìn 302. Cần xem **Origin**, response CORS headers, method thực tế, preflight nếu có và origin đích.
+Do not diagnose CORS errors solely by looking at 302. Inspect **Origin**, CORS response headers, actual method, preflight if any, and target origin.
 
-### 11.5. HTTPS → HTTP là downgrade
+### 11.5. HTTPS → HTTP is a downgrade
 
 ~~~http
 HTTP/1.1 301 Moved Permanently
 Location: http://api.example.com/new
 ~~~
 
-Nếu client theo, hop mới dùng HTTP và có thể không được TLS bảo vệ. Browser, Java HttpClient và các client khác có thể từ chối hoặc nâng cấp theo chính sách riêng. **Không suy rằng permanent redirect luôn an toàn**.
+If the client follows, the new hop uses HTTP and may lack TLS protection. Browsers, Java HttpClient, and other clients may reject or upgrade it per their own policies. **Do not assume a permanent redirect is always safe**.
 
 ### 11.6. Open redirect
 
-Một server sử dụng query **next** làm Location:
+A server uses query **next** as Location:
 
 ~~~text
 GET /login?next=//other.example.net/welcome
 ~~~
 
-Nếu Location là **//other.example.net/welcome**, khi resolve từ base HTTPS, client đi đến hostname **other.example.net**. Đây là network-path reference, không phải path thông thường.
+If Location is **//other.example.net/welcome**, when resolved against an HTTPS base, the client goes to hostname **other.example.net**. This is a network-path reference, not a regular path.
 
-Phòng tránh bằng cách parse/resolve trước, kiểm tra scheme/host/port và cho phép only các đích được chấp nhận. Không kiểm tra hostname bằng cách tìm chuỗi tùy ý.
+Prevent this by parsing/resolving first, checking scheme/host/port, and allowing only accepted targets. Do not validate hostnames using arbitrary substring searches.
 
-### 11.7. SSRF qua nhiều redirect hops
+### 11.7. SSRF across multiple redirect hops
 
-Một backend tự tải URL từ bên ngoài có thể gặp:
+A backend fetching external URLs can encounter:
 
 ~~~text
 https://public.example.net/feed
@@ -808,52 +809,52 @@ https://public.example.net/feed
 http://internal-service.local/admin
 ~~~
 
-Nếu client tự follow mà không kiểm tra địa chỉ của hop mới, nó có thể truy cập mạng nội bộ trái chính sách (**SSRF**). Cần kiểm tra **mọi URL sau redirect, scheme, hostname, port và địa chỉ kết nối**, cùng giới hạn số hops, DNS/timeouts.
+If the client auto-follows without validating the new hop's address, it can reach internal networks against policy (**SSRF**). Validate **every post-redirect URL, scheme, hostname, port, and connection address**, along with hop limits and DNS/timeouts.
 
-Không có khác biệt an toàn căn bản rằng 301 thì SSRF còn 302 thì không; **cả hai có thể đổi đích**.
+There is no fundamental safety distinction that 301 causes SSRF while 302 does not; **both can change targets**.
 
-## 12. Reverse proxy: URL public và upstream URI có thể khác
+## 12. Reverse Proxies: Public URL and Upstream URI Can Differ
 
-Client public gọi:
+Public client calls:
 
 ~~~text
 https://api.example.com/v1/orders
 ~~~
 
-Reverse proxy chuyển:
+Reverse proxy forwards:
 
 ~~~text
 http://orders-service:8080/orders
 ~~~
 
-Backend trả 301:
+Backend returns 301:
 
 ~~~http
 HTTP/1.1 301 Moved Permanently
 Location: http://orders-service:8080/orders-new
 ~~~
 
-Đây có thể là **Location không hợp lệ đối với client Internet**: tên **orders-service** là service DNS nội bộ, không nhất thiết phân giải được bên ngoài và port 8080 có thể bị chặn.
+This can be an **invalid Location for Internet clients**: the name **orders-service** is an internal DNS service name that may not resolve externally, and port 8080 may be blocked.
 
-### 12.1. Chọn URL đích theo public contract
+### 12.1. Pick target URLs per public contract
 
-Trong trường hợp proxy chỉ công bố API dưới **/v1/**, Location có thể nên là:
+When the proxy exposes the API only under **/v1/**, Location should probably be:
 
 ~~~http
 Location: /v1/orders-new
 ~~~
 
-hoặc URI public đầy đủ đã được cấu hình:
+or the configured full public URI:
 
 ~~~http
 Location: https://api.example.com/v1/orders-new
 ~~~
 
-Đừng tạo Location từ hostname/port của backend socket mà không xét URL công khai.
+Do not build Location from the backend socket's hostname/port without considering the public URL.
 
-### 12.2. Header Forwarded và X-Forwarded-*
+### 12.2. Forwarded and X-Forwarded-* headers
 
-Proxy có thể cung cấp:
+The proxy may supply:
 
 ~~~http
 Forwarded: proto=https;host=api.example.com
@@ -862,24 +863,24 @@ X-Forwarded-Host: api.example.com
 X-Forwarded-Prefix: /v1
 ~~~
 
-Ứng dụng có thể tái dựng scheme/host/prefix public từ metadata của **proxy đáng tin cậy**. Nhưng các header đó có thể bị client giả mạo nếu gateway không lọc/ghi đè tại biên.
+Applications can reconstruct the public scheme/host/prefix from a **trusted proxy's** metadata. However, those headers can be spoofed by clients if the gateway does not filter/overwrite them at the edge.
 
-**Không lấy X-Forwarded-Host tùy ý làm URL khôi phục mật khẩu, callback hoặc 301/302 permanent mà không kiểm tra**; open redirect hoặc host header injection có thể xảy ra.
+**Never take an arbitrary X-Forwarded-Host for password-recovery URLs, callbacks, or permanent 301/302 redirects without validation**; open redirects or host header injection can occur.
 
-### 12.3. Redirect loop khi gateway kết thúc TLS
+### 12.3. Redirect loop when the gateway terminates TLS
 
 ~~~text
 Browser: HTTPS /account
-    -> Gateway nhận HTTPS, chuyển HTTP nội bộ
-    -> Backend thấy HTTP, trả 301 sang HTTPS /account
-    -> Browser lại gọi HTTPS /account
-    -> Gateway tiếp tục chuyển HTTP nội bộ
+    -> Gateway receives HTTPS, forwards internal HTTP
+    -> Backend sees HTTP, returns 301 to HTTPS /account
+    -> Browser calls HTTPS /account again
+    -> Gateway keeps forwarding internal HTTP
     -> ...
 ~~~
 
-Lỗi do backend **hiểu sai scheme public**, không phải do HTTP 301 tự tạo loop. Thay 301 bằng 302 có thể chỉ làm loop bớt bền về cache, **không sửa nguyên nhân**. Cần thống nhất tầng chịu trách nhiệm redirect HTTPS và cách nhận biết scheme tin cậy.
+The bug is caused by the backend **misidentifying the public scheme**, not by HTTP 301 inherently creating loops. Changing 301 to 302 might only make the loop less cache-sticky without **fixing the root cause**. Designate which layer handles HTTPS redirects and how to detect trusted scheme info.
 
-### 12.4. Rewrite path có thể gây 404 sau redirect
+### 12.4. Path rewrites can cause 404 after redirect
 
 ~~~text
 Public:    /v1/orders
@@ -888,19 +889,19 @@ Backend:   Location: /orders-new
 Resolved:  https://api.example.com/orders-new
 ~~~
 
-Nếu gateway chỉ route dưới **/v1/**, URL sau redirect thiếu prefix. Kết quả có thể là **404** ngay cả khi status 301/302 và method đúng.
+If the gateway routes only under **/v1/**, the post-redirect URL lacks the prefix. The result can be **404** even when the 301/302 status and method are right.
 
-### 12.5. Proxy có thể thay đổi method không?
+### 12.5. Can a proxy change the method?
 
-Proxy chuyển request từ chặng HTTP/2 sang HTTP/1.1 **không tự được phép tùy tiện biến POST thành GET** chỉ vì đổi HTTP version. Method conversion chúng ta đang phân tích là hành vi **user agent theo redirect 301/302**, không phải một quy tắc của framing HTTP/2/3.
+A proxy forwarding a request from an HTTP/2 leg to HTTP/1.1 **is not permitted to arbitrarily turn POST into GET** merely because the HTTP version changed. The method conversion we are analyzing is the behavior of a **user agent following a 301/302 redirect**, not a rule of HTTP/2/3 framing.
 
-Một proxy có thể tự trả response 301/302; client sau đó tạo request mới theo policy. Cần ghi log cả request ở **gateway** và **backend**, vì backend có thể không bao giờ thấy request đầu nếu proxy đã redirect tại biên.
+A proxy may return a 301/302 response itself; the client then issues a new request per policy. Log requests at both the **gateway** and the **backend**, because the backend may never see the first request if the proxy redirected at the edge.
 
-## 13. Browser: form POST, navigation và fetch()
+## 13. Browser: Form POST, Navigation, and fetch()
 
-### 13.1. Form POST qua 302
+### 13.1. Form POST via 302
 
-Ví dụ HTML:
+HTML example:
 
 ~~~html
 <form action="/checkout" method="post">
@@ -909,18 +910,18 @@ Ví dụ HTML:
 </form>
 ~~~
 
-Server trả:
+The server returns:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: /receipt/42
 ~~~
 
-Browser có thể chuyển sang GET để lấy **/receipt/42** theo behavior lịch sử của 302. Đó là lý do nhiều form web “có vẻ hoạt động” với 302. Nhưng nếu mục đích rõ ràng là *sau POST, xem resource kết quả*, **303 See Other** diễn đạt intent rõ hơn và tránh dựa vào ngoại lệ tương thích.
+The browser can switch to GET to fetch **/receipt/42** per 302's historical behavior. That is why many web forms "seem to work" with 302. Still, if the clear goal is *after POST, view the result resource*, **303 See Other** expresses intent more clearly and avoids relying on a compatibility exception.
 
-### 13.2. Fetch tự follow, manual hoặc error
+### 13.2. Fetch auto-follow, manual, or error
 
-Trong browser JavaScript:
+In browser JavaScript:
 
 ~~~javascript
 const response = await fetch("/checkout", {
@@ -935,11 +936,11 @@ console.log(response.url);
 console.log(response.redirected);
 ~~~
 
-**redirect: "follow"** cho phép browser xử lý redirect theo Fetch. Nếu server trả 301/302 và request ban đầu là POST, thuật toán Fetch có quy tắc chuyển method và body phù hợp. Response mà code nhận có thể là **response cuối**, không phải response 302 ban đầu.
+**redirect: "follow"** allows the browser to handle redirects per Fetch. If the server returns 301/302 and the initial request was POST, the Fetch algorithm has rules for converting method and body appropriately. The response received by code may be the **final response**, not the initial 302 response.
 
-**Không lấy response.redirected làm cơ chế bảo vệ trước khi gửi dữ liệu bí mật**: đến lúc nhận response cuối, request qua hop khác có thể đã xảy ra.
+**Do not use response.redirected as a safeguard before sending secret data**: by the time the final response arrives, requests across other hops may already have happened.
 
-### 13.3. Manual redirect trong browser không đảm bảo đọc Location
+### 13.3. Manual redirect in the browser does not guarantee reading Location
 
 ~~~javascript
 const response = await fetch("/checkout", {
@@ -949,9 +950,9 @@ const response = await fetch("/checkout", {
 });
 ~~~
 
-Trong browser, response redirect ở manual mode có thể được biểu diễn dưới dạng **opaqueredirect**. JavaScript **không được mặc định truy cập được Location**, dù server đã gửi header đó. Đây là khác biệt quan trọng giữa **browser fetch** và **HTTP client backend** dùng chế độ không auto-follow.
+In browsers, a redirect response in manual mode can be represented as an **opaqueredirect**. JavaScript **does not have default access to Location**, even though the server sent that header. This is an important difference between **browser fetch** and a **backend HTTP client** with auto-follow disabled.
 
-### 13.4. “error” mode
+### 13.4. "error" mode
 
 ~~~javascript
 await fetch("/checkout", {
@@ -961,15 +962,15 @@ await fetch("/checkout", {
 });
 ~~~
 
-Khi redirect xảy ra, Fetch với redirect mode **error** không tự trả một response cuối được follow như bình thường; ứng dụng cần xử lý lỗi theo API. Đây là lựa chọn khi giao dịch **không cho phép tự động chuyển hướng**.
+When a redirect occurs, Fetch with redirect mode **error** does not return a normally followed final response; the application must handle the error per API. This is the choice when an operation **does not allow automatic redirection**.
 
-### 13.5. CORS preflight và method
+### 13.5. CORS preflight and method
 
-Một POST cross-origin với **Content-Type: application/json** có thể kích hoạt preflight trước request thực. Nếu sau đó 302 đổi method thành GET ở hop mới, việc debug cần phân biệt **OPTIONS preflight**, **POST ban đầu** và **GET tiếp theo**; không nhầm OPTIONS là “method sau redirect” của POST.
+A cross-origin POST with **Content-Type: application/json** can trigger a preflight before the actual request. If 302 then changes the method to GET on the new hop, debugging must distinguish the **OPTIONS preflight**, the **initial POST**, and the **subsequent GET**; do not mistake OPTIONS for the "post-redirect method" of POST.
 
-## 14. HTTP/1.1, HTTP/2 và HTTP/3 không đổi ngữ nghĩa 301/302
+## 14. HTTP/1.1, HTTP/2, and HTTP/3 Do Not Change 301/302 Semantics
 
-HTTP/1.1 gửi request line:
+HTTP/1.1 sends a request line:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -979,7 +980,7 @@ Content-Type: application/json
 {"sku":"BOOK-42"}
 ~~~
 
-HTTP/2 có thể biểu diễn tương đương qua pseudo-headers:
+HTTP/2 can represent the equivalent via pseudo-headers:
 
 ~~~http
 :method: POST
@@ -991,17 +992,17 @@ content-type: application/json
 {"sku":"BOOK-42"}
 ~~~
 
-Response 301/302 trong HTTP/2 hoặc HTTP/3 vẫn có **ngữ nghĩa HTTP status và Location giống nhau**. Cách truyền frame hoặc dùng QUIC không làm biến mất ngoại lệ POST→GET.
+A 301/302 response in HTTP/2 or HTTP/3 still carries the **same HTTP status and Location semantics**. How frames are transmitted or using QUIC does not eliminate the POST→GET exception.
 
-Nếu client theo Location và đổi POST thành GET, request mới sẽ có **:method: GET** trong HTTP/2/3 hoặc **GET /path HTTP/1.1** trong HTTP/1.1, tùy kết nối/giao thức được chọn.
+If the client follows Location and converts POST to GET, the new request will have **:method: GET** in HTTP/2/3 or **GET /path HTTP/1.1** in HTTP/1.1, depending on the connection/protocol chosen.
 
-Chuyển hướng tới origin khác có thể dẫn đến **kết nối DNS/TLS mới** hoặc sử dụng kết nối được phép theo các quy tắc pooling. **Method conversion không phụ thuộc việc dùng lại TCP connection**.
+Redirecting to a different origin can result in a **new DNS/TLS connection** or reusing an eligible connection under pooling rules. **Method conversion does not depend on reusing a TCP connection**.
 
-## 15. Quan sát method thực tế bằng curl
+## 15. Observing Actual Methods with curl
 
-**curl** hữu ích vì bạn có thể quan sát **status, Location và method của từng hop**, đặc biệt khi so 301/302 với 307/308.
+**curl** is useful because you can observe **the status, Location, and method of every hop**, especially when comparing 301/302 against 307/308.
 
-### 15.1. Thử POST và chưa theo redirect
+### 15.1. Try POST without following redirects yet
 
 ~~~bash
 curl -v \
@@ -1010,11 +1011,11 @@ curl -v \
   'http://localhost:8080/demo/redirect-302'
 ~~~
 
-Khi dùng **--data**, curl gửi POST theo mặc định phù hợp với tùy chọn đó. Nếu test server trả 302, với chế độ mặc định không bật follow, bạn có thể quan sát response 302 và Location, chưa có request thứ hai.
+When using **--data**, curl sends POST by default per that flag. If the test server returns 302, with default following disabled, you can see the 302 response and Location without a second request.
 
-**localhost:8080** là endpoint **minh họa cần được bạn tạo** (ví dụ bằng Spring ở phần sau); lệnh không được khẳng định sẽ chạy được nếu chưa khởi động server tương ứng.
+**localhost:8080** is an **illustrative endpoint you need to create** (e.g., with Spring in a later section); the command is not claimed to succeed without starting the matching server first.
 
-### 15.2. Thêm -L để theo redirect
+### 15.2. Add -L to follow redirects
 
 ~~~bash
 curl -L -v --max-redirs 5 \
@@ -1023,9 +1024,9 @@ curl -L -v --max-redirs 5 \
   'http://localhost:8080/demo/redirect-302'
 ~~~
 
-Với curl và status 301/302/303, khi dùng POST bình thường, curl có thể chuyển POST thành GET theo hành vi redirect mặc định. Với 307/308, method và body được giữ theo chính sách và khả năng thực hiện của công cụ.
+With curl and status 301/302/303, when doing a normal POST, curl can convert POST to GET per its default redirect behavior. With 307/308, method and body are preserved according to tool policy and capability.
 
-**Cần kiểm tra output verbose thực tế**: tìm request line hoặc thông tin tương đương như:
+**Check the actual verbose output**: look for request lines or equivalent info such as:
 
 ~~~text
 > POST /demo/redirect-302 HTTP/1.1
@@ -1034,11 +1035,11 @@ Với curl và status 301/302/303, khi dùng POST bình thường, curl có th�
 > GET /demo/target HTTP/1.1
 ~~~
 
-Trace trên chỉ là **kết quả dự kiến trong một trường hợp kiểm thử**, không phải output từ một server đã chạy. Response đầu có thể không có body; response cuối sẽ phụ thuộc handler của đích.
+The trace above is only an **expected result in a test scenario**, not output from a running server. The first response may lack a body; the final response will depend on the target handler.
 
-### 15.3. Tùy chọn --post301 và --post302
+### 15.3. The --post301 and --post302 flags
 
-curl cung cấp các tùy chọn như:
+curl provides options such as:
 
 ~~~bash
 curl -L --post301 -v \
@@ -1050,11 +1051,11 @@ curl -L --post302 -v \
   'http://localhost:8080/demo/redirect-302'
 ~~~
 
-Các tùy chọn **--post301** và **--post302** hướng curl giữ POST qua các status tương ứng thay vì chuyển thành GET theo hành vi mặc định. Đây là **điều khiển behavior của client curl**, **không thay đổi bản chất HTTP 301/302 thành 307/308**.
+The **--post301** and **--post302** flags instruct curl to keep POST across the respective statuses instead of switching to GET per default behavior. This **controls curl client behavior** and **does not turn server HTTP 301/302 into 307/308**.
 
-Với hệ thống production, nếu server cần giữ method bất kể client, vẫn nên thiết kế đúng **307/308** thay vì yêu cầu mọi API consumer phải biết bật một option curl đặc thù.
+In production systems, if the server needs to preserve the method regardless of client, design with **307/308** rather than expecting every API consumer to enable a specific curl flag.
 
-### 15.4. Không lạm dụng -X POST
+### 15.4. Do not overuse -X POST
 
 ~~~bash
 curl -L -v -X POST \
@@ -1062,51 +1063,51 @@ curl -L -v -X POST \
   'http://localhost:8080/demo/redirect-302'
 ~~~
 
-**-X POST** ép một custom method token cho request được curl xây. Khi kết hợp với **-L**, cách ép method này có thể khiến trace trông như “vẫn gửi POST” mặc dù logic xử lý body hoặc redirect khác với việc dùng **--data** không có -X.
+**-X POST** forces a custom method token on requests constructed by curl. When combined with **-L**, forcing the method can make the trace look like it "still sends POST" even when body or redirect handling differs from using **--data** without -X.
 
-Do đó:
+Therefore:
 
-- Dùng **--data** để tạo POST ở phép thử thông thường.
-- Dùng **-v** để xác định method thật ở từng hop.
-- Chỉ dùng **--post301/--post302** khi muốn thử explicit behavior tương ứng.
-- Tránh kết luận về HTTP standard chỉ từ một câu lệnh ép method.
+- Use **--data** to make a POST in ordinary tests.
+- Use **-v** to inspect the actual method at each hop.
+- Only use **--post301/--post302** when wanting to test the corresponding explicit behavior.
+- Avoid drawing conclusions about the HTTP standard from a single method-forcing command.
 
-### 15.5. -I gửi HEAD, không phải GET
+### 15.5. -I sends HEAD, not GET
 
 ~~~bash
 curl -I 'http://localhost:8080/demo/redirect-302'
 ~~~
 
-**-I** thường gửi HEAD request. Handler/server có thể trả status khác so với POST, và ngoại lệ POST→GET không áp dụng như một phép thử POST. Vì vậy, **curl -I không thay thế việc thử POST thực tế**.
+**-I** usually sends a HEAD request. The handler/server may return a different status than for POST, and the POST→GET exception does not apply as a test of POST. Thus, **curl -I does not replace actually testing POST**.
 
-### 15.6. Kiểm tra chain và số hop
+### 15.6. Inspecting chains and hop counts
 
 ~~~bash
 curl -L -v --max-redirs 4 \
   'http://localhost:8080/demo/old'
 ~~~
 
-**--max-redirs** giới hạn số lần theo redirect. Nếu gặp loop, nên ghi lại từng status, raw Location, URI sau resolution và method mới.
+**--max-redirs** limits the number of redirects followed. If encountering a loop, record each status, raw Location, resolved URI, and new method.
 
-### 15.7. Không dùng --location-trusted tùy tiện
+### 15.7. Do not use --location-trusted carelessly
 
-curl có các tùy chọn nâng mức tin cậy cho redirect có thể cho phép gửi credentials qua các host khác nhau trong những hoàn cảnh nhất định. **Đừng bật các tùy chọn như --location-trusted chỉ để “cho redirect chạy được”**, nhất là khi Location đến từ nguồn không được kiểm soát.
+curl has options that raise trust levels for redirects, which can allow sending credentials across different hosts under certain conditions. **Do not enable flags like --location-trusted just to "make the redirect work"**, especially when Location comes from an untrusted source.
 
-Nếu output **-v** có Authorization, Cookie hoặc dữ liệu cá nhân, cần lọc trước khi chia sẻ log.
+If **-v** output contains Authorization, Cookie, or personal data, filter it before sharing logs.
 
-### 15.8. curl trên Windows
+### 15.8. curl on Windows
 
-Trong PowerShell, **curl** có thể là alias/lệnh khác tùy phiên bản và môi trường. Gọi **curl.exe** khi muốn dùng đúng curl CLI. Dấu **\** xuống dòng trong các ví dụ trên là cú pháp shell kiểu Bash; với PowerShell có thể dùng lệnh một dòng:
+In PowerShell, **curl** can be an alias/different command depending on version and environment. Invoke **curl.exe** when you want the real curl CLI. The **\** line continuations in the examples above are Bash-style shell syntax; in PowerShell you can use a single-line command:
 
 ~~~powershell
 curl.exe -L -v --data 'name=alice' 'http://localhost:8080/demo/redirect-302'
 ~~~
 
-## 16. Java HttpClient: tách việc nhận 302 khỏi việc quyết định follow
+## 16. Java HttpClient: Separating Receiving 302 from Deciding to Follow
 
-Java **java.net.http.HttpClient** có cấu hình redirect và trả metadata của response, giúp test những lựa chọn theo client policy.
+Java **java.net.http.HttpClient** has redirect settings and returns response metadata, allowing you to test client policy options.
 
-### 16.1. Tắt auto-follow để quan sát 301/302
+### 16.1. Disable auto-follow to inspect 301/302
 
 ~~~java
 import java.net.URI;
@@ -1149,9 +1150,9 @@ public class InspectPostRedirect {
 }
 ~~~
 
-Với một test server trả **302**, code nhận **status 302** mà không tự tạo request theo Location. Đoạn code **có gọi HTTP đến localhost khi chạy**, nên cần server test đang hoạt động.
+With a test server returning **302**, the code receives **status 302** without automatically creating a request to Location. This code **makes an HTTP call to localhost when run**, so a running test server is required.
 
-### 16.2. Bật redirect theo policy của Java HttpClient
+### 16.2. Enable redirects per Java HttpClient policy
 
 ~~~java
 import java.net.URI;
@@ -1189,23 +1190,23 @@ public class FollowPostRedirect {
 }
 ~~~
 
-**Redirect.NORMAL** cho phép theo các redirect theo chính sách Java, trừ một số hướng chuyển không được phép, chẳng hạn **HTTPS → HTTP**. **Response URI** có thể là URI cuối; **previousResponse()** giúp lần theo response trước nếu đã follow.
+**Redirect.NORMAL** allows following redirects per Java policy, excluding certain disallowed transitions such as **HTTPS → HTTP**. **Response URI** can be the final URI; **previousResponse()** lets you trace the prior response if followed.
 
-**Không suy ra method của request kế tiếp chỉ bằng response.uri() hay status cuối.** Hãy ghi method ở test server hoặc kiểm tra behavior trong phiên bản Java/HTTP client bạn thực sự dùng.
+**Do not infer the next request's method solely from response.uri() or the final status.** Log the method on the test server or verify the behavior on the Java/HTTP client version you actually use.
 
-### 16.3. Các chế độ Redirect
+### 16.3. Redirect modes
 
-| Cấu hình | Mục đích |
+| Configuration | Purpose |
 |---|---|
-| **HttpClient.Redirect.NEVER** | Không tự theo redirect |
-| **HttpClient.Redirect.NORMAL** | Theo redirect theo policy bình thường, không theo HTTPS → HTTP |
-| **HttpClient.Redirect.ALWAYS** | Chính sách cho phép nhiều trường hợp hơn, không có nghĩa miễn các quy tắc an toàn |
+| **HttpClient.Redirect.NEVER** | Do not follow redirects automatically |
+| **HttpClient.Redirect.NORMAL** | Follow redirects per normal policy; do not follow HTTPS → HTTP |
+| **HttpClient.Redirect.ALWAYS** | Broader policy; does not imply bypassing safety rules |
 
-**ALWAYS không có nghĩa “phải gửi lại mọi body stream”, “bỏ qua chứng chỉ” hay “copy mọi credential đến mọi origin”.** Những vấn đề này có chính sách riêng và phải được thử nghiệm.
+**ALWAYS does not mean "must resend every body stream", "skip certificates", or "copy every credential to every origin".** Those have separate policies and must be tested.
 
-### 16.4. Manual follow cần đọc cả status, không chỉ Location
+### 16.4. Manual following must read status too, not just Location
 
-Ví dụ tính URI đích:
+Example computing target URI:
 
 ~~~java
 URI current = URI.create(
@@ -1214,27 +1215,27 @@ URI current = URI.create(
 URI next = current.resolve("/v2/orders");
 ~~~
 
-Lúc này **next** là URI **https://api.example.com/v2/orders**. Nhưng phép **URI.resolve() không quyết định method POST hay GET**. Muốn tự follow:
+Here **next** is URI **https://api.example.com/v2/orders**. Yet **URI.resolve() does not decide between POST and GET**. To follow manually:
 
-1. Đọc status **301, 302, 303, 307, 308**.
-2. Chọn method mới theo status và chính sách ứng dụng.
-3. Xử lý body và content headers tương ứng.
-4. Kiểm tra scheme/host/port, credentials, vòng lặp, giới hạn số hops.
-5. Không tự gửi request đến URI không được phép.
+1. Read status **301, 302, 303, 307, 308**.
+2. Choose the new method according to status and application policy.
+3. Handle body and content headers accordingly.
+4. Check scheme/host/port, credentials, loops, and hop limits.
+5. Never send requests automatically to disallowed URIs.
 
-**Không nên tự viết redirect engine production hoàn chỉnh** chỉ để đạt kết quả của một bài test. Khi cần bảo đảm method, cách đáng tin hơn thường là sửa server dùng status phù hợp và kiểm tra HTTP client đã được hỗ trợ.
+**Do not write a full production redirect engine** just to satisfy a test case. When method preservation is required, a more reliable approach is usually fixing the server to use the proper status and testing a supported HTTP client.
 
-## 17. Spring MVC: tạo test server để thấy POST thành GET hay được giữ
+## 17. Spring MVC: Building a Test Server to See Whether POST Becomes GET or Is Preserved
 
-Để kiểm tra chính xác method sau redirect, hãy dùng một server có endpoint:
+To verify the exact post-redirect method, use a server with endpoints that:
 
-1. Nhận **POST** và trả status 301, 302, 303, 307 hoặc 308.
-2. Tất cả status đều dùng **Location: /demo/target**.
-3. Endpoint đích trả JSON cho biết **method thực tế server nhận được**.
+1. Accept **POST** and return status 301, 302, 303, 307, or 308.
+2. All statuses use **Location: /demo/target**.
+3. The target endpoint returns JSON reporting **the actual method the server received**.
 
-Khi đó người học không cần suy đoán dựa vào URL cuối.
+That way learners do not have to guess from the final URL.
 
-### 17.1. Controller minh họa
+### 17.1. Illustrative controller
 
 ~~~java
 import java.net.URI;
@@ -1300,11 +1301,11 @@ public class RedirectMethodDemoController {
 }
 ~~~
 
-Đây là **controller minh họa** đặt trong một ứng dụng Spring Boot/Spring MVC đã có dependencies và cấu hình web phù hợp. Nó **không phải hệ thống production**, không xử lý xác thực, rate limits, tạo đơn hàng hoặc kiểm soát thông tin nhạy cảm.
+This is an **illustrative controller** placed in a Spring Boot/Spring MVC application with proper web dependencies and configuration. It is **not a production system** and does not handle authentication, rate limits, order creation, or sensitive data controls.
 
-### 17.2. Kỳ vọng khi thử curl -L
+### 17.2. Expectations when testing curl -L
 
-Sau khi chạy test server tại **localhost:8080**, thử:
+After starting the test server at **localhost:8080**, try:
 
 ~~~bash
 curl -L -v --data 'x=1' \
@@ -1323,13 +1324,13 @@ curl -L -v --data 'x=1' \
   'http://localhost:8080/demo/redirect-308'
 ~~~
 
-Trong behavior thông thường của curl, các trường hợp **301/302/303** trên POST có thể dẫn đến GET ở endpoint đích, còn **307/308** giữ POST. Kiểm tra JSON **methodReceived** và output verbose để xác nhận.
+In curl's usual behavior, **301/302/303** on POST can result in GET at the target endpoint, while **307/308** preserve POST. Check the **methodReceived** JSON and verbose output to confirm.
 
-Không dùng kết quả một client để suy ra mọi client. Nếu cần test chính sách khác, so sánh với **--post301** hoặc **--post302** và với Java HttpClient đã cấu hình.
+Do not use one client's result to generalize to all clients. To test another policy, compare with **--post301** or **--post302** and with a configured Java HttpClient.
 
-### 17.3. Kết quả giả định khi dùng curl mặc định và body replay được
+### 17.3. Expected results with default curl and a replayable body
 
-| POST tới endpoint | Response đầu | Method có thể được server đích nhận với curl -L mặc định |
+| POST to endpoint | First response | Method likely received by target server with default curl -L |
 |---|---|---|
 | **/demo/redirect-301** | 301 | GET |
 | **/demo/redirect-302** | 302 | GET |
@@ -1337,9 +1338,9 @@ Không dùng kết quả một client để suy ra mọi client. Nếu cần tes
 | **/demo/redirect-307** | 307 | POST |
 | **/demo/redirect-308** | 308 | POST |
 
-Đây là **kỳ vọng hướng dẫn thực hành**, không phải báo cáo rằng các lệnh đã thực sự chạy. Nếu runtime hoặc curl version khác, cần ghi lại quan sát và đối chiếu tài liệu client.
+These are **expected lab guidelines**, not a report that the commands were actually run. If your runtime or curl version differs, record your observations and consult the client documentation.
 
-### 17.4. Ví dụ Spring production: chọn 303 sau POST thành công
+### 17.4. Production Spring example: choosing 303 after successful POST
 
 ~~~java
 import java.net.URI;
@@ -1352,7 +1353,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class CheckoutController {
     @PostMapping("/checkout")
     public ResponseEntity<Void> checkout() {
-        // Giả sử nghiệp vụ đã tạo biên nhận có ID 123.
+        // Assume business logic created receipt with ID 123.
         return ResponseEntity
             .status(HttpStatus.SEE_OTHER)
             .location(URI.create("/receipts/123"))
@@ -1361,9 +1362,9 @@ public class CheckoutController {
 }
 ~~~
 
-Sử dụng **303** trong ví dụ này để code có ý nghĩa rõ: client nên **xem biên nhận**, không gửi lại POST để tạo biên nhận lần nữa.
+Using **303** in this example makes the code's intent clear: the client should **view the receipt**, not resend POST to create the receipt again.
 
-### 17.5. Ví dụ Spring production: giữ POST khi chuyển phiên bản API lâu dài
+### 17.5. Production Spring example: preserving POST across a permanent API version move
 
 ~~~java
 import java.net.URI;
@@ -1384,13 +1385,13 @@ public class ApiMigrationController {
 }
 ~~~
 
-Với một API mà endpoint mới **thật sự hỗ trợ POST và payload tương ứng**, 308 rõ ràng hơn 301. Nhưng điều này vẫn phụ thuộc hỗ trợ redirect của API client, tính replayable của body và hợp đồng xác thực.
+For an API whose new endpoint **truly supports POST and the corresponding payload**, 308 is clearer than 301. Still, this depends on API client redirect support, body replayability, and authentication contracts.
 
-### 17.6. Cấu hình gateway cũng phải kiểm tra từng method
+### 17.6. Gateway configs must also be tested per method
 
-Nginx hoặc API gateway có thể trả 301/302 trước khi request đến Spring. Nếu test controller không thấy POST ban đầu nhưng client lại nhận 301, có thể gateway đã redirect ở biên. Cần kiểm tra cả **route public**, **upstream rewrite** và **raw response**.
+Nginx or an API gateway may return 301/302 before the request reaches Spring. If the test controller never sees the initial POST while the client receives 301, the gateway may have redirected at the edge. Inspect **public routes**, **upstream rewrites**, and **raw responses**.
 
-Ví dụ minh họa một rule proxy:
+Illustrative proxy rule:
 
 ~~~nginx
 location = /api/v1/orders {
@@ -1398,13 +1399,13 @@ location = /api/v1/orders {
 }
 ~~~
 
-Nếu muốn chuyển **POST**, mã **308** phù hợp với yêu cầu giữ method hơn **301**. Tuy nhiên, một gateway thật cần cấu hình routing, TLS, auth, timeout, cache và policies; đoạn này không phải tệp Nginx hoàn chỉnh.
+If **POST** must be forwarded, **308** fits the method-preservation requirement better than **301**. However, a real gateway needs routing, TLS, auth, timeouts, caching, and policies; this snippet is not a complete Nginx file.
 
-## 18. Chẩn đoán sự cố khi POST “biến mất” sau redirect
+## 18. Troubleshooting When POST "Disappears" After a Redirect
 
-### 18.1. Case study: server đích chỉ thấy GET
+### 18.1. Case study: target server only sees GET
 
-Giả sử team backend báo: “Chúng tôi đã trả 301 tới endpoint mới nhưng API client luôn báo 405”.
+Suppose the backend team reports: "We returned 301 to the new endpoint, yet API clients always report 405."
 
 Trace:
 
@@ -1419,27 +1420,27 @@ Hop 2:
      Allow: POST
 ~~~
 
-**Nguyên nhân trực tiếp:** client đã dùng GET sau 301, trong khi endpoint mới chỉ chấp nhận POST. Điều đó **có thể là behavior được phép của client**, không nhất thiết client đã vi phạm chuẩn.
+**Immediate cause:** the client used GET after 301, while the new endpoint only accepts POST. That **can be permitted client behavior**, not necessarily a standards violation by the client.
 
-**Cách xử lý:** Nếu migration thực sự yêu cầu giữ POST, cân nhắc **308**; xác nhận payload, auth và khả năng replay, rồi kiểm thử client hiện có.
+**Resolution:** If migration truly requires keeping POST, consider **308**; verify payload, auth, and replay capability, then test existing clients.
 
-### 18.2. Case study: browser hoạt động nhưng Java client không
+### 18.2. Case study: browser works but Java client does not
 
-Browser gửi form POST, nhận 302 và điều hướng đến trang biên nhận bằng GET. Một Java client được cấu hình **Redirect.NEVER** lại trả thẳng 302 cho ứng dụng.
+The browser submits a form POST, gets 302, and navigates to the receipt page via GET. A Java client configured with **Redirect.NEVER** returns the raw 302 to the application.
 
-**Nguyên nhân:** Browser và Java client có **redirect policy khác nhau**. Server đã dựa vào behavior trình duyệt mà không công bố rõ hợp đồng API.
+**Cause:** Browser and Java client have **different redirect policies**. The server relied on browser behavior without publishing a clear API contract.
 
-**Cách xử lý:** Chọn **303** khi cần chuyển sang GET xem kết quả, hoặc trả **201 Created** cho API tạo resource và để client quyết định khi nào GET tài nguyên mới.
+**Resolution:** Choose **303** when switching to GET to view a result, or return **201 Created** for a resource-creation API and let the client decide when to GET the new resource.
 
-### 18.3. Case study: stream upload qua 307 thất bại
+### 18.3. Case study: stream upload via 307 fails
 
-Client upload POST tới **/uploads**, server trả **307 Location: /uploads-node-b**. Client dừng với lỗi “cannot retry request body”.
+The client uploads POST to **/uploads**; the server returns **307 Location: /uploads-node-b**. The client stops with a "cannot retry request body" error.
 
-**Nguyên nhân:** 307 đòi giữ POST khi theo, nhưng body stream không sẵn sàng để gửi lại.
+**Cause:** 307 requires preserving POST when following, yet the body stream is not available to send again.
 
-**Cách xử lý:** Hợp đồng upload nên cho phép client chuẩn bị đích trước khi bắt đầu tải dữ liệu, có replayable content nếu cần hoặc sử dụng upstream routing tránh buộc client upload hai lần. Không thay 307 thành 302 chỉ để lỗi “biến mất”, vì 302 có thể làm mất body và method.
+**Resolution:** The upload contract should let the client prepare the destination before uploading data, provide replayable content if needed, or use upstream routing to avoid forcing the client to upload twice. Do not change 307 to 302 just to make the error "disappear", because 302 can drop the body and method.
 
-### 18.4. Case study: redirect loop do slash
+### 18.4. Case study: redirect loop due to slash
 
 ~~~text
 POST /orders/
@@ -1450,292 +1451,287 @@ GET /orders/
   -> ...
 ~~~
 
-Một route slash-canonicalizer và một middleware khác có thể xung đột. Nếu POST bị đổi thành GET ở hop đầu, vòng lặp sẽ càng khó phân tích nếu chỉ nhìn method cuối.
+A slash-canonicalizer route and another middleware can conflict. If POST is converted to GET on the first hop, the loop becomes even harder to diagnose if you only inspect the final method.
 
-**Cách xử lý:** Trace từng hop, thống nhất route policy cho slash cuối, tránh hai quy tắc ngược nhau và cân nhắc method semantics của việc canonicalize POST.
+**Resolution:** Trace hop by hop, unify trailing-slash route policies, avoid conflicting rules, and consider the method semantics of canonicalizing POST.
 
-### 18.5. Case study: đổi HTTP thành HTTPS phía sau proxy
+### 18.5. Case study: HTTP to HTTPS behind a proxy
 
-Browser POST tới URL HTTPS, gateway terminate TLS rồi chuyển HTTP nội bộ. Backend nhìn HTTP, trả **301 Location: HTTPS cùng URL**. Browser theo, có thể đổi POST thành GET, rồi lặp lại hoặc gặp method mismatch.
+The browser POSTs to an HTTPS URL; the gateway terminates TLS and forwards internal HTTP. The backend sees HTTP and returns **301 Location: HTTPS same URL**. The browser follows, potentially switching POST to GET, then loops or hits a method mismatch.
 
-**Có hai lỗi có thể đồng thời tồn tại:** nhầm scheme public tạo redirect loop, và dùng 301 cho POST khiến method có thể đổi. Cần sửa cả cấu hình nhận biết scheme public và status/logic redirect, không chỉ một trong hai.
+**Two bugs may exist simultaneously:** misreading the public scheme creates a redirect loop, and using 301 for POST allows the method to change. Fix both the public scheme detection config and the redirect status/logic, not just one of them.
 
-### 18.6. Bảng gỡ lỗi nhanh
+### 18.6. Quick debugging table
 
-| Triệu chứng | Kiểm tra trước |
+| Symptom | Check first |
 |---|---|
-| POST thành GET | Status 301/302/303, client redirect policy |
-| POST vẫn POST sau 302 | Client có chính sách giữ POST hoặc tùy chọn tương đương |
-| GET đến URL mới rồi 405 | Endpoint chỉ hỗ trợ POST, method đã đổi |
-| PUT/POST không theo được 307/308 | Body stream không replay, redirect bị tắt hoặc bị policy chặn |
-| Location trỏ sai host | Public URL vs upstream host, Forwarded headers |
-| URL mới mất query | URI reference resolution, Location query-only |
-| Redirect loop | Mỗi status/Location, slash, scheme và proxy |
-| Client không thấy 301 mới | Cache cũ hoặc redirect đã được nhớ |
-| CORS lỗi sau redirect | Origin đích, Fetch redirect/CORS policy |
-| Cookie biến mất | Domain, Path, Secure, SameSite của URL đích |
-| Token bị lộ | Copy Authorization khi cross-origin |
-| Tạo đơn trùng | Retry/replay/idempotency, không chỉ status redirect |
+| POST turned into GET | Status 301/302/303, client redirect policy |
+| POST stayed POST after 302 | Client has a POST-preserving policy or equivalent flag |
+| GET to new URL then 405 | Endpoint only supports POST; method changed |
+| PUT/POST failed to follow 307/308 | Body stream not replayable, redirects disabled, or blocked by policy |
+| Location points to wrong host | Public URL vs. upstream host, Forwarded headers |
+| New URL lost query | URI reference resolution, query-only Location |
+| Redirect loop | Every status/Location, slashes, scheme, and proxy |
+| Client does not see new 301 | Stale cache or remembered redirect |
+| CORS error after redirect | Target origin, Fetch redirect/CORS policy |
+| Cookie disappeared | Domain, Path, Secure, SameSite of target URL |
+| Token leaked | Copied Authorization cross-origin |
+| Duplicate order created | Retry/replay/idempotency, not just redirect status |
 
-### 18.7. Quy trình 8 bước
+### 18.7. 8-step workflow
 
-1. **Xác định method/body của request ban đầu** (POST, PUT, GET, có payload không).
-2. **Ghi status và raw Location của response đầu**.
-3. **Kiểm tra URI đích sau resolution**, bao gồm scheme/host/port/path/query.
-4. **Ghi method/body thực của request kế tiếp**, không suy đoán.
-5. **Xem các field được bỏ/giữ** theo body và origin mới.
-6. **Lặp lại cho từng hop** để tìm loop, 405, 404, 5xx hoặc policy failure.
-7. **Kiểm tra gateway/cache** nếu client và backend có trace không nhất quán.
-8. **Sửa server status theo hợp đồng**, thử lại bằng các client cần hỗ trợ; không chỉ thay option của một công cụ.
+1. **Identify the initial request's method/body** (POST, PUT, GET, whether it has a payload).
+2. **Record the first response's status and raw Location**.
+3. **Check the target URI after resolution**, including scheme/host/port/path/query.
+4. **Record the actual method/body of the next request**, without guessing.
+5. **Check which fields are dropped/kept** per the new body and origin.
+6. **Repeat for every hop** to locate loops, 405, 404, 5xx, or policy failures.
+7. **Inspect gateway/cache** if client and backend traces disagree.
+8. **Fix server status per contract** and re-test across supported clients; do not just toggle a tool option.
 
-## 19. Bài tập thực hành có đáp án
+## 19. Practice Exercises with Answers
 
-Các bài dưới đây yêu cầu suy luận từ **request method ban đầu + redirect status + Location + chính sách client**, không chỉ từ tên status code. Khi đề nói “nếu client theo”, hãy hiểu client có quyền dừng nếu policy hoặc điều kiện gửi request không phù hợp.
+The following exercises require reasoning from **initial request method + redirect status + Location + client policy**, not just status code names. When an exercise says "if the client follows", assume the client is allowed to stop if policy or sending conditions are unsuitable.
 
-### Bài 1 — Tính lâu dài của 301
+### Exercise 1 — Permanence of 301
 
-Một trang tài liệu chuyển vĩnh viễn từ **/help** sang **/docs**. Với GET thông thường, 301 hay 302 phù hợp hơn?
+A documentation page moves permanently from **/help** to **/docs**. For typical GETs, is 301 or 302 better?
 
-**Đáp án:** **301 Moved Permanently** thường phù hợp vì URI mới được công bố là đích lâu dài. **308** cũng có thể dùng nếu cần bảo đảm giữ method trong trường hợp tương ứng. Chỉ chọn 302 khi đích mới là vị trí tạm thời.
+**Answer:** **301 Moved Permanently** is usually appropriate because the new URI is announced as a permanent target. **308** can also be used if method preservation is needed in relevant cases. Choose 302 only when the new target is temporary.
 
-### Bài 2 — Tính tạm thời của 302
+### Exercise 2 — Temporariness of 302
 
-Website đưa người dùng từ **/offers** sang **/weekend-sale** trong thời gian chiến dịch, sau đó muốn tiếp tục dùng **/offers** làm URI chính. Nên cân nhắc mã nào?
+A website sends users from **/offers** to **/weekend-sale** during a campaign, and intends to continue using **/offers** as the main URI afterward. Which code should be considered?
 
-**Đáp án:** **302 Found** cho GET thường phù hợp; nó mô tả vị trí hiện tại là tạm thời. Nếu cần giữ method của các request ngoài GET, cân nhắc **307**.
+**Answer:** **302 Found** is usually suitable for GET; it describes the current location as temporary. If non-GET requests must preserve their method, consider **307**.
 
-### Bài 3 — POST qua 301
+### Exercise 3 — POST through 301
 
-Client POST tới **/v1/orders**, server trả **301 Location: /v2/orders**. Có bảo đảm client POST tới URI mới không?
+A client POSTs to **/v1/orders**, and the server returns **301 Location: /v2/orders**. Is it guaranteed the client will POST to the new URI?
 
-**Đáp án:** **Không.** User agent **có thể** chuyển POST thành GET khi theo 301 theo quy tắc tương thích lịch sử. Nếu cần giữ POST, cân nhắc **308**.
+**Answer:** **No.** A user agent **may** convert POST to GET when following 301 under historical compatibility rules. If POST must be preserved, consider **308**.
 
-### Bài 4 — POST qua 302
+### Exercise 4 — POST through 302
 
-Client POST tới **/orders**, server trả **302 Location: /orders/123**. Một browser chuyển sang GET. Có nhất thiết browser đã vi phạm chuẩn không?
+A client POSTs to **/orders**, and the server returns **302 Location: /orders/123**. A browser switches to GET. Did the browser necessarily violate the standard?
 
-**Đáp án:** **Không.** POST → GET khi theo 302 là hành vi được phép. Tuy nhiên, đừng dựa vào đó làm bảo đảm cho mọi client.
+**Answer:** **No.** POST → GET when following 302 is permitted behavior. However, do not rely on it as a guarantee across all clients.
 
-### Bài 5 — 302 có bắt buộc GET?
+### Exercise 5 — Does 302 force GET?
 
-Một HTTP client theo 302 nhưng không đổi POST thành GET. Có thể tuyên bố mọi client bắt buộc làm giống browser phổ biến không?
+An HTTP client follows 302 without changing POST to GET. Can one claim every client is required to match common browsers?
 
-**Đáp án:** **Không.** 301/302 **cho phép** chuyển POST → GET, không buộc mọi user agent phải làm vậy. Phải kiểm tra chính sách của client đang sử dụng.
+**Answer:** **No.** 301/302 **allow** converting POST → GET, without forcing every user agent to do so. You must check the policy of the client in use.
 
-### Bài 6 — Khi cần GET để xem kết quả
+### Exercise 6 — When needing GET to view a result
 
-POST checkout thành công; server muốn client truy xuất URI biên nhận bằng GET. 302 hay 303 diễn đạt rõ hơn?
+Checkout POST succeeds; the server wants the client to retrieve the receipt URI via GET. Does 302 or 303 express this more clearly?
 
-**Đáp án:** **303 See Other** diễn đạt rõ ý định “xem tài nguyên khác”, thường bằng GET, thay vì dựa vào ngoại lệ POST→GET của 302.
+**Answer:** **303 See Other** clearly states the intent to "see another resource", usually via GET, rather than relying on 302's POST→GET exception.
 
-### Bài 7 — Giữ POST tạm thời
+### Exercise 7 — Temporarily preserving POST
 
-Trong một giờ, backend muốn client chuyển POST **/uploads** sang **/uploads-b** và giữ method. 302 hay 307?
+For one hour, the backend wants clients to send POST **/uploads** to **/uploads-b** while keeping the method. 302 or 307?
 
-**Đáp án:** **307 Temporary Redirect** vì vừa có tính tạm thời, vừa bảo đảm không đổi method khi client theo.
+**Answer:** **307 Temporary Redirect**, because it is both temporary and guarantees not changing the method when followed.
 
-### Bài 8 — Giữ POST lâu dài
+### Exercise 8 — Permanently preserving POST
 
-API chuyển POST **/api/v1/orders** sang POST **/api/v2/orders** lâu dài. 301 hay 308?
+An API moves POST **/api/v1/orders** to POST **/api/v2/orders** permanently. 301 or 308?
 
-**Đáp án:** **308 Permanent Redirect** nếu yêu cầu giữ method. Cần xác minh endpoint mới tương thích body/auth và các client hỗ trợ theo redirect.
+**Answer:** **308 Permanent Redirect** if method preservation is required. Verify the new endpoint is body/auth-compatible and clients support following the redirect.
 
-### Bài 9 — GET trên 301 và 308
+### Exercise 9 — GET on 301 and 308
 
-Một GET tài liệu nhận 301 hoặc 308 đến URI mới. Vì sao nhiều người không thấy khác biệt về method?
+A documentation GET receives 301 or 308 to a new URI. Why do many people notice no method difference?
 
-**Đáp án:** Khi client theo, GET thường vẫn là GET. Khác biệt bảo toàn method nổi bật hơn ở POST; cả hai mã vẫn phải được xét theo cache policy và tính lâu dài.
+**Answer:** When the client follows, GET usually stays GET. The method-preservation difference stands out for POST; both codes must still be evaluated for caching policy and permanence.
 
-### Bài 10 — HEAD không phải POST
+### Exercise 10 — HEAD is not POST
 
-Client gửi HEAD rồi nhận 302. Có được mặc định rằng ngoại lệ lịch sử “POST → GET” cũng áp dụng để chuyển HEAD thành GET không?
+A client sends HEAD and receives 302. Can we assume the historical "POST → GET" exception also applies to convert HEAD to GET?
 
-**Đáp án:** **Không.** Ngoại lệ được nêu cho POST. HEAD có ngữ nghĩa riêng, và cách theo redirect phải phù hợp với method/status.
+**Answer:** **No.** The exception is specified for POST. HEAD has distinct semantics, and redirect following must match the method/status.
 
-### Bài 11 — PUT qua 301
+### Exercise 11 — PUT through 301
 
-API PUT cập nhật resource nhận 301. Server dựa vào điều này để “bảo đảm PUT được gửi lại”. Có chắc chắn không?
+A resource-updating PUT API returns 301. The server relies on this to "guarantee PUT is resent". Is that reliable?
 
-**Đáp án:** **Không nên dựa vào 301** cho yêu cầu giữ method của API. Khi cần bảo đảm không đổi method khi client theo, dùng **308** nếu URI mới lâu dài.
+**Answer:** **Do not rely on 301** for an API's method-preservation requirement. When guaranteeing no method change on follow, use **308** if the new URI is permanent.
 
-### Bài 12 — PATCH tạm thời
+### Exercise 12 — Temporary PATCH
 
-Client gửi PATCH kèm JSON Merge Patch, server muốn chuyển request tạm thời mà vẫn giữ PATCH và payload. Nên dùng 302 hay 307?
+A client sends PATCH with JSON Merge Patch; the server wants to redirect temporarily while keeping PATCH and payload. Use 302 or 307?
 
-**Đáp án:** **307**, kèm kiểm tra body có thể gửi lại và endpoint đích hiểu đúng patch media type/conditional headers.
+**Answer:** **307**, along with verifying the body can be resent and the target endpoint understands the patch media type and conditional headers.
 
-### Bài 13 — DELETE và method conversion
+### Exercise 13 — DELETE and method conversion
 
-Một redirect engine tự đổi mọi method (kể cả DELETE) thành GET khi nhận 301/302. Có hợp lý không?
+A redirect engine converts every method (including DELETE) to GET upon receiving 301/302. Is that reasonable?
 
-**Đáp án:** **Không.** Không được áp ngoại lệ POST→GET cho tất cả method. Điều này có thể thay đổi nghiêm trọng ngữ nghĩa request.
+**Answer:** **No.** Do not apply the POST→GET exception to all methods. That can drastically alter request semantics.
 
-### Bài 14 — Body khi POST → GET
+### Exercise 14 — Body when POST → GET
 
-POST có JSON body, theo 302 client quyết định chuyển thành GET. Có nên giữ nguyên JSON body trên request GET mới?
+A POST has a JSON body, and following 302 the client decides to convert to GET. Should the JSON body remain on the new GET request?
 
-**Đáp án:** **Không.** Khi chọn hành vi POST→GET, client bỏ body của POST trước đó; HTTP request mới phải được xây phù hợp với GET.
+**Answer:** **No.** When choosing POST→GET behavior, the client drops the prior POST body; the new HTTP request must be built properly for GET.
 
-### Bài 15 — Content-Length sai
+### Exercise 15 — Wrong Content-Length
 
-Client đổi POST thành GET nhưng giữ **Content-Length: 25** dù request mới không có body. Đây có phải cách an toàn không?
+A client converts POST to GET yet keeps **Content-Length: 25** even though the new request has no body. Is this safe?
 
-**Đáp án:** **Không.** Header mô tả framing/content cũ không còn đúng. Phải xây request mới nhất quán với method và body hiện tại.
+**Answer:** **No.** The header describing old framing/content is no longer valid. The new request must be built consistently with the current method and body.
 
-### Bài 16 — Content-Type của body cũ
+### Exercise 16 — Old body's Content-Type
 
-POST có **Content-Type: application/json**, 302 được theo thành GET không có body. Có bắt buộc giữ Content-Type cũ không?
+A POST has **Content-Type: application/json**, and 302 is followed as a bodyless GET. Must the old Content-Type be retained?
 
-**Đáp án:** **Không.** Content-Type mô tả body content; khi body cũ bị bỏ, client phải điều chỉnh/bỏ các content-specific headers thích hợp.
+**Answer:** **No.** Content-Type describes body content; when the old body is dropped, the client must adjust/remove appropriate content-specific headers.
 
-### Bài 17 — 405 ở endpoint mới
+### Exercise 17 — 405 at the new endpoint
 
-Client POST **/v1/orders**, nhận 301 Location **/v2/orders**, rồi nhận **405 Allow: POST** ở endpoint mới. Nguyên nhân có thể là gì?
+Client POSTs **/v1/orders**, gets 301 Location **/v2/orders**, and then gets **405 Allow: POST** at the new endpoint. What could be the cause?
 
-**Đáp án:** Client có thể đã đổi POST thành GET khi theo 301, còn endpoint mới chỉ hỗ trợ POST. Trace method từng hop; nếu muốn giữ POST, cân nhắc 308.
+**Answer:** The client may have switched POST to GET when following 301, while the new endpoint only supports POST. Trace the method at every hop; if preserving POST, consider 308.
 
-### Bài 18 — Redirect.NEVER trong Java
+### Exercise 18 — Redirect.NEVER in Java
 
-Java HttpClient dùng **Redirect.NEVER** nhận 302 với Location. Nó có tự gửi GET đến Location không?
+Java HttpClient using **Redirect.NEVER** receives 302 with Location. Will it automatically send GET to Location?
 
-**Đáp án:** **Không.** Ứng dụng nhận response đầu và có thể đọc Location; muốn theo phải có policy/cơ chế khác.
+**Answer:** **No.** The application receives the first response and can read Location; to follow, another policy/mechanism is required.
 
-### Bài 19 — Java NORMAL và method
+### Exercise 19 — Java NORMAL and method
 
-Java HttpClient dùng **Redirect.NORMAL**; response cuối có status 200. Có thể suy ra request đích chắc chắn là GET chỉ từ status 200 không?
+Java HttpClient uses **Redirect.NORMAL**; the final response has status 200. Can we deduce from status 200 alone that the target request was definitely GET?
 
-**Đáp án:** **Không.** Cần kiểm tra status các hop và method server thực nhận, theo chính sách client và phiên bản Java. Response cuối không đủ chứng minh method.
+**Answer:** **No.** You must inspect each hop's status and the method the server actually received, per client policy and Java version. The final response alone does not prove the method.
 
-### Bài 20 — curl -L và POST
+### Exercise 20 — curl -L and POST
 
-curl dùng **--data** để POST, thêm **-L** theo redirect 302. Có thể kiểm tra method mới bằng cách nào?
+curl uses **--data** to POST and adds **-L** to follow a 302 redirect. How can we verify the new method?
 
-**Đáp án:** Xem output **-v** của từng hop, đối chiếu request lines hoặc response body từ endpoint đích phản ánh method; không chỉ dựa vào cờ **--data** của request đầu.
+**Answer:** Inspect **-v** output at every hop, checking request lines or a response body from the target endpoint reflecting the method; do not rely solely on the initial request's **--data** flag.
 
-### Bài 21 — --post302
+### Exercise 21 — --post302
 
-Tùy chọn curl **--post302** dùng để làm gì?
+What is the curl option **--post302** used for?
 
-**Đáp án:** Nó yêu cầu curl duy trì POST qua redirect **302** theo cách điều khiển behavior của curl, thay vì chuyển POST thành GET theo hành vi mặc định tương ứng. Nó không biến server status 302 thành 307.
+**Answer:** It instructs curl to maintain POST across **302** redirects to control curl's behavior, rather than converting POST to GET per its default behavior. It does not turn server status 302 into 307.
 
-### Bài 22 — Bẫy -X POST
+### Exercise 22 — The -X POST trap
 
-Vì sao **-X POST -L --data ...** có thể gây nhầm khi kiểm tra method conversion?
+Why can **-X POST -L --data ...** cause confusion when testing method conversion?
 
-**Đáp án:** **-X** ép custom method trong curl và có thể khiến request line trông vẫn là POST khi các quy tắc redirect/body khác đã can thiệp. Nên dùng **--data** bình thường, kiểm tra verbose và chỉ dùng tùy chọn đặc thù khi cần.
+**Answer:** **-X** forces a custom method in curl and can make the request line still look like POST when other redirect/body rules have intervened. Use **--data** normally, inspect verbose output, and only use special flags when needed.
 
-### Bài 23 — curl -I
+### Exercise 23 — curl -I
 
-Vì sao **curl -I** không đủ để kiểm tra POST sau 301/302?
+Why is **curl -I** insufficient to test POST after 301/302?
 
-**Đáp án:** Vì **-I** thường gửi **HEAD**, không phải POST. Trường hợp HEAD không phản ánh ngoại lệ POST→GET.
+**Answer:** Because **-I** usually sends **HEAD**, not POST. HEAD cases do not reflect the POST→GET exception.
 
-### Bài 24 — Cache của 301
+### Exercise 24 — Caching of 301
 
-Server đã sửa Location của 301, nhưng browser vẫn đến URL cũ trong cache. Có thể có nguyên nhân gì?
+The server fixed Location on a 301, yet the browser still goes to the old cached URL. What could be the cause?
 
-**Đáp án:** 301 có thể đã được browser/proxy/CDN cache hoặc ghi nhớ theo chính sách; kiểm tra freshness, cache directives và chain thực tế trước khi kết luận server đang sai.
+**Answer:** The 301 may have been cached or remembered by browser/proxy/CDN per policy; inspect freshness, cache directives, and the actual chain before concluding the server is still wrong.
 
-### Bài 25 — Cache của 302
+### Exercise 25 — Caching of 302
 
-302 với **Cache-Control: public, max-age=60** có thể được cache không?
+Can a 302 with **Cache-Control: public, max-age=60** be cached?
 
-**Đáp án:** **Có thể**, khi các điều kiện HTTP caching được đáp ứng. Temporary không đồng nghĩa không cache.
+**Answer:** **It can**, when HTTP caching conditions are met. Temporary does not mean uncacheable.
 
-### Bài 26 — Location tương đối
+### Exercise 26 — Relative Location
 
-Client POST **https://example.com/docs/old**, nhận 302 **Location: next**. URL đích là gì?
+Client POSTs **https://example.com/docs/old**, receiving 302 **Location: next**. What is the target URL?
 
-**Đáp án:** **https://example.com/docs/next**. Method mới vẫn phải xét status/client policy; URI resolution và method conversion là hai vấn đề khác nhau.
+**Answer:** **https://example.com/docs/next**. The new method still depends on status/client policy; URI resolution and method conversion are two different concerns.
 
-### Bài 27 — Location đổi origin
+### Exercise 27 — Cross-origin Location
 
-Client POST có Authorization tới **api.example.com**, nhận 302 Location **//other.example.net/new**. Có được copy token sang request mới không?
+A client POSTs with Authorization to **api.example.com**, receiving 302 Location **//other.example.net/new**. May the token be copied to the new request?
 
-**Đáp án:** **Không được copy tùy tiện**. URI này đổi host sau resolution, nên phải xét chính sách credentials/cross-origin; có thể làm lộ token nếu tự copy.
+**Answer:** **Do not copy arbitrarily**. This URI changes host after resolution, so credentials/cross-origin policies must be evaluated; blindly copying can leak the token.
 
-### Bài 28 — Reverse proxy TLS loop
+### Exercise 28 — Reverse proxy TLS loop
 
-Browser HTTPS, gateway chuyển HTTP nội bộ, backend liên tục trả 301 Location cùng HTTPS URL. Thay 301 bằng 302 đã sửa gốc lỗi chưa?
+Browser uses HTTPS, gateway forwards internal HTTP, backend continuously returns 301 Location to the same HTTPS URL. Does replacing 301 with 302 fix the root bug?
 
-**Đáp án:** **Chưa.** Nguyên nhân là backend hiểu nhầm scheme public. Cần sửa cấu hình/proxy trust; đổi status có thể chỉ đổi behavior cache/method, không giải quyết loop.
+**Answer:** **No.** The cause is the backend misreading the public scheme. Fix the config/proxy trust; changing status might only alter cache/method behavior without resolving the loop.
 
-### Bài 29 — Retry và idempotency
+### Exercise 29 — Retries and idempotency
 
-Client gửi POST tạo thanh toán, response bị mất, client retry hoặc replay sau redirect. 307/308 có tự ngăn thu tiền hai lần không?
+A client sends a payment-creating POST, the response is lost, and the client retries or replays after a redirect. Do 307/308 automatically prevent charging twice?
 
-**Đáp án:** **Không.** Redirect status không tự tạo tính idempotent cho nghiệp vụ. Cần cơ chế idempotency theo hợp đồng API và xử lý trạng thái giao dịch chính xác.
+**Answer:** **No.** Redirect statuses do not automatically make business operations idempotent. An idempotency mechanism per API contract and accurate transaction state handling are required.
 
-### Bài 30 — Chọn đúng mã theo yêu cầu
+### Exercise 30 — Choosing the right code for requirements
 
-Lựa chọn status phù hợp nhất cho bốn tình huống:
+Select the most appropriate status for four scenarios:
 
 ~~~text
-A. Chuyển URL đọc tài liệu lâu dài, chủ yếu GET.
-B. Tạm chuyển một POST và bắt buộc giữ POST.
-C. Chuyển endpoint PUT lâu dài và bắt buộc giữ PUT.
-D. POST hoàn tất, muốn browser GET trang biên nhận.
+A. Move documentation read URL permanently, mainly GET.
+B. Temporarily redirect a POST and require keeping POST.
+C. Move a PUT endpoint permanently and require keeping PUT.
+D. POST finished; want browser to GET the receipt page.
 ~~~
 
-**Đáp án:** A → **301** (308 cũng có thể phù hợp); B → **307**; C → **308**; D → **303**. Cả bốn vẫn cần Location hợp lệ và chính sách client/cache/bảo mật phù hợp.
+**Answer:** A → **301** (308 can also work); B → **307**; C → **308**; D → **303**. All four still require valid Locations and proper client/cache/security policies.
 
-## 20. Tổng kết
+## 20. Summary
 
 ~~~text
-              Server muốn redirect?
+              Server wants to redirect?
                        |
                        v
-            Đích để xem kết quả sau POST?
+            Target is to view result after POST?
                     /         \
-                  Có          Không
+                  Yes          No
                   |             |
-                 303     URI mới lâu dài?
+                 303     Is new URI permanent?
                            /       \
-                         Có        Không
+                         Yes        No
                          |           |
-                  Cần giữ method?  Cần giữ method?
+                  Need to keep    Need to keep
+                    method?         method?
                      /    \          /    \
-                   Có    Không      Có    Không
-                   |       |         |       |
-                  308     301       307     302
+                   Yes    No       Yes     No
+                   |       |        |       |
+                  308     301      307     302
 ~~~
 
-**Bốn kết luận cốt lõi:**
+**Four core conclusions:**
 
-1. **301 là lâu dài, 302 là tạm thời** về quan hệ URI. Sự khác biệt này không tự quyết định method mới.
-2. **Với 301 và 302, user agent có thể đổi POST thành GET.** Đây là hành vi được phép để tương thích lịch sử, **không phải nghĩa vụ của mọi client**. Nếu client đã chọn POST→GET thì body và content-specific fields của POST không được sao chép nguyên sang GET.
-3. **Dùng 303 khi cần GET để xem kết quả; 307/308 khi cần giữ method.** “Giữ method” không bảo đảm body replay thành công hay thao tác được retry an toàn.
-4. **Xem toàn bộ redirect chain**, gồm method, target URI, Location, headers, body, cache, TLS, origin, credentials và reverse proxy. URL đích đúng nhưng method sai vẫn có thể dẫn đến 405, dữ liệu mất hoặc hành vi nghiệp vụ không đúng.
+1. **301 is permanent, 302 is temporary** regarding URI relationships. This distinction does not determine the new method by itself.
+2. **With 301 and 302, user agents may change POST to GET.** This is permitted behavior for historical compatibility, **not an obligation on every client**. If a client chooses POST→GET, the prior POST's body and content-specific fields must not be copied verbatim onto GET.
+3. **Use 303 when needing GET to view a result; use 307/308 when needing to preserve the method.** "Preserving the method" does not guarantee body replay succeeds or that the operation is safe to retry.
+4. **Inspect the entire redirect chain**, including method, target URI, Location, headers, body, cache, TLS, origin, credentials, and reverse proxies. Right target URL with wrong method can still lead to 405, lost data, or incorrect business behavior.
 
-### Bảng ghi nhớ một trang
+### One-page cheat sheet
 
-| Bạn muốn gì? | Chọn gì? | Cẩn thận |
+| What do you want? | What to choose? | Watch out for |
 |---|---|---|
-| Thay URI lâu dài, chủ yếu GET | **301** | Cache/ghi nhớ redirect, Location hợp lệ |
-| Đổi vị trí tạm thời, chủ yếu GET | **302** | POST có thể đổi thành GET |
-| Sau POST cần xem kết quả bằng GET | **303** | Phân biệt với 201 Created |
-| Chuyển URI tạm thời và giữ method | **307** | Body replay, origin, credentials |
-| Chuyển URI lâu dài và giữ method | **308** | Migration client, cache, body replay |
+| Change URI permanently, mainly GET | **301** | Caching/remembered redirects, valid Location |
+| Change location temporarily, mainly GET | **302** | POST can turn into GET |
+| After POST, view result via GET | **303** | Distinguish from 201 Created |
+| Change URI temporarily and preserve method | **307** | Body replay, origin, credentials |
+| Change URI permanently and preserve method | **308** | Client migration, caching, body replay |
 
-HTTP client-server đúng ngữ nghĩa đòi hỏi **status nói rõ ý định**, **Location xác định đúng URI đích**, và **client xây request tiếp theo đúng method, body cùng các ràng buộc bảo mật**. Khi hệ thống chuyển POST sai thành GET, bước kiểm tra hiệu quả nhất là **truy vết method ở từng hop**, không đổi status theo cảm giác.
+Semantically sound HTTP client-server interaction requires **a status that states intent clearly**, **a Location that pinpoints the right target URI**, and **a client that constructs the next request with the right method, body, and security constraints**. When a system wrongly turns POST into GET, the most effective check is **tracing the method at every hop**, not changing statuses by guesswork.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): mục 15.4 về 301, 302, 303, 307, 308, method conversion và Location.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): Section 15.4 on 301, 302, 303, 307, 308, method conversion, and Location.
 - [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cacheability, freshness, cache key, Vary, 301/302 caching.
-- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI reference, relative resolution, path/query và fragment.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request line, framing và HTTP/1.1 message.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers và ngữ nghĩa HTTP/2.
-- [Fetch Standard](https://fetch.spec.whatwg.org/): redirect status, request method, body và browser fetch policies.
-- [MDN — HTTP redirections](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections): các loại redirect và method behaviors.
-- [Java SE API — HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): redirect policy của Java client.
-- [Java SE API — URI](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html): resolve Location URI reference.
-- [Spring Framework — ResponseEntity](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.html): tạo status và Location trong controller.
+- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI references, relative resolution, path/query, and fragment.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request line, framing, and HTTP/1.1 messages.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers and HTTP/2 semantics.
+- [Fetch Standard](https://fetch.spec.whatwg.org/): redirect statuses, request methods, bodies, and browser fetch policies.
+- [MDN — HTTP redirections](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections): redirect types and method behaviors.
+- [Java SE API — HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): Java client redirect policies.
+- [Java SE API — URI](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html): resolving Location URI references.
+- [Spring Framework — ResponseEntity](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.html): creating status and Location in controllers.
 - [curl manual](https://curl.se/docs/manpage.html): **--location**, **--post301**, **--post302**, **--max-redirs**, **--verbose**.
-- [NGINX — Rewrite Module](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html): return redirect status ở reverse proxy.
-
-
-
-
-
-
+- [NGINX — Rewrite Module](https://nginx.org/en/docs/http/ngx_http_rewrite_module.html): returning redirect statuses in reverse proxies.

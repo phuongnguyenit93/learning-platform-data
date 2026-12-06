@@ -1,14 +1,14 @@
-# Nhận diện cập nhật bị mất khi đọc – sửa – ghi trong JDBC
+# Identifying Lost Updates During Read–Modify–Write in JDBC
 
-Trong chương **Cô lập và khóa**, một lỗi đồng thời nguy hiểm là **cập nhật bị mất** (*lost update*). Lỗi xảy ra khi hai giao dịch cùng đọc một giá trị, mỗi giao dịch tính giá trị mới dựa trên bản đã đọc, rồi lần lượt ghi kết quả. Giao dịch ghi sau có thể **ghi đè kết quả của giao dịch ghi trước**, khiến một thay đổi hợp lệ biến mất.
+In the **Isolation and Locking** chapter, one dangerous concurrency bug is the **lost update**. It occurs when two transactions read the same value, each computes a new value based on what it read, and then both write their results in turn. The later write can **overwrite the earlier write's result**, causing a valid update to vanish.
 
-Ví dụ, một tài khoản có 100.000 đồng. Hai yêu cầu đồng thời rút 10.000 đồng và 20.000 đồng. Nếu mỗi yêu cầu đều đọc số dư ban đầu là 100.000 rồi tự tính số dư còn lại và chạy `UPDATE account SET balance = ?`, kết quả cuối có thể là **80.000 hoặc 90.000 đồng**, thay vì **70.000 đồng**. Cả hai câu SQL đều có thể chạy thành công nhưng nghiệp vụ vẫn sai.
+For example, an account has 100,000 VND. Two concurrent requests withdraw 10,000 VND and 20,000 VND. If each reads the initial balance of 100,000, computes the remaining balance locally, and runs `UPDATE account SET balance = ?`, the final result may be **80,000 or 90,000 VND** instead of **70,000 VND**. Both SQL statements may succeed while the business outcome is still wrong.
 
-Với JDBC, nhận diện lỗi này đòi hỏi hiểu phạm vi transaction của `Connection`, cách `PreparedStatement` thực hiện `SELECT`/`UPDATE`, ý nghĩa của các isolation level và cơ chế khóa hoặc kiểm tra xung đột của cơ sở dữ liệu. Bài học trình bày các dấu hiệu nhận biết, lịch xen kẽ gây lỗi, ba phương án phòng tránh và cách kiểm chứng trên driver/DB thực tế.
+With JDBC, recognizing this bug requires understanding `Connection` transaction boundaries, how `PreparedStatement` executes `SELECT`/`UPDATE`, the meaning of isolation levels, and the database's locking or conflict-detection mechanisms. This lesson presents the symptoms, the interleaving schedule that causes the bug, three prevention strategies, and how to verify them on an actual driver/DB.
 
-## 1. Mô hình đọc – sửa – ghi dễ gây mất cập nhật
+## 1. The Read–Modify–Write Pattern Prone to Lost Updates
 
-Giả sử có bảng:
+Suppose there is a table:
 
 ```sql
 CREATE TABLE account (
@@ -19,9 +19,9 @@ CREATE TABLE account (
 );
 ```
 
-Cột `version` sẽ được dùng cho một giải pháp kiểm soát xung đột ở phần sau. Cú pháp `CHECK`, `DEFAULT` và cách kiểm tra ràng buộc có thể cần điều chỉnh theo hệ quản trị cơ sở dữ liệu.
+The `version` column will be used for a conflict-control solution later. `CHECK`, `DEFAULT` syntax, and constraint checking may need adjustments depending on the DBMS.
 
-Ứng dụng có thể viết luồng xử lý rút tiền như sau:
+An application might structure the withdrawal flow as follows:
 
 ```text
 SELECT balance FROM account WHERE id = ?
@@ -33,34 +33,34 @@ newBalance = balance - amount
 UPDATE account SET balance = ? WHERE id = ?
 ```
 
-Điểm rủi ro nằm ở khoảng trống **giữa câu `SELECT` và `UPDATE`**: giao dịch khác có thể cập nhật cùng bản ghi. Bản sao `balance` trong bộ nhớ Java không tự được làm mới khi dữ liệu trong DB thay đổi.
+The risk lies in the gap **between `SELECT` and `UPDATE`**: another transaction may update the same record. The copy of `balance` in Java memory is not automatically refreshed when data in the DB changes.
 
-### Lịch chạy gây lỗi
+### Bug-Inducing Execution Schedule
 
-Hai kết nối JDBC, `A` và `B`, xử lý cùng tài khoản có số dư ban đầu 100.000:
+Two JDBC connections, `A` and `B`, process the same account with an initial balance of 100,000:
 
-| Bước | Giao dịch A: rút 10.000 | Giao dịch B: rút 20.000 | Giá trị trong DB |
+| Step | Transaction A: withdraw 10,000 | Transaction B: withdraw 20,000 | Value in DB |
 | --- | --- | --- | --- |
-| 1 | `SELECT balance` → 100.000 | | 100.000 |
-| 2 | | `SELECT balance` → 100.000 | 100.000 |
-| 3 | Tính `100.000 - 10.000 = 90.000` | | 100.000 |
-| 4 | | Tính `100.000 - 20.000 = 80.000` | 100.000 |
-| 5 | `UPDATE ... SET balance = 90000`, commit | | 90.000 |
-| 6 | | `UPDATE ... SET balance = 80000`, commit | **80.000** |
+| 1 | `SELECT balance` → 100,000 | | 100,000 |
+| 2 | | `SELECT balance` → 100,000 | 100,000 |
+| 3 | Computes `100,000 - 10,000 = 90,000` | | 100,000 |
+| 4 | | Computes `100,000 - 20,000 = 80,000` | 100,000 |
+| 5 | `UPDATE ... SET balance = 90000`, commit | | 90,000 |
+| 6 | | `UPDATE ... SET balance = 80000`, commit | **80,000** |
 
-Đây là **lịch minh họa mà DB/isolation cho phép giao dịch B ghi giá trị cũ đã tính**. Trên một số cơ sở dữ liệu hoặc mức cô lập mạnh hơn, bước 6 có thể bị chặn, thất bại vì xung đột hoặc buộc giao dịch phải chạy lại. **Không thể khẳng định lịch này sẽ thành công giống nhau trên mọi DB.**
+This is an **illustrative schedule where the DB/isolation allows transaction B to write the stale computed value**. On some databases or stronger isolation levels, step 6 may block, fail due to a conflict, or force a transaction retry. **You cannot assert that this schedule will succeed identically on every DB.**
 
-Điều quan trọng là **hai yêu cầu cùng nhận thành công nhưng một lần rút đã không còn được phản ánh trong số dư cuối**. Số tiền đúng sau hai lần rút là 70.000.
+What matters is that **both requests reported success, yet one withdrawal is no longer reflected in the final balance**. The correct amount after both withdrawals is 70,000.
 
-## 2. Vì sao transaction riêng lẻ vẫn có thể gặp lost update?
+## 2. Why Can an Individual Transaction Still Suffer Lost Updates?
 
-Một hiểu nhầm phổ biến là cứ gọi `setAutoCommit(false)` và `commit()` thì thao tác đọc – sửa – ghi chắc chắn an toàn. Transaction bảo đảm ranh giới commit/rollback, nhưng **mức cô lập và chiến lược điều phối ghi đồng thời** mới quyết định có xảy ra xung đột đọc cũ/ghi đè hay không.
+A common misconception is that simply calling `setAutoCommit(false)` and `commit()` makes read–modify–write operations safe. A transaction guarantees commit/rollback boundaries, but **the isolation level and concurrent write coordination strategy** determine whether stale-read/overwrite conflicts happen.
 
 ```java
 connection.setAutoCommit(false);
 try {
     // SELECT balance ...
-    // Tính newBalance trong Java ...
+    // Compute newBalance in Java ...
     // UPDATE account SET balance = ? WHERE id = ? ...
     connection.commit();
 } catch (SQLException failure) {
@@ -69,36 +69,36 @@ try {
 }
 ```
 
-Đoạn mã cho thấy ranh giới transaction; nó **chưa có cơ chế** kiểm tra xem giá trị đọc lúc đầu đã bị giao dịch khác sửa trước khi `UPDATE` hay chưa.
+This snippet shows transaction boundaries; it **has no mechanism** to check whether the initially read value was modified by another transaction before `UPDATE`.
 
-Nếu để `autoCommit=true`, mỗi statement lại có thể được commit độc lập; khoảng thời gian giữa hai statement càng không được bảo vệ bởi một transaction duy nhất. Dù vậy, **chỉ đổi sang `autoCommit=false` cũng không phải cách sửa đầy đủ**.
+With `autoCommit=true`, each statement is committed independently; the gap between two statements is even less protected by a single transaction. Even so, **merely switching to `autoCommit=false` is not a complete fix**.
 
-### Phân biệt lost update với các hiện tượng cô lập khác
+### Distinguishing Lost Updates from Other Isolation Phenomena
 
-| Hiện tượng | Dấu hiệu nhận biết | Điểm khác lost update |
+| Phenomenon | Identifying sign | How it differs from lost update |
 | --- | --- | --- |
-| **Lost update** | Hai luồng cùng đọc dữ liệu cũ rồi ghi giá trị mới; một cập nhật bị ghi đè | Thay đổi đã ghi của một luồng không còn trong kết quả cuối |
-| Dirty read | Đọc được dữ liệu chưa commit của transaction khác | Vấn đề là đọc dữ liệu chưa được xác nhận |
-| Non-repeatable read | Đọc cùng một hàng hai lần trong một transaction được hai kết quả khác nhau | Chỉ sự thay đổi khi đọc lại; chưa nhất thiết có ghi đè |
-| Phantom read | Cùng điều kiện truy vấn nhưng tập hàng thay đổi giữa các lần đọc | Ảnh hưởng đến tập hàng thỏa điều kiện, không chỉ một giá trị cũ |
-| Write skew | Hai transaction đọc các dữ kiện liên quan rồi cập nhật **các hàng khác nhau**, làm sai bất biến chung | Không nhất thiết ghi đè cùng một hàng |
+| **Lost update** | Two flows read stale data and then write new values; one update is overwritten | A committed change from one flow is absent from the final result |
+| Dirty read | Reading uncommitted data from another transaction | The issue is reading unconfirmed data |
+| Non-repeatable read | Reading the same row twice in one transaction yields two different results | Refers to a change on re-read; does not necessarily involve an overwrite |
+| Phantom read | Same query condition yields a changing set of rows across reads | Affects the conditional row set, not just one stale value |
+| Write skew | Two transactions read related facts and update **different rows**, violating a shared invariant | Does not necessarily overwrite the same row |
 
-Lost update thường được phát hiện qua **số liệu tổng cuối không khớp với chuỗi thao tác đã thành công**, hoặc qua nhật ký nhiều giao dịch đọc cùng phiên bản rồi cập nhật hàng đó.
+Lost updates are often detected through **final totals that do not match the sequence of succeeded operations**, or via logs showing multiple transactions reading the same version and then updating that row.
 
-## 3. JDBC isolation level giúp đến đâu?
+## 3. How Far Do JDBC Isolation Levels Help?
 
-JDBC cung cấp các hằng mức cô lập qua `Connection.setTransactionIsolation(...)`:
+JDBC provides isolation level constants via `Connection.setTransactionIsolation(...)`:
 
-| Mức cô lập JDBC | Nhận định liên quan đến lost update |
+| JDBC Isolation Level | Assessment regarding lost updates |
 | --- | --- |
-| `TRANSACTION_READ_UNCOMMITTED` | Không thể trông đợi tránh lost update; khả năng hỗ trợ/diễn giải còn tùy DB |
-| `TRANSACTION_READ_COMMITTED` | Có thể vẫn gặp đọc cũ – ghi đè khi ứng dụng tự tính giá trị; khóa ghi tự động không nhất thiết bảo vệ `SELECT` trước đó |
-| `TRANSACTION_REPEATABLE_READ` | Có thể hạn chế một số kiểu xung đột; một số DB chặn hoặc báo lỗi giao dịch ghi dựa trên snapshot cũ, nhưng hành vi không đồng nhất |
-| `TRANSACTION_SERIALIZABLE` | Hướng tới kết quả tương đương một thứ tự giao dịch tuần tự; DB có thể chặn hoặc hủy một transaction và yêu cầu thử lại |
+| `TRANSACTION_READ_UNCOMMITTED` | Cannot be relied on to prevent lost updates; support/interpretation also varies by DB |
+| `TRANSACTION_READ_COMMITTED` | Can still experience stale-read overwrites when the app computes values itself; automatic write locks do not necessarily protect the prior `SELECT` |
+| `TRANSACTION_REPEATABLE_READ` | May limit certain conflict patterns; some DBs block or error on writes based on an older snapshot, though behavior is inconsistent |
+| `TRANSACTION_SERIALIZABLE` | Aims for results equivalent to a serial transaction order; the DB may block or abort a transaction and require retries |
 
-Không nên viết quy tắc cố định như **“REPEATABLE_READ luôn ngăn lost update”** hoặc **“SERIALIZABLE khiến mọi truy vấn chạy thành công ngay lần đầu”**. Driver, engine, MVCC/locking, điều kiện câu SQL và cơ chế phát hiện xung đột quyết định kết quả thực tế.
+Do not write rigid rules such as **"REPEATABLE_READ always prevents lost updates"** or **"SERIALIZABLE makes every query succeed on the first attempt"**. The driver, engine, MVCC/locking, SQL predicates, and conflict-detection mechanisms determine the actual outcome.
 
-Kiểm tra mức cô lập:
+Checking the isolation level:
 
 ```java
 int isolation = connection.getTransactionIsolation();
@@ -110,30 +110,30 @@ boolean supported = metadata.supportsTransactionIsolationLevel(
 System.out.println("Serializable supported: " + supported);
 ```
 
-`getTransactionIsolation()` cho biết mức cấu hình hiện tại; `supportsTransactionIsolationLevel(...)` cho biết driver báo khả năng hỗ trợ mức được hỏi. **Không có phương thức metadata tổng quát nào chứng minh một chuỗi đọc – sửa – ghi cụ thể chắc chắn không bị mất cập nhật.** Phải thử trên DB thực tế.
+`getTransactionIsolation()` reports the current configured level; `supportsTransactionIsolationLevel(...)` reports whether the driver advertises support for the queried level. **No generic metadata method proves that a specific read–modify–write sequence cannot lose updates.** You must test on the actual DB.
 
-Khi cần đổi mức cô lập, cấu hình **trước khi bắt đầu transaction**, đồng thời khôi phục theo chính sách của `DataSource`/pool sau khi giao dịch kết thúc. Không tùy tiện thay đổi thuộc tính kết nối khi đã tham gia transaction do framework quản lý.
+When changing the isolation level is necessary, configure it **before starting the transaction**, and restore it according to the `DataSource`/pool policy after the transaction ends. Do not arbitrarily change connection properties once inside a framework-managed transaction.
 
-## 4. Cách 1 — Cập nhật tương đối trực tiếp bằng SQL
+## 4. Approach 1 — Direct Relative Update in SQL
 
-Khi nghiệp vụ có thể biểu đạt bằng **một câu SQL**, cách đơn giản và thường hiệu quả nhất là để DB tính từ giá trị hiện hành:
+When business logic can be expressed in **a single SQL statement**, the simplest and often most effective approach is to let the DB compute from the current value:
 
 ```sql
--- Dễ mất cập nhật khi newBalance được tính từ lần SELECT cũ:
+-- Prone to lost updates when newBalance is computed from a prior SELECT:
 UPDATE account SET balance = ? WHERE id = ?;
 
--- Cách an toàn hơn cho thao tác cộng số dư:
+-- Safer way for crediting a balance:
 UPDATE account SET balance = balance + ? WHERE id = ?;
 
--- Rút tiền và kiểm tra số dư trong chính câu UPDATE:
+-- Withdrawing and checking balance inside the UPDATE itself:
 UPDATE account
 SET balance = balance - ?
 WHERE id = ? AND balance >= ?;
 ```
 
-Ở câu lệnh cuối, phép trừ và điều kiện `balance >= ?` được DB xử lý như một thao tác cập nhật có điều kiện trên hàng. Hai yêu cầu đồng thời không tự gửi hai giá trị tuyệt đối được tính từ cùng một bản đọc cũ. DB thường điều phối cập nhật hàng và khóa ghi hoặc báo lỗi xung đột theo mức cô lập.
+In the last statement, subtraction and the `balance >= ?` check are handled by the DB as a single conditional row update. Two concurrent requests do not send absolute values computed from the same stale read. The DB typically coordinates the row update and acquires a write lock or raises a conflict error per the isolation level.
 
-### Ví dụ JDBC: rút tiền không cần đọc số dư rồi ghi lại
+### JDBC Example: Withdrawing Without Reading Then Writing Back
 
 ```java
 import java.math.BigDecimal;
@@ -153,7 +153,7 @@ public final class AtomicDebitRepository {
     public boolean debit(long accountId, BigDecimal amount)
             throws SQLException {
         if (amount == null || amount.signum() <= 0) {
-            throw new IllegalArgumentException("Số tiền phải dương");
+            throw new IllegalArgumentException("Amount must be positive");
         }
         BigDecimal checked = amount.setScale(
                 2, RoundingMode.UNNECESSARY);
@@ -175,34 +175,34 @@ public final class AtomicDebitRepository {
                 return true;
             }
             if (rows == 0) {
-                // Tài khoản không tồn tại hoặc số dư không đủ.
+                // Account does not exist or balance is insufficient.
                 return false;
             }
             throw new SQLException(
-                    "Khóa chính id phải giới hạn UPDATE tối đa một hàng");
+                    "Primary key id must limit UPDATE to at most one row");
         }
     }
 }
 ```
 
-Ví dụ giả định `DataSource` cung cấp kết nối ở chế độ `autoCommit=true` và thao tác rút chỉ gồm **một câu `UPDATE`**. `balance` dùng `DECIMAL(18,2)` và phía Java dùng `BigDecimal` để tránh sai số dấu phẩy động. Việc tăng `version` đồng thời bảo đảm các luồng dùng optimistic locking ở phần sau nhận ra thay đổi.
+The example assumes `DataSource` provides connections in `autoCommit=true` mode and the withdrawal consists of **a single `UPDATE`**. `balance` uses `DECIMAL(18,2)` and Java uses `BigDecimal` to avoid floating-point inaccuracies. Incrementing `version` simultaneously ensures that flows using optimistic locking later on detect the change.
 
-Nếu thao tác còn phải ghi sổ cái, log giao dịch hoặc thay đổi nhiều bảng, cần đưa **tất cả bước ghi** vào một transaction duy nhất; không thể chỉ dựa vào câu `UPDATE` riêng lẻ để bảo đảm tính nguyên tử của toàn bộ nghiệp vụ. Khi DB báo lỗi deadlock hoặc serialization, ứng dụng phải xử lý theo chính sách retry phù hợp.
+If the operation also needs to write a ledger entry, transaction log, or modify multiple tables, **all write steps** must be placed in a single transaction; you cannot rely on an isolated `UPDATE` alone to guarantee atomicity of the entire business operation. When the DB reports deadlock or serialization errors, the application must handle them with an appropriate retry policy.
 
-## 5. Cách 2 — Optimistic locking bằng cột phiên bản
+## 5. Approach 2 — Optimistic Locking with a Version Column
 
-Đọc – sửa – ghi có thể cần thiết khi phép tính nghiệp vụ phức tạp và phải chạy ở Java. Khi đó, **optimistic locking** phát hiện bản ghi đã đổi kể từ lần đọc bằng điều kiện `WHERE version = ?`.
+Read–modify–write may be necessary when business calculations are complex and must run in Java. In that case, **optimistic locking** detects whether the record changed since it was read using a `WHERE version = ?` condition.
 
-Quy trình:
+Process:
 
 1. `SELECT balance, version FROM account WHERE id = ?`.
-2. Tính giá trị mới từ `balance` đã đọc.
+2. Compute the new value from the `balance` read.
 3. `UPDATE account SET balance = ?, version = version + 1 WHERE id = ? AND version = ?`.
-4. Nếu `executeUpdate()` trả **1**, thay đổi được áp dụng. Nếu trả **0**, hàng đã bị cập nhật hoặc không còn tồn tại: không được giả định bản tính cũ vẫn hợp lệ.
+4. If `executeUpdate()` returns **1**, the change was applied. If it returns **0**, the row was already updated or no longer exists: do not assume the old calculation is still valid.
 
-Ví dụ, cả A và B đều đọc `version=7`. A cập nhật trước và nâng lên `version=8`. B thử `WHERE version=7` sẽ không còn khớp; ứng dụng có thể báo xung đột và yêu cầu chạy lại từ dữ liệu mới.
+For example, both A and B read `version=7`. A updates first and bumps to `version=8`. B's attempt with `WHERE version=7` no longer matches; the application can report a conflict and require restarting from fresh data.
 
-### Ví dụ JDBC: phát hiện xung đột trước khi ghi đè
+### JDBC Example: Detecting Conflicts Before Overwriting
 
 ```java
 import java.math.BigDecimal;
@@ -223,14 +223,14 @@ public final class VersionedAccountRepository {
 
     public BigDecimal debit(long id, BigDecimal amount) throws SQLException {
         if (amount == null || amount.signum() <= 0) {
-            throw new IllegalArgumentException("Số tiền phải dương");
+            throw new IllegalArgumentException("Amount must be positive");
         }
         BigDecimal checked =
                 amount.setScale(2, RoundingMode.UNNECESSARY);
 
         try (Connection connection = dataSource.getConnection()) {
-            // Ví dụ một thao tác đọc rồi cập nhật một hàng:
-            // tính đúng đắn dựa vào điều kiện version trong UPDATE.
+            // Example of a single-row read then update:
+            // correctness relies on the version predicate in UPDATE.
             BigDecimal currentBalance;
             long currentVersion;
 
@@ -241,7 +241,7 @@ public final class VersionedAccountRepository {
                 ps.setLong(1, id);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) {
-                        throw new SQLException("Không tìm thấy tài khoản");
+                        throw new SQLException("Account not found");
                     }
                     currentBalance = rs.getBigDecimal("balance");
                     currentVersion = rs.getLong("version");
@@ -250,7 +250,7 @@ public final class VersionedAccountRepository {
 
             BigDecimal newBalance = currentBalance.subtract(checked);
             if (newBalance.signum() < 0) {
-                throw new IllegalStateException("Số dư không đủ");
+                throw new IllegalStateException("Insufficient balance");
             }
 
             String updateSql = """
@@ -267,10 +267,10 @@ public final class VersionedAccountRepository {
                 int rows = ps.executeUpdate();
                 if (rows == 0) {
                     throw new ConcurrentModificationException(
-                            "Tài khoản đã thay đổi; tải lại rồi tính tiếp");
+                            "Account changed; reload and recompute");
                 }
                 if (rows != 1) {
-                    throw new SQLException("UPDATE ảnh hưởng quá một hàng");
+                    throw new SQLException("UPDATE affected more than one row");
                 }
                 return newBalance;
             }
@@ -279,15 +279,15 @@ public final class VersionedAccountRepository {
 }
 ```
 
-Trong ví dụ, kết nối phải sử dụng `autoCommit=true` và chỉ có một câu cập nhật; **điều kiện `version` trong `UPDATE`** mới là cơ chế phát hiện xung đột. Nếu hệ thống dùng transaction thủ công hoặc framework, hãy để tầng sở hữu transaction quyết định `commit`/`rollback`. Nếu cần thêm những câu ghi khác, đặt chúng trong cùng transaction và kiểm tra xung đột **trước commit**.
+In this example, the connection must use `autoCommit=true` and there is only one update statement; **the `version` predicate in `UPDATE`** is the conflict-detection mechanism. If the system uses manual or framework transactions, let the transaction owner decide `commit`/`rollback`. If additional writes are needed, place them in the same transaction and check for conflicts **before committing**.
 
-Để optimistic locking có hiệu lực, **mọi đường cập nhật cùng hàng** phải cùng quy ước tăng `version`, bao gồm cập nhật bằng SQL thủ công, batch, job nền hoặc một lớp persistence khác. Nếu một đường ghi thay đổi `balance` nhưng không tăng `version`, giao dịch đọc bản cũ có thể không phát hiện được thay đổi ấy.
+For optimistic locking to be effective, **every write path touching the same row** must follow the same convention of incrementing `version`, including manual SQL updates, batches, background jobs, or another persistence layer. If one write path modifies `balance` without incrementing `version`, a transaction reading the old version may fail to detect that change.
 
-Trả về `rows=0` không tự chứng minh lỗi nào đã xảy ra: có thể một transaction khác đã cập nhật hàng, hoặc hàng bị xóa. Sau xung đột, chỉ thử lại bằng cách **đọc giá trị/phiên bản mới và tính lại toàn bộ nghiệp vụ**, có giới hạn số lần và chính sách xử lý xung đột rõ ràng. Không chạy lại nguyên `UPDATE` với cùng `newBalance` cũ.
+Returning `rows=0` does not by itself prove which condition failed: another transaction may have updated the row, or the row may have been deleted. After a conflict, retry only by **reading the fresh value/version and recomputing the entire business operation**, with a retry limit and clear conflict-handling policy. Do not re-run the same `UPDATE` with the old `newBalance`.
 
-## 6. Cách 3 — Pessimistic locking bằng khóa hàng
+## 6. Approach 3 — Pessimistic Locking with Row Locks
 
-Khi cần chắc chắn không có giao dịch khác thay đổi hàng giữa **đọc và sửa**, có thể dùng **khóa bi quan** (*pessimistic lock*). Nhiều DB hỗ trợ cú pháp `SELECT ... FOR UPDATE` để khóa những hàng được chọn cho đến khi transaction kết thúc.
+When you need to ensure no other transaction modifies a row between **reading and modifying**, you can use a **pessimistic lock**. Many DBs support the `SELECT ... FOR UPDATE` syntax to lock selected rows until the transaction ends.
 
 ```sql
 SELECT balance
@@ -296,9 +296,9 @@ WHERE id = ?
 FOR UPDATE;
 ```
 
-Một transaction khác muốn cập nhật cùng hàng thường phải chờ hoặc bị báo lỗi theo chính sách khóa và timeout. Sau khi transaction đầu `commit`/`rollback`, khóa được giải phóng. Cú pháp và thời điểm lấy khóa là **phụ thuộc hệ quản trị**: SQL Server thường dùng lock hint khác, và một số engine/kiểu bảng không hỗ trợ cùng ngữ nghĩa.
+Another transaction trying to update the same row typically waits or receives an error depending on locking and timeout policies. After the first transaction `commit`s or `rollback`s, the lock is released. The exact syntax and lock acquisition timing are **DBMS-dependent**: SQL Server typically uses different lock hints, and some engines/table types do not support the same semantics.
 
-### Mẫu điều phối transaction
+### Transaction Coordination Pattern
 
 ```java
 import java.math.BigDecimal;
@@ -312,14 +312,14 @@ import javax.sql.DataSource;
 public void debitWithLock(DataSource dataSource, long id, BigDecimal amount)
         throws SQLException {
     if (amount == null || amount.signum() <= 0) {
-        throw new IllegalArgumentException("Số tiền phải dương");
+        throw new IllegalArgumentException("Amount must be positive");
     }
     BigDecimal checked = amount.setScale(2, RoundingMode.UNNECESSARY);
 
     try (Connection connection = dataSource.getConnection()) {
         if (!connection.getAutoCommit()) {
             throw new SQLException(
-                    "Ví dụ yêu cầu kết nối mới ở autoCommit=true");
+                    "Example expects a fresh connection with autoCommit=true");
         }
         connection.setAutoCommit(false);
         boolean transactionEnded = false;
@@ -331,7 +331,7 @@ public void debitWithLock(DataSource dataSource, long id, BigDecimal amount)
                 ps.setLong(1, id);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) {
-                        throw new SQLException("Không tìm thấy tài khoản");
+                        throw new SQLException("Account not found");
                     }
                     balance = rs.getBigDecimal(1);
                 }
@@ -339,7 +339,7 @@ public void debitWithLock(DataSource dataSource, long id, BigDecimal amount)
 
             BigDecimal newBalance = balance.subtract(checked);
             if (newBalance.signum() < 0) {
-                throw new IllegalStateException("Số dư không đủ");
+                throw new IllegalStateException("Insufficient balance");
             }
 
             try (PreparedStatement ps = connection.prepareStatement(
@@ -351,7 +351,7 @@ public void debitWithLock(DataSource dataSource, long id, BigDecimal amount)
                 ps.setBigDecimal(1, newBalance);
                 ps.setLong(2, id);
                 if (ps.executeUpdate() != 1) {
-                    throw new SQLException("Không cập nhật đúng một tài khoản");
+                    throw new SQLException("Failed to update exactly one account");
                 }
             }
 
@@ -371,64 +371,64 @@ public void debitWithLock(DataSource dataSource, long id, BigDecimal amount)
             if (transactionEnded) {
                 connection.setAutoCommit(true);
             }
-            // Nếu rollback thất bại, trạng thái kết nối có thể không xác định:
-            // không bật autoCommit vì việc đổi cờ có thể commit ngoài ý muốn.
+            // If rollback failed, connection state may be undetermined:
+            // do not enable autoCommit because toggling the flag could commit inadvertently.
         }
     }
 }
 ```
 
-Đây là **mẫu phương thức** đặt trong một lớp Java. Ví dụ kiểm tra `amount` khác null, dương và có đúng hai chữ số thập phân trước khi truy cập DB; ứng dụng thực tế cần chọn quy tắc làm tròn theo nghiệp vụ và xử lý lỗi khôi phục cấu hình của connection pool. Mẫu dùng `try-with-resources` để đóng tài nguyên, `rollback()` nếu thất bại, và chỉ khôi phục `autoCommit` khi transaction đã kết thúc. Nếu `commit()` thất bại do mất kết nối, kết quả commit có thể **chưa xác định**; không tự động chạy lại nghiệp vụ không có cơ chế chống thực thi trùng.
+This is a **method pattern** placed inside a Java class. The example checks that `amount` is non-null, positive, and has exactly two decimal places before accessing the DB; a real application must choose business rounding rules and handle connection pool restoration errors. The pattern uses `try-with-resources` to close resources, `rollback()` on failure, and restores `autoCommit` only once the transaction has ended. If `commit()` fails due to connection loss, the commit outcome may be **undetermined**; do not automatically re-run business operations without duplicate-prevention mechanisms.
 
-**Những điểm cần cân nhắc:** khóa hàng giữ lâu sẽ làm giảm thông lượng; hai giao dịch khóa nhiều hàng theo thứ tự khác nhau có thể bị deadlock; cần đặt timeout phù hợp và luôn giải phóng transaction sớm. Không sử dụng `SELECT ... FOR UPDATE` với `autoCommit=true` nếu mục tiêu là giữ khóa qua câu `UPDATE` tiếp theo, vì khóa có thể được giải phóng ngay khi statement đầu kết thúc.
+**Considerations:** holding row locks for a long time reduces throughput; two transactions locking multiple rows in opposite orders can deadlock; configure appropriate timeouts and always finish transactions early. Do not use `SELECT ... FOR UPDATE` with `autoCommit=true` if the goal is to hold the lock across a subsequent `UPDATE`, as the lock may be released immediately when the first statement finishes.
 
-## 7. Chọn giải pháp nào?
+## 7. Which Solution Should You Choose?
 
-| Nhu cầu | Phương án phù hợp | Điều cần lưu ý |
+| Need | Suitable approach | What to watch out for |
 | --- | --- | --- |
-| Cộng/trừ một giá trị, có điều kiện đơn giản | `UPDATE col = col + ?` hoặc `UPDATE ... WHERE ...` | Thao tác phải thực hiện nguyên tử trong DB |
-| Đọc dữ liệu rồi tính phức tạp trong Java | Optimistic locking với `version` | Có xung đột thì tính lại từ dữ liệu mới |
-| Phải giữ bản ghi không đổi xuyên suốt nhiều bước đọc/ghi | `SELECT ... FOR UPDATE` trong transaction | Khóa, chờ, timeout, deadlock và cú pháp DB |
-| Nhiều điều kiện và bất biến liên quan đến nhiều hàng/bảng | Transaction, khóa phù hợp hoặc isolation mạnh hơn | Kiểm chứng tính tuần tự và chính sách retry |
-| Ghi đồng thời thường xuyên lên cùng một hàng | Ưu tiên SQL atomic hoặc cân nhắc khóa bi quan | Optimistic locking có thể xung đột nhiều |
-| Ghi ít, chủ yếu đọc | Optimistic locking có thể giảm thời gian giữ khóa | Mọi đường ghi phải cập nhật version |
+| Adding/subtracting a value with a simple condition | `UPDATE col = col + ?` or `UPDATE ... WHERE ...` | The operation must execute atomically in the DB |
+| Reading data then performing complex computation in Java | Optimistic locking with `version` | On conflict, recompute from fresh data |
+| Keeping a record unchanged across multiple read/write steps | `SELECT ... FOR UPDATE` inside a transaction | Locking, waiting, timeouts, deadlocks, and DB syntax |
+| Multiple conditions and invariants spanning multiple rows/tables | Transactions, appropriate locks, or stronger isolation | Verify serializability and retry policies |
+| Frequent concurrent writes to the same row | Prefer atomic SQL or consider pessimistic locking | Optimistic locking may suffer high conflict rates |
+| Rare writes, mostly reads | Optimistic locking can reduce lock hold times | Every write path must update version |
 
-Các phương án có thể kết hợp. Ví dụ, vừa dùng `UPDATE ... SET balance = balance - ? WHERE balance >= ?` vừa tăng `version` sẽ bảo vệ thao tác hiện tại và cho phép luồng khác nhận diện bản đọc đã cũ. Để kiểm tra số dư không âm, nên bổ sung ràng buộc DB `CHECK(balance >= 0)` khi hệ quản trị hỗ trợ đầy đủ.
+Approaches can be combined. For example, using both `UPDATE ... SET balance = balance - ? WHERE balance >= ?` and incrementing `version` protects the current operation while letting other flows detect stale reads. To enforce non-negative balances, add a DB constraint `CHECK(balance >= 0)` when fully supported by the DBMS.
 
-## 8. Xử lý xung đột, deadlock và retry
+## 8. Handling Conflicts, Deadlocks, and Retries
 
-Một giao dịch không thể ngăn lost update bằng cách **nuốt lỗi rồi báo thành công**. Khi gặp các loại lỗi dưới đây, ứng dụng cần quyết định rõ có thể thử lại hay không:
+A transaction cannot prevent lost updates by **swallowing errors and reporting success**. When encountering the error types below, the application must decide explicitly whether to retry:
 
-- **Optimistic conflict:** `UPDATE ... WHERE version = ?` trả 0 hàng. Tải lại bản mới, tính lại nghiệp vụ và thử lại có giới hạn hoặc trả xung đột cho người gọi.
-- **Deadlock:** DB hủy một transaction để phá vòng chờ khóa. Thường cần rollback rồi chạy lại **toàn bộ transaction** nếu nghiệp vụ cho phép.
-- **Serialization failure:** Transaction bị hủy vì không thể bảo đảm mức cô lập yêu cầu. Thường retry lại toàn bộ đơn vị công việc với dữ liệu mới.
-- **Commit outcome unknown:** Mất kết nối khi commit có thể khiến ứng dụng không biết giao dịch đã commit chưa. Không chạy lại lệnh chuyển tiền hoặc tạo đơn ngay nếu thiếu **idempotency key**, tra cứu trạng thái hoặc cơ chế chống trùng.
+- **Optimistic conflict:** `UPDATE ... WHERE version = ?` returns 0 rows. Reload the fresh record, recompute business logic, and retry up to a limit or return a conflict to the caller.
+- **Deadlock:** the DB aborts one transaction to break a lock cycle. Typically requires rolling back and re-running the **entire transaction** if business logic allows.
+- **Serialization failure:** the transaction is aborted because the requested isolation level cannot be guaranteed. Typically retry the entire unit of work with fresh data.
+- **Commit outcome unknown:** losing the connection during commit can leave the application unsure whether the transaction committed. Do not immediately re-run a transfer or order creation without an **idempotency key**, status lookup, or deduplication mechanism.
 
-Không nên giả định mọi DB dùng cùng mã lỗi SQLState/vendor code. JDBC có `SQLException.getSQLState()`, `getErrorCode()` và các lớp như `SQLTransactionRollbackException`, nhưng chính sách retry nên dựa trên tài liệu của DB/driver đang dùng.
+Do not assume every DB uses the same SQLState/vendor codes. JDBC provides `SQLException.getSQLState()`, `getErrorCode()`, and classes such as `SQLTransactionRollbackException`, but retry policies should be grounded in the documentation of the DB/driver in use.
 
-Nếu áp dụng retry, hãy **giới hạn số lần**, thêm độ trễ phù hợp khi xung đột liên tục và bảo đảm không lặp lại các tác dụng phụ bên ngoài DB (gửi email, gọi cổng thanh toán). Nhiều bước ghi liên quan phải cùng transaction; chỉ `commit` khi tất cả bước hợp lệ.
+If retries are applied, **cap the attempt count**, add appropriate delays under sustained contention, and ensure external side effects (sending emails, calling payment gateways) are not repeated. Related write steps must share a transaction; only `commit` when all steps are valid.
 
-## 9. Thực hành phát hiện lost update bằng hai kết nối JDBC
+## 9. Practicing Lost Update Detection with Two JDBC Connections
 
-Để quan sát lỗi một cách có kiểm soát, chuẩn bị bảng `account` và một bản ghi thử nghiệm có `balance=100000.00`. Dùng **hai kết nối độc lập** từ `DataSource` để mô phỏng hai request; không dùng chung một `Connection` cho hai luồng.
+To observe the bug in a controlled way, prepare the `account` table and a test record with `balance=100000.00`. Use **two independent connections** from `DataSource` to simulate two requests; do not share one `Connection` across two threads.
 
-1. Chọn DB và ghi lại driver, isolation hiện tại qua `connection.getTransactionIsolation()`. Đặt `autoCommit=false` cho hai kết nối và cấu hình isolation trước khi mở giao dịch.
-2. Trên kết nối A, `SELECT balance`; giữ giá trị đọc được trong Java.
-3. Trên kết nối B, `SELECT balance` cùng tài khoản; hai kết nối có thể cùng đọc `100000.00`.
-4. Trên A, tính và `UPDATE ... SET balance = 90000.00` rồi commit.
-5. Trên B, dùng **giá trị cũ đã tính** để `UPDATE ... SET balance = 80000.00` rồi commit. Ghi nhận DB cho phép, bắt chờ hay báo lỗi xung đột.
-6. Đọc số dư cuối. Nếu cả hai thao tác được chấp nhận và kết quả là `80000.00`, đã tái hiện lost update; kết quả đúng về nghiệp vụ phải là `70000.00`.
-7. Khởi tạo lại dữ liệu và lặp bài thử với `UPDATE balance = balance - ?`, sau đó với `WHERE version = ?` hoặc `SELECT ... FOR UPDATE`. So sánh số dư, update count và lỗi phát sinh.
+1. Pick a DB and log the driver and current isolation via `connection.getTransactionIsolation()`. Set `autoCommit=false` on both connections and configure isolation before opening transactions.
+2. On connection A, `SELECT balance`; keep the read value in Java.
+3. On connection B, `SELECT balance` for the same account; both connections may read `100000.00`.
+4. On A, compute and `UPDATE ... SET balance = 90000.00`, then commit.
+5. On B, use the **stale computed value** to `UPDATE ... SET balance = 80000.00`, then commit. Record whether the DB allows it, blocks, or reports a conflict error.
+6. Read the final balance. If both operations were accepted and the result is `80000.00`, a lost update has been reproduced; the business-correct result should be `70000.00`.
+7. Reset the data and repeat the test with `UPDATE balance = balance - ?`, then with `WHERE version = ?` or `SELECT ... FOR UPDATE`. Compare balances, update counts, and errors raised.
 
-Không thử lịch cập nhật mất dữ liệu trên tài khoản thật hoặc bảng production. Để chủ động xen kẽ trong chương trình kiểm thử, dùng hai luồng với các điểm đồng bộ như `CountDownLatch` tại **sau hai lần `SELECT` và trước các lần `UPDATE`**; luôn đặt timeout tránh chờ vô hạn. Không dùng thời gian ngủ ngẫu nhiên để “chứng minh” chương trình không có race condition.
+Never test data-loss update schedules on real accounts or production tables. To actively interleave execution in test code, use two threads with synchronization points such as `CountDownLatch` **after both `SELECT`s and before the `UPDATE`s**; always set timeouts to prevent infinite hangs. Do not use arbitrary sleep durations to "prove" a program has no race conditions.
 
-### Những câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao hai `SELECT` đều trả về `100000.00` rồi hai lệnh `UPDATE` đều thành công vẫn có thể dẫn tới dữ liệu sai?
-- Khi đổi `autoCommit=true` thành `false`, phần nào của luồng đọc – sửa – ghi vẫn chưa được bảo vệ?
-- `UPDATE balance = balance - ?` khác gì `UPDATE balance = ?` khi hai request đồng thời?
-- Vì sao `executeUpdate()==0` trong optimistic locking là tín hiệu xung đột cần xử lý, chứ không phải lỗi được phép bỏ qua?
-- Nếu `SELECT ... FOR UPDATE` chờ quá lâu hoặc deadlock, ứng dụng nên xử lý transaction ra sao?
-- Tại sao một retry sau lỗi commit cần cơ chế chống thực thi trùng?
+- Why can two `SELECT`s both returning `100000.00` followed by two `UPDATE`s both succeeding still lead to incorrect data?
+- When switching from `autoCommit=true` to `false`, which part of the read–modify–write flow remains unprotected?
+- How does `UPDATE balance = balance - ?` differ from `UPDATE balance = ?` under two concurrent requests?
+- Why is `executeUpdate()==0` in optimistic locking a conflict signal that must be handled rather than an ignorable error?
+- If `SELECT ... FOR UPDATE` waits too long or deadlocks, how should the application handle the transaction?
+- Why does a retry after a commit error require a duplicate-execution prevention mechanism?
 
-**Ghi nhớ:** Lost update xuất hiện khi kết quả **đọc – tính – ghi** của một transaction được xây trên dữ liệu đã cũ và ghi đè cập nhật của transaction khác. Trong JDBC, hãy ưu tiên **`UPDATE` nguyên tử** khi phép tính đơn giản; dùng **cột `version`** để phát hiện xung đột khi cần tính ở Java; dùng **khóa hàng trong transaction** khi cần ngăn thay đổi giữa đọc và ghi. Isolation level ảnh hưởng hành vi đồng thời nhưng không thay thế việc thiết kế đúng câu SQL và kiểm tra trên DB/driver thực tế.
+**Key Takeaway:** Lost updates arise when a transaction's **read–compute–write** outcome is built on stale data and overwrites another transaction's update. In JDBC, prefer **atomic `UPDATE`s** when the calculation is simple; use a **`version` column** to detect conflicts when Java-side computation is needed; use **row locks inside a transaction** when changes between reading and writing must be blocked. Isolation levels influence concurrency behavior but do not replace proper SQL design and verification on the actual DB/driver.

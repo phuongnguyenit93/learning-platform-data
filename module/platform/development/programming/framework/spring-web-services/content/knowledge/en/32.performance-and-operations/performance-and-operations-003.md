@@ -1,32 +1,32 @@
-# Streaming, payload caching và các thao tác làm tiêu thụ luồng dữ liệu
+# Streaming, Payload Caching, and Operations That Consume the Data Stream
 
-Trong Spring Web Services, một SOAP payload có thể được truy cập qua `Source`, `Result`, DOM, StAX hoặc JAXB object. Các API này có thể xử lý cùng XML nhưng **cách đọc payload quyết định message có thể được đọc lại hay không, dữ liệu có bị materialize vào bộ nhớ hay không và endpoint có thể tiếp tục xử lý sau interceptor hay không**.
+In Spring Web Services, a SOAP payload can be accessed via `Source`, `Result`, DOM, StAX, or JAXB objects. These APIs can process the same XML, yet **how the payload is read determines whether the message can be read again, whether data gets materialized into memory, and whether the endpoint can continue processing after an interceptor**.
 
-Bài học thuộc chương **Hiệu năng và vận hành** của module `SPRING_WEB_SERVICES`. Module phát triển SOAP theo hướng contract-first với XSD/WSDL, JAXB, endpoint và SOAP client; đồng thời xử lý SOAP Fault, interceptor, XML security, WS-Security, TLS/chứng chỉ và kiểm thử tương thích. Tối ưu streaming phải giữ nguyên contract, thứ tự kiểm tra bảo mật và hành vi endpoint/client.
+This lesson belongs to the **Performance and Operations** chapter of the `SPRING_WEB_SERVICES` module. The module covers contract-first SOAP development with XSD/WSDL, JAXB, endpoints, and SOAP clients, along with handling SOAP Faults, interceptors, XML security, WS-Security, TLS/certificates, and compatibility testing. Streaming optimizations must preserve the contract, security check ordering, and endpoint/client behavior.
 
-**Ba khái niệm cần tách biệt:**
+**Three concepts to keep separate:**
 
-- **Streaming API:** consumer đọc nội dung dần qua stream/cursor thay vì cần cây DOM hoặc byte array hoàn chỉnh.
-- **Payload caching:** message implementation giữ payload đã đọc/materialize để lần truy cập sau có thể đọc lại.
-- **End-to-end streaming:** từ HTTP transport đến message factory, interceptor, endpoint, business sink và response đều không buộc giữ toàn payload trong RAM. Một tầng materialize là đủ làm mất mục tiêu end-to-end.
+- **Streaming API:** the consumer reads content incrementally via a stream/cursor instead of requiring a full DOM tree or byte array.
+- **Payload caching:** the message implementation retains the read/materialized payload so subsequent accesses can read it again.
+- **End-to-end streaming:** from HTTP transport to message factory, interceptors, endpoint, business sink, and response, nothing forces holding the entire payload in RAM. A single materializing layer is enough to defeat the end-to-end goal.
 
-Ví dụ hướng tới Java 17+, Spring-WS 4.1.x, Spring Framework 6.x và Apache Axiom khi dùng `AxiomSoapMessageFactory`. Các API/cấu hình cần đối chiếu với version thực tế. Không có SPECIAL_NOTE bổ sung cho bài này.
+Examples target Java 17+, Spring-WS 4.1.x, Spring Framework 6.x, and Apache Axiom when using `AxiomSoapMessageFactory`. Verify APIs and configuration against your actual version. There is no additional SPECIAL_NOTE for this lesson.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Source`, `Result`, DOM, SAX, StAX và JAXB trong đường xử lý SOAP.
-2. Giải thích payload có thể là one-shot hay repeatable và vì sao lần đọc đầu consume stream.
-3. Hiểu khác biệt SAAJ/Axiom, đặc biệt `payloadCaching`, attachment caching và cache threshold.
-4. Nhận ra thao tác làm consume payload: XPath, logging, validation, transform, JAXB unmarshal, interceptor và endpoint mapper.
-5. Thiết kế pipeline đọc payload một lần, đồng thời giữ security/validation invariants.
-6. Chọn khi nào cần cache/re-read và khi nào có thể dùng streaming.
-7. Dùng `WebServiceTemplate` callback/extractor và repeatable resource ở client đúng vòng đời.
-8. Đo heap, allocation, latency, GC, temp disk và backpressure thay vì suy luận từ tên API.
-9. Kiểm thử read-once, payload lớn, lỗi giữa stream, concurrent load và tương thích SOAP.
+1. Distinguish `Source`, `Result`, DOM, SAX, StAX, and JAXB in the SOAP processing path.
+2. Explain why payloads can be one-shot or repeatable and why the first read consumes the stream.
+3. Understand SAAJ vs. Axiom differences, especially `payloadCaching`, attachment caching, and cache thresholds.
+4. Recognize operations that consume payloads: XPath, logging, validation, transforms, JAXB unmarshalling, interceptors, and endpoint mappers.
+5. Design a single-pass payload reading pipeline while preserving security and validation invariants.
+6. Decide when caching/re-reading is needed and when streaming can be used.
+7. Use `WebServiceTemplate` callbacks/extractors and repeatable client resources with proper lifecycle management.
+8. Measure heap, allocations, latency, GC, temp disk, and backpressure instead of guessing from API names.
+9. Test read-once behavior, large payloads, mid-stream failures, concurrent load, and SOAP compatibility.
 
-## 1. Payload đi qua những tầng nào?
+## 1. Which Layers Does a Payload Traverse?
 
 ~~~mermaid
 flowchart LR
@@ -42,124 +42,124 @@ flowchart LR
     J --> K["HTTP response"]
 ~~~
 
-Mỗi tầng có thể giữ buffer HTTP, parse Header/Body, materialize DOM/OM tree, đọc hết Source trong logging/validation/XPath, chuyển JAXB thành object graph hoặc sao chép sang `byte[]`/`String`/`ByteArrayOutputStream`. Vì vậy **không thể nhìn endpoint signature `Source` rồi kết luận toàn đường đi streaming**.
+Each layer can hold HTTP buffers, parse Header/Body, materialize a DOM/OM tree, drain a Source during logging/validation/XPath, convert JAXB into an object graph, or copy into `byte[]`/`String`/`ByteArrayOutputStream`. Therefore, **you cannot look at an endpoint signature taking `Source` and conclude the entire path is streaming**.
 
-### 1.1. Hai loại chi phí
+### 1.1. Two Categories of Cost
 
-| Loại | Ví dụ | Tác động |
+| Category | Examples | Impact |
 | --- | --- | --- |
-| Memory | DOM nodes, Axiom OM tree, JAXB graph, byte[], log string | Heap peak, allocation, GC |
-| I/O và CPU | XML parsing, canonicalization, validation, copy, disk cache | Latency, throughput, thread occupancy |
-| Re-read | Cache payload hoặc serialize rồi parse lại | Thêm CPU/copy, cho phép nhiều consumer đọc |
-| Backpressure | Slow client/backend giữ stream mở | Giữ request thread, socket, buffer hoặc temp file |
+| Memory | DOM nodes, Axiom OM tree, JAXB graph, byte[], log strings | Heap peak, allocations, GC |
+| I/O and CPU | XML parsing, canonicalization, validation, copying, disk cache | Latency, throughput, thread occupancy |
+| Re-read | Caching payload or serializing then re-parsing | Extra CPU/copying, enables multiple consumers |
+| Backpressure | Slow client/backend holding stream open | Ties up request threads, sockets, buffers, or temp files |
 
-Với payload kích thước `P` và `C` requests đồng thời, nếu mỗi request materialize payload một lần thì chỉ riêng payload memory thô có thể xấp xỉ `C × P`; DOM/JAXB representation và copies làm thực tế cao hơn. Đây là estimate capacity, **không phải công thức dự đoán heap chính xác**.
+With payload size `P` and `C` concurrent requests, if each request materializes the payload once, raw payload memory alone approximates `C × P`; DOM/JAXB representations and copies push actual usage higher. This is a capacity estimate, **not an exact heap prediction formula**.
 
-### 1.2. Streaming không chỉ là buffer nhỏ
+### 1.2. Streaming Is More Than Small Buffers
 
-Streaming đúng nghĩa cần giới hạn số bytes thực tế, XML size/depth, concurrent requests, timeout, attachment count/bytes, temp storage và thời gian consumer giữ stream. Một stream đọc từng 8 KiB vẫn có thể gây DoS nếu có hàng nghìn streams đồng thời hoặc không giới hạn tổng bytes.
+True streaming requires bounding actual bytes, XML size/depth, concurrent requests, timeouts, attachment counts/bytes, temp storage, and how long consumers hold streams open. A stream reading in 8 KiB chunks can still cause a DoS if thousands of streams run concurrently or total bytes are unbounded.
 
-## 2. Source, Result và các mô hình đọc XML
+## 2. Source, Result, and XML Reading Models
 
-`Source` và `Result` là abstraction JAXP; chúng không ấn định một chiến lược memory duy nhất. Implementation cụ thể quyết định dữ liệu nằm ở đâu và có thể đọc lại không.
+`Source` and `Result` are JAXP abstractions; they do not dictate a single memory strategy. The concrete implementation determines where the data lives and whether it can be re-read.
 
-| Kiểu | Vai trò | Đặc điểm |
+| Type | Role | Characteristics |
 | --- | --- | --- |
-| `StreamSource` | Nguồn XML từ InputStream/Reader/system ID | Stream thường one-shot; system ID có thể kích hoạt resolver nếu không khóa external access |
-| `SAXSource` | XML qua SAX XMLReader/InputSource | Event-driven nếu handler không giữ cả tree |
-| `StAXSource` | Nguồn từ XMLStreamReader/XMLEventReader | Cursor/event stream tiến về trước; thường không rewind |
-| `DOMSource` | Nguồn từ DOM Node | Payload đã materialize thành cây trong memory |
-| `StreamResult` | Ghi XML vào stream/writer | Có thể ghi tăng dần; đích vẫn có thể là buffer |
-| `DOMResult` | Ghi XML vào DOM | Tạo cây trong memory |
-| `SAXResult` | Ghi XML thành events | Consumer có thể xử lý tuần tự |
-| JAXB object | Object mapping | XML đã parse thành object graph; không còn raw payload stream |
+| `StreamSource` | XML source from InputStream/Reader/system ID | Stream is typically one-shot; system ID can trigger a resolver if external access is not locked down |
+| `SAXSource` | XML via SAX XMLReader/InputSource | Event-driven if the handler does not retain the whole tree |
+| `StAXSource` | Source from XMLStreamReader/XMLEventReader | Forward-only cursor/event stream; usually cannot rewind |
+| `DOMSource` | Source from a DOM Node | Payload is already materialized as an in-memory tree |
+| `StreamResult` | Write XML to stream/writer | Can write incrementally; destination might still be an in-memory buffer |
+| `DOMResult` | Write XML into DOM | Builds an in-memory tree |
+| `SAXResult` | Write XML as events | Consumer can process sequentially |
+| JAXB object | Object mapping | XML already parsed into an object graph; raw payload stream is gone |
 
-### 2.1. StreamSource không bảo đảm stream repeatable
+### 2.1. StreamSource Does Not Guarantee a Repeatable Stream
 
 ~~~java
 InputStream input = obtainRequestStream();
 Source source = new StreamSource(input);
 
-// Consumer đầu tiên có thể đọc đến EOF.
+// The first consumer may read all the way to EOF.
 transformer.transform(source, new StreamResult(output));
 
-// Không được giả định source có thể transform lần hai.
+// Never assume source can be transformed a second time.
 ~~~
 
-`InputStream` thông thường chỉ tiến về trước; `mark/reset` không phải lúc nào cũng hỗ trợ và không nên là contract ngầm. Nếu cần hai consumer, quyết định rõ có cache/copy vào storage hay tổ chức một lần đọc để fan-out an toàn.
+A typical `InputStream` only moves forward; `mark/reset` is not always supported and should not be relied upon as an implicit contract. If two consumers are needed, explicitly decide whether to cache/copy into storage or structure a single read that fans out safely.
 
-### 2.2. DOMSource tiện dụng nhưng tốn memory
+### 2.2. DOMSource Is Convenient but Memory-Hungry
 
-DOM hữu ích khi cần random access, XPath nhiều lần, sửa nodes hoặc signature processing cần tree. Nhưng toàn bộ nodes/attributes/text có object overhead. Với payload lớn hoặc nhiều requests đồng thời, DOM có thể tốn nhiều lần XML bytes trên wire. Dùng khi cần capability của tree và payload có bound hợp lý; đo với XML shape gần production.
+DOM is useful when you need random access, multiple XPath evaluations, node mutations, or signature processing requiring a tree. However, all nodes/attributes/text carry object overhead. With large payloads or high concurrency, DOM can consume several times the wire XML byte size. Use it when tree capabilities are needed and payloads are reasonably bounded; measure with production-like XML shapes.
 
-### 2.3. StAX/SAX phù hợp xử lý tuần tự
+### 2.3. StAX/SAX Suit Sequential Processing
 
-StAX cursor có thể đọc event từng bước. SAX handler có thể xử lý start/text/end events. Hai cách giảm nhu cầu xây toàn cây XML, nhưng handler vẫn có thể tự tích lũy toàn dữ liệu vào list/String/byte array. Streaming parser cần namespace-aware logic, state machine và limits; không parse XML bằng tìm tag substring.
+A StAX cursor reads events step by step. A SAX handler processes start/text/end events. Both reduce the need to build an entire XML tree, though a handler can still accumulate all data into a list/String/byte array. Streaming parsers require namespace-aware logic, state machines, and limits; never parse XML using tag substring matching.
 
-## 3. One-shot, repeatable và thao tác tiêu thụ payload
+## 3. One-Shot, Repeatable, and Payload-Consuming Operations
 
-### 3.1. Các thao tác có thể consume payload
+### 3.1. Operations That Can Consume the Payload
 
 - `Transformer.transform(source, result)`.
 - JAXB `Unmarshaller.unmarshal(source)`.
-- XPath evaluation trên Source không cache.
-- Schema validator đọc stream đầu vào.
-- Logging interceptor serialize payload thành String/bytes.
-- Custom interceptor dùng `getPayloadSource()` rồi đọc tới EOF.
-- Endpoint adapter chuyển payload thành JAXB object.
+- XPath evaluation on an uncached Source.
+- Schema validators reading the input stream.
+- Logging interceptors serializing the payload into a String/bytes.
+- Custom interceptors calling `getPayloadSource()` and reading until EOF.
+- Endpoint adapters converting the payload into a JAXB object.
 
-Không phải mọi lần gọi method đều consume nếu chỉ quan sát Header/metadata; nhưng **không suy đoán từ tên method**. Kiểm implementation/version cụ thể.
+Not every method call consumes the payload if it only inspects Headers/metadata; however, **never guess from the method name**. Check the concrete implementation and version.
 
-### 3.2. Bảng phân loại
+### 3.2. Classification Table
 
-| Thao tác | Có thể đọc hết body? | Hệ quả |
+| Operation | May Read Full Body? | Consequence |
 | --- | --- | --- |
-| Đọc SOAP Header | Thường không cần consume payload | Có thể an toàn với body stream |
-| Đọc attachment metadata | Không nhất thiết đọc attachment bytes | Phụ thuộc provider |
-| Payload logging | Thường đọc/serialize payload | Có nguy cơ consume hoặc materialize |
-| XPath trên payload | Parse phần XML liên quan | Có thể đọc hết và cache tree |
-| XSD validation | Đọc XML để validate | Có thể tiêu thụ Source |
-| JAXB unmarshalling | Đọc document tạo object | Source one-shot đã consume |
-| Transform Source → DOMResult | Đọc source, tạo DOM | Materialize toàn payload |
-| Transform Source → StreamResult | Đọc source, ghi đích | Có thể stream nếu transformer không buffer |
-| Endpoint nhận JAXB object | XML parse trước khi gọi method | Business method không còn raw stream |
-| Endpoint nhận Source | Có thể nhận source consumptive | Phụ thuộc adapter/message factory |
+| Reading SOAP Header | Usually no need to consume payload | Often safe alongside body streaming |
+| Reading attachment metadata | Does not necessarily read attachment bytes | Implementation-dependent |
+| Payload logging | Usually reads/serializes payload | Risk of consuming or materializing |
+| XPath on payload | Parses relevant XML portion | May read everything and cache a tree |
+| XSD validation | Reads XML to validate | Can consume Source |
+| JAXB unmarshalling | Reads document to build objects | One-shot Source is consumed |
+| Transform Source → DOMResult | Reads source, builds DOM | Materializes full payload |
+| Transform Source → StreamResult | Reads source, writes target | Can stream if transformer does not buffer |
+| Endpoint receiving JAXB object | XML parsed before method call | Business method no longer sees raw stream |
+| Endpoint receiving Source | May receive a consumptive source | Depends on adapter/message factory |
 
-Nếu payload cần đi qua validator, audit logger và JAXB unmarshaller, ba consumer độc lập có thể không đọc được cùng one-shot Source. Chỉ gọi `getPayloadSource()` nhiều lần không đủ chứng minh mỗi lần có stream mới.
+If the payload must pass through a validator, audit logger, and JAXB unmarshaller, three independent consumers might not be able to read the same one-shot Source. Calling `getPayloadSource()` multiple times does not prove each call yields a fresh stream.
 
-### 3.3. Ba chiến lược khi cần nhiều consumer
+### 3.3. Three Strategies When Multiple Consumers Are Needed
 
-1. **Một pipeline consumer:** kết hợp validation/inspection/transform vào một pass nếu thứ tự và security semantics cho phép.
-2. **Cache có giới hạn:** materialize payload vào memory/disk để consumer đọc lại; đặt hard size limit.
-3. **Staging bền vững:** copy với bounded buffer vào file/object storage riêng, sau đó mở stream mới cho consumer; quản lý ownership/cleanup.
+1. **Single consumer pipeline:** combine validation/inspection/transformation into one pass if ordering and security semantics permit.
+2. **Bounded cache:** materialize the payload to memory/disk so consumers can re-read; enforce a hard size limit.
+3. **Durable staging:** copy with a bounded buffer to private file/object storage, then open a fresh stream per consumer; manage ownership/cleanup.
 
-Không cache mọi request vô hạn chỉ để tránh lỗi stream đã đóng. Cũng không bỏ validation/signature checks chỉ để đạt streaming. Bảo mật và contract validation vẫn là điều kiện trước business processing.
+Do not cache every request unboundedly just to avoid closed-stream errors. Nor should you drop validation/signature checks just to achieve streaming. Security and contract validation remain prerequisites before business processing.
 
 
-## 4. SAAJ và Axiom: payload caching hoạt động ở đâu?
+## 4. SAAJ and Axiom: Where Does Payload Caching Happen?
 
-Spring-WS dùng `WebServiceMessageFactory` để tạo SOAP message từ transport. Hai implementation thường gặp là `SaajSoapMessageFactory` và `AxiomSoapMessageFactory`. Chọn factory ảnh hưởng cách XML được parse, giữ và đọc lại.
+Spring-WS uses `WebServiceMessageFactory` to create SOAP messages from the transport. Two common implementations are `SaajSoapMessageFactory` and `AxiomSoapMessageFactory`. Choosing a factory affects how XML is parsed, retained, and re-read.
 
-### 4.1. SAAJ: message tree và DOM-oriented processing
+### 4.1. SAAJ: Message Tree and DOM-Oriented Processing
 
-SAAJ dựa trên SOAP with Attachments API for Java. Trong cách dùng phổ biến, SOAP Envelope/Header/Body được biểu diễn qua SAAJ message model dựa trên tree; payload access thông qua DOM/SOAP APIs. Đây là lựa chọn tương thích rộng và phù hợp nhiều interceptor/handler truyền thống.
+SAAJ is based on the SOAP with Attachments API for Java. In common usage, the SOAP Envelope/Header/Body are represented by a tree-based SAAJ message model; payload access goes through DOM/SOAP APIs. This offers broad compatibility and fits many traditional interceptors/handlers.
 
-- Việc dùng `Source` từ SAAJ message không đồng nghĩa transport-to-endpoint zero-copy.
-- Khi cần inspect/sửa SOAP nodes, SAAJ thường dễ tích hợp.
-- Với payload lớn, đo memory peak và allocation của message factory, logging, JAXB và serialization.
-- Không có setter `payloadCaching` tương đương Axiom trên `SaajSoapMessageFactory`; đừng copy cấu hình Axiom sang SAAJ.
+- Getting a `Source` from a SAAJ message does not imply transport-to-endpoint zero-copy.
+- When you need to inspect/modify SOAP nodes, SAAJ is generally straightforward to integrate.
+- For large payloads, measure peak memory and allocations across the message factory, logging, JAXB, and serialization.
+- There is no Axiom-equivalent `payloadCaching` setter on `SaajSoapMessageFactory`; do not copy Axiom configuration onto SAAJ.
 
-### 4.2. Axiom: mô hình XML có thể hỗ trợ deferred building
+### 4.2. Axiom: XML Model Supporting Deferred Building
 
-Apache Axiom cung cấp object model hỗ trợ lazy/deferred building và streaming-oriented access. Spring-WS tích hợp qua `AxiomSoapMessageFactory`. Axiom có thể giữ payload chưa build toàn bộ cho tới khi consumer yêu cầu; nhưng khi một thao tác đòi random access/serialization/re-read, model có thể phải build/caching phần tương ứng.
+Apache Axiom provides an object model supporting lazy/deferred building and streaming-oriented access. Spring-WS integrates with it via `AxiomSoapMessageFactory`. Axiom can keep the payload unbuilt until a consumer requests it; however, when an operation requires random access/serialization/re-reading, the model may need to build/cache the relevant portion.
 
-Axiom hữu ích khi đường xử lý được thiết kế streaming. Nó **không tự động** làm mọi endpoint/interceptor streaming. XPath, JAXB unmarshal, DOM conversion hoặc payload logger vẫn có thể buộc đọc/build payload.
+Axiom is valuable when the processing path is designed for streaming. It **does not automatically** make every endpoint/interceptor streaming. XPath, JAXB unmarshalling, DOM conversion, or a payload logger can still force reading/building the payload.
 
-### 4.3. payloadCaching là cache của SOAP payload
+### 4.3. payloadCaching Is SOAP Payload Caching
 
-`AxiomSoapMessageFactory.setPayloadCaching(boolean)` điều khiển việc cache payload để hỗ trợ nhiều lần truy cập. Khi bật, Axiom có thể giữ/build payload để các thao tác sau truy cập lại. Khi tắt, payload access thiên về streaming/forward-only; consumer đầu tiên có thể làm payload không còn sẵn cho consumer tiếp theo.
+`AxiomSoapMessageFactory.setPayloadCaching(boolean)` controls whether the payload is cached to support multiple accesses. When enabled, Axiom retains/builds the payload so subsequent operations can re-access it. When disabled, payload access favors streaming/forward-only behavior; the first consumer can make the payload unavailable to subsequent consumers.
 
-Ví dụ cấu hình Java:
+Java configuration example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -174,72 +174,72 @@ class AxiomMessageConfig {
         AxiomSoapMessageFactory factory =
             new AxiomSoapMessageFactory();
 
-        // false: chọn one-pass payload access.
-        // Chỉ dùng nếu interceptors/endpoints không cần đọc lại.
+        // false: choose one-pass payload access.
+        // Use only if interceptors/endpoints do not need to re-read.
         factory.setPayloadCaching(false);
         return factory;
     }
 }
 ~~~
 
-Đây là config minh họa. Dependency Axiom phải tương thích Spring-WS/Spring Framework của dự án và message factory bean thật sự phải được dùng bởi SOAP servlet/client. Nếu Boot auto-configuration hoặc config khác tạo factory riêng, sửa bean không đúng nơi có thể không thay đổi runtime behavior.
+This is an illustrative config. The Axiom dependency must be compatible with your project's Spring-WS/Spring Framework version, and the message factory bean must actually be wired into the SOAP servlet/client. If Boot auto-configuration or another config creates a separate factory, editing a bean in the wrong place may not change runtime behavior.
 
-### 4.4. Khi nào bật và khi nào tắt?
+### 4.4. When to Enable and When to Disable?
 
-| Tình huống | Hướng chọn |
+| Scenario | Recommended Direction |
 | --- | --- |
-| Nhiều interceptors cùng đọc payload | Caching có thể cần thiết |
-| Endpoint mapping/validation/XPath phụ thuộc re-read | Giữ cache hoặc redesign pipeline có chủ ý |
-| Một endpoint consumer duy nhất đọc body tuần tự | Có thể cân nhắc cache off |
-| Payload lớn, throughput cao, one-pass processing | Axiom payloadCaching off có thể giảm buffering |
-| Logging interceptor đọc body trước endpoint | Cache hoặc bỏ payload logging; không tắt cache mù |
-| Signature/validation cần nhiều bước | Kiểm WSS4J/parser behavior trước; không bỏ security để stream |
-| Code cần DOM/random access | Cache/tree model phù hợp hơn |
-| Client retry/re-read cùng request | Dùng repeatable source hoặc build lại message; cache server-side không làm InputStream nguồn thành repeatable |
+| Multiple interceptors read the payload | Caching may be required |
+| Endpoint mapping/validation/XPath relies on re-reads | Keep cache or redesign pipeline intentionally |
+| Single endpoint consumer reads body sequentially | Consider turning cache off |
+| Large payloads, high throughput, one-pass processing | Axiom payloadCaching off can reduce buffering |
+| Logging interceptor reads body before endpoint | Cache or drop payload logging; do not disable cache blindly |
+| Signature/validation needs multiple steps | Check WSS4J/parser behavior first; never drop security to stream |
+| Code requires DOM/random access | Cache/tree model is a better fit |
+| Client retries/re-reads same request | Use a repeatable source or rebuild message; server-side cache does not make source InputStream repeatable |
 
-Không có default universal. Bắt đầu từ behavior đúng và contract/security, sau đó benchmark profile đại diện. Đừng tắt payload cache chỉ vì heap thấp hơn trong test không có validator/logging thực tế.
+There is no universal default. Start from correct behavior and contract/security, then benchmark a representative profile. Do not disable payload caching simply because heap looked lower in a test without real validators/logging.
 
-### 4.5. payloadCaching khác attachmentCaching và threshold
+### 4.5. payloadCaching Differs from attachmentCaching and Thresholds
 
-`AxiomSoapMessageFactory` có những thiết lập riêng cho payload và MIME attachments:
+`AxiomSoapMessageFactory` provides separate settings for payloads and MIME attachments:
 
-| Setting | Điều chỉnh | Không có nghĩa |
+| Setting | Controls | Does Not Mean |
 | --- | --- | --- |
-| `payloadCaching` | Cache/read strategy cho SOAP XML payload | Không giới hạn kích thước payload |
-| `attachmentCaching` | Cache attachment content theo cơ chế Axiom | Không phải file scan/security |
-| `attachmentCacheThreshold` | Ngưỡng bộ nhớ trước khi attachment cache spill sang disk theo implementation | Không phải hard upload size limit |
-| `attachmentCacheDir` | Thư mục dùng cho attachment cache/spill khi cấu hình hỗ trợ | Không phải durable document store |
+| `payloadCaching` | Caching/read strategy for the SOAP XML payload | Not a payload size limit |
+| `attachmentCaching` | Attachment content caching per Axiom mechanism | Not file scanning/security |
+| `attachmentCacheThreshold` | Memory threshold before attachment cache spills to disk per implementation | Not a hard upload size limit |
+| `attachmentCacheDir` | Directory used for attachment cache/spill when supported | Not a durable document store |
 
-Không nhầm threshold với giới hạn file. Attachment 200 MiB vẫn có thể được chấp nhận nếu không có hard limit ở transport/application, kể cả threshold chỉ 64 KiB. Phải đếm decoded bytes thực và áp limit tổng/single-part độc lập.
+Do not confuse a threshold with a file size limit. A 200 MiB attachment can still be accepted if there is no hard limit in transport/application code, even when the threshold is 64 KiB. Always count actual decoded bytes and enforce total/single-part limits independently.
 
-### 4.6. Tắt payload caching có thể làm interceptor sau thất bại
+### 4.6. Disabling Payload Caching Can Break Subsequent Interceptors
 
-Giả sử chain:
+Consider this chain:
 
 ~~~text
-1. LoggingInterceptor đọc payload thành String
-2. PayloadValidatingInterceptor validate payload
-3. Endpoint adapter unmarshal JAXB
+1. LoggingInterceptor reads payload into a String
+2. PayloadValidatingInterceptor validates payload
+3. Endpoint adapter unmarshals JAXB
 ~~~
 
-Nếu message factory/payload access là forward-only và logging interceptor đã consume body, bước validation hoặc JAXB có thể nhận payload rỗng/EOF. Với một số message factory/pipeline, provider có thể cache/copy theo cách khác; vì vậy hãy **tái hiện với đúng factory, order và version**, không xem pseudocode này là behavior universal.
+If the message factory/payload access is forward-only and the logging interceptor already consumed the body, validation or JAXB may receive an empty payload/EOF. With some message factories/pipelines, providers may cache/copy differently; therefore, **reproduce with the exact factory, order, and version**, rather than treating this pseudocode as universal behavior.
 
-Khi cấu hình `payloadCaching=false`, audit từng component:
+When configuring `payloadCaching=false`, audit each component:
 
-- Có gọi `getPayloadSource()` hoặc transform payload không?
-- Có đọc Source hơn một lần không?
-- Endpoint mapping dựa vào payload root có phải đọc trước interceptor không?
-- Validation interceptor và WSS4J có cần replay/canonicalization?
-- Logging có serialize body rồi vẫn mong endpoint đọc lại?
-- Response interceptor/client extractor có cùng vấn đề ở chiều outbound không?
+- Does it call `getPayloadSource()` or transform the payload?
+- Does it read the Source more than once?
+- Does endpoint mapping based on payload root read before interceptors?
+- Do the validation interceptor and WSS4J need replay/canonicalization?
+- Does logging serialize the body while still expecting the endpoint to read it again?
+- Do response interceptors or client extractors have the same issue outbound?
 
-Nếu có consumer thứ hai, cần cache, redesign thành một pass, hoặc copy vào bounded replayable representation.
+If a second consumer exists, you must cache, redesign into a single pass, or copy into a bounded replayable representation.
 
-## 5. Các thao tác thường vô tình phá streaming
+## 5. Operations That Often Break Streaming Unintentionally
 
-### 5.1. Logging toàn bộ SOAP payload
+### 5.1. Logging the Full SOAP Payload
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ~~~java
 Source source = message.getPayloadSource();
@@ -247,47 +247,47 @@ String xml = transformToString(source);
 log.info("SOAP request: {}", xml);
 ~~~
 
-Việc biến payload thành String phải đọc/serialize payload và tạo thêm bản sao trong heap. Nó cũng có thể để lộ PII, access tokens, UsernameToken, dữ liệu thanh toán hoặc tài liệu. Không bật body logging ở production như cách chẩn đoán mặc định.
+Turning the payload into a String reads/serializes the payload and creates an extra heap copy. It can also leak PII, access tokens, UsernameTokens, payment data, or documents. Do not leave body logging enabled in production as a default diagnostic tool.
 
-Thay bằng structured metadata không nhạy cảm: operation QName, message size, elapsed time, correlation ID và fault category. Nếu buộc sample payload, dùng allowlist, masking, size cap, retention/access control và bật có thời hạn.
+Replace it with non-sensitive structured metadata: operation QName, message size, elapsed time, correlation ID, and fault category. If payload sampling is truly required, use allowlists, masking, size caps, retention/access controls, and time-boxed activation.
 
-### 5.2. XPath và DOM conversion
+### 5.2. XPath and DOM Conversion
 
-XPath evaluation thường cần navigator trên XML model. Tùy implementation, nó có thể build payload tree hoặc parse hết source. Chạy nhiều XPath queries độc lập có thể tạo repeated work nếu payload không cache.
+XPath evaluation typically requires navigating an XML model. Depending on the implementation, it may build a payload tree or parse the entire source. Running multiple independent XPath queries can cause repeated work if the payload is not cached.
 
-Nếu chỉ cần vài field cho routing/metrics, cân nhắc một pass parser hoặc đọc SOAP Header metadata đã định nghĩa, nhưng không tự parse raw XML bằng string matching. Không dùng XPath/logging đọc nội dung chứa security token trước khi trust/authorization policy cho phép.
+If only a few fields are needed for routing/metrics, consider a single-pass parser or defined SOAP Header metadata, but never parse raw XML via string matching. Do not use XPath/logging to read content holding security tokens before trust/authorization policy allows it.
 
-### 5.3. XSD validation và JAXB unmarshal
+### 5.3. XSD Validation and JAXB Unmarshalling
 
-Validation và unmarshal đều phải đọc XML. Nếu cả hai chạy liên tiếp trên one-shot source, phải bảo đảm framework/provider quản lý caching/replay hoặc thiết kế pipeline rõ ràng. Không xóa `PayloadValidatingInterceptor` chỉ để giải quyết EOF; schema validation có thể là contract requirement.
+Both validation and unmarshalling must read the XML. If both run sequentially on a one-shot source, ensure the framework/provider manages caching/replay or design the pipeline explicitly. Do not remove `PayloadValidatingInterceptor` just to fix an EOF error; schema validation may be a contract requirement.
 
-Một pattern hợp lý:
-- Dùng message factory/pipeline có cache khi validation và JAXB là hai consumer riêng.
-- Hoặc dùng một pipeline parse có validation tích hợp, chỉ khi framework và contract hỗ trợ rõ.
-- Hoặc staged payload có byte limit rồi mở stream riêng cho validator và unmarshaller.
+Sensible patterns:
+- Use a caching message factory/pipeline when validation and JAXB are two separate consumers.
+- Or use a single parse pipeline with integrated validation, only when explicitly supported by the framework and contract.
+- Or stage the payload with a byte limit and open separate streams for validator and unmarshaller.
 
-### 5.4. Interceptor order làm thay đổi semantics
+### 5.4. Interceptor Order Changes Semantics
 
-Spring-WS endpoint interceptors có thể chạy ở các pha request/response. Nếu interceptor đọc body, nó có thể ảnh hưởng interceptor sau. Nếu interceptor sửa payload, endpoint có thể nhìn content khác content đã được log/validate. Hãy thống nhất order và bất biến:
+Spring-WS endpoint interceptors run during request and response phases. If an interceptor reads the body, it can affect later interceptors. If an interceptor mutates the payload, the endpoint may see content different from what was logged or validated. Agree on ordering and invariants:
 
-| Pha | Hoạt động | Quy tắc |
+| Phase | Activity | Rule |
 | --- | --- | --- |
-| Request đầu vào | Authentication/security checks | Không log secrets; verify trước business processing |
-| Request validation | XSD/contract checks | Payload consumer sau vẫn phải hoạt động |
-| Observability | Metadata/metrics | Ưu tiên Header/metadata thay toàn Body |
-| Endpoint | JAXB/Source mapping | Chỉ xử lý payload đã qua required checks |
-| Response | Mapping/validation/signature | Không consume response trước bước serialize/transport |
+| Inbound request | Authentication/security checks | Do not log secrets; verify before business processing |
+| Request validation | XSD/contract checks | Downstream payload consumers must still work |
+| Observability | Metadata/metrics | Prefer Headers/metadata over the whole Body |
+| Endpoint | JAXB/Source mapping | Process only payloads that passed required checks |
+| Response | Mapping/validation/signing | Do not consume response before serialization/transport |
 
-Đây là thứ tự khái niệm; order cụ thể phụ thuộc interceptor chain và endpoint mapping thực tế. WS-Security có yêu cầu parse, decrypt và verify parts; không đẩy logging trước security để lộ plaintext hoặc bỏ verification.
+This is a conceptual order; concrete ordering depends on your actual interceptor chain and endpoint mapping. WS-Security requires parsing, decrypting, and verifying parts; do not place logging ahead of security where it exposes plaintext or bypasses verification.
 
 
-## 6. Streaming trong SOAP client với WebServiceTemplate
+## 6. Streaming in SOAP Clients with WebServiceTemplate
 
-`WebServiceTemplate` có overloads cho `Source`/`Result` và callback/extractor. Những API này cho phép application kiểm soát nguồn/đích XML tốt hơn so với luôn marshal toàn bộ request thành JAXB object; nhưng **message factory, transport sender và transformer vẫn quyết định có buffer/copy hay không**.
+`WebServiceTemplate` provides overloads for `Source`/`Result` and callbacks/extractors. These APIs give the application finer control over XML sources/targets than always marshalling the whole request into a JAXB object; however, **the message factory, transport sender, and transformer still dictate whether buffering/copying happens**.
 
-### 6.1. Gửi Source và ghi response vào stream
+### 6.1. Sending a Source and Writing Response to a Stream
 
-Ví dụ minh họa client đọc request từ file và ghi response sang file staging:
+Illustrative client example reading a request from a file and writing the response to a staging file:
 
 ~~~java
 import java.io.InputStream;
@@ -324,18 +324,18 @@ public void exchangeXml(
 }
 ~~~
 
-Ví dụ sử dụng overload nhận URI, request Source, callback và Result; kiểm tra signature overload theo Spring-WS version mà dự án compile. `responseStaging` phải là file private với permission, quota, cleanup và xử lý partial output khi request lỗi. Không ghi trực tiếp vào path do caller cung cấp.
+This example uses the overload taking URI, request Source, callback, and Result; verify the exact overload signature against the Spring-WS version your project compiles against. `responseStaging` must be a private file with proper permissions, quotas, cleanup, and partial-output handling on failure. Never write directly to a caller-supplied path.
 
-Đây **không phải bảo đảm zero-copy**: framework có thể transform Source vào message payload, message factory có thể build/cache, HTTP sender có thể buffer và response Result không phản ánh transport buffering. Ví dụ chỉ tránh ép application tạo JAXB graph hoặc byte array đầy đủ.
+This is **not a zero-copy guarantee**: the framework may transform Source into a message payload, the message factory may build/cache, the HTTP sender may buffer, and the response Result does not reflect transport buffering. The example merely avoids forcing the application to construct a full JAXB graph or byte array.
 
-### 6.2. Callback và extractor
+### 6.2. Callbacks and Extractors
 
-- `WebServiceMessageCallback` được dùng để chỉnh message outgoing, ví dụ SOAP Action hoặc custom header.
-- `WebServiceMessageExtractor<T>` xử lý response message và trả về một giá trị application.
-- Nếu extractor lấy `getPayloadSource()` rồi transform sang `StreamResult`, nó vẫn phải quản lý one-shot Source và output lifecycle.
-- Không giữ `WebServiceMessage`, `Source`, `InputStream` hoặc `Result` sau callback/extractor nếu implementation chỉ đảm bảo lifetime trong exchange.
+- `WebServiceMessageCallback` is used to customize the outgoing message, such as setting SOAP Action or custom headers.
+- `WebServiceMessageExtractor<T>` processes the response message and returns an application value.
+- If the extractor calls `getPayloadSource()` and transforms to a `StreamResult`, it must still manage one-shot Source and output lifecycles.
+- Do not retain `WebServiceMessage`, `Source`, `InputStream`, or `Result` beyond the callback/extractor if the implementation only guarantees validity during the exchange.
 
-Ví dụ khái niệm extractor:
+Conceptual extractor example:
 
 ~~~java
 WebServiceMessageExtractor<Path> extractor = message -> {
@@ -357,34 +357,34 @@ Path responseFile = template.sendSourceAndReceive(
     extractor);
 ~~~
 
-`createPrivateStagingFile`, `transformer`, `endpointUri`, `requestSource` và `requestCallback` là dependencies/application code giả định. Bản thực cần cleanup staged file khi transform lỗi, quota và validation trước khi chuyển file sang kho bền vững. Extractor không nên trả `InputStream` đã bị đóng bởi try-with-resources.
+`createPrivateStagingFile`, `transformer`, `endpointUri`, `requestSource`, and `requestCallback` are assumed application dependencies/code. Production code needs staged-file cleanup on transform errors, quotas, and validation before promoting the file to durable storage. An extractor must not return an `InputStream` already closed by try-with-resources.
 
-### 6.3. Repeatable request source khi retry
+### 6.3. Repeatable Request Sources for Retries
 
-Một request Source dựa trên `InputStream` thường chỉ đọc được một lần. Nếu HTTP sender hoặc application cần replay:
+A request Source backed by an `InputStream` can usually be read only once. If the HTTP sender or application needs to replay it:
 
-- Mở lại file input cho mỗi lần gửi; file source phải tồn tại đến khi exchange hoàn tất.
-- Với payload sinh động, tạo lại Source từ dữ liệu bền vững hoặc factory có thể mở stream mới.
-- Với body nhỏ, bounded byte array có thể phù hợp nếu hard size limit rõ.
-- Không dùng `InputStreamResource`/`StreamSource` đã consume làm retry source.
-- Chỉ retry operation idempotent hoặc có business idempotency key; transport timeout không chứng minh server chưa commit.
+- Re-open the input file for each send attempt; the source file must remain intact until the exchange completes.
+- For dynamically generated payloads, recreate the Source from durable data or a factory capable of opening a fresh stream.
+- For small bodies, a bounded byte array can work if a strict size cap is enforced.
+- Do not reuse an already-consumed `InputStreamResource`/`StreamSource` as a retry source.
+- Only retry idempotent operations or operations carrying a business idempotency key; a transport timeout does not prove the server did not commit.
 
-**Repeatable input** là khả năng tạo stream mới từ cùng dữ liệu, không phải gọi `reset()` trên mọi stream.
+**Repeatable input** means the ability to open a fresh stream from the same underlying data, not calling `reset()` on arbitrary streams.
 
-### 6.4. Client JAXB vs Source
+### 6.4. Client JAXB vs. Source
 
-| Cách gọi | Ưu điểm | Chi phí/cần lưu ý |
+| Invocation Style | Advantages | Cost / Considerations |
 | --- | --- | --- |
-| `marshalSendAndReceive(JAXB object)` | Dễ dùng, type-safe, mapping contract rõ | XML/object graph và serialization |
-| `sendSourceAndReceive...` | Chủ động source/result và xử lý XML tuần tự | Quản lý stream, validation, lỗi và one-shot lifecycle |
-| `WebServiceMessageExtractor` | Kiểm soát đọc response | Extractor có thể consume payload; không giữ message sau exchange |
+| `marshalSendAndReceive(JAXB object)` | Easy to use, type-safe, clear contract mapping | XML/object graph and serialization overhead |
+| `sendSourceAndReceive...` | Direct control of source/result and sequential XML handling | Stream, validation, error, and one-shot lifecycle management |
+| `WebServiceMessageExtractor` | Full control over response reading | Extractor may consume payload; do not retain message after exchange |
 
-Không chuyển mọi SOAP client sang raw Source chỉ vì payload lớn. JAXB phù hợp request/response nghiệp vụ có cấu trúc và giới hạn hợp lý. Streaming XML phù hợp khi payload lớn, opaque hoặc chuyển tiếp đến sink mà không cần toàn object graph.
+Do not rewrite every SOAP client to raw Source just because some payloads are large. JAXB fits structured business requests/responses with reasonable bounds. Streaming XML fits large, opaque payloads or pass-through to a sink where a full object graph is unnecessary.
 
 
-## 7. Streaming ở server và vòng đời endpoint
+## 7. Server-Side Streaming and Endpoint Lifecycle
 
-### 7.1. Endpoint nhận JAXB object
+### 7.1. Endpoint Receiving a JAXB Object
 
 ~~~java
 @PayloadRoot(
@@ -394,16 +394,16 @@ Không chuyển mọi SOAP client sang raw Source chỉ vì payload lớn. JAXB 
 public ImportDocumentResponse importDocument(
         @RequestPayload ImportDocumentRequest request) {
 
-    // Framework đã unmarshall XML thành object trước khi gọi method.
+    // The framework has already unmarshalled XML into an object before calling this method.
     return service.importDocument(map(request));
 }
 ~~~
 
-Cách này rõ contract và thuận tiện validation/business mapping. Nhưng nếu request có dữ liệu lớn trong `byte[]`, `List`, nested JAXB objects hoặc text field khổng lồ, object graph có thể chiếm heap đáng kể. `@RequestPayload` không tự nói dữ liệu được stream vào service.
+This approach makes the contract explicit and simplifies validation/business mapping. However, if the request carries huge `byte[]`, `List`, nested JAXB objects, or giant text fields, the object graph can occupy significant heap. `@RequestPayload` by itself does not imply data is streamed into the service.
 
-### 7.2. Endpoint nhận Source cần one-pass contract
+### 7.2. Endpoint Receiving Source Needs a One-Pass Contract
 
-Với payload opaque hoặc cần xử lý XML tuần tự, một endpoint có thể nhận `Source`/kiểu source phù hợp với endpoint adapter:
+For opaque payloads or sequential XML processing, an endpoint can accept `Source`/a source type supported by the endpoint adapter:
 
 ~~~java
 @PayloadRoot(
@@ -411,54 +411,54 @@ Với payload opaque hoặc cần xử lý XML tuần tự, một endpoint có t
     localPart = "ImportDocumentRequest")
 @ResponsePayload
 public Source importDocument(@RequestPayload Source payload) {
-    // Ví dụ: chuyển qua parser/transformer đã giới hạn resource.
-    // Không đọc payload ở interceptor trước đó nếu factory one-pass.
+    // Example: pass through a resource-bounded parser/transformer.
+    // Do not read payload in an earlier interceptor if the factory is one-pass.
     return responseSourceFor(service.process(payload));
 }
 ~~~
 
-Đây là **skeleton**, không phải bảo đảm mọi endpoint adapter/factory combination hỗ trợ Source theo cùng cách. Kiểm mapping, argument resolver, message factory và Spring-WS version. `Source` vẫn có thể là DOMSource hoặc source đã được build/cache; inspect runtime type/profile trước khi kết luận streaming.
+This is a **skeleton**, not a guarantee that every endpoint adapter/factory combination supports `Source` identically. Check mapping, argument resolvers, message factory, and Spring-WS version. `Source` may still be a `DOMSource` or a pre-built/cached source; inspect the runtime type and profile before concluding it streams.
 
-### 7.3. Không chuyển stream ra khỏi request nếu chưa staging
+### 7.3. Do Not Pass a Stream Out of Request Scope Without Staging
 
-Không trả `InputStream` lấy từ request payload để background job đọc sau khi endpoint return. Message context, HTTP request hoặc Axiom builder có thể đã đóng/consume. Nếu processing bất đồng bộ:
+Never return an `InputStream` obtained from the request payload for a background job to read after the endpoint returns. The message context, HTTP request, or Axiom builder may already be closed or consumed. For asynchronous processing:
 
-1. Copy bounded stream vào private staging/durable object storage trong request lifetime.
-2. Tính size/hash và ghi metadata/job state nhất quán.
-3. Chỉ enqueue job sau khi staging được lưu bền vững.
-4. Worker mở **stream mới** từ staging.
-5. Cleanup theo ownership/TTL và reconciliation sau crash.
+1. Copy the bounded stream into private staging/durable object storage within the request lifetime.
+2. Compute size/hash and persist job metadata/state consistently.
+3. Enqueue the job only after staging is durably stored.
+4. Have the worker open a **new stream** from staging.
+5. Clean up according to ownership/TTL and run crash reconciliation.
 
-Không giữ `Source`/`InputStream` của message context trong queue.
+Do not place message-context `Source`/`InputStream` instances onto a queue.
 
-### 7.4. Response streaming cũng cần kiểm soát
+### 7.4. Response Streaming Also Needs Control
 
-Response lớn có thể bị materialize ở JAXB marshalling, response interceptor, `DOMResult` hoặc HTTP layer. Cân nhắc Source/streaming message support khi framework/provider cho phép, nhưng giữ SOAP envelope, namespace, fault handling và security profile đúng. Nếu response được ký bằng WS-Security, signature engine có thể cần canonicalize/reference các parts và tăng buffering/CPU; **không giả định ký XML và zero-copy luôn tương thích**.
+Large responses can be materialized during JAXB marshalling, response interceptors, `DOMResult`, or the HTTP layer. Consider Source/streaming message support when allowed by the framework/provider, while preserving SOAP envelope, namespaces, fault handling, and security profiles. If the response is signed with WS-Security, the signature engine may need to canonicalize/reference parts, increasing buffering/CPU; **do not assume XML signing and zero-copy are always compatible**.
 
-## 8. Backpressure, cancellation và timeout
+## 8. Backpressure, Cancellation, and Timeouts
 
-Streaming giảm memory khi consumer đọc/ghi dần, nhưng có thể giữ resource lâu hơn. Server thread có thể bị giữ trong thời gian client upload chậm hoặc storage backend chậm.
+Streaming lowers memory when consumers read/write incrementally, but can tie up resources for longer durations. Server threads may stay occupied while a slow client uploads or a slow storage backend drains.
 
-| Điều khiển | Mục tiêu |
+| Control | Purpose |
 | --- | --- |
-| Max request/response bytes | Giới hạn tổng payload |
-| Read/connection timeout | Ngăn stream treo vô hạn |
-| Request concurrency/bulkhead | Giới hạn số stream đồng thời |
-| Bounded queue | Không tích lũy job vô hạn |
-| Storage write timeout/quota | Xử lý disk/object store chậm hoặc đầy |
-| Client disconnect/cancellation | Đóng stream và dừng xử lý khi an toàn |
-| Retry/idempotency | Không nhân đôi side effects khi outcome chưa rõ |
+| Max request/response bytes | Cap total payload size |
+| Read/connection timeouts | Prevent streams from hanging indefinitely |
+| Request concurrency/bulkhead | Limit simultaneous active streams |
+| Bounded queue | Prevent unbounded job accumulation |
+| Storage write timeout/quota | Handle slow or full disk/object store |
+| Client disconnect/cancellation | Close streams and abort work when safe |
+| Retry/idempotency | Avoid duplicating side effects when outcome is unclear |
 
-Một upload thread block chờ slow storage vẫn giữ socket, buffers và request context. Đo **throughput theo payload size và concurrency**, không chỉ requests/second với SOAP message nhỏ.
+An upload thread blocked waiting on slow storage still holds a socket, buffers, and request context. Measure **throughput by payload size and concurrency**, not only requests/second on tiny SOAP messages.
 
 
-## 9. Attachment streaming và MIME cache
+## 9. Attachment Streaming and MIME Caching
 
-SOAP có thể mang binary data qua SwA hoặc MTOM/XOP. XML payload và MIME attachment có caching/lifecycle riêng.
+SOAP can carry binary data via SwA or MTOM/XOP. XML payloads and MIME attachments have separate caching and lifecycles.
 
-### 9.1. Đọc attachment mà không tạo byte array
+### 9.1. Reading Attachments Without Allocating a Byte Array
 
-Với Spring-WS MIME API, `Attachment.getInputStream()` cho phép đọc bytes qua stream:
+With the Spring-WS MIME API, `Attachment.getInputStream()` allows streaming bytes:
 
 ~~~java
 Attachment attachment = requireAttachment(message, contentId);
@@ -471,75 +471,75 @@ try (InputStream in = attachment.getInputStream()) {
 }
 ~~~
 
-`requireAttachment`, `copyWithLimitAndDigest`, `privateStagingPath` và `maxAttachmentBytes` là application helpers giả định. `copyWithLimitAndDigest` cần bounded buffer, đếm actual bytes, abort khi vượt giới hạn, tính hash trong cùng pass và cleanup partial file khi lỗi.
+`requireAttachment`, `copyWithLimitAndDigest`, `privateStagingPath`, and `maxAttachmentBytes` are assumed application helpers. `copyWithLimitAndDigest` needs a bounded buffer, counts actual bytes, aborts when exceeding the limit, computes a digest in the same pass, and cleans up partial files on error.
 
-Không dùng `attachment.getSize()` như hard limit: metadata size có thể chưa biết hoặc khác số decoded bytes thực tế. Đọc stream có kiểm soát mới xác nhận được kích thước thực.
+Do not use `attachment.getSize()` as a hard limit: size metadata can be unknown or differ from actual decoded bytes. Only a controlled stream read confirms true size.
 
-### 9.2. Attachment cache khác payload cache
+### 9.2. Attachment Cache Differs from Payload Cache
 
-- `payloadCaching` liên quan SOAP XML Body.
-- `attachmentCaching` và threshold điều khiển cache/spill attachment theo Axiom implementation.
-- Attachment cache directory phải private, quota/inode monitored và cleanup theo lifecycle/provider.
-- Threshold chỉ là memory-to-disk policy; hard upload size, tổng request size và file scan vẫn do application/gateway enforce.
+- `payloadCaching` governs the SOAP XML Body.
+- `attachmentCaching` and threshold govern attachment caching/spilling per Axiom implementation.
+- The attachment cache directory must be private, quota/inode monitored, and cleaned up per lifecycle/provider.
+- Threshold is merely a memory-to-disk policy; hard upload sizes, total request size, and file scanning must still be enforced by the application/gateway.
 
-Không giả định attachment stream mở lại nhiều lần khi cache tắt. Nếu cần retry, scanner và persistence đọc độc lập, stage file/object bền vững hoặc dùng nguồn repeatable do ứng dụng quản lý.
+Do not assume an attachment stream can be re-opened multiple times when caching is off. If retries, scanning, and persistence must read independently, stage durably to file/object storage or use an application-managed repeatable source.
 
-### 9.3. MTOM không tự động có nghĩa zero-copy
+### 9.3. MTOM Does Not Automatically Mean Zero-Copy
 
-MTOM/XOP tránh biểu diễn binary dưới dạng Base64 text inline trong XML, giảm expansion trên wire và có thể cải thiện memory/CPU. Tuy nhiên serializer, SAAJ/Axiom, MIME parser, `DataHandler`, HTTP sender và attachment handler vẫn có thể buffer/copy bytes. Phải đo heap/disk với đúng provider, threshold và attachment size.
+MTOM/XOP avoids inline Base64 text in XML, cutting wire expansion and potentially improving memory/CPU. Still, serializers, SAAJ/Axiom, MIME parsers, `DataHandler`, HTTP senders, and attachment handlers can buffer or copy bytes. Always measure heap/disk with your exact provider, threshold, and attachment sizes.
 
-## 10. Cấu hình vận hành theo profile
+## 10. Operational Profiles by Workload
 
-| Profile | Đặc điểm | Định hướng |
+| Profile | Characteristics | Guidance |
 | --- | --- | --- |
-| Small business messages | XML nhỏ, JAXB, nhiều validation/interceptors | Caching/re-read thường đơn giản hơn |
-| Large XML document | Body lớn, tuần tự, ít random access | Axiom one-pass nếu pipeline hỗ trợ |
-| Binary attachment | XML metadata nhỏ, file lớn | Attachment cache/spill + hard size quota + private staging |
-| WS-Security heavy | Signature/encryption, multiple references | Ưu tiên security đúng, benchmark tree/cache behavior |
-| Pass-through gateway | Ít business mapping, chuyển tiếp payload | Streaming Source/Result nếu transport/message factory hỗ trợ |
-| Audit/debug mode | Cần quan sát nội dung | Metadata-first; sampling có kiểm soát, không bật toàn Body mặc định |
+| Small business messages | Small XML, JAXB, multiple validations/interceptors | Caching/re-read is usually simpler |
+| Large XML document | Big body, sequential, little random access | Axiom one-pass if pipeline supports it |
+| Binary attachment | Small XML metadata, large files | Attachment cache/spill + hard size quota + private staging |
+| WS-Security heavy | Signing/encryption, multiple references | Prioritize correct security; benchmark tree/cache behavior |
+| Pass-through gateway | Minimal business mapping, forwards payloads | Streaming Source/Result if transport/message factory support it |
+| Audit/debug mode | Content visibility needed | Metadata-first; controlled sampling, never full Body by default |
 
-Một cấu hình `payloadCaching=false` không thể áp cho toàn ứng dụng nếu có operation vẫn cần XPath/JAXB re-read. Tách message factory/endpoint profile nếu servlet topology cho phép; không đổi mutable config theo từng request trên singleton.
+A single `payloadCaching=false` setting cannot be applied app-wide if some operations still rely on XPath/JAXB re-reads. Separate message factory/endpoint profiles if your servlet topology permits; never mutate shared singleton configuration per request.
 
 
-## 11. Đo hiệu năng và theo dõi tài nguyên
+## 11. Measuring Performance and Tracking Resources
 
-### 11.1. Metrics theo payload size và concurrency
+### 11.1. Metrics by Payload Size and Concurrency
 
-Theo dõi ít nhất:
+Track at minimum:
 
-| Metric | Vì sao cần |
+| Metric | Why It Matters |
 | --- | --- |
-| Request/response bytes histogram | Phân phối payload thực tế |
-| In-flight SOAP requests | Concurrency thực |
-| Heap used/committed và allocation rate | Peak memory và churn |
-| GC pause/time | Tác động latency |
-| Process RSS/container memory | Native buffers và memory ngoài heap |
-| Request/response duration histogram | p50/p95/p99 theo size class |
-| XML parse/validation duration | Chi phí parser và XSD |
-| Bytes copied và copy duration | Phát hiện nhiều materialization |
+| Request/response bytes histogram | Actual payload size distribution |
+| In-flight SOAP requests | Real concurrency |
+| Heap used/committed and allocation rate | Peak memory and churn |
+| GC pause/time | Latency impact |
+| Process RSS/container memory | Native buffers and off-heap memory |
+| Request/response duration histogram | p50/p95/p99 by size class |
+| XML parse/validation duration | Parser and XSD cost |
+| Bytes copied and copy duration | Detect multiple materializations |
 | Temp disk bytes/inodes | Axiom attachment cache/staging |
 | Open file descriptors | Stream/resource leaks |
-| Fault count theo lớp | Validation, parse, timeout, transport, business |
-| Executor/connection pool saturation | Backpressure và queue buildup |
+| Fault count by layer | Validation, parse, timeout, transport, business |
+| Executor/connection pool saturation | Backpressure and queue buildup |
 
-Metric labels phải cardinality thấp: operation, schema version, payload size bucket, result class. Không dùng raw requestId, customerId, filename, token hoặc XML content làm labels.
+Metric labels must remain low-cardinality: operation, schema version, payload size bucket, result class. Never use raw requestId, customerId, filename, tokens, or XML content as labels.
 
-### 11.2. Benchmark phải mô phỏng đường đi thật
+### 11.2. Benchmarks Must Simulate the Real Path
 
-Benchmark chỉ gọi transformer `StreamSource → StreamResult` không phản ánh Spring-WS end-to-end. Cần bao gồm:
+A benchmark calling only `StreamSource → StreamResult` on a transformer does not reflect Spring-WS end-to-end. Include:
 
-1. HTTP transport và SOAP message factory thực tế.
-2. Đúng SAAJ hoặc Axiom implementation và payloadCaching profile.
-3. Interceptor chain gồm security, validation và observability giống production.
-4. Endpoint mapping/JAXB hoặc Source processing.
-5. SOAP response marshalling và HTTP serialization.
-6. Payload size distribution và request concurrency gần production.
-7. Cold/warm key caches, TLS, WS-Security và attachment profile nếu được dùng.
+1. Actual HTTP transport and SOAP message factory.
+2. Exact SAAJ or Axiom implementation and payloadCaching profile.
+3. Production-like interceptor chain including security, validation, and observability.
+4. Endpoint mapping/JAXB or Source processing.
+5. SOAP response marshalling and HTTP serialization.
+6. Production-like payload size distribution and request concurrency.
+7. Cold/warm key caches, TLS, WS-Security, and attachment profiles if used.
 
-So sánh profile cache on/off, payload nhỏ/vừa/lớn, 1/10/peak concurrency. Đo heap/RSS/GC/latency/throughput và temp I/O, không chỉ benchmark một request.
+Compare cache on/off profiles, small/medium/large payloads, and 1/10/peak concurrency. Measure heap/RSS/GC/latency/throughput and temp I/O, not just single-request latency.
 
-### 11.3. Công thức sizing sơ bộ
+### 11.3. Rough Sizing Formula
 
 ~~~text
 C = concurrent requests
@@ -552,62 +552,62 @@ Approximate heap pressure ≈ C × (P + B) + H
 Approximate temp pressure ≈ concurrent staged/spilled bytes + retained files
 ~~~
 
-Đây là model định hướng. `P` phụ thuộc tree/object overhead, encoding và duplicate copies; `H` thay đổi theo load. Dùng load test và heap profile để lấy hệ số thực, chừa headroom cho GC, burst và rolling deploy.
+This is a directional model. `P` depends on tree/object overhead, encoding, and duplicate copies; `H` varies with load. Use load tests and heap profiles to establish empirical coefficients, leaving headroom for GC, bursts, and rolling deploys.
 
-### 11.4. Dấu hiệu nhận biết streaming bị phá
+### 11.4. Signs That Streaming Is Broken
 
-- Heap tăng gần tuyến tính với payload size × concurrency.
-- Allocation profile xuất hiện nhiều `byte[]`, `char[]`, DOM nodes hoặc JAXB objects.
-- p99 tăng mạnh khi bật SOAP body logging hoặc XPath interceptor.
-- Tắt cache làm xuất hiện empty payload/EOF ở interceptor sau.
-- Temp directory, inode hoặc open file descriptors tăng sau mỗi batch.
-- Throughput giảm khi scanner/object store chậm và in-flight requests tích tụ.
-- Payload nhỏ ổn nhưng OOM khi vài requests lớn chạy cùng lúc.
+- Heap grows nearly linearly with payload size × concurrency.
+- Allocation profiles show heavy `byte[]`, `char[]`, DOM nodes, or JAXB objects.
+- p99 jumps sharply when SOAP body logging or an XPath interceptor is enabled.
+- Disabling cache causes empty payload/EOF errors in downstream interceptors.
+- Temp directory usage, inodes, or open file descriptors climb after every batch.
+- Throughput drops when scanners/object stores slow down and in-flight requests pile up.
+- Small payloads succeed while a few concurrent large requests trigger OOM.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Mistakes and How to Fix Them
 
-| Anti-pattern | Vấn đề | Hướng xử lý |
+| Anti-Pattern | Issue | Fix |
 | --- | --- | --- |
-| Gọi `readAllBytes()` trên request | Buffer toàn payload | Bounded streaming/staging |
-| Convert toàn payload thành String để log | Duplicate heap, rò PII/secret | Metadata-first, redaction |
-| Tắt payloadCaching mà giữ nhiều body consumers | Consumer sau nhận EOF/empty payload | Cache hoặc thiết kế one-pass |
-| Coi payloadCaching là upload size limit | Không giới hạn bytes | Hard limit độc lập |
-| Coi attachmentCacheThreshold là file-size limit | Threshold chỉ điều khiển cache/spill | Count decoded bytes thực |
-| Dùng SAAJ rồi kỳ vọng zero-copy | Tree-oriented message model | Đo memory hoặc thử Axiom |
-| Dùng Axiom rồi mặc định zero-copy | XPath/JAXB/DOM vẫn materialize | Profile cả interceptor và endpoint |
-| JAXB `byte[]` cho file rất lớn | Object chứa toàn binary | DataHandler/attachment stream + staging |
-| Giữ Source/Stream sau endpoint return | Message context có thể đã đóng | Copy sang durable storage |
-| Retry bằng stream đã consume | Request body rỗng/lỗi | Open stream mới từ repeatable source |
-| Dùng DOMResult cho payload lớn | Full tree in memory | StreamResult nếu downstream chấp nhận |
-| Bỏ XSD/WS-Security để tối ưu | Hạ contract/security | Pipeline an toàn, benchmark đúng |
-| Log SOAP plaintext trước security verify | Có thể lộ dữ liệu chưa trust | Metadata/redaction và đúng security order |
-| Không giới hạn concurrency | Nhiều stream giữ buffers/socket | Bulkhead/backpressure |
-| Dọn temp dir chung sau mỗi request | Xóa file request khác | Ownership per request + TTL reaper |
+| Calling `readAllBytes()` on request | Buffers entire payload | Bounded streaming/staging |
+| Converting entire payload to String for logging | Duplicates heap, leaks PII/secrets | Metadata-first, redaction |
+| Disabling payloadCaching while keeping multiple body consumers | Later consumer hits EOF/empty payload | Cache or redesign into one-pass |
+| Treating payloadCaching as an upload size limit | Does not cap bytes | Independent hard limit |
+| Treating attachmentCacheThreshold as a file-size limit | Threshold only controls cache/spill | Count actual decoded bytes |
+| Using SAAJ and expecting zero-copy | Tree-oriented message model | Measure memory or evaluate Axiom |
+| Using Axiom and assuming zero-copy | XPath/JAXB/DOM still materialize | Profile interceptors and endpoint |
+| JAXB `byte[]` for very large files | Object retains full binary | DataHandler/attachment stream + staging |
+| Retaining Source/Stream after endpoint returns | Message context may already be closed | Copy to durable storage |
+| Retrying with an already-consumed stream | Empty/broken request body | Open a new stream from repeatable source |
+| Using DOMResult for large payloads | Full tree in memory | StreamResult if downstream accepts it |
+| Dropping XSD/WS-Security to optimize | Weakens contract/security | Safe pipeline, proper benchmarks |
+| Logging SOAP plaintext before security verify | May expose untrusted data | Metadata/redaction and proper security order |
+| Unbounded concurrency | Many streams hold buffers/sockets | Bulkheads/backpressure |
+| Wiping shared temp dir after each request | Deletes another request's files | Per-request ownership + TTL reaper |
 
-## 13. Quy trình kiểm thử streaming và payload caching
+## 13. Testing Strategy for Streaming and Payload Caching
 
-### 13.1. Ma trận test
+### 13.1. Test Matrix
 
-| Test | Thiết lập | Kỳ vọng |
+| Test | Setup | Expected Outcome |
 | --- | --- | --- |
-| Payload cache on, nhiều consumers | Logging/validation/JAXB chain | Mỗi consumer nhận payload đúng |
-| Payload cache off, một consumer | Axiom + one-pass endpoint | Đọc tuần tự thành công |
-| Payload cache off, hai consumers | Validator rồi logger/mapper | Chứng minh EOF hoặc redesign/cache |
-| Payload lớn | Tăng size theo bậc | Heap/RSS trong budget |
-| Concurrent uploads | Tăng đồng thời tới peak | Backpressure, không OOM |
-| Client disconnect giữa stream | Ngắt upload/download | Stream/file cleanup |
-| Disk full khi spill | Temp quota nhỏ | Lỗi có kiểm soát, cleanup partial |
-| SOAP Body logging | On/off so sánh | Đo duplicate allocation và latency |
-| JAXB vs Source | Cùng payload | So memory, latency, behavior |
-| MTOM attachment | Tăng binary size | Cache/staging đúng quota |
-| WS-Security enabled | Signature/encryption thật | Đo CPU/memory, giữ verification |
-| Interceptor order | Hoán đổi logger/validator có kiểm soát | Phát hiện consumer bị consume |
-| Retry outbound | Repeatable file source | Payload resend giống nhau |
-| Message factory đổi | SAAJ vs Axiom | So compatibility và resource |
+| Payload cache on, multiple consumers | Logging/validation/JAXB chain | Every consumer receives valid payload |
+| Payload cache off, single consumer | Axiom + one-pass endpoint | Sequential read succeeds |
+| Payload cache off, two consumers | Validator then logger/mapper | Proves EOF or validates redesign/cache |
+| Large payload | Stepwise size increases | Heap/RSS within budget |
+| Concurrent uploads | Ramp concurrency to peak | Backpressure, no OOM |
+| Client disconnect mid-stream | Abort upload/download | Stream/file cleanup |
+| Disk full during spill | Small temp quota | Controlled failure, partial cleanup |
+| SOAP Body logging | Compare on/off | Quantify duplicate allocations and latency |
+| JAXB vs. Source | Identical payload | Compare memory, latency, behavior |
+| MTOM attachment | Increasing binary sizes | Cache/staging honors quota |
+| WS-Security enabled | Real signature/encryption | Measure CPU/memory, keep verification |
+| Interceptor order | Controlled logger/validator swap | Detect stream consumption |
+| Outbound retry | Repeatable file source | Re-sent payload matches original |
+| Switching message factory | SAAJ vs. Axiom | Compare compatibility and resources |
 
-### 13.2. Kiểm tra payload one-shot một cách rõ ràng
+### 13.2. Explicitly Testing One-Shot Payloads
 
-Tạo test Source/stream có thể phát hiện lần đọc thứ hai, thay vì dựa vào InputStream tình cờ hỗ trợ mark/reset. Ví dụ helper:
+Create a test Source/stream that detects a second read rather than relying on an InputStream that happens to support mark/reset. Example helper:
 
 ~~~java
 final class ReadOnceInputStream extends FilterInputStream {
@@ -624,91 +624,91 @@ final class ReadOnceInputStream extends FilterInputStream {
     }
 
     void assertConsumed() {
-        // Trong test, theo dõi EOF/close ở wrapper riêng.
+        // In tests, track EOF/close in a dedicated wrapper.
     }
 }
 ~~~
 
-Đây chỉ là khung minh họa; test hoàn chỉnh nên wrapper tracking EOF/close và throw nếu provider cố mở underlying source lần nữa sau khi consume. Test hai consumers theo order production và assert payload thứ hai vẫn đúng **nếu** caching bật, hoặc pipeline chỉ có một consumer khi cache tắt.
+This is only an illustrative skeleton; a complete test should wrap and track EOF/close and throw if the provider attempts to re-open the underlying source after consumption. Test two consumers in production order and assert the second payload remains intact **when** caching is enabled, or that the pipeline has only one consumer when caching is off.
 
-### 13.3. Đo heap và allocation
+### 13.3. Measuring Heap and Allocations
 
-- Warm up JVM, serializer, JAXB context, TLS và crypto provider trước phép đo.
-- Chạy nhiều vòng với payload cố định và concurrency tăng dần.
-- Ghi heap histogram/JFR allocation, GC pauses và RSS/container memory.
-- Chụp bytes thực đọc/ghi, temp file count/size và duration.
-- So profile `payloadCaching=true/false` trên cùng message factory và chain.
-- Lặp lại với body logging, XSD validation, XPath và WS-Security từng bật/tắt theo ma trận.
-- Đặt acceptance thresholds trước benchmark; không chọn profile chỉ dựa trên một run thuận lợi.
+- Warm up the JVM, serializer, JAXB context, TLS, and crypto providers before measuring.
+- Run multiple rounds with fixed payloads and increasing concurrency.
+- Capture heap histograms/JFR allocations, GC pauses, and RSS/container memory.
+- Record actual bytes read/written, temp file counts/sizes, and durations.
+- Compare `payloadCaching=true/false` profiles on the same message factory and chain.
+- Repeat across the matrix with body logging, XSD validation, XPath, and WS-Security toggled.
+- Define acceptance thresholds before benchmarking; do not pick a profile based on a single favorable run.
 
-## 14. Checklist trước production
+## 14. Pre-Production Checklist
 
-1. **Message factory:** runtime thật đang dùng SAAJ hay Axiom? Có kiểm bean/message factory mà servlet/client thực sự sử dụng?
-2. **Payload cache:** payloadCaching có phù hợp với số lượng consumers và thứ tự interceptor?
-3. **One-shot:** Có interceptor/logger/validator nào đọc payload trước endpoint? Ai là consumer đầu tiên?
-4. **Attachments:** attachment caching/threshold/temp directory đã tách khỏi hard upload limit, quota và malware scan?
-5. **Bounds:** request bytes, XML depth/size, attachment count, concurrency, timeouts đều có giới hạn?
-6. **JAXB:** Có trường byte[]/String/List hoặc object graph lớn làm materialize toàn dữ liệu?
-7. **Client source:** retry có mở stream mới từ repeatable source? File nguồn có tồn tại tới khi send hoàn tất?
-8. **Async:** Không giữ Source/InputStream của message context sau request; staged object đã durable trước enqueue?
-9. **Security:** Không bỏ WS-Security, signature coverage hoặc XSD validation để tối ưu?
-10. **Observability:** Không log toàn SOAP body/credentials; metrics cardinality thấp và đo size/latency/heap?
-11. **Backpressure:** Có bulkhead, bounded queue, disk quota và behavior khi client disconnect?
-12. **Benchmark:** Có test SAAJ/Axiom, cache on/off, payload size distribution, attachments, security và peak concurrency?
-13. **Recovery:** Partial files, temp cache và stream cleanup có xử lý exception/process restart?
-14. **Compatibility:** SOAP 1.1/1.2, WSDL, QName, JAXB và đối tác Java/.NET vẫn tương thích?
+1. **Message factory:** Is runtime actually using SAAJ or Axiom? Did you verify the bean/message factory used by the real servlet/client?
+2. **Payload cache:** Does payloadCaching match consumer count and interceptor order?
+3. **One-shot:** Does any interceptor/logger/validator read the payload before the endpoint? Who is the first consumer?
+4. **Attachments:** Are attachment caching/thresholds/temp directories separated from hard upload limits, quotas, and malware scanning?
+5. **Bounds:** Are request bytes, XML depth/size, attachment counts, concurrency, and timeouts all bounded?
+6. **JAXB:** Are large `byte[]`/`String`/`List` fields or object graphs materializing all data?
+7. **Client source:** Do retries open fresh streams from a repeatable source? Does the source file stay alive until the send completes?
+8. **Async:** Are message-context Sources/InputStreams never kept past the request? Is staged data durable before enqueueing?
+9. **Security:** Have WS-Security, signature coverage, and XSD validation been preserved without shortcuts?
+10. **Observability:** Are full SOAP bodies/credentials excluded from logs? Are metrics low-cardinality and tracking size/latency/heap?
+11. **Backpressure:** Are bulkheads, bounded queues, disk quotas, and client-disconnect behavior in place?
+12. **Benchmarks:** Did you test SAAJ/Axiom, cache on/off, payload size distributions, attachments, security, and peak concurrency?
+13. **Recovery:** Do partial files, temp caches, and stream cleanup handle exceptions and process restarts?
+14. **Compatibility:** Do SOAP 1.1/1.2, WSDL, QNames, JAXB, and Java/.NET partners remain compatible?
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Bài 1.** Phân biệt streaming API, payload caching và end-to-end streaming. Vì sao dùng `Source` chưa đủ chứng minh zero-copy?
+**Exercise 1.** Distinguish streaming API, payload caching, and end-to-end streaming. Why is using `Source` insufficient proof of zero-copy?
 
-**Bài 2.** Một interceptor đọc `getPayloadSource()` trước JAXB unmarshaller. Điều gì có thể xảy ra khi Axiom payload caching tắt?
+**Exercise 2.** An interceptor reads `getPayloadSource()` before the JAXB unmarshaller. What can happen when Axiom payload caching is off?
 
-**Bài 3.** Vì sao SAAJ tree-oriented thường cần nhiều memory hơn với payload XML lớn so với một pipeline StAX tuần tự?
+**Exercise 3.** Why does tree-oriented SAAJ typically require more memory for large XML payloads than a sequential StAX pipeline?
 
-**Bài 4.** Phân biệt `payloadCaching`, `attachmentCaching` và `attachmentCacheThreshold`. Cái nào là hard upload size limit?
+**Exercise 4.** Distinguish `payloadCaching`, `attachmentCaching`, and `attachmentCacheThreshold`. Which one is a hard upload size limit?
 
-**Bài 5.** Client dùng `StreamSource` từ một `InputStream`, request timeout và application retry cùng Source. Vì sao lần gửi thứ hai có thể rỗng?
+**Exercise 5.** A client uses `StreamSource` from an `InputStream`, the request times out, and the application retries with the same Source. Why might the second send be empty?
 
-**Bài 6.** Một PayloadValidatingInterceptor và JAXB adapter cùng cần body. Hãy đề xuất ba cách tổ chức pipeline không đọc mất payload.
+**Exercise 6.** A PayloadValidatingInterceptor and JAXB adapter both need the body. Propose three ways to organize the pipeline without losing the payload on read.
 
-**Bài 7.** Vì sao body logging có thể vừa làm giảm throughput vừa làm lộ dữ liệu nhạy cảm?
+**Exercise 7.** Why can body logging simultaneously hurt throughput and expose sensitive data?
 
-**Bài 8.** Một endpoint trả Source cho background worker sau khi method return. Rủi ro lifetime nào xảy ra? Thiết kế staging ra sao?
+**Exercise 8.** An endpoint passes a Source to a background worker after the method returns. What lifetime risk occurs, and how should staging be designed?
 
-**Bài 9.** MTOM giảm Base64 expansion nhưng vì sao vẫn có thể buffer toàn attachment?
+**Exercise 9.** MTOM eliminates Base64 expansion, yet why might attachments still be buffered in full?
 
-**Bài 10.** Thiết kế benchmark so SAAJ và Axiom với payload 1 MiB, 10 MiB, 100 MiB và concurrency khác nhau. Cần đo những gì?
+**Exercise 10.** Design a benchmark comparing SAAJ and Axiom with 1 MiB, 10 MiB, and 100 MiB payloads across concurrency levels. What should be measured?
 
-**Bài 11.** Khi nào nên bật payloadCaching để hỗ trợ XPath/validation/logging? Vì sao vẫn cần hard limits?
+**Exercise 11.** When should payloadCaching be enabled to support XPath/validation/logging? Why are hard limits still required?
 
-**Bài 12.** Một attachment cache spill ra disk sau 64 KiB. Điều đó có nghĩa file tối đa 64 KiB không? Giải thích.
+**Exercise 12.** An attachment cache spills to disk after 64 KiB. Does that mean maximum file size is 64 KiB? Explain.
 
-**Bài 13.** Nếu WS-Security signature processing cần canonicalize XML, vì sao không nên tắt signature để đạt mục tiêu streaming?
+**Exercise 13.** If WS-Security signature processing must canonicalize XML, why shouldn't you disable signatures just to achieve streaming?
 
-**Bài 14.** Làm sao test phát hiện interceptor thứ nhất đã consume one-shot stream và interceptor thứ hai nhận EOF?
+**Exercise 14.** How can a test detect that the first interceptor consumed a one-shot stream and the second interceptor received EOF?
 
-**Bài 15.** Một client upload chậm giữ request thread 5 phút. Ngoài buffer size, cần kiểm soát concurrency, timeout, backpressure và cancellation thế nào?
+**Exercise 15.** A slow-uploading client holds a request thread for 5 minutes. Beyond buffer size, how should concurrency, timeouts, backpressure, and cancellation be controlled?
 
-### Gợi ý trả lời cốt lõi
+### Core Answer Key
 
-- **1–2:** Source mô tả abstraction, không mô tả repeatability; one-shot consumer có thể làm consumer sau nhận EOF khi không cache.
-- **3–4:** DOM/OM tree có object overhead; payload cache là XML, attachment cache là MIME part; threshold là spill policy, không phải hard limit.
-- **5–6:** Stream thường không rewind; dùng re-open source, bounded cache/staging hoặc one-pass pipeline.
-- **7–8:** Logging tạo String/copy và phơi PII; message context có lifetime request, async phải staging durable.
-- **9–10:** MIME/parser/provider có thể buffer; đo heap, RSS, GC, I/O, latency, throughput, concurrency và temp disk.
-- **11–12:** Cache giúp re-read nhưng cần size limits; threshold chỉ quyết định memory/disk cache.
-- **13–15:** Giữ security invariant; test read-once bằng wrapper; giới hạn active streams và xử lý client/backend chậm.
+- **1–2:** Source describes an abstraction, not repeatability; a one-shot consumer can leave downstream consumers with EOF when caching is disabled.
+- **3–4:** DOM/OM trees carry object overhead; payload cache applies to XML while attachment cache applies to MIME parts; threshold is a spill policy, not a hard limit.
+- **5–6:** Streams typically do not rewind; reopen the source, use bounded caching/staging, or build a single-pass pipeline.
+- **7–8:** Logging allocates Strings/copies and exposes PII; message context has request lifetime, so async work requires durable staging.
+- **9–10:** MIME/parsers/providers may buffer; measure heap, RSS, GC, I/O, latency, throughput, concurrency, and temp disk.
+- **11–12:** Caching enables re-reads but requires size limits; threshold only controls memory/disk cache placement.
+- **13–15:** Preserve security invariants; test read-once behavior via wrappers; bound active streams and handle slow clients/backends.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Web Services Reference 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — message factories, SAAJ/Axiom, streaming payload, client và attachments.
-- [Spring-WS API — AxiomSoapMessageFactory](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/axiom/AxiomSoapMessageFactory.html) — payloadCaching, attachment caching, threshold và cache directory.
-- [Spring-WS API — WebServiceTemplate](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/client/core/WebServiceTemplate.html) — Source/Result, callback, extractor và send/receive overloads.
-- [Spring-WS API — Attachment](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/mime/Attachment.html) — attachment stream, DataHandler và size metadata.
-- [Apache Axiom](https://ws.apache.org/axiom/) — deferred building, OM model và streaming-oriented XML processing.
+- [Spring Web Services Reference 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — message factories, SAAJ/Axiom, streaming payloads, client, and attachments.
+- [Spring-WS API — AxiomSoapMessageFactory](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/axiom/AxiomSoapMessageFactory.html) — payloadCaching, attachment caching, thresholds, and cache directory.
+- [Spring-WS API — WebServiceTemplate](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/client/core/WebServiceTemplate.html) — Source/Result, callbacks, extractors, and send/receive overloads.
+- [Spring-WS API — Attachment](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/mime/Attachment.html) — attachment stream, DataHandler, and size metadata.
+- [Apache Axiom](https://ws.apache.org/axiom/) — deferred building, OM model, and streaming-oriented XML processing.
 - [Jakarta XML Binding](https://jakarta.ee/specifications/xml-binding/) — JAXB marshalling/unmarshalling.
-- [Oracle — JAXP Streaming API for XML](https://www.oracle.com/java/technologies/jaxp-streaming-api.html) — pull parsing và cursor-based XML processing.
-- [W3C — SOAP Message Transmission Optimization Mechanism](https://www.w3.org/TR/soap12-mtom/) — MTOM/XOP và binary optimization.
+- [Oracle — JAXP Streaming API for XML](https://www.oracle.com/java/technologies/jaxp-streaming-api.html) — pull parsing and cursor-based XML processing.
+- [W3C — SOAP Message Transmission Optimization Mechanism](https://www.w3.org/TR/soap12-mtom/) — MTOM/XOP and binary optimization.
 
-**Ghi nhớ:** streaming là thuộc tính của **toàn pipeline**, không phải tên kiểu Source. Trước khi tắt Axiom payloadCaching, hãy liệt kê tất cả consumer có thể đọc body (endpoint mapping, interceptor, validator, logger, JAXB, security) và xác định ai đọc trước. Phân biệt payload cache với attachment cache/threshold, dùng repeatable sources cho retry, staging có giới hạn cho xử lý bất đồng bộ, và benchmark bằng đúng message factory/interceptor/transport ở production. Không đánh đổi validation, WS-Security hoặc giới hạn tài nguyên để có một con số throughput đẹp trong test đơn giản.
+**Key Takeaway:** Streaming is a property of the **entire pipeline**, not the `Source` type name. Before disabling Axiom `payloadCaching`, inventory every consumer that may read the body (endpoint mapping, interceptors, validators, loggers, JAXB, security) and determine who reads first. Separate payload caching from attachment caching/thresholds, use repeatable sources for retries, use bounded staging for asynchronous processing, and benchmark with the exact production message factory, interceptors, and transport. Never sacrifice validation, WS-Security, or resource limits merely for a flattering throughput number in a simplified test.

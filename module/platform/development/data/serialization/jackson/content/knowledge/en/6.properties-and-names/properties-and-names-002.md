@@ -1,25 +1,25 @@
-# Cấu hình mức hiển thị và phạm vi thuộc tính được ánh xạ
+# Configuring Visibility and Scope of Mapped Properties
 
-Khi Jackson chuyển một object Java thành JSON hoặc đọc JSON để tạo object, nó phải quyết định **thuộc tính nào của kiểu Java được nhận diện** và **thuộc tính đó được dùng ở chiều đọc, chiều ghi hay cả hai**. Hai quyết định này có liên quan nhưng không giống nhau.
+When Jackson converts a Java object into JSON or reads JSON to create an object, it must decide **which properties of the Java type are recognized** and **whether each property is used for reading, writing, or both**. These two decisions are related, but they are not the same.
 
-- **Mức hiển thị (visibility)** điều khiển Jackson tự động phát hiện field, getter, setter và constructor/factory method nào.
-- **Phạm vi truy cập (property access)** điều khiển một thuộc tính đã được nhận diện có được serialize ra JSON, deserialize từ JSON hay thực hiện cả hai chiều.
+- **Visibility** controls which fields, getters, setters, and constructors/factory methods Jackson automatically detects.
+- **Property access** controls whether an already-recognized property is serialized to JSON, deserialized from JSON, or both.
 
-Hiểu sự khác biệt này giúp bạn thiết kế JSON đúng hợp đồng, kiểm soát dữ liệu nhạy cảm và tránh thay đổi cấu hình quá rộng khiến những class khác trong ứng dụng bị ảnh hưởng.
+Understanding this distinction helps you design JSON that matches your contract, control sensitive data, and avoid overly broad configuration changes that affect other classes in the application.
 
-## 1. Jackson nhận diện thuộc tính Java như thế nào?
+## 1. How does Jackson recognize Java properties?
 
-Jackson Databind không đơn giản lấy tất cả field trong một class rồi biến chúng thành JSON. Nó thực hiện quá trình introspection để tìm các thành phần có thể đại diện cho thuộc tính dữ liệu.
+Jackson Databind does not simply take every field in a class and turn it into JSON. It performs introspection to find members that can represent data properties.
 
-Các thành phần thường được xem xét gồm:
+The members typically considered include:
 
-- **Field:** biến thành viên của class, ví dụ `private String email`.
-- **Getter:** method đọc giá trị, ví dụ `getEmail()`.
-- **Is-getter:** method đọc giá trị boolean theo quy ước, ví dụ `isActive()`.
-- **Setter:** method nhận giá trị, ví dụ `setEmail(String email)`.
-- **Creator property:** tham số constructor hoặc factory method được dùng để tạo object, ví dụ tham số của constructor có `@JsonCreator`.
+- **Field:** a member variable of the class, for example `private String email`.
+- **Getter:** a method that reads a value, for example `getEmail()`.
+- **Is-getter:** a method that reads a boolean value by convention, for example `isActive()`.
+- **Setter:** a method that accepts a value, for example `setEmail(String email)`.
+- **Creator property:** a constructor or factory method parameter used to instantiate the object, such as a parameter of a constructor annotated with `@JsonCreator`.
 
-Ví dụ:
+Example:
 
 ```java
 public class Customer {
@@ -35,9 +35,9 @@ public class Customer {
 }
 ```
 
-Jackson có thể nhận diện `name` thông qua getter và setter. Getter hỗ trợ chiều serialize vì nó cung cấp giá trị từ object Java. Setter hỗ trợ chiều deserialize vì nó cho phép gán giá trị đọc từ JSON vào object.
+Jackson can recognize `name` through the getter and setter. The getter supports the serialization direction because it provides the value from the Java object. The setter supports the deserialization direction because it allows assigning the value read from JSON into the object.
 
-Một field, getter và setter có cùng tên logic thường được hợp nhất thành **một property** trong mô hình của Jackson. Vì vậy, class trên thường tạo ra một trường JSON `name`, chứ không phải ba trường riêng biệt mang tên field, getter và setter.
+A field, getter, and setter with the same logical name are usually merged into **one property** in Jackson's model. Thus, the class above usually produces a single JSON field `name`, rather than three separate fields named after the field, getter, and setter.
 
 ```json
 {
@@ -45,28 +45,28 @@ Một field, getter và setter có cùng tên logic thường được hợp nh�
 }
 ```
 
-Quy tắc phát hiện mặc định phụ thuộc loại thành phần và phiên bản/cấu hình mapper. Trong cấu hình thông thường, getter công khai được nhận diện cho chiều ghi, setter phù hợp được nhận diện cho chiều đọc, còn field được xét theo quy tắc visibility của mapper. Nếu cần dựa trực tiếp vào field private hoặc thay đổi quy tắc này, bạn có thể cấu hình visibility.
+The default detection rules depend on the member type and the mapper version/configuration. Under typical configurations, public getters are recognized for writing, suitable setters are recognized for reading, and fields are evaluated according to the mapper's visibility rules. If you need to rely directly on private fields or alter these rules, you can configure visibility.
 
-## 2. Visibility: điều khiển tự động phát hiện thành phần nào
+## 2. Visibility: controlling which members are auto-detected
 
-Jackson cung cấp `JsonAutoDetect.Visibility` để mô tả mức hiển thị được chấp nhận khi tự động phát hiện từng loại thành phần.
+Jackson provides `JsonAutoDetect.Visibility` to describe the acceptable visibility level when auto-detecting each kind of member.
 
-Các giá trị thường dùng:
+Commonly used values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `ANY` | Chấp nhận mọi mức truy cập, bao gồm private, protected và public. |
-| `NON_PRIVATE` | Chấp nhận mọi mức trừ private. |
-| `PROTECTED_AND_PUBLIC` | Chỉ chấp nhận protected và public. |
-| `PUBLIC_ONLY` | Chỉ chấp nhận thành phần public. |
-| `NONE` | Không tự động phát hiện thành phần thuộc loại đang cấu hình. |
-| `DEFAULT` | Dùng quy tắc mặc định của Jackson cho loại thành phần đó. |
+| `ANY` | Accepts all access levels, including private, protected, and public. |
+| `NON_PRIVATE` | Accepts all levels except private. |
+| `PROTECTED_AND_PUBLIC` | Accepts only protected and public. |
+| `PUBLIC_ONLY` | Accepts only public members. |
+| `NONE` | Do not auto-detect members of the configured kind. |
+| `DEFAULT` | Uses Jackson's default rule for that kind of member. |
 
-Bạn có thể cấu hình riêng cho field, getter, is-getter, setter và creator. Điều này quan trọng vì một class có thể muốn đọc dữ liệu qua setter nhưng ghi dữ liệu qua getter, hoặc muốn dùng trực tiếp field cho cả hai chiều.
+You can configure visibility separately for fields, getters, is-getters, setters, and creators. This is important because a class might want to read data via setters while writing data via getters, or use fields directly for both directions.
 
-### 2.1. Cấu hình visibility trên một class bằng JsonAutoDetect
+### 2.1. Configuring visibility on a class with JsonAutoDetect
 
-Nếu một kiểu Java cần quy tắc riêng, có thể khai báo `@JsonAutoDetect` trên class:
+If a Java type needs custom rules, you can declare `@JsonAutoDetect` on the class:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
@@ -83,13 +83,13 @@ public class InternalCustomer {
 }
 ```
 
-Với cấu hình này, Jackson tự động phát hiện field ở mọi mức truy cập, kể cả `private`, đồng thời không tự động phát hiện getter, is-getter hoặc setter. Các field được nhận diện có thể được dùng để đọc/ghi theo khả năng truy cập mà Jackson thiết lập.
+With this configuration, Jackson auto-detects fields at all access levels, including `private`, while not auto-detecting getters, is-getters, or setters. Recognized fields can be used for reading/writing according to the accessibility Jackson establishes.
 
-Cách làm này hữu ích khi làm việc với kiểu dữ liệu không có getter/setter hoặc khi muốn mô hình hóa dữ liệu bằng field. Tuy nhiên, cần cân nhắc phạm vi áp dụng vì việc cho phép truy cập mọi field có thể đưa cả dữ liệu nội bộ vào quá trình ánh xạ.
+This approach is useful when working with data types without getters/setters or when you want to model data using fields. However, consider the scope carefully because allowing access to all fields can bring internal data into the mapping process.
 
-### 2.2. Cấu hình visibility trên ObjectMapper
+### 2.2. Configuring visibility on ObjectMapper
 
-Nếu muốn áp dụng quy tắc cho tất cả kiểu được một mapper xử lý, có thể cấu hình trên `ObjectMapper`:
+If you want to apply the rule to all types processed by a mapper, you can configure it on `ObjectMapper`:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
@@ -104,37 +104,37 @@ mapper.setVisibility(
 );
 ```
 
-Thiết lập trên làm thay đổi quy tắc tự động phát hiện field của mapper. Các quy tắc getter, setter và creator vẫn theo cấu hình tương ứng hiện có.
+The setting above changes the mapper's field auto-detection rule. Getter, setter, and creator rules remain according to their existing configurations.
 
-Nếu muốn tắt tự động phát hiện các accessor rồi chỉ dựa vào field, có thể đặt rõ từng nhóm:
+If you want to disable auto-detection for other accessors and rely only on fields, you can set each group explicitly:
 
 ```java
 mapper.setVisibility(PropertyAccessor.ALL, JsonAutoDetect.Visibility.NONE);
 mapper.setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.ANY);
 ```
 
-Khi đặt `ALL` thành `NONE`, mapper ngừng tự động phát hiện các nhóm accessor theo quy tắc visibility; sau đó field được bật lại với `ANY`. Các annotation tường minh như `@JsonProperty` vẫn có thể tham gia mô hình property theo quy tắc introspection của Jackson.
+When `ALL` is set to `NONE`, the mapper stops auto-detecting accessor groups by visibility rules; fields are then re-enabled with `ANY`. Explicit annotations such as `@JsonProperty` can still participate in the property model according to Jackson's introspection rules.
 
-Không nên đặt cấu hình field `ANY` trên mapper toàn cục chỉ vì một DTO cần đọc field private. Nó có thể khiến nhiều class khác bắt đầu đưa field nội bộ vào JSON. Nếu quy tắc chỉ dành cho một kiểu, cân nhắc `@JsonAutoDetect` trên kiểu đó hoặc một mapper riêng có phạm vi rõ ràng.
+Do not set field visibility to `ANY` on a global mapper just because one DTO needs to read private fields. It can cause many other classes to start exposing internal fields in JSON. If the rule is only meant for one type, consider `@JsonAutoDetect` on that type or a separate mapper with a clear scope.
 
-## 3. Property access: xác định chiều đọc và chiều ghi
+## 3. Property access: determining read and write directions
 
-Sau khi Jackson nhận diện một property, ứng dụng còn cần quyết định property đó có được sử dụng ở chiều nào.
+After Jackson recognizes a property, the application also needs to decide in which direction that property is allowed to be used.
 
-Trong annotation `@JsonProperty`, thuộc tính `access` nhận các giá trị của `JsonProperty.Access`:
+In the `@JsonProperty` annotation, the `access` attribute accepts values from `JsonProperty.Access`:
 
-| Giá trị | Khi serialize Java → JSON | Khi deserialize JSON → Java |
+| Value | During serialization Java → JSON | During deserialization JSON → Java |
 | --- | --- | --- |
-| `AUTO` | Theo quy tắc phát hiện và cấu hình thông thường | Theo quy tắc phát hiện và cấu hình thông thường |
-| `READ_ONLY` | Có thể đưa giá trị từ object Java ra JSON | Không nhận giá trị từ JSON để gán vào property |
-| `WRITE_ONLY` | Không đưa property ra JSON | Có thể nhận giá trị từ JSON để gán vào property |
-| `READ_WRITE` | Cho phép cả hai chiều | Cho phép cả hai chiều |
+| `AUTO` | Follows standard detection rules and configuration | Follows standard detection rules and configuration |
+| `READ_ONLY` | Can output the value from the Java object to JSON | Does not accept a value from JSON to assign to the property |
+| `WRITE_ONLY` | Does not output the property to JSON | Can accept a value from JSON to assign to the property |
+| `READ_WRITE` | Allows both directions | Allows both directions |
 
-Tên `READ_ONLY` và `WRITE_ONLY` cần được hiểu theo hướng dữ liệu của Jackson: `READ_ONLY` là Jackson chỉ đọc giá trị từ object để ghi JSON; `WRITE_ONLY` là Jackson chỉ ghi giá trị từ JSON vào object.
+The names `READ_ONLY` and `WRITE_ONLY` should be understood from Jackson's data flow perspective: `READ_ONLY` means Jackson only reads the value from the object to write JSON; `WRITE_ONLY` means Jackson only writes the value from JSON into the object.
 
-### 3.1. READ_ONLY: dữ liệu chỉ xuất ra
+### 3.1. READ_ONLY: output-only data
 
-Ví dụ, mã định danh được server sinh ra và trả về cho client. Client không được dùng JSON request để ghi đè mã này:
+For example, an identifier generated by the server and returned to the client. The client must not use a JSON request to overwrite this identifier:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -160,11 +160,11 @@ public class AccountResponse {
 }
 ```
 
-Khi serialize `AccountResponse`, `id` có thể xuất hiện trong response JSON. Khi deserialize JSON thành kiểu này, giá trị `id` trong input không được dùng để gán vào property đó. Server vẫn kiểm soát giá trị định danh thông qua constructor hoặc logic nội bộ.
+When serializing `AccountResponse`, `id` can appear in the JSON response. When deserializing JSON into this type, the `id` value in the input is not used to assign to that property. The server still controls the identifier value through the constructor or internal logic.
 
-### 3.2. WRITE_ONLY: dữ liệu chỉ nhận vào
+### 3.2. WRITE_ONLY: input-only data
 
-Ví dụ, request đăng ký tài khoản cần nhận mật khẩu từ client nhưng response không được trả mật khẩu:
+For example, an account registration request needs to receive a password from the client, but the response must not return the password:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -193,82 +193,82 @@ public class RegistrationRequest {
 }
 ```
 
-Khi đọc request JSON, Jackson có thể gán `password` vào object. Khi serialize object này, property `password` không được đưa ra JSON. Trong ứng dụng thực tế, mật khẩu vẫn phải được xử lý an toàn ở tầng nghiệp vụ, chẳng hạn băm mật khẩu trước khi lưu; `WRITE_ONLY` chỉ kiểm soát hướng ánh xạ JSON, không tự bảo vệ dữ liệu trong bộ nhớ hoặc database.
+When reading the JSON request, Jackson can assign `password` into the object. When serializing this object, the `password` property is omitted from JSON. In real applications, the password still must be handled securely in the business layer, such as hashing the password before storing it; `WRITE_ONLY` only controls JSON mapping direction and does not protect data in memory or the database by itself.
 
-### 3.3. READ_WRITE và AUTO
+### 3.3. READ_WRITE and AUTO
 
-`READ_WRITE` cho phép property tham gia cả serialization và deserialization. Đây là hành vi phù hợp với phần lớn thuộc tính dữ liệu thông thường.
+`READ_WRITE` allows the property to participate in both serialization and deserialization. This is the appropriate behavior for most regular data properties.
 
-`AUTO` là chế độ mặc định, để Jackson quyết định dựa trên visibility, accessor được nhận diện, annotation khác và cấu hình mapper. Nếu không có yêu cầu đặc biệt, bạn thường không cần ghi rõ `access = AUTO`.
+`AUTO` is the default mode, letting Jackson decide based on visibility, recognized accessors, other annotations, and mapper configuration. Unless there are special requirements, you usually do not need to write `access = AUTO` explicitly.
 
-## 4. Visibility và property access không thay thế nhau
+## 4. Visibility and property access do not replace each other
 
-Hai khái niệm này giải quyết hai bước khác nhau:
+These two concepts solve two different steps:
 
-1. Visibility quyết định Jackson có tự động phát hiện field/getter/setter/creator hay không.
-2. Property access quyết định property được ánh xạ theo chiều nào sau khi đã được nhận diện.
+1. Visibility decides whether Jackson auto-detects a field/getter/setter/creator.
+2. Property access decides in which direction the property is mapped after it has been recognized.
 
-Ví dụ, một field private có thể không được tự động phát hiện theo visibility hiện tại. Việc gắn `@JsonProperty(access = WRITE_ONLY)` mô tả chiều truy cập của property, nhưng không nên hiểu rằng mọi field private đều tự động trở nên nhìn thấy trong mọi cấu hình. Muốn bảo đảm property được nhận diện, hãy dùng accessor phù hợp, `@JsonProperty` tường minh hoặc cấu hình visibility tương ứng.
+For example, a private field might not be auto-detected under current visibility. Adding `@JsonProperty(access = WRITE_ONLY)` describes the property's access direction, but you should not assume that every private field automatically becomes visible in every configuration. To ensure a property is recognized, use an appropriate accessor, an explicit `@JsonProperty`, or a matching visibility configuration.
 
-Ngược lại, đặt field visibility thành `ANY` chỉ giúp Jackson tự động phát hiện field. Điều đó không tự biến tất cả field thành `READ_ONLY` hay `WRITE_ONLY`; chiều ánh xạ vẫn theo quy tắc property access và các metadata liên quan.
+Conversely, setting field visibility to `ANY` only helps Jackson auto-detect fields. That does not automatically turn all fields into `READ_ONLY` or `WRITE_ONLY`; mapping direction still follows property access rules and related metadata.
 
-Có thể tóm tắt bằng ma trận:
+This can be summarized with a matrix:
 
-| Câu hỏi | Cơ chế trả lời |
+| Question | Controlling Mechanism |
 | --- | --- |
-| Jackson có tự động tìm thấy field private không? | `JsonAutoDetect` / visibility của `ObjectMapper` |
-| Property có được ghi ra JSON không? | Quy tắc serialization, `JsonProperty.Access`, ignore và cấu hình liên quan |
-| Property có được nhận từ JSON không? | Quy tắc deserialization, `JsonProperty.Access`, creator/setter/field và cấu hình liên quan |
-| Property được đặt tên gì trong JSON? | `@JsonProperty`, naming strategy và metadata liên quan |
+| Does Jackson automatically find private fields? | `JsonAutoDetect` / `ObjectMapper` visibility |
+| Is the property written out to JSON? | Serialization rules, `JsonProperty.Access`, ignore, and related settings |
+| Is the property accepted from JSON? | Deserialization rules, `JsonProperty.Access`, creator/setter/field, and related settings |
+| What name is the property given in JSON? | `@JsonProperty`, naming strategy, and related metadata |
 
-## 5. @JsonIgnore, @JsonInclude và JsonView có vai trò khác nhau
+## 5. @JsonIgnore, @JsonInclude, and JsonView have different roles
 
-Khi điều khiển phạm vi property, bạn có thể gặp nhiều annotation gần nghĩa nhưng mục tiêu khác nhau:
+When controlling property scope, you may encounter several similar-sounding annotations with different goals:
 
-- `@JsonIgnore` đánh dấu property cần bị bỏ qua trong quá trình ánh xạ theo quy tắc ignore.
-- `@JsonProperty(access = ...)` chỉ định hướng đọc/ghi của property.
-- `@JsonInclude` điều khiển điều kiện đưa giá trị vào JSON khi serialize, ví dụ chỉ ghi property khác null. Nó không quyết định field có được nhận diện hay có được deserialize hay không.
-- `@JsonView` chọn nhóm property được đưa vào hoặc đọc theo view tương ứng, khi thao tác sử dụng view đó.
-- `@JsonAutoDetect` điều khiển tự động phát hiện thành phần của class.
+- `@JsonIgnore` marks a property to be ignored during mapping according to ignore rules.
+- `@JsonProperty(access = ...)` specifies the read/write direction of a property.
+- `@JsonInclude` controls the condition under which a value is included in JSON during serialization, such as only writing non-null properties. It does not determine whether a field is recognized or deserialized.
+- `@JsonView` selects the group of properties included or read according to the corresponding view when the operation uses that view.
+- `@JsonAutoDetect` controls auto-detection of class members.
 
-Ví dụ, `@JsonInclude(Include.NON_NULL)` có thể khiến một property đã được nhận diện nhưng đang có giá trị null bị bỏ khỏi JSON. Điều này khác với `@JsonIgnore`, vốn đánh dấu property bị bỏ qua theo quy tắc ignore. Không nên dùng `@JsonInclude` như một cơ chế bảo vệ trường nhạy cảm.
+For example, `@JsonInclude(Include.NON_NULL)` can cause an already-recognized property whose value is currently null to be omitted from JSON. This differs from `@JsonIgnore`, which marks a property to be ignored under ignore rules. Do not use `@JsonInclude` as a mechanism to protect sensitive fields.
 
-## 6. Chọn phạm vi cấu hình phù hợp
+## 6. Choosing the right configuration scope
 
-Hãy ưu tiên phạm vi hẹp nhất đáp ứng đúng yêu cầu:
+Prefer the narrowest scope that satisfies the requirement:
 
-| Nhu cầu | Cách tiếp cận phù hợp |
+| Need | Suitable Approach |
 | --- | --- |
-| Một DTO cần đọc field private | `@JsonAutoDetect` trên DTO hoặc `@JsonProperty` tường minh |
-| Toàn bộ kiểu dùng chung một quy tắc field | Cấu hình visibility trên mapper chuyên biệt hoặc mapper toàn cục nếu đó thật sự là chính sách ứng dụng |
-| Một thuộc tính chỉ được xuất ra response | `@JsonProperty(access = READ_ONLY)` |
-| Một thuộc tính chỉ được nhận từ request | `@JsonProperty(access = WRITE_ONLY)` |
-| Một thuộc tính cần bỏ qua hoàn toàn | `@JsonIgnore` hoặc cơ chế ignore phù hợp |
-| Chỉ bỏ các giá trị null khi ghi JSON | `@JsonInclude` |
-| Các response có tập trường khác nhau | DTO riêng hoặc `@JsonView` với view được cấu hình rõ ràng |
+| One DTO needs to read private fields | `@JsonAutoDetect` on the DTO or explicit `@JsonProperty` |
+| All types share a field-based rule | Configure visibility on a dedicated mapper, or a global mapper if that is truly an application-wide policy |
+| One property may only be output in responses | `@JsonProperty(access = READ_ONLY)` |
+| One property may only be accepted from requests | `@JsonProperty(access = WRITE_ONLY)` |
+| One property needs to be ignored completely | `@JsonIgnore` or an appropriate ignore mechanism |
+| Only omit null values when writing JSON | `@JsonInclude` |
+| Responses have different sets of fields | Separate DTOs or `@JsonView` with clearly configured views |
 
-Đối với API công khai, DTO riêng cho request và response thường giúp hợp đồng dữ liệu rõ ràng hơn việc dùng một entity có nhiều quy tắc truy cập. `READ_ONLY` và `WRITE_ONLY` rất hữu ích, nhưng không nên thay thế thiết kế mô hình phù hợp hoặc validation nghiệp vụ.
+For public APIs, separate DTOs for requests and responses usually make data contracts clearer than using a single entity with many access rules. `READ_ONLY` and `WRITE_ONLY` are very useful, but they should not replace proper model design or business validation.
 
-## 7. Những điểm cần kiểm tra khi cấu hình
+## 7. Checklist when configuring
 
-Khi một property không xuất hiện hoặc không được gán như mong đợi, hãy kiểm tra theo thứ tự:
+When a property does not appear or is not assigned as expected, check in order:
 
-1. Jackson có nhận diện property đó không? Kiểm tra field, getter, setter, creator và visibility.
-2. Property có bị ignore hoặc bị giới hạn bởi `JsonProperty.Access` không?
-3. Tên JSON có khớp với tên property sau khi áp dụng `@JsonProperty` hoặc naming strategy không?
-4. Giá trị có bị loại khỏi output do `@JsonInclude` hoặc filter không?
-5. Lần đọc/ghi có sử dụng JSON View hoặc reader/writer với cấu hình riêng không?
-6. Mapper thực tế của ứng dụng có cấu hình khác mapper trong ví dụ thử nghiệm không?
+1. Does Jackson recognize the property? Check fields, getters, setters, creators, and visibility.
+2. Is the property ignored or restricted by `JsonProperty.Access`?
+3. Does the JSON name match the property name after applying `@JsonProperty` or the naming strategy?
+4. Is the value excluded from the output due to `@JsonInclude` or a filter?
+5. Does the read/write operation use a JSON View or a reader/writer with custom configuration?
+6. Does the application's actual mapper have a different configuration from the mapper in your test snippet?
 
-Đặc biệt trong Spring Boot, controller thường dùng mapper do framework cấu hình. Một đoạn code thử nghiệm tạo `new ObjectMapper()` có thể không phản ánh chính xác mapper được HTTP message converter sử dụng. Khi điều tra lỗi API, hãy xem cấu hình mapper và converter thực tế.
+Especially in Spring Boot, controllers usually use a framework-configured mapper. A test snippet creating `new ObjectMapper()` might not accurately reflect the mapper used by the HTTP message converter. When investigating API issues, inspect the actual mapper and converter configuration.
 
-## 8. Ghi nhớ
+## 8. Key takeaways
 
-- Visibility điều khiển việc tự động phát hiện field, getter, setter và creator.
-- Property access điều khiển property được dùng ở chiều serialize, deserialize hay cả hai.
-- `@JsonAutoDetect` và cấu hình visibility của mapper trả lời câu hỏi Jackson có nhìn thấy thành phần Java hay không.
-- `@JsonProperty(access = READ_ONLY/WRITE_ONLY)` điều khiển hướng ánh xạ của một property đã được nhận diện.
-- `@JsonIgnore`, `@JsonInclude` và `@JsonView` có mục đích khác nhau; cần chọn đúng annotation thay vì xem chúng là các cách thay thế lẫn nhau.
-- Với dữ liệu nhạy cảm, hãy thiết kế DTO và hợp đồng API rõ ràng. Annotation kiểm soát quá trình ánh xạ JSON, không thay thế bảo mật và logic nghiệp vụ.
+- Visibility controls auto-detection of fields, getters, setters, and creators.
+- Property access controls whether a property is used in serialization, deserialization, or both.
+- `@JsonAutoDetect` and mapper visibility settings answer whether Jackson sees a Java member.
+- `@JsonProperty(access = READ_ONLY/WRITE_ONLY)` controls the mapping direction of an already-recognized property.
+- `@JsonIgnore`, `@JsonInclude`, and `@JsonView` serve different purposes; choose the right annotation rather than treating them as interchangeable.
+- For sensitive data, design clear DTOs and API contracts. Annotations control JSON mapping; they do not replace security and business logic.
 
-Khi cấu hình một thuộc tính, hãy xác định riêng ba điều: Jackson tìm thấy property bằng cách nào, property được phép đi theo chiều nào và property được biểu diễn dưới tên nào. Tách ba câu hỏi đó sẽ giúp cấu hình Jackson dễ dự đoán và dễ bảo trì hơn.
+When configuring a property, determine three things separately: how Jackson finds the property, which direction the property is allowed to flow, and under what name the property is represented. Separating those three questions makes Jackson configurations much easier to predict and maintain.

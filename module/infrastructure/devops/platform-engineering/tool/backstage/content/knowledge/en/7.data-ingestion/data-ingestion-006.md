@@ -1,125 +1,125 @@
-# Vai trò của entity policies, processors và schema validation trong Backstage Catalog
+# Role of Entity Policies, Processors, and Schema Validation in Backstage Catalog
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage được dùng để xây dựng cổng thông tin lập trình viên, kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** thành trải nghiệm tự phục vụ. Software Catalog chỉ hữu ích khi dữ liệu được nạp có cấu trúc, nhất quán và đáng tin cậy. Một entity YAML có thể đúng cú pháp nhưng sai schema; có thể đúng schema nhưng vi phạm quy ước nội bộ; hoặc thiếu thông tin cần thiết để hình thành quan hệ trong Catalog.
+In the **DEVOPS_BACKSTAGE** module, Backstage is used to build a developer portal that combines the **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** into a self-service experience. The Software Catalog is only useful when ingested data is structured, consistent, and trustworthy. An entity YAML file may be syntactically valid yet violate a schema; it may pass schema checks yet break internal conventions; or it may lack information needed to form Catalog relationships.
 
-Backstage cung cấp nhiều cơ chế để xử lý các vấn đề đó. Ba khái niệm cần phân biệt:
+Backstage provides several mechanisms to address these problems. Three concepts to distinguish:
 
-- **Schema validation** kiểm tra cấu trúc và kiểu dữ liệu của entity theo schema của Catalog.
-- **Entity policies** áp dụng quy tắc chấp nhận dữ liệu, ví dụ bắt buộc Component có owner hợp lệ hoặc chỉ cho phép một tập giá trị lifecycle.
-- **Catalog processors** xử lý, chuẩn hóa, làm giàu entity, đọc location và phát sinh quan hệ hoặc thông tin hỗ trợ Catalog.
+- **Schema validation** checks an entity's structure and field data types against the Catalog's schemas.
+- **Entity policies** enforce data acceptance rules, such as requiring a Component to have a valid owner or allowing only a fixed set of lifecycle values.
+- **Catalog processors** process, normalize, and enrich entities, read locations, and emit relationships or supporting Catalog information.
 
-Sau bài này, người học có thể chọn đúng cơ chế cho một yêu cầu, mô tả luồng ingestion, viết ví dụ policy/processor ở mức phù hợp và biết cách chẩn đoán entity bị từ chối hoặc được nạp thiếu dữ liệu.
+After this lesson, learners can choose the right mechanism for a requirement, describe the ingestion flow, write appropriate policy/processor examples, and diagnose rejected or partially ingested entities.
 
-## 2. Ba cơ chế giải quyết ba lớp vấn đề
+## 2. Three Mechanisms Solving Three Layers of Problems
 
-| Cơ chế | Câu hỏi chính | Công việc điển hình | Ví dụ |
+| Mechanism | Primary Question | Typical Work | Examples |
 | --- | --- | --- | --- |
-| Schema validation | Entity có đúng cấu trúc mà Catalog hiểu không? | Kiểm tra kind, field, kiểu dữ liệu, cấu trúc bắt buộc | `metadata.name` phải là chuỗi; `spec` phải phù hợp schema của kind |
-| Entity policy | Entity có đáp ứng quy tắc quản trị của tổ chức không? | Từ chối dữ liệu vi phạm policy, áp dụng ràng buộc nghiệp vụ | Mọi Component production phải có owner; lifecycle phải thuộc tập cho phép |
-| Catalog processor | Entity cần được đọc, chuẩn hóa, làm giàu hoặc liên kết như thế nào? | Xử lý entity trong pipeline, tạo relation, emit error/location hoặc thông tin phụ trợ | Chuẩn hóa metadata, bổ sung quan hệ từ annotation, xử lý location |
+| Schema validation | Does the entity match the structure the Catalog understands? | Check kind, fields, data types, required structure | `metadata.name` must be a string; `spec` must match the kind's schema |
+| Entity policy | Does the entity meet the organization's governance rules? | Reject data violating policies, enforce business constraints | Every production Component must have an owner; lifecycle must be in an allowed set |
+| Catalog processor | How should the entity be read, normalized, enriched, or linked? | Process entity in pipeline, emit relations, emit errors/locations, or add auxiliary info | Normalize metadata, add relations from annotations, process locations |
 
-Một cách ghi nhớ:
+A quick way to remember:
 
-- **Schema** kiểm tra hình dạng và kiểu dữ liệu.
-- **Policy** quyết định dữ liệu có được chấp nhận theo quy tắc hay không.
-- **Processor** thực hiện công việc xử lý dữ liệu để Catalog hiểu và liên kết entity.
+- **Schema** validates shape and data types.
+- **Policy** decides whether data is accepted according to rules.
+- **Processor** executes data processing so the Catalog can understand and link entities.
 
-Các cơ chế phối hợp với nhau. Không nên cố dùng processor để thay thế toàn bộ validation, hoặc dùng policy để thực hiện các tác vụ đọc repository, gọi API và làm giàu dữ liệu.
+These mechanisms work together. Do not try to use processors to replace all validation, or use policies to perform tasks like reading repositories, calling APIs, and enriching data.
 
-## 3. Nhìn vào luồng ingestion của Catalog
+## 3. Looking at the Catalog Ingestion Flow
 
-Một entity có thể đến từ file `catalog-info.yaml` trong repository, URL location, discovery provider hoặc một nguồn dữ liệu được tích hợp. Catalog tiếp nhận location/entity, xử lý nội dung, kiểm tra và lưu trạng thái cùng các quan hệ đã phân giải.
+An entity can come from a `catalog-info.yaml` file in a repository, a URL location, a discovery provider, or an integrated data source. The Catalog receives the location/entity, processes its content, validates it, and stores its state along with resolved relations.
 
 ~~~mermaid
 flowchart TD
-  Source["Nguồn dữ liệu<br/>catalog-info.yaml / URL / provider"]
-  Location["Location và entity được phát hiện"]
-  Parse["Đọc và parse YAML/JSON"]
-  Normalize["Chuẩn hóa dữ liệu đầu vào"]
-  Process["Catalog processors<br/>đọc, biến đổi, làm giàu, emit relation"]
-  Validate["Schema validation<br/>cấu trúc và kiểu dữ liệu"]
-  Policy["Entity policies<br/>quy tắc chấp nhận của tổ chức"]
-  Store["Catalog database<br/>entity, relation, location, status"]
+  Source["Data source<br/>catalog-info.yaml / URL / provider"]
+  Location["Location and entity discovered"]
+  Parse["Read and parse YAML/JSON"]
+  Normalize["Normalize input data"]
+  Process["Catalog processors<br/>read, transform, enrich, emit relations"]
+  Validate["Schema validation<br/>structure and data types"]
+  Policy["Entity policies<br/>organizational acceptance rules"]
+  Store["Catalog database<br/>entities, relations, locations, status"]
   UI["Software Catalog UI / API"]
   Error["Processing errors / status"]
   Source --> Location --> Parse --> Normalize --> Process --> Validate --> Policy
   Policy --> Store --> UI
-  Parse -. lỗi .-> Error
-  Process -. lỗi .-> Error
-  Validate -. lỗi .-> Error
-  Policy -. từ chối .-> Error
+  Parse -. error .-> Error
+  Process -. error .-> Error
+  Validate -. error .-> Error
+  Policy -. rejected .-> Error
 ~~~
 
-Sơ đồ mô tả các **trách nhiệm logic**, không phải cam kết thứ tự gọi chính xác của mọi hook trong mọi phiên bản Backstage. Chi tiết pipeline và thời điểm một processor/policy được gọi phụ thuộc API của phiên bản Catalog đang sử dụng. Khi viết plugin hoặc policy tùy chỉnh, cần kiểm tra interface tương ứng trong phiên bản dependency của dự án.
+This diagram illustrates **logical responsibilities**, not a guarantee of the exact invocation order of every hook across all Backstage versions. Exact pipeline details and when a processor/policy is invoked depend on the Catalog version's API. When writing custom plugins or policies, check the corresponding interfaces in your project's dependency version.
 
-Ở mức vận hành, nhóm cần hiểu các điểm chính:
+At an operational level, teams need to understand these key points:
 
-1. **Nguồn dữ liệu** xác định entity hoặc location cần được ingest.
-2. **Parser** đọc nội dung và tạo dữ liệu entity.
-3. **Processors** tham gia xử lý entity, đọc location hoặc bổ sung thông tin.
-4. **Validation và policies** bảo đảm entity thỏa schema và quy tắc chấp nhận.
-5. **Catalog persistence** lưu entity cùng relation và trạng thái xử lý.
-6. **UI/API** cung cấp dữ liệu đã được Catalog xử lý cho người dùng và các plugin.
+1. **Data source** identifies the entity or location to ingest.
+2. **Parser** reads content and constructs entity data.
+3. **Processors** participate in processing entities, reading locations, or adding information.
+4. **Validation and policies** ensure entities comply with schemas and acceptance rules.
+5. **Catalog persistence** stores entities along with relations and processing status.
+6. **UI/API** serves Catalog-processed data to users and plugins.
 
-Nếu entity không xuất hiện trong Catalog, hãy xác định nó dừng ở bước nào thay vì chỉ sửa YAML theo phỏng đoán.
+If an entity does not appear in the Catalog, identify which step it stopped at instead of guessing edits to YAML.
 
-## 4. Schema validation: kiểm tra cấu trúc entity
+## 4. Schema Validation: Checking Entity Structure
 
-### 4.1. Schema bảo đảm điều gì?
+### 4.1. What Does a Schema Guarantee?
 
-Schema mô tả cấu trúc entity hợp lệ đối với một `kind`. Nó có thể xác định:
+A schema describes the valid structure for a `kind`. It can define:
 
-- Những trường nào được phép hoặc bắt buộc.
-- Kiểu dữ liệu của từng trường: string, object, array, boolean hoặc kiểu khác.
-- Cấu trúc lồng nhau của `metadata` và `spec`.
-- Những giới hạn về định dạng hoặc giá trị được schema hỗ trợ.
+- Which fields are permitted or required.
+- The data type of each field: string, object, array, boolean, or other types.
+- Nested structures of `metadata` and `spec`.
+- Format or value constraints supported by the schema.
 
-Ví dụ Component descriptor:
+Example Component descriptor:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: orders-api
-  description: API quản lý đơn hàng
+  description: Order management API
 spec:
   type: service
   lifecycle: production
   owner: group:commerce/orders-team
 ~~~
 
-Một số lỗi cấu trúc dễ gặp:
+Common structural mistakes:
 
 ~~~yaml
-# Sai: name không phải chuỗi
+# Invalid: name is not a string
 metadata:
   name:
     value: orders-api
 ~~~
 
 ~~~yaml
-# Sai: labels phải là map các chuỗi key/value,
-# không phải danh sách object tùy ý
+# Invalid: labels must be a map of string key/value pairs,
+# not a list of arbitrary objects
 metadata:
   labels:
     - tier: critical
 ~~~
 
 ~~~yaml
-# Sai: owner được khai báo theo schema Component ở spec,
-# không phải một field tùy ý dưới metadata
+# Invalid: owner is declared under spec per Component schema,
+# not as an arbitrary field under metadata
 metadata:
   name: orders-api
   owner: commerce-team
 ~~~
 
-Các ví dụ trên minh họa lỗi hình dạng. Schema cụ thể còn phụ thuộc `kind`, phiên bản entity model và schema mở rộng của Catalog.
+The examples above illustrate shape errors. Specific schemas also depend on the `kind`, entity model version, and Catalog schema extensions.
 
-### 4.2. Schema validation không hiểu toàn bộ ý nghĩa nghiệp vụ
+### 4.2. Schema Validation Does Not Understand Full Business Meaning
 
-Giả sử schema chấp nhận:
+Suppose a schema accepts:
 
 ~~~yaml
 spec:
@@ -128,39 +128,39 @@ spec:
   owner: group:commerce/orders-team
 ~~~
 
-Nhưng tổ chức quy định mọi Component thuộc môi trường production phải có lifecycle `production` và owner đã được xác nhận. Đây là quy tắc nghiệp vụ/quan hệ, không chỉ là kiểm tra kiểu dữ liệu.
+However, the organization mandates that every production Component must have lifecycle `production` and a verified owner. This is a business/relational rule, not merely a data-type check.
 
-Schema có thể kiểm tra `lifecycle` là chuỗi; policy có thể kiểm tra giá trị đó nằm trong tập cho phép và đáp ứng điều kiện theo ngữ cảnh. Việc owner reference có tồn tại và resolve được còn liên quan tới quá trình xử lý relation và trạng thái Catalog.
+A schema can verify `lifecycle` is a string; a policy can verify the value belongs to an approved set and satisfies contextual conditions. Whether an owner reference exists and resolves also relates to relation processing and Catalog state.
 
-### 4.3. Schema cho custom kind
+### 4.3. Schemas for Custom Kinds
 
-Nếu tổ chức tạo custom entity kind, cần cung cấp schema tương ứng để Catalog biết cấu trúc hợp lệ. Không nên tự tạo kind mới chỉ để thêm vài trường vào Component; ưu tiên các trường/extension hiện có khi phù hợp. Custom kind cần được thiết kế cùng:
+If an organization creates a custom entity kind, it must provide a corresponding schema so the Catalog knows the valid structure. Avoid creating a new kind merely to add a few fields to a Component; prefer existing fields/extensions where suitable. A custom kind should be designed with:
 
-- Tên kind và ý nghĩa rõ ràng.
-- Schema có phiên bản và ví dụ hợp lệ/không hợp lệ.
-- Cách tạo, ingest, cập nhật và xóa entity.
-- Cách biểu diễn relation tới các entity chuẩn.
-- Quyền sở hữu và hỗ trợ lâu dài.
+- A clear kind name and purpose.
+- A versioned schema with valid and invalid examples.
+- How entities are created, ingested, updated, and deleted.
+- How relations to standard entities are represented.
+- Long-term ownership and support.
 
-Custom kind là một phần của mô hình dữ liệu Catalog, nên thay đổi schema cần được review như thay đổi hợp đồng dữ liệu.
+A custom kind is part of the Catalog data model, so schema changes should be reviewed like data contract changes.
 
-## 5. Entity policies: áp dụng quy tắc chấp nhận dữ liệu
+## 5. Entity Policies: Enforcing Data Acceptance Rules
 
-### 5.1. Policy dùng cho việc gì?
+### 5.1. What Are Policies Used For?
 
-Entity policy là lớp quy tắc bổ sung trên entity, thường được dùng để thực thi chuẩn quản trị của tổ chức. Ví dụ:
+An entity policy is an additional layer of rules on entities, typically used to enforce organizational governance standards. Examples:
 
-- Component phải có `spec.owner`.
-- Component production phải có `spec.system`.
-- `spec.lifecycle` chỉ được nhận các giá trị đã công bố.
-- Namespace phải thuộc danh sách namespace được quản lý.
-- Entity thuộc một nhóm kind nhất định phải có annotation do tổ chức yêu cầu.
+- Components must declare `spec.owner`.
+- Production Components must declare `spec.system`.
+- `spec.lifecycle` may only take published values.
+- Namespaces must belong to a managed list of namespaces.
+- Entities of certain kinds must include an organization-required annotation.
 
-Policy nên kiểm tra dữ liệu và **chấp nhận hoặc từ chối** theo một điều kiện rõ ràng. Policy không nên tự gọi Git provider, query CMDB hoặc thực hiện side effect như tạo repository. Các tác vụ đó thuộc provider, processor hoặc service tích hợp phù hợp.
+A policy should inspect data and **accept or reject** based on a clear condition. A policy should not call Git providers, query a CMDB, or perform side effects like creating repositories. Those tasks belong to providers, processors, or appropriate integration services.
 
-### 5.2. Ví dụ policy bắt buộc Component có owner
+### 5.2. Example Policy Requiring Component Owner
 
-API của Catalog có thay đổi theo phiên bản. Trong backend Catalog, một policy thường triển khai interface `EntityPolicy` từ package Catalog backend node API. Ví dụ minh họa phần logic kiểm tra:
+Catalog APIs evolve across versions. In the Catalog backend, a policy typically implements the `EntityPolicy` interface from the Catalog backend node API package. Example illustrating validation logic:
 
 ~~~ts
 import type { Entity } from '@backstage/catalog-model';
@@ -182,15 +182,15 @@ export class RequireComponentOwnerPolicy implements EntityPolicy {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- Policy chỉ áp dụng với `Component`; các kind khác được bỏ qua.
-- `spec.owner` phải có giá trị chuỗi không rỗng.
-- Khi điều kiện không đạt, policy ném lỗi để entity bị từ chối theo cơ chế policy của Catalog.
+- The policy applies only to `Component`; other kinds are skipped.
+- `spec.owner` must be a non-empty string.
+- When the condition fails, the policy throws an error so the entity is rejected by the Catalog's policy mechanism.
 
-Ví dụ này kiểm tra **sự hiện diện và hình dạng sơ bộ** của owner. Nó chưa chứng minh entity reference trỏ tới Group/User đang tồn tại. Kiểm tra quan hệ cần dựa trên dữ liệu Catalog đã ingest và cơ chế relation/reference resolution phù hợp; không biến một chuỗi hợp lệ thành bằng chứng ownership.
+This example checks **presence and basic shape** of the owner. It does not prove the entity reference points to an existing Group/User. Relation checks must rely on ingested Catalog data and appropriate relation/reference resolution mechanisms; never treat a syntactically valid string as proof of ownership.
 
-### 5.3. Ví dụ policy giới hạn lifecycle
+### 5.3. Example Policy Restricting Lifecycle
 
 ~~~ts
 import type { Entity } from '@backstage/catalog-model';
@@ -221,13 +221,13 @@ export class ComponentLifecyclePolicy implements EntityPolicy {
 }
 ~~~
 
-Tập giá trị trong ví dụ là taxonomy minh họa của tổ chức. Cần thống nhất với metadata dictionary và các component hiện có trước khi bật policy ở chế độ chặn. Nếu dữ liệu cũ đang dùng `prod` hoặc `live`, hãy có kế hoạch migration trước.
+The value set in this example is an illustrative organizational taxonomy. Align with the metadata dictionary and existing components before enabling the policy in blocking mode. If legacy data uses `prod` or `live`, create a migration plan first.
 
-### 5.4. Đăng ký policy
+### 5.4. Registering Policies
 
-Trong backend Catalog, policy được gắn vào quá trình xây dựng Catalog processor/pipeline bằng API mà phiên bản đang sử dụng cung cấp. Ở một số thế hệ backend, builder cho phép thêm policy bằng phương thức dạng `addEntityPolicy(...)`; vị trí và cách đăng ký cụ thể cần kiểm tra với phiên bản package của ứng dụng.
+In the Catalog backend, policies are attached when building the Catalog processor/pipeline using the API provided by the version in use. In some backend generations, the builder allows adding policies via a method like `addEntityPolicy(...)`; exact placement and registration must be verified against the application's package version.
 
-Ví dụ ở mức khái niệm:
+Conceptual example:
 
 ~~~ts
 catalogBuilder
@@ -235,38 +235,38 @@ catalogBuilder
   .addEntityPolicy(new ComponentLifecyclePolicy());
 ~~~
 
-Đoạn trên chỉ thể hiện ý tưởng đăng ký. Đừng sao chép trực tiếp vào backend mới nếu ứng dụng đã dùng backend system/extension point khác; hãy dùng API Catalog backend tương ứng và kiểm tra ví dụ của đúng phiên bản Backstage.
+The snippet above only conveys the registration concept. Do not copy it directly into a new backend if the application already uses a different backend system/extension point; use the corresponding Catalog backend API and check examples for your exact Backstage version.
 
-### 5.5. Policy nên có thông báo lỗi hữu ích
+### 5.5. Policies Should Produce Actionable Error Messages
 
-Một policy tốt giúp nhóm phát triển sửa dữ liệu nhanh:
+A good policy helps development teams fix data quickly:
 
-- Nêu rõ kind và field bị vi phạm.
-- Nêu giá trị hoặc điều kiện mong đợi.
-- Đưa ra ví dụ descriptor hợp lệ hoặc liên kết tới tài liệu quy ước.
-- Không đưa token, secret hoặc dữ liệu nhạy cảm vào error message.
-- Tránh thông báo quá chung như `Invalid entity`.
+- Clearly state the violated kind and field.
+- State the expected values or condition.
+- Provide a valid descriptor example or a link to convention docs.
+- Never include tokens, secrets, or sensitive data in error messages.
+- Avoid overly generic messages like `Invalid entity`.
 
-Policy cũng cần có chiến lược áp dụng: bắt đầu ở chế độ cảnh báo hoặc báo cáo nếu hệ thống hỗ trợ, thống kê vi phạm, sau đó mới chặn khi nhóm đã có thời gian sửa dữ liệu.
+Policies also need an adoption rollout strategy: start in warning or reporting mode if supported, tally violations, and only switch to blocking once teams have had time to fix existing data.
 
-## 6. Catalog processors: xử lý và làm giàu entity
+## 6. Catalog Processors: Processing and Enriching Entities
 
-### 6.1. Processor chịu trách nhiệm gì?
+### 6.1. What Is a Processor Responsible For?
 
-Catalog processor là thành phần tham gia vào pipeline xử lý entity. Tùy hook/interface và phiên bản, processor có thể:
+A Catalog processor participates in the entity processing pipeline. Depending on hooks/interfaces and versions, a processor can:
 
-- Đọc hoặc xử lý location và nội dung được tham chiếu.
-- Chuẩn hóa hoặc biến đổi entity trước/sau các bước xử lý khác.
-- Bổ sung dữ liệu có thể xác định từ nguồn đáng tin cậy.
-- Emit relation giữa entity.
-- Emit lỗi hoặc thông tin liên quan tới quá trình xử lý.
-- Hỗ trợ tích hợp một định dạng hoặc nguồn dữ liệu vào Catalog.
+- Read or process locations and referenced content.
+- Normalize or transform entities before/after other processing steps.
+- Enrich data deterministically from trusted sources.
+- Emit relations between entities.
+- Emit processing errors or related information.
+- Support integrating a format or data source into the Catalog.
 
-Ví dụ, một processor có thể đọc annotation chứa ID của hệ thống CMDB, tra cứu dữ liệu được cấp quyền và bổ sung relation/metadata đã được xác minh. Nếu nhiệm vụ chỉ là từ chối Component thiếu owner, entity policy là lựa chọn dễ hiểu hơn.
+For example, a processor can read an annotation holding a CMDB system ID, look up authorized data, and append verified relations/metadata. If the task is simply rejecting a Component missing an owner, an entity policy is a clearer choice.
 
-### 6.2. Ví dụ chuẩn hóa metadata trong processor
+### 6.2. Example Normalizing Metadata in a Processor
 
-Processor API có nhiều hook và thay đổi theo phiên bản. Để tránh tạo một đoạn code trông như API copy/paste nhưng không đúng với phiên bản dự án, ví dụ sau mô tả **logic xử lý** bằng TypeScript thuần:
+The Processor API has multiple hooks and changes across versions. To avoid presenting code that looks copy-pasteable yet mismatches your project's version, the example below shows **processing logic** in plain TypeScript:
 
 ~~~ts
 import type { Entity } from '@backstage/catalog-model';
@@ -295,13 +295,13 @@ export function normalizeComponentTitle(entity: Entity): Entity {
 }
 ~~~
 
-Hàm trên minh họa một phép biến đổi thuần: nếu Component chưa có title thì tạo title tạm từ name. Trong hệ thống thật, hãy cân nhắc liệu việc tự sinh title có phù hợp với quy ước nội dung hay không. Nếu title là dữ liệu cần owner xác nhận, nên báo lỗi/cảnh báo thay vì tự đoán.
+This function illustrates a pure transformation: if a Component lacks a title, derive a temporary title from its name. In a real system, consider whether auto-generating titles aligns with content conventions. If titles require owner confirmation, report an error/warning rather than guessing.
 
-Để biến logic thành Catalog processor, cần triển khai interface processor và hook tương ứng của phiên bản Backstage đang dùng, rồi đăng ký processor vào Catalog backend. Không gọi trực tiếp hàm này như một processor nếu chưa tích hợp vào pipeline.
+To turn this logic into a Catalog processor, implement the processor interface and hook for your Backstage version, then register the processor with the Catalog backend. Do not call this function directly as a processor without integrating it into the pipeline.
 
-### 6.3. Processor phát sinh relation
+### 6.3. Processors Emitting Relations
 
-Một use case quan trọng là tạo quan hệ giữa entity dựa trên dữ liệu đã được xác minh. Ví dụ, Component có thể cung cấp API; processor hoặc Catalog model có thể phát sinh relation tương ứng từ khai báo `spec.providesApis`.
+An important use case is generating relationships between entities based on verified data. For example, a Component can provide an API; a processor or the Catalog model can emit the corresponding relation from `spec.providesApis`.
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -316,155 +316,155 @@ spec:
     - orders-http-api
 ~~~
 
-Khi API entity được đăng ký và reference resolve được, Catalog có thể thể hiện quan hệ giữa Component và API. Thông thường, hãy dùng các field chuẩn của descriptor trước khi viết processor tùy chỉnh. Processor riêng chỉ cần thiết khi dữ liệu nguồn hoặc quy tắc quan hệ không được mô hình chuẩn đáp ứng.
+When the API entity is registered and the reference resolves, the Catalog can display the relationship between the Component and the API. Generally, use standard descriptor fields before writing custom processors. Custom processors are only needed when source data or relationship rules are not covered by the standard model.
 
-## 7. Chọn đúng cơ chế cho từng yêu cầu
+## 7. Choosing the Right Mechanism for Each Requirement
 
-| Yêu cầu | Cơ chế phù hợp | Vì sao |
+| Requirement | Suitable Mechanism | Why |
 | --- | --- | --- |
-| `metadata.name` phải là chuỗi theo schema | Schema validation | Kiểm tra cấu trúc và kiểu dữ liệu |
-| Component phải khai báo owner | Entity policy | Quy tắc chấp nhận theo governance |
-| Lifecycle chỉ nhận các giá trị đã phê duyệt | Entity policy hoặc schema mở rộng phù hợp | Kiểm soát taxonomy của tổ chức |
-| Đọc YAML từ repository và location | Catalog ingestion/processor/provider | Xử lý nguồn dữ liệu |
-| Chuẩn hóa field từ một nguồn đáng tin cậy | Processor hoặc provider trước khi entity được xử lý | Biến đổi/làm giàu dữ liệu |
-| Tạo quan hệ Component cung cấp API | Field chuẩn và relation processing | Dùng mô hình Catalog có sẵn |
-| Kiểm tra owner reference có được resolve | Catalog relation/processing và kiểm tra dữ liệu Catalog | Cần biết entity đích có tồn tại hay không |
-| Không cho phép entity có annotation chứa secret | Security scanning/policy phù hợp | Quy tắc bảo mật; cần tránh log lộ giá trị |
-| Thêm một kind mới có cấu trúc riêng | Custom entity schema và hỗ trợ ingestion tương ứng | Catalog cần biết schema của kind |
+| `metadata.name` must be a string per schema | Schema validation | Checks structure and data types |
+| Component must declare an owner | Entity policy | Governance acceptance rule |
+| Lifecycle only accepts approved values | Entity policy or appropriate schema extension | Controls organizational taxonomy |
+| Read YAML from repositories and locations | Catalog ingestion/processor/provider | Handles data sources |
+| Normalize a field from a trusted source | Processor or provider before entity processing | Transforms/enriches data |
+| Create Component-provides-API relationship | Standard fields and relation processing | Uses built-in Catalog model |
+| Check whether owner reference resolves | Catalog relation/processing and Catalog data checks | Must know whether target entity exists |
+| Disallow entities with annotations containing secrets | Appropriate security scanning/policy | Security rule; avoid logging exposed values |
+| Add a new kind with custom structure | Custom entity schema and corresponding ingestion support | Catalog needs the schema of the kind |
 
-Quy tắc chọn nhanh:
+Quick selection rules:
 
-1. Nếu câu hỏi là **“field có đúng hình dạng không?”**, xem schema.
-2. Nếu câu hỏi là **“entity có đáp ứng tiêu chuẩn tổ chức không?”**, xem entity policy.
-3. Nếu câu hỏi là **“Catalog cần làm gì với dữ liệu này?”**, xem processor hoặc provider.
-4. Nếu câu hỏi là **“entity có quan hệ tới entity nào?”**, ưu tiên field/relations chuẩn; chỉ mở rộng khi mô hình hiện tại không đủ.
+1. If the question is **"does the field have the right shape?"**, look at schema.
+2. If the question is **"does the entity meet organizational standards?"**, look at entity policy.
+3. If the question is **"what does the Catalog need to do with this data?"**, look at processor or provider.
+4. If the question is **"which entities does this entity relate to?"**, prefer standard fields/relations; extend only when the existing model is insufficient.
 
-## 8. Phân biệt processor, provider và policy
+## 8. Distinguishing Processors, Providers, and Policies
 
-Ngoài ba khái niệm chính, Catalog còn có **entity provider**. Provider chịu trách nhiệm đưa entity hoặc location từ một nguồn bên ngoài vào Catalog, ví dụ SCM discovery, CMDB hoặc một hệ thống quản lý dịch vụ. Processor tham gia xử lý entity sau khi nguồn đã được đưa vào pipeline.
+Beyond the three main concepts, the Catalog also has **entity providers**. A provider is responsible for bringing entities or locations from an external source into the Catalog, such as SCM discovery, a CMDB, or a service management system. Processors participate in processing entities after sources have entered the pipeline.
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Examples |
 | --- | --- | --- |
-| Entity provider | Đồng bộ/phát hiện entity từ nguồn dữ liệu | Quét repository của tổ chức để tìm descriptor |
-| Processor | Xử lý entity/location, chuẩn hóa, làm giàu, phát sinh relation | Đọc location, bổ sung quan hệ từ metadata |
-| Entity policy | Chấp nhận hoặc từ chối entity theo quy tắc | Bắt buộc owner cho Component |
-| Schema validation | Xác nhận cấu trúc theo schema | Kiểm tra `spec` đúng kiểu và cấu trúc |
+| Entity provider | Syncs/discovers entities from a data source | Scans org repositories to find descriptors |
+| Processor | Processes entities/locations, normalizes, enriches, emits relations | Reads locations, adds relations from metadata |
+| Entity policy | Accepts or rejects entities by rule | Requires owner on Components |
+| Schema validation | Confirms structure against schema | Checks `spec` types and layout |
 
-Ví dụ luồng:
+Example flow:
 
 ~~~mermaid
 flowchart LR
-  SCM["Git repositories"] --> Provider["Entity provider<br/>phát hiện catalog-info.yaml"]
+  SCM["Git repositories"] --> Provider["Entity provider<br/>discovers catalog-info.yaml"]
   Provider --> Catalog["Catalog ingestion"]
-  Catalog --> Processor["Processors<br/>xử lý entity và relation"]
+  Catalog --> Processor["Processors<br/>process entities and relations"]
   Processor --> Schema["Schema validation"]
   Schema --> Policy["Entity policies"]
   Policy --> DB["Catalog database"]
 ~~~
 
-Provider giải quyết câu hỏi **lấy dữ liệu từ đâu và đồng bộ entity nào**; processor giải quyết **xử lý entity ra sao**; policy giải quyết **entity có được chấp nhận không**.
+Providers answer **where to fetch data and which entities to sync**; processors answer **how to process entities**; policies answer **whether the entity is accepted**.
 
-## 9. Thiết kế policy và processor an toàn
+## 9. Designing Safe Policies and Processors
 
-Các thành phần xử lý Catalog thường chạy trong backend với quyền truy cập hệ thống. Vì vậy, thiết kế cần chú ý:
+Catalog processing components typically run inside the backend with system privileges. Therefore, design must pay attention to:
 
-### Giới hạn nguồn và quyền truy cập
+### Limiting Sources and Access Permissions
 
-- Chỉ gọi nguồn dữ liệu đã được cấu hình và cho phép.
-- Dùng service authentication/authorization phù hợp khi gọi API nội bộ.
-- Không lấy URL tùy ý từ annotation rồi gọi trực tiếp mà không kiểm tra nguồn; tránh SSRF và truy cập metadata endpoint ngoài ý muốn.
-- Không ghi token hoặc response nhạy cảm vào log.
+- Call only configured and permitted data sources.
+- Use proper service authentication/authorization when calling internal APIs.
+- Never take an arbitrary URL from an annotation and fetch it directly without source validation; prevent SSRF and unintended access to metadata endpoints.
+- Never write tokens or sensitive responses into logs.
 
-### Tính lặp lại và hiệu năng
+### Idempotency and Performance
 
-- Xử lý cùng một entity nhiều lần phải cho kết quả ổn định khi nguồn dữ liệu không đổi.
-- Tránh tạo relation trùng lặp hoặc làm thay đổi dữ liệu không liên quan.
-- Dùng cache/rate limit có kiểm soát khi gọi dịch vụ ngoài.
-- Đặt timeout và xử lý lỗi mạng; không để một integration chậm làm nghẽn toàn bộ ingestion.
-- Không thực hiện side effect khó đảo ngược trong hook xử lý entity.
+- Processing the same entity repeatedly must yield stable results when source data is unchanged.
+- Avoid creating duplicate relations or mutating unrelated data.
+- Use controlled caching/rate limiting when calling external services.
+- Set timeouts and handle network errors; do not let one slow integration stall all ingestion.
+- Never perform hard-to-reverse side effects inside entity processing hooks.
 
-### Khả năng quan sát
+### Observability
 
-- Log processor/policy với tên thành phần và entity reference.
-- Phân biệt lỗi parse, lỗi schema, policy rejection, lỗi external integration và lỗi relation resolution.
-- Cung cấp thông báo có thể hành động cho owner.
-- Theo dõi số entity lỗi, thời gian xử lý, retry và tỷ lệ dữ liệu không đạt chuẩn.
+- Log processors/policies with component name and entity reference.
+- Distinguish parse errors, schema errors, policy rejections, external integration errors, and relation resolution errors.
+- Provide actionable messages for owners.
+- Track error entity counts, processing latency, retries, and non-compliant data rates.
 
-### Quy trình rollout
+### Rollout Process
 
-1. Thử policy/processor trên tập entity đại diện trong môi trường development.
-2. Chạy báo cáo vi phạm trên dữ liệu hiện có.
-3. Sửa descriptor và migration trước khi bật enforcement.
-4. Bật policy có phạm vi rõ ràng, theo dõi lỗi và khả năng rollback.
-5. Cập nhật TechDocs và Software Templates để người dùng tạo dữ liệu đúng từ đầu.
+1. Test policies/processors on a representative entity set in development.
+2. Run a violation report across existing data.
+3. Fix descriptors and run migrations before enabling enforcement.
+4. Enable scoped policies while monitoring errors and rollback readiness.
+5. Update TechDocs and Software Templates so users produce compliant data from the start.
 
-## 10. Kiểm tra và chẩn đoán entity không được ingest
+## 10. Checking and Diagnosing Un-ingested Entities
 
-Khi một entity không xuất hiện hoặc hiển thị trạng thái lỗi:
+When an entity does not appear or displays an error state:
 
-1. **Kiểm tra nguồn:** location/provider có phát hiện đúng repository và file không?
-2. **Kiểm tra cú pháp:** YAML có parse được không? Có sai indent, kiểu dữ liệu hoặc duplicate key không?
-3. **Kiểm tra schema:** `apiVersion`, `kind`, `metadata`, `spec` có hợp lệ theo schema không?
-4. **Kiểm tra processor:** processor có ném lỗi, không xử lý location hoặc tạo dữ liệu sai không?
-5. **Kiểm tra policy:** entity có bị từ chối bởi policy nào? Error message nói rõ field/điều kiện không?
-6. **Kiểm tra reference:** owner, System, API và Resource có đúng kind/namespace/name và được Catalog nhận diện không?
-7. **Kiểm tra trạng thái Catalog:** xem processing status, errors và log backend tương ứng.
+1. **Check the source:** did the location/provider discover the right repository and file?
+2. **Check syntax:** does the YAML parse cleanly? Are there indentation, type, or duplicate key mistakes?
+3. **Check schema:** are `apiVersion`, `kind`, `metadata`, and `spec` valid against the schema?
+4. **Check processors:** did any processor throw an error, fail to handle the location, or emit bad data?
+5. **Check policies:** was the entity rejected by a policy? Does the error message name the field/condition?
+6. **Check references:** do owner, System, API, and Resource have the right kind/namespace/name and exist in the Catalog?
+7. **Check Catalog status:** inspect processing status, errors, and corresponding backend logs.
 
-### Bảng triệu chứng
+### Symptom Table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Direction |
 | --- | --- | --- |
-| Entity không được parse | YAML sai cú pháp hoặc URL không đọc được | Kiểm tra location, nội dung file và log đọc nguồn |
-| Báo lỗi schema | Field sai kiểu, sai vị trí hoặc không phù hợp kind | So sánh descriptor với schema của kind |
-| Entity bị policy từ chối | Thiếu owner hoặc giá trị ngoài taxonomy | Xem thông báo policy và sửa descriptor/metadata |
-| Entity xuất hiện nhưng thiếu relation | Reference sai hoặc entity đích chưa được ingest | Kiểm tra namespace, kind, name và relation processing |
-| Entity liên tục chuyển trạng thái lỗi | Processor/provider gọi nguồn ngoài không ổn định | Kiểm tra timeout, retry, credentials và log |
-| Metadata bị thay đổi ngoài dự kiến | Processor đang normalize/enrich dữ liệu | Kiểm tra thứ tự xử lý và nguồn dữ liệu gốc |
-| Ingestion chậm | Processor gọi API đồng bộ hoặc xử lý quá nhiều entity | Đo thời gian từng integration, cache và giới hạn concurrency |
+| Entity fails to parse | Invalid YAML syntax or unreadable URL | Check location, file contents, and source read logs |
+| Schema error reported | Field has wrong type, wrong placement, or mismatches kind | Compare descriptor against the kind's schema |
+| Entity rejected by policy | Missing owner or value outside taxonomy | Read policy message and fix descriptor/metadata |
+| Entity appears but lacks relations | Wrong reference or target entity not ingested yet | Check namespace, kind, name, and relation processing |
+| Entity repeatedly flips to error state | Processor/provider calling unstable external source | Check timeouts, retries, credentials, and logs |
+| Metadata changes unexpectedly | Processor is normalizing/enriching data | Inspect processing order and original source data |
+| Slow ingestion | Processor making synchronous API calls or processing too many entities | Measure each integration's latency, cache, and cap concurrency |
 
-Không nên tắt toàn bộ policy hoặc processor chỉ để làm entity xuất hiện. Hãy xác định nguyên nhân cụ thể và sửa đúng lớp xử lý.
+Do not disable all policies or processors just to make an entity appear. Identify the specific root cause and fix the right processing layer.
 
-## 11. Bài tập thực hành
+## 11. Hands-On Exercise
 
-**Tình huống:** Nhóm Platform muốn chuẩn hóa dữ liệu Software Catalog:
+**Scenario:** The Platform team wants to standardize Software Catalog data:
 
-- Mọi Component phải có `spec.owner`.
-- Component chỉ được dùng lifecycle `experimental`, `production` hoặc `deprecated`.
-- Component production phải khai báo `spec.system`.
-- Một số repository lưu thêm annotation chứa mã dịch vụ từ CMDB; nhóm muốn dùng mã này để liên kết với hệ thống quản lý tài sản.
+- Every Component must have `spec.owner`.
+- Components may only use lifecycle `experimental`, `production`, or `deprecated`.
+- Production Components must declare `spec.system`.
+- Some repositories include an annotation holding a service code from the CMDB; the team wants to use this code to link with the asset management system.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định điều kiện nào thuộc schema, điều kiện nào thuộc entity policy.
-2. Viết policy kiểm tra owner và lifecycle cho Component.
-3. Mô tả cách kiểm tra quan hệ owner/system có resolve được.
-4. Thiết kế processor hoặc integration đọc CMDB service ID từ annotation; kiểm tra nguồn dữ liệu, quyền gọi, timeout và lỗi.
-5. Xác định khi nào nên dùng provider thay vì processor cho dữ liệu CMDB.
-6. Thiết kế thông báo lỗi để nhóm phát triển biết chính xác field cần sửa.
-7. Lập kế hoạch rollout policy trên dữ liệu hiện có trước khi bật enforcement.
+1. Identify which conditions belong to schema and which belong to entity policies.
+2. Write a policy validating owner and lifecycle for Components.
+3. Describe how to check whether owner/system relationships resolve.
+4. Design a processor or integration reading the CMDB service ID from annotations; address data source, call permissions, timeouts, and error handling.
+5. Determine when to use a provider instead of a processor for CMDB data.
+6. Design error messages so development teams know the exact field to fix.
+7. Plan a policy rollout across existing data before enabling enforcement.
 
-**Tiêu chí hoàn thành:** Người học giải thích được ranh giới giữa cấu trúc, quy tắc chấp nhận và xử lý/làm giàu dữ liệu; có thể chỉ ra cơ chế đúng cho từng yêu cầu và mô tả cách kiểm tra entity bị lỗi.
+**Completion Criteria:** Learners can explain the boundary between structure, acceptance rules, and data processing/enrichment; point out the right mechanism for each requirement; and describe how to inspect failing entities.
 
-## 12. Checklist khi phát triển Catalog extension
+## 12. Checklist When Developing Catalog Extensions
 
-- [ ] Schema đúng với `kind` và version entity đang sử dụng.
-- [ ] Entity policy chỉ kiểm tra quy tắc chấp nhận có định nghĩa rõ.
-- [ ] Processor chỉ thực hiện xử lý/làm giàu cần thiết và dùng hook đúng phiên bản.
-- [ ] Provider được dùng khi cần phát hiện/đồng bộ entity từ nguồn bên ngoài.
-- [ ] Không dùng policy thay thế processor/provider hoặc ngược lại.
-- [ ] Error message nêu entity reference và field/điều kiện vi phạm.
-- [ ] External call có xác thực, timeout, giới hạn nguồn và xử lý lỗi.
-- [ ] Không log hoặc lưu secret trong metadata.
-- [ ] Xử lý lặp lại ổn định và không tạo relation trùng.
-- [ ] Có kiểm tra owner/reference và trạng thái ingestion.
-- [ ] Có báo cáo dữ liệu hiện tại trước khi bật policy chặn.
-- [ ] Tài liệu và Software Templates hướng dẫn khai báo đúng.
+- [ ] Schema matches the `kind` and entity version in use.
+- [ ] Entity policies only check clearly defined acceptance rules.
+- [ ] Processors perform only necessary processing/enrichment and use version-appropriate hooks.
+- [ ] Providers are used when discovering/syncing entities from external sources.
+- [ ] Policies are not used to replace processors/providers or vice versa.
+- [ ] Error messages state the entity reference and violated field/condition.
+- [ ] External calls include authentication, timeouts, source limits, and error handling.
+- [ ] No secrets are logged or stored in metadata.
+- [ ] Repeated processing is idempotent and does not create duplicate relations.
+- [ ] Owner/reference resolution and ingestion status are checked.
+- [ ] Existing data is audited before enabling blocking policies.
+- [ ] Documentation and Software Templates guide users to declare valid metadata.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Schema validation** xác nhận entity có cấu trúc hợp lệ; **entity policies** áp dụng tiêu chuẩn chấp nhận của tổ chức; **Catalog processors** xử lý, chuẩn hóa, làm giàu entity và tạo thông tin quan hệ; **entity providers** phát hiện/đồng bộ entity từ nguồn bên ngoài. Chọn đúng lớp giúp pipeline ingestion dễ hiểu, dễ kiểm tra và dễ vận hành. Trong DEVOPS_BACKSTAGE, các cơ chế này giúp Software Catalog duy trì metadata sở hữu và mô hình hệ thống đáng tin cậy cho các nhóm phát triển.
+**Schema validation** confirms an entity has valid structure; **entity policies** apply organizational acceptance standards; **Catalog processors** process, normalize, enrich entities, and generate relation information; **entity providers** discover/sync entities from external sources. Choosing the right layer keeps the ingestion pipeline understandable, testable, and easy to operate. In DEVOPS_BACKSTAGE, these mechanisms help the Software Catalog maintain reliable ownership metadata and system models for development teams.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/)
 - [Backstage — Catalog Concepts](https://backstage.io/docs/features/software-catalog/life-of-an-entity/)

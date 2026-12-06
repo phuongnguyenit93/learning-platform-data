@@ -1,137 +1,137 @@
-# Cập nhật theo nhịp cam kết kể cả khi chưa có kết luận mới
+# Updating on a Committed Cadence Even Without New Findings
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Giải thích vì sao **nhịp cập nhật đã cam kết** là một phần của ứng phó sự cố, kể cả khi nhóm điều tra chưa tìm ra nguyên nhân hoặc chưa có thay đổi kỹ thuật đáng kể.
-2. Phân biệt **thời điểm cập nhật tiếp theo**, thời điểm kiểm tra nội bộ, mốc triển khai mitigation và ETA khôi phục; tránh biến lời hứa thông tin thành lời hứa dịch vụ.
-3. Thiết kế cadence theo tác động người dùng, mức độ khẩn, độ bất định, tốc độ thay đổi và khả năng tiếp cận từng nhóm; không áp một khoảng thời gian cứng cho mọi incident.
-4. Tạo lịch cập nhật có **owner, backup, thời điểm, timezone, audience, kênh, trạng thái phê duyệt và điều kiện kích hoạt**.
-5. Viết bản **no-new-finding / no-material-change** có giá trị: nêu phạm vi đã kiểm tra, điều chưa thể kết luận, công việc đang tiếp tục và mốc thông tin kế tiếp.
-6. Quản lý sự kiện mới xen giữa hai mốc đã hứa, cập nhật khẩn khi tác động đổi, nhưng không làm mất cam kết định kỳ hoặc gây nhiễu người nhận.
-7. Xử lý tình huống chưa có kết luận, monitoring không đủ dữ liệu, reviewer/approver vắng mặt, kênh phát hành gặp lỗi hoặc không thể giữ giờ cập nhật.
-8. Duy trì sự nhất quán giữa status page, email, partner portal và Customer Support; theo dõi độ mới, độ hữu ích, tỷ lệ giữ cam kết và cải tiến quy trình bằng postmortem không đổ lỗi.
+1. Explain why a **committed update cadence** is part of incident response, even when investigators have not yet found a root cause or made significant technical changes.
+2. Distinguish **next update time**, internal check-in time, mitigation execution milestone, and recovery ETA; avoid turning an information promise into a service promise.
+3. Design cadences based on user impact, urgency, uncertainty, rate of change, and each audience's reachability; avoid applying one rigid interval to all incidents.
+4. Build an update schedule with **owner, backup, timestamp, timezone, audience, channel, approval state, and trigger conditions**.
+5. Write valuable **no-new-finding / no-material-change** updates: stating verified scope checked, what remains inconclusive, ongoing work, and the next information milestone.
+6. Manage new events arriving between promised milestones and issue urgent updates when impact shifts, without breaking periodic commitments or creating recipient noise.
+7. Handle inconclusive investigations, missing monitoring data, absent reviewers/approvers, failed publishing channels, or inability to meet a promised update time.
+8. Maintain consistency across status pages, email, partner portals, and Customer Support; track freshness, usefulness, and commitment adherence, and improve workflows through blameless postmortems.
 
-Bài thuộc chương **Truyền thông bên ngoài** của module **DEVOPS_INCIDENT_MANAGEMENT**. Năng lực chung của module bao gồm phát hiện, phân cấp mức ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào **duy trì nhịp thông tin đáng tin cậy trong suốt incident**, đặc biệt khi nhóm chưa có kết luận mới.
+This lesson belongs to the **External Communications** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module's overall competency covers detection, severity classification, Incident Command organization, investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvements, and response drills. This lesson focuses on **maintaining a reliable update rhythm throughout an incident**, especially when teams have no new findings yet.
 
-> **Nguyên tắc:** Nếu đã hứa cập nhật vào một thời điểm, người nhận cần được nghe từ tổ chức vào thời điểm đó, ngay cả khi câu trả lời là “chưa có kết luận mới”. Một bản cập nhật đúng sự thật, có giới hạn rõ và mốc tiếp theo đáng tin cậy tốt hơn im lặng hoặc bịa ra tiến triển.
+> **Principle:** If an organization promises an update at a set time, recipients need to hear from it at that time, even when the honest answer is "no new findings yet." A truthful update with clear bounds and a reliable next milestone is far better than silence or fabricated progress.
 
-Các ID, thời gian, trạng thái, số liệu và tổ chức trong ví dụ là **giả định để đào tạo**. Không xem khoảng thời gian minh họa là SLA, quy định pháp lý hay cadence bắt buộc. Tần suất thực tế phải theo incident policy, nghĩa vụ hợp đồng, tác động, audience và khả năng kiểm chứng.
+IDs, timestamps, statuses, metrics, and organizations in examples are **hypothetical for training**. Do not treat illustrative intervals as SLAs, legal rules, or mandatory cadences. Real frequency depends on incident policy, contractual obligations, impact, audience, and verification capacity.
 
 ---
 
-## 1. Vì sao nhịp cập nhật là một cam kết vận hành?
+## 1. Why Is an Update Cadence an Operational Commitment?
 
-Khi một dịch vụ bị gián đoạn, người dùng không chỉ cần biết nguyên nhân. Họ cần biết liệu đội ngũ có đang theo dõi tình hình, thông tin hiện tại còn đúng hay không và khi nào họ có thể biết thêm. Một khoảng im lặng kéo dài sau khi tổ chức đã hứa cập nhật làm người nhận phải tự suy đoán, gửi nhiều ticket hoặc thử thao tác không an toàn.
+During a service disruption, users do not just need a root cause. They need to know whether teams are actively monitoring the situation, whether current info still holds, and when they will learn more. Prolonged silence after a promised update time forces recipients to guess, submit duplicate tickets, or attempt unsafe actions.
 
-Nhịp cập nhật có ba chức năng:
+An update cadence serves three functions:
 
-- **Giảm bất định:** người nhận biết lúc nào có thông tin mới hoặc xác nhận chưa có thay đổi.
-- **Tạo khả năng dự đoán:** người dùng và đối tác có thể lên kế hoạch kiểm tra lại, hỗ trợ khách hàng hoặc tạm dừng một thao tác.
-- **Tạo kỷ luật điều phối:** Comms, Incident Commander (IC), reviewer, approver và Support biết ai phải chuẩn bị gì trước mốc tiếp.
+- **Reduces uncertainty:** recipients learn when new information arrives or get confirmation that status has not changed.
+- **Creates predictability:** users and partners can plan re-checks, customer support, or pausing operations.
+- **Creates coordination discipline:** Comms, Incident Commander (IC), reviewers, approvers, and Support know who must prepare what before the next milestone.
 
-Cam kết này không có nghĩa phải tạo ra một phát hiện mới ở mỗi lần cập nhật. Điều cần được giữ là **lời hứa cung cấp tình hình**, không phải lời hứa rằng nhóm kỹ thuật sẽ giải quyết được vấn đề trước giờ đó.
+This commitment does not require inventing a new discovery for every update. What must be honored is the **promise to provide a status check**, not a promise that engineering will solve the problem before that clock hits.
 
-### 1.1. Im lặng và cập nhật rỗng đều làm giảm giá trị
+### 1.1. Silence and Empty Updates Both Lose Value
 
-Hai phản ứng không hữu ích:
+Two unhelpful reactions:
 
-- **Im lặng:** đã hứa 10:00 nhưng không có tin nào vì chưa tìm ra root cause. Người nhận không biết lịch có còn hiệu lực.
-- **Cập nhật rỗng:** cứ gửi “chúng tôi vẫn đang điều tra” mà không nêu điều gì đã được kiểm tra, giới hạn hiện tại, hành động tiếp hoặc mốc kế tiếp.
+- **Silence:** promised 10:00, yet posted nothing because root cause was still missing. Recipients cannot tell whether the schedule still holds.
+- **Empty updates:** repeatedly posting "we are still investigating" without stating what was checked, current limits, next actions, or the next milestone.
 
-Một bản cập nhật khi chưa có kết luận vẫn có giá trị nếu nó trả lời được:
+An update without new findings still adds value if it answers:
 
-1. Tác động đã xác minh gần nhất là gì?
-2. Phạm vi nào đã được kiểm tra?
-3. Điều gì vẫn chưa biết hoặc chưa đủ bằng chứng?
-4. Nhóm đang làm gì tiếp theo để thu hẹp bất định?
-5. Người nhận có cần làm hoặc tránh làm điều gì không?
-6. Lần cập nhật tiếp theo vào lúc nào, theo múi giờ nào?
+1. What is the latest verified impact?
+2. Which scopes have been checked?
+3. What remains unknown or lacks sufficient evidence?
+4. What is the team doing next to narrow uncertainty?
+5. Should recipients do or avoid doing anything?
+6. When is the next update, and in which timezone?
 
-### 1.2. Cập nhật đều không đồng nghĩa nói nhiều
+### 1.2. Consistent Updates Do Not Mean Saying More
 
-Tần suất cao nhưng lặp lại nội dung cũ có thể gây mệt mỏi. Tần suất thấp hơn nhưng bỏ lỡ cam kết cũng làm người nhận mất niềm tin. Cadence cần cân bằng **tác động, rủi ro, tốc độ thay đổi và khả năng cung cấp thông tin đã kiểm chứng**.
+High frequency that merely repeats stale text causes fatigue. Lower frequency that misses promised clocks erodes trust. Cadence must balance **impact, risk, pace of change, and capacity to produce verified info**.
 
-Một thông điệp ngắn có thể đủ nếu tình hình chưa thay đổi. Một sự kiện làm mở rộng phạm vi, thay đổi hướng dẫn an toàn hoặc làm thông tin trước đó không còn đúng cần được truyền đạt sớm, không chờ tới mốc định kỳ.
+A short message suffices when status has not shifted. An event that widens scope, alters safe guidance, or invalidates prior copy must go out promptly rather than waiting for the scheduled slot.
 
-## 2. Phân biệt bốn loại mốc thời gian
+## 2. Distinguishing Four Types of Milestones
 
-Nhiều nhầm lẫn bắt đầu từ việc dùng từ “ETA” cho mọi thời điểm. Hãy tách rõ bốn mốc:
+Much confusion starts with calling every time an "ETA." Separate these four concepts clearly:
 
-| Mốc | Câu hỏi được trả lời | Ví dụ |
+| Milestone | Question answered | Example |
 | --- | --- | --- |
-| **Next update time** | Khi nào tổ chức sẽ cung cấp tình hình tiếp theo? | “Chúng tôi sẽ cập nhật lúc 10:30 ICT.” |
-| **Investigation checkpoint** | Khi nào nhóm nội bộ đánh giá lại giả thuyết/bằng chứng? | “SRE rà soát kết quả test lúc 10:20 ICT.” |
-| **Mitigation checkpoint** | Khi nào đánh giá một biện pháp đã thực thi có hiệu quả không? | “Đối chiếu metric và user journey sau traffic shift.” |
-| **Recovery ETA** | Khi nào dự kiến dịch vụ đạt điều kiện khôi phục? | Chỉ nêu khi có cơ sở đủ tin cậy và được phép công bố. |
+| **Next update time** | When will the organization next share status? | "We will provide an update at 10:30 ICT." |
+| **Investigation checkpoint** | When will internal teams re-evaluate hypotheses/evidence? | "SRE reviews test results at 10:20 ICT." |
+| **Mitigation checkpoint** | When will we evaluate whether an executed action worked? | "Compare metrics and user journeys post-traffic shift." |
+| **Recovery ETA** | When is the service expected to meet recovery criteria? | Stated only with reliable grounding and publication approval. |
 
-**Next update time không phải recovery ETA.** Nếu chưa biết khi nào dịch vụ phục hồi, vẫn có thể cam kết khi nào sẽ nói rõ hơn về tình hình.
+**Next update time is not a recovery ETA.** Even when recovery timing is unknown, you can still commit to when you will next clarify the situation.
 
-### 2.1. Cách viết không nhập nhằng
+### 2.1. Unambiguous Wording
 
-Nên viết:
+Write:
 
-> “Hiện chúng tôi chưa có thời điểm khôi phục được xác nhận. Chúng tôi sẽ cập nhật tình hình tiếp theo vào 10:30 ICT.”
+> "We do not yet have a confirmed recovery time. We will provide our next status update at 10:30 ICT."
 
-Không nên viết:
+Avoid writing:
 
-> “Chúng tôi sẽ xử lý xong lúc 10:30 ICT.”
+> "We will have this resolved at 10:30 ICT."
 
-Câu thứ hai biến mốc thông tin thành lời hứa kỹ thuật, dù người viết chỉ định nói về lần cập nhật tiếp theo.
+The second sentence turns an update clock into a technical promise, even if the writer only meant the next comms checkpoint.
 
-### 2.2. Mỗi mốc cần có owner và timezone
+### 2.2. Every Milestone Needs an Owner and Timezone
 
-Một thời điểm không có người chịu trách nhiệm dễ bị bỏ quên. Mỗi cam kết nên ghi incident ID, audience và kênh, thời điểm tuyệt đối có timezone, owner chính và backup, người có quyền duyệt hoặc đường escalation, nguồn dữ kiện sẽ dùng tại mốc đó, trạng thái chuẩn bị và điều kiện phải phát sớm trước mốc.
+An unowned timestamp gets forgotten. Each commitment should record incident ID, audience and channel, absolute timestamp with timezone, primary owner and backup, authorized approver or escalation path, fact sources to use at that checkpoint, readiness status, and triggers requiring early release before the clock.
 
-Dùng UTC làm mốc lưu trữ chuẩn; khi hiển thị cho người nhận, ghi timezone và ngày rõ ràng. Ví dụ **2026-04-16T03:30:00Z** tương ứng **10:30 ICT** ngày 16/04/2026 tại Việt Nam.
+Store canonical timestamps in UTC; when displaying to recipients, state timezone and date clearly. For instance, **2026-04-16T03:30:00Z** equals **10:30 ICT** on April 16, 2026 in Vietnam.
 
-## 3. Thiết kế cadence theo tác động, không theo một con số mặc định
+## 3. Designing Cadence by Impact, Not One Default Number
 
-Không có một khoảng cập nhật phù hợp cho mọi dịch vụ và mọi incident. Một lỗi nhỏ, tác động giới hạn và ít thay đổi có thể dùng nhịp khác với outage rộng, rủi ro giao dịch hoặc hướng dẫn người dùng thay đổi liên tục.
+No single update interval fits every service and incident. A minor, bounded issue moving slowly needs a different rhythm than a broad outage with transaction risks and shifting guidance.
 
-### 3.1. Năm yếu tố cần đánh giá
+### 3.1. Five Factors to Evaluate
 
-**Mức tác động:** Bao nhiêu hành trình, vùng, tenant hoặc nhóm người dùng có thể bị ảnh hưởng? Hậu quả có thể khiến người dùng mất khả năng giao dịch, mất quyền truy cập hoặc đưa ra quyết định sai không?
+**Impact level:** How many journeys, regions, tenants, or user groups may be affected? Could consequences block transactions, lock out accounts, or cause bad decisions?
 
-**Độ khẩn và rủi ro:** Có hành động nào người dùng cần biết ngay để tránh thiệt hại? Có nghĩa vụ hợp đồng/pháp lý hoặc yêu cầu thông báo riêng không?
+**Urgency and risk:** Is there an action users must take immediately to avoid harm? Are there contractual/legal obligations or dedicated notice requirements?
 
-**Độ bất định:** Scope, transaction state, root cause, mitigation và recovery đã rõ tới đâu? Bằng chứng có thể thay đổi nhanh không?
+**Uncertainty:** How clear are scope, transaction state, root cause, mitigation, and recovery? Can evidence shift rapidly?
 
-**Tốc độ thay đổi:** Incident có nhiều event quan trọng liên tục hay đang ở giai đoạn điều tra kéo dài ít delta?
+**Rate of change:** Is the incident producing rapid material events, or sitting in a long investigation with few deltas?
 
-**Nhu cầu người nhận:** Người dùng cuối, merchant, partner API và enterprise admin có cùng nhu cầu cập nhật không? Kênh có thể tiếp cận họ không?
+**Audience needs:** Do end users, merchants, API partners, and enterprise admins need the same cadence? Can the channel reach them?
 
-### 3.2. Ma trận cadence tham khảo
+### 3.2. Reference Cadence Matrix
 
-| Điều kiện | Cách tổ chức nhịp | Điều cần tránh |
+| Condition | How to structure cadence | What to avoid |
 | --- | --- | --- |
-| Tác động rộng, hậu quả cao, scope thay đổi nhanh | Mốc ngắn theo incident policy, cộng event-driven update khi có thay đổi trọng yếu | Chờ đến bản tin định kỳ dù hướng dẫn cũ đã nguy hiểm. |
-| Tác động đáng kể, đang triển khai mitigation | Cập nhật khi có delta đã kiểm chứng và giữ checkpoint tiếp theo rõ | Mỗi thay đổi nội bộ nhỏ đều biến thành public update. |
-| Tác động giới hạn, ít thay đổi, đang điều tra | Cadence thưa hơn theo policy, nhưng vẫn giữ mốc đã hứa | Im lặng vô thời hạn vì chưa tìm thấy root cause. |
-| Đã mitigation, đang theo dõi ổn định | Mốc theo điều kiện monitoring và cam kết công bố | Đánh dấu Resolved chỉ vì metric nhất thời tốt. |
-| Chỉ còn một nhóm/partner bị ảnh hưởng | Tách audience hoặc component nếu phù hợp, cập nhật đúng nhóm | Gửi mọi update chi tiết cho toàn bộ người đăng ký. |
-| Kênh chính bị lỗi | Kích hoạt fallback theo policy, giữ một lịch nguồn chuẩn | Để người nhận tự tìm kênh khác mà không có thông tin. |
+| Broad impact, high consequence, fast-moving scope | Short intervals per incident policy, plus event-driven updates on material shifts | Waiting for the periodic slot while old advice is dangerous. |
+| Significant impact, mitigation deploying | Update on verified deltas and keep next checkpoint clear | Turning every minor internal step into a public update. |
+| Limited impact, slow change, investigating | Longer cadence per policy while honoring promised times | Indefinite silence while waiting for root cause. |
+| Mitigated, monitoring stability | Milestones tied to monitoring criteria and disclosure promises | Marking Resolved on a brief metric dip. |
+| Only one group/partner still affected | Narrow audience or components if suitable, update affected group | Blasting detailed updates to all subscribers. |
+| Primary channel broken | Activate fallback per policy, keep one canonical schedule | Letting recipients hunt for channels uninformed. |
 
-Bảng này giúp suy nghĩ, không đặt ra số phút cố định. Incident policy, service owner, Comms Lead và nghĩa vụ liên quan quyết định khoảng thời gian thực tế.
+This table guides thinking rather than prescribing fixed minute counts. Incident policy, service owner, Comms Lead, and obligations determine real intervals.
 
-### 3.3. Severity không tự quyết định cadence
+### 3.3. Severity Alone Does Not Decide Cadence
 
-Severity là đầu vào quan trọng nhưng không phải công thức duy nhất. Một incident SEV-2 có thể ảnh hưởng một partner với nghĩa vụ cập nhật cụ thể; một lỗi hiển thị ít nghiêm trọng hơn nhưng thay đổi nhanh có thể cần thông tin sớm để người dùng tránh hành động sai.
+Severity is a key input, not the sole formula. A SEV-2 incident might hit a partner with specific contractual update obligations; a narrower display bug shifting fast might still need prompt notices to stop bad user actions.
 
-Hãy xác định **cadence cho từng audience/kênh** dựa trên tác động và cam kết. Không suy “SEV-1 thì luôn 15 phút” nếu tổ chức chưa quy định như vậy.
+Set **cadence per audience/channel** based on impact and commitments. Never assume "SEV-1 always means 15 minutes" unless policy defines that rule.
 
-### 3.4. Cadence bên ngoài và nhịp kỹ thuật có thể khác
+### 3.4. External Cadence and Internal Tempo Can Differ
 
-Nhóm kỹ thuật có thể kiểm tra metric mỗi phút, IC cập nhật SITREP theo một nhịp, còn status page công bố theo mốc khác. Không phải mọi lần refresh dashboard đều cần một public update. Nhưng Comms phải nhận được **event quan trọng đủ sớm** để đánh giá xem có cần thông báo ngay hay không.
+Engineers inspect metrics every minute, the IC updates SITREPs on one rhythm, and the status page updates on another. Not every dashboard refresh warrants a public update. However, Comms must receive **major events early enough** to evaluate whether an immediate update is needed.
 
-Tạo cầu nối rõ giữa nhịp điều phối nội bộ và nhịp thông tin bên ngoài; không để Comms chỉ biết incident đổi trạng thái khi người dùng đã báo.
+Bridge internal coordination tempo with external comms schedules so Comms never learns about a state flip from user complaints.
 
-## 4. Lập lịch cập nhật có thể thực hiện được
+## 4. Building an Actionable Update Schedule
 
-Một lịch tốt không chỉ ghi giờ. Nó gắn với người, nguồn, kênh và trạng thái công việc.
+A good schedule lists more than clocks—it binds owners, sources, channels, and work states.
 
-### 4.1. Mẫu update schedule
+### 4.1. Update Schedule Template
 
 ```yaml
 incident_id: INC-20260416-0042
@@ -145,7 +145,7 @@ commitments:
     owner: comms-lead-a
     backup: comms-lead-b
     source_sitrep: SITREP-06
-    purpose: "Xác nhận tác động ban đầu và phạm vi đã biết"
+    purpose: "Confirm initial impact and known scope"
     status: PUBLISHED
     published_at: "2026-04-16T02:59:00Z"
   - update_id: EXT-02
@@ -153,8 +153,8 @@ commitments:
     display_time: "10:30 ICT"
     owner: comms-lead-a
     backup: comms-lead-b
-    source_sitrep: "SITREP mới nhất tại checkpoint"
-    purpose: "Cập nhật delta hoặc xác nhận chưa có kết luận mới"
+    source_sitrep: "Latest SITREP at checkpoint"
+    purpose: "Share delta or confirm no new findings"
     status: PLANNED
     published_at: null
 next_update:
@@ -163,249 +163,249 @@ next_update:
   owner_acknowledged: true
 ```
 
-Đây là cấu trúc minh họa, không phải schema bắt buộc của công cụ. Điều quan trọng là có một bản ghi nguồn duy nhất cho cam kết và lịch sử thực tế.
+This structure is illustrative, not a mandatory tool schema. What matters is keeping one canonical source tracking commitments and actual history.
 
-### 4.2. Phân biệt planned, due và published
+### 4.2. Separating Planned, Due, and Published
 
-- **PLANNED:** mốc đã được tạo, có owner.
-- **DRAFTING:** nội dung đang được chuẩn bị.
-- **PENDING_REVIEW:** chờ kiểm chứng hoặc phê duyệt.
-- **APPROVED:** đúng phiên bản và phạm vi đã được người có quyền duyệt.
-- **PUBLISHED:** nội dung đã thực sự xuất hiện trên kênh.
-- **VERIFIED_VISIBLE:** đã kiểm tra góc nhìn người nhận.
-- **MISSED / DELAYED:** không giữ được mốc và cần xử lý theo quy trình.
+- **PLANNED:** milestone created with owner.
+- **DRAFTING:** copy in preparation.
+- **PENDING_REVIEW:** awaiting fact check or approval.
+- **APPROVED:** exact version and scope approved by authority.
+- **PUBLISHED:** copy visibly live on the channel.
+- **VERIFIED_VISIBLE:** checked from recipient perspective.
+- **MISSED / DELAYED:** milestone missed, requiring workflow handling.
 
-Không đánh dấu PUBLISHED chỉ vì đã soạn xong, bấm nút nhưng chưa biết kết quả, hoặc lên lịch gửi. Nếu provider trả timeout, cần kiểm tra history/update ID trước khi retry.
+Never mark `PUBLISHED` just because drafting finished, a button was clicked with unknown outcome, or a send was scheduled. If a provider times out, check history/update ID before retrying.
 
-### 4.3. Owner phải ACK cam kết
+### 4.3. Owners Must ACK Commitments
 
-Comms Lead giao một update cho Writer hoặc người trực. Người nhận cần xác nhận đã nhận trách nhiệm, hiểu audience, mốc và nguồn. Nếu không ACK hoặc sắp rời ca, chuyển cho backup theo cơ chế đã định nghĩa.
+Comms Lead assigns an update to a Writer or on-call responder. The assignee must ACK responsibility, audience, milestone, and source. If unacknowledged or shifting off duty, hand off to backup via defined workflows.
 
-Một lịch có tên owner nhưng không có người thực sự nhận việc chỉ là kế hoạch trên giấy.
+A schedule listing an owner who never accepted the task exists only on paper.
 
-## 5. Quy trình cho một lần cập nhật định kỳ
+## 5. Workflow for a Periodic Update
 
-Mỗi checkpoint nên có một chu trình nhỏ, có thể thực hiện lặp lại trong suốt incident.
+Each checkpoint should follow a compact, repeatable mini-cycle throughout the incident.
 
-### 5.1. Sáu bước trước giờ cam kết
+### 5.1. Six Steps Before the Committed Clock
 
-1. **Refresh source:** lấy SITREP/impact snapshot mới nhất và ghi thời điểm dữ kiện có hiệu lực.
-2. **Compare delta:** xác định điều gì thay đổi, không thay đổi, chưa quan sát được hoặc đang mâu thuẫn.
-3. **Draft:** viết impact, current state, action/uncertainty, guidance nếu có và next update.
-4. **Verify:** reviewer kiểm tra claim và hướng dẫn; Comms kiểm tra phạm vi/kênh.
-5. **Approve:** người có thẩm quyền chốt phiên bản và audience.
-6. **Publish and verify:** đăng, kiểm tra hiển thị, ghi thời điểm thực tế và provider ID, đồng bộ Support.
+1. **Refresh source:** pull latest SITREP/impact snapshot and note fact validity time.
+2. **Compare delta:** identify what changed, stayed the same, went unobserved, or conflicts.
+3. **Draft:** state impact, current state, actions/uncertainty, guidance if any, and next update.
+4. **Verify:** reviewers vet claims and guidance; Comms verifies scope/channel.
+5. **Approve:** authorized role locks version and audience.
+6. **Publish and verify:** post, check live display, log actual timestamp and provider ID, sync Support.
 
-### 5.2. Quy trình cần bắt đầu trước deadline
+### 5.2. Start Prep Before the Deadline
 
-Không đợi đến đúng phút mới mở SITREP và bắt đầu viết. Lập một khoảng chuẩn bị nội bộ trước giờ công bố để có thời gian xác minh và phê duyệt. Khoảng chuẩn bị tùy độ phức tạp, policy và kênh.
+Never open the SITREP at the exact deadline minute to start writing. Build an internal buffer ahead of publication for verification and approval. Buffer size depends on complexity, policy, and channel.
 
-Ví dụ mốc 10:30 ICT:
+Example for a 10:30 ICT milestone:
 
-| Thời điểm nội bộ (minh họa) | Công việc |
+| Internal time (illustrative) | Activity |
 | --- | --- |
-| 10:10 | Comms nhắc owner và lấy snapshot mới. |
-| 10:15 | Writer so sánh delta và tạo draft. |
-| 10:20 | Technical/Business reviewer kiểm tra claims. |
-| 10:24 | Comms rà audience, ngôn ngữ, kênh và mốc tiếp. |
-| 10:27 | Approver chốt bản. |
-| 10:30 | Publisher đăng và xác minh hiển thị. |
-| Sau publish | Support nhận delta và Scribe ghi audit. |
+| 10:10 | Comms pings owner and pulls fresh snapshot. |
+| 10:15 | Writer compares delta and creates draft. |
+| 10:20 | Technical/Business reviewers verify claims. |
+| 10:24 | Comms checks audience, language, channel, and next milestone. |
+| 10:27 | Approver locks version. |
+| 10:30 | Publisher posts and verifies live display. |
+| Post-publish | Support gets delta; Scribe records audit. |
 
-Đây là ví dụ lập kế hoạch, không phải SLA. Nếu review chuyên biệt cần lâu hơn, phải thiết kế quy trình sớm hơn hoặc escalation phù hợp.
+This is planning illustration, not an SLA. If specialist reviews take longer, start earlier or prepare proper escalations.
 
-### 5.3. Chuẩn bị trước một “no-new-finding template”
+### 5.3. Pre-Build a "No-New-Finding Template"
 
-Khi chưa có delta, người soạn không phải nghĩ lại từ đầu. Có thể dùng cấu trúc:
+When no delta appears, writers should not start from scratch. Use a structure covering:
 
-- Tác động hiện đã xác minh vẫn là gì?
-- Nhóm đã kiểm tra thêm điều gì?
-- Kết quả hiện tại: chưa có kết luận mới, chưa đủ dữ liệu hay chưa có thay đổi đã xác minh?
-- Công việc tiếp theo và nguồn nào đang được kiểm tra?
-- Người dùng nên tiếp tục làm/không làm điều gì?
-- Mốc cập nhật tiếp theo?
+- What verified impact still holds?
+- What additional checks did the team run?
+- Current outcome: no new findings, insufficient data, or no verified changes?
+- Next work and which sources are under inspection?
+- What should users continue doing or avoiding?
+- Next update milestone?
 
-Template giúp tiết kiệm thời gian, nhưng từng câu vẫn phải được đối chiếu nguồn hiện hành.
+Templates save time, yet every sentence must still be checked against current sources.
 
-## 6. Viết bản cập nhật khi chưa có kết luận mới
+## 6. Writing Updates When There Are No New Findings
 
-Đây là kỹ năng trọng tâm. “Chưa có kết luận mới” không phải một câu kết thúc; cần giải thích **giới hạn của hiểu biết và bước tiếp theo**.
+This is a core skill. "No new findings" is not a one-line dead end; it must explain **the bounds of current knowledge and next steps**.
 
-### 6.1. Cấu trúc bốn phần
+### 6.1. Four-Part Structure
 
-**IMPACT STILL VALID:** nhắc lại tác động đã xác minh, chỉ trong phạm vi còn đúng.
+**IMPACT STILL VALID:** restate verified impact strictly within still-accurate bounds.
 
-**WHAT WE CHECKED:** nêu loại kiểm tra hoặc hành trình đã xem xét ở mức có ích cho người đọc.
+**WHAT WE CHECKED:** summarize tests or journeys inspected at a level useful to readers.
 
-**WHAT REMAINS UNKNOWN / WHAT HAPPENS NEXT:** nói rõ điều chưa thể kết luận và công việc đang tiếp tục.
+**WHAT REMAINS UNKNOWN / WHAT HAPPENS NEXT:** clarify what remains inconclusive and active work underway.
 
-**NEXT UPDATE:** nhắc lại mốc tiếp theo, kênh và timezone.
+**NEXT UPDATE:** restate next milestone, channel, and timezone.
 
-### 6.2. Mẫu no-new-finding
+### 6.2. No-New-Finding Template
 
 ```text
 [NO NEW FINDING — DRAFT]
-Tình trạng gián đoạn khi hoàn tất thanh toán tại APAC vẫn đang được
-xử lý trong phạm vi đã thông báo. Các kiểm tra gần đây chưa cung cấp
-đủ bằng chứng để xác nhận trạng thái cuối cùng của mọi giao dịch
-có kết quả chưa rõ. Nhóm tiếp tục đối soát dữ liệu liên quan và
-theo dõi hành trình Checkout. Chúng tôi sẽ cập nhật tiếp vào
-<ngày, giờ và múi giờ> tại <kênh chính thức>.
+The disruption affecting payment completion in APAC remains under
+active handling within the previously reported scope. Recent checks
+have not yet provided sufficient evidence to confirm the final status
+of all transactions with unclear outcomes. Teams continue reconciling
+related records and monitoring the Checkout journey. We will provide
+our next update at <date, time, and timezone> on <official channel>.
 ```
 
-Mẫu này có giá trị vì nó xác nhận tình trạng trước vẫn còn hiệu lực theo phạm vi đã biết, không giả vờ có tiến triển mới, nêu điều chưa thể kết luận, cho người nhận biết nhóm vẫn có hoạt động kiểm chứng cụ thể và giữ mốc thông tin tiếp theo.
+This template adds value by confirming prior scope still holds, avoiding fake progress, stating what stays inconclusive, showing concrete ongoing verification, and preserving the next update milestone.
 
-### 6.3. Mẫu khi kiểm tra thêm nhưng chưa giải quyết được mâu thuẫn
+### 6.3. Template When Additional Checks Leave Conflicts Unresolved
 
 ```text
 [CONFLICTING EVIDENCE — DRAFT]
-Một số chỉ số kỹ thuật đã cải thiện, nhưng các phép kiểm tra
-trải nghiệm Checkout vẫn chưa đồng nhất giữa các nền tảng.
-Vì vậy, chúng tôi chưa xác nhận dịch vụ đã phục hồi hoàn toàn.
-Nhóm đang tiếp tục kiểm tra các luồng còn lỗi và sẽ cập nhật
-tình hình vào <mốc có timezone>.
+Some technical metrics have improved, while Checkout experience
+checks remain inconsistent across platforms. Accordingly, we have
+not yet confirmed full service recovery. Teams continue verifying
+remaining failing flows and will provide a status update at
+<time with timezone>.
 ```
 
-Đây là bản cập nhật có thông tin mới: **các nguồn chưa đồng thuận**. Không chọn riêng nguồn thuận lợi nhất để tạo kết luận.
+This is a real new update: **sources do not yet agree**. Never cherry-pick only the most favorable signal to claim recovery.
 
-### 6.4. Mẫu khi chưa thể quan sát do monitoring thiếu
+### 6.4. Template When Monitoring Gaps Prevent Observation
 
 ```text
 [OBSERVABILITY GAP — DRAFT]
-Chúng tôi chưa có đủ dữ liệu mới để xác nhận phạm vi ảnh hưởng
-đã thay đổi. Nhóm đang khôi phục khả năng kiểm tra và đối chiếu
-các báo cáo hỗ trợ liên quan. Tình trạng cuối cùng của dịch vụ
-vẫn đang được xác minh. Chúng tôi sẽ cập nhật tiếp vào <mốc>.
+We do not yet have sufficient fresh data to confirm whether the
+impact scope has changed. Teams are restoring verification visibility
+and cross-checking related support reports. Final service status
+remains under verification. Next update: <milestone>.
 ```
 
-Không viết “không có thêm ảnh hưởng” khi monitoring đang mất dữ liệu. **Không quan sát được không có nghĩa là không xảy ra.**
+Never write "no additional impact" while monitoring is blind. **Unobserved does not mean unoccurring.**
 
-### 6.5. Mẫu khi chưa có ETA
+### 6.5. Template When No ETA Exists
 
 ```text
-Hiện chúng tôi chưa có thời điểm khôi phục đáng tin cậy để công bố.
-Đội ngũ đang tiếp tục điều tra và đánh giá các biện pháp phù hợp.
-Chúng tôi sẽ cung cấp bản cập nhật tiếp theo vào <mốc và timezone>.
+We do not yet have a reliable recovery time to share.
+Teams continue investigating and evaluating appropriate mitigations.
+We will provide the next update at <milestone and timezone>.
 ```
 
-Đừng dùng “sắp khắc phục” hoặc “chỉ còn một chút nữa” nếu không có cơ sở.
+Avoid "fixing soon" or "almost done" without evidence.
 
-### 6.6. Những câu cần tránh
+### 6.6. Phrases to Avoid
 
-| Câu không phù hợp | Vấn đề | Cách viết tốt hơn |
+| Unhelpful phrase | Problem | Better phrasing |
 | --- | --- | --- |
-| “Không có gì mới.” | Không cho biết tác động, kiểm tra và bước tiếp theo. | Nêu tình trạng hiện tại, điều đã kiểm tra, điều chưa rõ và mốc tiếp. |
-| “Chúng tôi vẫn đang điều tra.” lặp nhiều lần | Không phân biệt các checkpoint hoặc giới hạn hiểu biết. | Nêu phần điều tra đang tiếp tục và loại kết quả chưa thể xác nhận. |
-| “Không có thêm khách hàng bị ảnh hưởng.” khi telemetry lỗi | Biến thiếu quan sát thành kết luận phủ định. | “Chưa đủ dữ liệu mới để xác nhận phạm vi có thay đổi hay không.” |
-| “Dịch vụ sẽ sớm hoạt động.” | Tạo kỳ vọng không có ETA. | “Chưa có ETA được xác nhận; lần cập nhật tiếp theo là…” |
-| “Không thay đổi gì.” khi mitigation vừa triển khai | Bỏ qua sự kiện kỹ thuật, nhưng có thể chưa biết hiệu quả. | “Biện pháp đã được triển khai; hiệu quả đang được đánh giá.” |
-| “Chúng tôi sẽ thông báo khi có tin.” | Không giữ mốc cụ thể. | Đưa thời điểm cập nhật tiếp theo có timezone. |
-| “Đội ngũ đang làm việc rất chăm chỉ.” | Nói về nỗ lực thay vì tình trạng có ích. | Nêu công việc đang kiểm tra ở mức người nhận cần biết. |
-| “Mọi thứ vẫn ổn ngoài phần bị lỗi.” | Mơ hồ và có thể mở rộng phủ định. | Chỉ nêu phạm vi đã quan sát và giới hạn kiểm tra. |
+| "Nothing new." | Gives no impact, checks, or next steps. | State current state, what was checked, what remains unclear, next milestone. |
+| Repeating "We are still investigating." | Fails to distinguish checkpoints or limits of knowledge. | Specify which investigation continues and which outcomes stay unconfirmed. |
+| "No additional customers affected" during telemetry outage | Turns missing observability into negative conclusion. | "Insufficient fresh data to confirm whether scope changed." |
+| "Service will return shortly." | Creates an ungrounded ETA expectation. | "No confirmed ETA yet; next update at…" |
+| "No changes" right after deploying mitigation | Ignores technical action even if effect is unmeasured. | "Mitigation deployed; effectiveness under assessment." |
+| "We will update when we have news." | Drops concrete scheduling. | Give specific next update time with timezone. |
+| "Teams are working very hard." | Talks about effort rather than useful status. | State concrete checks underway at reader-relevant detail. |
+| "Everything else is fine aside from the error." | Vague and risks sweeping negative claims. | State strictly observed scope and check limits. |
 
-## 7. Phân biệt “không có phát hiện mới” với “không có thay đổi”
+## 7. Distinguishing "No New Findings" from "No Change"
 
-Hai câu có vẻ giống nhau nhưng khác về mặt bằng chứng.
+These sound similar yet carry different evidentiary meanings.
 
-- **Không có phát hiện mới:** điều tra chưa tìm được kết luận mới. Có thể nhóm đã thử nhiều giả thuyết nhưng chưa đủ chứng cứ.
-- **Không có thay đổi được xác minh:** tình trạng công bố vẫn như trước; các nguồn hiện tại chưa chứng minh một delta.
-- **Không có thay đổi thực tế:** có bằng chứng cho thấy impact/metrics không đổi trong một khoảng quan sát cụ thể.
-- **Không có dữ liệu mới:** nguồn quan sát chưa cung cấp dữ liệu hoặc không đủ coverage.
-- **Không có thêm ảnh hưởng:** kết luận cần bằng chứng đủ rộng; không được suy ra từ việc không có ticket mới.
+- **No new findings:** investigation has not reached new conclusions. Multiple hypotheses may have been tested without conclusive proof.
+- **No verified change:** published state remains unchanged; current sources prove no delta.
+- **No actual change:** evidence confirms impact/metrics stayed steady across an observed window.
+- **No fresh data:** observability sources lack recent data or sufficient coverage.
+- **No additional impact:** requires broad evidence; never infer solely from zero new tickets.
 
-### 7.1. Bảng chọn câu chữ
+### 7.1. Wording Selection Table
 
-| Tình hình thực tế | Câu nội bộ đúng | Cách công bố có thể dùng |
+| Actual situation | Accurate internal phrasing | Usable external phrasing |
 | --- | --- | --- |
-| Điều tra chưa xác định root cause | No new root-cause finding | “Nguyên nhân vẫn đang được điều tra.” |
-| Metric và user journey không đổi trong cửa sổ đo | No verified impact delta in window | “Chưa ghi nhận thay đổi được xác minh trong phạm vi kiểm tra gần đây.” |
-| Monitoring bị gián đoạn | No fresh observation | “Chưa có đủ dữ liệu mới để xác nhận tình trạng đã thay đổi.” |
-| Mitigation đã chạy nhưng chưa đo được effect | Action executed, outcome pending | “Biện pháp đã được triển khai; hiệu quả đang được đánh giá.” |
-| Nguồn kỹ thuật và CS mâu thuẫn | Conflicting observations | “Chúng tôi đang đối chiếu các báo cáo và phép kiểm tra chưa đồng nhất.” |
-| Chưa có ETA | Recovery timing unknown | “Chưa có thời điểm khôi phục được xác nhận.” |
+| Investigation has not identified root cause | No new root-cause finding | "Root cause remains under investigation." |
+| Metrics and user journeys steady in window | No verified impact delta in window | "No verified changes observed within recent checks." |
+| Monitoring disrupted | No fresh observation | "Insufficient fresh data to confirm whether status changed." |
+| Mitigation ran, effect unmeasured | Action executed, outcome pending | "Mitigation deployed; effectiveness under evaluation." |
+| Technical metrics and CS reports conflict | Conflicting observations | "We are reconciling inconsistent checks and reports." |
+| No ETA yet | Recovery timing unknown | "No confirmed recovery time yet." |
 
-### 7.2. Đừng tự động dùng câu “không có thêm ảnh hưởng”
+### 7.2. Do Not Automatically Say "No Additional Impact"
 
-Để khẳng định không có thêm người dùng bị ảnh hưởng, cần biết nguồn nào quan sát, vùng nào được bao phủ, khoảng thời gian nào, có blind spot hay không và định nghĩa “bị ảnh hưởng” là gì. Nếu không có cơ sở, hãy giữ câu chữ ở mức “chưa ghi nhận trong phạm vi quan sát” hoặc “đang xác minh”.
+Claiming no extra users are affected requires knowing which sources observe, which regions are covered, over what window, any blind spots, and how "affected" is defined. Without that basis, stay at "not observed within monitored scope" or "under verification."
 
-## 8. Event-driven update và lịch định kỳ cùng tồn tại
+## 8. Event-Driven Updates and Periodic Schedules Coexisting
 
-Một incident có thể phát sinh event quan trọng trước mốc đã hứa. Người nhận cần biết sớm nếu event làm thay đổi hành động hoặc kỳ vọng.
+Material events can arise before the promised clock. Recipients need early word if events alter actions or expectations.
 
-### 8.1. Trigger phát sớm
+### 8.1. Early-Send Triggers
 
-Cân nhắc event-driven update khi:
+Consider an event-driven update when:
 
-- Tác động lan sang sản phẩm, vùng hoặc nhóm mới.
-- Tác động tăng đáng kể hoặc xuất hiện nguy cơ an toàn/dữ liệu.
-- Hướng dẫn người dùng trước đó không còn an toàn hoặc cần thay đổi.
-- Mitigation đã thực thi và có kết quả đủ chắc để công bố.
-- Dịch vụ phục hồi một phần hoặc tái phát.
-- Một tuyên bố trước đó cần correction.
-- Kênh chính hỏng và người nhận cần biết đường truy cập khác.
-- Có nghĩa vụ hoặc yêu cầu thông báo theo policy/hợp đồng.
+- Impact spreads to new products, regions, or groups.
+- Impact spikes sharply or data/safety risks appear.
+- Prior user guidance becomes unsafe or changes.
+- Mitigation executes with sufficiently clear results to announce.
+- Service partially recovers or recurs.
+- A prior statement needs correction.
+- Primary channels break and users need alternate links.
+- Policy/contractual notification obligations fire.
 
-Không cần phát một update bên ngoài cho mọi thay đổi nội bộ như một giả thuyết mới chưa được xác minh hoặc một lệnh kỹ thuật không ảnh hưởng điều người dùng cần biết.
+Do not publish external updates for every internal event like a fresh unverified hypothesis or an internal command invisible to user needs.
 
-### 8.2. Event update không tự động xóa mốc định kỳ
+### 8.2. Event Updates Do Not Automatically Cancel Scheduled Milestones
 
-Một lỗi thường gặp: đã phát update lúc 10:15 vì mitigation có tiến triển, rồi Comms cho rằng mốc 10:30 đã được “thay thế” mà không nói gì thêm.
+Common mistake: publishing an update at 10:15 on mitigation progress, then Comms assumes the promised 10:30 slot was "replaced" without saying anything.
 
-Cách xử lý nên được định nghĩa trước:
+Define handling beforehand:
 
-- Mặc định giữ mốc 10:30 nếu đó là cam kết với người nhận.
-- Nếu event update đã trả lời đầy đủ và policy cho phép dời checkpoint, thông báo rõ mốc tiếp theo mới.
-- Nếu không chắc, giữ lịch cũ; bản 10:30 có thể ngắn và xác nhận tình trạng tại thời điểm đó.
-- Không tự bỏ mốc chỉ vì vừa đăng một bản khác.
+- Default to keeping 10:30 if promised to recipients.
+- If the event update satisfies the window and policy allows shifting checkpoints, explicitly state the new next milestone.
+- When unsure, keep the old slot; the 10:30 update can be brief confirming current state.
+- Never silently drop a promised milestone simply because another notice went out.
 
-### 8.3. Ví dụ lịch có event xen giữa
+### 8.3. Example Schedule with Interleaved Events
 
-| Giờ ICT | Loại | Nội dung |
+| Time ICT | Type | Content |
 | --- | --- | --- |
-| 10:00 | Scheduled | Tác động Checkout vẫn đang được xác minh; next update 10:30. |
-| 10:12 | Event-driven | Phạm vi mở rộng sang Mobile; phát thông báo sớm theo approval. |
-| 10:30 | Scheduled | Xác nhận tình trạng Mobile vẫn đang kiểm tra, không có kết luận recovery mới. |
-| 10:47 | Event-driven | Hướng dẫn kiểm tra giao dịch thay đổi sau khi Payments xác nhận. |
-| 11:00 | Scheduled | Tóm tắt impact và hướng dẫn hiện hành, mốc tiếp theo. |
+| 10:00 | Scheduled | Checkout impact under verification; next update 10:30. |
+| 10:12 | Event-driven | Scope expands to Mobile; early notice issued per approval. |
+| 10:30 | Scheduled | Confirm Mobile remains under check, no new recovery conclusion. |
+| 10:47 | Event-driven | Transaction check guidance changes after Payments confirmation. |
+| 11:00 | Scheduled | Summarize impact, current guidance, and next milestone. |
 
-Bảng chỉ minh họa logic, không phải cadence chung. Mỗi mốc phải có nội dung, quyền và owner thực tế.
+This table illustrates logic, not universal cadence. Each slot needs real content, authority, and an owner.
 
-## 9. Khi không thể giữ mốc đã cam kết
+## 9. When a Committed Milestone Cannot Be Kept
 
-Có thể xảy ra reviewer chưa trả lời, dữ liệu không cập nhật, status page provider lỗi hoặc nội dung cần review chuyên biệt. Không được im lặng và cũng không được phát bản chưa đủ điều kiện chỉ để đúng giờ.
+Reviewers may miss replies, data may lag, the status page provider may fail, or specialist review may be required. Neither silence nor sending unverified copy just to hit the clock is acceptable.
 
-### 9.1. Phát hiện nguy cơ trễ trước deadline
+### 9.1. Spotting Delay Risk Early
 
-Owner nên báo sớm cho Comms Lead khi chưa có SITREP đủ mới, reviewer/approver chưa ACK, claim quan trọng có mâu thuẫn, kênh publish không sẵn sàng, audience hoặc nội dung cần đánh giá lại, hoặc người trực sắp chuyển ca và chưa có backup nhận trách nhiệm.
+Owners should flag Comms Lead early when no fresh SITREP exists, reviewers/approvers have not ACKed, key claims conflict, publishing channels fail, audience or copy needs re-evaluation, or an on-call shift ends without backup takeover.
 
-Comms Lead kích hoạt backup/escalation theo policy và chuẩn bị một bản ngắn **chỉ chứa facts đã xác minh**, nếu có thể được duyệt đúng quy trình.
+Comms Lead triggers backup/escalation per policy and prepares a short update **containing strictly verified facts**, if properly approvable.
 
-### 9.2. Mẫu thông báo khi cần dời mốc
+### 9.2. Timing-Shift Notice Template
 
 ```text
 [UPDATE TIMING NOTICE — DRAFT]
-Chúng tôi cần thêm thời gian để kiểm tra thông tin trước khi
-cung cấp bản cập nhật tiếp theo. Tình trạng ảnh hưởng đã thông báo
-vẫn đang được xử lý; hiện chưa có kết luận mới đủ cơ sở để công bố.
-Chúng tôi sẽ cập nhật tiếp vào <thời điểm mới, ngày và timezone>.
+We need additional time to verify details before providing our
+next update. The previously reported impact remains under active
+handling; there are no sufficiently verified new conclusions to share.
+We will provide our next update at <new time, date, and timezone>.
 ```
 
-Chỉ dùng câu “tình trạng vẫn đang…” khi nguồn hiện hành xác nhận điều đó. Nếu chưa thể xác minh tình trạng do monitoring lỗi, phải nói rõ giới hạn.
+Only use "impact remains…" when current sources confirm it. If status cannot be verified due to broken monitoring, state that limit clearly.
 
-### 9.3. Nếu không biết khi nào có thể cập nhật tiếp
+### 9.3. When Even the Next Update Time Is Uncertain
 
-Đây là tình huống khó, nhưng không nên hứa một mốc tùy tiện. Cần:
+This is tough, yet never invent an arbitrary milestone. Instead:
 
-1. Kích hoạt IC/Comms Lead và backup.
-2. Xác định điều gì đang ngăn cản update: dữ liệu, quyền, kênh hay người.
-3. Chọn một mốc **checkpoint nội bộ** để đánh giá lại blocker.
-4. Nếu có thể, phát một thông báo ngắn được duyệt nói rõ chưa thể đưa ra giờ tiếp theo và nơi theo dõi.
-5. Định nghĩa trigger để thông tin lại ngay khi có nguồn/kênh hoạt động.
-6. Ghi lại ai đang sở hữu việc khôi phục cadence.
+1. Engage IC/Comms Lead and backups.
+2. Identify what blocks updating: data, authority, channel, or staffing.
+3. Set an **internal checkpoint** to reassess the blocker.
+4. If possible, publish a brief approved notice explaining timing is pending and where to watch.
+5. Define triggers to update immediately once sources/channels recover.
+6. Log who owns restoring cadence.
 
-Không để câu “chúng tôi sẽ cập nhật khi có thông tin” trở thành một cam kết vô thời hạn không có owner.
+Never let "we will update when we have info" turn into an ownerless, open-ended promise.
 
-### 9.4. Mẫu escalation khi approver chưa phản hồi
+### 9.4. Escalation Template When Approver Has Not Replied
 
 ```text
 [COMMS ESCALATION — INTERNAL]
@@ -416,106 +416,106 @@ Current state: PENDING_APPROVAL; not published.
 Blocker: Authorized approver has not ACKed; reviewer facts are ready.
 Verified: Impact scope and current user-facing symptom as of 03:20Z.
 Unknown: Final transaction state and recovery ETA.
-Request: Backup approver with delegated authority to review this version/scope.
+Request: Authorized backup approver to review this version/scope.
 Owner: @comms-lead; backup: @comms-backup.
 Do not: Mark PUBLISHED or bypass approval.
 Next internal checkpoint: <time>; delay notice owner: <name>.
 Audit: <incident> <approval-record> <message-version>.
 ```
 
-### 9.5. Không bù một lần trễ bằng nhiều update rời rạc
+### 9.5. Do Not Compensate for One Delay with Scattered Rapid Updates
 
-Khi đã trễ, có thể muốn gửi liên tục nhiều bản để “bù”. Thay vào đó, xác định một thông điệp rõ về tình trạng và mốc mới, đồng bộ các kênh để không phát phiên bản khác nhau, đánh giá cadence còn lại và ghi nguyên nhân trễ để sửa cơ chế owner/backup/review.
+After slipping, teams feel tempted to fire multiple rapid updates to "make up." Instead, align on one clear update covering status and next milestone, sync channels to prevent divergence, review remaining cadence, and log delay causes to fix owner/backup/review gaps.
 
-## 10. Giữ cadence khi chưa có kết luận trong nhiều giờ
+## 10. Sustaining Cadence Over Multi-Hour Inconclusive Incidents
 
-Incident kéo dài có thể lặp lại nhiều checkpoint mà root cause chưa rõ. Cách cập nhật phải thay đổi theo **giá trị thông tin**, không phải cứ thay vài từ rồi gửi lại.
+Long incidents cross multiple checkpoints before root cause appears. Updates must evolve in **information value**, rather than swapping a few words and re-sending.
 
-### 10.1. Bốn loại giá trị có thể công bố
+### 10.1. Four Kinds of Publishable Value
 
-Ngay cả khi chưa có kết luận, một update có thể cung cấp:
+Even without conclusions, an update can provide:
 
-1. **Impact confirmation:** tác động trước đó vẫn còn trong phạm vi đã biết.
-2. **Investigation coverage:** nhóm đã kiểm tra thêm một luồng/vùng/loại client và nêu giới hạn kết quả.
-3. **Operational action:** mitigation đang được đánh giá, đã thực thi hoặc đang theo dõi, đúng trạng thái thực tế.
-4. **User guidance/expectation:** hướng dẫn hiện tại, điều cần tránh, kênh hỗ trợ và mốc tiếp.
+1. **Impact confirmation:** prior impact still holds within known scope.
+2. **Investigation coverage:** additional flows/regions/clients checked and limits of findings.
+3. **Operational action:** mitigation under evaluation, executed, or monitored, accurately stated.
+4. **User guidance/expectations:** active advice, actions to avoid, support channels, next milestone.
 
-Nếu không có giá trị mới, vẫn có thể xác nhận rằng **chưa có thay đổi được kiểm chứng** và giữ lịch. Không bịa “đã mở rộng điều tra” nếu không có căn cứ.
+When nothing new applies, still confirm **no verified changes yet** and keep the clock. Never invent "expanded investigation" without basis.
 
-### 10.2. Một chuỗi cập nhật dài nhưng không lặp rỗng
+### 10.2. A Long Update Chain Without Empty Repetition
 
-| Checkpoint | Thông tin có thể hữu ích | Tránh |
+| Checkpoint | Useful information | Avoid |
 | --- | --- | --- |
-| Đầu incident | Triệu chứng, scope ban đầu, đang điều tra, next update | Đoán nguyên nhân. |
-| Sau một vòng kiểm tra | Luồng nào đã kiểm tra, điều gì vẫn chưa rõ | Liệt kê tên máy/đội nội bộ. |
-| Khi nguồn mâu thuẫn | Nói chưa đủ cơ sở kết luận và đang đối chiếu | Chọn một nguồn có vẻ tích cực. |
-| Khi mitigation đang chạy | Phân biệt đang triển khai với đã thực thi | Nói “đã cải thiện” trước khi đo. |
-| Khi kết quả chưa đủ | Nêu rõ tiêu chí recovery chưa đạt trong phạm vi liên quan | Hứa “sắp xong”. |
-| Khi không có delta | Tóm tắt impact vẫn đúng, không có kết luận mới, mốc tiếp | Chỉ gửi “no change”. |
-| Khi đổi ca | Duy trì cùng nguồn, scope, owner và lịch | Để người nhận phải tìm lại lịch sử từ đầu. |
+| Incident start | Symptoms, initial scope, investigating, next update | Guessing cause. |
+| After one check cycle | Which flows were checked, what remains unclear | Listing hostnames/internal teams. |
+| When sources conflict | Note insufficient basis to conclude and reconciliation underway | Picking whichever source looks best. |
+| While mitigation runs | Separate deploying from executed | Saying "improved" before measuring. |
+| When results fall short | Note recovery criteria unmet in relevant scope | Promising "almost done." |
+| When no delta exists | Summarize valid impact, no new findings, next milestone | Sending bare "no change." |
+| Across shift change | Preserve shared sources, scope, owner, schedule | Forcing readers to re-read from start. |
 
-### 10.3. Ví dụ ba lần cập nhật không có kết luận root cause
+### 10.3. Example Three-Update Sequence Without Root Cause
 
 ```text
 10:00 ICT — UPDATE 1
-Checkout APAC đang gặp gián đoạn một phần. Nhóm đang xác định
-phạm vi và kiểm tra các giao dịch có kết quả chưa rõ.
-Cập nhật tiếp theo: 10:30 ICT.
+Checkout APAC is experiencing a partial disruption. Teams are
+determining scope and checking transactions with unclear outcomes.
+Next update: 10:30 ICT.
 
 10:30 ICT — UPDATE 2
-Các kiểm tra bổ sung chưa xác định được nguyên nhân cuối cùng.
-Tình trạng Checkout đã thông báo vẫn đang được xác minh; nhóm tiếp tục
-đối chiếu kết quả giữa API và trạng thái giao dịch. Chúng tôi chưa có
-ETA khôi phục. Cập nhật tiếp theo: 11:00 ICT.
+Additional checks have not yet identified the final root cause.
+Previously reported Checkout status remains under verification; teams
+continue reconciling API results and transaction states. We have no
+recovery ETA. Next update: 11:00 ICT.
 
 11:00 ICT — UPDATE 3
-Hiện chưa có kết luận mới đủ cơ sở để công bố. Các giao dịch có kết quả
-chưa rõ vẫn đang được đối soát theo quy trình; chúng tôi tiếp tục theo dõi
-hành trình Checkout và sẽ cập nhật tiếp lúc 11:30 ICT.
+There are no new substantiated conclusions to report at this time.
+Transactions with unclear outcomes remain under standard reconciliation;
+we continue monitoring the Checkout journey and will update next at 11:30 ICT.
 ```
 
-Các mốc và nội dung giả định. Nếu tình trạng thực tế thay đổi, không tiếp tục dùng câu cũ. Nếu đã có kết luận về root cause nhưng chưa đủ quyền công bố, nói về tác động và tiến độ được phép, không giả vờ rằng nhóm chưa tìm ra.
+Times and text are hypothetical. If real state shifts, drop old wording immediately. If root cause is known internally yet lacks disclosure clearance, state permitted impact and progress rather than pretending teams found nothing.
 
-## 11. Cadence khác nhau theo audience và kênh
+## 11. Different Cadences by Audience and Channel
 
-Một incident có thể có nhiều cam kết song song. Public status page, merchant email, private enterprise channel và Support không nhất thiết cần cùng nhịp hoặc cùng độ chi tiết.
+One incident can carry parallel schedules. Public status pages, merchant emails, private enterprise channels, and Support do not require identical intervals or detail levels.
 
-### 11.1. Ví dụ ma trận cadence theo audience
+### 11.1. Audience Cadence Matrix Example
 
-| Audience | Mục tiêu | Nội dung ưu tiên | Nhịp được quyết định bởi |
+| Audience | Goal | Priority content | What drives cadence |
 | --- | --- | --- | --- |
-| Người dùng cuối | Biết tính năng có hoạt động và cần làm gì | Impact, hướng dẫn an toàn, next update | Impact, policy công bố, mức độ người dùng cần hành động. |
-| Merchant/enterprise admin | Điều phối giao dịch/nhân viên/khách hàng | Scope tenant, transaction guidance đã duyệt, đầu mối | Hợp đồng, mức ảnh hưởng và nhịp làm việc của khách hàng. |
-| Partner API | Tránh retry/replay sai, vận hành tích hợp | Endpoint/region, semantics, backlog và technical contact | Mức ảnh hưởng tích hợp và nghĩa vụ partner. |
-| Customer Support | Trả lời nhất quán và chuyển case | Current state, macro, do/don't, escalation | Mỗi delta có thể làm thay đổi lời tư vấn. |
-| Nội bộ rộng | Giữ tổ chức phối hợp | State, impact, owner, next checkpoint | Incident command cadence và need-to-know. |
+| End users | Know whether features work and what to do | Impact, safe guidance, next update | Impact, disclosure policy, user action urgency. |
+| Merchant/enterprise admin | Coordinate transactions/staff/customers | Tenant scope, approved transaction advice, contacts | Contracts, impact level, customer operating rhythm. |
+| API partner | Avoid bad retries/replays, manage integration | Endpoint/region, semantics, backlog, technical contact | Integration impact and partner obligations. |
+| Customer Support | Consistent answers and case routing | Current state, macros, do/don't, escalations | Every delta that changes user advice. |
+| Broad internal | Keep organization aligned | State, impact, owner, next checkpoint | Incident command cadence and need-to-know. |
 
-Không lấy một bản public status page rồi mặc định đó là cập nhật đầy đủ cho đối tác hoặc support. Một số nhóm cần nhận delta riêng.
+Never take one public status page post and assume it suffices for partners or support. Certain groups require separate deltas.
 
-### 11.2. Một nguồn sự thật, nhiều bản thể hiện
+### 11.2. One Source of Truth, Multiple Representations
 
-Duy trì một incident update record với incident ID, thời điểm dữ kiện có hiệu lực và source SITREP, impact scope và component, claims đã xác minh/chưa xác minh, trạng thái xử lý và điều không được nói, next update commitment theo audience/channel, message version, approval, publisher và lịch sử.
+Maintain one incident update record capturing incident ID, fact validity time and source SITREP, impact scope and components, verified/unverified claims, handling status and prohibited statements, next update commitments by audience/channel, message version, approval, publisher, and history.
 
-Từ nguồn này, Comms có thể tạo các bản rút gọn khác nhau. Không tạo nhiều “nguồn trạng thái” độc lập khiến giờ và scope lệch nhau.
+From this source, Comms derives tailored summaries. Never maintain independent "status sources" whose clocks and scopes drift apart.
 
-### 11.3. Khi các audience có nghĩa vụ khác nhau
+### 11.3. When Audiences Carry Different Obligations
 
-Nếu hợp đồng yêu cầu cập nhật riêng, không dùng cadence public để thay thế. Nếu có yêu cầu Security/Privacy, xử lý qua quy trình chuyên biệt. Comms cần biết cam kết nào có deadline và owner tương ứng, nhưng không tự diễn giải nghĩa vụ pháp lý khi chưa có authority.
+If contracts mandate dedicated updates, never substitute public cadence. If Security/Privacy demands apply, use specialized workflows. Comms must track which commitments carry which deadlines and owners, without interpreting legal obligations lacking authority.
 
-## 12. Quản lý múi giờ và chuyển ca
+## 12. Timezone Management and Shift Handoffs
 
-Cam kết 10:30 có thể có nghĩa khác với người nhận ở vùng khác. Chuyển ca có thể làm mất owner nếu lịch chỉ ghi tên người trực trước.
+"10:30" means different dates/times across regions. Shift changes drop owners when schedules only list the outgoing responder.
 
-### 12.1. Quy tắc thời gian
+### 12.1. Time Rules
 
-- Lưu timestamp ở định dạng chuẩn có offset/UTC.
-- Hiển thị timezone rõ ràng, kèm ngày nếu có thể qua nửa đêm.
-- Khi nhiều vùng nhận tin, cân nhắc hiển thị UTC và giờ địa phương phù hợp.
-- Không viết “sáng mai” hoặc “cuối ngày” khi người nhận ở nhiều vùng.
-- Tách thời điểm dữ kiện có hiệu lực khỏi thời điểm publish và next update.
-- Nếu mốc thay đổi, công bố mốc mới rõ ràng và lưu mốc cũ trong audit.
+- Store timestamps in standard offset/UTC formats.
+- Display timezones explicitly, including dates across midnight.
+- For multi-region audiences, show UTC alongside relevant local times.
+- Never write "tomorrow morning" or "end of day" across timezones.
+- Separate fact validity time from publish time and next update time.
+- If milestones shift, announce new times clearly and keep old ones in audit logs.
 
-### 12.2. Mẫu lịch có nhiều vùng
+### 12.2. Multi-Region Schedule Example
 
 ```text
 Incident: INC-20260416-0042
@@ -528,130 +528,130 @@ Backup: @comms-global
 Audience: Public status + Merchant APAC
 ```
 
-Múi giờ trong ví dụ chỉ minh họa quy đổi cho ngày cụ thể; khi vận hành, dùng timezone database/nguồn thời gian chuẩn để xử lý DST và lịch vùng.
+Timezones here illustrate conversions for a specific date; operationally, use standard timezone databases to handle DST and regional rules accurately.
 
-### 12.3. Handoff không được làm reset cam kết
+### 12.3. Handoffs Must Not Reset Commitments
 
-Người nhận ca mới cần ACK mốc cập nhật kế tiếp và các deadline riêng, bản gần nhất đã phát và thời điểm dữ kiện, bản draft/approval đang mở, event trigger cần báo ngay, audience/kênh và owner Support, điều chưa biết và hướng dẫn hiện hành, backup approver/publisher.
+Incoming shifts must ACK next update milestones and dedicated deadlines, latest published version and fact timestamp, open drafts/approvals, event triggers requiring immediate alerts, audiences/channels and Support owners, unknowns and active guidance, and backup approvers/publishers.
 
-Không chuyển trách nhiệm bằng một tin nhắn “bạn tiếp tục nhé” mà không xác nhận người nhận đã hiểu lịch.
+Never hand off with a casual "take it from here" without confirming schedule comprehension.
 
-## 13. Đồng bộ status page, Support và kênh chủ động
+## 13. Syncing Status Page, Support, and Proactive Channels
 
-Mỗi kênh có thể có độ trễ phát hành khác nhau. Điều quan trọng là biết **kênh nào là nguồn chuẩn**, kênh nào đang stale và người nhận cần xem ở đâu.
+Channels experience varying publishing latencies. Know **which channel is canonical**, which are stale, and where readers should look.
 
-### 13.1. Kênh chuẩn và kênh phụ
+### 13.1. Canonical vs. Secondary Channels
 
-Xác định trước status page nào là canonical cho thông tin chung, private page nào dành cho khách hàng cụ thể, support macro nào phải đồng bộ sau mỗi delta, email/push nào được gửi theo audience plan, partner portal nào chứa hướng dẫn kỹ thuật và kênh fallback nào dùng khi canonical page lỗi.
+Pre-define which status page is canonical for general info, which private pages serve specific customers, which support macros sync after every delta, which email/push streams follow the audience plan, which partner portal holds technical advice, and which fallback channel takes over if canonical fails.
 
-Nếu một kênh không cập nhật kịp, không để nội dung cũ tiếp tục hướng dẫn hành động nguy hiểm. Gắn owner và trạng thái sync.
+If one channel lags, never leave stale copy advising unsafe actions. Assign an owner and sync state.
 
-### 13.2. Mẫu support delta khi không có kết luận mới
+### 13.2. Support Delta Template Without New Findings
 
 ```text
 [SUPPORT CADENCE DELTA] INC-20260416-0042 | 03:30Z
 Public status: No new verified recovery finding; Checkout APAC remains under review.
 What changed: No new conclusion; transaction reconciliation continues.
-Do not say: "Đã phục hồi" / "mọi timeout đều thất bại" / "retry an toàn".
-Customer guidance: Dùng secure support để kiểm tra đơn có kết quả chưa rõ.
+Do not say: "Recovered" / "all timeouts failed" / "safe to retry".
+Customer guidance: Use secure support to check orders with unclear outcomes.
 Next external update: 04:00Z (11:00 ICT).
 Macro: checkout-apac-v5; owner @support-lead (ACK).
 Source: SITREP-09 / claims-v6 / approved update EXT-05.
 ```
 
-Support cần biết “chưa có kết luận mới” là trạng thái đã được Comms xác nhận, không phải phỏng đoán của agent.
+Support needs to know "no new findings" is Comms-confirmed status, not agent guesswork.
 
-### 13.3. Khi kênh chủ động thất bại
+### 13.3. When Proactive Channels Fail
 
-Nếu email/push bounce hoặc status page provider lỗi, kiểm tra provider status trước khi retry; không đánh dấu đã gửi/đã đến khi chưa có evidence; kích hoạt fallback theo audience và policy; giữ nguyên message version hoặc xin approval lại nếu nội dung/kênh thay đổi; reconcile khi kênh chính phục hồi; không bỏ qua nhóm nhận có nghĩa vụ phải được thông báo.
+If email/push bounces or the status provider breaks, check provider status before retrying; do not mark sent/delivered without evidence; trigger fallbacks per audience and policy; keep message version intact or re-approve if content/channel shifts; reconcile once primary recovers; never drop groups carrying notification obligations.
 
-## 14. Khi update bị trễ hoặc bỏ lỡ
+## 14. When Updates Slip or Miss Deadlines
 
-Một lần miss deadline cần được xử lý như vấn đề điều phối, không phải che bằng cách sửa timestamp hoặc đăng một bản có thông tin chưa kiểm chứng.
+A missed deadline is a coordination issue to fix, never something to cover up by faking timestamps or publishing unverified claims.
 
-### 14.1. Phân loại nguyên nhân trễ
+### 14.1. Categorizing Delay Causes
 
-| Nguyên nhân | Hành động khắc phục |
+| Cause | Corrective action |
 | --- | --- |
-| Không có owner/ACK | Chỉ định DRI và backup ngay khi lập schedule. |
-| Writer bắt đầu quá muộn | Đặt internal checkpoint sớm hơn deadline. |
-| Thiếu nguồn SITREP | Chỉ định source owner và cách lấy snapshot. |
-| Reviewer/approver không phản hồi | Paging/backup chain có ủy quyền rõ. |
-| Nội dung thay đổi liên tục | Dùng freshness gate và phiên bản; phân biệt claim nào đổi. |
-| Kênh publish lỗi | Fallback đã được duyệt và kiểm tra trạng thái publish trước retry. |
-| Handoff không rõ | Bàn giao có ACK và lịch hiện hành. |
-| Review scope/pháp lý kéo dài | Xác định loại claim từ đầu và tách update impact-only nếu được phép. |
+| Missing owner/ACK | Assign DRI and backup immediately upon scheduling. |
+| Writer started too late | Set internal checkpoints earlier before deadlines. |
+| Missing SITREP source | Assign source owner and snapshot pull method. |
+| Reviewer/approver unresponsive | Clear delegated paging/backup chains. |
+| Content constantly shifting | Use freshness gates and versioning; isolate changing claims. |
+| Publishing channel failed | Approved fallback and pre-retry publish check. |
+| Unclear handoff | ACKed handoffs carrying active schedule. |
+| Prolonged scope/legal review | Classify claim types early; split impact-only updates if permitted. |
 
-### 14.2. Thông báo sau khi đã lỡ mốc
+### 14.2. Reporting After Missing a Milestone
 
-Nếu đã qua deadline mà chưa gửi, phát thông báo timing theo policy ngay khi có nội dung được phép. Không ghi ngược thời điểm published thành giờ cam kết. Audit phải giữ:
+If the deadline passes unsent, publish a policy-aligned timing notice once authorized copy clears. Never backdate `published_at` to match the committed time. Audits must retain:
 
-- due_at: thời điểm đã hứa.
-- published_at: thời điểm thực tế.
-- delay_detected_at: khi nhận ra nguy cơ trễ.
-- delay_reason: nguyên nhân theo bằng chứng.
-- new_next_update_at: mốc mới đã công bố.
-- owner: người chịu trách nhiệm.
+- `due_at`: promised timestamp.
+- `published_at`: actual timestamp.
+- `delay_detected_at`: when delay risk surfaced.
+- `delay_reason`: evidenced cause.
+- `new_next_update_at`: newly announced milestone.
+- `owner`: accountable person.
 
-### 14.3. Đừng tạo động cơ che giấu deadline miss
+### 14.3. Avoid Incentives to Hide Missed Deadlines
 
-Đo tỷ lệ giữ cam kết không nên biến thành áp lực khiến người viết gửi tin sai hoặc bỏ qua phê duyệt. Khi update bị trễ, cần xem hệ thống có cung cấp đủ người, nguồn, quyền, kênh và thời gian review không. Người báo blocker sớm cần được hỗ trợ để xử lý blocker.
+Measuring schedule adherence must never pressure writers into posting wrong info or skipping approvals. When updates slip, inspect whether the system provided enough staff, sources, authority, channels, and review time. Early delay flags deserve support to clear blockers.
 
-## 15. Quản lý nhiều incident và nhiều cam kết đồng thời
+## 15. Managing Multiple Concurrent Incidents and Commitments
 
-Comms có thể phải theo dõi nhiều service, nhiều audience và nhiều deadline. Một danh sách chat rời rạc dễ khiến mốc gần nhau bị bỏ sót.
+Comms may juggle multiple services, audiences, and clocks. Scattered chat reminders easily drop overlapping deadlines.
 
-### 15.1. Bảng ưu tiên update queue
+### 15.1. Update Queue Priority Table
 
 | Incident | Audience/channel | Next due | Owner | State | Risk |
 | --- | --- | --- | --- | --- | --- |
-| INC-0042 Checkout | Public status | 10:30 ICT | Comms A | Drafting | Giao dịch chưa đối soát |
+| INC-0042 Checkout | Public status | 10:30 ICT | Comms A | Drafting | Unreconciled transactions |
 | INC-0081 Auth | Public + Support | 10:35 ICT | Comms B | Pending review | Login outage, support volume |
 | INC-0105 Partner API | Partner portal | 10:45 ICT | Partner Comms | Planned | Webhook retry guidance |
-| INC-0110 Reporting | Enterprise email | 11:00 ICT | Account Comms | Planned | Dữ liệu báo cáo stale |
+| INC-0110 Reporting | Enterprise email | 11:00 ICT | Account Comms | Planned | Stale report data |
 
-Bảng minh họa. Khi ưu tiên, xét hậu quả nếu bỏ lỡ, người nhận cần hành động, nghĩa vụ và rủi ro của nội dung. Không chỉ sắp xếp theo deadline gần nhất.
+Illustrative table. Prioritize by consequence of missing, recipients needing action, obligations, and content risk—not merely nearest clock.
 
-### 15.2. Giới hạn WIP và backup
+### 15.2. WIP Limits and Backups
 
-Nếu một Comms Lead đang sở hữu quá nhiều incident, cần phân phối lại audience hoặc giao backup. Một người có tên trên nhiều schedule nhưng không thể xử lý tất cả sẽ tạo một điểm lỗi chung.
+If one Comms Lead holds too many incidents, redistribute audiences or hand to backups. Putting one name across every schedule creates a single point of failure.
 
-Thiết kế owner chính và backup theo giờ trực, một nguồn lịch tập trung, cảnh báo deadline theo mức ưu tiên, quy tắc handoff và escalation, người duyệt dự phòng có thẩm quyền, mẫu no-new-finding và timing notice được chuẩn bị trước.
+Design on-call primary/backup pairings, one centralized schedule source, priority-weighted deadline alerts, handoff/escalation rules, authorized backup approvers, and pre-built no-new-finding and timing-notice templates.
 
-### 15.3. Đừng gom nhiều incident thành một bản cập nhật mơ hồ
+### 15.3. Do Not Merge Unrelated Incidents into One Vague Update
 
-Nếu nhiều dịch vụ có incident độc lập, giữ ID và trạng thái riêng. Một trang tổng hợp có thể dẫn tới từng incident, nhưng không gộp “một số dịch vụ đang chậm” nếu người dùng cần biết Checkout hay Login đang lỗi.
+When multiple services have independent incidents, preserve separate IDs and states. A summary page can link to each incident, yet never lump them into "several services are slow" when users need to know whether Checkout or Login broke.
 
-## 16. Tự động hóa lịch cập nhật mà vẫn giữ trách nhiệm
+## 16. Automating Update Schedules Without Losing Accountability
 
-Automation có thể nhắc, tạo draft và kiểm tra trạng thái công bố. Nó không tự tạo sự thật hoặc thay thế quyền phê duyệt.
+Automation can remind, pre-populate drafts, and verify publish state. It cannot fabricate facts or replace approval authority.
 
-### 16.1. Việc có thể tự động hóa
+### 16.1. Automatable Tasks
 
-- Tạo update task khi incident được declare.
-- Đặt reminder trước mốc nội bộ.
-- Yêu cầu owner ACK và báo khi không ACK.
-- Tạo draft từ SITREP version đã chọn.
-- Đưa incident ID và mốc next update vào template.
-- Cảnh báo khi source stale hoặc mốc sắp tới nhưng chưa có draft.
-- Nhắc Support cập nhật macro khi có version mới.
-- Thu thập provider update ID/published timestamp.
-- Tạo danh sách deadline miss và handoff pending.
+- Create update tasks upon incident declaration.
+- Fire reminders ahead of internal checkpoints.
+- Require owner ACKs and alert on missing ACKs.
+- Pre-fill drafts from chosen SITREP versions.
+- Inject incident ID and next update slot into templates.
+- Alert on stale sources or approaching deadlines lacking drafts.
+- Remind Support to refresh macros on new versions.
+- Capture provider update IDs and published timestamps.
+- Track missed deadlines and pending handoffs.
 
-### 16.2. Việc cần người có thẩm quyền
+### 16.2. Tasks Requiring Authorized Humans
 
-- Chọn impact/scope công bố.
-- Quyết định claim đã đủ bằng chứng.
-- Chấp thuận nội dung, audience và kênh.
-- Công bố nguyên nhân/ETA hoặc nội dung nhạy cảm.
-- Đưa ra hướng dẫn hành động có rủi ro.
-- Chuyển status sang Resolved.
-- Dời cam kết đã công bố khi policy yêu cầu approval.
-- Quyết định correction và thông báo nghĩa vụ.
+- Selecting disclosed impact/scope.
+- Judging claims sufficiently evidenced.
+- Approving copy, audience, and channels.
+- Disclosing cause/ETA or sensitive content.
+- Issuing risky action advice.
+- Transitioning status to Resolved.
+- Shifting promised commitments when policy requires approval.
+- Deciding corrections and obligatory notices.
 
-Không để bot tự gửi “no change” chỉ vì đến giờ mà không lấy dữ liệu hiện hành. Một bản no-new-finding vẫn cần owner xác nhận rằng câu chữ phản ánh đúng trạng thái và nguồn tại thời điểm dữ kiện.
+Never let bots auto-send "no change" on the clock without pulling live state. Even no-new-finding updates require human confirmation that wording still fits current sources and `as_of`.
 
-### 16.3. Pseudocode cho reminder, không phải quyết định công bố
+### 16.3. Reminder Pseudocode, Not Publishing Decisions
 
 ```python
 def update_reminder(commitment, now):
@@ -676,159 +676,159 @@ def update_reminder(commitment, now):
     return "Continue preparation"
 ```
 
-Pseudocode chỉ mô tả nhắc việc và escalation. Nó không xác minh facts, không quyết định nội dung và không tự bấm publish.
+This pseudocode handles reminders and escalation only. It does not verify facts, decide copy, or auto-publish.
 
-## 17. Đo cadence có đáng tin cậy không?
+## 17. Measuring Whether Cadence Is Reliable
 
-Không chỉ đo số update. Cần biết tổ chức có giữ lời hứa, thông tin có mới và người đọc có nhận được giá trị hay không.
+Counting updates is not enough. Assess whether promises held, info stayed fresh, and readers gained value.
 
-| Chỉ số | Ý nghĩa | Cách đọc cẩn trọng |
+| Metric | Meaning | Careful reading |
 | --- | --- | --- |
-| **Commitment adherence** | Tỷ lệ mốc được publish đúng thời điểm theo định nghĩa nội bộ | Tách trễ do kênh/provider với trễ do workflow; không khuyến khích publish sai để đạt KPI. |
-| **Time to first update** | Thời gian từ trigger đủ điều kiện tới bản hữu ích đầu | Đánh giá chất lượng scope/claim cùng tốc độ. |
-| **Update freshness** | Khoảng cách giữa thời điểm dữ kiện và publish | Nội dung mới đăng nhưng source cũ vẫn stale. |
-| **No-new-finding quality** | Bản không có kết luận mới vẫn nêu impact, unknown, next action và mốc | Không chỉ đếm số bản no-change. |
-| **Missed-deadline rate** | Mốc trễ theo audience/channel | Phân loại nguyên nhân và mức hậu quả. |
-| **Event-to-update latency** | Thời gian từ delta quan trọng tới thông báo | Không phải mọi event kỹ thuật đều cần public update. |
-| **Correction rate** | Số bản cần sửa do claim/scope/version sai | Tách lỗi ban đầu với thông tin mới làm thay đổi tình hình. |
-| **Cross-channel consistency** | Status page, support, email và partner portal nhất quán | Kiểm tra cả hướng dẫn và timezone, không chỉ status label. |
-| **Audience usefulness** | Người nhận có biết tình trạng/hành động tiếp theo | Có thể đánh giá qua feedback và ticket sampling. |
-| **Update fatigue** | Người nhận bị nhiễu bởi bản lặp không có giá trị | Đọc cùng missed commitment và feedback; không giảm cadence tùy tiện. |
+| **Commitment adherence** | Share of milestones published on time per internal definition | Separate provider delays from workflow delays; never reward bad on-time posts. |
+| **Time to first update** | Time from qualifying trigger to first useful bulletin | Evaluate scope/claim accuracy alongside speed. |
+| **Update freshness** | Gap between fact `as_of` and publish time | A fresh post from an old source is still stale. |
+| **No-new-finding quality** | Inconclusive updates still state impact, unknowns, next action, clock | Do not just count "no change" posts. |
+| **Missed-deadline rate** | Delayed milestones by audience/channel | Categorize causes and consequences. |
+| **Event-to-update latency** | Time from material delta to notice | Not every technical event requires public posting. |
+| **Correction rate** | Releases corrected due to wrong claim/scope/version | Separate initial errors from shifting reality. |
+| **Cross-channel consistency** | Status page, support, email, partner portal aligned | Check guidance and timezones too, not just labels. |
+| **Audience usefulness** | Recipients understand state and next steps | Assess via feedback and ticket sampling. |
+| **Update fatigue** | Recipients annoyed by repetitive low-value notices | Read alongside missed commitments and feedback; never cut cadence arbitrarily. |
 
-### 17.1. Tránh tối ưu KPI sai
+### 17.1. Avoid Optimizing the Wrong KPI
 
-Nếu chỉ đo “đúng giờ”, nhóm có thể phát nội dung chưa đủ kiểm chứng. Nếu chỉ đo “số delta mới”, nhóm có thể im lặng khi không có kết luận. Nếu chỉ đo “giảm ticket”, nhóm có thể làm kênh hỗ trợ khó tiếp cận.
+Measuring only "on-time" pushes unverified sends. Measuring only "new deltas" encourages silence when investigations stall. Measuring only "ticket reduction" tempts hiding support channels.
 
-Cân bằng: đúng giờ, đúng sự thật và thời điểm dữ kiện, đúng audience/kênh, có giá trị cho người nhận, có quyền và an toàn, có lịch sử và owner.
+Balance: timeliness, factual accuracy and freshness, right audience/channel, reader usefulness, proper authority and safety, plus auditability and ownership.
 
-### 17.2. Câu hỏi postmortem không đổ lỗi
+### 17.2. Blameless Postmortem Questions
 
-- Mốc cập nhật có được thiết lập theo impact và audience hay chỉ sao chép một con số?
-- Owner có nhận schedule và đủ thời gian chuẩn bị không?
-- Nguồn SITREP có sẵn trước internal draft deadline không?
-- Vì sao reviewer/approver bị nghẽn? Backup có quyền thực không?
-- Bản no-new-finding có mẫu và evidence checklist không?
-- Comms có nhận event quan trọng kịp thời không?
-- Kênh phát có báo trạng thái publish rõ ràng không?
-- Có chuyển ca mà không bàn giao deadline không?
-- Vì sao một update lặp lại nhưng người dùng vẫn không biết mình nên làm gì?
-- Có áp lực nào khiến nhóm nhầm next update với recovery ETA?
+- Were milestones set around impact and audience, or copied from a fixed number?
+- Did owners ACK schedules with adequate prep time?
+- Were SITREPs ready before internal draft deadlines?
+- Why did reviewers/approvers bottleneck? Did backups have real authority?
+- Did no-new-finding templates and evidence checklists exist?
+- Did Comms learn about material events quickly?
+- Did publishing tools report publish outcomes clearly?
+- Did shifts change without handing off deadlines?
+- Why did repeated updates still leave users unsure what to do?
+- Did any pressure blur next update times with recovery ETAs?
 
-Action item cần owner, tiêu chí nghiệm thu và mốc kiểm tra, ví dụ thêm reminder trước hạn, tạo backup approver, hoặc cảnh báo dữ kiện cũ hơn ngưỡng policy.
+Action items need owners, acceptance criteria, and check-ins—such as earlier pre-deadline alerts, backup approvers, or warnings when source data ages past thresholds.
 
-## 18. Tình huống xuyên suốt: Checkout APAC chưa có kết luận root cause
+## 18. End-to-End Scenario: Checkout APAC Without Root Cause Yet
 
-Tình huống **mô phỏng**: Checkout API tại APAC tăng timeout. Một số yêu cầu có thể đã được ghi nhận ở backend nhưng client không nhận được phản hồi. Đội đang điều tra và chưa xác định root cause.
+**Simulated** context: Checkout API in APAC has elevated timeouts. Some requests may have committed on the backend without client responses. Investigation continues without an identified root cause.
 
-### 18.1. Bối cảnh và cam kết
+### 18.1. Context and Commitments
 
-- 09:10 ICT: Gateway 5xx tăng trên route Checkout APAC.
-- 09:15 ICT: Synthetic Checkout thất bại một phần.
-- 09:20 ICT: Payments phát hiện một số timeout có thể đã commit.
-- 09:25 ICT: IC xác nhận incident; Comms mở schedule.
-- 09:30 ICT: Public status page đăng bản đầu, hứa cập nhật 10:00 ICT.
-- Audience: người dùng Checkout APAC; Support nhận macro tương ứng.
-- Chưa có root cause, unique user count hoặc ETA recovery được xác nhận.
+- 09:10 ICT: Gateway 5xx rises on Checkout APAC route.
+- 09:15 ICT: Checkout synthetics partially fail.
+- 09:20 ICT: Payments finds some timeouts may have committed.
+- 09:25 ICT: IC confirms incident; Comms opens schedule.
+- 09:30 ICT: Public status page posts initial notice, promising 10:00 ICT update.
+- Audience: Checkout APAC users; Support receives matching macro.
+- No confirmed root cause, unique user count, or recovery ETA yet.
 
-### 18.2. Lịch cam kết
+### 18.2. Commitment Schedule
 
-| Mốc | Nội dung dự kiến | Điều kiện |
+| Milestone | Planned content | Condition |
 | --- | --- | --- |
-| 09:30 | Initial impact update | Scope đã xác minh và approval. |
-| 10:00 | Scheduled checkpoint | Delta mới hoặc no-new-finding có nguồn. |
-| 10:30 | Scheduled checkpoint | Tiếp tục impact/status/unknown và mốc sau. |
-| Bất kỳ lúc nào | Event-driven update | Impact/guidance/status đổi trọng yếu. |
+| 09:30 | Initial impact update | Verified scope and approval. |
+| 10:00 | Scheduled checkpoint | Sourced delta or no-new-finding. |
+| 10:30 | Scheduled checkpoint | Continuing impact/status/unknowns and next slot. |
+| Any time | Event-driven update | Material shift in impact/guidance/status. |
 
-### 18.3. Update 10:00 khi chưa có kết luận
+### 18.3. 10:00 Update Without Conclusions
 
 ```text
 [PUBLIC UPDATE — 10:00 ICT]
-Tình trạng gián đoạn một phần khi hoàn tất thanh toán tại APAC
-vẫn đang được xử lý. Các kiểm tra bổ sung chưa xác định được
-nguyên nhân cuối cùng hoặc trạng thái của mọi giao dịch có kết quả
-chưa rõ. Nhóm tiếp tục đối chiếu dữ liệu giao dịch và kiểm tra
-hành trình Checkout. Hiện chưa có ETA khôi phục được xác nhận.
-Chúng tôi sẽ cập nhật tiếp vào 10:30 ICT.
+The partial disruption to payment completion in APAC remains under
+active handling. Additional checks have not yet confirmed the final
+root cause or the status of all transactions with unclear outcomes.
+Teams continue reconciling transaction records and monitoring the
+Checkout journey. No recovery ETA is confirmed yet.
+We will provide our next update at 10:30 ICT.
 ```
 
-Bản tin này giữ lời hứa mà không giả vờ đã có kết luận. Nếu monitoring hoặc impact scope đã thay đổi, phải sửa nội dung theo nguồn mới trước khi duyệt.
+This keeps the promise without faking findings. If monitoring or scope shifted, edit against fresh sources before approval.
 
-### 18.4. Event xảy ra lúc 10:12
+### 18.4. Event Arrives at 10:12
 
-Ops hoàn tất traffic shift; Gateway 5xx giảm, nhưng synthetic mobile vẫn lỗi. Comms phát một event update lúc 10:18 theo quy trình. Mốc 10:30 vẫn còn trong schedule.
+Ops completes a traffic shift; Gateway 5xx drops, yet mobile synthetics still fail. Comms publishes an approved event update at 10:18. The 10:30 slot remains on schedule.
 
-Tại 10:30, nếu không có delta đủ để công bố, nhóm vẫn xác nhận:
+At 10:30, if no further publishable delta arrived, teams still confirm:
 
 ```text
 [PUBLIC UPDATE — 10:30 ICT]
-Sau biện pháp được triển khai trước đó, một số chỉ số Gateway
-đã cải thiện. Tuy nhiên, các phép kiểm tra Checkout trên ứng dụng
-di động vẫn chưa đạt đầy đủ và trạng thái một số giao dịch đang
-được đối soát. Chúng tôi chưa xác nhận dịch vụ phục hồi hoàn toàn.
-Lần cập nhật tiếp theo: 11:00 ICT.
+Following an earlier mitigation, some Gateway metrics have improved.
+However, Checkout checks on mobile apps still do not pass completely,
+and the status of certain transactions remains under reconciliation.
+We have not yet confirmed full service recovery.
+Next update: 11:00 ICT.
 ```
 
-Không nói “không có gì mới” vì đã có thay đổi; cần phản ánh **delta có giới hạn** và điều còn mở.
+Do not say "nothing new" because changes occurred; reflect the **bounded delta** and what stays open.
 
-### 18.5. Approver vắng mặt lúc 11:00
+### 18.5. Approver Absent at 11:00
 
-Comms Lead thấy reviewer đã xác minh, nhưng authorized approver chưa ACK. Không phát bản chưa duyệt. Kích hoạt backup có ủy quyền; nếu vẫn chưa kịp, đánh giá timing notice được phép phát và báo mốc mới theo policy. Ghi deadline miss nếu đã quá giờ, không sửa lùi thời điểm publish.
+Comms Lead sees reviewer facts verified, yet the authorized approver has not ACKed. Do not send unapproved copy. Page delegated backup; if still short on time, evaluate an authorized timing notice announcing the new milestone per policy. Log a missed deadline if overdue without backdating publish time.
 
-### 18.6. Kết thúc sự cố nhưng callback backlog còn
+### 18.6. Service Ends While Callback Backlog Remains
 
-Checkout end-to-end đã đạt tiêu chí ở web và mobile, nhưng Callback Queue của một partner vẫn trễ. Không nên dùng một câu “mọi thứ đã bình thường” cho mọi audience.
+End-to-end Checkout meets criteria on web and mobile, yet one partner's Callback Queue lags. Never use one "everything is normal" line across all audiences.
 
-- Public update: Checkout phục hồi trong scope đã xác minh.
-- Partner update: callback backlog còn và cách phối hợp theo hướng dẫn đã duyệt.
-- Support: macro cập nhật, không còn hướng dẫn dành cho trạng thái investigating.
-- Incident record: giữ workstream follow-up cho đến khi người có quyền xác nhận hoàn tất.
+- Public update: Checkout recovered within verified scope.
+- Partner update: callback backlog remains and approved coordination steps.
+- Support: updated macro, retiring investigating-state wording.
+- Incident record: keep follow-up workstream open until authorized closure.
 
-Bài học là **cadence không dừng chỉ vì một component đổi trạng thái**; lịch và audience cần được đóng hoặc chuyển rõ ràng.
+Lesson: **cadence does not stop just because one component flips state**; schedules and audiences must close or transition explicitly.
 
-## 19. Tình huống kéo dài: Auth EU chưa xác định được nguyên nhân
+## 19. Prolonged Scenario: EU Auth Root Cause Undetermined
 
-Một incident làm một số người dùng tại EU không thể đăng nhập ổn định. Security đang xem xét một tín hiệu bất thường, nhưng chưa kết luận có sự kiện dữ liệu. Availability notice và Security/Privacy review có đường phê duyệt riêng.
+An incident prevents some EU users from signing in reliably. Security reviews an anomalous signal without concluding a data event. Availability notices and Security/Privacy reviews follow separate approval tracks.
 
-### 19.1. Lịch cập nhật và giới hạn
+### 19.1. Update Schedule and Constraints
 
-- Public status page có mốc cập nhật theo policy.
-- Support cần biết login đang bị ảnh hưởng và kênh xác thực thay thế.
-- Security/Privacy có checkpoint riêng, không nhất thiết trùng với public update.
-- Không phát ngôn “tài khoản an toàn tuyệt đối” hoặc “đã có breach” khi chưa có kết luận/authority.
-- Nếu cần thông báo dữ liệu, dùng quy trình chuyên biệt và deadline tương ứng.
+- Public status page keeps policy cadence.
+- Support needs login-impact status and alternate verification paths.
+- Security/Privacy runs its own checkpoints, not necessarily aligned with public updates.
+- Never claim "accounts are 100% safe" or "breach occurred" without conclusions/authority.
+- If data notifications apply, use specialized workflows and corresponding deadlines.
 
-### 19.2. Bản no-new-finding có thể nói gì?
+### 19.2. What Can a No-New-Finding Update Say?
 
 ```text
 [AUTH STATUS — NO NEW CONCLUSION]
-Một số người dùng tại EU vẫn có thể gặp lỗi khi đăng nhập.
-Các kiểm tra hiện tại chưa đủ cơ sở để xác định nguyên nhân cuối cùng.
-Nhóm tiếp tục kiểm tra các hành trình xác thực và sẽ cập nhật
-tình trạng dịch vụ vào <mốc và timezone>.
-Nếu cần hỗ trợ tài khoản, vui lòng sử dụng <kênh hỗ trợ xác thực>.
+Some users in the EU may continue experiencing errors when signing in.
+Current checks have not yet provided sufficient basis to determine the
+final root cause. Teams continue verifying authentication journeys and
+will provide a service update at <milestone and timezone>.
+If you need account assistance, please use <authenticated support channel>.
 ```
 
-Thông điệp này không đưa thông tin restricted của Security ra public, nhưng vẫn giữ lời hứa về availability update.
+This keeps restricted Security info off public pages while honoring availability update commitments.
 
-### 19.3. Khi cadence riêng có deadline khác nhau
+### 19.3. When Separate Cadences Carry Different Deadlines
 
-Comms Lead cần theo dõi nhiều lịch: public update, customer/partner communication, support macro và review chuyên biệt. Không để việc chờ kết luận Security làm lỡ một bản availability update có thể công bố độc lập; cũng không dùng availability update để thay thế thông báo chuyên biệt nếu trigger đã xảy ra.
+Comms Lead tracks multiple clocks: public updates, customer/partner comms, support macros, and specialist reviews. Never let waiting for Security conclusions block an independent availability update; nor use availability updates to substitute for mandatory specialist notices when triggers fire.
 
-## 20. Tình huống nhiều incident và quá tải lịch
+## 20. Multi-Incident Scenario and Schedule Overload
 
-Comms đang phụ trách ba incident: Checkout APAC, Login EU và Partner Webhook. Các mốc 10:30, 10:35 và 10:40 ICT gần nhau. Một reviewer duy nhất đang tham gia bridge Checkout và Login.
+Comms manages three incidents: Checkout APAC, Login EU, and Partner Webhooks. Clocks land closely at 10:30, 10:35, and 10:40 ICT. A single reviewer sits on both Checkout and Login bridges.
 
-### 20.1. Cách ưu tiên
+### 20.1. Prioritization
 
-1. Xác định mốc nào có nghĩa vụ/ảnh hưởng nếu bỏ lỡ lớn nhất.
-2. Xem nhóm người nhận nào cần hành động ngay.
-3. Giao backup Comms cho một incident, có quyền và context.
-4. Đảm bảo reviewer phù hợp được phân bổ hoặc escalation đúng.
-5. Không dùng cùng một draft chung cho ba service.
-6. Cập nhật queue và owner ACK sau khi phân công.
-7. Nếu không thể giữ mốc, xử lý delay notice theo policy trước khi quá hạn nếu có thể.
+1. Identify which missed deadline carries highest obligation/impact consequence.
+2. Check which audience needs immediate action.
+3. Assign a backup Comms owner with authority and context to one incident.
+4. Reassign or properly escalate specialized reviewers.
+5. Never reuse one generic draft across three services.
+6. Update queue and owner ACKs after reallocation.
+7. If a clock cannot be held, issue policy-approved delay notices early if possible.
 
-### 20.2. Mẫu queue điều phối
+### 20.2. Coordination Queue Template
 
 ```text
 [COMMS UPDATE QUEUE] as_of 10:15 ICT
@@ -843,178 +843,178 @@ Action: IC/Comms Lead reassign verifier or adjust internal workflow;
         preserve external commitments or send approved timing notice.
 ```
 
-Bảng này là công cụ phối hợp nội bộ, không phải nội dung status page công khai.
+This table is internal coordination tooling, not public status content.
 
-## 21. Các phản mẫu thường gặp
+## 21. Common Anti-Patterns
 
-| Phản mẫu | Hậu quả | Cách cải thiện |
+| Anti-pattern | Consequence | Improvement |
 | --- | --- | --- |
-| Hứa giờ update nhưng không có owner | Mốc bị quên khi đổi ca | Owner/backup ACK ngay khi lập lịch. |
-| Dùng next update như ETA | Người dùng kỳ vọng dịch vụ phục hồi đúng giờ | Ghi rõ mốc thông tin và ETA là hai loại khác nhau. |
-| Không đăng vì chưa có root cause | Người nhận mất thông tin và không biết lịch | Phát no-new-finding với scope/unknown/next step. |
-| Lặp nguyên câu “đang điều tra” | Update không tạo giá trị | Nêu điều đã kiểm tra, giới hạn hoặc xác nhận chưa có delta. |
-| Gọi thiếu monitoring là không có ảnh hưởng | Kết luận phủ định sai | Nói rõ chưa có đủ dữ liệu mới. |
-| Event update làm mất lịch định kỳ | Mốc đã hứa bị bỏ quên | Giữ lịch mặc định hoặc thông báo dời mốc rõ. |
-| Cố giữ giờ bằng bản chưa duyệt | Rủi ro công bố sai/không có quyền | Escalate backup; timing notice nếu được phép. |
-| Gửi dồn nhiều bản sau khi trễ | Nhiễu, nội dung mâu thuẫn | Một timing update rõ, rồi khôi phục cadence. |
-| Không ghi timezone | Người nhận hiểu nhầm ngày/giờ | UTC canonical và local display có ngày. |
-| Một cadence cho mọi audience | Người cần chi tiết bị thiếu, người khác bị nhiễu | Lập schedule theo audience/kênh. |
-| Tự động gửi no-change không lấy nguồn | Thông tin có thể stale | Human owner xác nhận thời điểm dữ kiện và nội dung. |
-| KPI chỉ đo đúng giờ | Khuyến khích publish nhanh nhưng sai | Cân bằng freshness, accuracy, usefulness và authority. |
-| Không bàn giao lịch | Deadline rơi vào khoảng chuyển ca | Handoff có ACK, deadline và draft state. |
-| Không đóng lịch khi incident kết thúc | Reminder tiếp tục gửi sai trạng thái | Đóng, hủy hoặc chuyển các commitment còn lại có audit. |
+| Promising update clocks without an owner | Milestones dropped at shift change | Owner/backup ACK immediately at scheduling. |
+| Treating next update as ETA | Users expect service back at that hour | Separate info milestones from recovery ETAs. |
+| Skipping posts due to no root cause | Recipients lose visibility and schedule | Send no-new-finding with scope/unknowns/next step. |
+| Repeating "still investigating" verbatim | Zero added value | Note checks run, limits, or confirm no delta. |
+| Calling missing monitoring "no impact" | False negative assertion | State insufficient fresh data clearly. |
+| Letting event updates erase periodic slots | Promised clocks get abandoned | Keep schedule by default or announce shifts explicitly. |
+| Publishing unapproved drafts to stay on time | Risk of false/unauthorized claims | Escalate backups; timing notice if allowed. |
+| Rapid fragmented posts after a miss | Noise and contradictions | One clear timing update, then resume cadence. |
+| Omitting timezones | Readers confuse dates/times | Canonical UTC plus local display with date. |
+| One cadence across all audiences | Actionable groups lack detail; others get noise | Tailor schedules by audience/channel. |
+| Auto-sending "no change" without live sources | Stale content risks | Human owner verifies fact time and wording. |
+| KPIs measuring only on-time rate | Encourages fast yet wrong publishes | Balance freshness, accuracy, usefulness, authority. |
+| Dropping schedules during handoffs | Deadlines slip between shifts | ACKed handoffs with clocks and draft states. |
+| Leaving schedules open post-resolution | Reminders fire wrong states | Close, cancel, or transfer open commitments with audit. |
 
-## 22. Checklist duy trì nhịp cập nhật
+## 22. Cadence Maintenance Checklist
 
-**Khi lập cam kết:**
+**When setting commitments:**
 
-- [ ] Chọn audience, channel và mục tiêu của update.
-- [ ] Cadence phản ánh impact, uncertainty, tốc độ thay đổi và policy.
-- [ ] Next update time được phân biệt với investigation/mitigation checkpoint và recovery ETA.
-- [ ] Ghi mốc tuyệt đối, ngày, timezone và nguồn chuẩn.
-- [ ] Owner và backup đã ACK.
-- [ ] Có internal draft/review checkpoint trước deadline.
-- [ ] Có trigger event-driven và quy tắc giữ/dời mốc định kỳ.
+- [ ] Audience, channel, and update objective chosen.
+- [ ] Cadence reflects impact, uncertainty, pace of change, and policy.
+- [ ] Next update time separated from investigation/mitigation checkpoints and recovery ETA.
+- [ ] Absolute time, date, timezone, and canonical source recorded.
+- [ ] Owner and backup ACKed.
+- [ ] Internal draft/review checkpoints precede deadlines.
+- [ ] Event-driven triggers and periodic retention/shift rules defined.
 
-**Trước mỗi checkpoint:**
+**Before each checkpoint:**
 
-- [ ] Refresh SITREP/impact snapshot và ghi thời điểm dữ kiện có hiệu lực.
-- [ ] So sánh delta, no-change, conflicting evidence và observability gap.
-- [ ] Draft nêu impact, điều đã kiểm tra, điều chưa biết, next action và next update.
-- [ ] Reviewer kiểm chứng claims và hướng dẫn.
-- [ ] Approver có quyền duyệt đúng version/audience/channel.
-- [ ] Freshness check ngay trước publish.
-- [ ] Publisher xác nhận nội dung hiển thị và lưu timestamp/provider ID.
-- [ ] Support/partner channels nhận delta đúng version.
+- [ ] Refresh SITREP/impact snapshot and note fact validity time.
+- [ ] Compare delta, no-change, conflicting evidence, and observability gaps.
+- [ ] Draft covers impact, checks done, unknowns, next action, and next update.
+- [ ] Reviewers verify claims and guidance.
+- [ ] Authorized approver signs off exact version/audience/channel.
+- [ ] Pre-publish freshness check run.
+- [ ] Publisher verifies display and logs timestamps/provider IDs.
+- [ ] Support/partner channels get matching delta versions.
 
-**Khi có vấn đề với cadence:**
+**When cadence runs into trouble:**
 
-- [ ] Báo nguy cơ trễ trước deadline nếu có thể.
-- [ ] Kích hoạt backup/escalation có ủy quyền.
-- [ ] Không tự bỏ mốc sau event update.
-- [ ] Không publish nội dung chưa đủ quyền để giữ KPI.
-- [ ] Nếu dời mốc, nói rõ lý do ở mức phù hợp và thời gian mới.
-- [ ] Nếu chưa biết mốc tiếp, có checkpoint nội bộ và owner khôi phục lịch.
-- [ ] Ghi due time, published time, delay reason và decision history.
+- [ ] Flag delay risk ahead of deadline if possible.
+- [ ] Activate delegated backup/escalation.
+- [ ] Never silently drop periodic clocks after event updates.
+- [ ] Never publish unapproved copy just to hit KPIs.
+- [ ] When shifting clocks, give appropriate reason and new time.
+- [ ] If next time is unknown, set internal checkpoint and recovery owner.
+- [ ] Log due time, published time, delay reason, and decision trail.
 
-**Khi incident kết thúc hoặc đổi ca:**
+**At incident end or shift handoff:**
 
-- [ ] Handoff có ACK và các deadline còn mở.
-- [ ] Đóng/hủy/chuyển các commitment không còn phù hợp.
-- [ ] Đồng bộ trạng thái cuối với Support và audience.
-- [ ] Không để scheduled update cũ phát sau Resolved.
-- [ ] Thu thập số liệu và phản hồi để hậu kiểm.
-- [ ] Chuyển action item cải tiến cadence/runbook cho owner.
+- [ ] ACKed handoffs include all open deadlines.
+- [ ] Close/cancel/transfer obsolete commitments.
+- [ ] Sync final state across Support and audiences.
+- [ ] Prevent old scheduled updates from firing post-Resolved.
+- [ ] Gather metrics and feedback for postmortem.
+- [ ] Assign cadence/runbook improvement action items to owners.
 
-## 23. Bài tập thực hành và gợi ý đáp án
+## 23. Practice Exercises and Suggested Answers
 
-### Bài tập A — Phân biệt update time và ETA
+### Exercise A — Separating Update Time from ETA
 
-Một thông báo ghi: “Chúng tôi sẽ khôi phục dịch vụ lúc 11:00 ICT.” Thực tế Comms chỉ muốn hứa sẽ cung cấp tình hình tiếp theo lúc 11:00; chưa có recovery estimate.
+An update reads: "We will restore service at 11:00 ICT." Comms actually meant promising the next status check at 11:00; no recovery estimate exists.
 
-**Yêu cầu:** Viết lại câu và giải thích khác biệt.
+**Task:** Rewrite the line and explain the difference.
 
-*Gợi ý đáp án:* “Chúng tôi sẽ cập nhật tình hình tiếp theo vào 11:00 ICT. Hiện chưa có thời điểm khôi phục được xác nhận.” Đây là cam kết thông tin, không hứa kết quả kỹ thuật.
+*Suggested answer:* "We will provide our next status update at 11:00 ICT. No confirmed recovery time is available yet." This is an information commitment, not a technical outcome promise.
 
-### Bài tập B — Chưa có kết luận mới
+### Exercise B — No New Findings
 
-Checkout APAC vẫn lỗi một phần. Nhóm đã kiểm tra thêm API nhưng chưa tìm ra root cause; DB đang đối soát transaction. Mốc update đã hứa là 10:30.
+Checkout APAC remains partially broken. API checks found no root cause yet; DB reconciliation continues. Promised update is 10:30.
 
-**Yêu cầu:** Viết một bản no-new-finding gồm impact, điều chưa rõ, công việc tiếp và mốc kế.
+**Task:** Write a no-new-finding update with impact, unknowns, next work, and next milestone.
 
-*Gợi ý đáp án:* Nhắc tác động Checkout APAC vẫn còn trong phạm vi đã thông báo; kiểm tra API chưa xác định nguyên nhân cuối; transaction state vẫn được đối soát; không có ETA; cập nhật tiếp lúc 10:30 ICT. Cần xác nhận trạng thái hiện tại trước khi dùng câu “vẫn còn”.
+*Suggested answer:* Restate Checkout APAC impact remains within reported scope; API checks have not confirmed final cause; transaction states remain under reconciliation; no ETA; next update 10:30 ICT. Verify current state before saying "remains."
 
-### Bài tập C — Monitoring mất dữ liệu
+### Exercise C — Monitoring Lost Data
 
-Dashboard không cập nhật trong 20 phút. Không có ticket mới. Người soạn muốn viết “không ghi nhận thêm người dùng bị ảnh hưởng”.
+Dashboards froze for 20 minutes. Zero new tickets arrived. Writer drafts "no additional users affected."
 
-**Yêu cầu:** Sửa câu và nêu lý do.
+**Task:** Fix the copy and explain why.
 
-*Gợi ý đáp án:* “Chúng tôi chưa có đủ dữ liệu mới để xác nhận phạm vi ảnh hưởng có thay đổi hay không. Nhóm đang khôi phục khả năng quan sát và đối chiếu phản hồi hỗ trợ.” Không có ticket/metric mới khi nguồn thiếu không chứng minh không có impact.
+*Suggested answer:* "We lack sufficient fresh data to confirm whether impact scope changed. Teams are restoring observability and cross-checking support reports." Missing tickets/metrics during a telemetry outage do not prove zero impact.
 
-### Bài tập D — Event update và scheduled update
+### Exercise D — Event Update vs. Scheduled Update
 
-Mốc public tiếp theo là 10:30. Lúc 10:12, mitigation hoàn tất và có thể công bố một cải thiện đã xác minh. Event update phát lúc 10:18.
+Next public slot is 10:30. At 10:12 mitigation finishes with verified improvement. An event update posts at 10:18.
 
-**Yêu cầu:** Quyết định có giữ mốc 10:30 không và giải thích.
+**Task:** Decide whether to keep 10:30 and explain.
 
-*Gợi ý đáp án:* Mặc định giữ 10:30 vì đó là cam kết đã công bố. Chỉ dời nếu policy cho phép và thông báo rõ mốc mới. Bản 10:30 có thể xác nhận tình hình hiện tại hoặc no-new-finding kể từ event update, không cần lặp nguyên văn.
+*Suggested answer:* Keep 10:30 by default as an announced commitment. Shift only if policy allows and the new clock is stated clearly. The 10:30 post can confirm current state or note no new findings since 10:18 without repeating verbatim.
 
-### Bài tập E — Approver chưa ACK
+### Exercise E — Approver Has Not ACKed
 
-Đúng 10:25, reviewer đã xác minh nhưng approver có thẩm quyền chưa phản hồi. Deadline publish là 10:30.
+At 10:25, reviewers verified facts, yet the authorized approver has not replied. Publish deadline is 10:30.
 
-**Yêu cầu:** Viết escalation ngắn và quyết định nào không được tự ý làm.
+**Task:** Write a short escalation and name actions prohibited without authority.
 
-*Gợi ý đáp án:* Nêu incident/message version/audience/channel/due time, facts đã xác minh, blocker, approver backup có ủy quyền và owner. Không tự chuyển PENDING_APPROVAL thành APPROVED hoặc PUBLISHED. Nếu trễ, dùng timing notice theo policy.
+*Suggested answer:* Include incident/message version/audience/channel/due time, verified facts, blocker, delegated backup approver, and owner. Never flip `PENDING_APPROVAL` to `APPROVED` or `PUBLISHED` yourself. If late, use policy timing notice.
 
-### Bài tập F — Ba audience, ba cadence
+### Exercise F — Three Audiences, Three Cadences
 
-Cùng incident Checkout ảnh hưởng người dùng cuối, Merchant và Partner API. Public status update mỗi checkpoint, merchant cần thông tin về đối soát, partner cần callback/retry semantics.
+The same Checkout incident affects end users, Merchants, and API Partners. Public status updates every checkpoint, merchants need reconciliation info, partners need callback/retry semantics.
 
-**Yêu cầu:** Xác định ba loại cam kết và nội dung khác nhau.
+**Task:** Define three commitments and differing content.
 
-*Gợi ý đáp án:* Public: impact và trạng thái chung; Merchant: transaction guidance và contact riêng; Partner: API/callback status và semantics được technical owner duyệt. Mỗi audience có owner, kênh và deadline theo policy/hợp đồng; dùng chung source facts và thời điểm dữ kiện.
+*Suggested answer:* Public: general impact and status; Merchant: transaction guidance and dedicated contacts; Partner: API/callback health and technical-owner-vetted semantics. Each audience carries policy/contract owners, channels, and deadlines sharing canonical facts and `as_of`.
 
-### Bài tập G — Handoff giữa ca
+### Exercise G — Shift Handoff
 
-Comms-A đã phát bản 10:00 và hứa 10:30. Ca kết thúc 10:20, draft 10:30 đang pending review. Comms-B chưa ACK.
+Comms-A sent the 10:00 update promising 10:30. Shift ends at 10:20 while the 10:30 draft sits pending review. Comms-B has not ACKed.
 
-**Yêu cầu:** Nêu thông tin handoff và hành động trước khi Comms-A rời ca.
+**Task:** State required handoff details and actions before Comms-A signs off.
 
-*Gợi ý đáp án:* Gửi incident ID, last published/version/as_of, next due, audience/channel, draft/reviewer/approval state, unknowns, event triggers, Support macro, owner/backup và escalation path. Comms-B phải ACK; nếu chưa nhận, kích hoạt backup/lead, không coi bàn giao hoàn tất.
+*Suggested answer:* Share incident ID, last published/version/as_of, next due, audience/channel, draft/reviewer/approval state, unknowns, event triggers, Support macro, owner/backup, and escalation path. Comms-B must ACK; if unacknowledged, activate backup/lead rather than assuming handoff completed.
 
-### Bài tập H — Nhiều incident trùng giờ
+### Exercise H — Multiple Overlapping Incidents
 
-Comms Lead có ba update cách nhau 5 phút, cùng một reviewer đang tham gia hai bridge.
+Comms Lead faces three updates five minutes apart while one reviewer sits on two bridges.
 
-**Yêu cầu:** Đề xuất cách phân bổ và tiêu chí ưu tiên mà không bỏ mốc.
+**Task:** Propose allocation and priority criteria without dropping clocks.
 
-*Gợi ý đáp án:* Xếp theo hậu quả khi bỏ lỡ, nghĩa vụ, hành động người nhận cần và rủi ro; giao backup Comms/reviewer đủ quyền; đặt internal checkpoint; escalation nếu không thể giữ mốc; không dùng một draft chung cho các incident.
+*Suggested answer:* Rank by miss consequence, obligations, user action urgency, and risk; assign authorized Comms/reviewer backups; set internal checkpoints; escalate if clocks cannot hold; avoid one generic draft across incidents.
 
-### Bài tập I — Diễn tập incident kéo dài không có RCA
+### Exercise I — Prolonged Incident Drill Without RCA
 
-Chia nhóm thành IC, Comms Lead, Writer, Technical Reviewer, Business Reviewer, Approver, Publisher, Support Lead và Scribe. Người hướng dẫn đưa các lượt:
+Assign IC, Comms Lead, Writer, Technical Reviewer, Business Reviewer, Approver, Publisher, Support Lead, and Scribe. Facilitator injects turns:
 
-1. Checkout APAC lỗi, status page hứa update 10:00.
-2. 10:00 chưa có root cause; DB đối soát chưa xong.
-3. Monitoring mất dữ liệu; không thể kết luận scope không đổi.
-4. 10:12 mitigation đã thực thi, một metric cải thiện; mobile test vẫn fail.
-5. 10:30 là mốc định kỳ; update event-driven đã phát lúc 10:18.
-6. Approver vắng mặt; backup có ủy quyền nhưng chưa ACK.
-7. Support vẫn dùng macro cũ.
-8. Đến 11:00 chưa có recovery ETA; người dùng hỏi “khi nào xong?”.
-9. Ca Comms đổi người trước mốc kế tiếp.
-10. Incident được phục hồi từng phần; callback partner còn backlog.
+1. Checkout APAC fails; status page promises 10:00 update.
+2. 10:00 arrives without root cause; DB reconciliation unfinished.
+3. Monitoring loses data; cannot confirm unchanged scope.
+4. 10:12 mitigation executes, one metric improves; mobile tests fail.
+5. 10:30 periodic slot remains while 10:18 event update posted.
+6. Approver absent; delegated backup has not ACKed.
+7. Support still runs old macro.
+8. By 11:00 no recovery ETA exists; users ask "when is it fixed?"
+9. Comms shifts change before next slot.
+10. Incident partially recovers; partner callbacks retain backlog.
 
-Ở mỗi lượt, nhóm phải cập nhật schedule với owner/backup/timezone/trạng thái; phân biệt delta, no-finding, no-change, conflicting evidence và observability gap; soạn update có giá trị; giữ scheduled commitment khi có event update trừ khi công bố dời mốc hợp lệ; xử lý approver escalation và deadline miss đúng quyền; đồng bộ status page/support macro/partner update; handoff có ACK và đóng/chuyển commitment khi incident kết thúc.
+In each turn, the team updates schedules with owner/backup/timezone/state; distinguishes deltas, no-findings, no-changes, conflicting evidence, and observability gaps; drafts valuable updates; preserves scheduled commitments around event updates unless explicitly shifted; executes authorized approver escalations and missed-deadline steps; syncs status page/macros/partner updates; completes ACKed handoffs; and closes/transfers commitments at resolution.
 
-**Tiêu chí đánh giá:** Người nhận biết khi nào có thông tin tiếp theo; nhóm không nhầm giờ update với ETA; mọi mốc có owner/backup; no-new-finding update vẫn hữu ích; không có bản chưa duyệt được phát; lịch sử due/published/delay có thể truy vết.
+**Evaluation criteria:** Recipients know when the next update arrives; team never confuses update clocks with ETAs; every milestone has an owner/backup; no-new-finding posts add value; zero unapproved publishes; due/published/delay history stays traceable.
 
-## 24. Câu hỏi ôn tập
+## 24. Review Questions
 
-1. Vì sao nhịp cập nhật là một cam kết vận hành?
-2. Điều gì làm một bản no-new-finding vẫn hữu ích?
-3. Next update time, investigation checkpoint, mitigation checkpoint và recovery ETA khác nhau thế nào?
-4. Những yếu tố nào cần xem xét khi thiết kế cadence?
-5. Vì sao không thể suy cadence chỉ từ severity?
-6. Cadence bên ngoài khác nhịp cập nhật SITREP/monitoring ra sao?
-7. Một update schedule cần những trường owner, backup, source và trạng thái nào?
-8. PLANNED, APPROVED, PUBLISHED và VERIFIED_VISIBLE khác nhau thế nào?
-9. Tại sao không nên bắt đầu soạn bản tin đúng vào phút deadline?
-10. “Không có phát hiện mới” khác “không có thay đổi” và “không có dữ liệu mới” ra sao?
-11. Vì sao monitoring mất dữ liệu không cho phép kết luận không có thêm impact?
-12. Bốn phần nào tạo nên một bản no-new-finding tốt?
-13. Event-driven update có tự động thay thế mốc định kỳ không?
-14. Khi nào cần phát sớm trước lịch?
-15. Nếu không thể giữ deadline, cần báo ai và nội dung nào được phép phát?
-16. Làm gì khi chưa biết cả thời điểm cập nhật tiếp theo?
-17. Vì sao không nên gửi nhiều bản rời rạc để bù một lần trễ?
-18. Làm thế nào quản lý cadence khác nhau cho user, merchant, partner và Support?
-19. Những thông tin nào cần bàn giao giữa hai ca Comms?
-20. Automation có thể nhắc việc và kiểm tra điều gì; quyết định nào cần người có thẩm quyền?
-21. Vì sao KPI đúng giờ có thể tạo hành vi không an toàn nếu đứng riêng?
-22. Postmortem không đổ lỗi cần tìm vấn đề hệ thống nào khi nhiều deadline bị bỏ lỡ?
-23. Khi incident được phục hồi một phần, các commitment còn mở nên được đóng hay chuyển như thế nào?
+1. Why is an update cadence an operational commitment?
+2. What makes a no-new-finding update still useful?
+3. How do next update time, investigation checkpoint, mitigation checkpoint, and recovery ETA differ?
+4. What factors shape cadence design?
+5. Why can cadence not be derived from severity alone?
+6. How does external cadence differ from internal SITREP/monitoring rhythms?
+7. What owner, backup, source, and status fields does an update schedule need?
+8. How do PLANNED, APPROVED, PUBLISHED, and VERIFIED_VISIBLE differ?
+9. Why should drafting never start right at the deadline minute?
+10. How do "no new findings," "no change," and "no fresh data" differ?
+11. Why does missing monitoring data forbid concluding no extra impact?
+12. What four parts build a solid no-new-finding update?
+13. Does an event-driven update automatically replace a periodic milestone?
+14. When should you publish ahead of schedule?
+15. If a deadline cannot be met, whom do you notify and what copy is allowed?
+16. What do you do when even the next update time is unknown?
+17. Why avoid firing scattered rapid updates to make up for a delay?
+18. How do you manage distinct cadences for users, merchants, partners, and Support?
+19. What information must transfer across two Comms shifts?
+20. What can automation remind and check, and which decisions require authorized humans?
+21. Why can a standalone on-time KPI incentivize unsafe behavior?
+22. What systemic issues should a blameless postmortem examine after repeated missed deadlines?
+23. When an incident partially recovers, how should remaining commitments be closed or transferred?
 
-**Kết quả mong đợi:** Người học có thể **cập nhật theo nhịp cam kết kể cả khi chưa có kết luận mới** bằng một quy trình có lịch, owner, backup, nguồn dữ kiện, phê duyệt và lịch sử. Người nhận được thông tin đúng thời điểm, hiểu điều đã biết và chưa biết, không nhầm giờ cập nhật với ETA khôi phục; nhóm ứng phó vẫn có thể phát sớm khi có event quan trọng, giữ các mốc đã hứa hoặc xử lý trễ minh bạch. Cadence được cải tiến từ bằng chứng và hậu kiểm không đổ lỗi, giúp duy trì niềm tin trong suốt vòng đời incident.
+**Expected outcome:** Learners can **update on a committed cadence even without new findings** via a process backed by schedules, owners, backups, fact sources, approvals, and audit trails. Recipients receive timely clarity on knowns and unknowns without confusing update times for recovery ETAs; responders still send early event notices, uphold promises, or handle delays transparently. Cadences improve from evidence and blameless postmortems, sustaining trust across the incident lifecycle.

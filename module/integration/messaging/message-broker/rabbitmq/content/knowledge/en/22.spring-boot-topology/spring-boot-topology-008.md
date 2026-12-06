@@ -1,44 +1,44 @@
-# RabbitAdmin và thời điểm tự động khai báo tài nguyên
+# RabbitAdmin and Automatic Resource Declaration Timing
 
-## 1. Mục tiêu bài học và vấn đề cần giải quyết
+## 1. Lesson Objectives and Problem Statement
 
-Khi lập trình RabbitMQ với Spring Boot, bạn có thể khai báo `Queue`, `TopicExchange` và `Binding` dưới dạng Spring bean, khởi chạy ứng dụng rồi thấy những tài nguyên này xuất hiện trên RabbitMQ Management UI. Điều dễ gây hiểu nhầm là **Spring tạo bean trong JVM** và **RabbitMQ tạo exchange/queue/binding trên broker** là hai hoạt động khác nhau, không nhất thiết xảy ra cùng lúc.
+When programming RabbitMQ with Spring Boot, you can declare `Queue`, `TopicExchange`, and `Binding` as Spring beans, start the application, and see those resources appear in the RabbitMQ Management UI. What easily causes confusion is that **Spring creating beans in the JVM** and **RabbitMQ creating exchanges/queues/bindings on the broker** are two separate actions that do not necessarily happen at the same time.
 
-`RabbitAdmin` là thành phần Spring Rabbit thực hiện các lệnh khai báo topology với RabbitMQ. Hiểu *khi nào* `RabbitAdmin` chạy quan trọng khi ứng dụng khởi động trước broker, khi hệ thống có nhiều service cùng khai báo một queue, hoặc khi cập nhật một queue từ classic sang quorum.
+`RabbitAdmin` is the Spring Rabbit component that executes topology declaration commands against RabbitMQ. Understanding *when* `RabbitAdmin` runs matters when an application starts before the broker, when multiple services declare the same queue, or when upgrading a queue from classic to quorum.
 
-Trong chương **Spring Boot và topology** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, bài học kết nối phần cấu hình Spring AMQP với exchange, queue, binding, routing, publisher confirm, consumer acknowledgement, retry, dead-letter và các chủ đề vận hành, bảo mật phía sau.
+In the **Spring Boot and topology** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module, this lesson bridges Spring AMQP configuration with exchanges, queues, bindings, routing, publisher confirms, consumer acknowledgements, retries, dead-lettering, and the operational and security topics that follow.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích nhiệm vụ của `RabbitAdmin` và sự khác nhau giữa **định nghĩa bean** với **khai báo tài nguyên trên broker**.
-2. Xác định sự kiện thường kích hoạt khai báo tự động: **kết nối RabbitMQ được tạo qua `CachingConnectionFactory`**.
-3. Thiết lập topology bằng `@Bean`, xác minh kết quả, và gọi `RabbitAdmin.initialize()` khi cần điều khiển việc khai báo.
-4. Phân biệt `spring.rabbitmq.dynamic`, `RabbitAdmin.autoStartup`, `Declarable.shouldDeclare` và `explicitDeclarationsOnly`.
-5. Chẩn đoán khai báo trùng, lỗi `PRECONDITION_FAILED`, thiếu quyền cấu hình và tình huống tài nguyên chỉ tồn tại sau khi ứng dụng bắt đầu gửi/nhận message.
+1. Explain the job of `RabbitAdmin` and the difference between **defining a bean** and **declaring a resource on the broker**.
+2. Identify the event that typically triggers automatic declaration: **a RabbitMQ connection being created via `CachingConnectionFactory`**.
+3. Define topology using `@Bean`, verify the result, and call `RabbitAdmin.initialize()` when explicit control over declaration is needed.
+4. Distinguish `spring.rabbitmq.dynamic`, `RabbitAdmin.autoStartup`, `Declarable.shouldDeclare`, and `explicitDeclarationsOnly`.
+5. Diagnose duplicate declarations, `PRECONDITION_FAILED` errors, missing configuration permissions, and cases where resources only appear after the app begins sending/receiving messages.
 
-## 2. `RabbitAdmin` là gì?
+## 2. What Is `RabbitAdmin`?
 
-`org.springframework.amqp.rabbit.core.RabbitAdmin` là một implementation của interface `AmqpAdmin` trong Spring AMQP/Spring Rabbit. Nó dùng Spring `ConnectionFactory` để mở channel và gửi các lệnh AMQP đến RabbitMQ broker, chẳng hạn:
+`org.springframework.amqp.rabbit.core.RabbitAdmin` is an implementation of the `AmqpAdmin` interface in Spring AMQP/Spring Rabbit. It uses a Spring `ConnectionFactory` to open a channel and send AMQP commands to the RabbitMQ broker, such as:
 
-| Thao tác trên broker | Java Client thuần | Spring Rabbit |
+| Broker operation | Pure Java Client | Spring Rabbit |
 | --- | --- | --- |
-| Khai báo exchange | `channel.exchangeDeclare(...)` | `RabbitAdmin.declareExchange(...)` hoặc tự động dựa trên bean `Exchange` |
-| Khai báo queue | `channel.queueDeclare(...)` | `RabbitAdmin.declareQueue(...)` hoặc tự động dựa trên bean `Queue` |
-| Tạo binding | `channel.queueBind(...)` | `RabbitAdmin.declareBinding(...)` hoặc tự động dựa trên bean `Binding` |
-| Xóa tài nguyên | `exchangeDelete`, `queueDelete`, `queueUnbind` | Các phương thức xóa/unbind của `AmqpAdmin` |
+| Declare exchange | `channel.exchangeDeclare(...)` | `RabbitAdmin.declareExchange(...)` or automatically from `Exchange` beans |
+| Declare queue | `channel.queueDeclare(...)` | `RabbitAdmin.declareQueue(...)` or automatically from `Queue` beans |
+| Create binding | `channel.queueBind(...)` | `RabbitAdmin.declareBinding(...)` or automatically from `Binding` beans |
+| Delete resources | `exchangeDelete`, `queueDelete`, `queueUnbind` | Corresponding delete/unbind methods on `AmqpAdmin` |
 
-`RabbitAdmin` không phải message broker, không giữ toàn bộ message trong bộ nhớ ứng dụng và không thay thế `RabbitTemplate` hay listener container. Vai trò chính của nó là **quản trị topology qua kết nối AMQP**. Cụ thể:
+`RabbitAdmin` is not a message broker, does not buffer all messages in application memory, and does not replace `RabbitTemplate` or listener containers. Its primary role is **topology management over an AMQP connection**. Specifically:
 
-- `RabbitTemplate` thường chịu trách nhiệm **publish** và các thao tác request/reply.
-- `@RabbitListener` và listener container chịu trách nhiệm **consume** và quản lý vòng đời consumer.
-- `RabbitAdmin` chịu trách nhiệm **declare/delete/query** các tài nguyên được hỗ trợ.
-- RabbitMQ broker mới là nơi **lưu trạng thái thực** của exchange, queue, binding và policy.
+- `RabbitTemplate` is typically responsible for **publishing** and request/reply operations.
+- `@RabbitListener` and listener containers are responsible for **consuming** and managing consumer lifecycles.
+- `RabbitAdmin` is responsible for **declaring/deleting/querying** supported resources.
+- The RabbitMQ broker is the actual source that **holds the state** of exchanges, queues, bindings, and policies.
 
-Một dự án Spring Boot thường sử dụng `spring-boot-starter-amqp`, kéo theo Spring Rabbit và RabbitMQ Java Client. Khi điều kiện auto-configuration phù hợp, Boot tạo `RabbitAdmin` để hỗ trợ khai báo topology.
+A Spring Boot project normally uses `spring-boot-starter-amqp`, pulling in Spring Rabbit and the RabbitMQ Java Client. When auto-configuration conditions are met, Boot creates `RabbitAdmin` to support topology declaration.
 
-## 3. Bean được tạo khi nào, topology được khai báo khi nào?
+## 3. When Are Beans Created, and When Is Topology Declared?
 
-Xem luồng điển hình khi `spring.rabbitmq.dynamic=true`, Spring có `RabbitAdmin` bật `autoStartup`, và sử dụng `CachingConnectionFactory`:
+Consider the typical flow when `spring.rabbitmq.dynamic=true`, Spring has `RabbitAdmin` with `autoStartup` enabled, and `CachingConnectionFactory` is used:
 
 ```mermaid
 sequenceDiagram
@@ -48,33 +48,33 @@ sequenceDiagram
     participant CF as CachingConnectionFactory
     participant Broker as RabbitMQ broker
 
-    Boot->>Ctx: Đăng ký các bean Exchange / Queue / Binding
-    Boot->>Ctx: Tạo RabbitAdmin và ConnectionFactory
-    Note over Ctx,Broker: Có bean không đồng nghĩa đã có tài nguyên trên broker
-    Ctx->>CF: RabbitTemplate hoặc listener yêu cầu kết nối
-    CF->>Broker: Mở kết nối AMQP
-    CF->>Admin: Báo có connection mới
-    Admin->>Ctx: Tìm các Declarable cần khai báo
+    Boot->>Ctx: Register Exchange / Queue / Binding beans
+    Boot->>Ctx: Create RabbitAdmin and ConnectionFactory
+    Note over Ctx,Broker: Having beans does not mean broker resources exist yet
+    Ctx->>CF: RabbitTemplate or listener requests a connection
+    CF->>Broker: Open AMQP connection
+    CF->>Admin: Notify of new connection
+    Admin->>Ctx: Locate Declarables to declare
     Admin->>Broker: exchange.declare
     Admin->>Broker: queue.declare
     Admin->>Broker: queue.bind
-    Broker-->>Admin: Kết quả khai báo hoặc lỗi
-    CF-->>Ctx: Kết nối sẵn sàng cho publish/consume
+    Broker-->>Admin: Declaration result or error
+    CF-->>Ctx: Connection ready for publish/consume
 ```
 
-**Điểm cốt lõi:** Spring tạo các bean mô tả topology khi xây dựng application context. `RabbitAdmin` thông thường khai báo chúng **khi có connection mới được mở** thông qua `CachingConnectionFactory` mà nó quản lý, thường là lúc `RabbitTemplate`, listener container hoặc thành phần khác cần kết nối. Vì vậy, **không nên khẳng định cứ hoàn tất `@Bean` là exchange/queue đã được tạo trên broker**.
+**Core point:** Spring creates topology descriptor beans while building the application context. `RabbitAdmin` normally declares them **when a new connection is opened** through the `CachingConnectionFactory` it manages—usually when `RabbitTemplate`, a listener container, or another component needs a connection. Therefore, **never assume that finishing `@Bean` creation means exchanges/queues already exist on the broker**.
 
-Ba trường hợp thường gặp:
+Three common scenarios:
 
-1. **Ứng dụng không publish, không consume và chưa mở connection:** Các bean topology đã tồn tại trong Spring Context nhưng `RabbitAdmin` có thể chưa gửi lệnh declare nào.
-2. **Ứng dụng có `@RabbitListener`:** Listener container thường thiết lập connection khi bắt đầu; connection đầu tiên có thể kích hoạt `RabbitAdmin` khai báo tài nguyên. Cơ chế kiểm tra hoặc khai báo queue còn chịu ảnh hưởng của loại listener container và cấu hình của container.
-3. **Ứng dụng gọi `RabbitTemplate.convertAndSend(...)`:** Nếu chưa có connection, template làm phát sinh kết nối; `RabbitAdmin` có thể khai báo topology trước khi thao tác publish tiếp tục. Nếu exchange/queue/binding phù hợp đã tồn tại, broker thường chấp nhận khai báo lặp với cùng các thuộc tính.
+1. **Application does not publish, does not consume, and has not opened a connection:** Topology beans exist in the Spring Context, yet `RabbitAdmin` may not have sent any declare commands.
+2. **Application has `@RabbitListener`:** The listener container usually establishes a connection at startup; that first connection can trigger `RabbitAdmin` to declare resources. Queue verification or declaration behavior also depends on the listener container type and its configuration.
+3. **Application calls `RabbitTemplate.convertAndSend(...)`:** If no connection exists yet, the template triggers connection creation; `RabbitAdmin` can declare topology before publishing proceeds. If matching exchanges/queues/bindings already exist, the broker normally accepts repeated declarations with identical attributes.
 
-`RabbitAdmin` cũng có thể khai báo lại khi một connection được tạo lại sau gián đoạn. Điều này **khác với một bộ điều khiển liên tục so sánh và tự sửa mọi chênh lệch topology**: không có nghĩa Spring sẽ tự nâng cấp kiểu queue, xóa tài nguyên cũ hoặc chuyển dữ liệu giữa các queue.
+`RabbitAdmin` can also redeclare when a connection is re-established after an interruption. This is **different from a controller that continuously diffs and reconciles every topology drift**: it does not mean Spring will upgrade queue types, delete old resources, or migrate messages between queues.
 
-## 4. Ví dụ Spring Boot hoàn chỉnh: khai báo exchange, queue và binding
+## 4. Complete Spring Boot Example: Declaring Exchange, Queue, and Binding
 
-Giả sử ứng dụng đặt sự kiện đơn hàng vào exchange `orders.events.x`, định tuyến theo key `orders.created` tới queue `orders.created.q`.
+Suppose an application sends order events to exchange `orders.events.x`, routed by key `orders.created` to queue `orders.created.q`.
 
 ```mermaid
 flowchart LR
@@ -86,9 +86,9 @@ flowchart LR
     A -. bind .-> Q
 ```
 
-### 4.1. Dependency
+### 4.1. Dependencies
 
-Trong dự án đã cấu hình Spring Boot parent/BOM, thêm dependency vào `pom.xml`:
+In a project already configured with the Spring Boot parent/BOM, add the dependency to `pom.xml`:
 
 ```xml
 <dependency>
@@ -97,7 +97,7 @@ Trong dự án đã cấu hình Spring Boot parent/BOM, thêm dependency vào `p
 </dependency>
 ```
 
-Hoặc trong Gradle Kotlin DSL:
+Or in Gradle Kotlin DSL:
 
 ```kotlin
 dependencies {
@@ -105,11 +105,11 @@ dependencies {
 }
 ```
 
-Ví dụ không tự chọn phiên bản starter vì dự án giả định đã dùng cơ chế quản lý phiên bản của Spring Boot. `RabbitAdmin`, `RabbitTemplate`, `Queue`, `Exchange` và `Binding` thuộc Spring AMQP/Spring Rabbit; `Channel` thuộc RabbitMQ Java Client ở tầng thấp hơn.
+The example omits an explicit starter version because it assumes the project uses Spring Boot's dependency management. `RabbitAdmin`, `RabbitTemplate`, `Queue`, `Exchange`, and `Binding` belong to Spring AMQP/Spring Rabbit; `Channel` belongs to the lower-level RabbitMQ Java Client.
 
-### 4.2. Cấu hình kết nối
+### 4.2. Connection Configuration
 
-Trong `src/main/resources/application.yml`:
+In `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -122,13 +122,13 @@ spring:
     dynamic: true
 ```
 
-Biến môi trường `RABBITMQ_USERNAME` và `RABBITMQ_PASSWORD` phải được cung cấp khi chạy ứng dụng. Chỉ dùng `localhost` nếu broker có thể truy cập từ **chính môi trường chạy ứng dụng**; container Docker/Kubernetes thường cần hostname/service DNS. Port `5672` dùng cho AMQP thông thường, `5671` thường dành cho AMQP có TLS nếu broker đã cấu hình; port quản trị HTTP `15672` không dùng làm port AMQP.
+Environment variables `RABBITMQ_USERNAME` and `RABBITMQ_PASSWORD` must be supplied when running the application. Only use `localhost` if the broker is reachable from the **same environment where the app runs**; Docker/Kubernetes containers usually need a hostname/Service DNS. Port `5672` is for standard AMQP, `5671` is typically for AMQP over TLS if configured on the broker; the HTTP management port `15672` is not an AMQP port.
 
-`dynamic: true` cho phép Spring Boot **tự tạo bean `AmqpAdmin`/`RabbitAdmin` khi các điều kiện auto-configuration thỏa mãn**. Đây là thiết lập mặc định điển hình. Nó không đảm bảo broker đã sẵn sàng, không cấp quyền user và không đồng nghĩa RabbitMQ sẽ sửa mọi thuộc tính tài nguyên đã tồn tại.
+`dynamic: true` allows Spring Boot to **auto-create an `AmqpAdmin`/`RabbitAdmin` bean when auto-configuration conditions are met**. This is the typical default. It does not guarantee the broker is ready, does not grant user permissions, and does not mean RabbitMQ will modify attributes of existing resources.
 
-### 4.3. Khai báo topology bằng `@Bean`
+### 4.3. Declaring Topology with `@Bean`
 
-Tạo `src/main/java/example/rabbit/OrdersTopology.java`:
+Create `src/main/java/example/rabbit/OrdersTopology.java`:
 
 ```java
 package example.rabbit;
@@ -169,17 +169,17 @@ public class OrdersTopology {
 }
 ```
 
-Các đối tượng tạo ra là **Spring bean mô tả topology**:
+The resulting objects are **Spring beans describing topology**:
 
-- `ordersExchange`: topic exchange bền vững (`durable=true`), không tự xóa.
-- `ordersQueue`: queue bền vững, không có TTL/DLX/queue type riêng trong ví dụ.
-- `ordersCreatedBinding`: binding giữa queue và exchange theo routing key `orders.created`.
+- `ordersExchange`: durable topic exchange (`durable=true`), non-auto-delete.
+- `ordersQueue`: durable queue, without custom TTL/DLX/queue type in this example.
+- `ordersCreatedBinding`: binding between the queue and exchange using routing key `orders.created`.
 
-Khi `RabbitAdmin` tự khai báo topology, nó có thể tìm các bean tương ứng trong context và gửi các lệnh AMQP theo thứ tự phù hợp: exchange, queue rồi binding. Cấu hình queue durable **chỉ nói về vòng đời của queue**, chưa tự đảm bảo mỗi message được publish có độ bền cần thiết hay đã được broker xác nhận; đó là trách nhiệm của delivery mode, publisher confirms và cấu hình broker.
+When `RabbitAdmin` auto-declares topology, it finds the corresponding beans in the context and sends AMQP commands in the appropriate order: exchanges, queues, then bindings. Configuring a durable queue **only governs queue lifecycle** and does not by itself guarantee each published message has the required durability or broker confirmation; that is the responsibility of delivery mode, publisher confirms, and broker configuration.
 
-### 4.4. Khởi động ứng dụng và chủ động kích hoạt kết nối để quan sát
+### 4.4. Starting the Application and Triggering a Connection to Observe
 
-Tạo `src/main/java/example/rabbit/RabbitAdminDemoApplication.java`:
+Create `src/main/java/example/rabbit/RabbitAdminDemoApplication.java`:
 
 ```java
 package example.rabbit;
@@ -197,8 +197,8 @@ public class RabbitAdminDemoApplication {
         SpringApplication.run(RabbitAdminDemoApplication.class, args);
     }
 
-    // Chỉ dùng trong môi trường thực hành:
-    // tạo một hoạt động RabbitTemplate để kích hoạt mở connection.
+    // For lab environments only:
+    // perform a RabbitTemplate operation to trigger opening a connection.
     @Bean
     ApplicationRunner sendDemoMessage(RabbitTemplate template) {
         return args -> {
@@ -213,13 +213,13 @@ public class RabbitAdminDemoApplication {
 }
 ```
 
-Trong cấu hình thông thường, `RabbitTemplate` cần connection để publish, connection được tạo qua `CachingConnectionFactory`, rồi `RabbitAdmin` được thông báo và khai báo các bean topology. Sau đó bản demo gửi `order-1001` đến exchange vừa khai báo. Kiểm tra qua RabbitMQ Management UI hoặc lệnh quản trị RabbitMQ rằng exchange, queue, binding đã xuất hiện và queue có thể nhận thông điệp (nếu không có consumer khác lấy message).
+Under normal configuration, `RabbitTemplate` needs a connection to publish, the connection is created via `CachingConnectionFactory`, and `RabbitAdmin` is notified and declares the topology beans. Next, the demo sends `order-1001` to the newly declared exchange. Verify via the RabbitMQ Management UI or CLI commands that the exchange, queue, and binding appeared and the queue can receive the message (if no other consumer picks it up).
 
-**Lưu ý:** `ApplicationRunner` này **gửi một message mới ở mỗi lần chạy ứng dụng**; nên bỏ phần demo sau khi kiểm tra để tránh tạo sự kiện đơn hàng giả trong môi trường thật. Nếu broker không chạy, tài khoản không có quyền hoặc khai báo conflict, ứng dụng có thể ném exception trong quá trình mở kết nối/khai báo/publish.
+**Note:** This `ApplicationRunner` **sends a new message on every application startup**; remove the demo runner after verification to avoid generating fake order events in real environments. If the broker is down, the account lacks permissions, or declaration conflicts occur, the application may throw an exception while opening the connection/declaring/publishing.
 
-## 5. Bốn cách kiểm soát hoạt động khai báo
+## 5. Four Ways to Control Declaration Behavior
 
-### 5.1. `spring.rabbitmq.dynamic`: cho phép Boot tạo RabbitAdmin
+### 5.1. `spring.rabbitmq.dynamic`: Letting Boot Create `RabbitAdmin`
 
 ```yaml
 spring:
@@ -227,11 +227,11 @@ spring:
     dynamic: false
 ```
 
-Với Spring Boot auto-configuration thông thường, `dynamic: false` nghĩa là Boot **không tự tạo `AmqpAdmin` cho ứng dụng**. Điều này phù hợp khi topology được quản lý bởi hạ tầng. Tuy nhiên, nếu code tự khai báo `RabbitAdmin`, gọi `AmqpAdmin.declare...()` hoặc dùng cấu hình listener có cơ chế khai báo riêng, chỉ đổi property này **không thể bảo đảm mọi thao tác declare đều bị vô hiệu hóa**.
+With standard Spring Boot auto-configuration, `dynamic: false` means Boot **does not auto-create an `AmqpAdmin` bean for the application**. This is appropriate when topology is managed by infrastructure. However, if code manually declares a `RabbitAdmin`, calls `AmqpAdmin.declare...()`, or uses a listener configuration with its own declaration mechanism, changing this property alone **cannot guarantee all declare operations are disabled**.
 
-### 5.2. `RabbitAdmin.setAutoStartup(false)`: tắt tự declare qua connection listener
+### 5.2. `RabbitAdmin.setAutoStartup(false)`: Disabling Auto-Declare on Connection Listener
 
-Nếu muốn có `RabbitAdmin` để dùng thủ công nhưng không tự khai báo mỗi khi connection mới được mở, có thể tự đăng ký bean:
+If you want a `RabbitAdmin` for manual use without auto-declaring every time a new connection opens, register the bean yourself:
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -250,21 +250,21 @@ class RabbitAdminConfig {
 }
 ```
 
-Khi có bean `RabbitAdmin` do ứng dụng tự tạo, Boot thường không tạo thêm bean `AmqpAdmin` mặc định. `setAutoStartup(false)` tắt việc `RabbitAdmin` tự động đăng ký cơ chế khai báo khi tạo connection; **bean topology vẫn hiện diện trong context**. Có thể gọi `rabbitAdmin.initialize()` tại thời điểm đã chọn để khai báo các bean đủ điều kiện:
+When the application defines its own `RabbitAdmin` bean, Boot normally does not create the default `AmqpAdmin` bean. `setAutoStartup(false)` stops `RabbitAdmin` from automatically registering its connection-triggered declaration hook; **topology beans still remain in the context**. You can call `rabbitAdmin.initialize()` at a chosen moment to declare eligible beans:
 
 ```java
-// Gọi từ một công đoạn khởi tạo có kiểm soát,
-// sau khi broker sẵn sàng và tài khoản có quyền khai báo.
+// Invoke from a controlled initialization phase,
+// after the broker is ready and the account has declaration permissions.
 rabbitAdmin.initialize();
 ```
 
-Hoặc khai báo một tài nguyên cụ thể bằng `rabbitAdmin.declareQueue(queue)`, `declareExchange(exchange)`, `declareBinding(binding)`. Các thao tác thủ công tác động tới broker **ngay khi được thực hiện** (và có thể phát sinh exception), độc lập với việc có listener tự động nào đang chạy hay không.
+Or declare a specific resource via `rabbitAdmin.declareQueue(queue)`, `declareExchange(exchange)`, or `declareBinding(binding)`. Manual operations hit the broker **immediately when called** (and may throw exceptions), independent of whether any automatic listeners are running.
 
-> Nếu bật listener container và cơ chế `autoDeclare` của container, container có thể gọi `RabbitAdmin.initialize()` trong một số tình huống như phát hiện queue thiếu. Do đó muốn hoàn toàn kiểm soát việc khai báo, phải xét **cả RabbitAdmin lẫn cấu hình listener container**, không chỉ đặt `autoStartup=false`.
+> If listener containers and container-level `autoDeclare` are enabled, the container may invoke `RabbitAdmin.initialize()` in certain situations such as detecting a missing queue. Therefore, full control over declaration requires reviewing **both `RabbitAdmin` and listener container settings**, not just setting `autoStartup=false`.
 
-### 5.3. `shouldDeclare`: chọn bean nào được tự khai báo
+### 5.3. `shouldDeclare`: Choosing Which Beans Are Auto-Declared
 
-Một `Queue`, `Exchange` hoặc `Binding` theo abstraction `Declarable` có thể được đánh dấu không tham gia khai báo tự động:
+A `Queue`, `Exchange`, or `Binding` implementing `Declarable` can be marked to opt out of automatic declaration:
 
 ```java
 @Bean
@@ -275,14 +275,14 @@ public Queue externalOrdersQueue() {
 }
 ```
 
-Giữ bean trong Spring Context vẫn có ích cho injection, dùng tên queue hoặc tài liệu hóa topology, nhưng `RabbitAdmin` sẽ bỏ qua nó khi quét các declarable đủ điều kiện. Đoạn trên không xóa queue đã có trên RabbitMQ, và không tự tạo queue nếu queue chưa tồn tại.
+Keeping the bean in the Spring Context can still be useful for dependency injection, referencing the queue name, or documenting topology, while `RabbitAdmin` skips it when scanning eligible declarables. This neither deletes an existing queue on RabbitMQ nor creates the queue if it does not yet exist.
 
-### 5.4. `explicitDeclarationsOnly` và `adminsThatShouldDeclare`: tách ownership
+### 5.4. `explicitDeclarationsOnly` and `adminsThatShouldDeclare`: Separating Ownership
 
-Một hệ thống có thể kết nối nhiều broker/vhost, mỗi nơi có một `RabbitAdmin`. Nếu để nhiều admin cùng quét tất cả bean topology, chúng có thể cố khai báo tài nguyên trên sai broker hoặc lặp trên nhiều vhost. Có thể chỉ định admin quản lý một declarable cụ thể:
+A system may connect to multiple brokers/vhosts, each with its own `RabbitAdmin`. If multiple admins scan all topology beans, they may try to declare resources on the wrong broker or across multiple vhosts. You can bind specific declarables to a specific admin:
 
 ```java
-// Giả sử ứng dụng đã có reportingConnectionFactory là Spring ConnectionFactory.
+// Assumes the app already defines reportingConnectionFactory as a Spring ConnectionFactory.
 @Bean
 RabbitAdmin reportingAdmin(
         @Qualifier("reportingConnectionFactory") ConnectionFactory factory) {
@@ -299,44 +299,44 @@ Queue reportingQueue() {
 }
 ```
 
-Ở đây `ConnectionFactory` là **`org.springframework.amqp.rabbit.connection.ConnectionFactory`**, không phải native `com.rabbitmq.client.ConnectionFactory`; `@Qualifier` là `org.springframework.beans.factory.annotation.Qualifier`. `reportingConnectionFactory` cần được cấu hình riêng từ trước. Đoạn code là minh họa phạm vi quản trị của admin, không phải ứng dụng đầy đủ để chạy độc lập.
+Here `ConnectionFactory` is **`org.springframework.amqp.rabbit.connection.ConnectionFactory`**, not the native `com.rabbitmq.client.ConnectionFactory`; `@Qualifier` is `org.springframework.beans.factory.annotation.Qualifier`. `reportingConnectionFactory` must be configured separately beforehand. This snippet illustrates admin scoping, not a complete standalone runnable application.
 
-`explicitDeclarationsOnly=true` khiến admin đó chỉ khai báo declarable được **chỉ định rõ ràng cho admin**, giúp quản lý topology theo kết nối. Nếu có admin khác vẫn hoạt động và không bị giới hạn tương tự, cần kiểm soát nó nữa; việc gán một admin cho queue không tự động ngăn tất cả các admin khác khai báo queue theo cấu hình của chúng.
+`explicitDeclarationsOnly=true` tells that admin to declare only declarables **explicitly assigned to it**, helping govern topology per connection. If another admin is active without a similar restriction, inspect it too; assigning one admin to a queue does not automatically stop other admins from declaring that queue under their own configuration.
 
-### Bảng so sánh nhanh
+### Quick Comparison Table
 
-| Cơ chế | Phạm vi tác động | Dùng khi nào? |
+| Mechanism | Scope of effect | When to use |
 | --- | --- | --- |
-| `spring.rabbitmq.dynamic=false` | Ngăn Boot auto-configure admin mặc định trong điều kiện thông thường. | Hạ tầng ngoài ứng dụng sở hữu topology. |
-| `admin.setAutoStartup(false)` | Tắt automatic declaration khi connection mới được tạo qua admin đó. | Muốn khai báo thủ công có kiểm soát. |
-| `declarable.setShouldDeclare(false)` | Bỏ qua một bean khi `RabbitAdmin` quét declarable tự động. | Bean chỉ mô tả tài nguyên có sẵn hoặc thuộc hệ thống khác. |
-| `admin.setExplicitDeclarationsOnly(true)` | Chỉ khai báo bean được gắn rõ với admin đó. | Multi-broker/vhost/multi-admin. |
-| `admin.initialize()` | Yêu cầu admin khai báo các bean đủ điều kiện **ngay lúc gọi**. | Khai báo chủ động sau khi broker sẵn sàng. |
-| `admin.declareQueue(...)` và phương thức tương tự | Khai báo trực tiếp một tài nguyên được truyền vào. | Provisioning theo luồng nghiệp vụ hoặc thao tác quản trị tường minh. |
+| `spring.rabbitmq.dynamic=false` | Prevents Boot from auto-configuring the default admin under normal conditions. | External infrastructure owns the topology. |
+| `admin.setAutoStartup(false)` | Disables automatic declaration when new connections are opened via that admin. | Want controlled manual declaration. |
+| `declarable.setShouldDeclare(false)` | Excludes a specific bean when `RabbitAdmin` scans declarables automatically. | Bean only references a pre-existing or external resource. |
+| `admin.setExplicitDeclarationsOnly(true)` | Only declares beans explicitly assigned to that admin. | Multi-broker / multi-vhost / multi-admin setups. |
+| `admin.initialize()` | Instructs the admin to declare eligible beans **immediately when called**. | Explicit declaration after broker readiness. |
+| `admin.declareQueue(...)` and related methods | Directly declares the passed resource. | Programmatic provisioning or explicit admin action. |
 
-## 6. Kết nối bị gián đoạn và RabbitAdmin có tự khai báo lại không?
+## 6. Connection Interruptions: Does `RabbitAdmin` Redeclare Automatically?
 
-Với cấu hình tự động thông thường, khi `CachingConnectionFactory` tạo kết nối mới sau sự cố mạng/broker restart, cơ chế connection listener có thể gọi `RabbitAdmin.initialize()` và khai báo lại topology từ các bean còn trong context.
+With standard auto-configuration, when `CachingConnectionFactory` opens a new connection after a network glitch or broker restart, its connection listener can invoke `RabbitAdmin.initialize()` and redeclare topology from the beans still in the context.
 
-Điều này hữu ích nếu broker bị restart hoặc một tài nguyên bị mất, nhưng cần hiểu giới hạn:
+This is helpful if the broker restarted or a resource was lost, but note the limitations:
 
-- Exchange/queue/binding có thể **tồn tại sẵn**; khai báo cùng tên và thuộc tính phù hợp thường là thao tác có thể lặp lại.
-- Các tham số khác nhau của queue/exchange có thể khiến broker từ chối bằng `PRECONDITION_FAILED` và đóng channel liên quan.
-- `RabbitAdmin` **không tự di chuyển message** từ queue cũ sang queue mới, không đổi classic queue thành quorum queue ngay trên queue hiện có, không cấu hình cluster hay đảm bảo broker đã đạt quorum.
-- Nếu một queue auto-delete hoặc exclusive không còn tồn tại, quá trình khai báo lại còn phụ thuộc việc queue đó thuộc ứng dụng nào, connection nào và các ràng buộc lifecycle của RabbitMQ.
-- Listener container có cơ chế khôi phục consumer riêng; tự động khai báo topology không đồng nghĩa message đã được xử lý thành công hay người tiêu thụ tự động ack.
+- Exchanges/queues/bindings may **already exist**; redeclaring with identical names and compatible attributes is generally repeatable.
+- Differing queue/exchange parameters can cause the broker to reject with `PRECONDITION_FAILED` and close the channel involved.
+- `RabbitAdmin` **does not migrate messages** from an old queue to a new queue, does not convert a classic queue to a quorum queue in place, and does not configure clustering or guarantee the broker has reached quorum.
+- If an auto-delete or exclusive queue no longer exists, redeclaration also depends on which application and connection own that queue and RabbitMQ's lifecycle rules.
+- Listener containers have their own consumer recovery mechanisms; auto-declaring topology does not mean messages were processed successfully or automatically acknowledged.
 
-Spring quản lý vòng đời connection, channel, listener và recovery ở mức framework. Khi dùng Spring Rabbit, nên tránh tự gắn logic quản lý native channel bên ngoài framework mà không hiểu rõ caching/recovery. Với lưu lượng lớn, theo dõi thời gian broker sẵn sàng, số connection/channel, retry kết nối và các alarm về bộ nhớ/đĩa.
+Spring manages connection, channel, listener, and recovery lifecycles at the framework level. When using Spring Rabbit, avoid adding custom native channel management outside the framework without fully understanding its caching/recovery behavior. Under heavy traffic, monitor broker readiness time, connection/channel counts, reconnection retries, and memory/disk alarms.
 
-## 7. Sai khác giữa cấu hình bean và topology đã có: `PRECONDITION_FAILED`
+## 7. Mismatch Between Bean Config and Existing Topology: `PRECONDITION_FAILED`
 
-Đây là tình huống phổ biến trong vận hành. Ban đầu broker đã có queue:
+This is a frequent operational scenario. Initially the broker has the queue:
 
 ```java
 QueueBuilder.durable("orders.created.q").build();
 ```
 
-Sau đó một lần triển khai mới đổi định nghĩa thành:
+Later, a new deployment changes the definition to:
 
 ```java
 QueueBuilder.durable("orders.created.q")
@@ -344,38 +344,38 @@ QueueBuilder.durable("orders.created.q")
         .build();
 ```
 
-Ứng dụng gửi `queue.declare` với **cùng tên nhưng khác loại queue**. RabbitMQ không biến queue đã tồn tại thành quorum queue chỉ bằng cách redeclare. Broker có thể trả về `406 PRECONDITION_FAILED` kèm mô tả thuộc tính không tương thích; channel dùng để declare bị đóng.
+The application sends `queue.declare` with **the same name but a different queue type**. RabbitMQ does not turn an existing queue into a quorum queue just via redeclaration. The broker can return `406 PRECONDITION_FAILED` describing the inequivalent property; the channel used for declaration is closed.
 
-Những thuộc tính thường cần kiểm tra khi redeclare gồm `durable`, `exclusive`, `autoDelete`, `x-queue-type`, và các queue arguments khác như dead-letter/TTL; chi tiết so sánh và ngoại lệ phụ thuộc RabbitMQ version và policy đang áp dụng.
+Attributes commonly checked on redeclaration include `durable`, `exclusive`, `autoDelete`, `x-queue-type`, and other queue arguments such as dead-letter/TTL; exact equivalence rules and exceptions depend on the RabbitMQ version and active policies.
 
-**Hướng xử lý đúng:**
+**Proper resolution:**
 
-1. Đọc lỗi từ log của Spring Rabbit và broker, xác định tên tài nguyên và thuộc tính bị xung đột.
-2. Xác minh topology hiện có trong vhost thực tế, cùng policy hoặc operator policy tác động lên queue.
-3. Nếu đổi loại queue hoặc cấu trúc không tương thích, tạo queue mới theo chiến lược migration: khai báo tên mới, điều chỉnh binding/routing, chuyển luồng consumer và xử lý dữ liệu cũ có kiểm soát.
-4. Khi cần quản lý topology bằng IaC, thống nhất một nguồn cấu hình và cách triển khai trước khi nhiều service cùng khởi động.
+1. Read the error from both Spring Rabbit and broker logs to identify the resource name and conflicting attribute.
+2. Verify the actual topology in the live vhost, along with any policies or operator policies applied to the queue.
+3. If changing queue type or an incompatible structure, create a new queue using a migration strategy: declare a new name, adjust bindings/routing, shift consumer traffic, and handle old backlog in a controlled manner.
+4. When managing topology via IaC, agree on a single configuration source and deployment order before multiple services start simultaneously.
 
-`RabbitAdmin.setIgnoreDeclarationExceptions(true)` (hoặc tùy chọn bỏ qua lỗi trên declarable cụ thể) có thể cho phép bước khai báo tiếp tục sau một số lỗi, nhưng **không sửa được tài nguyên không tương thích**. Không dùng lựa chọn đó để che giấu lỗi queue type, permission hoặc sai cấu hình production.
+`RabbitAdmin.setIgnoreDeclarationExceptions(true)` (or ignoring exceptions on a specific declarable) can let declaration continue past certain errors, but **cannot fix incompatible resources**. Do not use that setting to mask queue type, permission, or production configuration errors.
 
-## 8. Phân quyền và ai nên khai báo tài nguyên?
+## 8. Permissions and Who Should Declare Resources?
 
-Khi `RabbitAdmin` declare exchange/queue/binding, tài khoản ứng dụng cần các **permission RabbitMQ phù hợp** trên vhost. Các nhóm quyền `configure`, `write`, `read` được kiểm tra tùy loại thao tác và đối tượng. Có user chỉ có quyền publish/consume nhưng **không có quyền declare** thì việc gửi/nhận có thể được cấp phép, còn RabbitAdmin tạo queue/exchange sẽ bị từ chối.
+When `RabbitAdmin` declares exchanges/queues/bindings, the application account needs appropriate **RabbitMQ permissions** on the vhost. `configure`, `write`, and `read` permissions are checked depending on the operation and target object. A user with only publish/consume permissions **lacks declaration permissions**, so sending/receiving may be permitted while `RabbitAdmin` creating queues/exchanges is refused.
 
-Tổ chức quyền thường theo một trong ba mô hình:
+Permissions are usually structured around one of three models:
 
-| Mô hình | Người/tiến trình khai báo | Ưu điểm và lưu ý |
+| Model | Who / what declares | Advantages and considerations |
 | --- | --- | --- |
-| Ứng dụng tự quản lý topology | RabbitAdmin từ Spring Boot service. | Thuận tiện demo/dev hoặc service sở hữu tài nguyên; cần permission configure tương ứng. |
-| Hạ tầng khai báo trước | IaC, automation, quản trị viên RabbitMQ. | Dễ kiểm soát production, version/migration; ứng dụng chỉ cần quyền phục vụ publish/consume. |
-| Phân chia ownership | Publisher sở hữu exchange, consumer sở hữu queue/binding của mình. | Giảm coupling giữa các service; cần quy ước tên, quyền và quy trình triển khai. |
+| Application self-manages topology | `RabbitAdmin` from the Spring Boot service. | Convenient for demos/dev or service-owned resources; requires matching `configure` permissions. |
+| Infrastructure pre-declares | IaC, automation, RabbitMQ administrators. | Easy production governance, versioning/migration; apps only need runtime publish/consume permissions. |
+| Split ownership | Publisher owns exchanges; consumer owns its own queues/bindings. | Reduces coupling between services; requires naming, permission, and deployment conventions. |
 
-Nếu topology đã được hạ tầng tạo, ứng dụng có thể tắt Boot dynamic admin, tránh khai báo lại ngoài ý muốn và chỉ thực hiện publish/consume qua `RabbitTemplate`/`@RabbitListener`. Tuy nhiên cần đảm bảo queue/exchange/binding đã sẵn sàng trước thời điểm service bắt đầu làm việc; Spring không tự tạo tài nguyên khi RabbitAdmin bị vô hiệu hóa.
+If infrastructure creates topology beforehand, the application can disable Boot's dynamic admin, avoid unintended redeclaration, and simply publish/consume via `RabbitTemplate`/`@RabbitListener`. However, ensure queues/exchanges/bindings are ready before the service begins work; Spring will not create resources when `RabbitAdmin` is disabled.
 
-Đối với dead-letter exchange, retry queue, TTL, quorum queue hoặc chính sách giới hạn tải, hãy chọn nơi khai báo theo ownership rõ ràng. Đặc biệt các policy ở broker có thể được quản lý tập trung mà không nên sao chép tất cả tham số sang từng ứng dụng.
+For dead-letter exchanges, retry queues, TTL, quorum queues, or load-limiting settings, choose where declarations live according to clear ownership. In particular, broker-side policies can be managed centrally instead of duplicating all parameters across every application.
 
-## 9. Tương tác với listener container và `@RabbitListener`
+## 9. Interaction with Listener Containers and `@RabbitListener`
 
-Ví dụ consumer:
+Consumer example:
 
 ```java
 @Component
@@ -387,64 +387,64 @@ class OrderConsumer {
 }
 ```
 
-Để sử dụng, import `org.springframework.stereotype.Component` và `org.springframework.amqp.rabbit.annotation.RabbitListener`. Class đặt trong vùng component scan của Spring Boot; ứng dụng cần listener infrastructure phù hợp (starter/auto-configuration hoặc cấu hình `@EnableRabbit` khi cần).
+To use this, import `org.springframework.stereotype.Component` and `org.springframework.amqp.rabbit.annotation.RabbitListener`. Place the class under Spring Boot's component scan; the application needs the appropriate listener infrastructure (starter/auto-configuration or `@EnableRabbit` when required).
 
-Các điểm cần phân biệt:
+Points to distinguish:
 
-- `@RabbitListener(queues = "orders.created.q")` **chỉ định tên queue để consume**; bản thân cách dùng này không tự định nghĩa exchange và binding.
-- Khi listener container bắt đầu và mở connection, `RabbitAdmin` có thể được kích hoạt như mô tả ở phần 3.
-- Một số listener container của Spring Rabbit có tính năng `autoDeclare` để yêu cầu RabbitAdmin khai báo lại các declarable khi phát hiện queue bị thiếu. Khả năng này phụ thuộc container/config và cần admin phù hợp; nó **không phải phương án thay thế chung cho việc thiết kế topology**.
-- Nếu queue không tồn tại và không có quyền hoặc không có admin khai báo, listener có thể không khởi tạo/consume được và lặp lại nỗ lực kết nối hoặc báo lỗi tùy cấu hình; không nên mặc định service sẽ tự hồi phục ở mọi trường hợp.
-- `@RabbitListener` ack message theo cấu hình acknowledgement của listener container. Hành vi này độc lập với việc `RabbitAdmin` có khai báo thành công exchange/queue/binding hay không.
+- `@RabbitListener(queues = "orders.created.q")` **specifies the queue name to consume from**; by itself this usage does not define exchanges and bindings.
+- When the listener container starts and opens a connection, `RabbitAdmin` can be triggered as described in Section 3.
+- Some Spring Rabbit listener containers have an `autoDeclare` feature that asks `RabbitAdmin` to redeclare declarables if a missing queue is detected. This capability depends on container/config and requires a suitable admin; it is **not a general substitute for proper topology design**.
+- If the queue does not exist and there is no permission or admin to declare it, the listener may fail to initialize/consume and retry connecting or report errors depending on configuration; do not assume the service will self-heal in every case.
+- `@RabbitListener` acknowledges messages according to the listener container's acknowledgement configuration. This behavior is independent of whether `RabbitAdmin` succeeded in declaring exchanges/queues/bindings.
 
-Trong một hệ thống nhiều consumer và backlog lớn, tránh xử lý lỗi bằng cách tăng vô hạn concurrency hoặc prefetch. Quan sát số message `ready`, `unacked`, latency, khả năng xử lý của database và resource alarms để điều chỉnh chính xác.
+In a system with many consumers and heavy backlogs, avoid masking problems by endlessly increasing concurrency or prefetch. Watch `ready` and `unacked` message counts, latency, database capacity, and resource alarms to tune properly.
 
-## 10. Phòng tránh khai báo lại không mong muốn trong multi-service
+## 10. Preventing Unwanted Redeclarations in Multi-Service Systems
 
-Giả sử **Order Service** và **Notification Service** cùng khai báo `orders.created.q`, nhưng một bên dùng classic queue và bên kia dùng quorum queue. Khi hai service mở connection, các `RabbitAdmin` có thể gửi lệnh khai báo mâu thuẫn nhau. Dù cả hai đều chạy Spring Boot và cùng dùng `RabbitTemplate`, lỗi vẫn xuất phát từ topology contract trên broker.
+Suppose **Order Service** and **Notification Service** both declare `orders.created.q`, except one uses a classic queue and the other uses a quorum queue. When both services open connections, their `RabbitAdmin` instances send conflicting declaration commands. Even though both run Spring Boot and use `RabbitTemplate`, the error stems from the topology contract on the broker.
 
-Hãy xác định trước:
+Establish beforehand:
 
-1. Ai sở hữu exchange, queue và binding; service nào được phép `configure` trong vhost.
-2. Tên, loại queue, durability, dead-letter, TTL, argument và policy nào là contract chung.
-3. Có bao nhiêu `RabbitAdmin`; admin nào được quyền khai báo trên broker/vhost nào.
-4. Khi triển khai service mới, phải provision topology trước hay cho phép `RabbitAdmin` tạo khi mở connection.
-5. Khi migrate queue, cách chuyển message và consumer được phối hợp ra sao để tránh mất/nhân đôi xử lý.
+1. Who owns exchanges, queues, and bindings; which services are allowed `configure` in the vhost.
+2. Which names, queue types, durability, dead-lettering, TTL, arguments, and policies form the shared contract.
+3. How many `RabbitAdmin` instances exist; which admin is permitted to declare on which broker/vhost.
+4. When deploying a new service, whether topology must be provisioned beforehand or `RabbitAdmin` is allowed to create it on connection open.
+5. When migrating a queue, how message draining and consumer cutover are coordinated to avoid losing or duplicating processing.
 
-Nếu thực sự cần nhiều admin, sử dụng `adminsThatShouldDeclare` và `explicitDeclarationsOnly` như phần 5 để giới hạn phạm vi. Nếu quản lý topology bằng bên ngoài, tránh tạo `RabbitAdmin` ngầm hoặc bật `autoDeclare` listener mà không xem xét hậu quả.
+If multiple admins are truly needed, use `adminsThatShouldDeclare` and `explicitDeclarationsOnly` as in Section 5 to restrict scope. If topology is managed externally, avoid silently creating a `RabbitAdmin` or leaving listener `autoDeclare` enabled without reviewing the consequences.
 
-## 11. Checklist thực hành và quan sát kết quả
+## 11. Practice Checklist and Observing Results
 
-Thực hiện trên môi trường RabbitMQ dành cho học tập:
+Run through this in a learning RabbitMQ environment:
 
-1. Chuẩn bị broker, vhost, tài khoản ứng dụng và quyền khai báo phù hợp. Cấu hình `application.yml`, khởi động ứng dụng có `OrdersTopology`.
-2. Bật log của `org.springframework.amqp.rabbit.core.RabbitAdmin` ở mức phù hợp khi cần chẩn đoán, kiểm tra thời điểm các lệnh declare diễn ra so với thời điểm có connection.
-3. Chạy `RabbitAdminDemoApplication` với `ApplicationRunner`: xác minh exchange `orders.events.x`, queue `orders.created.q`, binding `orders.created` và message demo xuất hiện đúng vhost.
-4. Bỏ `ApplicationRunner` và thử ứng dụng không listener, không publish: quan sát rằng chỉ có bean trong context **không nhất thiết** khiến broker xuất hiện tài nguyên mới.
-5. Thử `spring.rabbitmq.dynamic=false` khi **không có `RabbitAdmin` tự khai báo riêng**, sau đó tự provision topology và xác minh ứng dụng vẫn có thể publish khi broker đã có exchange/queue/binding.
-6. Trên môi trường thử nghiệm riêng, cố ý khai báo queue cùng tên với thuộc tính không tương thích để quan sát lỗi `PRECONDITION_FAILED`. Khôi phục bằng cách thống nhất tên/thuộc tính, không che lỗi bằng `ignoreDeclarationExceptions`.
-7. Kiểm tra lại log khi broker restart hoặc connection bị tạo lại; quan sát sự kiện khai báo mà không chủ động xóa các tài nguyên có dữ liệu thật.
+1. Prepare the broker, vhost, application account, and declaration permissions. Configure `application.yml` and start the app containing `OrdersTopology`.
+2. Turn logging for `org.springframework.amqp.rabbit.core.RabbitAdmin` to an appropriate level when diagnosing, and observe when declare commands execute relative to connection establishment.
+3. Run `RabbitAdminDemoApplication` with `ApplicationRunner`: verify exchange `orders.events.x`, queue `orders.created.q`, binding `orders.created`, and the demo message appear in the right vhost.
+4. Remove `ApplicationRunner` and run an app with no listeners and no publishes: observe that merely having beans in the context **does not necessarily** create new resources on the broker.
+5. Test `spring.rabbitmq.dynamic=false` with **no custom `RabbitAdmin`**, then provision topology manually and verify the application can still publish once the exchange/queue/binding already exist on the broker.
+6. In a dedicated test environment, intentionally declare an existing queue with incompatible attributes to observe `PRECONDITION_FAILED`. Restore consistent names/attributes rather than hiding errors with `ignoreDeclarationExceptions`.
+7. Check logs again when the broker restarts or connections are re-established; observe declaration events without deleting resources holding real data.
 
-### Các sự cố thường gặp
+### Common Issues
 
-| Hiện tượng | Khả năng cần kiểm tra | Cách xử lý |
+| Symptom | Likely cause to check | Resolution |
 | --- | --- | --- |
-| Có bean `Queue` nhưng Management UI chưa thấy queue | Chưa có connection; không có `RabbitAdmin`; `dynamic=false`; declarable bị loại trừ. | Kiểm tra thời điểm mở connection, admin, `shouldDeclare`, vhost. |
-| Queue xuất hiện sau lần publish đầu tiên | `RabbitAdmin` khai báo khi `RabbitTemplate` kích hoạt connection đầu tiên. | Bình thường theo lifecycle; nếu cần provision sớm, dùng bước khai báo có kiểm soát. |
-| `ACCESS_REFUSED` khi declare | User thiếu quyền trên vhost hoặc resource. | Kiểm tra quyền `configure`/`read`/`write` tương ứng và credentials. |
-| `406 PRECONDITION_FAILED` | Tên trùng nhưng thuộc tính exchange/queue khác nhau. | Đối chiếu topology cũ và cấu hình bean; thiết kế migration. |
-| Service A khai báo được, service B không | Hai admin định nghĩa khác nhau hoặc kết nối nhầm vhost/broker. | Thống nhất contract và quyền sở hữu, kiểm tra admin/factory. |
-| Tài nguyên mất hoặc listener lỗi sau broker restart | Queue non-durable, auto-delete/exclusive, connection recovery hoặc redeclare không thành công. | Kiểm tra durability và lifecycle queue; đọc log admin/container/broker. |
-| Bean tồn tại nhưng routing không đúng | Chưa tạo binding, routing key/exchange sai, declare bị bỏ qua. | Xác minh topology trên đúng vhost và kiểm tra message unroutable/returns. |
+| `Queue` bean exists, but Management UI shows no queue | No connection opened yet; no `RabbitAdmin`; `dynamic=false`; declarable excluded. | Check connection open timing, admin, `shouldDeclare`, vhost. |
+| Queue appears after the first publish | `RabbitAdmin` declared it when `RabbitTemplate` triggered the first connection. | Normal per lifecycle; if early provisioning is needed, use a controlled declaration step. |
+| `ACCESS_REFUSED` during declare | User lacks permission on the vhost or resource. | Check `configure`/`read`/`write` permissions and credentials. |
+| `406 PRECONDITION_FAILED` | Same name with different exchange/queue attributes. | Compare existing topology and bean config; design a migration. |
+| Service A declares fine, Service B fails | Two admins define different settings or connect to different vhosts/brokers. | Align contracts and ownership; check admin/factory. |
+| Resources disappear or listener fails after broker restart | Non-durable, auto-delete/exclusive queue, connection recovery, or failed redeclare. | Check queue durability and lifecycle; inspect admin/container/broker logs. |
+| Beans exist, yet routing fails | Missing binding, wrong routing key/exchange, declaration skipped. | Verify topology in the right vhost and check unroutable messages/returns. |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao `@Bean Queue` có thể được tạo thành công nhưng RabbitMQ broker chưa có queue tương ứng?
-2. Sự kiện nào thường kích hoạt `RabbitAdmin` tự động khai báo trong ứng dụng dùng `CachingConnectionFactory`?
-3. `spring.rabbitmq.dynamic=false` và `rabbitAdmin.setAutoStartup(false)` khác nhau ở đâu?
-4. Khi hạ tầng tạo trước queue có loại `classic`, việc đổi bean sang `QueueBuilder.durable(name).quorum()` sẽ dẫn đến điều gì?
-5. Trong ứng dụng có hai `RabbitAdmin` kết nối hai vhost, làm sao bảo đảm queue A chỉ được khai báo trên vhost A?
-6. Vì sao `@RabbitListener(queues = "orders.created.q")` không đồng nghĩa ứng dụng luôn có binding `orders.created`?
-7. Khi broker restart, `RabbitAdmin` có đảm bảo message đã publish được xác nhận hay listener đã xử lý nghiệp vụ thành công không? Vì sao?
+1. Why can a `@Bean Queue` be created successfully while the RabbitMQ broker still does not have the corresponding queue?
+2. Which event usually triggers `RabbitAdmin` auto-declaration in an app using `CachingConnectionFactory`?
+3. How do `spring.rabbitmq.dynamic=false` and `rabbitAdmin.setAutoStartup(false)` differ?
+4. When infrastructure pre-created a `classic` queue, what happens if the bean is changed to `QueueBuilder.durable(name).quorum()`?
+5. In an app with two `RabbitAdmin` beans connecting to two vhosts, how do you ensure queue A is declared only on vhost A?
+6. Why doesn't `@RabbitListener(queues = "orders.created.q")` mean the application always has an `orders.created` binding?
+7. On broker restart, does `RabbitAdmin` guarantee published messages are confirmed or listeners succeeded in business processing? Why or why not?
 
-**Tiêu chí hoàn thành:** giải thích được hai thời điểm **Spring tạo bean** và **RabbitAdmin khai báo tài nguyên trên broker**, triển khai được ví dụ `Queue`/`Exchange`/`Binding` cùng việc quan sát connection đầu tiên, cấu hình được auto/manual declaration và xác định được nguyên nhân các lỗi khai báo phổ biến. Đây là kiến thức nền để quản lý topology RabbitMQ một cách có kiểm soát khi dùng Spring Boot và Spring AMQP.
+**Completion criteria:** explain the two distinct moments—**Spring creating beans** and **`RabbitAdmin` declaring resources on the broker**—implement the `Queue`/`Exchange`/`Binding` example while observing the first connection, configure automatic vs. manual declaration, and identify root causes of common declaration errors. This is the foundation for governing RabbitMQ topology in a controlled way with Spring Boot and Spring AMQP.

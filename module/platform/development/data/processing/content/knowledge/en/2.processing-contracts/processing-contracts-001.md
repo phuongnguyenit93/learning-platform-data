@@ -1,165 +1,165 @@
-# Xác định câu hỏi nghiệp vụ và ý nghĩa kết quả cần tạo
+# Defining the Business Question and the Meaning of the Output
 
-## 1. Bắt đầu từ quyết định cần hỗ trợ
+## 1. Starting from the Decision to Support
 
-Trong module **DATA_PROCESSING**, một pipeline có thể chuẩn hóa dữ liệu, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections hoặc Stream API. Tuy nhiên, phép tính chạy đúng chưa chắc tạo ra thông tin đúng với nhu cầu kinh doanh. Nếu chưa xác định rõ câu hỏi nghiệp vụ và ý nghĩa đầu ra, hai pipeline dùng cùng dữ liệu vẫn có thể cho hai con số khác nhau mà mỗi con số đều hợp lý theo cách hiểu riêng.
+In the **DATA_PROCESSING** module, a pipeline can normalize, filter, transform, group, join, and aggregate data using Java Collections or the Stream API. However, a calculation that runs without errors does not necessarily produce information that matches business needs. Without a clear definition of the business question and the meaning of the output, two pipelines using the same data can still produce two different numbers, each reasonable under its own interpretation.
 
-Ví dụ, yêu cầu “Báo cáo tỷ lệ giao đúng hạn tuần trước theo khu vực” còn để ngỏ nhiều điểm:
+For example, the request “Weekly on-time delivery rate report by region for last week” leaves many points open:
 
-- “Tuần trước” được xác định theo ngày tạo đơn, ngày giao hàng hay hạn giao đã cam kết?
-- “Đơn hàng” gồm cả đơn hủy, đơn đang giao và đơn đã trả lại không?
-- Giao đúng hạn nghĩa là **thời điểm hoàn thành giao không vượt quá hạn cam kết**, hay chỉ cần có trạng thái “đã giao”?
-- Đơn chưa giao khi báo cáo được chốt nằm ở mẫu số hay bị loại khỏi thống kê?
-- Một đơn có nhiều sự kiện giao hàng được đếm một hay nhiều lần?
-- Dữ liệu cập nhật chậm có được sửa lại số liệu đã công bố không?
+- Is “last week” determined by order creation date, delivery date, or promised delivery deadline?
+- Does “orders” include canceled orders, orders in transit, and returned orders?
+- Does on-time delivery mean **the delivery completion time does not exceed the promised deadline**, or merely having a “delivered” status?
+- Are orders not yet delivered when the report is closed included in the denominator or excluded from statistics?
+- Is an order with multiple delivery events counted once or multiple times?
+- Do late-arriving updates revise previously published figures?
 
-**Hợp đồng xử lý (processing contract)** là mô tả có thể kiểm chứng về *đầu vào nào được chấp nhận, đơn vị nào được đếm, quy tắc nào tạo nên kết quả và người đọc được phép hiểu kết quả như thế nào*. Hợp đồng này nối câu hỏi nghiệp vụ với thiết kế pipeline và tiêu chí nghiệm thu.
+A **processing contract** is a verifiable specification of *which inputs are accepted, which units are counted, which rules produce the result, and how readers are allowed to interpret the result*. This contract bridges the business question with pipeline design and acceptance criteria.
 
-Một chuỗi công việc hợp lý là:
+A sound workflow is:
 
 ~~~mermaid
 flowchart LR
-    A["Quyết định nghiệp vụ"] --> B["Câu hỏi đo lường"]
-    B --> C["Định nghĩa phạm vi và ý nghĩa chỉ số"]
-    C --> D["Hợp đồng dữ liệu đầu vào"]
-    D --> E["Lọc, biến đổi, join, gom nhóm, tổng hợp"]
-    E --> F["Kiểm chứng và công bố kết quả"]
+    A["Business decision"] --> B["Measurement question"]
+    B --> C["Scope and metric meaning definition"]
+    C --> D["Input data contract"]
+    D --> E["Filter, transform, join, group, aggregate"]
+    E --> F["Verify and publish results"]
 ~~~
 
-## 2. Biến yêu cầu mơ hồ thành câu hỏi đo được
+## 2. Turning a Vague Request into a Measurable Question
 
-Đừng bắt đầu bằng “viết hàm groupBy thế nào?”. Hãy xác nhận người sử dụng báo cáo sẽ ra quyết định gì từ kết quả. Một câu hỏi tốt thường chỉ rõ **đối tượng, thời gian, phép đo, chiều phân tích và mục đích sử dụng**.
+Do not start with “how should we write `groupBy`?”. First confirm what decision the report consumer will make from the result. A well-formed question clearly specifies the **subject, time frame, measure, analytical dimensions, and intended use**.
 
-| Thành phần cần làm rõ | Câu hỏi trao đổi với nghiệp vụ | Ví dụ đã chốt |
+| Component to clarify | Question to discuss with business | Finalized example |
 | --- | --- | --- |
-| Người sử dụng và hành động | Ai xem và dùng kết quả để làm gì? | Quản lý vận hành ưu tiên xử lý khu vực có tỷ lệ giao đúng hạn thấp |
-| Đơn vị quan sát (grain) | Đếm đơn hàng, kiện hàng hay lượt giao? | Mỗi mã đơn hàng được tính tối đa một lần |
-| Tập đối tượng (population) | Những bản ghi nào đủ điều kiện? | Đơn có hạn giao trong tuần, không bị hủy trước khi lấy hàng |
-| Chỉ số (measure) | Đếm, tính tổng, trung bình hay tỷ lệ gì? | Số đơn giao đúng hạn / số đơn đủ điều kiện |
-| Chiều phân tích (dimension) | Phân nhóm theo đặc tính nào? | Khu vực giao được xác định khi tiếp nhận đơn |
-| Thời gian | Dùng mốc thời gian nào, múi giờ nào, khoảng đóng/mở ra sao? | Tuần từ thứ Hai 00:00 đến trước thứ Hai kế tiếp, múi giờ Asia/Ho_Chi_Minh, theo hạn giao |
-| Nguồn sự thật | Hệ thống nào có thẩm quyền cho từng trường? | Hạn giao từ dữ liệu cam kết; hoàn tất giao từ sự kiện giao hợp lệ |
-| Độ mới và thời điểm chốt | Báo cáo tạm thời hay đã khóa? Sự kiện đến trễ xử lý thế nào? | Chốt bản tuần sau khi kết thúc tuần 48 giờ; bản sửa phải có phiên bản |
-| Cách biểu diễn | Đơn vị, độ chính xác, nhóm rỗng và giá trị thiếu thể hiện ra sao? | Tỷ lệ phần trăm làm tròn hai chữ số; mẫu số bằng 0 thì chưa xác định |
-| Điều kiện tin cậy | Khi nào kết quả bị từ chối hoặc gắn cảnh báo? | Thiếu hạn giao, trùng mã đơn, thiếu dữ liệu từ hệ thống giao hàng phải được kiểm tra |
+| User and action | Who views the result and uses it for what? | Operations managers prioritize regions with low on-time delivery rates |
+| Grain (unit of observation) | Are we counting orders, packages, or delivery attempts? | Each order ID is counted at most once |
+| Population | Which records are eligible? | Orders with a delivery deadline in the week, not canceled before pickup |
+| Measure | What count, sum, average, or rate is computed? | On-time delivered orders / eligible orders |
+| Dimension | What attributes do we group by? | Delivery region determined at order intake |
+| Time | Which timestamp, time zone, and open/closed interval? | Week from Monday 00:00 to before next Monday, `Asia/Ho_Chi_Minh` time zone, by promised deadline |
+| Source of truth | Which system is authoritative for each field? | Promised deadline from commitment data; delivery completion from valid delivery events |
+| Freshness and cutoff | Provisional or locked report? How are late events handled? | Weekly report closed 48 hours after week end; revisions must be versioned |
+| Representation | How are units, precision, empty groups, and missing values displayed? | Percentage rounded to two decimal places; undefined when denominator is 0 |
+| Trust conditions | When is the result rejected or flagged with a warning? | Missing deadline, duplicate order IDs, or missing data from the delivery system must be checked |
 
-Sau khi trao đổi, chuyển yêu cầu thành một câu mô tả có thể kiểm thử:
+After alignment, turn the request into a testable statement:
 
-> Với từng **khu vực**, trong **tuần được chọn theo hạn giao**, hãy tính **tỷ lệ đơn được giao không muộn hơn hạn đã cam kết** trên **tất cả đơn đủ điều kiện đến hạn trong tuần**, kể cả đơn giao muộn hoặc chưa giao tại thời điểm chốt; loại các đơn bị hủy trước khi lấy hàng. Công bố kèm số đơn ở tử số, mẫu số và thời điểm chốt dữ liệu.
+> For each **region**, within the **selected week by promised delivery deadline**, calculate the **proportion of orders delivered no later than the promised deadline** out of **all eligible orders due in that week**, including orders delivered late or not yet delivered at cutoff time; exclude orders canceled before pickup. Publish alongside the numerator order count, denominator order count, and data cutoff timestamp.
 
-Cách viết này giúp người duyệt phát hiện sai lệch về ý nghĩa *trước* khi lập trình.
+Writing it this way helps reviewers catch semantic discrepancies *before* coding begins.
 
-## 3. Định nghĩa chính xác kết quả: ví dụ tỷ lệ giao đúng hạn
+## 3. Defining the Result Precisely: On-Time Delivery Rate Example
 
-### 3.1. Đơn vị đếm và điều kiện đủ tư cách
+### 3.1. Counting Unit and Eligibility Criteria
 
-Giả sử có hai nguồn dữ liệu:
+Suppose there are two data sources:
 
-| Nguồn | Các trường thiết yếu | Vai trò |
+| Source | Essential fields | Role |
 | --- | --- | --- |
-| Đơn hàng đã được chuẩn hóa | order_id, region, promised_at, canceled_before_pickup | Xác định mỗi đơn, khu vực, hạn giao đã cam kết và điều kiện loại trừ |
-| Sự kiện giao hàng hợp lệ | event_id, order_id, delivered_at, trạng thái sự kiện | Xác định thời điểm hoàn tất giao, sau khi khử trùng và xử lý sự kiện đính chính |
+| Normalized orders | `order_id`, `region`, `promised_at`, `canceled_before_pickup` | Identifies each order, region, promised deadline, and exclusion condition |
+| Valid delivery events | `event_id`, `order_id`, `delivered_at`, event status | Determines delivery completion time after deduplication and correction handling |
 
-Quy tắc nghiệp vụ được chốt cho ví dụ:
+Finalized business rules for the example:
 
-1. **Khóa đếm là order_id**: mỗi đơn đủ điều kiện đóng góp đúng một vào mẫu số. Những lần quét trạng thái, gửi lại sự kiện hay nhiều nỗ lực giao không được làm tăng số đơn.
-2. **Khoảng tuần dựa trên promised_at**: lấy từ 00:00 thứ Hai đến **trước** 00:00 thứ Hai tuần tiếp theo theo giờ Việt Nam. Ngày tạo đơn hoặc ngày hoàn tất giao không quyết định đơn thuộc tuần nào.
-3. **Hạn giao là cam kết đã được chốt với khách trước khi thực hiện giao**. Nếu hệ thống cho phép đổi cam kết, cần quy định phiên bản cam kết nào có hiệu lực; ví dụ này dùng phiên bản đã xác nhận tại thời điểm tiếp nhận giao.
-4. **Loại đơn hủy trước khi lấy hàng**. Đơn đã bắt đầu giao nhưng hủy về sau cần quy tắc riêng được nghiệp vụ phê duyệt; không tự áp dụng cùng cách loại trừ.
-5. **Một đơn được coi là giao đúng hạn** khi có thời điểm hoàn tất giao hợp lệ và delivered_at ≤ promised_at. Bản ghi chưa có giao hoàn tất tại thời điểm chốt được giữ trong mẫu số và chưa đóng góp vào tử số, với điều kiện nguồn sự kiện đã được xác nhận đầy đủ đến mốc chốt.
-6. **Khu vực** là mã khu vực đã chuẩn hóa tại thời điểm tiếp nhận đơn, tránh việc thay đổi vùng quản lý sau này làm thay đổi báo cáo cũ.
+1. **The counting key is `order_id`**: each eligible order contributes exactly one to the denominator. Status scans, re-emitted events, or multiple delivery attempts must not inflate the order count.
+2. **The week interval is based on `promised_at`**: from Monday 00:00 up to **before** 00:00 of the following Monday in Vietnam time. Order creation date or delivery completion date does not decide which week an order belongs to.
+3. **The promised deadline is the commitment finalized with the customer before delivery execution**. If the system allows changing commitments, the contract must specify which commitment version applies; this example uses the version confirmed at delivery intake.
+4. **Exclude orders canceled before pickup**. Orders canceled after delivery has started require a separate rule approved by the business; do not apply the same exclusion rule implicitly.
+5. **An order is considered delivered on time** when it has a valid delivery completion time and `delivered_at <= promised_at`. Records without delivery completion at cutoff are kept in the denominator and do not contribute to the numerator, provided the event source has been verified as complete up to cutoff.
+6. **Region** is the normalized region code at order intake, preventing later administrative region changes from altering historical reports.
 
-Không nên tự biến trường thiếu thành giá trị kinh doanh. Ví dụ, promised_at bị thiếu là lỗi chất lượng đầu vào cần được đánh dấu và xử lý; đó không phải là một đơn “không đúng hạn” hay một đơn có thể âm thầm bỏ khỏi mẫu số. Ngược lại, delivered_at chưa xuất hiện **sau khi đã xác minh độ đầy đủ của nguồn sự kiện** có thể mang ý nghĩa “chưa giao tại thời điểm chốt”.
+Do not silently turn missing fields into business values. For instance, a missing `promised_at` is an input quality error that must be flagged and handled; it is neither a “late” order nor an order to be silently dropped from the denominator. Conversely, a missing `delivered_at` **after verifying completeness of the event source** can legitimately mean “not yet delivered at cutoff”.
 
-### 3.2. Công thức, đơn vị và trường hợp biên
+### 3.2. Formula, Units, and Edge Cases
 
-Với từng khu vực r và tuần w:
+For each region $r$ and week $w$:
 
 \[
-N_{r,w} = \text{số order\_id đủ điều kiện có hạn giao trong tuần }w
+N_{r,w} = \text{count of eligible }\texttt{order\_id}\text{ values with promised deadline in week }w
 \]
 
 \[
-T_{r,w} = \text{số đơn trong }N_{r,w}\text{ có delivered\_at} \leq \text{promised\_at}
+T_{r,w} = \text{count of orders in }N_{r,w}\text{ with }\texttt{delivered\_at} \leq \texttt{promised\_at}
 \]
 
 \[
 OTD_{r,w} =
 \begin{cases}
 100 \times T_{r,w}/N_{r,w}\ \text{(\%)}, & N_{r,w} > 0\\
-\text{không xác định}, & N_{r,w} = 0
+\text{undefined}, & N_{r,w} = 0
 \end{cases}
 \]
 
-Phân biệt rõ **0%** (có đơn đến hạn nhưng không đơn nào giao đúng hạn) với **không xác định** (không có đơn đủ điều kiện để tính tỷ lệ). Làm tròn tỷ lệ đến hai chữ số thập phân **sau khi** tính từ các số đếm nguyên.
+Clearly distinguish **0%** (there were orders due, and none were delivered on time) from **undefined** (there were no eligible orders to compute a rate). Round the rate to two decimal places **after** computing from the integer counts.
 
-Một kết quả ví dụ:
+An example dataset:
 
-| order_id | Khu vực | Hạn giao (giờ VN) | Giao xong (giờ VN) | Hủy trước lấy hàng? | Diễn giải |
+| `order_id` | Region | Promised deadline (VN time) | Delivered at (VN time) | Canceled before pickup? | Interpretation |
 | --- | --- | --- | --- | --- | --- |
-| DH01 | Bắc | 17/11/2026 18:00 | 17/11/2026 17:45 | Không | Đủ điều kiện, đúng hạn |
-| DH02 | Bắc | 18/11/2026 18:00 | 18/11/2026 19:30 | Không | Đủ điều kiện, trễ hạn |
-| DH03 | Bắc | 20/11/2026 18:00 | Chưa có khi chốt | Không | Đủ điều kiện, chưa giao |
-| DH04 | Nam | 21/11/2026 18:00 | 21/11/2026 18:00 | Không | Đủ điều kiện, đúng hạn (đúng mốc cam kết) |
-| DH05 | Nam | 22/11/2026 18:00 | — | Có | Không tính vào mẫu số |
+| DH01 | North | 2026-11-17 18:00 | 2026-11-17 17:45 | No | Eligible, on time |
+| DH02 | North | 2026-11-18 18:00 | 2026-11-18 19:30 | No | Eligible, late |
+| DH03 | North | 2026-11-20 18:00 | Not yet at cutoff | No | Eligible, not delivered |
+| DH04 | South | 2026-11-21 18:00 | 2026-11-21 18:00 | No | Eligible, on time (at exact deadline) |
+| DH05 | South | 2026-11-22 18:00 | — | Yes | Excluded from denominator |
 
-Tuần ví dụ là khoảng **[16/11/2026 00:00, 23/11/2026 00:00)** theo giờ Việt Nam. Giả sử dữ liệu được chốt tại **25/11/2026 00:00** (48 giờ sau khi tuần kết thúc) và nguồn sự kiện đã được đối soát.
+The example week is the interval **[2026-11-16 00:00, 2026-11-23 00:00)** in Vietnam time. Suppose data is closed at **2026-11-25 00:00** (48 hours after week end) and the event source has been reconciled.
 
-| Khu vực | Số đơn đủ điều kiện (N) | Số giao đúng hạn (T) | Tỷ lệ OTD |
+| Region | Eligible orders (N) | On-time orders (T) | OTD rate |
 | --- | ---: | ---: | ---: |
-| Bắc | 3 | 1 | 33,33% |
-| Nam | 1 | 1 | 100,00% |
-| Toàn bộ | 4 | 2 | 50,00% |
+| North | 3 | 1 | 33.33% |
+| South | 1 | 1 | 100.00% |
+| Overall | 4 | 2 | 50.00% |
 
-Tỷ lệ toàn bộ được tính **2 / 4 = 50%**, không phải trung bình đơn giản của 33,33% và 100%. Khi gộp nhóm, phải **cộng tử số và mẫu số trước**, rồi mới chia; trung bình các tỷ lệ khu vực có thể tạo sai lệch vì quy mô khu vực khác nhau.
+The overall rate is calculated as **2 / 4 = 50%**, not the simple average of 33.33% and 100%. When rolling up groups, you must **sum numerators and denominators first**, then divide; averaging regional rates introduces distortion because regions have different volumes.
 
-### 3.3. Ý nghĩa mà người đọc được phép suy ra
+### 3.3. What Readers Are Permitted to Infer
 
-Kết quả “Bắc đạt 33,33%” nghĩa là **1 trong 3 đơn đủ điều kiện có hạn giao trong tuần, thuộc Bắc, được giao không trễ hơn hạn cam kết** theo dữ liệu tại thời điểm chốt. Nó **không** tự động có nghĩa rằng chỉ 33,33% đơn đã hoàn tất giao là đúng hạn, cũng không đo tỷ lệ đơn được tạo trong tuần hay chứng minh nguyên nhân giao trễ.
+The result “North achieved 33.33%” means **1 out of 3 eligible orders due in the week, belonging to North, was delivered no later than the promised deadline** according to data at cutoff time. It does **not** automatically mean that only 33.33% of completed deliveries were on time, nor does it measure the rate of orders created during the week or prove the root cause of late deliveries.
 
-Khi gửi cho người ra quyết định, cần đi kèm N và T. Tỷ lệ 50% của hai đơn có độ chắc chắn và mức độ ưu tiên phân tích khác tỷ lệ 50% của hàng chục nghìn đơn. Có thể bổ sung số đơn giao trễ, chưa giao và tỷ lệ dữ liệu bị loại để giải thích, nhưng các trường đó phải có định nghĩa riêng, không được suy đoán từ OTD.
+When presenting to decision-makers, always include $N$ and $T$. A 50% rate from two orders carries very different certainty and analytical priority than 50% from tens of thousands of orders. Counts of late orders, undelivered orders, and excluded data rates may be added for context, but those fields must have their own definitions and must not be inferred from OTD alone.
 
-## 4. Từ định nghĩa nghiệp vụ tới hợp đồng đầu ra
+## 4. From Business Definition to Output Contract
 
-Một dòng kết quả có thể được mô tả bằng các trường sau:
+An output row can be described with the following fields:
 
-| Trường | Kiểu / ý nghĩa | Ràng buộc |
+| Field | Type / meaning | Constraints |
 | --- | --- | --- |
-| week_start | Ngày thứ Hai mở đầu tuần, theo Asia/Ho_Chi_Minh | Dùng quy tắc cắt khoảng nhất quán |
-| week_end_exclusive | Ngày thứ Hai kế tiếp, không bao gồm trong tuần | week_end_exclusive > week_start |
-| region | Mã khu vực đã chuẩn hóa | Thuộc danh mục mã khu vực hợp lệ |
-| eligible_orders | Số đơn đủ điều kiện | Số nguyên ≥ 0 |
-| on_time_orders | Số đơn giao đúng hạn | 0 ≤ on_time_orders ≤ eligible_orders |
-| on_time_rate_pct | 100 × on_time_orders / eligible_orders, làm tròn 2 chữ số | NULL khi eligible_orders = 0; ngược lại từ 0 đến 100 |
-| as_of | Mốc dữ liệu dùng để tính bản báo cáo | Có múi giờ rõ ràng, không bị thay đổi ngầm |
-| result_version | Phiên bản kết quả tại mốc as_of | Tăng/đổi khi phát hành số liệu điều chỉnh |
-| quality_status | Tình trạng kiểm tra chất lượng dữ liệu | Ví dụ: complete, provisional, blocked; quy định nghĩa từng giá trị |
+| `week_start` | Monday starting the week, in `Asia/Ho_Chi_Minh` | Uses consistent interval truncation rules |
+| `week_end_exclusive` | Following Monday, excluded from the week | `week_end_exclusive > week_start` |
+| `region` | Normalized region code | Must belong to the valid region code catalog |
+| `eligible_orders` | Count of eligible orders | Integer ≥ 0 |
+| `on_time_orders` | Count of on-time orders | `0 <= on_time_orders <= eligible_orders` |
+| `on_time_rate_pct` | `100 × on_time_orders / eligible_orders`, rounded to 2 decimals | `NULL` when `eligible_orders = 0`; otherwise from 0 to 100 |
+| `as_of` | Data cutoff timestamp used to compute this report version | Explicit time zone, never silently altered |
+| `result_version` | Result version at the `as_of` point | Increments/changes when revised figures are published |
+| `quality_status` | Data quality check status | E.g., `complete`, `provisional`, `blocked`; define each value |
 
-**Khóa kết quả** có thể là (week_start, region, result_version). Nếu giao diện chỉ cho phép một bản hiện hành của mỗi tuần và khu vực, phải công bố quy tắc lựa chọn phiên bản mới nhất. Với một khu vực không có đơn trong tuần, hợp đồng cần chọn một trong hai cách: không phát sinh dòng hoặc phát sinh dòng có eligible_orders = 0 và on_time_rate_pct = NULL. Tuyệt đối không hiển thị 0% như thể đã có đơn và không đơn nào đúng hạn.
+The **result key** can be `(week_start, region, result_version)`. If the UI only permits one current version per week and region, the rule for selecting the latest version must be published. For a region with no orders in the week, the contract must choose one of two behaviors: emit no row, or emit a row with `eligible_orders = 0` and `on_time_rate_pct = NULL`. Never display `0%` as if there were orders and none were on time.
 
-Các tiêu chí bất biến (invariants) cần được kiểm tra tự động:
+Invariants that should be verified automatically:
 
-- Không có hai dòng kết quả trùng cùng khóa; không đếm một order_id hai lần trong một nhóm.
-- Tất cả phép lọc theo thời gian dùng cùng múi giờ và khoảng **[bắt đầu, kết thúc)**.
-- 0 ≤ T ≤ N; số đếm không âm; tỷ lệ khớp với hai số đếm trong giới hạn làm tròn.
-- Tổng N và T của các khu vực phải bằng N và T toàn bộ khi danh mục khu vực đầy đủ và các nhóm không giao nhau.
-- Lỗi schema, hạn giao thiếu, mã khu vực lạ và thiếu nguồn dữ liệu phải có chính sách xử lý được công bố (từ chối, cách ly hoặc đánh dấu chưa hoàn tất), không được âm thầm làm biến dạng tỷ lệ.
+- No two output rows share the same key; no `order_id` is counted twice within a group.
+- All time filters use the same time zone and **[start, end)** interval.
+- `0 <= T <= N`; counts are non-negative; the rate matches the two counts within rounding tolerance.
+- The sum of $N$ and $T$ across regions equals the overall $N$ and $T$ when the region catalog is exhaustive and groups are disjoint.
+- Schema errors, missing deadlines, unknown region codes, and missing source data must have a documented handling policy (reject, quarantine, or mark incomplete) and never silently distort the rate.
 
-## 5. Thiết kế các bước xử lý theo hợp đồng
+## 5. Designing Processing Steps According to the Contract
 
-Từ định nghĩa trên, pipeline có thể tổ chức như sau:
+From the definition above, the pipeline can be organized as follows:
 
-1. **Đọc và chuẩn hóa**: xác thực schema, order_id, mã khu vực, thời điểm ở dạng Instant và các quy tắc múi giờ; kiểm tra cam kết thời gian và dấu hiệu hủy.
-2. **Khử trùng và giải quyết trạng thái**: nhận diện các sự kiện cùng event_id; xác định thời điểm giao hoàn tất có hiệu lực cho mỗi order_id theo quy tắc nghiệp vụ, kể cả sự kiện đính chính.
-3. **Join**: ghép một bản ghi đơn hàng đã chuẩn hóa với trạng thái giao tương ứng bằng order_id. Kiểm tra quan hệ một-một ở cấp đơn sau khi xử lý sự kiện, tránh nhân bản dòng do join một-nhiều.
-4. **Lọc**: chọn các đơn có promised_at thuộc khoảng tuần và không hủy trước khi lấy hàng. Các đơn chưa giao vẫn phải có mặt ở kết quả trung gian.
-5. **Biến đổi**: tạo cờ is_on_time = (delivered_at tồn tại và delivered_at ≤ promised_at).
-6. **Gom nhóm, tổng hợp**: nhóm theo tuần và khu vực; đếm số đơn đủ điều kiện và cộng số cờ đúng hạn.
-7. **Kiểm chứng và xuất**: kiểm tra bất biến, số lượng nguồn, độ đầy đủ, rồi xuất cùng as_of, result_version và quality_status.
+1. **Read and normalize**: validate schema, `order_id`, region code, timestamps as `Instant`, and time zone rules; verify deadline commitments and cancellation flags.
+2. **Deduplicate and resolve state**: identify events sharing the same `event_id`; determine the effective delivery completion time for each `order_id` according to business rules, including correction events.
+3. **Join**: match one normalized order record with its corresponding delivery state by `order_id`. Verify a one-to-one relationship at order level after event resolution to avoid row multiplication from one-to-many joins.
+4. **Filter**: select orders whose `promised_at` falls within the week interval and were not canceled before pickup. Undelivered orders must remain in the intermediate result.
+5. **Transform**: compute the flag `is_on_time = (delivered_at exists and delivered_at <= promised_at)`.
+6. **Group and aggregate**: group by week and region; count eligible orders and sum on-time flags.
+7. **Verify and emit**: check invariants, source counts, and completeness, then emit with `as_of`, `result_version`, and `quality_status`.
 
-### Minh họa bằng Java Collections và Stream API
+### Illustration with Java Collections and Stream API
 
-Đoạn mã sau tính một tuần từ danh sách **đã chuẩn hóa, khử trùng, join và chốt tại cùng mốc as_of**. Mỗi Order đại diện cho một order_id duy nhất; region và promisedAt hợp lệ. deliveredAt có thể là null khi chưa giao. Quy tắc hủy và thời gian đúng với ví dụ ở trên.
+The following code computes one week from a list that is **already normalized, deduplicated, joined, and closed at the same `as_of` point**. Each `Order` represents a unique `order_id`; `region` and `promisedAt` are valid. `deliveredAt` may be `null` when not yet delivered. Cancellation and time rules match the example above.
 
 ~~~java
 import java.math.BigDecimal;
@@ -220,47 +220,47 @@ public class OnTimeDelivery {
 }
 ~~~
 
-**Ranh giới của ví dụ mã:** Hàm chỉ tính trên một snapshot đã được chuẩn bị đúng. Việc khử trùng theo event_id, chọn giao hoàn tất hợp lệ, xác minh order_id không trùng, xử lý promisedAt hoặc region bị thiếu, join và quản lý phiên bản phải được hoàn tất **trước khi gọi**. Hàm trả các khu vực có ít nhất một đơn đủ điều kiện; nếu sản phẩm yêu cầu mọi khu vực kể cả nhóm rỗng, cần ghép với danh mục khu vực và đặt tỷ lệ nhóm rỗng là NULL.
+**Scope boundary of the code example:** The method only computes over a properly prepared snapshot. Deduplication by `event_id`, selecting valid delivery completions, verifying no duplicate `order_id`s, handling missing `promisedAt` or `region`, joining, and version management must all be completed **before calling it**. The method returns regions with at least one eligible order; if the product requires all regions including empty groups, join with the region catalog and set the rate of empty groups to `NULL`.
 
-Một lỗi phổ biến là viết trực tiếp “đếm sự kiện giao thành công trong tuần / đếm sự kiện giao trong tuần”. Phép tính đó đo **sự kiện giao**, theo **thời điểm phát sinh giao**, và thường loại mất đơn chưa giao; vì thế không đáp ứng hợp đồng tỷ lệ theo **đơn đến hạn** trong ví dụ.
+A common mistake is writing directly “count successful delivery events in the week / count delivery events in the week”. That calculation measures **delivery events**, by **delivery occurrence time**, and typically drops undelivered orders; therefore it does not satisfy the **orders due** rate contract in this example.
 
-## 6. Khi thực hiện bằng batch, streaming hoặc xử lý phân tán
+## 6. When Implementing with Batch, Streaming, or Distributed Processing
 
-**Batch** phù hợp với báo cáo tuần đã chốt: lấy dữ liệu đầu vào của cùng một mốc as_of, xử lý, kiểm tra, xuất một phiên bản. Cần lưu tham số kỳ báo cáo và phiên bản nguồn để tái lập kết quả khi chạy lại. Nếu sự kiện đến muộn làm thay đổi dữ liệu, phát hành một bản điều chỉnh có dấu vết thay vì âm thầm thay số cũ.
+**Batch** fits closed weekly reports: read inputs from the same `as_of` cutoff, process, validate, and emit a single version. Store report period parameters and source versions to reproduce results on rerun. If late events change the data, publish a traceable revision rather than silently overwriting old numbers.
 
-**Streaming** phù hợp khi cần theo dõi trong tuần, nhưng chỉ số sẽ thay đổi khi có sự kiện giao mới. Cần lưu trạng thái theo order_id (cam kết giao, trạng thái hủy, sự kiện giao hợp lệ), xác định **event time** và **processing time**, dùng cửa sổ theo promised_at, và quy định thời gian cho phép sự kiện đến trễ. Trong khi cửa sổ chưa chốt, gắn nhãn **provisional**; watermark hay độ trễ 48 giờ chỉ là chính sách chốt, không chứng minh nguồn đã đầy đủ tuyệt đối. Sự kiện sau mốc chốt được sửa kết quả theo chính sách điều chỉnh đã công bố.
+**Streaming** fits intra-week monitoring, though the metric will change as new delivery events arrive. State must be maintained per `order_id` (promised deadline, cancellation status, valid delivery event), distinguishing **event time** and **processing time**, windowing by `promised_at`, and defining how long late events are accepted. While a window is not yet closed, label it **provisional**; a watermark or 48-hour delay is a closing policy, not absolute proof that the source is completely exhaustive. Events arriving after cutoff revise results according to the published correction policy.
 
-**Xử lý phân tán** phải giữ nguyên ý nghĩa đếm đúng một lần mỗi order_id dù dữ liệu được phân vùng và retry. Có thể phân vùng trạng thái sự kiện theo order_id trước, sau đó tổng hợp theo (tuần, khu vực). Khi đầu ra chậm, cần điều tiết tải (backpressure) và kiểm soát bộ nhớ trạng thái; khi lỗi hoặc xử lý lại, dùng checkpoint, khóa sự kiện và đầu ra idempotent để tránh cộng đúp. Không giải quyết các vấn đề này bằng cách đổi công thức nghiệp vụ.
+**Distributed processing** must preserve the semantic of counting each `order_id` exactly once despite data partitioning and retries. You can partition event state by `order_id` first, then aggregate by `(week, region)`. When sinks slow down, apply backpressure and bound state memory; on failures or reprocessing, use checkpoints, event keys, and idempotent sinks to prevent double counting. Never solve these operational concerns by altering the business formula.
 
-Trong cả ba cách triển khai, cùng một snapshot và cùng bộ quy tắc phải cho **cùng N, T và tỷ lệ**. Khác biệt về độ mới, trạng thái tạm thời hoặc bản điều chỉnh phải được thể hiện ở metadata đầu ra.
+Across all three execution models, the same snapshot and the same rule set must yield the **same $N$, $T$, and rate**. Differences in freshness, provisional status, or revisions must be captured in output metadata.
 
-## 7. Kiểm thử ý nghĩa trước khi nghiệm thu
+## 7. Testing Semantic Correctness Before Acceptance
 
-Bộ kiểm thử không chỉ kiểm tra hàm chạy được; mỗi trường hợp cần gắn với một quy tắc nghiệp vụ:
+The test suite must verify more than whether the function runs; each test case should map to a business rule:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| promised_at đúng bằng đầu tuần | Được tính trong tuần đó |
-| promised_at đúng bằng mốc đầu tuần kế tiếp | Không thuộc tuần trước; thuộc tuần kế tiếp |
-| delivered_at đúng bằng promised_at | Đúng hạn |
-| delivered_at muộn một giây so với promised_at | Trễ hạn |
-| Đơn chưa giao tại as_of, nguồn đã xác nhận đầy đủ | Có trong mẫu số, không có trong tử số |
-| Đơn hủy trước khi lấy hàng | Loại khỏi tử số và mẫu số |
-| Một sự kiện giao được gửi lại nhiều lần | Chỉ một đơn được đếm |
-| Join làm phát sinh hai bản ghi cho cùng order_id | Báo lỗi hoặc chuẩn hóa lại; không cộng hai lần |
-| Thiếu promised_at hoặc vùng không hợp lệ | Đưa vào xử lý lỗi theo chính sách; không tự ý bỏ |
-| Một khu vực không có đơn đủ điều kiện | Không phát sinh dòng hoặc trả tỷ lệ NULL theo hợp đồng đã chọn |
-| Sự kiện giao đến trễ sau công bố | Xử lý theo chính sách công bố phiên bản điều chỉnh |
-| Tổng hợp hai khu vực có quy mô khác nhau | Cộng N và T trước khi tính tỷ lệ chung |
+| `promised_at` equals week start | Included in that week |
+| `promised_at` equals next week start | Not in previous week; belongs to next week |
+| `delivered_at` equals `promised_at` | On time |
+| `delivered_at` one second after `promised_at` | Late |
+| Order undelivered at `as_of`, source confirmed complete | In denominator, not in numerator |
+| Order canceled before pickup | Excluded from both numerator and denominator |
+| One delivery event re-emitted multiple times | Only one order counted |
+| Join produces two records for the same `order_id` | Error raised or re-normalized; never counted twice |
+| Missing `promised_at` or invalid region | Routed to error handling per policy; never silently dropped |
+| A region has zero eligible orders | No row emitted or `NULL` rate returned per chosen contract |
+| Late delivery event arrives after publication | Handled per policy by publishing a revised version |
+| Rolling up two regions of different sizes | Sum $N$ and $T$ before calculating overall rate |
 
-**Bài tự kiểm tra:** Khu vực A có 2 đơn đến hạn, cả 2 giao đúng hạn; khu vực B có 8 đơn đến hạn, 1 đơn đúng hạn. Tỷ lệ chung là bao nhiêu? Theo hợp đồng, N = 2 + 8 = 10, T = 2 + 1 = 3, nên tỷ lệ chung **30,00%**. Trung bình đơn giản của 100% và 12,50% là 56,25%, không phản ánh 10 đơn được đo.
+**Self-check exercise:** Region A has 2 orders due, both delivered on time; Region B has 8 orders due, 1 delivered on time. What is the overall rate? By the contract, $N = 2 + 8 = 10$ and $T = 2 + 1 = 3$, so the overall rate is **30.00%**. The simple average of 100% and 12.50% is 56.25%, which does not reflect the 10 orders measured.
 
-Trước khi chuyển sang thiết kế kỹ thuật, chủ sở hữu nghiệp vụ và nhóm dữ liệu nên cùng xác nhận:
+Before moving to technical design, the business owner and data team should jointly confirm:
 
-- Người sử dụng và quyết định được hỗ trợ đã rõ.
-- Đơn vị đếm, tập đối tượng, mốc thời gian và nguồn dữ liệu có thể kiểm chứng.
-- Công thức, quy tắc loại trừ, cách xử lý dữ liệu thiếu/trùng/đến trễ và trường hợp mẫu số bằng 0 đã được thống nhất.
-- Mẫu đầu ra thể hiện được **giá trị, ý nghĩa, phạm vi, thời điểm chốt, phiên bản và chất lượng**.
-- Bộ ví dụ có cả trường hợp đúng, sai, ranh giới và bản ghi lỗi, với kết quả mong đợi cụ thể.
+- The consumer and the supported decision are clear.
+- The counting unit, population, time boundary, and data sources are verifiable.
+- The formula, exclusion rules, handling of missing/duplicate/late data, and zero-denominator case are agreed upon.
+- The output schema conveys **value, meaning, scope, cutoff time, version, and quality**.
+- The example test suite includes valid, invalid, boundary, and error records with concrete expected outcomes.
 
-Khi những điểm này đã được chốt, các quyết định triển khai như lọc bằng Stream, join, groupBy, thiết kế cửa sổ thời gian, quản lý trạng thái hay kiểm chứng pipeline đều có một tiêu chuẩn rõ ràng để đối chiếu: **kết quả trả về phải trả lời đúng câu hỏi nghiệp vụ đã thống nhất**.
+Once these points are locked in, implementation choices—such as Stream filtering, joins, `groupBy`, window design, state management, or pipeline verification—all have a clear benchmark to validate against: **the returned result must accurately answer the agreed business question**.

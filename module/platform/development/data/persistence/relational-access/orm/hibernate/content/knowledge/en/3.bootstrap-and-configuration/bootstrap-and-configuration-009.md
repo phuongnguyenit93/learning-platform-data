@@ -1,20 +1,20 @@
-# Cấu hình múi giờ JDBC, hiển thị SQL và thống kê trong Hibernate ORM
+# Configuring JDBC Time Zones, SQL Logging, and Statistics in Hibernate ORM
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi bắt đầu dùng Hibernate ORM với cơ sở dữ liệu quan hệ, ba nhóm cấu hình ảnh hưởng trực tiếp đến khả năng vận hành và gỡ lỗi là:
+When starting to use Hibernate ORM with a relational database, three configuration areas directly impact operability and debugging:
 
-1. **Múi giờ JDBC:** xác định cách những giá trị ngày giờ phù hợp được chuyển giữa Java, JDBC driver và database.
-2. **Hiển thị và ghi log SQL:** xem Hibernate thực sự gửi câu lệnh gì đến database, các tham số nào được bind và số lượng câu lệnh phát sinh.
-3. **Thống kê Hibernate:** đo số lần thực thi statement, tải entity, truy cập collection, sử dụng cache và các hoạt động bên trong `SessionFactory`.
+1. **JDBC time zone:** controls how suitable date/time values are converted between Java, the JDBC driver, and the database.
+2. **Displaying and logging SQL:** shows what statements Hibernate actually sends to the database, which parameters are bound, and how many statements execute.
+3. **Hibernate Statistics:** measures statement executions, entity loads, collection fetches, cache usage, and internal `SessionFactory` activity.
 
-Bài này sử dụng Java 17+, Spring Boot 3.x với Hibernate ORM 6.x và PostgreSQL làm ngữ cảnh minh họa. Ý nghĩa cấu hình cốt lõi cũng áp dụng khi cấu hình Hibernate/JPA trực tiếp; tên logger hoặc cách ánh xạ kiểu thời gian có thể khác ở các phiên bản và JDBC driver. Các ví dụ sử dụng package `jakarta.persistence.*`.
+This lesson uses Java 17+, Spring Boot 3.x with Hibernate ORM 6.x, and PostgreSQL as the illustrative context. Core configuration concepts apply equally when configuring Hibernate/JPA directly; exact logger names or temporal type mappings may vary across versions and JDBC drivers. Examples use the `jakarta.persistence.*` package.
 
-**Kết quả mong muốn:** bạn có thể lưu và đọc một thời điểm theo UTC mà không bị lệch giờ do môi trường, bật log để tìm lỗi SQL hoặc truy vấn N+1, rồi đọc thống kê để xác định điểm cần tối ưu. Các tính năng quan sát này có chi phí và rủi ro lộ dữ liệu, nên cần cách bật khác nhau giữa môi trường phát triển và production.
+**Desired outcome:** you can store and read UTC instants without environment-induced time shifts, enable logging to diagnose SQL bugs or N+1 queries, and read statistics to identify optimization targets. These observability features carry overhead and data-exposure risks, so development and production settings must differ.
 
-## 2. Hình dung toàn bộ luồng dữ liệu
+## 2. Visualizing the Full Data Flow
 
-Giả sử hệ thống quản lý đơn hàng lưu thời điểm khách đặt đơn. Ứng dụng chạy ở Việt Nam, JDBC driver kết nối PostgreSQL, còn một máy triển khai khác có múi giờ hệ điều hành UTC. Cùng một thời điểm thật phải được lưu và đọc nhất quán.
+Suppose an order management system records when a customer places an order. The application runs in Vietnam, the JDBC driver connects to PostgreSQL, and another deployment server runs with an OS time zone of UTC. The same real instant must be stored and read consistently.
 
 ```mermaid
 flowchart LR
@@ -24,36 +24,36 @@ flowchart LR
     D --> C
     C --> B
     B --> E[Java application]
-    E --> F[Hiển thị theo ZoneId người dùng]
-    B -. phát sinh câu lệnh .-> G[SQL log]
-    C -. tham số bind .-> G
-    B -. đếm sự kiện .-> H[Hibernate Statistics]
+    E --> F[Display in user ZoneId]
+    B -. generates statements .-> G[SQL log]
+    C -. bind parameters .-> G
+    B -. counts events .-> H[Hibernate Statistics]
 ```
 
-Ba lớp thông tin phải được phân biệt:
+Three layers of information must be kept distinct:
 
-| Lớp | Câu hỏi nó trả lời | Ví dụ |
+| Layer | Question It Answers | Example |
 |---|---|---|
-| Dữ liệu thời gian | Giá trị đại diện **thời điểm** hay **giờ địa phương**? | `Instant` khác `LocalDateTime`. |
-| SQL log | SQL và tham số Hibernate/JDBC xử lý là gì? | `select ... where id=?` cùng giá trị bind `42`. |
-| Hibernate Statistics | Đã chuẩn bị bao nhiêu statement, load bao nhiêu entity, cache có hit không? | `prepareStatementCount = 12`. |
+| Temporal data | Does the value represent an **instant** or a **wall-clock local time**? | `Instant` differs from `LocalDateTime`. |
+| SQL log | What SQL and parameters did Hibernate/JDBC process? | `select ... where id=?` with bind value `42`. |
+| Hibernate Statistics | How many statements were prepared, entities loaded, or cache hits occurred? | `prepareStatementCount = 12`. |
 
-**SQL log và Statistics hỗ trợ chẩn đoán, không thay thế dữ liệu tracing/metrics của toàn hệ thống.** Hibernate không biết đầy đủ thời gian từ HTTP, xử lý nghiệp vụ, mạng, connection pool đến render kết quả.
+**SQL logs and Statistics assist diagnostics; they do not replace end-to-end system tracing/metrics.** Hibernate does not observe full HTTP timing, business processing, network latency, connection pool wait times, or response rendering.
 
-## 3. Nắm đúng các kiểu ngày giờ trước khi cấu hình JDBC
+## 3. Understanding Date/Time Types Before Configuring JDBC
 
-Java Time API có nhiều kiểu với ý nghĩa khác nhau:
+The Java Time API defines several types with distinct semantics:
 
-| Kiểu Java | Ý nghĩa | Ví dụ sử dụng |
+| Java Type | Meaning | Example Use Case |
 |---|---|---|
-| `Instant` | Một thời điểm tuyệt đối trên trục thời gian UTC. | Thời điểm tạo đơn, ghi nhận thanh toán, audit event. |
-| `OffsetDateTime` | Ngày giờ kèm offset cụ thể như `+07:00`; biểu diễn được một thời điểm. | Dữ liệu tích hợp API có offset, khi cần giữ thông tin offset theo chính sách lưu trữ. |
-| `ZonedDateTime` | Ngày giờ kèm vùng IANA như `Asia/Ho_Chi_Minh`, bao gồm quy tắc múi giờ. | Lịch hoạt động gắn với vùng cụ thể; cần xem chiến lược lưu zone. |
-| `LocalDateTime` | Ngày giờ **không có offset hay múi giờ**. | Lịch hẹn dạng giờ trên đồng hồ địa phương nếu đã lưu zone riêng. |
-| `LocalDate` | Một ngày trong lịch, không phải thời điểm. | Ngày sinh, ngày nghỉ, ngày hóa đơn. |
-| `LocalTime` | Giờ trên đồng hồ, không gắn ngày/zone. | Giờ mở cửa hằng ngày. |
+| `Instant` | An absolute point on the UTC timeline. | Order creation time, payment timestamp, audit events. |
+| `OffsetDateTime` | Date/time with a specific offset such as `+07:00`; represents an instant. | API integration data carrying an offset, when preserving offset aligns with storage policy. |
+| `ZonedDateTime` | Date/time with an IANA zone like `Asia/Ho_Chi_Minh`, including time zone rules. | Schedules tied to a specific region; requires an explicit zone storage strategy. |
+| `LocalDateTime` | Date/time **without an offset or time zone**. | Wall-clock appointment time when the zone is stored separately. |
+| `LocalDate` | A calendar date, not an instant. | Birthdate, holiday, invoice date. |
+| `LocalTime` | A wall-clock time without date or zone. | Daily opening hour. |
 
-Ví dụ cùng một thời điểm:
+Example of the same instant:
 
 ```java
 Instant orderedAt = Instant.parse("2026-07-10T09:30:00Z");
@@ -65,47 +65,47 @@ System.out.println(orderedAt);   // 2026-07-10T09:30:00Z
 System.out.println(vietnamTime); // 2026-07-10T16:30+07:00[Asia/Ho_Chi_Minh]
 ```
 
-`2026-07-10 09:30 UTC` và `2026-07-10 16:30 Asia/Ho_Chi_Minh` là **cùng một thời điểm**. Ngược lại, chuỗi `2026-07-10T16:30:00` dưới dạng `LocalDateTime` không thể xác định thời điểm nếu thiếu thông tin về múi giờ/offset.
+`2026-07-10 09:30 UTC` and `2026-07-10 16:30 Asia/Ho_Chi_Minh` are **the exact same instant**. Conversely, `"2026-07-10T16:30:00"` as a `LocalDateTime` cannot identify an instant without time zone/offset context.
 
-Với timestamp sự kiện hệ thống, nên ưu tiên `Instant`. Khi cần hiển thị, chuyển từ `Instant` sang `ZonedDateTime` theo múi giờ của người dùng. Không dùng `LocalDateTime.now()` để tự đại diện cho một thời điểm tuyệt đối ở nhiều máy chủ khác múi giờ.
+For system event timestamps, prefer `Instant`. When displaying to users, convert `Instant` to `ZonedDateTime` in the user's time zone. Never use `LocalDateTime.now()` to represent an absolute instant across servers running in different time zones.
 
-## 4. `hibernate.jdbc.time_zone` thực sự làm gì?
+## 4. What Does `hibernate.jdbc.time_zone` Actually Do?
 
-Hibernate cung cấp thuộc tính:
+Hibernate provides the property:
 
 ```properties
 hibernate.jdbc.time_zone=UTC
 ```
 
-Khi ánh xạ kiểu dữ liệu cần chuyển đổi qua các API thời gian JDBC thích hợp, Hibernate có thể truyền một `Calendar` theo múi giờ đã cấu hình cho các lệnh như:
+When mapping types converted via appropriate JDBC temporal APIs, Hibernate can pass a `Calendar` configured with that time zone to calls such as:
 
 ```java
 preparedStatement.setTimestamp(index, timestamp, utcCalendar);
 resultSet.getTimestamp(index, utcCalendar);
 ```
 
-Vì vậy cấu hình này giúp các phép đọc/ghi timestamp qua JDBC có cùng cơ sở diễn giải thời gian, đặc biệt khi môi trường JVM, driver hoặc database có múi giờ khác nhau. Hiệu quả cụ thể còn tùy kiểu Java, JDBC type, Hibernate version, dialect và driver; ví dụ `Instant`, `OffsetDateTime` hoặc kiểu SQL hỗ trợ timezone có thể đi qua nhánh ánh xạ khác so với `java.sql.Timestamp` truyền thống.
+This ensures reading and writing timestamps through JDBC shares a consistent time interpretation, especially when the JVM, driver, and database run in different time zones. Exact behavior still depends on the Java type, JDBC type, Hibernate version, dialect, and driver; for example, `Instant`, `OffsetDateTime`, or timezone-aware SQL types may follow different mapping paths than legacy `java.sql.Timestamp`.
 
-### 4.1. Những điều thuộc tính này không tự thực hiện
+### 4.1. What This Property Does Not Do Automatically
 
-- **Không đặt lại múi giờ của hệ điều hành hoặc JVM.** `ZoneId.systemDefault()` vẫn đọc cấu hình của JVM/máy chạy.
-- **Không tương đương `SET TIME ZONE 'UTC'`** cho session PostgreSQL; múi giờ session database là cấu hình riêng.
-- **Không tự biến `LocalDateTime` thành một thời điểm chuẩn.** Nó vốn không chứa timezone.
-- **Không bảo đảm giữ nguyên offset hoặc tên vùng gốc của `OffsetDateTime`/`ZonedDateTime`.** Điều này phụ thuộc kiểu cột, dialect và chiến lược lưu timezone của Hibernate.
-- **Không quyết định JSON trả về cho frontend.** Jackson, định dạng ISO-8601, timezone người dùng và quy ước API phải được cấu hình hoặc xử lý riêng.
+- **Does not change the OS or JVM default time zone.** `ZoneId.systemDefault()` still reads the JVM/host setting.
+- **Is not equivalent to `SET TIME ZONE 'UTC'`** on a PostgreSQL session; the database session time zone is configured separately.
+- **Does not turn `LocalDateTime` into an absolute instant.** It inherently carries no time zone.
+- **Does not guarantee preserving the original offset or zone ID of `OffsetDateTime`/`ZonedDateTime`.** That depends on column type, dialect, and Hibernate's timezone storage strategy.
+- **Does not control JSON serialized to the frontend.** Jackson, ISO-8601 formatting, user time zones, and API contracts must be configured separately.
 
-Do đó “đặt `hibernate.jdbc.time_zone=UTC`” là một phần của chính sách nhất quán thời gian, không phải giải pháp duy nhất cho mọi lỗi lệch múi giờ.
+Therefore, setting `hibernate.jdbc.time_zone=UTC` is one piece of a consistent time-handling policy, not a single silver bullet for every time-zone bug.
 
-### 4.2. Kiểu cột SQL cũng quyết định ý nghĩa
+### 4.2. SQL Column Types Also Determine Meaning
 
-Với PostgreSQL, hai kiểu dễ nhầm nhất là:
+In PostgreSQL, two commonly confused types are:
 
-| Kiểu SQL | Ý nghĩa | Hệ quả |
+| SQL Type | Meaning | Consequence |
 |---|---|---|
-| `TIMESTAMP WITHOUT TIME ZONE` (`timestamp`) | Lưu giá trị ngày giờ trên đồng hồ, **không có offset hoặc zone**. | Cần quy ước rõ nó là giờ địa phương của vùng nào hay UTC được quy ước từ trước. |
-| `TIMESTAMP WITH TIME ZONE` (`timestamptz`) | Biểu diễn một thời điểm; PostgreSQL chuẩn hóa giá trị theo UTC và chuyển cách hiển thị theo timezone session. | Không lưu lại tên timezone hoặc offset đầu vào ban đầu. |
+| `TIMESTAMP WITHOUT TIME ZONE` (`timestamp`) | Stores wall-clock date/time **without offset or zone**. | Requires an explicit convention on which zone (or UTC) it represents. |
+| `TIMESTAMP WITH TIME ZONE` (`timestamptz`) | Represents an instant; PostgreSQL normalizes to UTC internally and renders in the session's time zone. | Does not preserve the original input offset or zone name. |
 
-Ví dụ khi đọc một giá trị `timestamptz` tại cùng một thời điểm, PostgreSQL có thể hiển thị `09:30+00` ở session UTC và `16:30+07` ở session `Asia/Ho_Chi_Minh`. Dữ liệu chỉ đại diện **một** thời điểm; thay đổi cách hiển thị không đồng nghĩa dữ liệu đã bị sửa.
+For instance, reading the same `timestamptz` instant, PostgreSQL can display `09:30+00` in a UTC session and `16:30+07` in an `Asia/Ho_Chi_Minh` session. The stored value represents **one** instant; changing display formatting does not mean the stored data changed.
 
 ```sql
 SHOW TIME ZONE;
@@ -117,13 +117,13 @@ SET TIME ZONE 'Asia/Ho_Chi_Minh';
 SELECT TIMESTAMPTZ '2026-07-10 09:30:00+00';
 ```
 
-Chạy ví dụ trên **một kết nối riêng để thực hành**, không dùng `SET TIME ZONE` tùy tiện trên connection được chia sẻ qua pool. Khi dùng pool, những thiết lập thay đổi trạng thái session phải được quản lý nhất quán và phục hồi khi trả connection.
+Run the snippet above on **a dedicated standalone connection for practice**, never running arbitrary `SET TIME ZONE` commands on connections shared via a pool. With connection pools, session-state changes must be managed consistently and restored before returning the connection.
 
-Trong Hibernate 6, việc chọn JDBC type cho các kiểu `java.time` và chiến lược lưu `OffsetDateTime`/`ZonedDateTime` còn phụ thuộc dialect cùng cấu hình liên quan đến timezone storage. Nếu ứng dụng yêu cầu giữ cả `ZoneId` ban đầu (ví dụ `Europe/Paris`), nên lưu thêm một cột `zone_id` có ý nghĩa nghiệp vụ, thay vì giả định `timestamptz` giữ được thông tin đó.
+In Hibernate 6, choosing JDBC types for `java.time` and storing `OffsetDateTime`/`ZonedDateTime` also depends on the dialect and timezone-storage settings. If an application needs to retain the original `ZoneId` (e.g., `Europe/Paris`), store a separate domain column `zone_id` rather than assuming `timestamptz` preserves it.
 
-## 5. Cấu hình Hibernate qua Spring Boot
+## 5. Configuring Hibernate via Spring Boot
 
-Một cấu hình `application.yml` cho dự án Spring Boot sử dụng JPA/Hibernate có thể là:
+An `application.yml` configuration for a Spring Boot project using JPA/Hibernate might look like:
 
 ```yaml
 spring:
@@ -150,36 +150,36 @@ logging:
     org.hibernate.stat: DEBUG
 ```
 
-Giải thích từng phần:
+Explanation of each part:
 
-- `spring.jpa.properties.hibernate.jdbc.time_zone=UTC` là thuộc tính Hibernate được Spring Boot truyền vào JPA provider. Viết dạng YAML lồng như trên có cùng ý nghĩa.
-- `spring.jpa.hibernate.ddl-auto=validate` yêu cầu Hibernate đối chiếu mapping với schema hiện hữu, phù hợp khi database được tạo bằng migration. Với dự án học thử dùng H2 in-memory có thể chọn `create-drop` **riêng ở profile thử nghiệm**, không dùng với dữ liệu cần giữ.
-- `spring.jpa.open-in-view=false` làm rõ ranh giới persistence context; code đọc lazy relation phải thực hiện trong service/transaction cần thiết.
-- `hibernate.format_sql=true` tạo định dạng xuống dòng/thụt vào dễ đọc. Đây là định dạng output, không làm truy vấn nhanh hơn.
-- `hibernate.use_sql_comments=true` cho phép Hibernate bổ sung comment hỗ trợ nhận diện một số câu query, hữu ích khi debug.
-- `hibernate.generate_statistics=true` bật thu thập Statistics.
-- `logging.level.org.hibernate.SQL=DEBUG` log câu SQL do Hibernate phát sinh.
-- `logging.level.org.hibernate.orm.jdbc.bind=TRACE` log giá trị tham số bind (trong Hibernate 6.x).
-- `logging.level.org.hibernate.stat=DEBUG` hỗ trợ xem thông tin thống kê được log tùy thành phần và phiên bản; để lấy số liệu cụ thể có thể dùng `SessionFactory.getStatistics()` như phần sau.
+- `spring.jpa.properties.hibernate.jdbc.time_zone=UTC` is a Hibernate property forwarded by Spring Boot to the JPA provider. Nested YAML as above has the exact same effect.
+- `spring.jpa.hibernate.ddl-auto=validate` checks mappings against the existing schema, appropriate when schemas are managed by migrations. For learning projects using in-memory H2, `create-drop` can be used **strictly in a test profile**, never with data that must persist.
+- `spring.jpa.open-in-view=false` clarifies persistence context boundaries; lazy associations must be loaded inside appropriate services/transactions.
+- `hibernate.format_sql=true` adds line breaks and indentation for readability. This is purely output formatting and does not speed up queries.
+- `hibernate.use_sql_comments=true` lets Hibernate attach comments identifying query origins, useful during debugging.
+- `hibernate.generate_statistics=true` enables Statistics collection.
+- `logging.level.org.hibernate.SQL=DEBUG` logs Hibernate-generated SQL statements.
+- `logging.level.org.hibernate.orm.jdbc.bind=TRACE` logs bind parameter values (in Hibernate 6.x).
+- `logging.level.org.hibernate.stat=DEBUG` shows logged statistics depending on component and version; exact counts can be read via `SessionFactory.getStatistics()` as shown below.
 
-**Đây là cấu hình minh họa cho local/dev**, vì `TRACE` của tham số và Statistics có thể tạo lượng log lớn hoặc chứa dữ liệu nhạy cảm. Trong production chỉ bật theo nhu cầu chẩn đoán và chính sách vận hành.
+**This is an illustrative local/dev configuration**, because `TRACE` parameter logging and Statistics can produce high log volumes or expose sensitive data. In production, enable them only as needed for diagnostics under operational policy.
 
-### 5.1. Phân biệt cách cấu hình trực tiếp và qua Spring Boot
+### 5.1. Direct Hibernate vs. Spring Boot Configuration
 
-| Khi cấu hình Hibernate trực tiếp | Khi cấu hình trong Spring Boot |
+| Direct Hibernate Configuration | Spring Boot Configuration |
 |---|---|
 | `hibernate.jdbc.time_zone=UTC` | `spring.jpa.properties.hibernate.jdbc.time_zone=UTC` |
-| `hibernate.show_sql=true` | `spring.jpa.show-sql=true` hoặc truyền thuộc tính Hibernate |
+| `hibernate.show_sql=true` | `spring.jpa.show-sql=true` or pass Hibernate property |
 | `hibernate.format_sql=true` | `spring.jpa.properties.hibernate.format_sql=true` |
 | `hibernate.generate_statistics=true` | `spring.jpa.properties.hibernate.generate_statistics=true` |
 | Logger `org.hibernate.SQL` | `logging.level.org.hibernate.SQL=DEBUG` |
 | Logger `org.hibernate.orm.jdbc.bind` | `logging.level.org.hibernate.orm.jdbc.bind=TRACE` |
 
-Cấu hình logging thuộc hệ thống log ứng dụng (ví dụ Logback), không phải mọi logger đều là thuộc tính Hibernate đặt trong `spring.jpa.properties`.
+Logging configuration belongs to the application's logging system (e.g., Logback); not every logger corresponds to a Hibernate property under `spring.jpa.properties`.
 
-### 5.2. Dùng profile để kiểm soát mức quan sát
+### 5.2. Using Profiles to Control Observability Levels
 
-Trong `application.yml` dùng cấu hình nền an toàn:
+Use a safe baseline in `application.yml`:
 
 ```yaml
 spring:
@@ -200,7 +200,7 @@ logging:
     org.hibernate.orm.jdbc.bind: OFF
 ```
 
-Trong `application-local.yml` chỉ để dùng khi debug ở máy phát triển:
+In `application-local.yml`, used strictly when debugging locally:
 
 ```yaml
 spring:
@@ -216,11 +216,11 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ```
 
-Khởi động với profile `local` theo cơ chế Spring Boot, chẳng hạn đặt `SPRING_PROFILES_ACTIVE=local`. Đây là ví dụ **hai lựa chọn cấu hình**, không phải yêu cầu bật TRACE thường xuyên trên máy chạy production.
+Activate the `local` profile via Spring Boot, such as setting `SPRING_PROFILES_ACTIVE=local`. This illustrates **two configuration options**, not a recommendation to leave TRACE enabled in production.
 
-### 5.3. Cấu hình rõ múi giờ hiển thị của ứng dụng
+### 5.3. Explicitly Formatting Application Display Time Zones
 
-Múi giờ JDBC điều khiển một phần lớp persistence. Phần hiển thị phải sử dụng zone của nghiệp vụ/người dùng:
+JDBC time zone governs part of the persistence boundary. Display formatting must apply the business/user zone:
 
 ```java
 import java.time.Instant;
@@ -234,14 +234,14 @@ String text = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm z")
     .withZone(viewerZone)
     .format(createdAt);
 
-System.out.println(text); // 10/07/2026 16:30 ICT (tên viết tắt tùy locale/runtime)
+System.out.println(text); // 10/07/2026 16:30 ICT (abbreviation varies by locale/runtime)
 ```
 
-Trong API, có thể thống nhất gửi timestamp ISO-8601 kèm `Z` hoặc offset, rồi để frontend hiển thị theo timezone người dùng. Không nên gửi chuỗi thiếu timezone như `"2026-07-10 09:30:00"` cho sự kiện tuyệt đối, vì client dễ hiểu khác nhau.
+In APIs, standardize on ISO-8601 timestamps with `Z` or an offset, letting the frontend render in the user's time zone. Avoid sending zone-less strings like `"2026-07-10 09:30:00"` for absolute events, as clients interpret them inconsistently.
 
-## 6. Ví dụ entity có trường thời gian
+## 6. Example Entity with Temporal Field
 
-Ta có bảng `purchase_orders` và một entity nhỏ để quan sát các giá trị:
+Consider a `purchase_orders` table and a small entity to observe values:
 
 ```java
 import jakarta.persistence.*;
@@ -272,7 +272,7 @@ public class PurchaseOrder {
 }
 ```
 
-Nếu chủ động quản lý schema bằng PostgreSQL migration, có thể tạo:
+If managing schema explicitly via PostgreSQL migrations:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -282,9 +282,9 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Để cô lập bài học, `customer_id` ở đoạn mã này là một `Long`. Trong ứng dụng đầy đủ, bạn có thể thêm foreign key đến `customers` và ánh xạ `@ManyToOne` theo mô hình quan hệ thực tế. Kiểu cột `TIMESTAMP WITH TIME ZONE` là lựa chọn rõ nghĩa cho **thời điểm** trong PostgreSQL; cần xác nhận JDBC/Hibernate mapping được sử dụng phù hợp với dialect đang chạy.
+To keep the lesson focused, `customer_id` here is a `Long`. In a full application, add a foreign key to `customers` and a `@ManyToOne` association matching your relational model. `TIMESTAMP WITH TIME ZONE` is the clear semantic choice for an **instant** in PostgreSQL; verify that the JDBC/Hibernate mapping matches your running dialect.
 
-Một repository Spring Data JPA:
+A Spring Data JPA repository:
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -294,7 +294,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Service lưu và đọc lại ở các transaction độc lập:
+A service writing and reading back in separate transactions:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -324,11 +324,11 @@ public class OrderTimeService {
 }
 ```
 
-Để kiểm thử quyết định, dùng một `Instant` cố định thay vì `Instant.now()`. Đừng so sánh chuỗi `toString()` của timestamp lấy từ SQL console nếu session DB hiển thị múi giờ khác; hãy so sánh **instant** trong Java hoặc chuyển cả hai phía về UTC trước khi đối chiếu.
+For deterministic tests, use a fixed `Instant` instead of `Instant.now()`. Never compare `toString()` output from a SQL console whose session time zone differs; compare **`Instant` values** in Java or normalize both sides to UTC before asserting.
 
-## 7. Bật log SQL: `show_sql` hay logger?
+## 7. Enabling SQL Logs: `show_sql` or Logger?
 
-Có hai cách thường gặp để nhìn SQL Hibernate sinh ra.
+There are two common ways to inspect Hibernate-generated SQL.
 
 ### 7.1. `hibernate.show_sql`
 
@@ -337,7 +337,7 @@ hibernate.show_sql=true
 hibernate.format_sql=true
 ```
 
-Trong Spring Boot có thể dùng:
+In Spring Boot:
 
 ```yaml
 spring:
@@ -348,11 +348,11 @@ spring:
         format_sql: true
 ```
 
-`show_sql` in SQL trực tiếp ra standard output, thường có tiền tố `Hibernate:`. Nó hữu dụng để xem nhanh trong bài thực hành, nhưng không đi qua pipeline logging thông thường với level, định dạng, correlation ID và sink của ứng dụng. Nếu đồng thời bật `org.hibernate.SQL=DEBUG`, bạn dễ thấy cùng SQL hai lần.
+`show_sql` prints SQL directly to standard output, typically prefixed with `Hibernate:`. It is handy for quick inspection during exercises, yet bypasses your logging pipeline's levels, formatting, correlation IDs, and log sinks. If `org.hibernate.SQL=DEBUG` is also enabled, each SQL statement will appear twice.
 
-### 7.2. Log qua SLF4J/Logback
+### 7.2. Logging via SLF4J/Logback
 
-Thực tế nên ưu tiên logger:
+In practice, prefer the logger:
 
 ```yaml
 spring:
@@ -367,7 +367,7 @@ logging:
     org.hibernate.SQL: DEBUG
 ```
 
-Ví dụ log (minh họa, cú pháp chính xác phụ thuộc dialect):
+Example log (illustrative; exact syntax depends on dialect):
 
 ```text
 DEBUG org.hibernate.SQL -
@@ -381,11 +381,11 @@ DEBUG org.hibernate.SQL -
         po1_0.id=?
 ```
 
-Ký tự `?` nghĩa là SQL được thực thi qua **prepared statement** với tham số bind riêng; không phải Hibernate đã quên gán giá trị.
+The `?` placeholder means SQL executes via a **prepared statement** with bound parameters; it does not mean Hibernate forgot to bind values.
 
-### 7.3. Xem giá trị tham số bind
+### 7.3. Inspecting Bind Parameter Values
 
-Với Hibernate ORM 6.x:
+In Hibernate ORM 6.x:
 
 ```yaml
 logging:
@@ -394,28 +394,28 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ```
 
-Ví dụ:
+Example:
 
 ```text
 DEBUG org.hibernate.SQL - select ... from purchase_orders po1_0 where po1_0.id=?
 TRACE org.hibernate.orm.jdbc.bind - binding parameter (1:BIGINT) <- [42]
 ```
 
-Đối với Hibernate 5.x, logger tham số thường là `org.hibernate.type.descriptor.sql.BasicBinder` ở mức `TRACE`, không phải logger mới của Hibernate 6. Tra cứu version thực tế trước khi kết luận không có bind log.
+In Hibernate 5.x, the parameter logger is typically `org.hibernate.type.descriptor.sql.BasicBinder` at `TRACE`, rather than Hibernate 6's logger. Check your actual version before concluding bind logs are unavailable.
 
-Một số logger Hibernate 6 hữu ích khi đi sâu hơn:
+Useful Hibernate 6 loggers for deeper investigation:
 
-| Logger | Mức tham khảo | Dùng khi |
+| Logger | Reference Level | When to Use |
 |---|---|---|
-| `org.hibernate.SQL` | `DEBUG` | Nhìn câu SQL được sinh. |
-| `org.hibernate.orm.jdbc.bind` | `TRACE` | Nhìn giá trị tham số đưa vào `PreparedStatement`. |
-| `org.hibernate.orm.jdbc.extract` | `TRACE` | Nghiên cứu giá trị đọc từ `ResultSet` khi debug chuyên sâu. |
-| `org.hibernate.stat` | `DEBUG` | Quan sát thông tin thống kê được ghi log. |
-| `org.hibernate.SQL_SLOW` | `INFO` tùy phiên bản | Quan sát truy vấn vượt ngưỡng chậm nếu đã cấu hình. |
+| `org.hibernate.SQL` | `DEBUG` | View generated SQL statements. |
+| `org.hibernate.orm.jdbc.bind` | `TRACE` | View parameter values bound to `PreparedStatement`. |
+| `org.hibernate.orm.jdbc.extract` | `TRACE` | Inspect values extracted from `ResultSet` during deep debugging. |
+| `org.hibernate.stat` | `DEBUG` | Observe logged statistics summaries. |
+| `org.hibernate.SQL_SLOW` | `INFO` (version-dependent) | Observe queries exceeding the slow-query threshold when configured. |
 
-Vì bind/extract log có thể chứa email khách hàng, số điện thoại, token hoặc giá trị từ các bảng nhạy cảm, chỉ bật khi thực sự cần và phải có cơ chế giới hạn truy cập, thời gian lưu cũng như loại bỏ/ẩn dữ liệu thích hợp. SQL log có thể ghi cả nội dung comment do ứng dụng cung cấp; không nên để dữ liệu bí mật vào SQL comment.
+Because bind/extract logs can contain customer emails, phone numbers, tokens, or sensitive table values, enable them only when truly needed and enforce access controls, retention limits, and redaction/masking policies. SQL logs can also capture application-supplied SQL comments; never put secrets inside SQL comments.
 
-### 7.4. `format_sql`, `highlight_sql` và `use_sql_comments`
+### 7.4. `format_sql`, `highlight_sql`, and `use_sql_comments`
 
 ```properties
 hibernate.format_sql=true
@@ -423,21 +423,21 @@ hibernate.highlight_sql=true
 hibernate.use_sql_comments=true
 ```
 
-- `format_sql`: xuống dòng và thụt đầu dòng câu SQL, dễ đọc khi query nhiều join.
-- `highlight_sql`: có thể dùng mã màu ANSI trong output, hữu ích ở terminal hỗ trợ màu nhưng có thể làm log tập trung khó xử lý; tùy cách xuất log.
-- `use_sql_comments`: bổ sung comment hỗ trợ truy ngược một số SQL về truy vấn Hibernate/JPA đã tạo ra nó; nội dung cụ thể tùy loại query và phiên bản.
+- `format_sql`: adds line breaks and indentation, making multi-join queries easier to read.
+- `highlight_sql`: emits ANSI color codes in output, helpful in color terminals yet potentially noisy in centralized log aggregators; choose based on log destination.
+- `use_sql_comments`: adds comments tracing SQL back to the originating Hibernate/JPA query; exact content depends on query type and version.
 
-Đây là **cấu hình quan sát**, không sửa quy tắc tối ưu SQL, không tạo index và không tăng tốc truy vấn. Nếu cần phân tích hiệu năng, phải xem actual SQL, plan của database và số lần query.
+These are **observability settings**; they do not optimize SQL, create indexes, or speed up queries. For performance tuning, inspect actual SQL, database execution plans, and query counts.
 
-## 8. Đọc SQL log theo một yêu cầu nghiệp vụ
+## 8. Reading SQL Logs for a Business Request
 
-Giả sử API `GET /orders/42` làm việc sau:
+Suppose `GET /orders/42` runs:
 
 ```java
 PurchaseOrder order = orders.findById(42L).orElseThrow();
 ```
 
-Log có thể trông như:
+The logs might look like:
 
 ```text
 DEBUG org.hibernate.SQL - select po1_0.id,po1_0.created_at,po1_0.customer_id
@@ -445,19 +445,19 @@ DEBUG org.hibernate.SQL - select po1_0.id,po1_0.created_at,po1_0.customer_id
 TRACE org.hibernate.orm.jdbc.bind - binding parameter (1:BIGINT) <- [42]
 ```
 
-Khi xem log, trả lời theo thứ tự:
+When reading logs, answer in order:
 
-1. **Có đúng số lần truy vấn?** Một request tưởng cần một SQL nhưng thực tế có hàng chục statement có thể là N+1.
-2. **Có chọn những cột cần thiết?** `SELECT` toàn bộ entity khi chỉ cần một DTO có thể tải dữ liệu thừa.
-3. **`WHERE`, `JOIN`, `ORDER BY` có tương ứng với nghiệp vụ?** Thiếu điều kiện lọc có thể khiến DB quét nhiều bản ghi.
-4. **Bind có đúng kiểu và giá trị?** Sai `id`, sai khoảng ngày hoặc lệch timezone dẫn đến kết quả không mong muốn.
-5. **Có cần index không?** Chỉ có database execution plan mới giúp khẳng định điểm nghẽn thực tế.
+1. **Is the query count right?** A request expected to execute one SQL statement that triggers dozens may indicate N+1.
+2. **Are only needed columns selected?** `SELECT`ing entire entities when only a DTO is needed fetches excess data.
+3. **Do `WHERE`, `JOIN`, and `ORDER BY` match business logic?** Missing filters can force the DB to scan many rows.
+4. **Are bind types and values correct?** Wrong IDs, date ranges, or shifted time zones yield wrong results.
+5. **Is an index needed?** Only the database execution plan confirms physical bottlenecks.
 
-Log Hibernate thường không hiển thị một câu SQL đã thay thế ký tự `?` bằng giá trị literal để bạn dán trực tiếp vào console. Prepared statement gửi SQL và các bind value qua giao thức/driver riêng. Khi tái hiện bằng công cụ database, tự dựng lại truy vấn có tham số đúng kiểu thay vì giả định copy nguyên log sẽ chạy được.
+Hibernate logs normally do not inline `?` placeholders with literal values ready to paste into a SQL console. Prepared statements transmit SQL and bind values separately through the driver protocol. When reproducing in a DB tool, reconstruct parameterized queries with matching types instead of assuming raw log text executes directly.
 
-## 9. Bật Hibernate Statistics
+## 9. Enabling Hibernate Statistics
 
-Hibernate có API `org.hibernate.stat.Statistics` trên `SessionFactory`, cung cấp các bộ đếm toàn cục trong phạm vi một `SessionFactory` đang hoạt động.
+Hibernate exposes `org.hibernate.stat.Statistics` on `SessionFactory`, providing global counters scoped to an active `SessionFactory`.
 
 ```properties
 hibernate.generate_statistics=true
@@ -473,9 +473,9 @@ spring:
         generate_statistics: true
 ```
 
-Khi tắt, Hibernate không thu thập đầy đủ các thống kê dành cho API này. Khi bật, các bộ đếm hữu ích nhưng có overhead, nên production cần cân nhắc bật có kiểm soát để chẩn đoán hoặc dùng hệ thống metrics được thiết kế cho vận hành dài hạn.
+When disabled, Hibernate does not collect full statistics for this API. When enabled, counters are valuable yet incur overhead, so production should enable them only selectively for diagnostics or rely on metrics infrastructure built for continuous operations.
 
-### 9.1. Lấy thống kê bằng Java
+### 9.1. Reading Statistics in Java
 
 ```java
 import jakarta.persistence.EntityManagerFactory;
@@ -516,25 +516,25 @@ public class HibernateStatisticsReader {
 }
 ```
 
-Các chỉ số ở đây là **số tích lũy từ lúc bật/khởi tạo hoặc reset**, chia sẻ giữa mọi request đang dùng chung `SessionFactory`. Chúng không mặc định là chỉ số của riêng `GET /orders/42` hay của một transaction. Để đo một ca cụ thể trong thử nghiệm cô lập, có thể chụp `before/after` rồi lấy hiệu; tránh trộn với request khác.
+These metrics are **cumulative totals since startup/enablement or reset**, shared across all requests using that `SessionFactory`. They are not scoped to `GET /orders/42` or a single transaction by default. To measure a single scenario in an isolated test, take `before/after` snapshots and compute deltas without concurrent requests interfering.
 
-### 9.2. Diễn giải các bộ đếm thường dùng
+### 9.2. Interpreting Common Counters
 
-| Bộ đếm | Điều cần hiểu | Không nên suy luận |
+| Counter | What to Understand | What Not to Infer |
 |---|---|---|
-| `getPrepareStatementCount()` | Số lần chuẩn bị JDBC prepared statement theo thống kê của Hibernate. | Không đồng nhất trực tiếp với số round-trip hoặc tổng thời gian DB. |
-| `getEntityLoadCount()` | Số lần entity được load từ persistence layer theo thống kê. | Không bằng số hàng SQL hay số HTTP request. |
-| `getEntityFetchCount()` | Lượng fetch entity bổ sung được thống kê. | Không dùng riêng chỉ số này để kết luận có/không N+1. |
-| `getCollectionFetchCount()` | Hoạt động fetch collection. | Không phải số phần tử trong collection. |
-| `getQueryExecutionCount()` | Số lần thực thi truy vấn JPQL/HQL/Criteria được thống kê. | Không phải tổng tất cả SQL, do load entity, JDBC batching và cache có cách tính khác. |
-| `getSecondLevelCacheHitCount()` | Lượt lấy dữ liệu từ cache cấp 2. | Không thể hiện cache cấp 1 của persistence context. |
-| `getSecondLevelCacheMissCount()` | Lượt lookup cache cấp 2 không có kết quả. | Miss không nhất thiết là lỗi; mặc định cache cấp 2 có thể chưa bật. |
+| `getPrepareStatementCount()` | Number of JDBC prepared statements prepared as tracked by Hibernate. | Not directly equal to network round-trips or total DB time. |
+| `getEntityLoadCount()` | Number of entity loads from the persistence layer tracked by statistics. | Not equal to SQL row count or HTTP requests. |
+| `getEntityFetchCount()` | Additional entity fetches recorded. | Do not use this single metric alone to prove/disprove N+1. |
+| `getCollectionFetchCount()` | Collection fetch operations. | Not the number of elements inside collections. |
+| `getQueryExecutionCount()` | Number of JPQL/HQL/Criteria queries executed. | Not total SQL count, because entity loads, JDBC batching, and caches count differently. |
+| `getSecondLevelCacheHitCount()` | Reads served from second-level cache. | Does not reflect the first-level persistence context cache. |
+| `getSecondLevelCacheMissCount()` | Second-level cache lookups with no hit. | Misses are not necessarily errors; second-level cache may simply be disabled. |
 
-`getEntityLoadCount()` và `getPrepareStatementCount()` thường khác đáng kể. Ví dụ một query trả 50 entity trong một statement có thể làm `entityLoadCount` tăng nhiều hơn `prepareStatementCount`. Ngược lại, N+1 có thể làm số statement tăng nhanh ngay cả khi màn hình chỉ hiển thị vài trường dữ liệu.
+`getEntityLoadCount()` and `getPrepareStatementCount()` often differ substantially. For example, one query returning 50 entities in a single statement increases `entityLoadCount` far more than `prepareStatementCount`. Conversely, N+1 can make statement counts climb rapidly even when a UI displays only a few fields.
 
-Để tối ưu, dùng **nhiều tín hiệu cùng lúc**: SQL log, số statement, fetch/collection counters, latency đo từ ứng dụng và `EXPLAIN (ANALYZE)` của PostgreSQL trên truy vấn cần quan tâm.
+For optimization, combine **multiple signals**: SQL logs, statement counts, fetch/collection counters, application-side latency, and PostgreSQL `EXPLAIN (ANALYZE)` on target queries.
 
-### 9.3. Reset thống kê trong bài kiểm tra cô lập
+### 9.3. Resetting Statistics in Isolated Tests
 
 ```java
 SessionFactory sessionFactory = emf.unwrap(SessionFactory.class);
@@ -542,23 +542,23 @@ Statistics statistics = sessionFactory.getStatistics();
 
 statistics.clear();
 
-// Chạy đúng một thao tác nghiệp vụ trong môi trường không có request song song.
+// Execute exactly one business operation with no concurrent requests running.
 long statements = statistics.getPrepareStatementCount();
 System.out.println("Statements prepared: " + statements);
 ```
 
-`clear()` đặt lại thống kê **toàn bộ SessionFactory**, nên không nên gọi từ endpoint hoặc trong luồng traffic production. Với thử nghiệm, cần tách rõ setup dữ liệu (insert test data), thời điểm reset, thao tác cần đo và các lần `flush`/`clear` để cache cấp 1 không làm kết quả sai kỳ vọng.
+`clear()` resets statistics for the **entire `SessionFactory`**, so never call it from an endpoint or live production traffic. In tests, clearly separate test-data setup, the reset point, the measured action, and `flush`/`clear` calls so the first-level cache does not skew results.
 
-### 9.4. Log chỉ số phiên làm việc (session metrics)
+### 9.4. Logging Per-Session Metrics
 
-Hibernate hỗ trợ cơ chế log thống kê từng session thông qua sự kiện session. Trong các phiên bản hỗ trợ, cấu hình tham khảo:
+Hibernate supports logging per-session statistics via session events. In supported versions, reference settings are:
 
 ```properties
 hibernate.generate_statistics=true
 hibernate.session.events.log=true
 ```
 
-Và khi cần xem chi tiết, bật logger cho listener:
+And to view details, enable the listener logger:
 
 ```yaml
 logging:
@@ -566,18 +566,18 @@ logging:
     org.hibernate.engine.internal.StatisticalLoggingSessionEventListener: DEBUG
 ```
 
-Output có thể gồm thời gian lấy connection, chuẩn bị/thực thi JDBC statements, số batch, flush, truy cập cache và một số thời gian xử lý bên trong session. Tên cấu hình logger/format cụ thể phụ thuộc version đang dùng; kiểm tra bằng một thao tác thực tế trên phiên bản hiện tại. **Session metrics không tương đương thời gian phản hồi HTTP**, và session dài hoặc giao dịch nhiều bước có thể khó gán về một API request.
+Output can include time spent acquiring connections, preparing/executing JDBC statements, batch counts, flushes, cache access, and internal session timings. Exact logger/property names and formats depend on your Hibernate version; verify with a test run on your current release. **Session metrics do not equal HTTP response latency**, and long-lived sessions or multi-step transactions can be hard to attribute to a single API request.
 
-## 10. Kết hợp log và Statistics để phát hiện N+1
+## 10. Combining Logs and Statistics to Detect N+1
 
-Giả sử có các entity `Customer` và `PurchaseOrder`, với mỗi đơn tham chiếu một khách:
+Suppose we have `Customer` and `PurchaseOrder`, where each order references a customer:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 ```
 
-Mã nghiệp vụ:
+Business code:
 
 ```java
 List<PurchaseOrder> page = queryOrders();
@@ -586,127 +586,127 @@ for (PurchaseOrder order : page) {
 }
 ```
 
-Nếu nhiều đơn tham chiếu nhiều khách khác nhau mà customer chưa được load, Hibernate có thể thực thi **một query lấy danh sách đơn cộng nhiều query lấy khách**. Đây là hình thức N+1: số query phát triển theo số phần tử khi duyệt.
+If many orders reference different customers not yet loaded, Hibernate may execute **one query for the order list plus many queries for individual customers**. This is the N+1 pattern: query count grows with the number of iterated elements.
 
 ```text
-select ... from purchase_orders ...        -- danh sách đơn
-select ... from customers where id = ?    -- khách của đơn A
-select ... from customers where id = ?    -- khách của đơn B
+select ... from purchase_orders ...        -- order list
+select ... from customers where id = ?    -- customer for order A
+select ... from customers where id = ?    -- customer for order B
 select ... from customers where id = ?    -- ...
 ```
 
-Nếu nhiều đơn cùng tham chiếu một customer, persistence context có thể tái dùng entity đã load nên tổng statement ít hơn `1 + số đơn`. Vì vậy cách đánh giá tốt là **đọc log và đếm chuẩn bị statement trên bộ dữ liệu đại diện**, thay vì giả định N+1 luôn chính xác bằng `1 + N`.
+If several orders share the same customer, the persistence context can reuse the already-loaded entity, so total statements may be less than `1 + order count`. Hence the reliable evaluation approach is **reading logs and counting prepared statements on representative datasets**, rather than assuming N+1 always equals `1 + N`.
 
-Giải pháp tùy mục đích:
+Remediation depends on the use case:
 
-- Với **chi tiết một đơn**, có thể `JOIN FETCH` các quan hệ thật sự cần, trả DTO trong service.
-- Với **danh sách có phân trang**, ưu tiên projection/DTO chọn đúng cột cần thiết; cân nhắc fetch hai bước nếu phải tải collection.
-- Với việc truy cập lazy lặp lại, có thể đánh giá batch fetching (`hibernate.default_batch_fetch_size`) khi phù hợp với pattern truy vấn.
+- For **single-order detail**, `JOIN FETCH` genuinely needed associations and return a DTO from the service.
+- For **paginated lists**, prefer DTO projections selecting only required columns; consider two-step fetching when collections must be loaded.
+- For repeated lazy traversal, evaluate batch fetching (`hibernate.default_batch_fetch_size`) when it fits access patterns.
 
-Không nên tự động đổi toàn bộ `LAZY` thành `EAGER`, vì điều đó thường khiến truy vấn lớn hơn và khó kiểm soát. Cũng không nên áp dụng `JOIN FETCH` collection kèm phân trang mà chưa hiểu việc join nhân số hàng.
+Never blindly convert all `LAZY` associations to `EAGER`, as that generally produces bloated, hard-to-control queries. Nor should you apply `JOIN FETCH` on a collection alongside pagination without understanding row multiplication.
 
-### Ví dụ đo hai cách đọc
+### Example Comparing Two Read Approaches
 
-Giả sử môi trường test đã chuẩn bị 100 đơn và các khách hàng liên quan:
+Suppose a test environment seeds 100 orders and their associated customers:
 
-| Cách đọc | Điều có thể quan sát |
+| Read Approach | Observable Behavior |
 |---|---|
-| Lấy danh sách đơn rồi gọi `getCustomer()` từng bản ghi | Nhiều SQL SELECT nếu customer chưa nằm trong persistence context. |
-| Lấy projection `select new ... (o.id, c.name)` | Một query trả các cột cần cho trang danh sách (tùy bộ lọc, count query và paging). |
+| Fetch order list, then call `getCustomer()` per record | Multiple SQL SELECTs when customers are not already in the persistence context. |
+| Fetch projection `select new ... (o.id, c.name)` | One query returning columns needed for the list view (plus any filter, count query, and paging). |
 
-Phương pháp đo: chạy từng cách trên transaction/test độc lập, dọn persistence context trước mỗi lượt, reset thống kê trong môi trường không có request khác, chụp số statement, xem SQL và so sánh kết quả trả về. Số lượng cụ thể phụ thuộc cách sinh query và cấu hình, không nên ghi cứng là một hằng số cho mọi phiên bản.
+Measurement methodology: run each approach in an isolated test/transaction, clear the persistence context before each run, reset statistics with no concurrent traffic, capture statement counts, inspect SQL, and compare returned results. Exact counts depend on query generation and settings, so do not hard-code fixed numbers across versions.
 
-## 11. Phân tích một lỗi lệch múi giờ từ đầu đến cuối
+## 11. End-to-End Analysis of a Time-Zone Shift Bug
 
-### Tình huống
+### Scenario
 
-Khách xác nhận đơn lúc 16:30 ở Việt Nam (UTC+07), tức `2026-07-10T09:30:00Z`. API ghi giá trị ngày giờ vào database. Khi truy vấn SQL console, nhân viên thấy `09:30`; khi mở trang web lại thấy `16:30`. Trường hợp này **có thể hoàn toàn đúng** nếu DB session đang UTC, còn frontend hiển thị theo `Asia/Ho_Chi_Minh`.
+A customer confirms an order at 16:30 in Vietnam (UTC+07), i.e., `2026-07-10T09:30:00Z`. The API writes the timestamp to the database. Querying via SQL console, staff see `09:30`; opening the web app shows `16:30`. This behavior **can be completely correct** if the DB session is UTC while the frontend renders in `Asia/Ho_Chi_Minh`.
 
-Nếu trên web thấy `23:30` hoặc giờ bị cộng 7 tiếng **hai lần**, hãy kiểm tra theo thứ tự:
+If the web UI displays `23:30` or adds 7 hours **twice**, inspect in order:
 
-1. **Kiểu Java:** trường đại diện thời điểm là `Instant` hay chỉ `LocalDateTime`?
-2. **Giá trị đầu vào:** ISO timestamp có `Z`/offset, hay chuỗi giờ địa phương không có zone?
-3. **Kiểu cột SQL:** `timestamp` hay `timestamptz`? Có migration ép kiểu trước đó không?
-4. **JDBC/Hibernate:** `hibernate.jdbc.time_zone` được nạp đúng vào `EntityManagerFactory` chưa? Dialect/driver phiên bản nào?
-5. **Database session:** `SHOW TIME ZONE` trả gì? Có thay đổi timezone theo connection pool không?
-6. **API và frontend:** serializing/deserializing timestamp có thêm/bỏ `Z`, có tự cộng offset trước khi gọi `atZone` không?
-7. **Log:** câu insert/select và bind parameter có thể hiện kiểu JDBC, thời gian được xử lý phù hợp không? Cần lưu ý một số kiểu bind/log không hiển thị rõ offset gốc.
+1. **Java type:** is the field modeling an instant using `Instant`, or only `LocalDateTime`?
+2. **Input value:** does the incoming ISO timestamp include `Z`/offset, or is it a zone-less local string?
+3. **SQL column type:** `timestamp` or `timestamptz`? Did an earlier migration cast types?
+4. **JDBC/Hibernate:** is `hibernate.jdbc.time_zone` actually loaded into `EntityManagerFactory`? Which dialect/driver version is running?
+5. **Database session:** what does `SHOW TIME ZONE` return? Does the connection pool alter time zones?
+6. **API and frontend:** does JSON serialization/deserialization add/strip `Z`, or manually add an offset before calling `atZone`?
+7. **Logs:** do insert/select statements and bind parameters reflect the expected JDBC type and time handling? Note that some bind/log formats do not display original offsets explicitly.
 
-Đừng sửa lỗi bằng cách cộng hoặc trừ cố định bảy giờ ở nhiều tầng. Đúng hơn là xác định **giá trị nào là thời điểm tuyệt đối, giá trị nào là ngày giờ theo múi giờ nghiệp vụ**, sau đó quy định chuyển đổi tại ranh giới dữ liệu.
+Do not "fix" bugs by adding or subtracting seven hours at multiple layers. Instead, define **which values are absolute instants and which are business-zone wall-clock dates/times**, then enforce conversions strictly at data boundaries.
 
-### 11.1. Bài thực hành với timestamp cố định
+### 11.1. Practice Exercise with a Fixed Timestamp
 
-Chạy ở môi trường thực hành với PostgreSQL và schema xác định:
+Run in a practice environment with PostgreSQL and a defined schema:
 
 ```java
 Instant expected = Instant.parse("2026-07-10T09:30:00Z");
 
 // Transaction 1: persist new PurchaseOrder(1L, expected)
-// Kết thúc transaction, tạo một persistence context mới.
-// Transaction 2: đọc lại entity rồi lấy getCreatedAt().
+// End transaction, open a fresh persistence context.
+// Transaction 2: load the entity back and read getCreatedAt().
 
 assert expected.equals(actualCreatedAt);
 ```
 
-Các chú thích đại diện các bước của một integration test, không phải đoạn mã hoàn chỉnh tự chạy độc lập. Để test đáng tin, dùng fixture có customer nếu schema có FK, đảm bảo read thực sự lấy từ database qua persistence context mới, và chọn timestamp có độ chính xác tương ứng với cột DB. Một số DB giảm precision ở microsecond/millisecond, nên không so sánh nanosecond tùy ý nếu database không lưu được.
+Comments represent steps in an integration test, not a standalone executable snippet. For reliable testing, seed a customer fixture if a FK exists, ensure the read truly hits the database via a fresh persistence context, and choose timestamp precision matching the DB column. Some DBs truncate to microseconds/milliseconds, so avoid asserting arbitrary nanoseconds if the database does not store them.
 
-Thử đọc cùng bản ghi từ hai JVM có timezone mặc định khác nhau, kiểm tra rằng giá trị `Instant` mang cùng thời điểm. Có thể dùng hai tiến trình test để tránh việc gọi `TimeZone.setDefault(...)` thay đổi toàn cục và ảnh hưởng test chạy song song.
+Try reading the same row from two JVMs with different default time zones and verify `Instant` still represents the exact same point in time. Use two separate test processes to avoid calling `TimeZone.setDefault(...)` globally, which affects parallel tests.
 
-## 12. Đọc truy vấn chậm và giới hạn của Hibernate Statistics
+## 12. Slow Query Logging and Limits of Hibernate Statistics
 
-Hibernate 6 có cấu hình ngưỡng chậm cho SQL, tính bằng mili giây ở những phiên bản hỗ trợ:
+Hibernate 6 supports configuring a slow-SQL threshold in milliseconds in supported versions:
 
 ```properties
 hibernate.log_slow_query=1000
 ```
 
-Thông thường các statement vượt ngưỡng có thể xuất hiện ở category log SQL chậm của Hibernate. Cấu hình và khả năng đo/log cụ thể phụ thuộc phiên bản/dialect/JDBC; sau khi bật cần kiểm tra kết quả với workload thật, thay vì giả định mọi truy vấn chậm đều xuất hiện. Có trường hợp thiếu khả năng lấy số đo phía driver hoặc cấu hình logging khiến bạn không thấy thông tin mong đợi.
+Statements exceeding the threshold generally appear in Hibernate's slow-SQL log category. Exact configuration and measurement/logging availability depend on Hibernate version, dialect, and JDBC; after enabling, verify against real workload rather than assuming every slow query appears. Driver measurement limitations or logging configs can prevent expected output.
 
-Ngay cả khi có log “slow query”, không nên kết luận nguyên nhân là thiếu index. Một request chậm còn có thể đến từ:
+Even when a "slow query" appears, do not automatically blame a missing index. A slow request can also come from:
 
-- Quá nhiều câu query ngắn (N+1), từng query không vượt ngưỡng.
-- Chờ connection từ pool, transaction giữ connection lâu.
-- Lock, contention và thời gian chờ ở database.
-- Tải quá nhiều entity/collection rồi ánh xạ DTO hoặc serialize JSON tốn thời gian.
-- Chi phí mạng giữa ứng dụng và DB, hoặc các bước nghiệp vụ khác trong cùng request.
+- Too many short queries (N+1), none individually exceeding the threshold.
+- Waiting for a connection from the pool, or transactions holding connections too long.
+- Database locks, contention, and lock waits.
+- Loading excessive entities/collections and spending CPU in DTO mapping or JSON serialization.
+- Network overhead between app and DB, or non-DB business steps inside the request.
 
-Giải pháp điều tra có thứ tự: đo latency đầu cuối → tìm request hoặc ca dùng chậm → xem số SQL được phát sinh → xác định query hoặc lock tốn kém → lấy execution plan tại database → thay đổi đúng nguyên nhân và đo lại. Với PostgreSQL, `EXPLAIN (ANALYZE, BUFFERS)` chỉ nên chạy có kiểm soát vì có thể thực thi truy vấn thật và tiêu thụ tài nguyên; đặc biệt thận trọng với lệnh thay đổi dữ liệu.
+Ordered investigation workflow: measure end-to-end latency → identify slow requests/use cases → count generated SQL → pinpoint costly queries or locks → inspect database execution plans → fix the true root cause and re-measure. On PostgreSQL, run `EXPLAIN (ANALYZE, BUFFERS)` carefully because it executes the query and consumes resources; be especially cautious with data-modifying statements.
 
-## 13. Các lỗi cấu hình thường gặp
+## 13. Common Configuration Mistakes
 
-| Hiện tượng | Khả năng nguyên nhân | Cách xử lý |
+| Symptom | Likely Cause | Fix |
 |---|---|---|
-| Log SQL hiện hai lần | Bật cả `hibernate.show_sql=true` và logger `org.hibernate.SQL=DEBUG`. | Chọn logger làm nguồn log chính, tắt `show_sql`. |
-| SQL hiện `?` mà không có giá trị | Chưa bật bind logger, hoặc dùng sai logger cho Hibernate version. | Với Hibernate 6 bật `org.hibernate.orm.jdbc.bind=TRACE` trong môi trường phù hợp. |
-| Không thấy SQL dù đã `format_sql=true` | `format_sql` chỉ định dạng output, không bật xuất log. | Bật `org.hibernate.SQL=DEBUG` hoặc `show_sql=true`. |
-| Thống kê toàn số 0 | Chưa bật `generate_statistics` hoặc chưa có thao tác trong SessionFactory đang đo. | Kiểm tra cấu hình và lấy đúng `SessionFactory`. |
-| Số statement thay đổi giữa hai lần thử | Persistence context/cache khác, lazy loading hoặc request khác cùng chạy. | Cô lập test, kiểm soát flush/clear, đo delta. |
-| Dữ liệu timestamp trông lệch giờ | Nhầm `timestamp` với `timestamptz`, `LocalDateTime` với `Instant`, hoặc đổi timezone hai lần. | Xác nhận semantics ở từng tầng và so sánh cùng một instant UTC. |
-| Thay đổi `hibernate.jdbc.time_zone` nhưng SQL console vẫn hiện giờ khác | Timezone JDBC không đặt session timezone PostgreSQL. | Kiểm tra `SHOW TIME ZONE`, kiểu cột và cách công cụ hiển thị. |
-| Số SQL thấp nhưng trang vẫn chậm | Query trả quá nhiều hàng, query plan xấu, lock hoặc công việc ngoài DB. | Kết hợp metrics ứng dụng và execution plan DB. |
-| Log quá nhiều hoặc lộ dữ liệu | TRACE bind/extract và Statistics bật đại trà. | Giảm log level, lọc nội dung nhạy cảm, giới hạn thời gian bật. |
+| SQL appears twice in logs | Both `hibernate.show_sql=true` and `org.hibernate.SQL=DEBUG` enabled | Use the logger as primary output; disable `show_sql` |
+| SQL shows `?` without values | Bind logger disabled, or wrong logger name for Hibernate version | On Hibernate 6 enable `org.hibernate.orm.jdbc.bind=TRACE` in appropriate environments |
+| No SQL printed despite `format_sql=true` | `format_sql` only formats output; it does not enable logging | Enable `org.hibernate.SQL=DEBUG` or `show_sql=true` |
+| Statistics are all zero | `generate_statistics` disabled, or no operations executed on that `SessionFactory` | Verify config and confirm you inspect the active `SessionFactory` |
+| Statement counts vary across runs | Different persistence context/cache state, lazy loads, or concurrent requests | Isolate tests, control flush/clear, measure deltas |
+| Timestamps appear shifted | Confusing `timestamp` vs. `timestamptz`, `LocalDateTime` vs. `Instant`, or shifting twice | Verify semantics at each layer and compare UTC instants |
+| `hibernate.jdbc.time_zone` set yet SQL console shows different hour | JDBC time zone does not set PostgreSQL session time zone | Check `SHOW TIME ZONE`, column type, and client tool display |
+| Low SQL count yet page is slow | Query returns too many rows, poor query plan, locks, or non-DB work | Combine application metrics and DB execution plans |
+| Excessive logs or data exposure | Bind/extract TRACE and Statistics left on broadly | Lower log levels, filter sensitive data, restrict enablement window |
 
-## 14. Bài thực hành tổng hợp
+## 14. Comprehensive Practice Exercise
 
-Chuẩn bị Spring Boot + Hibernate 6 + PostgreSQL, bảng `purchase_orders` có `created_at` là `timestamptz`, và một repository tìm đơn theo ID. Thực hiện ba vòng:
+Prepare Spring Boot + Hibernate 6 + PostgreSQL, a `purchase_orders` table with `created_at` as `timestamptz`, and a repository finding orders by ID. Perform three rounds:
 
-**Vòng A — Timezone.** Đặt `hibernate.jdbc.time_zone=UTC`, lưu `Instant` cố định `2026-07-10T09:30:00Z`. Đọc lại sau một transaction mới. Dùng `SHOW TIME ZONE` và câu SELECT trong PostgreSQL để xem cách timezone của session thay đổi phần hiển thị mà không thay đổi thời điểm được lưu. Chuyển `Instant` sang `Asia/Ho_Chi_Minh` trong Java để in `16:30`.
+**Round A — Time Zone.** Set `hibernate.jdbc.time_zone=UTC` and save fixed `Instant` `2026-07-10T09:30:00Z`. Read it back in a new transaction. Use `SHOW TIME ZONE` and a PostgreSQL `SELECT` to observe how session time zone changes display formatting without altering the stored instant. Convert the `Instant` to `Asia/Ho_Chi_Minh` in Java to print `16:30`.
 
-**Vòng B — SQL.** Tắt `show_sql`, bật `org.hibernate.SQL=DEBUG`, `org.hibernate.orm.jdbc.bind=TRACE` và `format_sql=true`. Gọi `findById(42L)` với ID tồn tại, sau đó dùng ID không tồn tại. Nhận diện SQL, vị trí `?`, JDBC type và giá trị bind. Thử bật `show_sql=true` để quan sát hiện tượng log trùng, rồi tắt đi.
+**Round B — SQL.** Disable `show_sql`, enable `org.hibernate.SQL=DEBUG`, `org.hibernate.orm.jdbc.bind=TRACE`, and `format_sql=true`. Call `findById(42L)` with an existing ID, then with a non-existent ID. Identify the SQL, `?` placeholders, JDBC types, and bound values. Temporarily enable `show_sql=true` to observe duplicate logging, then turn it back off.
 
-**Vòng C — Statistics.** Bật `hibernate.generate_statistics=true` trong môi trường test. Chạy một lượt đọc 20 đơn và tên khách bằng lazy relation, ghi `prepareStatementCount` và SQL log. Sau đó viết query projection lấy tên khách bằng join, chạy trên bộ dữ liệu tương đương trong test cô lập, so sánh số statement và kết quả dữ liệu. Nếu cần quan sát session metrics, thử cấu hình listener log và xem khác biệt giữa thời gian JDBC với thời gian đầu cuối HTTP.
+**Round C — Statistics.** Enable `hibernate.generate_statistics=true` in a test environment. Read 20 orders and print customer names via lazy relations; record `prepareStatementCount` and SQL logs. Next, write a projection query fetching customer names via join, run on an equivalent dataset in an isolated test, and compare statement counts and returned data. To observe session metrics, try configuring the event listener logger and compare JDBC time against end-to-end HTTP latency.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Giải thích được khác biệt giữa `Instant`, `LocalDateTime`, `OffsetDateTime` và vùng IANA `ZoneId`.
-- Biết `hibernate.jdbc.time_zone=UTC` điều khiển cơ chế tương tác timestamp qua JDBC khi thích hợp, **không tự thay đổi timezone của DB session/JVM/frontend**.
-- Cấu hình được SQL logger, bind logger đúng phiên bản và biết khi nào dùng/tắt `show_sql`.
-- Lấy được `SessionFactory.getStatistics()`, hiểu bộ đếm là tích lũy toàn cục và phân biệt số statement với số entity tải.
-- Dùng đồng thời SQL log và Statistics để phát hiện truy vấn thừa, biết xác nhận bằng database execution plan khi cần.
-- Có cấu hình local để debug và cấu hình production tránh bật TRACE/Statistics đại trà, đồng thời bảo vệ dữ liệu nhạy cảm trong log.
+- Explain differences among `Instant`, `LocalDateTime`, `OffsetDateTime`, and IANA `ZoneId`.
+- Know that `hibernate.jdbc.time_zone=UTC` governs JDBC timestamp interaction where applicable, **without changing DB session, JVM, or frontend time zones**.
+- Configure version-appropriate SQL and bind loggers and know when to enable/disable `show_sql`.
+- Retrieve `SessionFactory.getStatistics()`, understand counters are globally cumulative, and distinguish statement counts from entity loads.
+- Combine SQL logs and Statistics to detect redundant queries and confirm findings with database execution plans when needed.
+- Maintain a local debug configuration and a production configuration that avoids broad TRACE/Statistics and protects sensitive data in logs.
 
-## 15. Ghi nhớ khi đưa ứng dụng vào môi trường thật
+## 15. Takeaways for Production Environments
 
-Một chính sách vận hành nhất quán nên quy định: **lưu thời điểm sự kiện bằng kiểu có ngữ nghĩa rõ (`Instant`), quy ước timezone tại ranh giới JDBC/database, hiển thị theo vùng của người dùng, dùng logging có chủ đích và đo hiệu năng bằng nhiều nguồn số liệu**.
+A consistent operational policy should establish: **store event instants with clear types (`Instant`), standardize time zones at the JDBC/database boundary, render in the user's zone, log deliberately, and measure performance from multiple telemetry sources**.
 
-Hibernate giúp ánh xạ entity sang SQL nhưng không quyết định toàn bộ semantics của thời gian và cũng không thay thế công cụ giám sát database. Khi gặp lỗi, tách ba câu hỏi: “giá trị thời gian này đại diện cho điều gì?”, “Hibernate đã gửi SQL và bind gì?” và “chi phí truy cập dữ liệu nằm ở đâu?”. Trả lời từng câu bằng cấu hình, log và số liệu phù hợp sẽ giúp xử lý vấn đề chính xác, tránh chỉnh timezone tùy tiện hoặc tối ưu dựa trên cảm giác.
+Hibernate maps entities to SQL, yet does not define full temporal semantics nor replace database monitoring tools. When troubleshooting, separate three questions: "what does this temporal value represent?", "what SQL and bind values did Hibernate send?", and "where is data-access cost spent?". Answering each with proper configuration, logs, and metrics solves issues accurately instead of making arbitrary time-zone offsets or guessing optimizations.

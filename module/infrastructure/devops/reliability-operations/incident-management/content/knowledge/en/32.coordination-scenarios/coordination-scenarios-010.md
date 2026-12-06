@@ -1,511 +1,511 @@
-# Yêu cầu ước tính thời gian phục hồi khi chưa đủ bằng chứng
+# Requesting a Recovery Time Estimate Without Sufficient Evidence
 
-> **Mô-đun:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Chương:** Tình huống phối hợp
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT  
+> **Chapter:** Coordination Scenarios
 
-Trong incident, người dùng, bộ phận hỗ trợ, lãnh đạo hoặc đối tác thường hỏi: “Khi nào dịch vụ hoạt động bình thường trở lại?”. Đây là câu hỏi hợp lý vì họ cần quyết định có tiếp tục giao dịch, chuyển sang quy trình dự phòng, thông báo cho khách hàng hay điều chỉnh hoạt động kinh doanh. Tuy nhiên, ở giai đoạn đầu, đội ứng phó có thể mới xác nhận được triệu chứng và phạm vi ban đầu; nguyên nhân, phương án giảm thiểu hoặc thời gian xử lý dependency vẫn chưa rõ.
+During an incident, users, support teams, leadership, or partners frequently ask: "When will the service return to normal?" This is a reasonable question because they need to decide whether to continue transactions, switch to backup procedures, notify customers, or adjust business operations. However, in the early stage, the response team may only have confirmed symptoms and initial scope; the cause, mitigation approach, or dependency resolution time may remain unclear.
 
-Đưa ra một thời điểm chính xác khi chưa có bằng chứng có thể tạo cam kết sai, khiến người nhận trì hoãn phương án dự phòng hoặc mất niềm tin khi mốc đó bị lỡ. Từ chối trả lời hoàn toàn cũng không giúp người nhận lập kế hoạch. Cách phối hợp tốt là **nói rõ điều đã biết, điều chưa biết, mức độ tin cậy của ước tính, các điều kiện có thể làm thay đổi thời gian và mốc cập nhật tiếp theo**. Khi chưa thể ước tính thời gian phục hồi, đội vẫn có thể cam kết một checkpoint thông tin hoặc một quyết định tiếp theo.
+Giving an exact timestamp without evidence can create a false commitment, causing recipients to delay backup plans or lose trust when that mark slips. Refusing to answer altogether does not help recipients plan either. Sound coordination means **clearly stating what is known, what is unknown, the estimate's confidence level, the conditions that could shift timing, and the next update time**. When recovery time cannot yet be estimated, the team can still commit to an information checkpoint or a next decision point.
 
-Bài học này thuộc năng lực quản lý sự cố dịch vụ: phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This lesson belongs to service incident management capabilities: detection, impact classification, Incident Command organization, investigation, mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvement, and response drills.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt thời gian phục hồi ước tính, thời điểm cập nhật tiếp theo và cam kết dịch vụ.
-2. Nhận biết khi nào bằng chứng chưa đủ để đưa ra ETA có trách nhiệm.
-3. Thu thập dữ liệu về phạm vi ảnh hưởng, công việc còn lại, dependency, phương án mitigation và điều kiện recovery.
-4. Đưa ra khoảng thời gian có điều kiện cùng mức độ tin cậy khi dữ liệu hỗ trợ.
-5. Nói rõ vì sao chưa thể đưa ra ETA mà vẫn giúp người nhận lập kế hoạch.
-6. Điều phối yêu cầu ETA từ nhiều audience mà không tạo ra các mốc mâu thuẫn.
-7. Cập nhật hoặc rút lại ước tính khi giả định thay đổi.
-8. Ghi lại nguồn, giả định, người xác nhận, thời điểm và lịch sử thay đổi của estimate.
-9. Dùng kịch bản thực hành và rubric để đánh giá chất lượng phối hợp.
+1. Distinguish estimated recovery time, next update time, and service commitments.
+2. Recognize when evidence is insufficient to give a responsible ETA.
+3. Gather data on impact scope, remaining work, dependencies, mitigation options, and recovery criteria.
+4. Provide a conditional time range with confidence levels when data supports it.
+5. Explain clearly why an ETA cannot yet be given while still helping recipients plan.
+6. Coordinate ETA requests across multiple audiences without creating conflicting timestamps.
+7. Update or withdraw an estimate when assumptions change.
+8. Record the source, assumptions, confirmer, timestamp, and change history of an estimate.
+9. Use practice scenarios and a rubric to evaluate coordination quality.
 
-## 2. Phân biệt các loại thời gian
+## 2. Distinguishing Types of Timestamps
 
-Nhiều cuộc trao đổi trở nên rối vì người nói dùng từ “ETA” cho các mốc khác nhau. Cần thống nhất ý nghĩa trước khi trả lời.
+Many discussions get muddled because speakers use "ETA" for different milestones. Align on definitions before answering.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Time to next update** | Thời điểm đội sẽ cung cấp thông tin tiếp theo | Cập nhật tiếp lúc 10:45 UTC |
-| **Next decision checkpoint** | Thời điểm hoặc điều kiện để xem xét quyết định tiếp theo | Sau khi payment owner đối chiếu transaction state |
-| **Estimated time to mitigation** | Khoảng thời gian dự kiến để áp dụng biện pháp giảm tác động | Dự kiến 20–40 phút nếu change được phê duyệt |
-| **Estimated time to recovery** | Khoảng thời gian dự kiến để dịch vụ đạt tiêu chí phục hồi | Chưa thể ước tính khi chưa xác định được failure mode |
-| **Service restoration target** | Mục tiêu nội bộ hoặc mục tiêu theo kế hoạch/thoả thuận | Mục tiêu khôi phục theo kế hoạch liên tục kinh doanh |
-| **SLA/SLO commitment** | Cam kết hoặc mục tiêu được định nghĩa trong hợp đồng/chính sách | Mức availability theo thỏa thuận hiện hành |
+| **Time to next update** | When the team will provide the next update | Next update at 10:45 UTC |
+| **Next decision checkpoint** | Time or condition to review the next decision | Once payment owner reconciles transaction states |
+| **Estimated time to mitigation** | Expected window to apply an impact-reducing measure | Estimated 20–40 minutes if the change is approved |
+| **Estimated time to recovery** | Expected window for service to meet recovery criteria | Cannot estimate yet before failure mode is identified |
+| **Service restoration target** | Internal target or plan/agreement target | Recovery target per business continuity plan |
+| **SLA/SLO commitment** | Commitment or target defined in contracts/policies | Availability level under active agreement |
 
-Một mốc cập nhật lúc 10:45 không có nghĩa dịch vụ sẽ phục hồi lúc 10:45. Một estimate mitigation cũng không đồng nghĩa estimate recovery. Người soạn phải ghi rõ đang nói về mốc nào.
+An update mark at 10:45 does not mean the service will recover at 10:45. Nor does a mitigation estimate equal a recovery estimate. Drafters must state explicitly which milestone they are referencing.
 
-### Cách diễn đạt rõ
+### Clear Phrasing
 
-- “Chúng tôi sẽ cập nhật tình hình tiếp theo lúc 10:45 UTC” là cam kết thông tin.
-- “Nếu kiểm tra xác nhận phương án rollback an toàn, việc áp dụng mitigation dự kiến mất khoảng 20–40 phút” là estimate có điều kiện cho mitigation.
-- “Hiện chưa đủ dữ liệu để ước tính thời điểm phục hồi hoàn toàn” là trạng thái estimate.
-- “Mục tiêu phục hồi nội bộ hiện là...” chỉ được dùng khi có mục tiêu đã được phê duyệt và không trình bày nó như dự báo chắc chắn.
+- "We will provide the next status update at 10:45 UTC" is an information commitment.
+- "If checks confirm rollback is safe, applying the mitigation is expected to take 20–40 minutes" is a conditional mitigation estimate.
+- "There is currently insufficient data to estimate full recovery time" is an estimate status.
+- "The current internal recovery target is..." may only be used when an approved target exists and must not be presented as a firm forecast.
 
-## 3. Vì sao estimate sớm thường thiếu tin cậy?
+## 3. Why Are Early Estimates Often Unreliable?
 
-Ở giai đoạn đầu incident, đội có thể chưa biết:
+Early in an incident, the team may not yet know:
 
-- Triệu chứng xuất hiện ở một service, một region hay nhiều thành phần.
-- Lỗi bắt đầu từ deploy, dependency, capacity, dữ liệu hay một thay đổi khác.
-- Mitigation nào có thể áp dụng an toàn.
-- Cần approval, vendor response hoặc thao tác có cửa sổ thay đổi hay không.
-- Mitigation có tạo tác dụng phụ hoặc yêu cầu rollback không.
-- Backlog, transaction hoặc dữ liệu tồn đọng cần bao lâu để xử lý.
-- Tiêu chí nào phải đạt trước khi tuyên bố recovery.
+- Whether symptoms span one service, one region, or multiple components.
+- Whether errors stem from a deploy, dependency, capacity, data, or another change.
+- Which mitigation can be applied safely.
+- Whether approvals, vendor replies, or change windows are required.
+- Whether mitigation introduces side effects or requires rollback.
+- How long backlogs, pending transactions, or queued data will take to drain.
+- Which criteria must pass before declaring recovery.
 
-Một estimate chỉ dựa trên trực giác hoặc một incident cũ có thể bỏ qua khác biệt về kiến trúc, tải, dependency và điều kiện hiện tại. Nếu không nêu giả định, người nhận có thể hiểu estimate như lời hứa.
+An estimate based purely on intuition or a past incident may ignore differences in architecture, load, dependencies, and current conditions. Without stating assumptions, recipients may hear the estimate as a promise.
 
-### Dấu hiệu chưa đủ bằng chứng
+### Signs Evidence Is Insufficient
 
-- Chưa xác định được failure mode hoặc phạm vi ảnh hưởng.
-- Chưa biết phương án mitigation có thể thực hiện hay không.
-- Chưa có owner xác nhận công việc còn lại.
-- Thời gian phụ thuộc bên ngoài chưa có phản hồi.
-- Telemetry stale, thiếu hoặc không đại diện.
-- Chưa rõ trạng thái dữ liệu/giao dịch.
-- Chưa biết điều kiện recovery và thời gian monitoring cần thiết.
-- Các estimate từ các nhóm khác nhau mâu thuẫn mà chưa được đối chiếu.
+- Failure mode or impact scope not yet determined.
+- Unclear whether a mitigation option is viable.
+- No owner confirming remaining work.
+- External dependency response times unknown.
+- Telemetry stale, missing, or unrepresentative.
+- Data/transaction states unclear.
+- Recovery criteria and required monitoring duration unknown.
+- Estimates from different teams conflict and are unreconciled.
 
-Khi có một hoặc nhiều dấu hiệu trên, không nên đưa ra một thời điểm phục hồi chính xác. Hãy chuyển sang mô tả trạng thái, unknown, việc đang xác minh và checkpoint tiếp theo.
+When one or more of these signs exist, avoid giving a single precise recovery timestamp. Shift to describing current state, unknowns, what is under verification, and the next checkpoint.
 
-## 4. Nguyên tắc trả lời yêu cầu ETA
+## 4. Principles for Answering ETA Requests
 
-### 4.1. Trả lời trực tiếp câu hỏi
+### 4.1. Answer the Question Directly
 
-Không né tránh bằng những câu chung chung như “đội đang cố gắng hết sức”. Nói rõ hiện có thể hoặc chưa thể đưa ra estimate, và giải thích ngắn gọn dựa trên bằng chứng.
+Do not evade with generic statements like "the team is trying its best." State clearly whether an estimate can or cannot be given yet, and briefly explain why based on evidence.
 
-### 4.2. Tách facts, estimate và assumptions
+### 4.2. Separate Facts, Estimates, and Assumptions
 
-- **Fact:** đã xác nhận bằng dữ liệu hoặc người có trách nhiệm.
-- **Estimate:** khoảng thời gian dự kiến dựa trên công việc và dữ liệu hiện có.
-- **Assumption:** điều kiện cần đúng để estimate có giá trị.
-- **Unknown:** yếu tố chưa được xác minh.
-- **Commitment:** việc tổ chức thực sự cam kết thực hiện, như mốc cập nhật tiếp theo.
+- **Fact:** confirmed by data or an accountable owner.
+- **Estimate:** expected timeframe grounded in remaining work and current data.
+- **Assumption:** condition that must hold for the estimate to remain valid.
+- **Unknown:** unverified factor.
+- **Commitment:** what the organization actually commits to deliver, such as the next update mark.
 
-Không trình bày assumption như fact. Không chuyển một mục tiêu nội bộ thành ETA cho khách hàng nếu chưa được duyệt.
+Do not present assumptions as facts. Do not turn an internal target into a customer ETA without approval.
 
-### 4.3. Dùng khoảng thời gian khi có cơ sở
+### 4.3. Use Ranges When Grounded
 
-Nếu có thể ước tính nhưng còn biến động, dùng một khoảng thời gian thay vì một phút chính xác. Ghi điều kiện và mức độ tin cậy. Khoảng thời gian phải được xây dựng từ công việc còn lại và dữ liệu phù hợp, không phải một con số tùy ý để làm người nhận yên tâm.
+If estimating is possible yet variability remains, give a range rather than an exact minute. Record conditions and confidence. Ranges must be built from remaining work and valid data—not an arbitrary number chosen to calm the requester.
 
-### 4.4. Không có estimate cũng phải có bước tiếp theo
+### 4.4. Even Without an Estimate, Provide the Next Step
 
-Nếu chưa thể đưa ra ETA, nói rõ dữ liệu nào đang được thu thập, ai chịu trách nhiệm và khi nào đánh giá lại. Một checkpoint thông tin cụ thể giúp người nhận lập kế hoạch tốt hơn lời hứa không có căn cứ.
+If an ETA cannot yet be given, state which data is being gathered, who is accountable, and when it will be reassessed. A concrete information checkpoint helps recipients plan far better than an ungrounded promise.
 
-### 4.5. Cập nhật sớm khi estimate mất hiệu lực
+### 4.5. Update Early When an Estimate Invalidates
 
-Nếu một giả định quan trọng sai, dependency không phản hồi hoặc mitigation thất bại, phải đánh dấu estimate cũ không còn hiệu lực và thông báo lại. Không chờ tới thời điểm đã hứa rồi mới giải thích rằng estimate đã thay đổi từ trước.
+If a key assumption fails, a dependency stops responding, or a mitigation fails, mark the old estimate invalid and communicate early. Never wait until the promised timestamp expires to explain that the estimate shifted earlier.
 
-## 5. Quy trình đánh giá trước khi đưa ra estimate
+## 5. Evaluation Process Before Giving an Estimate
 
-Trước khi trả lời, IC và các owner cần thống nhất một bản tóm tắt ngắn.
+Before replying, the IC and owners must align on a brief summary.
 
-### Bước 1 — Xác nhận trạng thái incident
+### Step 1 — Confirm Incident State
 
-- Incident đã được xác nhận hay mới là tín hiệu đang kiểm tra?
-- Severity và phạm vi ảnh hưởng hiện tại là gì?
-- Service/region/tenant nào đã được kiểm tra?
-- Có thay đổi đáng kể nào kể từ lần cập nhật trước?
+- Is the incident confirmed or still an unverified signal?
+- What are current severity and impact scope?
+- Which services/regions/tenants have been checked?
+- Any major changes since the last update?
 
-### Bước 2 — Xác định mốc cần ước tính
+### Step 2 — Identify the Milestone Being Estimated
 
-Người hỏi muốn biết:
+What does the requester want to know:
 
-- Khi nào có thông tin tiếp theo?
-- Khi nào mitigation có thể được áp dụng?
-- Khi nào chức năng chính có thể hoạt động lại?
-- Khi nào backlog hoặc giao dịch tồn đọng được xử lý?
-- Khi nào incident có thể đóng?
+- When is the next update?
+- When can mitigation be applied?
+- When can core functionality operate again?
+- When will backlogs or pending transactions clear?
+- When can the incident close?
 
-Không trả lời một mốc khác với điều người hỏi cần mà không giải thích.
+Do not answer a different milestone than the requester asked about without explaining.
 
-### Bước 3 — Chia công việc còn lại thành các phần
+### Step 3 — Break Remaining Work Into Pieces
 
-Ví dụ:
+Example:
 
-1. Xác minh nguyên nhân hoặc failure mode.
-2. Chọn và review phương án mitigation.
-3. Xin approval hoặc phối hợp dependency.
-4. Thực hiện thay đổi.
-5. Kiểm tra tác động và rollback condition.
-6. Theo dõi ổn định.
-7. Xác minh dữ liệu, backlog hoặc giao dịch.
-8. Đạt tiêu chí recovery và đóng incident.
+1. Verify cause or failure mode.
+2. Select and review mitigation option.
+3. Obtain approvals or coordinate dependencies.
+4. Execute the change.
+5. Verify impact and rollback conditions.
+6. Monitor stability.
+7. Verify data, backlogs, or transactions.
+8. Meet recovery criteria and close the incident.
 
-Mỗi phần cần owner và trạng thái. Nếu chưa biết số bước còn lại hoặc dependency chính, độ tin cậy của estimate thấp.
+Each piece needs an owner and status. If remaining steps or key dependencies are unknown, estimate confidence is low.
 
-### Bước 4 — Thu thập cơ sở thời gian
+### Step 4 — Gather Timing Basis
 
-Có thể dùng:
+Sources may include:
 
-- Thời gian thực tế từ các lần thực hiện cùng thao tác trong điều kiện tương tự.
-- Estimate của owner thực hiện công việc.
-- Thời gian approval hoặc phản hồi dependency đã biết.
-- Thời gian rollout, validation và monitoring theo runbook.
-- Số lượng backlog và throughput đo được.
-- Thời gian xử lý dữ liệu hoặc reconciliation đã được xác minh.
+- Actual durations from prior executions of the same operation under similar conditions.
+- Estimates from the owner executing the work.
+- Known approval or dependency response times.
+- Rollout, validation, and monitoring times per runbook.
+- Backlog size and measured throughput.
+- Verified data processing or reconciliation durations.
 
-Không lấy thời gian của một incident khác làm cơ sở duy nhất nếu điều kiện khác nhau.
+Do not use another incident's timing as the sole basis if conditions differ.
 
-### Bước 5 — Ghi giả định và yếu tố có thể làm trễ
+### Step 5 — Record Assumptions and Delay Factors
 
-Ví dụ:
+Example:
 
-- Approval được cấp trong checkpoint tiếp theo.
-- Region đích còn đủ capacity.
-- Provider trả lời trong thời gian đã thống nhất.
-- Backlog tiếp tục giảm ở throughput hiện tại.
-- Không phát hiện data inconsistency mới.
+- Approval granted at the next checkpoint.
+- Target region holds sufficient capacity.
+- Provider responds within the agreed window.
+- Backlog keeps draining at current throughput.
+- No new data inconsistencies emerge.
 
-Nếu assumption chưa được xác nhận, phải nêu rõ.
+If an assumption is unconfirmed, state it explicitly.
 
-### Bước 6 — Chọn loại phản hồi phù hợp
+### Step 6 — Choose the Right Response Type
 
-- Chưa đủ dữ liệu: chưa đưa ETA recovery, đưa checkpoint tiếp theo.
-- Có dữ liệu nhưng còn biến động: đưa khoảng estimate, độ tin cậy và điều kiện.
-- Có estimate kỹ thuật nhưng chưa phê duyệt: ghi là dự kiến kỹ thuật, chưa phải cam kết.
-- Có recovery criteria đạt: thông báo recovery đã xác nhận, không tiếp tục gọi là estimate.
+- Insufficient data: no recovery ETA yet; provide next checkpoint.
+- Data exists with variability: provide range, confidence, and conditions.
+- Technical estimate awaiting approval: label as tentative technical estimate, not a commitment.
+- Recovery criteria met: announce confirmed recovery; stop calling it an estimate.
 
-## 6. Mức độ tin cậy của estimate
+## 6. Estimate Confidence Levels
 
-Có thể dùng nhãn định tính để giúp người nhận hiểu mức chắc chắn. Tổ chức cần thống nhất định nghĩa; không coi nhãn là xác suất thống kê nếu không có mô hình dữ liệu hỗ trợ.
+Qualitative labels help recipients understand certainty. Organizations must standardize definitions; never treat labels as statistical probabilities without supporting data models.
 
-| Mức | Khi dùng | Cách diễn đạt |
+| Level | When Used | Phrasing |
 |---|---|---|
-| **Chưa thể ước tính** | Chưa biết failure mode, phương án hoặc dependency chính | Chưa đủ bằng chứng để đưa ra thời gian phục hồi |
-| **Thấp** | Có hướng xử lý nhưng nhiều giả định chưa xác minh | Khoảng thời gian sơ bộ, có thể thay đổi đáng kể |
-| **Trung bình** | Phạm vi và công việc chính đã rõ, còn một số dependency | Khoảng thời gian dự kiến với điều kiện cụ thể |
-| **Cao** | Công việc còn lại đã được kiểm chứng, owner và dependency xác nhận | Estimate tương đối ổn định, vẫn cập nhật nếu điều kiện thay đổi |
+| **Not estimable** | Failure mode, approach, or key dependency unknown | Insufficient evidence to provide a recovery time |
+| **Low** | Direction exists yet many assumptions unverified | Preliminary window, subject to significant change |
+| **Medium** | Scope and main work clear, some dependencies remain | Expected timeframe under specified conditions |
+| **High** | Remaining work verified, owners and dependencies confirmed | Relatively stable estimate, updated if conditions change |
 
-### Tránh phần trăm giả chính xác
+### Avoid False Precision Percentages
 
-Không nói “90% sẽ phục hồi trong 30 phút” nếu không có dữ liệu lịch sử và mô hình hiệu chỉnh cho dự báo đó. Nhãn “độ tin cậy cao” cũng cần căn cứ, ví dụ thao tác đã được diễn tập, thời gian xử lý đã đo và không còn dependency chưa xác nhận.
+Do not say "90% chance of recovery in 30 minutes" without historical data and a calibrated model backing that forecast. Even a "high confidence" label requires grounding—such as rehearsed procedures, measured processing times, and no unconfirmed dependencies.
 
-Nếu tổ chức không có chuẩn confidence, mô tả bằng lời: “ước tính sơ bộ”, “còn phụ thuộc approval” hoặc “đã xác nhận các bước còn lại”.
+If your organization lacks standard confidence labels, describe in plain words: "preliminary estimate," "pending approval," or "remaining steps confirmed."
 
-## 7. Đưa ra khoảng thời gian có điều kiện
+## 7. Providing a Conditional Range
 
-Khi có cơ sở, estimate nên có cấu trúc:
+When grounded, an estimate should follow this structure:
 
-1. Mốc đang ước tính: mitigation hay recovery.
-2. Khoảng thời gian.
-3. Thời điểm bắt đầu tính.
-4. Cơ sở dữ liệu hoặc công việc.
-5. Giả định.
-6. Mức độ tin cậy.
-7. Điều kiện khiến estimate thay đổi.
-8. Thời điểm đánh giá lại.
+1. Milestone being estimated: mitigation or recovery.
+2. Time range.
+3. Start reference point.
+4. Data or work basis.
+5. Assumptions.
+6. Confidence level.
+7. Conditions that would alter the estimate.
+8. Reassessment time.
 
-### Ví dụ estimate có điều kiện
+### Example Conditional Estimate
 
-“Sau khi change được phê duyệt, việc áp dụng mitigation dự kiến mất khoảng 20–40 phút. Estimate này dựa trên thời gian rollout và validation đã đo trong môi trường tương tự. Nó giả định region đích còn đủ capacity và không phát sinh lỗi mới. Đội sẽ xác nhận lại sau bước pre-check lúc 11:00 UTC. Đây là estimate cho mitigation, chưa phải thời điểm recovery hoàn toàn.”
+"Once the change is approved, applying the mitigation is expected to take 20–40 minutes. This estimate is based on rollout and validation times measured in a similar environment. It assumes the target region has sufficient capacity and no new errors arise. The team will re-confirm after the pre-check at 11:00 UTC. This estimates mitigation only, not full recovery."
 
-### Không tạo khoảng giả tạo
+### Avoid Artificial Ranges
 
-Một khoảng quá rộng như “từ 10 phút đến vài ngày” thường không giúp quyết định. Nếu chưa thể thu hẹp khoảng, nói rõ điều gì đang ngăn estimate và khi nào có thêm dữ liệu. Đừng chọn khoảng hẹp chỉ để đáp ứng áp lực từ người hỏi.
+An overly broad range like "10 minutes to several days" rarely aids decisions. If you cannot narrow a range yet, explain what blocks estimating and when more data will arrive. Never pick a narrow range merely to satisfy pressure from a requester.
 
-## 8. Khi chưa thể đưa ra ETA: cách trả lời hữu ích
+## 8. When an ETA Cannot Be Given: Helpful Response Pattern
 
-Một câu trả lời tốt có bốn phần:
+A strong reply has four parts:
 
-- Xác nhận đã hiểu nhu cầu của người hỏi.
-- Nói rõ hiện chưa có cơ sở đáng tin để ước tính thời gian phục hồi.
-- Nêu điều đang được xác minh và vì sao nó quyết định thời gian.
-- Cam kết mốc cập nhật tiếp theo hoặc checkpoint quyết định.
+- Acknowledge understanding of the requester's need.
+- State clearly there is not yet a reliable basis to estimate recovery time.
+- Explain what is being verified and why it governs timing.
+- Commit to the next update mark or decision checkpoint.
 
-### Mẫu ngắn
+### Short Template
 
-“Hiện chúng tôi chưa có đủ bằng chứng để đưa ra thời gian phục hồi đáng tin cậy. Đội đang xác định phạm vi ảnh hưởng và xác minh phương án xử lý an toàn. Chúng tôi sẽ cập nhật lại lúc 11:00 UTC, kể cả khi chưa có ETA mới.”
+"We do not currently have enough evidence to provide a reliable recovery time. The team is determining impact scope and verifying a safe remediation path. We will update again at 11:00 UTC, even if no new ETA is available."
 
-### Mẫu có thêm bối cảnh
+### Template with Additional Context
 
-“Chúng tôi đã xác nhận checkout đang bị timeout tại region A. Nguyên nhân và trạng thái một số giao dịch vẫn đang được kiểm tra, nên hiện chưa thể đưa ra ETA recovery có cơ sở. Payment owner đang đối chiếu transaction state và Technical Lead đang đánh giá phương án mitigation. Chúng tôi sẽ đánh giá lại sau checkpoint 11:00 UTC và cập nhật tình hình tiếp theo lúc 11:15 UTC.”
+"We have confirmed checkout is experiencing timeouts in region A. The cause and status of several transactions are still under inspection, so a grounded recovery ETA cannot yet be provided. The Payment owner is reconciling transaction states and the Technical Lead is evaluating safe mitigation options. We will reassess after the 11:00 UTC checkpoint and provide our next update at 11:15 UTC."
 
-### Điều cần tránh
+### What to Avoid
 
-- “Sắp xong rồi” khi chưa biết công việc còn lại.
-- “Chắc khoảng 15 phút” chỉ vì người hỏi cần một con số.
-- “Không có ETA” rồi kết thúc mà không có next update.
-- “Đang xử lý” nhưng không nói điều gì đang được xác minh.
-- Hứa cập nhật lúc một thời điểm nhưng không có owner chịu trách nhiệm.
+- "Almost done" when remaining work is unknown.
+- "Probably 15 minutes" just because the requester wants a number.
+- "No ETA" and ending with no next update.
+- "Working on it" without stating what is being verified.
+- Promising an update at a given time without an accountable owner.
 
-## 9. Phân biệt ETA kỹ thuật, mitigation và recovery
+## 9. Distinguishing Technical, Mitigation, and Recovery ETAs
 
-Một incident có thể có nhiều mốc thời gian khác nhau. Nên theo dõi riêng để tránh đánh đồng.
+One incident can have multiple distinct timing milestones. Track them separately to avoid conflating them.
 
-| Mốc | Điều kiện hoàn tất | Người thường xác nhận |
+| Milestone | Completion Condition | Typical Confirmer |
 |---|---|---|
-| **Diagnosis checkpoint** | Đủ bằng chứng để chọn hoặc loại một giả thuyết | Technical Lead / SME |
-| **Mitigation start** | Approval và preconditions đã đạt, action bắt đầu | Action owner / IC |
-| **Mitigation applied** | Thay đổi đã được thực hiện và trạng thái được xác nhận | Technical owner |
-| **Service recovery** | SLI, synthetic và phạm vi cần thiết đạt tiêu chí | Service owner / IC |
-| **Backlog/data recovery** | Queue, transaction hoặc dữ liệu tồn đọng được xử lý/đối soát | Data/business owner |
-| **Incident closure** | Điều kiện đóng theo policy đạt, follow-up được giao | IC |
+| **Diagnosis checkpoint** | Enough evidence to pick or rule out a hypothesis | Technical Lead / SME |
+| **Mitigation start** | Approvals and preconditions met; action begins | Action owner / IC |
+| **Mitigation applied** | Change executed and state confirmed | Technical owner |
+| **Service recovery** | SLIs, synthetics, and required scope pass criteria | Service owner / IC |
+| **Backlog/data recovery** | Queues, transactions, or backlog processed/reconciled | Data/business owner |
+| **Incident closure** | Closure criteria per policy met; follow-ups assigned | IC |
 
-Ví dụ, API có thể phục hồi trước khi backlog được xử lý hết. Thông báo cần nói rõ chức năng đã hoạt động trở lại nhưng một số giao dịch đang được đối soát, nếu điều đó đã được xác nhận.
+For example, an API may recover before a queue backlog finishes draining. Updates must clarify that functionality resumed while a subset of transactions undergoes reconciliation, if confirmed.
 
-## 10. Điều phối khi nhiều bên yêu cầu ETA
+## 10. Coordinating When Multiple Parties Request an ETA
 
-Trong incident nghiêm trọng, các nhóm có nhu cầu khác nhau:
+During severe incidents, different groups have distinct needs:
 
-- Leadership cần biết ảnh hưởng tới hoạt động kinh doanh và quyết định cần đưa ra.
-- Support cần câu trả lời để xử lý ticket.
-- Khách hàng cần biết có thể tiếp tục sử dụng dịch vụ hay cần workaround.
-- Engineering cần thời gian để điều tra và kiểm chứng.
-- Đối tác cần mốc phối hợp hoặc thông tin về dependency.
+- Leadership needs business impact and decisions required.
+- Support needs answers to handle tickets.
+- Customers need to know whether they can keep using the service or need a workaround.
+- Engineering needs time to investigate and verify.
+- Partners need coordination milestones or dependency details.
 
-Communications Lead nên duy trì một nguồn thông tin chuẩn được IC xác nhận. Không để mỗi nhóm tự đưa ra một ETA riêng.
+The Communications Lead should maintain one canonical information source confirmed by the IC. Never let each team issue its own ETA.
 
-### Ma trận phối hợp
+### Coordination Matrix
 
-| Audience | Điều họ cần | Cách phản hồi |
+| Audience | What They Need | How to Respond |
 |---|---|---|
-| IC / incident team | Estimate kỹ thuật, giả định, blocker và next decision | Chi tiết, có owner và evidence |
-| Leadership | Impact, mức độ tin cậy, lựa chọn và quyết định cần hỗ trợ | Tóm tắt rủi ro, range nếu có căn cứ |
-| Support | Nội dung đã duyệt và hướng dẫn người dùng | Câu trả lời chuẩn, next update |
-| Customer/user | Ảnh hưởng, workaround an toàn, thời điểm thông tin tiếp | Ngôn ngữ rõ, tránh chi tiết nội bộ |
-| Vendor/partner | Dữ liệu cần phản hồi, dependency và mốc phối hợp | Câu hỏi cụ thể, deadline phản hồi nếu được thống nhất |
+| IC / incident team | Technical estimates, assumptions, blockers, and next decisions | Detailed, with owners and evidence |
+| Leadership | Impact, confidence, options, and decisions needing support | Risk summary, range if grounded |
+| Support | Approved content and user guidance | Standardized answers, next update |
+| Customer/user | Impact, safe workarounds, next information time | Clear wording, avoid internal details |
+| Vendor/partner | Data needed for reply, dependencies, coordination marks | Specific questions, agreed response deadlines |
 
-### Một nguồn estimate chuẩn
+### One Canonical Estimate Source
 
-Incident log nên ghi:
+The incident log should record:
 
-- Estimate hiện tại và loại mốc.
-- Mức độ tin cậy.
+- Current estimate and milestone type.
+- Confidence level.
 - Assumptions.
-- Người cung cấp estimate.
-- Người xác nhận hoặc phê duyệt.
-- Thời điểm tạo và cập nhật.
-- Điều kiện khiến estimate hết hiệu lực.
+- Estimate provider.
+- Confirmer or approver.
+- Creation and update timestamps.
+- Conditions invalidating the estimate.
 - Next update time.
 
-Thông báo cho các audience có thể khác cách diễn đạt, nhưng không được khác facts hoặc đưa ra mốc mâu thuẫn.
+Messages across audiences may differ in phrasing, yet must never contradict facts or state conflicting timestamps.
 
-## 11. Khi lãnh đạo yêu cầu một con số ngay lập tức
+## 11. When Leadership Demands a Number Immediately
 
-Áp lực cần một con số không làm tăng chất lượng dữ liệu. IC hoặc Communications Lead cần phản hồi ngắn gọn, trực tiếp và đưa ra lựa chọn có ích.
+Pressure for a number does not improve data quality. The IC or Communications Lead must respond concisely, directly, and offer useful options.
 
-### Cách xử lý
+### How to Handle
 
-1. Hỏi lãnh đạo cần mốc mitigation, recovery hay mốc ra quyết định.
-2. Nêu dữ kiện hiện có và điều chưa biết.
-3. Nếu có estimate sơ bộ, trình bày range, confidence và assumptions.
-4. Nếu chưa có estimate, nói rõ lý do và thời điểm có thể đánh giá lại.
-5. Nêu quyết định hoặc hỗ trợ cần từ lãnh đạo, ví dụ phê duyệt nguồn lực hoặc escalation.
-6. Ghi lại estimate và nội dung đã trao đổi để các nhóm dùng cùng một nguồn.
+1. Ask whether leadership needs a mitigation milestone, recovery milestone, or decision milestone.
+2. State known facts and unknowns.
+3. If a preliminary estimate exists, present range, confidence, and assumptions.
+4. If no estimate exists, explain why and when it can be reassessed.
+5. State decisions or support needed from leadership, such as resource approval or escalation.
+6. Log the estimate and discussion so all teams use the same source.
 
-### Mẫu phản hồi nội bộ
+### Internal Response Template
 
-“Hiện chưa có cơ sở để cam kết thời gian phục hồi. Chúng tôi đã xác nhận ảnh hưởng tại region A, nhưng transaction state và phương án mitigation vẫn đang được kiểm tra. Technical Lead sẽ cung cấp đánh giá sau khi hoàn tất pre-check; checkpoint quyết định tiếp theo là 11:00 UTC. Nếu cần, chúng tôi đề nghị kích hoạt thêm payment/data owner để rút ngắn bước đối soát.”
+"There is currently no basis to commit to a recovery time. We confirmed impact in region A, while transaction states and mitigation options remain under review. The Technical Lead will deliver an assessment after pre-checks finish; the next decision checkpoint is 11:00 UTC. If needed, we recommend engaging an additional payment/data owner to shorten reconciliation."
 
-Không dùng “lãnh đạo cần con số” làm lý do biến một giả định thành cam kết.
+Never use "leadership needs a number" as justification to turn an assumption into a commitment.
 
-## 12. Khi khách hàng yêu cầu ETA hoặc có SLA
+## 12. When Customers Request an ETA or Have an SLA
 
-Cần phân biệt dự báo kỹ thuật với nghĩa vụ hợp đồng hoặc mục tiêu dịch vụ. Nếu có SLA, BCP hoặc chính sách thông báo đã được phê duyệt, người có trách nhiệm cần xác nhận cách diễn đạt.
+Distinguish technical forecasts from contractual obligations or service targets. Where SLAs, BCPs, or approved notification policies exist, accountable owners must approve phrasing.
 
-- Không tự diễn giải SLA từ một dashboard hoặc mục tiêu SLO.
-- Không hứa bồi thường, tín dụng dịch vụ hoặc kết quả pháp lý nếu không có thẩm quyền.
-- Không biến mục tiêu phục hồi nội bộ thành cam kết với khách hàng.
-- Nếu chưa có ETA, cung cấp trạng thái và mốc cập nhật tiếp theo.
-- Nếu có workaround đã được kiểm thử và phê duyệt, mô tả rõ điều kiện sử dụng.
-- Nếu người dùng có giao dịch chưa rõ, hướng dẫn họ qua kênh hỗ trợ được duyệt và tránh thao tác có thể gây trùng lặp.
+- Do not interpret SLAs on the fly from one dashboard or SLO target.
+- Do not promise compensation, service credits, or legal outcomes without authority.
+- Do not turn internal recovery targets into customer commitments.
+- If no ETA exists, provide current status and next update time.
+- If a tested, approved workaround exists, clearly describe conditions for use.
+- If users have undetermined transactions, route them through approved support channels and warn against actions that could cause duplicates.
 
-### Mẫu phản hồi khách hàng
+### Customer Response Template
 
-“Hiện chúng tôi chưa thể cung cấp thời gian phục hồi chính xác vì đội kỹ thuật vẫn đang xác minh nguyên nhân và trạng thái xử lý giao dịch. Chúng tôi đang ưu tiên khôi phục chức năng thanh toán an toàn và sẽ cập nhật lại lúc 11:15 UTC. Nếu giao dịch của bạn đang ở trạng thái chưa rõ, vui lòng liên hệ bộ phận hỗ trợ trước khi thử thanh toán lại.”
+"We cannot currently provide an exact recovery time because our engineering team is verifying the cause and transaction processing status. We are prioritizing safe restoration of payment functionality and will update again at 11:15 UTC. If your transaction is in an undetermined state, please contact support before retrying payment."
 
-## 13. Cập nhật estimate khi có dữ kiện mới
+## 13. Updating Estimates as New Evidence Arrives
 
-Estimate là một đánh giá có thời điểm, không phải lời hứa bất biến. Khi evidence thay đổi, cần cập nhật rõ.
+An estimate is a point-in-time assessment, not an immutable promise. Update explicitly when evidence changes.
 
-### Khi estimate được thu hẹp
+### When an Estimate Narrows
 
-- Nêu dữ kiện mới cho phép thu hẹp khoảng.
-- Nêu phần công việc còn lại.
-- Giữ nguyên điều kiện chưa được xác minh.
-- Không nâng confidence chỉ vì thời gian đã trôi qua.
+- State the new evidence enabling a narrower range.
+- State remaining work.
+- Retain unverified conditions.
+- Do not raise confidence merely because time has passed.
 
-### Khi estimate bị kéo dài
+### When an Estimate Lengthens
 
-- Thông báo sớm khi biết giả định đã sai.
-- Nêu blocker hoặc dependency mới.
-- Đánh giá lại impact và mitigation tạm thời.
-- Đưa ra range mới nếu có căn cứ; nếu chưa, đưa checkpoint tiếp.
-- Đánh dấu estimate cũ là superseded hoặc no longer valid trong incident log.
+- Notify early once an assumption proves wrong.
+- State new blockers or dependencies.
+- Reassess impact and temporary mitigations.
+- Give a new range if grounded; otherwise provide the next checkpoint.
+- Mark the old estimate superseded or no longer valid in the incident log.
 
-### Khi không còn cần ETA
+### When an ETA Is No Longer Needed
 
-Nếu recovery đã được xác nhận, chuyển thông điệp sang trạng thái resolved. Nếu một phần dịch vụ đã phục hồi nhưng backlog còn tồn đọng, nói rõ phần nào đã hoạt động và phần nào còn xử lý.
+Once recovery is confirmed, shift messaging to resolved status. If part of the service recovered while backlogs remain, specify what is operational and what is still processing.
 
-### Không âm thầm thay đổi estimate
+### Never Silently Change an Estimate
 
-Giữ lịch sử:
+Keep history:
 
-- Estimate cũ.
-- Thời điểm và lý do thay đổi.
-- Dữ kiện mới.
-- Người cập nhật và người xác nhận.
-- Estimate mới hoặc trạng thái chưa thể ước tính.
-- Audience đã được thông báo.
+- Old estimate.
+- Timestamp and reason for change.
+- New evidence.
+- Updater and confirmer.
+- New estimate or not-estimable status.
+- Audiences notified.
 
-## 14. Scenario planning khi chưa thể dự báo một thời điểm
+## 14. Scenario Planning When One Timestamp Cannot Be Forecast
 
-Khi có nhiều đường đi khả dĩ, có thể mô tả các kịch bản thay vì chọn một ETA duy nhất.
+When multiple paths are plausible, describe scenarios rather than picking a single ETA.
 
-| Kịch bản | Điều kiện | Hướng xử lý | Cách truyền thông |
+| Scenario | Condition | Path Forward | How to Communicate |
 |---|---|---|---|
-| **Best supported path** | Mitigation hiện tại có tác dụng và dependency đáp ứng | Tiếp tục validation và monitoring | Nêu khoảng dự kiến có điều kiện |
-| **Dependency delay** | Chờ provider hoặc nhóm khác xác nhận | Escalate, dùng mitigation tạm thời nếu an toàn | Nêu dependency và checkpoint |
-| **Mitigation ineffective** | SLI không cải thiện hoặc tác dụng phụ xuất hiện | Dừng, quay lại điều tra hoặc chọn phương án khác | Rút estimate cũ và thông báo đang đánh giá lại |
-| **Impact expands** | Phát hiện region/tenant khác bị ảnh hưởng | Nâng điều phối, bổ sung owner và capacity | Cập nhật phạm vi, không giữ estimate cũ |
-| **Data recovery required** | Service hoạt động nhưng transaction/backlog chưa ổn định | Đối soát và xử lý theo quy trình dữ liệu | Tách service restoration khỏi completion of data recovery |
+| **Best supported path** | Current mitigation works and dependency responds | Continue validation and monitoring | Share conditional expected range |
+| **Dependency delay** | Waiting on provider or another team confirmation | Escalate, apply safe temporary mitigation | State dependency and checkpoint |
+| **Mitigation ineffective** | SLIs do not improve or side effects appear | Halt, return to investigation or pick alternate path | Withdraw old estimate and note reassessment |
+| **Impact expands** | Another region/tenant found affected | Upgrade coordination, add owners and capacity | Update scope, drop old estimate |
+| **Data recovery required** | Service runs yet transactions/backlog unstable | Reconcile and process per data procedure | Separate service restoration from data recovery completion |
 
-Không cần đưa mọi kịch bản nội bộ ra thông báo công khai. Chọn thông tin giúp audience lập kế hoạch và tránh suy đoán.
+You do not need to publish every internal scenario publicly. Share information that helps the audience plan while avoiding speculation.
 
-## 15. Tình huống thực hành xuyên suốt: checkout timeout
+## 15. End-to-End Practice Scenario: Checkout Timeouts
 
-### Dữ kiện ban đầu
+### Initial Data
 
-Lúc 10:02 UTC, alert checkout 5xx firing tại region A. Synthetic checkout thất bại ba lần. Trace mẫu có downstream timeout. Chưa xác định provider hay adapter là nguyên nhân. Một số giao dịch có trạng thái chưa rõ.
+At 10:02 UTC, checkout 5xx alerts fire in region A. Synthetic checkouts fail three times. Sample traces show downstream timeouts. Unclear whether provider or adapter is the cause. Several transactions have unclear states.
 
-Lãnh đạo hỏi IC: “Bao giờ checkout phục hồi? Tôi cần một con số để cập nhật bộ phận kinh doanh.”
+Leadership asks the IC: "When will checkout recover? I need a number to update the business unit."
 
-### Phản hồi không phù hợp
+### Inappropriate Response
 
-“Khoảng 15 phút nữa sẽ xong.”
+"Done in about 15 minutes."
 
-Vấn đề:
+Problems:
 
-- Chưa xác định nguyên nhân hoặc phương án.
-- Không biết transaction reconciliation có cần thiết không.
-- Không có owner xác nhận thời gian.
-- Không nêu confidence hoặc assumption.
-- Người nghe có thể hiểu đây là cam kết.
+- Cause or remediation not yet identified.
+- Unclear whether transaction reconciliation is needed.
+- No owner confirming the timing.
+- No confidence or assumptions stated.
+- Listeners may hear it as a commitment.
 
-### Phản hồi phù hợp ở thời điểm đầu
+### Appropriate Initial Response
 
-“Hiện chúng tôi chưa có đủ bằng chứng để đưa ra ETA recovery đáng tin cậy. Đã xác nhận checkout bị ảnh hưởng tại region A; nguyên nhân và trạng thái một số giao dịch đang được kiểm tra. Payment owner sẽ đối chiếu transaction state, còn Technical Lead đang đánh giá phương án mitigation an toàn. Chúng tôi sẽ đưa ra đánh giá lại tại checkpoint 10:30 UTC và cập nhật thông tin tiếp theo lúc 10:45 UTC.”
+"We do not currently have enough evidence to give a reliable recovery ETA. Checkout impact is confirmed in region A; cause and the state of several transactions are under inspection. The Payment owner will reconcile transaction states while the Technical Lead evaluates safe mitigation options. We will reassess at the 10:30 UTC checkpoint and provide our next update at 10:45 UTC."
 
-Câu trả lời đáp ứng nhu cầu thông tin và nêu rõ khi nào có thể đánh giá lại.
+This reply satisfies the need for status and states clearly when reassessment happens.
 
-### Dữ kiện mới tại 10:30 UTC
+### New Data at 10:30 UTC
 
-- Region B chưa ghi nhận dấu hiệu tương tự trong các kiểm tra hiện có.
-- Payment owner xác nhận cần tiếp tục đối chiếu một nhóm giao dịch.
-- Technical Lead xác định có thể áp dụng concurrency limit theo runbook, nhưng cần pre-check capacity.
-- Pre-check dự kiến hoàn tất trong 10–15 phút; thời gian áp dụng và validation chưa được xác nhận.
+- Region B shows no similar signs in current checks.
+- Payment owner confirms a group of transactions requires continued reconciliation.
+- Technical Lead confirms a concurrency limit can be applied per runbook, requiring a capacity pre-check first.
+- Pre-check is expected to take 10–15 minutes; execution and validation times are not yet confirmed.
 
-Lúc này có thể đưa ra estimate cho bước pre-check, không phải recovery.
+At this point, an estimate can be given for the pre-check step, not recovery.
 
-**Cập nhật nội bộ:**
+**Internal update:**
 
-“Pre-check capacity dự kiến mất 10–15 phút theo owner. Nếu capacity đạt và approval được cấp, mitigation có thể bắt đầu sau đó. Chưa có estimate recovery vì còn phụ thuộc kết quả mitigation và đối soát transaction. Checkpoint tiếp theo là 10:45 UTC.”
+"Capacity pre-check is expected to take 10–15 minutes per owner. If capacity passes and approval is granted, mitigation can begin afterward. No recovery ETA yet as it depends on mitigation outcomes and transaction reconciliation. Next checkpoint is 10:45 UTC."
 
-**Cập nhật người dùng:**
+**User update:**
 
-“Đội ngũ đang kiểm tra một biện pháp giảm ảnh hưởng đối với chức năng thanh toán tại khu vực A. Chúng tôi chưa thể xác nhận thời gian phục hồi, nhưng sẽ cập nhật tình hình tiếp theo lúc 10:45 UTC.”
+"Our team is verifying a measure to reduce impact on payment functionality in region A. We cannot yet confirm recovery time, and will provide our next update at 10:45 UTC."
 
-### Dữ kiện mới tại 10:45 UTC
+### New Data at 10:45 UTC
 
-Pre-check đạt, approval được cấp và concurrency limit đã áp dụng. Error rate giảm nhưng chưa về baseline; backlog vẫn đang được kiểm tra.
+Pre-check passes, approval is granted, and the concurrency limit is applied. Error rate drops though not yet to baseline; backlog remains under inspection.
 
-Có thể nói mitigation đã được áp dụng và ghi nhận cải thiện. Không được gọi đây là recovery. Nếu chưa có đủ dữ liệu về throughput và backlog, chưa nên dự báo thời gian phục hồi hoàn toàn.
+You can state mitigation was applied and note improvement. Do not call this recovery. Without sufficient data on throughput and backlog, do not forecast full recovery time yet.
 
-### Dữ kiện mới tại 11:15 UTC
+### New Data at 11:15 UTC
 
-Error rate và latency ổn định trong cửa sổ xác nhận; synthetic checkout thành công tại các region thuộc phạm vi; payment/data owner xác nhận nhóm giao dịch cần đối soát đã được xử lý theo quy trình. IC xác nhận recovery criteria đạt.
+Error rate and latency stabilize over the confirmation window; synthetic checkouts succeed across in-scope regions; payment/data owner confirms the reconciliation transaction group was processed per procedure. IC confirms recovery criteria are met.
 
-Lúc này không cần tiếp tục đưa ETA recovery. Thông báo trạng thái đã phục hồi, nêu phạm vi và phần follow-up còn lại nếu có.
+At this point, no further recovery ETA is needed. Announce recovered status, specify scope, and note any remaining follow-ups.
 
-## 16. Mẫu cập nhật nội bộ và người dùng
+## 16. Internal and User Update Templates
 
-### Mẫu nội bộ khi chưa đủ bằng chứng
+### Internal Template When Evidence Is Insufficient
 
 ~~~text
-[INCIDENT-ID] Yêu cầu ETA — chưa đủ cơ sở ước tính recovery
+[INCIDENT-ID] ETA Request — insufficient basis to estimate recovery
 
-Trạng thái hiện tại:
+Current status:
 - Incident state:
 - Severity:
-- Impact đã xác nhận:
-- Phạm vi chưa xác minh:
+- Confirmed impact:
+- Unverified scope:
 
 Estimate:
-- Recovery ETA: Chưa thể ước tính đáng tin cậy.
-- Lý do: [failure mode / dependency / transaction state / phương án chưa xác minh]
-- Mốc có thể đánh giá lại: [checkpoint]
-- Cập nhật tiếp theo: [time + timezone]
+- Recovery ETA: Cannot yet estimate reliably.
+- Reason: [failure mode / dependency / transaction state / approach unverified]
+- Reassessment mark: [checkpoint]
+- Next update: [time + timezone]
 
-Việc đang thực hiện:
-- [Action] — Owner — trạng thái
-- [Action] — Owner — trạng thái
+Work underway:
+- [Action] — Owner — status
+- [Action] — Owner — status
 
-Điều kiện ảnh hưởng estimate:
+Conditions affecting estimate:
 - [Assumption/dependency]
-- [Stop condition hoặc rủi ro]
+- [Stop condition or risk]
 
-Người xác nhận:
+Confirmers:
 - Technical Lead:
 - IC:
 - Communications Lead:
 ~~~
 
-### Mẫu nội bộ khi có range có điều kiện
+### Internal Template with a Conditional Range
 
 ~~~text
-[INCIDENT-ID] Estimate mitigation — sơ bộ
+[INCIDENT-ID] Mitigation Estimate — preliminary
 
-Mốc đang ước tính: Mitigation applied
-Khoảng dự kiến: [range]
-Bắt đầu tính từ: [time + timezone]
-Cơ sở: [owner estimate / measured rollout / runbook]
-Độ tin cậy: [low / medium / high]
-Giả định:
+Milestone estimated: Mitigation applied
+Expected range: [range]
+Starting from: [time + timezone]
+Basis: [owner estimate / measured rollout / runbook]
+Confidence: [low / medium / high]
+Assumptions:
 - [Assumption 1]
 - [Assumption 2]
 
-Không bao gồm:
-- Monitoring sau mitigation
-- Data reconciliation hoặc backlog recovery nếu chưa nằm trong estimate
+Exclusions:
+- Post-mitigation monitoring
+- Data reconciliation or backlog recovery if outside estimate
 
-Điều kiện cập nhật lại:
+Conditions triggering update:
 - [Trigger]
-Checkpoint tiếp theo: [time]
+Next checkpoint: [time]
 Estimate owner: [role]
 ~~~
 
-### Mẫu người dùng khi chưa thể đưa ETA
+### User Template When No ETA Can Be Given
 
 ~~~text
-Cập nhật sự cố [dịch vụ/chức năng]
+Incident Update [service/feature]
 
-Chúng tôi đã xác nhận [ảnh hưởng đã xác nhận] và đang tiếp tục điều tra.
+We have confirmed [confirmed impact] and continue investigating.
 
-Hiện chưa đủ thông tin để đưa ra thời gian phục hồi đáng tin cậy. Đội ngũ đang [mô tả ngắn việc đang làm hoặc biện pháp đã áp dụng].
+There is currently insufficient information to provide a reliable recovery time. Our team is [brief description of active work or applied measure].
 
-Chúng tôi sẽ cập nhật tiếp theo lúc [time + timezone], kể cả khi chưa có ETA mới.
+We will update again at [time + timezone], even if no new ETA is available.
 
-Nếu bạn gặp [triệu chứng], vui lòng [hướng dẫn đã được phê duyệt].
+If you encounter [symptom], please [approved guidance].
 ~~~
 
-### Mẫu người dùng khi có khoảng dự kiến
+### User Template When an Expected Range Exists
 
 ~~~text
-Cập nhật sự cố [dịch vụ/chức năng]
+Incident Update [service/feature]
 
-Đội ngũ đã xác định phương án xử lý và đang triển khai. Nếu các bước kiểm tra hiện tại đạt yêu cầu, chúng tôi dự kiến hoàn tất biện pháp giảm ảnh hưởng trong khoảng [range].
+Our team has identified a remediation approach and is deploying it. Provided current checks pass, we expect to complete impact-mitigation measures within [range].
 
-Đây là thời gian dự kiến cho bước [mitigation/validation], chưa phải xác nhận dịch vụ đã phục hồi hoàn toàn. Chúng tôi sẽ cập nhật lại lúc [time + timezone] hoặc sớm hơn nếu có thay đổi quan trọng.
+This is an expected window for [mitigation/validation], not confirmation that the service has fully recovered. We will update again at [time + timezone] or earlier if significant changes occur.
 ~~~
 
-Không dùng mẫu có range nếu chưa có owner, cơ sở estimate và approval phù hợp.
+Do not use the range template without an owner, estimate basis, and proper approval.
 
-## 17. Mẫu ghi nhận estimate và lịch sử thay đổi
+## 17. Template for Recording Estimates and Change History
 
 ~~~yaml
 incident_id: INC-EXAMPLE-010
@@ -521,8 +521,8 @@ estimate_record:
     unit: "minutes"
   confidence: "not_assessed"
   reason:
-    - "Failure mode chưa xác nhận"
-    - "Transaction state đang được đối chiếu"
+    - "Failure mode not yet confirmed"
+    - "Transaction state under reconciliation"
   assumptions: []
   dependencies:
     - owner: "Payment owner"
@@ -545,61 +545,61 @@ history:
     reason: "Pre-check completed; mitigation estimate under review"
 ~~~
 
-Các timestamp là dữ liệu giả lập. Trong hệ thống thực, dùng schema và timezone chuẩn. Không ghi null như một ETA bằng zero; trạng thái not_estimable phải được thể hiện riêng.
+Timestamps are fictional data. In real systems, use standard schemas and time zones. Do not record null as a zero ETA; `not_estimable` status must be represented explicitly.
 
-## 18. Những lỗi thường gặp khi xử lý yêu cầu ETA
+## 18. Common Mistakes When Handling ETA Requests
 
-| Lỗi | Hệ quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 |---|---|---|
-| Đưa con số để làm người hỏi yên tâm | Tạo cam kết sai và làm giảm niềm tin | Nêu rõ chưa đủ evidence và checkpoint |
-| Nhầm mitigation với recovery | Người dùng tưởng dịch vụ đã hoạt động bình thường | Tách từng milestone |
-| Nhầm next update với ETA | Người nhận hiểu sai cam kết | Ghi rõ loại mốc và timezone |
-| Đưa range không có cơ sở | Tạo cảm giác chính xác giả | Nêu owner, dữ liệu, assumptions và confidence |
-| Không nói lý do chưa thể ước tính | Người nhận nghĩ đội né tránh | Nêu unknown đang chặn estimate |
-| Mỗi nhóm đưa ra một ETA | Thông tin mâu thuẫn | Duy trì một estimate record chuẩn |
-| Giữ estimate cũ sau khi assumption sai | Người nhận tiếp tục lập kế hoạch sai | Rút estimate và cập nhật sớm |
-| Hứa thời gian từ SLA/SLO không đúng | Sai nghĩa vụ hoặc gây hiểu nhầm | Để owner có thẩm quyền xác nhận |
-| Không có owner cho checkpoint | Mốc cập nhật bị lỡ | Giao Communications Lead và estimate owner |
-| Tiếp tục nói ETA sau khi đã resolved | Trạng thái truyền thông không rõ | Chuyển sang thông báo recovery và follow-up |
+| Giving a number just to reassure the requester | Creates false commitments and erodes trust | State insufficient evidence and checkpoint |
+| Confusing mitigation with recovery | Users assume service operates normally | Separate each milestone |
+| Confusing next update with ETA | Recipients misunderstand the commitment | Clearly label milestone type and timezone |
+| Giving an ungrounded range | Creates false precision | State owner, data, assumptions, and confidence |
+| Omitting why an estimate cannot be given | Recipients think team is evading | State unknowns blocking the estimate |
+| Each team giving its own ETA | Conflicting information | Maintain one canonical estimate record |
+| Keeping an old estimate after assumptions fail | Recipients keep planning on bad data | Withdraw estimate and update early |
+| Promising times from SLA/SLO wrongly | Misstates obligations or misleads | Have authorized owners verify |
+| No owner for the checkpoint | Update mark gets missed | Assign Communications Lead and estimate owner |
+| Continuing to give ETAs after resolved | Unclear communication state | Switch to recovery and follow-up updates |
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-**Câu 1.** Incident vừa được phát hiện, chỉ có một alert và chưa xác nhận impact. Lãnh đạo hỏi ETA. Nên trả lời thế nào?
+**Question 1.** An incident was just detected with one alert and unconfirmed impact. Leadership asks for an ETA. How should you reply?
 
-**Gợi ý:** Nêu chưa đủ bằng chứng để ước tính recovery, nói rõ đang xác minh impact và nguồn dữ liệu nào, giao owner và đưa checkpoint đánh giá lại. Không đưa một con số tùy ý.
+**Hint:** State insufficient evidence to estimate recovery, explain impact and data sources currently under verification, assign an owner, and provide a reassessment checkpoint. Do not give an arbitrary number.
 
-**Câu 2.** Technical Lead ước tính rollback mất 15 phút nhưng chưa tính thời gian validation và monitoring. Có thể thông báo recovery ETA 15 phút không?
+**Question 2.** The Technical Lead estimates rollback takes 15 minutes without counting validation and monitoring time. Can a 15-minute recovery ETA be announced?
 
-**Gợi ý:** Không. Đó chỉ là estimate cho thao tác rollback. Tách thời gian thực hiện, validation, monitoring và các bước dữ liệu còn lại.
+**Hint:** No. That estimates only the rollback execution. Separate execution, validation, monitoring, and remaining data steps.
 
-**Câu 3.** Provider chưa phản hồi, nhưng các bước nội bộ đã hoàn tất. Có thể giữ estimate cũ không?
+**Question 3.** The provider has not replied, yet internal steps finished. Can the old estimate remain?
 
-**Gợi ý:** Chỉ khi provider response không còn là assumption hoặc dependency cho milestone đó. Nếu nó ảnh hưởng recovery, đánh dấu estimate cũ không còn đủ cơ sở và cập nhật checkpoint.
+**Hint:** Only if the provider response is no longer an assumption or dependency for that milestone. If it affects recovery, mark the old estimate ungrounded and update the checkpoint.
 
-**Câu 4.** Khách hàng yêu cầu một giờ cụ thể để quyết định chuyển sang quy trình dự phòng. Đội chưa có ETA. Cần cung cấp gì?
+**Question 4.** A customer demands a specific hour to decide whether to switch to backup procedures. The team has no ETA. What should be provided?
 
-**Gợi ý:** Nói rõ chưa thể đưa ETA đáng tin cậy, cung cấp impact đã xác nhận, workaround đã được duyệt nếu có, mốc cập nhật tiếp theo và kênh hỗ trợ. Không tạo lời hứa chỉ để đáp ứng yêu cầu.
+**Hint:** State clearly a reliable ETA cannot yet be given, provide confirmed impact, approved workarounds if any, next update time, and support channels. Never make a promise just to satisfy the demand.
 
-**Câu 5.** Mitigation đã áp dụng và error rate giảm. Có thể thông báo dịch vụ sẽ phục hồi trong 10 phút không?
+**Question 5.** Mitigation was applied and error rates dropped. Can you announce the service will recover in 10 minutes?
 
-**Gợi ý:** Chỉ khi có cơ sở đo được cho các bước còn lại và owner xác nhận. Nếu chưa, thông báo mitigation đã có dấu hiệu cải thiện, tiếp tục monitoring và đưa checkpoint tiếp theo.
+**Hint:** Only with measurable basis for remaining steps and owner confirmation. Otherwise, announce mitigation shows improvement, continue monitoring, and provide the next checkpoint.
 
-## 20. Checklist phối hợp khi được yêu cầu ETA
+## 20. Coordination Checklist When Asked for an ETA
 
-- [ ] Xác định người hỏi cần mốc mitigation, recovery, backlog hay next update.
-- [ ] Xác nhận incident state, severity và impact hiện tại.
-- [ ] Tách facts, estimates, assumptions và unknowns.
-- [ ] Chia công việc còn lại thành các milestone có owner.
-- [ ] Kiểm tra dependency, approval và điều kiện an toàn.
-- [ ] Dùng dữ liệu hoặc kinh nghiệm phù hợp để xây dựng range.
-- [ ] Ghi confidence và giới hạn của estimate.
-- [ ] Nếu chưa thể ước tính, nêu lý do và checkpoint tiếp theo.
-- [ ] Phân biệt next update time với recovery ETA.
-- [ ] Duy trì một nguồn estimate chuẩn cho các audience.
-- [ ] Có người xác nhận và người chịu trách nhiệm truyền thông.
-- [ ] Cập nhật sớm khi assumption thay đổi hoặc estimate hết hiệu lực.
-- [ ] Lưu lịch sử estimate và các phiên bản đã thông báo.
-- [ ] Không để estimate gây áp lực bỏ qua safety, validation hoặc data recovery.
-- [ ] Chuyển sang thông báo recovery khi tiêu chí phục hồi đã được xác nhận.
+- [ ] Identify whether the requester needs mitigation, recovery, backlog, or next update timing.
+- [ ] Confirm current incident state, severity, and impact.
+- [ ] Separate facts, estimates, assumptions, and unknowns.
+- [ ] Break remaining work into owner-assigned milestones.
+- [ ] Check dependencies, approvals, and safety conditions.
+- [ ] Use valid data or relevant experience to build ranges.
+- [ ] Record confidence and estimate limitations.
+- [ ] If not yet estimable, state why and give the next checkpoint.
+- [ ] Distinguish next update time from recovery ETA.
+- [ ] Maintain one canonical estimate source across audiences.
+- [ ] Have an explicit confirmer and communications owner.
+- [ ] Update early when assumptions change or estimates expire.
+- [ ] Preserve estimate history and published versions.
+- [ ] Do not let estimates pressure skipping safety, validation, or data recovery.
+- [ ] Transition to recovery notices once recovery criteria are confirmed.
 
-**Đầu ra của một phản hồi ETA có trách nhiệm** là người nhận hiểu rõ hiện trạng, mức độ chắc chắn, điều kiện còn phụ thuộc và thời điểm có thông tin tiếp theo. Khi chưa đủ bằng chứng, đội không cần tạo ra một con số giả chính xác; đội cần đưa ra cách đánh giá lại có owner và giữ thông tin nhất quán trong suốt incident.
+**The output of a responsible ETA response** is that recipients clearly understand current status, level of certainty, remaining dependent conditions, and when the next information arrives. Without sufficient evidence, teams do not need to invent false precision; they need an owner-backed reassessment plan and consistent communication throughout the incident.

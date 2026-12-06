@@ -1,50 +1,50 @@
-# Đọc trao đổi HTTP thực tế bằng curl hoặc công cụ phát triển
+# Reading Real HTTP Exchanges with curl or Developer Tools
 
-Một màn hình hiển thị “Không tải được đơn hàng” chưa cho biết vấn đề nằm ở đâu. Trình duyệt có gửi request không? API có trả về `401` vì thiếu thông tin xác thực, `404` vì sai URI, hay `200` với dữ liệu mà giao diện không hiểu? Muốn trả lời, cần đọc được trao đổi HTTP giữa client và server.
+A screen displaying "Could not load order" does not tell you where the problem lies. Did the browser even send a request? Did the API return `401` due to missing credentials, `404` from a wrong URI, or `200` with data the UI failed to understand? To answer that, you need to read the HTTP exchange between client and server.
 
-Trong module `INTEGRATION_API_REST`, kỹ năng này nối kiến thức nền tảng HTTP với việc thiết kế resource, URI, phương thức, mã trạng thái và hợp đồng dữ liệu. Bạn sẽ dùng `curl` để tạo request có kiểm soát, dùng công cụ phát triển của trình duyệt để quan sát hành vi của ứng dụng, rồi đối chiếu hai nguồn bằng chứng. Các bước áp dụng được cho REST API viết bằng Java/Spring hoặc công nghệ tương đương.
+Within the `INTEGRATION_API_REST` module, this skill connects HTTP foundations with resource design, URIs, methods, status codes, and data contracts. You will use `curl` to send controlled requests, use browser developer tools to observe application behavior, and compare both pieces of evidence. These steps apply to REST APIs built with Java/Spring or equivalent technologies.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tách một trao đổi thành phương thức, URL, request headers, request body, mã trạng thái, response headers và response body.
-- Chọn đúng tùy chọn `curl` để xem dữ liệu cần thiết mà vẫn hiểu request thực sự được gửi đi.
-- Đọc một lần tải dữ liệu trong Network panel, kể cả redirect, cache và CORS preflight.
-- Phân biệt lỗi kết nối, lỗi HTTP, lỗi hợp đồng dữ liệu và lỗi do trình duyệt áp dụng chính sách.
-- Ghi lại bằng chứng đủ để tái hiện vấn đề mà không làm lộ token, cookie hoặc dữ liệu cá nhân.
+- Break an exchange into method, URL, request headers, request body, status code, response headers, and response body.
+- Choose the right `curl` flags to inspect needed data while understanding what was actually sent.
+- Read a data fetch in the Network panel, including redirects, caching, and CORS preflights.
+- Distinguish connection errors, HTTP errors, data-contract errors, and browser policy enforcement.
+- Record sufficient evidence to reproduce an issue without exposing tokens, cookies, or personal data.
 
-## 1. Chuẩn bị tình huống quan sát
+## 1. Preparing the Observation Scenario
 
-Giả sử một dịch vụ bán hàng cung cấp các endpoint:
+Suppose a retail service exposes these endpoints:
 
-| Request | Ý nghĩa trong ví dụ |
+| Request | Meaning in Example |
 | --- | --- |
-| `GET /api/products/42` | Đọc sản phẩm có mã `42` |
-| `GET /api/products?limit=2&sort=id` | Đọc một trang danh sách sản phẩm |
-| `POST /api/orders` | Tạo đơn hàng |
-| `GET /api/orders/ord-107` | Đọc đơn hàng vừa tạo |
+| `GET /api/products/42` | Read product with ID `42` |
+| `GET /api/products?limit=2&sort=id` | Read a page of the product list |
+| `POST /api/orders` | Create an order |
+| `GET /api/orders/ord-107` | Read the newly created order |
 
-Các địa chỉ, mã tài nguyên, token và kết quả trong bài là dữ liệu minh họa. Những endpoint này không được bài học tự khởi tạo. Để thực hành, dùng API local hoặc môi trường thử nghiệm mà bạn được phép truy cập, rồi thay URL và dữ liệu cho đúng hợp đồng của API đó. Không giả định một API bất kỳ sẽ trả chính xác các header trong ví dụ.
+Addresses, resource IDs, tokens, and outputs in this lesson are illustrative data. These endpoints are not automatically started by the lesson. To practice, use a local API or test environment you have permission to access, substituting URLs and payloads matching its contract. Never assume an arbitrary API returns the exact headers shown in examples.
 
-Các lệnh trong khối `bash` dùng cú pháp Bash, phù hợp với Git Bash, WSL hoặc terminal tương đương. Kiểm tra công cụ bằng:
+Commands in `bash` blocks use Bash syntax, suitable for Git Bash, WSL, or similar terminals. Check your tool with:
 
 ```bash
 curl --version
 ```
 
-Trên Windows PowerShell, dùng tên `curl.exe` để gọi đúng chương trình curl, vì một số môi trường có alias `curl` trỏ đến lệnh khác:
+On Windows PowerShell, invoke `curl.exe` explicitly to run the real curl binary, since some environments alias `curl` to a different command:
 
 ```powershell
 curl.exe --version
 curl.exe -sS -v "http://localhost:8080/api/products/42"
 ```
 
-Lệnh nhiều dòng và cách truyền dấu nháy trong JSON phụ thuộc shell. Không sao chép nguyên cú pháp xuống dòng `\` của Bash sang PowerShell. Khi dùng URL có `&`, luôn đặt toàn bộ URL trong dấu nháy để shell không tách nó thành thao tác khác.
+Multi-line commands and JSON quoting depend on your shell. Do not copy Bash `\` line continuations verbatim into PowerShell. When a URL contains `&`, always quote the entire URL so the shell does not split it into separate commands.
 
-## 2. Nhìn cấu trúc trước khi đọc chi tiết
+## 2. Look at Structure Before Reading Details
 
-### 2.1. Request gồm những gì?
+### 2.1. What Is in a Request?
 
-Một request được biểu diễn theo dạng văn bản HTTP/1.1 có thể như sau:
+A request represented in HTTP/1.1 text format might look like:
 
 ```http
 GET /api/products/42 HTTP/1.1
@@ -54,20 +54,20 @@ X-Request-ID: demo-read-001
 
 ```
 
-Đọc lần lượt:
+Read line by line:
 
-1. `GET` là phương thức: client muốn đọc biểu diễn của resource.
-2. `/api/products/42` là request target trong dạng kết nối trực tiếp thông thường. Scheme `http` và authority `localhost:8080` nằm trong URL dùng để tạo kết nối; header `Host` thể hiện authority ở HTTP/1.1.
-3. `HTTP/1.1` là phiên bản giao thức trong cách biểu diễn này.
-4. `Accept: application/json` thể hiện loại biểu diễn client mong muốn nhận.
-5. `X-Request-ID` là header quy ước của ứng dụng trong ví dụ, dùng để liên hệ request với log.
-6. Dòng trống kết thúc phần header. Request GET này không gửi body.
+1. `GET` is the method: the client wants to read a representation of the resource.
+2. `/api/products/42` is the request target in ordinary direct-connection form. Scheme `http` and authority `localhost:8080` come from the URL used to connect; the `Host` header expresses authority in HTTP/1.1.
+3. `HTTP/1.1` is the protocol version in this representation.
+4. `Accept: application/json` expresses the representation type the client wishes to receive.
+5. `X-Request-ID` is an application-convention header in this example used to correlate requests with logs.
+6. The blank line terminates the header section. This GET request sends no body.
 
-Với URL `http://localhost:8080/api/products?limit=2&sort=id`, phần `?limit=2&sort=id` là query string. Nó không phải JSON body. Khi chẩn đoán phân trang, phải kiểm tra cả tên tham số, giá trị và thứ tự sắp xếp mà server hiểu.
+With the URL `http://localhost:8080/api/products?limit=2&sort=id`, `?limit=2&sort=id` is the query string. It is not a JSON body. When diagnosing pagination, check parameter names, values, and sort order as interpreted by the server.
 
-### 2.2. Response gồm những gì?
+### 2.2. What Is in a Response?
 
-Server có thể trả:
+The server may return:
 
 ```http
 HTTP/1.1 200 OK
@@ -79,47 +79,47 @@ X-Request-ID: demo-read-001
 {"id":42,"name":"Bàn phím","price":{"amount":450000,"currency":"VND"}}
 ```
 
-Ở đây:
+Here:
 
-- `200` cho biết kết quả xử lý request theo ngữ nghĩa HTTP.
-- `Content-Type` mô tả kiểu dữ liệu của body đang được gửi về.
-- `Cache-Control` đưa ra chỉ dẫn cache; trong ví dụ, private cache có thể dùng response khi còn fresh trong thời gian cho phép, còn shared cache không được lưu response này.
-- `ETag` là validator của biểu diễn, hữu ích khi kiểm tra dữ liệu trong cache còn phù hợp hay không.
-- `X-Request-ID` hỗ trợ tìm đúng log nếu các thành phần trong hệ thống truyền và ghi lại giá trị này.
-- Dòng trống tách header khỏi body JSON.
+- `200` reports request processing outcome per HTTP semantics.
+- `Content-Type` describes the data type of the returned body.
+- `Cache-Control` supplies caching directives; in this example, private caches may reuse the response while fresh during the allowed window, while shared caches must not store it.
+- `ETag` is the representation's validator, useful for checking whether cached data is still valid.
+- `X-Request-ID` helps locate matching logs if components propagate and record it.
+- The blank line separates headers from the JSON body.
 
-`Accept` của request và `Content-Type` của response có vai trò khác nhau. Khi client gửi JSON trong request, request cũng cần `Content-Type` mô tả JSON đó. Không suy ra kiểu của request body từ `Accept`.
+Request `Accept` and response `Content-Type` serve different roles. When a client sends JSON in a request, the request also needs `Content-Type` describing that JSON. Never infer the request body's type from `Accept`.
 
-### 2.3. Đây là cách trình bày để con người đọc
+### 2.3. This Is a Human-Readable Display
 
-HTTP/2 và HTTP/3 không truyền nguyên các dòng văn bản trên theo định dạng HTTP/1.1. Công cụ có thể trình bày lại thông tin thành dạng dễ đọc, chẳng hạn `HTTP/2 200` hoặc các pseudo-header `:method`, `:path`, `:authority`, `:scheme`, `:status`.
+HTTP/2 and HTTP/3 do not transmit those text lines verbatim in HTTP/1.1 format. Tools may re-render the details into readable form, such as `HTTP/2 200` or pseudo-headers `:method`, `:path`, `:authority`, `:scheme`, `:status`.
 
-Vì vậy, không coi dấu nháy, chữ hoa/thường, thứ tự header hoặc reason phrase như `OK` trong cửa sổ công cụ là toàn bộ byte thật trên đường truyền. Tên field HTTP không phân biệt hoa thường; giá trị của từng field có quy tắc riêng. Khi đọc REST API, trước hết xác định đúng phương thức, đích, trạng thái, các header có ý nghĩa và body đã được công cụ giải mã.
+Therefore, do not treat quotes, letter casing, header ordering, or reason phrases like `OK` in a tool window as literal wire bytes. HTTP field names are case-insensitive; field values have their own rules. When reading a REST API, first identify method, target, status, meaningful headers, and the tool-decoded body.
 
-## 3. Chọn chế độ quan sát của curl
+## 3. Choosing curl Inspection Modes
 
-Chạy lệnh sau thường chỉ cho thấy response body:
+Running the basic command usually prints only the response body:
 
 ```bash
 curl 'http://localhost:8080/api/products/42'
 ```
 
-Để đọc được toàn bộ trao đổi, cần chủ động chọn thông tin hiển thị.
+To read the entire exchange, explicitly choose what to display.
 
-| Tùy chọn | Thông tin hoặc hành vi | Điểm cần nhớ |
+| Option | Output or Behavior | Key Point to Remember |
 | --- | --- | --- |
-| `-i`, `--include` | Thêm response headers vào đầu output của body | Không hiển thị request headers |
-| `-v`, `--verbose` | Hiện chi tiết kết nối cùng request/response headers | Thông tin verbose đi ra stderr; body mặc định đi ra stdout |
-| `-sS` | Ẩn progress meter nhưng vẫn hiện thông báo lỗi của curl | Không tự biến HTTP `4xx` hoặc `5xx` thành lỗi exit code |
-| `-H`, `--header` | Thêm hoặc đặt header cho request | Header có thể chứa thông tin nhạy cảm |
-| `-I`, `--head` | Gửi request HEAD | Có thể nhận hành vi khác GET; không phải GET rồi giấu body |
-| `-D -` | Ghi response headers ra stdout | Kết hợp với `-o` nếu cần tách phần body |
-| `-o <đích>` | Ghi response body vào đích đã chọn | Đích có thể là thiết bị loại bỏ output |
-| `-L`, `--location` | Theo các HTTP redirect được hỗ trợ | Có thể tạo nhiều request, cần đọc từng chặng |
-| `-w`, `--write-out` | In thêm trường đo lường sau khi chuyển dữ liệu | Chọn các trường cần quan sát, tránh trộn lẫn với body |
-| `--data-binary` | Gửi dữ liệu body theo cách của tùy chọn này | Thông thường khiến curl chọn POST nếu không có tùy chọn khác thay đổi phương thức |
+| `-i`, `--include` | Prepends response headers before the body output | Does not display request headers |
+| `-v`, `--verbose` | Shows connection details plus request/response headers | Verbose info goes to stderr; body defaults to stdout |
+| `-sS` | Hides progress meter while still showing curl errors | Does not turn HTTP `4xx` or `5xx` into non-zero exit codes |
+| `-H`, `--header` | Adds or overrides a request header | Headers may contain sensitive data |
+| `-I`, `--head` | Sends a HEAD request | May behave differently from GET; not "GET with hidden body" |
+| `-D -` | Writes response headers to stdout | Pair with `-o` when separating body |
+| `-o <dest>` | Writes response body to chosen destination | Destination can be a null device to discard output |
+| `-L`, `--location` | Follows supported HTTP redirects | Can generate multiple requests; read each hop |
+| `-w`, `--write-out` | Prints additional metrics after transfer | Pick specific fields to avoid mixing with body |
+| `--data-binary` | Sends body data per this option's rules | Normally causes curl to choose POST unless another option changes method |
 
-### 3.1. Đọc cả request và response
+### 3.1. Reading Both Request and Response
 
 ```bash
 curl -sS -v \
@@ -128,7 +128,7 @@ curl -sS -v \
   'http://localhost:8080/api/products/42'
 ```
 
-Output minh họa, đã rút gọn:
+Illustrative condensed output:
 
 ```text
 * Connected to localhost (...) port 8080
@@ -147,16 +147,16 @@ Output minh họa, đã rút gọn:
 {"id":42,"name":"Bàn phím","price":{"amount":450000,"currency":"VND"}}
 ```
 
-Cách đọc các tiền tố:
+How to read the prefixes:
 
-- `*`: thông tin curl cung cấp về kết nối, TLS hoặc quá trình truyền; không phải header HTTP.
-- `>`: thông tin request được công cụ trình bày.
-- `<`: thông tin response được công cụ trình bày.
-- JSON không có tiền tố trên là response body trong ví dụ.
+- `*`: information curl prints about connection, TLS, or transfer; not HTTP headers.
+- `>`: request information displayed by the tool.
+- `<`: response information displayed by the tool.
+- Unprefixed JSON is the response body in the example.
 
-Terminal thường hiển thị stdout và stderr cùng nhau nên bạn thấy chúng trong một vùng. Nếu chuyển hướng chỉ stdout sang một công cụ khác, phần verbose có thể vẫn xuất hiện trên terminal. Với HTTP/2, kiểu hiển thị có thể khác ví dụ; hãy đọc theo ý nghĩa thay vì dựa tuyệt đối vào định dạng dòng.
+Terminals usually display stdout and stderr together in the same pane. If you pipe only stdout into another tool, verbose output may still appear on the terminal. Under HTTP/2, display formatting may differ from this example; read for meaning rather than relying strictly on line format.
 
-### 3.2. Chỉ xem response headers và body
+### 3.2. Viewing Only Response Headers and Body
 
 ```bash
 curl -sS -i \
@@ -164,37 +164,37 @@ curl -sS -i \
   'http://localhost:8080/api/products/42'
 ```
 
-Dùng `-i` khi câu hỏi là “server trả mã nào, media type gì, có header nào?”. Dùng `-v` khi cần biết thêm “client đã gửi phương thức, đường dẫn và header nào?”. Bật cả hai mà không chủ đích có thể làm phần header xuất hiện ở hai luồng output và khó đọc hơn.
+Use `-i` when the question is "What status code, media type, and headers did the server return?" Use `-v` when you also need "Which method, path, and headers did the client send?" Enabling both unintentionally can print headers twice across two streams and hurt readability.
 
-### 3.3. Muốn kiểm tra GET nhưng không cần xem body
+### 3.3. Checking a GET Without Printing the Body
 
-Trên Bash:
+In Bash:
 
 ```bash
 curl -sS -D - -o /dev/null \
   'http://localhost:8080/api/products/42'
 ```
 
-Trên Windows PowerShell:
+In Windows PowerShell:
 
 ```powershell
 curl.exe -sS -D - -o NUL "http://localhost:8080/api/products/42"
 ```
 
-Hai lệnh vẫn gửi GET rồi loại bỏ body ở phía client. Ngược lại, `curl -I URL` gửi HEAD. Server, gateway hoặc cấu hình bảo mật có thể xử lý HEAD khác GET; quan sát bằng HEAD không đủ để kết luận một GET có body hoạt động đúng. HEAD cũng không làm giảm chi phí xử lý theo cùng một cách ở mọi triển khai.
+Both commands still send GET and discard the body client-side. By contrast, `curl -I URL` sends HEAD. Servers, gateways, or security rules may handle HEAD differently from GET; checking with HEAD does not prove a GET with a body works. Nor does HEAD reduce server cost uniformly across implementations.
 
-## 4. Đọc một GET như kiểm tra hợp đồng dữ liệu
+## 4. Reading a GET as a Data-Contract Check
 
-Với một request đọc sản phẩm, hãy đi qua sáu câu hỏi theo thứ tự:
+For a product read request, walk through six questions in order:
 
-1. **Có kết nối được không?** Có lỗi DNS, từ chối kết nối hoặc TLS trước khi nhận HTTP response không?
-2. **Đích có đúng không?** Scheme, host, port, path, query có khớp môi trường và resource cần đọc không?
-3. **Phương thức có đúng không?** Request thật là GET, hay công cụ hoặc redirect đã làm thay đổi điều bạn tưởng đang gửi?
-4. **Trạng thái nói gì?** Ví dụ `200`, `304`, `401`, `404`, `503` cần các cách giải thích khác nhau.
-5. **Header mô tả điều gì?** Kiểm tra `Content-Type`, cache, xác thực, redirect và thông tin truy vết.
-6. **Body có khớp hợp đồng không?** Kiểu dữ liệu, trường bắt buộc, đơn vị tiền, cấu trúc lỗi hoặc cấu trúc phân trang có đúng không?
+1. **Can it connect?** Were there DNS, connection-refused, or TLS failures before receiving an HTTP response?
+2. **Is the target right?** Do scheme, host, port, path, and query match the intended environment and resource?
+3. **Is the method right?** Was the real request GET, or did a tool option or redirect alter what you thought was sent?
+4. **What does the status say?** For example, `200`, `304`, `401`, `404`, and `503` require different interpretations.
+5. **What do headers describe?** Check `Content-Type`, caching, auth, redirects, and trace headers.
+6. **Does the body match the contract?** Are types, required fields, currency units, error structures, or pagination structures right?
 
-Ví dụ, cả hai response sau đều có thể mang `200`, nhưng ý nghĩa đối với ứng dụng khác nhau:
+For instance, both responses below might carry `200`, yet mean different things to an application:
 
 ```json
 {"id":42,"price":{"amount":450000,"currency":"VND"}}
@@ -204,9 +204,9 @@ Ví dụ, cả hai response sau đều có thể mang `200`, nhưng ý nghĩa đ
 {"id":"42","price":"450.000 đ"}
 ```
 
-Nếu hợp đồng yêu cầu `id` là số và `price` là object, response thứ hai gây lỗi tích hợp dù HTTP request đã nhận `200`. Một trang HTML đăng nhập được trả với `200` cũng không trở thành dữ liệu sản phẩm chỉ vì mã trạng thái là thành công. Đọc `Content-Type`, URL cuối cùng và body trước khi kết luận.
+If the contract requires `id` to be a number and `price` to be an object, the second response breaks integration despite HTTP `200`. An HTML login page returned with `200` does not become product data just because the status is success either. Check `Content-Type`, final URL, and body before concluding.
 
-Với danh sách phân trang, thử:
+For a paginated list, try:
 
 ```bash
 curl -sS -i \
@@ -214,11 +214,11 @@ curl -sS -i \
   'http://localhost:8080/api/products?limit=2&sort=id'
 ```
 
-Nếu API công bố response có `items` và `nextCursor`, hãy kiểm tra cả hai. Hai phần tử trong `items` không chứng minh đây là toàn bộ danh sách. Đọc cách API biểu diễn trang kế tiếp; không tự giả định mọi dịch vụ đều dùng `page`, `size` hay `totalElements` của một kiểu triển khai Spring cụ thể.
+If the API publishes `items` and `nextCursor`, inspect both. Two elements inside `items` do not prove that is the entire list. Read how the API represents the next page; never assume every service uses Spring's `page`, `size`, or `totalElements`.
 
-## 5. Quan sát request có body và kết quả tạo resource
+## 5. Observing Requests with Bodies and Resource Creation Outcomes
 
-Ví dụ Bash sau tạo một đơn hàng trong môi trường thử nghiệm:
+The following Bash example creates an order in a test environment:
 
 ```bash
 curl -sS -v \
@@ -229,9 +229,9 @@ curl -sS -v \
   'http://localhost:8080/api/orders'
 ```
 
-Trong cấu hình này, `--data-binary` khiến curl chọn POST nên không cần thêm `-X POST`. Header `Content-Type: application/json` là phần chủ động khai báo kiểu dữ liệu; curl không tự hiểu JSON chỉ vì chuỗi có dấu `{}`. Các tùy chọn gửi dữ liệu có thể có mặc định media type khác, vì vậy phải đọc request thật trong verbose output.
+In this invocation, `--data-binary` makes curl pick POST, so `-X POST` is unnecessary. `Content-Type: application/json` is declared explicitly; curl does not infer JSON merely because the string contains `{}`. Different data-sending flags can have different default media types, so inspect the actual request in verbose output.
 
-Trao đổi minh họa:
+Illustrative exchange:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -252,23 +252,23 @@ X-Request-ID: demo-create-001
 {"id":"ord-107","productId":42,"quantity":2,"status":"PENDING"}
 ```
 
-Cần liên hệ ba mảnh thông tin:
+Connect three pieces of evidence:
 
-- Request gửi đến collection `/api/orders` với dữ liệu tạo đơn hàng.
-- `201` báo resource đã được tạo trong tình huống này.
-- `Location` chỉ ra URI resource mới. Giá trị ở ví dụ là URI tương đối và được giải theo URI request; curl không tự GET địa chỉ đó chỉ vì nhận `201` cùng header `Location`.
+- The request went to the `/api/orders` collection with order creation data.
+- `201` indicates the resource was created in this scenario.
+- `Location` points to the new resource URI. The value here is a relative URI resolved against the request URI; curl does not automatically GET that URL upon seeing `201` and `Location`.
 
-Có thể chủ động đọc tiếp resource:
+You can explicitly read the resource next:
 
 ```bash
 curl -sS -i 'http://localhost:8080/api/orders/ord-107'
 ```
 
-Nếu client hết thời gian chờ sau khi gửi POST, chưa thể kết luận server không tạo đơn hàng. Request có thể đã được xử lý nhưng response không đến được client. Ghi nhận thời điểm, request ID và kết quả phía server; chỉ thử lại thao tác tạo theo hợp đồng idempotency của API hoặc bằng dữ liệu thử nghiệm có kiểm soát.
+If the client times out after sending POST, you cannot conclude the server did not create the order. The request may have been processed while the response failed to reach the client. Record the timestamp, request ID, and server-side state; retry creation only per the API's idempotency contract or with controlled test data.
 
-## 6. Đọc lỗi theo từng lớp thông tin
+## 6. Reading Errors Across Information Layers
 
-Giả sử gửi `quantity` bằng `0`, API có thể trả:
+Suppose you send `quantity` equal to `0`, and the API returns:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -287,40 +287,40 @@ X-Request-ID: demo-create-002
 }
 ```
 
-Đây là một hợp đồng lỗi minh họa theo dạng Problem Details. Trường `errors` là phần mở rộng do ứng dụng quy định, không phải trường mà mọi API đều phải có. HTTP status thực tế là `400` trên response; một trường JSON tên `status` không thay thế được status của giao thức.
+This is an illustrative error contract following Problem Details. The `errors` field is an application-defined extension, not something every API is guaranteed to include. The actual HTTP status is `400` on the response; a JSON field named `status` does not replace the protocol status.
 
-Hãy đọc lần lượt mã trạng thái, media type, chi tiết lỗi và request ID. Lỗi body JSON sai cú pháp, dữ liệu không qua validation và xung đột nghiệp vụ có thể được API phân loại khác nhau; đối chiếu với hợp đồng đã công bố thay vì suy ra chỉ từ một câu thông báo.
+Read status code, media type, error details, and request ID in sequence. Malformed JSON, validation errors, and business conflicts may be categorized differently by an API; verify against the published contract instead of guessing from a single message string.
 
-| Quan sát | Điều cần kiểm tra tiếp |
+| Observation | What to Check Next |
 | --- | --- |
-| `400 Bad Request` | Request target, tham số, JSON, kiểu dữ liệu và quy tắc validation được công bố |
-| `401 Unauthorized` | Thông tin xác thực có thiếu, hết hạn hoặc không hợp lệ không; đọc `WWW-Authenticate` nếu có |
-| `403 Forbidden` | Chính sách quyền, phạm vi truy cập hoặc CSRF; không tự kết luận chỉ cần đổi token |
-| `404 Not Found` | Đúng host, base path, resource ID và môi trường chưa; một số API còn dùng `404` để che giấu resource |
-| `405 Method Not Allowed` | Phương thức nào được hỗ trợ tại resource; response loại này phải có `Allow` theo ngữ nghĩa HTTP |
-| `415 Unsupported Media Type` | Request `Content-Type` và định dạng dữ liệu có được endpoint chấp nhận không |
-| `429 Too Many Requests` | Chính sách giới hạn, phạm vi áp dụng và `Retry-After` nếu được trả về |
-| `500`, `502`, `503`, `504` | Thành phần phát sinh lỗi, gateway, upstream, thời điểm và correlation ID |
+| `400 Bad Request` | Request target, parameters, JSON, data types, and published validation rules |
+| `401 Unauthorized` | Whether credentials are missing, expired, or invalid; read `WWW-Authenticate` if present |
+| `403 Forbidden` | Permission policy, access scope, or CSRF; do not assume swapping tokens alone fixes it |
+| `404 Not Found` | Verify host, base path, resource ID, and environment; some APIs also return `404` to hide resources |
+| `405 Method Not Allowed` | Which methods are supported on the resource; per HTTP semantics, this response must include `Allow` |
+| `415 Unsupported Media Type` | Whether request `Content-Type` and payload format are accepted by the endpoint |
+| `429 Too Many Requests` | Rate-limit policy, scope, and `Retry-After` if returned |
+| `500`, `502`, `503`, `504` | Which component emitted the error, gateway, upstream, timestamp, and correlation ID |
 
-Trong Java/Spring, bảng quan sát này có thể dẫn tới các lớp khác nhau: mapping của controller, binding và validation, Spring Security, exception handler hoặc gateway trước ứng dụng. Chưa có log và cấu hình thì đây mới là hướng điều tra, không phải kết luận nguyên nhân. Một lỗi HTML mang `502` có thể đến từ proxy; đừng mặc định mọi response đều được controller tạo ra.
+In Java/Spring, these observations map to different layers: controller mappings, binding and validation, Spring Security, exception handlers, or a gateway in front of the app. Without logs and configuration, these are investigation leads, not root-cause proof. An HTML `502` page may originate from a proxy; never assume every response came from your controller.
 
-### Mã thoát của curl và HTTP status là hai thông tin khác nhau
+### curl Exit Code and HTTP Status Are Two Different Signals
 
-Với cách gọi thông thường, curl có thể kết thúc với exit code `0` khi đã nhận đầy đủ một response HTTP `404` hoặc `500`. Nghĩa là thao tác truyền dữ liệu hoàn thành theo đánh giá của công cụ, còn server đã trả một HTTP status báo lỗi.
+By default, curl can exit with code `0` after fully receiving a `404` or `500` HTTP response. That means the transfer succeeded from the tool's perspective while the server returned an HTTP error status.
 
-Ngược lại, lỗi DNS, kết nối hoặc TLS có thể làm curl kết thúc với mã thoát khác `0` mà chưa có HTTP response từ API. Một lần truyền cũng có thể lỗi sau khi đã nhận headers, chẳng hạn body bị ngắt giữa chừng. Vì vậy, phải đọc cả exit code, status và mức độ hoàn chỉnh của body.
+Conversely, DNS, connection, or TLS errors can make curl exit non-zero without any HTTP response from the API. A transfer can also fail mid-body after headers arrive. Therefore, inspect exit code, HTTP status, and body completeness together.
 
-Nếu dùng `--fail` để thay đổi cách curl báo lỗi HTTP, cần hiểu tùy chọn đó có thể làm mất body lỗi cần xem. Khi chẩn đoán tương tác, trước hết giữ lại response để quan sát đầy đủ thay vì chỉ nhìn kết quả thành công/thất bại của lệnh.
+If you use `--fail` to alter how curl reports HTTP errors, note that it may suppress the error body you need to inspect. During interactive debugging, keep the full response first rather than checking only command success or failure.
 
-## 7. Redirect: một thao tác có thể tạo nhiều request
+## 7. Redirects: One Action Can Trigger Multiple Requests
 
-Quan sát redirect trước khi tự động theo nó:
+Inspect redirects before following them automatically:
 
 ```bash
 curl -sS -i 'http://localhost:8080/old-products/42'
 ```
 
-Response giả định:
+Hypothetical response:
 
 ```http
 HTTP/1.1 302 Found
@@ -329,50 +329,50 @@ Content-Length: 0
 
 ```
 
-Ở đây bạn mới quan sát request đầu và response redirect. Để xem chuỗi chuyển hướng:
+So far you have only seen the first request and the redirect response. To trace the chain:
 
 ```bash
 curl -sS -v -L 'http://localhost:8080/old-products/42'
 ```
 
-Ghi lại từng chặng:
+Record each hop:
 
 ```text
 GET /old-products/42  -> 302, Location: /api/products/42
 GET /api/products/42  -> 200, Content-Type: application/json
 ```
 
-Những điểm dễ đọc sai:
+Common pitfalls when reading redirects:
 
-- Chỉ nhìn `200` cuối cùng sẽ bỏ qua redirect tới nơi khác, chẳng hạn trang đăng nhập.
-- Với POST, curl có thể chuyển sang GET khi theo `301`, `302` hoặc `303` tùy trường hợp và tùy chọn. `307` và `308` dùng để giữ phương thức khi chuyển hướng.
-- Dùng `-X` để ép phương thức trong một chuỗi redirect có thể tạo hành vi khác điều bạn mong muốn. Hãy đọc phương thức thực tế của từng chặng.
-- Chuyển host, scheme hoặc port có thể làm thay đổi đích tin cậy và cách công cụ xử lý credential. Không bật tùy chọn chuyển credential sang đích khác chỉ để làm lỗi biến mất.
+- Looking only at the final `200` misses redirects elsewhere, such as to a login page.
+- With POST, curl may switch to GET when following `301`, `302`, or `303` depending on case and options. `307` and `308` preserve the method across redirects.
+- Using `-X` to force a method across a redirect chain can produce unexpected behavior. Check the actual method sent on each hop.
+- Changing host, scheme, or port can change the trust target and how tools handle credentials. Do not enable flags forwarding credentials to other hosts just to silence an error.
 
-Khi cần so sánh hai client, phải so sánh cả chuỗi redirect và URL cuối cùng, không chỉ URL ban đầu.
+When comparing two clients, compare the full redirect chain and final URL, not just the starting URL.
 
-## 8. Đọc cache và conditional request qua bằng chứng
+## 8. Reading Caching and Conditional Requests from Evidence
 
-Hai lần mở cùng một trang chưa chắc tạo hai lần truy vấn giống nhau đến API. Client có thể dùng bản lưu trong cache, kiểm tra lại bản lưu hoặc nhận body mới.
+Opening the same page twice does not necessarily send two identical queries to the API. The client may serve from cache, revalidate a stored entry, or fetch a fresh body.
 
-### 8.1. Lấy validator từ response đầu
+### 8.1. Capturing the Validator from the First Response
 
 ```bash
 curl -sS -i 'http://localhost:8080/api/products/42'
 ```
 
-Giả sử response là `200` kèm:
+Suppose the response is `200` with:
 
 ```http
 Cache-Control: private, max-age=60
 ETag: "product-42-v7"
 ```
 
-Giá trị ETag phải được lấy nguyên vẹn từ response thực tế, gồm dấu nháy và tiền tố `W/` nếu có. Không tự tính ETag bằng cách nhìn các trường JSON.
+Copy the ETag verbatim from the real response, including quotes and any `W/` prefix. Never try to compute an ETag yourself from JSON fields.
 
-### 8.2. Gửi điều kiện kiểm tra lại
+### 8.2. Sending a Conditional Revalidation Request
 
-Ví dụ Bash:
+Bash example:
 
 ```bash
 curl -sS -i \
@@ -380,7 +380,7 @@ curl -sS -i \
   'http://localhost:8080/api/products/42'
 ```
 
-Nếu điều kiện dẫn tới kết luận biểu diễn chưa thay đổi đối với GET, server có thể trả:
+If the condition indicates the representation has not changed for GET, the server may return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -389,55 +389,55 @@ Cache-Control: private, max-age=60
 
 ```
 
-`304` không có response body. Client có bản lưu phù hợp sẽ cập nhật metadata cần thiết và dùng lại body đã lưu. Lệnh curl đơn lẻ ở trên không tự có body sản phẩm từ lần chạy trước chỉ vì bạn đã gọi URL đó; ví dụ đang gửi validator một cách thủ công.
+`304` has no response body. A client holding a valid cached entry updates metadata as needed and reuses the stored body. A standalone curl command does not magically possess the previous product body just because you called that URL before; the example is manually testing the validator.
 
-Nếu resource thay đổi và validator không còn khớp, server có thể trả `200` với body và ETag mới. Vì vậy:
+If the resource changed and the validator no longer matches, the server can return `200` with the new body and ETag. Thus:
 
-- `200` kèm body: server đang gửi biểu diễn trong response này.
-- `304`: request kiểm tra điều kiện đã nhận response từ server hoặc một thành phần xử lý tương ứng, nhưng response đó không mang lại body sản phẩm.
-- Nhãn như “from memory cache” hoặc “from disk cache” trong trình duyệt: dữ liệu được phục vụ từ cache theo cách công cụ ghi nhận; không đồng nghĩa vừa nhận `304` qua mạng.
+- `200` with body: the server sent the representation in this response.
+- `304`: the conditional check received a response from the server or an intermediate handler, without carrying the product body.
+- Labels like "from memory cache" or "from disk cache" in browsers: served locally from cache as recorded by the tool; not the same as receiving a `304` over the network.
 
-Curl thông thường không hoạt động như HTTP cache của trình duyệt. Hai lần gọi GET giống nhau bằng curl không tự mô phỏng đầy đủ hành vi cache của một trang web đang chạy.
+Standard curl does not behave like a browser HTTP cache. Two identical GET calls in curl do not replicate the caching behavior of a running web app.
 
-## 9. Quan sát cùng thao tác trong Network panel
+## 9. Observing the Same Operation in the Network Panel
 
-Phần này dùng Network panel của Chrome hoặc Edge làm ví dụ. Tên nhãn và cách bố trí có thể khác giữa phiên bản hoặc trình duyệt, nhưng các câu hỏi cần trả lời vẫn giống nhau.
+This section uses Chrome or Edge's Network panel as an example. Label names and layouts vary across versions and browsers, yet the questions to answer remain the same.
 
-### 9.1. Thu một lần thao tác rõ ràng
+### 9.1. Capturing One Clean Interaction
 
-1. Mở công cụ phát triển bằng phím tắt phù hợp, thường là `F12`, rồi chọn **Network**.
-2. Đảm bảo chế độ ghi request đang bật. Xóa danh sách cũ để dễ liên hệ với thao tác sắp làm.
-3. Bắt đầu với bộ lọc **All**. Chỉ chuyển sang **Fetch/XHR** khi đã xác định request API cần tìm; bộ lọc hẹp có thể che mất document, redirect hoặc tài nguyên liên quan.
-4. Thực hiện đúng một thao tác, ví dụ mở chi tiết sản phẩm `42`.
-5. Chọn request theo host, path và thời điểm; không chỉ dựa vào một tên file ngắn.
-6. Nếu thao tác làm điều hướng sang trang khác, bật **Preserve log** trước khi tái hiện để giữ lịch sử cần thiết.
+1. Open Developer Tools with the appropriate shortcut, usually `F12`, and select **Network**.
+2. Ensure request recording is active. Clear the existing list so entries tie clearly to the action you are about to perform.
+3. Start with the **All** filter. Switch to **Fetch/XHR** only once you know which API request you need; narrow filters can hide documents, redirects, or related assets.
+4. Perform one action, such as opening product detail `42`.
+5. Select requests by host, path, and timing—not just a short filename.
+6. If the action navigates to another page, enable **Preserve log** before reproducing so history is retained.
 
-Có thể bật **Disable cache** để thử một lần tải khi cơ chế cache thông thường bị vô hiệu hóa theo công cụ. Trong Chrome/Edge, tùy chọn này thường có hiệu lực khi DevTools đang mở. Khi nghiên cứu hành vi cache thực tế, hãy tắt nó và ghi rõ điều kiện quan sát. Service worker có thể tạo thêm một lớp xử lý riêng nên không dùng riêng checkbox đó để kết luận mọi cache đều bị bỏ qua.
+You can enable **Disable cache** to test a load with standard caching bypassed by DevTools. In Chrome/Edge, this normally applies while DevTools is open. When studying real caching behavior, turn it off and note the test conditions. Service workers can introduce another caching layer, so do not assume that checkbox bypasses all caches.
 
-### 9.2. Đọc từng vùng thông tin
+### 9.2. Reading Each Information Pane
 
-| Vùng quan sát | Câu hỏi cần trả lời |
+| Inspection Area | Questions to Answer |
 | --- | --- |
-| Danh sách request | Có bao nhiêu request? Request nào xảy ra trước? Có OPTIONS, redirect hoặc retry không? |
-| General / thông tin chung | URL, phương thức, status và nguồn dữ liệu được ghi nhận là gì? |
-| Request Headers | Client gửi `Accept`, `Content-Type`, `Origin`, cookie hoặc thông tin xác thực nào? |
-| Payload / Request | Query, form data hay JSON body? Giá trị thực tế có đúng không? |
-| Response Headers | Media type, cache, CORS, redirect và request ID có giá trị gì? |
-| Preview / Response | Dữ liệu đọc được là JSON, HTML, văn bản hay không có body? |
-| Initiator | Đoạn mã hoặc tài nguyên nào khởi tạo request? |
-| Timing | Thời gian nằm ở chờ gửi, kết nối, đợi byte đầu hay tải body? |
+| Request list | How many requests fired? Which went first? Were there OPTIONS, redirects, or retries? |
+| General | What URL, method, status, and recorded data source appear? |
+| Request Headers | Which `Accept`, `Content-Type`, `Origin`, cookies, or auth headers did the client send? |
+| Payload / Request | Query, form data, or JSON body? Are the actual values accurate? |
+| Response Headers | What are the media type, caching, CORS, redirect, and request ID values? |
+| Preview / Response | Is the readable payload JSON, HTML, text, or absent? |
+| Initiator | Which script or resource triggered the request? |
+| Timing | Was time spent queuing, connecting, waiting for first byte, or downloading the body? |
 
-Request headers được hiển thị có thể là thông tin tạm thời, chẳng hạn công cụ ghi “Provisional headers”. Khi đó chưa đủ bằng chứng rằng toàn bộ những header ấy đã tới server. Muốn kết luận phía server nhận gì, cần đối chiếu với log hoặc dấu vết phía server được phép xem.
+Displayed request headers may be preliminary—for example, when the tool says "Provisional headers." That alone does not prove all those headers reached the server. To verify what the server received, check server-side logs or traces you are permitted to view.
 
-### 9.3. Phân biệt dữ liệu ứng dụng với kích thước truyền
+### 9.3. Distinguishing Application Payload from Transfer Size
 
-Một JSON lớn sau giải nén có thể có kích thước khác số byte truyền qua mạng. Header nén, cache, phiên bản giao thức và cách công cụ thống kê đều ảnh hưởng cách hiển thị. Đọc cả tên cột và chú giải trước khi so sánh “Size” giữa curl và trình duyệt.
+A large decompressed JSON payload can have a different size from the bytes transferred over the wire. Header compression, caching, protocol version, and tool accounting all affect displayed numbers. Read column headers and tooltips before comparing "Size" between curl and a browser.
 
-Tương tự, thời gian đợi byte đầu không chỉ là thời gian chạy controller. Nó có thể gồm độ trễ mạng, hàng đợi, gateway và xử lý upstream. DNS, kết nối TCP hoặc TLS có thể không xuất hiện như ở lần đầu khi trình duyệt tái sử dụng kết nối. HTTP/2 còn cho phép nhiều luồng chia sẻ một kết nối.
+Likewise, Time to First Byte (TTFB) is not solely controller execution time. It can include network latency, queuing, gateways, and upstream processing. DNS, TCP, or TLS phases may not show up as on the first call when browsers reuse connections. HTTP/2 also multiplexes multiple streams over one connection.
 
-### 9.4. Thấy OPTIONS trước POST không có nghĩa ứng dụng gửi trùng đơn
+### 9.4. Seeing OPTIONS Before POST Does Not Mean Duplicate Orders
 
-Một ứng dụng web khác origin gọi API bằng POST có `Content-Type: application/json` hoặc header xác thực có thể kích hoạt CORS preflight. Ví dụ:
+A cross-origin web app calling an API via POST with `Content-Type: application/json` or auth headers can trigger a CORS preflight. Example:
 
 ```http
 OPTIONS /api/orders HTTP/1.1
@@ -448,34 +448,34 @@ Access-Control-Request-Headers: content-type, authorization
 
 ```
 
-Nếu preflight được chấp nhận và các điều kiện khác thỏa mãn, trình duyệt mới gửi request thực tế. Một OPTIONS và một POST là hai request phục vụ hai mục đích khác nhau; không phải bằng chứng của hai lần tạo đơn hàng. Ngược lại, nhiều POST thật cần được điều tra bằng Initiator, thời điểm, body và cơ chế thử lại.
+If the preflight passes and other conditions hold, the browser then sends the actual request. One OPTIONS and one POST are two requests serving two distinct purposes—not evidence of two order creations. Conversely, multiple actual POSTs must be investigated via Initiator, timestamps, bodies, and retry logic.
 
-Nếu preflight bị từ chối, request thực tế có thể chưa được gửi. Nếu request thực tế đã gửi nhưng response không vượt qua kiểm tra CORS, server có thể đã xử lý thao tác trong khi JavaScript không được đọc response. Hai trường hợp có hệ quả khác nhau và cần bằng chứng từ Network hoặc log để phân biệt.
+If preflight is rejected, the actual request may never be sent. If the actual request is sent yet the response fails CORS checks, the server may have executed the operation while JavaScript is blocked from reading the response. Those two outcomes have very different consequences and require Network/log evidence to tell apart.
 
-## 10. So sánh request trình duyệt với curl
+## 10. Comparing Browser Requests with curl
 
-Một quy trình hữu ích là chọn request trong Network, dùng chức năng **Copy as cURL** phù hợp với shell rồi tái hiện trong môi trường được phép. Lệnh được sao chép có thể chứa token, cookie, dữ liệu người dùng và header của phiên đăng nhập. Kiểm tra nội dung trước khi lưu, chia sẻ hoặc dán vào công cụ khác.
+A useful workflow is selecting a request in Network, using **Copy as cURL** matching your shell, and replaying it in an authorized environment. The copied command may contain tokens, cookies, user data, and session headers. Inspect its contents before saving, sharing, or pasting elsewhere.
 
-Sau khi có bản tái hiện, thay từng yếu tố một để tìm khác biệt. Không xóa hàng loạt header rồi coi kết quả còn lại là cùng một request.
+Once you have a reproduction, change one factor at a time to isolate differences. Never delete batches of headers and treat what remains as the same request.
 
-| Thuộc tính | Khi so sánh cần chú ý |
+| Attribute | What to Watch When Comparing |
 | --- | --- |
-| Scheme, host, port | `localhost`, domain qua proxy, HTTP và HTTPS có thể đi đến các thành phần khác nhau |
-| Path và query | Dấu `/` cuối, URL encoding, tên tham số, cursor và bộ lọc |
-| Phương thức | GET, POST hay phương thức đã thay đổi khi theo redirect |
-| Body | Cấu trúc JSON, số so với chuỗi, `null`, trường bị thiếu và dữ liệu thực tế |
-| Headers mô tả dữ liệu | `Accept`, `Content-Type`, encoding và lựa chọn biểu diễn |
-| Phiên và danh tính | Token, cookie, CSRF, credential mode và quyền của tài khoản |
-| Cache và điều kiện | `If-None-Match`, bản cache đang có, service worker và cấu hình DevTools |
-| Chính sách trình duyệt | CORS, mixed content hoặc chính sách khác ảnh hưởng việc gửi/đọc response |
+| Scheme, host, port | `localhost`, proxied domains, HTTP, and HTTPS can route to different components |
+| Path and query | Trailing `/`, URL encoding, parameter names, cursors, and filters |
+| Method | GET, POST, or a method changed while following redirects |
+| Body | JSON structure, numbers vs. strings, `null`, missing fields, and actual values |
+| Data-describing headers | `Accept`, `Content-Type`, encoding, and representation choices |
+| Session and identity | Tokens, cookies, CSRF, credential mode, and account permissions |
+| Caching and preconditions | `If-None-Match`, existing cache entries, service workers, and DevTools settings |
+| Browser policies | CORS, mixed content, or other policies affecting sending/reading responses |
 
-Curl không thực thi CORS như JavaScript chạy trong trình duyệt. Một lệnh curl nhận `200` chỉ chứng minh request đó nhận response trong điều kiện của lệnh, không chứng minh trình duyệt được phép đọc response cho một origin cụ thể. Ngược lại, tự thêm header `Origin` vào curl chỉ giúp quan sát phản hồi của server đối với giá trị đó; nó không biến curl thành một trình duyệt có đầy đủ chính sách CORS.
+Curl does not enforce CORS the way browser JavaScript does. A curl call returning `200` only proves the request got a response under those CLI conditions—not that a browser is allowed to read the response from a given origin. Conversely, adding an `Origin` header manually to curl only lets you observe the server's response to that header; it does not turn curl into a browser enforcing full CORS policies.
 
-Cookie và token cũng không tự được chia sẻ giữa trình duyệt và một lần chạy curl. Nếu một bên đã đăng nhập còn bên kia chưa, hai kết quả khác nhau là điều có thể giải thích được.
+Cookies and tokens are not automatically shared between a browser and a curl invocation either. If one is signed in and the other is not, differing results are expected.
 
-## 11. Dùng số đo đúng mục đích
+## 11. Using Metrics for Their Intended Purpose
 
-Để xem HTTP status và tổng thời gian mà không in body, có thể dùng Bash:
+To print HTTP status and total time without printing the body, run in Bash:
 
 ```bash
 curl -sS -o /dev/null \
@@ -483,95 +483,95 @@ curl -sS -o /dev/null \
   'http://localhost:8080/api/products/42'
 ```
 
-Output minh họa:
+Illustrative output:
 
 ```text
 http_code=200
 time_total=0.084123s
 ```
 
-`time_total` là thời gian curl đo cho thao tác truyền; không phải riêng thời gian truy vấn database hay xử lý nghiệp vụ. Nếu dùng `-L`, tổng thời gian còn bao gồm các chặng redirect được thực hiện. Muốn so sánh với trình duyệt, phải ghi rõ cache, kết nối mới hay tái sử dụng, đích đến, vị trí chạy và chuỗi redirect.
+`time_total` is the duration curl measured for the transfer—not database query time or business logic time alone. With `-L`, total time also includes every redirect hop. When comparing against a browser, note caching, fresh vs. reused connections, target, runner location, and redirect chains.
 
-Giá trị `http_code=000` do curl in ra không phải HTTP status hợp lệ mà server gửi. Nó thường cho biết curl chưa có HTTP response code trong kết quả quan sát. Cần xem thông báo lỗi và mã thoát, đồng thời chú ý trường hợp có proxy hoặc nhiều chặng kết nối.
+`http_code=000` printed by curl is not a valid HTTP status from the server. It normally means curl observed no HTTP response code. Check error messages and exit code, keeping multi-hop proxies in mind.
 
-Một mẫu duy nhất chưa đủ để kết luận hiệu năng. Trong phạm vi bài này, số đo giúp xác định phần cần điều tra tiếp; việc đánh giá tải, percentile và sức chịu tải cần quy trình kiểm thử riêng.
+A single sample is insufficient to draw performance conclusions. In this lesson, timings point to where to look next; load testing, percentiles, and capacity testing require dedicated test procedures.
 
-## 12. Quy trình điều tra ngắn có thể lặp lại
+## 12. A Short, Repeatable Investigation Workflow
 
-Khi gặp một lỗi tích hợp REST, làm theo chuỗi sau:
+When encountering a REST integration bug, follow this sequence:
 
 ```text
-Tái hiện đúng một thao tác
-    -> Xác định request thật và các chặng liên quan
-    -> Kiểm tra kết nối, URL, phương thức và dữ liệu gửi
-    -> Đọc status, headers và body nhận được
-    -> Đối chiếu hợp đồng API và điều kiện của client
-    -> Ghi bằng chứng, rồi thay một yếu tố để kiểm tra giả thuyết
+Reproduce one exact action
+    -> Identify the real request and involved hops
+    -> Check connection, URL, method, and sent payload
+    -> Read received status, headers, and body
+    -> Cross-check API contract and client preconditions
+    -> Record evidence, then change one variable to test a hypothesis
 ```
 
-Những kết luận vội thường gặp:
+Common premature conclusions:
 
-| Kết luận vội | Cách đọc lại bằng chứng |
+| Premature Conclusion | Re-Reading the Evidence |
 | --- | --- |
-| “Curl chạy xong nên API thành công” | Kiểm tra HTTP status, body và exit code riêng biệt |
-| “Có `200` nên frontend phải xử lý được” | Kiểm tra media type, cấu trúc dữ liệu và URL cuối |
-| “Không thấy JSON nên response lỗi” | Xem request có phải HEAD hoặc status có phải `204`/`304` không |
-| “Curl được, trình duyệt lỗi nên backend đúng hết” | So sánh danh tính, request, cache và chính sách trình duyệt |
-| “Không thấy request trong Network nên mã không gửi” | Kiểm tra thời điểm bắt đầu ghi, bộ lọc, điều hướng và service worker |
-| “TTFB cao chứng tỏ controller chậm” | Tách ảnh hưởng của mạng, proxy, hàng đợi và upstream bằng bằng chứng bổ sung |
-| “Client timeout nên thử lại POST ngay” | Xác minh khả năng thao tác trước đã được xử lý và hợp đồng chống tạo trùng |
+| "Curl finished, so the API succeeded" | Check HTTP status, body, and exit code separately |
+| "Got `200`, so the frontend should handle it" | Check media type, data schema, and final URL |
+| "No JSON means a broken response" | Check whether the request was HEAD or status was `204`/`304` |
+| "Curl works, browser fails, so backend is fine" | Compare identity, request, caching, and browser policies |
+| "Nothing in Network means code didn't send it" | Check when recording started, filters, navigations, and service workers |
+| "High TTFB proves the controller is slow" | Separate network, proxy, queuing, and upstream effects with extra evidence |
+| "Client timed out, so retry POST immediately" | Verify whether the prior call could have executed and check the deduplication contract |
 
-## 13. Bài thực hành quan sát
+## 13. Observation Exercises
 
-Dùng một API thử nghiệm có hợp đồng rõ ràng. Mục tiêu là thu được bằng chứng, không chỉnh server chỉ để bắt nó giống hệt các response minh họa.
+Use a test API with a clear contract. The goal is collecting evidence, not altering the server just to match illustrative responses.
 
-### Thực hành A: đọc một resource
+### Exercise A: Reading a Resource
 
-1. Gọi GET bằng curl với `-v` và `Accept` phù hợp.
-2. Ghi lại URL, phương thức, status, `Content-Type` và cấu trúc body.
-3. Thực hiện thao tác tương ứng trên ứng dụng web nếu có, rồi tìm đúng request trong Network.
-4. So sánh danh tính, query và headers quan trọng giữa hai client.
+1. Run a GET with curl using `-v` and the appropriate `Accept`.
+2. Record URL, method, status, `Content-Type`, and body structure.
+3. Perform the matching action in the web app if available, then locate the request in Network.
+4. Compare identity, query, and key headers between both clients.
 
-Kết quả cần có: một bản mô tả chính xác trao đổi HTTP và các khác biệt đã quan sát. Nếu không có ứng dụng web, hoàn thành phần curl và ghi rõ phần trình duyệt chưa thực hiện.
+Expected deliverable: an accurate description of the HTTP exchange and observed differences. If there is no web app, finish the curl part and note that the browser part is N/A.
 
-### Thực hành B: đọc lỗi có chủ đích
+### Exercise B: Observing an Intentional Error
 
-1. Trong môi trường thử nghiệm, dùng một ID mà bạn biết không tồn tại hoặc một payload vi phạm hợp đồng đã công bố.
-2. Ghi HTTP status thực tế, media type, body lỗi và request ID nếu có.
-3. Nêu phần thông tin nào là bằng chứng, phần nào mới là giả thuyết nguyên nhân.
+1. In a test environment, send an ID known not to exist or a payload violating the published contract.
+2. Record the actual HTTP status, media type, error body, and request ID if any.
+3. Distinguish which facts are direct evidence and which are root-cause hypotheses.
 
-Kết quả cần có: phân biệt được lỗi kết nối với response HTTP báo lỗi; không chỉ chụp riêng một câu thông báo trong giao diện.
+Expected deliverable: clear distinction between connection failures and HTTP error responses; never capture only a UI toast message.
 
-### Thực hành C: quan sát cache hoặc redirect nếu API hỗ trợ
+### Exercise C: Observing Caching or Redirects If Supported
 
-1. Nếu response có ETag, lấy nguyên giá trị rồi gửi GET có `If-None-Match`.
-2. Nếu endpoint có redirect, quan sát response đầu trước, sau đó dùng `-L -v` để xem cả chuỗi.
-3. Trong trình duyệt, ghi rõ trạng thái Disable cache và cách công cụ báo nguồn dữ liệu.
+1. If the response includes an ETag, copy it verbatim and send a GET with `If-None-Match`.
+2. If an endpoint redirects, inspect the first response first, then run `-L -v` to see the chain.
+3. In the browser, record the Disable cache state and how the tool labels the data source.
 
-Kết quả cần có: giải thích được body đến từ response mới, bản lưu được dùng lại sau xác thực hay cache cục bộ theo bằng chứng hiện có. Nếu API không hỗ trợ tình huống, ghi “không áp dụng” thay vì tự tạo kết quả.
+Expected deliverable: explain whether the body came from a fresh response, revalidated cache entry, or local cache per available evidence. If the API does not support a scenario, mark it "not applicable" rather than fabricating results.
 
-## 14. Ghi báo cáo trao đổi HTTP để người khác tái hiện
+## 14. Recording an HTTP Exchange Report for Reproducibility
 
-Một bản ghi gọn nên chứa các trường sau:
+A concise report should capture these fields:
 
 ```text
-Môi trường: local / test, phiên bản ứng dụng nếu biết
-Thời điểm: kèm múi giờ
-Client: curl hoặc trình duyệt, phiên bản nếu liên quan
-Thao tác: mở chi tiết sản phẩm 42
+Environment: local / test, app version if known
+Timestamp: including timezone
+Client: curl or browser, version if relevant
+Action: open product detail 42
 Request: GET http://localhost:8080/api/products/42
-Query/body: không có trong ví dụ GET này
-Danh tính: tài khoản thử nghiệm thuộc vai trò nào; không ghi token
-Response: HTTP status, Content-Type, các header liên quan
-Body quan trọng: trường hoặc đoạn lỗi đã lược bỏ dữ liệu nhạy cảm
-Redirect/cache: các chặng và trạng thái công cụ đã quan sát
-Request ID: giá trị nếu hệ thống cung cấp
-Kỳ vọng: dựa trên hợp đồng API nào
-Thực tế: điều đã quan sát được
-Cách tái hiện: lệnh đã làm sạch hoặc các bước giao diện
-Chưa xác minh: thông tin chưa có, chẳng hạn log của upstream
+Query/body: none in this GET example
+Identity: test account role; do not include token
+Response: HTTP status, Content-Type, relevant headers
+Key body: relevant fields or error excerpt with sensitive data removed
+Redirects/cache: observed hops and tool cache state
+Request ID: value if provided by system
+Expected: based on which API contract
+Actual: what was observed
+Reproduction: sanitized command or UI steps
+Unverified: missing details, such as upstream logs
 ```
 
-Trước khi chia sẻ verbose output, lệnh Copy as cURL, ảnh chụp hoặc HAR, loại bỏ `Authorization`, cookie, khóa API, tham số nhạy cảm và dữ liệu cá nhân trong cả request lẫn response. HAR có thể chứa nhiều request ngoài request đang điều tra. Chỉ giữ thông tin cần thiết để tái hiện; không thay bằng dữ liệu thật của người dùng khác.
+Before sharing verbose output, Copy as cURL commands, screenshots, or HAR files, scrub `Authorization`, cookies, API keys, sensitive parameters, and personal data from both requests and responses. HAR files can capture many unrelated requests beyond the one under investigation. Keep only what is needed to reproduce; never substitute real data from other users.
 
-Kỹ năng cốt lõi của bài là liên kết một hành động của ứng dụng với request thực tế và response tương ứng. Khi đọc đủ phương thức, URI, headers, status và body trong đúng điều kiện client, bạn có cơ sở để kiểm tra hợp đồng REST và chọn bước điều tra tiếp theo.
+The core skill of this lesson is tying an application action to its actual request and response. Reading method, URI, headers, status, and body together under exact client conditions gives you solid footing to verify REST contracts and pick the next diagnostic step.

@@ -1,26 +1,26 @@
-# TextMessage, BytesMessage, MapMessage, StreamMessage và ObjectMessage
+# TextMessage, BytesMessage, MapMessage, StreamMessage, and ObjectMessage
 
-> **Chương:** Thiết kế thông điệp  
-> **Bối cảnh:** ActiveMQ Classic và ActiveMQ Artemis; producer/consumer Java sử dụng JMS.  
-> **Trọng tâm:** Chọn đúng **kiểu body** theo dữ liệu, cách đọc/ghi, khả năng nâng cấp schema và mức độ tương thích giữa các ứng dụng.
+> **Chapter:** Message Design  
+> **Context:** ActiveMQ Classic and ActiveMQ Artemis; Java producers/consumers using JMS.  
+> **Focus:** Choosing the right **body type** based on data shape, read/write mechanics, schema evolution capability, and cross-application compatibility.
 
-## 1. Cùng là JMS Message, nhưng phần body rất khác nhau
+## 1. All are JMS Messages, but their bodies differ vastly
 
-JMS định nghĩa một kiểu `Message` cơ sở và nhiều kiểu con biểu diễn **dữ liệu trong body**. Chọn sai kiểu khiến producer và consumer phải dựa vào những giả định ngầm: thứ tự trường, kiểu dữ liệu, thư viện Java, hoặc cách provider serialize. Khi hai hệ thống phát triển độc lập, những giả định đó dễ trở thành lỗi production.
+JMS defines a base `Message` type and several subtypes representing **data inside the body**. Choosing the wrong type forces producers and consumers to rely on implicit assumptions: field order, data types, Java libraries, or how the provider serializes data. When two systems evolve independently, those assumptions easily become production failures.
 
-| Kiểu JMS | Body chứa gì? | Cách đọc tiêu biểu | Hợp với | Hạn chế quan trọng |
+| JMS Type | What does the body hold? | Typical read API | Best suited for | Key limitations |
 |---|---|---|---|---|
-| **TextMessage** | Một `String` (có thể là JSON, XML hoặc text) | `getText()` | JSON sự kiện, dữ liệu dễ quan sát, tích hợp liên ngôn ngữ | Cần **tự** quy định schema/định dạng và validate |
-| **BytesMessage** | Chuỗi byte; API hỗ trợ đọc/ghi primitive theo thứ tự | `readBytes(...)`, `readInt()` | Protobuf, Avro, payload binary, format tự định nghĩa | Consumer phải biết encoding, framing và version |
-| **MapMessage** | Tập cặp tên trường → giá trị thuộc các kiểu JMS hỗ trợ | `getString("orderId")` | Message dạng record phẳng, nhiều trường có tên | Không phải JSON object tổng quát; hạn chế kiểu và cấu trúc lồng nhau |
-| **StreamMessage** | Dãy giá trị có kiểu theo thứ tự ghi | `readString()`, `readLong()` | Giao thức positional cố định, legacy integration | Thay đổi thứ tự/thêm trường dễ làm hỏng consumer |
-| **ObjectMessage** | Biểu diễn serialized của một `Serializable` Java object | `getObject()` | Hệ thống Java cũ có DTO dùng chung và kiểm soát chặt | Ràng buộc lớp Java/phiên bản, rủi ro Java deserialization; **không khuyến nghị cho thiết kế mới** |
+| **TextMessage** | A `String` (can be JSON, XML, or plain text) | `getText()` | JSON events, easily observable data, cross-language integration | Must **explicitly** define and validate schema/format |
+| **BytesMessage** | Byte sequence; API supports sequential primitive reads/writes | `readBytes(...)`, `readInt()` | Protobuf, Avro, binary payloads, custom formats | Consumer must know encoding, framing, and version |
+| **MapMessage** | Set of field name → value pairs of JMS-supported types | `getString("orderId")` | Flat record-style messages with many named fields | Not a general JSON object; limited types and nested structures |
+| **StreamMessage** | Sequence of typed values in write order | `readString()`, `readLong()` | Fixed positional protocols, legacy integration | Reordering or adding fields easily breaks consumers |
+| **ObjectMessage** | Serialized representation of a `Serializable` Java object | `getObject()` | Legacy Java systems sharing tightly controlled DTOs | Java class/version coupling, Java deserialization risks; **not recommended for new designs** |
 
-Đừng nhầm tên **BytesMessage** với yêu cầu “mọi byte đều chứa file hoặc dữ liệu binary”, hay **TextMessage** với “broker hiểu JSON”. Broker chủ yếu chuyển và lưu message; **ý nghĩa business của body là hợp đồng giữa producer và consumer**.
+Do not confuse **BytesMessage** with requiring "every byte represents a file or binary blob," or **TextMessage** with "the broker understands JSON." The broker mainly transfers and stores messages; **the business meaning of the body is a contract between producer and consumer**.
 
-### 1.1. Body không phải header hay message property
+### 1.1. The body is not a header or message property
 
-Cả năm kiểu đều kế thừa phần **header** và **properties** của `Message`. Ví dụ:
+All five types inherit the **header** and **properties** sections of `Message`. For example:
 
 ```java
 message.setJMSCorrelationID("request-789");
@@ -29,21 +29,21 @@ message.setIntProperty("schemaVersion", 2);
 message.setStringProperty("contentType", "application/json");
 ```
 
-- `JMSCorrelationID` là header chuẩn cho tương quan request/reply hoặc luồng nghiệp vụ.
-- `eventType`, `schemaVersion` và `contentType` ở đây là **application properties do ta tự đặt**; `contentType` không phải header JMS chuẩn có khả năng khiến broker tự parse JSON.
-- **Message selector** thường hoạt động trên header/property theo JMS selector semantics, **không** tự truy vấn nội dung JSON nằm trong `TextMessage`.
-- Properties chỉ hỗ trợ một tập kiểu chuẩn như boolean, byte, short, int, long, float, double, String; đừng đặt một object Java tùy ý vào property.
+- `JMSCorrelationID` is a standard header for correlating request/reply or business flows.
+- `eventType`, `schemaVersion`, and `contentType` here are **application properties we set ourselves**; `contentType` is not a standard JMS header that makes the broker parse JSON automatically.
+- **Message selectors** typically operate on headers/properties per JMS selector semantics and do **not** automatically query JSON content inside a `TextMessage`.
+- Properties only support a standard set of types such as boolean, byte, short, int, long, float, double, and String; do not put an arbitrary Java object into a property.
 
-Nếu cần lọc `tenant` hay `eventType` ở broker, nên cung cấp property được chuẩn hóa, đồng thời giữ body chứa dữ liệu nghiệp vụ đầy đủ. Tránh duy trì hai giá trị mâu thuẫn cho cùng một ý nghĩa.
+If you need to filter by `tenant` or `eventType` at the broker, provide normalized properties while keeping full business data in the body. Avoid maintaining two conflicting values for the same meaning.
 
-## 2. TextMessage: thuận tiện cho hợp đồng sự kiện có schema
+## 2. TextMessage: convenient for schema-based event contracts
 
-`TextMessage` lưu một chuỗi, cho phép gửi JSON/XML hoặc một định dạng text khác. Nó **không** bảo đảm body là JSON hợp lệ hoặc tự thực thi JSON Schema; consumer phải deserialize và validate.
+`TextMessage` stores a string, allowing you to send JSON/XML or another text format. It does **not** guarantee that the body is valid JSON or enforce JSON Schema; the consumer must deserialize and validate it.
 
-### 2.1. Gửi và đọc JSON
+### 2.1. Sending and reading JSON
 
 ```java
-// Session, producer và consumer được tạo trước đó.
+// Session, producer, and consumer were created earlier.
 String json = "{"
         + "\"schemaVersion\":2,"
         + "\"eventId\":\"evt-100\","
@@ -59,35 +59,35 @@ outgoing.setIntProperty("schemaVersion", 2);
 outgoing.setStringProperty("eventType", "OrderCreated");
 producer.send(outgoing);
 
-// Phía nhận:
+// Receiving side:
 Message incoming = consumer.receive(5000);
 if (!(incoming instanceof TextMessage)) {
     throw new IllegalArgumentException("Expected TextMessage");
 }
 String text = ((TextMessage) incoming).getText();
-// Parse + validate bằng Jackson/Gson hoặc thư viện JSON phù hợp.
+// Parse + validate using Jackson/Gson or an appropriate JSON library.
 ```
 
-Trong ứng dụng thật, **serialize DTO qua thư viện JSON** thay vì ghép chuỗi thủ công. Định nghĩa schema theo phiên bản và một quy tắc rõ ràng cho trường bắt buộc, giá trị null, thời gian, tiền và những trường mở rộng.
+In real applications, **serialize DTOs via a JSON library** instead of manual string concatenation. Define a versioned schema and clear rules for required fields, null values, timestamps, monetary amounts, and extension fields.
 
-### 2.2. Những chi tiết dễ sai
+### 2.2. Easy-to-miss details
 
-- `getText()` có thể trả về `null` nếu text chưa được đặt; **null body** khác chuỗi rỗng `""`.
-- Java `String` là chuỗi ký tự; cách provider biểu diễn trên wire/storage phụ thuộc giao thức. Đừng tuyên bố mọi `TextMessage` luôn là JSON UTF-8 bytes nguyên xi.
-- Dữ liệu tiền như `129900` nên quy ước **số đơn vị nhỏ nhất** (`amountMinor`) hoặc decimal string theo hợp đồng, tránh suy diễn từ floating point.
-- Với JSON có nhiều consumer khác ngôn ngữ, kiểm thử Unicode, số nguyên lớn, time zone và tương thích khi thêm trường.
-- Body rất lớn làm tăng độ trễ parse, memory, pressure của broker; các file lớn thường phù hợp hơn với object storage + message tham chiếu có checksum và quyền truy cập phù hợp.
+- `getText()` can return `null` if no text was set; a **null body** differs from an empty string `""`.
+- A Java `String` is a character sequence; how the provider represents it on the wire/storage depends on the protocol. Do not claim every `TextMessage` is always verbatim UTF-8 JSON bytes.
+- Monetary values such as `129900` should follow a **smallest minor unit** (`amountMinor`) or decimal string convention per the contract, avoiding floating-point inference.
+- For JSON consumed across multiple languages, test Unicode, large integers, time zones, and compatibility when adding fields.
+- Very large bodies increase parse latency, memory usage, and broker pressure; large files are usually better suited to object storage + a reference message with checksum and proper access controls.
 
-**Chọn TextMessage khi:** tích hợp sự kiện JSON giữa Java và hệ thống Python/Node/.NET, cần quan sát payload dễ dàng và có kế hoạch thay đổi schema.
+**Choose TextMessage when:** integrating JSON events between Java and Python/Node/.NET systems, needing easily observable payloads, and planning for schema evolution.
 
-## 3. BytesMessage: xác định chính xác format và framing
+## 3. BytesMessage: defining exact format and framing
 
-`BytesMessage` là vùng body chứa byte. JMS cho phép ghi trực tiếp mảng byte hoặc các primitive theo thứ tự, ví dụ `writeInt`, `writeLong`, `writeUTF`. Phía nhận phải biết **đã ghi theo format nào**.
+`BytesMessage` is a byte-containing body. JMS lets you write byte arrays directly or primitives sequentially, such as `writeInt`, `writeLong`, `writeUTF`. The receiver must know **which format was written**.
 
-### 3.1. Gửi binary có metadata định dạng
+### 3.1. Sending binary data with format metadata
 
 ```java
-byte[] protobufBytes = encodeOrderWithProtobuf(order); // Hàm của ứng dụng
+byte[] protobufBytes = encodeOrderWithProtobuf(order); // Application function
 
 BytesMessage outgoing = session.createBytesMessage();
 outgoing.writeBytes(protobufBytes);
@@ -97,9 +97,9 @@ outgoing.setIntProperty("schemaVersion", 3);
 producer.send(outgoing);
 ```
 
-`encodeOrderWithProtobuf` ở đây là hàm của ứng dụng, không phải API JMS. Nếu gửi Protobuf, phía nhận cần đúng schema/generated code hoặc registry tương thích.
+Here `encodeOrderWithProtobuf` is an application function, not a JMS API. If sending Protobuf, the receiver needs the matching schema/generated code or compatible registry.
 
-Khi đọc, phải giới hạn kích thước **trước khi** cấp phát bộ nhớ:
+When reading, enforce a size limit **before** allocating memory:
 
 ```java
 BytesMessage incoming = (BytesMessage) consumer.receive(5000);
@@ -107,7 +107,7 @@ if (incoming == null) {
     throw new IllegalStateException("No message");
 }
 long bodyLength = incoming.getBodyLength();
-final long maxPayloadBytes = 1024 * 1024; // Giới hạn ứng dụng: 1 MiB
+final long maxPayloadBytes = 1024 * 1024; // Application limit: 1 MiB
 
 if (bodyLength > maxPayloadBytes) {
     throw new IllegalArgumentException("Payload too large");
@@ -125,41 +125,41 @@ while ((count = incoming.readBytes(chunk)) != -1) {
     buffer.write(chunk, 0, count);
 }
 byte[] payload = buffer.toByteArray();
-// decodeOrderWithProtobuf(payload) theo schemaVersion thực tế.
+// decodeOrderWithProtobuf(payload) according to actual schemaVersion.
 ```
 
-Ở đây producer đã ghi **một trường byte array** qua `writeBytes`, nên ví dụ đọc tuần tự theo chunk là phù hợp. Nếu body chứa nhiều primitive/byte-array fields xen kẽ, consumer phải đọc đúng cấu trúc đã ghi, không tùy tiện ghép toàn bộ thành Protobuf bytes.
+Here the producer wrote **a single byte-array field** via `writeBytes`, so reading sequentially in chunks is appropriate. If the body contains multiple interleaved primitive/byte-array fields, the consumer must read the exact structure written rather than arbitrarily concatenating everything as Protobuf bytes.
 
-### 3.2. Ghi primitive khác với ghi raw bytes
+### 3.2. Writing primitives differs from writing raw bytes
 
-Hai producer sau tạo **hai format body khác nhau**:
+The following two producers create **two different body formats**:
 
 ```java
-// Format A: một chuỗi được ghi bằng writeUTF của JMS.
+// Format A: a string written using JMS writeUTF.
 BytesMessage a = session.createBytesMessage();
 a.writeUTF("xin chào");
 
-// Format B: UTF-8 bytes thông thường.
+// Format B: plain UTF-8 bytes.
 BytesMessage b = session.createBytesMessage();
 b.writeBytes("xin chào".getBytes(
         java.nio.charset.StandardCharsets.UTF_8));
 ```
 
-`writeUTF` có framing/encoding theo quy tắc ghi UTF của JMS/DataOutput, bao gồm length prefix, và **không nên** được coi là raw UTF-8 bytes giống `String.getBytes(UTF_8)`. Nếu ứng dụng ngoài Java mong JSON UTF-8, hãy dùng cùng format raw bytes được mô tả trong contract, không dùng `writeUTF` ngầm.
+`writeUTF` applies framing/encoding per JMS/DataOutput UTF rules, including a length prefix, and **must not** be treated as raw UTF-8 bytes like `String.getBytes(UTF_8)`. If a non-Java application expects UTF-8 JSON, use the exact raw-bytes format specified in the contract rather than implicitly using `writeUTF`.
 
-### 3.3. Read mode, write mode, vị trí đọc
+### 3.3. Read mode, write mode, and read position
 
-- Khi mới tạo, `BytesMessage` ở **write-only body mode**; sau khi nhận, body ở **read-only mode**.
-- `reset()` chuyển body sang read-only và đưa con trỏ đọc về đầu; có thể dùng khi producer muốn tự kiểm tra body trước khi gửi.
-- `clearBody()` xóa body cũ và cho phép ghi lại (cẩn thận không vô tình bỏ message đang chuẩn bị).
-- `readBytes(byte[])` dùng bộ đệm phía caller và có thể trả `-1` khi hết phần byte array/stream theo semantics JMS; không được lặp vô hạn hoặc hiểu nhầm số byte đọc với `getBodyLength()` trong một message chứa nhiều trường.
-- Với API primitive như `writeInt` rồi `writeUTF`, consumer phải đọc `readInt` rồi `readUTF` đúng thứ tự.
+- When newly created, `BytesMessage` is in **write-only body mode**; after receipt, the body is in **read-only mode**.
+- `reset()` switches the body to read-only and resets the read cursor to the beginning; useful when a producer wants to inspect the body before sending.
+- `clearBody()` clears the old body and makes it writable again (be careful not to accidentally discard a message being prepared).
+- `readBytes(byte[])` uses a caller-supplied buffer and can return `-1` when reaching the end of the byte array/stream per JMS semantics; never loop infinitely or confuse the number of bytes read with `getBodyLength()` in a multi-field message.
+- With primitive APIs such as `writeInt` followed by `writeUTF`, the consumer must call `readInt` then `readUTF` in the exact same order.
 
-**Chọn BytesMessage khi:** cần dữ liệu binary compact (Protobuf/Avro), ảnh/âm thanh có kích thước phù hợp giới hạn broker, hoặc tích hợp qua chuẩn định dạng byte đã thống nhất.
+**Choose BytesMessage when:** you need compact binary data (Protobuf/Avro), media within broker size limits, or integration over an agreed byte-level format standard.
 
-## 4. MapMessage: record phẳng, trường có tên và kiểu rõ ràng
+## 4. MapMessage: flat records with named, typed fields
 
-`MapMessage` chứa map của **tên trường dạng String** tới các giá trị được JMS hỗ trợ: primitive, wrapper tương ứng, `String` và `byte[]`. Nó không phải `Map<String, Object>` tổng quát có thể chứa danh sách lồng nhau, map lồng nhau hoặc DTO tự định nghĩa.
+`MapMessage` holds a map from **String field names** to JMS-supported values: primitives, corresponding wrappers, `String`, and `byte[]`. It is not a general `Map<String, Object>` capable of holding nested lists, nested maps, or custom DTOs.
 
 ```java
 MapMessage outgoing = session.createMapMessage();
@@ -170,7 +170,7 @@ outgoing.setBoolean("priority", false);
 outgoing.setBytes("hash", new byte[] { 0x01, 0x02 });
 producer.send(outgoing);
 
-// Phía nhận:
+// Receiving side:
 MapMessage incoming = (MapMessage) consumer.receive(5000);
 String orderId = incoming.getString("orderId");
 long amountMinor = incoming.getLong("amountMinor");
@@ -179,47 +179,47 @@ boolean priority = incoming.getBoolean("priority");
 byte[] hash = incoming.getBytes("hash");
 ```
 
-### 4.1. Khác biệt so với TextMessage JSON
+### 4.1. Differences compared to JSON TextMessage
 
-| Tiêu chí | MapMessage | TextMessage chứa JSON |
+| Criterion | MapMessage | TextMessage with JSON |
 |---|---|---|
-| Tên field | Truy cập bằng `getString("key")`, `getLong("key")` | Deserialize JSON object rồi truy cập key |
-| Kiểu | Chỉ những kiểu JMS MapMessage hỗ trợ | JSON object/array/null/number/string/boolean; schema phải bổ sung ràng buộc |
-| Dữ liệu lồng nhau | Không dùng object/map tùy ý trực tiếp | Có thể biểu diễn cấu trúc lồng nhau |
-| Tích hợp ngoài Java | Phụ thuộc JMS/provider protocol mapping | Dễ hơn khi các bên thống nhất JSON text/binary |
-| Schema evolution | Có thể thêm field tùy chọn, nhưng phải quy định mặc định/kiểu | Có thể version hóa schema rõ ràng và dùng validator |
-| Cách debug | Công cụ cần hiểu JMS map body | Text JSON dễ đọc/log (khi đã lọc dữ liệu nhạy cảm) |
+| Field access | Accessed via `getString("key")`, `getLong("key")` | Deserialize JSON object then access keys |
+| Types | Only types supported by JMS MapMessage | JSON object/array/null/number/string/boolean; schema adds constraints |
+| Nested data | Cannot directly hold arbitrary nested objects/maps | Can represent nested structures |
+| Non-Java integration | Depends on JMS/provider protocol mapping | Easier when parties agree on text/binary JSON |
+| Schema evolution | Can add optional fields, but must define defaults/types | Can explicitly version schemas and use validators |
+| Debugging | Tools must understand JMS map bodies | Text JSON is easy to read/log (once sensitive data is redacted) |
 
-### 4.2. Các quy tắc cần tôn trọng
+### 4.2. Rules to respect
 
-- **Tên field là case-sensitive**: `orderId` khác `orderID`.
-- `itemExists("field")` giúp phân biệt field không tồn tại với field có giá trị null.
-- Các phương thức getter có quy tắc chuyển đổi một số kiểu nguyên thủy/chuỗi theo JMS, nhưng **không nên** dựa vào ép kiểu ngầm giữa producer và consumer. Hợp đồng phải ghi rõ `amountMinor` là `long`, `priority` là `boolean`.
-- `setObject` chỉ chấp nhận những kiểu MapMessage hỗ trợ; `setObject("order", new OrderDto(...))` không phải cách gửi DTO tùy ý.
-- JMS selector xem **message properties**, không tự lọc trực tiếp trường body `MapMessage`. Nếu broker cần lọc theo `currency`, đặt thêm property `currency` theo contract.
+- **Field names are case-sensitive**: `orderId` differs from `orderID`.
+- `itemExists("field")` distinguishes an absent field from a field with a null value.
+- Getter methods define JMS conversion rules for certain primitives/strings, but you **should not** rely on implicit coercion between producer and consumer. The contract should state explicitly that `amountMinor` is `long` and `priority` is `boolean`.
+- `setObject` only accepts MapMessage-supported types; `setObject("order", new OrderDto(...))` is not a valid way to send arbitrary DTOs.
+- JMS selectors inspect **message properties**, not `MapMessage` body fields directly. If the broker must filter by `currency`, set a `currency` property as well per the contract.
 
-**Chọn MapMessage khi:** có record phẳng, các field có kiểu đơn giản, toàn bộ luồng trao đổi nằm trong hệ JMS/provider đã được kiểm thử và không cần nested schema.
+**Choose MapMessage when:** you have a flat record, simple field types, the entire exchange stays within tested JMS/provider ecosystems, and no nested schema is needed.
 
-## 5. StreamMessage: các giá trị có thứ tự, không có tên field
+## 5. StreamMessage: ordered values without field names
 
-`StreamMessage` lưu một **chuỗi giá trị có kiểu** theo đúng thứ tự ghi. Nó khác `BytesMessage` ở chỗ API mang theo khái niệm typed field, nhưng giống ở yêu cầu producer và consumer phải thống nhất thứ tự.
+`StreamMessage` stores a **sequence of typed values** in the exact order written. It differs from `BytesMessage` in that the API carries typed-field semantics, while sharing the requirement that producer and consumer agree on order.
 
 ```java
-// Producer quy ước: field 1 = orderId, 2 = amountMinor, 3 = urgent.
+// Producer convention: field 1 = orderId, 2 = amountMinor, 3 = urgent.
 StreamMessage outgoing = session.createStreamMessage();
 outgoing.writeString("O-100");
 outgoing.writeLong(129900L);
 outgoing.writeBoolean(true);
 producer.send(outgoing);
 
-// Consumer bắt buộc đọc cùng thứ tự:
+// Consumer must read in the exact same order:
 StreamMessage incoming = (StreamMessage) consumer.receive(5000);
 String orderId = incoming.readString();
 long amountMinor = incoming.readLong();
 boolean urgent = incoming.readBoolean();
 ```
 
-### 5.1. Vì sao dễ gãy khi nâng version?
+### 5.1. Why is it fragile during version upgrades?
 
 Version 1:
 
@@ -227,25 +227,25 @@ Version 1:
 [orderId:String] [amountMinor:long] [urgent:boolean]
 ```
 
-Nếu version 2 chèn `currency:String` vào giữa mà không thay đổi consumer:
+If version 2 inserts `currency:String` in the middle without updating the consumer:
 
 ```text
 [orderId:String] [currency:String] [amountMinor:long] [urgent:boolean]
 ```
 
-Consumer cũ vẫn đọc phần tử 2 bằng `readLong()`, nhưng thực tế đó là `String "VND"`. Kết quả có thể là `MessageFormatException` hoặc lỗi chuyển đổi, tùy phép chuyển đổi được JMS hỗ trợ. Không có key để nhận diện “đây là currency”.
+The old consumer still reads element 2 with `readLong()`, but it is actually `String "VND"`. The result can be `MessageFormatException` or a conversion error, depending on JMS-supported conversions. There is no key to identify "this is currency."
 
-Cách phòng tránh khi bắt buộc dùng StreamMessage: đóng băng thứ tự, ghi rõ type table, thêm version field ở vị trí đầu tiên và thiết lập decoder theo version; sau đó kiểm thử cả producer mới/consumer cũ và ngược lại.
+Prevention when forced to use StreamMessage: freeze field order, document a strict type table, place a version field first and dispatch decoders by version, then test both new-producer/old-consumer and vice versa.
 
-### 5.2. Byte-array field trong StreamMessage
+### 5.2. Byte-array fields in StreamMessage
 
-`writeBytes(byte[])` ghi một trường byte array. Khi đọc bằng `readBytes(byte[])`, có thể cần nhiều lần gọi để lấy hết trường này; sau khi phần bytes hết, JMS báo `-1` và consumer mới tiếp tục đọc trường kế tiếp theo thứ tự. Không được đọc nhầm byte-array thành một kiểu scalar khác.
+`writeBytes(byte[])` writes a byte-array field. When reading with `readBytes(byte[])`, multiple calls may be required to consume the whole field; once the bytes end, JMS returns `-1`, and only then does the consumer proceed to read the next field in sequence. Never misread a byte-array field as a scalar type.
 
-**Chọn StreamMessage khi:** hợp đồng tích hợp đã thống nhất một chuỗi positional rất ổn định, thường là hệ thống legacy. Với event mới có nhiều field thay đổi theo thời gian, JSON/Protobuf có schema thường rõ ràng hơn.
+**Choose StreamMessage when:** the integration contract has standardized a very stable positional sequence, typically in legacy systems. For new events whose fields evolve over time, schema-backed JSON/Protobuf is usually much clearer.
 
-## 6. ObjectMessage: tiện trong Java legacy, nhưng ràng buộc và rủi ro cao
+## 6. ObjectMessage: convenient in legacy Java, but tightly coupled and high-risk
 
-`ObjectMessage` mang biểu diễn serialized của một object triển khai `java.io.Serializable`. Nó hấp dẫn vì producer có thể gửi DTO mà không tự viết serializer:
+`ObjectMessage` carries the serialized representation of an object implementing `java.io.Serializable`. It looks attractive because the producer can send a DTO without writing a custom serializer:
 
 ```java
 public final class OrderSnapshot
@@ -275,30 +275,30 @@ ObjectMessage outgoing = session.createObjectMessage(
         new OrderSnapshot("O-100", 129900L));
 producer.send(outgoing);
 
-// Consumer Java có cùng lớp tương thích:
+// Java consumer with the same compatible class:
 ObjectMessage incoming = (ObjectMessage) consumer.receive(5000);
 OrderSnapshot order = (OrderSnapshot) incoming.getObject();
 ```
 
-### 6.1. Ba lớp ràng buộc
+### 6.1. Three layers of constraints
 
-1. **Java classpath và binary compatibility.** Consumer cần class phù hợp và thường là `serialVersionUID` tương thích. `serialVersionUID` **không** thay thế kế hoạch schema evolution hay bảo đảm field mới/cũ có nghĩa đúng.
-2. **Tính liên ngôn ngữ thấp.** Một consumer Python/Node không tự giải mã Java native serialization thành DTO nghiệp vụ chỉ vì broker hỗ trợ AMQP 1.0; cần mapping/decoder chuyên biệt và thỏa thuận format.
-3. **Rủi ro bảo mật deserialization.** Deserialization object từ dữ liệu chưa tin cậy có thể kích hoạt gadget chain hoặc lỗi runtime. ActiveMQ Classic client có cơ chế trusted packages, Artemis cũng có cấu hình allow/deny deserialization; cơ chế cụ thể phụ thuộc client/broker version.
+1. **Java classpath and binary compatibility.** The consumer needs the matching class and typically a compatible `serialVersionUID`. `serialVersionUID` does **not** replace a schema evolution plan or guarantee that new/old fields carry the right semantics.
+2. **Poor cross-language interoperability.** A Python/Node consumer cannot automatically decode native Java serialization into a business DTO simply because the broker supports AMQP 1.0; it requires specialized decoders/mappings and format agreements.
+3. **Deserialization security risks.** Deserializing objects from untrusted data can trigger gadget chains or runtime errors. ActiveMQ Classic clients provide trusted-packages controls, and Artemis also offers deserialization allow/deny configurations; exact mechanisms depend on client/broker versions.
 
-**Không bật các tùy chọn “trust all packages” chỉ để làm demo chạy.** Với hệ thống legacy buộc dùng ObjectMessage, chỉ allowlist package nhỏ cần thiết, kiểm soát quyền publish, cập nhật dependency và kiểm tra chính sách deserialize của cả sender/receiver/broker.
+**Never enable "trust all packages" options just to make a demo work.** For legacy systems forced to use ObjectMessage, allowlist only the minimal required packages, restrict publish permissions, keep dependencies updated, and verify deserialization policies across sender, receiver, and broker.
 
-### 6.2. Chi phí và hậu quả khi thay DTO
+### 6.2. Cost and impact of changing a DTO
 
-Nếu producer nâng DTO từ `OrderSnapshot(String orderId, long amountMinor)` sang cấu trúc có thêm `BigDecimal total`, consumer cũ có thể đọc sai/ngầm nhận null/không deserialize được. Khả năng tương thích thực tế còn phụ thuộc kiểu field, `serialVersionUID`, custom serialization và phiên bản code.
+If a producer evolves `OrderSnapshot(String orderId, long amountMinor)` to a structure adding `BigDecimal total`, an old consumer may misread fields, silently receive null, or fail deserialization. Actual compatibility also depends on field types, `serialVersionUID`, custom serialization, and code versions.
 
-**Lựa chọn cho hệ thống mới:** chuyển sang `TextMessage` với JSON schema hoặc `BytesMessage` với Protobuf/Avro, để hợp đồng độc lập với JVM class internals.
+**Choice for new systems:** move to `TextMessage` with JSON schema or `BytesMessage` with Protobuf/Avro so the contract stays independent of JVM class internals.
 
-## 7. Ví dụ chạy đủ năm loại với Java JMS
+## 7. Running all five types with Java JMS
 
-Bài thực hành dưới đây dùng **ActiveMQ Classic JMS client 5.x** (OpenWire) để dễ chạy trên Classic hoặc Artemis có **OpenWire acceptor**. Nó giúp quan sát ngay kiểu body nhận được và cách đọc đúng từng loại. Lưu ý: **ObjectMessage là phần legacy minh họa**, không phải khuyến nghị dùng nó trong luồng sản xuất mới.
+The lab below uses **ActiveMQ Classic JMS client 5.x** (OpenWire) so it runs easily on Classic or Artemis with an **OpenWire acceptor**. It lets you observe each received body type and how to read each properly. Note: **ObjectMessage is shown for legacy illustration**, not as a recommendation for new production flows.
 
-### 7.1. Dependency và điều kiện
+### 7.1. Dependencies and prerequisites
 
 Maven dependency:
 
@@ -310,13 +310,13 @@ Maven dependency:
 </dependency>
 ```
 
-Dùng `javax.jms` theo client 5.x. Broker cần chạy tại `tcp://localhost:61616`, hoặc truyền URL khác bằng argument; tài khoản (nếu cần) lấy từ `BROKER_USER`/`BROKER_PASSWORD`. Queue có tên riêng cho mỗi lần chạy, do đó cần quyền tạo tài nguyên phù hợp; dùng broker thử nghiệm không có consumer khác.
+Uses `javax.jms` per the 5.x client. The broker should run at `tcp://localhost:61616`, or pass another URL via argument; credentials (if needed) come from `BROKER_USER`/`BROKER_PASSWORD`. Each run uses a unique queue name, requiring appropriate resource creation permissions; use a test broker with no competing consumers.
 
-Với phiên bản ActiveMQ Classic client này, phần `ObjectMessage` dùng một allowlist package cụ thể `demo.messaging`. Một số broker cũng kiểm soát deserialization ở phía server và có thể cần cấu hình phù hợp; nếu tổ chức cấm ObjectMessage, **hãy bỏ mục ObjectMessage trong demo và không nới lỏng policy bảo mật**.
+With this ActiveMQ Classic client version, the `ObjectMessage` section uses a specific package allowlist `demo.messaging`. Some brokers also enforce deserialization controls server-side and may need configuration; if your organization forbids ObjectMessage, **omit the ObjectMessage section in the demo rather than relaxing security policies**.
 
-### 7.2. Chương trình producer/consumer hoàn chỉnh
+### 7.2. Complete producer/consumer program
 
-Đặt file `src/main/java/demo/messaging/MessageBodyTypesDemo.java`:
+Create `src/main/java/demo/messaging/MessageBodyTypesDemo.java`:
 
 ```java
 package demo.messaging;
@@ -351,7 +351,7 @@ public final class MessageBodyTypesDemo {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(url);
 
-        // Allowlist cho ObjectMessage legacy; tránh trustAllPackages.
+        // Allowlist for legacy ObjectMessage; avoid trustAllPackages.
         factory.setTrustedPackages(Arrays.asList(
                 "demo.messaging", "java.lang", "java.util"));
 
@@ -397,7 +397,7 @@ public final class MessageBodyTypesDemo {
                             new OrderSnapshot("O-100", 129900L));
                     producer.send(object);
 
-                    session.commit(); // Commit cả năm lần gửi.
+                    session.commit(); // Commit all five sends.
                     connection.start();
 
                     for (int i = 0; i < 5; i++) {
@@ -410,7 +410,7 @@ public final class MessageBodyTypesDemo {
 
                         try {
                             printBody(incoming);
-                            session.commit(); // ACK lần nhận này.
+                            session.commit(); // ACK this receipt.
                         } catch (Exception ex) {
                             session.rollback();
                             throw ex;
@@ -483,11 +483,11 @@ public final class MessageBodyTypesDemo {
 }
 ```
 
-**Dòng xử lý chính:** gửi năm message khác body type tới cùng queue → commit producer transaction → nhận từng message → phân nhánh theo kiểu JMS thực tế → commit sau khi đọc thành công. Các lần `session.commit()` phía consumer ở đây chỉ minh họa xử lý JMS; nếu có database hoặc side effect thật, vẫn phải áp dụng idempotency/transaction design.
+**Main flow:** send five messages of different body types to the same queue → commit producer transaction → receive each message → branch on the actual JMS type → commit after successful read. The consumer-side `session.commit()` calls here only illustrate JMS handling; if a real database or side effect exists, you must still apply idempotency/transaction design.
 
-### 7.3. Điều quan sát được
+### 7.3. What to observe
 
-Với broker thử nghiệm, không có consumer khác và các message có priority mặc định, kết quả đại ý:
+On a test broker with no other consumers and default priorities, output looks roughly like:
 
 ```text
 TextMessage: {"orderId":"O-100","amountMinor":129900}
@@ -497,90 +497,90 @@ StreamMessage: O-100 129900 true
 ObjectMessage: O-100:129900
 ```
 
-`-1` trong kết quả bytes là cách Java in **byte 0xFF có dấu**, không phải lỗi `readBytes()`. Các bài toán binary thường nên hiển thị hex hoặc Base64 cho người vận hành để tránh nhầm.
+`-1` in the bytes output is how Java prints **signed byte 0xFF**, not a `readBytes()` error. Binary troubleshooting tools should usually display hex or Base64 for operators to avoid confusion.
 
-Không sử dụng việc **một producer đơn lẻ** quan sát thứ tự gửi làm bảo đảm thứ tự toàn cục cho toàn hệ thống với nhiều producer, consumer song song, priority và redelivery.
+Do not treat the send order observed from a **single producer** as a global ordering guarantee across a system with multiple producers, concurrent consumers, priorities, and redelivery.
 
-Nếu test ObjectMessage trên broker/client có policy chặn deserialization, đó là **chính sách bảo mật đang hoạt động**; không nên xử lý bằng cách tin cậy mọi package.
+If testing ObjectMessage on a broker/client with deserialization-blocking policies, that is an **active security policy**; do not work around it by trusting all packages.
 
-## 8. Schema evolution: cùng dữ liệu, độ linh hoạt khác nhau
+## 8. Schema evolution: same data, different flexibility
 
-Giả sử sự kiện phiên bản đầu có `orderId` và `amountMinor`; phiên bản tiếp theo thêm `currency`, sau đó thêm danh sách sản phẩm.
+Suppose version 1 of an event has `orderId` and `amountMinor`; the next version adds `currency`, and later adds an item list.
 
-| Kiểu | Thêm `currency` | Thêm `items[]` | Chiến lược tương thích |
+| Type | Adding `currency` | Adding `items[]` | Compatibility strategy |
 |---|---|---|---|
-| TextMessage JSON | Thường thêm property trong object; consumer cũ có thể bỏ qua field | JSON array hỗ trợ tự nhiên | `schemaVersion`, optional/default, JSON Schema, contract tests |
-| BytesMessage Protobuf | Thêm field với tag mới theo quy tắc Protobuf | Repeated field, nested messages | Giữ tag/kiểu ổn định, quản lý schema và generated code |
-| MapMessage | Thêm key có tên mới | Không biểu diễn list object lồng nhau trực tiếp | Chỉ dùng record phẳng; định nghĩa getter type và default |
-| StreamMessage | Append có thể khả thi nếu consumer cũ chỉ đọc prefix, nhưng cần thử | Phải tự đặt encoding và vị trí | Đặt version và parser theo thứ tự cụ thể |
-| ObjectMessage | Thay lớp/serialVersionUID có thể gây lỗi version | Bị ràng buộc Java class graph | Tránh dùng làm contract công khai, lên kế hoạch chuyển format |
+| TextMessage JSON | Usually add property in object; old consumers can ignore unknown fields | JSON array supported natively | `schemaVersion`, optional/default, JSON Schema, contract tests |
+| BytesMessage Protobuf | Add field with new tag per Protobuf rules | Repeated field, nested messages | Keep tags/types stable, manage schemas and generated code |
+| MapMessage | Add a newly named key | Cannot directly represent nested object lists | Use flat records only; define getter types and defaults |
+| StreamMessage | Appending may work if old consumers only read a prefix, but must be tested | Must invent custom encoding and positions | Include version and position-specific parsers |
+| ObjectMessage | Class/serialVersionUID changes can break versions | Bound to Java class graph | Avoid as a public contract; plan format migration |
 
-**Nguyên tắc:** chọn một **schema contract độc lập với việc broker dùng Classic hay Artemis**. Khi cần cross-language hoặc nhiều team cùng cập nhật, ưu tiên format rõ nghĩa, có version và kiểm thử compatibility giữa producer/consumer version.
+**Principle:** choose a **schema contract independent of whether the broker is Classic or Artemis**. When cross-language support or multi-team updates are needed, prefer a clear, versioned format and test compatibility across producer/consumer versions.
 
-### 8.1. Kế hoạch kiểm thử khi thay message type
+### 8.1. Test plan when changing message type
 
-Không nên đổi `MapMessage` sang `TextMessage` mà vẫn dùng chung tên destination rồi giả định consumer cũ hiểu được. Lộ trình an toàn hơn:
+Never switch from `MapMessage` to `TextMessage` while keeping the same destination name and assuming old consumers will cope. A safer rollout path:
 
-1. Định nghĩa schema mới, content type, version và chuyển đổi từ dữ liệu cũ.
-2. Kiểm tra consumer cũ có thể nhận type mới không; thường **không** nếu đang cast cứng.
-3. Nếu không tương thích, dùng destination/topic version mới hoặc adapter được kiểm thử.
-4. Triển khai consumer mới trước, kiểm thử replay/rollback với từng loại bản tin.
-5. Chuyển producer sau khi đã có khả năng đọc; quan sát message format errors và backlog.
-6. Hạn chế trộn hai body type trên một queue khi downstream chưa có dispatcher phân biệt version/type.
+1. Define the new schema, content type, version, and conversion from old data.
+2. Check whether old consumers can receive the new type; usually **no** if they hard-cast.
+3. If incompatible, use a new versioned destination/topic or a tested adapter.
+4. Deploy the new consumer first, testing replay/rollback for each message type.
+5. Switch the producer after read capability is live; monitor message format errors and backlog.
+6. Avoid mixing two body types on the same queue unless downstream already has a version/type-aware dispatcher.
 
-## 9. Chọn nhanh theo tình huống thực tế
+## 9. Quick selection by real-world scenario
 
-| Tình huống | Lựa chọn gợi ý | Vì sao |
+| Scenario | Recommended choice | Why |
 |---|---|---|
-| Java → Node.js/Python, cần JSON dễ debug | **TextMessage + JSON schema** | Dễ tích hợp, có field name, có thể version hóa |
-| Payload binary compact, nhiều thông điệp/giây | **BytesMessage + Protobuf/Avro** | Format rõ ràng, payload compact; cần schema registry/version |
-| Đơn hàng dạng record phẳng, JMS thuần Java | **MapMessage** | Getter có tên và kiểu, không cần parser JSON |
-| Định dạng positional đã được cố định trong legacy | **StreamMessage** | Đọc tuần tự phù hợp với hợp đồng có thứ tự |
-| Hệ thống Java cũ đã dùng Serializable DTO | **ObjectMessage**, giới hạn cho legacy | Phải kiểm soát deserialization, class version và quyền truy cập |
-| File rất lớn hoặc object nhiều MB/GB | **Message tham chiếu tới object storage** | Giảm áp lực bộ nhớ, journal và băng thông broker |
+| Java → Node.js/Python, needing easy-to-debug JSON | **TextMessage + JSON schema** | Easy integration, named fields, versionable |
+| Compact binary payload, high messages/sec | **BytesMessage + Protobuf/Avro** | Explicit format, compact payload; requires schema registry/versioning |
+| Flat order record, pure Java JMS | **MapMessage** | Named and typed getters, no JSON parser needed |
+| Fixed positional format in a legacy system | **StreamMessage** | Sequential reads match an ordered contract |
+| Legacy Java system already using Serializable DTOs | **ObjectMessage**, restricted to legacy | Must control deserialization, class versions, and permissions |
+| Very large files or multi-MB/GB objects | **Reference message pointing to object storage** | Reduces memory, journal, and broker bandwidth pressure |
 
-Nếu phân vân giữa **MapMessage** và **TextMessage JSON** cho một hệ thống mới, tiêu chí quyết định là **có cần đọc từ công nghệ ngoài JMS, có dữ liệu lồng nhau và cần schema tooling hay không**. Nếu có, JSON hoặc binary schema thường là lựa chọn linh hoạt hơn.
+If deciding between **MapMessage** and **TextMessage JSON** for a new system, the deciding factors are **whether non-JMS technologies need to read it, whether nested data exists, and whether schema tooling is required**. If yes, JSON or a binary schema format is generally more flexible.
 
-## 10. Lỗi thường gặp và cách kiểm tra
+## 10. Common errors and how to verify
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `ClassCastException` khi nhận | Consumer giả định sai subtype `Message` | Kiểm tra `instanceof`/body type và thống nhất contract |
-| `MessageFormatException` | `StreamMessage` đọc sai thứ tự, hoặc đọc sai kiểu theo JMS conversion | Kiểm tra field order, schema version và kiểu getter |
-| `MessageEOFException` | Đọc vượt body của Bytes/Stream | Dùng framing rõ ràng, chặn đọc quá số trường |
-| JSON parse lỗi | TextMessage chứa plain text hoặc schema khác | Kiểm tra `contentType` property, schemaVersion và payload mẫu |
-| Selector không lọc theo trường body | Body không phải message property | Đặt property cần filter ngay khi publish |
-| Đọc binary ra text bị lỗi ký tự | Producer/consumer không thống nhất charset/body section | Chốt binary format, UTF-8 policy hoặc Protobuf decoder |
-| ObjectMessage bị từ chối | Package/class không được tin cậy hoặc class không tồn tại | Xem policy, allowlist chặt; không bật trust-all |
-| Consumer cũ không hiểu field mới | Schema evolution sai hoặc đổi body type | Contract test, thêm version và xử lý fallback |
-| Message quá lớn gây chậm/OOM | Cấp phát trọn payload, broker paging hoặc consumer parse quá tải | Đặt giới hạn message, streaming phù hợp hoặc pointer tới object storage |
+| `ClassCastException` on receive | Consumer assumed wrong `Message` subtype | Check `instanceof`/body type and align contract |
+| `MessageFormatException` | `StreamMessage` read out of order, or invalid JMS type conversion | Verify field order, schema version, and getter types |
+| `MessageEOFException` | Read past the end of Bytes/Stream body | Use explicit framing and avoid reading beyond field count |
+| JSON parse error | TextMessage contains plain text or a different schema | Check `contentType` property, `schemaVersion`, and sample payloads |
+| Selector fails to filter by body field | Body is not a message property | Set filterable properties when publishing |
+| Binary decoded as garbled text | Producer/consumer disagree on charset/body section | Lock down binary format, UTF-8 policy, or Protobuf decoder |
+| ObjectMessage rejected | Package/class untrusted or class missing | Review policy, narrow allowlist; never enable trust-all |
+| Old consumer fails on new field | Bad schema evolution or body-type change | Run contract tests, version schemas, handle fallbacks |
+| Oversized message causes slowdown/OOM | Allocating full payload, broker paging, or heavy consumer parsing | Set message limits, stream appropriately, or point to object storage |
 
-### 10.1. Bảng kiểm thử đầu cuối tối thiểu
+### 10.1. Minimum end-to-end test checklist
 
-- **Kiểu chính xác:** gửi lần lượt cả năm subtype; receiver không cast sai.
-- **Boundary:** text rỗng/null, `MapMessage` field thiếu, binary rỗng, StreamMessage thiếu field, ObjectMessage class thay đổi.
-- **Dữ liệu quốc tế:** Unicode tiếng Việt trong Text/Map/Stream; xác nhận không mất ký tự.
-- **Version:** producer v1/v2 tương tác với consumer v1/v2 theo ma trận compatibility.
-- **Giới hạn tài nguyên:** message gần size limit, timeout parse, memory của consumer.
-- **Interoperability:** JSON/Protobuf từ client ngoài Java nếu dự án yêu cầu; thử cả Artemis và Classic theo protocol thực tế.
-- **Bảo mật:** dữ liệu nhạy cảm không in log nguyên payload; ObjectMessage không bypass deserialize allowlist.
+- **Exact types:** send each of the five subtypes in turn; receiver never mis-casts.
+- **Boundaries:** empty/null text, missing `MapMessage` field, empty binary, missing `StreamMessage` field, changed `ObjectMessage` class.
+- **International data:** Vietnamese Unicode in Text/Map/Stream; verify no character loss.
+- **Versions:** v1/v2 producers interacting with v1/v2 consumers across a compatibility matrix.
+- **Resource limits:** messages near size limit, parse timeouts, consumer memory.
+- **Interoperability:** JSON/Protobuf from non-Java clients if required; test both Artemis and Classic over actual protocols.
+- **Security:** sensitive data not logged in full payloads; ObjectMessage never bypasses deserialization allowlist.
 
-## 11. Câu hỏi vận dụng
+## 11. Practice questions
 
-1. Vì sao gửi JSON trong `TextMessage` không khiến JMS selector lọc được `orderId` nằm trong JSON?
-2. Hai BytesMessage cùng hiển thị text “xin chào” khi decode thủ công, nhưng một bên dùng `writeUTF`, bên kia `writeBytes(UTF_8)`. Format on-wire/body có tương đương không?
-3. Một MapMessage có `amountMinor` kiểu `long` và consumer cũ đọc bằng `getString`. Rủi ro của ép kiểu ngầm là gì? Nên xác định contract ra sao?
-4. Một StreamMessage v2 chèn một field mới trước `amountMinor`. Consumer v1 có thể gặp lỗi gì?
-5. Vì sao `serialVersionUID=1L` không bảo đảm ObjectMessage được dùng an toàn và tương thích giữa hai ứng dụng Java?
-6. Thiết kế một event `InventoryReserved` cần nhiều dòng item và được Python đọc: chọn loại JMS body nào, schema version và application properties gì?
-7. Khi migration từ Classic sang Artemis, cần xác minh điều gì nếu consumer mới đọc message qua AMQP 1.0 thay vì OpenWire, đặc biệt với MapMessage và ObjectMessage?
+1. Why does sending JSON in a `TextMessage` not let a JMS selector filter on `orderId` inside the JSON?
+2. Two `BytesMessage` instances both show "xin chào" when decoded manually, but one used `writeUTF` while the other used `writeBytes(UTF_8)`. Are their on-wire/body formats equivalent?
+3. A `MapMessage` has `amountMinor` as `long` and an old consumer reads it via `getString`. What are the risks of implicit coercion, and how should the contract specify it?
+4. A `StreamMessage` v2 inserts a new field before `amountMinor`. What errors might a v1 consumer encounter?
+5. Why does `serialVersionUID=1L` not guarantee `ObjectMessage` is safe and compatible between two Java applications?
+6. Design an `InventoryReserved` event requiring multiple line items and read by Python: which JMS body type, schema version, and application properties do you choose?
+7. When migrating from Classic to Artemis, what must you verify if a new consumer reads messages over AMQP 1.0 instead of OpenWire, especially for `MapMessage` and `ObjectMessage`?
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/) — định nghĩa `Message` và các body subtype, mode đọc/ghi, chuyển đổi kiểu và acknowledgment API.
-- [Apache ActiveMQ Classic — JMS](https://activemq.apache.org/components/classic/documentation/jms) — khả năng JMS của ActiveMQ Classic.
-- [Apache ActiveMQ Artemis — Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html) — client JMS/Jakarta và kết nối.
-- [Apache ActiveMQ Classic — ObjectMessage security](https://activemq.apache.org/components/classic/documentation/objectmessage) — cơ chế trusted packages khi deserialize ObjectMessage.
-- [Apache ActiveMQ Artemis — AMQP](https://artemis.apache.org/components/artemis/documentation/latest/amqp.html) — mapping/tích hợp khi client không chỉ nói Artemis Core.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/) — defines `Message` and body subtypes, read/write modes, type conversions, and acknowledgment APIs.
+- [Apache ActiveMQ Classic — JMS](https://activemq.apache.org/components/classic/documentation/jms) — JMS capabilities of ActiveMQ Classic.
+- [Apache ActiveMQ Artemis — Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html) — JMS/Jakarta clients and connections.
+- [Apache ActiveMQ Classic — ObjectMessage security](https://activemq.apache.org/components/classic/documentation/objectmessage) — trusted-packages mechanism for deserializing ObjectMessage.
+- [Apache ActiveMQ Artemis — AMQP](https://artemis.apache.org/components/artemis/documentation/latest/amqp.html) — mapping/integration when clients do not speak only Artemis Core.
 
-**Ghi nhớ:** **TextMessage** phù hợp text/JSON có schema; **BytesMessage** thích hợp binary format đã định nghĩa rõ; **MapMessage** là record phẳng có tên trường; **StreamMessage** là dãy field theo thứ tự; **ObjectMessage** ràng buộc vào Java serialization và cần kiểm soát bảo mật nghiêm ngặt. Khi chọn kiểu body, ưu tiên **hợp đồng dữ liệu và khả năng nâng cấp** hơn sự tiện tay của API.
+**Takeaway:** **TextMessage** fits schema-backed text/JSON; **BytesMessage** suits well-defined binary formats; **MapMessage** represents flat named-field records; **StreamMessage** is an ordered sequence of fields; **ObjectMessage** couples you to Java serialization and requires strict security controls. When choosing a body type, prioritize **data contract clarity and evolvability** over API convenience.

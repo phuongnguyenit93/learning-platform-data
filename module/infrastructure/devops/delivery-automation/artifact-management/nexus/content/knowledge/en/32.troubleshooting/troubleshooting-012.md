@@ -1,134 +1,134 @@
-# Thu thập thông tin phiên bản, yêu cầu lỗi và nhật ký để tái hiện
+# Gathering Version, Failing Request, and Log Details for Reproduction
 
-Khi Nexus Repository gặp lỗi, một thông báo như `401`, `502`, `Connection reset` hoặc `Blob not found` chưa đủ để xác định nguyên nhân. Cùng một biểu hiện có thể xuất phát từ cấu hình repository, quyền truy cập, client, proxy mạng, cơ sở dữ liệu hoặc trạng thái của node Nexus. Muốn xử lý có căn cứ, cần ghi lại phiên bản và môi trường đang chạy, mô tả chính xác yêu cầu gây lỗi, rồi đối chiếu nhật ký của các thành phần trong cùng một khoảng thời gian.
+When Nexus Repository throws an error, a bare message like `401`, `502`, `Connection reset`, or `Blob not found` is not enough to identify the root cause. The same symptom can arise from repository configuration, permissions, clients, network proxies, databases, or Nexus node state. To troubleshoot on solid evidence, record the running version and environment, describe the exact failing request, and correlate component logs across the same time window.
 
-Bài này hướng dẫn tạo một bộ thông tin sự cố đủ để một kỹ sư khác hiểu bối cảnh và thử tái hiện lỗi. Phạm vi áp dụng là vận hành Sonatype Nexus Repository để lưu trữ, proxy và phân phối artifact trong chuỗi build, kiểm thử và phát hành.
+This article guides you through assembling an incident bundle thorough enough for another engineer to understand the context and attempt reproduction. Its scope covers operating Sonatype Nexus Repository to store, proxy, and distribute artifacts across build, test, and release pipelines.
 
-## Mục tiêu thu thập
+## Collection Objectives
 
-Một báo cáo có thể tái hiện lỗi cần trả lời được năm câu hỏi:
+A reproducible incident report must answer five questions:
 
-1. **Hệ thống nào đang gặp lỗi?** Phiên bản Nexus, cách triển khai, runtime, hệ điều hành, cấu trúc node và các thành phần trung gian.
-2. **Yêu cầu nào thất bại?** Client nào gửi yêu cầu, thao tác gì, tới repository nào, với artifact hoặc đường dẫn nào.
-3. **Lỗi xảy ra khi nào và ở phạm vi nào?** Thời điểm có múi giờ, tần suất, số repository, số người dùng hoặc pipeline bị ảnh hưởng.
-4. **Hệ thống ghi nhận điều gì?** Mã HTTP, thời gian xử lý, request log, application log và log của proxy hoặc client liên quan.
-5. **Có thể lặp lại lỗi bằng những bước nào?** Điều kiện ban đầu, câu lệnh hoặc thao tác, kết quả mong đợi và kết quả thực tế.
+1. **Which system is failing?** Nexus version, deployment method, runtime, OS, node topology, and intermediary components.
+2. **Which request failed?** Which client sent it, what operation, to which repository, and for which artifact or path.
+3. **When and at what scope did it occur?** Timestamp with timezone, frequency, and how many repositories, users, or pipelines are affected.
+4. **What did the system record?** HTTP status, processing duration, request logs, application logs, and relevant proxy or client logs.
+5. **How can the error be repeated?** Preconditions, commands or steps, expected result, and actual result.
 
-Thu thập thông tin theo nguyên tắc đủ dùng, có mốc thời gian thống nhất và bảo vệ bí mật. Không gửi mật khẩu, token, cookie, private key, nội dung file cấu hình chứa thông tin xác thực hoặc artifact nội bộ ra kênh không được phép.
+Collect information on a sufficient-detail basis with unified timestamps while protecting secrets. Never send passwords, tokens, cookies, private keys, credentialed config files, or internal artifacts over unauthorized channels.
 
-## 1. Ghi nhận bối cảnh và phạm vi ảnh hưởng
+## 1. Record Context and Blast Radius
 
-Trước khi đọc log, hãy tạo một bản ghi sự cố ngắn. Dùng thời gian ISO 8601 kèm múi giờ, tốt nhất quy đổi thêm sang UTC để đối chiếu giữa Nexus, client và các máy chủ khác.
+Before diving into logs, draft a brief incident record. Use ISO 8601 timestamps with timezone, ideally also converted to UTC for cross-referencing across Nexus, clients, and other servers.
 
-| Trường | Nội dung cần ghi |
+| Field | Information to Record |
 |---|---|
-| Mã sự cố | Mã ticket hoặc mã tham chiếu nội bộ |
-| Môi trường | Development, staging, production hoặc môi trường tương ứng |
-| Thời điểm | Lần đầu thấy lỗi, lần gần nhất và khoảng thời gian tái diễn; ghi rõ múi giờ |
-| Phạm vi | Một người dùng, một client, một repository, một định dạng hay toàn hệ thống |
-| Ảnh hưởng | Upload, download, resolve dependency, Docker pull/push, tác vụ nền hoặc phát hành bị gián đoạn |
-| Mức độ lặp lại | Luôn xảy ra, thỉnh thoảng, theo tải hoặc chỉ sau một thay đổi |
-| Thay đổi gần đây | Nâng cấp Nexus, đổi quyền, đổi chứng thư, cập nhật proxy, thay đổi DNS, storage hoặc pipeline |
+| Incident ID | Ticket ID or internal reference code |
+| Environment | Development, staging, production, or equivalent |
+| Timestamps | First seen, last seen, and recurrence window; state timezone explicitly |
+| Scope | Single user, single client, single repository, single format, or system-wide |
+| Impact | Disrupted uploads, downloads, dependency resolution, Docker pull/push, background tasks, or releases |
+| Reproducibility | Always, intermittent, load-dependent, or only after a change |
+| Recent changes | Nexus upgrade, permission change, cert renewal, proxy update, DNS, storage, or pipeline changes |
 
-Mô tả triệu chứng bằng dữ kiện quan sát được. Ví dụ: “Pipeline `release-api` nhận HTTP 502 khi tải `com.example:api:2.4.1` từ Maven group repository; lỗi bắt đầu lúc 09:15 UTC sau khi thay đổi cấu hình reverse proxy.” Cách mô tả này hữu ích hơn câu “Nexus bị chậm” vì nó xác định được thao tác, đối tượng và mốc thời gian.
+Describe symptoms using observable facts. For example: "Pipeline `release-api` receives HTTP 502 downloading `com.example:api:2.4.1` from the Maven group repository; errors started at 09:15 UTC after a reverse proxy configuration change." This is far more actionable than "Nexus is slow" because it pinpoints operation, target, and timeline.
 
-Ghi rõ số lượng đối tượng bị ảnh hưởng. Nếu chỉ một repository gặp lỗi, nêu tên và loại repository. Nếu nhiều repository cùng lỗi, xác định chúng có dùng chung blob store, proxy remote, group repository, node hoặc đường mạng hay không.
+Note the count of affected objects. If one repository fails, state its exact name and type. If multiple repositories fail together, check whether they share a blob store, proxy remote, group repository, node, or network path.
 
-## 2. Thu thập phiên bản và cấu hình môi trường
+## 2. Gather Version and Environment Configuration
 
-Phiên bản là dữ kiện bắt buộc vì hành vi, giao diện, REST API, plugin và cách lưu log có thể thay đổi giữa các bản Nexus Repository. Không chỉ ghi “Nexus 3”; hãy lấy số phiên bản và build chính xác.
+Version is mandatory because behavior, UI, REST APIs, plugins, and logging layout change between Nexus Repository releases. Never write just "Nexus 3"; capture the exact version and build number.
 
-| Nhóm | Thông tin cần ghi | Cách xác minh gợi ý |
+| Category | Details to Record | Suggested Verification |
 |---|---|---|
-| Nexus Repository | Phiên bản đầy đủ, build, edition hoặc loại giấy phép nếu liên quan | Trang System Information/Support trong giao diện quản trị nếu phiên bản cung cấp; đối chiếu banner khởi động hoặc thông tin gói triển khai |
-| Cách triển khai | Cài trực tiếp, package, container, Kubernetes hoặc nền tảng khác | Ghi manifest/deployment đã triển khai, image tag và image digest; che thông tin bí mật |
-| Java runtime | Nhà cung cấp, phiên bản Java và các tham số JVM liên quan | Xác minh runtime thực tế của tiến trình Nexus; `java -version` trên shell chỉ có giá trị nếu đó là Java mà tiến trình đang dùng |
-| Hệ điều hành | Bản phân phối, phiên bản, kernel hoặc phiên bản Windows | Lấy từ máy/container host theo kiến trúc triển khai |
-| Cơ sở dữ liệu | Loại, phiên bản, trạng thái kết nối và dấu hiệu lỗi nếu dùng dịch vụ DB riêng | Dựa trên cấu hình triển khai và log của thành phần DB; không suy đoán loại DB chỉ từ phiên bản Nexus |
-| Cấu trúc hệ thống | Standalone hay nhiều node, số node, load balancer, reverse proxy, ingress | Ghi sơ đồ luồng yêu cầu và node thực sự xử lý request lỗi |
-| Plugin | Tên và phiên bản plugin có liên quan | Ghi danh sách từ giao diện hoặc cơ chế quản trị phù hợp với phiên bản |
-| Storage | Loại blob store, dung lượng còn trống, trạng thái mount và nơi lưu dữ liệu | Kiểm tra ở mức vận hành; không sao chép dữ liệu blob hoặc cấu hình bí mật vào báo cáo |
+| Nexus Repository | Full version, build, edition, or license tier if relevant | System Information/Support page in admin UI if provided by version; check startup banner or deployment package info |
+| Deployment method | Direct install, package, container, Kubernetes, or other platform | Record deployed manifest/deployment, image tag, and image digest; redact secrets |
+| Java runtime | Vendor, Java version, and relevant JVM flags | Verify the actual runtime used by the Nexus process; shell `java -version` only counts if that is the binary the process runs |
+| Operating system | Distro, version, kernel, or Windows build | Collect from host/container per deployment architecture |
+| Database | Type, version, connection state, and error signs if using external DB | Check deployment config and DB logs; do not infer DB type solely from Nexus version |
+| System topology | Standalone or multi-node, node count, load balancer, reverse proxy, ingress | Map request path and exact node handling the failing request |
+| Plugins | Relevant plugin names and versions | Capture list from UI or version-appropriate admin tools |
+| Storage | Blob store type, free space, mount state, and data paths | Inspect at operational level; never copy raw blob data or secret configs into reports |
 
-Với container, ghi image tag và digest đang chạy thay vì chỉ ghi tag trong file cấu hình. Với Kubernetes, ghi namespace, deployment/stateful workload, pod hoặc node liên quan và thời điểm pod được tạo lại. Với hệ thống nhiều node, ghi phiên bản và định danh từng node; một node cũ còn nằm sau load balancer có thể khiến lỗi chỉ xuất hiện theo từng request.
+For containers, record the running image tag and digest rather than only reading a tag in config files. For Kubernetes, record namespace, deployment/stateful workload, relevant pod or node, and pod restart timestamps. In multi-node clusters, record each node's version and ID; a stale node still sitting behind a load balancer can cause per-request failures.
 
-Ngoài phiên bản nền tảng, cần ghi cấu hình liên quan trực tiếp đến đường đi của request:
+Beyond platform versions, record configuration directly tied to the request path:
 
-- Repository name, format và loại hosted, proxy hay group; trạng thái online/offline.
-- Blob store được repository sử dụng và tình trạng dung lượng.
-- Với proxy repository: hostname của remote, trạng thái kết nối, chính sách cache và thời điểm kiểm tra gần nhất. Không ghi username, password hoặc token.
-- Với group repository: thứ tự thành viên và repository nào được client truy cập.
-- Cơ chế xác thực và phân quyền liên quan: anonymous access, role, privilege hoặc content selector. Chỉ ghi tên vai trò/quyền và danh tính đã được ẩn danh; không ghi thông tin đăng nhập.
-- Chính sách routing, cleanup, retention hoặc task nền nếu chúng có liên quan đến thời điểm xảy ra lỗi.
-- Thông tin TLS cần thiết để chẩn đoán như subject, issuer, SAN, thời hạn và fingerprint chứng thư công khai. Không gửi private key.
+- Repository name, format, and hosted/proxy/group type; online/offline state.
+- Blob store used by the repository and its capacity status.
+- For proxy repositories: remote hostname, connection status, cache policy, and last check time. Never include usernames, passwords, or tokens.
+- For group repositories: member order and which repository the client targets.
+- Relevant authentication and authorization: anonymous access, roles, privileges, or content selectors. Record only role/privilege names and anonymized identities; never record credentials.
+- Routing rules, cleanup, retention policies, or background tasks if relevant to the incident window.
+- Diagnostic TLS details such as subject, issuer, SAN, validity dates, and public certificate fingerprint. Never send private keys.
 
-Không cần chép toàn bộ cấu hình Nexus vào ticket. Chỉ trích xuất phần liên quan, loại bỏ secret và ghi rõ nguồn cũng như thời điểm lấy dữ liệu.
+Do not paste the entire Nexus configuration into a ticket. Extract only relevant sections, redact secrets, and record source and collection timestamp.
 
-## 3. Mô tả yêu cầu gây lỗi
+## 3. Describe the Failing Request
 
-Một request cần được mô tả đủ cụ thể để tái tạo đúng đường xử lý. Hãy ghi các trường sau nếu có:
+A request must be specified clearly enough to reproduce the exact processing path. Record these fields when available:
 
-| Trường | Ví dụ hoặc hướng dẫn |
+| Field | Example or Guidance |
 |---|---|
-| Thời điểm | `2026-11-30T03:15:22Z` |
-| Client | Maven, npm, Docker, curl, CI runner hoặc công cụ khác |
-| Phiên bản client | Ví dụ kết quả `mvn -version`, `npm --version` hoặc `docker version` |
-| Thao tác | Resolve, download, upload/deploy, Docker pull/push, xóa hoặc chạy task |
-| Repository | Tên repository và loại hosted/proxy/group |
-| Artifact | Maven coordinates, package name/version, image name/tag hoặc đường dẫn tương ứng |
-| HTTP | Method, status code, thời gian phản hồi và request/correlation ID nếu có |
-| Kết quả | Thông báo lỗi nguyên văn sau khi đã loại bỏ thông tin bí mật |
-| Phạm vi client | Một máy, một runner, một mạng hay mọi client |
+| Timestamp | `2026-11-30T03:15:22Z` |
+| Client | Maven, npm, Docker, curl, CI runner, or other tool |
+| Client version | e.g., output of `mvn -version`, `npm --version`, or `docker version` |
+| Operation | Resolve, download, upload/deploy, Docker pull/push, delete, or task execution |
+| Repository | Repository name and hosted/proxy/group type |
+| Artifact | Maven coordinates, package name/version, image name/tag, or exact path |
+| HTTP | Method, status code, response duration, and request/correlation ID if present |
+| Result | Verbatim error message with secrets removed |
+| Client scope | Single machine, single runner, single network, or all clients |
 
-Với Maven, ghi command đã chạy, phiên bản Maven và JDK, `pom.xml` hoặc phần cấu hình repository có liên quan đã được làm sạch secret. Nếu dùng debug output như `mvn -X`, chỉ thu thập cho lần tái hiện có kiểm soát và rà soát trước khi chia sẻ vì output có thể chứa URL nội bộ, đường dẫn hoặc dữ liệu nhạy cảm.
+For Maven, record the exact command run, Maven and JDK versions, and relevant `pom.xml` or repository settings sanitized of secrets. If collecting debug output like `mvn -X`, capture it only for a controlled reproduction and review before sharing because output can reveal internal URLs, paths, or sensitive data.
 
-Với npm, ghi phiên bản Node.js/npm, lệnh thực hiện và registry URL đã bỏ thông tin xác thực. Không đính kèm nguyên file `.npmrc`; file này có thể chứa token. Với Docker, ghi phiên bản client, image name/tag, registry hostname và thao tác pull/push; không đính kèm cấu hình đăng nhập của Docker.
+For npm, record Node.js/npm versions, exact command, and registry URL without credentials. Never attach a raw `.npmrc` file; it can contain tokens. For Docker, record client version, image name/tag, registry hostname, and pull/push action; never attach Docker auth configs.
 
-Nếu cần ghi lại HTTP request, chỉ lưu các header phục vụ chẩn đoán đã được cho phép, chẳng hạn `User-Agent`, `Content-Type`, `Accept` hoặc request ID. Luôn loại bỏ `Authorization`, `Cookie`, token, API key và các header nội bộ có thể chứa bí mật. Với URL, loại bỏ userinfo, query parameter nhạy cảm và signed URL trước khi đưa vào báo cáo.
+If capturing HTTP requests, include only approved diagnostic headers such as `User-Agent`, `Content-Type`, `Accept`, or request IDs. Always strip `Authorization`, `Cookie`, tokens, API keys, and internal headers that may hold secrets. In URLs, strip userinfo, sensitive query parameters, and signed URLs before adding them to reports.
 
-Ghi riêng **kết quả mong đợi** và **kết quả thực tế**. Ví dụ: “Mong đợi: client tải được artifact `2.4.1` với HTTP 200. Thực tế: nhận HTTP 401 trong 1,2 giây; cùng client tải artifact công khai từ repository khác thành công.” Sự so sánh này giúp khoanh vùng xác thực, phân quyền hoặc cấu hình repository.
+Record **expected result** and **actual result** separately. Example: "Expected: client downloads artifact `2.4.1` with HTTP 200. Actual: receives HTTP 401 in 1.2s; same client downloads public artifacts from another repository fine." This comparison helps isolate authentication, authorization, or repository configuration.
 
-## 4. Thu thập log phía Nexus và các thành phần liên quan
+## 4. Collect Nexus and Related Component Logs
 
-Đối với Nexus Repository 3, thư mục log thường nằm dưới thư mục dữ liệu Nexus, tại `$data-dir/log`. Trong triển khai container, thư mục dữ liệu thường được mount vào `/nexus-data`, nhưng cần xác minh volume thực tế của môi trường. Vị trí và tên log có thể khác theo phiên bản hoặc cách triển khai.
+For Nexus Repository 3, the log directory usually resides under the Nexus data directory at `$data-dir/log`. In container deployments, the data directory is typically mounted at `/nexus-data`, though you must verify your environment's actual volume. Log paths and filenames can vary by version or installation method.
 
-Hai file thường cần kiểm tra là:
+Two files commonly examined are:
 
-| Log | Vai trò khi điều tra |
+| Log | Role in Investigation |
 |---|---|
-| `nexus.log` | Sự kiện và lỗi ở phía ứng dụng, exception, stack trace, hoạt động nền và thông tin vận hành được ghi bởi Nexus |
-| `request.log` | Dấu vết request HTTP như đường dẫn, method, mã phản hồi và thông tin request theo cấu hình log của phiên bản |
+| `nexus.log` | Application-side events and errors, exceptions, stack traces, background jobs, and operational messages logged by Nexus |
+| `request.log` | HTTP request trace including path, method, response code, and request fields per your version's logging configuration |
 
-Hãy xác minh file nào thực sự tồn tại trong môi trường. Không giả định mọi phiên bản đều có cùng tập log hoặc cùng định dạng. Một số thông tin có thể được ghi ra standard output hoặc được hệ thống triển khai chuyển tiếp sang nền tảng tập trung.
+Verify which files actually exist in your environment. Do not assume every version uses the exact same log set or format. Some logs may go to standard output or be forwarded to a centralized logging platform.
 
-### Quy trình lấy log
+### Log Collection Workflow
 
-1. Ghi lại thời điểm bắt đầu và kết thúc của lỗi, bao gồm múi giờ. Chuyển mốc thời gian sang UTC để đối chiếu giữa các hệ thống.
-2. Xác định node Nexus xử lý request. Nếu có load balancer hoặc nhiều node, dùng request ID, thời điểm, đường dẫn và thông tin mạng được phép để tìm đúng node.
-3. Lấy đoạn `request.log` quanh thời điểm lỗi để xác định request, status code và thời gian xử lý nếu log có trường này.
-4. Tìm cùng khoảng thời gian trong `nexus.log` để xem exception hoặc lỗi nội bộ tương ứng. Giữ cả một khoảng trước và sau lỗi để thấy nguyên nhân dẫn đến sự kiện.
-5. Nếu request đi qua reverse proxy, ingress, load balancer hoặc API gateway, lấy access/error log tương ứng. Đối chiếu status ở từng chặng để xác định thành phần nào tạo ra phản hồi lỗi.
-6. Nếu lỗi liên quan đến proxy repository, kiểm tra thêm khả năng truy cập remote repository, DNS, TLS và log của proxy/network theo quyền truy cập.
-7. Nếu lỗi liên quan đến storage hoặc database, thu thập log và chỉ số sức khỏe của thành phần đó trong cùng khoảng thời gian.
-8. Ghi tên file, node nguồn, khoảng thời gian, múi giờ, thời điểm sao chép và người thu thập. Giữ bản gốc ở nơi được kiểm soát truy cập.
+1. Record the error's start and end timestamps with timezone. Convert timestamps to UTC for cross-system correlation.
+2. Identify the Nexus node that handled the request. With a load balancer or multiple nodes, use request ID, timestamp, path, and permitted network metadata to pinpoint the right node.
+3. Extract `request.log` around the failure timestamp to verify request, status code, and duration if logged.
+4. Search the same time window in `nexus.log` for corresponding exceptions or internal errors. Retain buffer lines before and after the error to capture leading causes.
+5. If requests pass through a reverse proxy, ingress, load balancer, or API gateway, collect matching access/error logs. Compare status codes per hop to determine which component generated the error response.
+6. If the issue involves a proxy repository, also inspect remote reachability, DNS, TLS, and proxy/network logs as permitted.
+7. If the issue involves storage or database, collect logs and health metrics for that component over the same window.
+8. Record filename, source node, time window, timezone, collection timestamp, and collector. Store unredacted originals in access-controlled locations.
 
-Ví dụ trên Linux để liệt kê log và tìm các dòng có dấu hiệu lỗi:
+Linux example to list logs and search for error lines:
 
 ```bash
-# Thay đường dẫn bằng data directory thực tế của Nexus.
+# Replace path with the actual Nexus data directory.
 NEXUS_DATA=/nexus-data
 
 ls -lah "$NEXUS_DATA/log"
 grep -n -E 'ERROR|WARN|Exception|Caused by' "$NEXUS_DATA/log/nexus.log"
 ```
 
-Ví dụ lấy log từ container Docker trong một khoảng thời gian gần đây:
+Example collecting recent logs from a Docker container:
 
 ```bash
-# Thay nexus bằng tên container thực tế.
+# Replace nexus with the actual container name.
 docker logs --since 15m --timestamps nexus > nexus-container.log 2>&1
 ```
 
-Trên PowerShell, có thể xem các file và một phần cuối của log như sau:
+In PowerShell, inspect files and tail the log as follows:
 
 ```powershell
 $NexusData = 'D:\nexus-data'
@@ -136,47 +136,47 @@ Get-ChildItem (Join-Path $NexusData 'log')
 Get-Content (Join-Path $NexusData 'log\nexus.log') -Tail 500
 ```
 
-Các lệnh trên chỉ giúp tìm và thu thập dữ liệu ban đầu. Chúng không thay thế việc lọc theo đúng mốc thời gian, node và request cụ thể. Trước khi gửi log, rà soát để loại bỏ token, cookie, thông tin xác thực, dữ liệu người dùng và đường dẫn nhạy cảm theo chính sách của tổ chức. Không chỉnh sửa bản gốc; tạo một bản đã làm sạch riêng và ghi rõ việc làm sạch trong manifest.
+These commands only aid initial discovery and collection. They do not replace filtering by exact timestamp, node, and specific request. Before sharing logs, scrub tokens, cookies, credentials, user data, and sensitive paths per organizational policy. Never alter original files; create a separate redacted copy and note the redaction in a manifest.
 
-### Khi log thông thường chưa đủ
+### When Standard Logs Are Insufficient
 
-Với lỗi treo, timeout hoặc hiệu năng bất thường, có thể cần thêm thread dump, số liệu CPU/RAM, thời gian GC, số lượng kết nối, dung lượng đĩa hoặc chỉ số của database. Chỉ lấy dump theo quy trình vận hành đã được phê duyệt vì thao tác chẩn đoán có thể tạo tải hoặc làm lộ dữ liệu trong bộ nhớ. Heap dump có thể rất lớn và chứa thông tin nhạy cảm; chỉ tạo khi có lý do cụ thể, lưu ở vị trí hạn chế truy cập và xử lý theo chính sách lưu giữ.
+For hangs, timeouts, or abnormal performance, you may also need thread dumps, CPU/RAM figures, GC pauses, connection counts, disk space, or database metrics. Capture dumps only under approved operational procedures because diagnostic collection can add load or expose in-memory secrets. Heap dumps can be huge and contain sensitive data; generate them only with specific justification, store them in restricted locations, and follow retention policies.
 
-Không khởi động lại Nexus, xóa cache, chạy cleanup hoặc thay đổi quyền trước khi ghi nhận bằng chứng ban đầu, trừ khi cần hành động khẩn cấp để khôi phục dịch vụ. Nếu đã phải thực hiện, ghi chính xác thao tác và thời điểm vì chúng có thể làm thay đổi dấu vết của lỗi.
+Do not restart Nexus, clear caches, run cleanup, or alter permissions before capturing initial evidence, unless emergency action is required to restore service. If emergency changes were already taken, record exact actions and timestamps because they can alter the error trail.
 
-## 5. Lập các bước tái hiện có thể lặp lại
+## 5. Write Repeatable Reproduction Steps
 
-Một mô tả tái hiện tốt cho phép người khác chạy lại cùng thao tác trong môi trường kiểm soát và so sánh kết quả. Hãy viết theo trình tự:
+A solid reproduction description lets another engineer rerun the same steps in a controlled environment and compare results. Order steps sequentially:
 
-1. **Điều kiện ban đầu:** môi trường, phiên bản Nexus/client, trạng thái repository, danh tính hoặc role thử nghiệm, artifact mẫu và điều kiện mạng.
-2. **Điểm bắt đầu:** URL repository hoặc tên repository, thư mục làm việc và trạng thái cache nếu có liên quan.
-3. **Thao tác:** ghi từng lệnh hoặc từng bước trên giao diện, bao gồm tham số có ảnh hưởng đến kết quả. Thay secret bằng placeholder như `<TOKEN_DA_AN>`; không đưa secret thật vào tài liệu.
-4. **Kết quả mong đợi:** status code, artifact được tải/đẩy thành công, checksum hoặc trạng thái task mong muốn.
-5. **Kết quả thực tế:** thông báo lỗi, status code, thời gian, request ID và phần log tương ứng.
-6. **Tần suất:** số lần thử, số lần lỗi và điều kiện khiến lỗi xuất hiện hoặc biến mất.
-7. **Đối chứng:** thử cùng thao tác với repository/client/mạng khác trong phạm vi được phép để xác định khác biệt.
+1. **Preconditions:** environment, Nexus/client versions, repository state, test identity or role, sample artifact, and network conditions.
+2. **Starting point:** repository URL or name, working directory, and cache state if relevant.
+3. **Actions:** list each CLI command or UI step, including options affecting behavior. Replace secrets with placeholders like `<REDACTED_TOKEN>`; never include real secrets in documentation.
+4. **Expected result:** status code, successful artifact download/upload, checksum, or expected task state.
+5. **Actual result:** error message, status code, duration, request ID, and matching log excerpt.
+6. **Frequency:** attempt count, failure count, and conditions causing the error to appear or disappear.
+7. **Control test:** repeat the same operation against a different permitted repository/client/network to isolate differences.
 
-Giữ mỗi lần thử chỉ thay đổi một yếu tố. Ví dụ, khi điều tra lỗi Maven deploy, trước hết xác nhận client đang gửi tới đúng hosted repository, sau đó kiểm tra role có quyền deploy vào repository đó. Nếu đổi đồng thời role, URL và cấu hình proxy, kết quả thử nghiệm sẽ khó xác định yếu tố gây ra khác biệt.
+Change only one variable per test. For example, when investigating a Maven deploy failure, first confirm the client targets the right hosted repository, then verify the role has deploy permission on that repository. Changing role, URL, and proxy configuration simultaneously makes it impossible to tell which factor caused the change.
 
-Ưu tiên tái hiện bằng artifact thử nghiệm không chứa dữ liệu nhạy cảm và trên staging hoặc repository kiểm thử. Không lặp lại upload/delete hoặc thay đổi cấu hình trên production nếu thao tác có thể gây tác động tới dữ liệu đang được sử dụng.
+Prefer reproducing with non-sensitive test artifacts in staging or a test repository. Never repeat uploads/deletes or edit settings in production if those actions could affect live data.
 
-## 6. Ví dụ: Maven deploy nhận HTTP 401
+## 6. Example: Maven Deploy Receiving HTTP 401
 
-Giả sử pipeline phát hành một thư viện lên Maven hosted repository nhưng nhận HTTP 401. Bộ thông tin cần thu thập gồm:
+Suppose a pipeline publishing a library to a Maven hosted repository gets HTTP 401. The evidence package should include:
 
-- Phiên bản Nexus chính xác, node xử lý request, cách triển khai và phiên bản Maven/JDK của runner.
-- Tên hosted repository đích, Maven coordinates, URL đã làm sạch và thời điểm deploy.
-- Lệnh deploy hoặc bước pipeline đã chạy, phần cấu hình repository trong `pom.xml` và cấu hình server tương ứng trong `settings.xml` sau khi loại bỏ password/token.
-- HTTP method, status code, request ID nếu có và thông báo lỗi nguyên văn đã làm sạch.
-- Dòng tương ứng trong `request.log`, sự kiện hoặc exception cùng thời điểm trong `nexus.log`, và access/error log của reverse proxy nếu có.
-- Danh tính dịch vụ đã được ẩn danh, role/privilege liên quan và xác nhận quyền deploy vào đúng repository.
-- Kết quả đối chứng: cùng danh tính có truy cập được endpoint khác không; một tài khoản kiểm thử được cấp đúng quyền có tái hiện lỗi không; thao tác đọc artifact có thành công trong khi deploy thất bại không.
+- Exact Nexus version, handling node, deployment method, and runner Maven/JDK versions.
+- Target hosted repository name, Maven coordinates, sanitized URL, and deploy timestamp.
+- Deploy command or pipeline step executed, relevant repository block in `pom.xml`, and corresponding server block in `settings.xml` with passwords/tokens redacted.
+- HTTP method, status code, request ID if present, and sanitized verbatim error message.
+- Matching entry in `request.log`, concurrent events or exceptions in `nexus.log`, and reverse proxy access/error logs if applicable.
+- Anonymized service identity, relevant roles/privileges, and confirmation of deploy permission on that exact repository.
+- Control results: whether the same identity reaches other endpoints; whether a properly privileged test account reproduces the failure; whether artifact reads succeed while deploy fails.
 
-HTTP 401 thường chỉ ra vấn đề xác thực; HTTP 403 thường cho thấy yêu cầu đã bị từ chối do quyền hoặc chính sách. Tuy nhiên, cần đối chiếu log và cấu hình thực tế vì reverse proxy hoặc thành phần trung gian cũng có thể tạo hay chuyển tiếp mã phản hồi. Không kết luận nguyên nhân chỉ từ status code.
+HTTP 401 typically points to authentication issues; HTTP 403 typically indicates rejection due to permissions or policies. However, always inspect actual logs and configs because reverse proxies or intermediaries can also originate or translate status codes. Never deduce root cause from status code alone.
 
-## 7. Đóng gói bằng chứng và bảo vệ dữ liệu
+## 7. Packaging Evidence and Protecting Data
 
-Tạo một thư mục sự cố có cấu trúc rõ ràng, chẳng hạn:
+Create a clearly structured incident directory, for example:
 
 ```text
 incident-2026-11-30/
@@ -192,68 +192,68 @@ incident-2026-11-30/
   manifest.txt
 ```
 
-`manifest.txt` nên ghi tên file, nguồn/node, khoảng thời gian, múi giờ, kích thước, thời điểm thu thập và trạng thái đã làm sạch hay chưa. Nếu cần xác minh tính toàn vẹn của file, tạo checksum cho bản lưu trữ:
+`manifest.txt` should list filenames, source/node, time windows, timezone, sizes, collection timestamps, and redaction status. If file integrity verification is needed, generate checksums for the archive:
 
 ```bash
 sha256sum logs/* client/* > checksums.sha256
 ```
 
-Trên Windows có thể dùng:
+On Windows:
 
 ```powershell
 Get-FileHash .\logs\nexus-node-1-nexus.log.redacted -Algorithm SHA256
 ```
 
-Chỉ chia sẻ gói bằng chứng qua hệ thống được tổ chức cho phép, giới hạn người nhận và thời hạn lưu. Không đưa log production, cấu hình có secret, database dump, heap dump hoặc artifact nội bộ lên dịch vụ công cộng để nhờ phân tích. Khi cần hỗ trợ bên ngoài, tạo bản đã làm sạch và xác nhận quyền chia sẻ trước.
+Share the evidence bundle only through organizationally approved systems with restricted recipients and retention limits. Never upload production logs, credentialed configs, database dumps, heap dumps, or internal artifacts to public services for analysis. When external support is required, produce a sanitized bundle and obtain sharing approval beforehand.
 
-## 8. Mẫu báo cáo sự cố
+## 8. Incident Report Template
 
-Có thể dùng mẫu sau cho ticket hoặc bàn giao giữa các ca trực:
+Use this template for tickets or shift handoffs:
 
 ```text
-Mã sự cố:
-Môi trường:
-Thời điểm bắt đầu/kết thúc (ISO 8601, múi giờ):
-Phạm vi ảnh hưởng:
-Thay đổi gần đây:
+Incident ID:
+Environment:
+Start/end timestamps (ISO 8601, timezone):
+Blast radius:
+Recent changes:
 
 Nexus Repository version/build:
-Edition/license (nếu liên quan):
-Cách triển khai và image/package digest:
+Edition/license (if relevant):
+Deployment method and image/package digest:
 Java runtime / OS:
-Topology và node xử lý:
+Topology and handling node:
 Repository name / format / type:
-Storage hoặc remote proxy liên quan:
-Client và phiên bản:
+Related storage or remote proxy:
+Client and version:
 
-Thao tác gây lỗi:
-Artifact hoặc đường dẫn:
+Failing operation:
+Artifact or path:
 HTTP method / status / duration:
-Request ID hoặc correlation ID:
-Kết quả mong đợi:
-Kết quả thực tế:
-Tần suất và bước tái hiện:
+Request ID or correlation ID:
+Expected result:
+Actual result:
+Frequency and reproduction steps:
 
-Log đã thu thập (tên file, node, khoảng thời gian):
-Thành phần trung gian đã đối chiếu:
-Thông tin đã làm sạch:
-Checksum và vị trí lưu bằng chứng:
-Các thay đổi/biện pháp đã thực hiện sau khi thu thập:
+Collected logs (filename, node, time window):
+Intermediary components checked:
+Redacted items:
+Checksums and evidence storage location:
+Actions/mitigations applied after collection:
 ```
 
-Trước khi chuyển ticket, kiểm tra rằng người nhận có thể xác định đúng phiên bản và node, biết chính xác request nào thất bại, đối chiếu được request với log cùng thời điểm và chạy lại được các bước trong môi trường phù hợp. Nếu thiếu một trong các dữ kiện này, ghi rõ phần chưa thu thập và lý do để người xử lý tiếp theo biết giới hạn của kết luận.
+Before handing off the ticket, verify that the recipient can identify the exact version and node, knows precisely which request failed, can match the request to logs at the same timestamp, and can rerun reproduction steps in an appropriate environment. If any data point is missing, explicitly document what was not collected and why so the next responder knows the boundaries of prior findings.
 
-## Checklist trước khi bàn giao
+## Pre-Handoff Checklist
 
-- [ ] Đã ghi phiên bản Nexus đầy đủ, build và cách triển khai.
-- [ ] Đã ghi runtime, hệ điều hành, topology và node xử lý request.
-- [ ] Đã xác định repository, format, loại repository và artifact liên quan.
-- [ ] Đã ghi client, phiên bản, thao tác, thời điểm và múi giờ.
-- [ ] Đã tách biệt kết quả mong đợi với kết quả thực tế.
-- [ ] Đã thu thập `request.log`, `nexus.log` và log của thành phần trung gian phù hợp.
-- [ ] Đã đối chiếu request với log trong cùng khoảng thời gian.
-- [ ] Đã viết các bước tái hiện và ghi nhận kết quả thử nghiệm đối chứng.
-- [ ] Đã làm sạch secret/dữ liệu nhạy cảm và giới hạn nơi lưu, người truy cập.
-- [ ] Đã lập manifest; checksum được tạo khi cần xác minh tính toàn vẹn.
+- [ ] Recorded full Nexus version, build, and deployment method.
+- [ ] Recorded runtime, OS, topology, and request-handling node.
+- [ ] Identified repository, format, repository type, and relevant artifact.
+- [ ] Recorded client, version, operation, timestamp, and timezone.
+- [ ] Separated expected result from actual result.
+- [ ] Collected `request.log`, `nexus.log`, and appropriate intermediary logs.
+- [ ] Correlated the failing request with logs in the same time window.
+- [ ] Written reproduction steps and recorded control test outcomes.
+- [ ] Redacted secrets/sensitive data and restricted storage location and access.
+- [ ] Created manifest; generated checksums where integrity verification is needed.
 
-Thông tin phiên bản, request và log có giá trị nhất khi chúng mô tả cùng một lần xảy ra lỗi. Giữ mốc thời gian thống nhất, xác định đúng node và bảo vệ dữ liệu nhạy cảm sẽ giúp nhóm vận hành rút ngắn quá trình khoanh vùng, tái hiện và xử lý sự cố Nexus Repository.
+Version details, failing request specifics, and logs are most valuable when they describe the exact same failure instance. Keeping unified timestamps, pinpointing the right node, and safeguarding sensitive data help operations teams shorten isolation, reproduction, and resolution times for Nexus Repository incidents.

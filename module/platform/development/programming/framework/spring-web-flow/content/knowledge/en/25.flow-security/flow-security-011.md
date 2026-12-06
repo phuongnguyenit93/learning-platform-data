@@ -1,128 +1,128 @@
-# Vai trò riêng của execution key, phiên đăng nhập và CSRF token
+# Distinct Roles of the Execution Key, Login Session, and CSRF Token
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Bài học thuộc chương **Bảo vệ flow** của module `SPRING_WEB_FLOW`. Spring Web Flow mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow. Mỗi lần chạy flow có một flow execution, được tiếp tục qua nhiều HTTP request. Ứng dụng đồng thời phải xác định người dùng đã đăng nhập là ai, người đó được phép làm gì và request hiện tại có được gửi từ một tương tác hợp lệ của ứng dụng hay không.
+This lesson belongs to the **Flow Security** chapter of the `SPRING_WEB_FLOW` module. Spring Web Flow models multi-step web journeys using states, events, transitions, and subflows. Each run of a flow has a flow execution resumed across multiple HTTP requests. Simultaneously, the application must determine who the logged-in user is, what they are permitted to do, and whether the current request came from a valid interaction within the application.
 
-Ba khái niệm thường xuất hiện cùng một request nhưng giải quyết ba vấn đề khác nhau:
+Three concepts frequently appear together in the same request yet solve three distinct problems:
 
-- **Flow execution key** giúp xác định execution hoặc continuation cần tiếp tục.
-- **Phiên đăng nhập** gắn request với ngữ cảnh xác thực của người dùng, thường được duy trì bằng HttpSession và SecurityContext.
-- **CSRF token** giúp bảo vệ request thay đổi trạng thái trước kiểu tấn công giả mạo request từ một website khác.
+- **Flow execution key** identifies which execution or continuation to resume.
+- **Login session** binds the request to the user's authentication context, usually maintained via `HttpSession` and `SecurityContext`.
+- **CSRF token** protects state-changing requests against cross-site request forgery from external websites.
 
-Nếu xem execution key như mật khẩu, coi session còn tồn tại là đủ để cấp quyền hoặc bỏ CSRF vì URL flow đã có key, ứng dụng có thể mở ra lỗ hổng nghiêm trọng. Bài học này làm rõ vai trò và ranh giới của từng thành phần, sau đó ghép chúng vào quy trình xử lý flow an toàn.
+Treating an execution key like a password, assuming an existing session suffices for authorization, or disabling CSRF because the flow URL already contains a key can open serious vulnerabilities. This lesson clarifies each component's role and boundaries, then weaves them into a secure flow-processing pipeline.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích flow execution key dùng để định tuyến và tiếp tục flow như thế nào.
-- Phân biệt session web với trạng thái đăng nhập và quyền của người dùng.
-- Mô tả CSRF token bảo vệ request thay đổi trạng thái ra sao.
-- Tích hợp Spring Web Flow với Spring Security mà không nhầm lẫn ba cơ chế.
-- Bảo vệ dữ liệu theo người dùng/tenant và kiểm tra quyền ở mỗi thao tác nhạy cảm.
-- Kiểm thử request hợp lệ, thiếu token, sai phiên, hết phiên và truy cập execution không thuộc người dùng.
+- Explain how the flow execution key routes and resumes a flow.
+- Distinguish a web session from login status and user permissions.
+- Describe how a CSRF token protects state-changing requests.
+- Integrate Spring Web Flow with Spring Security without conflating the three mechanisms.
+- Protect data per user/tenant and verify permissions at every sensitive operation.
+- Test valid requests, missing tokens, mismatched sessions, expired sessions, and attempts to access executions belonging to other users.
 
-## 1. Ba câu hỏi bảo mật khác nhau
+## 1. Three Different Security Questions
 
-Khi một request tiếp tục flow, máy chủ cần trả lời ba câu hỏi:
+When a request resumes a flow, the server must answer three questions:
 
-1. **Request muốn tiếp tục tiến trình nào?** Flow execution key và thông tin flow execution giúp tìm đúng tiến trình và continuation.
-2. **Ai đang gửi request và họ được phép làm gì?** Session đăng nhập cùng SecurityContext cung cấp principal và authorities; ứng dụng vẫn phải kiểm tra quyền đối với tài nguyên cụ thể.
-3. **Request thay đổi trạng thái có được gửi từ một tương tác hợp lệ trong ứng dụng không?** CSRF protection kiểm tra token gắn với ngữ cảnh người dùng để giảm nguy cơ website bên ngoài lợi dụng cookie tự động được trình duyệt gửi.
+1. **Which workflow instance does the request want to resume?** The flow execution key and execution metadata locate the right execution and continuation.
+2. **Who is sending the request and what are they permitted to do?** The login session and `SecurityContext` provide the principal and authorities; the application must still verify permissions for the specific resource.
+3. **Was the state-changing request sent from a valid interaction inside the application?** CSRF protection checks a token bound to the user context to mitigate external sites exploiting browser-attached cookies.
 
-| Thành phần | Vai trò chính | Không thay thế được |
+| Component | Primary Role | Cannot Replace |
 | --- | --- | --- |
-| Flow execution key | Chọn flow execution/continuation cần khôi phục | Đăng nhập, phân quyền, CSRF token |
-| HttpSession và SecurityContext | Duy trì ngữ cảnh phiên và thông tin xác thực | Quyền truy cập từng bản ghi, CSRF token, tính hợp lệ của flow |
-| CSRF token | Chứng minh request có token hợp lệ gắn với ngữ cảnh ứng dụng | Xác thực danh tính, phân quyền, execution key |
+| Flow execution key | Selects the flow execution/continuation to restore | Login, authorization, CSRF token |
+| `HttpSession` and `SecurityContext` | Maintains session context and authentication details | Record-level access rights, CSRF token, flow validity |
+| CSRF token | Proves the request carries a valid token tied to the app context | Identity authentication, authorization, execution key |
 
-Một request chỉ an toàn khi các kiểm tra cần thiết đều đạt. Có execution key đúng không chứng minh người dùng được phép xem đơn hàng. Có session đăng nhập không chứng minh request POST không bị website khác kích hoạt. Có CSRF token không chứng minh người dùng có quyền hủy đơn hàng của người khác.
+A request is only safe when all required checks pass. Holding a valid execution key does not prove the user may view an order. Having a login session does not prove a POST was not triggered by another site. Having a CSRF token does not prove the user may cancel someone else's order.
 
-## 2. Flow execution key dùng để làm gì?
+## 2. What Is the Flow Execution Key Used For?
 
-Spring Web Flow tạo và quản lý flow execution để giữ tiến trình của một hành trình nhiều bước. Khi flow tạm dừng để render view, framework có thể lưu trạng thái thực thi và tạo continuation. Request tiếp theo mang thông tin nhận diện execution/continuation để framework khôi phục đúng tiến trình, xử lý event và tiếp tục state machine.
+Spring Web Flow creates and manages flow executions to track progress across a multi-step journey. When a flow pauses to render a view, the framework can persist execution state and issue a continuation. The next request carries execution/continuation identification so the framework restores the right execution, handles the event, and advances the state machine.
 
-Trong URL hoặc form của flow, bạn có thể gặp các tham số như `execution`, `_flowExecutionKey` hoặc dữ liệu URL được tạo bởi flow handler tùy cấu hình và phiên bản. Tên và cách biểu diễn cụ thể cần được kiểm tra trong ứng dụng đang dùng.
+In flow URLs or forms, you may encounter parameters such as `execution`, `_flowExecutionKey`, or URLs generated by the flow handler depending on configuration and version. Exact names and formats should be checked in your application.
 
-Execution key có các đặc điểm:
+Characteristics of an execution key:
 
-- Gắn request với một flow execution hoặc một continuation cụ thể.
-- Cho phép framework tìm trạng thái flow tương ứng trong execution repository.
-- Giúp phân biệt nhiều flow execution, kể cả khi cùng người dùng mở nhiều wizard.
-- Có thể xuất hiện trong URL hoặc dữ liệu form để request tiếp theo tiếp tục đúng flow.
-- Có thể hết hiệu lực khi execution kết thúc, bị loại khỏi repository hoặc phiên lưu trữ không còn hợp lệ.
+- Ties a request to a specific flow execution or continuation.
+- Allows the framework to look up the corresponding flow state in the execution repository.
+- Helps distinguish multiple flow executions, even when the same user opens multiple wizards.
+- Can appear in URLs or form data so subsequent requests resume the right flow.
+- Can become invalid when the execution ends, is evicted from the repository, or the underlying storage session is no longer valid.
 
-**Execution key không phải thông tin đăng nhập.** Không dùng nó làm mật khẩu, bearer token hoặc bằng chứng người dùng sở hữu tài nguyên. Không cấp quyền chỉ vì request có một key hợp lệ. Một key chỉ có ý nghĩa trong cơ chế tra cứu flow execution; ứng dụng vẫn cần kiểm tra session, principal, quyền và quyền sở hữu dữ liệu.
+**An execution key is not login credentials.** Never use it as a password, bearer token, or proof of resource ownership. Never grant permission simply because a request has a valid key. A key is meaningful solely for looking up flow executions; the application still needs session, principal, permission, and data ownership checks.
 
-Không nên dựa vào việc key khó đoán. Cách tạo key và lưu execution phụ thuộc repository, phiên bản và cấu hình. Ngay cả khi key có tính khó đoán, nó vẫn không thay thế authentication, authorization hay CSRF protection.
+Do not rely on keys being hard to guess. Key generation and execution storage depend on the repository, version, and configuration. Even an unpredictable key never replaces authentication, authorization, or CSRF protection.
 
-### Luồng request ở mức khái quát
+### High-Level Request Flow
 
-1. Người dùng đăng nhập; ứng dụng tạo hoặc khôi phục phiên đã xác thực.
-2. Người dùng khởi chạy flow; Spring Web Flow tạo execution.
-3. Flow render view và cung cấp URL/continuation cần thiết cho request tiếp theo.
-4. Người dùng gửi form với flow execution key và CSRF token nếu request thuộc loại cần bảo vệ.
-5. Security filter chain xử lý request, xác thực session và kiểm tra CSRF theo cấu hình.
-6. Spring Web Flow sử dụng execution key để tìm execution, xử lý event và chuyển state.
-7. Service nghiệp vụ kiểm tra quyền trên tài nguyên cụ thể trước khi đọc hoặc thay đổi dữ liệu.
+1. The user logs in; the application creates or restores an authenticated session.
+2. The user starts the flow; Spring Web Flow creates an execution.
+3. The flow renders a view and provides the continuation URL/key needed for the next request.
+4. The user submits the form with the flow execution key and CSRF token if the request requires protection.
+5. The security filter chain processes the request, authenticates the session, and validates CSRF per configuration.
+6. Spring Web Flow uses the execution key to locate the execution, process the event, and transition state.
+7. The business service checks permissions on the specific resource before reading or modifying data.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt
+    participant U as User
+    participant B as Browser
     participant S as Spring Security
     participant W as Spring Web Flow
-    participant A as Service nghiệp vụ
+    participant A as Business Service
 
-    U->>B: Đăng nhập
-    B->>S: Request đăng nhập
-    S-->>B: Session đã xác thực
-    B->>W: Khởi chạy flow
+    U->>B: Log in
+    B->>S: Login request
+    S-->>B: Authenticated session
+    B->>W: Start flow
     W-->>B: Flow execution URL/key
-    B->>W: Render form và CSRF token
+    B->>W: Render form and CSRF token
     U->>B: Submit event
     B->>S: Request + session cookie + CSRF token
-    S->>S: Xác thực và kiểm tra CSRF
-    S->>W: Request hợp lệ
-    W->>W: Khôi phục execution bằng key
-    W->>A: Gọi thao tác nghiệp vụ
-    A->>A: Kiểm tra quyền và quyền sở hữu
-    A-->>W: Kết quả
-    W-->>B: Response và state tiếp theo
+    S->>S: Authenticate and validate CSRF
+    S->>W: Valid request
+    W->>W: Restore execution via key
+    W->>A: Invoke business operation
+    A->>A: Check permissions and ownership
+    A-->>W: Result
+    W-->>B: Response and next state
 ```
 
-Sơ đồ cho thấy các bước kiểm tra có vai trò độc lập. Tùy kiến trúc, một số filter hoặc handler có thể chạy theo thứ tự khác, nhưng không được bỏ các kiểm tra cần thiết chỉ vì flow đã có execution key.
+The diagram shows that each check plays an independent role. Depending on architecture, certain filters or handlers may execute in different orders, but required checks must never be skipped just because the flow carries an execution key.
 
-## 3. Phiên đăng nhập và HttpSession
+## 3. Login Sessions and `HttpSession`
 
-HttpSession là phiên do Servlet container quản lý. Trình duyệt thường gửi session cookie trong các request thuộc cùng phiên. Ứng dụng có thể lưu thông tin phiên trong đó, còn Spring Security thường duy trì SecurityContext chứa Authentication để biết principal và authorities của request đã được xác thực.
+`HttpSession` is the session managed by the Servlet container. Browsers typically send session cookies on requests within the same session. The application can store session data in it, while Spring Security typically maintains `SecurityContext` containing `Authentication` to identify the principal and authorities of an authenticated request.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Session tồn tại:** trình duyệt gửi một session identifier mà máy chủ nhận diện được.
-- **Đã xác thực:** SecurityContext có Authentication hợp lệ theo cơ chế xác thực của ứng dụng.
-- **Được cấp quyền:** principal có authority cần thiết và được phép thao tác trên tài nguyên cụ thể.
+- **Session exists:** the browser sends a session identifier recognized by the server.
+- **Authenticated:** `SecurityContext` contains a valid `Authentication` per the app's authentication mechanism.
+- **Authorized:** the principal holds required authorities and is allowed to act on the specific resource.
 
-Một session có thể tồn tại nhưng chưa đăng nhập. Một người dùng đã đăng nhập có thể không có quyền truy cập một đơn hàng thuộc người dùng khác. Quyền cũng có thể thay đổi trong khi flow đang mở; không nên chỉ kiểm tra ở lúc khởi chạy flow rồi tin rằng quyền đó luôn còn hiệu lực.
+A session can exist without being logged in. A logged-in user may lack permission to access an order owned by another user. Permissions can also change while a flow remains open; never check permissions only at flow launch and assume they remain valid forever.
 
-### Session fixation và logout
+### Session Fixation and Logout
 
-Khi đăng nhập, Spring Security có cơ chế bảo vệ session fixation theo cấu hình mặc định/chiến lược session của phiên bản. Ứng dụng cần giữ cấu hình an toàn và kiểm tra hành vi khi nâng cấp hoặc tùy chỉnh session management.
+At login, Spring Security provides session fixation protection according to the version's defaults/session strategy. Applications must preserve secure configurations and verify behavior when upgrading or customizing session management.
 
-Khi logout, cần xóa hoặc vô hiệu hóa ngữ cảnh xác thực theo cấu hình, làm mất hiệu lực session phù hợp và xử lý các flow execution phụ thuộc vào session đó. Một URL cũ chứa execution key không được trở thành cách tiếp tục thao tác đã xác thực sau khi người dùng logout.
+Upon logout, clear or invalidate the security context per configuration, invalidate the session appropriately, and clean up flow executions bound to that session. An old URL containing an execution key must never become a way to continue authenticated actions after a user logs out.
 
-Khi session hết hạn:
+When a session expires:
 
-- Request tiếp theo có thể không còn Authentication.
-- Execution repository lưu trong session có thể không còn tìm thấy execution.
-- CSRF token được lưu theo session có thể không còn hợp lệ.
-- Người dùng cần được chuyển tới luồng đăng nhập hoặc thông báo phiên hết hạn phù hợp.
-- Sau đăng nhập lại, cần áp dụng chính sách khôi phục flow rõ ràng; không tự động cho phép tiếp tục thao tác nhạy cảm dựa trên dữ liệu cũ.
+- The next request may no longer carry an `Authentication`.
+- Session-backed execution repositories may no longer find the execution.
+- Session-backed CSRF tokens may no longer be valid.
+- The user should be routed to login or an appropriate session-expired notice.
+- After re-login, apply an explicit flow recovery policy; never automatically resume sensitive operations using stale data.
 
-### Không đặt quyền sở hữu tài nguyên trong session để tin tưởng tuyệt đối
+### Do Not Trust Ownership Stored in the Session Unconditionally
 
-Không nên chỉ lưu `currentUserId` trong flowScope hoặc session rồi tin rằng mọi thao tác sau đó đều thuộc người dùng đó. Service nên lấy principal hiện tại từ ngữ cảnh bảo mật và kiểm tra quyền truy cập vào tài nguyên ở phía server.
+Never store `currentUserId` in `flowScope` or the session and blindly trust that all subsequent actions belong to that user. Services should obtain the current principal from the security context and verify resource access on the server.
 
-Ví dụ, một service hủy đơn hàng có thể nhận order ID từ flow, nhưng phải xác minh đơn đó thuộc người dùng hiện tại hoặc principal có quyền quản trị phù hợp:
+For example, an order cancellation service can receive an order ID from the flow, yet must verify the order belongs to the current user or that the principal has appropriate admin privileges:
 
 ```java
 @Transactional
@@ -134,48 +134,48 @@ public void cancelOrder(Long orderId, Authentication authentication) {
 
     if (!order.isOwnedBy(username)
             && !hasOrderAdminAuthority(authentication)) {
-        throw new AccessDeniedException("Không có quyền hủy đơn hàng này");
+        throw new AccessDeniedException("Not authorized to cancel this order");
     }
 
     order.cancel();
 }
 ```
 
-Đây là ví dụ minh họa. Cách biểu diễn chủ sở hữu, authority và truy cập Authentication tùy ứng dụng. Kiểm tra quyền nên nằm ở tầng service hoặc policy dùng chung để mọi đường gọi đều được bảo vệ, kể cả khi flow được tiếp tục từ một URL cũ.
+This is an illustrative example. How ownership, authorities, and `Authentication` access are modeled depends on the application. Permission checks should reside in the service layer or a shared policy so every call path is protected, even when a flow resumes from an old URL.
 
-## 4. CSRF token bảo vệ điều gì?
+## 4. What Does a CSRF Token Protect?
 
-CSRF (Cross-Site Request Forgery) là kiểu tấn công trong đó một website bên ngoài khiến trình duyệt của người dùng gửi request tới ứng dụng mà người dùng đang đăng nhập. Trình duyệt có thể tự động đính kèm cookie phiên vào request. Nếu ứng dụng chỉ dựa vào cookie để tin request, một website độc hại có thể lợi dụng phiên đang đăng nhập để kích hoạt hành động ngoài ý muốn.
+CSRF (Cross-Site Request Forgery) is an attack in which an external website causes a user's browser to send a request to an application where the user is logged in. The browser may automatically attach session cookies to the request. If the application trusts requests solely on the basis of cookies, a malicious website can abuse the active session to trigger unwanted actions.
 
-CSRF token là giá trị bí mật, khó đoán, gắn với ngữ cảnh người dùng/phiên theo cơ chế repository. Ứng dụng yêu cầu token hợp lệ trong request cần bảo vệ. Website bên ngoài thường không đọc được token được cấp trong trang của ứng dụng do same-origin policy, nên không dễ tạo request hợp lệ chỉ bằng cách khiến trình duyệt gửi cookie.
+A CSRF token is a secret, unpredictable value bound to the user/session context per the token repository mechanism. The application requires a valid token on protected requests. External websites normally cannot read tokens rendered inside the application's pages due to the same-origin policy, making it difficult to forge valid requests merely by inducing the browser to send cookies.
 
-CSRF token:
+A CSRF token:
 
-- Được phát cho trang/form hoặc được cung cấp qua cơ chế request phù hợp.
-- Được gửi lại cùng request thay đổi trạng thái.
-- Được Spring Security kiểm tra trước khi request tới controller/flow handler theo filter chain.
-- Có thể được lưu theo session hoặc dùng cơ chế repository khác.
-- Có thể thay đổi theo chính sách token của phiên bản và request handler.
+- Is issued to a page/form or exposed via an appropriate request mechanism.
+- Is sent back with state-changing requests.
+- Is validated by Spring Security in the filter chain before the request reaches controllers/flow handlers.
+- May be stored in the session or via another repository mechanism.
+- May rotate or behave according to the version's token policy and request handler.
 
-CSRF token **không xác thực người dùng**. Một người dùng không có quyền vẫn có thể sở hữu token hợp lệ của chính phiên họ. Vì vậy, ứng dụng phải kiểm tra authorization độc lập sau khi CSRF pass.
+A CSRF token **does not authorize the user**. An unauthorized user can still hold a valid token for their own session. Therefore, the application must verify authorization independently after CSRF passes.
 
-### Vì sao execution key không thay CSRF token?
+### Why Can't an Execution Key Replace a CSRF Token?
 
-Execution key thường được đưa vào URL hoặc form để framework biết cần tiếp tục execution nào. Một website bên ngoài có thể không cần biết execution key để thử gửi request tới một endpoint mà trình duyệt tự động đính kèm session cookie; tùy cách ứng dụng thiết kế, key có thể bị lộ trong URL, lịch sử trình duyệt, log hoặc referrer. Ngay cả khi key không thể đoán, nó không được thiết kế để chứng minh request đến từ form hợp lệ trong ứng dụng.
+Execution keys often appear in URLs or forms so the framework knows which execution to continue. An external website might not even need an execution key to probe an endpoint where the browser auto-attaches cookies; depending on application design, keys can also leak in URLs, browser history, logs, or referrers. Even when keys are unguessable, they are not designed to prove a request originated from an authentic in-app form.
 
-CSRF token giải quyết đúng câu hỏi về tính hợp lệ của request thay đổi trạng thái. Vì vậy:
+CSRF tokens specifically answer the validity of state-changing requests. Therefore:
 
-- Giữ CSRF protection của Spring Security cho các request thay đổi trạng thái.
-- Đưa CSRF token vào form của flow và request AJAX nếu endpoint yêu cầu.
-- Không tắt CSRF chỉ vì request có `_flowExecutionKey` hoặc execution URL.
-- Không dùng CSRF token làm flow ID hoặc dữ liệu nghiệp vụ.
-- Không ghi token vào log hoặc gửi nó qua URL nếu có thể tránh.
+- Keep Spring Security CSRF protection enabled for state-changing requests.
+- Include CSRF tokens in flow forms and AJAX requests when required by endpoints.
+- Never disable CSRF merely because requests carry `_flowExecutionKey` or an execution URL.
+- Never use a CSRF token as a flow ID or business data.
+- Avoid logging tokens or putting them in URLs whenever avoidable.
 
-## 5. Đưa CSRF token vào form của Spring Web Flow
+## 5. Including CSRF Tokens in Spring Web Flow Forms
 
-Khi Spring Security bảo vệ ứng dụng, form submit của flow cần gửi CSRF token theo cơ chế được cấu hình. Với form HTML thông thường, token thường được biểu diễn bằng hidden input có tên `_csrf`; Spring Security cũng cung cấp các tích hợp theo view technology.
+When Spring Security protects an application, flow form submissions must send CSRF tokens according to the configured mechanism. In plain HTML forms, the token is typically rendered as a hidden input named `_csrf`; Spring Security also provides view-technology integrations.
 
-Ví dụ JSP với Spring Security tag library:
+JSP example using the Spring Security tag library:
 
 ```jsp
 <%@ taglib prefix="sec" uri="http://www.springframework.org/security/tags" %>
@@ -185,22 +185,22 @@ Ví dụ JSP với Spring Security tag library:
 
     <input type="text" name="email"/>
     <button type="submit" name="_eventId" value="continue">
-        Tiếp tục
+        Continue
     </button>
 </form>
 ```
 
-`flowExecutionUrl` đại diện URL do Spring Web Flow cung cấp cho view hiện tại. Cú pháp cụ thể để lấy URL và tích hợp tag phụ thuộc công nghệ view. Không tự ghép execution key bằng chuỗi nếu framework đã cung cấp URL phù hợp.
+`flowExecutionUrl` represents the URL supplied by Spring Web Flow for the current view. Exact syntax for obtaining the URL and integrating tags depends on your view technology. Avoid concatenating execution keys manually as strings when the framework provides the proper URL.
 
-Với Thymeleaf và tích hợp Spring Security, form POST có thể tự được thêm CSRF hidden field khi cấu hình dialect/integration tương ứng. Cần xác minh HTML render thực tế có chứa token và request gửi lại token đúng tên mà filter mong đợi.
+With Thymeleaf and Spring Security integration, POST forms can automatically receive a hidden CSRF field when the dialect/integration is configured. Verify the rendered HTML actually contains the token and that requests submit the exact parameter name expected by the filter.
 
-Nếu tự render form hoặc dùng template engine không tích hợp, cần lấy CSRF token từ request attribute theo cơ chế Spring Security của phiên bản đang dùng và thêm vào form. Không hard-code token, không lưu token cố định trong template và không dùng một token mẫu cho mọi người dùng.
+If rendering forms manually or using an unintegrated template engine, read the CSRF token from request attributes per your Spring Security version and insert it into the form. Never hardcode tokens, put fixed tokens in templates, or share a sample token across users.
 
-### Request AJAX
+### AJAX Requests
 
-Nếu flow gửi event bằng fetch/XHR, client cần gửi CSRF token theo header mà ứng dụng cấu hình. Spring Security thường cung cấp tên header như `X-CSRF-TOKEN` hoặc một biến thể theo repository/request handler. Hãy đọc tên header từ cấu hình thực tế thay vì giả định mọi dự án dùng giống nhau.
+If a flow sends events via `fetch`/XHR, the client must send the CSRF token in the header configured by the application. Spring Security commonly uses header names like `X-CSRF-TOKEN` or a variant per repository/request handler. Read the header name from actual configuration rather than assuming every project uses the same name.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```javascript
 fetch(flowExecutionUrl, {
@@ -216,13 +216,13 @@ fetch(flowExecutionUrl, {
 });
 ```
 
-Đây là ví dụ minh họa; tên header, tham số event và cách mã hóa body cần khớp cấu hình thực tế. Token phải được lấy từ trang/request hiện tại và giữ an toàn trong client. Không đưa token vào URL query string vì URL có thể xuất hiện trong lịch sử, log và referrer.
+This is an illustrative example; header names, event parameters, and body encoding must match your actual setup. Tokens must be read from the current page/request and kept safe on the client. Never put tokens in URL query strings since URLs appear in browser history, logs, and referrers.
 
-## 6. Cấu hình Spring Security cho ứng dụng có flow
+## 6. Configuring Spring Security for Flow Applications
 
-Spring Security bảo vệ request ở filter chain trước khi request được xử lý bởi Spring MVC và Spring Web Flow. Cần cấu hình quyền truy cập endpoint flow và giữ CSRF protection cho request thay đổi trạng thái.
+Spring Security protects requests in the filter chain before they are processed by Spring MVC and Spring Web Flow. Configure access rules for flow endpoints and retain CSRF protection for state-changing requests.
 
-Ví dụ cấu hình Java ở mức khái quát:
+High-level Java configuration example:
 
 ```java
 @Bean
@@ -240,147 +240,146 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Ví dụ trên minh họa hai điểm: endpoint flow cần đăng nhập và CSRF vẫn được bật. Quy tắc URL thực tế phải khớp cách Spring Web Flow được ánh xạ trong ứng dụng. Không nên mở toàn bộ endpoint chỉ để flow dễ chạy; cũng không nên chỉ dựa vào URL authorization để thay thế kiểm tra quyền trên từng bản ghi.
+This example illustrates two points: flow endpoints require login, and CSRF remains enabled. Actual URL rules must match how Spring Web Flow is mapped in the application. Never open every endpoint just to make flows run easily; likewise, never rely on URL authorization alone to replace per-record permission checks.
 
-Nếu ứng dụng dùng nhiều SecurityFilterChain, cần chắc chắn request flow đi qua chain có cấu hình authentication và CSRF phù hợp. Thứ tự matcher và filter chain có thể khiến endpoint vô tình rơi vào chain khác. Hãy kiểm tra cấu hình thực tế và test request tới đúng flow handler.
+If the application defines multiple `SecurityFilterChain` beans, verify that flow requests hit the chain configured with the right authentication and CSRF policies. Matcher ordering and filter chain ordering can accidentally route an endpoint into a different chain. Inspect the actual configuration and test requests hitting the real flow handler.
 
-### Không vô hiệu hóa CSRF cho toàn bộ flow một cách tùy tiện
+### Never Casually Disable CSRF for Entire Flows
 
-Một số ứng dụng cũ có thể thêm matcher để bỏ qua CSRF cho endpoint flow vì form hoặc event không hoạt động sau khi bật Spring Security. Đây thường là dấu hiệu form chưa gửi token, filter chain chưa được tích hợp đúng hoặc request dùng phương thức/đường dẫn chưa được hiểu rõ.
+Some legacy applications add matchers ignoring CSRF for flow endpoints because forms or events stop working after enabling Spring Security. That is usually a symptom of forms omitting tokens, miswired filter chains, or misunderstood request methods/paths.
 
-Trước khi thay đổi chính sách CSRF:
+Before changing CSRF policy:
 
-1. Xác định request nào bị từ chối và vì sao.
-2. Kiểm tra form render có hidden token không.
-3. Kiểm tra AJAX có gửi header token không.
-4. Kiểm tra request method và matcher của CSRF filter.
-5. Kiểm tra filter chain áp dụng cho flow endpoint.
-6. Bổ sung token và test lại.
+1. Identify which request is being rejected and why.
+2. Check whether the rendered form contains a hidden token.
+3. Check whether AJAX sends the header token.
+4. Check request methods and CSRF filter matchers.
+5. Check which filter chain applies to the flow endpoint.
+6. Supply the token and re-test.
 
-Chỉ cấu hình bỏ qua CSRF cho một endpoint thật sự không thể bị lợi dụng để thay đổi trạng thái, với lý do rõ ràng và review bảo mật. Không loại trừ tất cả request của Spring Web Flow chỉ để khắc phục lỗi form.
+Only exempt an endpoint from CSRF if it genuinely cannot be abused to mutate state, with clear justification and security review. Never exclude all Spring Web Flow requests just to patch a broken form.
 
-## 7. Authorization ở từng state và service
+## 7. Authorization at Individual States and Services
 
-Authentication trả lời “ai đang đăng nhập”; authorization trả lời “người đó được làm gì”. Một flow có thể yêu cầu đăng nhập để khởi chạy, nhưng vẫn cần kiểm tra quyền ở các điểm quan trọng.
+Authentication answers "who is logged in"; authorization answers "what can that person do". A flow may require login to launch, yet still need permission checks at key points.
 
-Ví dụ hành trình quản lý hồ sơ:
+Example profile management journey:
 
-- Người dùng mở flow sửa hồ sơ.
-- Flow nhận `profileId` qua URL hoặc input.
-- Service tải hồ sơ và kiểm tra người dùng hiện tại có quyền xem.
-- Khi submit thay đổi, service kiểm tra lại quyền sửa và trạng thái hồ sơ.
-- Khi xác nhận, service thực hiện cập nhật trong transaction phù hợp.
+- User opens the profile editing flow.
+- Flow receives `profileId` via URL or input.
+- Service loads the profile and checks whether the current user has view permission.
+- When submitting changes, service re-checks edit permission and profile status.
+- Upon confirmation, service applies updates inside an appropriate transaction.
 
-Không nên chỉ kiểm tra quyền ở bước đầu. Trong lúc flow đang mở, quản trị viên có thể thu hồi quyền, tài khoản có thể bị khóa hoặc hồ sơ có thể được chuyển sang trạng thái không cho sửa. Thao tác nhạy cảm cần kiểm tra lại quyền và trạng thái tại thời điểm thực hiện.
+Never check permissions only at the opening step. While the flow sits open, an administrator might revoke permissions, an account might be locked, or the profile might transition into a non-editable state. Sensitive operations must re-verify permissions and state at execution time.
 
-Với subflow, không cho rằng quyền đã được flow cha kiểm tra là đủ cho mọi hành động của flow con. Subflow có thể được gọi từ nhiều caller; service nghiệp vụ cần tự bảo vệ thao tác của nó. Nếu subflow có các state quản trị và người dùng thường, cần kiểm soát quyền tương ứng tại cả route và service.
+With subflows, never assume permissions checked by the parent flow suffice for every subflow action. A subflow can be invoked from multiple callers; business services must protect their operations independently. If a subflow mixes admin and regular user states, enforce corresponding permissions at both routes and services.
 
-## 8. Execution key, session và CSRF trong các tình huống thường gặp
+## 8. Execution Key, Session, and CSRF Across Common Scenarios
 
-| Tình huống | Vai trò của execution key | Vai trò của session | Vai trò của CSRF |
+| Scenario | Role of Execution Key | Role of Session | Role of CSRF |
 | --- | --- | --- | --- |
-| Tiếp tục flow hợp lệ | Chọn execution/continuation | Khôi phục principal và ngữ cảnh phiên | Kiểm tra request thay đổi trạng thái |
-| Người dùng logout rồi mở URL cũ | Key có thể còn trong URL nhưng execution có thể không còn khả dụng | Không còn Authentication hợp lệ | Token gắn với phiên cũ có thể không còn hợp lệ |
-| Người dùng đã đăng nhập nhưng không có quyền | Key vẫn có thể trỏ tới execution | Nhận diện principal hiện tại | Token hợp lệ vẫn không cấp quyền |
-| Request POST từ website khác | Key không chứng minh nguồn request | Cookie có thể tự được gửi theo chính sách trình duyệt | Token hợp lệ giúp chặn request giả mạo |
-| Hai tab mở hai flow | Key giúp phân biệt execution/continuation | Cả hai tab có thể dùng cùng HttpSession | Mỗi form cần token hợp lệ theo cơ chế ứng dụng |
-| Continuation hết hạn | Không tìm thấy snapshot/continuation hợp lệ | Session có thể vẫn đăng nhập | Token có thể vẫn hợp lệ nhưng không làm execution sống lại |
-| Session hết hạn | Key không khôi phục được ngữ cảnh xác thực đã mất | Principal không còn được xác thực | Token lưu trong session có thể không còn hợp lệ |
+| Valid flow continuation | Selects execution/continuation | Restores principal and session context | Validates state-changing request |
+| User logs out then opens old URL | Key may still be in URL, though execution may be unavailable | No longer holds valid `Authentication` | Token tied to old session may no longer be valid |
+| Logged-in user lacks permission | Key may still point to an execution | Identifies current principal | Valid token still does not grant permission |
+| POST from external website | Key does not prove request origin | Browser may auto-send cookies per cookie policy | Valid token blocks forged request |
+| Two tabs open two flows | Key distinguishes executions/continuations | Both tabs may share `HttpSession` | Each form needs a valid token per app mechanism |
+| Continuation expired | No valid snapshot/continuation found | Session may still be logged in | Valid token does not resurrect dead execution |
+| Session expired | Key cannot restore lost authentication context | Principal no longer authenticated | Session-stored token may no longer be valid |
 
-Bảng này nhấn mạnh rằng một cơ chế có thể còn hiệu lực trong khi cơ chế khác đã hết hạn. Ứng dụng phải xử lý từng lỗi đúng tầng, ví dụ thông báo continuation hết hạn, chuyển tới đăng nhập khi session hết hạn hoặc trả 403 khi người dùng không có quyền.
+This table highlights that one mechanism may remain valid while another has expired. The application must handle each failure at the right layer—for instance, reporting an expired continuation, redirecting to login on session expiration, or returning 403 when lacking permission.
 
-## 9. Xử lý lỗi và hết hạn an toàn
+## 9. Safe Error and Expiration Handling
 
-Một flow có thể gặp nhiều loại lỗi liên quan bảo mật:
+A flow can encounter several security-related failures:
 
-- **Execution key không hợp lệ:** execution không tồn tại, continuation đã bị loại bỏ hoặc URL bị sửa.
-- **Session hết hạn:** người dùng không còn Authentication hoặc repository không còn execution.
-- **CSRF token thiếu/sai:** request bị từ chối trước khi flow xử lý event.
-- **Không đủ quyền:** người dùng đã xác thực nhưng không được thao tác trên tài nguyên.
-- **Tài khoản bị khóa hoặc quyền bị thu hồi:** trạng thái xác thực/quyền đã thay đổi trong lúc flow đang chạy.
+- **Invalid execution key:** execution does not exist, continuation was evicted, or URL was tampered with.
+- **Expired session:** user no longer has an `Authentication` or repository lost the execution.
+- **Missing/wrong CSRF token:** request rejected before the flow processes the event.
+- **Insufficient permission:** user is authenticated but unauthorized for the target resource.
+- **Locked account or revoked role:** auth/permission state changed while the flow was running.
 
-Không nên xử lý tất cả bằng một trang “Flow error” chung mà không ghi nhận loại lỗi nội bộ. Có thể cung cấp thông báo thân thiện theo tình huống:
+Do not lump all of these into a generic "Flow error" page without recording internal error categories. Provide user-friendly responses tailored to each case:
 
-| Lỗi | Phản hồi phù hợp |
+| Error | Appropriate Response |
 | --- | --- |
-| Continuation hết hạn | “Phiên thao tác đã hết hạn. Vui lòng bắt đầu lại.” |
-| Session đăng nhập hết hạn | Chuyển tới đăng nhập, sau đó áp dụng chính sách tiếp tục an toàn |
-| CSRF token không hợp lệ | Từ chối request; hướng dẫn tải lại biểu mẫu nếu phù hợp |
-| Không đủ quyền | Trả 403 hoặc trang từ chối truy cập |
-| Tài nguyên đã thay đổi | Hiển thị dữ liệu mới và yêu cầu người dùng xác nhận lại |
+| Continuation expired | "Your operation session has expired. Please start again." |
+| Login session expired | Redirect to login, then apply a safe continuation policy |
+| Invalid CSRF token | Reject request; guide user to reload the form if appropriate |
+| Insufficient permission | Return 403 or access-denied page |
+| Resource modified | Display refreshed data and ask user to re-confirm |
 
-Không tiết lộ trong thông báo cho người dùng các chi tiết như session ID, token, execution repository key nội bộ, stack trace hoặc dữ liệu của người dùng khác. Log nội bộ nên ghi correlation ID, loại lỗi, flow ID và thông tin chẩn đoán đã được lọc; không ghi CSRF token, session cookie hoặc dữ liệu xác thực.
+Never expose session IDs, tokens, internal execution repository keys, stack traces, or other users' data in user-facing messages. Internal logs should record correlation IDs, error types, flow IDs, and sanitized diagnostics; never log CSRF tokens, session cookies, or credentials.
 
-## 10. Các lỗi cấu hình thường gặp
+## 10. Common Configuration Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi execution key là mật khẩu | Ai có key có thể bị xem nhầm là đã được xác thực | Kiểm tra Authentication và quyền độc lập |
-| Tắt CSRF cho toàn bộ flow | Request giả mạo có thể kích hoạt event thay đổi trạng thái | Tích hợp token vào form/AJAX và giữ CSRF protection |
-| Form thiếu hidden CSRF field | POST bị Spring Security từ chối | Kiểm tra HTML render và thêm token đúng cơ chế |
-| Chỉ kiểm tra quyền lúc khởi chạy flow | Quyền có thể bị thu hồi trong khi flow đang mở | Kiểm tra lại ở service tại thao tác nhạy cảm |
-| Dùng session key cố định để chọn tài nguyên | Nhiều tab hoặc execution có thể dùng nhầm dữ liệu | Gắn dữ liệu với execution và kiểm tra quyền sở hữu |
-| Cho phép mọi endpoint flow không cần đăng nhập | Người chưa xác thực có thể khởi chạy flow nhạy cảm | Cấu hình authorization matcher phù hợp |
-| Bỏ qua CSRF vì request có execution key | Nhầm định danh flow với tính hợp lệ của request | Yêu cầu cả execution key và CSRF token khi cần |
-| Không xử lý logout/session timeout | URL cũ hoặc form cũ gây lỗi khó hiểu | Xử lý hết phiên và execution không còn khả dụng |
-| Ghi token vào log hoặc URL | Token có thể bị lộ qua log/history/referrer | Chỉ gửi token trong form body hoặc header phù hợp |
+| Treating execution key as a password | Anyone possessing a key might be mistaken for authenticated | Verify `Authentication` and permissions independently |
+| Disabling CSRF for the whole flow | Forged requests can trigger state-changing events | Include tokens in forms/AJAX and keep CSRF active |
+| Form missing hidden CSRF field | POST rejected by Spring Security | Inspect rendered HTML and add token via proper mechanism |
+| Checking permissions only at flow launch | Permissions may be revoked while flow is open | Re-check in services at sensitive operations |
+| Using fixed session key to pick resources | Multiple tabs or executions mix up data | Tie data to execution and verify ownership |
+| Leaving all flow endpoints unauthenticated | Unauthenticated users can launch sensitive flows | Configure proper authorization matchers |
+| Skipping CSRF because request has execution key | Confuses flow identity with request validity | Require both execution key and CSRF token when applicable |
+| Ignoring logout/session timeout | Stale URLs or forms cause confusing errors | Handle expired sessions and unavailable executions |
+| Logging tokens or putting them in URLs | Tokens can leak via logs/history/referrer | Send tokens only in form bodies or proper headers |
 
-## 11. Kiểm thử bảo mật cho flow
+## 11. Security Testing for Flows
 
-Kiểm thử cần xác minh cả ba lớp: định tuyến execution, xác thực/phân quyền và CSRF. Không chỉ kiểm thử đường đi thành công.
+Tests must verify all three layers: execution routing, authentication/authorization, and CSRF. Never test only the happy path.
 
-| Ca kiểm thử | Cách thực hiện | Kết quả mong đợi |
+| Test Case | How to Execute | Expected Result |
 | --- | --- | --- |
-| Khởi chạy chưa đăng nhập | Gửi request tới flow yêu cầu xác thực | Chuyển tới đăng nhập hoặc bị từ chối theo policy |
-| Tiếp tục flow đã đăng nhập | Dùng session hợp lệ và execution key hợp lệ | Khôi phục đúng execution |
-| Key không hợp lệ | Sửa hoặc dùng key không tồn tại | Không truy cập được execution khác; xử lý lỗi phù hợp |
-| Thiếu CSRF token | POST event mà không có token | Spring Security từ chối trước khi flow thực hiện transition |
-| CSRF token sai | Gửi token không khớp phiên | Request bị từ chối |
-| CSRF token hợp lệ | Gửi token hợp lệ cùng session | Request qua CSRF filter; vẫn cần kiểm tra quyền |
-| Người dùng khác tài nguyên | Đăng nhập user B rồi gửi order ID của user A | Service từ chối truy cập |
-| Quyền bị thu hồi | Thu hồi authority sau khi flow khởi chạy rồi xác nhận | Thao tác nhạy cảm bị từ chối |
-| Logout rồi dùng URL cũ | Logout và gửi lại URL có execution key | Không tiếp tục như người dùng đã xác thực |
-| Session hết hạn | Hết session rồi submit form cũ | Chuyển tới xử lý hết phiên; không thực hiện nghiệp vụ |
-| Hai tab | Mở hai execution trong cùng session | Mỗi key trỏ đúng execution; dữ liệu không bị trộn |
-| Subflow nhạy cảm | Gọi subflow từ nhiều flow cha với principal khác nhau | Service kiểm tra quyền độc lập với caller |
+| Unauthenticated launch | Request a flow requiring authentication | Redirected to login or denied per policy |
+| Authenticated flow continuation | Use valid session and valid execution key | Restores the exact execution |
+| Invalid key | Modify or supply nonexistent key | Cannot access another execution; safe error handling |
+| Missing CSRF token | POST event without token | Spring Security rejects before flow runs transition |
+| Wrong CSRF token | Send token not matching session | Request rejected |
+| Valid CSRF token | Send valid token with session | Passes CSRF filter; permission checks still apply |
+| Different user's resource | Log in as user B and submit user A's order ID | Service denies access |
+| Revoked permission | Revoke authority after flow launches, then confirm | Sensitive operation denied |
+| Logout then reuse old URL | Log out and resubmit URL with execution key | Cannot proceed as authenticated user |
+| Expired session | Expire session then submit stale form | Routed to session-expiration handling; no business write |
+| Two tabs | Open two executions in one session | Each key maps to its own execution; no cross-contamination |
+| Sensitive subflow | Call subflow from multiple parent flows as different principals | Service checks permissions independently of caller |
 
-Khi dùng MockMvc hoặc công cụ kiểm thử Spring Security, có thể kiểm tra request POST có/không có CSRF token theo hỗ trợ của phiên bản. Cần thêm kiểm thử tích hợp với flow handler để xác minh form thực tế render token, URL chứa execution key và event được gửi đúng.
+When using `MockMvc` or Spring Security test utilities, you can test POST requests with and without CSRF tokens per your version's support. Also include integration tests with the flow handler verifying forms actually render tokens, URLs include execution keys, and events dispatch properly.
 
-Một test chỉ gọi service trực tiếp có thể chứng minh authorization nhưng không chứng minh CSRF filter được cấu hình đúng. Ngược lại, một test chỉ xác minh CSRF token không chứng minh service kiểm tra quyền sở hữu tài nguyên.
+A test calling only the service directly proves authorization, not that the CSRF filter is wired correctly. Conversely, a test checking only CSRF tokens does not prove the service verifies resource ownership.
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-- [ ] Execution key chỉ được dùng để định danh execution/continuation.
-- [ ] Không dùng execution key làm bằng chứng đăng nhập hoặc quyền sở hữu tài nguyên.
-- [ ] Flow endpoint được bảo vệ bởi SecurityFilterChain phù hợp.
-- [ ] Session và SecurityContext được quản lý theo chính sách xác thực của ứng dụng.
-- [ ] Quyền truy cập tài nguyên được kiểm tra ở tầng service tại thời điểm thao tác.
-- [ ] CSRF protection được bật cho request thay đổi trạng thái.
-- [ ] Mọi form POST của flow có token hợp lệ.
-- [ ] Request AJAX gửi token qua header phù hợp.
-- [ ] Token không bị đưa vào URL hoặc log.
-- [ ] Logout và session timeout làm mất hiệu lực ngữ cảnh xác thực theo thiết kế.
-- [ ] Continuation hết hạn và execution key không hợp lệ có phản hồi phù hợp.
-- [ ] Có kiểm thử riêng cho authentication, authorization, CSRF và flow execution.
-- [ ] Có kiểm thử nhiều tab và truy cập tài nguyên của người dùng khác.
+- [ ] Execution keys are used solely to identify executions/continuations.
+- [ ] Execution keys are never treated as proof of login or resource ownership.
+- [ ] Flow endpoints are protected by the right `SecurityFilterChain`.
+- [ ] Sessions and `SecurityContext` are managed per the app's authentication policy.
+- [ ] Resource permissions are verified in services at operation time.
+- [ ] CSRF protection is enabled for state-changing requests.
+- [ ] Every flow form POST sends a valid token.
+- [ ] AJAX requests send tokens via the appropriate header.
+- [ ] Tokens are never placed in URLs or logs.
+- [ ] Logout and session timeouts invalidate authentication context as designed.
+- [ ] Expired continuations and invalid execution keys yield proper responses.
+- [ ] Separate tests cover authentication, authorization, CSRF, and flow execution.
+- [ ] Tests cover multiple tabs and cross-user resource access attempts.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-Xây dựng flow quản lý đơn hàng gồm các bước xem đơn, xác nhận và hủy đơn. Flow được bảo vệ bằng Spring Security và có form POST cho event `confirm` và `cancel`.
+Build an order management flow with steps to view an order, confirm it, and cancel it. Protect the flow with Spring Security and include POST forms for `confirm` and `cancel` events.
 
-1. Cấu hình SecurityFilterChain yêu cầu đăng nhập cho endpoint flow và giữ CSRF protection.
-2. Khởi chạy flow rồi ghi nhận execution URL/key do framework tạo ra. Giải thích key giúp tiếp tục execution nhưng không chứng minh danh tính.
-3. Render form có CSRF token; kiểm tra HTML và request gửi token.
-4. Thử POST event không có token và token sai; xác minh request bị từ chối trước khi flow chuyển state.
-5. Đăng nhập user B và thử dùng order ID thuộc user A; xác minh service từ chối dù session và CSRF token đều hợp lệ.
-6. Thu hồi quyền của user sau khi flow đã vào màn hình xác nhận; kiểm tra service từ chối thao tác ở thời điểm xác nhận.
-7. Logout rồi gửi lại URL cũ có execution key; xác minh người dùng phải xác thực lại và chính sách continuation được áp dụng an toàn.
-8. Mở hai tab với hai flow execution, thử Back/refresh và xác minh dữ liệu không bị trộn.
-9. Viết test riêng cho execution key sai, session hết hạn, CSRF thiếu/sai và authorization thất bại.
+1. Configure `SecurityFilterChain` requiring login on the flow endpoint while keeping CSRF protection enabled.
+2. Launch the flow and observe the framework-generated execution URL/key. Explain how the key resumes the execution without proving identity.
+3. Render forms with CSRF tokens; inspect HTML and token-bearing requests.
+4. Try POSTing events with no token and with a wrong token; verify requests are rejected before the flow transitions state.
+5. Log in as user B and try using an order ID belonging to user A; verify the service denies access even with valid session and CSRF token.
+6. Revoke the user's permission after the flow enters the confirmation screen; verify the service rejects the action at confirmation time.
+7. Log out and resubmit the old URL containing the execution key; verify re-authentication is required and continuation policies apply safely.
+8. Open two tabs with two flow executions, test Back/refresh, and verify data does not bleed across tabs.
+9. Write separate tests for bad execution keys, expired sessions, missing/wrong CSRF tokens, and authorization failures.
 
-**Tiêu chí hoàn thành:** người học giải thích đúng ba vai trò; chứng minh được execution key không thay authentication hay CSRF; tích hợp được token vào form flow; và có test cho người dùng khác tài nguyên, request giả mạo, logout và session hết hạn.
+**Completion criteria:** learners accurately explain all three roles; demonstrate that execution keys do not replace authentication or CSRF; integrate tokens into flow forms; and test cross-user access, forged requests, logout, and session expiration.
 
-## Kết luận
+## Conclusion
 
-Flow execution key định vị tiến trình cần tiếp tục; session và SecurityContext cung cấp ngữ cảnh người dùng đã xác thực; CSRF token bảo vệ request thay đổi trạng thái khỏi các request giả mạo từ bên ngoài. Không cơ chế nào thay thế hai cơ chế còn lại. Một flow an toàn cần bảo vệ endpoint bằng Spring Security, kiểm tra quyền trên tài nguyên ở tầng nghiệp vụ, gửi CSRF token trong form/AJAX và xử lý đúng execution hoặc session hết hạn. Khi giữ rõ các ranh giới này, Spring Web Flow có thể tiếp tục hành trình nhiều bước mà không biến continuation URL thành thông tin xác thực hoặc bỏ qua bảo vệ request.
-
+The flow execution key locates which workflow to resume; the session and `SecurityContext` supply the authenticated user context; the CSRF token protects state-changing requests from external forgeries. None of the three replaces the other two. A secure flow protects endpoints with Spring Security, checks resource permissions in the business layer, sends CSRF tokens in forms/AJAX, and safely handles expired executions or sessions. By keeping these boundaries clear, Spring Web Flow can continue multi-step journeys without turning continuation URLs into credentials or bypassing request protection.

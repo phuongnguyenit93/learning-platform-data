@@ -1,60 +1,60 @@
-# Đăng ký kết quả module bằng register trong Ansible
+# Registering Module Results with `register` in Ansible
 
-## 1. Vì sao phải lưu kết quả của một task?
+## 1. Why Save the Result of a Task?
 
-Trong playbook, tác vụ sau thường phụ thuộc vào kết quả của tác vụ trước. Chẳng hạn, trước khi tải lại Nginx, người vận hành cần biết file cấu hình có tồn tại không, lệnh kiểm tra cú pháp thành công không và có máy nào đang gặp lỗi. Khi playbook tác động tới nhiều host, cùng một task có thể thành công trên máy này nhưng thất bại hoặc bị bỏ qua trên máy khác.
+In a playbook, a later task often depends on the outcome of an earlier task. For example, before reloading Nginx, an operator needs to know whether the configuration file exists, whether the syntax check passed, and whether any host encountered an error. When a playbook targets multiple hosts, the same task might succeed on one machine while failing or being skipped on another.
 
-Keyword **`register`** lấy **cấu trúc kết quả của task** và đặt vào một biến có tên để các task sau sử dụng trong biểu thức Jinja2, `when`, `debug`, `until` hoặc các bước xử lý lỗi. Giá trị này xuất phát từ lần thực thi vừa diễn ra, khác với biến cấu hình được định nghĩa sẵn trong inventory.
+The **`register`** keyword captures a **task's result structure** and assigns it to a named variable so subsequent tasks can use it in Jinja2 expressions, `when`, `debug`, `until`, or error-handling steps. This value comes from the execution that just occurred, unlike static configuration variables predefined in inventory.
 
-Bài thuộc chương **Biến** của mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Kỹ thuật `register` là nền tảng để liên kết inventory, kết nối managed node, playbook, module, biến Jinja2 và roles/collections; nó còn giúp quan sát kết quả kiểm tra thay đổi trước khi vận hành nhiều máy nhất quán. Khi kết quả chứa bí mật, cần kết hợp kiểm soát log với Vault hoặc hệ thống quản lý secret.
+This lesson belongs to the **Variables** chapter of the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module. The `register` technique is foundational for connecting inventory, managed node connections, playbooks, modules, Jinja2 variables, and roles/collections; it also lets you observe validation results before applying changes consistently across multiple machines. When results contain secrets, combine log controls with Vault or a secret management system.
 
-Sau bài, bạn sẽ biết cách:
+After this lesson, you will know how to:
 
-1. Lưu và đọc kết quả module theo từng host.
-2. Phân biệt `changed`, `failed`, `skipped`, `rc`, `stdout`, `stderr` và dữ liệu riêng từng module.
-3. Dùng `register` với `when`, `failed_when`, `changed_when`, `loop` và `until`.
-4. Xử lý kết quả bị bỏ qua, thất bại hoặc thiếu trường một cách có chủ đích.
-5. Tránh nhầm registered variable với biến cố định, fact cache và dữ liệu dùng chung giữa các host.
+1. Capture and read module results per host.
+2. Distinguish `changed`, `failed`, `skipped`, `rc`, `stdout`, `stderr`, and module-specific return data.
+3. Use `register` with `when`, `failed_when`, `changed_when`, `loop`, and `until`.
+4. Intentionally handle skipped, failed, or missing-field results.
+5. Avoid confusing registered variables with static variables, fact caches, and cross-host shared data.
 
-## 2. Cú pháp tối thiểu
+## 2. Minimal Syntax
 
-`register` là keyword ở **cấp task**, ngang hàng với tên module, `name` và `when`:
+`register` is a **task-level** keyword, at the same indentation level as the module name, `name`, and `when`:
 
 ```yaml
 ---
-- name: Kiểm tra trạng thái file cấu hình Nginx
+- name: Check Nginx configuration file status
   hosts: web
   gather_facts: false
   tasks:
-    - name: Đọc metadata file cấu hình Nginx
+    - name: Read Nginx configuration file metadata
       ansible.builtin.stat:
         path: /etc/nginx/nginx.conf
       register: nginx_config_stat
 
-    - name: Hiển thị file cấu hình có tồn tại hay không
+    - name: Display whether the configuration file exists
       ansible.builtin.debug:
-        msg: "File tồn tại: {{ nginx_config_stat.stat.exists }}"
+        msg: "File exists: {{ nginx_config_stat.stat.exists }}"
 ```
 
-Task đầu sử dụng module `ansible.builtin.stat` để thu thập metadata của file trên managed node Linux/Unix. Kết quả được gán vào **`nginx_config_stat`**. Task thứ hai đọc trường lồng nhau `stat.exists`, thường có giá trị boolean `true` hoặc `false`.
+The first task uses `ansible.builtin.stat` to gather file metadata on Linux/Unix managed nodes. The result is assigned to **`nginx_config_stat`**. The second task reads the nested `stat.exists` field, which is typically a boolean `true` or `false`.
 
 ```mermaid
 flowchart TD
-    A["Task gọi module stat"] --> B["Module trả dữ liệu riêng cho từng host"]
+    A["Task calls stat module"] --> B["Module returns data per host"]
     B --> C["register: nginx_config_stat"]
-    C --> D["Task sau đọc nginx_config_stat.stat.exists"]
-    D --> E{"Điều kiện when"}
-    E -->|"true"| F["Thực thi task"]
-    E -->|"false"| G["Bỏ qua task"]
+    C --> D["Next task reads nginx_config_stat.stat.exists"]
+    D --> E{"when condition"}
+    E -->|"true"| F["Execute task"]
+    E -->|"false"| G["Skip task"]
 ```
 
-Trong ví dụ, `nginx_config_stat` là **tên biến** chứ không phải file để Ansible ghi kết quả. Nó có hiệu lực từ khi task được xử lý và thường được dùng ở các task phía sau. Tên biến nên mô tả nguồn và ý nghĩa kết quả, ví dụ `nginx_syntax_result`, `config_file_stat`, `health_response`; tránh đăng ký mọi thứ vào một biến chung `result` rồi vô tình ghi đè.
+In this example, `nginx_config_stat` is a **variable name**, not a file where Ansible writes output. It takes effect once the task is processed and is typically used by subsequent tasks. Variable names should describe the source and meaning of the result—such as `nginx_syntax_result`, `config_file_stat`, or `health_response`—rather than registering everything into a generic `result` variable and accidentally overwriting it.
 
-Các biến Ansible có tên hợp lệ thường bắt đầu bằng chữ hoặc dấu gạch dưới và chứa chữ, số, dấu gạch dưới. Không dùng dấu gạch ngang hoặc tên trùng với tên biến đặc biệt của Ansible.
+Valid Ansible variable names normally start with a letter or underscore and contain letters, digits, and underscores. Do not use hyphens or names that collide with Ansible's special variables.
 
-## 3. Kết quả được đăng ký có cấu trúc gì?
+## 3. What Structure Does a Registered Result Have?
 
-Phần lớn module trả về một **dictionary** có trạng thái chung và các trường riêng. Ví dụ kết quả rút gọn của `ansible.builtin.stat`:
+Most modules return a **dictionary** containing common status fields and module-specific fields. A shortened example from `ansible.builtin.stat`:
 
 ```yaml
 nginx_config_stat:
@@ -66,22 +66,22 @@ nginx_config_stat:
     mode: "0644"
 ```
 
-Đoạn này là **dữ liệu minh họa**, không phải toàn bộ output mà mọi bản Ansible đều trả về.
+This snippet is **illustrative data**, not the complete output returned by every Ansible version.
 
-| Trường | Ý nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 | --- | --- | --- |
-| `changed` | Task được đánh dấu đã thay đổi trạng thái | Có thể ảnh hưởng recap và handler được notify |
-| `failed` | Task được đánh dấu thất bại | Task lỗi thường khiến host dừng các task tiếp theo |
-| `skipped` | Task bị bỏ qua, thường do điều kiện `when` | Không mặc định có dữ liệu của module đã bị bỏ qua |
-| `msg` | Thông báo do module hoặc Ansible tạo | Nội dung thay đổi tùy loại lỗi |
-| `rc` | Mã thoát của một số module gọi lệnh | Có ở `command`/`shell`; không bảo đảm trên `stat` |
-| `stdout` / `stdout_lines` | Chuỗi output chuẩn hoặc mảng các dòng | Chỉ có khi module cung cấp |
-| `stderr` / `stderr_lines` | Output lỗi hoặc mảng các dòng | Lệnh thành công vẫn có thể ghi thông báo vào stderr |
-| `stat` | Dictionary metadata của file từ module `stat` | `stat.exists` có ý nghĩa khác `rc` |
-| `results` | Danh sách kết quả của từng phần tử `loop` | Phân biệt với kết quả task đơn |
-| `attempts` | Số lần thử trong task dùng `until` | Phụ thuộc task/cơ chế retry |
+| `changed` | Task was marked as having changed state | Can affect the recap and notified handlers |
+| `failed` | Task was marked as failed | A failed task usually stops subsequent tasks on that host |
+| `skipped` | Task was skipped, usually due to `when` | Does not guarantee module-specific return data is present |
+| `msg` | Message generated by the module or Ansible | Content varies by failure type |
+| `rc` | Exit code of command-executing modules | Present on `command`/`shell`; not guaranteed on `stat` |
+| `stdout` / `stdout_lines` | Standard output string or array of lines | Present only when provided by the module |
+| `stderr` / `stderr_lines` | Error output or array of lines | A succeeding command may still write messages to stderr |
+| `stat` | File metadata dictionary from the `stat` module | `stat.exists` has a different meaning from `rc` |
+| `results` | List of results for each `loop` item | Distinct from a single-task result |
+| `attempts` | Attempt count in a task using `until` | Depends on the task/retry mechanism |
 
-Không thể dùng một schema cố định cho mọi module. Với `ansible.builtin.command` có thể đọc `rc`, `stdout` và `stderr`; với `ansible.builtin.stat`, bạn chủ yếu đọc `stat`. Tài liệu từng module có mục **Return Values**:
+You cannot apply one fixed schema to every module. With `ansible.builtin.command`, you can read `rc`, `stdout`, and `stderr`; with `ansible.builtin.stat`, you mainly read `stat`. Each module's documentation includes a **Return Values** section:
 
 ```bash
 ansible-doc ansible.builtin.stat
@@ -89,9 +89,9 @@ ansible-doc ansible.builtin.command
 ansible-doc ansible.builtin.uri
 ```
 
-### Truy cập thuộc tính lồng nhau
+### Accessing Nested Properties
 
-Với một key thông thường, hai cách sau tương đương:
+For ordinary keys, these two forms are equivalent:
 
 ```yaml
 msg: "{{ nginx_config_stat.stat.exists }}"
@@ -101,17 +101,17 @@ msg: "{{ nginx_config_stat.stat.exists }}"
 msg: "{{ nginx_config_stat['stat']['exists'] }}"
 ```
 
-Dấu chấm ngắn gọn; cú pháp ngoặc vuông hữu ích khi key chứa ký tự đặc biệt hoặc trùng tên thuộc tính của dictionary. Với trường không chắc tồn tại:
+Dot notation is concise; bracket notation helps when a key contains special characters or collides with dictionary attribute/method names. For a field that might be absent:
 
 ```yaml
-msg: "Kích thước file: {{ nginx_config_stat.stat.size | default('không có') }}"
+msg: "File size: {{ nginx_config_stat.stat.size | default('not available') }}"
 ```
 
-`default(...)` giúp xử lý trường thiếu, nhưng khi dữ liệu đó là điều kiện bắt buộc của nghiệp vụ, bạn nên dùng `assert` hoặc `fail` thay vì lặng lẽ thay thế bằng giá trị có thể gây hiểu lầm.
+`default(...)` helps handle missing fields, but when that data is a mandatory business requirement, use `assert` or `fail` instead of silently substituting a potentially misleading fallback value.
 
-## 4. Ví dụ thực hành đầy đủ: kiểm tra Nginx và quyết định bước sau
+## 4. Full Practical Example: Checking Nginx and Deciding Next Steps
 
-Giả sử có hai managed node Linux được phép quản lý, kết nối SSH và Python phù hợp. Inventory minh họa `inventory.ini`:
+Suppose you have two authorized Linux managed nodes with working SSH connectivity and compatible Python. Illustrative `inventory.ini`:
 
 ```ini
 [web]
@@ -119,31 +119,31 @@ web01 ansible_host=192.0.2.11 ansible_user=deploy
 web02 ansible_host=192.0.2.12 ansible_user=deploy
 ```
 
-Các IP thuộc dải dành cho tài liệu, cần đổi thành địa chỉ thật nếu thực hành. File `check-nginx.yml`:
+These IPs belong to the documentation range and must be replaced with real addresses when practicing. File `check-nginx.yml`:
 
 ```yaml
 ---
-- name: Kiểm tra file và cú pháp cấu hình Nginx
+- name: Check Nginx configuration file and syntax
   hosts: web
   gather_facts: false
 
   tasks:
-    - name: Đọc trạng thái file cấu hình Nginx
+    - name: Read Nginx configuration file status
       ansible.builtin.stat:
         path: /etc/nginx/nginx.conf
       register: nginx_config_stat
 
-    - name: Báo host đã có file cấu hình
+    - name: Report hosts with configuration file present
       ansible.builtin.debug:
-        msg: "Đã tìm thấy nginx.conf trên {{ inventory_hostname }}"
+        msg: "Found nginx.conf on {{ inventory_hostname }}"
       when: nginx_config_stat.stat.exists | default(false)
 
-    - name: Báo host chưa có file cấu hình
+    - name: Report hosts missing configuration file
       ansible.builtin.debug:
-        msg: "Chưa có nginx.conf trên {{ inventory_hostname }}"
+        msg: "nginx.conf not found on {{ inventory_hostname }}"
       when: not (nginx_config_stat.stat.exists | default(false))
 
-    - name: Kiểm tra cú pháp Nginx nếu có file cấu hình
+    - name: Test Nginx syntax if configuration file exists
       ansible.builtin.command:
         cmd: nginx -t
       register: nginx_syntax_result
@@ -151,48 +151,48 @@ Các IP thuộc dải dành cho tài liệu, cần đổi thành địa chỉ th
       failed_when: false
       when: nginx_config_stat.stat.exists | default(false)
 
-    - name: Dừng nếu lệnh kiểm tra cú pháp trả lỗi
+    - name: Stop if syntax check command returned an error
       ansible.builtin.fail:
         msg: >-
-          Cú pháp Nginx không hợp lệ:
+          Invalid Nginx syntax:
           {{ nginx_syntax_result.stderr
-             | default(nginx_syntax_result.msg | default('Không có chi tiết')) }}
+             | default(nginx_syntax_result.msg | default('No details')) }}
       when:
         - nginx_syntax_result is not skipped
         - (nginx_syntax_result.rc | default(1) | int) != 0
 ```
 
-Đọc lần lượt:
+Reading step by step:
 
-1. `stat` lấy thông tin file trên **từng host** và đăng ký vào `nginx_config_stat`.
-2. Hai task `debug` dùng các điều kiện đối lập để mô tả trạng thái file. Host không có file không thực hiện `nginx -t`.
-3. Task `command` dùng `changed_when: false` vì kiểm tra cú pháp là một tác vụ đọc, không nhằm thay đổi cấu hình.
-4. `failed_when: false` được dùng **có chủ đích** để giữ kết quả lệnh và giao trách nhiệm báo lỗi cho task `fail` tiếp theo. Nó không làm cấu hình sai trở thành hợp lệ.
-5. Khi task `command` bị bỏ qua vì thiếu file, kết quả đăng ký có thể chứa `skipped: true` nhưng không có `rc`. Điều kiện `is not skipped` bảo vệ nhánh kiểm tra mã lỗi; với task đã chạy nhưng thiếu `rc`, `default(1)` khiến kiểm tra báo lỗi thay vì mặc định coi là thành công.
+1. `stat` inspects the file on **each host** and registers the result in `nginx_config_stat`.
+2. Two `debug` tasks use opposite conditions to report file status. Hosts without the file do not run `nginx -t`.
+3. The `command` task sets `changed_when: false` because checking syntax is a read-only check, not a configuration change.
+4. `failed_when: false` is used **intentionally** to preserve the command result and delegate failure reporting to the subsequent `fail` task. It does not make an invalid configuration valid.
+5. When the `command` task is skipped due to a missing file, the registered result can contain `skipped: true` without `rc`. The `is not skipped` guard protects the error-check branch; if the task did run but lacks `rc`, `default(1)` causes the check to fail rather than assuming success.
 
-Đây là bài tập về `register`, chưa phải quy trình kiểm tra triển khai hoàn chỉnh. Nếu thiếu file, ví dụ chỉ thông báo; trong môi trường sản xuất có thể cần dừng triển khai hoặc cài Nginx ở bước riêng. Khi chạy `--check`, module `command` không có `creates`/`removes` thường có thể bị skip; kiểm tra cú pháp chưa chắc đã thực sự được thực hiện. Với một bước bắt buộc, cần thiết kế cơ chế xác minh trong môi trường được kiểm soát.
+This is a `register` exercise, not a complete deployment verification pipeline. If the file is missing, the example merely prints a message; in production you might halt deployment or install Nginx in a separate step. When running with `--check`, `command` tasks without `creates`/`removes` may be skipped, meaning the syntax check may not actually execute. For a mandatory gate, design verification mechanisms in a controlled environment.
 
-## 5. Đọc rc, stdout và stderr từ command/shell
+## 5. Reading `rc`, `stdout`, and `stderr` from `command`/`shell`
 
-`ansible.builtin.command` và `ansible.builtin.shell` thường trả về mã thoát và các luồng output của chương trình. Ví dụ:
+`ansible.builtin.command` and `ansible.builtin.shell` normally return a program's exit code and output streams. Example:
 
 ```yaml
-- name: Đọc phiên bản Nginx
+- name: Read Nginx version
   ansible.builtin.command:
     cmd: nginx -v
   register: nginx_version_result
   changed_when: false
   failed_when: false
 
-- name: Hiển thị mã thoát và thông tin phiên bản
+- name: Display exit code and version info
   ansible.builtin.debug:
     msg:
-      - "rc={{ nginx_version_result.rc | default('không có') }}"
+      - "rc={{ nginx_version_result.rc | default('not available') }}"
       - "stdout={{ nginx_version_result.stdout | default('') }}"
       - "stderr={{ nginx_version_result.stderr | default('') }}"
 ```
 
-Nginx thường ghi thông tin phiên bản vào **`stderr`**, dù lệnh thành công. Kết quả rút gọn có thể là:
+Nginx typically writes version output to **`stderr`**, even when the command succeeds. A shortened result might look like:
 
 ```yaml
 nginx_version_result:
@@ -203,45 +203,45 @@ nginx_version_result:
   stderr: "nginx version: nginx/1.x.y"
 ```
 
-Nếu không có chương trình `nginx`, module có thể cung cấp cấu trúc lỗi khác; `rc` hay `stderr` không được bảo đảm xuất hiện trong **mọi kiểu thất bại**. Luôn đọc Return Values và kiểm tra field trước khi truy cập.
+If the `nginx` binary does not exist, the module may return a different error structure; `rc` or `stderr` is not guaranteed to appear in **every failure mode**. Always read Return Values and check fields before accessing them.
 
-**Ưu tiên module chuyên dụng:** dùng `stat` để kiểm tra file, `package_facts` cho thông tin gói, `service_facts` cho service, `uri` cho endpoint HTTP. Dùng `command` khi cần chạy chương trình cụ thể và không cần tính năng shell; nếu phải dùng `shell` vì pipe/redirect, xử lý dữ liệu đầu vào cẩn thận.
+**Prefer dedicated modules:** use `stat` for file checks, `package_facts` for package info, `service_facts` for services, and `uri` for HTTP endpoints. Use `command` when you need to run a specific program without shell features; if you must use `shell` for pipes or redirects, sanitize input data carefully.
 
-## 6. Điều kiện theo trạng thái registered variable
+## 6. Conditionals Based on Registered Variable Status
 
-Ansible hỗ trợ các Jinja2 tests để quyết định bước tiếp theo từ kết quả task:
+Ansible provides Jinja2 tests to decide the next step from a task result:
 
-| Điều kiện | Đọc là | Ví dụ sử dụng |
+| Condition | Reads As | Example Usage |
 | --- | --- | --- |
-| `result is changed` | Task có báo thay đổi | In thông báo hoặc chạy kiểm tra bổ sung |
-| `result is succeeded` | Task thành công | Tiếp tục cấu hình phụ thuộc |
-| `result is failed` | Task thất bại | Xử lý lỗi theo nhánh có chủ đích |
-| `result is skipped` | Task bị bỏ qua | Tránh dùng trường module chưa trả về |
-| `result.rc == 0` | Lệnh có mã thoát bằng 0 | Chỉ khi `rc` thực sự tồn tại |
-| `result.changed | default(false)` | Đọc cờ changed có fallback | Xử lý dữ liệu không đồng nhất |
+| `result is changed` | Task reported a change | Print a notice or run additional validation |
+| `result is succeeded` | Task succeeded | Proceed with dependent configuration |
+| `result is failed` | Task failed | Handle errors in an explicit branch |
+| `result is skipped` | Task was skipped | Avoid reading module fields that were not returned |
+| `result.rc == 0` | Command exited with code 0 | Only when `rc` actually exists |
+| `result.changed \| default(false)` | Read changed flag with fallback | Handle inconsistent result data |
 
-Ví dụ các task dưới đây giả định đã có task trước đăng ký `package_result` và playbook vẫn tiếp tục xử lý:
+The example tasks below assume an earlier task registered `package_result` and the playbook continues processing:
 
 ```yaml
-- name: Ghi nhận gói đã thay đổi
+- name: Log package change
   ansible.builtin.debug:
-    msg: "Trạng thái package được cập nhật"
+    msg: "Package state was updated"
   when: package_result is changed
 
-- name: Ghi nhận thao tác bị bỏ qua
+- name: Log skipped operation
   ansible.builtin.debug:
-    msg: "Task package không chạy trên host này"
+    msg: "Package task did not run on this host"
   when: package_result is skipped
 ```
 
-Với `when`, viết **biểu thức thuần**: `when: package_result is changed`; không bọc thành `when: "{{ package_result is changed }}"`. Khi task bị bỏ qua do điều kiện `when`, Ansible thông thường vẫn đăng ký kết quả `skipped`. Khi task thất bại, kết quả lỗi cũng thường được đăng ký, **nhưng task sau không nhất thiết có cơ hội chạy** vì host có thể đã bị dừng.
+In `when`, write **raw expressions**: `when: package_result is changed`; do not wrap it as `when: "{{ package_result is changed }}"`. When a task is skipped due to `when`, Ansible normally still registers a `skipped` result. When a task fails, the failure result is also normally registered, **but subsequent tasks will not necessarily run** because the host may already have been halted.
 
-Ngoại lệ quan trọng: nếu task tạo biến không được thực thi vì **lọc tags**, registered variable có thể không được tạo. Biến cũng chưa tồn tại trên host khác hoặc trước thời điểm task chạy.
+Important exception: if the task creating the variable does not execute because of **tag filtering**, the registered variable may not be created at all. It also does not exist on other hosts or prior to the task's execution.
 
-Mẫu kiểm tra có phòng vệ:
+Defensive check pattern:
 
 ```yaml
-- name: In output khi bước kiểm tra đã thực hiện
+- name: Print output when check actually ran
   ansible.builtin.debug:
     msg: "{{ check_result.stdout | default('') }}"
   when:
@@ -249,97 +249,97 @@ Mẫu kiểm tra có phòng vệ:
     - check_result is not skipped
 ```
 
-Khi một điều kiện trong danh sách `when` là false, task được bỏ qua; nên kiểm tra `is defined` trước khi đọc thuộc tính. Nếu giá trị có thể mang kiểu string, bool, int, hãy so sánh đúng kiểu dữ liệu thay vì đoán qua chuỗi hiển thị.
+When any condition in a `when` list is false, the task is skipped; check `is defined` before reading attributes. If a value may be a string, boolean, or integer, compare using the appropriate type rather than guessing from printed text.
 
-## 7. Task failed: muốn đọc kết quả phải tổ chức luồng lỗi
+## 7. Failed Tasks: Structuring Error Flow to Read Results
 
-Giả sử:
+Suppose you have:
 
 ```yaml
-- name: Kiểm tra cú pháp ứng dụng
+- name: Check application syntax
   ansible.builtin.command:
     cmd: /usr/local/bin/myapp --check-config
   register: app_check
   changed_when: false
 
-- name: Ghi nhận lý do thất bại
+- name: Log failure reason
   ansible.builtin.debug:
-    msg: "{{ app_check.stderr | default(app_check.msg | default('lỗi')) }}"
+    msg: "{{ app_check.stderr | default(app_check.msg | default('error')) }}"
   when: app_check is failed
 ```
 
-Nếu task đầu thất bại theo cơ chế mặc định, Ansible thường ngừng chạy các task sau cho host đó; vì vậy chỉ viết `when: app_check is failed` ở task sau **không đủ** để bảo đảm xử lý lỗi.
+If the first task fails under default behavior, Ansible stops running subsequent tasks for that host; therefore, simply writing `when: app_check is failed` on a later task is **not enough** to guarantee error handling runs.
 
-Dùng `block`/`rescue` khi cần đọc kết quả lỗi và dừng bằng thông báo dễ hiểu:
+Use `block`/`rescue` when you need to inspect the error result and stop with a clear message:
 
 ```yaml
-- name: Kiểm tra và xử lý lỗi cú pháp ứng dụng
+- name: Validate and handle application syntax errors
   block:
-    - name: Gọi chương trình xác minh cấu hình
+    - name: Invoke configuration verification binary
       ansible.builtin.command:
         cmd: /usr/local/bin/myapp --check-config
       register: app_check
       changed_when: false
 
   rescue:
-    - name: Hiển thị nguyên nhân lỗi nếu có
+    - name: Display error cause if available
       ansible.builtin.debug:
-        msg: "{{ app_check.stderr | default(app_check.msg | default('Không có chi tiết')) }}"
+        msg: "{{ app_check.stderr | default(app_check.msg | default('No details')) }}"
 
-    - name: Dừng vì cấu hình không đạt yêu cầu
+    - name: Fail due to invalid configuration
       ansible.builtin.fail:
-        msg: "Ứng dụng có cấu hình không hợp lệ"
+        msg: "Application configuration is invalid"
 ```
 
-Đây là trích đoạn trong `tasks` của một play và giả định chương trình kiểm tra tồn tại. `rescue` xử lý những lỗi task mà Ansible cho phép cứu; không bắt được tất cả lỗi kết nối host hoặc lỗi cú pháp playbook. Một hướng khác là `ignore_errors: true` hoặc `failed_when: false` rồi phân nhánh rõ ràng, nhưng không nên sử dụng để che giấu lỗi không được xử lý.
+This is a snippet inside a play's `tasks` section and assumes the check binary exists. `rescue` handles task failures that Ansible allows rescuing; it cannot catch all host connection failures or playbook syntax errors. Another approach is `ignore_errors: true` or `failed_when: false` followed by explicit branching, but neither should be used to hide unhandled errors.
 
-`register` chỉ **lưu trạng thái**; `failed_when` quyết định tiêu chí thất bại; `changed_when` quyết định tiêu chí báo thay đổi; `when` quyết định có chạy task; `notify` kích hoạt handler khi task báo changed. Chúng có vai trò khác nhau.
+`register` only **stores state**; `failed_when` defines failure criteria; `changed_when` defines change criteria; `when` decides whether to run a task; `notify` triggers handlers when a task reports changed. Each plays a distinct role.
 
-## 8. register khác notify và changed_when như thế nào?
+## 8. How `register` Differs from `notify` and `changed_when`
 
-Ví dụ triển khai template:
+Example deploying a template:
 
 ```yaml
-# Trích đoạn nằm trong tasks của một play
-- name: Triển khai cấu hình ứng dụng từ template
+# Snippet inside a play's tasks section
+- name: Deploy application configuration from template
   ansible.builtin.template:
     src: app.conf.j2
     dest: /etc/myapp/app.conf
     mode: "0640"
   register: deploy_config_result
-  notify: Tải lại myapp
+  notify: Reload myapp
 
-- name: Thông báo file cấu hình vừa thay đổi
+- name: Report that configuration file changed
   ansible.builtin.debug:
-    msg: "Cấu hình myapp đã được cập nhật"
+    msg: "myapp configuration has been updated"
   when: deploy_config_result is changed
 ```
 
-Handler cần được khai báo trong `handlers` của **cùng play**, ví dụ:
+The handler must be declared in `handlers` of the **same play**, for example:
 
 ```yaml
 handlers:
-  - name: Tải lại myapp
+  - name: Reload myapp
     ansible.builtin.service:
       name: myapp
       state: reloaded
 ```
 
-Task `template` báo `changed` khi cần thay file; `notify` sẽ đánh dấu handler cần chạy theo cơ chế Ansible. `register` giúp task debug hoặc một nhánh khác **quan sát** cờ changed, nhưng **handler không cần register để hoạt động**. Đoạn ví dụ cần có file `app.conf.j2` và service `myapp` thật nếu muốn chạy.
+The `template` task reports `changed` when the file needs updating; `notify` queues the handler to run according to Ansible's handler mechanism. `register` lets a debug task or another branch **observe** the changed flag, but **handlers do not require `register` to work**. Running this snippet requires an actual `app.conf.j2` file and `myapp` service.
 
-Một lệnh chỉ đọc trạng thái nên dùng module phù hợp hoặc `changed_when: false` thay vì đánh dấu thay đổi giả, vì thay đổi giả làm recap khó tin và có thể kích hoạt handler không cần thiết.
+A read-only check command should use a dedicated module or `changed_when: false` instead of reporting false changes, because false changes make recaps untrustworthy and can trigger handlers unnecessarily.
 
-## 9. register với loop: trường results
+## 9. `register` with `loop`: The `results` Field
 
-Với `loop`, kết quả có thêm danh sách **`results`**, mỗi phần tử ứng với một item. Đây là điểm khác biệt quan trọng giữa task thường và task lặp:
+With `loop`, the registered result contains a **`results`** list, with one entry per item. This is an important difference between single tasks and looped tasks:
 
 ```yaml
 ---
-- name: Kiểm tra các đường dẫn cấu hình trên Linux
+- name: Check configuration paths on Linux
   hosts: web
   gather_facts: false
   tasks:
-    - name: Đọc trạng thái nhiều đường dẫn
+    - name: Read status of multiple paths
       ansible.builtin.stat:
         path: "{{ item }}"
       loop:
@@ -348,7 +348,7 @@ Với `loop`, kết quả có thêm danh sách **`results`**, mỗi phần tử 
         - /etc/myapp/missing.conf
       register: file_checks
 
-    - name: Hiển thị từng kết quả kiểm tra
+    - name: Display each check result
       ansible.builtin.debug:
         msg: "{{ item.item }}: exists={{ item.stat.exists | default(false) }}"
       loop: "{{ file_checks.results }}"
@@ -356,7 +356,7 @@ Với `loop`, kết quả có thêm danh sách **`results`**, mỗi phần tử 
         label: "{{ item.item }}"
 ```
 
-Ví dụ hình dạng dữ liệu trả về, đã rút gọn:
+Shortened example of the returned data shape:
 
 ```yaml
 file_checks:
@@ -374,12 +374,12 @@ file_checks:
       stat: {exists: false}
 ```
 
-Ở vòng lặp thứ hai, `item` chính là **một kết quả của vòng lặp trước**; `item.item` chứa đường dẫn gốc, còn `item.stat.exists` chứa thuộc tính từ module. Không dùng `file_checks.stat.exists` vì kết quả của từng lần chạy nằm trong `results`.
+In the second loop, `item` is **one result entry from the earlier loop**; `item.item` holds the original path, while `item.stat.exists` holds the module attribute. Do not use `file_checks.stat.exists`, because per-iteration results live inside `results`.
 
-Nếu task vòng lặp có `when` và một số item bị bỏ qua, kết quả từng item có thể chứa `skipped: true` mà thiếu `stat`. Lọc trước khi đọc:
+If a looped task has a `when` condition and some items are skipped, those item entries can contain `skipped: true` without `stat`. Filter before reading:
 
 ```yaml
-- name: Chỉ hiện những item thực sự được kiểm tra
+- name: Show only items that were actually checked
   ansible.builtin.debug:
     msg: "{{ item.item }}: {{ item.stat.exists | default(false) }}"
   loop: "{{ file_checks.results }}"
@@ -388,14 +388,14 @@ Nếu task vòng lặp có `when` và một số item bị bỏ qua, kết quả
   when: not (item.skipped | default(false))
 ```
 
-Ở cấp ngoài, `file_checks.changed`/`failed` tóm tắt toàn bộ vòng lặp: nếu ít nhất một item thay đổi hoặc thất bại thì trạng thái tổng thể có thể phản ánh điều đó; `skipped` tổng thể thông thường chỉ true khi **mọi item** đều bị bỏ qua. Để xác định chính xác item có vấn đề, luôn duyệt `results`.
+At the outer level, `file_checks.changed`/`failed` summarize the entire loop: if at least one item changed or failed, the overall status can reflect that; overall `skipped` is normally true only when **every item** was skipped. To pinpoint which item had an issue, always iterate through `results`.
 
-## 10. register với until và retries
+## 10. `register` with `until` and `retries`
 
-Đối với dịch vụ khởi động chưa kịp, bạn có thể dùng `until` để kiểm tra lặp lại:
+For services that take time to start up, you can use `until` to poll repeatedly:
 
 ```yaml
-- name: Chờ ứng dụng trả HTTP 200 ở endpoint sức khỏe
+- name: Wait for application health endpoint to return HTTP 200
   ansible.builtin.uri:
     url: http://127.0.0.1:8080/health
     status_code: 200
@@ -405,102 +405,102 @@ Nếu task vòng lặp có `when` và một số item bị bỏ qua, kết quả
   retries: 5
   delay: 3
 
-- name: Ghi nhận số lần thử của health check
+- name: Log number of health check attempts
   ansible.builtin.debug:
-    msg: "Số lần thử: {{ health_result.attempts | default(1) }}"
+    msg: "Attempts: {{ health_result.attempts | default(1) }}"
 ```
 
-Khi chạy theo cách trên, `uri` được thực thi **trên managed node**; địa chỉ `127.0.0.1` là loopback của node đó. Muốn kiểm tra từ control node phải thiết kế `delegate_to` và quyền mạng phù hợp. Sau khi kết thúc, `health_result` chứa kết quả cuối cùng và thường có `attempts`. `register` chỉ giữ kết quả; chính `until`, `retries` và `delay` tạo hành vi thử lại.
+When written this way, `uri` executes **on the managed node**; `127.0.0.1` is that node's loopback address. Checking from the control node requires appropriate `delegate_to` and network permissions. When finished, `health_result` holds the final attempt's result and normally includes `attempts`. `register` only stores the result; `until`, `retries`, and `delay` drive the retry behavior.
 
-Task vẫn có thể thất bại nếu hết số lần thử mà điều kiện chưa đạt. Nếu cần xử lý thất bại, dùng luồng lỗi như phần 7. Khi chạy check mode, kiểm tra khả năng hỗ trợ của từng module; không cho rằng mọi health check đều thực sự chạy trong chế độ đó.
+The task still fails if retries are exhausted without meeting the condition. To handle failure, use the error-handling flow from Section 7. In check mode, verify each module's check-mode support; do not assume every health check actually runs during `--check`.
 
-## 11. Phạm vi của registered variable
+## 11. Scope of a Registered Variable
 
-Registered variable là **biến gắn với host**, tồn tại trong bộ nhớ trong phần còn lại của một lần chạy playbook, kể cả play sau trên cùng host. Nó không tự trở thành biến chung cho toàn inventory và không được tự động cache để dùng ở lần chạy `ansible-playbook` sau.
+A registered variable is a **host-scoped variable** that stays in memory for the remainder of the current playbook run, including subsequent plays on the same host. It does not automatically become a shared inventory-wide variable, nor is it automatically cached across separate `ansible-playbook` invocations.
 
 ```mermaid
 flowchart TB
-    P["Một play có register: config_stat"] --> H1["web01"]
+    P["Play with register: config_stat"] --> H1["web01"]
     P --> H2["web02"]
-    H1 --> R1["config_stat của web01<br/>stat.exists=true"]
-    H2 --> R2["config_stat của web02<br/>stat.exists=false"]
+    H1 --> R1["web01's config_stat<br/>stat.exists=true"]
+    H2 --> R2["web02's config_stat<br/>stat.exists=false"]
 ```
 
-| Trường hợp | Điều cần nhớ |
+| Scenario | What to Remember |
 | --- | --- |
-| Task chạy trên nhiều host | Mỗi host có giá trị `config_stat` của riêng nó |
-| Task đăng ký lại cùng tên trên cùng host | Giá trị trước có thể bị ghi đè |
-| Play kế tiếp cùng lần chạy | Có thể dùng biến đã đăng ký trên host tương ứng nếu chưa bị ghi đè |
-| Chạy playbook mới | Không tự có lại registered variable của lần trước |
-| Đọc kết quả host khác qua `hostvars` | Chỉ hợp lệ khi kết quả của host đó đã sẵn có và được phép truy cập |
-| Task dùng `delegate_to` | Task có thể chạy ở node khác nhưng kết quả đăng ký thông thường thuộc ngữ cảnh host gốc; cần phân biệt với `delegate_facts` |
+| Task runs on multiple hosts | Each host has its own `config_stat` value |
+| Another task registers the same name on the same host | The earlier value can be overwritten |
+| Subsequent play in the same run | Can access the registered variable on that host if not overwritten |
+| New playbook run | Does not retain registered variables from the previous run |
+| Reading another host's result via `hostvars` | Valid only once that host's result is available and accessible |
+| Task uses `delegate_to` | Task may run on another node, while the registered result normally belongs to the original host's context; distinguish from `delegate_facts` |
 
-So sánh:
+Comparison:
 
-- **`vars` / inventory variables:** giá trị do người viết hoặc nguồn inventory khai báo, phù hợp cho cấu hình mong muốn.
-- **`register`:** kết quả một task vừa thực hiện, phù hợp cho quan sát trạng thái và quyết định theo kết quả.
-- **`ansible.builtin.set_fact`:** tạo biến cho host từ biểu thức được tính ở thời điểm chạy.
-- **`ansible_facts`:** các facts do Ansible thu thập hoặc module cung cấp; có cơ chế cache riêng khi được cấu hình, khác với `register`.
+- **`vars` / inventory variables:** values declared by the author or inventory source, suited for desired configuration.
+- **`register`:** result of a task just executed, suited for observing state and branching on outcomes.
+- **`ansible.builtin.set_fact`:** creates host variables from expressions evaluated at runtime.
+- **`ansible_facts`:** facts gathered by Ansible or returned by modules; has its own caching mechanism when configured, distinct from `register`.
 
-Khi chỉ cần đọc kết quả một module, dùng `register` trực tiếp. Dùng `set_fact` khi có nhu cầu chuyển đổi thành biến khác có ý nghĩa nghiệp vụ hoặc cấu trúc rõ ràng.
+When you only need to read a module's output, use `register` directly. Use `set_fact` when you need to transform it into a new variable with clearer business meaning or structure.
 
-## 12. Debug kết quả mà không tiết lộ bí mật
+## 12. Debugging Results Without Exposing Secrets
 
-Trong môi trường thực hành:
+In a lab environment:
 
 ```yaml
-- name: Xem nội dung kết quả đã đăng ký
+- name: Inspect registered result contents
   ansible.builtin.debug:
     var: nginx_config_stat
 ```
 
-Với `debug: var`, không cần viết `{{ nginx_config_stat }}`. Trong môi trường vận hành, tốt hơn chỉ hiển thị thông tin cần thiết:
+With `debug: var`, you do not write `{{ nginx_config_stat }}`. In operational environments, it is better to display only the required information:
 
 ```yaml
-- name: Hiển thị duy nhất trạng thái tồn tại của file
+- name: Display only file existence status
   ansible.builtin.debug:
     msg: "exists={{ nginx_config_stat.stat.exists | default(false) }}"
 ```
 
-Không in nguyên biến đăng ký khi module trả về token, mật khẩu, thông tin khách hàng, nội dung nhạy cảm hoặc tham số API. `no_log: true` hạn chế ghi log của task nhạy cảm, **nhưng nếu bạn cố ý in biến đã register ở task sau, bí mật vẫn có thể lộ**. Giữ dữ liệu nhạy cảm trong Vault/secret manager và kiểm soát quyền đọc log CI. `loop_control.label` chỉ làm gọn log, không phải cơ chế che mật khẩu.
+Never print the entire registered variable when a module returns tokens, passwords, customer data, sensitive content, or API parameters. `no_log: true` suppresses logging on the sensitive task itself, **but if you deliberately print the registered variable in a later task, the secret can still leak**. Keep sensitive data in Vault/a secret manager and restrict CI log access. `loop_control.label` only simplifies log output; it is not a password-masking mechanism.
 
-## 13. Sai sót thường gặp
+## 13. Common Mistakes
 
-| Dấu hiệu | Nguyên nhân | Cách kiểm tra/sửa |
+| Symptom | Cause | Check / Fix |
 | --- | --- | --- |
-| `'dict object' has no attribute 'stdout'` | Module không có `stdout`, task bị skip hoặc lỗi kiểu khác | Xem Return Values, dùng `is defined`/`default(...)` |
-| `'check_result' is undefined` | Task đăng ký chưa chạy, bị lọc tags, hoặc đang ở host khác | Kiểm tra thứ tự và scope; dùng `check_result is defined` |
-| `result.rc` gây lỗi sau `when` | Task bị skip nên không có `rc` | Kiểm tra `result is not skipped` trước |
-| Task báo lỗi nhưng nhánh `is failed` không chạy | Host đã dừng do lỗi ở task trước | Dùng `block/rescue` hoặc cơ chế tiếp tục có chủ đích |
-| `stdout` rỗng dù có thông báo | Chương trình ghi sang `stderr` | Đọc cả `rc`/`stderr` |
-| `file_checks.stat.exists` không tồn tại | Kết quả task có loop nằm trong `results` | Duyệt `file_checks.results` |
-| Lệnh kiểm tra luôn báo changed | `command`/`shell` không tự biết trạng thái idempotent | Dùng module chuyên dụng hoặc `changed_when: false` khi chỉ đọc |
-| Dữ liệu sai host | Nhầm registered variable là biến chung | Kiểm tra `inventory_hostname`, `run_once` và delegation |
-| Log bị lộ secret | In nguyên kết quả/loop item chứa secret | Dùng `no_log` đúng chỗ, giới hạn `debug` và quản trị log |
+| `'dict object' has no attribute 'stdout'` | Module does not return `stdout`, task was skipped, or failed differently | Check Return Values; use `is defined`/`default(...)` |
+| `'check_result' is undefined` | Registering task has not run, was filtered by tags, or ran on another host | Check task order and scope; guard with `check_result is defined` |
+| `result.rc` errors after `when` | Task was skipped and has no `rc` | Check `result is not skipped` first |
+| Task fails but `is failed` branch never runs | Host stopped on failure of the previous task | Use `block/rescue` or intentional error continuation |
+| `stdout` is empty despite output | Program wrote to `stderr` | Read both `rc` and `stderr` |
+| `file_checks.stat.exists` does not exist | Looped task results live under `results` | Iterate over `file_checks.results` |
+| Check command always reports changed | `command`/`shell` cannot infer idempotent state | Use a dedicated module or `changed_when: false` for read-only commands |
+| Wrong host's data | Confused registered variable with a global variable | Check `inventory_hostname`, `run_once`, and delegation |
+| Secret exposed in logs | Printed full result or loop item containing secrets | Apply `no_log` where appropriate, limit `debug`, and govern logs |
 
-Khi điều kiện dựa trên `register` không hoạt động, hãy kiểm tra theo thứ tự **task có được thực thi không → module trả về gì → biến tồn tại trên host nào → biểu thức đọc đúng trường và kiểu dữ liệu không**. Đừng sửa điều kiện Jinja2 trước khi xác nhận dữ liệu đầu vào.
+When a `register`-based condition misbehaves, inspect in order: **did the task execute → what did the module return → which host holds the variable → does the expression read the right field and type**. Do not tweak the Jinja2 condition before verifying the input data.
 
-## 14. Bài tập tự kiểm chứng
+## 14. Verification Exercises
 
-Thực hành trên managed node Linux đã được cấp quyền, dùng inventory của môi trường thử nghiệm:
+Practice on authorized Linux managed nodes using a test environment inventory:
 
-1. **File hiện có:** dùng `stat` kiểm tra `/etc/hosts`, đăng ký `hosts_file_info`, in `hosts_file_info.stat.exists`.
-2. **File không có:** đổi đường dẫn sang một file giả định chưa tồn tại; dùng `when` thông báo phù hợp hoặc `fail` nếu đó là file bắt buộc.
-3. **Kết quả command:** chạy `/usr/bin/id` với `changed_when: false`, đăng ký `identity_result` và in `rc`, `stdout`.
-4. **Task skipped:** thêm `when: false` ở task có register và kiểm tra `result is skipped`. Giải thích vì sao không được mặc định truy cập `rc`.
-5. **Vòng lặp:** dùng `stat` kiểm tra ba đường dẫn, duyệt `file_checks.results` và hiển thị từng `item.item` cùng `item.stat.exists`.
-6. **Thử lại:** dùng `uri` với `until` để kiểm tra một health endpoint thử nghiệm, quan sát `attempts`.
-7. **An toàn log:** thay `debug: var` hiển thị toàn bộ kết quả bằng một dòng chỉ chứa thông tin cần thiết; giải thích cách bảo vệ secret nếu module có token.
+1. **Existing file:** use `stat` to check `/etc/hosts`, register `hosts_file_info`, and print `hosts_file_info.stat.exists`.
+2. **Missing file:** change the path to a hypothetical nonexistent file; use `when` to print an appropriate message or `fail` if the file is required.
+3. **Command output:** run `/usr/bin/id` with `changed_when: false`, register `identity_result`, and print `rc` and `stdout`.
+4. **Skipped task:** add `when: false` to a task with `register` and check `result is skipped`. Explain why you must not assume `rc` is present.
+5. **Loop:** use `stat` to check three paths, iterate over `file_checks.results`, and display each `item.item` alongside `item.stat.exists`.
+6. **Retries:** use `uri` with `until` to check a test health endpoint and observe `attempts`.
+7. **Log safety:** replace a `debug: var` showing the full result with a single line displaying only the required field; explain how to protect secrets if a module returns a token.
 
-**Tiêu chí hoàn thành:** bạn xác định đúng cấu trúc return của ít nhất hai module, dùng `register` để quyết định task tiếp theo, xử lý skipped/failed mà không đọc field thiếu, và giải thích được khác biệt giữa `result` của task đơn với `results` của task có loop.
+**Completion criteria:** you can identify the return structure of at least two modules, use `register` to drive subsequent tasks, handle skipped/failed cases without reading missing fields, and explain the difference between a single task's `result` and a looped task's `results`.
 
-## 15. Ghi chú về phiên bản Ansible mới
+## 15. Note on Newer Ansible Versions
 
-Cú pháp `register: ten_bien` được dùng rộng rãi. Từ **ansible-core 2.21**, tài liệu còn giới thiệu *register projections*: đăng ký nhiều biến bằng một mapping và dùng biến task ngầm định `_task`. Đây là tính năng bổ sung, chỉ dùng sau khi xác nhận control node hỗ trợ.
+The `register: var_name` syntax is widely used. Starting in **ansible-core 2.21**, documentation also introduces *register projections*: registering multiple variables via a mapping and referencing the implicit task variable `_task`. This is an additional feature and should only be used after confirming your control node supports it.
 
 ```yaml
-# Ví dụ dành cho ansible-core 2.21 trở lên
-- name: Đọc tên tài khoản đang chạy
+# Example for ansible-core 2.21 and later
+- name: Read current account name
   ansible.builtin.command:
     cmd: id -un
   changed_when: false
@@ -509,19 +509,19 @@ Cú pháp `register: ten_bien` được dùng rộng rãi. Từ **ansible-core 2
     account_name: _task.result.stdout | trim
 ```
 
-Trong mapping `register`, giá trị là **biểu thức Jinja2 không có `{{ ... }}`**. `_task` là biến dành riêng của Ansible; không tự khai báo biến mới trùng tên. Nếu cần tính tương thích với các phiên bản cũ, tiếp tục dùng dạng `register: command_result` rồi xử lý `command_result.stdout | trim` ở task sau.
+Inside a `register` mapping, values are **Jinja2 expressions without `{{ ... }}`**. `_task` is a reserved Ansible variable; do not declare your own variables with that name. For compatibility with older versions, continue using `register: command_result` and process `command_result.stdout | trim` in a subsequent task.
 
 ```bash
 ansible --version
 ansible-doc ansible.builtin.command
 ```
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): registered variables, phạm vi theo host và vòng đời dữ liệu.
-- [Ansible — Common Return Values](https://docs.ansible.com/projects/ansible/latest/reference_appendices/common_return_values.html): các trường chung và phần return riêng của module.
-- [Ansible — Conditionals](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): `when`, kiểm tra trạng thái `changed`/`failed`/`skipped`/`succeeded`.
-- [Ansible — Loops](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_loops.html): `register` với `results` và `until`/`attempts`.
-- [Ansible — Error handling](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): `changed_when`, `failed_when`, `ignore_errors`.
-- [Ansible — stat module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/stat_module.html): metadata file và `stat.exists`.
-- [Ansible — debug module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/debug_module.html): cách sử dụng `var` và `msg`.
+- [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): registered variables, host scope, and data lifecycle.
+- [Ansible — Common Return Values](https://docs.ansible.com/projects/ansible/latest/reference_appendices/common_return_values.html): common fields and module-specific returns.
+- [Ansible — Conditionals](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): `when` and `changed`/`failed`/`skipped`/`succeeded` tests.
+- [Ansible — Loops](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_loops.html): `register` with `results` and `until`/`attempts`.
+- [Ansible — Error handling](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): `changed_when`, `failed_when`, and `ignore_errors`.
+- [Ansible — stat module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/stat_module.html): file metadata and `stat.exists`.
+- [Ansible — debug module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/debug_module.html): using `var` and `msg`.

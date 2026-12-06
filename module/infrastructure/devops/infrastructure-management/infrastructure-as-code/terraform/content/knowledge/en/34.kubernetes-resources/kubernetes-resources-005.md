@@ -1,39 +1,39 @@
-# Nhận diện khó khăn khi provider cần kết nối tới hạ tầng chưa được tạo
+# Recognizing Challenges When a Provider Must Connect to Infrastructure Not Yet Created
 
-## Mục tiêu
+## Objectives
 
-Terraform có thể tạo một Kubernetes cluster bằng provider cloud, sau đó dùng Kubernetes hoặc Helm provider để cài namespace, workload, chart và policy. Khó khăn xuất hiện khi cluster chưa tồn tại nhưng Kubernetes provider đã cần endpoint API, CA certificate và thông tin xác thực để khởi tạo kết nối. Terraform phải lập plan trước khi apply, trong khi các thông tin kết nối chỉ được tạo ra sau khi cloud resource hoàn tất. Đây là xung đột về thời điểm và dependency, không đơn thuần là thiếu một dòng cấu hình.
+Terraform can create a Kubernetes cluster with a cloud provider and then use the Kubernetes or Helm provider to install namespaces, workloads, charts, and policies. Challenges arise when the cluster does not yet exist, yet the Kubernetes provider already needs the API endpoint, CA certificate, and authentication details to initialize its connection. Terraform must build a plan before applying, whereas those connection details are only produced after the cloud resources finish creating. This is a timing and dependency conflict, not merely a missing line of configuration.
 
-Nếu cố tạo cluster và Kubernetes resource trong cùng một lần apply, provider có thể không được cấu hình đầy đủ khi Terraform cần đọc schema, refresh resource hoặc thực hiện plan. Thêm dependency vào workload không làm endpoint của provider trở nên sẵn sàng trước khi cluster được tạo. Cách triển khai đáng tin cậy thường chia quá trình thành hai giai đoạn: tạo control plane và lấy thông tin kết nối trước; sau đó cấu hình provider để quản lý tài nguyên bên trong cluster.
+If you attempt to create the cluster and Kubernetes resources in a single apply, the provider may not be fully configured when Terraform needs to read schemas, refresh resources, or plan. Adding a dependency onto a workload does not make the provider's endpoint ready before the cluster is created. A reliable deployment pattern typically splits the process into two stages: create the control plane and obtain connection details first; then configure the provider to manage resources inside the cluster.
 
-Bài học thuộc module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Trong chương **Kubernetes và dịch vụ**, bài này tập trung nhận diện khó khăn khi provider cần kết nối tới hạ tầng chưa được tạo, thiết kế ranh giới triển khai và tổ chức pipeline để cluster cùng workload được quản lý theo đúng thứ tự.
+This lesson belongs to the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module. The module guides hands-on infrastructure management with Terraform and HCL, from providers, resources, and modules to plan/apply workflows and the dependency graph; it also covers protecting state, using backends and locking, detecting drift, testing changes, and integrating CI/CD for controlled infrastructure deployment. Within the **Kubernetes and Services** chapter, this lesson focuses on identifying challenges when a provider must connect to uncreated infrastructure, designing deployment boundaries, and organizing pipelines so clusters and workloads are managed in the right order.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích vì sao Kubernetes/Helm provider cần cluster API sẵn sàng trước khi thực hiện nhiều thao tác.
-- Phân biệt dependency của resource với thời điểm cấu hình provider.
-- Nhận diện lỗi khi endpoint, CA hoặc credential vẫn unknown hoặc chưa tồn tại trong plan.
-- Giải thích vì sao thêm depends_on vào Kubernetes resource thường không giải quyết được vấn đề provider bootstrap.
-- Thiết kế quy trình hai giai đoạn: provision cluster rồi deploy Kubernetes resources.
-- Truyền endpoint, CA và cluster identity giữa hai giai đoạn qua output có kiểm soát.
-- Cấu hình authentication bằng cloud identity hoặc exec credential plugin.
-- Xử lý private endpoint, network reachability, RBAC và cluster readiness.
-- Nhận diện thêm vấn đề schema discovery khi CRD chưa được cài.
-- Thiết kế thứ tự destroy, state boundary và CI/CD orchestration an toàn.
+- Explain why the Kubernetes/Helm provider requires the cluster API to be ready before performing many operations.
+- Distinguish resource dependencies from provider configuration timing.
+- Recognize errors when the endpoint, CA, or credentials are still unknown or nonexistent during planning.
+- Explain why adding `depends_on` to a Kubernetes resource generally does not solve provider bootstrapping.
+- Design a two-stage workflow: provision the cluster, then deploy Kubernetes resources.
+- Pass the endpoint, CA, and cluster identity between the two stages through controlled outputs.
+- Configure authentication using cloud identity or an exec credential plugin.
+- Handle private endpoints, network reachability, RBAC, and cluster readiness.
+- Identify additional schema discovery issues when CRDs are not yet installed.
+- Design safe destroy ordering, state boundaries, and CI/CD orchestration.
 
-## Vấn đề bắt đầu từ thời điểm provider cần kết nối
+## The Problem Starts When the Provider Needs to Connect
 
-Một Terraform provider là plugin giao tiếp với một API hoặc hệ thống đích. AWS/Azure/Google provider có thể tạo hạ tầng cloud; Kubernetes provider giao tiếp với Kubernetes API server; Helm provider dùng Kubernetes connection để cài và quản lý Helm release.
+A Terraform provider is a plugin that communicates with a target API or system. AWS/Azure/Google providers can create cloud infrastructure; the Kubernetes provider communicates with the Kubernetes API server; the Helm provider uses a Kubernetes connection to install and manage Helm releases.
 
-Để cấu hình Kubernetes provider, thường cần một số thông tin:
+To configure the Kubernetes provider, several pieces of information are generally required:
 
-- Địa chỉ API server, thường là HTTPS endpoint.
-- CA certificate để xác minh chứng thư của API server.
-- Credential hoặc cơ chế lấy credential.
-- Context/cluster identity phù hợp.
-- Network path từ máy chạy Terraform tới API endpoint.
+- API server address, typically an HTTPS endpoint.
+- CA certificate to verify the API server's certificate.
+- Credentials or a mechanism to obtain credentials.
+- Appropriate context/cluster identity.
+- Network path from the machine running Terraform to the API endpoint.
 
-Ví dụ cấu hình provider:
+Example provider configuration:
 
 ~~~hcl
 provider "kubernetes" {
@@ -48,16 +48,16 @@ provider "kubernetes" {
 }
 ~~~
 
-Provider cần endpoint và CA trước khi có thể thiết lập client. Exec plugin giúp lấy token tại thời điểm cần, nhưng không tạo ra endpoint hoặc CA của cluster. Nếu cluster chưa được tạo, các giá trị này chưa tồn tại hoặc chưa thể đọc được. Giá trị api_version của exec phải khớp với phiên bản ExecCredential mà plugin thực tế trả về; ví dụ trên dùng v1beta1 để minh họa AWS CLI EKS token flow.
+The provider needs the endpoint and CA before it can establish a client. An `exec` plugin retrieves a token when needed, but it does not create the cluster's endpoint or CA. If the cluster has not been created yet, these values do not exist or cannot be read yet. The `api_version` value in `exec` must match the `ExecCredential` version actually returned by the plugin; the example above uses `v1beta1` to illustrate the AWS CLI EKS token flow.
 
-### Hai vòng đời khác nhau
+### Two Different Lifecycles
 
-Trong một hệ thống Kubernetes do Terraform quản lý, có ít nhất hai vòng đời:
+In a Terraform-managed Kubernetes system, there are at least two lifecycles:
 
-1. **Cluster infrastructure:** VPC, subnet, security group, control plane, node group, identity và endpoint.
-2. **Cluster configuration:** namespace, service account, RBAC, deployment, service, ingress, Helm release, CRD và custom resource.
+1. **Cluster infrastructure:** VPC, subnets, security groups, control plane, node groups, identity, and endpoint.
+2. **Cluster configuration:** namespaces, service accounts, RBAC, deployments, services, ingresses, Helm releases, CRDs, and custom resources.
 
-Vòng đời thứ hai phụ thuộc vào vòng đời thứ nhất. Cluster phải tồn tại, endpoint phải truy cập được, authentication phải hoạt động và API server phải sẵn sàng trước khi Terraform có thể quản lý tài nguyên Kubernetes.
+The second lifecycle depends on the first. The cluster must exist, the endpoint must be reachable, authentication must work, and the API server must be ready before Terraform can manage Kubernetes resources.
 
 ~~~mermaid
 flowchart TD
@@ -69,13 +69,13 @@ flowchart TD
     F --> G[Helm releases and workloads]
 ~~~
 
-Nếu tất cả được đặt trong một root module và một apply, Terraform cần giải quyết provider configuration trong lúc cluster infrastructure vẫn đang được tạo. Khi endpoint/CA phụ thuộc vào resource chưa được apply, provider có thể không được khởi tạo đúng thời điểm.
+If everything is placed in one root module and one apply, Terraform must resolve the provider configuration while cluster infrastructure is still being created. When the endpoint/CA depends on an unapplied resource, the provider may not initialize at the right moment.
 
-## Provider configuration khác resource dependency
+## Provider Configuration Differs from Resource Dependencies
 
-Terraform xây dựng dependency graph cho resource và data source. Một tham chiếu như subnet ID trong thuộc tính của EC2 instance tạo dependency để subnet được tạo trước instance. Tuy nhiên, provider configuration là thông tin để Terraform biết cách giao tiếp với API mà các resource thuộc provider đó sử dụng.
+Terraform builds a dependency graph for resources and data sources. A reference such as a subnet ID in an EC2 instance attribute creates a dependency so the subnet is created before the instance. However, a provider configuration is how Terraform knows how to communicate with the API used by that provider's resources.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 resource "aws_eks_cluster" "main" {
@@ -88,7 +88,7 @@ resource "aws_eks_cluster" "main" {
 }
 
 provider "kubernetes" {
-  host                   = aws_eks_cluster.main.endpoint
+  host = aws_eks_cluster.main.endpoint
   cluster_ca_certificate = base64decode(
     aws_eks_cluster.main.certificate_authority[0].data
   )
@@ -106,11 +106,11 @@ resource "kubernetes_namespace" "platform" {
 }
 ~~~
 
-Đoạn cấu hình thể hiện ý định hợp lý: tạo EKS cluster rồi dùng endpoint và CA để kết nối. Nhưng endpoint và CA là computed attributes chỉ có sau khi cluster được tạo. Terraform cần cấu hình provider để xử lý Kubernetes resources trong quá trình plan/refresh; provider không thể dùng một endpoint chưa tồn tại để kết nối tới API server.
+This snippet expresses a logical intent: create an EKS cluster and then use its endpoint and CA to connect. However, `endpoint` and CA are computed attributes available only after the cluster is created. Terraform needs to configure the provider to process Kubernetes resources during plan/refresh; the provider cannot use a nonexistent endpoint to connect to an API server.
 
-### Vì sao depends_on không giải quyết được?
+### Why Doesn't `depends_on` Solve This?
 
-Bạn có thể nghĩ rằng khai báo:
+You might think that declaring:
 
 ~~~hcl
 resource "kubernetes_namespace" "platform" {
@@ -122,31 +122,31 @@ resource "kubernetes_namespace" "platform" {
 }
 ~~~
 
-sẽ buộc Terraform tạo cluster trước namespace. Dependency này chỉ điều khiển thứ tự thao tác giữa các node trong graph. Nó không làm cho provider configuration trở thành một resource có thể chờ apply xong rồi mới được khởi tạo theo cách tổng quát. Provider vẫn cần được cấu hình để Terraform có thể đọc schema, refresh hoặc lập kế hoạch cho resource thuộc provider đó.
+would force Terraform to create the cluster before the namespace. This dependency only controls execution order between nodes in the graph. It does not turn provider configuration into a resource that can wait until after apply to initialize in a general way. The provider still must be configured so Terraform can read schemas, refresh, or plan resources belonging to that provider.
 
-Tương tự, module-level depends_on có thể thêm dependency cho các resource trong module nhưng không phải cơ chế bootstrap provider đáng tin cậy. Nếu provider cần dữ liệu chỉ được sinh ra sau khi apply một resource ở cùng lần chạy, hãy tách ranh giới triển khai.
+Similarly, module-level `depends_on` can add dependencies for resources inside a module, but it is not a reliable provider bootstrap mechanism. If a provider requires data generated only after applying a resource in the same run, separate the deployment boundaries.
 
-### Các dấu hiệu thường gặp
+### Common Symptoms
 
-- Kubernetes provider báo không có cấu hình cluster hoặc không thể xác định host.
-- Plan cố refresh Kubernetes resource nhưng API endpoint chưa tồn tại.
-- Provider báo lỗi parse CA certificate hoặc endpoint rỗng.
-- Provider khởi tạo được nhưng API server chưa sẵn sàng nhận request.
-- Terraform plan hoạt động sau lần apply đầu tiên nhưng thất bại khi tạo cluster mới từ trạng thái trống.
-- Lần destroy thất bại vì cluster đã bị xóa trước khi Kubernetes provider xóa resource bên trong.
+- The Kubernetes provider reports no cluster configuration or cannot determine the host.
+- Plan attempts to refresh Kubernetes resources while the API endpoint does not yet exist.
+- The provider fails parsing the CA certificate or sees an empty endpoint.
+- The provider initializes, but the API server is not yet ready to accept requests.
+- `terraform plan` works after the first apply, yet fails when creating a new cluster from a clean state.
+- Destroy fails because the cluster is deleted before the Kubernetes provider deletes internal resources.
 
-Lỗi cụ thể phụ thuộc provider version, resource type và cách Terraform xử lý graph ở thời điểm đó. Không nên coi việc một cấu hình tình cờ chạy được trên một phiên bản là bằng chứng rằng một apply duy nhất luôn an toàn.
+The exact error depends on the provider version, resource types, and how Terraform evaluates the graph at that time. Do not treat a configuration happening to work on one version as proof that a single apply is always safe.
 
-## Thiết kế hai giai đoạn
+## Two-Stage Design
 
-Mẫu triển khai phổ biến là chia cluster và Kubernetes resources thành hai root module, hai workspace hoặc hai pipeline stage độc lập.
+A common deployment pattern splits the cluster and Kubernetes resources into two independent root modules, workspaces, or pipeline stages.
 
-| Giai đoạn | Phạm vi | Provider chính | Kết quả |
+| Stage | Scope | Primary Providers | Outcomes |
 |---|---|---|---|
-| Stage 1: cluster | Network, IAM, control plane, node group | Cloud provider | Cluster endpoint, CA, cluster name/ID và identity |
-| Stage 2: workloads | Namespace, RBAC, Helm, deployment, service | Kubernetes và Helm provider | Tài nguyên bên trong cluster |
+| Stage 1: cluster | Networking, IAM, control plane, node groups | Cloud provider | Cluster endpoint, CA, cluster name/ID, and identity |
+| Stage 2: workloads | Namespaces, RBAC, Helm, deployments, services | Kubernetes and Helm providers | Resources inside the cluster |
 
-Stage 1 hoàn tất và lưu state trước khi Stage 2 được plan. Stage 2 lấy các giá trị kết nối từ output đã được công bố hoặc service catalog, rồi khởi tạo provider.
+Stage 1 completes and saves state before Stage 2 is planned. Stage 2 retrieves connection values from published outputs or a service catalog, then initializes the providers.
 
 ~~~text
 cluster/
@@ -164,11 +164,11 @@ workloads/
   applications.tf
 ~~~
 
-Tách root module giúp mỗi lần plan chỉ cần những provider tương ứng với hạ tầng đã sẵn sàng. Nó cũng làm rõ ownership: cluster state quản lý control plane và node infrastructure; workloads state quản lý đối tượng bên trong Kubernetes API.
+Separating root modules ensures each plan only requires providers corresponding to infrastructure that is already ready. It also clarifies ownership: the cluster state manages the control plane and node infrastructure; the workloads state manages objects inside the Kubernetes API.
 
-### Stage 1: tạo cluster và công bố output
+### Stage 1: Create the Cluster and Publish Outputs
 
-Ví dụ rút gọn với AWS EKS:
+Simplified AWS EKS example:
 
 ~~~hcl
 resource "aws_eks_cluster" "main" {
@@ -184,52 +184,52 @@ resource "aws_eks_cluster" "main" {
 }
 
 output "cluster_name" {
-  description = "Tên EKS cluster cho workload deployment stage."
+  description = "EKS cluster name for the workload deployment stage."
   value       = aws_eks_cluster.main.name
 }
 
 output "cluster_endpoint" {
-  description = "Endpoint API server của cluster."
+  description = "Cluster API server endpoint."
   value       = aws_eks_cluster.main.endpoint
 }
 
 output "cluster_ca_data" {
-  description = "CA data do EKS công bố."
+  description = "CA data published by EKS."
   value       = aws_eks_cluster.main.certificate_authority[0].data
   sensitive   = true
 }
 ~~~
 
-Output tạo contract giữa hai stage. CA data không phải private key, nhưng nên được bảo vệ cùng các metadata nội bộ. Nếu output được đánh dấu sensitive, Terraform sẽ redacts khi hiển thị thông thường; raw state và các kênh xuất dữ liệu vẫn cần kiểm soát.
+Outputs establish a contract between the two stages. CA data is not a private key, but it should be protected alongside internal metadata. If an output is marked `sensitive`, Terraform redacts it during normal display; raw state and data export channels still require access control.
 
-Sau khi Stage 1 apply thành công, xác minh:
+After Stage 1 apply succeeds, verify:
 
-- Cluster status là ACTIVE hoặc trạng thái sẵn sàng tương đương.
-- Endpoint và CA đã được công bố.
-- Node group hoặc compute capacity cần thiết đã sẵn sàng.
-- API endpoint truy cập được từ runner sẽ chạy Stage 2.
-- Identity của runner có quyền xác thực và quyền Kubernetes phù hợp.
+- Cluster status is `ACTIVE` or equivalent ready state.
+- Endpoint and CA have been published.
+- Required node groups or compute capacity are ready.
+- The API endpoint is reachable from the runner that will execute Stage 2.
+- The runner's identity has authentication permissions and appropriate Kubernetes permissions.
 
-Không khởi chạy Stage 2 chỉ vì resource tạo cluster đã xuất hiện trong state. Control plane và node group có thể cần thêm thời gian để hoàn tất.
+Do not launch Stage 2 merely because the cluster resource appears in state. Control planes and node groups may need extra time to finish becoming operational.
 
-### Stage 2: cấu hình Kubernetes provider từ input
+### Stage 2: Configure the Kubernetes Provider from Inputs
 
-Workloads root module nhận thông tin cluster như input:
+The workloads root module receives cluster details as inputs:
 
 ~~~hcl
 variable "cluster_endpoint" {
-  description = "Kubernetes API endpoint do cluster stage công bố."
+  description = "Kubernetes API endpoint published by the cluster stage."
   type        = string
 }
 
 variable "cluster_ca_data" {
-  description = "CA certificate data của cluster."
+  description = "Cluster CA certificate data."
   type        = string
   sensitive   = true
 }
 
 variable "cluster_name" {
-  description = "Tên cluster dùng cho credential plugin."
+  description = "Cluster name used for the credential plugin."
   type        = string
 }
 
@@ -251,15 +251,15 @@ resource "kubernetes_namespace" "platform" {
 }
 ~~~
 
-Các biến phải có giá trị trước khi Stage 2 chạy plan. Credential được lấy bằng AWS CLI exec plugin trên runner; runner cần có AWS identity hợp lệ, CLI tương thích và network tới endpoint. Không đưa token tĩnh vào tfvars hoặc source code.
+Variables must have values before Stage 2 runs plan. Credentials are obtained using the AWS CLI `exec` plugin on the runner; the runner needs a valid AWS identity, compatible CLI, and network access to the endpoint. Do not put static tokens into `.tfvars` or source code.
 
-## Truyền output giữa hai stage
+## Passing Outputs Between the Two Stages
 
-Có nhiều cách truyền endpoint, CA và cluster identity. Chọn cơ chế phù hợp với backend, quyền truy cập và yêu cầu audit.
+There are several ways to pass the endpoint, CA, and cluster identity. Choose the mechanism suited to your backend, access permissions, and audit requirements.
 
-### Remote state
+### Remote State
 
-Workloads stage có thể dùng data source remote state để đọc output từ cluster state:
+The workloads stage can use a remote state data source to read outputs from the cluster state:
 
 ~~~hcl
 data "terraform_remote_state" "cluster" {
@@ -292,125 +292,125 @@ provider "kubernetes" {
 }
 ~~~
 
-Ví dụ dùng remote backend minh họa cách tiêu thụ output; cấu hình xác thực backend và quyền workspace phải theo môi trường HCP Terraform thực tế. Remote state data source là quyền đọc state của workspace nguồn trong nhiều backend design, nên có thể cấp quyền rộng hơn một output riêng lẻ. Không chia sẻ state production rộng chỉ để consumer lấy endpoint.
+This example uses the `remote` backend to illustrate consuming outputs; actual backend authentication and workspace permissions must follow your HCP Terraform environment. In many backend designs, remote state data source access requires permission to read the source workspace's state, which may grant broader visibility than a single output. Do not share production state broadly just so consumers can read an endpoint.
 
-Nếu nền tảng hỗ trợ output sharing có phạm vi hẹp, service catalog hoặc API phát hành metadata, cân nhắc dùng giao diện đó. Chỉ công bố các trường consumer cần; không xuất raw state hoặc các giá trị nhạy cảm khác.
+If your platform supports narrowly scoped output sharing, a service catalog, or a metadata publishing API, consider using that interface. Publish only the fields consumers need; do not expose raw state or other sensitive values.
 
-### Pipeline variables hoặc artifact metadata
+### Pipeline Variables or Metadata Artifacts
 
-CI/CD có thể đọc output từ Stage 1 rồi truyền sang Stage 2 dưới dạng pipeline variable hoặc file metadata được bảo vệ. Cách này cần:
+CI/CD can read outputs from Stage 1 and pass them to Stage 2 as protected pipeline variables or metadata files. This approach requires:
 
-- Gắn dữ liệu với đúng cluster, environment và commit/run ID.
-- Bảo vệ CA/config và không lưu credential runtime vào artifact.
-- Hạn chế ai có quyền đọc và sửa variable/artifact.
-- Kiểm tra endpoint và cluster identity trước khi sử dụng.
-- Không dùng artifact do PR không tin cậy tạo ra để cấu hình provider trong job đặc quyền.
+- Associating data with the exact cluster, environment, and commit/run ID.
+- Protecting CA/config and not storing runtime credentials inside artifacts.
+- Restricting who can read and modify variables/artifacts.
+- Verifying the endpoint and cluster identity before use.
+- Never using artifacts generated by untrusted PRs to configure providers in privileged jobs.
 
-Nếu metadata được lưu lâu dài, quản lý version và lifecycle khi cluster endpoint/CA thay đổi. Không dùng một file kubeconfig cũ vô thời hạn.
+If metadata is persisted long term, manage versions and lifecycles when cluster endpoints/CAs change. Do not reuse a stale kubeconfig file indefinitely.
 
-### Service catalog hoặc module contract
+### Service Catalog or Module Contract
 
-Trong tổ chức có nhiều workload team, platform team có thể công bố cluster metadata qua service catalog. Consumer nhận cluster ID, API endpoint, CA reference, environment và hướng dẫn authentication. Contract cần có owner, version, quyền đọc và quy trình thay đổi.
+In organizations with many workload teams, the platform team can publish cluster metadata via a service catalog. Consumers receive the cluster ID, API endpoint, CA reference, environment, and authentication instructions. The contract needs an owner, version, read permissions, and a change workflow.
 
-Đây là cách tách consumer khỏi chi tiết backend state. Module ứng dụng chỉ cần interface đã chuẩn hóa, không cần quyền đọc toàn bộ state của cluster foundation.
+This decouples consumers from state backend details. Application modules only rely on a standardized interface without needing permission to read the entire cluster foundation state.
 
-## Authentication: tránh lưu credential tĩnh
+## Authentication: Avoiding Static Credentials
 
-Kubernetes provider cần credential để gọi API. Credential nên được lấy tại runtime từ cloud identity, exec plugin hoặc cơ chế federation, thay vì hard-code token hoặc certificate private key.
+The Kubernetes provider needs credentials to call the API. Credentials should be retrieved at runtime from cloud identity, an `exec` plugin, or federation mechanisms rather than hard-coding tokens or certificate private keys.
 
-### EKS với AWS exec authentication
+### EKS with AWS `exec` Authentication
 
-Ví dụ Stage 2 ở trên dùng AWS CLI để lấy token cho EKS. Điều kiện:
+The Stage 2 example above uses the AWS CLI to get a token for EKS. Prerequisites:
 
-- Runner đã được xác thực bằng IAM role hoặc OIDC federation.
-- Role được phép gọi thao tác lấy token cho cluster.
-- IAM principal được ánh xạ vào quyền Kubernetes qua cơ chế access entry/RBAC đang sử dụng.
-- AWS CLI và plugin protocol tương thích với provider version.
-- Runner truy cập được EKS endpoint.
+- The runner is authenticated using an IAM role or OIDC federation.
+- The role is permitted to call the token-retrieval action for the cluster.
+- The IAM principal is mapped to Kubernetes permissions via the active access entry/RBAC mechanism.
+- The AWS CLI and plugin protocol are compatible with the provider version.
+- The runner can reach the EKS endpoint.
 
-Quyền IAM cho phép lấy token không tự động đồng nghĩa với quyền quản trị Kubernetes. Cần cấu hình authorization trong cluster riêng biệt.
+An IAM permission allowing token retrieval does not automatically grant Kubernetes administrative permissions. Authorization inside the cluster must be configured separately.
 
-### GKE với Google identity
+### GKE with Google Identity
 
-Với GKE, provider có thể dùng endpoint và CA do cluster stage công bố, còn credential được cấp qua Google Application Default Credentials hoặc exec plugin phù hợp. Runner có thể dùng Workload Identity Federation để nhận identity ngắn hạn.
+For GKE, the provider can use the endpoint and CA published by the cluster stage, while credentials are provided via Google Application Default Credentials or an appropriate `exec` plugin. Runners can use Workload Identity Federation to receive a short-lived identity.
 
-Không tạo và tải service account key JSON xuống runner nếu workload identity federation đáp ứng được. Tách quyền đọc cluster metadata khỏi quyền thay đổi workload nếu có thể.
+Do not create and download service account JSON keys onto runners if workload identity federation meets your needs. Separate permission to read cluster metadata from permission to modify workloads where possible.
 
-### AKS với Azure identity
+### AKS with Azure Identity
 
-Với AKS, có thể dùng Azure CLI authentication hoặc exec plugin như kubelogin tùy cách tổ chức quản lý identity. Runner phải đăng nhập đúng tenant/subscription và có quyền đọc cluster credentials/metadata theo chính sách. Azure RBAC for Kubernetes hoặc Kubernetes RBAC quyết định quyền bên trong cluster.
+For AKS, you can use Azure CLI authentication or an `exec` plugin such as `kubelogin` depending on how the organization manages identity. The runner must log into the correct tenant/subscription and hold permission to read cluster credentials/metadata per policy. Azure RBAC for Kubernetes or Kubernetes RBAC determines permissions inside the cluster.
 
-Không lưu admin kubeconfig hoặc client private key vào repository. Nếu pipeline cần kubeconfig, lấy theo identity ngắn hạn và bảo vệ file tạm.
+Do not store admin kubeconfigs or client private keys in repositories. If a pipeline needs a kubeconfig, obtain one using a short-lived identity and protect the temporary file.
 
-### Phân biệt authentication và authorization
+### Distinguishing Authentication and Authorization
 
-| Khâu | Câu hỏi | Ví dụ |
+| Stage | Question | Examples |
 |---|---|---|
-| Authentication | Bạn là ai? | OIDC role, AWS IAM principal, Azure identity, GCP service account |
-| Authorization | Bạn được làm gì? | Kubernetes RBAC Role/ClusterRole và binding |
-| Network access | Bạn có thể tới API server không? | Private routing, firewall, DNS, VPN, runner subnet |
-| TLS trust | Bạn có tin API server không? | CA certificate đúng với cluster endpoint |
+| Authentication | Who are you? | OIDC role, AWS IAM principal, Azure identity, GCP service account |
+| Authorization | What are you allowed to do? | Kubernetes RBAC Role/ClusterRole and bindings |
+| Network access | Can you reach the API server? | Private routing, firewalls, DNS, VPN, runner subnet |
+| TLS trust | Do you trust the API server? | CA certificate matching the cluster endpoint |
 
-Một token hợp lệ vẫn có thể bị Forbidden nếu principal không có RBAC permission. Một identity có quyền admin vẫn không thể kết nối nếu runner không có route tới private endpoint.
+A valid token can still receive `Forbidden` if the principal lacks RBAC permissions. An identity with admin permissions still cannot connect if the runner lacks a route to a private endpoint.
 
-## Network readiness và private cluster endpoint
+## Network Readiness and Private Cluster Endpoints
 
-Một cluster có thể được tạo thành công nhưng endpoint chỉ private. Khi đó runner chạy Terraform phải ở network có thể truy cập endpoint, ví dụ:
+A cluster can be created successfully while exposing only a private endpoint. In that case, the runner executing Terraform must reside in a network that can reach the endpoint, such as:
 
-- Self-hosted runner trong VPC/VNet hoặc subnet được phép.
-- Hosted runner kết nối qua VPN/private connectivity được tổ chức hỗ trợ.
-- Runner trong network hub có route, DNS và firewall phù hợp.
-- Bastion/proxy được thiết kế để hỗ trợ API access nếu nền tảng cho phép.
+- A self-hosted runner inside an authorized VPC/VNet or subnet.
+- A hosted runner connected via an organization-supported VPN/private connectivity.
+- A runner in a network hub with appropriate routes, DNS, and firewalls.
+- A bastion/proxy designed to support API access if permitted by the platform.
 
-Không bật public endpoint chỉ để pipeline dễ kết nối nếu policy yêu cầu private control plane. Hãy thiết kế runner placement và network path theo security boundary.
+Do not enable a public endpoint merely for pipeline convenience if policy mandates a private control plane. Design runner placement and network paths along security boundaries.
 
-### Checklist network
+### Network Checklist
 
-- DNS resolve endpoint tới địa chỉ đúng.
-- Route table có đường tới private endpoint.
-- Security group/firewall/network policy cho phép HTTPS tới API server.
-- NACL hoặc firewall trung gian không chặn response traffic.
-- Proxy/TLS inspection không làm sai certificate validation.
-- Runner không bị giới hạn egress khiến auth plugin không thể gọi identity endpoint.
-- Private DNS zone và resolver hoạt động từ subnet của runner.
+- DNS resolves the endpoint to the right address.
+- Route tables have a path to the private endpoint.
+- Security groups/firewalls/network policies permit HTTPS to the API server.
+- NACLs or intermediate firewalls do not block response traffic.
+- Proxies/TLS inspection do not break certificate validation.
+- The runner is not restricted on egress in a way that prevents auth plugins from reaching identity endpoints.
+- Private DNS zones and resolvers work from the runner's subnet.
 
-Nếu endpoint public có IP allowlist, cập nhật runner egress range theo nguồn được kiểm soát. Không mở API server tới toàn Internet để giải quyết lỗi tạm thời.
+If a public endpoint uses an IP allowlist, update runner egress ranges from a controlled source. Do not open the API server to the entire Internet to work around a temporary failure.
 
-## Cluster readiness không đồng nghĩa resource đã sẵn sàng
+## Cluster Readiness Does Not Mean Resources Are Ready
 
-Cloud API có thể trả trạng thái cluster ACTIVE trước khi mọi thành phần phụ trợ đã hoạt động. Kubernetes API server có thể nhận request trong khi node group, CNI, CoreDNS, storage driver hoặc ingress controller vẫn đang khởi tạo.
+The cloud API may return cluster status `ACTIVE` before every supporting component is operational. The Kubernetes API server may accept requests while node groups, CNI, CoreDNS, storage drivers, or ingress controllers are still initializing.
 
-Trước khi deploy workload, kiểm tra readiness theo lớp:
+Before deploying workloads, check readiness layer by layer:
 
-1. Control plane đã sẵn sàng và API endpoint phản hồi.
-2. Authentication và authorization hoạt động.
-3. Node group có node Ready.
-4. CNI và DNS core đã chạy.
-5. StorageClass/CSI driver có sẵn nếu workload cần persistent volume.
-6. Ingress controller hoặc load balancer controller có sẵn nếu manifest phụ thuộc.
-7. CRD đã được cài trước khi custom resource được plan/apply.
+1. Control plane is ready and the API endpoint responds.
+2. Authentication and authorization are working.
+3. Node groups have `Ready` nodes.
+4. CNI and core DNS are running.
+5. StorageClass/CSI drivers are available if workloads require persistent volumes.
+6. Ingress controllers or load balancer controllers are available if manifests depend on them.
+7. CRDs have been installed before custom resources are planned/applied.
 
-Có thể dùng health check/API readiness trong pipeline để xác nhận. Terraform provider retry có giới hạn không thay thế readiness gate cho các dependency cấp ứng dụng.
+You can use health checks/API readiness gates in the pipeline to confirm. Bounded Terraform provider retries do not replace readiness gates for application-level dependencies.
 
-## Vấn đề CRD và schema discovery
+## CRD and Schema Discovery Issues
 
-Một khó khăn liên quan khác xuất hiện khi Terraform quản lý Custom Resource Definition (CRD) và custom resource trong cùng một lần plan. Kubernetes provider hoặc resource kiểu manifest có thể cần đọc schema của API server để validate custom resource. Nếu CRD chưa được cài, API server chưa biết loại custom resource đó.
+Another related challenge appears when Terraform manages a Custom Resource Definition (CRD) and custom resources in the same plan. The Kubernetes provider or manifest-style resources may need to read the schema from the API server to validate the custom resource. If the CRD has not been installed yet, the API server does not yet know about that custom resource type.
 
-Ví dụ:
+Example:
 
 ~~~text
-Stage A: tạo cluster
-Stage B: cài operator và CRD
-Stage C: tạo custom resources dùng CRD
+Stage A: create cluster
+Stage B: install operator and CRDs
+Stage C: create custom resources using CRDs
 ~~~
 
-Đối với Helm chart cài operator/CRD, cần xác định chart có cài CRD trong lần đầu hay không, CRD được cập nhật như thế nào và provider có thể discovery schema ở thời điểm plan hay không. Tách chart/CRD và custom resource thành các stage riêng thường dễ vận hành hơn.
+For Helm charts installing operators/CRDs, determine whether the chart installs CRDs on first run, how CRDs are upgraded, and whether the provider can discover the schema at plan time. Splitting charts/CRDs and custom resources into separate stages is usually easier to operate.
 
-Không giả định depends_on giữa Helm release và custom resource luôn đủ để giải quyết schema discovery. Resource graph có thể sắp xếp apply nhưng provider cần schema ngay trong plan.
+Do not assume `depends_on` between a Helm release and a custom resource is always enough to resolve schema discovery. The resource graph can order applies, yet the provider may need the schema during planning.
 
-## Tổ chức module và state boundary
+## Organizing Module and State Boundaries
 
-Một cách bố trí dễ hiểu:
+A clear layout:
 
 ~~~text
 terraform/
@@ -427,47 +427,47 @@ terraform/
     applications/
 ~~~
 
-Không nhất thiết mỗi thư mục phải là một state riêng. Chọn boundary dựa trên:
+Not every directory needs to be a separate state. Choose boundaries based on:
 
-- Ai sở hữu và phê duyệt thay đổi?
-- Resource có thể được tạo/hủy độc lập không?
-- Provider có phụ thuộc vào output của stage trước không?
-- Có cần triển khai thường xuyên hơn cluster không?
-- Có yêu cầu bảo vệ state hoặc quyền khác nhau không?
-- Có thể chạy plan/apply độc lập mà không phá contract không?
+- Who owns and approves changes?
+- Can resources be created/destroyed independently?
+- Does a provider depend on outputs from a prior stage?
+- Does it need to deploy more frequently than the cluster?
+- Are there different state protection or permission requirements?
+- Can plan/apply run independently without breaking contracts?
 
-Tách state làm rõ quyền và lifecycle, nhưng cũng tạo thêm output contract, pipeline orchestration và dependency management. Đừng chia state chỉ vì muốn giảm số dòng HCL; hãy chia khi ranh giới ownership, quyền hoặc thời điểm thực thi thực sự khác nhau.
+Splitting state clarifies permissions and lifecycles, yet it also adds output contracts, pipeline orchestration, and dependency management. Do not split state just to reduce lines of HCL; split when ownership boundaries, permissions, or execution timing genuinely differ.
 
-### Tránh để nhiều state cùng quản lý một resource
+### Avoid Having Multiple States Manage One Resource
 
-Cluster foundation state nên sở hữu control plane, node group và cloud network resource. Workload state nên sở hữu namespace, deployment, service và Helm release được giao cho team ứng dụng. Không import hoặc khai báo lại cùng một Kubernetes object trong hai state.
+The cluster foundation state should own the control plane, node groups, and cloud network resources. The workload state should own namespaces, deployments, services, and Helm releases assigned to application teams. Do not import or re-declare the same Kubernetes object in two states.
 
-Nếu hai state cùng quản lý một resource, mỗi bên có thể ghi đè thay đổi của bên kia hoặc tạo plan xóa/cập nhật bất ngờ. Dùng output/reference để consumer đọc thông tin, không nhận ownership trùng.
+If two states manage the same resource, each can overwrite the other's changes or generate unexpected delete/update plans. Use outputs/references for consumers to read information rather than duplicating ownership.
 
-## Destroy order và provider lifecycle
+## Destroy Order and Provider Lifecycle
 
-Thứ tự destroy thường ngược với thứ tự create:
+Destroy order typically reverses create order:
 
-1. Xóa workload và Helm release.
-2. Xóa custom resource/operator/CRD theo dependency.
-3. Xác minh cluster không còn resource cần giữ.
-4. Xóa node group và control plane.
-5. Xóa network/identity chỉ khi không còn consumer.
+1. Delete workloads and Helm releases.
+2. Delete custom resources/operators/CRDs per dependency.
+3. Verify the cluster no longer holds resources that need to be retained.
+4. Delete node groups and control plane.
+5. Delete networking/identity only when no consumers remain.
 
-Nếu cluster và Kubernetes resources ở hai state, destroy workloads state trước, rồi mới destroy cluster state. Nếu cluster bị xóa trước, Kubernetes provider không còn API endpoint để refresh hoặc xóa resource bên trong. State workloads có thể còn các object không thể truy cập.
+If the cluster and Kubernetes resources are in two states, destroy the workloads state first, then destroy the cluster state. If the cluster is deleted first, the Kubernetes provider no longer has an API endpoint to refresh or delete internal resources. The workloads state may retain unreachable objects.
 
-### Provider configuration phải còn tồn tại khi destroy
+### Provider Configuration Must Still Exist During Destroy
 
-Terraform cần provider để refresh và destroy các resource thuộc provider đó. Không xóa cấu hình provider hoặc credential/network access quá sớm khi state vẫn còn Kubernetes resources. Giữ cluster và auth path sẵn sàng cho đến khi workloads state đã được làm sạch.
+Terraform needs the provider to refresh and destroy resources belonging to that provider. Do not remove provider configurations or credentials/network access too early while state still contains Kubernetes resources. Keep the cluster and auth path available until the workloads state is clean.
 
-Khi cluster đã bị xóa ngoài Terraform, có thể cần quy trình recovery có kiểm soát để xử lý state còn sót. Không xóa state resource một cách tùy tiện; xác minh remote object thực sự không còn và lưu audit trước khi dùng state removal/reconciliation procedure.
+When a cluster has already been deleted outside Terraform, a controlled recovery procedure may be required to handle leftover state. Do not arbitrarily delete state entries; verify the remote object genuinely no longer exists and record an audit trail before using state removal/reconciliation procedures.
 
-## CI/CD orchestration cho hai giai đoạn
+## CI/CD Orchestration for Two Stages
 
-Pipeline có thể triển khai theo các job tuần tự:
+A pipeline can execute sequential jobs:
 
 ~~~text
-Commit được review
+Reviewed commit
       |
       v
 Cluster plan
@@ -491,90 +491,90 @@ Workloads approval/apply
 Post-deploy health checks
 ~~~
 
-Mỗi stage cần dùng identity và quyền đúng phạm vi. Cluster apply identity có quyền quản lý cloud infrastructure; workloads identity có quyền truy cập Kubernetes API và RBAC theo namespace hoặc phạm vi được giao.
+Each stage should use an appropriately scoped identity and permissions. The cluster apply identity holds permission to manage cloud infrastructure; the workloads identity holds permission to access the Kubernetes API and RBAC within assigned namespaces or scopes.
 
-### Kiểm soát pipeline
+### Pipeline Controls
 
-- Chỉ trigger Stage 2 khi Stage 1 thành công và readiness check pass.
-- Gắn metadata với commit SHA, cluster ID, environment và run ID.
-- Không truyền kubeconfig admin hoặc token dài hạn qua artifact.
-- Dùng OIDC/federation hoặc exec credential plugin khi có thể.
-- Giới hạn concurrency theo cluster/workspace để tránh nhiều pipeline ghi cùng state.
-- Bảo vệ plan, state và artifact; không đưa raw state vào log.
-- Có approval riêng cho production cluster và workload deployment.
-- Khi Stage 1 thay đổi endpoint/CA/identity, invalidate metadata cũ và chạy lại Stage 2 plan.
-- Khi Stage 2 lỗi, không tự động hủy cluster foundation nếu cluster vẫn cần cho workload khác.
+- Only trigger Stage 2 when Stage 1 succeeds and readiness checks pass.
+- Tag metadata with commit SHA, cluster ID, environment, and run ID.
+- Do not pass admin kubeconfigs or long-lived tokens through artifacts.
+- Use OIDC/federation or `exec` credential plugins whenever possible.
+- Limit concurrency per cluster/workspace to prevent multiple pipelines from writing to the same state.
+- Protect plans, state, and artifacts; do not print raw state in logs.
+- Have separate approvals for production clusters and workload deployments.
+- When Stage 1 changes the endpoint/CA/identity, invalidate stale metadata and re-run the Stage 2 plan.
+- When Stage 2 fails, do not automatically destroy the cluster foundation if the cluster is still needed for other workloads.
 
-### Thay đổi cluster version hoặc endpoint
+### Changing Cluster Version or Endpoint
 
-Nâng cấp Kubernetes version, đổi endpoint access hoặc thay identity có thể ảnh hưởng provider connection. Trước khi apply:
+Upgrading the Kubernetes version, changing endpoint access, or changing identity can affect provider connectivity. Before applying:
 
-1. Kiểm tra tương thích Terraform provider, Kubernetes provider và Helm provider.
-2. Xác định endpoint/CA có thay đổi không.
-3. Bảo đảm runner có network path tới endpoint mới.
-4. Kiểm tra credential plugin và RBAC.
-5. Chạy cluster stage và đợi readiness.
-6. Cập nhật metadata contract.
-7. Chạy workloads stage plan để phát hiện thay đổi.
-8. Apply theo change window và theo dõi health.
+1. Check compatibility of Terraform provider, Kubernetes provider, and Helm provider.
+2. Determine whether the endpoint/CA will change.
+3. Ensure the runner has a network path to the new endpoint.
+4. Verify the credential plugin and RBAC.
+5. Run the cluster stage and wait for readiness.
+6. Update the metadata contract.
+7. Run the workloads stage plan to detect changes.
+8. Apply during a change window and monitor health.
 
-Không dùng provider config hoặc kubeconfig cache từ cluster cũ khi endpoint/CA đã thay đổi.
+Do not reuse provider configs or cached kubeconfigs from an old cluster once the endpoint/CA has changed.
 
-## Lỗi thường gặp và cách xử lý
+## Common Errors and Resolutions
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Provider báo host rỗng hoặc chưa cấu hình | Cluster endpoint chưa tồn tại khi provider được khởi tạo | Tách cluster provision và workload deployment thành hai stage |
-| Plan lỗi trước khi apply cluster | Provider cần kết nối trong lúc lập plan/refresh | Dùng root module/state riêng cho Kubernetes resources |
-| depends_on không sửa được lỗi provider | Dependency chỉ điều khiển resource graph, không tạo endpoint trước provider initialization | Chuyển provider sang stage chạy sau khi cluster sẵn sàng |
-| TLS/x509 unknown authority | CA không đúng, decode sai hoặc endpoint không khớp cluster | Lấy CA từ đúng cluster output, decode đúng một lần và xác minh TLS |
-| Connection timeout | Runner không có route tới private endpoint hoặc firewall chặn | Đặt runner trong network phù hợp, kiểm tra DNS/route/firewall |
-| Unauthorized | Credential hết hạn, sai account hoặc exec plugin không hoạt động | Kiểm tra identity chain, CLI/plugin version và token acquisition |
-| Forbidden | Authentication thành công nhưng RBAC thiếu quyền | Cấp Role/ClusterRole tối thiểu và binding đúng principal |
-| Cluster ACTIVE nhưng resource tạo thất bại | Node, CNI, DNS hoặc API extension chưa sẵn sàng | Thêm readiness gate và chờ thành phần phụ trợ |
-| Custom resource không nhận diện được | CRD chưa được cài khi provider discovery schema | Tách CRD/operator và custom resource thành các stage |
-| Destroy lỗi vì API server không truy cập được | Cluster đã bị xóa trước workloads hoặc provider auth/network đã bị gỡ | Giữ cluster/auth đến khi workloads state được destroy |
-| Kubeconfig cũ vẫn được dùng | Runner cache hoặc context không được cập nhật | Tạo credential/config runtime mới và xác minh cluster identity |
-| Hai pipeline thay đổi cùng namespace/resource | Không có concurrency hoặc ownership boundary | Tuần tự hóa theo cluster và phân chia namespace/resource owner |
-| Remote state access bị từ chối | Consumer không có quyền đọc state nguồn | Cấp output sharing/service catalog có phạm vi hẹp hoặc role read-only phù hợp |
-| Provider version không tương thích | CLI/provider/cluster API version lệch nhau | Khóa provider version, kiểm tra compatibility matrix và nâng cấp có kế hoạch |
+| Provider reports empty or unconfigured host | Cluster endpoint does not exist yet when provider is initialized | Split cluster provisioning and workload deployment into two stages |
+| Plan fails before applying cluster | Provider needs to connect during plan/refresh | Use a separate root module/state for Kubernetes resources |
+| `depends_on` does not fix provider error | Dependency only orders the resource graph, not creating the endpoint before provider init | Move the provider to a stage running after the cluster is ready |
+| TLS/`x509` unknown authority | Incorrect CA, mis-decoded data, or endpoint mismatch | Get CA from the right cluster output, decode exactly once, and verify TLS |
+| Connection timeout | Runner lacks route to private endpoint or firewall blocks | Place runner in the appropriate network; check DNS/routes/firewalls |
+| Unauthorized | Expired credentials, wrong account, or `exec` plugin failing | Check identity chain, CLI/plugin versions, and token acquisition |
+| Forbidden | Authentication succeeds, but RBAC lacks permissions | Grant least-privilege Role/ClusterRole and bind to the right principal |
+| Cluster ACTIVE yet resource creation fails | Nodes, CNI, DNS, or API extensions not yet ready | Add readiness gates and wait for supporting components |
+| Custom resource unrecognized | CRD not yet installed when provider discovers schema | Split CRD/operator and custom resource into stages |
+| Destroy fails because API server is unreachable | Cluster deleted before workloads, or provider auth/network removed | Keep cluster/auth until workloads state is destroyed |
+| Stale kubeconfig still used | Runner cache or context not updated | Generate fresh runtime credentials/config and verify cluster identity |
+| Two pipelines modify the same namespace/resource | Missing concurrency controls or ownership boundaries | Serialize per cluster and partition namespace/resource owners |
+| Remote state access denied | Consumer lacks read access to source state | Provide narrowly scoped output sharing/service catalog or an appropriate read-only role |
+| Incompatible provider version | CLI/provider/cluster API versions misaligned | Pin provider versions, check compatibility matrix, and upgrade systematically |
 
-## Checklist thiết kế provider bootstrap
+## Provider Bootstrap Design Checklist
 
-- [ ] Phân tách cluster infrastructure và Kubernetes resources theo lifecycle/ownership.
-- [ ] Provider config chỉ dùng endpoint/CA đã tồn tại trước khi plan.
-- [ ] Không trông chờ resource-level depends_on để bootstrap provider.
-- [ ] Cluster stage công bố output tối thiểu và có owner rõ ràng.
-- [ ] Workloads stage nhận endpoint, CA và cluster identity từ nguồn tin cậy.
-- [ ] Không lưu token hoặc admin kubeconfig dài hạn trong repository/tfvars.
-- [ ] Runner có network path và DNS tới API endpoint.
-- [ ] Authentication và Kubernetes RBAC được kiểm tra riêng.
-- [ ] Cluster readiness được xác minh trước workload plan/apply.
-- [ ] CRD được cài trước khi plan custom resource cần schema đó.
-- [ ] Remote state/output access được giới hạn theo nguyên tắc least privilege.
-- [ ] State ownership không bị trùng giữa cluster và workloads.
-- [ ] CI concurrency được đặt theo cluster/workspace.
-- [ ] Destroy workloads trước cluster và giữ provider access đến cuối.
-- [ ] Có runbook khi cluster bị xóa ngoài Terraform hoặc state bị stale.
+- [ ] Separate cluster infrastructure and Kubernetes resources by lifecycle/ownership.
+- [ ] Provider configs only use endpoints/CAs that already exist before planning.
+- [ ] Do not rely on resource-level `depends_on` to bootstrap providers.
+- [ ] Cluster stage publishes minimal outputs with clear ownership.
+- [ ] Workloads stage receives endpoint, CA, and cluster identity from a trusted source.
+- [ ] Do not store long-lived tokens or admin kubeconfigs in repositories/tfvars.
+- [ ] Runner has network path and DNS to the API endpoint.
+- [ ] Authentication and Kubernetes RBAC are verified separately.
+- [ ] Cluster readiness is verified prior to workload plan/apply.
+- [ ] CRDs are installed before planning custom resources needing that schema.
+- [ ] Remote state/output access is restricted per least privilege.
+- [ ] State ownership does not overlap between cluster and workloads.
+- [ ] CI concurrency is scoped per cluster/workspace.
+- [ ] Destroy workloads before the cluster and keep provider access until the end.
+- [ ] Maintain a runbook for when a cluster is deleted outside Terraform or state becomes stale.
 
-## Bài tự kiểm tra
+## Self-Check Exercises
 
-1. Kubernetes provider cần những thông tin nào để kết nối API server?
-2. Vì sao endpoint và CA của cluster mới tạo có thể chưa dùng được trong cùng lần plan?
-3. Dependency của resource khác với thời điểm provider configuration như thế nào?
-4. Vì sao thêm depends_on vào namespace không đảm bảo provider có thể khởi tạo?
-5. Mô hình hai giai đoạn tách cluster và workloads giải quyết vấn đề gì?
-6. Khi truyền output qua remote state, cần cân nhắc rủi ro quyền đọc nào?
-7. Authentication thành công nhưng nhận Forbidden có nghĩa là gì?
-8. Vì sao private cluster endpoint cần runner ở network phù hợp?
-9. Tại sao nên tách CRD và custom resource nếu provider cần schema discovery?
-10. Khi destroy, vì sao phải xóa workloads trước cluster?
+1. What information does the Kubernetes provider need to connect to the API server?
+2. Why might the endpoint and CA of a newly created cluster not be usable during the same plan?
+3. How does a resource dependency differ from provider configuration timing?
+4. Why does adding `depends_on` to a namespace not guarantee the provider can initialize?
+5. What problem does the two-stage model separating cluster and workloads solve?
+6. When passing outputs through remote state, what read-permission risk must be considered?
+7. What does it mean when authentication succeeds but `Forbidden` is returned?
+8. Why does a private cluster endpoint require the runner to be in an appropriate network?
+9. Why should CRDs and custom resources be separated if the provider requires schema discovery?
+10. During destroy, why must workloads be deleted before the cluster?
 
-Bạn hoàn thành bài khi có thể thiết kế pipeline tạo một Kubernetes cluster mới từ trạng thái trống, công bố endpoint/CA an toàn, khởi tạo Kubernetes provider ở giai đoạn sau, triển khai workload và destroy theo thứ tự ngược mà không để state hoặc resource bị bỏ sót.
+You have mastered this lesson when you can design a pipeline that creates a new Kubernetes cluster from a blank state, safely publishes the endpoint/CA, initializes the Kubernetes provider in a downstream stage, deploys workloads, and destroys in reverse order without leaving behind orphaned state or resources.
 
-Khi provider cần kết nối tới hạ tầng chưa được tạo, vấn đề cốt lõi là provider cần endpoint, CA, authentication và network path trước khi có thể quản lý resource. Hãy tạo cluster trước, xác minh readiness, rồi mới chạy root module dùng Kubernetes/Helm provider. Tách state theo ownership, truyền output tối thiểu, dùng credential runtime, quản lý CRD riêng khi cần schema discovery và luôn destroy workload trước cluster.
+When a provider needs to connect to infrastructure not yet created, the core issue is that the provider requires the endpoint, CA, authentication, and network path before it can manage resources. Create the cluster first, verify readiness, and only then run the root module using the Kubernetes/Helm provider. Separate states by ownership, pass minimal outputs, use runtime credentials, manage CRDs separately when schema discovery requires it, and always destroy workloads before the cluster.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform: Provider configuration](https://developer.hashicorp.com/terraform/language/providers/configuration)
 - [Terraform: Data sources](https://developer.hashicorp.com/terraform/language/data-sources)

@@ -1,147 +1,147 @@
-# Vòng đời và lệnh CLI
+# CLI and Lifecycle
 
-## Sử dụng tùy chọn build, no-deps và force-recreate đúng tình huống
+## Using `--build`, `--no-deps`, and `--force-recreate` Options in the Right Situations
 
-Một lệnh thường thấy khi phát triển ứng dụng nhiều container là **docker compose up -d**. Tuy nhiên, khi sửa mã nguồn, thay đổi cấu hình runtime hoặc muốn khởi tạo lại riêng một container, lệnh **up** mặc định không phải lúc nào cũng thể hiện rõ ý định của người vận hành. Docker Compose cung cấp ba tùy chọn quan trọng:
+A common command when developing multi-container applications is **docker compose up -d**. However, when editing source code, changing runtime configuration, or wanting to reinitialize a single container, the default **up** command does not always express the operator's exact intent. Docker Compose provides three important options:
 
-- **--build:** chủ động build image cho những service có cấu hình **build** trước khi khởi chạy.
-- **--no-deps:** không khởi động các service phụ thuộc của service được chỉ định trong lần chạy lệnh đó.
-- **--force-recreate:** tạo lại container ngay cả khi Compose không phát hiện thay đổi cấu hình hoặc image.
+- **--build:** proactively builds images for services that have a **build** configuration before starting them.
+- **--no-deps:** does not start dependent services of the specified service in that command run.
+- **--force-recreate:** recreates containers even when Compose detects no configuration or image changes.
 
-Đây là nội dung thuộc chương **Vòng đời và lệnh CLI** của module **DEVOPS_DOCKER_COMPOSE**. Module hướng tới việc khai báo và vận hành stack nhiều container với service, network, volume, biến môi trường và healthcheck; xử lý quan hệ phụ thuộc, secrets, dữ liệu bền vững và sự cố trong môi trường phát triển hoặc kiểm thử tích hợp có thể tái tạo.
+This material belongs to the **CLI and Lifecycle** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module focuses on declaring and operating multi-container stacks with services, networks, volumes, environment variables, and healthchecks; handling dependencies, secrets, persistent data, and issues in reproducible development or integration-testing environments.
 
-Bài học tập trung vào **quyết định dùng tùy chọn nào theo tình huống**, cách kết hợp chúng an toàn và cách chứng minh kết quả bằng trạng thái container, log, healthcheck và yêu cầu HTTP.
+This lesson focuses on **deciding which option to use based on the scenario**, how to combine them safely, and how to prove results via container state, logs, healthchecks, and HTTP requests.
 
-### 1. Mục tiêu sau bài học
+### 1. Learning Outcomes
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **build image**, **tạo/recreate container**, **khởi động container** và **restart tiến trình/container**.
-2. Chọn **--build** khi mã nguồn hoặc Dockerfile đã thay đổi và cần image mới.
-3. Dùng **--no-deps** khi chỉ thao tác với một service và đã xác nhận các phụ thuộc cần thiết đang sẵn sàng.
-4. Dùng **--force-recreate** khi cần container mới dù cấu hình và image không đổi.
-5. Kết hợp **--build --no-deps --force-recreate** đúng mục tiêu, không nhầm chúng với lệnh xóa dữ liệu.
-6. Chẩn đoán lỗi do dependency chưa sẵn sàng, image chưa được build lại hoặc cấu hình container chưa được áp dụng.
+1. Distinguish **building an image**, **creating/recreating a container**, **starting a container**, and **restarting a process/container**.
+2. Choose **--build** when source code or a Dockerfile has changed and a new image is needed.
+3. Use **--no-deps** when operating on a single service only and after confirming required dependencies are ready.
+4. Use **--force-recreate** when a fresh container is needed even if configuration and image have not changed.
+5. Combine **--build --no-deps --force-recreate** accurately for the intended goal without confusing them with data-deletion commands.
+6. Diagnose errors caused by unready dependencies, unbuilt images, or unapplied container configuration.
 
-### 2. Nắm rõ ba trạng thái của vòng đời
+### 2. Understanding the Three Lifecycle Layers
 
-Docker Compose mô tả service trong **compose.yaml**, nhưng những phần tử được tạo ra từ cấu hình đó có vòng đời khác nhau.
+Docker Compose describes services in **compose.yaml**, yet the elements created from that configuration have different lifecycles.
 
-| Đối tượng | Được tạo bằng thao tác nào? | Thay đổi nào đòi hỏi hành động mới? |
+| Object | Created by Which Operation? | Which Changes Require a New Action? |
 |---|---|---|
-| **Image** | Pull image có sẵn hoặc build từ Dockerfile và source | Sửa source, Dockerfile hay nội dung được COPY vào image thường cần build lại |
-| **Container** | Docker Engine tạo từ image với cấu hình runtime của service | Thay đổi image hoặc cấu hình container cần tạo lại để áp dụng |
-| **Tiến trình trong container** | Chạy lệnh CMD/ENTRYPOINT khi container start | Có thể restart cùng container mà không đổi image/cấu hình |
-| **Network/volume** | Compose tạo hoặc tham chiếu tài nguyên đã khai báo | Thường tồn tại độc lập với việc tạo lại một container; vòng đời tùy loại và lệnh dọn dẹp |
+| **Image** | Pulling an existing image or building from Dockerfile and source | Editing source, Dockerfile, or content copied into the image usually requires rebuilding |
+| **Container** | Docker Engine creates from an image with the service's runtime config | Changing the image or container config requires recreation to apply |
+| **Process inside container** | Runs CMD/ENTRYPOINT when the container starts | Can restart the same container without changing image/config |
+| **Network/volume** | Compose creates or references declared resources | Usually exists independently of recreating a single container; lifecycle varies by type and cleanup command |
 
-Ví dụ: Dockerfile chứa **COPY app.py .**. Sau khi sửa **app.py** trên máy host, container đang chạy vẫn dùng bản code đã được COPY vào image cũ. **docker compose restart api** chỉ dừng rồi chạy lại container hiện tại; nó **không build lại image**. Muốn đưa source mới vào container, cần **build lại image** và **recreate container** từ image mới.
+Example: a Dockerfile contains **COPY app.py .**. After editing **app.py** on the host, the running container still uses the code copied into the old image. **docker compose restart api** only stops and starts the existing container again; it **does not rebuild the image**. To get the new source into the container, you must **rebuild the image** and **recreate the container** from the new image.
 
-Ngược lại, nếu chỉ đổi **environment** trong Compose thì thông thường **docker compose up -d api** có thể phát hiện thay đổi cấu hình và tạo lại container; không cần build image nếu source và Dockerfile không đổi.
+Conversely, if you only change **environment** in Compose, **docker compose up -d api** can usually detect the configuration change and recreate the container; no image build is needed if source and Dockerfile did not change.
 
 ~~~mermaid
 flowchart TD
-    A["Có thay đổi cần áp dụng?"] --> B{"Thay source/Dockerfile được đóng gói trong image?"}
-    B -- "Có" --> C["docker compose up -d --build api"]
-    B -- "Không" --> D{"Đổi cấu hình container?"}
-    D -- "Có" --> E["docker compose up -d api"]
-    D -- "Không" --> F{"Muốn thay container dù không có thay đổi?"}
-    F -- "Có" --> G["docker compose up -d --force-recreate api"]
-    F -- "Không" --> H["Giữ container hiện có"]
-    C --> I{"Chỉ xử lý api và phụ thuộc đã sẵn sàng?"}
+    A["Are there changes to apply?"] --> B{"Changed source/Dockerfile packaged in the image?"}
+    B -- "Yes" --> C["docker compose up -d --build api"]
+    B -- "No" --> D{"Changed container configuration?"}
+    D -- "Yes" --> E["docker compose up -d api"]
+    D -- "No" --> F{"Want to replace container despite no changes?"}
+    F -- "Yes" --> G["docker compose up -d --force-recreate api"]
+    F -- "No" --> H["Keep existing container"]
+    C --> I{"Handle only api and dependencies already ready?"}
     E --> I
     G --> I
-    I -- "Có" --> J["Thêm --no-deps"]
-    I -- "Không" --> K["Cho Compose xử lý dependencies theo khai báo"]
+    I -- "Yes" --> J["Add --no-deps"]
+    I -- "No" --> K["Let Compose handle dependencies per declaration"]
 ~~~
 
-Lưu ý: sơ đồ chỉ chỉ dẫn lựa chọn ở mức vận hành. Cả build, recreate và khởi động đều có thể thất bại vì registry, quyền filesystem, port host, dependency hoặc lỗi ứng dụng.
+Note: the diagram only guides operational choices. Building, recreating, and starting can all fail due to registries, filesystem permissions, host ports, dependencies, or application errors.
 
-### 3. Chính xác ba tùy chọn làm gì?
+### 3. What Exactly Do the Three Options Do?
 
-#### 3.1. **--build**: build image trước khi chạy service
+#### 3.1. **--build**: Build Images Before Running Services
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker compose up -d --build api
 ~~~
 
-Lệnh trên yêu cầu Compose **build image** cho service liên quan có khai báo **build**, sau đó khởi chạy hoặc cập nhật các container cần thiết. Nếu build tạo image mới, Compose có thể tạo lại container để dùng image đó.
+This command tells Compose to **build the image** for the relevant service with a **build** declaration, then start or update the necessary containers. If the build produces a new image, Compose can recreate the container to use that image.
 
-**--build không có nghĩa là bỏ qua build cache.** Builder vẫn có thể dùng lớp cache nếu đầu vào tương ứng không thay đổi. Khi thực sự cần điều tra lỗi cache, có thể dùng:
+**--build does not mean bypassing the build cache.** The builder can still reuse cached layers if corresponding inputs have not changed. When you truly need to investigate cache issues, you can run:
 
 ~~~bash
 docker compose build --no-cache api
 docker compose up -d api
 ~~~
 
-Với service chỉ khai báo **image** và không có **build**, **--build** không tự sinh ra Dockerfile hay build lại image lấy từ registry. Việc pull một tag image từ registry là bài toán khác, được xử lý bằng **docker compose pull** hoặc chính sách pull phù hợp.
+For a service declaring only **image** without **build**, **--build** does not invent a Dockerfile or rebuild a registry-pulled image. Pulling an image tag from a registry is a separate concern, handled with **docker compose pull** or an appropriate pull policy.
 
-Khi sửa **app.py** và Dockerfile dùng **COPY app.py .**, cách gọn để vừa build vừa chạy là **docker compose up -d --build api**. Nếu không sửa image mà chỉ đổi biến môi trường, thêm **--build** thường không cần thiết.
+When editing **app.py** and the Dockerfile uses **COPY app.py .**, a concise way to both build and run is **docker compose up -d --build api**. If you did not modify the image and only changed environment variables, adding **--build** is usually unnecessary.
 
-#### 3.2. **--no-deps**: bỏ bước khởi động dependency
+#### 3.2. **--no-deps**: Skip Starting Dependencies
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker compose up -d --no-deps api
 ~~~
 
-Compose xử lý service **api** mà không khởi động những service được khai báo là dependency của nó trong lệnh đó, chẳng hạn **redis** hoặc **db** trong **depends_on**. Điều này hữu ích nếu database/cache **đang chạy và đủ khỏe**, bạn chỉ cần cập nhật API.
+Compose processes the **api** service without starting services declared as its dependencies in that command, such as **redis** or **db** in **depends_on**. This is useful if the database/cache is **already running and healthy**, and you only need to update the API.
 
-**--no-deps không xóa, không dừng và không cách ly dependency đang chạy.** Nó cũng không loại bỏ nhu cầu kết nối database/cache trong ứng dụng. Nếu dependency chưa tồn tại hoặc đang dừng, API vẫn có thể bắt đầu nhưng trả lỗi kết nối hoặc trở thành **unhealthy**.
+**--no-deps does not delete, stop, or isolate running dependencies.** Nor does it remove the application's need to connect to the database/cache. If a dependency does not exist yet or is stopped, the API can still start but return connection errors or become **unhealthy**.
 
-Có **depends_on: condition: service_healthy** trong YAML cũng không có nghĩa **--no-deps** sẽ tự chạy và chờ service phụ thuộc; chính tùy chọn này yêu cầu bỏ qua bước khởi động dependency. Vì vậy phải kiểm tra dependency sẵn sàng trước khi dùng.
+Having **depends_on: condition: service_healthy** in YAML does not mean **--no-deps** will automatically start and wait for dependent services; this option explicitly skips starting dependencies. Therefore, you must verify dependencies are ready before using it.
 
-#### 3.3. **--force-recreate**: ép tạo lại container
+#### 3.3. **--force-recreate**: Force Container Recreation
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker compose up -d --force-recreate api
 ~~~
 
-Thông thường, **up** so sánh cấu hình/image mong muốn với container hiện có và chỉ tạo lại khi cần. **--force-recreate** yêu cầu tạo lại container kể cả khi không phát hiện thay đổi.
+Normally, **up** compares the desired config/image against existing containers and recreates only when needed. **--force-recreate** requires recreating the container even if no differences are detected.
 
-Phân biệt:
+Distinction:
 
-- **Restart:** chạy lại **cùng container**, không tự cập nhật cấu hình hoặc image.
-- **Recreate:** loại bỏ container cũ và tạo **container mới** từ image/cấu hình được Compose dùng.
-- **Rebuild:** tạo hoặc cập nhật **image** từ Dockerfile/source.
+- **Restart:** starts **the same container** again without automatically updating configuration or image.
+- **Recreate:** removes the old container and creates a **new container** from the image/configuration Compose uses.
+- **Rebuild:** creates or updates an **image** from Dockerfile/source.
 
-**--force-recreate tự nó không rebuild image.** Nếu code mới chưa được build vào image, container được tạo lại vẫn chạy code cũ.
+**--force-recreate by itself does not rebuild images.** If new code has not been built into the image, the recreated container still runs the old code.
 
-Đừng nhầm **--force-recreate** với **docker compose down -v**. Recreate container không có nghĩa xóa named volume. Tuy nhiên dữ liệu chỉ nằm trong lớp filesystem ghi của container cũ sẽ mất khi container bị thay thế; dữ liệu trong anonymous volume có quy tắc tái sử dụng riêng, cần kiểm tra cấu hình mount. Không thêm **--renew-anon-volumes** hoặc **down -v** khi chưa chủ ý xử lý dữ liệu tương ứng.
+Do not confuse **--force-recreate** with **docker compose down -v**. Recreating a container does not mean deleting named volumes. However, data residing solely in the old container's writable filesystem layer is lost when the container is replaced; data in anonymous volumes follows separate reuse rules, so check mount configurations. Do not add **--renew-anon-volumes** or **down -v** unless you intend to handle the corresponding data.
 
-### 4. Đặt các lệnh cạnh nhau
+### 4. Placing Commands Side by Side
 
-| Lệnh | Build lại image? | Bỏ xử lý dependency? | Ép tạo container mới dù không đổi? | Tình huống |
+| Command | Rebuild Image? | Skip Dependency Handling? | Force New Container Even Without Changes? | Situation |
 |---|---|---|---|---|
-| **docker compose up -d api** | Không chủ động build lại | Không | Không | Áp dụng cấu hình đã đổi hoặc chạy service |
-| **docker compose up -d --build api** | Có, nếu service có **build** | Không | Không; recreate khi cần | Source/Dockerfile thay đổi |
-| **docker compose up -d --no-deps api** | Không chủ động build lại | Có | Không | Chỉ cập nhật service khi dependency đã sẵn sàng |
-| **docker compose up -d --force-recreate api** | Không chủ động build lại | Không | Có | Muốn thay container theo cấu hình/image hiện có |
-| **docker compose up -d --build --no-deps api** | Có, nếu có **build** | Có | Không; recreate khi cần | Phát triển API mà không tác động khởi động dependency |
-| **docker compose up -d --no-deps --force-recreate api** | Không chủ động build lại | Có | Có | Thay riêng API để reset trạng thái container/runtime |
-| **docker compose up -d --build --no-deps --force-recreate api** | Có, nếu có **build** | Có | Có | Cần build mới và chắc chắn thay riêng API |
-| **docker compose restart api** | Không | Không áp dụng quy trình **up** | Không | Chỉ cần khởi động lại container hiện tại |
+| **docker compose up -d api** | Does not proactively rebuild | No | No | Applying changed config or running the service |
+| **docker compose up -d --build api** | Yes, if service has **build** | No | No; recreates when needed | Source/Dockerfile changed |
+| **docker compose up -d --no-deps api** | Does not proactively rebuild | Yes | No | Updating only the service when dependencies are ready |
+| **docker compose up -d --force-recreate api** | Does not proactively rebuild | No | Yes | Wanting to replace container with current config/image |
+| **docker compose up -d --build --no-deps api** | Yes, if it has **build** | Yes | No; recreates when needed | Developing API without affecting dependency startup |
+| **docker compose up -d --no-deps --force-recreate api** | Does not proactively rebuild | Yes | Yes | Replacing only API to reset container/runtime state |
+| **docker compose up -d --build --no-deps --force-recreate api** | Yes, if it has **build** | Yes | Yes | Need a fresh build and guaranteed replacement of API alone |
+| **docker compose restart api** | No | Does not run **up** workflow | No | Only need to restart the current container |
 
-**Lưu ý về phạm vi:** Trong những lệnh có **--no-deps**, Compose không khởi động dependency theo **depends_on**. Ở những lệnh còn lại, Compose có thể xét và xử lý service phụ thuộc theo cấu hình. Khi muốn cập nhật **riêng một service**, viết tên service ở cuối lệnh và cân nhắc **--no-deps** sau khi xác nhận dependency đã chạy.
+**Scope note:** In commands with **--no-deps**, Compose does not start dependencies per **depends_on**. In the other commands, Compose can evaluate and handle dependent services per configuration. When updating **a single service**, put the service name at the end of the command and consider **--no-deps** after confirming dependencies are already running.
 
-**Không nên mặc định sử dụng cả ba tùy chọn cho mọi lần deploy.** Build lại gây tốn tài nguyên khi source không đổi; force recreate gây gián đoạn container không cần thiết; no-deps có thể bỏ qua dependency đang hỏng hoặc chưa chạy.
+**Do not blindly use all three options by default for every deploy.** Rebuilding wastes resources when source has not changed; force recreating causes unnecessary container disruption; no-deps can skip broken or unstarted dependencies.
 
-### 5. Bài thực hành: API Python và Redis
+### 5. Hands-On Lab: Python API and Redis
 
-Ta dựng stack gồm hai service:
+We build a two-service stack:
 
-- **api**: HTTP API Python được build từ source; endpoint **/** tăng bộ đếm trong Redis, **/health** kiểm tra kết nối Redis.
-- **redis**: sử dụng image **redis:7-alpine**, có healthcheck, named volume và lưu AOF để thuận tiện quan sát dữ liệu khi container được tạo lại.
+- **api**: a Python HTTP API built from source; **/** increments a counter in Redis, **/health** checks the Redis connection.
+- **redis**: uses the **redis:7-alpine** image with a healthcheck, a named volume, and AOF persistence to easily observe data across container recreations.
 
-Mục tiêu của lab là chủ động thay image API và tạo lại container API, trong khi Redis tiếp tục phục vụ yêu cầu.
+The lab's goal is to intentionally replace the API image and recreate the API container while Redis continues serving requests.
 
-#### 5.1. Điều kiện và cấu trúc thư mục
+#### 5.1. Prerequisites and Directory Structure
 
-Cần Docker Engine và Compose v2 hoạt động, Internet để pull image/build dependency lần đầu, cổng **8000** của host trống, trình soạn thảo và terminal. Dùng thư mục riêng:
+Requires working Docker Engine and Compose v2, internet access to pull images/build dependencies on first run, host port **8000** free, an editor, and a terminal. Use a dedicated directory:
 
 ~~~text
 compose-flags-lab/
@@ -152,17 +152,17 @@ compose-flags-lab/
     └── app.py
 ~~~
 
-Chạy mọi lệnh Compose tiếp theo **từ thư mục compose-flags-lab**.
+Run all subsequent Compose commands **from the compose-flags-lab directory**.
 
-#### 5.2. Tạo source của service api
+#### 5.2. Create the `api` Service Source
 
-Tạo **api/requirements.txt**:
+Create **api/requirements.txt**:
 
 ~~~text
 redis==6.2.0
 ~~~
 
-Tạo **api/app.py**:
+Create **api/app.py**:
 
 ~~~python
 import json
@@ -215,7 +215,7 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-Tạo **api/Dockerfile**:
+Create **api/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -231,11 +231,11 @@ EXPOSE 8000
 CMD ["python", "-u", "app.py"]
 ~~~
 
-Đoạn **COPY app.py .** là điểm then chốt: code đã được đóng gói vào image khi build. Thay **app.py** trên host không tự thay phiên bản code đang có trong container.
+The line **COPY app.py .** is the key point: the code is packaged into the image during build. Editing **app.py** on the host does not automatically update the code version inside the container.
 
-#### 5.3. Khai báo Compose
+#### 5.3. Compose Declaration
 
-Tạo **compose.yaml**:
+Create **compose.yaml**:
 
 ~~~yaml
 name: compose-flags-lab
@@ -276,13 +276,13 @@ volumes:
   redis_data:
 ~~~
 
-Không khai báo network riêng vì Compose tạo **default network** cho project; hai service giao tiếp qua DNS nội bộ, trong đó API gọi **redis:6379**. Redis không publish cổng ra host. Service **api** chỉ publish cổng 8000 tại loopback của host cho bài lab.
+No custom network is declared because Compose creates a **default network** for the project; both services communicate via internal DNS, where the API calls **redis:6379**. Redis publishes no ports to the host. Service **api** publishes port 8000 only on host loopback for this lab.
 
-**Healthcheck** của Redis chạy **redis-cli ping**; healthcheck của API gọi **/health** rồi kiểm thử Redis thông qua client Python. **depends_on** với **service_healthy** giúp Compose đợi Redis khỏe khi bắt đầu API trong các thao tác không bỏ qua dependency. Nó **không thay thế cơ chế chịu lỗi khi Redis mất kết nối sau đó**.
+Redis's **healthcheck** runs **redis-cli ping**; the API's healthcheck calls **/health**, which tests Redis via the Python client. **depends_on** with **service_healthy** makes Compose wait for Redis to be healthy when starting the API in operations that do not skip dependencies. It **does not replace fault-tolerance mechanisms if Redis loses connection later**.
 
-Redis trong lab không bật xác thực, chỉ dùng trong project phát triển cục bộ. Đừng mở Redis ra môi trường bên ngoài hoặc dùng nguyên cấu hình này với dữ liệu thật. Ở stack thực tế cần kiểm soát secrets, xác thực, quyền truy cập, backup và giới hạn tài nguyên.
+Redis in this lab has no authentication enabled and is strictly for a local development project. Do not expose Redis externally or use this exact setup with real data. Real stacks require secrets, authentication, access controls, backups, and resource limits.
 
-#### 5.4. Khởi động lần đầu
+#### 5.4. Initial Startup
 
 ~~~bash
 docker compose version
@@ -292,36 +292,36 @@ docker compose ps
 docker compose logs --tail=50 api redis
 ~~~
 
-Lệnh **up -d --build** build API và khởi động các service. Chờ healthcheck hoàn thành, sau đó gọi từ máy host:
+The **up -d --build** command builds the API and starts the services. Wait for healthchecks to complete, then call from the host:
 
 ~~~bash
 curl http://127.0.0.1:8000/
 curl http://127.0.0.1:8000/health
 ~~~
 
-Nếu dùng PowerShell có alias **curl**, hãy gọi **curl.exe**. Kết quả **/** dạng:
+If using PowerShell where **curl** is an alias, invoke **curl.exe**. The **/** response looks like:
 
 ~~~json
 {"source": "v1", "message": "Hello Compose", "visits": 1}
 ~~~
 
-Giá trị **visits** sẽ tăng sau mỗi request thành công. Endpoint **/health** có kết quả **{"status":"ok"}** khi Redis sẵn sàng. Số đếm không nhất thiết bắt đầu ở 1 nếu bạn đã chạy lab và giữ nguyên named volume từ lần trước.
+The **visits** count increases on each successful request. The **/health** endpoint returns **{"status":"ok"}** when Redis is ready. The counter does not necessarily start at 1 if you ran the lab previously and kept the named volume.
 
-### 6. Tình huống A: mã nguồn thay đổi, cần **--build**
+### 6. Scenario A: Source Code Changed, Need **--build**
 
-Mở **api/app.py**, thay:
+Open **api/app.py** and replace:
 
 ~~~python
 "source": "v1",
 ~~~
 
-bằng:
+with:
 
 ~~~python
 "source": "v2",
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose up -d --build api
@@ -329,39 +329,39 @@ docker compose ps
 curl http://127.0.0.1:8000/
 ~~~
 
-**Kỳ vọng:** trường **source** đổi thành **v2**. Compose build lại image cho API; nếu image thay đổi, **up** tạo container sử dụng image mới. Tham số **--force-recreate** thường **không cần** trong bước này vì Compose nhận biết image đã được cập nhật.
+**Expected:** the **source** field changes to **v2**. Compose rebuilds the image for the API; if the image changed, **up** creates a container using the new image. **--force-recreate** is usually **unnecessary** in this step because Compose recognizes the updated image.
 
-Để đối chiếu, nếu chỉ chạy:
+For comparison, if you only ran:
 
 ~~~bash
 docker compose restart api
 ~~~
 
-thì Docker chỉ restart container đang có. Nếu phiên bản source mới **chưa từng được build và áp dụng**, API vẫn trả nội dung từ image cũ. Không nên thử kiểm chứng sự khác biệt này sau khi đã build thành công, vì lúc đó image mới đã được áp dụng; muốn tự thử hãy đổi **v2** thành **v3** rồi chạy **restart** trước khi **up --build**.
+Docker would only restart the existing container. If the new source version **was never built and applied**, the API still returns content from the old image. Do not test this difference after already building successfully, because by then the new image is already applied; to test it yourself, change **v2** to **v3** and run **restart** before **up --build**.
 
-Có thể tách thao tác thành hai lệnh tương đương về ý định:
+You can split the operation into two commands equivalent in intent:
 
 ~~~bash
 docker compose build api
 docker compose up -d api
 ~~~
 
-**--build** trên **up** chỉ là cách yêu cầu build trước khi chạy; nó không đồng nghĩa bỏ cache. Nếu build thấy source vẫn cũ, kiểm tra đường dẫn **build.context**, tệp **COPY**, **.dockerignore**, build output và image được container sử dụng.
+**--build** on **up** simply requests building before running; it does not mean skipping cache. If a build still shows old source, check **build.context** paths, **COPY** statements, **.dockerignore**, build output, and which image the container is using.
 
-### 7. Tình huống B: chỉ cập nhật API, dùng **--no-deps**
+### 7. Scenario B: Update Only the API, Using **--no-deps**
 
-Giả sử Redis là dịch vụ đang chạy ổn định; bạn không muốn Compose khởi động hoặc xử lý lại dependency khi sửa API.
+Suppose Redis is running stably; you do not want Compose to start or reprocess dependencies when editing the API.
 
-Trước tiên xác minh Redis thực sự đang chạy và sẵn sàng:
+First verify Redis is actually running and ready:
 
 ~~~bash
 docker compose ps
 docker compose exec redis redis-cli ping
 ~~~
 
-Kỳ vọng **PONG** từ Redis và healthcheck **healthy** trong **docker compose ps** sau khi trạng thái ổn định.
+Expect **PONG** from Redis and **healthy** in **docker compose ps** once state stabilizes.
 
-Tiếp tục sửa **api/app.py** từ **"source": "v2"** thành **"source": "v3"**, rồi chạy:
+Next edit **api/app.py** from **"source": "v2"** to **"source": "v3"**, then run:
 
 ~~~bash
 docker compose ps -q redis
@@ -371,24 +371,24 @@ docker compose ps
 curl http://127.0.0.1:8000/
 ~~~
 
-Hai lệnh **ps -q redis** trước/sau cho phép so sánh **container ID**: nếu Redis không bị thao tác bởi lệnh khác, ID Redis giữ nguyên. API đã build code mới, và **source** trở thành **v3**. Tùy chọn **--no-deps** bảo đảm thao tác **up** này không tự khởi động dependency Redis của API.
+The two **ps -q redis** commands before and after allow comparing the **container ID**: as long as no other command touched Redis, Redis's ID stays unchanged. The API built the new code, and **source** becomes **v3**. The **--no-deps** option ensures this **up** operation does not automatically start the API's Redis dependency.
 
-**Tình huống nên dùng:** sửa bug ở API, deploy lại một worker hoặc chạy một service mục tiêu trong stack kiểm thử tích hợp khi database và các dependency đều đang phục vụ ổn định.
+**When to use:** fixing an API bug, redeploying a worker, or running a target service in an integration-test stack when databases and dependencies are serving stably.
 
-**Tình huống không nên dùng:** khởi động stack mới trên máy sạch khi Redis chưa có, hoặc khi phụ thuộc đang lỗi. Nếu chạy **docker compose up -d --build --no-deps api** mà Redis chưa chạy, API có thể khởi động nhưng endpoint cần Redis trả HTTP 503 và healthcheck không đạt. Khi cần Compose tự xét phụ thuộc, bỏ **--no-deps** và dùng **docker compose up -d --build api** hoặc khởi chạy cả stack.
+**When not to use:** starting a stack on a clean machine when Redis does not exist yet, or when dependencies are failing. If you run **docker compose up -d --build --no-deps api** while Redis is not running, the API may start, yet endpoints requiring Redis return HTTP 503 and the healthcheck fails. When Compose needs to evaluate dependencies automatically, omit **--no-deps** and run **docker compose up -d --build api** or bring up the whole stack.
 
-### 8. Tình huống C: không đổi image nhưng cần **--force-recreate**
+### 8. Scenario C: Unchanged Image, Yet **--force-recreate** Is Needed
 
-Trong một số bài kiểm thử, bạn muốn chắc chắn container API là một thực thể mới dù Compose cho rằng image và cấu hình không đổi. Ví dụ: cần kiểm tra ứng dụng có khởi động đúng từ trạng thái container sạch hay không, thay container sau can thiệp thủ công trong container, hoặc xác minh một container mới gắn lại network và volume theo khai báo.
+In some tests, you want to guarantee the API container is a brand-new instance even though Compose thinks the image and configuration are unchanged. For example: checking whether the application starts cleanly from a fresh container state, replacing a container after manual intervention inside it, or verifying a new container reattaches networks and volumes as declared.
 
-Ghi lại ID của API và Redis:
+Record the IDs of API and Redis:
 
 ~~~bash
 docker compose ps -q api
 docker compose ps -q redis
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 docker compose up -d --no-deps --force-recreate api
@@ -397,33 +397,33 @@ docker compose ps -q redis
 curl http://127.0.0.1:8000/
 ~~~
 
-**Kỳ vọng:** container ID của **api** thay đổi; container ID của **redis** không đổi; API vẫn dùng code **v3** vì không có build source mới. Số đếm **visits** tiếp tục tăng do dữ liệu Redis ở service riêng vẫn tồn tại.
+**Expected:** **api**'s container ID changes; **redis**'s container ID does not change; the API still runs **v3** code because no new source build occurred. The **visits** counter continues incrementing since Redis data in the separate service persists.
 
-Tại sao kết hợp **--no-deps**? Vì bạn muốn phạm vi thao tác nằm ở **api**. Nếu không chỉ rõ, **up** có thể xét cả các dependency; trong bài lab không có nhu cầu đụng đến Redis.
+Why combine with **--no-deps**? Because you want to scope the operation to **api**. Without specifying it, **up** may evaluate dependencies too; in this lab there is no need to touch Redis.
 
-**Cảnh báo về dữ liệu:** recreate container thay thế lớp ghi của container cũ. Mọi dữ liệu chỉ nằm trong lớp ghi đó, không được lưu ra volume hoặc hệ thống ngoài, sẽ mất. Named volume vẫn tồn tại qua việc recreate thông thường. Với **anonymous volume**, Compose có thể giữ volume đã gắn trước đó khi recreate; tùy chọn **-V / --renew-anon-volumes** là một cơ chế khác dùng để tạo anonymous volume mới. Không nhầm hành vi này với **down -v**, vốn có thể xóa dữ liệu volume của project.
+**Data warning:** recreating a container replaces the old container's writable layer. Any data residing only in that writable layer, not saved to a volume or external system, is lost. Named volumes persist through normal recreation. For **anonymous volumes**, Compose can retain previously attached volumes during recreation; **-V / --renew-anon-volumes** is a separate mechanism used to create new anonymous volumes. Do not confuse this behavior with **down -v**, which can delete project volume data.
 
-### 9. Tình huống D: khi nào kết hợp cả ba tùy chọn?
+### 9. Scenario D: When to Combine All Three Options?
 
-Một câu lệnh có đủ ba tùy chọn là:
+A command containing all three options is:
 
 ~~~bash
 docker compose up -d --build --no-deps --force-recreate api
 ~~~
 
-Câu lệnh thể hiện ba yêu cầu độc lập:
+The command expresses three independent requirements:
 
-1. **--build:** build lại image của API từ source.
-2. **--no-deps:** không khởi động Redis chỉ vì API khai báo dependency.
-3. **--force-recreate:** tạo container API mới bất kể Compose có phát hiện khác biệt hay không.
+1. **--build:** rebuild the API image from source.
+2. **--no-deps:** do not start Redis just because the API declares a dependency.
+3. **--force-recreate:** create a new API container regardless of whether Compose detects differences.
 
-**Sử dụng khi:** đã kiểm tra Redis sẵn sàng, source/Dockerfile có thể thay đổi và tác vụ yêu cầu **đảm bảo tạo lại riêng API** (ví dụ thử nghiệm tái khởi tạo một container từ image vừa build). Đây là tổ hợp hữu ích để thể hiện ý định rõ trong pipeline/test script.
+**Use when:** you have verified Redis is ready, source/Dockerfile may have changed, and the task requires **guaranteeing a fresh recreation of only the API** (for instance, testing fresh startup of a container from the just-built image). This combination clearly conveys intent in pipelines/test scripts.
 
-**Không sử dụng máy móc khi:** chỉ cần khởi động stack lần đầu, dependency chưa chạy, có data tạm trong lớp ghi container cần giữ, hoặc chỉ đổi biến môi trường mà không cần rebuild image. Tổ hợp này có thể gây gián đoạn request trong lúc thay container; ở hệ thống phục vụ người dùng thật cần có chiến lược triển khai và kiểm thử phù hợp.
+**Do not use mechanically when:** merely starting the stack for the first time, dependencies are not running yet, temporary data inside the container's writable layer must be preserved, or only environment variables changed without needing an image rebuild. This combination can interrupt requests while replacing the container; user-facing systems require appropriate deployment and testing strategies.
 
-### 10. Bổ sung tình huống: đổi cấu hình mà không đổi source
+### 10. Additional Scenario: Changing Config Without Changing Source
 
-Sửa trong **compose.yaml**:
+Edit **compose.yaml**:
 
 ~~~yaml
 environment:
@@ -432,37 +432,37 @@ environment:
   APP_MESSAGE: "Config updated"
 ~~~
 
-Đây là thay đổi **cấu hình runtime**, không sửa code được **COPY** vào image. Sau khi đảm bảo Redis đang healthy:
+This is a **runtime configuration** change, without editing code **COPY**'d into the image. After ensuring Redis is healthy:
 
 ~~~bash
 docker compose up -d --no-deps api
 curl http://127.0.0.1:8000/
 ~~~
 
-**Kỳ vọng:** trường **message** chuyển thành **Config updated** vì Compose phát hiện khác biệt cấu hình và tạo lại container để truyền environment mới. Không cần **--build**. **--force-recreate** cũng thường không cần bởi Compose đã có nguyên nhân để recreate.
+**Expected:** the **message** field changes to **Config updated** because Compose detects the configuration difference and recreates the container to pass the new environment. **--build** is not needed. **--force-recreate** is also usually unnecessary because Compose already has a reason to recreate.
 
-Tương tự, dùng **docker compose restart api** không phải cách đáng tin để áp dụng thay đổi **environment** trong Compose vì nó chỉ restart container hiện tại, giữ cấu hình lúc container được tạo.
+Likewise, using **docker compose restart api** is not a reliable way to apply **environment** changes in Compose because it only restarts the current container, keeping its creation-time configuration.
 
-### 11. Kiểm chứng có hệ thống bằng CLI
+### 11. Systematic Verification via CLI
 
-| Kiểm tra | Lệnh | Điều xác minh |
+| Check | Command | What It Verifies |
 |---|---|---|
-| YAML có hợp lệ? | **docker compose config --quiet** | Compose parse và kiểm tra cấu hình hiệu lực |
-| Những service nào có trong project? | **docker compose config --services** | Tên service để chỉ định ở cuối lệnh |
-| Container nào đang chạy? | **docker compose ps** | State, health, cổng public |
-| API đã được recreate? | **docker compose ps -q api** trước/sau | Container ID có đổi hay không |
-| Redis có bị thay? | **docker compose ps -q redis** trước/sau | Dependency có giữ nguyên container ID không |
-| Redis đã sẵn sàng? | **docker compose exec redis redis-cli ping** | Redis có phản hồi kết nối lệnh không |
-| Lỗi build hay chạy? | **docker compose logs --tail=80 api redis** | Lỗi do ứng dụng/phụ thuộc khi container chạy |
-| Container dùng image nào? | **docker compose images** | Image hiện gắn với container project |
-| API trả đúng phiên bản? | **curl http://127.0.0.1:8000/** | Trường **source**, **message** và bộ đếm thực tế |
-| API phụ thuộc có khỏe? | **curl -i http://127.0.0.1:8000/health** | HTTP 200 khi kết nối Redis được; 503 khi không |
+| Is YAML valid? | **docker compose config --quiet** | Compose parses and validates the effective configuration |
+| Which services are in the project? | **docker compose config --services** | Service names to specify at the end of commands |
+| Which containers are running? | **docker compose ps** | State, health, published ports |
+| Was the API recreated? | **docker compose ps -q api** before/after | Whether the container ID changed |
+| Was Redis replaced? | **docker compose ps -q redis** before/after | Whether the dependency kept the same container ID |
+| Is Redis ready? | **docker compose exec redis redis-cli ping** | Whether Redis responds to commands |
+| Build or runtime errors? | **docker compose logs --tail=80 api redis** | Errors from the app/dependencies while containers run |
+| Which images do containers use? | **docker compose images** | Images currently attached to project containers |
+| Does API return the right version? | **curl http://127.0.0.1:8000/** | Actual **source**, **message**, and counter fields |
+| Is API dependency healthy? | **curl -i http://127.0.0.1:8000/health** | HTTP 200 when Redis connects; 503 when not |
 
-Nếu **docker compose up** báo lỗi trước khi container chạy, hãy xem log của thao tác build/pull và đường dẫn build context. Nếu container chạy nhưng API trả 503, hãy xem healthcheck Redis, network service name **redis**, log API và cấu hình environment; **--force-recreate** sẽ không tự chữa được Redis đang hỏng.
+If **docker compose up** fails before containers run, inspect build/pull logs and the build context path. If containers run yet the API returns 503, inspect Redis's healthcheck, the **redis** network service name, API logs, and environment settings; **--force-recreate** will not magically fix a broken Redis instance.
 
-### 12. Thí nghiệm có kiểm soát: rủi ro khi dùng **--no-deps**
+### 12. Controlled Experiment: Risks of Using **--no-deps**
 
-Để quan sát giới hạn, hãy chủ động dừng Redis **trong lab**:
+To observe its limits, intentionally stop Redis **in the lab**:
 
 ~~~bash
 docker compose stop redis
@@ -471,9 +471,9 @@ docker compose ps
 curl -i http://127.0.0.1:8000/health
 ~~~
 
-Compose có thể tạo lại API dù Redis đang dừng, nhưng vì **--no-deps** nên không tự start Redis. Endpoint **/health** của API trả **503** khi không kết nối được; sau các lần probe, trạng thái có thể chuyển sang **unhealthy**. Điều này khẳng định **--no-deps không có nghĩa bỏ qua nhu cầu của API đối với Redis**.
+Compose can recreate the API even while Redis is stopped, yet because of **--no-deps** it does not automatically start Redis. The API's **/health** endpoint returns **503** when it cannot connect; after repeated probes, its status may become **unhealthy**. This confirms **--no-deps does not eliminate the API's need for Redis**.
 
-Khôi phục:
+Recover:
 
 ~~~bash
 docker compose start redis
@@ -482,69 +482,69 @@ curl -i http://127.0.0.1:8000/health
 docker compose ps
 ~~~
 
-Sau khi Redis thực sự sẵn sàng, API của lab có thể kết nối lại ở các request mới. Trong một ứng dụng thực tế, cần kiểm soát timeout, backoff, retry và hành vi khi phụ thuộc tạm mất kết nối. **depends_on** với điều kiện healthy hỗ trợ trình tự **khởi động**, không bảo đảm tự phục hồi cho mọi tình huống khi stack đang chạy.
+Once Redis is truly ready, the lab API can reconnect on new requests. In a real application, you must manage timeouts, backoff, retries, and behavior when dependencies temporarily disconnect. **depends_on** with a healthy condition assists **startup** ordering, not automatic recovery for all runtime scenarios.
 
-### 13. Lỗi phổ biến và cách xử lý
+### 13. Common Errors and How to Handle Them
 
-| Triệu chứng | Lý do thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Sửa **app.py** nhưng API vẫn trả **source** cũ | Chưa build image mới hoặc đang dùng image/container cũ | Kiểm tra **build.context**, **COPY**, chạy **up -d --build api** |
-| **--build** có chạy nhưng code vẫn cũ | Sửa nhầm file, build context khác vị trí, **.dockerignore** loại file, cache/đầu vào không như mong đợi | Xem đường dẫn context, output build, nội dung trong image/container; nếu cần dùng **docker compose build --no-cache api** |
-| **--force-recreate** nhưng API vẫn dùng code cũ | Tùy chọn này tạo container mới từ image hiện có, không rebuild | Thêm **--build** hoặc build thủ công trước |
-| **--no-deps** và API **unhealthy** | Redis/database chưa chạy hoặc mất kết nối | Kiểm tra **docker compose ps**, **logs**, start/up dependency; xác nhận mạng và hostname |
-| Dùng **restart** nhưng environment vẫn cũ | Container cũ giữ nguyên environment khi tạo | Dùng **docker compose up -d api** để áp dụng thay đổi cấu hình |
-| Có code/config mới nhưng request vẫn lỗi | Lỗi ứng dụng hoặc healthcheck, không còn là lỗi CLI | Xem **logs**, kiểm thử endpoint và kết nối Redis |
-| Cổng 8000 báo **already allocated** | Một process khác đã bind cổng host | Đổi cổng host hoặc giải phóng cổng rồi **up** lại |
-| Redis mất dữ liệu sau khi dọn project | Volume bị xóa hoặc không cấu hình persistence đúng | Kiểm tra volume/AOF/backup; tránh dùng **down -v** khi cần giữ dữ liệu |
-| Container ID không đổi sau **up -d api** | Compose không thấy thay đổi image hoặc cấu hình | Đây có thể là hành vi đúng; chỉ thêm **--force-recreate** nếu cần container mới |
-| Muốn thay mọi container nhưng chỉ thay được API | Đã chỉ định **api** và/hoặc **--no-deps** | Xác định rõ phạm vi cần cập nhật; thao tác trên cả stack nếu thật sự cần |
+| Edited **app.py** yet API returns old **source** | New image not built or still using old image/container | Check **build.context**, **COPY**, run **up -d --build api** |
+| **--build** ran yet code is still old | Edited wrong file, different build context location, **.dockerignore** excluded file, unexpected cache/inputs | Check context path, build output, contents inside image/container; if needed run **docker compose build --no-cache api** |
+| **--force-recreate** used yet API still runs old code | Option creates a new container from the existing image without rebuilding | Add **--build** or build manually first |
+| **--no-deps** and API is **unhealthy** | Redis/database not running or lost connection | Check **docker compose ps**, **logs**, start/up dependency; verify network and hostname |
+| Used **restart** yet environment stays old | Old container retains creation-time environment | Use **docker compose up -d api** to apply config changes |
+| New code/config present yet requests still fail | App or healthcheck bug, no longer a CLI issue | View **logs**, test endpoints and Redis connectivity |
+| Port 8000 reports **already allocated** | Another process bound the host port | Change host port or free the port then **up** again |
+| Redis lost data after cleaning up project | Volume deleted or persistence misconfigured | Check volume/AOF/backups; avoid **down -v** when data must be kept |
+| Container ID unchanged after **up -d api** | Compose saw no image or config change | This may be correct behavior; only add **--force-recreate** if a fresh container is required |
+| Wanted to replace all containers but only API changed | Specified **api** and/or **--no-deps** | Clarify intended update scope; operate on the full stack if actually needed |
 
-**Lỗi chẩn đoán thường gặp:** thấy ứng dụng không phản hồi rồi liên tục chạy **--build --force-recreate**. Cách đó không sửa được cổng host bị chiếm, tên DNS sai, database chưa healthy hay secret không đúng. Trước tiên cần xác định lỗi nằm ở image, container hay dependency.
+**Common diagnostic mistake:** seeing an unresponsive app and repeatedly running **--build --force-recreate**. That will not fix an occupied host port, wrong DNS name, unhealthy database, or incorrect secret. First determine whether the fault lies in the image, the container, or a dependency.
 
-### 14. Quản lý dữ liệu và phạm vi tác động
+### 14. Data Management and Impact Scope
 
-Một số lệnh trông giống nhau nhưng khác nhau rõ về hậu quả:
+Several similar-looking commands have distinctly different consequences:
 
-| Lệnh | Container | Image | Named volume do Compose khai báo |
+| Command | Container | Image | Compose-Declared Named Volume |
 |---|---|---|---|
-| **docker compose stop** | Dừng nhưng vẫn còn | Giữ | Giữ |
-| **docker compose restart api** | Restart container API hiện tại | Giữ | Giữ |
-| **docker compose up -d --force-recreate api** | Thay container khi áp dụng | Dùng image hiện có | Giữ theo mount đã khai báo |
-| **docker compose down** | Xóa container/network của project | Thông thường giữ image | Mặc định giữ named volume |
-| **docker compose down -v** | Xóa container/network và volume liên quan | Thông thường giữ image | Xóa volume được khai báo/anonymous volume gắn container, có thể mất dữ liệu |
+| **docker compose stop** | Stopped but still exists | Kept | Kept |
+| **docker compose restart api** | Restarts current API container | Kept | Kept |
+| **docker compose up -d --force-recreate api** | Replaces container when applied | Uses existing image | Kept per declared mount |
+| **docker compose down** | Removes project containers/networks | Normally kept | Keeps named volumes by default |
+| **docker compose down -v** | Removes containers/networks and related volumes | Normally kept | Removes declared volumes/container-attached anonymous volumes, risking data loss |
 
-**Đặc biệt chú ý:** dữ liệu quan trọng phải được lưu vào named volume/bind mount hoặc dịch vụ lưu trữ bên ngoài với backup/restore phù hợp. Recreate container không phải một thao tác backup. Trên môi trường dùng nhiều replica, hệ thống phục vụ request thật có thể cần cơ chế rolling update hoặc giải pháp orchestration chuyên dụng; một lệnh Compose **up --force-recreate** không tự bảo đảm zero downtime.
+**Pay special attention:** critical data must reside in named volumes/bind mounts or external storage services with proper backup/restore. Recreating a container is not a backup operation. In multi-replica environments, systems serving live traffic may need rolling updates or dedicated orchestration; a single Compose **up --force-recreate** command does not automatically guarantee zero downtime.
 
-### 15. Bài tập tự thực hành
+### 15. Self-Practice Exercises
 
-**Bài 1 – Chọn lệnh đúng.** Ghép tình huống với câu lệnh thích hợp:
+**Exercise 1 – Choose the right command.** Match each scenario to the appropriate command:
 
-| Tình huống | Câu lệnh gợi ý |
+| Scenario | Suggested Command |
 |---|---|
-| Đổi source **api/app.py**, Redis cần được Compose khởi động nếu chưa chạy | **docker compose up -d --build api** |
-| Đổi source API và Redis đang healthy, muốn hạn chế xử lý dependency | **docker compose up -d --build --no-deps api** |
-| Không đổi source/config nhưng bắt buộc dùng một container API mới, Redis đang healthy | **docker compose up -d --no-deps --force-recreate api** |
-| Muốn build lại API và ép một container API mới, không đụng khởi động Redis đang healthy | **docker compose up -d --build --no-deps --force-recreate api** |
-| Chỉ đổi **APP_MESSAGE** trong Compose và Redis đang healthy | **docker compose up -d --no-deps api** |
-| Chỉ cần restart API với image và environment hiện có | **docker compose restart api** |
+| Changed **api/app.py** source; Compose should start Redis if not running | **docker compose up -d --build api** |
+| Changed API source and Redis is healthy; want to skip dependency handling | **docker compose up -d --build --no-deps api** |
+| No source/config change, yet a fresh API container is mandatory; Redis is healthy | **docker compose up -d --no-deps --force-recreate api** |
+| Want to rebuild API and force a fresh API container without touching healthy Redis startup | **docker compose up -d --build --no-deps --force-recreate api** |
+| Only changed **APP_MESSAGE** in Compose and Redis is healthy | **docker compose up -d --no-deps api** |
+| Only need to restart API with existing image and environment | **docker compose restart api** |
 
-**Bài 2 – Chứng minh recreate.** Ghi container ID của API và Redis, chạy **docker compose up -d --no-deps --force-recreate api**, ghi lại cả hai ID. Giải thích vì sao chỉ ID API đổi; dùng **curl** chứng minh dữ liệu đếm lượt vẫn còn ở Redis.
+**Exercise 2 – Prove recreation.** Record container IDs of API and Redis, run **docker compose up -d --no-deps --force-recreate api**, record both IDs again. Explain why only the API ID changed; use **curl** to prove the visit counter remains in Redis.
 
-**Bài 3 – Xác định lỗi thao tác.** Một đồng đội sửa code API rồi chạy **docker compose restart api**, nhưng nội dung phản hồi vẫn cũ. Hãy nêu nguyên nhân, câu lệnh phù hợp và lệnh kiểm chứng. Gợi ý: đối chiếu mã được **COPY** vào image với lệnh **up -d --build api**, sau đó kiểm tra HTTP output.
+**Exercise 3 – Identify operational mistake.** A teammate edited API code and ran **docker compose restart api**, yet responses still show old content. State the cause, the proper command, and a verification command. Hint: contrast code **COPY**'d into the image with **up -d --build api**, then verify HTTP output.
 
-**Bài 4 – Dependency dừng.** Thử dừng Redis, dùng **--no-deps --force-recreate** cho API và quan sát HTTP 503. Giải thích tại sao **depends_on** không tự sửa tình huống này, rồi khôi phục Redis.
+**Exercise 4 – Stopped dependency.** Try stopping Redis, running **--no-deps --force-recreate** on the API, and observing HTTP 503. Explain why **depends_on** does not auto-fix this situation, then restore Redis.
 
-**Bài 5 – Không đánh mất dữ liệu.** Giải thích tại sao không nên dùng **docker compose down -v** chỉ để triển khai code API mới. Chỉ rõ dữ liệu trong **redis_data** khác dữ liệu trong lớp ghi container API thế nào.
+**Exercise 5 – Avoid losing data.** Explain why **docker compose down -v** should not be used merely to deploy new API code. Point out how data in **redis_data** differs from data in the API container's writable layer.
 
-### 16. Checklist quyết định trước khi chạy
+### 16. Pre-Run Decision Checklist
 
-- [ ] Tôi biết **service mục tiêu** là gì và cần thao tác toàn stack hay chỉ một service.
-- [ ] Nếu source/Dockerfile thay đổi, tôi đã quyết định **có cần --build**.
-- [ ] Nếu chọn **--no-deps**, tôi đã xác minh dependency đang chạy và sẵn sàng.
-- [ ] Nếu chọn **--force-recreate**, tôi biết vì sao bắt buộc cần container mới và những dữ liệu tạm nào có thể mất.
-- [ ] Tôi biết **--build** không có nghĩa **--no-cache**, và **--force-recreate** không có nghĩa rebuild.
-- [ ] Tôi đã kiểm tra **docker compose config --quiet**, đủ quyền truy cập image và cổng host.
-- [ ] Tôi biết cách xác nhận kết quả qua **ps**, container ID, log, healthcheck và endpoint.
-- [ ] Tôi không dùng **down -v** trên volume chứa dữ liệu cần giữ.
+- [ ] I know what the **target service** is and whether to act on the whole stack or one service.
+- [ ] If source/Dockerfile changed, I decided **whether --build is needed**.
+- [ ] If choosing **--no-deps**, I verified dependencies are running and ready.
+- [ ] If choosing **--force-recreate**, I know why a fresh container is mandatory and what temporary data may be lost.
+- [ ] I know **--build** does not mean **--no-cache**, and **--force-recreate** does not mean rebuild.
+- [ ] I verified **docker compose config --quiet**, image access permissions, and host ports.
+- [ ] I know how to verify results via **ps**, container IDs, logs, healthchecks, and endpoints.
+- [ ] I do not run **down -v** on volumes holding data that needs to be kept.
 
-**Kết quả mong đợi:** Bạn có thể chọn và kết hợp **--build**, **--no-deps** và **--force-recreate** theo yêu cầu thực tế của một stack Compose nhiều container. Quyết định dựa trên thứ đã thay đổi — image, cấu hình container hay trạng thái dependency — và được kiểm chứng bằng đầu ra CLI, không dựa vào việc chạy lệnh thật nhiều lần.
+**Expected outcome:** You can choose and combine **--build**, **--no-deps**, and **--force-recreate** according to the real requirements of a multi-container Compose stack. Decisions are based on what actually changed—image, container config, or dependency state—and verified via CLI output rather than running commands repeatedly.

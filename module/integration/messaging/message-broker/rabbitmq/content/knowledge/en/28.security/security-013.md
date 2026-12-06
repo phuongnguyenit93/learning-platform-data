@@ -1,70 +1,70 @@
-# Kiểm tra quyền, hết hạn chứng chỉ và nhật ký truy cập
+# Auditing Permissions, Certificate Expiration, and Access Logs
 
-Một ứng dụng Java hoặc Spring Boot sử dụng RabbitMQ có thể hoạt động bình thường trong nhiều tháng, sau đó không kết nối được khi **chứng chỉ TLS hết hạn**, bị từ chối khi service account đổi quyền hoặc không thể xác định nguồn gốc của hàng loạt kết nối bất thường. Những sự cố này không được giải quyết bằng việc tăng số consumer, retry vô hạn hay bật `configure/write/read=.*` cho mọi tài khoản.
+A Java or Spring Boot application using RabbitMQ can run smoothly for months and then suddenly fail to connect when a **TLS certificate expires**, get rejected after a service account's permissions change, or leave teams unable to trace the origin of a flood of abnormal connections. None of these incidents are solved by adding more consumers, retrying endlessly, or setting `configure/write/read=.*` for every account.
 
-Để quản trị an toàn, cần kiểm tra đồng thời **ba mặt**: quyền của tài khoản trên đúng **virtual host và tài nguyên**, hiệu lực của **chứng chỉ X.509/CA/truststore** ở tất cả các điểm TLS và **nhật ký xác thực/từ chối truy cập/kết nối** để điều tra. Chúng liên quan nhưng không thay thế nhau: TLS handshake thành công không có nghĩa tài khoản được consume queue; ngược lại, user có quyền read vẫn không kết nối được nếu client không tin server certificate.
+To operate securely, audit **three areas simultaneously**: account permissions on the right **virtual host and resources**, validity of **X.509 certificates/CAs/truststores** at every TLS endpoint, and **authentication, access-denial, and connection logs** for investigation. These areas complement rather than replace one another: a successful TLS handshake does not mean an account may consume a queue; conversely, a user with `read` permission still cannot connect if the client does not trust the server certificate.
 
-Bài thuộc chương **Bảo mật** trong module RabbitMQ: trao đổi thông điệp bất đồng bộ qua exchange, queue, binding và routing bằng Java hoặc Spring AMQP, bảo vệ publisher confirms, consumer acknowledgements, retry, DLQ, quorum queue và vận hành cluster. Ví dụ sử dụng RabbitMQ AMQP 0-9-1 cùng Spring Boot 3.5/Java 17+. Những lệnh thay đổi quyền, chứng chỉ và cấu hình chỉ thực hiện trên môi trường **test riêng**; production cần change review và kế hoạch rollback.
+This lesson belongs to the **Security** chapter of the RabbitMQ module: exchanging asynchronous messages across exchanges, queues, bindings, and routing in Java or Spring AMQP, alongside publisher confirms, consumer acknowledgements, retries, DLQs, quorum queues, and cluster operations. Examples use RabbitMQ AMQP 0-9-1 with Spring Boot 3.5/Java 17+. Commands that mutate permissions, certificates, or configurations should run only in **isolated test environments**; production changes require review and rollback plans.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt authentication, vhost authorization, resource permissions và Management tags; đọc quyền `configure/write/read`.
-2. Tìm nguyên nhân `403 ACCESS_REFUSED` trong các lệnh `basic.publish`, `basic.consume`, `queue.declare`, `queue.bind`; phân biệt lỗi 403 với 404/406.
-3. Kiểm tra `notBefore/notAfter`, Subject Alternative Name (SAN), issuer, chain, CA, private key và client certificate.
-4. Dùng `openssl x509`, `openssl s_client`, `rabbitmq-diagnostics certificates` và `check_certificate_expiration`.
-5. Thiết lập theo dõi hạn chứng chỉ bằng CLI/HTTP health endpoint và lập quy trình rotate trên nhiều node.
-6. Thu thập log RabbitMQ từ stdout, file hoặc SIEM để tra authentication/authorization/TLS failures.
-7. Hiểu **RabbitMQ không mặc định log từng lần publish, deliver, consumer ACK**; thiết kế audit nghiệp vụ riêng.
-8. Kiểm chứng ALLOW/DENY, gia hạn TLS và truy vết kết nối bằng tình huống thực hành an toàn.
+1. Distinguish authentication, vhost authorization, resource permissions, and Management tags; read `configure/write/read` permissions.
+2. Identify root causes of `403 ACCESS_REFUSED` on `basic.publish`, `basic.consume`, `queue.declare`, and `queue.bind`; distinguish 403 from 404/406.
+3. Inspect `notBefore/notAfter`, Subject Alternative Name (SAN), issuer, chain, CA, private keys, and client certificates.
+4. Use `openssl x509`, `openssl s_client`, `rabbitmq-diagnostics certificates`, and `check_certificate_expiration`.
+5. Set up certificate-expiration monitoring via CLI/HTTP health endpoints and plan multi-node certificate rotations.
+6. Collect RabbitMQ logs from stdout, files, or SIEM to trace authn/authz/TLS failures.
+7. Understand that **RabbitMQ does not log every publish, delivery, or consumer ACK by default**, and design business-level auditing separately.
+8. Verify ALLOW/DENY cases, TLS renewals, and connection tracing using safe hands-on scenarios.
 
-## 2. Mô hình ba lớp và ranh giới trách nhiệm
+## 2. Three-Layer Model and Responsibility Boundaries
 
 ```mermaid
 flowchart TD
-    A["Java / Spring Boot"] --> T{"TLS: chain, hạn, SAN, trust"}
+    A["Java / Spring Boot"] --> T{"TLS: chain, expiry, SAN, trust"}
     T -->|"Fail"| TL["TLS alert / SSLHandshakeException"]
     T -->|"Pass"| I{"Authentication: user/token/certificate"}
     I -->|"Fail"| AL["Login refused log"]
-    I -->|"Pass"| V{"Có permission tại vhost?"}
+    I -->|"Pass"| V{"Permitted on vhost?"}
     V -->|"Fail"| VL["Vhost access refused"]
-    V -->|"Pass"| P{"configure/write/read đúng tên tài nguyên?"}
+    V -->|"Pass"| P{"configure/write/read match resource name?"}
     P -->|"Fail"| PL["403 ACCESS_REFUSED channel"]
-    P -->|"Pass"| M["Thao tác AMQP được phép"]
+    P -->|"Pass"| M["AMQP operation permitted"]
     M --> D["Publisher confirm / consumer ACK / business outcome"]
 ```
 
-| Kiểm tra | Câu hỏi | Bằng chứng | Giới hạn |
+| Check | Question | Evidence | Limitation |
 |---|---|---|---|
-| TLS | Client có thực sự tin server, và server có yêu cầu tin client cert? | OpenSSL, diagnostics, TLS logs | Không xác minh quyền vhost |
-| Authentication | Tài khoản là ai và credential còn hợp lệ? | Auth logs, attempts metrics | Không xác nhận mọi AMQP operation |
-| Authorization | User được đọc/ghi/khai báo resource nào trong vhost? | `list_permissions`, broker 403 logs | Không chứng minh message đã được route |
-| Messaging | Publish được broker chấp nhận, consume/commit đúng chưa? | Confirms/returns, ACK, queue metrics, app DB | Không thay thế kiểm toán TLS và ACL |
+| TLS | Does the client truly trust the server, and does the server require client cert verification? | OpenSSL, diagnostics, TLS logs | Does not verify vhost permissions |
+| Authentication | Who is the account and are credentials valid? | Auth logs, attempts metrics | Does not confirm every AMQP operation |
+| Authorization | Which resources in the vhost may the user read/write/declare? | `list_permissions`, broker 403 logs | Does not prove messages actually routed |
+| Messaging | Did the broker accept the publish, and did the consumer commit cleanly? | Confirms/returns, ACKs, queue metrics, app DB | Does not replace TLS and ACL audits |
 
-**Đừng lấy việc cổng 5671 mở hoặc `RabbitTemplate.send()` không ném exception để kết luận bảo mật và giao hàng đều tốt.** Phải kiểm tra từng lớp bằng phép thử tương ứng.
+**Never assume an open port 5671 or `RabbitTemplate.send()` not throwing means both security and delivery are healthy.** Verify each layer with its appropriate check.
 
-## 3. Inventory trước khi kiểm tra
+## 3. Pre-Audit Inventory
 
-Lập danh sách:
+Document the following items:
 
-| Đối tượng | Cần ghi nhận | Rủi ro nếu bỏ sót |
+| Item | What to Record | Risk If Missed |
 |---|---|---|
-| Vhost | `orders-prod`, `billing-prod` | Quyền chỉ có hiệu lực trong từng vhost |
-| Users | Publisher, consumer, provisioning, monitoring | Dùng chung credentials gây khó truy trách nhiệm |
-| Nodes | `rabbit@mq-a`, `rabbit@mq-b`, `rabbit@mq-c` | Một node có certificate cũ có thể gây lỗi ngẫu nhiên |
-| TLS endpoints | AMQPS, Management HTTPS, proxy/LB, inter-node, mTLS clients | Chứng chỉ khác nhau, hết hạn tại thời điểm khác |
-| PKI | Leaf, intermediate, root, truststore, SAN | Có certificate còn hạn nhưng chain hoặc DNS sai |
-| Log sinks | File, stdout, container logs, SIEM | Không thấy log không có nghĩa không có lỗi |
-| Owners | App, platform, PKI, security team | Không ai phụ trách rotate/revoke khi incident |
+| Vhosts | `orders-prod`, `billing-prod` | Permissions apply strictly per vhost |
+| Users | Publisher, consumer, provisioning, monitoring | Shared credentials obscure accountability |
+| Nodes | `rabbit@mq-a`, `rabbit@mq-b`, `rabbit@mq-c` | One node holding an old cert causes intermittent failures |
+| TLS endpoints | AMQPS, Management HTTPS, proxy/LB, inter-node, mTLS clients | Different certs expiring at different dates |
+| PKI | Leaf, intermediate, root, truststore, SAN | Unexpired cert can still fail chain or DNS checks |
+| Log sinks | Files, stdout, container logs, SIEM | Absence of logs does not mean zero errors |
+| Owners | App, platform, PKI, security teams | Nobody owns rotation/revocation during an incident |
 
-Một load balancer có thể trình certificate của nó thay vì certificate từ RabbitMQ node. Muốn kiểm tra đầy đủ phải kết nối **đúng DNS/cổng mà ứng dụng dùng** và kiểm tra certificate trên **từng broker node**. Một lệnh chạy ở node A không đại diện cho toàn cluster.
+A load balancer may present its own certificate instead of the RabbitMQ node's certificate. To audit completely, connect to **the exact DNS/port used by applications** and inspect certificates on **every individual broker node**. Checking node A alone never speaks for the entire cluster.
 
-## 4. Đọc permissions theo user và vhost
+## 4. Reading Permissions by User and Vhost
 
-RabbitMQ kiểm tra **user + vhost** trước khi kiểm tra từng thao tác. Tài khoản có username/password đúng vẫn có thể bị từ chối nếu không có permission entry ở vhost mà client yêu cầu.
+RabbitMQ evaluates **user + vhost** before evaluating individual operations. An account with a valid username/password is still rejected if it lacks a permission entry on the requested vhost.
 
-Các lệnh kiểm tra **không làm thay đổi dữ liệu**:
+Read-only inspection commands (non-mutating):
 
 ```bash
 rabbitmqctl list_users
@@ -76,7 +76,7 @@ rabbitmqctl list_topic_permissions -p orders-prod
 rabbitmqctl list_user_topic_permissions orders-publisher
 ```
 
-`list_permissions` liệt kê `user / configure / write / read`. Đây là ba **regular expressions so với tên exchange/queue**, không phải các bộ lọc body hay routing key. Ví dụ:
+`list_permissions` prints `user / configure / write / read`. These are three **regular expressions evaluated against exchange/queue names**, not body or routing-key filters. Example:
 
 ```text
 user=orders-publisher   vhost=orders-prod
@@ -90,73 +90,73 @@ write     = ^$
 read      = ^orders[.]created[.]q$
 ```
 
-`^$` không khớp tên resource thông thường (coi như không có quyền). `[.]` khớp dấu chấm thật; `.*` khớp gần như mọi tên resource. Không dùng `^orders.*` nếu chỉ muốn `orders.` vì dấu chấm trần là wildcard và có thể mở quyền cho tên khác.
+`^$` matches no normal resource name (effectively no permission). `[.]` matches a literal dot; `.*` matches nearly every resource name. Avoid `^orders.*` when intending `orders.`, because an unescaped dot acts as a wildcard and can open unintended names.
 
-### Bảng đối chiếu AMQP 0-9-1
+### AMQP 0-9-1 Permission Reference
 
-| Thao tác | Quyền cần kiểm tra | Tài nguyên |
+| Operation | Permission Checked | Resource |
 |---|---|---|
-| `basic.publish` | **write** | Exchange được publish |
-| `basic.consume` / `basic.get` | **read** | Queue được consume |
-| `queue.declare` / `queue.delete` | **configure** | Queue đích |
-| `exchange.declare` / `exchange.delete` | **configure** | Exchange đích |
-| `queue.bind` | **write + read** | Write queue đích, read exchange nguồn |
-| `exchange.bind` | **write + read** | Write exchange đích, read exchange nguồn |
-| `queue.purge` | **read** | Queue được purge |
-| Khai báo queue có DLX | **configure + read + write** | Configure/read queue; write dead-letter exchange |
+| `basic.publish` | **write** | Target exchange |
+| `basic.consume` / `basic.get` | **read** | Target queue |
+| `queue.declare` / `queue.delete` | **configure** | Target queue |
+| `exchange.declare` / `exchange.delete` | **configure** | Target exchange |
+| `queue.bind` | **write + read** | Write destination queue, read source exchange |
+| `exchange.bind` | **write + read** | Write destination exchange, read source exchange |
+| `queue.purge` | **read** | Queue being purged |
+| Declare queue with DLX | **configure + read + write** | Configure/read queue; write dead-letter exchange |
 
-**Điểm cần thuộc:** `queue.bind("orders.created.q","orders.events","created")` cần **write trên queue `orders.created.q`** và **read trên exchange `orders.events`**; đây không phải cùng bộ quyền với publisher.
+**Key rule to memorize:** `queue.bind("orders.created.q","orders.events","created")` requires **write on queue `orders.created.q`** and **read on exchange `orders.events`**; that is not the same permission set as a publisher.
 
-**Quyền read không tương đương read-only vô hại.** Vì `queue.purge` dùng read queue, tài khoản consumer bị lộ credential có thể làm mất backlog. Tách credentials, khóa truy cập mạng và chỉ cấp read đúng queue.
+**`read` is not harmless read-only.** Because `queue.purge` also checks queue `read`, a compromised consumer credential can wipe a backlog. Isolate credentials, lock down network access, and grant `read` only on exact queues.
 
-### Default exchange và topic permission
+### Default Exchange and Topic Permissions
 
-`basic.publish("", "orders.created.q", ...)` dùng **default exchange**, tên ACL thường được RabbitMQ kiểm tra là `amq.default`. Quyền write trên `orders.events` **không** tự mở quyền publish qua default exchange.
+`basic.publish("", "orders.created.q", ...)` targets the **default exchange**, whose ACL name checked by RabbitMQ is typically `amq.default`. Having `write` on `orders.events` does **not** grant permission to publish via the default exchange.
 
-Resource ACL khớp **tên exchange**, không tự giới hạn routing key. Với **topic exchange** có thể cấu hình thêm `set_topic_permissions` để giới hạn routing key; đừng copy topic binding pattern `orders.#` thành regex ACL rồi mong cùng semantics.
+Resource ACLs match **exchange names**, not routing keys. On **topic exchanges**, add `set_topic_permissions` to constrain routing keys; never copy a topic binding pattern like `orders.#` into a resource ACL expecting the same semantics.
 
-## 5. Điều tra 403, 404, 406 và lỗi đăng nhập
+## 5. Investigating 403, 404, 406, and Login Failures
 
-| Triệu chứng/log | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom / Log | Possible Cause | What to Inspect |
 |---|---|---|
-| `PLAIN login refused` | Password sai hoặc auth backend từ chối | Credentials/secret rotation, backend |
-| `access to vhost refused` | User chưa được cấp quyền trong vhost | `list_user_permissions`, vhost trong URI |
-| `403 ACCESS_REFUSED` khi publish | Thiếu write exchange | Tên exchange, default exchange, regex |
-| `403` khi consume | Thiếu read queue | Tên queue và user thực tế |
-| `403` khi declare | Thiếu configure hoặc quyền phụ thuộc DLX | RabbitAdmin, queue/exchange owner |
-| `403` khi bind | Thiếu write queue đích/read exchange nguồn | Hai nguồn quyền riêng |
-| `404 NOT_FOUND` | Queue/exchange không tồn tại | Provision topology và đúng vhost |
-| `406 PRECONDITION_FAILED` | Queue đã có nhưng properties/x-args không tương đương | Sửa declaration contract/migration |
-| `SSLHandshakeException` | Trust, chain, SAN, hết hạn, TLS version | Xử lý TLS trước ACL |
+| `PLAIN login refused` | Wrong password or auth backend rejection | Credentials/secret rotation, backend |
+| `access to vhost refused` | User lacks permission in vhost | `list_user_permissions`, vhost in URI |
+| `403 ACCESS_REFUSED` on publish | Missing exchange write | Exchange name, default exchange, regex |
+| `403` on consume | Missing queue read | Queue name and actual user |
+| `403` on declare | Missing configure or DLX-dependent rights | `RabbitAdmin`, queue/exchange owner |
+| `403` on bind | Missing destination queue write / source exchange read | Both independent permission checks |
+| `404 NOT_FOUND` | Queue/exchange does not exist | Topology provisioning and right vhost |
+| `406 PRECONDITION_FAILED` | Queue exists with inequivalent properties/x-args | Fix declaration contract/migration |
+| `SSLHandshakeException` | Trust, chain, SAN, expiry, TLS version | Fix TLS before debugging ACLs |
 
-Khi nhận 403 sau khi mở connection, broker thường **đóng channel đang thực hiện lệnh**. Dùng channel mới để kiểm tra ca tiếp theo, không gửi lệnh liên tục trên channel đã đóng rồi đổ lỗi cho ACL.
+Upon receiving 403 after opening a connection, the broker usually **closes the channel that issued the command**. Open a fresh channel for subsequent tests rather than reusing a closed channel and misattributing the failure to ACLs.
 
-**Không sửa 403 bằng cách cấp cả ba regex `.*`.** Đọc rõ operation, user, vhost, resource và quyền thực sự cần.
+**Never "fix" 403 by granting `.* .* .*`.** Identify the exact operation, user, vhost, resource, and missing permission.
 
-### Authorization cache
+### Authorization Cache
 
-RabbitMQ có thể cache các phép kiểm tra quyền theo connection/channel hoặc backend. `clear_permissions` không đảm bảo cắt ngay các kết nối đã mở. Khi kiểm thử quyền mới, tạo **connection mới**. Khi cần thu hồi khẩn vì lộ credential, dùng quy trình revoke account/đóng connections/rotate secrets có kiểm soát; xóa user sẽ đóng các connections của user đó.
+RabbitMQ may cache permission checks per connection/channel or backend. `clear_permissions` does not guarantee immediate cutoff on already-open connections. When testing updated permissions, open a **fresh connection**. For urgent revocation after a secret leak, follow controlled user-revocation/connection-closing/secret-rotation procedures; deleting a user closes that user's active connections.
 
-## 6. TLS X.509: thời hạn chỉ là một điều kiện
+## 6. TLS X.509: Expiration Is Only One Condition
 
-| Thành phần | Điều cần kiểm tra |
+| Component | What to Verify |
 |---|---|
-| `notBefore` và `notAfter` | Cert đã có hiệu lực chưa; còn bao lâu đến hạn |
-| Subject và SAN | DNS/IP của endpoint có nằm trong SAN đúng cách |
-| Issuer và trust chain | Intermediate/root CA có được tin cậy |
-| EKU/Key Usage | Cert dùng đúng vai trò TLS server/client |
-| Cert ↔ private key | Public key trong cert khớp private key; khóa được bảo vệ |
-| Clock | Máy client/server đồng bộ UTC/NTP |
-| Certificate bundle | Không giữ CA hết hạn hoặc chain thiếu |
-| TLS termination | RabbitMQ, ingress/LB hay reverse proxy trình chứng chỉ |
+| `notBefore` and `notAfter` | Is the cert active yet, and how long until expiration? |
+| Subject and SAN | Does the SAN properly list the endpoint's DNS/IP? |
+| Issuer and trust chain | Are intermediate/root CAs trusted? |
+| EKU / Key Usage | Does the cert match its TLS server/client role? |
+| Cert ↔ private key | Does the public key in the cert match the protected private key? |
+| Clock | Are client/server clocks synced via UTC/NTP? |
+| Certificate bundle | No expired CAs or missing intermediates left in bundles? |
+| TLS termination | Is RabbitMQ, ingress/LB, or a reverse proxy presenting the cert? |
 
-Một chứng chỉ có `notAfter` năm sau nhưng SAN không chứa `mq.example.internal` **vẫn không hợp lệ với endpoint đó**. Một cert còn hạn nhưng client không tin CA cũng không đủ. Tuyệt đối không tắt hostname/chain verification trong production để che lỗi.
+A certificate whose `notAfter` is next year yet omits `mq.example.internal` from its SAN **is still invalid for that endpoint**. An unexpired cert whose CA the client does not trust likewise fails. Never disable hostname/chain verification in production to hide broken certs.
 
-### Mỗi certificate cần inventory riêng
+### Every Certificate Needs Its Own Inventory
 
-Bao gồm **server leaf certificate** trên listener AMQPS (thường 5671), **Management HTTPS**, **mTLS client certificate**, **inter-node TLS**, **Federation/Shovel**, **load balancer TLS termination**, và **CA/truststore trong Java**. Quorum queue, classic queue và stream đều có thể bị ngưng phục vụ nếu client không qua được TLS; lựa chọn loại queue không sửa được lỗi PKI.
+Track **server leaf certificates** on AMQPS listeners (typically 5671), **Management HTTPS**, **mTLS client certificates**, **inter-node TLS**, **Federation/Shovel**, **load-balancer TLS termination**, and **Java CA/truststores**. Quorum queues, classic queues, and streams all stall if clients fail TLS; queue type choices never fix PKI bugs.
 
-## 7. Kiểm tra certificate trên disk bằng OpenSSL
+## 7. Inspecting Certificates on Disk with OpenSSL
 
 ```bash
 openssl x509 -in /etc/rabbitmq/certs/server.crt \
@@ -165,25 +165,25 @@ openssl x509 -in /etc/rabbitmq/certs/server.crt \
 openssl x509 -in /etc/rabbitmq/certs/server.crt \
   -noout -ext subjectAltName
 
-# Check cert còn hiệu lực ÍT NHẤT 30 ngày tiếp theo.
+# Check whether cert remains valid for AT LEAST the next 30 days.
 openssl x509 -in /etc/rabbitmq/certs/server.crt \
   -noout -checkend 2592000
 ```
 
-`2592000` giây tương đương 30 ngày. Với `-checkend N`, exit **0** nếu cert không hết hạn trong cửa sổ N giây; nonzero nếu cert sắp hết hạn/đã hết hạn hoặc lỗi đọc file. Đừng diễn giải **mọi** nonzero là lỗi thời hạn mà không kiểm tra stderr.
+`2592000` seconds equals 30 days. With `-checkend N`, exit code **0** means the cert will not expire within N seconds; non-zero means it is expiring soon, already expired, or unreadable. Never assume **every** non-zero exit means expiration without inspecting stderr.
 
-Với CA hoặc intermediate:
+For a CA or intermediate:
 
 ```bash
 openssl x509 -in /etc/rabbitmq/certs/intermediate-ca.pem \
   -noout -subject -issuer -dates
 ```
 
-Nếu file chứa **nhiều PEM certificate**, `openssl x509 -in bundle.pem` thông thường chỉ đọc **một cert**; phải duyệt toàn bộ bundle bằng công cụ PKI phù hợp. Không đưa private key hoặc mật khẩu vào log.
+If a file holds **multiple PEM certificates**, `openssl x509 -in bundle.pem` typically reads **only the first cert**; iterate through the entire bundle with proper PKI tooling. Never expose private keys or passwords in logs.
 
-### Kiểm tra cặp certificate/private key
+### Verifying Certificate / Private Key Pair Match
 
-Đội PKI có thể so hash của public key trích ra từ cert và key **trong môi trường có quyền**:
+PKI/ops teams can compare public-key hashes extracted from cert and key **in a privileged environment**:
 
 ```bash
 openssl x509 -in server.crt -pubkey -noout \
@@ -194,11 +194,11 @@ openssl pkey -in server.key -pubout -outform DER \
   | openssl dgst -sha256
 ```
 
-Hai hash cần giống nhau. Lệnh thứ hai đọc **private key**, nên chỉ chạy trên máy có quyền phù hợp, không bật shell trace hoặc gửi output mang secret.
+Both hashes must match. The second command reads the **private key**, so run it only on authorized hosts without shell tracing or broadcasting output.
 
-## 8. Kiểm tra certificate endpoint đang thật sự phục vụ
+## 8. Inspecting the Certificate the Endpoint Actually Serves
 
-Certificate mới trên disk **chưa chắc đã được TLS listener sử dụng**, và endpoint qua load balancer có thể mang certificate khác broker node.
+A new certificate on disk **is not guaranteed to be active on the TLS listener**, and load-balanced endpoints may serve a different cert than the broker node.
 
 ```bash
 openssl s_client \
@@ -210,17 +210,17 @@ openssl s_client \
   -showcerts </dev/null
 ```
 
-Các tham số quan trọng:
+Important flags:
 
-- `-servername` gửi **SNI**; `-verify_hostname` đối chiếu hostname với cert.
-- `-CAfile` đặt CA đáng tin, không tắt kiểm tra peer.
-- `-verify_return_error` làm lỗi chain verification hiển thị rõ.
-- `-showcerts` in chain server trình; cần kiểm tra certificate và CA thực sự mà **client production** tin.
+- `-servername` sends **SNI**; `-verify_hostname` checks hostname against the cert.
+- `-CAfile` sets the trusted CA without disabling peer verification.
+- `-verify_return_error` surfaces chain verification failures cleanly.
+- `-showcerts` prints the presented chain; verify against the exact cert and CA trusted by **production clients**.
 
-Kết quả kỳ vọng có `Verify return code: 0 (ok)` và SAN phù hợp. Chỉ thấy `CONNECTED` nghĩa là TCP có kết nối, **chưa chứng minh TLS verification hoặc AMQP authorization**.
+Passing output includes `Verify return code: 0 (ok)` and matching SANs. Seeing only `CONNECTED` means TCP connected—it **does not prove TLS validation or AMQP authorization**.
 
 ```bash
-# Xem hạn leaf cert hiện được endpoint trình ra.
+# Inspect expiration of the leaf cert currently presented by the endpoint.
 openssl s_client \
   -connect mq.example.internal:5671 \
   -servername mq.example.internal \
@@ -228,32 +228,32 @@ openssl s_client \
   | openssl x509 -noout -subject -issuer -dates
 ```
 
-Pipeline trên thường đọc **leaf cert đầu tiên**, không đánh giá toàn chain; cần kết hợp với kiểm tra `-CAfile/-verify_hostname` và broker certificate inventory. Nếu endpoint TLS là ingress, lệnh xem cert của ingress.
+This pipeline usually reads only the **first leaf cert**, not the entire chain; pair it with `-CAfile/-verify_hostname` checks and your broker certificate inventory. If TLS terminates at an ingress, this inspects the ingress cert.
 
-| Lỗi | Gợi ý nguyên nhân | Không nên làm |
+| Error | Likely Cause | What Not to Do |
 |---|---|---|
-| `certificate has expired` | Leaf/chain hết hạn | Tắt xác minh certificate |
-| `certificate is not yet valid` | `notBefore` hoặc clock sai | Tự chỉnh thời gian hệ thống tùy tiện |
-| `unable to get local issuer certificate` | CA/intermediate thiếu hoặc sai | Trust tất cả certificate |
-| `hostname mismatch` | SAN không có DNS/IP dùng kết nối | Tắt hostname verification |
-| `unknown ca` | Một phía không tin CA của peer | Copy CA tùy tiện không kiểm chứng |
-| `handshake_failure` | Có thể do TLS version/cipher/cert/EKU | Quy hết thành password sai |
+| `certificate has expired` | Expired leaf or chain cert | Disable certificate verification |
+| `certificate is not yet valid` | `notBefore` in future or clock skew | Arbitrarily edit system time |
+| `unable to get local issuer certificate` | Missing or wrong CA/intermediate | Trust all certificates |
+| `hostname mismatch` | Target DNS/IP absent from SAN | Disable hostname verification |
+| `unknown ca` | One side does not trust peer's CA | Copy unverified CAs blindly |
+| `handshake_failure` | TLS version/cipher/cert/EKU mismatch | Blame wrong password |
 
-## 9. RabbitMQ diagnostics: chứng chỉ sắp hết hạn
+## 9. RabbitMQ Diagnostics: Expiring Certificates
 
-RabbitMQ có lệnh kiểm tra trực tiếp các TLS listeners của node:
+RabbitMQ provides commands inspecting node TLS listeners directly:
 
 ```bash
 rabbitmq-diagnostics listeners
 rabbitmq-diagnostics certificates
 
-# Fail nếu certificate thuộc TLS listener sắp hết hạn
-# trong 6 tuần tiếp theo theo cơ chế health check.
+# Fail if any TLS listener certificate expires
+# within the next 6 weeks per health check logic.
 rabbitmq-diagnostics check_certificate_expiration \
   --unit weeks --within 6
 ```
 
-Chạy **từng node** trong cluster:
+Run against **each node** in the cluster:
 
 ```bash
 rabbitmq-diagnostics -n rabbit@mq-a check_certificate_expiration \
@@ -264,11 +264,11 @@ rabbitmq-diagnostics -n rabbit@mq-c check_certificate_expiration \
   --unit days --within 30
 ```
 
-Node names ở trên chỉ minh họa; dùng `--longnames` nếu cluster cấu hình long Erlang node names. CLI cần quyền/cookie phù hợp. **Giới hạn:** diagnostics kiểm tra certificate mà node RabbitMQ biết; không bao quát certificate của load balancer, Java client hoặc API gateway bên ngoài, và không thay kiểm tra SAN/chain từ phía client.
+Node names above are illustrative; pass `--longnames` if your cluster uses long Erlang node names. CLI commands require matching permissions/cookie. **Limitation:** diagnostics inspect only certificates known to the RabbitMQ node; they do not cover load-balancer, Java-client, or API-gateway certs, nor do they replace client-side SAN/chain checks.
 
-## 10. HTTP health check và chứng cứ từ Monitoring API
+## 10. HTTP Health Checks and Monitoring API Evidence
 
-RabbitMQ Management HTTP API cung cấp:
+The RabbitMQ Management HTTP API provides:
 
 ```text
 GET /api/health/checks/certificate-expiration/{within}/{unit}
@@ -276,92 +276,92 @@ GET /api/health/checks/port-listener/{port}
 GET /api/health/checks/protocol-listener/{protocols}
 ```
 
-Ví dụ giám sát cửa sổ 30 ngày:
+Example monitoring a 30-day window:
 
 ```bash
-# RMQ_MGMT_URL là URL HTTPS của node, ví dụ
+# RMQ_MGMT_URL is the node's HTTPS URL, e.g.
 # https://mq-a.example.internal:15671.
-# Curl sẽ hỏi password thay vì ghi literal secret trong command.
+# curl prompts for password instead of putting literal secrets in the command.
 curl --fail-with-body \
   --cacert /etc/ssl/certs/rabbitmq-management-ca.pem \
   --user "monitoring-user" \
   "${RMQ_MGMT_URL}/api/health/checks/certificate-expiration/30/days"
 ```
 
-API certificate expiration kiểm tra **tất cả certificate trong PEM bundles** cho TLS-enabled listeners trên node, gồm leaf/intermediate/CA. Thông thường trả **HTTP 200** khi đạt hoặc **HTTP 503** khi health check không đạt; valid units gồm `days`, `weeks`, `months`, `years`. Một CA cũ đã hết hạn nhưng còn nằm trong bundle có thể làm check fail: cần đánh giá và làm sạch bundle, **không bỏ qua cảnh báo mù quáng**.
+The certificate-expiration API checks **all certificates inside PEM bundles** for TLS-enabled listeners on that node, including leaf, intermediate, and CA certs. It normally returns **HTTP 200** when passing or **HTTP 503** on failure; valid units are `days`, `weeks`, `months`, and `years`. An old expired CA left inside a bundle can trip the check: inspect and clean up bundles rather than **ignoring alerts blindly**.
 
-`port-listener/5671` hoặc `protocol-listener/amqps` chỉ chứng minh listener còn tồn tại, **không chứng minh certificate, hostname hay auth hợp lệ**. Health check chạy trên một node **không** khẳng định mọi node và TLS terminator đều an toàn.
+`port-listener/5671` or `protocol-listener/amqps` proves only that the listener exists—**not that certificates, hostnames, or auth are valid**. Passing health checks on one node **do not** prove every node and TLS terminator are healthy.
 
-## 11. Lập lịch cảnh báo và quản trị vòng đời chứng chỉ
+## 11. Alert Scheduling and Certificate Lifecycle Governance
 
-Mỗi certificate cần một bản ghi inventory: **issuer, serial, SAN, notAfter, endpoint, node, file/secret location, owner, renewal mechanism và last verified time**. Đừng lưu duy nhất trường "RabbitMQ certificate expires on..." vì mTLS clients, load balancer và inter-node connections có thể dùng chứng chỉ khác.
+Every certificate needs an inventory record: **issuer, serial, SAN, `notAfter`, endpoint, node, file/secret location, owner, renewal mechanism, and last verified time**. Never track only a single "RabbitMQ certificate expires on..." field, because mTLS clients, load balancers, and inter-node links may use distinct certificates.
 
-Một ví dụ chính sách cảnh báo:
+Illustrative alerting policy:
 
-| Cửa sổ | Mức cảnh báo minh họa | Việc cần làm |
+| Window | Illustrative Alert Level | Action Needed |
 |---|---|---|
-| Trước hạn 45 ngày | Early warning | Giao ticket cho PKI/owner, kiểm tra CA/trust |
-| Trước hạn 30 ngày | Warning | Cấp cert mới, kiểm thử staging, xếp lịch rotate |
-| Trước hạn 14 ngày | Critical nếu chưa rotate | Phê duyệt thay đổi, bảo đảm rollback |
-| Trước hạn 7 ngày | Escalation | Ưu tiên rollout an toàn, monitor từng node |
-| Đã hết hạn / handshake fail | Incident | Cô lập lỗi, khôi phục dịch vụ, đối soát message |
+| 45 days before expiry | Early warning | Open ticket for PKI/owner; verify CA/trust |
+| 30 days before expiry | Warning | Issue new cert, test in staging, schedule rotation |
+| 14 days before expiry | Critical if unrotated | Approve change and confirm rollback |
+| 7 days before expiry | Escalation | Prioritize safe rollout; monitor per node |
+| Expired / handshake fail | Incident | Isolate fault, restore service, reconcile messages |
 
-Đây là **chính sách vận hành tham khảo**, không phải các mốc mà RabbitMQ tự đặt. Nếu certificate chỉ có lifetime vài ngày, tự động gia hạn phải bắt đầu trước hạn theo **tỷ lệ tuổi thọ** thay vì chờ mốc 30 ngày.
+This is an **illustrative operational policy**, not thresholds enforced by RabbitMQ. If certificates live only a few days, automated renewal must trigger at a **fraction of lifetime** rather than waiting for 30 days.
 
-Alert nên phân biệt:
+Alerts should distinguish:
 
-- **Expiry check không thể chạy** do node/network/credential vấn đề.
-- **Expiry check chạy và fail** do certificate trong cửa sổ cảnh báo.
-- **TLS handshake fail** do SAN/trust/EKU dù certificate còn hạn.
-- **Certificate trên disk đã đổi nhưng endpoint vẫn trình cert cũ**.
-- **Nhiều authentication failures** sau rotate user secret hoặc mTLS client certificate.
+- **Expiry check failed to execute** due to node/network/credential issues.
+- **Expiry check ran and failed** because a certificate entered the warning window.
+- **TLS handshake failures** from SAN/trust/EKU even while certs are unexpired.
+- **Certificate on disk changed yet endpoint serves the old cert**.
+- **Spike in authentication failures** after user secret or mTLS client cert rotation.
 
-### Metrics và nhãn
+### Metrics and Labels
 
-Theo dõi ổn định theo `cluster`, `node`, `endpoint` và `certificate_role`. Có thể lưu serial/issuer trong ticket hoặc inventory, nhưng cân nhắc không dùng một số lượng certificate serial thay đổi liên tục làm nhãn metric có cardinality cao.
+Track steadily by `cluster`, `node`, `endpoint`, and `certificate_role`. Record serials/issuers in tickets or inventory, avoiding putting unbounded changing certificate serials into high-cardinality metric labels.
 
-## 12. Gia hạn chứng chỉ: thay file chưa chắc listener đã đổi
+## 12. Renewing Certificates: Replacing Files Does Not Guarantee Listeners Updated
 
-RabbitMQ/Erlang TLS có cơ chế cache PEM certificate/private key. Theo hướng dẫn RabbitMQ, thay server certificate cần:
+RabbitMQ/Erlang TLS caches PEM certificates and private keys. Per RabbitMQ docs, replacing a server certificate requires:
 
-1. Thay **certificate**, **private key** và CA bundle liên quan tại đường dẫn đã cấu hình.
-2. **Xóa TLS PEM cache trên node** hoặc thực hiện cơ chế reload tương ứng.
-3. Mở **kết nối TLS mới** để kiểm tra chứng chỉ listener đang thực sự trình.
+1. Replace the **certificate**, **private key**, and relevant CA bundle at the configured paths.
+2. **Clear the node's TLS PEM cache** or execute the supported reload mechanism.
+3. Open a **fresh TLS connection** to verify the certificate actually served by the listener.
 
-Thao tác xóa cache (chỉ người quản trị, đúng target node):
+Clearing the cache (admins only, exact target node):
 
 ```bash
 rabbitmqctl -n rabbit@mq-a eval 'ssl:clear_pem_cache().'
 ```
 
-Lệnh này **không phát hành certificate**, không tự sửa private key và **không cưỡng chế mọi kết nối AMQP đã mở phải handshake lại**. Với node chạy trên Kubernetes, thao tác reload có thể được quản lý qua operator/rolling rollout thay vì shell thủ công; phải theo runbook của nền tảng triển khai.
+This command **does not issue certificates**, fix private keys, or **force existing AMQP connections to re-handshake**. On Kubernetes, reloads may be handled via operators or rolling restarts instead of manual shells; follow your platform's runbook.
 
 ```mermaid
 flowchart TD
-    A["Inventory node / LB / client certs"] --> B["Phát hành cert: SAN/EKU/chain đúng"]
+    A["Inventory node / LB / client certs"] --> B["Issue cert: valid SAN/EKU/chain"]
     B --> C["Staging test: OpenSSL + Java TLS"]
-    C --> D["Thay node đầu, kiểm tra file permissions"]
-    D --> E["Clear PEM cache / reload phù hợp"]
-    E --> F{"Handshake mới + diagnostics + app canary OK?"}
-    F -->|Không| R["Giữ node ngoài LB, điều tra/rollback"]
-    F -->|Có| G["Thực hiện từng node tiếp theo"]
-    G --> H["Kiểm tra LB và mọi endpoint"]
-    H --> I["Quan sát TLS/auth errors, queue lag, confirms"]
+    C --> D["Update first node, verify file permissions"]
+    D --> E["Clear PEM cache / appropriate reload"]
+    E --> F{"Fresh handshake + diagnostics + canary app OK?"}
+    F -->|No| R["Keep node out of LB, investigate/rollback"]
+    F -->|Yes| G["Proceed node by node"]
+    G --> H["Verify LB and all endpoints"]
+    H --> I["Watch TLS/auth errors, queue lag, confirms"]
 ```
 
-### Checklist trước và sau rotation
+### Pre- and Post-Rotation Checklists
 
-**Trước rotation:** kiểm tra SAN, issuer, EKU, chain, notBefore/notAfter, khớp private key, quyền file và CA mà Java clients tin; xem có node quorum-critical hoặc cần giữ availability; lưu certificate bundle cũ ở vị trí an toàn để rollback nếu còn hợp lệ.
+**Before rotation:** verify SAN, issuer, EKU, chain, `notBefore/notAfter`, matching private key, file permissions, and CAs trusted by Java clients; check for quorum-critical nodes or availability needs; keep a backup of the still-valid old bundle for rollback.
 
-**Trong rotation:** thay từng node, xác minh cert đang phục vụ sau khi clear cache, mở connection thật qua đúng host. Tránh thay tất cả các node cùng lúc khiến mất quorum queue/stream availability hoặc tạo reconnect storm.
+**During rotation:** rotate node by node, verify the served cert after clearing cache, and open real connections to the exact target host. Avoid updating all nodes simultaneously, which risks losing quorum queue/stream availability or causing reconnect storms.
 
-**Sau rotation:** xác nhận từng node, LB/ingress và client mTLS; kiểm tra certificate serial/expiry, `SSLHandshakeException`, authentication failures, publisher confirm latency, queue Ready/Unacked và việc consumer phục hồi.
+**After rotation:** verify every node, LB/ingress, and mTLS clients; check cert serial/expiry, `SSLHandshakeException`, auth failures, publisher confirm latency, Ready/Unacked counts, and consumer recovery.
 
-**Đổi CA cần pha chuyển tiếp.** Đầu tiên phân phối CA mới tới **client truststores**, sau đó đổi server certificate, cuối cùng mới gỡ CA cũ khi không còn client phụ thuộc. Nếu đổi root CA trước khi client tin CA mới, toàn bộ connection mới có thể thất bại.
+**CA changes require a transition phase.** First distribute the new CA to **client truststores**, then swap server certificates, and finally remove the old CA once no clients depend on it. Rotating the root CA before clients trust the new CA can break all new connections.
 
-## 13. Spring Boot: kiểm tra SSL từ phía Java client
+## 13. Spring Boot: Checking SSL on the Java Client Side
 
-Với Spring Boot 3.5 và `spring-boot-starter-amqp` (AMQP 0-9-1), cấu hình có xác thực server:
+With Spring Boot 3.5 and `spring-boot-starter-amqp` (AMQP 0-9-1), server-authenticated TLS configuration:
 
 ```yaml
 spring:
@@ -381,12 +381,12 @@ spring:
     dynamic: false
 ```
 
-Spring Boot 3.5 hỗ trợ `spring.rabbitmq.ssl.validate-server-certificate` và `ssl.verify-hostname`. **Không chuyển chúng thành `false` để sửa lỗi cấu hình chứng chỉ**. Với Spring Boot 4.x, starter/properties có thể khác; kiểm tra đúng major version của ứng dụng.
+Spring Boot 3.5 supports `spring.rabbitmq.ssl.validate-server-certificate` and `ssl.verify-hostname`. **Never flip them to `false` to work around certificate config errors.** On Spring Boot 4.x, starters/properties may differ; consult your exact major version.
 
-### Tạo truststore từ CA certificate đã xác minh
+### Create a Truststore from a Verified CA Certificate
 
 ```bash
-# Keytool hỏi password tương tác; không hard-code secret.
+# keytool prompts interactively for password; never hardcode secrets.
 keytool -importcert \
   -alias rabbitmq-ca \
   -file rabbitmq-ca.crt \
@@ -394,18 +394,18 @@ keytool -importcert \
   -storetype PKCS12
 ```
 
-Truststore chứa CA được tin, **khác** keystore chứa private key/client certificate dùng cho mTLS. Mật khẩu truststore **khác** password đăng nhập RabbitMQ. Không commit keystore/secret thật vào repository.
+A truststore holds trusted CAs, **distinct from** a keystore holding private keys/client certificates for mTLS. The truststore password is **distinct from** the RabbitMQ login password. Never commit real keystores/secrets into repositories.
 
-Nếu broker yêu cầu mTLS, client cần keystore/truststore và broker cần cấu hình `ssl_options.verify=verify_peer`, `ssl_options.fail_if_no_peer_cert=true`, CA tin client. Nếu dùng chứng chỉ làm danh tính đăng nhập, cấu hình cơ chế EXTERNAL và identity mapping đúng; **mTLS thành công không tự cấp permissions vhost**.
+If the broker requires mTLS, clients need keystore/truststore and the broker needs `ssl_options.verify=verify_peer`, `ssl_options.fail_if_no_peer_cert=true`, and a client-trusting CA. If using certificates as login identities, configure EXTERNAL auth and identity mapping properly; **successful mTLS does not grant vhost permissions**.
 
-### Java Client: kết nối TLS và kiểm tra hostname
+### Java Client: TLS Connection and Hostname Verification
 
 ```java
 import com.rabbitmq.client.Connection;
 import com.rabbitmq.client.ConnectionFactory;
 
-// JVM đã được cấu hình CA truststore phù hợp,
-// hoặc app cung cấp SSLContext có TrustManager xác minh CA.
+// JVM already configured with the right CA truststore,
+// or the app supplies an SSLContext with a CA-verifying TrustManager.
 ConnectionFactory factory = new ConnectionFactory();
 factory.setHost("mq.example.internal");
 factory.setPort(5671);
@@ -420,30 +420,30 @@ try (Connection connection = factory.newConnection("rabbitmq-security-check")) {
 }
 ```
 
-`useSslProtocol()` **không tự nạp** một file truststore tùy ý trên disk; phải cấu hình JVM trust anchors hoặc cấp `SSLContext` riêng. `newConnection()` thành công chỉ xác nhận TLS/authentication/vhost, **chưa chứng minh** user có write/read trên từng queue/exchange.
+`useSslProtocol()` **does not automatically load** an arbitrary truststore file on disk; configure JVM trust anchors or supply a custom `SSLContext`. `newConnection()` succeeding verifies only TLS/authn/vhost—**not** write/read permissions on specific queues/exchanges.
 
-### Tách account topology khỏi runtime
+### Separating Topology Accounts from Runtime
 
-Nếu Spring ứng dụng dùng `RabbitAdmin` tự khai báo exchanges, queues, bindings, việc dùng consumer-only account thường gây `403 ACCESS_REFUSED` lúc startup. `spring.rabbitmq.dynamic=false` ngăn auto-create `AmqpAdmin` mặc định của Boot; không vô hiệu một `RabbitAdmin` tự khai báo thủ công. Runtime consumer chỉ read queue đã provision, runtime publisher chỉ write exchange được giao; provisioning có account riêng, quyền cấu hình giới hạn.
+If a Spring app uses `RabbitAdmin` to auto-declare exchanges, queues, and bindings, running with a consumer-only account usually causes `403 ACCESS_REFUSED` at startup. `spring.rabbitmq.dynamic=false` suppresses Boot's default auto-created `AmqpAdmin`, yet does not disable a manually declared `RabbitAdmin`. Runtime consumers only read pre-provisioned queues and runtime publishers only write to assigned exchanges; provisioning uses its own account with scoped `configure` rights.
 
-## 14. Nhật ký truy cập RabbitMQ: ghi gì và không ghi gì?
+## 14. RabbitMQ Access Logs: What Is Logged and What Is Not?
 
-RabbitMQ logs nhiều sự kiện về connection và lỗi truy cập:
+RabbitMQ logs many connection and access-denial events:
 
-| Sự kiện | Log tiêu biểu | Ý nghĩa |
+| Event | Typical Log | Meaning |
 |---|---|---|
-| TCP connection gửi dữ liệu | Accepting AMQP connection | IP/cổng phía nguồn và node đích |
-| Authentication thành công | User authenticated, access to vhost granted | Danh tính và vhost mở thành công |
-| Password sai | `PLAIN login refused` | Lỗi authentication/backend |
-| Không có quyền vào vhost | `access to vhost ... refused` | Lỗi authorization tại connection |
-| Thiếu quyền tài nguyên | `operation queue.declare ... access_refused` | Channel bị từ chối theo regex |
+| Incoming TCP connection | Accepting AMQP connection | Source IP/port and target node |
+| Successful authentication | User authenticated, access to vhost granted | Identity and vhost opened cleanly |
+| Wrong password | `PLAIN login refused` | Authn/backend failure |
+| Missing vhost access | `access to vhost ... refused` | Connection-level authorization failure |
+| Missing resource permission | `operation queue.declare ... access_refused` | Channel denied per regex |
 | TLS handshake fail | TLS alert/handshake logs | Chain, SAN, CA, client cert, TLS version |
-| Connection đóng clean/abrupt | Close logs | Phân biệt deploy và sự cố mạng |
-| Channel error | 404/406/403 theo resource | Thiếu topology, conflict hay thiếu quyền |
+| Clean/abrupt connection close | Close logs | Distinguishes deploys from network drops |
+| Channel error | 404/406/403 by resource | Missing topology, conflict, or missing rights |
 
-**Giới hạn quan trọng:** RabbitMQ **không mặc định log từng lần** publish, route, deliver, consumer ACK, unroutable message hay consumer registration/cancelation vì các event này có thể ở tốc độ rất cao. Phần lớn lỗi đáng chú ý vẫn được log, nhưng broker logs **không phải audit ledger đầy đủ của mọi message**. Cần application logs, business DB/outbox và metrics khi muốn kiểm toán từng event.
+**Important limitation:** RabbitMQ **does not by default log every** publish, route, delivery, consumer ACK, unroutable message, or consumer registration/cancellation because those events occur at very high rates. Most notable errors are logged, yet broker logs **are not a complete message-by-message audit ledger**. Use application logs, business DB/outbox records, and metrics when auditing individual events.
 
-Ví dụ **minh họa**, không phải log từ môi trường thật:
+**Illustrative** example—not logs from a real environment:
 
 ```text
 INFO accepting AMQP connection <conn> (192.0.2.30:52000 -> 192.0.2.10:5671)
@@ -454,32 +454,32 @@ ERROR operation queue.declare caused a channel exception access_refused:
 INFO closing AMQP connection <conn>
 ```
 
-Khi điều tra, ghi cả **timestamp UTC, node, Erlang PID/connection name, IP nguồn, user, vhost, operation, resource, reply-code**. Wording/severity có thể khác giữa phiên bản, không dựa hoàn toàn vào grep một chuỗi cụ thể.
+When investigating, record **UTC timestamp, node, Erlang PID/connection name, source IP, user, vhost, operation, resource, and reply-code**. Wording and severity can vary across versions, so avoid relying solely on grepping one fixed string.
 
-## 15. Nơi lấy log: stdout, file và SIEM
+## 15. Where to Read Logs: Stdout, Files, and SIEM
 
-RabbitMQ có thể log ra file, stdout/stderr và syslog. Cần xác định nguồn thực tế:
+RabbitMQ can log to files, stdout/stderr, and syslog. Identify your actual sink:
 
 ```bash
-# Vị trí file log (nếu node có file logging).
+# Log file location (when node uses file logging).
 rabbitmq-diagnostics -q log_location
 
-# Đọc 300 dòng cuối khi broker dùng file logging.
+# Read last 300 lines when using file logging.
 rabbitmq-diagnostics log_tail -N 300
 
-# Stream log từ file (Ctrl+C để dừng).
+# Stream log file (Ctrl+C to stop).
 rabbitmq-diagnostics log_tail_stream
 
-# Container được cấu hình output ra stdout/stderr.
+# Container configured to output to stdout/stderr.
 docker logs --since 10m rabbitmq-security-lab
 
-# Hệ thống Linux systemd, nếu unit tên rabbitmq-server.
+# Linux systemd host, assuming unit rabbitmq-server.
 journalctl -u rabbitmq-server --since "30 minutes ago"
 ```
 
-**`log_tail`/`log_tail_stream` cần file log**; nếu chỉ có console logging, chúng có thể lỗi `enoent`. Trên container/Kubernetes, dùng cơ chế log collector/platform cho stdout/stderr thay vì đoán một đường dẫn `/var/log/...`.
+**`log_tail`/`log_tail_stream` require file logging**; if only console logging is enabled, they can fail with `enoent`. On containers/Kubernetes, query your platform's stdout/stderr log collector instead of guessing a `/var/log/...` path.
 
-Ví dụ `rabbitmq.conf` cho console JSON:
+Example `rabbitmq.conf` for JSON console logging:
 
 ```ini
 log.console = true
@@ -488,34 +488,34 @@ log.console.formatter = json
 log.file = false
 ```
 
-Nếu dùng `RABBITMQ_LOGS=-`, biến môi trường có thể **override** các tùy chọn logging từ `rabbitmq.conf`. Phải đọc effective runtime configuration, không chỉ file mẫu.
+If `RABBITMQ_LOGS=-` is set, that environment variable can **override** logging options in `rabbitmq.conf`. Always inspect effective runtime config, not just template files.
 
 ```bash
-# Lọc gợi ý trên container test, không thay thế đọc ngữ cảnh log.
+# Suggested filter on a test container; does not replace reading full context.
 docker logs --since 30m rabbitmq-security-lab 2>&1 \
   | grep -Ei 'access_refused|login refused|authentication|vhost|TLS|handshake|certificate'
 
-# Tăng log level tạm thời khi cần (chỉ môi trường/đợt điều tra được duyệt).
+# Temporarily raise log level when needed (approved environments/investigations only).
 rabbitmqctl set_log_level debug
 
-# Trả lại mức thường dùng ngay sau điều tra.
+# Restore normal level immediately after investigating.
 rabbitmqctl set_log_level info
 ```
 
-Đừng bật debug vô thời hạn trên production để cố "bắt mọi message": tốn tài nguyên, tăng rủi ro lộ metadata và vẫn không phải một audit ledger đủ chặt.
+Never leave `debug` logging on indefinitely in production trying to "capture every message": it adds overhead, risks exposing metadata, and still is not a rigorous audit ledger.
 
-## 16. Xác thực thất bại: Management API và metrics
+## 16. Authentication Failures: Management API and Metrics
 
-RabbitMQ hỗ trợ thống kê số authentication attempts theo node:
+RabbitMQ tracks authentication attempt counts per node:
 
 ```text
 GET /api/auth/attempts/{node}
 GET /api/auth/attempts/{node}/source
 ```
 
-Endpoint thứ hai chia theo địa chỉ nguồn/username **khi source tracking được bật**. Cần thận trọng vì theo dõi nhiều IP/user có thể gây **high-cardinality** và memory overhead. Không mặc định bật chi tiết theo nguồn lâu dài trong cluster production có lượng người dùng/IP không bị giới hạn.
+The second endpoint breaks down by source address/username **when source tracking is enabled**. Be careful: tracking many IPs/users can cause **high cardinality** and memory overhead. Do not enable per-source tracking indefinitely in production clusters with unbounded users/IPs.
 
-Prometheus plugin có các counters như:
+The Prometheus plugin exposes counters such as:
 
 ```text
 rabbitmq_auth_attempts_total{protocol="amqp091"}
@@ -523,42 +523,42 @@ rabbitmq_auth_attempts_succeeded_total{protocol="amqp091"}
 rabbitmq_auth_attempts_failed_total{protocol="amqp091"}
 ```
 
-Tên metric/exposure tùy RabbitMQ version và plugin settings. **Auth attempt metrics không đếm mọi lần kiểm tra quyền tài nguyên**. Để theo dõi lỗi permission `403`, thu thập broker logs và canary tests, kết hợp số reconnect/queue lag để xác định ảnh hưởng.
+Exact metric names/exposure depend on RabbitMQ version and plugin settings. **Auth attempt metrics do not count every resource permission check.** To track `403` permission errors, collect broker logs and canary test signals alongside reconnect counts and queue lag to assess impact.
 
-### Chọn alert có khả năng hành động
+### Selecting Actionable Alerts
 
-| Alert | Nguồn | Hướng xử lý |
+| Alert | Source | Remediation |
 |---|---|---|
-| Certificate gần hết hạn | `check_certificate_expiration`, HTTP health | Giao ticket PKI, rotate theo runbook |
-| TLS handshake lỗi tăng | Broker/Java logs | So cert serial, CA, SAN, mTLS |
-| Authentication failures tăng | Counter theo node/protocol | Kiểm tra secret, auth backend, nguồn bất thường |
-| Authorization denials | `access_refused` log | Xác định operation/user/vhost/resource, ACL drift |
-| Permission regex mở rộng | IaC diff, `list_permissions` | Review/revoke least-privilege |
-| Reconnect storm/backlog | App logs, queue metrics | Kiểm tra broker/PKI và khả năng phục hồi consumer |
+| Certificate expiring soon | `check_certificate_expiration`, HTTP health | Ticket PKI, rotate per runbook |
+| Spike in TLS handshake errors | Broker/Java logs | Check cert serial, CA, SAN, mTLS |
+| Spike in authentication failures | Per-node/protocol counters | Check secrets, auth backend, unexpected sources |
+| Authorization denials | `access_refused` logs | Identify operation/user/vhost/resource, ACL drift |
+| Widened permission regexes | IaC diff, `list_permissions` | Review/revoke to restore least privilege |
+| Reconnect storm / backlog | App logs, queue metrics | Check broker/PKI and consumer recovery |
 
-Một ngưỡng cụ thể phải dựa trên baseline và SLA, không đặt giá trị chung bất kể quy mô.
+Base concrete thresholds on baselines and SLAs rather than one-size-fits-all numbers.
 
-## 17. Audit trail có thể đối soát và bảo vệ dữ liệu
+## 17. Auditable Audit Trails and Data Protection
 
-**Broker logs ≠ business audit.** Nếu cần biết đơn hàng đã gửi/nhận/được xử lý chính xác thế nào, phải xây chứng cứ ở ứng dụng:
+**Broker logs ≠ business audit.** To prove exactly how an order was sent, received, and processed, build evidence in the application:
 
-| Bằng chứng | Nơi lưu | Ý nghĩa |
+| Evidence | Stored In | Meaning |
 |---|---|---|
-| Connection/auth/403/TLS errors | Broker logs/SIEM | Truy vết identity, hành vi bị từ chối |
-| `eventId`/`messageId`/trace ID | Publisher/application logs | Liên kết các bước của một message |
-| Transactional outbox row | Publisher DB | Có ý định phát event sau transaction nghiệp vụ |
-| Publisher confirms/returns | Publisher telemetry/outbox status | Broker chấp nhận publish; không chứng minh consumer xử lý |
-| Consumer inbox/processed-event | Consumer DB | Chống side effect lặp do redelivery |
-| Consumer ACK sau commit | Consumer/broker state | Settle delivery, không thay business transaction |
-| Domain audit entry | Business DB/audit service | Outcome nghiệp vụ, người/tác vụ và thời điểm |
+| Connection/auth/403/TLS errors | Broker logs/SIEM | Traces identity and denied actions |
+| `eventId`/`messageId`/trace ID | Publisher/app logs | Correlates steps for one message |
+| Transactional outbox row | Publisher DB | Proves publish intent committed with business transaction |
+| Publisher confirms/returns | Publisher telemetry/outbox status | Broker accepted publish; does not prove consumer processed |
+| Consumer inbox/processed-event | Consumer DB | Prevents duplicate side effects on redelivery |
+| Consumer ACK after commit | Consumer/broker state | Settles delivery; does not replace business transaction |
+| Domain audit entry | Business DB/audit service | Business outcome, actor/job, and timestamp |
 
-Giữ audit logs với UTC timestamps, correlation, integrity/retention policy, quyền truy cập thấp nhất và quy trình kiểm toán thay đổi ACL/cert/user. Không ghi password, token, private key, full URI chứa credentials hoặc toàn bộ body chứa PII/thông tin thanh toán.
+Retain audit logs with UTC timestamps, correlation IDs, integrity/retention policies, least-privilege read access, and change audits for ACL/cert/user edits. Never log passwords, tokens, private keys, full URIs with credentials, or entire bodies holding PII/payment data.
 
-Khi cần stream log đến dịch vụ riêng, RabbitMQ có thể forward logs đến system topic exchange `amq.rabbitmq.log` nếu bật `log.exchange=true`. Tính năng này **mặc định tắt**, cần queue/binding và quyền phù hợp; nó đưa **các log entries**, không biến RabbitMQ thành event store của từng publish/ACK.
+To stream logs to an external service, RabbitMQ can forward log events to system topic exchange `amq.rabbitmq.log` when `log.exchange=true`. That feature is **off by default** and requires queues/bindings and permissions; it emits **log entries**, not a per-publish/per-ACK event store.
 
-## 18. Lab A: kiểm tra quyền và truy vết nhật ký từ chối
+## 18. Lab A: Checking Permissions and Tracing Denial Logs
 
-Khởi chạy RabbitMQ **dùng riêng** để kiểm thử ACL. Môi trường này **chưa bật TLS**, do đó kiểm tra chứng chỉ sẽ được thực hành riêng ở Lab B. Bind các cổng Docker vào loopback để hạn chế vô tình mở dịch vụ ra mạng:
+Start a **dedicated** RabbitMQ instance to test ACLs. This container **does not enable TLS**, so certificate checks are practiced separately in Lab B. Bind Docker ports to loopback to prevent accidental network exposure:
 
 ```bash
 docker run -d --name rabbitmq-security-lab \
@@ -570,12 +570,12 @@ docker run -d --name rabbitmq-security-lab \
 
 docker exec rabbitmq-security-lab rabbitmqctl add_vhost audit-lab
 
-# Admin demo cần quyền trên vhost vừa tạo.
+# Demo admin needs permissions on the newly created vhost.
 docker exec rabbitmq-security-lab rabbitmqctl set_permissions \
   -p audit-lab lab_operator '.*' '.*' '.*'
 ```
 
-`local_lab_password_only` là mật khẩu minh họa yếu cho container **không có dữ liệu thật**; không dùng cho production. Để lab có quyền hẹp hơn, tạo account bằng password prompt tương tác:
+`local_lab_password_only` is an illustrative weak password for a container **holding no real data**; never use it in production. For a narrower lab account, create it with an interactive password prompt:
 
 ```bash
 docker exec -it rabbitmq-security-lab rabbitmqctl add_user audit_consumer
@@ -589,23 +589,23 @@ docker exec rabbitmq-security-lab \
   rabbitmqctl list_user_permissions audit_consumer
 ```
 
-**Topology thử nghiệm:** tài khoản `lab_operator` tạo exchange `audit.events` kiểu direct, queue `audit.events.q` và binding routing key `audit.created`. Dùng Management UI trên `http://127.0.0.1:15672` hoặc chương trình provisioning với account operator.
+**Test topology:** `lab_operator` creates direct exchange `audit.events`, queue `audit.events.q`, and binding with routing key `audit.created`. Use the Management UI at `http://127.0.0.1:15672` or a provisioning script under the operator account.
 
-### Ma trận kiểm tra ALLOW/DENY
+### ALLOW/DENY Test Matrix
 
-| Tài khoản | AMQP operation | Kỳ vọng | Giải thích |
+| Account | AMQP Operation | Expected | Explanation |
 |---|---|---|---|
-| `audit_consumer` | `basic.consume("audit.events.q")` | ALLOW | Có read queue |
-| `audit_consumer` | `basic.get("audit.events.q")` | ALLOW | Có read queue |
-| `audit_consumer` | Active `queue.declare("audit.events.q")` | **DENY 403** | Không có configure queue |
-| `audit_consumer` | `basic.publish("audit.events",...)` | **DENY 403** | Không có write exchange |
-| `audit_consumer` | `queue.bind(...)` | **DENY 403** | Thiếu write queue và read exchange nguồn |
-| `lab_operator` | Provision exchanges, queue, binding | ALLOW | Có đủ rights trong vhost |
-| User không được cấp quyền vào `audit-lab` | Open connection tới `audit-lab` | DENY | Vhost authorization |
+| `audit_consumer` | `basic.consume("audit.events.q")` | ALLOW | Holds queue read |
+| `audit_consumer` | `basic.get("audit.events.q")` | ALLOW | Holds queue read |
+| `audit_consumer` | Active `queue.declare("audit.events.q")` | **DENY 403** | Lacks queue configure |
+| `audit_consumer` | `basic.publish("audit.events",...)` | **DENY 403** | Lacks exchange write |
+| `audit_consumer` | `queue.bind(...)` | **DENY 403** | Lacks queue write and source exchange read |
+| `lab_operator` | Provision exchanges, queue, binding | ALLOW | Holds full vhost rights |
+| User lacking `audit-lab` permissions | Open connection to `audit-lab` | DENY | Vhost authorization |
 
-**Dùng một channel riêng cho mỗi negative case** vì lỗi `403 ACCESS_REFUSED` có thể đóng channel. Kiểm tra nested exception và reply code, không coi mọi `IOException` là chứng minh ACL.
+**Use a separate channel for each negative case** because `403 ACCESS_REFUSED` closes the channel. Inspect nested exceptions and reply codes rather than treating every `IOException` as ACL proof.
 
-### Probe Java: một thao tác cố ý bị từ chối
+### Java Probe: Intentionally Denied Operation
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -623,37 +623,37 @@ f.setPassword(System.getenv("AUDIT_CONSUMER_PASSWORD"));
 
 try (Connection c = f.newConnection();
      Channel ch = c.createChannel()) {
-    // User READ-only -> active declare cần CONFIGURE nên sẽ bị 403.
+    // READ-only user -> active declare needs CONFIGURE, so broker returns 403.
     ch.queueDeclare("audit.events.q", true, false, false, Map.of());
     throw new AssertionError("Unexpected permission for queue.declare");
 } catch (IOException error) {
-    // Test thực: kiểm tra ShutdownSignalException và reply-code 403
-    // trong cause chain; không bắt bừa bất kỳ IOException nào.
+    // Real test: inspect ShutdownSignalException and reply-code 403
+    // in the cause chain; do not blindly catch any IOException.
     System.out.println("Inspect broker reply code and logs: "
             + error.getClass().getSimpleName());
 }
 ```
 
-**Giới hạn:** đoạn này minh họa nguồn lỗi, không phải assertion đầy đủ. Trong integration test, duyệt cause chain tới `ShutdownSignalException` và response `AMQP.Channel.Close.getReplyCode()`, chỉ PASS nếu bằng **403 ACCESS_REFUSED** với resource thích hợp.
+**Limitation:** this illustrates the error path, not a complete assertion. In integration tests, walk the cause chain to `ShutdownSignalException` and `AMQP.Channel.Close.getReplyCode()`, passing only when it equals **403 ACCESS_REFUSED** on the right resource.
 
-Sau ca kiểm tra, đọc log:
+After the test case, read the logs:
 
 ```bash
 docker logs --since 5m rabbitmq-security-lab 2>&1 \
   | grep -Ei 'access_refused|channel error|audit.events.q|audit_consumer'
 ```
 
-Ghi lại **timestamp, user, vhost, operation, queue/exchange và reply code**. Trên production, lọc/mask địa chỉ/identity theo chính sách dữ liệu nhưng không xóa bằng chứng cần điều tra.
+Record **timestamp, user, vhost, operation, queue/exchange, and reply code**. In production, filter/mask addresses/identities per data policy without stripping investigative evidence.
 
-### Test lỗi authentication
+### Testing Authentication Failures
 
-Dùng password **sai** một lần trên broker test với `audit_consumer`, rồi kiểm tra authentication failure log và attempts metrics. Không gửi hàng nghìn request sai để tạo "attack simulation" trên broker chia sẻ; điều đó có thể làm tăng log và gây áp lực lên auth backend.
+Try a **wrong** password once on the test broker with `audit_consumer`, then inspect authentication failure logs and attempt metrics. Never fire thousands of bad requests as an "attack simulation" against shared brokers, which floods logs and pressures auth backends.
 
-## 19. Lab B: chứng chỉ TLS và kiểm thử gia hạn
+## 19. Lab B: TLS Certificates and Renewal Testing
 
-Container Lab A chỉ expose AMQP plaintext ở `5672`; **không dùng nó để kết luận gì về certificate expiry**. Muốn thực hành TLS, cần một broker test khác được cấu hình listener `5671` với cert/key/CA do môi trường test cấp.
+Lab A's container exposes only plaintext AMQP on `5672`; **never use it to draw conclusions about certificate expiration**. To practice TLS, run a separate test broker configured with listener `5671` and test-issued cert/key/CA files.
 
-Ví dụ `rabbitmq.conf` cho server TLS (đường dẫn phải trùng file đã mount/cấp quyền đọc):
+Example `rabbitmq.conf` for the TLS server (paths must match mounted/readable files):
 
 ```ini
 listeners.tcp = none
@@ -667,28 +667,28 @@ ssl_options.verify = verify_peer
 ssl_options.fail_if_no_peer_cert = false
 ```
 
-Với `fail_if_no_peer_cert=false`, client **không bắt buộc** trình client certificate; password-based authentication vẫn có thể chạy trên TLS. Nếu yêu cầu **mTLS**, dùng `fail_if_no_peer_cert=true` và cài client certificate hợp lệ; nếu dùng certificate để **đăng nhập**, cần EXTERNAL authentication mechanism/identity mapping riêng. Không suy luận có mTLS chỉ vì broker bật TLS.
+With `fail_if_no_peer_cert=false`, clients are **not forced** to present client certificates; password-based authentication still runs over TLS. If **mTLS** is required, set `fail_if_no_peer_cert=true` and configure valid client certificates; if certificates serve as **login identities**, configure EXTERNAL authentication and identity mapping separately. Never assume mTLS is active merely because the broker enables TLS.
 
-### Kịch bản có thể kiểm chứng
+### Verifiable Scenario
 
-1. Dùng PKI test cấp certificate với SAN `mq-test.example.internal`, `notAfter` sắp tới nhưng vẫn còn hiệu lực.
-2. Khởi động broker TLS, xác minh `rabbitmq-diagnostics listeners` thấy cổng 5671.
-3. Dùng `openssl s_client -connect ... -verify_hostname ... -CAfile ... -verify_return_error`; xác nhận verify code 0.
-4. Dùng `rabbitmq-diagnostics check_certificate_expiration --unit days --within 30`; xem check FAIL khi certificate nằm trong cửa sổ cảnh báo.
-5. Cấp certificate mới hợp lệ và thay cert/key trên disk; clear cache bằng `ssl:clear_pem_cache().`.
-6. **Mở connection TLS mới**, so serial/notAfter của cert được trình ra; không chỉ đọc file đã ghi.
-7. Chạy Spring Boot/Java Client với hostname verification bật; xác minh user được phép publish/consume đúng tài nguyên.
-8. Xem logs/metrics sau rotation, chứng minh không có đợt tăng handshake failures/reconnect bất thường.
+1. Using test PKI, issue a certificate with SAN `mq-test.example.internal` and a soon-to-expire yet still valid `notAfter`.
+2. Start the TLS broker and confirm `rabbitmq-diagnostics listeners` lists port 5671.
+3. Run `openssl s_client -connect ... -verify_hostname ... -CAfile ... -verify_return_error`; confirm verify code 0.
+4. Run `rabbitmq-diagnostics check_certificate_expiration --unit days --within 30`; observe it FAIL while the cert is inside the warning window.
+5. Issue a fresh valid certificate, replace cert/key on disk, and clear the cache with `ssl:clear_pem_cache().`.
+6. **Open a fresh TLS connection** and compare the presented cert's serial/`notAfter` rather than only reading files on disk.
+7. Run Spring Boot/Java Client with hostname verification enabled; confirm the user can publish/consume authorized resources.
+8. Inspect logs/metrics post-rotation to confirm no spike in handshake failures or unexpected reconnects.
 
-**Thử nghiệm phải cách ly** khỏi payment/order thật; không đưa chứng chỉ hết hạn, private key hoặc password production vào kho mã nguồn, CI logs hay bài lab.
+**Experiments must stay isolated** from real payments/orders; never place expired certs, private keys, or production passwords in source repos, CI logs, or labs.
 
-## 20. Kịch bản tổng hợp: TLS hợp lệ nhưng vẫn bị 403
+## 20. Combined Scenario: Valid TLS Yet Still Receiving 403
 
-Giả sử sau gia hạn, ứng dụng chạy:
+Suppose after renewal, the application logs:
 
 ```text
 TLS handshake:
-  OK: certificate trong hạn, chain trusted, SAN đúng
+  OK: certificate unexpired, chain trusted, SAN matches
 SASL authentication:
   OK: user orders-consumer
 Vhost opening:
@@ -697,112 +697,112 @@ Spring RabbitAdmin:
   FAIL: queue.declare orders.created.q -> 403 ACCESS_REFUSED
 ```
 
-**Nguyên nhân không phải certificate.** Runtime consumer có read queue nhưng `RabbitAdmin` gọi active declare cần configure; nếu queue có DLX còn cần read queue và write DLX khi khai báo. Giải pháp là provision topology qua tài khoản riêng và vô hiệu autodeclaration runtime khi không cần, **không** cấp publisher/consumer full ACL.
+**The root cause is not the certificate.** The runtime consumer holds queue `read`, whereas `RabbitAdmin` called active declare requiring `configure` (and for queues with a DLX, also queue `read` and DLX `write`). Fix this by provisioning topology with a dedicated account and disabling runtime auto-declaration when unneeded—**not** by giving publishers/consumers full ACLs.
 
-Ngược lại, nếu `SSLHandshakeException` xuất hiện **trước** khi broker ghi authentication success, tăng quyền queue không sửa được. Xác minh đúng endpoint, SAN, chain, truststore, client cert, thời hạn và TLS parameters.
+Conversely, if `SSLHandshakeException` occurs **before** the broker logs authentication success, widening queue permissions will fix nothing. Verify the exact endpoint, SAN, chain, truststore, client cert, expiry, and TLS parameters.
 
-## 21. Runbook xử lý sự cố trong production
+## 21. Production Incident Runbook
 
-| Triệu chứng | Kiểm tra ưu tiên | Bằng chứng chốt | Hành động |
+| Symptom | Priority Check | Decisive Evidence | Action |
 |---|---|---|---|
-| Không kết nối AMQPS | `s_client` + app exception + logs | Cert expired/SAN/chain/CA | Rotate cert/CA/truststore, test handshake mới |
-| Chỉ một số connection fail ngẫu nhiên | Per-node cert + LB backend | Một node/ingress có serial cũ | Rotate còn thiếu, giảm traffic tới node lỗi |
-| Login refused sau đổi secret | Auth logs + secret version | Credentials/mapping không khớp | Rotate/đồng bộ secret, reconnect |
-| Authentication OK, vhost refused | `list_user_permissions` | Không có entry permission đúng vhost | Cấp quyền vhost theo least privilege |
-| Consumer startup 403 | `RabbitAdmin`/queue declarations | Thiếu configure/other rights | Tách topology provisioner |
-| Publisher 403 | Tên exchange và write regex | Đã publish nhầm exchange/`amq.default` | Sửa exchange hoặc quyền đúng scope |
-| 404/406 ở channel | Topology state + x-args | Missing/inequivalent resource | Provision/migration; không cấp `.*` |
-| Disk cert mới, endpoint cert cũ | `s_client` + diagnostics | PEM cache hoặc LB terminator | Reload/cache clear; verify đúng endpoint |
-| Queue backlog tăng sau TLS incident | Queue metrics + app reconnect | Producer/consumer chưa phục hồi | Kiểm tra outbox, unacked, redelivery và DLQ |
-| Không thấy mỗi publish trong broker logs | Logging semantics | RabbitMQ không log từng message | App audit, confirms/returns, metrics |
+| Cannot connect AMQPS | `s_client` + app exception + logs | Expired cert / SAN / chain / CA | Rotate cert/CA/truststore, test fresh handshake |
+| Only some connections fail intermittently | Per-node certs + LB backends | One node/ingress holds old serial | Finish missing rotation; drain traffic off broken node |
+| Login refused after secret change | Auth logs + secret version | Credential/mapping mismatch | Sync/rotate secret, reconnect |
+| Authn OK, vhost refused | `list_user_permissions` | Missing permission entry on vhost | Grant vhost access per least privilege |
+| Consumer startup 403 | `RabbitAdmin`/queue declarations | Missing `configure`/other rights | Separate topology provisioner |
+| Publisher 403 | Exchange name and write regex | Published to wrong exchange/`amq.default` | Fix exchange or narrow exact permission |
+| Channel 404/406 | Topology state + x-args | Missing/inequivalent resource | Provision/migrate; never grant `.*` |
+| New cert on disk, old cert served | `s_client` + diagnostics | PEM cache or LB terminator | Reload/clear cache; verify right endpoint |
+| Queue backlog grows after TLS incident | Queue metrics + app reconnects | Producer/consumer failed to recover | Check outbox, unacked, redeliveries, and DLQs |
+| Missing per-publish lines in broker logs | Logging semantics | RabbitMQ does not log every message | Use app audit, confirms/returns, metrics |
 
-### Trình tự điều tra có thể kiểm toán
+### Auditable Investigation Order
 
-1. Ghi **timestamp UTC**, node, vhost, user, endpoint, app version và correlation ID.
-2. Đọc-only trước: permission lists, certificate status, broker/app logs, auth attempts metrics.
-3. Xếp lỗi vào đúng lớp: TLS → authentication → vhost → resource ACL → messaging/business.
-4. So với thay đổi gần nhất: PKI rotation, secret, deployment, topology/policy/ACL.
-5. Sửa tối thiểu và có owner phê duyệt; không tắt TLS verification hoặc mở `.*`.
-6. Kiểm thử bằng **connection mới**, service account đúng và resource đúng.
-7. Xác minh publisher confirms/returns, consumer ACK và business DB, không chỉ health listener.
-8. Lưu RCA/timeline/bằng chứng rồi bổ sung monitor/runbook để tránh tái diễn.
+1. Record **UTC timestamp**, node, vhost, user, endpoint, app version, and correlation ID.
+2. Read-only checks first: permission lists, certificate status, broker/app logs, auth attempt metrics.
+3. Classify the failure into the exact layer: TLS → authentication → vhost → resource ACL → messaging/business.
+4. Correlate with recent changes: PKI rotation, secrets, deployments, topology/policy/ACL edits.
+5. Apply the minimal owner-approved fix; never disable TLS verification or open `.*`.
+6. Verify using a **fresh connection**, right service account, and target resource.
+7. Verify publisher confirms/returns, consumer ACKs, and business DB—not just listener health.
+8. Save RCA/timeline/evidence and add monitors/runbooks to prevent recurrence.
 
-## 22. Bảng kiểm bảo mật định kỳ
+## 22. Periodic Security Checklist
 
-| Chu kỳ gợi ý | Hoạt động | Bằng chứng lưu |
+| Suggested Cadence | Activity | Saved Evidence |
 |---|---|---|
-| Mỗi deploy | TLS canary, ALLOW/DENY trên ACL quan trọng, broker errors | Test output, deployment ID |
-| Hằng ngày | Auth failure rate, 403 logs, reconnect spikes, cert expiry alert | Dashboard/alert history |
-| Hằng tuần | Diff user/vhost/permissions, tìm `.*` quá rộng | IaC change report |
-| Hằng tuần | Kiểm tra CA/leaf/client certificates mọi node/LB | Inventory với `notAfter` và owner |
-| Trước rotation | Chain/SAN/hostname, rollback, CA transition | PKI ticket/approval |
-| Sau rotation | Serial trên endpoint thật, new TLS handshake, queue recovery | Canary test, metrics |
-| Sau incident | Security review, secret revocation, audit logs, business reconciliation | RCA và action items |
+| Every deploy | TLS canary, critical ACL ALLOW/DENY checks, broker errors | Test output, deployment ID |
+| Daily | Auth failure rate, 403 logs, reconnect spikes, cert expiry alerts | Dashboard/alert history |
+| Weekly | Diff users/vhosts/permissions; hunt overly broad `.*` | IaC change report |
+| Weekly | Inspect CA/leaf/client certs across all nodes/LBs | Inventory with `notAfter` and owner |
+| Pre-rotation | Chain/SAN/hostname, rollback, CA transition | PKI ticket/approval |
+| Post-rotation | Live endpoint serial, fresh TLS handshake, queue recovery | Canary test, metrics |
+| Post-incident | Security review, secret revocation, audit logs, business reconciliation | RCA and action items |
 
-Chỉ dùng lịch này làm gợi ý, không thay policy bảo mật và yêu cầu kiểm toán của tổ chức. Với certificate vòng đời ngắn, monitor và rotate phải **tự động** và thường xuyên hơn.
+Use this schedule strictly as a baseline rather than replacing organizational security policies and audit mandates. For short-lived certificates, monitoring and rotation must be **automated** and far more frequent.
 
-## 23. Những anti-pattern cần loại bỏ
+## 23. Anti-Patterns to Eliminate
 
-| Anti-pattern | Nguy cơ | Phương án đúng |
+| Anti-Pattern | Risk | Right Approach |
 |---|---|---|
-| Thấy 403 thì cấp `.* .* .*` | Mở quyền không cần thiết, che sai topology | Chỉ sửa regex trên resource cần |
-| Chỉ xem `list_users` | User có thể không có quyền tại vhost | Đọc permissions theo user/vhost |
-| `notAfter` còn hạn nên tuyên bố TLS tốt | Chain/SAN/trust/EKU vẫn có thể sai | Test handshake thật có hostname verify |
-| Chỉ kiểm tra node A của cluster | Node B/C hoặc proxy còn cert cũ | Kiểm tra từng node và endpoint |
-| Thay file cert rồi coi rotation xong | TLS PEM cache/terminator chưa cập nhật | Clear cache/reload và thử connection mới |
-| Tắt SSL verification để ứng dụng chạy | Phá xác thực peer, có nguy cơ MITM | Sửa cert/CA/SAN |
-| Bật debug vĩnh viễn làm message audit | Overhead và rủi ro lộ dữ liệu | Business audit riêng |
-| Không thấy từng ACK trong log → "mất log" | Broker cố ý không log mỗi delivery | Metrics + publisher/consumer logs |
-| Cho rằng `read` chỉ có thể xem queue | `queue.purge` cũng cần read | Bảo vệ consumer credential |
-| `clear_permissions` là revoke tức thì | Connection có thể cache authorization | Đóng connection/revoke user |
-| Chỉ monitor authentication failures | User hợp lệ vẫn có thể gây 403 ACL | Monitor authz logs + test |
-| Log password/private key/payload PII | Vi phạm bảo mật | Mask secrets và audit minimal metadata |
-| Xem publisher ACK như business ACK | Broker confirm không chứng minh xử lý | Outbox/inbox, consumer ACK và DB state |
+| Granting `.* .* .*` whenever seeing 403 | Over-privileging; hides topology mistakes | Fix regex strictly on required resource |
+| Checking only `list_users` | User may still lack vhost permissions | Read permissions per user and vhost |
+| Claiming TLS is fine because `notAfter` is valid | Chain/SAN/trust/EKU can still fail | Test live handshake with hostname verification |
+| Checking only node A of a cluster | Nodes B/C or proxies may hold stale certs | Inspect every node and endpoint |
+| Replacing cert file and calling rotation done | TLS PEM cache/terminator still serves old cert | Clear cache/reload and test fresh connection |
+| Turning off SSL verification so apps run | Breaks peer authentication; MITM risk | Fix cert/CA/SAN |
+| Leaving debug logging on permanently as message audit | Overhead and data-exposure risk | Build dedicated business auditing |
+| Seeing no per-ACK logs → assuming "lost logs" | Broker intentionally skips per-delivery logs | Combine metrics + publisher/consumer logs |
+| Assuming `read` only inspects a queue | `queue.purge` also needs `read` | Protect consumer credentials |
+| Treating `clear_permissions` as instant revocation | Connections can cache authorization | Close connections / revoke user |
+| Monitoring only authentication failures | Valid users can still trigger 403 ACL denials | Monitor authz logs + tests |
+| Logging passwords/private keys/PII payloads | Security breach | Mask secrets and log minimal metadata |
+| Treating publisher ACK as business ACK | Broker confirm does not prove consumer processed | Use outbox/inbox, consumer ACK, and DB state |
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. Tại sao TLS handshake thành công chưa chứng minh publisher được publish?
-2. User có password đúng nhưng chưa có permission ở `orders-prod` gặp lỗi tại đâu?
-3. `basic.publish` cần quyền gì trên exchange? `basic.consume` cần gì trên queue?
-4. `queue.bind` cần quyền nào trên queue đích và exchange nguồn?
-5. Vì sao `queue.purge` làm quyền read trở nên nhạy cảm?
-6. Tại sao `^orders[.]events$` an toàn hơn `^orders.*` khi chỉ muốn một exchange?
-7. Khi đổi ACL, vì sao phải kiểm tra lại trên connection mới?
-8. `403 ACCESS_REFUSED`, `404 NOT_FOUND` và `406 PRECONDITION_FAILED` khác nhau thế nào?
-9. Cert còn 90 ngày nhưng SAN sai có hợp lệ với client không?
-10. `openssl x509 -checkend 2592000` exit 0 có nghĩa gì?
-11. Vì sao không chỉ chạy `openssl x509 -in bundle.pem` nếu bundle có nhiều cert?
-12. `openssl s_client` đến LB và `rabbitmq-diagnostics certificates` trên node có thể cho kết quả khác nhau vì sao?
-13. API certificate expiration có thể fail vì root/intermediate CA cũ không?
-14. Lệnh `ssl:clear_pem_cache().` có cấp certificate mới không?
-15. Tại sao CA rotation cần giai đoạn client trust CA mới trước khi broker thay cert?
-16. RabbitMQ có tự log mỗi lần publish/deliver/ACK không?
-17. Muốn audit từng giao dịch, cần chứng cứ gì ngoài broker logs?
-18. Tại sao auth-attempt-by-source metrics có thể gây vấn đề cardinality?
-19. `spring.rabbitmq.dynamic=false` có tắt custom `RabbitAdmin` không?
-20. Tài khoản consumer bị từ chối active declare trong khi consume được có phải lỗi TLS không?
+1. Why does a successful TLS handshake not prove a publisher can publish?
+2. Where does a user with a valid password but no permissions in `orders-prod` fail?
+3. What permission does `basic.publish` require on an exchange? What does `basic.consume` require on a queue?
+4. Which permissions does `queue.bind` need on the destination queue and source exchange?
+5. Why does `queue.purge` make `read` permission sensitive?
+6. Why is `^orders[.]events$` safer than `^orders.*` when targeting a single exchange?
+7. After changing an ACL, why must you re-test on a fresh connection?
+8. How do `403 ACCESS_REFUSED`, `404 NOT_FOUND`, and `406 PRECONDITION_FAILED` differ?
+9. Is a cert with 90 days left yet wrong SAN valid to clients?
+10. What does exit code 0 from `openssl x509 -checkend 2592000` mean?
+11. Why is `openssl x509 -in bundle.pem` insufficient when a bundle holds multiple certs?
+12. Why can `openssl s_client` against an LB and `rabbitmq-diagnostics certificates` on a node disagree?
+13. Can an expired root/intermediate CA cause the certificate expiration API to fail?
+14. Does `ssl:clear_pem_cache().` issue new certificates?
+15. Why does CA rotation require clients trusting the new CA before the broker swaps certs?
+16. Does RabbitMQ automatically log every publish/deliver/ACK?
+17. To audit individual business transactions, what evidence is needed beyond broker logs?
+18. Why can auth-attempt-by-source metrics create cardinality problems?
+19. Does `spring.rabbitmq.dynamic=false` disable a custom `RabbitAdmin` bean?
+20. If a consumer account is denied active declare while consuming works, is that a TLS error?
 
-**Gợi ý đáp án:** (1) TLS chỉ bảo vệ/xác nhận peer, còn ACL riêng; (2) mở vhost; (3) write exchange/read queue; (4) write queue đích/read exchange nguồn; (5) purge xóa backlog; (6) regex giới hạn đúng tên; (7) authz cache; (8) thiếu quyền/không tồn tại/khai báo không tương đương; (9) không; (10) không hết hạn trong 30 ngày; (11) chỉ một PEM cert; (12) endpoint terminator/cache khác; (13) có; (14) không, chỉ xóa cache; (15) tránh mất trust; (16) không; (17) app audit, eventId, outbox/inbox, DB outcomes, confirms/ACK; (18) số nguồn/username có thể không giới hạn; (19) không; (20) không, thiếu configure.
+**Answer hints:** (1) TLS only secures/verifies peers while ACLs are separate; (2) opening vhost; (3) write exchange / read queue; (4) write destination queue / read source exchange; (5) purge deletes backlog; (6) regex restricts exact name; (7) authz caching; (8) missing rights / nonexistent / inequivalent declaration; (9) no; (10) does not expire within 30 days; (11) reads only one PEM cert; (12) endpoint terminator/cache differs; (13) yes; (14) no, only clears cache; (15) avoids breaking client trust; (16) no; (17) app audit, `eventId`, outbox/inbox, DB outcomes, confirms/ACKs; (18) source IPs/usernames can be unbounded; (19) no; (20) no, missing `configure`.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-- Bảo mật RabbitMQ cần kiểm tra **TLS certificate/chain/hostname**, **authentication**, **vhost**, **resource permissions** và **message/business outcome** theo từng lớp.
-- `ACCESS_REFUSED` không phải lúc nào cũng do sai mật khẩu: xác định user, vhost, operation, resource và mã lỗi; không mở `.*` để che vấn đề.
-- **Chứng chỉ còn hạn chưa đủ**: phải kiểm tra SAN, CA chain, truststore, EKU, client certificate và endpoint thực tế.
-- Dùng `openssl x509 -checkend`, `openssl s_client`, `rabbitmq-diagnostics check_certificate_expiration` và HTTP health API **trên từng node và endpoint**.
-- Gia hạn TLS gồm thay cert/key/CA, kiểm tra PEM cache, thử **connection mới**, theo dõi lỗi sau rollout và có kế hoạch trust transition/rollback.
-- RabbitMQ ghi connection/authentication/authorization errors nhưng **không ghi từng publish/ACK theo mặc định**; business audit phải đến từ application logs, outbox/inbox, database và hệ thống giám sát phù hợp.
-- Giữ **least privilege**, secrets an toàn, log không chứa PII, cảnh báo certificate expiration và auth failures, runbook có owner và khả năng kiểm toán thay đổi.
+- RabbitMQ security requires auditing **TLS certificates/chains/hostnames**, **authentication**, **vhosts**, **resource permissions**, and **messaging/business outcomes** layer by layer.
+- `ACCESS_REFUSED` is not always a wrong password: identify user, vhost, operation, resource, and reply code; never open `.*` to hide problems.
+- **Unexpired certificates are not enough**: verify SAN, CA chain, truststore, EKU, client certificates, and the actual live endpoint.
+- Run `openssl x509 -checkend`, `openssl s_client`, `rabbitmq-diagnostics check_certificate_expiration`, and HTTP health API checks **across every node and endpoint**.
+- TLS renewal includes swapping cert/key/CA, handling the PEM cache, testing a **fresh connection**, monitoring post-rollout errors, and planning trust transitions/rollbacks.
+- RabbitMQ logs connection/authn/authz errors yet **does not log individual publishes/ACKs by default**; business auditing comes from application logs, outbox/inbox, databases, and proper monitoring.
+- Maintain **least privilege**, secure secrets, PII-free logs, expiration and auth-failure alerts, and runbooks with clear owners and change auditability.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Authentication, Authorisation, Access Control](https://www.rabbitmq.com/docs/access-control): vhost permissions, configure/write/read, 403, revocation và auth cache.
-- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): listener TLS, X.509 chain/SAN, Java Client, mTLS và `ssl:clear_pem_cache().`.
-- [RabbitMQ — Troubleshooting TLS-enabled Connections](https://www.rabbitmq.com/docs/troubleshooting-ssl): handshake failures, file/key formats và quyền đọc PEM.
-- [RabbitMQ — Logging](https://www.rabbitmq.com/docs/logging): những event được/không được log, log outputs, file/console, log tail và debug.
-- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): certificate expiration health endpoint, auth attempts và listener checks.
-- [RabbitMQ — rabbitmq-diagnostics Reference](https://www.rabbitmq.com/docs/man/rabbitmq-diagnostics.8): `certificates`, `check_certificate_expiration`, `listeners` và `log_tail`.
-- [RabbitMQ — Prometheus Monitoring](https://www.rabbitmq.com/docs/prometheus): auth attempts/connection metrics và lưu ý cardinality.
-- [RabbitMQ — Authentication Failure Notifications](https://www.rabbitmq.com/docs/auth-notification): login failure và thông báo cho AMQP client.
+- [RabbitMQ — Authentication, Authorisation, Access Control](https://www.rabbitmq.com/docs/access-control): vhost permissions, `configure/write/read`, 403, revocation, and auth cache.
+- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): TLS listeners, X.509 chains/SANs, Java Client, mTLS, and `ssl:clear_pem_cache().`.
+- [RabbitMQ — Troubleshooting TLS-enabled Connections](https://www.rabbitmq.com/docs/troubleshooting-ssl): handshake failures, file/key formats, and PEM read permissions.
+- [RabbitMQ — Logging](https://www.rabbitmq.com/docs/logging): logged vs. unlogged events, log outputs, file/console, `log_tail`, and debug.
+- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): certificate-expiration health endpoint, auth attempts, and listener checks.
+- [RabbitMQ — rabbitmq-diagnostics Reference](https://www.rabbitmq.com/docs/man/rabbitmq-diagnostics.8): `certificates`, `check_certificate_expiration`, `listeners`, and `log_tail`.
+- [RabbitMQ — Prometheus Monitoring](https://www.rabbitmq.com/docs/prometheus): auth attempts/connection metrics and cardinality cautions.
+- [RabbitMQ — Authentication Failure Notifications](https://www.rabbitmq.com/docs/auth-notification): login failures and AMQP client notifications.
 - [Spring Boot 3.5 — Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/): `spring.rabbitmq.ssl.*`, `dynamic`, listener config.
 - [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `RabbitAdmin`, exchange/queue/binding provisioning.

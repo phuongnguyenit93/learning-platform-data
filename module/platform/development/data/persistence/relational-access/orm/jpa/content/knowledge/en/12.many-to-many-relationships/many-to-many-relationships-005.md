@@ -1,29 +1,29 @@
-# Đánh giá rủi ro lan truyền REMOVE trong quan hệ nhiều-nhiều của JPA
+# Assessing the Risk of Cascading REMOVE in JPA Many-to-Many Relationships
 
-Quan hệ nhiều-nhiều (*many-to-many*) thường xuất hiện khi nhiều bản ghi ở một phía có thể liên kết với nhiều bản ghi ở phía còn lại: bài viết–thẻ, sinh viên–khóa học, người dùng–vai trò, sản phẩm–danh mục. Với JPA, ánh xạ `@ManyToMany` giúp thao tác qua collection khá thuận tiện. Nhưng khi bước sang thao tác **xóa**, sự tiện lợi đó có một ranh giới quan trọng: **xóa mối liên kết không có nghĩa xóa entity được liên kết**.
+Many-to-many relationships commonly arise when multiple records on one side can link to multiple records on the other side: post–tag, student–course, user–role, product–category. With JPA, `@ManyToMany` mapping makes collection operations quite convenient. Yet when moving to **delete** operations, that convenience has a critical boundary: **deleting a link does not mean deleting the linked entity**.
 
-Ví dụ, bài viết A và bài viết B đều có thẻ `Java`. Khi xóa bài viết A, ta thường muốn:
+For example, Post A and Post B both have the `Java` tag. When deleting Post A, we normally want to:
 
-- Xóa hàng của bài viết A trong `posts`.
-- Xóa các hàng bảng nối `post_tags` liên quan bài viết A.
-- **Giữ nguyên thẻ `Java` trong `tags`**, vì bài viết B còn đang sử dụng thẻ này.
+- Delete Post A's row in `posts`.
+- Delete the `post_tags` join table rows associated with Post A.
+- **Keep the `Java` tag in `tags`**, because Post B is still using this tag.
 
-Nếu cấu hình:
+If configured as:
 
 ```java
 @ManyToMany(cascade = CascadeType.REMOVE)
 private Set<Tag> tags = new HashSet<>();
 ```
 
-JPA được yêu cầu **lan truyền thao tác remove từ `Post` đến những `Tag` đang liên kết**. Đây là hành động nguy hiểm khi `Tag` được nhiều bài viết chia sẻ. `CascadeType.ALL` cũng nguy hiểm trong ngữ cảnh đó vì nó bao gồm `REMOVE`.
+JPA is instructed to **propagate the remove operation from `Post` to the linked `Tag` instances**. This is dangerous when `Tag` is shared across multiple posts. `CascadeType.ALL` is equally dangerous in that context because it includes `REMOVE`.
 
-> **Nguyên tắc cốt lõi:** Với một quan hệ nhiều-nhiều mà entity ở hai phía có thể tồn tại và được tham chiếu độc lập, thông thường **không cấu hình `CascadeType.REMOVE` hoặc `CascadeType.ALL` trên `@ManyToMany`**. Hãy xóa **hàng liên kết** khi muốn bỏ quan hệ; chỉ xóa **entity đích** khi nghiệp vụ thực sự yêu cầu xóa chính entity đó.
+> **Core principle:** For a many-to-many relationship where entities on both sides can exist and be referenced independently, typically **do not configure `CascadeType.REMOVE` or `CascadeType.ALL` on `@ManyToMany`**. Delete the **link row** when removing a relationship; only delete the **target entity** when the business genuinely requires deleting that entity itself.
 
-Bài học tập trung vào lý do, đường đi của thao tác xóa, trường hợp rủi ro, các biện pháp phòng ngừa và cách thiết kế thay thế trong Jakarta Persistence (JPA), Hibernate/Spring Data JPA.
+This lesson focuses on the reasons, execution paths of delete operations, risky scenarios, preventive measures, and alternative designs in Jakarta Persistence (JPA) and Hibernate/Spring Data JPA.
 
-## 1. Hiểu cấu trúc database của many-to-many
+## 1. Understanding the database structure of many-to-many
 
-Giả sử một bài viết có nhiều thẻ; một thẻ cũng được gắn cho nhiều bài viết. Database quan hệ thường không lưu toàn bộ danh sách Tag trong một ô của Post, mà dùng **bảng nối**:
+Suppose a post has many tags, and a tag is also attached to many posts. A relational database normally does not store an entire list of Tags in a single cell of Post, but instead uses a **join table**:
 
 ```sql
 CREATE TABLE posts (
@@ -47,15 +47,15 @@ CREATE TABLE post_tags (
 );
 ```
 
-Ba bảng đóng vai trò khác nhau:
+The three tables play distinct roles:
 
-| Bảng | Đối tượng mà hàng biểu diễn | Ý nghĩa khi xóa |
+| Table | What a row represents | Meaning when deleted |
 |---|---|---|
-| `posts` | Một bài viết có ID | Bài viết không còn tồn tại. |
-| `tags` | Một thẻ có ID, dùng lại được | Thẻ không còn tồn tại cho mọi nơi sử dụng. |
-| `post_tags` | Một liên kết giữa Post và Tag | Chỉ cặp gắn thẻ cụ thể không còn tồn tại. |
+| `posts` | A post with an ID | The post no longer exists. |
+| `tags` | A reusable tag with an ID | The tag no longer exists anywhere. |
+| `post_tags` | A link between a Post and a Tag | Only that specific tag attachment no longer exists. |
 
-Ví dụ dữ liệu:
+Sample data:
 
 ```text
 posts                         tags
@@ -76,23 +76,23 @@ post_tags
 +---------+--------+
 ```
 
-Thẻ 21 (Java) đang được **hai** bài viết 10 và 11 sử dụng. Xóa liên kết `(10, 21)` là một thay đổi nhỏ:
+Tag 21 (Java) is being used by **two** posts, 10 and 11. Deleting link `(10, 21)` is a narrow change:
 
 ```sql
 DELETE FROM post_tags
 WHERE post_id = 10 AND tag_id = 21;
 ```
 
-Nhưng xóa entity Tag 21 là thay đổi có phạm vi lớn hơn nhiều:
+Whereas deleting entity Tag 21 is a change with a much wider blast radius:
 
 ```sql
 DELETE FROM tags
 WHERE id = 21;
 ```
 
-Câu SQL thứ hai có thể bị foreign key từ `post_tags` từ chối, hoặc nếu database có cascade xóa từ Tag sang bảng nối, nó có thể khiến **cả các bài viết khác mất liên kết với Tag 21**. Đó không phải tác dụng của việc “gỡ thẻ khỏi bài viết 10”.
+The second SQL statement may be rejected by the foreign key from `post_tags`, or if the database has a cascade delete from Tag to the join table, it could cause **other posts to lose their links to Tag 21 as well**. That is not the effect of "removing a tag from post 10".
 
-### Sơ đồ chia sẻ
+### Sharing diagram
 
 ```mermaid
 flowchart LR
@@ -104,11 +104,11 @@ flowchart LR
     J3 --> T22[Tag 22: Hibernate]
 ```
 
-Khi Post 10 bị xóa, liên kết của Post 11 tới Tag 21 thường **không được đụng tới**. Nếu một cascade trên entity khiến Tag 21 bị xóa, thao tác đã vượt ra ngoài phạm vi mà người dùng thường mong muốn.
+When Post 10 is deleted, Post 11's link to Tag 21 normally **must not be touched**. If an entity cascade causes Tag 21 to be deleted, the operation has gone beyond the scope the user usually intends.
 
-## 2. Cấu hình `@ManyToMany` bình thường
+## 2. Normal `@ManyToMany` configuration
 
-Phía `Post` định nghĩa bảng nối:
+The `Post` side defines the join table:
 
 ```java
 import jakarta.persistence.*;
@@ -141,7 +141,7 @@ public class Post {
 }
 ```
 
-Entity đích có thể chỉ khai chính nó, nếu không cần truy cập ngược:
+The target entity can declare only itself if reverse access is not needed:
 
 ```java
 @Entity
@@ -161,104 +161,104 @@ public class Tag {
 }
 ```
 
-Quan hệ trên là **một chiều** từ Post sang Tag. Điều kiện để SQL liên kết tồn tại là các entity được persist đúng cách, giá trị khóa hợp lệ và collection ở owning side được cập nhật.
+The relationship above is **unidirectional** from Post to Tag. For link SQL to be emitted properly, entities must be persisted correctly, key values must be valid, and the owning-side collection must be updated.
 
-Nếu cần đi từ Tag tới bài viết, có thể thêm:
+If navigating from Tag to posts is needed, you can add:
 
 ```java
-// Trong Tag.java
+// In Tag.java
 @ManyToMany(mappedBy = "tags")
 private Set<Post> posts = new HashSet<>();
 ```
 
-Ở đây:
+Here:
 
-- `Post.tags` là **owning side**, định nghĩa bảng nối `post_tags`.
-- `Tag.posts` là **inverse side** vì có `mappedBy = "tags"`.
-- `mappedBy` nhận **tên thuộc tính Java** ở phía kia, không phải tên bảng `post_tags`.
-- Hai phía biểu diễn **cùng một quan hệ**, không phải hai quan hệ độc lập.
+- `Post.tags` is the **owning side**, defining the `post_tags` join table.
+- `Tag.posts` is the **inverse side** because it has `mappedBy = "tags"`.
+- `mappedBy` takes the **Java property name** on the other side, not the `post_tags` table name.
+- Both sides represent **a single relationship**, not two independent relationships.
 
-Mặc định cascade ở `@ManyToMany` là **không có thao tác cascade**. Đây thường là điểm xuất phát phù hợp cho quan hệ giữa những entity được chia sẻ.
+The default cascade on `@ManyToMany` is **no cascade operations**. This is usually the right starting point for relationships between shared entities.
 
-## 3. Phân biệt ba hành động rất dễ bị gọi chung là “xóa”
+## 3. Distinguishing three actions easily lumped together as "delete"
 
-| Hành động | Đối tượng cần xóa | Ví dụ |
+| Action | Target to delete | Example |
 |---|---|---|
-| Gỡ Tag khỏi Post | **Hàng bảng nối** `post_tags` | `DELETE FROM post_tags WHERE post_id = 10 AND tag_id = 21` |
-| Xóa Post | **Entity Post** và các liên kết liên quan tới Post | Xóa các liên kết `post_id = 10` rồi xóa Post 10 |
-| Xóa Tag | **Entity Tag** và xử lý mọi liên kết tới Tag | Xóa Tag 21 theo chính sách riêng của danh mục thẻ |
+| Remove a Tag from a Post | **Join table row** `post_tags` | `DELETE FROM post_tags WHERE post_id = 10 AND tag_id = 21` |
+| Delete a Post | **Post entity** and links related to that Post | Delete links with `post_id = 10` then delete Post 10 |
+| Delete a Tag | **Tag entity** and handle all links to that Tag | Delete Tag 21 under the tag catalog's own policy |
 
-Chúng có thể xảy ra trong cùng một workflow, nhưng mang ý nghĩa rất khác:
+They can occur in the same workflow, yet carry very different meanings:
 
-- **Gỡ liên kết:** hai entity vẫn tồn tại; chỉ quan hệ giữa chúng biến mất.
-- **Xóa owner:** một entity biến mất; database không được để lại bản ghi nối trỏ tới owner đã xóa.
-- **Xóa target:** một entity chia sẻ biến mất; mọi bản ghi nối trỏ tới target phải được xử lý theo constraint và nghiệp vụ.
+- **Unlink:** both entities remain; only the relationship between them disappears.
+- **Delete owner:** one entity disappears; the database must not leave join records pointing to the deleted owner.
+- **Delete target:** a shared entity disappears; every join record pointing to the target must be handled according to constraints and business rules.
 
-Trong JPA, việc gọi:
+In JPA, calling:
 
 ```java
 post.getTags().remove(tag);
 ```
 
-là thay đổi **collection liên kết** ở owning side; provider có thể xóa hàng trong `post_tags` khi flush. Nó không mặc nhiên có nghĩa `entityManager.remove(tag)`.
+modifies the **link collection** on the owning side; the provider can delete the row in `post_tags` on flush. It does not inherently mean `entityManager.remove(tag)`.
 
-Ngược lại:
+Conversely:
 
 ```java
 entityManager.remove(post);
 ```
 
-yêu cầu **xóa entity Post**. Nếu Post có cascade REMOVE tới Tag, thao tác xóa có thể tiếp tục được lan truyền sang **chính các Tag liên kết**.
+requests **deleting the Post entity**. If Post has cascade REMOVE to Tag, the deletion can further propagate to **the linked Tags themselves**.
 
-Chỉ một chữ `REMOVE` xuất hiện trong cascade đã làm thay đổi phạm vi thao tác.
+Just one `REMOVE` keyword appearing in cascade changes the scope of the operation.
 
-## 4. `CascadeType.REMOVE` thực sự làm gì?
+## 4. What does `CascadeType.REMOVE` actually do?
 
-Các cascade type của JPA là chỉ dẫn để lan truyền **thao tác vòng đời** từ entity nguồn tới các entity liên kết. Với `REMOVE`:
+JPA cascade types are instructions to propagate **lifecycle operations** from a source entity to linked entities. With `REMOVE`:
 
 ```java
 @ManyToMany(cascade = CascadeType.REMOVE)
 private Set<Tag> tags;
 ```
 
-khi thao tác remove được thực hiện trên một `Post` managed, provider được yêu cầu lan truyền remove tới các `Tag` được liên kết theo mapping.
+when a remove operation is performed on a managed `Post`, the provider is instructed to propagate remove to the `Tag` entities linked via that mapping.
 
-Diễn giải:
+Interpretation:
 
 ```text
 remove(Post 10)
   |
   +-- Remove Post 10
   |
-  +-- Cascade REMOVE đến các Tag liên kết
+  +-- Cascade REMOVE to linked Tags
           |
           +-- Remove Tag 21
           +-- Remove Tag 22
 ```
 
-Trong database, nếu Tag 21 còn thuộc Post 11, có thể xảy ra:
+In the database, if Tag 21 also belongs to Post 11, the following can happen:
 
-1. SQL xóa Tag 21 bị foreign key trong `post_tags` từ chối.
-2. Nếu cơ chế xử lý association/DB cascade cho phép, Tag 21 bị xóa và liên kết của Post 11 tới Tag 21 cũng mất.
-3. Nếu có cascade REMOVE theo những cạnh quan hệ khác, phạm vi xóa tiếp tục mở rộng.
-4. Transaction lỗi và rollback; hành vi/điểm thất bại cụ thể phụ thuộc provider, thứ tự SQL và constraint.
+1. SQL deleting Tag 21 is rejected by the foreign key in `post_tags`.
+2. If association handling / DB cascade permits it, Tag 21 is deleted and Post 11's link to Tag 21 is also lost.
+3. If there are `REMOVE` cascades along other relationship edges, the deletion scope expands further.
+4. The transaction fails and rolls back; the exact behavior/failure point depends on provider, SQL ordering, and constraints.
 
-**Không nên coi một lỗi foreign key là lớp bảo vệ nghiệp vụ chính.** Hôm nay schema có thể chặn xóa Tag, nhưng một thay đổi constraint, cấu hình `ON DELETE` hoặc thứ tự cleanup trong tương lai có thể làm hệ thống chuyển từ “bị lỗi” sang “xóa thành công nhưng sai dữ liệu”.
+**Do not treat a foreign key error as your primary business protection layer.** Today the schema may block deleting Tag, but a future constraint change, `ON DELETE` setting, or cleanup ordering could shift the system from "erroring out" to "succeeding in deleting the wrong data".
 
-### `CascadeType.ALL` nguy hiểm tương tự
+### `CascadeType.ALL` is similarly dangerous
 
 ```java
 @ManyToMany(cascade = CascadeType.ALL)
 private Set<Tag> tags;
 ```
 
-`ALL` bao gồm các thao tác chuẩn như `PERSIST`, `MERGE`, `REMOVE`, `REFRESH` và `DETACH`. Vì có `REMOVE`, cấu hình `ALL` trên quan hệ many-to-many giữa các entity chia sẻ cũng mang rủi ro xóa target.
+`ALL` includes standard operations such as `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, and `DETACH`. Because it includes `REMOVE`, configuring `ALL` on a many-to-many relationship between shared entities also carries target-deletion risks.
 
-Đừng hiểu `ALL` là “JPA tự quản lý mọi thứ an toàn”; nó có nghĩa **lan truyền mọi loại thao tác thuộc tập cascade**, kể cả loại phá hủy.
+Do not read `ALL` as "JPA safely manages everything automatically"; it means **propagate every operation type in the cascade set**, including destructive ones.
 
-## 5. Ví dụ sai: xóa Post kéo theo xóa Tag chung
+## 5. Wrong example: deleting a Post drags shared Tags along
 
-Giả sử:
+Suppose:
 
 ```java
 @Entity
@@ -277,7 +277,7 @@ public class Post {
 }
 ```
 
-Ở service:
+In the service:
 
 ```java
 @Transactional
@@ -290,20 +290,20 @@ public void deletePost(Long postId) {
 }
 ```
 
-Kỳ vọng thường thấy:
+Common expectation:
 
 ```text
-Xóa Post 10
-Xóa liên kết (10,21), (10,22)
-Giữ Tag 21, Tag 22
-Giữ Post 11 và liên kết (11,21)
+Delete Post 10
+Delete links (10,21), (10,22)
+Keep Tag 21, Tag 22
+Keep Post 11 and link (11,21)
 ```
 
-Nhưng vì `CascadeType.ALL` chứa `REMOVE`, JPA còn nhận yêu cầu remove Tag 21 và Tag 22. Điều đó có thể dẫn đến lỗi constraint hoặc hủy các Tag dùng chung.
+However, because `CascadeType.ALL` contains `REMOVE`, JPA also receives instructions to remove Tag 21 and Tag 22. That can trigger constraint errors or destroy shared Tags.
 
-Đây là **sai lầm về mô hình sở hữu dữ liệu**, không đơn thuần là lỗi kỹ thuật của Hibernate. Bài viết sở hữu việc **gắn thẻ** của chính nó, chứ thông thường không sở hữu **sự tồn tại** của một thẻ trong hệ thống.
+This is a **data-ownership modeling mistake**, not merely a technical Hibernate quirk. A post owns its own **tag attachments**, not the **existence** of a tag in the system.
 
-### Cách an toàn hơn
+### Safer approach
 
 ```java
 @ManyToMany
@@ -315,25 +315,25 @@ Nhưng vì `CascadeType.ALL` chứa `REMOVE`, JPA còn nhận yêu cầu remove 
 private Set<Tag> tags = new HashSet<>();
 ```
 
-Không khai `cascade = REMOVE` hoặc `ALL`.
+Do not declare `cascade = REMOVE` or `ALL`.
 
-Khi cần xóa Post, xử lý việc xóa entity và những liên kết của nó. Provider có thể phát sinh xóa hàng bảng nối theo mapping; với quan hệ hai chiều hoặc schema đặc biệt, cần đồng bộ owning side, cleanup phù hợp và kiểm chứng constraint. Các Tag vẫn phải có đời sống độc lập.
+When deleting a Post, handle deleting the entity and its links. The provider can issue join table row deletes according to the mapping; for bidirectional relationships or special schemas, synchronize the owning side, perform appropriate cleanup, and verify constraints. Tags must still have an independent life.
 
-## 6. Nếu cả hai phía cùng cascade REMOVE, rủi ro lan đến đâu?
+## 6. If both sides cascade REMOVE, how far can the risk spread?
 
-Xét cấu hình không nên áp dụng:
+Consider a configuration that should not be used:
 
 ```java
 // Post.java
 @ManyToMany(cascade = CascadeType.REMOVE)
 private Set<Tag> tags;
 
- // Tag.java
+// Tag.java
 @ManyToMany(mappedBy = "tags", cascade = CascadeType.REMOVE)
 private Set<Post> posts;
 ```
 
-Đồ thị quan hệ:
+Relationship graph:
 
 ```text
 Post A ---- Tag Java ---- Post B
@@ -341,36 +341,36 @@ Post A ---- Tag Java ---- Post B
    +------ Tag JPA ---------+
 ```
 
-Khi xóa Post A:
+When deleting Post A:
 
-1. Cấu hình Post → Tag yêu cầu xóa Tag Java và Tag JPA.
-2. Cấu hình Tag → Post có thể tiếp tục yêu cầu xóa những Post đang liên kết, gồm Post B.
-3. Những Post mới được đánh dấu remove lại có thể lan tới các Tag của chúng.
-4. Phạm vi yêu cầu xóa có thể bao phủ nhiều thành phần kết nối trong đồ thị.
+1. The Post → Tag setting requests deleting Tag Java and Tag JPA.
+2. The Tag → Post setting can continue requesting deletion of linked Posts, including Post B.
+3. Newly marked-for-removal Posts can in turn propagate to their Tags.
+4. The deletion request scope can span multiple connected components in the graph.
 
 ```mermaid
 flowchart LR
     P1[Remove Post A] --> T1[REMOVE Tag Java]
     P1 --> T2[REMOVE Tag JPA]
     T1 --> P2[REMOVE Post B]
-    P2 --> T3[REMOVE các Tag của Post B]
+    P2 --> T3[REMOVE Post B's Tags]
     T2 --> P2
 ```
 
-Không phải mọi provider sẽ thực hiện một chuỗi câu SQL giống sơ đồ. Persistence context có thể tránh xử lý lặp một entity, database có thể chặn bởi foreign key, và transaction có thể rollback. Nhưng **phạm vi cascade đã đi xa hơn thực thể ban đầu**. Đây là đặc điểm nguy hiểm của việc lan truyền remove trên đồ thị nhiều-nhiều.
+Not every provider will execute an identical SQL sequence as the diagram. The persistence context may avoid reprocessing an entity, the database may block via foreign keys, and the transaction may roll back. Yet **the cascade scope has already reached far beyond the original entity**. This is the dangerous characteristic of cascading remove across a many-to-many graph.
 
-Đặc biệt với `User ↔ Role`:
+Specifically with `User ↔ Role`:
 
-- Xóa User A.
-- Cascade REMOVE làm Role `ADMIN` bị remove.
-- Role `ADMIN` đang dùng bởi User B, C.
-- Database có thể từ chối, hoặc cấu hình nguy hiểm có thể làm nhiều liên kết bị mất.
+- Delete User A.
+- Cascade REMOVE marks Role `ADMIN` for removal.
+- Role `ADMIN` is used by User B and C.
+- The database may reject it, or a dangerous configuration could wipe out many links.
 
-Một quyền dùng chung không được xóa chỉ vì một user bị xóa.
+A shared role must not be deleted simply because one user is deleted.
 
-## 7. Vì sao many-to-many khác one-to-many có ownership rõ?
+## 7. Why many-to-many differs from one-to-many with clear ownership
 
-Một số quan hệ cha–con phù hợp với cascade remove. Ví dụ một đơn hàng sở hữu các dòng đơn hàng riêng:
+Some parent–child relationships fit cascade remove well. For example, an order owns its own order lines:
 
 ```java
 @OneToMany(
@@ -381,45 +381,45 @@ Một số quan hệ cha–con phù hợp với cascade remove. Ví dụ một �
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Nếu `OrderLine` không thể tồn tại độc lập với `PurchaseOrder`, xóa order rồi xóa các dòng của nó thường phù hợp với nghiệp vụ. Mỗi dòng thường chỉ thuộc một order tại một thời điểm, nên owner có thể kiểm soát vòng đời child.
+If `OrderLine` cannot exist independently of `PurchaseOrder`, deleting the order and deleting its lines usually aligns with the business. Each line normally belongs to only one order at a time, so the owner can control the child's lifecycle.
 
-Ngược lại:
+Conversely:
 
 ```java
 @ManyToMany
 private Set<Tag> tags;
 ```
 
-một Tag có thể thuộc nhiều Post. Post không độc quyền sở hữu sự tồn tại của Tag.
+a Tag can belong to many Posts. Post does not exclusively own the existence of Tag.
 
-| Đặc điểm | One-to-many giữa owner và child phụ thuộc | Many-to-many giữa entity chia sẻ |
+| Characteristic | One-to-many between owner and dependent child | Many-to-many between shared entities |
 |---|---|---|
-| Child/target được nhiều owner tham chiếu? | Thường không, theo ranh giới aggregate | Có, đây là ý nghĩa cốt lõi |
-| Xóa owner có nên xóa target? | Có thể, nếu chính sách miền cho phép | Thường không |
-| Bỏ một liên kết có đồng nghĩa xóa target? | Có thể dùng `orphanRemoval` nếu target phụ thuộc | Không; thường chỉ xóa bản ghi nối |
-| `CascadeType.REMOVE` | Có thể phù hợp trên collection owner | Rủi ro xóa dữ liệu chung |
-| Đơn vị sở hữu thực tế | Owner có thể sở hữu entity child | Mỗi owner sở hữu *việc liên kết* với target, không sở hữu target |
+| Is child/target referenced by multiple owners? | Usually no, per aggregate boundary | Yes, this is the core meaning |
+| Should deleting owner delete target? | Possibly, if domain policy allows | Usually no |
+| Does removing a link mean deleting target? | Can use `orphanRemoval` if target is dependent | No; usually only deletes the join record |
+| `CascadeType.REMOVE` | Can fit on the owner's collection | Risk of deleting shared data |
+| Actual unit of ownership | Owner may own child entities | Each owner owns *its link* to target, not target itself |
 
-**Không suy luận cascade chỉ từ việc entity A “có collection” của entity B.** Cần hỏi B có danh tính và vòng đời độc lập không; có được entity khác tham chiếu không.
+**Do not infer cascade merely because entity A "has a collection" of entity B.** Ask whether B has an independent identity and lifecycle, and whether other entities can reference it.
 
-## 8. `orphanRemoval` không phải công cụ của `@ManyToMany`
+## 8. `orphanRemoval` is not a tool for `@ManyToMany`
 
-Ở JPA chuẩn, `@ManyToMany` **không có thuộc tính `orphanRemoval`**:
+In standard JPA, `@ManyToMany` **does not have an `orphanRemoval` attribute**:
 
 ```java
-@ManyToMany(orphanRemoval = true) // Không hợp lệ với API JPA
+@ManyToMany(orphanRemoval = true) // Invalid in the JPA API
 private Set<Tag> tags;
 ```
 
-`orphanRemoval` được hỗ trợ cho `@OneToOne` và `@OneToMany` theo các điều kiện của JPA. Nó dành cho quan hệ sở hữu vòng đời phù hợp: khi một child bị gỡ khỏi parent, child có thể bị remove.
+`orphanRemoval` is supported for `@OneToOne` and `@OneToMany` under JPA conditions. It is meant for genuine lifecycle-ownership relationships: when a child is detached from its parent, the child can be removed.
 
-Với many-to-many, một Tag bị gỡ khỏi Post A **không phải Tag “mồ côi”** vì có thể vẫn thuộc Post B hoặc tồn tại như một từ khóa danh mục chưa dùng đến.
+In many-to-many, a Tag removed from Post A **is not an "orphan" Tag** because it may still belong to Post B or exist as an unused catalog keyword.
 
-Ngay cả khi đã kiểm tra Tag hiện không gắn với Post nào, đó vẫn không tự động là quyền xóa Tag; Tag có thể nằm trong taxonomy được quản lý độc lập hoặc sẽ được dùng lại.
+Even after checking that a Tag is currently attached to no Posts, that still does not automatically grant permission to delete the Tag; the Tag may belong to an independently managed taxonomy or be reused later.
 
-## 9. Rủi ro không chỉ là mất dữ liệu: còn lỗi transaction
+## 9. The risk is not just data loss: also transaction failures
 
-Cấu hình cascade REMOVE sai có thể khiến nghiệp vụ xóa bình thường bị lỗi:
+Misconfigured REMOVE cascade can cause ordinary delete operations to fail:
 
 ```text
 Request: Delete Post 10
@@ -431,43 +431,43 @@ JPA: remove Post 10
 Cascade: remove Tag 21
     |
     v
-Database: Tag 21 còn được Post 11 tham chiếu
+Database: Tag 21 is still referenced by Post 11
     |
     v
 Foreign key violation
     |
     v
-Transaction rollback / API trả lỗi
+Transaction rollback / API returns error
 ```
 
-Ở đây có thể không mất Tag nhờ FK, nhưng yêu cầu xóa Post lại **không hoàn thành**. Người dùng nhìn thấy lỗi cho một hành động lẽ ra an toàn. Nghiêm trọng hơn, thao tác hỏng có thể xuất hiện muộn lúc flush hoặc commit, không xuất hiện ngay tại dòng `remove(post)`.
+Here Tag might not be lost thanks to the FK, yet the request to delete Post **fails to complete**. Users see an error for what should have been a safe action. Worse, the failure may surface late at flush or commit rather than right at the `remove(post)` line.
 
-Một vài hậu quả vận hành:
+Several operational consequences:
 
-- **Khó dự đoán phạm vi xóa:** người gọi tưởng xóa một bài viết nhưng provider phải xử lý nhiều entity.
-- **Lỗi khóa ngoại:** những Tag dùng chung ngăn toàn bộ transaction.
-- **Tốn SQL và thời gian:** cascade phải xử lý tập target lớn, có thể cần tải association.
-- **Tăng tranh chấp:** nhiều hàng được đánh dấu xóa, tăng khả năng lock conflict/deadlock tùy database.
-- **Độ ổn định API giảm:** thành công/thất bại của việc xóa một Post phụ thuộc các Post khác đang dùng cùng Tag.
-- **Rủi ro integrity khi schema yếu:** nếu FK thiếu hoặc có cascade database không đúng, dữ liệu liên quan có thể bị xóa ngoài phạm vi dự định.
+- **Unpredictable deletion scope:** callers expect to delete one post, yet the provider must process many entities.
+- **Foreign key errors:** shared Tags block the entire transaction.
+- **SQL and time overhead:** cascade must process a large target set and may need to load associations.
+- **Increased contention:** many rows marked for deletion increase lock conflicts/deadlocks depending on the database.
+- **Reduced API stability:** success/failure of deleting a Post depends on other Posts using the same Tag.
+- **Integrity risk on weak schemas:** if FKs are missing or DB cascades are misconfigured, related data can be deleted outside the intended scope.
 
-Đây là lý do nên coi thiết kế cascade như một phần của **quy tắc sở hữu dữ liệu**, không chỉ là một lựa chọn để giảm số lời gọi repository.
+This is why cascade design should be treated as part of **data ownership rules**, not merely a shortcut to save repository calls.
 
-## 10. Phân biệt `CascadeType.REMOVE`, xóa collection link và SQL `ON DELETE CASCADE`
+## 10. Distinguishing `CascadeType.REMOVE`, collection link removal, and SQL `ON DELETE CASCADE`
 
-Ba khái niệm dùng chữ “cascade” hoặc “delete” nhưng thuộc các tầng khác nhau.
+Three concepts use the word "cascade" or "delete" yet belong to different layers.
 
-| Cơ chế | Tầng | Ý nghĩa điển hình |
+| Mechanism | Layer | Typical meaning |
 |---|---|---|
-| `entityManager.remove(post)` | JPA entity lifecycle | Xóa entity Post. |
-| `post.tags.remove(tag)` | JPA collection mapping | Gỡ liên kết Post–Tag; provider xử lý bảng nối khi flush. |
-| `@ManyToMany(cascade = REMOVE)` | JPA lifecycle cascade | Yêu cầu remove **các entity Tag** được liên kết khi remove Post. |
-| `ON DELETE CASCADE` trên FK `post_tags.post_id` | Database FK action | Khi Post bị xóa, database xóa **các hàng post_tags** tham chiếu Post. |
-| `ON DELETE CASCADE` trên FK `post_tags.tag_id` | Database FK action | Khi Tag bị xóa, database xóa **các hàng post_tags** tham chiếu Tag. |
+| `entityManager.remove(post)` | JPA entity lifecycle | Deletes the Post entity. |
+| `post.tags.remove(tag)` | JPA collection mapping | Unlinks Post–Tag; provider handles join table on flush. |
+| `@ManyToMany(cascade = REMOVE)` | JPA lifecycle cascade | Requests removing **linked Tag entities** when Post is removed. |
+| `ON DELETE CASCADE` on FK `post_tags.post_id` | Database FK action | When Post is deleted, the database deletes **`post_tags` rows** referencing Post. |
+| `ON DELETE CASCADE` on FK `post_tags.tag_id` | Database FK action | When Tag is deleted, the database deletes **`post_tags` rows** referencing Tag. |
 
-**`ON DELETE CASCADE` từ bảng nối tới entity cha không đồng nghĩa với JPA `CascadeType.REMOVE` từ Post sang Tag.**
+**`ON DELETE CASCADE` from the join table to a parent entity does not equate to JPA `CascadeType.REMOVE` from Post to Tag.**
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE post_tags (
@@ -479,15 +479,15 @@ CREATE TABLE post_tags (
 );
 ```
 
-Nếu xóa `posts.id = 10` bằng SQL, database sẽ xóa các hàng `post_tags` có `post_id = 10` theo FK action. **Nó không tự xóa bản ghi trong `tags`.**
+If `posts.id = 10` is deleted via SQL, the database deletes `post_tags` rows with `post_id = 10` per the FK action. **It does not automatically delete records in `tags`.**
 
-Nếu xóa `tags.id = 21` bằng SQL, database sẽ xóa các hàng `post_tags` có `tag_id = 21`; các Post vẫn tồn tại. Dù thế, những liên kết tới Tag 21 bị mất, nên việc xóa Tag vẫn là hành động cần quyền và chính sách riêng.
+If `tags.id = 21` is deleted via SQL, the database deletes `post_tags` rows with `tag_id = 21`; the Posts remain. Even so, links to Tag 21 are lost, so deleting a Tag still requires dedicated permissions and policies.
 
-Trong JPA, có provider-specific mapping liên quan database cascade như Hibernate `@OnDelete`, nhưng không được nhầm nó với `CascadeType.REMOVE`. Cần hiểu annotation được đặt ở đâu, FK nào thực sự có `ON DELETE` và persistence context có đang giữ dữ liệu đã trở nên cũ sau thao tác database-level hay không.
+In JPA, provider-specific mappings exist for database cascades such as Hibernate `@OnDelete`, which must not be confused with `CascadeType.REMOVE`. Understand where annotations are placed, which FKs actually have `ON DELETE`, and whether the persistence context holds stale data after database-level operations.
 
-## 11. Quyền sở hữu association không phải quyền sở hữu target entity
+## 11. Association ownership is not target-entity ownership
 
-Trong quan hệ hai chiều:
+In a bidirectional relationship:
 
 ```java
 // Post.java
@@ -506,20 +506,20 @@ private Set<Tag> tags = new HashSet<>();
 private Set<Post> posts = new HashSet<>();
 ```
 
-Ta gọi Post là **owning side**, nhưng cần hiểu chính xác:
+We call Post the **owning side**, yet we must understand precisely:
 
-- **Owning side của association**: phía định nghĩa việc ghi hàng trong bảng nối.
-- **Owner vòng đời của entity**: đối tượng nào chịu trách nhiệm tạo/xóa sự tồn tại của entity khác theo nghiệp vụ.
+- **Owning side of the association**: the side defining writes to join table rows.
+- **Lifecycle owner of the entity**: which object is responsible for creating/deleting the existence of another entity in the business domain.
 
-Hai khái niệm **khác nhau**.
+These two concepts are **different**.
 
-Post sở hữu việc thêm/gỡ Tag **khỏi Post này**, nhưng Tag là entity được các Post khác chia sẻ. Do đó “Post là owning side” **không** phải lý do để khai `CascadeType.REMOVE` đối với Tag.
+Post owns adding/removing Tags **from this Post**, while Tag is an entity shared across other Posts. Therefore, "Post is the owning side" is **not** a reason to declare `CascadeType.REMOVE` toward Tag.
 
-Điểm này giải thích một sai lầm thường gặp: người mới thấy “owning side” rồi tưởng phải dùng `cascade = ALL` để JPA “sở hữu luôn Tag”. Thực tế ownership của FK/join table không quyết định việc entity đích nên bị xóa.
+This point explains a common mistake: beginners see "owning side" and assume they must use `cascade = ALL` so JPA "owns Tag too". In reality, FK/join table ownership does not determine whether the target entity should be deleted.
 
-## 12. Cách gỡ một Tag an toàn với collection
+## 12. How to safely unlink a Tag with collections
 
-Với quan hệ một chiều Post → Tags, trong transaction:
+With a unidirectional Post → Tags relationship, inside a transaction:
 
 ```java
 @Transactional
@@ -532,22 +532,22 @@ public void removeTagFromPost(Long postId, Long tagId) {
     }
 
     post.getTags().remove(tag);
-    // Không gọi entityManager.remove(tag).
+    // Do not call entityManager.remove(tag).
 }
 ```
 
-Về ý nghĩa, thay đổi cần lưu:
+Semantically, the change to persist is:
 
 ```sql
 DELETE FROM post_tags
 WHERE post_id = ? AND tag_id = ?;
 ```
 
-SQL chính xác provider tạo phụ thuộc collection type và mapping. Ví dụ, với một số kiểu `List`/bag trong Hibernate, thay đổi collection có thể dẫn tới xóa/chèn lại nhiều hàng bảng nối; không hứa nó luôn là đúng một câu DELETE. Nhưng **đối tượng nghiệp vụ cần thay đổi vẫn là liên kết**, không phải hàng Tag.
+The exact SQL generated by the provider depends on collection type and mapping. For instance, with some `List`/bag types in Hibernate, collection changes can cause deleting/re-inserting multiple join table rows; there is no guarantee it is always a single DELETE statement. Yet **the business object being modified is still the link**, not the Tag row.
 
-### Dùng helper methods để bảo vệ ý nghĩa nghiệp vụ
+### Using helper methods to protect business intent
 
-Thay vì trả collection mutable cho mọi nơi:
+Instead of exposing a mutable collection everywhere:
 
 ```java
 public void addTag(Tag tag) {
@@ -561,17 +561,17 @@ public void removeTag(Tag tag) {
 }
 ```
 
-Ở đây `Objects` thuộc `java.util.Objects`. Với quan hệ hai chiều, helper nên đồng bộ collection ở cả hai phía trong memory (phần tiếp theo). Tránh method mang tên `deleteTag` khi thực ra chỉ gỡ liên kết; tên `removeTagFromPost` hoặc `unlinkTag` làm rõ phạm vi thay đổi.
+Here `Objects` belongs to `java.util.Objects`. For bidirectional relationships, helpers should synchronize collections on both sides in memory (next section). Avoid naming a method `deleteTag` when it actually only detaches a link; names like `removeTagFromPost` or `unlinkTag` clarify the scope of change.
 
-### Cẩn thận với `Set` và equality
+### Be careful with `Set` and equality
 
-`Set<Tag>` dùng `equals`/`hashCode` của Tag. Nếu entity dùng ID được database sinh và `hashCode` thay đổi sau khi persist, việc thêm/xóa khỏi HashSet có thể gặp vấn đề. Cần có chiến lược equality ổn định phù hợp với entity/proxy, hoặc dùng cách quản lý collection và truy vấn theo ID hợp lý.
+`Set<Tag>` uses Tag's `equals`/`hashCode`. If the entity uses database-generated IDs and `hashCode` changes after persist, adding/removing from a `HashSet` can fail. A stable equality strategy suitable for entities/proxies is needed, or appropriate ID-based collection management and queries.
 
-Không nên giải quyết vấn đề `remove` không tìm thấy phần tử bằng cách thêm `CascadeType.REMOVE`; đó là hai cơ chế hoàn toàn khác nhau.
+Do not try to solve `remove` failing to find an element by adding `CascadeType.REMOVE`; those are two completely different mechanisms.
 
-## 13. Đồng bộ hai phía trong quan hệ hai chiều
+## 13. Synchronizing both sides in a bidirectional relationship
 
-Nếu Tag có collection `posts`:
+If Tag has a `posts` collection:
 
 ```java
 // Post.java
@@ -610,27 +610,27 @@ void removePostInternal(Post post) {
 }
 ```
 
-Hai helper nội bộ trên Tag **không gọi ngược** `post.addTag`/`post.removeTag` nên tránh vòng lặp đệ quy. Chúng dùng cùng các entity trong một mô hình hai chiều; ví dụ code được lược bớt `@Id`, constructor và import để tập trung vào đồng bộ liên kết.
+The two internal helpers on Tag **do not call back** into `post.addTag`/`post.removeTag`, avoiding recursive loops. They are used across the same entities in a bidirectional model; the code examples omit `@Id`, constructors, and imports to focus on link synchronization.
 
-Khi muốn gỡ tag:
+When wanting to remove a tag:
 
 ```java
 post.removeTag(tag);
 ```
 
-điều này:
+this:
 
-1. Gỡ Tag khỏi `post.tags` ở owning side, giúp JPA có metadata để đồng bộ join table.
-2. Gỡ Post khỏi `tag.posts` ở inverse side, giúp object graph trong memory nhất quán.
-3. **Không** đánh dấu Post hoặc Tag bị xóa.
+1. Removes Tag from `post.tags` on the owning side, giving JPA metadata to synchronize the join table.
+2. Removes Post from `tag.posts` on the inverse side, keeping the in-memory object graph consistent.
+3. **Does not** mark Post or Tag for deletion.
 
-Chỉ sửa `tag.posts.remove(post)` trên inverse side có thể không cập nhật bảng nối như mong đợi, vì owning side là `Post.tags`. Một hệ thống nên thống nhất cách gọi helper để tránh các đoạn code sửa collection tùy ý.
+Modifying only `tag.posts.remove(post)` on the inverse side may fail to update the join table as intended, because the owning side is `Post.tags`. A system should standardize helper calls to prevent arbitrary collection mutations.
 
-## 14. Xóa toàn bộ Post mà vẫn giữ Tag
+## 14. Deleting an entire Post while keeping Tags
 
-Đây là thao tác phức tạp hơn gỡ một Tag, vì Post biến mất. Mục tiêu vẫn là: xóa các liên kết của Post, rồi xóa Post; giữ các Tag.
+This is more complex than removing a single Tag, because the Post itself disappears. The goal remains: delete the Post's links, then delete the Post; keep the Tags.
 
-Một service có thể diễn đạt:
+A service can express this as:
 
 ```java
 @Transactional
@@ -640,8 +640,8 @@ public void deletePost(Long postId) {
         return;
     }
 
-    // Không có cascade REMOVE từ Post sang Tag.
-    // Với mapping hai chiều, có thể dùng helper để đồng bộ bộ nhớ.
+    // No cascade REMOVE from Post to Tag.
+    // With bidirectional mapping, helpers can synchronize memory.
     for (Tag tag : new HashSet<>(post.getTags())) {
         post.removeTag(tag);
     }
@@ -650,9 +650,9 @@ public void deletePost(Long postId) {
 }
 ```
 
-Trong ví dụ này, giả định `Post.removeTag` đồng bộ cả hai phía như phần trên, và `Post`/`Tag` dùng mapping không có `CascadeType.REMOVE`. Nếu chỉ dùng quan hệ một chiều, có thể xóa liên kết từ owning collection mà không cần cập nhật `tag.posts`.
+This example assumes `Post.removeTag` synchronizes both sides as shown above, and `Post`/`Tag` use mappings without `CascadeType.REMOVE`. If using only a unidirectional relationship, links can be removed from the owning collection without needing to update `tag.posts`.
 
-Về ý nghĩa SQL:
+Semantically in SQL:
 
 ```sql
 DELETE FROM post_tags
@@ -662,11 +662,11 @@ DELETE FROM posts
 WHERE id = :postId;
 ```
 
-JPA provider có thể quản lý việc xóa hàng nối khi entity nguồn bị remove; thao tác clear collection tường minh không phải yêu cầu bất biến với mọi mapping. Ở mô hình hai chiều, đồng bộ collection giúp tránh trạng thái Java stale; khi cần bảo đảm delete hoạt động với schema cụ thể và khối lượng lớn, hãy thiết kế thao tác cleanup đúng owning side và kiểm chứng ràng buộc FK ở môi trường thực tế.
+The JPA provider can handle deleting join rows when the source entity is removed; explicitly clearing the collection is not an invariant requirement for every mapping. In a bidirectional model, synchronizing collections prevents stale Java state; when guaranteeing deletes work with specific schemas and high volume, design cleanup properly on the owning side and verify FK constraints in a real environment.
 
-Điểm không đổi là **không xóa Tag chỉ vì xóa Post**.
+The invariant is **do not delete Tags simply because a Post is deleted**.
 
-### Vì sao dùng bản sao của collection trong vòng lặp?
+### Why use a copy of the collection in the loop?
 
 ```java
 for (Tag tag : new HashSet<>(post.getTags())) {
@@ -674,21 +674,21 @@ for (Tag tag : new HashSet<>(post.getTags())) {
 }
 ```
 
-Helper `removeTag` thay đổi chính `post.tags`. Nếu đang lặp trực tiếp trên collection đó rồi xóa phần tử, Java có thể phát sinh `ConcurrentModificationException`. Tạo bản sao giúp duyệt an toàn khi xóa liên kết thông qua helper.
+The `removeTag` helper modifies `post.tags` itself. Iterating directly over that collection while removing elements can throw `ConcurrentModificationException` in Java. Creating a copy enables safe iteration while removing links via the helper.
 
-Nếu collection có hàng trăm nghìn phần tử, tải toàn bộ để vòng lặp có thể không hiệu quả. Lúc đó cần chiến lược bulk cleanup tại database hoặc thiết kế bảng liên kết thành entity riêng, kèm quản lý persistence context phù hợp.
+If a collection has hundreds of thousands of elements, loading everything to loop over it can be inefficient. In that case, a database bulk cleanup strategy or modeling the join table as a separate entity—with appropriate persistence context management—is needed.
 
-## 15. Khi nào thực sự được xóa Tag?
+## 15. When is it actually valid to delete a Tag?
 
-Tag là một entity độc lập, vì vậy xóa Tag nên là một **use case riêng** có chính sách rõ ràng. Ví dụ:
+Tag is an independent entity, so deleting a Tag should be a **separate use case** with clear policies. For example:
 
-- Chỉ admin quản lý taxonomy mới có quyền xóa Tag.
-- Không cho xóa Tag nếu còn Post tham chiếu.
-- Hoặc cho phép xóa Tag và chủ động gỡ tất cả liên kết khỏi Post.
-- Cần log/audit riêng về việc xóa Tag.
-- Có thể dùng trạng thái `active=false` để không cho gắn mới mà giữ lịch sử.
+- Only taxonomy administrators have permission to delete a Tag.
+- Disallow deleting a Tag if any Post still references it.
+- Or allow deleting a Tag while proactively detaching all links from Posts.
+- Require dedicated audit logging for Tag deletion.
+- Possibly use an `active=false` flag to prevent new attachments while preserving history.
 
-Ví dụ chặn xóa nếu còn Post tham chiếu:
+Example blocking deletion if Posts still reference it:
 
 ```java
 @Transactional
@@ -713,13 +713,13 @@ public void deleteUnusedTag(Long tagId) {
 }
 ```
 
-Truy vấn kiểm tra ở trên **không tự chống race condition**: một transaction khác có thể liên kết Tag ngay sau khi kiểm tra. Ràng buộc foreign key không cascade, transaction isolation/lock và chiến lược xử lý vi phạm constraint vẫn cần được xem xét theo ứng dụng.
+The check query above **does not prevent race conditions on its own**: another transaction could link the Tag immediately after the check. Non-cascading foreign key constraints, transaction isolation/locking, and constraint-violation handling strategies still must be considered for the application.
 
-Với trường hợp có chính sách cho phép xóa tag đang dùng, thao tác phải chủ động làm rõ tác động đến **tất cả** Post tham chiếu và update chúng đúng cách, không lợi dụng cascade REMOVE từ một Post bất kỳ.
+When policy permits deleting a tag currently in use, the operation must explicitly account for the impact on **all** referencing Posts and update them properly, rather than exploiting cascade REMOVE from an arbitrary Post.
 
-## 16. Nguy cơ đặc biệt trong `User ↔ Role`
+## 16. Special danger in `User ↔ Role`
 
-Ánh xạ many-to-many quyền thường gặp:
+A common authorization many-to-many mapping:
 
 ```java
 @Entity
@@ -752,23 +752,23 @@ public class Role {
 }
 ```
 
-Khi xóa User:
+When deleting a User:
 
-- Xóa hàng `users` của user.
-- Xóa liên kết trong `user_roles` của user.
-- Giữ nguyên các Role `ADMIN`, `EDITOR`, `VIEWER` vì các role là danh mục toàn hệ thống.
+- Delete the user's `users` row.
+- Delete the user's links in `user_roles`.
+- Keep the `ADMIN`, `EDITOR`, and `VIEWER` Roles intact because roles are system-wide catalog data.
 
-Nếu dùng `@ManyToMany(cascade = CascadeType.ALL)`, thao tác xóa một User có thể cố xóa Role; những User khác đang giữ Role đó sẽ bị ảnh hưởng hoặc transaction lỗi.
+If `@ManyToMany(cascade = CascadeType.ALL)` is used, deleting one User can try to delete Roles; other Users holding those Roles will be affected or the transaction will fail.
 
-Vì đây là dữ liệu **phân quyền**, ảnh hưởng có thể nghiêm trọng hơn mất tag hiển thị: làm sai hệ thống quyền hoặc khiến nghiệp vụ quản lý user không hoạt động.
+Because this is **authorization data**, the impact can be far more severe than losing display tags: corrupting the permission system or breaking user management workflows.
 
-**Không dùng cascade remove cho Role dùng chung.** Hãy xem Role là entity do một luồng quản trị riêng quản lý. Việc thu hồi Role của User chỉ là gỡ một hàng trong `user_roles`.
+**Do not use cascade remove for shared Roles.** Treat Role as an entity managed by a separate administrative flow. Revoking a Role from a User is simply removing a row in `user_roles`.
 
-## 17. Rủi ro với Student–Course và Product–Category
+## 17. Risks with Student–Course and Product–Category
 
 ### Student–Course
 
-Một sinh viên đăng ký nhiều khóa học; một khóa học có nhiều sinh viên.
+A student enrolls in multiple courses; a course has multiple students.
 
 ```java
 @ManyToMany
@@ -780,76 +780,76 @@ Một sinh viên đăng ký nhiều khóa học; một khóa học có nhiều s
 private Set<Course> courses = new HashSet<>();
 ```
 
-Xóa Student chỉ nên xóa enrollment/link của student theo chính sách lưu trữ. Nó **không** được xóa Course vì Course còn phục vụ nhiều Student khác.
+Deleting a Student should only remove that student's enrollments/links according to retention policy. It must **not** delete Courses because Courses serve many other Students.
 
-Nếu enrollment có `enrolledAt`, `grade` hoặc `status`, nên cân nhắc entity liên kết riêng (phần sau), vì quan hệ cần vòng đời và dữ liệu nghiệp vụ riêng.
+If enrollment has `enrolledAt`, `grade`, or `status`, consider a dedicated association entity (later section), since the relationship needs its own lifecycle and business data.
 
 ### Product–Category
 
-Một sản phẩm thuộc nhiều danh mục; một danh mục chứa nhiều sản phẩm. Xóa Product không nên xóa Category `Laptops`, vì danh mục này được nhiều sản phẩm dùng.
+A product belongs to multiple categories; a category contains multiple products. Deleting a Product should not delete the `Laptops` Category, because that category is used by many products.
 
-Một rủi ro ngược cũng tồn tại: xóa Category mà cấu hình cascade remove tới Product có thể cố xóa **mọi sản phẩm trong danh mục**. Điều này có thể gây thiệt hại rất lớn nếu Category có số lượng sản phẩm lớn.
+The reverse risk also exists: deleting a Category with cascade remove to Product could try to delete **every product in the category**. That can cause massive damage if a Category holds a large number of products.
 
-Những ví dụ trên cho thấy hai phía many-to-many thường đều **độc lập về danh tính và vòng đời**. Đó là lý do `REMOVE` thường không phù hợp.
+These examples show that both sides of a many-to-many relationship typically have **independent identities and lifecycles**. That is why `REMOVE` is generally inappropriate.
 
-## 18. `CascadeType.PERSIST` hoặc `MERGE` có thể dùng không?
+## 18. Can `CascadeType.PERSIST` or `MERGE` be used?
 
-Không phải tất cả cascade type đều nguy hiểm như `REMOVE`. Ví dụ:
+Not all cascade types are as dangerous as `REMOVE`. For example:
 
 ```java
 @ManyToMany(cascade = {CascadeType.PERSIST, CascadeType.MERGE})
 private Set<Tag> tags = new HashSet<>();
 ```
 
-Cấu hình trên **không chứa REMOVE**, nên khi remove Post, JPA không được yêu cầu cascade thao tác remove tới Tag chỉ vì cấu hình này.
+This configuration **does not contain REMOVE**, so when removing a Post, JPA is not told to cascade remove to Tag by this setting.
 
-Nhưng vẫn cần đánh giá:
+Still, it must be evaluated carefully:
 
-- `PERSIST` có thể hợp lý khi entity nguồn và entity đích luôn được tạo mới cùng nhau trong một workflow. Với **Tag dùng chung** đã tồn tại hoặc detached, cascade persist có thể gây lỗi về trạng thái entity hoặc tạo trùng danh mục nếu code không lookup target trước.
-- `MERGE` có thể lan truyền merge vào trạng thái của các Tag được tham chiếu. Nếu mục tiêu chỉ là gắn Tag có sẵn mà không sửa Tag, lan truyền merge có thể gây tác động không mong muốn, nhất là với graph detached hoặc dữ liệu stale.
-- `REFRESH` hoặc `DETACH` cũng có thể có chi phí/tác động vòng đời ngoài ý đồ.
-- `ALL` gom tất cả những hành vi trên, **bao gồm REMOVE**.
+- `PERSIST` can make sense when source and target entities are always created fresh together in one workflow. With **shared Tags** that already exist or are detached, cascade persist can cause entity-state errors or duplicate catalog entries if code does not look up the target first.
+- `MERGE` can propagate merge into the state of referenced Tags. If the goal is merely to attach an existing Tag without editing the Tag, propagating merge can have unintended side effects, especially with detached graphs or stale data.
+- `REFRESH` or `DETACH` can also have unintended lifecycle costs/effects.
+- `ALL` bundles all of these behaviors together, **including REMOVE**.
 
-Với Post–Tag dùng chung, một phương án dễ hiểu là **không cascade gì cả**, tìm hoặc quản lý Tag riêng rồi gắn nó vào Post. Khi nghiệp vụ có lý do rõ để cascade `PERSIST`/`MERGE`, cấu hình nên chỉ gồm đúng những loại được phép.
+For shared Post–Tag, a clear option is **no cascade at all**: look up or manage Tags separately and attach them to Post. When the business has a clear reason to cascade `PERSIST`/`MERGE`, configure only the exact permitted types.
 
-Không có nguyên tắc “mọi many-to-many đều phải có PERSIST” hay “mọi many-to-many đều cấm MERGE”. Quyết định phải xuất phát từ vòng đời của entity đích, trạng thái managed/detached và quy tắc cập nhật nghiệp vụ.
+There is no rule that "every many-to-many must have PERSIST" or "every many-to-many forbids MERGE". The decision must come from the target entity's lifecycle, managed/detached states, and business update rules.
 
-## 19. Vì sao `CascadeType.ALL` thường bị thêm nhầm?
+## 19. Why is `CascadeType.ALL` often added by mistake?
 
-Có ba động cơ hay gặp:
+Three common motivations:
 
-**Lý do 1: Muốn lưu Post và Tag bằng một lời gọi.**
+**Reason 1: Wanting to save Post and Tag in a single call.**
 
 ```java
 post.getTags().add(new Tag("Java"));
 postRepository.save(post);
 ```
 
-Lập trình viên thêm `ALL` để “lưu cả Tag”. Nhưng Tag thường là danh mục dùng chung, cần tìm theo khóa duy nhất trước khi tạo. Sau đó code giữ lại `ALL` và quên rằng delete Post cũng cascade REMOVE.
+Developers add `ALL` to "save the Tag too". However, Tag is usually a shared catalog entity that needs to be looked up by unique key before creation. Later the code keeps `ALL` and forgets that deleting Post also cascades REMOVE.
 
-**Lý do 2: Sao chép cấu hình từ `@OneToMany`.**
+**Reason 2: Copying configuration from `@OneToMany`.**
 
-Một Order sở hữu OrderLine có thể phù hợp với `cascade = ALL, orphanRemoval = true`. Sao chép tư duy đó sang Post–Tag là đánh đồng **child thuộc sở hữu riêng** với **target dùng chung**.
+An Order owning OrderLines can legitimately use `cascade = ALL, orphanRemoval = true`. Copying that mindset to Post–Tag equates an **exclusively owned child** with a **shared target**.
 
-**Lý do 3: Gặp lỗi join table khi xóa.**
+**Reason 3: Hitting join table errors on delete.**
 
-Thay vì xác định owning side, sync collection và foreign key, lập trình viên thử `cascade = ALL` như một cách “để JPA dọn hết”. Điều này có thể che triệu chứng trước mắt nhưng mở ra nguy cơ xóa entity chia sẻ.
+Instead of sorting out the owning side, collection sync, and foreign keys, developers try `cascade = ALL` as a way "for JPA to clean everything up". This can mask the immediate symptom while opening the door to deleting shared entities.
 
-Biện pháp tốt hơn là xác định **chính xác hàng nào cần xóa** và **ai có quyền xóa nó** trước khi đặt cascade.
+A better measure is to identify **exactly which rows need deletion** and **who is allowed to delete them** before configuring any cascade.
 
-## 20. Xóa entity đích và dữ liệu bảng nối: chọn chính sách
+## 20. Deleting the target entity and join table data: choosing a policy
 
-Khi một người quản trị muốn xóa Tag 21, có ít nhất ba chính sách:
+When an administrator wants to delete Tag 21, there are at least three policies:
 
-### Chính sách A: cấm xóa Tag đang sử dụng
+### Policy A: forbid deleting a Tag in use
 
-Giữ foreign key không cascade và kiểm tra số Post tham chiếu. Nếu còn liên kết, trả lỗi nghiệp vụ. Với constraint FK, database sẽ bảo vệ trường hợp kiểm tra bị race.
+Keep non-cascading foreign keys and check the count of referencing Posts. If links remain, return a business error. With FK constraints, the database protects against races during the check.
 
-Đây thường là chính sách đơn giản, an toàn cho danh mục quan trọng.
+This is usually the simplest, safest policy for important catalog items.
 
-### Chính sách B: cho xóa Tag sau khi gỡ mọi liên kết
+### Policy B: allow deleting a Tag after detaching all links
 
-Service chủ động gỡ Tag khỏi các Post ở owning side, rồi remove Tag:
+The service actively removes the Tag from Posts on the owning side, then removes the Tag:
 
 ```java
 @Transactional
@@ -874,22 +874,22 @@ public void deleteTagEverywhere(Long tagId) {
 }
 ```
 
-Cách này minh họa ý nghĩa nghiệp vụ, nhưng có thể tải rất nhiều Post, sinh nhiều SQL và cần xử lý concurrency. Với dữ liệu lớn, một chiến lược bulk cleanup phù hợp có thể tốt hơn. Nếu dùng bidirectional helper, phải đảm bảo `post.removeTag` đồng bộ hai phía như đã thiết kế.
+This illustrates the business intent, yet it can load many Posts, emit many SQL statements, and require concurrency handling. At large scale, a proper bulk cleanup strategy may be better. If using bidirectional helpers, ensure `post.removeTag` synchronizes both sides as designed.
 
-### Chính sách C: không xóa vật lý, chỉ ngừng sử dụng Tag
+### Policy C: do not hard-delete; merely deactivate the Tag
 
 ```java
 @Column(name = "active", nullable = false)
 private boolean active = true;
 ```
 
-Khi người quản trị vô hiệu hóa Tag, dữ liệu liên kết lịch sử vẫn tồn tại. Cần bảo đảm nghiệp vụ tạo liên kết mới không dùng Tag inactive và truy vấn hiển thị lọc đúng.
+When an administrator deactivates a Tag, historical link data stays intact. Ensure business logic prevents attaching inactive Tags to new links and display queries filter appropriately.
 
-Soft delete có nhược điểm riêng: unique constraints, truy vấn mặc định và chính sách lưu trữ lịch sử. Nhưng nó có thể phù hợp với hệ thống cần bảo toàn lịch sử sử dụng danh mục.
+Soft delete has its own trade-offs: unique constraints, default queries, and history retention policies. Yet it can fit systems that must preserve catalog usage history.
 
-## 21. Lưu ý về JPQL bulk DELETE và native SQL
+## 21. Notes on JPQL bulk DELETE and native SQL
 
-Một đoạn code có thể cố xóa hàng trực tiếp:
+Code may attempt to delete rows directly:
 
 ```java
 entityManager.createQuery(
@@ -899,9 +899,9 @@ entityManager.createQuery(
 .executeUpdate();
 ```
 
-**Bulk JPQL DELETE không thực thi theo cùng cơ chế `EntityManager.remove` từng entity**, thường bỏ qua lifecycle callback/cascade của entity và không tự đồng bộ toàn bộ trạng thái các managed instance đã có. Nếu bảng nối còn FK tham chiếu Tag, thao tác có thể bị database từ chối.
+**Bulk JPQL DELETE does not execute with the same mechanism as per-entity `EntityManager.remove`**, typically bypassing entity lifecycle callbacks/cascades and not automatically synchronizing all state of already loaded managed instances. If the join table still has an FK referencing Tag, the operation may be rejected by the database.
 
-Đặc biệt, JPQL bulk delete chuẩn áp dụng trên entity, không phải một câu SQL tùy ý cho bảng nối `post_tags` không được ánh xạ thành entity. Nếu cần xóa bản ghi join table bằng native SQL:
+Specifically, standard JPQL bulk delete applies to entities, not arbitrary SQL against an unmapped `post_tags` join table. If deleting join table records via native SQL is needed:
 
 ```java
 entityManager.createNativeQuery(
@@ -911,35 +911,35 @@ entityManager.createNativeQuery(
 .executeUpdate();
 ```
 
-cần tự kiểm soát:
+you must manually control:
 
-- Transaction boundary và thứ tự xóa liên kết/entity.
-- Quyền xóa tất cả liên kết đang sử dụng Tag.
-- Persistence context: những collection `Post.tags` đã được tải có thể bị **stale** sau native SQL.
-- Cache cấp hai và chiến lược invalidation nếu ứng dụng có cấu hình cache.
-- Concurrency và ràng buộc foreign key.
+- Transaction boundaries and deletion order of links vs. entities.
+- Authorization to delete all links using the Tag.
+- Persistence context: already loaded `Post.tags` collections can become **stale** after native SQL.
+- Second-level cache and invalidation strategies if caching is configured.
+- Concurrency and foreign key constraints.
 
-Có thể cần `flush()` trước thao tác bulk để đồng bộ các thay đổi đang pending, sau đó `clear()` hoặc reload những entity bị ảnh hưởng. Tuy nhiên `clear()` sẽ detach tất cả managed entities trong context; không sử dụng tùy tiện nếu cùng transaction vẫn cần thao tác trên chúng.
+You may need to `flush()` pending changes before a bulk operation, then `clear()` or reload affected entities. However, `clear()` detaches all managed entities in the context; do not use it carelessly if the same transaction still needs to operate on them.
 
-**Không dùng bulk DELETE chỉ để tránh nghĩ về cascade.** Bulk DML là công cụ hiệu năng và xử lý dữ liệu; nó mang nghĩa vụ bảo toàn consistency ở tầng ứng dụng.
+**Do not use bulk DELETE merely to avoid thinking about cascades.** Bulk DML is a performance and data-processing tool; it carries the responsibility of preserving consistency at the application layer.
 
-## 22. Khi quan hệ có thuộc tính riêng: tạo entity bảng nối
+## 22. When a relationship has its own attributes: create a join-table entity
 
-Một bảng nối ban đầu đơn giản:
+A join table that starts simple:
 
 ```text
 student_courses(student_id, course_id)
 ```
 
-sau đó cần thêm:
+later needs:
 
-- Ngày ghi danh `enrolled_at`.
-- Trạng thái `ACTIVE` / `CANCELLED`.
-- Người phê duyệt và điểm số.
-- Lịch sử thay đổi quyền đăng ký.
-- Khả năng truy cập từng lần ghi danh qua API.
+- Enrollment date `enrolled_at`.
+- Status `ACTIVE` / `CANCELLED`.
+- Approver and grade.
+- History of enrollment permission changes.
+- Ability to access each enrollment via API.
 
-Lúc này quan hệ không còn chỉ là một cặp ID không có hành vi. Có thể mô hình hóa bằng **association entity** `Enrollment`:
+At this point the relationship is no longer just a behaviorless ID pair. It can be modeled with an **association entity** `Enrollment`:
 
 ```sql
 CREATE TABLE enrollments (
@@ -952,7 +952,7 @@ CREATE TABLE enrollments (
 );
 ```
 
-Nếu cho phép một sinh viên ghi danh nhiều lần vào cùng khóa học, phải thay quy tắc uniqueness theo từng lần/đợt; ở đây giả định chỉ có một bản ghi enrollment cho mỗi cặp.
+If a student is allowed to enroll multiple times in the same course, adjust the uniqueness rule per attempt/term; here we assume one enrollment record per pair.
 
 Mapping:
 
@@ -997,9 +997,9 @@ public class Enrollment {
 }
 ```
 
-Bây giờ việc xóa Enrollment có nghĩa **xóa một bản ghi tham gia khóa học**, không xóa Student hay Course. Không cấu hình `CascadeType.REMOVE` trên `Enrollment.student` hoặc `Enrollment.course` khi hai entity kia sống độc lập.
+Now deleting Enrollment means **deleting a course participation record**, not deleting Student or Course. Do not configure `CascadeType.REMOVE` on `Enrollment.student` or `Enrollment.course` when those two entities live independently.
 
-### Xóa association entity
+### Deleting an association entity
 
 ```java
 @Transactional
@@ -1015,11 +1015,11 @@ public void cancelEnrollment(Long enrollmentId) {
 }
 ```
 
-Chỉ hàng `enrollments` tương ứng bị đánh dấu xóa; Student và Course vẫn tồn tại.
+Only the corresponding `enrollments` row is marked for deletion; Student and Course remain intact.
 
-### Cascade từ owner tới link entity có thể hợp lý
+### Cascade from owner to link entity can make sense
 
-Nếu nghiệp vụ cho phép một `Student` sở hữu các bản ghi enrollment của chính mình, có thể cân nhắc:
+If business rules allow a `Student` to own its own enrollment records, you might consider:
 
 ```java
 @OneToMany(
@@ -1029,13 +1029,13 @@ Nếu nghiệp vụ cho phép một `Student` sở hữu các bản ghi enrollme
 private List<Enrollment> enrollments = new ArrayList<>();
 ```
 
-Tuy nhiên `Enrollment` có liên kết với Course; khi xóa Student, cascade REMOVE chỉ phải đi từ Student tới **Enrollment**, không từ Enrollment tới Course. Việc cho phép xóa toàn bộ Enrollment khi xóa Student cần được xác định từ nghiệp vụ (ví dụ lưu lịch sử học tập có thể không cho xóa).
+However, `Enrollment` links to Course; when deleting a Student, cascade REMOVE must only go from Student to **Enrollment**, not from Enrollment to Course. Whether deleting all Enrollments when deleting a Student is permitted must come from the business domain (e.g., academic history retention may forbid deleting them).
 
-Thiết kế **hai quan hệ many-to-one tới link entity** làm ranh giới vòng đời rõ hơn nhiều so với cascade REMOVE trực tiếp trên `@ManyToMany Student.courses`.
+Designing **two many-to-one relationships to a link entity** makes lifecycle boundaries much clearer than cascading REMOVE directly across `@ManyToMany Student.courses`.
 
-## 23. Bảng nối có khóa ghép: giữ riêng danh tính liên kết
+## 23. Join table with composite key: keeping link identity distinct
 
-Association entity không bắt buộc có surrogate ID. Nếu một cặp `(student_id, course_id)` chính là identity ổn định, có thể dùng composite PK:
+An association entity does not have to use a surrogate ID. If a `(student_id, course_id)` pair is the stable identity, a composite PK can be used:
 
 ```java
 @Embeddable
@@ -1065,7 +1065,7 @@ public class EnrollmentId implements java.io.Serializable {
 }
 ```
 
-Và:
+And:
 
 ```java
 @Entity
@@ -1089,13 +1089,13 @@ public class Enrollment {
 }
 ```
 
-Đây là **biến thể thay thế** cho `Enrollment` với surrogate ID ở phần trước; không đưa cả hai class trùng tên vào cùng một package. Với phiên bản composite PK, cần khai báo đúng các cột và constraint ở schema, và ID thường được lấy từ các entity đích đã có định danh. `@MapsId` giúp đồng bộ phần khóa ghép với quan hệ tương ứng.
+This is an **alternative variant** to `Enrollment` with a surrogate ID in the previous section; do not place two classes with the same name in the same package. With the composite PK version, declare the proper columns and constraints in the schema, and IDs are normally obtained from already-identified target entities. `@MapsId` keeps composite key components synchronized with the corresponding relationships.
 
-Điểm rút ra: dù dùng một hay nhiều cột để định danh **liên kết**, việc xóa Enrollment vẫn không nên xóa Student hoặc Course.
+Takeaway: whether one column or multiple columns identify the **link**, deleting Enrollment still must not delete Student or Course.
 
-## 24. Rủi ro dữ liệu lớn: tải và xóa hàng loạt
+## 24. High-volume data risks: bulk loading and deletion
 
-Giả sử một Tag được gắn cho 500.000 Post. Khi xóa Tag, phương án gọi:
+Suppose a Tag is attached to 500,000 Posts. When deleting the Tag, calling:
 
 ```java
 for (Post post : tag.getPosts()) {
@@ -1103,59 +1103,59 @@ for (Post post : tag.getPosts()) {
 }
 ```
 
-có thể buộc ORM khởi tạo một collection rất lớn, giữ nhiều entity trong persistence context, sinh nhiều thao tác và làm tăng thời gian transaction. Cấu hình cascade REMOVE sai còn nguy hiểm hơn: nó có thể lan tới các Post khác và cả nhiều tầng Tag khác trong đồ thị.
+can force the ORM to initialize a huge collection, hold many entities in the persistence context, generate numerous operations, and lengthen the transaction. Misconfigured cascade REMOVE is even more dangerous: it can spread to other Posts and across multiple layers of Tags in the graph.
 
-Nên phân biệt các mục tiêu:
+Distinguish the goals:
 
-| Mục tiêu | Hướng giải quyết |
+| Goal | Approach |
 |---|---|
-| Gỡ Tag khỏi một Post | Thay collection ở owning side trong transaction. |
-| Xóa một Post cùng vài liên kết | Dùng entity remove, cleanup quan hệ cần thiết; không REMOVE Tag. |
-| Xóa Tag có ít liên kết, đã được phép | Gỡ liên kết một cách có kiểm soát, rồi xóa Tag. |
-| Xóa Tag có số lượng liên kết rất lớn | Xem xét bulk cleanup và quản lý context/cache, index và lock phù hợp. |
-| Tắt Tag khỏi danh mục nhưng giữ lịch sử | Xem xét soft delete/inactive trạng thái. |
+| Unlink a Tag from one Post | Modify the owning-side collection within a transaction. |
+| Delete one Post with a few links | Use entity remove, clean up needed relationships; do not REMOVE Tag. |
+| Delete a Tag with few links, when permitted | Detach links in a controlled manner, then delete Tag. |
+| Delete a Tag with a massive number of links | Consider controlled bulk cleanup with proper context/cache, index, and lock management. |
+| Retire a Tag from catalog while preserving history | Consider soft delete / inactive status. |
 
-Cần đánh giá chi phí của SQL, chỉ số FK, lock, transaction length, audit và yêu cầu người dùng. Không dùng cascade REMOVE như công cụ xóa hàng loạt khi phạm vi dữ liệu cần xóa chưa được xác định rõ.
+Evaluate SQL costs, FK indexes, locks, transaction length, audit, and user requirements. Do not use cascade REMOVE as a bulk-deletion tool when the scope of data to delete has not been clearly bounded.
 
-### `Set`, `List` và đặc tính SQL
+### `Set`, `List`, and SQL characteristics
 
-Với JPA/Hibernate, collection kiểu `Set` có thể giúp xác định phần tử cần thêm/bỏ, nếu equality/hash phù hợp. Một `List` không được index hoặc được ánh xạ theo bag có thể khiến provider chọn chiến lược xóa/chèn lại hàng liên kết trong một số trường hợp.
+In JPA/Hibernate, `Set` collections help identify elements to add/remove when equality/hashing is appropriate. An unindexed `List` or bag mapping can cause the provider to choose a strategy that deletes and re-inserts join rows in some cases.
 
-Nhưng **loại collection không thay đổi an toàn của `CascadeType.REMOVE`**: dù là `Set`, `List` hay collection khác, cascade remove vẫn hướng tới entity đích, không chỉ bản ghi nối.
+However, **collection type does not change the safety of `CascadeType.REMOVE`**: whether `Set`, `List`, or another collection, cascade remove targets the destination entity, not just the join record.
 
-## 25. Optimistic locking và tính nhất quán khi sửa association
+## 25. Optimistic locking and consistency when modifying associations
 
-Một Tag có thể được gắn hoặc gỡ bởi nhiều transaction đồng thời. JPA quản lý nhiều collection qua persistence context và dirty checking, nhưng mức độ phát hiện xung đột tùy mapping và provider. Không nên giả định `@Version` trên Post hay Tag luôn phát hiện chính xác mọi thay đổi association ở mọi provider/config.
+A Tag may be attached or detached by multiple concurrent transactions. JPA manages many collections via the persistence context and dirty checking, yet conflict detection depends on mapping and provider. Do not assume `@Version` on Post or Tag always detects every association change across all providers/configs.
 
-Ví dụ hai request:
+Example of two requests:
 
-1. T1 đọc Post 10 với Tags {Java}.
-2. T2 thêm Tag `Hibernate` vào Post 10 và commit.
-3. T1 bỏ Tag `Java` theo snapshot cũ.
-4. Hai transaction cùng flush.
+1. T1 reads Post 10 with Tags {Java}.
+2. T2 adds Tag `Hibernate` to Post 10 and commits.
+3. T1 removes Tag `Java` based on its old snapshot.
+4. Both transactions flush.
 
-Tùy SQL collection update và optimistic locking, có thể xảy ra xung đột hoặc trạng thái khác với dự định. Nếu quy tắc “chỉ được gắn Tag khi…” quan trọng, cần thiết kế transaction/isolation và constraints phù hợp.
+Depending on collection update SQL and optimistic locking, conflicts or unintended state can occur. If a rule like "only attach Tag when..." is critical, design appropriate transaction/isolation levels and constraints.
 
-Bảng nối thường có:
+The join table usually has:
 
 ```sql
 PRIMARY KEY (post_id, tag_id)
 ```
 
-để ngăn cặp trùng. Cặp này không thay thế cơ chế kiểm soát xung đột khi hai transaction cập nhật **các liên kết khác nhau** của cùng Post.
+to prevent duplicate pairs. That pair does not replace concurrency control when two transactions update **different links** of the same Post.
 
-Khi quyết định xóa Tag chỉ nếu nó không còn được tham chiếu, kiểm tra `count(*) = 0` và xóa trong transaction cũng cần bảo vệ race condition. Foreign key không cascade, các mức lock phù hợp và chính sách retry/error handling là những thành phần của giải pháp.
+When deciding to delete a Tag only if it has no remaining references, checking `count(*) = 0` and deleting within a transaction also requires race-condition protection. Non-cascading foreign keys, appropriate lock levels, and retry/error-handling policies are components of the solution.
 
-## 26. Chú ý transaction và flush khi xóa
+## 26. Transaction and flush considerations when deleting
 
-Một thao tác:
+Code like:
 
 ```java
 post.getTags().remove(tag);
 entityManager.remove(post);
 ```
 
-không nhất thiết lập tức tạo SQL. Provider có thể hoãn thay đổi collection và entity removal đến flush. Thứ tự câu lệnh có thể bị ảnh hưởng bởi action queue/batching và dependency FK.
+does not necessarily emit SQL immediately. The provider may defer collection changes and entity removal until flush. Statement ordering can be affected by the action queue/batching and FK dependencies.
 
 ```mermaid
 sequenceDiagram
@@ -1163,147 +1163,147 @@ sequenceDiagram
     participant PC as Persistence Context
     participant DB as Database
     S->>PC: post.removeTag(tag)
-    Note over PC: Collection owning side đã thay đổi
+    Note over PC: Owning-side collection modified
     S->>PC: remove(post)
-    Note over PC: Post được đánh dấu removed
+    Note over PC: Post marked removed
     S->>PC: flush
-    PC->>DB: DELETE liên kết trong post_tags
-    PC->>DB: DELETE Post nếu FK cho phép
-    Note over DB: Kiểm tra constraints
-    S->>DB: commit hoặc rollback
+    PC->>DB: DELETE links in post_tags
+    PC->>DB: DELETE Post if FK allows
+    Note over DB: Check constraints
+    S->>DB: commit or rollback
 ```
 
-Sơ đồ chỉ biểu diễn **thứ tự logic cần đạt** để bảo toàn khóa ngoại, không bảo đảm SQL của từng provider luôn giống hệt. Một số schema dùng `ON DELETE CASCADE` cho join table, làm database tự xóa hàng nối khi Post bị xóa. Một số provider có thể dọn association bằng SQL riêng.
+The diagram only illustrates **the logical order needed** to satisfy foreign keys; it does not guarantee every provider's SQL is identical. Some schemas use `ON DELETE CASCADE` on the join table, letting the database delete join rows automatically when Post is deleted. Some providers clean up associations with separate SQL.
 
-Điểm quan trọng:
+Important points:
 
-- `flush()` gửi thao tác xuống database, **không tự commit**.
-- Nếu lỗi FK hoặc lỗi cascade remove xảy ra khi flush, transaction thường phải rollback theo cơ chế quản lý giao dịch.
-- Nếu transaction rollback, các DELETE chưa commit được hoàn tác ở database, nhưng object Java trong persistence context không mặc nhiên quay về mọi trạng thái trước đó.
-- Nếu delete xảy ra thông qua native SQL hay database FK action, persistence context/cache có thể cần được đồng bộ lại.
+- `flush()` sends operations to the database; **it does not commit**.
+- If an FK error or cascade remove error occurs on flush, the transaction normally must roll back per transaction management rules.
+- If a transaction rolls back, uncommitted DELETEs are undone in the database, yet Java objects in the persistence context do not automatically revert to every prior state.
+- If deletion occurs via native SQL or database FK actions, the persistence context/cache may need resynchronization.
 
-## 27. Đừng dùng một repository delete để che giấu phạm vi xóa
+## 27. Do not use a repository delete to hide deletion scope
 
-Ví dụ:
+Example:
 
 ```java
 postRepository.deleteById(postId);
 ```
 
-Nhìn từ tầng service, đây là một dòng code đơn giản. Nhưng nó có thể dẫn tới thao tác xóa entity và cascade được khai trên mapping. Nếu collection chứa `CascadeType.REMOVE`, một lệnh delete Post có thể gây remove những Tag liên quan.
+From the service layer, this looks like a single line of code. Yet it can trigger entity deletion and cascades declared on the mapping. If the collection has `CascadeType.REMOVE`, one Post delete call can remove related Tags.
 
-Vì vậy, trước khi cho phép một repository/service xóa entity:
+Therefore, before allowing a repository/service to delete an entity:
 
-1. Xem tất cả association và cascade cấu hình trên entity đó.
-2. Tìm những target được nhiều owner tham chiếu.
-3. Kiểm tra có `CascadeType.ALL` hoặc `REMOVE` đi qua relation chia sẻ không.
-4. Kiểm tra DDL thật của join table, đặc biệt các FK và `ON DELETE`.
-5. Xác nhận yêu cầu nghiệp vụ thực sự là **xóa entity này** hay chỉ **gỡ liên kết**.
-6. Đảm bảo API chỉ cho phép đúng đối tượng/người dùng khởi tạo thao tác.
-7. Quan sát SQL trong môi trường kiểm thử phù hợp khi cần phân tích phạm vi thực thi.
+1. Review all associations and cascades configured on that entity.
+2. Identify targets referenced by multiple owners.
+3. Check whether `CascadeType.ALL` or `REMOVE` crosses shared relations.
+4. Inspect the actual DDL of join tables, especially FKs and `ON DELETE`.
+5. Confirm whether the business requirement is genuinely **delete this entity** or only **unlink**.
+6. Ensure the API allows only authorized objects/users to initiate the action.
+7. Observe SQL in an appropriate test environment when analyzing execution scope.
 
-Lớp repository không thể tự hiểu “Tag này là danh mục dùng chung” nếu annotation lại yêu cầu cascade REMOVE. Phải mô hình hóa quyền sở hữu dữ liệu ở thiết kế entity và service.
+The repository layer cannot infer "this Tag is a shared catalog item" if the annotation asks to cascade REMOVE. Data ownership must be modeled in entity and service design.
 
-## 28. Điều gì xảy ra khi còn liên kết ở inverse side?
+## 28. What happens when links remain on the inverse side?
 
-Giả sử Tag có:
+Suppose Tag has:
 
 ```java
 @ManyToMany(mappedBy = "tags")
 private Set<Post> posts;
 ```
 
-và code thực hiện:
+and code executes:
 
 ```java
 tag.getPosts().remove(post);
 ```
 
-Mặc dù collection Tag.posts trong memory đã bớt phần tử, phía sở hữu của association vẫn là `Post.tags`. Nếu không cập nhật `Post.tags` tương ứng, provider có thể không sinh thao tác xóa join table như mong muốn.
+Although Tag.posts in memory has lost the element, the owning side of the association is still `Post.tags`. Without updating `Post.tags` accordingly, the provider may not generate the join table delete as desired.
 
-Đây là lỗi **relationship ownership**, khác với lỗi **cascade REMOVE**. Thêm cascade REMOVE không giải quyết việc sửa sai phía sở hữu; trái lại còn tăng phạm vi xóa.
+This is a **relationship ownership** bug, distinct from a **cascade REMOVE** bug. Adding cascade REMOVE does not fix mutating the wrong side; on the contrary, it widens deletion scope.
 
-Nên dùng helper từ owning side:
+Use helpers from the owning side:
 
 ```java
 post.removeTag(tag);
 ```
 
-để cập nhật cả hai phía. Nếu đang xóa Tag, cần tìm và cập nhật mọi owning-side collection liên quan, hoặc có một chiến lược DB cleanup rõ ràng.
+to update both sides. If deleting a Tag, locate and update all related owning-side collections, or have an explicit DB cleanup strategy.
 
-## 29. Dữ liệu tham chiếu dùng chung và “orphan” không đơn giản
+## 29. Shared reference data and "orphans" are not simple
 
-Có vẻ hợp lý khi viết:
+It can seem reasonable to think:
 
-> “Nếu xóa Post và Tag không còn Post nào, vậy xóa luôn Tag để dọn rác.”
+> "If a Post is deleted and a Tag has no Posts left, delete the Tag too to clean up garbage."
 
-Nhưng một Tag không còn được gắn có thể vẫn có giá trị:
+Yet an unattached Tag can still hold value:
 
-- Một tag được quản trị trước khi bài viết sử dụng.
-- Một danh mục chờ phê duyệt.
-- Một chủ đề có metadata, URL slug và lịch sử riêng.
-- Một quyền (Role) được định nghĩa nhưng tạm thời không được cấp cho user nào.
-- Một Course chưa có Student nhưng vẫn cần được mở đăng ký.
+- A tag curated by admins before posts use it.
+- A category awaiting approval.
+- A topic with its own metadata, URL slug, and history.
+- A Role that is defined yet temporarily assigned to no users.
+- A Course with zero Students yet that must remain open for registration.
 
-Do đó **“không còn liên kết” không đồng nghĩa với “nên bị xóa”**. Nếu nghiệp vụ muốn dọn Tag không được sử dụng, đó phải là một chính sách riêng: điều kiện, thời gian chờ, quyền thực hiện, audit, concurrency, soft delete hoặc hard delete.
+Thus **"no remaining links" does not equate to "should be deleted"**. If the business wants to purge unused Tags, that must be a dedicated policy: conditions, grace period, authorization, audit, concurrency, soft delete vs. hard delete.
 
-Việc thực hiện chính sách đó dưới dạng cascade REMOVE từ Post là thiếu minh bạch và không cho phép đánh giá riêng tác động lên Tag.
+Implementing that policy implicitly as a cascade REMOVE from Post lacks transparency and prevents evaluating the impact on Tag independently.
 
-## 30. Những kịch bản kiểm thử cần nghĩ tới khi thiết kế
+## 30. Test scenarios to consider during design
 
-Các bài kiểm thử tích hợp với database có thể giúp phát hiện cascade nguy hiểm. Dưới đây là những kịch bản minh họa ý định cần bảo vệ; việc chạy QA thuộc quy trình kiểm thử riêng.
+Integration tests with a database help catch dangerous cascades. Below are scenarios illustrating intents to protect; QA execution belongs to its own test workflow.
 
-| Kịch bản | Dữ liệu ban đầu | Hành vi đúng |
+| Scenario | Initial data | Correct behavior |
 |---|---|---|
-| Gỡ Tag khỏi Post A | A–T, B–T | Chỉ xóa A–T; Tag T và B–T còn. |
-| Xóa Post A | A–T, B–T | Post A mất; Tag T và Post B còn; B–T còn. |
-| Xóa Post không có Tag | A không liên kết gì | Chỉ xóa A. |
-| Xóa Tag còn được sử dụng | A–T, B–T | Bị chặn hoặc được xử lý theo use case xóa Tag riêng. |
-| Xóa Tag không sử dụng | T không có liên kết | Xóa T nếu quyền và chính sách cho phép. |
-| Xóa User mang Role ADMIN | A–ADMIN, B–ADMIN | User A mất; Role ADMIN và B–ADMIN còn. |
-| Xóa một Enrollment | Enrollment E tới Student/Course | Chỉ E mất; Student/Course vẫn tồn tại. |
-| Hai request gắn/gỡ cùng Tag | Cập nhật đồng thời collection | Không tạo cặp trùng và không mất liên kết ngoài ý đồ. |
+| Remove Tag from Post A | A–T, B–T | Delete only A–T; Tag T and B–T remain. |
+| Delete Post A | A–T, B–T | Post A gone; Tag T and Post B remain; B–T remains. |
+| Delete Post with no Tags | A has no links | Delete only A. |
+| Delete Tag still in use | A–T, B–T | Blocked or handled via dedicated Tag-deletion use case. |
+| Delete unused Tag | T has no links | Delete T if permissions and policy permit. |
+| Delete User with ADMIN Role | A–ADMIN, B–ADMIN | User A gone; Role ADMIN and B–ADMIN remain. |
+| Delete an Enrollment | Enrollment E to Student/Course | Only E gone; Student/Course remain. |
+| Two requests attach/detach same Tag | Concurrent collection updates | No duplicate pairs and no unintended lost links. |
 
-### Mã kiểm thử tích hợp minh họa
+### Illustrative integration test code
 
 ```java
 @Test
 void deletingOnePostMustNotDeleteSharedTag() {
-    // Given: Post 10 và Post 11 cùng tham chiếu Tag 21.
-    // Setup dữ liệu được thực hiện trong một transaction riêng
-    // đã commit trước khi chạy thao tác delete.
+    // Given: Post 10 and Post 11 both reference Tag 21.
+    // Data setup runs in a separate transaction
+    // committed before running the delete operation.
 
     postService.deletePost(10L);
 
-    // Sau khi service commit, kiểm tra ở một persistence context mới:
+    // After service commits, check in a fresh persistence context:
     assertNotNull(entityManager.find(Tag.class, 21L));
     assertNotNull(entityManager.find(Post.class, 11L));
     assertNull(entityManager.find(Post.class, 10L));
-    // Đồng thời kiểm tra row (11,21) trong post_tags vẫn còn.
+    // Also verify row (11,21) in post_tags still exists.
 }
 ```
 
-Đoạn trên là **khung ý tưởng** chứ không phải test có thể chạy độc lập: phải chuẩn bị dữ liệu, lifecycle EntityManager/transaction, dependency và import assertion phù hợp. Việc kiểm tra ở persistence context mới tránh tình huống cache cấp một che giấu trạng thái database thực. Một test chỉ assert `deletePost()` không ném exception là chưa đủ; cần xác nhận **những entity chia sẻ không bị xóa**.
+The snippet above is a **conceptual skeleton**, not a standalone runnable test: data setup, EntityManager/transaction lifecycle, dependencies, and assertion imports must be wired appropriately. Checking in a new persistence context prevents the first-level cache from hiding actual database state. A test asserting only that `deletePost()` throws no exception is insufficient; verify that **shared entities were not deleted**.
 
-## 31. Checklist đánh giá rủi ro khi thấy `cascade = REMOVE`
+## 31. Risk-assessment checklist when seeing `cascade = REMOVE`
 
-| Câu hỏi | Nếu câu trả lời là “Có” | Hướng hành động |
+| Question | If answer is "Yes" | Action |
 |---|---|---|
-| Entity đích có thể được nhiều nguồn tham chiếu? | Có nguy cơ xóa dữ liệu chia sẻ | Bỏ `REMOVE`/`ALL`, thao tác trên join table. |
-| Quan hệ là `@ManyToMany` giữa hai entity có vòng đời riêng? | Cascade remove thường sai về miền | Xóa link thay vì xóa target. |
-| Có `CascadeType.ALL` trên many-to-many? | `ALL` chứa `REMOVE` | Thay bằng tập cascade tối thiểu hoặc không cascade. |
-| Cascade được cấu hình ở cả hai phía? | Nguy cơ lan qua nhiều đỉnh đồ thị | Loại bỏ đường xóa lan giữa các entity độc lập. |
-| FK join table có `ON DELETE CASCADE`? | DB có thể tự dọn link khi parent bị xóa | Xác định chính xác FK action, không nhầm với JPA REMOVE. |
-| Xóa Post cần giữ Tag dùng chung? | Ngăn xóa target | Thiết kế service chỉ xóa Post/link. |
-| Xóa Tag cần tác động mọi Post? | Phạm vi toàn hệ thống | Xây dựng use case riêng, xác thực quyền và hậu quả. |
-| Quan hệ có metadata riêng? | Link có vòng đời và thuộc tính | Xem xét association entity. |
-| Số lượng liên kết lớn? | Có thể gây tải graph và SQL lớn | Cân nhắc bulk cleanup có kiểm soát. |
-| Có batch/native deletes? | Context/cache có thể stale | Xử lý flush/clear và consistency thích hợp. |
-| Dùng EntityManager.remove trên target? | Có thể lan cascade tiếp | Kiểm tra toàn đồ thị cascade, không chỉ một field. |
+| Can the target entity be referenced by multiple sources? | Risk of deleting shared data | Remove `REMOVE`/`ALL`; operate on join table. |
+| Is the relationship `@ManyToMany` between two independent-lifecycle entities? | Cascade remove is usually domain-incorrect | Delete the link instead of deleting the target. |
+| Is `CascadeType.ALL` present on many-to-many? | `ALL` contains `REMOVE` | Replace with minimal cascade set or no cascade. |
+| Is cascade configured on both sides? | Risk of spreading across multiple graph vertices | Eliminate cascading delete paths between independent entities. |
+| Does the join table FK have `ON DELETE CASCADE`? | DB may clean links when parent is deleted | Verify exact FK action; do not confuse with JPA REMOVE. |
+| Should deleting Post keep shared Tags? | Prevent target deletion | Design service to delete only Post/links. |
+| Should deleting Tag affect all Posts? | System-wide scope | Build a separate use case validating permissions and impact. |
+| Does the relationship have its own metadata? | Link has its own lifecycle and attributes | Consider an association entity. |
+| Is link volume large? | Can trigger huge graph loads and SQL | Consider controlled bulk cleanup. |
+| Are batch/native deletes used? | Context/cache may become stale | Handle flush/clear and consistency properly. |
+| Is `EntityManager.remove` used on target? | May trigger further cascades | Inspect the entire cascade graph, not just one field. |
 
-## 32. Mẫu thiết kế nên ưu tiên
+## 32. Preferred design patterns
 
-### Mẫu 1: Many-to-many giữa hai thực thể độc lập
+### Pattern 1: Many-to-many between two independent entities
 
 ```java
 @ManyToMany(fetch = FetchType.LAZY)
@@ -1315,9 +1315,9 @@ void deletingOnePostMustNotDeleteSharedTag() {
 private Set<Tag> tags = new HashSet<>();
 ```
 
-**Không có cascade REMOVE.** Dùng helper để add/remove associations. Khi xóa Post, xử lý link và entity Post, giữ Tag.
+**No cascade REMOVE.** Use helpers to add/remove associations. When deleting a Post, handle links and the Post entity while keeping Tags.
 
-### Mẫu 2: Entity đích dùng chung nhưng có luồng tạo mới riêng
+### Pattern 2: Shared target entity with its own creation flow
 
 ```java
 Tag tag = tagRepository.findByName("Java")
@@ -1326,9 +1326,9 @@ Tag tag = tagRepository.findByName("Java")
 post.addTag(tag);
 ```
 
-Đây là minh họa repository; phải có unique constraint trên tên Tag và xử lý tình huống hai transaction cùng tạo Tag tên `Java`. Nếu có concurrency, `findByName` rồi `save` không tự bảo đảm không trùng nếu thiếu unique constraint. Dù Tag mới được tạo trong cùng transaction, điều đó **không** làm Post trở thành owner vòng đời của Tag.
+This illustrates a repository pattern; there must be a unique constraint on Tag name and handling for two transactions concurrently creating a Tag named `Java`. Under concurrency, `findByName` followed by `save` does not prevent duplicates without a unique constraint. Even when a new Tag is created inside the same transaction, that **does not** make Post the lifecycle owner of Tag.
 
-### Mẫu 3: Liên kết có nghiệp vụ riêng
+### Pattern 3: Link with its own business semantics
 
 ```java
 @Entity
@@ -1341,30 +1341,30 @@ public class Enrollment {
 }
 ```
 
-Kèm khóa chính, cột và constraint phù hợp. Xóa Enrollment độc lập; không cascade REMOVE tới Student/Course.
+Accompanied by appropriate primary key, columns, and constraints. Delete Enrollment independently; do not cascade REMOVE to Student/Course.
 
-### Mẫu 4: Dữ liệu có quyền sở hữu riêng thật sự
+### Pattern 4: Data with genuine exclusive ownership
 
-Nếu một child chỉ tồn tại cùng parent và **không được chia sẻ**, `@OneToMany` với cascade thích hợp có thể đúng hơn quan hệ many-to-many. Khi đó phải kiểm tra yêu cầu nghiệp vụ và cấu trúc database, không đổi annotation chỉ để hợp thức hóa cascade.
+If a child only exists alongside a parent and **is never shared**, `@OneToMany` with appropriate cascades may be more accurate than many-to-many. Check business requirements and database structure first; never change annotations merely to justify a cascade.
 
-## 33. Lỗi thường gặp và cách xác định nguyên nhân
+## 33. Common errors and root-cause diagnosis
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng điều tra |
+| Symptom | Possible cause | Investigation path |
 |---|---|---|
-| Xóa một Post làm Tag cũng biến mất | `CascadeType.REMOVE` hoặc `ALL` trên `Post.tags` | Kiểm tra cascade, vòng đời Tag và FK. |
-| Xóa Post bị lỗi foreign key từ `post_tags` | Join rows chưa được dọn hoặc có mapping/schema không phù hợp | Kiểm tra owning side, cleanup và FK action. |
-| Xóa Post bị lỗi vì Tag vẫn được Post khác dùng | REMOVE cascade đã cố xóa Tag dùng chung | Bỏ cascade REMOVE; chỉ dọn liên kết của Post. |
-| Xóa User làm hỏng Role dùng chung | Cascade REMOVE qua User.roles | Role cần lifecycle quản trị riêng. |
-| Gỡ tag không ra SQL | Chỉ sửa inverse side `Tag.posts` | Sửa owning side `Post.tags`. |
-| Xóa Tag làm mất liên kết của nhiều Post | Database `ON DELETE CASCADE` ở FK tag_id hoặc cleanup toàn cục | Đây là hành vi của use case xóa Tag, phải được cho phép riêng. |
-| Hai phía cùng `ALL` gây phạm vi xóa rất lớn | Cascade lan qua đồ thị nhiều-nhiều | Loại bỏ REMOVE và tránh cascade vòng. |
-| Xóa Tag bằng bulk JPQL gặp lỗi FK | Bulk delete bỏ qua cleanup association của entity | Cleanup link tường minh hoặc thiết kế entity link, đồng bộ context. |
-| Join table bị xóa/chèn lại nhiều hàng | Mapping collection kiểu List/bag hoặc chiến lược provider | Đọc SQL, xem cấu trúc collection và index. |
-| Lỗi khi xóa phần tử Set | Equality/hashCode entity không ổn định | Thiết kế equality và collection management nhất quán. |
-| Cache còn Tag/Post liên kết sau native delete | Persistence context/cache chưa được đồng bộ | Flush/clear/reload và cache invalidation. |
-| Gọi delete nhưng exception xuất hiện lúc commit | ORM trì hoãn SQL đến flush/commit | Xem transaction và root JDBC constraint exception. |
+| Deleting a Post makes Tags disappear too | `CascadeType.REMOVE` or `ALL` on `Post.tags` | Check cascade, Tag lifecycle, and FKs. |
+| Deleting Post fails with FK error from `post_tags` | Join rows not cleaned up or mismatched mapping/schema | Check owning side, cleanup, and FK actions. |
+| Deleting Post fails because Tag is used by another Post | REMOVE cascade tried to delete a shared Tag | Remove cascade REMOVE; clean up only Post's links. |
+| Deleting User breaks shared Roles | Cascade REMOVE via `User.roles` | Roles need a separate administrative lifecycle. |
+| Removing tag produces no SQL | Modified only inverse side `Tag.posts` | Modify owning side `Post.tags`. |
+| Deleting Tag wipes links of many Posts | Database `ON DELETE CASCADE` on `tag_id` FK or global cleanup | This is behavior of the delete-Tag use case and must be explicitly authorized. |
+| Both sides having `ALL` causes huge delete scope | Cascade spreads across many-to-many graph | Remove `REMOVE` and avoid cyclic cascades. |
+| Deleting Tag via bulk JPQL hits FK error | Bulk delete skips entity association cleanup | Clean up links explicitly or use link entity, sync context. |
+| Join table rows deleted/reinserted repeatedly | `List`/bag collection mapping or provider strategy | Inspect SQL, collection structure, and indexes. |
+| Failure when removing element from Set | Unstable entity `equals/hashCode` | Design consistent equality and collection management. |
+| Cache still shows linked Tag/Post after native delete | Persistence context/cache not synchronized | Flush/clear/reload and invalidate cache. |
+| Calling delete succeeds until exception at commit | ORM defers SQL until flush/commit | Inspect transaction and underlying JDBC constraint exception. |
 
-Khi debug, có thể bật SQL logging trong môi trường phát triển (tùy Hibernate version và cấu hình):
+When debugging, you can enable SQL logging in development environments (depending on Hibernate version and config):
 
 ```yaml
 logging:
@@ -1373,87 +1373,87 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ```
 
-Không bật bind logging chứa dữ liệu nhạy cảm một cách tùy tiện ở môi trường production. SQL log giúp thấy các câu `DELETE` thực sự được gửi, nhưng phải xem commit/rollback để biết dữ liệu được lưu thế nào sau transaction.
+Do not casually enable bind logging containing sensitive data in production. SQL logs reveal the `DELETE` statements actually sent, yet you must check commit/rollback to see what data persisted after the transaction.
 
-## 34. Một tình huống sản xuất: xóa một bài viết được gắn thẻ phổ biến
+## 34. A production scenario: deleting a post with a popular tag
 
-Giả sử:
+Suppose:
 
-- Tag 21 = `Java`, gắn cho 50.000 Post.
-- Post 10 có Tag 21 và Tag 22.
-- Admin xóa Post 10 do nội dung không hợp lệ.
-- Hệ thống phải giữ nội dung và tag của những Post khác.
+- Tag 21 = `Java`, attached to 50,000 Posts.
+- Post 10 has Tag 21 and Tag 22.
+- Admin deletes Post 10 due to invalid content.
+- The system must preserve content and tags of all other Posts.
 
-Nếu `Post.tags` dùng `cascade = CascadeType.ALL`, việc xóa Post 10 có thể kéo theo remove Tag 21. Đó là phạm vi xóa ảnh hưởng tới 50.000 Post, hoàn toàn không liên quan mục tiêu xóa nội dung Post 10.
+If `Post.tags` uses `cascade = CascadeType.ALL`, deleting Post 10 could attempt to remove Tag 21. That deletion scope affects 50,000 Posts, completely unrelated to deleting Post 10's content.
 
-Quy trình hợp lý hơn:
+A sounder workflow:
 
-1. Xác thực người dùng có quyền xóa Post 10.
-2. Xác định các dữ liệu thật sự thuộc quyền sở hữu của Post 10 (ví dụ attachments hoặc content revision riêng).
-3. Gỡ hoặc xóa các **liên kết** `post_tags` của Post 10 theo transaction/constraint.
-4. Xóa Post 10.
-5. **Không đánh dấu remove Tag 21/22**. Chúng còn được dùng hoặc quản trị riêng.
-6. Ghi audit/xử lý cache/event theo yêu cầu hệ thống.
-7. Nếu có job dọn Tag không được dùng, xử lý như use case độc lập với điều kiện và quyền rõ ràng.
+1. Authorize the user to delete Post 10.
+2. Identify data genuinely owned by Post 10 (e.g., attachments or dedicated content revisions).
+3. Detach or delete Post 10's `post_tags` **links** in accordance with transaction/constraints.
+4. Delete Post 10.
+5. **Do not mark Tag 21/22 for removal**. They remain in use or are administered separately.
+6. Record audit / handle caches / emit events per system requirements.
+7. If there is a job purging unused Tags, run it as an independent use case with clear conditions and permissions.
 
-Điểm có tính quyết định không phải cú pháp `DELETE` dài bao nhiêu, mà là **độ rộng của đối tượng bị xóa**. Mô hình cascade chính xác phải giữ phạm vi đó tương ứng với yêu cầu nghiệp vụ.
+The decisive factor is not how long the `DELETE` syntax is, but **the breadth of objects targeted for deletion**. An accurate cascade model keeps that scope aligned with business requirements.
 
-## 35. Các câu hỏi thường gặp
+## 35. Frequently asked questions
 
-### `@ManyToMany` có tự xóa bảng nối khi xóa entity không?
+### Does `@ManyToMany` automatically delete join table rows when deleting an entity?
 
-Provider thường xử lý các hàng liên kết được quản lý phù hợp với mapping khi entity bị remove, hoặc database có thể có FK `ON DELETE CASCADE` để dọn link. Nhưng cách cleanup, owning/inverse side và thứ tự SQL tùy provider/schema. Không nên suy ra cứ có `@ManyToMany` là có thể xóa tùy ý ở mọi phía mà không cần xem FK và mapping thực tế.
+Providers typically handle managed link rows according to the mapping when an entity is removed, or the database may have an `ON DELETE CASCADE` FK to clean up links. However, cleanup mechanics, owning/inverse side, and SQL ordering depend on the provider and schema. Do not assume that simply having `@ManyToMany` allows deleting arbitrarily from any side without inspecting actual FKs and mappings.
 
-### Có nên thêm `CascadeType.REMOVE` để JPA dọn join table không?
+### Should `CascadeType.REMOVE` be added so JPA cleans up the join table?
 
-**Không.** `REMOVE` trên association yêu cầu xóa **entity đích**, không phải chỉ chỉ định dọn bảng nối. Việc quản lý join rows thuộc cơ chế collection mapping và database FK.
+**No.** `REMOVE` on an association requests deleting the **target entity**, not merely cleaning up the join table. Managing join rows belongs to collection mapping mechanics and database FKs.
 
-### `CascadeType.ALL` có an toàn nếu xóa Post ít khi xảy ra?
+### Is `CascadeType.ALL` safe if deleting Posts rarely happens?
 
-Không. Việc hiếm xóa không làm thay đổi ý nghĩa cascade. Một thao tác xóa bất ngờ hoặc tự động vẫn có thể lan tới Tag/Role/Course dùng chung.
+No. Rarity of deletion does not change the meaning of cascade. An unexpected or automated delete can still spread to shared Tag/Role/Course entities.
 
-### `ON DELETE CASCADE` ở bảng nối có xóa Tag khi xóa Post không?
+### Does `ON DELETE CASCADE` on the join table delete Tags when deleting a Post?
 
-Nếu FK `post_tags.post_id REFERENCES posts(id) ON DELETE CASCADE`, xóa Post làm database xóa **hàng bảng nối** tham chiếu Post. Nó **không** tự xóa bản ghi Tag ở bảng `tags`. Nhưng nếu code JPA cũng cascade REMOVE từ Post tới Tag, vẫn có rủi ro remove entity Tag ở tầng ORM.
+If the FK is `post_tags.post_id REFERENCES posts(id) ON DELETE CASCADE`, deleting a Post causes the database to delete **join table rows** referencing that Post. It **does not** automatically delete Tag records in the `tags` table. However, if JPA code also cascades REMOVE from Post to Tag, the risk of removing Tag entities at the ORM layer still exists.
 
-### Nếu Tag hiện chỉ thuộc một Post thì có thể cascade REMOVE không?
+### If a Tag currently belongs to only one Post, can REMOVE be cascaded?
 
-Việc hiện tại chỉ có một liên kết không chứng minh Tag thuộc sở hữu vòng đời của Post. Ngày mai Tag có thể được dùng chung; ngay cả Tag chưa dùng cũng có thể là danh mục có giá trị. Nếu target không bao giờ được chia sẻ và chỉ sống cùng owner theo nghiệp vụ, nên cân nhắc một mô hình ownership rõ hơn, thường là one-to-many, thay vì dùng many-to-many với REMOVE.
+Currently having only one link does not prove Tag's lifecycle is owned by Post. Tomorrow the Tag may be shared; even an unused Tag can be a valuable catalog entry. If the target is truly never shared and lives only with its owner in the domain, consider a clearer ownership model—usually one-to-many—rather than many-to-many with REMOVE.
 
-### Có dùng `orphanRemoval = true` cho many-to-many được không?
+### Can `orphanRemoval = true` be used for many-to-many?
 
-Không. `@ManyToMany` theo JPA chuẩn không có tham số `orphanRemoval`. Gỡ phần tử khỏi collection thường chỉ là xóa **liên kết**. Với entity link riêng, có thể xem xét orphan removal từ owner tới **entity link** nếu lifecycle thực sự phụ thuộc.
+No. `@ManyToMany` in standard JPA has no `orphanRemoval` parameter. Removing an element from the collection typically only deletes **the link**. With a dedicated link entity, orphan removal from owner to **link entity** can be considered if lifecycles are truly dependent.
 
-### Xóa Tag đang được nhiều Post dùng có bao giờ đúng không?
+### Is deleting a Tag used by many Posts ever valid?
 
-Có thể, nếu đó là use case quản trị được phép, đã hiểu rõ mọi liên kết sẽ mất và có giải pháp cleanup/constraint, audit, transaction, quyền truy cập. Nó không nên xảy ra **ngầm** chỉ vì xóa một Post bất kỳ.
+Yes, if it is an authorized administrative use case that accounts for all lost links and handles cleanup/constraints, audit, transactions, and permissions. It should never happen **implicitly** just because an arbitrary Post was deleted.
 
-### Một bên giữ bảng nối có nghĩa sở hữu target không?
+### Does holding the join table on one side mean owning the target?
 
-Không. Owning side của JPA quyết định **ai ghi association row**; ownership vòng đời entity là quy tắc nghiệp vụ khác. Post ghi `post_tags` nhưng không vì thế sở hữu vòng đời Tag.
+No. JPA's owning side decides **who writes association rows**; entity lifecycle ownership is a separate business rule. Post writes `post_tags`, yet does not own Tag's lifecycle because of that.
 
-### Tại sao foreign key violation xuất hiện muộn?
+### Why do foreign key violations appear late?
 
-JPA có thể trì hoãn DELETE đến flush hoặc transaction commit. Provider có thể phát hiện lỗi sớm hơn trong một số trường hợp, nhưng không nên dựa vào thời điểm exception cụ thể. Cần xem SQL và exception gốc.
+JPA may defer DELETEs until flush or transaction commit. The provider may detect errors earlier in some cases, yet you should not rely on a specific exception timing. Inspect SQL and root exceptions.
 
-### Chỉ bỏ `CascadeType.REMOVE` là đã đủ an toàn?
+### Is merely removing `CascadeType.REMOVE` enough to be safe?
 
-Đó là một bước rất quan trọng, nhưng còn cần xem cascade ở **các association khác**, SQL `ON DELETE`, bulk native operations, khả năng xóa từ inverse side, quy tắc đồng bộ collection và quyền nghiệp vụ. Phạm vi xóa phải được xác định xuyên suốt cả ORM lẫn database.
+It is a crucial step, though you must also check cascades on **other associations**, SQL `ON DELETE`, bulk native operations, inverse-side deletions, collection sync rules, and business authorization. Deletion scope must be verified end-to-end across both ORM and database.
 
-## 36. Kết luận
+## 36. Conclusion
 
-Khi gặp `@ManyToMany`, cần đặt hai câu hỏi tách biệt:
+When encountering `@ManyToMany`, ask two separate questions:
 
-1. **Tôi đang muốn xóa một liên kết, hay xóa chính entity?**
-2. **Entity ở đầu kia có được nhiều đối tượng chia sẻ và có vòng đời độc lập không?**
+1. **Am I trying to delete a link, or delete the entity itself?**
+2. **Is the entity on the other side shared by multiple objects and does it have an independent lifecycle?**
 
-Với phần lớn quan hệ Post–Tag, User–Role, Student–Course hay Product–Category, câu trả lời là: target có định danh và vòng đời riêng, có thể được nhiều nguồn dùng chung. Do đó:
+For most Post–Tag, User–Role, Student–Course, or Product–Category relationships, the answer is: the target has its own identity and lifecycle and can be shared by many sources. Therefore:
 
-- **Không cascade `REMOVE` hoặc `ALL` qua quan hệ nhiều-nhiều chia sẻ.**
-- Gỡ liên kết bằng thay đổi owning collection hoặc cleanup bảng nối được kiểm soát.
-- Xóa entity nguồn thì chỉ dọn các liên kết của nó; giữ entity đích.
-- Xóa entity đích phải là use case riêng với chính sách, quyền, transaction và FK rõ ràng.
-- Nếu bản thân liên kết có metadata/vòng đời, cân nhắc tạo association entity.
-- Phân biệt cascade JPA với `ON DELETE CASCADE` của database để không nhầm hàng nối với entity đích.
+- **Do not cascade `REMOVE` or `ALL` across shared many-to-many relationships.**
+- Detach links by modifying the owning collection or via controlled join-table cleanup.
+- When deleting a source entity, clean up only its links; keep target entities.
+- Deleting a target entity must be a separate use case with clear policies, permissions, transactions, and FKs.
+- If the link itself has metadata/lifecycle, consider creating an association entity.
+- Distinguish JPA cascade from database `ON DELETE CASCADE` so join rows are never confused with target entities.
 
-**Rủi ro lớn nhất của `CascadeType.REMOVE` trong many-to-many không nằm ở một câu SQL sai, mà ở việc biến hành động xóa cục bộ thành lệnh xóa lan sang các thực thể được chia sẻ.** Khi mô hình hóa đúng ranh giới sở hữu vòng đời, thao tác xóa sẽ rõ nghĩa, dễ kiểm soát và ít nguy cơ gây mất dữ liệu ngoài ý muốn.
+**The greatest danger of `CascadeType.REMOVE` in many-to-many is not a single bad SQL statement, but turning a local delete into a cascading deletion across shared entities.** When lifecycle ownership boundaries are modeled properly, delete operations become explicit, controllable, and far less likely to cause unintended data loss.

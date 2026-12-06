@@ -1,18 +1,18 @@
-# Truy cập thuộc tính bằng get và path
+# Accessing Properties with get and path
 
-Jackson Tree Model biểu diễn JSON thành một cây node. Khi đã có JsonNode gốc, ứng dụng có thể truy cập object property, array element và các node lồng nhau mà không cần tạo DTO cho toàn bộ payload.
+The Jackson Tree Model represents JSON as a tree of nodes. Once you have the root JsonNode, an application can access object properties, array elements, and nested nodes without creating DTOs for the entire payload.
 
-Hai phương thức được dùng thường xuyên nhất là **get()** và **path()**. Cả hai đều cho phép truy cập một thuộc tính hoặc phần tử, nhưng khác nhau ở cách biểu diễn trường hợp không tồn tại:
+The two most frequently used methods are **get()** and **path()**. Both allow accessing a property or element, but they differ in how they represent the non-existent case:
 
-- get() trả về Java null nếu property hoặc index không tồn tại.
-- path() trả về MissingNode nếu property hoặc index không tồn tại.
-- Nếu JSON có field với giá trị null, cả hai đều trả về một NullNode, không phải Java null.
+- get() returns Java null if the property or index does not exist.
+- path() returns MissingNode if the property or index does not exist.
+- If the JSON has a field with value null, both return a NullNode, not Java null.
 
-Khác biệt này quyết định cách viết code an toàn. get() phù hợp khi muốn tự kiểm tra null hoặc cần phân biệt node không có; path() thuận tiện cho truy cập lồng nhau vì MissingNode cho phép tiếp tục gọi path() mà không gây NullPointerException.
+This difference determines how to write safe code. get() is suitable when you want to check for null yourself or need to distinguish a missing node; path() is convenient for nested access because MissingNode allows continuing to call path() without causing a NullPointerException.
 
-## 1. Tree Model và JsonNode
+## 1. Tree Model and JsonNode
 
-Jackson có thể đọc JSON thành cây node bằng ObjectMapper.readTree():
+Jackson can read JSON into a node tree using ObjectMapper.readTree():
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -31,7 +31,7 @@ JsonNode root = mapper.readTree("""
     """);
 ~~~
 
-Cấu trúc cây có thể hình dung:
+The tree structure can be visualized as:
 
 ~~~text
 root (ObjectNode)
@@ -46,33 +46,33 @@ root (ObjectNode)
     └── [1]  -> TextNode("jackson")
 ~~~
 
-JsonNode là kiểu cơ sở để làm việc với nhiều dạng node. Các implementation thường gặp:
+JsonNode is the base type for working with many kinds of nodes. Common implementations:
 
-| Loại node | Ý nghĩa |
+| Node type | Meaning |
 |---|---|
-| ObjectNode | JSON object, chứa các property |
-| ArrayNode | JSON array, chứa các phần tử theo index |
+| ObjectNode | JSON object, containing properties |
+| ArrayNode | JSON array, containing elements by index |
 | TextNode | JSON string |
-| IntNode, LongNode, BigIntegerNode | Các dạng số nguyên |
-| DoubleNode, DecimalNode | Các dạng số có phần thập phân |
+| IntNode, LongNode, BigIntegerNode | Integer number forms |
+| DoubleNode, DecimalNode | Decimal number forms |
 | BooleanNode | JSON true/false |
 | NullNode | JSON null |
-| MissingNode | Node đại diện cho giá trị không tìm thấy trong một số thao tác truy cập |
+| MissingNode | Node representing a value not found in certain access operations |
 
-Tree Model hữu ích khi cấu trúc JSON thay đổi, chỉ cần đọc một vài field, hoặc phải quyết định kiểu DTO sau khi xem một thuộc tính như eventType.
+The Tree Model is useful when the JSON structure varies, when only a few fields need to be read, or when deciding the DTO type after inspecting a property such as eventType.
 
-## 2. Dùng get() để truy cập property
+## 2. Using get() to access properties
 
-Với JSON object, gọi get() bằng tên field:
+For a JSON object, call get() with the field name:
 
 ~~~java
 JsonNode idNode = root.get("id");
 JsonNode nameNode = root.get("name");
 ~~~
 
-Nếu field tồn tại, get() trả về node tương ứng. Nếu field không tồn tại, kết quả là Java null.
+If the field exists, get() returns the corresponding node. If the field does not exist, the result is Java null.
 
-Ví dụ:
+For example:
 
 ~~~java
 JsonNode cityNode = root.get("city");
@@ -82,9 +82,9 @@ if (cityNode == null) {
 }
 ~~~
 
-Điểm cần nhớ: Java null ở đây có nghĩa là không tìm thấy property. Nó khác với một property có mặt trong JSON nhưng mang giá trị null.
+Key point to remember: Java null here means the property was not found. It differs from a property that is present in JSON with the value null.
 
-### 2.1. get() với field có giá trị JSON null
+### 2.1. get() with a field having JSON null value
 
 JSON:
 
@@ -106,29 +106,29 @@ System.out.println(nicknameNode.isNull()); // true
 System.out.println(missingNode == null);   // true
 ~~~
 
-Kết quả:
+Result:
 
-| Input | Kết quả của get() | Kiểm tra |
+| Input | Result of get() | Check |
 |---|---|---|
-| Field có value | Node tương ứng | node != null |
-| Field có explicit null | NullNode | node != null và node.isNull() |
-| Field không tồn tại | Java null | node == null |
+| Field has a value | Corresponding node | node != null |
+| Field has explicit null | NullNode | node != null and node.isNull() |
+| Field does not exist | Java null | node == null |
 
-Vì vậy, nếu cần phân biệt missing với explicit null, get() cung cấp hai trạng thái riêng: Java null và NullNode.
+Therefore, if you need to distinguish missing from explicit null, get() provides two separate states: Java null and NullNode.
 
-### 2.2. get() không an toàn khi chain trực tiếp
+### 2.2. get() is not safe when chained directly
 
-Ví dụ:
+For example:
 
 ~~~java
 String city = root.get("address").get("city").asText();
 ~~~
 
-Nếu address không tồn tại, root.get("address") trả về Java null. Gọi tiếp get("city") sẽ gây NullPointerException.
+If address does not exist, root.get("address") returns Java null. Calling get("city") next will throw a NullPointerException.
 
-Nếu address tồn tại nhưng là JSON null, kết quả là NullNode. Gọi tiếp get("city") trên NullNode không có cùng ý nghĩa với một object thông thường; kết quả không tìm thấy sẽ dẫn đến vấn đề nếu code tiếp tục giả định có text node.
+If address exists but is JSON null, the result is NullNode. Calling get("city") on NullNode does not behave like a regular object; the not-found result will cause issues if the code continues assuming a text node.
 
-Có thể viết kiểm tra từng bước:
+You can write step-by-step checks:
 
 ~~~java
 JsonNode addressNode = root.get("address");
@@ -142,19 +142,19 @@ if (addressNode != null && addressNode.isObject()) {
 }
 ~~~
 
-Cách này tường minh nhưng dài khi phải truy cập nhiều cấp. path() thường thuận tiện hơn cho trường hợp truy cập lồng nhau.
+This approach is explicit but verbose when accessing many levels. path() is usually more convenient for nested access.
 
-## 3. Dùng path() để truy cập an toàn
+## 3. Using path() for safe access
 
-path() cũng nhận tên property, nhưng nếu field không tồn tại, nó trả về MissingNode thay vì Java null.
+path() also takes a property name, but if the field does not exist, it returns MissingNode instead of Java null.
 
 ~~~java
 JsonNode cityNode = root.path("address").path("city");
 ~~~
 
-Nếu address hoặc city không tồn tại, kết quả cuối cùng vẫn là MissingNode. Không có NullPointerException do một cấp trung gian bị thiếu.
+If address or city does not exist, the final result is still MissingNode. There is no NullPointerException caused by a missing intermediate level.
 
-Ví dụ:
+For example:
 
 ~~~java
 JsonNode missing = root.path("unknown");
@@ -163,7 +163,7 @@ System.out.println(missing.isMissingNode()); // true
 System.out.println(missing.isNull());        // false
 ~~~
 
-Nếu field có mặt và explicit null:
+If the field is present and explicitly null:
 
 ~~~java
 JsonNode nickname = root.path("nickname");
@@ -172,9 +172,9 @@ System.out.println(nickname.isMissingNode()); // false
 System.out.println(nickname.isNull());        // true
 ~~~
 
-### 3.1. Chain nhiều cấp
+### 3.1. Chaining multiple levels
 
-Giả sử JSON:
+Suppose JSON:
 
 ~~~json
 {
@@ -186,7 +186,7 @@ Giả sử JSON:
 }
 ~~~
 
-Có thể truy cập:
+You can access it:
 
 ~~~java
 String displayName = root
@@ -196,15 +196,15 @@ String displayName = root
     .asText(null);
 ~~~
 
-Nếu customer, profile hoặc displayName bị thiếu, path() trả MissingNode và asText(null) trả fallback null.
+If customer, profile, or displayName is missing, path() returns MissingNode and asText(null) returns the null fallback.
 
-Cách viết này phù hợp khi field không bắt buộc. Nếu field bắt buộc, cần kiểm tra trạng thái MissingNode/NullNode và báo lỗi rõ ràng thay vì để fallback che giấu dữ liệu không hợp lệ.
+This style is suitable when the field is optional. If the field is required, you must check the MissingNode/NullNode state and report a clear error rather than letting a fallback hide invalid data.
 
-### 3.2. path() không chứng minh node có đúng kiểu
+### 3.2. path() does not prove the node has the right type
 
-path() chỉ giúp truy cập an toàn khi property không tồn tại. Nó không bảo đảm node là object, string, number hay array.
+path() only provides safe access when a property does not exist. It does not guarantee the node is an object, string, number, or array.
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -212,15 +212,15 @@ Ví dụ:
 }
 ~~~
 
-Lệnh:
+The call:
 
 ~~~java
 JsonNode city = root.path("address").path("city");
 ~~~
 
-Không gây lỗi truy cập, nhưng address là TextNode chứ không phải ObjectNode. Kết quả không thể được coi là city hợp lệ.
+Does not cause an access error, but address is a TextNode rather than an ObjectNode. The result cannot be treated as a valid city.
 
-Hãy kiểm tra kiểu node trước khi dùng dữ liệu:
+Check the node type before using the data:
 
 ~~~java
 JsonNode address = root.path("address");
@@ -238,54 +238,54 @@ if (!city.isTextual()) {
 String cityName = city.textValue();
 ~~~
 
-An toàn khi truy cập và hợp lệ theo schema là hai vấn đề riêng.
+Safety during access and validity according to schema are two separate concerns.
 
-## 4. So sánh get() và path()
+## 4. Comparing get() and path()
 
-| Tiêu chí | get(field/index) | path(field/index) |
+| Criterion | get(field/index) | path(field/index) |
 |---|---|---|
-| Field tồn tại | Trả node tương ứng | Trả node tương ứng |
-| Field explicit null | Trả NullNode | Trả NullNode |
-| Field missing | Trả Java null | Trả MissingNode |
-| Chain nhiều cấp | Có thể gây NullPointerException | Có thể chain an toàn |
-| Phân biệt missing và null | Có, qua Java null và NullNode | Có, qua MissingNode và NullNode |
-| Kiểm tra field bắt buộc | Phải kiểm tra null | Phải kiểm tra isMissingNode/isNull |
-| Truy cập index ngoài phạm vi | Trả Java null | Trả MissingNode |
+| Field exists | Returns corresponding node | Returns corresponding node |
+| Field is explicit null | Returns NullNode | Returns NullNode |
+| Field is missing | Returns Java null | Returns MissingNode |
+| Multi-level chaining | Can cause NullPointerException | Can be chained safely |
+| Distinguishing missing and null | Yes, via Java null and NullNode | Yes, via MissingNode and NullNode |
+| Checking required field | Must check null | Must check isMissingNode/isNull |
+| Out-of-range index access | Returns Java null | Returns MissingNode |
 
-Ví dụ cùng một field:
+Example on the same field:
 
 ~~~java
 JsonNode usingGet = root.get("nickname");
 JsonNode usingPath = root.path("nickname");
 
 if (usingGet == null) {
-    // Field không tồn tại.
+    // Field does not exist.
 } else if (usingGet.isNull()) {
-    // Field có mặt nhưng là JSON null.
+    // Field is present but is JSON null.
 }
 
 if (usingPath.isMissingNode()) {
-    // Field không tồn tại.
+    // Field does not exist.
 } else if (usingPath.isNull()) {
-    // Field có mặt nhưng là JSON null.
+    // Field is present but is JSON null.
 }
 ~~~
 
-Nên chọn theo mục đích:
+Choose according to your purpose:
 
-- Dùng get() khi muốn Java null thể hiện missing và sẽ kiểm tra rõ ràng.
-- Dùng path() khi cần chain nhiều cấp hoặc muốn tránh null check ở từng bước.
-- Dùng has()/hasNonNull() khi câu hỏi chính là property có xuất hiện hay có giá trị khác null.
-- Dùng isMissingNode()/isNull() để phân biệt trạng thái node.
+- Use get() when you want Java null to represent missing and will check it explicitly.
+- Use path() when you need to chain multiple levels or want to avoid null checks at every step.
+- Use has()/hasNonNull() when the main question is whether a property is present or has a non-null value.
+- Use isMissingNode()/isNull() to distinguish node states.
 
-## 5. has() và hasNonNull()
+## 5. has() and hasNonNull()
 
-JsonNode cung cấp hai phương thức thường đi cùng get() và path():
+JsonNode provides two methods often used alongside get() and path():
 
-- has(fieldName): trả true nếu property tồn tại, kể cả khi giá trị là JSON null.
-- hasNonNull(fieldName): trả true nếu property tồn tại và giá trị không phải JSON null.
+- has(fieldName): returns true if the property exists, even when its value is JSON null.
+- hasNonNull(fieldName): returns true if the property exists and its value is not JSON null.
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -305,21 +305,21 @@ root.has("email");         // false
 root.hasNonNull("email");  // false
 ~~~
 
-Bảng kết quả:
+Result table:
 
-| Trạng thái | has() | hasNonNull() |
+| State | has() | hasNonNull() |
 |---|---:|---:|
-| Field có giá trị | true | true |
-| Field explicit null | true | false |
-| Field missing | false | false |
+| Field has a value | true | true |
+| Field is explicit null | true | false |
+| Field is missing | false | false |
 
-Đây là cách ngắn gọn để kiểm tra presence khi xử lý payload động.
+This is a concise way to check presence when handling dynamic payloads.
 
-Tuy nhiên, hasNonNull() không phân biệt explicit null với missing. Nếu cần phân biệt hai trạng thái đó, hãy kết hợp has() với get()/path().
+However, hasNonNull() does not distinguish explicit null from missing. If you need to distinguish those two states, combine has() with get()/path().
 
-## 6. Truy cập phần tử array bằng index
+## 6. Accessing array elements by index
 
-Với JSON array, get(int) và path(int) dùng index bắt đầu từ 0.
+For a JSON array, get(int) and path(int) use a 0-based index.
 
 JSON:
 
@@ -332,26 +332,26 @@ JSON:
 }
 ~~~
 
-Truy cập phần tử đầu tiên:
+Accessing the first element:
 
 ~~~java
 JsonNode firstItem = root.path("items").get(0);
 String code = firstItem.path("code").asText();
 ~~~
 
-Có thể dùng path(index) để tránh Java null khi index không tồn tại:
+You can use path(index) to avoid Java null when the index does not exist:
 
 ~~~java
 JsonNode thirdItem = root.path("items").path(2);
 
 if (thirdItem.isMissingNode()) {
-    // Không có phần tử ở index 2.
+    // No element at index 2.
 }
 ~~~
 
-### 6.1. Kiểm tra array trước khi duyệt
+### 6.1. Checking array before iterating
 
-Không nên giả định property luôn là ArrayNode. Hãy kiểm tra:
+Do not assume a property is always an ArrayNode. Check:
 
 ~~~java
 JsonNode items = root.path("items");
@@ -370,37 +370,37 @@ for (JsonNode item : items) {
 }
 ~~~
 
-Vòng lặp trên thể hiện cách duyệt node. Với dữ liệu nghiệp vụ, nên kiểm tra cả kiểu node và miền giá trị thay vì chỉ dựa vào fallback của asText/asInt.
+The loop above demonstrates how to iterate over nodes. For business data, you should check both node type and value range rather than relying solely on fallbacks from asText/asInt.
 
-### 6.2. Index âm và ngoài phạm vi
+### 6.2. Negative and out-of-range indices
 
-Index hợp lệ của array nằm từ 0 đến size() - 1.
+Valid array indices range from 0 to size() - 1.
 
-- get(-1) hoặc get(index ngoài phạm vi) trả Java null.
-- path(index ngoài phạm vi) trả MissingNode.
-- size() trả số phần tử của array; với các node không phải container, kết quả thường là 0.
+- get(-1) or get(out-of-range index) returns Java null.
+- path(out-of-range index) returns MissingNode.
+- size() returns the number of array elements; for non-container nodes, the result is usually 0.
 
-Không nên dùng index từ dữ liệu client mà không kiểm tra giới hạn. Với array lớn, cần cân nhắc giới hạn số phần tử và dung lượng payload.
+Do not use indices from client data without bounds checking. For large arrays, consider limiting element counts and payload size.
 
-## 7. Kiểm tra kiểu node trước khi đọc value
+## 7. Checking node type before reading values
 
-JsonNode cung cấp các phương thức kiểm tra kiểu:
+JsonNode provides type-checking methods:
 
-| Phương thức | Kiểm tra |
+| Method | Checks |
 |---|---|
 | isObject() | JSON object |
 | isArray() | JSON array |
 | isTextual() | JSON string |
 | isNumber() | JSON number |
-| isIntegralNumber() | Số nguyên |
-| isFloatingPointNumber() | Số có phần thập phân |
+| isIntegralNumber() | Integer number |
+| isFloatingPointNumber() | Floating-point number |
 | isBoolean() | JSON boolean |
 | isNull() | JSON null |
-| isMissingNode() | Node không tìm thấy |
-| isBinary() | Node biểu diễn binary theo Jackson |
-| isValueNode() | Node scalar/value |
+| isMissingNode() | Missing node |
+| isBinary() | Node representing binary according to Jackson |
+| isValueNode() | Scalar/value node |
 
-Ví dụ:
+For example:
 
 ~~~java
 JsonNode quantity = root.path("quantity");
@@ -414,9 +414,9 @@ if (quantity.isIntegralNumber() && quantity.canConvertToInt()) {
 }
 ~~~
 
-isIntegralNumber() xác nhận node là số nguyên. canConvertToInt() xác nhận giá trị nằm trong phạm vi int. Chỉ gọi intValue() mà không kiểm tra có thể làm mất thông tin hoặc nhận giá trị ngoài phạm vi mong muốn.
+isIntegralNumber() confirms the node is an integer. canConvertToInt() confirms the value fits within the int range. Calling intValue() without checking can lose information or produce an out-of-range value.
 
-Với số thập phân:
+For decimal numbers:
 
 ~~~java
 JsonNode price = root.path("price");
@@ -426,15 +426,15 @@ if (price.isNumber()) {
 }
 ~~~
 
-Nếu hợp đồng yêu cầu BigDecimal chính xác, nên đọc trực tiếp vào DTO có field BigDecimal hoặc cấu hình mapper phù hợp. Khi đọc qua tree, cần chú ý cách JsonNode biểu diễn số phụ thuộc JsonFactory và cấu hình đọc số.
+If the contract requires an exact BigDecimal, read directly into a DTO with a BigDecimal field or configure the mapper appropriately. When reading via tree, note that how JsonNode represents numbers depends on JsonFactory and number reading configuration.
 
-## 8. asText(), textValue() và các phương thức chuyển giá trị
+## 8. asText(), textValue(), and value conversion methods
 
-Sau khi truy cập node, có thể lấy giá trị bằng các phương thức như asText(), textValue(), asInt(), intValue(), asBoolean(), booleanValue().
+After accessing a node, you can retrieve its value using methods such as asText(), textValue(), asInt(), intValue(), asBoolean(), and booleanValue().
 
-Các phương thức này không có semantics giống nhau.
+These methods do not have identical semantics.
 
-### 8.1. asText() và textValue()
+### 8.1. asText() and textValue()
 
 ~~~java
 JsonNode name = root.path("name");
@@ -443,12 +443,12 @@ String text1 = name.asText();
 String text2 = name.textValue();
 ~~~
 
-- asText() trả biểu diễn dạng chuỗi của node; một số node có thể cung cấp text từ giá trị scalar.
-- textValue() chỉ trả nội dung nếu node là TextNode; với node khác, kết quả có thể là null.
+- asText() returns a string representation of the node; some nodes may provide text from scalar values.
+- textValue() only returns content if the node is a TextNode; for other nodes, the result may be null.
 
-Nếu field bắt buộc phải là JSON string, hãy kiểm tra isTextual() trước rồi dùng textValue(). Không dùng asText() để âm thầm chấp nhận number hoặc boolean khi hợp đồng yêu cầu string.
+If a field is required to be a JSON string, check isTextual() first and then use textValue(). Do not use asText() to silently accept numbers or booleans when the contract requires a string.
 
-Ví dụ:
+For example:
 
 ~~~java
 JsonNode nameNode = root.path("name");
@@ -460,17 +460,17 @@ if (!nameNode.isTextual()) {
 String name = nameNode.textValue();
 ~~~
 
-### 8.2. asInt() và intValue()
+### 8.2. asInt() and intValue()
 
-asInt() có thể chuyển một số dạng scalar sang int; với node không phù hợp, nó có thể trả fallback mặc định hoặc fallback do caller cung cấp.
+asInt() can convert certain scalar forms to int; for incompatible nodes, it may return a default fallback or a caller-provided fallback.
 
 ~~~java
 int quantity = root.path("quantity").asInt(-1);
 ~~~
 
-Nếu quantity thiếu, null hoặc không chuyển được theo quy tắc của node, fallback -1 có thể được trả về.
+If quantity is missing, null, or cannot be converted according to the node's rules, the fallback -1 may be returned.
 
-intValue() phù hợp khi node đã được xác nhận là numeric. Nó không phải phương thức validation.
+intValue() is suitable when the node has already been confirmed to be numeric. It is not a validation method.
 
 ~~~java
 JsonNode quantityNode = root.path("quantity");
@@ -483,7 +483,7 @@ if (!quantityNode.isIntegralNumber()
 int quantity = quantityNode.intValue();
 ~~~
 
-### 8.3. asBoolean() và booleanValue()
+### 8.3. asBoolean() and booleanValue()
 
 ~~~java
 JsonNode activeNode = root.path("active");
@@ -495,11 +495,11 @@ if (!activeNode.isBoolean()) {
 boolean active = activeNode.booleanValue();
 ~~~
 
-Nếu dùng asBoolean() trực tiếp, chuỗi hoặc số có thể được diễn giải theo quy tắc chuyển đổi của node. Khi hợp đồng yêu cầu JSON true/false, kiểm tra isBoolean() trước.
+If you use asBoolean() directly, strings or numbers may be interpreted according to the node's conversion rules. When the contract requires JSON true/false, check isBoolean() first.
 
-## 9. Dùng default value khi gọi path và asX
+## 9. Using default values when calling path and asX
 
-Một số overload cho phép cung cấp fallback:
+Some overloads allow providing a fallback:
 
 ~~~java
 String name = root.path("name").asText("Anonymous");
@@ -507,73 +507,73 @@ int page = root.path("page").asInt(0);
 boolean active = root.path("active").asBoolean(false);
 ~~~
 
-Điều này tiện khi field thực sự optional và fallback đã được quy định.
+This is convenient when the field is genuinely optional and the fallback is well-defined.
 
-Nhưng fallback có thể làm mất thông tin về trạng thái input:
+However, fallbacks can obscure information about the input state:
 
 - Field missing.
 - Field explicit null.
-- Field sai kiểu.
-- Field có giá trị nhưng không chuyển được.
+- Field wrong type.
+- Field has a value that cannot be converted.
 
-Ví dụ asInt(0) có thể khiến code coi quantity missing như quantity 0. Nếu 0 có ý nghĩa nghiệp vụ, hai trường hợp này bị nhập làm một.
+For example, asInt(0) can cause the code to treat a missing quantity as quantity 0. If 0 has business meaning, these two cases are conflated.
 
-Khi cần báo lỗi khác nhau, hãy kiểm tra node trước:
+When distinct errors need to be reported, check the node first:
 
 ~~~java
 JsonNode pageNode = root.path("page");
 
 if (pageNode.isMissingNode()) {
-    // Field không được gửi.
+    // Field was not sent.
 } else if (pageNode.isNull()) {
-    // Field được gửi với null.
+    // Field was sent with null.
 } else if (!pageNode.isIntegralNumber()) {
-    // Field có kiểu sai.
+    // Field has wrong type.
 } else {
     int page = pageNode.intValue();
 }
 ~~~
 
-## 10. Truy cập bằng JsonPointer: at()
+## 10. Accessing with JsonPointer: at()
 
-Khi cần truy cập một vị trí sâu trong cây JSON theo đường dẫn, JsonNode có phương thức at() nhận JSON Pointer.
+When you need to access a deep location in the JSON tree by path, JsonNode has the at() method taking a JSON Pointer.
 
-Ví dụ:
+For example:
 
 ~~~java
 JsonNode city = root.at("/customer/address/city");
 ~~~
 
-JSON Pointer theo RFC 6901 dùng dấu / để phân tách các segment. Array index cũng có thể được biểu diễn trong path:
+JSON Pointer per RFC 6901 uses `/` to separate segments. Array indices can also be represented in the path:
 
 ~~~java
 JsonNode firstProductCode = root.at("/items/0/code");
 ~~~
 
-Nếu đường dẫn không tồn tại, at() trả MissingNode. Có thể kiểm tra:
+If the path does not exist, at() returns MissingNode. You can check:
 
 ~~~java
 JsonNode node = root.at("/customer/address/postalCode");
 
 if (node.isMissingNode()) {
-    // Đường dẫn không tồn tại.
+    // Path does not exist.
 }
 ~~~
 
-Một số ký tự trong tên property cần escape theo JSON Pointer:
+Certain characters in property names must be escaped according to JSON Pointer:
 
-- Dấu ~ được biểu diễn thành ~0.
-- Dấu / được biểu diễn thành ~1.
+- A `~` character is written as `~0`.
+- A `/` character is written as `~1`.
 
-Ví dụ property có tên a/b được truy cập bằng segment a~1b.
+For example, a property named a/b is accessed with segment a~1b.
 
-JsonPointer phù hợp khi đường dẫn được cấu hình hoặc truyền từ bên ngoài. Nếu chỉ truy cập một vài field cố định trong code, path() thường dễ đọc hơn.
+JsonPointer is suitable when paths are configured or passed from outside. If you only access a few fixed fields in code, path() is usually easier to read.
 
-Không nhầm JSON Pointer với JSONPath. JSON Pointer mô tả một đường dẫn cụ thể đến một node; nó không có cú pháp truy vấn/filter/wildcard như các biểu thức JSONPath.
+Do not confuse JSON Pointer with JSONPath. JSON Pointer describes a specific path to a node; it has no query/filter/wildcard syntax like JSONPath expressions.
 
-## 11. Duyệt object và kiểm tra field động
+## 11. Traversing objects and inspecting dynamic fields
 
-Khi tên field không biết trước, có thể duyệt các field của ObjectNode:
+When field names are unknown in advance, you can iterate over the fields of an ObjectNode:
 
 ~~~java
 JsonNode metadata = root.path("metadata");
@@ -593,22 +593,22 @@ if (metadata.isObject()) {
 }
 ~~~
 
-Một số phương thức hữu ích:
+Some useful methods:
 
-- fieldNames(): duyệt tên các property.
-- fields(): duyệt cặp tên và JsonNode.
-- elements(): duyệt các value con của object hoặc array.
-- size(): số property của object hoặc số phần tử của array.
-- has()/hasNonNull(): kiểm tra sự tồn tại và null.
-- get()/path(): truy cập một phần tử cụ thể.
+- fieldNames(): iterates over property names.
+- fields(): iterates over pairs of name and JsonNode.
+- elements(): iterates over child values of an object or array.
+- size(): number of properties in an object or number of elements in an array.
+- has()/hasNonNull(): checks existence and null.
+- get()/path(): accesses a specific element.
 
-Nếu object chứa dữ liệu không tin cậy, không nên in toàn bộ value ra log. Hãy chọn field cần thiết và loại bỏ thông tin nhạy cảm.
+If the object contains untrusted data, avoid logging all values indiscriminately. Select only necessary fields and strip sensitive information.
 
-## 12. Sửa đổi cây JSON sau khi truy cập
+## 12. Modifying the JSON tree after access
 
-ObjectNode và ArrayNode là các node có thể thay đổi. Sau khi lấy được node phù hợp, có thể cập nhật, thêm hoặc xóa property.
+ObjectNode and ArrayNode are mutable nodes. Once you obtain the appropriate node, you can update, add, or remove properties.
 
-Ví dụ:
+For example:
 
 ~~~java
 ObjectNode root = (ObjectNode) mapper.readTree(json);
@@ -624,9 +624,9 @@ if (tags != null) {
 }
 ~~~
 
-Cần kiểm tra node thực sự là ObjectNode hoặc ArrayNode trước khi ép kiểu. path() có thể trả MissingNode hoặc NullNode; ép kiểu trực tiếp sang ObjectNode có thể gây ClassCastException.
+You must verify that the node is actually an ObjectNode or ArrayNode before casting. path() can return MissingNode or NullNode; casting directly to ObjectNode can throw a ClassCastException.
 
-Một cách an toàn hơn:
+A safer approach:
 
 ~~~java
 JsonNode tagsNode = root.path("tags");
@@ -638,29 +638,29 @@ if (tagsNode.isArray()) {
 }
 ~~~
 
-Nếu cây JSON được chia sẻ giữa nhiều luồng, không sửa đổi nó đồng thời mà không có cơ chế đồng bộ phù hợp. Tree Model mutable nên cần xác định ownership giống như các object Java khác.
+If the JSON tree is shared across multiple threads, do not modify it concurrently without proper synchronization. Because the Tree Model is mutable, ownership must be clearly defined just like with any other Java object.
 
-## 13. Khi nào nên chuyển JsonNode thành DTO?
+## 13. When should you convert JsonNode to a DTO?
 
-JsonNode phù hợp cho truy cập động, nhưng không nên thay DTO ở mọi nơi.
+JsonNode is suitable for dynamic access, but it should not replace DTOs everywhere.
 
-Dùng JsonNode khi:
+Use JsonNode when:
 
-- Payload có nhiều biến thể và cần xác định loại trước khi binding.
-- Chỉ cần một vài field.
-- Cần phân biệt missing, null và value.
-- Cần giữ lại phần JSON chưa biết.
-- Đang viết adapter cho hệ thống ngoài.
+- The payload has multiple variants and the type must be determined before binding.
+- Only a few fields are needed.
+- You need to distinguish missing, null, and value.
+- You need to retain unknown JSON parts.
+- You are writing an adapter for an external system.
 
-Chuyển thành DTO khi:
+Convert to a DTO when:
 
-- Cấu trúc đã ổn định.
-- Có validation và quy tắc kiểu rõ ràng.
-- Nghiệp vụ cần gọi nhiều method trên dữ liệu.
-- Muốn compiler hỗ trợ kiểm tra kiểu.
-- Muốn test hợp đồng và refactor an toàn hơn.
+- The structure is stable.
+- There are clear validation and type rules.
+- Business logic needs to call many methods on the data.
+- You want compiler type-checking support.
+- You want safer contract testing and refactoring.
 
-Ví dụ:
+For example:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -674,11 +674,11 @@ if ("ORDER_CREATED".equals(eventType)) {
 }
 ~~~
 
-Ở đây JsonNode được dùng để phân nhánh theo eventType, sau đó phần data được chuyển sang DTO cụ thể. Đây là cách kết hợp linh hoạt và type-safe.
+Here JsonNode is used to branch on eventType, and then the data section is converted into a specific DTO. This is a flexible and type-safe combination.
 
-## 14. Kiểm thử get() và path() với các trạng thái khác nhau
+## 14. Testing get() and path() with different states
 
-Nên viết test thể hiện rõ missing, explicit null và value.
+You should write tests explicitly covering missing, explicit null, and present values.
 
 ~~~java
 @Test
@@ -702,7 +702,7 @@ void distinguishesMissingNullAndPresentValue() throws Exception {
 }
 ~~~
 
-Test nested access:
+Testing nested access:
 
 ~~~java
 @Test
@@ -721,7 +721,7 @@ void pathCanTraverseMissingIntermediateNodes() throws Exception {
 }
 ~~~
 
-Test array index:
+Testing array index:
 
 ~~~java
 @Test
@@ -740,55 +740,54 @@ void distinguishesOutOfRangeArrayIndex() throws Exception {
 }
 ~~~
 
-Ngoài các test trên, nên test node sai kiểu, field null ở cấp trung gian, empty object, empty array và các giá trị scalar không đúng hợp đồng.
+In addition to the tests above, you should test wrong-type nodes, null fields at intermediate levels, empty objects, empty arrays, and scalar values that violate the contract.
 
-## 15. Những lỗi thường gặp
+## 15. Common pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Pitfall | Cause | Resolution |
 |---|---|---|
-| NullPointerException khi chain get() | Field trung gian không tồn tại nên get() trả Java null | Kiểm tra từng cấp hoặc dùng path() |
-| Không phân biệt được missing và null | Dùng asText/asInt fallback ngay | Kiểm tra isMissingNode(), isNull() trước |
-| Field sai kiểu nhưng vẫn nhận giá trị | Dùng asX() mà không kiểm tra node type | Dùng isTextual/isIntegralNumber/isBoolean |
-| Ép kiểu ClassCastException | Giả định node là ObjectNode/ArrayNode | Kiểm tra isObject()/isArray() trước |
-| Array index không tồn tại | Dùng get(index) rồi gọi tiếp | Kiểm tra null hoặc dùng path(index) |
-| asInt() trả 0 khiến lỗi bị che | Fallback mặc định trùng giá trị nghiệp vụ | Dùng fallback sentinel hoặc kiểm tra node |
-| Dùng at() như JSONPath | Nhầm JSON Pointer với query language | Dùng JsonPointer cho đường dẫn cụ thể |
-| Sửa node dùng chung gây race | Tree Model mutable bị chia sẻ | Tạo tree riêng hoặc kiểm soát đồng bộ |
+| NullPointerException when chaining get() | Intermediate field does not exist so get() returns Java null | Check each level or use path() |
+| Unable to distinguish missing and null | Using asText/asInt fallbacks immediately | Check isMissingNode(), isNull() first |
+| Wrong-type field still accepted | Using asX() without checking node type | Use isTextual/isIntegralNumber/isBoolean |
+| ClassCastException on cast | Assuming node is ObjectNode/ArrayNode | Check isObject()/isArray() first |
+| Non-existent array index | Using get(index) and chaining further | Check null or use path(index) |
+| asInt() returning 0 hides errors | Default fallback overlaps with valid business value | Use a sentinel fallback or check node |
+| Using at() like JSONPath | Confusing JSON Pointer with query language | Use JsonPointer for specific paths |
+| Modifying shared node causes race | Mutable Tree Model is shared | Create separate trees or control synchronization |
 
-## 16. Quy trình truy cập thuộc tính an toàn
+## 16. Safe property access workflow
 
 ~~~text
-Đọc JSON bằng readTree()
+Read JSON with readTree()
           |
           v
-Xác định node gốc có đúng kiểu?
+Verify root node has expected type?
           |
           v
-Truy cập bằng get() hoặc path()
+Access with get() or path()
           |
           v
-Phân biệt MissingNode / NullNode / Value
+Distinguish MissingNode / NullNode / Value
           |
           v
-Kiểm tra kiểu node
+Check node type
           |
           v
-Chuyển giá trị bằng textValue/intValue/...
+Convert value with textValue/intValue/...
           |
           v
-Validate theo hợp đồng và nghiệp vụ
+Validate against contract and business rules
           |
           v
-Chuyển sang DTO hoặc xử lý tiếp
+Convert to DTO or continue processing
 ~~~
 
-Đối với field optional, có thể dùng path() và fallback sau khi đã quyết định semantics. Đối với field bắt buộc, hãy báo lỗi cụ thể khi missing, null hoặc sai kiểu. Với cấu trúc lồng sâu, path() hoặc at() giúp tránh null dereference, nhưng vẫn cần kiểm tra schema.
+For optional fields, you can use path() and fallbacks after deciding on the semantics. For required fields, report specific errors when missing, null, or wrong type. For deeply nested structures, path() or at() helps avoid null dereferencing, though schema validation is still required.
 
-## 17. Kết luận
+## 17. Conclusion
 
-get() và path() đều là công cụ truy cập cây JSON, nhưng khác nhau ở trạng thái property không tồn tại. get() trả Java null; path() trả MissingNode. Explicit JSON null là NullNode ở cả hai cách. Sự phân biệt này rất quan trọng khi xử lý dữ liệu thiếu, null và sai kiểu.
+get() and path() are both tools for accessing a JSON tree, but they differ on non-existent properties. get() returns Java null; path() returns MissingNode. Explicit JSON null is NullNode in both approaches. This distinction is crucial when handling missing, null, and wrong-type data.
 
-Hãy dùng get() khi cần kiểm soát trực tiếp Java null, path() cho truy cập lồng nhau an toàn, has()/hasNonNull() cho kiểm tra presence, và at() khi có JSON Pointer. Trước khi lấy giá trị, kiểm tra kiểu node để tránh chuyển đổi ngầm hoặc ép kiểu sai. Khi schema ổn định, chuyển JsonNode sang DTO để tận dụng type safety và validation.
+Use get() when you need direct control over Java null, path() for safe nested access, has()/hasNonNull() for presence checks, and at() when you have a JSON Pointer. Before extracting values, check node types to avoid implicit conversions or invalid casts. When the schema stabilizes, convert JsonNode to DTOs to leverage type safety and validation.
 
-Một quy trình truy cập rõ ràng giúp xử lý payload động an toàn hơn, tránh NullPointerException và không vô tình biến dữ liệu thiếu hoặc sai kiểu thành giá trị mặc định có vẻ hợp lệ.
-
+A clear access workflow helps process dynamic payloads more safely, avoids NullPointerException, and prevents accidentally turning missing or malformed data into seemingly valid default values.

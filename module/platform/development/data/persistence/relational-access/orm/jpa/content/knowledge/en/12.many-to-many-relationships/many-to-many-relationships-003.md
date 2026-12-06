@@ -1,21 +1,21 @@
-# Thiết kế khóa và ràng buộc duy nhất cho bảng liên kết trong quan hệ nhiều–nhiều JPA
+# Designing Keys and Unique Constraints for Join Tables in JPA Many-to-Many Relationships
 
-Trong cơ sở dữ liệu quan hệ, một quan hệ **nhiều–nhiều (many-to-many)** thường được biểu diễn bằng **bảng liên kết** (*join table*, *junction table* hoặc *association table*). Ví dụ, một người dùng có thể có nhiều vai trò, và một vai trò có thể được cấp cho nhiều người dùng. Bảng `user_roles` lưu từng cặp người dùng–vai trò thay vì lưu một danh sách ID trong cột của bảng người dùng hoặc bảng vai trò.
+In relational databases, a **many-to-many** relationship is typically represented by a **join table** (also called a *junction table* or *association table*). For example, a user can have multiple roles, and a role can be granted to multiple users. The `user_roles` table stores each user–role pair rather than storing a list of IDs in a column of the users or roles table.
 
-Đối với Jakarta Persistence (JPA), khai báo `@ManyToMany` và `@JoinTable` giúp ánh xạ quan hệ ở Java. Nhưng **chỉ ánh xạ được quan hệ chưa đủ để bảo đảm dữ liệu đúng**. Cần quyết định thêm:
+With Jakarta Persistence (JPA), declaring `@ManyToMany` and `@JoinTable` maps the relationship in Java. However, **simply mapping the relationship is not enough to guarantee data correctness**. You must also decide:
 
-- Mỗi hàng của bảng liên kết được nhận diện bằng **cặp khóa ngoại** hay **một ID thay thế**?
-- Ràng buộc **PRIMARY KEY**, **UNIQUE** và **FOREIGN KEY** áp dụng lên cột nào?
-- Một cặp đối tượng được phép liên kết **một lần**, nhiều lần theo thời gian, hay nhiều lần theo từng loại quan hệ?
-- Khi có nhiều tenant, phạm vi duy nhất là toàn hệ thống hay chỉ trong một tenant?
-- Khi hai transaction cùng thêm một liên kết, database sẽ xử lý trùng lặp ra sao?
-- Khi bảng liên kết có các thuộc tính như `created_at`, `role_type`, `granted_by` hoặc `status`, có còn nên dùng `@ManyToMany` trực tiếp không?
+- Is each row in the join table identified by the **foreign key pair** or a **surrogate ID**?
+- Which columns do **PRIMARY KEY**, **UNIQUE**, and **FOREIGN KEY** constraints apply to?
+- Can a pair of objects be linked **once**, multiple times over time, or multiple times per relationship type?
+- In a multi-tenant setup, is uniqueness global or scoped per tenant?
+- When two transactions concurrently add the same link, how will the database handle duplicates?
+- When the join table has attributes such as `created_at`, `role_type`, `granted_by`, or `status`, should `@ManyToMany` still be used directly?
 
-Nguyên tắc trọng tâm: **ràng buộc duy nhất của một liên kết phải phản ánh chính xác ý nghĩa nghiệp vụ của liên kết ấy; database phải là nơi thực thi ràng buộc cho mọi đường ghi**. JPA mô tả quan hệ và phát SQL thông qua provider, không thay thế tính toàn vẹn của schema vật lý.
+Core principle: **the uniqueness constraint of a link must accurately reflect the business meaning of that link; the database must be the place enforcing constraints across all write paths**. JPA describes relationships and emits SQL through a provider; it does not replace the integrity of the physical schema.
 
-## 1. Bài toán mẫu: người dùng và vai trò
+## 1. Sample problem: users and roles
 
-Giả sử ứng dụng quản trị quyền truy cập có hai entity:
+Suppose an access-control application has two entities:
 
 ~~~text
 UserAccount                     Role
@@ -25,13 +25,13 @@ id=20, username="binh"          id=2, code="EDITOR"
 id=30, username="chi"           id=3, code="VIEWER"
 ~~~
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-1. Một người dùng có thể được gán nhiều vai trò.
-2. Một vai trò có thể được gán cho nhiều người dùng.
-3. Trong phạm vi một thời điểm và một hệ thống quyền đơn giản, **mỗi cặp người dùng–vai trò chỉ xuất hiện một lần**.
+1. A user can be assigned multiple roles.
+2. A role can be assigned to multiple users.
+3. Within a single point in time and a simple permission system, **each user–role pair appears only once**.
 
-Thiết kế quan hệ:
+Relational design:
 
 ~~~text
 user_accounts                   user_roles                    roles
@@ -47,22 +47,22 @@ id | username                   user_id | role_id             id | role_code
                        user_roles.role_id --> roles.id
 ~~~
 
-Mỗi hàng trong `user_roles` là một **sự kiện liên kết hiện hành** theo quy tắc đơn giản của bài toán. Khi An có vai trò ADMIN và EDITOR, có hai hàng: `(10,1)` và `(10,2)`. Khi Bình cũng có vai trò EDITOR, hàng `(20,2)` hoàn toàn hợp lệ.
+Each row in `user_roles` is an **active link fact** under the simple rules of the problem. When An has ADMIN and EDITOR roles, there are two rows: `(10,1)` and `(10,2)`. When Bình also has the EDITOR role, row `(20,2)` is completely valid.
 
-**Điểm mấu chốt:** không được đặt `UNIQUE(user_id)` hoặc `UNIQUE(role_id)` riêng lẻ. Điều phải duy nhất là **tổ hợp `(user_id, role_id)`**. Hai cột có thể lặp lại từng giá trị độc lập, nhưng cặp giá trị không được trùng.
+**Key takeaway:** never place `UNIQUE(user_id)` or `UNIQUE(role_id)` individually. What must be unique is the **combination `(user_id, role_id)`**. Either column can repeat values independently, but the pair of values must not repeat.
 
-## 2. Bốn loại ràng buộc có vai trò khác nhau
+## 2. Four constraint types with distinct roles
 
-Một bảng liên kết đúng thường kết hợp nhiều loại ràng buộc:
+A properly designed join table typically combines multiple constraint types:
 
-| Cơ chế | Ví dụ | Trách nhiệm |
+| Mechanism | Example | Responsibility |
 | --- | --- | --- |
-| `PRIMARY KEY` | `PRIMARY KEY (user_id, role_id)` | Định danh duy nhất mỗi hàng và cấm NULL ở các thành phần PK |
-| `UNIQUE` | `UNIQUE (user_id, role_id)` | Chặn hai hàng có cùng cặp giá trị trong phạm vi quy định |
-| `FOREIGN KEY` | `FOREIGN KEY (user_id) REFERENCES user_accounts(id)` | Chặn tham chiếu tới người dùng không tồn tại |
-| `NOT NULL` | `role_id BIGINT NOT NULL` | Chặn hàng liên kết không có đối tượng ở đầu tương ứng |
+| `PRIMARY KEY` | `PRIMARY KEY (user_id, role_id)` | Uniquely identifies each row and forbids NULL in PK components |
+| `UNIQUE` | `UNIQUE (user_id, role_id)` | Blocks two rows with the same pair within the specified scope |
+| `FOREIGN KEY` | `FOREIGN KEY (user_id) REFERENCES user_accounts(id)` | Blocks references to non-existent users |
+| `NOT NULL` | `role_id BIGINT NOT NULL` | Blocks link rows missing an object on either end |
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE user_roles (
@@ -76,9 +76,9 @@ CREATE TABLE user_roles (
 );
 ~~~
 
-Ở đây, `PRIMARY KEY (user_id, role_id)` đã bao hàm tính duy nhất của cặp và NOT NULL cho các thành phần. **Không cần tạo thêm một ràng buộc `UNIQUE(user_id, role_id)` giống hệt**, trừ khi có lý do triển khai đặc biệt; làm thế thường chỉ tạo ràng buộc hoặc index dư thừa.
+Here, `PRIMARY KEY (user_id, role_id)` already implies uniqueness of the pair and NOT NULL on its components. **There is no need to create an identical extra `UNIQUE(user_id, role_id)` constraint**, unless there is a special implementation reason; doing so typically just creates a redundant constraint or index.
 
-Ngược lại, nếu bảng đã có một PK thay thế là `id`, ta **vẫn cần** ràng buộc UNIQUE cho cặp khóa ngoại khi nghiệp vụ không cho phép liên kết trùng:
+Conversely, if the table already has a surrogate PK `id`, you **still need** a UNIQUE constraint on the foreign key pair when the business does not allow duplicate links:
 
 ~~~sql
 CREATE TABLE user_roles (
@@ -93,39 +93,39 @@ CREATE TABLE user_roles (
 );
 ~~~
 
-Chỉ có `PRIMARY KEY(id)` sẽ cho phép:
+Having only `PRIMARY KEY(id)` would allow:
 
 ~~~text
 id=1001, user_id=10, role_id=1
 id=1002, user_id=10, role_id=1
 ~~~
 
-Hai hàng có ID khác nhau, nên không vi phạm PK thay thế; nhưng chúng vi phạm quy tắc **một người dùng chỉ được gán cùng vai trò một lần**. UNIQUE trên cặp mới chặn tình trạng này.
+The two rows have different IDs, so they do not violate the surrogate PK; however, they violate the rule that **a user can only be assigned the same role once**. A UNIQUE constraint on the pair is what blocks this.
 
-## 3. Phân biệt danh tính hàng liên kết và tính duy nhất của liên kết
+## 3. Distinguishing link-row identity from link uniqueness
 
-Có hai câu hỏi cần trả lời riêng:
+Two questions must be answered separately:
 
-1. **Hàng được định danh bằng gì?** Đây là quyết định về primary key.
-2. **Những tổ hợp dữ liệu nào không được trùng?** Đây là quyết định về unique constraint và business key.
+1. **What identifies a row?** This is a primary key decision.
+2. **Which data combinations must not duplicate?** This is a unique constraint and business key decision.
 
-Đôi khi cùng một tập cột trả lời cả hai câu hỏi. Ví dụ `PRIMARY KEY(user_id, role_id)` vừa xác định danh tính hàng vừa bảo đảm cặp duy nhất. Nhưng với một bảng có thêm `assignment_id` làm surrogate PK, hai câu hỏi tách ra: `assignment_id` xác định hàng, còn `UNIQUE(user_id, role_id)` bảo vệ quy tắc nghiệp vụ.
+Sometimes the same set of columns answers both questions. For instance, `PRIMARY KEY(user_id, role_id)` both identifies the row and ensures pair uniqueness. However, in a table with an `assignment_id` surrogate PK, the two questions separate: `assignment_id` identifies the row, while `UNIQUE(user_id, role_id)` enforces the business rule.
 
-| Thiết kế | Định danh hàng | Chống trùng cặp | Phù hợp khi |
+| Design | Row identity | Pair deduplication | Suitable when |
 | --- | --- | --- | --- |
-| PK ghép từ hai FK | `(user_id, role_id)` | Chính PK ghép | Liên kết đơn giản, một cặp tối đa một hàng |
-| PK thay thế + UNIQUE cặp | `id` | `UNIQUE(user_id, role_id)` | Muốn tham chiếu riêng tới bản ghi liên kết |
-| PK thay thế, không UNIQUE cặp | `id` | Không có | Chỉ phù hợp khi **nhiều hàng cùng cặp** được cho phép có chủ đích |
-| PK ghép mở rộng | `(user_id, role_id, relation_type)` | Chính PK ba cột | Một cặp có thể có nhiều loại liên kết khác nhau |
-| PK thay thế + uniqueness có điều kiện | `id` | Ví dụ cặp chỉ duy nhất khi đang active | Có lịch sử, xóa mềm hoặc hiệu lực theo thời gian |
+| Composite PK of two FKs | `(user_id, role_id)` | The composite PK itself | Simple link, at most one row per pair |
+| Surrogate PK + pair UNIQUE | `id` | `UNIQUE(user_id, role_id)` | Need to reference the link record individually |
+| Surrogate PK, no pair UNIQUE | `id` | None | Only suitable when **multiple rows per pair** are intentionally allowed |
+| Extended composite PK | `(user_id, role_id, relation_type)` | The three-column PK itself | One pair can have multiple distinct relationship types |
+| Surrogate PK + conditional uniqueness | `id` | E.g., pair unique only while active | History, soft deletes, or time-based validity |
 
-Không có quy tắc rằng tất cả bảng liên kết đều phải dùng PK ghép hoặc tất cả đều phải dùng ID thay thế. Quy tắc đúng phải bắt đầu từ **vòng đời và tính duy nhất của mối liên kết trong domain**.
+There is no rule that every join table must use a composite PK or that every table must use a surrogate ID. The right rule starts from **the lifecycle and uniqueness of the link in the domain**.
 
-## 4. Thiết kế phổ biến nhất: khóa chính ghép từ hai khóa ngoại
+## 4. Most common design: composite primary key from two foreign keys
 
-Với bảng liên kết thuần túy, mỗi hàng chỉ có ý nghĩa “user U có role R”. Cặp `(user_id, role_id)` là định danh tự nhiên, ổn định và đầy đủ.
+For a pure join table, each row merely means "user U has role R". The `(user_id, role_id)` pair is a natural, stable, and complete identifier.
 
-### 4.1. DDL đầy đủ minh họa bằng PostgreSQL
+### 4.1. Complete illustrative DDL in PostgreSQL
 
 ~~~sql
 CREATE TABLE user_accounts (
@@ -152,17 +152,17 @@ CREATE INDEX idx_user_roles_role_user
     ON user_roles(role_id, user_id);
 ~~~
 
-Các ràng buộc thực hiện:
+What the constraints enforce:
 
-- PK chặn hai hàng `(10, 1)` trùng nhau.
-- FK `user_id` chỉ cho phép ID người dùng đã tồn tại.
-- FK `role_id` chỉ cho phép ID vai trò đã tồn tại.
-- Cột không cho phép NULL, nên không có hàng “gán role nhưng không biết user”.
-- Index bổ sung `(role_id, user_id)` hỗ trợ truy vấn từ role sang user; lý do chọn index được giải thích ở mục hiệu năng.
+- PK blocks duplicate `(10, 1)` rows.
+- FK `user_id` only allows existing user IDs.
+- FK `role_id` only allows existing role IDs.
+- Columns disallow NULL, so there is no row "assigning a role without knowing the user".
+- Additional index `(role_id, user_id)` supports querying from role to user; index selection is explained in the performance section.
 
-### 4.2. Vì sao không chọn hai cột UNIQUE riêng?
+### 4.2. Why not two separate UNIQUE columns?
 
-Sai cho nhiều–nhiều:
+Incorrect for many-to-many:
 
 ~~~sql
 CREATE TABLE wrong_user_roles (
@@ -171,21 +171,21 @@ CREATE TABLE wrong_user_roles (
 );
 ~~~
 
-Với `UNIQUE(user_id)`, user 10 không thể có cùng lúc ADMIN và EDITOR. Với `UNIQUE(role_id)`, vai trò EDITOR không thể gán cho cả An lẫn Bình. Hai constraint này làm thay đổi cardinality thành một–một theo cách không mong muốn.
+With `UNIQUE(user_id)`, user 10 cannot have both ADMIN and EDITOR at the same time. With `UNIQUE(role_id)`, the EDITOR role cannot be assigned to both An and Bình. These two constraints accidentally turn the cardinality into one-to-one.
 
-Đúng:
+Correct:
 
 ~~~sql
 CONSTRAINT pk_user_roles PRIMARY KEY (user_id, role_id)
 ~~~
 
-Sự khác nhau là **tính duy nhất trên một tổ hợp**, không phải tính duy nhất của từng thành phần.
+The difference is **uniqueness of a combination**, not uniqueness of each individual component.
 
-## 5. Ánh xạ `@ManyToMany` và `@JoinTable` trong JPA
+## 5. Mapping `@ManyToMany` and `@JoinTable` in JPA
 
-JPA có thể biểu diễn quan hệ nhiều–nhiều thuần túy mà không cần tạo entity Java riêng cho hàng của join table.
+JPA can represent a pure many-to-many relationship without creating a separate Java entity for the join table row.
 
-### 5.1. Entity phía sở hữu: `UserAccount`
+### 5.1. Owning-side entity: `UserAccount`
 
 ~~~java
 package com.example.persistence;
@@ -250,7 +250,7 @@ public class UserAccount {
 }
 ~~~
 
-### 5.2. Entity phía ngược: `Role`
+### 5.2. Inverse-side entity: `Role`
 
 ~~~java
 package com.example.persistence;
@@ -296,18 +296,18 @@ public class Role {
 }
 ~~~
 
-**Chú ý:**
+**Note:**
 
-- `UserAccount.roles` là **owning side**, vì chứa `@JoinTable` và metadata cột join.
-- `Role.users` là **inverse side**, vì có `mappedBy = "roles"`. Giá trị `roles` ở đây là **tên field Java** trong `UserAccount`, không phải tên bảng `roles`.
-- `joinColumns` mô tả cột `user_id` tham chiếu entity **ở phía khai báo `@JoinTable`**.
-- `inverseJoinColumns` mô tả cột `role_id` tham chiếu entity ở **phía bên kia**.
-- JPA không cần một class `UserRole` riêng khi join table chỉ lưu cặp liên kết.
-- Phương thức `grantRole()` / `revokeRole()` giữ hai collection Java nhất quán; **thao tác thay đổi ở owning side** quyết định cập nhật join table.
+- `UserAccount.roles` is the **owning side**, because it holds `@JoinTable` and join column metadata.
+- `Role.users` is the **inverse side**, because it has `mappedBy = "roles"`. The value `roles` here is the **Java field name** in `UserAccount`, not the `roles` table name.
+- `joinColumns` describes the `user_id` column referencing the entity **on the side declaring `@JoinTable`**.
+- `inverseJoinColumns` describes the `role_id` column referencing the entity on **the opposite side**.
+- JPA does not need a separate `UserRole` class when the join table only stores link pairs.
+- `grantRole()` / `revokeRole()` keep the two Java collections consistent; **changes on the owning side** determine updates to the join table.
 
-Hai helper ở trên minh họa quản lý collection trong một mô hình đơn giản. Trong dự án thực tế, khi dùng `Set` với entity và proxy, cần thiết kế `equals()`/`hashCode()` ổn định; các object đại diện cùng một bản ghi nhưng được tải ở context khác nhau có thể không so sánh bằng nhau nếu chỉ dựa vào object identity.
+The two helpers above illustrate collection management in a simple model. In a real project, when using `Set` with entities and proxies, a stable `equals()`/`hashCode()` design is required; objects representing the same record but loaded in different contexts may not compare equal if relying solely on object identity.
 
-### 5.3. Tương ứng giữa annotation và schema
+### 5.3. Correspondence between annotations and schema
 
 ~~~text
 @JoinTable(name = "user_roles")
@@ -325,13 +325,13 @@ joinColumns = @JoinColumn(name = "user_id")
 inverseJoinColumns = @JoinColumn(name = "role_id")
 ~~~
 
-JPA metadata chỉ mô tả cách provider dùng bảng này. **PRIMARY KEY, UNIQUE và FOREIGN KEY thực sự tồn tại hay không là chuyện của database schema.** Không nên coi việc Java code chạy được là bằng chứng rằng các constraint đã được tạo đúng.
+JPA metadata only describes how the provider uses this table. **Whether PRIMARY KEY, UNIQUE, and FOREIGN KEY actually exist is a matter of the database schema.** Java code running successfully should never be taken as proof that the constraints were created properly.
 
-## 6. `@JoinTable(uniqueConstraints = ...)` có vai trò gì?
+## 6. What is the role of `@JoinTable(uniqueConstraints = ...)`?
 
-Jakarta Persistence có annotation `@JoinTable` và thuộc tính `uniqueConstraints` để mô tả constraint khi sinh DDL.
+Jakarta Persistence provides the `@JoinTable` annotation and `uniqueConstraints` attribute to describe constraints during DDL generation.
 
-Ví dụ dùng surrogate PK không phải mẫu trực tiếp của `@ManyToMany`; trong mẫu join table thuần túy, nếu muốn mô tả UNIQUE trên cặp join columns, có thể khai báo:
+The surrogate PK example is not a direct `@ManyToMany` pattern; in a pure join table pattern, if you want to describe UNIQUE on the pair of join columns, you can declare:
 
 ~~~java
 @ManyToMany
@@ -347,20 +347,20 @@ Ví dụ dùng surrogate PK không phải mẫu trực tiếp của `@ManyToMany
 private Set<Role> roles = new HashSet<>();
 ~~~
 
-Để dùng đoạn trên, cần import `jakarta.persistence.UniqueConstraint` và các annotation JPA liên quan.
+To use the snippet above, import `jakarta.persistence.UniqueConstraint` and the relevant JPA annotations.
 
-Điều này **không thay thế** DDL và migration khi schema đã tồn tại:
+This **does not replace** DDL and migrations when the schema already exists:
 
-- Nếu provider được cấu hình để tạo schema, metadata có thể được dùng để tạo UNIQUE constraint.
-- Nếu schema do Flyway, Liquibase hoặc script SQL quản lý, cần tự tạo constraint tương ứng bằng migration.
-- Không nên tạo ràng buộc UNIQUE lặp lại nếu bảng đã có `PRIMARY KEY(user_id, role_id)`.
-- Thuộc tính `uniqueConstraints` không biến hai cột join thành primary key một cách tường minh; **UNIQUE** và **PRIMARY KEY** là hai khái niệm vật lý khác nhau.
+- If the provider is configured to generate the schema, metadata can be used to create the UNIQUE constraint.
+- If the schema is managed by Flyway, Liquibase, or SQL scripts, you must create the corresponding constraint yourself via migrations.
+- Do not create a redundant UNIQUE constraint if the table already has `PRIMARY KEY(user_id, role_id)`.
+- The `uniqueConstraints` attribute does not explicitly turn the two join columns into a primary key; **UNIQUE** and **PRIMARY KEY** are two distinct physical concepts.
 
-Trong một dự án sản xuất, nên chọn **một cấu trúc DDL chuẩn** và bảo đảm annotation phản ánh nó, thay vì để provider và migration tự tạo các constraint khác nhau.
+In a production project, choose **one canonical DDL source** and ensure annotations reflect it, rather than letting the provider and migrations generate different constraints.
 
-### 6.1. `@JoinColumn(unique = true)` có đúng cho N–N không?
+### 6.1. Is `@JoinColumn(unique = true)` valid for N–N?
 
-Nếu đặt:
+If you write:
 
 ~~~java
 @JoinTable(
@@ -370,15 +370,15 @@ Nếu đặt:
 )
 ~~~
 
-thì metadata yêu cầu `user_id` đơn lẻ duy nhất; mỗi user chỉ có tối đa một hàng trong bảng liên kết, trái với quan hệ nhiều–nhiều. Tương tự, `unique = true` trên `role_id` sẽ giới hạn mỗi role chỉ xuất hiện trong một hàng.
+then the metadata asks for `user_id` alone to be unique; each user has at most one row in the join table, contradicting a many-to-many relationship. Similarly, `unique = true` on `role_id` restricts each role to appearing in only one row.
 
-**Đừng dùng `unique = true` trên từng `@JoinColumn` để thay cho UNIQUE của cặp.** Ràng buộc cần là `UNIQUE(user_id, role_id)` hoặc `PRIMARY KEY(user_id, role_id)`.
+**Never use `unique = true` on individual `@JoinColumn` annotations as a substitute for a pair UNIQUE constraint.** The required constraint is `UNIQUE(user_id, role_id)` or `PRIMARY KEY(user_id, role_id)`.
 
-## 7. PK ghép từ FK và PK thay thế: chọn cách nào?
+## 7. Composite PK from FKs vs. surrogate PK: which to choose?
 
-Hai chiến lược đều có thể đúng nhưng phục vụ các tình huống khác nhau.
+Both strategies can be valid, serving different scenarios.
 
-### 7.1. PK ghép `(user_id, role_id)`
+### 7.1. Composite PK `(user_id, role_id)`
 
 ~~~sql
 CREATE TABLE user_roles (
@@ -390,9 +390,9 @@ CREATE TABLE user_roles (
 );
 ~~~
 
-**Ưu điểm:** hai FK đã đủ định danh bản ghi, không thêm cột ID, constraint nghiệp vụ tự nhiên, đọc schema dễ hiểu. **Hạn chế:** khi một bảng khác cần FK tham chiếu riêng đến “lần gán vai trò”, khóa tham chiếu là cặp cột; nếu mở rộng mô hình lịch sử hoặc định danh riêng cho lần gán, có thể cần thay đổi.
+**Pros:** two FKs suffice to identify the record, no extra ID column, natural business constraint, easy-to-read schema. **Cons:** if another table needs an FK referencing a specific "role assignment", the referencing key is a column pair; extending to a history model or separate identity for assignments may require changes.
 
-### 7.2. Surrogate PK `assignment_id` + UNIQUE hai FK
+### 7.2. Surrogate PK `assignment_id` + UNIQUE on two FKs
 
 ~~~sql
 CREATE TABLE user_role_assignments (
@@ -407,34 +407,34 @@ CREATE TABLE user_role_assignments (
 );
 ~~~
 
-**Ưu điểm:** mỗi bản ghi gán vai trò có ID riêng, thuận tiện nếu các bảng khác tham chiếu bản ghi gán, hoặc nếu định danh lần gán có ý nghĩa riêng. **Hạn chế:** thêm cột và index; vẫn bắt buộc UNIQUE cặp khi business rule là một cặp chỉ xuất hiện một lần.
+**Pros:** each role-assignment record has its own ID, convenient if other tables reference the assignment record or if the assignment identity has its own meaning. **Cons:** extra column and index; a UNIQUE constraint on the pair is still mandatory when the business rule allows a pair only once.
 
-Chọn surrogate PK **không có nghĩa xóa ràng buộc chống trùng cặp**. Đó là lỗi phổ biến nhất khi “nâng cấp” join table thành entity liên kết.
+Choosing a surrogate PK **does not mean removing the pair-deduplication constraint**. That is the most common mistake when "promoting" a join table into an association entity.
 
-### 7.3. Nguyên tắc ra quyết định
+### 7.3. Decision principles
 
-| Câu hỏi | Nếu câu trả lời là “có” | Hướng cân nhắc |
+| Question | If the answer is "yes" | Consideration |
 | --- | --- | --- |
-| Mỗi cặp chỉ có một liên kết, không có ID riêng? | Có | PK ghép thường đủ |
-| Cần bảng khác tham chiếu trực tiếp vào lần gán? | Có | Surrogate PK có thể đơn giản hóa FK |
-| Mỗi cặp có thể phát sinh nhiều sự kiện/lần gán trong lịch sử? | Có | Cần thiết kế định danh từng lần và uniqueness theo nghiệp vụ lịch sử |
-| Có thêm metadata và vòng đời cho liên kết? | Có | Chuyển liên kết thành entity |
-| PK ghép dài hoặc nhiều cột? | Có | Surrogate PK có thể giảm kích thước các FK phụ thuộc |
-| Domain cam kết cặp liên kết là danh tính bất biến? | Có | PK ghép có thể phù hợp |
+| Each pair has only one link, no separate ID? | Yes | Composite PK is usually sufficient |
+| Do other tables need to reference an assignment directly? | Yes | Surrogate PK can simplify FKs |
+| Can each pair generate multiple events/assignments over history? | Yes | Must design per-occurrence identity and historical uniqueness |
+| Are there additional metadata and a lifecycle for the link? | Yes | Turn the link into an entity |
+| Is the composite PK long or multi-column? | Yes | Surrogate PK can reduce the size of dependent FKs |
+| Does the domain guarantee the link pair is an immutable identity? | Yes | Composite PK may fit well |
 
-Không nên thêm ID thay thế chỉ vì “mọi bảng đều phải có cột id”, cũng không nên tránh surrogate ID khi mô hình đã có khái niệm **lần gán** với vòng đời độc lập.
+Do not add a surrogate ID merely because "every table must have an id column", and do not avoid a surrogate ID when the model already has an **assignment** concept with an independent lifecycle.
 
-## 8. Khi bảng liên kết có dữ liệu riêng, hãy cân nhắc entity liên kết
+## 8. When the join table has its own data, consider an association entity
 
-Một bảng `user_roles` ban đầu chỉ có cặp ID. Sau này, nghiệp vụ muốn biết:
+A `user_roles` table initially only has an ID pair. Later, the business wants to know:
 
-- Ai đã cấp vai trò này?
-- Cấp lúc nào?
-- Khi nào hết hạn?
-- Trạng thái phê duyệt của lần gán là gì?
-- Lần gán đã được thu hồi rồi được cấp lại bao nhiêu lần?
+- Who granted this role?
+- When was it granted?
+- When does it expire?
+- What is the approval status of the assignment?
+- How many times has the assignment been revoked and re-granted?
 
-Nếu bảng liên kết có các cột này, quan hệ không còn đơn thuần là sự hiện diện của một cặp ID. Nó có thể trở thành thực thể `UserRoleAssignment` có trạng thái, lịch sử và quy tắc riêng.
+If the join table has these columns, the relationship is no longer simply the presence of an ID pair. It can become a `UserRoleAssignment` entity with its own state, history, and rules.
 
 ~~~text
 UserAccount (1) ---- (N) UserRoleAssignment (N) ---- (1) Role
@@ -445,20 +445,20 @@ UserAccount (1) ---- (N) UserRoleAssignment (N) ---- (1) Role
                              +-- status
 ~~~
 
-Khi dùng entity liên kết, ta thường **thay một `@ManyToMany` bằng hai quan hệ `@ManyToOne`**:
+When using an association entity, we typically **replace one `@ManyToMany` with two `@ManyToOne` relationships**:
 
 ~~~text
 UserRoleAssignment.user  -> UserAccount
 UserRoleAssignment.role  -> Role
 ~~~
 
-Thiết kế này cho phép thao tác có chủ đích trên bản ghi gán và dùng JPA lifecycle/locking theo đúng khái niệm nghiệp vụ. Nó cũng cho phép chọn PK ghép hoặc surrogate PK theo yêu cầu.
+This design enables deliberate operations on the assignment record and uses JPA lifecycle/locking aligned with the business concept. It also allows choosing a composite PK or surrogate PK as needed.
 
-## 9. Entity liên kết dùng `@EmbeddedId` và `@MapsId`
+## 9. Association entity using `@EmbeddedId` and `@MapsId`
 
-Giả sử mỗi user–role chỉ có **một bản ghi gán hiện hành**, nhưng cần lưu `grantedAt`. Ta có thể giữ PK ghép từ hai FK và tạo entity `UserRoleAssignment`.
+Suppose each user–role has **one active/current assignment record**, yet needs to store `grantedAt`. We can keep the composite PK of two FKs and create a `UserRoleAssignment` entity.
 
-### 9.1. Lớp định danh ghép
+### 9.1. Composite identifier class
 
 ~~~java
 package com.example.persistence;
@@ -509,9 +509,9 @@ public class UserRoleId implements Serializable {
 }
 ~~~
 
-Hai giá trị `userId` và `roleId` phải được coi là **bất biến sau khi bản ghi đã được định danh**. Lớp khóa ghép cần tuân thủ hợp đồng JPA về constructor, serializability và equality/hash code.
+The two values `userId` and `roleId` must be treated as **immutable once the record has been identified**. The composite key class must satisfy the JPA contract for constructor, serializability, and equality/hash code.
 
-### 9.2. Entity ánh xạ một hàng bảng liên kết
+### 9.2. Entity mapping a join table row
 
 ~~~java
 package com.example.persistence;
@@ -553,7 +553,7 @@ public class UserRoleAssignment {
             UserAccount user, Role role, Instant grantedAt) {
         if (user.getId() == null || role.getId() == null) {
             throw new IllegalArgumentException(
-                    "Hai entity tham chiếu phải có ID hợp lệ");
+                    "Both referenced entities must have valid IDs");
         }
         this.id = new UserRoleId(user.getId(), role.getId());
         this.user = user;
@@ -571,11 +571,11 @@ public class UserRoleAssignment {
 }
 ~~~
 
-Ví dụ constructor ở đây yêu cầu `UserAccount` và `Role` **đã có ID**. Với entity dùng IDENTITY, điều đó thường có nghĩa hai đối tượng đã được lưu hoặc nạp; không nên tạo khóa ghép từ các ID null. `@MapsId("userId")` và `@MapsId("roleId")` liên kết các thành phần ID với khóa của hai quan hệ, tránh phải tự quản lý hai bản ghi scalar FK tách rời khỏi entity reference.
+The constructor example here requires `UserAccount` and `Role` to **already have IDs**. For entities using IDENTITY, that usually means both objects have been saved or loaded; do not construct a composite key from null IDs. `@MapsId("userId")` and `@MapsId("roleId")` link the ID components to the keys of the two relationships, avoiding manually managing two scalar FK fields separate from entity references.
 
-Mẫu này phụ thuộc khả năng JPA/provider ánh xạ `Instant` theo phiên bản đang sử dụng; nếu stack cũ chưa hỗ trợ trực tiếp, có thể chọn kiểu thời gian hoặc converter phù hợp. Điều đó không thay đổi quyết định về PK/UNIQUE của bảng liên kết.
+This pattern depends on the JPA/provider version's support for mapping `Instant`; if an older stack does not support it directly, an appropriate time type or converter can be chosen. That does not alter the PK/UNIQUE decision on the join table.
 
-### 9.3. DDL tương ứng
+### 9.3. Corresponding DDL
 
 ~~~sql
 CREATE TABLE user_role_assignments (
@@ -591,15 +591,15 @@ CREATE TABLE user_role_assignments (
 );
 ~~~
 
-Mỗi lần gán vai trò ứng với **một hàng có PK ghép**. Nếu người dùng đã có vai trò và ta muốn cập nhật thời điểm cấp gần nhất, đó là **UPDATE trên cùng hàng**, không phải INSERT một hàng mới trùng cặp.
+Each role assignment corresponds to **one row with a composite PK**. If a user already has the role and we want to update the most recent grant time, that is an **UPDATE on the same row**, not an INSERT of a duplicate row for the same pair.
 
-### 9.4. Có thể dùng `@IdClass` không?
+### 9.4. Can `@IdClass` be used?
 
-Có. JPA hỗ trợ khóa ghép bằng `@IdClass` với các thuộc tính ID tương ứng. Nhưng `@EmbeddedId` + `@MapsId` thường dễ diễn đạt sự phụ thuộc ID vào hai association khi bản ghi liên kết có dữ liệu riêng. Chọn một cách nhất quán; không cần thêm `@ManyToMany` song song để mô tả lại cùng quan hệ, trừ khi đã chủ động thiết kế một mapping chỉ đọc và hiểu các rủi ro đồng bộ.
+Yes. JPA supports composite keys via `@IdClass` with corresponding ID attributes. However, `@EmbeddedId` + `@MapsId` usually expresses the ID's dependency on two associations more clearly when the link record has its own data. Choose one approach consistently; do not add a parallel `@ManyToMany` describing the same relationship unless intentionally designing a read-only mapping while understanding synchronization risks.
 
-## 10. Entity liên kết với surrogate PK
+## 10. Association entity with surrogate PK
 
-Nếu bản ghi gán vai trò có identity độc lập, có thể dùng khóa thay thế:
+If the role assignment record has an independent identity, a surrogate key can be used:
 
 ~~~java
 package com.example.persistence;
@@ -657,7 +657,7 @@ public class UserRoleAssignment {
 }
 ~~~
 
-Đây là **phương án thay thế** cho entity dùng `@EmbeddedId` ở mục trước, không phải hai class cùng tồn tại trong một ứng dụng. Nếu cần ID riêng, schema có thể là:
+This is an **alternative option** to the `@EmbeddedId` entity in the previous section, not two classes coexisting in one application. If a separate ID is needed, the schema can be:
 
 ~~~sql
 CREATE TABLE user_role_assignments (
@@ -673,23 +673,23 @@ CREATE TABLE user_role_assignments (
 );
 ~~~
 
-**Vẫn cần UNIQUE(user_id, role_id)**, vì PK `id` chỉ ngăn trùng ID chứ không ngăn hai bản ghi gán cùng user cho cùng role. Cấu trúc này phù hợp khi muốn giữ ID riêng cho bản ghi liên kết nhưng **không** muốn lưu nhiều lần gán trùng cặp.
+**`UNIQUE(user_id, role_id)` is still needed**, because PK `id` only prevents duplicate IDs, not two records assigning the same user to the same role. This structure suits cases where you want a separate ID for the link record while **not** storing multiple duplicate assignments for the pair.
 
-Nếu nghiệp vụ lưu lịch sử nhiều lần gán, ta phải định nghĩa lại quy tắc duy nhất, thay vì xóa constraint mà không có mô hình thay thế.
+If the business stores historical records of multiple assignments, you must redefine the uniqueness rule rather than dropping the constraint without a replacement model.
 
-## 11. Nếu một cặp được phép có nhiều bản ghi, phải bổ sung chiều định danh
+## 11. If one pair can have multiple records, add an identifying dimension
 
-Không phải mọi “nhiều–nhiều” đều có quy tắc mỗi cặp chỉ xuất hiện một lần. Ví dụ:
+Not every "many-to-many" follows the rule that each pair appears only once. For example:
 
-1. User 10 được cấp ADMIN vào tháng 1.
-2. Quyền ADMIN bị thu hồi vào tháng 3.
-3. User 10 được cấp lại ADMIN vào tháng 6.
+1. User 10 is granted ADMIN in January.
+2. ADMIN permission is revoked in March.
+3. User 10 is re-granted ADMIN in June.
 
-Nếu mỗi lần cấp là **một bản ghi lịch sử riêng**, ba sự kiện không thể biểu diễn đầy đủ bằng đúng một hàng `(user_id=10, role_id=1)` mà không làm mất lịch sử.
+If each grant is **a separate historical record**, the three events cannot be fully represented by a single `(user_id=10, role_id=1)` row without losing history.
 
-### 11.1. Cách một: bảng sự kiện lịch sử độc lập
+### 11.1. Approach one: an independent historical event table
 
-Một phương án rõ ràng là tách:
+A clear option is to separate:
 
 ~~~text
 user_roles_current                   user_role_events
@@ -700,11 +700,11 @@ user_id | role_id                     event_id | user_id | role_id | action
                                       3        | 10      | 1       | GRANT
 ~~~
 
-Bảng hiện hành dùng `PRIMARY KEY(user_id, role_id)`. Bảng lịch sử dùng `event_id` riêng và **cho phép nhiều sự kiện cùng cặp**; mỗi sự kiện có loại hành động, thời điểm và người thực hiện. Đây là cách dễ diễn đạt khi cần audit append-only.
+The current-state table uses `PRIMARY KEY(user_id, role_id)`. The history table uses its own `event_id` and **allows multiple events for the same pair**; each event has an action type, timestamp, and actor. This is straightforward to express when an append-only audit log is needed.
 
-### 11.2. Cách hai: nhiều phiên bản trên chính bảng liên kết
+### 11.2. Approach two: multiple versions in the join table itself
 
-Có thể thêm `assignment_id` và cột vòng đời:
+You can add `assignment_id` and lifecycle columns:
 
 ~~~sql
 CREATE TABLE user_role_assignments (
@@ -718,9 +718,9 @@ CREATE TABLE user_role_assignments (
 );
 ~~~
 
-Ở thiết kế này, **cùng một cặp được xuất hiện nhiều lần trong lịch sử**. Tuy nhiên, nếu quy tắc là “một cặp có tối đa một lần gán còn hiệu lực”, cần ràng buộc ở mức đó.
+In this design, **the same pair can appear multiple times in history**. However, if the rule is "a pair has at most one active assignment", a constraint at that level is needed.
 
-Với PostgreSQL, một cách biểu đạt cụ thể là **partial unique index**:
+In PostgreSQL, a concrete way to express this is a **partial unique index**:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_active_user_role
@@ -728,36 +728,36 @@ ON user_role_assignments(user_id, role_id)
 WHERE revoked_at IS NULL;
 ~~~
 
-Điều kiện `revoked_at IS NULL` định nghĩa một lần gán đang có hiệu lực theo mô hình đơn giản này. Những hàng đã bị thu hồi có thể trùng cặp vì chúng không nằm trong tập của unique index.
+The condition `revoked_at IS NULL` defines an active assignment in this simple model. Revoked rows can repeat the pair because they fall outside the unique index set.
 
-**Lưu ý triển khai:**
+**Implementation notes:**
 
-- Cơ chế partial/filtered unique index khác nhau giữa DBMS; không phải tính năng portable của `@Table(uniqueConstraints = ...)`.
-- Không giữ ràng buộc `UNIQUE(user_id, role_id)` toàn bảng nếu muốn nhiều hàng lịch sử cùng cặp: nó sẽ chặn cả hàng đã revoked.
-- Nếu trạng thái còn phụ thuộc `effective_from`, `effective_to` hoặc thời gian hiện tại, định nghĩa “đang hoạt động” phức tạp hơn điều kiện `revoked_at IS NULL`; có thể cần exclusion constraint hoặc quy trình transaction chuyên biệt tùy DBMS.
-- Việc lưu lịch sử và việc cập nhật tập liên kết hiện hành là hai use case khác nhau; một mapping `@ManyToMany` thuần túy thường không đủ để biểu diễn lịch sử nhiều bản ghi cùng cặp.
+- Partial/filtered unique index mechanisms differ across DBMSs; this is not a portable feature of `@Table(uniqueConstraints = ...)`.
+- Do not keep a table-wide `UNIQUE(user_id, role_id)` constraint if you want multiple historical rows for the same pair: it will block revoked rows too.
+- If status also depends on `effective_from`, `effective_to`, or current time, the definition of "active" is more complex than `revoked_at IS NULL`; exclusion constraints or specialized transaction workflows may be needed depending on the DBMS.
+- Storing history and updating the current link set are two different use cases; a pure `@ManyToMany` mapping is usually insufficient to represent multi-record history for the same pair.
 
-### 11.3. Có nên thêm thời điểm vào composite PK?
+### 11.3. Should timestamp be added to the composite PK?
 
-Một số mô hình chọn:
+Some models choose:
 
 ~~~sql
 PRIMARY KEY (user_id, role_id, assigned_at)
 ~~~
 
-Điều này cho phép nhiều lần gán cùng cặp **nếu thời điểm khác nhau**. Nhưng timestamp có precision hữu hạn và hai sự kiện có thể đến cùng thời điểm lưu, nên không nên dùng timestamp như bộ cấp định danh duy nhất nếu hệ thống cần ghi đồng thời mạnh. Một `assignment_id` hoặc `event_id` độc lập thường dễ điều khiển hơn cho lịch sử.
+This allows multiple assignments for the same pair **if their timestamps differ**. However, timestamps have finite precision and two events can arrive at the same persisted instant, so timestamps should not be used as the sole uniqueness allocator if the system requires strong concurrent writes. An independent `assignment_id` or `event_id` is usually easier to manage for history.
 
-## 12. Nhiều loại liên kết giữa cùng một cặp đối tượng
+## 12. Multiple relationship types between the same pair of objects
 
-Giả sử hai tài khoản có thể có các quan hệ `FOLLOW`, `MENTOR`, `COLLEAGUE`. Một cặp `(source_id, target_id)` có thể có đồng thời nhiều loại quan hệ.
+Suppose two accounts can have `FOLLOW`, `MENTOR`, and `COLLEAGUE` relationships. One `(source_id, target_id)` pair can simultaneously hold multiple relationship types.
 
-Khi đó, ràng buộc UNIQUE hai cột sẽ **quá chặt**. Business key của một liên kết thực tế là:
+In that case, a two-column UNIQUE constraint would be **too strict**. The actual business key of a link is:
 
 ~~~text
 (source_id, target_id, relationship_type)
 ~~~
 
-DDL minh họa:
+Illustrative DDL:
 
 ~~~sql
 CREATE TABLE account_relationships (
@@ -771,22 +771,22 @@ CREATE TABLE account_relationships (
 );
 ~~~
 
-Quy tắc duy nhất bây giờ là **mỗi loại quan hệ chỉ xuất hiện một lần cho một cặp có hướng**. Nếu `FOLLOW` có hướng, `(10,20,FOLLOW)` và `(20,10,FOLLOW)` là hai liên kết khác nhau. Nếu nghiệp vụ định nghĩa một quan hệ **vô hướng** như “kết bạn”, phải chuẩn hóa thứ tự cặp, ví dụ dùng `least(user_a,user_b)` / `greatest(user_a,user_b)` hoặc cột chuẩn hóa để ngăn cùng quan hệ xuất hiện hai lần với đầu mút đảo ngược.
+The uniqueness rule is now **each relationship type appears at most once for a directed pair**. If `FOLLOW` is directed, `(10,20,FOLLOW)` and `(20,10,FOLLOW)` are two distinct links. If the business defines an **undirected** relationship like "friendship", the pair ordering must be normalized—for example using `least(user_a,user_b)` / `greatest(user_a,user_b)` or normalized columns—to prevent the same relationship from appearing twice with swapped endpoints.
 
-**Bài học:** một ràng buộc UNIQUE “đúng cú pháp” vẫn có thể sai nếu bỏ sót một chiều định danh quan trọng của domain.
+**Lesson:** a syntactically "correct" UNIQUE constraint can still be wrong if it omits an essential identifying dimension of the domain.
 
-## 13. Mô hình đa tenant: phạm vi duy nhất và toàn vẹn tham chiếu
+## 13. Multi-tenant models: uniqueness scope and referential integrity
 
-Trong ứng dụng SaaS, các tenant có thể có người dùng hoặc vai trò riêng. Một mã vai trò như `EDITOR` có thể tồn tại trong nhiều tenant, nhưng mỗi người dùng chỉ nên được gán role **trong tenant của mình**.
+In SaaS applications, tenants can have their own users or roles. A role code like `EDITOR` may exist across multiple tenants, yet each user should only be assigned roles **within their own tenant**.
 
-Khi có `tenant_id`, có hai câu hỏi:
+When `tenant_id` is present, there are two questions:
 
-1. Tính duy nhất của liên kết có cần scoped theo tenant không?
-2. Khóa ngoại có ngăn việc tham chiếu user/role của tenant khác không?
+1. Does link uniqueness need to be scoped by tenant?
+2. Do foreign keys prevent referencing a user/role from a different tenant?
 
-### 13.1. Composite PK ba cột
+### 13.1. Three-column composite PK
 
-Một schema mẫu khi ID user và role được cấp riêng nhưng mọi bản ghi đều gắn tenant:
+A sample schema when user and role IDs are generated independently yet every record belongs to a tenant:
 
 ~~~sql
 CREATE TABLE user_accounts (
@@ -820,35 +820,35 @@ CREATE TABLE user_roles (
 );
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- PK ba cột chặn trùng một liên kết **trong tenant**.
-- FK ghép `(tenant_id, user_id)` yêu cầu user nằm trong đúng tenant.
-- FK ghép `(tenant_id, role_id)` yêu cầu role cũng nằm trong đúng tenant.
-- Những UNIQUE `(tenant_id, id)` ở bảng cha giúp composite FK có mục tiêu tham chiếu phù hợp, dù `id` vốn là PK toàn bảng.
+- The three-column PK blocks duplicate links **within a tenant**.
+- Composite FK `(tenant_id, user_id)` requires the user to belong to the right tenant.
+- Composite FK `(tenant_id, role_id)` requires the role to also belong to the right tenant.
+- The `UNIQUE (tenant_id, id)` constraints on parent tables give the composite FKs valid reference targets, even though `id` is already the table-wide PK.
 
-Nếu chỉ dùng:
+If you only use:
 
 ~~~sql
 FOREIGN KEY (user_id) REFERENCES user_accounts(id)
 FOREIGN KEY (role_id) REFERENCES roles(id)
 ~~~
 
-thì hai FK riêng sẽ xác nhận cả user lẫn role có tồn tại, **nhưng không tự kiểm tra hai đối tượng thuộc cùng tenant**. Một hàng có thể liên kết user của tenant 7 với role của tenant 9 nếu thiếu kiểm soát khác.
+the two separate FKs verify that both user and role exist, **but do not automatically verify that both objects belong to the same tenant**. A row could link a user from tenant 7 with a role from tenant 9 if other controls are missing.
 
-### 13.2. Ánh xạ JPA khi composite FK chia sẻ `tenant_id`
+### 13.2. JPA mapping when composite FKs share `tenant_id`
 
-Với composite FK, JPA có thể dùng `@JoinColumns`. Tuy nhiên, cả quan hệ user và role cùng dùng cột `tenant_id` trong bảng liên kết, nên mapping phải có **nguồn ghi rõ ràng cho cột chung**. Cần thiết kế nhất quán các thuộc tính `insertable`/`updatable` hoặc khóa ghép/`@MapsId` để không có nhiều mapping cùng cố ghi một cột.
+For composite FKs, JPA can use `@JoinColumns`. However, both the user and role relationships share the `tenant_id` column in the join table, so the mapping must have a **clear write source for the shared column**. You must consistently configure `insertable`/`updatable` attributes or composite key/`@MapsId` so multiple mappings do not try to write the same column simultaneously.
 
-Do đó không nên chỉ lấy hai `@ManyToOne` đơn giản từ schema một tenant rồi thêm `tenant_id` vào database mà không xem lại mapping. Ngoài constraint, vẫn cần **kiểm tra authorization** tại API/service; database FK không quyết định ai có quyền gán vai trò.
+Therefore, do not simply take two simple `@ManyToOne` mappings from a single-tenant schema, add `tenant_id` to the database, and ignore the mapping review. Beyond constraints, **authorization checks** are still required at the API/service layer; database FKs do not decide who is authorized to assign roles.
 
-### 13.3. Nếu ID đã duy nhất toàn cục thì có cần thêm tenant vào PK?
+### 13.3. If IDs are already globally unique, must tenant be added to the PK?
 
-Không nhất thiết. Vì ID user và role đã duy nhất toàn hệ thống, `UNIQUE(user_id, role_id)` cũng có thể chặn trùng cặp toàn cục. Nhưng nếu cần **thực thi liên kết cùng tenant tại database** hoặc có ID cục bộ theo tenant, composite FK và ràng buộc có `tenant_id` là lựa chọn cần xem xét. Phạm vi uniqueness và mô hình kiểm soát tenant là hai thiết kế liên quan nhưng không hoàn toàn giống nhau.
+Not necessarily. Because user and role IDs are globally unique across the system, `UNIQUE(user_id, role_id)` can also prevent duplicate pairs globally. However, if you need to **enforce same-tenant linking at the database level** or have tenant-local IDs, composite FKs and constraints including `tenant_id` are options worth considering. Uniqueness scope and tenant isolation models are related designs, though not completely identical.
 
-## 14. Ràng buộc unique và giá trị NULL
+## 14. Unique constraints and NULL values
 
-Trong một join table đơn giản, cả hai FK nên `NOT NULL`. Nếu cho phép NULL:
+In a simple join table, both FKs should be `NOT NULL`. If NULL is allowed:
 
 ~~~sql
 user_id | role_id
@@ -857,91 +857,91 @@ user_id | role_id
 10      | NULL
 ~~~
 
-thì tùy DBMS, ràng buộc UNIQUE thông thường có thể cho phép nhiều hàng có NULL trong một hoặc nhiều cột. Điều này khiến quy tắc chống trùng không còn đơn giản như với cặp đầy đủ.
+then depending on the DBMS, a standard UNIQUE constraint may allow multiple rows with NULL in one or more columns. This makes deduplication rules less straightforward than with complete pairs.
 
-Một hàng `user_roles` không có role hiếm khi là liên kết có ý nghĩa. Do vậy, mô hình thuần túy thường dùng:
+A `user_roles` row without a role is rarely a meaningful link. Thus, pure models typically use:
 
 ~~~sql
 user_id BIGINT NOT NULL,
 role_id BIGINT NOT NULL
 ~~~
 
-Nếu một association có thể ở trạng thái “chưa chọn role”, nên xem xét mô hình hóa thành **một entity quy trình hoặc yêu cầu phân quyền** riêng, thay vì dùng hàng liên kết với FK NULL.
+If an association can be in a "role not yet chosen" state, consider modeling it as a separate **workflow entity or permission request**, rather than a link row with a NULL FK.
 
-## 15. `Set` không thay thế UNIQUE constraint
+## 15. `Set` does not replace a UNIQUE constraint
 
-Trong Java, dùng:
+In Java, using:
 
 ~~~java
 private Set<Role> roles = new HashSet<>();
 ~~~
 
-có thể giúp tránh thêm hai object được xem là bằng nhau vào collection. Nhưng đây là **bảo đảm ở bộ nhớ Java**, không phải bảo đảm dữ liệu toàn hệ thống.
+can help prevent adding two objects considered equal into the collection. However, this is an **in-memory Java guarantee**, not a system-wide data guarantee.
 
-Các giới hạn:
+Limitations:
 
-- Hai entity `Role` đại diện cùng hàng nhưng có thể không bằng nhau theo `equals()` nếu chưa thiết kế equality phù hợp.
-- Các request khác nhau và các instance ứng dụng khác nhau có những persistence context khác nhau.
-- Dữ liệu vẫn có thể được ghi qua native SQL, JDBC hoặc hệ thống tích hợp khác.
-- Một transaction khác có thể thêm cùng cặp trong khoảng thời gian sau khi ứng dụng kiểm tra.
-- Mapping từ `List` sang `Set` không tự xóa các dòng trùng vốn đã tồn tại trong bảng.
+- Two `Role` entities representing the same row may not be equal under `equals()` without proper equality design.
+- Different requests and different application instances have separate persistence contexts.
+- Data can still be written via native SQL, JDBC, or other integration systems.
+- Another transaction can insert the same pair in the window after the application checks.
+- Switching the mapping from `List` to `Set` does not automatically clean up duplicate rows already existing in the table.
 
-Vì vậy, cần cả hai lớp khi phù hợp:
+Therefore, both layers are needed where appropriate:
 
-1. **Collection type và helper methods** giữ hành vi thuận tiện, nhất quán trong object graph.
-2. **PRIMARY KEY/UNIQUE tại DB** chặn dữ liệu trùng bất kể nguồn ghi.
+1. **Collection type and helper methods** keep behavior convenient and consistent in the object graph.
+2. **PRIMARY KEY/UNIQUE in the DB** blocks duplicate data regardless of write source.
 
-### Lưu ý khi dùng `List`
+### Note on using `List`
 
-`List<Role>` không tự có nghĩa quan hệ được phép lặp lại cùng role trong database. Nó chỉ mô tả một collection có thứ tự và có khả năng chứa phần tử lặp trong Java. Nếu database quy định `PRIMARY KEY(user_id, role_id)`, hai phần tử role giống nhau có thể dẫn đến vấn đề đồng bộ hoặc constraint violation tùy mapping/provider.
+`List<Role>` does not automatically mean the relationship is allowed to repeat the same role in the database. It merely describes an ordered collection capable of holding duplicate elements in Java. If the database enforces `PRIMARY KEY(user_id, role_id)`, two identical role elements can cause synchronization issues or constraint violations depending on the mapping/provider.
 
-Nếu **thứ tự role** có ý nghĩa, nên chọn chiến lược lưu vị trí rõ ràng; không coi việc chuyển sang List là đủ để có thứ tự bền vững trong SQL.
+If **role order** is meaningful, choose an explicit position-storage strategy; do not assume switching to `List` suffices for persistent SQL ordering.
 
-## 16. Đồng thời: hai request cùng thêm một cặp liên kết
+## 16. Concurrency: two requests adding the same link pair simultaneously
 
-Giả sử user 10 chưa có role 1. Hai request đến gần như cùng lúc:
+Suppose user 10 does not yet have role 1. Two requests arrive almost simultaneously:
 
 ~~~text
 Transaction A                              Transaction B
 -----------------------------              -----------------------------
-SELECT (10,1) -> chưa tồn tại               SELECT (10,1) -> chưa tồn tại
-thêm role 1 vào collection                  thêm role 1 vào collection
-INSERT user_roles(10,1)                     INSERT user_roles(10,1)
+SELECT (10,1) -> does not exist            SELECT (10,1) -> does not exist
+add role 1 to collection                   add role 1 to collection
+INSERT user_roles(10,1)                    INSERT user_roles(10,1)
                  \                           /
                   \                         /
                   UNIQUE/PRIMARY KEY(user_id, role_id)
                               |
-                 Một kết quả xung đột phải được xử lý
+                 A conflict outcome must be handled
 ~~~
 
-**Kiểm tra trước khi thêm không loại bỏ race condition.** Database unique constraint là cơ chế cuối cùng thực thi quy tắc một cặp chỉ xuất hiện một lần.
+**Checking before inserting does not eliminate race conditions.** A database unique constraint is the final mechanism enforcing the rule that a pair appears at most once.
 
-Kết quả cụ thể phụ thuộc isolation, DBMS và thứ tự transaction: một transaction có thể chờ transaction kia, sau đó thất bại do trùng cặp hoặc gặp lỗi xung đột khác.
+Exact outcomes depend on isolation, DBMS, and transaction timing: one transaction may wait for the other, then fail due to a duplicate pair or encounter another conflict error.
 
-### 16.1. Xử lý lỗi trong JPA
+### 16.1. Error handling in JPA
 
-Ví dụ một thao tác bên trong transaction:
+Example of an operation inside a transaction:
 
 ~~~java
 UserAccount user = em.find(UserAccount.class, userId);
 Role role = em.find(Role.class, roleId);
 
 if (user == null || role == null) {
-    throw new IllegalArgumentException("User hoặc role không tồn tại");
+    throw new IllegalArgumentException("User or role not found");
 }
 
 user.grantRole(role);
-// Flush/commit sẽ đồng bộ thay đổi từ owning side.
-// Database PK/UNIQUE mới là lớp chặn cặp trùng.
+// Flush/commit will synchronize changes from the owning side.
+// The database PK/UNIQUE is the layer blocking duplicate pairs.
 ~~~
 
-Nếu database trả lỗi unique constraint lúc flush/commit, ứng dụng phải **rollback transaction** và phân biệt lỗi trùng dự kiến với lỗi khác. Không nên coi mọi exception persistence là “vai trò đã tồn tại”.
+If the database returns a unique constraint error at flush/commit, the application must **roll back the transaction** and distinguish an expected duplicate error from other errors. Do not treat every persistence exception as "role already exists".
 
-Với operation “đảm bảo user có role này” mang tính idempotent, ứng dụng có thể coi trường hợp trùng cặp là trạng thái mong muốn **sau khi xác minh tình trạng liên kết trong transaction mới**. Không cố tiếp tục ghi trong transaction đã bị DBMS/provider đánh dấu thất bại.
+For an idempotent "ensure user has this role" operation, the application can treat the duplicate-pair case as the desired state **after verifying the link status in a new transaction**. Do not attempt to continue writing inside a transaction already marked failed by the DBMS/provider.
 
-### 16.2. Dùng native upsert khi phù hợp DBMS
+### 16.2. Using native upsert when appropriate for the DBMS
 
-Trong PostgreSQL, có thể biểu diễn thao tác idempotent:
+In PostgreSQL, an idempotent operation can be expressed as:
 
 ~~~sql
 INSERT INTO user_roles(user_id, role_id)
@@ -949,43 +949,43 @@ VALUES (10, 1)
 ON CONFLICT (user_id, role_id) DO NOTHING;
 ~~~
 
-Đây là cú pháp **PostgreSQL-specific** dựa trên unique index/PK của cặp. Khi dùng native SQL trong một ứng dụng đồng thời quản lý association collection bằng JPA, phải cân nhắc đồng bộ persistence context vì provider có thể còn giữ trạng thái collection cũ. Không trộn hai đường ghi mà không hiểu cache và quy tắc refresh/clear của context.
+This is **PostgreSQL-specific** syntax based on the pair's unique index/PK. When using native SQL in an application that also manages association collections via JPA, consider persistence context synchronization because the provider may still hold stale collection state. Do not mix two write paths without understanding context caching and refresh/clear rules.
 
-`@ManyToMany` không cung cấp một cú pháp upsert chuẩn portable cho mọi database. Nếu yêu cầu idempotency và concurrent insert mạnh, cần chọn cách phù hợp với stack thực tế.
+`@ManyToMany` does not provide a standard portable upsert syntax across all databases. If strong idempotency and concurrent inserts are required, choose an approach suited to your stack.
 
-## 17. Khi gỡ liên kết: xóa hàng join table, không xóa entity Role
+## 17. When removing a link: delete the join table row, not the Role entity
 
-Trong mô hình user–role đơn giản:
+In a simple user–role model:
 
 ~~~java
 user.revokeRole(role);
 ~~~
 
-về mặt ý nghĩa, thao tác cần xóa **một hàng trong bảng liên kết**:
+semantically needs to delete **a row in the join table**:
 
 ~~~sql
 DELETE FROM user_roles
 WHERE user_id = 10 AND role_id = 1;
 ~~~
 
-**Không có nghĩa xóa hàng `roles(id=1)`.** Vai trò ADMIN có thể vẫn được nhiều người dùng khác sử dụng.
+**It does not mean deleting the `roles(id=1)` row.** The ADMIN role may still be used by many other users.
 
-Vì vậy, thường không nên cấu hình:
+Therefore, normally do not configure:
 
 ~~~java
 @ManyToMany(cascade = CascadeType.REMOVE)
 private Set<Role> roles;
 ~~~
 
-Nếu xóa một user mà cascade remove sang entity `Role`, ứng dụng có nguy cơ xóa một đối tượng dùng chung, gây lỗi FK hoặc mất dữ liệu. Cần phân biệt:
+If deleting a user cascades removal to the `Role` entity, the application risks deleting a shared object, causing FK errors or data loss. Distinguish between:
 
-- **Bỏ gán role**: xóa hàng liên kết.
-- **Xóa account**: theo chính sách, cần gỡ hoặc cascade dọn các hàng liên kết trước/đồng thời với xóa account.
-- **Xóa role khỏi hệ thống**: hành động quản trị riêng, phải xử lý các user còn tham chiếu và lịch sử.
+- **Revoking a role**: deleting the link row.
+- **Deleting an account**: by policy, removing or cascading cleanup of link rows before/alongside deleting the account.
+- **Deleting a role from the system**: a separate administrative action that must address users still referencing it and history.
 
-### 17.1. Chính sách `ON DELETE` ở database
+### 17.1. Database `ON DELETE` policies
 
-Ví dụ FK:
+An FK such as:
 
 ~~~sql
 FOREIGN KEY (user_id)
@@ -993,17 +993,17 @@ REFERENCES user_accounts(id)
 ON DELETE CASCADE
 ~~~
 
-có thể giúp DB tự xóa các hàng liên kết khi user bị xóa. Nhưng `ON DELETE CASCADE` là cơ chế **database**, khác với cascade của JPA. Nếu xóa bằng native SQL hoặc DB cascade, các collection managed trong persistence context có thể chưa đồng bộ ngay. Hãy thiết kế chính sách xóa cho từng đầu mút thay vì áp dụng cascade mặc định cho cả hai FK.
+can let the DB automatically delete link rows when a user is deleted. However, `ON DELETE CASCADE` is a **database** mechanism, distinct from JPA cascade. If deletion occurs via native SQL or DB cascade, managed collections in the persistence context may not reflect it immediately. Design deletion policies per endpoint rather than blindly applying cascade to both FKs.
 
-## 18. Index cho bảng liên kết: chiều truy vấn nào được ưu tiên?
+## 18. Indexing the join table: which query direction is prioritized?
 
-Với:
+With:
 
 ~~~sql
 PRIMARY KEY (user_id, role_id)
 ~~~
 
-DBMS thường có index hỗ trợ PK. Trong nhiều hệ quản trị, index ghép theo thứ tự `(user_id, role_id)` thuận tiện cho truy vấn “liệt kê các role của user 10”:
+the DBMS typically creates an index backing the PK. In many systems, a composite index ordered `(user_id, role_id)` works well for "list roles of user 10":
 
 ~~~sql
 SELECT r.id, r.role_code
@@ -1012,7 +1012,7 @@ JOIN roles r ON r.id = ur.role_id
 WHERE ur.user_id = 10;
 ~~~
 
-Nhưng để truy vấn “liệt kê người dùng có role 2”:
+However, to query "list users with role 2":
 
 ~~~sql
 SELECT u.id, u.username
@@ -1021,33 +1021,33 @@ JOIN user_accounts u ON u.id = ur.user_id
 WHERE ur.role_id = 2;
 ~~~
 
-có thể cần thêm một index bắt đầu bằng `role_id`:
+an additional index starting with `role_id` may be needed:
 
 ~~~sql
 CREATE INDEX idx_user_roles_role_user
     ON user_roles(role_id, user_id);
 ~~~
 
-Việc thêm index phụ thuộc thống kê, số hàng và execution plan thực tế. **PRIMARY KEY ghép không bảo đảm mọi hướng truy vấn đều được phục vụ tối ưu**. Thứ tự cột trong index quan trọng; với PK ghép trên `(user_id, role_id)`, truy vấn chỉ lọc `role_id` thường không được hưởng lợi tương đương trong các DBMS dùng B-tree theo leftmost prefix.
+Adding indexes depends on statistics, row counts, and actual execution plans. **A composite PRIMARY KEY does not guarantee every query direction is served optimally**. Column order in an index matters; with a composite PK on `(user_id, role_id)`, queries filtering only on `role_id` typically do not get equivalent benefit in DBMSs using leftmost-prefix B-trees.
 
-### 18.1. Không đặt index dư thừa không cần thiết
+### 18.1. Do not add unnecessary redundant indexes
 
-Nếu đã có PK `(user_id, role_id)`, một index thường `(user_id, role_id)` nữa có thể dư thừa. Ngược lại, index `(role_id, user_id)` phục vụ chiều khác nên có thể hữu ích. Mỗi index có chi phí lưu trữ và cập nhật khi INSERT/DELETE; cần cân bằng theo workload thực tế.
+If a PK `(user_id, role_id)` already exists, a regular index on `(user_id, role_id)` is usually redundant. Conversely, an index on `(role_id, user_id)` serves the reverse direction and can be useful. Every index has storage and maintenance costs on INSERT/DELETE; balance according to real workloads.
 
-### 18.2. Surrogate PK và các index bổ sung
+### 18.2. Surrogate PK and additional indexes
 
-Với:
+With:
 
 ~~~sql
 PRIMARY KEY(id),
 UNIQUE(user_id, role_id)
 ~~~
 
-unique index trên `(user_id, role_id)` thường hỗ trợ truy vấn theo user; vẫn cần xem xét index `(role_id, user_id)` để phục vụ chiều từ role. Có surrogate PK không làm mất nhu cầu tối ưu truy vấn theo hai FK.
+the unique index on `(user_id, role_id)` typically supports user-side queries; an index on `(role_id, user_id)` should still be considered for role-side queries. Having a surrogate PK does not remove the need to optimize queries along both FKs.
 
-## 19. Khi thứ tự liên kết là dữ liệu nghiệp vụ
+## 19. When link order is business data
 
-Một người dùng có thể có **vai trò ưu tiên** để hiển thị. Nếu chỉ cần sắp xếp theo một thuộc tính có sẵn của `Role`, JPA có thể dùng `@OrderBy`:
+A user might have **preferred roles** for display. If you only need to sort by an existing attribute on `Role`, JPA can use `@OrderBy`:
 
 ~~~java
 @ManyToMany
@@ -1055,9 +1055,9 @@ Một người dùng có thể có **vai trò ưu tiên** để hiển thị. N�
 private List<Role> roles = new ArrayList<>();
 ~~~
 
-`@OrderBy` mô tả thứ tự dựa trên thuộc tính của entity đích; nó không đòi hỏi cột vị trí riêng trong join table. Tuy vậy, hai vai trò có cùng thứ tự sắp xếp có thể cần quy tắc phụ để kết quả ổn định.
+`@OrderBy` specifies ordering based on an attribute of the target entity; it does not require a separate position column in the join table. However, roles with the same sort value may need a secondary tie-breaker for stable results.
 
-Nếu người dùng tự sắp xếp vị trí role riêng cho từng account, thứ tự đó là **thuộc tính của liên kết**, không phải thuộc tính của `Role` toàn hệ thống. Có thể cần cột `display_order` trong join table hoặc entity liên kết:
+If users customize role ordering per account, that order is a **property of the link**, not a system-wide property of `Role`. You may need a `display_order` column in the join table or an association entity:
 
 ~~~sql
 CREATE TABLE user_role_preferences (
@@ -1071,16 +1071,16 @@ CREATE TABLE user_role_preferences (
 );
 ~~~
 
-Ở đây có **hai bất biến khác nhau**:
+Here there are **two distinct invariants**:
 
-1. `PRIMARY KEY(user_id, role_id)`: không gán trùng vai trò.
-2. `UNIQUE(user_id, display_order)`: một user không có hai vai trò ở cùng vị trí.
+1. `PRIMARY KEY(user_id, role_id)`: do not assign duplicate roles.
+2. `UNIQUE(user_id, display_order)`: a user does not have two roles at the same position.
 
-Nếu cần đổi chỗ hai vị trí 1 và 2, các UPDATE trung gian có thể vi phạm UNIQUE trước khi hoàn tất; cần kế hoạch reordering trong transaction phù hợp (ví dụ vị trí tạm, cập nhật theo batch hoặc constraint có khả năng trì hoãn nếu DBMS hỗ trợ). Việc thêm `@OrderColumn` hoặc tự quản lý thứ tự qua entity liên kết phải được thiết kế đồng bộ với schema và behavior provider.
+If positions 1 and 2 need to be swapped, intermediate UPDATEs could violate UNIQUE before completing; you need a suitable in-transaction reordering plan (e.g., temporary position, batch update, or deferrable constraints if supported by the DBMS). Adding `@OrderColumn` or managing order via an association entity must be designed consistently with the schema and provider behavior.
 
-## 20. Khi xóa mềm hoặc hết hiệu lực, ràng buộc UNIQUE cần phản ánh thời gian
+## 20. With soft delete or expiration, UNIQUE constraints must reflect time
 
-Một ứng dụng có thể chọn **soft delete** thay vì xóa hàng liên kết. Ví dụ:
+An application may choose **soft delete** instead of deleting link rows. For example:
 
 ~~~text
 assignment_id | user_id | role_id | revoked_at
@@ -1089,9 +1089,9 @@ assignment_id | user_id | role_id | revoked_at
 1008          | 10      | 1       | NULL
 ~~~
 
-Hai hàng có cùng cặp nhưng chỉ hàng thứ hai đang hoạt động.
+Two rows share the same pair, yet only the second row is active.
 
-Với PostgreSQL, constraint có điều kiện như:
+In PostgreSQL, a conditional constraint such as:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_current_user_role
@@ -1099,48 +1099,48 @@ ON user_role_assignments(user_id, role_id)
 WHERE revoked_at IS NULL;
 ~~~
 
-giúp chặn **hai hàng đang hoạt động** cho cùng cặp, đồng thời cho phép lịch sử các hàng đã revoked. Lựa chọn này khác với UNIQUE hai FK toàn bảng.
+prevents **two active rows** for the same pair while allowing historical revoked rows. This choice differs from a table-wide UNIQUE on two FKs.
 
-Nếu có nhiều trạng thái, ví dụ `PENDING`, `ACTIVE`, `EXPIRED`, cần xác định chính xác trạng thái nào tham gia uniqueness. Một unique index `WHERE status = 'ACTIVE'` có thể hợp lý hoặc không, tùy việc nhiều request PENDING có được phép đồng thời hay không. Không nên dùng từ “active” chung chung mà chưa định nghĩa phạm vi.
+If there are multiple statuses, such as `PENDING`, `ACTIVE`, and `EXPIRED`, define precisely which statuses participate in uniqueness. A unique index `WHERE status = 'ACTIVE'` may or may not fit depending on whether multiple concurrent PENDING requests are permitted. Never use the term "active" vaguely without defining its scope.
 
-### Tại sao chỉ dựa vào thời gian hiện tại trong index khó hơn?
+### Why relying solely on current time in an index is harder?
 
-Một quy tắc “mỗi cặp chỉ có tối đa một lần gán có hiệu lực **tại bất kỳ thời điểm nào**” là ràng buộc **không chồng lấn khoảng thời gian**. Nó không thể được thay thế đơn giản bằng UNIQUE(user_id, role_id), và cũng không nên giả định một partial index theo `NOW()` sẽ bảo đảm đầy đủ do thời gian thay đổi liên tục. Có thể cần thiết kế khoảng hiệu lực, exclusion constraint của DBMS hoặc một cơ chế đồng bộ transaction riêng.
+A rule like "each pair has at most one assignment valid **at any point in time**" is a **non-overlapping time-interval** constraint. It cannot simply be replaced by `UNIQUE(user_id, role_id)`, nor should one assume a partial index using `NOW()` will fully enforce it since time continuously advances. It may require validity-range design, DBMS exclusion constraints, or dedicated transaction synchronization.
 
-## 21. Kiểm tra khả năng tham chiếu chéo khi FK trỏ tới mã nghiệp vụ
+## 21. Checking cross-references when FKs point to business codes
 
-Trong một số schema, join table không dùng surrogate PK của hai bảng cha, mà dùng mã nghiệp vụ:
+In some schemas, the join table does not use surrogate PKs of the two parent tables, instead using business codes:
 
 ~~~text
 user_roles(username, role_code)
 ~~~
 
-Để tạo FK hợp lệ, các cột đích như `username` và `role_code` cần đáp ứng yêu cầu khóa được tham chiếu của DBMS, thông thường là PK hoặc UNIQUE phù hợp. Nhưng nếu người dùng đổi username hoặc vai trò đổi mã, nhiều hàng liên kết có thể cần cập nhật hoặc phải dùng cơ chế `ON UPDATE CASCADE` theo DBMS.
+To create valid FKs, target columns like `username` and `role_code` must satisfy DBMS referenced-key requirements, typically a PK or appropriate UNIQUE constraint. However, if a user changes their username or a role changes its code, many link rows may need updating or DBMS `ON UPDATE CASCADE` support.
 
-Một phương án thường ổn định hơn:
+A generally more stable option:
 
 ~~~text
 user_roles(user_id, role_id)
 ~~~
 
-với các mã nghiệp vụ giữ riêng và có UNIQUE ở bảng cha. Như vậy, thay mã không thay danh tính các liên kết.
+with business codes kept separately and marked UNIQUE in the parent tables. That way, changing a code does not alter link identities.
 
-Nếu business key **thực sự bất biến** và ngắn, dùng nó làm khóa tham chiếu vẫn có thể hợp lý. Quyết định về bảng liên kết phải đồng bộ với chiến lược định danh của hai entity được liên kết.
+If a business key is **truly immutable** and concise, using it as the referenced key can still be reasonable. Join table decisions must align with the identification strategy of both linked entities.
 
-## 22. Đọc dữ liệu từ một bảng liên kết đã có sẵn
+## 22. Reading data from an existing join table
 
-Khi nhận một schema cũ, không nên vội quyết định `@ManyToMany` chỉ vì thấy hai cột kết thúc bằng `_id`. Hãy xác định:
+When inheriting a legacy schema, do not jump to `@ManyToMany` just because you see two columns ending in `_id`. Check:
 
-1. Bảng có đúng hai FK hay còn thuộc tính nghiệp vụ khác?
-2. Có PK ghép, surrogate PK hoặc hoàn toàn chưa có PK?
-3. Hai FK có được phép NULL không?
-4. Cặp FK được phép trùng hay không?
-5. Có cột trạng thái, loại quan hệ, vị trí hoặc khoảng hiệu lực không?
-6. Có yêu cầu multi-tenant, xóa mềm hoặc lưu lịch sử không?
-7. Có bảng khác tham chiếu chính hàng liên kết đó không?
-8. Query đi theo chiều nào nhiều hơn; đã có index phù hợp chưa?
+1. Does the table only have two FKs, or does it also have other business attributes?
+2. Is there a composite PK, a surrogate PK, or no PK at all?
+3. Are the two FKs nullable?
+4. Are duplicate FK pairs allowed?
+5. Are there columns for status, relationship type, position, or validity period?
+6. Are there multi-tenancy, soft-delete, or history requirements?
+7. Do other tables reference that link row directly?
+8. Which query direction is more frequent; are appropriate indexes present?
 
-Ví dụ hai hàng:
+For example, two rows:
 
 ~~~text
 user_id | role_id | granted_at
@@ -1149,11 +1149,11 @@ user_id | role_id | granted_at
 10      | 1       | 2027-06-01T10:00Z
 ~~~
 
-có thể là dữ liệu **trùng sai** nếu bảng chỉ biểu diễn trạng thái hiện tại, hoặc là dữ liệu **hợp lệ** nếu mỗi hàng biểu diễn một lần gán theo lịch sử. Trước khi xóa trùng hay thêm UNIQUE, phải biết hàng nào đại diện cho một đối tượng nghiệp vụ.
+could be **erroneous duplicates** if the table only represents current state, or **valid data** if each row represents a historical grant event. Before deduplicating or adding UNIQUE, you must know what business object a row represents.
 
-## 23. Migration: bổ sung khóa và constraint cho bảng đang có dữ liệu
+## 23. Migration: adding keys and constraints to a table with existing data
 
-Giả sử hệ thống cũ có bảng:
+Suppose a legacy system has the table:
 
 ~~~sql
 CREATE TABLE user_roles (
@@ -1162,16 +1162,16 @@ CREATE TABLE user_roles (
 );
 ~~~
 
-Bảng có thể chứa NULL, cặp trùng hoặc khóa ngoại không hợp lệ. Không nên áp ngay:
+The table may contain NULLs, duplicate pairs, or invalid foreign keys. Do not immediately run:
 
 ~~~sql
 ALTER TABLE user_roles
 ADD CONSTRAINT pk_user_roles PRIMARY KEY (user_id, role_id);
 ~~~
 
-nếu chưa kiểm tra dữ liệu; lệnh sẽ thất bại khi có NULL hoặc cặp trùng.
+without checking the data first; the command will fail if NULLs or duplicate pairs exist.
 
-### 23.1. Bước 1 — Xác định dữ liệu trùng
+### 23.1. Step 1 — Identify duplicate data
 
 ~~~sql
 SELECT user_id, role_id, COUNT(*) AS occurrences
@@ -1180,9 +1180,9 @@ GROUP BY user_id, role_id
 HAVING COUNT(*) > 1;
 ~~~
 
-Đây chỉ là truy vấn phát hiện. **Không tự động DELETE các hàng trùng** trước khi biết chúng là lỗi hay lịch sử hợp lệ.
+This is only a detection query. **Do not automatically DELETE duplicate rows** before knowing whether they are errors or valid history.
 
-### 23.2. Bước 2 — Kiểm tra NULL
+### 23.2. Step 2 — Check for NULLs
 
 ~~~sql
 SELECT *
@@ -1190,9 +1190,9 @@ FROM user_roles
 WHERE user_id IS NULL OR role_id IS NULL;
 ~~~
 
-Nếu bảng có hàng chưa đầy đủ, cần xác định xử lý theo domain: bổ sung dữ liệu, chuyển sang bảng quy trình, hoặc xóa có kiểm soát nếu được phép.
+If the table has incomplete rows, decide handling according to the domain: backfill data, move to a workflow table, or perform controlled deletion if permitted.
 
-### 23.3. Bước 3 — Kiểm tra FK mồ côi
+### 23.3. Step 3 — Check for orphaned FKs
 
 ~~~sql
 SELECT ur.*
@@ -1202,58 +1202,58 @@ LEFT JOIN roles r ON r.id = ur.role_id
 WHERE u.id IS NULL OR r.id IS NULL;
 ~~~
 
-Hàng mồ côi có thể xuất hiện nếu hệ thống chưa có FK, hoặc do import dữ liệu không nhất quán. Phải xử lý trước khi thêm constraint.
+Orphaned rows can occur if the system lacked FKs or from inconsistent data imports. They must be resolved before adding constraints.
 
-### 23.4. Bước 4 — Chốt business rule
+### 23.4. Step 4 — Lock down the business rule
 
-Chọn một trong các mục tiêu:
+Choose one of the goals:
 
-- Một cặp chỉ có một hàng hiện hành → PK ghép hoặc UNIQUE cặp.
-- Một cặp có nhiều sự kiện lịch sử → ID sự kiện hoặc khóa lịch sử riêng, không áp UNIQUE cặp toàn bảng.
-- Một cặp có nhiều loại liên kết → thêm thành phần loại vào business key.
-- Một cặp chỉ duy nhất theo tenant → đưa tenant vào phạm vi uniqueness và FK nếu cần.
-- Một cặp chỉ duy nhất khi còn active → thiết kế constraint/index theo trạng thái và DBMS.
+- One active row per pair → composite PK or pair UNIQUE.
+- Multiple historical events per pair → event ID or separate history key, do not apply table-wide pair UNIQUE.
+- Multiple relationship types per pair → add type component to the business key.
+- Unique per tenant → include tenant in uniqueness scope and FKs if needed.
+- Unique only while active → design status-based constraint/index per DBMS.
 
-### 23.5. Bước 5 — Triển khai migration theo thứ tự thích hợp
+### 23.5. Step 5 — Execute migration in proper order
 
-Sau khi dọn dữ liệu theo quyết định đã thống nhất, migration có thể:
+After cleaning data per the agreed decision, the migration can:
 
-1. Làm cột FK thành NOT NULL khi đúng nghiệp vụ.
-2. Bổ sung FK tới các khóa được tham chiếu hợp lệ.
-3. Thêm PRIMARY KEY/UNIQUE bảo vệ business rule.
-4. Thêm index phục vụ truy vấn chiều ngược.
-5. Điều chỉnh mapping JPA về tên bảng/cột chính xác.
-6. Đưa vào vận hành theo kế hoạch xử lý concurrent writes và rollback của hệ thống.
+1. Make FK columns NOT NULL when business-appropriate.
+2. Add FKs to valid referenced keys.
+3. Add PRIMARY KEY/UNIQUE enforcing the business rule.
+4. Add indexes supporting reverse-direction queries.
+5. Align JPA mappings with exact table/column names.
+6. Roll out with a plan handling concurrent writes and system rollback.
 
-Với bảng lớn, một số DBMS có cơ chế tạo index không khóa dài hoặc xác nhận constraint theo giai đoạn; quy trình cụ thể phụ thuộc DBMS. Cần tính đến dữ liệu mới tiếp tục được ghi trong thời gian migration để tránh việc vừa dọn xong đã xuất hiện trùng mới.
+For large tables, some DBMSs have mechanisms to build indexes without long locks or validate constraints in phases; exact procedures depend on the DBMS. Account for new writes arriving during migration to prevent new duplicates appearing right after cleanup.
 
-**Một migration thành công không chỉ làm cho DDL chạy được; nó phải giữ nguyên nghĩa của dữ liệu cũ và ngăn dữ liệu không hợp lệ về sau.**
+**A successful migration does not merely make DDL execute; it preserves the meaning of legacy data and prevents invalid data going forward.**
 
-## 24. Các lỗi thường gặp khi dùng JPA và join table
+## 24. Common errors when using JPA and join tables
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Một user không thể có hai role | Đặt `UNIQUE(user_id)` đơn lẻ | Dùng UNIQUE cặp hoặc PK ghép |
-| Một role không thể gán cho hai user | Đặt `UNIQUE(role_id)` đơn lẻ | Dùng uniqueness của tổ hợp |
-| Hai hàng cùng user–role tồn tại | Không có UNIQUE/PK trên cặp | Định nghĩa business key và migration constraint |
-| Thêm role vào inverse collection không được lưu | Chỉ sửa phía `mappedBy` | Cập nhật owning side chứa `@JoinTable` |
-| Java `Set` không trùng nhưng DB vẫn có dòng trùng | Dữ liệu đến từ transaction/đường ghi khác | Đặt constraint tại DB |
-| Cascade remove gây lỗi xóa role | Xóa đối tượng dùng chung qua `CascadeType.REMOVE` | Xóa hàng liên kết, không xóa role dùng chung |
-| JPA ánh xạ nhầm cột user và role | Đảo `joinColumns` / `inverseJoinColumns` | Xác định owning side và cột tham chiếu |
-| Đã có surrogate PK nhưng vẫn tạo trùng cặp | Quên UNIQUE hai FK | Bổ sung alternate unique theo domain |
-| Không ghi được lịch sử lần gán mới | UNIQUE cặp toàn bảng vẫn tồn tại | Thiết kế history hoặc uniqueness theo active |
-| Một user tenant A có role tenant B | FK riêng không kiểm tra cùng tenant | Dùng composite FK/tenant isolation phù hợp |
-| Sau khi thêm index vẫn chậm chiều role→user | Index bắt đầu bằng `user_id` | Cân nhắc index `(role_id, user_id)` và xem execution plan |
-| Query load vai trò phát sinh N+1 | Chiến lược fetch/truy vấn | Dùng fetch plan/projection phù hợp, không đổi PK chỉ vì N+1 |
-| Gán cùng cặp bị lỗi khi hai request đồng thời | Race condition hợp lệ bị DB chặn | Rollback, phản hồi conflict hoặc idempotency có kiểm soát |
-| Chuyển `@ManyToMany` sang entity liên kết rồi lưu hai nơi | Hai mapping cùng ghi một join table | Chọn một nguồn ghi cho liên kết |
-| Ràng buộc đã khai báo trong Java nhưng DB không có | Schema được quản lý ngoài JPA | Migration/DDL xác lập constraint vật lý |
+| A user cannot have two roles | Individual `UNIQUE(user_id)` | Use pair UNIQUE or composite PK |
+| A role cannot be assigned to two users | Individual `UNIQUE(role_id)` | Use uniqueness of the combination |
+| Two rows with same user–role exist | No UNIQUE/PK on the pair | Define business key and migrate constraint |
+| Adding role to inverse collection is not saved | Only modified `mappedBy` side | Update owning side containing `@JoinTable` |
+| Java `Set` has no duplicates, yet DB has duplicate rows | Data arrived from another transaction/write path | Enforce constraint at DB level |
+| Cascade remove accidentally deletes a role | Deleting shared object via `CascadeType.REMOVE` | Delete link row, do not delete shared role |
+| JPA maps user and role columns backwards | Swapped `joinColumns` / `inverseJoinColumns` | Verify owning side and referenced columns |
+| Has surrogate PK yet still creates duplicate pairs | Forgot UNIQUE on both FKs | Add alternate unique constraint per domain |
+| Cannot record new assignment history | Table-wide pair UNIQUE still exists | Design history model or active-only uniqueness |
+| User in tenant A has role from tenant B | Separate FKs do not verify same tenant | Use composite FKs / appropriate tenant isolation |
+| Role→user queries remain slow after adding index | Index starts with `user_id` | Consider `(role_id, user_id)` index and check execution plan |
+| Query loading roles causes N+1 | Fetch/query strategy | Use appropriate fetch plan/projection; do not change PK just for N+1 |
+| Assigning same pair fails on concurrent requests | Valid race condition blocked by DB | Roll back, return conflict, or use controlled idempotency |
+| Converted `@ManyToMany` to association entity and wrote both | Two mappings writing the same join table | Choose a single write source for the link |
+| Constraint declared in Java yet missing in DB | Schema managed outside JPA | Establish physical constraint via migration/DDL |
 
-## 25. Tình huống thiết kế tổng hợp
+## 25. Comprehensive design scenario
 
-Một ứng dụng đào tạo có bảng `students` và `courses`. Mỗi sinh viên có thể đăng ký nhiều khóa học, một khóa học có nhiều sinh viên. Yêu cầu tiến triển qua ba giai đoạn:
+A training application has `students` and `courses` tables. Each student can enroll in multiple courses, and a course has multiple students. Requirements evolve across three phases:
 
-### Giai đoạn A — Chỉ cần biết đang đăng ký khóa nào
+### Phase A — Only need to know current enrollments
 
 ~~~sql
 CREATE TABLE student_courses (
@@ -1265,9 +1265,9 @@ CREATE TABLE student_courses (
 );
 ~~~
 
-Đây là quan hệ N–N thuần túy. `@ManyToMany @JoinTable` rất phù hợp nếu không cần entity cho bản ghi đăng ký.
+This is a pure N–N relationship. `@ManyToMany @JoinTable` fits well if no entity is needed for the enrollment record.
 
-### Giai đoạn B — Cần ngày đăng ký và trạng thái hoàn thành
+### Phase B — Need enrollment date and completion status
 
 ~~~sql
 CREATE TABLE enrollments (
@@ -1281,11 +1281,11 @@ CREATE TABLE enrollments (
 );
 ~~~
 
-Khi đăng ký có dữ liệu riêng, có thể tạo entity `Enrollment` với `@EmbeddedId` gồm `studentId` và `courseId`, hai `@ManyToOne` và `@MapsId`. Hàng được nhận diện bằng cặp sinh viên–khóa học; mỗi sinh viên chỉ có một đăng ký cho mỗi khóa học.
+When enrollment has its own data, you can create an `Enrollment` entity with `@EmbeddedId` containing `studentId` and `courseId`, two `@ManyToOne` mappings, and `@MapsId`. Rows are identified by the student–course pair; each student has at most one enrollment per course.
 
-### Giai đoạn C — Sinh viên được phép đăng ký lại cùng khóa
+### Phase C — Students allowed to re-enroll in the same course
 
-Nếu một sinh viên có thể học lại và mỗi lần đăng ký là một thực thể riêng, PK ghép hai FK **không còn biểu diễn đủ**:
+If a student can retake a course and each enrollment is a distinct entity, a composite PK of two FKs is **no longer sufficient**:
 
 ~~~sql
 CREATE TABLE enrollments (
@@ -1303,69 +1303,69 @@ CREATE TABLE enrollments (
 );
 ~~~
 
-Ở đây:
+Here:
 
-- `enrollment_id` là định danh từng lần đăng ký.
-- `UNIQUE(student_id, course_id, attempt_no)` bảo đảm một lần học thứ N không bị ghi hai lần.
-- Cặp `(student_id, course_id)` được phép lặp vì sinh viên có thể học nhiều lần.
-- Nếu cần “mỗi sinh viên chỉ có một lần đăng ký đang mở”, cần thêm quy tắc active riêng, thay vì đặt UNIQUE hai FK toàn bảng.
+- `enrollment_id` is the identifier of each enrollment attempt.
+- `UNIQUE(student_id, course_id, attempt_no)` ensures attempt N is not recorded twice.
+- The `(student_id, course_id)` pair can repeat because the student can take the course multiple times.
+- If "each student can have at most one open enrollment" is needed, add a dedicated active rule instead of putting a table-wide UNIQUE on the two FKs.
 
-**Bài học từ ba giai đoạn:** mô hình bảng liên kết, primary key và unique constraint phải thay đổi khi domain chuyển từ **sự hiện diện của một liên kết** sang **thực thể đăng ký có nhiều lần phát sinh**.
+**Lesson from the three phases:** the join table model, primary key, and unique constraints must evolve when the domain shifts from **presence of a link** to **an enrollment entity with multiple occurrences**.
 
-## 26. Bài tập vận dụng
+## 26. Applied exercises
 
-### Bài 1 — Phân biệt UNIQUE từng cột và UNIQUE cặp
+### Exercise 1 — Distinguishing per-column UNIQUE from pair UNIQUE
 
-Một bảng `project_members(project_id, member_id)` biểu diễn nhiều thành viên trong mỗi dự án và mỗi thành viên tham gia nhiều dự án. Có nên dùng `UNIQUE(project_id)` và `UNIQUE(member_id)` riêng lẻ không?
+A `project_members(project_id, member_id)` table represents multiple members in each project and each member participating in multiple projects. Should individual `UNIQUE(project_id)` and `UNIQUE(member_id)` constraints be used?
 
-**Gợi ý:** không. Nên dùng `PRIMARY KEY(project_id, member_id)` hoặc `UNIQUE(project_id, member_id)` nếu đã có surrogate PK.
+**Hint:** no. Use `PRIMARY KEY(project_id, member_id)` or `UNIQUE(project_id, member_id)` if a surrogate PK already exists.
 
-### Bài 2 — Sửa ánh xạ JPA theo ownership
+### Exercise 2 — Fixing JPA mapping by ownership
 
-Trong entity `Role`, collection `users` có `mappedBy = "roles"`. Lập trình viên chỉ thêm user vào `role.getUsers()` mà không thay `user.getRoles()`. Kết quả có được bảo đảm ghi ra join table không?
+In the `Role` entity, the `users` collection has `mappedBy = "roles"`. A developer only adds a user to `role.getUsers()` without modifying `user.getRoles()`. Is the result guaranteed to be written to the join table?
 
-**Gợi ý:** không. `UserAccount.roles` mới là owning side trong mô hình minh họa; cần cập nhật phía đó, đồng thời giữ collection ngược nhất quán.
+**Hint:** no. `UserAccount.roles` is the owning side in the illustrative model; update that side while keeping the inverse collection consistent.
 
-### Bài 3 — Thêm cột `granted_at`
+### Exercise 3 — Adding a `granted_at` column
 
-Sau khi bổ sung `granted_at` vào join table user–role, có nên tiếp tục chỉ dùng `@ManyToMany` không?
+After adding `granted_at` to the user–role join table, should `@ManyToMany` continue to be used alone?
 
-**Gợi ý:** nếu timestamp là dữ liệu nghiệp vụ cần đọc và cập nhật theo từng lần gán, nên cân nhắc entity liên kết với hai `@ManyToOne` và PK phù hợp.
+**Hint:** if the timestamp is business data that needs to be read and updated per assignment, consider an association entity with two `@ManyToOne` relationships and an appropriate PK.
 
-### Bài 4 — Lịch sử cấp quyền
+### Exercise 4 — Role-grant history
 
-User 10 từng có role 1, đã bị thu hồi rồi được cấp lại. Hãy thiết kế để lưu cả hai lần gán nhưng bảo đảm chỉ một bản ghi đang hiệu lực.
+User 10 previously had role 1, had it revoked, and was then re-granted it. Design a structure to store both grants while ensuring only one record is currently active.
 
-**Gợi ý:** dùng surrogate ID cho từng lần gán và một uniqueness theo trạng thái hiện hành, hoặc tách bảng liên kết hiện hành khỏi bảng lịch sử. Cơ chế partial index phụ thuộc DBMS.
+**Hint:** use a surrogate ID per assignment and active-state uniqueness, or separate the current link table from the history table. Partial index mechanisms depend on the DBMS.
 
-### Bài 5 — Xử lý đồng thời
+### Exercise 5 — Handling concurrency
 
-Hai request cùng gọi `grantRole(user10, role1)`. Cả hai kiểm tra chưa có liên kết. Có nên bỏ PK ghép để tránh lỗi insert?
+Two requests simultaneously call `grantRole(user10, role1)`. Both verify no link exists yet. Should the composite PK be removed to avoid insert errors?
 
-**Gợi ý:** không. PK/UNIQUE bảo vệ dữ liệu đúng; ứng dụng cần xử lý xung đột hoặc chọn thao tác idempotent phù hợp DBMS/transaction.
+**Hint:** no. PK/UNIQUE protects data correctness; the application needs to handle conflicts or use idempotent operations suited to the DBMS/transaction.
 
-### Bài 6 — Truy vấn chiều ngược chậm
+### Exercise 6 — Slow reverse-direction queries
 
-Schema đã có `PRIMARY KEY(user_id, role_id)` nhưng truy vấn liệt kê toàn bộ user của một role thường chậm. Index nào cần xem xét?
+The schema already has `PRIMARY KEY(user_id, role_id)`, yet queries listing all users for a role are often slow. Which index should be considered?
 
-**Gợi ý:** có thể thêm `INDEX(role_id, user_id)`, sau đó đánh giá execution plan với dữ liệu thực.
+**Hint:** consider adding `INDEX(role_id, user_id)`, then evaluate the execution plan on real data.
 
-### Bài 7 — Nhiều tenant
+### Exercise 7 — Multi-tenancy
 
-Join table có `tenant_id`, `user_id` và `role_id`. Hai FK riêng chỉ kiểm tra user và role tồn tại. Có đủ để bảo đảm chúng thuộc cùng tenant không?
+The join table has `tenant_id`, `user_id`, and `role_id`. Two separate FKs only verify that user and role exist. Is that enough to guarantee they belong to the same tenant?
 
-**Gợi ý:** chưa đủ. Có thể thiết kế composite FK dùng chung `tenant_id` tham chiếu các unique key `(tenant_id, id)` của hai bảng cha hoặc cơ chế tenant isolation khác.
+**Hint:** not enough. You can design composite FKs sharing `tenant_id` referencing `(tenant_id, id)` unique keys on both parent tables, or another tenant isolation mechanism.
 
-### Bài 8 — Quy tắc nhiều lần học
+### Exercise 8 — Multiple-attempt rule
 
-Trong hệ thống giáo dục, một sinh viên được đăng ký lại cùng khóa học ba lần. `PRIMARY KEY(student_id, course_id)` có còn phù hợp không?
+In an education system, a student can re-enroll in the same course three times. Is `PRIMARY KEY(student_id, course_id)` still suitable?
 
-**Gợi ý:** không đủ nếu mỗi lần học cần một hàng riêng. Có thể dùng `enrollment_id` và `UNIQUE(student_id, course_id, attempt_no)` hoặc khóa ghép có thêm lần học.
+**Hint:** insufficient if each attempt needs its own row. Use `enrollment_id` and `UNIQUE(student_id, course_id, attempt_no)` or a composite key including the attempt number.
 
-## Kết luận
+## Conclusion
 
-**Thiết kế bảng liên kết nhiều–nhiều bắt đầu từ ý nghĩa của “một liên kết duy nhất”, không bắt đầu từ việc chọn annotation JPA.** Với bảng chỉ lưu sự hiện diện của một cặp đối tượng, `PRIMARY KEY(fk_a, fk_b)` thường là lựa chọn rõ ràng. Nếu cần ID riêng cho hàng liên kết, có thể dùng surrogate PK nhưng vẫn phải giữ `UNIQUE(fk_a, fk_b)` khi domain không cho phép cặp trùng.
+**Many-to-many join table design starts from the meaning of "a unique link", not from choosing a JPA annotation.** For a table storing only the presence of an object pair, `PRIMARY KEY(fk_a, fk_b)` is usually the clearest choice. If a dedicated ID is needed for link rows, a surrogate PK can be used, while still keeping `UNIQUE(fk_a, fk_b)` when the domain forbids duplicate pairs.
 
-JPA dùng `@ManyToMany` và `@JoinTable` để mô tả cách các entity liên kết qua bảng trung gian. **Ràng buộc thật** nằm ở database: `FOREIGN KEY` bảo đảm các đầu mút tồn tại, `NOT NULL` ngăn liên kết thiếu đầu mút, còn `PRIMARY KEY/UNIQUE` thực thi tính duy nhất theo đúng phạm vi. Collection `Set`, việc kiểm tra trước khi thêm và annotation schema-generation không thay thế các constraint đó.
+JPA uses `@ManyToMany` and `@JoinTable` to describe how entities link through an intermediate table. **The real constraints** live in the database: `FOREIGN KEY` ensures both endpoints exist, `NOT NULL` prevents incomplete links, and `PRIMARY KEY/UNIQUE` enforces uniqueness within the right scope. A `Set` collection, pre-insert checks, and schema-generation annotations do not replace those constraints.
 
-Khi liên kết có metadata, trạng thái, nhiều lần phát sinh hoặc lịch sử, hãy cân nhắc biến nó thành **entity liên kết** với hai quan hệ `@ManyToOne` và chiến lược khóa phù hợp. Đối với multi-tenant, soft delete, thời gian hiệu lực hoặc nhiều loại quan hệ, unique constraint phải mô tả chính xác phạm vi và ngữ nghĩa tương ứng. Nhờ vậy, mô hình Java, metadata JPA và schema SQL cùng bảo vệ được một quy tắc nghiệp vụ duy nhất, kể cả khi có nhiều transaction và nhiều hệ thống cùng ghi dữ liệu.
+When a link has metadata, status, multiple occurrences, or history, consider turning it into an **association entity** with two `@ManyToOne` relationships and an appropriate key strategy. For multi-tenancy, soft deletes, validity periods, or multiple relationship types, unique constraints must accurately describe the corresponding scope and semantics. Thus, the Java model, JPA metadata, and SQL schema work together to enforce a single business rule, even across concurrent transactions and multiple writing systems.

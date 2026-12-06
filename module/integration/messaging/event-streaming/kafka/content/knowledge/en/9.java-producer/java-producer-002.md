@@ -1,61 +1,61 @@
-# Serializer cho key, value và xử lý lỗi tuần tự hóa
+# Key and Value Serializers and Handling Serialization Errors
 
-Kafka lưu record dưới dạng byte. Trong ứng dụng Java, producer thường làm việc với kiểu dữ liệu có ý nghĩa nghiệp vụ như String, UUID hoặc một object Java; **serializer** chuyển key và value thành byte array trước khi Kafka client gửi record đến broker.
+Kafka stores records as bytes. In a Java application, a producer typically works with domain-meaningful types such as String, UUID, or a Java object; a **serializer** converts the key and value into byte arrays before the Kafka client sends the record to a broker.
 
-Key và value có serializer riêng. Cấu hình sai serializer, dữ liệu không hợp lệ hoặc hai phía không thống nhất định dạng có thể làm producer gửi thất bại hoặc consumer không giải mã được record. Vì vậy, thiết kế serializer cần đi cùng hợp đồng dữ liệu, xử lý lỗi và kế hoạch thay đổi schema.
+Keys and values have separate serializers. Misconfigured serializers, invalid data, or format mismatches between producer and consumer can cause producer send failures or prevent consumers from decoding records. Therefore, serializer design must go hand-in-hand with data contracts, error handling, and schema evolution planning.
 
-Bài học này giải thích cách cấu hình serializer cho key/value bằng Kafka Java client và Spring Kafka, cách viết custom serializer, phân biệt lỗi tuần tự hóa với lỗi gửi đến broker, đồng thời kiểm thử và vận hành luồng sự kiện an toàn.
+This lesson explains how to configure key/value serializers using the Kafka Java client and Spring Kafka, how to write a custom serializer, how to distinguish serialization errors from broker delivery errors, and how to test and operate event streams safely.
 
-## 1. Serializer nằm ở đâu trong luồng gửi?
+## 1. Where do serializers sit in the send flow?
 
-Một ProducerRecord trong Java có các thành phần chính:
+A `ProducerRecord` in Java has the following main components:
 
-- Topic: tên luồng sự kiện đích.
-- Key: dữ liệu dùng để định tuyến record đến partition hoặc xác định thực thể nghiệp vụ.
-- Value: payload của sự kiện.
-- Headers: metadata bổ sung như trace ID, correlation ID hoặc event type.
-- Partition và timestamp: thông tin định tuyến/thời gian tùy cách ứng dụng khai báo.
+- Topic: name of the target event stream.
+- Key: data used to route the record to a partition or identify a business entity.
+- Value: the event payload.
+- Headers: additional metadata such as trace ID, correlation ID, or event type.
+- Partition and timestamp: routing/time information depending on how the application constructs the record.
 
-Producer client serialize key và value thành byte trước khi tạo record batch gửi đến broker. Broker lưu byte record; broker không cần biết object Java ban đầu có kiểu gì.
+The producer client serializes the key and value into bytes before building a record batch to send to the broker. Brokers store raw record bytes; brokers do not need to know the original Java object types.
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng Java<br/>Key + Value"] --> B["Key Serializer"]
+    A["Java Application<br/>Key + Value"] --> B["Key Serializer"]
     A --> C["Value Serializer"]
     B --> D["Kafka record<br/>byte[] key"]
     C --> D
-    D --> E["Partitioner<br/>chọn partition"]
-    E --> F["Producer client<br/>batch + gửi"]
+    D --> E["Partitioner<br/>choose partition"]
+    E --> F["Producer client<br/>batch + send"]
     F --> G["Broker leader"]
 ~~~
 
-Key serializer và value serializer hoạt động độc lập. Một cấu hình phổ biến là dùng StringSerializer cho key và JSON serializer cho value. Cấu hình consumer phải có deserializer tương ứng với định dạng byte đã ghi.
+Key serializer and value serializer operate independently. A common configuration uses `StringSerializer` for the key and a JSON serializer for the value. The consumer configuration must use deserializers matching the byte format written.
 
-## 2. Serializer của Kafka Java client
+## 2. Kafka Java client serializers
 
-Kafka client định nghĩa interface Serializer<T>. Serializer nhận một object kiểu T và trả về byte array. Các serializer thường được cấu hình qua hai thuộc tính:
+The Kafka client defines the `Serializer<T>` interface. A serializer takes an object of type `T` and returns a byte array. Serializers are typically configured via two properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| key.serializer | Class chuyển key thành byte |
-| value.serializer | Class chuyển value thành byte |
+| `key.serializer` | Class that converts the key into bytes |
+| `value.serializer` | Class that converts the value into bytes |
 
-Một số serializer có sẵn thường dùng:
+Common built-in serializers:
 
-| Serializer | Dữ liệu phù hợp |
+| Serializer | Suitable Data |
 |---|---|
-| StringSerializer | Chuỗi UTF-8 như orderId, customerId hoặc event type |
-| ByteArraySerializer | Dữ liệu đã được ứng dụng mã hóa thành byte[] |
-| ByteBufferSerializer | Dữ liệu dạng ByteBuffer |
-| IntegerSerializer | Giá trị Integer |
-| LongSerializer | Giá trị Long |
-| UUIDSerializer | UUID trên các phiên bản client có hỗ trợ serializer này |
+| `StringSerializer` | UTF-8 strings such as `orderId`, `customerId`, or event type |
+| `ByteArraySerializer` | Data already encoded into `byte[]` by the application |
+| `ByteBufferSerializer` | Data in `ByteBuffer` form |
+| `IntegerSerializer` | `Integer` values |
+| `LongSerializer` | `Long` values |
+| `UUIDSerializer` | `UUID` on client versions supporting this serializer |
 
-Chọn serializer theo hợp đồng dữ liệu. Ví dụ, nếu key là orderId dạng chuỗi, dùng StringSerializer; nếu value là một object OrderCreated, cần JSON, Avro, Protobuf hoặc serializer tùy chỉnh tương ứng.
+Choose serializers according to the data contract. For instance, if the key is a string `orderId`, use `StringSerializer`; if the value is an `OrderCreated` object, use JSON, Avro, Protobuf, or a corresponding custom serializer.
 
-### Cấu hình producer thuần Java
+### Pure Java producer configuration
 
-Ví dụ producer gửi String key và String value:
+Example producer sending a String key and String value:
 
 ~~~java
 import java.util.Properties;
@@ -77,13 +77,13 @@ try (KafkaProducer<String, String> producer =
 }
 ~~~
 
-Hai generic type của KafkaProducer phải khớp với kiểu key/value mà serializer xử lý. Nếu khai báo KafkaProducer<String, OrderCreated>, value.serializer phải là serializer có thể nhận OrderCreated.
+Both generic type parameters of `KafkaProducer` must match the key/value types handled by the configured serializers. If you declare `KafkaProducer<String, OrderCreated>`, `value.serializer` must be a serializer capable of accepting `OrderCreated`.
 
-Không nên dùng serializer kiểu String cho một object Java rồi kỳ vọng Kafka tự chuyển object thành JSON. Kafka client không tự suy luận cấu trúc object nghiệp vụ.
+Do not configure a String serializer for a Java object expecting Kafka to convert the object to JSON automatically. The Kafka client does not infer domain object structure on its own.
 
-## 3. Cấu hình serializer trong Spring Boot và Spring Kafka
+## 3. Configuring serializers in Spring Boot and Spring Kafka
 
-Spring Boot cho phép cấu hình serializer qua application.yml. Ví dụ dùng String key và JSON value:
+Spring Boot allows configuring serializers via `application.yml`. Example using a String key and JSON value:
 
 ~~~yaml
 spring:
@@ -97,7 +97,7 @@ spring:
         enable.idempotence: true
 ~~~
 
-Khai báo event:
+Event declaration:
 
 ~~~java
 import java.math.BigDecimal;
@@ -110,7 +110,7 @@ public record OrderCreated(
 }
 ~~~
 
-Producer dùng KafkaTemplate với generic type tương ứng:
+Producer using `KafkaTemplate` with matching generic types:
 
 ~~~java
 import lombok.RequiredArgsConstructor;
@@ -129,16 +129,16 @@ public class OrderEventProducer {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Key được serialize bằng StringSerializer.
-- Value được serialize thành JSON bằng Spring Kafka JsonSerializer.
-- orderId được dùng làm key để các sự kiện cùng đơn hàng có thể được định tuyến nhất quán.
-- Consumer cần JsonDeserializer hoặc deserializer tương thích với JSON format đã phát.
+- The key is serialized with `StringSerializer`.
+- The value is serialized to JSON by Spring Kafka's `JsonSerializer`.
+- `orderId` is used as the key so events for the same order can be routed consistently.
+- The consumer needs `JsonDeserializer` or a deserializer compatible with the emitted JSON format.
 
-Spring Kafka JsonSerializer thường thêm type headers để consumer nhận diện kiểu Java. Có thể cấu hình type mapping hoặc tắt type headers nếu hợp đồng dữ liệu đã quy định rõ kiểu đích. Cấu hình phải thống nhất giữa producer và consumer; không nên phụ thuộc vào tên class Java nội bộ nếu nhiều ứng dụng/ngôn ngữ cùng đọc topic.
+Spring Kafka's `JsonSerializer` typically adds type headers so consumers can identify the Java type. You can configure type mapping or disable type headers if the data contract specifies the target type explicitly. Configurations must align between producer and consumer; avoid relying on internal Java class names when multiple applications or languages read the same topic.
 
-Ví dụ cấu hình consumer theo kiểu đích mặc định:
+Example consumer configuration with a default target type:
 
 ~~~yaml
 spring:
@@ -152,13 +152,13 @@ spring:
         spring.json.trusted.packages: com.example.events
 ~~~
 
-Tên package và class cần thay theo ứng dụng. Chỉ thêm package đáng tin cậy cần thiết; không mở rộng trusted packages quá mức khi đọc dữ liệu từ topic mà nhiều producer có thể ghi.
+Replace package and class names according to your application. Only add necessary trusted packages; do not over-broaden trusted packages when consuming from topics where multiple producers may write.
 
-## 4. Tự viết custom serializer
+## 4. Writing a custom serializer
 
-Khi định dạng dữ liệu không được serializer có sẵn hỗ trợ hoặc cần kiểm soát wire format, có thể triển khai org.apache.kafka.common.serialization.Serializer<T>.
+When a data format is not supported by built-in serializers or exact wire-format control is required, you can implement `org.apache.kafka.common.serialization.Serializer<T>`.
 
-Ví dụ serializer JSON đơn giản cho OrderCreated:
+Example of a simple JSON serializer for `OrderCreated`:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -188,75 +188,75 @@ public class OrderCreatedSerializer implements Serializer<OrderCreated> {
 }
 ~~~
 
-Serializer trả về null khi dữ liệu đầu vào null. Với record có key khác null và value null, Kafka có thể dùng record đó làm tombstone nếu topic được cấu hình compaction. Đây là một ý nghĩa nghiệp vụ có chủ đích, không phải lỗi serialize.
+The serializer returns `null` when input data is `null`. For a record with a non-null key and a `null` value, Kafka can treat the record as a tombstone if the topic is configured for compaction. This is intentional domain semantics, not a serialization error.
 
-Khai báo trong producer:
+Producer configuration:
 
 ~~~properties
 key.serializer=org.apache.kafka.common.serialization.StringSerializer
 value.serializer=com.example.kafka.OrderCreatedSerializer
 ~~~
 
-Serializer có thể triển khai thêm configure/close nếu cần đọc cấu hình hoặc giải phóng tài nguyên. Không nên tạo kết nối mạng, gọi database hoặc thực hiện nghiệp vụ bên trong serialize; hàm này nên tập trung vào chuyển đổi dữ liệu để tránh làm chậm luồng gửi và gây lỗi khó dự đoán.
+A serializer can also implement `configure`/`close` if it needs to read configuration or release resources. Do not open network connections, query databases, or run business logic inside `serialize`; keep it focused on data transformation to avoid slowing down the send pipeline and causing unpredictable failures.
 
-### Khi nào nên dùng custom serializer?
+### When should you use a custom serializer?
 
-- Có định dạng nhị phân riêng hoặc giao thức nội bộ đã được chuẩn hóa.
-- Cần kiểm soát chính xác byte representation.
-- Cần tích hợp schema encoding theo một hợp đồng cụ thể.
-- Cần tối ưu kích thước hoặc chi phí serialize sau khi đã đo được nút thắt.
+- You have a proprietary binary format or standardized internal protocol.
+- You need exact control over the byte representation.
+- You need to integrate schema encoding according to a specific contract.
+- You need to optimize payload size or serialization cost after profiling a bottleneck.
 
-Nếu chỉ cần JSON thông thường trong Spring Kafka, JsonSerializer thường dễ bảo trì hơn việc tự xây serializer. Nếu nhiều service hoặc nhiều ngôn ngữ cùng chia sẻ event schema, cân nhắc Avro/Protobuf/JSON Schema cùng Schema Registry thay vì tự tạo format riêng.
+If standard JSON in Spring Kafka is sufficient, `JsonSerializer` is generally easier to maintain than building a custom serializer. If multiple services or languages share event schemas, consider Avro/Protobuf/JSON Schema with a Schema Registry instead of inventing a custom format.
 
-## 5. Key serializer và value serializer phải tương thích với consumer
+## 5. Key and value serializers must be compatible with consumers
 
-Producer lưu byte; consumer phải biết cách chuyển byte trở lại kiểu dữ liệu. Serializer/deserializer không tương thích có thể tạo ra lỗi giải mã hoặc dữ liệu sai nghĩa dù producer gửi thành công.
+Producers write bytes; consumers must know how to turn those bytes back into data types. Incompatible serializers/deserializers can cause decoding failures or misinterpreted data even when the producer succeeds.
 
-| Producer | Consumer tương ứng | Lưu ý |
+| Producer | Matching Consumer | Notes |
 |---|---|---|
-| StringSerializer | StringDeserializer | Hai phía thống nhất encoding, thường là UTF-8 |
-| ByteArraySerializer | ByteArrayDeserializer | Ứng dụng tự quản lý format của byte |
-| IntegerSerializer | IntegerDeserializer | Phải thống nhất kiểu và biểu diễn |
-| LongSerializer | LongDeserializer | Phải thống nhất kiểu và biểu diễn |
-| Spring JsonSerializer | Spring JsonDeserializer hoặc JSON deserializer tương thích | Cần thống nhất type mapping, headers và schema |
-| Avro/Protobuf serializer có Schema Registry | Deserializer tương ứng cùng registry/subject | Không thể đọc như JSON thuần |
+| `StringSerializer` | `StringDeserializer` | Both sides must agree on encoding, usually UTF-8 |
+| `ByteArraySerializer` | `ByteArrayDeserializer` | Application manages the byte format directly |
+| `IntegerSerializer` | `IntegerDeserializer` | Must agree on type and representation |
+| `LongSerializer` | `LongDeserializer` | Must agree on type and representation |
+| Spring `JsonSerializer` | Spring `JsonDeserializer` or compatible JSON deserializer | Must align type mapping, headers, and schema |
+| Avro/Protobuf serializer with Schema Registry | Matching deserializer with the same registry/subject | Cannot be read as plain JSON |
 
-Một lỗi phổ biến là producer phát JSON nhưng consumer lại dùng StringDeserializer hoặc JsonDeserializer với cấu hình type không phù hợp. StringDeserializer chỉ trả về chuỗi; nó không tự chuyển chuỗi JSON thành object Java. Tương tự, JsonDeserializer cần biết kiểu đích và cách xử lý type metadata.
+A common mistake is having the producer emit JSON while the consumer uses `StringDeserializer` or a misconfigured `JsonDeserializer`. `StringDeserializer` only returns a string; it does not convert a JSON string into a Java object. Similarly, `JsonDeserializer` needs to know the target type and how to handle type metadata.
 
 ### Schema evolution
 
-Event schema thay đổi theo thời gian. Ví dụ OrderCreated ban đầu có orderId và total; phiên bản sau bổ sung currency. Hãy thiết kế thay đổi tương thích:
+Event schemas change over time. For example, `OrderCreated` initially has `orderId` and `total`, and a later version adds `currency`. Design compatible changes:
 
-- Ưu tiên thêm field tùy chọn hoặc có default phù hợp.
-- Không đổi ý nghĩa hoặc kiểu dữ liệu của field đang được consumer sử dụng.
-- Không xóa/đổi tên field bắt buộc mà không có kế hoạch chuyển đổi.
-- Kiểm thử consumer cũ với event mới và consumer mới với event cũ theo compatibility policy đã chọn.
-- Quản lý version của schema và quy trình rollout producer/consumer.
+- Prefer adding optional fields or fields with sensible defaults.
+- Do not change the meaning or data type of fields currently used by consumers.
+- Do not remove or rename required fields without a migration plan.
+- Test old consumers with new events and new consumers with old events according to your chosen compatibility policy.
+- Manage schema versions and the producer/consumer rollout procedure.
 
-Với Schema Registry, serializer thường ghi schema ID cùng payload theo wire format của registry. Consumer phải dùng deserializer tương ứng để lấy schema và giải mã. Không gửi payload Avro/Protobuf qua JsonDeserializer và không giả định mọi byte payload đều là JSON.
+With a Schema Registry, serializers typically prepend a schema ID to the payload per the registry's wire format. Consumers must use a matching deserializer to fetch the schema and decode the bytes. Do not pass Avro/Protobuf payloads through `JsonDeserializer`, and do not assume every byte payload is JSON.
 
-## 6. Lỗi tuần tự hóa xảy ra ở đâu?
+## 6. Where do serialization errors happen?
 
-Lỗi serializer khác với lỗi broker. Kafka producer thường gọi serializer ở phía client trước khi record được đưa vào batch gửi mạng.
+Serializer errors differ from broker errors. The Kafka producer usually invokes serializers on the client side before the record is placed into a network batch.
 
-Các lỗi thường gặp:
+Common errors:
 
-| Lỗi | Nguyên nhân |
+| Error | Cause |
 |---|---|
-| SerializationException | Serializer không thể chuyển object thành byte |
-| ClassCastException | Generic type hoặc object thực tế không khớp serializer |
-| JsonProcessingException | Object có cấu trúc không thể serialize, custom serializer hoặc Jackson module cấu hình sai |
-| Missing/invalid schema | Schema không tồn tại, sai subject hoặc registry không truy cập được |
-| DeserializationException ở consumer | Consumer dùng deserializer hoặc schema không tương thích với byte đã ghi |
-| Null key/invalid key | Ứng dụng thiếu key trong khi partitioning hoặc nghiệp vụ yêu cầu key |
+| `SerializationException` | Serializer cannot convert the object into bytes |
+| `ClassCastException` | Generic type or runtime object does not match the serializer |
+| `JsonProcessingException` | Unserializable object structure, custom serializer issue, or misconfigured Jackson modules |
+| Missing/invalid schema | Schema does not exist, wrong subject, or registry unreachable |
+| `DeserializationException` on consumer | Consumer uses a deserializer or schema incompatible with the written bytes |
+| Null key / invalid key | Application omits a key where partitioning or domain logic requires one |
 
-Một lỗi serialize phía producer thường xảy ra trước khi gửi request đến broker. Vì vậy, không nên chờ callback gửi thành công xử lý mọi lỗi serializer. Với KafkaProducer thuần Java, lời gọi send có thể ném SerializationException đồng bộ; cần đặt try/catch quanh chính lời gọi send.
+A producer-side serialization error normally occurs before any request is sent to the broker. Therefore, do not rely solely on a send callback to catch serialization errors. With a raw Java `KafkaProducer`, calling `send` can throw `SerializationException` synchronously; wrap the `send` call itself in `try/catch`.
 
-Các lỗi phát sinh sau khi request đã được gửi, chẳng hạn broker timeout, authorization hoặc lỗi replica, được báo qua callback/future tùy API và phiên bản client. Phải tách hai nhóm lỗi để chọn cách xử lý phù hợp.
+Errors occurring after a request is sent—such as broker timeouts, authorization errors, or replica errors—are reported via callbacks or Futures depending on the API and client version. Separate these two error categories to handle each appropriately.
 
-## 7. Xử lý lỗi đồng bộ và bất đồng bộ trong Java
+## 7. Synchronous and asynchronous error handling in Java
 
-Ví dụ với KafkaProducer:
+Example with `KafkaProducer`:
 
 ~~~java
 import org.apache.kafka.common.errors.SerializationException;
@@ -270,7 +270,7 @@ public void publish(OrderCreated event) {
     try {
         producer.send(record, (metadata, exception) -> {
             if (exception != null) {
-                // Lỗi sau khi client bắt đầu gửi hoặc nhận phản hồi từ broker.
+                // Error after the client started sending or received a broker response.
                 log.error("Kafka send failed", exception);
                 return;
             }
@@ -283,20 +283,20 @@ public void publish(OrderCreated event) {
             );
         });
     } catch (SerializationException exception) {
-        // Serializer thất bại trước khi record được gửi.
+        // Serializer failed before the record was sent.
         log.error("Cannot serialize event for Kafka", exception);
         throw exception;
     }
 }
 ~~~
 
-Callback xử lý kết quả gửi bất đồng bộ. Nếu serializer ném exception trước khi producer xếp record vào luồng gửi, callback không phải nơi tin cậy để nhận lỗi đó. Đặt try/catch quanh send để bắt lỗi đồng bộ.
+The callback handles asynchronous delivery results. If the serializer throws an exception before the producer enqueues the record, the callback is not a reliable place to receive that error. Put a `try/catch` around `send` to catch synchronous errors.
 
-Không nên log toàn bộ event khi serialize thất bại nếu payload chứa thông tin cá nhân hoặc dữ liệu nhạy cảm. Ghi event ID, topic, loại event và nguyên nhân kỹ thuật đã được làm sạch thường đủ để chẩn đoán.
+Avoid logging the entire event on serialization failure if the payload contains personal or sensitive data. Logging the event ID, topic, event type, and sanitized technical cause is usually sufficient for diagnostics.
 
-## 8. Xử lý lỗi với Spring Kafka KafkaTemplate
+## 8. Error handling with Spring Kafka KafkaTemplate
 
-KafkaTemplate.send thường trả về CompletableFuture<SendResult<K,V>> ở các phiên bản Spring Kafka hiện đại. Có thể theo dõi kết quả gửi bất đồng bộ:
+`KafkaTemplate.send` returns `CompletableFuture<SendResult<K,V>>` in modern Spring Kafka versions. You can observe the asynchronous send result:
 
 ~~~java
 import org.springframework.kafka.core.KafkaTemplate;
@@ -326,37 +326,37 @@ public class OrderEventPublisher {
 
             future.whenComplete((result, exception) -> {
                 if (exception != null) {
-                    // Xử lý lỗi gửi bất đồng bộ.
+                    // Handle asynchronous send failure.
                     return;
                 }
 
                 var metadata = result.getRecordMetadata();
-                // Ghi nhận topic, partition, offset.
+                // Record topic, partition, and offset.
             });
         } catch (RuntimeException exception) {
-            // Bắt lỗi đồng bộ khi tạo/gửi record, bao gồm lỗi serializer
-            // được KafkaTemplate chuyển tiếp hoặc bọc lại.
+            // Catch synchronous errors when creating/sending the record,
+            // including serializer errors propagated or wrapped by KafkaTemplate.
             throw exception;
         }
     }
 }
 ~~~
 
-Đặt cả lời gọi KafkaTemplate.send và việc đăng ký callback trong try/catch để bắt lỗi phát sinh ngay tại thời điểm gọi API. Cách bọc exception cụ thể có thể khác theo phiên bản Spring Kafka; khi cần phân loại, hãy kiểm tra cause chain để tìm SerializationException hoặc lỗi gốc.
+Place both the `KafkaTemplate.send` call and callback registration inside `try/catch` to catch errors raised immediately at call time. Exact exception wrapping may vary across Spring Kafka versions; when classifying failures, inspect the cause chain for `SerializationException` or the root cause.
 
-Ở Spring Kafka cũ hơn, kiểu trả về của send có thể là ListenableFuture thay vì CompletableFuture. Hãy dùng API tương ứng với phiên bản dependency của dự án.
+In older Spring Kafka versions, `send` may return `ListenableFuture` instead of `CompletableFuture`. Use the API matching your project's dependency version.
 
-## 9. Xác thực dữ liệu trước khi serialize
+## 9. Validating data before serialization
 
-Serializer chịu trách nhiệm chuyển đổi định dạng, không nên là nơi duy nhất kiểm tra quy tắc nghiệp vụ. Hãy xác thực dữ liệu trước khi gửi:
+Serializers are responsible for format conversion and should not be the sole place enforcing business rules. Validate data before sending:
 
-- orderId không rỗng và có định dạng hợp lệ.
-- total không âm và có độ chính xác phù hợp.
-- currency thuộc tập giá trị được hỗ trợ.
-- Các field bắt buộc có mặt.
-- Event version hoặc event ID được tạo nhất quán.
+- `orderId` is non-blank and validly formatted.
+- `total` is non-negative and has appropriate precision.
+- `currency` belongs to the supported set of values.
+- Required fields are present.
+- Event version or event ID is generated consistently.
 
-Ví dụ dùng Jakarta Bean Validation:
+Example using Jakarta Bean Validation:
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -372,38 +372,38 @@ public record OrderCreated(
 }
 ~~~
 
-Việc khai báo annotation không tự động kích hoạt validation khi gọi KafkaTemplate.send. Ứng dụng cần gọi Validator hoặc dùng cơ chế validation ở service boundary trước khi publish.
+Declaring annotations does not automatically trigger validation when calling `KafkaTemplate.send`. The application must invoke a `Validator` or enforce validation at the service boundary before publishing.
 
-Nếu dữ liệu không hợp lệ, nên từ chối event và ghi nhận lỗi tại nguồn. Không nên gửi một payload lỗi sang Kafka rồi kỳ vọng broker sửa dữ liệu.
+If data is invalid, reject the event and record the error at the source. Do not send a broken payload to Kafka expecting the broker to fix it.
 
-## 10. Có nên gửi lỗi serialize vào dead-letter topic?
+## 10. Should serialization errors go to a dead-letter topic?
 
-Dead-letter topic thường được dùng để cách ly record consumer không xử lý được sau khi record đã tồn tại trong Kafka. Lỗi serialize ở producer xảy ra trước khi có record hợp lệ để gửi, nên không thể mặc định dùng consumer dead-letter mechanism cho trường hợp này.
+A dead-letter topic is normally used to quarantine records that a consumer cannot process after the record already exists in Kafka. Producer serialization errors occur before a valid record exists to be sent, so consumer dead-letter mechanisms cannot be applied here by default.
 
-Các lựa chọn phù hợp hơn:
+Better options:
 
-1. Từ chối event, ghi log có correlation ID và trả lỗi cho luồng nghiệp vụ gọi publish.
-2. Lưu event vào transactional outbox/database nếu cần giữ lại để xử lý sau khi sửa serializer hoặc schema.
-3. Dùng một error envelope có schema ổn định nếu cần phát thông tin lỗi vào Kafka; envelope này phải được serialize bằng một format đáng tin cậy độc lập với payload lỗi.
-4. Đưa sự kiện vào hàng chờ sửa chữa ở ứng dụng nếu có quy trình vận hành và replay được kiểm soát.
+1. Reject the event, log with a correlation ID, and return an error to the business flow calling publish.
+2. Persist the event in a transactional outbox/database if it must be retained for processing after fixing the serializer or schema.
+3. Use an error envelope with a stable schema if error notifications must be published to Kafka; this envelope must be serialized with a reliable format independent of the failing payload.
+4. Route the event to an application repair queue if you have a controlled operational and replay workflow.
 
-Không đưa trực tiếp object không serialize được vào một topic lỗi bằng cùng serializer đang hỏng. Cách đó chỉ lặp lại lỗi ban đầu.
+Do not send the unserializable object directly to an error topic using the same failing serializer—doing so simply repeats the original failure.
 
-## 11. Kiểm thử serializer
+## 11. Testing serializers
 
-Serializer nên có unit test độc lập, không cần khởi chạy Kafka broker cho các trường hợp chuyển đổi thuần túy.
+Serializers should have standalone unit tests without needing a running Kafka broker for pure conversion logic.
 
-Các trường hợp cần kiểm tra:
+Cases to verify:
 
-- Object hợp lệ tạo ra byte array không rỗng.
-- Deserialize byte vừa serialize tạo lại dữ liệu tương đương.
-- Field null hoặc optional được xử lý đúng theo schema.
-- Giá trị biên và ký tự Unicode không bị biến đổi.
-- Dữ liệu không hợp lệ tạo exception rõ ràng.
-- Input null có hành vi đúng với hợp đồng; đặc biệt không nhầm null value với empty payload.
-- Producer và consumer dùng schema/version tương thích.
+- A valid object produces a non-empty byte array.
+- Deserializing the serialized bytes reconstructs equivalent data.
+- Null or optional fields are handled according to schema rules.
+- Boundary values and Unicode characters are preserved without corruption.
+- Invalid data raises a clear exception.
+- Null input behaves per contract; in particular, do not confuse a `null` value with an empty payload.
+- Producer and consumer use compatible schemas/versions.
 
-Ví dụ kiểm thử round-trip:
+Round-trip test example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -431,36 +431,36 @@ class OrderCreatedSerializerTest {
 }
 ~~~
 
-Trong dự án thực tế, dùng cùng cấu hình ObjectMapper/module với ứng dụng production. Nếu serializer/deserializer dùng type header hoặc Schema Registry, test cần kiểm tra cả metadata/wire format đó chứ không chỉ JSON payload.
+In production projects, use the exact same `ObjectMapper`/module configuration as the production application. If the serializer/deserializer uses type headers or Schema Registry, tests must verify that metadata/wire format as well, not just the JSON payload.
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common errors and diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| ClassCastException trong serializer | KafkaTemplate/KafkaProducer generic type không khớp object thực tế | Kiểm tra kiểu key/value và nơi tạo ProducerRecord |
-| SerializationException trước khi gửi | Serializer không hỗ trợ object hoặc dữ liệu lỗi | Kiểm tra serializer class, object và cause gốc |
-| Consumer không đọc được JSON | Deserializer/type mapping không đúng | Kiểm tra JSON format, type headers, default type và trusted packages |
-| Consumer nhận chuỗi JSON thay vì object | Đang dùng StringDeserializer | Dùng JsonDeserializer hoặc parse chuỗi bằng Jackson ở tầng ứng dụng |
-| Payload Avro/Protobuf không giải mã được | Dùng deserializer không đúng wire format hoặc thiếu Schema Registry | Cấu hình serializer/deserializer và registry cùng hợp đồng schema |
-| Event mới làm consumer cũ lỗi | Schema thay đổi không tương thích | Áp dụng compatibility policy và kiểm thử rollout |
-| Callback không nhận lỗi serializer | Serialize thất bại trước khi record được xếp vào luồng gửi | Bắt exception quanh lời gọi send |
-| Record gửi được nhưng key phân bố sai | Key serializer khác nhau giữa producer hoặc key không ổn định | Chuẩn hóa key format và serializer trên mọi producer |
+| `ClassCastException` in serializer | `KafkaTemplate`/`KafkaProducer` generic type does not match the actual object | Check key/value types and where `ProducerRecord` is constructed |
+| `SerializationException` before send | Serializer does not support the object or data is invalid | Inspect serializer class, object, and root cause |
+| Consumer cannot read JSON | Incorrect deserializer or type mapping | Check JSON format, type headers, default type, and trusted packages |
+| Consumer receives JSON string instead of object | Using `StringDeserializer` | Use `JsonDeserializer` or parse the string with Jackson at the application layer |
+| Avro/Protobuf payload cannot be decoded | Wrong wire-format deserializer or missing Schema Registry | Configure matching serializer/deserializer and registry with the same schema contract |
+| New event breaks old consumers | Incompatible schema change | Apply a compatibility policy and test rollouts |
+| Callback does not receive serializer error | Serialization failed before the record was enqueued | Catch exceptions around the `send` call |
+| Record sends, but key distribution is wrong | Different key serializers across producers or unstable keys | Standardize key format and serializer across all producers |
 
-## 13. Checklist trước khi đưa producer vào vận hành
+## 13. Pre-production checklist for producers
 
-- Key serializer và value serializer được khai báo tường minh.
-- Generic type của KafkaProducer/KafkaTemplate khớp với kiểu dữ liệu thực tế.
-- Consumer có deserializer tương thích với wire format.
-- Schema có quy tắc version và compatibility rõ ràng.
-- Null value được phân biệt với empty payload và được dùng có chủ đích.
-- Lỗi serializer được bắt ở phía gọi send; lỗi broker được xử lý qua callback/future.
-- Payload nhạy cảm không bị ghi vào log lỗi.
-- Unit test có round-trip, null, Unicode, field optional và dữ liệu lỗi.
-- Retry, idempotence và outbox được thiết kế theo yêu cầu giao nhận của nghiệp vụ.
-- Có metric cho send success/failure, serialization failure và latency.
+- Key serializer and value serializer are declared explicitly.
+- `KafkaProducer`/`KafkaTemplate` generic types match actual runtime data types.
+- Consumers have deserializers compatible with the wire format.
+- Schemas have clear versioning and compatibility rules.
+- `null` values are distinguished from empty payloads and used intentionally.
+- Serializer errors are caught around `send`; broker errors are handled via callbacks/Futures.
+- Sensitive payloads are not written into error logs.
+- Unit tests cover round-trip conversion, nulls, Unicode, optional fields, and invalid data.
+- Retries, idempotence, and outbox handling match business delivery guarantees.
+- Metrics track send success/failure, serialization failures, and latency.
 
-## Kết luận
+## Conclusion
 
-Serializer chuyển key và value của record Java thành byte để Kafka lưu trữ và truyền tải. Key serializer và value serializer độc lập, phải được cấu hình đúng kiểu dữ liệu và tương thích với deserializer phía consumer. JSON phù hợp với nhiều ứng dụng Spring Kafka; custom serializer hoặc Avro/Protobuf phù hợp khi cần wire format và schema contract rõ ràng.
+Serializers convert Java record keys and values into bytes for Kafka storage and transport. Key and value serializers are independent, must match the actual data types, and must be compatible with consumer deserializers. JSON works well for many Spring Kafka applications; custom serializers or Avro/Protobuf fit when explicit wire formats and schema contracts are needed.
 
-Lỗi serialize thường xảy ra ở producer trước khi gửi request đến broker, vì vậy cần bắt lỗi đồng bộ quanh lời gọi send. Lỗi phát sinh sau khi gửi được xử lý qua callback hoặc future. Kết hợp validation nghiệp vụ, schema compatibility, kiểm thử round-trip và logging có kiểm soát sẽ giúp producer phát sự kiện ổn định và dễ vận hành.
+Serialization errors usually happen on the producer before any request reaches a broker, so catch synchronous exceptions around `send`. Errors occurring after sending are handled through callbacks or Futures. Combining business validation, schema compatibility, round-trip testing, and controlled logging keeps event publishing reliable and easy to operate.

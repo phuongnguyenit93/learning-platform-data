@@ -1,53 +1,53 @@
-# Giới hạn tính năng, chi phí tài nguyên và bài toán không phù hợp với RabbitMQ quorum queue
+# Feature Limitations, Resource Costs, and Workloads Unsuitable for RabbitMQ Quorum Queues
 
-## 1. Một câu hỏi trước khi chọn quorum queue
+## 1. One Question Before Choosing a Quorum Queue
 
-Bạn thiết kế RabbitMQ cho một hệ thống thương mại điện tử. Có ba loại thông điệp:
+You are designing RabbitMQ for an e-commerce platform. Three kinds of messages exist:
 
-- `OrderPaid`: nếu mất, đơn hàng và thanh toán có thể sai lệch; cần lưu bền, replicate và xử lý lại an toàn.
-- `typing-indicator`: mỗi giây có hàng nghìn tín hiệu “người dùng đang gõ”, giá trị của tín hiệu biến mất sau vài giây.
-- `RPC reply`: mỗi HTTP request muốn một reply queue tạm, xóa khi request/connection kết thúc.
+- `OrderPaid`: if lost, orders and payments can diverge; must be durably persisted, replicated, and safely reprocessed.
+- `typing-indicator`: thousands of "user is typing" signals every second whose value expires within a few seconds.
+- `RPC reply`: each HTTP request wants a temporary reply queue deleted once the request or connection ends.
 
-Cả ba đều dùng exchange, routing key, queue, publisher và consumer. Nhưng **không nên mặc định chọn quorum queue cho cả ba**. Quorum queue là replicated, durable Raft queue: một thông điệp được chấp nhận an toàn sau quá trình ghi/đồng thuận giữa các members, đổi lại có chi phí I/O, network, bộ nhớ metadata, vận hành và các giới hạn về kiểu queue.
+All three use exchanges, routing keys, queues, publishers, and consumers. Yet **you should not default to quorum queues for all three**. A quorum queue is a replicated, durable Raft queue: a message is safely accepted after log writing and consensus across members, trading off I/O, networking, metadata memory, operations, and queue-feature constraints.
 
 ~~~mermaid
 flowchart TD
-    M["Một loại message mới"] --> CRIT{"Mất message ảnh hưởng<br/>tính đúng nghiệp vụ?"}
-    CRIT -->|"Có"| REP{"Cần replicate và<br/>queue xử lý công việc?"}
-    REP -->|"Có"| QQ["Quorum queue<br/>+ confirms + manual ACK"]
-    REP -->|"Cần replay/fan-out"| ST["Stream / super stream"]
-    CRIT -->|"Không"| TEMP{"Queue sống rất ngắn<br/>hoặc exclusive?"}
-    TEMP -->|"Có"| CQ["Classic queue tạm"]
-    TEMP -->|"Không"| PERF["Đo classic/quorum/stream<br/>theo SLA thực tế"]
+    M["A new message type"] --> CRIT{"Does losing a message<br/>break business correctness?"}
+    CRIT -->|"Yes"| REP{"Need replication and<br/>a work-processing queue?"}
+    REP -->|"Yes"| QQ["Quorum queue<br/>+ confirms + manual ACK"]
+    REP -->|"Need replay/fan-out"| ST["Stream / super stream"]
+    CRIT -->|"No"| TEMP{"Very short-lived queue<br/>or exclusive?"}
+    TEMP -->|"Yes"| CQ["Temporary classic queue"]
+    TEMP -->|"No"| PERF["Benchmark classic/quorum/stream<br/>against real SLA"]
 ~~~
 
-**Không có queue type tốt nhất cho mọi bài toán.** Quorum queue phù hợp với **long-lived, critical work queues**; classic queue và RabbitMQ Streams tồn tại vì các semantics và chi phí khác nhau. Kết luận cần xuất phát từ mục tiêu tin cậy, latency/throughput, backlog, replay và topology, không phải từ mong muốn “bật HA cho tất cả”.
+**There is no single best queue type for every problem.** Quorum queues fit **long-lived, critical work queues**; classic queues and RabbitMQ Streams exist for different semantics and cost profiles. Decisions must stem from reliability targets, latency/throughput, backlog, replay, and topology—never from an urge to "turn on HA for everything."
 
-Bài thuộc chương **Quorum queue** của module xây dựng messaging bất đồng bộ với RabbitMQ qua Java/Spring AMQP. Nó liên hệ với exchange, binding, routing, publisher confirms, consumer acknowledgements, retries, dead-lettering, flow control, bảo mật và vận hành cluster.
+This lesson belongs to the **Quorum queue** chapter of the asynchronous messaging module with RabbitMQ via Java/Spring AMQP. It connects to exchanges, bindings, routing, publisher confirms, consumer acknowledgements, retries, dead-lettering, flow control, security, and cluster operations.
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Hoàn thành bài, bạn có thể:
+Upon finishing this lesson, you will be able to:
 
-1. Chỉ ra **quorum queue được tạo để làm gì** và những workload không phù hợp.
-2. Phân biệt **tính năng không hỗ trợ**, **tính năng hỗ trợ có giới hạn** và **tính năng mới thêm theo phiên bản**.
-3. Giải thích durable, exclusive, server-named queues, consumer exclusivity và global QoS.
-4. Đọc đúng bảng tính năng message priority của RabbitMQ 3.13, 4.0–4.2 và 4.3+.
-5. Phân biệt queue TTL, message TTL, length limit, overflow và dead-letter strategies.
-6. Hiểu vai trò Raft leader/followers và yêu cầu majority trong publisher confirms.
-7. Ước lượng **replicated payload storage, metadata memory, WAL, network, disk I/O**.
-8. Biết tại sao nhiều queues, nhiều members, long backlog và large messages làm tăng chi phí.
-9. Chọn **classic queue, quorum queue, stream/super stream** theo use case.
-10. Tạo ví dụ Java Client và Spring AMQP có confirms, manual ACK và per-consumer prefetch.
-11. Thiết kế benchmark đo tail latency, throughput, failover, backlog và chi phí.
-12. Nhận diện tín hiệu bottleneck và chuẩn bị runbook/migration an toàn.
-13. Giải thích vì sao quorum replication không tự cung cấp end-to-end exactly-once nghiệp vụ.
+1. Identify **what quorum queues were built for** and which workloads fit poorly.
+2. Distinguish **unsupported features**, **partially supported features**, and **version-gated additions**.
+3. Explain durability, exclusivity, server-named queues, consumer exclusivity, and global QoS.
+4. Read the message-priority capability table accurately across RabbitMQ 3.13, 4.0–4.2, and 4.3+.
+5. Distinguish queue TTL, message TTL, length limits, overflow modes, and dead-letter strategies.
+6. Understand Raft leader/follower roles and majority requirements inside publisher confirms.
+7. Estimate **replicated payload storage, metadata memory, WAL, network, and disk I/O**.
+8. Know why many queues, many members, deep backlogs, and large messages inflate resource cost.
+9. Choose between **classic queues, quorum queues, and streams/super streams** by use case.
+10. Build Java Client and Spring AMQP examples using confirms, manual ACK, and per-consumer prefetch.
+11. Design benchmarks measuring tail latency, throughput, failover, backlog, and cost.
+12. Spot bottleneck signals and prepare safe runbooks/migrations.
+13. Explain why quorum replication alone does not deliver end-to-end business exactly-once semantics.
 
-> **Nguyên tắc:** Dùng quorum khi **data safety và HA cho queue tồn tại lâu** có giá trị lớn hơn replication cost; dùng công cụ khác khi semantics yêu cầu queue tạm, cực thấp latency, fan-out/replay lớn hoặc long backlog.
+> **Principle:** Use quorum when **data safety and HA for a long-lived queue** outweigh replication cost; choose another tool when semantics demand ephemeral queues, ultra-low latency, wide fan-out/replay, or massive backlogs.
 
-## 3. Bản chất: quorum queue là replicated Raft queue, không phải classic queue gắn thêm ba ổ đĩa
+## 3. Core Nature: A Quorum Queue Is a Replicated Raft Queue, Not a Classic Queue Plus Three Disks
 
-Một quorum queue có **leader** và các **followers**. Mọi member giữ trạng thái Raft; để tiếp tục ghi với bảo đảm consensus phải có **majority**.
+A quorum queue consists of a **leader** and **followers**. Every member maintains Raft state; continuing consensus-backed writes requires a **majority**.
 
 ~~~mermaid
 flowchart LR
@@ -55,66 +55,66 @@ flowchart LR
     E --> L["Queue leader<br/>Node A"]
     L <-->|"Raft log"| F1["Follower<br/>Node B"]
     L <-->|"Raft log"| F2["Follower<br/>Node C"]
-    L -->|"Publisher confirm<br/>khi majority safe"| P
+    L -->|"Publisher confirm<br/>once majority safe"| P
     L --> C["Consumer"]
     C -->|"Manual ACK"| L
 ~~~
 
-| Thao tác | Classic queue đơn | Quorum queue |
+| Operation | Single classic queue | Quorum queue |
 | --- | --- | --- |
-| Enqueue | Xử lý tại queue node, cơ chế storage của classic | Leader ghi và replicate Raft log để commit |
-| Durable storage | Có thể durable + persistent | Queue luôn durable; messages được lưu disk theo cơ chế quorum |
-| Node failure | Không có replica queue built-in ở classic hiện đại | Còn majority thì có thể elect leader/recover |
-| Mất majority | Không áp dụng tương tự | Các thao tác cần consensus không thể tiếp tục bình thường |
-| Disk/network I/O | Một queue node | N members, replicated log qua network |
-| Temporary/exclusive | Hỗ trợ | Không phù hợp/không hỗ trợ |
-| Strict message priority | Classic hỗ trợ bằng `x-max-priority` | Version-aware, 32 mức ở 4.3+ |
+| Enqueue | Handled on queue node with classic storage | Leader writes and replicates Raft log to commit |
+| Durable storage | Can be durable + persistent | Always durable; messages written to disk via quorum storage |
+| Node failure | No built-in queue replication in modern classic | Can elect leader/recover while majority remains |
+| Majority loss | Not applicable in the same way | Consensus-requiring operations cannot proceed normally |
+| Disk/network I/O | One queue node | N members, replicated log over network |
+| Temporary/exclusive | Supported | Unsuitable / unsupported |
+| Strict message priority | Supported by classic via `x-max-priority` | Version-aware, 32 levels in 4.3+ |
 
-**Một leader + hai followers là ba members**, không phải “ba followers và thêm một leader”. Cluster có năm RabbitMQ nodes không có nghĩa mỗi quorum queue có năm members; mặc định quorum group size là ba nếu cluster đáp ứng.
+**One leader + two followers equals three members**, not "three followers plus an extra leader." A 5-node RabbitMQ cluster does not mean every quorum queue has five members; default quorum group size is three if the cluster allows.
 
-### 3.1. Majority chỉ theo members của queue
+### 3.1. Majority Depends Only on Queue Members
 
 \[
 Q = \left\lfloor \frac{N}{2} \right\rfloor + 1
 \]
 
-| N members | Majority Q | Có thể mất tối đa |
+| N members | Majority Q | Max tolerable loss |
 | ---: | ---: | ---: |
 | 1 | 1 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 | 7 | 4 | 3 |
 
-Nếu mất hai members của N=3, broker không nên “bỏ Raft” để nhận ghi cho queue còn một member. Data safety tradeoff nghĩa **không còn quorum thì availability của queue bị hạn chế**. Không hứa “HA tuyệt đối”; cần thiết kế placement across failure domains và disaster recovery.
+If two out of N=3 members go down, the broker must not "bypass Raft" to accept writes on the lone surviving member. The data-safety trade-off means **without quorum, queue availability is restricted**. Never promise "absolute HA"; design placement across failure domains and disaster recovery plans.
 
-### 3.2. Queue có replicate không thay thế bảo vệ nghiệp vụ
+### 3.2. Replicated Queues Do Not Replace Business Protections
 
-Producer vẫn cần publisher confirms; consumer vẫn cần manual ACK sau durable business processing; retries cần stable event ID và inbox/idempotency. Broker có thể giao lại khi ACK thất lạc hoặc publisher retry sau confirm UNKNOWN. Quorum queue **không tự làm một transaction chung** với PostgreSQL/HTTP hoặc payment API.
+Producers still need publisher confirms; consumers still need manual ACKs after durable business commits; retries require stable event IDs and inbox/idempotency. Brokers can redeliver on lost ACKs or publisher retries after `UNKNOWN` confirms. Quorum queues **never form a single transaction** spanning PostgreSQL, HTTP services, or payment APIs.
 
-## 4. Bộ ba lựa chọn: classic, quorum và stream
+## 4. The Trio of Choices: Classic, Quorum, and Stream
 
-| Tiêu chí | Classic queue | Quorum queue | Stream / super stream |
+| Criterion | Classic queue | Quorum queue | Stream / super stream |
 | --- | --- | --- | --- |
-| Mục tiêu | Queue chung, có thể tạm | Durable replicated **work queue** | Log append-only để replay/fan-out |
-| Replica dữ liệu built-in (RabbitMQ 4.x) | **Không**; classic mirroring đã bỏ | **Có** qua Raft | **Có** theo stream replication |
-| Consume xong có xóa message? | Có theo ACK/dequeue semantics | Có theo ACK/compaction | **Không**, giữ theo retention |
-| Re-read từ offset quá khứ | Không | Không | **Có** |
-| Temporary exclusive reply queue | Phù hợp | **Không** | Không |
-| Large fan-out nhiều readers | Queue riêng cho mỗi nhóm; tăng copies | Tương tự, mỗi group có replicated queue | **Phù hợp** với nhiều independent consumers |
-| Millions of retained events lâu dài | Cân nhắc workload | **Không tối ưu** cho backlog cực sâu | **Thường phù hợp hơn** |
-| Poison handling built-in | Không giống quorum | Delivery limit, DLX | Thiết kế retention/consumer offset riêng |
-| Publisher confirms | Có | Có, quorum-safe | Theo stream protocol/producer confirms |
-| Cost mỗi queue | Nhẹ hơn khi không replicate | Member/Raft/process/metadata cost | Log/replica/consumer offset management |
+| Purpose | General queue, can be ephemeral | Durable replicated **work queue** | Append-only log for replay/fan-out |
+| Built-in data replication (RabbitMQ 4.x) | **No**; classic mirroring removed | **Yes** via Raft | **Yes** via stream replication |
+| Delete message upon consume? | Yes per ACK/dequeue semantics | Yes per ACK/compaction | **No**, retained per retention policy |
+| Re-read from past offset | No | No | **Yes** |
+| Temporary exclusive reply queue | Suitable | **No** | No |
+| Wide fan-out to many readers | Separate queue per group; duplicates storage | Same, replicated queue per group | **Well-suited** for many independent consumers |
+| Millions of retained events long-term | Depends on workload | **Suboptimal** for ultra-deep backlogs | **Usually better suited** |
+| Built-in poison handling | Not like quorum | Delivery limit, DLX | Custom retention/consumer offset design |
+| Publisher confirms | Yes | Yes, quorum-safe | Per stream protocol/producer confirms |
+| Per-queue cost | Lighter when unreplicated | Member/Raft/process/metadata overhead | Log/replica/consumer offset management |
 
-**Lưu ý:** “Classic rẻ hơn” là nhận định tương đối cho một số workloads, không phải benchmark toàn cục. Quorum 4.1+ được tối ưu mạnh, có thể **throughput tốt hơn classic trong một số cấu hình và kích thước messages**. Phải benchmark đúng phiên bản và SLA.
+**Note:** "Classic is cheaper" is relative to certain workloads, not a universal benchmark rule. Quorum 4.1+ saw major optimizations and can **outperform classic in throughput on some configs and payload sizes**. Benchmark against your target version and SLA.
 
-### 4.1. Không dùng classic mirroring từ RabbitMQ 4.0
+### 4.1. No Classic Mirroring Since RabbitMQ 4.0
 
-RabbitMQ 4.0 đã loại bỏ **classic mirrored queues**. Classic queue 4.x không phải đường tắt để có HA replicated queue. Nếu bắt buộc replicate và giữ queue consume-destructive semantics, cân nhắc quorum. Nếu cần replay và fan-out lớn, cân nhắc stream.
+RabbitMQ 4.0 removed **classic mirrored queues**. Classic 4.x queues are not a shortcut to replicated HA queues. If you need replication plus destructive work-queue consumption, consider quorum. If you need replay and wide fan-out, consider streams.
 
-### 4.2. Một RabbitMQ cluster có thể dùng cả ba
+### 4.2. One RabbitMQ Cluster Can Mix All Three
 
-Trong cùng hệ thống:
+Within the same system:
 
 ~~~text
 orders.paid          -> quorum queue (critical long-lived work)
@@ -123,36 +123,36 @@ notifications.audit  -> stream (retention + replay)
 typing.temporary     -> classic/ephemeral design
 ~~~
 
-Không phải buộc toàn module dùng một queue type. Mỗi queue có **contract** và operational SLO riêng.
+You need not force the entire module onto one queue type. Each queue holds its own **contract** and operational SLO.
 
-## 5. Feature matrix theo RabbitMQ 4.4
+## 5. Feature Matrix as of RabbitMQ 4.4
 
-| Tính năng | Classic | Quorum | Ghi chú quan trọng |
+| Feature | Classic | Quorum | Key note |
 | --- | --- | --- | --- |
-| Non-durable queue | Có | **Không** | Quorum luôn durable |
-| Exclusive queue | Có | **Không** | Quorum không gắn lifecycle một connection |
-| Server-generated queue name | Có | **Không** | Không dùng `queueDeclare("",...)` cho quorum |
-| Exclusive consumer | Có | **Không** | Quorum dùng Single Active Consumer |
-| Single Active Consumer | Có | Có | `x-single-active-consumer=true` tại declaration |
-| Consumer priorities | Có | Có | Khác với message priorities |
-| Message priorities | Có | Có | Quorum strict 0–31 từ RabbitMQ 4.3 |
-| Global QoS prefetch | Có | **Không** | Dùng per-consumer prefetch |
-| Message TTL | Có | Có | Quorum TTL tăng metadata memory |
-| Queue TTL (`expires`) | Có | **Có giới hạn** | Redeclare không gia hạn lease như classic |
-| Queue length / bytes | Có | Có | `reject-publish-dlx` không hỗ trợ |
-| DLX | Có | Có | Quorum có at-least-once strategy tùy cấu hình |
-| Poison-message handling | Không built-in như quorum | Có | `delivery-limit`, version-aware |
-| Delayed retry native | Không theo cơ chế quorum | Có từ 4.3 | Backoff tuyến tính theo count |
-| Consumer timeout riêng của quorum | Không theo cơ chế quorum | Có từ 4.3 | Không nhầm timeout của client |
-| Replicated membership | Không | Có | Cần quorum và vận hành members |
+| Non-durable queue | Yes | **No** | Quorum is always durable |
+| Exclusive queue | Yes | **No** | Quorum is never tied to a single connection's lifecycle |
+| Server-generated queue name | Yes | **No** | Do not call `queueDeclare("",...)` for quorum |
+| Exclusive consumer | Yes | **No** | Quorum uses Single Active Consumer |
+| Single Active Consumer | Yes | Yes | `x-single-active-consumer=true` at declaration |
+| Consumer priorities | Yes | Yes | Distinct from message priorities |
+| Message priorities | Yes | Yes | Strict 0–31 for quorum since RabbitMQ 4.3 |
+| Global QoS prefetch | Yes | **No** | Use per-consumer prefetch |
+| Message TTL | Yes | Yes | Quorum TTL increases metadata memory |
+| Queue TTL (`expires`) | Yes | **Partial** | Redeclare does not extend lease like classic |
+| Queue length / bytes | Yes | Yes | `reject-publish-dlx` is unsupported |
+| DLX | Yes | Yes | Quorum supports at-least-once strategy with prerequisites |
+| Poison-message handling | Not built-in like quorum | Yes | `delivery-limit`, version-aware |
+| Native delayed retry | No quorum-style mechanism | Yes since 4.3 | Linear backoff by delivery count |
+| Quorum-specific consumer timeout | No quorum-style mechanism | Yes since 4.3 | Do not confuse with client timeouts |
+| Replicated membership | No | Yes | Requires quorum and member administration |
 
-Bảng là tình trạng **RabbitMQ 4.4**; không áp dụng nguyên bảng cho 3.13, 4.0–4.2. Đặc biệt **message priority của quorum** có thay đổi lớn theo phiên bản, xem mục 12.
+This matrix reflects **RabbitMQ 4.4**; do not apply it blindly to 3.13 or 4.0–4.2. In particular, **quorum message priority** changed dramatically across releases (see Section 12).
 
-## 6. Giới hạn cứng: durable, exclusive, auto-delete và server-named queues
+## 6. Hard Limitations: Durable, Exclusive, Auto-Delete, and Server-Named Queues
 
-Quorum queue được xây dựng cho **queue tồn tại lâu**, nên những hành vi gắn queue vào lifecycle ngắn của client không phù hợp.
+Quorum queues are designed for **long-lived queues**, making short client-scoped lifecycle patterns unsuitable.
 
-### 6.1. Quorum phải durable
+### 6.1. Quorum Must Be Durable
 
 ~~~java
 Map<String, Object> args = Map.of("x-queue-type", "quorum");
@@ -166,42 +166,42 @@ channel.queueDeclare(
 );
 ~~~
 
-Đặt `durable=false` cho quorum là không hợp lệ: Raft log/persistence không được thiết kế để queue biến mất chỉ do broker restart. Nếu muốn ephemeral queue, chọn classic và quản lý lifecycle.
+Setting `durable=false` on a quorum queue is invalid: Raft persistence is not built to vanish across broker restarts. If you want an ephemeral queue, choose classic and manage its lifecycle.
 
-### 6.2. Exclusive queue không được hỗ trợ
+### 6.2. Exclusive Queues Are Unsupported
 
-Một classic exclusive queue có thể gắn với một connection. Quorum queue replicated không có ý nghĩa khi một connection mất mà cả một Raft group cần bị xóa. Không dùng pattern:
+A classic exclusive queue binds its lifespan to one connection. Replicating a Raft group only to delete it when one client disconnects makes no sense. Never use this pattern:
 
 ~~~java
 Map<String, Object> args = Map.of("x-queue-type", "quorum");
-// CHỦ Ý SAI trong lab: exclusive=true
+// INTENTIONALLY WRONG in lab: exclusive=true
 channel.queueDeclare("lab.bad.exclusive",
     true, true, false, args);
 ~~~
 
-Đây là **anti-example**, không được chạy trên broker production.
+This is an **anti-example** and must never run against a production broker.
 
-### 6.3. Server-generated queue name không phù hợp
+### 6.3. Server-Generated Queue Names Are Unsuitable
 
 ~~~java
-// Classic queue cho RPC reply, server sinh tên:
+// Classic queue for RPC reply, server generates name:
 String replyTo = channel.queueDeclare().getQueue();
 
-// Không chuyển máy móc pattern này thành:
-// x-queue-type=quorum + queue name rỗng.
+// Never blindly convert this pattern into:
+// x-queue-type=quorum + empty queue name.
 ~~~
 
-Quorum queue không hỗ trợ server-generated names như classic. Không tạo hàng nghìn quorum reply queues mỗi phút.
+Quorum queues do not support server-generated naming the way classic queues do. Never spin up thousands of quorum reply queues per minute.
 
-### 6.4. Auto-delete và transient lifecycle
+### 6.4. Auto-Delete and Transient Lifecycles
 
-Quorum queues không dành cho auto-delete/transient topology; khai báo queue với `autoDelete=true` để gắn vào số consumers không phải cách thiết kế chính xác. Với reply/connection-scoped queues, dùng classic `exclusive/autoDelete`. Nếu cần giữ nhiều results lâu dài thì dùng **một durable service queue** hoặc stream tùy contract, không “quorum hóa” hàng triệu phiên tạm.
+Quorum queues do not suit auto-delete/transient topologies; declaring a queue with `autoDelete=true` tied to consumer count is poor design. For reply or connection-scoped queues, use classic `exclusive`/`autoDelete`. For durable long-lived results, use **one durable service queue** or stream per contract rather than turning millions of short sessions into quorum queues.
 
-## 7. Consumer exclusivity khác Single Active Consumer
+## 7. Consumer Exclusivity Differs from Single Active Consumer
 
-**Exclusive consumer** trên classic queue là một AMQP subscription duy nhất được phép hoạt động. Quorum queue **không hỗ trợ exclusive consumer theo cùng cách**; từ RabbitMQ docs, cờ exclusive của `basic.consume` với quorum bị bỏ qua.
+An **exclusive consumer** on a classic queue allows only a single AMQP subscription. Quorum queues **do not support exclusive consumers in the same way**; per RabbitMQ docs, the `exclusive` flag on `basic.consume` is ignored for quorum queues.
 
-**Single Active Consumer (SAC)** có nghĩa nhiều consumers có thể đăng ký, nhưng broker chỉ cấp messages cho **một active consumer** tại một thời điểm, chuyển sang standby khi active mất.
+**Single Active Consumer (SAC)** allows multiple consumers to register while the broker delivers solely to **one active consumer** at a time, failing over to a standby if the active consumer disconnects.
 
 ~~~mermaid
 flowchart LR
@@ -211,7 +211,7 @@ flowchart LR
     A -.->|"Disconnected"| B
 ~~~
 
-Khai báo:
+Declaration:
 
 ~~~java
 Map<String, Object> arguments = new HashMap<>();
@@ -221,37 +221,37 @@ channel.queueDeclare(
     "orders.serial", true, false, false, arguments);
 ~~~
 
-SAC **không** đồng nghĩa “exactly-once” hoặc strict business order nếu producer publishes từ nhiều channels và consumer có retries. Cần idempotency, version checks và `prefetch` phù hợp.
+SAC does **not** equate to "exactly-once" or strict business order when producers publish over multiple channels and consumers retry. Idempotency, version checks, and properly sized `prefetch` remain necessary.
 
-## 8. Global QoS không được hỗ trợ; per-consumer QoS vẫn hoạt động
+## 8. Global QoS Is Unsupported; Per-Consumer QoS Works
 
-Quorum queue không hỗ trợ AMQP 0-9-1 **global prefetch** khi một channel đặt tổng hạn mức cho tất cả consumers trên channel.
+Quorum queues do not support AMQP 0-9-1 **global prefetch**, where a channel imposes a shared cap across all consumers on that channel.
 
 ~~~java
-// ĐÚNG: per-consumer prefetch
+// RIGHT: per-consumer prefetch
 channel.basicQos(32, false);
 
-// SAI nếu consume quorum queue trên channel bật global QoS:
+// WRONG when consuming a quorum queue on a global-QoS channel:
 channel.basicQos(32, true);
 ~~~
 
-Trường hợp sai có thể làm channel bị RabbitMQ đóng/báo lỗi. Không nên copy client helper cũ dùng `global=true` từ hệ thống classic queues sang quorum mà không kiểm tra.
+Using `global=true` triggers channel exceptions/closures from RabbitMQ. Never port legacy client helpers setting `global=true` from classic systems onto quorum queues unchecked.
 
-### 8.1. Prefetch không phải replica count
+### 8.1. Prefetch Is Not Replica Count
 
-- `prefetch=32`: consumer có thể giữ một số deliveries chưa ACK.
-- `group-size=3`: queue có ba Raft members.
-- `concurrency=8`: application có tám consumers/threads theo configuration.
+- `prefetch=32`: how many unACKed deliveries a consumer can hold in flight.
+- `group-size=3`: how many Raft members the queue maintains.
+- `concurrency=8`: how many consumer threads the application spawns.
 
-Ba biến độc lập. Prefetch quá cao làm tăng in-flight bytes và số messages có thể redeliver khi worker crash; prefetch quá thấp có thể làm throughput giảm do RTT/handler latency.
+Three independent settings. Oversized prefetch increases in-flight bytes and crash-redelivery blast radius; tiny prefetch hurts throughput when RTT/handler latency dominates.
 
-### 8.2. Không coi “prefetch=1 luôn an toàn nhất” là tối ưu
+### 8.2. Do Not Equate "prefetch=1 Always Safest" with Optimal
 
-Prefetch=1 hữu ích cho một số workloads cần serial processing hoặc lab, nhưng ở quorum queue có high throughput, batching và nhiều network round trips, prefetch vừa phải thường hiệu quả hơn. Benchmark cùng downstream capacity; không bật `autoAck=true` chỉ để tăng benchmark numbers.
+`prefetch=1` helps serial workloads or labs, yet on high-throughput quorum queues with network round trips and batching, moderate prefetch is usually more efficient. Benchmark alongside downstream capacity; never turn on `autoAck=true` just to inflate throughput metrics.
 
-## 9. Queue type cố định khi khai báo: không nâng classic thành quorum bằng policy
+## 9. Queue Type Fixed at Declaration: Policies Cannot Upgrade Classic to Quorum
 
-`x-queue-type=quorum` xác định **loại queue lúc declaration**. RabbitMQ policy không biến queue classic đã tồn tại thành quorum.
+`x-queue-type=quorum` locks **queue type at declaration time**. RabbitMQ policies cannot turn an existing classic queue into quorum.
 
 ~~~java
 Map<String, Object> args = new HashMap<>();
@@ -261,56 +261,56 @@ channel.queueDeclare("orders.critical",
     true, false, false, args);
 ~~~
 
-Nếu queue `orders.critical` đã tồn tại dưới dạng classic, việc redeclare với `x-queue-type=quorum` thường gây **`PRECONDITION_FAILED`**/property inequivalence hoặc không đổi type trong các chế độ relaxed checks. Tuyệt đối không diễn giải một redeclare “không báo lỗi” thành migration dữ liệu đã hoàn tất.
+If `orders.critical` already exists as classic, redeclaring with `x-queue-type=quorum` raises **`PRECONDITION_FAILED`** (property inequivalence), or under relaxed checks leaves the type unchanged. Never interpret a silent redeclare as completed data migration.
 
-Cần kế hoạch **blue-green queue migration**: tạo quorum queue mới có tên khác, tạo bindings, dual-publish/handoff có kiểm chứng, drain queue cũ, consumer idempotency, switch traffic và rollback plan. Không xóa một classic queue còn backlog để sửa lỗi type ngay tại production.
+Execute a **blue-green queue migration**: provision a newly named quorum queue, add bindings, perform verified dual-publish/handoff, drain the old queue with consumer idempotency, cut over traffic, and keep a rollback plan. Never delete a classic queue holding backlog in production just to clear a type-mismatch error.
 
-## 10. TTL của quorum queue: có hỗ trợ nhưng không hoàn toàn giống classic
+## 10. Quorum Queue TTL: Supported, Yet Not Identical to Classic
 
-Quorum queues hỗ trợ **message TTL**, **per-message TTL** và **queue TTL**, nhưng phải phân biệt chúng:
+Quorum queues support **message TTL**, **per-message TTL**, and **queue TTL**, yet you must distinguish them:
 
-| Tính năng | Ý nghĩa | Với quorum cần nhớ |
+| Feature | Meaning | Quorum nuance |
 | --- | --- | --- |
-| `x-message-ttl` | Thời gian sống của từng message trong queue | Hỗ trợ; expired messages có thể DLX |
-| `expiration` trên publish | TTL theo message properties | Hỗ trợ |
-| `x-expires` / policy `expires` | Xóa queue khi unused đủ lâu | Có hỗ trợ **một phần**; lease không được renew bởi redeclare |
-| `max-length` | Số messages được phép tồn | Không phải TTL |
-| `dead-letter-exchange` | Điểm đến khi rejected/expired/overflow | Phải có exchange/binding phù hợp |
+| `x-message-ttl` | Lifespan of each queued message | Supported; expired messages can route to DLX |
+| `expiration` at publish | Per-message property TTL | Supported |
+| `x-expires` / policy `expires` | Deletes queue when unused long enough | **Partially** supported; redeclare does not renew lease |
+| `max-length` | Max queued messages allowed | Not a TTL |
+| `dead-letter-exchange` | Target on reject/expire/overflow | Must have valid exchange/bindings |
 
-### 10.1. Tránh đánh đồng message TTL và queue TTL
+### 10.1. Avoid Equating Message TTL with Queue TTL
 
 ~~~text
-Message TTL = 10 giây:
-  Event E hết hạn -> E bị loại/DLX;
-  queue vẫn tồn tại.
+Message TTL = 10 seconds:
+  Event E expires -> E dropped / sent to DLX;
+  queue stays intact.
 
-Queue TTL = 10 phút unused:
-  Queue có thể bị xóa theo chính sách.
-  Không có nghĩa mọi event trong queue “ngủ 10 phút rồi retry”.
+Queue TTL = 10 minutes unused:
+  The queue itself gets deleted per policy.
+  Does NOT mean queued events "sleep 10 minutes then retry."
 ~~~
 
-`x-expires` không phải phương pháp delayed retry. Quorum queue **không phù hợp** để sinh vô số queues chỉ để chờ TTL rồi auto-delete.
+`x-expires` is not a delayed retry mechanism. Quorum queues are **unsuitable** for spawning countless temporary queues just to let TTL clean them up.
 
-### 10.2. Caveat queue TTL khi redeclare
+### 10.2. Queue TTL Caveat on Redeclare
 
-Trong feature matrix RabbitMQ 4.4: queue TTL được hỗ trợ **partially**, vì **queue re-declaration không gia hạn queue lease** như classic. Nếu ứng dụng dựa vào thao tác redeclare định kỳ để giữ một queue tạm tồn tại, chuyển sang quorum có thể phá behavior.
+In RabbitMQ 4.4's feature matrix, queue TTL is **partially** supported because **queue re-declaration does not extend the queue lease** as it does for classic queues. Applications relying on periodic `queueDeclare` calls to keep temporary queues alive will break when switched to quorum.
 
-### 10.3. TTL cũng có chi phí memory
+### 10.3. TTL Also Adds Memory Overhead
 
-Theo RabbitMQ quorum queue docs, việc dùng **bất kỳ dạng message TTL** có thể làm tăng metadata overhead khoảng **16 bytes/message**, bên cạnh index metadata. Nhân với số pending messages và number of replicated members để lên kế hoạch sizing; đừng chỉ nhìn payload bytes.
+Per RabbitMQ quorum queue docs, using **any form of message TTL** adds roughly **16 bytes/message** of metadata overhead atop base index metadata. Multiply by pending message counts and replicated members when sizing memory; never size purely by payload bytes.
 
-## 11. Length limits và overflow: có nhưng không phải strict admission control tuyệt đối
+## 11. Length Limits and Overflow: Guardrails, Not Hard Transactional Quotas
 
-Quorum queues hỗ trợ `max-length`, `max-length-bytes` và hai chiến lược overflow:
+Quorum queues support `max-length`, `max-length-bytes`, and two overflow modes:
 
-- `drop-head`: loại messages cũ theo policy để nhường chỗ.
-- `reject-publish`: cố từ chối publications mới khi đạt ngưỡng.
+- `drop-head`: drops oldest messages per policy to make room.
+- `reject-publish`: tries rejecting new publications once thresholds are reached.
 
-**Không hỗ trợ** `reject-publish-dlx` như classic queue.
+**Does NOT support** `reject-publish-dlx` like classic queues.
 
-### 11.1. `reject-publish` có thể overshoot ngưỡng
+### 11.1. `reject-publish` Can Overshoot the Threshold
 
-RabbitMQ báo trạng thái đầy cho publisher channels, nhưng messages đang in-flight có thể vẫn được nhận. Vì vậy khi đặt:
+RabbitMQ rejects new publishes once full, yet messages already in-flight can still commit. So setting:
 
 ~~~json
 {
@@ -319,9 +319,9 @@ RabbitMQ báo trạng thái đầy cho publisher channels, nhưng messages đang
 }
 ~~~
 
-**Không** hứa “sẽ không bao giờ vượt đúng 10.000 messages”. Limit là một guardrail, không phải transaction-wide hard capacity constraint. Với hard business quota phải có admission control ở application/database.
+**does not promise** "never holds 10,001 messages." Limits act as guardrails, not strict transaction-wide caps. Hard business quotas require admission controls in application/database layers.
 
-### 11.2. Mẫu policy cho nguồn quorum quan trọng
+### 11.2. Example Policy for a Critical Quorum Source
 
 ~~~bash
 rabbitmqctl set_policy qq-orders-capacity \
@@ -331,28 +331,28 @@ rabbitmqctl set_policy qq-orders-capacity \
   --apply-to quorum_queues
 ~~~
 
-Policy này là ví dụ, cần đặt đúng vhost và regex chỉ match các queues mục tiêu. Không áp dụng cứng 1 GiB cho production mà chưa tính payload, replication overhead, retention và expected bursts.
+This example requires target vhost selection and narrow regex scoping. Never copy 1 GiB blindly into production without accounting for payload profiles, replication overhead, retention, and burst expectations.
 
-### 11.3. Drop-head có thể làm mất message đang chờ xử lý
+### 11.3. `drop-head` Can Discard Unprocessed Messages
 
-Nếu queue có `drop-head`, những messages lâu nhất có thể bị loại do pressure/limits ngay cả khi business chưa hoàn thành. Điều này mâu thuẫn với mục tiêu **không được mất order/payment events**. Chọn `reject-publish`, publisher confirms, outbox/backpressure hoặc terminal handling tùy SLA. Thay một policy có thể đổi semantics và ảnh hưởng data.
+With `drop-head`, the oldest pending messages get evicted under backlog pressure even before business completion. That directly violates **no lost order/payment events**. Use `reject-publish`, publisher confirms, outbox backpressure, or terminal handling per SLA. Changing overflow policies mutates failure semantics and risks data loss.
 
-### 11.4. Không dùng queue length như giới hạn bytes chính xác
+### 11.4. Do Not Treat Queue Length as Exact Disk Bytes
 
-Message count không bằng disk bytes, vì body size/headers/WAL/compaction khác nhau. `max-length-bytes` không bao gồm mọi replicated/log/storage overhead; phải theo dõi disk thực tế, không chỉ bytes ở policy.
+Message counts differ from disk bytes due to varying body sizes, headers, WAL, and compaction lag. Likewise, `max-length-bytes` excludes Raft copies, WAL, snapshots, and compaction overhead; monitor real node disk usage, not just policy byte caps.
 
-## 12. Message priority: không được gọi “quorum không hỗ trợ priority” cho mọi phiên bản
+## 12. Message Priorities: Do Not Claim "Quorum Never Supports Priority" Across All Versions
 
-Đây là thay đổi quan trọng theo RabbitMQ releases.
+This behavior changed markedly across RabbitMQ releases.
 
-| RabbitMQ version | Quorum message priorities | Điều cần biết |
+| RabbitMQ version | Quorum message priorities | Key facts |
 | --- | --- | --- |
-| **3.13.x và cũ hơn** | **Không hỗ trợ** message priority | Dùng classic hoặc tách work streams |
-| **4.0–4.2** | **Hai mức nội bộ** | Normal `priority 0–4`, high `priority >4`; pha khoảng **2 high : 1 normal** |
-| **4.3+** | **32 mức strict (0–31)** | Giá trị ngoài dải được clamp, default priority của quorum là **4** |
-| **4.4** | Giữ mô hình strict của 4.3 | Không cần `x-max-priority` |
+| **3.13.x and earlier** | **Not supported** | Use classic queues or separate work streams |
+| **4.0–4.2** | **Two internal buckets** | Normal `priority 0–4`, high `priority >4`; ~**2 high : 1 normal** dispatch |
+| **4.3+** | **32 strict levels (0–31)** | Out-of-range values clamped; quorum default priority is **4** |
+| **4.4** | Keeps 4.3 strict model | Does not need `x-max-priority` |
 
-### 12.1. Hai mức 4.0–4.2 không phải strict priority
+### 12.1. The Two Buckets in 4.0–4.2 Are Not Strict Priorities
 
 ~~~text
 Messages:
@@ -361,13 +361,13 @@ Messages:
 
 Quorum 4.2:
   high bucket / normal bucket
-  approximate 2 high deliveries : 1 normal delivery
-  fairness, không phải strict 0..31.
+  roughly 2 high deliveries : 1 normal delivery
+  fairness weighting, not strict 0..31 ordering.
 ~~~
 
-Một queue classic `x-max-priority=10` không thể được chuyển máy móc sang quorum 4.2 rồi kỳ vọng 10 mức scheduling.
+A classic queue with `x-max-priority=10` cannot be blindly moved to quorum 4.2 expecting 10 strict scheduling tiers.
 
-### 12.2. RabbitMQ 4.3+: strict 0–31
+### 12.2. RabbitMQ 4.3+: Strict 0–31
 
 ~~~java
 AMQP.BasicProperties props =
@@ -384,79 +384,79 @@ channel.basicPublish(
     body);
 ~~~
 
-- Quorum queue ở 4.3+ **mặc định có toàn bộ dải 0–31**.
-- `x-max-priority` là argument của classic queues, bị quorum bỏ qua.
-- Không có priority field ⇒ **priority 4** ở quorum 4.3+ (khác default 0 ở classic).
-- Message priority cao được dispatch trước thấp theo queue semantics, **nhưng** messages đã prefetch/unacked ở consumer không bị thu hồi.
-- Returned messages (`reject`/`nack`/`modify`) đi vào returns queue theo thứ tự được return, không giữ original priority khi redeliver.
-- Dùng nhiều priority classes có thể gây unfairness/bias; không lấy priority làm business version ordering.
+- Quorum queues on 4.3+ **support the full 0–31 range by default**.
+- `x-max-priority` is a classic-queue argument ignored by quorum queues.
+- Omitting priority assigns **priority 4** on quorum 4.3+ (unlike default 0 on classic).
+- Higher-priority messages dispatch first per queue rules, **however**, messages already prefetched/unacked on consumers are not preempted.
+- Returned messages (`reject`/`nack`/`modify`) enter the returns queue in return order, losing original priority positioning on redelivery.
+- Using many priority tiers can starve low tiers; never rely on priorities as business version ordering.
 
-### 12.3. Priority không thay isolation và capacity
+### 12.3. Priority Does Not Replace Queue Isolation and Capacity
 
-Nếu “tác vụ khẩn” không được phép chờ sau millions of normal messages, cân nhắc **queue riêng có dedicated consumer capacity** thay vì ưu tiên trong một queue duy nhất. Quorum strict priority 4.3 vẫn không bảo đảm deadline nếu downstream xử lý chậm hoặc consumer prefetch quá lớn.
+If "urgent work" cannot tolerate waiting behind millions of normal items, use **a dedicated queue with dedicated consumers** instead of packing mixed priorities into one queue. Even 4.3 strict priority cannot meet latency SLAs if downstream stalls or consumer prefetch is oversized.
 
-## 13. Consumer priorities, SAC và message priority là ba thứ khác nhau
+## 13. Consumer Priorities, SAC, and Message Priority Are Three Different Mechanisms
 
-| Cơ chế | Đối tượng được ưu tiên | Ví dụ |
+| Mechanism | What gets prioritized | Example |
 | --- | --- | --- |
-| Message priority | Thứ tự dispatch giữa messages | `PaymentFailed(priority=20)` trước batch normal |
-| Consumer priority | Consumer nào nhận trước khi nhiều consumers available | Primary workers trước standby workers |
-| Single Active Consumer | Chỉ một consumer active tại một thời điểm | Serial inventory handler, standby failover |
+| Message priority | Dispatch order among queued messages | `PaymentFailed(priority=20)` ahead of bulk batch |
+| Consumer priority | Which consumer receives first when multiple are available | Primary workers ahead of standby workers |
+| Single Active Consumer | Only one consumer active at a time | Serial inventory handler with standby failover |
 
-Quorum queue hỗ trợ consumer priority và SAC. **SAC không phải exclusive consumer**. Cấu hình SAC lúc declare bằng `x-single-active-consumer=true`, không chỉ qua user policy động.
+Quorum queues support consumer priorities and SAC. **SAC is not an exclusive consumer**. Declare SAC via `x-single-active-consumer=true` at creation rather than purely via dynamic user policies.
 
-Khi workload yêu cầu absolute ordering theo aggregate, vẫn cần **version gate hoặc key partitioning** và chịu được retry/redelivery. Không gộp message priority, consumer priority và Raft leader election thành một cơ chế chung.
+When strict per-aggregate ordering is mandatory, add **version gates or key partitioning** able to survive retries/redeliveries. Never conflate message priority, consumer priority, and Raft leader election into one concept.
 
-## 14. Poison message handling: cứu broker nhưng không giải quyết mọi lỗi nghiệp vụ
+## 14. Poison Message Handling: Protects Brokers, Not All Business Bugs
 
-Quorum queue theo dõi failed delivery attempts và có `delivery-limit`. Từ RabbitMQ **4.0**, giá trị mặc định là **20** nếu không override.
+Quorum queues track failed deliveries via `delivery-limit`. Since RabbitMQ **4.0**, the default is **20** unless overridden.
 
-Khi vượt giới hạn, broker:
+Once exceeded, the broker either:
 
-- Dead-letter theo DLX nếu được cấu hình; hoặc
-- **Drop message** nếu không có DLX phù hợp.
+- Dead-letters to the DLX if configured; or
+- **Drops the message** if no valid DLX exists.
 
 ~~~mermaid
 flowchart LR
     Q["Quorum source"] --> C["Consumer"]
     C -->|"Failed return/requeue"| Q
-    Q --> LIMIT{"Vượt delivery-limit?"}
-    LIMIT -->|"Không"| C
-    LIMIT -->|"Có"| DLX{"Có DLX?"}
-    DLX -->|"Có"| PK["Parking / DLQ"]
-    DLX -->|"Không"| DROP["Drop"]
+    Q --> LIMIT{"Exceeds delivery-limit?"}
+    LIMIT -->|"No"| C
+    LIMIT -->|"Yes"| DLX{"DLX configured?"}
+    DLX -->|"Yes"| PK["Parking / DLQ"]
+    DLX -->|"No"| DROP["Drop"]
 ~~~
 
-### 14.1. Từ 4.3: `basic.nack` không tăng failed delivery count
+### 14.1. From 4.3: `basic.nack` Does Not Increment Failed Delivery Count
 
-Một consumer dùng `basicNack(tag,false,true)` vô hạn có thể **không chạm limit**, vì ở 4.3+ NACK return **không tăng `x-delivery-count`**. Ngược lại `basicReject(tag,true)` tăng failed counter.
+A consumer calling `basicNack(tag,false,true)` endlessly may **never trip the limit**, because on 4.3+ explicit NACK returns **do not increment `x-delivery-count`**. By contrast, `basicReject(tag,true)` increments the failed counter.
 
-| Hành động ở 4.3+ | Failed count | Hệ quả |
+| Action on 4.3+ | Failed count | Consequence |
 | --- | --- | --- |
-| `basicReject(tag,true)` | Tăng | Có thể chạm limit |
-| `basicNack(tag,false,true)` | Không tăng do NACK | Có thể hot loop mãi |
-| Connection crash với unacked | Tăng | Có thể nhiều messages cùng tăng |
-| `basicReject(tag,false)` | Dead-letter ngay | `x-death.reason=rejected` thường |
-| Broker vượt delivery limit | Terminal DLX/drop | `x-death.reason=delivery_limit` nếu DLX |
+| `basicReject(tag,true)` | Increments | Can hit limit |
+| `basicNack(tag,false,true)` | Unchanged by NACK | Can hot-loop forever |
+| Connection crash with unacked | Increments | Batch may advance toward limit |
+| `basicReject(tag,false)` | Dead-letters immediately | Typically `x-death.reason=rejected` |
+| Broker exceeds delivery limit | Terminal DLX/drop | `x-death.reason=delivery_limit` if DLX exists |
 
-**Không lấy `delivery-limit` làm business retry budget qua mọi publications**: publisher có thể gửi lại cùng `eventId` thành một broker message mới, counter mới. Consumer vẫn cần inbox/idempotency.
+**Never treat `delivery-limit` as a cross-publication business retry budget**: if a producer resends the same `eventId` as a fresh broker message, counters reset. Consumers still require inbox/idempotency.
 
-### 14.2. Prefetch lớn và crash batch
+### 14.2. High Prefetch and Batch Crashes
 
-Nếu một consumer prefetch 100 messages, process crash trước ACK, nhiều unacked deliveries có thể cùng bị coi failed. Lặp lại có thể đưa **cả messages không có payload lỗi** tiến sát limit. Tune prefetch theo handler time/capacity, không chỉ throughput benchmark.
+If a consumer prefetches 100 messages and crashes before ACK, all those unacked deliveries get marked failed. Repeated crashes can push **completely valid payloads** over the limit together. Size prefetch to match handler duration and blast radius, not synthetic benchmarks.
 
-## 15. Dead-lettering: nguồn quorum không tự có guarantee at-least-once
+## 15. Dead-Lettering: Quorum Sources Do Not Automatically Guarantee At-Least-Once
 
-Quorum queue hỗ trợ DLX. Mặc định source dùng `at-most-once` dead-letter strategy; broker republish nội bộ có failure windows nếu target unavailable hoặc routing sai.
+Quorum queues support DLXs, defaulting to `at-most-once` dead-lettering; internal broker republishes have loss windows when targets go down or bindings fail.
 
-Muốn **at-least-once DLX**:
+To get **at-least-once DLX**:
 
-- Source là quorum queue.
+- Source is a quorum queue.
 - `dead-letter-strategy=at-least-once`.
 - `overflow=reject-publish`.
-- Có `dead-letter-exchange` tồn tại, bindings/routing tới target.
-- Feature flag yêu cầu của broker/version được bật (`stream_queue` nếu version cần).
-- Có disk/memory/headroom và monitoring cho pending dead letters.
+- Valid `dead-letter-exchange` and routing/bindings to target exist.
+- Required broker feature flags are enabled (`stream_queue` if required by older clusters).
+- Sufficient disk/memory headroom and monitoring exist for pending dead letters.
 
 ~~~bash
 rabbitmqctl set_policy qq-safe-dlx \
@@ -466,23 +466,23 @@ rabbitmqctl set_policy qq-safe-dlx \
   --apply-to quorum_queues
 ~~~
 
-Đây là policy **minh họa**. Nếu queue source dùng default `drop-head`, at-least-once strategy không đạt yêu cầu. Nếu target không confirm, source có thể giữ dead letters làm queue đầy và chặn producer. Khi internal worker retry, target **có thể nhận duplicates**.
+This is an **illustrative policy**. If the source keeps default `drop-head`, at-least-once fails to activate. When targets stop confirming, the source retains dead letters—potentially filling up and rejecting new publishes. During internal retries, targets **can receive duplicates**.
 
-### 15.1. Cái giá của at-least-once DLX
+### 15.1. The Price of At-Least-Once DLX
 
-Quorum queue leader chạy internal dead-letter consumer; theo docs worker mặc định prefetch **32 messages**, có thể giữ message bodies trong memory và chờ target confirms. Mỗi source queue bật strategy này tạo thêm work/CPU/memory. Với nhiều queues và DLQ outage, backlog/pending dead letters có thể là bottleneck lớn.
+The quorum queue leader runs an internal dead-letter consumer defaulting to prefetch **32 messages** per docs, holding message bodies in RAM while awaiting target confirms. Every source queue enabling this adds CPU/memory overhead. Across many queues during a DLQ outage, pending dead letters can become a serious bottleneck.
 
-### 15.2. Đổi strategy có nguy cơ làm mất dữ liệu đang chờ
+### 15.2. Strategy Edits Risk Dropping Queued Dead Letters
 
-Đổi từ at-least-once sang at-most-once, hoặc đổi overflow về drop-head, có thể khiến các unconfirmed dead letters ở source bị loại. Không sửa policy nóng để “xả disk” nếu chưa có data recovery/approval và operator xác nhận queues affected.
+Switching `at-least-once` back to `at-most-once`, or switching `overflow` back to `drop-head`, can discard unconfirmed dead letters sitting on the source. Never flip policies hastily to "free disk" without data recovery review, approvals, and checking pending counts.
 
-### 15.3. Persistent bit vẫn nên đặt khi publish
+### 15.3. Still Set the Persistent Delivery Mode on Publish
 
-Quorum queue lưu message lên disk **bất kể delivery_mode của message**. Nhưng khi source dead-letter, original delivery mode được giữ lại. Nếu target classic durable cần survive restart, hãy publish source message với `deliveryMode=PERSISTENT` ngay từ đầu. Không hiểu persistence ở source là phép màu làm target transient message bền theo tất cả queue types.
+Quorum queues persist messages to disk **regardless of message `delivery_mode`**. Yet when dead-lettered, original delivery modes remain preserved. If a durable classic target queue must survive restarts, publish inbound messages with `deliveryMode=PERSISTENT` from the start. Never expect source quorum persistence to make transient messages durable on classic DLQs.
 
-## 16. Native delayed retry của quorum từ RabbitMQ 4.3
+## 16. Quorum Native Delayed Retry Starting in RabbitMQ 4.3
 
-Từ 4.3, quorum queue hỗ trợ delayed retry cho returned deliveries, giảm immediate requeue hot loop và có linear backoff. Một policy ví dụ:
+From 4.3 onward, quorum queues support delayed retries on returned deliveries, preventing immediate hot loops and providing linear backoff. Example policy:
 
 ~~~bash
 rabbitmqctl set_policy qq-delay \
@@ -492,49 +492,49 @@ rabbitmqctl set_policy qq-delay \
   --apply-to quorum_queues
 ~~~
 
-Tùy version, có các lựa chọn `disabled`, `all`, `failed` và `returned`. Delay dựa trên `delivery-count` với min/max; **`basic.nack` ở 4.3+ không tăng failed count**, nên không mặc định mỗi NACK làm delay dài thêm.
+Options include `disabled`, `all`, `failed`, and `returned`. Delay scales linearly with `delivery-count` between min and max; since **`basic.nack` in 4.3+ does not increment failed count**, do not expect NACKs to stretch `failed`-mode delays.
 
-### 16.1. Đây không phải business scheduler chung
+### 16.1. Not a General Business Scheduler
 
-Native delayed retry thiết kế cho **delivery đã bị return**, không tự thay thế workflow scheduler cần thực thi vào thời điểm chính xác nhiều ngày sau, per-user time zone, cancel/reschedule và exactly-once business deadline. Khi yêu cầu scheduling phức tạp, dùng durable scheduler/DB jobs hoặc hệ thống chuyên trách.
+Native delayed retry handles **returned deliveries**—it cannot replace calendar/workflow schedulers needing exact multi-day execution times, user timezones, cancellation/rescheduling, and business deadlines. Complex scheduling belongs in durable DB schedules / dedicated scheduler jobs.
 
-### 16.2. Mẫu retry 5s/30s/120s
+### 16.2. Custom 5s / 30s / 120s Tiered Retries
 
-Nếu muốn **ba delay tiers tùy lỗi**, đó là bài toán ứng dụng hoặc TTL/DLX stages, không phải linear backoff native quorum tự động cung cấp đúng 5s→30s→120s. Với một work queue và retry buckets, cần durable attempt state/outbox dispatcher và terminal parking.
+If you require **explicit error-dependent tiers** (e.g., 5s→30s→120s), implement that at the application/outbox dispatcher or via vetted TTL+DLX tiers rather than expecting native linear quorum backoff to hit exact non-linear steps.
 
-## 17. Consumer timeout: từ 4.3 không đồng nghĩa xử lý xong
+## 17. Consumer Timeout: Starting in 4.3 Does Not Mean Processing Completed
 
-RabbitMQ 4.3+ có timeout dành cho quorum queue consumers. Khi consumer giữ unacknowledged delivery quá hạn, broker có thể return message cho việc xử lý lại và cancel/close consumer/channel theo AMQP protocol semantics.
+RabbitMQ 4.3+ enforces consumer delivery timeouts on quorum queues. If a consumer holds an unacknowledged delivery past the timeout, the broker can return the message for redelivery and cancel/close the consumer/channel per AMQP rules.
 
-Điểm quan trọng:
+Key takeaways:
 
-- Consumer callback đã chạy nhưng DB transaction còn xử lý có thể bị timeout.
-- Redelivery có thể chạy song song với business operation cũ nếu application chưa dừng đúng cách.
-- **Idempotency và compensation** vẫn cần cho external effects.
-- Không đặt timeout quá thấp so với handler p99/GC pauses và downstream SLA.
-- Không gọi timeout mechanism là “tự ACK an toàn”.
-- Những keys `consumer-timeout`, `consumer-disconnected-timeout` cần kiểm tra version và effective policy.
+- A slow running callback whose DB transaction is still executing can still time out.
+- A redelivery can run concurrently against the previous in-flight work unless properly fenced.
+- **Idempotency and compensation** remain vital for external side effects.
+- Never size timeouts tighter than handler p99, GC pauses, and downstream SLAs.
+- Never view timeouts as "automatic safe ACK."
+- Verify exact `consumer-timeout` and `consumer-disconnected-timeout` keys against your broker release and effective policies.
 
-## 18. Các tính năng hỗ trợ nhưng không nên dùng để “biến quorum thành classic”
+## 18. Supported Features That Should Not Be Abused to "Treat Quorum Like Classic"
 
-Quorum vẫn hỗ trợ exchange bindings, manual acknowledgements, message TTL, queue length, queue purge/delete, consumer priorities, Single Active Consumer và nhiều policies.
+Quorum queues still support exchange bindings, manual acknowledgements, message TTL, queue length caps, purge/delete, consumer priorities, Single Active Consumer, and policies.
 
-Tuy nhiên:
+However:
 
-- **Durable** không đồng nghĩa cần phục vụ vô số temporary clients.
-- **Priority** không đồng nghĩa SLO high-priority messages chắc chắn.
-- **Queue TTL** không tạo timer chính xác cho delayed retry.
-- **DLX** không tự bảo đảm at-least-once.
-- **SAC** không thay transaction ordering/consumer idempotency.
-- **Queue length** không phải strict business quota.
-- **Raft membership** không tự phân bố đúng AZ trên versions không có AZ-aware placement.
-- **Publisher confirms** không tự bảo đảm downstream đã hoàn tất.
+- **Durable** does not mean suited for churning endless temporary client queues.
+- **Priority** does not guarantee SLOs for high-priority items under saturation.
+- **Queue TTL** does not create precise delayed-retry timers.
+- **DLX** does not guarantee at-least-once delivery automatically.
+- **SAC** does not replace transactional ordering or consumer idempotency.
+- **Queue length** is not an exact transactional business quota.
+- **Raft membership** does not auto-spread across AZs on older versions lacking AZ-aware placement.
+- **Publisher confirms** do not guarantee downstream completion.
 
-Quorum queue là một kiểu queue có **ngữ nghĩa và chi phí cụ thể**, không phải một tùy chọn `ha=true` có thể thêm vào mọi topology mà không thay đổi cách vận hành.
+A quorum queue carries **explicit semantics and costs**, never an inert `ha=true` boolean toggle you can attach anywhere without operational consequences.
 
-## 19. Chi phí thứ nhất: Raft replication ở đường publish và ACK
+## 19. Cost One: Raft Replication Across the Publish and ACK Path
 
-Một quorum queue ghi message vào replicated log trên các members. Với N=3, leader thường phối hợp một hoặc hai followers để đạt majority; những followers còn lại cũng phải bắt kịp log theo thời gian.
+A quorum queue writes messages into replicated logs across members. For N=3, the leader coordinates with one or two followers to reach majority while slower followers catch up asynchronously.
 
 ~~~mermaid
 sequenceDiagram
@@ -553,54 +553,54 @@ sequenceDiagram
     Note over L,F2: ACK/state changes also affect log/storage
 ~~~
 
-### 19.1. Replication không chỉ gửi payload một lần
+### 19.1. Replication Sends More Than Payload Bytes Once
 
-So với classic queue một node, quorum queue thường chịu thêm:
+Compared with a single-node classic queue, quorum queues incur additional:
 
-- Leader-side Raft state machine work.
-- Follower replication network and writes.
-- Raft log/WAL/segment files trên nhiều members.
-- Consensus coordination, commit index, snapshots/compaction.
-- Failover/catch-up traffic và membership operations.
-- Queue metadata/index memory trên các nodes hosting members.
+- Leader-side Raft state-machine execution.
+- Follower replication network traffic and disk writes.
+- Raft log/WAL/segment persistence across N members.
+- Consensus coordination, commit tracking, snapshots, and compaction.
+- Failover/catch-up traffic and membership operations.
+- Queue metadata/index RAM on all nodes hosting members.
 
-**Không** cộng các yếu tố này thành một hằng số “quorum luôn chậm hơn classic 3 lần”. RabbitMQ đã tối ưu mạnh, performance phụ thuộc publish batch, message size, acks, prefetch, disk/RTT, số queues và broker version.
+**Do not** fold all of this into a flat myth like "quorum is always 3× slower than classic." Modern RabbitMQ releases optimize batching heavily; real performance hinges on publish batching, payload sizes, ACKs, prefetch, disk fsync/RTT, queue counts, and version.
 
-### 19.2. Publisher confirms phải gắn với business event ID
+### 19.2. Publisher Confirms Must Pair with Business Event IDs
 
-Quorum publisher confirm ACK chỉ được gửi khi message đạt consensus safety theo broker semantics; nếu connection mất trước confirm, publisher có **outcome UNKNOWN**. Retry có thể sinh duplicate, nên phải giữ stable event ID và transactional inbox. Không xem Raft replication là giải pháp dedupe của application.
+Quorum confirm ACKs arrive only once consensus safety holds; lost connections beforehand produce **`UNKNOWN`** outcomes. Retries can create duplicates, requiring stable event IDs and transactional inboxes rather than expecting Raft to deduplicate application retries.
 
-## 20. Chi phí thứ hai: metadata memory cho mỗi queued message
+## 20. Cost Two: In-Memory Metadata per Queued Message
 
-Theo tài liệu RabbitMQ 4.4, **mỗi quorum queue member process** duy trì index in-memory cho các messages còn ở queue, cần tối thiểu khoảng **32 bytes metadata mỗi message**; nhiều hơn khi returned hoặc có TTL.
+Per RabbitMQ 4.4 documentation, **each quorum queue member process** maintains an in-memory index for messages currently in the queue, needing at least roughly **32 bytes of metadata per message**—more when messages are returned or carry TTL.
 
-### 20.1. Công thức sizing thô
+### 20.1. Coarse Sizing Formula
 
-Gọi:
+Let:
 
-- `K` = số quorum queues tương tự nhau.
-- `N` = số members mỗi queue.
-- `M` = số messages outstanding/tracked mỗi queue.
-- `b` = metadata bytes tối thiểu mỗi message/member (lấy **32 B** theo docs).
-- `t` = overhead per-message do TTL (khoảng **16 B** nếu áp dụng theo docs).
+- `K` = number of similar quorum queues.
+- `N` = members per queue.
+- `M` = outstanding/tracked messages per queue.
+- `b` = minimum metadata bytes per message/member (**32 B** per docs).
+- `t` = per-message TTL overhead (~**16 B** when applied per docs).
 
-Ước tính **chỉ riêng metadata index** trên toàn cluster:
+Estimate **metadata index RAM alone** across the cluster:
 
 \[
 RAM_{\text{index, lower-bound}} \approx K \times N \times M \times b
 \]
 
-Với TTL:
+With TTL:
 
 \[
 RAM_{\text{index+TTL}} \gtrsim K \times N \times M \times (b+t)
 \]
 
-Kết quả **không bao gồm** Erlang process heaps, WAL memory, buffers, connections, queue member overhead, messages returned, consumers, OS page cache và replication state. Dấu `\gtrsim` là vì đây là **lower-bound estimate**, không phải quy luật memory cố định từng phiên bản.
+This excludes Erlang process heaps, WAL memory, buffers, connections, queue-member overhead, returned-message tracking, consumers, OS page cache, and replication state. `\gtrsim` marks this as a **lower-bound estimate**, not a fixed per-version ceiling.
 
-### 20.2. Ví dụ số cụ thể
+### 20.2. Concrete Numeric Example
 
-Giả sử:
+Suppose:
 
 ~~~text
 K = 1,000 quorum queues
@@ -609,25 +609,25 @@ M = 30,000 queued messages/queue
 
 Index minimum:
   1,000 x 3 x 30,000 x 32 B
-  = 2,880,000,000 B ~= 2.68 GiB toàn cluster.
+  = 2,880,000,000 B ~= 2.68 GiB cluster-wide.
 
-Nếu mỗi message có TTL:
+If every message has TTL:
   + 1,000 x 3 x 30,000 x 16 B
-  = 1,440,000,000 B ~= 1.34 GiB bổ sung.
+  = 1,440,000,000 B ~= 1.34 GiB additional.
 
-Tổng index+TTL ước lượng >= 4.02 GiB
-chưa tính WAL, per-queue processes, runtime, buffers.
+Estimated index+TTL total >= 4.02 GiB
+excluding WAL, per-queue processes, runtime, buffers.
 ~~~
 
-Trong thực tế phân bố memory theo nodes chứa queue members, **không** chia tổng đều cho số nodes cluster nếu placement skew.
+In practice memory concentrates on nodes holding queue members rather than dividing evenly if placement is skewed.
 
-### 20.3. Vì sao message size nhỏ không cứu memory metadata?
+### 20.3. Why Tiny Payloads Do Not Prevent Metadata Memory Pressure
 
-Quorum index cần ghi vị trí/trạng thái message, dù body chỉ 100 bytes. **30.000 pending tiny messages** vẫn có ~1 MiB index ở mỗi member theo tài liệu. Vì vậy workload có millions of tiny items hoặc rất nhiều queues vẫn có memory pressure dù payload bytes trông nhỏ.
+Quorum indexes track message positions and state even if each body is just 100 bytes. **30,000 tiny pending items** still occupy ~1 MiB of index per member per docs. Workloads holding millions of tiny messages or huge queue counts still exhaust RAM regardless of small payloads.
 
-## 21. Chi phí thứ ba: WAL trên mỗi node và Raft segment files
+## 21. Cost Three: Per-Node Shared WAL and Raft Segment Files
 
-Theo RabbitMQ quorum docs, **các quorum queues trên cùng một node dùng chung WAL** cho Raft operations. WAL được viết disk và có representation trong RAM; khi WAL đạt ngưỡng, broker chuyển entries sang segment files per queue member, rồi giải phóng memory theo thời gian.
+Per RabbitMQ quorum docs, **quorum queues on the same node share one WAL** for Raft operations. The WAL writes to disk while keeping a RAM representation; when the WAL crosses its threshold, the broker flushes entries into per-member segment files and frees WAL RAM over time.
 
 ~~~mermaid
 flowchart LR
@@ -638,74 +638,74 @@ flowchart LR
     COMP --> REC["Reclaim obsolete data"]
 ~~~
 
-### 21.1. Đừng tính WAL 512 MiB * mỗi queue
+### 21.1. Never Multiply 512 MiB WAL by Every Queue
 
-Tài liệu nêu `raft.wal_max_size_bytes` **mặc định 512 MiB** cho WAL file trên **node**, không phải 512 MiB cấp riêng cho mỗi quorum queue. Nhân 512 MiB với 5.000 queues để sizing là sai.
+Docs cite `raft.wal_max_size_bytes` **defaulting to 512 MiB** for the **node-level** WAL file—not 512 MiB per quorum queue. Multiplying 512 MiB × 5,000 queues is completely wrong.
 
-Một ví dụ cấu hình node-level:
+Node-level config example:
 
 ~~~ini
-# rabbitmq.conf, minh họa, cần benchmark trước rollout
+# rabbitmq.conf, illustrative; benchmark before rollout
 raft.wal_max_size_bytes = 64000000
 ~~~
 
-Đổi WAL limit là performance tuning có tác động đến flush cadence/disk I/O/memory. Không giảm tùy ý chỉ để làm số memory “đẹp” mà không có load test.
+Tuning WAL size alters flush cadence, disk I/O, and memory profile. Never shrink it arbitrarily just to make RAM dashboards look smaller without load testing.
 
-### 21.2. Memory headroom theo WAL size
+### 21.2. Memory Headroom Relative to WAL Size
 
-Docs khuyến nghị RabbitMQ node có **ít nhất khoảng ba lần effective WAL size limit** về RAM và **bốn lần là điểm bắt đầu tốt** cho high-throughput workloads, rồi còn cần RAM cho per-message metadata/processes/OS.
+Docs advise provisioning each RabbitMQ node with RAM equal to **at least roughly 3× the effective WAL limit**, and **4× as a good starting point** for high-throughput workloads, plus ample headroom for message metadata, processes, and OS needs.
 
-Ví dụ với WAL effective limit 512 MiB:
+For a 512 MiB effective WAL limit:
 
 ~~~text
-3 x 512 MiB = 1536 MiB (chỉ baseline liên quan WAL)
-4 x 512 MiB = 2048 MiB (starting point high throughput)
+3 x 512 MiB = 1536 MiB (WAL-related baseline portion only)
+4 x 512 MiB = 2048 MiB (high-throughput starting point)
 
-KHÔNG phải kết luận broker chỉ cần 1.5-2 GiB RAM tổng.
-Còn queue indexes, Erlang VM, sockets, management, runtime...
+NEVER conclude a broker only needs 1.5–2 GiB total RAM.
+You still need queue indexes, Erlang VM, sockets, management, runtime...
 ~~~
 
-Không nên dùng những con số trên như “system memory limit” cứng cho cluster production.
+Never treat these baseline multiples as sufficient total machine RAM limits in production.
 
-## 22. Log compaction: ACK không đồng nghĩa disk file biến mất ngay
+## 22. Log Compaction: ACK Does Not Delete Disk Files Instantly
 
-Quorum queue ghi log của cả enqueue, acknowledgements và state changes. Sau khi consumer ACK, dữ liệu có thể **không cần cho live queue state** nữa, nhưng segment files chỉ được reclaim theo log compaction/snapshot schedule.
+Quorum queues append enqueues, acknowledgements, and state changes to logs. Once a consumer ACKs, data may no longer belong to **live queue state**, yet underlying segment files reclaim space only on the compaction/snapshot schedule.
 
-### 22.1. RabbitMQ 4.3 cải thiện compaction
+### 22.1. RabbitMQ 4.3 Compaction Improvements
 
-RabbitMQ 4.3 Ra v3 bổ sung khả năng reclaim disk ngay cả khi:
+RabbitMQ 4.3 (Ra v3) added disk reclamation capabilities even when:
 
-- ACKs đến **out of order**.
-- Có một số messages unacked lâu.
-- Các messages delayed retry giữ lại.
-- Consumers có tốc độ ACK khác nhau.
+- ACKs arrive **out of order**.
+- A few messages stay unacked for a long time.
+- Delayed-retry messages remain queued.
+- Consumers ACK at differing speeds.
 
-Docs mô tả minor compaction xóa các segments không còn live entries và periodic major compaction copy live entries trong sparse segments rồi giải phóng old segments.
+Docs describe minor compaction deleting dead segments and periodic major compaction copying surviving live entries out of sparse segments before freeing old ones.
 
-### 22.2. Trước 4.3: một unacked lâu có thể gây disk growth lớn
+### 22.2. Pre-4.3: One Long-Held Unacked Delivery Could Bloat Disk
 
-Ở các versions cũ, một message unacked giữ log cũ, khiến truncation bị cản trở và disk tăng bất thường. Nói “quorum luôn phải ACK theo thứ tự, nếu không disk tăng vô hạn” **không còn chính xác** cho 4.3+; nhưng slow ACKs, huge bodies và heavy compaction vẫn tạo write amplification và disk headroom needs.
+In earlier releases, one lingering unacked message pinned old log tails, blocking truncation and spiking disk consumption. Saying "quorum always requires strictly ordered ACKs or disk balloons forever" **no longer holds on 4.3+**, yet slow ACKs, huge bodies, and major compactions still produce write amplification and demand disk headroom.
 
-### 22.3. Vì sao phải có disk headroom dù broker đang cleanup?
+### 22.3. Why Maintain Disk Headroom During Cleanup?
 
-Trong major compaction, broker có thể cần đọc/copy live entries trước khi xóa old segments. Disk không shrink ngay sau ACK; disk full có thể kích hoạt resource alarms và chặn publishers. Không điều chỉnh retention/kill consumers bằng thao tác nguy hiểm giữa lúc compaction đang chạy.
+During major compaction, the broker must copy surviving entries before deleting old segments. Disk usage does not shrink instantaneously upon ACK, and hitting full disk triggers alarms blocking all publishers. Never alter retention or kill consumers destructively mid-compaction.
 
-## 23. Disk sizing: đừng chỉ nhân body size × replica count
+## 23. Disk Sizing: Never Just Multiply Body Size × Replicas
 
-Một phép tính **logical payload copies**:
+A **logical payload copies** calculation:
 
 \[
 D_{\text{payload copies}} = K \times M \times S \times N
 \]
 
-Với:
+With:
 
 - `K=200 queues`,
-- `M=50.000 messages/queue`,
+- `M=50,000 messages/queue`,
 - `S=2 KiB/message`,
 - `N=3 replicas`,
 
-thì:
+yields:
 
 ~~~text
 200 x 50,000 x 2 KiB x 3
@@ -713,119 +713,119 @@ thì:
 ~= 57.2 GiB logical payload copies
 ~~~
 
-Ngoài ra còn:
+Plus additionally:
 
-- WAL và replicated log metadata/segments.
-- Raft snapshots, compaction temporary space.
-- Queue metadata/index, message headers, TTL/death history.
-- Publisher in-flight data và pending confirmations.
-- DLQ/dead-letter pending messages.
-- Disk reserved cho follower catch-up/rolling upgrades.
-- Filesystem/OS overhead, backup/retention.
+- WAL and replicated segment metadata/logs.
+- Raft snapshots and temporary compaction headroom.
+- Queue metadata/indexes, headers, TTL/death history.
+- In-flight publisher buffers and pending confirms.
+- DLQ / pending dead-letter storage.
+- Disk margin for follower catch-up and rolling upgrades.
+- Filesystem/OS overhead and backup/retention snapshots.
 
-**Không** xem 57.2 GiB là disk requirement cuối cùng. Đây chỉ là phần **body copies** với mô hình số đơn giản; disk thực tế phụ thuộc storage format, message churn và compaction.
+**Never** treat 57.2 GiB as total required disk. That represents bare **body copies** under simplified assumptions; actual usage hinges on storage format, churn, and compaction cadence.
 
-### 23.1. Đừng gom disk lên một node vì leader đang ở đó
+### 23.1. Do Not Overlook Non-Leader Disk Pressure
 
-Mỗi member trong N=3 chiếm disk trên node hosting member. Placement skew có thể làm một broker node hết disk sớm hơn nhiều nodes khác. Monitor per-node disk, per-member counts, queue hotness và Raft logs.
+All N=3 members write disk on their respective host nodes. Placement skew can exhaust disk on one node long before peers fill. Track free disk, member counts, queue hotness, and Raft logs per node.
 
-### 23.2. Queue length limits không thay đổi nguyên lý lưu replicated bytes
+### 23.2. Queue Length Limits Do Not Bound Replicated Storage Overhead
 
-`max-length-bytes` giới hạn logical backlog theo policy, không phải giới hạn disk đã nhân Raft copies/WAL/snapshots/compaction. Đặt một cap 10 GiB trên queue không có nghĩa node chỉ dùng 10 GiB disk cho mọi replicated states của queue đó.
+`max-length-bytes` caps logical queue backlog per policy, excluding multiplied Raft copies, WAL, snapshots, and compaction workspace. Setting a 10 GiB queue limit never guarantees the cluster only burns 10 GiB of disk for that queue's replicated state.
 
-## 24. Network replication và chi phí giữa AZs
+## 24. Network Replication and Cross-AZ Cost
 
-Một message được gửi tới leader và replicated tới followers. Với N=3, leader có hai followers; nếu các members nằm ở ba AZ, có network egress qua AZ boundaries.
+Messages flow to the leader and replicate to followers. For N=3 spanning three AZs, replication crosses AZ boundaries continuously.
 
-### 24.1. Ước lượng data traffic logic
+### 24.1. Estimating Logical Data Traffic
 
-Với `500 messages/s`, body `128 KiB`, queue N=3:
+At `500 messages/s`, `128 KiB` body, N=3 queue:
 
 ~~~text
-Ingress payload tới queue leader:
+Payload ingress into queue leader:
   500 x 128 KiB/s ~= 62.5 MiB/s.
 
-Replicate tới 2 followers:
-  ~= 125 MiB/s payload traffic outbound từ leader,
-  chưa kể Raft metadata, acks, retransmits, framing.
+Replicate to 2 followers:
+  ~= 125 MiB/s outbound payload traffic from leader,
+  excluding Raft metadata, ACKs, retransmits, framing.
 
-Disk payload copy write tương ứng 3 members:
-  >= 187.5 MiB/s logical payload writes toàn group
-  (không phải IOPS/disk thực tế).
+Corresponding logical payload writes across 3 members:
+  >= 187.5 MiB/s group-wide logical payload writes
+  (not raw hardware IOPS/disk throughput).
 ~~~
 
-Một cloud provider có thể tính **cross-AZ egress cost**; cần tính thêm client ingress, follower catch-up, snapshots và retry traffic. Với large payloads, dùng **object storage + pointer message** thường kinh tế hơn so với replicate nhiều MiB body cho từng event.
+Cloud providers often bill **cross-AZ egress**; add client ingress, follower catch-up, snapshots, and retries. For large payloads, storing objects in **blob/object storage + small pointer messages** is far cheaper than replicating multi-MiB bodies inside Raft.
 
-### 24.2. Tradeoff: giảm RTT bằng dồn replicas cùng AZ là sai SLA
+### 24.2. Trade-Off: Cutting RTT by Packing Replicas in One AZ Violates HA SLAs
 
-Dồn followers vào AZ gần leader có thể giảm latency nhưng làm mất AZ fault tolerance. Nếu SLAs đòi chịu một AZ outage, bố trí member theo failure domains phù hợp và đo publish-confirm p95/p99 sau failover.
+Co-locating followers with the leader in one AZ lowers RTT at the cost of destroying AZ fault tolerance. Where SLAs mandate surviving an AZ loss, place members across independent failure domains and benchmark p95/p99 confirms including failover.
 
-### 24.3. WAN khác cross-AZ trong cùng region
+### 24.3. Inter-Region WAN Differs from Intra-Region Cross-AZ
 
-Quorum Raft cần liên lạc liên tục và majority. Trải một RabbitMQ cluster qua regions WAN có RTT/packet loss lớn có thể gây latency cao và elections/partitions. Với multi-region DR, cân nhắc **clusters riêng + Federation/Shovel/outbox/reconciliation**, không mặc định kéo một Raft group xuyên các continents.
+Quorum Raft relies on steady communication and majority reachability. Stretching one cluster across WAN regions with high RTT/jitter/packet loss amplifies latency, elections, and partitions. For multi-region DR, consider **independent clusters + Federation/Shovel/outbox/reconciliation** rather than stretching Raft groups across continents.
 
-## 25. CPU, Erlang processes, file descriptors và chi phí “mỗi queue”
+## 25. CPU, Erlang Processes, File Descriptors, and "Per-Queue" Costs
 
-Mỗi quorum queue có processes/metadata/replication state trên mỗi member. Khi số queues tăng:
+Each quorum queue maintains processes, metadata, and replication state on every member node. Raising queue counts drives up:
 
-- Tăng số Raft member processes và scheduling overhead.
-- Tăng memory indexes và queue metadata.
-- Tăng housekeeping, timers, snapshots/compaction activity.
-- Tăng management/metrics cardinality và operations cost.
-- Tăng số queues bị ảnh hưởng khi một node host quá nhiều leaders/members.
-- Có thể tăng số open files và network flows tùy implementation/OS.
-- Tăng thời gian cluster rolling upgrades/leader rebalance/membership reconciliation.
+- Raft member processes and BEAM scheduler overhead.
+- Metadata indexes and queue state memory.
+- Background timers, housekeeping, snapshots, and compaction.
+- Management/metrics cardinality and operational toil.
+- Blast radius if one node hosts excessive leaders/members.
+- Open file handles and network flows depending on setup/OS.
+- Duration of rolling upgrades, leader rebalancing, and membership checks.
 
-### 25.1. RabbitMQ docs nói gì về số lượng quorum queues?
+### 25.1. What Do RabbitMQ Docs Say About Quorum Queue Counts?
 
-Không có **hard limit 5.000 queues**. Tuy nhiên nếu workload cần **hơn khoảng 5.000 quorum queues**, RabbitMQ khuyến nghị **xem lại topology** và cân nhắc dùng classic queues hoặc streams cho một phần use cases. Con số này là **design review trigger**, không phải error mà broker luôn trả ở queue #5001.
+There is no **hard limit of 5,000 queues**. Yet if a workload exceeds **roughly 5,000 quorum queues**, RabbitMQ advises **reviewing topology** and evaluating classic queues or streams for suitable subsets. Treat 5,000 as an **architecture review trigger**, not a hard error on queue #5001.
 
-### 25.2. Queue per user/tenant là câu hỏi kiến trúc
+### 25.2. Queue-per-User or Queue-per-Tenant Is an Architectural Decision
 
-Một mobile chat có 100.000 users, mỗi user tạo một quorum queue để nhận typing indicators. Quorum group size=3 tạo **300.000 member instances logic**. Đây là mô hình khó vận hành, không phải một cách “mua HA rẻ”.
+Suppose a chat app has 100,000 users, each creating a quorum queue for typing indicators. At group size=3, that demands **300,000 logical Raft members**—an operational nightmare rather than "cheap HA."
 
-Thay thế có thể là:
+Better alternatives:
 
-- Một vài classic queues tạm cho session-scoped replies.
-- Shared queues phân vùng theo tenant/service, consume/route theo routing key.
-- Streams/super streams nếu nhiều subscribers và replay là yêu cầu.
-- Connection/channel management hợp lý thay vì queue per request.
-- Application-level rate limiting/dedup/coalescing cho transient events.
+- Ephemeral classic queues for session-scoped replies.
+- Shared queues partitioned by tenant/shard using routing keys.
+- Streams / super streams where many subscribers need replay.
+- Clean connection/channel reuse instead of queue-per-request.
+- App-level throttling, deduplication, and coalescing for transient signals.
 
-Không phải luôn gộp mọi tenant vào một queue: vẫn phải cân nhắc isolation, noisy neighbors, ordering và retry budgets.
+Never dump every tenant blindly into one giant queue either—weigh isolation, noisy neighbors, ordering, and retry budgets.
 
-## 26. Backlog lớn: 5 triệu messages là ngưỡng cần xem lại thiết kế, không phải hard cap
+## 26. Massive Backlogs: 5 Million Messages Is a Design Review Threshold, Not a Hard Cap
 
-RabbitMQ docs nêu **very long queue backlogs (~5M+ messages)** là tình huống quorum queues thường không phù hợp, streams có thể tốt hơn.
+RabbitMQ docs single out **very long queue backlogs (~5M+ messages)** as workloads where quorum queues fit poorly and streams often excel.
 
-### 26.1. Tại sao long backlog làm tăng chi phí?
+### 26.1. Why Do Deep Backlogs Inflate Cost?
 
-- Index metadata tối thiểu theo số messages/member.
-- Disk replicated payload/log tăng.
-- Compaction/snapshots và message retention tăng I/O.
-- Consumer catch-up dài và queue latency/tail risk.
-- Dead-letter, TTL và retries phát sinh thêm metadata.
-- Follower catch-up khi node lỗi có thể cần network/disk rất lớn.
+- Linearly growing minimum metadata index per message per member.
+- Growing replicated payload/log disk footprint.
+- Rising compaction/snapshot and retention I/O overhead.
+- Prolonged consumer drain times and tail latency.
+- Added metadata overhead for dead-lettering, TTL, and retries.
+- Massive network/disk bursts during post-outage follower catch-up.
 
-Một queue giữ 5 triệu tiny messages có payload tổng nhỏ hơn một queue chứa vài trăm nghìn 1MiB messages, nhưng **cả hai đều có thể gây vấn đề** do metadata hoặc disk riêng. Không dùng message count làm chỉ số capacity duy nhất.
+Five million tiny messages carry smaller payload bytes than hundreds of thousands of 1 MiB messages, yet **both break clusters differently** via index RAM or disk exhaustion. Never plan capacity by message count alone.
 
-### 26.2. Khi nào stream hợp lý hơn?
+### 26.2. When Are Streams a Better Fit?
 
-Nếu yêu cầu là giữ hàng chục triệu sự kiện trong vài ngày, đọc lại theo offset, có nhiều consumer groups đọc độc lập và retention theo age/size, **RabbitMQ Stream** được thiết kế cho append-only replay tốt hơn. Nó vẫn cần disk/replicas/network và có semantics khác normal work queues.
+When workloads must retain tens of millions of events for days, re-read from offsets, serve independent consumer groups, and age out by size/time, **RabbitMQ Streams** are built specifically for append-only replay—though still carrying their own disk/replica/offset costs and different consumer semantics.
 
-### 26.3. Nếu nghiệp vụ bắt buộc một quorum work queue và outage dài?
+### 26.3. What If Business Requires a Quorum Work Queue During Long Outages?
 
-Hãy giới hạn ingress, dùng outbox/producer backpressure, max-length policies có ý nghĩa, tăng consumer capacity theo downstream constraints và đặt DLQ/parking. **Không chuyển events đã quá hạn sang streaming mù quáng** nếu workflows vẫn cần ACK/destructive consumption và DLX.
+Enforce ingress limits, outbox/producer backpressure, sensible `max-length` caps, consumer scaling within downstream limits, and DLQ/parking queues. **Never blindly switch work queues to streams** if workflows depend on selective ACK, destructive consumption, and DLX routing.
 
-## 27. Large messages: chi phí nhân lên qua replicated writes
+## 27. Large Messages: Costs Multiply Across Replicated Writes
 
-Một message body 4 MiB được replicate tới ba members có **ít nhất ba logical payload copies** cùng các Raft log/compaction overhead, network cross-AZ và consumers payload allocations.
+A 4 MiB message replicated across three members consumes **at least three logical payload copies** plus Raft log/compaction overhead, cross-AZ bandwidth, and consumer buffer allocations.
 
-### 27.1. Không coi “quorum lưu disk nên message lớn không ảnh hưởng RAM”
+### 27.1. Never Assume "Quorum Writes to Disk So Large Bodies Skip RAM"
 
-Dù body không được giữ chủ yếu ở RAM như ordinary in-memory queue, publisher/client buffers, WAL, replication chunks, consumer prefetch buffers và DLX workers vẫn có thể giữ/copy bytes. Message body lớn làm tăng latency p99 và gây resource alarms.
+Even when messages reside primarily on disk, publisher sockets, WAL, replication chunks, consumer prefetch buffers, and internal DLX workers all buffer and copy bytes in RAM. Huge bodies spike p99 confirm latency and trigger memory alarms.
 
-### 27.2. Pattern pointer message
+### 27.2. Pointer-Message Pattern
 
 ~~~json
 {
@@ -838,15 +838,15 @@ Dù body không được giữ chủ yếu ở RAM như ordinary in-memory queue
 }
 ~~~
 
-Thay vì đưa file 4 MiB vào RabbitMQ, upload blob vào storage bền trước, publish **reference + checksum + event ID**. Consumer đọc blob có access controls, retry/retention; **đừng xóa blob trước khi tất cả subscribers cần nó đã hoàn tất**.
+Instead of pushing 4 MiB through RabbitMQ, upload the blob to durable object storage first and publish a **pointer + checksum + event ID**. Consumers fetch via access-controlled reads; **never delete blobs until every required subscriber completes**.
 
-### 27.3. Pointer chỉ chuyển chi phí, không xóa bài toán nhất quán
+### 27.3. Pointers Shift Storage Cost Without Eliminating Consistency
 
-Một pointer event được publish nhưng object chưa commit có thể gây ghost reference; object tồn tại nhưng event chưa publish có thể gây orphan blob. Dùng transactional outbox hoặc reconciliation theo workflow, không tin rằng chỉ thay payload bằng URL đã giải quyết dual write.
+Publishing a pointer before object upload commits creates dangling references; uploading blobs without publishing leaves orphan objects. Pair transactional outboxes with lifecycle reconciliation rather than assuming replacing bytes with URLs solves dual-write problems.
 
-## 28. Cost model tổng hợp cho một workload
+## 28. Composite Cost Model for a Workload
 
-Một mô hình rough order-of-magnitude:
+Rough order-of-magnitude model:
 
 \[
 Cost \approx C_{\text{disk}}(K,M,S,N,\text{retention})
@@ -856,44 +856,44 @@ Cost \approx C_{\text{disk}}(K,M,S,N,\text{retention})
 + C_{\text{operations}}
 \]
 
-Trong đó:
+Where:
 
-- `K`: số queues.
-- `M`: số pending messages bình quân/đỉnh.
-- `S`: body bytes trung bình/p99.
+- `K`: queue count.
+- `M`: average/peak pending messages.
+- `S`: average/p99 body bytes.
 - `N`: members per queue.
 - `\lambda`: arrival rate (messages/s).
-- Zones: placement/RTT/network billing.
-- Retention: DLQ/snapshots/compaction/catch-up needs.
+- Zones: placement/RTT/egress billing.
+- Retention: DLQ/snapshot/compaction/catch-up margin.
 
-### 28.1. Bảng yêu cầu capacity tối thiểu
+### 28.1. Minimum Capacity Discovery Table
 
-| Câu hỏi | Số liệu cần thu thập | Nếu bỏ qua |
+| Question | Figures to collect | Consequence if ignored |
 | --- | --- | --- |
-| Peak publish TPS? | p95/p99 per queue và aggregate | Leader/CPU I/O overload |
-| Body size? | Median/p95/p99/max bytes | Disk/network surprises |
-| Queue count? | Per-vhost/team/tenant | Erlang process/member scale |
-| Replication factor? | 1,3,5 members | Data safety vs overhead |
-| Peak backlog age/count? | Outage/backpressure scenario | Memory/disk alarms |
-| Consumer ACK pattern? | Prefetch, handler p99, batch | Redelivery/compaction cost |
-| DLX strategy? | At-most/at-least once | Pending dead-letter resources |
-| Retry patterns? | Reject/nack/retry rate | Hot loops and poison |
-| Failure model? | One node, one AZ, two nodes | Wrong replica placement |
-| Network? | Cross-AZ p99 RTT, loss, billing | Confirms and cost |
-| WAL/compaction? | Effective WAL size, disk reclaim lag | RAM/disk headroom |
-| Tenant isolation? | Number of groups/queues | Queue explosion |
-| Replay need? | Offset/retention requirements | Wrong queue type |
+| Peak publish TPS? | p95/p99 per queue and aggregate | Leader CPU / I/O saturation |
+| Body size? | Median/p95/p99/max bytes | Unexpected disk/network spikes |
+| Queue count? | Per vhost/team/tenant | Process/member scaling bottlenecks |
+| Replication factor? | 1, 3, or 5 members | Mismatched fault safety vs. cost |
+| Peak backlog age/count? | Outage/backpressure windows | Memory/disk alarms |
+| Consumer ACK pattern? | Prefetch, handler p99, batching | Redelivery/compaction bloat |
+| DLX strategy? | At-most vs. at-least-once | Unbounded pending DLX pressure |
+| Retry patterns? | Reject/nack/retry rates | Hot loops and poison bloat |
+| Failure model? | 1 node, 1 AZ, or 2 nodes | Broken replica placement |
+| Network? | Cross-AZ p99 RTT, loss, billing | High confirm latency and bills |
+| WAL/compaction? | Effective WAL size, reclaim lag | RAM/disk exhaustion |
+| Tenant isolation? | Group/queue counts | Queue explosion |
+| Replay needs? | Offset/retention policies | Wrong queue type chosen |
 
-### 28.2. Không có tỷ lệ chi phí cố định “quorum/classic=3”
+### 28.2. No Fixed "quorum/classic = 3" Cost Ratio
 
-N=3 chỉ cho thấy **ba members** chứ không quyết định mọi chi phí chính xác gấp ba. Disk/CPU/network phụ thuộc version, Raft log/storage, batching, segment files, data size và follower behavior. Quorum 4.1+ có cải thiện hiệu suất đáng kể; benchmark cùng workload mới có kết luận về price/performance.
+N=3 means **three members**, not a flat 3× multiplier on every resource. Actual CPU, disk, and network vary by version, batching, segment compaction, body sizes, and follower catch-up. Quorum 4.1+ improved performance dramatically—only realistic workload benchmarks reveal true price/performance.
 
-## 29. Không phù hợp: RPC reply queues tạo/xóa theo request
+## 29. Unsuitable: Request-Scoped RPC Reply Queues
 
-Một RPC client thường muốn một địa chỉ để nhận reply theo `correlationId`:
+RPC clients frequently declare temporary reply destinations keyed by `correlationId`:
 
 ~~~java
-// Classic queue, server tạo tên và tied to connection:
+// Classic queue, server-named and tied to connection:
 String replyQueue = channel.queueDeclare().getQueue();
 
 AMQP.BasicProperties requestProps =
@@ -903,15 +903,15 @@ AMQP.BasicProperties requestProps =
         .build();
 ~~~
 
-Quorum queue không phù hợp: không hỗ trợ server-generated names/exclusive queue và tạo Raft group cho một reply sống vài giây là overhead không cần thiết.
+Quorum queues fail here: they forbid server-named/exclusive queues, and spinning up a Raft consensus group for a 2-second reply wastes massive overhead.
 
-### 29.1. Thay thế: classic reply queue dùng lại
+### 29.1. Alternative: Reused Classic Reply Queue
 
-Một client giữ một classic reply queue cho nhiều requests, phân biệt bằng correlation ID. Tránh tạo một queue **mỗi** request khi có thể reuse.
+Keep one classic reply queue per client instance across requests, routing replies by correlation ID instead of declaring a queue **per** request.
 
-### 29.2. Thay thế: Direct Reply-To
+### 29.2. Alternative: Direct Reply-To
 
-RabbitMQ pseudo-queue `amq.rabbitmq.reply-to` cho phép trả response mà **không tạo queue thực**:
+RabbitMQ's pseudo-queue `amq.rabbitmq.reply-to` returns responses **without creating real queues**:
 
 ~~~text
 Request:
@@ -919,40 +919,40 @@ Request:
   correlation-id = req-123
 
 Responder:
-  publish tới opaque reply-to address do broker chuyển đổi.
+  publishes to the broker-rewritten opaque reply-to address.
 
 Requester:
-  nhận reply trên cùng connection/channel.
+  receives reply over the same connection/channel.
 ~~~
 
-**Đánh đổi:** Direct Reply-To là **at-most-once**, không buffer bền. Reply có thể bị drop nếu requester disconnect; caller phải có timeout/retry command và business idempotency. Nếu không được phép mất reply, dùng durable reply queue/long-lived workflow.
+**Trade-off:** Direct Reply-To is **at-most-once** without durable buffering. Replies drop if the requester disconnects; callers need timeouts, command retries, and idempotency. If unlosable replies are required, build durable reply queues or async workflows.
 
-### 29.3. Request side vẫn có thể là quorum
+### 29.3. The Request Side Can Still Use Quorum
 
 ~~~text
 RPC request -> quorum orders.command (critical work)
-RPC reply   -> classic/Direct Reply-To (transient)
+RPC reply   -> classic / Direct Reply-To (transient)
 ~~~
 
-Không phải cả hai phía của RPC phải cùng queue type.
+Both halves of an RPC pattern need not share the same queue type.
 
-## 30. Không phù hợp: typing indicators, online presence và state updates dễ thay thế
+## 30. Unsuitable: Typing Indicators, Online Presence, and Ephemeral State Updates
 
-`user-typing`, `presence-online` hoặc transient telemetry:
+`user-typing`, `presence-online`, or transient telemetry:
 
-- Hết giá trị sau vài giây.
-- Có tần suất cao, body nhỏ.
-- Có thể drop/coalesce state cũ.
-- Chỉ cần trạng thái mới nhất, không cần lịch sử từng update.
-- Tính freshness/latency quan trọng hơn replicated durability.
+- Expire in value within seconds.
+- Arrive frequently with tiny payloads.
+- Safely coalesce or drop stale states.
+- Care only about the latest snapshot, not historical audit logs.
+- Value freshness/latency far over replicated disk durability.
 
-Một quorum Raft write cho từng typing event thường không đem lại giá trị tương xứng. Đánh giá classic ephemeral queues, pub/sub, streaming hoặc caching tùy consumer contract.
+Running Raft consensus for every keystroke indicator brings poor ROI. Evaluate classic ephemeral queues, pub/sub, streams, or caches matching consumer SLAs.
 
-**Phân biệt domain:** stock-price ticker cho UI khác với trade execution/settlement event bắt buộc audit. Hai loại dữ liệu cùng chữ “finance” nhưng durability/retention hoàn toàn khác.
+**Distinguish domains carefully:** live UI stock tickers differ totally from auditable trade execution/settlement events despite both living in "finance."
 
-## 31. Không phù hợp: large fan-out tới hàng nghìn consumer groups
+## 31. Unsuitable: Large Fan-Out Across Thousands of Consumer Groups
 
-Khi một exchange route cùng event tới nhiều queues, mỗi queue có riêng backlog:
+When one exchange routes every event to thousands of distinct queues, each queue buffers its own copy:
 
 ~~~text
 Exchange "events"
@@ -963,9 +963,9 @@ Exchange "events"
   -> ... 1,000 subscriber queues
 ~~~
 
-Với N=3 members cho mỗi quorum queue, một event fan-out tới 1.000 queues có thể cần **3.000 logical copies** ở replicated queue states. Đây là fan-out amplification.
+With N=3 per quorum queue, fanning one event to 1,000 queues requires **3,000 logical replicated copies**. That fan-out amplification explodes cost.
 
-### 31.1. Stream cho nhiều independent readers
+### 31.1. Streams for Many Independent Readers
 
 ~~~mermaid
 flowchart LR
@@ -976,238 +976,238 @@ flowchart LR
     S --> D["Replay tool<br/>offset 0"]
 ~~~
 
-Một RabbitMQ Stream cho phép nhiều consumers tự đọc cùng log tại offsets khác nhau, thay vì queue riêng có Raft group cho mỗi consumer group. Phải quản lý offset/retention, consumer APIs và business deduplication.
+A single RabbitMQ Stream lets independent consumers read one shared replicated log at separate offsets instead of maintaining separate Raft groups per group—requiring explicit offset, retention, consumer API, and business deduplication handling.
 
-### 31.2. Fan-out nhỏ vẫn có thể dùng quorum
+### 31.2. Small Fan-Outs Still Fit Quorum Well
 
-Nếu chỉ có Billing, Inventory và Email, mỗi service cần xử lý công việc quan trọng với ACK, một topic exchange + ba quorum queues là hợp lý. Stream không tự tốt hơn cho mọi pub/sub.
+If an event fans out solely to Billing, Inventory, and Email, where each runs critical ACKed work, a topic exchange feeding three quorum queues makes complete sense. Streams do not automatically outperform work queues for small fan-outs.
 
-## 32. Không phù hợp: replay theo offset hoặc timestamp
+## 32. Unsuitable: Offset-Based or Timestamp-Based Replay
 
-Quorum queue là **destructive consumption**: message ACK thành công sẽ được loại khỏi live queue state theo storage lifecycle. Không thể yêu cầu quorum queue “đọc lại từ offset=1000 của ba ngày trước” như stream.
+Quorum queues use **destructive consumption**: ACKed messages are retired from live queue state. You cannot ask a quorum queue to "replay from offset=1000 three days ago."
 
-Nhu cầu:
+When needs include:
 
-- Xây lại search index từ event history.
-- Audit replay một khoảng thời gian.
-- Nhiều consumer groups chạy độc lập.
-- Retention theo ngày hoặc bytes.
-- Dữ liệu đã được consume xong vẫn có thể đọc lại.
+- Rebuilding search indexes from full event history.
+- Audited replay across past time windows.
+- Multiple independent consumer groups.
+- Multi-day / size-based retention.
+- Re-reading already consumed records.
 
-thì **RabbitMQ Stream/super stream** được thiết kế phù hợp hơn.
+**RabbitMQ Streams / super streams** fit far better.
 
-**DLQ không phải event archive:** DLQ ghi messages lỗi/rejected/expired, không phải bản sao tất cả events thành công.
+**DLQs are not event archives:** DLQs retain rejected/expired failures, not a replayable log of all succeeded events.
 
-### 32.1. Kiến trúc hybrid
+### 32.1. Hybrid Architecture
 
 ~~~text
-Event stream có retention/replay
+Retained event stream
   +-> work adapter -> quorum work queue
   +-> analytics consumer
   +-> audit consumer
 ~~~
 
-Adapter phải có contract offset/publisher confirms/retry/idempotency; chuyển stream→queue **không atomic tự động**.
+Adapters must manage offsets, publisher confirms, retries, and idempotency; bridging streams to queues is **not automatically atomic**.
 
-## 33. Không phù hợp: cần độ trễ nhỏ nhất bằng mọi giá
+## 33. Unsuitable: Ultra-Low Latency at All Costs
 
-Raft quorum ghi disk và replicate tới majority, nên đường **single-message** có thêm work/RTT so với một in-memory nonreplicated path. Quorum 4.1+ có throughput tốt trong nhiều trường hợp, nhưng nếu workload cho phép mất transient updates và mục tiêu là **lowest possible latency**, nên benchmark classic/ephemeral approach.
+Raft consensus writes to disk and replicates to majority, adding RTT/fsync work per **single-message** commit relative to non-replicated in-memory paths. While 4.1+ achieves strong throughput, workloads willing to drop transient packets for **minimal latency** should benchmark classic/ephemeral setups.
 
-| Metric | Câu hỏi thực tế |
+| Metric | Real question |
 | --- | --- |
-| Publisher confirm p50/p95/p99 | Khi N=3 across AZ, ACK mất bao lâu? |
-| Queueing delay | Enqueue tới delivery bao lâu? |
-| Business latency | Request tới DB COMMIT bao lâu? |
-| Failover time | Leader mất, client hồi phục bao lâu? |
-| Sustained throughput | Messages/s và MiB/s liên tục bao lâu? |
-| Tail under stress | p99 lúc disk compaction/catch-up/partition? |
+| Publisher confirm p50/p95/p99 | With N=3 across AZs, how fast do ACKs return? |
+| Queueing delay | Enqueue to delivery time? |
+| Business latency | Request to DB COMMIT time? |
+| Failover time | After leader death, how long until clients recover? |
+| Sustained throughput | How long can target msg/s and MiB/s hold? |
+| Tail under stress | What happens to p99 during compaction/catch-up/partitions? |
 
-Không benchmark `basicPublish` mà không đợi publisher confirm rồi kết luận quorum có latency tương đương durable acceptance. Nếu data safety bắt buộc, phải so cả hai với confirms/manual ACK.
+Never benchmark unconfirmed `basicPublish` loops and claim durable parity. Compare classic and quorum under identical publisher-confirm and manual-ACK contracts.
 
-## 34. Không phù hợp: queue churn cao, queue-per-request hoặc per WebSocket
+## 34. Unsuitable: High Queue Churn, Queue-per-Request, or Queue-per-WebSocket
 
-Nếu 10.000 clients liên tục tạo/xóa mỗi client một quorum queue thì hệ thống phát sinh Raft memberships, metadata churn, disk/WAL activities và monitoring cardinality lớn. RabbitMQ docs đặc biệt khuyên tránh quorum cho **temporary/high-churn queues**.
+If 10,000 clients constantly create and delete per-client quorum queues, the cluster suffers Raft group creation/teardown churn, WAL/metadata bloat, and metrics explosion. RabbitMQ docs explicitly warn against quorum queues for **temporary/high-churn topologies**.
 
-Giải pháp:
+Alternatives:
 
-- `Direct Reply-To` hoặc reused classic queue cho replies.
-- Classic server-named exclusive queue cho session buffering khi thực sự cần.
-- Shared queues partition theo tenant/service với routing keys.
-- Streams cho broadcast/replay.
-- State cache/pubsub cho transient presence.
+- `Direct Reply-To` or reused classic queues for replies.
+- Classic server-named exclusive queues for transient session buffers when truly needed.
+- Shared queues partitioned by tenant/service with routing keys.
+- Streams for broadcasts/replay.
+- In-memory state caches/pubsub for ephemeral presence.
 
-**Queue-per-tenant không luôn sai**: 20 tenants có SLA isolation, mỗi tenant một long-lived business-critical quorum queue là trường hợp khác 100.000 ephemeral users.
+**Queue-per-tenant is not always wrong:** 20 enterprise tenants needing strict SLA isolation on long-lived quorum work queues is completely different from 100,000 ephemeral users.
 
-## 35. Không phù hợp: backlog vô hạn như kho lưu trữ
+## 35. Unsuitable: Unbounded Backlogs Used as Storage Archives
 
-Queue có 10 triệu messages chưa ACK qua nhiều ngày có thể phản ánh:
+Ten million unACKed messages sitting for days usually indicate:
 
-- Downstream quá chậm, thiếu backpressure.
-- Queue đang bị dùng như event archive.
-- Messages đã hết deadline nghiệp vụ.
-- Poison/retry storms khiến backlog tăng.
-- Disk/metadata resource planning không hợp lý.
+- Slow downstream lacking backpressure.
+- Using a work queue as an event archive.
+- Messages past business validity deadlines.
+- Poison/retry storms bloating queue depth.
+- Missing disk/metadata capacity controls.
 
-Quorum queue được tối ưu cho durable work queue, không phải append-only historical log. Stream có retention/offsets tốt hơn trong các tình huống replay/long backlog, nhưng vẫn cần kiểm soát consumers lag và xóa retention.
+Quorum queues optimize durable work queues, not multi-week historical logs. Streams handle deep retention/offsets cleanly while still requiring lag and retention governance.
 
-## 36. Không phù hợp: lịch nhắc việc kéo dài nhiều ngày theo giờ tùy chỉnh
+## 36. Unsuitable: Multi-Day Custom Reminder Schedules
 
-Ví dụ “nhắc mỗi user lúc 09:00 tại múi giờ của họ sau 14 ngày, có thể cancel hoặc đổi thời gian”. Quorum native delayed retry từ 4.3 là cơ chế trì hoãn **returned deliveries** theo counter, **không** là lịch/calendar DB với dynamic rescheduling.
+For example, "notify each user at 09:00 local time 14 days from now, supporting edits or cancellations." Native 4.3 delayed retries delay **returned deliveries** linearly by count—they are **not** a calendar/scheduling DB supporting arbitrary future timestamps or cancellations.
 
-Một thiết kế phù hợp:
+Proper design:
 
 ~~~text
 Durable schedule table (eventId, dueAt, timezone, status)
-  -> scheduler claim due rows
+  -> scheduler claims due rows
   -> transactional outbox
-  -> quorum work queue cho bước xử lý cần data safety
+  -> quorum work queue for safe dispatch
 ~~~
 
-Không tạo mỗi reminder một quorum queue với `x-expires` hay TTL tùy ý.
+Never spawn one quorum queue per reminder using arbitrary TTLs or `x-expires`.
 
-## 37. Strict per-aggregate ordering vẫn cần business version guard
+## 37. Strict Per-Aggregate Ordering Still Needs Business Version Guards
 
-Một quorum Raft log không tự bảo đảm DB side effects commit theo aggregate version khi có concurrent consumers, redelivery, retry tiers hoặc message priorities.
+A Raft log never enforces database commit ordering across concurrent consumers, redeliveries, retry tiers, or message priorities.
 
 ~~~text
 OrderCreated(orderId=O1, version=1)
 OrderCancelled(orderId=O1, version=2)
 
-Version 1 retry chậm, version 2 tới consumer khác.
-Nếu không version gate: state có thể sai.
+Version 1 retries slowly; version 2 lands on another consumer.
+Without a version gate: state ends up corrupted.
 ~~~
 
-Cần aggregateVersion check, key partitioning, per-key serial processing hoặc durable deferred state. SAC/prefetch=1 hỗ trợ một số ordering scenarios nhưng không thay DB version guard và idempotency.
+Pair aggregate version checks, key-based partitioning, per-key serialization, or durable deferred state. SAC / `prefetch=1` helps select cases yet never replaces DB version guards and idempotency.
 
-## 38. Cross-region disaster recovery không nên chỉ dựa vào một stretched Raft group
+## 38. Cross-Region Disaster Recovery Should Not Rely on One Stretched Raft Group
 
-Một quorum queue cần majority, tương tác liên tục qua network. Nếu kéo members across WAN có RTT/jitter/partitions, minority side sẽ không thể tiếp tục queue operations như bình thường. Không mặc định RPO=0/RTO=0 toàn region chỉ từ group size.
+Quorum queues demand steady inter-node reachability to maintain majority. Stretching members across high-RTT/lossy WAN links cuts off minority regions during partitions. Never infer region-wide RPO=0/RTO=0 solely from replica counts.
 
-- Multi-AZ cùng region: quorum/stream replication + failure-domain placement.
-- Multi-region: cân nhắc clusters độc lập, Federation/Shovel, durable outbox, reconciliation.
-- Business DR: biết source of truth, replay, duplicate handling, RPO/RTO.
+- Multi-AZ within one region: quorum/stream replication + failure-domain placement.
+- Multi-region: independent clusters, Federation/Shovel, durable outbox, and reconciliation.
+- Business DR: explicit source of truth, replay, deduplication, and RPO/RTO contracts.
 
-Federation/Shovel asynchronous forwarding không cùng semantics với một Raft consensus group.
+Asynchronous Federation/Shovel forwarding carries different guarantees than synchronous Raft consensus.
 
-## 39. Ma trận chọn queue type theo tình huống
+## 39. Queue-Type Selection Matrix by Scenario
 
-| Nhu cầu | Lựa chọn nên đánh giá trước | Lý do |
+| Requirement | First option to evaluate | Why |
 | --- | --- | --- |
-| OrderPaid không được mất | **Quorum** | Critical long-lived work |
-| Payment command | **Quorum + outbox/inbox** | Safety, external idempotency |
-| Inventory work đáng tin | **Quorum** | Ack/retry/DLQ |
-| RPC reply ngắn, retry được | **Direct Reply-To** | Không tạo queue, at-most-once phù hợp |
-| RPC reply cần sống qua disconnect | **Durable reply queue** | Direct Reply-To không đủ guarantee |
-| Exclusive temporary queue | **Classic** | Quorum không hỗ trợ |
-| User typing state | **Classic/ephemeral pubsub** | Freshness quan trọng |
-| Telemetry cần replay | **Stream** | Retention/offsets |
-| Audit event 7 ngày | **Stream/event store** | Re-read lịch sử |
-| Fan-out tới nhiều independent groups | **Stream** | Shared log |
-| Fan-out tới ba critical services | **Topic + quorum queues** | Ít queues, ACK work |
-| 10M messages historical backlog | **Stream** | Quorum long backlog không tối ưu |
-| High-frequency UI ticker | **Stream/cache/pubsub** | SLA về freshness |
-| Trade execution | **Quorum/stream theo contract** | Data safety và history riêng |
-| 100K per-user transient queues | **Shared queues/Direct Reply-To** | Queue explosion |
-| 10 MiB binary body | **Blob store + reference** | Giảm replication I/O |
-| Reminders nhiều ngày | **DB scheduler + outbox** | DueAt/cancel/reschedule |
-| Priority 0–31 | **Quorum 4.3+ hoặc classic** | Version và prefetch |
-| Cross-region DR | **Multi-cluster strategy** | Raft WAN không mặc định phù hợp |
-| Exactly-once business effect | **Idempotency/inbox/outbox** | Không queue type nào tự bảo đảm |
+| Unlosable `OrderPaid` events | **Quorum** | Critical long-lived work |
+| Payment commands | **Quorum + outbox/inbox** | Safety + external idempotency |
+| Reliable inventory work | **Quorum** | ACK/retry/DLQ |
+| Short retryable RPC reply | **Direct Reply-To** | Zero queue churn, at-most-once suffices |
+| RPC reply surviving disconnects | **Durable reply queue** | Direct Reply-To drops across disconnects |
+| Exclusive temporary queue | **Classic** | Unsupported by quorum |
+| User typing state | **Classic/ephemeral pubsub** | Freshness beats durability |
+| Replayable telemetry | **Stream** | Retention/offsets |
+| 7-day audit trail | **Stream / event store** | Historical re-reads |
+| Fan-out to dozens of groups | **Stream** | Shared replicated log |
+| Fan-out to three critical services | **Topic + quorum queues** | Few queues, ACKed work |
+| 10M-message historical backlog | **Stream** | Quorum suboptimal at ultra depth |
+| High-frequency UI tickers | **Stream/cache/pubsub** | Freshness SLA |
+| Trade execution | **Quorum/stream per contract** | Explicit safety/history needs |
+| 100K ephemeral per-user queues | **Shared queues / Direct Reply-To** | Prevents queue explosion |
+| 10 MiB binary payloads | **Blob store + pointer** | Avoids 3× binary replication overhead |
+| Multi-day reminders | **DB scheduler + outbox** | Supports dueAt, edits, cancels |
+| Priority 0–31 | **Quorum 4.3+ or classic** | Version and prefetch caveats apply |
+| Cross-region DR | **Multi-cluster strategy** | WAN Raft stretching fits poorly |
+| Exactly-once business effect | **Idempotency/inbox/outbox** | No queue type guarantees it alone |
 
-### 39.1. Có thể dùng nhiều queue types trong một hệ thống
+### 39.1. Mixing Queue Types Within One System
 
 ~~~text
 orders.critical -> quorum
-rpc.reply       -> classic hoặc Direct Reply-To
+rpc.reply       -> classic or Direct Reply-To
 notifications   -> stream
 typing          -> ephemeral pubsub
 ~~~
 
-Đây là phân chia **theo dữ liệu và SLA**, không phải lỗi kiến trúc khi cùng RabbitMQ dùng các loại queue khác nhau.
+Separating queues **by data contract and SLA** within one RabbitMQ cluster is sound architecture, not inconsistency.
 
-## 40. Cây quyết định lựa chọn
+## 40. Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Thông điệp có cần broker queue?"] --> B{"Cần replay/history<br/>sau khi đọc?"}
-    B -->|"Có"| S["Stream / Super Stream"]
-    B -->|"Không"| C{"Temporary/exclusive<br/>hoặc high queue churn?"}
-    C -->|"Có"| CL["Classic/Direct Reply-To"]
-    C -->|"Không"| D{"Mất message gây sai dữ liệu,<br/>cần replicated HA?"}
-    D -->|"Có"| Q["Quorum Queue"]
-    D -->|"Không"| E["Classic/ephemeral design"]
-    Q --> F{"Nhiều queues/long backlog<br/>fan-out lớn?"}
-    F -->|"Có"| R["Review topology/stream/<br/>partition/backpressure"]
-    F -->|"Không"| P["Benchmark end-to-end<br/>workload và failover"]
+    A["Does the message need a broker queue?"] --> B{"Need historical replay<br/>after consumption?"}
+    B -->|"Yes"| S["Stream / Super Stream"]
+    B -->|"No"| C{"Temporary/exclusive<br/>or high queue churn?"}
+    C -->|"Yes"| CL["Classic / Direct Reply-To"]
+    C -->|"No"| D{"Does loss break data,<br/>needing replicated HA?"}
+    D -->|"Yes"| Q["Quorum Queue"]
+    D -->|"No"| E["Classic / ephemeral design"]
+    Q --> F{"Many queues / huge backlog<br/>wide fan-out?"}
+    F -->|"Yes"| R["Review topology/stream/<br/>partitioning/backpressure"]
+    F -->|"No"| P["Benchmark end-to-end<br/>workload and failover"]
 ~~~
 
-### 40.1. Sáu câu hỏi trước khi chọn quorum
+### 40.1. Six Questions Before Picking Quorum
 
-1. Event có thực sự cần durable replicated acceptance không?
-2. Queue tồn tại lâu hay bị tạo/xóa liên tục?
-3. Consumption là ACK work hay replay theo offsets?
-4. Peak **queues × members × backlog** là bao nhiêu?
-5. Body p99, cross-AZ RTT, publisher confirm p99 và disk budget thế nào?
-6. Publisher confirms, manual ACK, DLQ, outbox/inbox có được vận hành đúng không?
+1. Does this event truly require durable replicated acceptance?
+2. Is the queue long-lived, or constantly created and deleted?
+3. Is consumption ACKed task work or offset-based replay?
+4. What is peak **queues × members × backlog**?
+5. What are p99 body sizes, cross-AZ RTT, confirm p99, and disk budgets?
+6. Are publisher confirms, manual ACKs, DLQs, and outbox/inbox operated properly?
 
-Nếu chưa trả lời, việc thêm `x-queue-type=quorum` chưa hoàn thiện reliability design.
+Until answered, merely setting `x-queue-type=quorum` leaves your reliability design incomplete.
 
-## 41. Thiết kế benchmark đúng: so sánh kết quả nghiệp vụ, không chỉ tốc độ gọi API
+## 41. Designing Honest Benchmarks: Compare Business Guarantees, Not Unconfirmed Loops
 
-Một benchmark sai thường chỉ chạy vòng lặp `basicPublish` không chờ confirm hoặc consumer dùng autoAck, rồi báo quorum nhanh/chậm hơn classic. Benchmark đó **không đo cùng mức độ tin cậy**.
+Flawed benchmarks loop `basicPublish` without waiting for confirms or consume with `autoAck=true`, declaring classic faster/slower than quorum while **failing to measure equal reliability guarantees**.
 
-### 41.1. Tối thiểu phải định nghĩa
+### 41.1. Minimum Test Specification
 
-| Nhóm | Cấu hình/metric |
+| Category | Settings / metrics to capture |
 | --- | --- |
 | Broker version | RabbitMQ 4.2 / 4.3 / 4.4; Erlang/OS/storage |
-| Cluster | Number of nodes, AZ layout, N=3/5 members |
-| Queue types | Classic durable, quorum N=3 và stream khi phù hợp |
-| Payload | Size distribution p50/p95/p99, JSON/binary, headers |
-| Producer | Số connections/channels, confirms enabled, batching/in-flight |
+| Cluster | Node count, AZ layout, N=3/5 members |
+| Queue types | Classic durable, quorum N=3, and stream where relevant |
+| Payload | p50/p95/p99/max sizes, JSON/binary, headers |
+| Producer | Connections/channels, confirms enabled, batching/in-flight |
 | Consumer | Manual ACK, prefetch, concurrency, handler latency |
-| Workload | Publisher TPS, peak burst, steady state, queued backlog |
-| Disk | Type SSD/HDD, IOPS, throughput, p99 fsync, free capacity |
-| Network | Client-to-node RTT, inter-AZ p99 RTT, packet loss |
-| Retry/DLX | Delivery limit, dead-letter strategy, presence of returned deliveries |
+| Workload | Publish TPS, peak bursts, steady rate, backlog depth |
+| Disk | SSD/HDD specs, IOPS, bandwidth, p99 fsync, free headroom |
+| Network | Client-to-node RTT, cross-AZ p99 RTT, packet loss |
+| Retry/DLX | Delivery limit, DLX strategy, presence of returned messages |
 | Test duration | Warm-up, steady state, stress, cool-down/compaction |
-| Failure injection | Leader crash, follower loss, broker blocked, consumer restart |
+| Failure injection | Leader crash, follower stop, blocked connection, consumer restart |
 
-**Không cùng reliability semantics thì không kết luận “quorum đắt hơn để làm cùng một việc”.** Nếu classic test không replicate, còn quorum test chịu một node failure, hai phương án khác **failure model**.
+**Without equal reliability semantics, never claim "quorum is overpriced for doing the same job."** If classic lacks replication while quorum survives a node death, they implement different failure models.
 
-### 41.2. Đo ở các mức tải khác nhau
+### 41.2. Test Across Operating Regimes
 
-1. **Idle/light load:** publisher-confirm latency khi không có backlog.
-2. **Steady throughput:** 50%, 70%, 90% capacity ước tính.
-3. **Burst:** short spikes, prefetch/in-flight confirmations bounded.
-4. **Consumer pause:** backlog tăng có giới hạn, quan sát RAM/disk/WAL.
-5. **Recovery:** resume consumers, đo drain time và segment compaction lag.
-6. **One-member failure:** N=3 còn 2/3, leader election và client reconnect.
-7. **DLX target unavailable:** nếu dùng at-least-once, đo pending dead letters.
-8. **Mixed priority:** nếu 4.3+, kiểm tra latency từng priority và starvation risk.
+1. **Idle/light load:** baseline publisher-confirm latency without backlog.
+2. **Steady throughput:** 50%, 70%, 90% of target capacity.
+3. **Bursts:** short spikes under bounded prefetch/in-flight limits.
+4. **Consumer pause:** controlled backlog buildup watching RAM, disk, and WAL.
+5. **Drain recovery:** resume consumers and track drain time plus compaction lag.
+6. **Single-member failure:** N=3 → 2/3, leader election, and client reconnects.
+7. **DLX target outage:** measure pending dead letters under at-least-once.
+8. **Mixed priorities:** on 4.3+, verify per-priority latency and starvation margins.
 
-### 41.3. Những metric quan trọng hơn trung bình
+### 41.3. Metrics Mattering More Than Averages
 
-- Publisher confirm p50/p95/**p99**, NACK/UNKNOWN.
-- Queueing age p95/p99 và oldest message.
+- Publisher confirm p50/p95/**p99**, NACK/`UNKNOWN`.
+- Queueing age p95/p99 and oldest item age.
 - Business handler commit latency.
-- Sustained messages/s **và** payload MiB/s.
-- Memory per node/queue member, effective WAL size, GC pressure.
-- Disk write throughput/IOPS, free space, segment growth.
+- Sustained messages/s **and** payload MiB/s.
+- Per-node/per-member RAM, effective WAL size, GC pressure.
+- Disk write throughput/IOPS, free headroom, segment count.
 - Cross-AZ egress and RTT.
 - Raft leader elections and follower lag.
-- DLQ pending/dead-letter transfer latency.
-- Recovery time và number of unexpected duplicates.
+- DLQ pending count and dead-letter handoff latency.
+- Recovery duration and duplicate delivery rates.
 
-### 41.4. Benchmark không có failure testing là chưa đủ
+### 41.4. Benchmarks Without Failure Tests Are Incomplete
 
-Một quorum queue có p99 10 ms ở steady state nhưng sau một follower failure liên tục timeout 30 giây không thể được đánh giá bằng p50 happy path. Test HA đúng mô hình cần ghi p95/p99 **trước/during/after failover** và outcome UNKNOWN.
+A quorum queue showing 10 ms p99 in steady state yet stalling 30 seconds after losing one follower cannot be signed off from happy-path p50 numbers. Record p95/p99 **before, during, and after failover** alongside `UNKNOWN` outcomes.
 
-## 42. Java Client lab: so sánh classic durable và quorum với cùng confirm/ACK contract
+## 42. Java Client Lab: Comparing Classic Durable vs. Quorum Under Identical Confirm/ACK Contracts
 
-Chương trình dưới đây là **smoke lab có giới hạn**, không phải benchmark throughput production. Nó dùng hai queues có UUID riêng, một classic durable, một quorum durable với initial group size 3; cho mỗi case publish **20 persistent messages**, chờ publisher confirm từng message và consume bằng manual ACK.
+The program below is a **bounded smoke lab**, not a production throughput benchmark. It declares two UUID-suffixed queues—one classic durable, one quorum durable (`group size=3`)—publishes **20 persistent messages** per queue waiting for individual confirms, and consumes via manual ACK.
 
-Yêu cầu: Java 11+, `com.rabbitmq:amqp-client`, RabbitMQ cluster lab có **ít nhất 3 nodes khỏe** cho quorum group size 3. Không chạy trên broker chung đang phục vụ production. Credentials qua environment.
+Prerequisites: Java 11+, `com.rabbitmq:amqp-client`, and a lab RabbitMQ cluster with **at least 3 healthy nodes** for 3-member quorum. Never run on shared production brokers; pass credentials via environment variables.
 
 ~~~java
 import com.rabbitmq.client.AMQP;
@@ -1274,8 +1274,8 @@ public final class QueueTypeSafetySmokeLab {
                 name, true, false, false, args);
             channel.confirmSelect();
 
-            // basicGet là pull; prefetch không có ý nghĩa ở đây.
-            // Khi dùng basicConsume push, đặt per-consumer QoS.
+            // basicGet is pull; prefetch has no role here.
+            // With push basicConsume, set per-consumer QoS.
 
             AtomicBoolean returned = new AtomicBoolean(false);
             channel.addReturnListener(message -> {
@@ -1332,8 +1332,8 @@ public final class QueueTypeSafetySmokeLab {
                         "Invalid delivered message");
                 }
 
-                // Demo: business handler kiểm tra message.
-                // Production ACK sau DB commit/idempotency.
+                // Demo: business handler checks message.
+                // Production ACKs strictly after DB commit/idempotency.
                 channel.basicAck(
                     msg.getEnvelope().getDeliveryTag(), false);
                 consumed++;
@@ -1354,58 +1354,58 @@ public final class QueueTypeSafetySmokeLab {
                 + " confirm p50 ms=" + p50 / 1_000_000.0
                 + " p95 ms=" + p95 / 1_000_000.0);
 
-            // Chỉ xóa queue duy nhất do lab tạo,
-            // sau khi toàn bộ COUNT messages đã ACK.
+            // Delete only the UUID lab queue created here,
+            // strictly after all COUNT messages are ACKed.
             channel.queueDelete(name);
         }
     }
 }
 ~~~
 
-### 42.1. Lab này chứng minh gì?
+### 42.1. What Does This Lab Prove?
 
-- Hai queue types đều được khai báo hợp lệ theo semantics.
-- Publisher persistent message + confirm, consumer manual ACK.
-- 20 deliveries được consume và settled.
-- Có **mẫu** confirm latency cho môi trường lab cụ thể.
+- Both queue types declare cleanly per their semantics.
+- Persistent publishing + confirms + manual consumer ACKs execute end to end.
+- All 20 deliveries settle cleanly.
+- Captures a small **sample** of confirm latency inside the lab environment.
 
-### 42.2. Lab không chứng minh gì?
+### 42.2. What Does This Lab NOT Prove?
 
-- Không có p95/p99 thống kê đáng tin với 20 samples.
-- Không đo sustained throughput vì **chờ confirm sau mỗi message** làm pipeline tuần tự.
-- Không chứng minh quorum members nằm trên ba AZ; cần `quorum_status`.
-- Không chứng minh failure recovery; cần stop follower/leader trên cluster disposable.
-- Không chứng minh mọi publisher confirmations đều đồng nghĩa mọi subscribers nhận (default exchange ở lab route đúng queue đã tạo).
-- Không có business DB commit/inbox; message validation trong demo chỉ minh họa ACK.
+- Zero statistical p95/p99 rigor across just 20 samples.
+- No sustained throughput data because **awaiting confirm per message** serializes the pipeline.
+- Does not verify quorum members span three AZs—run `quorum_status` for that.
+- Does not prove failover survival without stopping followers/leaders on a disposable cluster.
+- Does not verify multi-subscriber routing beyond the default exchange to one queue.
+- Omits business DB commits and inboxes; validation only demonstrates ACK boundaries.
 
-### 42.3. Khi chuyển thành benchmark thực
+### 42.3. Scaling Into a Real Benchmark
 
-Dùng workload generator có bounded asynchronous confirms, warm-up vài phút, steady state nhiều phút, p99 latency histograms, disk/network telemetry và failure injection có giới hạn. Không tăng `COUNT` thành hàng triệu trên laptop/production rồi coi đó là benchmark có kiểm soát.
+Use a workload generator with bounded async confirms, multi-minute warmups, extended steady-state runs, p99 latency histograms, disk/network telemetry, and controlled fault injection. Never set `COUNT` to millions on a laptop or shared cluster claiming it is a controlled benchmark.
 
-## 43. Lab negative cases: kiểm tra feature limitations an toàn
+## 43. Negative Lab Cases: Safely Verifying Feature Limits
 
-Một số giới hạn có thể được xác minh bằng **một queue với UUID và vhost disposable**, không cần tạo hàng nghìn queues:
+Most constraints can be checked using **a single UUID queue inside a disposable vhost** rather than spawning thousands of queues:
 
-| Thử nghiệm | Thao tác | Kỳ vọng |
+| Test | Action | Expected behavior |
 | --- | --- | --- |
-| Durable=false | Declare `x-queue-type=quorum` với durable=false | Broker từ chối declaration |
-| Exclusive=true | Declare quorum với exclusive=true | Broker từ chối |
-| Global QoS | Đặt `basicQos(5,true)` rồi consume quorum | Channel exception/error |
-| Per-consumer QoS | `basicQos(5,false)` | Có thể consume theo limit |
-| Server-named | Quorum declare name `""` | Không hỗ trợ như classic |
-| `reject-publish-dlx` | Thử trên queue disposable | Không được hỗ trợ |
-| `x-max-priority` | Set trên quorum 4.3+ | Không dùng làm giới hạn 0–31 |
-| Priority 4.2 | Publish normal và high | Hai buckets 2:1, không 32 mức |
-| Priority 4.3+ | Publish các priority 1,10,20 | Strict priority dispatch subject to prefetch |
-| Queue TTL | Declare `x-expires` và redeclare | Lease caveat khác classic |
-| Consumer exclusive | `basicConsume(...exclusive=true...)` | Không tạo độc quyền như classic |
-| SAC | Declare `x-single-active-consumer=true` | Một consumer active; standby failover |
+| `durable=false` | Declare `x-queue-type=quorum` with `durable=false` | Broker rejects declaration |
+| `exclusive=true` | Declare quorum with `exclusive=true` | Broker rejects |
+| Global QoS | Set `basicQos(5,true)` then consume quorum | Channel exception/error |
+| Per-consumer QoS | `basicQos(5,false)` | Consumes cleanly within limit |
+| Server-named | Declare quorum with `""` | Rejected unlike classic |
+| `reject-publish-dlx` | Test on disposable queue | Unsupported |
+| `x-max-priority` | Set on quorum 4.3+ | Does not cap 0–31 range |
+| Priority 4.2 | Publish normal and high | Two buckets ~2:1, not 32 tiers |
+| Priority 4.3+ | Publish priorities 1, 10, 20 | Strict dispatch subject to prefetch |
+| Queue TTL | Declare `x-expires` and redeclare | Lease caveat differs from classic |
+| Consumer exclusive | `basicConsume(...exclusive=true...)` | Does not enforce classic exclusivity |
+| SAC | Declare `x-single-active-consumer=true` | One active consumer; standby takes over |
 
-**Không reuse cùng channel sau `PRECONDITION_FAILED`.** Broker có thể đóng channel; tạo **channel mới** cho từng negative test. Không dùng queue names của người khác; mọi resource cleanup phải là exact lab UUID.
+**Never reuse a channel after `PRECONDITION_FAILED`.** Open a **fresh channel** for each negative test. Never touch someone else's queues; clean up only exact lab UUIDs.
 
-## 44. Spring AMQP: long-lived quorum queue cấu hình đúng
+## 44. Spring AMQP: Properly Configured Long-Lived Quorum Queue
 
-Spring Boot với `spring-boot-starter-amqp`, Java 17+:
+Spring Boot with `spring-boot-starter-amqp`, Java 17+:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -1472,19 +1472,19 @@ public class DurableOrdersTopology {
 }
 ~~~
 
-### 44.1. Vì sao không dùng queue ephemeral trong Spring?
+### 44.1. Why Avoid Ephemeral Quorum Queues in Spring?
 
-`QueueBuilder.durable().quorum()` tạo queue có tên cố định và durable, thích hợp cho long-lived work. Không tạo một bean `QueueBuilder.quorum()` mới mỗi WebSocket connection/request. Với dynamic reply queues, dùng Spring `RabbitTemplate` Direct Reply-To hoặc classic queue theo required delivery semantics.
+`QueueBuilder.durable().quorum()` creates a stably named durable queue suited for long-lived tasks. Never declare a fresh `QueueBuilder.quorum()` bean per WebSocket session or HTTP request. For dynamic replies, use Spring `RabbitTemplate` Direct Reply-To or classic queues per SLA.
 
-### 44.2. Lưu ý về policy precedence
+### 44.2. Note on Policy Precedence
 
-`deliveryLimit(20)` đặt queue argument `x-delivery-limit` trong demo. Khi production cần thay policy runtime, nên để operations quản lý `delivery-limit` qua policy, không hardcode giá trị x-argument khác, tránh effective configuration không như mong đợi. Queue type và các attributes không tương thích cần migration thay vì redeclare.
+`deliveryLimit(20)` sets `x-delivery-limit` on the declaration in this demo. When production needs tunable runtime policies, let operations control `delivery-limit` via broker policies rather than hardcoding conflicting x-arguments in code. Incompatible queue types/attributes require migration rather than redeclaration.
 
-### 44.3. Bảo đảm DLX không tự “at-least-once”
+### 44.3. DLX Is Not Automatically "At-Least-Once"
 
-Mẫu Spring trên chỉ khai báo DLX/parking. **Chưa bật at-least-once DLX** cho source; muốn có phải cấu hình broker policy `dead-letter-strategy=at-least-once` và `overflow=reject-publish` đúng điều kiện. Không gán bảo đảm đó cho `deadLetterExchange()`.
+The Spring snippet above only declares DLX/parking. **At-least-once DLX is not active yet**—that demands broker policy `dead-letter-strategy=at-least-once` plus `overflow=reject-publish` meeting prerequisites. Never attribute at-least-once safety merely to `deadLetterExchange()`.
 
-## 45. Spring AMQP consumer: manual ACK sau business commit
+## 45. Spring AMQP Consumer: Manual ACK After Business Commit
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -1517,18 +1517,18 @@ public class OrdersQuorumListener {
             .getMessageId();
 
         if (eventId == null || eventId.isBlank()) {
-            // Reject non-requeue: cần DLX hợp lệ nếu
-            // không muốn message bị drop.
+            // Reject non-requeue: requires valid DLX unless
+            // dropping malformed payloads is intended.
             channel.basicReject(tag, false);
             return;
         }
 
         try {
-            // Phải dùng transaction/inbox, return sau COMMIT.
+            // Must run transaction + inbox, returning after COMMIT.
             handler.processOnce(eventId, msg.getBody());
         } catch (TransientDownstreamException transientError) {
-            // RabbitMQ 4.3+: reject(true) tăng failed count;
-            // kết hợp native delayed retry/backoff policy.
+            // RabbitMQ 4.3+: reject(true) increments failed count;
+            // pairs with native delayed retry/backoff policy.
             channel.basicReject(tag, true);
             return;
         } catch (PermanentBusinessException permanentError) {
@@ -1551,98 +1551,98 @@ public class OrdersQuorumListener {
 }
 ~~~
 
-### 45.1. Thiết kế chính xác hơn ở production
+### 45.1. Tightening Design for Production
 
-- `handler.processOnce` phải có business transaction + inbox unique event ID.
-- Spring listener factory cần per-consumer prefetch, ví dụ `prefetch=32`, không global.
-- Mọi exception chưa được bắt cần xử lý theo policy (nếu thoát ra, không được giả vờ delivery đã settle).
-- Không ACK trước async task/DB commit.
-- Nếu external API/side effect ngoài DB, dùng idempotency key và reconciliation.
-- Quorum delivery limit/DLX phải có terminal parking và monitoring.
-- Khi 4.3+ xử lý lỗi bằng `basic.nack`, failed count không tự tăng; phải kiểm tra framework/client settlement behavior.
-- Mẫu là **integration sketch**, cần bean implementation, DB, broker và configuration thực tế.
+- `handler.processOnce` must combine a DB transaction with a unique inbox event ID.
+- Configure per-consumer prefetch on the Spring listener factory (e.g., `prefetch=32`), never global.
+- Uncaught exceptions must settle consistently under container policy—never leave deliveries hanging unacknowledged as "handled."
+- Never ACK prior to async task/DB completion.
+- Use idempotency keys and reconciliation for external non-DB API calls.
+- Pair `delivery-limit`/DLX with durable parking and monitoring.
+- On 4.3+, if failures emit `basic.nack`, failed counts stay flat; inspect exact client/framework settlement frames.
+- This snippet is an **integration sketch** requiring real beans, DBs, brokers, and config.
 
-### 45.2. Quorum không bảo đảm mọi retry an toàn
+### 45.2. Quorum Does Not Make All Retries Side-Effect Free
 
 ~~~text
 Consumer DB COMMIT
-    -> process chết trước basicAck
-    -> RabbitMQ redeliver
-    -> inbox thấy eventId đã xử lý
-    -> ACK duplicate, không chạy side effect lại
+    -> process dies before basicAck
+    -> RabbitMQ redelivers
+    -> inbox spots eventId already processed
+    -> ACK duplicate, skip repeating side effect
 ~~~
 
-Đây là **at-least-once delivery + idempotent business**, không phải exactly-once queue delivery.
+This yields **at-least-once delivery + idempotent business effects**, never exactly-once broker delivery.
 
-## 46. Tối ưu ứng dụng trước khi tối ưu các tham số Raft
+## 46. Optimize Application Design Before Tuning Raft Flags
 
-Một số quyết định có tác động lớn hơn điều chỉnh `raft.wal_max_size_bytes`:
+Several architectural choices outweigh tweaking `raft.wal_max_size_bytes`:
 
-1. **Giảm queue count:** không tạo queue per request/user khi không cần.
-2. **Giảm body size:** blob pointers, compact JSON/binary format nếu phù hợp.
-3. **Giảm backlog:** scale consumers theo downstream, retry/backpressure.
-4. **Hạn chế oversized prefetch:** giảm in-flight bytes và crash redeliveries.
-5. **Publisher confirms hiệu quả:** bounded asynchronous confirms thay vì one-confirm-per-message ở throughput cao.
-6. **Storage nhanh:** SSD/IOPS ổn định, disk headroom, compaction monitor.
-7. **AZ placement hợp lý:** đúng fault model, RTT thấp trong phạm vi có thể.
-8. **DLX an toàn:** chỉ bật at-least-once khi SLA đòi và target có capacity.
-9. **Không lạm dụng quorum group size 5:** N=3 đủ khi chỉ cần chịu một member loss.
-10. **Cân bằng leaders và members:** hotspot trên một node có thể không nhìn thấy từ tổng cluster metrics.
+1. **Minimize queue count:** avoid queue-per-request/user proliferation.
+2. **Shrink payloads:** pointer messages, compact JSON/binary encoding.
+3. **Control backlogs:** scale consumers alongside downstream throughput, backoff/backpressure.
+4. **Cap oversized prefetch:** reduces in-flight RAM and crash redelivery bursts.
+5. **Efficient confirms:** use bounded async confirms instead of blocking per single message at scale.
+6. **Fast disks:** low-latency SSD/IOPS, ample disk margin, monitor compaction.
+7. **Sensible AZ placement:** align fault tolerance with lowest tolerable cross-AZ RTT.
+8. **Selective at-least-once DLX:** enable only where SLAs mandate and targets hold headroom.
+9. **Avoid overusing N=5:** stick to N=3 whenever tolerating one fault suffices.
+10. **Balance leaders and members:** per-node hotspots vanish inside cluster averages.
 
-Tuning Raft flags không giải quyết payload 10 MiB, queue churn 1000/s hoặc consumer DB API chậm 30s. Trước khi tune hãy đo bottleneck thật.
+Tweaking Raft knobs never cures 10 MiB payloads, 1,000 queues/s churn, or a 30-second downstream DB bottleneck. Profile the real bottleneck before tuning.
 
-## 47. Chọn replication factor: 3 hay 5 members?
+## 47. Choosing Replication Factor: 3 or 5 Members?
 
-| Yếu tố | N=3 | N=5 |
+| Factor | N=3 | N=5 |
 | --- | --- | --- |
 | Majority | 2 | 3 |
-| Chịu member failures | 1 | 2 |
+| Tolerated member faults | 1 | 2 |
 | Replicated logical payload copies | 3 | 5 |
-| Follower traffic (leader) | 2 followers | 4 followers |
-| Disk/CPU/metadata | Thấp hơn tương đối | Cao hơn tương đối |
-| Leader failover | Có khi còn quorum | Có khi còn quorum |
-| AZ-aware placement | Cần 1/1/1 trên 3 AZ | Có thể 2/2/1 trên 3 AZ |
-| Workload phù hợp | Most HA critical queues | Thực sự cần thêm fault tolerance |
+| Follower traffic (leader outbound) | 2 followers | 4 followers |
+| Disk/CPU/metadata | Comparatively lower | Comparatively higher |
+| Leader failover | Yes while quorum holds | Yes while quorum holds |
+| AZ-aware placement | Needs 1/1/1 across 3 AZs | Can use 2/2/1 across 3 AZs |
+| Best fit | Most HA critical queues | True requirement to survive 2 member losses |
 
-**Không chọn N=4** để cố chịu hai node faults: majority 3/4 chỉ chịu một member loss. Cần kiểm tra actual membership/availability zone distribution của từng queue bằng `rabbitmq-queues quorum_status`. Thêm member sau declaration có chi phí replication/catch-up; không đổi group size đơn giản bằng redeclare Java.
+**Never choose N=4** hoping to survive two node deaths: a 3/4 majority still tolerates just one member loss. Inspect live membership and AZ layout per queue using `rabbitmq-queues quorum_status`. Adding members post-declaration triggers replication catch-up load; never try resizing via Java redeclarations.
 
-## 48. Monitoring: biết bottleneck là disk, Raft, backlog hay consumer
+## 48. Monitoring: Isolate Disk, Raft, Backlog, and Consumer Bottlenecks
 
-Một queue sâu không tự kết luận quorum implementation “chậm”. Cần nhìn publishers, broker/replicas, consumers và downstream.
+A deep queue alone never proves quorum queues are "slow." Inspect publishers, broker replicas, consumers, and downstream together.
 
-| Tín hiệu/metric gợi ý | Ý nghĩa | Khi cần điều tra |
+| Suggested metric / signal | Meaning | When to investigate |
 | --- | --- | --- |
-| `queue_messages_ready` | Messages chờ delivery | Consumer không theo kịp |
-| `queue_messages_unacked` | In-flight deliveries | Prefetch/handler chậm |
-| `queue_consumers` | Subscriptions | Service down/cancelled |
-| `publish_confirm_latency_seconds` | Producer acceptance p99 | Disk/RTT/leader pressure |
-| `publish_confirm_unknown_total` | Timeouts/disconnects | Duplicate publication risk |
-| `quorum_members_online` | Majority health | Nguy cơ mất quorum |
+| `queue_messages_ready` | Queued awaiting delivery | Consumers falling behind |
+| `queue_messages_unacked` | In-flight unsettled deliveries | High prefetch / slow handlers |
+| `queue_consumers` | Active subscriptions | Workers down/cancelled |
+| `publish_confirm_latency_seconds` | Producer acceptance p99 | Disk/RTT/leader overload |
+| `publish_confirm_unknown_total` | Timeouts / disconnects | Duplicate resend risk |
+| `quorum_members_online` | Majority health | Imminent quorum loss |
 | `quorum_members_by_node` | Replica distribution | Storage skew |
 | `quorum_leaders_by_node` | Leader concentration | CPU/network hotspot |
-| `raft_replication_lag` | Followers catch-up | Recovery risk |
-| `broker_disk_free_bytes` | Capacity headroom | Disk alarm |
-| `broker_memory_used_bytes` | RAM pressure | WAL/index/queues |
-| `raft_wal_bytes` | WAL consumption | Flush/memory effects |
-| `raft_segment_bytes` | Disk and compaction | ACK xong nhưng chưa reclaim |
-| `queue_oldest_message_age` | Business backlog age | SLA breach |
-| `dlx_pending_unconfirmed` | At-least-once transfer pending | Target missing/unavailable |
-| `consumer_redelivery_total` | Requeue/crash | Hot loop |
-| `consumer_business_success_total` | Processing đã commit | Không nhầm ACK với business |
-| `cross_az_rtt_p99_ms` | Consensus network RTT | Tail latency |
-| `outbox_pending_events` | Producer intent chưa publish | Backpressure |
+| `raft_replication_lag` | Follower catch-up backlog | Fragile failover state |
+| `broker_disk_free_bytes` | Storage headroom | Approaching disk alarm |
+| `broker_memory_used_bytes` | Memory pressure | WAL/index/queue growth |
+| `raft_wal_bytes` | WAL footprint | Flush/RAM impacts |
+| `raft_segment_bytes` | Disk and compaction | Unreclaimed post-ACK space |
+| `queue_oldest_message_age` | Backlog age | SLA breach |
+| `dlx_pending_unconfirmed` | At-least-once DLX backlog | Missing/down target |
+| `consumer_redelivery_total` | Requeue/crash churn | Poison hot loop |
+| `consumer_business_success_total` | Committed DB completions | Never equate ACK to business done |
+| `cross_az_rtt_p99_ms` | Inter-zone consensus RTT | Elevated tail latency |
+| `outbox_pending_events` | Unconfirmed producer backlog | Backpressure active |
 
-Đây là **tên metric gợi ý**, không khẳng định RabbitMQ exporter cung cấp sẵn tất cả dưới đúng tên. Một số phải tổng hợp từ RabbitMQ Management/Prometheus, `quorum_status`, infrastructure telemetry và application. Không đưa event ID vào Prometheus labels.
+These are **suggested metric names**—RabbitMQ exporters do not ship all of them verbatim. Combine Management/Prometheus, `quorum_status`, infra telemetry, and app metrics. Never put `eventId` inside Prometheus labels.
 
-### 48.1. Theo dõi body size và từng node
+### 48.1. Monitor Payload Sizes and Individual Nodes
 
-Cần quan sát body size p50/p95/p99, Ready, Unacked, group size, leader/member distribution, disk free và follower lag theo **node**, không chỉ số tổng cluster. Cluster còn disk 50% không loại trừ một node chứa nhiều members đang sắp đầy.
+Track body p50/p95/p99, Ready, Unacked, group size, leader/member spread, free disk, and follower lag **per node**, not merely cluster-wide sums. A cluster showing 50% total free disk can still suffer disk-full alarms on one member-heavy node.
 
-### 48.2. Ready=0 không chứng minh mọi thứ thành công
+### 48.2. `Ready=0` Does Not Prove Total Success
 
-Queue Ready giảm có thể do deliveries chuyển sang Unacked, expired/DLX, drop do overflow, consumer ACK hay queue không còn online quorum. Phải đối chiếu publisher confirms, business outcome, DLQ và outbox/inbox.
+Dropping Ready counts can stem from moving to Unacked, TTL expiration/DLX, overflow drops, consumer ACKs, or lost online quorum. Always cross-check publisher confirms, business outcomes, DLQs, and outbox/inbox tables.
 
-## 49. CLI/UI audit: kiểm tra queue type, members và effective policies
+## 49. CLI/UI Audit: Checking Queue Types, Members, and Effective Policies
 
 ~~~bash
 rabbitmq-diagnostics version
@@ -1656,108 +1656,108 @@ rabbitmqctl list_policies -p "/"
 rabbitmq-queues quorum_status --vhost "/" "lab.orders.critical.qq"
 ~~~
 
-Kiểm tra:
+Check:
 
-1. `type=quorum`, không suy từ suffix `.qq`.
-2. `x-quorum-initial-group-size` và membership thực tế.
-3. `delivery-limit`, `overflow`, DLX, delayed retry, queue/message TTL.
-4. Queue Ready/Unacked, consumer count, leader location.
-5. Pending DLX, disk/memory alarms, follower catch-up.
-6. Broker version trước khi đánh giá message priority/consumer timeout/compaction.
+1. Actual `type=quorum`, never infer from `.qq` naming.
+2. `x-quorum-initial-group-size` and live membership.
+3. Effective `delivery-limit`, `overflow`, DLX, delayed retry, and queue/message TTL.
+4. Ready/Unacked counts, consumer count, and leader placement.
+5. Pending DLX items, disk/memory alarms, and follower catch-up.
+6. Exact broker version before relying on message priorities, consumer timeouts, or compaction behavior.
 
-CLI flags/fields có thể khác phiên bản; xem `--help` trước khi tự động hóa parser. Management UI không thay thế OS disk metrics; WAL/segments có thể còn sau ACK đến khi compaction.
+CLI fields/flags differ by release; check `--help` before writing parsers. Management UI does not replace OS disk telemetry since WAL/segments linger post-ACK until compaction runs.
 
-## 50. Runbook: quorum queue làm RAM/disk tăng nhanh
+## 50. Runbook: Rapid RAM/Disk Growth on Quorum Queues
 
-### Bước 1 — Khoanh vùng
+### Step 1 — Scope the Spike
 
-Một queue hay hàng nghìn queues cùng tăng? Messages tiny hay body lớn? Broker bị disk alarm, connection blocked, publisher confirms chậm, DLX target unavailable hay consumers stuck? Ghi version và effective config.
+Is one queue growing or thousands? Tiny payloads or large bodies? Are disk alarms, `connection.blocked`, slow confirms, unavailable DLX targets, or stalled consumers showing up? Record broker version and effective policies.
 
-### Bước 2 — Bảo vệ dữ liệu
+### Step 2 — Protect Data
 
-Không xóa/purge queue, chuyển at-least-once DLX sang at-most-once hoặc đổi `overflow=drop-head` chỉ để “giải phóng disk”. Các thao tác đó có thể gây data loss.
+Never delete/purge queues, switch at-least-once DLX to at-most-once, or flip `overflow=drop-head` just to "free disk." Each risks permanent data loss.
 
-### Bước 3 — Giảm ingress
+### Step 3 — Throttle Ingress
 
-Rate-limit publishers/outbox dispatcher; bounded pending confirms. Nếu downstream lỗi, dùng circuit breaker, retry backoff và parking thay vì immediate requeue.
+Rate-limit publishers/outbox dispatchers with bounded in-flight confirms. If downstream fails, trip circuit breakers and use delayed backoff/parking instead of immediate requeues.
 
-### Bước 4 — Phân biệt các loại pressure
+### Step 4 — Distinguish Pressure Sources
 
-| Quan sát | Hướng điều tra |
+| Observation | Where to look |
 | --- | --- |
-| Ready tăng, ACK rate thấp | Consumer/downstream capacity |
-| Unacked lớn | Prefetch, stuck handlers, long DB calls |
-| Body p99 tăng | Schema/payload regression |
-| Disk tăng sau ACK | WAL/compaction/retained log |
-| DLX pending tăng | At-least-once target unavailable |
-| RAM tăng với tiny messages | Metadata indexes, TTL, queue count |
-| Confirm p99 tăng | Disk I/O, cross-AZ RTT, leader hotspot |
-| Cluster healthy nhưng queue unavailable | Per-queue majority |
+| Rising Ready, falling ACK rate | Consumer/downstream bottleneck |
+| High Unacked | Oversized prefetch, stalled handlers, slow DB locks |
+| Rising p99 body size | Producer payload/schema regression |
+| Disk still growing post-ACK | WAL/compaction/retained segments |
+| Rising DLX pending | Unavailable at-least-once DLX target |
+| RAM climbing on tiny bodies | Metadata indexes, TTL overhead, huge queue count |
+| Spiking p99 confirms | Disk I/O saturation, cross-AZ RTT, leader hotspot |
+| Healthy cluster yet queue down | Queue-level majority lost |
 
-### Bước 5 — Khắc phục đúng lớp
+### Step 5 — Remediate at the Right Layer
 
-Sửa downstream, throttle/outbox, giảm message body, sửa DLX bindings/target, kiểm tra follower sync. Nếu version trước 4.3 gặp log compaction bottleneck, lên kế hoạch upgrade **sau khi kiểm chứng**. Không tune WAL/random Raft params trước khi có metrics.
+Fix downstream bottlenecks, throttle outboxes, replace giant bodies with blob pointers, repair DLX bindings/targets, or resolve follower lag. If pre-4.3 compaction lags behind out-of-order ACKs, schedule a validated upgrade. Never randomly tweak WAL/Raft settings lacking telemetry.
 
-### Bước 6 — Phục hồi
+### Step 6 — Controlled Recovery
 
-Resume traffic từng phần, quan sát queue age, confirm latency, disk headroom, DLQ và business reconciliation. Khi leader/connection mất, publisher confirms UNKNOWN có thể làm phát trùng; consumer vẫn phải idempotent.
+Resume traffic gradually while watching queue age, confirm latency, disk margin, DLQ depth, and business reconciliation. After leader/connection drops, `UNKNOWN` retries can introduce duplicates requiring idempotent consumers.
 
-## 51. Lab A — Classic durable so với quorum với cùng guarantee
+## 51. Lab A — Classic Durable vs. Quorum Under Identical Guarantees
 
-Yêu cầu cluster disposable có ba RabbitMQ nodes online. Dùng Java lab `QueueTypeSafetySmokeLab` ở mục 42.
+Requires a disposable cluster with three online RabbitMQ nodes. Run `QueueTypeSafetySmokeLab` from Section 42.
 
-1. Ghi broker version, hardware, disk, network.
-2. Tạo một classic durable và một quorum queue với UUID.
-3. Publish cùng 20 persistent messages, đợi confirms.
-4. Consume manual ACK toàn bộ.
-5. Ghi p50/p95 confirm cho lab, **không** suy sustained throughput.
-6. Ghi group size và quorum members (3), classic không replicate theo Raft.
-7. Quan sát disk/CPU/network mỗi node trước/sau.
-8. Cleanup đúng hai queue lab đã ACK.
+1. Record broker version, hardware, disks, and network specs.
+2. Create one classic durable and one UUID-named quorum queue.
+3. Publish the same 20 persistent messages awaiting confirms.
+4. Consume all via manual ACK.
+5. Note lab p50/p95 confirms without claiming sustained throughput.
+6. Verify quorum group size and 3 members (whereas classic stays unreplicated).
+7. Inspect per-node disk/CPU/network impact before and after.
+8. Clean up solely those two ACKed lab queues.
 
 | Observation | Classic | Quorum |
 | --- | --- | --- |
-| Persistent publish | Có | Có |
-| Confirms | Bật | Bật |
-| Manual ACK | Có | Có |
-| Raft members | Không | 3 |
+| Persistent publish | Yes | Yes |
+| Confirms | Enabled | Enabled |
+| Manual ACK | Yes | Yes |
+| Raft members | None | 3 |
 | Confirm p50 | … | … |
 | Confirm p95 | … | … |
 | Disk/network impact | … | … |
-| Tolerate node loss | Không có replicated queue | Còn majority 2/3 |
+| Node loss tolerance | No queue replication | Survives while 2/3 majority stays |
 
-## 52. Lab B — Negative feature tests trên vhost riêng
+## 52. Lab B — Negative Feature Tests on a Dedicated Vhost
 
-Thử **từng phép**, tạo channel mới sau mỗi error:
+Test **one case at a time**, opening a fresh channel after every error:
 
-| Thử nghiệm | Kỳ vọng |
+| Experiment | Expected outcome |
 | --- | --- |
-| Quorum declare `durable=false` | Broker từ chối |
-| Quorum `exclusive=true` | Broker từ chối |
-| Quorum server-named name rỗng | Không hỗ trợ |
-| `basicQos(5,true)` rồi consume quorum | Channel error |
-| `basicQos(5,false)` rồi consume quorum | Thành công |
-| `x-single-active-consumer=true` với hai consumers | Một active |
-| `x-max-priority` trên quorum 4.3+ | Không dùng để giới hạn 32 levels |
-| `reject-publish-dlx` trên quorum | Không hỗ trợ |
+| Declare quorum `durable=false` | Rejected by broker |
+| Declare quorum `exclusive=true` | Rejected by broker |
+| Server-named quorum (`""`) | Unsupported |
+| `basicQos(5,true)` then consume quorum | Channel error |
+| `basicQos(5,false)` then consume quorum | Succeeds |
+| `x-single-active-consumer=true` with two consumers | One active consumer |
+| `x-max-priority` on quorum 4.3+ | Does not constrain 32 levels |
+| `reject-publish-dlx` on quorum | Unsupported |
 
-Không reuse channel đã bị `PRECONDITION_FAILED`. Không cần publish thousands messages để kiểm chứng những hạn chế của declaration.
+Never reuse channels after `PRECONDITION_FAILED`. You do not need thousands of messages to test declaration rules.
 
-## 53. Lab C — Message priority 4.2 khác 4.3+
+## 53. Lab C — Message Priority 4.2 vs. 4.3+
 
-Dùng RabbitMQ test 4.2 và 4.3+ nếu có, hoặc so sánh theo docs và giải thích hạn chế nếu chỉ có một version.
+Test against both 4.2 and 4.3+ if available, or compare via documentation if running a single version:
 
-1. Tạo queue disposable và publish nhỏ batch priority 1, 3, 8, 20 trước khi start consumer.
-2. Chạy consumer với prefetch thấp, log delivery order.
-3. Với 4.2: chỉ **normal (0–4)** và **high (>4)**, pha khoảng 2:1 khi có đủ messages.
-4. Với 4.3+: strict 0–31 với returned-message exception.
-5. Thử setup `x-max-priority=4` và xác nhận nó không giới hạn quorum priority range.
-6. Đối chiếu không có priority ⇒ priority 4 trên 4.3+.
-7. Không lấy thứ tự một batch làm SLO/throughput benchmark.
+1. Declare a disposable queue and preload small batches at priorities 1, 3, 8, and 20 before starting consumers.
+2. Run a low-prefetch consumer logging delivery order.
+3. On 4.2: observe only **normal (0–4)** vs. **high (>4)** buckets (~2:1 ratio under steady load).
+4. On 4.3+: observe strict 0–31 dispatch (noting returned-message exceptions).
+5. Try setting `x-max-priority=4` and verify it does not clamp quorum priority tiers.
+6. Verify omitted priority maps to priority 4 on 4.3+.
+7. Never confuse small batch ordering tests with throughput/SLO benchmarks.
 
-## 54. Lab D — Sizing backlog bằng toán học, không gây disk-full
+## 54. Lab D — Mathematical Backlog Sizing Without Filling Disks
 
-Thử với:
+Given:
 
 ~~~text
 K = 100 queues
@@ -1769,263 +1769,263 @@ TTL overhead 16 B/message/member
 Index >= 100*3*50,000*32 = 480,000,000 B
 TTL add = 100*3*50,000*16 = 240,000,000 B
 
-Index+TTL >= 720,000,000 B ~= 687 MiB toàn cluster,
-CHƯA có WAL, payload, per-member overhead, Erlang runtime.
+Index+TTL >= 720,000,000 B ~= 687 MiB cluster-wide,
+EXCLUDING WAL, payloads, per-member overhead, Erlang runtime.
 ~~~
 
-Bài tập:
+Exercises:
 
-1. Thay N=5 và M=100.000, tính metadata.
-2. Tính logical payload copies khi body size=4 KiB.
-3. Tính peak outbound leader replication nếu ingress 200 messages/s với N=3.
-4. Đề xuất disk headroom cho follower catch-up/compaction.
-5. Nêu khi nào stream phù hợp hơn queue.
-6. Nếu kiểm chứng thực tế, dùng **vài trăm messages** với hard cap ở cluster riêng; không cố làm đầy disk production.
-7. Với at-least-once DLX, mô phỏng target outage chỉ trong topology lab, không sửa policy cluster dùng chung.
+1. Recalculate metadata for N=5 and M=100,000.
+2. Compute logical payload copies for a 4 KiB body size.
+3. Compute peak outbound leader replication bandwidth at 200 msg/s ingress with N=3.
+4. Propose disk headroom covering follower catch-up and compaction.
+5. Identify when streams outperform queues here.
+6. When testing live, limit to **a few hundred messages** with hard caps on a private cluster rather than filling production disks.
+7. Simulate at-least-once target outages strictly in an isolated lab topology without editing shared cluster policies.
 
-Kết quả phải phân biệt **ước lượng lý thuyết**, **đo đạc broker** và **capacity requirement thực tế**.
+Always separate **theoretical estimates**, **broker measurements**, and **true capacity budgets**.
 
-## 55. Khi nào và bằng cách nào nên chuyển classic sang quorum?
+## 55. When and How to Migrate Classic Queues to Quorum
 
-Nếu đang dùng classic queue lâu dài nhưng yêu cầu **replicated data safety**, cần một migration plan. Không sửa queue type tại chỗ bằng policy, redeclare hay đổi `x-queue-type` của queue còn dữ liệu.
+When long-lived classic queues require **replicated data safety**, build a formal migration plan. Never swap types in place via policies, redeclarations, or editing `x-queue-type` on queues holding live data.
 
-### 55.1. Đánh giá trước migration
+### 55.1. Pre-Migration Assessment
 
-1. Queue hiện tại có dùng exclusive/auto-delete/server-named queue không?
-2. Có `global QoS`, exclusive consumer, `x-max-priority` hoặc `reject-publish-dlx` không?
-3. Priority semantics của broker đích là 4.2 hay 4.3+?
-4. Có TTL/queue lease assumptions bị ảnh hưởng không?
-5. Replication factor, AZ placement và disk headroom đã được xác định chưa?
-6. Publisher có confirms/returns? Consumer có manual ACK/inbox?
-7. Backlog count/bytes/p99 đã phù hợp quorum chưa, hay nên dùng stream?
-8. DLX source strategy có cần at-least-once và target capacity không?
-9. Nếu queue có millions messages, drain/copy/migrate bằng cách nào?
-10. Có thể thực hiện blue-green canary theo một tenant/traffic slice không?
+1. Does the existing queue rely on exclusive, auto-delete, or server-named settings?
+2. Does it use `global QoS`, exclusive consumers, `x-max-priority`, or `reject-publish-dlx`?
+3. Does your target broker run 4.2 or 4.3+ priority semantics?
+4. Do queue TTL lease renewal assumptions break?
+5. Are replication factor, AZ placement, and disk headroom sized?
+6. Do publishers use confirms/returns, and consumers use manual ACKs/inboxes?
+7. Do backlog depth, message sizes, and p99 fit quorum, or should streams be chosen?
+8. Does DLX handling require at-least-once plus sufficient target capacity?
+9. If millions of queued messages exist, how will you drain, copy, or bridge them?
+10. Can a blue-green canary roll out per tenant or traffic slice?
 
-### 55.2. Blue-green migration mẫu
+### 55.2. Sample Blue-Green Migration
 
 ~~~mermaid
 flowchart LR
-    P["Publisher"] --> OLD["Classic queue cũ"]
-    P -.->|"Dual publish có kiểm chứng"| NEW["Quorum queue mới"]
-    OLD --> C1["Consumer cũ"]
-    NEW --> C2["Canary consumer mới"]
+    P["Publisher"] --> OLD["Old classic queue"]
+    P -.->|"Verified dual publish"| NEW["New quorum queue"]
+    OLD --> C1["Legacy consumer"]
+    NEW --> C2["New canary consumer"]
     C1 --> DB["Business inbox / DB"]
     C2 --> DB
     DB --> VERIFY["Reconciliation + validation"]
     VERIFY --> CUT["Cut over -> drain old"]
 ~~~
 
-Quy trình tham khảo:
+Reference steps:
 
-1. Provision quorum queue **tên mới**, durable, group N=3, DLX/parking theo SLO.
-2. Dùng RabbitMQ `quorum_status` xác nhận members/majority/placement.
-3. Canary publish một event nhỏ và confirm, consumer ACK sau idempotent commit.
-4. Chọn mô hình chuyển tiếp phù hợp: dual-publish, shovel/migration tool, hoặc cutover theo partition/version.
-5. Nếu dual-publish, **consumer inbox phải chống duplicate**.
-6. Nếu copy backlog, theo dõi ordering, metadata, attempts, TTL và DLX.
-7. Đối soát số committed business events, published confirmations, inbox rows, DLQ và backlog.
-8. Chuyển producers/consumers theo từng bước, giám sát p99/disk.
-9. Chờ queue cũ drain theo quy trình; chỉ delete khi owner xác nhận không còn responsibility.
-10. Giữ rollback window và runbook khi nguồn/đích có divergence.
+1. Provision a **newly named** durable quorum queue (`N=3`), with DLX/parking sized to SLA.
+2. Inspect `rabbitmq-queues quorum_status` for members, majority, and AZ layout.
+3. Canary-publish one small event with confirm and idempotent consumer commit+ACK.
+4. Pick a transition mechanism: dual-publish, Shovel/migration tool, or partitioned version cutover.
+5. Under dual-publish, **consumer inboxes must block duplicates**.
+6. If copying backlog, monitor ordering, headers, attempt counts, TTL, and DLX.
+7. Reconcile committed source events, confirmed publishes, inbox markers, DLQs, and queues.
+8. Shift producers/consumers incrementally while watching p99 and disks.
+9. Drain the old queue cleanly; delete only once owners confirm zero remaining responsibility.
+10. Keep rollback windows and divergence runbooks ready.
 
-### 55.3. Không lấy queue message count làm toàn bộ bằng chứng migration
+### 55.3. Never Use Queue Message Count as Full Migration Proof
 
-Hai queues có số messages giống nhau chưa chứng minh cùng business event set. Có thể có duplicates, expired events, lost mandatory routes hoặc consumers đã ACK. Dùng stable event IDs, outbox/inbox và business reconciliation thay vì chỉ `messages_ready`.
+Two queues holding identical message counts do not prove identical business event sets—duplicates, expired events, dropped routes, or consumed ACKs change counts independently. Reconcile by stable `eventId`, outbox/inbox, and business tables rather than `messages_ready`.
 
-### 55.4. RabbitMQ 3.13 mirrored classic là case riêng
+### 55.4. RabbitMQ 3.13 Mirrored Classic Requires Special Planning
 
-Classic queue mirroring bị loại từ 4.0. Nếu đang có mirrored classic queues từ 3.13, cần đọc **blue-green migration/upgrade** của RabbitMQ theo version, không giả định rolling upgrade lên 4.x sẽ tự biến mirrors thành quorum queue.
+Classic mirroring vanished in 4.0. Migrating mirrored queues from 3.13 requires consulting RabbitMQ's **blue-green migration/upgrade** guides rather than assuming rolling upgrades convert mirrors into quorum queues automatically.
 
-## 56. Troubleshooting và anti-patterns tổng hợp
+## 56. Consolidated Troubleshooting and Anti-Patterns
 
-| Triệu chứng/quan niệm sai | Vì sao | Hành động |
+| Symptom / misconception | Root cause | Action |
 | --- | --- | --- |
-| Quorum declare `durable=false` fail | Quorum luôn durable | Chọn classic cho transient |
-| Quorum exclusive fail | Exclusive không hỗ trợ | Classic / reusable reply |
-| Server-generated name không chạy | Không hỗ trợ ở quorum | Classic server-named / Direct Reply-To |
-| Global QoS gây channel error | Quorum không có global prefetch | `basicQos(n,false)` |
-| Exclusive consumer không độc quyền | Quorum không hỗ trợ flag này | Single Active Consumer |
-| Queue TTL thay message TTL | Queue lease ≠ event expiration | `x-message-ttl` cho messages |
-| Redeclare không kéo dài TTL queue | Quorum queue TTL partial | Kiểm tra `expires` lease semantics |
-| `reject-publish-dlx` không hoạt động | Không hỗ trợ | `reject-publish` + retry/outbox |
-| Queue vượt `max-length` vài messages | In-flight window | Không xem limit là hard quota |
-| `x-max-priority` không giới hạn priority | Quorum 4.3+ luôn 0–31 | Version-aware priority design |
-| High priority 4.2 không strict | Hai buckets 2:1 | Dùng 4.3+ / separate queues |
-| Message priority bị “mất” sau return | Returned messages có xử lý riêng | Không dựa toàn bộ ordering vào priority |
-| `basic.nack` trên 4.3 không chạm delivery limit | Không tăng failed count | Reject/error policy + budget |
-| Không có DLX khi poison vượt limit | Drop | Durable parking DLX |
-| Có DLX mà vẫn mất một số messages | Default at-most-once transfer | Đánh giá at-least-once strategy |
-| Bật at-least-once nhưng DLQ target down | Source giữ pending, disk tăng | Sửa target, capacity, throttle |
-| Đổi overflow về drop-head rồi mất pending | Strategy có thể fallback at-most-once | Không đổi khi pending |
-| ACK xong nhưng disk không giảm | WAL/segment compaction asynchronous | Theo dõi disk/compaction |
-| RAM tăng dù body rất nhỏ | ≥32B/message/member metadata + TTL | Giới hạn backlog/queue count |
-| Disk usage không bằng payload×3 | WAL/metadata/log/snapshots | Dùng observed metrics |
-| Cluster có 5 nodes, queue mất quorum | Queue group N=3 subset members | `quorum_status`, AZ placement |
-| Tạo hàng nghìn per-user queues | High churn/member overhead | Shared queues/stream/classic |
-| Cần replay sau ACK | Quorum destructive consumption | Streams |
-| Một event tới rất nhiều subscribers đắt | Replicated queue copy mỗi subscriber group | Streams |
-| Publisher confirm được nhưng Billing chưa xử lý | Confirm là producer acceptance | Consumer results/outbox/inbox |
-| Confirm timeout, publish trùng | Outcome UNKNOWN | Stable eventId + inbox |
-| Đặt N=5 rồi thấy throughput giảm | Thêm Raft members và I/O | Đo fault model, N=3 nếu đủ |
-| Tưởng quorum luôn chậm hơn classic | Hiệu suất phụ thuộc version/workload | Benchmark confirms + manual ACK |
-| Mất majority, cố delete queue để chạy lại | Có nguy cơ data loss | Restore members/DR approvals |
+| Quorum `durable=false` rejected | Quorum queues are always durable | Use classic for transient queues |
+| Quorum `exclusive=true` fails | Exclusive unsupported | Classic or reusable reply queue |
+| Server-named `""` rejected | Unsupported on quorum | Classic server-named / Direct Reply-To |
+| Global QoS crashes channel | Quorum rejects global prefetch | Switch to `basicQos(n,false)` |
+| Exclusive consumer flag ignored | Unsupported flag on quorum | Single Active Consumer |
+| Queue TTL used as message TTL | Queue lease ≠ item expiry | Use `x-message-ttl` per message |
+| Redeclare doesn't extend queue TTL | Partial queue TTL support | Review `expires` lease behavior |
+| `reject-publish-dlx` rejected | Unsupported overflow mode | `reject-publish` + retry/outbox |
+| Queue overshoots `max-length` slightly | In-flight window | Do not treat limits as hard quotas |
+| `x-max-priority` ignored | Quorum 4.3+ always runs 0–31 | Version-aware priority design |
+| High priority on 4.2 not strict | Two buckets weighted 2:1 | Upgrade to 4.3+ or split queues |
+| Priority "lost" post-return | Returns enter separate order | Do not rely purely on priority for strict ordering |
+| `basic.nack` on 4.3 ignores `delivery-limit` | Doesn't advance failed count | Use `basic.reject` / error budgets |
+| Missing DLX when exceeding limit | Drops message | Add durable parking DLX |
+| DLX configured yet still loses items | Default at-most-once handoff | Evaluate at-least-once DLX |
+| At-least-once enabled yet target DLQ down | Source holds pending, disk grows | Recover target, headroom, throttle |
+| Switching `overflow` to `drop-head` loses pending | Falls back to at-most-once | Never edit while pending > 0 |
+| Disk stays elevated after ACK | Compaction runs asynchronously | Track disk and compaction lag |
+| RAM surges despite tiny payloads | ≥32 B/msg/member metadata + TTL | Cap backlogs and queue counts |
+| Disk usage ≠ payload × 3 | WAL/metadata/logs/snapshots | Size from observed telemetry |
+| 5-node cluster yet queue loses quorum | Queue holds only N=3 subset | Audit `quorum_status` and AZ placement |
+| Thousands of per-user queues | High churn and member cost | Shared queues / streams / classic |
+| Need replay post-ACK | Quorum deletes consumed items | Streams |
+| Wide fan-out turns too costly | Replicated copy per queue group | Streams |
+| Confirm ACK received yet Billing never ran | Confirm is ingress-only | Reconcile consumers / outbox / inbox |
+| Confirm timeout causes duplicate publish | Outcome was `UNKNOWN` | Stable `eventId` + inbox dedupe |
+| Raising N=5 cuts throughput | More Raft members and I/O | Verify fault model; keep N=3 if sufficient |
+| Assuming quorum is always slower than classic | Depends on version and workload | Benchmark confirms + manual ACK |
+| Deleting/redeclaring queue after quorum loss | Permanent data loss risk | Restore members / follow DR approvals |
 
-### 56.1. Cách chẩn đoán có hệ thống
+### 56.1. Systematic Diagnostic Path
 
-1. Xác nhận **RabbitMQ version** và queue type thực.
-2. Kiểm tra feature config/effective policy.
-3. Kiểm tra message count, body size, oldest age, Unacked.
-4. Kiểm tra disk/memory/WAL/segment per node.
-5. Xem member health, AZ placement và leader location.
-6. Kiểm tra publisher confirms/returns/unknown timeouts.
-7. Kiểm tra consumer ACK/idempotency/exception classification.
-8. Xem DLX target health và pending dead letters.
-9. Nếu workload không phù hợp, đề xuất stream/classic/architecture change thay vì tune vô hạn.
-10. Reconcile business data trước destructive operations.
+1. Verify actual **RabbitMQ version** and live queue type.
+2. Check feature configs and effective policies.
+3. Inspect message counts, body sizes, oldest message age, and Unacked counts.
+4. Check per-node disk, RAM, WAL, and segment compaction.
+5. Audit member health, AZ placement, and leader concentration.
+6. Inspect publisher confirms, returns, and `UNKNOWN` timeouts.
+7. Review consumer ACKs, idempotency, and error classification.
+8. Check DLX target health and pending dead letters.
+9. If workloads fundamentally mismatch quorum design, switch to streams/classic/architectural fixes rather than endless tuning.
+10. Reconcile business records before taking any destructive step.
 
-## 57. Câu hỏi tự kiểm tra
+## 57. Self-Check Questions
 
-1. Quorum queue tối ưu cho kiểu workload nào?
-2. Vì sao replicated queue không phải lựa chọn tốt cho RPC replies tạm?
-3. Classic queue RabbitMQ 4.x có mirrored replication built-in không?
-4. Quorum queue có thể non-durable không?
-5. Quorum hỗ trợ exclusive queue và server-named name không?
-6. Exclusive consumer khác Single Active Consumer thế nào?
-7. Global QoS khác per-consumer QoS thế nào?
-8. Queue TTL và message TTL là hai semantics gì?
-9. Tại sao queue redeclare không nên được dùng để giữ lease quorum queue TTL?
-10. `reject-publish-dlx` có được quorum hỗ trợ không?
-11. Vì sao `reject-publish` có thể overshoot max-length?
-12. Khi nào drop-head gây data loss trái SLA?
-13. Message priority có tồn tại trên quorum 3.13 không?
-14. Quorum priority 4.0–4.2 chia thành mấy buckets?
-15. Từ 4.3 quorum có bao nhiêu strict priority levels?
-16. `x-max-priority` có giới hạn priority ở quorum 4.3+ không?
-17. Default priority nếu không có priority field trên quorum 4.3+ là bao nhiêu?
-18. Vì sao prefetch và returned messages làm strict priority khó quan sát?
-19. Default delivery-limit của quorum từ RabbitMQ 4.0 là bao nhiêu?
-20. RabbitMQ 4.3+ `basic.nack` có tăng failed delivery count không?
-21. Không có DLX thì message vượt limit ra sao?
-22. Quorum at-least-once DLX đòi hỏi overflow strategy gì?
-23. Khi target không xác nhận, source dead-letter pending có gây resource pressure không?
-24. Quorum source lưu persistent data bất kể delivery mode; vậy tại sao vẫn cần publish persistent nếu DLX đến classic queue?
-25. Native delayed retry 4.3 khác durable calendar scheduler thế nào?
-26. N=3 quorum queue cần bao nhiêu online members?
-27. Tại sao N=4 không chịu thêm một node fault so với N=3?
-28. Một quorum member process dùng tối thiểu bao nhiêu metadata bytes mỗi message?
-29. Dùng message TTL làm thay đổi overhead metadata như thế nào?
-30. WAL size mặc định 512 MiB trong docs là per queue hay per node?
-31. Tại sao ACK xong không làm disk giảm ngay?
-32. RabbitMQ 4.3 cải thiện compaction như thế nào?
-33. Vì sao body size lớn làm tăng write amplification/network?
-34. Con số khoảng 5.000 quorum queues là hard cap hay review trigger?
-35. Backlog 5 triệu messages là hard limit hay cảnh báo suitability?
-36. Vì sao stream phù hợp replay và fan-out lớn?
-37. Direct Reply-To có bảo đảm durable reply không?
-38. Vì sao một queue per WebSocket client có thể làm broker quá tải?
-39. Tại sao RabbitMQ quorum không thay database transactional outbox?
-40. Cần đo metric nào để kết luận quorum có đáp ứng SLA không?
-41. Khi nào nên chọn 5 members thay vì 3?
-42. Làm sao xác minh quorum queue chịu được một AZ failure?
-43. Khi migrate classic sang quorum, tại sao cần consumer idempotency?
-44. Vì sao không dùng queue Ready=0 làm bằng chứng end-to-end success?
-45. Kết hợp classic, quorum và stream trong cùng một RabbitMQ cluster có hợp lý không?
+1. What workload types suit quorum queues best?
+2. Why are replicated Raft queues poorly suited for short-lived RPC replies?
+3. Do RabbitMQ 4.x classic queues have built-in mirrored replication?
+4. Can a quorum queue ever be non-durable?
+5. Do quorum queues support exclusive or server-named declarations?
+6. How does an exclusive consumer differ from Single Active Consumer?
+7. How does global QoS differ from per-consumer QoS?
+8. Compare queue TTL semantics against message TTL semantics.
+9. Why shouldn't periodic queue redeclaration be expected to renew a quorum queue TTL lease?
+10. Is `reject-publish-dlx` supported on quorum queues?
+11. Why can `reject-publish` momentarily overshoot `max-length`?
+12. When does `drop-head` violate data-safety SLAs?
+13. Were message priorities supported on 3.13 quorum queues?
+14. How many priority buckets exist on quorum 4.0–4.2?
+15. How many strict priority levels exist on quorum 4.3+?
+16. Does `x-max-priority` cap priorities on 4.3+ quorum queues?
+17. What default priority gets assigned when omitted on 4.3+ quorum queues?
+18. Why do consumer prefetch and returned deliveries complicate strict priority observation?
+19. What is the default quorum `delivery-limit` since RabbitMQ 4.0?
+20. Does `basic.nack` increment the failed delivery count on RabbitMQ 4.3+?
+21. What happens to messages exceeding `delivery-limit` without a DLX?
+22. Which overflow strategy is required for quorum at-least-once DLX?
+23. Can pending dead letters at the source create resource pressure when targets stop confirming?
+24. Quorum sources persist messages regardless of delivery mode; why still set persistent when dead-lettering to classic queues?
+25. How does 4.3 native delayed retry differ from a durable calendar scheduler?
+26. How many online members does an N=3 quorum queue need?
+27. Why does N=4 add no extra node fault tolerance over N=3?
+28. Roughly how many minimum metadata bytes per queued message does each quorum member keep in RAM?
+29. How does enabling message TTL alter metadata memory overhead?
+30. Is the documented 512 MiB default WAL limit scoped per queue or per node?
+31. Why doesn't disk usage drop the instant consumers send ACKs?
+32. How did RabbitMQ 4.3 improve log compaction?
+33. Why do huge payloads amplify disk and network costs?
+34. Is ~5,000 quorum queues a hard cap or an architectural review trigger?
+35. Is a 5-million-message backlog a hard cap or a suitability warning?
+36. Why do streams excel at replay and massive fan-outs?
+37. Does Direct Reply-To persist replies durably across disconnects?
+38. Why can one queue per WebSocket client overload the broker?
+39. Why can't RabbitMQ quorum queues replace database transactional outboxes?
+40. Which metrics prove a quorum queue meets real SLAs?
+41. When should you pick 5 members over 3?
+42. How do you prove a quorum queue survives a single AZ failure?
+43. Why is consumer idempotency essential during classic-to-quorum migrations?
+44. Why is `Ready=0` invalid proof of end-to-end completion?
+45. Is mixing classic, quorum, and stream queues inside the same cluster good practice?
 
-## 58. Checklist trước production
+## 58. Pre-Production Checklist
 
-### 58.1. Chọn đúng semantics
+### 58.1. Selecting Proper Semantics
 
-- [ ] Nhu cầu thật sự là long-lived durable replicated work queue.
-- [ ] Không dùng quorum cho ephemeral/exclusive/server-named queues.
-- [ ] Có kế hoạch riêng cho RPC reply/Direct Reply-To nếu cần.
-- [ ] Đã phân biệt work queue với replayable event log.
-- [ ] Đã cân nhắc stream cho large fan-out và long backlog.
-- [ ] Đã rà số queues và queue churn theo tenant/client.
-- [ ] Nếu >~5000 quorum queues, có topology review và benchmark.
-- [ ] Nếu backlog ~5M+ messages, có suitability review và phương án capacity/stream.
-- [ ] Không dùng quorum native delayed retry thay durable calendar scheduler.
+- [ ] Workload truly requires a long-lived durable replicated work queue.
+- [ ] Avoided quorum for ephemeral, exclusive, or server-named queues.
+- [ ] Separate plan exists for RPC replies / Direct Reply-To if needed.
+- [ ] Clear separation between work queues and replayable event logs.
+- [ ] Evaluated streams for wide fan-outs and massive backlogs.
+- [ ] Audited queue counts and churn across tenants and clients.
+- [ ] If exceeding ~5,000 quorum queues, conducted topology review and benchmarks.
+- [ ] If backlogs approach ~5M+ messages, completed suitability review for capacity/streams.
+- [ ] Not substituting quorum native delayed retry for durable calendar schedulers.
 
-### 58.2. Feature/version compatibility
+### 58.2. Feature and Version Compatibility
 
-- [ ] Ghi RabbitMQ version trong architecture decision.
-- [ ] Xác minh quorum luôn durable, non-exclusive.
-- [ ] Không dùng global QoS, exclusive consumer hoặc server-named queue với quorum.
-- [ ] Dùng per-consumer prefetch và SAC khi cần.
-- [ ] Phân biệt message TTL/queue TTL, biết queue lease caveat.
-- [ ] Không dùng `reject-publish-dlx` trên quorum.
-- [ ] Xác minh `reject-publish` không phải hard quota chính xác.
-- [ ] Biết message priority 3.13/4.0–4.2/4.3+ có semantics khác.
-- [ ] Không dùng `x-max-priority` để hạn chế quorum 4.3+.
-- [ ] Hiểu `basic.nack` 4.3+ không làm failed count tăng.
-- [ ] Không thay queue type bằng policy/redeclare.
+- [ ] Documented exact RabbitMQ release in architecture decisions.
+- [ ] Verified quorum queues stay durable and non-exclusive.
+- [ ] Eliminated global QoS, exclusive consumers, and server-named calls on quorum queues.
+- [ ] Configured per-consumer prefetch and SAC where required.
+- [ ] Distinguished message TTL from queue TTL, noting redeclare lease caveats.
+- [ ] Eliminated `reject-publish-dlx` on quorum queues.
+- [ ] Accounted for `reject-publish` not enforcing hard transactional caps.
+- [ ] Aligned priority logic with exact 3.13 vs. 4.0–4.2 vs. 4.3+ rules.
+- [ ] Stopped relying on `x-max-priority` to cap 4.3+ quorum queues.
+- [ ] Verified `basic.nack` handling on 4.3+ doesn't bypass `delivery-limit`.
+- [ ] Never attempting type changes via policies or redeclaration.
 
-### 58.3. Resource capacity và HA
+### 58.3. Resource Capacity and HA
 
-- [ ] Đã chọn N=3 hoặc N=5 dựa trên failure model.
-- [ ] Members/leader phân bố đúng nodes/availability zones.
-- [ ] Có disk headroom cho Raft WAL/segments/snapshots/compaction.
-- [ ] Có RAM cho metadata index ≥32B/message/member và TTL overhead.
-- [ ] Đã sizing WAL **per node**, không per queue.
-- [ ] Có benchmark peak payload size p99 và publish/ACK rates.
-- [ ] Có cross-AZ network RTT/egress sizing.
-- [ ] Có follower catch-up capacity sau node failure.
-- [ ] Theo dõi disk/memory alarms, leader elections và member health.
-- [ ] Có giới hạn backlog/ingress và backpressure policy.
-- [ ] Không chỉnh Raft tuning flags ngoài benchmark/migration có rollback.
+- [ ] Chose N=3 or N=5 based on failure models.
+- [ ] Distributed members and leaders cleanly across nodes/AZs.
+- [ ] Sized disk headroom covering WAL, segments, snapshots, and compaction.
+- [ ] Sized RAM covering ≥32 B/message/member index metadata plus TTL overhead.
+- [ ] Sized WAL **per node**, never per queue.
+- [ ] Benchmarked peak p99 payload sizes and publish/ACK rates.
+- [ ] Sized cross-AZ network RTT and egress budgets.
+- [ ] Provisioned follower catch-up headroom after node outages.
+- [ ] Active alerts covering disk/memory alarms, elections, and member health.
+- [ ] Enforced backlog/ingress caps and backpressure rules.
+- [ ] Avoided tuning Raft parameters outside reversible benchmarks/migrations.
 
-### 58.4. Message reliability
+### 58.4. Message Reliability
 
-- [ ] Publisher confirms, returns và UNKNOWN handling đầy đủ.
-- [ ] Messages persistent khi DLX destination yêu cầu durability.
-- [ ] Consumer manual ACK sau business DB commit.
-- [ ] Có inbox/idempotency và stable event ID.
-- [ ] Producer vừa commit DB vừa publish có transactional outbox.
-- [ ] Có DLX/parking cho poison messages, không drop im lặng.
-- [ ] At-least-once DLX được bật đúng điều kiện nếu cần.
-- [ ] Target DLX có disk/replication/availability phù hợp.
-- [ ] Có retry budget, backoff và terminal owner.
-- [ ] Có business deadline/reconciliation cho stale events.
-- [ ] Không coi Raft replicas là exactly-once business.
+- [ ] Full publisher confirms, returns, and `UNKNOWN` handling implemented.
+- [ ] Messages carry persistent flags whenever DLX destinations require durability.
+- [ ] Consumers manually ACK strictly post-DB commit.
+- [ ] Transactional inbox/idempotency paired with stable event IDs.
+- [ ] Producers combine DB commits and publishes via transactional outboxes.
+- [ ] Poison messages route to DLX/parking rather than dropping silently.
+- [ ] At-least-once DLX properly enabled where required with all prerequisites.
+- [ ] Target DLX destinations provisioned with matching disk, replication, and availability.
+- [ ] Defined retry budgets, backoff policies, and terminal owners.
+- [ ] Enforced business deadlines and reconciliation for stale events.
+- [ ] Never equating Raft replicas to exactly-once business effects.
 
-### 58.5. Kiểm thử và vận hành
+### 58.5. Testing and Operations
 
-- [ ] Benchmark compares confirms + manual ACK ở cùng payload/workload.
-- [ ] Đo p50/p95/p99, sustained throughput và failover time.
-- [ ] Đã chạy Java smoke lab có giới hạn số messages.
-- [ ] Đã kiểm tra feature restrictions trong vhost disposable.
-- [ ] Đã đối chiếu message priority theo version dùng thật.
-- [ ] Đã làm sizing metadata/disk/network bằng tham số peak.
-- [ ] Có alert oldest age, backlog, DLX pending, memory/disk alarms.
-- [ ] Có runbook khi mất quorum, publisher blocked hoặc DLX target hỏng.
-- [ ] Có migration blue-green và rollback nếu đổi classic sang quorum.
-- [ ] Không chạy disk-full/high-churn/destructive tests trên production.
-- [ ] Không log PII/secrets trong DLQ/metrics/diagnostics.
-- [ ] Có owner của capacity, queue topology, retention và recovery.
+- [ ] Benchmarks test confirms + manual ACKs on identical workloads/payloads.
+- [ ] Measured p50/p95/p99, sustained throughput, and failover recovery.
+- [ ] Ran bounded Java smoke lab tests.
+- [ ] Validated feature rejections safely inside disposable vhosts.
+- [ ] Verified message priorities against exact deployed broker release.
+- [ ] Calculated metadata/disk/network sizing from peak inputs.
+- [ ] Configured alerts on oldest message age, backlog, pending DLX, and resource alarms.
+- [ ] Prepared runbooks for lost quorum, blocked publishers, and dead DLX targets.
+- [ ] Prepared blue-green migration + rollback for classic-to-quorum transitions.
+- [ ] Strictly forbade destructive disk-full/high-churn tests in production.
+- [ ] Kept PII and secrets out of DLQ logs, metrics, and diagnostics.
+- [ ] Assigned owners for capacity, queue topology, retention, and recovery.
 
-## 59. Kết luận và tài liệu tham khảo
+## 59. Conclusion and References
 
-Quorum queue là lựa chọn mạnh cho **lưu bền công việc quan trọng, replicated HA và consumer ACK/retry**; nhưng nó có **giới hạn feature** và **chi phí Raft** không nên đẩy lên mọi use case chỉ vì muốn “cho an toàn”.
+Quorum queues excel at **durable critical work persistence, replicated HA, and consumer ACK/retry handling**; yet their **feature constraints** and **Raft overhead** mean they should never be forced onto every queue blindly "for safety."
 
-Những điểm cần giữ lại:
+Key takeaways:
 
-1. **Quorum không phải classic queue có thêm cờ HA.** Nó là replicated Raft data structure, đòi hỏi majority và disk/network.
-2. **Không dùng cho queues tạm/exclusive/server-named hoặc global QoS.** Với RPC replies, classic/Direct Reply-To thường phù hợp hơn.
-3. **Feature matrix phụ thuộc phiên bản.** Quorum priorities không có ở 3.13, hai mức ở 4.0–4.2 và strict 32 mức từ 4.3; delayed retry/consumer timeout cũng có version gate.
-4. **TTL/length/DLX đều có caveats.** Queue TTL lease khác classic, `reject-publish-dlx` không hỗ trợ, at-least-once DLX cần `reject-publish` và có pending resource cost.
-5. **Chi phí bao gồm metadata RAM, WAL chung trên node, segments/compaction, replicated disk/network, queue count và member operations.** Không chỉ lấy body × N.
-6. **Khoảng 5.000 queues hoặc 5 triệu backlog** là những ngưỡng khuyến nghị **đánh giá lại kiến trúc**, không phải giới hạn cứng.
-7. **Quorum thường không tối ưu cho extremely low latency, huge fan-out, replay hoặc historical backlogs.** Stream và classic có vị trí riêng.
-8. **Raft HA không thay publisher confirms, consumer manual ACK, outbox/inbox/idempotency hoặc reconciliation.**
-9. **Chọn bằng workload measurement và failure model**: disk/RTT/p99/compaction, AZ placement, max queue age, DLX và business completion.
+1. **Quorum is not a classic queue with an HA flag.** It is a replicated Raft structure requiring majority and disk/network capacity.
+2. **Never use for ephemeral, exclusive, server-named queues, or global QoS.** Classic queues or Direct Reply-To fit RPC replies far better.
+3. **Feature matrices change across versions.** Quorum priorities do not exist in 3.13, split into two buckets in 4.0–4.2, and become strict 32-tier in 4.3+; delayed retry and consumer timeouts also vary by release.
+4. **TTL, length limits, and DLX each carry caveats.** Queue TTL leases behave differently, `reject-publish-dlx` is unsupported, and at-least-once DLX requires `reject-publish` with pending resource cost.
+5. **Real cost covers metadata RAM, per-node WAL, segment compaction, replicated disk/network, queue counts, and member maintenance.** Never multiply body × N alone.
+6. **Roughly 5,000 queues or 5 million queued messages** serve as **architecture review triggers**, not hard limits.
+7. **Quorum rarely optimizes ultra-low latency, massive fan-out, replay, or historical backlogs.** Streams and classic queues retain vital roles.
+8. **Raft HA never replaces publisher confirms, manual consumer ACKs, outbox/inbox idempotency, or reconciliation.**
+9. **Decide using measurements and failure models**: disk/RTT/p99/compaction, AZ layout, oldest age, DLX behavior, and business completion.
 
-**Câu hỏi thiết kế quan trọng không phải “quorum có nhiều tính năng hơn classic không?”, mà là “mỗi loại message cần mức an toàn và kiểu truy cập nào, và chi phí vận hành để đạt mức đó có hợp lý không?”.**
+**The decisive design question is not "does quorum have more features than classic?", but "what durability and access pattern does each message type actually need, and is its operational cost justified?"**
 
-### Tài liệu chính thức
+### Official References
 
 - [RabbitMQ — Quorum Queues: Use Cases, Feature Matrix, Resource Use](https://www.rabbitmq.com/docs/quorum-queues)
-- [RabbitMQ — Quorum Queues 3.13 (so sánh tính năng trước 4.0)](https://www.rabbitmq.com/docs/3.13/quorum-queues)
-- [RabbitMQ — Quorum Queues 4.2 (hai mức priority)](https://www.rabbitmq.com/docs/4.2/quorum-queues)
+- [RabbitMQ — Quorum Queues 3.13 (pre-4.0 feature comparison)](https://www.rabbitmq.com/docs/3.13/quorum-queues)
+- [RabbitMQ — Quorum Queues 4.2 (two priority buckets)](https://www.rabbitmq.com/docs/4.2/quorum-queues)
 - [RabbitMQ — Quorum Queues 4.3 (strict priority, delayed retry, compaction)](https://www.rabbitmq.com/docs/4.3/quorum-queues)
 - [RabbitMQ — RabbitMQ 4.3 Release Highlights (2026-04-23)](https://www.rabbitmq.com/blog/2026/04/23/rabbitmq-4.3-release)
 - [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues)
@@ -2047,9 +2047,3 @@ Những điểm cần giữ lại:
 - [Spring AMQP — Broker Configuration and QueueBuilder](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html)
 - [Spring AMQP — Listener Containers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html)
 - [Spring AMQP — RabbitTemplate and Publisher Confirms/Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html)
-
-
-
-
-
-

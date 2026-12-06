@@ -1,22 +1,22 @@
-# Chia giao dịch, lưu điểm tiếp tục và chạy lại sau lỗi khi ghi hàng loạt bằng Hibernate
+# Splitting Transactions, Saving Checkpoints, and Retrying After Errors in Hibernate Batch Writes
 
-Các tác vụ ghi hàng loạt (*batch write*) thường phải xử lý hàng chục nghìn đến hàng triệu bản ghi: nhập dữ liệu từ hệ thống cũ, đồng bộ dữ liệu theo lô, chuyển đổi schema, tạo bản ghi tổng hợp hoặc cập nhật trạng thái định kỳ. Khác với một request CRUD đơn lẻ, một tác vụ như vậy có thể chạy nhiều phút hoặc nhiều giờ. Nếu ứng dụng bị dừng, database hết kết nối, một hàng dữ liệu không hợp lệ hoặc transaction gặp deadlock, hệ thống cần biết **phần nào đã được ghi bền vững** và **nên chạy lại từ đâu**.
+Batch write jobs often must process tens of thousands to millions of records: importing data from legacy systems, syncing batch data, migrating schemas, generating aggregate records, or running periodic status updates. Unlike a single CRUD request, such a job can run for minutes or hours. If the application stops, the database runs out of connections, a data row is invalid, or a transaction hits a deadlock, the system needs to know **which portion was durably committed** and **where to resume from**.
 
-Một thiết kế an toàn cần kết hợp ba ý tưởng:
+A safe design combines three ideas:
 
-1. **Chia công việc thành nhiều giao dịch ngắn**: mỗi chunk có transaction riêng, thay vì giữ một transaction khổng lồ.
-2. **Lưu checkpoint/điểm tiếp tục**: theo dõi vị trí nguồn đã xử lý và chỉ xác nhận khi dữ liệu đích tương ứng đã commit.
-3. **Chạy lại có kiểm soát sau lỗi**: retry ở ranh giới transaction, không gây ghi trùng hoặc bỏ sót dữ liệu.
+1. **Split work into multiple short transactions**: each chunk has its own transaction, rather than holding one giant transaction.
+2. **Save checkpoints**: track the processed source position and confirm it only when the corresponding target data has committed.
+3. **Retry in a controlled manner after errors**: retry at transaction boundaries without causing duplicate writes or skipped data.
 
-Với Hibernate, cần hiểu thêm persistence context, `flush()`, `clear()`, JDBC batching, identifier generation, optimistic/pessimistic locking và cách `@Transactional` hoạt động.
+With Hibernate, you must also understand the persistence context, `flush()`, `clear()`, JDBC batching, identifier generation, optimistic/pessimistic locking, and how `@Transactional` works.
 
-**Nguyên tắc xuyên suốt bài:**
+**Overarching principle of this lesson:**
 
-> Nếu dữ liệu đích và checkpoint ở **cùng database và cùng transaction**, hãy commit chúng **nguyên tử**. Sau lỗi, đọc lại checkpoint đã commit và tiếp tục. Nếu chúng ở hai hệ thống không có distributed transaction, phải bổ sung idempotency, outbox/inbox hoặc giao thức phục hồi riêng; không được giả định có exactly-once tự động.
+> If target data and the checkpoint reside in the **same database and same transaction**, commit them **atomically**. After an error, re-read the committed checkpoint and continue. If they live in two systems without a distributed transaction, add idempotency, an outbox/inbox, or a dedicated recovery protocol; never assume automatic exactly-once semantics.
 
-## 1. Vì sao không ghi một triệu bản ghi trong một transaction?
+## 1. Why not write one million records in a single transaction?
 
-Ví dụ đơn giản nhưng rủi ro:
+A simple yet risky example:
 
 ```java
 @Transactional
@@ -27,107 +27,107 @@ public void importAll(List<LegacyCustomer> source) {
 }
 ```
 
-Với `source` chứa một triệu phần tử, có thể gặp:
+When `source` has one million elements, you may encounter:
 
-- Persistence context giữ quá nhiều managed entity và snapshot, gây tăng heap/GC.
-- Hibernate cần flush lượng lớn entity và collection.
-- Transaction tồn tại lâu, giữ lock/connection và kéo dài thời gian recovery.
-- Một lỗi ở bản ghi cuối có thể làm rollback toàn bộ công việc.
-- Sau khi process crash, không có mốc nào chứng minh phần nào được commit.
-- Retry lại toàn bộ có thể gây trùng dữ liệu nếu có side effect hoặc commit ở nơi khác.
+- The persistence context holding too many managed entities and snapshots, inflating heap/GC.
+- Hibernate having to flush huge quantities of entities and collections.
+- A long-lived transaction holding locks/connections and prolonging recovery time.
+- A single error on the last record rolling back the entire job.
+- After a process crash, no milestone proving what was committed.
+- Retrying from the start potentially creating duplicate data if side effects exist or commits occurred elsewhere.
 
-Chỉ tăng `hibernate.jdbc.batch_size` **không giải quyết** việc transaction quá dài. JDBC batching giảm round-trip cho một số statement; transaction chunking quyết định phạm vi commit/rollback.
+Merely increasing `hibernate.jdbc.batch_size` **does not solve** an overly long transaction. JDBC batching reduces round trips for certain statements; transaction chunking defines commit/rollback scope.
 
-### 1.1. Phân biệt ba kích thước
+### 1.1. Distinguishing three sizes
 
-| Khái niệm | Ví dụ | Điều khiển điều gì? |
+| Concept | Example | What does it control? |
 |---|---:|---|
-| **Job size** | 1.000.000 records | Tổng khối lượng công việc |
-| **Transaction chunk size** | 500 records | Số bản ghi được xử lý trong một transaction |
-| **JDBC batch size** | 50 statements | Số statement tương thích mà Hibernate/driver có thể gom khi gửi JDBC batch |
-| **Flush interval** | 50–500 entities | Khi nào Hibernate đồng bộ SQL pending với database |
+| **Job size** | 1,000,000 records | Total workload volume |
+| **Transaction chunk size** | 500 records | Number of records processed within one transaction |
+| **JDBC batch size** | 50 statements | Number of compatible statements Hibernate/driver can group when sending a JDBC batch |
+| **Flush interval** | 50–500 entities | When Hibernate synchronizes pending SQL with the database |
 
-Chunk 500 có thể được gửi thành các JDBC batch khoảng 50 statement tùy SQL shape, driver, ID strategy và cấu hình. `flush()` có thể xảy ra trong chunk nhưng **không phải commit**. Các kích thước không bắt buộc trùng nhau.
+A chunk of 500 can be sent as JDBC batches of around 50 statements depending on SQL shape, driver, ID strategy, and configuration. `flush()` can happen inside a chunk, yet **is not commit**. The sizes do not have to match.
 
-## 2. Mục tiêu nhất quán: hoàn thành được, không làm trùng, không bỏ sót
+## 2. Consistency goals: completable, no duplicates, no skips
 
-Giả sử có 1.200 customer nguồn, ID tăng dần. Mỗi chunk tối đa 500 bản ghi:
+Suppose there are 1,200 source customers with ascending IDs. Each chunk holds at most 500 records:
 
 ```text
-Nguồn:          1 ... 500 | 501 ... 1000 | 1001 ... 1200
-Transaction:       TX 1  |     TX 2     |      TX 3
+Source:         1 ... 500 | 501 ... 1000 | 1001 ... 1200
+Transaction:       TX 1   |     TX 2     |      TX 3
 Checkpoint:      last=500 | last=1000    | last=1200
 ```
 
-Nếu TX 2 lỗi trước khi commit:
+If TX 2 fails before commit:
 
 ```text
-TX 1: COMMITTED   -> target có 1..500, checkpoint=500
-TX 2: ROLLED BACK -> target không có 501..1000, checkpoint vẫn 500
-TX 2 retry        -> đọc tiếp source ID > 500
+TX 1: COMMITTED   -> target has 1..500, checkpoint=500
+TX 2: ROLLED BACK -> target lacks 501..1000, checkpoint remains 500
+TX 2 retry        -> continues reading source ID > 500
 ```
 
-Nếu checkpoint được ghi **trước** hoặc **ở transaction khác** với dữ liệu đích, có thể xảy ra:
+If the checkpoint is written **before** or **in a different transaction** from the target data, two failures can happen:
 
-- Checkpoint đã tăng lên 1.000, nhưng target chỉ có dữ liệu đến 500 → **mất dữ liệu** khi resume.
-- Target đã commit đến 1.000, checkpoint vẫn 500 → retry **ghi trùng** hoặc lỗi unique constraint.
+- Checkpoint advances to 1,000, yet target only has data up to 500 → **data loss** on resume.
+- Target commits up to 1,000, yet checkpoint stays 500 → retry **writes duplicates** or hits unique constraint errors.
 
-Mục tiêu của thiết kế là tránh cả hai tình huống này trong phạm vi có thể đảm bảo.
+The design goal is preventing both scenarios within what can be guaranteed.
 
-## 3. Thuật ngữ quan trọng
+## 3. Key terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **Chunk** | Đơn vị công việc nhỏ, có giới hạn số record |
-| **Transaction boundary** | Ranh giới all-or-nothing của một chunk |
-| **Checkpoint** | Trạng thái bền vững cho biết phần nguồn đã được commit |
-| **Cursor / resume token** | Khóa hoặc vị trí dùng để đọc tiếp |
-| **High watermark / upper bound** | Mốc giới hạn tập dữ liệu của một lượt chạy |
-| **Idempotency** | Lặp lại một operation không tạo hiệu ứng ngoài mong muốn |
-| **At-least-once processing** | Công việc có thể được thực hiện lại sau lỗi |
-| **Exactly-once effect** | Kết quả nghiệp vụ được áp dụng đúng một lần trong phạm vi giao thức đã thiết kế |
-| **Poison record** | Bản ghi liên tục gây lỗi không thể xử lý bằng retry thông thường |
-| **Retryable failure** | Lỗi tạm thời có khả năng thành công khi chạy lại |
-| **Commit uncertainty** | Client không biết transaction đã commit hay chưa do mất kết nối/phản hồi |
+| **Chunk** | Small unit of work with a bounded record count |
+| **Transaction boundary** | All-or-nothing boundary of one chunk |
+| **Checkpoint** | Durable state recording what part of the source has committed |
+| **Cursor / resume token** | Key or position used to continue reading |
+| **High watermark / upper bound** | Upper boundary of the dataset for a given run |
+| **Idempotency** | Repeating an operation causes no unintended side effects |
+| **At-least-once processing** | Work may be re-executed after failure |
+| **Exactly-once effect** | Business outcome applied once within the designed protocol |
+| **Poison record** | Record that repeatedly fails and cannot succeed via standard retries |
+| **Retryable failure** | Transient error likely to succeed upon rerun |
+| **Commit uncertainty** | Client does not know whether transaction committed due to lost connection/response |
 
-Một checkpoint chỉ có giá trị nếu được **gắn với transaction đã hoàn tất**. “Đã gọi `persist()`” hoặc “đã chạy `flush()`” không đủ để công bố record đã được xử lý bền vững.
+A checkpoint is only meaningful if **tied to a completed transaction**. "Called `persist()`" or "ran `flush()`" is not enough to declare a record durably processed.
 
-## 4. Kiến trúc tổng quát
+## 4. Overall architecture
 
 ```mermaid
 flowchart TD
-    A["Job runner / scheduler"] --> B["Đọc checkpoint đã commit"]
-    B --> C["Mở transaction cho một chunk"]
-    C --> D["Khóa/claim checkpoint"]
-    D --> E["Đọc tối đa N nguồn sau cursor"]
-    E --> F["Chuyển đổi và ghi target"]
-    F --> G["Cập nhật checkpoint trong cùng TX"]
-    G --> H{"Commit có thành công?"}
-    H -->|"Có"| I["Runner gọi chunk tiếp theo"]
-    H -->|"Rollback / lỗi"| J["Phân loại lỗi, backoff, retry"]
+    A["Job runner / scheduler"] --> B["Read committed checkpoint"]
+    B --> C["Open transaction for one chunk"]
+    C --> D["Lock/claim checkpoint"]
+    D --> E["Read up to N source rows after cursor"]
+    E --> F["Transform and write target"]
+    F --> G["Update checkpoint in same TX"]
+    G --> H{"Commit succeeded?"}
+    H -->|"Yes"| I["Runner invokes next chunk"]
+    H -->|"Rollback / error"| J["Classify error, backoff, retry"]
     J --> B
-    I --> K{"Hết dữ liệu đến upper bound?"}
-    K -->|"Chưa"| B
-    K -->|"Rồi"| L["Đánh dấu COMPLETED trong TX"]
+    I --> K{"Reached upper bound?"}
+    K -->|"No"| B
+    K -->|"Yes"| L["Mark COMPLETED in TX"]
 ```
 
-**Job runner không giữ một transaction bao trùm toàn bộ job**. Mỗi lời gọi `processChunk(...)` là một unit of work riêng. Sau khi method transaction hoàn tất, runner mới gọi chunk tiếp theo.
+**The job runner does not hold a single transaction across the entire job**. Each call to `processChunk(...)` is its own unit of work. Only after the transactional method finishes does the runner invoke the next chunk.
 
-Nếu nguồn/đích cùng database, có thể khóa checkpoint và cập nhật dữ liệu đích trong cùng transaction. Nếu nguồn là một hệ thống khác, phần đọc có thể không nằm trong cùng transaction nhưng checkpoint + target writes vẫn cần một giao thức đảm bảo không bỏ sót và chống trùng.
+If source and target share a database, you can lock the checkpoint and update target data in the same transaction. If the source is another system, reading may sit outside the transaction while checkpoint + target writes still need a protocol preventing skips and duplicates.
 
-## 5. Thiết kế ví dụ: di chuyển customer trong cùng database
+## 5. Example design: migrating customers within the same database
 
-Để có một ví dụ nhất quán, giả sử:
+For a consistent example, assume:
 
-- Bảng `legacy_customer` là nguồn.
-- Bảng `normalized_customer` là đích.
-- Cả hai bảng và bảng checkpoint nằm trong **cùng một database**.
-- Source ID là `BIGINT` duy nhất, ổn định, có thể sắp tăng.
-- Job được khởi tạo một lần với `jobId` riêng và giới hạn `upperBoundId`.
-- Mỗi source ID sẽ tạo một target row mang cùng source ID.
-- Ứng dụng không ghi thêm side effect ngoài database trong transaction import.
+- Table `legacy_customer` is the source.
+- Table `normalized_customer` is the target.
+- Both tables and the checkpoint table reside in the **same database**.
+- Source ID is a unique, stable, ascending `BIGINT`.
+- The job is initialized once with a unique `jobId` and an `upperBoundId` limit.
+- Each source ID produces one target row bearing the same source ID.
+- The application performs no external non-database side effects inside the import transaction.
 
-DDL minh họa:
+Illustrative DDL:
 
 ```sql
 CREATE TABLE legacy_customer (
@@ -152,9 +152,9 @@ CREATE TABLE import_checkpoint (
 );
 ```
 
-Target dùng `source_id` làm khóa chính ổn định. Điều này giúp database ngăn ghi trùng cùng source ID. Khóa chính không tự giải quyết toàn bộ idempotency trong mọi nghiệp vụ, nhưng tạo một lớp bảo vệ quan trọng.
+Target uses `source_id` as a stable primary key. This lets the database prevent duplicate writes for the same source ID. A primary key alone does not solve full idempotency in every business scenario, yet provides an essential safeguard.
 
-### 5.1. Entity nguồn
+### 5.1. Source entity
 
 ```java
 import jakarta.persistence.*;
@@ -188,9 +188,9 @@ public class LegacyCustomer {
 }
 ```
 
-Dữ liệu nguồn không được sửa bởi job trong ví dụ. Nếu source có thay đổi đồng thời, cần thêm chính sách snapshot; phần sau sẽ giải thích.
+Source data is not modified by the job in this example. If the source mutates concurrently, a snapshot policy is also needed; explained later.
 
-### 5.2. Entity đích
+### 5.2. Target entity
 
 ```java
 @Entity
@@ -221,9 +221,9 @@ public class NormalizedCustomer {
 }
 ```
 
-Không dùng IDENTITY generator trong ví dụ này; ID đích lấy trực tiếp từ source, nên nhiều INSERT có thể được JDBC batch nếu những điều kiện khác phù hợp.
+No IDENTITY generator is used here; target IDs come directly from the source, so multiple INSERTs can be JDBC batched when other conditions align.
 
-### 5.3. Entity checkpoint
+### 5.3. Checkpoint entity
 
 ```java
 import jakarta.persistence.*;
@@ -299,15 +299,15 @@ public class ImportCheckpoint {
 }
 ```
 
-Ví dụ khởi đầu tại `lastCommittedId = 0` giả định mọi source ID hợp lệ đều **lớn hơn 0**. Nếu source có ID âm, bằng 0 hoặc khóa khác kiểu, phải dùng cursor nullable/sentinel ngoài miền giá trị và query so sánh phù hợp.
+Starting at `lastCommittedId = 0` assumes all valid source IDs are **greater than 0**. If the source has negative IDs, 0, or another key type, use a nullable/out-of-domain sentinel cursor and matching comparison query.
 
-`@Version` giúp phát hiện cập nhật checkpoint cạnh tranh khi dùng optimistic locking. Trong phần xử lý chunk, chúng ta còn khóa checkpoint bằng pessimistic lock để tránh hai worker đọc cùng cursor đồng thời.
+`@Version` helps detect concurrent checkpoint updates under optimistic locking. Inside chunk processing, we also lock the checkpoint with a pessimistic lock so two workers do not read the same cursor concurrently.
 
-## 6. Khởi tạo job và đóng khung dữ liệu nguồn
+## 6. Initializing the job and framing the source dataset
 
-Một job cần biết xử lý đến đâu. Nếu liên tục đọc mọi record mới phát sinh, job có thể chạy không kết thúc hoặc số liệu tổng thay đổi liên tục.
+A job needs to know where to stop. If it keeps reading newly arriving records indefinitely, the job might never finish or totals might shift continuously.
 
-Tại thời điểm khởi tạo, lấy `MAX(id)` làm **upper watermark**:
+At initialization, capture `MAX(id)` as the **upper watermark**:
 
 ```java
 @Service
@@ -330,7 +330,7 @@ public class ImportJobService {
 }
 ```
 
-Bảng checkpoint lưu:
+The checkpoint table stores:
 
 ```text
 job_id = import-customers-2026-11
@@ -340,22 +340,22 @@ status = RUNNING
 processed_count = 0
 ```
 
-Nếu trong lúc chạy có source ID 1.201, job này sẽ không lấy nó; có thể dành cho lượt sau.
+If source ID 1,201 arrives while running, this job will not pick it up; it can wait for the next run.
 
-### 6.1. Upper watermark không phải snapshot hoàn chỉnh
+### 6.1. Upper watermark is not a complete snapshot
 
-`MAX(id)` chỉ tạo giới hạn khóa. Nó **không bảo đảm** trạng thái dữ liệu nguồn “đúng tại thời điểm start” nếu:
+`MAX(id)` only establishes a key ceiling. It **does not guarantee** the source dataset state is "exact as of start time" if:
 
-- Một source row có ID nhỏ hơn upper bound được thêm muộn bằng backfill.
-- Row nguồn bị cập nhật/xóa trong lúc job chạy.
-- ID không được cấp theo thứ tự commit.
-- Query còn lọc theo trạng thái mutable.
+- A source row with an ID below the upper bound is backfilled late.
+- Source rows are updated/deleted while the job runs.
+- IDs are not assigned in commit order.
+- The query also filters by a mutable status.
 
-Với yêu cầu snapshot chính xác, cân nhắc chụp danh sách source ID và phiên bản vào **staging table**, dùng cơ chế consistent snapshot/CDC hoặc định nghĩa quy tắc phiên bản rõ. Cursor là giải pháp đọc tiếp, không tự tạo tính nhất quán thời gian cho nguồn dữ liệu động.
+For strict snapshot requirements, consider capturing the list of source IDs and versions into a **staging table**, using consistent snapshots/CDC, or defining explicit versioning rules. A cursor is a resumption mechanism, not an automatic point-in-time snapshot over a mutating source.
 
-## 7. Đọc tiếp bằng keyset cursor, không bằng OFFSET
+## 7. Resuming via keyset cursor, not OFFSET
 
-Truy vấn nguồn cho mỗi chunk:
+Source query per chunk:
 
 ```hql
 select c
@@ -365,9 +365,9 @@ where c.id > :lastCommittedId
 order by c.id
 ```
 
-Gắn `setMaxResults(chunkSize)` để chỉ lấy một đoạn.
+Attach `setMaxResults(chunkSize)` to fetch only one slice.
 
-Ví dụ:
+Example:
 
 ```java
 List<LegacyCustomer> source = em.createQuery(
@@ -386,11 +386,11 @@ List<LegacyCustomer> source = em.createQuery(
 .getResultList();
 ```
 
-Nếu cursor là 500, truy vấn lấy các source ID lớn hơn 500 (tối đa upper). Các khoảng ID bị thiếu không gây vấn đề: cursor lưu **ID cuối đã xử lý**, không lưu “số bản ghi đã xử lý”.
+If the cursor is 500, the query fetches source IDs greater than 500 (up to upper). Gaps in IDs cause no trouble: the cursor stores the **last processed ID**, not "count of records processed".
 
-### 7.1. Vì sao không dùng `OFFSET page * size`?
+### 7.1. Why not use `OFFSET page * size`?
 
-Giả sử đọc:
+Suppose reading:
 
 ```sql
 SELECT ...
@@ -399,7 +399,7 @@ ORDER BY id
 LIMIT 500 OFFSET 500;
 ```
 
-Nếu nguồn có hàng mới được chèn, xóa hoặc thay đổi thứ tự, các trang OFFSET có thể lặp hoặc bỏ sót. Offset lớn còn có thể làm database phải duyệt/bỏ qua nhiều hàng.
+If the source has rows inserted, deleted, or reordered, OFFSET pages can duplicate or skip rows. Large offsets also force the database to scan and discard many rows.
 
 Keyset:
 
@@ -409,17 +409,17 @@ ORDER BY id
 LIMIT :chunkSize
 ```
 
-thường ổn định hơn khi khóa sắp xếp **duy nhất và không đổi**, đồng thời có index phù hợp.
+is far more stable when the sort key is **unique and immutable**, backed by an appropriate index.
 
-### 7.2. Không dùng ID không ổn định làm cursor
+### 7.2. Do not use an unstable value as a cursor
 
-Các giá trị như `updatedAt` không đủ an toàn nếu record có thể đổi thời gian trong lúc job chạy. Nếu phải đọc theo timestamp, thường cần khóa tổng hợp:
+Values like `updatedAt` are unsafe if records can change timestamps while the job runs. If reading by timestamp is unavoidable, you generally need a composite key:
 
 ```text
 (lastTimestamp, lastId)
 ```
 
-với điều kiện:
+with condition:
 
 ```sql
 WHERE updated_at > :lastTime
@@ -427,11 +427,11 @@ WHERE updated_at > :lastTime
 ORDER BY updated_at, id
 ```
 
-Nhưng nếu `updated_at` vẫn thay đổi sau khi cursor đi qua, phải có protocol snapshot/CDC hoặc cơ chế tránh bỏ sót riêng. Thêm `id` chỉ giải quyết tie-break, không tự giải quyết biến động thứ tự của source.
+Yet if `updated_at` changes after the cursor has passed, a snapshot/CDC protocol or dedicated anti-skip mechanism is still needed. Adding `id` only breaks ties; it does not solve source order volatility.
 
-## 8. Transaction chunk hoàn chỉnh bằng Hibernate và Spring
+## 8. Complete chunk transaction with Hibernate and Spring
 
-Trong ứng dụng Spring Boot/JPA, có thể tạo worker xử lý **một chunk mỗi lần gọi**.
+In a Spring Boot/JPA application, you can create a worker that processes **one chunk per invocation**.
 
 ```java
 public record ChunkResult(
@@ -469,8 +469,8 @@ public class CustomerChunkWorker {
             );
         }
 
-        // Khóa job row để các worker không xử lý
-        // cùng khoảng cursor của một job.
+        // Lock job row so workers do not process
+        // the same cursor range of one job.
         ImportCheckpoint job = em.find(
             ImportCheckpoint.class,
             jobId,
@@ -532,18 +532,18 @@ public class CustomerChunkWorker {
             maxProcessedId = source.getId();
         }
 
-        // Cùng transaction với target INSERTs.
+        // Same transaction as target INSERTs.
         job.commitProgress(maxProcessedId, rows.size());
 
-        // Đồng bộ SQL, nhưng CHƯA commit.
+        // Synchronize SQL, NOT yet committed.
         em.flush();
 
-        // Giải phóng managed objects ở cuối chunk.
-        // Toàn bộ thay đổi cần ghi đã flush.
+        // Release managed objects at end of chunk.
+        // All changes to write have been flushed.
         em.clear();
 
-        // Spring transaction interceptor sẽ commit
-        // sau khi method hoàn tất bình thường.
+        // Spring transaction interceptor will commit
+        // after the method completes normally.
         return new ChunkResult(
             rows.size(), maxProcessedId, false
         );
@@ -551,9 +551,9 @@ public class CustomerChunkWorker {
 }
 ```
 
-### 8.1. Vì sao checkpoint được cập nhật trong cùng transaction?
+### 8.1. Why is the checkpoint updated in the same transaction?
 
-Nếu mọi INSERT đích và UPDATE checkpoint cùng sử dụng `EntityManager`/transaction/database connection do Spring quản lý, chúng là một transaction database:
+If all target INSERTs and the checkpoint UPDATE use the same Spring-managed `EntityManager`/transaction/database connection, they form one database transaction:
 
 ```text
 BEGIN
@@ -565,35 +565,35 @@ BEGIN
 COMMIT
 ```
 
-Nếu transaction rollback, các INSERT lẫn checkpoint update đều bị hủy. Nếu commit thành công, cả hai cùng bền vững.
+If the transaction rolls back, both the INSERTs and the checkpoint update are undone. If commit succeeds, both become durable together.
 
-### 8.2. Tại sao có `em.flush()`?
+### 8.2. Why is `em.flush()` here?
 
-`persist()` không có nghĩa mọi INSERT đã được gửi ngay. Hibernate có thể giữ thay đổi pending trong persistence context và gửi SQL tại flush. Explicit `flush()` giúp phát hiện một số lỗi trước khi kết thúc method, và có thể điều khiển thời điểm JDBC batching.
+`persist()` does not mean every INSERT was sent immediately. Hibernate can hold changes pending in the persistence context and send SQL at flush. Explicit `flush()` surfaces certain errors before the method exits and controls when JDBC batching fires.
 
-Nhưng **`flush()` không phải `commit()`**. Nếu sau flush transaction rollback, SQL đã gửi vẫn phải bị rollback theo semantics database transaction.
+However, **`flush()` is not `commit()`**. If the transaction rolls back after flush, the sent SQL must still roll back per database transaction semantics.
 
-### 8.3. Tại sao có `em.clear()`?
+### 8.3. Why is `em.clear()` here?
 
-`clear()` detach entity khỏi persistence context, tránh giữ tham chiếu/snapshot quá nhiều. Trong ví dụ, nó được gọi **sau** khi mọi INSERT và checkpoint update đã flush, nên không làm mất thay đổi pending.
+`clear()` detaches entities from the persistence context, avoiding holding too many references/snapshots. Here it is called **after** all INSERTs and the checkpoint update have been flushed, so no pending changes are lost.
 
-Nếu gọi `clear()` trước khi flush, thay đổi chưa đồng bộ có thể bị bỏ khỏi persistence context, và checkpoint có thể bị detach khiến phần cập nhật sau đó không được ghi. Cần kiểm soát thứ tự.
+Calling `clear()` before flush discards unsynchronized changes and can detach the checkpoint so subsequent updates are not saved. Always control the order.
 
-Với chunk nhỏ và transaction kết thúc ngay sau method, `clear()` không phải lúc nào cũng cần; nó minh họa lifecycle quản lý memory. Nếu flush/clear nhiều lần trong cùng chunk, phải tính tới việc checkpoint bị detach và nguồn entity lazy có thể không dùng được sau clear.
+With small chunks where the transaction ends right after the method, `clear()` is not always required; it illustrates memory-management lifecycle. If flushing/clearing multiple times inside one chunk, account for the checkpoint becoming detached and lazy source entities becoming unusable after clear.
 
-### 8.4. Điều gì xảy ra sau khi method return?
+### 8.4. What happens after the method returns?
 
-Trong Spring proxy transaction bình thường, advice `@Transactional` sẽ thực hiện commit sau khi method target kết thúc thành công và trước khi **caller nhận kết quả hoàn chỉnh**. Nếu commit thất bại, caller thường nhận exception thay vì một thành công chắc chắn.
+Under standard Spring proxy transactions, the `@Transactional` advice commits after the target method returns normally and **before the caller receives the completed result**. If commit fails, the caller typically receives an exception instead of a false success.
 
-Không gọi log “chunk committed” ngay **bên trong** method trước khi commit thực sự xảy ra. Ở trong method, trạng thái đúng nhất là “đã flush/chuẩn bị commit”.
+Do not log "chunk committed" **inside** the method before commit actually occurs. Inside the method, the accurate state is "flushed/ready to commit".
 
-### 8.5. Vì sao không có một transaction bao toàn bộ vòng lặp?
+### 8.5. Why is there no single transaction wrapping the entire loop?
 
-Worker chỉ xử lý **một** chunk. Một runner khác gọi lại method nhiều lần. Mỗi lời gọi có transaction độc lập, giúp checkpoint có ý nghĩa sau từng chunk.
+The worker processes **one** chunk. Another runner invokes the method repeatedly. Each invocation gets an independent transaction, making checkpoints meaningful after each chunk.
 
-## 9. Orchestrator nằm ngoài transaction
+## 9. Orchestrator sits outside the transaction
 
-Một runner có thể thực hiện các chunk liên tiếp:
+A runner can execute sequential chunks:
 
 ```java
 @Component
@@ -605,7 +605,7 @@ public class ImportRunner {
         this.worker = worker;
     }
 
-    // KHÔNG đặt @Transactional trên method này.
+    // DO NOT place @Transactional on this method.
     public void run(String jobId) {
         while (true) {
             ChunkResult result =
@@ -624,11 +624,11 @@ public class ImportRunner {
 }
 ```
 
-Ở đây `ImportRunner` và `CustomerChunkWorker` là hai Spring beans khác nhau. Lời gọi `worker.processChunk(...)` đi qua transaction proxy để mở và commit transaction cho từng chunk.
+Here `ImportRunner` and `CustomerChunkWorker` are two distinct Spring beans. Calls to `worker.processChunk(...)` pass through the transaction proxy to open and commit a transaction per chunk.
 
-### 9.1. Pitfall: self-invocation làm `@Transactional` không có hiệu lực như mong muốn
+### 9.1. Pitfall: self-invocation prevents `@Transactional` from working as intended
 
-Sai kỳ vọng:
+False expectation:
 
 ```java
 @Service
@@ -636,7 +636,7 @@ public class ImportService {
 
     public void run(String jobId) {
         while (...) {
-            processChunk(jobId); // Lời gọi nội bộ this.processChunk.
+            processChunk(jobId); // Internal call this.processChunk.
         }
     }
 
@@ -647,25 +647,25 @@ public class ImportService {
 }
 ```
 
-Trong cấu hình Spring AOP proxy thông thường, lời gọi nội bộ cùng bean có thể **bỏ qua proxy**, khiến annotation ở method được gọi không tạo transaction mới như người viết kỳ vọng.
+In typical Spring AOP proxy configurations, internal calls within the same bean **bypass the proxy**, causing the annotation on the called method not to start a new transaction as intended.
 
-Hãy gọi qua bean khác, dùng `TransactionTemplate` hoặc thiết kế transaction boundary chủ động theo framework thay vì dựa vào self-invocation.
+Call across a separate bean, use `TransactionTemplate`, or design explicit transaction boundaries per framework rather than relying on self-invocation.
 
-### 9.2. Pitfall: transaction của runner bao trùm chunk
+### 9.2. Pitfall: runner transaction wraps the chunks
 
-Nếu runner đã nằm trong `@Transactional`, method chunk với propagation mặc định `REQUIRED` có thể **join transaction bên ngoài** thay vì tạo transaction mới. Khi đó 100 chunk có thể vẫn chỉ commit một lần, checkpoint không được lưu bền vững sau từng chunk.
+If the runner itself is inside `@Transactional`, a chunk method with default `REQUIRED` propagation **joins the outer transaction** instead of starting a new one. Then 100 chunks still commit only once, and checkpoints are not durably persisted after each chunk.
 
-Các lựa chọn:
+Options:
 
-- Runner không có transaction; worker `@Transactional` thông thường.
-- Nếu phải gọi từ context có transaction, cân nhắc `Propagation.REQUIRES_NEW` ở một bean được gọi qua proxy, cùng đánh giá connection pool và semantics.
-- Dùng `TransactionTemplate` để đánh dấu ranh giới mỗi chunk rõ ràng.
+- Runner has no transaction; worker uses regular `@Transactional`.
+- If called from an existing transactional context, consider `Propagation.REQUIRES_NEW` on a proxied bean, while evaluating connection pool and semantic impacts.
+- Use `TransactionTemplate` to demarcate each chunk boundary explicitly.
 
-Không đặt `REQUIRES_NEW` ở khắp nơi mà không hiểu chi phí connection/lock và cách transaction bên ngoài vẫn tồn tại.
+Do not scatter `REQUIRES_NEW` everywhere without understanding connection/lock costs and how the outer transaction remains active.
 
-## 10. Spring `TransactionTemplate`: ranh giới rõ bằng mã
+## 10. Spring `TransactionTemplate`: explicit boundaries in code
 
-Nếu không muốn phụ thuộc vào AOP method boundary, có thể chủ động chia transaction:
+If you prefer not to rely on AOP method boundaries, split transactions programmatically:
 
 ```java
 @Service
@@ -696,13 +696,13 @@ public class ImportCoordinator {
 }
 ```
 
-Trong ví dụ ý tưởng, `ChunkProcessor.processOneChunk` phải sử dụng persistence context do transaction manager hiện tại quản lý và không tự khởi tạo transaction xung đột. `TransactionTemplate` mặc định có propagation `REQUIRED`; nếu gọi từ transaction bên ngoài, nó cũng có thể join transaction đó. Cần đảm bảo runner không giữ outer transaction hoặc cấu hình propagation phù hợp.
+In this conceptual example, `ChunkProcessor.processOneChunk` must use the persistence context managed by the active transaction manager without starting conflicting transactions. `TransactionTemplate` defaults to `REQUIRED` propagation; if called from an outer transaction, it also joins it. Ensure the runner holds no outer transaction or configure propagation accordingly.
 
-Điểm quan trọng không phải “annotation hay template tốt hơn”; mà là **mỗi chunk thực sự commit riêng**.
+The core point is not "annotations vs template"; it is that **each chunk genuinely commits independently**.
 
-## 11. JDBC batching trong mỗi chunk
+## 11. JDBC batching inside each chunk
 
-Cấu hình Hibernate điển hình:
+Typical Hibernate configuration:
 
 ```properties
 hibernate.jdbc.batch_size=50
@@ -710,7 +710,7 @@ hibernate.order_inserts=true
 hibernate.order_updates=true
 ```
 
-Trong Spring Boot:
+In Spring Boot:
 
 ```properties
 spring.jpa.properties.hibernate.jdbc.batch_size=50
@@ -718,11 +718,11 @@ spring.jpa.properties.hibernate.order_inserts=true
 spring.jpa.properties.hibernate.order_updates=true
 ```
 
-Batching có thể gom các INSERT/UPDATE có SQL shape tương thích để giảm round-trip. Số statement/batch thực tế phụ thuộc mapping, driver, flush order và ID generation strategy.
+Batching groups INSERTs/UPDATEs with compatible SQL shapes to reduce round trips. Actual statements/batches depend on mappings, driver, flush order, and ID generation strategy.
 
-### 11.1. IDENTITY có thể hạn chế insert batching
+### 11.1. IDENTITY can restrict insert batching
 
-Nếu entity dùng:
+If an entity uses:
 
 ```java
 @Id
@@ -730,34 +730,34 @@ Nếu entity dùng:
 private Long id;
 ```
 
-Hibernate thường cần INSERT để biết identity do database cấp và có thể không batch INSERT cho entity đó theo cách mong muốn. Với workload cần insert batching, cân nhắc SEQUENCE với allocation/optimizer phù hợp (nếu DBMS hỗ trợ) hoặc khóa định danh được cấp từ nguồn như trong ví dụ.
+Hibernate generally needs to INSERT to obtain the database-assigned identity and may not batch INSERTs for that entity as desired. For workloads needing insert batching, consider SEQUENCE with appropriate allocation/optimizer (if supported by DBMS) or source-assigned keys as in the example.
 
-Không đổi chiến lược ID chỉ để benchmark nhanh hơn nếu nó vi phạm thiết kế khóa hoặc portability. Hãy đo trên DBMS/driver thực tế.
+Do not change an ID strategy purely for faster benchmarks if it breaks key design or portability. Measure on the actual DBMS/driver.
 
-### 11.2. Batch size khác transaction size
+### 11.2. Batch size differs from transaction size
 
-`hibernate.jdbc.batch_size=50` không có nghĩa cứ 50 record database commit một lần. Commit do transaction manager quyết định.
+`hibernate.jdbc.batch_size=50` does not mean the database commits every 50 records. Commit is governed by the transaction manager.
 
 ```text
 Transaction chunk: 500 records
 JDBC batch:         up to 50 statements
-Flush:              cuối chunk
-Commit:             1 lần sau khi chunk hoàn tất
+Flush:              end of chunk
+Commit:             once after chunk finishes
 ```
 
-JDBC driver có thể xử lý batch không chính xác theo chia 50/50 hoặc có statement khác chen vào. Đừng viết logic correctness phụ thuộc số lần `executeBatch`.
+The JDBC driver may execute batches unevenly or other statements may interleave. Never write correctness logic depending on `executeBatch` counts.
 
-### 11.3. Batching với optimistic version
+### 11.3. Batching with optimistic versioning
 
-Khi batch UPDATE entity có `@Version`, Hibernate vẫn cần xác định rows affected để phát hiện stale update. Driver/DBMS có thể trả batch update counts khác nhau; behavior và một số setting legacy thay đổi theo Hibernate version.
+When batching UPDATEs on `@Version` entities, Hibernate still needs affected row counts to detect stale updates. Drivers/DBMSs can return varying batch update counts; behavior and certain legacy settings change across Hibernate versions.
 
-Nên kiểm tra optimistic locking bằng integration test trên DBMS/driver đang dùng, đặc biệt sau nâng Hibernate. Không tắt version check chỉ để tăng throughput.
+Test optimistic locking with integration tests on your actual DBMS/driver, especially after upgrading Hibernate. Never disable version checks just for throughput.
 
-## 12. Flush/clear định kỳ trong chunk lớn
+## 12. Periodic flush/clear inside large chunks
 
-Nếu chunk cần xử lý 5.000–10.000 records nhưng không muốn giữ tất cả managed entities, có thể flush/clear theo nhịp nhỏ hơn. Nhưng phải quản lý checkpoint và entity references cẩn thận.
+If a chunk must process 5,000–10,000 records without holding all managed entities, you can flush/clear on a smaller cadence. However, manage the checkpoint and entity references carefully.
 
-Mẫu ý tưởng:
+Conceptual pattern:
 
 ```java
 int flushedSinceLastClear = 0;
@@ -773,87 +773,87 @@ for (LegacyCustomer source : sources) {
     }
 }
 
-// Flush những thay đổi còn pending.
+// Flush remaining pending changes.
 entityManager.flush();
 ```
 
-**Không copy nguyên ví dụ này vào method đang giữ managed checkpoint rồi tiếp tục sửa checkpoint mà không reload/reattach**, vì `clear()` detach cả checkpoint và source entities. Có thể:
+**Do not copy this snippet verbatim into a method holding a managed checkpoint and then mutate the checkpoint without reloading/reattaching**, because `clear()` detaches both the checkpoint and source entities. You can:
 
-- Dùng chunk transaction nhỏ để không cần clear giữa vòng lặp.
-- Chỉ xử lý scalar/DTO nguồn đã đọc thay vì entity lazy.
-- Sau khi clear, load lại checkpoint theo ID trong cùng transaction rồi cập nhật cuối chunk.
-- Tổ chức persistence context và các object đang managed theo ranh giới flush.
+- Use smaller transaction chunks so mid-loop clearing is unnecessary.
+- Process only pre-read scalar/DTO source records rather than lazy entities.
+- After clear, reload the checkpoint by ID in the same transaction and update it at the end of the chunk.
+- Align persistence context and managed objects with flush boundaries.
 
-Một lần `flush()` giữa chunk không tạo checkpoint trung gian đã commit. Nếu exception xảy ra sau đó, **toàn bộ transaction chunk rollback**, kể cả các SQL đã flush trước đó.
+A mid-chunk `flush()` does not create a committed intermediate checkpoint. If an exception happens later, **the entire chunk transaction rolls back**, including SQL already flushed earlier.
 
-## 13. Checkpoint nên lưu những trường gì?
+## 13. What fields should a checkpoint store?
 
-Một bảng checkpoint tối thiểu nên có:
+A minimal checkpoint table should include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `job_id` | Danh tính duy nhất của lượt chạy |
+| `job_id` | Unique identity of the run |
 | `status` | `RUNNING`, `PAUSED`, `FAILED`, `COMPLETED` |
-| `last_committed_id` | Cursor nguồn đã được commit thành công |
-| `upper_bound_id` | Giới hạn nguồn của lượt chạy |
-| `processed_count` | Số record đã được ghi thành công theo protocol |
-| `version` | Phát hiện cập nhật checkpoint cạnh tranh |
+| `last_committed_id` | Source cursor durably committed |
+| `upper_bound_id` | Source limit for this run |
+| `processed_count` | Number of records successfully written per protocol |
+| `version` | Detects concurrent checkpoint updates |
 
-Trong sản phẩm thật có thể bổ sung:
+In real products, you can also add:
 
 - `started_at`, `updated_at`, `completed_at`.
 - `last_error_code`, `last_error_at`.
-- `attempt_count` và `retry_after_at`.
-- `worker_id` hoặc `lease_owner`.
+- `attempt_count` and `retry_after_at`.
+- `worker_id` or `lease_owner`.
 - `heartbeat_at`, `lease_expires_at`.
 - `source_snapshot_id`/`schema_version`/`transform_version`.
-- `failed_count`, `skipped_count` và reason audit.
+- `failed_count`, `skipped_count`, and audit reason.
 
-Không đưa toàn bộ stack trace lớn vào một cột checkpoint. Log/trace có thể lưu chi tiết, checkpoint chỉ cần metadata đủ cho điều phối và phục hồi.
+Do not dump huge full stack traces into a checkpoint column. Logs/traces can hold details; the checkpoint only needs metadata sufficient for coordination and recovery.
 
-### 13.1. Cursor là vị trí, count là số lượng
+### 13.1. Cursor is position, count is quantity
 
-Nếu source ID là:
+If source IDs are:
 
 ```text
 10, 20, 21, 100, 150
 ```
 
-sau ba record, cursor phải là `21`, không phải `3`. `processed_count=3` chỉ dùng thống kê; khi resume, truy vấn `WHERE id > 21`.
+after three records, the cursor must be `21`, not `3`. `processed_count=3` is only for stats; on resume, query `WHERE id > 21`.
 
-Không dùng `processed_count` làm OFFSET để tiếp tục trên tập nguồn đang biến đổi.
+Never use `processed_count` as an OFFSET to resume on a changing source.
 
-## 14. Ma trận lỗi và trạng thái cần có sau recovery
+## 14. Failure matrix and expected state after recovery
 
-| Thời điểm lỗi | Target writes | Checkpoint đã commit | Hành động khi chạy lại |
+| Failure point | Target writes | Committed checkpoint | Action on rerun |
 |---|---|---|---|
-| Trước khi bắt đầu chunk | Chưa có | Cursor cũ | Chạy chunk bình thường |
-| Sau khi đọc source, trước persist | Không có write bền vững | Cursor cũ | Đọc lại chunk |
-| Giữa vòng persist nhưng trước commit | Rollback cùng transaction | Cursor cũ | Retry nguyên chunk |
-| Sau `flush()` nhưng trước commit | SQL đã gửi nhưng rollback nếu TX lỗi | Cursor cũ | Retry nguyên chunk |
-| Trong `commit()`, client mất kết nối | **Không chắc** commit hay rollback | **Phải đọc lại từ DB** | Reload checkpoint, không đoán |
-| Commit thành công, trước khi runner nhận ACK | Writes và checkpoint đều đã commit | Cursor mới | Đọc checkpoint mới và tiếp tục |
-| Sau khi hoàn tất, process crash | Dữ liệu đã commit | `COMPLETED` | Không chạy lại job như job mới |
+| Before chunk starts | None | Old cursor | Run chunk normally |
+| After reading source, before persist | No durable writes | Old cursor | Re-read chunk |
+| Mid-persist loop before commit | Rolled back with transaction | Old cursor | Retry entire chunk |
+| After `flush()` before commit | SQL sent, rolled back on TX failure | Old cursor | Retry entire chunk |
+| During `commit()`, client loses connection | **Uncertain** commit or rollback | **Must re-read from DB** | Reload checkpoint, never guess |
+| Commit succeeded before runner gets ACK | Both writes and checkpoint committed | New cursor | Read new checkpoint and continue |
+| After completion, process crashes | Data committed | `COMPLETED` | Do not rerun job as a new job |
 
-Với cùng database transaction, commit của target và checkpoint có tính nguyên tử. Khi client không biết outcome, đọc trạng thái được lưu bền vững từ database thay vì tăng cursor bằng biến local.
+With the same database transaction, committing target and checkpoint is atomic. When the client does not know the outcome, read durable state from the database instead of incrementing a cursor in a local variable.
 
-### 14.1. Đừng tăng cursor trong RAM rồi coi là thành công
+### 14.1. Do not increment the cursor in RAM and treat it as success
 
-Sai:
+Wrong:
 
 ```java
 lastProcessedId = source.getId();
 entityManager.persist(target);
-// Vòng lặp hoàn tất rồi gửi message "done" trước commit.
+// Loop finishes then sends "done" message before commit.
 ```
 
-`lastProcessedId` trong Java chỉ là trạng thái tạm. Nó không chứng minh database đã commit. Khi process chết, biến mất; khi commit thất bại, giá trị đó không còn đúng.
+`lastProcessedId` in Java is only transient state. It does not prove the database committed. If the process dies, it vanishes; if commit fails, that value is wrong.
 
-Checkpoint phải được lưu và xác nhận **trong transaction của dữ liệu đích**.
+Checkpoints must be saved and confirmed **inside the target data's transaction**.
 
-## 15. Retry phải bắt đầu ở ranh giới transaction mới
+## 15. Retries must start at a fresh transaction boundary
 
-Sau một lỗi database, transaction hiện tại có thể đã bị đánh dấu rollback-only. Không nên bắt exception trong cùng `@Transactional` rồi tiếp tục persist các record còn lại như chưa có gì xảy ra.
+After a database error, the current transaction may already be marked rollback-only. Do not catch an exception inside the same `@Transactional` method and continue persisting remaining records as if nothing happened.
 
 Anti-pattern:
 
@@ -865,62 +865,62 @@ public void writeChunk(List<Item> items) {
             entityManager.persist(convert(item));
             entityManager.flush();
         } catch (PersistenceException ex) {
-            // Bỏ qua rồi tiếp tục: rất nguy hiểm.
+            // Ignore and continue: very dangerous.
         }
     }
 }
 ```
 
-Sau lỗi constraint/JDBC, trạng thái Hibernate Session và transaction có thể không còn phù hợp để dùng tiếp. Đặc biệt, flush exception không nên được xử lý như một cảnh báo đơn giản để “cố ghi phần còn lại”.
+After a constraint/JDBC failure, the Hibernate Session and transaction state may no longer be safe to continue using. In particular, flush exceptions must not be treated as a minor warning to "keep writing the rest".
 
-### 15.1. Mô hình retry an toàn
+### 15.1. Safe retry pattern
 
-1. Cho chunk transaction hiện tại rollback.
-2. Để exception thoát ra ngoài transactional boundary.
-3. Phân loại lỗi ở runner.
-4. Nếu retryable, backoff **ngoài** transaction.
-5. Mở transaction mới.
-6. Đọc lại checkpoint đã commit.
-7. Query lại source sau cursor.
-8. Ghi lại chunk.
+1. Let the current chunk transaction roll back.
+2. Let the exception exit the transactional boundary.
+3. Classify the error in the runner.
+4. If retryable, back off **outside** the transaction.
+5. Open a new transaction.
+6. Re-read the committed checkpoint.
+7. Re-query source after the cursor.
+8. Rewrite the chunk.
 
-Không reuse `EntityManager`/Session đã lỗi hoặc `Predicate`/managed object của transaction cũ cho lần retry mới.
+Never reuse a failed `EntityManager`/Session or `Predicate`/managed objects from an old transaction in a new retry.
 
-## 16. Phân loại lỗi transient và permanent
+## 16. Classifying transient vs. permanent errors
 
-Một retry policy thực tế cần phân biệt:
+A practical retry policy must distinguish:
 
-**Lỗi có thể tạm thời:**
+**Likely transient errors:**
 
-- Deadlock victim hoặc serialization failure.
-- Lock timeout do cạnh tranh.
-- Mất kết nối tạm thời.
-- Database failover ngắn.
-- Một số lỗi tài nguyên có thể phục hồi.
+- Deadlock victim or serialization failure.
+- Lock timeout from contention.
+- Temporary connection drop.
+- Brief database failover.
+- Certain recoverable resource errors.
 
-**Lỗi thường không tự hết khi retry cùng dữ liệu:**
+**Errors unlikely to self-heal by retrying identical data:**
 
-- Unique constraint vì source/target mapping sai.
-- NOT NULL/foreign-key violation do dữ liệu hỏng.
-- Giá trị vượt cột `VARCHAR` hoặc numeric overflow.
-- Bug trong hàm chuyển đổi.
+- Unique constraint from broken source/target mapping.
+- NOT NULL/foreign-key violation from corrupt data.
+- Value exceeding `VARCHAR` length or numeric overflow.
+- Bug in transformation logic.
 - SQL syntax error.
-- Thiếu bảng/cột hoặc migration chưa chạy.
-- Một source record vi phạm business rule.
+- Missing table/column or unrun migration.
+- A source record violating a business rule.
 
-Không retry vô hạn mọi `RuntimeException`.
+Never retry every `RuntimeException` indefinitely.
 
-### 16.1. SQLState và vendor code chỉ là gợi ý
+### 16.1. SQLState and vendor codes are only hints
 
-SQLException có `SQLState` và vendor-specific error code. Chúng hữu ích để nhận biết deadlock, serialization failure hoặc connection problem, nhưng không có một classifier portable hoàn hảo cho mọi DBMS/driver.
+`SQLException` provides `SQLState` and vendor-specific error codes. They help identify deadlocks, serialization failures, or connection issues, yet there is no single portable classifier perfect across all DBMSs/drivers.
 
-Ví dụ SQLState class `40` thường liên quan transaction rollback, `08` liên quan connection exception theo phân loại SQLState. Tuy nhiên, cần kiểm tra vendor error code và exception translation của framework; **không retry tự động mọi lỗi có prefix đó mà chưa hiểu idempotency**.
+For example, SQLState class `40` typically relates to transaction rollback and `08` to connection exceptions per SQLState standards. However, check vendor error codes and framework exception translation; **do not auto-retry every error with that prefix without understanding idempotency**.
 
-Một service có thể dùng Spring `DataAccessException` hierarchy hoặc Retry library, nhưng cần test policy với driver thật.
+A service can leverage Spring's `DataAccessException` hierarchy or a retry library, yet the policy must be tested with the real driver.
 
-## 17. Bounded retry và exponential backoff
+## 17. Bounded retries and exponential backoff
 
-Pseudo-code runner với retry:
+Runner pseudo-code with retries:
 
 ```java
 int maxRetries = 5;
@@ -931,7 +931,7 @@ while (true) {
         ChunkResult result =
             chunkWorker.processChunk(jobId, 500);
 
-        failures = 0; // Chunk này đã commit.
+        failures = 0; // This chunk committed.
 
         if (result.finished()) {
             break;
@@ -947,77 +947,77 @@ while (true) {
         Duration delay =
             retryPolicy.backoffWithJitter(failures);
 
-        sleeper.sleep(delay); // Ở NGOÀI transaction.
+        sleeper.sleep(delay); // OUTSIDE transaction.
     }
 }
 ```
 
-`retryPolicy` và `sleeper` là những thành phần ứng dụng cần triển khai; ví dụ diễn đạt luồng xử lý, không phải API có sẵn của Hibernate.
+`retryPolicy` and `sleeper` are application components to implement; the example illustrates control flow, not built-in Hibernate APIs.
 
-Nên dùng:
+Include:
 
-- Số lần retry tối đa.
-- Exponential backoff có giới hạn.
-- Jitter để các worker không cùng retry một lúc.
-- Timeout toàn job hoặc từng chunk.
+- Maximum retry count.
+- Capped exponential backoff.
+- Jitter so workers do not retry in lockstep.
+- Total job or per-chunk timeouts.
 - Cancellation/PAUSED state.
-- Metrics cho retry và lỗi.
+- Metrics for retries and failures.
 
-**Không sleep khi đang giữ transaction và database lock**, nếu có thể tránh.
+**Do not sleep while holding a transaction and database locks**, whenever avoidable.
 
-### 17.1. Vì sao đặt `failures = 0` sau chunk thành công?
+### 17.1. Why reset `failures = 0` after a successful chunk?
 
-Retry count cần gắn với một chunk/lỗi liên tiếp. Một job kéo dài có thể thỉnh thoảng gặp transient failure; không nên cộng dồn mọi lỗi lịch sử để khiến retry thứ năm ở cuối job bị từ chối vô lý.
+Retry count should apply to a single chunk/consecutive failure streak. A long job may hit occasional transient failures; historical errors should not accumulate to unjustly reject the fifth retry near the end of the job.
 
-Ngoài ra, nếu cùng chunk liên tục lỗi permanent, classifier phải dừng sớm thay vì để runner xử lý vòng lặp vô hạn.
+Conversely, if the same chunk fails permanently repeatedly, the classifier must stop early rather than letting the runner spin endlessly.
 
-## 18. “Commit outcome unknown”: tình huống cần idempotency
+## 18. "Commit outcome unknown": when idempotency is mandatory
 
-Giả sử ứng dụng gọi `commit()`, database commit thành công nhưng network đứt trước khi client nhận phản hồi.
+Suppose the application calls `commit()`, the database commits, yet the network drops before the client receives the response.
 
-Client thấy exception. Điều nguy hiểm là không biết có nên ghi lại chunk không.
+The client sees an exception. The danger is not knowing whether to rewrite the chunk.
 
-Với **target và checkpoint trong cùng transaction**, có thể giải quyết như sau:
+With **target and checkpoint in the same transaction**, you can resolve this as follows:
 
-1. Bỏ Session/connection bị lỗi.
-2. Mở transaction/session mới.
-3. Đọc `ImportCheckpoint` từ primary database với policy nhất quán.
-4. Nếu cursor đã tiến, nghĩa là checkpoint + target đã cùng commit.
-5. Nếu cursor chưa tiến, chunk chưa được xác nhận; retry từ cursor cũ.
-6. Nếu trạng thái database không thể xác minh, giữ job ở trạng thái cần điều tra thay vì ghi mù.
+1. Discard the failed Session/connection.
+2. Open a new transaction/session.
+3. Read `ImportCheckpoint` from the primary database with a consistent read policy.
+4. If the cursor advanced, both checkpoint and target committed together.
+5. If the cursor did not advance, the chunk was not confirmed; retry from the old cursor.
+6. If database state cannot be verified, hold the job for investigation rather than writing blindly.
 
-Nếu database có replica lag, tránh quyết định commit outcome chỉ từ replica có thể đang chậm. Đọc nguồn nhất quán phù hợp, thường là primary hoặc cơ chế read-your-writes đáng tin cậy.
+If the database has read replica lag, avoid judging commit outcome solely from a lagging replica. Read from an appropriately consistent source, usually the primary or reliable read-your-writes routing.
 
-### 18.1. Không dựa vào response của worker như checkpoint duy nhất
+### 18.1. Do not rely on worker response as the sole checkpoint
 
-Nếu message queue/HTTP runner không nhận được ACK, nó có thể gửi yêu cầu lại. Checkpoint bền vững và idempotent target key phải là cơ chế tự bảo vệ, không chỉ một biến `processed=true` ở caller.
+If a message queue/HTTP runner misses an ACK, it may redeliver the request. Durable checkpoints and idempotent target keys must be the self-protection mechanism, not merely a `processed=true` variable at the caller.
 
-## 19. Idempotency: lặp lại không tạo thêm hiệu ứng
+## 19. Idempotency: repeating without extra side effects
 
-Một phép xử lý là idempotent nếu lặp cùng input có cùng tác động nghiệp vụ như thực hiện một lần.
+An operation is idempotent if repeating the same input yields the same business effect as running it once.
 
-Trong ví dụ:
+In the example:
 
 ```sql
 normalized_customer.source_id BIGINT PRIMARY KEY
 ```
 
-Một source ID chỉ có một target row. Nhưng **unique constraint không tự biến `persist()` lặp lại thành thành công**: INSERT lần hai thường ném duplicate-key exception và rollback chunk. Nó ngăn dữ liệu trùng chứ chưa bảo đảm rerun suôn sẻ.
+One source ID maps to one target row. Yet a **unique constraint does not automatically turn a repeated `persist()` into success**: a second INSERT usually throws a duplicate-key exception and rolls back the chunk. It prevents duplicate data, but does not ensure smooth replays.
 
-Có những lựa chọn:
+Options:
 
-### 19.1. Dựa vào atomic checkpoint cho cùng job
+### 19.1. Rely on atomic checkpoints for the same job
 
-Nếu mỗi chunk commit target + cursor cùng transaction, khi retry **cùng job ID** sau lỗi không rõ outcome, runner đọc checkpoint mới rồi không gửi lại chunk đã commit. Trong luồng chuẩn, không gặp duplicate INSERT do replay.
+If each chunk commits target + cursor in the same transaction, retrying **the same job ID** after an uncertain outcome reads the updated checkpoint and skips resending the already-committed chunk. In the standard flow, no duplicate INSERTs occur during replay.
 
-Đây là thiết kế đơn giản nhất khi nguồn/đích/checkpoint cùng database và chỉ một writer hợp lệ cho job.
+This is the simplest design when source/target/checkpoint share a database and only one valid writer owns the job.
 
-### 19.2. Dùng upsert theo khóa nghiệp vụ
+### 19.2. Use upsert by business key
 
-Nếu job có thể chạy lại từ đầu hoặc nhiều job trùng phạm vi, dùng thao tác ghi theo khóa ổn định:
+If a job may rerun from the beginning or multiple jobs overlap in scope, write using a stable key:
 
 ```sql
--- Ví dụ PostgreSQL; không portable nguyên văn.
+-- PostgreSQL example; not portable verbatim.
 INSERT INTO normalized_customer (
     source_id, display_name, email
 )
@@ -1028,13 +1028,13 @@ DO UPDATE SET
     email = EXCLUDED.email;
 ```
 
-Upsert làm operation có tính lặp lại hơn **nếu** mapping deterministic, không có side effect ẩn và semantics update là điều ứng dụng mong muốn.
+Upsert makes the operation more repeatable **if** mapping is deterministic, there are no hidden side effects, and update semantics match application intent.
 
-MySQL, SQL Server, Oracle và DBMS khác có cú pháp/edge cases riêng. Không dán `ON CONFLICT` vào HQL/JPA rồi giả định Hibernate tự chuẩn hóa trên mọi DBMS.
+MySQL, SQL Server, Oracle, and other DBMSs have their own syntax/edge cases. Do not paste `ON CONFLICT` into HQL/JPA assuming Hibernate standardizes it across every DBMS.
 
-### 19.3. Dùng bảng dedup/processed ledger
+### 19.3. Use a dedup/processed ledger table
 
-Có thể lưu:
+You can store:
 
 ```sql
 CREATE TABLE processed_record (
@@ -1045,9 +1045,9 @@ CREATE TABLE processed_record (
 );
 ```
 
-Ledger hữu ích khi mỗi record có trạng thái riêng hoặc khi chunk chứa các item đã được xử lý theo một giao thức at-least-once. Nhưng ledger phải được cập nhật nguyên tử với target effect hoặc có quy tắc bù trừ/outbox; một bảng “đã xử lý” commit riêng không tự bảo đảm đúng.
+A ledger helps when each record has independent status or when a chunk contains items already processed under an at-least-once protocol. However, the ledger must update atomically with the target effect or pair with compensation/outbox rules; a separately committed "processed" table does not guarantee correctness.
 
-### 19.4. Không dùng `find()` trước mỗi INSERT chỉ vì sợ trùng
+### 19.4. Do not run `find()` before every INSERT just out of fear of duplicates
 
 ```java
 if (em.find(NormalizedCustomer.class, sourceId) == null) {
@@ -1055,18 +1055,18 @@ if (em.find(NormalizedCustomer.class, sourceId) == null) {
 }
 ```
 
-Cách này có thể thêm N lần SELECT, tạo race giữa check và insert, và giảm throughput. Chỉ dùng khi semantics và workload phù hợp; uniqueness/upsert/atomic checkpoint thường là lựa chọn dễ chứng minh hơn.
+This adds N extra SELECTs, leaves a race between check and insert, and hurts throughput. Use only when semantics and workload warrant it; uniqueness/upsert/atomic checkpoints are usually easier to prove.
 
-## 20. Idempotency với update và delete
+## 20. Idempotency with updates and deletes
 
-Batch job không chỉ INSERT. Khi UPDATE, cần hỏi:
+Batch jobs do not only INSERT. For UPDATEs, ask:
 
-- Update là **gán một trạng thái cố định** hay **tăng/giảm một giá trị**?
-- Nếu chạy lại, kết quả có thay đổi lần nữa không?
-- Có trigger hoặc audit ghi thêm event không?
-- Có optimistic version guard không?
+- Does the update **assign a fixed state** or **increment/decrement a value**?
+- If rerun, will the result change a second time?
+- Are there triggers or audits logging extra events?
+- Is there an optimistic version guard?
 
-Ví dụ tương đối idempotent:
+Relatively idempotent example:
 
 ```sql
 UPDATE purchase_order
@@ -1075,9 +1075,9 @@ WHERE id = :id
   AND status = 'CANCELLED';
 ```
 
-Sau lần đầu, bản ghi không còn CANCELLED, lần chạy lại có thể ảnh hưởng 0 hàng. Nhưng audit trigger hoặc business event có thể làm semantics tổng thể phức tạp hơn.
+After the first pass, the record is no longer CANCELLED, so a rerun affects 0 rows. Audit triggers or business events, however, can complicate overall semantics.
 
-Ví dụ **không idempotent**:
+**Non-idempotent** example:
 
 ```sql
 UPDATE account
@@ -1085,13 +1085,13 @@ SET balance = balance + 100
 WHERE id = :id;
 ```
 
-Chạy hai lần làm tăng 200. Muốn bảo đảm chỉ cộng một lần, cần idempotency key/ledger giao dịch hoặc protocol riêng. Không thể dựa vào checkpoint đơn giản nếu side effect commit tách rời.
+Running twice adds 200. To guarantee adding only once, an idempotency key/transaction ledger or dedicated protocol is needed. You cannot rely on simple checkpoints if side effects commit separately.
 
-DELETE cũng cần xét foreign key, soft delete, audit và cascade. Chạy lại DELETE có thể ảnh hưởng 0 hàng nhưng vẫn cần phân biệt “đã xóa đúng” với “ID không tồn tại từ đầu”.
+DELETEs also require checking foreign keys, soft deletes, auditing, and cascades. Rerunning DELETE may affect 0 rows, yet you must still distinguish "already deleted properly" from "ID never existed".
 
-## 21. Khi checkpoint và target ở hai hệ thống
+## 21. When checkpoint and target reside in two systems
 
-Một trường hợp thường gặp:
+A common scenario:
 
 ```text
 Source:     Kafka / S3 / REST API / DB A
@@ -1099,51 +1099,51 @@ Target:     DB B
 Checkpoint: Redis / file / DB C
 ```
 
-Không có một local database transaction duy nhất bao trùm toàn bộ các hệ thống. Khi đó:
+No single local database transaction spans all systems. Then:
 
-- Commit target rồi update checkpoint có thể crash ở giữa.
-- Update checkpoint rồi commit target có thể làm bỏ sót dữ liệu.
-- Ghi file checkpoint bằng local filesystem không đồng nghĩa atomic với database commit.
-- Publish message bên ngoài transaction có thể xảy ra nhưng transaction database rollback.
+- Committing target then updating checkpoint can crash in between.
+- Updating checkpoint then committing target can skip data.
+- Writing a local filesystem checkpoint is not atomic with a database commit.
+- Publishing an external message inside a transaction can happen even if the database transaction rolls back.
 
-### 21.1. Phân biệt các bảo đảm
+### 21.1. Distinguishing guarantees
 
-| Thiết kế | Bảo đảm điển hình |
+| Design | Typical guarantee |
 |---|---|
-| Target + checkpoint trong cùng DB transaction | Atomic commit trong DB đó |
-| Target DB và checkpoint ngoài DB, không coordination | Có cửa sổ lỗi giữa hai lần ghi |
-| At-least-once + unique/upsert/ledger | Có thể đạt hiệu ứng không trùng với operation được thiết kế |
-| Transactional outbox + idempotent consumer | Giảm rủi ro dual-write và hỗ trợ replay |
-| Distributed transaction/XA | Có thể cung cấp atomicity across participants khi triển khai đúng, với chi phí và giới hạn riêng |
+| Target + checkpoint in same DB transaction | Atomic commit within that DB |
+| Target DB and external checkpoint, no coordination | Failure window between the two writes |
+| At-least-once + unique/upsert/ledger | Can achieve duplicate-free effect with proper operation design |
+| Transactional outbox + idempotent consumer | Reduces dual-write risk and supports replay |
+| Distributed transaction/XA | Can provide cross-participant atomicity when implemented properly, with its own cost and limits |
 
-Đừng gọi toàn bộ job “exactly-once” nếu chỉ chứng minh được “mỗi chunk có một DB transaction”. Exactly-once end-to-end còn phụ thuộc source delivery, target effects, outbox, consumer và external systems.
+Do not label the entire job "exactly-once" if you only proved "each chunk has one DB transaction". End-to-end exactly-once also depends on source delivery, target effects, outbox, consumers, and external systems.
 
-### 21.2. Transactional outbox cho side effect bên ngoài
+### 21.2. Transactional outbox for external side effects
 
-Nếu sau khi ghi target cần publish event, tránh:
+If writing target must publish an event, avoid:
 
 ```java
 em.persist(target);
-emailService.sendWelcomeEmail(...); // Side effect ngoài DB.
+emailService.sendWelcomeEmail(...); // External non-DB side effect.
 ```
 
-Nếu transaction rollback sau khi email đã gửi, retry có thể gửi email lần nữa.
+If the transaction rolls back after the email is sent, retrying may send the email again.
 
-Thay thế điển hình:
+Typical alternative:
 
-1. Trong cùng transaction, ghi target và **outbox event** với idempotency key.
-2. Commit transaction.
-3. Dispatcher độc lập gửi outbox event.
-4. Consumer xử lý idempotent/dedup theo event ID.
-5. Đánh dấu trạng thái delivery với retry riêng.
+1. In the same transaction, write target and an **outbox event** with an idempotency key.
+2. Commit the transaction.
+3. An independent dispatcher sends the outbox event.
+4. The consumer processes idempotently/deduplicates by event ID.
+5. Mark delivery status with dedicated retries.
 
-Outbox giúp bảo vệ dual-write ở nguồn, nhưng **không tự làm việc gửi đến consumer exactly-once**: consumer vẫn cần idempotency cho delivery có thể lặp.
+An outbox closes the dual-write gap at the source, yet **does not make consumer delivery exactly-once by itself**: consumers still need idempotency for potential redeliveries.
 
-## 22. Đồng thời nhiều worker: tránh xử lý trùng chunk
+## 22. Concurrent workers: preventing duplicate chunk processing
 
-Nếu hai worker đồng thời đọc checkpoint `last=500` rồi cùng xử lý `501..1000`, có thể ghi trùng hoặc tranh chấp.
+If two workers simultaneously read checkpoint `last=500` and both process `501..1000`, they can write duplicates or contend.
 
-Trong ví dụ `processChunk`, mỗi worker dùng:
+In the `processChunk` example, each worker uses:
 
 ```java
 ImportCheckpoint job = em.find(
@@ -1153,22 +1153,22 @@ ImportCheckpoint job = em.find(
 );
 ```
 
-Lệnh này yêu cầu khóa phù hợp lên checkpoint row trong transaction. Worker thứ hai thường phải chờ hoặc nhận lock timeout tùy DBMS/isolation.
+This requests an appropriate lock on the checkpoint row during the transaction. A second worker must wait or receive a lock timeout depending on DBMS/isolation.
 
-### 22.1. Một checkpoint row serialize một job
+### 22.1. One checkpoint row serializes one job
 
-Đây là thiết kế đơn giản và chắc chắn cho một job có cursor duy nhất:
+This is a simple, solid design for a job with a single cursor:
 
-- Tại mỗi thời điểm chỉ một worker thực thi chunk tiến cursor.
-- Không chia cùng job cho nhiều worker thực sự song song.
-- Nhiều job khác nhau vẫn có thể chạy đồng thời.
-- Cần giữ chunk ngắn để không giữ khóa lâu.
+- Only one worker executes the cursor-advancing chunk at a time.
+- Does not parallelize a single job across multiple concurrent workers.
+- Different jobs can still run concurrently.
+- Keep chunks short to avoid holding the lock long.
 
-Nếu muốn song song bên trong một job, phải chuyển sang mô hình **partition/range claim** hoặc per-item ledger với trạng thái riêng, không chỉ một cursor toàn cục.
+To parallelize within one job, switch to a **partition/range claim** model or per-item ledger with individual status, rather than one global cursor.
 
-### 22.2. Partitioning theo ID range
+### 22.2. Partitioning by ID range
 
-Ví dụ:
+Example:
 
 ```text
 Worker A: ID 1..10000
@@ -1176,78 +1176,78 @@ Worker B: ID 10001..20000
 Worker C: ID 20001..30000
 ```
 
-Mỗi partition có checkpoint riêng:
+Each partition has its own checkpoint:
 
 ```text
 (job_id, partition_id, last_committed_id, status)
 ```
 
-Trong mỗi partition, cursor tăng độc lập. Khi ghép kết quả hoặc đánh dấu toàn job COMPLETED, phải đảm bảo mọi partition đã hoàn tất và không còn record lỗi chưa xử lý.
+Within each partition, the cursor advances independently. When aggregating results or marking the whole job COMPLETED, ensure all partitions finished with no unresolved error records.
 
-### 22.3. Claim queue với lease
+### 22.3. Claim queues with leases
 
-Một mô hình khác là lưu từng work item/range có `READY`, `CLAIMED`, `DONE`, `FAILED` và lease expiration.
+Another pattern stores work items/ranges with `READY`, `CLAIMED`, `DONE`, `FAILED` and a lease expiration.
 
-Một số DBMS hỗ trợ `FOR UPDATE SKIP LOCKED` để nhiều worker claim work mà tránh đụng nhau. Tuy nhiên cú pháp, fairness và semantics phụ thuộc DBMS/Dialect.
+Some DBMSs support `FOR UPDATE SKIP LOCKED` so multiple workers claim work without colliding. However, syntax, fairness, and semantics depend on DBMS/dialect.
 
-Lease hết hạn có thể khiến một item được claim lại khi worker cũ còn chạy. Vì vậy **lease không thay thế idempotency**; worker phải kiểm tra fencing/version hoặc bảo vệ target effect trước replay.
+An expired lease can allow an item to be reclaimed while the old worker is still running. Thus **leases do not replace idempotency**; workers need fencing/version checks or target-side protection against replay.
 
-## 23. Checkpoint và trạng thái `FAILED`/`PAUSED`
+## 23. Checkpoints and `FAILED`/`PAUSED` states
 
-Khi chunk lỗi, transaction đó nên rollback, giữ cursor không đổi. Nếu muốn đánh dấu job `FAILED` hoặc ghi lỗi cuối cùng, thao tác ghi trạng thái cần nằm trong **transaction khác** sau khi chunk thất bại.
+When a chunk fails, that transaction should roll back, leaving the cursor unchanged. To mark the job `FAILED` or record the final error, that status write must happen in a **separate transaction** after the chunk fails.
 
-Ví dụ luồng:
+Example flow:
 
 ```text
 Chunk TX:
     -> INSERT/UPDATE target
-    -> lỗi
+    -> error
     -> ROLLBACK
 
 Runner:
-    -> phân loại lỗi
-    -> nếu hết retry:
-         mở TX mới
-         đọc/khóa checkpoint
-         cập nhật FAILED + error summary
+    -> classify error
+    -> if retries exhausted:
+         open new TX
+         read/lock checkpoint
+         update FAILED + error summary
          COMMIT
 ```
 
-Nếu cố `job.status=FAILED` **trong transaction đã rollback**, thay đổi trạng thái cũng rollback, và database vẫn có thể giữ `RUNNING`.
+If you try setting `job.status=FAILED` **inside the rolled-back transaction**, the status change also rolls back, leaving `RUNNING` in the database.
 
-### 23.1. Không đánh dấu FAILED mù khi có worker khác
+### 23.1. Do not blindly mark FAILED when other workers exist
 
-Trước khi cập nhật FAILED bằng transaction mới, cần kiểm tra checkpoint version/trạng thái và ownership. Có thể worker khác đã commit chunk tiếp theo. Tránh một runner lỗi cũ ghi `FAILED` đè lên job đã COMPLETED.
+Before updating to FAILED in a new transaction, verify checkpoint version/status and ownership. Another worker might have committed the next chunk. Prevent an old failed runner from overwriting a COMPLETED job with `FAILED`.
 
-### 23.2. PAUSED nên ở ranh giới chunk
+### 23.2. PAUSED should happen at chunk boundaries
 
-Nếu người vận hành yêu cầu tạm dừng:
+If an operator requests a pause:
 
-1. Lưu yêu cầu PAUSE theo state/flag được đồng bộ.
-2. Cho chunk đang chạy hoàn tất hoặc rollback an toàn.
-3. Không bắt đầu chunk mới sau khi nhìn thấy PAUSED.
-4. Giữ checkpoint đã commit.
-5. Khi resume, kiểm tra yêu cầu và tiếp tục từ cursor.
+1. Persist the PAUSE request via a synchronized state/flag.
+2. Let the currently executing chunk finish or roll back safely.
+3. Do not start a new chunk after observing PAUSED.
+4. Preserve the committed checkpoint.
+5. On resume, inspect the state and continue from the cursor.
 
-Không dùng `Thread.stop()` hoặc kill database transaction tùy tiện như cơ chế tạm dừng bình thường.
+Never use `Thread.stop()` or arbitrarily kill database transactions as a normal pause mechanism.
 
-## 24. Poison record: không retry mãi một hàng lỗi
+## 24. Poison records: never retry a bad row forever
 
-Giả sử source ID 847 có email vượt giới hạn cột. Chunk `501..1000` liên tục lỗi ở cùng record. Nếu retry nguyên chunk vô hạn, job không tiến.
+Suppose source ID 847 has an email exceeding the column limit. Chunk `501..1000` repeatedly fails on that record. Retrying the whole chunk endlessly stalls the job.
 
-Các hướng xử lý:
+Handling strategies:
 
-1. **Fail-fast:** dừng job, thông báo source ID/constraint, yêu cầu sửa dữ liệu rồi resume.
-2. **Quarantine:** đưa record lỗi sang bảng reject/parking lot, có lý do và audit; chỉ được tiến cursor khi chính sách nghiệp vụ cho phép bỏ record.
-3. **Split chunk:** thu nhỏ chunk để cô lập record gây lỗi, sau đó xử lý riêng.
-4. **Data repair:** sửa input hoặc mapping, chạy lại từ checkpoint cũ.
-5. **Manual approval:** với dữ liệu tài chính/pháp lý, không được tự skip record chỉ vì gây lỗi.
+1. **Fail-fast:** halt the job, report the source ID/constraint, require data repair before resuming.
+2. **Quarantine:** move the failing record to a reject/parking-lot table with reason and audit; advance the cursor only when business policy allows skipping records.
+3. **Split chunk:** shrink the chunk to isolate the offending record, then handle separately.
+4. **Data repair:** fix input or mapping, rerun from the old checkpoint.
+5. **Manual approval:** for financial/legal data, never auto-skip a record merely because it threw an error.
 
-### 24.1. “Bỏ qua và tăng cursor” có thể làm mất dữ liệu
+### 24.1. "Skipping and advancing the cursor" can lose data
 
-Nếu ID 847 lỗi và job đặt `last_committed_id=1000` mà không lưu trạng thái xử lý record 847, về sau query `id > 1000` sẽ không bao giờ quay lại.
+If ID 847 fails and the job sets `last_committed_id=1000` without storing record 847's disposition, future `id > 1000` queries will never revisit it.
 
-Nếu skip được phép, phải có **durable reject record/ledger** và semantics rõ:
+If skipping is allowed, there must be a **durable reject record/ledger** and clear semantics:
 
 ```text
 source_id=847
@@ -1256,29 +1256,29 @@ reason=EMAIL_TOO_LONG
 retry_policy=MANUAL_REVIEW
 ```
 
-Checkpoint “đã giải quyết đến ID 1000” khi đó có thể bao gồm những record đã thành công **hoặc được xử lý ngoại lệ một cách bền vững theo hợp đồng**; không được đánh đồng với “tất cả target đã insert”.
+A checkpoint meaning "resolved through ID 1000" then covers records that succeeded **or were durably exception-handled per contract**; never equate it with "all targets inserted".
 
-### 24.2. Không giữ transaction lỗi để “cứu từng record”
+### 24.2. Do not keep a broken transaction to "save individual records"
 
-Sau một `PersistenceException` từ flush hoặc JDBC constraint failure, Session/transaction có thể không còn an toàn để tiếp tục. Nếu cần cô lập lỗi, rollback chunk và thực hiện **transaction mới** ở kích thước nhỏ hơn.
+After a `PersistenceException` from flush or a JDBC constraint failure, the Session/transaction may no longer be safe to continue. To isolate errors, roll back the chunk and execute in **new transactions** of smaller size.
 
-## 25. Khối lượng công việc thay đổi trong khi job chạy
+## 25. Workloads changing while the job runs
 
-Khi source bị cập nhật trong thời gian chạy, keyset cursor một chiều có thể bỏ qua cập nhật mới cho các ID đã đi qua.
+When the source is updated during execution, a one-way keyset cursor can miss updates to IDs it already passed.
 
-Ví dụ:
+Example:
 
 ```text
-T0: ID 10 status=NEW; job đã xử lý ID 10.
-T1: ID 10 đổi status=PAID.
-T2: job đang ở cursor ID 500, không quay lại ID 10.
+T0: ID 10 status=NEW; job already processed ID 10.
+T1: ID 10 changes to status=PAID.
+T2: job is at cursor ID 500 and never revisits ID 10.
 ```
 
-Nếu job cần “trạng thái tại thời điểm start”, phải có source snapshot có thể kiểm chứng. Nếu job cần “mọi thay đổi liên tục”, cursor theo source ID không đủ; cần CDC, event log hoặc cơ chế lấy theo version/update sequence.
+If the job requires "state as of start time", you need a verifiable source snapshot. If the job requires "all continuous changes", a source-ID cursor is insufficient; use CDC, an event log, or version/update-sequence tracking.
 
-### 25.1. Snapshot bằng staging table
+### 25.1. Snapshotting via a staging table
 
-Có thể tạo danh sách work item tại lúc job start:
+You can materialize the work-item list at job start:
 
 ```sql
 CREATE TABLE import_work_item (
@@ -1290,43 +1290,43 @@ CREATE TABLE import_work_item (
 );
 ```
 
-Nếu chỉ lưu ID, staging cố định **danh sách ID** nhưng không cố định nội dung mỗi record. Nếu cần nội dung tại T0, phải snapshot payload hoặc dùng database snapshot/temporal version phù hợp.
+Storing only IDs freezes the **list of IDs**, not each record's contents. If contents as of T0 are needed, snapshot payloads or use an appropriate database snapshot/temporal version.
 
-### 25.2. Dữ liệu mới đến sau upper bound
+### 25.2. New data arriving past the upper bound
 
-Chính sách thường là:
+Normal policy:
 
-- Job hiện tại chỉ xử lý dữ liệu đến `upperBoundId`.
-- Job kế tiếp lấy khoảng sau upper bound.
-- Đảm bảo khoảng giữa hai job không bị bỏ sót và không trùng, kể cả source ID được cấp không theo thứ tự commit.
+- The current job processes only data up to `upperBoundId`.
+- The next job takes the range above the upper bound.
+- Ensure the gap between two jobs neither drops nor duplicates records, even if source IDs are allocated out of commit order.
 
-Nếu database cấp ID trước commit và transaction commit lệch thứ tự, `MAX(id)` có thể không phản ánh ranh giới committed-prefix. Với yêu cầu correctness nghiêm ngặt, dùng change sequence/commit log hoặc work item snapshot thay vì chỉ dựa vào ID tăng.
+If the database allocates IDs before commit and transactions commit out of order, `MAX(id)` may not reflect a contiguous committed-prefix boundary. For strict correctness, use a change sequence/commit log or work-item snapshot rather than relying solely on ascending IDs.
 
-## 26. Transaction isolation và nguồn dữ liệu
+## 26. Transaction isolation and source data
 
-Isolation level ảnh hưởng những row mà mỗi chunk nhìn thấy:
+Isolation level affects which rows each chunk sees:
 
-- `READ_COMMITTED`: mỗi query có thể thấy trạng thái commit mới giữa các chunk, tùy DBMS.
-- `REPEATABLE_READ`: snapshot có thể ổn định trong **một transaction**, nhưng mỗi chunk là transaction khác.
-- `SERIALIZABLE`: bảo vệ mạnh hơn trong một số workload nhưng có thể tăng contention/serialization failures.
-- Snapshot isolation có chi tiết và anomaly riêng theo DBMS.
+- `READ_COMMITTED`: each query can see newly committed state between chunks, depending on DBMS.
+- `REPEATABLE_READ`: the snapshot can stay stable within **one transaction**, yet each chunk is a separate transaction.
+- `SERIALIZABLE`: stronger protection in some workloads, yet can increase contention/serialization failures.
+- Snapshot isolation has DBMS-specific details and anomalies.
 
-Không thể chỉ đặt `REPEATABLE_READ` cho từng chunk rồi khẳng định toàn job nhìn cùng một snapshot trong nhiều giờ. Muốn snapshot xuyên nhiều transaction, cần một protocol nguồn dữ liệu cho việc đó.
+You cannot simply set `REPEATABLE_READ` on each chunk and claim the whole job sees one consistent snapshot over several hours. Multi-transaction snapshots require a dedicated source-data protocol.
 
-### 26.1. Không giữ một transaction dài chỉ để giữ snapshot
+### 26.1. Do not hold one long transaction just to keep a snapshot
 
-Giữ một transaction vài giờ chỉ để có ảnh chụp nhất quán có thể làm tăng MVCC bloat, lock và recovery cost. Nếu nghiệp vụ cần snapshot dài, cân nhắc xuất dữ liệu snapshot vào staging/object storage hoặc sử dụng DB feature chuyên dụng rồi xử lý theo chunk.
+Holding a transaction for hours just for a consistent snapshot can inflate MVCC bloat, locks, and recovery costs. If business logic needs a long-lived snapshot, consider exporting snapshot data to staging/object storage or using dedicated DB features and processing in chunks.
 
-## 27. Hibernate `StatelessSession` và batch write
+## 27. Hibernate `StatelessSession` and batch writes
 
-Hibernate còn có `StatelessSession` cho một số workload bulk/streaming. Nó khác `Session` thông thường:
+Hibernate also offers `StatelessSession` for certain bulk/streaming workloads. It differs from standard `Session`:
 
-- Không có persistence context thông thường theo cùng cách.
-- Không quản lý dirty checking/first-level cache giống stateful Session.
-- Một số lifecycle, association, cascading và cache semantics khác.
-- Có API insert/update/delete chuyên biệt tùy Hibernate version.
+- No normal persistence context in the same sense.
+- Does not manage dirty checking/first-level cache like stateful Session.
+- Different lifecycle, association, cascading, and cache semantics.
+- Specialized insert/update/delete APIs depending on Hibernate version.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 try (StatelessSession session =
@@ -1347,13 +1347,13 @@ try (StatelessSession session =
 }
 ```
 
-Đây là hướng khái niệm, **không phải thay trực tiếp vào code checkpoint dùng `EntityManager`**. Để bảo đảm atomicity, checkpoint và target phải đi qua **cùng transaction/connection** được tổ chức rõ ràng. API `StatelessSession`, batching và callback semantics khác nhau theo Hibernate series; cần xem Javadoc đúng version.
+This is a conceptual direction, **not a direct drop-in replacement inside the `EntityManager` checkpoint code**. To preserve atomicity, checkpoint and target must flow through the **same explicitly coordinated transaction/connection**. `StatelessSession` APIs, batching, and callback semantics vary by Hibernate series; check the exact Javadoc for your version.
 
-Nếu ứng dụng cần cascade, entity listeners, dirty checking hoặc các quan hệ phức tạp, stateful `Session`/`EntityManager` có thể phù hợp hơn. Không chọn StatelessSession chỉ vì tên nghe “nhẹ” mà bỏ qua correctness.
+If the application needs cascades, entity listeners, dirty checking, or complex relationships, stateful `Session`/`EntityManager` may fit better. Never pick StatelessSession solely because its name sounds "lightweight" while ignoring correctness.
 
-## 28. Bulk HQL/Criteria UPDATE cũng phải chia transaction
+## 28. Bulk HQL/Criteria UPDATEs must also be split into transactions
 
-Với hàng loạt UPDATE, có thể dùng:
+For bulk UPDATEs, you can use:
 
 ```java
 int affected = entityManager.createQuery(
@@ -1372,18 +1372,18 @@ int affected = entityManager.createQuery(
 .executeUpdate();
 ```
 
-Bulk DML có thể xử lý nhiều hàng bằng một SQL, nhưng:
+Bulk DML can handle many rows in one SQL statement, yet:
 
-- Không chạy lifecycle/dirty checking per-entity như setter managed entity.
-- Không tự tăng `@Version` như thông thường trừ khi dùng extension/quy tắc cụ thể.
-- Persistence context có thể stale.
-- Update target phải được phối hợp với checkpoint trong cùng transaction.
-- Cần xác định ý nghĩa `affected` nếu điều kiện trạng thái đã thay đổi.
-- Một SQL UPDATE hàng triệu row vẫn là transaction lớn nếu không chia range.
+- Does not run per-entity lifecycle/dirty checking like managed entity setters.
+- Does not auto-increment `@Version` normally unless using specific extensions/rules.
+- Persistence context may become stale.
+- Target updates must coordinate with the checkpoint in the same transaction.
+- Must define what `affected` means if status predicates changed.
+- One SQL UPDATE across millions of rows is still a giant transaction unless split by ranges.
 
-### 28.1. Range cursor cho bulk SQL
+### 28.1. Range cursors for bulk SQL
 
-Một job bulk update có thể lưu `lastRangeEnd` và mỗi transaction cập nhật phạm vi:
+A bulk update job can store `lastRangeEnd` and update one range per transaction:
 
 ```text
 [1, 10001)
@@ -1391,11 +1391,11 @@ Một job bulk update có thể lưu `lastRangeEnd` và mỗi transaction cập 
 [20001, 30001)
 ```
 
-Nhưng range-based checkpoint phải phản ánh **phạm vi đã hoàn tất**, không nhất thiết số hàng affected. Nếu hàng ID có khoảng trống, vẫn có thể coi range đã giải quyết; nếu nguồn thay đổi đồng thời, cần chính sách chụp phạm vi như phần trước.
+However, a range-based checkpoint must track **completed ranges**, not necessarily affected row counts. If IDs have gaps, the range is still resolved; if the source mutates concurrently, apply range-capture policies as discussed earlier.
 
-## 29. Tránh tác động side effect trong transaction xử lý chunk
+## 29. Avoid external side effects inside chunk processing transactions
 
-Một chuyển đổi nguồn → target nên càng deterministic càng tốt:
+Source → target transformation should be as deterministic as possible:
 
 ```java
 NormalizedCustomer convert(LegacyCustomer source) {
@@ -1407,216 +1407,216 @@ NormalizedCustomer convert(LegacyCustomer source) {
 }
 ```
 
-Tránh trong cùng hàm:
+Avoid inside the same function:
 
 ```java
 NormalizedCustomer convert(LegacyCustomer source) {
-    paymentGateway.charge(source.getId()); // Không an toàn khi retry.
-    sendEmail(source);                      // Không rollback với DB.
+    paymentGateway.charge(source.getId()); // Unsafe on retry.
+    sendEmail(source);                      // Does not roll back with DB.
     return ...;
 }
 ```
 
-Nếu có tương tác API bên ngoài, cần idempotency key, outbox hoặc Saga/compensation theo semantics. Database rollback không thu hồi một email đã gửi hay thanh toán đã thực hiện.
+If external API interactions are required, use idempotency keys, an outbox, or Saga/compensation per semantics. A database rollback cannot recall an already-sent email or payment.
 
-### 29.1. Thời gian của transform ảnh hưởng lock
+### 29.1. Transform duration affects locks
 
-Nếu transform cần gọi API chậm, giữ `PESSIMISTIC_WRITE` trên checkpoint trong suốt network call sẽ làm các worker khác phải chờ và kéo dài transaction.
+If transformation requires slow API calls, holding `PESSIMISTIC_WRITE` on the checkpoint during network calls blocks other workers and prolongs the transaction.
 
-Có thể tách:
+You can separate:
 
-1. Claim source range bằng transaction ngắn.
-2. Thực hiện transform tốn thời gian bên ngoài transaction.
-3. Ghi kết quả + đánh dấu claim hoàn tất trong transaction.
-4. Sử dụng lease/fencing/idempotency để xử lý crash giữa claim và completion.
+1. Claim source range in a short transaction.
+2. Perform slow transformations outside the transaction.
+3. Write results + mark claim complete in a short transaction.
+4. Use leases/fencing/idempotency to handle crashes between claim and completion.
 
-Thiết kế này phức tạp hơn checkpoint đơn; chỉ dùng khi workload cần.
+This design is more complex than a single checkpoint; use it only when the workload demands it.
 
-## 30. Chọn chunk size theo thực nghiệm
+## 30. Choosing chunk size empirically
 
-Không có một chunk size chung cho mọi hệ thống. Cần cân bằng:
+There is no single universal chunk size for every system. Balance:
 
-- Số transaction/round-trip.
-- Thời gian giữ lock.
-- Kích thước persistence context.
-- Số statement trong JDBC batch.
-- Memory và GC.
-- Độ trễ rollback sau lỗi.
-- Khả năng retry lặp lại khối lượng công việc.
-- Tải database và connection pool.
+- Number of transactions/round-trips.
+- Lock hold duration.
+- Persistence context size.
+- Statements per JDBC batch.
+- Memory and GC.
+- Rollback latency after errors.
+- Work re-execution cost on retry.
+- Database load and connection pool pressure.
 
-Ví dụ lựa chọn thử nghiệm:
+Experimental options:
 
-| Chunk size | Ưu điểm | Nguy cơ |
+| Chunk size | Pros | Risks |
 |---:|---|---|
-| 10–50 | Rollback nhanh, ít memory | Commit overhead cao |
-| 100–500 | Thường là điểm khởi đầu dễ đo | Phải chọn batch/flush phù hợp |
-| 1.000–5.000 | Ít lần commit hơn | Lock dài hơn, memory/rollback tăng |
-| 10.000+ | Có thể phù hợp cho bulk SQL chuyên dụng | Dễ trở thành transaction lớn, khó phục hồi |
+| 10–50 | Fast rollback, low memory | High commit overhead |
+| 100–500 | Usually an easy-to-measure starting point | Must tune batch/flush appropriately |
+| 1,000–5,000 | Fewer commits | Longer locks, higher memory/rollback cost |
+| 10,000+ | Can suit specialized bulk SQL | Easily becomes a giant transaction, hard to recover |
 
-Các khoảng trên chỉ minh họa, không phải ngưỡng tối ưu cố định. Với payload chứa LOB/JSON lớn, chunk 50 đã có thể nặng; với một câu SQL range UPDATE indexed, 5.000 rows có thể rất nhẹ.
+These ranges are illustrative, not fixed optimal thresholds. For payloads with huge LOBs/JSON, a chunk of 50 can already be heavy; for an indexed SQL range UPDATE, 5,000 rows can be very light.
 
-### 30.1. Quy tắc bắt đầu đo
+### 30.1. Rule for starting measurements
 
-Đặt mục tiêu vận hành cho **thời gian một chunk**, ví dụ transaction không giữ lock quá lâu, rồi điều chỉnh size theo p95, rows/bytes và rollback cost. Nếu hệ thống chạy chung với traffic online, ưu tiên chunk nhỏ hơn để giảm contention.
+Set an operational target for **single-chunk duration**—e.g., keeping transactions from holding locks too long—then adjust size by p95, rows/bytes, and rollback cost. If sharing the database with online traffic, prefer smaller chunks to minimize contention.
 
-## 31. Theo dõi progress đúng nghĩa
+## 31. Tracking progress meaningfully
 
-Một dashboard nên hiển thị:
+A dashboard should display:
 
-- `jobId` và status.
+- `jobId` and status.
 - Cursor/upper watermark.
-- Số source records đã giải quyết.
-- Số thành công, thất bại, quarantine.
-- Throughput (records/s) và batch latency p50/p95.
-- Retry count theo loại lỗi.
+- Source records resolved.
+- Succeeded, failed, and quarantined counts.
+- Throughput (records/s) and chunk latency p50/p95.
+- Retry counts by error category.
 - Last commit timestamp.
-- Số transaction commit/rollback.
-- JDBC batch execution và SQL statement count.
-- DB CPU/IO, lock wait, connection pool wait.
-- Thời gian từ checkpoint gần nhất.
+- Transaction commit/rollback counts.
+- JDBC batch executions and SQL statement counts.
+- DB CPU/IO, lock waits, connection pool waits.
+- Time since last checkpoint.
 
-### 31.1. Không lấy cursor chia upper bound làm phần trăm nếu ID có lỗ
+### 31.1. Do not divide cursor by upper bound for percentage if IDs have gaps
 
-Nếu source ID có khoảng trống lớn:
+If source IDs have large gaps:
 
 ```text
 Source IDs = 1, 1000, 5000
 UpperBoundId = 5000
-Cursor sau 2 records = 1000
+Cursor after 2 records = 1000
 ```
 
-`cursor / upperBound` = 20%, nhưng thực tế 2/3 source records đã xử lý. Muốn progress chính xác theo số record, cần snapshot/count của tập nguồn hoặc tổng số work item được đóng khung và quy định cách cập nhật khi source thay đổi.
+`cursor / upperBound` = 20%, yet 2/3 of source records are already done. For accurate record-based progress, snapshot/count the source set or total framed work items and define how updates are reflected if the source changes.
 
-### 31.2. Progress cập nhật sau commit
+### 31.2. Update progress metrics after commit
 
-Nếu hệ thống gửi metric “đã commit 500 bản ghi” trước khi transaction commit, dashboard có thể báo sai khi rollback. Đặt metric confirmed progress ở bên ngoài transactional method sau khi nó return thành công, hoặc dựa vào checkpoint đã đọc từ database.
+If the system emits "committed 500 records" metrics before transaction commit, dashboards will misreport on rollback. Place confirmed progress metrics outside the transactional method after it returns successfully, or read from committed database checkpoints.
 
-Metrics attempt và confirmed progress có thể tách riêng để chẩn đoán retry.
+Attempt metrics and confirmed progress metrics can be tracked separately to diagnose retries.
 
-## 32. Dừng và resume sau deploy/crash
+## 32. Stopping and resuming after deploy/crash
 
-Khi process khởi động lại:
+When the process restarts:
 
-1. Tìm các job `RUNNING` hoặc `PAUSED` theo chính sách điều phối.
-2. Xác định job có worker khác đang sở hữu không.
-3. Đọc checkpoint bền vững từ database.
-4. Xác nhận version của logic transform/schema còn tương thích với job đang dở.
-5. Khôi phục retry state/lease nếu có.
-6. Mở transaction mới cho chunk tiếp theo.
-7. Lặp đến upper bound hoặc đến khi có lỗi không thể phục hồi.
+1. Find `RUNNING` or `PAUSED` jobs per orchestration policy.
+2. Check whether another worker already owns the job.
+3. Read the durable checkpoint from the database.
+4. Verify transform logic/schema version compatibility with the in-flight job.
+5. Restore retry state/leases if applicable.
+6. Open a new transaction for the next chunk.
+7. Loop until the upper bound or an unrecoverable error.
 
-Không tạo job ID mới mỗi lần restart nếu mục đích là **resume cùng lượt chạy**; tạo job mới có thể khiến target gặp duplicate hoặc xử lý lại phạm vi cũ.
+Do not generate a new job ID on every restart if the goal is **resuming the same run**; creating a new job can cause duplicate target writes or reprocess old ranges.
 
-### 32.1. Version hóa transformation
+### 32.1. Versioning transformations
 
-Giả sử job đã ghi 500 records theo logic `normalizeName V1`, sau deploy logic chuyển thành V2. Resume ở ID 501 tạo target gồm hai dạng transform.
+Suppose a job wrote 500 records using `normalizeName V1`, then a deploy updates logic to V2. Resuming at ID 501 mixes two transform formats in the target.
 
-Một thiết kế production cần quy định:
+A production design must specify whether:
 
-- Job dùng transform version đã chốt lúc start.
-- Hay migrate/reprocess phần đã commit với cơ chế idempotent upsert.
-- Hay dừng job cũ và chạy job mới trên snapshot riêng.
+- The job keeps the transform version pinned at start.
+- Or migrates/reprocesses committed portions via idempotent upsert.
+- Or halts the old job and runs a new job against a separate snapshot.
 
-Lưu `transform_version`/`schema_version` trong checkpoint và từ chối resume nếu không tương thích là biện pháp hữu ích.
+Storing `transform_version`/`schema_version` in the checkpoint and rejecting incompatible resumes is a useful safeguard.
 
-## 33. Test quan trọng: rollback không được tiến checkpoint
+## 33. Crucial test: rollback must not advance the checkpoint
 
-Một integration test dùng DBMS thật có thể chủ động tiêm lỗi giữa chunk:
+An integration test using a real DBMS can deliberately inject a failure mid-chunk:
 
 ```java
 @Test
 void failedChunkRollsBackWritesAndCheckpoint() {
     String jobId = "test-failure";
 
-    // Arrange: tạo source, checkpoint=0.
-    // Act: worker tiêm exception sau một số persist
-    //      nhưng trước commit.
+    // Arrange: seed source, checkpoint=0.
+    // Act: worker throws exception after some persists
+    //      but before commit.
     assertThrows(
         RuntimeException.class,
         () -> failingWorker.processChunk(jobId, 100)
     );
 
-    // Assert trong persistence context/transaction mới:
-    // - Không có target rows từ chunk vừa lỗi.
-    // - lastCommittedId vẫn bằng 0.
+    // Assert in a new persistence context/transaction:
+    // - No target rows from the failed chunk.
+    // - lastCommittedId is still 0.
 }
 ```
 
-Điểm cần xác minh là **trạng thái database đã commit** chứ không phải giá trị của object managed đang còn trong context test.
+What must be verified is **committed database state**, not managed object values lingering in the test context.
 
-### 33.1. Không để test transaction bao ngoài làm sai phép đo
+### 33.1. Do not let an outer test transaction skew measurements
 
-Nhiều test Spring dùng `@Transactional` trên test method và rollback khi test kết thúc. Nếu test transaction bao ngoài khiến worker `REQUIRED` join vào cùng transaction, bạn sẽ không thực sự kiểm tra được commit-per-chunk.
+Many Spring tests annotate the test method with `@Transactional` and roll back at test end. If the outer test transaction causes a `REQUIRED` worker to join the same transaction, you are not actually testing per-chunk commits.
 
-Hãy thiết kế test runner không có outer transaction, dùng `TransactionTemplate` hoặc kiểm tra qua transaction mới; nếu cần `REQUIRES_NEW`, phải cấu hình/call qua proxy đúng.
+Design test runners without an outer transaction, use `TransactionTemplate`, or inspect via a fresh transaction; if using `REQUIRES_NEW`, verify proxy invocation is configured properly.
 
-### 33.2. Test sau `flush()` nhưng trước commit
+### 33.2. Test after `flush()` but before commit
 
-Tiêm exception sau khi `em.flush()` đã gửi SQL. Kỳ vọng vẫn phải rollback target và checkpoint. Test này giúp phát hiện nhầm lẫn “flush = commit”.
+Inject an exception after `em.flush()` has sent SQL. Expect both target and checkpoint to roll back. This catches the "flush = commit" misconception.
 
-## 34. Test commit success nhưng ACK bị mất
+## 34. Testing commit success when ACK is lost
 
-Cần mô phỏng tình huống chunk transaction đã commit, nhưng runner không nhận ACK hoặc bị crash ngay sau commit.
+Simulate the scenario where the chunk transaction commits, yet the runner misses the ACK or crashes right after commit.
 
-Cách kiểm thử:
+How to test:
 
-1. Chạy một chunk thành công.
-2. Ghi nhận checkpoint từ transaction khác.
-3. Giả lập runner không biết kết quả cũ.
-4. Gọi lại `processChunk(jobId, size)`.
-5. Xác nhận nó lấy từ cursor đã commit, không insert lại chunk trước.
-6. Xác nhận tổng target rows và processed_count đúng.
+1. Run one chunk successfully.
+2. Observe the checkpoint from another transaction.
+3. Simulate the runner losing knowledge of the prior result.
+4. Call `processChunk(jobId, size)` again.
+5. Verify it resumes from the committed cursor without re-inserting the previous chunk.
+6. Verify total target rows and `processed_count` are accurate.
 
-Nếu source ID 1..1000 và chunk size 500:
+If source IDs are 1..1000 and chunk size is 500:
 
 ```text
-Sau commit #1: checkpoint=500, target rows=500
-Retry do ACK thất lạc:
+After commit #1: checkpoint=500, target rows=500
+Retry due to lost ACK:
     query WHERE id > 500
-    -> xử lý 501..1000
+    -> processes 501..1000
 ```
 
-Tình huống này không giống rollback trước commit, nhưng checkpoint nguyên tử giúp phân biệt cả hai bằng cách đọc trạng thái database.
+This scenario differs from pre-commit rollback, yet atomic checkpoints distinguish both cleanly by reading database state.
 
-## 35. Test concurrency hai worker
+## 35. Concurrency test with two workers
 
-Tạo hai worker cùng gọi `processChunk(jobId, 500)` gần như đồng thời:
+Have two workers invoke `processChunk(jobId, 500)` nearly simultaneously:
 
-- Nếu dùng checkpoint lock đúng, hai transaction không được cùng commit phạm vi 1..500.
-- Một worker có thể chờ khóa, sau đó thấy cursor=500 và xử lý phạm vi tiếp.
-- Nếu lock timeout, retry policy phải mở transaction mới.
-- Unique key trên target giúp phát hiện duplicate ngoài mong đợi.
+- With proper checkpoint locking, both transactions must not commit range 1..500 together.
+- One worker may wait on the lock, then see cursor=500 and process the next range.
+- On lock timeout, the retry policy must open a fresh transaction.
+- Target unique keys catch unexpected duplicates.
 
-Kiểm tra:
+Verify:
 
 ```text
-Target IDs duy nhất: 1..1000
+Unique Target IDs: 1..1000
 Checkpoint: 1000
 Processed count: 1000
-Không có duplicate/skip
+No duplicates/skips
 ```
 
-Số lần gọi method không phải bằng số chunk thành công; phải đo commit bền vững. Dùng fixture đủ lớn và synchronization barrier trong integration test để tạo race có chủ đích.
+Method call count does not equal successful chunk count; measure durable commits. Use a large enough fixture and synchronization barriers in integration tests to deliberately provoke races.
 
-## 36. Test poison record và quarantine
+## 36. Testing poison records and quarantine
 
-Giả sử ID 87 có email dài hơn giới hạn cột.
+Suppose ID 87 has an email exceeding the column limit.
 
-Bài test cần xác minh:
+The test must verify:
 
-1. Chunk chứa ID 87 rollback hoàn toàn.
-2. Cursor không vượt ID 87.
-3. Bounded retry không lặp vô hạn.
-4. Runner phân loại permanent failure.
-5. Nếu policy là fail-fast, job chuyển FAILED ở transaction riêng.
-6. Nếu policy là quarantine, record lỗi được lưu bền vững với reason/identity.
-7. Không tiến cursor nếu record chưa được ghi hoặc được xử lý ngoại lệ theo policy chính thức.
-8. Sau data repair, resume không ghi trùng các record trước đó.
+1. The chunk containing ID 87 rolls back completely.
+2. The cursor does not advance past ID 87.
+3. Bounded retries do not loop indefinitely.
+4. The runner classifies it as a permanent failure.
+5. Under a fail-fast policy, the job transitions to FAILED in a separate transaction.
+6. Under a quarantine policy, the failing record is durably saved with reason/identity.
+7. The cursor never advances unless the record was written or exception-handled under official policy.
+8. After data repair, resuming does not duplicate earlier records.
 
-Đừng thiết kế test chỉ assert exception rồi bỏ qua trạng thái checkpoint.
+Never write a test that only asserts an exception while ignoring checkpoint state.
 
-## 37. Test tính đúng khi nguồn có khoảng trống hoặc thay đổi
+## 37. Testing correctness when the source has gaps or mutates
 
 Fixture:
 
@@ -1626,7 +1626,7 @@ Chunk size: 2
 Upper bound: 1000
 ```
 
-Kỳ vọng checkpoint:
+Expected checkpoints:
 
 ```text
 Chunk 1 -> 2
@@ -1635,90 +1635,90 @@ Chunk 3 -> 1000
 Chunk 4 -> COMPLETED
 ```
 
-`processed_count` cuối là 5, không phải 1000.
+Final `processed_count` is 5, not 1000.
 
-Nếu nguồn có INSERT/UPDATE trong lúc chạy, test phải phản ánh chính sách đã chọn:
+If the source receives INSERTs/UPDATEs during execution, tests must reflect the chosen policy:
 
-- High watermark theo ID.
-- Snapshot staging.
+- ID-based high watermark.
+- Staging snapshot.
 - CDC.
-- Không hỗ trợ mutation cho job hiện tại.
+- Mutations disallowed during active job.
 
-Không thể vừa cho source thay đổi tùy ý vừa kỳ vọng cursor đơn luôn cung cấp snapshot nhất quán.
+You cannot let the source mutate arbitrarily while expecting a simple cursor to provide a consistent snapshot.
 
-## 38. Các lỗi thường gặp và cách xử lý
+## 38. Common bugs and troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Một lỗi làm rollback toàn bộ triệu rows | Một transaction bao job | Chia commit theo chunk |
-| Heap tăng dần mỗi chunk | Session/persistence context giữ entity | TX riêng, flush/clear phù hợp |
-| SQL nhiều INSERT riêng | Chưa bật batch hoặc IDENTITY hạn chế batch | Kiểm tra JDBC batching, identifier strategy |
-| Cursor đã tiến nhưng target thiếu rows | Checkpoint ghi khác transaction | Atomic target+checkpoint; sửa protocol |
-| Target có rows nhưng cursor cũ | Commit tách rời/ACK lost | Reload checkpoint, idempotency/upsert |
-| Retry gây duplicate key | Ghi lại work đã commit hoặc job mới | Stable key, atomic checkpoint, upsert khi cần |
-| Lỗi DB rồi tiếp tục dùng Session | Transaction/Session đã lỗi | Rollback và mở transaction mới |
-| `@Transactional` không chia chunk | Self-invocation hoặc outer TX | Proxy bean khác / TransactionTemplate |
-| Chunk bị deadlock liên tục | Lock contention hoặc lock order | Giảm size, retry bounded, xem index/order |
-| Một record lỗi chặn cả job | Poison record | Quarantine/fail-fast/split chunk theo policy |
-| Nhiều worker xử lý cùng cursor | Checkpoint không khóa/claim | `PESSIMISTIC_WRITE`, partition, lease/fencing |
-| Pagination bỏ sót record | OFFSET trên tập nguồn biến đổi | Keyset cursor ổn định hoặc snapshot |
-| Job không bao giờ kết thúc | Không có upper bound / nguồn cập nhật | Chốt watermark/snapshot |
-| Progress phần trăm sai | Cursor ID được dùng như count | Lưu count riêng/tổng work items |
-| Restart thay đổi output giữa job | Transform version thay đổi | Ghim version hoặc reprocess có kiểm soát |
-| Email/thanh toán bị lặp | Side effect ngoài transaction | Outbox/idempotency key/consumer dedup |
-| Query batch UPDATE làm entity stale | Bulk DML bỏ qua context state | Flush/clear/refresh phù hợp |
-| Completed bị đổi thành FAILED | Runner cũ ghi status muộn | Lock/version/ownership check khi ghi trạng thái |
+| One error rolls back a million rows | Single transaction wrapping whole job | Split commits per chunk |
+| Heap climbs every chunk | Session/persistence context retains entities | Separate TX, appropriate flush/clear |
+| SQL shows many individual INSERTs | Batching disabled or IDENTITY limits batching | Check JDBC batching, identifier strategy |
+| Cursor advanced yet target lacks rows | Checkpoint written in different transaction | Atomic target+checkpoint; fix protocol |
+| Target has rows yet cursor stayed old | Separate commits/lost ACK | Reload checkpoint, idempotency/upsert |
+| Retry triggers duplicate key | Rewriting already-committed work or new job | Stable key, atomic checkpoint, upsert when needed |
+| DB error then continuing in same Session | Transaction/Session already broken | Roll back and open fresh transaction |
+| `@Transactional` fails to split chunks | Self-invocation or outer TX | Separate proxy bean / TransactionTemplate |
+| Chunks deadlock continuously | Lock contention or lock order | Shrink size, bounded retries, check indexes/order |
+| One bad record stalls entire job | Poison record | Quarantine/fail-fast/split chunk per policy |
+| Multiple workers process same cursor | Checkpoint not locked/claimed | `PESSIMISTIC_WRITE`, partitions, lease/fencing |
+| Pagination skips records | OFFSET on changing source | Stable keyset cursor or snapshot |
+| Job never finishes | No upper bound / mutating source | Lock down watermark/snapshot |
+| Percentage progress is wrong | Cursor ID treated as count | Track count/total work items separately |
+| Restart alters output mid-job | Transform version changed | Pin version or controlled reprocessing |
+| Duplicate emails/payments | Non-transactional side effects | Outbox/idempotency keys/consumer dedup |
+| Batch UPDATE leaves entities stale | Bulk DML bypasses context state | Appropriate flush/clear/refresh |
+| Completed flipped back to FAILED | Late status write from old runner | Lock/version/ownership check when updating status |
 
-## 39. Checklist vận hành trước khi chạy production
+## 39. Pre-production operational checklist
 
-Một job batch write cần trả lời được:
+A batch write job must answer:
 
-- [ ] Đơn vị chunk và transaction boundary là gì?
-- [ ] Ai là nơi thực sự commit transaction?
-- [ ] Có outer transaction vô tình bao các chunk không?
-- [ ] Checkpoint được commit nguyên tử với target effect không?
-- [ ] Cursor là khóa duy nhất, ổn định và có thứ tự không?
-- [ ] Có upper watermark/snapshot phù hợp không?
-- [ ] Nếu source ID có lỗ, cursor có vẫn đúng không?
-- [ ] Nếu source thay đổi sau khi job bắt đầu, semantics được quy định chưa?
-- [ ] Có unique/idempotency key bảo vệ ghi trùng không?
-- [ ] Sau lỗi commit outcome unknown, có cách reload trạng thái bền vững không?
-- [ ] Retry chỉ chạy trong transaction mới, có bounded backoff/jitter không?
-- [ ] Lỗi permanent/poison record có chính sách xử lý rõ không?
-- [ ] Có cơ chế tránh hai worker claim cùng chunk không?
-- [ ] Có xử lý paused/cancelled/restart/versioned transform không?
-- [ ] Side effect ngoài database có outbox/idempotency protocol chưa?
-- [ ] JDBC batch size, flush interval và chunk size đã được benchmark chưa?
-- [ ] Có theo dõi SQL statement, rows, heap, lock wait, throughput và retry không?
-- [ ] Đã test rollback sau flush, ACK lost, concurrent worker và poison record chưa?
-- [ ] Đã chạy test trên cùng DBMS/driver/Hibernate version với production chưa?
+- [ ] What are the chunk unit and transaction boundaries?
+- [ ] Where does the transaction actually commit?
+- [ ] Is any outer transaction accidentally wrapping the chunks?
+- [ ] Is the checkpoint committed atomically with target effects?
+- [ ] Is the cursor a unique, stable, ordered key?
+- [ ] Is there an appropriate upper watermark/snapshot?
+- [ ] If source IDs have gaps, does the cursor still work properly?
+- [ ] If the source mutates after the job starts, are semantics defined?
+- [ ] Are unique/idempotency keys protecting against duplicate writes?
+- [ ] After an unknown commit outcome, is durable state reloaded?
+- [ ] Do retries run only in fresh transactions with bounded backoff/jitter?
+- [ ] Is there a clear policy for permanent/poison record errors?
+- [ ] Is there protection against two workers claiming the same chunk?
+- [ ] Are pause/cancel/restart/versioned transforms handled?
+- [ ] Do non-database side effects use an outbox/idempotency protocol?
+- [ ] Have JDBC batch size, flush interval, and chunk size been benchmarked?
+- [ ] Are SQL statements, rows, heap, lock waits, throughput, and retries monitored?
+- [ ] Have rollback after flush, lost ACK, concurrent workers, and poison records been tested?
+- [ ] Have tests run on the exact DBMS/driver/Hibernate version of production?
 
-Không nên đánh dấu tất cả là đạt chỉ vì một vòng lặp `persist()` chạy thành công trên dữ liệu test nhỏ.
+Never mark all items passed just because a `persist()` loop succeeded on a tiny test dataset.
 
-## 40. Bài thực hành A — Chia 2.350 record thành giao dịch
+## 40. Lab A — Splitting 2,350 records into transactions
 
-Giả sử nguồn có ID 1..2350, chunk size 500. Job dùng cùng database transaction cho target và checkpoint.
+Suppose source has IDs 1..2350, chunk size 500. The job uses the same database transaction for target and checkpoint.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Cần bao nhiêu chunk có dữ liệu?
-2. Cursor sau từng chunk sẽ là bao nhiêu?
-3. Nếu chunk thứ ba rollback, giá trị cursor đã commit còn bao nhiêu?
-4. Tại sao `flush()` trong chunk ba không làm checkpoint tiến?
-5. Nếu runner retry chunk ba, nó nên đọc từ đâu?
+1. How many chunks contain data?
+2. What is the cursor after each chunk?
+3. If the third chunk rolls back, what is the committed cursor value?
+4. Why does `flush()` inside chunk three not advance the checkpoint?
+5. If the runner retries chunk three, where should it read from?
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-- Có 5 chunk chứa dữ liệu: 500, 500, 500, 500, 350.
-- Cursor sau từng chunk: 500, 1000, 1500, 2000, 2350.
-- Nếu chunk ba rollback, cursor vẫn là 1000.
-- Flush không commit; target và checkpoint rollback cùng transaction.
-- Retry đọc `id > 1000`, tối đa 500 record.
-- Nếu logic chỉ đánh dấu COMPLETED khi query trả rỗng, sẽ có một lời gọi chunk cuối không có dữ liệu để chuyển trạng thái.
+- 5 chunks contain data: 500, 500, 500, 500, 350.
+- Cursor after each chunk: 500, 1000, 1500, 2000, 2350.
+- If chunk three rolls back, the cursor remains 1000.
+- Flush does not commit; target and checkpoint roll back together with the transaction.
+- Retry reads `id > 1000`, up to 500 records.
+- If logic marks COMPLETED only when a query returns empty, there will be one final empty chunk invocation to transition status.
 
-## 41. Bài thực hành B — Tìm lỗi trong thiết kế checkpoint
+## 41. Lab B — Spotting bugs in checkpoint design
 
-Đoạn code:
+Code:
 
 ```java
 void processChunk(List<SourceRow> rows) {
@@ -1732,20 +1732,20 @@ void processChunk(List<SourceRow> rows) {
 }
 ```
 
-Giả sử `saveLastId` và `insert` mỗi cái dùng transaction riêng hoặc auto-commit.
+Assume `saveLastId` and `insert` each run in their own transaction or auto-commit.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Nếu target INSERT thứ 200 lỗi thì dữ liệu bị mất như thế nào khi resume?
-2. Vì sao thứ tự “ghi target trước, checkpoint sau” cũng chưa đủ nếu hai transaction tách rời?
-3. Cách sửa trong một database?
-4. Cách xử lý khi checkpoint và target ở hai hệ thống?
+1. If the 200th target INSERT fails, how is data lost on resume?
+2. Why is ordering "write target first, checkpoint second" still insufficient across two separate transactions?
+3. How do you fix it within one database?
+4. How do you handle checkpoint and target living in two separate systems?
 
-**Gợi ý đáp án:** Đưa target writes + checkpoint update vào cùng một transaction database. Nếu không thể atomic commit across systems, dùng stable idempotency key, upsert/ledger, outbox/inbox hoặc protocol replay có kiểm chứng. Không tăng checkpoint chỉ dựa trên số item đã duyệt.
+**Suggested answers:** Put target writes + checkpoint update into the same database transaction. If atomic cross-system commit is impossible, use stable idempotency keys, upsert/ledgers, outbox/inbox, or verified replay protocols. Never advance checkpoints based only on iterated item counts.
 
-## 42. Bài thực hành C — `@Transactional` và self-invocation
+## 42. Lab C — `@Transactional` and self-invocation
 
-Ứng dụng:
+Application:
 
 ```java
 @Service
@@ -1753,67 +1753,67 @@ class JobService {
 
     void run() {
         for (...) {
-            processChunk(); // Lời gọi nội bộ.
+            processChunk(); // Internal call.
         }
     }
 
     @Transactional
     void processChunk() {
-        // Persist 500 entity.
+        // Persist 500 entities.
     }
 }
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Annotation có chắc tạo transaction mới cho mỗi lần gọi không?
-2. Điều gì xảy ra nếu `run` còn được đánh dấu `@Transactional`?
-3. Nêu hai cách sửa mà không dựa vào self-invocation.
-4. Khi nào nên cân nhắc `REQUIRES_NEW`?
+1. Does the annotation reliably create a new transaction per call?
+2. What happens if `run` is also annotated `@Transactional`?
+3. Name two fixes that do not rely on self-invocation.
+4. When should `REQUIRES_NEW` be considered?
 
-**Gợi ý:** Spring AOP proxy có thể bị bypass khi gọi nội bộ. Tách bean chunk worker hoặc dùng TransactionTemplate. Đảm bảo runner không giữ outer transaction; dùng REQUIRES_NEW có chủ đích khi cần transaction độc lập và đã hiểu chi phí.
+**Hints:** Spring AOP proxies can be bypassed on internal calls. Extract a chunk worker bean or use `TransactionTemplate`. Ensure the runner holds no outer transaction; use `REQUIRES_NEW` deliberately when an independent transaction is required and its costs are understood.
 
-## 43. Bài thực hành D — Thiết kế retry cho deadlock
+## 43. Lab D — Designing deadlock retries
 
-Một chunk bị deadlock ba lần nhưng lần thứ tư chạy thành công.
+A chunk deadlocks three times yet succeeds on the fourth attempt.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Có nên retry trong transaction đã deadlock không?
-2. Vì sao phải backoff ngoài transaction?
-3. Làm sao phân biệt deadlock với duplicate-key error?
-4. Nếu commit có kết quả không rõ do mất kết nối, làm gì trước khi replay?
-5. Sau chunk thành công, retry count có cần reset không?
+1. Should you retry inside the transaction that deadlocked?
+2. Why back off outside the transaction?
+3. How do you distinguish a deadlock from a duplicate-key error?
+4. If commit outcome is uncertain due to a connection drop, what do you do before replaying?
+5. After a chunk succeeds, should the retry count reset?
 
-**Gợi ý:** Rollback, mở transaction mới, dùng classifier SQLState/vendor code và bounded exponential backoff có jitter. Với commit uncertainty, reload checkpoint từ database trước khi quyết định chunk tiếp theo.
+**Hints:** Roll back, open a fresh transaction, use a SQLState/vendor-code classifier, and bounded exponential backoff with jitter. Under commit uncertainty, reload the checkpoint from the database before deciding the next chunk.
 
-## 44. Bài thực hành E — Ghi external event sau batch
+## 44. Lab E — Emitting external events after a batch
 
-Job nhập customer cần gửi event `CustomerImported` tới message broker.
+A customer import job needs to publish a `CustomerImported` event to a message broker.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Chỉ ra cửa sổ lỗi nếu gọi broker ngay sau `persist` nhưng trước DB commit.
-2. Chỉ ra cửa sổ lỗi nếu commit DB rồi gọi broker.
-3. Đề xuất transactional outbox.
-4. Quy định một event ID/idempotency key ổn định.
-5. Nêu vì sao consumer vẫn có thể nhận cùng event nhiều lần.
+1. Identify the failure window if calling the broker right after `persist` before DB commit.
+2. Identify the failure window if committing DB first and then calling the broker.
+3. Propose a transactional outbox.
+4. Specify a stable event ID/idempotency key.
+5. Explain why consumers may still receive the same event multiple times.
 
-**Gợi ý:** Ghi target + outbox event trong cùng transaction. Dispatcher gửi có thể retry; consumer dùng event ID và dedup/idempotent processing. Outbox không bảo đảm một network delivery duy nhất.
+**Hints:** Write target + outbox event in the same transaction. Dispatchers may retry sending; consumers use event IDs for dedup/idempotent processing. An outbox does not guarantee single network delivery.
 
-## 45. Bài thực hành F — Resume theo cursor tổng hợp
+## 45. Lab F — Resuming via composite cursor
 
-Nguồn được đọc theo `(created_at, id)` với nhiều record trùng timestamp.
+The source is read by `(created_at, id)` with many records sharing identical timestamps.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết điều kiện keyset đúng cho thứ tự tăng.
-2. Lưu cả timestamp và ID trong checkpoint.
-3. Giải thích vì sao chỉ lưu timestamp có thể bỏ sót record cùng thời điểm.
-4. Giải thích vì sao việc `created_at` thay đổi sau khi đã đi qua vẫn có thể gây vấn đề.
-5. Đề xuất staging snapshot nếu source cần thay đổi đồng thời.
+1. Write the proper keyset condition for ascending order.
+2. Store both timestamp and ID in the checkpoint.
+3. Explain why storing only timestamp can skip records sharing the same timestamp.
+4. Explain why mutating `created_at` after the cursor passed can still cause issues.
+5. Propose a staging snapshot if the source must change concurrently.
 
-Điều kiện minh họa:
+Illustrative condition:
 
 ```sql
 WHERE created_at > :last_time
@@ -1824,28 +1824,28 @@ WHERE created_at > :last_time
 ORDER BY created_at, id
 ```
 
-Nếu có high watermark tổng hợp, cần giới hạn cả cặp khóa bằng điều kiện tương ứng. Thực thi trên DBMS đích và kiểm tra null ordering/time precision.
+If using a composite high watermark, bound the key pair with a matching upper condition. Execute on the target DBMS and verify null ordering/time precision.
 
-## 46. Tổng kết
+## 46. Summary
 
-Chia giao dịch, lưu checkpoint và retry là một thiết kế **nhất quán dữ liệu**, không chỉ là tối ưu throughput.
+Transaction splitting, checkpointing, and retries are a **data consistency** design, not merely a throughput optimization.
 
-Những nguyên tắc cần ghi nhớ:
+Principles to remember:
 
-1. **Chia job thành chunk nhỏ**, mỗi chunk có transaction độc lập.
-2. **Phân biệt JDBC batch, flush interval và transaction chunk size.** Chúng tối ưu các tầng khác nhau.
-3. **Checkpoint chỉ tiến khi target effect được commit thành công**; tốt nhất cùng DB transaction khi có thể.
-4. **Flush không phải commit**. Rollback sau flush phải hủy cả target writes lẫn checkpoint.
-5. **Runner nằm ngoài transaction**, worker chunk được gọi qua transaction boundary thật (proxy hoặc template).
-6. **Đọc tiếp bằng keyset cursor ổn định**, không dùng OFFSET/processed count trên nguồn biến động.
-7. **Đóng khung nguồn bằng upper watermark hoặc snapshot**, đồng thời thừa nhận watermark ID không phải snapshot đầy đủ.
-8. **Retry trong transaction mới**, có classifier, backoff, giới hạn lần thử và chính sách poison record.
-9. **Khi commit outcome không rõ, đọc lại checkpoint bền vững** thay vì đoán hoặc tăng cursor trong RAM.
-10. **Idempotency khác unique constraint**: unique chỉ ngăn trùng, còn replay suôn sẻ cần cursor protocol/upsert/ledger thích hợp.
-11. **Không chạy external side effects tùy tiện trong transaction DB**; dùng outbox và idempotent consumer khi cần.
-12. **Đồng thời nhiều worker cần lock/claim/partition**, và lease không thay thế fencing/idempotency.
-13. **Source thay đổi đòi hỏi chính sách snapshot/CDC** nếu mục tiêu là đúng theo thời điểm.
-14. **Test crash ở nhiều điểm**, kể cả sau flush, trong commit, sau commit trước ACK và khi nhiều worker cạnh tranh.
-15. **Theo dõi tiến độ từ checkpoint đã commit**, không từ số record vừa duyệt trong RAM.
+1. **Split jobs into small chunks**, each in an independent transaction.
+2. **Distinguish JDBC batch, flush interval, and transaction chunk size.** They optimize different layers.
+3. **Advance checkpoints only when target effects commit successfully**; ideally in the same DB transaction whenever possible.
+4. **Flush is not commit**. Rolling back after flush must undo both target writes and the checkpoint.
+5. **The runner sits outside transactions**, while the chunk worker is invoked across a real transaction boundary (proxy or template).
+6. **Resume using stable keyset cursors**, never OFFSET/processed counts on volatile sources.
+7. **Frame the source with an upper watermark or snapshot**, recognizing that an ID watermark is not a full snapshot.
+8. **Retry in fresh transactions**, with error classification, backoff, retry caps, and poison-record policies.
+9. **When commit outcome is unknown, re-read the durable checkpoint** instead of guessing or incrementing an in-RAM cursor.
+10. **Idempotency differs from unique constraints**: uniqueness blocks duplicates, while smooth replays need proper cursor protocols/upserts/ledgers.
+11. **Do not run arbitrary external side effects inside DB transactions**; use outboxes and idempotent consumers where needed.
+12. **Multiple concurrent workers require locks/claims/partitions**, and leases do not replace fencing/idempotency.
+13. **Mutable sources require snapshot/CDC policies** if point-in-time accuracy is required.
+14. **Test crashes at multiple points**, including after flush, during commit, after commit before ACK, and under competing workers.
+15. **Track progress from committed checkpoints**, not from records just iterated in RAM.
 
-Khi target và checkpoint được commit nguyên tử cho từng chunk, Hibernate có thể xử lý khối lượng lớn mà vẫn tiếp tục được sau rollback hoặc restart. Với hệ thống phân tán, phải mở rộng cơ chế này bằng idempotency và giao thức giao nhận đáng tin cậy. Thành công không chỉ là “ghi nhanh”, mà là **có thể chạy lại một cách có thể chứng minh được: không bỏ sót và không tạo hiệu ứng trùng ngoài hợp đồng nghiệp vụ**.
+When target and checkpoint commit atomically per chunk, Hibernate can process massive volumes while cleanly recovering from rollbacks or restarts. In distributed systems, extend this foundation with idempotency and reliable delivery protocols. Success is not merely "writing fast", but **being provably resumable: skipping nothing and creating no duplicate side effects outside the business contract**.

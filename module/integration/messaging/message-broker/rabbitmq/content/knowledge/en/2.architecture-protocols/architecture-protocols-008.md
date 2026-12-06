@@ -1,50 +1,50 @@
-# Đường đi của thông điệp khi queue nằm trên node khác
+# Message Paths When a Queue Lives on Another Node
 
-Trong một cụm RabbitMQ, ứng dụng có thể kết nối đến **node A**, trong khi queue cần ghi dữ liệu lại có **leader trên node B**. Consumer thậm chí có thể kết nối đến **node C**. Message vẫn được gửi và nhận vì các node trong cùng cluster phối hợp định tuyến và chuyển dữ liệu nội bộ.
+In a RabbitMQ cluster, an application may connect to **node A**, while the queue receiving the data has its **leader on node B**. The consumer might even connect to **node C**. Messages are still sent and received because nodes in the same cluster coordinate routing and forward data internally.
 
-Đây là một đặc điểm quan trọng của kiến trúc RabbitMQ: **node nhận kết nối AMQP không nhất thiết là node quản lý queue**. Hiểu đường đi này giúp thiết kế publisher, consumer, chính sách xác nhận, khả năng chịu lỗi và hiệu năng đúng với thực tế.
+This is a key characteristic of RabbitMQ's architecture: **the node accepting the AMQP connection is not necessarily the node managing the queue**. Understanding this path helps you design publishers, consumers, confirmation policies, fault tolerance, and performance accurately.
 
-> **Phạm vi:** Bài học nói về các node thuộc **cùng một RabbitMQ cluster**, chủ yếu theo mô hình AMQP 0-9-1 thông dụng trong Java và Spring AMQP. Chuyển message giữa **hai cluster độc lập** là bài toán khác, có thể cần Federation, Shovel hoặc ứng dụng trung gian.
+> **Scope:** This lesson covers nodes belonging to **the same RabbitMQ cluster**, primarily under the AMQP 0-9-1 model common in Java and Spring AMQP. Moving messages between **two independent clusters** is a different problem that may require Federation, Shovel, or a bridge application.
 
-## 1. Ba vai trò cần phân biệt trong cluster
+## 1. Three Roles to Distinguish in a Cluster
 
-Giả sử cluster gồm ba node:
+Suppose a cluster has three nodes:
 
-- **Node A – publisher connection node:** publisher mở TCP/AMQP connection đến A và gửi `basic.publish` qua channel trên A.
-- **Node B – queue leader/hosting node:** queue `jobs.resize` có leader ở B; B điều phối thao tác trên queue theo loại queue tương ứng.
-- **Node C – consumer connection node:** consumer mở connection đến C và đăng ký đọc `jobs.resize` dù leader của queue vẫn ở B.
+- **Node A – publisher connection node:** the publisher opens a TCP/AMQP connection to A and sends `basic.publish` over a channel on A.
+- **Node B – queue leader/hosting node:** queue `jobs.resize` has its leader on B; B coordinates queue operations according to the queue's type.
+- **Node C – consumer connection node:** the consumer opens a connection to C and subscribes to `jobs.resize` even though the queue's leader remains on B.
 
-Một node có thể kiêm nhiều vai trò. Các node trong cùng cluster chia sẻ **metadata topology** như exchange, queue và binding; điều đó **không có nghĩa mọi node đều chứa bản sao của tất cả message**.
+A single node can serve multiple roles. Nodes in the same cluster share **topology metadata** such as exchanges, queues, and bindings; this **does not mean every node holds a copy of all messages**.
 
-| Khái niệm | Vai trò | Điều dễ nhầm |
+| Concept | Role | Common Misconception |
 | --- | --- | --- |
-| Client connection node | Điểm kết thúc kết nối AMQP/TCP của publisher hoặc consumer | Kết nối vào A **không** làm mọi queue nằm trên A |
-| Exchange | Áp dụng loại exchange, routing key và binding để chọn queue đích | Exchange **không phải nơi lưu backlog** như queue |
-| Queue leader/hosting node | Điều phối tiếp nhận, lưu trữ và phân phối message của queue | Queue có leader B vẫn có thể được ứng dụng kết nối qua A/C truy cập |
-| Queue replica/follower | Đối với quorum queue, giữ bản sao và tham gia đồng thuận | Replica không giống consumer nghiệp vụ nhận bản sao event |
-| Consumer connection node | Giữ connection và channel của consumer | Consumer ở C không phải mở connection trực tiếp đến B |
+| Client connection node | Termination point for a publisher's or consumer's AMQP/TCP connection | Connecting to A does **not** place every queue on A |
+| Exchange | Applies exchange type, routing key, and bindings to pick target queues | An exchange is **not a backlog store** like a queue |
+| Queue leader/hosting node | Coordinates ingress, storage, and delivery of a queue's messages | A queue with leader B can still be accessed by clients connected via A or C |
+| Queue replica/follower | For quorum queues, holds a replica and participates in consensus | A replica is not a business consumer receiving a copy of events |
+| Consumer connection node | Holds the consumer's connection and channel | A consumer on C does not have to open a direct connection to B |
 
-**Mô hình tối giản, giả sử chỉ có một queue đích:**
+**Minimal model, assuming one target queue:**
 
 ```mermaid
 flowchart LR
     P[Publisher] -->|AMQP basic.publish| A["Node A<br/>Publisher connection<br/>Exchange routing"]
-    A -->|Chuyển message nội bộ cluster| B["Node B<br/>Queue leader<br/>jobs.resize"]
-    B -->|Chuyển delivery nội bộ cluster| C["Node C<br/>Consumer connection"]
+    A -->|Inter-node cluster message forwarding| B["Node B<br/>Queue leader<br/>jobs.resize"]
+    B -->|Inter-node cluster delivery forwarding| C["Node C<br/>Consumer connection"]
     C -->|AMQP basic.deliver| U[Consumer]
     U -.->|basic.ack| C
-    C -.->|Chuyển acknowledgement nội bộ| B
+    C -.->|Internal acknowledgement forwarding| B
 ```
 
-Tuyến dữ liệu phổ biến ở ví dụ này là **publisher → A → B → C → consumer**. Các mũi tên giữa node là trao đổi nội bộ RabbitMQ cluster: publisher không tự tìm IP của leader B rồi mở thêm AMQP connection.
+The typical data path in this example is **publisher → A → B → C → consumer**. The arrows between nodes represent internal RabbitMQ cluster communication: the publisher does not look up leader B's IP and open a second AMQP connection.
 
-## 2. Đường đi từ publisher đến queue trên node khác
+## 2. Path from Publisher to a Queue on Another Node
 
-### Bước 1 – Publisher mở connection và channel trên node A
+### Step 1 – Publisher Opens a Connection and Channel on Node A
 
-Ứng dụng Java hoặc Spring AMQP tạo connection đến địa chỉ RabbitMQ được cấu hình, ví dụ A hoặc load balancer phía trước cluster. Một connection có thể mang nhiều AMQP channel.
+A Java or Spring AMQP application opens a connection to the configured RabbitMQ address, such as A or a load balancer in front of the cluster. One connection can carry multiple AMQP channels.
 
-Publisher gửi lệnh minh họa:
+Illustrative publish command:
 
 ```text
 basic.publish(
@@ -54,49 +54,49 @@ basic.publish(
 )
 ```
 
-Lệnh publish **không chỉ định node B**. Publisher biết exchange, routing key và payload; cụm RabbitMQ chịu trách nhiệm tìm queue đích.
+The publish command **does not specify node B**. The publisher knows the exchange, routing key, and payload; the RabbitMQ cluster locates the target queue.
 
-### Bước 2 – Node A xử lý exchange và binding
+### Step 2 – Node A Evaluates the Exchange and Bindings
 
-Node A xử lý thao tác publish đối với exchange `jobs.events` theo định nghĩa topology của cluster:
+Node A handles the publish against exchange `jobs.events` using the cluster's topology definitions:
 
-- **Direct exchange:** routing key phải khớp binding key.
-- **Topic exchange:** `*` khớp một từ, `#` khớp không hoặc nhiều từ phân cách bằng dấu chấm.
-- **Fanout exchange:** định tuyến đến các queue được bind, không dựa trên routing key.
+- **Direct exchange:** the routing key must match the binding key.
+- **Topic exchange:** `*` matches one word, `#` matches zero or more dot-separated words.
+- **Fanout exchange:** routes to all bound queues regardless of routing key.
 
-Ví dụ, binding `jobs.events --(image.resize)--> jobs.resize` khiến message được định tuyến đến queue `jobs.resize`.
+For example, binding `jobs.events --(image.resize)--> jobs.resize` routes the message to queue `jobs.resize`.
 
-Nếu exchange route tới **nhiều queue**, RabbitMQ đưa thông điệp đến **từng queue đích**; các queue có thể có leader trên những node khác nhau. Đừng nhầm một exchange gửi tới ba queue với ba consumer cùng đọc một queue: trường hợp đầu mỗi queue có bản sao message riêng, trường hợp sau các consumer chia nhau delivery.
+If the exchange routes to **multiple queues**, RabbitMQ forwards the message to **each target queue**; those queues may have leaders on different nodes. Do not confuse one exchange routing to three queues with three consumers reading from one queue: in the former, each queue gets its own copy; in the latter, consumers share deliveries.
 
-Nếu **không có queue khớp**, message có thể không được lưu ở đâu cả. Khi `mandatory=false`, publisher confirm vẫn có thể xác nhận broker xử lý publish dù không định tuyến được. Với `mandatory=true`, ứng dụng cần xử lý **basic.return** (returned-message callback) để biết trường hợp unroutable; publisher confirm và returned message trả lời **hai câu hỏi khác nhau**.
+If **no queue matches**, the message may not be stored anywhere. When `mandatory=false`, a publisher confirm may still confirm that the broker processed the publish even though it was unroutable. With `mandatory=true`, the application must handle **basic.return** (returned-message callback) to detect unroutable publishes; publisher confirms and returned messages answer **two different questions**.
 
-### Bước 3 – Message được chuyển từ node A đến node B
+### Step 3 – Message Is Forwarded from Node A to Node B
 
-Node A dùng cơ chế giao tiếp nội bộ của cluster để chuyển message đến thành phần điều phối queue trên B. Broker tự làm việc này; ứng dụng không cần viết HTTP request hoặc mở AMQP connection đến B.
+Node A uses internal cluster communication to forward the message to the queue coordinator on B. The broker handles this automatically; the application does not issue HTTP requests or open an AMQP connection to B.
 
-Đường đi phụ thuộc vào **loại queue**:
+Behavior depends on the **queue type**:
 
-| Loại queue | Điều xảy ra tại node B | Ý nghĩa |
+| Queue Type | What Happens on Node B | Meaning |
 | --- | --- | --- |
-| **Classic queue** | Queue được lưu và xử lý trên node host; message không mặc nhiên được nhân bản tới mọi node | Node host lỗi có thể khiến queue không khả dụng cho đến khi khôi phục phù hợp |
-| **Quorum queue** | Leader tiếp nhận và điều phối ghi message vào replicated log; follower tham gia đồng thuận Raft | Có thể chịu lỗi một số replica nếu vẫn có **đa số** và bầu được leader |
-| **Stream** | Leader của stream tiếp nhận bản ghi theo mô hình log và retention riêng | Hỗ trợ lưu và đọc lại, nhưng cách tiêu thụ khác queue công việc thông thường |
+| **Classic queue** | Queue is stored and handled on the host node; messages are not automatically replicated to every node | Host node failure can make the queue unavailable until recovered appropriately |
+| **Quorum queue** | Leader accepts and coordinates writing the message to a replicated log; followers participate in Raft consensus | Can tolerate loss of some replicas while a **majority** remains and a leader can be elected |
+| **Stream** | Stream leader appends records under its own log and retention model | Supports retention and replay, with consumption semantics distinct from standard work queues |
 
-Với **classic queue**, “node B giữ queue” thường có nghĩa dữ liệu queue gắn với B. Với **quorum queue**, chính xác hơn là “**B đang là leader**”; message còn được nhân bản ở các member khác theo cấu hình.
+For a **classic queue**, “node B holds the queue” usually means the queue's data is tied to B. For a **quorum queue**, it is more accurate to say “**B is currently the leader**”; messages are also replicated across other members as configured.
 
-### Bước 4 – Queue chấp nhận message theo loại queue
+### Step 4 – Queue Accepts the Message per Queue Type
 
-Queue xử lý message theo tài nguyên, chế độ persistence, durability và chính sách tương ứng. Với quorum queue, leader phải tiến hành replication và commit theo Raft trước khi có thể xác nhận message đáp ứng mức bảo đảm của quorum queue. Với classic queue, chính sách lưu trữ, durability và thuộc tính persistent của message ảnh hưởng đến mức bảo đảm lưu bền vững.
+The queue handles the message according to its resources, persistence settings, durability, and policies. For a quorum queue, the leader must perform Raft replication and commit before confirming that the message meets quorum queue guarantees. For a classic queue, storage policies, durability, and the message's persistent property determine persistence guarantees.
 
-**Không nên suy luận “message đi qua A thì đã được ghi bền vững ở A”.** A là node nhận lệnh; queue và cơ chế bảo đảm của nó mới quyết định khi nào message được coi là được tiếp nhận.
+**Never infer “because the message entered A, it is durably saved on A”.** A is the ingress node; the target queue and its guarantee model determine when the message is considered accepted.
 
-## 3. Publisher confirm quay về bằng đường nào?
+## 3. Which Path Does Publisher Confirm Take Back?
 
-Nếu publisher bật **publisher confirms**, broker có thể gửi `basic.ack` hoặc `basic.nack` dành cho **publish sequence number** trên **channel của publisher**.
+When the publisher enables **publisher confirms**, the broker sends `basic.ack` or `basic.nack` for the **publish sequence number** on the **publisher's channel**.
 
-Khi queue leader ở B, publisher confirm vẫn quay về **connection gốc trên A**. Publisher không cần hỏi trực tiếp B, tạo consumer hay polling để nhận confirm.
+Even when the queue leader is on B, the publisher confirm still returns over the **original connection on A**. The publisher never queries B directly, creates a consumer, or polls for confirms.
 
-Đối với message route tới một hoặc nhiều queue, thời điểm broker phát confirm phụ thuộc loại queue và mức tiếp nhận/lưu trữ cần thiết tại các queue đích. Khi publish tới nhiều queue, broker phải xét việc tiếp nhận ở các queue đích trước khi xác nhận theo hợp đồng publisher confirm.
+When a message routes to one or more queues, confirm timing depends on the queue types and acceptance/storage rules at the target queues. When publishing to multiple queues, the broker must account for acceptance at the destination queues before confirming under the publisher confirm contract.
 
 ```mermaid
 sequenceDiagram
@@ -106,101 +106,101 @@ sequenceDiagram
     participant C as Node C (consumer connection)
     participant U as Consumer
     P->>A: basic.publish(exchange, routingKey, body)
-    A->>A: Route theo binding
-    A->>B: Chuyển message vào queue ở B
-    B-->>A: Thông báo kết quả tiếp nhận
+    A->>A: Route via bindings
+    A->>B: Forward message to queue on B
+    B-->>A: Report acceptance result
     A-->>P: Publisher confirm (basic.ack / basic.nack)
     U->>C: basic.consume(queue)
-    C->>B: Đăng ký consumer qua cluster
-    B-->>C: Chuyển delivery
+    C->>B: Register consumer across cluster
+    B-->>C: Forward delivery
     C-->>U: basic.deliver
-    U->>C: Consumer basic.ack sau khi xử lý
-    C-->>B: Chuyển acknowledgement đến queue
+    U->>C: Consumer basic.ack after processing
+    C-->>B: Forward acknowledgement to queue
 ```
 
-**Hai loại `basic.ack` không tương đương:**
+**The two `basic.ack` signals are not equivalent:**
 
-1. **Publisher confirm:** broker xác nhận **việc publish** trên channel của publisher. Nó không có nghĩa consumer đã xử lý xong nghiệp vụ.
-2. **Consumer acknowledgement:** consumer xác nhận **một delivery** trên channel của consumer. Delivery tag thuộc channel nhận và không được mang sang channel khác.
+1. **Publisher confirm:** the broker confirms **the publish** on the publisher's channel. It does not mean the consumer has finished business processing.
+2. **Consumer acknowledgement:** the consumer confirms **a delivery** on the consumer's channel. Delivery tags belong to the receiving channel and cannot be used across channels.
 
-Kể cả khi cả hai cơ chế đều bật, ứng dụng vẫn có thể gặp **message trùng**: publisher gửi lại khi không nhận được confirm, hoặc consumer ghi DB xong nhưng mất kết nối trước khi ack. Nghiệp vụ quan trọng phải có **idempotency**.
+Even with both enabled, applications can still encounter **duplicate messages**: a publisher may resend after missing a confirm, or a consumer may commit to a DB and drop its connection before acking. Critical business logic must enforce **idempotency**.
 
-## 4. Consumer kết nối C có đọc được queue ở B không?
+## 4. Can a Consumer Connected to C Read a Queue on B?
 
-**Có, miễn C và B thuộc cùng cluster, queue khả dụng và client có quyền.** Khi consumer gửi `basic.consume` trên channel ở C:
+**Yes, provided C and B belong to the same cluster, the queue is available, and the client has permission.** When a consumer sends `basic.consume` on a channel at C:
 
-1. C xác định queue qua metadata và cơ chế nội bộ của cluster.
-2. RabbitMQ phối hợp đăng ký consumer với queue do leader/host ở B điều phối.
-3. Khi có message đủ điều kiện phân phối và consumer còn credit/prefetch, delivery đi từ B qua giao tiếp nội bộ đến C.
-4. C phát delivery trên channel AMQP của consumer, rồi consumer xử lý payload.
-5. Consumer ack/nack/reject qua **channel đang nhận** ở C; broker chuyển hiệu lực acknowledgement đến queue ở B.
+1. C locates the queue via cluster metadata and internal mechanisms.
+2. RabbitMQ coordinates registering the consumer with the queue coordinated by the leader/host on B.
+3. When an eligible message exists and the consumer has prefetch credit, the delivery travels internally from B to C.
+4. C emits the delivery on the consumer's AMQP channel, and the consumer processes the payload.
+5. The consumer acks/nacks/rejects on the **receiving channel** at C; the broker forwards the acknowledgement effect to the queue on B.
 
-Do đó, có thể phát sinh **hai chặng inter-node riêng**: A → B khi publish và B → C khi consume, chưa tính replication của quorum queue. Những chặng này dùng băng thông và thêm độ trễ nội bộ.
+Thus, **two distinct inter-node hops** can occur: A → B on publish and B → C on consume, in addition to quorum queue replication. These hops consume bandwidth and add internal latency.
 
-### Prefetch tác động như thế nào?
+### How Does Prefetch Affect This?
 
-Ví dụ `prefetch=20`: RabbitMQ giới hạn số delivery chưa ack được cấp cho consumer theo phạm vi áp dụng của cấu hình AMQP/RabbitMQ. Nếu consumer ở C xử lý chậm, message chưa ack chiếm hạn mức; queue ở B không liên tục đẩy message vô giới hạn tới consumer đó.
+For example, with `prefetch=20`, RabbitMQ limits how many unacknowledged deliveries can be issued to a consumer per the applicable AMQP/RabbitMQ scoping rules. If the consumer on C is slow, unacked messages consume that allowance, preventing the queue on B from continuously pushing unbounded messages to that consumer.
 
-Prefetch cần cân đối giữa thông lượng, lượng công việc đang xử lý dở và công bằng phân phối. Đây không phải giới hạn tổng độ dài queue hoặc tốc độ publisher.
+Prefetch balances throughput, in-flight work, and fair distribution. It is not a limit on total queue depth or publisher rate.
 
-### Khi consumer bị ngắt kết nối
+### When the Consumer Disconnects
 
-Nếu consumer ở C mất channel hoặc connection trước khi ack, delivery chưa ack có thể được **requeue và redeliver** theo hành vi queue và chính sách. Consumer khác, có thể kết nối tại node khác, có khả năng nhận lại message. Cần idempotency và tránh retry vô hạn với message lỗi vĩnh viễn.
+If the consumer on C loses its channel or connection before acking, unacknowledged deliveries can be **requeued and redelivered** per queue behavior and policies. Another consumer, possibly connected to a different node, can receive the message again. Ensure idempotency and avoid infinite retries on permanently failing messages.
 
-Trong Spring AMQP, khi listener container chạy `AcknowledgeMode.AUTO`, container thường ack khi phương thức listener hoàn thành bình thường; khi listener lỗi, hành vi reject, requeue và retry phụ thuộc cấu hình. `AUTO` **không** có nghĩa broker ack ngay khi phát message.
+In Spring AMQP, when a listener container uses `AcknowledgeMode.AUTO`, the container normally acks after the listener method returns normally; on exceptions, reject, requeue, and retry behavior depends on configuration. `AUTO` does **not** mean the broker auto-acks immediately upon delivery.
 
-## 5. Với quorum queue, dữ liệu còn đi đến những node nào?
+## 5. With a Quorum Queue, Which Other Nodes Receive Data?
 
-Giả sử queue `jobs.resize` là **quorum queue có ba member** trên A, B, C, với **leader hiện tại ở B**. Publisher kết nối A, consumer kết nối C. Như vậy, A và C đồng thời là điểm nhận kết nối **và** là follower của quorum queue.
+Suppose `jobs.resize` is a **three-member quorum queue** across A, B, and C, with the **current leader on B**. The publisher connects to A, and the consumer connects to C. Here, A and C act both as client ingress points **and** as quorum queue followers.
 
 ```mermaid
 flowchart TD
     P[Publisher] -->|AMQP| A["Node A<br/>Publisher ingress + follower"]
-    A -->|Publish liên node| B["Node B<br/>Quorum queue leader"]
+    A -->|Inter-node publish| B["Node B<br/>Quorum queue leader"]
     B <-->|Raft replication| A
     B <-->|Raft replication| C["Node C<br/>Consumer ingress + follower"]
-    B -->|Delivery qua cluster| C
+    B -->|Cluster delivery| C
     C -->|AMQP| U[Consumer]
 ```
 
-Có **hai luồng nội bộ khác mục đích**:
+There are **two internal flows with different purposes**:
 
-- **Routing/delivery:** chuyển message đến leader để publish, rồi chuyển delivery đến node đang giữ connection consumer.
-- **Raft replication:** leader B trao đổi bản ghi log với follower A/C để đạt sự đồng thuận. Đây là dữ liệu nội bộ đảm bảo độ bền, không phải ba consumer nghiệp vụ nhận cùng một sự kiện.
+- **Routing/delivery:** forwards messages to the leader on publish, then forwards deliveries to the node holding the consumer connection.
+- **Raft replication:** leader B exchanges log entries with followers A and C to reach consensus. This is internal durability replication, not three business consumers each receiving the same event.
 
-Với ba member A, B, C, **đa số là hai**. Đối với thao tác cần cam kết theo quorum, leader cần sự chấp nhận của đa số member theo giao thức. Nếu B lỗi nhưng A và C vẫn giao tiếp được, các member còn lại có thể bầu leader mới; các client kết nối đến B sẽ cần kết nối lại, còn client tại A/C có thể tiếp tục sau giai đoạn bầu leader và phục hồi.
+With three members A, B, and C, **a majority is two**. For quorum-committed operations, the leader requires acceptance from a majority of members per protocol. If B fails while A and C can still communicate, the remaining members can elect a new leader; clients connected to B will reconnect, while clients on A/C can continue after leader election and recovery.
 
-Nếu chỉ còn **một trong ba member** khả dụng, quorum không còn đa số để cam kết thao tác mới. Có “bản sao message” trên node sống không đủ để suy ra queue có thể tiếp tục phục vụ bình thường.
+If only **one of three members** remains available, the quorum no longer has a majority to commit new operations. Having a “copy of messages” on the surviving node is not enough for the queue to continue operating normally.
 
-Không áp dụng mô tả Raft này cho **classic queue**; cũng không nên giả định stream hoạt động hệt quorum queue. Mỗi loại có cơ chế ghi, replication, retention và tiêu thụ khác nhau.
+Do not apply this Raft description to **classic queues**, and do not assume streams work identically to quorum queues. Each type has its own write, replication, retention, and consumption mechanics.
 
-## 6. Nếu node A, B hoặc C gặp sự cố?
+## 6. What If Node A, B, or C Fails?
 
-| Sự cố | Điều gì có thể xảy ra? | Ứng dụng cần làm gì? |
+| Failure | What Can Happen? | What Should the Application Do? |
 | --- | --- | --- |
-| **A ngừng hoạt động**, publisher kết nối A | TCP/AMQP connection mất; publish chưa nhận confirm trở nên **không rõ đã được broker nhận hay chưa** | Reconnect đến node khác, retry có kiểm soát, dùng `eventId` và idempotency |
-| **B ngừng hoạt động**, queue là **classic queue** do B host | Queue có thể không khả dụng; node A/C còn sống không tự tạo bản sao dữ liệu ở B | Khôi phục node, đánh giá RPO/RTO; cân nhắc quorum queue nếu cần replication |
-| **B ngừng hoạt động**, queue là **quorum queue** và vẫn còn đa số | Có thể bầu leader mới; có độ trễ gián đoạn chuyển leader | Retry và reconnect khi cần, quan sát leader, quorum, thời gian confirm |
-| **Quorum không còn đa số** | Không thể giả định các thao tác ghi mới tiếp tục thành công | Khôi phục đủ member; không ép ghi thiếu đồng thuận |
-| **C ngừng hoạt động**, consumer kết nối C | Consumer mất connection; delivery chưa ack có thể được giao lại | Reconnect, idempotency, theo dõi unacked và redelivery |
-| **Mạng liên node gián đoạn** | Routing, delivery hoặc quorum replication có thể tắc; một phần cluster không sẵn sàng | Giám sát network partition, chuẩn bị phương án phục hồi phù hợp loại queue |
-| **Một queue đích lỗi khi routing tới nhiều queue** | Publish confirm có thể bị trì hoãn hoặc báo lỗi tùy ngữ cảnh | Không suy diễn confirm là mọi consumer downstream đã thành công |
+| **A stops**, publisher connected to A | TCP/AMQP connection drops; publishes without a confirm become **uncertain** | Reconnect to another node, retry in a controlled way, use `eventId` and idempotency |
+| **B stops**, queue is a **classic queue** hosted on B | Queue may become unavailable; surviving nodes A/C do not automatically hold copies of B's data | Recover the node, evaluate RPO/RTO; consider quorum queues if replication is needed |
+| **B stops**, queue is a **quorum queue** and majority remains | A new leader can be elected; brief failover interruption occurs | Retry and reconnect as needed; monitor leader, quorum, and confirm latency |
+| **Quorum loses majority** | Cannot assume new write operations will succeed | Restore enough members; do not force writes without consensus |
+| **C stops**, consumer connected to C | Consumer connection drops; unacked deliveries may be redelivered | Reconnect, enforce idempotency, monitor unacked and redeliveries |
+| **Inter-node network disrupted** | Routing, delivery, or quorum replication may stall; part of the cluster becomes unavailable | Monitor network partitions and prepare recovery plans appropriate to queue type |
+| **One target queue fails when routing to multiple queues** | Publisher confirms may be delayed or fail depending on context | Never interpret a confirm as every downstream consumer succeeding |
 
-**Điểm cần nhớ:** vẫn kết nối TCP được tới A **không chứng minh queue ở B đang khả dụng**. Health check chỉ kiểm tra cổng AMQP của A có thể báo “healthy” khi leader hoặc quorum gặp sự cố. Cần kiểm tra các queue và luồng nghiệp vụ quan trọng, không chỉ trạng thái node ingress.
+**Remember:** still being able to open a TCP connection to A **does not prove a queue on B is available**. A health check that only probes A's AMQP port can report “healthy” while a leader or quorum is failing. Check critical queues and end-to-end business flows, not just ingress node status.
 
-### Publisher confirm bị mất có nghĩa gì?
+### What Does a Lost Publisher Confirm Mean?
 
-Giả sử queue ở B đã chấp nhận message nhưng A mất connection trước khi publisher nhận confirm. Ứng dụng **không thể biết chắc** message thành công hay thất bại chỉ dựa trên timeout. Gửi lại giảm nguy cơ mất sự kiện nhưng có thể sinh message trùng. Nên gắn `eventId` ổn định, kết hợp outbox khi có transaction nguồn và xử lý trùng tại consumer hoặc kho dữ liệu nghiệp vụ.
+Suppose the queue on B accepted the message, but A loses its connection before the publisher receives the confirm. The application **cannot know for sure** from a timeout alone whether the publish succeeded or failed. Resending reduces the risk of losing events but can produce duplicates. Attach a stable `eventId`, pair with an outbox when originating from a DB transaction, and deduplicate at the consumer or business data store.
 
-### Dead-letter có thể đi qua một node khác nữa
+### Dead-Letters Can Traverse Yet Another Node
 
-Nếu queue ở B dead-letter một message và dead-letter exchange định tuyến tới `jobs.resize.dlq` có leader ở A, message lại đi **B → A** trong cluster. DLX là cơ chế định tuyến tiếp, không phải bộ nhớ lỗi mặc định nằm cùng node B.
+If a queue on B dead-letters a message and the dead-letter exchange routes to `jobs.resize.dlq` whose leader is on A, the message travels **B → A** inside the cluster. A DLX is a forwarding routing mechanism, not a default error buffer colocated on node B.
 
-Với workload quan trọng, cần xem cấu hình và mức bảo đảm của **dead-lettering**, vì không phải cách cấu hình nào cũng bảo đảm chuyển tiếp giống nhau. Retry với TTL/DLX phải giới hạn số lần, nếu không có thể tạo vòng lặp nóng và tăng tải liên node.
+For critical workloads, verify the configuration and guarantee level of **dead-lettering**, as not all configurations offer identical forwarding guarantees. Retries using TTL/DLX must bound attempt counts; otherwise they can create a hot loop and amplify inter-node traffic.
 
-## 7. Tác động hiệu năng khi queue không nằm trên node kết nối
+## 7. Performance Impact When a Queue Is Not on the Connection Node
 
-Đặt leader ở B trong khi phần lớn publisher kết nối A và consumer kết nối C làm tăng traffic nội bộ. Đường đi gồm các chặng:
+Placing the leader on B while most publishers connect to A and consumers connect to C increases internal traffic. The path includes these hops:
 
 ```text
 Publisher --(client TCP)--> A --(cluster)--> B
@@ -209,37 +209,37 @@ Publisher --(client TCP)--> A --(cluster)--> B
                                           |
 Consumer <--(client TCP)-- C <--(cluster)--+
 
-Với quorum queue: B còn trao đổi replication với các follower.
+With a quorum queue: B also exchanges replication traffic with followers.
 ```
 
-Một message có thể được truyền qua mạng nhiều lần trước khi consumer xử lý. Thông lượng cuối cùng chịu giới hạn của CPU, RAM, đĩa, băng thông, độ trễ mạng giữa node, kích thước payload, số queue và khả năng xử lý của consumer.
+A single message can cross the network multiple times before a consumer processes it. Final throughput is bounded by CPU, RAM, disk, bandwidth, inter-node network latency, payload size, queue count, and consumer processing capacity.
 
-**Những tình huống gây áp lực thêm:**
+**Situations that add extra pressure:**
 
-- **Payload lớn:** truyền liên node và replication tiêu tốn băng thông; nên đưa nội dung lớn vào object storage và chỉ gửi tham chiếu trong message.
-- **Rất nhiều queue:** số thực thể cần điều phối, leader và tài nguyên quản lý tăng; chọn topology hợp lý và đo tải.
-- **Publisher tập trung vào A, leader tập trung vào B:** node ingress có thể trở thành điểm dồn traffic, còn node leader chịu tải ghi.
-- **Consumer kết nối khác leader:** mỗi delivery và acknowledgement có thể phát sinh trao đổi liên node.
-- **Quorum replication:** thêm độ bền và chịu lỗi, nhưng sử dụng thêm mạng, đĩa, CPU và có thể làm tăng độ trễ confirm.
+- **Large payloads:** inter-node forwarding and replication consume bandwidth; store large payloads in object storage and send only a reference in the message.
+- **Very many queues:** more entities to coordinate, more leaders, and more management overhead; pick a sensible topology and measure load.
+- **Publishers concentrated on A, leaders concentrated on B:** the ingress node can become a traffic hotspot while the leader node bears the write load.
+- **Consumers connected elsewhere than the leader:** every delivery and acknowledgement may incur inter-node exchanges.
+- **Quorum replication:** adds durability and fault tolerance, at the cost of extra network, disk, CPU, and potentially higher confirm latency.
 
-### Có nên buộc client kết nối thẳng vào queue leader?
+### Should Clients Be Forced to Connect Directly to the Queue Leader?
 
-**Không cần để hệ thống hoạt động đúng.** Lợi ích của cluster là client có thể kết nối đến node sẵn sàng, broker định tuyến tiếp đến queue đích.
+**Not required for correctness.** A cluster's benefit is that clients can connect to any available node and the broker routes onward to target queues.
 
-Với workload đòi hỏi hiệu năng, có thể cân nhắc **vị trí leader**, phân bố connection, chính sách queue placement và mạng nội bộ. Tuy nhiên:
+For performance-critical workloads, you can consider **leader placement**, connection distribution, queue placement policies, and internal networking. However:
 
-1. Leader của quorum queue có thể thay đổi sau failover.
-2. Một publisher có thể gửi đến nhiều queue có leader tại nhiều node.
-3. Ghim client vào leader hiện tại làm code ứng dụng phức tạp và dễ lỗi khi topology đổi.
-4. Cần đo hiệu năng bằng workload thật, không mặc định queue local luôn tối ưu.
+1. A quorum queue's leader can change after failover.
+2. One publisher may publish to multiple queues whose leaders live on different nodes.
+3. Pinning clients to the current leader complicates application code and breaks easily when topology shifts.
+4. Measure performance under real workloads rather than assuming local queues are always optimal.
 
-Các node trong một cluster nên có mạng nội bộ ổn định, độ trễ thấp và đủ băng thông. **Kéo dài một cluster qua WAN hoặc những vùng mạng có độ trễ cao** cần đánh giá kỹ; nếu hệ thống ở xa nhau, nhiều cluster kết nối qua cơ chế tích hợp phù hợp thường đáng cân nhắc hơn.
+Cluster nodes should have a stable, low-latency, high-bandwidth internal network. **Spanning a single cluster across a WAN or high-latency network zones** requires careful evaluation; for distant systems, separate clusters linked via an appropriate integration mechanism are often preferable.
 
-## 8. Thực hành với Java và Spring AMQP
+## 8. Practice with Java and Spring AMQP
 
-Mục tiêu minh họa: publisher kết nối **node A**, quorum queue `jobs.resize` hiện có leader **node B**, consumer kết nối **node C**. Ứng dụng chỉ khai báo exchange, routing key và queue; broker đảm nhiệm chuyển tiếp nội bộ.
+Illustration target: publisher connects to **node A**, quorum queue `jobs.resize` currently has leader **node B**, consumer connects to **node C**. The application declares only the exchange, routing key, and queue; the broker handles internal forwarding.
 
-### 8.1. Khai báo exchange, quorum queue và binding
+### 8.1. Declaring Exchange, Quorum Queue, and Binding
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -271,9 +271,9 @@ public class RabbitTopology {
 }
 ```
 
-Khai báo `quorum()` xác định **loại queue**, **không chỉ định leader phải ở B**. Leader và replica placement phụ thuộc cấu hình broker, member và trạng thái cluster. Nếu queue đã tồn tại với loại khác, khai báo lại không tự chuyển kiểu queue và có thể bị broker từ chối vì thuộc tính không tương thích.
+Declaring `quorum()` specifies the **queue type**, **not that the leader must live on B**. Leader and replica placement depend on broker settings, members, and cluster state. If the queue already exists with a different type, redeclaring does not convert it and may be rejected by the broker for incompatible attributes.
 
-### 8.2. Publisher chỉ cần biết exchange và routing key
+### 8.2. Publisher Only Needs to Know Exchange and Routing Key
 
 ```java
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -298,7 +298,7 @@ public class ResizePublisher {
 }
 ```
 
-Ví dụ cấu hình phía publisher:
+Example publisher configuration:
 
 ```yaml
 spring:
@@ -311,11 +311,11 @@ spring:
       mandatory: true
 ```
 
-Đoạn mã chỉ **gửi message**; hệ thống thực cần xử lý kết quả publisher confirm và returned message bằng callback/future, retry có giới hạn, theo dõi publish chưa rõ kết quả và gắn với outbox khi cần bảo đảm không bỏ sót sự kiện từ transaction DB. `CorrelationData` không tự đảm bảo publisher đã nhận confirm.
+This code only **sends the message**; real systems must handle publisher confirm results and returned messages via callbacks/futures, bounded retries, tracking of unresolved publishes, and an outbox when DB transactions must not drop events. `CorrelationData` does not by itself guarantee the publisher received a confirm.
 
-Trong ứng dụng chạy thực tế, cần cấu hình message converter/schema phù hợp, ví dụ JSON converter tương thích cả publisher và consumer. Đừng giả định record Java tự động được serialize dưới dạng JSON với mọi cấu hình `RabbitTemplate`.
+In real applications, configure a compatible message converter/schema, such as a JSON converter shared by publisher and consumer. Do not assume Java records are automatically serialized as JSON under every `RabbitTemplate` configuration.
 
-### 8.3. Consumer kết nối node C nhưng nhận queue do B quản lý
+### 8.3. Consumer Connects to Node C While Reading a Queue Managed by B
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -347,75 +347,75 @@ spring:
         prefetch: 20
 ```
 
-`ImageResizeService` là thành phần nghiệp vụ cần tự cài đặt; `resizeOnce` phải có chống xử lý trùng bền vững, không chỉ kiểm tra biến trong RAM. Ví dụ **không chứa mã tìm leader B**, vì publisher và consumer không cần biết leader hiện ở node nào.
+`ImageResizeService` is a business component you implement; `resizeOnce` must enforce durable deduplication rather than checking an in-memory variable. Notice there is **no code locating leader B**, because neither publisher nor consumer needs to know which node currently hosts the leader.
 
-Với production, nên cấu hình nhiều endpoint hoặc load balancer để reconnect khi node đang giữ connection ngừng hoạt động, bảo mật TLS và phân quyền tối thiểu. Chiến lược reconnect và xác nhận cần kiểm tra theo client, phiên bản Spring AMQP và cấu hình broker đang dùng.
+For production, configure multiple endpoints or a load balancer to reconnect if the connected node stops, enable TLS, and apply least-privilege permissions. Verify reconnection and confirmation behavior against your exact client, Spring AMQP version, and broker configuration.
 
-### 8.4. Kiểm chứng bằng quan sát cluster
+### 8.4. Verifying by Observing the Cluster
 
-Có thể thử trong một cluster phát triển ba node, với quorum queue có đủ member:
+You can test this in a three-node development cluster with a quorum queue having full membership:
 
-1. Xác nhận A, B, C thuộc cùng cluster bằng công cụ quản trị; kiểm tra loại queue và **leader hiện tại**. Không đoán leader từ node đã kết nối để khai báo queue.
-2. Cho publisher kết nối A, consumer kết nối C; phát message có `eventId` duy nhất và xác minh consumer nhận.
-3. Quan sát `messages_ready`, `messages_unacknowledged`, publisher confirms, consumer deliveries/acks, thành viên quorum và mạng liên node.
-4. Dừng consumer C: publisher vẫn có thể gửi, message tích lại nếu không có consumer khác.
-5. Thử sự cố node leader ở môi trường kiểm thử: quan sát failover theo **loại queue**, số member sống và cách reconnect; chú ý redelivery.
-6. Thử gián đoạn mạng liên node có kiểm soát; phân biệt “có thể kết nối một node” và “queue thực sự sẵn sàng”.
+1. Confirm A, B, and C belong to the same cluster via admin tools; inspect queue type and **current leader**. Do not guess the leader from whichever node was used to declare the queue.
+2. Connect the publisher to A and the consumer to C; publish messages with unique `eventId` values and verify the consumer receives them.
+3. Observe `messages_ready`, `messages_unacknowledged`, publisher confirms, consumer deliveries/acks, quorum members, and inter-node networking.
+4. Stop consumer C: the publisher can still publish, and messages accumulate if no other consumers exist.
+5. Test a leader node failure in a test environment: observe failover per **queue type**, surviving members, and reconnection behavior; watch for redeliveries.
+6. Test a controlled inter-node network disruption; distinguish “can connect to a node” from “the queue is actually available”.
 
-Lệnh tham khảo khi có quyền quản trị:
+Reference commands when holding admin privileges:
 
 ```bash
 rabbitmqctl cluster_status
 rabbitmqctl list_queues -p / name type leader
 ```
 
-Tùy phiên bản RabbitMQ, các trường liệt kê và cách hiển thị member/leader có thể khác; đối chiếu Management UI hoặc CLI help trên broker đang chạy. Chỉ thử failover/partition ở môi trường kiểm thử, không chủ động ngắt cluster production.
+Depending on the RabbitMQ version, listed fields and how members/leaders are shown may vary; cross-check the Management UI or CLI help on your running broker. Run failover/partition tests only in test environments; never intentionally disrupt a production cluster.
 
-## 9. Quan sát, bảo mật và vận hành khi có traffic liên node
+## 9. Observability, Security, and Operations with Inter-Node Traffic
 
-Cần quan sát theo **hai lớp truyền thông** và các lớp dữ liệu/nghiệp vụ:
+Monitor across **two communication layers** as well as data and business layers:
 
-| Lớp | Chỉ số, câu hỏi cần quan sát |
+| Layer | Metrics and Questions to Observe |
 | --- | --- |
-| **Client ↔ node kết nối** | Connection/channel, TLS/authentication, timeout, publisher confirm latency, reconnect, consumer acknowledgement |
-| **Node ↔ node nội bộ cluster** | Inter-node latency và bandwidth, network partition, queue leader/member, bầu leader, disk/RAM alarms, flow control |
-| **Từng queue** | Publish/deliver/ack rate, `ready`, `unacked`, tuổi message, retry, dead-letter, số consumer và queue availability |
-| **Ứng dụng** | Thời gian hoàn thành tác vụ, idempotency hits, job lỗi, độ trễ end-to-end và tỷ lệ hoàn tất theo SLO |
+| **Client ↔ connected node** | Connections/channels, TLS/auth, timeouts, publisher confirm latency, reconnects, consumer acknowledgements |
+| **Cluster internal node ↔ node** | Inter-node latency and bandwidth, network partitions, queue leaders/members, leader elections, disk/RAM alarms, flow control |
+| **Per queue** | Publish/deliver/ack rates, `ready`, `unacked`, message age, retries, dead-letters, consumer count, and queue availability |
+| **Application** | Task completion time, idempotency hits, failed jobs, end-to-end latency, and SLO completion rate |
 
-**Confirm latency** đo đoạn publish; **thời gian hoàn thành nghiệp vụ** còn gồm thời gian chờ queue và xử lý của consumer.
+**Confirm latency** measures the publish leg; **business completion time** also includes queue wait time and consumer processing.
 
-Mọi node cluster phải thiết lập giao tiếp nội bộ phù hợp với môi trường, gồm xác thực giữa node (Erlang cookie) và bảo vệ đường truyền liên node theo yêu cầu. Chỉ mở cổng nội bộ cần thiết cho thành viên cluster, kiểm soát truy cập Management UI, quản lý secret và chứng chỉ cẩn thận. Client có thể kết nối TCP tới một node nhưng các queue liên node vẫn tắc nếu mạng cluster bị chia cắt.
+Every cluster node must have environment-appropriate internal communication settings, including inter-node authentication (Erlang cookie) and inter-node transport protection as required. Open internal ports only to cluster members, restrict Management UI access, and safeguard secrets and certificates. Clients may still reach a node over TCP while cross-node queues stall if the cluster network partitions.
 
-Thiết kế giới hạn tải ở producer và consumer: prefetch, concurrency, giới hạn queue length, rate limit và kích thước payload. Nếu message bắt buộc phải xử lý, không tự ý TTL/drop chỉ để giảm backlog; phải dựa trên quy tắc nghiệp vụ. Với lỗi tạm thời, retry có độ trễ và giới hạn; với lỗi không thể khắc phục, cách ly ở dead-letter queue và phát cảnh báo.
+Design load limits on both producers and consumers: prefetch, concurrency, queue length limits, rate limits, and payload sizes. If messages must be processed, do not arbitrarily drop or apply short TTLs solely to shrink a backlog; base retention on business rules. For transient failures, retry with delay and bounds; for unrecoverable errors, isolate in a dead-letter queue and alert.
 
-## 10. Những hiểu lầm cần tránh
+## 10. Misconceptions to Avoid
 
-**“Publisher kết nối node A nên message được lưu ở A.”** Không đúng. A có thể chỉ nhận connection rồi chuyển message đến queue leader B. Với quorum queue, các follower khác cũng tham gia lưu dữ liệu.
+**“Because the publisher connects to node A, the message is stored on A.”** False. A may simply accept the connection and forward the message to queue leader B. With a quorum queue, followers also participate in storing data.
 
-**“Consumer phải kết nối thẳng node giữ queue.”** Không đúng. Consumer kết nối C trong cùng cluster vẫn subscribe queue có leader B được. Broker tự định tuyến delivery.
+**“The consumer must connect directly to the node holding the queue.”** False. A consumer connected to C in the same cluster can subscribe to a queue whose leader is on B. The broker forwards deliveries automatically.
 
-**“Quorum queue có ba bản sao nên ba consumer cùng nhận một message.”** Không đúng. Raft replica là replication nội bộ; một message đến một hay nhiều consumer nghiệp vụ phụ thuộc topology và mô hình tiêu thụ.
+**“A quorum queue has three replicas, so three consumers all receive the same message.”** False. Raft replicas are internal replication; whether a message goes to one or multiple business consumers depends on topology and consumption model.
 
-**“Publisher nhận confirm nghĩa là consumer đã ack.”** Không đúng. Hai xác nhận thuộc hai channel và hai thời điểm khác nhau: publish và xử lý delivery.
+**“Publisher receiving a confirm means the consumer acked.”** False. The two acknowledgements belong to different channels and different points in time: publishing vs. processing a delivery.
 
-**“Bất kỳ node nào còn sống thì toàn bộ queue còn hoạt động.”** Không đúng. Classic queue phụ thuộc node host; quorum queue cần đa số member và leader; mạng liên node cũng quyết định khả dụng.
+**“As long as any node is alive, all queues keep working.”** False. Classic queues depend on their host node; quorum queues require a majority of members and a leader; inter-node networking also governs availability.
 
-**“Cluster tự route qua các datacenter hoặc hai cluster riêng.”** Không đúng. Định tuyến liên node trong bài là nội bộ **cùng cluster**. Những cluster độc lập cần cơ chế tích hợp rõ ràng.
+**“A cluster automatically routes across datacenters or two separate clusters.”** False. Inter-node routing in this lesson is internal to **the same cluster**. Separate clusters require explicit integration mechanisms.
 
-## 11. Bài tập kiểm tra hiểu biết
+## 11. Comprehension Exercises
 
-**Bài 1 — Vẽ tuyến message:** Publisher kết nối A, topic exchange route tới queue Q1 có leader B và Q2 có leader C. Consumer Q1 kết nối C. Hãy vẽ các chặng publish và delivery. Q1 và Q2 có nhận hai bản sao message riêng không?
+**Exercise 1 — Trace the message path:** Publisher connects to A; a topic exchange routes to queue Q1 (leader B) and queue Q2 (leader C). Q1's consumer connects to C. Trace the publish and delivery hops. Do Q1 and Q2 receive two separate copies of the message?
 
-**Bài 2 — Phân biệt xác nhận:** Publisher đã nhận confirm, nhưng consumer chưa nhận được message vì backlog lớn. Có mâu thuẫn không? Consumer mất connection trước khi ack thì điều gì xảy ra?
+**Exercise 2 — Distinguish confirmations:** The publisher received a confirm, yet the consumer has not received the message due to a large backlog. Is that a contradiction? What happens if the consumer loses its connection before acking?
 
-**Bài 3 — Sự cố leader:** Quorum queue ba member A, B, C; B là leader. B ngừng hoạt động nhưng A và C vẫn kết nối nội bộ. Giải thích khi nào queue có thể hoạt động lại và vì sao chỉ một member sống thì chưa đủ.
+**Exercise 3 — Leader failure:** A three-member quorum queue spans A, B, and C, with B as leader. B stops while A and C retain internal connectivity. Explain when the queue can resume operating and why a single surviving member is not enough.
 
-**Bài 4 — Hiệu năng:** Producer kết nối A, queue leader B, consumer kết nối C. Payload lớn gấp 100 lần. Những luồng mạng và chỉ số nào cần xem trước khi tăng số consumer?
+**Exercise 4 — Performance:** Producer connects to A, queue leader is on B, consumer connects to C. Payload size increases 100x. Which network paths and metrics should you inspect before adding more consumers?
 
-**Bài 5 — Tính nhất quán:** Consumer ghi DB thành công rồi mất kết nối trước khi ack. Hãy đề xuất cơ chế idempotency dùng `eventId` và transaction để tránh cộng/trừ dữ liệu hai lần khi message được giao lại.
+**Exercise 5 — Consistency:** A consumer writes to the DB successfully and then disconnects before acking. Propose an idempotency mechanism using `eventId` and a transaction to prevent double-crediting/debiting when the message is redelivered.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Khi queue nằm trên node khác, **RabbitMQ cluster tự chuyển message nội bộ** từ node nhận publisher tới queue leader, rồi từ queue tới node kết nối consumer. Publisher và consumer vẫn làm việc qua exchange, routing key, queue và AMQP channel quen thuộc; không cần biết địa chỉ leader hiện thời.
+When a queue resides on another node, the **RabbitMQ cluster forwards messages internally** from the publisher's connection node to the queue leader, and from the queue to the consumer's connection node. Publishers and consumers still interact via familiar exchanges, routing keys, queues, and AMQP channels without needing to know the current leader's address.
 
-Cần thiết kế kỹ **xác nhận ở từng chặng**, độ bền theo loại queue, replication/quorum, xử lý trùng, mạng liên node, giới hạn tải và khôi phục sau lỗi. Hiểu những phần đó mới đánh giá đúng lợi ích và chi phí của RabbitMQ khi mở rộng từ một broker thành cluster nhiều node.
+Carefully design **confirmations at each stage**, queue-type durability, replication/quorum, deduplication, inter-node networking, load limits, and failure recovery. Understanding these pieces lets you accurately weigh the benefits and costs of scaling RabbitMQ from a single broker to a multi-node cluster.

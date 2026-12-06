@@ -1,148 +1,148 @@
-# Thiết kế độ chi tiết entity phù hợp với trách nhiệm và vòng đời thực
+# Designing Entity Granularity Aligned with Real Ownership and Lifecycles
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Mô hình hệ thống**, bạn có thể:
+After this lesson in the **System Model** chapter, you will be able to:
 
-1. Chọn đúng ranh giới giữa Domain, System, Component, API và Resource trong Software Catalog.
-2. Xác định khi nào một phần mềm hoặc tài nguyên nên là entity riêng, khi nào chỉ cần là field, annotation hay tài liệu.
-3. Thiết kế entity theo trách nhiệm sở hữu, khả năng thay đổi và vòng đời thực tế.
-4. Tránh mô hình hóa quá chi tiết theo từng repository, container hoặc cloud resource, đồng thời nhận biết khi nào một entity đang gom nhiều đơn vị độc lập.
-5. Dùng quan hệ Catalog để thể hiện cấu trúc hệ thống và kiểm tra mô hình qua một ví dụ end-to-end.
+1. Choose appropriate boundaries between Domain, System, Component, API, and Resource in the Software Catalog.
+2. Determine when a piece of software or resource should be a separate entity versus merely a field, annotation, or documentation.
+3. Design entities aligned with ownership accountability, rate of change, and real-world lifecycles.
+4. Avoid over-modeling down to every repository, container, or cloud resource, while recognizing when a single entity bundles too many independent units.
+5. Use Catalog relations to represent system structure and validate the model through an end-to-end example.
 
-Trong mô-đun **DEVOPS_BACKSTAGE**, Backstage giúp lập trình viên khám phá service, API, tài liệu, chủ sở hữu và các công cụ DevOps từ một portal thống nhất. Chất lượng trải nghiệm phụ thuộc trực tiếp vào mô hình Software Catalog. Nếu entity quá lớn, người dùng không biết chính xác phần nào đang được nói tới; nếu entity quá nhỏ, Catalog đầy những đối tượng không có người chịu trách nhiệm hoặc vòng đời độc lập. Bài học này tập trung vào cách chọn độ chi tiết vừa đủ để Catalog phản ánh cách tổ chức thực sự xây dựng và vận hành phần mềm.
+In the **DEVOPS_BACKSTAGE** module, Backstage helps developers discover services, APIs, documentation, owners, and DevOps tools from a unified portal. Experience quality depends directly on the Software Catalog model. If entities are too coarse, users cannot tell precisely which part is being referred to; if entities are too granular, the Catalog fills up with objects lacking accountable owners or independent lifecycles. This lesson focuses on choosing the right level of granularity so the Catalog reflects how the organization truly builds and operates software.
 
-## 1. Entity là đơn vị có ý nghĩa đối với người dùng
+## 1. An Entity Is a Meaningful Unit for Users
 
-Trong Backstage, **entity** là một đối tượng được định danh trong Catalog, có metadata, đặc tả và các quan hệ. Entity không chỉ là một file YAML hay một dòng trong repository. Nó đại diện cho một khái niệm mà người dùng cần tìm, hiểu, liên hệ, quản lý hoặc kết nối với quy trình kỹ thuật.
+In Backstage, an **entity** is an identified object in the Catalog with metadata, specifications, and relations. An entity is not just a YAML file or a line in a repository. It represents a concept that users need to search for, understand, contact, manage, or connect to engineering workflows.
 
-Một mô hình hữu ích phải giúp trả lời những câu hỏi cụ thể:
+A useful model must help answer concrete questions:
 
-- Phần mềm nào đang cung cấp chức năng nghiệp vụ này?
-- Nhóm nào chịu trách nhiệm khi có thay đổi hoặc sự cố?
-- Thành phần nào được triển khai độc lập?
-- API nào được cung cấp cho nhóm khác sử dụng?
-- Tài nguyên hạ tầng nào phục vụ hệ thống?
-- Tài liệu, pipeline, dashboard và dependency nào liên quan?
+- Which software delivers this business function?
+- Which team is accountable when changes or incidents occur?
+- Which components are deployed independently?
+- Which APIs are exposed for other teams to consume?
+- Which infrastructure resources serve the system?
+- Which docs, pipelines, dashboards, and dependencies are associated?
 
-Độ chi tiết entity nên xuất phát từ **ranh giới trách nhiệm và vòng đời**, không chỉ từ cách mã nguồn hoặc hạ tầng được chia thư mục.
+Entity granularity should derive from **ownership and lifecycle boundaries**, not solely from how source code or infrastructure is organized into directories.
 
-Ví dụ, một repository monorepo có thể chứa ba service được triển khai, sở hữu và phát hành độc lập. Trong trường hợp đó, một entity Component cho cả repository có thể không đủ chi tiết. Ngược lại, một service có nhiều container, replica và pod có thể chỉ cần một Component đại diện cho phần mềm; các pod là trạng thái runtime do Kubernetes quản lý, không nhất thiết là entity Catalog.
+For example, a monorepo might contain three services that are deployed, owned, and released independently. In that case, a single Component entity for the whole repository may not be granular enough. Conversely, a service running multiple containers, replicas, and pods may only need one Component representing the software; pods are runtime state managed by Kubernetes, not necessarily Catalog entities.
 
-### Đơn vị mô hình hóa không đồng nhất với đơn vị lưu trữ
+### Modeling Units Are Not Identical to Storage Units
 
-| Khái niệm | Có thể là entity riêng? | Điều cần cân nhắc |
+| Concept | Can Be a Separate Entity? | Considerations |
 | --- | --- | --- |
-| Repository Git | Có thể chứa một hoặc nhiều Component; không mặc nhiên là Component | Repository có phải đơn vị sở hữu, phát hành và vận hành độc lập không? |
-| Service có thể deploy | Thường phù hợp với Component | Có owner, lifecycle, tài liệu và hoạt động vận hành riêng không? |
-| Thư viện dùng chung | Có thể là Component loại library | Có phiên bản, người bảo trì và nhóm sử dụng riêng không? |
-| API contract | Phù hợp với API khi cần khám phá như một hợp đồng | Có consumer, phiên bản, owner và định nghĩa contract không? |
-| Database dùng chung | Có thể là Resource | Có chủ quản, định danh và quan hệ phụ thuộc riêng không? |
-| Pod hoặc replica | Thường là dữ liệu runtime | Thay đổi liên tục; plugin Kubernetes thường phù hợp hơn Catalog entity |
-| File cấu hình | Thường là một phần của Component/Resource | Có cần khám phá, sở hữu và quản trị như một tài sản riêng không? |
+| Git Repository | Can contain one or more Components; not automatically a Component | Is the repository an independent unit of ownership, release, and operations? |
+| Deployable service | Usually fits Component | Does it have its own owner, lifecycle, docs, and operational activities? |
+| Shared library | Can be Component of type `library` | Does it have its own versions, maintainers, and consumer teams? |
+| API contract | Fits API when needing discovery as a contract | Does it have consumers, versions, owner, and contract definition? |
+| Shared database | Can be Resource | Does it have its own owner, identity, and dependency relations? |
+| Pod or replica | Usually runtime data | Changes constantly; Kubernetes plugin is usually better than Catalog entities |
+| Config file | Usually part of Component/Resource | Does it need discovery, ownership, and governance as a separate asset? |
 
-Không có quy tắc “mỗi repository một Component” hoặc “mỗi deployment một entity” áp dụng cho mọi tổ chức. Cần xem ai chịu trách nhiệm, ai cần tìm đối tượng đó và thay đổi của nó có độc lập với phần còn lại hay không.
+There is no universal “one Component per repository” or “one entity per deployment” rule for every organization. Examine who is accountable, who needs to locate the object, and whether changes to it are independent from the rest.
 
-## 2. Các loại entity chính và ranh giới của chúng
+## 2. Core Entity Kinds and Their Boundaries
 
-Backstage Software Catalog cung cấp các kind chuẩn để mô hình hóa những góc nhìn khác nhau của hệ thống:
+The Backstage Software Catalog provides standard kinds to model different views of a system:
 
-| Kind | Đại diện cho | Câu hỏi chính |
+| Kind | Represents | Main Question |
 | --- | --- | --- |
-| **Domain** | Một miền năng lực nghiệp vụ hoặc tổ chức lớn | Tổ chức có những vùng năng lực nào? |
-| **System** | Một tập hợp các phần mềm và tài nguyên phối hợp để cung cấp năng lực | Những thành phần nào cùng tạo nên một hệ thống? |
-| **Component** | Đơn vị phần mềm như service, website, library, application hoặc pipeline | Phần mềm cụ thể nào đang được xây dựng và duy trì? |
-| **API** | Hợp đồng giao tiếp mà component cung cấp hoặc tiêu thụ | Interface nào được cung cấp cho consumer? |
-| **Resource** | Tài nguyên hạ tầng hoặc dữ liệu được phần mềm sử dụng | Phần mềm phụ thuộc vào tài nguyên nào? |
-| **Group** | Nhóm hoặc đơn vị tổ chức | Nhóm nào chịu trách nhiệm? |
-| **User** | Một người dùng trong mô hình tổ chức | Ai là thành viên hoặc người liên hệ? |
+| **Domain** | A large business capability area or organizational scope | What capability areas does the organization have? |
+| **System** | A collection of software and resources collaborating to deliver a capability | Which components together form a system? |
+| **Component** | A software unit such as service, website, library, application, or pipeline | Which concrete software is being built and maintained? |
+| **API** | Communication contract provided or consumed by components | Which interface is exposed to consumers? |
+| **Resource** | Infrastructure or data resource used by software | Which resources does the software depend on? |
+| **Group** | Team or organizational unit | Which team is accountable? |
+| **User** | A user in the organizational model | Who is a member or contact? |
 
-Các kind này mô tả những khía cạnh khác nhau. Một Component không thay thế API contract; System không phải một repository lớn; Resource không phải mọi pod đang chạy; Group biểu diễn tổ chức chứ không tự cấp quyền trong hệ thống đích.
+These kinds describe distinct facets. A Component does not replace an API contract; a System is not a large repository; a Resource is not every running pod; a Group represents organizational structure rather than directly granting permissions in target systems.
 
-### Domain: ranh giới năng lực nghiệp vụ
+### Domain: Business Capability Boundary
 
-Domain gom các System có liên quan đến một vùng năng lực hoặc ngữ cảnh nghiệp vụ. Ví dụ: Billing, Customer Management, Fulfillment. Domain hữu ích khi tổ chức muốn điều hướng Catalog theo các miền trách nhiệm lớn, trao đổi giữa nhóm sản phẩm và nhóm nền tảng, hoặc xem các hệ thống liên quan cùng một năng lực.
+A Domain groups Systems related to a capability area or business context. Examples: Billing, Customer Management, Fulfillment. Domains are useful when the organization wants to browse the Catalog by major responsibility areas, coordinate between product and platform teams, or view related systems serving the same capability.
 
-Không nên tạo Domain cho từng service hoặc từng team nhỏ nếu chúng không đại diện cho một vùng năng lực có ý nghĩa. Domain thường thay đổi chậm hơn các Component bên trong.
+Avoid creating Domains for individual services or small teams if they do not represent a meaningful capability area. Domains typically change more slowly than the Components inside them.
 
-### System: ranh giới một hệ thống có mục đích chung
+### System: Boundary of a Shared-Purpose System
 
-System là tập hợp các Component, API và Resource phối hợp để cung cấp một năng lực. Ví dụ, Billing System có thể bao gồm Invoice API, Payment Worker, Billing Web và Invoice Database.
+A System is a collection of Components, APIs, and Resources collaborating to deliver a capability. For example, Billing System may consist of Invoice API, Payment Worker, Billing Web, and Invoice Database.
 
-Một System nên có tên, mô tả, owner và phạm vi đủ rõ để người dùng hiểu mục đích chung. Các Component bên trong vẫn có thể được deploy, phát hành hoặc chuyển giao độc lập.
+A System should have a clear name, description, owner, and scope so users understand its shared purpose. Components inside can still be deployed, released, or transferred independently.
 
-Không gom toàn bộ ứng dụng của một phòng ban vào một System nếu chúng không cùng một mục đích vận hành hoặc không có quan hệ hệ thống rõ ràng. Cũng không nhất thiết tạo một System cho mỗi Component: một service độc lập có thể vẫn là Component hợp lệ mà chưa cần System riêng.
+Do not lump an entire department's applications into one System if they lack a shared operational purpose or clear system relationships. Nor do you need to create a System for every Component: a standalone service can still be a valid Component without needing its own System.
 
-### Component: đơn vị phần mềm có trách nhiệm rõ
+### Component: Software Unit with Clear Accountability
 
-Component là phần mềm được xây dựng và duy trì, chẳng hạn:
+A Component is software that is built and maintained, such as:
 
-- Service chạy độc lập như `invoice-api`.
-- Worker xử lý nền như `invoice-reconciliation-worker`.
-- Website hoặc frontend như `billing-portal`.
-- Library được nhiều service dùng chung như `billing-client`.
-- Ứng dụng di động hoặc pipeline có ý nghĩa trong Catalog.
+- Standalone service like `invoice-api`.
+- Background worker like `invoice-reconciliation-worker`.
+- Website or frontend like `billing-portal`.
+- Library shared across services like `billing-client`.
+- Mobile application or pipeline meaningful in the Catalog.
 
-Component phù hợp làm entity riêng khi có danh tính ổn định, owner có thể xác định, tài liệu hoặc quy trình riêng, và thay đổi của nó có ý nghĩa đối với người dùng Catalog. Hai service cùng repository vẫn có thể là hai Component nếu có ranh giới vận hành độc lập. Nhiều repository có thể cùng đóng góp vào một Component nếu chúng là các phần của cùng một đơn vị phần mềm theo cách tổ chức quản lý.
+A Component is appropriate as a separate entity when it has a stable identity, identifiable owner, dedicated documentation or workflows, and changes to it matter to Catalog users. Two services in the same repository can still be two Components if they have independent operational boundaries. Multiple repositories can contribute to a single Component if they belong to the same software unit as managed by the organization.
 
-### API: hợp đồng giao tiếp
+### API: Communication Contract
 
-API là entity đại diện cho contract, ví dụ OpenAPI REST, AsyncAPI hoặc GraphQL schema. API có thể được cung cấp bởi một Component và được Component khác tiêu thụ.
+An API is an entity representing a contract, such as OpenAPI REST, AsyncAPI, or GraphQL schema. An API can be provided by one Component and consumed by other Components.
 
-Nên tạo API entity riêng khi contract có consumer cần khám phá, có phiên bản hoặc vòng đời cần quản lý, có owner hoặc tài liệu riêng, hoặc cần liên kết rõ với provider/consumer. Một endpoint nội bộ không có ý nghĩa như hợp đồng độc lập có thể chỉ cần được mô tả trong tài liệu Component.
+Create a separate API entity when a contract has consumers needing discovery, has versions or lifecycles needing management, has a distinct owner or documentation, or needs explicit linking to providers/consumers. An internal endpoint with no meaning as an independent contract can simply be documented within the Component docs.
 
-### Resource: tài nguyên mà phần mềm sử dụng
+### Resource: Resources Used by Software
 
-Resource biểu diễn tài nguyên có ý nghĩa đối với phần mềm, ví dụ database, bucket, queue hoặc tài nguyên nền tảng. Resource thường giúp trả lời “service phụ thuộc vào cái gì?” và “ai chịu trách nhiệm cho tài nguyên này?”.
+A Resource represents infrastructure or data resources meaningful to software, such as databases, buckets, queues, or platform resources. Resources typically help answer “what does this service depend on?” and “who is responsible for this resource?”.
 
-Không cần đưa từng pod, container, volume tạm thời hoặc từng metric series thành Resource entity. Với những đối tượng thay đổi liên tục, plugin và hệ thống runtime thường cung cấp thông tin phù hợp hơn. Một database dùng chung có thể là Resource riêng vì nó có owner, vòng đời, quyền truy cập và nhiều consumer.
+There is no need to turn every pod, container, ephemeral volume, or metric series into Resource entities. For continuously changing objects, plugins and runtime systems provide more appropriate visibility. A shared database can be a separate Resource because it has an owner, lifecycle, access policies, and multiple consumers.
 
-### Group và User: ranh giới trách nhiệm tổ chức
+### Group and User: Organizational Accountability Boundaries
 
-Group và User biểu diễn cơ cấu tổ chức, thường được đồng bộ từ IdP hoặc nguồn nhân sự. Component, API, System, Domain và Resource có thể tham chiếu owner. Cần chọn nhóm có khả năng duy trì tài sản và tiếp nhận yêu cầu, thay vì gán owner là một cá nhân dễ thay đổi.
+Group and User represent organizational structure, typically synchronized from an IdP or HR source. Components, APIs, Systems, Domains, and Resources can reference owners. Choose a group capable of maintaining the asset and handling requests, rather than assigning an individual who may change roles.
 
-Owner trong Catalog là metadata về trách nhiệm. Nó không thay thế permission của Backstage, quyền repository, quyền cloud hoặc quyền triển khai.
+Owner in the Catalog is accountability metadata. It does not replace Backstage permissions, repository permissions, cloud permissions, or deployment rights.
 
-## 3. Quyết định độ chi tiết theo trách nhiệm và vòng đời
+## 3. Deciding Granularity by Accountability and Lifecycle
 
-Một entity riêng nên được cân nhắc khi có một hoặc nhiều tín hiệu sau:
+A separate entity should be considered when one or more of these signals apply:
 
-1. **Owner riêng:** có nhóm chịu trách nhiệm và quy trình tiếp nhận thay đổi/sự cố khác với đối tượng cha.
-2. **Vòng đời riêng:** có thể tạo mới, phát hành, deprecate, chuyển giao hoặc ngừng hoạt động độc lập.
-3. **Thay đổi riêng:** có thể thay đổi hoặc triển khai mà không cần phát hành toàn bộ hệ thống.
-4. **Consumer riêng:** nhóm khác cần khám phá và sử dụng nó như một tài sản.
-5. **Tài liệu và vận hành riêng:** có runbook, SLO, dashboard, pipeline hoặc hướng dẫn riêng.
-6. **Quan hệ cần hiển thị:** dependency, provider/consumer hoặc quan hệ sở hữu có ý nghĩa trong đồ thị Catalog.
+1. **Distinct owner:** a different team is accountable and handles changes/incidents separately from the parent object.
+2. **Distinct lifecycle:** can be created, released, deprecated, handed off, or retired independently.
+3. **Independent change:** can change or deploy without releasing the entire system.
+4. **External consumers:** other teams need to discover and use it as an asset.
+5. **Dedicated docs and operations:** has its own runbooks, SLOs, dashboards, pipelines, or guides.
+6. **Relations worth displaying:** dependencies, provider/consumer links, or ownership relations add value to the Catalog graph.
 
-Đây là tín hiệu để ra quyết định, không phải điều kiện bắt buộc phải thỏa tất cả. Một entity có thể vẫn có ích dù chưa deploy độc lập, ví dụ library có phiên bản và consumer riêng.
+These are decision signals, not strict prerequisites that must all be met. An entity can still be useful without independent deployment, such as a library with its own versions and consumers.
 
-Ngược lại, giữ thông tin dưới dạng field, annotation hoặc tài liệu nếu:
+Conversely, keep information as a field, annotation, or documentation if:
 
-- Giá trị chỉ mô tả một thuộc tính của entity cha, không có owner/lifecycle độc lập.
-- Đối tượng quá ngắn hạn hoặc thay đổi quá nhanh để duy trì trong Catalog.
-- Không có người dùng cần tìm kiếm hoặc điều hướng đến nó như một tài sản.
-- Việc tách riêng sẽ tạo thêm metadata trùng lặp mà không cải thiện quyết định vận hành.
+- The value merely describes an attribute of a parent entity, without independent owner/lifecycle.
+- The object is too short-lived or changes too rapidly to maintain in the Catalog.
+- No users need to search for or navigate to it as a standalone asset.
+- Splitting it out creates duplicate metadata without improving operational decisions.
 
-### Câu hỏi quyết định
+### Decision Flow
 
 ```mermaid
 flowchart TD
-  START["Có một đối tượng muốn đưa vào Catalog"] --> ID{"Có danh tính ổn định và ý nghĩa riêng?"}
-  ID -- "Không" --> FIELD["Giữ là field, annotation hoặc tài liệu"]
-  ID -- "Có" --> OWNER{"Có owner và trách nhiệm có thể xác định?"}
-  OWNER -- "Không" --> REVIEW["Làm rõ chủ quản và nguồn dữ liệu trước"]
-  OWNER -- "Có" --> LIFE{"Có vòng đời, thay đổi hoặc consumer riêng?"}
-  LIFE -- "Có" --> ENTITY["Cân nhắc entity riêng, chọn kind phù hợp"]
-  LIFE -- "Không" --> RUNTIME{"Đối tượng thay đổi nhanh theo runtime?"}
-  RUNTIME -- "Có" --> PLUGIN["Đưa vào plugin/runtime integration"]
-  RUNTIME -- "Không" --> FIELD
+  START["An object to consider for the Catalog"] --> ID{"Has stable identity and standalone meaning?"}
+  ID -- "No" --> FIELD["Keep as field, annotation, or documentation"]
+  ID -- "Yes" --> OWNER{"Has identifiable owner and accountability?"}
+  OWNER -- "No" --> REVIEW["Clarify ownership and data source first"]
+  OWNER -- "Yes" --> LIFE{"Has independent lifecycle, changes, or consumers?"}
+  LIFE -- "Yes" --> ENTITY["Consider separate entity, pick right kind"]
+  LIFE -- "No" --> RUNTIME{"Changes rapidly at runtime?"}
+  RUNTIME -- "Yes" --> PLUGIN["Put into plugin/runtime integration"]
+  RUNTIME -- "No" --> FIELD
 ```
 
-Nếu chưa xác định được owner, cần làm rõ trách nhiệm trước khi mở rộng Catalog. Entity không có owner hợp lệ sẽ làm giảm giá trị của portal vì người dùng không biết liên hệ ai khi dữ liệu sai.
+If an owner has not been identified yet, clarify accountability before expanding the Catalog. Entities lacking valid owners reduce the portal's value because users do not know whom to contact when data is wrong.
 
-## 4. Ví dụ mô hình một Billing System
+## 4. Example Model of a Billing System
 
-Giả sử doanh nghiệp cung cấp chức năng phát hành hóa đơn. Một mô hình hợp lý có thể gồm:
+Suppose an enterprise provides invoice issuance capabilities. A reasonable model might include:
 
 ```mermaid
 flowchart TB
@@ -162,26 +162,26 @@ flowchart TB
   C3 -->|"consumesApi"| A1
 ```
 
-Mô hình trên minh họa cấu trúc, không có nghĩa tất cả quan hệ phải khai báo trực tiếp trên System. Component khai báo API nó cung cấp/tiêu thụ và Resource nó phụ thuộc; Catalog xử lý các quan hệ tương ứng. Domain và System giúp tổ chức tài sản ở mức cao hơn.
+The model above illustrates structure; it does not mean every relation must be declared directly on the System. Components declare APIs they provide/consume and Resources they depend on; the Catalog processes the corresponding relations. Domain and System organize assets at higher levels.
 
-### Vì sao chọn những ranh giới này?
+### Why Choose These Boundaries?
 
-| Đối tượng | Kind | Lý do tách riêng |
+| Object | Kind | Reason to Separate |
 | --- | --- | --- |
-| Billing | Domain | Miền nghiệp vụ có nhiều System liên quan |
-| Billing Platform | System | Gom các thành phần cùng phục vụ phát hành hóa đơn |
-| Invoice API service | Component | Có deploy, owner, pipeline và runbook riêng |
-| Invoice Worker | Component | Có lịch xử lý, scaling và vận hành riêng |
-| Billing Portal | Component | Frontend có release và tài liệu riêng |
-| Invoice API contract | API | Consumer cần tìm hiểu contract và phiên bản |
-| Customer API contract | API | Có provider và consumer riêng |
-| Invoice database | Resource | Tài nguyên có quyền, backup, owner và vòng đời riêng |
-| Invoice event queue | Resource | Tài nguyên được nhiều worker hoặc service sử dụng |
-| Kubernetes pod | Không tạo entity Catalog trong mô hình này | Pod là instance runtime ngắn hạn, xem qua plugin Kubernetes |
+| Billing | Domain | Business domain spanning multiple related Systems |
+| Billing Platform | System | Groups components serving invoice issuance together |
+| Invoice API service | Component | Has separate deploy, owner, pipeline, and runbook |
+| Invoice Worker | Component | Has separate processing schedule, scaling, and operations |
+| Billing Portal | Component | Frontend with separate releases and documentation |
+| Invoice API contract | API | Consumers need to inspect contract and versions |
+| Customer API contract | API | Has distinct provider and consumers |
+| Invoice database | Resource | Resource with distinct permissions, backups, owner, and lifecycle |
+| Invoice event queue | Resource | Resource used by multiple workers or services |
+| Kubernetes pod | Do not create Catalog entity in this model | Pod is a short-lived runtime instance; inspect via Kubernetes plugin |
 
-Nếu Invoice API và Worker thực tế được phát hành như một artifact duy nhất, không có owner hoặc vận hành độc lập, có thể cân nhắc một Component với tài liệu mô tả các process bên trong. Mô hình cần phản ánh cách nhóm chịu trách nhiệm thật, không phải áp dụng máy móc sơ đồ ví dụ.
+If Invoice API and Worker are actually released as a single artifact with no separate owner or operations, consider a single Component with documentation describing internal processes. The model must reflect how teams truly share accountability rather than mechanically copying an example diagram.
 
-## 5. Ví dụ descriptor và quan hệ
+## 5. Descriptor and Relation Examples
 
 ### Domain
 
@@ -191,12 +191,12 @@ kind: Domain
 metadata:
   name: billing
   title: Billing
-  description: Năng lực phát hành và quản lý hóa đơn
+  description: Invoice issuance and management capabilities
 spec:
   owner: group:default/business-platform
 ```
 
-Domain thể hiện miền nghiệp vụ và owner chịu trách nhiệm ở cấp miền.
+Domain expresses the business area and accountable owner at the domain level.
 
 ### System
 
@@ -206,13 +206,13 @@ kind: System
 metadata:
   name: billing-platform
   title: Billing Platform
-  description: Các dịch vụ và tài nguyên phục vụ quy trình hóa đơn
+  description: Services and resources supporting billing workflows
 spec:
   owner: group:default/team-billing
   domain: billing
 ```
 
-System tham chiếu Domain bằng `spec.domain`. Catalog xử lý quan hệ `partOf` từ System tới Domain và quan hệ ngược tương ứng.
+System references Domain via `spec.domain`. The Catalog processes a `partOf` relation from System to Domain and its corresponding inverse relation.
 
 ### Component
 
@@ -222,7 +222,7 @@ kind: Component
 metadata:
   name: invoice-api
   title: Invoice API
-  description: API phát hành và tra cứu hóa đơn
+  description: API for issuing and querying invoices
   annotations:
     backstage.io/techdocs-ref: dir:.
 spec:
@@ -238,7 +238,7 @@ spec:
     - resource:default/invoice-db
 ```
 
-Component có owner, lifecycle, System, API provider/consumer và dependency. Các giá trị trong `spec` là khai báo; relation cuối cùng do Catalog xử lý.
+Component has owner, lifecycle, System, provided/consumed APIs, and dependencies. Values in `spec` are declarations; final relations are computed by the Catalog.
 
 ### API
 
@@ -247,7 +247,7 @@ apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   name: invoice-api
-  description: Contract REST cho nghiệp vụ hóa đơn
+  description: REST contract for invoicing operations
 spec:
   type: openapi
   lifecycle: production
@@ -256,7 +256,7 @@ spec:
     $text: ./openapi.yaml
 ```
 
-API entity có contract và owner riêng. Component cung cấp API qua `providesApis`; component consumer tham chiếu qua `consumesApis`. Định nghĩa contract có thể lấy từ file trong repository bằng cơ chế hỗ trợ của descriptor.
+The API entity has its own contract and owner. The Component provides the API via `providesApis`; consumer components reference it via `consumesApis`. The contract definition can be sourced from a file in the repository using descriptor-supported referencing mechanisms.
 
 ### Resource
 
@@ -265,169 +265,169 @@ apiVersion: backstage.io/v1alpha1
 kind: Resource
 metadata:
   name: invoice-db
-  description: PostgreSQL database lưu dữ liệu hóa đơn
+  description: PostgreSQL database storing invoice data
 spec:
   type: database
   owner: group:default/data-platform
 ```
 
-Resource có định danh và owner riêng. Component khai báo `dependsOn` tới Resource; relation ngược `dependencyOf` giúp người dùng thấy các consumer. Những thông tin runtime như phiên bản engine, trạng thái kết nối hoặc dung lượng có thể được plugin lấy từ hệ thống quản lý database.
+The Resource has its own identity and owner. Components declare `dependsOn` to the Resource; the inverse `dependencyOf` relation lets users see consumers. Runtime details such as engine version, connection status, or storage usage can be fetched by plugins from database management systems.
 
-Các descriptor là ví dụ độc lập. Khi triển khai, cần bảo đảm các entity được đăng ký, các ref khớp chính xác và các file contract thực sự tồn tại.
+Descriptors are standalone examples. When deploying, ensure entities are registered, references match accurately, and contract files actually exist.
 
-## 6. Chọn lifecycle theo vòng đời thật
+## 6. Choosing Lifecycle Based on Real Lifecycles
 
-Lifecycle là cách tổ chức phân loại giai đoạn tồn tại của một entity. Backstage không áp đặt một bộ trạng thái nghiệp vụ duy nhất cho mọi tổ chức; giá trị thường được thống nhất trong quy ước nội bộ.
+Lifecycle is how the organization classifies the existence stage of an entity. Backstage does not enforce a single business state set for all organizations; values are usually standardized in internal conventions.
 
-Một bộ giá trị phổ biến:
+A common value set:
 
-| Lifecycle | Ý nghĩa gợi ý | Hành động quản trị |
+| Lifecycle | Suggested Meaning | Governance Action |
 | --- | --- | --- |
-| `experimental` | Đang thử nghiệm, chưa cam kết hỗ trợ đầy đủ | Owner thử nghiệm, giới hạn consumer và phạm vi sử dụng |
-| `production` | Đang được sử dụng chính thức và có trách nhiệm vận hành | Có owner, runbook, hỗ trợ và quy trình thay đổi |
-| `deprecated` | Đã thông báo ngừng khuyến nghị hoặc đang trong giai đoạn loại bỏ | Công bố phương án thay thế và mốc chuyển đổi |
+| `experimental` | Under experimentation, no full support commitment | Owner experiments, limits consumers and usage scope |
+| `production` | Officially in use with operational accountability | Has owner, runbook, support, and change process |
+| `deprecated` | Announced as no longer recommended or being phased out | Publish replacement plan and migration timeline |
 
-Tổ chức có thể dùng bộ giá trị khác nếu được chuẩn hóa. Điều quan trọng là cùng một lifecycle phải có nghĩa nhất quán giữa các nhóm.
+Organizations can use a different value set if standardized. What matters is that the same lifecycle carries consistent meaning across teams.
 
-Lifecycle không phải:
+Lifecycle is not:
 
-- Trạng thái deployment hiện tại.
-- Trạng thái CI pipeline.
-- Trạng thái pod hoặc health check.
-- Quyền truy cập của người dùng.
-- Mức độ nghiêm trọng của incident.
+- Current deployment status.
+- CI pipeline status.
+- Pod or health check status.
+- User access permissions.
+- Incident severity.
 
-Ví dụ, Component `invoice-api` có thể giữ `lifecycle: production` trong suốt thời gian tồn tại, trong khi deployment thay đổi từ healthy sang degraded rồi phục hồi. Nếu cần thể hiện health, dùng plugin và dữ liệu runtime có timestamp.
+For example, Component `invoice-api` can keep `lifecycle: production` throughout its active lifetime, while its deployment shifts from healthy to degraded and recovers. To represent health, use plugins and timestamped runtime data.
 
-### Lifecycle ở các cấp khác nhau
+### Lifecycles at Different Levels
 
-Domain, System, Component, API và Resource có thể có vòng đời không hoàn toàn trùng nhau. Một API có thể deprecated trong khi Component vẫn production vì service tiếp tục cung cấp API phiên bản mới. Một database Resource có thể được thay thế trước khi Component ngừng hoạt động. Không nên tự động sao chép lifecycle của System xuống mọi entity con nếu điều đó làm mất khác biệt thực tế.
+Domain, System, Component, API, and Resource do not necessarily share identical lifecycles. An API may be `deprecated` while the Component remains `production` because the service continues serving a newer API version. A database Resource may be replaced before the Component is retired. Avoid automatically copying a System's lifecycle down to every child entity if doing so erases real distinctions.
 
-Khi deprecate, nên xác định:
+When deprecating, determine:
 
-1. Entity nào đang bị deprecate: Component, API, Resource hay toàn bộ System?
-2. Ai là owner phê duyệt và thông báo?
-3. Consumer nào đang phụ thuộc?
-4. Có replacement hoặc migration path không?
-5. Khi nào entity được xóa khỏi nguồn và Catalog?
+1. Which entity is being deprecated: Component, API, Resource, or the entire System?
+2. Who is the owner approving and communicating?
+3. Which consumers depend on it?
+4. Is there a replacement or migration path?
+5. When will the entity be removed from sources and the Catalog?
 
-## 7. Owner và trách nhiệm không chỉ là một trường
+## 7. Owner and Accountability Are More Than One Field
 
-Owner nên là nhóm có khả năng chịu trách nhiệm lâu dài. Một nhóm có thể đổi tên hoặc sáp nhập, vì vậy cần quy trình chuyển giao metadata và quyền ở các hệ thống ngoài.
+Owner should be a team capable of long-term accountability. A team may rename or merge, requiring processes to transfer metadata and permissions in external systems.
 
-| Loại trách nhiệm | Ví dụ | Nên thể hiện ở đâu? |
+| Type of Responsibility | Example | Where to Express It? |
 | --- | --- | --- |
-| Owner nghiệp vụ/kỹ thuật của Component | Team Billing | `spec.owner` |
-| Owner của API contract | Team API Platform hoặc Team Billing | `spec.owner` của API |
-| Owner của System | Nhóm vận hành nền tảng Billing | `spec.owner` của System |
-| Owner của database Resource | Data Platform | `spec.owner` của Resource |
-| Nhóm thành viên | Team Billing có các User thành viên | Entity Group/User đồng bộ từ nguồn tổ chức |
-| Quyền thực thi | Ai được deploy production hoặc sửa database? | Permission policy và quyền hệ thống đích |
+| Business/technical owner of Component | Team Billing | `spec.owner` |
+| Owner of API contract | Team API Platform or Team Billing | API's `spec.owner` |
+| Owner of System | Billing Platform Operations Team | System's `spec.owner` |
+| Owner of database Resource | Data Platform | Resource's `spec.owner` |
+| Group membership | Team Billing has member Users | Group/User entities synced from org source |
+| Execution permissions | Who can deploy to production or modify database? | Permission policies and target system permissions |
 
-Một tài sản có thể có owner khác với owner của System chứa nó. Ví dụ Billing System thuộc Team Billing, nhưng database được Data Platform quản lý. Mô hình nên giữ đúng ranh giới này để yêu cầu vận hành đến đúng nhóm.
+An asset can have a different owner than its containing System. For instance, Billing System belongs to Team Billing, while the database is managed by Data Platform. The model should preserve this boundary so operational requests reach the right team.
 
-Không gán owner chung chung như `platform` cho mọi entity chỉ vì nhóm Platform Engineering quản lý Backstage. Nhóm xây portal không mặc nhiên là nhóm chịu trách nhiệm cho mọi service được đăng ký.
+Do not assign a generic owner like `platform` to every entity solely because Platform Engineering manages Backstage. The team building the portal is not automatically accountable for every registered service.
 
-## 8. Khi nào mô hình quá chi tiết hoặc quá thô?
+## 8. When Is a Model Too Granular or Too Coarse?
 
-### Mô hình quá chi tiết
+### Overly Granular Model
 
-Các dấu hiệu:
+Signs:
 
-- Catalog có entity cho từng pod, replica, build artifact tạm thời hoặc file cấu hình.
-- Phần lớn entity không có owner riêng.
-- Metadata lặp lại và cập nhật cùng lúc với entity cha.
-- Người dùng phải đi qua nhiều entity trung gian trước khi tìm được service thực tế.
-- Entity liên tục biến mất và xuất hiện do thay đổi runtime.
+- Catalog contains entities for individual pods, replicas, temporary build artifacts, or config files.
+- Most entities lack dedicated owners.
+- Metadata repeats and updates simultaneously with a parent entity.
+- Users must click through multiple intermediate entities before reaching the real service.
+- Entities constantly appear and disappear due to runtime changes.
 
-Hướng xử lý là gom các đối tượng không có vòng đời độc lập vào entity cha hoặc hiển thị chúng qua plugin runtime. Giữ riêng những tài sản thực sự có consumer, owner hoặc quy trình vận hành riêng.
+Remediation is to fold objects lacking independent lifecycles into their parent entity or display them via runtime plugins. Keep separate only assets that genuinely have distinct consumers, owners, or operational workflows.
 
-### Mô hình quá thô
+### Overly Coarse Model
 
-Các dấu hiệu:
+Signs:
 
-- Một Component đại diện cho nhiều service có thể deploy và chuyển giao độc lập.
-- Owner chung chung khiến không rõ ai xử lý incident.
-- Không thể liên kết API provider/consumer chính xác.
-- Resource dùng chung không có owner riêng nên dependency và trách nhiệm bị che khuất.
-- Lifecycle của một phần bị kéo theo phần khác dù chúng đã thay đổi độc lập.
+- One Component represents multiple services that deploy and transfer independently.
+- Generic owners leave it unclear who handles incidents.
+- API providers/consumers cannot be linked accurately.
+- Shared Resources lack separate owners, obscuring dependencies and accountability.
+- One part's lifecycle drags along another's even though they change independently.
 
-Hướng xử lý là tách entity theo ranh giới có ý nghĩa, sau đó mô hình hóa quan hệ giữa chúng. Không tách chỉ để tăng số lượng entity; mỗi entity mới cần có danh tính, chủ quản và lợi ích tìm kiếm/điều hướng rõ.
+Remediation is to split entities along meaningful boundaries, then model relations between them. Do not split solely to increase entity count; each new entity needs a clear identity, owner, and search/navigation benefit.
 
-### Ma trận đánh giá nhanh
+### Quick Evaluation Matrix
 
-| Câu hỏi | Nếu “có” | Hướng cân nhắc |
+| Question | If “Yes” | Consideration |
 | --- | --- | --- |
-| Có owner khác entity cha? | Trách nhiệm độc lập | Entity riêng |
-| Có thể release/deprecate riêng? | Lifecycle độc lập | Entity riêng |
-| Có consumer bên ngoài cần tìm? | Có nhu cầu khám phá | API hoặc Component riêng |
-| Chỉ là instance runtime ngắn hạn? | Không có danh tính ổn định | Plugin runtime |
-| Chỉ là thuộc tính mô tả? | Không có vòng đời riêng | Field/annotation |
-| Cùng owner, cùng release và cùng runbook? | Thường thay đổi cùng nhau | Có thể giữ chung trong Component |
+| Has a different owner from parent entity? | Independent accountability | Separate entity |
+| Can be released/deprecated separately? | Independent lifecycle | Separate entity |
+| Has external consumers needing to find it? | Discovery need | Separate API or Component |
+| Only a short-lived runtime instance? | No stable identity | Runtime plugin |
+| Only a descriptive attribute? | No separate lifecycle | Field/annotation |
+| Same owner, same release, and same runbook? | Usually changes together | Can keep together in Component |
 
-Ma trận này hỗ trợ thảo luận kiến trúc; quyết định cuối cùng cần dựa trên quy trình sở hữu và cách nhóm thực sự vận hành phần mềm.
+This matrix aids architectural discussion; final decisions should rely on ownership processes and how teams genuinely operate software.
 
-## 9. Quy trình thiết kế mô hình Catalog
+## 9. Catalog Modeling Process
 
-Một quy trình thực tế có thể đi theo các bước:
+A practical workflow can follow these steps:
 
-1. **Thu thập danh sách tài sản:** service, website, library, API, database, queue, system và domain.
-2. **Xác định người dùng Catalog:** lập trình viên, product owner, SRE, security, platform engineer và nhóm quản trị.
-3. **Xác định owner và nguồn chân lý:** ai sửa metadata, ai đồng bộ Group/User, ai quản lý trạng thái runtime.
-4. **Chọn kind và ranh giới:** áp dụng Domain/System/Component/API/Resource theo ý nghĩa thực tế.
-5. **Xác định lifecycle:** thống nhất ý nghĩa và quy trình chuyển trạng thái.
-6. **Mô hình hóa relation:** owner, part-of, provider/consumer, dependency và membership.
-7. **Thử với một hệ thống đại diện:** kiểm tra Catalog UI, tìm kiếm, trang entity và trải nghiệm điều hướng.
-8. **Rà soát độ chi tiết:** hỏi nhóm sử dụng xem entity có giúp tìm đúng người và đúng tài sản hay tạo thêm nhiễu.
-9. **Thiết lập quy trình duy trì:** review metadata, kiểm tra orphan, entity không owner, link hỏng và tài sản deprecated.
+1. **Collect asset inventory:** services, websites, libraries, APIs, databases, queues, systems, and domains.
+2. **Identify Catalog users:** developers, product owners, SREs, security, platform engineers, and governance teams.
+3. **Define owners and sources of truth:** who edits metadata, what syncs Groups/Users, what manages runtime state.
+4. **Choose kinds and boundaries:** apply Domain/System/Component/API/Resource according to real meaning.
+5. **Define lifecycles:** align on meanings and state transition workflows.
+6. **Model relations:** owner, part-of, provider/consumer, dependency, and membership.
+7. **Pilot with a representative system:** test Catalog UI, search, entity pages, and navigation experience.
+8. **Review granularity:** ask user teams whether entities help find the right people and assets or add noise.
+9. **Establish maintenance processes:** review metadata, check for orphans, unowned entities, broken links, and deprecated assets.
 
-### Các chỉ số chất lượng mô hình
+### Model Quality Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Tỷ lệ entity có owner hợp lệ | Người dùng biết liên hệ ai |
-| Tỷ lệ Component có lifecycle rõ | Có thể hiểu mức cam kết và trạng thái vòng đời |
-| Tỷ lệ API có provider và contract | Consumer có thể tìm và tích hợp |
-| Tỷ lệ relation có target tồn tại | Đồ thị không chứa tham chiếu treo |
-| Tỷ lệ entity không còn được sử dụng nhưng chưa deprecate | Phát hiện mô hình cũ hoặc thiếu quản trị |
-| Số entity runtime ngắn hạn trong Catalog | Dấu hiệu mô hình hóa sai độ chi tiết |
+| Percentage of entities with valid owners | Users know whom to contact |
+| Percentage of Components with clear lifecycles | Commitment levels and lifecycle stages are clear |
+| Percentage of APIs with providers and contracts | Consumers can discover and integrate |
+| Percentage of relations with existing targets | Graph contains no dangling references |
+| Percentage of unused entities not yet deprecated | Detects stale models or governance gaps |
+| Number of short-lived runtime entities in Catalog | Signal of improper granularity modeling |
 
-Đừng tối ưu chỉ theo số lượng entity hoặc tỷ lệ điền đủ field. Mục tiêu là giúp người dùng đưa ra quyết định đúng và tìm được chủ quản nhanh hơn.
+Do not optimize solely for entity count or field completion percentage. The goal is to help users make right decisions and locate owners faster.
 
-## 10. Bài thực hành thiết kế
+## 10. Design Practice Exercise
 
-**Bối cảnh:** một nền tảng thương mại điện tử có ba miền Customer, Billing và Fulfillment. Trong miền Billing có API phát hành hóa đơn, worker đối soát, giao diện quản trị, database hóa đơn và hàng đợi sự kiện. Các service nằm trong một monorepo, nhưng mỗi service có pipeline, owner và lịch phát hành riêng.
+**Context:** an e-commerce platform has three areas: Customer, Billing, and Fulfillment. Within Billing there are an invoice issuance API, a reconciliation worker, an admin UI, an invoice database, and an event queue. The services live in a monorepo, yet each service has its own pipeline, owner, and release schedule.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Đề xuất Domain và System cho ba miền nghiệp vụ; giải thích ranh giới System trong Billing.
-2. Quyết định số Component cần tạo trong Billing và giải thích vì sao repository chung không buộc phải là một Component.
-3. Xác định API entity nào cần được tạo và Component nào cung cấp/tiêu thụ từng API.
-4. Chọn Resource entity cho database và queue; chỉ ra dữ liệu runtime nào nên lấy qua plugin.
-5. Gán owner và lifecycle cho Domain, System, Component, API và Resource.
-6. Vẽ sơ đồ quan hệ và mô tả ít nhất một tình huống deprecate API nhưng Component vẫn production.
-7. Đề xuất cách xử lý nếu một Component không còn owner hoặc một Resource bị orphan.
+1. Propose Domains and Systems for the three business areas; explain System boundaries within Billing.
+2. Decide how many Components to create in Billing and explain why a shared repository does not force a single Component.
+3. Identify which API entities should be created and which Components provide/consume each API.
+4. Choose Resource entities for the database and queue; indicate which runtime data should be fetched via plugins.
+5. Assign owners and lifecycles for Domain, System, Component, API, and Resource.
+6. Draw a relation diagram and describe at least one scenario where an API is deprecated while the Component remains in production.
+7. Propose how to handle a Component losing its owner or a Resource becoming orphaned.
 
-**Tiêu chí hoàn thành:** mô hình có ranh giới giải thích được; mỗi entity quan trọng có owner; các quan hệ phản ánh dependency/provider/consumer thật; lifecycle có nghĩa nhất quán; pod và metric không bị biến thành hàng loạt entity Catalog; người dùng có thể tìm từ Domain tới service, API, Resource và owner.
+**Completion criteria:** the model has explainable boundaries; every key entity has an owner; relations reflect real dependencies/providers/consumers; lifecycles have consistent meaning; pods and metrics are not turned into dozens of Catalog entities; users can navigate from Domain to service, API, Resource, and owner.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao repository không mặc nhiên tương đương một Component?
-2. Khi nào nên tạo API entity riêng thay vì chỉ ghi endpoint trong tài liệu Component?
-3. System khác Domain ở ranh giới nào?
-4. Vì sao database dùng chung có thể là Resource riêng trong khi pod thường không cần entity?
-5. Những tín hiệu nào cho thấy một Component đang gom quá nhiều đơn vị độc lập?
-6. Lifecycle của API có thể khác lifecycle của Component cung cấp nó không?
-7. Owner trong Catalog có tự cấp quyền deploy hoặc quyền truy cập tài nguyên không?
+1. Why does a repository not automatically equal one Component?
+2. When should you create a separate API entity instead of only listing endpoints in Component docs?
+3. Along which boundary does a System differ from a Domain?
+4. Why can a shared database be a separate Resource while a pod normally does not need an entity?
+5. Which signals indicate a Component is bundling too many independent units?
+6. Can an API's lifecycle differ from the lifecycle of the Component providing it?
+7. Does owner in the Catalog automatically grant deployment permissions or resource access permissions?
 
-**Gợi ý:** mô hình theo trách nhiệm và vòng đời; API riêng khi contract cần được consumer khám phá và quản lý; Domain gom các System theo năng lực nghiệp vụ; Resource có owner/vòng đời riêng còn pod là runtime instance; tách Component khi release, owner hoặc vận hành độc lập; lifecycle phản ánh từng entity; authorization cần được kiểm tra riêng ở portal và hệ thống đích.
+**Hints:** model by accountability and lifecycle; separate API when contracts need consumer discovery and management; Domain groups Systems by business capability; Resource has separate owner/lifecycle while pods are runtime instances; split Component when releases, owners, or operations are independent; lifecycle reflects each individual entity; authorization must be enforced separately at the portal and target systems.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/) — cấu trúc entity và các trường theo từng kind.
-- [Backstage – Well-known Relations](https://backstage.io/docs/features/software-catalog/well-known-relations/) — quan hệ giữa Component, API, Resource, System, Domain và tổ chức.
-- [Backstage – Software Catalog](https://backstage.io/docs/features/software-catalog/) — tổng quan mô hình và trải nghiệm Catalog.
-- [Backstage – Catalog Concepts](https://backstage.io/docs/features/software-catalog/descriptor-format/#kind) — các kind và ngữ nghĩa entity.
-- [Backstage – The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/) — xử lý entity, relation và vòng đời trong Catalog.
+- [Backstage – Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/) — entity structure and fields per kind.
+- [Backstage – Well-known Relations](https://backstage.io/docs/features/software-catalog/well-known-relations/) — relations across Component, API, Resource, System, Domain, and organization.
+- [Backstage – Software Catalog](https://backstage.io/docs/features/software-catalog/) — overview of the Catalog model and experience.
+- [Backstage – Catalog Concepts](https://backstage.io/docs/features/software-catalog/descriptor-format/#kind) — entity kinds and semantics.
+- [Backstage – The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/) — entity processing, relations, and lifecycle in the Catalog.
 
-Ví dụ trong bài là mô hình tham khảo. Kind, field, relation và lifecycle cần được chuẩn hóa theo phiên bản Backstage, nguồn metadata và cách tổ chức thực tế của doanh nghiệp.
+Examples in this lesson are reference models. Kinds, fields, relations, and lifecycles must be standardized according to the enterprise's Backstage version, metadata sources, and actual organization.

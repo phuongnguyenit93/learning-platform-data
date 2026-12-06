@@ -1,70 +1,70 @@
-# Phân phối bản ghi không có key và cơ chế gom lô
+# Keyless Record Distribution and Batching Mechanics
 
-Producer Kafka có thể gửi record mà không đặt key. Khi producer không chỉ định partition, Kafka client sẽ chọn partition đích. Với partitioner mặc định ở các phiên bản Kafka hiện đại, record không có key được phân phối theo cơ chế *sticky partitioning*: producer tạm thời tập trung record vào một partition để gom được batch lớn hơn, sau đó chuyển sang partition khác. Cách làm này giảm số request nhỏ và cải thiện hiệu quả gửi dữ liệu.
+A Kafka producer can send records without setting a key. When a producer does not specify a partition, the Kafka client chooses the destination partition. With the default partitioner in modern Kafka versions, keyless records are distributed via *sticky partitioning*: the producer temporarily concentrates records onto one partition to build larger batches, then switches to another partition. This approach reduces small requests and improves send efficiency.
 
-Batching là cơ chế gom nhiều record thành một batch trước khi gửi request đến broker. Producer gom record theo từng partition, vì vậy mỗi partition có batch riêng. `batch.size` đặt kích thước mục tiêu của batch, `linger.ms` cho producer thêm thời gian chờ record đến để batch đầy hơn, `buffer.memory` giới hạn bộ nhớ đệm tổng thể, còn `compression.type` chọn cách nén batch khi gửi.
+Batching is the mechanism of grouping multiple records into a batch before sending a request to the broker. The producer groups records per partition, so each partition has its own batch. `batch.size` sets the target batch size, `linger.ms` gives the producer extra time to wait for additional records so batches fill further, `buffer.memory` limits the overall buffer memory, and `compression.type` chooses how batches are compressed when sent.
 
-Bài này tập trung vào luồng dữ liệu không có key và mối liên hệ giữa sticky partitioning với batching trong hệ thống KAFKA. Người học sẽ quan sát partition được chọn, điều chỉnh cấu hình gom lô và đánh giá ảnh hưởng đến throughput, độ trễ, bộ nhớ và phân bố dữ liệu. Các kiến thức này hỗ trợ thiết kế producer Java/Spring Kafka cho những luồng telemetry, log hoặc sự kiện mà thứ tự theo một thực thể nghiệp vụ không phải yêu cầu chính.
+This lesson focuses on keyless data streams and the relationship between sticky partitioning and batching in KAFKA systems. You will observe chosen partitions, tune batching configurations, and evaluate the impact on throughput, latency, memory, and data distribution. This knowledge supports designing Java/Spring Kafka producers for telemetry, logs, or events where ordering by a business entity is not the primary requirement.
 
-## 1. Record không có key là gì?
+## 1. What Is a Keyless Record?
 
-Một Kafka record có thể gồm topic, partition, key, value, timestamp và headers. Key là tùy chọn. Khi producer gửi record với key bằng `null` và không chỉ định partition, producer phải chọn một partition đích bằng partitioner.
+A Kafka record can include a topic, partition, key, value, timestamp, and headers. The key is optional. When a producer sends a record with a `null` key and does not specify a partition, the producer must select a target partition using its partitioner.
 
-Ví dụ một hệ thống thu thập nhiệt độ gửi các phép đo từ nhiều thiết bị vào topic `sensor.readings`. Nếu không cần bảo đảm mọi phép đo của cùng thiết bị nằm trong một partition, ứng dụng có thể gửi record không có key:
+For example, a temperature-collection system sends measurements from many devices to the topic `sensor.readings`. If there is no need to ensure every reading from the same device lands in one partition, the application can send keyless records:
 
 ```java
 kafkaTemplate.send("sensor.readings", reading);
 ```
 
-Trong lời gọi này, `reading` là value, key không được cung cấp. Kafka client chọn partition dựa trên partitioner đang cấu hình. Việc bỏ key không có nghĩa record được lưu ở một vị trí ngẫu nhiên mỗi lần hoặc broker tự quyết định partition; lựa chọn này được thực hiện ở producer client trước khi gửi request.
+In this call, `reading` is the value, and no key is supplied. The Kafka client selects a partition based on the configured partitioner. Omitting the key does not mean records are stored in a random location each time or that the broker picks the partition; this selection occurs on the producer client before sending the request.
 
-Một record có key thường được định tuyến dựa trên key để các record cùng key đi đến cùng partition. Record không có key không có căn cứ định tuyến theo thực thể, nên partitioner có thể phân phối tải giữa các partition. Hai trường hợp phục vụ mục đích khác nhau:
+A keyed record is typically routed based on its key so records with the same key go to the same partition. A keyless record has no entity-based routing criterion, so the partitioner can distribute load across partitions. The two approaches serve different purposes:
 
-| Đặc điểm | Có key | Không có key |
+| Characteristic | With Key | Without Key |
 |---|---|---|
-| Chọn partition | Thường dựa trên key và partitioner | Dựa trên chiến lược phân phối của partitioner |
-| Ordering theo thực thể | Có thể giữ thứ tự của cùng key trong một partition | Không có bảo đảm cùng thực thể nằm trong một partition |
-| Khả năng chia tải | Các key có thể phân bố không đều | Có thể phân phối tải rộng hơn giữa các partition |
-| Ví dụ phù hợp | Sự kiện đơn hàng theo `orderId`, số dư theo `accountId` | Telemetry độc lập, log, metric hoặc sự kiện không cần ordering theo key |
+| Partition selection | Typically based on key and partitioner | Based on the partitioner's distribution strategy |
+| Per-entity ordering | Can preserve order for the same key within a partition | No guarantee that the same entity lands in one partition |
+| Load distribution | Keys may distribute unevenly | Can distribute load more broadly across partitions |
+| Suitable examples | Order events by `orderId`, balances by `accountId` | Independent telemetry, logs, metrics, or events not needing key-based ordering |
 
-Nếu nghiệp vụ cần thứ tự của các sự kiện theo thiết bị, tài khoản hoặc đơn hàng, không nên bỏ key chỉ để tăng throughput. Việc phân phối tải phải đáp ứng ngữ nghĩa của dữ liệu trước khi tối ưu hiệu năng.
+If business logic requires event ordering by device, account, or order, do not omit the key merely to boost throughput. Load distribution must respect data semantics before optimizing performance.
 
-## 2. Partitioner xử lý record không có key
+## 2. How the Partitioner Handles Keyless Records
 
-Producer chọn partition theo thứ tự ưu tiên khái quát sau:
+The producer chooses a partition in the following general priority order:
 
-1. Nếu ứng dụng chỉ định partition rõ ràng trong `ProducerRecord`, producer sử dụng partition đó sau khi kiểm tra tính hợp lệ.
-2. Nếu không chỉ định partition và có key, partitioner áp dụng chiến lược định tuyến theo key.
-3. Nếu không chỉ định partition và key là `null`, partitioner mặc định sử dụng cơ chế sticky partitioning trong các phiên bản Kafka hiện đại.
+1. If the application explicitly specifies a partition in `ProducerRecord`, the producer uses that partition after validating it.
+2. If no partition is specified and a key is present, the partitioner applies the key-based routing strategy.
+3. If no partition is specified and the key is `null`, the default partitioner uses sticky partitioning in modern Kafka versions.
 
-Sticky partitioning tạm thời chọn một partition rồi tiếp tục đưa record không có key vào partition đó để producer có cơ hội gom một batch hiệu quả. Khi batch của partition đạt điều kiện chuyển, partitioner đổi sang partition khác. Nhờ vậy, record vẫn được phân phối giữa các partition theo thời gian, nhưng producer tránh phải luân phiên partition sau từng record.
+Sticky partitioning temporarily picks a partition and continues routing keyless records to that partition so the producer can assemble an efficient batch. Once that partition's batch meets the switch condition, the partitioner changes to another partition. Thus, records still spread across partitions over time, while the producer avoids rotating partitions on every single record.
 
 ```mermaid
 flowchart TD
-    A[Producer tạo record] --> B{Đã chỉ định partition?}
-    B -- Có --> C[Dùng partition chỉ định]
-    B -- Không --> D{Key có giá trị?}
-    D -- Có --> E[Chọn partition theo key]
-    D -- Không --> F[Sticky partitioner chọn partition]
-    C --> G[Thêm record vào batch của topic-partition]
+    A[Producer creates record] --> B{Partition specified?}
+    B -- Yes --> C[Use specified partition]
+    B -- No --> D{Key present?}
+    D -- Yes --> E[Select partition by key]
+    D -- No --> F[Sticky partitioner selects partition]
+    C --> G[Add record to topic-partition batch]
     E --> G
     F --> G
-    G --> H{Batch đầy hoặc linger hết hạn?}
-    H -- Chưa --> G
-    H -- Rồi --> I[Gửi batch đến broker]
-    I --> J[Nhận record tiếp theo; null-key có thể đổi sticky partition khi batch đầy]
+    G --> H{Batch full or linger expired?}
+    H -- No --> G
+    H -- Yes --> I[Send batch to broker]
+    I --> J[Receive next record; null-key may switch sticky partition when batch fills]
     J --> A
 ```
 
-Sticky partitioning không cam kết mỗi partition luôn có số record bằng nhau ở mọi thời điểm. Nó cải thiện phân phối tải theo thời gian đồng thời giảm số batch nhỏ. Khi lưu lượng thấp, dữ liệu mới có thể tạm thời tập trung ở một partition lâu hơn; khi lưu lượng tăng, các batch được lấp đầy và partitioner có nhiều cơ hội chuyển partition hơn.
+Sticky partitioning does not promise every partition has an equal number of records at every instant. It improves load distribution over time while reducing small batches. Under low traffic, new data may temporarily concentrate in one partition longer; as traffic increases, batches fill up and the partitioner has more opportunities to switch partitions.
 
-Hành vi cụ thể còn phụ thuộc phiên bản Kafka client, partitioner được cấu hình và việc ứng dụng có chỉ định partition hay không. Nếu dùng custom partitioner, cần đọc và kiểm thử quy tắc của partitioner đó thay vì giả định hành vi sticky mặc định.
+Exact behavior also depends on the Kafka client version, configured partitioner, and whether the application specifies partitions explicitly. If using a custom partitioner, read and test its rules rather than assuming default sticky behavior.
 
-## 3. Vì sao sticky partitioning cải thiện batching?
+## 3. Why Does Sticky Partitioning Improve Batching?
 
-Batching là gom nhiều record vào một đơn vị gửi. Một request có thể mang nhiều record thay vì tạo một request riêng cho từng record. Điều này giúp giảm overhead mạng, syscall, xử lý request ở broker và chi phí nén.
+Batching groups multiple records into a single unit of transmission. One request can carry many records instead of creating a separate request for every record. This reduces network overhead, syscalls, broker request processing, and compression overhead.
 
-Batch được gom theo `topic-partition`. Nếu producer luân phiên gửi từng record sang nhiều partition, mỗi batch nhận dữ liệu chậm hơn và có thể bị gửi đi khi mới chứa một vài record. Khi producer tạm thời tập trung record không có key vào một partition, batch của partition đó đầy nhanh hơn. Sau khi batch đạt điều kiện chuyển, sticky partitioner chọn partition khác và tiếp tục gom lô.
+Batches are accumulated per `topic-partition`. If a producer alternates sending single records across multiple partitions, each batch fills more slowly and may be sent containing only a few records. When the producer temporarily concentrates keyless records onto one partition, that partition's batch fills faster. Once the batch triggers a switch condition, the sticky partitioner selects another partition and continues batching.
 
 ```mermaid
 flowchart LR
@@ -76,36 +76,36 @@ flowchart LR
       R5[Record 5] --> B1
       R6[Record 6] --> B1
     end
-    B0 --> Q0[Request đến broker]
-    B1 --> Q1[Request đến broker]
+    B0 --> Q0[Request to broker]
+    B1 --> Q1[Request to broker]
 ```
 
-Hình minh họa thể hiện hai batch độc lập, mỗi batch thuộc một partition. Kafka không gộp record của nhiều partition vào cùng một record batch chỉ vì chúng được gửi trong cùng một khoảng thời gian. Một request produce có thể chứa dữ liệu cho nhiều partition, nhưng batch record vẫn được tổ chức riêng theo partition.
+The illustration shows two independent batches, each belonging to a partition. Kafka does not merge records from multiple partitions into the same record batch just because they are sent around the same time. A produce request can carry data for multiple partitions, yet record batches remain organized per partition.
 
-Nếu topic có nhiều partition nhưng lưu lượng producer thấp, mỗi partition nhận record thưa hơn. Vì batch được gom riêng cho từng partition, số partition lớn có thể khiến nhiều batch nhỏ được gửi đi. Đây là một lý do cần chọn số partition theo throughput và mức song song thực tế, thay vì tăng partition mà không cân nhắc lưu lượng.
+If a topic has many partitions while producer traffic is low, each partition receives records more sparsely. Because batches are built per partition, a large partition count can cause many small batches to be sent. This is one reason to size partitions based on actual throughput and parallelism rather than inflating partitions without considering traffic.
 
-## 4. Các tham số batching của producer
+## 4. Producer Batching Parameters
 
-Các tham số chính thường được điều chỉnh cùng nhau:
+The primary parameters are commonly tuned together:
 
-| Tham số | Vai trò | Khi tăng giá trị |
+| Parameter | Role | When Increasing the Value |
 |---|---|---|
-| `batch.size` | Kích thước mục tiêu tối đa của batch cho một partition, tính bằng byte | Có cơ hội tạo batch lớn và nén hiệu quả hơn; cần nhiều bộ nhớ hơn khi có nhiều partition hoạt động |
-| `linger.ms` | Thời gian tối đa producer chờ thêm record trước khi gửi batch chưa đầy | Có cơ hội gom nhiều record hơn; tăng độ trễ chờ tối đa trong điều kiện lưu lượng thấp |
-| `buffer.memory` | Dung lượng bộ nhớ đệm producer dành cho record đang chờ gửi | Chịu được nhiều dữ liệu đang chờ hơn; dùng nhiều heap/bộ nhớ hơn |
-| `compression.type` | Thuật toán nén batch, ví dụ `none`, `gzip`, `snappy`, `lz4`, `zstd` tùy client | Giảm byte truyền và lưu trữ; đổi lại có chi phí CPU và độ trễ nén/giải nén |
-| `max.request.size` | Giới hạn kích thước request produce mà client có thể gửi | Cho phép request lớn hơn; cần tương thích với giới hạn message/batch phía broker và topic |
-| `max.block.ms` | Thời gian tối đa một số thao tác gửi chờ metadata hoặc bộ đệm có chỗ trống | Cho phép chờ lâu hơn khi broker chậm hoặc buffer đầy; ứng dụng có thể bị chặn lâu hơn |
+| `batch.size` | Maximum target size of a batch for one partition, in bytes | Greater chance of building large batches and compressing effectively; requires more memory when many partitions are active |
+| `linger.ms` | Maximum time the producer waits for more records before sending an unfilled batch | Greater chance of grouping more records; increases maximum wait latency under low traffic |
+| `buffer.memory` | Total producer buffer memory reserved for records waiting to be sent | Tolerates more queued data; consumes more heap/memory |
+| `compression.type` | Batch compression algorithm, e.g., `none`, `gzip`, `snappy`, `lz4`, `zstd` depending on client | Reduces transmitted and stored bytes; trades off CPU cost and compression/decompression latency |
+| `max.request.size` | Limit on the produce request size the client can send | Allows larger requests; must remain compatible with broker and topic message/batch limits |
+| `max.block.ms` | Maximum time certain send operations wait for metadata or available buffer space | Allows waiting longer when brokers are slow or buffers are full; the application may block longer |
 
-`batch.size` là kích thước mục tiêu, không phải cam kết mỗi batch đều đầy đúng bằng giá trị đó. Batch có thể được gửi sớm khi hết `linger.ms`, khi producer cần giải phóng buffer hoặc khi có điều kiện gửi khác. Record lớn hơn kích thước batch mục tiêu vẫn cần được xử lý theo giới hạn record/request tương ứng.
+`batch.size` is a target size, not a guarantee that every batch is filled exactly to that byte value. A batch can be sent early when `linger.ms` expires, when the producer needs to free buffer space, or under other flush conditions. Records larger than the target batch size still need to respect corresponding record/request size limits.
 
-`linger.ms` cũng không phải khoảng nghỉ bắt buộc trước mọi lần gửi. Nếu batch đã đầy, producer có thể gửi ngay mà không cần đợi hết thời gian linger. Nếu lưu lượng thưa, linger cho thêm một khoảng thời gian để record tiếp theo có thể tham gia batch.
+`linger.ms` is also not a mandatory pause before every send. If a batch is already full, the producer can send immediately without waiting for linger time to expire. When traffic is sparse, linger adds a brief window for subsequent records to join the batch.
 
-`buffer.memory` là bộ đệm tổng của producer, được chia sẻ giữa các partition và batch đang chờ. Nếu producer tạo dữ liệu nhanh hơn tốc độ broker xác nhận, buffer có thể đầy. Khi đó `send()` có thể bị chặn trong giới hạn cấu hình hoặc phát sinh lỗi timeout nếu không giải phóng được bộ nhớ kịp thời.
+`buffer.memory` is the producer's shared total buffer across active partitions and pending batches. If the producer generates data faster than the broker acknowledges it, the buffer can fill up. When that happens, `send()` may block up to the configured limit or throw a timeout error if memory cannot be reclaimed in time.
 
-## 5. Cấu hình batching trong Java và Spring Kafka
+## 5. Configuring Batching in Java and Spring Kafka
 
-Ví dụ cấu hình trong `application.yml` cho một producer gửi telemetry không có key:
+Example configuration in `application.yml` for a producer sending keyless telemetry:
 
 ```yaml
 spring:
@@ -121,9 +121,9 @@ spring:
       compression-type: gzip
 ```
 
-Trong ví dụ này, batch mục tiêu là 32 KiB, linger là 5 ms, buffer producer là 32 MiB và batch được nén bằng gzip. Đây là điểm bắt đầu để thực hành, không phải cấu hình tối ưu cho mọi workload. Gzip thường giảm dung lượng tốt nhưng có thể tiêu tốn CPU hơn các lựa chọn như LZ4; hãy đo trên dữ liệu thực tế trước khi chọn.
+In this example, the target batch size is 32 KiB, linger is 5 ms, producer buffer is 32 MiB, and batches are compressed with gzip. This is a starting point for hands-on practice, not an optimal configuration for every workload. Gzip often achieves good size reduction yet can consume more CPU than options like LZ4; benchmark on realistic data before choosing.
 
-Mô hình dữ liệu mẫu:
+Sample data model:
 
 ```java
 package com.example.kafkalab.event;
@@ -138,7 +138,7 @@ public record SensorReading(
 }
 ```
 
-Producer gửi record mà không cung cấp key:
+Producer sending records without providing a key:
 
 ```java
 package com.example.kafkalab.producer;
@@ -163,13 +163,13 @@ public class SensorReadingPublisher {
 
     public CompletableFuture<SendResult<String, SensorReading>> publish(
             SensorReading reading) {
-        // Overload này gửi value và để key ở trạng thái null.
+        // This overload sends the value and leaves the key as null.
         return kafkaTemplate.send(TOPIC, reading);
     }
 }
 ```
 
-Nếu muốn biểu diễn rõ key `null`, có thể tạo `ProducerRecord`:
+If you want to express the `null` key explicitly, create a `ProducerRecord`:
 
 ```java
 ProducerRecord<String, SensorReading> record =
@@ -179,9 +179,9 @@ CompletableFuture<SendResult<String, SensorReading>> result =
         kafkaTemplate.send(record);
 ```
 
-Không truyền partition trong `ProducerRecord`, vì vậy partitioner của producer được quyền chọn partition. Nếu constructor nhận cả partition và key được dùng, partition chỉ định sẽ quyết định đích gửi; khi đó sticky partitioning không chọn partition thay ứng dụng.
+No partition is passed in `ProducerRecord`, so the producer's partitioner is allowed to select the partition. If a constructor taking both partition and key is used, the specified partition determines the destination; sticky partitioning does not select a partition for the application in that case.
 
-Để xác nhận partition đã được chọn, đọc metadata trong kết quả gửi:
+To verify which partition was chosen, read metadata from the send result:
 
 ```java
 publisher.publish(reading).thenAccept(result -> {
@@ -194,11 +194,11 @@ publisher.publish(reading).thenAccept(result -> {
 });
 ```
 
-`send()` có tính bất đồng bộ và trả về future. Không nên gọi `.get()` hoặc `.join()` cho từng record trong vòng lặp tải cao vì cách đó biến luồng gửi thành tuần tự và làm giảm khả năng batching. Trong ứng dụng thật, cần xử lý callback/future, lỗi gửi, giới hạn số tác vụ đang chờ và shutdown/flush producer đúng cách.
+`send()` is asynchronous and returns a future. Do not call `.get()` or `.join()` on every single record in a high-load loop, because doing so turns sending into sequential blocking and reduces batching opportunities. In production applications, handle callbacks/futures, send errors, limits on pending tasks, and proper producer shutdown/flush.
 
-## 6. Quan sát record không có key bằng Kafka CLI
+## 6. Observing Keyless Records with Kafka CLI
 
-Tạo topic thực hành có ba partition:
+Create a practice topic with three partitions:
 
 ```bash
 kafka-topics.sh \
@@ -209,7 +209,7 @@ kafka-topics.sh \
   --replication-factor 1
 ```
 
-Mở console consumer và in key, partition, offset:
+Open a console consumer and print key, partition, and offset:
 
 ```bash
 kafka-console-consumer.sh \
@@ -221,7 +221,7 @@ kafka-console-consumer.sh \
   --property print.offset=true
 ```
 
-Mở terminal thứ hai và chạy console producer:
+Open a second terminal and run the console producer:
 
 ```bash
 kafka-console-producer.sh \
@@ -229,7 +229,7 @@ kafka-console-producer.sh \
   --topic sensor.readings
 ```
 
-Nhập một số JSON record, mỗi record một dòng:
+Enter several JSON records, one per line:
 
 ```json
 {"sensorId":"S-01","temperature":25.4,"measuredAt":"2026-11-20T09:00:00Z"}
@@ -238,9 +238,9 @@ Nhập một số JSON record, mỗi record một dòng:
 {"sensorId":"S-01","temperature":25.6,"measuredAt":"2026-11-20T09:00:03Z"}
 ```
 
-Console producer mặc định gửi từng dòng như value và không tạo key. Console consumer có thể hiển thị key rỗng/null cùng partition và offset. Các record có thể nằm ở những partition khác nhau; kết quả cụ thể phụ thuộc client, partitioner và trạng thái topic. Bốn record là lượng dữ liệu quá nhỏ để kết luận partition nào được phân phối tốt hơn hoặc batch đã đầy.
+By default, the console producer sends each line as a value with no key. The console consumer will display empty/null keys alongside partitions and offsets. Records may land on different partitions; exact placement depends on the client, partitioner, and topic state. Four records are far too little data to conclude which partition distributes better or whether batches filled.
 
-Kiểm tra metadata của topic:
+Inspect topic metadata:
 
 ```bash
 kafka-topics.sh \
@@ -249,23 +249,23 @@ kafka-topics.sh \
   --topic sensor.readings
 ```
 
-Kết quả cho biết partition, leader và replica. Nó không cho biết trực tiếp batch producer đã gom được bao nhiêu record; muốn đánh giá batching cần quan sát producer metrics hoặc đo throughput/latency trong một lần chạy tải có kiểm soát.
+The output reports partitions, leaders, and replicas. It does not directly tell you how many records the producer grouped per batch; evaluating batching requires inspecting producer metrics or measuring throughput/latency during a controlled load run.
 
-## 7. Thực nghiệm ảnh hưởng của batch.size và linger.ms
+## 7. Experimenting with the Effect of batch.size and linger.ms
 
-Để so sánh có ý nghĩa, hãy giữ nguyên topic, số partition, dữ liệu, số producer và thời gian chạy. Mỗi lần chỉ thay một nhóm tham số, chạy đủ lâu để giảm ảnh hưởng của giai đoạn khởi động và ghi lại throughput cùng độ trễ.
+For a meaningful comparison, keep the topic, partition count, payload data, number of producers, and run duration constant. Change only one parameter group per run, run long enough to minimize warm-up effects, and record both throughput and latency.
 
-Thực hiện ba cấu hình thử nghiệm:
+Run three test configurations:
 
-| Lần chạy | `batch.size` | `linger.ms` | Mục tiêu quan sát |
+| Run | `batch.size` | `linger.ms` | Observation Goal |
 |---|---:|---:|---|
-| A | 16 KiB | 0 ms | Mốc cơ sở, ít thời gian chờ gom lô |
-| B | 32 KiB | 5 ms | Tăng cơ hội tạo batch lớn hơn |
-| C | 64 KiB | 10 ms | Tăng thêm dung lượng và thời gian gom lô |
+| A | 16 KiB | 0 ms | Baseline, minimal wait time for batching |
+| B | 32 KiB | 5 ms | Increase opportunity to form larger batches |
+| C | 64 KiB | 10 ms | Further increase batch capacity and accumulation window |
 
-Các giá trị trên chỉ là cấu hình thử nghiệm. Chúng không bảo đảm B hoặc C luôn nhanh hơn A. Với lưu lượng thấp, linger lớn có thể tăng latency mà batch vẫn nhỏ. Với record lớn hoặc nhiều partition, batch lớn có thể tăng mức sử dụng bộ nhớ đáng kể.
+These values are only test configurations. They do not guarantee B or C is always faster than A. Under low traffic, a larger linger can raise latency while batches remain small. With large records or many partitions, large batches can noticeably increase memory usage.
 
-Một bài thử đơn giản có thể tạo nhiều record độc lập bằng một vòng lặp trong ứng dụng. Đợi các future hoàn tất ở cuối đợt thử để biết producer đã nhận xác nhận gửi; tránh chờ từng future ngay sau mỗi lần gửi:
+A simple test can generate many independent records in an application loop. Wait for all futures to finish at the end of the run to confirm the producer received send acknowledgments; avoid awaiting each future immediately after each send:
 
 ```java
 import java.util.ArrayList;
@@ -286,85 +286,85 @@ for (int i = 0; i < 100_000; i++) {
 CompletableFuture.allOf(sends.toArray(CompletableFuture[]::new)).join();
 ```
 
-Đo thời gian từ trước vòng lặp đến khi tất cả future hoàn tất. Với thử nghiệm lớn hơn, không nên giữ vô hạn một future cho mỗi record trong danh sách vì chính danh sách có thể tiêu tốn nhiều heap; hãy dùng producer load generator, chia thành các cửa sổ gửi có giới hạn hoặc thu thập kết quả theo nhóm.
+Measure elapsed time from before the loop until all futures complete. For larger benchmarks, do not keep an unbounded list of per-record futures in memory because the list itself can consume significant heap; use a producer load generator, divide sends into bounded windows, or aggregate outcomes in groups.
 
-Ghi lại các số liệu sau cho mỗi lần chạy:
+Record these metrics for each run:
 
-- Số record gửi thành công và tổng thời gian, từ đó tính records/second.
-- Tổng byte gửi và throughput theo byte/second nếu có metric phù hợp.
-- Độ trễ gửi trung vị, p95 và p99, thay vì chỉ xem giá trị trung bình.
-- Tỷ lệ lỗi, retry và thời gian chờ do buffer đầy.
-- CPU của producer/broker và mức sử dụng bộ nhớ producer.
-- Số partition thực sự nhận record và mức chênh lệch giữa các partition.
+- Successful records sent and total duration, yielding records/second.
+- Total bytes sent and byte/second throughput if appropriate metrics are available.
+- Median, p95, and p99 send latency, rather than looking only at averages.
+- Error rate, retry rate, and wait time due to full buffers.
+- Producer/broker CPU and producer memory usage.
+- Number of partitions that actually received records and the variance across partitions.
 
-Khi so sánh, dùng cùng mức xác nhận `acks`, cùng compression, cùng kích thước record và cùng số partition. Nếu thay nhiều tham số cùng lúc, khó xác định yếu tố nào tạo ra khác biệt.
+When comparing runs, keep `acks`, compression, record size, and partition count identical. Changing multiple variables simultaneously makes it hard to tell which factor caused the difference.
 
-## 8. Compression và hiệu quả truyền dữ liệu
+## 8. Compression and Data Transfer Efficiency
 
-Kafka nén ở cấp batch. Khi batch có nhiều record tương tự nhau, thuật toán nén thường có nhiều dữ liệu lặp để khai thác và đạt tỷ lệ nén tốt hơn. Batching vì vậy không chỉ giảm số request mà còn có thể cải thiện hiệu quả nén.
+Kafka compresses at the batch level. When a batch contains many similar records, the compression algorithm usually has more repetitive data to exploit and achieves a better compression ratio. Batching therefore not only reduces request counts but can also improve compression efficiency.
 
-Các lựa chọn phổ biến:
+Common options:
 
-| Codec | Đặc điểm khái quát | Khi cân nhắc |
+| Codec | General Characteristics | When to Consider |
 |---|---|---|
-| `none` | Không nén, ít chi phí CPU nén/giải nén | Mạng nội bộ nhanh, payload nhỏ hoặc CPU là nút thắt |
-| `gzip` | Tỷ lệ nén thường tốt nhưng tốn CPU hơn | Cần giảm byte truyền và có đủ CPU |
-| `snappy` | Ưu tiên tốc độ, tỷ lệ nén vừa phải | Workload throughput cao, muốn cân bằng CPU và băng thông |
-| `lz4` | Nén/giải nén nhanh, thường phù hợp luồng dữ liệu lớn | Cần giảm overhead truyền với độ trễ thấp |
-| `zstd` | Có thể đạt tỷ lệ nén tốt và hỗ trợ nhiều mức nén | Cần tinh chỉnh theo CPU, tỷ lệ nén và phiên bản client |
+| `none` | No compression, minimal CPU overhead for compression/decompression | Fast internal network, tiny payloads, or CPU-bound systems |
+| `gzip` | Often high compression ratio but higher CPU usage | Need to minimize transmitted bytes and sufficient CPU is available |
+| `snappy` | Prioritizes speed with moderate compression ratio | High-throughput workloads wanting a balance of CPU and bandwidth |
+| `lz4` | Fast compression/decompression, often well suited to large streams | Need lower transfer overhead with low latency |
+| `zstd` | Can achieve strong compression ratios and supports multiple compression levels | Need fine-tuning across CPU, ratio, and client version |
 
-Khả năng sử dụng codec phụ thuộc Kafka client và dependency có mặt trong ứng dụng. Hãy xác nhận codec được hỗ trợ ở phiên bản đang triển khai. Nén có thể giảm network I/O nhưng tăng CPU; lựa chọn tốt nhất phải dựa trên payload và tải thực tế.
+Codec availability depends on the Kafka client and dependencies present in the application. Verify that the codec is supported in your deployed version. Compression can reduce network I/O while increasing CPU; the best choice must be validated on actual payloads and load.
 
-## 9. Tác động đến ordering và consumer group
+## 9. Impact on Ordering and Consumer Groups
 
-Record không có key có thể được gửi đến nhiều partition. Kafka giữ thứ tự trong từng partition, nhưng không có thứ tự tổng thể giữa các partition. Vì vậy, hai phép đo của cùng `sensorId` có thể được đọc từ hai partition khác nhau và xử lý song song; consumer không thể suy ra thứ tự toàn cục chỉ từ offset.
+Keyless records can be sent to multiple partitions. Kafka preserves ordering within each partition, but there is no global order across partitions. Therefore, two readings from the same `sensorId` can be read from two different partitions and processed concurrently; consumers cannot infer a global order from offsets alone.
 
-Trong cùng consumer group, mỗi partition được gán cho tối đa một consumer tại một thời điểm. Khi topic có ba partition, một group có thể xử lý tối đa ba partition song song; thêm consumer vượt số partition không tự tăng mức song song. Nếu dữ liệu không có key phân tán trên nhiều partition, tải có thể chia đều hơn, nhưng mỗi consumer vẫn chỉ đảm bảo thứ tự trong partition được giao.
+Within a consumer group, each partition is assigned to at most one consumer at a time. When a topic has three partitions, one group can process at most three partitions in parallel; adding consumers beyond the partition count does not increase parallelism. When keyless data spreads across partitions, load can divide more evenly, yet each consumer still guarantees ordering only within its assigned partitions.
 
-Nếu nghiệp vụ cần thứ tự theo thiết bị, có thể dùng `sensorId` làm key. Khi đó mọi record cùng thiết bị thường đi cùng partition và giữ thứ tự trong partition, đổi lại một số partition có thể nóng nếu một thiết bị phát dữ liệu nhiều hơn hẳn các thiết bị khác. Cần chọn giữa ordering theo thực thể và khả năng chia tải dựa trên yêu cầu nghiệp vụ.
+If business logic requires per-device ordering, use `sensorId` as the key. All records for the same device then generally go to the same partition and preserve order within that partition, at the risk of hot partitions if one device emits far more data than others. Choose between per-entity ordering and load distribution based on business requirements.
 
-Batching không làm thay đổi thứ tự record trong một partition. Producer append record vào batch theo thứ tự gửi ở partition đó; broker lưu batch trong log partition. Nhưng khi ứng dụng gửi các record cùng một thực thể đến nhiều partition, batching không thể tạo ra ordering toàn cục giữa chúng.
+Batching does not alter record ordering within a partition. The producer appends records to a partition's batch in send order for that partition; the broker stores the batch in the partition log. However, when an application sends records of the same entity to multiple partitions, batching cannot create global ordering across them.
 
-## 10. Những vấn đề thường gặp
+## 10. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể có | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Batch thường nhỏ dù `batch.size` lớn | Lưu lượng thấp, `linger.ms` ngắn hoặc quá nhiều partition | Kiểm tra record rate theo partition và thử tăng linger có kiểm soát |
-| Độ trễ tăng sau khi tăng `linger.ms` | Producer chờ thêm thời gian để gom record | Theo dõi p95/p99; giảm linger nếu SLA latency bị ảnh hưởng |
-| Producer dùng nhiều bộ nhớ | Batch lớn trên nhiều partition hoặc buffer chứa nhiều record chờ xác nhận | Kiểm tra số partition, `batch.size`, `buffer.memory` và tốc độ broker ack |
-| Buffer đầy và send bị chặn/lỗi | Producer phát nhanh hơn khả năng gửi/ack của broker | Kiểm tra broker, network, retry, buffer và tốc độ phát |
-| Throughput tăng nhưng CPU cao | Nén tốn CPU hoặc producer serialize quá nhiều dữ liệu | So sánh codec, đo CPU và kiểm tra kích thước payload |
-| Một partition nhận nhiều record hơn | Lưu lượng thử quá nhỏ, sticky partition đang tập trung hoặc custom partitioner | Tăng thời gian và số record thử; kiểm tra partitioner và metric từng partition |
-| Không thấy key trong console consumer | Record được gửi không có key | Xác nhận producer không dùng overload có key hoặc không tạo key trong `ProducerRecord` |
-| Các event cùng thiết bị bị đọc sai thứ tự | Không có key nên có thể nằm ở nhiều partition | Dùng key theo `sensorId` nếu ordering theo thiết bị là yêu cầu |
+| Batches stay small despite large `batch.size` | Low traffic, short `linger.ms`, or too many partitions | Check per-partition record rate and test increasing linger cautiously |
+| Latency increases after raising `linger.ms` | Producer waits longer to accumulate records | Track p95/p99; reduce linger if latency SLAs are impacted |
+| High producer memory usage | Large batches across many partitions or buffer holding many unacknowledged records | Check partition count, `batch.size`, `buffer.memory`, and broker ack speed |
+| Buffer full and `send()` blocks or fails | Producer emits faster than broker sends/acks | Inspect broker, network, retries, buffer, and emit rate |
+| Throughput rises but CPU spikes | Expensive compression or producer serializing heavy volumes | Compare codecs, profile CPU, and inspect payload sizes |
+| One partition receives more records | Test volume too small, sticky partition holding on one partition, or custom partitioner | Increase test duration and record count; check partitioner and per-partition metrics |
+| No key visible in console consumer | Records were sent without keys | Confirm producer does not use keyed overloads or omit key in `ProducerRecord` |
+| Events for the same device read out of order | No key, so records may span multiple partitions | Key by `sensorId` if per-device ordering is required |
 
-Không nên đánh giá sticky partitioning bằng vài record gửi thủ công. Cần một tải đủ lớn, ổn định và nhiều lần chạy để quan sát phân bố partition cũng như hiệu quả batching. Cũng không nên tăng `batch.size`, `linger.ms` và `buffer.memory` đồng thời mà không theo dõi latency và heap.
+Do not evaluate sticky partitioning with just a handful of manually typed records. Use a sufficiently large, steady workload across multiple runs to observe partition distribution and batching efficiency. Also avoid increasing `batch.size`, `linger.ms`, and `buffer.memory` simultaneously without monitoring latency and heap.
 
-## 11. Nguyên tắc tinh chỉnh producer
+## 11. Producer Tuning Principles
 
-Một quy trình điều chỉnh thực tế có thể tiến hành như sau:
+A practical tuning workflow can proceed as follows:
 
-1. Xác định SLA: throughput cần đạt, độ trễ p95/p99, mức sử dụng CPU và giới hạn bộ nhớ.
-2. Chọn số partition dựa trên mức song song cần thiết và số consumer dự kiến; tránh tạo partition dư thừa làm batch bị phân tán khi lưu lượng thấp.
-3. Bắt đầu với cấu hình batching vừa phải, giữ nguyên `acks` và compression trong suốt lần đo cơ sở.
-4. Tăng `batch.size` hoặc `linger.ms` từng bước, quan sát batch/record rate, throughput và latency.
-5. Chọn compression sau khi đã hiểu kích thước payload và chi phí CPU; so sánh cả byte truyền lẫn CPU.
-6. Theo dõi buffer, thời gian block, retry và lỗi gửi để biết producer có đang bị broker hoặc network làm nghẽn hay không.
-7. Lặp lại phép đo với dữ liệu đại diện cho production, sau đó kiểm thử khi broker chậm hoặc mất kết nối.
+1. Define SLAs: target throughput, p95/p99 latency, CPU usage, and memory limits.
+2. Choose partition count based on required parallelism and expected consumers; avoid excessive partitions that fragment batches under low traffic.
+3. Start with moderate batching settings, keeping `acks` and compression fixed during the baseline run.
+4. Increase `batch.size` or `linger.ms` incrementally while observing batch/record rates, throughput, and latency.
+5. Choose compression after understanding payload size and CPU cost; compare both transmitted bytes and CPU.
+6. Monitor buffer usage, block time, retries, and send errors to see whether the producer is bottlenecked by brokers or network.
+7. Repeat measurements with production-representative data, then test degraded scenarios with slow or disconnected brokers.
 
-Các metric hữu ích gồm record gửi mỗi giây, byte gửi mỗi giây, batch size trung bình, số request, request latency, record queue time, buffer available bytes, buffer pool wait time và retry/error rate. Tên metric cụ thể có thể thay đổi theo phiên bản Kafka client và cách xuất metric của ứng dụng.
+Useful metrics include records sent per second, bytes sent per second, average batch size, request count, request latency, record queue time, available buffer bytes, buffer pool wait time, and retry/error rates. Exact metric names vary by Kafka client version and application metric exporter.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Null key | Record không có khóa để định tuyến theo thực thể |
-| Partitioner | Thành phần producer chọn partition cho record |
-| Sticky partitioning | Tạm thời tập trung record null key vào một partition để batch đầy hiệu quả hơn |
-| Batch | Nhóm record thuộc cùng topic-partition được gửi cùng nhau |
-| `batch.size` | Kích thước mục tiêu của batch |
-| `linger.ms` | Thời gian tối đa chờ thêm record để gom batch |
-| `buffer.memory` | Bộ nhớ đệm tổng thể của producer |
-| `compression.type` | Codec nén batch khi gửi |
+| Null key | Record without a key for entity-based routing |
+| Partitioner | Producer component that selects the partition for a record |
+| Sticky partitioning | Temporarily focusing null-key records on one partition so batches fill more efficiently |
+| Batch | Group of records belonging to the same topic-partition sent together |
+| `batch.size` | Target size of a batch |
+| `linger.ms` | Maximum wait time for additional records to fill a batch |
+| `buffer.memory` | Overall buffer memory of the producer |
+| `compression.type` | Compression codec applied to batches when sending |
 
-Record không có key phù hợp với dữ liệu độc lập, không cần ordering theo thực thể. Sticky partitioning giúp producer gom record vào batch hiệu quả hơn và phân phối tải giữa các partition theo thời gian. Muốn tối ưu đúng, cần cân bằng throughput, latency, CPU, bộ nhớ và số partition bằng phép đo tải thực tế.
+Keyless records fit independent data that does not require per-entity ordering. Sticky partitioning helps producers pack records into batches efficiently while distributing load across partitions over time. Effective tuning requires balancing throughput, latency, CPU, memory, and partition count through realistic load measurements.

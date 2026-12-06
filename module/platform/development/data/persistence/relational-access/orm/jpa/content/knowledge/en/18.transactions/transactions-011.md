@@ -1,140 +1,140 @@
-# Phân biệt bảo đảm JPA và mức cô lập do cơ sở dữ liệu cung cấp
+# Distinguishing JPA Guarantees from Database-Provided Isolation Levels
 
-Khi sử dụng Jakarta Persistence (JPA), ta thường làm việc với entity và `EntityManager` thay vì tự viết từng câu SQL. Điều này giúp quản lý vòng đời object, quan hệ, truy vấn và đồng bộ trạng thái, nhưng **không có nghĩa JPA tự quyết định mức cô lập giao dịch của cơ sở dữ liệu**.
+When using Jakarta Persistence (JPA), we usually work with entities and `EntityManager` instead of writing every SQL statement manually. This manages object lifecycles, relationships, queries, and state synchronization, yet **does not mean JPA determines the database's transaction isolation level on its own**.
 
-Một đoạn Java có thể sửa cùng một entity một cách hợp lệ:
+A piece of Java code may validly modify a single entity:
 
 ~~~java
 Account account = em.find(Account.class, accountId);
 account.withdraw(new BigDecimal("100.00"));
 ~~~
 
-Tuy nhiên, nếu hai request cùng đọc số dư rồi cùng rút tiền, kết quả đúng hay sai còn phụ thuộc vào **ranh giới transaction, isolation, locking, ràng buộc cơ sở dữ liệu và cách ứng dụng xử lý xung đột**. Dirty checking không tự biến một phép kiểm tra số dư thành thao tác nguyên tử giữa các transaction. Một `@Version` giúp phát hiện một lớp xung đột, nhưng chưa tự bảo vệ mọi bất biến liên quan tới nhiều bản ghi.
+However, if two requests concurrently read the balance and withdraw money, whether the result is right or wrong still depends on **transaction boundaries, isolation, locking, database constraints, and how the application handles conflicts**. Dirty checking does not automatically turn a balance check into an atomic operation across transactions. `@Version` helps detect one class of conflicts, yet does not automatically protect every invariant spanning multiple records.
 
-Bài học này tách rõ hai câu hỏi:
+This lesson separates two questions:
 
-1. **JPA bảo đảm điều gì ở tầng ánh xạ và quản lý entity?**
-2. **Database và transaction manager bảo đảm điều gì về khả năng nhìn thấy dữ liệu, sự xen kẽ giữa các giao dịch và kết quả commit?**
+1. **What does JPA guarantee at the mapping and entity-management layer?**
+2. **What do the database and transaction manager guarantee regarding data visibility, interleaving between transactions, and commit outcomes?**
 
-Đây là hai tầng phối hợp với nhau, không thể thay thế cho nhau.
+These are two cooperating layers; neither can replace the other.
 
-## 1. Bản đồ trách nhiệm: từ object Java đến dữ liệu đã commit
+## 1. Responsibility Map: From Java Objects to Committed Data
 
 ~~~text
 ┌────────────────────────────────────────────────────────────────┐
-│ ỨNG DỤNG JAVA                                                  │
-│   Service methods, business rules, DTO, domain operations       │
+│ JAVA APPLICATION                                               │
+│   Service methods, business rules, DTOs, domain operations     │
 └──────────────────────────┬─────────────────────────────────────┘
-                           │ gọi API
+                           │ calls API
                            ▼
 ┌────────────────────────────────────────────────────────────────┐
 │ JPA / ENTITY MANAGER                                           │
-│   - Persistence context, managed identity                       │
-│   - Entity mapping và association mapping                       │
-│   - Dirty checking, cascade, persist/remove/merge               │
-│   - JPQL/Criteria, flush và một số lock mode                     │
+│   - Persistence context, managed identity                      │
+│   - Entity mapping and association mapping                     │
+│   - Dirty checking, cascade, persist/remove/merge              │
+│   - JPQL/Criteria, flush, and certain lock modes               │
 └──────────────────────────┬─────────────────────────────────────┘
                            │ SQL / JDBC
                            ▼
 ┌────────────────────────────────────────────────────────────────┐
 │ TRANSACTION MANAGER / CONNECTION                               │
-│   - Begin, commit, rollback                                     │
-│   - Phối hợp resource-local hoặc JTA                            │
-│   - Cấu hình isolation theo môi trường/framework               │
+│   - Begin, commit, rollback                                    │
+│   - Coordinate resource-local or JTA                           │
+│   - Configure isolation per environment/framework              │
 └──────────────────────────┬─────────────────────────────────────┘
                            │ transaction requests
                            ▼
 ┌────────────────────────────────────────────────────────────────┐
 │ DATABASE MANAGEMENT SYSTEM                                     │
-│   - MVCC hoặc khóa đọc/ghi                                     │
-│   - Isolation, snapshot, lock scheduling, deadlock              │
-│   - UNIQUE, FK, CHECK, PK, NOT NULL                             │
-│   - SQL execution, commit/rollback, durability                  │
+│   - MVCC or read/write locks                                   │
+│   - Isolation, snapshots, lock scheduling, deadlocks           │
+│   - UNIQUE, FK, CHECK, PK, NOT NULL                            │
+│   - SQL execution, commit/rollback, durability                 │
 └────────────────────────────────────────────────────────────────┘
 ~~~
 
-JPA định nghĩa **mô hình lập trình persistence** và các API tương tác với giao dịch, khóa, flush. DBMS thực thi **cơ chế cô lập và tính nhất quán khi nhiều transaction cùng truy cập dữ liệu**. Framework như Spring hoặc container Jakarta EE có thể cung cấp thêm cách khai báo transaction và isolation, nhưng không được coi mọi tính năng của framework là hợp đồng chuẩn JPA.
+JPA defines the **persistence programming model** and APIs interacting with transactions, locks, and flushing. The DBMS enforces **isolation and consistency mechanisms when multiple transactions access data concurrently**. Frameworks like Spring or Jakarta EE containers may offer ways to declare transactions and isolation, yet framework features must not be mistaken for the standard JPA contract.
 
-| Vấn đề | Thành phần chịu trách nhiệm chính |
+| Concern | Primary Responsible Component |
 | --- | --- |
-| Một entity có đang managed không? | Persistence context của JPA |
-| Cùng ID trong một context có trả cùng managed instance? | JPA identity map |
-| Field nào ánh xạ thành cột? | JPA mapping và provider |
-| Khi nào dirty state được đồng bộ SQL? | JPA flush rules và provider |
-| Khi nào transaction hoàn tất? | Transaction manager và database |
-| Giao dịch khác có thấy dữ liệu chưa commit? | DB isolation |
-| Hai lần SELECT trong một transaction có thấy cùng snapshot? | DB isolation và cách thực hiện truy vấn |
-| Hai bản ghi có được cùng business key? | UNIQUE constraint tại database |
-| UPDATE với phiên bản cũ có bị từ chối? | JPA optimistic locking phối hợp SQL/database |
-| Hai transaction thay các hàng khác nhau có phá bất biến tổng thể? | Isolation/locking/ràng buộc và thiết kế nghiệp vụ |
-| Read replica đã cập nhật ngay sau commit chưa? | Hệ thống replication, không phải JPA |
+| Is an entity managed? | JPA persistence context |
+| Does the same ID in one context return the same managed instance? | JPA identity map |
+| Which field maps to which column? | JPA mapping and provider |
+| When does dirty state sync to SQL? | JPA flush rules and provider |
+| When does a transaction finish? | Transaction manager and database |
+| Can another transaction see uncommitted data? | DB isolation |
+| Do two SELECTs in one transaction see the same snapshot? | DB isolation and query execution |
+| Can two records share the same business key? | Database `UNIQUE` constraint |
+| Is an UPDATE with a stale version rejected? | JPA optimistic locking working with SQL/database |
+| Do two transactions modifying different rows break a global invariant? | Isolation/locking/constraints and business design |
+| Has a read replica caught up immediately after commit? | Replication system, not JPA |
 
-**Không nên dùng từ “JPA bảo đảm transaction an toàn” mà không nói rõ đang xét tính an toàn nào.**
+**Do not say "JPA guarantees safe transactions" without specifying which safety property is under consideration.**
 
-## 2. Những bảo đảm cốt lõi mà JPA cung cấp
+## 2. Core Guarantees Provided by JPA
 
-JPA cung cấp các cơ chế tiêu biểu sau:
+JPA typically provides the following mechanisms:
 
-- **Ánh xạ:** `@Entity`, `@Id`, `@Column`, `@ManyToOne`... mô tả cách entity liên hệ tới bảng và khóa ngoại.
-- **Identity trong persistence context:** với cùng một entity identity đã được managed, các lần truy cập trong cùng context nhận cùng managed instance.
-- **Vòng đời entity:** new, managed, detached, removed; các API `persist()`, `merge()`, `remove()`, `detach()`.
-- **Dirty checking:** thay đổi persistent state của entity managed được đồng bộ theo flush rules.
-- **Truy vấn object:** JPQL/Criteria và một số quy tắc tương tác với trạng thái pending.
-- **Optimistic locking:** `@Version` và các lock mode tương ứng giúp phát hiện một số cập nhật xung đột.
-- **Pessimistic locking API:** yêu cầu khóa đọc/ghi tại database thông qua provider khi được hỗ trợ.
-- **Tham gia transaction:** EntityManager có thể tham gia resource-local transaction hoặc transaction được JTA/container quản lý.
+- **Mapping:** `@Entity`, `@Id`, `@Column`, `@ManyToOne`... describing how entities map to tables and foreign keys.
+- **Identity within a persistence context:** for the same managed entity identity, repeated lookups in the same context receive the same managed instance.
+- **Entity lifecycle:** new, managed, detached, removed; APIs `persist()`, `merge()`, `remove()`, `detach()`.
+- **Dirty checking:** changes to persistent state of managed entities are synchronized according to flush rules.
+- **Object querying:** JPQL/Criteria and rules interacting with pending state.
+- **Optimistic locking:** `@Version` and corresponding lock modes help detect certain conflicting updates.
+- **Pessimistic locking API:** requests database read/write locks through the provider when supported.
+- **Transaction participation:** EntityManager can participate in resource-local transactions or JTA/container-managed transactions.
 
-JPA **không** mặc nhiên cung cấp:
+JPA does **not** automatically provide:
 
-- Một isolation level chung được áp dụng giống nhau trên mọi DBMS.
-- Cách nâng isolation portable bằng một annotation `@Isolation` chuẩn JPA.
-- Cơ chế làm mới tất cả managed entity khi giao dịch khác commit.
-- Bảo đảm không có phantom/write skew khi database đang ở isolation không đủ mạnh.
-- Giao dịch bao trùm email, HTTP call hoặc message broker chỉ vì database transaction đang mở.
-- Hợp đồng rằng mọi câu SQL được gửi đúng thứ tự các lời gọi Java.
-- Mọi điều kiện nghiệp vụ luôn được giữ chỉ nhờ kiểm tra `if` trên một entity.
+- A universal isolation level applied identically across every DBMS.
+- A portable way to raise isolation via a standard JPA `@Isolation` annotation.
+- Automatic refreshing of all managed entities whenever another transaction commits.
+- Immunity to phantoms/write skew when the database runs under weaker isolation.
+- Transactions spanning emails, HTTP calls, or message brokers merely because a database transaction is open.
+- A guarantee that every SQL statement is sent in exact Java call order.
+- Enforcement of every business condition purely from an `if` check on one entity.
 
-Muốn đạt được một bất biến kinh doanh, cần chọn cơ chế thích hợp ở **đúng tầng**.
+To uphold a business invariant, choose the right mechanism at **the right layer**.
 
-## 3. Transaction, ACID và isolation
+## 3. Transactions, ACID, and Isolation
 
-**Transaction** là một nhóm thao tác database được xử lý theo ranh giới bắt đầu, commit hoặc rollback. ACID thường được dùng để mô tả bốn đặc tính:
+A **transaction** is a group of database operations executed within a begin, commit, or rollback boundary. ACID is commonly used to describe four properties:
 
-| Chữ | Tên | Ý nghĩa khái quát |
+| Letter | Name | General Meaning |
 | --- | --- | --- |
-| A | Atomicity | Các thay đổi của một transaction được xác nhận cùng nhau hoặc bị hủy theo khả năng giao dịch của DBMS |
-| C | Consistency | Database bảo toàn các ràng buộc và quy tắc được thực thi; ứng dụng vẫn phải thiết kế đúng invariant |
-| I | Isolation | Kiểm soát khả năng transaction khác quan sát và tương tác với thao tác đang diễn ra |
-| D | Durability | Dữ liệu đã commit được duy trì theo bảo đảm của hệ thống lưu trữ |
+| A | Atomicity | A transaction's changes confirm together or are undone per DBMS transactional guarantees |
+| C | Consistency | The database preserves enforced constraints and rules; the application must still design invariants properly |
+| I | Isolation | Controls how other transactions observe and interact with in-flight operations |
+| D | Durability | Committed data is preserved per storage system guarantees |
 
-Ở đây, **Consistency không có nghĩa database tự biết mọi quy tắc nghiệp vụ**. Nếu luật là “mỗi ca trực cần ít nhất một bác sĩ đang trực”, nhưng schema không có constraint/phương thức khóa thích hợp, database có thể chấp nhận các transaction mà cuối cùng phá luật, đặc biệt ở isolation yếu hơn serializable.
+Here, **Consistency does not mean the database inherently knows every business rule**. If a rule states "every shift needs at least one doctor on duty," yet the schema lacks suitable constraints or locking, the database may accept transactions that ultimately violate the rule, especially under isolation weaker than serializable.
 
-Isolation là thành phần chính của bài. Nó trả lời: khi nhiều transaction chạy đồng thời, chúng được phép nhìn các phiên bản dữ liệu nào và kết quả có thể khác một lịch thực hiện tuần tự tới mức nào?
+Isolation is the focus of this lesson. It answers: when multiple transactions run concurrently, which versions of data are they allowed to see and how far can results deviate from a serial execution schedule?
 
-### Ví dụ thời gian
+### Timeline Example
 
 ~~~text
 Transaction T1                       Transaction T2
 ----------------------------------   -----------------------------------
 BEGIN                                BEGIN
 UPDATE accounts SET balance = ...
--- thay đổi chưa commit             SELECT balance FROM accounts ...
-                                     -- có thể thấy giá trị nào?
+-- uncommitted change                SELECT balance FROM accounts ...
+                                     -- what value might it see?
 COMMIT
                                      SELECT balance FROM accounts ...
-                                     -- có còn thấy giá trị như trước?
+                                     -- does it still see the prior value?
                                      COMMIT
 ~~~
 
-Hai câu hỏi ở phía T2 phụ thuộc **isolation của database**, không thể trả lời chỉ bằng việc T1 dùng `EntityManager` hay JdbcTemplate.
+The two questions on T2's side depend on **database isolation**, and cannot be answered solely by whether T1 uses `EntityManager` or `JdbcTemplate`.
 
-## 4. Hai cách quản lý transaction với JPA
+## 4. Two Ways of Managing Transactions with JPA
 
-Trước khi nói tới cô lập, phải xác định transaction nằm ở đâu.
+Before discussing isolation, determine where the transaction sits.
 
-### 4.1. Resource-local transaction
+### 4.1. Resource-Local Transactions
 
-Trong môi trường Java SE hoặc ứng dụng tự quản lý transaction bằng `EntityManager`:
+In Java SE or applications managing transactions manually via `EntityManager`:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -157,11 +157,11 @@ try {
 }
 ~~~
 
-Code này giả định `EntityManagerFactory` cấu hình `RESOURCE_LOCAL` và entity `Account` có phương thức `withdraw()`. `EntityTransaction` điều phối transaction của resource tương ứng; nó **không có phương thức chuẩn `setIsolationLevel()`**.
+This code assumes `EntityManagerFactory` is configured as `RESOURCE_LOCAL` and `Account` has `withdraw()`. `EntityTransaction` coordinates that resource's transaction; it **has no standard `setIsolationLevel()` method**.
 
-### 4.2. JTA/container-managed transaction
+### 4.2. JTA / Container-Managed Transactions
 
-Trong Jakarta EE hoặc một cấu hình JTA phù hợp, transaction thường được quản lý bởi container/transaction manager:
+In Jakarta EE or a suitable JTA configuration, transactions are usually managed by the container/transaction manager:
 
 ~~~java
 @Transactional
@@ -171,26 +171,26 @@ public void withdraw(long accountId, BigDecimal amount) {
 }
 ~~~
 
-Ở đây `@Transactional` có thể là `jakarta.transaction.Transactional` hoặc annotation của framework tương ứng. Cơ chế bắt đầu/kết thúc transaction cần được cấu hình đúng; **không tự gọi `em.getTransaction().begin()` trên JTA-managed EntityManager**.
+Here `@Transactional` may be `jakarta.transaction.Transactional` or the equivalent framework annotation. Transaction start/end mechanics must be properly configured; **do not manually call `em.getTransaction().begin()` on a JTA-managed EntityManager**.
 
-JTA điều phối ranh giới và khả năng phối hợp resources. Nhưng **JTA không đồng nghĩa SERIALIZABLE isolation**. Isolation của các database connection tham gia transaction vẫn là vấn đề cấu hình của DBMS, datasource, transaction manager và provider.
+JTA coordinates boundaries and multi-resource orchestration. However, **JTA does not mean SERIALIZABLE isolation**. Isolation of participating database connections remains a configuration concern of the DBMS, datasource, transaction manager, and provider.
 
-### 4.3. Spring Data JPA và Spring transaction
+### 4.3. Spring Data JPA and Spring Transactions
 
-Trong Spring:
+In Spring:
 
 ~~~java
 @org.springframework.transaction.annotation.Transactional
 public void transfer(long fromId, long toId, BigDecimal amount) {
-    // Nạp managed entities rồi cập nhật trong cùng transaction.
+    // Load managed entities and update in the same transaction.
 }
 ~~~
 
-Spring cung cấp propagation, read-only, timeout và isolation attributes tùy transaction manager. Đây là **tính năng của Spring**, không phải annotation chuẩn JPA; các thuộc tính còn có giới hạn áp dụng nếu method tham gia transaction đã mở.
+Spring offers propagation, read-only, timeout, and isolation attributes depending on the transaction manager. These are **Spring features**, not standard JPA annotations; attributes also have application limits when a method joins an already open transaction.
 
-## 5. Flush và commit: hai mốc khác nhau
+## 5. Flush and Commit: Two Distinct Milestones
 
-Giả sử:
+Suppose:
 
 ~~~java
 tx.begin();
@@ -199,37 +199,37 @@ Account account = em.find(Account.class, 10L);
 account.withdraw(new BigDecimal("100.00"));
 
 em.flush();
-// Chưa commit.
+// Not committed yet.
 
 tx.commit();
 ~~~
 
-JPA có thể phát `UPDATE` tại `flush()`, nhưng dữ liệu vẫn nằm **trong transaction chưa commit**.
+JPA may emit `UPDATE` at `flush()`, yet the data still sits **inside an uncommitted transaction**.
 
 ~~~text
-T0: database có balance=500 committed
-T1: JPA object trong RAM balance=400
-T2: flush -> DB thực thi UPDATE balance=400 trong transaction A
-T3: transaction B đọc -> phụ thuộc isolation và lock, không tự thấy 400
-T4: commit transaction A -> thay đổi được xác nhận
+T0: database has balance=500 committed
+T1: JPA object in RAM balance=400
+T2: flush -> DB runs UPDATE balance=400 inside transaction A
+T3: transaction B reads -> depends on isolation and locks, does not auto-see 400
+T4: commit transaction A -> changes confirmed
 ~~~
 
-| Mốc | JPA object | SQL/database | Transaction khác |
+| Milestone | JPA Object | SQL / Database | Other Transactions |
 | --- | --- | --- | --- |
-| Sau setter | Giá trị mới trong RAM | Có thể chưa UPDATE | Chưa có lý do nhìn thấy giá trị mới |
-| Sau flush | Vẫn giá trị mới | SQL đã được đồng bộ theo flush rules trong transaction | Thường không thấy write chưa commit |
-| Sau commit | Object vẫn có giá trị đã gán | Thay đổi được xác nhận | Có thể thấy tùy isolation/snapshot/cache |
-| Sau rollback | Object Java không tự đảo setter | Database hủy thay đổi của transaction | Thấy trạng thái đã commit trước đó theo góc nhìn của mình |
+| After setter | New value in RAM | Might not have executed UPDATE yet | No reason to see new value |
+| After flush | Still new value | SQL synced per flush rules inside tx | Usually do not see uncommitted writes |
+| After commit | Object keeps assigned value | Changes confirmed | May see depending on isolation/snapshots/caches |
+| After rollback | Java object does not auto-reverse setters | Database discards tx changes | See prior committed state per their view |
 
-**Flush không nâng isolation. Commit không tự refresh các object nằm trong một persistence context khác.** Cả hai mệnh đề này rất quan trọng khi đọc log SQL và điều tra dữ liệu stale.
+**Flush does not raise isolation. Commit does not auto-refresh objects living in another persistence context.** Both statements are crucial when reading SQL logs and investigating stale data.
 
-### Provider có thể gửi SQL sớm
+### Providers Can Send SQL Early
 
-`persist()` với `GenerationType.IDENTITY` có thể phải INSERT để lấy khóa ngay trước flush tường minh. `FlushModeType.AUTO` có thể làm provider flush trước truy vấn có liên quan. Nhưng **SQL đã chạy sớm không có nghĩa transaction đã commit** và không làm thay đổi isolation của DB.
+`persist()` with `GenerationType.IDENTITY` may need to INSERT early to obtain the key before explicit flush. `FlushModeType.AUTO` can make the provider flush prior to related queries. Yet **SQL running early does not mean the transaction committed** and does not alter DB isolation.
 
-## 6. Một mô hình Account có version để thực hành
+## 6. An Account Model with Version for Practice
 
-Ta sử dụng bảng đơn giản:
+We use a simple table:
 
 ~~~sql
 CREATE TABLE accounts (
@@ -319,26 +319,26 @@ public class Account {
 }
 ~~~
 
-Các ví dụ sử dụng mapping với `@Version` để minh họa cơ chế bảo vệ một hàng. Việc dùng `BigDecimal` tránh lỗi làm tròn nhị phân kiểu `double` cho số tiền; một hệ thống tài chính thật còn cần chính sách currency, scale, rounding, định danh nghiệp vụ, đối soát và sổ cái riêng.
+Examples use mappings with `@Version` to illustrate protecting a single row. Using `BigDecimal` avoids binary floating-point rounding bugs like `double` for money; a real financial system also needs currency, scale, rounding, business IDs, reconciliation, and a dedicated ledger.
 
-## 7. Những hiện tượng đồng thời cần phân biệt
+## 7. Concurrency Phenomena to Distinguish
 
-Các thuật ngữ thường gặp:
+Common terms:
 
-| Hiện tượng | Ý nghĩa |
+| Phenomenon | Meaning |
 | --- | --- |
-| **Dirty read** | Đọc được thay đổi của transaction khác **chưa commit**, có thể bị rollback |
-| **Non-repeatable read** | Đọc cùng một hàng hai lần trong transaction, giá trị thay đổi do transaction khác commit |
-| **Phantom read** | Chạy cùng điều kiện truy vấn, tập hàng thỏa điều kiện thay đổi do transaction khác commit |
-| **Lost update** | Một cập nhật ghi đè kết quả của cập nhật khác mà không xử lý xung đột đúng |
-| **Write skew** | Hai transaction đọc cùng một điều kiện tổng thể, sửa **những hàng khác nhau** và cùng phá bất biến |
-| **Serialization anomaly** | Lịch concurrent không tương đương một thứ tự tuần tự hợp lệ cho các transaction |
+| **Dirty read** | Reading **uncommitted** changes of another transaction that might later roll back |
+| **Non-repeatable read** | Reading the same row twice in a transaction and seeing values change due to another transaction's commit |
+| **Phantom read** | Re-running the same query predicate and seeing the matching row set change due to another transaction's commit |
+| **Lost update** | One update overwrites another's update without proper conflict handling |
+| **Write skew** | Two transactions read a shared overall condition, modify **different rows**, and jointly break an invariant |
+| **Serialization anomaly** | A concurrent schedule not equivalent to any valid serial ordering of the transactions |
 
-Đây là những khái niệm khác nhau. Một mức isolation có thể tránh một số hiện tượng nhưng **không mặc nhiên tránh mọi biến thể của lost update hay write skew**. Phải xem behavior cụ thể của DBMS và loại thao tác.
+These are distinct concepts. An isolation level may prevent certain phenomena yet **does not automatically prevent every variant of lost update or write skew**. You must examine exact DBMS behavior and operation patterns.
 
-## 8. Dirty read: thấy dữ liệu chưa commit
+## 8. Dirty Read: Seeing Uncommitted Data
 
-Giả sử số dư ban đầu là 500:
+Suppose initial balance is 500:
 
 ~~~text
 T1                                      T2
@@ -346,25 +346,25 @@ T1                                      T2
 BEGIN                                   BEGIN
 UPDATE accounts SET balance=100
 WHERE id=10;
--- chưa commit                          SELECT balance FROM accounts
+-- uncommitted                          SELECT balance FROM accounts
                                         WHERE id=10;
-                                        -> Nếu trả 100: dirty read
+                                        -> If returns 100: dirty read
 ROLLBACK
-                                        -- T2 đã dùng dữ liệu 100,
-                                        -- dù DB cuối cùng vẫn 500.
+                                        -- T2 acted on 100,
+                                        -- even though DB remains 500.
 ~~~
 
-Dirty read rất nguy hiểm khi dùng số liệu cho quyết định nghiệp vụ, bởi T2 có thể hành động dựa trên một giá trị **chưa từng được commit**.
+Dirty reads are very dangerous for business decisions because T2 can act upon a value that **was never committed**.
 
-### JPA có chống dirty read mặc định không?
+### Does JPA Prevent Dirty Reads by Default?
 
-Không thể chỉ nói “có” vì gọi query qua JPA. **Database isolation** kiểm soát khả năng đọc uncommitted data. Nhiều DBMS phổ biến không cho dirty read ở mặc định của chúng, nhưng đây không phải một bảo đảm độc lập của persistence context.
+You cannot simply say "yes" just because queries go through JPA. **Database isolation** controls visibility of uncommitted data. Many popular DBMSs disallow dirty reads by default, yet that is not an independent guarantee of the persistence context.
 
-Nếu JPA trả một entity đã managed từ trước, ta còn phải phân biệt trường hợp **đọc lại giá trị đang ở RAM** với việc database có cho dirty read hay không. Getter trả giá trị của object managed không nhất thiết đã gửi SELECT.
+If JPA returns an already managed entity, also distinguish **reading an in-RAM value** from whether the database allows dirty reads. A getter returning a managed object's field does not necessarily issue a SELECT.
 
-## 9. Non-repeatable read: cùng một hàng, hai thời điểm
+## 9. Non-Repeatable Read: Same Row, Two Points in Time
 
-Ví dụ:
+Example:
 
 ~~~text
 T1                                             T2
@@ -376,32 +376,32 @@ SELECT balance FROM accounts WHERE id=10;
                                                SET balance=400 WHERE id=10;
                                                COMMIT
 SELECT balance FROM accounts WHERE id=10;
--> Có thể là 400 ở READ COMMITTED
+-> Can be 400 under READ COMMITTED
 COMMIT
 ~~~
 
-Ở database dùng isolation `READ COMMITTED` theo cách thông thường, mỗi câu SELECT có thể nhìn snapshot committed mới ở thời điểm statement bắt đầu. Vì thế hai câu truy vấn cùng row trong một transaction có thể trả hai giá trị khác nhau.
+In databases using standard `READ COMMITTED` isolation, each SELECT sees a fresh committed snapshot as of statement start. Thus two queries on the same row inside one transaction can return different values.
 
-### Nhưng JPA `find()` hai lần có thể vẫn trả 500
+### Yet Calling JPA `find()` Twice May Still Return 500
 
 ~~~java
 Account first = em.find(Account.class, 10L);
 // first.balance = 500
 
-// Transaction khác commit balance=400.
+// Another transaction commits balance=400.
 
 Account second = em.find(Account.class, 10L);
-System.out.println(first == second); // true trong cùng context
-System.out.println(second.getBalance()); // có thể vẫn 500
+System.out.println(first == second); // true in the same context
+System.out.println(second.getBalance()); // may still be 500
 ~~~
 
-Đây là **first-level cache/identity map** của JPA, không phải bằng chứng database đang dùng `REPEATABLE READ`. Persistence context tái sử dụng managed instance cho cùng identity.
+This is JPA's **first-level cache / identity map**, not proof the database is using `REPEATABLE READ`. The persistence context reuses the managed instance for the same identity.
 
-Muốn khảo sát isolation, cần thực sự làm database đọc lại, bằng truy vấn phù hợp, `refresh()` hoặc context khác, và vẫn phải xét snapshot của transaction. Không được đo isolation bằng hai getter từ cùng object rồi kết luận.
+To test isolation, make the database actually re-read—via an appropriate query, `refresh()`, or a separate context—while still accounting for transaction snapshots. Never measure isolation using two getters on the same object.
 
-## 10. Phantom read: tập kết quả của điều kiện thay đổi
+## 10. Phantom Read: Predicate Result Set Changes
 
-Giả sử hệ thống quản lý các đơn đang chờ xử lý.
+Suppose the system manages pending orders.
 
 ~~~text
 T1                                           T2
@@ -415,19 +415,19 @@ WHERE status='PENDING';
                                              COMMIT
 SELECT COUNT(*) FROM orders
 WHERE status='PENDING';
--> Có thể là 9
+-> Can be 9
 COMMIT
 ~~~
 
-T1 không đơn thuần đọc lại *một hàng* có giá trị bị thay đổi: một hàng **mới xuất hiện trong tập kết quả**. Đây là phantom trong mô hình SQL truyền thống.
+T1 did not merely re-read *one row* whose value changed: a **new row appeared in the result set**. This is a phantom in the traditional SQL model.
 
-**Persistence context không khóa mọi hàng có thể khớp điều kiện ở tương lai.** Việc T1 đang quản lý tám entity Order không ngăn T2 tạo Order thứ chín. Muốn bảo vệ một bất biến trên cả tập kết quả, cần chọn isolation/locking/constraint đáp ứng được yêu cầu.
+**The persistence context does not lock all future rows that could match a predicate.** T1 managing eight Order entities does not stop T2 from inserting a ninth Order. To protect an invariant across an entire result set, choose isolation/locking/constraints meeting the requirement.
 
-Một số DBMS dùng MVCC hoặc predicate/range locking để xử lý truy vấn theo các cách khác nhau. Không nên phát biểu rằng mức `REPEATABLE READ` luôn có phantom hoặc luôn không có phantom trên mọi DBMS chỉ dựa vào tên mức isolation.
+Some DBMSs use MVCC or predicate/range locking to handle queries differently. Never claim `REPEATABLE READ` always allows or always forbids phantoms across every DBMS solely from the isolation level name.
 
-## 11. Lost update: hai transaction cùng sửa một hàng
+## 11. Lost Update: Two Transactions Editing the Same Row
 
-Số dư tài khoản 10 là 500. Cả T1 và T2 nạp Account#10 rồi cùng quyết định giảm số dư:
+Account 10 has balance 500. Both T1 and T2 load Account#10 and decide to decrement it:
 
 ~~~text
 T1                                           T2
@@ -441,22 +441,22 @@ withdraw(100) -> balance=400
 flush/commit
 UPDATE ... balance=400, version=8
                                              flush/commit
-                                             cố UPDATE với version=7
+                                             tries UPDATE with version=7
                                              -> optimistic lock conflict
 ~~~
 
-Nếu không có kiểm soát xung đột, một transaction có thể ghi đè giá trị của transaction kia và gây **lost update**. Tùy DBMS, kiểu UPDATE và isolation, database có thể bảo vệ một số trường hợp nhưng không được dựa vào giả định chung.
+Without conflict control, one transaction can overwrite the other's value, causing a **lost update**. Depending on the DBMS, UPDATE form, and isolation, the database may guard certain cases, yet you must not rely on a generic assumption.
 
-### `@Version` giúp gì?
+### What Does `@Version` Help With?
 
-Với:
+With:
 
 ~~~java
 @Version
 private Long version;
 ~~~
 
-provider có thể tạo câu UPDATE có điều kiện:
+the provider can generate a conditional UPDATE:
 
 ~~~sql
 UPDATE accounts
@@ -464,23 +464,23 @@ SET balance = 400.00, version = 8
 WHERE id = 10 AND version = 7;
 ~~~
 
-Nếu không còn hàng nào có `id=10, version=7`, provider biết entity được nạp từ một phiên bản cũ và có thể ném `OptimisticLockException` (hoặc exception tương đương được framework chuyển đổi).
+If no row with `id=10, version=7` remains, the provider knows the entity was loaded from a stale version and can throw `OptimisticLockException` (or a framework-translated equivalent).
 
-**JPA hỗ trợ optimistic locking, nhưng cơ sở dữ liệu vẫn thực thi câu UPDATE và quyết định kết quả của nó.** Lỗi có thể chỉ xuất hiện ở flush hoặc commit; không phải khi gọi `withdraw()`.
+**JPA supports optimistic locking, yet the database still executes the UPDATE and decides its outcome.** Errors may surface only at flush or commit, not when calling `withdraw()`.
 
-### Một số điều `@Version` không làm
+### Some Things `@Version` Does Not Do
 
-- Không làm entity ở persistence context khác tự cập nhật số dư mới.
-- Không bảo vệ mọi nghiệp vụ nhiều hàng nếu mỗi transaction cập nhật những hàng riêng.
-- Không tự kiểm tra version của từng hàng trong một bulk JPQL UPDATE thông thường.
-- Không bảo vệ dữ liệu bị cập nhật bằng SQL/JDBC bên ngoài mà không tôn trọng cơ chế version tương ứng.
-- Không thay thế constraint như `UNIQUE`, `CHECK`, `FOREIGN KEY`.
+- Does not make entities in other persistence contexts auto-update to the new balance.
+- Does not protect multi-row operations when each transaction updates different rows.
+- Does not automatically check per-row versions in an ordinary bulk JPQL UPDATE.
+- Does not protect data updated by external SQL/JDBC that ignores the version protocol.
+- Does not replace constraints like `UNIQUE`, `CHECK`, or `FOREIGN KEY`.
 
-Do đó **optimistic locking là một lớp kiểm soát cạnh tranh**, không phải tên gọi khác của isolation level.
+Therefore **optimistic locking is a concurrency-control layer**, not another name for an isolation level.
 
-## 12. Write skew: khi `@Version` trên từng hàng vẫn chưa đủ
+## 12. Write Skew: When Per-Row `@Version` Is Still Not Enough
 
-Giả sử bệnh viện có hai bác sĩ đang trực: A và B. Luật nghiệp vụ: **phải luôn có ít nhất một bác sĩ trực**.
+Suppose a hospital has two doctors on call: A and B. Business rule: **at least one doctor must always be on call**.
 
 ~~~text
 doctors
@@ -490,51 +490,51 @@ A  | true    | 1
 B  | true    | 1
 ~~~
 
-Hai transaction:
+Two transactions:
 
 ~~~text
 T1                                           T2
 ----------------------------------------     ------------------------------
-Đọc A=true và B=true                        Đọc A=true và B=true
-Thấy còn B trực, nên cho A nghỉ             Thấy còn A trực, nên cho B nghỉ
-UPDATE A: on_call=false                     UPDATE B: on_call=false
-COMMIT                                      COMMIT
+Reads A=true and B=true                      Reads A=true and B=true
+Sees B still on call, lets A go off          Sees A still on call, lets B go off
+UPDATE A: on_call=false                      UPDATE B: on_call=false
+COMMIT                                       COMMIT
 
-Trạng thái cuối:
-A=false, B=false  --> vi phạm "ít nhất một bác sĩ trực"
+Final state:
+A=false, B=false  --> violates "at least one doctor on call"
 ~~~
 
-Hai transaction cập nhật **hai hàng khác nhau**, nên `@Version` trên A và B có thể không tạo xung đột trực tiếp. Dưới một số mô hình snapshot isolation, cả hai transaction có thể commit nếu không có cơ chế bổ sung; đây là write skew.
+Both transactions update **two different rows**, so `@Version` on A and B does not trigger a direct conflict. Under some snapshot isolation models, both transactions can commit unless additional protection exists; this is write skew.
 
-### Các cách bảo vệ invariant tập thể
+### Ways to Protect Collective Invariants
 
-Tùy database và nghiệp vụ:
+Depending on the database and business rules:
 
-1. **SERIALIZABLE isolation** khi DBMS triển khai bảo đảm serializable đúng nghĩa, kèm xử lý serialization failure/retry.
-2. **Khóa một hàng chung** đại diện cho ca trực trước khi kiểm tra và sửa, với điều kiện mọi đường ghi tham gia cùng giao thức khóa.
-3. **Thiết kế ràng buộc hoặc cấu trúc dữ liệu khác** cho phép DB thực thi invariant.
-4. **Thực thi một thao tác nguyên tử** có điều kiện tại DB thay vì chia kiểm tra và ghi giữa nhiều statement, khi logic có thể diễn đạt được bằng SQL.
+1. **SERIALIZABLE isolation** when the DBMS implements true serializability, paired with serialization failure handling/retries.
+2. **Locking a shared row** representing the shift before checking and modifying, provided all write paths follow the same locking protocol.
+3. **Redesigning constraints or data structures** so the DB enforces the invariant.
+4. **Executing a single conditional atomic DB operation** instead of splitting check and write across multiple statements, when expressible in SQL.
 
-Đây là lý do câu “entity của tôi có `@Version` nên hệ thống đã serializable” là sai.
+This is why claiming "my entities have `@Version` so the system is serializable" is wrong.
 
-## 13. Các mức isolation theo cách nhìn SQL
+## 13. Isolation Levels from an SQL Perspective
 
-SQL nêu các mức thường được gọi là `READ UNCOMMITTED`, `READ COMMITTED`, `REPEATABLE READ` và `SERIALIZABLE`. Tên mức giúp trao đổi, nhưng chi tiết MVCC/locking và ngữ nghĩa mỗi mức **khác nhau giữa DBMS**.
+SQL defines levels commonly called `READ UNCOMMITTED`, `READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE`. Names help communication, yet MVCC/locking details and exact semantics **vary across DBMSs**.
 
-| Mức | Dirty read | Non-repeatable read | Phantom read | Ghi chú |
+| Level | Dirty Read | Non-Repeatable Read | Phantom Read | Notes |
 | --- | --- | --- | --- | --- |
-| READ UNCOMMITTED | Có thể | Có thể | Có thể | Một số DBMS thực tế xử lý như mức cao hơn |
-| READ COMMITTED | Bị ngăn theo ý nghĩa chuẩn | Có thể | Có thể | Snapshot thường theo từng statement, tùy DBMS |
-| REPEATABLE READ | Bị ngăn | Bị ngăn theo ngữ nghĩa mức này | Hành vi phụ thuộc định nghĩa/triển khai | Không tự kết luận ngăn write skew |
-| SERIALIZABLE | Bị ngăn | Bị ngăn | Bị ngăn theo tính tương đương tuần tự | Có thể chờ, deadlock hoặc phát sinh serialization failure |
+| READ UNCOMMITTED | Possible | Possible | Possible | Some DBMSs actually treat it like a higher level |
+| READ COMMITTED | Prevented per standard meaning | Possible | Possible | Snapshot usually per statement, DBMS-dependent |
+| REPEATABLE READ | Prevented | Prevented per level semantics | Behavior depends on definition/implementation | Do not assume it blocks write skew |
+| SERIALIZABLE | Prevented | Prevented | Prevented per serial equivalence | Can block, deadlock, or throw serialization failures |
 
-Đây là **bảng định hướng về hiện tượng**, không thay thế tài liệu hệ quản trị cụ thể. Trong một số DBMS, `REPEATABLE READ` dựa trên MVCC snapshot khiến truy vấn lặp lại không thấy phantom theo cách đọc nhất quán, nhưng vẫn có loại anomaly khác. DBMS khác có thể dùng khóa khoảng, khóa next-key hoặc cơ chế riêng.
+This is a **phenomena reference table**, not a substitute for specific DBMS documentation. In some DBMSs, `REPEATABLE READ` based on MVCC snapshots hides phantoms during consistent reads yet still permits other anomalies. Other DBMSs use range locks, next-key locks, or specialized mechanisms.
 
-### Isolation mạnh hơn không có nghĩa giao dịch luôn thành công
+### Stronger Isolation Does Not Mean Transactions Always Succeed
 
-Ở `SERIALIZABLE`, database phải bảo đảm kết quả các transaction commit có thể được giải thích theo một thứ tự tuần tự hợp lệ. Một cách thực hiện là **từ chối một transaction** bằng serialization error khi không thể duy trì bảo đảm đó.
+At `SERIALIZABLE`, the database must ensure committed transaction results can be explained by a valid serial order. One way it enforces this is **aborting a transaction** with a serialization error when that guarantee cannot be maintained.
 
-Ứng dụng phải chuẩn bị cho trường hợp:
+Applications must be prepared for:
 
 ~~~text
 BEGIN
@@ -542,88 +542,88 @@ SELECT ...
 UPDATE ...
 COMMIT
 --> serialization failure
-ROLLBACK / retry trong transaction mới
+ROLLBACK / retry in a new transaction
 ~~~
 
-Không có lời hứa rằng nâng isolation thì mọi giao dịch đồng thời đều commit thành công mà không chờ hoặc không cần retry.
+There is no promise that raising isolation allows all concurrent transactions to commit without waiting or retrying.
 
-## 14. MVCC là gì và vì sao ảnh hưởng kết quả SELECT?
+## 14. What Is MVCC and Why Does It Affect SELECT Results?
 
-**Multi-Version Concurrency Control (MVCC)** là cách nhiều database quản lý các phiên bản hàng để phục vụ đọc/ghi đồng thời. Thay vì bắt mọi SELECT chờ mọi UPDATE, DBMS có thể cho transaction đọc một phiên bản hàng phù hợp với snapshot của nó.
+**Multi-Version Concurrency Control (MVCC)** is how many databases manage row versions to serve concurrent reads and writes. Rather than forcing every SELECT to block on every UPDATE, the DBMS can let a transaction read a row version matching its snapshot.
 
-Sơ đồ ý tưởng:
+Conceptual diagram:
 
 ~~~text
 Account#10:
-    version dữ liệu V1: balance=500, đã commit
-    version dữ liệu V2: balance=400, transaction T1 chưa commit
-    version dữ liệu V3: balance=300, nếu transaction khác commit sau
+    data version V1: balance=500, committed
+    data version V2: balance=400, transaction T1 uncommitted
+    data version V3: balance=300, if another transaction commits later
 
-Transaction T2 đọc một snapshot hợp lệ
-    -> Có thể nhìn V1 dù T1 đã thực thi UPDATE
-    -> Không nhất thiết thấy V2 khi T1 chưa commit
+Transaction T2 reads a valid snapshot
+    -> May see V1 even though T1 already ran UPDATE
+    -> Does not necessarily see V2 while T1 is uncommitted
 ~~~
 
-Ở đây, **phiên bản MVCC nội bộ của DBMS** không nhất thiết là cùng một thứ với field `@Version` của JPA:
+Here, the **DBMS's internal MVCC version** is not the same thing as JPA's `@Version` field:
 
-- MVCC quản lý phiên bản hàng/transaction visibility ở storage engine.
-- `@Version` là thuộc tính entity dùng cho optimistic locking do JPA ánh xạ.
-- Hai cơ chế có thể phối hợp, nhưng không đồng nghĩa và không dùng chung thuật toán.
+- MVCC manages row versions and transaction visibility inside the storage engine.
+- `@Version` is an entity attribute mapped by JPA for optimistic locking.
+- The two mechanisms can cooperate, yet are neither identical nor using the same algorithm.
 
-Ví dụ ở PostgreSQL, `READ COMMITTED` thông thường dùng snapshot mới theo từng câu lệnh, còn `REPEATABLE READ` dựa trên snapshot transaction; PostgreSQL cũng cung cấp `SERIALIZABLE` dựa trên cơ chế kiểm tra xung đột để ngăn lịch không serializable. Ở MySQL InnoDB, consistent read và locking read có thể có hành vi khác nhau dưới `REPEATABLE READ`. Vì vậy khi thiết kế, cần xem **DBMS, phiên bản, loại câu SQL và kiểu đọc** thay vì chỉ nhìn chuỗi tên isolation.
+For instance, in PostgreSQL, `READ COMMITTED` normally takes a fresh snapshot per statement, while `REPEATABLE READ` uses a transaction-level snapshot; PostgreSQL also provides `SERIALIZABLE` using conflict detection to forbid non-serializable schedules. In MySQL InnoDB, consistent reads and locking reads can behave differently under `REPEATABLE READ`. Therefore when designing, inspect the **DBMS, version, SQL statement type, and read mode** rather than looking only at an isolation string.
 
-## 15. First-level cache của JPA không phải isolation của DB
+## 15. JPA First-Level Cache Is Not DB Isolation
 
-Một persistence context quản lý identity của entity:
+A persistence context manages entity identity:
 
 ~~~java
 Account a = em.find(Account.class, 10L);
 Account b = em.find(Account.class, 10L);
 
-System.out.println(a == b); // true trong cùng persistence context
+System.out.println(a == b); // true in the same persistence context
 ~~~
 
-Ngay cả nếu transaction khác commit thay số dư, `a` và `b` vẫn có thể là cùng object với state đã nạp trước đó. Đây là một dạng **stale state trong persistence context**, không phải một câu khẳng định về isolation của SQL.
+Even if another transaction commits a balance change, `a` and `b` can still point to the same object holding previously loaded state. This is **stale state in the persistence context**, not a statement about SQL isolation.
 
-### Sơ đồ khác biệt
+### Difference Diagram
 
 ~~~text
 T1 / EntityManager A
-  Account#10 trong RAM: balance=500
-  Database ban đầu:    balance=500
+  Account#10 in RAM: balance=500
+  Initial database:  balance=500
 
 T2 / EntityManager B
-  UPDATE Account#10:   balance=400
+  UPDATE Account#10: balance=400
   COMMIT
 
-T1 gọi lại em.find(Account.class, 10)
-  -> có thể trả lại object đang managed, balance vẫn 500
-  -> không nhất thiết thực thi SELECT mới
+T1 calls em.find(Account.class, 10) again
+  -> may return already managed object, balance still 500
+  -> does not necessarily execute a new SELECT
 ~~~
 
-Muốn phân biệt rõ nguyên nhân:
+To pinpoint the cause clearly:
 
-- **Context stale:** entity đã nạp được tái sử dụng.
-- **Snapshot stale:** database transaction đang đọc snapshot cũ.
-- **Cache khác stale:** second-level cache, application cache hoặc replica có độ trễ.
+- **Context stale:** an already loaded entity was reused.
+- **Snapshot stale:** the database transaction is reading an older snapshot.
+- **Other cache stale:** second-level cache, application cache, or replica lag.
 
-Thay `READ COMMITTED` thành `SERIALIZABLE` không tự làm JPA refresh object managed đã giữ trong RAM. Ngược lại, `em.refresh()` cũng không tự nâng isolation của transaction.
+Changing `READ COMMITTED` to `SERIALIZABLE` does not make JPA refresh managed objects already held in RAM. Conversely, `em.refresh()` does not raise the transaction's isolation level.
 
-## 16. `refresh()` và `clear()` có tác dụng gì khi dữ liệu stale?
+## 16. What Do `refresh()` and `clear()` Do When Data Is Stale?
 
-Với entity managed:
+For a managed entity:
 
 ~~~java
 Account account = em.find(Account.class, 10L);
 em.refresh(account);
 ~~~
 
-`refresh()` yêu cầu provider đọc lại persistent state của entity từ database. Nhưng:
+`refresh()` asks the provider to reload the entity's persistent state from the database. However:
 
-1. Giá trị được đọc vẫn chịu isolation và snapshot của transaction hiện tại.
-2. Các thay đổi chưa được flush trên object có thể bị ghi đè.
-3. Provider có thể phải gửi SELECT và xử lý cache/locking phù hợp.
-4. Không nên gọi refresh trên detached entity như thể nó đang managed.
+1. Read values remain subject to the current transaction's isolation and snapshot.
+2. Unflushed changes on the object may be overwritten.
+3. The provider may issue a SELECT and handle appropriate caches/locks.
+4. Do not call refresh on a detached entity as if it were managed.
 
 `clear()`:
 
@@ -631,55 +631,55 @@ em.refresh(account);
 em.clear();
 ~~~
 
-detach tất cả managed entities khỏi persistence context. Sau đó `find()` có thể nạp object mới, nhưng transaction isolation và các cache khác vẫn có thể ảnh hưởng kết quả.
+detaches all managed entities from the persistence context. Afterwards `find()` can load a fresh object, yet transaction isolation and other caches can still affect results.
 
-**Không dùng `clear()` như một thao tác đổi isolation.** Nó không đổi isolation level của connection và không hoàn tác SQL đã flush.
+**Never use `clear()` as an isolation-changing operation.** It neither alters connection isolation levels nor undoes flushed SQL.
 
-### Vùng đọc theo transaction
+### Transaction-Wide Read Scope
 
-Nếu một transaction dùng snapshot lâu dài, clear rồi find lại trong cùng transaction có thể **vẫn đọc phiên bản theo snapshot cũ**. Muốn bắt đầu một góc nhìn mới, đôi khi cần transaction mới chứ không chỉ context mới.
+If a transaction uses a long-lived snapshot, calling clear and finding again inside the same transaction can **still read the version from that old snapshot**. Starting a fresh view sometimes requires a new transaction, not merely a new context.
 
-## 17. Flush mode của JPA không phải isolation level
+## 17. JPA Flush Mode Is Not an Isolation Level
 
-JPA cho phép:
+JPA allows:
 
 ~~~java
 em.setFlushMode(FlushModeType.AUTO);
-// hoặc:
+// or:
 em.setFlushMode(FlushModeType.COMMIT);
 ~~~
 
-Cần import `jakarta.persistence.FlushModeType`. Ý nghĩa:
+Requires importing `jakarta.persistence.FlushModeType`. Meaning:
 
-- **AUTO:** provider phải bảo đảm thay đổi pending có thể ảnh hưởng query được phản ánh theo quy tắc JPA; có thể flush trước query.
-- **COMMIT:** provider có thể trì hoãn đồng bộ tới commit; tác động của các thay đổi pending đối với kết quả query trước commit có thể không được xác định giống AUTO.
+- **AUTO:** the provider ensures pending changes that might affect a query are reflected per JPA rules; it may flush before queries.
+- **COMMIT:** the provider may defer synchronization until commit; the effect of pending changes on query results prior to commit may differ from AUTO.
 
-Những thuộc tính này điều chỉnh **khi nào JPA đồng bộ state của chính persistence context**, không điều chỉnh **transaction khác được thấy gì**.
+These settings tune **when JPA synchronizes its own persistence context state**, not **what other transactions can see**.
 
-| Khía cạnh | Flush mode | Isolation level |
+| Aspect | Flush Mode | Isolation Level |
 | --- | --- | --- |
-| Tầng quyết định | JPA provider | DBMS/connection/transaction manager |
-| Câu hỏi | Query có cần thấy pending changes của context không? | Các transaction khác thấy dữ liệu và xung đột ra sao? |
-| Ví dụ | AUTO, COMMIT | READ COMMITTED, REPEATABLE READ, SERIALIZABLE |
-| Điều khiển commit? | Không | Không thay thế transaction begin/commit |
-| Ngăn dirty read? | Không | Tùy mức isolation |
-| Ngăn write skew? | Không | Cần isolation/constraint/locking thích hợp |
+| Responsible layer | JPA provider | DBMS / connection / transaction manager |
+| Question | Must queries see this context's pending changes? | How do concurrent transactions see data and conflict? |
+| Examples | AUTO, COMMIT | READ COMMITTED, REPEATABLE READ, SERIALIZABLE |
+| Controls commit? | No | Does not replace transaction begin/commit |
+| Prevents dirty reads? | No | Depends on isolation level |
+| Prevents write skew? | No | Requires suitable isolation/constraints/locking |
 
-Lỗi điển hình là đổi flush mode sang COMMIT vì cho rằng nó làm database “đọc dữ liệu đã commit”; thực ra **đó là hai khái niệm dùng chữ commit ở hai lớp khác nhau**.
+A classic mistake is switching flush mode to COMMIT thinking it makes the database "read committed data"; in truth, **those are two different concepts sharing the word commit at different layers**.
 
-## 18. Optimistic locking là gì trong hợp đồng JPA?
+## 18. What Is Optimistic Locking in the JPA Contract?
 
-JPA cung cấp optimistic locking qua `@Version` và các lock mode như `OPTIMISTIC`, `OPTIMISTIC_FORCE_INCREMENT`.
+JPA offers optimistic locking via `@Version` and lock modes such as `OPTIMISTIC` and `OPTIMISTIC_FORCE_INCREMENT`.
 
 ~~~java
 Account account = em.find(Account.class, 10L);
 account.withdraw(new BigDecimal("100.00"));
-// JPA sử dụng @Version khi ghi thay đổi thích hợp.
+// JPA uses @Version when writing relevant changes.
 ~~~
 
-Provider xác định version đã nạp có còn khớp khi UPDATE/DELETE hay không. Nếu không, transaction có thể thất bại vì conflict.
+The provider checks whether the loaded version still matches on UPDATE/DELETE. If not, the transaction can fail due to conflict.
 
-### Yêu cầu kiểm tra version mà không sửa dữ liệu ngay
+### Requesting Version Verification Without Immediate Edits
 
 ~~~java
 Account account = em.find(
@@ -688,29 +688,29 @@ Account account = em.find(
         LockModeType.OPTIMISTIC);
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 em.lock(account, LockModeType.OPTIMISTIC_FORCE_INCREMENT);
 ~~~
 
-`OPTIMISTIC_FORCE_INCREMENT` yêu cầu tăng version theo quy tắc locking, có thể hữu ích để điều phối thay đổi của aggregate khi những thành phần khác không tự làm version root tăng theo cách nghiệp vụ cần.
+`OPTIMISTIC_FORCE_INCREMENT` requests incrementing the version per locking rules, useful for coordinating aggregate changes when edits to child parts do not automatically bump the root version as business rules require.
 
-**Thời điểm chính xác version được kiểm tra hoặc tăng có thể ở flush/commit theo provider.** Không suy luận rằng `em.lock(..., OPTIMISTIC)` luôn gửi SELECT/UPDATE ngay.
+**The exact moment version is checked or incremented may be at flush/commit depending on the provider.** Do not assume `em.lock(..., OPTIMISTIC)` always issues a SELECT/UPDATE immediately.
 
-### Version là một cơ chế hợp tác
+### Versioning Is a Cooperative Protocol
 
-Nếu một hệ thống khác chạy:
+If another system runs:
 
 ~~~sql
 UPDATE accounts SET balance = 300 WHERE id = 10;
 ~~~
 
-mà không tuân theo cơ chế version của JPA, các bảo đảm optimistic locking có thể bị phá vỡ. Các đường ghi phải cùng tôn trọng quy ước kiểm tra/tăng version hoặc được bảo vệ bằng cách khác.
+without honoring JPA's version mechanism, optimistic locking guarantees can break. Write paths must jointly obey the version check/increment convention or be protected another way.
 
-## 19. Pessimistic locking: JPA yêu cầu khóa, database thực thi
+## 19. Pessimistic Locking: JPA Requests the Lock, Database Enforces It
 
-Khi cần ngăn những giao dịch khác cập nhật một hàng trong khoảng thời gian đọc–sửa–ghi, JPA hỗ trợ:
+When needing to prevent other transactions from modifying a row during a read–modify–write window, JPA supports:
 
 ~~~java
 Account account = em.find(
@@ -719,7 +719,7 @@ Account account = em.find(
         LockModeType.PESSIMISTIC_WRITE);
 ~~~
 
-Thao tác này đòi hỏi transaction phù hợp và provider/DBMS hỗ trợ locking semantics được yêu cầu. Ở một số DBMS, SQL có thể tương tự:
+This operation requires an active transaction and provider/DBMS support for the requested locking semantics. On some DBMSs, the SQL may resemble:
 
 ~~~sql
 SELECT *
@@ -728,26 +728,26 @@ WHERE id = ?
 FOR UPDATE;
 ~~~
 
-`SELECT ... FOR UPDATE` chỉ là **một dạng triển khai minh họa**, không phải SQL bắt buộc của mọi JPA provider.
+`SELECT ... FOR UPDATE` is only **an illustrative implementation**, not mandatory SQL across every JPA provider.
 
-### Pessimistic read và write
+### Pessimistic Read and Write
 
-| Lock mode | Ý định điển hình | Lưu ý |
+| Lock Mode | Typical Intent | Note |
 | --- | --- | --- |
-| `PESSIMISTIC_READ` | Bảo vệ việc đọc khỏi một số thay đổi đồng thời | Có thể bị nâng thành lock mạnh hơn tùy DBMS |
-| `PESSIMISTIC_WRITE` | Khóa để chuẩn bị cập nhật | Có thể chặn transaction khác đang muốn khóa/ghi |
-| `PESSIMISTIC_FORCE_INCREMENT` | Khóa bi quan và tăng version với entity versioned theo quy tắc | Không phải lựa chọn mặc định cho mọi lệnh đọc |
-| `OPTIMISTIC` | Kiểm tra version thay vì giữ khóa row lâu | Phát hiện conflict ở giai đoạn kiểm tra |
+| `PESSIMISTIC_READ` | Protect reads from certain concurrent changes | May escalate to a stronger lock depending on DBMS |
+| `PESSIMISTIC_WRITE` | Lock in preparation for updates | Can block other transactions seeking locks/writes |
+| `PESSIMISTIC_FORCE_INCREMENT` | Pessimistic lock plus version increment on versioned entities per rules | Not the default choice for every read |
+| `OPTIMISTIC` | Check version instead of holding long row locks | Detects conflicts at verification phase |
 
-Khóa bi quan thường được giữ cho tới transaction kết thúc theo semantics của DBMS. Nó có thể gây **blocking**, timeout, deadlock hoặc giảm throughput. Vì thế khóa phải được đặt đúng phạm vi và dùng transaction ngắn.
+Pessimistic locks are usually held until transaction end per DBMS semantics. They can cause **blocking**, timeouts, deadlocks, or lower throughput. Scope locks carefully and keep transactions short.
 
-### Khóa một hàng không bảo vệ mọi tập hàng
+### Locking One Row Does Not Protect Every Set of Rows
 
-Nếu invariant là “tổng số đơn đang pending không vượt 100”, `PESSIMISTIC_WRITE` trên **một đơn hàng cụ thể** không tự ngăn transaction khác INSERT một đơn hàng mới. Muốn bảo vệ một điều kiện tập thể, phải khóa một tài nguyên chung có ý nghĩa hoặc dùng isolation/constraint phù hợp.
+If an invariant is "total pending orders must not exceed 100," `PESSIMISTIC_WRITE` on **one specific order** does not stop another transaction from INSERTing a new order. Protecting a collective condition requires locking a meaningful shared resource or using appropriate isolation/constraints.
 
-## 20. Lock scope, timeout và giới hạn portable
+## 20. Lock Scope, Timeouts, and Portability Limits
 
-JPA có các hint và lock scope nhằm điều khiển khóa trong một số tình huống, nhưng khả năng thực thi phụ thuộc provider/DBMS. Ví dụ:
+JPA provides hints and lock scopes to tune locking in certain cases, yet enforcement depends on the provider/DBMS. Example:
 
 ~~~java
 Map<String, Object> hints = Map.of(
@@ -762,107 +762,107 @@ Account account = em.find(
 );
 ~~~
 
-Ví dụ dùng `java.util.Map` và `Map.of()` (Java 9+). Hint timeout ở đây là giá trị millisecond theo quy ước JPA; **provider có thể không hỗ trợ đầy đủ hoặc database không có cơ chế tương ứng**, nên không nên coi đây là SLA chính xác 3 giây trên mọi stack.
+The example uses `java.util.Map` and `Map.of()` (Java 9+). The timeout hint here is in milliseconds per JPA convention; **providers may not fully support it or the database may lack the corresponding mechanism**, so do not treat it as an exact 3-second SLA across all stacks.
 
-Hệ quả cần cân nhắc:
+Consequences to consider:
 
-- `LockTimeoutException` có thể xảy ra nếu chỉ statement bị ảnh hưởng trong trường hợp được quy định.
-- `PessimisticLockException` có thể xuất hiện khi lock failure khiến transaction phải rollback.
-- Database có thể phát deadlock/serialization exception được bọc hoặc chuyển đổi bởi provider/framework.
-- Một lock đọc hoặc write trên entity không có nghĩa mọi dòng ở bảng liên quan hoặc mọi row trong association đã bị khóa.
-- Các tùy chọn như NOWAIT/SKIP LOCKED hay chi tiết `SELECT FOR UPDATE` là tính năng DBMS/provider, không nên mặc định portable.
+- `LockTimeoutException` may occur if only the statement is affected in defined cases.
+- `PessimisticLockException` may appear when a lock failure forces transaction rollback.
+- Databases may raise deadlock/serialization exceptions wrapped or translated by the provider/framework.
+- A read or write lock on an entity does not mean every row in related tables or associations is locked.
+- Options like NOWAIT/SKIP LOCKED or `SELECT FOR UPDATE` specifics are DBMS/provider features, not guaranteed portable.
 
-Nếu bắt lỗi lock, phải xem **transaction còn dùng được hay đã rollback-only** trước khi thực hiện thao tác tiếp theo. Không tiếp tục ghi trong transaction đã bị DB từ chối.
+When catching a lock error, check **whether the transaction is still usable or already rollback-only** before attempting further operations. Never keep writing inside a transaction rejected by the DB.
 
-## 21. Phân biệt `@Version`, khóa row và SERIALIZABLE isolation
+## 21. Distinguishing `@Version`, Row Locks, and SERIALIZABLE Isolation
 
-Ba kỹ thuật giải quyết những lớp vấn đề khác nhau:
+Three techniques solve different classes of problems:
 
-| Kỹ thuật | Cơ chế | Phù hợp | Không tự bảo đảm |
+| Technique | Mechanism | Good Fit | Does Not Guarantee by Itself |
 | --- | --- | --- | --- |
-| `@Version` optimistic locking | So sánh version khi update | Ít tranh chấp, sửa một entity/aggregate với quy ước version rõ | Invariant trên các hàng không cùng version; bulk/native writes ngoài giao thức |
-| `PESSIMISTIC_WRITE` | Yêu cầu khóa tại DB | Tranh chấp ghi cao, cần giữ quyền sửa một hàng khi transaction hoạt động | Predicate/range không được khóa; các đường ghi không tham gia giao thức |
-| `SERIALIZABLE` isolation | Chỉ commit những lịch tương đương tuần tự theo DBMS | Invariant cần semantics tuần tự; có thể gồm nhiều query/hàng | Giao dịch không bao trùm hệ thống ngoài DB; không loại bỏ nhu cầu retry |
-| UNIQUE/FK/CHECK | Database ràng buộc trạng thái hợp lệ | Dữ liệu phải đúng bất kể nguồn ghi | Các invariant không diễn đạt được bằng constraint đơn giản |
+| `@Version` optimistic locking | Compares version on update | Low contention, editing one entity/aggregate with clear version discipline | Invariants across rows without shared version; bulk/native writes bypassing protocol |
+| `PESSIMISTIC_WRITE` | Requests DB-level lock | High write contention needing exclusive row modification while tx runs | Unlocked predicates/ranges; write paths not participating in locking protocol |
+| `SERIALIZABLE` isolation | Only commits schedules equivalent to serial execution per DBMS | Invariants needing serial semantics; may span multiple queries/rows | Transactions covering systems outside the DB; eliminating need for retries |
+| UNIQUE/FK/CHECK | Database enforces valid state | Data must stay valid regardless of writer | Invariants not expressible as simple constraints |
 
-Trong nhiều ứng dụng, cần **kết hợp**:
+In many applications, you need a **combination**:
 
-- Constraint bắt buộc ở database.
-- `@Version` cho cập nhật cạnh tranh thông thường.
-- Lock theo transaction hoặc SERIALIZABLE cho thao tác không thể bảo vệ bằng một row version.
-- Chính sách retry, idempotency và phản hồi conflict.
+- Mandatory database constraints.
+- `@Version` for ordinary concurrent updates.
+- Transaction-scoped locks or SERIALIZABLE for operations a single row version cannot protect.
+- Retry policies, idempotency, and conflict responses.
 
-Không có một annotation JPA duy nhất thay thế mọi thành phần trên.
+No single JPA annotation replaces all of these pieces.
 
-## 22. JPA không chuẩn hóa cách đặt isolation level của transaction
+## 22. JPA Does Not Standardize Setting Transaction Isolation Levels
 
-Trong JDBC, `Connection` có API:
+In JDBC, `Connection` has the API:
 
 ~~~java
 connection.setTransactionIsolation(
     Connection.TRANSACTION_READ_COMMITTED);
 ~~~
 
-Đây là **API JDBC**, không phải `EntityManager.setIsolation(...)` chuẩn JPA. Trong ứng dụng quản lý transaction bằng connection pool và framework, việc chỉnh isolation đúng cách thường phải được làm **trước khi transaction bắt đầu** hoặc qua datasource/transaction manager theo quy ước của hạ tầng.
+This is a **JDBC API**, not a standard JPA `EntityManager.setIsolation(...)`. In applications managing transactions with connection pools and frameworks, setting isolation properly usually happens **before a transaction starts** or through the datasource/transaction manager per infrastructure conventions.
 
-### Ví dụ về Spring
+### Spring Example
 
-Spring cung cấp:
+Spring provides:
 
 ~~~java
 @org.springframework.transaction.annotation.Transactional(
     isolation = org.springframework.transaction.annotation
         .Isolation.SERIALIZABLE)
 public void performCriticalOperation() {
-    // Dùng JPA trong transaction do Spring quản lý.
+    // Use JPA inside a Spring-managed transaction.
 }
 ~~~
 
-Đây là cấu hình **Spring-specific**. Thuộc tính isolation có thể chỉ được áp dụng khi tạo một transaction vật lý mới; nếu method tham gia transaction hiện có với propagation mặc định, isolation thực tế có thể là isolation của transaction đã mở. Cấu hình transaction manager, proxy/self-invocation và database driver cũng quan trọng.
+This configuration is **Spring-specific**. The isolation attribute may only apply when creating a new physical transaction; if the method joins an existing transaction under default propagation, actual isolation may remain that of the already opened transaction. Transaction manager config, proxy/self-invocation, and database driver behavior also matter.
 
-### Ví dụ với Jakarta EE/JTA
+### Jakarta EE / JTA Example
 
-`jakarta.transaction.Transactional` không có thuộc tính `isolation` tương ứng với Spring annotation. Nếu cần một mức isolation cụ thể, phải sử dụng cấu hình datasource, transaction manager, database hoặc API hỗ trợ của môi trường đang chạy.
+`jakarta.transaction.Transactional` has no `isolation` attribute matching Spring's annotation. If a specific isolation level is needed, configure the datasource, transaction manager, database, or environment-supported APIs.
 
-### Tránh chỉnh trực tiếp connection ngoài cơ chế quản lý
+### Avoid Tweaking Raw Connections Outside Management Mechanisms
 
-Trong ứng dụng JPA có connection pool:
+In JPA applications with connection pools:
 
 ~~~java
-Connection conn = ...; // Được quản lý bởi pool/framework.
+Connection conn = ...; // Managed by pool/framework.
 conn.setTransactionIsolation(...);
 ~~~
 
-không nên tùy tiện đổi isolation giữa một transaction đã chạy, hoặc bỏ qua việc reset trạng thái connection khi trả lại pool. Nhiều stack có cơ chế bảo đảm reset, nhưng ứng dụng phải tuân thủ contract của pool/transaction manager đang dùng. Việc unwrap raw connection từ EntityManager chỉ để đổi isolation có thể không portable và phá cách framework quản lý resource.
+never arbitrarily change isolation mid-transaction or neglect resetting connection state when returning to the pool. Many stacks reset connections automatically, yet applications must respect the pool/transaction manager's contract. Unwrapping raw connections from EntityManager just to tweak isolation is non-portable and can break framework resource management.
 
-## 23. Isolation mặc định không đến từ JPA
+## 23. Default Isolation Does Not Come from JPA
 
-Một hiểu lầm thường gặp là “JPA mặc định READ COMMITTED” hoặc “Hibernate mặc định REPEATABLE READ”. Cách nói chính xác hơn:
+A common misconception is "JPA defaults to READ COMMITTED" or "Hibernate defaults to REPEATABLE READ." More accurately:
 
-**JPA không định nghĩa một isolation level mặc định chung cho mọi ứng dụng.** Giá trị thực tế thường đến từ database, datasource, JDBC driver/connection pool hoặc transaction manager/framework.
+**JPA does not define a universal default isolation level for all applications.** The actual value usually comes from the database, datasource, JDBC driver/connection pool, or transaction manager/framework.
 
-Ví dụ môi trường có thể khác nhau:
+Environments can differ:
 
-- PostgreSQL thường dùng `READ COMMITTED` làm isolation mặc định.
-- MySQL InnoDB thường dùng `REPEATABLE READ` làm mặc định.
-- Một ứng dụng có thể cấu hình pool hoặc transaction manager để dùng mức khác.
-- Một transaction riêng có thể bị nâng lên `SERIALIZABLE` cho use case quan trọng.
+- PostgreSQL commonly uses `READ COMMITTED` as its default isolation.
+- MySQL InnoDB commonly uses `REPEATABLE READ` as its default.
+- An application may configure its pool or transaction manager to use a different level.
+- An individual transaction may be escalated to `SERIALIZABLE` for a critical use case.
 
-Các câu trên chỉ minh họa **sự khác nhau giữa hệ quản trị phổ biến**, không phải suy luận được isolation hiện tại chỉ từ tên datasource. Hãy kiểm tra cấu hình và tài liệu của DBMS/driver đang chạy.
+These examples only illustrate **differences among common DBMSs**, not that you can deduce current isolation solely from a datasource name. Inspect the configuration and documentation of your running DBMS/driver.
 
-### Cách xác nhận
+### How to Verify
 
-Tùy DBMS, có thể dùng câu SQL kiểm tra transaction/session isolation hoặc truy vấn metadata của connection. Ví dụ PostgreSQL:
+Depending on the DBMS, run a SQL command inspecting transaction/session isolation or query connection metadata. PostgreSQL example:
 
 ~~~sql
 SHOW transaction_isolation;
 ~~~
 
-Đây là cú pháp PostgreSQL. Ở DBMS khác, dùng lệnh tương ứng. Nên xác nhận **trên connection/transaction thật được ứng dụng sử dụng**, không chỉ chạy thủ công trong một client SQL có cấu hình session khác.
+This is PostgreSQL syntax. On other DBMSs, use the corresponding command. Verify **on the actual connection/transaction used by the application**, not merely manually inside a SQL client with different session settings.
 
-## 24. JDBC transaction isolation khác JPA flush mode trong một ví dụ
+## 24. JDBC Transaction Isolation vs JPA Flush Mode in One Example
 
-Giả sử service:
+Suppose a service does:
 
 ~~~java
 em.setFlushMode(FlushModeType.AUTO);
@@ -879,23 +879,23 @@ long total = em.createQuery(
 tx.commit();
 ~~~
 
-Tại query, provider quyết định có cần flush những thay đổi pending theo `AUTO` để bảo đảm kết quả JPA được phản ánh đúng quy tắc. Nhưng khi một request khác đọc balance của Account#10, khả năng nhìn thấy 400 trước commit hay không vẫn do **DB isolation**.
+At the query, the provider decides whether to flush pending changes per `AUTO` so JPA results obey specification rules. Yet when another request reads Account#10's balance, whether it sees 400 before commit still depends on **DB isolation**.
 
-Hai chiều điều khiển độc lập:
+Two independent control axes:
 
 ~~~text
-AUTO/COMMIT của JPA
-    -> Có thể ảnh hưởng thời điểm đồng bộ SQL bên trong T1.
+JPA's AUTO/COMMIT
+    -> Affects SQL synchronization timing inside T1.
 
-READ COMMITTED/REPEATABLE READ/SERIALIZABLE của DB
-    -> Ảnh hưởng T2 nhìn dữ liệu T1 ra sao và conflict nào có thể xảy ra.
+DB's READ COMMITTED/REPEATABLE READ/SERIALIZABLE
+    -> Affects how T2 views T1's data and what conflicts occur.
 ~~~
 
-Không dùng một cấu hình để suy luận cấu hình còn lại.
+Never use one setting to infer the other.
 
-## 25. Bulk JPQL UPDATE/DELETE bypass trạng thái entity managed
+## 25. Bulk JPQL UPDATE/DELETE Bypasses Managed Entity State
 
-Giả sử:
+Suppose:
 
 ~~~java
 Account account = em.find(Account.class, 10L);
@@ -910,19 +910,19 @@ int count = em.createQuery(
     .executeUpdate();
 ~~~
 
-Bulk JPQL update thao tác lên database theo câu query, không cập nhật field của **từng managed Account instance** như việc gọi setter rồi dirty checking. Sau `executeUpdate()`:
+Bulk JPQL updates operate directly on the database via the query, without updating fields of **individual managed Account instances** the way calling setters and dirty checking does. After `executeUpdate()`:
 
 ~~~java
 System.out.println(account.getBalance());
-// Có thể vẫn là giá trị 'before'.
+// May still print 'before'.
 ~~~
 
-Thậm chí `@Version` không tự được áp dụng như thao tác update từng entity: bulk DML có quy tắc riêng và thông thường không kiểm tra/tăng version cho từng managed entity.
+Even `@Version` is not automatically applied the way single-entity updates do: bulk DML follows its own rules and normally does not check/increment versions per managed entity.
 
-### Một mẫu phối hợp có chủ đích
+### An Intentional Coordination Pattern
 
 ~~~java
-em.flush(); // Đồng bộ pending managed changes trước bulk.
+em.flush(); // Sync pending managed changes before bulk.
 
 em.createQuery(
         "UPDATE Account a "
@@ -932,16 +932,16 @@ em.createQuery(
     .setParameter("id", 10L)
     .executeUpdate();
 
-em.clear(); // Loại managed state có thể stale.
+em.clear(); // Clear potentially stale managed state.
 ~~~
 
-Đoạn trên chỉ minh họa ranh giới persistence context, **không khuyên dùng bulk update để sửa số dư tài khoản thực**; nghiệp vụ tài chính cần atomicity, concurrency checks và audit phù hợp. `clear()` detach toàn context nên không thích hợp nếu còn entity dirty chưa được xử lý hoặc code cần tiếp tục dùng các managed references cũ.
+The snippet above only illustrates persistence context boundaries, **not recommending bulk updates for modifying real account balances**; financial domains need atomicity, concurrency checks, and proper auditing. `clear()` detaches the entire context, making it unsuitable if dirty entities remain unhandled or code needs to keep using old managed references.
 
-Với bulk SQL, isolation vẫn do DBMS thực thi; việc clear context **không nâng isolation** và không xử lý write skew.
+With bulk SQL, isolation is still enforced by the DBMS; clearing the context **does not raise isolation** and does not solve write skew.
 
-## 26. Kiểm tra nghiệp vụ trước khi INSERT không thay UNIQUE constraint
+## 26. Business Check Before INSERT Does Not Replace UNIQUE Constraints
 
-Một tình huống phổ biến:
+A common pattern:
 
 ~~~java
 boolean exists = em.createQuery(
@@ -956,32 +956,32 @@ if (!exists) {
 }
 ~~~
 
-Hai transaction có thể cùng đọc “email chưa tồn tại” rồi đều INSERT.
+Two transactions can both read "email does not exist" and then both INSERT.
 
 ~~~text
 T1                                      T2
 --------------------------------        --------------------------------
 COUNT(email) = 0                        COUNT(email) = 0
-persist(User(email=x))                   persist(User(email=x))
-INSERT email=x                           INSERT email=x
+persist(User(email=x))                  persist(User(email=x))
+INSERT email=x                          INSERT email=x
                     UNIQUE(email)
-          Một transaction có thể xung đột
+           One transaction will conflict
 ~~~
 
-**JPA query kiểm tra trước không tự bảo đảm uniqueness trong concurrent execution.** Nên đặt:
+**A pre-check JPA query does not guarantee uniqueness under concurrent execution.** Add:
 
 ~~~sql
 ALTER TABLE user_accounts
 ADD CONSTRAINT uq_user_account_email UNIQUE(email);
 ~~~
 
-Database constraint bảo vệ mọi đường ghi, kể cả JPA, JDBC, migration hoặc dịch vụ khác. Ứng dụng nên xử lý lỗi constraint thành phản hồi phù hợp hoặc thiết kế idempotent insert theo DBMS khi use case yêu cầu.
+Database constraints protect every write path—JPA, JDBC, migrations, or other services. Applications should translate constraint errors into suitable responses or design DBMS-appropriate idempotent inserts when use cases require.
 
-Một cách ngăn race bằng “kiểm tra rồi insert” chỉ trong transaction không tự đủ nếu isolation/locking không bảo vệ điều kiện “chưa tồn tại”. Predicate locking hay SERIALIZABLE có thể hữu ích, nhưng UNIQUE constraint vẫn thường là lựa chọn trực tiếp và rõ ràng nhất cho một business key.
+Trying to prevent a "check-then-insert" race using a transaction alone is insufficient if isolation/locking does not guard the "does not exist" condition. Predicate locking or SERIALIZABLE can help, yet a UNIQUE constraint remains the most direct and explicit protection for a business key.
 
-## 27. Foreign key và CHECK constraint cũng không phải tính năng cô lập của JPA
+## 27. Foreign Keys and CHECK Constraints Are Not JPA Isolation Features Either
 
-JPA cho phép metadata:
+JPA allows metadata:
 
 ~~~java
 @ManyToOne(optional = false)
@@ -989,27 +989,27 @@ JPA cho phép metadata:
 private Customer customer;
 ~~~
 
-Nhưng sự tồn tại thực tế của `FOREIGN KEY(customer_id) REFERENCES customers(id)` phụ thuộc database schema.
+Yet actual enforcement of `FOREIGN KEY(customer_id) REFERENCES customers(id)` depends on the database schema.
 
-Tương tự:
+Similarly:
 
 ~~~sql
 CHECK (balance >= 0)
 ~~~
 
-có thể bảo vệ bất biến đơn giản ngay cả khi một đường ghi không dùng phương thức `withdraw()` của entity.
+protects simple invariants even when a write path bypasses the entity's `withdraw()` method.
 
-Phân biệt:
+Distinguish:
 
-- **Business validation trong Java:** phản hồi sớm, giải thích lỗi rõ, xây dựng state hợp lệ trong ứng dụng.
-- **Constraint trong DB:** lớp bảo vệ cuối cùng cho mọi transaction và đường ghi.
-- **Isolation:** điều khiển cách các transaction tương tác với nhau.
+- **Business validation in Java:** early feedback, clear error explanations, constructing valid app state.
+- **Constraints in DB:** final line of defense across all transactions and write paths.
+- **Isolation:** governs how concurrent transactions interact with each other.
 
-Một CHECK constraint trên một hàng có thể ngăn balance âm, nhưng không tự đảm bảo một tổng nhiều hàng hoặc invariant xuyên nhiều bảng. Với invariant phức tạp, cần thiết kế transaction/locking hoặc schema bổ sung.
+A single-row CHECK constraint can block negative balances, yet cannot automatically guarantee a multi-row sum or cross-table invariant. Complex invariants require transaction/locking design or additional schema structures.
 
-## 28. Thay quan hệ đúng phía sở hữu không giải quyết mọi tranh chấp
+## 28. Updating the Owning Side Correctly Does Not Solve All Contention
 
-Giả sử:
+Suppose:
 
 ~~~java
 @ManyToOne
@@ -1017,50 +1017,50 @@ Giả sử:
 private Department department;
 ~~~
 
-Ở quan hệ hai chiều, field giữ FK là owning side; collection `mappedBy` ở entity Department là inverse side. Để JPA ghi liên kết, cần sửa owning side đúng:
+In a bidirectional relationship, the field holding the FK is the owning side; the `mappedBy` collection on `Department` is the inverse side. For JPA to persist the link, update the owning side:
 
 ~~~java
 employee.setDepartment(newDepartment);
 ~~~
 
-Nhưng nếu hai transaction đồng thời chuyển cùng Employee sang hai Department khác nhau, **ownership mapping đúng không giải quyết lost update**. Cần thêm version/locking hoặc quy tắc nghiệp vụ.
+However, if two transactions concurrently move the same Employee to two different Departments, **proper ownership mapping does not prevent lost updates**. You still need versioning/locking or business rules.
 
-Một cách tách các vấn đề:
+Separating concerns:
 
-1. **Mapping:** cột FK nào phải đổi?
-2. **Persistence context:** entity có managed và dirty không?
-3. **Transaction:** SQL đã flush/commit chưa?
-4. **Isolation/concurrency:** có transaction khác cùng sửa FK hoặc invariant không?
-5. **Constraint:** FK/UNIQUE/NOT NULL có được database bảo vệ không?
+1. **Mapping:** which FK column must change?
+2. **Persistence context:** is the entity managed and dirty?
+3. **Transaction:** did SQL flush/commit?
+4. **Isolation/concurrency:** is another transaction editing the same FK or invariant concurrently?
+5. **Constraints:** are FK/UNIQUE/NOT NULL enforced by the database?
 
-Không trộn lỗi “không đổi FK vì chỉ sửa inverse side” với lỗi “hai transaction tranh chấp cùng FK”.
+Never confuse "FK did not update because only inverse side was edited" with "two transactions raced on the same FK."
 
-## 29. Isolation và cache ngoài persistence context
+## 29. Isolation and Caches Outside the Persistence Context
 
-Một transaction đã commit thành công nhưng API khác vẫn có thể đọc dữ liệu cũ vì:
+Even after a transaction commits successfully, another API might still read stale data because:
 
-- Entity managed trong persistence context dài hạn đang stale.
-- Second-level cache/query cache của provider không được invalidation như kỳ vọng.
-- Application cache hoặc HTTP cache giữ kết quả cũ.
-- Read replica có replication lag.
-- Transaction đọc giữ snapshot trước commit.
+- A managed entity in a long-lived persistence context is stale.
+- The provider's second-level cache/query cache was not invalidated as expected.
+- An application cache or HTTP cache holds old results.
+- A read replica has replication lag.
+- A read transaction holds a pre-commit snapshot.
 
-Những nguyên nhân này thuộc **nhiều tầng** khác nhau, không giải quyết hết bằng một câu `SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`.
+These causes belong to **different layers**, and none are wholly solved by a `SET TRANSACTION ISOLATION LEVEL SERIALIZABLE` statement.
 
-### Read-your-writes
+### Read-Your-Writes
 
-Trong cùng transaction và connection thích hợp, transaction thường đọc được những thay đổi nó đã thực thi theo semantics DBMS. Nhưng ứng dụng JPA phải nhớ pending state:
+Inside the same transaction and appropriate connection, a transaction usually reads its own executed changes per DBMS semantics. Still, JPA apps must remember pending state:
 
-- Nếu mới gọi setter, dữ liệu có thể chỉ tồn tại trong RAM.
-- JPQL với `AUTO` có thể phản ánh pending changes.
-- Native SQL/JDBC qua connection khác không nhất thiết thấy pending SQL chưa flush hoặc write chưa commit.
-- Một request tiếp theo đọc **replica** có thể không thấy commit mới ngay nếu replication bất đồng bộ.
+- If only setters ran, data may exist solely in RAM.
+- JPQL under `AUTO` can reflect pending changes.
+- Native SQL/JDBC on a separate connection will not necessarily see unflushed pending SQL or uncommitted writes.
+- A subsequent request reading a **replica** may not see a fresh commit immediately under asynchronous replication.
 
-Muốn bảo đảm người dùng “ghi xong đọc lại thấy ngay” trong kiến trúc có replica, cần thiết kế **read routing/consistency policy**, không chỉ đặt isolation cho database primary.
+To guarantee users "write then immediately read back" in a replicated architecture, design a **read routing/consistency policy**, not just primary database isolation.
 
-## 30. Cách thiết kế thao tác chuyển tiền giữa hai tài khoản
+## 30. Designing a Money Transfer Between Two Accounts
 
-Với mô hình `Account` có balance và version, một service có thể cập nhật hai entity trong cùng transaction:
+With an `Account` model having balance and version, a service can update both entities in one transaction:
 
 ~~~java
 public void transfer(
@@ -1071,7 +1071,7 @@ public void transfer(
 
     if (fromId == toId) {
         throw new IllegalArgumentException(
-                "Hai tài khoản phải khác nhau");
+                "Both accounts must be different");
     }
 
     Account from = em.find(Account.class, fromId);
@@ -1079,7 +1079,7 @@ public void transfer(
 
     if (from == null || to == null) {
         throw new IllegalArgumentException(
-                "Không tìm thấy tài khoản");
+                "Account not found");
     }
 
     from.withdraw(amount);
@@ -1087,71 +1087,71 @@ public void transfer(
 }
 ~~~
 
-Đoạn này **phải được gọi trong một transaction** quản lý cả hai entity; nó không tự begin/commit. Khi transaction commit thành công, JPA đồng bộ cả hai thay đổi theo quy tắc flush.
+This snippet **must be called inside a transaction** managing both entities; it does not begin/commit itself. When the transaction commits cleanly, JPA synchronizes both changes per flush rules.
 
-### Vẫn còn các câu hỏi thiết kế
+### Remaining Design Questions
 
-1. Nếu hai transfer cùng rút từ một tài khoản, có dùng `@Version` hoặc pessimistic lock không?
-2. Khi optimistic conflict xảy ra, có rollback cả transaction không?
-3. Nếu dùng retry, có đảm bảo request được thực hiện **một lần theo ý định** và không chuyển tiền hai lần không?
-4. Có ghi ledger/audit transaction cùng ranh giới atomically không?
-5. Có phép chuyển tiền qua hai database hoặc dịch vụ ngoài phạm vi một transaction không?
-6. Có cần order lock theo ID để giảm deadlock?
+1. If two transfers concurrently debit one account, do you use `@Version` or pessimistic locking?
+2. When an optimistic conflict occurs, does the entire transaction roll back?
+3. If using retries, is the request guaranteed to execute **once per intent** without double-transferring?
+4. Is a ledger/audit record written atomically inside the same boundary?
+5. Can transfers span two databases or services outside one transaction's scope?
+6. Should locks be ordered by ID to reduce deadlocks?
 
-Trong hệ thống thanh toán thực tế, balance cập nhật trực tiếp không phải mô hình đủ cho kiểm toán; thường cần ledger, idempotency key, trạng thái giao dịch và đối soát. Ví dụ này chỉ minh họa **ranh giới JPA và bảo đảm concurrency của database**.
+In real payment systems, directly mutating a balance column is insufficient for auditing; normally you need a ledger, idempotency keys, transaction statuses, and reconciliation. This example only illustrates **JPA boundaries and database concurrency guarantees**.
 
-### Kiểm tra giới hạn business rule
+### Business Rule Boundary Check
 
-Phương thức `withdraw()` kiểm tra balance trong object managed. Nếu object đó được nạp từ state stale, check có thể vượt qua dựa trên số dư cũ. `@Version` giúp từ chối một số lần ghi cạnh tranh nhưng ứng dụng phải xử lý transaction thất bại thay vì bỏ qua exception.
+`withdraw()` checks balance on the managed object. If that object was loaded from stale state, the check could pass on an outdated balance. `@Version` helps reject certain conflicting writes, yet the application must handle failed transactions properly rather than ignoring exceptions.
 
-## 31. Write skew trong chuyển tiền hoặc hạn mức tổng
+## 31. Write Skew in Transfers or Aggregate Limits
 
-Giả sử hai tài khoản thuộc cùng một nhóm, với luật:
+Suppose two accounts belong to one group with the rule:
 
 ~~~text
-Tổng số dư của nhóm phải luôn >= 100.
+Total group balance must always be >= 100.
 ~~~
 
-Trạng thái ban đầu:
+Initial state:
 
 ~~~text
 Account A: 100
 Account B: 100
-Tổng = 200
+Total = 200
 ~~~
 
-T1 đọc cả hai account và rút 80 từ A, vì tổng sau rút dự kiến là 120. T2 cũng đọc cùng snapshot và rút 80 từ B, vì tổng sau rút dự kiến là 120.
+T1 reads both accounts and withdraws 80 from A, expecting a remaining total of 120. T2 reads the same snapshot and withdraws 80 from B, expecting a remaining total of 120.
 
 ~~~text
 T1: SELECT A+B = 200        T2: SELECT A+B = 200
-T1: UPDATE A = 20          T2: UPDATE B = 20
-T1: COMMIT                 T2: COMMIT
-Kết quả: A+B = 40  --> vi phạm hạn mức 100
+T1: UPDATE A = 20           T2: UPDATE B = 20
+T1: COMMIT                  T2: COMMIT
+Result: A+B = 40  --> violates minimum 100 limit
 ~~~
 
-Mỗi transaction cập nhật một hàng khác nhau. `@Version` của từng Account không nhất thiết phát hiện conflict. Đây là một dạng invariant đa hàng có thể bị phá dưới snapshot isolation nếu không có bảo vệ thích hợp.
+Each transaction updates a different row. Per-row `@Version` on `Account` does not detect a conflict. This is a multi-row invariant that can break under snapshot isolation without suitable protection.
 
-### Cách xử lý
+### How to Handle
 
-- Khóa một **group row** chung trước khi tính tổng và cập nhật, nếu tất cả thao tác cạnh tranh đều khóa đúng row đó.
-- Dùng `SERIALIZABLE` và retry khi transaction bị từ chối.
-- Chuyển invariant sang một mô hình có row tổng/constraint và thao tác cập nhật nguyên tử nếu nghiệp vụ cho phép.
+- Lock a shared **group row** before summing and updating, provided all competing operations lock that exact row.
+- Use `SERIALIZABLE` and retry rejected transactions.
+- Move the invariant to a model with a summary row/constraint and atomic update operations if business logic allows.
 
-Đây là bài toán **transaction isolation và thiết kế dữ liệu**, không giải quyết bằng việc gọi `em.flush()` sớm hơn.
+This is a **transaction isolation and data design** problem, not solved by calling `em.flush()` earlier.
 
-## 32. Transaction propagation không đồng nghĩa isolation
+## 32. Transaction Propagation Is Not Isolation
 
-Trong Spring, các thuộc tính như `Propagation.REQUIRED`, `REQUIRES_NEW` hoặc `NESTED` liên quan đến **cách method tham gia hoặc tạo transaction**. Trong khi đó, `Isolation.READ_COMMITTED` và `Isolation.SERIALIZABLE` liên quan đến **mức cô lập của transaction với các transaction khác**.
+In Spring, attributes like `Propagation.REQUIRED`, `REQUIRES_NEW`, or `NESTED` govern **how a method joins or creates a transaction**. Meanwhile, `Isolation.READ_COMMITTED` and `Isolation.SERIALIZABLE` govern **how isolated a transaction is from other transactions**.
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 | --- | --- |
-| Propagation | Method này dùng chung transaction với caller hay mở transaction mới? |
-| Isolation | Transaction nhìn thấy/xung đột với transaction khác theo quy tắc nào? |
-| Timeout | Transaction được phép kéo dài tới mức nào theo hạ tầng? |
-| Read-only | Gợi ý/thiết lập cho đường đọc và tối ưu tùy framework/DB |
-| Rollback rules | Exception nào làm transaction được đánh dấu rollback? |
+| Propagation | Does this method share the caller's transaction or open a new one? |
+| Isolation | Under what rules does the transaction see/conflict with other transactions? |
+| Timeout | How long may the transaction run per infrastructure? |
+| Read-only | Hint/setting for read paths and optimizations depending on framework/DB |
+| Rollback rules | Which exceptions cause the transaction to be marked for rollback? |
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional(
@@ -1162,32 +1162,32 @@ public void writeAuditRecord(...) {
 }
 ~~~
 
-Đây là cú pháp Spring, cần import annotation và enums của Spring. `REQUIRES_NEW` thường mở transaction vật lý riêng và tạm ngưng transaction ngoài khi transaction manager hỗ trợ, nhưng cách này có thể khiến audit record commit **trước** khi nghiệp vụ ngoài rollback. Đó có thể là chủ đích hoặc bug nghiêm trọng tùy yêu cầu.
+This is Spring syntax requiring Spring's annotation and enums. `REQUIRES_NEW` typically opens a separate physical transaction and suspends the outer one when supported by the transaction manager, though this can cause the audit record to commit **before** the outer business operation rolls back. Whether that is intentional or a severe bug depends on requirements.
 
-Không dùng propagation để suy ra rằng isolation đã mạnh hơn; hai thuộc tính độc lập.
+Do not infer from propagation that isolation became stronger; the two attributes are independent.
 
-### Self-invocation trong Spring
+### Self-Invocation in Spring
 
-Ở mô hình proxy-based transaction thông thường, một method trong cùng object gọi trực tiếp method được chú thích `@Transactional` có thể **không đi qua transaction proxy**, khiến kỳ vọng về isolation hoặc propagation không được áp dụng. Khi điều tra, phải xác nhận transaction thực sự được tạo, không chỉ nhìn annotation trong source code.
+In normal proxy-based transactions, a method on the same object directly calling a `@Transactional` method may **bypass the transaction proxy**, causing expected isolation or propagation settings not to apply. When investigating, verify a transaction was actually created rather than just reading the annotation in source code.
 
-## 33. Read-only transaction cũng không tự định nghĩa isolation
+## 33. Read-Only Transactions Do Not Define Isolation Either
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional(readOnly = true)
 public AccountView getAccount(long id) {
-    // Đọc dữ liệu và trả DTO.
+    // Read data and return DTO.
 }
 ~~~
 
-Trong Spring, `readOnly = true` có thể ảnh hưởng tới flush mode, connection hoặc gợi ý tối ưu tùy transaction manager/provider. **Nó không phải một chuẩn JPA cam kết mọi write bị database từ chối**, và không đồng nghĩa `REPEATABLE READ` hoặc `SERIALIZABLE`.
+In Spring, `readOnly = true` may influence flush mode, connection flags, or optimization hints depending on transaction manager/provider. **It is not a JPA guarantee that every write is rejected by the database**, and it does not mean `REPEATABLE READ` or `SERIALIZABLE`.
 
-Một truy vấn chỉ đọc vẫn có thể thấy dữ liệu cũ, phantom hoặc non-repeatable read theo isolation. Nếu report yêu cầu một snapshot nhất quán cho nhiều câu SELECT, cần chọn transaction/isolation phù hợp, không chỉ đánh dấu read-only.
+A read-only query can still encounter stale data, phantoms, or non-repeatable reads depending on isolation. If a report needs a consistent snapshot across multiple SELECTs, pick the appropriate transaction/isolation rather than merely marking read-only.
 
-## 34. Transaction không tự bao trùm email, HTTP và hệ thống ngoài DB
+## 34. Transactions Do Not Automatically Cover Email, HTTP, and Non-DB Systems
 
-Giả sử:
+Suppose:
 
 ~~~java
 @Transactional
@@ -1198,17 +1198,17 @@ public void approveOrder(long orderId) {
 }
 ~~~
 
-Nếu gửi email thành công rồi database transaction rollback, người dùng có thể nhận email xác nhận cho đơn hàng **chưa được commit**. JPA transaction không tự đảo ngược email đã gửi.
+If sending the email succeeds and then the database transaction rolls back, the user can receive a confirmation email for an **uncommitted** order. A JPA transaction does not undo already sent emails.
 
-Nếu ứng dụng có nhiều service/database:
+If an application spans multiple services/databases:
 
-- Một DB transaction không tự bao trùm mọi resource ngoài.
-- JTA có thể điều phối nhiều XA-compatible resources khi hạ tầng được cấu hình; điều đó **không có nghĩa isolation của mọi resource trở thành SERIALIZABLE**.
-- Các HTTP API thông thường không tự tham gia JTA 2PC.
-- Với event publishing, có thể dùng **transactional outbox** hoặc cơ chế đảm bảo gửi sau commit/idempotent consumer.
-- Với nghiệp vụ kéo dài qua nhiều service, có thể cần saga/compensation thay vì một transaction kéo dài.
+- One DB transaction does not automatically cover all external resources.
+- JTA can coordinate multiple XA-compatible resources when configured; that **does not make every resource's isolation SERIALIZABLE**.
+- Standard HTTP APIs do not automatically join JTA 2PC.
+- For event publishing, use **transactional outbox** or post-commit/idempotent-consumer mechanisms.
+- For workflows spanning services, sagas/compensation may be needed rather than one long transaction.
 
-### Outbox minh họa
+### Outbox Illustration
 
 ~~~text
 BEGIN DATABASE TRANSACTION
@@ -1216,57 +1216,57 @@ BEGIN DATABASE TRANSACTION
   INSERT INTO outbox_events(...) VALUES (...)
 COMMIT
 
-Process riêng:
-  đọc outbox event đã commit
-  gửi message
-  ghi trạng thái delivered / retry idempotent
+Separate process:
+  reads committed outbox event
+  sends message
+  records delivered status / idempotent retry
 ~~~
 
-Phương án này giúp trạng thái đơn và ý định gửi event được commit atomically **trong một database**, nhưng việc gửi message vẫn cần thiết kế retry và idempotency. Đây là vấn đề rộng hơn JPA isolation, nhưng rất quan trọng để không phóng đại bảo đảm của một `@Transactional`.
+This approach ensures order status and event-sending intent commit atomically **inside one database**, though message delivery still needs retry and idempotency design. This goes beyond JPA isolation, yet is essential so you do not overstate what `@Transactional` guarantees.
 
-## 35. Serializable transaction vẫn có thể cần retry
+## 35. Serializable Transactions Can Still Require Retries
 
-Một chiến lược khi invariant phức tạp không thể bảo vệ bằng unique constraint hoặc optimistic version riêng lẻ là dùng SERIALIZABLE transaction.
+One strategy when complex invariants cannot be protected by unique constraints or per-entity optimistic versions alone is using `SERIALIZABLE` transactions.
 
 Pseudo-flow:
 
 ~~~text
 attempt 1:
     begin SERIALIZABLE
-    đọc tập bản ghi
-    kiểm tra invariant
-    cập nhật
+    read record set
+    check invariant
+    update
     commit
-    -> có thể serialization failure
+    -> possible serialization failure
 
-attempt 2 (transaction mới):
+attempt 2 (new transaction):
     begin SERIALIZABLE
-    đọc lại dữ liệu mới
-    kiểm tra lại invariant
-    cập nhật
+    re-read fresh data
+    re-check invariant
+    update
     commit
 ~~~
 
-**Retry phải lặp lại toàn bộ logic đọc–kiểm tra–ghi trong transaction mới**, không phải chạy lại chỉ câu UPDATE sau khi context đã stale.
+**Retries must repeat the entire read–check–write logic in a fresh transaction**, not merely re-run an UPDATE statement after the context is already stale.
 
-### Những lưu ý khi retry
+### Retry Considerations
 
-1. Chỉ retry những lỗi được xác định là có thể retry, chẳng hạn serialization conflict/deadlock theo contract của stack.
-2. Dùng transaction/persistence context mới; đừng reuse transaction đã rollback.
-3. Giới hạn số lần retry và áp dụng backoff/jitter phù hợp khi tải cao.
-4. Bảo đảm operation có tính idempotent hoặc có idempotency key nếu bên ngoài cũng có side effect.
-5. Không phát email/HTTP event không thể đảo ngược ở giữa mỗi attempt.
-6. Kiểm tra kết quả cuối và điều kiện nghiệp vụ trên snapshot mới.
+1. Retry only errors classified as retryable, such as serialization conflicts/deadlocks per stack contract.
+2. Use a fresh transaction/persistence context; never reuse a rolled-back transaction.
+3. Bound retry attempts and apply suitable backoff/jitter under heavy load.
+4. Ensure operations are idempotent or use idempotency keys if external side effects exist.
+5. Never emit irreversible email/HTTP events mid-attempt.
+6. Verify final outcome and business conditions on the fresh snapshot.
 
-Khi một request rất quan trọng, thất bại do conflict có thể được trả về client để người dùng xác nhận lại, thay vì tự động retry đến khi thắng bằng mọi giá.
+For critical requests, a conflict failure may be returned to the client for user re-confirmation instead of blindly retrying until it wins at all costs.
 
-## 36. Một thí nghiệm hai EntityManager
+## 36. A Two-EntityManager Experiment
 
-Muốn hiểu isolation, nên dùng **hai EntityManager và hai transaction riêng biệt**, không chỉ hai biến trỏ tới cùng managed entity.
+To understand isolation, use **two separate EntityManagers and two separate transactions**, not just two variables pointing to the same managed entity.
 
-Giả sử database đã có Account#10 với balance 500.
+Suppose the database already contains Account#10 with balance 500.
 
-### Transaction T1 cập nhật nhưng chưa commit
+### Transaction T1 Updates Without Committing Yet
 
 ~~~java
 EntityManager em1 = emf.createEntityManager();
@@ -1277,11 +1277,11 @@ Account a1 = em1.find(Account.class, 10L);
 a1.withdraw(new BigDecimal("100.00"));
 em1.flush();
 
-// Ở thời điểm này T1 có thể đã UPDATE balance=400,
-// nhưng transaction chưa commit.
+// At this moment T1 may have UPDATEd balance=400,
+// yet the transaction has not committed.
 ~~~
 
-### Transaction T2 đọc ở context riêng
+### Transaction T2 Reads in Its Own Context
 
 ~~~java
 EntityManager em2 = emf.createEntityManager();
@@ -1290,10 +1290,10 @@ EntityTransaction tx2 = em2.getTransaction();
 tx2.begin();
 Account a2 = em2.find(Account.class, 10L);
 System.out.println(a2.getBalance());
-// Giá trị hoặc việc chờ lock phụ thuộc isolation và DBMS.
+// Value or lock wait depends on isolation and DBMS.
 ~~~
 
-### Kết thúc theo thứ tự mong muốn
+### Finishing in the Desired Order
 
 ~~~java
 try {
@@ -1307,195 +1307,195 @@ try {
 }
 ~~~
 
-Các đoạn trên minh họa thao tác theo mốc và giả sử không có exception ở phần setup. Trong test thực, phải bao toàn bộ begin/find/flush/commit bằng `try/catch/finally` để rollback và đóng cả hai context khi lỗi.
+The snippets above illustrate operations by milestone assuming no setup exceptions. In real tests, wrap the entire begin/find/flush/commit sequence in `try/catch/finally` to roll back and close both contexts on error.
 
-**Không kết luận từ kết quả một lần chạy rằng mọi DBMS cho kết quả giống vậy**. Có DBMS cho T2 đọc phiên bản committed cũ, có tình huống SELECT bị chờ hoặc thời điểm statement/snapshot khác; cần xác định isolation thực tế.
+**Do not conclude from a single run that every DBMS produces the exact same result.** Some DBMSs let T2 read an older committed version, some block SELECT on a lock, or statement/snapshot timings differ; verify your actual isolation.
 
-### Thí nghiệm non-repeatable read chính xác hơn
+### A More Accurate Non-Repeatable Read Experiment
 
-Để quan sát giá trị SQL, sau T2 đã đọc và trong khi T2 còn mở:
+To observe actual SQL values, after T2 has read and while T2 stays open:
 
-1. T1 thay giá, flush và commit.
-2. Trong T2, thực hiện một **truy vấn SQL thực sự mới** hoặc `refresh(a2)` theo semantics transaction.
-3. Ghi lại giá trị được đọc và so sánh với lần đầu.
-4. Lặp thí nghiệm với các isolation level khác nhau trên DBMS đang dùng.
+1. T1 modifies the balance, flushes, and commits.
+2. Inside T2, execute an **actual fresh SQL query** or `refresh(a2)` per transaction semantics.
+3. Record the value read and compare with the first read.
+4. Repeat the experiment across different isolation levels on your DBMS.
 
-Chỉ gọi `em2.find(Account.class, 10L)` lần thứ hai có thể trả managed instance mà không SELECT lại, nên không phải phép đo isolation đáng tin.
+Merely calling `em2.find(Account.class, 10L)` a second time can return the managed instance without re-SELECTing, making it an unreliable isolation test.
 
-## 37. Kiểm thử bảo đảm concurrency bằng hai transaction thật
+## 37. Testing Concurrency Guarantees with Two Real Transactions
 
-Một unit test chỉ mock `EntityManager.find()` không tạo ra DB lock, MVCC snapshot hoặc constraint violation thực. Với concurrency/isolation, cần **integration test** chạy trên DBMS đủ gần môi trường production.
+A unit test mocking `EntityManager.find()` produces no real DB locks, MVCC snapshots, or constraint violations. For concurrency/isolation, you need **integration tests** running against a DBMS close enough to production.
 
-Các mục cần xác minh:
+Items to verify:
 
-- Data source của test có isolation giống production không?
-- Hai worker/test thread có thực sự dùng **hai connection/transaction riêng** không?
-- Có dùng connection pool với số connection đủ cho concurrent test không?
-- EntityManager có được chia sẻ giữa các thread không? **Không nên chia sẻ một EntityManager giữa các thread**, vì nó không được thiết kế để dùng concurrently.
-- Test có xác nhận ranh giới commit/rollback rõ không?
-- Có đo dữ liệu bằng context mới thay vì getter từ entity stale không?
-- Conflict được quy về lỗi nào và transaction còn có thể tiếp tục không?
+- Does the test datasource have the same isolation as production?
+- Do the two worker/test threads truly use **two separate connections/transactions**?
+- Does the connection pool have enough connections for concurrent tests?
+- Is an EntityManager shared across threads? **Never share an EntityManager across threads**, as it is not designed for concurrent use.
+- Does the test clearly verify commit/rollback boundaries?
+- Is data inspected in a fresh context rather than via getters on stale entities?
+- Which error is mapped to conflict, and can the transaction continue?
 
-### Định nghĩa kịch bản thay vì dựa vào sleep
+### Defining Scenarios Instead of Relying on Sleep
 
-Với hai thread, có thể sử dụng `CountDownLatch` hoặc `CyclicBarrier` ở test harness để điều khiển những mốc:
+With two threads, use `CountDownLatch` or `CyclicBarrier` in the test harness to coordinate milestones:
 
 ~~~text
-T1 đọc xong       ─┐
-                   ├─ Barrier: cả hai đã đọc
-T2 đọc xong       ─┘
+T1 finishes read ─┐
+                  ├─ Barrier: both have read
+T2 finishes read ─┘
 
-T1 cập nhật       ─┐
-                   ├─ Cho cả hai thử flush/commit
-T2 cập nhật       ─┘
+T1 updates       ─┐
+                  ├─ Let both attempt flush/commit
+T2 updates       ─┘
 ~~~
 
-Các thí nghiệm lock có thể phải dùng timeout và cơ chế hủy để tránh deadlock test vô thời hạn. Không dùng `Thread.sleep()` tùy tiện rồi giả định scheduler luôn thực hiện đúng thứ tự.
+Lock experiments may need timeouts and cancellation to avoid hanging tests in infinite deadlocks. Never use arbitrary `Thread.sleep()` calls assuming the scheduler always interleaves in the intended order.
 
-### Test cần xác nhận bất biến cuối cùng
+### Tests Should Assert Final Invariants
 
-Với số dư:
+For balances:
 
-- Không có balance âm nếu domain cấm.
-- Không mất cập nhật khi hai giao dịch cùng rút.
-- Conflict được rollback và trả thông báo đúng.
+- No negative balances if prohibited by domain.
+- No lost updates when two transactions withdraw concurrently.
+- Conflicts roll back and return appropriate error notifications.
 
-Với lịch bác sĩ:
+For doctor schedules:
 
-- Sau mọi transaction commit, vẫn có ít nhất một bác sĩ trực.
-- Nếu một transaction bị từ chối do serializable conflict, ứng dụng rollback và có chiến lược retry rõ.
+- After every transaction commits, at least one doctor remains on call.
+- If a transaction is rejected due to serializable conflict, the app rolls back and follows a clear retry strategy.
 
-Mục tiêu là **bảo đảm trạng thái cuối**, không phải assert một chuỗi log SQL duy nhất.
+The goal is **guaranteeing final state**, not asserting a single exact SQL log sequence.
 
-## 38. Lỗi phổ biến khi nhầm JPA với DB isolation
+## 38. Common Mistakes When Confusing JPA with DB Isolation
 
-| Nhận định sai | Vì sao sai? | Cách hiểu đúng |
+| Wrong Assumption | Why Wrong? | Accurate Understanding |
 | --- | --- | --- |
-| “JPA tự dùng SERIALIZABLE.” | JPA không chuẩn hóa default isolation chung | Isolation đến từ DB/datasource/transaction manager |
-| “Có `@Transactional` là không có race condition.” | Transaction boundary không tự chọn mức cô lập đủ mạnh | Xác định anomaly và dùng constraint/lock/isolation |
-| “`em.flush()` nghĩa là transaction khác đã thấy dữ liệu.” | Flush chưa commit | Visibility theo isolation và commit |
-| “`@Version` ngăn mọi lỗi đồng thời.” | Không bảo vệ mọi invariant đa hàng hoặc bulk/native writes | Bổ sung locking/serializable/constraint |
-| “`find()` hai lần cùng giá nghĩa là REPEATABLE READ.” | JPA có identity map | Cần đọc SQL thực sự để kiểm tra isolation |
-| “`refresh()` luôn lấy bản mới nhất tuyệt đối.” | Refresh vẫn chịu snapshot/isolation | Xem transaction hiện tại và cache |
-| “Đổi flush mode sang COMMIT nâng isolation.” | Flush mode và isolation khác tầng | Cấu hình isolation tại hạ tầng transaction |
-| “DB dùng MVCC nên không còn write skew.” | Snapshot isolation có thể cho phép write skew | Dùng serializable hoặc bảo vệ invariant khác |
-| “SELECT rồi INSERT là đủ tránh trùng.” | Hai transaction cùng SELECT chưa tồn tại | UNIQUE constraint và xử lý conflict |
-| “PESSIMISTIC_WRITE một hàng khóa luôn cả tập truy vấn.” | Row lock không tự khóa mọi predicate/range | Lock tài nguyên chung hoặc isolation phù hợp |
-| “JTA có nghĩa mọi resource đều serializable.” | JTA điều phối transaction, không biến isolation của resource | Cấu hình database và XA riêng |
-| “Read-only transaction có snapshot ổn định.” | Read-only không tự chọn REPEATABLE READ | Chọn isolation nếu cần báo cáo nhất quán |
-| “Commit xong mọi replica đã có dữ liệu mới.” | Replication có thể bất đồng bộ | Chọn read routing/consistency policy |
-| “Một transaction DB rollback được email đã gửi.” | Email không tự tham gia transaction | Outbox/idempotency/compensation |
-| “Lỗi serialization có thể retry ngay trong transaction cũ.” | Transaction đã thất bại và state có thể stale | Rollback, context mới, thực thi lại cả unit of work |
+| "JPA uses SERIALIZABLE automatically." | JPA does not standardize a universal default isolation | Isolation comes from DB/datasource/transaction manager |
+| "Having `@Transactional` means no race conditions." | Transaction boundaries do not pick strong enough isolation by themselves | Identify anomalies and use constraints/locks/isolation |
+| "`em.flush()` means other transactions see the data." | Flush is uncommitted | Visibility depends on isolation and commit |
+| "`@Version` prevents every concurrency bug." | Does not protect multi-row invariants or bulk/native writes | Add locking/serializable/constraints |
+| "Calling `find()` twice returning the same price proves REPEATABLE READ." | JPA has an identity map | Must execute real SQL reads to test isolation |
+| "`refresh()` always fetches the absolute latest version." | Refresh remains subject to snapshots/isolation | Account for current transaction and caches |
+| "Switching flush mode to COMMIT raises isolation." | Flush mode and isolation sit at different layers | Configure isolation in transaction infrastructure |
+| "DB uses MVCC so write skew cannot happen." | Snapshot isolation can allow write skew | Use serializable or other invariant guards |
+| "SELECT then INSERT is enough to prevent duplicates." | Two transactions both SELECT missing | UNIQUE constraint and conflict handling |
+| "`PESSIMISTIC_WRITE` on one row locks the whole query set." | Row locks do not auto-lock arbitrary predicates/ranges | Lock shared resources or use suitable isolation |
+| "JTA means every resource is serializable." | JTA coordinates transactions; it does not change resource isolation | Configure databases and XA separately |
+| "Read-only transactions have a stable snapshot." | Read-only does not auto-select REPEATABLE READ | Pick isolation if consistent reporting is required |
+| "Once committed, every replica has the new data." | Replication can be asynchronous | Design read routing/consistency policies |
+| "A DB transaction rolls back already sent emails." | Email does not participate in the transaction | Outbox/idempotency/compensation |
+| "Serialization errors can be retried in the same old transaction." | Transaction already failed and state can be stale | Roll back, open new context, re-run entire unit of work |
 
-## 39. Quy trình chọn bảo đảm đúng cho một nghiệp vụ
+## 39. Process for Selecting the Right Guarantees for a Business Operation
 
-Khi thiết kế operation ghi, có thể đi theo trình tự:
+When designing a write operation, follow this sequence:
 
-1. **Viết invariant rõ ràng:** ví dụ “email duy nhất”, “balance không âm”, “chỉ một người giữ chỗ”, “tổng hạn mức không vượt”.
-2. **Xác định phạm vi dữ liệu:** một cột/hàng, nhiều hàng trong bảng, nhiều bảng hay nhiều dịch vụ?
-3. **Xác định các giao dịch cạnh tranh:** hai người cùng đăng ký, cùng sửa, cùng rút, cùng tạo bản ghi?
-4. **Phân tích anomaly có thể xảy ra:** dirty/nonrepeatable/phantom, lost update, write skew, check-then-act race.
-5. **Đặt constraint database khi biểu diễn được:** PK, UNIQUE, FK, CHECK và các constraint DB-specific.
-6. **Chọn chiến lược entity:** JPA managed entity, `@Version`, owning side/cascade, JPQL bulk hay native SQL?
-7. **Chọn isolation và locking:** dùng mức vừa đủ; không nâng lên serializable toàn hệ thống nếu chỉ một use case cần.
-8. **Đảm bảo transaction boundary:** bắt đầu trước đọc–kiểm tra–ghi, commit sau khi hoàn thành; tránh gọi dịch vụ chậm trong transaction.
-9. **Quy định xử lý conflict:** rollback, retry có kiểm soát hoặc trả thông báo yêu cầu người dùng thử lại.
-10. **Kiểm tra cache/replica:** nếu cần read-after-write thì quy định đọc ở đâu.
-11. **Test hai hoặc nhiều transaction trên DBMS thực:** assert bất biến cuối cùng và các đường lỗi.
-12. **Giám sát production:** thời gian chờ lock, deadlock, serialization failure, optimistic lock conflict, transaction timeout và retry rate.
+1. **State invariants clearly:** e.g., "unique email," "non-negative balance," "only one person holds slot," "total limit not exceeded."
+2. **Identify data scope:** one column/row, multiple rows in a table, multiple tables, or multiple services?
+3. **Identify competing transactions:** two users registering, editing, withdrawing, or creating records simultaneously?
+4. **Analyze possible anomalies:** dirty/non-repeatable/phantom reads, lost updates, write skew, check-then-act races.
+5. **Add database constraints where expressible:** PK, UNIQUE, FK, CHECK, and DB-specific constraints.
+6. **Choose entity strategy:** JPA managed entities, `@Version`, owning side/cascade, bulk JPQL, or native SQL?
+7. **Choose isolation and locking:** use just enough; do not escalate the whole system to serializable if only one use case needs it.
+8. **Ensure transaction boundaries:** start before read–check–write, commit when done; avoid calling slow services mid-transaction.
+9. **Define conflict handling:** rollback, controlled retry, or returning a message asking the user to try again.
+10. **Check caches/replicas:** if read-after-write is required, specify where reads go.
+11. **Test two or more transactions on a real DBMS:** assert final invariants and failure paths.
+12. **Monitor production:** lock wait times, deadlocks, serialization failures, optimistic lock conflicts, transaction timeouts, and retry rates.
 
-Một câu hỏi hữu ích xuyên suốt là: **“Cơ chế nào thực sự ngăn lịch thực thi không hợp lệ của hai transaction?”** Nếu câu trả lời chỉ là “vì code Java đã kiểm tra trước”, cần xem lại.
+A useful guiding question throughout: **"What mechanism actually prevents an invalid interleaving of two transactions?"** If the answer is only "because Java code checked beforehand," re-examine the design.
 
-## 40. Bài tập vận dụng
+## 40. Applied Exercises
 
-### Bài 1 — Dirty read và flush
+### Exercise 1 — Dirty Read and Flush
 
-T1 nạp Account#10, giảm balance, gọi `em.flush()` nhưng chưa commit. T2 query bằng EntityManager khác. T2 có bắt buộc thấy số dư mới không?
+T1 loads Account#10, decreases its balance, calls `em.flush()`, yet has not committed. T2 queries using another EntityManager. Must T2 see the new balance?
 
-**Gợi ý:** không. Flush không commit; DB isolation/lock quyết định T2 đọc được gì.
+**Hint:** No. Flush does not commit; DB isolation/locks determine what T2 can read.
 
-### Bài 2 — Hai lần `find()`
+### Exercise 2 — Two `find()` Calls
 
-Trong cùng một EntityManager, T1 gọi `em.find(Account.class, 10L)` hai lần và luôn thấy cùng balance. Có thể kết luận database đang ở REPEATABLE READ không?
+Inside the same EntityManager, T1 calls `em.find(Account.class, 10L)` twice and sees the same balance both times. Can you conclude the database is in `REPEATABLE READ`?
 
-**Gợi ý:** không. First-level cache có thể trả cùng managed instance mà không gửi SELECT mới.
+**Hint:** No. The first-level cache can return the same managed instance without sending a new SELECT.
 
-### Bài 3 — Lost update
+### Exercise 3 — Lost Update
 
-Hai request cùng nạp Account#10 version 5 và cùng sửa số dư. `@Version` giúp phát hiện điều gì?
+Two requests both load Account#10 at version 5 and edit the balance. What does `@Version` help detect?
 
-**Gợi ý:** một lần ghi dựa trên version cũ có thể bị từ chối; ứng dụng phải rollback và xử lý conflict.
+**Hint:** A write based on a stale version can be rejected; the application must roll back and handle the conflict.
 
-### Bài 4 — Write skew
+### Exercise 4 — Write Skew
 
-Hai bác sĩ A và B đều đang trực. Mỗi request thấy người kia còn trực rồi cho một người nghỉ. Vì sao `@Version` riêng trên mỗi Doctor có thể không đủ?
+Two doctors A and B are both on call. Each request sees the other is still on call and takes one off duty. Why might separate `@Version` fields on each Doctor be insufficient?
 
-**Gợi ý:** hai transaction sửa hai hàng khác nhau, không conflict trên cùng version; cần bảo vệ invariant tập thể.
+**Hint:** The two transactions edit different rows, so they do not conflict on the same version; collective invariant protection is needed.
 
-### Bài 5 — Kiểm tra email rồi insert
+### Exercise 5 — Check Email Then Insert
 
-Hai transaction cùng thực hiện `SELECT COUNT(email)` và đều nhận 0. Biện pháp nào chặn database chứa hai user cùng email sau commit?
+Two transactions both run `SELECT COUNT(email)` and both get 0. What prevents the database from holding two users with the same email after commit?
 
-**Gợi ý:** UNIQUE constraint trên email; xử lý conflict khi một insert thất bại.
+**Hint:** A UNIQUE constraint on email; handle conflict when one insert fails.
 
-### Bài 6 — Đặt isolation trong JPA
+### Exercise 6 — Setting Isolation in JPA
 
-Có thể gọi `em.setIsolationLevel(SERIALIZABLE)` bằng API chuẩn JPA không?
+Can you call `em.setIsolationLevel(SERIALIZABLE)` using standard JPA APIs?
 
-**Gợi ý:** không. Phải dùng cấu hình database/datasource/transaction manager hoặc API framework thích hợp.
+**Hint:** No. Use database/datasource/transaction manager configuration or appropriate framework APIs.
 
-### Bài 7 — Spring isolation
+### Exercise 7 — Spring Isolation
 
-Một method Spring khai báo `@Transactional(isolation = SERIALIZABLE)` nhưng được gọi khi một transaction READ COMMITTED đã mở. Có thể chắc chắn transaction hiện tại sẽ nâng isolation không?
+A Spring method declares `@Transactional(isolation = SERIALIZABLE)` yet is invoked while a `READ COMMITTED` transaction is already open. Is the current transaction guaranteed to escalate isolation?
 
-**Gợi ý:** không. Với propagation tham gia transaction hiện có, isolation được yêu cầu có thể không tạo transaction mới; cần xem transaction manager và cấu hình validation.
+**Hint:** No. With propagation joining an existing transaction, the requested isolation may not start a new transaction; check transaction manager behavior and validation settings.
 
-### Bài 8 — Read-only
+### Exercise 8 — Read-Only
 
-Một report dùng `@Transactional(readOnly = true)` và chạy hai lần COUNT trong cùng transaction. Có mặc nhiên tránh phantom không?
+A report uses `@Transactional(readOnly = true)` and runs two COUNT queries in the same transaction. Are phantoms automatically prevented?
 
-**Gợi ý:** không. Read-only không tự chọn isolation đủ mạnh.
+**Hint:** No. Read-only does not automatically pick strong enough isolation.
 
-### Bài 9 — Bulk update
+### Exercise 9 — Bulk Update
 
-JPQL bulk UPDATE đổi balance trong DB, nhưng một managed Account object vẫn hiển thị số cũ. Đặt isolation SERIALIZABLE có làm object tự đổi không?
+A JPQL bulk UPDATE changes balances in the DB, yet a managed Account object still shows the old value. Does setting SERIALIZABLE isolation make the object update itself?
 
-**Gợi ý:** không. Bulk DML không tự cập nhật managed state; cần refresh/clear hoặc dùng context mới theo yêu cầu.
+**Hint:** No. Bulk DML does not auto-update managed state; use refresh/clear or a fresh context as needed.
 
-### Bài 10 — Lock một row
+### Exercise 10 — Locking One Row
 
-Bạn khóa Account#10 bằng `PESSIMISTIC_WRITE` trước khi cập nhật. Điều đó có ngăn request khác INSERT một bản ghi Order có cùng trạng thái PENDING vào bảng Orders không?
+You lock Account#10 with `PESSIMISTIC_WRITE` before updating. Does that stop another request from INSERTing an Order row with status PENDING into the Orders table?
 
-**Gợi ý:** không mặc nhiên. Row lock Account không tự khóa mọi predicate của bảng khác.
+**Hint:** Not automatically. A row lock on Account does not lock arbitrary predicates on other tables.
 
-### Bài 11 — SERIALIZABLE conflict
+### Exercise 11 — SERIALIZABLE Conflict
 
-Transaction ở SERIALIZABLE thất bại khi commit do serialization anomaly. Có nên gọi lại `em.flush()` trong transaction lỗi và giữ nguyên object cũ không?
+A transaction at SERIALIZABLE fails at commit due to a serialization anomaly. Should you call `em.flush()` again inside the failed transaction keeping the old objects?
 
-**Gợi ý:** không. Rollback, lập transaction/context mới và thực thi lại đọc–kiểm tra–ghi nếu operation an toàn để retry.
+**Hint:** No. Roll back, open a new transaction/context, and rerun read–check–write if safe to retry.
 
-### Bài 12 — Read replica
+### Exercise 12 — Read Replica
 
-Service cập nhật Account#10 trên primary và commit, nhưng request GET đọc replica vẫn thấy giá cũ. Lỗi này có được khắc phục bằng `em.refresh()` trên replica không?
+A service updates Account#10 on the primary and commits, yet a GET request reading a replica still sees the old value. Can `em.refresh()` on the replica fix this?
 
-**Gợi ý:** không bảo đảm. Replication lag và routing là vấn đề kiến trúc ngoài persistence context và isolation của primary.
+**Hint:** Not guaranteed. Replication lag and read routing are architectural issues outside persistence contexts and primary isolation.
 
-### Bài 13 — Transaction với email
+### Exercise 13 — Transactions and Email
 
-Ứng dụng commit thất bại sau khi gửi email “đã duyệt đơn”. Có thể dùng một database transaction duy nhất để tự rollback email không?
+An application fails to commit after sending an "order approved" email. Can a single database transaction automatically roll back the email?
 
-**Gợi ý:** không. Cân nhắc outbox, gửi sau commit, idempotency và các cơ chế phân tán thích hợp.
+**Hint:** No. Consider outbox, post-commit sending, idempotency, and suitable distributed mechanisms.
 
-### Bài 14 — Bảo vệ bất biến nhiều hàng
+### Exercise 14 — Protecting a Multi-Row Invariant
 
-Hai tài khoản cùng thuộc một nhóm, luật tổng số dư không dưới 100. Hai transaction cùng đọc tổng 200 rồi rút 80 từ hai tài khoản khác nhau. Constraint `CHECK(balance >= 0)` trên từng hàng có đủ không?
+Two accounts belong to a group with a minimum total balance rule of 100. Two transactions both read total 200 and each withdraws 80 from different accounts. Is a per-row `CHECK(balance >= 0)` constraint sufficient?
 
-**Gợi ý:** không. Cần bảo vệ invariant tổng bằng serializable, lock chung hoặc mô hình dữ liệu có ràng buộc/thao tác nguyên tử phù hợp.
+**Hint:** No. Protect the aggregate invariant via serializable isolation, a shared lock, or a data model with appropriate aggregate constraints/atomic updates.
 
-## Kết luận
+## Conclusion
 
-**JPA và database isolation giải quyết hai tầng vấn đề khác nhau.** JPA quản lý entity, persistence context, dirty checking, flush, lifecycle, mapping và cung cấp các API optimistic/pessimistic locking. DBMS quyết định transaction nào nhìn thấy phiên bản dữ liệu nào, xử lý lock/xung đột, bảo vệ constraint vật lý và xác nhận hoặc rollback thay đổi.
+**JPA and database isolation solve two different layers of problems.** JPA manages entities, persistence contexts, dirty checking, flushing, lifecycles, mappings, and optimistic/pessimistic locking APIs. The DBMS determines which transaction sees which version of data, resolves locks/conflicts, enforces physical constraints, and confirms or rolls back changes.
 
-Một entity managed có thể giữ state mới khi database chưa flush; database có thể đã UPDATE mà chưa commit; một transaction khác có thể tiếp tục đọc snapshot cũ; và cùng một entity đã managed trong context khác có thể không tự refresh. Vì vậy, **flush mode không phải isolation level**, `@Version` không tự biến mọi nghiệp vụ thành serializable, và `@Transactional` không tự loại bỏ tất cả race condition.
+A managed entity can hold new state while the database has not flushed; the database may have executed an UPDATE without committing yet; another transaction may keep reading an older snapshot; and the same entity already managed in another context will not refresh automatically. Therefore, **flush mode is not an isolation level**, `@Version` does not turn every operation into serializable, and `@Transactional` does not automatically eliminate all race conditions.
 
-Để xây dựng giao dịch đúng, hãy **phát biểu rõ bất biến nghiệp vụ, xác định loại tranh chấp có thể xảy ra, dùng constraint và isolation/locking phù hợp, quản lý transaction thực sự và chuẩn bị xử lý conflict hoặc retry**. Chỉ khi kết hợp đúng các lớp này, ứng dụng JPA mới đạt được tính nhất quán theo yêu cầu thay vì chỉ trông có vẻ đúng khi chạy một request đơn lẻ.
+To build reliable transactions, **state business invariants clearly, identify possible contention, use proper constraints and isolation/locking, manage real transactions properly, and prepare for conflicts or retries**. Only when these layers work together will a JPA application achieve true consistency rather than merely looking correct on a single isolated request.

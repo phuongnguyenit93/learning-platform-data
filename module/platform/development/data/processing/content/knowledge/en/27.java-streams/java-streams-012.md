@@ -1,8 +1,8 @@
-# Tránh sửa nguồn hoặc dựa vào tác dụng phụ của peek
+# Avoid Mutating the Source or Relying on peek Side Effects
 
-Một pipeline **DATA_PROCESSING** đọc sự kiện bán hàng, chuẩn hóa mã danh mục, lọc heartbeat, khử trùng lặp, join bảng tham chiếu và gom nhóm doanh thu. Java Stream API giúp diễn đạt các bước `filter`, `map`, `flatMap`, `distinct` và `collect` khá gọn. Tuy nhiên, một đoạn mã nhìn có vẻ đúng vẫn có thể tạo kết quả sai hoặc mất dữ liệu nếu hàm truyền vào Stream **sửa chính collection nguồn**, thay đổi phần tử đang được sử dụng ở các bước khác, hay dựa vào việc `peek` luôn được gọi để ghi log, cập nhật bộ đếm hoặc ghi database.
+A **DATA_PROCESSING** pipeline reads sales events, normalizes category codes, filters heartbeats, deduplicates, joins reference tables, and groups revenue. The Java Stream API makes steps like `filter`, `map`, `flatMap`, `distinct`, and `collect` concise. However, seemingly valid code can still produce wrong results or lose data if functions passed to a Stream **mutate the source collection**, alter elements used by other steps, or rely on `peek` always running to log, increment counters, or write to a database.
 
-Ví dụ một lập trình viên viết:
+For example, a developer writes:
 
 ```java
 long count = sales.stream()
@@ -10,38 +10,38 @@ long count = sales.stream()
     .count();
 ```
 
-Nhìn qua, họ có thể nghĩ “đã ghi tất cả `sale` rồi mới trả về số lượng”. Nhưng `peek` là **thao tác trung gian dành chủ yếu cho quan sát**, không phải lời hứa mỗi phần tử đều được xử lý bằng tác dụng phụ. Với nguồn có kích thước đã biết và pipeline không đổi số phần tử, `count()` có thể tính trực tiếp kết quả mà **không chạy qua `peek`**. Ngay cả khi callback được gọi, việc ghi database ở đó không có cơ chế commit, idempotency hay retry đúng.
+At a glance, they may think "all `sale` items were written before returning the count". Yet `peek` is an **intermediate operation intended mainly for observation**, not a promise that every element will trigger a side effect. On a sized source whose pipeline does not change element count, `count()` can compute the result directly without **ever executing `peek`**. Even when the callback runs, writing to a database there lacks proper commits, idempotency, or retries.
 
-Một ví dụ nguy hiểm khác:
+Another dangerous example:
 
 ```java
 List<String> categories = new ArrayList<>(
     List.of("PHONE", "BOOK", "LAPTOP"));
 
-// SAI: thêm vào chính nguồn khi đang duyệt Stream của nó.
+// WRONG: adding to the source itself while traversing its Stream.
 categories.stream().forEach(categories::add);
 ```
 
-Việc can thiệp cấu trúc nguồn như vậy vi phạm yêu cầu **non-interference** của Stream, có thể gây `ConcurrentModificationException` hoặc kết quả không thể dựa vào. Bài học này hướng dẫn viết pipeline Java 17 sao cho biến đổi và tổng hợp có **ngữ nghĩa rõ ràng**, còn logging, metrics, audit, quarantine và xuất bản được đặt ở **ranh giới thích hợp**.
+Such structural interference violates Stream **non-interference** rules and can cause `ConcurrentModificationException` or unreliable behavior. This lesson teaches how to write Java 17 pipelines whose transforms and aggregations have **clear semantics**, while logging, metrics, audits, quarantine, and publishing sit at **proper boundaries**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **nguồn Stream**, thao tác trung gian, thao tác kết thúc và cơ chế thực thi **lazy**.
-2. Hiểu hợp đồng **non-interference** và **statelessness** đối với hành vi của lambda/behavioral parameters.
-3. Nhận diện lỗi sửa collection nguồn bằng `add/remove/clear/sort` hoặc mutate key/element trong khi Stream đang duyệt.
-4. Giải thích vì sao `peek` không được dùng để đếm giao dịch, tạo side effect bắt buộc, ghi audit, commit offset hay gọi API.
-5. Phân tích sự tối ưu của `count()`, các thao tác ngắn mạch `findFirst/anyMatch/limit` và ảnh hưởng của `parallel()`.
-6. Tổ chức pipeline với `filter`, `map`, `mapToLong`, `collect` và immutable result để giảm state/tác dụng phụ không cần thiết.
-7. Thiết kế dedup theo ID, nhóm `SUM/COUNT`, xử lý bản ghi sai và xuất bản kết quả mà không dựa vào mutable state bên ngoài Stream.
-8. Phân biệt thao tác terminal có side effect **chủ đích** với hiệu lực nghiệp vụ **đúng một lần sau commit**.
-9. Áp dụng quy tắc cho batch, streaming, phân tán, cửa sổ, backpressure và retry.
-10. Xây dựng test kiểm tra source không đổi, số liệu chính xác, không phụ thuộc số lần gọi callback và có thể chạy song song an toàn.
+1. Explain **Stream sources**, intermediate operations, terminal operations, and **lazy evaluation**.
+2. Understand **non-interference** and **statelessness** contracts for lambda/behavioral parameters.
+3. Identify bugs caused by `add/remove/clear/sort` on the source collection or mutating keys/elements while a Stream traverses them.
+4. Explain why `peek` must never be used to count transactions, perform mandatory side effects, write audits, commit offsets, or invoke APIs.
+5. Analyze `count()` optimizations, short-circuiting (`findFirst`/`anyMatch`/`limit`), and `parallel()` impacts.
+6. Structure pipelines with `filter`, `map`, `mapToLong`, `collect`, and immutable results to avoid unnecessary state and side effects.
+7. Design ID-based deduplication, `SUM/COUNT` grouping, bad-record handling, and output publication without external mutable state inside Stream lambdas.
+8. Distinguish terminal operations having **intentional** side effects from **once-after-commit business effects**.
+9. Apply these rules to batch, streaming, distributed processing, windows, backpressure, and retries.
+10. Build tests verifying an unchanged source, accurate totals, independence from callback counts, and safe parallel execution.
 
-## 2. Stream API là mô hình khai báo luồng xử lý, không phải vòng lặp có side effect được bảo đảm
+## 2. The Stream API Is a Declarative Processing Model, Not a Loop with Guaranteed Side Effects
 
-Một Stream thường gồm ba thành phần:
+A Stream typically has three parts:
 
 ```text
 Source
@@ -50,7 +50,7 @@ Source
   -> Result / completion
 ```
 
-Ví dụ:
+Example:
 
 ```java
 Map<String, Long> totals = sales.stream()
@@ -61,21 +61,21 @@ Map<String, Long> totals = sales.stream()
         Collectors.summingLong(Sale::amountCents)));
 ```
 
-Đây là đoạn minh họa giả định `Sale` có method `valid` và `normalize` được định nghĩa trong một chương trình cụ thể. `filter` và `map` là thao tác trung gian; `collect` là thao tác kết thúc. Chỉ khi kích hoạt terminal operation, Stream mới được đánh giá, nhưng **không có cam kết rằng mỗi intermediate lambda được gọi đúng một lần cho mọi phần tử nguồn**.
+This illustrative snippet assumes `Sale` has `valid` and `normalize` defined in a concrete program. `filter` and `map` are intermediate operations; `collect` is the terminal operation. Only when the terminal triggers does the Stream evaluate, yet **there is no guarantee that each intermediate lambda runs exactly once for every source element**.
 
-### 2.1. Bảng vai trò
+### 2.1. Roles Table
 
-| Loại thao tác | Ví dụ | Vai trò | Điều không được giả định |
+| Operation type | Examples | Role | What you must not assume |
 |---|---|---|---|
-| Nguồn | `list.stream()`, `Arrays.stream(array)` | Cung cấp phần tử | Nguồn có thể bị sửa tùy ý lúc duyệt |
-| Trung gian stateless | `filter`, `map`, `mapToLong` | Mô tả biến đổi | Lambda được gọi ngay khi pipeline được khai báo |
-| Trung gian stateful | `sorted`, `distinct` | Cần phối hợp/trạng thái | Luôn xử lý từng phần tử một cách đơn giản |
-| Quan sát trung gian | `peek` | Hỗ trợ debug/quan sát | Sẽ chạy đủ và đúng một lần |
-| Ngắn mạch | `limit`, `findFirst`, `anyMatch` | Có thể ngừng sớm | Mọi phần tử đều được thăm |
-| Terminal gom dữ liệu | `collect`, `toList`, `reduce` | Tạo kết quả | Có giao dịch với sink ngoài |
-| Terminal side effect | `forEach`, `forEachOrdered` | Thực thi action khi duyệt | Action được commit bền vững/exactly-once sau crash |
+| Source | `list.stream()`, `Arrays.stream(array)` | Supplies elements | That the source may be mutated freely during traversal |
+| Stateless intermediate | `filter`, `map`, `mapToLong` | Describes transformation | That lambdas run immediately when declared |
+| Stateful intermediate | `sorted`, `distinct` | Needs coordination/state | That every element flows simply one-by-one |
+| Intermediate observer | `peek` | Aids debugging/observation | That it always runs completely and once per item |
+| Short-circuiting | `limit`, `findFirst`, `anyMatch` | May stop early | That all elements are visited |
+| Aggregating terminal | `collect`, `toList`, `reduce` | Builds a result | That it forms a transaction with an external sink |
+| Side-effecting terminal | `forEach`, `forEachOrdered` | Executes actions on traversal | That actions are durably/exactly-once committed across crashes |
 
-### 2.2. Tính lazy có thể thấy ngay
+### 2.2. Lazy Execution in Action
 
 ```java
 Stream<String> pipeline = List.of("A", "B", "C").stream()
@@ -84,46 +84,46 @@ Stream<String> pipeline = List.of("A", "B", "C").stream()
         return s.toLowerCase(Locale.ROOT);
     });
 
-// Chưa có terminal operation: thông thường chưa có dòng "mapping".
+// No terminal operation yet: typically no "mapping" line prints.
 List<String> result = pipeline.toList();
 ```
 
-Điểm quan trọng không phải khuyến khích `println` bên trong `map`, mà là phân biệt **khai báo kế hoạch** và **thực thi kế hoạch**. Một Stream **không thể dùng lại** sau terminal operation; tạo Stream mới từ nguồn hoặc giữ kết quả đã materialize nếu cần xử lý tiếp.
+The takeaway is not to encourage `println` inside `map`, but to separate **declaring a plan** from **executing the plan**. A Stream **cannot be reused** after a terminal operation; open a fresh Stream from the source or retain the materialized result for further processing.
 
-## 3. Hợp đồng non-interference: không can thiệp vào nguồn đang được duyệt
+## 3. Non-Interference Contract: Never Interfere with the Traversed Source
 
-Với các nguồn **không hỗ trợ sửa đồng thời**, behavioral parameters thường phải **non-interfering**: không sửa nguồn trong lúc pipeline đang thực thi. Với một `ArrayList`, `HashSet` hoặc `HashMap` thông thường, không được thêm/xóa/chỉnh cấu trúc qua các callback của chính Stream đó.
+For sources **not supporting concurrent modification**, behavioral parameters must generally be **non-interfering**: never modify the source while the pipeline runs. For an ordinary `ArrayList`, `HashSet`, or `HashMap`, never add, remove, or alter structure via callbacks of that Stream.
 
-### 3.1. Anti-pattern: thêm vào nguồn từ `forEach`
+### 3.1. Anti-Pattern: Adding to the Source Inside `forEach`
 
 ```java
 List<String> source = new ArrayList<>(
         List.of("PHONE", "BOOK", "LAPTOP"));
 
-// SAI — cập nhật cấu trúc chính collection đang được traverse:
+// WRONG — mutating the structure of the very collection being traversed:
 source.stream().forEach(source::add);
 ```
 
-Có thể có exception do cơ chế fail-fast của iterator/spliterator, nhưng **không được xem fail-fast là bảo đảm phát hiện mọi cuộc can thiệp**. Lỗi chủ yếu là chương trình đã vi phạm giả định về nguồn nên kết quả không đáng tin cậy.
+An exception may arise from fail-fast iterators/spliterators, yet **fail-fast must never be relied upon to catch every interference**. The root bug is violating the source contract, leaving results untrustworthy.
 
-**Cách đúng:** tạo collection đích riêng và chỉ thay nguồn **sau** khi duyệt đã kết thúc.
+**Right approach:** create a separate destination collection and replace the source only **after** traversal completes.
 
 ```java
 List<String> expanded = source.stream()
         .map(s -> s + "_NORMALIZED")
-        .toList();                 // Java 17: list không sửa được.
+        .toList();                 // Java 17: unmodifiable list.
 
-// Nếu thực sự cần mutable list cho bước tiếp theo:
+// If a mutable list is genuinely needed downstream:
 List<String> mutableOutput = new ArrayList<>(expanded);
 ```
 
-### 3.2. Anti-pattern: xóa khỏi nguồn trong `filter`
+### 3.2. Anti-Pattern: Removing from the Source Inside `filter`
 
 ```java
 List<String> rows = new ArrayList<>(
         List.of("PHONE", "", "BOOK"));
 
-// SAI: filter predicate sửa collection đang là nguồn.
+// WRONG: filter predicate mutates the source collection.
 List<String> kept = rows.stream()
         .filter(s -> {
             if (s.isBlank()) {
@@ -135,25 +135,25 @@ List<String> kept = rows.stream()
         .toList();
 ```
 
-Mặc dù mục đích là “loại phần tử rỗng”, lambda đã vừa **quyết định lọc** vừa **mutate nguồn**. Nên chọn **một trong hai kiểu rõ ràng**:
+Although the intent was "drop blank entries", the lambda both **filters** and **mutates the source**. Pick **one clear style**:
 
 ```java
-// 1. Tạo kết quả mới, không sửa nguồn:
+// 1. Produce a new result without modifying the source:
 List<String> valid = rows.stream()
         .filter(s -> !s.isBlank())
         .toList();
 
-// 2. Nếu chủ đích sửa List trước/sau khi xử lý Stream:
+// 2. If intentionally mutating a List before/after Stream work:
 List<String> mutable = new ArrayList<>(rows);
 mutable.removeIf(String::isBlank);
-// Sau khi removeIf hoàn tất, mới tạo Stream từ mutable.
+// Only create a Stream from mutable after removeIf finishes.
 ```
 
-`removeIf` là API phù hợp để loại phần tử khỏi collection **như một thao tác riêng**. Không gọi nó trên chính collection trong khi Stream từ collection ấy còn đang duyệt.
+`removeIf` is the right API for removing collection entries **as its own explicit step**. Never call it on a collection while a Stream over that collection is traversing it.
 
-### 3.3. Mutate giá trị trong nguồn cũng nguy hiểm
+### 3.3. Mutating Element Values in the Source Is Also Dangerous
 
-Không chỉ `add/remove` mới gây hại. Nếu phần tử là mutable object:
+Not only `add`/`remove` causes trouble. If elements are mutable objects:
 
 ```java
 class MutableSale {
@@ -161,17 +161,17 @@ class MutableSale {
     long cents;
 }
 
-// NGUY HIỂM: biến đổi in-place những phần tử đang thuộc source:
+// DANGEROUS: mutating source elements in place:
 sales.stream().peek(s -> s.category =
         s.category.trim().toUpperCase(Locale.ROOT)).count();
 ```
 
-Code này có **hai vấn đề**:
+This code has **two flaws**:
 
-1. `peek` có thể không được gọi, do đó có record được chuẩn hóa, có record không.
-2. Việc mutate object đang được nhiều stage/worker khác đọc có thể gây race, thay đổi kết quả grouping hoặc vi phạm giả định của collector/comparator.
+1. `peek` may be skipped, leaving some records normalized and others untouched.
+2. Mutating objects read by other stages/workers causes races, alters grouping keys, or breaks collector/comparator assumptions.
 
-**Cách an toàn hơn:** tạo representation đã chuẩn hóa bất biến:
+**Safer approach:** produce an immutable normalized representation:
 
 ```java
 record Sale(String eventId, String category, long amountCents) {}
@@ -184,65 +184,65 @@ List<Sale> normalized = rawSales.stream()
         .toList();
 ```
 
-Những mã minh họa trong mục này giả định biến `rawSales` có các accessor tương ứng. Ví dụ runnable đầy đủ ở mục 11 tự định nghĩa tất cả kiểu cần thiết.
+Snippets in this section assume `rawSales` exposes matching accessors. The full runnable example in Section 11 defines all types completely.
 
-### 3.4. Can thiệp vào key sau khi đưa vào Map/Set
+### 3.4. Mutating Keys After Insertion into a Map/Set
 
-Nếu key nằm trong `HashMap` hoặc `HashSet`, thay đổi field tham gia `equals/hashCode` sau khi insert có thể khiến lookup/dedup bị sai ngay cả khi không có Stream.
+When a key sits in a `HashMap` or `HashSet`, mutating fields used in `equals`/`hashCode` after insertion breaks lookups/deduplication even outside Streams.
 
 ```text
-key hash lúc insert: A
+key hash at insert: A
 mutate key
-key hash lúc lookup: B
-=> Có thể không tìm lại được phần tử đã lưu
+key hash at lookup: B
+=> Stored entry may become unreachable
 ```
 
-Với dedup theo event ID, grouping theo category/currency hoặc join theo product ID, nên dùng **immutable key** như `String` đã chuẩn hóa hoặc `record GroupKey(...)`. Nếu logic normalization thay đổi, quản lý bằng `logicVersion`, không sửa key của nhóm đã commit.
+For event-ID deduplication, category/currency grouping, or product-ID joins, use **immutable keys** such as a normalized `String` or `record GroupKey(...)`. If normalization logic changes, version it via `logicVersion` instead of mutating already-committed keys.
 
-## 4. Stateless lambda: kết quả không được phụ thuộc state thay đổi bên ngoài
+## 4. Stateless Lambdas: Results Must Not Depend on Changing External State
 
-Một lambda stateless cho cùng input thường cho cùng output trong phạm vi logic và dữ liệu tham chiếu đã chốt.
+A stateless lambda produces the same output for identical input given fixed logic and pinned reference data.
 
 ```java
-// Tốt: predicate chỉ kiểm tra chính event, không sửa state.
+// Good: predicate inspects only the event, mutating no state.
 .filter(event -> "SALE".equals(event.kind()))
 
-// Tốt: tạo object đã chuẩn hóa, không mutate object nguồn.
+// Good: creates a normalized object without mutating source element.
 .map(event -> normalize(event))
 ```
 
-Ngược lại:
+By contrast:
 
 ```java
 AtomicInteger seen = new AtomicInteger();
 
-// SAI nếu muốn nhận đúng "100 event đầu" theo nguồn:
+// WRONG if you want the exact "first 100 events" in source order:
 List<Event> firstHundred = events.parallelStream()
     .filter(e -> seen.incrementAndGet() <= 100)
     .toList();
 ```
 
-Dù `AtomicInteger` tránh mất cập nhật ở counter, thứ tự các lần gọi `filter` trong parallel Stream **không phải thứ tự encounter của input**. Kết quả phụ thuộc scheduling và không còn là phép lọc theo chính event. Nếu muốn 100 event đầu của nguồn có thứ tự, dùng `events.stream().limit(100).toList()` hoặc một chiến lược chia partition/đánh số theo hợp đồng.
+Even though `AtomicInteger` avoids lost counter increments, `filter` invocation order in a parallel Stream **is not input encounter order**. Results depend on thread scheduling rather than properties of the event itself. For the first 100 ordered events, use `events.stream().limit(100).toList()` or a contractual partitioning/numbering scheme.
 
-### 4.1. Thread-safe không đồng nghĩa stateless
+### 4.1. Thread-Safe Does Not Mean Stateless
 
-`AtomicInteger`, `ConcurrentHashMap` hoặc `synchronized` có thể bảo vệ dữ liệu khỏi race ở mức thao tác nhưng **không** chứng minh logic không phụ thuộc lịch thực thi. Nếu predicate dùng số lần được gọi để quyết định nhận record, tối ưu hóa/short-circuit/parallel sẽ thay đổi ý nghĩa.
+`AtomicInteger`, `ConcurrentHashMap`, or `synchronized` protect operations from low-level data races, yet **do not make logic schedule-independent**. When a predicate decides based on how many times it has been invoked, optimizations, short-circuiting, or parallelism alter semantics.
 
-### 4.2. Những trường hợp cần mutable state
+### 4.2. Cases Where Mutable State Is Legitimate
 
-Không phải mọi state đều sai. Collector có thể dùng **container tích lũy mutable thuộc quyền sở hữu của collector** và combiner hợp lệ. Một hash-based `groupingBy` cần Map state. Một pipeline streaming thực tế cần keyed state cho window/join/dedup.
+Not all state is wrong. Collectors legitimately use **collector-owned mutable accumulation containers** and valid combiners. Hash-based `groupingBy` maintains Map state. Real streaming pipelines maintain keyed state for windows, joins, and deduplication.
 
-Khác biệt là:
+The difference is:
 
-- **State ẩn bên ngoài Stream lambda:** khó chứng minh số lần gọi, thứ tự, concurrency, retry.
-- **State qua collector/reducer có hợp đồng:** supplier/accumulator/combiner/finisher có quy tắc, result được lấy ở terminal.
-- **State giao dịch hoặc state backend:** có checkpoint, version, source offsets và commit protocol riêng.
+- **Hidden state outside Stream lambdas:** hard to verify call counts, order, concurrency, and retries.
+- **State managed by a contractual collector/reducer:** supplier/accumulator/combiner/finisher obey defined rules and expose the result at the terminal.
+- **Transactional or state-backend state:** governed by checkpoints, versions, source offsets, and commit protocols.
 
-Mục tiêu là **kiểm soát rõ sở hữu và vòng đời state**, không cấm mọi cấu trúc mutable trong Java.
+The goal is **explicit state ownership and lifecycle control**, not banning every mutable structure in Java.
 
-## 5. `peek` để quan sát, không để bảo đảm tác dụng phụ
+## 5. `peek` Is for Observation, Not Guaranteed Side Effects
 
-`Stream.peek` trả một Stream gồm các phần tử như trước và định nghĩa action thực hiện khi phần tử đi qua **nếu pipeline thực sự cần duyệt chúng**. Nó phù hợp để quan sát quá trình phát triển pipeline khi debug, chẳng hạn xem biểu diễn ở giữa hai phép biến đổi.
+`Stream.peek` returns a Stream with the same elements and attaches an action run as elements pass through **if the pipeline actually traverses them**. It suits inspecting pipeline values while debugging—for example, viewing data between two transforms.
 
 ```java
 List<String> result = List.of(" a ", " b ").stream()
@@ -252,22 +252,22 @@ List<String> result = List.of(" a ", " b ").stream()
     .toList();
 ```
 
-Đây chỉ là debug cục bộ. `println` không phải output nghiệp vụ; trong code production cần dùng logger có cấu trúc, giới hạn thông tin nhạy cảm và hiểu rằng log từ `peek` có thể thiếu vì cách tối ưu đánh giá pipeline.
+This is purely local debugging. `println` is not business output; production code should use structured logging, avoid leaking PII/secrets, and recognize that `peek` logs may be omitted by pipeline optimizations.
 
-### 5.1. Vì sao `peek` không nên thực hiện validation bắt buộc?
+### 5.1. Why Should `peek` Never Perform Mandatory Validation?
 
 ```java
-// SAI: validate nằm trong peek và count chỉ cần kích thước.
+// WRONG: validation sits inside peek while count only needs size.
 long n = rows.stream()
         .peek(this::validateRequiredFields)
         .count();
 ```
 
-Nếu cần kiểm tra toàn bộ record, hãy dùng operation và terminal có ngữ nghĩa phù hợp:
+To validate every record, use operations and terminals whose semantics require traversal:
 
 ```java
-// Tạo tập đã validate; validate chạy trong map vì output
-// của map thực sự cần được xây dựng.
+// Build validated collection; validation runs in map because
+// map's output must actually be constructed.
 List<ValidatedRow> checked = rows.stream()
         .map(this::validateAndConvert)
         .toList();
@@ -275,12 +275,12 @@ List<ValidatedRow> checked = rows.stream()
 long n = checked.size();
 ```
 
-Hoặc dùng một vòng lặp rõ ràng/validator độc lập cho dữ liệu bắt buộc. **Đừng chỉ thay `peek` bằng `map` rồi để `map` có side effect khi kết quả của nó không được dùng**; JVM vẫn có quyền tối ưu các thao tác trung gian không ảnh hưởng đến kết quả terminal trong những trường hợp nhất định.
+Or use an explicit loop/dedicated validator for mandatory data checks. **Do not merely rename `peek` to `map` while leaving side effects whose return values are unused**; the JVM may still optimize away intermediate steps that do not affect the terminal result in certain cases.
 
-### 5.2. `peek` không phải vị trí commit offset, gửi email hoặc tăng doanh thu
+### 5.2. `peek` Is Not Where You Commit Offsets, Send Emails, or Add Revenue
 
 ```java
-// SAI: hiệu lực bắt buộc bị giấu trong intermediate operation.
+// WRONG: mandatory effects hidden in intermediate operations.
 List<Sale> output = input.stream()
     .peek(sale -> broker.ack(sale.eventId()))
     .peek(sale -> database.addRevenue(sale.amountCents()))
@@ -288,19 +288,19 @@ List<Sale> output = input.stream()
     .toList();
 ```
 
-Các lỗi gồm:
+Problems include:
 
-- Có thể ACK trước khi biết event có được chấp nhận và sink đã commit chưa.
-- Một event có thể bị ghi revenue rồi bị filter loại sau.
-- Retry/replay có thể gọi lại effect, gây đếm trùng.
-- Khi terminal operation không duyệt hết, callback có thể không chạy đủ.
-- Các thao tác không bảo đảm transaction chung giữa broker và database.
+- ACKing before knowing whether the event passes acceptance and whether the sink committed.
+- Recording revenue for an event later rejected by `filter`.
+- Retries/replays repeating the effect and double-counting.
+- Terminal operations that stop early skipping callbacks.
+- No atomic transaction across broker and database.
 
-**Giải pháp:** dùng Stream để **xây dựng và kiểm chứng dữ liệu kết quả**, rồi thực hiện publish/commit ở một bước có giao thức idempotency/transaction. Nếu một effect cần cho mỗi event, hãy định nghĩa ID và lưu nó trong sink để phát lại không áp effect lần hai.
+**Solution:** use the Stream to **build and validate output data**, then publish/commit in a step backed by idempotency/transactions. If a per-event effect is required, attach a stable ID and enforce deduplication in the sink so replays never re-apply it.
 
-## 6. Trường hợp quan trọng: `count()` có thể không gọi `peek`
+## 6. Key Example: `count()` May Skip Calling `peek`
 
-Java Stream được phép tối ưu khi có thể xác định số phần tử từ nguồn và các thao tác trung gian không làm đổi số phần tử. Với `List` có kích thước đã biết:
+Java Streams may optimize when element count can be derived from the source and intermediate steps preserve cardinality. On a sized `List`:
 
 ```java
 List<Integer> numbers = List.of(10, 20, 30);
@@ -314,64 +314,64 @@ System.out.println("count=" + counted);
 System.out.println("peekCalls=" + peekCalls.get());
 ```
 
-`count` là **3**. Trong những triển khai Java 17 thông dụng, `peekCalls` có thể bằng **0**, bởi engine có thể dùng kích thước nguồn mà không đi qua các phần tử. **Không viết test hay nghiệp vụ yêu cầu `peekCalls == 3`**. Cơ chế tối ưu và tác dụng phụ bị lược bỏ được mô tả trong hợp đồng Stream.
+`count` is **3**. In common Java 17 implementations, `peekCalls` can be **0** because the engine computes the count directly from source size without visiting elements. **Never write tests or business logic requiring `peekCalls == 3`.** Side-effect elision optimizations are explicitly permitted by the Stream specification.
 
-### 6.1. Tại sao nhìn thấy log trong `peek` một lần không chứng minh tính đúng?
+### 6.1. Why Seeing `peek` Logs Once Proves Nothing
 
-Nếu hôm nay pipeline có `filter` làm engine phải duyệt, bạn có thể thấy log cho nhiều event. Ngày mai bỏ `filter`, đổi terminal thành `count` hoặc thay nguồn từ iterator sang list có `SIZED`, log có thể ít hơn. **Ngữ nghĩa đếm vẫn đúng** trong khi tác dụng phụ ẩn không được bảo đảm.
+Today a `filter` may force traversal, so logs appear for every event. Tomorrow removing `filter`, changing the terminal to `count`, or switching the source from an iterator to a `SIZED` list can make logs disappear. **Count semantics stay right**, while hidden side effects have zero guarantee.
 
-### 6.2. Tối ưu còn liên quan đến `map` có side effect
+### 6.2. Optimization Also Affects Side-Effecting `map`
 
 ```java
 long count = orders.stream()
         .map(order -> {
-            externalAudit(order); // SAI: dựa vào side effect.
+            externalAudit(order); // WRONG: relies on side effect.
             return order;
         })
         .count();
 ```
 
-Đổi tên từ `peek` sang `map` **không giải quyết** vấn đề. Nếu `map` không ảnh hưởng kết quả count và engine xác định size, nó có thể không cần gọi mapper. Khi audit là bắt buộc, phải ghi thông qua transaction/audit sink với bằng chứng commit và nguồn dữ liệu rõ ràng.
+Renaming `peek` to `map` **solves nothing**. If `map` does not alter cardinality and the engine knows the size, the mapper need not run. When auditing is mandatory, write via an audit transaction/sink with verifiable commit evidence and clear source lineage.
 
-### 6.3. `forEach` có thể thực hiện action nhưng không tạo giao dịch
+### 6.3. `forEach` Executes Actions, Yet Creates No Transaction
 
-`forEach` là **terminal operation thiết kế để thực hiện action** trên các phần tử được duyệt. Ví dụ:
+`forEach` is a **terminal operation designed to execute an action** on traversed elements:
 
 ```java
 validatedRows.forEach(row -> logResultForReview(row));
 ```
 
-Tuy nhiên:
+However:
 
-- Với parallel Stream, thứ tự và thread gọi action không cố định.
-- Mỗi callback có thể ném exception sau khi các callback trước đã tạo effect.
-- Nếu job được chạy lại sau crash, cùng dữ liệu có thể được xử lý lại.
-- Gọi HTTP/DB trong `forEach` không tự có atomicity hay exactly-once.
+- On parallel Streams, action order and worker threads are unspecified.
+- Any callback may throw after earlier callbacks have already caused external effects.
+- Re-running after a crash can reprocess the same rows.
+- Calling HTTP/DB inside `forEach` confers neither atomicity nor exactly-once semantics.
 
-`forEachOrdered` tôn trọng encounter order trên ordered stream nhưng có thể ảnh hưởng performance và **không giải quyết retry/commit/idempotency**.
+`forEachOrdered` respects encounter order on ordered streams at potential performance cost, yet **does not solve retries, commits, or idempotency**.
 
-## 7. Short-circuit: không phải phần tử nào cũng được xử lý
+## 7. Short-Circuiting: Not Every Element Gets Processed
 
-`anyMatch`, `allMatch`, `noneMatch`, `findFirst`, `findAny` và `limit` có thể ngừng sớm khi đủ điều kiện. Ví dụ:
+`anyMatch`, `allMatch`, `noneMatch`, `findFirst`, `findAny`, and `limit` can stop early once satisfied:
 
 ```java
 boolean foundInvalid = sales.stream()
         .anyMatch(sale -> !isValid(sale));
 ```
 
-Nếu tìm được một record sai, không cần kiểm tra hết phần còn lại để trả `true`. Đó là hành vi đúng của `anyMatch` nhưng không phù hợp để “ghi một audit row cho **mọi** record”.
+Once one invalid record is found, checking the rest is unnecessary to return `true`. That is right for `anyMatch`, yet wrong for "writing an audit row for **every** record".
 
-| Terminal/operation | Có thể xử lý ít hơn toàn bộ đầu vào? | Ý nghĩa |
+| Terminal/Operation | Can inspect fewer than all inputs? | Meaning |
 |---|---|---|
-| `findFirst` | Có | Tìm phần tử đầu theo encounter order |
-| `findAny` | Có | Cho phép chọn bất kỳ phần tử; hữu ích trong parallel |
-| `anyMatch` | Có | Dừng khi có match |
-| `allMatch` | Có | Dừng khi gặp phần tử sai |
-| `limit(n)` | Có | Chỉ cần phần đầu theo quy tắc encounter/order |
-| `takeWhile` | Có | Ngừng theo điều kiện prefix trên ordered stream |
-| `count` | Có thể không duyệt | Khi biết size và tối ưu hợp lệ |
+| `findFirst` | Yes | Finds first element in encounter order |
+| `findAny` | Yes | Picks any element; useful in parallel |
+| `anyMatch` | Yes | Stops on first match |
+| `allMatch` | Yes | Stops on first failure |
+| `limit(n)` | Yes | Only needs leading prefix per order rules |
+| `takeWhile` | Yes | Stops at boundary condition on ordered stream |
+| `count` | May skip traversal entirely | When size is known and optimization is valid |
 
-### 7.1. Sai lầm trong đo lường
+### 7.1. Measurement Mistake
 
 ```java
 AtomicInteger validatedCount = new AtomicInteger();
@@ -381,15 +381,15 @@ boolean hasError = events.stream()
         .anyMatch(this::invalid);
 ```
 
-`validatedCount` chỉ có thể phản ánh **một phần đường đánh giá** (và còn phụ thuộc tối ưu/parallel), không thể coi là tổng số event nguồn hoặc số event đã validation. Đếm tập đã commit dựa vào state/ledger hoặc một pipeline xử lý đầy đủ với ranh giới kết quả tường minh.
+`validatedCount` reflects only **a partial evaluation path** (and shifts under optimizations/parallelism), not total source events or validated events. Count committed sets via ledger/state or a full pipeline with explicit result boundaries.
 
-### 7.2. Xử lý một số event đầu không giống chọn ngẫu nhiên
+### 7.2. Taking the First N Events Differs from Picking Arbitrarily
 
-`limit(100)` với ordered stream lấy prefix theo encounter order. Nếu đổi sang `unordered()` hoặc dùng `findAny` để tối ưu parallel, không còn cam kết chọn đúng 100 event theo thứ tự đầu vào. Khi nghiệp vụ cần “100 giao dịch sớm nhất theo event time”, phải sắp hoặc dùng thuật toán selection có comparator/tie-break được định nghĩa; thứ tự đọc/broker offset không tự động là event-time order toàn cụm.
+`limit(100)` on an ordered stream takes the encounter-order prefix. Switching to `unordered()` or `findAny` for parallel speedup drops the source-position guarantee. If business rules want "the 100 earliest transactions by event time", sort or select with an explicit comparator/tie-breaker; read/broker offset order is not automatically cluster-wide event-time order.
 
-## 8. Nguyên tắc thiết kế pipeline ít tác dụng phụ
+## 8. Principles for Designing Low-Side-Effect Pipelines
 
-Một pipeline dễ kiểm chứng nên có ba giai đoạn riêng:
+An auditable pipeline separates into three stages:
 
 ```mermaid
 flowchart LR
@@ -402,13 +402,13 @@ flowchart LR
     E -.-> H[Commit metrics & tracing]
 ```
 
-**Giai đoạn 1 — Chuẩn hóa và validation:** chuyển dữ liệu thô thành representation đã xác thực, tốt nhất là immutable record. Validation sai thì trả lỗi có kiểu hoặc dừng/cách ly theo hợp đồng, không mutate raw input.
+**Stage 1 — Normalization and validation:** transform raw data into validated representations, ideally immutable records. Return typed errors or stop/quarantine per contract on validation failures without mutating raw input.
 
-**Giai đoạn 2 — Tính toán:** dedup đúng ID, join theo key/version, gom nhóm bằng collector có phép merge hợp lệ, tạo kết quả theo group/currency/time. Tránh side effect bên ngoài lambda.
+**Stage 2 — Computation:** deduplicate by proper ID, join by key/version, group with valid merge collectors, and produce outputs by group/currency/time. Avoid external side effects inside lambdas.
 
-**Giai đoạn 3 — Commit và công bố:** lưu result + progress/marker theo giao thức; nếu có staging, chỉ chuyển publication pointer sau validation/quality gate. Log/metrics/traces giúp theo dõi nhưng không thay thế commit.
+**Stage 3 — Commit and publish:** persist results + progress/markers per protocol; when staging, swap the publication pointer only after validation/quality gates pass. Logs/metrics/traces aid observability without replacing commits.
 
-### 8.1. Không cần luôn tạo ba list trung gian
+### 8.1. You Do Not Always Need Three Intermediate Lists
 
 ```java
 List<Event> accepted = raw.stream()
@@ -417,15 +417,15 @@ List<Event> accepted = raw.stream()
         .toList();
 ```
 
-Đây có thể là một bước rõ ràng để giữ snapshot nhỏ. Với batch rất lớn, việc giữ toàn bộ `List` trong RAM có thể không phù hợp; có thể chunk, partial aggregate hoặc streaming qua iterator. **Tách trách nhiệm không có nghĩa bắt buộc materialize mọi stage**.
+That can be clean for small snapshots. For huge batches, holding an entire `List` in RAM may not scale; process in chunks, partial aggregates, or bounded iterator passes. **Separation of concerns does not require materializing every stage.**
 
-### 8.2. Tính toán thuần hàm giúp replay dễ hơn
+### 8.2. Pure Functions Simplify Replay
 
-Nếu `normalize(raw)` chỉ phụ thuộc raw và `mappingVersion` đã chốt, retry cùng raw cho kết quả tương đương. Nếu lambda gọi `Instant.now()`, `random()` hoặc API tỷ giá không version, kết quả có thể đổi giữa các lần replay. Điều đó chưa nhất thiết sai trong mọi bài toán, nhưng phải được **quy định rõ** nếu cần output tái lập và dedup.
+If `normalize(raw)` depends solely on `raw` and a pinned `mappingVersion`, retrying the same input yields identical output. If lambdas call `Instant.now()`, `random()`, or an unversioned exchange-rate API, replay outputs can drift. That must be **explicitly specified** whenever deterministic output and deduplication are needed.
 
-## 9. Dedup: tránh đặt `Set.add` trong `filter`
+## 9. Deduplication: Avoid Placing `Set.add` Inside `filter`
 
-Mẫu mã thường gặp:
+A common pattern:
 
 ```java
 Set<String> seen = new HashSet<>();
@@ -435,17 +435,17 @@ List<Event> unique = events.stream()
         .toList();
 ```
 
-Trong một lần duyệt **tuần tự**, code có thể cho kết quả mong muốn trên một số dữ liệu, nhưng predicate **sửa state bên ngoài** và có nhiều vấn đề:
+In a single **sequential** pass this may seem to work, yet the predicate **mutates external state** and has several bugs:
 
-- `parallelStream` với `HashSet` không thread-safe: race/lost update/corruption.
-- `ConcurrentHashMap.newKeySet()` chống race mức cấu trúc nhưng “bản nào thắng” với cùng ID có thể phụ thuộc scheduling; nếu nội dung khác nhau thì dữ liệu sẽ sai.
-- Callback có thể bị tối ưu, bỏ qua hoặc kết thúc sớm tùy terminal operation.
-- `seen` không tồn tại sau restart, không giúp dedup qua checkpoint/replay.
-- Nếu input có cùng ID nhưng nội dung khác, việc chỉ dùng `seen.add` **im lặng bỏ mâu thuẫn**.
+- `parallelStream` with `HashSet` is not thread-safe: races, lost updates, and corruption.
+- `ConcurrentHashMap.newKeySet()` prevents structural races, yet "which copy wins" for duplicate IDs depends on scheduling; differing payloads corrupt results.
+- Callbacks may be optimized, skipped, or short-circuited depending on the terminal operation.
+- `seen` disappears on restart and cannot deduplicate across checkpoints/replays.
+- If two inputs share an ID yet differ in payload, `seen.add` **silently ignores the conflict**.
 
-### 9.1. Collector tạo map theo event ID
+### 9.1. Collector Building an Event-ID Map
 
-Khi nguồn là một batch nhỏ và có identity ổn định:
+For a bounded batch with stable identities:
 
 ```java
 Map<String, Event> uniqueById = normalized.stream()
@@ -463,21 +463,21 @@ Map<String, Event> uniqueById = normalized.stream()
     ));
 ```
 
-Điểm tốt:
+Strengths:
 
-- State của phép gom nằm trong **collector**, không bị điều khiển qua predicate `filter`.
-- Quy tắc trùng ID rõ ràng: cùng nội dung thì giữ một, mâu thuẫn thì lỗi.
-- Có thể so với baseline tuần tự và dùng result ở bước tiếp theo.
+- Accumulation state lives inside **the collector**, not hidden in a `filter` predicate.
+- Duplicate-ID policy is explicit: keep identical duplicates, fail on conflicting payloads.
+- Matches a sequential baseline and hands a clean map to downstream steps.
 
-**Giới hạn:** collector này chỉ dedup trong batch/JVM đang xử lý; không tự có persistence, exactly-once hoặc giữ state xuyên chunk. Với dữ liệu lớn, có thể phải dùng durable dedup state, phân vùng theo ID hoặc transaction trong sink.
+**Limitation:** this collector deduplicates only within the current in-JVM batch; it provides no persistence, exactly-once guarantee, or cross-chunk state. Large datasets require durable deduplication state, ID partitioning, or sink transactions.
 
-### 9.2. Không nhầm event ID với khóa nghiệp vụ
+### 9.2. Do Not Confuse Event ID with Business Key
 
-`orderId=O-9` có thể có một sự kiện `OrderCreated` và một `OrderCorrected` hợp lệ. Không được dedup cả hai chỉ vì chung orderId. Nếu một event xuất hiện lại vì broker redelivery, dedup theo **eventId/revision/source identity** của hợp đồng, không theo `category` hay `orderId` đơn lẻ.
+`orderId = O-9` can legitimately have both an `OrderCreated` event and an `OrderCorrected` event. Never deduplicate both together solely because they share `orderId`. Under broker redelivery, deduplicate by contractual **eventId/revision/source identity**, not by `category` or `orderId` alone.
 
-## 10. Gom nhóm và tổng hợp bằng collector đúng
+## 10. Grouping and Aggregating with the Right Collector
 
-Sau khi đã dedup các event hợp lệ, một phép `SUM/COUNT` theo `(currency,category)` có thể dùng collector với state/merge hợp lệ:
+Once valid events are deduplicated, `SUM/COUNT` by `(currency, category)` can use a collector with valid state and merge logic:
 
 ```java
 record GroupKey(String currency, String category) {}
@@ -497,48 +497,48 @@ Map<GroupKey, Stats> totals = uniqueEvents.stream()
     ));
 ```
 
-Ở đây `Stats::plus` mô tả phép merge state, không gọi database hay sửa object bên ngoài. `Math.addExact` phát hiện overflow của `long` thay vì silent wrap.
+Here `Stats::plus` expresses pure state merging rather than calling databases or mutating external objects. `Math.addExact` catches `long` overflow instead of wrapping silently.
 
-### 10.1. Điều kiện đúng của combiner/reducer
+### 10.1. Requirements for Combiners/Reducers
 
-Với parallel collector/reduce, phép kết hợp nên thỏa các tính chất cần thiết:
+In parallel collectors/reductions, the combining rule must satisfy:
 
-- **Associative** theo phạm vi số và logic đã chọn (ví dụ cộng số nguyên khi không overflow).
-- **Identity** đúng (COUNT/SUM có identity zero).
-- **Không phụ thuộc thứ tự áp dụng** nếu kết quả yêu cầu độc lập scheduling; nếu phép toán không giao hoán, cần xem encounter order và collector contract.
-- Không sửa state thuộc về một accumulator khác ngoài hợp đồng.
-- Không dùng API ngoài trong accumulator để tạo irreversible effects.
+- **Associativity** over the numeric range and logic chosen (e.g., non-overflowing integer addition).
+- **Valid identity** (zero for COUNT/SUM).
+- **Order independence** when results must be schedule-independent; if non-commutative, check encounter order and collector contracts.
+- No mutation of another accumulator's state outside contract.
+- No external API calls inside accumulators producing irreversible side effects.
 
-### 10.2. AVG không phải trung bình của các AVG cục bộ
+### 10.2. AVG Is Not the Average of Local AVGs
 
-Nếu nhóm A có `sum=100,count=2` và B có `sum=900,count=9`:
+If group A has `sum=100, count=2` and B has `sum=900, count=9`:
 
 ```text
-AVG đúng = (100 + 900) / (2 + 9) = 1000/11
+Correct AVG = (100 + 900) / (2 + 9) = 1000/11
 ```
 
-Không lấy `(50 + 100)/2 = 75`. Khi kết hợp partial aggregate từ nhiều Stream/chunk/worker, giữ cặp `(sum,count)` và chỉ chia khi xuất final.
+Never take `(50 + 100) / 2 = 75`. When combining partial aggregates across Streams, chunks, or workers, propagate `(sum, count)` and divide only at final output.
 
-### 10.3. Distinct, top-k và median có state riêng
+### 10.3. Distinct, Top-K, and Median Require Dedicated State
 
-`COUNT(DISTINCT)` không thể lấy tổng distinct count của các partition có overlap. `median`/quantile cần sort hoặc sketch có phép merge phù hợp. `top-k` cần comparator/tie-break và candidate set đủ. Không tùy tiện dùng một mutable global list trong `peek` rồi cho rằng dữ liệu đã được gom đúng.
+`COUNT(DISTINCT)` cannot sum partition distinct counts when partitions overlap. `median`/quantiles need sorting or mergeable sketches. `top-k` needs a comparator/tie-breaker and adequate candidate sets. Never dump items into a mutable global list inside `peek` and assume aggregation is sound.
 
-## 11. Java 17 runnable: normalize, dedup và SUM/COUNT không sửa nguồn
+## 11. Runnable Java 17 Example: Normalize, Deduplicate, and SUM/COUNT Without Mutating the Source
 
-Ví dụ này minh họa một batch hữu hạn trong một JVM. Dữ liệu có tám dòng đầu vào:
+This example models a finite single-JVM batch with eight input rows:
 
-- Sáu sự kiện doanh thu hợp lệ có ID riêng, trong đó `CORRECTION` mang delta âm được giả định đã xác minh upstream.
-- Một heartbeat cần lọc khỏi báo cáo.
-- Một lần gửi lại `E-03` có ID và payload giống hệt sự kiện đã xử lý.
+- Six valid revenue events with distinct IDs, including a `CORRECTION` carrying a negative delta assumed verified upstream.
+- One heartbeat to exclude from the report.
+- One redelivery of `E-03` with identical ID and payload.
 
-Hợp đồng:
+Contract:
 
-1. Không sửa `List<RawEvent>` hoặc bất kỳ `RawEvent` nào.
-2. Normalize category/currency bằng `Locale.ROOT`, tạo `Event` immutable.
-3. Heartbeat bị lọc theo loại event đã khai báo, không phải bị bỏ do exception.
-4. Trùng `eventId` với payload canonical bằng nhau chỉ được tính một lần; trùng ID nhưng khác payload thì STOP.
-5. `SUM/COUNT` theo `(currency,category)` dùng `long` và `Math.addExact`, không cộng hai currency khác nhau.
-6. Kết quả được đóng băng bằng `Map.copyOf`; trong demo không có database, broker hoặc commit thực.
+1. Never mutate `List<RawEvent>` or any `RawEvent`.
+2. Normalize `category`/`currency` with `Locale.ROOT`, creating immutable `Event` records.
+3. Exclude heartbeats by declared event kind rather than dropping via exception swallowing.
+4. Duplicate `eventId` with identical canonical payload counts once; duplicate ID with conflicting payload causes STOP.
+5. `SUM/COUNT` per `(currency, category)` uses `long` and `Math.addExact`, never mixing currencies.
+6. Outputs are frozen with `Map.copyOf`; no database, broker, or physical commit exists in the demo.
 
 ```java
 import java.util.ArrayList;
@@ -626,14 +626,14 @@ public class NonInterferingStreamDemo {
     }
 
     static Report process(List<RawEvent> raw) {
-        // Stage 1: thuần hàm; không sửa raw/source.
+        // Stage 1: pure functions; never mutates raw/source.
         List<Event> normalized = raw.stream()
                 .filter(e -> e != null
                         && !"HEARTBEAT".equalsIgnoreCase(e.kind()))
                 .map(NonInterferingStreamDemo::validateAndNormalize)
                 .toList();
 
-        // Stage 2: collector sở hữu map theo event identity.
+        // Stage 2: collector owns map keyed by event identity.
         Map<String, Event> uniqueById = normalized.stream()
                 .collect(Collectors.toMap(
                         Event::eventId,
@@ -649,7 +649,7 @@ public class NonInterferingStreamDemo {
                         LinkedHashMap::new
                 ));
 
-        // Stage 3: partial accumulator do collector quản lý.
+        // Stage 3: partial accumulator managed by collector.
         Map<GroupKey, Stats> totals = uniqueById.values().stream()
                 .collect(Collectors.toMap(
                         e -> new GroupKey(e.currency(), e.category()),
@@ -692,8 +692,8 @@ public class NonInterferingStreamDemo {
                         "book", 200L)
         );
 
-        // Shallow copy là đủ vì RawEvent record chỉ chứa
-        // field primitive và String bất biến.
+        // Shallow copy suffices since RawEvent holds only
+        // primitive fields and immutable Strings.
         List<RawEvent> before = List.copyOf(source);
         Report report = process(source);
 
@@ -731,7 +731,7 @@ public class NonInterferingStreamDemo {
                         + " count=" + stats.count()
                         + " cents=" + stats.sumCents()));
 
-        // Demo còn có thể tạo bản sao mutable ĐỘC LẬP:
+        // Demo can also create an INDEPENDENT mutable copy:
         List<RawEvent> independentCopy =
                 new ArrayList<>(source);
         independentCopy.removeIf(e ->
@@ -743,7 +743,7 @@ public class NonInterferingStreamDemo {
 }
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 sourceUnchanged=true
@@ -759,47 +759,47 @@ independentCopySize=7
 originalSize=8
 ```
 
-Tổng `700 + 2500 + 1400 = 4600` cent. `RawEvent` đầu vào không bị mutate; `map` tạo `Event` mới và `toList` tạo kết quả không sửa được ở Java 17. `Collectors.toMap` cung cấp state nội bộ để nhận diện duplicate và nhóm, nhưng chương trình **không dựa vào `peek` hay counter bên ngoài** để tính doanh thu.
+Total `700 + 2500 + 1400 = 4600` cents. Input `RawEvent` items are never mutated; `map` produces new `Event` instances and `toList` creates an unmodifiable result in Java 17. `Collectors.toMap` supplies internal collector state to deduplicate and group, so the program **never relies on `peek` or external counters** to compute revenue.
 
-### 11.1. Vì sao code này không có hidden side effects?
+### 11.1. Why Has This Code No Hidden Side Effects?
 
-- `filter` chỉ quyết định heartbeat có thuộc luồng sale/correction không; không xóa record khỏi `source`.
-- `validateAndNormalize` kiểm tra đầu vào và **trả record mới**, không sửa raw.
-- Dedup logic nằm trong merge function của collector, trả một trong hai giá trị hoặc ném exception nếu dữ liệu mâu thuẫn.
-- `Stats::plus` trả một value mới; không ghi global map hoặc database.
-- `Report` giữ immutable map theo các `record` bất biến; consumer không thể thay số tổng qua map API.
-- `main` chỉ in **sau khi terminal đã hoàn tất**, không sử dụng `peek` để xuất bản.
+- `filter` only checks whether heartbeats belong in the sale/correction stream; it never deletes from `source`.
+- `validateAndNormalize` validates input and **returns a new record**, leaving raw intact.
+- Deduplication lives in the collector merge function, returning one of two values or throwing on conflict.
+- `Stats::plus` returns a new value without writing to a global map or database.
+- `Report` holds an immutable map of immutable `record`s; consumers cannot alter totals via the map API.
+- `main` prints **only after terminal completion**, never publishing from `peek`.
 
-### 11.2. Giới hạn của demo
+### 11.2. Demo Limitations
 
-1. Đây là **batch trong một JVM**, không có Kafka/source offset, checkpoint, transaction, distributed shuffle hoặc công bố thật.
-2. Dedup chỉ diễn ra trong lần gọi `process`; nếu crash/restart rồi replay, phải dùng durable dedup state hoặc idempotent sink.
-3. Nếu input rất lớn, materialize toàn bộ `normalized` trong RAM không tối ưu; có thể chunk hoặc tạo collector tổng hợp có trách nhiệm rõ ràng.
-4. Event correction âm được coi là delta hợp lệ đã được xác minh upstream; production cần revision, link tới fact cũ và policy retraction.
-5. ID và category được giả định tuân chuẩn đã quy định. Cùng ID nhưng payload canonical khác sẽ STOP; cần sửa nguồn hoặc mô hình hóa revision đúng.
-6. `Math.addExact` phát hiện overflow; nếu phạm vi tiền vượt `long`, cần `BigInteger/BigDecimal` hoặc mô hình số thích hợp theo contract.
-7. `Map.copyOf` bảo vệ map structure, không tự clone sâu đối tượng mutable; ví dụ an toàn vì key/value là record bất biến.
-8. Một Stream không tự tạo **exactly-once effect** ở external sink; không gắn output “FINAL” trước khi kiểm chứng source completeness và commit.
-9. Mã dùng `toList` của Java 17 (không sửa được), khác `Collectors.toList` vốn không cam kết loại list hay tính mutable.
-10. Không đo throughput/heap/GC; correctness output không chứng minh collector này tối ưu performance trên dữ liệu production.
+1. This is a **single-JVM batch**, without Kafka/source offsets, checkpoints, transactions, distributed shuffles, or real publication.
+2. Deduplication applies only within one `process` call; crash/restart replay requires durable deduplication state or idempotent sinks.
+3. On huge inputs, materializing all of `normalized` in RAM is suboptimal; chunk inputs or use an explicitly scoped aggregating collector.
+4. Negative `CORRECTION` events are assumed upstream-verified deltas; production needs revisions, links to prior facts, and retraction policies.
+5. IDs and categories are assumed well-formed per contract. Conflicting payloads for the same ID trigger STOP; fix the source or model revisions explicitly.
+6. `Math.addExact` catches overflow; if totals exceed `long`, switch to `BigInteger`/`BigDecimal` or a contract-appropriate numeric model.
+7. `Map.copyOf` freezes map structure rather than deep-cloning mutable elements; this demo is safe because keys/values are immutable records.
+8. A Stream never creates **exactly-once effects** at external sinks; never mark outputs `"FINAL"` before verifying source completeness and commits.
+9. The code uses Java 17's unmodifiable `toList`, unlike `Collectors.toList` which makes no list-type or mutability guarantee.
+10. Throughput, heap, and GC are unmeasured; output correctness does not prove this collector layout is optimal for production scale.
 
-## 12. Phân biệt `map`, `peek`, `forEach` và một bước xử lý có tên
+## 12. Comparing `map`, `peek`, `forEach`, and Explicit Named Steps
 
-| Cách viết | Ngữ nghĩa chính | Có phù hợp với effect nghiệp vụ bắt buộc? |
+| Construct | Primary semantics | Appropriate for mandatory business effects? |
 |---|---|---|
-| `map(x -> f(x))` | Chuyển mỗi input thành output được downstream dùng | **Phù hợp để tạo value**, không nên giấu ghi DB |
-| `filter(x -> p(x))` | Chọn input theo predicate | Predicate cần stateless/non-interfering |
-| `peek(x -> debug(x))` | Quan sát phần tử khi traversal cần | **Không** |
-| `forEach(x -> action(x))` | Terminal chủ đích thực hiện action | Chỉ phù hợp khi action có giao thức an toàn theo yêu cầu |
-| `collect(collector)` | Tích lũy theo hợp đồng collector | Phù hợp với mutable state do collector quản lý |
-| `reduce(identity, accumulator)` | Kết hợp theo phép toán được mô tả | Cần identity và tính kết hợp phù hợp |
-| Vòng `for` rõ ràng | Kiểm soát từng bước/điểm lỗi | Có thể phù hợp hơn khi xử lý I/O/transaction/phức tạp |
+| `map(x -> f(x))` | Converts each input to an output used downstream | **Appropriate for creating values**, not hiding DB writes |
+| `filter(x -> p(x))` | Selects inputs matching predicate | Predicate must be stateless/non-interfering |
+| `peek(x -> debug(x))` | Observes elements when traversal occurs | **No** |
+| `forEach(x -> action(x))` | Terminal expressly intended to run actions | Only when actions obey safety protocols |
+| `collect(collector)` | Accumulates per collector contract | Suitable for collector-managed mutable state |
+| `reduce(identity, accumulator)` | Combines via defined operator | Requires valid identity and associativity |
+| Explicit `for` loop | Full control over steps and failure points | Often clearer for I/O, transactions, and complex error flows |
 
-Không cần “dùng Stream bằng mọi giá”. Nếu nhiệm vụ là poll broker, gọi database, nhận ACK, flush từng batch và xử lý backpressure, một vòng lặp hoặc pipeline state machine rõ ràng có thể dễ đúng hơn việc ghép một chuỗi `peek`.
+There is no rule saying "all data processing must use Streams". When polling brokers, calling databases, ACKing, flushing batches, and managing backpressure, an explicit loop or state machine is often far easier to get right than chaining `peek` calls.
 
-### 12.1. Debug bằng `peek` khi nào được?
+### 12.1. When Is Debugging with `peek` Fine?
 
-Trong môi trường thử nghiệm:
+In test/dev environments:
 
 ```java
 List<String> cleaned = input.stream()
@@ -809,17 +809,17 @@ List<String> cleaned = input.stream()
         .toList();
 ```
 
-Khi dùng debug:
+When debugging with `peek`:
 
-- Không tính `peek` là bằng chứng mọi record đã đi qua.
-- Không ghi raw payload chứa PII/secret.
-- Không dựa vào thứ tự log nếu dùng parallel.
-- Không để debug log thay business audit/metrics commit.
-- Nếu logging có side effect không mong muốn, có thể tắt hoặc đổi công cụ quan sát mà **không làm đổi kết quả**.
+- Never treat `peek` as proof that every record passed through.
+- Never log raw payloads containing PII/secrets.
+- Never rely on log ordering in parallel streams.
+- Never replace business audits or committed metrics with debug logs.
+- If logging has side effects, turning it off or swapping observation tools must **never change business results**.
 
-### 12.2. Khi effect là mục đích chính
+### 12.2. When Side Effects Are the Main Goal
 
-Ví dụ gửi từng result đã được dựng:
+For writing prepared outputs:
 
 ```java
 for (ValidatedOutput output : outputs) {
@@ -827,40 +827,40 @@ for (ValidatedOutput output : outputs) {
 }
 ```
 
-Đây là **mã giả minh họa** vì `ValidatedOutput`/`sink` thuộc hệ thực tế. Vòng lặp rõ ràng làm điểm I/O dễ quan sát, nhưng **không tự bảo đảm** các upsert được commit nguyên tử: vẫn cần idempotency, transaction/manifest, xử lý lỗi bất định, source progress và retry đúng hợp đồng.
+This is **illustrative pseudocode** representing real `ValidatedOutput`/`sink` types. An explicit loop makes I/O boundaries visible, yet **does not automatically make multiple upserts atomic**: you still need idempotency, transactions/manifests, indeterminate-error handling, source progress, and contractual retries.
 
-## 13. Side effect nào có thể chấp nhận được?
+## 13. Which Side Effects Are Acceptable?
 
-Đừng hiểu bài này là cấm mọi side effect trong một chương trình Java. Một số tác dụng phụ là mục đích của ứng dụng: gửi response, ghi database, publish snapshot, thu thập telemetry. Vấn đề là **đặt chúng ở vị trí có ngữ nghĩa và bảo đảm phù hợp**.
+Do not misread this lesson as banning all side effects in Java programs. Side effects are the purpose of applications: sending responses, writing databases, publishing snapshots, emitting telemetry. What matters is **placing them at boundaries with the right semantics and guarantees**.
 
-| Tác dụng phụ | Ranh giới nên đặt | Có thể dựa vào `peek`? |
+| Side effect | Where it belongs | Safe to rely on `peek`? |
 |---|---|---|
-| Cộng doanh thu bền vững | Transaction/sink có event ID | Không |
-| Ghi audit đã commit | Cùng transaction hoặc outbox/ledger phù hợp | Không |
-| ACK/commit source offset | Sau durable effect/quarantine/skip | Không |
-| Ghi quarantine/DLQ | Durable sink có identity và replay policy | Không |
-| Đếm số attempt để debug | Logger/metrics tại ranh giới attempt | Không nên phụ thuộc `peek` |
-| Đo độ trễ của stage | Wrapper đo trước/sau operation hoặc instrumentation phù hợp | Không dùng `peek` làm bằng chứng đủ |
-| In kết quả cuối | Sau terminal, khi output đã có | Không cần |
-| Xuất bản snapshot | Sau quality gate và atomic publish | Không |
+| Durable revenue updates | Transactions/sinks keyed by event ID | No |
+| Committed audit logs | Same transaction or outbox/ledger | No |
+| Source offset ACK/commit | After durable effect/quarantine/skip | No |
+| Quarantine/DLQ writes | Durable sink with identity & replay policy | No |
+| Attempt debug counts | Logger/metrics at attempt boundaries | Do not rely on `peek` |
+| Stage latency measurement | Wrappers around operations or instrumentation | Do not use `peek` as proof |
+| Printing final summary | After terminal completes with output ready | Unnecessary |
+| Publishing snapshots | After quality gates and atomic swap | No |
 
-### 13.1. Số lần chạy callback khác số hiệu lực đã commit
+### 13.1. Callback Execution Count Differs from Committed Effect Count
 
 ```text
 Attempt 1:
-  đọc E-17 -> map -> write sink COMMIT
-  mất ACK nguồn
+  read E-17 -> map -> write sink COMMIT
+  source ACK lost
 
 Attempt 2:
-  đọc lại E-17 -> map -> sink nhận thấy E-17 đã commit
-  bỏ qua hiệu lực trùng
+  reread E-17 -> map -> sink sees E-17 already committed
+  skip duplicate effect
 ```
 
-`map` có thể chạy hai lần trong hai lượt xử lý, nhưng doanh thu chỉ được cộng một lần nhờ sink. Nếu ghi vào `peek` bằng `total += amount` rồi tự suy “Stream chạy một lần”, bạn đã bỏ qua fault model của pipeline.
+`map` ran twice across two attempts, yet revenue was added only once thanks to the sink. Putting `total += amount` in `peek` and assuming "Streams run once" ignores the pipeline's fault model.
 
-### 13.2. Metrics cũng cần định nghĩa đúng
+### 13.2. Define Metrics Precisely
 
-Phân biệt:
+Distinguish:
 
 ```text
 read_attempts_total
@@ -870,28 +870,28 @@ sink_retry_attempts_total
 published_result_revisions_total
 ```
 
-`read_attempts_total` có thể tăng khi replay; `committed_unique_event_count` cần lấy từ durable state/ledger nếu dùng làm bằng chứng. Gắn `AtomicLong.incrementAndGet()` trong `peek` không biến metric thành sổ cái transaction.
+`read_attempts_total` climbs on replay; `committed_unique_event_count` must come from durable state/ledgers if treated as authoritative. Calling `AtomicLong.incrementAndGet()` inside `peek` does not turn a metric into a transactional ledger.
 
-## 14. Lỗi và recovery: không ghi nửa output trong `peek`
+## 14. Failures and Recovery: Never Emit Partial Output Inside `peek`
 
-Một thao tác `map` có thể ném `NumberFormatException`, `ArithmeticException` hoặc lỗi hợp đồng. Nếu trước đó `peek` đã ghi 100 row vào database, exception ở row 101 khiến bạn còn 100 side effect nhưng không có final result. Khi job retry từ đầu, những row ấy có thể bị ghi lại.
+A `map` step can throw `NumberFormatException`, `ArithmeticException`, or a contract error. If `peek` already wrote 100 rows to the database, an exception on row 101 leaves 100 dangling side effects with no final result. When the job retries from the beginning, those rows can be written again.
 
-### 14.1. Phân loại lỗi
+### 14.1. Error Classification
 
-| Lỗi | Hành vi thường phù hợp | Tác động tới Stream |
+| Failure | Typical right behavior | Impact on Stream |
 |---|---|---|
-| Heartbeat/control record hợp lệ | Filter/skip theo contract | Predicate thuần hàm |
-| Thiếu event ID/amount | STOP hoặc quarantine bền vững | Không tự coi amount=0 |
-| Source schema version chưa hỗ trợ | STOP pipeline/partition | Không đoán conversion |
-| Trùng ID với cùng payload | Dedup đúng phạm vi | Collector/ledger |
-| Trùng ID khác payload | STOP/conflict | Không im lặng giữ bản đầu |
-| Long overflow khi SUM | STOP hoặc đổi kiểu số có kiểm chứng | `Math.addExact` |
-| DB/network timeout | Retry I/O có giới hạn, idempotent | Không phân loại record hợp lệ thành dữ liệu xấu |
-| Record quá muộn với window | Side output/retraction theo policy | Không bỏ bằng predicate tùy tiện |
+| Valid heartbeat/control record | Filter/skip per contract | Pure predicate |
+| Missing event ID/amount | STOP or durable quarantine | Never default `amount = 0` silently |
+| Unsupported source schema version | STOP pipeline/partition | Never guess conversions |
+| Duplicate ID with identical payload | Scope-appropriate deduplication | Collector/ledger |
+| Duplicate ID with differing payload | STOP/conflict | Never silently keep first |
+| `long` overflow in SUM | STOP or verified wider numeric type | `Math.addExact` |
+| DB/network timeout | Bounded idempotent I/O retry | Never misclassify valid data as bad records |
+| Too-late record for window | Side output/retraction per policy | Never drop casually via predicate |
 
-### 14.2. Khi validation không thể tính toàn bộ một lần
+### 14.2. When Validation Cannot Load Everything at Once
 
-Một stream lớn có thể cần xử lý theo chunk:
+Large streams can run in bounded chunks:
 
 ```text
 Read bounded chunk
@@ -901,12 +901,12 @@ Read bounded chunk
   -> read next chunk
 ```
 
-Nếu chunk lỗi, **không** tự ack offset đến cuối chunk chỉ vì một vài `peek` callback đã chạy. Tùy giao thức, rollback cả chunk hoặc chỉ commit prefix đã hoàn tất với dấu vết chính xác.
+If a chunk fails, **never** ACK offsets up to the chunk end just because some `peek` callbacks fired. Depending on protocol, roll back the whole chunk or commit only an accurately tracked completed prefix.
 
-### 14.3. STOP/SKIP/QUARANTINE không nằm trong exception-swallowing
+### 14.3. STOP/SKIP/QUARANTINE Does Not Belong in Exception-Swallowing
 
 ```java
-// SAI:
+// WRONG:
 stream.map(row -> {
     try {
         return parse(row);
@@ -916,11 +916,11 @@ stream.map(row -> {
 }).filter(Objects::nonNull).toList();
 ```
 
-Đây là cách **lặng lẽ mất record** nếu hợp đồng không cho phép skip. Nên có `ValidationResult` có kiểu rõ ràng hoặc lưu record vào quarantine bền vững **ngoài pipeline pure** theo transaction/progress policy. Không dùng `peek` để “gửi vào DLQ cho đủ” vì callback không có bảo đảm bao phủ mọi record và DLQ không cùng transaction với nguồn.
+This **silently drops records** whenever contracts forbid silent skips. Return a typed `ValidationResult` or persist invalid records to durable quarantine **outside the pure pipeline** under transaction/progress policies. Never rely on `peek` to "deliver everything to the DLQ", because callbacks lack full coverage guarantees and DLQ writes do not share a transaction with the source.
 
-## 15. Batch hữu hạn: tránh sửa nguồn và giữ ranh giới unit
+## 15. Finite Batches: Avoid Mutating Sources and Preserve Work-Unit Boundaries
 
-Trong batch, nguồn có thể là file snapshot, partition hoặc danh sách object đã đọc:
+In batch jobs, the source may be a file snapshot, partition, or materialized object list:
 
 ```text
 Read immutable source snapshot
@@ -930,16 +930,16 @@ Read immutable source snapshot
   -> commit work unit output
 ```
 
-Nếu một unit đã commit nhưng worker retry:
+If a unit already committed yet the worker retries:
 
-- Log các attempt có thể tăng hai lần.
-- Tập `List<RawEvent>` được đọc lại; pure normalization cho cùng output khi logic/reference version đã chốt.
-- Manifest chỉ nhận một committed attempt cho unit.
-- Final result gộp mỗi unit đúng một lần.
+- Attempt logs may increment twice.
+- `List<RawEvent>` is reread; pure normalization reproduces the same output under pinned logic/reference versions.
+- The manifest accepts only one committed attempt per unit.
+- Final output merges each unit exactly once.
 
-### 15.1. Không sort trực tiếp shared source khi downstream khác đang đọc
+### 15.1. Do Not Sort a Shared Source Directly While Downstream Reads It
 
-`Collections.sort(source)` thay đổi cấu trúc thứ tự của một list đang được các stage khác dùng. Nếu cần sort:
+`Collections.sort(source)` mutates the element order of a list shared by other stages. When sorting is needed:
 
 ```java
 List<Sale> sorted = source.stream()
@@ -947,17 +947,17 @@ List<Sale> sorted = source.stream()
         .toList();
 ```
 
-`sorted` có chi phí state/bộ nhớ và độ phức tạp riêng, nhưng không sửa `source`. Nếu cần sort in-place để giảm memory, thực hiện **như một bước độc lập** với quyền sở hữu riêng, trước khi tạo Stream và không có reader song song.
+`sorted` incurs state/memory cost yet leaves `source` untouched. If in-place sorting is needed to save memory, do it **as a standalone step** under exclusive ownership before creating Streams, with no concurrent readers.
 
-### 15.2. Snapshot và replay
+### 15.2. Snapshots and Replay
 
-Pure lambda chỉ tái lập cùng output nếu input và reference data được cố định. Nếu `map` gọi dịch vụ tỷ giá hiện tại, ngày sau replay có thể có tổng khác. Dùng `referenceVersion`, source snapshot, logic version và event time đúng hợp đồng.
+Pure lambdas reproduce identical outputs only when inputs and reference data are pinned. Calling a live FX-rate API inside `map` can yield different totals tomorrow on replay. Pin `referenceVersion`, source snapshots, logic versions, and event times per contract.
 
-## 16. Streaming: Stream API khác hệ xử lý luồng sự kiện liên tục
+## 16. Streaming: The Stream API Differs from Continuous Event-Stream Processing
 
-`java.util.stream.Stream` là abstraction duyệt và biến đổi sequence phần tử; nó **không tự cung cấp** broker offsets, watermark, checkpoint, keyed state, backpressure, exactly-once hoặc distributed shuffle. Một Stream có thể được xây từ nguồn vô hạn, nhưng API Java Stream không tự vận hành như một runtime stream processing phân tán.
+`java.util.stream.Stream` is an abstraction for traversing and transforming sequences; it **does not supply** broker offsets, watermarks, checkpoints, keyed state, backpressure, exactly-once semantics, or distributed shuffles. You can build a Stream over an infinite supplier, yet the Java Stream API does not operate as a distributed stream-processing runtime.
 
-Với streaming engine, các nguyên tắc non-interference/stateless vẫn hữu ích cho phần **transform record**:
+Inside streaming engines, non-interference and statelessness still guide **per-record transforms**:
 
 ```text
 Kafka/Flink-style source
@@ -966,37 +966,37 @@ Kafka/Flink-style source
  -> checkpoint + sink protocol
 ```
 
-### 16.1. Window state là state có hợp đồng, không phải `peek` hack
+### 16.1. Window State Is Contractual State, Not a `peek` Hack
 
-Một keyed window cần sum/count, timer, watermark và allowed lateness. Không tạo một `HashMap` global rồi cập nhật trong `peek` của một Java Stream và coi đó là keyed state có checkpoint. Khi crash:
+A keyed window needs sums/counts, timers, watermarks, and allowed lateness. Never create a global `HashMap`, mutate it inside `peek`, and treat it as checkpointed keyed state. On crash:
 
-- Java Map trong RAM có thể mất.
-- Source được replay làm callback chạy lại.
-- Window state/timers cần khôi phục cùng source positions.
-- Late events có thể tạo revision mới theo hợp đồng.
+- In-memory Java maps vanish.
+- Replayed sources re-invoke callbacks.
+- Window state and timers must restore consistently with source positions.
+- Late events can produce new revisions per policy.
 
-### 16.2. Không đặt “một event = một lần gọi lambda” làm giả định
+### 16.2. Never Assume "One Event = One Lambda Call"
 
-Giữa broker delivery, mapper retry, watermark trigger và window publication, một event có thể tạo nhiều lần xử lý hoặc nhiều revision output; số lần gọi callback không thể dùng để quyết định business effect. Khóa output theo `(groupKey,windowStart,windowEnd,logicVersion)` và revision cần được quản lý ở sink/state.
+Between broker redeliveries, mapper retries, watermark triggers, and window emissions, an event can trigger multiple evaluations or output revisions; callback counts cannot govern business effects. Output keys `(groupKey, windowStart, windowEnd, logicVersion)` and revisions belong in state/sink management.
 
-### 16.3. Backpressure không có trong `peek`
+### 16.3. Backpressure Does Not Live in `peek`
 
-Nếu sink chậm hơn nguồn, việc `peek(e -> sendAsync(e))` tạo một `Future`/request cho mỗi event có thể dẫn tới **in-flight không giới hạn**. Hệ thống cần giới hạn số record và byte outstanding, pause/poll có kiểm soát, timeout, retry budget và durable queue khi cần. Stream callback không thay thế một cơ chế backpressure end-to-end.
+If the sink is slower than the source, calling `peek(e -> sendAsync(e))` creates unbounded `Future`s/requests. Pipelines need explicit caps on in-flight records and bytes, controlled pause/poll, timeouts, retry budgets, and durable buffering when needed. Stream callbacks cannot substitute for end-to-end backpressure.
 
-## 17. Parallel Stream: quan hệ với thứ tự và state
+## 17. Parallel Streams: Interaction with Ordering and State
 
-`parallelStream()` chia công việc thành nhiều tác vụ. Một số collector có thể làm tốt trên dữ liệu lớn CPU-bound, nhưng việc dựa vào side effect dễ lộ lỗi.
+`parallelStream()` splits work across tasks. Certain collectors perform well on large CPU-bound workloads, yet side-effect dependencies fail quickly.
 
-### 17.1. Shared mutable accumulator
+### 17.1. Shared Mutable Accumulators
 
 ```java
 long[] total = {0L};
 events.parallelStream().forEach(e -> {
-    total[0] += e.amountCents(); // SAI: data race.
+    total[0] += e.amountCents(); // WRONG: data race.
 });
 ```
 
-Không giải quyết bằng cách thêm `synchronized` vô điều kiện: lock có thể làm pipeline gần như tuần tự và vẫn không xử lý replay/external commit. Với SUM:
+Do not patch this by adding coarse `synchronized` blocks: locking can serialize the pipeline while still failing on replay/external commits. For `SUM`:
 
 ```java
 long total = events.parallelStream()
@@ -1004,23 +1004,23 @@ long total = events.parallelStream()
         .reduce(0L, Math::addExact);
 ```
 
-Giới hạn: nếu tổng vượt phạm vi `long`, `Math.addExact` sẽ báo lỗi; thứ tự merge có thể khác nhưng khi không overflow thì cộng số nguyên cho kết quả như nhau. Nếu dùng `double`, rounding phụ thuộc thứ tự và phải có error budget/precision contract.
+Caveat: `Math.addExact` fails on overflow; merge order may vary, yet non-overflowing integer addition produces identical results. For `double`, rounding depends on merge order, requiring an explicit error budget and precision contract.
 
-### 17.2. Thứ tự in log không phải thứ tự input
+### 17.2. Log Print Order Is Not Input Order
 
-`forEach` của parallel Stream không bảo đảm encounter order. `forEachOrdered` cung cấp ràng buộc encounter order khi nguồn có thứ tự nhưng có thể giảm performance. **Không dùng thứ tự log** để suy thứ tự commit transaction hoặc event time toàn cụm.
+`parallelStream().forEach` does not preserve encounter order. `forEachOrdered` enforces encounter order on ordered sources at a possible performance cost. **Never infer** transaction commit order or cluster-wide event time from log output order.
 
-### 17.3. Collector và tính an toàn khi parallel
+### 17.3. Collectors and Parallel Safety
 
-`Collectors.toMap` tạo các map accumulator riêng rồi merge theo hợp đồng khi chạy parallel; không cần chia sẻ một `HashMap` bên ngoài lambda. Nếu dùng `toConcurrentMap` hay `groupingByConcurrent`, phải hiểu semantics về ordering, combiner và thread-safety của collector/result, không tự suy rằng thứ tự đầu vào được giữ.
+`Collectors.toMap` creates isolated map accumulators per task and merges per contract in parallel; never share one external `HashMap` across lambdas. When using `toConcurrentMap` or `groupingByConcurrent`, understand their ordering, combiner, and thread-safety semantics instead of assuming input order stays intact.
 
-### 17.4. Callback có thể chạy trên thread khác
+### 17.4. Callbacks May Run on Different Threads
 
-Một logger/tracer gắn context theo `ThreadLocal` ở thread gọi có thể không tự truyền context sang worker của parallel Stream. Nếu cần trace propagation, xử lý theo instrumentation/context model phù hợp; không giả định mọi lambda chạy trên cùng thread.
+A logger/tracer storing context in `ThreadLocal` on the caller thread may not automatically propagate context to parallel worker pools. Handle trace propagation through explicit instrumentation/context passing rather than assuming same-thread execution.
 
-## 18. Xử lý phân tán: pure transform và shuffle không thay commit protocol
+## 18. Distributed Processing: Pure Transforms and Shuffles Do Not Replace Commit Protocols
 
-Java Stream thường chạy trong một JVM; một hệ phân tán cần nhiều process/partition, serialization và shuffle để group/join theo key.
+Java Streams normally run inside one JVM; distributed pipelines span multiple processes/partitions, serialization, and key-based shuffles.
 
 ```mermaid
 flowchart LR
@@ -1033,43 +1033,43 @@ flowchart LR
     V --> C[Commit + publish]
 ```
 
-Những quy tắc từ bài vẫn áp dụng:
+The same principles hold:
 
-- Một stage transform **không tự mutate source snapshot**.
-- Hash key/normalization phải nhất quán giữa worker.
-- Không sử dụng side effect trong `peek` làm marker đã shuffle/commit.
-- Mapper retry có thể gửi lại partial; reducer phải chỉ nhận **committed attempt** hoặc dedup đúng source identity.
-- Với join fanout, số output row có thể lớn hơn số input event, không dùng `peek` counter để suy cardinality thật.
-- Khi tăng/giảm worker, cần quản lý keyed state, timer, checkpoint và ownership/fencing nếu có.
+- Transform stages **must not mutate source snapshots**.
+- Key hashing and normalization must agree across workers.
+- Never use `peek` side effects as shuffle/commit markers.
+- Mapper retries can emit duplicate partials; reducers must accept only **committed attempts** or deduplicate by source identity.
+- Join fan-out can emit more rows than source events; never trust a `peek` counter for true cardinality.
+- Scaling workers in/out requires managing keyed state, timers, checkpoints, and ownership/fencing.
 
-Một parallel Stream trong một JVM **không phải** hệ phân tán. Không lấy benchmark `parallelStream` để kết luận về chi phí cross-node network, spill hoặc source replay trong cụm.
+A `parallelStream` inside one JVM **is not** a distributed system. Never extrapolate `parallelStream` benchmarks to cluster-wide network shuffles, disk spills, or source replays.
 
-## 19. Khi nào nên dùng một vòng lặp rõ ràng hơn Stream?
+## 19. When Is an Explicit Loop Clearer Than a Stream?
 
-Stream rất hợp với:
+Streams excel at:
 
-- Chuyển một collection/snapshot thành result mới.
-- Lọc và chuẩn hóa theo hàm đơn giản.
-- Tính `SUM/COUNT/MIN/MAX` hoặc nhóm bằng collector đúng.
-- Chọn/sort dữ liệu theo comparator.
-- Viết code pure transform dễ test.
+- Transforming one collection/snapshot into a new result.
+- Filtering and normalizing with straightforward functions.
+- Computing `SUM/COUNT/MIN/MAX` or grouping via proper collectors.
+- Selecting/sorting by comparators.
+- Writing easy-to-test pure transformations.
 
-Vòng lặp/state machine thường rõ hơn khi:
+Loops or state machines are often clearer when:
 
-- Cần poll broker và ACK theo transaction.
-- Xử lý lỗi STOP/SKIP/QUARANTINE từng record với durable marker.
-- Có backpressure, retry timeout, circuit breaker và bounded inflight.
-- Phải commit prefix liên tiếp của source offsets.
-- Có nhiều sink với giao thức outbox/inbox.
-- Cần quản lý lock, lease, fencing hoặc checkpoint.
+- Polling brokers and ACKing transactionally.
+- Handling per-record `STOP/SKIP/QUARANTINE` errors with durable markers.
+- Enforcing backpressure, retry timeouts, circuit breakers, and bounded in-flight work.
+- Committing contiguous prefixes of source offsets.
+- Writing multiple sinks with outbox/inbox protocols.
+- Managing locks, leases, fencing, or checkpoints.
 
-Không có yêu cầu “mọi xử lý dữ liệu phải bằng Stream”. **Chọn công cụ theo ranh giới ngữ nghĩa** thay vì tạo một pipeline dài có nhiều `peek` để giấu tất cả thao tác bên ngoài.
+Nothing forces every data task into a Stream. **Pick the tool matching semantic boundaries** rather than disguising external orchestration inside long chains of `peek`.
 
-## 20. Kiểm thử non-interference và tác dụng phụ
+## 20. Testing Non-Interference and Side Effects
 
-### 20.1. Kiểm tra source không đổi
+### 20.1. Verify the Source Remains Unchanged
 
-Với một danh sách chứa immutable record:
+On a list of immutable records:
 
 ```java
 List<RawEvent> before = List.copyOf(source);
@@ -1079,137 +1079,137 @@ if (!source.equals(before)) {
 }
 ```
 
-Với mutable object, `List.copyOf` chỉ là **shallow copy**, không bảo vệ các field bên trong. Khi cần test sâu, có thể tạo immutable DTO/snapshot hoặc so các field quan trọng trước/sau.
+For mutable elements, `List.copyOf` is only a **shallow copy** and does not protect nested fields. For deep verification, snapshot immutable DTOs or compare key fields before and after.
 
-### 20.2. Kiểm tra đúng kết quả khi thứ tự thay đổi
+### 20.2. Verify Results Under Order Changes
 
-Chạy cùng dataset theo:
+Run the same dataset under:
 
-- Thứ tự gốc.
-- Thứ tự đảo hoặc shuffle (nếu nghiệp vụ cho phép độc lập thứ tự).
-- Chia chunk rồi merge partial.
-- `stream()` và `parallelStream()` khi collector hỗ trợ.
+- Original order.
+- Reversed or shuffled order (when business logic is order-independent).
+- Chunked splits merged from partials.
+- `stream()` vs. `parallelStream()` when collectors allow.
 
-Kết quả `SUM/COUNT` cùng key/currency phải tương đương trong phạm vi `long` không overflow. Với phép phụ thuộc thứ tự, như `FIRST/LAST`, phải quy định comparator và tie-break.
+`SUM/COUNT` per key and currency must match within non-overflowing `long` bounds. For order-dependent calculations such as `FIRST/LAST`, enforce defined comparators and tie-breakers.
 
-### 20.3. Kiểm tra duplicate và input conflict
+### 20.3. Test Duplicates and Payload Conflicts
 
-Thêm cùng event ID/payload nhiều lần; dedup phải giữ một business effect. Thêm cùng ID nhưng payload khác; pipeline phải báo conflict hoặc dùng revision/correction policy rõ. Nếu chỉ dùng `Set.add` trong `filter`, test có thể không phát hiện nếu thứ tự và scheduling không đủ đa dạng.
+Repeat identical event IDs/payloads; deduplication must leave one business effect. Repeat the same ID with a different payload; the pipeline must raise a conflict or apply explicit revision/correction rules. Using `Set.add` inside `filter` can hide bugs unless test orderings and schedules vary enough.
 
-### 20.4. Kiểm tra không phụ thuộc `peek`
+### 20.4. Verify Zero Dependency on `peek`
 
-Tắt/debug code trong `peek` và thay terminal `toList` bằng một terminal phù hợp khác, hoặc áp dụng `count` trên nguồn `SIZED`. Business output phải **không thay đổi** chỉ vì debug callback không chạy. Không viết test “peek được gọi đúng N lần” để bảo vệ logic commit.
+Disable debug code in `peek`, swap `toList` for another appropriate terminal, or run `count()` on a `SIZED` source. Business outputs must remain **unchanged** when debug callbacks do not run. Never assert "`peek` ran exactly N times" to validate commit logic.
 
-### 20.5. Kiểm tra hậu quả khi exception xuất hiện muộn
+### 20.5. Test Consequences of Late Exceptions
 
-Tạo record thứ 100 có `amount` sai hoặc làm `Math.addExact` overflow:
+Put a bad `amount` or `Math.addExact` overflow on the 100th record:
 
-- Source không được mutate.
-- Không có side effect đã công bố nửa chừng.
-- Nếu batch commit theo unit, transaction phải rollback hoặc dừng trước publish.
-- Nếu policy quarantine được phép, record phải được lưu bền vững kèm reason/source offset trước khi ACK.
+- Source stays unmutated.
+- Zero half-published external side effects occur.
+- Unit-committed batches roll back or abort prior to publishing.
+- When quarantine is permitted, bad records persist durably with reason codes and source offsets before ACKing.
 
-## 21. Bảng test theo điểm lỗi
+## 21. Fault-Point Test Matrix
 
-| Kịch bản | Lỗi dễ mắc khi lạm dụng `peek` | Điều cần bảo đảm |
+| Scenario | Pitfall when abusing `peek` | What must hold |
 |---|---|---|
-| `stream().peek(write).count()` trên List | `write` có thể không chạy | Không ghi bằng `peek` |
-| `findFirst` trước source lớn | Chỉ vài phần tử được duyệt | Không dùng để audit toàn nguồn |
-| Predicate gọi `seen.add` | Phụ thuộc state/parallel | Dedup trong collector/ledger |
-| `forEach(source::add)` | Sửa nguồn đang duyệt | Collection đích riêng |
-| `peek(s -> s.setCategory(...))` | Mutate object gốc | `map` sang immutable record |
-| `parallelStream` cộng vào `long[]` | Data race | Primitive reduce/collector hợp lệ |
-| `peek` gọi API ngoài | Retry/partial effect | I/O rõ ràng + idempotency |
-| Sink commit rồi mất ACK | Reprocess | Dedup/transaction, không đếm hai lần |
-| Worker retry mapper shuffle | Partial lặp | Attempt marker/fencing |
-| Watermark/window cập nhật | Revision nhiều lần | Không cộng các full-value UPSERT |
-| DLQ async chưa commit | ACK có thể mất event | Durable quarantine trước progress |
-| Metric `processed_total` trong `peek` | Counter có thể thiếu/đếm attempt | Định nghĩa ranh giới đo riêng |
+| `stream().peek(write).count()` on List | `write` may never execute | Never write via `peek` |
+| `findFirst` on large source | Only a few items traversed | Never use to audit full source |
+| Predicate calls `seen.add` | State/parallel race | Deduplicate inside collector/ledger |
+| `forEach(source::add)` | Mutates traversed source | Separate target collection |
+| `peek(s -> s.setCategory(...))` | Mutates source objects | `map` to immutable records |
+| `parallelStream` writing `long[]` | Data race | Valid primitive reduce/collector |
+| `peek` calling external API | Retries/partial effects | Explicit I/O + idempotency |
+| Sink commit followed by lost ACK | Reprocessing | Dedup/transaction avoids double count |
+| Mapper shuffle retry | Repeated partial | Attempt marker/fencing |
+| Watermark/window updates | Multiple revisions | Never sum full-value UPSERT snapshots |
+| Async DLQ uncommitted | ACK loses bad event | Durable quarantine before advancing |
+| `processed_total` metric in `peek` | Misses skips or counts retries | Separate explicit metric boundaries |
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-1. **Dùng `peek` để gọi `save`/`send`/`ack`.** Không có bảo đảm callback chạy đủ hay có transaction.
-2. **Tin rằng `count()` luôn duyệt hết các phần tử.** Nguồn có size đã biết có thể được tối ưu.
-3. **Đổi `peek` sang `map` nhưng giữ side effect không dùng result.** Vẫn không có hợp đồng effect đúng một lần.
-4. **Gọi `source.add/remove/clear` trong lambda của chính source.** Vi phạm non-interference.
-5. **Mutate object/key đang được groupBy/dedup/sort.** Làm identity/hash/comparator không ổn định.
-6. **Dùng `HashSet.add` trong `filter` làm dedup bền vững.** Không có checkpoint; nguy hiểm khi parallel.
-7. **Cho rằng `AtomicInteger` làm predicate phụ thuộc state thành stateless.** Thứ tự/scheduling vẫn làm đổi kết quả.
-8. **Dựa vào số log từ `peek` để đếm record.** Debug log có thể thiếu/lặp.
-9. **Gọi `forEachOrdered` rồi tưởng có exactly-once.** Ordering không bảo đảm durable commit.
-10. **Dùng `parallelStream().forEach` cập nhật shared `HashMap`.** Có thể data race/lost update.
-11. **Tạo Stream rồi dùng lại sau terminal operation.** Stream không được reuse.
-12. **Dùng `findAny` thay `findFirst` khi nghiệp vụ đòi vị trí đầu.** Không bảo toàn encounter order.
-13. **Dùng `unordered()` để nhanh hơn nhưng bỏ hợp đồng thứ tự.** Có thể chọn sai record.
-14. **Coi `Stream.toList` là mutable.** Từ Java 16, result list không cho sửa qua API.
-15. **Coi mọi intermediate Stream operation đều tạo List.** Nhiều bước lazy/fused; chỉ một số cần giữ state/materialize.
-16. **Coi Java Stream tự có backpressure/Kafka checkpoint/watermark.** Đây là runtime protocol riêng.
-17. **Xử lý exception bằng `catch(Exception) -> null` rồi filter.** Có thể mất giao dịch.
-18. **Đếm heartbeat/quarantine là doanh thu 0 mà không theo contract.** Làm sai ngữ nghĩa số liệu.
-19. **Nhầm order ID với event ID trong dedup.** Có thể bỏ correction hợp lệ.
-20. **Tính AVG bằng trung bình các AVG partial.** Không merge đúng sum/count.
-21. **Dùng `double` tính tiền để tối ưu.** Phụ thuộc precision và rounding.
-22. **Không giữ reference/schema version khi replay.** Pure mapper có thể cho output khác vì lookup ngoài đổi.
-23. **Dùng log/debug làm commit proof.** Log có thể xuất hiện trước khi transaction rollback hoặc mất sau commit.
-24. **Tối ưu throughput bằng phát request async trong `peek` không giới hạn.** Gây backlog/OOM.
-25. **Test chỉ với input tuần tự không lỗi.** Không lộ race, replay và short-circuit.
-26. **Coi một callback chạy là bằng chứng record đã publish FINAL.** Cần completeness/quality/commit.
+1. **Calling `save`/`send`/`ack` in `peek`.** No guarantee callbacks run fully or transactionally.
+2. **Believing `count()` always traverses all elements.** Sized sources can optimize traversal away.
+3. **Changing `peek` to `map` while keeping unused side effects.** Still lacks an exactly-once effect contract.
+4. **Calling `source.add/remove/clear` in a lambda over `source`.** Violates non-interference.
+5. **Mutating objects/keys already inside `groupingBy`/dedup/`sorted`.** Corrupts identity, hashes, and comparators.
+6. **Using `HashSet.add` in `filter` as durable deduplication.** No checkpoints; unsafe in parallel.
+7. **Assuming `AtomicInteger` makes a stateful predicate stateless.** Scheduling/order still alters outputs.
+8. **Counting records via `peek` logs.** Debug logs can drop or repeat.
+9. **Assuming `forEachOrdered` gives exactly-once semantics.** Ordering is not durable commit.
+10. **Updating a shared `HashMap` inside `parallelStream().forEach`.** Data races and lost updates.
+11. **Reusing a Stream after a terminal operation.** Streams are single-use.
+12. **Swapping `findFirst` for `findAny` when first position matters.** Loses encounter-order guarantee.
+13. **Adding `unordered()` for speed despite ordering contracts.** Can pick wrong records.
+14. **Assuming `Stream.toList` is mutable.** Since Java 16, it returns an unmodifiable list.
+15. **Assuming every intermediate Stream step allocates a `List`.** Many steps fuse lazily; only stateful ones buffer.
+16. **Expecting Java Streams to supply backpressure, Kafka checkpoints, or watermarks.** Those belong to runtime protocols.
+17. **Handling errors via `catch(Exception) -> null` then filtering.** Silently drops transactions.
+18. **Counting heartbeats/quarantine rows as zero revenue outside contract.** Corrupts business metrics.
+19. **Confusing `orderId` with `eventId` during deduplication.** Drops legitimate corrections.
+20. **Computing AVG by averaging partial AVGs.** Fails to combine sums and counts.
+21. **Using `double` for money as an optimization.** Introduces representation and rounding drift.
+22. **Omitting reference/schema versions on replay.** Pure mappers change output if external lookups shift.
+23. **Treating debug logs as commit proof.** Logs can flush before rollback or disappear after commit.
+24. **Spawning unbounded async requests in `peek` for throughput.** Causes backlog and OOM.
+25. **Testing only sequential happy paths.** Hides races, replays, and short-circuit skips.
+26. **Treating callback execution as proof a record is `FINAL`.** Completeness, quality gates, and commits are separate.
 
-## 23. Bài tập vận dụng
+## 23. Practice Exercises
 
-**Bài 1 — Lazy evaluation.** Tạo Stream có `map` in log nhưng chưa có terminal operation. Điều gì xảy ra? Sau `toList`, tại sao việc có log không nên là điều kiện thành công nghiệp vụ?
+**Exercise 1 — Lazy evaluation.** Create a Stream with a `map` that prints logs, without adding a terminal operation. What happens? After `toList`, why should logs never be a business completion criterion?
 
-**Bài 2 — Non-interference.** Chỉ ra sai ở `list.stream().forEach(list::add)`. Viết hai cách an toàn để tạo list mới hoặc sửa list trước khi tạo Stream.
+**Exercise 2 — Non-interference.** Identify the bug in `list.stream().forEach(list::add)`. Write two safe alternatives: creating a new list or modifying the list prior to opening a Stream.
 
-**Bài 3 — Filter side effect.** Một predicate xóa phần tử rỗng khỏi source ngay trong `filter`. Hãy sửa bằng `removeIf` riêng hoặc `filter(...).toList()` và nêu khác biệt về mutability.
+**Exercise 3 — Filter side effects.** A predicate removes blank elements directly from the source inside `filter`. Fix it using a standalone `removeIf` or `filter(...).toList()`, and explain the mutability difference.
 
-**Bài 4 — Mutate object.** Dùng `peek` để `sale.setCategory("PHONE")`. Tại sao ngay cả khi không thấy `ConcurrentModificationException` vẫn nguy hiểm? Thay bằng immutable record như thế nào?
+**Exercise 4 — Mutating objects.** Using `peek` to call `sale.setCategory("PHONE")`: why is this dangerous even if no `ConcurrentModificationException` occurs? Rewrite using immutable records.
 
-**Bài 5 — `count()` và `peek`.** Trên `List.of(1,2,3)`, viết code tăng `AtomicInteger` trong `peek` rồi gọi `count()`. Có được kỳ vọng counter bằng 3 không? Giải thích tối ưu `SIZED`.
+**Exercise 5 — `count()` and `peek`.** On `List.of(1, 2, 3)`, increment an `AtomicInteger` inside `peek` and call `count()`. Should you expect `counter == 3`? Explain the `SIZED` optimization.
 
-**Bài 6 — `map` có side effect.** Nếu `map` gọi audit API rồi trả nguyên object và terminal chỉ là `count()`, điều gì có thể xảy ra? Đề xuất ranh giới audit đúng.
+**Exercise 6 — Side-effecting `map`.** If `map` invokes an audit API and returns the element unchanged while the terminal is `count()`, what can go wrong? Propose the right audit boundary.
 
-**Bài 7 — Short-circuit.** Với `anyMatch` gặp bản ghi sai ngay từ đầu, có phải `peek`/`map` đã chạy trên mọi bản ghi không? Vì sao không thể dùng nó để validate toàn bộ nguồn?
+**Exercise 7 — Short-circuiting.** When `anyMatch` hits a bad record immediately, did `peek`/`map` run across all records? Why can't it validate the whole source?
 
-**Bài 8 — Thứ tự.** So `findFirst`, `findAny` và `limit` trên ordered/parallel Stream. Khi nào việc thay thế để tối ưu sẽ làm đổi business semantics?
+**Exercise 8 — Ordering.** Compare `findFirst`, `findAny`, and `limit` on ordered/parallel Streams. When does switching for optimization alter business semantics?
 
-**Bài 9 — Statelessness.** `filter(e -> counter.incrementAndGet() <= 100)` trên parallel Stream có trả 100 event đầu theo thứ tự nguồn không? Thay bằng cách nào?
+**Exercise 9 — Statelessness.** Does `filter(e -> counter.incrementAndGet() <= 100)` on a parallel Stream return the first 100 events in source order? How should you rewrite it?
 
-**Bài 10 — Dedup.** Vì sao `filter(e -> seen.add(e.id()))` nguy hiểm khi parallel và khi replay? Viết `Collectors.toMap` để giữ một event theo ID và phát hiện conflict.
+**Exercise 10 — Deduplication.** Why is `filter(e -> seen.add(e.id()))` hazardous in parallel and across replays? Write `Collectors.toMap` to retain one event per ID and detect conflicts.
 
-**Bài 11 — Business key.** Hai event cùng `orderId` nhưng một là correction hợp lệ. Tại sao dedup theo `orderId` sai? Xác định event ID/revision phù hợp.
+**Exercise 11 — Business key.** Two events share `orderId`, one being a valid correction. Why is deduplicating by `orderId` wrong? Identify the proper event ID/revision fields.
 
-**Bài 12 — Collector.** Viết `Collectors.toMap` cho `SUM/COUNT` theo `(currency,category)` với `Math.addExact`. Tại sao merge function không nên gọi database?
+**Exercise 12 — Collector.** Write `Collectors.toMap` for `SUM/COUNT` per `(currency, category)` with `Math.addExact`. Why must the merge function never call a database?
 
-**Bài 13 — AVG.** Hai mapper có `sum=100,count=2` và `sum=900,count=9`. Tính AVG đúng và giải thích tại sao không lấy trung bình hai average.
+**Exercise 13 — AVG.** Two mappers report `sum=100, count=2` and `sum=900, count=9`. Compute the true AVG and explain why averaging the two averages fails.
 
-**Bài 14 — Java demo.** Chạy `NonInterferingStreamDemo` và xác minh `rawRecords=8`, `normalizedRecords=7`, `uniqueEvents=6`, `duplicateAttempts=1`, `totalCents=4600`.
+**Exercise 14 — Java demo.** Run `NonInterferingStreamDemo` and verify `rawRecords=8`, `normalizedRecords=7`, `uniqueEvents=6`, `duplicateAttempts=1`, `totalCents=4600`.
 
-**Bài 15 — Source unchanged.** Thêm assertion rằng source giống snapshot ban đầu. Với source chứa mutable object, tại sao `List.copyOf` chưa đủ để phát hiện field bị sửa?
+**Exercise 15 — Unchanged source.** Add an assertion verifying the source matches its initial snapshot. When elements are mutable objects, why is `List.copyOf` insufficient to catch field mutations?
 
-**Bài 16 — Conflict.** Sửa lần replay `E-03` trong demo thành 400 cent. Exception nào được kỳ vọng? Vì sao không được chọn ngẫu nhiên bản đầu/cuối?
+**Exercise 16 — Conflict.** Change the replayed `E-03` amount in the demo to `400` cents. What exception is expected? Why must you not arbitrarily pick first or last?
 
-**Bài 17 — Parallel aggregation.** Chạy cùng tập events với `parallelStream` cho `SUM` primitive. So kết quả với baseline và nêu điều kiện associative/overflow.
+**Exercise 17 — Parallel aggregation.** Run the same events with `parallelStream` for primitive `SUM`. Compare against the sequential baseline and state the associativity/overflow conditions.
 
-**Bài 18 — forEach.** Giải thích khác biệt giữa `forEach` và `forEachOrdered`, nhưng tại sao cả hai không tạo exactly-once transaction cho HTTP/DB?
+**Exercise 18 — `forEach`.** Explain the difference between `forEach` and `forEachOrdered`, and why neither provides an exactly-once transaction for HTTP/DB calls.
 
-**Bài 19 — Batch commit.** Một job stage 100 result, record thứ 101 parse sai. Nếu 100 record đầu đã được ghi DB trong `peek`, retry sẽ gặp nguy cơ gì? Thiết kế atomic unit hoặc committed prefix.
+**Exercise 19 — Batch commit.** A job stages 100 results and row 101 fails parsing. If the first 100 rows already wrote to the DB in `peek`, what risk occurs on retry? Design an atomic unit or committed-prefix protocol.
 
-**Bài 20 — Streaming.** Một source liên tục có windowed aggregate, watermark và allowed lateness. Vì sao `Stream.peek` cộng vào `HashMap` toàn cục không thay được keyed state checkpoint?
+**Exercise 20 — Streaming.** A continuous source feeds windowed aggregates with watermarks and allowed lateness. Why can't `Stream.peek` updating a global `HashMap` replace checkpointed keyed state?
 
-**Bài 21 — Retry.** Event E-17 được commit vào sink nhưng mất ACK. Trong lần replay, những tác vụ map/log nào có thể chạy lại, còn business effect phải thế nào?
+**Exercise 21 — Retries.** Event `E-17` commits to the sink before the ACK drops. On replay, which `map`/log operations may rerun, and what must happen to the business effect?
 
-**Bài 22 — Metrics.** Bộ đếm `processed_total` trong `peek` có đáng tin cho số unique committed records không? Thiết kế bộ metric tách attempt, accepted, committed và published.
+**Exercise 22 — Metrics.** Is a `processed_total` counter inside `peek` reliable for counting unique committed records? Design metrics separating attempts, accepted, committed, and published counts.
 
-**Bài 23 — Quarantine.** Một record thiếu amount được `catch` và trả `null` rồi lọc bỏ. Điều gì sai? Viết sơ đồ xử lý STOP/SKIP/QUARANTINE với durable progress.
+**Exercise 23 — Quarantine.** A record missing `amount` gets caught, turned into `null`, and filtered away. What went wrong? Diagram a `STOP/SKIP/QUARANTINE` flow with durable progress.
 
-**Bài 24 — Backpressure.** Một lambda `peek` gửi async API cho mỗi event nhưng không chờ kết quả. Phân tích nguy cơ memory và sai commit; đề xuất bounded in-flight bytes/requests.
+**Exercise 24 — Backpressure.** A `peek` lambda fires async API calls per event without awaiting results. Analyze memory and premature-commit risks; propose bounded in-flight bytes/requests.
 
-**Bài 25 — Distributed shuffle.** Một mapper chạy lại và gửi cùng partial SUM hai lần. Vì sao collector có tính associative chưa đủ để bảo đảm tổng cuối đúng? Cần thêm ID/commit protocol nào?
+**Exercise 25 — Distributed shuffle.** A mapper restarts and sends the same partial `SUM` twice. Why is an associative collector alone insufficient for a correct grand total? What ID/commit protocol is needed?
 
-**Bài 26 — Testing.** Thiết kế bộ test chạy cùng input theo thứ tự đảo, parallel, duplicate, overflow, conflict, crash sau sink commit và validation failure. Nêu bất biến result/currency/window và source.
+**Exercise 26 — Testing.** Design tests running identical inputs in reversed order, parallel, with duplicates, overflow, conflicts, crash after sink commit, and validation failures. State invariants across results, currencies, windows, and sources.
 
-**Bài 27 — Code review.** Tìm ba điểm dễ sai trong:
+**Exercise 27 — Code review.** Spot three bugs in:
 
 ```java
 AtomicInteger count = new AtomicInteger();
@@ -1220,35 +1220,35 @@ List<Sale> result = source.parallelStream()
     .toList();
 ```
 
-Hãy viết lại theo hướng snapshot immutable → pure filter/map → collector/result → explicit commit.
+Rewrite it following `immutable snapshot -> pure filter/map -> collector/result -> explicit commit`.
 
-### Gợi ý bài 14
+### Hint for Exercise 14
 
 ```text
-Input source        : 8 record
-Loại heartbeat      : 1
+Input source        : 8 records
+Excluded heartbeat  : 1
 Normalized records  : 7
-Gửi lại E-03        : 1
-Unique business ID  : 6
+Redelivered E-03    : 1
+Unique business IDs : 6
 
-PHONE  = 1200 + 300 - 100 = 1400 cent
-BOOK   = 500 + 200        = 700 cent
-LAPTOP = 2500             = 2500 cent
-TOTAL  = 4600 cent
+PHONE  = 1200 + 300 - 100 = 1400 cents
+BOOK   = 500 + 200        = 700 cents
+LAPTOP = 2500             = 2500 cents
+TOTAL  = 4600 cents
 ```
 
-### Gợi ý bài 27
+### Hint for Exercise 27
 
-Có ít nhất ba vấn đề độc lập:
+There are at least three independent flaws:
 
-1. `source.remove(x)` can thiệp nguồn đang được duyệt, đặc biệt nguy hiểm trong parallel Stream.
-2. `count.incrementAndGet() < 100` khiến predicate phụ thuộc lịch thực thi, không chọn prefix xác định.
-3. `database.insert(x)` trong `peek` không có bảo đảm được gọi đủ, commit an toàn hay idempotent khi retry.
+1. `source.remove(x)` interferes with the traversed source, especially dangerous in parallel Streams.
+2. `count.incrementAndGet() < 100` makes the predicate schedule-dependent rather than picking a deterministic prefix.
+3. `database.insert(x)` inside `peek` lacks guaranteed execution, safe commit, and retry idempotency.
 
-Chỉ sửa một trong ba dòng mà giữ hai dòng còn lại **chưa** tạo pipeline đáng tin.
+Fixing only one of the three lines while leaving the other two still fails to produce a reliable pipeline.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-**Không sửa nguồn đang được Stream duyệt và không dựa vào tác dụng phụ của `peek` để đạt kết quả nghiệp vụ.** Stream API ưu tiên hàm **non-interfering** và thường **stateless**; thao tác trung gian là lazy, một số phần xử lý có thể được lược bỏ hoặc chạy trên các thread khác nhau, và short-circuit chỉ thăm một phần input. `peek` hữu ích cho debug, không phải ranh giới commit, audit, ACK hoặc công bố.
+**Never mutate the source being traversed by a Stream, and never depend on `peek` side effects for business correctness.** The Stream API favors **non-interfering** and largely **stateless** functions; intermediate operations are lazy, work may be skipped or spread across threads, and short-circuiting visits only part of the input. `peek` is handy for debugging, not a boundary for commits, audits, ACKs, or publishing.
 
-Trong **DATA_PROCESSING**, hãy tách **biến đổi thuần hàm** (`filter/map/normalize`), **tích lũy theo collector/state có hợp đồng** (`dedup/groupBy/SUM/COUNT`) và **ghi hiệu lực ngoài** bằng transaction/idempotency/publish protocol rõ ràng. Với batch, không mutate source snapshot khi đọc; với streaming, keyed state và checkpoint thuộc runtime riêng; với phân tán, retry/shuffle cần attempt identity và commit marker; với parallel Stream, không dùng shared mutable state không được kiểm soát. Cuối cùng, kiểm chứng source không đổi, output đúng theo event ID/currency/window và kết quả giữ nguyên khi debug `peek` bị loại bỏ. **Một pipeline đáng tin phải đúng vì dữ liệu, hàm biến đổi và commit protocol — không phải vì một callback quan sát tình cờ đã chạy.**
+In **DATA_PROCESSING**, separate **pure transformations** (`filter/map/normalize`), **contractual collector/state accumulation** (`dedup/groupBy/SUM/COUNT`), and **external side effects** via explicit transactions, idempotency, and publish protocols. In batch, never mutate source snapshots mid-read; in streaming, keyed state and checkpoints belong to the runtime; in distributed pipelines, retries and shuffles need attempt identities and commit markers; in parallel Streams, avoid uncontrolled shared mutable state. Finally, assert source immutability, exact reconciliation by event ID/currency/window, and invariance when debug `peek` calls are removed. **A trustworthy pipeline is right because of its data, pure transforms, and commit protocol—not because an observation callback happened to run.**

@@ -1,37 +1,37 @@
-# Mô hình tài liệu và cấu trúc dữ liệu lồng nhau
+# Document Model and Nested Data Structures
 
-Trong **mô hình lưu trữ dạng tài liệu (document model)**, một bản ghi không nhất thiết là một hàng gồm các cột phẳng. Nó có thể là một cấu trúc gồm đối tượng, đối tượng con và mảng, biểu diễn trực tiếp một phần dữ liệu mà ứng dụng cần đọc hoặc thay đổi cùng nhau. Mô hình này thường xuất hiện trong các cơ sở dữ liệu tài liệu như MongoDB và trong các cột JSON của cơ sở dữ liệu quan hệ. Tuy cùng biểu diễn dữ liệu lồng nhau, khả năng truy vấn, lập chỉ mục, giao dịch và ràng buộc của từng hệ quản trị có thể khác nhau.
+In the **document storage model**, a record does not have to be a flat row of scalar columns. It can be a structure composed of objects, sub-objects, and arrays, directly representing a slice of data that the application reads or modifies together. This model commonly appears in document databases such as MongoDB and in JSON columns of relational databases. Although both represent nested data, query capabilities, indexing, transactions, and constraints can differ across systems.
 
-Bài học đặt mô hình tài liệu trong bài toán **data persistence của ứng dụng Java**: thiết kế cấu trúc lưu trữ, chọn ranh giới nhất quán, truy vấn các trường lồng nhau, kiểm soát cập nhật đồng thời, tiến hóa lược đồ và bảo vệ dữ liệu qua thời gian.
+This lesson situates the document model within **Java application data persistence**: designing storage structures, choosing consistency boundaries, querying nested fields, controlling concurrent updates, evolving schemas, and protecting data over time.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích tài liệu, đối tượng lồng nhau, mảng và đường dẫn trường khác nhau như thế nào.
-- Chọn khi nào nên **nhúng (embed)** dữ liệu vào một tài liệu, khi nào nên **tham chiếu (reference)** sang tài liệu khác.
-- Thiết kế tài liệu theo các thao tác đọc/ghi và ranh giới nhất quán của nghiệp vụ, thay vì chỉ sao chép cấu trúc lớp Java.
-- Viết và lý giải truy vấn, cập nhật có điều kiện, chỉ mục trên trường lồng nhau; nhận diện giới hạn của mảng lớn và tài liệu lớn.
-- Ánh xạ dữ liệu vào Java, kiểm tra bất biến nghiệp vụ, xử lý thay đổi schema và các yêu cầu vận hành.
+- Explain how documents, nested objects, arrays, and field paths differ.
+- Decide when to **embed** data inside a document versus when to **reference** another document.
+- Design documents around business read/write operations and consistency boundaries rather than blindly mirroring Java class structures.
+- Write and reason about queries, conditional updates, and indexes on nested fields; identify limits of large arrays and large documents.
+- Map data into Java, enforce business invariants, handle schema changes, and address operational requirements.
 
-## 1. Từ bản ghi phẳng đến tài liệu có cấu trúc
+## 1. From Flat Records to Structured Documents
 
-Trong mô hình quan hệ, thông tin về đơn hàng thường nằm ở `orders`, các dòng hàng ở `order_items`, còn địa chỉ hoặc khách hàng nằm ở bảng khác. Ứng dụng có thể cần `JOIN` hoặc nhiều truy vấn để tái tạo một đơn hàng đầy đủ. Trong mô hình tài liệu, một đơn hàng có thể được lưu thành **một tài liệu** gồm các trường đơn giản và nhiều mức lồng nhau.
+In the relational model, order metadata often lives in `orders`, line items in `order_items`, and addresses or customers in other tables. Applications may need `JOIN`s or multiple queries to reconstruct a complete order. In the document model, an order can be stored as **a single document** combining simple fields and multiple levels of nesting.
 
-Các thành phần cơ bản:
+Core components:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Tài liệu (document) | Đơn vị dữ liệu chứa các cặp tên trường và giá trị | Một đơn hàng |
-| Trường vô hướng (scalar) | Chuỗi, số, Boolean, ngày giờ hoặc `null` theo kiểu mà hệ lưu trữ hỗ trợ | `status`, `totalVnd` |
-| Đối tượng lồng nhau | Nhóm trường có ý nghĩa chung | `shipping.address` |
-| Mảng | Danh sách phần tử; có thể là vô hướng hoặc đối tượng | `items` |
-| Định danh | Giá trị xác định một tài liệu trong phạm vi phù hợp | `_id` trong MongoDB |
-| Đường dẫn trường (field path) | Cách tham chiếu một trường ở sâu trong tài liệu | `shipping.address.city` |
+| Document | Data unit containing field-name and value pairs | An order |
+| Scalar field | String, number, Boolean, date/time, or `null` per store-supported types | `status`, `totalVnd` |
+| Nested object | Group of fields sharing a logical concept | `shipping.address` |
+| Array | Ordered list of elements; scalar or object | `items` |
+| Identifier | Value uniquely identifying a document within scope | `_id` in MongoDB |
+| Field path | Way to address a field nested inside a document | `shipping.address.city` |
 
-Định dạng trao đổi phổ biến là **JSON**; MongoDB lưu dữ liệu dưới dạng **BSON** và hỗ trợ thêm kiểu dữ liệu so với JSON thuần. Vì vậy, chuỗi ngày giờ ISO 8601 trong ví dụ JSON dưới đây chỉ là cách biểu diễn dễ đọc; khi ghi xuống MongoDB, có thể dùng kiểu BSON Date để truy vấn và sắp xếp thời gian phù hợp. Không nên mặc định mọi hệ lưu trữ tài liệu có cùng kiểu, cùng giới hạn kích thước hoặc cùng bảo đảm giao dịch.
+The common interchange format is **JSON**; MongoDB stores data as **BSON** and supports additional types beyond plain JSON. Thus, ISO 8601 date strings in the JSON examples below are simply human-readable representations; when persisting to MongoDB, use the BSON Date type for proper temporal queries and sorting. Do not assume all document stores share identical types, size limits, or transaction guarantees.
 
-### Ví dụ: đơn hàng có dữ liệu lồng nhau
+### Example: An Order with Nested Data
 
 ```json
 {
@@ -72,53 +72,53 @@ Các thành phần cơ bản:
 }
 ```
 
-Đây là **một** tài liệu có nhiều mức lồng nhau, không phải năm tài liệu độc lập. `shipping.address.city` là trường của đối tượng địa chỉ nằm trong đối tượng vận chuyển; `items` là mảng, mỗi phần tử là một dòng hàng. Tổng `930000` đồng được tính từ `750000 × 1 + 90000 × 2`; ví dụ giả định chưa có phí vận chuyển hay giảm giá.
+This is **one** multi-level nested document, not five independent documents. `shipping.address.city` is a field of the address object inside the shipping object; `items` is an array where each element is a line item. The `930000` VND total is `750000 × 1 + 90000 × 2`; the example assumes no shipping fee or discount.
 
-Hãy chú ý ba quyết định mô hình hóa:
+Notice three modeling decisions:
 
-1. `buyer.fullName` và `items[].productName` là **ảnh chụp thông tin tại thời điểm đặt hàng**. Tên sản phẩm đổi về sau không tự ý sửa lịch sử đơn hàng.
-2. `customerId` và `items[].productId` là **tham chiếu định danh** đến dữ liệu gốc của khách hàng và danh mục sản phẩm. Chúng không đồng nghĩa với khóa ngoại được hệ cơ sở dữ liệu tự kiểm tra.
-3. `schemaVersion` xác định hình dạng tài liệu; `revision` ghi nhận phiên bản cập nhật, dùng cho kiểm soát xung đột khi nhiều luồng cùng thay đổi một đơn.
+1. `buyer.fullName` and `items[].productName` are **snapshots at order placement time**. Future product name changes do not silently alter order history.
+2. `customerId` and `items[].productId` are **identifier references** to master customer and catalog data. They are not equivalent to database-enforced foreign keys.
+3. `schemaVersion` identifies the document shape; `revision` tracks update versions for conflict detection under concurrent modifications.
 
-Một tài liệu giống một **cây**: gốc là đơn hàng, nhánh là `buyer`, `shipping`, `items`, còn lá là các giá trị. Tuy nhiên, cách lưu dạng cây không bảo đảm mọi mối quan hệ nghiệp vụ đều nên nằm trong cùng một tài liệu.
+A document resembles a **tree**: the root is the order, branches are `buyer`, `shipping`, `items`, and leaves are values. However, tree storage does not mean every business relationship belongs inside the same document.
 
-## 2. Thiết kế cấu trúc theo nghiệp vụ và thao tác truy cập
+## 2. Designing Structures Around Business Logic and Access Patterns
 
-Điểm xuất phát tốt là các câu hỏi: *Người dùng thường cần đọc những dữ liệu nào cùng lúc? Những trường nào phải thay đổi nhất quán trong một thao tác? Danh sách con có tăng mãi không? Ai sở hữu và cập nhật dữ liệu đó?*
+Good starting questions are: *Which data do users typically read together? Which fields must change consistently in one operation? Can child lists grow indefinitely? Who owns and updates each piece of data?*
 
-Với đơn hàng, màn hình chi tiết thường cần địa chỉ giao, các dòng hàng và tổng tiền cùng lúc. Việc nhúng `shipping` và `items` giúp đọc được chúng từ một đơn vị dữ liệu. Ngược lại, kho hàng hoặc giá bán hiện hành có vòng đời và tốc độ cập nhật riêng, nên không thể coi bản sao tên/giá trong đơn hàng là nguồn dữ liệu gốc.
+For an order, the detail screen usually needs shipping address, line items, and total amount together. Embedding `shipping` and `items` lets them be read as a single unit. Conversely, product inventory or current selling price has its own lifecycle and update frequency, so copied names/prices inside an order cannot serve as the master source of truth.
 
-Trong thiết kế theo domain, một **aggregate** là nhóm dữ liệu có ranh giới áp dụng bất biến nghiệp vụ. Aggregate đơn hàng có thể giữ các dòng hàng và tổng tiền; nhưng lượng tồn kho của sản phẩm là aggregate khác. Tài liệu và aggregate thường có thể khớp nhau, song không có quy tắc bắt buộc “một lớp Java = một tài liệu” hay “một aggregate = một tài liệu” cho mọi ứng dụng.
+In domain design, an **aggregate** is a cluster of data defining a boundary for business invariants. An order aggregate may hold line items and total amount, whereas product stock belongs to a separate aggregate. Documents and aggregates often align, yet there is no universal rule that "one Java class = one document" or "one aggregate = one document".
 
-### Nhúng hay tham chiếu?
+### Embed or Reference?
 
-| Câu hỏi thiết kế | Ưu tiên nhúng vào tài liệu cha khi... | Ưu tiên tham chiếu/tách tài liệu khi... |
+| Design Question | Prefer Embedding in Parent When... | Prefer Referencing / Separate Document When... |
 |---|---|---|
-| Cách đọc | Phần con gần như luôn được đọc với cha | Phần con được truy vấn độc lập thường xuyên |
-| Vòng đời | Phần con được tạo, thay đổi, xóa cùng cha | Phần con có chủ sở hữu hoặc vòng đời riêng |
-| Số lượng | Số phần tử có giới hạn thực tế | Số phần tử tăng không giới hạn |
-| Tần suất ghi | Các trường cần cập nhật cùng nhau | Nhiều tác nhân cập nhật các phần con riêng biệt với tần suất cao |
-| Chia sẻ | Dữ liệu chỉ thuộc về một cha | Một thực thể được nhiều cha tham chiếu |
-| Tính lịch sử | Cần lưu ảnh chụp tại một thời điểm | Cần luôn đọc trạng thái hiện hành từ nguồn gốc |
+| Read pattern | Child is almost always read with parent | Child is frequently queried independently |
+| Lifecycle | Child is created, updated, and deleted with parent | Child has an independent owner or lifecycle |
+| Cardinality | Element count has a practical upper bound | Element count can grow without bound |
+| Write frequency | Fields must update together | Multiple actors update child parts frequently and independently |
+| Sharing | Data belongs exclusively to one parent | One entity is referenced by many parents |
+| History | Need a point-in-time snapshot | Must always read the current state from source |
 
-Các lựa chọn không hoàn toàn loại trừ nhau. Trong ví dụ đơn hàng, có thể **vừa nhúng** `productName` và `unitPriceVnd` để giữ đúng lịch sử, **vừa lưu** `productId` để truy ngược sản phẩm hiện hành khi cần. Tránh nhúng cả hồ sơ khách hàng, toàn bộ đánh giá sản phẩm hoặc nhật ký hàng nghìn thay đổi chỉ để giảm một phép truy vấn.
+These choices are not mutually exclusive. In the order example, you can **both embed** `productName` and `unitPriceVnd` for history **and store** `productId` to trace back to the current product when needed. Avoid embedding an entire customer profile, all product reviews, or thousands of change logs just to save one query.
 
-### Mảng lồng nhau cần có giới hạn
+### Nested Arrays Must Be Bounded
 
-Mảng `items` phù hợp nếu nghiệp vụ giới hạn số dòng hàng trong một đơn. Với danh sách bình luận, phiên làm việc, sự kiện thiết bị hoặc lịch sử trạng thái liên tục phát sinh, việc nhúng tất cả vào một tài liệu có thể dẫn đến:
+The `items` array works when business rules bound the number of lines in an order. For continuously accumulating comments, sessions, device events, or status histories, embedding everything into one document can cause:
 
-- Tài liệu phình to, tốn băng thông và bộ nhớ cho các lần đọc.
-- Tăng chi phí cập nhật và tạo điểm tranh chấp khi nhiều ghi chạm cùng tài liệu.
-- Khó phân trang, lập chỉ mục hoặc quản lý vòng đời của từng phần tử.
-- Đụng giới hạn kích thước tài liệu của hệ quản trị; **MongoDB có giới hạn 16 MiB cho một BSON document**, nhưng đây không phải giới hạn chung của mọi cơ sở dữ liệu tài liệu.
+- Document bloat, wasting bandwidth and memory on reads.
+- Higher update costs and contention hotspots when many writes touch the same document.
+- Difficulty paginating, indexing, or managing per-element lifecycles.
+- Hitting DBMS document size limits; **MongoDB enforces a 16 MiB limit per BSON document**, though this is not a universal limit across all document databases.
 
-Giải pháp có thể là tách bình luận thành collection riêng với `orderId`, phân trang bằng khóa sắp xếp ổn định hoặc dùng **bucket** theo cửa sổ thời gian/kích thước nếu truy cập theo nhóm. Không nên chọn kích thước bucket hay giới hạn mảng nếu chưa biết lượng dữ liệu và mẫu truy vấn thực tế.
+Alternatives include extracting comments into their own collection with `orderId`, paginating by a stable sort key, or using **buckets** by time/size window when accessed in groups. Do not pick bucket sizes or array limits without knowing real data volumes and query patterns.
 
-## 3. Truy vấn trường và mảng lồng nhau
+## 3. Querying Nested Fields and Arrays
 
-Các ví dụ từ đây dùng **MongoDB Query Language** để minh họa cụ thể. Cú pháp này không tự động áp dụng cho PostgreSQL `jsonb`, Elasticsearch hay cơ sở dữ liệu tài liệu khác; cần dùng API tương ứng của hệ quản trị đang chọn.
+Examples from here use **MongoDB Query Language** for concrete illustration. This syntax does not transfer directly to PostgreSQL `jsonb`, Elasticsearch, or other document databases; use the API of your chosen engine.
 
-### Tìm theo đường dẫn trường
+### Querying by Field Path
 
 ```javascript
 db.orders.find(
@@ -127,11 +127,11 @@ db.orders.find(
 );
 ```
 
-Đường dẫn dấu chấm cho phép truy vấn sâu trong `shipping.address`. Phần thứ hai là **projection**, chỉ lấy các trường cần hiển thị thay vì luôn chuyển toàn bộ đơn hàng qua mạng. Khi thực tế cần hiển thị các dòng hàng, ứng dụng có thể chọn projection khác.
+Dot notation queries deeply into `shipping.address`. The second argument is a **projection**, retrieving only needed fields instead of always transferring the entire order over the wire. When an interface actually needs line items, the application can choose a different projection.
 
-### Điều kiện trên cùng một phần tử mảng
+### Matching Conditions on the Same Array Element
 
-Giả sử muốn tìm đơn hàng có **một dòng hàng** vừa có mã `sku_pad_02`, vừa có số lượng ít nhất 2:
+Suppose you want orders containing **a single line item** that both has `productId` `"sku_pad_02"` and quantity at least 2:
 
 ```javascript
 db.orders.find(
@@ -147,15 +147,15 @@ db.orders.find(
 );
 ```
 
-`$elemMatch` yêu cầu các điều kiện cùng đúng **trên một phần tử mảng**. Nếu viết hai điều kiện độc lập như `"items.productId": ...` và `"items.quantity": ...`, mỗi điều kiện có thể khớp một phần tử **khác nhau**, tạo ra kết quả sai về mặt nghiệp vụ.
+`$elemMatch` requires all conditions to hold **on the same array element**. Writing two independent predicates like `"items.productId": ...` and `"items.quantity": ...` can match **different** elements, producing business-incorrect results.
 
-### Thiết kế chỉ mục theo truy vấn
+### Query-Driven Indexing
 
 ```javascript
-// Danh sách đơn của một khách hàng, mới nhất trước.
+// Customer's orders, newest first.
 db.orders.createIndex({ customerId: 1, createdAt: -1 });
 
-// Hỗ trợ tìm theo mã sản phẩm ở bên trong mảng items.
+// Support lookups by productId inside the items array.
 db.orders.createIndex({ "items.productId": 1 });
 
 db.orders.find({ customerId: "cus_007" })
@@ -163,15 +163,15 @@ db.orders.find({ customerId: "cus_007" })
          .limit(20);
 ```
 
-Trên MongoDB, chỉ mục chứa trường mảng trở thành **multikey index**. Nó giúp một số truy vấn vào phần tử mảng, nhưng có các quy tắc riêng về sắp xếp, điều kiện kết hợp và chỉ mục ghép. Không nên giả định một index trên `items.productId` sẽ tự tối ưu mọi truy vấn có thêm `items.quantity`.
+In MongoDB, an index on an array field becomes a **multikey index**. It helps certain array queries, but has specific rules for sorting, compound conditions, and compound indexes. Do not assume an index on `items.productId` automatically optimizes every query adding `items.quantity`.
 
-Chiến lược chỉ mục cần dựa trên **tần suất truy vấn, độ chọn lọc, thứ tự lọc/sắp xếp và chi phí ghi**. Có thể sử dụng `explain("executionStats")` để xem kế hoạch thực thi và số tài liệu/chỉ mục phải duyệt. Mỗi index tăng chi phí lưu trữ và cập nhật; không nên lập chỉ mục cho mọi trường chỉ vì trường đó tồn tại.
+Index strategy should be driven by **query frequency, selectivity, filter/sort order, and write cost**. Use `explain("executionStats")` to inspect execution plans and how many documents/index keys are scanned. Every index increases storage and write overhead; do not index every field merely because it exists.
 
-## 4. Cập nhật có điều kiện và nhất quán dữ liệu
+## 4. Conditional Updates and Data Consistency
 
-Giả sử hai yêu cầu cùng đọc đơn hàng ở `revision = 3`. Một yêu cầu chuyển trạng thái sang `PAID`; yêu cầu kia cũng muốn đổi trạng thái dựa trên dữ liệu cũ. Nếu cập nhật không có điều kiện, lần ghi sau có thể ghi đè quyết định của lần ghi trước.
+Suppose two requests both read an order at `revision = 3`. One transitions status to `PAID`; the other also modifies status based on the stale read. Without a conditional update, the later write can overwrite the earlier decision.
 
-Với MongoDB, dùng **optimistic concurrency control** bằng `revision`:
+With MongoDB, use **optimistic concurrency control** via `revision`:
 
 ```javascript
 const result = db.orders.updateOne(
@@ -187,24 +187,24 @@ const result = db.orders.updateOne(
 );
 
 if (result.matchedCount === 0) {
-  // Đơn không còn ở revision hoặc trạng thái đã đọc;
-  // đọc lại trước khi quyết định thử lại hay báo xung đột.
+  // Order is no longer at the read revision or status;
+  // re-read before deciding to retry or report a conflict.
 }
 ```
 
-Điều kiện `revision: 3` và `status: "PLACED"` cùng kiểm tra phiên bản lẫn chuyển trạng thái hợp lệ. Một thao tác cập nhật trên **một tài liệu** của MongoDB là atomic, nên thay đổi `status` và tăng `revision` xảy ra cùng nhau. `matchedCount = 0` còn có thể do không tìm thấy đơn; ứng dụng cần phân biệt trường hợp này nếu giao diện hoặc API yêu cầu.
+Filtering on `revision: 3` and `status: "PLACED"` checks both the version and valid state transition together. In MongoDB, an update on **a single document** is atomic, so updating `status` and incrementing `revision` happen together. `matchedCount = 0` can also occur if the order was not found; the application should distinguish these cases if the UI or API requires it.
 
-Đối với bất biến `totalVnd = tổng số lượng × đơn giá`, thay đổi `items` phải đi kèm tính toán lại `totalVnd` trong cùng ranh giới cập nhật, hoặc được điều phối bởi một lệnh nghiệp vụ bảo đảm bất biến. Cập nhật riêng `items[0].quantity` rồi hy vọng một tiến trình khác sửa `totalVnd` sau có thể để lại dữ liệu sai khi tiến trình gặp lỗi.
+For the invariant `totalVnd = sum(quantity × unitPrice)`, modifying `items` must recalculate `totalVnd` within the same update boundary, or be coordinated by a business command enforcing the invariant. Updating `items[0].quantity` alone and hoping another process fixes `totalVnd` later can leave inconsistent data if that process fails.
 
-### Atomicity không tự động mở rộng sang tài liệu khác
+### Single-Document Atomicity Does Not Extend to Other Documents
 
-Ví dụ `orders`, `inventory` và `payments` có thể là ba tài liệu/collection khác nhau. **Atomic trên đơn hàng** không có nghĩa giảm tồn kho và ghi thanh toán cũng atomic cùng đơn hàng. Nếu nghiệp vụ cần bảo đảm nhất quán xuyên nhiều tài liệu, phải cân nhắc khả năng giao dịch nhiều tài liệu của hệ cơ sở dữ liệu, điều kiện triển khai, mức cô lập và chi phí; hoặc dùng quy trình nhiều bước có kiểm soát như đặt chỗ tồn kho, sự kiện nghiệp vụ, idempotency key và bù trừ khi thất bại.
+For instance, `orders`, `inventory`, and `payments` may be three distinct documents/collections. **Atomicity on an order** does not mean decrementing stock and recording payment are atomic with the order. If business rules require consistency across multiple documents, evaluate the database's multi-document transaction capabilities, deployment constraints, isolation level, and overhead; or design a controlled multi-step workflow using inventory reservations, domain events, idempotency keys, and compensation on failure.
 
-Tương tự, **durability** phụ thuộc cách ghi, xác nhận và cấu hình của hệ lưu trữ. Ứng dụng cần xác định trạng thái nào đã được lưu bền vững, khi nào được phép trả thành công cho người dùng, và điều gì xảy ra khi mất kết nối ngay sau khi gửi yêu cầu. Một lệnh có thể đã được server áp dụng dù client không nhận phản hồi; vì vậy thao tác tạo đơn hoặc ghi nhận thanh toán cần chiến lược **idempotency**, không đơn giản thử lại mù quáng.
+Similarly, **durability** depends on write concerns, acknowledgements, and storage configuration. The application must define which state is durably saved, when success may be returned to the user, and what happens on network loss right after sending a request. A command may have been applied on the server even if the client receives no reply; therefore, order creation or payment recording requires an **idempotency** strategy rather than blind retries.
 
-## 5. Ánh xạ cấu trúc lồng nhau trong Java
+## 5. Mapping Nested Structures in Java
 
-Trong Java, `record` thích hợp để mô tả dữ liệu được truyền qua ranh giới persistence khi dữ liệu tương đối bất biến và các trường được nêu rõ. Ví dụ dưới đây phản ánh hình dạng tài liệu đơn hàng; `@JsonProperty` là ví dụ ánh xạ tên `_id` khi dùng Jackson để đọc/ghi JSON:
+In Java, `record` types work well for data crossing persistence boundaries when data is largely immutable and fields are explicit. The example below mirrors the order document shape; `@JsonProperty` illustrates mapping `_id` when using Jackson for JSON serialization:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -244,39 +244,39 @@ record OrderDocument(
 ) {}
 ```
 
-Với Jackson, cần phiên bản hỗ trợ `record` và mô-đun `jackson-datatype-jsr310` để xử lý `Instant` như mong muốn. Khi lưu bằng MongoDB Java Driver, ứng dụng còn phải cấu hình codec hoặc viết ánh xạ giữa đối tượng Java và BSON; **khai báo record không tự động bảo đảm ánh xạ BSON đúng**.
+With Jackson, you need a version supporting `record` and the `jackson-datatype-jsr310` module to handle `Instant` properly. When using the MongoDB Java Driver, you must also configure codecs or write mappers between Java objects and BSON; **declaring a record does not automatically guarantee correct BSON mapping**.
 
-Kiểu `long` trong ví dụ lưu **số đồng Việt Nam nguyên**, không dùng `double` cho tiền để tránh sai số nhị phân. Nếu nghiệp vụ có tiền tệ với đơn vị thập phân hoặc phép tính tỷ giá/thuế, cân nhắc `BigDecimal` cùng chính sách làm tròn và đơn vị rõ ràng. Dùng `Math.multiplyExact` giúp phát hiện tràn số trong phép nhân, nhưng vẫn phải kiểm tra số lượng hợp lệ và tổng tiền.
+Using `long` here stores **whole Vietnamese Dong amounts**, avoiding `double` for money to prevent binary floating-point rounding errors. If business logic deals with fractional currency units, exchange rates, or tax calculations, consider `BigDecimal` with explicit rounding rules and units. `Math.multiplyExact` detects arithmetic overflow, while valid quantities and totals must still be validated.
 
-Một lớp kiểm tra trước khi ghi có thể bảo vệ bất biến đơn giản:
+A pre-write validator can guard simple invariants:
 
 ```java
 final class OrderValidator {
     static void validate(OrderDocument order) {
         if (order.items() == null || order.items().isEmpty()) {
-            throw new IllegalArgumentException("Đơn hàng phải có dòng hàng");
+            throw new IllegalArgumentException("Order must contain line items");
         }
 
         long computedTotal = 0L;
         for (OrderItem item : order.items()) {
             if (item.quantity() <= 0 || item.unitPriceVnd() < 0) {
-                throw new IllegalArgumentException("Số lượng hoặc đơn giá sai");
+                throw new IllegalArgumentException("Invalid quantity or unit price");
             }
             computedTotal = Math.addExact(computedTotal, item.subtotalVnd());
         }
 
         if (computedTotal != order.totalVnd()) {
-            throw new IllegalArgumentException("Tổng tiền không khớp dòng hàng");
+            throw new IllegalArgumentException("Total amount does not match line items");
         }
     }
 }
 ```
 
-Đây mới là kiểm tra một phần: ứng dụng còn phải kiểm tra định danh, trạng thái cho phép, thời gian, quyền truy cập và các ràng buộc khác. Bất biến được kiểm tra khi **tạo** tài liệu cần được duy trì ở tất cả đường **cập nhật** tài liệu. Có thể bổ sung validation của cơ sở dữ liệu (nếu hệ quản trị hỗ trợ) để giảm nguy cơ dữ liệu sai lọt vào từ những chương trình khác.
+This is only partial validation: the application must also validate identifiers, allowed states, timestamps, permissions, and other rules. Invariants checked at **creation** must hold across all **update** paths. Database-level validation (if supported by the engine) can be added to reduce the risk of bad data entering from other programs.
 
-### Tách domain khỏi định dạng lưu trữ
+### Decoupling Domain from Storage Format
 
-Một kiến trúc đơn giản có thể chia thành:
+A clean architecture can separate layers:
 
 ```mermaid
 flowchart LR
@@ -287,15 +287,15 @@ flowchart LR
     E --> F[(Document database)]
 ```
 
-`OrderRepository` là ranh giới để domain không phải gọi trực tiếp cú pháp truy vấn cụ thể. `Mapper` chịu trách nhiệm phiên bản tài liệu, định dạng ngày giờ, tên `_id` và các chuyển đổi kiểu. Với dự án nhỏ, có thể dùng cùng một kiểu cho cả hai phía nếu vẫn kiểm soát được ràng buộc; nhưng khi schema tiến hóa, tách `Order` và `OrderDocument` thường giúp hạn chế ảnh hưởng đến nghiệp vụ.
+`OrderRepository` acts as a boundary so the domain does not invoke query syntax directly. `Mapper` handles document versions, date formatting, `_id` mapping, and type conversions. In small projects, the same type can serve both sides if constraints remain controlled; as schemas evolve, separating `Order` and `OrderDocument` helps isolate business logic from storage changes.
 
-Một API cập nhật nên diễn đạt được yêu cầu chống xung đột, chẳng hạn `changeStatus(orderId, expectedRevision, nextStatus)` và trả kết quả thành công, không tìm thấy hoặc xung đột. Chỉ gọi `save(order)` thiếu điều kiện trong mọi hoàn cảnh có thể biến thao tác ghi thành **last write wins** ngoài ý muốn.
+An update API should express conflict protection, e.g., `changeStatus(orderId, expectedRevision, nextStatus)` returning success, not found, or conflict. Unconditionally calling `save(order)` everywhere turns writes into unintended **last write wins**.
 
-## 6. Schema linh hoạt vẫn phải có hợp đồng dữ liệu
+## 6. Flexible Schemas Still Need a Data Contract
 
-Không ít cơ sở dữ liệu tài liệu cho phép hai tài liệu trong cùng một collection có các tập trường khác nhau. Tính linh hoạt đó hữu ích cho phát triển lược đồ, nhưng **không có nghĩa là không cần schema**. Phần mềm vẫn cần biết trường nào bắt buộc, kiểu nào hợp lệ, giá trị mặc định và hành vi khi gặp tài liệu cũ.
+Many document databases allow two documents in the same collection to have different fields. That flexibility helps schema evolution, but **it does not mean no schema is needed**. Software still needs to know which fields are required, which types are valid, what defaults apply, and how to handle legacy documents.
 
-Ví dụ phiên bản 1 từng lưu địa chỉ dạng chuỗi:
+For example, version 1 stored addresses as a single string:
 
 ```json
 {
@@ -305,60 +305,60 @@ Ví dụ phiên bản 1 từng lưu địa chỉ dạng chuỗi:
 }
 ```
 
-Phiên bản 2 chuyển sang đối tượng `shipping.address` có `line1`, `city`, `countryCode`. Đây không phải đổi tên trường đơn thuần: chuỗi cũ có thể **thiếu** thông tin để tách thành địa chỉ chuẩn. Không được tự ý điền giá trị có vẻ hợp lý nếu không có nguồn dữ liệu xác nhận.
+Version 2 moves to a `shipping.address` object with `line1`, `city`, and `countryCode`. This is not a simple field rename: the old string may **lack** enough detail to split into structured fields. Never fabricate plausible-looking values without an authoritative data source.
 
-Một quy trình tiến hóa an toàn gồm:
+A safe evolution workflow includes:
 
-1. Xác định hợp đồng mới và `schemaVersion`; mô tả trường bắt buộc, tùy chọn, định dạng và ràng buộc.
-2. Triển khai reader có thể hiểu các phiên bản đang tồn tại hoặc thực hiện bước chuyển đổi rõ ràng; kiểm tra những trường hợp thiếu/không chuyển đổi được.
-3. Chuyển writer sang phiên bản mới và theo dõi ứng dụng còn ghi phiên bản cũ hay không.
-4. Backfill dữ liệu cũ theo lô có thể chạy lại an toàn; đo lỗi, xử lý dữ liệu chưa đủ, tránh ghi đè thay đổi mới của người dùng.
-5. Sau khi xác minh dữ liệu và các phiên bản ứng dụng đã chuyển đổi, mới loại bỏ đường đọc cũ và các chỉ mục không còn dùng.
+1. Define the new contract and `schemaVersion`; specify required/optional fields, formats, and constraints.
+2. Deploy readers capable of parsing existing versions or performing explicit transformations; handle missing or unconvertible cases.
+3. Switch writers to the new version and monitor whether anything still writes the old version.
+4. Backfill old data in idempotent batches; track errors, handle incomplete records, and avoid overwriting newer user updates.
+5. Only after verifying data and application versions have migrated, remove old read paths and unused indexes.
 
-Phân biệt **trường không tồn tại**, **trường tồn tại nhưng có giá trị `null`**, **mảng rỗng** và **chuỗi rỗng**. Chúng có thể mang ý nghĩa nghiệp vụ khác nhau; cách hệ quản trị truy vấn và lập chỉ mục các trạng thái này cũng khác nhau. Đừng mặc định `null` tương đương “không được cung cấp”.
+Distinguish **missing field**, **field present with `null`**, **empty array**, and **empty string**. They can carry different business meanings, and engines query and index these states differently. Do not assume `null` means "not provided".
 
-## 7. Hiệu năng, bảo mật và khả năng khôi phục
+## 7. Performance, Security, and Recoverability
 
-Một thiết kế tài liệu tốt phục vụ cả chức năng hiện tại lẫn chi phí vận hành về sau.
+Good document design serves both current features and long-term operational costs.
 
-**Hiệu năng.** Với mỗi use case chính, xác định bộ lọc, thứ tự sắp xếp, số bản ghi trả về và lượng dữ liệu cần đọc. Kiểm tra kế hoạch thực thi trên tập dữ liệu đại diện; dùng phân trang cho kết quả lớn và tránh tải toàn bộ mảng chỉ để hiển thị một vài phần tử. Thống kê độ lớn tài liệu, tốc độ tăng mảng, số lần cập nhật và mức tranh chấp; khi mô hình truy cập thay đổi, ranh giới nhúng/tham chiếu cũng có thể cần thay đổi.
+**Performance.** For each core use case, specify filters, sort order, returned count, and read payload size. Inspect execution plans on representative datasets; paginate large results and avoid loading entire arrays just to show a few items. Monitor document sizes, array growth rates, update frequency, and contention; when access patterns change, embed/reference boundaries may also need to change.
 
-**Bảo mật và quyền riêng tư.** Đơn hàng có thể chứa tên, địa chỉ và thông tin liên hệ. Chỉ lưu dữ liệu cần thiết, giới hạn trường được API trả về và áp dụng phân quyền ở cấp yêu cầu, ví dụ mọi truy vấn đơn hàng của người dùng đều phải ràng buộc `customerId` từ danh tính đã xác thực. Lọc phía giao diện sau khi đã tải mọi đơn hàng là quá muộn. Áp dụng mã hóa và quản lý khóa phù hợp, chính sách lưu giữ/xóa dữ liệu, và tuyệt đối không nhúng mật khẩu hay thông tin thanh toán nhạy cảm không cần thiết vào tài liệu đơn hàng.
+**Security and privacy.** Orders may contain names, addresses, and contact details. Store only necessary data, restrict fields returned by APIs, and enforce request-level authorization—for instance, every customer order query must bind `customerId` from the authenticated identity. Filtering on the frontend after loading all orders is too late. Apply appropriate encryption and key management, retention/deletion policies, and never embed passwords or unnecessary sensitive payment details in order documents.
 
-**Sao lưu và phục hồi.** Bản sao dữ liệu giữa các nút giúp tăng sẵn sàng nhưng không thay thế backup độc lập. Cần xác định mục tiêu mất dữ liệu cho phép (RPO), thời gian khôi phục (RTO), khả năng khôi phục đến một thời điểm và thử phục hồi thật. Khi restore, dữ liệu, metadata/indexes, ứng dụng và phiên bản schema phải tương thích; hệ thống chỉ được xem là có chiến lược phục hồi khi đã kiểm chứng được quy trình.
+**Backup and recovery.** Replicas across nodes improve availability, not replace independent backups. Define Recovery Point Objective (RPO), Recovery Time Objective (RTO), point-in-time recovery capabilities, and test actual restores. During restore, data, metadata/indexes, application code, and schema versions must align; a system only has a recovery strategy once the procedure has been tested.
 
-**Lỗi kết nối và thử lại.** Thiết lập timeout, nhận diện lỗi có thể thử lại, tránh thử vô hạn, và dùng khóa idempotency/định danh duy nhất cho các lệnh tạo dữ liệu quan trọng. Khi nhận kết quả không chắc chắn từ network, đọc/đối chiếu trạng thái đã ghi trước khi phát lại lệnh có tác dụng phụ.
+**Connection errors and retries.** Configure timeouts, identify retryable errors, bound retries, and use idempotency keys/unique identifiers for critical writes. On uncertain network outcomes, read/reconcile persisted state before replaying commands with side effects.
 
-## 8. Những sai lầm thường gặp
+## 8. Common Mistakes
 
-| Cách làm | Hậu quả | Cách cải thiện |
+| Practice | Consequence | Improvement |
 |---|---|---|
-| Nhúng mọi quan hệ vào tài liệu cha | Tài liệu lớn, mảng không giới hạn, ghi tranh chấp | Chỉ nhúng phần cùng vòng đời và có kích thước dự đoán được |
-| Chỉ dùng tham chiếu cho mọi dữ liệu | Đọc nhiều lần, khó giữ ảnh chụp lịch sử | Nhúng những giá trị cần hiển thị và nhất quán cùng aggregate |
-| Nghĩ tài liệu không cần schema | Reader dễ lỗi khi thiếu trường hoặc sai kiểu | Có hợp đồng, validation và kế hoạch phiên bản |
-| Thay đổi mảng mà bỏ qua tổng hợp | `totalVnd` không khớp dòng hàng | Áp dụng bất biến trong một lệnh nghiệp vụ và ranh giới atomic phù hợp |
-| Cập nhật chỉ dựa vào `_id` | Ghi đè thay đổi đồng thời | Dùng điều kiện phiên bản và quy tắc chuyển trạng thái |
-| Đặt index trên tất cả trường | Ghi chậm, tốn dung lượng, index không hiệu quả | Đo workload và kế hoạch thực thi trước khi tạo index |
-| Xem atomic một tài liệu là atomic toàn hệ thống | Mất nhất quán giữa đơn hàng, thanh toán và kho | Thiết kế giao dịch hoặc quy trình phối hợp xuyên aggregate |
+| Embedding every relationship into parent | Large documents, unbounded arrays, write contention | Embed only parts with shared lifecycle and bounded size |
+| Using references for everything | Extra round trips, hard to preserve historical snapshots | Embed values needed for display and aggregate consistency |
+| Thinking documents need no schema | Readers crash on missing fields or wrong types | Maintain contracts, validation, and versioning plans |
+| Mutating arrays while ignoring aggregates | `totalVnd` mismatches line items | Enforce invariants inside one business command and atomic boundary |
+| Updating solely by `_id` | Overwrites concurrent updates | Use version checks and state-transition preconditions |
+| Indexing every field | Slow writes, wasted space, ineffective indexes | Measure workloads and execution plans before adding indexes |
+| Treating single-document atomicity as system-wide atomicity | Inconsistency across orders, payments, and inventory | Design multi-document transactions or cross-aggregate coordination |
 
-## 9. Tình huống áp dụng
+## 9. Applied Scenario
 
-Hệ thống thương mại điện tử cần hiển thị nhanh chi tiết đơn hàng, bảo đảm tổng tiền và nội dung đơn nhất quán, nhưng giá sản phẩm và tồn kho được quản lý bởi các dịch vụ khác.
+An e-commerce system needs fast order detail views and consistent totals and contents, while product prices and stock are managed by separate services.
 
-- **Trong tài liệu đơn hàng:** định danh, thông tin người mua cần thiết tại lúc đặt hàng, địa chỉ giao, các dòng hàng, giá đã chốt, tổng tiền, trạng thái, thời điểm tạo và `revision`.
-- **Tham chiếu:** `customerId`, `productId`, mã giao dịch thanh toán hoặc mã đặt chỗ tồn kho; chỉ lưu thêm dữ liệu snapshot khi có lý do nghiệp vụ.
-- **Không nhúng vô hạn:** toàn bộ lịch sử thanh toán, log giao hàng, bình luận và sự kiện xử lý. Tách chúng nếu cần lưu lâu, phân trang hoặc ghi độc lập.
-- **Bất biến cần giữ:** tổng tiền đúng với dòng hàng và quy tắc phí/giảm giá; chuyển trạng thái hợp lệ; không ghi đè kết quả của yêu cầu đồng thời.
-- **Vận hành:** chỉ mục cho tra cứu đơn theo khách hàng và thời gian, phân quyền đọc theo chủ đơn, schema version để nâng cấp, backup và thử phục hồi.
+- **In the order document:** ID, necessary buyer info at order time, shipping address, line items, locked-in unit prices, total amount, status, creation time, and `revision`.
+- **References:** `customerId`, `productId`, payment transaction ID, or stock reservation ID; only store additional snapshot data when justified by business rules.
+- **Do not embed unboundedly:** full payment histories, shipping logs, comments, or processing events. Extract them if they require long retention, pagination, or independent writes.
+- **Invariants to enforce:** total matches line items plus fees/discounts; valid state transitions; never overwrite concurrent updates.
+- **Operations:** index for customer/time order lookups, authorization scoped by order owner, schema version for upgrades, backups, and tested restores.
 
-### Bài thực hành thiết kế
+### Design Exercise
 
-Hãy thiết kế hai mô hình cho một danh sách yêu thích (*wishlist*) có thể chứa từ vài món đến hàng chục nghìn món, được nhiều thiết bị của cùng người dùng cập nhật:
+Design two models for a *wishlist* that may hold from a few items up to tens of thousands of items, updated by multiple devices for the same user:
 
-1. Mô hình A nhúng tất cả `items` vào tài liệu người dùng; mô hình B lưu mỗi mục yêu thích thành tài liệu riêng với `userId` và `productId`.
-2. Với từng mô hình, đánh giá kích thước dữ liệu, tần suất ghi, cách chống thêm trùng, phân trang và chỉ mục cần có.
-3. Chọn mô hình và giải thích ranh giới cập nhật. Gợi ý: nếu số mục không bị giới hạn và cần phân trang/tìm kiếm thường xuyên, mô hình B thường dễ mở rộng hơn; cần kiểm tra ràng buộc duy nhất phù hợp cho cặp `(userId, productId)`.
+1. Model A embeds all `items` inside the user document; Model B stores each wishlist entry as its own document with `userId` and `productId`.
+2. For each model, evaluate document size, write frequency, duplicate prevention, pagination, and required indexes.
+3. Choose a model and explain the update boundary. Hint: if item count is unbounded and frequent pagination/search is needed, Model B usually scales better; verify an appropriate unique constraint on `(userId, productId)`.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Mô hình tài liệu giúp đặt dữ liệu thường đi cùng nhau vào một cấu trúc lồng nhau**, nhờ đó đơn giản hóa nhiều thao tác đọc và một số cập nhật có tính nhất quán cao. Giá trị của nó phụ thuộc vào cách chọn ranh giới tài liệu: nhúng phần có vòng đời và kích thước phù hợp; tham chiếu phần được chia sẻ, thay đổi độc lập hoặc tăng không giới hạn. Trong ứng dụng Java, hãy xem cấu trúc tài liệu là một **hợp đồng persistence** có validation, chiến lược truy vấn/chỉ mục, kiểm soát đồng thời, phiên bản schema và quy trình khôi phục, thay vì chỉ là một đối tượng Java được chuyển sang JSON.
+**The document model groups data frequently used together into a nested structure**, simplifying many reads and localized consistency updates. Its value depends on choosing document boundaries wisely: embed data with matching lifecycles and bounded size; reference data that is shared, mutates independently, or grows without bound. In Java applications, treat document structure as a **persistence contract** backed by validation, query/index planning, concurrency control, schema versioning, and tested recovery—not merely as a Java object serialized to JSON.

@@ -1,74 +1,74 @@
-# contains, detach, clear và phạm vi ảnh hưởng trong Hibernate Persistence Context
+# `contains`, `detach`, `clear`, and Scope of Impact in the Hibernate Persistence Context
 
-Trong Hibernate ORM, một `Session` không chỉ là đối tượng dùng để gửi SQL. Nó còn chứa một **persistence context**: ngữ cảnh theo dõi các entity đang được quản lý, nhận diện chúng theo khóa chính, phát hiện những thay đổi cần đồng bộ và phối hợp các thao tác ghi trong một đơn vị công việc.
+In Hibernate ORM, a `Session` is not merely an object for sending SQL. It also contains a **persistence context**: a context that tracks managed entities, identifies them by primary key, detects changes needing synchronization, and coordinates write operations within a unit of work.
 
-Ba API tưởng chừng đơn giản nhưng có ý nghĩa rất khác nhau:
+Three seemingly simple APIs have very different meanings:
 
-- **`contains(entity)`:** hỏi một **Java object cụ thể** có thuộc persistence context hiện tại hay không.
-- **`detach(entity)`:** loại **một entity** khỏi persistence context, kèm các association được cấu hình cascade DETACH theo quy tắc JPA/Hibernate.
-- **`clear()`:** làm rỗng **toàn bộ persistence context**; tất cả managed entities trở thành detached và những thao tác chưa được flush có thể bị bỏ.
+- **`contains(entity)`:** asks whether a **specific Java object** belongs to the current persistence context.
+- **`detach(entity)`:** removes **one entity** from the persistence context, along with associations configured with cascade DETACH per JPA/Hibernate rules.
+- **`clear()`:** empties **the entire persistence context**; all managed entities become detached and unflushed operations may be discarded.
 
-Cả ba đều là thao tác **trên ngữ cảnh quản lý đối tượng**, không phải cách trực tiếp để xóa dữ liệu, commit transaction hoặc hoàn tác SQL. Để sử dụng an toàn, cần hiểu rõ giới hạn giữa **bộ nhớ Java**, **hàng đợi thao tác ghi của Hibernate**, **JDBC transaction** và **trạng thái của database**.
+All three are operations **on the object-management context**, not direct ways to delete data, commit a transaction, or undo SQL. To use them safely, you must understand the boundaries between **Java memory**, **Hibernate's write action queue**, **JDBC transactions**, and **database state**.
 
-Bài học giải thích từng API, cách chúng tương tác với dirty checking, lazy loading, proxy, cascade, cache và transaction; đồng thời minh họa các lỗi thực tế khi xử lý dữ liệu theo lô hoặc chuyển entity qua nhiều Session.
+This lesson explains each API, how they interact with dirty checking, lazy loading, proxies, cascades, caches, and transactions, while illustrating real-world mistakes when processing batches or passing entities across Sessions.
 
-## 1. Persistence context là gì?
+## 1. What Is a Persistence Context?
 
-Persistence context là tập hợp các entity instances được ORM quản lý trong một phạm vi xác định. Với Hibernate native API, nó thường gắn với `org.hibernate.Session`. Với Jakarta Persistence API, nó được truy cập qua `jakarta.persistence.EntityManager`.
+A persistence context is the set of entity instances managed by the ORM within a defined scope. With the native Hibernate API, it is typically tied to `org.hibernate.Session`. With the Jakarta Persistence API, it is accessed via `jakarta.persistence.EntityManager`.
 
-Khi một entity đang ở trạng thái **managed**, Hibernate có thể:
+When an entity is in the **managed** state, Hibernate can:
 
-1. Nhận diện entity bằng loại entity và identifier.
-2. Bảo đảm nhất quán Java identity cho cùng entity key **trong một persistence context**.
-3. Theo dõi các thay đổi của persistent attributes.
-4. Đồng bộ thay đổi xuống database tại `flush`.
-5. Quản lý association, proxy và lazy collection theo mapping.
-6. Lập kế hoạch `INSERT`, `UPDATE`, `DELETE` và xử lý các cascade được cấu hình.
+1. Identify the entity by entity type and identifier.
+2. Guarantee Java identity consistency for the same entity key **within one persistence context**.
+3. Track changes to persistent attributes.
+4. Synchronize changes to the database at `flush`.
+5. Manage associations, proxies, and lazy collections per mapping.
+6. Schedule `INSERT`, `UPDATE`, `DELETE` and handle configured cascades.
 
-Ví dụ:
+Example:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
     Customer a = session.find(Customer.class, 42L);
     Customer b = session.find(Customer.class, 42L);
 
-    System.out.println(a == b); // true nếu customer 42 tồn tại
+    System.out.println(a == b); // true if customer 42 exists
 }
 ```
 
-Hai lần tìm cùng khóa chính trong một persistence context thường trả cùng managed instance nhờ identity map, không tạo một object mới cho từng truy vấn.
+Two lookups by the same primary key within one persistence context usually return the same managed instance thanks to the identity map, without creating a new object per query.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
-    App["Ứng dụng Java"] --> S["Hibernate Session"]
+    App["Java Application"] --> S["Hibernate Session"]
     S --> PC["Persistence Context\nEntity identity map + managed state"]
     PC --> SQL["Flush / SQL execution"]
     SQL --> DB[("Database")]
 ```
 
-**Persistence context không phải database.** Nó là ngữ cảnh Java/ORM giữ thông tin về các entity được tải hoặc tạo trong phiên làm việc. Vì thế:
+**The persistence context is not the database.** It is a Java/ORM context holding information about entities loaded or created in the working session. Therefore:
 
-- `detach` ảnh hưởng quan hệ giữa object và persistence context.
-- `clear` ảnh hưởng toàn bộ managed state trong context.
-- `flush` ảnh hưởng các câu SQL cần thực thi để đồng bộ thay đổi.
-- `commit`/`rollback` do transaction quyết định.
+- `detach` affects the relationship between an object and the persistence context.
+- `clear` affects all managed state in the context.
+- `flush` affects SQL statements needing execution to synchronize changes.
+- `commit`/`rollback` are decided by the transaction.
 
-Nhầm bốn hành động trên là nguồn gốc của nhiều lỗi mất thay đổi hoặc đọc dữ liệu cũ.
+Confusing these four actions is the root of many lost-update or stale-read bugs.
 
-## 2. Một entity có thể ở những trạng thái nào?
+## 2. What States Can an Entity Be In?
 
-Để hiểu `contains`, `detach` và `clear`, cần phân biệt các trạng thái vòng đời phổ biến:
+To understand `contains`, `detach`, and `clear`, you must distinguish common lifecycle states:
 
-| Trạng thái | Ý nghĩa | Được Hibernate theo dõi để dirty-check trong Session hiện tại? |
+| State | Meaning | Tracked by Hibernate for Dirty Checking in Current Session? |
 |---|---|---|
-| **Transient / new** | Object mới tạo bằng `new`, chưa được persist | Không |
-| **Managed / persistent** | Object thuộc persistence context | Có, theo mapping và flush mode |
-| **Detached** | Object từng managed nhưng không còn thuộc context | Không |
-| **Removed** | Entity được đánh dấu xóa trong persistence context | Có semantics riêng của remove/flush; không xem như một entity đang cập nhật bình thường |
+| **Transient / new** | Object newly created with `new`, not yet persisted | No |
+| **Managed / persistent** | Object belongs to the persistence context | Yes, per mapping and flush mode |
+| **Detached** | Object was previously managed but no longer belongs to the context | No |
+| **Removed** | Entity marked for deletion in the persistence context | Has dedicated remove/flush semantics; not treated as a normally updating entity |
 
-Ví dụ:
+Example:
 
 ```java
 Customer customer = new Customer("CUS-001", "An");
@@ -78,22 +78,22 @@ try (Session session = sessionFactory.openSession()) {
     Transaction tx = session.beginTransaction();
 
     session.persist(customer);
-    // 2. Managed trong Session này.
+    // 2. Managed in this Session.
 
     session.detach(customer);
-    // 3. Detached, object Java vẫn tồn tại.
+    // 3. Detached; Java object still exists.
 
     tx.commit();
 }
 ```
 
-Lưu ý quan trọng: nếu `persist(customer)` được gọi rồi `detach(customer)` **trước khi Hibernate thực sự ghi INSERT**, thao tác ghi có thể không diễn ra như mong đợi. Với một số cơ chế tạo identifier, INSERT có thể đã xảy ra sớm; với cơ chế khác nó có thể vẫn nằm trong action queue. **Không dùng `detach` để bảo đảm “hủy INSERT”**. Muốn kiểm soát kết quả giao dịch, dùng transaction và rollback/commit đúng cách.
+Important note: if `persist(customer)` is called and then `detach(customer)` **before Hibernate actually writes the INSERT**, the write operation may not happen as expected. With some identifier generation mechanisms, INSERT may have run early; with others, it may still sit in the action queue. **Do not use `detach` to guarantee "canceling an INSERT".** To control transaction outcomes, use transactions and rollback/commit properly.
 
-`detach` và `clear` biến object thành detached **mà không xóa nó khỏi Java heap**. Các biến Java vẫn tham chiếu object đó; chỉ mất quan hệ quản lý với persistence context.
+`detach` and `clear` turn objects into detached **without deleting them from the Java heap**. Java variables still reference those objects; only the management relationship with the persistence context is lost.
 
-## 3. Entity mẫu dùng xuyên suốt bài học
+## 3. Sample Entity Used Throughout This Lesson
 
-Giả sử ứng dụng quản lý khách hàng:
+Suppose an application manages customers:
 
 ```java
 package com.example.crm;
@@ -141,7 +141,7 @@ public class Customer {
 }
 ```
 
-Hibernate có thể ánh xạ class này tới bảng:
+Hibernate can map this class to the table:
 
 ```sql
 create table customers (
@@ -153,13 +153,13 @@ create table customers (
 );
 ```
 
-Đây chỉ là DDL minh họa; `@GeneratedValue(SEQUENCE)` cần sequence hoặc generator được Hibernate/dialect cấu hình tương ứng. Tên sequence và SQL tạo sequence không cố định cho mọi DBMS.
+This is illustrative DDL only; `@GeneratedValue(SEQUENCE)` requires a sequence or generator configured appropriately for Hibernate/dialect. Sequence name and creation SQL are not fixed across all DBMSs.
 
-Ở các ví dụ sau, giả định database đã có Customer có ID 42. Khi sử dụng code thực, cần thiết lập dữ liệu trước khi chạy.
+In the following examples, assume the database already has a Customer with ID 42. When running real code, set up data beforehand.
 
-## 4. `contains(entity)` trả lời câu hỏi gì?
+## 4. What Question Does `contains(entity)` Answer?
 
-`EntityManager.contains(Object entity)` và `Session.contains(Object entity)` được dùng để kiểm tra một object entity có đang được quản lý **bởi persistence context của đối tượng gọi** hay không.
+`EntityManager.contains(Object entity)` and `Session.contains(Object entity)` check whether an entity object is currently managed **by the persistence context of the target instance**.
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -169,9 +169,9 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Điểm dễ nhầm nhất: `contains` **không kiểm tra database có một hàng mang ID đó hay không**. Nó kiểm tra **chính Java instance truyền vào** có thuộc context hiện tại không.
+The easiest mistake: `contains` **does not check whether the database has a row with that ID**. It checks whether **the exact Java instance passed in** belongs to the current context.
 
-Giả sử:
+Suppose:
 
 ```java
 Customer detached;
@@ -192,62 +192,62 @@ try (Session second = sessionFactory.openSession()) {
 }
 ```
 
-Cả hai có ID 42 nhưng chỉ `managed` thuộc context của `second`. `contains(detached)` trả false vì tham số là **instance khác** được tạo/tải trong Session trước.
+Both have ID 42, yet only `managed` belongs to `second`'s context. `contains(detached)` returns false because the argument is a **different instance** created/loaded in the earlier Session.
 
-### Các tình huống điển hình
+### Typical Scenarios
 
-| Object đưa vào | `session.contains(object)` | Lý do |
+| Object Passed In | `session.contains(object)` | Reason |
 |---|---|---|
-| Entity vừa được `find` trong cùng Session | Thường `true` | Entity được quản lý |
-| Entity mới tạo bằng `new`, chưa persist | `false` | Transient |
-| Entity vừa `persist` trong Session | `true` khi đã managed | Có thể INSERT chưa chạy |
-| Entity vừa `detach` | `false` | Đã ra khỏi context |
-| Entity tải từ Session khác | `false` | Context khác |
-| Entity trả về từ `merge` | `true` | Kết quả merge là managed instance |
-| Detached input của `merge` | `false` | Input không tự thành managed |
-| Entity sau `clear()` | `false` | Context bị làm rỗng |
-| Entity `remove` rồi hỏi `contains` | Không coi như managed thông thường; JPA semantics trả `false` cho removed entity | Đang ở removed state |
+| Entity just loaded by `find` in same Session | Typically `true` | Entity is managed |
+| Entity newly created with `new`, not persisted | `false` | Transient |
+| Entity just `persist`ed in Session | `true` once managed | INSERT may not have run yet |
+| Entity just `detach`ed | `false` | Out of context |
+| Entity loaded from another Session | `false` | Different context |
+| Entity returned from `merge` | `true` | Merge result is a managed instance |
+| Detached input to `merge` | `false` | Input does not itself become managed |
+| Entity after `clear()` | `false` | Context was emptied |
+| Entity `remove`d then checked with `contains` | Not treated as normally managed; JPA semantics return `false` for removed entities | In removed state |
 
-Đối tượng truyền vào phải là entity hợp lệ theo mapping. Với object không phải entity, các implementation có thể ném `IllegalArgumentException` theo contract API; không dùng `contains` như hàm tổng quát để hỏi “đây có phải POJO không?”.
+The object passed in must be a valid mapped entity. For non-entity objects, implementations may throw `IllegalArgumentException` per API contract; do not use `contains` as a general-purpose check for "is this a POJO?".
 
-### `contains` không kiểm tra entity còn tồn tại ở database
+### `contains` Does Not Check Whether the Entity Still Exists in the Database
 
 ```java
 Customer ref = session.getReference(Customer.class, 999999L);
 boolean managed = session.contains(ref);
 ```
 
-`getReference` có thể trả proxy/reference mà chưa query database ngay. Trong trường hợp đó `contains` có thể đúng về việc reference thuộc context, nhưng **không chứng minh hàng 999999 tồn tại**. Lỗi không tìm thấy có thể xuất hiện khi Hibernate cần khởi tạo proxy.
+`getReference` can return a proxy/reference without immediately querying the database. In that case `contains` may truthfully report that the reference belongs to the context, yet **does not prove row 999999 exists**. A not-found error can surface when Hibernate needs to initialize the proxy.
 
-Muốn kiểm tra row tồn tại, hãy dùng query/find/existence strategy phù hợp với contract và transaction, chứ không dùng `contains`.
+To check whether a row exists, use an existence/find/query strategy matching your contract and transaction, not `contains`.
 
-## 5. `contains` là “membership check”, không phải dirty check
+## 5. `contains` Is a "Membership Check", Not a Dirty Check
 
-Một entity có thể managed nhưng không có thay đổi:
+An entity can be managed with no changes:
 
 ```java
 Customer customer = session.find(Customer.class, 42L);
 
 boolean managed = session.contains(customer); // true
-// Chưa sửa thuộc tính nào.
+// No attributes modified yet.
 ```
 
-Một entity khác có thể managed và đã được sửa:
+Another entity can be managed and already modified:
 
 ```java
-customer.rename("Nguyễn An Mới");
+customer.rename("Nguyen An Updated");
 
-boolean managed = session.contains(customer); // vẫn true
+boolean managed = session.contains(customer); // still true
 ```
 
-`contains` không nói entity có “dirty” hay không. Nó không thay thế:
+`contains` does not tell you whether the entity is "dirty". It does not replace:
 
-- Hibernate dirty-checking khi flush.
-- `@Version` cho optimistic locking.
-- Query kiểm tra dữ liệu đã lưu.
-- API kiểm tra trạng thái transaction.
+- Hibernate dirty checking at flush.
+- `@Version` for optimistic locking.
+- Queries verifying persisted data.
+- APIs checking transaction state.
 
-Tương tự, `contains(customer) == true` **không đảm bảo UPDATE đã chạy**. Managed state và SQL được flush là hai thời điểm khác nhau.
+Likewise, `contains(customer) == true` **does not guarantee an UPDATE has run**. Managed state and flushed SQL happen at two different times.
 
 ```text
 Managed object, no changes    → contains == true
@@ -256,11 +256,11 @@ Detached object, has ID       → contains == false
 Transient object, no ID       → contains == false
 ```
 
-Nếu nghiệp vụ chỉ cần biết “entity này đã có khóa chính chưa?”, hãy xem `getId()` theo contract của identifier generator; nhưng `getId() != null` vẫn không chứng minh object đang managed hoặc row đã commit.
+If business logic only needs to know "does this entity already have a primary key?", inspect `getId()` per the identifier generator's contract; however, `getId() != null` still does not prove the object is managed or the row is committed.
 
-## 6. `detach(entity)` tác động lên điều gì?
+## 6. What Does `detach(entity)` Affect?
 
-`detach(entity)` loại entity được chỉ định khỏi persistence context. Trong Hibernate, `Session.evict(entity)` là API native có mục tiêu gần tương đương ở mức evict một instance.
+`detach(entity)` removes the specified entity from the persistence context. In Hibernate, `Session.evict(entity)` is the native API with a closely corresponding goal of evicting one instance.
 
 ```java
 Customer customer = session.find(Customer.class, 42L);
@@ -272,18 +272,18 @@ session.detach(customer);
 System.out.println(session.contains(customer)); // false
 ```
 
-Sau khi detach:
+After detaching:
 
-- Java variable `customer` vẫn trỏ tới object.
-- Các scalar fields đã được khởi tạo vẫn có thể đọc bình thường.
-- Entity không còn được Hibernate theo dõi dirty changes trong Session này.
-- Việc sửa object detached **không tự được flush** như sửa managed entity.
-- Các lazy associations chưa khởi tạo có thể không truy cập được nếu không còn Session phù hợp.
-- Object có thể được dùng như một detached snapshot, DTO-like carrier hoặc đầu vào cho `merge` có kiểm soát.
+- Java variable `customer` still points to the object.
+- Already-initialized scalar fields can still be read normally.
+- The entity is no longer tracked by Hibernate for dirty changes in this Session.
+- Modifying the detached object **is not auto-flushed** like modifying a managed entity.
+- Uninitialized lazy associations may become inaccessible without an appropriate active Session.
+- The object can be used as a detached snapshot, DTO-like carrier, or controlled input to `merge`.
 
-**Detach không phải DELETE.** Bản ghi vẫn nằm trong database trừ khi một thao tác ghi khác đã xóa hoặc transaction thực thi xóa.
+**Detach is not DELETE.** The record remains in the database unless another write operation deleted it or a transaction executes a delete.
 
-### Ví dụ: thay đổi sau khi detach không tự được lưu
+### Example: Changes After Detach Are Not Automatically Saved
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -292,15 +292,15 @@ try (Session session = sessionFactory.openSession()) {
     Customer customer = session.find(Customer.class, 42L);
     session.detach(customer);
 
-    customer.rename("Tên chỉ đổi trong Java");
+    customer.rename("Name only changed in Java");
 
-    tx.commit(); // Không tự UPDATE tên vì customer đã detached.
+    tx.commit(); // Does not auto-UPDATE name because customer is detached.
 }
 ```
 
-Nếu không có thao tác khác gây UPDATE, thay đổi `rename` trên detached instance không được dirty checking của Session xử lý. Mở Session khác và tải lại sẽ thấy dữ liệu đã commit trước đó, không phải tên mới chỉ tồn tại trong object detached.
+Without another operation causing an UPDATE, the `rename` change on the detached instance is not processed by the Session's dirty checking. Opening another Session and reloading will show previously committed data, not the new name existing only in the detached object.
 
-### Detach không tạo bản sao
+### Detach Does Not Create a Copy
 
 ```java
 Customer a = session.find(Customer.class, 42L);
@@ -311,13 +311,13 @@ session.detach(a);
 System.out.println(a == b); // true
 ```
 
-`detach` không copy object. `a` và `b` vẫn là cùng Java reference; chỉ sự quản lý của Hibernate thay đổi.
+`detach` does not copy the object. `a` and `b` remain the exact same Java reference; only Hibernate's management changes.
 
-## 7. Flush trước detach và thứ tự thao tác
+## 7. Flush Before Detach and Operation Ordering
 
-Trong thực tế, trình tự **sửa → flush → detach** khác hoàn toàn **sửa → detach → flush**.
+In practice, the sequence **modify → flush → detach** is completely different from **modify → detach → flush**.
 
-### Trường hợp A: sửa, flush, rồi detach
+### Case A: Modify, Flush, Then Detach
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -325,7 +325,7 @@ try (Session session = sessionFactory.openSession()) {
 
     try {
         Customer customer = session.find(Customer.class, 42L);
-        customer.rename("Tên đã flush");
+        customer.rename("Flushed name");
 
         session.flush();
         session.detach(customer);
@@ -338,18 +338,18 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-`flush()` khiến Hibernate đồng bộ thay đổi managed state xuống database trong transaction hiện tại. Lúc detach, các thay đổi dự kiến đã được xử lý qua flush (giả sử flush thành công). `commit()` mới quyết định giao dịch được xác nhận.
+`flush()` causes Hibernate to synchronize managed state changes to the database within the current transaction. By the time detach happens, intended changes have already been processed through flush (assuming flush succeeded). `commit()` ultimately decides whether the transaction is confirmed.
 
-**Flush không đồng nghĩa commit.** Nếu sau flush có exception hoặc rollback, SQL vừa chạy vẫn có thể bị database rollback.
+**Flush does not mean commit.** If an exception or rollback happens after flush, the SQL just executed can still be rolled back by the database.
 
-### Trường hợp B: sửa, detach, rồi flush
+### Case B: Modify, Detach, Then Flush
 
 ```java
 try (Session session = sessionFactory.openSession()) {
     Transaction tx = session.beginTransaction();
 
     Customer customer = session.find(Customer.class, 42L);
-    customer.rename("Tên chưa flush");
+    customer.rename("Unflushed name");
 
     session.detach(customer);
     session.flush();
@@ -357,26 +357,26 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Thay đổi dirty `name` của entity đã detached **không còn nằm dưới cơ chế đồng bộ entity state** của context. Vì vậy không nên kỳ vọng SQL UPDATE cho `name`. Trong một số tình huống có action đã lên hàng đợi hoặc SQL đã chạy trước đó, kết quả phụ thuộc lifecycle và flush timing; đừng dùng detach làm rollback.
+The dirty `name` change on the already-detached entity **is no longer under the context's entity state synchronization mechanism**. Therefore, do not expect a SQL UPDATE for `name`. In some scenarios with already-queued actions or SQL executed earlier, results depend on lifecycle and flush timing; do not use detach as a rollback.
 
-### Cách ghi nhớ
+### How to Remember
 
 ```mermaid
 flowchart TD
-    A["Entity managed"] --> B["Sửa thuộc tính"]
-    B --> C{"Hành động tiếp theo?"}
-    C -->|flush thành công| D["SQL UPDATE đã thực thi trong transaction"]
+    A["Managed entity"] --> B["Modify attributes"]
+    B --> C{"Next action?"}
+    C -->|flush succeeds| D["SQL UPDATE executed in transaction"]
     D --> E["detach"]
-    E --> F["commit hoặc rollback quyết định dữ liệu cuối"]
-    C -->|detach trước flush| G["Hibernate ngừng theo dõi entity"]
-    G --> H["Sửa đổi chưa đồng bộ có thể bị bỏ"]
+    E --> F["commit or rollback determines final data"]
+    C -->|detach before flush| G["Hibernate stops tracking entity"]
+    G --> H["Unsynchronized edits may be discarded"]
 ```
 
-Nếu thay đổi phải được lưu, cách an toàn là **hoàn tất unit of work và commit** theo ranh giới transaction; không dùng detach như công cụ “lưu entity”. Nếu muốn hủy một transaction đã thực thi SQL, dùng `rollback`, không dùng `detach`.
+If changes must be saved, the safe approach is to **complete the unit of work and commit** per transaction boundaries; do not use detach as a "save entity" tool. If you want to undo a transaction that already executed SQL, use `rollback`, not `detach`.
 
-## 8. Detach có tác động lên các entity liên quan không?
+## 8. Does Detach Affect Related Entities?
 
-Đây là một điểm cần chú ý nhất của `detach`. Entity graph có thể có nhiều association:
+This is one of the most important points about `detach`. An entity graph can have many associations:
 
 ```text
 Customer (managed)
@@ -388,9 +388,9 @@ Customer (managed)
         +-- OrderLine (managed?)
 ```
 
-Việc detach root entity **không mặc nhiên có nghĩa mọi object trong graph đều bị detach**. Jakarta Persistence hỗ trợ cascade `DETACH`; Hibernate native cũng có hành vi cascade tương ứng theo mapping.
+Detaching the root entity **does not by default mean every object in the graph becomes detached**. Jakarta Persistence supports `DETACH` cascading; native Hibernate also has corresponding cascade behavior per mapping.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -407,17 +407,17 @@ class Customer {
 }
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 session.detach(customer);
 ```
 
-detach có thể được cascade tới `profile` theo cấu hình. `CascadeType.ALL` cũng bao gồm `DETACH`. Nếu association không có `DETACH` hoặc `ALL`, **không nên giả định** entity liên quan đang managed cũng tự bị detach.
+detach can cascade to `profile` per configuration. `CascadeType.ALL` also includes `DETACH`. If an association lacks `DETACH` or `ALL`, **do not assume** a related managed entity automatically becomes detached as well.
 
-### Ví dụ hai entity có context membership khác nhau
+### Example of Two Entities with Different Context Membership
 
-Giả sử đã load và quản lý cả parent và child:
+Suppose both parent and child were loaded and managed:
 
 ```java
 Customer customer = session.find(Customer.class, 42L);
@@ -425,24 +425,24 @@ CustomerProfile profile = session.find(CustomerProfile.class, 100L);
 
 session.detach(customer);
 
-// Nếu mapping không cascade DETACH tới profile:
+// If mapping does not cascade DETACH to profile:
 session.contains(customer); // false
-session.contains(profile);  // có thể vẫn true
+session.contains(profile);  // may still be true
 ```
 
-Điều quan trọng là **lệnh detach nhắm vào object và các cascade mapping cụ thể**, không nhắm vào “mọi object từng được truy cập qua parent” theo ý tưởng đồ thị Java.
+The key is that **a detach command targets the object and specific cascade mappings**, not "every object ever accessed via the parent" in a Java graph sense.
 
-### Cascade DETACH và lazy associations
+### Cascade DETACH and Lazy Associations
 
-Cascade DETACH có thể tương tác với proxy/collection đã được khởi tạo hoặc chưa được khởi tạo. Đừng xem nó là cách duy nhất hoặc tuyệt đối để “đóng băng mọi object liên quan”. Nếu yêu cầu là một snapshot ổn định, hãy chủ động tải/chiếu ra DTO các field cần dùng rồi kết thúc Session.
+Cascade DETACH can interact with initialized or uninitialized proxies/collections. Do not treat it as the sole or absolute way to "freeze all related objects". If the requirement is a stable snapshot, actively load/project needed fields into a DTO and then end the Session.
 
-### Đừng dùng cascade ALL theo phản xạ
+### Do Not Use `CascadeType.ALL` Reflexively
 
-`CascadeType.ALL` không chỉ gồm DETACH, mà còn `PERSIST`, `MERGE`, `REMOVE` và `REFRESH`. Nếu chỉ muốn propagate detach nhưng không muốn xóa child khi xóa parent, hãy thiết kế cascade có chọn lọc theo vòng đời nghiệp vụ.
+`CascadeType.ALL` includes not only DETACH, but also `PERSIST`, `MERGE`, `REMOVE`, and `REFRESH`. If you only want to propagate detach without deleting children when deleting the parent, design selective cascades according to business lifecycles.
 
-## 9. `clear()` tác động lên toàn bộ persistence context
+## 9. `clear()` Affects the Entire Persistence Context
 
-`clear()` loại **tất cả managed entities** khỏi persistence context của Session/EntityManager tương ứng.
+`clear()` removes **all managed entities** from the corresponding Session/EntityManager's persistence context.
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -459,10 +459,10 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Khác biệt với detach đơn:
+Contrast with single detach:
 
 ```text
-Trước:
+Before:
 Persistence Context:
   Customer#42 → managed A
   Customer#43 → managed B
@@ -475,105 +475,105 @@ Persistence Context:
 
 clear():
 Persistence Context:
-  (rỗng)
+  (empty)
 ```
 
-Sau `clear()`, Session **vẫn mở** và có thể dùng tiếp để tải các entity khác. `clear()` không tương đương `close()`.
+After `clear()`, the Session **remains open** and can continue being used to load other entities. `clear()` is not equivalent to `close()`.
 
-### `clear()` không làm gì?
+### What Does `clear()` Not Do?
 
-Nó không:
+It does not:
 
-- Xóa mọi hàng database.
-- Commit transaction.
-- Rollback transaction.
-- Đóng JDBC connection theo contract.
-- Tự động tạo một Session mới.
-- Xóa Java objects khỏi bộ nhớ lập tức nếu biến ứng dụng vẫn giữ reference.
-- Xóa toàn bộ second-level cache hoặc query cache thuộc `SessionFactory`.
-- Ảnh hưởng trực tiếp tới persistence context của một Session khác.
+- Delete all database rows.
+- Commit the transaction.
+- Roll back the transaction.
+- Close the JDBC connection per contract.
+- Automatically create a new Session.
+- Immediately delete Java objects from memory if application variables still hold references.
+- Clear the entire second-level cache or query cache belonging to `SessionFactory`.
+- Directly affect the persistence context of another Session.
 
-Nói ngắn gọn, `clear()` có phạm vi **một persistence context cụ thể**, không có hiệu ứng toàn hệ thống.
+In short, `clear()` is scoped to **one specific persistence context**, with no system-wide effect.
 
-## 10. `clear()` và các thay đổi chưa flush
+## 10. `clear()` and Unflushed Changes
 
-Cảnh báo quan trọng nhất khi dùng `clear()`: **những thay đổi chưa được flush có thể bị mất khỏi kế hoạch đồng bộ ORM**.
+The most critical warning when using `clear()`: **unflushed changes may be lost from the ORM synchronization plan**.
 
-Ví dụ:
+Example:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
     Transaction tx = session.beginTransaction();
 
     Customer customer = session.find(Customer.class, 42L);
-    customer.rename("Tên bị bỏ trước flush");
+    customer.rename("Name discarded before flush");
 
     session.clear();
     tx.commit();
 }
 ```
 
-Ở ví dụ này, việc đổi tên chỉ được thực hiện trên managed entity trước khi `clear`. Khi context bị làm rỗng, Hibernate không còn theo dõi entity đó để tạo UPDATE lúc commit. Kết quả mong muốn của `rename` có thể **không được lưu**.
+In this example, the rename occurred only on the managed entity before `clear`. Once the context is emptied, Hibernate no longer tracks that entity to generate an UPDATE at commit. The intended `rename` result may **not be saved**.
 
-Do vậy, quy tắc thường dùng trong batch processing là:
+Therefore, the standard rule in batch processing is:
 
 ```java
 session.flush();
 session.clear();
 ```
 
-Thứ tự **không được đảo** nếu các thay đổi managed state đang chờ đồng bộ.
+This order **must not be reversed** if managed state changes are awaiting synchronization.
 
-### `flush(); clear();` cũng chưa phải commit
+### `flush(); clear();` Is Still Not Commit
 
 ```text
-UPDATE đã được JDBC gửi trong transaction
+UPDATE sent by JDBC within transaction
        ↓
 session.clear()
        ↓
-Transaction vẫn chưa commit
+Transaction still uncommitted
        ↓
-commit → dữ liệu thành công
-rollback → UPDATE bị DB hoàn tác
+commit → data succeeds
+rollback → UPDATE undone by DB
 ```
 
-Nếu transaction được rollback sau đó, việc flush trước clear **không giúp giữ dữ liệu**. Với mục tiêu “lưu được”, cần kiểm tra việc commit thành công.
+If the transaction rolls back afterward, flushing before clearing **does not save the data**. When the goal is "persisted", verify successful commit.
 
-### Những thao tác ghi đã thực thi từ trước
+### Write Operations Already Executed Earlier
 
-Một số thao tác có thể khiến Hibernate gửi SQL sớm hơn cuối transaction: flush tự động trước query, gọi `flush()` tường minh, hoặc INSERT cần ID theo một số generator. `clear()` **không lấy lại SQL đã thực thi** trong transaction và cũng không đảo ngược dữ liệu đã commit. Nó chỉ làm rỗng context/quản lý các action chưa thực hiện theo semantics của Hibernate.
+Certain actions can make Hibernate send SQL earlier than transaction end: auto-flush before a query, explicit `flush()`, or INSERTs needed for IDs under certain generators. `clear()` **does not recall SQL already executed** in the transaction nor reverse committed data. It only empties the context/manages unexecuted actions per Hibernate semantics.
 
-Vì vậy: không dùng `clear()` làm “undo” cho các thao tác ghi. Dùng transaction rollback và thiết kế idempotency/compensation phù hợp nếu dữ liệu đã commit.
+Hence: do not use `clear()` as an "undo" for write operations. Use transaction rollback and design appropriate idempotency/compensation if data has already committed.
 
-## 11. `detach` với `clear`: so sánh trực tiếp
+## 11. `detach` vs. `clear`: Direct Comparison
 
-| Câu hỏi | `detach(entity)` | `clear()` |
+| Question | `detach(entity)` | `clear()` |
 |---|---|---|
-| Phạm vi | Một entity và các association cascade DETACH phù hợp | Toàn bộ context |
-| Có cần truyền object? | Có | Không |
-| Sau lệnh, object còn trong Java? | Có | Có |
-| SQL DELETE có được gửi vì lệnh? | Không | Không |
-| Entity còn dirty-check tự động? | Không | Không |
-| Những entity khác đang managed? | Có thể vẫn managed | Không còn managed |
-| Session còn mở? | Có | Có |
-| Transaction còn hoạt động? | Có thể vẫn còn | Có thể vẫn còn |
-| Thay đổi chưa flush của đối tượng bị tách | Không được tin là còn được ghi | Không được tin là còn được ghi |
-| Xóa L2 cache toàn cục? | Không | Không |
-| Dùng trong batch để hạ kích thước context? | Có, nếu chọn lọc | Thường tiện khi xử lý theo đợt |
+| Scope | One entity and appropriate cascade DETACH associations | Entire context |
+| Requires passing an object? | Yes | No |
+| After command, does object stay in Java? | Yes | Yes |
+| Is SQL DELETE sent by the command? | No | No |
+| Is entity still auto dirty-checked? | No | No |
+| Other managed entities? | May remain managed | No longer managed |
+| Session still open? | Yes | Yes |
+| Transaction still active? | May still be active | May still be active |
+| Unflushed changes on detached target | Cannot be relied upon to be written | Cannot be relied upon to be written |
+| Clears global L2 cache? | No | No |
+| Used in batching to shrink context? | Yes, selectively | Often convenient between batches |
 
-Một lựa chọn thông dụng: cần ngừng theo dõi **một entity lớn** nhưng vẫn giữ các entity khác trong context, dùng `detach`. Cần giải phóng hàng loạt managed entities giữa các đợt xử lý, dùng `flush(); clear()`.
+A common choice: need to stop tracking **one large entity** while keeping other entities in context, use `detach`. Need to release managed entities en masse between processing batches, use `flush(); clear()`.
 
-## 12. `clear()` khác `close()`
+## 12. `clear()` Differs from `close()`
 
-`clear()` và `close()` đều ảnh hưởng tới managed entities, nhưng chúng có mục đích khác nhau:
+`clear()` and `close()` both affect managed entities, yet they serve different purposes:
 
-| Thao tác | Persistence context | Khả năng tiếp tục sử dụng Session |
+| Operation | Persistence Context | Ability to Keep Using Session |
 |---|---|---|
-| `session.clear()` | Bị làm rỗng | Session còn mở, có thể dùng tiếp |
-| `session.close()` | Session kết thúc; không còn quản lý entity như trước | Không dùng Session đã đóng để truy vấn/ghi |
-| `session.detach(entity)` | Chỉ entity được tách (và cascade phù hợp) | Session còn quản lý các entity khác |
+| `session.clear()` | Emptied | Session remains open, reusable |
+| `session.close()` | Session ends; no longer manages entities as before | Do not use closed Session for queries/writes |
+| `session.detach(entity)` | Only detached entity (and applicable cascades) | Session continues managing other entities |
 
-Ví dụ:
+Example:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -583,84 +583,84 @@ try (Session session = sessionFactory.openSession()) {
 
     Customer b = session.find(Customer.class, 42L);
 
-    System.out.println(a == b); // thường false
+    System.out.println(a == b); // typically false
     System.out.println(session.contains(a)); // false
     System.out.println(session.contains(b)); // true
 }
 ```
 
-Sau `clear`, `a` vẫn tồn tại nhưng detached. Lần `find` tiếp theo có thể tạo một **managed instance khác** cho cùng database row.
+After `clear`, `a` still exists but is detached. The next `find` may create a **different managed instance** for the same database row.
 
-Không gọi `close` rồi kỳ vọng `session.find(...)` vẫn hoạt động. Khi dùng try-with-resources, `close` được gọi tự động ở cuối block.
+Do not call `close` and expect `session.find(...)` to keep working. When using try-with-resources, `close` is invoked automatically at the end of the block.
 
-### Đóng Session không thay thế quản lý transaction
+### Closing the Session Does Not Replace Transaction Management
 
-Nếu bạn tự mở transaction, cần commit hoặc rollback rõ ràng trước khi đóng Session. Đừng dựa vào việc đóng Session như một lệnh commit ngầm. Với Spring/Jakarta EE, framework thường quản lý ranh giới transaction và resource; hãy theo đúng contract của framework.
+If you manually open a transaction, you must explicitly commit or roll back before closing the Session. Do not rely on closing the Session as an implicit commit. With Spring/Jakarta EE, the framework typically manages transaction and resource boundaries; follow the framework's contract.
 
-## 13. `detach` khác `remove`
+## 13. `detach` Differs from `remove`
 
-Tên các API có thể khiến người mới học nhầm:
+API names can confuse beginners:
 
 ```java
 session.detach(customer);
 ```
 
-có nghĩa **Hibernate ngừng quản lý customer object**.
+means **Hibernate stops managing the customer object**.
 
-Trong khi:
+Whereas:
 
 ```java
 session.remove(customer);
 ```
 
-có nghĩa **đánh dấu entity cần bị xóa khỏi database**, và SQL DELETE có thể được thực thi khi flush theo lifecycle/constraint/cascade.
+means **marking the entity for deletion from the database**, and SQL DELETE can be executed at flush per lifecycle/constraints/cascades.
 
-So sánh:
+Comparison:
 
-| Thao tác | Tác động lên DB row |
+| Operation | Effect on DB Row |
 |---|---|
-| `detach(customer)` | Không yêu cầu xóa row |
-| `clear()` | Không yêu cầu xóa rows |
-| `remove(customer)` | Yêu cầu xóa entity theo persistence lifecycle |
-| `delete from Customer` bằng HQL | Bulk database mutation, có semantics khác entity remove |
-| SQL `DELETE` qua JDBC | Xóa tại DB trực tiếp |
+| `detach(customer)` | Does not request deleting the row |
+| `clear()` | Does not request deleting rows |
+| `remove(customer)` | Requests deleting the entity per persistence lifecycle |
+| `delete from Customer` via HQL | Bulk database mutation, different semantics from entity remove |
+| SQL `DELETE` via JDBC | Deletes directly in the DB |
 
-Đặc biệt, một entity được mark removed rồi detach/clear trước flush có thể thay đổi việc DELETE đã được gửi hay chưa. Không dựa vào các lệnh context management để hủy xóa hoặc rollback. Hãy xác lập transaction semantics và kiểm tra kết quả commit.
+In particular, marking an entity removed and then calling detach/clear before flush can affect whether DELETE gets sent. Do not rely on context management commands to cancel deletion or roll back. Establish transaction semantics and verify commit outcomes.
 
-## 14. `detach` khác `refresh`
+## 14. `detach` Differs from `refresh`
 
-`refresh(managedEntity)` yêu cầu Hibernate làm mới state của một managed entity từ database, theo transaction isolation và mapping.
+`refresh(managedEntity)` asks Hibernate to refresh a managed entity's state from the database, subject to transaction isolation and mapping.
 
 ```java
 Customer customer = session.find(Customer.class, 42L);
 
-// Một tiến trình khác có thể cập nhật hàng cùng ID...
+// Another process might update the row with the same ID...
 session.refresh(customer);
 ```
 
-`detach(customer)` thì ngược lại: **không làm mới dữ liệu**, mà ngừng quản lý.
+`detach(customer)` does the opposite: **does not refresh data**, instead stops managing.
 
-| API | Mục tiêu |
+| API | Goal |
 |---|---|
-| `refresh` | Đồng bộ state của managed entity từ database |
-| `detach` | Ngừng theo dõi một entity |
-| `clear` | Ngừng theo dõi toàn bộ managed entities |
-| `flush` | Đẩy thay đổi từ context ra SQL theo transaction |
+| `refresh` | Sync managed entity's state from database |
+| `detach` | Stop tracking one entity |
+| `clear` | Stop tracking all managed entities |
+| `flush` | Push changes from context to SQL within transaction |
 
-Trong transaction isolation giữ snapshot ổn định, `refresh` không nhất thiết nhìn thấy mọi commit của transaction khác ngay; phải xem DBMS/isolation. Nó cũng không phải biện pháp thay thế xử lý optimistic locking.
+Under transaction isolation holding a stable snapshot, `refresh` will not necessarily see commits from other transactions immediately; inspect DBMS/isolation. Nor is it a substitute for optimistic locking handling.
 
-## 15. `detach` và `merge`: object truyền vào không tự thành managed
+## 15. `detach` and `merge`: The Passed Object Does Not Become Managed Itself
 
-Sau detach, ứng dụng có thể sửa object:
+After detaching, the application can mutate the object:
 
 ```java
 Customer detached = session.find(Customer.class, 42L);
 session.detach(detached);
 
-detached.rename("Tên sửa ngoài context");
+detached.rename("Name edited outside context");
 ```
 
-Để áp dụng state vào một persistence context mới, JPA/Hibernate có `merge`:
+To apply state into a new persistence context, JPA/Hibernate provides `merge`:
 
 ```java
 try (Session another = sessionFactory.openSession()) {
@@ -680,25 +680,25 @@ try (Session another = sessionFactory.openSession()) {
 }
 ```
 
-**`merge` sao chép state vào managed instance và trả về managed instance đó.** Object detached truyền vào **không tự được gắn lại**.
+**`merge` copies state into a managed instance and returns that managed instance.** The detached object passed in **is not itself reattached**.
 
-Có thể có:
+You can observe:
 
 ```java
-managedCopy == detached // thường false
+managedCopy == detached // typically false
 ```
 
-Ngay cả khi hai object có cùng `id`.
+Even when both objects have the same `id`.
 
-### Rủi ro khi merge một snapshot cũ
+### Risk When Merging a Stale Snapshot
 
-Giả sử Session A tải customer; sau đó Session B sửa dữ liệu và commit. Nếu đưa snapshot detached từ A vào `merge` một cách không kiểm soát, một số field cũ có thể được copy đè lên managed entity. `@Version` có thể phát hiện optimistic locking conflict khi phù hợp, nhưng `merge` **không phải cơ chế tự giải quyết xung đột nghiệp vụ**.
+Suppose Session A loads customer; then Session B edits data and commits. If the detached snapshot from A is passed into `merge` without control, stale fields may be copied over the managed entity. `@Version` can detect optimistic locking conflicts where applicable, yet `merge` **is not a mechanism for automatically resolving business conflicts**.
 
-Với các thao tác cập nhật đơn giản, thường nên truyền DTO chứa ID và field được phép sửa, rồi trong transaction mới `find` managed entity và sửa đúng field đó.
+For simple update operations, it is usually better to pass a DTO containing the ID and fields allowed to change, then in the new transaction `find` the managed entity and update just those fields.
 
-## 16. First-level cache: trạng thái trước và sau `clear`
+## 16. First-Level Cache: State Before and After `clear`
 
-Cùng một Session, trước clear:
+Within the same Session, before clear:
 
 ```java
 Customer first = session.find(Customer.class, 42L);
@@ -707,38 +707,38 @@ Customer again = session.find(Customer.class, 42L);
 System.out.println(first == again); // true
 ```
 
-Sau clear:
+After clear:
 
 ```java
 session.clear();
 
 Customer reloaded = session.find(Customer.class, 42L);
 
-System.out.println(first == reloaded); // thường false
+System.out.println(first == reloaded); // typically false
 System.out.println(
     first.getId().equals(reloaded.getId())
-); // true nếu cùng persistent row
+); // true if same persistent row
 ```
 
-`clear` làm mất identity map trước đó trong Session. Entity `first` không bị hủy về mặt Java, nên hai object có thể cùng ID nhưng chỉ `reloaded` được quản lý.
+`clear` clears the earlier identity map in the Session. Entity `first` is not destroyed in Java, so two objects can have the same ID while only `reloaded` is managed.
 
-Điều này đặc biệt quan trọng nếu code đang giữ entity trong:
+This is especially important if code retains entities in:
 
 - `HashSet` / `HashMap`.
-- Collections của DTO hoặc view model.
-- Biến trong service ngoài scope Session.
-- Thread-local hoặc cache do ứng dụng tự tạo.
-- Các object graph được truyền giữa transaction.
+- DTO or view model collections.
+- Service fields outside Session scope.
+- Thread-locals or custom application caches.
+- Object graphs passed across transactions.
 
-`clear` không cập nhật các tham chiếu Java đã lưu ở các nơi ấy. Nếu ứng dụng giữ quá nhiều reference, clear **không đảm bảo heap memory sẽ giảm ngay**; GC chỉ thu hồi object không còn reachable.
+`clear` does not update Java references stored in those places. If the application holds too many references, clear **does not guarantee heap memory drops immediately**; GC only reclaims unreachable objects.
 
-## 17. Clear không phải xóa second-level cache
+## 17. Clear Does Not Clear the Second-Level Cache
 
-Hibernate có thể dùng second-level cache (L2) cấp `SessionFactory` bên cạnh persistence context cấp Session.
+Hibernate can use a `SessionFactory`-level second-level cache (L2) alongside Session-level persistence contexts.
 
 ```mermaid
 flowchart TD
-    SF["SessionFactory"] --> L2["Second-level cache (nếu bật)"]
+    SF["SessionFactory"] --> L2["Second-level cache (if enabled)"]
     SF --> A["Session A / L1"]
     SF --> B["Session B / L1"]
     A --> DB[("Database")]
@@ -747,9 +747,9 @@ flowchart TD
     L2 --> B
 ```
 
-`session.clear()` chỉ làm rỗng **L1 / persistence context của Session đó**. Nó không mặc nhiên evict mọi entity state trong L2 cache hay query cache.
+`session.clear()` only empties **that Session's L1 / persistence context**. It does not implicitly evict entity state in the L2 cache or query cache.
 
-Ví dụ:
+Example:
 
 ```java
 Customer first = session.find(Customer.class, 42L);
@@ -757,13 +757,13 @@ session.clear();
 Customer second = session.find(Customer.class, 42L);
 ```
 
-Lần find thứ hai có thể không cần SQL nếu L2 cache có dữ liệu hợp lệ. Nhưng `first` và `second` vẫn có thể là **hai Java object khác nhau**; L2 cache không biến hai object thành cùng reference.
+The second find may require no SQL if the L2 cache holds valid data. However, `first` and `second` can still be **two different Java objects**; the L2 cache does not turn two objects into the same reference.
 
-Nếu cần vô hiệu hóa L2 cache, Hibernate có API cache management riêng, ví dụ qua `SessionFactory.getCache()` hoặc `EntityManagerFactory.getCache()` với phạm vi eviction được chỉ định. **Đừng dùng `clear()` để giải quyết mọi vấn đề stale cache cấp toàn hệ thống**.
+If you need to invalidate the L2 cache, Hibernate has dedicated cache management APIs, e.g., via `SessionFactory.getCache()` or `EntityManagerFactory.getCache()` with a specified eviction scope. **Do not use `clear()` to fix system-wide stale cache issues.**
 
-## 18. Lazy loading sau `detach` hoặc `clear`
+## 18. Lazy Loading After `detach` or `clear`
 
-Một entity có thể chứa association lazy:
+An entity can hold a lazy association:
 
 ```java
 @Entity
@@ -779,7 +779,7 @@ class Customer {
 }
 ```
 
-Giả sử `orders` chưa được khởi tạo:
+Suppose `orders` is not initialized yet:
 
 ```java
 Customer customer = session.find(Customer.class, 42L);
@@ -789,30 +789,30 @@ session.detach(customer);
 int size = customer.getOrders().size();
 ```
 
-Sau detach, Hibernate có thể không còn Session gắn với lazy collection để tải dữ liệu, nên phép gọi có thể ném `LazyInitializationException`.
+After detach, Hibernate may no longer have a Session attached to the lazy collection to fetch data, so the call can throw `LazyInitializationException`.
 
-Tương tự:
+Similarly:
 
 ```java
 session.clear();
-customer.getOrders().size(); // Có thể lỗi nếu collection chưa khởi tạo.
+customer.getOrders().size(); // May fail if collection is uninitialized.
 ```
 
-### Nếu dữ liệu lazy đã được tải trước detach?
+### What If Lazy Data Was Already Loaded Before Detach?
 
 ```java
 Customer customer = session.find(Customer.class, 42L);
-customer.getOrders().size(); // Khởi tạo collection trong Session.
+customer.getOrders().size(); // Initializes collection inside Session.
 
 session.detach(customer);
 int size = customer.getOrders().size();
 ```
 
-Một collection **đã khởi tạo đầy đủ** thường vẫn có thể được duyệt như dữ liệu Java hiện có, nhưng những association bên trong từng phần tử chưa khởi tạo vẫn có thể gây lỗi. Và các thay đổi vào collection detached không tự được Hibernate flush.
+A **fully initialized** collection can usually still be traversed as existing Java data, yet uninitialized associations inside individual elements can still fail. And changes to a detached collection are not automatically flushed by Hibernate.
 
-### Cách dùng phù hợp trong service
+### Proper Service-Layer Pattern
 
-Nếu cần đưa dữ liệu ra ngoài transaction, thường tốt hơn dùng DTO:
+If data needs to leave the transaction, a DTO is usually better:
 
 ```java
 public record CustomerSummary(
@@ -822,43 +822,43 @@ public record CustomerSummary(
 ) {}
 ```
 
-Truy vấn/projection lấy đủ dữ liệu cần thiết **trong transaction**, rồi trả DTO không phụ thuộc Session. Không nên bật `hibernate.enable_lazy_load_no_trans` như một giải pháp mặc định cho thiết kế thiếu fetch plan; cơ chế tải ngoài transaction có rủi ro về hiệu năng và tính nhất quán.
+Query/project all required data **within the transaction**, then return a Session-independent DTO. Do not enable `hibernate.enable_lazy_load_no_trans` as a default workaround for missing fetch plans; loading outside transactions carries performance and consistency risks.
 
-### Không cần load toàn bộ graph chỉ để detach
+### Do Not Load the Entire Graph Just to Detach
 
-Nếu mục tiêu là giảm memory hoặc đóng context, chủ động chọn DTO/projection và fetch plan phù hợp. Việc initialize mọi association trước detach có thể tạo ra N+1 queries và tải rất nhiều dữ liệu không cần thiết.
+If the goal is reducing memory or closing the context, intentionally pick suitable DTOs/projections and fetch plans. Initializing every association before detaching can trigger N+1 queries and load excessive unnecessary data.
 
-## 19. Hibernate proxies và `contains`
+## 19. Hibernate Proxies and `contains`
 
-`getReference` có thể tạo một reference lazy:
+`getReference` can create a lazy reference:
 
 ```java
 Customer reference =
     session.getReference(Customer.class, 42L);
 ```
 
-Trong các mapping sử dụng proxy, reference có thể được quản lý bởi Session dù một số thuộc tính chưa được load.
+In proxy-using mappings, the reference can be managed by the Session even while some attributes remain unloaded.
 
 ```java
 boolean managed = session.contains(reference);
 ```
 
-Điều này có ý nghĩa khác với `Hibernate.isInitialized(reference)` (API Hibernate để kiểm tra trạng thái khởi tạo).
+This means something different from `Hibernate.isInitialized(reference)` (Hibernate API to check initialization state).
 
 ```text
-contains(reference)        → thuộc context hiện tại?
-isInitialized(reference)   → proxy/association đã tải dữ liệu chưa?
+contains(reference)        → belongs to current context?
+isInitialized(reference)   → has proxy/association loaded data yet?
 ```
 
-Sau `detach(reference)`, reference không còn được quản lý. Nếu chưa initialized mà code truy cập một field cần database, có thể nhận `LazyInitializationException`.
+After `detach(reference)`, the reference is no longer managed. If uninitialized and code accesses a field needing the database, it can receive `LazyInitializationException`.
 
-`getReference` cũng không chứng minh row tồn tại ngay lập tức; nếu ID không tồn tại, lỗi có thể phát sinh khi reference được initialized.
+`getReference` also does not prove the row exists immediately; if the ID does not exist, an error may arise when the reference is initialized.
 
-**Không dùng `contains`, `getReference` và kiểm tra khởi tạo như ba phép kiểm tra tồn tại dữ liệu tương đương.**
+**Do not treat `contains`, `getReference`, and initialization checks as three equivalent data-existence checks.**
 
-## 20. Phạm vi ảnh hưởng của `clear`: một Session, không phải mọi Session
+## 20. Scope of `clear`: One Session, Not Every Session
 
-Hai Session khác nhau có persistence context độc lập:
+Two different Sessions have independent persistence contexts:
 
 ```java
 try (
@@ -875,45 +875,45 @@ try (
 }
 ```
 
-`clear` của `s1` không làm managed entity của `s2` bị detached. Cũng không hủy transaction của `s2` hoặc xóa L2 cache chung.
+`s1`'s `clear` does not detach `s2`'s managed entity. Nor does it abort `s2`'s transaction or wipe the shared L2 cache.
 
-### Điều tương tự trong Spring
+### The Same Applies in Spring
 
-Với Spring `@Transactional` và injected `EntityManager`, thực tế persistence context có thể gắn với transaction đang chạy theo framework. Gọi `entityManager.clear()` trong một service **ảnh hưởng toàn bộ entities managed trong persistence context đó**, không chỉ những entity do chính service method vừa tải.
+With Spring `@Transactional` and an injected `EntityManager`, the persistence context can actually be bound to the active framework-managed transaction. Calling `entityManager.clear()` inside one service **affects all managed entities in that persistence context**, not just entities loaded by that service method itself.
 
-Ví dụ trong cùng transaction:
+Example within the same transaction:
 
 ```java
 @Transactional
 public void process() {
     Customer customer = entityManager.find(Customer.class, 42L);
 
-    // Một repository/service khác cũng đang dùng cùng
+    // Another repository/service is also using the same
     // transaction-bound EntityManager.
 
     entityManager.clear();
 
-    // customer bây giờ detached.
+    // customer is now detached.
 }
 ```
 
-Không nên gọi `clear` trong helper repository dùng chung mà không thông báo contract của nó. Một caller có thể đã sửa entity khác chưa flush; helper vô tình bỏ các thay đổi ấy khỏi context.
+Do not call `clear` inside a shared repository helper without documenting its contract. A caller may have modified another unflushed entity; the helper would unintentionally discard those changes from the context.
 
-### Extended persistence context
+### Extended Persistence Context
 
-Jakarta Persistence còn có **extended persistence context** trong một số mô hình ứng dụng. Persistence context có thể sống qua nhiều transaction. Trong trường hợp đó, `clear` vẫn có nghĩa **detach mọi managed entity trong context đang xét**, nhưng tác động có thể vượt xa một transaction ngắn. Đây càng là lý do tránh clear không có chủ đích.
+Jakarta Persistence also has an **extended persistence context** in some application models. A persistence context can live across multiple transactions. In that case, `clear` still means **detach every managed entity in that context**, yet its impact can reach far beyond one short transaction. That is all the more reason to avoid unintended clears.
 
-## 21. Dùng `flush(); clear();` khi xử lý dữ liệu lớn theo lô
+## 21. Using `flush(); clear();` When Processing Large Batches
 
-Một Session giữ hàng chục nghìn managed entities có thể tốn bộ nhớ cho:
+A Session holding tens of thousands of managed entities can consume memory for:
 
 - Entity instances.
 - Loaded-state snapshots.
 - Identity map.
 - Lazy collections/proxies.
-- Pending actions và các cấu trúc quản lý thay đổi.
+- Pending actions and change-tracking structures.
 
-Một mẫu thường dùng cho batch insert:
+A common pattern for batch inserts:
 
 ```java
 int batchSize = 50;
@@ -935,7 +935,7 @@ try (Session session = sessionFactory.openSession()) {
             }
         }
 
-        // Đồng bộ phần cuối nếu số lượng không chia hết.
+        // Sync remainder if count is not evenly divisible.
         session.flush();
 
         tx.commit();
@@ -948,32 +948,32 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Giả định `ActivityLog` là một entity hợp lệ có constructor nhận event code và identifier generator phù hợp. Ví dụ dùng đúng ý nghĩa: cứ mỗi 50 entity, thực thi các SQL đang chờ rồi giải phóng managed state khỏi persistence context.
+Assume `ActivityLog` is a valid entity with a constructor accepting an event code and an appropriate identifier generator. The example uses the intended pattern: every 50 entities, execute pending SQL and release managed state from the persistence context.
 
-### Tại sao thứ tự phải là flush rồi clear?
+### Why Must the Order Be Flush Then Clear?
 
 ```text
 persist(entity #1 ... #50)
     ↓
-flush() → SQL gửi tới DB trong transaction
+flush() → SQL sent to DB in transaction
     ↓
-clear() → giải phóng managed tracking
+clear() → release managed tracking
     ↓
 persist(entity #51 ... #100)
 ```
 
-Nếu đảo ngược thành:
+If reversed to:
 
 ```java
 session.clear();
 session.flush();
 ```
 
-các insert/update/delete chưa đồng bộ có thể bị bỏ, dẫn đến thiếu dữ liệu.
+unsynchronized inserts/updates/deletes can be dropped, leading to missing data.
 
-### Flush/clear không tự bật JDBC batching
+### Flush/Clear Does Not Automatically Enable JDBC Batching
 
-Muốn Hibernate gom nhiều INSERT/UPDATE thành JDBC batches, cần cấu hình batching phù hợp, ví dụ:
+To have Hibernate group multiple INSERT/UPDATEs into JDBC batches, configure batching appropriately, for example:
 
 ```properties
 hibernate.jdbc.batch_size=50
@@ -981,15 +981,15 @@ hibernate.order_inserts=true
 hibernate.order_updates=true
 ```
 
-Tuy nhiên, một số identifier strategies như `GenerationType.IDENTITY` có thể hạn chế khả năng batch insert của Hibernate vì cần lấy generated key khi insert. Flush/clear vẫn hữu ích cho quản lý persistence context nhưng **không tự bảo đảm JDBC batch được kích hoạt**.
+However, some identifier strategies like `GenerationType.IDENTITY` can limit Hibernate's batch insert ability because generated keys are needed on insert. Flush/clear remains useful for managing the persistence context, yet **does not guarantee JDBC batching is active**.
 
-### Một transaction rất lớn vẫn có chi phí
+### One Very Large Transaction Still Carries Costs
 
-Nếu 10.000 insert trong một transaction, flush nhiều lần vẫn giữ transaction database mở cho tới commit cuối. Lock, log/undo và thời gian transaction có thể lớn. Khi nghiệp vụ cho phép các đợt commit độc lập, có thể chia thành nhiều transaction; điều đó thay đổi tính atomicity và yêu cầu retry/idempotency. Đây là quyết định transaction riêng, không do `clear` tự giải quyết.
+With 10,000 inserts in one transaction, flushing repeatedly still keeps the database transaction open until the final commit. Locks, logs/undo, and transaction duration can grow large. When business rules allow independent commit batches, split into multiple transactions; that changes atomicity and requires retries/idempotency. That is a separate transaction decision, not solved by `clear` alone.
 
-## 22. Batch update và các tham chiếu detached giữa các đợt
+## 22. Batch Updates and Detached References Across Batches
 
-Giả sử đang cập nhật 1.000 khách hàng:
+Suppose updating 1,000 customers:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -1001,7 +1001,7 @@ try (Session session = sessionFactory.openSession()) {
             Customer customer = session.find(Customer.class, id);
 
             if (customer != null) {
-                customer.rename("Đã xử lý");
+                customer.rename("Processed");
             }
 
             if ((i + 1) % 50 == 0) {
@@ -1019,43 +1019,43 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Sau mỗi clear:
+After each clear:
 
-- Những entity đã tải từ các vòng trước trở thành detached.
-- Các biến Java cũ giữ nguyên reference nhưng không còn managed.
-- Nếu sau đó lại cần cùng ID, một `find` khác có thể tạo managed instance mới.
-- Những thay đổi sau clear trên object cũ không tự được persist.
+- Entities loaded in prior iterations become detached.
+- Old Java variables keep their references but are no longer managed.
+- If the same ID is needed later, another `find` can create a new managed instance.
+- Edits after clear on old objects are not automatically persisted.
 
-**Điều kiện quan trọng:** Các vòng lặp không nên giữ một graph với parent managed cũ rồi tiếp tục gắn child mới qua detached association mà không xử lý identity/cascade đúng. Có thể cần tra lại managed reference hoặc thiết kế batch theo ID/DTO.
+**Important condition:** loops must not keep a graph with an old managed parent and continue attaching new children via a detached association without handling identity/cascades properly. You may need to look up a managed reference again or design batching by ID/DTO.
 
-### Ví dụ lỗi sau clear
+### Example Bug After Clear
 
 ```java
 Customer customer = session.find(Customer.class, 42L);
 session.flush();
 session.clear();
 
-customer.rename("Thay đổi sau clear");
+customer.rename("Change after clear");
 
-// session.commit() không tự UPDATE customer đã detached.
+// session.commit() does not auto-UPDATE detached customer.
 ```
 
-Nếu cần sửa tiếp, hãy tải lại managed Customer bằng ID hoặc sử dụng `merge` với hiểu biết về state copying:
+If further edits are needed, reload a managed Customer by ID or use `merge` with understanding of state copying:
 
 ```java
 Customer managedAgain =
     session.find(Customer.class, customer.getId());
 
-managedAgain.rename("Thay đổi được theo dõi");
+managedAgain.rename("Tracked change");
 ```
 
-Không nên tự giả định biến `customer` được quản lý trở lại chỉ vì bạn gọi `session.find` với cùng ID; object trả về mới phải được dùng để tiếp tục thao tác.
+Do not assume the `customer` variable becomes managed again just because you called `session.find` with the same ID; the newly returned object must be used to continue operating.
 
-## 23. Phạm vi của `detach` trong batch khi không muốn clear mọi thứ
+## 23. Scope of `detach` in Batches When You Do Not Want to Clear Everything
 
-Có lúc ứng dụng muốn giữ một số entity quản lý liên tục nhưng chỉ giải phóng các entity xử lý xong.
+Sometimes an application wants to keep certain entities continuously managed while releasing only finished items.
 
-Ví dụ giữ `BatchJob` managed để ghi trạng thái tiến trình, còn các `ActivityLog` chỉ cần lưu rồi giải phóng:
+For example, keeping `BatchJob` managed to record progress status, while `ActivityLog` items just need saving and releasing:
 
 ```java
 BatchJob job = session.find(BatchJob.class, jobId);
@@ -1070,17 +1070,17 @@ job.markCompleted();
 session.flush();
 ```
 
-Ví dụ mang tính minh họa; `BatchJob`, `ActivityLog` và transaction cần được định nghĩa trong ứng dụng. `detach(item)` nhắm đúng item và không làm `job` bị detached trừ khi mapping cascade dẫn đến tác động khác. Tuy nhiên gọi `flush` từng item có thể tạo rất nhiều round trip, nên production thường nhóm thao tác theo đợt; cần đo hiệu năng thay vì áp dụng mẫu trên nguyên xi.
+This example is illustrative; `BatchJob`, `ActivityLog`, and the transaction must be defined in the application. `detach(item)` targets just `item` and does not detach `job` unless cascade mappings cause otherwise. However, calling `flush` per item can cause many round trips, so production code usually groups operations into batches; measure performance instead of copying this pattern verbatim.
 
-Nếu bạn cần tiếp tục quản lý một graph cố định nhưng muốn cắt bớt entity instances, detach chọn lọc có thể phù hợp hơn clear. Phải hiểu cascade DETACH, các association còn managed và ràng buộc vòng đời.
+If you need to keep managing a fixed graph while trimming entity instances, selective detach can fit better than clear. You must understand cascade DETACH, remaining managed associations, and lifecycle constraints.
 
-### Khi nào dùng `clear` thay `detach`?
+### When to Use `clear` Instead of `detach`?
 
-Khi toàn bộ dữ liệu của một đợt đã hoàn tất và không cần giữ managed entity nào giữa các đợt, `clear` thường đơn giản hơn. Khi muốn giữ một số entity trong context, `detach` cụ thể có thể kiểm soát phạm vi tốt hơn.
+When all data in a batch is finished and no managed entities need to be retained between batches, `clear` is usually simpler. When wanting to keep certain entities in the context, targeted `detach` offers finer scope control.
 
-## 24. Bulk HQL/JPQL và sự cần thiết của `clear`
+## 24. Bulk HQL/JPQL and the Need for `clear`
 
-Một nguồn gây stale state khác là **bulk update**:
+Another source of stale state is **bulk updates**:
 
 ```java
 Customer customer = session.find(Customer.class, 42L);
@@ -1090,23 +1090,23 @@ int updated = session.createMutationQuery("""
     set c.name = :newName
     where c.id = :id
     """)
-    .setParameter("newName", "Tên mới từ bulk")
+    .setParameter("newName", "New name from bulk")
     .setParameter("id", 42L)
     .executeUpdate();
 ```
 
-Bulk HQL DML thường thực thi theo cơ chế database mutation, **không cập nhật từng managed object trong persistence context theo dirty checking**. Do đó sau bulk update, `customer.getName()` có thể vẫn là tên cũ.
+Bulk HQL DML typically executes as a database mutation, **not updating individual managed objects in the persistence context via dirty checking**. Hence after a bulk update, `customer.getName()` may still hold the old name.
 
-Một cách xử lý có chủ đích:
+An intentional way to handle this:
 
 ```java
-session.flush(); // Đồng bộ những thay đổi managed khác trước bulk.
+session.flush(); // Sync other managed changes before bulk.
 int updated = session.createMutationQuery("""
     update Customer c
     set c.name = :newName
     where c.id = :id
     """)
-    .setParameter("newName", "Tên mới từ bulk")
+    .setParameter("newName", "New name from bulk")
     .setParameter("id", 42L)
     .executeUpdate();
 
@@ -1115,33 +1115,33 @@ session.clear();
 Customer reloaded = session.find(Customer.class, 42L);
 ```
 
-**Thứ tự cần được thiết kế phù hợp**: flush trước bulk nếu có managed changes không muốn mất; clear sau bulk để không giữ stale managed entities. `clear` tác động toàn context nên cũng làm detached những object khác; đừng dùng trong một repository method mà caller không biết.
+**Ordering must be designed properly**: flush before bulk if there are managed changes not to lose; clear after bulk so stale managed entities are not retained. `clear` affects the entire context and detaches other objects too; do not use it inside a repository method unbeknownst to the caller.
 
-Một lựa chọn khác là `refresh` một entity cụ thể, nhưng với nhiều entity đã bị bulk update, clear hoặc tách unit of work có thể đơn giản hơn.
+Another option is `refresh` on a specific entity, though with many bulk-updated entities, clearing or separating units of work can be simpler.
 
-### Bulk DML và optimistic locking
+### Bulk DML and Optimistic Locking
 
-Bulk mutation có thể không áp dụng version checking theo cùng cách với từng managed entity. Nếu nghiệp vụ cần bảo vệ cạnh tranh bằng `@Version`, phải xem SQL thực được thực thi và cách update version; không chỉ dựa vào `clear` để giải quyết consistency.
+Bulk mutations may not apply version checking the same way as per-managed-entity updates. If business logic requires concurrency protection via `@Version`, inspect the actual SQL executed and how version is updated; do not rely solely on `clear` to solve consistency.
 
-## 25. Native SQL và JDBC ngoài Hibernate
+## 25. Native SQL and JDBC Outside Hibernate
 
-Giả sử Session đang quản lý Customer#42:
+Suppose the Session is managing Customer#42:
 
 ```java
 Customer customer = session.find(Customer.class, 42L);
 ```
 
-Một đoạn SQL trực tiếp, có thể trong cùng transaction hoặc transaction khác, cập nhật hàng đó:
+A direct SQL statement, either in the same transaction or another, updates that row:
 
 ```sql
 update customers
-set name = 'Tên từ JDBC'
+set name = 'Name from JDBC'
 where id = 42;
 ```
 
-Object `customer` trong persistence context không tự cập nhật mọi field chỉ vì database đã thay đổi. Hibernate không “nghe” mọi câu lệnh SQL từ mọi connection và sửa mọi managed object theo thời gian thực.
+The `customer` object in the persistence context does not automatically update all fields just because the database changed. Hibernate does not "listen" to every SQL statement on every connection and mutate every managed object in real time.
 
-Nếu sau SQL trực tiếp muốn tải state mới trong Session:
+If after direct SQL you want to load the new state in the Session:
 
 ```java
 session.clear();
@@ -1149,30 +1149,30 @@ session.clear();
 Customer refreshed = session.find(Customer.class, 42L);
 ```
 
-hoặc refresh một managed entity phù hợp:
+or refresh an appropriate managed entity:
 
 ```java
 session.refresh(customer);
 ```
 
-Nhưng kết quả quan sát còn phụ thuộc transaction isolation và việc SQL thay đổi đã commit hay chưa. Nếu SQL chạy từ kết nối khác mà transaction chưa commit, Session hiện tại có thể không nhìn thấy theo isolation level.
+However, observed results still depend on transaction isolation and whether the modifying SQL committed. If the SQL ran on another connection whose transaction has not committed, the current Session may not see it per isolation level.
 
-### Không dùng clear để chữa cache toàn hệ thống
+### Do Not Use Clear to Fix System-Wide Caches
 
-Nếu dữ liệu được sửa ngoài Hibernate, second-level cache có thể stale. `session.clear()` chỉ bỏ first-level context; truy vấn tiếp theo có thể lấy dữ liệu từ L2 cache tùy cấu hình. Khi cần, thiết kế invalidation/eviction L2 phù hợp và phối hợp transaction.
+If data was modified outside Hibernate, the second-level cache can be stale. `session.clear()` only drops the first-level context; subsequent queries may pull data from the L2 cache depending on configuration. When needed, design appropriate L2 invalidation/eviction and coordinate transactions.
 
-## 26. Session dirty checking và tầm ảnh hưởng của `clear`
+## 26. Session Dirty Checking and the Impact of `clear`
 
-Hibernate phát hiện thay đổi ở entity managed thông qua snapshot comparison, bytecode enhancement hoặc các cơ chế tương thích với mapping. Khi `clear` được gọi:
+Hibernate detects changes on managed entities via snapshot comparison, bytecode enhancement, or mechanisms compatible with the mapping. When `clear` is called:
 
-- Những managed instances không còn được kiểm tra trong context này.
-- Loaded-state snapshots/identity map liên quan được giải phóng khỏi context.
-- Những cập nhật chỉ tồn tại trong Java mà chưa flush không còn là việc Hibernate sẽ tự thực hiện.
-- Những SQL đã được gửi xuống database không được rollback chỉ nhờ clear.
+- Managed instances are no longer checked in this context.
+- Associated loaded-state snapshots/identity map are released from the context.
+- Java-only updates not yet flushed are no longer scheduled for Hibernate to perform automatically.
+- SQL already sent to the database is not rolled back just by clearing.
 
-Điều này giải thích vì sao `clear` vừa là công cụ quan trọng để kiểm soát bộ nhớ, vừa là API nguy hiểm nếu được đặt sai vị trí.
+This explains why `clear` is both an essential memory-control tool and a dangerous API when misplaced.
 
-### Ví dụ “thay đổi không được lưu” dù transaction commit
+### Example of "Changes Not Saved" Despite Transaction Commit
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -1183,35 +1183,35 @@ try (Session session = sessionFactory.openSession()) {
 
     session.clear();
 
-    // Transaction commit được, nhưng thay đổi c.rename("A")
-    // trước clear không được bảo đảm đồng bộ vào DB.
+    // Transaction can commit, yet c.rename("A")
+    // before clear is not guaranteed to sync to the DB.
     tx.commit();
 }
 ```
 
-Không nên dùng “transaction đã commit thành công” làm bằng chứng rằng mọi thay đổi Java trước đó đều đã được persist nếu code có detach/clear ở giữa.
+Do not use "the transaction committed successfully" as proof that all prior Java changes were persisted if code called detach/clear in between.
 
-## 27. Flush mode và sự khác biệt khi query tự kích hoạt flush
+## 27. Flush Mode and Differences When Queries Auto-Trigger Flush
 
-Hibernate có những flush modes như `AUTO`, `COMMIT`, `MANUAL` và các mode khác tùy API/phiên bản. Chúng quyết định thời điểm Hibernate tự flush trước query/commit và những thao tác liên quan.
+Hibernate has flush modes such as `AUTO`, `COMMIT`, `MANUAL`, and others depending on API/version. They govern when Hibernate auto-flushes before queries/commits and related operations.
 
-Ví dụ `AUTO` có thể flush trước một query nếu cần bảo đảm query nhìn thấy state đồng bộ. Do đó:
+For example, `AUTO` can flush before a query if needed to ensure the query sees synchronized state. Thus:
 
 ```java
-customer.rename("Tên A");
+customer.rename("Name A");
 runSomeQuery(session);
 session.detach(customer);
 ```
 
-không nhất thiết tương đương với “rename chưa bao giờ được ghi” — vì query có thể đã khiến Hibernate flush trước detach, tùy flush mode và query spaces.
+does not necessarily mean "rename was never written" — because the query may have caused Hibernate to flush before detach, depending on flush mode and query spaces.
 
-**Bài học:** Không suy luận kết quả `detach` hay `clear` chỉ từ vị trí chúng xuất hiện trong code mà bỏ qua những lần flush trước đó. Quan sát SQL thực tế, hiểu flush mode và transaction boundary.
+**Lesson:** Do not deduce the effect of `detach` or `clear` solely from where they appear in code while ignoring earlier flushes. Observe actual SQL, understand flush mode, and track transaction boundaries.
 
-Nếu cần đảm bảo một thay đổi đã được gửi SQL trước khi detach/clear, gọi `flush` tường minh trong transaction phù hợp. Nếu cần hoàn tác SQL, rollback transaction; đừng dựa vào context management.
+If you need to guarantee a change was sent as SQL before detach/clear, call `flush` explicitly inside an appropriate transaction. If you need to undo SQL, roll back the transaction; do not rely on context management.
 
-## 28. `contains` trong Spring Data JPA và service layer
+## 28. `contains` in Spring Data JPA and the Service Layer
 
-Trong Spring Data JPA, các repository methods thường tương tác với `EntityManager` do framework quản lý. Có thể lấy entity qua repository rồi hỏi:
+In Spring Data JPA, repository methods typically interact with an `EntityManager` managed by the framework. You can fetch an entity via a repository and check:
 
 ```java
 @Service
@@ -1236,16 +1236,16 @@ public class CustomerService {
 }
 ```
 
-Code minh họa giả định repository và dependency injection đã được cấu hình. Trong cùng transaction/persistence context, entity vừa load có thể managed. Nhưng:
+The illustrative code assumes repository and dependency injection are configured. Within the same transaction/persistence context, the newly loaded entity can be managed. However:
 
-- Bỏ transaction có thể làm repository method mở/đóng context khác tùy cấu hình.
-- Spring Open Session in View có thể kéo dài context qua phần render web; không nên dựa vào điều đó để sửa logic transaction.
-- `readOnly = true` ảnh hưởng semantics tối ưu/flush theo integration cụ thể; không dùng nó thay thế authorization hoặc kiểm tra dữ liệu.
-- Nếu entity là projection/DTO thay vì JPA entity, `contains` không áp dụng như mong muốn.
+- Omitting a transaction can cause repository methods to open/close separate contexts depending on configuration.
+- Spring Open Session in View can extend the context across web rendering; do not rely on that to fix transaction logic.
+- `readOnly = true` affects optimization/flush semantics per integration; do not use it in place of authorization or data validation.
+- If the result is a projection/DTO instead of a JPA entity, `contains` does not apply as expected.
 
-### Dùng `entityManager.clear()` trong service có thể ảnh hưởng caller
+### Calling `entityManager.clear()` in a Service Can Affect the Caller
 
-Nếu method A và B đang tham gia cùng transaction:
+If methods A and B participate in the same transaction:
 
 ```java
 @Transactional
@@ -1255,42 +1255,42 @@ public void checkout() {
 
     inventoryRepository.doSomethingThatCallsClear();
 
-    // order có thể đã detached, markPaid có thể mất
-    // nếu chưa được flush trước clear.
+    // order may now be detached; markPaid may be lost
+    // if not flushed before clear.
 }
 ```
 
-Đây là lý do helper/repository không nên tự gọi `clear` một cách “ẩn”. Một API làm thay đổi persistence context của transaction cần có contract rõ, nhất là khi code được tái sử dụng.
+This is why helpers/repositories must not call `clear` "silently". An API that alters a transaction's persistence context must have an explicit contract, especially when code is reused.
 
-## 29. Khi nào nên tránh `detach`/`clear` hoàn toàn?
+## 29. When Should You Avoid `detach`/`clear` Altogether?
 
-Trong một transaction nhỏ, chỉ xử lý vài entity, Hibernate tự quản lý persistence context khá hiệu quả. Gọi detach/clear thêm có thể làm code khó hiểu hơn:
+In a small transaction handling only a few entities, Hibernate manages the persistence context quite efficiently on its own. Adding extra detach/clear calls can make code harder to understand:
 
-- Phải tải lại entity vừa detach.
-- Phải xử lý managed vs detached references.
-- Có thể mất dirty changes.
-- Có thể phát sinh SQL mới do mất first-level cache.
-- Có thể gặp lazy loading lỗi ở vị trí bất ngờ.
-- Cascade/association graph trở nên phức tạp.
-- Bulk code khó suy luận vì một số object vẫn managed, một số đã detached.
+- Having to reload just-detached entities.
+- Having to juggle managed vs. detached references.
+- Potentially losing dirty changes.
+- Potentially issuing new SQL from losing first-level cache hits.
+- Potentially hitting lazy loading errors in unexpected places.
+- Cascade/association graphs becoming complicated.
+- Bulk code becoming hard to reason about when some objects stay managed and others are detached.
 
-Vì vậy, **không cần `clear` sau mỗi `find`** hoặc `detach` sau mỗi lần đọc để “giúp Hibernate sạch”. Hãy dùng chúng khi có một lý do cụ thể như batch processing, tránh stale state sau bulk DML, hoặc chủ động giới hạn phạm vi theo dõi entity.
+Therefore, **do not `clear` after every `find`** or `detach` after every read just to "keep Hibernate clean". Use them when there is a specific reason like batch processing, avoiding stale state after bulk DML, or intentionally bounding entity tracking.
 
-Nếu chỉ cần đọc vài cột để xuất API, một DTO projection thường phù hợp hơn tải entity rồi detach ngay lập tức.
+If you only need a few columns for an API response, a DTO projection is usually better than loading an entity and detaching it right away.
 
-## 30. `StatelessSession` không có persistence context theo nghĩa thông thường
+## 30. `StatelessSession` Has No Persistence Context in the Standard Sense
 
-Hibernate có API `StatelessSession` cho những use case xử lý trực tiếp/hiệu năng đặc thù. Nó không vận hành giống `Session` có first-level identity map, automatic dirty checking và lifecycle/cascade semantics thông thường.
+Hibernate has a `StatelessSession` API for specialized direct/high-throughput use cases. It does not operate like a stateful `Session` with a first-level identity map, automatic dirty checking, and standard lifecycle/cascade semantics.
 
-Điều này có nghĩa `contains`, `detach`, `clear` — vốn được hiểu trong ngữ cảnh persistence context stateful — **không nên được mang nguyên tư duy sang `StatelessSession`**. Với stateless operations, ứng dụng phải ý thức rõ việc đọc/ghi và các giới hạn về lifecycle/cache/cascade theo phiên bản Hibernate.
+This means `contains`, `detach`, and `clear` — understood in the context of a stateful persistence context — **should not be carried over unchanged to `StatelessSession`**. With stateless operations, the application must be explicitly aware of reads/writes and lifecycle/cache/cascade limits per Hibernate version.
 
-Nếu mục tiêu là import/export rất lớn, có thể cân nhắc `StatelessSession`, JDBC batching, bulk SQL hoặc streaming/projection. Nhưng đó là lựa chọn kiến trúc riêng, không phải “`clear` tự động chuyển Session thành stateless”.
+If the goal is very large import/export, consider `StatelessSession`, JDBC batching, bulk SQL, or streaming/projections. Those are distinct architectural choices, not "`clear` automatically turns a Session stateless".
 
-## 31. Bộ test minh họa `contains`, `detach` và `clear`
+## 31. Test Suite Illustrating `contains`, `detach`, and `clear`
 
-Các đoạn sau là ý tưởng integration test JUnit 5; giả định đã có `SessionFactory`, dữ liệu Customer#42 và cơ chế isolation giữa tests.
+The following snippets are JUnit 5 integration test ideas; assume `SessionFactory`, Customer#42 data, and test isolation are already set up.
 
-### 31.1. `contains` xác nhận instance, không xác nhận ID
+### 31.1. `contains` Checks Instance Membership, Not ID
 
 ```java
 @Test
@@ -1311,9 +1311,9 @@ void containsChecksInstanceMembership() {
 }
 ```
 
-Điểm kiểm thử: cùng identifier không khiến detached object từ Session khác trở thành managed.
+Assertion point: the same identifier does not make a detached object from another Session managed.
 
-### 31.2. `detach` dừng dirty checking
+### 31.2. `detach` Stops Dirty Checking
 
 ```java
 @Test
@@ -1339,9 +1339,9 @@ void detachedChangesAreNotAutomaticallyFlushed() {
 }
 ```
 
-Lưu ý kiểm thử thật cần đảm bảo không có transaction/song song khác thay row giữa các bước và dữ liệu được cleanup. Test này minh họa thay đổi **sau detach**, không khẳng định mọi dạng pending persistence operation đều có cùng hành vi.
+Note for real tests: ensure no concurrent transaction alters the row between steps and clean up test data. This test illustrates changes **after detach**, not claiming every pending persistence operation behaves identically.
 
-### 31.3. `clear` detach tất cả
+### 31.3. `clear` Detaches Everything
 
 ```java
 @Test
@@ -1361,7 +1361,7 @@ void clearDetachesEveryManagedEntity() {
 }
 ```
 
-### 31.4. `flush` trước `clear` giữ đường ghi đúng
+### 31.4. `flush` Before `clear` Preserves the Write Path
 
 ```java
 @Test
@@ -1370,7 +1370,7 @@ void flushThenClearAllowsUpdateToCommit() {
         Transaction tx = session.beginTransaction();
 
         Customer customer = session.find(Customer.class, 42L);
-        customer.rename("Đã cập nhật");
+        customer.rename("Updated");
 
         session.flush();
         session.clear();
@@ -1382,14 +1382,14 @@ void flushThenClearAllowsUpdateToCommit() {
 
     try (Session verify = sessionFactory.openSession()) {
         Customer dbValue = verify.find(Customer.class, 42L);
-        assertEquals("Đã cập nhật", dbValue.getName());
+        assertEquals("Updated", dbValue.getName());
     }
 }
 ```
 
-Bài test cần isolation/rollback cleanup tương ứng. Nó chứng minh flush+commit đưa thay đổi vào database; **clear không trực tiếp lưu dữ liệu**.
+The test requires appropriate isolation/rollback cleanup. It proves flush+commit puts changes into the database; **clear does not directly save data**.
 
-### 31.5. `clear` sau bulk update làm mất stale managed state
+### 31.5. `clear` After Bulk Update Drops Stale Managed State
 
 ```java
 @Test
@@ -1420,147 +1420,147 @@ void clearAfterBulkUpdateAllowsReload() {
 }
 ```
 
-Với entity có `@Version`, bulk mutation cần được đánh giá về versioning và concurrency; test này tập trung vào persistence context stale state sau bulk update.
+For entities with `@Version`, bulk mutations need evaluation for versioning and concurrency; this test focuses on stale persistence context state after bulk updates.
 
-**Theo phạm vi STEP 4 của tài liệu học, đây là các ví dụ minh họa kiến thức; không thay thế một test suite thực đã chạy trên dự án.**
+**Per STEP 4 scope of this learning document, these are knowledge-illustration examples; they do not replace an actual executed test suite in your project.**
 
-## 32. Bảng triệu chứng và nguyên nhân
+## 32. Symptom and Cause Table
 
-| Triệu chứng | Nguyên nhân phổ biến | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 |---|---|---|
-| `contains` trả false dù ID tồn tại | Object là detached/transient hoặc thuộc Session khác | Kiểm tra context, dùng managed instance |
-| `contains` trả true nhưng chưa thấy row commit | Entity đang managed, SQL/transaction chưa commit | Phân biệt persist, flush, commit |
-| Sau `detach` sửa field nhưng DB không đổi | Dirty checking không còn theo dõi | Sửa managed entity hoặc merge state có kiểm soát |
-| Sau `clear` các cập nhật mất | Gọi clear trước flush | Flush trước clear nếu muốn lưu |
-| `clear` rồi `find` trả object khác | L1 identity map đã bị xóa | Dùng object managed mới |
-| Sau `clear` vẫn không thấy dữ liệu mới | L2 cache hoặc transaction isolation, DB commit timing | Kiểm tra cache/refresh/isolation |
-| `LazyInitializationException` sau detach | Lazy association chưa được khởi tạo | Fetch cần thiết trong transaction hoặc DTO |
-| Detach parent nhưng child vẫn thay đổi DB | Association không cascade DETACH; child vẫn managed | Kiểm tra mapping và membership từng entity |
-| Batch xử lý tăng heap liên tục | Session giữ quá nhiều managed state | Flush/clear theo batch, hạn chế giữ Java references |
-| `clear` không giảm heap như kỳ vọng | Ứng dụng vẫn giữ references, result list quá lớn | Dùng streaming/projection và bỏ references |
-| `merge` xong input vẫn detached | Merge trả managed copy | Dùng entity trả về |
-| HQL bulk update xong getter vẫn cũ | Bulk DML bỏ qua managed state trong L1 | Clear/refresh trong scope đúng |
-| Dữ liệu bị rollback dù đã flush | Flush không commit | Xem transaction result |
-| Đóng Session rồi không query được | `close` đã kết thúc lifecycle Session | Mở Session mới, thiết kế transaction scope |
-| Repository gọi clear làm mất thay đổi của caller | Cùng transaction/persistence context | Không clear ngầm, thiết kế contract/flush |
+| `contains` returns false even though ID exists | Object is detached/transient or belongs to another Session | Check context, use managed instance |
+| `contains` returns true yet row not visible as committed | Entity is managed; SQL/transaction not yet committed | Distinguish persist, flush, commit |
+| Field edited after `detach` yet DB unchanged | Dirty checking no longer tracks it | Edit managed entity or merge state in controlled way |
+| Updates lost after `clear` | Called clear before flush | Flush before clear if wanting to save |
+| `clear` then `find` returns different object | L1 identity map was cleared | Use the new managed object |
+| Still don't see new data after `clear` | L2 cache or transaction isolation, DB commit timing | Check cache/refresh/isolation |
+| `LazyInitializationException` after detach | Lazy association not initialized | Fetch needed data in transaction or use DTO |
+| Detached parent yet child still changes DB | Association lacks cascade DETACH; child still managed | Check mapping and per-entity membership |
+| Batch processing keeps growing heap | Session holds too much managed state | Flush/clear per batch, limit retained Java references |
+| `clear` does not drop heap as expected | Application retains references, huge result list | Use streaming/projection and drop references |
+| Input still detached after `merge` | Merge returns a managed copy | Use the returned entity |
+| Getter still stale after HQL bulk update | Bulk DML bypasses managed state in L1 | Clear/refresh in proper scope |
+| Data rolled back despite flush | Flush does not commit | Check transaction outcome |
+| Cannot query after closing Session | `close` ended Session lifecycle | Open new Session, design transaction scope |
+| Repository calling clear loses caller's changes | Same transaction/persistence context | Do not clear silently; design contracts/flush |
 
-## 33. Những hiểu lầm cần tránh
+## 33. Misconceptions to Avoid
 
-### “`contains(entity)` kiểm tra hàng đó có trong database.”
+### "`contains(entity)` checks if that row is in the database."
 
-Không. Nó chỉ kiểm tra **object có thuộc persistence context hiện tại** hay không. Muốn kiểm tra tồn tại, dùng query theo identifier và ngữ nghĩa thích hợp.
+No. It only checks whether **the object belongs to the current persistence context**. To check existence, use an identifier query and appropriate semantics.
 
-### “Entity có `id != null` thì chắc chắn managed.”
+### "An entity with `id != null` is definitely managed."
 
-Không. Entity detached vẫn có ID. Ngay cả entity mới có application-assigned ID cũng có thể chưa persist.
+No. Detached entities still have IDs. Even new entities with application-assigned IDs may not be persisted yet.
 
-### “`detach` là cách xóa entity khỏi database.”
+### "`detach` is a way to delete an entity from the database."
 
-Không. `detach` chỉ tách quản lý, còn `remove` yêu cầu xóa entity theo lifecycle.
+No. `detach` only removes management, whereas `remove` requests deleting the entity per lifecycle.
 
-### “`clear()` tương đương rollback.”
+### "`clear()` is equivalent to rollback."
 
-Không. Clear không đảo ngược SQL đã thực thi hoặc commit. Muốn rollback phải gọi transaction rollback theo contract.
+No. Clear does not reverse executed SQL or commit. To roll back, invoke transaction rollback per contract.
 
-### “`flush(); clear();` nghĩa là dữ liệu đã commit.”
+### "`flush(); clear();` means the data is committed."
 
-Không. `flush` gửi SQL, `clear` làm rỗng context; `commit` mới xác nhận giao dịch.
+No. `flush` sends SQL, `clear` empties the context; `commit` confirms the transaction.
 
-### “`clear` xóa toàn bộ Hibernate cache.”
+### "`clear` clears the entire Hibernate cache."
 
-Không. Nó chỉ làm rỗng first-level persistence context của Session đó, không xóa L2/query cache toàn cục.
+No. It only empties that Session's first-level persistence context, not the global L2/query cache.
 
-### “Detach parent thì toàn bộ graph đều detached.”
+### "Detaching the parent detaches the entire graph."
 
-Không mặc định. Cascade DETACH/ALL quyết định phạm vi lan truyền, và các entity liên quan có thể vẫn managed.
+Not by default. Cascade DETACH/ALL governs propagation scope, and related entities may stay managed.
 
-### “`clear()` đóng Session.”
+### "`clear()` closes the Session."
 
-Không. Có thể tiếp tục dùng Session và tải entity mới sau clear.
+No. You can keep using the Session and load new entities after clear.
 
-### “Sau merge, object input trở thành managed.”
+### "After merge, the input object becomes managed."
 
-Không. Merge trả về managed copy/instance; input detached vẫn detached.
+No. Merge returns a managed copy/instance; the detached input remains detached.
 
-### “Sau clear, Hibernate không còn có thể đọc dữ liệu đã flush.”
+### "After clear, Hibernate can no longer read flushed data."
 
-Không đúng. Nếu SQL đã flush trong transaction, query mới có thể đọc trạng thái database theo isolation và cache semantics; clear chỉ loại bỏ managed entities trước đó.
+False. If SQL already flushed within the transaction, new queries can read database state per isolation and cache semantics; clear only removes prior managed entities.
 
-### “Clear sau mỗi query giúp tăng hiệu năng.”
+### "Clearing after every query improves performance."
 
-Không nhất thiết. Nó phá lợi ích first-level cache, có thể dẫn tới tải lại và làm code phải quản lý detached objects. Chỉ dùng khi có mục tiêu rõ.
+Not necessarily. It breaks first-level cache benefits, can trigger reloads, and forces code to manage detached objects. Only use with a clear purpose.
 
-## 34. Quy trình ra quyết định thực tế
+## 34. Practical Decision Process
 
-Khi có một entity và muốn thao tác persistence context, có thể tự hỏi:
+When you have an entity and want to operate on the persistence context, ask:
 
-**Bước 1: Tôi đang muốn kiểm tra điều gì?**
+**Step 1: What am I trying to check?**
 
-- Cần biết **object có managed**? Dùng `contains`.
-- Cần biết **database có row**? Dùng query/find/existence phù hợp.
-- Cần biết **entity đã thay đổi**? Xem dirty checking/change tracking, không dùng contains.
+- Need to know **if the object is managed**? Use `contains`.
+- Need to know **if the database has the row**? Use an appropriate query/find/existence check.
+- Need to know **if the entity changed**? Look at dirty checking/change tracking, not `contains`.
 
-**Bước 2: Tôi muốn ngừng theo dõi bao nhiêu object?**
+**Step 2: How many objects do I want to stop tracking?**
 
-- Chỉ một entity (và cascade DETACH theo mapping): dùng `detach`.
-- Toàn bộ managed instances: dùng `clear`.
+- Just one entity (and cascade DETACH per mapping): use `detach`.
+- All managed instances: use `clear`.
 
-**Bước 3: Có thay đổi nào chưa flush cần lưu không?**
+**Step 3: Are there unflushed changes needing to be saved?**
 
-- Có: thiết kế `flush` trước detach/clear hoặc hoàn tất transaction.
-- Không: detach/clear có thể áp dụng mà không gây mất thay đổi mong muốn.
+- Yes: plan `flush` before detach/clear or complete the transaction.
+- No: detach/clear can be applied without losing intended changes.
 
-**Bước 4: Còn cần lazy associations không?**
+**Step 4: Are lazy associations still needed?**
 
-- Có: fetch dữ liệu cần thiết trong transaction hoặc dùng DTO projection.
-- Không: có thể tách entity rồi xử lý snapshot đã được load, nhưng không kỳ vọng lazy loading sau detach.
+- Yes: fetch needed data in the transaction or use a DTO projection.
+- No: you can detach the entity and work with already-loaded snapshots, without expecting lazy loading after detach.
 
-**Bước 5: Có cache/transaction isolation không?**
+**Step 5: Are caching or transaction isolation involved?**
 
-- Clear L1 không làm sạch L2.
-- Flush không tự commit.
-- Refresh/read có thể bị ảnh hưởng bởi isolation.
+- Clearing L1 does not clean L2.
+- Flush does not auto-commit.
+- Refresh/reads can be affected by isolation.
 
-**Bước 6: Có người gọi khác dùng chung transaction-bound context không?**
+**Step 6: Are other callers sharing the same transaction-bound context?**
 
-- Nếu có, clear tác động đến managed state của cả người gọi ấy.
-- Tránh side effect không được tài liệu hóa ở repository/helper.
+- If so, clear affects managed state of those callers too.
+- Avoid undocumented side effects in repositories/helpers.
 
 ```mermaid
 flowchart TD
-    A["Đang thao tác Hibernate Session"] --> B{"Mục tiêu?"}
-    B -->|Kiểm tra object managed| C["contains(entity)"]
-    B -->|Ngừng theo dõi một entity| D{"Có thay đổi cần lưu?"}
-    B -->|Giải phóng toàn context| E{"Có thay đổi cần lưu?"}
-    D -->|Có| F["flush thành công trước detach"]
-    D -->|Không| G["detach(entity)"]
+    A["Working with Hibernate Session"] --> B{"Goal?"}
+    B -->|Check if object is managed| C["contains(entity)"]
+    B -->|Stop tracking one entity| D{"Unsaved changes to keep?"}
+    B -->|Release entire context| E{"Unsaved changes to keep?"}
+    D -->|Yes| F["Successful flush before detach"]
+    D -->|No| G["detach(entity)"]
     F --> G
-    E -->|Có| H["flush thành công trước clear"]
-    E -->|Không| I["clear()"]
+    E -->|Yes| H["Successful flush before clear"]
+    E -->|No| I["clear()"]
     H --> I
-    G --> J["Object detached; lazy data có thể không tải được"]
-    I --> K["Tất cả managed entities detached; Session vẫn mở"]
+    G --> J["Object detached; lazy data may fail to load"]
+    I --> K["All managed entities detached; Session stays open"]
 ```
 
-Sơ đồ chỉ minh họa đường đi thường dùng. Với persistence operation đang pending hoặc SQL đã thực thi, cần xem transaction/flush mode thật; không phải mọi trường hợp đều có thể “thay đổi ý định” bằng một lệnh detach hay clear.
+The diagram only illustrates common paths. With pending persistence operations or already-executed SQL, check the real transaction/flush mode; not every situation lets you "change your mind" with a single detach or clear call.
 
-## 35. Tổng kết ba API và phạm vi ảnh hưởng
+## 35. Summary of the Three APIs and Their Scope of Impact
 
-| API | Phạm vi trực tiếp | Tác động lên managed state | Tác động trực tiếp lên transaction/DB |
+| API | Direct Scope | Impact on Managed State | Direct Impact on Transaction/DB |
 |---|---|---|---|
-| `contains(entity)` | Một object được kiểm tra | Không thay đổi; trả boolean membership | Không commit, rollback, INSERT/UPDATE/DELETE vì bản thân phép kiểm tra |
-| `detach(entity)` | Entity được chỉ định và cascade DETACH phù hợp | Ngừng quản lý đối tượng đó | Không phải lệnh xóa hay rollback |
-| `clear()` | Toàn bộ persistence context | Detach mọi entity đang managed, bỏ những pending changes chưa đồng bộ | Không tự commit/rollback hoặc xóa DB |
-| `flush()` (để đối chiếu) | Các thay đổi cần đồng bộ trong context | Gửi SQL tương ứng trong transaction | Có thể thực thi SQL nhưng chưa commit |
-| `commit()` (để đối chiếu) | Transaction hiện tại | Kết thúc unit of work theo transaction manager | Xác nhận giao dịch khi thành công |
-| `close()` (để đối chiếu) | Session lifecycle | Kết thúc việc sử dụng context | Không thay thế commit/rollback rõ ràng |
+| `contains(entity)` | One inspected object | Unchanged; returns membership boolean | Does not commit, roll back, or INSERT/UPDATE/DELETE by itself |
+| `detach(entity)` | Specified entity and applicable cascade DETACH | Stops managing that object | Not a delete or rollback command |
+| `clear()` | Entire persistence context | Detaches all managed entities, drops unsynced pending changes | Does not auto-commit/roll back or delete DB rows |
+| `flush()` (for comparison) | Pending changes needing sync in context | Sends corresponding SQL in transaction | May execute SQL, yet does not commit |
+| `commit()` (for comparison) | Current transaction | Ends unit of work per transaction manager | Confirms transaction when successful |
+| `close()` (for comparison) | Session lifecycle | Ends context usage | Does not replace explicit commit/rollback |
 
-Hãy nhớ ba câu hỏi:
+Remember three questions:
 
-1. **“Object này có đang được Hibernate quản lý không?”** → `contains(entity)`.
-2. **“Tôi muốn Hibernate thôi theo dõi một object cụ thể?”** → `detach(entity)`.
-3. **“Tôi muốn dọn toàn bộ persistence context trong Session này?”** → `clear()`.
+1. **"Is this object currently managed by Hibernate?"** → `contains(entity)`.
+2. **"Do I want Hibernate to stop tracking one specific object?"** → `detach(entity)`.
+3. **"Do I want to clean the entire persistence context in this Session?"** → `clear()`.
 
-Và một nguyên tắc vận hành quan trọng: **Nếu dữ liệu cần được lưu, hãy kiểm soát flush và transaction trước khi tách entity; nếu dữ liệu cần hủy, hãy dùng rollback thích hợp chứ không dùng detach hoặc clear.**
+And one critical operational principle: **If data needs to be saved, control flush and transaction before detaching entities; if data needs to be discarded, use proper rollback rather than detach or clear.**
 
-Hiểu đúng phạm vi của ba API giúp xử lý batch có kiểm soát, tránh mất cập nhật âm thầm, giảm stale state sau bulk SQL và giữ ranh giới rõ ràng giữa object Java, persistence context, transaction và database.
+Understanding the exact scope of these three APIs helps you process batches under control, avoid silent lost updates, reduce stale state after bulk SQL, and keep clear boundaries between Java objects, persistence contexts, transactions, and the database.

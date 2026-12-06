@@ -1,42 +1,42 @@
-# Xác minh cấu hình đang chạy sau triển khai
+# Verifying Running Configuration After Deployment
 
-Một bản triển khai có thể sử dụng đúng artifact nhưng sai datasource, thiếu mapper XML, nhận profile ngoài dự kiến hoặc chạy với executor và timeout khác cấu hình đã review. Việc tệp YAML trong repository đúng không chứng minh cấu hình hiệu lực trong tiến trình đang chạy cũng đúng.
+A deployment may use the right artifact yet point to the wrong datasource, miss Mapper XML files, load an unexpected profile, or run with a different executor and timeout than what was reviewed. A correct YAML file in the repository does not prove the effective configuration inside the running process is also correct.
 
-Bài học thuộc chương **Vận hành** của module **MYBATIS**. Mục tiêu là xác minh cấu hình từ artifact và đối tượng runtime đến hành vi truy cập database, theo từng instance và từng `SqlSessionFactory`. Phạm vi bao gồm Mapper, ánh xạ, TypeHandler, giao dịch, cache, batch và tích hợp Spring Boot.
+This lesson belongs to the **Operations** chapter of the **MYBATIS** module. The goal is to verify configuration from the artifact and runtime objects through to database access behavior, per instance and per `SqlSessionFactory`. Scope includes Mappers, mappings, TypeHandlers, transactions, caching, batches, and Spring Boot integration.
 
-## 1. Bốn lớp bằng chứng cần đối chiếu
+## 1. Four Layers of Evidence to Cross-Check
 
-| Lớp | Cần biết | Ví dụ |
+| Layer | What to Know | Example |
 | --- | --- | --- |
-| Phiên bản triển khai | Tiến trình đang chạy mã nào? | Build id, commit, image/artifact digest |
-| Đầu vào cấu hình | Tiến trình nhận nguồn nào? | Profile, biến môi trường, cấu hình ngoài, phiên bản secret |
-| Cấu hình hiệu lực | Đối tượng đã khởi tạo dùng giá trị nào? | Executor type, timeout, factory, pool |
-| Hành vi thực tế | Luồng mapper kết nối và ánh xạ đúng không? | Smoke test đọc dữ liệu kiểm chứng |
+| Deployed version | Which code is the process running? | Build ID, commit, image/artifact digest |
+| Configuration inputs | Which sources did the process receive? | Profiles, environment variables, external configs, secret versions |
+| Effective configuration | Which values do initialized objects use? | Executor type, timeouts, factory, pool |
+| Actual behavior | Do mapper flows connect and map properly? | Smoke tests reading verification data |
 
-Không lớp nào tự thay thế hoàn toàn lớp khác. Một biến môi trường có giá trị đúng nhưng không được bind vào datasource tự tạo vẫn không có tác dụng. Ngược lại, một smoke test quá đơn giản có thể thành công dù các mapper nghiệp vụ vẫn thiếu.
+No single layer fully substitutes for another. An environment variable with the right value that fails to bind to a custom datasource has no effect. Conversely, an overly trivial smoke test can pass even while business mappers are missing.
 
-Quy trình tốt là nối các bằng chứng bằng cùng deployment id, instance id và factory/datasource tương ứng.
+Good practice connects evidence using the same deployment ID, instance ID, and corresponding factory/datasource.
 
-## 2. Xác định đúng phiên bản và phạm vi đang kiểm tra
+## 2. Confirm Exact Version and Inspection Scope
 
-Trước khi đọc cấu hình, xác nhận:
+Before reading configuration, confirm:
 
-- Build/image/artifact của instance đúng bản được triển khai.
-- Thời điểm khởi động và deployment revision phù hợp.
-- Replica nào đã cập nhật, replica nào còn bản cũ trong rollout.
-- Worker, scheduler hoặc ứng dụng phụ có triển khai riêng hay không.
+- Instance build/image/artifact matches the deployed release.
+- Startup timestamp and deployment revision align.
+- Which replicas are updated and which still run the older version during rollout.
+- Whether workers, schedulers, or sidecar apps are deployed separately.
 
-Một phản hồi API thành công qua load balancer có thể đến từ một replica cũ. Cần kiểm tra theo instance hoặc có cách gắn phiên bản vào telemetry để biết lần kiểm tra đã đi qua đâu.
+A successful API response through a load balancer may come from an old replica. Inspect per instance or include version tags in telemetry so you know where checks actually landed.
 
-Không chỉ so tên tag như `latest` hoặc tên tệp JAR. Định danh bất biến như artifact digest/build id giúp xác minh chắc chắn hơn.
+Do not compare only mutable tags like `latest` or JAR filenames. Immutable identifiers like artifact digests or build IDs provide firmer verification.
 
-Sau rollout, sự khác nhau giữa replica có thể là bình thường trong khoảng chuyển tiếp nhưng phải phù hợp kế hoạch. Nếu trạng thái đó kéo dài ngoài dự kiến, cần phát hiện trước khi kết luận “triển khai xong”.
+During rollout, differences between replicas can be normal in the transition window but must match the plan. If that divergence persists unexpectedly, catch it before declaring "deployment complete."
 
-## 3. Phân biệt cấu hình dự định và cấu hình hiệu lực
+## 3. Distinguish Intended Configuration from Effective Configuration
 
-Trong Spring Boot, cấu hình có thể đến từ tệp đi kèm, profile, cấu hình ngoài, biến môi trường, tham số khởi động hoặc code tự tạo bean. Thứ tự áp dụng và cơ chế binding cần được hiểu theo project và phiên bản đang dùng.
+In Spring Boot, configuration can come from packaged files, profiles, external configs, environment variables, startup flags, or code manually defining beans. Precedence and binding mechanics must be understood for the project and version in use.
 
-Ví dụ repository có:
+For instance, the repository contains:
 
 ```yaml
 mybatis:
@@ -45,36 +45,36 @@ mybatis:
     default-statement-timeout: 3
 ```
 
-Nhưng một `SqlSessionTemplate` được tạo riêng với executor BATCH có thể khiến mapper gắn vào template đó thực thi khác với suy luận chỉ từ giá trị mặc định của `Configuration`.
+Yet a separately constructed `SqlSessionTemplate` using the `BATCH` executor can cause mappers bound to that template to execute differently than inferred from `Configuration` defaults alone.
 
-Tương tự, project tự tạo nhiều datasource/factory có thể không dùng cấu hình `spring.datasource` hoặc `mybatis.configuration` cho tất cả bean. Phải xác minh đối tượng thực tế, không chỉ in tệp properties rồi coi đó là trạng thái cuối.
+Similarly, projects creating multiple datasources/factories manually may not apply `spring.datasource` or `mybatis.configuration` across every bean. Inspect live objects rather than printing properties files and treating them as final state.
 
-Một danh mục dự kiến nên mô tả các giá trị quan trọng và nơi chúng phải xuất hiện, chẳng hạn:
+An expected inventory should describe key values and where they must appear, for example:
 
 ```text
 UserMapper -> userSqlSessionFactory -> userDataSource -> primary
 ReportMapper -> reportSqlSessionFactory -> reportDataSource -> reporting
 ```
 
-Tên bean chỉ là nhãn. Cần kiểm tra quan hệ gắn thật giữa mapper, factory, datasource và transaction manager.
+Bean names are only labels. Verify the actual wiring among mapper, factory, datasource, and transaction manager.
 
-## 4. Kiểm tra tài nguyên mapper trong artifact
+## 4. Verify Mapper Resources in the Artifact
 
-Mapper XML phải có trong artifact runtime và được tập `mapperLocations` hoặc cấu hình MyBatis tương ứng thu thập.
+Mapper XML must exist in the runtime artifact and be collected by `mapperLocations` or the corresponding MyBatis configuration.
 
-Các lỗi thường chỉ lộ sau đóng gói:
+Issues that often appear only after packaging:
 
-- XML không được copy vào output/JAR.
-- Pattern đường dẫn phù hợp local nhưng không phù hợp cấu trúc đóng gói.
-- Bản mapper cũ còn trong dependency hoặc artifact khác.
-- Hai module cung cấp trùng namespace và statement id.
-- Interface đúng phiên bản nhưng XML thuộc phiên bản khác.
+- XML not copied into output/JAR.
+- Path patterns working locally but failing in the packaged layout.
+- Old mapper copies lingering in another dependency or artifact.
+- Two modules supplying colliding namespaces and statement IDs.
+- Interface at the new version paired with XML from an old version.
 
-Kiểm tra artifact được triển khai, không chỉ thư mục mã nguồn. Sau đó xác minh những statement quan trọng đã được đăng ký trong factory đúng.
+Inspect the deployed artifact, not only the source directory. Then verify critical statements are registered in the right factory.
 
-Không chỉ đếm tổng số tên statement rồi so với một số mong đợi. MyBatis có thể quản lý cả định danh đầy đủ và tên rút gọn; các API liệt kê còn có thể kích hoạt phân giải khai báo đang chờ. Một con số tổng không chứng minh mỗi mapper cần thiết đã sẵn sàng.
+Do not merely count total statement names and compare against an expected number. MyBatis can store both fully qualified IDs and short names; listing APIs can also trigger resolution of pending declarations. An aggregate count does not prove every required mapper is ready.
 
-Danh sách id đầy đủ cho các statement trọng yếu là bằng chứng rõ hơn, ví dụ:
+A list of fully qualified IDs for critical statements is clearer evidence, for example:
 
 ```text
 com.example.user.UserMapper.findById
@@ -82,9 +82,9 @@ com.example.user.UserMapper.insert
 com.example.order.OrderMapper.findPage
 ```
 
-## 5. Thu bản tóm tắt Configuration từ runtime
+## 5. Collecting a Configuration Summary from Runtime
 
-Ví dụ Java dưới đây tạo bản tóm tắt giá trị MyBatis mà không đọc credential hoặc in connection URL:
+The Java example below builds a summary of MyBatis settings without reading credentials or printing connection URLs:
 
 ```java
 import java.util.LinkedHashMap;
@@ -130,45 +130,45 @@ public final class MyBatisRuntimeSummary {
 }
 ```
 
-Ví dụ dùng Java hỗ trợ `Stream.toList()`. Trong project Java cũ hơn, dùng cách thu thập danh sách tương ứng.
+The example uses Java supporting `Stream.toList()`. On older Java projects, use the corresponding list-collection approach.
 
-`hasStatement(statementId)` có thể làm MyBatis hoàn tất phân giải các khai báo còn chờ, nên lỗi cấu hình có thể được ném ra thay vì chỉ trả false. Với bước kiểm chứng sau khởi tạo, điều đó cũng là tín hiệu cần xử lý. Không nuốt lỗi rồi báo trạng thái tổng là thành công.
+`hasStatement(statementId)` may cause MyBatis to finish resolving pending declarations, so configuration errors may be thrown rather than merely returning false. For post-startup verification, that is also a signal to handle. Do not swallow exceptions and report overall status as healthy.
 
-Các giới hạn của bản tóm tắt:
+Limitations of the summary:
 
-- Giá trị mặc định không phản ánh mọi override ở từng statement/template/session.
-- `logImpl` chưa cấu hình rõ có thể là auto-detection; null không có nghĩa là logging bị tắt.
-- Có statement chưa chứng minh SQL chạy đúng trên schema hiện tại.
-- Danh sách interceptor cho biết lớp đã gắn, chưa xác nhận mọi thuộc tính bên trong plugin.
-- Thông tin không tự chứng minh mapper dùng factory mà bạn đang kiểm tra.
+- Defaults do not reflect every override on individual statements/templates/sessions.
+- Unset `logImpl` can mean auto-detection; null does not mean logging is disabled.
+- Statement presence does not prove SQL runs cleanly on the current schema.
+- The interceptor list shows registered classes, not every internal plugin property.
+- The data does not automatically prove mappers use the factory you are inspecting.
 
-Vì vậy, bản tóm tắt cần gắn với tên factory và bước kiểm tra quan hệ bean/hành vi.
+Therefore, tie the summary to the factory name and bean/behavior verification steps.
 
-## 6. Kiểm tra override ở statement và session
+## 6. Inspect Overrides at Statement and Session Levels
 
-Một số cấu hình có nhiều mức:
+Some settings exist at multiple levels:
 
-| Nội dung | Cần kiểm tra thêm ngoài mặc định |
+| Setting | Additional Places to Check Beyond Defaults |
 | --- | --- |
-| Timeout | Thuộc tính trên mapped statement, transaction timeout và driver |
-| Fetch size | Thuộc tính từng SELECT và khả năng driver |
-| Executor type | Template hoặc session được mở với lựa chọn riêng |
-| Cache | Cache namespace, `useCache`, `flushCache`, giao dịch và provider |
-| Lazy loading | `fetchType` ở association/collection và các trigger liên quan |
-| TypeHandler | Handler cho loại Java/JDBC và mapping cụ thể |
-| Database-specific SQL | `databaseIdProvider` và statement được chọn |
+| Timeout | Attributes on mapped statements, transaction timeout, and driver |
+| Fetch size | Attributes per SELECT and driver capabilities |
+| Executor type | Templates or sessions opened with explicit choices |
+| Cache | Namespace cache, `useCache`, `flushCache`, transactions, and providers |
+| Lazy loading | `fetchType` on associations/collections and related triggers |
+| TypeHandler | Handlers for specific Java/JDBC types and mappings |
+| Database-specific SQL | `databaseIdProvider` and selected statements |
 
-Ví dụ mặc định SIMPLE không chứng minh tác vụ batch không dùng `openSession(ExecutorType.BATCH)` hoặc template batch riêng. Mặc định timeout 3 giây cũng không phải deadline chắc chắn của toàn yêu cầu.
+For example, default `SIMPLE` does not prove a batch job is not using `openSession(ExecutorType.BATCH)` or a dedicated batch template. A 3-second default timeout is likewise not a hard deadline for the entire request.
 
-Với statement trọng yếu, có thể kiểm tra metadata của `MappedStatement` tương ứng, rồi chạy smoke test cho nhánh SQL cần thiết. Với TypeHandler tùy chỉnh, kiểm chứng một giá trị đại diện thường rõ hơn việc chỉ biết class handler có trong registry.
+For critical statements, inspect metadata on the corresponding `MappedStatement`, then run smoke tests covering required SQL branches. For custom TypeHandlers, verifying a representative value is clearer than only knowing the handler class exists in the registry.
 
-Không dùng bản dump toàn bộ đối tượng cấu hình làm giải pháp mặc định. Nó dễ chứa thông tin không cần thiết, khó đọc và có thể làm lộ dữ liệu kết nối qua các đối tượng tham chiếu.
+Do not dump the entire configuration object as a default solution. It easily includes noise, is hard to read, and can expose connection details via referenced objects.
 
-## 7. Xác minh datasource và database thực tế
+## 7. Verify Actual Datasource and Database
 
-Tên cấu hình `primary` không bảo đảm connection đang tới đúng server/schema. Cần bằng chứng từ kết nối thực tế hoặc truy vấn kiểm chứng phù hợp hệ quản trị.
+A config named `primary` does not guarantee connections reach the right server/schema. Gather evidence from an actual connection or an engine-appropriate verification query.
 
-Ví dụ PostgreSQL cho một tài khoản được phép chạy:
+PostgreSQL example for a permitted account:
 
 ```sql
 SELECT current_database(),
@@ -177,80 +177,80 @@ SELECT current_database(),
        pg_is_in_recovery();
 ```
 
-Thông tin này có thể giúp xác định database, schema, role và trạng thái recovery của server. Nó không thay thế mọi kiểm tra topology; proxy, failover và routing có thể làm đường kết nối thay đổi theo thời điểm.
+This helps identify the database, schema, role, and server recovery state. It does not replace all topology checks; proxies, failovers, and routing can alter connection destinations over time.
 
-Không xuất nguyên connection URL nếu nó có thể chứa credential hoặc tham số nhạy cảm. Có thể công bố một nhãn đích đã được chuẩn hóa và xác minh, còn chi tiết hạ tầng nằm trong kênh quản trị được phép.
+Do not output raw connection URLs if they may contain credentials or sensitive parameters. Publish a normalized, verified target label while keeping infrastructure details in authorized administrative channels.
 
-Nếu dùng datasource routing theo tenant/luồng hoặc read/write splitting, cần kiểm tra các đường thực thi đại diện, không chỉ một connection lấy trực tiếp từ bean gốc. Query kiểm chứng nên đi qua cấu hình mà mapper thực sự sử dụng.
+If using datasource routing by tenant/thread or read/write splitting, test representative execution paths rather than only a single connection drawn directly from a root bean. Verification queries should traverse the configuration that mappers actually use.
 
-Với nhiều datasource, xác minh cả transaction manager tương ứng. Mapper đọc đúng database nhưng giao dịch quản lý nhầm datasource vẫn có thể tạo lỗi commit/rollback hoặc tính nguyên tử không như dự kiến.
+With multiple datasources, verify the corresponding transaction manager too. A mapper reading the right database while transactions manage the wrong datasource can still cause commit/rollback failures or broken atomicity.
 
-## 8. Pool và timeout cần đọc từ đối tượng đang chạy
+## 8. Read Pool and Timeout Settings from Running Objects
 
-Các giá trị quan trọng gồm:
+Key values include:
 
-- Loại datasource/pool thực tế.
-- Trần connection và chính sách connection rỗi.
-- Thời gian chờ lấy connection.
-- Các giới hạn vòng đời và kiểm tra connection nếu project sử dụng.
-- Số pool/replica đang cùng chia một ngân sách database.
+- Actual datasource/pool type.
+- Connection ceiling and idle connection policy.
+- Wait time to borrow a connection.
+- Connection lifetime and validation limits if used by the project.
+- Number of pools/replicas sharing one database budget.
 
-Cấu hình dự kiến phải khớp trạng thái runtime. Nếu pool có cơ chế cập nhật động, cần biết giá trị tại thời điểm kiểm tra và nguồn thay đổi đó.
+Expected configuration must match runtime state. If the pool supports dynamic updates, know the value at check time and the source of that change.
 
-Đừng nhầm:
+Do not confuse:
 
 ```text
-timeout lấy connection
+connection acquisition timeout
 ≠ statement timeout
 ≠ transaction timeout
 ≠ socket timeout
-≠ deadline toàn request
+≠ entire request deadline
 ```
 
-Đơn vị cũng có thể khác giữa cấu hình: một số thuộc tính pool dùng mili giây, trong khi timeout statement MyBatis dùng giây. Bản tóm tắt nên ghi rõ đơn vị để tránh đọc nhầm.
+Units can also differ across settings: some pool properties use milliseconds, while MyBatis statement timeouts use seconds. Summaries should state units explicitly to avoid misreading.
 
-Sau khi tăng replica hoặc rollout có phần chồng lấn old/new, tổng connection tối đa có thể tăng dù pool mỗi instance không đổi. Xác minh cấu hình sau deploy cần xét cả topology, không chỉ một JVM.
+After scaling up replicas or during overlapping old/new rollouts, maximum total connections can rise even when each instance's pool stays unchanged. Post-deploy verification must consider topology, not just one JVM.
 
-## 9. Logging, plugin và TypeHandler phải có hiệu lực thật
+## 9. Logging, Plugins, and TypeHandlers Must Actually Take Effect
 
-Sau triển khai, kiểm tra:
+After deployment, verify:
 
-- Log đang đi qua adapter/backend dự kiến.
-- Logger mapper có đúng level và không bị bật DEBUG/TRACE ngoài phạm vi.
-- Trace id được gắn đúng và không bị mất khi chuyển luồng.
-- Plugin phân trang, tracing hoặc kiểm tra tenant được gắn đúng factory và thứ tự cần thiết.
-- TypeHandler tùy chỉnh đọc/ghi đúng dữ liệu đại diện.
+- Logs flow through the expected adapter/backend.
+- Mapper loggers have the right levels and do not leave DEBUG/TRACE on beyond scope.
+- Trace IDs attach properly and are not lost across thread switches.
+- Pagination, tracing, or tenant-enforcement plugins attach to the right factory in the needed order.
+- Custom TypeHandlers read/write representative data accurately.
 
-Một plugin có trong dependency chưa chắc đã được đăng ký. Một TypeHandler có annotation cũng chưa chắc được scan bởi factory tự tạo. Cần kiểm tra cấu hình hiệu lực và hành vi cụ thể.
+A plugin present in dependencies is not guaranteed to be registered. An annotated TypeHandler is not guaranteed to be scanned by a manually created factory. Verify effective configuration and concrete behavior.
 
-Nếu có nhiều plugin cùng sửa SQL, smoke test nên bao phủ đường kết hợp cần dùng, chẳng hạn phân trang cùng điều kiện tenant. Từng plugin hoạt động độc lập không chứng minh tổ hợp có cùng kết quả.
+If multiple plugins rewrite SQL together, smoke tests should cover combined paths, such as pagination alongside tenant filters. Each plugin working independently does not prove the combination yields the same result.
 
-Không bật log toàn bộ tham số để xác minh routing hoặc handler nếu có cách kiểm chứng ít dữ liệu hơn. Dùng dữ liệu canary đã định nghĩa và sự kiện chẩn đoán có phạm vi phù hợp.
+Do not turn on full parameter logging just to verify routing or handlers when less-exposing checks exist. Use defined canary data and appropriately scoped diagnostic events.
 
-## 10. Smoke test phải đại diện hơn SELECT 1
+## 10. Smoke Tests Must Be More Representative Than SELECT 1
 
-`SELECT 1` có thể chứng minh một đường kết nối và thực thi đơn giản hoạt động. Nó chưa xác nhận mapper nghiệp vụ, schema, quyền truy cập bảng, TypeHandler hoặc result map.
+`SELECT 1` can prove a basic connection and execution path works. It does not verify business mappers, schemas, table privileges, TypeHandlers, or result maps.
 
-Một bộ smoke test có thể gồm:
+A smoke test suite can include:
 
-| Bài kiểm tra | Bằng chứng nhận được |
+| Check | Evidence Obtained |
 | --- | --- |
-| Statement trọng yếu được đăng ký | Mapper XML/annotation đã được nạp vào factory |
-| Đọc bản ghi canary hoặc truy vấn nhỏ được thiết kế | Schema, quyền đọc và mapping đại diện |
-| Một nhánh SQL động có tham số | Hợp đồng `@Param`, tạo SQL và bind |
-| Chuyển kiểu đặc thù | TypeHandler/resultMap liên quan |
-| Đường read/write hoặc tenant đại diện | Routing và factory binding |
-| Kiểm tra migration version | Mức schema tương thích bản ứng dụng |
+| Critical statements registered | Mapper XML/annotations loaded into factory |
+| Read canary record or small designed query | Schema, read privileges, and representative mapping |
+| One parameterized dynamic SQL branch | `@Param` contract, SQL generation, and binding |
+| Specialized type conversion | Related TypeHandler/resultMap |
+| Representative read/write or tenant path | Routing and factory binding |
+| Migration version check | Schema level compatible with application version |
 
-Không tự thử ghi rồi rollback trên dữ liệu thật như thể mọi tác dụng phụ đều được đảo lại. Sequence, trigger, hệ ngoài và semantics database có thể tạo hiệu ứng khác. Nếu cần kiểm chứng ghi, dùng quy trình canary đã thiết kế với dữ liệu/phạm vi được phép và điều kiện dọn dẹp rõ ràng.
+Do not perform writes and roll them back on live data assuming all side effects reverse. Sequences, triggers, external systems, and database semantics can produce lasting effects. If write verification is required, follow a designed canary procedure with authorized data/scope and clear cleanup conditions.
 
-Smoke test cần nhẹ và có giới hạn; không biến mỗi lần deploy thành quét toàn bảng hoặc chạy báo cáo nặng. Nó cũng không thay bộ kiểm thử đầy đủ trước triển khai.
+Smoke tests must be lightweight and bounded; do not turn every deploy into full table scans or heavy reports. Nor do they replace full pre-deployment testing.
 
-## 11. Dùng fingerprint cấu hình đã được chuẩn hóa
+## 11. Use a Normalized Configuration Fingerprint
 
-Với nhiều replica, có thể tạo bản tóm tắt an toàn rồi tính fingerprint để phát hiện lệch cấu hình.
+Across multiple replicas, you can build a safe summary and compute a fingerprint to detect configuration drift.
 
-Ví dụ các trường được chọn:
+Example selected fields:
 
 ```json
 {
@@ -264,50 +264,50 @@ Ví dụ các trường được chọn:
 }
 ```
 
-Trước khi hash, cần chuẩn hóa thứ tự trường và biểu diễn giá trị để cùng cấu hình cho cùng kết quả. Chỉ so fingerprint trong cùng định nghĩa/schema bản tóm tắt.
+Before hashing, normalize field ordering and value representations so identical configurations produce identical results. Compare fingerprints only within the same summary definition/schema.
 
-Không đưa password/token vào fingerprint rồi coi hash là một cách công bố credential an toàn. Nếu cần xác minh secret đã xoay đúng, dùng secret version/reference phù hợp cơ chế quản lý, không in hay băm giá trị để lan truyền qua log.
+Do not place passwords/tokens into the fingerprint and treat the hash as a safe way to publish credentials. To verify secret rotation, use secret versions/references per your secret-management mechanism instead of printing or hashing values into logs.
 
-Fingerprint phát hiện khác biệt trong những trường đã chọn. Nó không chứng minh cấu hình còn lại đúng và không thay smoke test. Một giá trị bị bỏ khỏi bản tóm tắt sẽ không được phát hiện bằng hash đó.
+Fingerprints catch differences in the chosen fields. They do not prove unselected settings are right and do not replace smoke tests. A value omitted from the summary will not be caught by that hash.
 
-## 12. Trình tự kiểm tra sau rollout
+## 12. Post-Rollout Verification Sequence
 
-1. Xác nhận phiên bản bất biến của mọi nhóm instance cần phục vụ.
-2. Ghi nhận profile/cấu hình ngoài và phiên bản tham chiếu cần thiết.
-3. Thu tóm tắt runtime theo từng factory, datasource và template liên quan.
-4. Kiểm tra statement/result map/handler/plugin trọng yếu theo danh mục dự kiến.
-5. Xác minh database/schema/role và phiên bản migration bằng đường truy cập phù hợp.
-6. Chạy smoke test canary với phạm vi nhỏ.
-7. Quan sát error rate, độ trễ, pool, query và giao dịch trong cửa sổ sau deploy.
-8. So sánh giữa replica và với tiêu chí chấp nhận, rồi ghi kết luận.
+1. Confirm immutable versions across all serving instance groups.
+2. Record active profiles/external configs and required reference versions.
+3. Collect runtime summaries per relevant factory, datasource, and template.
+4. Check critical statements/result maps/handlers/plugins against the expected inventory.
+5. Verify database/schema/role and migration version via an appropriate access path.
+6. Run small-scope canary smoke tests.
+7. Monitor error rates, latency, pools, queries, and transactions during the post-deploy window.
+8. Compare across replicas and against acceptance criteria, then record the conclusion.
 
-Một bước không kết luận được phải được ghi rõ. Không biến “không tìm thấy dữ liệu kiểm chứng” thành PASS chỉ vì tiến trình vẫn sống.
+Any inconclusive step must be recorded explicitly. Do not turn "verification data not found" into PASS merely because the process stays alive.
 
-Readiness/liveness và kiểm tra sau deploy có vai trò khác nhau. Một readiness check nên phù hợp mục tiêu nhận traffic và giới hạn chi phí; không nhét mọi kiểm tra nặng hoặc phá hủy vào health endpoint được gọi thường xuyên.
+Readiness/liveness and post-deploy verification serve different roles. Readiness checks should match traffic-serving goals and cost bounds; do not cram heavy or destructive checks into frequently polled health endpoints.
 
-## 13. Khi phát hiện cấu hình lệch
+## 13. When Configuration Drift Is Detected
 
-Ví dụ một replica có executor hoặc datasource ngoài dự kiến:
+For example, one replica has an unexpected executor or datasource:
 
-- Giữ bằng chứng: instance, build id, tóm tắt runtime, nguồn cấu hình và mốc thời gian.
-- Xác định phạm vi ảnh hưởng: một bean, một replica hay toàn bộ deployment.
-- Đối chiếu override, cấu hình tự tạo bean và artifact thực tế.
-- Chọn sửa cấu hình, thay artifact hoặc rollback theo quy trình triển khai của hệ thống.
-- Sau thay đổi, chạy lại các bước kiểm chứng liên quan và quan sát dữ liệu/giao dịch nếu có ảnh hưởng.
+- Preserve evidence: instance, build ID, runtime summary, config sources, and timestamp.
+- Determine blast radius: one bean, one replica, or the whole deployment.
+- Inspect overrides, custom bean definitions, and the actual artifact.
+- Choose config fix, artifact replacement, or rollback per the system's deployment workflow.
+- After changes, re-run relevant verification steps and inspect affected data/transactions if impacted.
 
-Không sửa nóng một giá trị rồi quên cập nhật nguồn quản lý cấu hình. Lần restart hoặc deploy sau có thể đưa sai lệch quay lại.
+Do not hot-fix a value and forget to update the configuration management source. The next restart or deploy may reintroduce the drift.
 
-Nếu replica đã ghi vào sai đích hoặc dùng schema không tương thích, việc khôi phục cấu hình chưa đủ kết thúc sự cố. Cần đánh giá dữ liệu đã bị tác động và quy trình đối soát phù hợp.
+If a replica wrote to the wrong target or ran against an incompatible schema, restoring configuration does not end the incident. Assess impacted data and follow appropriate reconciliation procedures.
 
-## 14. Checklist kết luận triển khai
+## 14. Deployment Sign-Off Checklist
 
-- Đúng artifact và đúng tập replica mục tiêu.
-- Nguồn cấu hình, profile và phiên bản tham chiếu được xác nhận.
-- Mapper/factory/datasource/transaction manager gắn đúng.
-- Cấu hình runtime quan trọng khớp dự kiến, gồm các override.
-- Mapper resource, plugin và TypeHandler cần thiết hoạt động.
-- Đích database/schema/role và migration tương thích.
-- Smoke test đại diện thành công trong phạm vi được thiết kế.
-- Metric/log/trace sau deploy không cho thấy lệch hành vi.
+- Right artifact on the target replica set.
+- Configuration sources, profiles, and reference versions confirmed.
+- Mappers/factories/datasources/transaction managers wired properly.
+- Key runtime settings match expectations, including overrides.
+- Required mapper resources, plugins, and TypeHandlers active.
+- Target database/schema/role and migrations compatible.
+- Representative smoke tests passed within designed scope.
+- Post-deploy metrics/logs/traces show no behavioral drift.
 
-Xác minh cấu hình sau triển khai là so sánh điều dự định với đối tượng và hành vi thật của tiến trình. Với MyBatis, đi từ artifact tới factory, mapper rồi tới database giúp phát hiện các lỗi mà một tệp cấu hình đúng hoặc một health check đơn giản chưa thể chứng minh.
+Verifying configuration after deployment compares what was intended against the actual objects and behavior of the running process. With MyBatis, walking from artifact to factory, mappers, and database catches errors that a clean config file or simple health check cannot uncover.

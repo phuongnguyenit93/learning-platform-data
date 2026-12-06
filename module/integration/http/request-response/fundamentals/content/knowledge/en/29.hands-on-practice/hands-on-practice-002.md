@@ -1,14 +1,14 @@
-# Phân tích URL và xác định phần được gửi trong yêu cầu
+# Parsing a URL and Identifying What Is Sent in the Request
 
-Khi người dùng nhập một URL vào trình duyệt hoặc ứng dụng Java tạo một `HttpRequest`, có phải **toàn bộ URL được chuyển nguyên văn vào dòng request HTTP** không? **Không phải trong mọi trường hợp.** Với request thông thường đi trực tiếp đến origin bằng HTTP/1.1, **path và query** nằm trong *request target*; **host và port** được thể hiện trong `Host`; **scheme** quyết định cách kết nối (HTTP hay HTTPS) nhưng không viết vào origin-form request target; còn **fragment sau dấu `#` không được gửi đến server**.
+When a user enters a URL into a browser or a Java application creates an `HttpRequest`, is **the entire URL copied verbatim into the HTTP request line**? **Not in every case.** For a typical request sent directly to the origin over HTTP/1.1, the **path and query** go into the *request target*; the **host and port** are represented in `Host`; the **scheme** determines how the connection is made (HTTP or HTTPS) rather than being written into an origin-form request target; and the **fragment after `#` is not sent to the server**.
 
-Ví dụ, URL:
+For example, the URL:
 
 ```text
 https://api.example.test:8443/v1/books/42?lang=vi&fields=id%2Ctitle#reviews
 ```
 
-được phân tích khác với request HTTP/1.1 tương ứng:
+is parsed differently from the corresponding HTTP/1.1 request:
 
 ```http
 GET /v1/books/42?lang=vi&fields=id%2Ctitle HTTP/1.1
@@ -17,27 +17,27 @@ Accept: application/json
 
 ```
 
-Bạn nhìn thấy `/v1/books/42` và query trong dòng đầu, `api.example.test:8443` trong `Host`, nhưng **không có `#reviews`**. Method `GET` và `Accept` là thông tin **của HTTP request**, không phải thành phần tự có bên trong URL.
+You see `/v1/books/42` and the query in the first line, `api.example.test:8443` in `Host`, and **no `#reviews`**. The method `GET` and `Accept` are information **of the HTTP request**, not built-in components inside the URL.
 
-Đây là bài **thực hành tổng hợp** trong học phần HTTP request–response fundamentals. Bạn sẽ **tách các thành phần URL**, **dự đoán thông điệp gửi đi**, rồi **đối chiếu bằng trace thực** qua `curl`, trình duyệt DevTools hoặc Java 11+ `URI`/`HttpClient`. Bài cũng xét các trường hợp khác nhau của HTTP/1.1, HTTP/2, HTTP/3, proxy, CONNECT, percent-encoding, redirect và cache để tránh học thuộc một mẫu duy nhất rồi áp dụng sai.
+This is a **capstone hands-on practice** in the HTTP request–response fundamentals module. You will **break down URL components**, **predict the outgoing message**, and **verify with real traces** via `curl`, browser DevTools, or Java 11+ `URI`/`HttpClient`. The lesson also examines edge cases across HTTP/1.1, HTTP/2, HTTP/3, proxies, CONNECT, percent-encoding, redirects, and caching so you avoid memorizing a single pattern and misapplying it.
 
-## 1. Mục tiêu và sản phẩm thực hành
+## 1. Objectives and Deliverables
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Xác định **scheme, authority, userinfo, host, port, path, query và fragment** trong một URL HTTP(S).
-2. Phân biệt **URL**, **request target**, **request header fields**, **request body** và **thông tin kết nối**.
-3. Viết đúng request line `GET /path?query HTTP/1.1` và `Host` cho một request đi trực tiếp tới origin.
-4. Biết URL được biểu diễn ra sao qua **pseudo-headers** của HTTP/2 và HTTP/3.
-5. Giải thích vì sao **fragment không gửi đến server**, trong khi query có thể được gửi, và vì sao **method không nằm trong URL**.
-6. Phát hiện sai sót liên quan đến encoding, IPv6, port, relative URL, proxy, cache hoặc redirect.
-7. Thu trace, lập bảng phân tích và giải các bài tập có đáp án.
+1. Identify **scheme, authority, userinfo, host, port, path, query, and fragment** in an HTTP(S) URL.
+2. Distinguish between **URL**, **request target**, **request header fields**, **request body**, and **connection information**.
+3. Write a proper `GET /path?query HTTP/1.1` request line and `Host` for a direct request to an origin.
+4. Understand how a URL is represented via **pseudo-headers** in HTTP/2 and HTTP/3.
+5. Explain why **fragments are not sent to the server**, whereas queries can be sent, and why the **method is not inside the URL**.
+6. Spot errors involving encoding, IPv6, ports, relative URLs, proxies, caching, or redirects.
+7. Collect traces, build analysis tables, and solve exercises with answer keys.
 
-**Sản phẩm cần nộp:** Một bảng tách URL; một hoặc nhiều cặp request–response từ lab; một sơ đồ Mermaid thể hiện đường đi; bảng so sánh **“có trong URL / xuất hiện ở đâu trong HTTP / không gửi”**; phần tự kiểm tra có giải thích.
+**Deliverables:** A URL breakdown table; one or more request–response pairs from the lab; a Mermaid diagram illustrating the path; a comparison table of **"present in URL / where it appears in HTTP / not sent"**; and self-check answers with explanations.
 
-## 2. Cấu trúc một URL HTTP(S)
+## 2. Structure of an HTTP(S) URL
 
-Xét ví dụ chính:
+Consider the main example:
 
 ```text
 https://api.example.test:8443/v1/books/42?lang=vi&fields=id%2Ctitle#reviews
@@ -50,51 +50,51 @@ https://api.example.test:8443/v1/books/42?lang=vi&fields=id%2Ctitle#reviews
             └──────── authority ──────────┘
 ```
 
-| Thành phần | Giá trị | Tác dụng |
+| Component | Value | Purpose |
 | --- | --- | --- |
-| **Scheme** | `https` | Chọn cơ chế truy cập; với HTTPS cần bảo vệ kết nối phù hợp |
-| **Authority** | `api.example.test:8443` | Thông tin định danh authority của tài nguyên |
-| **Host** | `api.example.test` | Tên host dùng để định tuyến, có thể cần DNS |
-| **Port** | `8443` | Cổng TCP hoặc QUIC theo giao thức sử dụng; trong ví dụ là cổng không mặc định |
-| **Path** | `/v1/books/42` | Định danh đường dẫn tài nguyên trong target URI |
-| **Query** | `lang=vi&fields=id%2Ctitle` | Chuỗi query; nội dung/ý nghĩa do ứng dụng diễn giải |
-| **Fragment** | `reviews` | Tham chiếu một phần hoặc trạng thái ở phía client, **không gửi trong HTTP request** |
+| **Scheme** | `https` | Selects the access mechanism; HTTPS requires appropriate connection security |
+| **Authority** | `api.example.test:8443` | Identifies the authority of the resource |
+| **Host** | `api.example.test` | Host name used for routing; may require DNS |
+| **Port** | `8443` | TCP or QUIC port depending on protocol; non-default port in this example |
+| **Path** | `/v1/books/42` | Identifies the resource path within the target URI |
+| **Query** | `lang=vi&fields=id%2Ctitle` | Query string; its content/meaning is interpreted by the application |
+| **Fragment** | `reviews` | Client-side reference to a section or state; **not sent in the HTTP request** |
 
-**Phân biệt các dấu phân cách:** `:` trong `https:` tách scheme, `//` bắt đầu authority, dấu `:` sau host bắt đầu port, `?` bắt đầu query, còn `#` bắt đầu fragment. Những ký tự trong dữ liệu thực tế có thể được percent-encode; không thể cứ tách ở mọi dấu `:` hoặc `/` rồi giả định đã phân tích đúng.
+**Distinguishing delimiters:** `:` in `https:` terminates the scheme, `//` starts the authority, `:` after the host starts the port, `?` starts the query, and `#` starts the fragment. Characters in real data may be percent-encoded; you cannot simply split on every `:` or `/` and assume correct parsing.
 
-### 2.1. Phần authority có thể có userinfo
+### 2.1. Authority May Contain Userinfo
 
-Cú pháp URI tổng quát cho phép authority có dạng:
+General URI syntax allows authority in the form:
 
 ```text
 [userinfo@]host[:port]
 ```
 
-Ví dụ **chỉ dùng để phân tích cú pháp, không khuyến khích sử dụng**:
+Example **for syntax analysis only, not recommended for use**:
 
 ```text
 https://alice:example-password@api.example.test:8443/v1/books/42
 ```
 
-Ở đây `alice:example-password` là **userinfo** trong URL; nó **không phải** giá trị cần chép vào `Host`. Thực tế trình duyệt hoặc client có thể từ chối hay xử lý đặc biệt URL có userinfo. **Không đặt mật khẩu/token trong URL**: nó có thể bị lộ qua log, lịch sử, báo lỗi hoặc nhiều kênh khác.
+Here `alice:example-password` is **userinfo** in the URL; it is **not** a value to copy into `Host`. In practice, browsers or clients may reject or specially handle URLs with userinfo. **Do not put passwords/tokens in URLs**: they can leak via logs, history, error reports, or other channels.
 
-**Khuyến nghị cho lab:** Dùng URL không có userinfo. Chọn HTTP authentication phù hợp qua request headers và cơ chế bảo mật đã được hệ thống thiết kế.
+**Lab recommendation:** Use URLs without userinfo. Choose appropriate HTTP authentication via request headers and properly designed security mechanisms.
 
-## 3. Thành phần nào thực sự xuất hiện trong HTTP request?
+## 3. Which Components Actually Appear in an HTTP Request?
 
-Câu trả lời phụ thuộc **phiên bản giao thức** và **đang kết nối với origin hay forward proxy**. Với HTTP/1.1 request **gửi trực tiếp tới origin**, dạng thường gặp là **origin-form**.
+The answer depends on the **protocol version** and **whether connecting to an origin or a forward proxy**. For an HTTP/1.1 request **sent directly to an origin**, the typical form is **origin-form**.
 
-| Phần của URL hoặc request | HTTP/1.1 trực tiếp đến origin | Ghi chú |
+| Part of URL or Request | Direct HTTP/1.1 to Origin | Notes |
 | --- | --- | --- |
-| Scheme `https` | **Không nằm trong origin-form request target** | Xác định cách kết nối/bảo mật; có thể xuất hiện trong dạng request khác |
-| Host `api.example.test` | Trường **`Host: api.example.test:8443`** | Không gộp vào `/v1/books/42` |
-| Port `8443` | Trong `Host` vì URL có port tường minh | Cũng ảnh hưởng đích kết nối |
-| Path `/v1/books/42` | **Có** trong request line | Path có thể cần chuẩn hóa về `/` nếu rỗng ở HTTP origin-form |
-| Query `lang=vi&fields=id%2Ctitle` | **Có** sau dấu `?` trong request target | Không phải request body |
-| Fragment `reviews` | **Không gửi** | Không nằm trong request line, `Host` hay body tự động |
-| Method `GET` | Trong request line | **Không nằm trong URL** |
-| `Accept` | Request header field nếu client gửi | Không tự sinh từ query `fields=...` |
-| Request body | Phần content riêng nếu method/request có content | URL không tự biến thành JSON body |
+| Scheme `https` | **Not in the origin-form request target** | Determines connection/security; may appear in other request forms |
+| Host `api.example.test` | **`Host: api.example.test:8443`** field | Not merged into `/v1/books/42` |
+| Port `8443` | Included in `Host` because the URL specifies an explicit port | Also determines the connection target |
+| Path `/v1/books/42` | **Yes**, in the request line | Path may need normalizing to `/` if empty in HTTP origin-form |
+| Query `lang=vi&fields=id%2Ctitle` | **Yes**, after `?` in the request target | Not a request body |
+| Fragment `reviews` | **Not sent** | Not automatically placed in request line, `Host`, or body |
+| Method `GET` | In the request line | **Not inside the URL** |
+| `Accept` | Request header field if sent by client | Not auto-generated from query `fields=...` |
+| Request body | Separate content section if method/request carries content | A URL does not automatically turn into a JSON body |
 
 **HTTP/1.1 origin-form:**
 
@@ -105,22 +105,22 @@ Accept: application/json
 
 ```
 
-**URL trong thanh địa chỉ** có thể vẫn hiện `#reviews`; đây là thông tin ở phía client. Server không thể dựa vào HTTP request target thông thường để biết người dùng đang ở fragment nào, trừ khi ứng dụng **tự gửi thông tin đó bằng một request riêng**.
+**The URL in the address bar** may still show `#reviews`; this is client-side information. A server cannot tell from a normal HTTP request target which fragment the user is viewing unless the application **explicitly sends that information in a separate request**.
 
-### 3.1. Host không đồng nghĩa với đường dẫn
+### 3.1. Host Is Not Equivalent to Path
 
-`Host` giúp origin hoặc gateway định tuyến đến đúng virtual host. Hai URL khác host nhưng cùng path:
+`Host` helps the origin or gateway route to the right virtual host. Two URLs with different hosts but the same path:
 
 ```text
 https://api-a.example.test/items/42
 https://api-b.example.test/items/42
 ```
 
-có thể chọn **hai tài nguyên hoặc ứng dụng khác nhau**. Đừng chỉ lưu `/items/42` rồi suy rằng hai request hoàn toàn giống nhau.
+can select **two different resources or applications**. Do not record only `/items/42` and assume the two requests are identical.
 
-### 3.2. Query không phải HTTP request body
+### 3.2. Query Is Not an HTTP Request Body
 
-Ví dụ:
+Example:
 
 ```http
 GET /search?q=java%20http&lang=vi HTTP/1.1
@@ -128,7 +128,7 @@ Host: search.example.test
 
 ```
 
-Client đã gửi query trong **request target**, dù request **không có body**. Ngược lại:
+The client sent the query in the **request target**, even though the request **has no body**. Conversely:
 
 ```http
 POST /search HTTP/1.1
@@ -139,23 +139,23 @@ Content-Length: 12
 {"q":"java"}
 ```
 
-Đây là request `POST` có JSON body **12 byte ASCII**; URL không chứa `q=java` trong query. Ứng dụng có thể hỗ trợ một hoặc cả hai cách, nhưng **ý nghĩa nghiệp vụ do endpoint quyết định**, không phải HTTP tự đổi query thành body.
+This is a `POST` request with a **12-byte ASCII** JSON body; the URL has no `q=java` query. An application may support one or both approaches, but **the business meaning is decided by the endpoint**—HTTP does not automatically convert a query into a body.
 
-## 4. Mẫu phân tích một URL theo từng bước
+## 4. Step-by-Step Template for Analyzing a URL
 
-Hãy áp dụng trình tự **7 câu hỏi** cho URL ví dụ:
+Apply this **7-question** sequence to the example URL:
 
 ```text
 https://api.example.test:8443/v1/books/42?lang=vi&fields=id%2Ctitle#reviews
 ```
 
-1. **Scheme là gì?** `https` → yêu cầu kết nối bảo mật thích hợp tới endpoint.
-2. **Authority là gì?** `api.example.test:8443` → host và port.
-3. **Path là gì?** `/v1/books/42`.
-4. **Query là gì?** `lang=vi&fields=id%2Ctitle` → vẫn ở request target, dấu `%2C` giữ ý nghĩa dấu phẩy đã mã hóa.
-5. **Fragment là gì?** `reviews` → loại bỏ khỏi phần gửi tới HTTP server.
-6. **Method và request headers lấy từ đâu?** Do browser/Java/curl tạo; **không** thể suy ra method `GET` hay `POST` chỉ từ URL.
-7. **Request line/headers nào được gửi?** Với HTTP/1.1 origin-form và method GET do người gọi chọn:
+1. **What is the scheme?** `https` → requires an appropriate secure connection to the endpoint.
+2. **What is the authority?** `api.example.test:8443` → host and port.
+3. **What is the path?** `/v1/books/42`.
+4. **What is the query?** `lang=vi&fields=id%2Ctitle` → stays in the request target; `%2C` preserves the encoded comma meaning.
+5. **What is the fragment?** `reviews` → stripped from what is sent to the HTTP server.
+6. **Where do the method and request headers come from?** Created by the browser/Java/curl; you **cannot** infer `GET` or `POST` from the URL alone.
+7. **Which request line/headers are sent?** With HTTP/1.1 origin-form and method GET chosen by the caller:
 
 ```http
 GET /v1/books/42?lang=vi&fields=id%2Ctitle HTTP/1.1
@@ -163,19 +163,19 @@ Host: api.example.test:8443
 
 ```
 
-**Kết luận:** Có **dữ liệu URL không nằm trên wire như một chuỗi URL nguyên vẹn**, nhưng server vẫn biết authority và cách giao tiếp qua thông tin của request/kết nối. Không suy từ “scheme không xuất hiện trong request line” rằng HTTPS hoàn toàn không tồn tại hay không được máy chủ biết.
+**Conclusion:** Some **URL data does not appear on the wire as an intact full URL string**, yet the server still knows the authority and communication context through request and connection information. Do not infer from "scheme does not appear in the request line" that HTTPS does not exist or is unknown to the server.
 
-## 5. Các trường hợp URL dễ làm sai bài thực hành
+## 5. URL Edge Cases That Often Trip Up Labs
 
-### 5.1. Path rỗng: request target thường là `/`
+### 5.1. Empty Path: Request Target Is Usually `/`
 
-URL:
+The URL:
 
 ```text
 https://example.test
 ```
 
-không có path tường minh. Với HTTP/1.1 gửi trực tiếp tới origin, request target khi truy cập tài nguyên gốc là:
+has no explicit path. For HTTP/1.1 sent directly to the origin, the request target when accessing the root resource is:
 
 ```http
 GET / HTTP/1.1
@@ -183,13 +183,13 @@ Host: example.test
 
 ```
 
-Với URL:
+With the URL:
 
 ```text
 https://example.test?tab=docs#top
 ```
 
-request thông thường:
+the typical request is:
 
 ```http
 GET /?tab=docs HTTP/1.1
@@ -197,29 +197,29 @@ Host: example.test
 
 ```
 
-**Không** gửi `GET ?tab=docs HTTP/1.1` trong origin-form của ví dụ này; phần path trống được biểu diễn thành `/`, còn fragment `top` không được gửi.
+**Do not** send `GET ?tab=docs HTTP/1.1` in origin-form for this example; an empty path is represented as `/`, and the fragment `top` is not sent.
 
-### 5.2. Query rỗng khác query không có mặt
+### 5.2. Empty Query Differs from Absent Query
 
 ```text
 https://example.test/a
 https://example.test/a?
 ```
 
-URL thứ hai có **dấu `?`** nhưng không có ký tự query sau nó. Cách URI/client/server xử lý sự khác nhau này có thể phụ thuộc vào parser và chuẩn hóa, vì vậy hãy dùng **raw query** và trace thực tế nếu sự khác biệt quan trọng. Đừng tự động kết luận cả hai request được định tuyến giống hệt trong mọi hệ thống.
+The second URL has a **`?` delimiter** with no query characters following it. How URIs/clients/servers handle this difference can depend on parser and normalization rules, so rely on the **raw query** and actual traces if the distinction matters. Do not automatically conclude both requests route identically in every system.
 
-### 5.3. Dấu `#` không gửi; `%23` có thể được gửi
+### 5.3. `#` Is Not Sent; `%23` Can Be Sent
 
-So sánh:
+Compare:
 
 ```text
 https://example.test/search?q=part#one
 https://example.test/search?q=part%23one
 ```
 
-Trong URL đầu, `one` là **fragment**; query raw chỉ là `q=part`. Trong URL thứ hai, `%23` là dấu `#` đã percent-encode **nằm trong giá trị query** và có thể được gửi tới server.
+In the first URL, `one` is the **fragment**; the raw query is only `q=part`. In the second URL, `%23` is a percent-encoded `#` **inside the query value** and can be sent to the server.
 
-Hai request target tương ứng:
+The two corresponding request targets:
 
 ```http
 GET /search?q=part HTTP/1.1
@@ -233,34 +233,34 @@ Host: example.test
 
 ```
 
-**Không** coi hai URL này tương đương về dữ liệu HTTP server nhìn thấy.
+**Do not** treat these two URLs as equivalent in what the HTTP server sees.
 
-### 5.4. Dấu `?` trong query không nhất thiết mở một query mới
+### 5.4. A `?` Inside the Query Does Not Necessarily Start a New Query
 
 ```text
 https://example.test/search?q=why?how#section
 ```
 
-Trước `#`, raw query có thể là `q=why?how`. Dấu `?` đầu tiên phân tách path/query; các dấu `?` tiếp theo có thể là **dữ liệu của query**, tùy cú pháp URI. Không tách một URL thành ba chuỗi query chỉ vì thấy nhiều `?`.
+Before `#`, the raw query can be `q=why?how`. The first `?` separates path from query; subsequent `?` characters can be **query data**, depending on URI syntax. Do not split a URL into three query strings just because you see multiple `?` marks.
 
-## 6. Percent-encoding: phân biệt raw bytes và giá trị đã giải mã
+## 6. Percent-Encoding: Distinguishing Raw Bytes from Decoded Values
 
-Trong URI, ký tự đặc biệt hoặc ký tự ngoài ASCII thường được biểu diễn bằng **percent-encoding**. Ví dụ:
+In URIs, special or non-ASCII characters are typically represented using **percent-encoding**. Example:
 
 ```text
 http://127.0.0.1:8080/search?q=c%C3%A0%20ph%C3%AA&lang=vi#details
 ```
 
-| Thành phần | Raw text trong URL | Diễn giải |
+| Component | Raw Text in URL | Interpretation |
 | --- | --- | --- |
-| Path | `/search` | Đường dẫn request target |
-| Raw query | `q=c%C3%A0%20ph%C3%AA&lang=vi` | Sẽ nằm sau `?` trong request target |
-| Giá trị khi URL-decode theo UTF-8 | `cà phê` | Ví dụ giá trị tham số `q` ở tầng ứng dụng |
-| Fragment | `details` | Không gửi trên HTTP |
-| Raw `%20` | Byte space đã mã hóa | Không phải dấu cách literal trong request line |
-| Raw `%C3%A0` | Các byte UTF-8 của `à` | Không phải ba ký tự server tự suy từ URL theo quy tắc tùy tiện |
+| Path | `/search` | Path of the request target |
+| Raw query | `q=c%C3%A0%20ph%C3%AA&lang=vi` | Appears after `?` in the request target |
+| Value when URL-decoded as UTF-8 | `cà phê` | Example parameter value of `q` at the application layer |
+| Fragment | `details` | Not sent over HTTP |
+| Raw `%20` | Encoded space byte | Not a literal space in the request line |
+| Raw `%C3%A0` | UTF-8 bytes of `à` | Not three characters the server guesses from the URL by arbitrary rules |
 
-HTTP/1.1 request target thường:
+Typical HTTP/1.1 request target:
 
 ```http
 GET /search?q=c%C3%A0%20ph%C3%AA&lang=vi HTTP/1.1
@@ -268,9 +268,9 @@ Host: 127.0.0.1:8080
 
 ```
 
-**Cực kỳ quan trọng:** Đừng dùng `String.length()` của chuỗi Unicode để tính `Content-Length` cho một request body; `Content-Length` là số **byte content**, không phải số ký tự Java. Query không có `Content-Length` riêng trong request line.
+**Crucial:** Do not use `String.length()` of a Unicode string to compute `Content-Length` for a request body; `Content-Length` is the number of **content bytes**, not Java character count. Queries do not have a separate `Content-Length` in the request line.
 
-### 6.1. `+` và khoảng trắng không phải một phép đồng nhất phổ quát
+### 6.1. `+` and Space Are Not Universally Identical
 
 ```text
 /search?q=java+http
@@ -278,9 +278,9 @@ Host: 127.0.0.1:8080
 /search?q=java%2Bhttp
 ```
 
-Ở cú pháp URI, ký tự `+` là một ký tự của query. Trong quy ước **`application/x-www-form-urlencoded`**, parser có thể diễn giải `+` là khoảng trắng, còn `%2B` là dấu cộng literal. **Không giả định** mọi API đều parse query theo quy tắc form-urlencoded, hoặc ba request target trên đều có cùng ý nghĩa.
+In URI syntax, `+` is a query character. Under **`application/x-www-form-urlencoded`** rules, a parser may interpret `+` as a space and `%2B` as a literal plus sign. **Do not assume** every API parses queries using form-urlencoded rules, or that the three request targets above mean the same thing.
 
-### 6.2. Percent-encoded slash và dấu chấm
+### 6.2. Percent-Encoded Slash and Dots
 
 ```text
 /files/a%2Fb
@@ -288,13 +288,13 @@ Host: 127.0.0.1:8080
 /a/../b
 ```
 
-Hai đường dẫn đầu có thể được router/backend xử lý khác nhau; dấu `%2F` không nên bị tự giải mã trước khi xác định ý nghĩa path segment. Đường dẫn chứa `..` có thể được chuẩn hóa trong quá trình resolve URL. **Luôn quan sát raw request target thật** thay vì nghĩ URI parser hoặc client sẽ giữ nguyên mọi ký tự đầu vào trong mọi tình huống.
+The first two paths may be handled differently by routers/backends; `%2F` should not be blindly decoded before determining path segments. Paths containing `..` may be normalized during URL resolution. **Always observe the actual raw request target** rather than assuming a URI parser or client preserves every input character verbatim in all cases.
 
-## 7. Host, port, IPv6 và tên miền quốc tế
+## 7. Host, Port, IPv6, and Internationalized Domain Names
 
-### 7.1. Port mặc định và port tường minh
+### 7.1. Default Port vs. Explicit Port
 
-Các URL:
+The URLs:
 
 ```text
 http://example.test/a
@@ -302,7 +302,7 @@ https://example.test/a
 https://example.test:8443/a
 ```
 
-có **scheme/port kết nối khác nhau**. Port thường dùng của HTTP là 80, của HTTPS là 443, nhưng URL có thể chỉ định port khác. Khi port **được ghi tường minh** trong URI, authority/`Host` tương ứng cần được xử lý theo chuẩn; trong ví dụ thứ ba:
+have **different connection schemes/ports**. HTTP commonly uses port 80 and HTTPS uses 443, though URLs can specify other ports. When a port is **explicitly written** in the URI, the corresponding authority/`Host` must be handled appropriately; in the third example:
 
 ```http
 GET /a HTTP/1.1
@@ -310,15 +310,15 @@ Host: example.test:8443
 
 ```
 
-Đừng tự bỏ `:8443`: đó là cổng khác mặc định và có thể là dịch vụ khác.
+Do not drop `:8443`: it is a non-default port and may point to a different service.
 
-### 7.2. IPv6 literal có dấu ngoặc vuông
+### 7.2. IPv6 Literals Have Square Brackets
 
 ```text
 http://[::1]:8080/api/items/42
 ```
 
-**Host** ở đây là địa chỉ IPv6 loopback `::1`, còn dấu ngoặc vuông phân định phần host để dấu `:` trong địa chỉ không nhầm với dấu `:` của port. HTTP/1.1 request:
+Here **Host** is the IPv6 loopback address `::1`, and the square brackets delimit the host so colons inside the address are not confused with the port colon. HTTP/1.1 request:
 
 ```http
 GET /api/items/42 HTTP/1.1
@@ -326,17 +326,17 @@ Host: [::1]:8080
 
 ```
 
-Máy chủ lab trong phần sau chỉ bind vào `127.0.0.1` (IPv4), nên ví dụ IPv6 này dùng để **phân tích cú pháp**, không phải lời hứa server lab sẽ trả response cho `[::1]`.
+The lab server later in this lesson only binds to `127.0.0.1` (IPv4), so this IPv6 example is for **syntax analysis**, not a promise that the lab server responds on `[::1]`.
 
-### 7.3. Hostname chứa Unicode
+### 7.3. Hostnames Containing Unicode
 
-Tên miền quốc tế có thể được biểu diễn qua **IDNA/Punycode**. Không chép tùy tiện một chuỗi Unicode hostname thành bytes trong `Host` rồi giả định mọi HTTP client/server đều chấp nhận. Java `URI.getHost()` có thể trả `null` với một số dạng authority không chuẩn hoặc chứa ký tự chưa được chuẩn hóa; hãy kiểm tra và dùng cơ chế IDN đúng chuẩn khi cần.
+Internationalized domain names can be represented via **IDNA/Punycode**. Do not arbitrarily copy a Unicode hostname string into `Host` bytes and assume every HTTP client/server accepts it. Java's `URI.getHost()` may return `null` for certain non-standard or unnormalized authorities; validate and use proper IDN handling when needed.
 
-## 8. Relative URL: phải biết base URI trước khi suy request target
+## 8. Relative URLs: Base URI Must Be Known Before Inferring Request Target
 
-Một relative reference **không phải URL tuyệt đối đầy đủ**. Nó cần một base để xác định URI cuối.
+A relative reference **is not a full absolute URL**. It needs a base to resolve the final URI.
 
-Giả sử base:
+Suppose the base is:
 
 ```text
 https://docs.example.test/v1/guides/page.html
@@ -348,13 +348,13 @@ Relative reference:
 ../books/42?lang=vi#intro
 ```
 
-Sau khi resolve theo quy tắc URI, URI cuối là:
+After resolving per URI rules, the final URI is:
 
 ```text
 https://docs.example.test/v1/books/42?lang=vi#intro
 ```
 
-Request origin-form:
+Origin-form request:
 
 ```http
 GET /v1/books/42?lang=vi HTTP/1.1
@@ -362,22 +362,22 @@ Host: docs.example.test
 
 ```
 
-**Chỉ sau khi resolve**, bạn mới xác định đúng host, path, query và fragment. Không gửi literal `../books/42?lang=vi#intro` như request target từ trang gốc mà không xét base.
+**Only after resolution** can you determine the exact host, path, query, and fragment. Do not send literal `../books/42?lang=vi#intro` as the request target from the root page without considering the base.
 
-Một relative reference chỉ gồm fragment, ví dụ `#intro`, thường chỉ thay đổi vị trí hoặc trạng thái phía client và **có thể không phát sinh HTTP request mới**. Đây là quan sát quan trọng khi dùng DevTools.
+A relative reference consisting only of a fragment, such as `#intro`, usually only changes client-side position or state and **may not trigger a new HTTP request**. This is an important observation when using DevTools.
 
-## 9. Ngoại lệ quan trọng: request tới proxy không phải lúc nào cũng origin-form
+## 9. Important Exception: Requests to a Proxy Are Not Always Origin-Form
 
-Tất cả ví dụ trước dùng HTTP/1.1 request gửi **trực tiếp tới origin**. HTTP/1.1 còn có các dạng request target khác. Để phân tích chính xác, phải biết **client đang nói chuyện với ai và đang làm thao tác gì**.
+All previous examples used HTTP/1.1 requests sent **directly to the origin**. HTTP/1.1 has other request-target forms. To analyze accurately, you must know **who the client is talking to and what operation it is performing**.
 
-| Dạng request target | Ví dụ request line | Khi nào dùng? |
+| Request-Target Form | Example Request Line | When Used? |
 | --- | --- | --- |
-| **origin-form** | `GET /items/42?lang=vi HTTP/1.1` | Hầu hết request tới origin |
-| **absolute-form** | `GET http://example.test/items/42?lang=vi HTTP/1.1` | Request thông thường gửi tới một **forward proxy** HTTP |
-| **authority-form** | `CONNECT api.example.test:443 HTTP/1.1` | Thiết lập tunnel qua proxy bằng `CONNECT` |
-| **asterisk-form** | `OPTIONS * HTTP/1.1` | `OPTIONS` tác động tới server nói chung, không phải một path cụ thể |
+| **origin-form** | `GET /items/42?lang=vi HTTP/1.1` | Most requests to an origin |
+| **absolute-form** | `GET http://example.test/items/42?lang=vi HTTP/1.1` | Normal requests sent to an HTTP **forward proxy** |
+| **authority-form** | `CONNECT api.example.test:443 HTTP/1.1` | Establishing a tunnel through a proxy via `CONNECT` |
+| **asterisk-form** | `OPTIONS * HTTP/1.1` | `OPTIONS` targeting the server as a whole, not a specific path |
 
-### 9.1. Absolute-form khi sử dụng forward proxy HTTP
+### 9.1. Absolute-Form When Using an HTTP Forward Proxy
 
 ```http
 GET http://origin.example.test:8080/items/42?lang=vi HTTP/1.1
@@ -385,11 +385,11 @@ Host: origin.example.test:8080
 
 ```
 
-Ở đây request line **có scheme và authority** vì client gửi request tới proxy bằng **absolute-form**. Không được áp dụng câu “scheme không bao giờ xuất hiện trong request line” cho mọi request HTTP/1.1.
+Here the request line **contains the scheme and authority** because the client sends the request to a proxy using **absolute-form**. Never apply the rule "scheme never appears in the request line" to all HTTP/1.1 requests.
 
-Proxy cần biết origin nào là đích. `Host` vẫn phản ánh target URI theo quy tắc. Địa chỉ TCP peer mà client kết nối có thể là **proxy**, không phải `origin.example.test`.
+The proxy needs to know which origin is the destination. `Host` still reflects the target URI per the rules. The TCP peer address the client connects to may be the **proxy**, not `origin.example.test`.
 
-### 9.2. CONNECT: đích là authority, không có path/query
+### 9.2. CONNECT: Target Is an Authority, Without Path/Query
 
 ```http
 CONNECT api.example.test:443 HTTP/1.1
@@ -397,11 +397,11 @@ Host: api.example.test:443
 
 ```
 
-Request target là **authority-form**; client đề nghị proxy thiết lập tunnel tới host/port. Nếu proxy chấp nhận, nó có thể trả response thành công, sau đó các bytes của tunnel có ý nghĩa theo giao thức bên trong. Với HTTPS qua HTTP proxy, client có thể thực hiện TLS qua tunnel rồi gửi các HTTP messages đã mã hóa tới origin.
+The request target is **authority-form**; the client asks the proxy to establish a tunnel to the host/port. If the proxy accepts, it may return a success response, after which the bytes on the tunnel carry the inner protocol. For HTTPS through an HTTP proxy, the client can run TLS through the tunnel and then send encrypted HTTP messages to the origin.
 
-**Không vẽ CONNECT như GET tới `/api.example.test:443`**. Trong HTTP/2, CONNECT được biểu diễn bằng pseudo-header thích hợp, không phải request line nguyên dạng như HTTP/1.1.
+**Do not draw CONNECT like GET to `/api.example.test:443`**. In HTTP/2, CONNECT is represented using the appropriate pseudo-headers, not a literal HTTP/1.1 request line.
 
-### 9.3. OPTIONS *: yêu cầu tới server nói chung
+### 9.3. OPTIONS *: Requesting Options for the Server as a Whole
 
 ```http
 OPTIONS * HTTP/1.1
@@ -409,19 +409,19 @@ Host: api.example.test
 
 ```
 
-Dấu `*` ở đây là **asterisk-form request target** dành cho `OPTIONS`, khác với wildcard `If-Match: *` hoặc `If-None-Match: *` trong conditional requests.
+The `*` here is the **asterisk-form request target** for `OPTIONS`, different from the wildcard `If-Match: *` or `If-None-Match: *` in conditional requests.
 
-## 10. HTTP/2 và HTTP/3 truyền URL bằng cách nào?
+## 10. How Do HTTP/2 and HTTP/3 Convey a URL?
 
-HTTP/2 và HTTP/3 **giữ ngữ nghĩa HTTP** nhưng không gửi request line `GET /... HTTP/1.1` trên wire như HTTP/1.1. Các thông tin tương ứng được đặt trong **pseudo-header fields**.
+HTTP/2 and HTTP/3 **preserve HTTP semantics** but do not send a `GET /... HTTP/1.1` request line on the wire like HTTP/1.1. The corresponding details are placed in **pseudo-header fields**.
 
-Với URL ví dụ:
+For the example URL:
 
 ```text
 https://api.example.test:8443/v1/books/42?lang=vi&fields=id%2Ctitle#reviews
 ```
 
-một mô tả **logic** của request HTTP/2:
+a **logical** representation of an HTTP/2 request:
 
 ```text
 :method: GET
@@ -431,56 +431,56 @@ một mô tả **logic** của request HTTP/2:
 accept: application/json
 ```
 
-Đây là **minh họa dễ đọc**, không phải bytes nguyên dạng trên mạng. HTTP/2 dùng HEADERS và DATA frames cùng cơ chế nén header HPACK; HTTP/3 dùng QPACK và QUIC streams.
+This is a **human-readable illustration**, not literal wire bytes. HTTP/2 uses HEADERS and DATA frames with HPACK header compression; HTTP/3 uses QPACK and QUIC streams.
 
-| Thành phần | HTTP/1.1 origin-form | HTTP/2 và HTTP/3 bình thường |
+| Component | HTTP/1.1 Origin-Form | Normal HTTP/2 and HTTP/3 |
 | --- | --- | --- |
 | Method `GET` | Request line | `:method` |
-| Scheme `https` | Không có trong origin-form request target | **`:scheme: https`** |
+| Scheme `https` | Not in origin-form request target | **`:scheme: https`** |
 | Authority/host:port | `Host` request field | **`:authority`** pseudo-header |
-| Path và query | Origin-form request target | **`:path`** |
-| Fragment `#reviews` | **Không gửi** | **Không có pseudo-header fragment** |
+| Path and query | Origin-form request target | **`:path`** |
+| Fragment `#reviews` | **Not sent** | **No fragment pseudo-header** |
 | `Accept` | Regular field | Regular field `accept` |
-| Request body nếu có | HTTP/1.1 message content | DATA frames trên stream |
+| Request body if any | HTTP/1.1 message content | DATA frames on stream |
 
-**Điểm dễ nhầm:** “Scheme không nằm trong origin-form request line HTTP/1.1” **không có nghĩa scheme luôn bị loại khỏi mọi biểu diễn của HTTP**. Trên HTTP/2 và HTTP/3, `:scheme` là pseudo-header của request thông thường.
+**Common confusion:** "Scheme is not in the HTTP/1.1 origin-form request line" **does not mean the scheme is always omitted from every HTTP representation**. In HTTP/2 and HTTP/3, `:scheme` is a normal request pseudo-header.
 
-### 10.1. HTTP/3 không dùng TCP
+### 10.1. HTTP/3 Does Not Use TCP
 
-HTTP/1.1 và HTTP/2 thường chạy trên TCP; HTTPS thêm TLS phù hợp. HTTP/3 chạy trên **QUIC** với cơ chế bảo mật TLS tích hợp, không dùng TCP handshake riêng. Dù transport khác nhau, `:path` vẫn chứa path/query của selected target mà **không chứa fragment**.
+HTTP/1.1 and HTTP/2 typically run over TCP; HTTPS adds appropriate TLS. HTTP/3 runs over **QUIC** with integrated TLS security, without a separate TCP handshake. Despite the different transport, `:path` still carries the path/query of the selected target **without the fragment**.
 
-## 11. Sơ đồ từ URL tới một HTTP request thực tế
+## 11. Diagram from URL to an Actual HTTP Request
 
-Sơ đồ Mermaid sau minh họa **một request HTTPS tới origin khi chưa có kết nối**. Các bước DNS/TCP/TLS có thể được cache hoặc tái sử dụng; không phải mỗi request đều mở kết nối mới.
+The following Mermaid diagram illustrates **an HTTPS request to an origin when no connection exists yet**. DNS/TCP/TLS steps may be cached or reused; not every request opens a new connection.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant C as Trình duyệt/Java client
-    participant D as DNS resolver (nếu cần)
+    actor U as User
+    participant C as Browser/Java client
+    participant D as DNS resolver (if needed)
     participant O as HTTPS origin
-    U->>C: Nhập URL có ?query#fragment
-    Note over C: Parse URI, giữ fragment phía client
-    opt Cần phân giải host
-        C->>D: Hỏi địa chỉ IP của host
-        D-->>C: Địa chỉ IP
+    U->>C: Enter URL with ?query#fragment
+    Note over C: Parse URI, keep fragment client-side
+    opt Host resolution needed
+        C->>D: Query IP address for host
+        D-->>C: IP address
     end
-    opt Chưa có kết nối phù hợp với HTTPS qua TCP
+    opt No suitable connection for HTTPS over TCP
         C->>O: TCP handshake
         C->>O: TLS handshake
     end
     C->>O: GET /v1/books/42?lang=vi&fields=id%2Ctitle
-    Note over C,O: Authority qua Host (h1) hoặc :authority (h2)
+    Note over C,O: Authority via Host (h1) or :authority (h2)
     O-->>C: 200 + response headers + representation body
-    C-->>U: Hiển thị nội dung, có thể dùng #reviews
+    C-->>U: Display content, may use #reviews
 ```
 
-**Không** vẽ mũi tên riêng “gửi `#reviews`” tới server. Nếu ứng dụng JavaScript cần biết fragment, nó có thể đọc trong trình duyệt; việc tự gửi nó sau đó trong query/body là **một hành vi ứng dụng bổ sung**, không phải bước mặc định của HTTP.
+**Do not** draw a separate arrow "send `#reviews`" to the server. If a JavaScript application needs the fragment, it can read it in the browser; sending it afterward in a query or body is **an additional application behavior**, not a default HTTP step.
 
-## 12. Lab độc lập: máy chủ Java hiển thị path/query server thật sự nhận
+## 12. Standalone Lab: Java Server Displaying the Path/Query Actually Received
 
-Để tự kiểm chứng thay vì suy đoán, tạo file `UrlTraceServer.java` trong **thư mục học tập của bạn**. Đây là code người học có thể sao chép và chạy, không cần Spring hoặc thư viện bên ngoài.
+To verify directly instead of guessing, create `UrlTraceServer.java` in **your own study directory**. This is learner-ready code to copy and run, needing no Spring or external libraries.
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -492,7 +492,7 @@ import java.nio.charset.StandardCharsets;
 
 public class UrlTraceServer {
     static void handle(HttpExchange exchange) throws IOException {
-        // Request URI o server KHONG co fragment.
+        // Request URI on the server has NO fragment.
         System.out.println("method       = " + exchange.getRequestMethod());
         System.out.println("raw path     = " +
                 exchange.getRequestURI().getRawPath());
@@ -524,27 +524,27 @@ public class UrlTraceServer {
 }
 ```
 
-**Ý nghĩa của chương trình:** Server ghi **method, raw path, raw query, raw fragment và Host** từ request thực tế. Với URL trình duyệt/Java bình thường, raw fragment ở server là `null`. Response JSON `{"ok":true}` dài đúng **11 byte UTF-8**.
+**What the program shows:** The server logs **method, raw path, raw query, raw fragment, and Host** from the actual request. For normal browser/Java URLs, raw fragment on the server is `null`. The JSON response `{"ok":true}` is exactly **11 UTF-8 bytes**.
 
-### 12.1. Biên dịch và khởi chạy
+### 12.1. Compile and Start
 
 ```bash
 javac --add-modules jdk.httpserver UrlTraceServer.java
 java --add-modules jdk.httpserver UrlTraceServer
 ```
 
-Giữ terminal server đang chạy. Nếu cổng `8080` bị chiếm, đổi cổng trong code và tất cả URL thử nghiệm. Server bind vào `127.0.0.1` để chỉ nhận kết nối local trong lab; **đừng tự mở cổng ra Internet**.
+Keep the server terminal running. If port `8080` is occupied, change the port in the code and all test URLs. The server binds to `127.0.0.1` to accept only local connections in the lab; **do not expose the port to the Internet**.
 
-### 12.2. Dùng curl để xem request line gửi đi
+### 12.2. Use curl to Inspect the Outgoing Request Line
 
 ```bash
 curl --http1.1 -i -v \
   'http://127.0.0.1:8080/search?q=c%C3%A0%20ph%C3%AA&lang=vi#details'
 ```
 
-Trên Bash, dùng dấu nháy để shell không hiểu dấu `&` là toán tử điều khiển tiến trình. Trên Windows PowerShell, dùng `curl.exe` và quoting phù hợp.
+In Bash, use quotes so the shell does not treat `&` as a background process operator. In Windows PowerShell, use `curl.exe` and appropriate quoting.
 
-Trong output `-v`, tìm request line tương tự:
+In the `-v` output, look for a request line similar to:
 
 ```http
 GET /search?q=c%C3%A0%20ph%C3%AA&lang=vi HTTP/1.1
@@ -552,7 +552,7 @@ Host: 127.0.0.1:8080
 
 ```
 
-Server có thể log:
+The server may log:
 
 ```text
 method       = GET
@@ -562,15 +562,15 @@ raw fragment = null
 Host         = 127.0.0.1:8080
 ```
 
-Đó là **kết quả dự kiến với URL mẫu**, không phải dữ liệu đo được trên máy bạn. Trace thực tế có thể có thêm headers, port hoặc thông tin kết nối khác do client/server lựa chọn.
+That is the **expected output for the sample URL**, not data measured on your machine. Actual traces may contain extra headers, ports, or connection details chosen by the client/server.
 
-**Thử kiểm chứng fragment:** Chạy lại cùng request chỉ đổi `#details` thành `#summary`. Nếu phần trước `#` giữ nguyên, request target tới origin vẫn tương ứng, và server không có cách mặc định để biết fragment đã đổi.
+**Verify the fragment:** Run the same request again changing only `#details` to `#summary`. As long as the part before `#` stays the same, the request target to the origin remains identical, and the server has no default way to know the fragment changed.
 
-## 13. Java 11+: parse URI và gửi request không có fragment
+## 13. Java 11+: Parsing a URI and Sending a Fragmentless Request
 
-Java cung cấp `java.net.URI` để phân tích syntax và `java.net.http.HttpClient` để gửi HTTP request. **URI là dữ liệu cú pháp**, không tự tạo kết nối. Quan trọng: `HttpRequest.Builder.uri(...)` trong Java HttpClient **không nhận URI chứa fragment**; phải dùng URI không có fragment khi xây dựng HTTP request.
+Java provides `java.net.URI` for syntax parsing and `java.net.http.HttpClient` for sending HTTP requests. **A URI is syntax data**—it does not open a connection by itself. Importantly, `HttpRequest.Builder.uri(...)` in Java HttpClient **does not accept a URI containing a fragment**; you must use a fragmentless URI when building an HTTP request.
 
-Ví dụ đầy đủ `UrlTraceClient.java`:
+Complete example `UrlTraceClient.java`:
 
 ```java
 import java.net.URI;
@@ -594,7 +594,7 @@ public class UrlTraceClient {
         System.out.println("raw query    = " + shown.getRawQuery());
         System.out.println("raw fragment = " + shown.getRawFragment());
 
-        // Loai fragment tu URL mau TRUOC KHI tao HttpRequest.
+        // Strip fragment from the sample URL BEFORE creating HttpRequest.
         int fragmentMarker = shownUrl.indexOf('#');
         String wireUrl = fragmentMarker < 0
                 ? shownUrl
@@ -621,16 +621,16 @@ public class UrlTraceClient {
 }
 ```
 
-Chạy khi server còn hoạt động:
+Run while the server is still active:
 
 ```bash
 javac UrlTraceClient.java
 java UrlTraceClient
 ```
 
-Trong ví dụ:
+In the example:
 
-| Lệnh Java | Kết quả mong đợi |
+| Java Call | Expected Result |
 | --- | --- |
 | `shown.getScheme()` | `http` |
 | `shown.getRawAuthority()` | `127.0.0.1:8080` |
@@ -639,59 +639,59 @@ Trong ví dụ:
 | `shown.getRawPath()` | `/search` |
 | `shown.getRawQuery()` | `q=c%C3%A0%20ph%C3%AA&lang=vi` |
 | `shown.getRawFragment()` | `details` |
-| `request.uri()` | URL **không có fragment** |
+| `request.uri()` | URL **without fragment** |
 | `request.method()` | `GET` |
-| `response.body().length` | **11 byte** với server lab mẫu |
+| `response.body().length` | **11 bytes** with the sample lab server |
 
-**Lưu ý quan trọng:** `getRawQuery()` giữ percent-encoding; `getQuery()` trả dạng đã giải mã theo URI parser, không đồng nghĩa một framework đã parse tham số query thành map. `getRawFragment()` chỉ cho biết **URI đầu vào phía client**, không phải field được server nhận.
+**Important note:** `getRawQuery()` preserves percent-encoding; `getQuery()` returns the URI-parser decoded form, which does not mean a framework has parsed query parameters into a map. `getRawFragment()` only reports the **client-side input URI**, not a field received by the server.
 
-### 13.1. Java URI không phải URL parser cho mọi loại input tùy tiện
+### 13.1. Java URI Is Not a General-Purpose Parser for Arbitrary Input
 
-`URI.create(...)` có thể ném `IllegalArgumentException` khi chuỗi không hợp lệ. Một số Unicode hostname hoặc percent escapes sai có thể cần xử lý/chuẩn hóa trước; không dùng `String.split("/")` làm URI parser tổng quát. Client thực tế còn có chính sách redirect, proxy, kết nối và kiểm soát bảo mật.
+`URI.create(...)` can throw `IllegalArgumentException` on invalid strings. Certain Unicode hostnames or malformed percent escapes may require preprocessing/normalization; do not use `String.split("/")` as a general URI parser. Real-world clients also enforce redirect, proxy, connection, and security policies.
 
-### 13.2. Đừng tạo request bằng URL còn fragment
+### 13.2. Do Not Build Requests Using a URL That Still Has a Fragment
 
-Đoạn:
+This snippet:
 
 ```java
 URI withFragment = URI.create(
         "http://127.0.0.1:8080/search?q=java#details");
 
-// Khong dung withFragment truc tiep cho HttpRequest.Builder.uri(...).
-// Can tao URI khong co fragment theo chinh sach client.
+// Do not pass withFragment directly to HttpRequest.Builder.uri(...).
+// Build a fragmentless URI according to client policy.
 ```
 
-giúp nhấn mạnh **parser có thể giữ fragment để ứng dụng sử dụng**, trong khi **HTTP request không gửi fragment**. Ứng dụng có thể chọn xử lý fragment trước khi gửi, không chỉ đơn giản ném cả URL vào một HTTP builder.
+highlights that **the parser may retain the fragment for the application**, whereas **the HTTP request does not send the fragment**. An application can choose how to process the fragment before sending, rather than blindly passing the entire URL into an HTTP builder.
 
-## 14. Nhánh trình duyệt: quan sát URL so với Network request
+## 14. Browser Track: Observing the URL vs. the Network Request
 
-Nếu chọn DevTools, hãy thực hiện:
+If choosing DevTools, perform these steps:
 
-1. Chạy server local ở phần 12, sau đó mở trình duyệt.
-2. Mở **Developer Tools → Network**, bật **Preserve log** nếu muốn xem chuỗi nhiều request.
-3. Nhập `http://127.0.0.1:8080/search?q=java%20http&lang=vi#details`.
-4. Lọc request đến `/search` và xem **Request URL**, **Request Method**, **Request Headers**, **Status Code**, **Response Headers**.
-5. Mở terminal server và so sánh log `raw path`, `raw query`, `raw fragment`.
-6. Chỉ đổi `#details` thành `#summary`, quan sát xem có request mạng mới không; trong nhiều trường hợp đổi fragment cùng tài liệu **không cần yêu cầu lại tài nguyên**.
+1. Start the local server from Section 12, then open the browser.
+2. Open **Developer Tools → Network** and enable **Preserve log** if you want to view multi-request chains.
+3. Enter `http://127.0.0.1:8080/search?q=java%20http&lang=vi#details`.
+4. Filter to the request to `/search` and inspect **Request URL**, **Request Method**, **Request Headers**, **Status Code**, and **Response Headers**.
+5. Switch to the server terminal and compare the logged `raw path`, `raw query`, and `raw fragment`.
+6. Change only `#details` to `#summary` and observe whether a new network request occurs; in many cases, changing only the fragment within the same document **does not re-request the resource**.
 
-### 14.1. Điều có thể thấy và điều không thể khẳng định
+### 14.1. What Can Be Seen vs. What Cannot Be Claimed
 
-| Nguồn quan sát | Dữ liệu hữu ích | Giới hạn |
+| Observation Source | Useful Data | Limitations |
 | --- | --- | --- |
-| Thanh địa chỉ | URL đang hiển thị, gồm fragment | Không phản ánh chính xác bytes HTTP trên wire |
-| DevTools Network | Method, URL, status, request/response headers, protocol nếu có | UI có thể hiển thị URL đầy đủ gồm fragment như thông tin ứng dụng; điều đó **không** chứng minh fragment đã được truyền |
-| Server log `getRequestURI()` | Target URI và raw path/query server nhận | Không thể hiển thị fragment vốn không được gửi |
-| `curl -v` | HTTP/1.1 request line và headers quan sát được | Có thể khác do proxy, HTTP version, header tự động |
-| Java `URI` | Scheme, authority, host, port, raw path/query/fragment | Chỉ parse chuỗi, chưa nói request đã được gửi |
-| Java `HttpClient` response | HTTP version, status, headers, body | Không mặc nhiên cho toàn bộ bytes wire hoặc DNS/TLS packets |
+| Address bar | Displayed URL, including fragment | Does not reflect exact HTTP bytes on the wire |
+| DevTools Network | Method, URL, status, request/response headers, protocol if shown | UI may show full URL including fragment as app-level info; that does **not** prove the fragment was transmitted |
+| Server log `getRequestURI()` | Target URI and raw path/query received by server | Cannot show the fragment that was never sent |
+| `curl -v` | Observed HTTP/1.1 request line and headers | May differ due to proxy, HTTP version, auto-added headers |
+| Java `URI` | Scheme, authority, host, port, raw path/query/fragment | Only parses the string; does not mean a request was sent |
+| Java `HttpClient` response | HTTP version, status, headers, body | Does not by default expose raw wire bytes or DNS/TLS packets |
 
-**Đừng khẳng định** mọi lần thay fragment đều tuyệt đối không có request: script của website có thể chủ động gửi request khi `hashchange` hoặc route thay đổi. Khẳng định chuẩn là **fragment không phải thành phần của HTTP request target tự động được gửi**.
+**Do not claim** that changing a fragment never triggers a request: website scripts can explicitly issue requests on `hashchange` or route changes. The accurate statement is that **a fragment is not part of the HTTP request target sent automatically**.
 
-## 15. Redirect và cache có thể thay đổi những request bạn thấy
+## 15. Redirects and Caches Can Change What Requests You See
 
-### 15.1. Redirect tạo một URL mới
+### 15.1. Redirects Produce a New URL
 
-Giả sử client gọi:
+Suppose the client calls:
 
 ```http
 GET /old?lang=vi HTTP/1.1
@@ -699,7 +699,7 @@ Host: docs.example.test
 
 ```
 
-Origin trả:
+The origin returns:
 
 ```http
 HTTP/1.1 302 Found
@@ -708,7 +708,7 @@ Content-Length: 0
 
 ```
 
-Khi user agent quyết định follow redirect, nó **resolve `Location` thành một URI mới**, rồi gửi **request mới**. Với GET, request tiếp theo có thể là:
+When the user agent decides to follow the redirect, it **resolves `Location` into a new URI**, then sends **a new request**. For GET, the next request can be:
 
 ```http
 GET /new?lang=vi HTTP/1.1
@@ -716,7 +716,7 @@ Host: docs.example.test
 
 ```
 
-**`#intro` không xuất hiện trong request target mới**. Redirect có thể tác động tới URL và cách xây request tiếp theo; không được kết luận mọi redirect đều giữ nguyên method nếu bạn chuyển sang các method khác hoặc các mã `301`/`302`/`303`/`307`/`308`.
+**`#intro` does not appear in the new request target**. Redirects can change the URL and how the next request is built; do not conclude every redirect preserves the method if you use other methods or `301`/`302`/`303`/`307`/`308`.
 
 ```mermaid
 sequenceDiagram
@@ -724,54 +724,54 @@ sequenceDiagram
     participant O as Origin
     C->>O: GET /old?lang=vi
     O-->>C: 302 + Location /new?lang=vi#intro
-    Note over C: Resolve URL mới, fragment ở phía client
+    Note over C: Resolve new URL; fragment stays client-side
     C->>O: GET /new?lang=vi
     O-->>C: 200 + representation
 ```
 
-### 15.2. Cache không nhất thiết tạo request mạng mới
+### 15.2. Cache Does Not Necessarily Trigger a New Network Request
 
-Hai URL:
+Two URLs:
 
 ```text
 https://docs.example.test/manual#intro
 https://docs.example.test/manual#examples
 ```
 
-cùng chia sẻ **target URI trước fragment**. Khi trình duyệt chỉ đổi fragment và nội dung đã ở client, có thể **không gửi một HTTP request mới**. Cache sử dụng **target URI** (cùng method và các quy tắc chọn response như `Vary`) để quyết định dùng lại stored representation.
+share the same **target URI before the fragment**. When the browser changes only the fragment and content is already on the client, it may **not send a new HTTP request**. Caches use the **target URI** (along with method and response selection rules such as `Vary`) to decide whether to reuse a stored representation.
 
-Query khác nhau, ví dụ `?lang=vi` và `?lang=en`, thường tạo **target URI khác nhau**. Không coi mọi query chỉ là “thông tin trình duyệt” rồi bỏ khỏi cache key.
+Different queries, such as `?lang=vi` and `?lang=en`, usually produce **different target URIs**. Do not treat every query as "browser-only metadata" and exclude it from the cache key.
 
-### 15.3. Content negotiation không thay thế query
+### 15.3. Content Negotiation Does Not Replace Query
 
-`Accept-Language: vi` là **request header field**, không phải tự động sinh từ `?lang=vi`. Một API có thể đọc query và/hoặc negotiation headers, tùy hợp đồng. `Vary: Accept-Language` giúp cache biết header nào tham gia lựa chọn representation; nó không tự viết lại query.
+`Accept-Language: vi` is a **request header field**, not automatically generated from `?lang=vi`. An API may read the query and/or negotiation headers, depending on its contract. `Vary: Accept-Language` informs caches which header participates in representation selection; it does not rewrite the query.
 
-## 16. Thực hành đọc HTTP trace như một cuộc điều tra
+## 16. Practicing Reading HTTP Traces Like an Investigation
 
-Áp dụng mẫu bảng sau cho **ít nhất ba URL**. Điền bằng quan sát thực tế, không chỉ lý thuyết.
+Apply the following table template to **at least three URLs**. Fill it in using actual observations, not just theory.
 
-| Cột | Nội dung cần điền |
+| Column | What to Fill In |
 | --- | --- |
-| Input URL | Chuỗi URL người dùng/ứng dụng đưa vào |
-| Base URI (nếu là relative reference) | URI dùng để resolve |
+| Input URL | URL string entered by user/application |
+| Base URI (if relative reference) | URI used for resolution |
 | Scheme | `http` / `https` |
-| Authority, host, port | Tách rõ ba giá trị, ghi port tường minh nếu có |
-| Raw path | Chuỗi trước `?` sau authority |
-| Raw query | Chuỗi sau `?` trước `#` |
-| Fragment | Chuỗi sau `#`, **không gửi** |
-| Method | `GET` / `POST` / method thực tế |
-| Phiên bản HTTP | HTTP/1.1, h2, h3 hoặc chưa quan sát |
-| Target/`:path` | Request target hoặc pseudo-header thực tế |
-| Host/`:authority` | Authority được truyền trong request theo version |
-| Các fields khác | `Accept`, `Content-Type`, `If-None-Match`... nếu có |
-| Request body | Có/không, content type, số byte |
-| Response | Status, headers, body hoặc không body |
-| Nguồn bằng chứng | DevTools, `curl -v`, Java client, server log |
-| Giả định hoặc điểm chưa quan sát | Proxy, cache, DNS, connection reuse... |
+| Authority, host, port | Separate all three; record explicit port if any |
+| Raw path | String before `?` after authority |
+| Raw query | String after `?` before `#` |
+| Fragment | String after `#`, **not sent** |
+| Method | `GET` / `POST` / actual method |
+| HTTP version | HTTP/1.1, h2, h3, or unobserved |
+| Target/`:path` | Actual request target or pseudo-header |
+| Host/`:authority` | Authority transmitted in the request per version |
+| Other fields | `Accept`, `Content-Type`, `If-None-Match`... if present |
+| Request body | Yes/no, content type, byte count |
+| Response | Status, headers, body or no body |
+| Evidence source | DevTools, `curl -v`, Java client, server log |
+| Assumptions or unobserved points | Proxy, cache, DNS, connection reuse... |
 
-### 16.1. Một bảng mẫu đã điền
+### 16.1. A Filled-In Sample Table
 
-| Trường | Giá trị với request lab `/search` |
+| Field | Value for Lab Request `/search` |
 | --- | --- |
 | Input URL | `http://127.0.0.1:8080/search?q=c%C3%A0%20ph%C3%AA&lang=vi#details` |
 | Scheme | `http` |
@@ -780,67 +780,67 @@ Query khác nhau, ví dụ `?lang=vi` và `?lang=en`, thường tạo **target U
 | Port | `8080` |
 | Raw path | `/search` |
 | Raw query | `q=c%C3%A0%20ph%C3%AA&lang=vi` |
-| Fragment | `details`, **không gửi** |
+| Fragment | `details`, **not sent** |
 | Method | `GET` |
-| Request line HTTP/1.1 | `GET /search?q=c%C3%A0%20ph%C3%AA&lang=vi HTTP/1.1` |
+| HTTP/1.1 request line | `GET /search?q=c%C3%A0%20ph%C3%AA&lang=vi HTTP/1.1` |
 | Host field | `Host: 127.0.0.1:8080` |
-| Body request | Không có |
-| Response lab | `200 OK`, JSON `{"ok":true}` dài 11 byte |
+| Request body | None |
+| Lab response | `200 OK`, 11-byte JSON `{"ok":true}` |
 
-## 17. Bài tập tự làm theo cấp độ
+## 17. Self-Directed Exercises by Level
 
-### Bài 1 — Tách URL cơ bản
+### Exercise 1 — Basic URL Breakdown
 
-**Đề:** Phân tích:
+**Prompt:** Analyze:
 
 ```text
 https://catalog.example.test:9443/products/15?currency=VND&view=short#price
 ```
 
-Điền scheme, host, port, path, query và fragment; viết request `GET` HTTP/1.1 origin-form và `Host`. **Gợi ý:** Fragment không được gửi.
+Fill in scheme, host, port, path, query, and fragment; write the HTTP/1.1 origin-form `GET` request and `Host`. **Hint:** The fragment is not sent.
 
-### Bài 2 — URL không có path
+### Exercise 2 — URL Without a Path
 
-**Đề:** Biến đổi URL `https://example.test?mode=fast#start` thành request line HTTP/1.1 và `Host`. Giải thích vì sao request target phải bắt đầu bằng `/`.
+**Prompt:** Convert `https://example.test?mode=fast#start` into an HTTP/1.1 request line and `Host`. Explain why the request target must begin with `/`.
 
-### Bài 3 — Percent-encoding
+### Exercise 3 — Percent-Encoding
 
-**Đề:** So sánh request target của hai URL:
+**Prompt:** Compare the request targets of these two URLs:
 
 ```text
 https://example.test/find?q=one#two
 https://example.test/find?q=one%23two
 ```
 
-Giải thích khác nhau ở dữ liệu server nhận.
+Explain how the data received by the server differs.
 
-### Bài 4 — IPv6
+### Exercise 4 — IPv6
 
-**Đề:** Với `http://[::1]:8080/a/b?x=1#footer`, viết `GET` origin-form và `Host`. Trả lời: hostname có dấu ngoặc vuông để làm gì?
+**Prompt:** Given `http://[::1]:8080/a/b?x=1#footer`, write the origin-form `GET` and `Host`. Answer: what are the square brackets around the hostname for?
 
-### Bài 5 — Relative URL
+### Exercise 5 — Relative URL
 
-**Đề:** Base `https://docs.example.test/a/b/page.html`, relative reference `../images/logo.png?size=small#caption`. Resolve URL tuyệt đối rồi viết HTTP/1.1 request target.
+**Prompt:** Base `https://docs.example.test/a/b/page.html`, relative reference `../images/logo.png?size=small#caption`. Resolve the absolute URL and write the HTTP/1.1 request target.
 
-### Bài 6 — HTTP/2 pseudo-headers
+### Exercise 6 — HTTP/2 Pseudo-Headers
 
-**Đề:** Chuyển URL `https://api.example.test:8443/items/9?fields=id%2Cname#info` thành bộ `:method`, `:scheme`, `:authority`, `:path` cho GET HTTP/2.
+**Prompt:** Convert `https://api.example.test:8443/items/9?fields=id%2Cname#info` into `:method`, `:scheme`, `:authority`, `:path` for an HTTP/2 GET.
 
-### Bài 7 — Forward proxy
+### Exercise 7 — Forward Proxy
 
-**Đề:** Một HTTP client gửi request qua forward proxy tới `http://store.example.test:8080/items?limit=2`. Viết request line **absolute-form** và `Host`. Giải thích khác origin-form ở đâu.
+**Prompt:** An HTTP client sends a request through a forward proxy to `http://store.example.test:8080/items?limit=2`. Write the **absolute-form** request line and `Host`. Explain how it differs from origin-form.
 
-### Bài 8 — CONNECT
+### Exercise 8 — CONNECT
 
-**Đề:** Client muốn kết nối HTTPS đến `secure.example.test:443` qua HTTP proxy. Viết request line CONNECT HTTP/1.1 và nêu vì sao không dùng `GET /secure.example.test:443`.
+**Prompt:** A client wants an HTTPS connection to `secure.example.test:443` through an HTTP proxy. Write the HTTP/1.1 CONNECT request line and explain why `GET /secure.example.test:443` is not used.
 
-### Bài 9 — Kiểm chứng bằng server log
+### Exercise 9 — Verification via Server Log
 
-**Đề:** Chạy lab, gọi URL `http://127.0.0.1:8080/demo?k=1#alpha` rồi đổi thành `#beta`. Ghi `raw path`, `raw query` và `raw fragment` từ server; giải thích vì sao fragment không có trong log.
+**Prompt:** Run the lab, call `http://127.0.0.1:8080/demo?k=1#alpha`, then change it to `#beta`. Record `raw path`, `raw query`, and `raw fragment` on the server; explain why the fragment is absent from the log.
 
-### Bài 10 — Query không phải body
+### Exercise 10 — Query Is Not a Body
 
-**Đề:** So sánh:
+**Prompt:** Compare:
 
 ```http
 GET /search?q=java HTTP/1.1
@@ -848,7 +848,7 @@ Host: example.test
 
 ```
 
-và:
+and:
 
 ```http
 POST /search HTTP/1.1
@@ -859,28 +859,28 @@ Content-Length: 12
 {"q":"java"}
 ```
 
-Chỉ rõ method, query, content type và request body. Không suy rằng server bắt buộc thực hiện hai request giống nhau.
+Identify method, query, content type, and request body. Do not assume the server must process both requests identically.
 
-### Bài 11 — Redirect
+### Exercise 11 — Redirect
 
-**Đề:** `GET /old` trả `302 Location: /new?page=2#details`. Client theo redirect bằng GET. Viết request target thứ hai và xác định fragment có xuất hiện ở request thứ hai không.
+**Prompt:** `GET /old` returns `302 Location: /new?page=2#details`. The client follows the redirect with GET. Write the second request target and state whether the fragment appears in the second request.
 
-### Bài 12 — Đọc chênh lệch DevTools và wire format
+### Exercise 12 — Reading the Difference Between DevTools and Wire Format
 
-**Đề:** DevTools hiển thị protocol `h2` với Request URL chứa `#intro`. Bạn có được kết luận server nhận một dòng `GET /path#intro HTTP/1.1` không? Trình bày pseudo-headers tương ứng và cách kiểm chứng.
+**Prompt:** DevTools shows protocol `h2` with a Request URL containing `#intro`. Can you conclude the server received a line `GET /path#intro HTTP/1.1`? Show the corresponding pseudo-headers and how to verify.
 
-## 18. Đáp án định hướng cho 12 bài tập
+## 18. Model Answers for the 12 Exercises
 
-**Bài 1.**
+**Exercise 1.**
 
-| Trường | Kết quả |
+| Field | Result |
 | --- | --- |
 | Scheme | `https` |
 | Host | `catalog.example.test` |
 | Port | `9443` |
 | Path | `/products/15` |
 | Query | `currency=VND&view=short` |
-| Fragment | `price`, không gửi |
+| Fragment | `price`, not sent |
 
 ```http
 GET /products/15?currency=VND&view=short HTTP/1.1
@@ -888,7 +888,7 @@ Host: catalog.example.test:9443
 
 ```
 
-**Bài 2.** Với origin-form path trống, dùng `/`:
+**Exercise 2.** With an empty path in origin-form, use `/`:
 
 ```http
 GET /?mode=fast HTTP/1.1
@@ -896,11 +896,11 @@ Host: example.test
 
 ```
 
-Fragment `start` không gửi; HTTPS ảnh hưởng kết nối bảo mật nhưng không đổi origin-form target thành một URL đầy đủ.
+Fragment `start` is not sent; HTTPS governs connection security without turning an origin-form target into a full URL.
 
-**Bài 3.** URL đầu có raw query `q=one`, fragment `two` nên request target `/find?q=one`. URL sau có raw query `q=one%23two`, không có fragment, nên request target là `/find?q=one%23two`. Hai target **khác nhau**.
+**Exercise 3.** The first URL has raw query `q=one` and fragment `two`, so the request target is `/find?q=one`. The second URL has raw query `q=one%23two` and no fragment, so the request target is `/find?q=one%23two`. The two targets **are different**.
 
-**Bài 4.**
+**Exercise 4.**
 
 ```http
 GET /a/b?x=1 HTTP/1.1
@@ -908,11 +908,11 @@ Host: [::1]:8080
 
 ```
 
-Dấu ngoặc vuông phân biệt dấu `:` bên trong địa chỉ IPv6 với dấu phân cách port.
+The square brackets distinguish colons `:` inside the IPv6 address from the port delimiter.
 
-**Bài 5.** URI đã resolve là `https://docs.example.test/a/images/logo.png?size=small#caption`. Request target `/a/images/logo.png?size=small`, còn `Host: docs.example.test`; fragment không gửi.
+**Exercise 5.** The resolved URI is `https://docs.example.test/a/images/logo.png?size=small#caption`. The request target is `/a/images/logo.png?size=small`, and `Host: docs.example.test`; the fragment is not sent.
 
-**Bài 6.**
+**Exercise 6.**
 
 ```text
 :method: GET
@@ -921,9 +921,9 @@ Dấu ngoặc vuông phân biệt dấu `:` bên trong địa chỉ IPv6 với d
 :path: /items/9?fields=id%2Cname
 ```
 
-Không có pseudo-header cho `#info`. Đây là biểu diễn logic, không phải HTTP/2 wire bytes.
+There is no pseudo-header for `#info`. This is a logical representation, not HTTP/2 wire bytes.
 
-**Bài 7.**
+**Exercise 7.**
 
 ```http
 GET http://store.example.test:8080/items?limit=2 HTTP/1.1
@@ -931,9 +931,9 @@ Host: store.example.test:8080
 
 ```
 
-Đây là absolute-form gửi tới **forward proxy**; request line chứa scheme và authority, khác origin-form chỉ mang path/query.
+This is absolute-form sent to a **forward proxy**; the request line includes the scheme and authority, unlike origin-form which carries only path/query.
 
-**Bài 8.**
+**Exercise 8.**
 
 ```http
 CONNECT secure.example.test:443 HTTP/1.1
@@ -941,88 +941,88 @@ Host: secure.example.test:443
 
 ```
 
-CONNECT yêu cầu proxy thiết lập tunnel tới authority, không yêu cầu lấy tài nguyên path `/secure.example.test:443`.
+CONNECT asks the proxy to establish a tunnel to the authority, rather than requesting a resource at path `/secure.example.test:443`.
 
-**Bài 9.** Với hai URL chỉ đổi fragment, raw path dự kiến là `/demo`, raw query dự kiến là `k=1` và raw fragment ở server là `null`. Việc đổi fragment **không tự gửi lại dữ liệu mới**; nếu có request mới, xem liệu user agent/script có chủ động tạo ra không.
+**Exercise 9.** For two URLs differing only in fragment, expected raw path is `/demo`, expected raw query is `k=1`, and raw fragment on the server is `null`. Changing the fragment **does not automatically resend new data**; if a new request occurs, check whether user agent/script logic actively initiated it.
 
-**Bài 10.** `GET` có query `q=java` trong request target và **không có request body**. `POST` có path `/search`, không có query, request body JSON `{"q":"java"}` dài **12 byte** và `Content-Type: application/json`. Server quyết định cách xử lý theo API contract.
+**Exercise 10.** `GET` has query `q=java` in the request target and **no request body**. `POST` has path `/search`, no query, a **12-byte** JSON request body `{"q":"java"}`, and `Content-Type: application/json`. The server decides processing logic per the API contract.
 
-**Bài 11.** Nếu client follow redirect bằng GET, request thứ hai là `GET /new?page=2 HTTP/1.1` với `Host` thích hợp của origin. Fragment `details` không xuất hiện trong request target; client có thể sử dụng nó cục bộ.
+**Exercise 11.** If the client follows the redirect with GET, the second request is `GET /new?page=2 HTTP/1.1` with the appropriate `Host` for the origin. Fragment `details` does not appear in the request target; the client may use it locally.
 
-**Bài 12.** Không. `h2` dùng pseudo-header `:method: GET`, `:scheme`, `:authority` và `:path`; `:path` **không** chứa fragment. DevTools thường hiển thị URL ở mức người dùng, không phải raw HTTP/1.1 request line. Đối chiếu server log và Network protocol.
+**Exercise 12.** No. `h2` uses pseudo-headers `:method: GET`, `:scheme`, `:authority`, and `:path`; `:path` **does not** contain the fragment. DevTools often displays a user-facing URL, not a raw HTTP/1.1 request line. Cross-check server logs and the Network protocol column.
 
-## 19. Rubric tự chấm (100 điểm)
+## 19. Self-Grading Rubric (100 Points)
 
-| Hạng mục | Điểm tối đa | Cách đạt |
+| Category | Max Points | How to Achieve |
 | --- | ---: | --- |
-| Tách đúng thành phần URL | 20 | Scheme, authority, host, port, path, query, fragment chính xác |
-| Dựng đúng HTTP/1.1 origin-form | 20 | Request target có path/query, `Host` đúng; không gửi fragment |
-| Hiểu encoding và relative URL | 15 | Phân biệt `%23`/`#`, raw/decoded, resolve base URI |
-| Phân biệt HTTP/1.1, HTTP/2/3 và proxy | 15 | Origin-/absolute-/authority-/asterisk-form, pseudo-header đúng |
-| Có bằng chứng thực hành | 15 | Trace từ `curl`/DevTools/Java và server log, không bịa giá trị |
-| Bảng phân tích và sơ đồ rõ ràng | 10 | Chỉ rõ client/server, method, request, status; có chú thích |
-| Bảo mật và nêu giới hạn | 5 | Không đưa secrets vào URL, đánh dấu chỗ không quan sát được |
-| **Tổng** | **100** | Tự đánh giá dựa trên dữ liệu thực tế |
+| Accurately split URL components | 20 | Accurate scheme, authority, host, port, path, query, fragment |
+| Construct valid HTTP/1.1 origin-form | 20 | Request target has path/query, right `Host`; fragment excluded |
+| Understand encoding and relative URLs | 15 | Distinguish `%23`/`#`, raw/decoded, resolve base URI |
+| Distinguish HTTP/1.1, HTTP/2/3, and proxy | 15 | Origin-/absolute-/authority-/asterisk-form, correct pseudo-headers |
+| Practical evidence | 15 | Traces from `curl`/DevTools/Java and server logs; no fabricated values |
+| Clear analysis table and diagram | 10 | Clearly identify client/server, method, request, status; include notes |
+| Security and stated limitations | 5 | No secrets in URLs; mark unobserved details |
+| **Total** | **100** | Self-assess based on actual observed data |
 
-## 20. Những lỗi thường gặp và cách chẩn đoán
+## 20. Common Mistakes and How to Diagnose Them
 
-| Sai lầm | Vì sao sai? | Cách sửa |
+| Mistake | Why Is It Wrong? | How to Fix |
 | --- | --- | --- |
-| Chép nguyên URL có `#fragment` vào request line | Fragment không gửi trong HTTP request target | Bỏ phần sau `#` khi xây target |
-| Nghĩ hostname nằm trong path | Host là authority, không phải path | Đặt host vào `Host` hoặc `:authority` |
-| Quên `/` khi URL thiếu path | Origin-form cần path thích hợp | Dùng `GET / HTTP/1.1` hoặc `/?query` |
-| Bỏ port `:8443` | Cổng khác mặc định | Giữ port trong authority/`Host` đúng chuẩn |
-| Nghĩ query là POST body | Query ở URI, content là phần riêng | Xem request target và content separately |
-| Suy method GET từ mọi URL | URL không chứa method | Xem cấu hình `HttpRequest` hoặc DevTools |
-| Giải mã `%2F` trước khi định tuyến | Có thể thay nghĩa path segment | Phân biệt raw path với decoded path |
-| Coi `+` luôn là dấu cách | Phụ thuộc convention/parser | Nêu rõ form-urlencoded hoặc quy tắc API |
-| Gửi URI có fragment thẳng cho Java HttpRequest builder | Java HTTP builder không chấp nhận fragment | Tạo URI không fragment để gửi |
-| Coi `getQuery()` là raw query | Đã trải qua xử lý decode | Dùng `getRawQuery()` khi đối chiếu bytes URI |
-| Coi DevTools “Request URL” là raw HTTP/1.1 line | UI biểu diễn mức ứng dụng | Xem protocol và server log |
-| Nghĩ HTTP/2 không mang scheme | `:scheme` là pseudo-header | Dùng bảng HTTP/2/3 |
-| Luôn dùng origin-form ngay cả qua forward proxy | Proxy có thể nhận absolute-form | Xác định đích kết nối và proxy |
-| Vẽ CONNECT như `GET` một path | CONNECT dùng authority-form | Vẽ tunnel setup |
-| Nghĩ thay `#anchor` luôn gọi server | Fragment có thể chỉ đổi client state | Kiểm tra Network và server log |
-| Gộp query `?a=1` và `?a=2` trong cache | Target URI có thể khác | Phân biệt URI và quy tắc cache/Vary |
-| Lưu password trong query/fragment/userinfo | Có nguy cơ lộ secrets | Dùng auth đúng cách, không lưu bí mật trong URL |
-| Nhìn status `304` rồi cho rằng URL mất query | 304 là conditional response | Đọc request target, validator và stored response |
+| Copying the full URL with `#fragment` into the request line | Fragments are not sent in HTTP request targets | Strip everything from `#` onward when building the target |
+| Thinking hostname belongs in path | Host is authority, not path | Place host in `Host` or `:authority` |
+| Forgetting `/` when URL has no path | Origin-form needs an appropriate path | Use `GET / HTTP/1.1` or `/?query` |
+| Dropping port `:8443` | Non-default port | Keep port in authority/`Host` properly |
+| Thinking query is the POST body | Query is in URI; content is separate | Inspect request target and content separately |
+| Assuming method GET for every URL | URLs do not contain the method | Check `HttpRequest` setup or DevTools |
+| Decoding `%2F` before routing | Can alter path segment meaning | Distinguish raw path from decoded path |
+| Assuming `+` is always a space | Depends on convention/parser | Explicitly note form-urlencoded or API rules |
+| Passing a URI with fragment directly to Java HttpRequest builder | Java HTTP builder rejects fragments | Build a fragmentless URI before sending |
+| Treating `getQuery()` as raw query | Already went through decoding | Use `getRawQuery()` when comparing URI bytes |
+| Treating DevTools "Request URL" as raw HTTP/1.1 line | UI shows application-level representation | Check protocol and server logs |
+| Thinking HTTP/2 carries no scheme | `:scheme` is a pseudo-header | Refer to the HTTP/2/3 table |
+| Always using origin-form even through a forward proxy | Proxy requests may use absolute-form | Identify the connection peer and proxy |
+| Drawing CONNECT like `GET` on a path | CONNECT uses authority-form | Draw tunnel setup |
+| Thinking changing `#anchor` always calls the server | Fragment may only change client state | Check Network and server logs |
+| Merging `?a=1` and `?a=2` in cache | Target URIs can differ | Distinguish URI and cache/`Vary` rules |
+| Storing passwords in query/fragment/userinfo | Risk of leaking secrets | Use proper auth; never put secrets in URLs |
+| Seeing `304` and assuming URL lost its query | 304 is a conditional response | Inspect request target, validator, and stored response |
 
-## 21. Checklist trước khi nộp
+## 21. Pre-Submission Checklist
 
-- [ ] Đã phân tích ít nhất ba URL, gồm URL có `?query` và `#fragment`.
-- [ ] Có bảng phân biệt **scheme/authority/host/port/path/query/fragment**.
-- [ ] Đã ghi rõ **method không nằm trong URL**.
-- [ ] Có ít nhất một request HTTP/1.1 origin-form và `Host` tương ứng.
-- [ ] Không có fragment trong request target hoặc `:path`.
-- [ ] Có ví dụ về encoding, đặc biệt `%23` so với `#`.
-- [ ] Biết cách xử lý path rỗng và relative reference.
-- [ ] Phân biệt origin-form, absolute-form, authority-form, asterisk-form.
-- [ ] Có mô tả HTTP/2/3 bằng pseudo-headers, không gọi đó là raw HTTP/1.1 text.
-- [ ] Có trace quan sát từ `curl`, DevTools hoặc Java và log server.
-- [ ] Có chú thích HTTP/HTTPS, port, DNS/TLS/QUIC khi liên quan.
-- [ ] Có giải thích query khác request body và `Accept` khác tham số query.
-- [ ] Không đưa secret vào URL, log hay bài nộp.
-- [ ] Đã đối chiếu đáp án bài tập và tự chấm theo rubric.
+- [ ] Analyzed at least three URLs, including URLs with `?query` and `#fragment`.
+- [ ] Included a table distinguishing **scheme/authority/host/port/path/query/fragment**.
+- [ ] Explicitly stated **method is not inside the URL**.
+- [ ] Included at least one HTTP/1.1 origin-form request and its corresponding `Host`.
+- [ ] No fragment appears in the request target or `:path`.
+- [ ] Included an encoding example, especially `%23` vs. `#`.
+- [ ] Knows how to handle empty paths and relative references.
+- [ ] Distinguished origin-form, absolute-form, authority-form, and asterisk-form.
+- [ ] Described HTTP/2/3 via pseudo-headers, without calling them raw HTTP/1.1 text.
+- [ ] Included observed traces from `curl`, DevTools, or Java and server logs.
+- [ ] Annotated HTTP/HTTPS, ports, and DNS/TLS/QUIC where relevant.
+- [ ] Explained how queries differ from request bodies and `Accept` differs from query parameters.
+- [ ] Included no secrets in URLs, logs, or submission.
+- [ ] Cross-checked exercise answers and self-graded against the rubric.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **URL là mô tả tài nguyên**; một HTTP request còn có **method, header fields và có thể có content** do client tạo độc lập.
-- Với **HTTP/1.1 trực tiếp tới origin**, request target thường là **path + `?query`**, authority được phản ánh trong **`Host`**, còn **fragment không được gửi**.
-- Với **HTTP/2/3**, thông tin tương ứng nằm trong **`:scheme`, `:authority`, `:path`, `:method`**; `:path` không chứa fragment.
-- Khi đi qua **forward proxy** hoặc dùng **CONNECT**, dạng request target có thể khác origin-form. Luôn xác định ai là peer của client.
-- **Percent-encoding** là một phần của raw URI; đừng giải mã hoặc chuẩn hóa tùy tiện khiến path/query thay đổi ý nghĩa.
-- **Fragment `#...` thường thuộc phía client**; chỉ khi ứng dụng chủ động tạo request riêng thì thông tin tương ứng mới đến server qua một phương tiện khác.
-- **Query không phải body**, **method không phải URL**, và **scheme không phải path**. Đây là ba phân biệt quan trọng khi đọc HTTP traces.
-- Dùng **raw URI fields và trace thực tế** để kiểm chứng, không suy từ giao diện thanh địa chỉ hay assumptions về cache/redirect.
+- **A URL describes a resource**; an HTTP request also has a **method, header fields, and optional content** supplied independently by the client.
+- With **HTTP/1.1 directly to an origin**, the request target is typically **path + `?query`**, the authority is reflected in **`Host`**, and the **fragment is not sent**.
+- With **HTTP/2/3**, the corresponding information lives in **`:scheme`, `:authority`, `:path`, `:method`**; `:path` does not contain the fragment.
+- When going through a **forward proxy** or using **CONNECT**, the request-target form can differ from origin-form. Always identify the client's peer.
+- **Percent-encoding** is part of the raw URI; do not decode or normalize arbitrarily in ways that alter path/query semantics.
+- **Fragments `#...` generally stay on the client**; only when an application explicitly creates a separate request does corresponding data reach the server through another mechanism.
+- **Query is not body**, **method is not URL**, and **scheme is not path**. These three distinctions are essential when reading HTTP traces.
+- Use **raw URI fields and actual traces** to verify, rather than inferring from the address bar UI or assumptions about caching and redirects.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 3986 — Uniform Resource Identifier: Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): cấu trúc scheme/authority/path/query/fragment, percent-encoding và relative reference.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): URI của HTTP(S), target resource, methods, status codes, fields và representation.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request target dạng origin-/absolute-/authority-/asterisk-form, `Host` và framing.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): `:method`, `:scheme`, `:authority`, `:path` và HEADERS/DATA frames.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP semantics trên QUIC, pseudo-headers và QPACK.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): stored responses, target URI, cache validation và `Vary`.
-- [Java SE 11 — URI API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/net/URI.html): `getRawPath()`, `getRawQuery()`, `getRawFragment()` và resolve URI.
-- [Java SE 11 — HttpClient API](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): xây request, gửi HTTP và nhận response.
-- [Java SE 11 — HttpServer API](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): server HTTP local dùng trong bài lab.
+- [RFC 3986 — Uniform Resource Identifier: Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): scheme/authority/path/query/fragment structure, percent-encoding, and relative references.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP(S) URIs, target resources, methods, status codes, fields, and representations.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): origin-/absolute-/authority-/asterisk-form request targets, `Host`, and framing.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): `:method`, `:scheme`, `:authority`, `:path`, and HEADERS/DATA frames.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP semantics over QUIC, pseudo-headers, and QPACK.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): stored responses, target URIs, cache validation, and `Vary`.
+- [Java SE 11 — URI API](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/net/URI.html): `getRawPath()`, `getRawQuery()`, `getRawFragment()`, and URI resolution.
+- [Java SE 11 — HttpClient API](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): building requests, sending HTTP, and receiving responses.
+- [Java SE 11 — HttpServer API](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): local HTTP server used in the lab.

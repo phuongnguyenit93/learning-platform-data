@@ -1,108 +1,108 @@
-# PID namespace và sự khác nhau giữa PID trong container với trên host
+# PID Namespaces and the Difference Between Container PIDs and Host PIDs
 
-Một tiến trình Linux có thể mang PID khác nhau khi được quan sát từ các PID namespace khác nhau. Vì vậy, cùng một ứng dụng có thể nhìn thấy mình là PID `1` bên trong container, trong khi hệ điều hành host nhìn thấy tiến trình đó với PID `28471`. Đây là hành vi bình thường của Linux PID namespace, cơ chế tạo không gian định danh tiến trình riêng cho từng nhóm tiến trình.
+A Linux process can carry different PIDs when observed from different PID namespaces. Consequently, the same application can see itself as PID `1` inside a container while the host operating system sees that process as PID `28471`. This is normal behavior of Linux PID namespaces, the mechanism that creates a dedicated process identifier space for each group of processes.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng bằng image, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. PID namespace là một phần quan trọng của ranh giới cô lập: nó kiểm soát cách tiến trình được đánh số, nhìn thấy và quản lý trong cây tiến trình. Hiểu được ánh xạ PID giúp đọc đúng kết quả `ps`, `docker top`, `docker inspect` và chẩn đoán các vấn đề liên quan đến tiến trình trong container.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications using images, runtimes, namespaces, and cgroups, while distinguishing containers from virtual machines. The PID namespace is an important part of the isolation boundary: it controls how processes are numbered, seen, and managed within the process tree. Understanding PID mapping helps correctly interpret outputs from `ps`, `docker top`, and `docker inspect`, and diagnose process-related issues inside containers.
 
-## 1. PID là gì và PID namespace giải quyết vấn đề nào?
+## 1. What Is a PID and What Problem Does a PID Namespace Solve?
 
-PID (Process Identifier) là số định danh mà kernel cấp cho một tiến trình trong một PID namespace. Các công cụ như `ps`, `top`, `kill` và nhiều giao diện trong `/proc` dùng PID để tham chiếu đến tiến trình.
+A PID (Process Identifier) is a numeric identifier assigned by the kernel to a process within a PID namespace. Tools such as `ps`, `top`, `kill`, and various interfaces under `/proc` use PIDs to reference processes.
 
-Nếu mọi container đều dùng chung một không gian PID với host, tiến trình trong container có thể nhìn thấy danh sách tiến trình của host và các container khác. Các ứng dụng cũng phải dùng chung một vùng số PID. Điều này làm giảm mức cô lập và có thể gây xung đột khi phần mềm giả định tiến trình chính của nó có PID `1`.
+If every container shared the same PID space with the host, processes inside a container could see the process list of the host and other containers. Applications would also have to share a single PID number space. This reduces isolation and can cause conflicts when software assumes its main process has PID `1`.
 
-PID namespace cho phép kernel duy trì một góc nhìn riêng về cây tiến trình và các PID. Mỗi namespace có không gian đánh số riêng, bắt đầu từ PID `1`. Một tiến trình thuộc namespace con vẫn là một tiến trình của cùng Linux kernel; kernel chỉ cung cấp cho nó một PID khác khi quan sát từ namespace khác nhau.
+A PID namespace allows the kernel to maintain a separate view of the process tree and PIDs. Each namespace has its own numbering space starting at PID `1`. A process belonging to a child namespace is still a process of the same Linux kernel; the kernel simply presents it with a different PID when observed from different namespaces.
 
 ```mermaid
 flowchart TB
-    H[PID namespace của host] --> C[PID namespace của container]
-    C --> P1[Container PID 1<br/>ứng dụng chính]
+    H[Host PID namespace] --> C[Container PID namespace]
+    C --> P1[Container PID 1<br/>main application]
     C --> P2[Container PID 2<br/>worker]
-    H --> O[Tiến trình khác trên host]
-    H --> V[Host thấy ứng dụng chính<br/>PID 28471]
+    H --> O[Other host processes]
+    H --> V[Host sees main application<br/>PID 28471]
 ```
 
-PID `28471` trong sơ đồ chỉ là ví dụ minh họa. PID thực tế do kernel cấp và có thể thay đổi mỗi lần container được tạo.
+PID `28471` in the diagram is for illustration only. Actual PIDs are assigned by the kernel and can change each time a container is created.
 
-## 2. Một tiến trình có thể có nhiều PID
+## 2. A Single Process Can Have Multiple PIDs
 
-PID namespace được tổ chức theo quan hệ cha-con. Namespace ban đầu của hệ thống thường được gọi là PID namespace ban đầu (initial PID namespace). Khi tạo một PID namespace con, các tiến trình bên trong namespace đó nhận PID riêng, đồng thời vẫn có PID tương ứng trong các namespace tổ tiên.
+PID namespaces are organized in a parent-child hierarchy. The system's starting namespace is usually called the initial PID namespace. When a child PID namespace is created, processes inside that namespace receive their own PIDs while also retaining corresponding PIDs in all ancestor namespaces.
 
-Một tiến trình trong namespace con có một định danh trong namespace của chính nó và một định danh trong mỗi namespace tổ tiên. Vì vậy, cùng một tiến trình có thể có:
+A process in a child namespace has one identifier in its own namespace and one identifier in each ancestor namespace. Therefore, the same process can have:
 
-- PID `28471` khi được nhìn từ PID namespace của host.
-- PID `1` khi được nhìn từ PID namespace của container.
+- PID `28471` when viewed from the host's PID namespace.
+- PID `1` when viewed from the container's PID namespace.
 
-Ví dụ sau mô tả cùng một tiến trình qua hai góc nhìn:
+The following example describes the same process from two perspectives:
 
-| Góc nhìn | PID | Ý nghĩa |
+| Perspective | PID | Meaning |
 |---|---:|---|
-| Bên trong container | `1` | Tiến trình đầu tiên của PID namespace container |
-| Trên host Linux | `28471` | PID của tiến trình đó trong PID namespace ban đầu |
+| Inside the container | `1` | First process of the container's PID namespace |
+| On the Linux host | `28471` | PID of that process in the initial PID namespace |
 
-PID ở mỗi namespace được cấp và quản lý độc lập. PID `1` của container không có nghĩa host cũng đang có một tiến trình PID `1` mới. PID `1` của host vẫn là tiến trình init của hệ thống, thường là `systemd` trên nhiều bản phân phối Linux hiện đại.
+PIDs in each namespace are allocated and managed independently. Having PID `1` in a container does not mean the host also gets a new PID `1` process. The host's PID `1` remains the system's init process, typically `systemd` on many modern Linux distributions.
 
-### 2.1. Namespace lồng nhau
+### 2.1. Nested Namespaces
 
-PID namespace có thể lồng nhiều tầng. Ví dụ, một tiến trình có thể nằm trong namespace con A, và namespace A lại nằm trong namespace con B của host. Tiến trình đó có PID riêng trong cả ba tầng. Mỗi namespace chỉ hiển thị các tiến trình thuộc namespace đó và các namespace con của nó theo quy tắc phân cấp.
+PID namespaces can be nested across multiple levels. For example, a process may reside in child namespace A, and namespace A may reside inside child namespace B of the host. That process has a distinct PID at all three levels. Each namespace displays only the processes belonging to itself and its descendant namespaces according to hierarchical rules.
 
 ```mermaid
 flowchart TD
     H[Host PID namespace<br/>PID 28471] --> A[Container A PID namespace<br/>PID 12]
-    A --> B[PID namespace lồng bên trong<br/>PID 1]
-    B --> W[Tiến trình worker]
+    A --> B[Nested inner PID namespace<br/>PID 1]
+    B --> W[Worker process]
 ```
 
-Trong ví dụ, tiến trình worker có thể được nhìn thấy với PID `28471` từ host, PID `12` từ namespace A và PID `1` từ namespace B. Một tiến trình ở namespace con không thể nhìn ngược lên để liệt kê tiến trình thuộc namespace cha thông qua góc nhìn PID của nó.
+In this example, the worker process can be seen as PID `28471` from the host, PID `12` from namespace A, and PID `1` from namespace B. A process in a child namespace cannot look upward to list processes belonging to a parent namespace through its PID view.
 
-### 2.2. PID và PPID cũng phụ thuộc góc nhìn
+### 2.2. PID and PPID Also Depend on Perspective
 
-PPID (Parent Process ID) là PID của tiến trình cha. Vì PID được ánh xạ theo namespace, giá trị PPID hiển thị cũng phụ thuộc góc nhìn. Một tiến trình có thể có PID cha khác nhau khi quan sát từ host và từ container.
+PPID (Parent Process ID) is the PID of the parent process. Because PIDs are mapped per namespace, the displayed PPID also depends on the observer's perspective. A process can show different parent PIDs when observed from the host versus from inside the container.
 
-Nếu tiến trình cha nằm ngoài PID namespace của tiến trình con, quan hệ cha-con vẫn tồn tại trong kernel, nhưng trong namespace con, PPID có thể hiển thị là `0` vì tiến trình cha không có định danh nhìn thấy được ở namespace đó. Khi tiến trình cha kết thúc, kernel sẽ chuyển tiến trình mồ côi cho tiến trình init hoặc một child subreaper phù hợp trong namespace.
+If the parent process resides outside the child process's PID namespace, the parent-child relationship still exists in the kernel, but inside the child namespace the PPID may display as `0` because the parent process has no visible identifier in that namespace. When the parent process exits, the kernel transfers the orphan process to the init process or an appropriate child subreaper within the namespace.
 
-## 3. Phạm vi nhìn thấy và quyền điều khiển tiến trình
+## 3. Process Visibility and Control Permissions
 
-PID namespace ảnh hưởng đến danh sách tiến trình mà một tiến trình có thể quan sát. Khi `/proc` được mount phù hợp với PID namespace của container, các công cụ như `ps` và `top` bên trong container chỉ hiển thị các tiến trình thuộc góc nhìn namespace đó.
+The PID namespace affects which processes a process can observe. When `/proc` is mounted appropriately for the container's PID namespace, tools like `ps` and `top` inside the container display only the processes within that namespace's view.
 
-Một tiến trình ở PID namespace con:
+A process in a child PID namespace:
 
-- Nhìn thấy tiến trình thuộc namespace của nó và các namespace con theo quy tắc phân cấp.
-- Không thể liệt kê tiến trình chỉ thuộc namespace cha hoặc namespace ngang hàng thông qua PID view của nó.
-- Không thể dùng PID trong namespace con để trực tiếp tham chiếu một tiến trình chỉ tồn tại trong namespace cha.
-- Có thể quản lý tiến trình trong phạm vi nhìn thấy nếu các kiểm tra quyền và chính sách bảo mật khác cho phép.
+- Sees processes in its own namespace and descendant namespaces according to hierarchical rules.
+- Cannot list processes belonging only to parent or sibling namespaces via its PID view.
+- Cannot use a PID from its child namespace to directly reference a process that exists only in a parent namespace.
+- Can manage processes within its visible scope if other permission checks and security policies allow it.
 
-Tiến trình ở namespace cha có thể nhìn thấy tiến trình thuộc namespace con. Khả năng gửi tín hiệu hoặc tác động đến tiến trình vẫn chịu các quy tắc quyền của Linux, capability, user namespace và các cơ chế bảo mật khác. PID namespace tạo ra ranh giới định danh và khả năng nhìn thấy; nó không tự thay thế toàn bộ cơ chế phân quyền.
+Processes in a parent namespace can see processes in child namespaces. The ability to send signals or act on a process remains subject to Linux permission rules, capabilities, user namespaces, and other security mechanisms. A PID namespace establishes an identifier and visibility boundary; it does not replace the entire authorization model.
 
-Kernel cung cấp giao diện namespace qua `/proc/<pid>/ns/pid`. Đây là một symbolic link đến đối tượng PID namespace. Có thể so sánh các đường dẫn này để xác định hai tiến trình có thuộc cùng PID namespace hay không: cùng đối tượng namespace sẽ có cùng định danh inode trong biểu diễn của kernel.
+The kernel exposes the namespace interface via `/proc/<pid>/ns/pid`. This is a symbolic link to the PID namespace object. You can compare these paths to determine whether two processes belong to the same PID namespace: the same namespace object has the same inode identifier in the kernel's representation.
 
-## 4. PID 1 bên trong container có vai trò đặc biệt
+## 4. The Special Role of PID 1 Inside a Container
 
-Khi một PID namespace mới được tạo, tiến trình đầu tiên được tạo trong namespace đó nhận PID `1`. Trong container, tiến trình PID `1` thường là lệnh `ENTRYPOINT` hoặc `CMD` của image, hoặc một chương trình init nhỏ do runtime khởi chạy.
+When a new PID namespace is created, the first process created in that namespace receives PID `1`. Inside a container, the PID `1` process is usually the image's `ENTRYPOINT` or `CMD`, or a small init program started by the runtime.
 
-PID `1` có trách nhiệm quan trọng:
+PID `1` holds important responsibilities:
 
-1. **Làm tiến trình gốc của namespace:** các tiến trình khác trong namespace được tạo từ nó hoặc từ cây tiến trình phát sinh bên dưới.
-2. **Thu nhận tiến trình mồ côi:** khi tiến trình cha kết thúc, tiến trình con mồ côi được chuyển cho init của namespace hoặc child subreaper phù hợp.
-3. **Thu hồi tiến trình zombie:** init cần gọi `wait()` hoặc các biến thể phù hợp để thu hồi trạng thái của tiến trình con đã kết thúc.
-4. **Xử lý tín hiệu dừng:** PID `1` có một số quy tắc xử lý tín hiệu đặc biệt của kernel, nên ứng dụng chạy trực tiếp ở PID `1` cần xử lý tín hiệu dừng một cách chủ động.
+1. **Acting as the root process of the namespace:** other processes in the namespace are spawned from it or from the process tree beneath it.
+2. **Adopting orphan processes:** when a parent process exits, orphaned child processes are reparented to the namespace's init or an appropriate child subreaper.
+3. **Reaping zombie processes:** init must call `wait()` or appropriate variants to collect the exit status of terminated child processes.
+4. **Handling stop signals:** PID `1` follows special kernel signal-handling rules, so an application running directly as PID `1` must actively handle stop signals.
 
-### 4.1. Vì sao ứng dụng chạy ở PID 1 cần xử lý tín hiệu?
+### 4.1. Why Should an Application Running as PID 1 Handle Signals?
 
-Tiến trình init của một PID namespace có hành vi đặc biệt đối với tín hiệu có hành động mặc định. Một số tín hiệu không làm tiến trình PID `1` kết thúc theo hành động mặc định như đối với tiến trình thông thường, trừ những trường hợp đặc biệt như `SIGKILL` và `SIGSTOP`. Do đó, ứng dụng chạy trực tiếp ở PID `1` nên cài đặt handler cho tín hiệu mà nó cần xử lý, đặc biệt là tín hiệu dừng.
+The init process of a PID namespace has special behavior regarding signals with default actions. Certain signals do not cause PID `1` to terminate via their default action as they would for an ordinary process, apart from special cases such as `SIGKILL` and `SIGSTOP`. Therefore, an application running directly as PID `1` should install handlers for the signals it needs to process, especially stop signals.
 
-Khi người vận hành chạy:
+When an operator runs:
 
 ```bash
 docker stop web
 ```
 
-Docker gửi tín hiệu dừng (mặc định là `SIGTERM`, trừ khi cấu hình stop signal khác) đến tiến trình chính của container. Nếu tiến trình PID `1` không xử lý tín hiệu phù hợp, container có thể tiếp tục chạy cho đến hết thời gian chờ; sau đó Engine gửi `SIGKILL` để kết thúc container.
+Docker sends a stop signal (by default `SIGTERM`, unless a different stop signal is configured) to the container's main process. If the PID `1` process does not handle the signal appropriately, the container may keep running until the timeout expires; the Engine then sends `SIGKILL` to terminate the container.
 
-Vì vậy, ứng dụng nên xử lý `SIGTERM`, dừng nhận công việc mới, hoàn tất hoặc hủy công việc đang chạy một cách có kiểm soát, đóng kết nối và thoát. Nếu ứng dụng được bọc bởi shell script, script cần chuyển tiếp tín hiệu đúng cách.
+Thus, the application should handle `SIGTERM`, stop accepting new work, complete or cancel in-flight work cleanly, close connections, and exit. If the application is wrapped by a shell script, the script must forward signals properly.
 
-### 4.2. Dùng exec form để tiến trình ứng dụng nhận tín hiệu
+### 4.2. Using the Exec Form So the Application Process Receives Signals
 
-Trong Dockerfile, exec form giúp tiến trình ứng dụng trở thành tiến trình chính thay vì chạy bên dưới một shell wrapper không chuyển tiếp tín hiệu:
+In a Dockerfile, the exec form makes the application process become the main process instead of running beneath a shell wrapper that does not forward signals:
 
 ```dockerfile
 FROM alpine:3.20
@@ -110,133 +110,133 @@ COPY server /usr/local/bin/server
 ENTRYPOINT ["/usr/local/bin/server"]
 ```
 
-Với shell form, ví dụ:
+With the shell form, for example:
 
 ```dockerfile
 ENTRYPOINT /usr/local/bin/server
 ```
 
-Docker thường chạy lệnh qua `/bin/sh -c`. Khi đó shell có thể trở thành PID `1`; nếu script không `exec` ứng dụng hoặc không chuyển tiếp tín hiệu, ứng dụng có thể không nhận tín hiệu dừng như mong muốn.
+Docker typically runs the command via `/bin/sh -c`. In that case, the shell can become PID `1`; if the script does not `exec` the application or forward signals, the application may not receive the stop signal as intended.
 
-Nếu container cần quản lý nhiều tiến trình con, có thể dùng init nhỏ:
+If a container needs to manage multiple child processes, you can use a lightweight init:
 
 ```bash
 docker run --init --name web my-web-image
 ```
 
-Tùy chọn `--init` yêu cầu Docker chạy một init process nhỏ làm PID `1`. Init này chuyển tiếp tín hiệu và thu hồi tiến trình con đã kết thúc, trong khi ứng dụng chính chạy ở PID tiếp theo, thường là PID `2`. Ứng dụng vẫn nên xử lý tín hiệu dừng đúng cách.
+The `--init` option instructs Docker to run a small init process as PID `1`. This init forwards signals and reaps exited child processes, while the main application runs at a subsequent PID, typically PID `2`. The application should still handle stop signals properly.
 
-### 4.3. Điều gì xảy ra khi PID 1 kết thúc?
+### 4.3. What Happens When PID 1 Exits?
 
-Nếu tiến trình init của PID namespace kết thúc, kernel gửi `SIGKILL` đến các tiến trình còn lại trong namespace. Namespace đó không thể tiếp tục tạo tiến trình mới. Trong Docker, khi tiến trình chính kết thúc, container chuyển sang trạng thái đã dừng; Engine và runtime thu dọn các tài nguyên liên quan theo vòng đời container.
+If the init process of a PID namespace terminates, the kernel sends `SIGKILL` to the remaining processes in the namespace. That namespace can no longer create new processes. In Docker, when the main process exits, the container transitions to the stopped state; the Engine and runtime clean up associated resources according to the container lifecycle.
 
-## 5. PID namespace được tạo và sử dụng như thế nào?
+## 5. How PID Namespaces Are Created and Used
 
-Linux cung cấp các system call để tạo hoặc tham gia namespace. Khi tạo PID namespace, các tiến trình con mới sẽ được đặt trong namespace mới. Hai cơ chế thường gặp ở cấp kernel là:
+Linux provides system calls to create or join namespaces. When a PID namespace is created, new child processes are placed into the new namespace. Two common mechanisms at the kernel level are:
 
-- `clone()` với cờ `CLONE_NEWPID`: tạo tiến trình con trong PID namespace mới.
-- `unshare()` với cờ `CLONE_NEWPID`: tạo PID namespace mới cho các tiến trình con tiếp theo của tiến trình gọi; bản thân tiến trình hiện tại vẫn ở namespace cũ.
+- `clone()` with the `CLONE_NEWPID` flag: creates a child process in a new PID namespace.
+- `unshare()` with the `CLONE_NEWPID` flag: creates a new PID namespace for subsequent child processes of the calling process; the calling process itself remains in the old namespace.
 
-Tiến trình có thể tham gia một PID namespace khác bằng `setns()`, nhưng việc thay đổi PID namespace áp dụng cho các tiến trình con được tạo sau đó; PID của tiến trình đang gọi không thay đổi giữa chừng.
+A process can join another PID namespace using `setns()`, but the PID namespace change applies to child processes created afterward; the calling process's own PID does not change mid-execution.
 
-Container runtime phối hợp tạo namespace trước khi khởi chạy tiến trình container. Runtime cũng chuẩn bị filesystem, mount một phiên bản `/proc` phản ánh đúng PID namespace và thiết lập các cơ chế cô lập khác như mount, network, user namespace và cgroups.
+The container runtime coordinates creating namespaces before launching the container process. The runtime also prepares the filesystem, mounts a `/proc` instance reflecting the PID namespace, and configures other isolation mechanisms such as mount, network, and user namespaces and cgroups.
 
-Docker thường tạo PID namespace riêng cho mỗi container. Có hai cấu hình chia sẻ PID namespace cần biết:
+Docker normally creates a separate PID namespace for each container. There are two PID namespace sharing configurations to know:
 
-| Cấu hình | Hành vi |
+| Configuration | Behavior |
 |---|---|
-| Mặc định | Container có PID namespace riêng |
-| `--pid=host` | Container dùng PID namespace của host Engine |
-| `--pid=container:<name-or-id>` | Container dùng chung PID namespace với container được chỉ định |
+| Default | Container has its own PID namespace |
+| `--pid=host` | Container uses the host Engine's PID namespace |
+| `--pid=container:<name-or-id>` | Container shares the PID namespace with the specified container |
 
-Ví dụ chạy container chia sẻ PID namespace với host trên Linux:
+Example of running a container sharing the host's PID namespace on Linux:
 
 ```bash
 docker run --rm --pid=host alpine ps
 ```
 
-Container có thể nhìn thấy cây tiến trình của host Engine. Cấu hình này có thể hữu ích cho công cụ giám sát hoặc chẩn đoán hệ thống, nhưng làm giảm mức cô lập và cần được cấp quyền phù hợp.
+The container can see the host Engine's process tree. This configuration can be useful for monitoring or system diagnostics tools, though it reduces isolation and must be granted appropriate permissions.
 
-Ví dụ hai container chia sẻ PID namespace:
+Example of two containers sharing a PID namespace:
 
 ```bash
 docker run -d --name app alpine sleep 600
 docker run --rm --pid=container:app alpine ps -ef
 ```
 
-Container thứ hai nhìn thấy tiến trình của container `app` vì hai container dùng chung PID namespace. Khi chia sẻ PID namespace, các container có thể quan sát và tương tác với tiến trình của nhau theo quyền kernel và các chính sách bảo mật đang áp dụng.
+The second container sees the processes of container `app` because both share the same PID namespace. When sharing a PID namespace, containers can observe and interact with each other's processes according to kernel permissions and active security policies.
 
-Trên Docker Desktop, `--pid=host` đề cập đến PID namespace của môi trường Linux backend chạy Engine. PID đó không nhất thiết là PID của tiến trình tương ứng trên Windows hoặc macOS host.
+On Docker Desktop, `--pid=host` refers to the PID namespace of the Linux backend environment running the Engine. Those PIDs are not necessarily PIDs of corresponding processes on the Windows or macOS host.
 
-## 6. Quan sát PID từ bên trong container và từ host
+## 6. Observing PIDs from Inside the Container and from the Host
 
-Thực hành là cách dễ nhất để thấy cùng một tiến trình có hai PID khác nhau. Ví dụ dưới đây tạo container chạy lệnh `sleep` trong nền:
+Hands-on observation is the easiest way to see the same process carrying two different PIDs. The example below creates a container running `sleep` in the background:
 
 ```bash
 docker run -d --name pid-demo alpine sleep 600
 ```
 
-### 6.1. Xem PID bên trong container
+### 6.1. Viewing the PID Inside the Container
 
-Chạy:
+Run:
 
 ```bash
 docker exec pid-demo ps -o pid,ppid,comm
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 PID   PPID  COMMAND
 1     0     sleep
 ```
 
-Lệnh `sleep` là tiến trình đầu tiên của PID namespace container nên có PID `1`. Giá trị PPID `0` thể hiện tiến trình cha của nó không có PID nhìn thấy trong namespace này.
+The `sleep` command is the first process of the container's PID namespace, so it has PID `1`. A PPID of `0` indicates that its parent process does not have a visible PID within this namespace.
 
-Có thể kiểm tra thông tin tiến trình PID `1` qua procfs:
+You can inspect PID `1` process details via procfs:
 
 ```bash
 docker exec pid-demo sh -c 'cat /proc/1/status | grep -E "^(Name|Pid|PPid|NSpid):"'
 ```
 
-Các trường `Pid`, `PPid` và `NSpid` giúp quan sát định danh tiến trình. Chi tiết hiển thị của `NSpid` phụ thuộc góc nhìn procfs và kernel.
+The `Pid`, `PPid`, and `NSpid` fields help observe process identifiers. Exact `NSpid` output depends on the procfs view and kernel.
 
-### 6.2. Lấy PID mà host nhìn thấy
+### 6.2. Getting the PID Seen by the Host
 
-Trên Linux host, lấy PID của tiến trình init container:
+On a Linux host, retrieve the PID of the container's init process:
 
 ```bash
 host_pid="$(docker inspect --format '{{.State.Pid}}' pid-demo)"
 echo "$host_pid"
 ```
 
-Trường `.State.Pid` trong kết quả inspect của Docker Engine trên Linux là PID của tiến trình container init khi nhìn từ host. Ví dụ kết quả có thể là `28471`.
+The `.State.Pid` field in Docker Engine's inspect output on Linux is the PID of the container init process as seen from the host. For example, the output might be `28471`.
 
-Xem tiến trình đó từ host:
+View that process from the host:
 
 ```bash
 ps -o pid,ppid,comm -p "$host_pid"
 docker top pid-demo -eo pid,ppid,comm
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 PID     PPID    COMMAND
 28471   28390   sleep
 ```
 
-Trong container, tiến trình `sleep` có PID `1`; trên host, cùng tiến trình có PID `28471`. `docker top` hiển thị tiến trình theo góc nhìn host của Engine đang quản lý container.
+Inside the container, the `sleep` process has PID `1`; on the host, the same process has PID `28471`. `docker top` displays processes from the host view of the Engine managing the container.
 
-### 6.3. Xem ánh xạ PID qua NSpid
+### 6.3. Viewing PID Mapping via NSpid
 
-Trên Linux host, đọc file status của tiến trình:
+On a Linux host, read the process status file:
 
 ```bash
 grep -E '^(Name|Pid|PPid|NSpid):' "/proc/$host_pid/status"
 ```
 
-Trên kernel Linux hiện đại, trường `NSpid` liệt kê các PID của tiến trình theo các tầng PID namespace trong cây namespace. Ví dụ minh họa khi quan sát từ host:
+On modern Linux kernels, the `NSpid` field lists the process's PIDs across each PID namespace layer in the namespace tree. Illustrative output when observed from the host:
 
 ```text
 Name:   sleep
@@ -245,97 +245,97 @@ PPid:   28390
 NSpid:  28471  1
 ```
 
-Ở ví dụ này, tiến trình có PID `28471` trong PID namespace của host và PID `1` trong PID namespace của container. `NSpid` rất hữu ích khi một tiến trình nằm trong nhiều PID namespace lồng nhau.
+In this example, the process has PID `28471` in the host's PID namespace and PID `1` in the container's PID namespace. `NSpid` is very useful when a process resides across multiple nested PID namespaces.
 
-### 6.4. So sánh định danh PID namespace
+### 6.4. Comparing PID Namespace Identifiers
 
-Trên Linux host, có thể xem namespace của tiến trình container và namespace của shell hiện tại:
+On a Linux host, you can inspect the namespace of the container process and that of the current shell:
 
 ```bash
 readlink "/proc/$host_pid/ns/pid"
 readlink /proc/self/ns/pid
 ```
 
-Hai đường dẫn thường hiển thị dạng `pid:[402653xxxx]`. Nếu hai tiến trình thuộc cùng PID namespace, định danh namespace sẽ giống nhau. Nếu khác, số inode trong symbolic link thường khác nhau.
+The two paths usually appear in the form `pid:[402653xxxx]`. If two processes belong to the same PID namespace, their namespace identifiers will match. If different, the inode numbers in the symbolic links will normally differ.
 
-Có thể liệt kê PID namespace trên hệ thống bằng:
+You can list PID namespaces on the system with:
 
 ```bash
 lsns -t pid
 ```
 
-Hoặc lọc theo tiến trình:
+Or filter by process:
 
 ```bash
 lsns -t pid -p "$host_pid"
 ```
 
-Các lệnh này cần chạy trên Linux host có công cụ `util-linux` phù hợp. Trong Docker Desktop, đường dẫn `/proc` và PID mà Docker Engine trả về thuộc Linux backend; việc kiểm tra trực tiếp từ hệ điều hành host có thể không áp dụng.
+These commands require running on a Linux host with the appropriate `util-linux` tools. In Docker Desktop, `/proc` paths and PIDs returned by Docker Engine belong to the Linux backend; direct inspection from the host OS may not apply.
 
-Sau khi thực hành, xóa container thử nghiệm:
+After practicing, remove the test container:
 
 ```bash
 docker rm -f pid-demo
 ```
 
-## 7. PID namespace và cgroups giải quyết hai vấn đề khác nhau
+## 7. PID Namespaces and Cgroups Solve Two Different Problems
 
-PID namespace và cgroups thường được dùng cùng nhau trong container nhưng có mục đích riêng:
+PID namespaces and cgroups are commonly used together in containers, yet serve separate purposes:
 
-| Cơ chế | Câu hỏi chính | Ví dụ |
+| Mechanism | Primary Question | Example |
 |---|---|---|
-| PID namespace | Tiến trình được nhìn thấy và đánh số như thế nào? | Container nhìn thấy tiến trình chính là PID `1` |
-| cgroups | Nhóm tiến trình được dùng tối đa bao nhiêu tài nguyên? | Giới hạn CPU, memory hoặc số lượng task |
+| PID namespace | How are processes seen and numbered? | The container sees its main process as PID `1` |
+| cgroups | How many resources can a process group consume at most? | Limiting CPU, memory, or task count |
 
-PID namespace cô lập góc nhìn về tiến trình và không gian PID. cgroups theo dõi, phân nhóm và áp dụng giới hạn tài nguyên cho các tiến trình. Controller `pids` của cgroups có thể giới hạn số lượng task mà một cgroup được phép tạo.
+A PID namespace isolates the view of processes and the PID space. Cgroups track, group, and enforce resource limits for processes. The `pids` cgroup controller can limit the number of tasks a cgroup is allowed to create.
 
-Ví dụ, giới hạn số process/task của container:
+For example, limiting the number of processes/tasks in a container:
 
 ```bash
 docker run --rm --pids-limit 100 alpine sh -c 'sleep 300 & wait'
 ```
 
-Tùy phiên bản Engine và cấu hình cgroup của host, giới hạn này được thực thi qua pids controller. Nó giới hạn số lượng task, không quyết định PID của tiến trình bắt đầu từ số nào và cũng không thay thế PID namespace.
+Depending on the Engine version and host cgroup configuration, this limit is enforced via the pids controller. It limits the number of tasks; it does not determine what number process PIDs start from, nor does it replace the PID namespace.
 
-Tương tự, giới hạn bộ nhớ hoặc CPU được cấu hình bằng các tùy chọn như `--memory` và `--cpus`. Một container có PID namespace riêng vẫn có thể tiêu thụ nhiều CPU hoặc bộ nhớ nếu không có giới hạn tài nguyên phù hợp.
+Similarly, memory or CPU limits are configured using options such as `--memory` and `--cpus`. A container with its own PID namespace can still consume large amounts of CPU or memory without appropriate resource limits.
 
-## 8. PID namespace không phải máy ảo
+## 8. A PID Namespace Is Not a Virtual Machine
 
-Container và máy ảo có thể đều tạo ra môi trường mà ứng dụng nhìn thấy một cây tiến trình riêng, nhưng cơ chế nền tảng khác nhau.
+Both containers and virtual machines can create environments where applications see a separate process tree, yet their underlying mechanisms differ.
 
-| Đặc điểm | Container với PID namespace | Máy ảo |
+| Characteristic | Container with PID Namespace | Virtual Machine |
 |---|---|---|
-| Kernel | Dùng chung kernel của host Linux | Có kernel riêng trong guest OS |
-| PID | PID được ánh xạ theo namespace trên cùng kernel | PID thuộc hệ điều hành guest; host hypervisor không dùng cùng PID space |
-| Cô lập tiến trình | Dựa vào namespaces, cgroups và cơ chế bảo mật kernel | Dựa vào ranh giới máy ảo và cơ chế hypervisor, cùng các lớp bảo mật bên trong guest |
-| Khởi động | Tạo namespace và tiến trình trên kernel đang chạy | Khởi động một hệ điều hành guest |
-| Chi phí vận hành | Thường nhẹ hơn vì không cần kernel guest riêng | Thường cần thêm tài nguyên cho guest OS và kernel |
+| Kernel | Shares the Linux host kernel | Has its own kernel inside the guest OS |
+| PIDs | PIDs are mapped per namespace on the same kernel | PIDs belong to the guest OS; the host hypervisor does not share the same PID space |
+| Process isolation | Relies on namespaces, cgroups, and kernel security mechanisms | Relies on VM boundaries and hypervisor mechanisms, plus guest security layers |
+| Startup | Creates namespaces and processes on the running kernel | Boots a guest operating system |
+| Operational overhead | Typically lighter because no separate guest kernel is needed | Typically requires additional resources for the guest OS and kernel |
 
-PID namespace không tạo một kernel mới. Nó chỉ thay đổi góc nhìn và định danh tiến trình trên cùng kernel Linux. Vì vậy, lỗi kernel hoặc cấu hình bảo mật của host có thể ảnh hưởng đến nhiều container cùng lúc.
+A PID namespace does not create a new kernel. It only changes the view and process identifiers on the same Linux kernel. Therefore, kernel bugs or host security misconfigurations can affect multiple containers simultaneously.
 
-## 9. Lưu ý bảo mật và vận hành
+## 9. Security and Operational Considerations
 
-PID namespace bổ sung một lớp cô lập hữu ích, nhưng mức bảo vệ cuối cùng phụ thuộc vào toàn bộ cấu hình container và host.
+A PID namespace adds a useful layer of isolation, but ultimate protection depends on the entire container and host configuration.
 
-- Tránh dùng `--pid=host` nếu ứng dụng không cần quan sát cây tiến trình của host.
-- Cẩn trọng khi chia sẻ PID namespace giữa các container vì tiến trình trong các container có thể quan sát và tương tác với nhau theo quyền được cấp.
-- Không mount `/proc` từ host vào container theo cách làm lộ góc nhìn tiến trình của host ngoài nhu cầu đã được đánh giá.
-- Kết hợp PID namespace với user namespace, capability tối thiểu, seccomp, AppArmor hoặc SELinux và cgroups phù hợp.
-- Đảm bảo tiến trình PID `1` xử lý tín hiệu dừng và thu hồi tiến trình con; dùng `--init` khi ứng dụng cần một init process nhỏ.
-- Dùng `docker top`, `docker inspect` và `/proc/<pid>/status` để đối chiếu góc nhìn host/container khi chẩn đoán.
-- Nhớ rằng PID host có thể thay đổi sau khi container được tạo lại; không lưu PID tạm thời làm định danh lâu dài cho container.
+- Avoid using `--pid=host` if the application does not need to observe the host's process tree.
+- Exercise caution when sharing a PID namespace between containers because processes in those containers can observe and interact with one another according to granted permissions.
+- Do not mount `/proc` from the host into a container in a way that exposes the host process view beyond evaluated needs.
+- Combine PID namespaces with user namespaces, least-privilege capabilities, seccomp, AppArmor or SELinux, and appropriate cgroups.
+- Ensure the PID `1` process handles stop signals and reaps child processes; use `--init` when an application requires a small init process.
+- Use `docker top`, `docker inspect`, and `/proc/<pid>/status` to correlate host and container views when diagnosing issues.
+- Remember that host PIDs can change when a container is recreated; do not store ephemeral PIDs as long-lived container identifiers.
 
-PID namespace cũng không che giấu các thông tin mà ứng dụng được cấp quyền truy cập qua bind mount, socket, thiết bị hoặc các giao diện host khác. Việc cấu hình mount và quyền truy cập cần được xem xét cùng với namespace.
+A PID namespace also does not hide information exposed through bind mounts, sockets, devices, or other host interfaces. Mount configurations and access permissions must be reviewed alongside namespaces.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- PID là định danh tiến trình trong một PID namespace; cùng một tiến trình có thể có PID khác nhau ở host và container.
-- PID namespace được tổ chức theo cây cha-con; tiến trình trong namespace con có PID tương ứng trong các namespace tổ tiên.
-- Bên trong container, tiến trình chính thường có PID `1`; host nhìn thấy tiến trình đó bằng một PID khác.
-- PID `1` có trách nhiệm xử lý tín hiệu và thu hồi tiến trình con; nếu nó kết thúc, kernel kết thúc các tiến trình còn lại trong namespace.
-- `/proc`, `NSpid`, `docker top`, `docker inspect` và `/proc/<pid>/ns/pid` giúp quan sát và đối chiếu PID.
-- `--pid=host` và `--pid=container:<name-or-id>` thay đổi cách container chia sẻ PID namespace.
-- PID namespace điều khiển góc nhìn tiến trình; cgroups điều khiển và giới hạn tài nguyên.
-- Container vẫn dùng chung kernel Linux với host, vì vậy PID namespace không tương đương một máy ảo.
+- A PID is a process identifier within a PID namespace; the same process can have different PIDs on the host and inside a container.
+- PID namespaces are organized in a parent-child tree; a process in a child namespace has corresponding PIDs in ancestor namespaces.
+- Inside a container, the main process usually has PID `1`; the host sees that process under a different PID.
+- PID `1` is responsible for handling signals and reaping child processes; if it exits, the kernel terminates the remaining processes in the namespace.
+- `/proc`, `NSpid`, `docker top`, `docker inspect`, and `/proc/<pid>/ns/pid` help observe and correlate PIDs.
+- `--pid=host` and `--pid=container:<name-or-id>` change how a container shares a PID namespace.
+- PID namespaces control process visibility; cgroups control and limit resources.
+- Containers still share the Linux kernel with the host, so a PID namespace is not equivalent to a virtual machine.
 
-Khi phân biệt được PID trong container với PID trên host, người vận hành có thể đọc đúng cây tiến trình, gửi tín hiệu đến đúng đối tượng và xác định ranh giới cô lập đang được áp dụng cho container.
+By distinguishing container PIDs from host PIDs, operators can read process trees accurately, send signals to the right targets, and verify the isolation boundaries applied to a container.
